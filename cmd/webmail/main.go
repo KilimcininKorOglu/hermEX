@@ -1,4 +1,4 @@
-// Command webmail2 runs the hermEX webmail2 server: it serves the single-page
+// Command webmail runs the hermEX webmail server: it serves the single-page
 // app and its /api/v1 JSON API, authenticating users against the directory
 // database and serving their mailboxes from the object store.
 package main
@@ -31,7 +31,7 @@ import (
 	"hermex/internal/relay"
 	"hermex/internal/serve"
 	"hermex/internal/tlscert"
-	"hermex/internal/webmail2api"
+	"hermex/internal/webmailapi"
 )
 
 func main() {
@@ -41,7 +41,7 @@ func main() {
 	cfg, db, dir, logger, logClose := openDirectory(*cfgPath)
 	objectstore.SetDefaultLogger(logger) // store infra failures route to the central log
 	mta.SetDefaultLogger(logger)         // post-delivery pass failures route to the central log
-	webmail2api.SetDefaultLogger(logger) // best-effort API failures (a Sent copy that could not be filed) route there too
+	webmailapi.SetDefaultLogger(logger)  // best-effort API failures (a Sent copy that could not be filed) route there too
 
 	// Antivirus: install the package-level scanner from clamd_addr (a no-op when
 	// unset), so authenticated submissions are scanned before relay.
@@ -51,33 +51,33 @@ func main() {
 
 	// The session cookie is marked Secure when the front door terminates TLS, which
 	// the shared config signals via a configured certificate.
-	api := webmail2api.NewServer(dir, dir, spool, cfg.Hostname, []byte(cfg.Webmail2Secret), cfg.Webmail2Dist, cfg.TLSCert != "")
+	api := webmailapi.NewServer(dir, dir, spool, cfg.Hostname, []byte(cfg.WebmailSecret), cfg.WebmailDist, cfg.TLSCert != "")
 	// Failed-login lockout: read the stored tuning at startup and re-read it every
 	// minute, so an operator can tighten it during a credential-stuffing wave, or
 	// loosen it when legitimate users are being locked out, without a restart.
-	authlimit.Apply("hermex-webmail2", logger, api.Limiter(), dir.GetLoginLockoutSettings)
-	go authlimit.RunMaintenance("hermex-webmail2", logger, api.Limiter(), dir.GetLoginLockoutSettings)
+	authlimit.Apply("hermex-webmail", logger, api.Limiter(), dir.GetLoginLockoutSettings)
+	go authlimit.RunMaintenance("hermex-webmail", logger, api.Limiter(), dir.GetLoginLockoutSettings)
 	api.Pub = publicfolder.New(cfg)             // per-domain public folders, rooted at the config's HomedirFor
 	api.DigestSecret = []byte(cfg.DigestSecret) // verifies quarantine-digest release links (empty disables them)
 
 	// Webmail request-body cap: read at startup and re-read every minute so an admin's
 	// change applies without a restart; 0 keeps the built-in default.
-	applyWebmailSizeLimit(logger, dir.GetSizeLimits, webmail2api.SetMaxRequestBody, webmail2api.SetMaxFreeBusyTargets, webmail2api.SetMaxPreviewBytes)
-	go runWebmailSizeMaintenance(logger, dir.GetSizeLimits, webmail2api.SetMaxRequestBody, webmail2api.SetMaxFreeBusyTargets, webmail2api.SetMaxPreviewBytes)
-	addr := orDefault(cfg.Webmail2Addr, ":8080")
+	applyWebmailSizeLimit(logger, dir.GetSizeLimits, webmailapi.SetMaxRequestBody, webmailapi.SetMaxFreeBusyTargets, webmailapi.SetMaxPreviewBytes)
+	go runWebmailSizeMaintenance(logger, dir.GetSizeLimits, webmailapi.SetMaxRequestBody, webmailapi.SetMaxFreeBusyTargets, webmailapi.SetMaxPreviewBytes)
+	addr := orDefault(cfg.WebmailAddr, ":8080")
 	// Outbound abuse limiting: this daemon queues external mail through
 	// DeliverAndRelay, so a compromised account must meet the same per-account
 	// recipient cap SMTP submission enforces. It starts disabled and follows the
 	// stored settings without a restart.
-	mta.StartOutboundLimiter("hermex-webmail2", logger, dir.GetOutboundSettings)
-	mta.StartAutoReply("hermex-webmail2", logger, dir.GetAutoReplySettings)
+	mta.StartOutboundLimiter("hermex-webmail", logger, dir.GetOutboundSettings)
+	mta.StartAutoReply("hermex-webmail", logger, dir.GetAutoReplySettings)
 	// A meeting message this daemon delivers to a local mailbox gets the same
 	// delivery-time processing the MTA applies.
 	meeting.InstallDeliveryHooks(logger)
 	// The operator's inbound message size limit applies to this daemon's sends
 	// too: SMTP refuses an oversized message during DATA, and nothing here ever
 	// reaches an SMTP session.
-	mta.StartMessageSizeLimit("hermex-webmail2", logger, dir.GetMessageSizeSettings)
+	mta.StartMessageSizeLimit("hermex-webmail", logger, dir.GetMessageSizeSettings)
 	// Per-client HTTP request limiter: read the stored settings at startup and
 	// re-read them every minute, so an operator's change applies without a restart.
 	// It is off until an operator enables it, and any read failure leaves it as it
@@ -85,16 +85,16 @@ func main() {
 	// of every kind; the failed-login throttle in internal/authlimit is separate and
 	// stays in place.
 	httpLimiter := httplimit.NewLimiter()
-	httplimit.Apply("hermex-webmail2", logger, httpLimiter, dir.GetHTTPRateLimitSettings)
-	go httplimit.RunMaintenance("hermex-webmail2", logger, httpLimiter, dir.GetHTTPRateLimitSettings)
+	httplimit.Apply("hermex-webmail", logger, httpLimiter, dir.GetHTTPRateLimitSettings)
+	go httplimit.RunMaintenance("hermex-webmail", logger, httpLimiter, dir.GetHTTPRateLimitSettings)
 	provider := startTLS(cfg, dir, logger)
 	hs, err := serve.New(addr, api.Handler(), provider, logger, logging.Webmail, httpLimiter)
 	if err != nil {
-		log.Fatalf("hermex-webmail2: %v", err)
+		log.Fatalf("hermex-webmail: %v", err)
 	}
 
-	logger.Info(logging.System, "daemon.startup", logging.Fields{"daemon": "webmail2", "addr": addr})
-	log.Printf("hermex-webmail2 listening on %s", addr)
+	logger.Info(logging.System, "daemon.startup", logging.Fields{"daemon": "webmail", "addr": addr})
+	log.Printf("hermex-webmail listening on %s", addr)
 	runUntilSignal(cfg, db, dir, logger, provider, api, hs, spool.Close, logClose)
 }
 
@@ -112,17 +112,17 @@ func orDefault(v, fallback string) string {
 func openDirectory(cfgPath string) (*config.Config, *sql.DB, *directory.SQLDirectory, *logging.Logger, func() error) {
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
-		log.Fatalf("hermex-webmail2: %v", err)
+		log.Fatalf("hermex-webmail: %v", err)
 	}
-	if cfg.Webmail2Secret == "" {
-		log.Fatalf("hermex-webmail2: webmail2_secret is required")
+	if cfg.WebmailSecret == "" {
+		log.Fatalf("hermex-webmail: webmail_secret is required")
 	}
 	db, err := sql.Open("mysql", cfg.DatabaseDSN)
 	if err != nil {
-		log.Fatalf("hermex-webmail2: open directory: %v", err)
+		log.Fatalf("hermex-webmail: open directory: %v", err)
 	}
 	if err := db.Ping(); err != nil {
-		log.Fatalf("hermex-webmail2: directory unreachable: %v", err)
+		log.Fatalf("hermex-webmail: directory unreachable: %v", err)
 	}
 	dir := directory.NewSQL(db)
 	// At-rest wrapping for the private keys the directory stores (DKIM signing
@@ -130,12 +130,12 @@ func openDirectory(cfgPath string) (*config.Config, *sql.DB, *directory.SQLDirec
 	// so on startup.
 	dir.SetKeySecret(cfg.KeyWrapSecret())
 	if err := dir.EnsureSchema(); err != nil {
-		log.Fatalf("hermex-webmail2: schema: %v", err)
+		log.Fatalf("hermex-webmail: schema: %v", err)
 	}
 	dir.SetLDAPVerifier(ldapauth.New())
-	logger, logClose := logging.Build("hermex-webmail2", cfg.MongoURI, cfg.LogDatabase, cfg.LogSpillDir)
+	logger, logClose := logging.Build("hermex-webmail", cfg.MongoURI, cfg.LogDatabase, cfg.LogSpillDir)
 	dir.SetLogger(logger)
-	go logging.RunSpillLimit(context.Background(), "hermex-webmail2", logger, dir.GetLogSpillLimitMB)
+	go logging.RunSpillLimit(context.Background(), "hermex-webmail", logger, dir.GetLogSpillLimitMB)
 	return cfg, db, dir, logger, logClose
 }
 
@@ -145,7 +145,7 @@ func openDirectory(cfgPath string) (*config.Config, *sql.DB, *directory.SQLDirec
 func openSpool(cfg *config.Config, dir *directory.SQLDirectory, logger *logging.Logger) *relay.Spool {
 	spool, err := relay.Open(cfg.RelaySpoolPath())
 	if err != nil {
-		log.Fatalf("hermex-webmail2: open relay spool: %v", err)
+		log.Fatalf("hermex-webmail: open relay spool: %v", err)
 	}
 	spool.Signer = &dkimsign.Signer{Keys: dir, Logger: logger}
 	return spool
@@ -157,7 +157,7 @@ func openSpool(cfg *config.Config, dir *directory.SQLDirectory, logger *logging.
 func startTLS(cfg *config.Config, dir *directory.SQLDirectory, logger *logging.Logger) *tlscert.Provider {
 	provider, err := tlscert.New(cfg, dir, logger)
 	if err != nil {
-		log.Fatalf("hermex-webmail2: tls: %v", err)
+		log.Fatalf("hermex-webmail: tls: %v", err)
 	}
 	if provider.TLSEnabled() {
 		go provider.RunMaintenance()
@@ -167,7 +167,7 @@ func startTLS(cfg *config.Config, dir *directory.SQLDirectory, logger *logging.L
 
 // runUntilSignal starts the push poller and the session prune, then serves until a
 // shutdown signal arrives, drains the server and runs the cleanups in order.
-func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory, logger *logging.Logger, provider *tlscert.Provider, api *webmail2api.Server, hs lifecycle.Component, cleanups ...func() error) {
+func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory, logger *logging.Logger, provider *tlscert.Provider, api *webmailapi.Server, hs lifecycle.Component, cleanups ...func() error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	// Web push: poll push subscribers' inboxes and notify their devices of new mail.
@@ -180,10 +180,10 @@ func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory,
 		checks = append(checks, tlscert.ExpiryCheck(provider))
 	}
 	comps := append([]lifecycle.Component{hs},
-		health.Components(cfg.HealthAddrFor("webmail2"), "webmail2", checks...)...)
+		health.Components(cfg.HealthAddrFor("webmail"), "webmail", checks...)...)
 	cleanups = append(cleanups, db.Close)
 	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, cleanups...); err != nil {
-		log.Fatalf("hermex-webmail2: %v", err)
+		log.Fatalf("hermex-webmail: %v", err)
 	}
 }
 
@@ -193,7 +193,7 @@ func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory,
 func applyWebmailSizeLimit(logger *logging.Logger, read func() (directory.SizeLimits, bool, error), setRequestBody, setFreeBusyTargets, setPreviewBytes func(int64)) {
 	s, found, err := read()
 	if err != nil {
-		logging.SettingsReadFailed(logger, "hermex-webmail2", "size-limits", "leaving the request cap unchanged", err)
+		logging.SettingsReadFailed(logger, "hermex-webmail", "size-limits", "leaving the request cap unchanged", err)
 		return
 	}
 	if !found {

@@ -71,7 +71,7 @@ export function taskToVTodo(t: Task): string {
   const lines: string[] = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
-    "PRODID:-//hermEX//webmail2//EN",
+    "PRODID:-//hermEX//webmail//EN",
     "BEGIN:VTODO",
     `UID:${escapeICalText(t.uid || "task")}`,
     `SUMMARY:${escapeICalText(t.summary || "")}`,

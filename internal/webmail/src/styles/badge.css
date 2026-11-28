@@ -3,7 +3,7 @@
    logo and product name in the brand colour, labelled square fields and a
    flat sign-in button, all left-aligned in one column.
    This file exists twice, byte for byte: internal/admin/static/badge.css (the
-   admin panel serves it) and internal/webmail2/src/styles/badge.css (the SPA
+   admin panel serves it) and internal/webmail/src/styles/badge.css (the SPA
    bundles it). TestSignInBadgeStylesAreShared fails when the copies differ.
    Every property is set here, because the two pages start from different base
    styles (Tailwind preflight in the SPA, the panel's own element rules). The
