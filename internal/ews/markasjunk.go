@@ -16,7 +16,7 @@ import (
 // the Junk Email folder. IsJunk true blocks the sender (and moves to Junk when
 // MoveItem is set); IsJunk false unblocks (and moves to the Inbox). The blocked
 // list is the recipient's own personal allow/block rules, the same set the MTA
-// consults at delivery and webmail2 manages. v1 acts only on the caller's own
+// consults at delivery and webmail manages. v1 acts only on the caller's own
 // mailbox; a delegated item is refused, since the block list is the caller's own.
 
 // junkRuleStore is the directory capability of editing a mailbox owner's personal

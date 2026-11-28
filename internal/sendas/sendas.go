@@ -2,7 +2,7 @@
 // message, and which grant lets them.
 //
 // Every surface that accepts a client-chosen From needs this decision, and none of
-// them traverses authenticated SMTP where the envelope gate runs: webmail2's
+// them traverses authenticated SMTP where the envelope gate runs: webmail's
 // /mail/send, EWS CreateItem, ActiveSync SendMail and the SMTP session's own MAIL
 // FROM check each asked it separately. One implementation keeps them from drifting,
 // which matters because the answer is a forgery gate: a surface that gets it wrong

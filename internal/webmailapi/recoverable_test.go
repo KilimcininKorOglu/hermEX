@@ -15,7 +15,7 @@ import (
 // TestDeleteFromTrashGoesToDumpster proves DELETE /mail/delete on a message in
 // Trash soft-deletes it into the Recoverable Items dumpster rather than purging it:
 // it leaves the live Trash listing but stays recoverable. Deleting from a normal
-// folder still just moves to Trash. This is the webmail2 leg of routing every
+// folder still just moves to Trash. This is the webmail leg of routing every
 // hard-delete into the dumpster.
 func TestDeleteFromTrashGoesToDumpster(t *testing.T) {
 	dir := t.TempDir()

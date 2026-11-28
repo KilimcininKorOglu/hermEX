@@ -11,7 +11,7 @@ import (
 	"hermex/internal/serve"
 )
 
-// sessionStore is the optional directory capability that records webmail2 logins so
+// sessionStore is the optional directory capability that records webmail logins so
 // they can be listed and revoked. SQLDirectory implements it; when it is absent
 // (e.g. static accounts) sessions stay stateless - no listing and no revocation.
 type sessionStore interface {

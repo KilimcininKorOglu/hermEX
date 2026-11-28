@@ -27,7 +27,7 @@ func TestNosniffReachesTheWire(t *testing.T) {
 	}
 }
 
-// TestNosniffOnEveryResponse is the defect. Only webmail2api stamped the header,
+// TestNosniffOnEveryResponse is the defect. Only webmailapi stamped the header,
 // in its own middleware, so every other daemon on this base served without it. The
 // one that matters is DAV: a client PUTs a vCard or an iCalendar object and gets
 // its own bytes back, and the gateway publishes /dav/ on the same origin as the
@@ -69,7 +69,7 @@ func TestNosniffSetBeforeTheBody(t *testing.T) {
 }
 
 // TestNosniffDoesNotOverrideAHandlersOwnValue guards the composition with
-// webmail2api, which stamps the same header in its own security middleware. Both
+// webmailapi, which stamps the same header in its own security middleware. Both
 // set the identical value, so the result must still be a single well-formed header
 // rather than a duplicated or concatenated one.
 func TestNosniffDoesNotOverrideAHandlersOwnValue(t *testing.T) {
@@ -86,7 +86,7 @@ func TestNosniffDoesNotOverrideAHandlersOwnValue(t *testing.T) {
 }
 
 // TestFramingIsRefusedOnEveryResponse is the defect this middleware grew for.
-// Only webmail2api refused framing, in its own handler-local middleware, so the
+// Only webmailapi refused framing, in its own handler-local middleware, so the
 // admin panel, the one surface whose cookie-authenticated forms create users and
 // grant system-admin roles, served with nothing stopping a page from framing it.
 func TestFramingIsRefusedOnEveryResponse(t *testing.T) {

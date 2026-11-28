@@ -41,7 +41,7 @@ func (s *Server) handleUIUserDelegates(w http.ResponseWriter, r *http.Request) {
 
 // handleUIUserDelegateAccess sets the folder access one delegate holds on the
 // mailbox's delegate folders: none, read (Reviewer) or write (Editor), the same
-// levels webmail2 offers. Only a name already on the delegate list is accepted,
+// levels webmail offers. Only a name already on the delegate list is accepted,
 // so the form cannot hand folder rights to someone the list does not name.
 func (s *Server) handleUIUserDelegateAccess(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.uiAuthorized(w, r); !ok {

@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// sessionClaims is the authenticated identity carried in the webmail2 session
+// sessionClaims is the authenticated identity carried in the webmail session
 // cookie: the user's login and the resolved mailbox path, with an expiry. The
 // cookie is HttpOnly, so the value is never read by the browser. Jti keys the
 // server-side session record (for listing and revocation); it is omitted from

@@ -121,7 +121,7 @@ func TestNonDelegateIsRefusedOnEveryMethodAndSpelling(t *testing.T) {
 }
 
 // grantWriteDelegate makes grantee a delegate of the mailbox at dir the way
-// webmail2 does for a "write" delegate: on the delegate list, which only names a
+// webmail does for a "write" delegate: on the delegate list, which only names a
 // send-on-behalf delegate, and Editor on the delegate folders, which is what opens
 // them.
 func grantWriteDelegate(t *testing.T, dir, grantee string) {

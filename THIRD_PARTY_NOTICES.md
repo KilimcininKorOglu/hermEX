@@ -24,7 +24,7 @@ Foundation.
 
 The webmail's knip configuration points its editor schema at a local copy of the JSON schema published with knip 6.38.0, so editing it needs no network access.
 
-- File: `internal/webmail2/knip.schema.json`
+- File: `internal/webmail/knip.schema.json`
 - Upstream: https://github.com/webpro-nl/knip
 
 ```

@@ -12,7 +12,7 @@ import (
 )
 
 // TestSharedAccessFollowsFolderRights proves a request on another account's
-// collections is decided by the folder rights the owner granted, as webmail2 and
+// collections is decided by the folder rights the owner granted, as webmail and
 // EWS decide it, and not by the owner's delegate list. The list is Exchange's
 // send-on-behalf list ([MS-OXOSFLD]/PidTagPublicDelegates) and opens no folder.
 //

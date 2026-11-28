@@ -59,7 +59,7 @@ func setMustChange(t *testing.T, d *SQLDirectory, required bool) {
 // TestAuthenticateDeniesMustChange proves the fail-closed flip: once an account is
 // flagged for a forced password change, the strict Authenticate (the path every
 // client protocol calls) denies the correct password, while the lenient
-// AuthenticateAllowingPasswordChange (the webmail2 remediation channel) still
+// AuthenticateAllowingPasswordChange (the webmail remediation channel) still
 // admits it so the user can reach the change screen. Clearing the flag restores
 // normal authentication. This is what stops a temporary admin-set password from
 // working on IMAP/POP3/SMTP/EWS/ActiveSync/MAPI/DAV.

@@ -257,7 +257,7 @@ func invalidRecipient(recipient string) scheduleRespItem {
 var errNoFreeBusyRight = errors.New("dav: no free/busy right on the attendee's calendar")
 
 // freeBusyRights is the rights mask that admits a free/busy read, the one EWS
-// and webmail2 apply.
+// and webmail apply.
 const freeBusyRights = mapi.FrightsFreeBusySimple | mapi.FrightsFreeBusyDetailed | mapi.FrightsReadAny
 
 // attendeeFreeBusy computes one local attendee's busy periods over the requested

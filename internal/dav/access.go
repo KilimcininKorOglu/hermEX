@@ -9,7 +9,7 @@ import (
 )
 
 // Access to another account's collections is decided by the folder permissions
-// of the owner's mailbox, the same rights webmail2, EWS and MAPI read
+// of the owner's mailbox, the same rights webmail, EWS and MAPI read
 // (ResolvePermission, which also raises a store owner to full rights). The
 // owner's delegate list is not a grant on its own: in Exchange it is the
 // send-on-behalf list, and a delegate reaches a folder only through the

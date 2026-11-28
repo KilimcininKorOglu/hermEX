@@ -9,7 +9,7 @@ import (
 
 // recipientRuleStore is the directory capability for a user's personal allow/block
 // rules. The MTA reads these at delivery (an allow rescues to the inbox, a block
-// always files to Junk); webmail2 only manages them. SQLDirectory satisfies it.
+// always files to Junk); webmail only manages them. SQLDirectory satisfies it.
 type recipientRuleStore interface {
 	ListRecipientRules(username string) ([]directory.RecipientRule, error)
 	SetRecipientRule(username, pattern, action string) error

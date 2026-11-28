@@ -601,7 +601,7 @@ func TestOutboxFreeBusy(t *testing.T) {
 
 // TestOutboxFreeBusyNeedsTheRight proves a CalDAV free/busy query answers only
 // for a calendar that grants the organizer a free/busy right, as EWS and
-// webmail2 do: once bob withdraws it from everyone, alice gets RFC 6638 status
+// webmail do: once bob withdraws it from everyone, alice gets RFC 6638 status
 // 3.8 and none of his busy time, and a grant to alice alone restores it.
 func TestOutboxFreeBusyNeedsTheRight(t *testing.T) {
 	const bob = "bob@hermex.test"

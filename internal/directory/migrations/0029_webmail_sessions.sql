@@ -1,4 +1,4 @@
--- webmail_sessions records each webmail2 login as a server-side session so a user
+-- webmail_sessions records each webmail login as a server-side session so a user
 -- can list their active sessions and revoke one - the stateless JWT alone cannot be
 -- listed or revoked. The JWT carries a jti that keys a row here; an API request is
 -- authorized only while its jti row exists and has not expired, so deleting the row

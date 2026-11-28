@@ -220,7 +220,7 @@ func (d *SQLDirectory) authenticateRow(user, password string) authResult {
 // Authenticate verifies a login for normal service access and returns the user's
 // mailbox store path. An account an admin reset flagged for a forced password
 // change is denied here, so a temporary password cannot be used on any client
-// protocol (IMAP/POP3/SMTP submission/EWS/ActiveSync/MAPI/DAV). The webmail2
+// protocol (IMAP/POP3/SMTP submission/EWS/ActiveSync/MAPI/DAV). The webmail
 // remediation flow uses AuthenticateAllowingPasswordChange to let the user reach
 // the forced-change screen and clear the flag.
 func (d *SQLDirectory) Authenticate(user, password string) (string, bool) {
@@ -232,7 +232,7 @@ func (d *SQLDirectory) Authenticate(user, password string) (string, bool) {
 }
 
 // AuthenticateAllowingPasswordChange verifies a login the same way as Authenticate
-// but admits an account that must change its password, so the webmail2 login and
+// but admits an account that must change its password, so the webmail login and
 // current-password check can authenticate the user into the forced-change screen.
 // Only that remediation channel uses it; every other protocol uses Authenticate.
 func (d *SQLDirectory) AuthenticateAllowingPasswordChange(user, password string) (string, bool) {

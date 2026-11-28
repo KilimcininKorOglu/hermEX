@@ -133,7 +133,7 @@ func messageRead(t *testing.T, rec *httptest.ResponseRecorder, uid uint32) bool 
 }
 
 // TestPublicFolderReadStatePersists proves the per-user public-folder read state:
-// opening a public message via the webmail2 handler marks it read for THAT user in
+// opening a public message via the webmail handler marks it read for THAT user in
 // their own store and the read survives a re-list, while a second granted user
 // still sees it unread and the shared public store's flag is never touched. This
 // is the Exchange-faithful per-user behavior the org-wide shared \Seen flag cannot

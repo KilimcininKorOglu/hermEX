@@ -138,7 +138,7 @@ func (s *Server) busyFor(c sessionClaims, email string, start, end time.Time) []
 		}
 	}
 
-	// webmail2 shows only busy blocks (no event detail), so the detailed view is never
+	// webmail shows only busy blocks (no event detail), so the detailed view is never
 	// requested even for the owner.
 	events, err := ews.CalendarFreeBusy(st, start, end, false)
 	if err != nil {

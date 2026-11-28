@@ -14,7 +14,7 @@ import (
 
 // TestRecoverableListRecoverPurge exercises the dumpster API end to end: a message
 // soft-deleted from Trash is listed, recovered back into the folder, then (after a
-// second soft delete) purged for good. This is the webmail2 leg of the recover UI.
+// second soft delete) purged for good. This is the webmail leg of the recover UI.
 func TestRecoverableListRecoverPurge(t *testing.T) {
 	trash := int64(mapi.PrivateFIDDeletedItems)
 	dir := t.TempDir()

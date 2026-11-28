@@ -113,7 +113,7 @@ export function useDisplaySettings() {
     }
   }
 
-  // resetSettings drops every webmail2-owned settings key, then reloads both
+  // resetSettings drops every webmail-owned settings key, then reloads both
   // records so the page snaps back to the defaults without a reload.
   const resetSettings = async () => {
     setResetting(true)

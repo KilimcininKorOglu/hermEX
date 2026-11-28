@@ -30,7 +30,7 @@ const (
 	sessionTTL    = 12 * time.Hour
 )
 
-// Server hosts the webmail2 SPA and its /api/v1 JSON API.
+// Server hosts the webmail SPA and its /api/v1 JSON API.
 type Server struct {
 	auth     Authenticator
 	accounts directory.Accounts // recipient resolution for outbound delivery
@@ -396,7 +396,7 @@ func (s *Server) webLoginAllowed(user string) bool {
 	return known && privs.Web
 }
 
-// authenticateForChange verifies credentials for the webmail2 remediation flow
+// authenticateForChange verifies credentials for the webmail remediation flow
 // (login + current-password check), admitting an account that must change its
 // password so it can reach the forced-change screen. It falls back to the strict
 // Authenticate when the directory does not expose the lenient capability.

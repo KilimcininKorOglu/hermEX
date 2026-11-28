@@ -118,7 +118,7 @@ func (mailboxStore) SetDelegates(maildir string, list []string) error {
 
 // GetDelegateAccess reads the folder access each grantee holds on the delegate
 // folders, whichever surface granted it, so the panel shows the same level
-// webmail2, Outlook and EWS set.
+// webmail, Outlook and EWS set.
 func (mailboxStore) GetDelegateAccess(maildir string, grantees []string) (map[string]objectstore.DelegateAccess, error) {
 	out := make(map[string]objectstore.DelegateAccess, len(grantees))
 	err := readStore(maildir, func(st *objectstore.Store) error {
@@ -135,7 +135,7 @@ func (mailboxStore) GetDelegateAccess(maildir string, grantees []string) (map[st
 }
 
 // SetDelegateAccess sets one grantee's access on every delegate folder, the
-// rights that open them to CalDAV, CardDAV, EWS and webmail2.
+// rights that open them to CalDAV, CardDAV, EWS and webmail.
 func (mailboxStore) SetDelegateAccess(maildir, grantee string, access objectstore.DelegateAccess) error {
 	return withStore(maildir, func(st *objectstore.Store) error {
 		return st.SetDelegateFolderRights(grantee, access.Rights())

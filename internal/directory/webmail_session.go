@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// WebmailSession is one server-side record of a webmail2 login, so a user can list
+// WebmailSession is one server-side record of a webmail login, so a user can list
 // their active sessions and revoke one - the stateless JWT alone cannot be listed or
 // revoked. Jti keys the row and is carried in the token; deleting the row revokes
 // that session on its next request.

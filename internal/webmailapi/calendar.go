@@ -276,7 +276,7 @@ func icalText(s string) string {
 // names the meeting's organizer (empty for an appointment, or for a meeting
 // organized before this webmail recorded one), and seq is the meeting revision.
 func buildICal(e eventJSON, organizer string, seq int) []byte {
-	lines := []string{"BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//hermEX//webmail2//EN"}
+	lines := []string{"BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//hermEX//webmail//EN"}
 	loc := eventLocation(e)
 	lines = append(lines, vTimezoneLines(loc, e.Start)...)
 	lines = append(lines,

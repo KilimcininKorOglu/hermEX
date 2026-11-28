@@ -84,7 +84,7 @@ type calendarEventArray struct {
 }
 
 // CalendarEvent is one busy block in a free/busy view; StartTime and EndTime are
-// RFC3339 UTC. Exported so webmail2 can reuse CalendarFreeBusy without duplicating
+// RFC3339 UTC. Exported so webmail can reuse CalendarFreeBusy without duplicating
 // the calendar read.
 type CalendarEvent struct {
 	StartTime string `xml:"StartTime"`
