@@ -49,7 +49,7 @@ func TestLegacyFilterTargetsBecomeIDs(t *testing.T) {
 	}}}
 	raw, err := json.Marshal(legacy)
 	mustNoErr(t, "marshal", err)
-	mustNoErr(t, "write the legacy blob", saveSharedSettings(st, map[string]json.RawMessage{"webmail2Filters": raw}))
+	mustNoErr(t, "write the legacy blob", saveSharedSettings(st, map[string]json.RawMessage{"webmailFilters": raw}))
 	mustClose(t, st)
 
 	want := []string{customSlug(fid), "trash", "Gone", "Project X"}

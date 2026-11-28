@@ -24,11 +24,8 @@ type Config struct {
 	POP3Addr       string   `json:"pop3_addr"`       // POP3 listen address (default ":110")
 	IMAPAddr       string   `json:"imap_addr"`       // IMAP listen address (default ":143")
 	WebmailAddr    string   `json:"webmail_addr"`    // webmail HTTP listen address (default ":8080")
-	Webmail2Addr   string   `json:"webmail2_addr"`   // legacy webmail2 HTTP listen address (default ":8080")
 	WebmailSecret  string   `json:"webmail_secret"`  // signing key for webmail session cookies; required to serve webmail
-	Webmail2Secret string   `json:"webmail2_secret"` // legacy alias for webmail_secret
 	WebmailDist    string   `json:"webmail_dist"`    // filesystem path to the built webmail SPA (dist) directory to serve
-	Webmail2Dist   string   `json:"webmail2_dist"`   // legacy alias for webmail_dist
 	DAVAddr        string   `json:"dav_addr"`        // CalDAV/CardDAV HTTP listen address (default ":8080")
 	ActiveSyncAddr string   `json:"activesync_addr"` // ActiveSync HTTP listen address (default ":8080")
 	EWSAddr        string   `json:"ews_addr"`        // EWS (Exchange Web Services) HTTP listen address (default ":8080")
@@ -119,7 +116,6 @@ func (c *Config) checkSecrets() error {
 		value string
 	}{
 		{"webmail_secret", c.WebmailSecret},
-		{"webmail2_secret", c.Webmail2Secret},
 		{"admin_secret", c.AdminSecret},
 		{"key_secret", c.KeySecret},
 		{"digest_secret", c.DigestSecret},
@@ -130,22 +126,6 @@ func (c *Config) checkSecrets() error {
 		}
 	}
 	return nil
-}
-
-func syncFieldAliases(primary, alias *string) {
-	if *primary == "" && *alias != "" {
-		*primary = *alias
-	} else if *alias == "" && *primary != "" {
-		*alias = *primary
-	}
-}
-
-// normalize maps between webmail and legacy webmail2 configuration fields so either
-// naming works interchangeably across all daemons and config versions.
-func (c *Config) normalize() {
-	syncFieldAliases(&c.WebmailAddr, &c.Webmail2Addr)
-	syncFieldAliases(&c.WebmailSecret, &c.Webmail2Secret)
-	syncFieldAliases(&c.WebmailDist, &c.Webmail2Dist)
 }
 
 func Load(path string) (*Config, error) {
@@ -161,7 +141,6 @@ func Load(path string) (*Config, error) {
 	if err := c.checkSecrets(); err != nil {
 		return nil, err
 	}
-	c.normalize()
 	if c.DatabaseDSN == "" {
 		return nil, fmt.Errorf("config: database_dsn is required")
 	}
@@ -200,16 +179,6 @@ func (c *Config) TLSConfig() (*tls.Config, error) {
 func (c *Config) HealthAddrFor(daemon string) string {
 	if addr, ok := c.HealthAddrs[daemon]; ok {
 		return addr
-	}
-	switch daemon {
-	case "webmail":
-		if addr, ok := c.HealthAddrs["webmail2"]; ok {
-			return addr
-		}
-	case "webmail2":
-		if addr, ok := c.HealthAddrs["webmail"]; ok {
-			return addr
-		}
 	}
 	return c.HealthAddr
 }

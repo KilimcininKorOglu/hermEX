@@ -386,7 +386,7 @@ func writeSelfSignedCert(t *testing.T, dir string) (certPath, keyPath string) {
 // placeholder that merely looks obvious is worse than an empty one: it would sign
 // session cookies and wrap stored private keys with a value anyone can read.
 func TestLoadRefusesPlaceholderSecrets(t *testing.T) {
-	for _, field := range []string{"webmail2_secret", "admin_secret", "key_secret", "digest_secret", "notify_secret"} {
+	for _, field := range []string{"webmail_secret", "admin_secret", "key_secret", "digest_secret", "notify_secret"} {
 		doc := fmt.Sprintf(`{"database_dsn":"d","data_dir":"/x","%s":%q}`, field, PlaceholderSecret)
 		p := filepath.Join(t.TempDir(), "c.json")
 		if err := os.WriteFile(p, []byte(doc), 0o600); err != nil {
@@ -439,29 +439,9 @@ func TestExampleConfigIsRefused(t *testing.T) {
 	}
 }
 
-// TestWebmailLegacyConfigMappingLegacy proves that legacy webmail2 fields map to Webmail* fields.
-func TestWebmailLegacyConfigMappingLegacy(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "legacy.json")
-	doc := `{"database_dsn":"d","data_dir":"/x","webmail2_addr":":8080","webmail2_secret":"s1","webmail2_dist":"/dist",
-	          "health_addrs":{"webmail2":"127.0.0.1:8704"}}`
-	if err := os.WriteFile(p, []byte(doc), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	c, err := Load(p)
-	if err != nil {
-		t.Fatalf("Load legacy config: %v", err)
-	}
-	if c.WebmailSecret != "s1" || c.WebmailDist != "/dist" || c.WebmailAddr != ":8080" {
-		t.Fatalf("legacy mapping failed: %+v", c)
-	}
-	if got := c.HealthAddrFor("webmail"); got != "127.0.0.1:8704" {
-		t.Fatalf("HealthAddrFor(webmail) = %q, want 127.0.0.1:8704", got)
-	}
-}
-
-// TestWebmailLegacyConfigMappingNew proves that new webmail fields map to Webmail2* legacy fields.
-func TestWebmailLegacyConfigMappingNew(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "new.json")
+// TestWebmailConfigMapping proves that webmail fields map to Config.
+func TestWebmailConfigMapping(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "webmail.json")
 	doc := `{"database_dsn":"d","data_dir":"/x","webmail_addr":":8080","webmail_secret":"s2","webmail_dist":"/dist",
 	          "health_addrs":{"webmail":"127.0.0.1:8704"}}`
 	if err := os.WriteFile(p, []byte(doc), 0o600); err != nil {
@@ -469,12 +449,12 @@ func TestWebmailLegacyConfigMappingNew(t *testing.T) {
 	}
 	c, err := Load(p)
 	if err != nil {
-		t.Fatalf("Load new config: %v", err)
+		t.Fatalf("Load config: %v", err)
 	}
-	if c.Webmail2Secret != "s2" || c.Webmail2Dist != "/dist" || c.Webmail2Addr != ":8080" {
-		t.Fatalf("new mapping failed: %+v", c)
+	if c.WebmailSecret != "s2" || c.WebmailDist != "/dist" || c.WebmailAddr != ":8080" {
+		t.Fatalf("mapping failed: %+v", c)
 	}
-	if got := c.HealthAddrFor("webmail2"); got != "127.0.0.1:8704" {
-		t.Fatalf("HealthAddrFor(webmail2) = %q, want 127.0.0.1:8704", got)
+	if got := c.HealthAddrFor("webmail"); got != "127.0.0.1:8704" {
+		t.Fatalf("HealthAddrFor(webmail) = %q, want 127.0.0.1:8704", got)
 	}
 }

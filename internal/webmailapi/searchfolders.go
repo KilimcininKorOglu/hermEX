@@ -36,7 +36,7 @@ type searchFolderJSON struct {
 
 // legacySearchFoldersKey is the settings key saved searches were kept under
 // before they became store search folders.
-const legacySearchFoldersKey = "webmail2SearchFolders"
+const legacySearchFoldersKey = "webmailSearchFolders"
 
 // errBadSearchFolder reports a saved search naming a folder the mailbox lacks.
 var errBadSearchFolder = errors.New("webmailapi: saved search names an unknown folder")

@@ -60,9 +60,9 @@ func TestAnEditOverAnUndecodableSettingIsRefused(t *testing.T) {
 	}{
 		{"signatures", http.MethodPost, "/api/v1/signatures", `{"name":"New","body":"<p>x</p>"}`},
 		{"signatures", http.MethodDelete, "/api/v1/signatures?name=Work", ""},
-		{"webmail2Templates", http.MethodPost, "/api/v1/templates", `{"name":"T","subject":"s","body":"b"}`},
-		{"webmail2Filters", http.MethodPost, "/api/v1/filters", `{"name":"F","enabled":false,"conditions":[],"actions":[]}`},
-		{"webmail2FavoriteFolders", http.MethodPost, "/api/v1/favorites/toggle", `{"id":"inbox"}`},
+		{"webmailTemplates", http.MethodPost, "/api/v1/templates", `{"name":"T","subject":"s","body":"b"}`},
+		{"webmailFilters", http.MethodPost, "/api/v1/filters", `{"name":"F","enabled":false,"conditions":[],"actions":[]}`},
+		{"webmailFavoriteFolders", http.MethodPost, "/api/v1/favorites/toggle", `{"id":"inbox"}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.method+" "+tc.key, func(t *testing.T) {
@@ -81,9 +81,9 @@ func TestAnEditOverAnUndecodableSettingIsRefused(t *testing.T) {
 func TestAReadOfAnUndecodableListIsAnError(t *testing.T) {
 	for _, tc := range []struct{ key, path string }{
 		{"signatures", "/api/v1/signatures"},
-		{"webmail2Templates", "/api/v1/templates"},
-		{"webmail2Filters", "/api/v1/filters"},
-		{"webmail2FavoriteFolders", "/api/v1/favorites"},
+		{"webmailTemplates", "/api/v1/templates"},
+		{"webmailFilters", "/api/v1/filters"},
+		{"webmailFavoriteFolders", "/api/v1/favorites"},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			do, dir := corruptHarness(t)

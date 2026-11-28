@@ -12,11 +12,11 @@ import (
 // favoritesKey is the PrWebmailSettings blob key holding the user's pinned
 // favourite folders, each by its folder slug (slugOf), so a rename keeps the pin
 // and two folders of one name are two different pins.
-const favoritesKey = "webmail2FavoriteFolders"
+const favoritesKey = "webmailFavoriteFolders"
 
 // legacyFavoritesKey held the pins by display name before folders were addressed
 // by id. It is read once, converted into favoritesKey and removed.
-const legacyFavoritesKey = "webmail2Favorites"
+const legacyFavoritesKey = "webmailFavorites"
 
 // favoritesLoad is the pinned folder slugs and whether loading them rewrote m.
 type favoritesLoad struct {

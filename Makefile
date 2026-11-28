@@ -111,8 +111,6 @@ package: build spa
 			cp $(BIN)/$$os-$$arch/$$c $$stage/bin/$$dst || exit 1; \
 		done && \
 		cp -R internal/webmail/dist $$stage/webmail && \
-		ln -s webmail $$stage/webmail2 && \
-		ln -s hermex-webmail $$stage/bin/hermex-webmail2 && \
 		cp install.sh VERSION $$stage/ && \
 		echo "$(BUILD_ID)" > $$stage/BUILD && \
 		for s in $(SCHEMA_SETS); do \

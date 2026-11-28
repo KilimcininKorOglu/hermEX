@@ -24,9 +24,9 @@ func corruptHarness(t *testing.T) (func(method, target, body string) *httptest.R
 		t.Fatal(err)
 	}
 	m := map[string]json.RawMessage{
-		"webmail2Favorites": json.RawMessage(`["Project X","Project Y"]`),
-		"categories":        json.RawMessage(`[{"name":"Red","color":"#e7a1a2"}]`),
-		"signatures":        json.RawMessage(`[{"id":"a","name":"Work","html":"<p>hi</p>"}]`),
+		"webmailFavorites": json.RawMessage(`["Project X","Project Y"]`),
+		"categories":       json.RawMessage(`[{"name":"Red","color":"#e7a1a2"}]`),
+		"signatures":       json.RawMessage(`[{"id":"a","name":"Work","html":"<p>hi</p>"}]`),
 	}
 	if err := saveSharedSettings(st, m); err != nil {
 		t.Fatal(err)
@@ -71,7 +71,7 @@ func corruptTheBlob(t *testing.T, dir string) {
 }
 
 // truncatedBlob is the settings text a half-written save leaves.
-const truncatedBlob = `{"webmail2Favorites": ["Project X"`
+const truncatedBlob = `{"webmailFavorites": ["Project X"`
 
 // storedBlob reads the settings blob's raw text straight from the store.
 func storedBlob(t *testing.T, dir string) string {
@@ -123,7 +123,7 @@ func TestAWriteOnAReadableBlobStillSaves(t *testing.T) {
 		t.Fatalf("save = %d: %s", rec.Code, rec.Body.String())
 	}
 	keys := storedKeys(t, dir)
-	for _, want := range []string{"webmail2Favorites", "categories", "signatures"} {
+	for _, want := range []string{"webmailFavorites", "categories", "signatures"} {
 		found := false
 		for _, k := range keys {
 			if k == want {

@@ -157,7 +157,7 @@ npm run test:coverage   # vitest with coverage
 | EWS           | 8147 | 8080      |
 | MAPI/HTTP     | 8148 | 8080      |
 | Gateway (TLS) | 8149 | 8080      |
-| Webmail2      | 8450 | 8080      |
+| Webmail       | 8450 | 8080      |
 
 SMTP, POP3, IMAP and the gateway publish on every interface. Every other port,
 the database included, is published on the loopback interface only, so the dev

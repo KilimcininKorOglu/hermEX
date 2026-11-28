@@ -123,8 +123,8 @@ func TestLegacyFavoritesBecomeIDs(t *testing.T) {
 	fid, err := st.CreateFolder(nil, "Project X")
 	mustNoErr(t, "create Project X", err)
 	m := map[string]json.RawMessage{
-		legacyFavoritesKey:  json.RawMessage(`["Project X","inbox","Gone"]`),
-		"webmail2Unrelated": json.RawMessage(`{"keep":true}`),
+		legacyFavoritesKey: json.RawMessage(`["Project X","inbox","Gone"]`),
+		"webmailUnrelated": json.RawMessage(`{"keep":true}`),
 	}
 	mustNoErr(t, "write the legacy blob", saveSharedSettings(st, m))
 	mustClose(t, st)
@@ -141,7 +141,7 @@ func TestLegacyFavoritesBecomeIDs(t *testing.T) {
 	defer mustClose(t, st)
 	after, loaded := sharedSettings(st)
 	wantEq(t, "settings readable", loaded, true)
-	wantEq(t, "the unrelated key", string(after["webmail2Unrelated"]), `{"keep":true}`)
+	wantEq(t, "the unrelated key", string(after["webmailUnrelated"]), `{"keep":true}`)
 	if _, still := after[legacyFavoritesKey]; still {
 		t.Error("the legacy favourites key is still stored")
 	}

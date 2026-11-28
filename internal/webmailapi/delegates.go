@@ -33,7 +33,7 @@ type delegationJSON struct {
 // decode is an error, so an edit never saves over rows it could not read.
 func readDelegations(m map[string]json.RawMessage) ([]delegationJSON, error) {
 	var d []delegationJSON
-	err := decodeSetting(m, "webmail2Delegations", &d)
+	err := decodeSetting(m, "webmailDelegations", &d)
 	return d, err
 }
 
@@ -304,7 +304,7 @@ func saveDelegation(st *objectstore.Store, m map[string]json.RawMessage, d deleg
 		return grantsUnsaved(err), true
 	}
 	saved := slices.DeleteFunc(stored, func(o delegationJSON) bool { return strings.EqualFold(o.Grantee, d.Grantee) })
-	if err := putSetting(m, "webmail2Delegations", append(saved, d)); err != nil {
+	if err := putSetting(m, "webmailDelegations", append(saved, d)); err != nil {
 		return grantsUnsaved(err), true
 	}
 	return settingsFailure{}, false
@@ -333,7 +333,7 @@ func (s *Server) handleDeleteDelegation(w http.ResponseWriter, r *http.Request) 
 		if err := st.SetDelegateFolderRights(grantee, 0); err != nil {
 			return grantsUnsaved(err), false
 		}
-		if err := putSetting(m, "webmail2Delegations", slices.DeleteFunc(saved, func(d delegationJSON) bool { return strings.EqualFold(d.Grantee, grantee) })); err != nil {
+		if err := putSetting(m, "webmailDelegations", slices.DeleteFunc(saved, func(d delegationJSON) bool { return strings.EqualFold(d.Grantee, grantee) })); err != nil {
 			return grantsUnsaved(err), false
 		}
 		return map[string]bool{"ok": true}, true

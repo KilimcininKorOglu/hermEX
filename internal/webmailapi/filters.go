@@ -45,7 +45,7 @@ type filterJSON struct {
 // error, so an edit never saves over filters it could not read.
 func readFilters(m map[string]json.RawMessage) ([]filterJSON, error) {
 	var f []filterJSON
-	err := decodeSetting(m, "webmail2Filters", &f)
+	err := decodeSetting(m, "webmailFilters", &f)
 	return f, err
 }
 
@@ -64,7 +64,7 @@ func storeFilters(st *objectstore.Store, m map[string]json.RawMessage, f []filte
 		}
 		return err
 	}
-	return putSetting(m, "webmail2Filters", f)
+	return putSetting(m, "webmailFilters", f)
 }
 
 func (s *Server) handleGetFilters(w http.ResponseWriter, r *http.Request) {
@@ -75,7 +75,7 @@ func (s *Server) handleGetFilters(w http.ResponseWriter, r *http.Request) {
 		}
 		migrated := slugFilterTargets(st, f)
 		if migrated {
-			if err := putSetting(m, "webmail2Filters", f); err != nil {
+			if err := putSetting(m, "webmailFilters", f); err != nil {
 				return settingsUnsaved(err), false
 			}
 		}

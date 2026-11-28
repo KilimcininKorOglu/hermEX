@@ -38,7 +38,7 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: internal/webmail2/package-lock.json
+          cache-dependency-path: internal/webmail/package-lock.json
       - name: Check the tag names the release in VERSION
         run: |
           want="v$(cat VERSION)"

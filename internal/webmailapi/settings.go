@@ -19,7 +19,7 @@ import (
 )
 
 // sharedSettings reads the shared webmail settings blob (PrWebmailSettings) as a
-// generic object so webmail2 can update only the keys it owns without dropping
+// generic object so webmail can update only the keys it owns without dropping
 // fields the server-rendered webmail manages (composeFormat, density, ...). Both
 // clients share categories and signatures this way, the user's real settings,
 // not a per-client fork.
@@ -179,12 +179,12 @@ func (s *Server) withSettings(w http.ResponseWriter, r *http.Request, fn func(st
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// ---- Preferences (a UI-toggle map kept under webmail2's own key) ----
+// ---- Preferences (a UI-toggle map kept under webmail's own key) ----
 
 func (s *Server) handleGetPreferences(w http.ResponseWriter, r *http.Request) {
 	s.withSettings(w, r, func(_ *objectstore.Store, m map[string]json.RawMessage) (any, bool) {
 		prefs := map[string]bool{}
-		readSetting(m, "webmail2Preferences", &prefs)
+		readSetting(m, "webmailPreferences", &prefs)
 		return map[string]any{"preferences": prefs}, false
 	})
 }
@@ -196,7 +196,7 @@ func (s *Server) handlePutPreferences(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.withSettings(w, r, func(_ *objectstore.Store, m map[string]json.RawMessage) (any, bool) {
-		if err := putSetting(m, "webmail2Preferences", prefs); err != nil {
+		if err := putSetting(m, "webmailPreferences", prefs); err != nil {
 			return settingsUnsaved(err), false
 		}
 		return map[string]any{"preferences": prefs}, true
@@ -263,7 +263,7 @@ func defaultMailListColumns() mailListColumnsJSON {
 // first-then-last name order when none are stored.
 func readAppearanceSettings(m map[string]json.RawMessage) appearanceSettingsJSON {
 	a := appearanceSettingsJSON{Theme: "system", Language: "system", DateFormat: "iso", TimeFormat: "24", NameDisplay: "firstlast", ShortcutMode: "extended", IconSet: "breeze", FilePreview: true, PdfZoom: "page-width", InboxNavMode: "pagination", InboxPageSize: defaultInboxPageSize}
-	readSetting(m, "webmail2AppearanceSettings", &a)
+	readSetting(m, "webmailAppearanceSettings", &a)
 	return clampAppearance(a)
 }
 
@@ -363,7 +363,7 @@ func (s *Server) handlePutAppearanceSettings(w http.ResponseWriter, r *http.Requ
 			a.MailListColumns = in.MailListColumns
 		}
 		clamped := clampAppearance(a)
-		if err := putSetting(m, "webmail2AppearanceSettings", clamped); err != nil {
+		if err := putSetting(m, "webmailAppearanceSettings", clamped); err != nil {
 			return settingsUnsaved(err), false
 		}
 		// The stored blob holds the user's settings only; the operator's preview cap
@@ -393,13 +393,13 @@ func (s *Server) setOnboardedFlag(mailbox string, done bool) error {
 	return saveSharedSettings(st, m)
 }
 
-// handleResetSettings drops every webmail2-owned settings key (appearance,
+// handleResetSettings drops every webmail-owned settings key (appearance,
 // calendar, preferences) from the shared blob, leaving keys the server-rendered
 // webmail owns untouched. The next GET repopulates from defaults.
 func (s *Server) handleResetSettings(w http.ResponseWriter, r *http.Request) {
 	s.withSettings(w, r, func(_ *objectstore.Store, m map[string]json.RawMessage) (any, bool) {
 		for k := range m {
-			if strings.HasPrefix(k, "webmail2") {
+			if strings.HasPrefix(k, "webmail") {
 				delete(m, k)
 			}
 		}
@@ -429,7 +429,7 @@ type calendarSettingsJSON struct {
 // (showing all hours) when none are stored yet.
 func readCalendarSettings(m map[string]json.RawMessage) calendarSettingsJSON {
 	cs := calendarSettingsJSON{FirstDayOfWeek: 1, Resolution: 30, WorkDayStart: 9, WorkDayEnd: 18, ShowNonWorkingHours: true, WorkDays: []int{1, 2, 3, 4, 5}, DefaultDuration: 30, DefaultReminder: 15}
-	readSetting(m, "webmail2CalendarSettings", &cs)
+	readSetting(m, "webmailCalendarSettings", &cs)
 	clampCalendarSettings(&cs)
 	return cs
 }
@@ -492,7 +492,7 @@ func (s *Server) handlePutCalendarSettings(w http.ResponseWriter, r *http.Reques
 	}
 	clampCalendarSettings(&in)
 	s.withSettings(w, r, func(_ *objectstore.Store, m map[string]json.RawMessage) (any, bool) {
-		if err := putSetting(m, "webmail2CalendarSettings", in); err != nil {
+		if err := putSetting(m, "webmailCalendarSettings", in); err != nil {
 			return settingsUnsaved(err), false
 		}
 		return in, true
@@ -754,7 +754,7 @@ func (s *Server) handleDeleteSignature(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// ---- Templates (webmail2's own key) ----
+// ---- Templates (webmail's own key) ----
 
 type templateJSON struct {
 	Name    string `json:"name"`
@@ -767,7 +767,7 @@ type templateJSON struct {
 // decode is an error rather than an empty list an edit would save over.
 func readTemplates(m map[string]json.RawMessage) ([]templateJSON, error) {
 	var t []templateJSON
-	err := decodeSetting(m, "webmail2Templates", &t)
+	err := decodeSetting(m, "webmailTemplates", &t)
 	return t, err
 }
 
@@ -803,7 +803,7 @@ func (s *Server) handlePostTemplate(w http.ResponseWriter, r *http.Request) {
 		if !updated {
 			ts = append(ts, in)
 		}
-		if err := putSetting(m, "webmail2Templates", ts); err != nil {
+		if err := putSetting(m, "webmailTemplates", ts); err != nil {
 			return settingsUnsaved(err), false
 		}
 		return map[string]any{"template": in}, true
@@ -823,7 +823,7 @@ func (s *Server) handleDeleteTemplate(w http.ResponseWriter, r *http.Request) {
 				kept = append(kept, t)
 			}
 		}
-		if err := putSetting(m, "webmail2Templates", kept); err != nil {
+		if err := putSetting(m, "webmailTemplates", kept); err != nil {
 			return settingsUnsaved(err), false
 		}
 		return map[string]bool{"ok": true}, true
@@ -833,7 +833,7 @@ func (s *Server) handleDeleteTemplate(w http.ResponseWriter, r *http.Request) {
 // ---- Profile ----
 
 // userLocaleReader / userLocaleWriter are the narrow directory capabilities
-// webmail2 uses to read and persist the caller's OWN timezone + language locale
+// webmail uses to read and persist the caller's OWN timezone + language locale
 // (the users.timezone / users.lang columns). SQLDirectory satisfies both; when a
 // capability is absent the locale degrades to empty (follow-the-device) instead
 // of failing.

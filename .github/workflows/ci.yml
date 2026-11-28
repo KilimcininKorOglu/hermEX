@@ -106,7 +106,7 @@ jobs:
         run: make gate-host SHARD=3
 
   spa:
-    name: Webmail2 SPA (build + lint + typecheck + test)
+    name: Webmail SPA (build + lint + typecheck + test)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     defaults:

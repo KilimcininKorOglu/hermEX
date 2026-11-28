@@ -37,7 +37,7 @@ type pushStore interface {
 // the negligibly rare case where it is out of range.
 func vapidKeys(secret []byte) (public, private string, err error) {
 	for i := range byte(16) {
-		seed := sha256.Sum256(slices.Concat([]byte("webmail2-vapid-p256"), []byte{i}, secret))
+		seed := sha256.Sum256(slices.Concat([]byte("webmail-vapid-p256"), []byte{i}, secret))
 		priv, e := ecdh.P256().NewPrivateKey(seed[:])
 		if e == nil {
 			return base64.RawURLEncoding.EncodeToString(priv.PublicKey().Bytes()),

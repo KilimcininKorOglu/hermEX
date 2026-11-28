@@ -220,7 +220,7 @@ func sameSearch(t *testing.T, a, b searchFolderJSON) bool {
 func TestLegacySavedSearchesBecomeSearchFolders(t *testing.T) {
 	dir, st := savedSearchStore(t)
 	appendAt(t, st, int64(mapi.PrivateFIDInbox), "a@hermex.test", "invoice 7", "2026-03-01T10:00:00Z")
-	if err := st.SetWebmailSettings(`{"webmail2SearchFolders":[{"id":"ab12cd34","name":"Invoices","subject":"invoice"}],"theme":"dark"}`); err != nil {
+	if err := st.SetWebmailSettings(`{"webmailSearchFolders":[{"id":"ab12cd34","name":"Invoices","subject":"invoice"}],"theme":"dark"}`); err != nil {
 		t.Fatal(err)
 	}
 	mustClose(t, st)
