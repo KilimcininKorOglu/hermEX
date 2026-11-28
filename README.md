@@ -53,7 +53,7 @@ certificate store with optional ACME issuance (`internal/tlscert`).
 | Directory & auth  | `internal/directory` (MariaDB-backed), `internal/crypt` (password hashing), `internal/totp` (second factor), `internal/sendas` (which `From` a caller may use), `internal/ldapauth` + `internal/ldapsync` (AD/LDAP sync)                                                                              |
 | Notifications     | `internal/notify` (publisher/consumer) + `internal/notifyd` (SSE relay), a wake bus for IDLE/Ping/streaming across daemons                                                                                                                                                                            |
 | Platform          | `internal/config`, `internal/serve` (HTTP daemon base), `internal/lifecycle` (graceful shutdown), `internal/logging` (Mongo sink), `internal/health`, `internal/migrate` (schema runner), `internal/buildinfo` (source stamp), test support `internal/tlstest` + `internal/avtest`                    |
-| Web & admin       | `internal/webmail2` (React SPA) + `internal/webmail2api`, `internal/admin` (operator panel), `internal/gateway` (single-FQDN front door)                                                                                                                                                              |
+| Web & admin       | `internal/webmail` (React SPA) + `internal/webmailapi`, `internal/admin` (operator panel), `internal/gateway` (single-FQDN front door)                                                                                                                                                              |
 
 ## Development
 
@@ -65,7 +65,7 @@ Run `make gate` locally before every commit.
 CI (`.github/workflows/ci.yml`) runs on every push to `main` and every pull
 request. Two jobs block: the Go gate (`make gate-host`, the same fmt-check, vet
 and test on the runner's toolchain, with MariaDB and MongoDB as service
-containers) and the webmail2 SPA checks (build, lint, typecheck, test).
+containers) and the webmail SPA checks (build, lint, typecheck, test).
 golangci-lint and the dependency audit run beside them as reports that never
 fail the build. The live clamd test skips in CI.
 
@@ -119,16 +119,16 @@ clamd are reached through `HERMEX_TEST_MYSQL_DSN`, `HERMEX_TEST_MONGO_URI` and
 the S/MIME interop tests need `openssl` on PATH. The dev image asserts openssl at
 build time, so those four tests always run under `make gate`.
 
-### Webmail2 SPA
+### Webmail SPA
 
-The webmail2 service serves a **prebuilt** React bundle from
-`internal/webmail2/dist/` (bind-mounted into the container); the Go image does
+The webmail service serves a **prebuilt** React bundle from
+`internal/webmail/dist/` (bind-mounted into the container); the Go image does
 not run Vite, and `make gate` never touches the frontend. After changing
-`internal/webmail2/src/`, rebuild the bundle on the host, and the running
+`internal/webmail/src/`, rebuild the bundle on the host, and the running
 container serves it on the next request:
 
 ```sh
-cd internal/webmail2
+cd internal/webmail
 npm run build           # regenerate dist/
 npm run dev             # Vite dev server with hot reload
 npm run preview         # serve the built bundle locally
@@ -139,11 +139,11 @@ npm run test:watch      # vitest in watch mode
 npm run test:coverage   # vitest with coverage
 ```
 
-`make rebuild SVC=webmail2` rebuilds only the Go backend, not the bundle.
+`make rebuild SVC=webmail` rebuilds only the Go backend, not the bundle.
 
 ### Service ports
 
-`make up` exposes the 8140-8149 host block; webmail2 runs alongside at 8450.
+`make up` exposes the 8140-8149 host block; webmail runs alongside at 8450.
 
 | Service       | Host | Container |
 |---------------|------|-----------|
@@ -391,7 +391,7 @@ admin panel, not on the command line.
 
 | Path        | Purpose                                                                                                                                                                                                                     |
 |-------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `cmd/`      | Service executables (mta, imap, pop3, webmail2, dav, activesync, ews, mapihttp, gateway, notify, admin, fetchmail, antispam-bootstrap, antispam-rules) and `healthcheck`, the probe binary every container healthcheck runs |
+| `cmd/`      | Service executables (mta, imap, pop3, webmail, dav, activesync, ews, mapihttp, gateway, notify, admin, fetchmail, antispam-bootstrap, antispam-rules) and `healthcheck`, the probe binary every container healthcheck runs |
 | `internal/` | Shared libraries: MAPI core, mailbox store, format conversion, protocol servers, mail flow, filtering, security/TLS, directory, notifications, platform                                                                     |
 | `docker/`   | Dev and service container images                                                                                                                                                                                            |
 

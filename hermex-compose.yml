@@ -19,7 +19,7 @@ name: hermex
 # at most that one container, not the host and every service beside it, including
 # the database each of them needs to authenticate anyone at all. The ceilings are
 # sized well above a normal working set; the ones that stream whole messages (mta,
-# imap, webmail2) get the larger share. The third-party images are deliberately
+# imap, webmail) get the larger share. The third-party images are deliberately
 # left alone: clamav in particular holds its whole signature database in memory,
 # and guessing a limit for it would break scanning rather than protect anything.
 x-hermex-build: &hermex-build
@@ -253,11 +253,11 @@ services:
       start_period: 20s
     restart: unless-stopped
 
-  # webmail2: the React SPA + its /api/v1 JSON API. The built SPA (dist) is
+  # webmail: the React SPA + its /api/v1 JSON API. The built SPA (dist) is
   # bind-mounted and served same-origin with the API. It is the web UI the
   # gateway proxies at the front-door root.
-  webmail2:
-    container_name: hermex-webmail2
+  webmail:
+    container_name: hermex-webmail
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -267,12 +267,12 @@ services:
     # bind-mounted mail data stays writable; 65532 is the image default.
     user: "${HERMEX_UID:-65532}:${HERMEX_GID:-65532}"
     build: *hermex-build
-    command: ["/usr/local/bin/hermex-webmail2", "-config", "/config/config.json"]
+    command: ["/usr/local/bin/hermex-webmail", "-config", "/config/config.json"]
     volumes:
       - ./docker-data/mailboxes:/data/mailboxes
       - ./docker-data/config.json:/config/config.json:ro
-      - ./internal/webmail2/dist:/webmail2-dist:ro
-      - ./docker-data/spill/webmail2:/data/logspill
+      - ./internal/webmail/dist:/webmail-dist:ro
+      - ./docker-data/spill/webmail:/data/logspill
     ports:
       - "127.0.0.1:8450:8080"
     depends_on:
@@ -546,7 +546,7 @@ services:
         condition: service_healthy
       dav:
         condition: service_healthy
-      webmail2:
+      webmail:
         condition: service_healthy
     mem_limit: 512m
     cpus: "2.0"

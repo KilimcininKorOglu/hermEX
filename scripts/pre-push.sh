@@ -59,12 +59,12 @@ if [ -n "$go_files" ]; then
   echo "✓ Go vet passed"
 fi
 
-# 3. Webmail2 SPA checks if any webmail2 source changed
-spa_files=$(echo "$changed_files" | grep '^internal/webmail2/src/' || true)
+# 3. Webmail SPA checks if any webmail source changed
+spa_files=$(echo "$changed_files" | grep '^internal/webmail/src/' || true)
 if [ -n "$spa_files" ]; then
   echo "==> Running SPA fast lint & typecheck..."
   (
-    cd internal/webmail2
+    cd internal/webmail
     npm run lint
     npm run typecheck
   )

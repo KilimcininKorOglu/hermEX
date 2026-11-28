@@ -14,11 +14,11 @@ func TestSignInBadgeStylesAreShared(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read the embedded admin copy: %v", err)
 	}
-	webmail, err := os.ReadFile("../webmail2/src/styles/badge.css")
+	webmail, err := os.ReadFile("../webmail/src/styles/badge.css")
 	if err != nil {
 		t.Fatalf("read the webmail copy: %v", err)
 	}
 	if !bytes.Equal(admin, webmail) {
-		t.Fatal("internal/admin/static/badge.css and internal/webmail2/src/styles/badge.css differ; copy one over the other")
+		t.Fatal("internal/admin/static/badge.css and internal/webmail/src/styles/badge.css differ; copy one over the other")
 	}
 }

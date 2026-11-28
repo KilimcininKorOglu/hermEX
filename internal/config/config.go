@@ -24,9 +24,11 @@ type Config struct {
 	POP3Addr       string   `json:"pop3_addr"`       // POP3 listen address (default ":110")
 	IMAPAddr       string   `json:"imap_addr"`       // IMAP listen address (default ":143")
 	WebmailAddr    string   `json:"webmail_addr"`    // webmail HTTP listen address (default ":8080")
-	Webmail2Addr   string   `json:"webmail2_addr"`   // webmail2 (SPA) HTTP listen address (default ":8080")
-	Webmail2Secret string   `json:"webmail2_secret"` // signing key for webmail2 session cookies; required to serve webmail2
-	Webmail2Dist   string   `json:"webmail2_dist"`   // filesystem path to the built webmail2 SPA (dist) directory to serve
+	Webmail2Addr   string   `json:"webmail2_addr"`   // legacy webmail2 HTTP listen address (default ":8080")
+	WebmailSecret  string   `json:"webmail_secret"`  // signing key for webmail session cookies; required to serve webmail
+	Webmail2Secret string   `json:"webmail2_secret"` // legacy alias for webmail_secret
+	WebmailDist    string   `json:"webmail_dist"`    // filesystem path to the built webmail SPA (dist) directory to serve
+	Webmail2Dist   string   `json:"webmail2_dist"`   // legacy alias for webmail_dist
 	DAVAddr        string   `json:"dav_addr"`        // CalDAV/CardDAV HTTP listen address (default ":8080")
 	ActiveSyncAddr string   `json:"activesync_addr"` // ActiveSync HTTP listen address (default ":8080")
 	EWSAddr        string   `json:"ews_addr"`        // EWS (Exchange Web Services) HTTP listen address (default ":8080")
@@ -112,18 +114,38 @@ const PlaceholderSecret = "REPLACE_WITH_A_LONG_RANDOM_STRING"
 // checkSecrets rejects any secret left at the template placeholder, naming the
 // field so the operator knows which one to generate.
 func (c *Config) checkSecrets() error {
-	for field, value := range map[string]string{
-		"webmail2_secret": c.Webmail2Secret,
-		"admin_secret":    c.AdminSecret,
-		"key_secret":      c.KeySecret,
-		"digest_secret":   c.DigestSecret,
-		"notify_secret":   c.NotifySecret,
+	for _, entry := range []struct {
+		field string
+		value string
+	}{
+		{"webmail_secret", c.WebmailSecret},
+		{"webmail2_secret", c.Webmail2Secret},
+		{"admin_secret", c.AdminSecret},
+		{"key_secret", c.KeySecret},
+		{"digest_secret", c.DigestSecret},
+		{"notify_secret", c.NotifySecret},
 	} {
-		if value == PlaceholderSecret {
-			return fmt.Errorf("config: %s is still the example placeholder; generate one with: openssl rand -hex 32", field)
+		if entry.value == PlaceholderSecret {
+			return fmt.Errorf("config: %s is still the example placeholder; generate one with: openssl rand -hex 32", entry.field)
 		}
 	}
 	return nil
+}
+
+func syncFieldAliases(primary, alias *string) {
+	if *primary == "" && *alias != "" {
+		*primary = *alias
+	} else if *alias == "" && *primary != "" {
+		*alias = *primary
+	}
+}
+
+// normalize maps between webmail and legacy webmail2 configuration fields so either
+// naming works interchangeably across all daemons and config versions.
+func (c *Config) normalize() {
+	syncFieldAliases(&c.WebmailAddr, &c.Webmail2Addr)
+	syncFieldAliases(&c.WebmailSecret, &c.Webmail2Secret)
+	syncFieldAliases(&c.WebmailDist, &c.Webmail2Dist)
 }
 
 func Load(path string) (*Config, error) {
@@ -136,14 +158,15 @@ func Load(path string) (*Config, error) {
 	if err := json.Unmarshal(data, &c); err != nil {
 		return nil, fmt.Errorf("config: %w", err)
 	}
+	if err := c.checkSecrets(); err != nil {
+		return nil, err
+	}
+	c.normalize()
 	if c.DatabaseDSN == "" {
 		return nil, fmt.Errorf("config: database_dsn is required")
 	}
 	if c.DataDir == "" {
 		return nil, fmt.Errorf("config: data_dir is required")
-	}
-	if err := c.checkSecrets(); err != nil {
-		return nil, err
 	}
 	return &c, nil
 }
@@ -177,6 +200,16 @@ func (c *Config) TLSConfig() (*tls.Config, error) {
 func (c *Config) HealthAddrFor(daemon string) string {
 	if addr, ok := c.HealthAddrs[daemon]; ok {
 		return addr
+	}
+	switch daemon {
+	case "webmail":
+		if addr, ok := c.HealthAddrs["webmail2"]; ok {
+			return addr
+		}
+	case "webmail2":
+		if addr, ok := c.HealthAddrs["webmail"]; ok {
+			return addr
+		}
 	}
 	return c.HealthAddr
 }

@@ -53,7 +53,7 @@ readonly DAEMONS=(
 	"mta|hermex-mta||bind|8701"
 	"imap|hermex-imap||bind|8702"
 	"pop3|hermex-pop3||bind|8703"
-	"webmail2|hermex-webmail2|||8704"
+	"webmail|hermex-webmail|||8704"
 	"dav|hermex-dav|||8705"
 	"activesync|hermex-activesync|||8706"
 	"ews|hermex-ews|||8707"
@@ -350,7 +350,7 @@ write_config() {
   "imaps_addr": ":993",
   "gateway_addr": ":443",
   "gateway_http_addr": ":80",
-  "webmail2_addr": "127.0.0.1:8601",
+  "webmail_addr": "127.0.0.1:8601",
   "dav_addr": "127.0.0.1:8602",
   "activesync_addr": "127.0.0.1:8603",
   "ews_addr": "127.0.0.1:8604",
@@ -367,7 +367,7 @@ write_config() {
   "gateway_backend_admin": "https://127.0.0.1:8608",
   "admin_hostname": "${ADMIN_HOST}",
   "notify_url": "https://127.0.0.1:8607",
-  "webmail2_dist": "${PREFIX}/current/webmail2",
+  "webmail_dist": "${PREFIX}/current/webmail",
   "acme_storage": "${STATE}/acme",
   "mongo_uri": "$(mongo_uri)",
   "log_database": "hermex",
@@ -375,7 +375,7 @@ write_config() {
   "clamd_addr": "unix://$(clamd_socket)",
   "health_addrs": {$(health_addrs_json)
   },
-  "webmail2_secret": "$(random_secret)",
+  "webmail_secret": "$(random_secret)",
   "admin_secret": "$(random_secret)",
   "key_secret": "$(random_secret)",
   "digest_secret": "$(random_secret)",
@@ -763,6 +763,12 @@ cmd_update() {
 		return 0
 	fi
 	place_release "$new"
+	# Clean up deprecated hermex-webmail2.service if upgrading from older release.
+	if [[ -f /etc/systemd/system/hermex-webmail2.service ]]; then
+		systemctl stop hermex-webmail2.service 2>/dev/null || true
+		systemctl disable hermex-webmail2.service 2>/dev/null || true
+		rm -f /etc/systemd/system/hermex-webmail2.service
+	fi
 	write_units
 	# An install made before the journal was kept on disk gets it on its next update.
 	persistent_journal

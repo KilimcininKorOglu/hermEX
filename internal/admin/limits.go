@@ -18,7 +18,7 @@ import (
 	"hermex/internal/objectstore"
 	"hermex/internal/pop3"
 	"hermex/internal/smtp"
-	"hermex/internal/webmail2api"
+	"hermex/internal/webmailapi"
 )
 
 // The page shows each daemon's own built-in cap until an operator saves one, read
@@ -29,7 +29,7 @@ const (
 	defaultActiveSyncRequestMB = activesync.DefaultMaxRequestBody >> 20
 	defaultDAVICalMB           = dav.DefaultMaxICal >> 20
 	defaultDAVVCardMB          = dav.DefaultMaxVCard >> 20
-	defaultWebmailRequestMB    = webmail2api.DefaultMaxRequestBody >> 20
+	defaultWebmailRequestMB    = webmailapi.DefaultMaxRequestBody >> 20
 	defaultMapiRequestMB       = mapihttp.DefaultMaxRequestBody >> 20
 	// defaultMapiUploadMB mirrors the object store's built-in cap on one message a
 	// MAPI client uploads across many requests.
@@ -37,9 +37,9 @@ const (
 	// defaultFreeBusyTargets is a count, not a size: how many mailboxes one
 	// availability request may fan out to. It mirrors each daemon's built-in value.
 	defaultFreeBusyTargets = ews.DefaultFreeBusyTargets
-	// defaultWebmailPreviewMB is webmail2api's built-in inline-preview cap: the
+	// defaultWebmailPreviewMB is webmailapi's built-in inline-preview cap: the
 	// largest attachment the message view previews without being asked.
-	defaultWebmailPreviewMB = webmail2api.DefaultMaxPreviewBytes >> 20
+	defaultWebmailPreviewMB = webmailapi.DefaultMaxPreviewBytes >> 20
 	// defaultEWSSubscriptionTimeoutMin is a duration in minutes, not a size: how
 	// long an EWS notification subscription may stay unused before the server drops
 	// it.

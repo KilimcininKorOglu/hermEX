@@ -36,7 +36,8 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
  && go build -trimpath -ldflags "$LDFLAGS" -o /out/hermex-mta ./cmd/mta \
  && go build -trimpath -ldflags "$LDFLAGS" -o /out/hermex-pop3 ./cmd/pop3 \
  && go build -trimpath -ldflags "$LDFLAGS" -o /out/hermex-imap ./cmd/imap \
- && go build -trimpath -ldflags "$LDFLAGS" -o /out/hermex-webmail2 ./cmd/webmail2 \
+ && go build -trimpath -ldflags "$LDFLAGS" -o /out/hermex-webmail ./cmd/webmail \
+ && ln -s hermex-webmail /out/hermex-webmail2 \
  && go build -trimpath -ldflags "$LDFLAGS" -o /out/hermex-dav ./cmd/dav \
  && go build -trimpath -ldflags "$LDFLAGS" -o /out/hermex-admin ./cmd/admin \
  && go build -trimpath -ldflags "$LDFLAGS" -o /out/hermex-activesync ./cmd/activesync \

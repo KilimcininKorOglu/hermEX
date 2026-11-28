@@ -21,7 +21,7 @@ BIN     := bin
 # The only platforms hermEX is built for. Pure Go (no cgo), so both cross-compile
 # from any host; a host-architecture binary (darwin on a Mac) is never produced.
 PLATFORMS := linux/amd64 linux/arm64
-CMDS    := mta imap pop3 webmail2 dav activesync ews mapihttp gateway notify admin fetchmail antispam-bootstrap antispam-rules
+CMDS    := mta imap pop3 webmail dav activesync ews mapihttp gateway notify admin fetchmail antispam-bootstrap antispam-rules
 
 # Source state stamped into every binary this Makefile builds, and into every
 # container image it builds through compose. The images build from a context with
@@ -80,9 +80,9 @@ build:
 	done
 	@echo "built $(words $(CMDS)) binaries for $(PLATFORMS) -> $(BIN)/"
 
-## spa: build the webmail2 SPA bundle into internal/webmail2/dist (host node; prebuild runs npm ci)
+## spa: build the webmail SPA bundle into internal/webmail/dist (host node; prebuild runs npm ci)
 spa:
-	cd internal/webmail2 && npm run build
+	cd internal/webmail && npm run build
 
 # Release archives: one per platform, each holding a hermex/ directory with the
 # binaries named as installed (hermex-<command>; mapihttp is hermex-mapi, as in
@@ -110,7 +110,9 @@ package: build spa
 			dst=hermex-$$c; [ $$c = mapihttp ] && dst=hermex-mapi; \
 			cp $(BIN)/$$os-$$arch/$$c $$stage/bin/$$dst || exit 1; \
 		done && \
-		cp -R internal/webmail2/dist $$stage/webmail2 && \
+		cp -R internal/webmail/dist $$stage/webmail && \
+		ln -s webmail $$stage/webmail2 && \
+		ln -s hermex-webmail $$stage/bin/hermex-webmail2 && \
 		cp install.sh VERSION $$stage/ && \
 		echo "$(BUILD_ID)" > $$stage/BUILD && \
 		for s in $(SCHEMA_SETS); do \
@@ -212,7 +214,7 @@ audit-go: require-govulncheck
 	govulncheck ./internal/... ./cmd/...
 
 audit-npm:
-	cd internal/webmail2 && npm audit
+	cd internal/webmail && npm audit
 
 # Report the missing tool and how to get it, matching require-golangci-lint.
 require-govulncheck:
@@ -245,7 +247,7 @@ down:
 images:
 	$(COMPOSE) build
 
-## rebuild: rebuild and restart a single service, e.g. make rebuild SVC=webmail2
+## rebuild: rebuild and restart a single service, e.g. make rebuild SVC=webmail
 rebuild:
 	@test -n "$(SVC)" || { echo "set SVC=<service>"; exit 2; }
 	$(COMPOSE) build $(SVC) && $(COMPOSE) up -d --no-deps $(SVC)
@@ -337,7 +339,7 @@ version:
 # steps. A new number must be a plain x.y.z above the current one with no tag yet,
 # and its patch is a single digit: x.y.9 is followed by x.(y+1).0.
 # If a step fails after VERSION was written, `git restore VERSION
-# internal/webmail2/package.json internal/webmail2/package-lock.json` undoes it.
+# internal/webmail/package.json internal/webmail/package-lock.json` undoes it.
 release:
 	@echo "$(VERSION)" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.[0-9]$$' || \
 		{ echo "set VERSION=x.y.z (a plain release number, no v prefix, patch 0-9)"; exit 2; }
@@ -346,7 +348,7 @@ release:
 		echo "VERSION=$(VERSION) is not above the current $$cur"; exit 2; fi
 	@! git rev-parse -q --verify "refs/tags/v$(VERSION)" >/dev/null || { echo "tag v$(VERSION) already exists"; exit 2; }
 	@printf '%s\n' "$(VERSION)" > VERSION
-	cd internal/webmail2 && npm version "$(VERSION)" --no-git-tag-version --allow-same-version
+	cd internal/webmail && npm version "$(VERSION)" --no-git-tag-version --allow-same-version
 	$(MAKE) --no-print-directory test-host PKG=./internal/buildinfo RUN=TestVersionFileIsTheOneReleaseNumber
 	@echo "release number set to $(VERSION); next: CHANGELOG.md, commit, tag v$(VERSION)"
 

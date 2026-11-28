@@ -19,7 +19,7 @@ func TestResolveGatewayDefaults(t *testing.T) {
 		backendEws:        "http://ews:8080",
 		backendActiveSync: "http://activesync:8080",
 		backendDav:        "http://dav:8080",
-		backendWebmail:    "http://webmail2:8080",
+		backendWebmail:    "http://webmail:8080",
 		backendMta:        "http://mta:8080",
 		backendAdmin:      "https://admin:8081",
 		// No admin host name: the panel is not on the front door unless the

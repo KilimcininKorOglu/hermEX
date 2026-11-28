@@ -438,3 +438,43 @@ func TestExampleConfigIsRefused(t *testing.T) {
 		t.Error("the refused example config still returned a config")
 	}
 }
+
+// TestWebmailLegacyConfigMappingLegacy proves that legacy webmail2 fields map to Webmail* fields.
+func TestWebmailLegacyConfigMappingLegacy(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "legacy.json")
+	doc := `{"database_dsn":"d","data_dir":"/x","webmail2_addr":":8080","webmail2_secret":"s1","webmail2_dist":"/dist",
+	          "health_addrs":{"webmail2":"127.0.0.1:8704"}}`
+	if err := os.WriteFile(p, []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(p)
+	if err != nil {
+		t.Fatalf("Load legacy config: %v", err)
+	}
+	if c.WebmailSecret != "s1" || c.WebmailDist != "/dist" || c.WebmailAddr != ":8080" {
+		t.Fatalf("legacy mapping failed: %+v", c)
+	}
+	if got := c.HealthAddrFor("webmail"); got != "127.0.0.1:8704" {
+		t.Fatalf("HealthAddrFor(webmail) = %q, want 127.0.0.1:8704", got)
+	}
+}
+
+// TestWebmailLegacyConfigMappingNew proves that new webmail fields map to Webmail2* legacy fields.
+func TestWebmailLegacyConfigMappingNew(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "new.json")
+	doc := `{"database_dsn":"d","data_dir":"/x","webmail_addr":":8080","webmail_secret":"s2","webmail_dist":"/dist",
+	          "health_addrs":{"webmail":"127.0.0.1:8704"}}`
+	if err := os.WriteFile(p, []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(p)
+	if err != nil {
+		t.Fatalf("Load new config: %v", err)
+	}
+	if c.Webmail2Secret != "s2" || c.Webmail2Dist != "/dist" || c.Webmail2Addr != ":8080" {
+		t.Fatalf("new mapping failed: %+v", c)
+	}
+	if got := c.HealthAddrFor("webmail2"); got != "127.0.0.1:8704" {
+		t.Fatalf("HealthAddrFor(webmail2) = %q, want 127.0.0.1:8704", got)
+	}
+}

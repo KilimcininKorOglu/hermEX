@@ -37,7 +37,7 @@ linters:
         - (*hermex/internal/publicfolder.Store).Close
   exclusions:
     paths:
-      - internal/webmail2/node_modules
+      - internal/webmail/node_modules
       - docker-data
     rules:
       # Deferred teardown, matched on the call itself rather than by listing every
@@ -57,5 +57,5 @@ linters:
 formatters:
   exclusions:
     paths:
-      - internal/webmail2/node_modules
+      - internal/webmail/node_modules
       - docker-data

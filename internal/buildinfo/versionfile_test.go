@@ -30,7 +30,7 @@ func TestVersionFileIsTheOneReleaseNumber(t *testing.T) {
 	var pkg struct {
 		Version string `json:"version"`
 	}
-	readJSON(t, "../webmail2/package.json", &pkg)
+	readJSON(t, "../webmail/package.json", &pkg)
 	if pkg.Version != want {
 		t.Errorf("package.json version = %q, want %q from VERSION", pkg.Version, want)
 	}
@@ -41,7 +41,7 @@ func TestVersionFileIsTheOneReleaseNumber(t *testing.T) {
 			Version string `json:"version"`
 		} `json:"packages"`
 	}
-	readJSON(t, "../webmail2/package-lock.json", &lock)
+	readJSON(t, "../webmail/package-lock.json", &lock)
 	if lock.Version != want || lock.Packages[""].Version != want {
 		t.Errorf("package-lock.json versions = %q and %q, want %q from VERSION", lock.Version, lock.Packages[""].Version, want)
 	}
