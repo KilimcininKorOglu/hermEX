@@ -4,6 +4,23 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.6] - 2026-11-29
+
+### Added
+- Sharded the Go test gate into three parallel suites in continuous integration, running MariaDB and MongoDB service containers on tmpfs RAM disks and cutting run times by over 40%.
+- Added a fast local pre-push verification hook validating formatting, vet, and webmail lint and typecheck under nine seconds.
+- Integrated oxlint and Vitest shared test environments for the webmail client, reducing lint times to 14 milliseconds and test runs to two seconds.
+
+### Changed
+- Preserved system journal logs across installation reboots.
+- Modernized string slicing across antispam, mail transfer, and webmail APIs to use strings.Cut and strings.SplitSeq with zero discarded values.
+
+### Fixed
+- Fixed an unused exception identifier in webmail permanent trash deletion.
+- Enforced strict refusal checks across mailbox sync to reject synchronization of folders not present in the store.
+- Recorded failures when updating contact picture, category, and flag metadata in webmail.
+- Prevented property modifications on nonexistent messages in the mailbox store.
+
 ## [0.3.5] - 2026-11-26
 
 ### Added
