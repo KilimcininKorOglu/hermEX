@@ -17,7 +17,11 @@ import (
 // nowhere left to put them. Both the batching and the store goroutine spill, so
 // spillMu keeps their appends whole and apart from the replay's hand-off.
 func (s *MongoSink) spill(events []Event) {
-	if s.spillPath == "" || len(events) == 0 {
+	if len(events) == 0 {
+		return
+	}
+	if s.spillPath == "" {
+		s.dropped.Add(uint64(len(events)))
 		return
 	}
 	s.spillMu.Lock()
