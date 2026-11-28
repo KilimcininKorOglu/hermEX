@@ -438,8 +438,8 @@ func compileBodyRegex(s string) (*regexp.Regexp, bool) {
 // modifiers request is approximated by matching the raw header value, which is
 // adequate for the rule subset and never over-matches.
 func normHeaderName(h string) string {
-	if i := strings.IndexByte(h, ':'); i >= 0 {
-		return h[:i]
+	if before, after, found := strings.Cut(h, ":"); found && len(after) >= 0 {
+		return before
 	}
 	return h
 }

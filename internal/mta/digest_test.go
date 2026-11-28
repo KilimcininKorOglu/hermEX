@@ -96,11 +96,10 @@ func inboxRaw(t *testing.T, maildir string, want int) []byte {
 func decodeBody(t *testing.T, raw []byte) string {
 	t.Helper()
 	s := string(raw)
-	i := strings.Index(s, "\r\n\r\n")
-	if i < 0 {
+	head, body, found := strings.Cut(s, "\r\n\r\n")
+	if !found || len(head) == 0 {
 		t.Fatal("digest has no body separator")
 	}
-	body := s[i+len("\r\n\r\n"):]
 	dec, err := io.ReadAll(quotedprintable.NewReader(strings.NewReader(body)))
 	if err != nil {
 		t.Fatal(err)
@@ -111,11 +110,10 @@ func decodeBody(t *testing.T, raw []byte) string {
 // firstToken extracts the token from the first "Release: ...?t=<token>" line.
 func firstToken(t *testing.T, body string) string {
 	t.Helper()
-	i := strings.Index(body, "?t=")
-	if i < 0 {
+	prefix, tok, found := strings.Cut(body, "?t=")
+	if !found || len(prefix) == 0 {
 		t.Fatal("digest body has no release link")
 	}
-	tok := body[i+len("?t="):]
 	if j := strings.IndexAny(tok, "\r\n"); j >= 0 {
 		tok = tok[:j]
 	}

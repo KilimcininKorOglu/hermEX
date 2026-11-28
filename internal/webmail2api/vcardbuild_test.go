@@ -75,7 +75,7 @@ func TestBuildVCardEscapesValues(t *testing.T) {
 		Company: "A;B",
 		Email:   "eve@example.test",
 	}))
-	for _, line := range strings.Split(got, "\r\n") {
+	for line := range strings.SplitSeq(got, "\r\n") {
 		if line == "EMAIL:attacker@evil.test" {
 			t.Fatalf("a field injected its own vCard line:\n%s", got)
 		}

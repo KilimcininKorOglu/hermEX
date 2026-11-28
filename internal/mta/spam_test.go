@@ -64,8 +64,8 @@ func ownResults(raw []byte) (n int, forged bool) {
 // first empty line, or the whole message when it has no body.
 func headerBlock(raw []byte) string {
 	s := string(raw)
-	if i := strings.Index(s, "\r\n\r\n"); i >= 0 {
-		return s[:i]
+	if before, after, found := strings.Cut(s, "\r\n\r\n"); found && len(after) >= 0 {
+		return before
 	}
 	return s
 }
