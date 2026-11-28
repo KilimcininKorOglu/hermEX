@@ -8,6 +8,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"log"
 	"os"
@@ -34,16 +35,13 @@ func main() {
 	// the same check, and subscribing alone reveals which mailbox is receiving and
 	// reading mail, so refusing to start is the only safe reading of "unset": an
 	// insecure mode must never be what an omitted field gets you.
-	if cfg.NotifySecret == "" {
-		log.Fatal("hermex-notify: notify_secret is required")
+	if err := validateConfig(cfg); err != nil {
+		log.Fatalf("hermex-notify: %v", err)
 	}
 	logger, logClose := logging.Build("hermex-notify", cfg.MongoURI, cfg.LogDatabase, cfg.LogSpillDir)
 
 	srv := notifyd.New(cfg.NotifySecret, logger)
-	addr := cfg.NotifyAddr
-	if addr == "" {
-		addr = ":8080"
-	}
+	addr := notifyAddr(cfg)
 	// No rate limiter here: the relay holds no database to read the settings from,
 	// and it is reachable only from the other daemons on the internal network. Its
 	// consumers hold one long-lived SSE stream each, not a request stream.
@@ -61,4 +59,23 @@ func main() {
 	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, logClose); err != nil {
 		log.Fatalf("hermex-notify: %v", err)
 	}
+}
+
+// validateConfig ensures that the shared notify_secret is present before starting.
+// The relay serves nobody without a shared secret. Both endpoints are gated by
+// the same check, and subscribing alone reveals which mailbox is receiving and
+// reading mail, so refusing to start is the only safe reading of "unset".
+func validateConfig(cfg *config.Config) error {
+	if cfg.NotifySecret == "" {
+		return errors.New("notify_secret is required")
+	}
+	return nil
+}
+
+// notifyAddr returns the configured listening address or defaults to :8080.
+func notifyAddr(cfg *config.Config) string {
+	if cfg.NotifyAddr != "" {
+		return cfg.NotifyAddr
+	}
+	return ":8080"
 }
