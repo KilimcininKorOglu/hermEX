@@ -60,9 +60,9 @@ var userCommands = []command{
 	},
 	{
 		name:    "set-user-spam-threshold",
-		args:    "<email> <score|inherit>",
-		note:    "set per-user antispam kill threshold or inherit domain/global",
-		minArgs: 3, maxArgs: 3,
+		args:    "<email> [score|inherit]",
+		note:    "get or set per-user antispam kill threshold",
+		minArgs: 2, maxArgs: 3,
 		run: runSetUserSpamThreshold,
 	},
 	{
@@ -261,6 +261,9 @@ func showUserAltsAndProps(dir *directory.SQLDirectory, email string) {
 	}
 	if aliases, err := dir.ListAliasesFor(email); err == nil && len(aliases) > 0 {
 		outf("Aliases:          %s\n", strings.Join(aliases, ", "))
+	}
+	if th, err := dir.GetUserSpamThreshold(email); err == nil && th != nil {
+		outf("Spam Threshold:   %d\n", *th)
 	}
 	if props, err := dir.GetUserProperties(email); err == nil {
 		if name := props[uint32(mapi.PrDisplayName)]; name != "" {
@@ -571,15 +574,35 @@ func runSetUserAliases(c *cmdContext) {
 	outf("aliases updated for %s (%d aliases)\n", email, len(aliases))
 }
 
+func parseSpamThresholdArg(val string) (*int, error) {
+	val = strings.TrimSpace(val)
+	if val == "inherit" || val == "none" || val == "clear" {
+		return nil, nil
+	}
+	n, err := strconv.Atoi(val)
+	if err != nil || n < 1 {
+		return nil, fmt.Errorf("invalid score %q (must be >= 1 or inherit)", val)
+	}
+	return &n, nil
+}
+
 func runSetUserSpamThreshold(c *cmdContext) {
-	email, val := c.args[1], strings.TrimSpace(c.args[2])
-	var th *int
-	if val != "inherit" && val != "none" && val != "clear" {
-		n, err := strconv.Atoi(val)
-		if err != nil || n < 1 {
-			log.Fatalf("hermex-admin: set-user-spam-threshold: invalid score %q (must be >= 1 or inherit)", val)
+	email := c.args[1]
+	if len(c.args) < 3 {
+		th, err := c.dir.GetUserSpamThreshold(email)
+		if err != nil {
+			log.Fatalf("hermex-admin: set-user-spam-threshold: %v", err)
 		}
-		th = &n
+		if th == nil {
+			outf("spam threshold for %s: inherit\n", email)
+			return
+		}
+		outf("spam threshold for %s: %d\n", email, *th)
+		return
+	}
+	th, err := parseSpamThresholdArg(c.args[2])
+	if err != nil {
+		log.Fatalf("hermex-admin: set-user-spam-threshold: %v", err)
 	}
 	if err := c.dir.SetUserSpamThreshold(email, th); err != nil {
 		log.Fatalf("hermex-admin: set-user-spam-threshold: %v", err)

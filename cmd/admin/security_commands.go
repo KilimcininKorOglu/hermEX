@@ -42,10 +42,17 @@ var securityCommands = []command{
 	},
 	{
 		name:    "set-message-size",
-		args:    "<mb>",
-		note:    "set maximum inbound message size in megabytes",
-		minArgs: 2, maxArgs: 2,
+		args:    "[mb]",
+		note:    "get or set maximum inbound message size in megabytes",
+		minArgs: 1, maxArgs: 2,
 		run: runSetMessageSize,
+	},
+	{
+		name:    "set-inbound-rate",
+		args:    "[options]...",
+		note:    "get or set inbound SMTP per-IP rate limits: --enable, --disable, --burst=N, --window=N",
+		minArgs: 1, maxArgs: 0,
+		run: runSetInboundRate,
 	},
 	{
 		name:    "set-outbound-rate",
@@ -294,6 +301,14 @@ func runSetGreylist(c *cmdContext) {
 }
 
 func runSetMessageSize(c *cmdContext) {
+	if len(c.args) == 1 {
+		ms, found, err := c.dir.GetMessageSizeSettings()
+		if err != nil {
+			log.Fatalf("hermex-admin: set-message-size: %v", err)
+		}
+		outf("max inbound message size: %d bytes (configured=%t)\n", ms.MaxInboundBytes, found)
+		return
+	}
 	mb, err := strconv.ParseInt(c.args[1], 10, 64)
 	if err != nil || mb <= 0 {
 		log.Fatalf("hermex-admin: set-message-size: invalid megabytes %q", c.args[1])
@@ -303,6 +318,53 @@ func runSetMessageSize(c *cmdContext) {
 		log.Fatalf("hermex-admin: set-message-size: %v", err)
 	}
 	outf("maximum message size set to %d MB (%d bytes)\n", mb, bytes)
+}
+
+func runSetInboundRate(c *cmdContext) {
+	st, found, err := c.dir.GetRateLimitSettings()
+	if err != nil {
+		log.Fatalf("hermex-admin: set-inbound-rate: %v", err)
+	}
+	if !found && st.Burst == 0 {
+		st = directory.RateLimitSettings{Burst: 60, WindowSeconds: 60}
+	}
+	if len(c.args) == 1 {
+		outf("inbound SMTP rate limit: enabled=%t burst=%d window=%ds\n", st.Enabled, st.Burst, st.WindowSeconds)
+		return
+	}
+	for idx := range c.args[1:] {
+		if err := parseInboundRateFlag(c.args[1+idx], &st); err != nil {
+			log.Fatalf("hermex-admin: set-inbound-rate: %v", err)
+		}
+	}
+	if err := c.dir.SetRateLimitSettings(st); err != nil {
+		log.Fatalf("hermex-admin: set-inbound-rate: %v", err)
+	}
+	outf("inbound SMTP rate limit updated: enabled=%t burst=%d window=%ds\n", st.Enabled, st.Burst, st.WindowSeconds)
+}
+
+func parseInboundRateFlag(arg string, st *directory.RateLimitSettings) error {
+	switch {
+	case arg == "--enable":
+		st.Enabled = true
+	case arg == "--disable":
+		st.Enabled = false
+	case strings.HasPrefix(arg, "--burst="):
+		n, err := strconv.Atoi(strings.TrimPrefix(arg, "--burst="))
+		if err != nil || n < 1 {
+			return fmt.Errorf("invalid burst %q", arg)
+		}
+		st.Burst = n
+	case strings.HasPrefix(arg, "--window="):
+		n, err := strconv.Atoi(strings.TrimPrefix(arg, "--window="))
+		if err != nil || n < 1 {
+			return fmt.Errorf("invalid window %q", arg)
+		}
+		st.WindowSeconds = n
+	default:
+		return fmt.Errorf("unknown option %q", arg)
+	}
+	return nil
 }
 
 func parseOutboundRateFlags(args []string, s *directory.OutboundSettings) {

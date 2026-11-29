@@ -49,9 +49,10 @@ func TestParseMailReportsFlags(t *testing.T) {
 	kind := "dmarc"
 	domain := ""
 	limit := 50
-	flags := []string{"--kind=tlsrpt", "--domain=example.com", "--limit=25"}
-	parseMailReportsFlags(flags, &kind, &domain, &limit)
-	if kind != "tlsrpt" || domain != "example.com" || limit != 25 {
-		t.Errorf("parseMailReportsFlags failed: kind=%q, domain=%q, limit=%d", kind, domain, limit)
+	summary := false
+	flags := []string{"--kind=tlsrpt", "--domain=example.com", "--limit=25", "--summary"}
+	parseMailReportsFlags(flags, &kind, &domain, &limit, &summary)
+	if kind != "tlsrpt" || domain != "example.com" || limit != 25 || !summary {
+		t.Errorf("parseMailReportsFlags failed: kind=%q, domain=%q, limit=%d, summary=%t", kind, domain, limit, summary)
 	}
 }

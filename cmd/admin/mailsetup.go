@@ -108,6 +108,10 @@ func requireDomain(d mailSetupDir, domain string) error {
 // it signs nothing until its record is published and enable-dkim runs. A domain
 // that already has a key keeps it unless a specific selector is provided for rotation.
 func generateDKIM(d mailSetupDir, domain, selector string, generate func(string) ([]byte, string, error)) (string, error) {
+	return generateDKIMWithType(d, domain, selector, dkimsign.KeyRSA, generate)
+}
+
+func generateDKIMWithType(d mailSetupDir, domain, selector, keyType string, generate func(string) ([]byte, string, error)) (string, error) {
 	if err := requireDomain(d, domain); err != nil {
 		return "", err
 	}
@@ -122,14 +126,14 @@ func generateDKIM(d mailSetupDir, domain, selector string, generate func(string)
 	if found && selector == "" {
 		return fmt.Sprintf("domain %s already has a DKIM key (selector %s), left unchanged", domain, info.Selector), nil
 	}
-	privPEM, txt, err := generate(dkimsign.KeyRSA)
+	privPEM, txt, err := generate(keyType)
 	if err != nil {
 		return "", err
 	}
 	if err := d.SetDKIMKey(domain, sel, privPEM, txt); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("DKIM key generated for %s (selector %s), not yet signing: publish its record, then run enable-dkim", domain, sel), nil
+	return fmt.Sprintf("DKIM key generated for %s (selector %s, type %s), not yet signing: publish its record, then run enable-dkim", domain, sel, keyType), nil
 }
 
 func enableDKIM(d mailSetupDir, domain, selector string) error {
@@ -227,11 +231,16 @@ func writeDNSRecords(w io.Writer, d mailSetupDir, domain, hostname string) error
 }
 
 func runGenerateDKIM(c *cmdContext) {
-	var selector string
-	if len(c.args) > 2 {
-		selector = c.args[2]
+	selector, keyType := "", dkimsign.KeyRSA
+	for idx := range c.args[2:] {
+		a := c.args[2+idx]
+		if val, ok := strings.CutPrefix(a, "--key-type="); ok {
+			keyType = strings.ToLower(strings.TrimSpace(val))
+		} else if !strings.HasPrefix(a, "--") && selector == "" {
+			selector = a
+		}
 	}
-	msg, err := generateDKIM(c.dir, c.args[1], selector, dkimsign.GenerateKey)
+	msg, err := generateDKIMWithType(c.dir, c.args[1], selector, keyType, dkimsign.GenerateKey)
 	if err != nil {
 		log.Fatalf("hermex-admin: generate-dkim: %v", err)
 	}
@@ -254,10 +263,47 @@ func runEnableDKIM(c *cmdContext) {
 }
 
 func runSetAVScan(c *cmdContext) {
-	if err := setAVScan(c.dir, c.args[1], c.args[2]); err != nil {
-		log.Fatalf("hermex-admin: %v", err)
+	domain := c.args[1]
+	if !strings.HasPrefix(c.args[2], "--") {
+		if err := setAVScan(c.dir, domain, c.args[2]); err != nil {
+			log.Fatalf("hermex-admin: %v", err)
+		}
+		outf("antivirus scanning %s for %s\n", c.args[2], domain)
+		return
 	}
-	outf("antivirus scanning %s for %s\n", c.args[2], c.args[1])
+	inbound, outbound, err := c.dir.GetDomainAVScan(domain)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-av-scan: %v", err)
+	}
+	for idx := range c.args[2:] {
+		if err := parseAVScanFlag(c.args[2+idx], &inbound, &outbound); err != nil {
+			log.Fatalf("hermex-admin: set-av-scan: %v", err)
+		}
+	}
+	if err := c.dir.SetDomainAVScan(domain, inbound, outbound); err != nil {
+		log.Fatalf("hermex-admin: set-av-scan: %v", err)
+	}
+	outf("antivirus scanning for %s updated: inbound=%t outbound=%t\n", domain, inbound, outbound)
+}
+
+func parseAVScanFlag(arg string, inbound, outbound *bool) error {
+	switch {
+	case strings.HasPrefix(arg, "--inbound="):
+		b, err := parseOnOffFlag(strings.TrimPrefix(arg, "--inbound="))
+		if err != nil {
+			return err
+		}
+		*inbound = *b
+	case strings.HasPrefix(arg, "--outbound="):
+		b, err := parseOnOffFlag(strings.TrimPrefix(arg, "--outbound="))
+		if err != nil {
+			return err
+		}
+		*outbound = *b
+	default:
+		return fmt.Errorf("unknown option %q", arg)
+	}
+	return nil
 }
 
 func runSetTLSACME(c *cmdContext) {

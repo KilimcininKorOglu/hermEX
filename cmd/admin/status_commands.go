@@ -155,10 +155,12 @@ func runTailLogs(c *cmdContext) {
 	}
 }
 
-func parseMailReportsFlags(args []string, kind, domain *string, limit *int) {
+func parseMailReportsFlags(args []string, kind, domain *string, limit *int, summary *bool) {
 	for idx := range args {
 		a := args[idx]
 		switch {
+		case a == "--summary":
+			*summary = true
 		case strings.HasPrefix(a, "--kind="):
 			*kind = strings.ToLower(strings.TrimPrefix(a, "--kind="))
 		case strings.HasPrefix(a, "--domain="):
@@ -199,8 +201,9 @@ func runListMailReports(c *cmdContext) {
 	kind := "dmarc"
 	domain := ""
 	limit := 50
+	summary := false
 	if len(c.args) > 1 {
-		parseMailReportsFlags(c.args[1:], &kind, &domain, &limit)
+		parseMailReportsFlags(c.args[1:], &kind, &domain, &limit, &summary)
 	}
 	filter := directory.ReportFilter{All: true, Limit: limit}
 	if domain != "" {
@@ -211,21 +214,48 @@ func runListMailReports(c *cmdContext) {
 		filter.All = false
 		filter.DomainIDs = []int64{domID}
 	}
+	if summary {
+		printMailReportSummary(c.dir, kind, filter)
+		return
+	}
+	printMailReportsByKind(c.dir, kind, filter)
+}
+
+func printMailReportSummary(dir *directory.SQLDirectory, kind string, filter directory.ReportFilter) {
 	switch kind {
 	case "dmarc":
-		reps, err := c.dir.ListDMARCReports(filter)
+		s, err := dir.DMARCSummary(filter)
+		if err != nil {
+			log.Fatalf("hermex-admin: list-mail-reports dmarc summary: %v", err)
+		}
+		outf("DMARC summary: %+v\n", s)
+	case "tlsrpt":
+		s, err := dir.TLSSummary(filter)
+		if err != nil {
+			log.Fatalf("hermex-admin: list-mail-reports tlsrpt summary: %v", err)
+		}
+		outf("TLS-RPT summary: %+v\n", s)
+	default:
+		log.Fatalf("hermex-admin: list-mail-reports: --summary supports dmarc or tlsrpt")
+	}
+}
+
+func printMailReportsByKind(dir *directory.SQLDirectory, kind string, filter directory.ReportFilter) {
+	switch kind {
+	case "dmarc":
+		reps, err := dir.ListDMARCReports(filter)
 		if err != nil {
 			log.Fatalf("hermex-admin: list-mail-reports dmarc: %v", err)
 		}
 		printReportListings("DMARC", reps)
 	case "tlsrpt":
-		reps, err := c.dir.ListTLSReports(filter)
+		reps, err := dir.ListTLSReports(filter)
 		if err != nil {
 			log.Fatalf("hermex-admin: list-mail-reports tlsrpt: %v", err)
 		}
 		printReportListings("TLS-RPT", reps)
 	case "failure":
-		fails, err := c.dir.ListDMARCFailures(filter)
+		fails, err := dir.ListDMARCFailures(filter)
 		if err != nil {
 			log.Fatalf("hermex-admin: list-mail-reports failure: %v", err)
 		}

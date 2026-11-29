@@ -83,7 +83,7 @@ var commands = []command{
 	{name: "update-contact", args: "<email> <display-name>", note: "rename; an empty name clears it",
 		minArgs: 3, maxArgs: 3, run: runUpdateContact},
 	{name: "delete-contact", args: "<email>", minArgs: 2, maxArgs: 2, run: runDeleteContact},
-	{name: "list-contacts", run: runListContacts},
+	{name: "list-contacts", args: "[domain]", minArgs: 1, maxArgs: 2, run: runListContacts},
 	{name: "check-mailbox", args: "<email|all> [--repair] [--recover]",
 		note:    "report store damage; --repair rebuilds the IMAP index, --recover rebuilds a damaged database and LOSES the rows on its damaged pages",
 		minArgs: 2, maxArgs: 4, run: runCheckMailbox},
@@ -113,15 +113,15 @@ var commands = []command{
 	{name: "add-health-target", args: "<name> <url>",
 		note:    "add a daemon to the Live status page; a name already present is left unchanged",
 		minArgs: 3, maxArgs: 3, run: runAddHealthTarget},
-	{name: "generate-dkim", args: "<domain> [selector]",
+	{name: "generate-dkim", args: "<domain> [selector] [--key-type=rsa|ed25519]",
 		note:    "give the domain a DKIM key, stored disabled; a domain that has one keeps it",
-		minArgs: 2, maxArgs: 3, run: runGenerateDKIM},
+		minArgs: 2, maxArgs: 4, run: runGenerateDKIM},
 	{name: "enable-dkim", args: "<domain> [selector]", note: "start signing with the domain's key once its record is published",
 		minArgs: 2, maxArgs: 3, run: runEnableDKIM},
 	{name: "dns-records", args: "<domain>", note: "print the records the domain must publish: type, name, value per line",
 		minArgs: 2, maxArgs: 2, run: runDNSRecords},
-	{name: "set-av-scan", args: "<domain> <on|off>", note: "turn antivirus scanning of the domain's mail on or off",
-		minArgs: 3, maxArgs: 3, run: runSetAVScan},
+	{name: "set-av-scan", args: "<domain> <on|off|options>...", note: "turn antivirus scanning on or off (--inbound=on|off --outbound=on|off)",
+		minArgs: 3, maxArgs: 0, run: runSetAVScan},
 	{name: "set-tls-acme", args: "<email> --agree-tos",
 		note:    "obtain the front door's certificates from Let's Encrypt; takes effect when the gateway restarts",
 		minArgs: 3, maxArgs: 3, run: runSetTLSACME},
@@ -303,7 +303,17 @@ func runDeleteContact(c *cmdContext) {
 }
 
 func runListContacts(c *cmdContext) {
-	contacts, err := c.dir.ListContacts()
+	var contacts []directory.ContactInfo
+	var err error
+	if len(c.args) > 1 {
+		domID, resErr := resolveDomainID(c.dir, c.args[1])
+		if resErr != nil {
+			log.Fatalf("hermex-admin: list-contacts: %v", resErr)
+		}
+		contacts, err = c.dir.ListContactsInDomain(domID)
+	} else {
+		contacts, err = c.dir.ListContacts()
+	}
 	if err != nil {
 		log.Fatalf("hermex-admin: %v", err)
 	}

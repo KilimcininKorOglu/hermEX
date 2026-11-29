@@ -88,23 +88,37 @@ var domainCommands = []command{
 	{
 		name:    "set-domain-defaults",
 		args:    "<domain> [options]...",
-		note:    "set new user defaults for domain: --quota, --lang",
+		note:    "set new user defaults for domain: --quota, --lang, etc.",
 		minArgs: 2, maxArgs: 0,
 		run: runSetDomainDefaults,
 	},
 	{
+		name:    "delete-domain-defaults",
+		args:    "<domain>",
+		note:    "remove per-domain creation defaults override so it inherits global",
+		minArgs: 2, maxArgs: 2,
+		run: runDeleteDomainDefaults,
+	},
+	{
 		name:    "set-domain-syncpolicy",
 		args:    "<domain> [policy-json]",
-		note:    "set mobile device sync policy for domain: JSON string",
+		note:    "get or set mobile device sync policy for domain",
 		minArgs: 2, maxArgs: 3,
 		run: runSetDomainSyncPolicy,
 	},
 	{
 		name:    "set-domain-spam-threshold",
-		args:    "<domain> <score|inherit>",
-		note:    "set per-domain antispam kill threshold or inherit global",
-		minArgs: 3, maxArgs: 3,
+		args:    "<domain> [score|inherit]",
+		note:    "get or set per-domain antispam kill threshold",
+		minArgs: 2, maxArgs: 3,
 		run: runSetDomainSpamThreshold,
+	},
+	{
+		name:    "list-dkim",
+		args:    "<domain>",
+		note:    "list DKIM signing key selectors and active status for a domain",
+		minArgs: 2, maxArgs: 2,
+		run: runListDKIM,
 	},
 	{
 		name:    "activate-dkim",
@@ -199,6 +213,12 @@ func showDomainRouting(dir *directory.SQLDirectory, name string) {
 	}
 	if gw, ok, err := dir.GetSMTPGateway(name); err == nil && ok {
 		outf("Gateway:          %s:%d (%s)\n", gw.Host, gw.Port, gw.Encryption)
+	}
+	if in, out, err := dir.GetDomainAVScan(name); err == nil {
+		outf("AV Scan:          inbound=%t outbound=%t\n", in, out)
+	}
+	if th, err := dir.GetDomainSpamThreshold(name); err == nil && th != nil {
+		outf("Spam Threshold:   %d\n", *th)
 	}
 }
 
@@ -599,12 +619,20 @@ func runSetDomainDefaults(c *cmdContext) {
 
 func runSetDomainSyncPolicy(c *cmdContext) {
 	domain := c.args[1]
-	policyRaw := "{}"
-	if len(c.args) > 2 {
-		policyRaw = c.args[2]
+	if len(c.args) < 3 {
+		pol, err := c.dir.GetDomainSyncPolicy(domain)
+		if err != nil {
+			log.Fatalf("hermex-admin: set-domain-syncpolicy: %v", err)
+		}
+		raw, err := json.MarshalIndent(pol, "", "  ")
+		if err != nil {
+			log.Fatalf("hermex-admin: set-domain-syncpolicy: %v", err)
+		}
+		outln(string(raw))
+		return
 	}
 	var p easpolicy.Policy
-	if err := json.Unmarshal([]byte(policyRaw), &p); err != nil {
+	if err := json.Unmarshal([]byte(c.args[2]), &p); err != nil {
 		log.Fatalf("hermex-admin: set-domain-syncpolicy: invalid JSON: %v", err)
 	}
 	if err := p.Validate(); err != nil {
@@ -616,15 +644,51 @@ func runSetDomainSyncPolicy(c *cmdContext) {
 	outf("sync policy for domain %s updated\n", domain)
 }
 
+func runDeleteDomainDefaults(c *cmdContext) {
+	domID, err := resolveDomainID(c.dir, c.args[1])
+	if err != nil {
+		log.Fatalf("hermex-admin: delete-domain-defaults: %v", err)
+	}
+	deleted, err := c.dir.DeleteCreateDefaults(domID)
+	if err != nil {
+		log.Fatalf("hermex-admin: delete-domain-defaults: %v", err)
+	}
+	outf("domain defaults for %s cleared (existed=%t)\n", c.args[1], deleted)
+}
+
+func runListDKIM(c *cmdContext) {
+	keys, err := c.dir.ListDKIMKeys(c.args[1])
+	if err != nil {
+		log.Fatalf("hermex-admin: list-dkim: %v", err)
+	}
+	if len(keys) == 0 {
+		outln("no DKIM keys found")
+		return
+	}
+	outf("%-20s %-8s %-8s %s\n", "SELECTOR", "ACTIVE", "ENABLED", "DNS-TXT")
+	for idx := range keys {
+		k := keys[idx]
+		outf("%-20s %-8t %-8t %s\n", k.Selector, k.Active, k.Enabled, k.PublicTXT)
+	}
+}
+
 func runSetDomainSpamThreshold(c *cmdContext) {
-	domain, val := c.args[1], strings.TrimSpace(c.args[2])
-	var th *int
-	if val != "inherit" && val != "none" && val != "clear" {
-		n, err := strconv.Atoi(val)
-		if err != nil || n < 1 {
-			log.Fatalf("hermex-admin: set-domain-spam-threshold: invalid score %q (must be >= 1 or inherit)", val)
+	domain := c.args[1]
+	if len(c.args) < 3 {
+		th, err := c.dir.GetDomainSpamThreshold(domain)
+		if err != nil {
+			log.Fatalf("hermex-admin: set-domain-spam-threshold: %v", err)
 		}
-		th = &n
+		if th == nil {
+			outf("spam threshold for domain %s: inherit\n", domain)
+			return
+		}
+		outf("spam threshold for domain %s: %d\n", domain, *th)
+		return
+	}
+	th, err := parseSpamThresholdArg(c.args[2])
+	if err != nil {
+		log.Fatalf("hermex-admin: set-domain-spam-threshold: %v", err)
 	}
 	if err := c.dir.SetDomainSpamThreshold(domain, th); err != nil {
 		log.Fatalf("hermex-admin: set-domain-spam-threshold: %v", err)

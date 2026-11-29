@@ -35,9 +35,9 @@ var policyCommands = []command{
 	},
 	{
 		name:    "set-password-policy",
-		args:    "<length>",
-		note:    "set minimum password length policy across all domains",
-		minArgs: 2, maxArgs: 2,
+		args:    "[length]",
+		note:    "get or set minimum password length policy across all domains",
+		minArgs: 1, maxArgs: 2,
 		run: runSetPasswordPolicy,
 	},
 	{
@@ -49,9 +49,9 @@ var policyCommands = []command{
 	},
 	{
 		name:    "set-dumpster-retention",
-		args:    "<days>",
-		note:    "set dumpster (recoverable items) retention in days (0 for no purge)",
-		minArgs: 2, maxArgs: 2,
+		args:    "[days]",
+		note:    "get or set dumpster (recoverable items) retention in days (0 for no purge)",
+		minArgs: 1, maxArgs: 2,
 		run: runSetDumpsterRetention,
 	},
 }
@@ -185,6 +185,14 @@ func runSetLoginLockout(c *cmdContext) {
 }
 
 func runSetPasswordPolicy(c *cmdContext) {
+	if len(c.args) == 1 {
+		n, found, err := c.dir.GetMinPasswordLength()
+		if err != nil {
+			log.Fatalf("hermex-admin: set-password-policy: %v", err)
+		}
+		outf("minimum password length: %d (configured=%t)\n", n, found)
+		return
+	}
 	n, err := strconv.Atoi(c.args[1])
 	if err != nil || n < 1 || n > directory.MaxMinPasswordLength {
 		log.Fatalf("hermex-admin: set-password-policy: length must be between 1 and %d", directory.MaxMinPasswordLength)
@@ -207,6 +215,14 @@ func runSetLogRetention(c *cmdContext) {
 }
 
 func runSetDumpsterRetention(c *cmdContext) {
+	if len(c.args) == 1 {
+		st, found, err := c.dir.GetRecoverableSettings()
+		if err != nil {
+			log.Fatalf("hermex-admin: set-dumpster-retention: %v", err)
+		}
+		outf("dumpster retention: %d days (configured=%t)\n", st.RetentionDays, found)
+		return
+	}
 	days, err := strconv.Atoi(c.args[1])
 	if err != nil || days < 0 {
 		log.Fatalf("hermex-admin: set-dumpster-retention: invalid days %q", c.args[1])
