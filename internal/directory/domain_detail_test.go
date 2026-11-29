@@ -29,8 +29,13 @@ func TestDomainDetailAndCounts(t *testing.T) {
 		t.Fatalf("CreateUser(virtual) returned non-positive id %d", vid)
 	}
 
+	ddInitial := mustGetDomain(t, d, id)
+	wantEq(t, "default plus_addressing", ddInitial.PlusAddressing, true)
+	wantEq(t, "default mta_sts_enabled", ddInitial.MTASTSEnabled, false)
+
 	ok, err = d.UpdateDomain(id, DomainUpdate{
 		Status: 0, MaxUser: 50, Title: "Acme Inc", Address: "1 Road", AdminName: "Pat", Tel: "555",
+		PlusAddressing: false, MTASTSEnabled: true,
 	})
 	mustNoErr(t, "update domain", err)
 	wantEq(t, "UpdateDomain found the domain", ok, true)
@@ -45,6 +50,8 @@ func TestDomainDetailAndCounts(t *testing.T) {
 	wantEq(t, "active users", dd.ActiveUsers, 1)
 	wantEq(t, "inactive users", dd.InactiveUsers, 1)
 	wantEq(t, "virtual users", dd.VirtualUsers, 1)
+	wantEq(t, "updated plus_addressing", dd.PlusAddressing, false)
+	wantEq(t, "updated mta_sts_enabled", dd.MTASTSEnabled, true)
 }
 
 // mustGetDomain reads a domain back, requiring it to exist.

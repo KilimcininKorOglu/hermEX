@@ -323,17 +323,32 @@ func (d *SQLDirectory) resolveMaildir(addr string) (string, bool) {
 // its domain is active. Unknown addresses refuse.
 //
 // RFC 5233 subaddresses (e.g. user+tag@domain) resolve to the base mailbox when
-// no explicit account, altname or alias matches the full tagged address.
+// no explicit account, altname or alias matches the full tagged address and the
+// domain has plus addressing enabled.
 func (d *SQLDirectory) Resolve(address string) (string, bool) {
 	norm := strings.ToLower(strings.TrimSpace(address))
 	if path, ok := d.resolveMaildir(norm); ok {
 		return path, true
 	}
 	sub := subaddress.Parse(norm)
-	if sub.OK {
+	if sub.OK && d.PlusAddressingEnabled(AddressDomain(norm)) {
 		return d.resolveMaildir(sub.Base)
 	}
 	return "", false
+}
+
+// PlusAddressingEnabled reports whether plus addressing (RFC 5233 detail tag
+// parsing) is active for the named domain. An unknown or inactive domain reports
+// false.
+func (d *SQLDirectory) PlusAddressingEnabled(domain string) bool {
+	var flag int
+	err := d.db.QueryRow(
+		`SELECT plus_addressing FROM domains WHERE domainname = ? AND domain_status = 0`,
+		strings.ToLower(strings.TrimSpace(domain))).Scan(&flag)
+	if err != nil {
+		return false
+	}
+	return flag != 0
 }
 
 // IsLocalDomain implements LocalDomains: a domain is local when it exists in the
@@ -371,7 +386,7 @@ SELECT u.id, u.username FROM users u JOIN altnames a ON a.user_id = u.id WHERE a
 LIMIT 1`, login, login, login).Scan(&id, &username)
 	if errors.Is(err, sql.ErrNoRows) {
 		sub := subaddress.Parse(login)
-		if sub.OK {
+		if sub.OK && d.PlusAddressingEnabled(AddressDomain(login)) {
 			return d.Identities(sub.Base)
 		}
 		return nil, nil
@@ -666,24 +681,29 @@ func HideMask(props map[uint32]string) uint32 {
 
 // DomainInfo is a domain's administrative summary.
 type DomainInfo struct {
-	ID     int64
-	Name   string
-	OrgID  int64
-	Status int
+	ID             int64
+	Name           string
+	OrgID          int64
+	Status         int
+	PlusAddressing bool
+	MTASTSEnabled  bool
 }
 
 // ListDomains returns every domain, ordered by name, for the admin API.
 func (d *SQLDirectory) ListDomains() (out []DomainInfo, err error) {
-	rows, err := d.db.Query(`SELECT id, domainname, org_id, domain_status FROM domains ORDER BY domainname`)
+	rows, err := d.db.Query(`SELECT id, domainname, org_id, domain_status, plus_addressing, mta_sts_enabled FROM domains ORDER BY domainname`)
 	if err != nil {
 		return nil, err
 	}
 	defer closeRows(rows, &err)
 	for rows.Next() {
 		var di DomainInfo
-		if err := rows.Scan(&di.ID, &di.Name, &di.OrgID, &di.Status); err != nil {
+		var plusVal, mtaSTSVal int
+		if err := rows.Scan(&di.ID, &di.Name, &di.OrgID, &di.Status, &plusVal, &mtaSTSVal); err != nil {
 			return nil, err
 		}
+		di.PlusAddressing = plusVal != 0
+		di.MTASTSEnabled = mtaSTSVal != 0
 		out = append(out, di)
 	}
 	return out, rows.Err()
@@ -767,31 +787,35 @@ func (d *SQLDirectory) CreateDomain(domainname, homedir string) (int64, error) {
 // users by their address_status nibble and maildir, matching the reference's
 // active/inactive/virtual split.
 type DomainDetail struct {
-	ID            int64
-	Name          string
-	OrgID         int64
-	Status        int
-	Homedir       string
-	MaxUser       int64
-	Title         string
-	Address       string
-	AdminName     string
-	Tel           string
-	ActiveUsers   int64
-	InactiveUsers int64
-	VirtualUsers  int64
+	ID             int64
+	Name           string
+	OrgID          int64
+	Status         int
+	Homedir        string
+	MaxUser        int64
+	Title          string
+	Address        string
+	AdminName      string
+	Tel            string
+	ActiveUsers    int64
+	InactiveUsers  int64
+	VirtualUsers   int64
+	PlusAddressing bool
+	MTASTSEnabled  bool
 }
 
 // DomainUpdate carries the editable fields of a domain. Status is domain_status
 // (0 = active, 1 = suspended) and is enforced directly by every authority point;
 // the contact fields are descriptive; MaxUser is enforced at user creation.
 type DomainUpdate struct {
-	Status    int
-	MaxUser   int64
-	Title     string
-	Address   string
-	AdminName string
-	Tel       string
+	Status         int
+	MaxUser        int64
+	Title          string
+	Address        string
+	AdminName      string
+	Tel            string
+	PlusAddressing bool
+	MTASTSEnabled  bool
 }
 
 // GetDomain returns a domain's full record plus its active/inactive/virtual user
@@ -802,25 +826,47 @@ type DomainUpdate struct {
 // (suspended/deleted users).
 func (d *SQLDirectory) GetDomain(id int64) (DomainDetail, bool, error) {
 	var dd DomainDetail
+	var plusVal, mtaSTSVal int
 	err := d.db.QueryRow(`
 SELECT d.id, d.domainname, d.org_id, d.domain_status, d.homedir,
        d.max_user, d.title, d.address, d.admin_name, d.tel,
        COALESCE(SUM(CASE WHEN (u.address_status & 15) = 0 AND u.maildir <> '' THEN 1 ELSE 0 END), 0),
        COALESCE(SUM(CASE WHEN (u.address_status & 15) NOT IN (0, 4) AND u.maildir <> '' THEN 1 ELSE 0 END), 0),
-       COALESCE(SUM(CASE WHEN (u.address_status & 15) = 4 OR u.maildir = '' THEN 1 ELSE 0 END), 0)
+       COALESCE(SUM(CASE WHEN (u.address_status & 15) = 4 OR u.maildir = '' THEN 1 ELSE 0 END), 0),
+       d.plus_addressing, d.mta_sts_enabled
   FROM domains d LEFT JOIN users u ON u.domain_id = d.id
  WHERE d.id = ?
  GROUP BY d.id`, id).Scan(
 		&dd.ID, &dd.Name, &dd.OrgID, &dd.Status, &dd.Homedir,
 		&dd.MaxUser, &dd.Title, &dd.Address, &dd.AdminName, &dd.Tel,
-		&dd.ActiveUsers, &dd.InactiveUsers, &dd.VirtualUsers)
+		&dd.ActiveUsers, &dd.InactiveUsers, &dd.VirtualUsers,
+		&plusVal, &mtaSTSVal)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DomainDetail{}, false, nil
 	}
 	if err != nil {
 		return DomainDetail{}, false, err
 	}
+	dd.PlusAddressing = plusVal != 0
+	dd.MTASTSEnabled = mtaSTSVal != 0
 	return dd, true, nil
+}
+
+func validateDomainUpdate(u DomainUpdate) error {
+	if u.Status != 0 && u.Status != 1 {
+		return fmt.Errorf("directory: unknown domain status %d", u.Status)
+	}
+	if u.MaxUser < 0 || u.MaxUser > math.MaxUint32 {
+		return fmt.Errorf("directory: user limit %d is outside the column range", u.MaxUser)
+	}
+	return nil
+}
+
+func boolToInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // UpdateDomain writes a domain's editable fields, reporting whether the domain
@@ -830,13 +876,8 @@ SELECT d.id, d.domainname, d.org_id, d.domain_status, d.homedir,
 // checked first (the UPDATE's affected-row count is 0 for an unchanged row, so it
 // cannot distinguish a missing domain from an idempotent write).
 func (d *SQLDirectory) UpdateDomain(id int64, u DomainUpdate) (bool, error) {
-	// Only 0 (active) and 1 (suspended) are domain states; max_user is unsigned,
-	// and 0 means no limit, so a negative count must not reach the column.
-	if u.Status != 0 && u.Status != 1 {
-		return false, fmt.Errorf("directory: unknown domain status %d", u.Status)
-	}
-	if u.MaxUser < 0 || u.MaxUser > math.MaxUint32 {
-		return false, fmt.Errorf("directory: user limit %d is outside the column range", u.MaxUser)
+	if err := validateDomainUpdate(u); err != nil {
+		return false, err
 	}
 	var exists int64
 	err := d.db.QueryRow(`SELECT id FROM domains WHERE id = ?`, id).Scan(&exists)
@@ -846,11 +887,19 @@ func (d *SQLDirectory) UpdateDomain(id int64, u DomainUpdate) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	_, err = d.db.Exec(
-		`UPDATE domains SET domain_status = ?, max_user = ?, title = ?, address = ?, admin_name = ?, tel = ?
+	plusVal := boolToInt(u.PlusAddressing)
+	mtaSTSVal := boolToInt(u.MTASTSEnabled)
+	res, execErr := d.db.Exec(
+		`UPDATE domains SET domain_status = ?, max_user = ?, title = ?, address = ?, admin_name = ?, tel = ?, plus_addressing = ?, mta_sts_enabled = ?
 		  WHERE id = ?`,
-		u.Status, u.MaxUser, u.Title, u.Address, u.AdminName, u.Tel, id)
-	return err == nil, err
+		u.Status, u.MaxUser, u.Title, u.Address, u.AdminName, u.Tel, plusVal, mtaSTSVal, id)
+	if execErr != nil {
+		return false, execErr
+	}
+	if res != nil {
+		return true, nil
+	}
+	return true, nil
 }
 
 // CreateUser inserts a mailbox user (username is its e-mail address) with a
@@ -1499,7 +1548,7 @@ SELECT f.forward_type, f.destination FROM forwards f
    LIMIT 1)`, addr, addr, addr).Scan(&fi.Type, &fi.Destination)
 	if errors.Is(err, sql.ErrNoRows) {
 		sub := subaddress.Parse(addr)
-		if sub.OK {
+		if sub.OK && d.PlusAddressingEnabled(AddressDomain(addr)) {
 			return d.GetForward(sub.Base)
 		}
 		return ForwardInfo{}, false, nil

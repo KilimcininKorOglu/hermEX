@@ -113,3 +113,62 @@ func TestSQLDirectorySubaddress(t *testing.T) {
 	}
 	wantEq(t, "Identities alice+shopping primary login", ids[0], "alice@hermex.test")
 }
+
+func TestSQLDirectorySubaddressDisabled(t *testing.T) {
+	d, rawDB := freshDirectory(t)
+	if rawDB == nil {
+		t.Fatal("expected non-nil rawDB")
+	}
+	root := t.TempDir()
+	domID := mustCreateDomain(t, d, root, "toggle.test")
+	aliceMaildir := filepath.Join(root, "users", "toggle.test", "alice")
+	aliceID, err := d.CreateUser("alice@toggle.test", "secret-pw1", aliceMaildir)
+	mustNoErr(t, "create user alice", err)
+	if aliceID <= 0 {
+		t.Fatalf("expected positive aliceID, got %d", aliceID)
+	}
+
+	specialMaildir := filepath.Join(root, "users", "toggle.test", "special")
+	specialID, err := d.CreateUser("alice+special@toggle.test", "secret-pw2", specialMaildir)
+	mustNoErr(t, "create user alice+special", err)
+	if specialID <= 0 {
+		t.Fatalf("expected positive specialID, got %d", specialID)
+	}
+
+	// Default: plus addressing is enabled.
+	wantEq(t, "PlusAddressingEnabled initially true", d.PlusAddressingEnabled("toggle.test"), true)
+	path, ok := d.Resolve("alice+shopping@toggle.test")
+	wantEq(t, "Resolve alice+shopping enabled ok", ok, true)
+	wantEq(t, "Resolve alice+shopping enabled maildir", path, aliceMaildir)
+
+	// Disable plus addressing for toggle.test.
+	updOK, err := d.UpdateDomain(domID, DomainUpdate{
+		Status:         0,
+		PlusAddressing: false,
+	})
+	mustNoErr(t, "update domain plus_addressing to false", err)
+	wantEq(t, "UpdateDomain ok", updOK, true)
+	wantEq(t, "PlusAddressingEnabled after update is false", d.PlusAddressingEnabled("toggle.test"), false)
+
+	// When disabled, subaddress resolving refuses.
+	refusedPath, refusedOK := d.Resolve("alice+shopping@toggle.test")
+	wantEq(t, "Resolve alice+shopping disabled ok", refusedOK, false)
+	wantEq(t, "Resolve alice+shopping disabled maildir", refusedPath, "")
+
+	// Direct user still resolves even when plus addressing is off.
+	exactPath, exactOK := d.Resolve("alice+special@toggle.test")
+	wantEq(t, "Resolve alice+special exact ok", exactOK, true)
+	wantEq(t, "Resolve alice+special exact maildir", exactPath, specialMaildir)
+
+	// Re-enable plus addressing.
+	reupdOK, err := d.UpdateDomain(domID, DomainUpdate{
+		Status:         0,
+		PlusAddressing: true,
+	})
+	mustNoErr(t, "re-enable plus addressing", err)
+	wantEq(t, "re-enable ok", reupdOK, true)
+	wantEq(t, "PlusAddressingEnabled re-enabled", d.PlusAddressingEnabled("toggle.test"), true)
+	path2, ok2 := d.Resolve("alice+shopping@toggle.test")
+	wantEq(t, "Resolve alice+shopping re-enabled ok", ok2, true)
+	wantEq(t, "Resolve alice+shopping re-enabled maildir", path2, aliceMaildir)
+}
