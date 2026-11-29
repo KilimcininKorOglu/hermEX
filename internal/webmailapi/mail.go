@@ -612,16 +612,16 @@ func (s *Server) handleMailMove(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
 		return
 	}
-	dst, ok := folderFID(req.To)
-	if !ok {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown target folder"})
-		return
-	}
 	mb, fid, uid, ok := s.locateMailbox(w, r, req.ID, accessWrite)
 	if !ok {
 		return
 	}
 	defer closeStore(mb.st)
+	dst, ok := resolveFolder(mb.st, req.To)
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown target folder"})
+		return
+	}
 	if !mb.writeAllowed(dst) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 		return

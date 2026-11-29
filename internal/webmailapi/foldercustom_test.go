@@ -2,8 +2,11 @@ package webmailapi
 
 import (
 	"net/http"
+	"strconv"
 	"testing"
 	"time"
+
+	"hermex/internal/mapi"
 )
 
 // customFolderMailbox files one message in a user folder "Projects" and
@@ -63,5 +66,24 @@ func TestACustomFolderIsReachedOnlyByItsSlug(t *testing.T) {
 		if rec := do(http.MethodGet, "/api/v1/mail/message?id="+id, ""); rec.Code == http.StatusOK {
 			t.Errorf("open %s answered 200", id)
 		}
+	}
+}
+
+// TestCustomFolderMove proves moving a message to a user folder works.
+func TestCustomFolderMove(t *testing.T) {
+	dir, cfid := customFolderMailbox(t)
+	st := openMailbox(t, dir)
+	info, err := st.AppendMessage(int64(mapi.PrivateFIDInbox), []byte("From: x@y.test\r\nSubject: moving\r\n\r\nbody"), time.Now(), 0)
+	mustNoErr(t, "append inbox", err)
+	do := apiHarnessFor(t, dir)
+
+	rec := do(http.MethodPost, "/api/v1/mail/move", `{"id":"inbox:`+strconv.FormatUint(uint64(info.UID), 10)+`","to":"`+customSlug(cfid)+`"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("move to custom folder: status %d, body %s", rec.Code, rec.Body.String())
+	}
+
+	list := okBody[folderListing](t, "list custom folder", do(http.MethodGet, "/api/v1/mail/"+customSlug(cfid), ""))
+	if len(list.Emails) != 2 {
+		t.Fatalf("custom folder holds %d messages, want 2", len(list.Emails))
 	}
 }
