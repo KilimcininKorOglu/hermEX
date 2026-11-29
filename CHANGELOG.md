@@ -4,6 +4,28 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-11-29
+
+### Added
+- Added comprehensive CLI commands in hermex-admin providing complete functional parity with the web administration panel across domain, user, queue, policy, security, organization, public folder, TLS, and health inspection.
+- Added multi-selector DKIM key management and key rotation across the directory, administration UI, and CLI.
+- Added operator setting to reject incoming messages failing DMARC with p=reject at the SMTP DATA stage.
+- Supported DMARC subdomain policies (sp=) and percentage sampling (pct=) in the antispam engine.
+- Allowed domain administrators with delegated permissions to manage DKIM keys for their assigned domains.
+- Added per-domain MTA-STS and plus addressing toggles, with gateway policy serving, MTA-STS policy caching in relay, and DNS health diagnostics for MTA-STS and TLS-RPT records.
+- Added RFC 5233 subaddressing (plus addressing) across inbound delivery, mailing lists, meeting invitations, forwarding fallback, autoreply, and export headers.
+
+### Changed
+- Renamed webmail2 and webmail2api packages, modules, and configurations to webmail and webmailapi.
+- Hardened static analysis bounds and integer conversions annotated with MS-OX protocol specifications.
+- Modernized Go slice iterations and string operations across admin and gateway packages.
+- Added unit tests covering auxiliary test commands and remaining daemons.
+
+### Fixed
+- Enabled opportunistic TLS delivery in relay when MTA-STS policy mode is testing.
+- Fixed race condition in SMTP connection cap test by synchronizing connection teardown.
+- Corrected dropped event counter when log spill file path is unconfigured.
+
 ## [0.3.6] - 2026-11-29
 
 ### Added
