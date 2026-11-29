@@ -9,7 +9,9 @@ package antispam
 
 import (
 	"bytes"
+	"crypto/rand"
 	"fmt"
+	"hash/fnv"
 	"net"
 	"strings"
 	"sync/atomic"
@@ -122,10 +124,12 @@ type DKIMResult struct {
 // DMARCPolicy is the part of a domain's published DMARC record (RFC 7489 §6.3)
 // the scorer reads.
 type DMARCPolicy struct {
-	Policy     string // the p= disposition: none, quarantine or reject
-	StrictDKIM bool   // adkim=s: a DKIM domain must equal the From domain
-	StrictSPF  bool   // aspf=s: the SPF domain must equal the From domain
-	Reports    bool   // the record names at least one rua= aggregate report address
+	Policy          string // the p= disposition: none, quarantine or reject
+	SubdomainPolicy string // the sp= disposition: none, quarantine or reject (RFC 7489 §6.3)
+	Percent         *int   // the pct= sampling percentage 0..100, default (nil) 100 (RFC 7489 §6.6.4)
+	StrictDKIM      bool   // adkim=s: a DKIM domain must equal the From domain
+	StrictSPF       bool   // aspf=s: the SPF domain must equal the From domain
+	Reports         bool   // the record names at least one rua= aggregate report address
 }
 
 // Config is the Scorer's hot-swappable tuning: the signal weights, the spam
@@ -304,11 +308,59 @@ func (s *Scorer) scoreDMARC(v *Verdict, in Input, cfg *Config, validDKIM []strin
 		return
 	}
 	v.DMARC = AuthFail
-	if pol.Policy == "reject" || pol.Policy == "quarantine" {
+	eff := appliedDMARCPolicy(effectiveDMARCPolicy(in.FromDomain, pol), pol.Percent, in.Raw)
+	if eff == "reject" || eff == "quarantine" {
 		v.Score += cfg.Weights.DMARCFail
-		v.Reasons = append(v.Reasons, "DMARC fail (policy "+pol.Policy+")")
+		v.Reasons = append(v.Reasons, "DMARC fail (policy "+eff+")")
 		v.DMARCReject = true
 	}
+}
+
+// effectiveDMARCPolicy returns the applicable DMARC policy for fromDomain: the
+// subdomain policy (sp=) when fromDomain is a subdomain and sp is published,
+// or the primary policy (p=) otherwise (RFC 7489 §6.3).
+func effectiveDMARCPolicy(fromDomain string, pol DMARCPolicy) string {
+	from := strings.ToLower(strings.TrimSpace(fromDomain))
+	if pol.SubdomainPolicy != "" && orgDomain(from) != from {
+		return strings.ToLower(pol.SubdomainPolicy)
+	}
+	return strings.ToLower(pol.Policy)
+}
+
+// appliedDMARCPolicy applies RFC 7489 §6.6.4 sampling: outside the pct percentage,
+// reject degrades to quarantine, and quarantine degrades to none.
+func appliedDMARCPolicy(policy string, pctPtr *int, raw []byte) string {
+	pct := 100
+	if pctPtr != nil {
+		pct = *pctPtr
+	}
+	if pct >= 100 || dmarcSampledIn(pct, raw) {
+		return policy
+	}
+	if policy == "reject" {
+		return "quarantine"
+	}
+	return "none"
+}
+
+// dmarcSampledIn evaluates whether raw falls into the pct sampling slice.
+func dmarcSampledIn(pct int, raw []byte) bool {
+	if pct >= 100 {
+		return true
+	}
+	if pct <= 0 {
+		return false
+	}
+	h := fnv.New32a()
+	if len(raw) > 0 {
+		h.Write(raw)
+	} else {
+		b := make([]byte, 8)
+		if n, err := rand.Read(b); err == nil && n > 0 {
+			h.Write(b)
+		}
+	}
+	return int(h.Sum32()%100) < pct
 }
 
 // scoreDNSBL adds a weight per blocklist zone listing the client address, a

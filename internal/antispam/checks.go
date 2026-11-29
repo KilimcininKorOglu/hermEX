@@ -120,10 +120,12 @@ func realDMARC(domain string) (DMARCPolicy, bool) {
 		return DMARCPolicy{}, false
 	}
 	return DMARCPolicy{
-		Policy:     string(rec.Policy),
-		StrictDKIM: rec.DKIMAlignment == dmarc.AlignmentStrict,
-		StrictSPF:  rec.SPFAlignment == dmarc.AlignmentStrict,
-		Reports:    len(rec.ReportURIAggregate) > 0,
+		Policy:          string(rec.Policy),
+		SubdomainPolicy: string(rec.SubdomainPolicy),
+		Percent:         rec.Percent,
+		StrictDKIM:      rec.DKIMAlignment == dmarc.AlignmentStrict,
+		StrictSPF:       rec.SPFAlignment == dmarc.AlignmentStrict,
+		Reports:         len(rec.ReportURIAggregate) > 0,
 	}, true
 }
 

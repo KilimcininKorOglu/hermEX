@@ -250,6 +250,59 @@ func TestScoreDMARCAlignmentStrict(t *testing.T) {
 	}
 }
 
+// TestScoreDMARCSubdomainPolicy proves sp= is evaluated for subdomains (RFC 7489 §6.3).
+func TestScoreDMARCSubdomainPolicy(t *testing.T) {
+	s := &Scorer{
+		checkSPF:  func(net.IP, string, string) AuthResult { return AuthFail },
+		checkDKIM: func([]byte) []DKIMResult { return nil },
+		lookupDMARC: func(string) (DMARCPolicy, bool) {
+			return DMARCPolicy{Policy: "reject", SubdomainPolicy: "none"}, true
+		},
+	}
+	s.SetConfig(&Config{Weights: DefaultWeights, Threshold: 5})
+	vSub := s.Score(Input{Raw: []byte("x"), MailFrom: "a@evil.example", FromDomain: "sub.bank.example"})
+	if vSub.DMARC != AuthFail || vSub.DMARCReject {
+		t.Errorf("subdomain under sp=none got DMARC=%s DMARCReject=%v, want fail with no reject", vSub.DMARC, vSub.DMARCReject)
+	}
+
+	// Root domain uses p=reject
+	vRoot := s.Score(Input{Raw: []byte("x"), MailFrom: "a@evil.example", FromDomain: "bank.example"})
+	if vRoot.DMARC != AuthFail || !vRoot.DMARCReject {
+		t.Errorf("root domain under p=reject got DMARC=%s DMARCReject=%v, want fail with reject", vRoot.DMARC, vRoot.DMARCReject)
+	}
+}
+
+// TestScoreDMARCPercentage proves pct= applies per RFC 7489 §6.6.4: outside the
+// percentage, quarantine degrades to none, and reject degrades to quarantine.
+func TestScoreDMARCPercentage(t *testing.T) {
+	pctZero := 0
+	sQuar := &Scorer{
+		checkSPF:  func(net.IP, string, string) AuthResult { return AuthFail },
+		checkDKIM: func([]byte) []DKIMResult { return nil },
+		lookupDMARC: func(string) (DMARCPolicy, bool) {
+			return DMARCPolicy{Policy: "quarantine", Percent: &pctZero}, true
+		},
+	}
+	sQuar.SetConfig(&Config{Weights: DefaultWeights, Threshold: 5})
+	vQuar := sQuar.Score(Input{Raw: []byte("test"), MailFrom: "a@evil.example", FromDomain: "bank.example"})
+	if vQuar.DMARCReject {
+		t.Errorf("quarantine at pct=0 must degrade to none, got DMARCReject=%v", vQuar.DMARCReject)
+	}
+
+	sRej := &Scorer{
+		checkSPF:  func(net.IP, string, string) AuthResult { return AuthFail },
+		checkDKIM: func([]byte) []DKIMResult { return nil },
+		lookupDMARC: func(string) (DMARCPolicy, bool) {
+			return DMARCPolicy{Policy: "reject", Percent: &pctZero}, true
+		},
+	}
+	sRej.SetConfig(&Config{Weights: DefaultWeights, Threshold: 5})
+	vRej := sRej.Score(Input{Raw: []byte("test"), MailFrom: "a@evil.example", FromDomain: "bank.example"})
+	if !vRej.DMARCReject {
+		t.Errorf("reject at pct=0 must degrade to quarantine (enforced), got DMARCReject=%v", vRej.DMARCReject)
+	}
+}
+
 // TestScoreDNSBLHit proves each blocklist zone listing the client IP adds the
 // DNSBL weight and is recorded.
 func TestScoreDNSBLHit(t *testing.T) {
