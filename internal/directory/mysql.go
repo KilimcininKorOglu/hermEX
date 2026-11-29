@@ -1494,6 +1494,10 @@ SELECT f.forward_type, f.destination FROM forwards f
    UNION SELECT u.username FROM users u JOIN aliases al ON al.mainname = u.username WHERE al.aliasname = ?
    LIMIT 1)`, addr, addr, addr).Scan(&fi.Type, &fi.Destination)
 	if errors.Is(err, sql.ErrNoRows) {
+		sub := subaddress.Parse(addr)
+		if sub.OK {
+			return d.GetForward(sub.Base)
+		}
 		return ForwardInfo{}, false, nil
 	}
 	if err != nil {

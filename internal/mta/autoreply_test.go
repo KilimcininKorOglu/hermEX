@@ -54,6 +54,9 @@ func TestAutoReplySuppressed(t *testing.T) {
 		{"noreply suppressed", mail.Header{}, "noreply@example.com", true},
 		{"do-not-reply suppressed", mail.Header{}, "do-not-reply@example.com", true},
 		{"donotreply suppressed", mail.Header{}, "donotreply@example.com", true},
+		{"self subaddress sender suppressed", mail.Header{}, "me+tag@hermex.test", true},
+		{"no-reply subaddress suppressed", mail.Header{}, "no-reply+service@example.com", true},
+		{"noreply subaddress suppressed", mail.Header{}, "noreply+alert@example.com", true},
 	}
 	for _, c := range cases {
 		if got := autoReplySuppressed(c.hdr, c.sender, selfAddr); got != c.want {

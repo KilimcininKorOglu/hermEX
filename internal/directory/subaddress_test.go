@@ -79,4 +79,20 @@ func TestSQLDirectorySubaddress(t *testing.T) {
 	authPath, authOK = d.Authenticate("alice@hermex.test", "secret-pw1")
 	wantEq(t, "Authenticate alice ok", authOK, true)
 	wantEq(t, "Authenticate alice maildir", authPath, aliceMaildir)
+
+	// 6. Forwarding resolution follows subaddress fallback.
+	existed, err := d.SetForward("alice@hermex.test", ForwardRedirect, "boss@external.test")
+	mustNoErr(t, "set forward for alice", err)
+	wantEq(t, "SetForward found alice", existed, true)
+
+	fi, has, err := d.GetForward("alice+shopping@hermex.test")
+	mustNoErr(t, "GetForward alice+shopping", err)
+	wantEq(t, "GetForward alice+shopping has", has, true)
+	wantEq(t, "GetForward alice+shopping destination", fi.Destination, "boss@external.test")
+	wantEq(t, "GetForward alice+shopping type", fi.Type, ForwardRedirect)
+
+	fi, has, err = d.GetForward("postmaster+support@hermex.test")
+	mustNoErr(t, "GetForward postmaster+support", err)
+	wantEq(t, "GetForward postmaster+support has", has, true)
+	wantEq(t, "GetForward postmaster+support destination", fi.Destination, "boss@external.test")
 }

@@ -13,6 +13,7 @@ import (
 
 	"hermex/internal/directory"
 	"hermex/internal/objectstore"
+	"hermex/internal/subaddress"
 )
 
 // dateLayout is the RFC 5322 date form synthesized for the auto-reply.
@@ -201,7 +202,7 @@ func autoReplySuppressed(hdr mail.Header, envelopeSender, selfAddr string) bool 
 	if sender == "" {
 		return true // null return-path / bounce: never auto-reply
 	}
-	if strings.EqualFold(sender, bareAddress(selfAddr)) {
+	if isSameMailbox(sender, bareAddress(selfAddr)) {
 		return true // do not reply to ourselves
 	}
 	if isRoleMailbox(sender) {
@@ -254,11 +255,34 @@ func sameDomain(a, b string) bool {
 	return da != "" && da == directory.AddressDomain(b)
 }
 
+// isSameMailbox reports whether two addresses resolve to the same base mailbox.
+func isSameMailbox(a, b string) bool {
+	if strings.EqualFold(a, b) {
+		return true
+	}
+	subA := subaddress.Parse(a)
+	subB := subaddress.Parse(b)
+	baseA := a
+	if subA.OK {
+		baseA = subA.Base
+	}
+	baseB := b
+	if subB.OK {
+		baseB = subB.Base
+	}
+	return strings.EqualFold(baseA, baseB)
+}
+
 // isRoleMailbox reports whether an address' local part is a role or no-reply
 // mailbox that must never receive an auto-reply: such mailboxes are unattended,
 // and replying to them risks a loop with another automaton.
 func isRoleMailbox(addr string) bool {
-	local := addr
+	target := addr
+	sub := subaddress.Parse(addr)
+	if sub.OK {
+		target = sub.Base
+	}
+	local := target
 	if i := strings.LastIndexByte(local, '@'); i >= 0 {
 		local = local[:i] // the domain follows the last '@'
 	}
