@@ -3,6 +3,7 @@ package mta
 import (
 	"bytes"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"hermex/internal/directory"
@@ -94,4 +95,42 @@ func TestSubaddressDeliveryRuleRouting(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantEq(t, "inbox messages after move", len(inboxMsgs), 0)
+}
+
+type plusToggledAccounts struct {
+	directory.StaticAccounts
+	plusEnabled bool
+}
+
+func (p plusToggledAccounts) Resolve(address string) (string, bool) {
+	norm := strings.ToLower(strings.TrimSpace(address))
+	if acc, ok := p.StaticAccounts[norm]; ok {
+		return acc.MailboxPath, true
+	}
+	if !p.plusEnabled {
+		return "", false
+	}
+	return p.StaticAccounts.Resolve(address)
+}
+
+func TestSubaddressDeliveryDisabledRejects(t *testing.T) {
+	aliceMbox := filepath.Join(t.TempDir(), "alice")
+	staticAccs := directory.StaticAccounts{
+		"alice@local": {Password: "pw", MailboxPath: aliceMbox},
+	}
+
+	// When plus addressing is disabled, user+tag@local is not resolved and refused.
+	disabledAccs := plusToggledAccounts{StaticAccounts: staticAccs, plusEnabled: false}
+	sDisabled := &session{accounts: disabledAccs}
+	mustNoErr(t, "MAIL FROM", sDisabled.Mail("sender@remote", smtp.MailParams{}))
+	errDisabled := sDisabled.Rcpt("alice+shopping@local", smtp.RcptParams{})
+	if errDisabled == nil {
+		t.Fatal("RCPT to alice+shopping@local succeeded when plus addressing is disabled; want refusal")
+	}
+
+	// When plus addressing is enabled, user+tag@local resolves and is accepted.
+	enabledAccs := plusToggledAccounts{StaticAccounts: staticAccs, plusEnabled: true}
+	sEnabled := &session{accounts: enabledAccs}
+	mustNoErr(t, "MAIL FROM", sEnabled.Mail("sender@remote", smtp.MailParams{}))
+	mustNoErr(t, "RCPT", sEnabled.Rcpt("alice+shopping@local", smtp.RcptParams{}))
 }
