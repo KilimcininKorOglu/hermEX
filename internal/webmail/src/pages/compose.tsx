@@ -1650,7 +1650,7 @@ function MessagePickerDialog({ picker }: { picker: Pickers["msg"] }) {
   const { t } = useI18n()
   return (
     <Dialog open={picker.open} onOpenChange={picker.setOpen}>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{t("compose.attachMessageTitle")}</DialogTitle>
           <DialogDescription>{t("compose.attachMessageDesc")}</DialogDescription>
@@ -1686,7 +1686,7 @@ function ContactPickerDialog({ picker }: { picker: Pickers["contact"] }) {
   const { t } = useI18n()
   return (
     <Dialog open={picker.open} onOpenChange={picker.setOpen}>
-      <DialogContent className="max-w-md">
+      <DialogContent className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>{t("compose.attachContactTitle")}</DialogTitle>
           <DialogDescription>{t("compose.attachContactDesc")}</DialogDescription>
@@ -1721,7 +1721,7 @@ function ItemPickerDialog({ picker }: { picker: Pickers["item"] }) {
   const { t } = useI18n()
   return (
     <Dialog open={picker.open} onOpenChange={picker.setOpen}>
-      <DialogContent className="max-w-md">
+      <DialogContent className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>{t(ITEM_KIND_TITLE_KEYS[picker.kind])}</DialogTitle>
           <DialogDescription>{t("compose.attachItemDesc")}</DialogDescription>
@@ -1772,7 +1772,7 @@ function AttachReminderDialog({ sender }: { sender: Sender }) {
   const { t } = useI18n()
   return (
     <Dialog open={sender.reminderOpen} onOpenChange={sender.setReminderOpen}>
-      <DialogContent className="max-w-md">
+      <DialogContent className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>{t("compose.attachReminderTitle")}</DialogTitle>
           <DialogDescription>{t("compose.attachReminderDesc")}</DialogDescription>
