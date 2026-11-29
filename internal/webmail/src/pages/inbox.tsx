@@ -318,10 +318,20 @@ function EmailRow({
         <Star className={cn("h-4 w-4", email.starred && "fill-current")} />
       </Button>
 
-      <div className={cn("flex-1 min-w-0", compact && "flex items-center gap-4")}>
+      <a
+        href={`/email/${encodeURIComponent(email.id)}`}
+        onClick={(e) => {
+          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+            e.preventDefault()
+            e.stopPropagation()
+            onOpen()
+          }
+        }}
+        className={cn("flex-1 min-w-0 text-inherit no-underline", compact && "flex items-center gap-4")}
+      >
         <RowSender email={email} viewMode={viewMode} columns={columns} />
         {!compact && <RowSubject email={email} columns={columns} />}
-      </div>
+      </a>
 
       <div className={cn("flex items-center gap-2 shrink-0", compact && "flex-row-reverse")}>
         <RowIndicators email={email} columns={columns} t={t} />
