@@ -69,7 +69,9 @@ var commands = []command{
 	{name: "ensure-schema", note: "apply pending directory migrations; every daemon does this at startup too",
 		run: func(*cmdContext) { outln("schema ensured") }},
 	{name: "create-domain", args: "<domainname>", minArgs: 2, maxArgs: 2, run: runCreateDomain},
-	{name: "create-user", args: "<email> <password>", minArgs: 3, maxArgs: 3, run: runCreateUser},
+	{name: "create-user", args: "<email> <password> [options]...",
+		note:    "create a user or shared mailbox: --shared, --status, --name, --lang, --timezone",
+		minArgs: 3, maxArgs: 0, run: runCreateUser},
 	{name: "create-alias", args: "<alias-address> <user-email>", minArgs: 3, maxArgs: 3, run: runCreateAlias},
 	{name: "provision-mailboxes", note: "create the mailbox of every account that has none on disk; existing mailboxes are not touched",
 		run: runProvisionMailboxes},
@@ -238,10 +240,12 @@ func runCreateDomain(c *cmdContext) {
 }
 
 func runCreateUser(c *cmdContext) {
-	if _, err := c.dir.CreateUser(c.args[1], c.args[2], c.cfg.MaildirFor(c.args[1])); err != nil {
+	email, password := c.args[1], c.args[2]
+	if _, err := c.dir.CreateUser(email, password, c.cfg.MaildirFor(email)); err != nil {
 		log.Fatalf("hermex-admin: %v", err)
 	}
-	outf("user %s created\n", c.args[1])
+	applyCreateUserOptions(c.dir, email, c.args[3:])
+	outf("user %s created\n", email)
 }
 
 func runProvisionMailboxes(c *cmdContext) {

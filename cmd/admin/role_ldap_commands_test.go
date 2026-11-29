@@ -1,0 +1,48 @@
+package main
+
+import (
+	"testing"
+
+	"hermex/internal/directory"
+)
+
+func TestRoleAndLDAPCommandsRegistered(t *testing.T) {
+	expected := []string{
+		"list-roles", "list-role-permissions", "show-role", "create-role", "update-role", "delete-role",
+		"list-ldap-connections", "create-ldap-connection", "update-ldap-connection", "delete-ldap-connection",
+		"list-ldap-bindings", "bind-ldap-domain", "reset-ldap-binding", "delete-ldap-binding",
+	}
+	for idx := range expected {
+		name := expected[idx]
+		cmd, ok := lookup(name)
+		if !ok || cmd.name != name {
+			t.Errorf("lookup(%q) failed", name)
+		}
+	}
+}
+
+func TestParseRolePermSpec(t *testing.T) {
+	p, err := parseRolePermSpec("domain_admin:12")
+	if err != nil || p.Name != "domain_admin" || p.Params != "12" {
+		t.Errorf("parseRolePermSpec = (%+v, %v)", p, err)
+	}
+	p2, err := parseRolePermSpec("system_admin")
+	if err != nil || p2.Name != "system_admin" || p2.Params != "" {
+		t.Errorf("parseRolePermSpec unscoped = (%+v, %v)", p2, err)
+	}
+	if bad, err := parseRolePermSpec(":12"); err == nil {
+		t.Errorf("expected error for empty perm name, got %+v", bad)
+	}
+}
+
+func TestParseLDAPConnFlag(t *testing.T) {
+	var lc directory.LDAPConnection
+	for idx, arg := range []string{"--name=CorpAD", "--uri=ldaps://ad.local:636", "--starttls", "--base-dn=dc=ad,dc=local", "--user-attr=sAMAccountName"} {
+		if err := parseLDAPConnFlag(arg, &lc); err != nil {
+			t.Fatalf("parseLDAPConnFlag[%d](%q) failed: %v", idx, arg, err)
+		}
+	}
+	if lc.Name != "CorpAD" || lc.URI != "ldaps://ad.local:636" || !lc.StartTLS || lc.UsernameAttr != "sAMAccountName" {
+		t.Errorf("unexpected LDAPConnection: %+v", lc)
+	}
+}

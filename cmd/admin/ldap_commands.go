@@ -1,0 +1,273 @@
+package main
+
+import (
+	"fmt"
+	"log"
+	"strconv"
+	"strings"
+
+	"hermex/internal/directory"
+)
+
+var ldapCommands = []command{
+	{
+		name:    "list-ldap-connections",
+		note:    "list configured LDAP/AD directory connections",
+		minArgs: 0, maxArgs: 0,
+		run: runListLDAPConnections,
+	},
+	{
+		name:    "create-ldap-connection",
+		args:    "[options]...",
+		note:    "create LDAP connection: --name= --uri= --bind-dn= --bind-pass= --base-dn= [--starttls] [--user-attr=]",
+		minArgs: 1, maxArgs: 0,
+		run: runCreateLDAPConnection,
+	},
+	{
+		name:    "update-ldap-connection",
+		args:    "<conn-id> [options]...",
+		note:    "update LDAP connection: --name=, --uri=, --bind-dn=, --bind-pass=, --base-dn=, --starttls=on|off, --user-attr=",
+		minArgs: 2, maxArgs: 0,
+		run: runUpdateLDAPConnection,
+	},
+	{
+		name:    "delete-ldap-connection",
+		args:    "<conn-id>",
+		note:    "delete an LDAP connection",
+		minArgs: 2, maxArgs: 2,
+		run: runDeleteLDAPConnection,
+	},
+	{
+		name:    "list-ldap-bindings",
+		args:    "[conn-id]",
+		note:    "list domain LDAP bindings, optionally filtered by connection ID",
+		minArgs: 1, maxArgs: 2,
+		run: runListLDAPBindings,
+	},
+	{
+		name:    "bind-ldap-domain",
+		args:    "<conn-id> <domain> [--preset=ad|openldap|freeipa] [--base-dn=]",
+		note:    "bind a domain to an LDAP connection for directory sync",
+		minArgs: 3, maxArgs: 5,
+		run: runBindLDAPDomain,
+	},
+	{
+		name:    "reset-ldap-binding",
+		args:    "<binding-id>",
+		note:    "restore a binding's field mapping to its preset defaults",
+		minArgs: 2, maxArgs: 2,
+		run: runResetLDAPBinding,
+	},
+	{
+		name:    "delete-ldap-binding",
+		args:    "<binding-id>",
+		note:    "unbind a domain from its LDAP connection",
+		minArgs: 2, maxArgs: 2,
+		run: runDeleteLDAPBinding,
+	},
+}
+
+func init() {
+	commands = append(commands, ldapCommands...)
+}
+
+func runListLDAPConnections(c *cmdContext) {
+	conns, err := c.dir.ListLDAPConnections()
+	if err != nil {
+		log.Fatalf("hermex-admin: list-ldap-connections: %v", err)
+	}
+	if len(conns) == 0 {
+		outln("no LDAP connections configured")
+		return
+	}
+	outf("%-5s %-20s %-30s %-9s %-25s %s\n", "ID", "NAME", "URI", "STARTTLS", "BASE-DN", "ATTR")
+	for idx := range conns {
+		lc := conns[idx]
+		outf("%-5d %-20s %-30s %-9t %-25s %s\n", lc.ID, lc.Name, lc.URI, lc.StartTLS, lc.BaseDN, lc.UsernameAttr)
+	}
+}
+
+func parseLDAPConnFlag(arg string, lc *directory.LDAPConnection) error {
+	if arg == "--starttls" {
+		lc.StartTLS = true
+		return nil
+	}
+	if val, ok := strings.CutPrefix(arg, "--starttls="); ok {
+		b, err := parseOnOffFlag(val)
+		if err != nil {
+			return err
+		}
+		lc.StartTLS = *b
+		return nil
+	}
+	return parseLDAPConnStringFlag(arg, lc)
+}
+
+func parseLDAPConnStringFlag(arg string, lc *directory.LDAPConnection) error {
+	fields := []struct {
+		prefix string
+		target *string
+	}{
+		{"--name=", &lc.Name},
+		{"--uri=", &lc.URI},
+		{"--bind-dn=", &lc.BindDN},
+		{"--bind-pass=", &lc.BindPassword},
+		{"--base-dn=", &lc.BaseDN},
+		{"--user-attr=", &lc.UsernameAttr},
+	}
+	for idx := range fields {
+		if val, ok := strings.CutPrefix(arg, fields[idx].prefix); ok {
+			*fields[idx].target = val
+			return nil
+		}
+	}
+	return fmt.Errorf("unknown option %q", arg)
+}
+
+func runCreateLDAPConnection(c *cmdContext) {
+	lc := directory.LDAPConnection{UsernameAttr: "mail"}
+	for idx := range c.args[1:] {
+		if err := parseLDAPConnFlag(c.args[1+idx], &lc); err != nil {
+			log.Fatalf("hermex-admin: create-ldap-connection: %v", err)
+		}
+	}
+	id, err := c.dir.CreateLDAPConnection(lc)
+	if err != nil {
+		log.Fatalf("hermex-admin: create-ldap-connection: %v", err)
+	}
+	outf("LDAP connection %q created with ID %d\n", lc.Name, id)
+}
+
+func runUpdateLDAPConnection(c *cmdContext) {
+	id, err := strconv.ParseInt(c.args[1], 10, 64)
+	if err != nil || id <= 0 {
+		log.Fatalf("hermex-admin: update-ldap-connection: invalid conn-id %q", c.args[1])
+	}
+	lc, found, err := c.dir.GetLDAPConnection(id)
+	if err != nil || !found {
+		log.Fatalf("hermex-admin: update-ldap-connection: connection %d not found: %v", id, err)
+	}
+	lc.BindPassword = ""
+	for idx := range c.args[2:] {
+		if err := parseLDAPConnFlag(c.args[2+idx], &lc); err != nil {
+			log.Fatalf("hermex-admin: update-ldap-connection: %v", err)
+		}
+	}
+	updated, err := c.dir.UpdateLDAPConnection(lc)
+	if err != nil || !updated {
+		log.Fatalf("hermex-admin: update-ldap-connection: %v", err)
+	}
+	outf("LDAP connection %d updated\n", id)
+}
+
+func runDeleteLDAPConnection(c *cmdContext) {
+	id, err := strconv.ParseInt(c.args[1], 10, 64)
+	if err != nil || id <= 0 {
+		log.Fatalf("hermex-admin: delete-ldap-connection: invalid conn-id %q", c.args[1])
+	}
+	deleted, err := c.dir.DeleteLDAPConnection(id)
+	if err != nil {
+		log.Fatalf("hermex-admin: delete-ldap-connection: %v", err)
+	}
+	if !deleted {
+		log.Fatalf("hermex-admin: delete-ldap-connection: connection %d not found", id)
+	}
+	outf("LDAP connection %d deleted\n", id)
+}
+
+func runListLDAPBindings(c *cmdContext) {
+	var connID int64
+	if len(c.args) > 1 {
+		id, err := strconv.ParseInt(c.args[1], 10, 64)
+		if err != nil || id <= 0 {
+			log.Fatalf("hermex-admin: list-ldap-bindings: invalid conn-id %q", c.args[1])
+		}
+		connID = id
+	}
+	bindings, err := c.dir.ListLDAPBindings(connID)
+	if err != nil {
+		log.Fatalf("hermex-admin: list-ldap-bindings: %v", err)
+	}
+	if len(bindings) == 0 {
+		outln("no LDAP bindings configured")
+		return
+	}
+	outf("%-6s %-8s %-25s %-12s %s\n", "ID", "CONN-ID", "DOMAIN", "PRESET", "BASE-DN")
+	for idx := range bindings {
+		b := bindings[idx]
+		outf("%-6d %-8d %-25s %-12s %s\n", b.ID, b.ConnectionID, b.Domain, b.Preset, b.Mapping.BaseDN)
+	}
+}
+
+func runBindLDAPDomain(c *cmdContext) {
+	connID, err := strconv.ParseInt(c.args[1], 10, 64)
+	if err != nil || connID <= 0 {
+		log.Fatalf("hermex-admin: bind-ldap-domain: invalid conn-id %q", c.args[1])
+	}
+	domID, err := resolveDomainID(c.dir, c.args[2])
+	if err != nil {
+		log.Fatalf("hermex-admin: bind-ldap-domain: %v", err)
+	}
+	b := directory.LDAPBinding{ConnectionID: connID, DomainID: domID}
+	for idx := range c.args[3:] {
+		a := c.args[3+idx]
+		switch {
+		case strings.HasPrefix(a, "--preset="):
+			b.Preset = strings.TrimPrefix(a, "--preset=")
+		case strings.HasPrefix(a, "--base-dn="):
+			b.Mapping.BaseDN = strings.TrimPrefix(a, "--base-dn=")
+		default:
+			log.Fatalf("hermex-admin: bind-ldap-domain: unknown option %q", a)
+		}
+	}
+	if b.Preset != "" {
+		if m, ok := directory.LDAPPreset(b.Preset); ok {
+			base := b.Mapping.BaseDN
+			b.Mapping = m
+			b.Mapping.BaseDN = base
+		} else {
+			log.Fatalf("hermex-admin: bind-ldap-domain: unknown preset %q", b.Preset)
+		}
+	}
+	id, err := c.dir.CreateLDAPBinding(b)
+	if err != nil {
+		log.Fatalf("hermex-admin: bind-ldap-domain: %v", err)
+	}
+	outf("domain %s bound to connection %d with binding ID %d\n", c.args[2], connID, id)
+}
+
+func runResetLDAPBinding(c *cmdContext) {
+	id, err := strconv.ParseInt(c.args[1], 10, 64)
+	if err != nil || id <= 0 {
+		log.Fatalf("hermex-admin: reset-ldap-binding: invalid binding-id %q", c.args[1])
+	}
+	b, found, err := c.dir.GetLDAPBinding(id)
+	if err != nil || !found {
+		log.Fatalf("hermex-admin: reset-ldap-binding: binding %d not found: %v", id, err)
+	}
+	m, ok := directory.LDAPPreset(b.Preset)
+	if !ok {
+		log.Fatalf("hermex-admin: reset-ldap-binding: binding %d has no preset", id)
+	}
+	m.BaseDN = b.Mapping.BaseDN
+	b.Mapping = m
+	if updated, err := c.dir.UpdateLDAPBinding(b); err != nil || !updated {
+		log.Fatalf("hermex-admin: reset-ldap-binding: %v", err)
+	}
+	outf("LDAP binding %d reset to preset %q\n", id, b.Preset)
+}
+
+func runDeleteLDAPBinding(c *cmdContext) {
+	id, err := strconv.ParseInt(c.args[1], 10, 64)
+	if err != nil || id <= 0 {
+		log.Fatalf("hermex-admin: delete-ldap-binding: invalid binding-id %q", c.args[1])
+	}
+	deleted, err := c.dir.DeleteLDAPBinding(id)
+	if err != nil {
+		log.Fatalf("hermex-admin: delete-ldap-binding: %v", err)
+	}
+	if !deleted {
+		log.Fatalf("hermex-admin: delete-ldap-binding: binding %d not found", id)
+	}
+	outf("LDAP binding %d deleted\n", id)
+}

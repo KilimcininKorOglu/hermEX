@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"log"
 	"strconv"
@@ -9,6 +10,7 @@ import (
 
 	"hermex/internal/admin"
 	"hermex/internal/directory"
+	"hermex/internal/easpolicy"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 )
@@ -38,9 +40,37 @@ var userCommands = []command{
 	{
 		name:    "update-user",
 		args:    "<email> [options]...",
-		note:    "update user: --name, --status, --lang",
+		note:    "update user: --name, --status, --lang, --timezone, --web, --eas, --dav, --smtp, --pop3-imap",
 		minArgs: 2, maxArgs: 0,
 		run: runUpdateUser,
+	},
+	{
+		name:    "set-user-status",
+		args:    "<email> <active|suspended|shared>",
+		note:    "set user status (active, suspended, or shared mailbox)",
+		minArgs: 3, maxArgs: 3,
+		run: runSetUserStatus,
+	},
+	{
+		name:    "set-user-aliases",
+		args:    "<email> <alias>...",
+		note:    "replace email aliases for user ('none' to clear)",
+		minArgs: 3, maxArgs: 0,
+		run: runSetUserAliases,
+	},
+	{
+		name:    "set-user-spam-threshold",
+		args:    "<email> <score|inherit>",
+		note:    "set per-user antispam kill threshold or inherit domain/global",
+		minArgs: 3, maxArgs: 3,
+		run: runSetUserSpamThreshold,
+	},
+	{
+		name:    "set-user-syncpolicy",
+		args:    "<email> [policy-json]",
+		note:    "set or clear per-user ActiveSync device policy override",
+		minArgs: 2, maxArgs: 3,
+		run: runSetUserSyncPolicy,
 	},
 	{
 		name:    "set-quota",
@@ -108,7 +138,7 @@ var userCommands = []command{
 	{
 		name:    "wipe-device",
 		args:    "<email> <device-id> [options]...",
-		note:    "wipe device: --account-only, --cancel, or --delete",
+		note:    "wipe or resync device: --account-only, --cancel, --delete, --resync",
 		minArgs: 3, maxArgs: 0,
 		run: runWipeDevice,
 	},
@@ -133,10 +163,29 @@ func init() {
 }
 
 func userStatusLabel(status int) string {
-	if status == 0 {
+	switch status {
+	case directory.UserStatusActive:
 		return "active"
+	case directory.UserStatusShared:
+		return "shared"
+	case directory.UserStatusSuspended:
+		return "suspended"
+	default:
+		return fmt.Sprintf("unknown(%d)", status)
 	}
-	return "suspended"
+}
+
+func parseUserStatus(val string) (int, error) {
+	switch strings.ToLower(strings.TrimSpace(val)) {
+	case "active", "normal":
+		return directory.UserStatusActive, nil
+	case "suspended", "disabled":
+		return directory.UserStatusSuspended, nil
+	case "shared":
+		return directory.UserStatusShared, nil
+	default:
+		return 0, fmt.Errorf("invalid status %q (must be active, suspended, or shared)", val)
+	}
 }
 
 func runListUsers(c *cmdContext) {
@@ -228,9 +277,11 @@ func showUserGrants(dir *directory.SQLDirectory, email, maildir string) {
 	if q, used, err := ms.GetQuota(maildir); err == nil {
 		outf("Quota (Storage):  %d KiB (used: %d bytes)\n", q.StorageKB, used)
 	}
-	if oof, err := ms.GetOOFSettings(maildir); err == nil && oof.Enabled {
-		outf("Out-of-Office:    Enabled (%q)\n", oof.InternalReply)
-	}
+	showUserDelegationGrants(ms, maildir)
+	showUserAutoBehavior(ms, maildir)
+}
+
+func showUserDelegationGrants(ms admin.MailboxStore, maildir string) {
 	if sendAs, err := ms.GetSendAs(maildir); err == nil && len(sendAs) > 0 {
 		outf("Send-As:          %s\n", strings.Join(sendAs, ", "))
 	}
@@ -239,6 +290,21 @@ func showUserGrants(dir *directory.SQLDirectory, email, maildir string) {
 	}
 	if owners, err := ms.GetStoreOwners(maildir); err == nil && len(owners) > 0 {
 		outf("Store Owners:     %s\n", strings.Join(owners, ", "))
+	}
+	if delegates, err := ms.GetDelegates(maildir); err == nil && len(delegates) > 0 {
+		outf("Delegates:        %s\n", strings.Join(delegates, ", "))
+	}
+}
+
+func showUserAutoBehavior(ms admin.MailboxStore, maildir string) {
+	if oof, err := ms.GetOOFSettings(maildir); err == nil && oof.Enabled {
+		outf("Out-of-Office:    Enabled (%q)\n", oof.InternalReply)
+	}
+	if sc, err := ms.GetSentCopyConfig(maildir); err == nil && (sc.ForSendAs || sc.ForSendOnBehalf || sc.Exclusive) {
+		outf("Sent Copy:        send-as=%t send-on-behalf=%t exclusive=%t\n", sc.ForSendAs, sc.ForSendOnBehalf, sc.Exclusive)
+	}
+	if mc, err := ms.GetMeetingConfig(maildir); err == nil && mc.AutoAccept {
+		outf("Meeting Auto:     auto-accept=%t decline-recurring=%t decline-conflict=%t\n", mc.AutoAccept, mc.DeclineRecurring, mc.DeclineConflict)
 	}
 }
 
@@ -254,56 +320,278 @@ func runDeleteUser(c *cmdContext) {
 	outf("user %s deleted\n", email)
 }
 
-func parseUserUpdateFlags(args []string) (string, *int) {
-	name := ""
-	var st *int
-	for idx := range args {
-		a := args[idx]
-		switch {
-		case strings.HasPrefix(a, "--name="):
-			name = strings.TrimPrefix(a, "--name=")
-		case strings.HasPrefix(a, "--status="):
-			val := 0
-			if strings.TrimPrefix(a, "--status=") == "suspended" {
-				val = 1
+type userUpdateOpts struct {
+	displayName string
+	status      *int
+	lang        *string
+	timezone    *string
+	pop3IMAP    *bool
+	smtp        *bool
+	chgPasswd   *bool
+	web         *bool
+	eas         *bool
+	dav         *bool
+}
+
+func parseOnOffFlag(val string) (*bool, error) {
+	switch strings.ToLower(strings.TrimSpace(val)) {
+	case "on", "true", "1", "yes":
+		b := true
+		return &b, nil
+	case "off", "false", "0", "no":
+		b := false
+		return &b, nil
+	default:
+		return nil, fmt.Errorf("invalid boolean value %q (use on or off)", val)
+	}
+}
+
+func parseUserFlag(arg string, opts *userUpdateOpts) error {
+	if arg == "--shared" {
+		st := directory.UserStatusShared
+		opts.status = &st
+		return nil
+	}
+	if val, ok := strings.CutPrefix(arg, "--name="); ok {
+		opts.displayName = val
+		return nil
+	}
+	if val, ok := strings.CutPrefix(arg, "--status="); ok {
+		st, err := parseUserStatus(val)
+		if err != nil {
+			return err
+		}
+		opts.status = &st
+		return nil
+	}
+	if val, ok := strings.CutPrefix(arg, "--lang="); ok {
+		opts.lang = &val
+		return nil
+	}
+	if val, ok := strings.CutPrefix(arg, "--timezone="); ok {
+		opts.timezone = &val
+		return nil
+	}
+	return parseUserServiceFlag(arg, opts)
+}
+
+func parseUserServiceFlag(arg string, opts *userUpdateOpts) error {
+	boolFlags := []struct {
+		prefix string
+		target **bool
+	}{
+		{"--pop3-imap=", &opts.pop3IMAP},
+		{"--smtp=", &opts.smtp},
+		{"--chgpasswd=", &opts.chgPasswd},
+		{"--web=", &opts.web},
+		{"--eas=", &opts.eas},
+		{"--dav=", &opts.dav},
+	}
+	for idx := range boolFlags {
+		bf := boolFlags[idx]
+		if val, ok := strings.CutPrefix(arg, bf.prefix); ok {
+			b, err := parseOnOffFlag(val)
+			if err != nil {
+				return err
 			}
-			st = &val
+			*bf.target = b
+			return nil
 		}
 	}
-	return name, st
+	return fmt.Errorf("unknown option %q", arg)
+}
+
+func parseUserUpdateOptions(args []string) (userUpdateOpts, error) {
+	var opts userUpdateOpts
+	for idx := range args {
+		if err := parseUserFlag(args[idx], &opts); err != nil {
+			return opts, err
+		}
+	}
+	return opts, nil
+}
+
+func applyUserUpdate(dir *directory.SQLDirectory, email string, opts userUpdateOpts) error {
+	if opts.displayName != "" {
+		if updated, err := dir.SetUserProperties(email, map[uint32]string{uint32(mapi.PrDisplayName): opts.displayName}); err != nil || !updated {
+			return fmt.Errorf("update display name: %w", err)
+		}
+	}
+	if !opts.hasDirectoryFields() {
+		return nil
+	}
+	u, ok, err := dir.GetUser(email)
+	if err != nil || !ok {
+		return fmt.Errorf("user %q not found: %v", email, err)
+	}
+	upd := mergeUserUpdate(u, opts)
+	updated, err := dir.UpdateUser(email, upd)
+	if err != nil || !updated {
+		return fmt.Errorf("update user: %v", err)
+	}
+	return nil
+}
+
+func (o userUpdateOpts) hasDirectoryFields() bool {
+	return o.status != nil || o.lang != nil || o.timezone != nil ||
+		o.pop3IMAP != nil || o.smtp != nil || o.chgPasswd != nil ||
+		o.web != nil || o.eas != nil || o.dav != nil
+}
+
+func mergeUserUpdate(u directory.UserDetail, o userUpdateOpts) directory.UserUpdate {
+	upd := directory.UserUpdate{
+		Status:      u.Status,
+		Lang:        u.Lang,
+		Timezone:    u.Timezone,
+		DisplayType: u.DisplayType,
+		Homeserver:  u.Homeserver,
+		POP3IMAP:    u.POP3IMAP,
+		SMTP:        u.SMTP,
+		ChgPasswd:   u.ChgPasswd,
+		Web:         u.Web,
+		EAS:         u.EAS,
+		DAV:         u.DAV,
+	}
+	if o.status != nil {
+		upd.Status = *o.status
+	}
+	if o.lang != nil {
+		upd.Lang = *o.lang
+	}
+	if o.timezone != nil {
+		upd.Timezone = *o.timezone
+	}
+	applyBoolUpdates(&upd, o)
+	return upd
+}
+
+func applyBoolUpdates(upd *directory.UserUpdate, o userUpdateOpts) {
+	if o.pop3IMAP != nil {
+		upd.POP3IMAP = *o.pop3IMAP
+	}
+	if o.smtp != nil {
+		upd.SMTP = *o.smtp
+	}
+	if o.chgPasswd != nil {
+		upd.ChgPasswd = *o.chgPasswd
+	}
+	if o.web != nil {
+		upd.Web = *o.web
+	}
+	if o.eas != nil {
+		upd.EAS = *o.eas
+	}
+	if o.dav != nil {
+		upd.DAV = *o.dav
+	}
+}
+
+func applyCreateUserOptions(dir *directory.SQLDirectory, email string, args []string) {
+	if len(args) == 0 {
+		return
+	}
+	opts, err := parseUserUpdateOptions(args)
+	if err != nil {
+		log.Fatalf("hermex-admin: create-user: %v", err)
+	}
+	if err := applyUserUpdate(dir, email, opts); err != nil {
+		log.Fatalf("hermex-admin: create-user: %v", err)
+	}
 }
 
 func runUpdateUser(c *cmdContext) {
 	email := c.args[1]
-	name, st := parseUserUpdateFlags(c.args[2:])
-	if name != "" {
-		if updated, err := c.dir.SetUserProperties(email, map[uint32]string{uint32(mapi.PrDisplayName): name}); err != nil || !updated {
-			log.Fatalf("hermex-admin: update-user display name: %v", err)
-		}
+	opts, err := parseUserUpdateOptions(c.args[2:])
+	if err != nil {
+		log.Fatalf("hermex-admin: update-user: %v", err)
 	}
-	if st != nil {
-		u, ok, err := c.dir.GetUser(email)
-		if err != nil || !ok {
-			log.Fatalf("hermex-admin: update-user: user not found: %v", err)
-		}
-		upd := directory.UserUpdate{
-			Status:      *st,
-			Lang:        u.Lang,
-			Timezone:    u.Timezone,
-			DisplayType: u.DisplayType,
-			Homeserver:  u.Homeserver,
-			POP3IMAP:    u.POP3IMAP,
-			SMTP:        u.SMTP,
-			ChgPasswd:   u.ChgPasswd,
-			Web:         u.Web,
-			EAS:         u.EAS,
-			DAV:         u.DAV,
-		}
-		if updated, err := c.dir.UpdateUser(email, upd); err != nil || !updated {
-			log.Fatalf("hermex-admin: update-user status: %v", err)
-		}
+	if err := applyUserUpdate(c.dir, email, opts); err != nil {
+		log.Fatalf("hermex-admin: update-user: %v", err)
 	}
 	outf("user %s updated\n", email)
+}
+
+func runSetUserStatus(c *cmdContext) {
+	email := c.args[1]
+	st, err := parseUserStatus(c.args[2])
+	if err != nil {
+		log.Fatalf("hermex-admin: set-user-status: %v", err)
+	}
+	if err := applyUserUpdate(c.dir, email, userUpdateOpts{status: &st}); err != nil {
+		log.Fatalf("hermex-admin: set-user-status: %v", err)
+	}
+	outf("user %s status set to %s\n", email, userStatusLabel(st))
+}
+
+func runSetUserAliases(c *cmdContext) {
+	email := c.args[1]
+	aliases := cleanDelegateList(c.args[2:])
+	found, err := c.dir.SetAliasesFor(email, aliases)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-user-aliases: %v", err)
+	}
+	if !found {
+		log.Fatalf("hermex-admin: set-user-aliases: user %q not found", email)
+	}
+	outf("aliases updated for %s (%d aliases)\n", email, len(aliases))
+}
+
+func runSetUserSpamThreshold(c *cmdContext) {
+	email, val := c.args[1], strings.TrimSpace(c.args[2])
+	var th *int
+	if val != "inherit" && val != "none" && val != "clear" {
+		n, err := strconv.Atoi(val)
+		if err != nil || n < 1 {
+			log.Fatalf("hermex-admin: set-user-spam-threshold: invalid score %q (must be >= 1 or inherit)", val)
+		}
+		th = &n
+	}
+	if err := c.dir.SetUserSpamThreshold(email, th); err != nil {
+		log.Fatalf("hermex-admin: set-user-spam-threshold: %v", err)
+	}
+	if th == nil {
+		outf("spam threshold for %s reset to inherit\n", email)
+		return
+	}
+	outf("spam threshold for %s set to %d\n", email, *th)
+}
+
+func printUserSyncPolicy(ms admin.MailboxStore, maildir string) {
+	pol, err := ms.GetSyncPolicy(maildir)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-user-syncpolicy: %v", err)
+	}
+	raw, err := json.MarshalIndent(pol, "", "  ")
+	if err != nil {
+		log.Fatalf("hermex-admin: set-user-syncpolicy: %v", err)
+	}
+	outln(string(raw))
+}
+
+func runSetUserSyncPolicy(c *cmdContext) {
+	email := c.args[1]
+	u, ok, err := c.dir.GetUser(email)
+	if err != nil || !ok {
+		log.Fatalf("hermex-admin: set-user-syncpolicy: user %q not found: %v", email, err)
+	}
+	ms := admin.NewMailboxStore()
+	if len(c.args) < 3 {
+		printUserSyncPolicy(ms, u.Maildir)
+		return
+	}
+	var pol easpolicy.Policy
+	if c.args[2] != "none" && c.args[2] != "clear" {
+		if err := json.Unmarshal([]byte(c.args[2]), &pol); err != nil {
+			log.Fatalf("hermex-admin: set-user-syncpolicy: invalid JSON: %v", err)
+		}
+		if err := pol.Validate(); err != nil {
+			log.Fatalf("hermex-admin: set-user-syncpolicy: %v", err)
+		}
+	}
+	if err := ms.SetSyncPolicy(u.Maildir, pol); err != nil {
+		log.Fatalf("hermex-admin: set-user-syncpolicy: %v", err)
+	}
+	outf("sync policy updated for %s\n", email)
 }
 
 func parseSizeToKB(text string) (int64, error) {
@@ -535,6 +823,9 @@ func dispatchWipeAction(ms admin.MailboxStore, maildir, deviceID string, flags [
 		case "--delete":
 			action = "delete"
 			err = ms.DeleteDevice(maildir, deviceID)
+		case "--resync":
+			action = "resync"
+			err = ms.ResyncDevice(maildir, deviceID)
 		}
 	}
 	if action == "wipe" {

@@ -21,6 +21,13 @@ var orgCommands = []command{
 		run: runCreateOrg,
 	},
 	{
+		name:    "update-org",
+		args:    "<org-id> [--name=] [--desc=]",
+		note:    "update organization name or description",
+		minArgs: 2, maxArgs: 4,
+		run: runUpdateOrg,
+	},
+	{
 		name:    "delete-org",
 		args:    "<org-id>",
 		note:    "delete an organization and detach its domains",
@@ -123,4 +130,32 @@ func runDetachOrgDomain(c *cmdContext) {
 		log.Fatalf("hermex-admin: detach-org-domain: domain %d not found", domainID)
 	}
 	outf("domain %s detached from its organization\n", c.args[1])
+}
+
+func runUpdateOrg(c *cmdContext) {
+	id, err := strconv.ParseInt(c.args[1], 10, 64)
+	if err != nil || id <= 0 {
+		log.Fatalf("hermex-admin: update-org: invalid org-id %q", c.args[1])
+	}
+	org, found, err := c.dir.GetOrg(id)
+	if err != nil || !found {
+		log.Fatalf("hermex-admin: update-org: organization %d not found: %v", id, err)
+	}
+	name, desc := org.Name, org.Description
+	for idx := range c.args[2:] {
+		a := c.args[2+idx]
+		switch {
+		case strings.HasPrefix(a, "--name="):
+			name = strings.TrimPrefix(a, "--name=")
+		case strings.HasPrefix(a, "--desc="):
+			desc = strings.TrimPrefix(a, "--desc=")
+		default:
+			log.Fatalf("hermex-admin: update-org: unknown option %q", a)
+		}
+	}
+	updated, err := c.dir.UpdateOrg(id, name, desc)
+	if err != nil || !updated {
+		log.Fatalf("hermex-admin: update-org: %v", err)
+	}
+	outf("organization %d updated\n", id)
 }

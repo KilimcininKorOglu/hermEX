@@ -1,0 +1,683 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"strconv"
+	"strings"
+	"time"
+
+	"hermex/internal/directory"
+	"hermex/internal/easpolicy"
+	"hermex/internal/logging"
+)
+
+var systemExtraCommands = []command{
+	{
+		name:    "set-default-syncpolicy",
+		args:    "[policy-json]",
+		note:    "get, set, or clear ('none') global default ActiveSync device policy",
+		minArgs: 1, maxArgs: 2,
+		run: runSetDefaultSyncPolicy,
+	},
+	{
+		name:    "set-defaults",
+		args:    "[options]...",
+		note:    "get or set global creation defaults: --max-users=N --quota=MiB --lang= --web=on|off --eas=on|off",
+		minArgs: 1, maxArgs: 0,
+		run: runSetDefaults,
+	},
+	{
+		name:    "set-fetch-policy",
+		args:    "[--allow-internal=on|off]",
+		note:    "get or set fetchmail internal-address source policy",
+		minArgs: 1, maxArgs: 2,
+		run: runSetFetchPolicy,
+	},
+	{
+		name:    "set-log-spill",
+		args:    "[mb]",
+		note:    "get or set local disk log-spill limit in MB",
+		minArgs: 1, maxArgs: 2,
+		run: runSetLogSpill,
+	},
+	{
+		name:    "set-spam-retention",
+		args:    "[days]",
+		note:    "get or set spam verdict history retention in days",
+		minArgs: 1, maxArgs: 2,
+		run: runSetSpamRetention,
+	},
+	{
+		name:    "set-mail-report-retention",
+		args:    "[--aggregate-days=N] [--failure-days=N]",
+		note:    "get or set DMARC/TLS-RPT aggregate and failure report retention days",
+		minArgs: 1, maxArgs: 3,
+		run: runSetMailReportRetention,
+	},
+	{
+		name:    "set-dmarc-sending",
+		args:    "[on|off]",
+		note:    "enable, disable, or inspect DMARC aggregate report sending",
+		minArgs: 1, maxArgs: 2,
+		run: runSetDMARCSending,
+	},
+	{
+		name:    "show-mail-report",
+		args:    "<dmarc|tlsrpt|failure> <id>",
+		note:    "show full details of a DMARC, TLS-RPT, or failure report",
+		minArgs: 3, maxArgs: 3,
+		run: runShowMailReport,
+	},
+	{
+		name:    "list-health-targets",
+		note:    "list configured daemon health check targets",
+		minArgs: 0, maxArgs: 0,
+		run: runListHealthTargets,
+	},
+	{
+		name:    "delete-health-target",
+		args:    "<id>",
+		note:    "delete a daemon health check target by ID",
+		minArgs: 2, maxArgs: 2,
+		run: runDeleteHealthTarget,
+	},
+	{
+		name:    "list-all-devices",
+		note:    "list all active mobile/webmail sessions across the server",
+		minArgs: 0, maxArgs: 0,
+		run: runListAllDevices,
+	},
+	{
+		name:    "taskq-status",
+		note:    "list recent background admin tasks and their status",
+		minArgs: 0, maxArgs: 0,
+		run: runTaskqStatus,
+	},
+	{
+		name:    "list-mailbox-failures",
+		note:    "list mailboxes with permanent delivery database failures",
+		minArgs: 0, maxArgs: 0,
+		run: runListMailboxFailures,
+	},
+	{
+		name:    "set-autoreply-settings",
+		args:    "[prefix|default]",
+		note:    "get or set global out-of-office subject prefix",
+		minArgs: 1, maxArgs: 2,
+		run: runSetAutoReplySettings,
+	},
+	{
+		name:    "set-relay-settings",
+		args:    "[--backoff=N] [--attempts=N]",
+		note:    "get or set outbound delivery retry backoff (seconds) and max attempts",
+		minArgs: 1, maxArgs: 3,
+		run: runSetRelaySettings,
+	},
+	{
+		name:    "set-digest-settings",
+		args:    "[--enable|--disable] [--interval=N] [--base-url=URL]",
+		note:    "get or set quarantine digest notification settings",
+		minArgs: 1, maxArgs: 4,
+		run: runSetDigestSettings,
+	},
+	{
+		name:    "set-size-limits",
+		args:    "[options]...",
+		note:    "get or set protocol request/line size limits (--imap-literal-mb=, --ews-request-mb=, etc.)",
+		minArgs: 1, maxArgs: 0,
+		run: runSetSizeLimits,
+	},
+}
+
+func init() {
+	commands = append(commands, systemExtraCommands...)
+}
+
+func runSetDefaultSyncPolicy(c *cmdContext) {
+	if len(c.args) < 2 {
+		pol, err := c.dir.GetDefaultSyncPolicy()
+		if err != nil {
+			log.Fatalf("hermex-admin: set-default-syncpolicy: %v", err)
+		}
+		raw, err := json.MarshalIndent(pol, "", "  ")
+		if err != nil {
+			log.Fatalf("hermex-admin: set-default-syncpolicy: %v", err)
+		}
+		outln(string(raw))
+		return
+	}
+	var pol easpolicy.Policy
+	if c.args[1] != "none" && c.args[1] != "clear" {
+		if err := json.Unmarshal([]byte(c.args[1]), &pol); err != nil {
+			log.Fatalf("hermex-admin: set-default-syncpolicy: invalid JSON: %v", err)
+		}
+		if err := pol.Validate(); err != nil {
+			log.Fatalf("hermex-admin: set-default-syncpolicy: %v", err)
+		}
+	}
+	if err := c.dir.SetDefaultSyncPolicy(pol); err != nil {
+		log.Fatalf("hermex-admin: set-default-syncpolicy: %v", err)
+	}
+	outln("global default sync policy updated")
+}
+
+func runSetDefaults(c *cmdContext) {
+	cd, found, err := c.dir.GetCreateDefaults(0)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-defaults: %v", err)
+	}
+	if len(c.args) == 1 {
+		if !found {
+			outln("no global creation defaults configured")
+			return
+		}
+		raw, err := json.MarshalIndent(cd, "", "  ")
+		if err != nil {
+			log.Fatalf("hermex-admin: set-defaults: %v", err)
+		}
+		outln(string(raw))
+		return
+	}
+	for idx := range c.args[1:] {
+		if err := parseGlobalDefaultFlag(c.args[1+idx], &cd); err != nil {
+			log.Fatalf("hermex-admin: set-defaults: %v", err)
+		}
+	}
+	if err := c.dir.SetCreateDefaults(0, cd); err != nil {
+		log.Fatalf("hermex-admin: set-defaults: %v", err)
+	}
+	outln("global creation defaults updated")
+}
+
+func parseGlobalDefaultFlag(arg string, cd *directory.CreateDefaults) error {
+	if val, ok := strings.CutPrefix(arg, "--max-users="); ok {
+		n, err := strconv.ParseInt(val, 10, 64)
+		if err != nil || n < 0 {
+			return fmt.Errorf("invalid max-users %q", val)
+		}
+		cd.Domain.MaxUser = n
+		return nil
+	}
+	if val, ok := strings.CutPrefix(arg, "--quota="); ok {
+		n, err := strconv.ParseInt(val, 10, 64)
+		if err != nil || n < 0 {
+			return fmt.Errorf("invalid quota %q", val)
+		}
+		kb := n * 1024
+		cd.User.StorageKB = &kb
+		return nil
+	}
+	if val, ok := strings.CutPrefix(arg, "--lang="); ok {
+		cd.User.Lang = &val
+		return nil
+	}
+	return parseGlobalDefaultBoolFlag(arg, &cd.User)
+}
+
+func parseGlobalDefaultBoolFlag(arg string, u *directory.UserCreateDefaults) error {
+	flags := []struct {
+		prefix string
+		target **bool
+	}{
+		{"--pop3-imap=", &u.POP3IMAP},
+		{"--smtp=", &u.SMTP},
+		{"--chgpasswd=", &u.ChgPasswd},
+		{"--web=", &u.Web},
+		{"--eas=", &u.EAS},
+		{"--dav=", &u.DAV},
+	}
+	for idx := range flags {
+		if val, ok := strings.CutPrefix(arg, flags[idx].prefix); ok {
+			b, err := parseOnOffFlag(val)
+			if err != nil {
+				return err
+			}
+			*flags[idx].target = b
+			return nil
+		}
+	}
+	return fmt.Errorf("unknown option %q", arg)
+}
+
+func runSetFetchPolicy(c *cmdContext) {
+	st, found, err := c.dir.GetFetchSettings()
+	if err != nil {
+		log.Fatalf("hermex-admin: set-fetch-policy: %v", err)
+	}
+	if len(c.args) == 1 {
+		outf("fetch policy: allow_internal_sources=%t (configured=%t)\n", found && st.AllowInternalSources, found)
+		return
+	}
+	val, ok := strings.CutPrefix(c.args[1], "--allow-internal=")
+	if !ok {
+		log.Fatalf("hermex-admin: set-fetch-policy: unknown option %q", c.args[1])
+	}
+	b, err := parseOnOffFlag(val)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-fetch-policy: %v", err)
+	}
+	if err := c.dir.SetFetchSettings(directory.FetchSettings{AllowInternalSources: *b}); err != nil {
+		log.Fatalf("hermex-admin: set-fetch-policy: %v", err)
+	}
+	outf("fetch policy updated: allow_internal_sources=%t\n", *b)
+}
+
+func runSetLogSpill(c *cmdContext) {
+	if len(c.args) == 1 {
+		mb, err := c.dir.GetLogSpillLimitMB()
+		if err != nil {
+			log.Fatalf("hermex-admin: set-log-spill: %v", err)
+		}
+		outf("log spill limit: %d MB\n", mb)
+		return
+	}
+	mb, err := strconv.Atoi(c.args[1])
+	if err != nil || mb < 0 {
+		log.Fatalf("hermex-admin: set-log-spill: invalid MB %q", c.args[1])
+	}
+	if err := c.dir.SetLogSpillLimitMB(mb); err != nil {
+		log.Fatalf("hermex-admin: set-log-spill: %v", err)
+	}
+	outf("log spill limit set to %d MB\n", mb)
+}
+
+func runSetSpamRetention(c *cmdContext) {
+	if len(c.args) == 1 {
+		st, found, err := c.dir.GetSpamHistorySettings()
+		if err != nil {
+			log.Fatalf("hermex-admin: set-spam-retention: %v", err)
+		}
+		outf("spam history retention: %d days (configured=%t)\n", st.Retain, found)
+		return
+	}
+	days, err := strconv.Atoi(c.args[1])
+	if err != nil || days < 0 {
+		log.Fatalf("hermex-admin: set-spam-retention: invalid days %q", c.args[1])
+	}
+	if err := c.dir.SetSpamHistorySettings(directory.SpamHistorySettings{Retain: days}); err != nil {
+		log.Fatalf("hermex-admin: set-spam-retention: %v", err)
+	}
+	outf("spam history retention set to %d days\n", days)
+}
+
+func parseMailReportRetentionFlag(arg string, rs *directory.MailReportSettings) error {
+	switch {
+	case strings.HasPrefix(arg, "--aggregate-days="):
+		n, err := strconv.Atoi(strings.TrimPrefix(arg, "--aggregate-days="))
+		if err != nil || n < 0 {
+			return fmt.Errorf("invalid aggregate-days %q", arg)
+		}
+		rs.AggregateDays = n
+	case strings.HasPrefix(arg, "--failure-days="):
+		n, err := strconv.Atoi(strings.TrimPrefix(arg, "--failure-days="))
+		if err != nil || n < 0 {
+			return fmt.Errorf("invalid failure-days %q", arg)
+		}
+		rs.FailureDays = n
+	default:
+		return fmt.Errorf("unknown option %q", arg)
+	}
+	return nil
+}
+
+func runSetMailReportRetention(c *cmdContext) {
+	rs, found, err := c.dir.GetMailReportSettings()
+	if err != nil {
+		log.Fatalf("hermex-admin: set-mail-report-retention: %v", err)
+	}
+	if !found {
+		rs = directory.MailReportSettings{
+			AggregateDays: directory.DefaultMailReportAggregateDays,
+			FailureDays:   directory.DefaultMailReportFailureDays,
+		}
+	}
+	if len(c.args) == 1 {
+		outf("mail report retention: aggregate=%d days, failure=%d days\n", rs.AggregateDays, rs.FailureDays)
+		return
+	}
+	for idx := range c.args[1:] {
+		if err := parseMailReportRetentionFlag(c.args[1+idx], &rs); err != nil {
+			log.Fatalf("hermex-admin: set-mail-report-retention: %v", err)
+		}
+	}
+	if err := c.dir.SetMailReportSettings(rs); err != nil {
+		log.Fatalf("hermex-admin: set-mail-report-retention: %v", err)
+	}
+	outf("mail report retention updated: aggregate=%d days, failure=%d days\n", rs.AggregateDays, rs.FailureDays)
+}
+
+func runSetDMARCSending(c *cmdContext) {
+	if len(c.args) == 1 {
+		st, found, err := c.dir.GetDMARCReportSettings()
+		if err != nil {
+			log.Fatalf("hermex-admin: set-dmarc-sending: %v", err)
+		}
+		outf("DMARC aggregate sending: %t\n", found && st.Enabled)
+		return
+	}
+	b, err := parseOnOffFlag(c.args[1])
+	if err != nil {
+		log.Fatalf("hermex-admin: set-dmarc-sending: %v", err)
+	}
+	if err := c.dir.SetDMARCReportSettings(directory.DMARCReportSettings{Enabled: *b}); err != nil {
+		log.Fatalf("hermex-admin: set-dmarc-sending: %v", err)
+	}
+	outf("DMARC aggregate sending set to %t\n", *b)
+}
+
+func runShowMailReport(c *cmdContext) {
+	kind := strings.ToLower(c.args[1])
+	id, err := strconv.ParseInt(c.args[2], 10, 64)
+	if err != nil || id <= 0 {
+		log.Fatalf("hermex-admin: show-mail-report: invalid id %q", c.args[2])
+	}
+	var payload any
+	var found bool
+	switch kind {
+	case "dmarc":
+		payload, found, err = c.dir.GetDMARCReport(id)
+	case "tlsrpt":
+		payload, found, err = c.dir.GetTLSReport(id)
+	case "failure":
+		payload, found, err = c.dir.GetDMARCFailure(id)
+	default:
+		log.Fatalf("hermex-admin: show-mail-report: unknown kind %q", kind)
+	}
+	if err != nil {
+		log.Fatalf("hermex-admin: show-mail-report: %v", err)
+	}
+	if !found {
+		log.Fatalf("hermex-admin: show-mail-report: %s report %d not found", kind, id)
+	}
+	raw, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		log.Fatalf("hermex-admin: show-mail-report: %v", err)
+	}
+	outln(string(raw))
+}
+
+func runListHealthTargets(c *cmdContext) {
+	targets, err := c.dir.ListHealthTargets()
+	if err != nil {
+		log.Fatalf("hermex-admin: list-health-targets: %v", err)
+	}
+	if len(targets) == 0 {
+		outln("no health targets configured")
+		return
+	}
+	outf("%-6s %-20s %s\n", "ID", "NAME", "URL")
+	for idx := range targets {
+		t := targets[idx]
+		outf("%-6d %-20s %s\n", t.ID, t.Name, t.URL)
+	}
+}
+
+func runDeleteHealthTarget(c *cmdContext) {
+	id, err := strconv.ParseInt(c.args[1], 10, 64)
+	if err != nil || id <= 0 {
+		log.Fatalf("hermex-admin: delete-health-target: invalid id %q", c.args[1])
+	}
+	deleted, err := c.dir.DeleteHealthTarget(id)
+	if err != nil {
+		log.Fatalf("hermex-admin: delete-health-target: %v", err)
+	}
+	if !deleted {
+		log.Fatalf("hermex-admin: delete-health-target: target %d not found", id)
+	}
+	outf("health target %d deleted\n", id)
+}
+
+func runListAllDevices(c *cmdContext) {
+	recs, err := c.dir.ListActiveSessions(time.Now().Unix())
+	if err != nil {
+		log.Fatalf("hermex-admin: list-all-devices: %v", err)
+	}
+	if len(recs) == 0 {
+		outln("no active sessions found")
+		return
+	}
+	outf("%-12s %-28s %-18s %-15s %-15s %s\n", "ID", "USER", "DEVICE-ID", "TYPE", "IP", "LAST-UPDATE")
+	for idx := range recs {
+		s := recs[idx]
+		outf("%-12s %-28s %-18s %-15s %-15s %s\n", s.ID, s.Username, s.DeviceID, s.DeviceType, s.IP, time.Unix(s.LastUpdate, 0).UTC().Format(time.RFC3339))
+	}
+}
+
+func runTaskqStatus(c *cmdContext) {
+	tasks, err := c.dir.ListTasks(100)
+	if err != nil {
+		log.Fatalf("hermex-admin: taskq-status: %v", err)
+	}
+	if len(tasks) == 0 {
+		outln("no background tasks found")
+		return
+	}
+	outf("%-6s %-22s %-12s %-25s %s\n", "ID", "TYPE", "STATUS", "CREATED BY", "MESSAGE")
+	for idx := range tasks {
+		t := tasks[idx]
+		outf("%-6d %-22s %-12s %-25s %s\n", t.ID, t.Type, t.Status, t.CreatedBy, t.Message)
+	}
+}
+
+func runListMailboxFailures(c *cmdContext) {
+	if c.cfg.MongoURI == "" {
+		log.Fatal("hermex-admin: list-mailbox-failures: MongoDB log URI not configured")
+	}
+	reader, err := logging.NewReader(c.cfg.MongoURI, c.cfg.LogDatabase)
+	if err != nil {
+		log.Fatalf("hermex-admin: list-mailbox-failures: %v", err)
+	}
+	defer closeLogged("log reader", reader)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	entries, err := reader.RecentByEvent(ctx, "delivery.mailbox_unusable", 200)
+	if err != nil {
+		log.Fatalf("hermex-admin: list-mailbox-failures: %v", err)
+	}
+	if len(entries) == 0 {
+		outln("no permanent mailbox failures found")
+		return
+	}
+	outf("%-20s %-30s %s\n", "TIME (UTC)", "USER", "ERROR")
+	for idx := range entries {
+		e := entries[idx]
+		outf("%-20s %-30s %s\n", e.Time.UTC().Format("2006-01-02 15:04:05"), e.User, e.Err)
+	}
+}
+
+func runSetAutoReplySettings(c *cmdContext) {
+	if len(c.args) == 1 {
+		st, found, err := c.dir.GetAutoReplySettings()
+		if err != nil {
+			log.Fatalf("hermex-admin: set-autoreply-settings: %v", err)
+		}
+		prefix := directory.DefaultAutoReplySubjectPrefix
+		if found && st.SubjectPrefix != "" {
+			prefix = st.SubjectPrefix
+		}
+		outf("auto-reply subject prefix: %q\n", prefix)
+		return
+	}
+	prefix := strings.TrimSpace(c.args[1])
+	if prefix == "default" || prefix == "" {
+		prefix = directory.DefaultAutoReplySubjectPrefix
+	}
+	if err := c.dir.SetAutoReplySettings(directory.AutoReplySettings{SubjectPrefix: prefix}); err != nil {
+		log.Fatalf("hermex-admin: set-autoreply-settings: %v", err)
+	}
+	outf("auto-reply subject prefix set to %q\n", prefix)
+}
+
+func parseRelaySettingFlag(arg string, st *directory.RelaySettings) error {
+	switch {
+	case strings.HasPrefix(arg, "--backoff="):
+		n, err := strconv.Atoi(strings.TrimPrefix(arg, "--backoff="))
+		if err != nil || n < 1 {
+			return fmt.Errorf("invalid backoff %q", arg)
+		}
+		st.BackoffSeconds = n
+	case strings.HasPrefix(arg, "--attempts="):
+		n, err := strconv.Atoi(strings.TrimPrefix(arg, "--attempts="))
+		if err != nil || n < 1 {
+			return fmt.Errorf("invalid attempts %q", arg)
+		}
+		st.MaxAttempts = n
+	default:
+		return fmt.Errorf("unknown option %q", arg)
+	}
+	return nil
+}
+
+func runSetRelaySettings(c *cmdContext) {
+	st, found, err := c.dir.GetRelaySettings()
+	if err != nil {
+		log.Fatalf("hermex-admin: set-relay-settings: %v", err)
+	}
+	if len(c.args) == 1 {
+		outf("relay settings: backoff=%ds max_attempts=%d (configured=%t)\n", st.BackoffSeconds, st.MaxAttempts, found)
+		return
+	}
+	for idx := range c.args[1:] {
+		if err := parseRelaySettingFlag(c.args[1+idx], &st); err != nil {
+			log.Fatalf("hermex-admin: set-relay-settings: %v", err)
+		}
+	}
+	if err := c.dir.SetRelaySettings(st); err != nil {
+		log.Fatalf("hermex-admin: set-relay-settings: %v", err)
+	}
+	outf("relay settings updated: backoff=%ds max_attempts=%d\n", st.BackoffSeconds, st.MaxAttempts)
+}
+
+func runSetDigestSettings(c *cmdContext) {
+	st, found, err := c.dir.GetDigestSettings()
+	if err != nil {
+		log.Fatalf("hermex-admin: set-digest-settings: %v", err)
+	}
+	if !found && st.IntervalHours == 0 {
+		st.IntervalHours = 24
+	}
+	if len(c.args) == 1 {
+		outf("digest settings: enabled=%t interval=%dh base_url=%q\n", st.Enabled, st.IntervalHours, st.BaseURL)
+		return
+	}
+	for idx := range c.args[1:] {
+		if err := parseDigestFlag(c.args[1+idx], &st); err != nil {
+			log.Fatalf("hermex-admin: set-digest-settings: %v", err)
+		}
+	}
+	if err := c.dir.SetDigestSettings(st); err != nil {
+		log.Fatalf("hermex-admin: set-digest-settings: %v", err)
+	}
+	outf("digest settings updated: enabled=%t interval=%dh base_url=%q\n", st.Enabled, st.IntervalHours, st.BaseURL)
+}
+
+func parseDigestFlag(arg string, st *directory.DigestSettings) error {
+	switch {
+	case arg == "--enable":
+		st.Enabled = true
+	case arg == "--disable":
+		st.Enabled = false
+	case strings.HasPrefix(arg, "--interval="):
+		n, err := strconv.Atoi(strings.TrimPrefix(arg, "--interval="))
+		if err != nil || n < 1 {
+			return fmt.Errorf("invalid interval %q", arg)
+		}
+		st.IntervalHours = n
+	case strings.HasPrefix(arg, "--base-url="):
+		st.BaseURL = strings.TrimSpace(strings.TrimPrefix(arg, "--base-url="))
+	default:
+		return fmt.Errorf("unknown option %q", arg)
+	}
+	return nil
+}
+
+func runSetSizeLimits(c *cmdContext) {
+	sl, found, err := c.dir.GetSizeLimits()
+	if err != nil {
+		log.Fatalf("hermex-admin: set-size-limits: %v", err)
+	}
+	if len(c.args) == 1 {
+		if !found {
+			outln("using default protocol size limits (no overrides saved)")
+			return
+		}
+		raw, err := json.MarshalIndent(sl, "", "  ")
+		if err != nil {
+			log.Fatalf("hermex-admin: set-size-limits: %v", err)
+		}
+		outln(string(raw))
+		return
+	}
+	for idx := range c.args[1:] {
+		if err := parseSizeLimitFlag(c.args[1+idx], &sl); err != nil {
+			log.Fatalf("hermex-admin: set-size-limits: %v", err)
+		}
+	}
+	if err := c.dir.SetSizeLimits(sl); err != nil {
+		log.Fatalf("hermex-admin: set-size-limits: %v", err)
+	}
+	outln("protocol size limits updated")
+}
+
+func parseSizeLimitFlag(arg string, sl *directory.SizeLimits) error {
+	if handled, err := parseSizeLimitMBFlag(arg, sl); handled || err != nil {
+		return err
+	}
+	return parseSizeLimitCountFlag(arg, sl)
+}
+
+func parseSizeLimitMBFlag(arg string, sl *directory.SizeLimits) (bool, error) {
+	mbFlags := []struct {
+		prefix string
+		target *int64
+	}{
+		{"--imap-literal-mb=", &sl.IMAPLiteralBytes},
+		{"--ews-request-mb=", &sl.EWSRequestBytes},
+		{"--activesync-request-mb=", &sl.ActiveSyncRequestBytes},
+		{"--dav-ical-mb=", &sl.DAVICalBytes},
+		{"--dav-vcard-mb=", &sl.DAVVCardBytes},
+		{"--webmail-request-mb=", &sl.WebmailRequestBytes},
+		{"--mapi-request-mb=", &sl.MapiRequestBytes},
+		{"--mapi-upload-mb=", &sl.MapiUploadMessageBytes},
+		{"--webmail-preview-mb=", &sl.WebmailPreviewMaxBytes},
+		{"--tlsrpt-mb=", &sl.TLSReportBytes},
+	}
+	for idx := range mbFlags {
+		if val, ok := strings.CutPrefix(arg, mbFlags[idx].prefix); ok {
+			n, err := strconv.ParseInt(val, 10, 64)
+			if err != nil || n < 1 {
+				return true, fmt.Errorf("invalid MB value %q", val)
+			}
+			*mbFlags[idx].target = n * 1024 * 1024
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func parseSizeLimitCountFlag(arg string, sl *directory.SizeLimits) error {
+	countFlags := []struct {
+		prefix string
+		target *int64
+	}{
+		{"--freebusy-max-targets=", &sl.FreeBusyMaxTargets},
+		{"--imap-line-bytes=", &sl.IMAPCommandLineBytes},
+		{"--pop3-line-bytes=", &sl.POP3CommandLineBytes},
+		{"--smtp-line-bytes=", &sl.SMTPCommandLineBytes},
+		{"--ews-sub-timeout=", &sl.EWSSubscriptionTimeoutMinutes},
+	}
+	for idx := range countFlags {
+		if val, ok := strings.CutPrefix(arg, countFlags[idx].prefix); ok {
+			n, err := strconv.ParseInt(val, 10, 64)
+			if err != nil || n < 1 {
+				return fmt.Errorf("invalid numeric value %q", val)
+			}
+			*countFlags[idx].target = n
+			return nil
+		}
+	}
+	return fmt.Errorf("unknown option %q", arg)
+}

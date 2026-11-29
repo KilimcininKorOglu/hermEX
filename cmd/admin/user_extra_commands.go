@@ -1,0 +1,554 @@
+package main
+
+import (
+	"fmt"
+	"log"
+	"slices"
+	"strconv"
+	"strings"
+
+	"hermex/internal/admin"
+	"hermex/internal/directory"
+	"hermex/internal/mapi"
+	"hermex/internal/objectstore"
+)
+
+var userExtraCommands = []command{
+	{
+		name:    "list-user-folders",
+		args:    "<email>",
+		note:    "list all folders in a user's mailbox",
+		minArgs: 2, maxArgs: 2,
+		run: runListUserFolders,
+	},
+	{
+		name:    "list-folder-perms",
+		args:    "<email> <folder-id>",
+		note:    "list permissions on a user's mailbox folder",
+		minArgs: 3, maxArgs: 3,
+		run: runListFolderPerms,
+	},
+	{
+		name:    "set-folder-perm",
+		args:    "<email> <folder-id> <grantee> <level|rights>",
+		note:    "set folder permission (owner, editor, author, reviewer, contributor, none, or hex/int)",
+		minArgs: 5, maxArgs: 5,
+		run: runSetFolderPerm,
+	},
+	{
+		name:    "remove-folder-perm",
+		args:    "<email> <folder-id> <grantee>",
+		note:    "remove a user's permission from a mailbox folder",
+		minArgs: 4, maxArgs: 4,
+		run: runRemoveFolderPerm,
+	},
+	{
+		name:    "list-delegates",
+		args:    "<email>",
+		note:    "list mailbox delegates and their folder access levels",
+		minArgs: 2, maxArgs: 2,
+		run: runListDelegates,
+	},
+	{
+		name:    "set-delegates",
+		args:    "<email> <delegate>...",
+		note:    "set mailbox public delegates ('none' to clear)",
+		minArgs: 3, maxArgs: 0,
+		run: runSetDelegates,
+	},
+	{
+		name:    "set-delegate-access",
+		args:    "<email> <grantee> <none|read|write>",
+		note:    "set a delegate's access on delegate folders (none, read, or write)",
+		minArgs: 4, maxArgs: 4,
+		run: runSetDelegateAccess,
+	},
+	{
+		name:    "set-sent-copy",
+		args:    "<email> [options]...",
+		note:    "configure sent-copy: --send-as=on|off --send-on-behalf=on|off --exclusive=on|off",
+		minArgs: 2, maxArgs: 0,
+		run: runSetSentCopy,
+	},
+	{
+		name:    "set-meeting-config",
+		args:    "<email> [options]...",
+		note:    "configure auto-meeting: --auto-accept, --decline-recurring, --decline-conflict, --remove-request, --leave-cancellations",
+		minArgs: 2, maxArgs: 0,
+		run: runSetMeetingConfig,
+	},
+	{
+		name:    "show-user-contact",
+		args:    "<email>",
+		note:    "show GAL contact/detail fields for user",
+		minArgs: 2, maxArgs: 2,
+		run: runShowUserContact,
+	},
+	{
+		name:    "set-user-contact",
+		args:    "<email> [--field=value]...",
+		note:    "set GAL contact fields (--title, --company, --department, --office_phone, --mobile_phone, etc.)",
+		minArgs: 2, maxArgs: 0,
+		run: runSetUserContact,
+	},
+	{
+		name:    "list-fetchmail",
+		args:    "<email>",
+		note:    "list external fetchmail poll configurations for user",
+		minArgs: 2, maxArgs: 2,
+		run: runListFetchmail,
+	},
+	{
+		name:    "add-fetchmail",
+		args:    "<email> [options]...",
+		note:    "add fetchmail poll: --server= --port= --user= --password= --protocol=imap|pop3 [--folder=] [--fetchall] [--keep] [--ssl] [--ssl-verify] [--active=on|off]",
+		minArgs: 2, maxArgs: 0,
+		run: runAddFetchmail,
+	},
+	{
+		name:    "delete-fetchmail",
+		args:    "<email> <id>",
+		note:    "delete a fetchmail poll configuration by ID",
+		minArgs: 3, maxArgs: 3,
+		run: runDeleteFetchmail,
+	},
+}
+
+func init() {
+	commands = append(commands, userExtraCommands...)
+}
+
+func requireUserMaildir(dir *directory.SQLDirectory, cmdName, email string) string {
+	u, ok, err := dir.GetUser(email)
+	if err != nil {
+		log.Fatalf("hermex-admin: %s: %v", cmdName, err)
+	}
+	if !ok {
+		log.Fatalf("hermex-admin: %s: user %q not found", cmdName, email)
+	}
+	return u.Maildir
+}
+
+func runListUserFolders(c *cmdContext) {
+	maildir := requireUserMaildir(c.dir, "list-user-folders", c.args[1])
+	folders, err := admin.NewMailboxStore().ListFolders(maildir)
+	if err != nil {
+		log.Fatalf("hermex-admin: list-user-folders: %v", err)
+	}
+	if len(folders) == 0 {
+		outln("no folders found")
+		return
+	}
+	outf("%-10s %-10s %s\n", "ID", "PARENT", "NAME")
+	for idx := range folders {
+		f := folders[idx]
+		parent := "-"
+		if f.ParentID != nil {
+			parent = strconv.FormatInt(*f.ParentID, 10)
+		}
+		outf("%-10d %-10s %s\n", f.ID, parent, f.DisplayName)
+	}
+}
+
+func runListFolderPerms(c *cmdContext) {
+	maildir := requireUserMaildir(c.dir, "list-folder-perms", c.args[1])
+	fid, err := strconv.ParseInt(c.args[2], 10, 64)
+	if err != nil {
+		log.Fatalf("hermex-admin: list-folder-perms: invalid folder-id %q", c.args[2])
+	}
+	perms, err := admin.NewMailboxStore().ListFolderPermissions(maildir, fid)
+	if err != nil {
+		log.Fatalf("hermex-admin: list-folder-perms: %v", err)
+	}
+	if len(perms) == 0 {
+		outln("no folder permissions found")
+		return
+	}
+	outf("%-10s %-35s %-12s %s\n", "MEMBER-ID", "USER", "RIGHTS", "LEVEL")
+	for idx := range perms {
+		p := perms[idx]
+		outf("%-10d %-35s 0x%08x  %s\n", p.MemberID, p.Name, p.Rights, folderRightsPresetName(p.Rights))
+	}
+}
+
+func folderRightsPresetName(rights uint32) string {
+	for name, val := range namedRights {
+		if val == rights && !strings.Contains(name, "-") {
+			return name
+		}
+	}
+	return "custom"
+}
+
+func runSetFolderPerm(c *cmdContext) {
+	email, fidStr, grantee, level := c.args[1], c.args[2], strings.ToLower(strings.TrimSpace(c.args[3])), c.args[4]
+	maildir := requireUserMaildir(c.dir, "set-folder-perm", email)
+	fid, err := strconv.ParseInt(fidStr, 10, 64)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-folder-perm: invalid folder-id %q", fidStr)
+	}
+	if _, ok, gErr := c.dir.GetUser(grantee); gErr != nil || !ok {
+		log.Fatalf("hermex-admin: set-folder-perm: grantee %q not found", grantee)
+	}
+	rights, err := parseFolderRights(level)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-folder-perm: %v", err)
+	}
+	if err := admin.NewMailboxStore().SetFolderPermission(maildir, fid, grantee, rights); err != nil {
+		log.Fatalf("hermex-admin: set-folder-perm: %v", err)
+	}
+	outf("folder %d permission for %s on %s set to 0x%08x\n", fid, grantee, email, rights)
+}
+
+func runRemoveFolderPerm(c *cmdContext) {
+	email, fidStr, grantee := c.args[1], c.args[2], strings.ToLower(strings.TrimSpace(c.args[3]))
+	maildir := requireUserMaildir(c.dir, "remove-folder-perm", email)
+	fid, err := strconv.ParseInt(fidStr, 10, 64)
+	if err != nil {
+		log.Fatalf("hermex-admin: remove-folder-perm: invalid folder-id %q", fidStr)
+	}
+	ms := admin.NewMailboxStore()
+	perms, err := ms.ListFolderPermissions(maildir, fid)
+	if err != nil {
+		log.Fatalf("hermex-admin: remove-folder-perm: %v", err)
+	}
+	var memberID int64
+	found := false
+	for idx := range perms {
+		if strings.EqualFold(perms[idx].Name, grantee) {
+			memberID = perms[idx].MemberID
+			found = true
+			break
+		}
+	}
+	if !found {
+		log.Fatalf("hermex-admin: remove-folder-perm: grantee %q has no permission on folder %d", grantee, fid)
+	}
+	if err := ms.RemoveFolderPermission(maildir, fid, memberID); err != nil {
+		log.Fatalf("hermex-admin: remove-folder-perm: %v", err)
+	}
+	outf("removed folder %d permission for %s on %s\n", fid, grantee, email)
+}
+
+func runListDelegates(c *cmdContext) {
+	maildir := requireUserMaildir(c.dir, "list-delegates", c.args[1])
+	ms := admin.NewMailboxStore()
+	list, err := ms.GetDelegates(maildir)
+	if err != nil {
+		log.Fatalf("hermex-admin: list-delegates: %v", err)
+	}
+	if len(list) == 0 {
+		outln("no delegates configured")
+		return
+	}
+	access, err := ms.GetDelegateAccess(maildir, list)
+	if err != nil {
+		log.Fatalf("hermex-admin: list-delegates: %v", err)
+	}
+	outf("%-35s %s\n", "DELEGATE", "FOLDER-ACCESS")
+	for idx := range list {
+		d := list[idx]
+		outf("%-35s %s\n", d, string(access[d]))
+	}
+}
+
+func runSetDelegates(c *cmdContext) {
+	email := c.args[1]
+	maildir := requireUserMaildir(c.dir, "set-delegates", email)
+	list := cleanDelegateList(c.args[2:])
+	if err := admin.NewMailboxStore().SetDelegates(maildir, list); err != nil {
+		log.Fatalf("hermex-admin: set-delegates: %v", err)
+	}
+	outf("delegates for %s updated (%d delegates)\n", email, len(list))
+}
+
+func runSetDelegateAccess(c *cmdContext) {
+	email, grantee, rawAccess := c.args[1], strings.TrimSpace(c.args[2]), strings.ToLower(strings.TrimSpace(c.args[3]))
+	access := objectstore.DelegateAccess(rawAccess)
+	if access != objectstore.DelegateNoAccess && access != objectstore.DelegateRead && access != objectstore.DelegateWrite {
+		log.Fatalf("hermex-admin: set-delegate-access: invalid access %q (must be none, read, or write)", rawAccess)
+	}
+	maildir := requireUserMaildir(c.dir, "set-delegate-access", email)
+	ms := admin.NewMailboxStore()
+	list, err := ms.GetDelegates(maildir)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-delegate-access: %v", err)
+	}
+	if !slices.ContainsFunc(list, func(d string) bool { return strings.EqualFold(d, grantee) }) {
+		log.Fatalf("hermex-admin: set-delegate-access: %q is not in %s delegate list", grantee, email)
+	}
+	if err := ms.SetDelegateAccess(maildir, grantee, access); err != nil {
+		log.Fatalf("hermex-admin: set-delegate-access: %v", err)
+	}
+	outf("delegate access for %s on %s set to %s\n", grantee, email, access)
+}
+
+func runSetSentCopy(c *cmdContext) {
+	email := c.args[1]
+	maildir := requireUserMaildir(c.dir, "set-sent-copy", email)
+	ms := admin.NewMailboxStore()
+	cfg, err := ms.GetSentCopyConfig(maildir)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-sent-copy: %v", err)
+	}
+	if len(c.args) == 2 {
+		outf("sent-copy for %s: send-as=%t send-on-behalf=%t exclusive=%t\n", email, cfg.ForSendAs, cfg.ForSendOnBehalf, cfg.Exclusive)
+		return
+	}
+	for idx := range c.args[2:] {
+		if err := parseSentCopyFlag(c.args[2+idx], &cfg); err != nil {
+			log.Fatalf("hermex-admin: set-sent-copy: %v", err)
+		}
+	}
+	if err := ms.SetSentCopyConfig(maildir, cfg); err != nil {
+		log.Fatalf("hermex-admin: set-sent-copy: %v", err)
+	}
+	outf("sent-copy updated for %s: send-as=%t send-on-behalf=%t exclusive=%t\n", email, cfg.ForSendAs, cfg.ForSendOnBehalf, cfg.Exclusive)
+}
+
+func parseSentCopyFlag(arg string, cfg *objectstore.SentCopyConfig) error {
+	flags := []struct {
+		prefix string
+		target *bool
+	}{
+		{"--send-as=", &cfg.ForSendAs},
+		{"--send-on-behalf=", &cfg.ForSendOnBehalf},
+		{"--exclusive=", &cfg.Exclusive},
+	}
+	for idx := range flags {
+		if val, ok := strings.CutPrefix(arg, flags[idx].prefix); ok {
+			b, err := parseOnOffFlag(val)
+			if err != nil {
+				return err
+			}
+			*flags[idx].target = *b
+			return nil
+		}
+	}
+	return fmt.Errorf("unknown option %q", arg)
+}
+
+func runSetMeetingConfig(c *cmdContext) {
+	email := c.args[1]
+	maildir := requireUserMaildir(c.dir, "set-meeting-config", email)
+	ms := admin.NewMailboxStore()
+	cfg, err := ms.GetMeetingConfig(maildir)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-meeting-config: %v", err)
+	}
+	if len(c.args) == 2 {
+		outf("meeting config for %s: auto-accept=%t decline-recurring=%t decline-conflict=%t remove-request=%t leave-cancellations=%t\n",
+			email, cfg.AutoAccept, cfg.DeclineRecurring, cfg.DeclineConflict, cfg.RemoveRequestOnResponse, cfg.LeaveCancellationsUnprocessed)
+		return
+	}
+	for idx := range c.args[2:] {
+		if err := parseMeetingFlag(c.args[2+idx], &cfg); err != nil {
+			log.Fatalf("hermex-admin: set-meeting-config: %v", err)
+		}
+	}
+	if err := ms.SetMeetingConfig(maildir, cfg); err != nil {
+		log.Fatalf("hermex-admin: set-meeting-config: %v", err)
+	}
+	outf("meeting config updated for %s\n", email)
+}
+
+func parseMeetingFlag(arg string, cfg *objectstore.MeetingConfig) error {
+	flags := []struct {
+		prefix string
+		target *bool
+	}{
+		{"--auto-accept=", &cfg.AutoAccept},
+		{"--decline-recurring=", &cfg.DeclineRecurring},
+		{"--decline-conflict=", &cfg.DeclineConflict},
+		{"--remove-request=", &cfg.RemoveRequestOnResponse},
+		{"--leave-cancellations=", &cfg.LeaveCancellationsUnprocessed},
+	}
+	for idx := range flags {
+		if val, ok := strings.CutPrefix(arg, flags[idx].prefix); ok {
+			b, err := parseOnOffFlag(val)
+			if err != nil {
+				return err
+			}
+			*flags[idx].target = *b
+			return nil
+		}
+	}
+	return fmt.Errorf("unknown option %q", arg)
+}
+
+var cliContactFields = []struct {
+	field string
+	tag   uint32
+}{
+	{"displayname", uint32(mapi.PrDisplayName)},
+	{"nickname", uint32(mapi.PrNickname)},
+	{"nameprefix", uint32(mapi.PrDisplayNamePrefix)},
+	{"givenname", uint32(mapi.PrGivenName)},
+	{"surname", uint32(mapi.PrSurname)},
+	{"title", uint32(mapi.PrTitle)},
+	{"company", uint32(mapi.PrCompanyName)},
+	{"department", uint32(mapi.PrDepartmentName)},
+	{"office_phone", uint32(mapi.PrBusinessTelephoneNumber)},
+	{"mobile_phone", uint32(mapi.PrMobileTelephoneNumber)},
+	{"home_phone", uint32(mapi.PrHomeTelephoneNumber)},
+	{"fax", uint32(mapi.PrBusinessFaxNumber)},
+	{"pager", uint32(mapi.PrPagerTelephoneNumber)},
+	{"comment", uint32(mapi.PrComment)},
+}
+
+func runShowUserContact(c *cmdContext) {
+	email := c.args[1]
+	props, err := c.dir.GetUserProperties(email)
+	if err != nil {
+		log.Fatalf("hermex-admin: show-user-contact: %v", err)
+	}
+	for idx := range cliContactFields {
+		f := cliContactFields[idx]
+		if v := props[f.tag]; v != "" {
+			outf("%-15s %s\n", f.field+":", v)
+		}
+	}
+}
+
+func runSetUserContact(c *cmdContext) {
+	email := c.args[1]
+	updates := map[uint32]string{}
+	for idx := range c.args[2:] {
+		if err := parseContactPropFlag(c.args[2+idx], updates); err != nil {
+			log.Fatalf("hermex-admin: set-user-contact: %v", err)
+		}
+	}
+	found, err := c.dir.SetUserProperties(email, updates)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-user-contact: %v", err)
+	}
+	if !found {
+		log.Fatalf("hermex-admin: set-user-contact: user %q not found", email)
+	}
+	outf("contact fields updated for %s\n", email)
+}
+
+func parseContactPropFlag(arg string, updates map[uint32]string) error {
+	for idx := range cliContactFields {
+		f := cliContactFields[idx]
+		if val, ok := strings.CutPrefix(arg, "--"+f.field+"="); ok {
+			updates[f.tag] = val
+			return nil
+		}
+	}
+	return fmt.Errorf("unknown contact field %q", arg)
+}
+
+func runListFetchmail(c *cmdContext) {
+	entries, err := c.dir.ListFetchmail(c.args[1])
+	if err != nil {
+		log.Fatalf("hermex-admin: list-fetchmail: %v", err)
+	}
+	if len(entries) == 0 {
+		outln("no fetchmail entries found")
+		return
+	}
+	outf("%-6s %-25s %-6s %-25s %-8s %-6s %-6s\n", "ID", "SERVER", "PORT", "USER", "PROTO", "SSL", "ACTIVE")
+	for idx := range entries {
+		e := entries[idx]
+		outf("%-6d %-25s %-6d %-25s %-8s %-6t %-6t\n", e.ID, e.SrcServer, e.SrcPort, e.SrcUser, e.Protocol, e.UseSSL, e.Active)
+	}
+}
+
+func runAddFetchmail(c *cmdContext) {
+	entry := directory.FetchmailEntry{
+		Mailbox:   c.args[1],
+		Protocol:  "imap",
+		SrcFolder: "INBOX",
+		Active:    true,
+		UseSSL:    true,
+		SSLVerify: true,
+	}
+	for idx := range c.args[2:] {
+		if err := parseFetchmailFlag(c.args[2+idx], &entry); err != nil {
+			log.Fatalf("hermex-admin: add-fetchmail: %v", err)
+		}
+	}
+	id, err := c.dir.CreateFetchmail(entry)
+	if err != nil {
+		log.Fatalf("hermex-admin: add-fetchmail: %v", err)
+	}
+	outf("fetchmail entry %d created for %s\n", id, c.args[1])
+}
+
+func parseFetchmailFlag(arg string, e *directory.FetchmailEntry) error {
+	if handled, err := parseFetchmailStringFlag(arg, e); handled || err != nil {
+		return err
+	}
+	return parseFetchmailBoolFlag(arg, e)
+}
+
+func parseFetchmailStringFlag(arg string, e *directory.FetchmailEntry) (bool, error) {
+	switch {
+	case strings.HasPrefix(arg, "--server="):
+		e.SrcServer = strings.TrimPrefix(arg, "--server=")
+	case strings.HasPrefix(arg, "--port="):
+		n, err := strconv.Atoi(strings.TrimPrefix(arg, "--port="))
+		if err != nil || n <= 0 {
+			return true, fmt.Errorf("invalid port %q", arg)
+		}
+		e.SrcPort = n
+	case strings.HasPrefix(arg, "--user="):
+		e.SrcUser = strings.TrimPrefix(arg, "--user=")
+	case strings.HasPrefix(arg, "--password="):
+		e.SrcPassword = strings.TrimPrefix(arg, "--password=")
+	case strings.HasPrefix(arg, "--protocol="):
+		e.Protocol = strings.TrimPrefix(arg, "--protocol=")
+	case strings.HasPrefix(arg, "--folder="):
+		e.SrcFolder = strings.TrimPrefix(arg, "--folder=")
+	default:
+		return false, nil
+	}
+	return true, nil
+}
+
+func parseFetchmailBoolFlag(arg string, e *directory.FetchmailEntry) error {
+	switch {
+	case arg == "--fetchall":
+		e.FetchAll = true
+	case arg == "--keep":
+		e.Keep = true
+	case arg == "--ssl":
+		e.UseSSL = true
+	case arg == "--no-ssl":
+		e.UseSSL = false
+	case arg == "--ssl-verify":
+		e.SSLVerify = true
+	case arg == "--no-ssl-verify":
+		e.SSLVerify = false
+	case strings.HasPrefix(arg, "--active="):
+		b, err := parseOnOffFlag(strings.TrimPrefix(arg, "--active="))
+		if err != nil {
+			return err
+		}
+		e.Active = *b
+	default:
+		return fmt.Errorf("unknown option %q", arg)
+	}
+	return nil
+}
+
+func runDeleteFetchmail(c *cmdContext) {
+	id, err := strconv.ParseInt(c.args[2], 10, 64)
+	if err != nil || id <= 0 {
+		log.Fatalf("hermex-admin: delete-fetchmail: invalid id %q", c.args[2])
+	}
+	entries, err := c.dir.ListFetchmail(c.args[1])
+	if err != nil {
+		log.Fatalf("hermex-admin: delete-fetchmail: %v", err)
+	}
+	owned := slices.ContainsFunc(entries, func(e directory.FetchmailEntry) bool { return e.ID == id })
+	if !owned {
+		log.Fatalf("hermex-admin: delete-fetchmail: entry %d not found for %s", id, c.args[1])
+	}
+	deleted, err := c.dir.DeleteFetchmail(id)
+	if err != nil || !deleted {
+		log.Fatalf("hermex-admin: delete-fetchmail: %v", err)
+	}
+	outf("fetchmail entry %d deleted\n", id)
+}

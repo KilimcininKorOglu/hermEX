@@ -99,6 +99,27 @@ var domainCommands = []command{
 		minArgs: 2, maxArgs: 3,
 		run: runSetDomainSyncPolicy,
 	},
+	{
+		name:    "set-domain-spam-threshold",
+		args:    "<domain> <score|inherit>",
+		note:    "set per-domain antispam kill threshold or inherit global",
+		minArgs: 3, maxArgs: 3,
+		run: runSetDomainSpamThreshold,
+	},
+	{
+		name:    "activate-dkim",
+		args:    "<domain> <selector>",
+		note:    "set the active DKIM signing key selector for a domain",
+		minArgs: 3, maxArgs: 3,
+		run: runActivateDKIM,
+	},
+	{
+		name:    "delete-dkim",
+		args:    "<domain> [selector]",
+		note:    "delete all DKIM keys or a specific selector for a domain",
+		minArgs: 2, maxArgs: 3,
+		run: runDeleteDKIM,
+	},
 }
 
 func init() {
@@ -520,4 +541,48 @@ func runSetDomainSyncPolicy(c *cmdContext) {
 		log.Fatalf("hermex-admin: set-domain-syncpolicy: %v", err)
 	}
 	outf("sync policy for domain %s updated\n", domain)
+}
+
+func runSetDomainSpamThreshold(c *cmdContext) {
+	domain, val := c.args[1], strings.TrimSpace(c.args[2])
+	var th *int
+	if val != "inherit" && val != "none" && val != "clear" {
+		n, err := strconv.Atoi(val)
+		if err != nil || n < 1 {
+			log.Fatalf("hermex-admin: set-domain-spam-threshold: invalid score %q (must be >= 1 or inherit)", val)
+		}
+		th = &n
+	}
+	if err := c.dir.SetDomainSpamThreshold(domain, th); err != nil {
+		log.Fatalf("hermex-admin: set-domain-spam-threshold: %v", err)
+	}
+	if th == nil {
+		outf("spam threshold for domain %s reset to inherit\n", domain)
+		return
+	}
+	outf("spam threshold for domain %s set to %d\n", domain, *th)
+}
+
+func runActivateDKIM(c *cmdContext) {
+	domain, selector := c.args[1], c.args[2]
+	if err := c.dir.SetActiveDKIMKey(domain, selector); err != nil {
+		log.Fatalf("hermex-admin: activate-dkim: %v", err)
+	}
+	outf("active DKIM selector for %s set to %s\n", domain, selector)
+}
+
+func runDeleteDKIM(c *cmdContext) {
+	domain := c.args[1]
+	if len(c.args) == 3 {
+		selector := c.args[2]
+		if err := c.dir.DeleteDKIMKeySelector(domain, selector); err != nil {
+			log.Fatalf("hermex-admin: delete-dkim: %v", err)
+		}
+		outf("DKIM selector %s deleted for %s\n", selector, domain)
+		return
+	}
+	if err := c.dir.DeleteDKIMKey(domain); err != nil {
+		log.Fatalf("hermex-admin: delete-dkim: %v", err)
+	}
+	outf("all DKIM keys deleted for %s\n", domain)
 }

@@ -11,6 +11,8 @@ func TestUserCommandsRegistered(t *testing.T) {
 		"set-send-as", "set-send-on-behalf", "set-store-owners",
 		"set-user-hide", "list-devices", "wipe-device",
 		"user-quarantine", "revoke-admin",
+		"set-user-status", "set-user-aliases",
+		"set-user-spam-threshold", "set-user-syncpolicy",
 	}
 	for idx := range expected {
 		name := expected[idx]
@@ -27,6 +29,9 @@ func TestUserStatusLabel(t *testing.T) {
 	}
 	if got := userStatusLabel(1); got != "suspended" {
 		t.Errorf("userStatusLabel(1) = %q, want suspended", got)
+	}
+	if got := userStatusLabel(4); got != "shared" {
+		t.Errorf("userStatusLabel(4) = %q, want shared", got)
 	}
 }
 
@@ -73,10 +78,29 @@ func TestParseForwardArgs(t *testing.T) {
 	}
 }
 
-func TestParseUserUpdateFlags(t *testing.T) {
-	name, st := parseUserUpdateFlags([]string{"--name=Alice Smith", "--status=suspended"})
-	if name != "Alice Smith" || st == nil || *st != 1 {
-		t.Errorf("parseUserUpdateFlags = (%q, %v)", name, st)
+func TestParseUserUpdateOptions(t *testing.T) {
+	opts, err := parseUserUpdateOptions([]string{"--name=Alice Smith", "--status=suspended", "--web=off", "--lang=tr"})
+	if err != nil {
+		t.Fatalf("parseUserUpdateOptions failed: %v", err)
+	}
+	if opts.displayName != "Alice Smith" || opts.status == nil || *opts.status != 1 {
+		t.Errorf("parseUserUpdateOptions name/status = (%q, %v)", opts.displayName, opts.status)
+	}
+	if opts.web == nil || *opts.web {
+		t.Errorf("parseUserUpdateOptions web = %v, want false", opts.web)
+	}
+	if opts.lang == nil || *opts.lang != "tr" {
+		t.Errorf("parseUserUpdateOptions lang = %v, want tr", opts.lang)
+	}
+}
+
+func TestParseUserSharedAndBadOptions(t *testing.T) {
+	sharedOpts, err := parseUserUpdateOptions([]string{"--shared"})
+	if err != nil || sharedOpts.status == nil || *sharedOpts.status != 4 {
+		t.Errorf("parseUserUpdateOptions --shared = (%v, %v)", sharedOpts.status, err)
+	}
+	if bad, err := parseUserUpdateOptions([]string{"--status=bogus"}); err == nil {
+		t.Errorf("expected error for bogus status, got %v", bad)
 	}
 }
 

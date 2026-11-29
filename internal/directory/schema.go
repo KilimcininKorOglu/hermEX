@@ -25,6 +25,12 @@ const (
 	afUserSharedMbox = 0x04
 	afUserMask       = 0x0F
 	afDomainMask     = 0x30
+
+	// UserStatusActive, UserStatusSuspended, and UserStatusShared are the exported
+	// low-nibble address_status values for active users, suspended users, and shared mailboxes.
+	UserStatusActive    = afUserNormal
+	UserStatusSuspended = afUserSuspended
+	UserStatusShared    = afUserSharedMbox
 )
 
 // display_type (PR_DISPLAY_TYPE_EX) values. dtMailuser is a normal mailbox user

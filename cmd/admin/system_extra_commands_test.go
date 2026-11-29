@@ -1,0 +1,51 @@
+package main
+
+import (
+	"testing"
+
+	"hermex/internal/directory"
+)
+
+func TestSystemExtraCommandsRegistered(t *testing.T) {
+	expected := []string{
+		"set-default-syncpolicy", "set-defaults", "set-fetch-policy", "set-log-spill",
+		"set-spam-retention", "set-mail-report-retention", "set-dmarc-sending",
+		"show-mail-report", "list-health-targets", "delete-health-target",
+		"list-all-devices", "taskq-status", "list-mailbox-failures",
+		"set-autoreply-settings", "set-relay-settings", "set-digest-settings", "set-size-limits",
+		"set-domain-spam-threshold", "activate-dkim", "delete-dkim",
+		"update-org", "set-mlist-owner",
+	}
+	for idx := range expected {
+		name := expected[idx]
+		cmd, ok := lookup(name)
+		if !ok || cmd.name != name {
+			t.Errorf("lookup(%q) failed", name)
+		}
+	}
+}
+
+func TestParseGlobalDefaultFlags(t *testing.T) {
+	var cd directory.CreateDefaults
+	for idx, arg := range []string{"--max-users=100", "--quota=512", "--lang=tr", "--web=on", "--eas=off"} {
+		if err := parseGlobalDefaultFlag(arg, &cd); err != nil {
+			t.Fatalf("parseGlobalDefaultFlag[%d](%q) failed: %v", idx, arg, err)
+		}
+	}
+	if cd.Domain.MaxUser != 100 || cd.User.StorageKB == nil || *cd.User.StorageKB != 512*1024 {
+		t.Errorf("unexpected CreateDefaults domain/quota: %+v", cd)
+	}
+	if cd.User.Web == nil || !*cd.User.Web {
+		t.Errorf("unexpected CreateDefaults web flag: %+v", cd.User)
+	}
+}
+
+func TestParseSizeLimitFlags(t *testing.T) {
+	var sl directory.SizeLimits
+	if err := parseSizeLimitFlag("--imap-literal-mb=50", &sl); err != nil || sl.IMAPLiteralBytes != 50*1024*1024 {
+		t.Errorf("parseSizeLimitFlag mb failed: %v, %d", err, sl.IMAPLiteralBytes)
+	}
+	if err := parseSizeLimitFlag("--smtp-line-bytes=1024", &sl); err != nil || sl.SMTPCommandLineBytes != 1024 {
+		t.Errorf("parseSizeLimitFlag line failed: %v, %d", err, sl.SMTPCommandLineBytes)
+	}
+}

@@ -59,6 +59,13 @@ var groupCommands = []command{
 		run: runSetMListSenders,
 	},
 	{
+		name:    "set-mlist-owner",
+		args:    "<email> <owner|none>",
+		note:    "set or clear the owner of a distribution list",
+		minArgs: 3, maxArgs: 3,
+		run: runSetMListOwner,
+	},
+	{
 		name:    "delete-mlist",
 		args:    "<email>",
 		note:    "delete a distribution list",
@@ -218,6 +225,25 @@ func runSetMListSenders(c *cmdContext) {
 		log.Fatalf("hermex-admin: set-mlist-senders: list %q not found", email)
 	}
 	outf("authorized senders updated for %s (%d senders)\n", email, len(senders))
+}
+
+func runSetMListOwner(c *cmdContext) {
+	email, owner := c.args[1], strings.TrimSpace(c.args[2])
+	if owner == "none" || owner == "clear" {
+		owner = ""
+	}
+	existed, err := c.dir.SetMListOwner(email, owner)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-mlist-owner: %v", err)
+	}
+	if !existed {
+		log.Fatalf("hermex-admin: set-mlist-owner: list %q not found", email)
+	}
+	if owner == "" {
+		outf("owner cleared for %s\n", email)
+		return
+	}
+	outf("owner for %s set to %s\n", email, owner)
 }
 
 func runDeleteMList(c *cmdContext) {
