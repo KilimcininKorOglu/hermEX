@@ -8,11 +8,9 @@ import (
 	"log"
 	"math"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"syscall"
 
 	"hermex/internal/crypt"
 	"hermex/internal/logging"
@@ -969,32 +967,8 @@ func provisionMailbox(maildir string) error {
 // and GID of its parent directory so service daemons running under an
 // unprivileged account can access the mailbox.
 func fixMailboxOwnership(path string) error {
-	if os.Geteuid() != 0 {
-		return nil
-	}
-	parent := filepath.Dir(filepath.Clean(path))
-	fi, err := os.Stat(parent)
-	if err != nil {
-		return nil
-	}
-	stat, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok {
-		return nil
-	}
-	uid := int(stat.Uid)
-	gid := int(stat.Gid)
-	if uid == 0 && gid == 0 {
-		return nil
-	}
-	return filepath.Walk(path, func(p string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		if info == nil {
-			return nil
-		}
-		return os.Chown(p, uid, gid)
-	})
+	objectstore.FixStoreOwnership(path)
+	return nil
 }
 
 // domainWithRoom validates an address and resolves the domain it belongs to,

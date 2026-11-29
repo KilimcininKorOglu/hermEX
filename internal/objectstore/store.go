@@ -320,6 +320,7 @@ func openKind(dir string, seedBuiltins bool, kind storeKind) (*Store, error) {
 		}
 		return nil, errors.Join(err, rerr)
 	}
+	FixStoreOwnership(dir)
 	return s, err
 }
 
@@ -369,6 +370,7 @@ func (s *Store) Close() error {
 		err3 = s.lock.Close()
 		s.lock = nil
 	}
+	FixStoreOwnership(s.dir)
 	if err1 != nil {
 		return err1
 	}
