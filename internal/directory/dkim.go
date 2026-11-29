@@ -152,13 +152,13 @@ func (d *SQLDirectory) SetDKIMEnabledSelector(domain, selector string, enabled b
 
 // SetActiveDKIMKey designates a selector as the active signing key for domain,
 // marking all other selectors for this domain inactive and enabling the selected key.
-func (d *SQLDirectory) SetActiveDKIMKey(domain, selector string) error {
+func (d *SQLDirectory) SetActiveDKIMKey(domain, selector string) (err error) {
 	dom := strings.ToLower(domain)
 	tx, err := d.db.Begin()
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, &err)
 	resReset, err := tx.Exec(`UPDATE dkim_keys SET active = 0 WHERE domain = ?`, dom)
 	if err != nil || resReset == nil {
 		return err
@@ -201,14 +201,16 @@ func (d *SQLDirectory) ListDKIMKeys(domain string) ([]DKIMKeyInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	var out []DKIMKeyInfo
 	for rows.Next() {
 		var info DKIMKeyInfo
 		if err := rows.Scan(&info.Selector, &info.PublicTXT, &info.Enabled, &info.Active, &info.CreatedAt); err != nil {
-			return nil, err
+			return nil, errors.Join(err, rows.Close())
 		}
 		out = append(out, info)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
 	}
 	return out, rows.Err()
 }
