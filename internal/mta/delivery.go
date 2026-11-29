@@ -578,6 +578,9 @@ func (s *session) Data(r io.Reader) error {
 		return nil // quarantined: 250 to the sender, nothing filed or relayed
 	}
 	sc := s.scoreInbound(raw, received)
+	if sc.verdict.DMARCSMTPReject {
+		return &smtp.PermError{Message: "5.7.1 message rejected due to DMARC policy"}
+	}
 	if err := s.deliverTargets(sc, received); err != nil {
 		return err
 	}

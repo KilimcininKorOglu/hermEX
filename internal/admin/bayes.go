@@ -101,6 +101,7 @@ func (s *Server) antispamPageData(r *http.Request, notice panelNotice) map[strin
 		data["Threshold"] = sc.threshold
 		data["Zones"] = sc.zones
 		data["BayesProb"] = sc.bayesProb
+		data["DMARCSMTPReject"] = sc.dmarcSMTPReject
 	}
 
 	s.addModelStatus(data)
@@ -118,11 +119,12 @@ func (s *Server) antispamPageData(r *http.Request, notice panelNotice) map[strin
 // antispamScoring is the editable scoring configuration the page renders: the
 // stored row, or the built-in defaults for whatever it does not set.
 type antispamScoring struct {
-	weights     antispam.Weights
-	threshold   int
-	zones       string
-	bayesProb   float64
-	saThreshold float64
+	weights         antispam.Weights
+	threshold       int
+	zones           string
+	bayesProb       float64
+	saThreshold     float64
+	dmarcSMTPReject bool
 }
 
 // scoringSettings reads the stored scoring settings, falling back to the defaults
@@ -146,6 +148,7 @@ func (s *Server) scoringSettings() (antispamScoring, error) {
 	if st.SAThreshold > 0 {
 		sc.saThreshold = st.SAThreshold
 	}
+	sc.dmarcSMTPReject = st.DMARCSMTPReject
 	return sc, nil
 }
 
@@ -524,8 +527,9 @@ func (s *Server) handleUISaveAntispamSettings(w http.ResponseWriter, r *http.Req
 		SARulesHit:  formInt(r, "sa_rules_hit"),
 		Threshold:   formInt(r, "threshold"),
 		Zones:       strings.TrimSpace(r.FormValue("zones")),
-		BayesProb:   bayesProb,
-		SAThreshold: saThreshold,
+		BayesProb:       bayesProb,
+		SAThreshold:     saThreshold,
+		DMARCSMTPReject: r.FormValue("dmarc_smtp_reject") == "1" || r.FormValue("dmarc_smtp_reject") == "on",
 	}
 	if min(st.SPFFail, st.SPFSoftFail, st.DKIMFail, st.DMARCFail, st.DNSBLHit, st.BayesSpam, st.SARulesHit) < 0 {
 		s.render(w, r, "scoring-panel", s.antispamPageData(r, errorNotice("antispam.weightInvalid")))

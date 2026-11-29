@@ -144,6 +144,7 @@
     "bayesProb": "Bayes spam-probability cutoff (0 to 1)",
     "saThreshold": "SpamAssassin score threshold",
     "zones": "DNS blocklist zones (comma-separated)",
+    "dmarcSMTPReject": "Reject unaligned mail under p=reject during SMTP DATA phase (550 5.7.1)",
     "scoringHint": "Edited settings apply to inbound scoring within about a minute, no restart.",
     "modelUnread": "Could not read the trained model.",
     "rulesUnread": "Could not read the ruleset in data_dir.",

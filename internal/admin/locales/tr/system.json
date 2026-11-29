@@ -144,6 +144,7 @@
     "bayesProb": "Bayes spam olasılığı sınırı (0 ile 1 arası)",
     "saThreshold": "SpamAssassin puan eşiği",
     "zones": "DNS engel listesi bölgeleri (virgülle ayrılmış)",
+    "dmarcSMTPReject": "p=reject ilkesine sahip alan adlarından gelen uyumsuz iletileri SMTP DATA aşamasında reddet (550 5.7.1)",
     "scoringHint": "Düzenlenen ayarlar gelen posta puanlamasına yeniden başlatma olmadan yaklaşık bir dakika içinde uygulanır.",
     "modelUnread": "Eğitilmiş model okunamadı.",
     "rulesUnread": "data_dir içindeki kural kümesi okunamadı.",

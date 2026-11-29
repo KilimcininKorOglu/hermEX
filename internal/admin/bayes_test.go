@@ -94,13 +94,14 @@ func TestSaveAntispamSettings(t *testing.T) {
 		"dnsbl_hit": {"6"}, "bayes_spam": {"4"}, "sa_rules_hit": {"4"},
 		"threshold": {"10"}, "zones": {"zen.example,bl.example"},
 		"bayes_prob": {"0.9"}, "sa_threshold": {"4.5"},
+		"dmarc_smtp_reject": {"1"},
 	}
 	resp := htmxPOST(t, ts, "/admin/ui/antispam/settings", session, csrf, form)
 	body := wantBody(t, resp, http.StatusOK, "save settings")
 	if !strings.Contains(body, "Settings saved") {
 		t.Errorf("save response missing acknowledgment:\n%s", body)
 	}
-	if !d.settingsFound || d.settings.Threshold != 10 || d.settings.DMARCFail != 6 || d.settings.Zones != "zen.example,bl.example" {
+	if !d.settingsFound || d.settings.Threshold != 10 || d.settings.DMARCFail != 6 || d.settings.Zones != "zen.example,bl.example" || !d.settings.DMARCSMTPReject {
 		t.Errorf("settings not persisted as entered: found=%v %+v", d.settingsFound, d.settings)
 	}
 	if d.settings.BayesProb != 0.9 || d.settings.SAThreshold != 4.5 {

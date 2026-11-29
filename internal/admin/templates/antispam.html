@@ -264,6 +264,7 @@
 <label>{{t "antispam.bayesProb"}}{{template "help" "help.antispam.bayesProb"}} <input type="number" name="bayes_prob" value="{{.BayesProb}}" min="0" max="1" step="0.01"></label>
 <label>{{t "antispam.saThreshold"}}{{template "help" "help.antispam.saThreshold"}} <input type="number" name="sa_threshold" value="{{.SAThreshold}}" min="0" step="0.1"></label>
 <label class="full">{{t "antispam.zones"}}{{template "help" "help.antispam.zones"}} <input type="text" name="zones" value="{{.Zones}}"></label>
+<label class="full"><input type="checkbox" name="dmarc_smtp_reject" value="1"{{if .DMARCSMTPReject}} checked{{end}}> {{t "antispam.dmarcSMTPReject"}}</label>
 <p class="hint">{{t "antispam.scoringHint"}}</p>
 <button type="submit">{{t "antispam.saveSettings"}}</button>
 </form>

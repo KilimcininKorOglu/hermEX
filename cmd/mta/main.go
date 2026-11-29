@@ -655,10 +655,11 @@ func antispamConfig(s directory.AntispamSettings) *antispam.Config {
 			SPFFail: s.SPFFail, SPFSoftFail: s.SPFSoftFail, DKIMFail: s.DKIMFail,
 			DMARCFail: s.DMARCFail, DNSBLHit: s.DNSBLHit, BayesSpam: s.BayesSpam, SARulesHit: s.SARulesHit,
 		},
-		Threshold:   s.Threshold,
-		Zones:       antispam.ParseZones(s.Zones),
-		BayesProb:   s.BayesProb,
-		SAThreshold: s.SAThreshold,
+		Threshold:       s.Threshold,
+		Zones:           antispam.ParseZones(s.Zones),
+		BayesProb:       s.BayesProb,
+		SAThreshold:     s.SAThreshold,
+		DMARCSMTPReject: s.DMARCSMTPReject,
 	}
 }
 

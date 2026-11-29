@@ -97,6 +97,9 @@ type Verdict struct {
 	// quarantine), the strongest spoofing signal. No allow rule, operator or
 	// per-recipient, may rescue such a message from the score-based verdict.
 	DMARCReject bool
+	// DMARCSMTPReject reports a DMARC failure under an enforcing reject policy
+	// that should be refused at SMTP DATA phase when the operator has enabled rejection.
+	DMARCSMTPReject bool
 	// DKIMResults are every signature checked, valid or not, in message order. A
 	// DMARC aggregate report lists them as the raw results behind its verdict.
 	DKIMResults []DKIMResult
@@ -144,8 +147,9 @@ type Config struct {
 	// applied; SAThreshold is the summed SpamAssassin-rule score at or above which the
 	// SA-rules weight is applied. A value <= 0 falls back to the built-in default
 	// (DefaultBayesProb / DefaultSAThreshold), so an unset or partial Config scores as before.
-	BayesProb   float64
-	SAThreshold float64
+	BayesProb       float64
+	SAThreshold     float64
+	DMARCSMTPReject bool
 }
 
 // Scorer computes verdicts. The check functions are injected (New wires the
@@ -313,6 +317,9 @@ func (s *Scorer) scoreDMARC(v *Verdict, in Input, cfg *Config, validDKIM []strin
 		v.Score += cfg.Weights.DMARCFail
 		v.Reasons = append(v.Reasons, "DMARC fail (policy "+eff+")")
 		v.DMARCReject = true
+		if eff == "reject" && cfg.DMARCSMTPReject {
+			v.DMARCSMTPReject = true
+		}
 	}
 }
 

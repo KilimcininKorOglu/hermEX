@@ -48,10 +48,13 @@ func (s *session) recordDMARC(sc scoring, ip net.IP, received time.Time) {
 	}
 }
 
-// dmarcDisposition is what DMARC made of the message. This server never rejects on
-// DMARC at the SMTP level; a failure under an enforcing policy adds its weight to
-// the spam score, so it reads as quarantined when that filed the message to Junk.
+// dmarcDisposition is what DMARC made of the message. When the operator enables
+// DMARC SMTP rejection, a reject-policy failure is reported as reject; otherwise
+// an enforcing failure adds its weight to the spam score and reads as quarantined.
 func dmarcDisposition(v antispam.Verdict) string {
+	if v.DMARCSMTPReject {
+		return "reject"
+	}
 	if v.DMARCReject && v.Spam {
 		return "quarantine"
 	}

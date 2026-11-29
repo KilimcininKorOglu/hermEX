@@ -11,6 +11,7 @@ import (
 	"hermex/internal/directory"
 	"hermex/internal/logging"
 	"hermex/internal/relay"
+	"hermex/internal/smtp"
 )
 
 // recordingDMARC captures the observations the MTA records.
@@ -137,4 +138,45 @@ func TestDMARCRecordFailOpen(t *testing.T) {
 	deliverBody(t, b3, "not-an-ip", "bob@example.com", "alice@test",
 		"From: Bob <bob@example.com>\r\nSubject: x\r\n\r\nbody")
 	wantEq(t, "observations without client IP", len(rec3.got), 0)
+}
+
+// TestDMARCSMTPRejectDispositionAndRefusal proves a DMARC failure with DMARCSMTPReject
+// refuses the message at SMTP DATA with 550 5.7.1 and records disposition="reject".
+func TestDMARCSMTPRejectDispositionAndRefusal(t *testing.T) {
+	rec := &recordingDMARC{}
+	mbox := filepath.Join(t.TempDir(), "alice")
+	b := &Backend{
+		Accounts: directory.StaticAccounts{"alice@test": {MailboxPath: mbox}},
+		Scorer: &recordingScorer{verdict: antispam.Verdict{
+			DMARC:           antispam.AuthFail,
+			DMARCReject:     true,
+			DMARCSMTPReject: true,
+			DMARCReports:    true,
+			Spam:            true,
+		}},
+		DMARC: rec,
+	}
+	sess, err := b.NewSession("203.0.113.9:1234")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.Mail("bob@bounce.external.example", smtp.MailParams{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.Rcpt("alice@test", smtp.RcptParams{}); err != nil {
+		t.Fatal(err)
+	}
+	err = sess.Data(strings.NewReader("From: Bob <bob@external.example>\r\nSubject: x\r\n\r\nbody"))
+	if err == nil {
+		t.Fatal("Data must fail when DMARCSMTPReject is set")
+	}
+	permErr, ok := err.(*smtp.PermError)
+	if !ok || !strings.Contains(permErr.Message, "5.7.1") {
+		t.Fatalf("Data error = %T (%v), want *smtp.PermError with 5.7.1", err, err)
+	}
+	if len(rec.got) != 1 {
+		t.Fatalf("observations = %d, want 1", len(rec.got))
+	}
+	wantEq(t, "disposition", rec.got[0].Disposition, "reject")
+	wantEq(t, "mailbox left empty", len(inboxMessages(t, mbox)), 0)
 }
