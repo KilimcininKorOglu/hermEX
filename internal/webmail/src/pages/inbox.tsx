@@ -1103,7 +1103,7 @@ export function InboxPage({ folder = "inbox" }: InboxPageProps) {
       </div>
 
       <div className={cn(previewPane === "right" && "flex items-start gap-4")}>
-        <div className={cn("space-y-4", previewPane === "right" ? "w-2/5 min-w-0" : "flex-1")}>
+        <div className={cn("space-y-4", previewPane === "right" ? "w-2/5 min-w-0 max-h-[calc(100vh-9rem)] overflow-y-auto" : "flex-1")}>
       <div className={cn(
         "rounded-lg border bg-card",
         viewMode === "compact" && "divide-y"
