@@ -50,7 +50,7 @@ func doRequest(h http.Handler, host, path string) *httptest.ResponseRecorder {
 func TestMTASTSRecordsAFailedWrite(t *testing.T) {
 	dir := &fakeMTASTSDir{
 		settings: directory.MTASTSSettings{Enabled: true, Mode: "testing", MaxAge: 86400}, found: true,
-		domains: []directory.DomainInfo{{Name: "tenant.com"}},
+		domains: []directory.DomainInfo{{Name: "tenant.com", Status: 0, MTASTSEnabled: true}},
 	}
 	sink := &eventSink{}
 	h := withMTASTS(&config.Config{Hostname: "mail.hermex.test"}, dir, logging.New(sink), http.HandlerFunc(proxied))
@@ -72,7 +72,7 @@ func TestMTASTSRecordsAFailedWrite(t *testing.T) {
 func TestMTASTSServesPolicyForActiveDomain(t *testing.T) {
 	dir := &fakeMTASTSDir{
 		settings: directory.MTASTSSettings{Enabled: true, Mode: "testing", MaxAge: 86400}, found: true,
-		domains: []directory.DomainInfo{{Name: "tenant.com", Status: 0}},
+		domains: []directory.DomainInfo{{Name: "tenant.com", Status: 0, MTASTSEnabled: true}},
 	}
 	h := withMTASTS(&config.Config{Hostname: "mail.hermex.test"}, dir, nil, http.HandlerFunc(proxied))
 	rec := doRequest(h, "mta-sts.tenant.com", mtastsPolicyPath)
@@ -102,12 +102,26 @@ func TestMTASTSServesPolicyForActiveDomain(t *testing.T) {
 func TestMTASTSDisabledIs404(t *testing.T) {
 	dir := &fakeMTASTSDir{
 		settings: directory.MTASTSSettings{Enabled: false, Mode: "testing", MaxAge: 86400}, found: true,
-		domains: []directory.DomainInfo{{Name: "tenant.com", Status: 0}},
+		domains: []directory.DomainInfo{{Name: "tenant.com", Status: 0, MTASTSEnabled: true}},
 	}
 	h := withMTASTS(&config.Config{Hostname: "mail.hermex.test"}, dir, nil, http.HandlerFunc(proxied))
 	rec := doRequest(h, "mta-sts.tenant.com", mtastsPolicyPath)
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("disabled status = %d, want 404", rec.Code)
+	}
+}
+
+// TestMTASTSDisabledForDomainIs404 proves that when the server enables MTA-STS
+// globally but the domain has mta_sts_enabled off, its policy host returns 404.
+func TestMTASTSDisabledForDomainIs404(t *testing.T) {
+	dir := &fakeMTASTSDir{
+		settings: directory.MTASTSSettings{Enabled: true, Mode: "testing", MaxAge: 86400}, found: true,
+		domains: []directory.DomainInfo{{Name: "tenant.com", Status: 0, MTASTSEnabled: false}},
+	}
+	h := withMTASTS(&config.Config{Hostname: "mail.hermex.test"}, dir, nil, http.HandlerFunc(proxied))
+	rec := doRequest(h, "mta-sts.tenant.com", mtastsPolicyPath)
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("domain disabled status = %d, want 404", rec.Code)
 	}
 }
 
@@ -167,7 +181,7 @@ func TestMTASTSDirectoryErrorIs500(t *testing.T) {
 func TestMTASTSPolicyHostIgnoresCaseAndPort(t *testing.T) {
 	dir := &fakeMTASTSDir{
 		settings: directory.MTASTSSettings{Enabled: true, Mode: "enforce", MaxAge: 604800}, found: true,
-		domains: []directory.DomainInfo{{Name: "tenant.com", Status: 0}},
+		domains: []directory.DomainInfo{{Name: "tenant.com", Status: 0, MTASTSEnabled: true}},
 	}
 	h := withMTASTS(&config.Config{Hostname: "mail.hermex.test"}, dir, nil, http.HandlerFunc(proxied))
 	rec := doRequest(h, "MTA-STS.Tenant.COM:443", mtastsPolicyPath)

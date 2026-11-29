@@ -78,14 +78,7 @@ func serveMTASTSPolicy(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 		mtastsUnavailable(w, r, logger, err)
 		return
 	}
-	active := false
-	for _, d := range domains {
-		if d.Status == 0 && strings.EqualFold(d.Name, domain) {
-			active = true
-			break
-		}
-	}
-	if !active {
+	if !isDomainMTASTSActive(domains, domain) {
 		http.Error(w, "no MTA-STS policy", http.StatusNotFound)
 		return
 	}
@@ -102,8 +95,18 @@ func serveMTASTSPolicy(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 	w.Header().Set("Cache-Control", "no-cache")
 	// Final response body; a write failure means the client is gone, so it is
 	// recorded rather than answered.
-	if _, err := io.WriteString(w, mtasts.Build(policy)); err != nil {
+	if bytesWritten, writeErr := io.WriteString(w, mtasts.Build(policy)); writeErr != nil || bytesWritten < 0 {
 		logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.Gateway,
-			Name: "mtasts.write.fail", RemoteAddr: serve.ClientAddr(r), Err: err.Error()})
+			Name: "mtasts.write.fail", RemoteAddr: serve.ClientAddr(r), Err: writeErr.Error()})
 	}
+}
+
+func isDomainMTASTSActive(domains []directory.DomainInfo, domain string) bool {
+	for idx := 0; idx < len(domains); idx++ {
+		d := domains[idx]
+		if d.Status == 0 && strings.EqualFold(d.Name, domain) && d.MTASTSEnabled {
+			return true
+		}
+	}
+	return false
 }
