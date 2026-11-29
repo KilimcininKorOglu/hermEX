@@ -481,30 +481,35 @@ export function TasksPage() {
 
   return (
     <div className="space-y-4">
-      <PageHeader icon={ListTodo} title={t("nav.tasks")} />
+      <PageHeader
+        icon={ListTodo}
+        title={t("nav.tasks")}
+        actions={
+          <>
+            <label className="flex items-center gap-2 text-sm text-muted-foreground cursor-pointer">
+              <input
+                type="checkbox"
+                checked={hideCompleted}
+                onChange={(e) => setHideCompleted(e.target.checked)}
+              />
+              {t("tasks.hideCompleted")}
+            </label>
+            <Button onClick={handleQuickAdd} disabled={busy}>
+              <Plus className="mr-2 h-4 w-4" />
+              {t("common.add")}
+            </Button>
+          </>
+        }
+      />
 
-      <div className="flex items-center gap-2">
-        <Input
-          value={quickAdd}
-          onChange={(e) => setQuickAdd(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") void handleQuickAdd()
-          }}
-          placeholder={t("tasks.quickAddPlaceholder")}
-        />
-        <Button onClick={handleQuickAdd} disabled={busy}>
-          <Plus className="mr-2 h-4 w-4" />
-          {t("common.add")}
-        </Button>
-        <label className="ml-auto flex items-center gap-2 text-sm text-muted-foreground cursor-pointer">
-          <input
-            type="checkbox"
-            checked={hideCompleted}
-            onChange={(e) => setHideCompleted(e.target.checked)}
-          />
-          {t("tasks.hideCompleted")}
-        </label>
-      </div>
+      <Input
+        value={quickAdd}
+        onChange={(e) => setQuickAdd(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") void handleQuickAdd()
+        }}
+        placeholder={t("tasks.quickAddPlaceholder")}
+      />
 
       <TaskList
         loading={loading}
