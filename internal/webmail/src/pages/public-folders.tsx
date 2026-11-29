@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react"
-import { formatDate, formatWhen } from "@/utils/date"
+import { formatAbsolute, formatDate } from "@/utils/date"
 import { FolderOpen, ChevronRight, ChevronLeft, Mail as MailIcon } from "lucide-react"
 import { toast } from "sonner"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -73,7 +73,7 @@ function PublicMessageView({ message, onBack }: { message: Mail; onBack: () => v
         <div className="text-sm text-muted-foreground mb-4">
           <span className="font-medium text-foreground">{message.fromName || message.from}</span>
           {message.fromName && <span> &lt;{message.from}&gt;</span>}
-          {message.date && <span> - {formatWhen(message.date, t)}</span>}
+          {message.date && <span> - {formatAbsolute(message.date)}</span>}
         </div>
         <div className="prose prose-sm max-w-none dark:prose-invert" dangerouslySetInnerHTML={{ __html: html }} />
       </div>
