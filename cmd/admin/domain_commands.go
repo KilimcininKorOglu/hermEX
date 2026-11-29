@@ -516,6 +516,19 @@ func runSetDomainGateway(c *cmdContext) {
 	outf("gateway for domain %s configured to %s:%d\n", domain, gw.Host, gw.Port)
 }
 
+func domainMTATSEnabled(dir *directory.SQLDirectory, domain string) bool {
+	id, err := resolveDomainID(dir, domain)
+	if err != nil {
+		return false
+	}
+	det, ok, err := dir.GetDomain(id)
+	if err != nil || !ok || !det.MTASTSEnabled {
+		return false
+	}
+	sts, found, err := dir.GetMTASTSSettings()
+	return err == nil && found && sts.Enabled
+}
+
 func runCheckDNS(c *cmdContext) {
 	domain := c.args[1]
 	keyInfo, ok, err := c.dir.GetDKIMKeyInfo(domain)
@@ -523,13 +536,7 @@ func runCheckDNS(c *cmdContext) {
 	if err == nil && ok {
 		selector = keyInfo.Selector
 	}
-	id, err := resolveDomainID(c.dir, domain)
-	stsEnabled := false
-	if err == nil {
-		if det, ok, err := c.dir.GetDomain(id); err == nil && ok {
-			stsEnabled = det.MTASTSEnabled
-		}
-	}
+	stsEnabled := domainMTATSEnabled(c.dir, domain)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	rep := admin.CheckDomainDNS(ctx, net.DefaultResolver, domain, c.cfg.Hostname, selector, stsEnabled)

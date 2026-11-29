@@ -195,6 +195,7 @@ func runSetFolderPerm(c *cmdContext) {
 	if err != nil {
 		log.Fatalf("hermex-admin: set-folder-perm: %v", err)
 	}
+	rights &= mapi.RightsMaxROP
 	if err := admin.NewMailboxStore().SetFolderPermission(maildir, fid, grantee, rights); err != nil {
 		log.Fatalf("hermex-admin: set-folder-perm: %v", err)
 	}
@@ -265,8 +266,15 @@ func runSetDelegates(c *cmdContext) {
 
 func runSetDelegateAccess(c *cmdContext) {
 	email, grantee, rawAccess := c.args[1], strings.TrimSpace(c.args[2]), strings.ToLower(strings.TrimSpace(c.args[3]))
-	access := objectstore.DelegateAccess(rawAccess)
-	if access != objectstore.DelegateNoAccess && access != objectstore.DelegateRead && access != objectstore.DelegateWrite {
+	var access objectstore.DelegateAccess
+	switch rawAccess {
+	case "", "none":
+		access = objectstore.DelegateNoAccess
+	case string(objectstore.DelegateRead):
+		access = objectstore.DelegateRead
+	case string(objectstore.DelegateWrite):
+		access = objectstore.DelegateWrite
+	default:
 		log.Fatalf("hermex-admin: set-delegate-access: invalid access %q (must be none, read, or write)", rawAccess)
 	}
 	maildir := requireUserMaildir(c.dir, "set-delegate-access", email)
