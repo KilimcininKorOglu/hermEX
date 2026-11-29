@@ -216,7 +216,7 @@ func automaticReceiptAllowed(props mapi.PropertyValues, dest string) bool {
 	}
 	// The final delivery writes its Return-Path first and removes every other.
 	rp, err := mail.ParseAddress(hdr.Header.Get("Return-Path"))
-	return err == nil && strings.EqualFold(rp.Address, dest)
+	return err == nil && isSameMailbox(rp.Address, dest)
 }
 
 // singleNotificationAddress reports whether the Disposition-Notification-To fields

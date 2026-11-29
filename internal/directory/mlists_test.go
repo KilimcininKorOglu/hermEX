@@ -91,6 +91,7 @@ func TestExpandMListPrivilege(t *testing.T) {
 	t.Run("internal: only a member may post", func(t *testing.T) {
 		mkList(t, d, "int@hermex.test", mlistTypeNormal, mlistPrivInternal, members...)
 		wantExpands(t, d, "int@hermex.test", "alice@hermex.test", members)
+		wantExpands(t, d, "int@hermex.test", "alice+tag@hermex.test", members)
 		wantRefuses(t, d, "int@hermex.test", "carol@hermex.test", MListPrivilInternal)
 	})
 
@@ -106,8 +107,10 @@ func TestExpandMListPrivilege(t *testing.T) {
 		mustNoErr(t, "set the specifieds", err)
 		wantEq(t, "SetSpecifieds found list", ok, true)
 		wantExpands(t, d, "spec@hermex.test", "dave@partner.test", members)
+		wantExpands(t, d, "spec@hermex.test", "dave+tag@partner.test", members)
 		wantExpands(t, d, "spec@hermex.test", "anyone@elsewhere.test", members) // domain match
 		wantRefuses(t, d, "spec@hermex.test", "carol@hermex.test", MListPrivilSpecified)
+		wantRefuses(t, d, "spec@hermex.test", "carol+tag@hermex.test", MListPrivilSpecified)
 	})
 
 	// The sender is whatever MAIL FROM said, so the domain checks compare whole

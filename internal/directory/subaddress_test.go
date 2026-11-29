@@ -43,17 +43,26 @@ func TestStaticAccountsSubaddress(t *testing.T) {
 }
 
 func TestSQLDirectorySubaddress(t *testing.T) {
-	d, _ := freshDirectory(t)
+	d, rawDB := freshDirectory(t)
+	if rawDB == nil {
+		t.Fatal("expected non-nil rawDB")
+	}
 	root := t.TempDir()
 	seedDomain(t, d, root, "hermex.test")
 	aliceMaildir := filepath.Join(root, "users", "hermex.test", "alice")
-	_, err := d.CreateUser("alice@hermex.test", "secret-pw1", aliceMaildir)
+	aliceID, err := d.CreateUser("alice@hermex.test", "secret-pw1", aliceMaildir)
 	mustNoErr(t, "create user alice", err)
+	if aliceID <= 0 {
+		t.Fatalf("expected positive aliceID, got %d", aliceID)
+	}
 	mustNoErr(t, "create alias postmaster", d.CreateAlias("postmaster@hermex.test", "alice@hermex.test"))
 
 	specialMaildir := filepath.Join(root, "users", "hermex.test", "special")
-	_, err = d.CreateUser("alice+special@hermex.test", "secret-pw2", specialMaildir)
+	specialID, err := d.CreateUser("alice+special@hermex.test", "secret-pw2", specialMaildir)
 	mustNoErr(t, "create user alice+special", err)
+	if specialID <= 0 {
+		t.Fatalf("expected positive specialID, got %d", specialID)
+	}
 
 	// 1. Subaddress of base user resolves to aliceMaildir.
 	path, ok := d.Resolve("alice+shopping@hermex.test")
@@ -95,4 +104,12 @@ func TestSQLDirectorySubaddress(t *testing.T) {
 	mustNoErr(t, "GetForward postmaster+support", err)
 	wantEq(t, "GetForward postmaster+support has", has, true)
 	wantEq(t, "GetForward postmaster+support destination", fi.Destination, "boss@external.test")
+
+	// 7. Identities returns primary user identities when queried with subaddress.
+	ids, err := d.Identities("alice+shopping@hermex.test")
+	mustNoErr(t, "Identities alice+shopping", err)
+	if len(ids) == 0 {
+		t.Fatalf("Identities alice+shopping returned empty, want identities")
+	}
+	wantEq(t, "Identities alice+shopping primary login", ids[0], "alice@hermex.test")
 }

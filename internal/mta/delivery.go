@@ -1174,7 +1174,7 @@ func applyForwards(accounts directory.Accounts, recipients []string) (locals, de
 	seen := map[string]bool{}
 	for _, rcpt := range recipients {
 		fi, has, err := fwder.GetForward(rcpt)
-		if err != nil || !has || fi.Destination == "" || strings.EqualFold(fi.Destination, rcpt) {
+		if err != nil || !has || fi.Destination == "" || isSameMailbox(fi.Destination, rcpt) {
 			locals = append(locals, rcpt)
 			continue
 		}

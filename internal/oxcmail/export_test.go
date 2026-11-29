@@ -55,6 +55,34 @@ func TestExportPreservesXSpamHeaders(t *testing.T) {
 	}
 }
 
+// TestExportPreservesDeliveredToAndXOriginalToHeaders checks that Delivered-To and
+// X-Original-To headers survive the MAPI round trip through Export.
+func TestExportPreservesDeliveredToAndXOriginalToHeaders(t *testing.T) {
+	raw := []byte("Delivered-To: alice+shopping@example.com\r\n" +
+		"X-Original-To: alice+shopping@example.com\r\n" +
+		"From: bob@external.example\r\n" +
+		"Subject: invoice\r\n" +
+		"\r\n" +
+		"body\r\n")
+	msg, err := Import(raw, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := Export(msg, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := string(wire)
+	wantDelivered := "Delivered-To: alice+shopping@example.com"
+	if !strings.Contains(out, wantDelivered) {
+		t.Errorf("%q not preserved through export:\n%s", wantDelivered, out)
+	}
+	wantOrig := "X-Original-To: alice+shopping@example.com"
+	if !strings.Contains(out, wantOrig) {
+		t.Errorf("%q not preserved through export:\n%s", wantOrig, out)
+	}
+}
+
 // TestExportKeepsSpamFieldsBeforeAMalformedLine stores an arrival header the
 // sender broke with a line that is no header field. The server's own X-Spam-*
 // fields come first (antispam.Tag prepends them), so they must still be emitted,

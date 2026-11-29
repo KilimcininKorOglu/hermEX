@@ -88,6 +88,14 @@ func TestARequestFromAnotherSenderCannotMoveTheMeeting(t *testing.T) {
 			t.Errorf("the organizer's update left the meeting at %v", got)
 		}
 	})
+	t.Run("organizer, subaddress", func(t *testing.T) {
+		st, accounts := cancelHarness(t, objectstore.MeetingConfig{})
+		deliverScheduling(t, accounts, "organizer@hermex.test", "REQUEST", singleEvent("0"))
+		deliverScheduling(t, accounts, "organizer+team@hermex.test", "REQUEST", movedEvent)
+		if got := meetingStart(t, st); !got.Equal(time.Date(2026, 6, 25, 10, 0, 0, 0, time.UTC)) {
+			t.Errorf("the organizer's subaddress update left the meeting at %v", got)
+		}
+	})
 }
 
 // TestDecliningAForeignRequestKeepsTheMeeting answers a request from another

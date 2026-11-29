@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"hermex/internal/subaddress"
 )
 
 // list_type (mlists.list_type): how a distribution list's membership is computed.
@@ -92,11 +94,19 @@ func (d *SQLDirectory) ExpandMList(listAddr, from string) ([]string, MListResult
 	return applyInternalOnly(members, from, chkIntl)
 }
 
+func matchesMember(member, from string) bool {
+	if strings.EqualFold(member, from) {
+		return true
+	}
+	sub := subaddress.Parse(from)
+	return sub.OK && strings.EqualFold(member, sub.Base)
+}
+
 // applyInternalOnly enforces the internal-only privilege, which the expansion
 // resolves rather than the privilege check: the sender must appear in the list's
 // own member set.
 func applyInternalOnly(members []string, from string, chkIntl bool) ([]string, MListResult, error) {
-	if chkIntl && !slices.ContainsFunc(members, func(m string) bool { return strings.EqualFold(m, from) }) {
+	if chkIntl && !slices.ContainsFunc(members, func(m string) bool { return matchesMember(m, from) }) {
 		return nil, MListPrivilInternal, nil
 	}
 	return members, MListOK, nil
@@ -171,12 +181,16 @@ func (d *SQLDirectory) senderIsSpecified(listID int64, from, fromDomain string) 
 		return false, err
 	}
 	defer closeRows(rows, &err)
+	sub := subaddress.Parse(from)
 	for rows.Next() {
 		var s string
 		if err := rows.Scan(&s); err != nil {
 			return false, err
 		}
 		if strings.EqualFold(s, from) || strings.EqualFold(s, fromDomain) {
+			return true, rows.Err()
+		}
+		if sub.OK && strings.EqualFold(s, sub.Base) {
 			return true, rows.Err()
 		}
 	}

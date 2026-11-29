@@ -153,7 +153,7 @@ func (s *session) forwardOf(to string) (dest string, keepLocal bool) {
 		return "", true
 	}
 	dest = strings.ToLower(strings.TrimSpace(fi.Destination))
-	if !has || dest == "" || strings.EqualFold(dest, to) {
+	if !has || dest == "" || isSameMailbox(dest, to) {
 		return "", true
 	}
 	return dest, fi.Type == directory.ForwardCC

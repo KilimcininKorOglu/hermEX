@@ -20,6 +20,7 @@ import (
 	"hermex/internal/oxcical"
 	"hermex/internal/oxcmail"
 	"hermex/internal/relay"
+	"hermex/internal/subaddress"
 )
 
 // Response is an attendee's standing on a meeting (PidLidResponseStatus, MS-OXOCAL
@@ -123,7 +124,24 @@ func requestAnswerable(st *objectstore.Store, req *oxcmail.Message, tags Tags) e
 // matches nothing, so a meeting with no recorded organizer takes no update.
 func sameAddress(a, b string) bool {
 	a = strings.TrimSpace(a)
-	return a != "" && strings.EqualFold(a, strings.TrimSpace(b))
+	b = strings.TrimSpace(b)
+	if a == "" || b == "" {
+		return false
+	}
+	if strings.EqualFold(a, b) {
+		return true
+	}
+	subA := subaddress.Parse(a)
+	subB := subaddress.Parse(b)
+	baseA := a
+	if subA.OK {
+		baseA = subA.Base
+	}
+	baseB := b
+	if subB.OK {
+		baseB = subB.Base
+	}
+	return strings.EqualFold(baseA, baseB)
 }
 
 // UpdateFromOrganizer reports whether a delivered request may update the meeting

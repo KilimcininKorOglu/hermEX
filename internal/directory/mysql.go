@@ -370,6 +370,10 @@ UNION
 SELECT u.id, u.username FROM users u JOIN altnames a ON a.user_id = u.id WHERE a.altname = ?
 LIMIT 1`, login, login, login).Scan(&id, &username)
 	if errors.Is(err, sql.ErrNoRows) {
+		sub := subaddress.Parse(login)
+		if sub.OK {
+			return d.Identities(sub.Base)
+		}
 		return nil, nil
 	}
 	if err != nil {

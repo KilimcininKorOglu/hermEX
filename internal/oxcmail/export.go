@@ -457,7 +457,7 @@ func writeThreadFields(b *mimeWriter, msg *Message) {
 // envelope recipient, which for a message filed into a catch-all mailbox appears in no
 // other header, so losing it would leave the reader unable to tell which address the
 // message reached.
-var preservedHeaderPrefixes = []string{"x-spam-", "delivered-to"}
+var preservedHeaderPrefixes = []string{"x-spam-", "delivered-to", "x-original-to"}
 
 // isPreservedHeader reports whether a header name belongs to a preserved family.
 func isPreservedHeader(name string) bool {
