@@ -55,6 +55,103 @@ func TestResolverLookup(t *testing.T) {
 	wantEq(t, fetchCalls, 2, "the policy fetches once max_age expired")
 }
 
+type fakeStore struct {
+	data map[string]storedPolicy
+}
+
+type storedPolicy struct {
+	body    string
+	expires time.Time
+}
+
+func (s *fakeStore) GetMTASTSCache(domain string) (string, time.Time, bool, error) {
+	if s.data == nil {
+		return "", time.Time{}, false, nil
+	}
+	v, ok := s.data[domain]
+	if !ok {
+		return "", time.Time{}, false, nil
+	}
+	return v.body, v.expires, true, nil
+}
+
+func (s *fakeStore) SetMTASTSCache(domain, body string, expires time.Time) error {
+	if s.data == nil {
+		s.data = make(map[string]storedPolicy)
+	}
+	s.data[domain] = storedPolicy{body: body, expires: expires}
+	return nil
+}
+
+// TestResolverStorePersistence proves that when a persistent Store is attached,
+// fetched policies are saved to the store and a new resolver with an empty
+// in-memory cache restores them across simulated restarts without network hits.
+func TestResolverStorePersistence(t *testing.T) {
+	const policyDoc = "version: STSv1\nmode: enforce\nmx: mail.example.com\nmax_age: 86400\n"
+	var txtCalls, fetchCalls int
+	now := time.Unix(1_700_000_000, 0)
+	fs := &fakeStore{}
+
+	r1 := &Resolver{
+		Store: fs,
+		LookupTXT: func(name string) ([]string, error) {
+			txtCalls++
+			return []string{"v=STSv1; id=20260619T000000;"}, nil
+		},
+		FetchPolicy: func(string) (string, error) { fetchCalls++; return policyDoc, nil },
+		Now:         func() time.Time { return now },
+	}
+
+	p1, err := r1.Lookup("example.com")
+	mustNoErr(t, err, "first lookup")
+	wantEq(t, p1.Mode, ModeEnforce, "first lookup mode")
+	wantEq(t, txtCalls, 1, "txt calls after initial fetch")
+	wantEq(t, fetchCalls, 1, "fetch calls after initial fetch")
+
+	// r2 simulates a restart: fresh Resolver, empty memory cache, shared Store.
+	r2 := &Resolver{
+		Store: fs,
+		LookupTXT: func(name string) ([]string, error) {
+			txtCalls++
+			return []string{"v=STSv1; id=20260619T000000;"}, nil
+		},
+		FetchPolicy: func(string) (string, error) { fetchCalls++; return policyDoc, nil },
+		Now:         func() time.Time { return now },
+	}
+
+	p2, err := r2.Lookup("example.com")
+	mustNoErr(t, err, "second lookup from persistent store")
+	wantEq(t, p2.Mode, ModeEnforce, "second lookup mode")
+	wantEq(t, txtCalls, 1, "txt calls should not increase when served from store")
+	wantEq(t, fetchCalls, 1, "fetch calls should not increase when served from store")
+}
+
+// TestResolverStoreExpiredIgnored proves that an expired policy in the persistent
+// store is ignored and re-fetched from the network.
+func TestResolverStoreExpiredIgnored(t *testing.T) {
+	const policyDoc = "version: STSv1\nmode: enforce\nmx: mail.example.com\nmax_age: 86400\n"
+	now := time.Unix(1_700_000_000, 0)
+	fs := &fakeStore{
+		data: map[string]storedPolicy{
+			"example.com": {body: policyDoc, expires: now.Add(-time.Hour)},
+		},
+	}
+	var fetchCalls int
+	r := &Resolver{
+		Store: fs,
+		LookupTXT: func(string) ([]string, error) {
+			return []string{"v=STSv1; id=20260619T000000;"}, nil
+		},
+		FetchPolicy: func(string) (string, error) { fetchCalls++; return policyDoc, nil },
+		Now:         func() time.Time { return now },
+	}
+
+	p, err := r.Lookup("example.com")
+	mustNoErr(t, err, "lookup with expired store entry")
+	wantEq(t, p.Mode, ModeEnforce, "mode after re-fetch")
+	wantEq(t, fetchCalls, 1, "fetch calls should occur when store entry is expired")
+}
+
 // TestResolverFetchError proves a fetch failure is surfaced as transient, not
 // cached as "no policy", otherwise a blip would silently disable enforcement.
 func TestResolverFetchError(t *testing.T) {

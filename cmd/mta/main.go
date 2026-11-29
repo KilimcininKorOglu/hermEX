@@ -560,7 +560,7 @@ func (d *mtaDaemon) relayLoop() lifecycle.Component {
 		// Honor recipients' published MTA-STS policies (RFC 8461): a domain in
 		// enforce mode gets validated TLS to a policy-listed MX or no delivery. This
 		// only changes behavior for domains that opt in by publishing a policy.
-		Policy: (&mtasts.Resolver{}).Lookup,
+		Policy: (&mtasts.Resolver{Store: spool}).Lookup,
 		// DANE/TLSA (RFC 7672): when an operator configures a DNSSEC-validating
 		// resolver, authenticate outbound TLS against MX hosts' TLSA records.
 		// Empty leaves DANE off, so delivery stays on opportunistic TLS + MTA-STS.

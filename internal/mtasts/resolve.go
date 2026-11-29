@@ -23,6 +23,12 @@ const negativeTTL = 5 * time.Minute
 // or hostile policy host cannot stall a delivery.
 const fetchTimeout = 10 * time.Second
 
+// Store persists MTA-STS policies across process restarts.
+type Store interface {
+	GetMTASTSCache(domain string) (body string, expires time.Time, found bool, err error)
+	SetMTASTSCache(domain, body string, expires time.Time) error
+}
+
 // Resolver fetches and caches MTA-STS policies. The two lookups, the
 // _mta-sts.<domain> TXT presence record and the HTTPS policy file, are injectable
 // so the relay drives the real network while tests stay deterministic and offline.
@@ -35,6 +41,8 @@ type Resolver struct {
 	FetchPolicy func(domain string) (string, error)
 	// Now is the clock for cache expiry; nil uses time.Now.
 	Now func() time.Time
+	// Store optionally persists policies across restarts. nil keeps cache in memory only.
+	Store Store
 
 	mu    sync.Mutex
 	cache map[string]cacheEntry
@@ -54,6 +62,9 @@ func (r *Resolver) Lookup(domain string) (*Policy, error) {
 	now := r.now
 	if e, ok := r.cached(domain, now()); ok {
 		return e.policy, nil
+	}
+	if p, ok := r.loadFromStore(domain, now()); ok {
+		return p, nil
 	}
 
 	// The TXT record is the cheap presence signal: no STSv1 record means the
@@ -79,8 +90,36 @@ func (r *Resolver) Lookup(domain string) (*Policy, error) {
 	if err != nil {
 		return nil, err
 	}
-	r.store(domain, p, now().Add(time.Duration(min(p.MaxAge, maxPolicyAge))*time.Second))
+	expires := now().Add(time.Duration(min(p.MaxAge, maxPolicyAge)) * time.Second)
+	r.store(domain, p, expires)
+	r.saveToStore(domain, body, expires)
 	return p, nil
+}
+
+func (r *Resolver) loadFromStore(domain string, now time.Time) (*Policy, bool) {
+	if r.Store == nil {
+		return nil, false
+	}
+	body, expires, found, err := r.Store.GetMTASTSCache(domain)
+	if err != nil || !found || now.After(expires) {
+		return nil, false
+	}
+	p, err := Parse(body)
+	if err != nil {
+		return nil, false
+	}
+	r.store(domain, p, expires)
+	return p, true
+}
+
+func (r *Resolver) saveToStore(domain, body string, expires time.Time) {
+	if r.Store == nil {
+		return
+	}
+	saveErr := r.Store.SetMTASTSCache(domain, body, expires)
+	if saveErr != nil {
+		return
+	}
 }
 
 // maxPolicyAge is the largest max_age RFC 8461 3.2 allows, in seconds. A larger
