@@ -41,12 +41,14 @@ type dnsReport struct {
 // what was found. It is a read-only diagnostic over the supplied resolver, it
 // reports the live records rather than comparing against an expected target, so
 // every result reflects real DNS state. selector is the domain's stored DKIM selector,
-// so the check queries the name the domain's own key publishes under.
-func checkDomainDNS(ctx context.Context, r dnsResolver, domain, hostname, selector string) dnsReport {
+// so the check queries the name the domain's own key publishes under. stsEnabled
+// instructs the check to query MTA-STS and TLS-RPT records when MTA-STS is active.
+func checkDomainDNS(ctx context.Context, r dnsResolver, domain, hostname, selector string, stsEnabled bool) dnsReport {
 	c := &dnsChecker{ctx: ctx, r: r, domain: domain, selector: selector, rep: dnsReport{Domain: domain}}
 	c.checkReachability(hostname)
 	c.checkMX()
 	c.checkAuth()
+	c.checkMTASTS(stsEnabled)
 	c.checkAutodiscovery()
 	c.checkServices()
 	return c.rep
@@ -168,6 +170,17 @@ func (c *dnsChecker) checkAuth() {
 	dkimName := selector + "._domainkey." + c.domain
 	c.txt("DKIM", dkimName, "v=DKIM1", "no v=DKIM1 TXT record at "+dkimName)
 	c.txt("DMARC", "_dmarc."+c.domain, "v=DMARC1", "no _dmarc TXT record")
+}
+
+// checkMTASTS reports the domain's MTA-STS host, policy presence TXT and TLS-RPT records
+// when MTA-STS publishing is enabled on the server.
+func (c *dnsChecker) checkMTASTS(enabled bool) {
+	if !enabled {
+		return
+	}
+	c.host("MTA-STS host", "mta-sts."+c.domain)
+	c.txt("MTA-STS", "_mta-sts."+c.domain, "v=STSv1", "no _mta-sts TXT record")
+	c.txt("TLS reporting", "_smtp._tls."+c.domain, "v=TLSRPTv1", "no _smtp._tls TXT record")
 }
 
 // checkAutodiscovery reports the Outlook/Thunderbird client-discovery records.
@@ -299,7 +312,7 @@ func (s *Server) handleGetDomainDNS(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	writeJSON(w, checkDomainDNS(ctx, s.resolver, name, s.paths.ServerHostname(), selector))
+	writeJSON(w, checkDomainDNS(ctx, s.resolver, name, s.paths.ServerHostname(), selector, s.mtaSTSEnabled()))
 }
 
 // handleUIDomainDNS runs the DNS health check and returns the report partial for
@@ -319,5 +332,16 @@ func (s *Server) handleUIDomainDNS(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	s.render(w, r, "dns-report", checkDomainDNS(ctx, s.resolver, name, s.paths.ServerHostname(), selector))
+	s.render(w, r, "dns-report", checkDomainDNS(ctx, s.resolver, name, s.paths.ServerHostname(), selector, s.mtaSTSEnabled()))
+}
+
+func (s *Server) mtaSTSEnabled() bool {
+	if s.dir == nil {
+		return false
+	}
+	st, found, err := s.dir.GetMTASTSSettings()
+	if err != nil || !found {
+		return false
+	}
+	return st.Enabled
 }
