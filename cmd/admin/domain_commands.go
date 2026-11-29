@@ -246,6 +246,7 @@ type domainUpdateOpts struct {
 	maxUser        *int64
 	plusAddressing *bool
 	mtaSTS         *bool
+	orgID          *int64
 	title          *string
 	address        *string
 	adminName      *string
@@ -256,6 +257,9 @@ func parseDomainUpdateFlag(arg string, opts *domainUpdateOpts) error {
 	if handled, err := parseDomainUpdateTextFlag(arg, opts); handled || err != nil {
 		return err
 	}
+	if handled, err := parseDomainUpdateNumFlag(arg, opts); handled || err != nil {
+		return err
+	}
 	switch {
 	case strings.HasPrefix(arg, "--status="):
 		v := strings.TrimPrefix(arg, "--status=")
@@ -264,12 +268,6 @@ func parseDomainUpdateFlag(arg string, opts *domainUpdateOpts) error {
 			st = 1
 		}
 		opts.status = &st
-	case strings.HasPrefix(arg, "--max-users="):
-		n, err := strconv.ParseInt(strings.TrimPrefix(arg, "--max-users="), 10, 64)
-		if err != nil {
-			return fmt.Errorf("invalid max-users: %w", err)
-		}
-		opts.maxUser = &n
 	case strings.HasPrefix(arg, "--plus-addressing="):
 		b := strings.TrimPrefix(arg, "--plus-addressing=") == "on"
 		opts.plusAddressing = &b
@@ -280,6 +278,26 @@ func parseDomainUpdateFlag(arg string, opts *domainUpdateOpts) error {
 		return fmt.Errorf("unknown option %q", arg)
 	}
 	return nil
+}
+
+func parseDomainUpdateNumFlag(arg string, opts *domainUpdateOpts) (bool, error) {
+	switch {
+	case strings.HasPrefix(arg, "--max-users="):
+		n, err := strconv.ParseInt(strings.TrimPrefix(arg, "--max-users="), 10, 64)
+		if err != nil {
+			return true, fmt.Errorf("invalid max-users: %w", err)
+		}
+		opts.maxUser = &n
+		return true, nil
+	case strings.HasPrefix(arg, "--org="):
+		n, err := strconv.ParseInt(strings.TrimPrefix(arg, "--org="), 10, 64)
+		if err != nil || n < 0 {
+			return true, fmt.Errorf("invalid org id: %q", arg)
+		}
+		opts.orgID = &n
+		return true, nil
+	}
+	return false, nil
 }
 
 func parseDomainUpdateTextFlag(arg string, opts *domainUpdateOpts) (bool, error) {
@@ -365,6 +383,11 @@ func runUpdateDomain(c *cmdContext) {
 	if res, err := c.dir.UpdateDomain(id, upd); err != nil || !res {
 		log.Fatalf("hermex-admin: update-domain: %v", err)
 	}
+	if opts.orgID != nil {
+		if attached, err := c.dir.AssignDomainToOrg(id, *opts.orgID); err != nil || !attached {
+			log.Fatalf("hermex-admin: update-domain org: %v", err)
+		}
+	}
 	outf("domain %s (ID %d) updated\n", cur.Name, id)
 }
 
@@ -434,6 +457,10 @@ func parseGatewayFlags(args []string, gw *directory.SMTPGateway) bool {
 		switch {
 		case a == "--delete":
 			remove = true
+		case a == "--enable":
+			gw.Enabled = true
+		case a == "--disable":
+			gw.Enabled = false
 		case strings.HasPrefix(a, "--user="):
 			gw.Username = strings.TrimPrefix(a, "--user=")
 		case strings.HasPrefix(a, "--password="):
@@ -466,7 +493,7 @@ func runSetDomainGateway(c *cmdContext) {
 		outf("gateway removed for domain %s\n", domain)
 		return
 	}
-	gw := directory.SMTPGateway{Encryption: directory.GatewaySTARTTLS, Port: 587}
+	gw := directory.SMTPGateway{Enabled: true, Encryption: directory.GatewaySTARTTLS, Port: 587}
 	if parseGatewayFlags(c.args[2:], &gw) {
 		if res, err := c.dir.DeleteSMTPGateway(domain); err != nil || !res {
 			log.Fatalf("hermex-admin: set-domain-gateway: %v", err)

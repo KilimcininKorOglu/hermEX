@@ -46,7 +46,7 @@ var ldapCommands = []command{
 	},
 	{
 		name:    "bind-ldap-domain",
-		args:    "<conn-id> <domain> [--preset=ad|openldap|freeipa] [--base-dn=]",
+		args:    "<conn-id> <domain> [--preset=ad|inetorgperson] [--base-dn=]",
 		note:    "bind a domain to an LDAP connection for directory sync",
 		minArgs: 3, maxArgs: 5,
 		run: runBindLDAPDomain,

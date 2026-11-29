@@ -420,7 +420,7 @@ func configureGlobalGateway(dir *directory.SQLDirectory, addr string, flags []st
 	if err != nil {
 		log.Fatalf("hermex-admin: set-global-gateway: %v", err)
 	}
-	gw := directory.SMTPGateway{Host: host, Port: port, Encryption: directory.GatewaySTARTTLS}
+	gw := directory.SMTPGateway{Enabled: true, Host: host, Port: port, Encryption: directory.GatewaySTARTTLS}
 	if parseGatewayFlags(flags, &gw) {
 		deleteGlobalGateway(dir)
 		return

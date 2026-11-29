@@ -32,9 +32,9 @@ var userCommands = []command{
 	},
 	{
 		name:    "delete-user",
-		args:    "<email>",
-		note:    "delete user account from directory and mailbox",
-		minArgs: 2, maxArgs: 2,
+		args:    "<email> [--keep-files]",
+		note:    "delete user account from directory (and mailbox unless --keep-files)",
+		minArgs: 2, maxArgs: 3,
 		run: runDeleteUser,
 	},
 	{
@@ -313,14 +313,15 @@ func showUserAutoBehavior(ms admin.MailboxStore, maildir string) {
 
 func runDeleteUser(c *cmdContext) {
 	email := c.args[1]
-	res, err := c.dir.DeleteUser(email, true)
+	deleteFiles := len(c.args) <= 2 || c.args[2] != "--keep-files"
+	res, err := c.dir.DeleteUser(email, deleteFiles)
 	if err != nil {
 		log.Fatalf("hermex-admin: delete-user: %v", err)
 	}
 	if !res {
 		log.Fatalf("hermex-admin: delete-user: user %q not found", email)
 	}
-	outf("user %s deleted\n", email)
+	outf("user %s deleted (delete-files=%t)\n", email, deleteFiles)
 }
 
 type userUpdateOpts struct {
@@ -856,9 +857,9 @@ func parseOOFBoolFlag(arg string, oof *objectstore.OOFSettings) (bool, error) {
 			return true, err
 		}
 		if *b {
-			oof.ExternalAudience = 1
+			oof.ExternalAudience = objectstore.OOFExternalKnown
 		} else {
-			oof.ExternalAudience = 0
+			oof.ExternalAudience = objectstore.OOFExternalAll
 		}
 	default:
 		return false, nil

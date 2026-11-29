@@ -169,13 +169,17 @@ func setAVScan(d mailSetupDir, domain, state string) error {
 // accepted explicitly, as the panel requires, and the gateway reads the mode at
 // startup, so it takes effect on the next gateway start.
 func setTLSACME(d mailSetupDir, email string, agreed bool) error {
+	return setTLSACMEWithURL(d, email, "", agreed)
+}
+
+func setTLSACMEWithURL(d mailSetupDir, email, caURL string, agreed bool) error {
 	if !agreed {
 		return errors.New("set-tls-acme: pass --agree-tos to accept the certificate authority's terms of service")
 	}
 	if strings.Count(email, "@") != 1 || strings.HasPrefix(email, "@") || strings.HasSuffix(email, "@") {
 		return fmt.Errorf("set-tls-acme: %q is not an email address", email)
 	}
-	return d.SetTLSSettings(directory.TLSSettings{Mode: "acme", ACMEEmail: email, ACMEAgreed: true})
+	return d.SetTLSSettings(directory.TLSSettings{Mode: "acme", ACMEEmail: email, ACMECAURL: caURL, ACMEAgreed: true})
 }
 
 // writeDNSRecords prints the records the domain must publish, one per line as
@@ -307,8 +311,17 @@ func parseAVScanFlag(arg string, inbound, outbound *bool) error {
 }
 
 func runSetTLSACME(c *cmdContext) {
-	agreed := c.args[2] == "--agree-tos"
-	if err := setTLSACME(c.dir, c.args[1], agreed); err != nil {
+	agreed := false
+	caURL := ""
+	for idx := range c.args[2:] {
+		a := c.args[2+idx]
+		if a == "--agree-tos" {
+			agreed = true
+		} else if val, ok := strings.CutPrefix(a, "--ca-url="); ok {
+			caURL = strings.TrimSpace(val)
+		}
+	}
+	if err := setTLSACMEWithURL(c.dir, c.args[1], caURL, agreed); err != nil {
 		log.Fatalf("hermex-admin: %v", err)
 	}
 	outln("TLS mode set to acme; restart the gateway to obtain certificates")
