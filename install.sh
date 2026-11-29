@@ -769,6 +769,29 @@ cmd_update() {
 		systemctl disable hermex-webmail2.service 2>/dev/null || true
 		rm -f /etc/systemd/system/hermex-webmail2.service
 	fi
+	# Migrate legacy webmail2 keys in config.json if upgrading from older release.
+	if [[ -f "$CONFIG" ]] && grep -q '"webmail2' "$CONFIG"; then
+		python3 -c '
+import json
+with open("'"$CONFIG"'", "r") as f:
+    cfg = json.load(f)
+migrations = [
+    ("webmail2_addr", "webmail_addr"),
+    ("webmail2_dist", "webmail_dist"),
+    ("webmail2_secret", "webmail_secret"),
+]
+for old_k, new_k in migrations:
+    if old_k in cfg:
+        cfg[new_k] = cfg.pop(old_k)
+if "webmail_dist" in cfg and cfg["webmail_dist"].endswith("/webmail2"):
+    cfg["webmail_dist"] = cfg["webmail_dist"][:-1]
+if "health_addrs" in cfg and "webmail2" in cfg["health_addrs"]:
+    cfg["health_addrs"]["webmail"] = cfg["health_addrs"].pop("webmail2")
+with open("'"$CONFIG"'", "w") as f:
+    json.dump(cfg, f, indent=2)
+'
+		log "migrated legacy webmail2 keys in $CONFIG"
+	fi
 	write_units
 	# An install made before the journal was kept on disk gets it on its next update.
 	persistent_journal
