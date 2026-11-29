@@ -1257,7 +1257,7 @@ function SenderRow({ senders, diagnostics }: { senders: Senders; diagnostics: Di
         {t("common.from")}:
       </span>
       <div className="flex-1 flex items-center gap-2">
-        <DropdownMenu open={open} onOpenChange={setOpen}>
+        <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
           <DropdownMenuTrigger asChild>
             <Button variant="outline" size="sm" className={cn("h-7 text-xs gap-1", !canSend && "border-red-500 text-red-500")}>
               <SelectedSender identity={selected} />
