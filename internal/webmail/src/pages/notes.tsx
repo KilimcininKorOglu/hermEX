@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from "react"
 import { StickyNote, Plus, Trash2, Edit, LayoutGrid, StickyNote as NoteIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { PageHeader } from "@/components/page-header"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
@@ -134,13 +135,12 @@ export function NotesPage() {
   }
 
   return (
-    <div className="space-y-4 max-w-3xl">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <StickyNote className="h-6 w-6 text-primary" />
-          <h1 className="text-2xl font-bold">{t("nav.notes")}</h1>
-        </div>
-        <div className="flex items-center gap-2">
+    <div className="space-y-4">
+      <PageHeader
+        icon={StickyNote}
+        title={t("nav.notes")}
+        actions={
+          <>
           <Button variant="outline" size="icon" onClick={() => setViewMode("grid")} title={t("notes.gridView")}
             className={viewMode === "grid" ? "border-primary" : ""}>
             <LayoutGrid className="h-4 w-4" />
@@ -153,8 +153,9 @@ export function NotesPage() {
             <Plus className="mr-2 h-4 w-4" />
             {t("notes.newNote")}
           </Button>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       {loading ? (
         <p className="text-sm text-muted-foreground py-8 text-center">{t("common.loading")}</p>

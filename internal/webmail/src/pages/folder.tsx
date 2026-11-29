@@ -14,6 +14,7 @@ import { useMailEvents } from "@/utils/mailEvents"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Badge } from "@/components/ui/badge"
+import { PageHeader } from "@/components/page-header"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   DropdownMenu,
@@ -108,14 +109,13 @@ export function FolderPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <FolderOpen className={cn("h-5 w-5", pageColor)} />
-          <h1 className="text-xl font-semibold">{pageTitle}</h1>
-          <Badge variant="secondary">{emails.length}</Badge>
-        </div>
-        <BulkActionBar ids={sel.ids} actions={bulkActions} onClear={sel.clear} />
-      </div>
+      <PageHeader
+        icon={FolderOpen}
+        iconClassName={pageColor}
+        title={pageTitle}
+        badge={<Badge variant="secondary">{emails.length}</Badge>}
+        actions={<BulkActionBar ids={sel.ids} actions={bulkActions} onClear={sel.clear} />}
+      />
 
       {loading ? (
         <div className="space-y-4">

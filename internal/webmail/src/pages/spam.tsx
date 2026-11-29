@@ -13,6 +13,7 @@ import { useMailEvents } from "@/utils/mailEvents"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Badge } from "@/components/ui/badge"
+import { PageHeader } from "@/components/page-header"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   DropdownMenu,
@@ -114,13 +115,13 @@ export function SpamPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <AlertCircle className="h-5 w-5 text-red-500" />
-          <h1 className="text-xl font-semibold">{t("nav.spam")}</h1>
-          <Badge variant="destructive">{emails.length}</Badge>
-        </div>
-        <div className="flex items-center gap-2">
+      <PageHeader
+        icon={AlertCircle}
+        iconClassName="text-red-500"
+        title={t("nav.spam")}
+        badge={<Badge variant="destructive">{emails.length}</Badge>}
+        actions={
+          <>
           <BulkActionBar ids={sel.ids} actions={bulkActions} onClear={sel.clear} />
           <Button
             variant="outline"
@@ -131,8 +132,9 @@ export function SpamPage() {
             <Eraser className="h-4 w-4 mr-1" />
             {t("spam.empty")}
           </Button>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       <div className="rounded-lg border border-destructive/20 bg-destructive/10 p-4">
         <p className="text-sm text-destructive">
