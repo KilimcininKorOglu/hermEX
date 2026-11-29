@@ -2,6 +2,8 @@ package main
 
 import (
 	"testing"
+
+	"hermex/internal/objectstore"
 )
 
 func TestUserCommandsRegistered(t *testing.T) {
@@ -116,5 +118,29 @@ func TestCleanDelegateList(t *testing.T) {
 	empty := cleanDelegateList([]string{"empty"})
 	if len(empty) != 0 {
 		t.Errorf("cleanDelegateList empty = %v", empty)
+	}
+}
+
+func TestParseQuotaAndHideFlags(t *testing.T) {
+	var q objectstore.QuotaLimits
+	if err := parseQuotaFlag("--send=50M", &q); err != nil || q.SendKB != 50*1024 {
+		t.Errorf("parseQuotaFlag send failed: %v, %d", err, q.SendKB)
+	}
+	var mask uint32
+	if err := parseUserHideFlag("--gal=on", &mask); err != nil || mask != 0x01 {
+		t.Errorf("parseUserHideFlag gal failed: %v, 0x%x", err, mask)
+	}
+	if err := parseUserHideFlag("--anr=on", &mask); err != nil || mask != 0x09 {
+		t.Errorf("parseUserHideFlag anr failed: %v, 0x%x", err, mask)
+	}
+}
+
+func TestParseOOFFlags(t *testing.T) {
+	var oof objectstore.OOFSettings
+	if err := parseOOFFlag("--internal-subject=Away", &oof); err != nil || oof.InternalSubject != "Away" {
+		t.Errorf("parseOOFFlag subject failed: %v", err)
+	}
+	if err := parseOOFFlag("--known-only=on", &oof); err != nil || oof.ExternalAudience != 1 {
+		t.Errorf("parseOOFFlag known-only failed: %v, %d", err, oof.ExternalAudience)
 	}
 }

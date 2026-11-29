@@ -74,9 +74,9 @@ var userCommands = []command{
 	},
 	{
 		name:    "set-quota",
-		args:    "<email> <size>",
-		note:    "set mailbox storage quota (e.g. 500M, 2G, or KiB)",
-		minArgs: 3, maxArgs: 3,
+		args:    "<email> <size|options>...",
+		note:    "set mailbox storage, send, and receive quotas (--storage=, --send=, --receive=)",
+		minArgs: 3, maxArgs: 0,
 		run: runSetQuota,
 	},
 	{
@@ -88,9 +88,9 @@ var userCommands = []command{
 	},
 	{
 		name:    "set-oof",
-		args:    "<email> [message]",
-		note:    "set or disable out-of-office auto-reply",
-		minArgs: 2, maxArgs: 3,
+		args:    "<email> [message|options]...",
+		note:    "set or disable out-of-office auto-reply (--start, --end, --internal-subject, --external, etc.)",
+		minArgs: 2, maxArgs: 0,
 		run: runSetOOF,
 	},
 	{
@@ -123,9 +123,9 @@ var userCommands = []command{
 	},
 	{
 		name:    "set-user-hide",
-		args:    "<email> <on|off>",
-		note:    "hide or unhide user from Global Address List (GAL)",
-		minArgs: 3, maxArgs: 3,
+		args:    "<email> <on|off|options>...",
+		note:    "hide or unhide user from address-book surfaces (--gal=, --al=, --delegate=, --anr=)",
+		minArgs: 3, maxArgs: 0,
 		run: runSetUserHide,
 	},
 	{
@@ -325,6 +325,8 @@ type userUpdateOpts struct {
 	status      *int
 	lang        *string
 	timezone    *string
+	displayType *int
+	homeserver  *int
 	pop3IMAP    *bool
 	smtp        *bool
 	chgPasswd   *bool
@@ -372,7 +374,30 @@ func parseUserFlag(arg string, opts *userUpdateOpts) error {
 		opts.timezone = &val
 		return nil
 	}
+	if handled, err := parseUserIntFlag(arg, opts); handled || err != nil {
+		return err
+	}
 	return parseUserServiceFlag(arg, opts)
+}
+
+func parseUserIntFlag(arg string, opts *userUpdateOpts) (bool, error) {
+	if val, ok := strings.CutPrefix(arg, "--display-type="); ok {
+		n, err := strconv.Atoi(val)
+		if err != nil {
+			return true, fmt.Errorf("invalid display-type %q", val)
+		}
+		opts.displayType = &n
+		return true, nil
+	}
+	if val, ok := strings.CutPrefix(arg, "--homeserver="); ok {
+		n, err := strconv.Atoi(val)
+		if err != nil {
+			return true, fmt.Errorf("invalid homeserver %q", val)
+		}
+		opts.homeserver = &n
+		return true, nil
+	}
+	return false, nil
 }
 
 func parseUserServiceFlag(arg string, opts *userUpdateOpts) error {
@@ -434,7 +459,11 @@ func applyUserUpdate(dir *directory.SQLDirectory, email string, opts userUpdateO
 
 func (o userUpdateOpts) hasDirectoryFields() bool {
 	return o.status != nil || o.lang != nil || o.timezone != nil ||
-		o.pop3IMAP != nil || o.smtp != nil || o.chgPasswd != nil ||
+		o.displayType != nil || o.homeserver != nil || o.hasServiceFields()
+}
+
+func (o userUpdateOpts) hasServiceFields() bool {
+	return o.pop3IMAP != nil || o.smtp != nil || o.chgPasswd != nil ||
 		o.web != nil || o.eas != nil || o.dav != nil
 }
 
@@ -460,6 +489,12 @@ func mergeUserUpdate(u directory.UserDetail, o userUpdateOpts) directory.UserUpd
 	}
 	if o.timezone != nil {
 		upd.Timezone = *o.timezone
+	}
+	if o.displayType != nil {
+		upd.DisplayType = *o.displayType
+	}
+	if o.homeserver != nil {
+		upd.Homeserver = *o.homeserver
 	}
 	applyBoolUpdates(&upd, o)
 	return upd
@@ -622,20 +657,56 @@ func parseSizeToKB(text string) (int64, error) {
 
 func runSetQuota(c *cmdContext) {
 	email := c.args[1]
-	kb, err := parseSizeToKB(c.args[2])
-	if err != nil {
-		log.Fatalf("hermex-admin: set-quota: %v", err)
-	}
 	u, ok, err := c.dir.GetUser(email)
 	if err != nil || !ok {
 		log.Fatalf("hermex-admin: set-quota: user not found: %v", err)
 	}
 	ms := admin.NewMailboxStore()
-	// #nosec G115 -- kb is bounded by parseSizeToKB to fit in uint32
-	if err := ms.SetQuota(u.Maildir, objectstore.QuotaLimits{StorageKB: uint32(kb)}); err != nil {
+	q, usedBytes, err := ms.GetQuota(u.Maildir)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-quota: read current: %v", err)
+	}
+	if !strings.HasPrefix(c.args[2], "--") {
+		kb, err := parseSizeToKB(c.args[2])
+		if err != nil {
+			log.Fatalf("hermex-admin: set-quota: %v", err)
+		}
+		// #nosec G115 -- kb is bounded by parseSizeToKB to fit in uint32
+		q.StorageKB = uint32(kb)
+	} else {
+		for idx := range c.args[2:] {
+			if err := parseQuotaFlag(c.args[2+idx], &q); err != nil {
+				log.Fatalf("hermex-admin: set-quota: %v", err)
+			}
+		}
+	}
+	if err := ms.SetQuota(u.Maildir, q); err != nil {
 		log.Fatalf("hermex-admin: set-quota: %v", err)
 	}
-	outf("quota for %s set to %d KiB\n", email, kb)
+	outf("quota for %s updated: storage=%d KiB send=%d KiB receive=%d KiB (used=%d bytes)\n", email, q.StorageKB, q.SendKB, q.ReceiveKB, usedBytes)
+}
+
+func parseQuotaFlag(arg string, q *objectstore.QuotaLimits) error {
+	flags := []struct {
+		prefix string
+		target *uint32
+	}{
+		{"--storage=", &q.StorageKB},
+		{"--send=", &q.SendKB},
+		{"--receive=", &q.ReceiveKB},
+	}
+	for idx := range flags {
+		if val, ok := strings.CutPrefix(arg, flags[idx].prefix); ok {
+			kb, err := parseSizeToKB(val)
+			if err != nil {
+				return err
+			}
+			// #nosec G115 -- kb is bounded by parseSizeToKB to fit in uint32
+			*flags[idx].target = uint32(kb)
+			return nil
+		}
+	}
+	return fmt.Errorf("unknown option %q", arg)
 }
 
 func parseForwardArgs(args []string) (string, int) {
@@ -670,30 +741,140 @@ func runSetForward(c *cmdContext) {
 
 func runSetOOF(c *cmdContext) {
 	email := c.args[1]
-	msg := ""
-	if len(c.args) > 2 {
-		msg = c.args[2]
-	}
 	u, ok, err := c.dir.GetUser(email)
 	if err != nil || !ok {
 		log.Fatalf("hermex-admin: set-oof: user not found: %v", err)
 	}
 	ms := admin.NewMailboxStore()
-	oof := objectstore.OOFSettings{}
-	if msg != "" && msg != "off" && msg != "none" {
-		oof.Enabled = true
-		oof.InternalReply = msg
-		oof.ExternalReply = msg
-		oof.ExternalEnabled = true
+	oof, err := ms.GetOOFSettings(u.Maildir)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-oof: read current: %v", err)
 	}
+	applyOOFArgs(c.args[2:], &oof)
 	if err := ms.SetOOFSettings(u.Maildir, oof); err != nil {
 		log.Fatalf("hermex-admin: set-oof: %v", err)
 	}
 	if oof.Enabled {
 		outf("out-of-office enabled for %s\n", email)
-	} else {
-		outf("out-of-office disabled for %s\n", email)
+		return
 	}
+	outf("out-of-office disabled for %s\n", email)
+}
+
+func applyOOFArgs(args []string, oof *objectstore.OOFSettings) {
+	if len(args) == 0 || (len(args) == 1 && (args[0] == "off" || args[0] == "none")) {
+		*oof = objectstore.OOFSettings{}
+		return
+	}
+	if len(args) == 1 && !strings.HasPrefix(args[0], "--") {
+		oof.Enabled = true
+		oof.InternalReply = args[0]
+		oof.ExternalReply = args[0]
+		oof.ExternalEnabled = true
+		return
+	}
+	for idx := range args {
+		if err := parseOOFFlag(args[idx], oof); err != nil {
+			log.Fatalf("hermex-admin: set-oof: %v", err)
+		}
+	}
+}
+
+func parseOOFFlag(arg string, oof *objectstore.OOFSettings) error {
+	if handled, err := parseOOFStringFlag(arg, oof); handled || err != nil {
+		return err
+	}
+	return parseOOFBoolTimeFlag(arg, oof)
+}
+
+func parseOOFStringFlag(arg string, oof *objectstore.OOFSettings) (bool, error) {
+	fields := []struct {
+		prefix string
+		target *string
+	}{
+		{"--internal-subject=", &oof.InternalSubject},
+		{"--internal-reply=", &oof.InternalReply},
+		{"--external-subject=", &oof.ExternalSubject},
+		{"--external-reply=", &oof.ExternalReply},
+	}
+	for idx := range fields {
+		if val, ok := strings.CutPrefix(arg, fields[idx].prefix); ok {
+			*fields[idx].target = val
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func parseOOFBoolTimeFlag(arg string, oof *objectstore.OOFSettings) error {
+	if handled, err := parseOOFBoolFlag(arg, oof); handled || err != nil {
+		return err
+	}
+	return parseOOFTimeFlag(arg, oof)
+}
+
+func parseOOFBoolFlag(arg string, oof *objectstore.OOFSettings) (bool, error) {
+	switch {
+	case strings.HasPrefix(arg, "--enabled="):
+		b, err := parseOnOffFlag(strings.TrimPrefix(arg, "--enabled="))
+		if err != nil {
+			return true, err
+		}
+		oof.Enabled = *b
+	case strings.HasPrefix(arg, "--external="):
+		b, err := parseOnOffFlag(strings.TrimPrefix(arg, "--external="))
+		if err != nil {
+			return true, err
+		}
+		oof.ExternalEnabled = *b
+	case strings.HasPrefix(arg, "--known-only="):
+		b, err := parseOnOffFlag(strings.TrimPrefix(arg, "--known-only="))
+		if err != nil {
+			return true, err
+		}
+		if *b {
+			oof.ExternalAudience = 1
+		} else {
+			oof.ExternalAudience = 0
+		}
+	default:
+		return false, nil
+	}
+	return true, nil
+}
+
+func parseOOFTimeFlag(arg string, oof *objectstore.OOFSettings) error {
+	switch {
+	case strings.HasPrefix(arg, "--start="):
+		ts, err := parseOOFTime(strings.TrimPrefix(arg, "--start="))
+		if err != nil {
+			return err
+		}
+		oof.Start = ts
+	case strings.HasPrefix(arg, "--end="):
+		ts, err := parseOOFTime(strings.TrimPrefix(arg, "--end="))
+		if err != nil {
+			return err
+		}
+		oof.End = ts
+	default:
+		return fmt.Errorf("unknown option %q", arg)
+	}
+	return nil
+}
+
+func parseOOFTime(val string) (int64, error) {
+	if val == "" || val == "none" || val == "clear" {
+		return 0, nil
+	}
+	if t, err := time.Parse(time.RFC3339, val); err == nil {
+		return t.Unix(), nil
+	}
+	t, err := time.Parse("2006-01-02T15:04", val)
+	if err != nil {
+		return 0, err
+	}
+	return t.Unix(), nil
 }
 
 func runSetAltnames(c *cmdContext) {
@@ -759,18 +940,62 @@ func runSetStoreOwners(c *cmdContext) {
 
 func runSetUserHide(c *cmdContext) {
 	email := c.args[1]
+	mask := resolveUserHideMask(c.dir, email, c.args[2:])
 	val := ""
-	if c.args[2] == "on" || c.args[2] == "true" {
-		val = "1"
+	if mask != 0 {
+		val = strconv.FormatUint(uint64(mask), 10)
 	}
 	if updated, err := c.dir.SetUserProperties(email, map[uint32]string{uint32(mapi.PrAttrHiddenMask): val}); err != nil || !updated {
 		log.Fatalf("hermex-admin: set-user-hide: %v", err)
 	}
-	if val == "1" {
-		outf("user %s hidden from GAL\n", email)
-	} else {
-		outf("user %s visible in GAL\n", email)
+	outf("user %s address-book hide mask set to 0x%x\n", email, mask)
+}
+
+func resolveUserHideMask(dir *directory.SQLDirectory, email string, args []string) uint32 {
+	if !strings.HasPrefix(args[0], "--") {
+		if args[0] == "on" || args[0] == "true" {
+			return 0x01
+		}
+		return 0
 	}
+	props, err := dir.GetUserProperties(email)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-user-hide: %v", err)
+	}
+	mask := directory.HideMask(props)
+	for idx := range args {
+		if err := parseUserHideFlag(args[idx], &mask); err != nil {
+			log.Fatalf("hermex-admin: set-user-hide: %v", err)
+		}
+	}
+	return mask
+}
+
+func parseUserHideFlag(arg string, mask *uint32) error {
+	bits := []struct {
+		prefix string
+		bit    uint32
+	}{
+		{"--gal=", 0x01},
+		{"--al=", 0x02},
+		{"--delegate=", 0x04},
+		{"--anr=", 0x08},
+	}
+	for idx := range bits {
+		if val, ok := strings.CutPrefix(arg, bits[idx].prefix); ok {
+			b, err := parseOnOffFlag(val)
+			if err != nil {
+				return err
+			}
+			if *b {
+				*mask |= bits[idx].bit
+			} else {
+				*mask &^= bits[idx].bit
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("unknown option %q", arg)
 }
 
 func runListDevices(c *cmdContext) {

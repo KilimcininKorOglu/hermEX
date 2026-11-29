@@ -226,9 +226,16 @@ type domainUpdateOpts struct {
 	maxUser        *int64
 	plusAddressing *bool
 	mtaSTS         *bool
+	title          *string
+	address        *string
+	adminName      *string
+	tel            *string
 }
 
 func parseDomainUpdateFlag(arg string, opts *domainUpdateOpts) error {
+	if handled, err := parseDomainUpdateTextFlag(arg, opts); handled || err != nil {
+		return err
+	}
 	switch {
 	case strings.HasPrefix(arg, "--status="):
 		v := strings.TrimPrefix(arg, "--status=")
@@ -255,6 +262,25 @@ func parseDomainUpdateFlag(arg string, opts *domainUpdateOpts) error {
 	return nil
 }
 
+func parseDomainUpdateTextFlag(arg string, opts *domainUpdateOpts) (bool, error) {
+	fields := []struct {
+		prefix string
+		target **string
+	}{
+		{"--title=", &opts.title},
+		{"--address=", &opts.address},
+		{"--admin-name=", &opts.adminName},
+		{"--tel=", &opts.tel},
+	}
+	for idx := range fields {
+		if val, ok := strings.CutPrefix(arg, fields[idx].prefix); ok {
+			*fields[idx].target = &val
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func parseDomainUpdateArgs(args []string) (domainUpdateOpts, error) {
 	opts := domainUpdateOpts{}
 	for idx := range args {
@@ -278,6 +304,18 @@ func applyDomainUpdateOpts(upd *directory.DomainUpdate, opts domainUpdateOpts) {
 	if opts.mtaSTS != nil {
 		upd.MTASTSEnabled = *opts.mtaSTS
 	}
+	if opts.title != nil {
+		upd.Title = *opts.title
+	}
+	if opts.address != nil {
+		upd.Address = *opts.address
+	}
+	if opts.adminName != nil {
+		upd.AdminName = *opts.adminName
+	}
+	if opts.tel != nil {
+		upd.Tel = *opts.tel
+	}
 }
 
 func runUpdateDomain(c *cmdContext) {
@@ -296,6 +334,10 @@ func runUpdateDomain(c *cmdContext) {
 	upd := directory.DomainUpdate{
 		Status:         cur.Status,
 		MaxUser:        cur.MaxUser,
+		Title:          cur.Title,
+		Address:        cur.Address,
+		AdminName:      cur.AdminName,
+		Tel:            cur.Tel,
 		PlusAddressing: cur.PlusAddressing,
 		MTASTSEnabled:  cur.MTASTSEnabled,
 	}
@@ -464,6 +506,8 @@ func parseBrandingArgs(args []string) directory.DomainBranding {
 			b.LogoURL = strings.TrimPrefix(a, "--logo=")
 		case strings.HasPrefix(a, "--color="):
 			b.PrimaryColor = strings.TrimPrefix(a, "--color=")
+		case strings.HasPrefix(a, "--footer="):
+			b.FooterText = strings.TrimPrefix(a, "--footer=")
 		}
 	}
 	return b
@@ -496,19 +540,48 @@ func runSetDomainSenderName(c *cmdContext) {
 func parseDefaultsArgs(args []string) directory.CreateDefaults {
 	cd := directory.CreateDefaults{}
 	for idx := range args {
-		a := args[idx]
-		switch {
-		case strings.HasPrefix(a, "--quota="):
-			n, err := strconv.ParseInt(strings.TrimPrefix(a, "--quota="), 10, 64)
-			if err == nil {
-				cd.User.SendKB = &n
-			}
-		case strings.HasPrefix(a, "--lang="):
-			l := strings.TrimPrefix(a, "--lang=")
-			cd.User.Lang = &l
-		}
+		parseDomainDefaultArg(args[idx], &cd.User)
 	}
 	return cd
+}
+
+func parseDomainDefaultArg(arg string, u *directory.UserCreateDefaults) {
+	if handled := parseDomainDefaultQuotaLang(arg, u); handled {
+		return
+	}
+	if err := parseGlobalDefaultBoolFlag(arg, u); err != nil {
+		log.Fatalf("hermex-admin: set-domain-defaults: %v", err)
+	}
+}
+
+func parseDomainDefaultQuotaLang(arg string, u *directory.UserCreateDefaults) bool {
+	switch {
+	case strings.HasPrefix(arg, "--quota="):
+		if n, err := strconv.ParseInt(strings.TrimPrefix(arg, "--quota="), 10, 64); err == nil {
+			u.SendKB = &n
+		}
+	case strings.HasPrefix(arg, "--storage-mb="):
+		if n, err := strconv.ParseInt(strings.TrimPrefix(arg, "--storage-mb="), 10, 64); err == nil {
+			kb := n * 1024
+			u.StorageKB = &kb
+		}
+	case strings.HasPrefix(arg, "--receive-mb="):
+		if n, err := strconv.ParseInt(strings.TrimPrefix(arg, "--receive-mb="), 10, 64); err == nil {
+			kb := n * 1024
+			u.ReceiveKB = &kb
+		}
+	case strings.HasPrefix(arg, "--send-mb="):
+		if n, err := strconv.ParseInt(strings.TrimPrefix(arg, "--send-mb="), 10, 64); err == nil {
+			kb := n * 1024
+			u.SendKB = &kb
+		}
+	case strings.HasPrefix(arg, "--lang="):
+		l := strings.TrimPrefix(arg, "--lang=")
+		u.Lang = &l
+	default:
+		return false
+	}
+	return true
 }
 
 func runSetDomainDefaults(c *cmdContext) {

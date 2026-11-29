@@ -193,28 +193,45 @@ func runSetDefaults(c *cmdContext) {
 }
 
 func parseGlobalDefaultFlag(arg string, cd *directory.CreateDefaults) error {
-	if val, ok := strings.CutPrefix(arg, "--max-users="); ok {
-		n, err := strconv.ParseInt(val, 10, 64)
-		if err != nil || n < 0 {
-			return fmt.Errorf("invalid max-users %q", val)
-		}
-		cd.Domain.MaxUser = n
-		return nil
-	}
-	if val, ok := strings.CutPrefix(arg, "--quota="); ok {
-		n, err := strconv.ParseInt(val, 10, 64)
-		if err != nil || n < 0 {
-			return fmt.Errorf("invalid quota %q", val)
-		}
-		kb := n * 1024
-		cd.User.StorageKB = &kb
-		return nil
+	if handled, err := parseGlobalDefaultQuotaFlag(arg, cd); handled || err != nil {
+		return err
 	}
 	if val, ok := strings.CutPrefix(arg, "--lang="); ok {
 		cd.User.Lang = &val
 		return nil
 	}
 	return parseGlobalDefaultBoolFlag(arg, &cd.User)
+}
+
+func parseGlobalDefaultQuotaFlag(arg string, cd *directory.CreateDefaults) (bool, error) {
+	if val, ok := strings.CutPrefix(arg, "--max-users="); ok {
+		n, err := strconv.ParseInt(val, 10, 64)
+		if err != nil || n < 0 {
+			return true, fmt.Errorf("invalid max-users %q", val)
+		}
+		cd.Domain.MaxUser = n
+		return true, nil
+	}
+	quotas := []struct {
+		prefix string
+		target **int64
+	}{
+		{"--quota=", &cd.User.StorageKB},
+		{"--receive-quota=", &cd.User.ReceiveKB},
+		{"--send-quota=", &cd.User.SendKB},
+	}
+	for idx := range quotas {
+		if val, ok := strings.CutPrefix(arg, quotas[idx].prefix); ok {
+			n, err := strconv.ParseInt(val, 10, 64)
+			if err != nil || n < 0 {
+				return true, fmt.Errorf("invalid quota %q", val)
+			}
+			kb := n * 1024
+			*quotas[idx].target = &kb
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func parseGlobalDefaultBoolFlag(arg string, u *directory.UserCreateDefaults) error {

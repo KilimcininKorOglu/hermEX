@@ -146,8 +146,12 @@ func parseAntispamScoreFlag(arg string, st *directory.AntispamSettings) (bool, e
 	}{
 		{"--kill-score=", &st.Threshold},
 		{"--spf-fail=", &st.SPFFail},
+		{"--spf-softfail=", &st.SPFSoftFail},
 		{"--dkim-fail=", &st.DKIMFail},
 		{"--dmarc-fail=", &st.DMARCFail},
+		{"--dnsbl-hit=", &st.DNSBLHit},
+		{"--bayes-weight=", &st.BayesSpam},
+		{"--sa-weight=", &st.SARulesHit},
 	}
 	for idx := range prefixes {
 		p := prefixes[idx]
@@ -165,12 +169,20 @@ func parseAntispamScoreFlag(arg string, st *directory.AntispamSettings) (bool, e
 
 func parseAntispamFeatureFlag(arg string, st *directory.AntispamSettings) error {
 	switch {
-	case strings.HasPrefix(arg, "--bayes-weight="):
-		n, err := strconv.Atoi(strings.TrimPrefix(arg, "--bayes-weight="))
+	case strings.HasPrefix(arg, "--bayes-prob="):
+		f, err := strconv.ParseFloat(strings.TrimPrefix(arg, "--bayes-prob="), 64)
 		if err != nil {
 			return err
 		}
-		st.BayesSpam = n
+		st.BayesProb = f
+	case strings.HasPrefix(arg, "--sa-threshold="):
+		f, err := strconv.ParseFloat(strings.TrimPrefix(arg, "--sa-threshold="), 64)
+		if err != nil {
+			return err
+		}
+		st.SAThreshold = f
+	case strings.HasPrefix(arg, "--zones="):
+		st.Zones = strings.TrimPrefix(arg, "--zones=")
 	case strings.HasPrefix(arg, "--dmarc-smtp-reject="):
 		st.DMARCSMTPReject = strings.TrimPrefix(arg, "--dmarc-smtp-reject=") == "on"
 	default:

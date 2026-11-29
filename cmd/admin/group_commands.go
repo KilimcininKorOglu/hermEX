@@ -32,9 +32,9 @@ var groupCommands = []command{
 	},
 	{
 		name:    "create-mlist",
-		args:    "<email> <name>",
+		args:    "<email> <name> [--type=N] [--privilege=N]",
 		note:    "create a new distribution list",
-		minArgs: 3, maxArgs: 3,
+		minArgs: 3, maxArgs: 5,
 		run: runCreateMList,
 	},
 	{
@@ -80,9 +80,9 @@ var groupCommands = []command{
 	},
 	{
 		name:    "create-room",
-		args:    "<email> <name> <capacity>",
-		note:    "create a conference room or resource mailbox",
-		minArgs: 4, maxArgs: 4,
+		args:    "<email> <name> <capacity> [--equipment]",
+		note:    "create a conference room or equipment resource mailbox",
+		minArgs: 4, maxArgs: 5,
 		run: runCreateRoom,
 	},
 	{
@@ -173,7 +173,27 @@ func printMListTable(lists []directory.MListInfo) {
 
 func runCreateMList(c *cmdContext) {
 	email, name := c.args[1], c.args[2]
-	id, err := c.dir.CreateMList(email, 0, 0)
+	listType, listPriv := 0, 0
+	for idx := range c.args[3:] {
+		a := c.args[3+idx]
+		switch {
+		case strings.HasPrefix(a, "--type="):
+			n, err := strconv.Atoi(strings.TrimPrefix(a, "--type="))
+			if err != nil {
+				log.Fatalf("hermex-admin: create-mlist: invalid type %q", a)
+			}
+			listType = n
+		case strings.HasPrefix(a, "--privilege="):
+			n, err := strconv.Atoi(strings.TrimPrefix(a, "--privilege="))
+			if err != nil {
+				log.Fatalf("hermex-admin: create-mlist: invalid privilege %q", a)
+			}
+			listPriv = n
+		default:
+			log.Fatalf("hermex-admin: create-mlist: unknown option %q", a)
+		}
+	}
+	id, err := c.dir.CreateMList(email, listType, listPriv)
 	if err != nil {
 		log.Fatalf("hermex-admin: create-mlist: %v", err)
 	}
@@ -280,12 +300,13 @@ func runCreateRoom(c *cmdContext) {
 	if err != nil || capacity < 0 {
 		log.Fatalf("hermex-admin: create-room: invalid capacity %q", capStr)
 	}
+	equipment := len(c.args) > 4 && c.args[4] == "--equipment"
 	maildir := c.cfg.MaildirFor(email)
-	id, err := c.dir.CreateRoom(email, name, maildir, capacity, false)
+	id, err := c.dir.CreateRoom(email, name, maildir, capacity, equipment)
 	if err != nil {
 		log.Fatalf("hermex-admin: create-room: %v", err)
 	}
-	outf("room %s (ID %d) created\n", email, id)
+	outf("room %s (ID %d, equipment=%t) created\n", email, id, equipment)
 }
 
 func runDeleteRoom(c *cmdContext) {

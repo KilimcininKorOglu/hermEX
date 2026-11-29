@@ -10,7 +10,7 @@ func TestRoleAndLDAPCommandsRegistered(t *testing.T) {
 	expected := []string{
 		"list-roles", "list-role-permissions", "show-role", "create-role", "update-role", "delete-role",
 		"list-ldap-connections", "create-ldap-connection", "update-ldap-connection", "delete-ldap-connection",
-		"list-ldap-bindings", "bind-ldap-domain", "reset-ldap-binding", "delete-ldap-binding",
+		"list-ldap-bindings", "bind-ldap-domain", "update-ldap-binding", "reset-ldap-binding", "delete-ldap-binding",
 	}
 	for idx := range expected {
 		name := expected[idx]
@@ -44,5 +44,15 @@ func TestParseLDAPConnFlag(t *testing.T) {
 	}
 	if lc.Name != "CorpAD" || lc.URI != "ldaps://ad.local:636" || !lc.StartTLS || lc.UsernameAttr != "sAMAccountName" {
 		t.Errorf("unexpected LDAPConnection: %+v", lc)
+	}
+}
+
+func TestParseLDAPBindingFlag(t *testing.T) {
+	var m directory.LDAPMapping
+	if err := parseLDAPBindingFlag("--base-dn=ou=staff,dc=ad,dc=local", &m); err != nil || m.BaseDN != "ou=staff,dc=ad,dc=local" {
+		t.Errorf("parseLDAPBindingFlag base-dn failed: %v", err)
+	}
+	if err := parseLDAPBindingFlag("--sync-groups=on", &m); err != nil || !m.SyncGroups {
+		t.Errorf("parseLDAPBindingFlag sync-groups failed: %v", err)
 	}
 }

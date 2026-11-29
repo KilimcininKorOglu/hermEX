@@ -52,6 +52,13 @@ var ldapCommands = []command{
 		run: runBindLDAPDomain,
 	},
 	{
+		name:    "update-ldap-binding",
+		args:    "<binding-id> [options]...",
+		note:    "update binding: --base-dn=, --alias-attr=, --sync-groups=on|off, --group-base-dn=, --group-filter=, --sync-contacts=on|off, --contact-base-dn=, --contact-filter=",
+		minArgs: 2, maxArgs: 0,
+		run: runUpdateLDAPBinding,
+	},
+	{
 		name:    "reset-ldap-binding",
 		args:    "<binding-id>",
 		note:    "restore a binding's field mapping to its preset defaults",
@@ -270,4 +277,68 @@ func runDeleteLDAPBinding(c *cmdContext) {
 		log.Fatalf("hermex-admin: delete-ldap-binding: binding %d not found", id)
 	}
 	outf("LDAP binding %d deleted\n", id)
+}
+
+func runUpdateLDAPBinding(c *cmdContext) {
+	id, err := strconv.ParseInt(c.args[1], 10, 64)
+	if err != nil || id <= 0 {
+		log.Fatalf("hermex-admin: update-ldap-binding: invalid binding-id %q", c.args[1])
+	}
+	b, found, err := c.dir.GetLDAPBinding(id)
+	if err != nil || !found {
+		log.Fatalf("hermex-admin: update-ldap-binding: binding %d not found: %v", id, err)
+	}
+	for idx := range c.args[2:] {
+		if err := parseLDAPBindingFlag(c.args[2+idx], &b.Mapping); err != nil {
+			log.Fatalf("hermex-admin: update-ldap-binding: %v", err)
+		}
+	}
+	if updated, err := c.dir.UpdateLDAPBinding(b); err != nil || !updated {
+		log.Fatalf("hermex-admin: update-ldap-binding: %v", err)
+	}
+	outf("LDAP binding %d updated\n", id)
+}
+
+func parseLDAPBindingFlag(arg string, m *directory.LDAPMapping) error {
+	if handled, err := parseLDAPBindingStringFlag(arg, m); handled || err != nil {
+		return err
+	}
+	switch {
+	case strings.HasPrefix(arg, "--sync-groups="):
+		b, err := parseOnOffFlag(strings.TrimPrefix(arg, "--sync-groups="))
+		if err != nil {
+			return err
+		}
+		m.SyncGroups = *b
+	case strings.HasPrefix(arg, "--sync-contacts="):
+		b, err := parseOnOffFlag(strings.TrimPrefix(arg, "--sync-contacts="))
+		if err != nil {
+			return err
+		}
+		m.SyncContacts = *b
+	default:
+		return fmt.Errorf("unknown option %q", arg)
+	}
+	return nil
+}
+
+func parseLDAPBindingStringFlag(arg string, m *directory.LDAPMapping) (bool, error) {
+	fields := []struct {
+		prefix string
+		target *string
+	}{
+		{"--base-dn=", &m.BaseDN},
+		{"--alias-attr=", &m.AliasAttr},
+		{"--group-base-dn=", &m.GroupBaseDN},
+		{"--group-filter=", &m.GroupFilter},
+		{"--contact-base-dn=", &m.ContactBaseDN},
+		{"--contact-filter=", &m.ContactFilter},
+	}
+	for idx := range fields {
+		if val, ok := strings.CutPrefix(arg, fields[idx].prefix); ok {
+			*fields[idx].target = val
+			return true, nil
+		}
+	}
+	return false, nil
 }
