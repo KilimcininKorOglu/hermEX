@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from "react"
 import { CalendarDays, Plus, MapPin, Clock, Edit, Trash2, MoreHorizontal, Users, Repeat, Bell, Printer, ChevronLeft, ChevronRight, Settings2, Share2, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { PageHeader } from "@/components/page-header"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
@@ -707,12 +708,12 @@ function CalendarToolbar(props: {
   const { t } = useI18n()
   const { grid, onGrid } = props
   return (
-    <div className="flex items-center justify-between" data-print="hide">
-      <div className="flex items-center gap-2">
-        <CalendarDays className="h-6 w-6 text-primary" />
-        <h1 className="text-2xl font-bold">{t("nav.calendar")}</h1>
-      </div>
-      <div className="flex items-center gap-2">
+    <div data-print="hide">
+      <PageHeader
+        icon={CalendarDays}
+        title={t("nav.calendar")}
+        actions={
+          <>
         <Select value={props.view} onValueChange={(v) => props.onView(v as CalendarView)}>
           <SelectTrigger className="w-36">
             <SelectValue />
@@ -776,7 +777,9 @@ function CalendarToolbar(props: {
           <Plus className="mr-2 h-4 w-4" />
           {t("calendar.newEvent")}
         </Button>
-      </div>
+          </>
+        }
+      />
     </div>
   )
 }

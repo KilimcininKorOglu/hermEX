@@ -18,6 +18,7 @@ import {
   MapPin,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { PageHeader } from "@/components/page-header"
 import { Input } from "@/components/ui/input"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
@@ -920,24 +921,31 @@ export function ContactsPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="relative max-w-md flex-1">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            placeholder={t("contacts.searchPlaceholder")}
-            className="pl-9"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-          />
-        </div>
-        <Button onClick={handleAdd}>
-          <Plus className="h-4 w-4 mr-1" />
-          {t("contacts.addContact")}
-        </Button>
-        <Button variant="outline" onClick={handleExportVCard}>
-          <Download className="h-4 w-4 mr-1" />
-          {t("contacts.exportVCard")}
-        </Button>
+      <PageHeader
+        icon={Users}
+        title={t("nav.contacts")}
+        actions={
+          <>
+            <Button variant="outline" onClick={handleExportVCard}>
+              <Download className="h-4 w-4 mr-1" />
+              {t("contacts.exportVCard")}
+            </Button>
+            <Button onClick={handleAdd}>
+              <Plus className="h-4 w-4 mr-1" />
+              {t("contacts.addContact")}
+            </Button>
+          </>
+        }
+      />
+
+      <div className="relative max-w-md">
+        <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+        <Input
+          placeholder={t("contacts.searchPlaceholder")}
+          className="pl-9"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+        />
       </div>
 
       {filteredContacts.length === 0 && filteredGal.length === 0 ? (
