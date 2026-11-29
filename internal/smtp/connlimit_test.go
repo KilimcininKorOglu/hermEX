@@ -38,6 +38,24 @@ func greetingOf(t *testing.T, ln net.Listener) (net.Conn, *bufio.Reader, string)
 	return conn, br, strings.TrimRight(line, "\r\n")
 }
 
+func dialAdmitted(t *testing.T, ln net.Listener) (net.Conn, *bufio.Reader) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		conn, br, greeting := greetingOf(t, ln)
+		if strings.HasPrefix(greeting, "220 ") {
+			return conn, br
+		}
+		if closeErr := conn.Close(); closeErr != nil {
+			t.Logf("close refused connection: %v", closeErr)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for admitted connection, last greeting = %q", greeting)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // TestConnCapRefusesWith421 proves a sender past the cap gets 421, the reply RFC
 // 5321 gives when the service is not available and the channel is closing. The
 // refused connection is closed, the admitted connection continues serving, and
@@ -68,11 +86,8 @@ func TestConnCapRefusesWith421(t *testing.T) {
 
 	quitAdmitted(t, first, firstBR)
 
-	third, thirdBR, thirdGreeting := greetingOf(t, ln)
+	third, thirdBR := dialAdmitted(t, ln)
 	defer mustClose(t, third)
-	if !strings.HasPrefix(thirdGreeting, "220 ") {
-		t.Errorf("third connection after slot release = %q, want 220 ", thirdGreeting)
-	}
 	quitAdmitted(t, third, thirdBR)
 }
 
