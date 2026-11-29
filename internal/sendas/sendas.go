@@ -18,6 +18,7 @@ import (
 
 	"hermex/internal/directory"
 	"hermex/internal/objectstore"
+	"hermex/internal/subaddress"
 )
 
 // Grant names how a caller came by the identity they asked to send under.
@@ -49,6 +50,26 @@ func (g Grant) String() string {
 	return "none"
 }
 
+// ownIdentity reports whether want is an address caller directly owns
+// (the caller itself, one of its aliases, or an RFC 5233 subaddress thereof).
+func ownIdentity(ids []string, want string) bool {
+	if containsFold(ids, want) {
+		return true
+	}
+	sub := subaddress.Parse(want)
+	return sub.OK && containsFold(ids, sub.Base)
+}
+
+// targetIdentity returns the canonical identity to check for delegations:
+// for a subaddress, the base mailbox identity; otherwise want itself.
+func targetIdentity(want string) string {
+	sub := subaddress.Parse(want)
+	if sub.OK {
+		return sub.Base
+	}
+	return want
+}
+
 // Resolve authorizes the From identity a caller asked for.
 //
 // representing is the address to put in From and sender the address to put in
@@ -63,18 +84,18 @@ func Resolve(accounts directory.Accounts, caller, want string) (representing, se
 		return caller, caller, GrantOwn
 	}
 	ids := Identities(accounts, caller)
-	// An alias of the caller's own account: the message names the alias alone.
-	if containsFold(ids, want) {
+	if ownIdentity(ids, want) {
 		return want, want, GrantOwn
 	}
+	target := targetIdentity(want)
 	// A grant to another mailbox's identity speaks inside that mailbox's
 	// organization only, like every other mailbox grant; one stored for a caller
 	// of another organization (before the grant surfaces refused it) is not
 	// honored. Fail closed when the scope cannot be read.
-	if reach, err := directory.MayReach(accounts, caller, want); err != nil || !reach {
+	if reach, err := directory.MayReach(accounts, caller, target); err != nil || !reach {
 		return "", "", GrantNone
 	}
-	switch grantOf(accounts, want, ids) {
+	switch grantOf(accounts, target, ids) {
 	case GrantSendAs:
 		return want, want, GrantSendAs
 	case GrantOnBehalf:
@@ -96,7 +117,10 @@ func Allows(accounts directory.Accounts, caller, want string) bool {
 	if strings.TrimSpace(want) == "" {
 		return false
 	}
-	_, _, g := Resolve(accounts, caller, want)
+	repr, snd, g := Resolve(accounts, caller, want)
+	if repr == "" || snd == "" {
+		return false
+	}
 	return g != GrantNone
 }
 

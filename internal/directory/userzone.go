@@ -1,12 +1,28 @@
 package directory
 
-import "time"
+import (
+	"time"
+
+	"hermex/internal/subaddress"
+)
 
 // userZoneReader is the optional capability that answers a user's stored IANA
 // time zone (the users.timezone column). SQLDirectory satisfies it; a directory
 // that does not is not an error, the caller just has no zone to use.
 type userZoneReader interface {
 	GetUser(string) (UserDetail, bool, error)
+}
+
+func userLocation(rd userZoneReader, addr string) (*time.Location, bool) {
+	u, found, err := rd.GetUser(addr)
+	if err != nil || !found || u.Timezone == "" {
+		return nil, false
+	}
+	loc, err := time.LoadLocation(u.Timezone)
+	if err != nil {
+		return nil, false
+	}
+	return loc, true
 }
 
 // UserZone returns the mailbox owner's time zone, or nil when the directory
@@ -22,13 +38,14 @@ func UserZone(a any, address string) *time.Location {
 	if !ok {
 		return nil
 	}
-	u, found, err := rd.GetUser(address)
-	if err != nil || !found || u.Timezone == "" {
-		return nil
+	if loc, ok := userLocation(rd, address); ok {
+		return loc
 	}
-	loc, err := time.LoadLocation(u.Timezone)
-	if err != nil {
-		return nil
+	sub := subaddress.Parse(address)
+	if sub.OK {
+		if loc, ok := userLocation(rd, sub.Base); ok {
+			return loc
+		}
 	}
-	return loc
+	return nil
 }

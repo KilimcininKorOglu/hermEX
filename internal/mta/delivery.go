@@ -25,6 +25,7 @@ import (
 	"hermex/internal/relay"
 	"hermex/internal/sendas"
 	"hermex/internal/smtp"
+	"hermex/internal/subaddress"
 )
 
 // SpamScorer scores an inbound message for spam. *antispam.Scorer satisfies it;
@@ -684,7 +685,7 @@ func (s *session) recordVerdict(v antispam.Verdict, ip net.IP, reasons string, r
 func (s *session) deliverTargets(sc scoring, received time.Time) error {
 	for _, t := range s.targets {
 		tRaw, tFolder := s.recipientFiling(t, sc)
-		tRaw = markCatchAll(t, tRaw)
+		tRaw = markDeliveryHeaders(t, tRaw)
 		if err := deliver(s.accounts, s.from, t.addr, t.path, tRaw, received, tFolder); err != nil {
 			s.logDeliveryFailure(t, err)
 			// A store failure is transient (the mailbox is there, the disk or the
@@ -712,18 +713,26 @@ func (s *session) logDeliveryFailure(t target, err error) {
 	s.logger.Emit(logging.Event{Level: logging.LevelError, Subsystem: logging.MTA, Name: "delivery.mailbox_unusable", User: t.addr, RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from, "mailbox": t.path}, Err: err.Error()})
 }
 
-// markCatchAll prepends a Delivered-To header naming the envelope recipient to a message
-// filed into a catch-all mailbox, because that address owns no account and need not appear
-// in any header the sender wrote. An ordinary recipient is returned unchanged, so the
-// header marks exactly the deliveries whose address would otherwise be lost.
-//
-// An address that is not printable ASCII is left unmarked: a byte below space would end the
-// header line and let the rest of the address start a header of the sender's choosing.
-func markCatchAll(t target, raw []byte) []byte {
-	if !t.catchAll || !printableAddress(t.addr) {
+// markDeliveryHeaders prepends delivery headers for catch-all and subaddressed deliveries.
+// RFC 5233 subaddresses receive Delivered-To and X-Original-To headers recording the original
+// tagged envelope recipient. Catch-all deliveries receive Delivered-To recording the unowned address.
+func markDeliveryHeaders(t target, raw []byte) []byte {
+	if !printableAddress(t.addr) {
 		return raw
 	}
-	return append([]byte("Delivered-To: "+t.addr+"\r\n"), raw...)
+	if subaddress.Is(t.addr) {
+		hdr := "Delivered-To: " + t.addr + "\r\n" + "X-Original-To: " + t.addr + "\r\n"
+		return append([]byte(hdr), raw...)
+	}
+	if t.catchAll {
+		return append([]byte("Delivered-To: "+t.addr+"\r\n"), raw...)
+	}
+	return raw
+}
+
+// markCatchAll is kept for backwards compatibility with catch-all tests.
+func markCatchAll(t target, raw []byte) []byte {
+	return markDeliveryHeaders(t, raw)
 }
 
 // printableAddress reports whether an address is safe to place in a header value.
@@ -952,7 +961,9 @@ func deliverEach(accounts directory.Accounts, from string, recipients []string, 
 			unresolved = append(unresolved, rcpt)
 			continue
 		}
-		if err := fileDelivery(accounts, from, rcpt, path, raw, stored, received, int64(mapi.PrivateFIDInbox)); err != nil {
+		tRaw := markDeliveryHeaders(target{addr: rcpt}, raw)
+		tStored := markDeliveryHeaders(target{addr: rcpt}, stored)
+		if err := fileDelivery(accounts, from, rcpt, path, tRaw, tStored, received, int64(mapi.PrivateFIDInbox)); err != nil {
 			return unresolved, err
 		}
 	}

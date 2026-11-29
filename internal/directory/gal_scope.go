@@ -1,6 +1,10 @@
 package directory
 
-import "strings"
+import (
+	"strings"
+
+	"hermex/internal/subaddress"
+)
 
 // The address book is scoped to the caller. Without a scope every authenticated
 // account can enumerate every mailbox address in the deployment, which on a
@@ -86,5 +90,13 @@ func (d *SQLDirectory) scopeRow(address string) (loginRow, bool, error) {
 	if address == "" {
 		return loginRow{}, false, nil
 	}
-	return d.resolve(address)
+	row, found, err := d.resolve(address)
+	if err != nil || found {
+		return row, found, err
+	}
+	sub := subaddress.Parse(address)
+	if !sub.OK {
+		return loginRow{}, false, nil
+	}
+	return d.resolve(sub.Base)
 }

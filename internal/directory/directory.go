@@ -8,6 +8,8 @@ import (
 	"crypto/subtle"
 	"sort"
 	"strings"
+
+	"hermex/internal/subaddress"
 )
 
 // Account is one mailbox account. Password is a placeholder plaintext secret
@@ -278,11 +280,17 @@ type StaticAccounts map[string]Account
 
 // Resolve implements Accounts.
 func (a StaticAccounts) Resolve(address string) (string, bool) {
-	acc, ok := a[strings.ToLower(address)]
-	if !ok {
-		return "", false
+	norm := strings.ToLower(strings.TrimSpace(address))
+	if acc, ok := a[norm]; ok {
+		return acc.MailboxPath, true
 	}
-	return acc.MailboxPath, true
+	sub := subaddress.Parse(norm)
+	if sub.OK {
+		if acc, ok := a[sub.Base]; ok {
+			return acc.MailboxPath, true
+		}
+	}
+	return "", false
 }
 
 // SameScope implements ScopeChecker. Static accounts carry no organization, so
@@ -304,7 +312,13 @@ func (a StaticAccounts) SameScope(caller, other string) (bool, error) {
 func staticScopeDomain(a StaticAccounts, address string) (string, bool) {
 	address = strings.ToLower(strings.TrimSpace(address))
 	if _, known := a[address]; !known {
-		return "", false
+		sub := subaddress.Parse(address)
+		if !sub.OK {
+			return "", false
+		}
+		if _, known := a[sub.Base]; !known {
+			return "", false
+		}
 	}
 	at := strings.LastIndex(address, "@")
 	if at < 0 {

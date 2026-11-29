@@ -16,6 +16,7 @@ import (
 	"hermex/internal/logging"
 	"hermex/internal/migrate"
 	"hermex/internal/objectstore"
+	"hermex/internal/subaddress"
 )
 
 // privilege_bits: the service privileges a user holds. The bit positions match
@@ -125,6 +126,16 @@ type loginRow struct {
 	domainID     int64  // the account's domain (address-book scope, selects its LDAP binding)
 	orgID        int64  // the account's organization
 	mustChange   bool   // true => an admin reset requires a forced password change
+}
+
+// eligibleDelivery reports whether a resolved row can receive mail: an active
+// account (NORMAL or shared mailbox) in an active domain, with a mailbox.
+func (r loginRow) eligibleDelivery() bool {
+	if r.domainStatus != 0 || r.maildir == "" {
+		return false
+	}
+	u := r.addrStatus & afUserMask
+	return (u == afUserNormal || u == afUserSharedMbox) && r.addrStatus&afDomainMask == 0
 }
 
 // eligible reports whether a resolved row may authenticate at all: an active
@@ -299,22 +310,30 @@ func (d *SQLDirectory) upgradeHash(login, stored, password string) {
 // errRehashNotStored reports a sign-in re-hash whose update matched no account.
 var errRehashNotStored = errors.New("directory: the re-hashed password matched no account")
 
+func (d *SQLDirectory) resolveMaildir(addr string) (string, bool) {
+	row, ok, err := d.resolve(addr)
+	if err == nil && ok && row.eligibleDelivery() {
+		return d.storePath(row.maildir), true
+	}
+	return "", false
+}
+
 // Resolve maps a recipient address to the store path it is delivered to,
 // accepting it only when the account can receive (NORMAL or shared mailbox) and
 // its domain is active. Unknown addresses refuse.
+//
+// RFC 5233 subaddresses (e.g. user+tag@domain) resolve to the base mailbox when
+// no explicit account, altname or alias matches the full tagged address.
 func (d *SQLDirectory) Resolve(address string) (string, bool) {
-	row, ok, err := d.resolve(strings.ToLower(strings.TrimSpace(address)))
-	if err != nil || !ok {
-		return "", false
+	norm := strings.ToLower(strings.TrimSpace(address))
+	if path, ok := d.resolveMaildir(norm); ok {
+		return path, true
 	}
-	if row.domainStatus != 0 || row.maildir == "" {
-		return "", false
+	sub := subaddress.Parse(norm)
+	if sub.OK {
+		return d.resolveMaildir(sub.Base)
 	}
-	u := row.addrStatus & afUserMask
-	if (u != afUserNormal && u != afUserSharedMbox) || row.addrStatus&afDomainMask != 0 {
-		return "", false
-	}
-	return d.storePath(row.maildir), true
+	return "", false
 }
 
 // IsLocalDomain implements LocalDomains: a domain is local when it exists in the
