@@ -89,6 +89,8 @@
     "address": "Address",
     "administrator": "Administrator",
     "telephone": "Telephone",
+    "plusAddressing": "Enable plus addressing (user+tag@domain)",
+    "mtaSTS": "Enable MTA-STS policy for this domain",
     "save": "Save",
     "publicFoldersTitle": "Public folders",
     "publicFoldersDesc": "Folders every user of this domain shares.",

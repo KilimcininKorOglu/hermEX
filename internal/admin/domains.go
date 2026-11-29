@@ -112,26 +112,30 @@ func (s *Server) handleUpdateDomain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Status    *int    `json:"status"`
-		MaxUser   *int64  `json:"maxUser"`
-		Title     *string `json:"title"`
-		Address   *string `json:"address"`
-		AdminName *string `json:"adminName"`
-		Tel       *string `json:"tel"`
+		Status         *int    `json:"status"`
+		MaxUser        *int64  `json:"maxUser"`
+		Title          *string `json:"title"`
+		Address        *string `json:"address"`
+		AdminName      *string `json:"adminName"`
+		Tel            *string `json:"tel"`
+		PlusAddressing *bool   `json:"plusAddressing"`
+		MTASTSEnabled  *bool   `json:"mtaSTSEnabled"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid request", http.StatusBadRequest)
 		return
 	}
 	upd := directory.DomainUpdate{
-		Status:    orKeep(req.Status, cur.Status),
-		MaxUser:   orKeep(req.MaxUser, cur.MaxUser),
-		Title:     orKeep(req.Title, cur.Title),
-		Address:   orKeep(req.Address, cur.Address),
-		AdminName: orKeep(req.AdminName, cur.AdminName),
-		Tel:       orKeep(req.Tel, cur.Tel),
+		Status:         orKeep(req.Status, cur.Status),
+		MaxUser:        orKeep(req.MaxUser, cur.MaxUser),
+		Title:          orKeep(req.Title, cur.Title),
+		Address:        orKeep(req.Address, cur.Address),
+		AdminName:      orKeep(req.AdminName, cur.AdminName),
+		Tel:            orKeep(req.Tel, cur.Tel),
+		PlusAddressing: orKeep(req.PlusAddressing, cur.PlusAddressing),
+		MTASTSEnabled:  orKeep(req.MTASTSEnabled, cur.MTASTSEnabled),
 	}
-	if _, err := s.dir.UpdateDomain(id, upd); err != nil {
+	if res, err := s.dir.UpdateDomain(id, upd); err != nil || !res {
 		s.fail(w, "could not update domain", err, http.StatusBadRequest)
 		return
 	}

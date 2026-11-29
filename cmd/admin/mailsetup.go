@@ -25,6 +25,7 @@ type mailSetupDir interface {
 	GetMTASTSSettings() (directory.MTASTSSettings, bool, error)
 	SetMTASTSSettings(s directory.MTASTSSettings) error
 	SetTLSSettings(s directory.TLSSettings) error
+	ListDomains() ([]directory.DomainInfo, error)
 }
 
 // setMTASTS publishes the server's MTA-STS policy in the given mode (RFC 8461
@@ -162,25 +163,51 @@ func setTLSACME(d mailSetupDir, email string, agreed bool) error {
 
 // writeDNSRecords prints the records the domain must publish, one per line as
 // type, name and value separated by tabs, the same set the panel prescribes.
+func isDomainSTSEnabled(d mailSetupDir, domain string) bool {
+	domains, listErr := d.ListDomains()
+	if listErr != nil {
+		return false
+	}
+	for idx := 0; idx < len(domains); idx++ {
+		if strings.EqualFold(domains[idx].Name, domain) && domains[idx].MTASTSEnabled {
+			return true
+		}
+	}
+	return false
+}
+
+func dkimRecordPair(d mailSetupDir, domain string) (string, string, error) {
+	info, found, err := d.GetDKIMKeyInfo(domain)
+	if err != nil {
+		return "", "", err
+	}
+	if found {
+		return info.Selector + "._domainkey." + domain, info.PublicTXT, nil
+	}
+	return "", "", nil
+}
+
 func writeDNSRecords(w io.Writer, d mailSetupDir, domain, hostname string) error {
 	if err := requireDomain(d, domain); err != nil {
 		return err
 	}
-	info, found, err := d.GetDKIMKeyInfo(domain)
+	name, value, err := dkimRecordPair(d, domain)
 	if err != nil {
 		return err
 	}
-	sts, _, err := d.GetMTASTSSettings()
+	sts, stsFound, err := d.GetMTASTSSettings()
 	if err != nil {
 		return err
 	}
-	name, value := "", ""
-	if found {
-		name, value = info.Selector+"._domainkey."+domain, info.PublicTXT
+	if !stsFound {
+		sts = directory.MTASTSSettings{}
 	}
-	for _, r := range admin.PrescribeDomainDNS(domain, hostname, name, value, sts) {
-		if _, err := fmt.Fprintf(w, "%s\t%s\t%s\n", r.Type, r.Name, r.Value); err != nil {
-			return err
+	domainSTSEnabled := isDomainSTSEnabled(d, domain)
+	recs := admin.PrescribeDomainDNS(domain, hostname, name, value, sts, domainSTSEnabled)
+	for idx := 0; idx < len(recs); idx++ {
+		r := recs[idx]
+		if bytesWritten, writeErr := fmt.Fprintf(w, "%s\t%s\t%s\n", r.Type, r.Name, r.Value); writeErr != nil || bytesWritten < 0 {
+			return writeErr
 		}
 	}
 	return nil

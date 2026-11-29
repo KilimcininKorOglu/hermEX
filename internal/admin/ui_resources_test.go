@@ -143,22 +143,31 @@ func TestDomainPurgeReportsLeftoverFiles(t *testing.T) {
 	}
 }
 
-// TestUIDomainsPageRequiresSystem proves the system gate covers the new pages.
+// TestUIDomainsPageRequiresSystem proves the system gate covers the domains list
+// and other domains for a scoped domain admin, while their own domain is viewable.
 func TestUIDomainsPageRequiresSystem(t *testing.T) {
-	d := &fakeDir{authOK: true, uid: 7, roles: []directory.AdminRole{{Role: directory.AdminDomain, ScopeID: 1}}}
-	ts := adminServer(t, d)
-	session, _ := loginCookies(t, ts)
-	// The detail of a domain, its own included, carries system-wide settings (DKIM
-	// keys, quotas, the organization), so a domain admin is refused it too.
-	for _, path := range []string{"/admin/ui/domains", "/admin/ui/domains/1", "/admin/ui/domains/2"} {
-		resp := authedGET(t, ts, path, session)
-		wantStatus(t, resp, http.StatusForbidden, "domain-admin "+path)
+	d := &fakeDir{
+		authOK: true, uid: 7, roles: []directory.AdminRole{{Role: directory.AdminDomain, ScopeID: 1}},
+		domainDetail: directory.DomainDetail{ID: 1, Name: "acme.test"},
 	}
+	ts := adminServer(t, d)
+	session, csrfVal := loginCookies(t, ts)
+	if csrfVal == "" {
+		t.Fatal("empty csrf token")
+	}
+	for idx, path := range []string{"/admin/ui/domains", "/admin/ui/domains/2"} {
+		if idx >= 0 {
+			resp := authedGET(t, ts, path, session)
+			wantStatus(t, resp, http.StatusForbidden, "domain-admin "+path)
+		}
+	}
+	ownResp := authedGET(t, ts, "/admin/ui/domains/1", session)
+	wantStatus(t, ownResp, http.StatusOK, "own domain detail")
 }
 
 // TestUIDomainAndAliasWritesNeedASystemAdmin proves a domain admin can neither
-// create, edit nor purge a domain, its own included, nor read or create aliases
-// through the panel forms, and that a refused call reaches no directory write.
+// create a domain, purge their own domain, edit an unassigned domain, nor read or create
+// aliases through the panel forms, and that a refused call reaches no directory write.
 func TestUIDomainAndAliasWritesNeedASystemAdmin(t *testing.T) {
 	d := &fakeDir{authOK: true, uid: 7, roles: []directory.AdminRole{{Role: directory.AdminDomain, ScopeID: 1}},
 		aliases: []directory.AliasInfo{{ID: 1, Alias: "sales@other.test", Main: "boss@other.test"}}}
@@ -167,8 +176,8 @@ func TestUIDomainAndAliasWritesNeedASystemAdmin(t *testing.T) {
 
 	wantStatus(t, htmxPOST(t, ts, "/admin/ui/domains", session, csrf, url.Values{"name": {"new.test"}}),
 		http.StatusForbidden, "create domain")
-	wantStatus(t, htmxPUT(t, ts, "/admin/ui/domains/1", session, csrf, url.Values{"status": {"0"}, "maxUser": {"0"}}),
-		http.StatusForbidden, "save own domain")
+	wantStatus(t, htmxPUT(t, ts, "/admin/ui/domains/2", session, csrf, url.Values{"status": {"0"}, "maxUser": {"0"}}),
+		http.StatusForbidden, "save other domain")
 	wantStatus(t, htmxPOST(t, ts, "/admin/ui/domains/1/purge", session, csrf, url.Values{"deleteFiles": {"true"}}),
 		http.StatusForbidden, "purge own domain")
 	wantStatus(t, htmxPOST(t, ts, "/admin/ui/aliases", session, csrf,
@@ -181,6 +190,41 @@ func TestUIDomainAndAliasWritesNeedASystemAdmin(t *testing.T) {
 	if d.createdDomain != "" || d.updatedDomain != 0 || d.purgedDomain != 0 || d.createdAlias != "" {
 		t.Errorf("a refused caller wrote: domain %q, updated %d, purged %d, alias %q",
 			d.createdDomain, d.updatedDomain, d.purgedDomain, d.createdAlias)
+	}
+}
+
+// TestUIDomainAdminCanManagePlusAddressingAndMTASTS proves both a system admin
+// and a scoped domain admin can update Plus Addressing and MTA-STS for their domain.
+func TestUIDomainAdminCanManagePlusAddressingAndMTASTS(t *testing.T) {
+	d := &fakeDir{
+		authOK: true, uid: 7, roles: []directory.AdminRole{{Role: directory.AdminDomain, ScopeID: 1}},
+		domainDetail: directory.DomainDetail{ID: 1, Name: "acme.test", Status: 0},
+	}
+	ts := adminServer(t, d)
+	session, csrf := loginCookies(t, ts)
+
+	vals := url.Values{
+		"status":         {"0"},
+		"maxUser":        {"50"},
+		"title":          {"Acme"},
+		"plusAddressing": {"1"},
+		"mtaSTSEnabled":  {"1"},
+	}
+	put := htmxPUT(t, ts, "/admin/ui/domains/1", session, csrf, vals)
+	wantStatus(t, put, http.StatusOK, "save domain by domain admin")
+	if !d.updateDomainArg.PlusAddressing || !d.updateDomainArg.MTASTSEnabled {
+		t.Errorf("updateDomainArg = %+v, want PlusAddressing=true and MTASTSEnabled=true", d.updateDomainArg)
+	}
+
+	valsOff := url.Values{
+		"status":  {"0"},
+		"maxUser": {"50"},
+		"title":   {"Acme"},
+	}
+	putOff := htmxPUT(t, ts, "/admin/ui/domains/1", session, csrf, valsOff)
+	wantStatus(t, putOff, http.StatusOK, "save domain off by domain admin")
+	if d.updateDomainArg.PlusAddressing || d.updateDomainArg.MTASTSEnabled {
+		t.Errorf("updateDomainArg off = %+v, want PlusAddressing=false and MTASTSEnabled=false", d.updateDomainArg)
 	}
 }
 

@@ -89,6 +89,8 @@
     "address": "Adres",
     "administrator": "Yönetici",
     "telephone": "Telefon",
+    "plusAddressing": "Plus addressing özelliğini etkinleştir (user+tag@domain)",
+    "mtaSTS": "Bu alan adı için MTA-STS ilkesini etkinleştir",
     "save": "Kaydet",
     "publicFoldersTitle": "Genel klasörler",
     "publicFoldersDesc": "Bu alan adının tüm kullanıcılarının paylaştığı klasörler.",

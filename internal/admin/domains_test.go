@@ -132,6 +132,27 @@ func TestAdminUpdateDomain(t *testing.T) {
 	}
 }
 
+// TestAdminUpdateDomainPlusAddressingAndMTASTS proves the API updates Plus Addressing
+// and MTA-STS settings with read-merge preserving unpassed fields.
+func TestAdminUpdateDomainPlusAddressingAndMTASTS(t *testing.T) {
+	d := &fakeDir{
+		authOK: true, uid: 7, roles: []directory.AdminRole{{Role: directory.AdminSystem}},
+		domainDetail: directory.DomainDetail{
+			ID: 1, Name: "acme.test", Title: "Keep Me", PlusAddressing: true, MTASTSEnabled: false,
+		},
+	}
+	ts := adminServer(t, d)
+	session, csrf := loginCookies(t, ts)
+	resp := authedReq(t, ts, "PUT", "/admin/domains/1", session, csrf, `{"plusAddressing":false,"mtaSTSEnabled":true}`)
+	wantStatus(t, resp, http.StatusNoContent, "update domain plus/mta-sts")
+	if d.updatedDomain != 1 || d.updateDomainArg.PlusAddressing || !d.updateDomainArg.MTASTSEnabled {
+		t.Errorf("update arg = %+v, want PlusAddressing=false and MTASTSEnabled=true", d.updateDomainArg)
+	}
+	if d.updateDomainArg.Title != "Keep Me" {
+		t.Errorf("read-merge zeroed title: %+v", d.updateDomainArg)
+	}
+}
+
 // TestAdminUpdateDomainNotFound proves editing an unknown domain is a 404.
 func TestAdminUpdateDomainNotFound(t *testing.T) {
 	d := &fakeDir{

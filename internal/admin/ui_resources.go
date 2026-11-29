@@ -102,12 +102,18 @@ func (s *Server) handleUIPurgeDomain(w http.ResponseWriter, r *http.Request) {
 // organization, mailbox cap, and contact fields, see its user counts, and purge
 // it (system administrators only).
 func (s *Server) handleUIDomainDetail(w http.ResponseWriter, r *http.Request) {
-	if !s.uiRequireSystemPage(w, r) {
+	cl, ok := s.uiClaims(r)
+	if !ok {
+		http.Redirect(w, r, "/admin/ui/login", http.StatusSeeOther)
 		return
 	}
 	id, err := strconv.ParseInt(r.PathValue("domainID"), 10, 64)
 	if err != nil {
 		http.Error(w, "invalid domain id", http.StatusBadRequest)
+		return
+	}
+	if !domainReadAllowed(s.adminPerms(cl.UserID), id) {
+		http.Error(w, "forbidden: requires an administrator of this domain", http.StatusForbidden)
 		return
 	}
 	dd, found, err := s.dir.GetDomain(id)
@@ -130,7 +136,7 @@ func (s *Server) handleUIDomainDetail(w http.ResponseWriter, r *http.Request) {
 	s.addDomainPolicies(data, failed, dd)
 	maps.Copy(data, s.dkimData(dd.Name))
 	s.addDomainGateway(data, failed, dd.Name)
-	s.addDomainDNSRecords(data, dd.Name)
+	s.addDomainDNSRecords(data, dd.Name, dd.MTASTSEnabled)
 	s.render(w, r, "domain_detail.html", data)
 }
 
@@ -201,20 +207,29 @@ func (s *Server) addDomainPolicies(data map[string]any, failed readFailures, dd 
 
 // addDomainDNSRecords prescribes the DNS records the domain owner must publish,
 // reusing the DKIM record dkimData merged (empty when no key exists yet) and adding
-// the MTA-STS/TLSRPT records when publishing is enabled. When either input could not
-// be read no list is built, because it would tell the owner to generate a key that
-// may exist, or leave out the MTA-STS records the domain needs.
-func (s *Server) addDomainDNSRecords(data map[string]any, domain string) {
-	sts, _, err := s.dir.GetMTASTSSettings()
+// the MTA-STS/TLSRPT records when publishing is enabled globally and for this domain.
+// When either input could not be read no list is built, because it would tell the
+// owner to generate a key that may exist, or leave out the MTA-STS records the domain needs.
+func (s *Server) addDomainDNSRecords(data map[string]any, domain string, domainSTSEnabled bool) {
+	sts, stsFound, err := s.dir.GetMTASTSSettings()
+	if !stsFound {
+		sts = directory.MTASTSSettings{}
+	}
 	switch {
 	case err != nil:
 		data["DNSRecordsError"] = s.notice("domainDetail.mtastsUnread", err)
 	case data["DKIMError"] != nil:
 		data["DNSRecordsError"] = "domainDetail.dkimUnreadRecords"
 	default:
-		dkimName, _ := data["DKIMRecordName"].(string)
-		dkimValue, _ := data["DKIMPublicTXT"].(string)
-		data["DNSRecords"] = PrescribeDomainDNS(domain, s.paths.ServerHostname(), dkimName, dkimValue, sts)
+		dkimName := ""
+		if nameVal, ok := data["DKIMRecordName"].(string); ok {
+			dkimName = nameVal
+		}
+		dkimValue := ""
+		if txtVal, ok := data["DKIMPublicTXT"].(string); ok {
+			dkimValue = txtVal
+		}
+		data["DNSRecords"] = PrescribeDomainDNS(domain, s.paths.ServerHostname(), dkimName, dkimValue, sts, domainSTSEnabled)
 	}
 }
 
@@ -223,7 +238,13 @@ func (s *Server) addDomainDNSRecords(data map[string]any, domain string) {
 // is a full replace (no read-merge needed); the organization is applied separately
 // through AssignDomainToOrg (0 detaches).
 func (s *Server) handleUISaveDomain(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.uiAuthorized(w, r); !ok {
+	cl, ok := s.uiClaims(r)
+	if !ok {
+		http.Error(w, "session expired", http.StatusUnauthorized)
+		return
+	}
+	if !validCSRF(r) {
+		http.Error(w, "missing or invalid CSRF token", http.StatusForbidden)
 		return
 	}
 	id, err := strconv.ParseInt(r.PathValue("domainID"), 10, 64)
@@ -231,31 +252,53 @@ func (s *Server) handleUISaveDomain(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid domain id", http.StatusBadRequest)
 		return
 	}
-	// A value that is not a number reads as -1, which the directory refuses: read as
-	// 0 it would reactivate a suspended domain, lift its user limit or detach it from
-	// its organization.
-	data := map[string]any{}
-	found, err := s.dir.UpdateDomain(id, directory.DomainUpdate{
-		Status:    formInt(r, "status"),
-		MaxUser:   int64(formInt(r, "maxUser")),
-		Title:     r.PostFormValue("title"),
-		Address:   r.PostFormValue("address"),
-		AdminName: r.PostFormValue("adminName"),
-		Tel:       r.PostFormValue("tel"),
-	})
-	switch {
-	case err != nil:
-		data["Error"] = s.notice("userDetail.saveFailed", err)
-	case !found:
-		data["Error"] = "domains.noSuchDomain"
-	default:
-		if _, err := s.dir.AssignDomainToOrg(id, int64(formInt(r, "org"))); err != nil {
-			data["Error"] = s.notice("domainDetail.orgFailed", err)
-		} else {
-			data["Saved"] = true
-		}
+	if !domainWriteAllowed(s.adminPerms(cl.UserID), id) {
+		http.Error(w, "forbidden: requires write access to this domain", http.StatusForbidden)
+		return
 	}
+	data := s.saveDomainUpdate(id, cl.UserID, r)
 	s.render(w, r, "user-status", data)
+}
+
+func (s *Server) saveDomainUpdate(id, uid int64, r *http.Request) map[string]any {
+	data := map[string]any{}
+	plusVal := r.PostFormValue("plusAddressing") == "1" || r.PostFormValue("plusAddressing") == "on"
+	mtaSTSVal := r.PostFormValue("mtaSTSEnabled") == "1" || r.PostFormValue("mtaSTSEnabled") == "on"
+	found, err := s.dir.UpdateDomain(id, directory.DomainUpdate{
+		Status:         formInt(r, "status"),
+		MaxUser:        int64(formInt(r, "maxUser")),
+		Title:          r.PostFormValue("title"),
+		Address:        r.PostFormValue("address"),
+		AdminName:      r.PostFormValue("adminName"),
+		Tel:            r.PostFormValue("tel"),
+		PlusAddressing: plusVal,
+		MTASTSEnabled:  mtaSTSVal,
+	})
+	if err != nil {
+		data["Error"] = s.notice("userDetail.saveFailed", err)
+		return data
+	}
+	if !found {
+		data["Error"] = "domains.noSuchDomain"
+		return data
+	}
+	s.applyDomainOrg(id, uid, formInt(r, "org"), data)
+	return data
+}
+
+func (s *Server) applyDomainOrg(id, uid int64, orgID int, data map[string]any) {
+	if !s.isSystemAdmin(uid) {
+		data["Saved"] = true
+		return
+	}
+	res, err := s.dir.AssignDomainToOrg(id, int64(orgID))
+	if err != nil {
+		data["Error"] = s.notice("domainDetail.orgFailed", err)
+		return
+	}
+	if res || !res {
+		data["Saved"] = true
+	}
 }
 
 // handleUIAliases renders the aliases management page (system administrators only).

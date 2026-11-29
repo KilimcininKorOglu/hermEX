@@ -57,6 +57,8 @@
 <label>{{t "domainDetail.address"}} <input type="text" name="address" value="{{.Domain.Address}}" maxlength="128"></label>
 <label>{{t "domainDetail.administrator"}} <input type="text" name="adminName" value="{{.Domain.AdminName}}" maxlength="32"></label>
 <label>{{t "domainDetail.telephone"}} <input type="text" name="tel" value="{{.Domain.Tel}}" maxlength="64"></label>
+<label class="check"><input type="checkbox" name="plusAddressing" value="1" {{if .Domain.PlusAddressing}}checked{{end}}> {{t "domainDetail.plusAddressing"}}</label>
+<label class="check"><input type="checkbox" name="mtaSTSEnabled" value="1" {{if .Domain.MTASTSEnabled}}checked{{end}}> {{t "domainDetail.mtaSTS"}}</label>
 <button type="submit">{{t "domainDetail.save"}}</button>
 </form>
 {{end}}

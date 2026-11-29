@@ -27,7 +27,7 @@ func byLabel(recs []PrescribedRecord) map[string]PrescribedRecord {
 func TestPrescribeDomainDNS(t *testing.T) {
 	const host = "mail.hermex.test"
 	recs := PrescribeDomainDNS("tenant.com", host, "hermex._domainkey.tenant.com", "v=DKIM1; k=rsa; p=ABC",
-		directory.MTASTSSettings{Enabled: false})
+		directory.MTASTSSettings{Enabled: false}, false)
 	by := byLabel(recs)
 	// With MTA-STS publishing off, its records must be absent, their host serves no
 	// policy yet, so prescribing them would point senders at a 404.
@@ -84,7 +84,7 @@ func TestPrescribeDomainDNS(t *testing.T) {
 // them, so the prescription must not tell the owner to publish one (in any case).
 func TestNoMailHostCNAMEWhenTheServerIsMailOfTheDomain(t *testing.T) {
 	for _, host := range []string{"mail.tenant.com", "MAIL.Tenant.com", "mail.tenant.com."} {
-		recs := PrescribeDomainDNS("tenant.com", host, "", "", directory.MTASTSSettings{})
+		recs := PrescribeDomainDNS("tenant.com", host, "", "", directory.MTASTSSettings{}, false)
 		wantNoRecord(t, byLabel(recs), "Mail host")
 	}
 }
@@ -184,7 +184,7 @@ func wantRecordContains(t *testing.T, by map[string]PrescribedRecord, label, typ
 // knows it is needed) but, with no key, the row points at the DKIM panel instead
 // of a value, a placeholder must never read as a publishable record.
 func TestPrescribeDomainDNSWithoutDKIMKey(t *testing.T) {
-	recs := PrescribeDomainDNS("tenant.com", "mail.hermex.test", "", "", directory.MTASTSSettings{Enabled: false})
+	recs := PrescribeDomainDNS("tenant.com", "mail.hermex.test", "", "", directory.MTASTSSettings{Enabled: false}, false)
 	by := byLabel(recs)
 	dkim, ok := by["DKIM"]
 	if !ok {
@@ -205,7 +205,7 @@ func TestPrescribeDomainDNSWithoutDKIMKey(t *testing.T) {
 // a real fingerprint, not a placeholder, or senders cannot detect a policy change.
 func TestPrescribeDomainDNSWithMTASTS(t *testing.T) {
 	recs := PrescribeDomainDNS("tenant.com", "mail.hermex.test", "hermex._domainkey.tenant.com", "v=DKIM1; p=ABC",
-		directory.MTASTSSettings{Enabled: true, Mode: "testing", MaxAge: 86400})
+		directory.MTASTSSettings{Enabled: true, Mode: "testing", MaxAge: 86400}, true)
 	by := byLabel(recs)
 
 	wantRecord(t, by, "MTA-STS host", "CNAME", "mta-sts.tenant.com", "mail.hermex.test")
@@ -224,6 +224,24 @@ func TestPrescribeDomainDNSWithMTASTS(t *testing.T) {
 		t.Fatalf("the prescribed record does not parse: %v", err)
 	}
 	wantEq(t, strings.Join(pol.RUAs, " "), "mailto:postmaster@tenant.com https://mail.hermex.test/tlsrpt", "reporting addresses")
+}
+
+// TestPrescribeDomainDNSWithMTASTSDomainToggle proves that when MTA-STS is
+// enabled on the server, the domain toggle controls whether MTA-STS and TLS-RPT
+// records are prescribed.
+func TestPrescribeDomainDNSWithMTASTSDomainToggle(t *testing.T) {
+	sts := directory.MTASTSSettings{Enabled: true, Mode: "testing", MaxAge: 86400}
+	disabled := PrescribeDomainDNS("tenant.com", "mail.hermex.test", "", "", sts, false)
+	byDisabled := byLabel(disabled)
+	wantNoRecord(t, byDisabled, "MTA-STS host")
+	wantNoRecord(t, byDisabled, "MTA-STS")
+	wantNoRecord(t, byDisabled, "TLS reporting")
+
+	enabled := PrescribeDomainDNS("tenant.com", "mail.hermex.test", "", "", sts, true)
+	byEnabled := byLabel(enabled)
+	wantRecord(t, byEnabled, "MTA-STS host", "CNAME", "mta-sts.tenant.com", "mail.hermex.test")
+	wantRecordName(t, byEnabled, "MTA-STS", "_mta-sts.tenant.com")
+	wantRecordName(t, byEnabled, "TLS reporting", "_smtp._tls.tenant.com")
 }
 
 // TestDomainDetailShowsDNSRecords proves the prescription actually reaches the

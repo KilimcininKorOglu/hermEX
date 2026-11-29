@@ -93,6 +93,14 @@ func TestSetMTASTSStoresTheModeAndOffKeepsIt(t *testing.T) {
 }
 func (f *fakeSetupDir) SetTLSSettings(s directory.TLSSettings) error { f.tls = &s; return nil }
 
+func (f *fakeSetupDir) ListDomains() ([]directory.DomainInfo, error) {
+	var out []directory.DomainInfo
+	for d := range f.domains {
+		out = append(out, directory.DomainInfo{Name: d, Status: 0, MTASTSEnabled: true})
+	}
+	return out, nil
+}
+
 func fakeKey(string) ([]byte, string, error) { return []byte("key"), "v=DKIM1; k=rsa; p=AAAA", nil }
 
 // TestGenerateDKIMKeepsAnExistingKey: an installer runs generate-dkim on every

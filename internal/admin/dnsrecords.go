@@ -27,11 +27,11 @@ type PrescribedRecord struct {
 // the domain's generated DKIM record; both empty means no key exists yet, and the
 // DKIM row points the owner at the DKIM panel rather than dropping the
 // requirement, so the prescription stays complete. When MTA-STS publishing is
-// enabled (sts.Enabled) the prescription also includes the policy host, the
-// _mta-sts presence record carrying the current policy id, and the TLSRPT reporting
-// record; these are omitted when publishing is off, since their host serves no
-// policy until then.
-func PrescribeDomainDNS(domain, hostname, dkimName, dkimValue string, sts directory.MTASTSSettings) []PrescribedRecord {
+// enabled (sts.Enabled) and enabled for this domain (domainSTSEnabled) the
+// prescription also includes the policy host, the _mta-sts presence record
+// carrying the current policy id, and the TLSRPT reporting record; these are
+// omitted when publishing is off, since their host serves no policy until then.
+func PrescribeDomainDNS(domain, hostname, dkimName, dkimValue string, sts directory.MTASTSSettings, domainSTSEnabled bool) []PrescribedRecord {
 	recs := []PrescribedRecord{
 		{Label: "MX", Name: domain, Type: "MX", Value: "10 " + hostname,
 			Note: "Routes inbound mail for this domain to the server."},
@@ -92,7 +92,7 @@ func PrescribeDomainDNS(domain, hostname, dkimName, dkimValue string, sts direct
 		PrescribedRecord{Label: "CardDAV TXT", Name: "_carddavs._tcp." + domain, Type: "TXT", Value: "path=/dav",
 			Note: "Advertises the CardDAV well-known path for autodiscovery."},
 	)
-	if sts.Enabled {
+	if sts.Enabled && domainSTSEnabled {
 		// The policy id is derived from the served policy bytes (mode + max_age + this
 		// MX), so the published _mta-sts id matches exactly what the gateway serves and
 		// changes whenever the policy does.
