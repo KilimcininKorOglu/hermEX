@@ -45,8 +45,8 @@ var systemExtraCommands = []command{
 	},
 	{
 		name:    "set-spam-retention",
-		args:    "[days]",
-		note:    "get or set spam verdict history retention in days",
+		args:    "[count]",
+		note:    "get or set spam verdict history retention count",
 		minArgs: 1, maxArgs: 2,
 		run: runSetSpamRetention,
 	},
@@ -307,17 +307,17 @@ func runSetSpamRetention(c *cmdContext) {
 		if err != nil {
 			log.Fatalf("hermex-admin: set-spam-retention: %v", err)
 		}
-		outf("spam history retention: %d days (configured=%t)\n", st.Retain, found)
+		outf("spam history retention: %d verdicts (configured=%t)\n", st.Retain, found)
 		return
 	}
-	days, err := strconv.Atoi(c.args[1])
-	if err != nil || days < 0 {
-		log.Fatalf("hermex-admin: set-spam-retention: invalid days %q", c.args[1])
+	retain, err := strconv.Atoi(c.args[1])
+	if err != nil || retain < 1 {
+		log.Fatalf("hermex-admin: set-spam-retention: invalid count %q", c.args[1])
 	}
-	if err := c.dir.SetSpamHistorySettings(directory.SpamHistorySettings{Retain: days}); err != nil {
+	if err := c.dir.SetSpamHistorySettings(directory.SpamHistorySettings{Retain: retain}); err != nil {
 		log.Fatalf("hermex-admin: set-spam-retention: %v", err)
 	}
-	outf("spam history retention set to %d days\n", days)
+	outf("spam history retention set to %d verdicts\n", retain)
 }
 
 func parseMailReportRetentionFlag(arg string, rs *directory.MailReportSettings) error {

@@ -187,7 +187,8 @@ func runSetFolderPerm(c *cmdContext) {
 	if err != nil {
 		log.Fatalf("hermex-admin: set-folder-perm: invalid folder-id %q", fidStr)
 	}
-	if _, ok, gErr := c.dir.GetUser(grantee); gErr != nil || !ok {
+	granteeUser, ok, gErr := c.dir.GetUser(grantee)
+	if gErr != nil || !ok || granteeUser.ID == 0 {
 		log.Fatalf("hermex-admin: set-folder-perm: grantee %q not found", grantee)
 	}
 	rights, err := parseFolderRights(level)

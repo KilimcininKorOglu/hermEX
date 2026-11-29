@@ -150,6 +150,9 @@ func validateACMESettings(s directory.TLSSettings) {
 	if !s.ACMEAgreed {
 		log.Fatal("hermex-admin: set-tls-mode acme requires --agree-tos")
 	}
+	if s.ACMECAURL == "" {
+		log.Fatal("hermex-admin: set-tls-mode acme requires --ca-url=<url>")
+	}
 }
 
 func runSetTLSMode(c *cmdContext) {

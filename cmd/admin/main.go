@@ -68,7 +68,7 @@ type command struct {
 var commands = []command{
 	{name: "ensure-schema", note: "apply pending directory migrations; every daemon does this at startup too",
 		run: func(*cmdContext) { outln("schema ensured") }},
-	{name: "create-domain", args: "<domainname>", minArgs: 2, maxArgs: 2, run: runCreateDomain},
+	{name: "create-domain", args: "<domainname> [--max-users=N]", minArgs: 2, maxArgs: 3, run: runCreateDomain},
 	{name: "create-user", args: "<email> <password> [options]...",
 		note:    "create a user or shared mailbox: --shared, --status, --name, --lang, --timezone",
 		minArgs: 3, maxArgs: 0, run: runCreateUser},
@@ -233,17 +233,32 @@ func main() {
 }
 
 func runCreateDomain(c *cmdContext) {
-	if _, err := c.dir.CreateDomain(c.args[1], c.cfg.HomedirFor(c.args[1])); err != nil {
+	domName := c.args[1]
+	id, err := c.dir.CreateDomain(domName, c.cfg.HomedirFor(domName))
+	if err != nil {
 		log.Fatalf("hermex-admin: %v", err)
 	}
-	outf("domain %s created\n", c.args[1])
+	if len(c.args) > 2 {
+		if val, ok := strings.CutPrefix(c.args[2], "--max-users="); ok {
+			n, pErr := strconv.ParseInt(val, 10, 64)
+			if pErr != nil || n < 0 {
+				log.Fatalf("hermex-admin: create-domain: invalid max-users %q", val)
+			}
+			if updated, uErr := c.dir.UpdateDomain(id, directory.DomainUpdate{MaxUser: n}); uErr != nil || !updated {
+				log.Fatalf("hermex-admin: create-domain: set max-users: %v", uErr)
+			}
+		}
+	}
+	outf("domain %s created\n", domName)
 }
 
 func runCreateUser(c *cmdContext) {
 	email, password := c.args[1], c.args[2]
-	if _, err := c.dir.CreateUser(email, password, c.cfg.MaildirFor(email)); err != nil {
+	maildir := c.cfg.MaildirFor(email)
+	if _, err := c.dir.CreateUser(email, password, maildir); err != nil {
 		log.Fatalf("hermex-admin: %v", err)
 	}
+	applyCreateUserDefaults(c.dir, email, maildir)
 	applyCreateUserOptions(c.dir, email, c.args[3:])
 	outf("user %s created\n", email)
 }

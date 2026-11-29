@@ -525,6 +525,39 @@ func applyBoolUpdates(upd *directory.UserUpdate, o userUpdateOpts) {
 	}
 }
 
+func applyCreateUserDefaults(dir *directory.SQLDirectory, email, maildir string) {
+	u, ok, err := dir.GetUser(email)
+	if err != nil || !ok {
+		return
+	}
+	rd, err := dir.EffectiveUserDefaults(u.DomainID)
+	if err != nil {
+		return
+	}
+	if _, err := dir.UpdateUser(email, directory.UserUpdate{
+		Status:      u.Status,
+		Lang:        rd.Lang,
+		Timezone:    u.Timezone,
+		DisplayType: u.DisplayType,
+		Homeserver:  u.Homeserver,
+		POP3IMAP:    rd.POP3IMAP,
+		SMTP:        rd.SMTP,
+		ChgPasswd:   rd.ChgPasswd,
+		Web:         rd.Web,
+		EAS:         rd.EAS,
+		DAV:         rd.DAV,
+	}); err != nil {
+		log.Fatalf("hermex-admin: create-user defaults: %v", err)
+	}
+	if rd.StorageKB > 0 || rd.ReceiveKB > 0 || rd.SendKB > 0 {
+		// #nosec G115 -- quotas in ResolvedUserDefaults fit in uint32 KiB
+		q := objectstore.QuotaLimits{StorageKB: uint32(rd.StorageKB), ReceiveKB: uint32(rd.ReceiveKB), SendKB: uint32(rd.SendKB)}
+		if err := admin.NewMailboxStore().SetQuota(maildir, q); err != nil {
+			log.Fatalf("hermex-admin: create-user quota defaults: %v", err)
+		}
+	}
+}
+
 func applyCreateUserOptions(dir *directory.SQLDirectory, email string, args []string) {
 	if len(args) == 0 {
 		return
@@ -920,9 +953,28 @@ func cleanDelegateList(list []string) []string {
 	return list
 }
 
+func canonicalGranteesCLI(dir *directory.SQLDirectory, cmdName string, list []string) []string {
+	out := make([]string, 0, len(list))
+	for idx := range list {
+		g := strings.ToLower(strings.TrimSpace(list[idx]))
+		if g == "" {
+			continue
+		}
+		u, ok, err := dir.GetUser(g)
+		if err != nil {
+			log.Fatalf("hermex-admin: %s: %v", cmdName, err)
+		}
+		if !ok || u.ID == 0 {
+			log.Fatalf("hermex-admin: %s: unknown user %q", cmdName, g)
+		}
+		out = append(out, g)
+	}
+	return out
+}
+
 func runSetSendAs(c *cmdContext) {
 	email := c.args[1]
-	delegates := cleanDelegateList(c.args[2:])
+	delegates := canonicalGranteesCLI(c.dir, "set-send-as", cleanDelegateList(c.args[2:]))
 	u, ok, err := c.dir.GetUser(email)
 	if err != nil || !ok {
 		log.Fatalf("hermex-admin: set-send-as: user not found: %v", err)
@@ -936,7 +988,7 @@ func runSetSendAs(c *cmdContext) {
 
 func runSetSendOnBehalf(c *cmdContext) {
 	email := c.args[1]
-	delegates := cleanDelegateList(c.args[2:])
+	delegates := canonicalGranteesCLI(c.dir, "set-send-on-behalf", cleanDelegateList(c.args[2:]))
 	u, ok, err := c.dir.GetUser(email)
 	if err != nil || !ok {
 		log.Fatalf("hermex-admin: set-send-on-behalf: user not found: %v", err)
@@ -950,7 +1002,7 @@ func runSetSendOnBehalf(c *cmdContext) {
 
 func runSetStoreOwners(c *cmdContext) {
 	email := c.args[1]
-	owners := cleanDelegateList(c.args[2:])
+	owners := canonicalGranteesCLI(c.dir, "set-store-owners", cleanDelegateList(c.args[2:]))
 	u, ok, err := c.dir.GetUser(email)
 	if err != nil || !ok {
 		log.Fatalf("hermex-admin: set-store-owners: user not found: %v", err)

@@ -32,7 +32,7 @@ var domainCommands = []command{
 	{
 		name:    "update-domain",
 		args:    "<domain> [options]...",
-		note:    "update domain: --status, --max-users, --plus-addressing, --mta-sts",
+		note:    "update domain: --status, --max-users, --plus-addressing, --mta-sts, --org, --title, --address, --admin-name, --tel",
 		minArgs: 2, maxArgs: 0,
 		run: runUpdateDomain,
 	},
@@ -74,7 +74,7 @@ var domainCommands = []command{
 	{
 		name:    "set-domain-branding",
 		args:    "<domain> [options]...",
-		note:    "set webmail branding for domain: --name, --logo, --accent",
+		note:    "set webmail branding for domain: --name, --logo, --color, --footer",
 		minArgs: 2, maxArgs: 0,
 		run: runSetDomainBranding,
 	},
@@ -484,21 +484,25 @@ func parseHostPort(addr string) (string, int, error) {
 	return host, port, nil
 }
 
+func deleteDomainGateway(c *cmdContext, domain string) {
+	if res, err := c.dir.DeleteSMTPGateway(domain); err != nil || !res {
+		log.Fatalf("hermex-admin: set-domain-gateway: %v", err)
+	}
+	outf("gateway removed for domain %s\n", domain)
+}
+
 func runSetDomainGateway(c *cmdContext) {
 	domain := c.args[1]
 	if len(c.args) == 2 {
-		if res, err := c.dir.DeleteSMTPGateway(domain); err != nil || !res {
-			log.Fatalf("hermex-admin: set-domain-gateway: %v", err)
-		}
-		outf("gateway removed for domain %s\n", domain)
+		deleteDomainGateway(c, domain)
 		return
 	}
 	gw := directory.SMTPGateway{Enabled: true, Encryption: directory.GatewaySTARTTLS, Port: 587}
+	if stored, found, sErr := c.dir.GetSMTPGateway(domain); sErr == nil && found {
+		gw.Password = stored.Password
+	}
 	if parseGatewayFlags(c.args[2:], &gw) {
-		if res, err := c.dir.DeleteSMTPGateway(domain); err != nil || !res {
-			log.Fatalf("hermex-admin: set-domain-gateway: %v", err)
-		}
-		outf("gateway removed for domain %s\n", domain)
+		deleteDomainGateway(c, domain)
 		return
 	}
 	host, port, err := parseHostPort(c.args[2])

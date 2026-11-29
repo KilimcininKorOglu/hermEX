@@ -311,6 +311,13 @@ func runCreateRoom(c *cmdContext) {
 
 func runDeleteRoom(c *cmdContext) {
 	email := c.args[1]
+	u, found, err := c.dir.GetUser(email)
+	if err != nil {
+		log.Fatalf("hermex-admin: delete-room: %v", err)
+	}
+	if !found || (u.DisplayType != 7 && u.DisplayType != 8) {
+		log.Fatalf("hermex-admin: delete-room: resource %q not found", email)
+	}
 	res, err := c.dir.DeleteUser(email, true)
 	if err != nil {
 		log.Fatalf("hermex-admin: delete-room: %v", err)

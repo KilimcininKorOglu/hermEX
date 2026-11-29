@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"log"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -198,10 +199,28 @@ func parseAntispamFeatureFlag(arg string, st *directory.AntispamSettings) error 
 	return nil
 }
 
+func defaultAntispamSettings() directory.AntispamSettings {
+	return directory.AntispamSettings{
+		Threshold:   antispam.DefaultThreshold,
+		SPFFail:     antispam.DefaultWeights.SPFFail,
+		SPFSoftFail: antispam.DefaultWeights.SPFSoftFail,
+		DKIMFail:    antispam.DefaultWeights.DKIMFail,
+		DMARCFail:   antispam.DefaultWeights.DMARCFail,
+		DNSBLHit:    antispam.DefaultWeights.DNSBLHit,
+		BayesSpam:   antispam.DefaultWeights.BayesSpam,
+		BayesProb:   antispam.DefaultBayesProb,
+		SARulesHit:  antispam.DefaultWeights.SARulesHit,
+		SAThreshold: antispam.DefaultSAThreshold,
+	}
+}
+
 func runSetAntispam(c *cmdContext) {
 	st, hasSettings, err := c.dir.GetAntispamSettings()
-	if err != nil && hasSettings {
+	if err != nil {
 		log.Fatalf("hermex-admin: set-antispam: read current: %v", err)
+	}
+	if !hasSettings {
+		st = defaultAntispamSettings()
 	}
 	for idx := range c.args[1:] {
 		if err := parseAntispamFlag(c.args[1:][idx], &st); err != nil {
@@ -310,7 +329,7 @@ func runSetMessageSize(c *cmdContext) {
 		return
 	}
 	mb, err := strconv.ParseInt(c.args[1], 10, 64)
-	if err != nil || mb <= 0 {
+	if err != nil || mb < 0 || mb > math.MaxInt64/(1024*1024) {
 		log.Fatalf("hermex-admin: set-message-size: invalid megabytes %q", c.args[1])
 	}
 	bytes := mb * 1024 * 1024
@@ -390,7 +409,7 @@ func parseOutboundRateFlags(args []string, s *directory.OutboundSettings) {
 func runSetOutboundRate(c *cmdContext) {
 	curr, found, err := c.dir.GetOutboundSettings()
 	if err != nil || !found {
-		curr = directory.OutboundSettings{Enabled: true, RecipientCap: 500, WindowSeconds: 86400}
+		curr = directory.OutboundSettings{Enabled: true, RecipientCap: 500, WindowSeconds: 3600}
 	}
 	parseOutboundRateFlags(c.args[1:], &curr)
 	if err := c.dir.SetOutboundSettings(curr); err != nil {
@@ -421,6 +440,9 @@ func configureGlobalGateway(dir *directory.SQLDirectory, addr string, flags []st
 		log.Fatalf("hermex-admin: set-global-gateway: %v", err)
 	}
 	gw := directory.SMTPGateway{Enabled: true, Host: host, Port: port, Encryption: directory.GatewaySTARTTLS}
+	if stored, found, sErr := dir.GetSMTPGateway(directory.GlobalGateway); sErr == nil && found {
+		gw.Password = stored.Password
+	}
 	if parseGatewayFlags(flags, &gw) {
 		deleteGlobalGateway(dir)
 		return
