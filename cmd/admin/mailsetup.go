@@ -181,7 +181,7 @@ func isDomainSTSEnabled(d mailSetupDir, domain string) bool {
 	if listErr != nil {
 		return false
 	}
-	for idx := 0; idx < len(domains); idx++ {
+	for idx := range domains {
 		if strings.EqualFold(domains[idx].Name, domain) && domains[idx].MTASTSEnabled {
 			return true
 		}
@@ -217,7 +217,7 @@ func writeDNSRecords(w io.Writer, d mailSetupDir, domain, hostname string) error
 	}
 	domainSTSEnabled := isDomainSTSEnabled(d, domain)
 	recs := admin.PrescribeDomainDNS(domain, hostname, name, value, sts, domainSTSEnabled)
-	for idx := 0; idx < len(recs); idx++ {
+	for idx := range recs {
 		r := recs[idx]
 		if bytesWritten, writeErr := fmt.Fprintf(w, "%s\t%s\t%s\n", r.Type, r.Name, r.Value); writeErr != nil || bytesWritten < 0 {
 			return writeErr

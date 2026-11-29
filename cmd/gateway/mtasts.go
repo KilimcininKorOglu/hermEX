@@ -102,7 +102,7 @@ func serveMTASTSPolicy(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 }
 
 func isDomainMTASTSActive(domains []directory.DomainInfo, domain string) bool {
-	for idx := 0; idx < len(domains); idx++ {
+	for idx := range domains {
 		d := domains[idx]
 		if d.Status == 0 && strings.EqualFold(d.Name, domain) && d.MTASTSEnabled {
 			return true

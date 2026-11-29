@@ -151,8 +151,8 @@ func parseAntispamScoreFlag(arg string, st *directory.AntispamSettings) (bool, e
 	}
 	for idx := range prefixes {
 		p := prefixes[idx]
-		if strings.HasPrefix(arg, p.prefix) {
-			n, err := strconv.Atoi(strings.TrimPrefix(arg, p.prefix))
+		if val, ok := strings.CutPrefix(arg, p.prefix); ok {
+			n, err := strconv.Atoi(val)
 			if err != nil {
 				return true, err
 			}
@@ -224,10 +224,7 @@ func runRetrainBayes(c *cmdContext) {
 	model := antispam.NewBayesModel()
 	limit := 50
 	if len(dirs) > 1 {
-		limit = 500 / len(dirs)
-		if limit < 50 {
-			limit = 50
-		}
+		limit = max(500/len(dirs), 50)
 	}
 	var nspam, nham, nbox int
 	for idx := range dirs {
