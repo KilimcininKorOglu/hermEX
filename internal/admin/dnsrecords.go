@@ -53,6 +53,9 @@ func PrescribeDomainDNS(domain, hostname, dkimName, dkimValue string, sts direct
 		PrescribedRecord{Label: "DMARC", Name: "_dmarc." + domain, Type: "TXT",
 			Value: "v=DMARC1; p=quarantine; rua=mailto:postmaster@" + domain,
 			Note:  "Tells receivers how to handle mail that fails SPF and DKIM; tune the policy as you gain confidence."},
+		PrescribedRecord{Label: "BIMI", Name: "default._bimi." + domain, Type: "TXT",
+			Value: "v=BIMI1; l=https://" + domain + "/bimi/logo.svg",
+			Note:  "Optional brand logo (SVG Tiny PS) shown by supporting mail clients when DMARC passes."},
 	)
 	// When the server's own name is mail.<domain>, that name already carries the
 	// server's address records, and a CNAME may not share a name with any other

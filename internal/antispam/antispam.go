@@ -93,6 +93,7 @@ type Verdict struct {
 	// instead of verifying the signatures a second time.
 	DKIMDomains []string
 	DMARC       AuthResult
+	DMARCPolicy string
 	// DMARCReject reports a DMARC failure under an enforcing policy (reject or
 	// quarantine), the strongest spoofing signal. No allow rule, operator or
 	// per-recipient, may rescue such a message from the score-based verdict.
@@ -305,6 +306,7 @@ func (s *Scorer) scoreDMARC(v *Verdict, in Input, cfg *Config, validDKIM []strin
 		return
 	}
 	v.DMARCReports = pol.Reports
+	v.DMARCPolicy = pol.Policy
 	v.DMARCDKIMAligned = dkimAligned(in.FromDomain, validDKIM, pol.StrictDKIM)
 	v.DMARCSPFAligned = spfAligned(in.FromDomain, in.MailFrom, v.SPF, pol.StrictSPF)
 	if v.DMARCDKIMAligned || v.DMARCSPFAligned {

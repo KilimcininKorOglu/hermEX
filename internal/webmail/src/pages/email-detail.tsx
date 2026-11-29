@@ -23,6 +23,7 @@ import {
   Code,
   FileText,
   ShieldCheck,
+  BadgeCheck,
   Undo2,
   RotateCcw,
   Copy,
@@ -41,7 +42,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Badge } from "@/components/ui/badge"
-import { Avatar, AvatarFallback } from "@/components/ui/avatar"
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Separator } from "@/components/ui/separator"
 import {
   Dialog,
@@ -1063,11 +1064,24 @@ function MessageHeader({ email, categoryColors, actions }: {
     <div className="p-6 pb-0">
       <h1 className="text-2xl font-semibold leading-tight">{email.subject}</h1>
       <div className="flex items-start gap-4 mt-6">
-        <Avatar className="h-12 w-12 ring-2 ring-primary/10">
-          <AvatarFallback className="bg-gradient-to-br from-primary to-primary/80 text-primary-foreground font-semibold text-lg">
-            {senderInitials(email.from)}
-          </AvatarFallback>
-        </Avatar>
+        <div className="relative inline-block shrink-0">
+          <Avatar className="h-12 w-12 ring-2 ring-primary/10">
+            {email.bimi?.logoUrl && (
+              <AvatarImage src={email.bimi.logoUrl} alt={email.from} />
+            )}
+            <AvatarFallback className="bg-gradient-to-br from-primary to-primary/80 text-primary-foreground font-semibold text-lg">
+              {senderInitials(email.from)}
+            </AvatarFallback>
+          </Avatar>
+          {email.bimi?.verified && (
+            <span
+              className="absolute -top-0.5 -right-0.5 rounded-full bg-background p-0.5 shadow-sm"
+              title="BIMI Verified"
+            >
+              <BadgeCheck className="h-4 w-4 text-blue-500" />
+            </span>
+          )}
+        </div>
         <div className="flex-1 min-w-0">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="font-semibold text-lg">{email.from}</span>

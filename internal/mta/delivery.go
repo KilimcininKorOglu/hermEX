@@ -6,6 +6,7 @@ package mta
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"log"
@@ -18,6 +19,7 @@ import (
 
 	"hermex/internal/antispam"
 	"hermex/internal/authlimit"
+	"hermex/internal/bimi"
 	"hermex/internal/directory"
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
@@ -651,6 +653,15 @@ func (s *session) scoreInbound(raw []byte, received time.Time) scoring {
 	})
 	if s.authservID != "" {
 		ar := antispam.AuthResultsField(s.authservID, sc.verdict, s.from, sc.fromDom)
+		if sc.verdict.DMARC == antispam.AuthPass && sc.fromDom != "" {
+			if br := bimi.Evaluate(context.Background(), net.DefaultResolver, sc.fromDom, true, sc.verdict.DMARCPolicy); br.Location != "" {
+				bimiHdr := "BIMI-Location: " + br.Location + "\r\n"
+				if br.Verified {
+					bimiHdr += "BIMI-Verified: true\r\n"
+				}
+				ar = bimiHdr + ar
+			}
+		}
 		sc.original = append([]byte(ar), stripped...)
 	}
 	sc.raw = antispam.Tag(sc.original, sc.verdict)

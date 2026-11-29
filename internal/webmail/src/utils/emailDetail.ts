@@ -28,6 +28,7 @@ export interface EmailDetail {
   annotatable: boolean
   // receiptRequested asks the reader whether to send the pending read receipt.
   receiptRequested: boolean
+  bimi?: { logoUrl: string; verified: boolean }
 }
 
 // BodyView is the body the reader renders plus the S/MIME signature state,

@@ -229,7 +229,8 @@ type mailDetailJSON struct {
 	Annotatable    bool             `json:"annotatable"`              // the mail has a Message-ID a note can link to
 	// ReceiptRequested asks the reader whether to send the read receipt the message
 	// is still waiting for; it is set only when the reader chose to be asked.
-	ReceiptRequested bool `json:"receiptRequested,omitempty"`
+	ReceiptRequested bool      `json:"receiptRequested,omitempty"`
+	BIMI             *bimiJSON `json:"bimi,omitempty"`
 }
 
 // handleMailMessage returns a single message's full detail and marks it read.
@@ -413,6 +414,7 @@ func buildMailDetail(raw []byte, folder string, uid uint32) mailDetailJSON {
 	}
 	d.Attachments = collectAttachments(root, inlined)
 	d.HasAttachments = len(d.Attachments) > 0
+	d.BIMI = extractBIMI(raw)
 	return d
 }
 

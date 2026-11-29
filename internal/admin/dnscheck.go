@@ -186,6 +186,7 @@ func (c *dnsChecker) checkAuth() {
 	dkimName := selector + "._domainkey." + c.domain
 	c.txt("DKIM", dkimName, "v=DKIM1", "no v=DKIM1 TXT record at "+dkimName)
 	c.txt("DMARC", "_dmarc."+c.domain, "v=DMARC1", "no _dmarc TXT record")
+	c.txt("BIMI", "default._bimi."+c.domain, "v=BIMI1", "no default._bimi TXT record")
 }
 
 // checkMTASTS reports the domain's MTA-STS host, policy presence TXT and TLS-RPT records
