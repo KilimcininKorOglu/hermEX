@@ -195,7 +195,7 @@ function RowDate({ email, viewMode }: { email: Email; viewMode: ViewMode }) {
       )}
       <span className={cn(
         "text-xs text-muted-foreground whitespace-nowrap",
-        viewMode === "compact" && "w-12 text-right"
+        viewMode === "compact" && "text-right"
       )}>
         {formatAbsolute(email.date)}
       </span>
