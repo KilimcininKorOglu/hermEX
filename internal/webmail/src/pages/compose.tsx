@@ -1182,7 +1182,7 @@ function EntryPicker<E extends { name: string; is_html: boolean }>({ entries, se
   const [open, setOpen] = useState(false)
   if (entries.length === 0) return null
   return (
-    <DropdownMenu open={open} onOpenChange={setOpen}>
+    <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="icon" title={title}>{trigger}</Button>
       </DropdownMenuTrigger>
@@ -1386,7 +1386,7 @@ function RecipientRow({ field, label, rec, children }: { field: RecipientField; 
 function AddressBookPicker({ field, rec }: { field: RecipientField; rec: Recipients }) {
   const { t } = useI18n()
   return (
-    <DropdownMenu>
+    <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="icon" className="h-6 w-6" title={t("compose.searchAddressBook")} aria-label={t("compose.searchAddressBook")}>
           <Plus className="h-4 w-4" />
@@ -1595,7 +1595,7 @@ function ComposeFooterActions({ attachments, pickers, options, sender }: { attac
 function AttachItemMenu({ onPick }: { onPick: (kind: ItemKind) => void }) {
   const { t } = useI18n()
   return (
-    <DropdownMenu>
+    <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
         <Button type="button" variant="outline" size="icon" title={t("compose.attachItem")}>
           <CalendarClock className="h-5 w-5" />
