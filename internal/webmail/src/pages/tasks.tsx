@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from "react"
 import { formatDay } from "@/utils/date"
 import { ListTodo, Plus, Trash2, Edit, CalendarClock, Flag } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { PageHeader } from "@/components/page-header"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
@@ -479,11 +480,8 @@ export function TasksPage() {
   }
 
   return (
-    <div className="space-y-4 max-w-2xl">
-      <div className="flex items-center gap-2">
-        <ListTodo className="h-6 w-6 text-primary" />
-        <h1 className="text-2xl font-bold">{t("nav.tasks")}</h1>
-      </div>
+    <div className="space-y-4">
+      <PageHeader icon={ListTodo} title={t("nav.tasks")} />
 
       <div className="flex items-center gap-2">
         <Input

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react"
 import { Users, Upload, Save } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { PageHeader } from "@/components/page-header"
 import { Skeleton } from "@/components/ui/skeleton"
 import { toast } from "sonner"
 import { useI18n } from "@/hooks/useI18n"
@@ -88,11 +89,8 @@ export function GroupsPage() {
   )
 
   return (
-    <div className="p-6 max-w-3xl mx-auto">
-      <h1 className="text-2xl font-semibold flex items-center gap-2 mb-4">
-        <Users className="h-6 w-6" /> {t("groups.title")}
-      </h1>
-      <p className="text-sm text-muted-foreground mb-6">{t("groups.description")}</p>
+    <div className="space-y-4">
+      <PageHeader icon={Users} title={t("groups.title")} />
 
       {loading ? (
         <Skeleton className="h-24 w-full" />
