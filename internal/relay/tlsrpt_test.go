@@ -3,6 +3,7 @@ package relay
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"net"
 	"testing"
 	"time"
@@ -224,6 +225,152 @@ func TestWorkerRecordsStartTLSNotSupported(t *testing.T) {
 	if p.Summary.TotalFailure != 1 || len(p.FailureDetails) != 1 ||
 		p.FailureDetails[0].ResultType != tlsrpt.ResultStartTLSNotSupported {
 		t.Errorf("expected one starttls-not-supported failure, got %+v", p)
+	}
+}
+
+// TestWorkerTestingModePlaintextRecordsStartTLSNotSupportedAndDelivers proves
+// that when a domain publishes an MTA-STS policy in testing mode and its mail
+// exchanger does not offer STARTTLS, delivery is NOT refused (RFC 8461 §3.2);
+// instead it delivers in the clear and records a starttls-not-supported failure
+// under the sts policy type in TLS-RPT (RFC 8460).
+func TestWorkerTestingModePlaintextRecordsStartTLSNotSupportedAndDelivers(t *testing.T) {
+	be, addr := startSink(t)
+	sp := openSpool(t)
+	now := time.Now()
+	if err := sp.Enqueue("a@local", []string{"bob@remote"}, []byte("hi\r\n"), now); err != nil {
+		t.Fatal(err)
+	}
+	w := &Worker{
+		Spool:       sp,
+		Router:      func(string) ([]string, error) { return []string{"localhost"}, nil },
+		Dialer:      func(string) (net.Conn, error) { return net.Dial("tcp", addr) },
+		TLSReporter: sp,
+		Policy: func(string) (*mtasts.Policy, error) {
+			return &mtasts.Policy{Mode: mtasts.ModeTesting, MX: []string{"localhost"}}, nil
+		},
+	}
+	wantEq(t, mustProcess(t, w, now), 1, "recipients delivered in testing mode despite no STARTTLS")
+	wantEq(t, len(be.recorded()), 1, "messages the sink received in the clear")
+	rep, err := sp.TLSReport(now, "remote", "org", "c", "id")
+	if err != nil {
+		t.Fatalf("TLSReport: %v", err)
+	}
+	if rep == nil || len(rep.Policies) != 1 {
+		t.Fatalf("report = %+v, want one policy", rep)
+	}
+	p := rep.Policies[0]
+	if p.Policy.PolicyType != tlsrpt.PolicyTypeSTS {
+		t.Errorf("policy-type = %q, want sts", p.Policy.PolicyType)
+	}
+	if p.Summary.TotalFailure != 1 || len(p.FailureDetails) != 1 ||
+		p.FailureDetails[0].ResultType != tlsrpt.ResultStartTLSNotSupported {
+		t.Errorf("expected one starttls-not-supported failure in testing mode, got %+v", p)
+	}
+}
+
+// TestWorkerTestingModeRecordsCertFailureAndDelivers proves that when a domain
+// publishes an MTA-STS policy in testing mode and its mail exchanger offers an
+// untrusted certificate, delivery is not blocked (delivers over opportunistic
+// TLS), and the certificate validation failure is recorded under sts in TLS-RPT.
+func TestWorkerTestingModeRecordsCertFailureAndDelivers(t *testing.T) {
+	be, addr := startTLSSink(t)
+	sp := openSpool(t)
+	now := time.Now()
+	if err := sp.Enqueue("a@local", []string{"bob@remote"}, []byte("hi\r\n"), now); err != nil {
+		t.Fatal(err)
+	}
+	w := &Worker{
+		Spool:       sp,
+		Router:      func(string) ([]string, error) { return []string{"localhost"}, nil },
+		Dialer:      func(string) (net.Conn, error) { return net.Dial("tcp", addr) },
+		TLSReporter: sp,
+		Policy: func(string) (*mtasts.Policy, error) {
+			return &mtasts.Policy{Mode: mtasts.ModeTesting, MX: []string{"localhost"}}, nil
+		},
+	}
+	wantEq(t, mustProcess(t, w, now), 1, "recipients delivered in testing mode with self-signed certificate")
+	wantEq(t, len(be.recorded()), 1, "messages the sink received over TLS")
+	rep, err := sp.TLSReport(now, "remote", "org", "c", "id")
+	if err != nil {
+		t.Fatalf("TLSReport: %v", err)
+	}
+	if rep == nil || len(rep.Policies) != 1 {
+		t.Fatalf("report = %+v, want one policy", rep)
+	}
+	p := rep.Policies[0]
+	if p.Policy.PolicyType != tlsrpt.PolicyTypeSTS {
+		t.Errorf("policy-type = %q, want sts", p.Policy.PolicyType)
+	}
+	if p.Summary.TotalFailure != 1 || len(p.FailureDetails) != 1 ||
+		p.FailureDetails[0].ResultType != tlsrpt.ResultCertificateNotTrusted {
+		t.Errorf("expected one certificate-not-trusted failure in testing mode, got %+v", p)
+	}
+}
+
+// startLocalTLSSink spawns an hsmtp.Server with a localhost-valid certificate.
+func startLocalTLSSink(t *testing.T, be *recordingBackend) (*x509.CertPool, string) {
+	t.Helper()
+	certPath, keyPath, err := tlstest.SelfSigned(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := tls.LoadX509KeyPair(certPath, keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := x509.ParseCertificate(cert.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(leaf)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &hsmtp.Server{Backend: be, Hostname: "localhost", TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}}}
+	serveUntilCleanup(t, ln, func() error { return srv.Serve(ln) })
+	return roots, ln.Addr().String()
+}
+
+// TestWorkerTestingModeRecordsSuccess proves that when an MTA-STS testing mode
+// domain offers a valid certificate for a matching MX, the successful session
+// is recorded under sts in TLS-RPT.
+func TestWorkerTestingModeRecordsSuccess(t *testing.T) {
+	be := &recordingBackend{}
+	roots, addr := startLocalTLSSink(t, be)
+
+	sp := openSpool(t)
+	now := time.Now()
+	if err := sp.Enqueue("a@local", []string{"bob@remote"}, []byte("hi\r\n"), now); err != nil {
+		t.Fatal(err)
+	}
+	w := &Worker{
+		Spool:       sp,
+		Router:      func(string) ([]string, error) { return []string{"localhost"}, nil },
+		Dialer:      func(string) (net.Conn, error) { return net.Dial("tcp", addr) },
+		TLSReporter: sp,
+		RootCAs:     roots,
+		Policy: func(string) (*mtasts.Policy, error) {
+			return &mtasts.Policy{Mode: mtasts.ModeTesting, MX: []string{"localhost"}}, nil
+		},
+	}
+	wantEq(t, mustProcess(t, w, now), 1, "recipients delivered in testing mode with valid cert")
+	wantEq(t, len(be.recorded()), 1, "messages the sink received")
+	rep, err := sp.TLSReport(now, "remote", "org", "c", "id")
+	if err != nil {
+		t.Fatalf("TLSReport: %v", err)
+	}
+	if rep == nil || len(rep.Policies) != 1 {
+		t.Fatalf("report = %+v, want one policy", rep)
+	}
+	p := rep.Policies[0]
+	if p.Policy.PolicyType != tlsrpt.PolicyTypeSTS {
+		t.Errorf("policy-type = %q, want sts", p.Policy.PolicyType)
+	}
+	if p.Summary.TotalSuccessful != 1 || p.Summary.TotalFailure != 0 {
+		t.Errorf("summary = %+v, want 1 success 0 failure in testing mode", p.Summary)
 	}
 }
 

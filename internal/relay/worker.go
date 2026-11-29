@@ -3,6 +3,7 @@ package relay
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -154,6 +155,10 @@ type Worker struct {
 	// mail exchanger of a split domain is this server, and a delivery that ran on a
 	// stale answer would send the message back here.
 	SplitHost func(domain string) (string, error)
+
+	// RootCAs optionally provides root certificates for outbound TLS verification;
+	// nil uses the host's system cert pool. Injected for offline tests.
+	RootCAs *x509.CertPool
 }
 
 // Gateway is an outbound SMTP gateway (smart-host): the server outgoing mail is handed to
@@ -639,15 +644,21 @@ func (w *Worker) deliver(it Item) error {
 		return err
 	}
 	pol := w.stsPolicy(domain, it)
+	return w.deliverToHosts(hosts, domain, it, pol)
+}
+
+// deliverToHosts tries each mail exchanger in priority order. In enforce mode,
+// only hosts matching the MTA-STS policy are tried.
+func (w *Worker) deliverToHosts(hosts []string, domain string, it Item, pol *mtasts.Policy) error {
 	enforce := pol != nil && pol.Mode == mtasts.ModeEnforce
 	var lastErr error
-	for _, host := range hosts {
-		// In enforce mode, deliver only to a mail exchanger the policy lists.
+	for idx := range hosts {
+		host := hosts[idx]
 		if enforce && !pol.MatchesMX(host) {
 			lastErr = fmt.Errorf("mtasts: %s is not listed in the enforce policy for %s", host, domain)
 			continue
 		}
-		if lastErr = w.send(host, it, enforce); lastErr == nil {
+		if lastErr = w.send(host, it, pol); lastErr == nil {
 			return nil
 		}
 	}
@@ -668,7 +679,7 @@ func (w *Worker) deliverSplit(domain string, it Item) (handled bool, err error) 
 	if host == "" {
 		return false, nil
 	}
-	return true, w.send(host, it, false)
+	return true, w.send(host, it, nil)
 }
 
 // mailExchangers resolves a domain to the hosts to try, in priority order.
@@ -704,11 +715,12 @@ func (w *Worker) stsPolicy(domain string, it Item) *mtasts.Policy {
 	return pol
 }
 
-// send delivers one message to one mail exchanger over SMTP. When requireTLS is
-// set (the recipient's MTA-STS policy is in enforce mode and this host matched
-// it), STARTTLS is mandatory and the certificate is validated; otherwise TLS is
-// opportunistic.
-func (w *Worker) send(host string, it Item, requireTLS bool) (err error) {
+// send delivers one message to one mail exchanger over SMTP. pol is the
+// recipient domain's MTA-STS policy (or nil when none). In enforce mode,
+// STARTTLS is mandatory and the certificate is validated; in testing mode,
+// validation is checked and recorded for TLS-RPT without failing delivery;
+// otherwise TLS is opportunistic.
+func (w *Worker) send(host string, it Item, pol *mtasts.Policy) (err error) {
 	dial := w.Dialer
 	if dial == nil {
 		dial = dialPort25
@@ -731,7 +743,7 @@ func (w *Worker) send(host string, it Item, requireTLS bool) (err error) {
 	if err := c.Hello(w.heloName(conn.LocalAddr())); err != nil {
 		return err
 	}
-	if err := w.negotiateTLS(c, host, it, requireTLS); err != nil {
+	if err := w.negotiateTLS(c, host, it, pol); err != nil {
 		return err
 	}
 	return sendMessage(c, it, host)
@@ -809,30 +821,85 @@ func gatewayAuth(c *smtp.Client, gw Gateway) error {
 // negotiateTLS applies the transport security the recipient's domain calls for.
 // MTA-STS enforce (RFC 8461): the certificate is validated against host (which
 // already matched the policy), and a server that does not offer STARTTLS is
-// refused rather than used in the clear. Otherwise STARTTLS is opportunistic
-// (RFC 7435): encrypt when advertised, accepting any certificate, since the
-// alternative is cleartext and encryption without authentication is still better.
-func (w *Worker) negotiateTLS(c *smtp.Client, host string, it Item, requireTLS bool) error {
+// refused rather than used in the clear. MTA-STS testing mode checks validation
+// and records outcomes under policy-type sts (RFC 8460) while delivering
+// opportunistically. Otherwise STARTTLS is opportunistic (RFC 7435): encrypt
+// when advertised, accepting any certificate.
+func (w *Worker) negotiateTLS(c *smtp.Client, host string, it Item, pol *mtasts.Policy) error {
 	daneRecs, daneTLS, err := w.lookupTLSA(host, it)
 	if err != nil {
 		return err
 	}
-	policyType := tlsPolicyType(daneTLS, requireTLS)
-	if ok, _ := c.Extension("STARTTLS"); ok {
-		if err := c.StartTLS(tlsConfigFor(host, daneRecs, requireTLS)); err != nil {
-			w.recordTLS(it, host, policyType, tlsrpt.Classify(err))
-			return err
-		}
-		w.recordTLS(it, host, policyType, "")
-		return nil
+	stsEnforce := pol != nil && pol.Mode == mtasts.ModeEnforce
+	stsTesting := pol != nil && pol.Mode == mtasts.ModeTesting
+	policyType := tlsPolicyType(daneTLS, stsEnforce, stsTesting)
+
+	hasTLS, extParams := c.Extension("STARTTLS")
+	if hasTLS && len(extParams) >= 0 {
+		return w.startTLS(c, host, it, daneRecs, pol, policyType, stsEnforce, stsTesting)
 	}
-	if requireTLS {
+	return w.handleNoSTARTTLS(host, it, policyType, stsEnforce, stsTesting, daneTLS)
+}
+
+func (w *Worker) handleNoSTARTTLS(host string, it Item, policyType string, stsEnforce, stsTesting, daneTLS bool) error {
+	if stsEnforce {
 		w.recordTLS(it, host, tlsrpt.PolicyTypeSTS, tlsrpt.ResultStartTLSNotSupported)
 		return fmt.Errorf("mtasts: %s requires STARTTLS but %s does not offer it", domainPart(it.Recipient), host)
+	}
+	if stsTesting {
+		w.recordTLS(it, host, tlsrpt.PolicyTypeSTS, tlsrpt.ResultStartTLSNotSupported)
+		return nil
 	}
 	if daneTLS {
 		w.recordTLS(it, host, tlsrpt.PolicyTypeTLSA, tlsrpt.ResultStartTLSNotSupported)
 		return fmt.Errorf("dane: %s publishes TLSA records but %s does not offer STARTTLS", domainPart(it.Recipient), host)
+	}
+	return nil
+}
+
+func (w *Worker) startTLS(c *smtp.Client, host string, it Item, daneRecs []dane.Record, pol *mtasts.Policy, policyType string, stsEnforce, stsTesting bool) error {
+	var testCertErr error
+	cfg := tlsConfigFor(host, daneRecs, stsEnforce, stsTesting, &testCertErr, w.RootCAs)
+	if err := c.StartTLS(cfg); err != nil {
+		w.recordTLS(it, host, policyType, tlsrpt.Classify(err))
+		return err
+	}
+	result := evaluateTLSResult(pol, host, stsTesting, testCertErr)
+	w.recordTLS(it, host, policyType, result)
+	return nil
+}
+
+func evaluateTLSResult(pol *mtasts.Policy, host string, stsTesting bool, testCertErr error) string {
+	if !stsTesting {
+		return ""
+	}
+	if !pol.MatchesMX(host) {
+		return tlsrpt.ResultValidationFailure
+	}
+	if testCertErr != nil {
+		return tlsrpt.Classify(testCertErr)
+	}
+	return ""
+}
+
+func verifyPeerCert(certs []*x509.Certificate, host string, roots *x509.CertPool) error {
+	if len(certs) == 0 {
+		return errors.New("no peer certificates presented")
+	}
+	opts := x509.VerifyOptions{
+		DNSName:       host,
+		Roots:         roots,
+		Intermediates: x509.NewCertPool(),
+	}
+	for idx := 1; idx < len(certs); idx++ {
+		opts.Intermediates.AddCert(certs[idx])
+	}
+	chains, err := certs[0].Verify(opts)
+	if err != nil {
+		return err
+	}
+	if len(chains) == 0 {
+		return errors.New("empty certificate chain")
 	}
 	return nil
 }
@@ -860,12 +927,12 @@ func (w *Worker) lookupTLSA(host string, it Item) (recs []dane.Record, mandatory
 }
 
 // tlsPolicyType labels a recorded TLS-RPT session (RFC 8460) by the policy that
-// governed the attempt: DANE TLSA, MTA-STS enforce, or neither.
-func tlsPolicyType(daneTLS, requireTLS bool) string {
+// governed the attempt: DANE TLSA, MTA-STS enforce/testing, or neither.
+func tlsPolicyType(daneTLS, stsEnforce, stsTesting bool) string {
 	switch {
 	case daneTLS:
 		return tlsrpt.PolicyTypeTLSA
-	case requireTLS:
+	case stsEnforce || stsTesting:
 		return tlsrpt.PolicyTypeSTS
 	}
 	return tlsrpt.PolicyTypeNoPolicy
@@ -874,8 +941,9 @@ func tlsPolicyType(daneTLS, requireTLS bool) string {
 // tlsConfigFor builds the STARTTLS config for one attempt. With TLSA records the
 // certificate is authenticated against them instead of the PKIX trust store: the
 // default verification is skipped and the presented chain is matched in
-// VerifyConnection (RFC 7672 §3).
-func tlsConfigFor(host string, daneRecs []dane.Record, requireTLS bool) *tls.Config {
+// VerifyConnection (RFC 7672 §3). In MTA-STS testing mode, verification is tested
+// without failing the connection so deliveries continue opportunistically.
+func tlsConfigFor(host string, daneRecs []dane.Record, stsEnforce, stsTesting bool, testCertErr *error, roots *x509.CertPool) *tls.Config {
 	if len(daneRecs) > 0 {
 		return &tls.Config{
 			ServerName:         host,
@@ -885,7 +953,17 @@ func tlsConfigFor(host string, daneRecs []dane.Record, requireTLS bool) *tls.Con
 			},
 		}
 	}
-	return &tls.Config{ServerName: host, InsecureSkipVerify: !requireTLS} // #nosec G402 -- opportunistic STARTTLS, verification is on when requireTLS and off only for best-effort delivery
+	if stsTesting {
+		return &tls.Config{
+			ServerName:         host,
+			InsecureSkipVerify: true, // #nosec G402 -- MTA-STS testing mode, certificate tested in VerifyConnection without failing handshake (RFC 8461 §3.2)
+			VerifyConnection: func(cs tls.ConnectionState) error {
+				*testCertErr = verifyPeerCert(cs.PeerCertificates, host, roots)
+				return nil
+			},
+		}
+	}
+	return &tls.Config{ServerName: host, RootCAs: roots, InsecureSkipVerify: !stsEnforce} // #nosec G402 -- opportunistic STARTTLS, verification is on when stsEnforce and off only for best-effort delivery
 }
 
 // sendMessage runs the SMTP transaction: envelope, data, and a polite QUIT.

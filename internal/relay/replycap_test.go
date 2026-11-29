@@ -34,7 +34,7 @@ func TestAnEndlessReplyLineIsCut(t *testing.T) {
 
 	w := &Worker{Dialer: func(string) (net.Conn, error) { return client, nil }}
 	done := make(chan error, 1)
-	go func() { done <- w.send("mx.hostile.test", Item{}, false) }()
+	go func() { done <- w.send("mx.hostile.test", Item{}, nil) }()
 	select {
 	case err := <-done:
 		if err == nil {
