@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react"
 import { Filter as FilterIcon, Plus, Pencil, Trash2, X, ArrowUp, ArrowDown, Download, Upload, Play } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { PageHeader } from "@/components/page-header"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
@@ -812,20 +813,12 @@ export function FiltersPage() {
   }
 
   return (
-    <div className="space-y-6 max-w-3xl">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="rounded-full bg-muted p-2">
-            <FilterIcon className="h-5 w-5" />
-          </div>
-          <div>
-            <h2 className="text-2xl font-bold">{t("nav.filters")}</h2>
-            <p className="text-sm text-muted-foreground">
-              {t("filters.description")}
-            </p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
+    <div className="space-y-4">
+      <PageHeader
+        icon={FilterIcon}
+        title={t("nav.filters")}
+        actions={
+          <>
           <input
             ref={importInputRef}
             type="file"
@@ -880,8 +873,9 @@ export function FiltersPage() {
             <Plus className="h-4 w-4 mr-1" />
             {t("filters.newFilter")}
           </Button>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       <FilterList
         loading={loading}
