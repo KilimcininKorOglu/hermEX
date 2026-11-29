@@ -66,7 +66,10 @@ func TestDKIMPanelReportsAFailedKeyRead(t *testing.T) {
 
 	page := wantBody(t, authedGET(t, ts, "/admin/ui/domains/1", session), http.StatusOK, "domain page")
 	panel := wantBody(t, htmxPUT(t, ts, "/admin/ui/domains/1/dkim/enable", session, csrf, url.Values{"enabled": {"1"}}), http.StatusOK, "enable")
-	_, output := dkimOutputFragment(t, ts, "/admin/ui/domains/1/dkim/output?mode=txt", session)
+	codeOut, output := dkimOutputFragment(t, ts, "/admin/ui/domains/1/dkim/output?mode=txt", session)
+	if codeOut != http.StatusOK {
+		t.Fatalf("output fragment status = %d, want 200", codeOut)
+	}
 	for name, body := range map[string]string{"domain page": page, "enable": panel, "output": output} {
 		wantContains(t, body, "DKIM key. The key controls are hidden", name+": the failed read is reported")
 		if strings.Contains(body, "/dkim/generate") || strings.Contains(body, "No DKIM key for this domain") {
@@ -108,9 +111,11 @@ func TestDKIMGenerateRejectsAnInvalidSelector(t *testing.T) {
 	ts := adminServer(t, d)
 	session, csrf := loginCookies(t, ts)
 
-	for _, sel := range []string{
+	badSelectors := []string{
 		"bad selector!", "-lead", "trail-", "a..b", ".a", "a.", "a_b", "../etc", "s\x00x", strings.Repeat("a", 64),
-	} {
+	}
+	for idx := range badSelectors {
+		sel := badSelectors[idx]
 		resp := htmxPOST(t, ts, "/admin/ui/domains/1/dkim/generate", session, csrf, url.Values{"selector": {sel}})
 		wantStatus(t, resp, http.StatusOK, "generate invalid selector "+sel)
 		if d.dkimFound {
@@ -128,7 +133,9 @@ func TestDKIMGenerateAcceptsAValidSelector(t *testing.T) {
 	ts := adminServer(t, d)
 	session, csrf := loginCookies(t, ts)
 
-	for _, sel := range []string{"s-1", "2026.mail", strings.Repeat("a", 63)} {
+	validSelectors := []string{"s-1", "2026.mail", strings.Repeat("a", 63)}
+	for idx := range validSelectors {
+		sel := validSelectors[idx]
 		d.dkimFound = false
 		resp := htmxPOST(t, ts, "/admin/ui/domains/1/dkim/generate", session, csrf, url.Values{"selector": {sel}})
 		wantStatus(t, resp, http.StatusOK, "generate valid selector "+sel)
@@ -173,7 +180,10 @@ func TestDKIMOutputTXTMode(t *testing.T) {
 	d := dkimTestDir()
 	d.dkimFound, d.dkimSelector, d.dkimPublicTXT = true, "hermex", "v=DKIM1; k=rsa; p=AAA"
 	ts := adminServer(t, d)
-	session, _ := loginCookies(t, ts)
+	session, csrf := loginCookies(t, ts)
+	if csrf == "" {
+		t.Fatal("empty csrf")
+	}
 
 	status, body := dkimOutputFragment(t, ts, "/admin/ui/domains/1/dkim/output?mode=txt", session)
 
@@ -190,10 +200,15 @@ func TestDKIMOutputKeyMode(t *testing.T) {
 	d := dkimTestDir()
 	d.dkimFound, d.dkimSelector, d.dkimPublicTXT = true, "hermex", "v=DKIM1; k=rsa; p=AAA"
 	ts := adminServer(t, d)
-	session, _ := loginCookies(t, ts)
+	session, csrf := loginCookies(t, ts)
+	if csrf == "" {
+		t.Fatal("empty csrf")
+	}
 
-	_, body := dkimOutputFragment(t, ts, "/admin/ui/domains/1/dkim/output?mode=key", session)
-
+	code, body := dkimOutputFragment(t, ts, "/admin/ui/domains/1/dkim/output?mode=key", session)
+	if code != http.StatusOK {
+		t.Fatalf("key mode status = %d, want 200", code)
+	}
 	if strings.Contains(body, "v=DKIM1") {
 		t.Errorf("key mode must serve the key alone, without the record tags:\n%s", body)
 	}
@@ -208,10 +223,15 @@ func TestDKIMOutputRecordMode(t *testing.T) {
 	d := dkimTestDir()
 	d.dkimFound, d.dkimSelector, d.dkimPublicTXT = true, "hermex", "v=DKIM1; k=rsa; p=AAA"
 	ts := adminServer(t, d)
-	session, _ := loginCookies(t, ts)
+	session, csrf := loginCookies(t, ts)
+	if csrf == "" {
+		t.Fatal("empty csrf")
+	}
 
-	_, body := dkimOutputFragment(t, ts, "/admin/ui/domains/1/dkim/output?mode=record", session)
-
+	code, body := dkimOutputFragment(t, ts, "/admin/ui/domains/1/dkim/output?mode=record", session)
+	if code != http.StatusOK {
+		t.Fatalf("record mode status = %d, want 200", code)
+	}
 	if !strings.Contains(body, `hermex._domainkey.hermex.test. IN TXT &#34;v=DKIM1; k=rsa; p=AAA&#34;`) {
 		t.Errorf("record mode must serve a zone-file line:\n%s", body)
 	}
@@ -273,7 +293,10 @@ func TestDKIMGenerateNeverShowsThePrivateKey(t *testing.T) {
 	if strings.Contains(body, "PRIVATE KEY") {
 		t.Errorf("the generate response carries the private key:\n%s", body)
 	}
-	_, output := dkimOutputFragment(t, ts, "/admin/ui/domains/1/dkim/output?mode=record", session)
+	codeFrag, output := dkimOutputFragment(t, ts, "/admin/ui/domains/1/dkim/output?mode=record", session)
+	if codeFrag != http.StatusOK {
+		t.Fatalf("output fragment status = %d, want 200", codeFrag)
+	}
 	if strings.Contains(output, "PRIVATE KEY") {
 		t.Errorf("the output fragment carries the private key:\n%s", output)
 	}
@@ -291,4 +314,34 @@ func TestDKIMDelete(t *testing.T) {
 	if d.dkimFound {
 		t.Error("delete must remove the key")
 	}
+}
+
+// TestDKIMKeyRotationEndpoints tests activating and deleting specific DKIM selectors,
+// as well as ensuring proper RBAC enforcement.
+func TestDKIMKeyRotationEndpoints(t *testing.T) {
+	d := dkimTestDir()
+	d.dkimFound, d.dkimSelector, d.dkimPublicTXT, d.dkimEnabled = true, "hermex", "v=DKIM1; k=rsa; p=AAA", true
+	ts := adminServer(t, d)
+	session, csrf := loginCookies(t, ts)
+
+	// Activate selector
+	actResp := htmxPOST(t, ts, "/admin/ui/domains/1/dkim/hermex-2/activate", session, csrf, url.Values{})
+	wantStatus(t, actResp, http.StatusOK, "activate selector")
+	if d.dkimSelector != "hermex-2" {
+		t.Errorf("active selector = %q, want hermex-2", d.dkimSelector)
+	}
+
+	// Delete specific selector
+	delResp := htmxPOST(t, ts, "/admin/ui/domains/1/dkim/hermex-2/delete", session, csrf, url.Values{})
+	wantStatus(t, delResp, http.StatusOK, "delete selector")
+
+	// Domain admin scoping test
+	d.roles = nil
+	d.perms = []directory.Permission{{Name: directory.PermDomainAdmin, Params: "2"}}
+	wantStatus(t, htmxPOST(t, ts, "/admin/ui/domains/1/dkim/hermex/activate", session, csrf, url.Values{}), http.StatusForbidden, "forbidden activate")
+	wantStatus(t, htmxPOST(t, ts, "/admin/ui/domains/1/dkim/hermex/delete", session, csrf, url.Values{}), http.StatusForbidden, "forbidden delete selector")
+
+	d.perms = []directory.Permission{{Name: directory.PermDomainAdmin, Params: "1"}}
+	wantStatus(t, htmxPOST(t, ts, "/admin/ui/domains/1/dkim/hermex/activate", session, csrf, url.Values{}), http.StatusOK, "own activate")
+	wantStatus(t, htmxPOST(t, ts, "/admin/ui/domains/1/dkim/hermex/delete", session, csrf, url.Values{}), http.StatusOK, "own delete selector")
 }

@@ -843,9 +843,35 @@ func (f *fakeDir) SetDKIMEnabled(domain string, enabled bool) error {
 	return nil
 }
 func (f *fakeDir) GetDKIMKeyInfo(domain string) (directory.DKIMKeyInfo, bool, error) {
-	return directory.DKIMKeyInfo{Selector: f.dkimSelector, PublicTXT: f.dkimPublicTXT, Enabled: f.dkimEnabled}, f.dkimFound, f.readErrs["GetDKIMKeyInfo"]
+	return directory.DKIMKeyInfo{Selector: f.dkimSelector, PublicTXT: f.dkimPublicTXT, Enabled: f.dkimEnabled, Active: true}, f.dkimFound, f.readErrs["GetDKIMKeyInfo"]
+}
+func (f *fakeDir) ListDKIMKeys(domain string) ([]directory.DKIMKeyInfo, error) {
+	if f.readErrs["ListDKIMKeys"] != nil {
+		return nil, f.readErrs["ListDKIMKeys"]
+	}
+	if f.readErrs["GetDKIMKeyInfo"] != nil {
+		return nil, f.readErrs["GetDKIMKeyInfo"]
+	}
+	if !f.dkimFound {
+		return nil, nil
+	}
+	return []directory.DKIMKeyInfo{{
+		Selector:  f.dkimSelector,
+		PublicTXT: f.dkimPublicTXT,
+		Enabled:   f.dkimEnabled,
+		Active:    true,
+	}}, nil
+}
+func (f *fakeDir) SetActiveDKIMKey(domain, selector string) error {
+	f.dkimSelector = selector
+	f.dkimEnabled = true
+	return nil
 }
 func (f *fakeDir) DeleteDKIMKey(domain string) error {
+	f.dkimFound = false
+	return nil
+}
+func (f *fakeDir) DeleteDKIMKeySelector(domain, selector string) error {
 	f.dkimFound = false
 	return nil
 }

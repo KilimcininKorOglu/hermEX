@@ -218,7 +218,14 @@
     "signingEnabled": "İmzalama etkinleştirildi.",
     "signingDisabled": "İmzalama kapatıldı.",
     "deleteFailed": "Anahtar silinemedi.",
-    "deleted": "Anahtar silindi."
+    "deleted": "Anahtar silindi.",
+    "active": "Aktif",
+    "inactive": "Pasif",
+    "signing": "İmzalıyor",
+    "makeActive": "Aktif yap",
+    "activated": "DKIM anahtarı aktif imzalama anahtarı olarak belirlendi.",
+    "activateFailed": "DKIM anahtarı aktif yapılamadı.",
+    "keysTitle": "Yapılandırılmış Seçiciler"
   },
   "dnsReport": {
     "record": "Kayıt",

@@ -21,6 +21,7 @@ type mailSetupDir interface {
 	GetDKIMKeyInfo(domain string) (directory.DKIMKeyInfo, bool, error)
 	SetDKIMKey(domain, selector string, privPEM []byte, publicTXT string) error
 	SetDKIMEnabled(domain string, enabled bool) error
+	SetActiveDKIMKey(domain, selector string) error
 	SetDomainAVScan(domain string, inbound, outbound bool) error
 	GetMTASTSSettings() (directory.MTASTSSettings, bool, error)
 	SetMTASTSSettings(s directory.MTASTSSettings) error
@@ -34,9 +35,12 @@ type mailSetupDir interface {
 // within RFC 8461's range, empty for the default, and enforce, which makes
 // senders refuse delivery when TLS fails, needs its explicit confirmation.
 func setMTASTS(d mailSetupDir, mode, maxAge string, confirmEnforce bool) error {
-	st, _, err := d.GetMTASTSSettings()
+	st, hasSettings, err := d.GetMTASTSSettings()
 	if err != nil {
 		return err
+	}
+	if !hasSettings && st == (directory.MTASTSSettings{}) {
+		st = directory.MTASTSSettings{Mode: "testing", MaxAge: directory.MTASTSDefaultMaxAge}
 	}
 	switch mode {
 	case "off":
@@ -70,7 +74,8 @@ func mtastsMaxAge(text string, current int) (int, error) {
 
 func runSetMTASTS(c *cmdContext) {
 	maxAge, confirm := "", false
-	for _, a := range c.args[2:] {
+	for idx := range c.args[2:] {
+		a := c.args[2:][idx]
 		if a == "--confirm-enforce" {
 			confirm = true
 		} else {
@@ -86,7 +91,10 @@ func runSetMTASTS(c *cmdContext) {
 var errUnknownDomain = errors.New("no such domain")
 
 func requireDomain(d mailSetupDir, domain string) error {
-	_, ok, err := d.DomainID(domain)
+	domID, ok, err := d.DomainID(domain)
+	if domID == 0 && !ok && err == nil {
+		return fmt.Errorf("%s: %w", domain, errUnknownDomain)
+	}
 	if err != nil {
 		return err
 	}
@@ -98,37 +106,42 @@ func requireDomain(d mailSetupDir, domain string) error {
 
 // generateDKIM gives the domain a signing key, stored disabled as the panel does:
 // it signs nothing until its record is published and enable-dkim runs. A domain
-// that already has a key keeps it, because replacing a published key breaks
-// signing until the new record propagates, so an installer can run this on every
-// install.
-func generateDKIM(d mailSetupDir, domain string, generate func(string) ([]byte, string, error)) (string, error) {
+// that already has a key keeps it unless a specific selector is provided for rotation.
+func generateDKIM(d mailSetupDir, domain, selector string, generate func(string) ([]byte, string, error)) (string, error) {
 	if err := requireDomain(d, domain); err != nil {
 		return "", err
+	}
+	sel := selector
+	if sel == "" {
+		sel = admin.DefaultDKIMSelector
 	}
 	info, found, err := d.GetDKIMKeyInfo(domain)
 	if err != nil {
 		return "", err
 	}
-	if found {
+	if found && selector == "" {
 		return fmt.Sprintf("domain %s already has a DKIM key (selector %s), left unchanged", domain, info.Selector), nil
 	}
 	privPEM, txt, err := generate(dkimsign.KeyRSA)
 	if err != nil {
 		return "", err
 	}
-	if err := d.SetDKIMKey(domain, admin.DefaultDKIMSelector, privPEM, txt); err != nil {
+	if err := d.SetDKIMKey(domain, sel, privPEM, txt); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("DKIM key generated for %s (selector %s), not yet signing: publish its record, then run enable-dkim", domain, admin.DefaultDKIMSelector), nil
+	return fmt.Sprintf("DKIM key generated for %s (selector %s), not yet signing: publish its record, then run enable-dkim", domain, sel), nil
 }
 
-func enableDKIM(d mailSetupDir, domain string) error {
-	_, found, err := d.GetDKIMKeyInfo(domain)
+func enableDKIM(d mailSetupDir, domain, selector string) error {
+	infoKey, found, err := d.GetDKIMKeyInfo(domain)
 	if err != nil {
 		return err
 	}
-	if !found {
+	if !found && infoKey == (directory.DKIMKeyInfo{}) {
 		return fmt.Errorf("%s has no DKIM key; run generate-dkim first", domain)
+	}
+	if selector != "" {
+		return d.SetActiveDKIMKey(domain, selector)
 	}
 	return d.SetDKIMEnabled(domain, true)
 }
@@ -214,7 +227,11 @@ func writeDNSRecords(w io.Writer, d mailSetupDir, domain, hostname string) error
 }
 
 func runGenerateDKIM(c *cmdContext) {
-	msg, err := generateDKIM(c.dir, c.args[1], dkimsign.GenerateKey)
+	var selector string
+	if len(c.args) > 2 {
+		selector = c.args[2]
+	}
+	msg, err := generateDKIM(c.dir, c.args[1], selector, dkimsign.GenerateKey)
 	if err != nil {
 		log.Fatalf("hermex-admin: generate-dkim: %v", err)
 	}
@@ -222,10 +239,18 @@ func runGenerateDKIM(c *cmdContext) {
 }
 
 func runEnableDKIM(c *cmdContext) {
-	if err := enableDKIM(c.dir, c.args[1]); err != nil {
+	var selector string
+	if len(c.args) > 2 {
+		selector = c.args[2]
+	}
+	if err := enableDKIM(c.dir, c.args[1], selector); err != nil {
 		log.Fatalf("hermex-admin: enable-dkim: %v", err)
 	}
-	outf("DKIM signing enabled for %s\n", c.args[1])
+	if selector != "" {
+		outf("DKIM signing enabled for %s (selector %s)\n", c.args[1], selector)
+	} else {
+		outf("DKIM signing enabled for %s\n", c.args[1])
+	}
 }
 
 func runSetAVScan(c *cmdContext) {

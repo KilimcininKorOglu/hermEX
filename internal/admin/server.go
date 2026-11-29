@@ -184,8 +184,11 @@ type Directory interface {
 	SetDigestSettings(directory.DigestSettings) error
 	SetDKIMKey(domain, selector string, privPEM []byte, publicTXT string) error
 	SetDKIMEnabled(domain string, enabled bool) error
+	SetActiveDKIMKey(domain, selector string) error
 	GetDKIMKeyInfo(domain string) (directory.DKIMKeyInfo, bool, error)
+	ListDKIMKeys(domain string) ([]directory.DKIMKeyInfo, error)
 	DeleteDKIMKey(domain string) error
+	DeleteDKIMKeySelector(domain, selector string) error
 	SetTLSCert(name, certPEM, keyPEM string, notAfter int64) error
 	ListTLSCerts() ([]directory.TLSCertInfo, error)
 	DeleteTLSCert(name string) error
@@ -542,6 +545,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/ui/domains/{domainID}/dkim/generate", s.handleUIDKIMGenerate)
 	mux.HandleFunc("PUT /admin/ui/domains/{domainID}/dkim/enable", s.handleUIDKIMEnable)
 	mux.HandleFunc("POST /admin/ui/domains/{domainID}/dkim/delete", s.handleUIDKIMDelete)
+	mux.HandleFunc("POST /admin/ui/domains/{domainID}/dkim/{selector}/activate", s.handleUIDKIMActivate)
+	mux.HandleFunc("POST /admin/ui/domains/{domainID}/dkim/{selector}/delete", s.handleUIDKIMDeleteSelector)
 	mux.HandleFunc("GET /admin/ui/domains/{domainID}/dkim/output", s.handleUIDKIMOutput)
 	mux.HandleFunc("PUT /admin/ui/domains/{domainID}/catchall", s.handleUISaveDomainCatchAll)
 	mux.HandleFunc("POST /admin/ui/domains/{domainID}/gateway", s.handleUISaveDomainGateway)

@@ -27,20 +27,33 @@ const DefaultDKIMSelector = dkimSelector
 // offer to generate one, which replaces a published key and breaks signing.
 func (s *Server) dkimData(domain string) map[string]any {
 	data := map[string]any{"DKIMHasKey": false}
-	info, found, err := s.dir.GetDKIMKeyInfo(domain)
+	keys, err := s.dir.ListDKIMKeys(domain)
 	if err != nil {
 		data["DKIMError"] = s.notice("dkim.unread", err)
 		return data
 	}
-	if found {
-		recordName := info.Selector + "._domainkey." + domain
+	if len(keys) > 0 {
 		data["DKIMHasKey"] = true
-		data["DKIMSelector"] = info.Selector
-		data["DKIMEnabled"] = info.Enabled
-		data["DKIMPublicTXT"] = info.PublicTXT
+		data["DKIMKeys"] = keys
+		var activeKey directory.DKIMKeyInfo
+		foundActive := false
+		for idx := range keys {
+			if keys[idx].Active {
+				activeKey = keys[idx]
+				foundActive = true
+				break
+			}
+		}
+		if !foundActive {
+			activeKey = keys[0]
+		}
+		recordName := activeKey.Selector + "._domainkey." + domain
+		data["DKIMSelector"] = activeKey.Selector
+		data["DKIMEnabled"] = activeKey.Enabled
+		data["DKIMPublicTXT"] = activeKey.PublicTXT
 		data["DKIMRecordName"] = recordName
 		data["DKIMOutputMode"] = dkimOutputRecord
-		data["DKIMOutput"] = dkimOutput(dkimOutputRecord, recordName, info.PublicTXT)
+		data["DKIMOutput"] = dkimOutput(dkimOutputRecord, recordName, activeKey.PublicTXT)
 	}
 	return data
 }
@@ -224,11 +237,47 @@ func (s *Server) handleUIDKIMOutput(w http.ResponseWriter, r *http.Request) {
 	}
 	data := s.dkimData(dd.Name)
 	mode := r.URL.Query().Get("mode")
-	recordName, _ := data["DKIMRecordName"].(string)
-	publicTXT, _ := data["DKIMPublicTXT"].(string)
+	recordNameVal, hasRec := data["DKIMRecordName"]
+	var recordName string
+	if hasRec && recordNameVal != nil {
+		recordName = recordNameVal.(string)
+	}
+	publicTXTVal, hasTxt := data["DKIMPublicTXT"]
+	var publicTXT string
+	if hasTxt && publicTXTVal != nil {
+		publicTXT = publicTXTVal.(string)
+	}
 	data["DKIMOutputMode"] = mode
 	data["DKIMOutput"] = dkimOutput(mode, recordName, publicTXT)
 	s.render(w, r, "dkim-output", data)
+}
+
+// handleUIDKIMActivate designates a selector as the active signing key for the domain.
+func (s *Server) handleUIDKIMActivate(w http.ResponseWriter, r *http.Request) {
+	dd, ok := s.dkimDomainWrite(w, r)
+	if !ok {
+		return
+	}
+	selector := r.PathValue("selector")
+	if err := s.dir.SetActiveDKIMKey(dd.Name, selector); err != nil {
+		s.dkimPanel(w, r, dd, s.failNotice("dkim.activateFailed", err))
+		return
+	}
+	s.dkimPanel(w, r, dd, okNotice("dkim.activated"))
+}
+
+// handleUIDKIMDeleteSelector removes a specific selector key for the domain.
+func (s *Server) handleUIDKIMDeleteSelector(w http.ResponseWriter, r *http.Request) {
+	dd, ok := s.dkimDomainWrite(w, r)
+	if !ok {
+		return
+	}
+	selector := r.PathValue("selector")
+	if err := s.dir.DeleteDKIMKeySelector(dd.Name, selector); err != nil {
+		s.dkimPanel(w, r, dd, s.failNotice("dkim.deleteFailed", err))
+		return
+	}
+	s.dkimPanel(w, r, dd, okNotice("dkim.deleted"))
 }
 
 // handleUIDKIMEnable turns outbound signing on or off for the domain. Enabling is a

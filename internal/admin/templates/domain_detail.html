@@ -304,6 +304,32 @@
 {{if .DKIMError}}<p class="error">{{t .DKIMError}}</p>
 {{else if .DKIMHasKey}}
 <p>{{t "dkim.status"}} {{if .DKIMEnabled}}<span class="status status-ok"><strong>{{t "dkim.enabled"}}</strong></span>{{else}}<span class="status status-warn"><strong>{{t "dkim.notSigning"}}</strong></span>{{end}} ({{t "dkim.selector"}} <code>{{.DKIMSelector}}</code>).</p>
+{{if .DKIMKeys}}
+<table class="grid">
+<thead><tr><th>{{t "dkim.selectorLabel"}}</th><th>{{t "dnsReport.status"}}</th><th></th></tr></thead>
+<tbody>
+{{range .DKIMKeys}}
+<tr>
+<td><code>{{.Selector}}</code></td>
+<td>
+{{if .Active}}<span class="status status-ok"><strong>{{t "dkim.active"}}</strong></span>{{else}}<span class="status status-warn">{{t "dkim.inactive"}}</span>{{end}}
+{{if .Enabled}}<span class="badge">{{t "dkim.signing"}}</span>{{end}}
+</td>
+<td class="actions">
+{{if not .Active}}
+<form style="display:inline" hx-post="/admin/ui/domains/{{$.Domain.ID}}/dkim/{{.Selector}}/activate" hx-target="#dkim-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="secondary">{{t "dkim.makeActive"}}</button>
+</form>
+{{end}}
+<form style="display:inline" hx-post="/admin/ui/domains/{{$.Domain.ID}}/dkim/{{.Selector}}/delete" hx-target="#dkim-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="danger" hx-confirm="{{t "dkim.confirmDelete"}}">{{t "dkim.delete"}}</button>
+</form>
+</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{end}}
 <form>
 <label>{{t "dkim.publishAs"}}
 <select name="mode" hx-get="/admin/ui/domains/{{.Domain.ID}}/dkim/output" hx-target="#dkim-output" hx-swap="outerHTML">
@@ -319,11 +345,8 @@
 </form>
 <form class="create-form" hx-post="/admin/ui/domains/{{.Domain.ID}}/dkim/generate" hx-target="#dkim-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <label>{{t "dkim.keyType"}} <select name="keytype"><option value="rsa">rsa</option><option value="ed25519">ed25519</option></select></label>
-<label>{{t "dkim.selectorLabel"}} <input type="text" name="selector" value="{{.DKIMSelector}}" placeholder="hermex"></label>
-<button type="submit" class="secondary" hx-confirm="{{t "dkim.confirmRegenerate"}}">{{t "dkim.regenerate"}}</button>
-</form>
-<form hx-post="/admin/ui/domains/{{.Domain.ID}}/dkim/delete" hx-target="#dkim-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
-<button type="submit" class="danger" hx-confirm="{{t "dkim.confirmDelete"}}">{{t "dkim.delete"}}</button>
+<label>{{t "dkim.selectorLabel"}} <input type="text" name="selector" placeholder="hermex-2"></label>
+<button type="submit" class="secondary">{{t "dkim.generate"}}</button>
 </form>
 {{else}}
 <p>{{t "dkim.noKey"}}</p>

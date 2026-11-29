@@ -218,7 +218,14 @@
     "signingEnabled": "Signing enabled.",
     "signingDisabled": "Signing disabled.",
     "deleteFailed": "Could not delete the key.",
-    "deleted": "Key deleted."
+    "deleted": "Key deleted.",
+    "active": "Active",
+    "inactive": "Inactive",
+    "signing": "Signing",
+    "makeActive": "Make active",
+    "activated": "DKIM key designated as active signing key.",
+    "activateFailed": "Could not activate DKIM key.",
+    "keysTitle": "Configured Selectors"
   },
   "dnsReport": {
     "record": "Record",

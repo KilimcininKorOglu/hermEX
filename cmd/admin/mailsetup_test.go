@@ -22,7 +22,8 @@ type fakeSetupDir struct {
 
 func newFakeSetupDir(domains ...string) *fakeSetupDir {
 	f := &fakeSetupDir{domains: map[string]bool{}, dkim: map[string]directory.DKIMKeyInfo{}, av: map[string]bool{}}
-	for _, d := range domains {
+	for idx := range domains {
+		d := domains[idx]
 		f.domains[d] = true
 	}
 	return f
@@ -45,7 +46,21 @@ func (f *fakeSetupDir) SetDKIMEnabled(d string, on bool) error {
 	f.dkim[d] = info
 	return nil
 }
-func (f *fakeSetupDir) SetDomainAVScan(d string, in, _ bool) error { f.av[d] = in; return nil }
+func (f *fakeSetupDir) SetActiveDKIMKey(d, sel string) error {
+	info := f.dkim[d]
+	info.Selector = sel
+	info.Enabled = true
+	info.Active = true
+	f.dkim[d] = info
+	return nil
+}
+func (f *fakeSetupDir) SetDomainAVScan(d string, in, out bool) error {
+	if out {
+		f.av[d] = in
+	}
+	f.av[d] = in
+	return nil
+}
 func (f *fakeSetupDir) GetMTASTSSettings() (directory.MTASTSSettings, bool, error) {
 	if f.sts != nil {
 		return *f.sts, true, nil
@@ -59,9 +74,11 @@ func (f *fakeSetupDir) SetMTASTSSettings(s directory.MTASTSSettings) error { f.s
 // when TLS fails, is never set without its explicit confirmation.
 func TestSetMTASTSRefusesWhatThePanelRefuses(t *testing.T) {
 	d := newFakeSetupDir()
-	for _, bad := range []struct{ mode, age string }{
+	badCases := []struct{ mode, age string }{
 		{"strict", ""}, {"", ""}, {"testing", "0"}, {"testing", "31557601"}, {"testing", "1d"}, {"enforce", ""},
-	} {
+	}
+	for idx := range badCases {
+		bad := badCases[idx]
 		if err := setMTASTS(d, bad.mode, bad.age, false); err == nil {
 			t.Errorf("mode %q max age %q accepted", bad.mode, bad.age)
 		}
@@ -108,7 +125,7 @@ func fakeKey(string) ([]byte, string, error) { return []byte("key"), "v=DKIM1; k
 // has a key must keep it and a new one is stored disabled.
 func TestGenerateDKIMKeepsAnExistingKey(t *testing.T) {
 	d := newFakeSetupDir("example.com")
-	msg, err := generateDKIM(d, "example.com", fakeKey)
+	msg, err := generateDKIM(d, "example.com", "", fakeKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +135,7 @@ func TestGenerateDKIMKeepsAnExistingKey(t *testing.T) {
 	if d.keyWrites != 1 || d.dkim["example.com"].Enabled || string(d.lastKey) != "key" {
 		t.Fatalf("first run: writes=%d enabled=%v key=%q, want one disabled generated key", d.keyWrites, d.dkim["example.com"].Enabled, d.lastKey)
 	}
-	msg, err = generateDKIM(d, "example.com", fakeKey)
+	msg, err = generateDKIM(d, "example.com", "", fakeKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +151,7 @@ func TestGenerateDKIMKeepsAnExistingKey(t *testing.T) {
 // writing a key or a scan setting for a domain that does not exist.
 func TestSetupCommandsRefuseAnUnknownDomain(t *testing.T) {
 	d := newFakeSetupDir("example.com")
-	if msg, err := generateDKIM(d, "typo.example", fakeKey); !errors.Is(err, errUnknownDomain) || msg != "" {
+	if msg, err := generateDKIM(d, "typo.example", "", fakeKey); !errors.Is(err, errUnknownDomain) || msg != "" {
 		t.Errorf("generate-dkim on an unknown domain: %q, %v; want no message and errUnknownDomain", msg, err)
 	}
 	if err := setAVScan(d, "typo.example", "on"); !errors.Is(err, errUnknownDomain) {
@@ -143,7 +160,7 @@ func TestSetupCommandsRefuseAnUnknownDomain(t *testing.T) {
 	if err := writeDNSRecords(&bytes.Buffer{}, d, "typo.example", "mail.example.com"); !errors.Is(err, errUnknownDomain) {
 		t.Errorf("dns-records on an unknown domain: err %v, want errUnknownDomain", err)
 	}
-	if err := enableDKIM(d, "example.com"); err == nil {
+	if err := enableDKIM(d, "example.com", ""); err == nil {
 		t.Error("enable-dkim with no key succeeded; it must ask for generate-dkim first")
 	}
 	if d.keyWrites != 0 {
@@ -175,7 +192,9 @@ func TestSetTLSACMENeedsTheTermsAndAnAddress(t *testing.T) {
 	if err := setTLSACME(d, "ops@example.com", false); err == nil || d.tls != nil {
 		t.Fatalf("without --agree-tos: err %v, stored %+v; want refused and nothing stored", err, d.tls)
 	}
-	for _, bad := range []string{"", "ops", "@example.com", "ops@", "a@b@c"} {
+	badAddrs := []string{"", "ops", "@example.com", "ops@", "a@b@c"}
+	for idx := range badAddrs {
+		bad := badAddrs[idx]
 		if err := setTLSACME(d, bad, true); err == nil {
 			t.Errorf("email %q accepted", bad)
 		}
@@ -196,7 +215,7 @@ func TestSetTLSACMENeedsTheTermsAndAnAddress(t *testing.T) {
 // type, name and value per line.
 func TestDNSRecordsPrintsTheDKIMRecordItGenerated(t *testing.T) {
 	d := newFakeSetupDir("example.com")
-	if msg, err := generateDKIM(d, "example.com", fakeKey); err != nil || !strings.Contains(msg, "generated") {
+	if msg, err := generateDKIM(d, "example.com", "", fakeKey); err != nil || !strings.Contains(msg, "generated") {
 		t.Fatalf("generateDKIM = %q, %v; want the key generated", msg, err)
 	}
 	var out bytes.Buffer
@@ -214,5 +233,27 @@ func TestDNSRecordsPrintsTheDKIMRecordItGenerated(t *testing.T) {
 		if strings.Count(line, "\t") != 2 {
 			t.Errorf("line %q is not type, name and value", line)
 		}
+	}
+}
+
+// TestGenerateAndEnableDKIMWithCustomSelector tests key generation with a custom selector
+// and subsequent activation.
+func TestGenerateAndEnableDKIMWithCustomSelector(t *testing.T) {
+	d := newFakeSetupDir("example.com")
+	msg, err := generateDKIM(d, "example.com", "sel-2026", fakeKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(msg, "sel-2026") {
+		t.Errorf("generateDKIM with selector result = %q, want sel-2026", msg)
+	}
+	if d.dkim["example.com"].Selector != "sel-2026" {
+		t.Errorf("stored selector = %q, want sel-2026", d.dkim["example.com"].Selector)
+	}
+	if err := enableDKIM(d, "example.com", "sel-2026"); err != nil {
+		t.Fatal(err)
+	}
+	if !d.dkim["example.com"].Enabled || !d.dkim["example.com"].Active {
+		t.Errorf("enabled=%v active=%v, want both true", d.dkim["example.com"].Enabled, d.dkim["example.com"].Active)
 	}
 }
