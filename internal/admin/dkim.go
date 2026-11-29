@@ -153,14 +153,32 @@ func (s *Server) dkimDomain(w http.ResponseWriter, r *http.Request) (directory.D
 	return dd, true
 }
 
+func (s *Server) dkimDomainWrite(w http.ResponseWriter, r *http.Request) (directory.DomainDetail, bool) {
+	cl, ok := s.uiClaims(r)
+	if !ok {
+		http.Error(w, "session expired", http.StatusUnauthorized)
+		return directory.DomainDetail{}, false
+	}
+	if !validCSRF(r) {
+		http.Error(w, "missing or invalid CSRF token", http.StatusForbidden)
+		return directory.DomainDetail{}, false
+	}
+	dd, ok := s.dkimDomain(w, r)
+	if !ok {
+		return directory.DomainDetail{}, false
+	}
+	if !domainWriteAllowed(s.adminPerms(cl.UserID), dd.ID) {
+		http.Error(w, "forbidden: requires write access to this domain", http.StatusForbidden)
+		return directory.DomainDetail{}, false
+	}
+	return dd, true
+}
+
 // handleUIDKIMGenerate mints a fresh signing key for the domain, stored DISABLED, and
 // shows the DNS record to publish. Generating never starts signing, the operator
 // publishes the record, then enables it as a separate step.
 func (s *Server) handleUIDKIMGenerate(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.uiAuthorized(w, r); !ok {
-		return
-	}
-	dd, ok := s.dkimDomain(w, r)
+	dd, ok := s.dkimDomainWrite(w, r)
 	if !ok {
 		return
 	}
@@ -191,11 +209,17 @@ func (s *Server) handleUIDKIMGenerate(w http.ResponseWriter, r *http.Request) {
 // rather than a mutation and carries no CSRF token; the private key never enters the
 // response.
 func (s *Server) handleUIDKIMOutput(w http.ResponseWriter, r *http.Request) {
-	if !s.uiRequireSystemPage(w, r) {
+	cl, ok := s.uiClaims(r)
+	if !ok {
+		http.Redirect(w, r, "/admin/ui/login", http.StatusSeeOther)
 		return
 	}
 	dd, ok := s.dkimDomain(w, r)
 	if !ok {
+		return
+	}
+	if !domainReadAllowed(s.adminPerms(cl.UserID), dd.ID) {
+		http.Error(w, "forbidden: requires read access to this domain", http.StatusForbidden)
 		return
 	}
 	data := s.dkimData(dd.Name)
@@ -210,10 +234,7 @@ func (s *Server) handleUIDKIMOutput(w http.ResponseWriter, r *http.Request) {
 // handleUIDKIMEnable turns outbound signing on or off for the domain. Enabling is a
 // deliberate step taken only after the DNS record is published.
 func (s *Server) handleUIDKIMEnable(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.uiAuthorized(w, r); !ok {
-		return
-	}
-	dd, ok := s.dkimDomain(w, r)
+	dd, ok := s.dkimDomainWrite(w, r)
 	if !ok {
 		return
 	}
@@ -231,10 +252,7 @@ func (s *Server) handleUIDKIMEnable(w http.ResponseWriter, r *http.Request) {
 
 // handleUIDKIMDelete removes the domain's signing key, stopping signing.
 func (s *Server) handleUIDKIMDelete(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.uiAuthorized(w, r); !ok {
-		return
-	}
-	dd, ok := s.dkimDomain(w, r)
+	dd, ok := s.dkimDomainWrite(w, r)
 	if !ok {
 		return
 	}

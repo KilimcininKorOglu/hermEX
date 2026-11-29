@@ -236,24 +236,29 @@ func TestDKIMEnableThenDisable(t *testing.T) {
 	}
 }
 
-// TestDKIMNeedsASystemAdmin proves a domain administrator, even over every domain,
-// can neither read, generate, toggle nor delete a DKIM key: the key signs mail as
-// the domain, so replacing or deleting it breaks or hijacks the domain's signature.
-func TestDKIMNeedsASystemAdmin(t *testing.T) {
+// TestDomainAdminDKIMScopedAccess proves a domain admin can manage DKIM for its
+// own domain (read, generate, toggle, delete) but is refused with 403 Forbidden
+// for another domain's DKIM key.
+func TestDomainAdminDKIMScopedAccess(t *testing.T) {
 	d := dkimTestDir()
 	d.roles = nil
-	d.perms = []directory.Permission{{Name: directory.PermDomainAdmin, Params: "*"}}
+	d.perms = []directory.Permission{{Name: directory.PermDomainAdmin, Params: "2"}}
 	d.dkimFound, d.dkimSelector, d.dkimPublicTXT = true, "hermex", "v=DKIM1; k=rsa; p=AAA"
 	ts := adminServer(t, d)
 	session, csrf := loginCookies(t, ts)
 
-	wantStatus(t, htmxPOST(t, ts, "/admin/ui/domains/1/dkim/generate", session, csrf, url.Values{"selector": {"evil"}}), http.StatusForbidden, "generate")
-	wantStatus(t, htmxPUT(t, ts, "/admin/ui/domains/1/dkim/enable", session, csrf, url.Values{"enabled": {"1"}}), http.StatusForbidden, "enable")
-	wantStatus(t, htmxPOST(t, ts, "/admin/ui/domains/1/dkim/delete", session, csrf, url.Values{}), http.StatusForbidden, "delete")
-	wantStatus(t, authedGET(t, ts, "/admin/ui/domains/1/dkim/output?mode=txt", session), http.StatusForbidden, "output")
-	if !d.dkimFound || d.dkimSelector != "hermex" || d.dkimEnabled {
-		t.Errorf("a domain admin changed the key: found=%v selector=%q enabled=%v", d.dkimFound, d.dkimSelector, d.dkimEnabled)
-	}
+	// Admin of domain 2 trying to manage domain 1: forbidden
+	wantStatus(t, htmxPOST(t, ts, "/admin/ui/domains/1/dkim/generate", session, csrf, url.Values{"selector": {"evil"}}), http.StatusForbidden, "forbidden generate")
+	wantStatus(t, htmxPUT(t, ts, "/admin/ui/domains/1/dkim/enable", session, csrf, url.Values{"enabled": {"1"}}), http.StatusForbidden, "forbidden enable")
+	wantStatus(t, htmxPOST(t, ts, "/admin/ui/domains/1/dkim/delete", session, csrf, url.Values{}), http.StatusForbidden, "forbidden delete")
+	wantStatus(t, authedGET(t, ts, "/admin/ui/domains/1/dkim/output?mode=txt", session), http.StatusForbidden, "forbidden output")
+
+	// Admin of domain 1: allowed
+	d.perms = []directory.Permission{{Name: directory.PermDomainAdmin, Params: "1"}}
+	wantStatus(t, authedGET(t, ts, "/admin/ui/domains/1/dkim/output?mode=txt", session), http.StatusOK, "own output")
+	wantStatus(t, htmxPUT(t, ts, "/admin/ui/domains/1/dkim/enable", session, csrf, url.Values{"enabled": {"1"}}), http.StatusOK, "own enable")
+	wantStatus(t, htmxPOST(t, ts, "/admin/ui/domains/1/dkim/generate", session, csrf, url.Values{"selector": {"sel1"}}), http.StatusOK, "own generate")
+	wantStatus(t, htmxPOST(t, ts, "/admin/ui/domains/1/dkim/delete", session, csrf, url.Values{}), http.StatusOK, "own delete")
 }
 
 // TestDKIMGenerateNeverShowsThePrivateKey proves the generate response carries the
