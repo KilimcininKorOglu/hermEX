@@ -10,31 +10,47 @@ import (
 	"time"
 )
 
-// dnsResolver is the lookup surface the DNS health check needs; *net.Resolver
+// DNSResolver is the lookup surface the DNS health check needs; *net.Resolver
 // satisfies it, and tests inject a scripted resolver. Each method takes a context
 // so the check can be bounded by a timeout.
-type dnsResolver interface {
+type DNSResolver interface {
 	LookupMX(ctx context.Context, name string) ([]*net.MX, error)
 	LookupTXT(ctx context.Context, name string) ([]string, error)
 	LookupHost(ctx context.Context, host string) ([]string, error)
 	LookupSRV(ctx context.Context, service, proto, name string) (string, []*net.SRV, error)
 }
 
-// dnsCheckItem is one resolved record class: whether it was found and a short
+type dnsResolver = DNSResolver
+
+// DNSCheckItem is one resolved record class: whether it was found and a short
 // human detail (the resolved value, or why it is missing). Failed marks a lookup
 // the resolver could not answer (a timeout or a server failure), which says
 // nothing about whether the record exists and so is never reported as missing.
-type dnsCheckItem struct {
+type DNSCheckItem struct {
 	Label  string `json:"label"`
 	OK     bool   `json:"ok"`
 	Failed bool   `json:"failed,omitempty"`
 	Detail string `json:"detail"`
 }
 
-// dnsReport is the result of a domain's DNS health check.
-type dnsReport struct {
+type dnsCheckItem = DNSCheckItem
+
+// DNSReport is the result of a domain's DNS health check.
+type DNSReport struct {
 	Domain string         `json:"domain"`
-	Items  []dnsCheckItem `json:"items"`
+	Items  []DNSCheckItem `json:"items"`
+}
+
+type dnsReport = DNSReport
+
+// CheckDomainDNS resolves the mail-relevant DNS records for a domain and reports
+// what was found. It is a read-only diagnostic over the supplied resolver, it
+// reports the live records rather than comparing against an expected target, so
+// every result reflects real DNS state. selector is the domain's stored DKIM selector,
+// so the check queries the name the domain's own key publishes under. stsEnabled
+// instructs the check to query MTA-STS and TLS-RPT records when MTA-STS is active.
+func CheckDomainDNS(ctx context.Context, r DNSResolver, domain, hostname, selector string, stsEnabled bool) DNSReport {
+	return checkDomainDNS(ctx, r, domain, hostname, selector, stsEnabled)
 }
 
 // checkDomainDNS resolves the mail-relevant DNS records for a domain and reports

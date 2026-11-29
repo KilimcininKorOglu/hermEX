@@ -1,0 +1,126 @@
+package main
+
+import (
+	"log"
+	"strconv"
+	"strings"
+)
+
+var orgCommands = []command{
+	{
+		name:    "list-orgs",
+		note:    "list multi-tenant organizations with domain counts",
+		minArgs: 0, maxArgs: 0,
+		run: runListOrgs,
+	},
+	{
+		name:    "create-org",
+		args:    "<name> [description]",
+		note:    "create a new organization",
+		minArgs: 2, maxArgs: 3,
+		run: runCreateOrg,
+	},
+	{
+		name:    "delete-org",
+		args:    "<org-id>",
+		note:    "delete an organization and detach its domains",
+		minArgs: 2, maxArgs: 2,
+		run: runDeleteOrg,
+	},
+	{
+		name:    "attach-org-domain",
+		args:    "<org-id> <domain>",
+		note:    "assign a domain to an organization",
+		minArgs: 3, maxArgs: 3,
+		run: runAttachOrgDomain,
+	},
+	{
+		name:    "detach-org-domain",
+		args:    "<domain>",
+		note:    "detach a domain from its organization (set org_id to 0)",
+		minArgs: 2, maxArgs: 2,
+		run: runDetachOrgDomain,
+	},
+}
+
+func init() {
+	commands = append(commands, orgCommands...)
+}
+
+func runListOrgs(c *cmdContext) {
+	orgs, err := c.dir.ListOrgs()
+	if err != nil {
+		log.Fatalf("hermex-admin: list-orgs: %v", err)
+	}
+	if len(orgs) == 0 {
+		outln("no organizations defined")
+		return
+	}
+	outf("%-8s %-25s %-10s %s\n", "ID", "NAME", "DOMAINS", "DESCRIPTION")
+	for idx := range orgs {
+		org := orgs[idx]
+		outf("%-8d %-25s %-10d %s\n", org.ID, org.Name, org.DomainCount, org.Description)
+	}
+}
+
+func runCreateOrg(c *cmdContext) {
+	name := strings.TrimSpace(c.args[1])
+	desc := ""
+	if len(c.args) > 2 {
+		desc = strings.TrimSpace(c.args[2])
+	}
+	id, err := c.dir.CreateOrg(name, desc)
+	if err != nil {
+		log.Fatalf("hermex-admin: create-org: %v", err)
+	}
+	outf("organization %q created with id %d\n", name, id)
+}
+
+func runDeleteOrg(c *cmdContext) {
+	id, err := strconv.ParseInt(c.args[1], 10, 64)
+	if err != nil || id <= 0 {
+		log.Fatalf("hermex-admin: delete-org: invalid org-id %q", c.args[1])
+	}
+	deleted, err := c.dir.DeleteOrg(id)
+	if err != nil {
+		log.Fatalf("hermex-admin: delete-org: %v", err)
+	}
+	if !deleted {
+		log.Fatalf("hermex-admin: delete-org: organization %d not found", id)
+	}
+	outf("organization %d deleted (domains detached)\n", id)
+}
+
+func runAttachOrgDomain(c *cmdContext) {
+	orgID, err := strconv.ParseInt(c.args[1], 10, 64)
+	if err != nil || orgID <= 0 {
+		log.Fatalf("hermex-admin: attach-org-domain: invalid org-id %q", c.args[1])
+	}
+	domainID, err := resolveDomainID(c.dir, c.args[2])
+	if err != nil {
+		log.Fatalf("hermex-admin: attach-org-domain: resolve domain: %v", err)
+	}
+	attached, err := c.dir.AssignDomainToOrg(domainID, orgID)
+	if err != nil {
+		log.Fatalf("hermex-admin: attach-org-domain: %v", err)
+	}
+	if !attached {
+		log.Fatalf("hermex-admin: attach-org-domain: domain %d not found", domainID)
+	}
+	outf("domain %s attached to organization %d\n", c.args[2], orgID)
+}
+
+func runDetachOrgDomain(c *cmdContext) {
+	domainID, err := resolveDomainID(c.dir, c.args[1])
+	if err != nil {
+		log.Fatalf("hermex-admin: detach-org-domain: resolve domain: %v", err)
+	}
+	detached, err := c.dir.AssignDomainToOrg(domainID, 0)
+	if err != nil {
+		log.Fatalf("hermex-admin: detach-org-domain: %v", err)
+	}
+	if !detached {
+		log.Fatalf("hermex-admin: detach-org-domain: domain %d not found", domainID)
+	}
+	outf("domain %s detached from its organization\n", c.args[1])
+}

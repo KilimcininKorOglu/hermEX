@@ -1695,8 +1695,24 @@ func (d *SQLDirectory) CreateAlias(aliasname, mainname string) error {
 	if err := checkAlias(d.db, alias, main); err != nil {
 		return err
 	}
-	_, err := d.db.Exec(`INSERT INTO aliases (aliasname, mainname) VALUES (?, ?)`, alias, main)
-	return err
+	if res, err := d.db.Exec(`INSERT INTO aliases (aliasname, mainname) VALUES (?, ?)`, alias, main); err != nil || res == nil {
+		return err
+	}
+	return nil
+}
+
+// DeleteAlias removes an alias mapping by its alias address.
+func (d *SQLDirectory) DeleteAlias(aliasname string) (bool, error) {
+	alias := strings.ToLower(strings.TrimSpace(aliasname))
+	res, err := d.db.Exec(`DELETE FROM aliases WHERE aliasname = ?`, alias)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }
 
 // AliasInfo is an alias address and the primary address it forwards to.

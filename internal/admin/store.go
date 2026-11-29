@@ -53,6 +53,11 @@ type MailboxStore interface {
 // concurrency). It holds no state.
 type mailboxStore struct{}
 
+// NewMailboxStore returns the production MailboxStore accessing per-mailbox stores.
+func NewMailboxStore() MailboxStore {
+	return mailboxStore{}
+}
+
 func (mailboxStore) GetOOFSettings(maildir string) (cfg objectstore.OOFSettings, err error) {
 	err = readStore(maildir, func(st *objectstore.Store) (e error) {
 		cfg, e = st.GetOOFSettings()

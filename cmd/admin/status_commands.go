@@ -1,0 +1,236 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"hermex/internal/directory"
+	"hermex/internal/logging"
+)
+
+var statusCommands = []command{
+	{
+		name:    "status",
+		note:    "probe live daemon health endpoints and show service status",
+		minArgs: 0, maxArgs: 0,
+		run: runStatus,
+	},
+	{
+		name:    "tail-logs",
+		args:    "[options]...",
+		note:    "query recent central MongoDB logs: --subsystem, --event, --limit",
+		minArgs: 1, maxArgs: 0,
+		run: runTailLogs,
+	},
+	{
+		name:    "list-mail-reports",
+		args:    "[options]...",
+		note:    "list DMARC and TLS aggregate / failure reports: --kind, --domain, --limit",
+		minArgs: 1, maxArgs: 0,
+		run: runListMailReports,
+	},
+}
+
+func init() {
+	commands = append(commands, statusCommands...)
+}
+
+type daemonHealthStatus struct {
+	Version string            `json:"version"`
+	Uptime  int64             `json:"uptime_seconds"`
+	OK      bool              `json:"ok"`
+	Checks  map[string]string `json:"checks"`
+}
+
+func formatUptime(sec int64) string {
+	if sec < 60 {
+		return fmt.Sprintf("%ds", sec)
+	}
+	if sec < 3600 {
+		return fmt.Sprintf("%dm %ds", sec/60, sec%60)
+	}
+	return fmt.Sprintf("%dh %dm", sec/3600, (sec%3600)/60)
+}
+
+func probeTarget(client *http.Client, target directory.HealthTarget) (status, latency, version, uptime, errMsg string) {
+	start := time.Now()
+	resp, err := client.Get(target.URL)
+	lat := time.Since(start).Milliseconds()
+	latency = fmt.Sprintf("%dms", lat)
+	if err != nil {
+		return "Down", latency, "-", "-", err.Error()
+	}
+	defer closeLogged("health response", resp.Body)
+	var hs daemonHealthStatus
+	if decErr := json.NewDecoder(resp.Body).Decode(&hs); decErr != nil {
+		return "Degraded", latency, "-", "-", fmt.Sprintf("HTTP %d (invalid JSON)", resp.StatusCode)
+	}
+	st := "Up"
+	if resp.StatusCode != http.StatusOK || !hs.OK {
+		st = "Degraded"
+	}
+	return st, latency, hs.Version, formatUptime(hs.Uptime), ""
+}
+
+func runStatus(c *cmdContext) {
+	targets, err := c.dir.ListHealthTargets()
+	if err != nil {
+		log.Fatalf("hermex-admin: status: %v", err)
+	}
+	if len(targets) == 0 {
+		outln("no health targets configured in directory")
+		return
+	}
+	client := &http.Client{Timeout: 3 * time.Second}
+	outf("%-15s %-10s %-10s %-15s %-12s %s\n", "TARGET", "STATUS", "LATENCY", "VERSION", "UPTIME", "URL")
+	for idx := range targets {
+		t := targets[idx]
+		st, lat, ver, upt, reason := probeTarget(client, t)
+		if reason != "" {
+			outf("%-15s %-10s %-10s %-15s %-12s %s (%s)\n", t.Name, st, lat, ver, upt, t.URL, reason)
+		} else {
+			outf("%-15s %-10s %-10s %-15s %-12s %s\n", t.Name, st, lat, ver, upt, t.URL)
+		}
+	}
+}
+
+func parseTailLogsFlags(args []string, sub, event *string, limit *int64) {
+	for idx := range args {
+		a := args[idx]
+		switch {
+		case strings.HasPrefix(a, "--subsystem="):
+			*sub = strings.TrimPrefix(a, "--subsystem=")
+		case strings.HasPrefix(a, "--event="):
+			*event = strings.TrimPrefix(a, "--event=")
+		case strings.HasPrefix(a, "--limit="):
+			if n, err := strconv.ParseInt(strings.TrimPrefix(a, "--limit="), 10, 64); err == nil && n > 0 {
+				*limit = n
+			}
+		}
+	}
+}
+
+func runTailLogs(c *cmdContext) {
+	if c.cfg.MongoURI == "" {
+		log.Fatal("hermex-admin: tail-logs: MongoDB log URI not configured in config")
+	}
+	subsystem := ""
+	event := ""
+	limit := int64(50)
+	if len(c.args) > 1 {
+		parseTailLogsFlags(c.args[1:], &subsystem, &event, &limit)
+	}
+	reader, err := logging.NewReader(c.cfg.MongoURI, c.cfg.LogDatabase)
+	if err != nil {
+		log.Fatalf("hermex-admin: tail-logs: connect to mongo: %v", err)
+	}
+	defer closeLogged("log reader", reader)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var entries []logging.LogEntry
+	if event != "" {
+		entries, err = reader.RecentByEvent(ctx, event, limit)
+	} else {
+		entries, err = reader.Recent(ctx, subsystem, limit)
+	}
+	if err != nil {
+		log.Fatalf("hermex-admin: tail-logs: fetch logs: %v", err)
+	}
+	if len(entries) == 0 {
+		outln("no log entries matched filter")
+		return
+	}
+	outf("%-20s %-10s %-10s %-25s %-20s %s\n", "TIME (UTC)", "SUBSYSTEM", "LEVEL", "EVENT", "USER", "ERROR/DETAILS")
+	for idx := range entries {
+		e := entries[idx]
+		outf("%-20s %-10s %-10s %-25s %-20s %s\n",
+			e.Time.UTC().Format("2006-01-02 15:04:05"),
+			e.Subsystem, e.Level, e.Name, e.User, e.Err)
+	}
+}
+
+func parseMailReportsFlags(args []string, kind, domain *string, limit *int) {
+	for idx := range args {
+		a := args[idx]
+		switch {
+		case strings.HasPrefix(a, "--kind="):
+			*kind = strings.ToLower(strings.TrimPrefix(a, "--kind="))
+		case strings.HasPrefix(a, "--domain="):
+			*domain = strings.TrimPrefix(a, "--domain=")
+		case strings.HasPrefix(a, "--limit="):
+			if n, err := strconv.Atoi(strings.TrimPrefix(a, "--limit=")); err == nil && n > 0 {
+				*limit = n
+			}
+		}
+	}
+}
+
+func printReportListings(kind string, reps []directory.ReportListing) {
+	if len(reps) == 0 {
+		outf("no %s reports found\n", kind)
+		return
+	}
+	outf("%-8s %-20s %-20s %-25s %-10s %s\n", "ID", "DOMAIN", "REPORTER", "REPORT-ID", "TOTAL", "FAILED")
+	for idx := range reps {
+		r := reps[idx]
+		outf("%-8d %-20s %-20s %-25s %-10d %d\n", r.ID, r.Domain, r.OrgName, r.ReportID, r.Total, r.Failed)
+	}
+}
+
+func printDMARCFailures(fails []directory.DMARCFailure) {
+	if len(fails) == 0 {
+		outln("no DMARC failure reports found")
+		return
+	}
+	outf("%-8s %-20s %-18s %-25s %-20s %s\n", "ID", "DOMAIN", "SOURCE IP", "AUTH FAILURE", "MAIL FROM", "DKIM DOMAIN")
+	for idx := range fails {
+		f := fails[idx]
+		outf("%-8d %-20s %-18s %-25s %-20s %s\n", f.ID, f.Domain, f.SourceIP, f.AuthFailure, f.OriginalMailFrom, f.DKIMDomain)
+	}
+}
+
+func runListMailReports(c *cmdContext) {
+	kind := "dmarc"
+	domain := ""
+	limit := 50
+	if len(c.args) > 1 {
+		parseMailReportsFlags(c.args[1:], &kind, &domain, &limit)
+	}
+	filter := directory.ReportFilter{All: true, Limit: limit}
+	if domain != "" {
+		domID, err := resolveDomainID(c.dir, domain)
+		if err != nil {
+			log.Fatalf("hermex-admin: list-mail-reports: %v", err)
+		}
+		filter.All = false
+		filter.DomainIDs = []int64{domID}
+	}
+	switch kind {
+	case "dmarc":
+		reps, err := c.dir.ListDMARCReports(filter)
+		if err != nil {
+			log.Fatalf("hermex-admin: list-mail-reports dmarc: %v", err)
+		}
+		printReportListings("DMARC", reps)
+	case "tlsrpt":
+		reps, err := c.dir.ListTLSReports(filter)
+		if err != nil {
+			log.Fatalf("hermex-admin: list-mail-reports tlsrpt: %v", err)
+		}
+		printReportListings("TLS-RPT", reps)
+	case "failure":
+		fails, err := c.dir.ListDMARCFailures(filter)
+		if err != nil {
+			log.Fatalf("hermex-admin: list-mail-reports failure: %v", err)
+		}
+		printDMARCFailures(fails)
+	default:
+		log.Fatalf("hermex-admin: list-mail-reports: unknown kind %q (must be dmarc, tlsrpt, or failure)", kind)
+	}
+}
