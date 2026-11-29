@@ -105,6 +105,7 @@ type CopyContext struct {
 // newCopyContext wraps a fully rendered stream, recording its size as the
 // transfer's total.
 func newCopyContext(pr *ics.Producer) *CopyContext {
+	// #nosec G115 -- buffer length is a non-negative integer
 	return &CopyContext{producer: pr, total: uint64(pr.PendingLen())}
 }
 

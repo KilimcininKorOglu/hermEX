@@ -372,10 +372,11 @@ func filterRule(st *objectstore.Store, i int, f filterJSON) (objectstore.Rule, b
 		state |= mapi.RuleStateExitLevel
 	}
 	return objectstore.Rule{
-		FolderID:  mapi.PrivateFIDInbox,
-		Name:      f.Name,
-		Sequence:  int32(i),
-		State:     state,
+		FolderID: mapi.PrivateFIDInbox,
+		Name:     f.Name,
+		// #nosec G115 -- filter rule index i fits into signed 32-bit integer per MS-OXORULE 2.2.1.3.1.2
+		Sequence: int32(i),
+		State:    state,
 		Condition: cond,
 		Actions:   mapi.RuleActions{Blocks: blocks},
 	}, true

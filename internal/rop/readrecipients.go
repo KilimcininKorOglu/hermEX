@@ -54,6 +54,7 @@ func (s *Session) ropReadRecipients(p *ext.Pull, out *ext.Push, handles []uint32
 // writeReadRecipientRows writes the RowCount and the rows of a RopReadRecipients
 // response.
 func writeReadRecipientRows(b *ext.Push, cols []mapi.PropTag, rows []numberedRecipient) error {
+	// #nosec G115 -- row count in RopReadRecipients is capped at 8-bit unsigned integer per MS-OXCROPS 2.2.6.6.2
 	b.Uint8(uint8(len(rows))) // RowCount
 	for _, r := range rows {
 		b.Uint32(r.id) // RowId

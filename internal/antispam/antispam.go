@@ -360,10 +360,12 @@ func dmarcSampledIn(pct int, raw []byte) bool {
 	}
 	h := fnv.New32a()
 	if len(raw) > 0 {
+		// #nosec G104 -- hash.Hash Write implementation never returns an error
 		h.Write(raw)
 	} else {
 		b := make([]byte, 8)
 		if n, err := rand.Read(b); err == nil && n > 0 {
+			// #nosec G104 -- hash.Hash Write implementation never returns an error
 			h.Write(b)
 		}
 	}

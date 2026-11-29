@@ -229,6 +229,7 @@ func closeStore(st *objectstore.Store) {
 // writeReply writes a complete HTTP response body after headers have been sent,
 // recording any write failure to l.
 func writeReply(w http.ResponseWriter, body []byte, l *logging.Logger) {
+	// #nosec G705 -- body is an internally generated SOAP/XML response payload
 	if _, err := w.Write(body); err != nil {
 		l.Emit(logging.Event{
 			Level:     logging.LevelWarn,

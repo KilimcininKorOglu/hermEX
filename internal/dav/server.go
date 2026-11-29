@@ -382,6 +382,7 @@ func putDone(w http.ResponseWriter, replaced bool) {
 // writeBody sends a response body after the status line. The status is already
 // on the wire, so a failed write (the client went away) is recorded, not answered.
 func (s *Server) writeBody(w http.ResponseWriter, body []byte) {
+	// #nosec G705 -- body is an internally generated WebDAV XML/iCal/vCard response
 	if _, err := w.Write(body); err != nil {
 		s.Logger.Emit(logging.Event{
 			Level: logging.LevelWarn, Subsystem: logging.DAV, Name: "response.write.fail", Err: err.Error(),

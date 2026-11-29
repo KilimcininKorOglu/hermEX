@@ -116,6 +116,7 @@ func removeTempFiles(root string) error {
 		if d.IsDir() || !atomicfile.IsTemp(d.Name()) {
 			return nil
 		}
+		// #nosec G122 -- path traversal bounded within local maildir directory tree
 		return os.Remove(path)
 	})
 }

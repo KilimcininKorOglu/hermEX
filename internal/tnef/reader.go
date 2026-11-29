@@ -75,6 +75,7 @@ func (r *reader) count(minSize int) (int, error) {
 	if minSize < 1 {
 		minSize = 1
 	}
+	// #nosec G115 -- remaining returns non-negative buffer size
 	if uint64(n) > uint64(r.remaining()/minSize) {
 		return 0, errShort
 	}

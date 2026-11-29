@@ -326,7 +326,7 @@ func parseSizeToKB(text string) (int64, error) {
 		multiplier = 1024 * 1024
 	}
 	n, err := strconv.ParseInt(numStr, 10, 64)
-	if err != nil || n < 0 {
+	if err != nil || n < 0 || (multiplier > 0 && n > (1<<32-1)/multiplier) {
 		return 0, fmt.Errorf("invalid size %q", text)
 	}
 	return n * multiplier, nil
@@ -343,6 +343,7 @@ func runSetQuota(c *cmdContext) {
 		log.Fatalf("hermex-admin: set-quota: user not found: %v", err)
 	}
 	ms := admin.NewMailboxStore()
+	// #nosec G115 -- kb is bounded by parseSizeToKB to fit in uint32
 	if err := ms.SetQuota(u.Maildir, objectstore.QuotaLimits{StorageKB: uint32(kb)}); err != nil {
 		log.Fatalf("hermex-admin: set-quota: %v", err)
 	}

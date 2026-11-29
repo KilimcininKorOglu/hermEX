@@ -44,6 +44,7 @@ func (s *MongoSink) spill(events []Event) {
 		}
 		line = append(line, '\n')
 		if limit > 0 && size+int64(len(line)) > limit {
+			// #nosec G115 -- remaining slice length is non-negative
 			s.spillDropped.Add(uint64(len(events) - i))
 			s.spillLost(len(events)-i, "limit", nil)
 			return

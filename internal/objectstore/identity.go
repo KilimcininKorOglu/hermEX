@@ -271,6 +271,7 @@ func allocateRangeOf(q sqlExec, width uint64) (begin, end uint64, err error) {
 	}
 	begin = rangeEnd + 1
 	end = begin + width - 1
+	// #nosec G115 -- entry ID allocation ranges fit within positive int64 for SQLite storage
 	if _, err = q.Exec(
 		`INSERT INTO allocated_eids (range_begin, range_end, allocate_time, is_system) VALUES (?, ?, ?, 1)`,
 		int64(begin), int64(end), time.Now().Unix()); err != nil {

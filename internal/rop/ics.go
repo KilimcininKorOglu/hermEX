@@ -628,6 +628,7 @@ func (b *transferStateSource) GetBuffer(maxLen int) (chunk []byte, last bool, er
 
 // Progress reports the bytes served against the size of the state.
 func (b *transferStateSource) Progress() (done, total uint64) {
+	// #nosec G115 -- slice length and offset are non-negative integers
 	return uint64(b.off), uint64(len(b.data))
 }
 

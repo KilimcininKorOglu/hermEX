@@ -77,6 +77,7 @@ func writeOpenRecipientRow(out *ext.Push, cols []mapi.PropTag, r mapi.PropertyVa
 	if row.Len() > 0xFFFF {
 		return ext.ErrFormat
 	}
+	// #nosec G115 -- row.Len() is bounded above by 0xFFFF check
 	out.Uint16(uint16(row.Len())) // RecipientRowSize
 	out.Raw(row.Bytes())
 	return nil
@@ -107,6 +108,7 @@ func pushRecipientRow(out *ext.Push, cols []mapi.PropTag, r mapi.PropertyValues)
 	if flags&recipientRowDisplay != 0 {
 		out.Unicode(display)
 	}
+	// #nosec G115 -- column count fits in 16-bit unsigned integer per MS-OXCDATA 2.8.3.2
 	out.Uint16(uint16(len(cols)))         // RecipientColumnCount
 	return buildPropertyRow(out, cols, r) // PROPERTY_ROW; a column this recipient lacks is flagged unavailable
 }

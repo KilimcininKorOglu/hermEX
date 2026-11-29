@@ -364,6 +364,7 @@ func rendDataProps(data []byte) []Prop {
 	if binary.LittleEndian.Uint16(data) == 2 {
 		props = append(props, Prop{Tag: mapi.PrAttachTag, Value: attachTagOLE})
 	}
+	// #nosec G115 -- rendering position is a signed 32-bit offset per MS-OXTNEF 2.1.3.3.15 and MS-OXCMSG 2.2.2.16
 	props = append(props, Prop{Tag: mapi.PrRenderingPosition, Value: int32(binary.LittleEndian.Uint32(data[2:]))})
 	if binary.LittleEndian.Uint32(data[10:])&1 != 0 {
 		props = append(props, Prop{Tag: mapi.PrAttachEncoding, Value: attachEncodingMacBinary})

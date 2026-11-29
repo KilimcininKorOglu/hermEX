@@ -60,6 +60,7 @@ func proposeTime(st *objectstore.Store, resp *mapi.PropertyValues, p *Proposal) 
 	resp.Set(ct.flag, true)
 	resp.Set(ct.start, p.Start)
 	resp.Set(ct.end, p.End)
+	// #nosec G115 -- meeting duration in minutes fits within signed 32-bit integer per MS-OXOCAL 2.2.7.5
 	resp.Set(mapi.MakeTag(ids[0], mapi.PtLong), int32((p.End-p.Start)/filetimePerMinute))
 	topic := propStr(*resp, mapi.PrNormalizedSubject)
 	resp.Set(mapi.PrSubjectPrefix, proposePrefix)

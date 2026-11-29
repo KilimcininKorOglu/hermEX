@@ -296,6 +296,7 @@ func (s *Store) NewHierarchyDownload(folderID int64, state *ics.State, syncFlags
 		return nil, err
 	}
 	dc.producer.WriteMarker(ics.MarkerIncrSyncEnd)
+	// #nosec G115 -- buffer length is a non-negative integer
 	dc.totalSteps = uint64(dc.producer.PendingLen())
 	return dc, nil
 }

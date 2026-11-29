@@ -192,6 +192,7 @@ func statusCode(field string) string {
 // the status as one number, and the diagnostic and reason codes it maps to.
 func setStatusCodes(r *mapi.PropertyValues, status string) {
 	kind, subject, detail := splitStatus(status)
+	// #nosec G115 -- RFC 3463 status number (K.S.D) calculation is bounded within 0..999
 	r.Set(mapi.PrNonDeliveryReportStatusCode, int32(kind*100+subject*10+detail))
 	diag, reason := ndrCodes(subject, detail)
 	r.Set(mapi.PrNonDeliveryReportDiagCode, diag)

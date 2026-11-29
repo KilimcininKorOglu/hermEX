@@ -218,8 +218,10 @@ func scalarValue(base mapi.PropType, raw []byte) any {
 	le := binary.LittleEndian
 	switch base {
 	case mapi.PtShort:
+		// #nosec G115 -- raw carries little-endian signed 16-bit integer (MS-OXCDATA 2.11.1)
 		return int16(le.Uint16(raw))
 	case mapi.PtLong:
+		// #nosec G115 -- raw carries little-endian signed 32-bit integer (MS-OXCDATA 2.11.1)
 		return int32(le.Uint32(raw))
 	case mapi.PtError:
 		return le.Uint32(raw)
@@ -228,6 +230,7 @@ func scalarValue(base mapi.PropType, raw []byte) any {
 	case mapi.PtDouble, mapi.PtAppTime:
 		return math.Float64frombits(le.Uint64(raw))
 	case mapi.PtCurrency, mapi.PtI8:
+		// #nosec G115 -- raw carries little-endian signed 64-bit integer (MS-OXCDATA 2.11.1)
 		return int64(le.Uint64(raw))
 	case mapi.PtBoolean:
 		return le.Uint16(raw) != 0

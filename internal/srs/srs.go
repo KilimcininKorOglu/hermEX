@@ -11,7 +11,8 @@ package srs
 
 import (
 	"crypto/hmac"
-	"crypto/sha1" // SRS0 names HMAC-SHA1; HMAC does not rely on SHA-1 collision resistance
+	// #nosec G505 -- SRS0 standard names HMAC-SHA1; HMAC does not rely on SHA-1 collision resistance
+	"crypto/sha1"
 	"encoding/base64"
 	"errors"
 	"fmt"

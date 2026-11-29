@@ -50,6 +50,7 @@ func (s *Stream) Attr(level byte, id uint32, data []byte) *Stream {
 func (s *Stream) RawAttr(level byte, id uint32, data []byte, sum uint16) *Stream {
 	s.b = append(s.b, level)
 	s.u32(id)
+	// #nosec G115 -- test synthetic payload size fits in uint32
 	s.u32(uint32(len(data)))
 	s.b = append(s.b, data...)
 	s.u16(sum)
@@ -91,6 +92,7 @@ func (p *Props) Binary(tag mapi.PropTag, v []byte) *Props {
 // Long adds a PtLong property.
 func (p *Props) Long(tag mapi.PropTag, v int32) *Props {
 	p.tag(tag, nil)
+	// #nosec G115 -- signed 32-bit integer reinterpreted as wire bits per MS-OXCDATA 2.11.1
 	p.b = append(p.b, le32(uint32(v))...)
 	return p
 }
@@ -125,6 +127,7 @@ func (p *Props) tag(tag mapi.PropTag, name *mapi.PropertyName) {
 	}
 	raw := utf16z(name.Name)
 	p.b = append(p.b, le32(1)...)
+	// #nosec G115 -- test string length fits in uint32
 	p.b = append(p.b, le32(uint32(len(raw)))...)
 	p.b = append(p.b, raw...)
 	p.b = append(p.b, make([]byte, (4-len(raw)%4)%4)...)
@@ -133,6 +136,7 @@ func (p *Props) tag(tag mapi.PropTag, name *mapi.PropertyName) {
 // variable writes a counted, length-prefixed, padded value.
 func (p *Props) variable(v []byte) {
 	p.b = append(p.b, le32(1)...)
+	// #nosec G115 -- test slice length fits in uint32
 	p.b = append(p.b, le32(uint32(len(v)))...)
 	p.b = append(p.b, v...)
 	p.b = append(p.b, make([]byte, (4-len(v)%4)%4)...)
@@ -140,6 +144,7 @@ func (p *Props) variable(v []byte) {
 
 // RecipTable encodes attRecipTable from property lists.
 func RecipTable(rows ...*Props) []byte {
+	// #nosec G115 -- test recipient row count fits in uint32
 	out := le32(uint32(len(rows)))
 	for _, r := range rows {
 		out = append(out, r.Bytes()...)
