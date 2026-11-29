@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label"
 import api, { type CalendarEvent, type Task, type Contact } from "@/utils/api"
 import { useMailbox } from "@/contexts/MailboxContext"
 import { useI18n } from "@/hooks/useI18n"
+import { PageHeader } from "@/components/page-header"
 import { withTz, formatDay, eventDayKey, zonedDayKey, zonedInputToISO } from "@/utils/date"
 
 // TodayPage is the dashboard: a configurable set of widgets summarizing the
@@ -93,10 +94,7 @@ export function TodayPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-2">
-        <CalendarDays className="h-6 w-6 text-primary" />
-        <h1 className="text-2xl font-bold">{t("nav.today")}</h1>
-      </div>
+      <PageHeader icon={CalendarDays} title={t("nav.today")} />
       <div className="grid gap-4 md:grid-cols-2">
         {/* AppointmentsWidget: today's appointments. */}
         <section className="rounded-lg border bg-card p-4">

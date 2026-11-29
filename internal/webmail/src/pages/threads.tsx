@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Badge } from "@/components/ui/badge"
 import { useI18n } from "@/hooks/useI18n"
+import { PageHeader } from "@/components/page-header"
 import { formatAbsolute } from "@/utils/date"
 import api from "@/utils/api"
 import type { Thread } from "@/utils/api"
@@ -39,10 +40,7 @@ export function ThreadsPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-2">
-        <MessagesSquare className="h-5 w-5 text-muted-foreground" />
-        <h1 className="text-lg font-semibold">{t("nav.conversations")}</h1>
-      </div>
+      <PageHeader icon={MessagesSquare} iconClassName="text-muted-foreground" title={t("nav.conversations")} />
 
       <div className="rounded-lg border bg-card divide-y">
         {loading ? (

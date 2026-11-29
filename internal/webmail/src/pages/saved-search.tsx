@@ -3,6 +3,7 @@ import { useParams, useNavigate } from "react-router-dom"
 import { Search } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { useI18n } from "@/hooks/useI18n"
+import { PageHeader } from "@/components/page-header"
 import { slugLabel, useUserFolders } from "@/hooks/useFolderLabels"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Badge } from "@/components/ui/badge"
@@ -65,11 +66,8 @@ export function SavedSearchPage() {
   }, [load])
 
   return (
-    <div className="p-6 max-w-4xl mx-auto">
-      <div className="flex items-center gap-2 mb-4">
-        <Search className="h-5 w-5 text-muted-foreground" />
-        <h1 className="text-xl font-semibold">{name || t("savedSearch.title")}</h1>
-      </div>
+    <div className="space-y-4">
+      <PageHeader icon={Search} iconClassName="text-muted-foreground" title={name || t("savedSearch.title")} />
 
       {loading ? (
         <div className="space-y-2">
