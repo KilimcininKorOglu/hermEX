@@ -191,6 +191,50 @@ def run_tests(args: argparse.Namespace) -> int:
     )
     record("REPORT_sync_collection", st == 207 and b"sync-token" in body, f"status={st}")
 
+    # REPORT free-busy-query
+    fb_xml = (
+        b'<?xml version="1.0" encoding="utf-8"?>'
+        b'<C:free-busy-query xmlns:C="urn:ietf:params:xml:ns:caldav">'
+        b'<C:time-range start="20261130T000000Z" end="20261202T000000Z"/>'
+        b"</C:free-busy-query>"
+    )
+    st, _, body = dav_req(
+        base_url, cal_path, "REPORT", user, password, body=fb_xml,
+        headers={"Content-Type": "application/xml"}, insecure=ins
+    )
+    record("REPORT_free_busy_query", st == 200 and b"VFREEBUSY" in body, f"status={st}")
+
+    # PUT update with If-Match
+    if etag:
+        ev_ics_upd = ev_ics.replace(b"hermEX E2E Event", b"hermEX E2E Event Updated")
+        st, _, _ = dav_req(
+            base_url, ev_path, "PUT", user, password, body=ev_ics_upd,
+            headers={"Content-Type": "text/calendar; charset=utf-8", "If-Match": etag}, insecure=ins
+        )
+        record("CalDAV_PUT_IfMatch_update", st in (200, 204), f"status={st}")
+
+    # Scheduling Outbox POST (free-busy)
+    outbox_fb = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:-//hermEX//E2E//EN\r\n"
+        "METHOD:REQUEST\r\n"
+        "BEGIN:VFREEBUSY\r\n"
+        f"UID:{uuid.uuid4()}\r\n"
+        "DTSTAMP:20261130T100000Z\r\n"
+        "DTSTART:20261201T090000Z\r\n"
+        "DTEND:20261201T170000Z\r\n"
+        f"ORGANIZER:mailto:{user}\r\n"
+        f"ATTENDEE:mailto:{user}\r\n"
+        "END:VFREEBUSY\r\n"
+        "END:VCALENDAR\r\n"
+    ).encode("utf-8")
+    st, _, _ = dav_req(
+        base_url, f"/dav/calendars/{user}/outbox/", "POST", user, password, body=outbox_fb,
+        headers={"Content-Type": "text/calendar; charset=utf-8"}, insecure=ins
+    )
+    record("CalDAV_Outbox_POST_freebusy", st in (200, 204), f"status={st}")
+
     # COPY & MOVE
     ev_copy_path = f"{cal_path}{ev_uid}-copy.ics"
     ev_move_path = f"{cal_path}{ev_uid}-moved.ics"
