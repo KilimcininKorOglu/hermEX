@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+"""Comprehensive live SMTP / Submission / SMTPS E2E test suite."""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import socket
+import ssl
+import sys
+import uuid
+
+RESULTS: list[tuple[str, bool, str]] = []
+
+
+def record(name: str, ok: bool, detail: str = "") -> None:
+    status = "PASS" if ok else "FAIL"
+    RESULTS.append((name, ok, detail))
+    print(f"[{status}] {name}" + (f" -> {detail}" if detail else ""))
+
+
+class RawSMTP:
+    def __init__(
+        self,
+        host: str,
+        port: int,
+        use_tls: bool = False,
+        tls_server_name: str | None = None,
+        insecure: bool = False,
+    ) -> None:
+        self.host = host
+        self.port = port
+        self.tls_server_name = tls_server_name or host
+        self.insecure = insecure
+        self.sock = socket.create_connection((host, port), timeout=15)
+        if use_tls:
+            self.sock = self._wrap_tls(self.sock)
+        self.buf = b""
+        self.greeting_code, self.greeting_lines = self.read_reply()
+
+    def _wrap_tls(self, sock: socket.socket) -> ssl.SSLSocket:
+        ctx = ssl.create_default_context()
+        if self.insecure:
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+        return ctx.wrap_socket(sock, server_hostname=self.tls_server_name)
+
+    def _readline(self) -> str:
+        while b"\r\n" not in self.buf:
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                raise EOFError("Connection closed")
+            self.buf += chunk
+        idx = self.buf.index(b"\r\n")
+        line = self.buf[:idx]
+        self.buf = self.buf[idx + 2 :]
+        return line.decode("utf-8", errors="replace")
+
+    def read_reply(self) -> tuple[int, list[str]]:
+        lines: list[str] = []
+        code = 0
+        while True:
+            line = self._readline()
+            lines.append(line)
+            if len(line) >= 3 and line[:3].isdigit():
+                code = int(line[:3])
+                if len(line) == 3 or line[3] == " ":
+                    break
+        return code, lines
+
+    def send_raw(self, data: bytes) -> None:
+        self.sock.sendall(data)
+
+    def cmd(self, command: str) -> tuple[int, list[str]]:
+        self.send_raw(f"{command}\r\n".encode("utf-8"))
+        return self.read_reply()
+
+    def starttls(self) -> tuple[int, list[str]]:
+        code, lines = self.cmd("STARTTLS")
+        if code == 220:
+            self.sock = self._wrap_tls(self.sock)
+        return code, lines
+
+    def close(self) -> None:
+        try:
+            self.sock.close()
+        except Exception:
+            pass
+
+
+def run_tests(args: argparse.Namespace) -> int:
+    host = args.host
+    user = args.user
+    password = args.password
+    recipient = args.recipient or user
+    sni = args.tls_server_name or host
+    insecure = args.insecure
+
+    # 1. Port 25 (MX / Inbound): greeting, HELO, EHLO, STARTTLS, VRFY, EXPN, HELP, NOOP, RSET, open-relay reject, QUIT
+    c25 = RawSMTP(host, args.port_smtp, use_tls=False, tls_server_name=sni, insecure=insecure)
+    record("25_greeting", c25.greeting_code == 220, c25.greeting_lines[0][:80])
+
+    code, lines = c25.cmd("HELO e2e-client.example")
+    record("25_HELO", code == 250, lines[0])
+
+    code, lines = c25.cmd("EHLO e2e-client.example")
+    ehlo_text = " ".join(lines)
+    record("25_EHLO", code == 250 and "STARTTLS" in ehlo_text and "PIPELINING" in ehlo_text, ehlo_text[:100])
+
+    code, lines = c25.starttls()
+    record("25_STARTTLS", code == 220, lines[0])
+
+    code, lines = c25.cmd("EHLO e2e-client.example")
+    record("25_EHLO_after_TLS", code == 250, lines[0])
+
+    code, lines = c25.cmd("NOOP")
+    record("25_NOOP", code == 250, lines[0])
+
+    code, lines = c25.cmd("HELP")
+    record("25_HELP", code in (214, 250), lines[0])
+
+    code, lines = c25.cmd(f"VRFY {user}")
+    record("25_VRFY", code in (250, 252, 502), lines[0])
+
+    code, lines = c25.cmd("EXPN testlist")
+    record("25_EXPN", code in (250, 252, 502, 550), lines[0])
+
+    # Unauthenticated open-relay rejection on port 25
+    c25.cmd("MAIL FROM:<external-sender@example.org>")
+    code, lines = c25.cmd("RCPT TO:<external-target@example.net>")
+    record("25_open_relay_rejected", code in (550, 551, 553, 554, 530), lines[0])
+
+    code, lines = c25.cmd("RSET")
+    record("25_RSET", code == 250, lines[0])
+
+    code, lines = c25.cmd("QUIT")
+    record("25_QUIT", code == 221, lines[0])
+    c25.close()
+
+    # 2. Port 587 (Submission): requires AUTH before MAIL FROM, STARTTLS, AUTH PLAIN, AUTH LOGIN, send mail
+    c587 = RawSMTP(host, args.port_submission, use_tls=False, tls_server_name=sni, insecure=insecure)
+    record("587_greeting", c587.greeting_code == 220, c587.greeting_lines[0][:80])
+    c587.cmd("EHLO e2e-sub.example")
+    code, lines = c587.starttls()
+    record("587_STARTTLS", code == 220, lines[0])
+    code, lines = c587.cmd("EHLO e2e-sub.example")
+    record("587_EHLO_AUTH_advertised", code == 250 and "AUTH" in " ".join(lines), " ".join(lines)[:100])
+
+    # MAIL without AUTH must fail with 530
+    code, lines = c587.cmd(f"MAIL FROM:<{user}>")
+    record("587_MAIL_without_AUTH_rejected", code == 530, lines[0])
+
+    # AUTH PLAIN (initial response)
+    ir = base64.b64encode(f"\x00{user}\x00{password}".encode()).decode()
+    code, lines = c587.cmd(f"AUTH PLAIN {ir}")
+    record("587_AUTH_PLAIN", code == 235, lines[0])
+    c587.cmd("QUIT")
+    c587.close()
+
+    # AUTH LOGIN (challenge-response) + bad password check
+    c587_bad = RawSMTP(host, args.port_submission, use_tls=False, tls_server_name=sni, insecure=insecure)
+    c587_bad.cmd("EHLO e2e-sub.example")
+    c587_bad.starttls()
+    c587_bad.cmd("EHLO e2e-sub.example")
+    bad_ir = base64.b64encode(f"\x00{user}\x00WrongPassword123!".encode()).decode()
+    code, lines = c587_bad.cmd(f"AUTH PLAIN {bad_ir}")
+    record("587_AUTH_bad_password", code == 535, lines[0])
+
+    code, lines = c587_bad.cmd("AUTH LOGIN")
+    if code == 334:
+        code, lines = c587_bad.cmd(base64.b64encode(user.encode()).decode())
+        if code == 334:
+            code, lines = c587_bad.cmd(base64.b64encode(password.encode()).decode())
+    record("587_AUTH_LOGIN", code == 235, lines[0])
+    c587_bad.cmd("QUIT")
+    c587_bad.close()
+
+    # 3. Port 465 (SMTPS implicit TLS): DATA, BDAT (CHUNKING), PIPELINING, DSN, SMTPUTF8, SIZE, 8BITMIME
+    c465 = RawSMTP(host, args.port_smtps, use_tls=True, tls_server_name=sni, insecure=insecure)
+    record("465_greeting", c465.greeting_code == 220, c465.greeting_lines[0][:80])
+    code, lines = c465.cmd("EHLO e2e-smtps.example")
+    ehlo465 = " ".join(lines)
+    record(
+        "465_EHLO_extensions",
+        code == 250 and "CHUNKING" in ehlo465 and "DSN" in ehlo465 and "SMTPUTF8" in ehlo465,
+        ehlo465[:120],
+    )
+
+    code, lines = c465.cmd(f"AUTH PLAIN {ir}")
+    record("465_AUTH_PLAIN", code == 235, lines[0])
+
+    # 3a. Standard DATA with DSN + SMTPUTF8 + SIZE + 8BITMIME
+    msg_id = f"<{uuid.uuid4()}@hermesdns.com>"
+    body_data = (
+        f"From: {user}\r\n"
+        f"To: {recipient}\r\n"
+        "Subject: E2E SMTP DATA Test (Türkçe UTF-8)\r\n"
+        f"Message-ID: {msg_id}\r\n"
+        "MIME-Version: 1.0\r\n"
+        "Content-Type: text/plain; charset=utf-8\r\n"
+        "Content-Transfer-Encoding: 8bit\r\n"
+        "\r\n"
+        "Merhaba hermEX SMTP DATA testi.\r\n"
+        ".Dot-stuffing satırı.\r\n"
+    ).encode("utf-8")
+
+    envid = uuid.uuid4().hex[:12]
+    code, lines = c465.cmd(
+        f"MAIL FROM:<{user}> SIZE={len(body_data)} BODY=8BITMIME SMTPUTF8 RET=HDRS ENVID={envid}"
+    )
+    record("465_MAIL_FROM_extensions", code == 250, lines[0])
+
+    code, lines = c465.cmd(f"RCPT TO:<{recipient}> NOTIFY=SUCCESS,FAILURE ORCPT=rfc822;{recipient}")
+    record("465_RCPT_TO_DSN", code == 250, lines[0])
+
+    code, lines = c465.cmd("DATA")
+    record("465_DATA_ready", code == 354, lines[0])
+
+    stuffed = body_data.replace(b"\r\n.", b"\r\n..")
+    c465.send_raw(stuffed + b"\r\n.\r\n")
+    code, lines = c465.read_reply()
+    record("465_DATA_accepted", code == 250, lines[0])
+
+    # 3b. CHUNKING (BDAT + BDAT LAST)
+    chunk_msg = (
+        f"From: {user}\r\n"
+        f"To: {recipient}\r\n"
+        "Subject: E2E SMTP BDAT CHUNKING Test\r\n"
+        f"Message-ID: <{uuid.uuid4()}@hermesdns.com>\r\n"
+        "Content-Type: text/plain; charset=utf-8\r\n"
+        "\r\n"
+        "Chunk 1 body.\r\n"
+    ).encode("utf-8")
+    part1 = chunk_msg[: len(chunk_msg) // 2]
+    part2 = chunk_msg[len(chunk_msg) // 2 :]
+
+    c465.cmd(f"MAIL FROM:<{user}>")
+    c465.cmd(f"RCPT TO:<{recipient}>")
+    c465.send_raw(f"BDAT {len(part1)}\r\n".encode() + part1)
+    code1, lines1 = c465.read_reply()
+    c465.send_raw(f"BDAT {len(part2)} LAST\r\n".encode() + part2)
+    code2, lines2 = c465.read_reply()
+    record("465_BDAT_CHUNKING", code1 == 250 and code2 == 250, f"{lines1[0]} / {lines2[0]}")
+
+    # 3c. PIPELINING (batch MAIL + RCPT + RSET)
+    c465.send_raw(
+        f"MAIL FROM:<{user}>\r\nRCPT TO:<{recipient}>\r\nRSET\r\n".encode("utf-8")
+    )
+    p1, _ = c465.read_reply()
+    p2, _ = c465.read_reply()
+    p3, _ = c465.read_reply()
+    record("465_PIPELINING", p1 == 250 and p2 == 250 and p3 == 250, f"{p1}/{p2}/{p3}")
+
+    code, lines = c465.cmd("QUIT")
+    record("465_QUIT", code == 221, lines[0])
+    c465.close()
+
+    failed = [r for r in RESULTS if not r[1]]
+    print(f"\nSUMMARY: {len(RESULTS) - len(failed)}/{len(RESULTS)} passed, {len(failed)} failed")
+    return 1 if failed else 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Comprehensive live SMTP / Submission / SMTPS E2E test suite")
+    parser.add_argument("--host", required=True, help="SMTP server host or IP")
+    parser.add_argument("--port-smtp", type=int, default=25, help="SMTP/STARTTLS port (default: 25)")
+    parser.add_argument("--port-submission", type=int, default=587, help="Submission port (default: 587)")
+    parser.add_argument("--port-smtps", type=int, default=465, help="SMTPS implicit TLS port (default: 465)")
+    parser.add_argument("--user", required=True, help="Authenticated sender email")
+    parser.add_argument("--password", required=True, help="Authenticated sender password")
+    parser.add_argument("--recipient", default="", help="Recipient email (default: same as --user)")
+    parser.add_argument("--tls-server-name", default="", help="Optional TLS SNI / hostname override")
+    parser.add_argument("--insecure", action="store_true", help="Skip TLS certificate verification")
+    args = parser.parse_args()
+    return run_tests(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
