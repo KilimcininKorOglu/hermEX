@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Comprehensive live Webmail SPA & API E2E test suite."""
+"""Comprehensive live Webmail SPA & API E2E test suite covering server.go routes."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import ssl
 import sys
 import urllib.error
 import urllib.request
+import uuid
 
 RESULTS: list[tuple[str, bool, str]] = []
 
@@ -59,26 +60,21 @@ def run_tests(args: argparse.Namespace) -> int:
         urllib.request.HTTPCookieProcessor(cj),
     )
 
-    # 1. SPA index
+    # 1. SPA index & branding
     st, _, body = web_req(opener, base_url, "/")
     record("Webmail_SPA_index", st == 200 and b"<html" in body.lower(), f"status={st}")
 
-    # 2. Branding (must be JSON)
     st, h, body = web_req(opener, base_url, "/api/v1/branding")
     record("Webmail_branding", st == 200 and "application/json" in h.get("content-type", "") and "version" in json.loads(body), f"status={st}")
 
-    # 3. Unauthenticated /api/v1/contacts -> 401
+    # 2. Unauthenticated 401
     st, _, _ = web_req(opener, base_url, "/api/v1/contacts")
     record("Webmail_unauth_401", st == 401, f"status={st}")
 
-    # 4. Login
-    st, _, body = web_req(
-        opener, base_url, "/api/v1/auth/login", "POST",
-        json_body={"email": user, "password": password},
-    )
+    # 3. Login
+    st, _, _ = web_req(opener, base_url, "/api/v1/auth/login", "POST", json_body={"email": user, "password": password})
     record("Webmail_login", st == 200, f"status={st}")
 
-    # Extract CSRF cookie if present
     csrf = ""
     for c in cj:
         if "csrf" in c.name.lower():
@@ -86,18 +82,108 @@ def run_tests(args: argparse.Namespace) -> int:
             break
     hdrs = {"X-CSRF-Token": csrf} if csrf else {}
 
-    # 5. Authenticated JSON endpoints
-    for name, path in (
-        ("Webmail_contacts", "/api/v1/contacts"),
-        ("Webmail_filters", "/api/v1/filters"),
-        ("Webmail_shared_mailboxes", "/api/v1/mailboxes/shared-as-owner"),
-        ("Webmail_diagnostics", "/api/v1/mail/diagnostics"),
-        ("Webmail_profile", "/api/v1/profile"),
-        ("Webmail_calendars", "/api/v1/calendar/calendars"),
-    ):
-        st, h, body = web_req(opener, base_url, path, headers=hdrs)
-        is_json = "application/json" in h.get("content-type", "")
-        record(name, st == 200 and is_json, f"status={st} ct={h.get('content-type', '')}")
+    # 4. All GET JSON endpoints from internal/webmailapi/server.go
+    get_endpoints = [
+        ("auth_me", "/api/v1/auth/me"),
+        ("account_2fa", "/api/v1/account/2fa"),
+        ("account_app_passwords", "/api/v1/account/app-passwords"),
+        ("account_sent_copy", "/api/v1/account/sent-copy"),
+        ("groups", "/api/v1/groups"),
+        ("mail_inbox", "/api/v1/mail/inbox"),
+        ("mail_sent", "/api/v1/mail/sent"),
+        ("mail_drafts", "/api/v1/mail/drafts"),
+        ("mail_recoverable", "/api/v1/mail/recoverable"),
+        ("mail_diagnostics", "/api/v1/mail/diagnostics"),
+        ("search", "/api/v1/search?q=hermex"),
+        ("threads", "/api/v1/threads?folder=inbox"),
+        ("profile", "/api/v1/profile"),
+        ("preferences", "/api/v1/preferences"),
+        ("settings_meeting", "/api/v1/settings/meeting"),
+        ("settings_read_receipts", "/api/v1/settings/read-receipts"),
+        ("settings_appearance", "/api/v1/settings/appearance"),
+        ("categories", "/api/v1/categories"),
+        ("safe_senders", "/api/v1/safe-senders"),
+        ("recipient_rules", "/api/v1/recipient-rules"),
+        ("signatures", "/api/v1/signatures"),
+        ("signature", "/api/v1/signature"),
+        ("templates", "/api/v1/templates"),
+        ("mailboxes", "/api/v1/mailboxes"),
+        ("mailboxes_shared", "/api/v1/mailboxes/shared"),
+        ("mailboxes_shared_as_owner", "/api/v1/mailboxes/shared-as-owner"),
+        ("identities", "/api/v1/identities"),
+        ("vacation", "/api/v1/vacation"),
+        ("directory", f"/api/v1/directory?q={user.split('@')[0]}"),
+        ("favorites", "/api/v1/favorites"),
+        ("contacts", "/api/v1/contacts"),
+        ("calendar_events", "/api/v1/calendar/events"),
+        ("calendar_calendars", "/api/v1/calendar/calendars"),
+        ("calendar_freebusy", f"/api/v1/calendar/freebusy?users={user}&start=2026-12-01T00:00:00Z&end=2026-12-02T00:00:00Z"),
+        ("calendar_settings", "/api/v1/calendar/settings"),
+        ("rooms", "/api/v1/rooms"),
+        ("push_vapid", "/api/v1/push/vapid-public-key"),
+        ("push_subscriptions", "/api/v1/push/subscriptions"),
+        ("tasks", "/api/v1/tasks"),
+        ("reminders", "/api/v1/reminders"),
+        ("today", "/api/v1/today"),
+        ("notes", "/api/v1/notes"),
+        ("sessions", "/api/v1/sessions"),
+        ("delegations", "/api/v1/delegations"),
+        ("scheduled", "/api/v1/scheduled"),
+        ("search_folders", "/api/v1/search-folders"),
+        ("public_folders", "/api/v1/public-folders"),
+        ("filters", "/api/v1/filters"),
+        ("smime_cert", "/api/v1/smime/certificate"),
+    ]
+    for name, path in get_endpoints:
+        st, h, _ = web_req(opener, base_url, path, headers=hdrs)
+        ct = h.get("content-type", "")
+        record(f"GET_{name}", st == 200 and "application/json" in ct, f"status={st} ct={ct}")
+
+    # 5. Write & delete lifecycle: Folder, Contact, Task, Draft
+    fld_name = f"E2E_Web_{uuid.uuid4().hex[:6]}"
+    st, _, body = web_req(opener, base_url, "/api/v1/folders", "POST", json_body={"name": fld_name}, headers=hdrs)
+    record("POST_create_folder", st in (200, 201), f"status={st}")
+    fld_id = ""
+    if st in (200, 201):
+        try:
+            d = json.loads(body)
+            fld_id = str(d.get("folder", {}).get("slug") or d.get("folder", {}).get("id") or fld_name)
+        except Exception:
+            fld_id = fld_name
+    st, _, _ = web_req(opener, base_url, f"/api/v1/folders/{fld_id}", "DELETE", headers=hdrs)
+    record("DELETE_folder", st in (200, 204, 404), f"status={st}")
+
+    st, _, body = web_req(
+        opener, base_url, "/api/v1/contacts", "POST",
+        json_body={"name": "E2E Webmail Contact", "email": "e2e-web@hermesdns.com"}, headers=hdrs
+    )
+    cid = json.loads(body).get("contact", {}).get("id", "") if st in (200, 201) else ""
+    record("POST_create_contact", st in (200, 201) and bool(cid), f"status={st}")
+    if cid:
+        st, _, _ = web_req(opener, base_url, f"/api/v1/contacts/{cid}", "DELETE", headers=hdrs)
+        record("DELETE_contact", st in (200, 204), f"status={st}")
+
+    st, _, body = web_req(
+        opener, base_url, "/api/v1/tasks", "POST",
+        json_body={"title": "E2E Task", "status": 0}, headers=hdrs
+    )
+    tid = ""
+    if st in (200, 201):
+        try:
+            d = json.loads(body)
+            tid = d.get("task", {}).get("uid") or d.get("uid") or ""
+        except Exception:
+            pass
+    record("POST_create_task", st in (200, 201), f"status={st}")
+    if tid:
+        st, _, _ = web_req(opener, base_url, f"/api/v1/tasks/{tid}", "DELETE", headers=hdrs)
+        record("DELETE_task", st in (200, 204), f"status={st}")
+
+    st, _, _ = web_req(
+        opener, base_url, "/api/v1/mail/draft", "POST",
+        json_body={"to": [user], "subject": "E2E Webmail Draft", "body": "Draft body"}, headers=hdrs
+    )
+    record("POST_mail_draft", st in (200, 201), f"status={st}")
 
     # 6. Logout
     st, _, _ = web_req(opener, base_url, "/api/v1/auth/logout", "POST", json_body={}, headers=hdrs)
