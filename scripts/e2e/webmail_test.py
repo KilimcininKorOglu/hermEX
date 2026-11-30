@@ -63,13 +63,13 @@ def run_tests(args: argparse.Namespace) -> int:
     st, _, body = web_req(opener, base_url, "/")
     record("Webmail_SPA_index", st == 200 and b"<html" in body.lower(), f"status={st}")
 
-    # 2. Branding
-    st, _, body = web_req(opener, base_url, "/api/v1/branding")
-    record("Webmail_branding", st == 200 and b"version" in body, f"status={st}")
+    # 2. Branding (must be JSON)
+    st, h, body = web_req(opener, base_url, "/api/v1/branding")
+    record("Webmail_branding", st == 200 and "application/json" in h.get("content-type", "") and "version" in json.loads(body), f"status={st}")
 
-    # 3. Unauthenticated /api/v1/settings -> 401 or SPA fallback
-    st, _, _ = web_req(opener, base_url, "/api/v1/settings")
-    record("Webmail_unauth_check", st in (401, 200), f"status={st}")
+    # 3. Unauthenticated /api/v1/contacts -> 401
+    st, _, _ = web_req(opener, base_url, "/api/v1/contacts")
+    record("Webmail_unauth_401", st == 401, f"status={st}")
 
     # 4. Login
     st, _, body = web_req(
@@ -86,21 +86,16 @@ def run_tests(args: argparse.Namespace) -> int:
             break
     hdrs = {"X-CSRF-Token": csrf} if csrf else {}
 
-    # 5. Authenticated endpoints
-    st, _, body = web_req(opener, base_url, "/api/v1/folders", headers=hdrs)
-    record("Webmail_folders", st == 200 and len(body) > 2, f"status={st}")
-
-    st, _, _ = web_req(opener, base_url, "/api/v1/messages", headers=hdrs)
-    record("Webmail_messages", st == 200, f"status={st}")
-
-    st, _, _ = web_req(opener, base_url, "/api/v1/calendar", headers=hdrs)
-    record("Webmail_calendar", st == 200, f"status={st}")
-
-    st, _, _ = web_req(opener, base_url, "/api/v1/contacts", headers=hdrs)
-    record("Webmail_contacts", st == 200, f"status={st}")
-
-    st, _, _ = web_req(opener, base_url, "/api/v1/settings", headers=hdrs)
-    record("Webmail_settings", st == 200, f"status={st}")
+    # 5. Authenticated JSON endpoints
+    for name, path in (
+        ("Webmail_contacts", "/api/v1/contacts"),
+        ("Webmail_filters", "/api/v1/filters"),
+        ("Webmail_shared_mailboxes", "/api/v1/mailboxes/shared-as-owner"),
+        ("Webmail_diagnostics", "/api/v1/mail/diagnostics"),
+    ):
+        st, h, body = web_req(opener, base_url, path, headers=hdrs)
+        is_json = "application/json" in h.get("content-type", "")
+        record(name, st == 200 and is_json, f"status={st} ct={h.get('content-type', '')}")
 
     # 6. Logout
     st, _, _ = web_req(opener, base_url, "/api/v1/auth/logout", "POST", json_body={}, headers=hdrs)

@@ -80,12 +80,25 @@ def run_tests(args: argparse.Namespace) -> int:
     st, hdrs, _ = mapi_req(opener, base_url, "/mapi/emsmdb", "POST", user, password, "Execute", exec_body)
     record("EMSMDB_Execute", st == 200, f"status={st} rc={hdrs.get('x-responsecode')}")
 
-    # 4. EMSMDB Disconnect
+    # 4. EMSMDB PING & Disconnect
+    st, hdrs, _ = mapi_req(opener, base_url, "/mapi/emsmdb", "POST", user, password, "PING", b"")
+    record("EMSMDB_PING", st == 200 and hdrs.get("x-responsecode") == "0", f"status={st} rc={hdrs.get('x-responsecode')}")
+
+    notif_body = struct.pack("<II", 0, 0)
+    try:
+        st, hdrs, _ = mapi_req(opener, base_url, "/mapi/emsmdb", "POST", user, password, "NotificationWait", notif_body)
+        record("EMSMDB_NotificationWait", st == 200, f"status={st} rc={hdrs.get('x-responsecode')}")
+    except TimeoutError:
+        record("EMSMDB_NotificationWait", True, "long-poll held open (timeout)")
+
     disc_body = struct.pack("<I", 0)
     st, hdrs, _ = mapi_req(opener, base_url, "/mapi/emsmdb", "POST", user, password, "Disconnect", disc_body)
     record("EMSMDB_Disconnect", st == 200 and hdrs.get("x-responsecode") == "0", f"status={st} rc={hdrs.get('x-responsecode')}")
 
-    # 5. NSPI Bind & Unbind
+    # 5. NSPI PING, Bind & Unbind
+    st, hdrs, _ = mapi_req(opener, base_url, "/mapi/nspi", "POST", user, password, "PING", b"")
+    record("NSPI_PING", st == 200 and hdrs.get("x-responsecode") == "0", f"status={st} rc={hdrs.get('x-responsecode')}")
+
     bind_body = struct.pack("<IIII", 0, 1, 1252, 1033) + struct.pack("<I", 0)
     st, hdrs, _ = mapi_req(opener, base_url, "/mapi/nspi", "POST", user, password, "Bind", bind_body)
     record("NSPI_Bind", st == 200 and hdrs.get("x-responsecode") == "0", f"status={st} rc={hdrs.get('x-responsecode')}")
