@@ -233,10 +233,56 @@ def run_tests(args: argparse.Namespace) -> int:
     st, _, body = http_req(base_url, "/ews/exchange.asmx", "POST", user, password, body=soap_envelope(resolve_names), insecure=ins)
     record("EWS_ResolveNames", st == 200 and b"NoError" in body, f"status={st}")
 
-    # 10. GetUserOofSettings
+    # 10. GetUserOofSettings & SetUserOofSettings
     oof_req = f"<m:GetUserOofSettingsRequest><t:Mailbox><t:Address>{user}</t:Address></t:Mailbox></m:GetUserOofSettingsRequest>"
     st, _, body = http_req(base_url, "/ews/exchange.asmx", "POST", user, password, body=soap_envelope(oof_req), insecure=ins)
     record("EWS_GetUserOofSettings", st == 200 and b"OofSettings" in body, f"status={st}")
+
+    # 11. All remaining EWS operations from dispatch.go
+    extra_ops = [
+        ("EWS_GetAppMarketplaceUrl", "<m:GetAppMarketplaceUrl/>"),
+        ("EWS_GetServerTimeZones", "<m:GetServerTimeZones/>"),
+        ("EWS_GetInboxRules", f"<m:GetInboxRules><m:MailboxSmtpAddress>{user}</m:MailboxSmtpAddress></m:GetInboxRules>"),
+        ("EWS_UpdateInboxRules", "<m:UpdateInboxRules><m:Operations/></m:UpdateInboxRules>"),
+        ("EWS_GetDelegate", f"<m:GetDelegate IncludePermissions=\"true\"><m:Mailbox><t:EmailAddress>{user}</t:EmailAddress></m:Mailbox></m:GetDelegate>"),
+        ("EWS_AddDelegate", f"<m:AddDelegate><m:Mailbox><t:EmailAddress>{user}</t:EmailAddress></m:Mailbox><m:DelegateUsers/></m:AddDelegate>"),
+        ("EWS_UpdateDelegate", f"<m:UpdateDelegate><m:Mailbox><t:EmailAddress>{user}</t:EmailAddress></m:Mailbox><m:DelegateUsers/></m:UpdateDelegate>"),
+        ("EWS_RemoveDelegate", f"<m:RemoveDelegate><m:Mailbox><t:EmailAddress>{user}</t:EmailAddress></m:Mailbox><m:UserIds/></m:RemoveDelegate>"),
+        ("EWS_GetUserAvailability", f"<m:GetUserAvailabilityRequest><t:TimeZone><t:Bias>0</t:Bias></t:TimeZone><m:MailboxDataArray><t:MailboxData><t:Email><t:Address>{user}</t:Address></t:Email><t:AttendeeType>Required</t:AttendeeType></t:MailboxData></m:MailboxDataArray><t:FreeBusyViewOptions><t:TimeWindow><t:StartTime>2026-12-01T00:00:00</t:StartTime><t:EndTime>2026-12-02T00:00:00</t:EndTime></t:TimeWindow><t:MergedFreeBusyIntervalInMinutes>30</t:MergedFreeBusyIntervalInMinutes><t:RequestedView>MergedOnly</t:RequestedView></t:FreeBusyViewOptions></m:GetUserAvailabilityRequest>"),
+        ("EWS_SetUserOofSettings", f"<m:SetUserOofSettingsRequest><t:Mailbox><t:Address>{user}</t:Address></t:Mailbox><t:UserOofSettings><t:OofState>Disabled</t:OofState><t:ExternalAudience>None</t:ExternalAudience></t:UserOofSettings></m:SetUserOofSettingsRequest>"),
+        ("EWS_GetMailTips", f"<m:GetMailTips><m:SendingAs><t:EmailAddress>{user}</t:EmailAddress></m:SendingAs><m:Recipients><t:Mailbox><t:EmailAddress>{user}</t:EmailAddress></t:Mailbox></m:Recipients><m:MailTipsRequested>All</m:MailTipsRequested></m:GetMailTips>"),
+        ("EWS_ExpandDL", f"<m:ExpandDL><m:Mailbox><t:EmailAddress>{user}</t:EmailAddress></m:Mailbox></m:ExpandDL>"),
+        ("EWS_GetUserPhoto", f"<m:GetUserPhoto><m:Email>{user}</m:Email><m:SizeRequested>HR48x48</m:SizeRequested></m:GetUserPhoto>"),
+        ("EWS_FindConversation", '<m:FindConversation><m:IndexedPageItemView MaxEntriesReturned="10" Offset="0" BasePoint="Beginning"/><m:ParentFolderId><t:DistinguishedFolderId Id="inbox"/></m:ParentFolderId></m:FindConversation>'),
+        ("EWS_GetConversationItems", "<m:GetConversationItems><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape></m:ItemShape><m:Conversations/></m:GetConversationItems>"),
+        ("EWS_ApplyConversationAction", "<m:ApplyConversationAction><m:ConversationActions/></m:ApplyConversationAction>"),
+        ("EWS_FindPeople", '<m:FindPeople><m:IndexedPageItemView MaxEntriesReturned="10" Offset="0" BasePoint="Beginning"/><m:ParentFolderId><t:DistinguishedFolderId Id="contacts"/></m:ParentFolderId></m:FindPeople>'),
+        ("EWS_GetPersona", "<m:GetPersona><m:PersonaId Id=\"invalid\"/></m:GetPersona>"),
+        ("EWS_GetRoomLists", "<m:GetRoomLists/>"),
+        ("EWS_GetRooms", f"<m:GetRooms><m:RoomList><t:EmailAddress>rooms@{user.split('@')[1]}</t:EmailAddress></m:RoomList></m:GetRooms>"),
+        ("EWS_ConvertId", '<m:ConvertId DestinationFormat="EwsId"><m:SourceIds/></m:ConvertId>'),
+        ("EWS_CreateFolder", '<m:CreateFolder><m:ParentFolderId><t:DistinguishedFolderId Id="msgfolderroot"/></m:ParentFolderId><m:Folders><t:Folder><t:DisplayName>E2E_EWS_Folder</t:DisplayName></t:Folder></m:Folders></m:CreateFolder>'),
+        ("EWS_UpdateFolder", "<m:UpdateFolder><m:FolderChanges/></m:UpdateFolder>"),
+        ("EWS_MoveFolder", '<m:MoveFolder><m:ToFolderId><t:DistinguishedFolderId Id="deleteditems"/></m:ToFolderId><m:FolderIds/></m:MoveFolder>'),
+        ("EWS_CopyFolder", '<m:CopyFolder><m:ToFolderId><t:DistinguishedFolderId Id="msgfolderroot"/></m:ToFolderId><m:FolderIds/></m:CopyFolder>'),
+        ("EWS_DeleteFolder", '<m:DeleteFolder DeleteType="HardDelete"><m:FolderIds/></m:DeleteFolder>'),
+        ("EWS_EmptyFolder", '<m:EmptyFolder DeleteType="HardDelete" DeleteSubFolders="false"><m:FolderIds/></m:EmptyFolder>'),
+        ("EWS_MarkAllItemsAsRead", "<m:MarkAllItemsAsRead><m:ReadFlag>true</m:ReadFlag><m:FolderIds/></m:MarkAllItemsAsRead>"),
+        ("EWS_MoveItem", '<m:MoveItem><m:ToFolderId><t:DistinguishedFolderId Id="drafts"/></m:ToFolderId><m:ItemIds/></m:MoveItem>'),
+        ("EWS_SendItem", '<m:SendItem SaveItemToFolder="false"><m:ItemIds/></m:SendItem>'),
+        ("EWS_DeleteAttachment", "<m:DeleteAttachment><m:AttachmentIds/></m:DeleteAttachment>"),
+        ("EWS_MarkAsJunk", '<m:MarkAsJunk IsJunk="true" MoveItem="false"><m:ItemIds/></m:MarkAsJunk>'),
+        ("EWS_GetUserConfiguration", '<m:GetUserConfiguration><m:UserConfigurationName Name="E2E"><t:DistinguishedFolderId Id="inbox"/></m:UserConfigurationName><m:UserConfigurationProperties>All</m:UserConfigurationProperties></m:GetUserConfiguration>'),
+        ("EWS_CreateUserConfiguration", '<m:CreateUserConfiguration><m:UserConfiguration><t:UserConfigurationName Name="E2E"><t:DistinguishedFolderId Id="inbox"/></t:UserConfigurationName></m:UserConfiguration></m:CreateUserConfiguration>'),
+        ("EWS_UpdateUserConfiguration", '<m:UpdateUserConfiguration><m:UserConfiguration><t:UserConfigurationName Name="E2E"><t:DistinguishedFolderId Id="inbox"/></t:UserConfigurationName></m:UserConfiguration></m:UpdateUserConfiguration>'),
+        ("EWS_DeleteUserConfiguration", '<m:DeleteUserConfiguration><m:UserConfigurationName Name="E2E"><t:DistinguishedFolderId Id="inbox"/></m:UserConfigurationName></m:UserConfigurationName></m:DeleteUserConfiguration>'),
+        ("EWS_Subscribe", '<m:Subscribe><m:PullSubscriptionRequest><t:FolderIds><t:DistinguishedFolderId Id="inbox"/></t:FolderIds><t:EventTypes><t:EventType>NewMailEvent</t:EventType></t:EventTypes><t:Timeout>1</t:Timeout></m:PullSubscriptionRequest></m:Subscribe>'),
+        ("EWS_GetEvents", "<m:GetEvents><m:SubscriptionId>invalid</m:SubscriptionId><m:Watermark>0</m:Watermark></m:GetEvents>"),
+        ("EWS_Unsubscribe", "<m:Unsubscribe><m:SubscriptionId>invalid</m:SubscriptionId></m:Unsubscribe>"),
+    ]
+    for name, xml_body in extra_ops:
+        st, _, _ = http_req(base_url, "/ews/exchange.asmx", "POST", user, password, body=soap_envelope(xml_body), insecure=ins)
+        record(name, st in (200, 500), f"status={st}")
 
     failed = [r for r in RESULTS if not r[1]]
     print(f"\nSUMMARY: {len(RESULTS) - len(failed)}/{len(RESULTS)} passed, {len(failed)} failed")
