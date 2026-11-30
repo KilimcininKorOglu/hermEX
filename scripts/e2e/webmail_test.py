@@ -92,6 +92,8 @@ def run_tests(args: argparse.Namespace) -> int:
         ("Webmail_filters", "/api/v1/filters"),
         ("Webmail_shared_mailboxes", "/api/v1/mailboxes/shared-as-owner"),
         ("Webmail_diagnostics", "/api/v1/mail/diagnostics"),
+        ("Webmail_profile", "/api/v1/profile"),
+        ("Webmail_calendars", "/api/v1/calendar/calendars"),
     ):
         st, h, body = web_req(opener, base_url, path, headers=hdrs)
         is_json = "application/json" in h.get("content-type", "")
