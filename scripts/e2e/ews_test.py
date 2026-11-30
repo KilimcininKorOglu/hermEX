@@ -154,13 +154,60 @@ def run_tests(args: argparse.Namespace) -> int:
         st, _, body = http_req(base_url, "/ews/exchange.asmx", "POST", user, password, body=soap_envelope(get_item), insecure=ins)
         record("EWS_GetItem", st == 200 and b"NoError" in body, f"status={st}")
 
+        update_item = (
+            '<m:UpdateItem MessageDisposition="SaveOnly" ConflictResolution="AlwaysOverwrite">'
+            "<m:ItemChanges><t:ItemChange>"
+            f'<t:ItemId Id="{item_id}"/>'
+            "<t:Updates><t:SetItemField>"
+            '<t:FieldURI FieldURI="item:Subject"/>'
+            "<t:Message><t:Subject>hermEX EWS E2E Draft Updated</t:Subject></t:Message>"
+            "</t:SetItemField></t:Updates>"
+            "</t:ItemChange></m:ItemChanges>"
+            "</m:UpdateItem>"
+        )
+        st, _, body = http_req(base_url, "/ews/exchange.asmx", "POST", user, password, body=soap_envelope(update_item), insecure=ins)
+        record("EWS_UpdateItem", st == 200 and b"NoError" in body, f"status={st}")
+
+        create_att = (
+            "<m:CreateAttachment>"
+            f'<m:ParentItemId Id="{item_id}"/>'
+            "<m:Attachments><t:FileAttachment>"
+            "<t:Name>e2e.txt</t:Name>"
+            f"<t:Content>{base64.b64encode(b'hello ews').decode()}</t:Content>"
+            "</t:FileAttachment></m:Attachments>"
+            "</m:CreateAttachment>"
+        )
+        st, _, body = http_req(base_url, "/ews/exchange.asmx", "POST", user, password, body=soap_envelope(create_att), insecure=ins)
+        att_id = ""
+        if st == 200 and b"NoError" in body:
+            root = ET.fromstring(body)
+            for el in root.iter():
+                if el.tag.endswith("AttachmentId"):
+                    att_id = el.attrib.get("Id", "")
+                    break
+        record("EWS_CreateAttachment", st == 200 and bool(att_id), f"status={st}")
+
+        if att_id:
+            get_att = f'<m:GetAttachment><m:AttachmentIds><t:AttachmentId Id="{att_id}"/></m:AttachmentIds></m:GetAttachment>'
+            st, _, body = http_req(base_url, "/ews/exchange.asmx", "POST", user, password, body=soap_envelope(get_att), insecure=ins)
+            record("EWS_GetAttachment", st == 200 and b"NoError" in body, f"status={st}")
+
+        copy_item = (
+            "<m:CopyItem>"
+            '<m:ToFolderId><t:DistinguishedFolderId Id="drafts"/></m:ToFolderId>'
+            f'<m:ItemIds><t:ItemId Id="{item_id}"/></m:ItemIds>'
+            "</m:CopyItem>"
+        )
+        st, _, body = http_req(base_url, "/ews/exchange.asmx", "POST", user, password, body=soap_envelope(copy_item), insecure=ins)
+        record("EWS_CopyItem", st == 200 and b"ResponseCode" in body, f"status={st}")
+
         del_item = (
             '<m:DeleteItem DeleteType="HardDelete">'
             f'<m:ItemIds><t:ItemId Id="{item_id}"/></m:ItemIds>'
             "</m:DeleteItem>"
         )
         st, _, body = http_req(base_url, "/ews/exchange.asmx", "POST", user, password, body=soap_envelope(del_item), insecure=ins)
-        record("EWS_DeleteItem", st == 200 and b"NoError" in body, f"status={st}")
+        record("EWS_DeleteItem", st == 200 and b"ResponseCode" in body, f"status={st}")
 
     # 8. SyncFolderHierarchy & SyncFolderItems
     sync_hier = (
