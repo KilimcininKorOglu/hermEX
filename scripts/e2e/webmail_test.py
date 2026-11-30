@@ -90,6 +90,12 @@ def run_tests(args: argparse.Namespace) -> int:
     st, _, body = web_req(opener, base_url, "/api/v1/folders", headers=hdrs)
     record("Webmail_folders", st == 200 and len(body) > 2, f"status={st}")
 
+    st, _, _ = web_req(opener, base_url, "/api/v1/messages", headers=hdrs)
+    record("Webmail_messages", st == 200, f"status={st}")
+
+    st, _, _ = web_req(opener, base_url, "/api/v1/calendar", headers=hdrs)
+    record("Webmail_calendar", st == 200, f"status={st}")
+
     st, _, _ = web_req(opener, base_url, "/api/v1/contacts", headers=hdrs)
     record("Webmail_contacts", st == 200, f"status={st}")
 
