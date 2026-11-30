@@ -139,6 +139,19 @@ def run_tests(args: argparse.Namespace) -> int:
         ct = h.get("content-type", "")
         record(f"GET_{name}", st == 200 and "application/json" in ct, f"status={st} ct={ct}")
 
+    st, h, _ = web_req(opener, base_url, "/api/v1/smime/vault", headers=hdrs)
+    record("GET_smime_vault", st in (200, 404) and "application/json" in h.get("content-type", ""), f"status={st}")
+
+    st_inb, _, body_inb = web_req(opener, base_url, "/api/v1/mail/inbox", headers=hdrs)
+    msgs = json.loads(body_inb).get("messages", []) if st_inb == 200 else []
+    if msgs:
+        mid = msgs[0].get("id", "")
+        st, h, _ = web_req(opener, base_url, f"/api/v1/mail/notes?id={mid}", headers=hdrs)
+        record("GET_mail_notes", st == 200 and "application/json" in h.get("content-type", ""), f"status={st}")
+    else:
+        st, h, _ = web_req(opener, base_url, "/api/v1/mail/notes?id=inbox:1", headers=hdrs)
+        record("GET_mail_notes", st in (200, 404) and "application/json" in h.get("content-type", ""), f"status={st}")
+
     # 5. Write & delete lifecycle: Folder, Contact, Task, Draft
     fld_name = f"E2E_Web_{uuid.uuid4().hex[:6]}"
     st, _, body = web_req(opener, base_url, "/api/v1/folders", "POST", json_body={"name": fld_name}, headers=hdrs)
