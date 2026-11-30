@@ -350,20 +350,35 @@ def run_tests(args: argparse.Namespace) -> int:
     st, txt, _ = c.cmd("EXPUNGE")
     record("EXPUNGE", st == "OK", txt)
 
-    # 9. ENABLE CONDSTORE QRESYNC & CHANGEDSINCE
+    # 9. ENABLE CONDSTORE QRESYNC & CHANGEDSINCE & UNCHANGEDSINCE & QRESYNC
     st, txt, un = c.cmd("ENABLE CONDSTORE QRESYNC")
     record("ENABLE_CONDSTORE_QRESYNC", st == "OK" and any("ENABLED" in u for u in un), str(un))
 
-    c.cmd(f'SELECT "{copy_box}" (CONDSTORE)')
+    st_sel, _, un_sel = c.cmd(f'SELECT "{copy_box}" (CONDSTORE)')
+    uidvalidity = ""
+    for u in un_sel:
+        if "UIDVALIDITY" in u:
+            uidvalidity = u.split("UIDVALIDITY ")[1].split("]")[0].strip()
     st, txt, _ = c.cmd("FETCH 1:* (FLAGS) (CHANGEDSINCE 0)")
     record("FETCH_CHANGEDSINCE", st == "OK", txt)
 
-    # 10. QUOTA
+    st, txt, _ = c.cmd("STORE 1 (UNCHANGEDSINCE 999999999) +FLAGS.SILENT (\\Flagged)")
+    record("STORE_UNCHANGEDSINCE", st == "OK", txt)
+
+    c.cmd("UNSELECT")
+    if uidvalidity:
+        st, txt, _ = c.cmd(f'SELECT "{copy_box}" (QRESYNC ({uidvalidity} 1))')
+        record("SELECT_QRESYNC", st == "OK", txt)
+
+    # 10. QUOTA & SETQUOTA
     st, txt, un = c.cmd("GETQUOTAROOT INBOX")
     record("GETQUOTAROOT", st == "OK" and any("QUOTA" in u for u in un), str(un)[:100])
 
     st, txt, _ = c.cmd('GETQUOTA ""')
     record("GETQUOTA", st == "OK", txt)
+
+    st, txt, _ = c.cmd('SETQUOTA "" (STORAGE 102400)')
+    record("SETQUOTA_rejected_for_user", st in ("NO", "BAD"), f"{st} {txt}")
 
     # 11. ACL
     st, txt, un = c.cmd(f'MYRIGHTS "{copy_box}"')
@@ -382,8 +397,8 @@ def run_tests(args: argparse.Namespace) -> int:
         st, txt, _ = c.cmd(f'DELETEACL "{copy_box}" "{peer_user}"')
         record("DELETEACL", st == "OK", txt)
 
-    # 12. IDLE
-    c.cmd("SELECT INBOX")
+    # 12. IDLE (verify real-time * N EXISTS push on APPEND)
+    c.cmd(f'SELECT "{test_box2}"')
     idle_tag = c.next_tag()
     c.send_raw(f"{idle_tag} IDLE\r\n".encode())
     cont = c._readline()
@@ -394,17 +409,30 @@ def run_tests(args: argparse.Namespace) -> int:
     c2.read_until_tag(tag2)
     c2.cmd("LOGOUT")
     c2.close()
+    c.sock.settimeout(5)
+    push_line = ""
+    try:
+        push_line = c._readline()
+    except Exception:
+        pass
+    c.sock.settimeout(15)
     c.send_raw(b"DONE\r\n")
-    st, txt, _ = c.read_until_tag(idle_tag)
-    record("IDLE_DONE", st == "OK" and cont.startswith("+ "), f"cont={cont} status={st}")
+    st, txt, un_idle = c.read_until_tag(idle_tag)
+    got_exists = "EXISTS" in push_line or any("EXISTS" in u for u in un_idle)
+    record("IDLE_PUSH_EXISTS", st == "OK" and cont.startswith("+ ") and got_exists, f"push={push_line!r}")
 
-    # 13. COMPRESS DEFLATE
+    # 13. CLOSE expunges \Deleted messages
+    c.cmd("STORE 1 +FLAGS.SILENT (\\Deleted)")
+    st_close, txt_close, _ = c.cmd("CLOSE")
+    st_st, _, un_st = c.cmd(f'STATUS "{test_box2}" (MESSAGES)')
+    record("CLOSE_expunges_deleted", st_close == "OK" and st_st == "OK" and any("MESSAGES 0" in u for u in un_st), str(un_st))
+
+    # 14. COMPRESS DEFLATE
     ok_comp, txt_comp = c.enable_compress()
     st_comp, txt_after, _ = c.cmd("NOOP")
     record("COMPRESS_DEFLATE", ok_comp and st_comp == "OK", f"{txt_comp} / {txt_after}")
 
     # Cleanup
-    c.cmd("CLOSE")
     c.cmd(f'DELETE "{test_box2}"')
     c.cmd(f'DELETE "{copy_box}"')
     st, txt, _ = c.cmd("LOGOUT")
