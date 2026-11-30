@@ -4,6 +4,25 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.5] - 2026-11-30
+
+### Added
+- Added BIMI DNS lookup, SVG proxy, and webmail avatar badge support.
+- Completed `hermex-admin` CLI parity with admin API, UI routes, template-level flags, and directory/store operations.
+- Allowed opening webmail message rows in a new tab via link.
+- Added live E2E test suites under `scripts/e2e/` for IMAP, SMTP, POP3, CalDAV/CardDAV/WebDAV, ActiveSync, EWS/Autodiscover, MAPI/HTTP/NSPI, and Webmail API.
+
+### Changed
+- Introduced shared `PageHeader` component and unified page layouts across webmail views.
+
+### Fixed
+- Supported IMAP `LIST (SPECIAL-USE)` selection option per RFC 6154.
+- Migrated legacy `webmail2` config keys during `install.sh` update.
+- Ensured directory and objectstore files inherit parent directory ownership and close database rows safely.
+- Allowed moving messages to custom user folders in webmail API.
+- Fixed MTA-STS DNS check, delegate access validation, gateway defaults, and CLI validation in admin.
+- Fixed webmail preview pane scroll behavior, compact row date overflow, public folder message creation date display, compose dropdown modal scroll lock, and attachment dialog widths.
+
 ## [0.4.0] - 2026-11-29
 
 ### Added
