@@ -1,0 +1,434 @@
+#!/usr/bin/env python3
+"""Comprehensive live IMAP4rev1 + extensions E2E test suite."""
+
+from __future__ import annotations
+
+import argparse
+import socket
+import ssl
+import sys
+import zlib
+import base64
+
+RESULTS = []
+
+
+def record(name: str, ok: bool, detail: str = "") -> None:
+    status = "PASS" if ok else "FAIL"
+    RESULTS.append((name, ok, detail))
+    print(f"[{status}] {name}" + (f" -> {detail}" if detail else ""))
+
+
+class RawIMAP:
+    def __init__(
+        self,
+        host: str,
+        port: int,
+        use_tls: bool = True,
+        tls_server_name: str | None = None,
+        insecure: bool = False,
+    ) -> None:
+        self.host = host
+        self.port = port
+        self.tls_server_name = tls_server_name or host
+        self.insecure = insecure
+        self.sock = socket.create_connection((host, port), timeout=15)
+        if use_tls:
+            self.sock = self._wrap_tls(self.sock)
+        self.buf = b""
+        self.tag_num = 0
+        self.compressed = False
+        self.decomp = None
+        self.comp = None
+        self.greeting = self._readline()
+
+    def _wrap_tls(self, sock: socket.socket) -> ssl.SSLSocket:
+        ctx = ssl.create_default_context()
+        if self.insecure:
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+        return ctx.wrap_socket(sock, server_hostname=self.tls_server_name)
+
+    def _recv_raw(self) -> bytes:
+        data = self.sock.recv(65536)
+        if not data:
+            raise EOFError("Connection closed")
+        if self.compressed and self.decomp is not None:
+            data = self.decomp.decompress(data)
+        return data
+
+    def _readline(self) -> str:
+        while b"\r\n" not in self.buf:
+            self.buf += self._recv_raw()
+        idx = self.buf.index(b"\r\n")
+        line = self.buf[:idx]
+        self.buf = self.buf[idx + 2 :]
+        return line.decode("utf-8", errors="replace")
+
+    def _readbytes(self, n: int) -> bytes:
+        while len(self.buf) < n:
+            self.buf += self._recv_raw()
+        out = self.buf[:n]
+        self.buf = self.buf[n:]
+        return out
+
+    def send_raw(self, data: bytes) -> None:
+        if self.compressed and self.comp is not None:
+            data = self.comp.compress(data) + self.comp.flush(zlib.Z_SYNC_FLUSH)
+        self.sock.sendall(data)
+
+    def next_tag(self) -> str:
+        self.tag_num += 1
+        return f"T{self.tag_num:04d}"
+
+    def cmd(self, command: str) -> tuple[str, str, list[str]]:
+        tag = self.next_tag()
+        self.send_raw(f"{tag} {command}\r\n".encode("utf-8"))
+        return self.read_until_tag(tag)
+
+    def read_until_tag(self, tag: str) -> tuple[str, str, list[str]]:
+        untagged = []
+        while True:
+            line = self._readline()
+            if line.endswith("}") and "{" in line:
+                try:
+                    n_str = line[line.rfind("{") + 1 : -1]
+                    if n_str.isdigit():
+                        lit = self._readbytes(int(n_str))
+                        rest = self._readline()
+                        line = line + "\n" + lit.decode("utf-8", errors="replace") + rest
+                except Exception:
+                    pass
+            if line.startswith(tag + " "):
+                parts = line.split(" ", 2)
+                status = parts[1] if len(parts) > 1 else ""
+                text = parts[2] if len(parts) > 2 else ""
+                return status, text, untagged
+            untagged.append(line)
+
+    def starttls(self) -> tuple[bool, str]:
+        st, txt, _ = self.cmd("STARTTLS")
+        if st != "OK":
+            return False, txt
+        self.sock = self._wrap_tls(self.sock)
+        return True, txt
+
+    def enable_compress(self) -> tuple[bool, str]:
+        st, txt, _ = self.cmd("COMPRESS DEFLATE")
+        if st != "OK":
+            return False, txt
+        self.comp = zlib.compressobj(zlib.Z_DEFAULT_COMPRESSION, zlib.DEFLATED, -15)
+        self.decomp = zlib.decompressobj(-15)
+        self.compressed = True
+        return True, txt
+
+    def close(self) -> None:
+        try:
+            self.sock.close()
+        except Exception:
+            pass
+
+
+def run_tests(args: argparse.Namespace) -> int:
+    host = args.host
+    user = args.user
+    password = args.password
+    peer_user = args.peer_user
+    sni = args.tls_server_name or host
+    insecure = args.insecure
+
+    # 1. Plaintext IMAP + STARTTLS
+    c143 = RawIMAP(host, args.port_imap, use_tls=False, tls_server_name=sni, insecure=insecure)
+    record("143_greeting", "IMAP4rev1" in c143.greeting, c143.greeting[:80])
+    st, _, un = c143.cmd("CAPABILITY")
+    cap_line = " ".join(un)
+    record(
+        "143_plaintext_capability",
+        st == "OK" and "STARTTLS" in cap_line and "LOGINDISABLED" in cap_line,
+        cap_line[:100],
+    )
+    st_bad, txt_bad, _ = c143.cmd(f'LOGIN "{user}" "{password}"')
+    record("143_plaintext_login_disabled", st_bad == "NO", f"{st_bad} {txt_bad}")
+
+    ok_tls, txt_tls = c143.starttls()
+    record("143_starttls_upgrade", ok_tls, txt_tls)
+    st, _, un = c143.cmd("CAPABILITY")
+    tls_caps = " ".join(un)
+    record(
+        "143_tls_capability",
+        st == "OK" and "AUTH=PLAIN" in tls_caps and "LOGINDISABLED" not in tls_caps,
+        tls_caps[:100],
+    )
+    c143.cmd("LOGOUT")
+    c143.close()
+
+    # 2. IMAPS + ID + NOOP + AUTHENTICATE PLAIN/LOGIN
+    c = RawIMAP(host, args.port_imaps, use_tls=True, tls_server_name=sni, insecure=insecure)
+    record("993_imaps_greeting", "IMAP4rev1" in c.greeting, c.greeting[:80])
+
+    st, txt, un = c.cmd('ID ("name" "hermex-e2e" "version" "1.0")')
+    record("ID_command", st == "OK" and any("ID " in u for u in un), txt)
+
+    st, txt, _ = c.cmd("NOOP")
+    record("NOOP_command", st == "OK", txt)
+
+    st, txt, _ = c.cmd(f'LOGIN "{user}" "WrongPassword123!"')
+    record("LOGIN_bad_password", st == "NO", txt)
+
+    ir = base64.b64encode(f"\x00{user}\x00{password}".encode()).decode()
+    st, txt, _ = c.cmd(f"AUTHENTICATE PLAIN {ir}")
+    record("AUTHENTICATE_PLAIN_IR", st == "OK", txt)
+    c.cmd("LOGOUT")
+    c.close()
+
+    c_login = RawIMAP(host, args.port_imaps, use_tls=True, tls_server_name=sni, insecure=insecure)
+    tag = c_login.next_tag()
+    c_login.send_raw(f"{tag} AUTHENTICATE LOGIN\r\n".encode())
+    l1 = c_login._readline()
+    c_login.send_raw(base64.b64encode(user.encode()) + b"\r\n")
+    l2 = c_login._readline()
+    c_login.send_raw(base64.b64encode(password.encode()) + b"\r\n")
+    st, txt, _ = c_login.read_until_tag(tag)
+    record("AUTHENTICATE_LOGIN", st == "OK" and l1.startswith("+ ") and l2.startswith("+ "), txt)
+    c_login.cmd("LOGOUT")
+    c_login.close()
+
+    c = RawIMAP(host, args.port_imaps, use_tls=True, tls_server_name=sni, insecure=insecure)
+    st, txt, _ = c.cmd(f'LOGIN "{user}" "{password}"')
+    record("LOGIN_valid", st == "OK", txt)
+
+    # 3. NAMESPACE, LIST, SPECIAL-USE, LSUB, CREATE, RENAME, DELETE, SUBSCRIBE
+    st, txt, un = c.cmd("NAMESPACE")
+    record("NAMESPACE", st == "OK" and any("NAMESPACE" in u for u in un), txt)
+
+    st, txt, un = c.cmd('LIST "" "*"')
+    record("LIST_all", st == "OK" and len(un) >= 1, f"{len(un)} folders")
+
+    st, txt, un = c.cmd('LIST (SPECIAL-USE) "" "*"')
+    record("LIST_special_use", st == "OK", f"{len(un)} special-use")
+
+    test_box = "E2E_TestBox"
+    test_box2 = "E2E_TestBox_Renamed"
+    c.cmd(f'DELETE "{test_box}"')
+    c.cmd(f'DELETE "{test_box2}"')
+
+    st, txt, _ = c.cmd(f'CREATE "{test_box}"')
+    record("CREATE", st == "OK", txt)
+
+    st, txt, _ = c.cmd(f'SUBSCRIBE "{test_box}"')
+    record("SUBSCRIBE", st == "OK", txt)
+
+    st, txt, un = c.cmd('LSUB "" "*"')
+    record("LSUB", st == "OK" and any(test_box in u for u in un), f"{len(un)} subscribed")
+
+    st, txt, _ = c.cmd(f'UNSUBSCRIBE "{test_box}"')
+    record("UNSUBSCRIBE", st == "OK", txt)
+
+    st, txt, _ = c.cmd(f'RENAME "{test_box}" "{test_box2}"')
+    record("RENAME", st == "OK", txt)
+
+    st, txt, un = c.cmd(f'STATUS "{test_box2}" (MESSAGES RECENT UIDNEXT UIDVALIDITY UNSEEN HIGHESTMODSEQ)')
+    record("STATUS", st == "OK" and any("STATUS" in u for u in un), txt)
+
+    # 4. APPEND (LITERAL+) & MULTIAPPEND & UIDPLUS
+    msg1 = (
+        f"From: {user}\r\n"
+        f"To: {user}\r\n"
+        "Subject: E2E IMAP Test 1\r\n"
+        "Date: Mon, 30 Nov 2026 10:00:00 +0300\r\n"
+        "Message-ID: <e2e-1@hermesdns.com>\r\n"
+        "Content-Type: text/plain; charset=utf-8\r\n"
+        "\r\n"
+        "Hello hermEX IMAP E2E body 1.\r\n"
+    ).encode()
+    msg2 = (
+        f"From: {peer_user or user}\r\n"
+        f"To: {user}\r\n"
+        "Subject: E2E IMAP Test 2\r\n"
+        "Date: Mon, 30 Nov 2026 10:05:00 +0300\r\n"
+        "Message-ID: <e2e-2@hermesdns.com>\r\n"
+        "In-Reply-To: <e2e-1@hermesdns.com>\r\n"
+        "References: <e2e-1@hermesdns.com>\r\n"
+        "Content-Type: text/plain; charset=utf-8\r\n"
+        "\r\n"
+        "Reply body 2.\r\n"
+    ).encode()
+
+    tag = c.next_tag()
+    c.send_raw(f'{tag} APPEND "{test_box2}" (\\Seen) {{{len(msg1)}+}}\r\n'.encode() + msg1 + b"\r\n")
+    st, txt, _ = c.read_until_tag(tag)
+    record("APPEND_LITERAL_PLUS_UIDPLUS", st == "OK" and "APPENDUID" in txt, txt)
+
+    tag = c.next_tag()
+    c.send_raw(
+        f'{tag} APPEND "{test_box2}" {{{len(msg2)}+}}\r\n'.encode()
+        + msg2
+        + f' {{{len(msg1)}+}}\r\n'.encode()
+        + msg1
+        + b"\r\n"
+    )
+    st, txt, _ = c.read_until_tag(tag)
+    record("MULTIAPPEND", st == "OK" and "APPENDUID" in txt, txt)
+
+    # 5. EXAMINE, SELECT, CHECK, UNSELECT, CLOSE
+    st, txt, _ = c.cmd(f'EXAMINE "{test_box2}"')
+    record("EXAMINE", st == "OK" and "READ-ONLY" in txt, txt)
+
+    st, txt, _ = c.cmd("UNSELECT")
+    record("UNSELECT", st == "OK", txt)
+
+    st, txt, un = c.cmd(f'SELECT "{test_box2}" (CONDSTORE)')
+    record("SELECT_CONDSTORE", st == "OK" and any("HIGHESTMODSEQ" in u for u in un), txt)
+
+    st, txt, _ = c.cmd("CHECK")
+    record("CHECK", st == "OK", txt)
+
+    # 6. FETCH & UID FETCH & BINARY & BODY.PEEK vs BODY[]
+    st, txt, un = c.cmd("FETCH 1:* (UID FLAGS INTERNALDATE RFC822.SIZE ENVELOPE BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (SUBJECT)] BODY.PEEK[TEXT])")
+    record("FETCH_all_items", st == "OK" and len(un) >= 3, f"{len(un)} responses")
+
+    st, txt, un = c.cmd("UID FETCH 1:* (FLAGS MODSEQ)")
+    record("UID_FETCH_MODSEQ", st == "OK" and len(un) >= 3, txt)
+
+    st, txt, _ = c.cmd("FETCH 1 (BINARY.PEEK[1])")
+    record("BINARY_FETCH", st == "OK", txt)
+
+    # 7. STORE, UID STORE, SEARCH, UID SEARCH, ESEARCH, SORT, UID SORT, THREAD, UID THREAD
+    st, txt, _ = c.cmd("STORE 2 +FLAGS (\\Flagged)")
+    record("STORE_FLAGS", st == "OK", txt)
+
+    st, txt, _ = c.cmd("UID STORE 2 -FLAGS (\\Flagged)")
+    record("UID_STORE_FLAGS", st == "OK", txt)
+
+    st, txt, un = c.cmd('SEARCH SUBJECT "Test 2"')
+    record("SEARCH", st == "OK" and any("SEARCH 2" in u for u in un), str(un))
+
+    st, txt, un = c.cmd('UID SEARCH SUBJECT "Test 2"')
+    record("UID_SEARCH", st == "OK" and any("SEARCH 2" in u for u in un), str(un))
+
+    st, txt, un = c.cmd("SEARCH RETURN (MIN MAX COUNT ALL) ALL")
+    record("ESEARCH", st == "OK" and any("ESEARCH" in u for u in un), str(un))
+
+    st, txt, un = c.cmd("SORT (DATE) UTF-8 ALL")
+    record("SORT", st == "OK" and any("SORT" in u for u in un), str(un))
+
+    st, txt, un = c.cmd("UID SORT (DATE) UTF-8 ALL")
+    record("UID_SORT", st == "OK" and any("SORT" in u for u in un), str(un))
+
+    st, txt, un = c.cmd("THREAD REFERENCES UTF-8 ALL")
+    record("THREAD_REFERENCES", st == "OK" and any("THREAD" in u for u in un), str(un))
+
+    st, txt, un = c.cmd("UID THREAD REFERENCES UTF-8 ALL")
+    record("UID_THREAD_REFERENCES", st == "OK" and any("THREAD" in u for u in un), str(un))
+
+    st, txt, un = c.cmd("THREAD ORDEREDSUBJECT UTF-8 ALL")
+    record("THREAD_ORDEREDSUBJECT", st == "OK" and any("THREAD" in u for u in un), str(un))
+
+    # 8. COPY, UID COPY, MOVE, UID MOVE, UID EXPUNGE, EXPUNGE
+    copy_box = "E2E_CopyBox"
+    c.cmd(f'DELETE "{copy_box}"')
+    c.cmd(f'CREATE "{copy_box}"')
+
+    st, txt, _ = c.cmd(f'COPY 1 "{copy_box}"')
+    record("COPY", st == "OK" and "COPYUID" in txt, txt)
+
+    st, txt, _ = c.cmd(f'UID COPY 1 "{copy_box}"')
+    record("UID_COPY", st == "OK" and "COPYUID" in txt, txt)
+
+    st, txt, _ = c.cmd(f'MOVE 3 "{copy_box}"')
+    record("MOVE", st == "OK", txt)
+
+    st, txt, _ = c.cmd(f'UID MOVE 2 "{copy_box}"')
+    record("UID_MOVE", st == "OK", txt)
+
+    st, txt, _ = c.cmd("STORE 1 +FLAGS.SILENT (\\Deleted)")
+    record("STORE_SILENT_DELETED", st == "OK", txt)
+
+    st, txt, _ = c.cmd("UID EXPUNGE 1")
+    record("UID_EXPUNGE", st == "OK", txt)
+
+    st, txt, _ = c.cmd("EXPUNGE")
+    record("EXPUNGE", st == "OK", txt)
+
+    # 9. ENABLE CONDSTORE QRESYNC & CHANGEDSINCE
+    st, txt, un = c.cmd("ENABLE CONDSTORE QRESYNC")
+    record("ENABLE_CONDSTORE_QRESYNC", st == "OK" and any("ENABLED" in u for u in un), str(un))
+
+    c.cmd(f'SELECT "{copy_box}" (CONDSTORE)')
+    st, txt, _ = c.cmd("FETCH 1:* (FLAGS) (CHANGEDSINCE 0)")
+    record("FETCH_CHANGEDSINCE", st == "OK", txt)
+
+    # 10. QUOTA
+    st, txt, un = c.cmd("GETQUOTAROOT INBOX")
+    record("GETQUOTAROOT", st == "OK" and any("QUOTA" in u for u in un), str(un)[:100])
+
+    st, txt, _ = c.cmd('GETQUOTA ""')
+    record("GETQUOTA", st == "OK", txt)
+
+    # 11. ACL
+    st, txt, un = c.cmd(f'MYRIGHTS "{copy_box}"')
+    record("MYRIGHTS", st == "OK" and any("MYRIGHTS" in u for u in un), str(un))
+
+    st, txt, un = c.cmd(f'GETACL "{copy_box}"')
+    record("GETACL", st == "OK" and any("ACL" in u for u in un), str(un))
+
+    if peer_user:
+        st, txt, un = c.cmd(f'LISTRIGHTS "{copy_box}" "{peer_user}"')
+        record("LISTRIGHTS", st == "OK" and any("LISTRIGHTS" in u for u in un), str(un))
+
+        st, txt, _ = c.cmd(f'SETACL "{copy_box}" "{peer_user}" lr')
+        record("SETACL", st == "OK", txt)
+
+        st, txt, _ = c.cmd(f'DELETEACL "{copy_box}" "{peer_user}"')
+        record("DELETEACL", st == "OK", txt)
+
+    # 12. IDLE
+    c.cmd("SELECT INBOX")
+    idle_tag = c.next_tag()
+    c.send_raw(f"{idle_tag} IDLE\r\n".encode())
+    cont = c._readline()
+    c2 = RawIMAP(host, args.port_imaps, use_tls=True, tls_server_name=sni, insecure=insecure)
+    c2.cmd(f'LOGIN "{user}" "{password}"')
+    tag2 = c2.next_tag()
+    c2.send_raw(f'{tag2} APPEND "{test_box2}" {{{len(msg1)}+}}\r\n'.encode() + msg1 + b"\r\n")
+    c2.read_until_tag(tag2)
+    c2.cmd("LOGOUT")
+    c2.close()
+    c.send_raw(b"DONE\r\n")
+    st, txt, _ = c.read_until_tag(idle_tag)
+    record("IDLE_DONE", st == "OK" and cont.startswith("+ "), f"cont={cont} status={st}")
+
+    # 13. COMPRESS DEFLATE
+    ok_comp, txt_comp = c.enable_compress()
+    st_comp, txt_after, _ = c.cmd("NOOP")
+    record("COMPRESS_DEFLATE", ok_comp and st_comp == "OK", f"{txt_comp} / {txt_after}")
+
+    # Cleanup
+    c.cmd("CLOSE")
+    c.cmd(f'DELETE "{test_box2}"')
+    c.cmd(f'DELETE "{copy_box}"')
+    st, txt, _ = c.cmd("LOGOUT")
+    record("LOGOUT", st == "OK", txt)
+    c.close()
+
+    failed = [r for r in RESULTS if not r[1]]
+    print(f"\nSUMMARY: {len(RESULTS) - len(failed)}/{len(RESULTS)} passed, {len(failed)} failed")
+    return 1 if failed else 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Comprehensive live IMAP4rev1 + extensions E2E test suite")
+    parser.add_argument("--host", required=True, help="IMAP server host or IP")
+    parser.add_argument("--port-imap", type=int, default=143, help="IMAP/STARTTLS port (default: 143)")
+    parser.add_argument("--port-imaps", type=int, default=993, help="IMAPS port (default: 993)")
+    parser.add_argument("--user", required=True, help="Primary test user email")
+    parser.add_argument("--password", required=True, help="Primary test user password")
+    parser.add_argument("--peer-user", default="", help="Optional peer user email for ACL tests")
+    parser.add_argument("--tls-server-name", default="", help="Optional TLS SNI / hostname override")
+    parser.add_argument("--insecure", action="store_true", help="Skip TLS certificate verification")
+    args = parser.parse_args()
+    return run_tests(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

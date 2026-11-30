@@ -167,6 +167,15 @@ func TestIMAPSpecialUse(t *testing.T) {
 			t.Errorf("LIST missing the SPECIAL-USE attribute %q in:\n%s", want, joined)
 		}
 	}
+
+	suLines := c.mustOK("a3", `LIST (SPECIAL-USE) "" "*"`)
+	if len(suLines) == 0 {
+		t.Fatal("LIST (SPECIAL-USE) returned no folders")
+	}
+	suJoined := strings.Join(suLines, "\n")
+	if strings.Contains(suJoined, `"INBOX"`) {
+		t.Errorf("LIST (SPECIAL-USE) should not return INBOX:\n%s", suJoined)
+	}
 }
 
 // TestIMAPAuthLogin covers the AUTHENTICATE LOGIN SASL mechanism: the base64

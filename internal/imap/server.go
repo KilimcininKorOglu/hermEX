@@ -763,6 +763,30 @@ func (c *conn) cmdSelect(tag string, args []token, examine bool) {
 
 // --- listing ---
 
+func parseListArgs(args []token, lsub bool) (ref, pat string, onlySpecialUse, ok bool) {
+	idx := 0
+	if !lsub && len(args) > 0 && args[0].kind == tLParen {
+		idx = 1
+		for idx < len(args) && args[idx].kind != tRParen {
+			if args[idx].isAtom("SPECIAL-USE") {
+				onlySpecialUse = true
+			}
+			idx++
+		}
+		if idx >= len(args) {
+			return "", "", false, false
+		}
+		idx++
+	}
+	var ok1, ok2 bool
+	ref, ok1 = argN(args, idx)
+	pat, ok2 = argN(args, idx+1)
+	if !ok1 || !ok2 {
+		return "", "", false, false
+	}
+	return ref, pat, onlySpecialUse, true
+}
+
 func (c *conn) cmdList(tag string, args []token, lsub bool) {
 	verb := "LIST"
 	if lsub {
@@ -772,9 +796,8 @@ func (c *conn) cmdList(tag string, args []token, lsub bool) {
 		c.no(tag, "must authenticate first")
 		return
 	}
-	ref, ok1 := arg0(args)
-	pat, ok2 := argN(args, 1)
-	if !ok1 || !ok2 {
+	ref, pat, onlySpecialUse, ok := parseListArgs(args, lsub)
+	if !ok {
 		c.bad(tag, verb+" requires a reference and a pattern")
 		return
 	}
@@ -790,16 +813,21 @@ func (c *conn) cmdList(tag string, args []token, lsub bool) {
 		return
 	}
 	full := ref + pat
-	c.listOwnFolders(verb, full, tree, lsub)
-	c.listPublicFolders(verb, full)
+	c.listOwnFolders(verb, full, tree, lsub, onlySpecialUse)
+	if !onlySpecialUse {
+		c.listPublicFolders(verb, full)
+	}
 	c.ok(tag, verb+" completed")
 }
 
 // listOwnFolders emits one LIST (or LSUB) line per matching folder of the
 // caller's own mailbox.
-func (c *conn) listOwnFolders(verb, pattern string, tree *folderTree, lsub bool) {
+func (c *conn) listOwnFolders(verb, pattern string, tree *folderTree, lsub, onlySpecialUse bool) {
 	for _, n := range tree.nodes {
 		if lsub && !n.info.Subscribed {
+			continue
+		}
+		if onlySpecialUse && specialUse(n.info.ID) == "" {
 			continue
 		}
 		if !imapMatch(pattern, n.path) {
