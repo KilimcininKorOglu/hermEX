@@ -9,7 +9,10 @@ import (
 
 func seedMCPTestUsers(t *testing.T) (*SQLDirectory, int64, int64) {
 	t.Helper()
-	d := NewSQL(openTestDB(t))
+	d, db := freshDirectory(t)
+	if db == nil {
+		t.Fatal("freshDirectory returned nil db")
+	}
 	mustCreateDomain(t, d, t.TempDir(), "mcp.test")
 	aliceID, err := d.CreateUser("alice@mcp.test", "secret123", t.TempDir())
 	if err != nil {
@@ -23,7 +26,10 @@ func seedMCPTestUsers(t *testing.T) (*SQLDirectory, int64, int64) {
 }
 
 func TestMCPTokenCreateAndAuth(t *testing.T) {
-	d, aliceID, _ := seedMCPTestUsers(t)
+	d, aliceID, bobID := seedMCPTestUsers(t)
+	if bobID <= 0 {
+		t.Fatalf("expected positive bobID, got %d", bobID)
+	}
 	if _, _, err := d.CreateMCPToken(aliceID, "bad", "write_only", 0); !errors.Is(err, ErrInvalidMCPScope) {
 		t.Fatalf("expected ErrInvalidMCPScope, got %v", err)
 	}
@@ -41,7 +47,10 @@ func TestMCPTokenCreateAndAuth(t *testing.T) {
 }
 
 func TestMCPTokenInvalidRejected(t *testing.T) {
-	d, _, _ := seedMCPTestUsers(t)
+	d, aliceID, bobID := seedMCPTestUsers(t)
+	if aliceID <= 0 || bobID <= 0 {
+		t.Fatalf("expected positive user IDs, got %d, %d", aliceID, bobID)
+	}
 	if _, ok, err := d.AuthenticateMCPToken("hxmcp_invalid"); err != nil || ok {
 		t.Fatalf("expected invalid token rejection, ok=%v err=%v", ok, err)
 	}
@@ -51,13 +60,16 @@ func TestMCPTokenInvalidRejected(t *testing.T) {
 }
 
 func TestMCPTokenExpiryAndSuspend(t *testing.T) {
-	d, aliceID, _ := seedMCPTestUsers(t)
-	raw, _, err := d.CreateMCPToken(aliceID, "Active", MCPScopeRead, 0)
-	if err != nil {
+	d, aliceID, bobID := seedMCPTestUsers(t)
+	if bobID <= 0 {
+		t.Fatalf("expected positive bobID, got %d", bobID)
+	}
+	raw, info, err := d.CreateMCPToken(aliceID, "Active", MCPScopeRead, 0)
+	if err != nil || info.ID <= 0 {
 		t.Fatalf("CreateMCPToken active: %v", err)
 	}
-	expRaw, _, err := d.CreateMCPToken(aliceID, "Expired", MCPScopeReadWrite, time.Now().Unix()-10)
-	if err != nil {
+	expRaw, expInfo, err := d.CreateMCPToken(aliceID, "Expired", MCPScopeReadWrite, time.Now().Unix()-10)
+	if err != nil || expInfo.ID <= 0 {
 		t.Fatalf("CreateMCPToken expired: %v", err)
 	}
 	if _, ok, err := d.AuthenticateMCPToken(expRaw); err != nil || ok {

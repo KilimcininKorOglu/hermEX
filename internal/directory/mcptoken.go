@@ -183,7 +183,7 @@ func (d *SQLDirectory) DeleteMCPToken(id, ownerUserID int64, allowAny bool) (boo
 }
 
 // AuthenticateMCPToken validates a raw Bearer token, ensuring the owning user is
-// active (status = 0) and the token has not expired, then updates last_used_at.
+// active (address_status = 0) and the token has not expired, then updates last_used_at.
 func (d *SQLDirectory) AuthenticateMCPToken(rawToken string) (MCPTokenAuth, bool, error) {
 	rawToken = strings.TrimSpace(rawToken)
 	if !strings.HasPrefix(rawToken, MCPTokenPrefix) {
@@ -196,7 +196,7 @@ func (d *SQLDirectory) AuthenticateMCPToken(rawToken string) (MCPTokenAuth, bool
 		`SELECT t.id, t.user_id, u.username, t.scope, t.expires_at
 		 FROM mcp_tokens t
 		 JOIN users u ON u.id = t.user_id
-		 WHERE t.token_hash = ? AND u.status = 0`,
+		 WHERE t.token_hash = ? AND u.address_status = 0`,
 		hash,
 	).Scan(&auth.TokenID, &auth.UserID, &auth.Username, &auth.Scope, &expiresAt)
 	if errors.Is(err, sql.ErrNoRows) {
