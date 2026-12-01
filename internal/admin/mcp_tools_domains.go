@@ -1,11 +1,15 @@
 package admin
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"hermex/internal/directory"
+	"hermex/internal/dkimsign"
 )
 
 type mcpEmptyIn struct{}
@@ -149,10 +153,27 @@ func (s *Server) registerDomainCoreTools(srv *mcp.Server, sess mcpSession) {
 			}
 			return http.MethodDelete, path, nil, err
 		})
-	apiCallTool(s, srv, sess, tierDomainRead, false, "dns_records", "Show prescribed DNS records for a domain",
-		func(in mcpDomainIn) (string, string, any, error) {
-			id, err := s.resolveDomainID(in.Domain)
-			return http.MethodGet, "/admin/domains/" + id + "/dnsrecords", nil, err
+	addMCPTool(srv, sess, tierDomainRead, false, "dns_records", "Show prescribed DNS records for a domain",
+		func(_ context.Context, in mcpDomainIn) (*mcp.CallToolResult, error) {
+			dd, err := s.requireDomainAccess(sess, in.Domain, false)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			dkimInfo, hasDKIM, err := s.dir.GetDKIMKeyInfo(dd.Name)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			var dkimName, dkimVal string
+			if hasDKIM {
+				dkimName = dkimInfo.Selector + "._domainkey." + dd.Name
+				dkimVal = dkimInfo.PublicTXT
+			}
+			sts, _, err := s.dir.GetMTASTSSettings()
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			recs := PrescribeDomainDNS(dd.Name, s.paths.ServerHostname(), dkimName, dkimVal, sts, dd.MTASTSEnabled)
+			return jsonResult(recs)
 		})
 	apiCallTool(s, srv, sess, tierDomainRead, false, "check_dns", "Run live DNS health check for a domain",
 		func(in mcpDomainIn) (string, string, any, error) {
@@ -162,107 +183,217 @@ func (s *Server) registerDomainCoreTools(srv *mcp.Server, sess mcpSession) {
 }
 
 func (s *Server) registerDomainPolicyTools(srv *mcp.Server, sess mcpSession) {
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_catchall", "Set or clear a domain catch-all address",
-		func(in mcpCatchallIn) (string, string, any, error) {
-			id, err := s.resolveDomainID(in.Domain)
-			return http.MethodPut, "/admin/domains/" + id + "/catchall", map[string]string{"address": in.Address}, err
-		})
-	apiCallTool(s, srv, sess, tierSystemWrite, true, "set_split_domain", "Set or clear split-delivery relay host for a domain",
-		func(in mcpSplitDomainIn) (string, string, any, error) {
-			id, err := s.resolveDomainID(in.Domain)
-			return http.MethodPut, "/admin/domains/" + id + "/split", map[string]string{"host": in.Host}, err
-		})
-	apiCallTool(s, srv, sess, tierSystemWrite, true, "set_domain_gateway", "Set or clear per-domain outbound SMTP gateway",
-		func(in mcpDomainGatewayIn) (string, string, any, error) {
-			id, err := s.resolveDomainID(in.Domain)
+	addMCPTool(srv, sess, tierDomainWrite, true, "set_catchall", "Set or clear a domain catch-all address",
+		func(_ context.Context, in mcpCatchallIn) (*mcp.CallToolResult, error) {
+			dd, err := s.requireDomainAccess(sess, in.Domain, true)
 			if err != nil {
-				return "", "", nil, err
+				return errResult(err.Error()), nil
+			}
+			if err := s.dir.SetDomainCatchAll(dd.Name, strings.TrimSpace(in.Address)); err != nil {
+				return errResult(err.Error()), nil
+			}
+			return textResult("catchall updated"), nil
+		})
+	addMCPTool(srv, sess, tierSystemWrite, true, "set_split_domain", "Set or clear split-delivery relay host for a domain",
+		func(_ context.Context, in mcpSplitDomainIn) (*mcp.CallToolResult, error) {
+			dd, err := s.requireDomainAccess(sess, in.Domain, true)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			if err := s.dir.SetSplitRelayHost(dd.Name, strings.TrimSpace(in.Host)); err != nil {
+				return errResult(err.Error()), nil
+			}
+			return textResult("split delivery updated"), nil
+		})
+	addMCPTool(srv, sess, tierSystemWrite, true, "set_domain_gateway", "Set or clear per-domain outbound SMTP gateway",
+		func(_ context.Context, in mcpDomainGatewayIn) (*mcp.CallToolResult, error) {
+			dd, err := s.requireDomainAccess(sess, in.Domain, true)
+			if err != nil {
+				return errResult(err.Error()), nil
 			}
 			if in.Clear {
-				return http.MethodDelete, "/admin/domains/" + id + "/gateway", nil, nil
+				if _, err := s.dir.DeleteSMTPGateway(dd.Name); err != nil {
+					return errResult(err.Error()), nil
+				}
+				return textResult("domain gateway cleared"), nil
 			}
-			return http.MethodPut, "/admin/domains/" + id + "/gateway", in, nil
+			gw := directory.SMTPGateway{
+				Enabled: in.Enabled, Host: in.Host, Port: in.Port,
+				Encryption: in.Encryption, Username: in.Username, Password: in.Password,
+			}
+			if err := s.dir.SetSMTPGateway(dd.Name, gw); err != nil {
+				return errResult(err.Error()), nil
+			}
+			return textResult("domain gateway updated"), nil
 		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_domain_branding", "Configure domain webmail branding",
-		func(in mcpDomainBrandingIn) (string, string, any, error) {
-			id, err := s.resolveDomainID(in.Domain)
-			return http.MethodPut, "/admin/domains/" + id + "/branding", in, err
+	s.registerDomainBrandingAndDefaultsTools(srv, sess)
+}
+
+func (s *Server) registerDomainBrandingAndDefaultsTools(srv *mcp.Server, sess mcpSession) {
+	addMCPTool(srv, sess, tierDomainWrite, true, "set_domain_branding", "Configure domain webmail branding",
+		func(_ context.Context, in mcpDomainBrandingIn) (*mcp.CallToolResult, error) {
+			dd, err := s.requireDomainAccess(sess, in.Domain, true)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			b := directory.DomainBranding{
+				AppName: in.AppName, LogoURL: in.LogoURL, PrimaryColor: in.PrimaryColor, FooterText: in.FooterText,
+			}
+			if err := s.dir.SetDomainBranding(dd.Name, b); err != nil {
+				return errResult(err.Error()), nil
+			}
+			return textResult("domain branding updated"), nil
 		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_domain_sendername", "Configure domain sender display-name templates",
-		func(in mcpDomainSenderNameIn) (string, string, any, error) {
-			id, err := s.resolveDomainID(in.Domain)
-			return http.MethodPut, "/admin/domains/" + id + "/sendername", in, err
+	addMCPTool(srv, sess, tierDomainWrite, true, "set_domain_sendername", "Configure domain sender display-name templates",
+		func(_ context.Context, in mcpDomainSenderNameIn) (*mcp.CallToolResult, error) {
+			dd, err := s.requireDomainAccess(sess, in.Domain, true)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			if err := s.dir.SetDomainNameTemplates(dd.Name, in.Internal, in.External); err != nil {
+				return errResult(err.Error()), nil
+			}
+			return textResult("sender name templates updated"), nil
 		})
 	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_domain_defaults", "Set per-domain new-user creation defaults",
 		func(in mcpDomainDefaultsIn) (string, string, any, error) {
 			id, err := s.resolveDomainID(in.Domain)
 			return http.MethodPut, "/admin/domains/" + id + "/createdefaults", in, err
 		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "delete_domain_defaults", "Clear per-domain new-user creation defaults",
-		func(in mcpDomainIn) (string, string, any, error) {
-			id, err := s.resolveDomainID(in.Domain)
-			return http.MethodDelete, "/admin/domains/" + id + "/createdefaults", nil, err
+	s.registerDomainDefaultsAndThresholdTools(srv, sess)
+}
+
+func (s *Server) registerDomainDefaultsAndThresholdTools(srv *mcp.Server, sess mcpSession) {
+	addMCPTool(srv, sess, tierDomainWrite, true, "delete_domain_defaults", "Clear per-domain new-user creation defaults",
+		func(_ context.Context, in mcpDomainIn) (*mcp.CallToolResult, error) {
+			dd, err := s.requireDomainAccess(sess, in.Domain, true)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			if _, err := s.dir.DeleteCreateDefaults(dd.ID); err != nil {
+				return errResult(err.Error()), nil
+			}
+			return textResult("domain defaults cleared"), nil
 		})
 	apiCallTool(s, srv, sess, tierSystemWrite, true, "set_domain_syncpolicy", "Set per-domain ActiveSync policy override",
 		func(in mcpDomainSyncPolicyIn) (string, string, any, error) {
 			id, err := s.resolveDomainID(in.Domain)
 			return http.MethodPut, "/admin/domains/" + id + "/syncpolicy", in.Policy, err
 		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_domain_spam_threshold", "Set per-domain spam kill threshold",
-		func(in mcpDomainSpamIn) (string, string, any, error) {
-			id, err := s.resolveDomainID(in.Domain)
-			return http.MethodPut, "/admin/domains/" + id + "/spam-threshold", map[string]any{"threshold": in.Threshold}, err
+	addMCPTool(srv, sess, tierDomainWrite, true, "set_domain_spam_threshold", "Set per-domain spam kill threshold",
+		func(_ context.Context, in mcpDomainSpamIn) (*mcp.CallToolResult, error) {
+			dd, err := s.requireDomainAccess(sess, in.Domain, true)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			if err := s.dir.SetDomainSpamThreshold(dd.Name, in.Threshold); err != nil {
+				return errResult(err.Error()), nil
+			}
+			return textResult("domain spam threshold updated"), nil
 		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_av_scan", "Enable or disable inbound/outbound AV scanning for a domain",
-		func(in mcpDomainAVIn) (string, string, any, error) {
-			id, err := s.resolveDomainID(in.Domain)
-			return http.MethodPut, "/admin/domains/" + id + "/avscan", map[string]bool{"inbound": in.Inbound, "outbound": in.Outbound}, err
+	addMCPTool(srv, sess, tierDomainWrite, true, "set_av_scan", "Enable or disable inbound/outbound AV scanning for a domain",
+		func(_ context.Context, in mcpDomainAVIn) (*mcp.CallToolResult, error) {
+			dd, err := s.requireDomainAccess(sess, in.Domain, true)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			if err := s.dir.SetDomainAVScan(dd.Name, in.Inbound, in.Outbound); err != nil {
+				return errResult(err.Error()), nil
+			}
+			return textResult("domain AV scan updated"), nil
 		})
 }
 
 func (s *Server) registerDomainDKIMTools(srv *mcp.Server, sess mcpSession) {
-	apiCallTool(s, srv, sess, tierDomainRead, false, "list_dkim", "List DKIM keys for a domain",
-		func(in mcpDomainIn) (string, string, any, error) {
-			id, err := s.resolveDomainID(in.Domain)
-			return http.MethodGet, "/admin/domains/" + id + "/dkim", nil, err
-		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "generate_dkim", "Generate a DKIM key for a domain",
-		func(in mcpDKIMGenIn) (string, string, any, error) {
-			id, err := s.resolveDomainID(in.Domain)
-			body := map[string]string{"selector": in.Selector, "key_type": in.KeyType}
-			return http.MethodPost, "/admin/domains/" + id + "/dkim/generate", body, err
-		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "enable_dkim", "Enable or disable DKIM signing for a domain",
-		func(in mcpDKIMSelectorIn) (string, string, any, error) {
-			id, err := s.resolveDomainID(in.Domain)
-			enabled := true
-			if in.Enabled != nil {
-				enabled = *in.Enabled
-			}
-			body := map[string]any{"enabled": enabled, "selector": in.Selector}
-			return http.MethodPut, "/admin/domains/" + id + "/dkim/enable", body, err
-		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "activate_dkim", "Set a DKIM selector as active for signing",
-		func(in mcpDKIMSelectorIn) (string, string, any, error) {
-			id, err := s.resolveDomainID(in.Domain)
+	addMCPTool(srv, sess, tierDomainRead, false, "list_dkim", "List DKIM keys for a domain",
+		func(_ context.Context, in mcpDomainIn) (*mcp.CallToolResult, error) {
+			dd, err := s.requireDomainAccess(sess, in.Domain, false)
 			if err != nil {
-				return "", "", nil, err
+				return errResult(err.Error()), nil
+			}
+			keys, err := s.dir.ListDKIMKeys(dd.Name)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			return jsonResult(keys)
+		})
+	addMCPTool(srv, sess, tierDomainWrite, true, "generate_dkim", "Generate a DKIM key for a domain",
+		func(_ context.Context, in mcpDKIMGenIn) (*mcp.CallToolResult, error) {
+			return s.mcpGenerateDKIM(sess, in)
+		})
+	s.registerDomainDKIMMutationTools(srv, sess)
+}
+
+func (s *Server) mcpGenerateDKIM(sess mcpSession, in mcpDKIMGenIn) (*mcp.CallToolResult, error) {
+	dd, err := s.requireDomainAccess(sess, in.Domain, true)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	sel := strings.TrimSpace(in.Selector)
+	if sel == "" {
+		sel = "hermex"
+	}
+	kt := strings.TrimSpace(in.KeyType)
+	if kt == "" {
+		kt = "rsa"
+	}
+	privPEM, dnsTXT, err := dkimsign.GenerateKey(kt)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	if err := s.dir.SetDKIMKey(dd.Name, sel, privPEM, dnsTXT); err != nil {
+		return errResult(err.Error()), nil
+	}
+	return jsonResult(map[string]string{"selector": sel, "public_txt": dnsTXT})
+}
+
+func (s *Server) registerDomainDKIMMutationTools(srv *mcp.Server, sess mcpSession) {
+	addMCPTool(srv, sess, tierDomainWrite, true, "enable_dkim", "Enable or disable DKIM signing for a domain",
+		func(_ context.Context, in mcpDKIMSelectorIn) (*mcp.CallToolResult, error) {
+			dd, err := s.requireDomainAccess(sess, in.Domain, true)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			enabled := in.Enabled == nil || *in.Enabled
+			if err := s.dir.SetDKIMEnabled(dd.Name, enabled); err != nil {
+				return errResult(err.Error()), nil
+			}
+			return textResult(fmt.Sprintf("dkim enabled=%v", enabled)), nil
+		})
+	addMCPTool(srv, sess, tierDomainWrite, true, "activate_dkim", "Set a DKIM selector as active for signing",
+		func(_ context.Context, in mcpDKIMSelectorIn) (*mcp.CallToolResult, error) {
+			dd, err := s.requireDomainAccess(sess, in.Domain, true)
+			if err != nil {
+				return errResult(err.Error()), nil
 			}
 			sel := strings.TrimSpace(in.Selector)
 			if sel == "" {
-				return "", "", nil, fmt.Errorf("selector is required")
+				return errResult("selector is required"), nil
 			}
-			return http.MethodPost, "/admin/domains/" + id + "/dkim/" + pathEscape(sel) + "/activate", nil, nil
+			if err := s.dir.SetActiveDKIMKey(dd.Name, sel); err != nil {
+				return errResult(err.Error()), nil
+			}
+			return textResult("dkim selector activated"), nil
 		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "delete_dkim", "Delete a DKIM key (or selector) for a domain",
-		func(in mcpDKIMSelectorIn) (string, string, any, error) {
-			id, err := s.resolveDomainID(in.Domain)
-			if err != nil {
-				return "", "", nil, err
-			}
-			if sel := strings.TrimSpace(in.Selector); sel != "" {
-				return http.MethodDelete, "/admin/domains/" + id + "/dkim/" + pathEscape(sel), nil, nil
-			}
-			return http.MethodDelete, "/admin/domains/" + id + "/dkim", nil, nil
+	addMCPTool(srv, sess, tierDomainWrite, true, "delete_dkim", "Delete a DKIM key (or selector) for a domain",
+		func(_ context.Context, in mcpDKIMSelectorIn) (*mcp.CallToolResult, error) {
+			return s.mcpDeleteDKIM(sess, in)
 		})
+}
+
+func (s *Server) mcpDeleteDKIM(sess mcpSession, in mcpDKIMSelectorIn) (*mcp.CallToolResult, error) {
+	dd, err := s.requireDomainAccess(sess, in.Domain, true)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	if sel := strings.TrimSpace(in.Selector); sel != "" {
+		if err := s.dir.DeleteDKIMKeySelector(dd.Name, sel); err != nil {
+			return errResult(err.Error()), nil
+		}
+		return textResult("dkim selector deleted"), nil
+	}
+	if err := s.dir.DeleteDKIMKey(dd.Name); err != nil {
+		return errResult(err.Error()), nil
+	}
+	return textResult("dkim keys deleted"), nil
 }

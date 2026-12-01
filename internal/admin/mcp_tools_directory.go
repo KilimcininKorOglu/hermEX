@@ -1,10 +1,15 @@
 package admin
 
 import (
+	"context"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"hermex/internal/directory"
+	"hermex/internal/objectstore"
 )
 
 type mcpCreateAliasIn struct {
@@ -102,13 +107,15 @@ type mcpLDAPBindIn struct {
 }
 
 func (s *Server) registerDirectoryMCPTools(srv *mcp.Server, sess mcpSession) {
-	s.registerAliasAndMListTools(srv, sess)
-	s.registerContactRoomPFTools(srv, sess)
+	s.registerAliasTools(srv, sess)
+	s.registerMListTools(srv, sess)
+	s.registerContactRoomTools(srv, sess)
+	s.registerPublicFolderTools(srv, sess)
 	s.registerOrgRoleTools(srv, sess)
 	s.registerLDAPTools(srv, sess)
 }
 
-func (s *Server) registerAliasAndMListTools(srv *mcp.Server, sess mcpSession) {
+func (s *Server) registerAliasTools(srv *mcp.Server, sess mcpSession) {
 	apiCallTool(s, srv, sess, tierDomainRead, false, "list_aliases", "List aliases visible to the admin",
 		func(mcpEmptyIn) (string, string, any, error) {
 			return http.MethodGet, "/admin/aliases", nil, nil
@@ -117,91 +124,283 @@ func (s *Server) registerAliasAndMListTools(srv *mcp.Server, sess mcpSession) {
 		func(in mcpCreateAliasIn) (string, string, any, error) {
 			return http.MethodPost, "/admin/aliases", in, nil
 		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "delete_alias", "Delete an email alias",
-		func(in mcpDeleteAliasIn) (string, string, any, error) {
-			return http.MethodDelete, "/admin/aliases/" + pathEscape(in.Alias), nil, nil
-		})
-	apiCallTool(s, srv, sess, tierDomainRead, false, "list_mlists", "List mailing lists",
-		func(mcpEmptyIn) (string, string, any, error) {
-			return http.MethodGet, "/admin/mlists", nil, nil
-		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "create_mlist", "Create a mailing list",
-		func(in mcpCreateMListIn) (string, string, any, error) {
-			return http.MethodPost, "/admin/mlists", in, nil
-		})
-	apiCallTool(s, srv, sess, tierDomainRead, false, "show_mlist", "Show mailing list details and members",
-		func(in mcpMListIn) (string, string, any, error) {
-			return http.MethodGet, "/admin/mlists/" + pathEscape(in.Listname), nil, nil
-		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_mlist_members", "Set mailing list members",
-		func(in mcpSetMListMembersIn) (string, string, any, error) {
-			return http.MethodPut, "/admin/mlists/" + pathEscape(in.Listname) + "/members", map[string]any{"members": in.Members}, nil
-		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_mlist_senders", "Set allowed specified senders for a mailing list",
-		func(in mcpSetMListSendersIn) (string, string, any, error) {
-			return http.MethodPut, "/admin/mlists/" + pathEscape(in.Listname) + "/specifieds", map[string]any{"specifieds": in.Senders}, nil
-		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_mlist_owner", "Set mailing list owner",
-		func(in mcpSetMListOwnerIn) (string, string, any, error) {
-			return http.MethodPut, "/admin/mlists/" + pathEscape(in.Listname) + "/owner", map[string]string{"owner": in.Owner}, nil
-		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "delete_mlist", "Delete a mailing list",
-		func(in mcpMListIn) (string, string, any, error) {
-			return http.MethodDelete, "/admin/mlists/" + pathEscape(in.Listname), nil, nil
+	addMCPTool(srv, sess, tierDomainWrite, true, "delete_alias", "Delete an email alias",
+		func(_ context.Context, in mcpDeleteAliasIn) (*mcp.CallToolResult, error) {
+			if _, err := s.requireDomainAccess(sess, directory.AddressDomain(in.Alias), true); err != nil {
+				return errResult(err.Error()), nil
+			}
+			del, ok := s.dir.(aliasDeleter)
+			if !ok {
+				return errResult("delete_alias unsupported by directory"), nil
+			}
+			removed, err := del.DeleteAlias(strings.TrimSpace(in.Alias))
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			if !removed {
+				return errResult(fmt.Sprintf("alias %q not found", in.Alias)), nil
+			}
+			return textResult("alias deleted"), nil
 		})
 }
 
-func (s *Server) registerContactRoomPFTools(srv *mcp.Server, sess mcpSession) {
-	apiCallTool(s, srv, sess, tierDomainRead, false, "list_contacts", "List org mail contacts",
-		func(mcpEmptyIn) (string, string, any, error) {
-			return http.MethodGet, "/admin/contacts", nil, nil
+func (s *Server) registerMListTools(srv *mcp.Server, sess mcpSession) {
+	addMCPTool(srv, sess, tierDomainRead, false, "list_mlists", "List mailing lists",
+		func(_ context.Context, _ mcpEmptyIn) (*mcp.CallToolResult, error) {
+			lists, err := s.dir.ListMLists()
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			var visible []directory.MListInfo
+			for _, ml := range lists {
+				if _, derr := s.requireDomainAccess(sess, directory.AddressDomain(ml.Listname), false); derr == nil {
+					visible = append(visible, ml)
+				}
+			}
+			return jsonResult(visible)
 		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "create_contact", "Create a GAL mail contact",
-		func(in mcpContactIn) (string, string, any, error) {
-			return http.MethodPost, "/admin/contacts", in, nil
+	addMCPTool(srv, sess, tierDomainWrite, true, "create_mlist", "Create a mailing list",
+		func(_ context.Context, in mcpCreateMListIn) (*mcp.CallToolResult, error) {
+			if _, err := s.requireDomainAccess(sess, directory.AddressDomain(in.Listname), true); err != nil {
+				return errResult(err.Error()), nil
+			}
+			id, err := s.dir.CreateMList(strings.TrimSpace(in.Listname), in.Type, in.Privilege)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			return jsonResult(map[string]any{"id": id, "listname": in.Listname})
 		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "update_contact", "Update a GAL mail contact display name",
-		func(in mcpContactIn) (string, string, any, error) {
-			return http.MethodPut, "/admin/contacts/" + pathEscape(in.Email), map[string]string{"displayname": in.DisplayName}, nil
+	addMCPTool(srv, sess, tierDomainRead, false, "show_mlist", "Show mailing list details and members",
+		func(_ context.Context, in mcpMListIn) (*mcp.CallToolResult, error) {
+			if _, err := s.requireDomainAccess(sess, directory.AddressDomain(in.Listname), false); err != nil {
+				return errResult(err.Error()), nil
+			}
+			members, err := s.dir.ListMembers(in.Listname)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			senders, err := s.dir.ListSpecifieds(in.Listname)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			return jsonResult(map[string]any{"listname": in.Listname, "members": members, "specifieds": senders})
 		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "delete_contact", "Delete a GAL mail contact",
-		func(in mcpContactIn) (string, string, any, error) {
-			return http.MethodDelete, "/admin/contacts/" + pathEscape(in.Email), nil, nil
+	s.registerMListWriteTools(srv, sess)
+}
+
+func (s *Server) registerMListWriteTools(srv *mcp.Server, sess mcpSession) {
+	addMCPTool(srv, sess, tierDomainWrite, true, "set_mlist_members", "Set mailing list members",
+		func(_ context.Context, in mcpSetMListMembersIn) (*mcp.CallToolResult, error) {
+			return s.runMListWrite(sess, in.Listname, "members updated", func() (bool, error) {
+				return s.dir.SetMembers(in.Listname, in.Members)
+			})
 		})
-	apiCallTool(s, srv, sess, tierDomainRead, false, "list_rooms", "List room and equipment mailboxes",
-		func(mcpEmptyIn) (string, string, any, error) {
-			return http.MethodGet, "/admin/rooms", nil, nil
+	addMCPTool(srv, sess, tierDomainWrite, true, "set_mlist_senders", "Set allowed specified senders for a mailing list",
+		func(_ context.Context, in mcpSetMListSendersIn) (*mcp.CallToolResult, error) {
+			return s.runMListWrite(sess, in.Listname, "senders updated", func() (bool, error) {
+				return s.dir.SetSpecifieds(in.Listname, in.Senders)
+			})
 		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "create_room", "Create a room or equipment mailbox",
-		func(in mcpCreateRoomIn) (string, string, any, error) {
-			return http.MethodPost, "/admin/rooms", in, nil
+	addMCPTool(srv, sess, tierDomainWrite, true, "set_mlist_owner", "Set mailing list owner",
+		func(_ context.Context, in mcpSetMListOwnerIn) (*mcp.CallToolResult, error) {
+			return s.runMListWrite(sess, in.Listname, "owner updated", func() (bool, error) {
+				return s.dir.SetMListOwner(in.Listname, in.Owner)
+			})
 		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "delete_room", "Delete a room or equipment mailbox",
-		func(in mcpUserIn) (string, string, any, error) {
-			return http.MethodDelete, "/admin/rooms/" + pathEscape(in.Email), nil, nil
+	addMCPTool(srv, sess, tierDomainWrite, true, "delete_mlist", "Delete a mailing list",
+		func(_ context.Context, in mcpMListIn) (*mcp.CallToolResult, error) {
+			return s.runMListWrite(sess, in.Listname, "mailing list deleted", func() (bool, error) {
+				return s.dir.DeleteMList(in.Listname)
+			})
 		})
+}
+
+func (s *Server) runMListWrite(sess mcpSession, listname, okMsg string, fn func() (bool, error)) (*mcp.CallToolResult, error) {
+	if _, err := s.requireDomainAccess(sess, directory.AddressDomain(listname), true); err != nil {
+		return errResult(err.Error()), nil
+	}
+	ok, err := fn()
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	if !ok {
+		return errResult("mailing list not found"), nil
+	}
+	return textResult(okMsg), nil
+}
+
+func (s *Server) registerContactRoomTools(srv *mcp.Server, sess mcpSession) {
+	addMCPTool(srv, sess, tierDomainRead, false, "list_contacts", "List org mail contacts",
+		func(_ context.Context, _ mcpEmptyIn) (*mcp.CallToolResult, error) {
+			contacts, err := s.dir.ListContacts()
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			var visible []directory.ContactInfo
+			for _, c := range contacts {
+				if _, derr := s.requireDomainAccess(sess, c.Domain, false); derr == nil {
+					visible = append(visible, c)
+				}
+			}
+			return jsonResult(visible)
+		})
+	addMCPTool(srv, sess, tierDomainWrite, true, "create_contact", "Create a GAL mail contact",
+		func(_ context.Context, in mcpContactIn) (*mcp.CallToolResult, error) {
+			return s.mcpCreateContact(sess, in)
+		})
+	addMCPTool(srv, sess, tierDomainWrite, true, "update_contact", "Update a GAL mail contact display name",
+		func(_ context.Context, in mcpContactIn) (*mcp.CallToolResult, error) {
+			return s.mcpContactMutate(sess, in.Email, "contact updated", func() (bool, error) {
+				return s.dir.UpdateContact(strings.TrimSpace(in.Email), in.DisplayName)
+			})
+		})
+	addMCPTool(srv, sess, tierDomainWrite, true, "delete_contact", "Delete a GAL mail contact",
+		func(_ context.Context, in mcpContactIn) (*mcp.CallToolResult, error) {
+			return s.mcpContactMutate(sess, in.Email, "contact deleted", func() (bool, error) {
+				return s.dir.DeleteContact(strings.TrimSpace(in.Email))
+			})
+		})
+	s.registerRoomTools(srv, sess)
+}
+
+func (s *Server) mcpCreateContact(sess mcpSession, in mcpContactIn) (*mcp.CallToolResult, error) {
+	dom := strings.TrimSpace(in.Domain)
+	if dom == "" {
+		dom = directory.AddressDomain(in.Email)
+	}
+	dd, err := s.requireDomainAccess(sess, dom, true)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	id, err := s.dir.CreateContact(strings.TrimSpace(in.Email), in.DisplayName, dd.Name)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	return jsonResult(map[string]any{"id": id, "email": in.Email})
+}
+
+func (s *Server) mcpContactMutate(sess mcpSession, email, okMsg string, fn func() (bool, error)) (*mcp.CallToolResult, error) {
+	if _, err := s.requireDomainAccess(sess, directory.AddressDomain(email), true); err != nil {
+		return errResult(err.Error()), nil
+	}
+	ok, err := fn()
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	if !ok {
+		return errResult("contact not found"), nil
+	}
+	return textResult(okMsg), nil
+}
+
+func (s *Server) registerRoomTools(srv *mcp.Server, sess mcpSession) {
+	addMCPTool(srv, sess, tierDomainRead, false, "list_rooms", "List room and equipment mailboxes",
+		func(_ context.Context, _ mcpEmptyIn) (*mcp.CallToolResult, error) {
+			rooms, err := s.dir.ListAllRooms()
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			var visible []directory.GALEntry
+			for _, r := range rooms {
+				if _, err := s.requireDomainAccess(sess, directory.AddressDomain(r.Address), false); err == nil {
+					visible = append(visible, r)
+				}
+			}
+			return jsonResult(visible)
+		})
+	addMCPTool(srv, sess, tierDomainWrite, true, "create_room", "Create a room or equipment mailbox",
+		func(_ context.Context, in mcpCreateRoomIn) (*mcp.CallToolResult, error) {
+			if _, err := s.requireDomainAccess(sess, directory.AddressDomain(in.Email), true); err != nil {
+				return errResult(err.Error()), nil
+			}
+			email := strings.TrimSpace(in.Email)
+			id, err := s.dir.CreateRoom(email, in.DisplayName, s.paths.MaildirFor(email), in.Capacity, in.Equipment)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			return jsonResult(map[string]any{"id": id, "email": email})
+		})
+	addMCPTool(srv, sess, tierDomainWrite, true, "delete_room", "Delete a room or equipment mailbox",
+		func(_ context.Context, in mcpUserIn) (*mcp.CallToolResult, error) {
+			if _, err := s.requireUserAccess(sess, in.Email, true); err != nil {
+				return errResult(err.Error()), nil
+			}
+			ok, err := s.dir.DeleteUser(strings.TrimSpace(in.Email), false)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			if !ok {
+				return errResult("room not found"), nil
+			}
+			return textResult("room deleted"), nil
+		})
+}
+
+func (s *Server) registerPublicFolderTools(srv *mcp.Server, sess mcpSession) {
 	apiCallTool(s, srv, sess, tierDomainRead, false, "list_public_folders", "List public folders for a domain",
 		func(in mcpPublicFolderIn) (string, string, any, error) {
 			return http.MethodGet, "/admin/public-folders?domain=" + pathEscape(in.Domain), nil, nil
 		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "create_public_folder", "Create a public folder in a domain",
-		func(in mcpPublicFolderIn) (string, string, any, error) {
-			return http.MethodPost, "/admin/public-folders", map[string]string{"domain": in.Domain, "name": in.Name}, nil
+	addMCPTool(srv, sess, tierDomainWrite, true, "create_public_folder", "Create a public folder in a domain",
+		func(_ context.Context, in mcpPublicFolderIn) (*mcp.CallToolResult, error) {
+			dd, err := s.requireDomainAccess(sess, in.Domain, true)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			fid, err := s.pub.CreateFolder(dd.Name, strings.TrimSpace(in.Name))
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			return jsonResult(map[string]any{"id": fid, "domain": dd.Name, "name": in.Name})
 		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "delete_public_folder", "Delete a public folder",
-		func(in mcpPublicFolderIn) (string, string, any, error) {
-			return http.MethodDelete, fmt.Sprintf("/admin/public-folders/%d?domain=%s", in.FolderID, pathEscape(in.Domain)), nil, nil
+	addMCPTool(srv, sess, tierDomainWrite, true, "delete_public_folder", "Delete a public folder",
+		func(_ context.Context, in mcpPublicFolderIn) (*mcp.CallToolResult, error) {
+			dd, err := s.requireDomainAccess(sess, in.Domain, true)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			if err := s.pub.DeleteFolder(dd.Name, in.FolderID); err != nil {
+				return errResult(err.Error()), nil
+			}
+			return textResult("public folder deleted"), nil
 		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "grant_public_folder", "Grant access on a public folder",
-		func(in mcpPublicFolderGrantIn) (string, string, any, error) {
-			path := fmt.Sprintf("/admin/public-folders/%d/permissions?domain=%s", in.FolderID, pathEscape(in.Domain))
-			return http.MethodPut, path, map[string]string{"grantee": in.Grantee, "rights": in.Rights}, nil
+	addMCPTool(srv, sess, tierDomainWrite, true, "grant_public_folder", "Grant access on a public folder",
+		func(_ context.Context, in mcpPublicFolderGrantIn) (*mcp.CallToolResult, error) {
+			return s.mcpPublicFolderPerm(sess, in, false)
 		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "revoke_public_folder", "Revoke access on a public folder",
-		func(in mcpPublicFolderGrantIn) (string, string, any, error) {
-			path := fmt.Sprintf("/admin/public-folders/%d/permissions?domain=%s&grantee=%s", in.FolderID, pathEscape(in.Domain), pathEscape(in.Grantee))
-			return http.MethodDelete, path, nil, nil
+	addMCPTool(srv, sess, tierDomainWrite, true, "revoke_public_folder", "Revoke access on a public folder",
+		func(_ context.Context, in mcpPublicFolderGrantIn) (*mcp.CallToolResult, error) {
+			return s.mcpPublicFolderPerm(sess, in, true)
 		})
+}
+
+func (s *Server) mcpPublicFolderPerm(sess mcpSession, in mcpPublicFolderGrantIn, revoke bool) (*mcp.CallToolResult, error) {
+	dd, err := s.requireDomainAccess(sess, in.Domain, true)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	var rights uint32
+	if !revoke {
+		var ok bool
+		rights, ok = parseFolderRights(in.Rights)
+		if !ok {
+			return errResult("invalid rights value"), nil
+		}
+	}
+	change, msg := s.publicGrantChange(dd.Name, in.Grantee, rights)
+	if msg != "" {
+		return errResult(msg), nil
+	}
+	if revoke {
+		change.Op = objectstore.PermRemove
+	}
+	if err := s.pub.Grant(dd.Name, in.FolderID, change); err != nil {
+		return errResult(err.Error()), nil
+	}
+	if revoke {
+		return textResult("public folder permission revoked"), nil
+	}
+	return textResult("public folder permission granted"), nil
 }
 
 func (s *Server) registerOrgRoleTools(srv *mcp.Server, sess mcpSession) {
@@ -223,7 +422,7 @@ func (s *Server) registerOrgRoleTools(srv *mcp.Server, sess mcpSession) {
 		})
 	apiCallTool(s, srv, sess, tierSystemWrite, true, "attach_org_domain", "Attach a domain to an organization",
 		func(in mcpOrgIn) (string, string, any, error) {
-			return http.MethodPost, fmt.Sprintf("/admin/orgs/%d/domains", in.ID), map[string]int64{"domain_id": in.DomainID}, nil
+			return http.MethodPut, fmt.Sprintf("/admin/orgs/%d/domains/%d", in.ID, in.DomainID), nil, nil
 		})
 	apiCallTool(s, srv, sess, tierSystemWrite, true, "detach_org_domain", "Detach a domain from an organization",
 		func(in mcpOrgIn) (string, string, any, error) {
@@ -278,7 +477,7 @@ func (s *Server) registerLDAPTools(srv *mcp.Server, sess mcpSession) {
 		})
 	apiCallTool(s, srv, sess, tierSystemWrite, true, "bind_ldap_domain", "Bind a domain to an LDAP connection",
 		func(in mcpLDAPBindIn) (string, string, any, error) {
-			return http.MethodPost, fmt.Sprintf("/admin/ldap/connections/%d/bindings", in.ConnectionID), in, nil
+			return http.MethodPost, "/admin/ldap/bindings", in, nil
 		})
 	apiCallTool(s, srv, sess, tierDomainWrite, true, "update_ldap_binding", "Update LDAP attribute mapping for a binding",
 		func(in mcpLDAPBindIn) (string, string, any, error) {

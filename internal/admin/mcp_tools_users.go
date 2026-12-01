@@ -1,10 +1,17 @@
 package admin
 
 import (
+	"context"
 	"fmt"
 	"net/http"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"hermex/internal/mapi"
+	"hermex/internal/objectstore"
 )
 
 type mcpUserIn struct {
@@ -102,7 +109,7 @@ type mcpUserHideIn struct {
 type mcpWipeDeviceIn struct {
 	Email    string `json:"email"`
 	DeviceID string `json:"device_id"`
-	Action   string `json:"action" jsonschema:"wipe, account_wipe, cancel, delete, or resync"`
+	Action   string `json:"action" jsonschema:"wipe, wipe-account, cancel, delete, or resync"`
 }
 
 type mcpUserQuarantineIn struct {
@@ -132,7 +139,7 @@ type mcpSetFolderPermIn struct {
 type mcpRemoveFolderPermIn struct {
 	Email    string `json:"email"`
 	FolderID int64  `json:"folder_id"`
-	Grantee  string `json:"grantee"`
+	Grantee  string `json:"grantee" jsonschema:"member numeric ID or email"`
 }
 
 type mcpDelegateAccessIn struct {
@@ -186,6 +193,7 @@ func (s *Server) registerUserMCPTools(srv *mcp.Server, sess mcpSession) {
 	s.registerUserCoreTools(srv, sess)
 	s.registerUserMailPolicyTools(srv, sess)
 	s.registerUserDelegationTools(srv, sess)
+	s.registerUserFolderPermTools(srv, sess)
 	s.registerUserSecurityAndFetchTools(srv, sess)
 }
 
@@ -254,18 +262,54 @@ func (s *Server) registerUserMailPolicyTools(srv *mcp.Server, sess mcpSession) {
 		func(in mcpSetOOFIn) (string, string, any, error) {
 			return http.MethodPut, "/admin/users/" + pathEscape(in.Email) + "/oof", in, nil
 		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_user_spam_threshold", "Set per-user spam kill threshold",
-		func(in mcpUserSpamIn) (string, string, any, error) {
-			return http.MethodPut, "/admin/users/" + pathEscape(in.Email) + "/spam-threshold", map[string]any{"threshold": in.Threshold}, nil
+	addMCPTool(srv, sess, tierDomainWrite, true, "set_user_spam_threshold", "Set per-user spam kill threshold",
+		func(_ context.Context, in mcpUserSpamIn) (*mcp.CallToolResult, error) {
+			u, err := s.requireUserAccess(sess, in.Email, true)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			if err := s.dir.SetUserSpamThreshold(u.Username, in.Threshold); err != nil {
+				return errResult(err.Error()), nil
+			}
+			return textResult("user spam threshold updated"), nil
 		})
 	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_user_syncpolicy", "Set per-user ActiveSync policy override",
 		func(in mcpUserSyncPolicyIn) (string, string, any, error) {
 			return http.MethodPut, "/admin/users/" + pathEscape(in.Email) + "/syncpolicy", in.Policy, nil
 		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_user_hide", "Set address-book visibility flags for a user",
-		func(in mcpUserHideIn) (string, string, any, error) {
-			return http.MethodPut, "/admin/users/" + pathEscape(in.Email) + "/hide", in, nil
+	addMCPTool(srv, sess, tierDomainWrite, true, "set_user_hide", "Set address-book visibility flags for a user",
+		func(_ context.Context, in mcpUserHideIn) (*mcp.CallToolResult, error) {
+			u, err := s.requireUserAccess(sess, in.Email, true)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			mask := buildHideMask(in)
+			val := ""
+			if mask != 0 {
+				val = strconv.FormatUint(uint64(mask), 10)
+			}
+			if _, err := s.dir.SetUserProperties(u.Username, map[uint32]string{uint32(mapi.PrAttrHiddenMask): val}); err != nil {
+				return errResult(err.Error()), nil
+			}
+			return textResult("user visibility updated"), nil
 		})
+}
+
+func buildHideMask(in mcpUserHideIn) uint32 {
+	var mask uint32
+	if in.GAL {
+		mask |= hideGAL
+	}
+	if in.AL {
+		mask |= hideAL
+	}
+	if in.Delegate {
+		mask |= hideDelegate
+	}
+	if in.ANR {
+		mask |= hideANR
+	}
+	return mask
 }
 
 func (s *Server) registerUserDelegationTools(srv *mcp.Server, sess mcpSession) {
@@ -281,17 +325,43 @@ func (s *Server) registerUserDelegationTools(srv *mcp.Server, sess mcpSession) {
 		func(in mcpStringListIn) (string, string, any, error) {
 			return http.MethodPut, "/admin/users/" + pathEscape(in.Email) + "/storeowners", map[string]any{"owners": in.Values}, nil
 		})
-	apiCallTool(s, srv, sess, tierDomainRead, false, "list_delegates", "List mailbox delegates and access levels",
-		func(in mcpUserIn) (string, string, any, error) {
-			return http.MethodGet, "/admin/users/" + pathEscape(in.Email) + "/delegates", nil, nil
+	addMCPTool(srv, sess, tierDomainRead, false, "list_delegates", "List mailbox delegates and access levels",
+		func(_ context.Context, in mcpUserIn) (*mcp.CallToolResult, error) {
+			u, err := s.requireUserAccess(sess, in.Email, false)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			list, err := s.store.GetDelegates(u.Maildir)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			return jsonResult(list)
 		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_delegates", "Set mailbox public delegates",
-		func(in mcpStringListIn) (string, string, any, error) {
-			return http.MethodPut, "/admin/users/" + pathEscape(in.Email) + "/delegates", map[string]any{"delegates": in.Values}, nil
+	addMCPTool(srv, sess, tierDomainWrite, true, "set_delegates", "Set mailbox public delegates",
+		func(_ context.Context, in mcpStringListIn) (*mcp.CallToolResult, error) {
+			u, err := s.requireUserAccess(sess, in.Email, true)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			if err := s.store.SetDelegates(u.Maildir, in.Values); err != nil {
+				return errResult(err.Error()), nil
+			}
+			return textResult("delegates updated"), nil
 		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_delegate_access", "Set delegate folder access level (none, read, write)",
-		func(in mcpDelegateAccessIn) (string, string, any, error) {
-			return http.MethodPut, "/admin/users/" + pathEscape(in.Email) + "/delegate-access", in, nil
+	addMCPTool(srv, sess, tierDomainWrite, true, "set_delegate_access", "Set delegate folder access level (none, read, write)",
+		func(_ context.Context, in mcpDelegateAccessIn) (*mcp.CallToolResult, error) {
+			u, err := s.requireUserAccess(sess, in.Email, true)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			lvl, ok := parseDelegateAccess(in.Access)
+			if !ok {
+				return errResult("access must be none, read, or write"), nil
+			}
+			if err := s.store.SetDelegateAccess(u.Maildir, strings.TrimSpace(in.Grantee), lvl); err != nil {
+				return errResult(err.Error()), nil
+			}
+			return textResult("delegate access updated"), nil
 		})
 	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_sent_copy", "Configure sent-items copy for Send-As/Send-On-Behalf",
 		func(in mcpSentCopyIn) (string, string, any, error) {
@@ -309,6 +379,22 @@ func (s *Server) registerUserDelegationTools(srv *mcp.Server, sess mcpSession) {
 		func(in mcpUserContactIn) (string, string, any, error) {
 			return http.MethodPut, "/admin/users/" + pathEscape(in.Email) + "/contact", in.Fields, nil
 		})
+}
+
+func parseDelegateAccess(raw string) (objectstore.DelegateAccess, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "none":
+		return objectstore.DelegateNoAccess, true
+	case "read":
+		return objectstore.DelegateRead, true
+	case "write":
+		return objectstore.DelegateWrite, true
+	default:
+		return "", false
+	}
+}
+
+func (s *Server) registerUserFolderPermTools(srv *mcp.Server, sess mcpSession) {
 	apiCallTool(s, srv, sess, tierDomainRead, false, "list_user_folders", "List all folders in a user's mailbox",
 		func(in mcpUserIn) (string, string, any, error) {
 			return http.MethodGet, "/admin/users/" + pathEscape(in.Email) + "/folders", nil, nil
@@ -319,14 +405,45 @@ func (s *Server) registerUserDelegationTools(srv *mcp.Server, sess mcpSession) {
 		})
 	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_folder_perm", "Set folder permission for a grantee",
 		func(in mcpSetFolderPermIn) (string, string, any, error) {
-			body := map[string]string{"grantee": in.Grantee, "rights": in.Rights}
+			rights, ok := parseFolderRights(in.Rights)
+			if !ok {
+				return "", "", nil, fmt.Errorf("invalid rights %q", in.Rights)
+			}
+			body := map[string]any{"username": in.Grantee, "rights": rights}
 			return http.MethodPut, fmt.Sprintf("/admin/users/%s/folders/%d/permissions", pathEscape(in.Email), in.FolderID), body, nil
 		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "remove_folder_perm", "Remove folder permission for a grantee",
-		func(in mcpRemoveFolderPermIn) (string, string, any, error) {
-			path := fmt.Sprintf("/admin/users/%s/folders/%d/permissions?grantee=%s", pathEscape(in.Email), in.FolderID, pathEscape(in.Grantee))
-			return http.MethodDelete, path, nil, nil
+	addMCPTool(srv, sess, tierDomainWrite, true, "remove_folder_perm", "Remove folder permission for a grantee",
+		func(_ context.Context, in mcpRemoveFolderPermIn) (*mcp.CallToolResult, error) {
+			u, err := s.requireUserAccess(sess, in.Email, true)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			mid, err := s.resolveFolderMemberID(u.Maildir, in.FolderID, in.Grantee)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			if err := s.store.RemoveFolderPermission(u.Maildir, in.FolderID, mid); err != nil {
+				return errResult(err.Error()), nil
+			}
+			return textResult("folder permission removed"), nil
 		})
+}
+
+func (s *Server) resolveFolderMemberID(maildir string, fid int64, grantee string) (int64, error) {
+	trimmed := strings.TrimSpace(grantee)
+	if id, err := strconv.ParseInt(trimmed, 10, 64); err == nil {
+		return id, nil
+	}
+	perms, err := s.store.ListFolderPermissions(maildir, fid)
+	if err != nil {
+		return 0, err
+	}
+	for _, p := range perms {
+		if strings.EqualFold(p.Name, trimmed) {
+			return p.MemberID, nil
+		}
+	}
+	return 0, fmt.Errorf("grantee %q not found on folder %d", grantee, fid)
 }
 
 func (s *Server) registerUserSecurityAndFetchTools(srv *mcp.Server, sess mcpSession) {
@@ -336,27 +453,86 @@ func (s *Server) registerUserSecurityAndFetchTools(srv *mcp.Server, sess mcpSess
 		})
 	apiCallTool(s, srv, sess, tierDomainWrite, true, "wipe_device", "Wipe, cancel wipe, resync, or delete a mobile device",
 		func(in mcpWipeDeviceIn) (string, string, any, error) {
-			body := map[string]string{"action": in.Action}
-			return http.MethodPost, fmt.Sprintf("/admin/users/%s/devices/%s", pathEscape(in.Email), pathEscape(in.DeviceID)), body, nil
+			body := map[string]string{"deviceId": in.DeviceID, "action": in.Action}
+			return http.MethodPost, fmt.Sprintf("/admin/users/%s/devices/action", pathEscape(in.Email)), body, nil
 		})
-	apiCallTool(s, srv, sess, tierDomainRead, false, "list_user_quarantine", "List spam quarantine items for a user",
-		func(in mcpUserQuarantineIn) (string, string, any, error) {
-			return http.MethodGet, "/admin/users/" + pathEscape(in.Email) + "/quarantine", nil, nil
-		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "user_quarantine_action", "Release or delete a quarantined message for a user",
-		func(in mcpUserQuarantineIn) (string, string, any, error) {
-			if in.Action == "delete" {
-				return http.MethodDelete, fmt.Sprintf("/admin/users/%s/quarantine/%d", pathEscape(in.Email), in.UID), nil, nil
+	addMCPTool(srv, sess, tierDomainRead, false, "list_user_quarantine", "List spam quarantine items for a user",
+		func(_ context.Context, in mcpUserQuarantineIn) (*mcp.CallToolResult, error) {
+			u, err := s.requireUserAccess(sess, in.Email, false)
+			if err != nil {
+				return errResult(err.Error()), nil
 			}
-			return http.MethodPost, fmt.Sprintf("/admin/users/%s/quarantine/%d/release", pathEscape(in.Email), in.UID), nil, nil
+			var msgs []objectstore.MessageInfo
+			if qerr := s.quarantineMutate(u.Maildir, func(st *objectstore.Store) error {
+				var lerr error
+				msgs, lerr = st.ListMessages(int64(mapi.PrivateFIDJunk))
+				return lerr
+			}); qerr != nil {
+				return errResult(qerr.Error()), nil
+			}
+			return jsonResult(msgs)
 		})
-	apiCallTool(s, srv, sess, tierSystemRead, false, "list_sessions", "List live webmail and admin sessions for a user",
-		func(in mcpUserIn) (string, string, any, error) {
-			return http.MethodGet, "/admin/users/" + pathEscape(in.Email) + "/sessions", nil, nil
+	addMCPTool(srv, sess, tierDomainWrite, true, "user_quarantine_action", "Release or delete a quarantined message for a user",
+		func(_ context.Context, in mcpUserQuarantineIn) (*mcp.CallToolResult, error) {
+			u, err := s.requireUserAccess(sess, in.Email, true)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			return s.runUserQuarantineOp(u.Maildir, in)
 		})
-	apiCallTool(s, srv, sess, tierSystemWrite, true, "revoke_sessions", "Revoke all live sessions for a user",
-		func(in mcpUserIn) (string, string, any, error) {
-			return http.MethodDelete, "/admin/users/" + pathEscape(in.Email) + "/sessions", nil, nil
+	s.registerUserSessionsRolesFetchTools(srv, sess)
+}
+
+func (s *Server) runUserQuarantineOp(maildir string, in mcpUserQuarantineIn) (*mcp.CallToolResult, error) {
+	if in.Action == "delete" {
+		if err := s.quarantineMutate(maildir, func(st *objectstore.Store) error {
+			return st.DeleteMessage(int64(mapi.PrivateFIDJunk), in.UID)
+		}); err != nil {
+			return errResult(err.Error()), nil
+		}
+		return textResult("quarantined message deleted"), nil
+	}
+	if err := s.quarantineMutate(maildir, func(st *objectstore.Store) error {
+		_, err := st.MoveMessage(int64(mapi.PrivateFIDJunk), in.UID, int64(mapi.PrivateFIDInbox))
+		return err
+	}); err != nil {
+		return errResult(err.Error()), nil
+	}
+	return textResult("quarantined message released to inbox"), nil
+}
+
+func (s *Server) registerUserSessionsRolesFetchTools(srv *mcp.Server, sess mcpSession) {
+	addMCPTool(srv, sess, tierSystemRead, false, "list_sessions", "List live webmail sessions for a user",
+		func(_ context.Context, in mcpUserIn) (*mcp.CallToolResult, error) {
+			u, err := s.requireUserAccess(sess, in.Email, false)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			ss, ok := s.dir.(mcpWebmailSessionStore)
+			if !ok {
+				return errResult("sessions unsupported by directory"), nil
+			}
+			rows, err := ss.ListWebmailSessions(u.Username, time.Now().Unix())
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			return jsonResult(rows)
+		})
+	addMCPTool(srv, sess, tierSystemWrite, true, "revoke_sessions", "Revoke all live webmail sessions for a user",
+		func(_ context.Context, in mcpUserIn) (*mcp.CallToolResult, error) {
+			u, err := s.requireUserAccess(sess, in.Email, true)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			ss, ok := s.dir.(mcpWebmailSessionStore)
+			if !ok {
+				return errResult("sessions unsupported by directory"), nil
+			}
+			n, err := ss.DeleteWebmailSessionsFor(u.Username)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			return jsonResult(map[string]any{"revoked": n})
 		})
 	apiCallTool(s, srv, sess, tierSystemWrite, true, "grant_admin", "Grant an admin role (system, org, or domain) to a user",
 		func(in mcpAdminRoleIn) (string, string, any, error) {
