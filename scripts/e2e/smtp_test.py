@@ -5,12 +5,27 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
+from dataclasses import dataclass
 import socket
 import ssl
 import sys
 import uuid
 
 RESULTS: list[tuple[str, bool, str]] = []
+
+
+@dataclass(frozen=True)
+class SMTPConfig:
+    host: str
+    port_smtp: int
+    port_submission: int
+    port_smtps: int
+    user: str
+    password: str
+    recipient: str
+    sni: str
+    insecure: bool
 
 
 def record(name: str, ok: bool, detail: str = "") -> None:
@@ -32,7 +47,7 @@ class RawSMTP:
         self.port = port
         self.tls_server_name = tls_server_name or host
         self.insecure = insecure
-        self.sock = socket.create_connection((host, port), timeout=15)
+        self.sock: socket.socket | ssl.SSLSocket = socket.create_connection((host, port), timeout=15)
         if use_tls:
             self.sock = self._wrap_tls(self.sock)
         self.buf = b""
@@ -82,22 +97,12 @@ class RawSMTP:
         return code, lines
 
     def close(self) -> None:
-        try:
+        with contextlib.suppress(OSError):
             self.sock.close()
-        except Exception:
-            pass
 
 
-def run_tests(args: argparse.Namespace) -> int:
-    host = args.host
-    user = args.user
-    password = args.password
-    recipient = args.recipient or user
-    sni = args.tls_server_name or host
-    insecure = args.insecure
-
-    # 1. Port 25 (MX / Inbound): greeting, HELO, EHLO, STARTTLS, VRFY, EXPN, HELP, NOOP, RSET, open-relay reject, QUIT
-    c25 = RawSMTP(host, args.port_smtp, use_tls=False, tls_server_name=sni, insecure=insecure)
+def test_port_25(cfg: SMTPConfig) -> None:
+    c25 = RawSMTP(cfg.host, cfg.port_smtp, use_tls=False, tls_server_name=cfg.sni, insecure=cfg.insecure)
     record("25_greeting", c25.greeting_code == 220, c25.greeting_lines[0][:80])
 
     code, lines = c25.cmd("HELO e2e-client.example")
@@ -119,13 +124,12 @@ def run_tests(args: argparse.Namespace) -> int:
     code, lines = c25.cmd("HELP")
     record("25_HELP", code in (214, 250), lines[0])
 
-    code, lines = c25.cmd(f"VRFY {user}")
+    code, lines = c25.cmd(f"VRFY {cfg.user}")
     record("25_VRFY", code in (250, 252, 502), lines[0])
 
     code, lines = c25.cmd("EXPN testlist")
     record("25_EXPN", code in (250, 252, 502, 550), lines[0])
 
-    # Unauthenticated open-relay rejection on port 25
     c25.cmd("MAIL FROM:<external-sender@example.org>")
     code, lines = c25.cmd("RCPT TO:<external-target@example.net>")
     record("25_open_relay_rejected", code in (550, 551, 553, 554, 530), lines[0])
@@ -137,80 +141,74 @@ def run_tests(args: argparse.Namespace) -> int:
     record("25_QUIT", code == 221, lines[0])
     c25.close()
 
-    # 2. Port 587 (Submission): requires AUTH before MAIL FROM, STARTTLS, AUTH PLAIN, AUTH LOGIN, send mail
-    c587 = RawSMTP(host, args.port_submission, use_tls=False, tls_server_name=sni, insecure=insecure)
+
+def test_port_587(cfg: SMTPConfig) -> None:
+    c587 = RawSMTP(cfg.host, cfg.port_submission, use_tls=False, tls_server_name=cfg.sni, insecure=cfg.insecure)
     record("587_greeting", c587.greeting_code == 220, c587.greeting_lines[0][:80])
     c587.cmd("EHLO e2e-sub.example")
+
+    ir = base64.b64encode(f"\x00{cfg.user}\x00{cfg.password}".encode()).decode()
+    code, lines = c587.cmd(f"AUTH PLAIN {ir}")
+    record("587_plaintext_AUTH_rejected", code in (503, 530, 538), lines[0])
+
     code, lines = c587.starttls()
     record("587_STARTTLS", code == 220, lines[0])
     code, lines = c587.cmd("EHLO e2e-sub.example")
     record("587_EHLO_AUTH_advertised", code == 250 and "AUTH" in " ".join(lines), " ".join(lines)[:100])
 
-    # MAIL without AUTH must fail with 530
-    code, lines = c587.cmd(f"MAIL FROM:<{user}>")
+    code, lines = c587.cmd(f"MAIL FROM:<{cfg.user}>")
     record("587_MAIL_without_AUTH_rejected", code == 530, lines[0])
 
-    # AUTH PLAIN (initial response)
-    ir = base64.b64encode(f"\x00{user}\x00{password}".encode()).decode()
     code, lines = c587.cmd(f"AUTH PLAIN {ir}")
     record("587_AUTH_PLAIN", code == 235, lines[0])
     c587.cmd("QUIT")
     c587.close()
 
-    # AUTH LOGIN (challenge-response) + bad password check
-    c587_bad = RawSMTP(host, args.port_submission, use_tls=False, tls_server_name=sni, insecure=insecure)
+    c587_bad = RawSMTP(cfg.host, cfg.port_submission, use_tls=False, tls_server_name=cfg.sni, insecure=cfg.insecure)
     c587_bad.cmd("EHLO e2e-sub.example")
     c587_bad.starttls()
     c587_bad.cmd("EHLO e2e-sub.example")
-    bad_ir = base64.b64encode(f"\x00{user}\x00WrongPassword123!".encode()).decode()
+    bad_ir = base64.b64encode(f"\x00{cfg.user}\x00WrongPassword123!".encode()).decode()
     code, lines = c587_bad.cmd(f"AUTH PLAIN {bad_ir}")
     record("587_AUTH_bad_password", code == 535, lines[0])
 
     code, lines = c587_bad.cmd("AUTH LOGIN")
     if code == 334:
-        code, lines = c587_bad.cmd(base64.b64encode(user.encode()).decode())
+        code, lines = c587_bad.cmd(base64.b64encode(cfg.user.encode()).decode())
         if code == 334:
-            code, lines = c587_bad.cmd(base64.b64encode(password.encode()).decode())
+            code, lines = c587_bad.cmd(base64.b64encode(cfg.password.encode()).decode())
     record("587_AUTH_LOGIN", code == 235, lines[0])
     c587_bad.cmd("QUIT")
     c587_bad.close()
 
-    # 3. Port 465 (SMTPS implicit TLS): DATA, BDAT (CHUNKING), PIPELINING, DSN, SMTPUTF8, SIZE, 8BITMIME
-    c465 = RawSMTP(host, args.port_smtps, use_tls=True, tls_server_name=sni, insecure=insecure)
+
+def test_port_465(cfg: SMTPConfig) -> None:
+    domain = cfg.user.split("@", 1)[1] if "@" in cfg.user else "localhost"
+    ir = base64.b64encode(f"\x00{cfg.user}\x00{cfg.password}".encode()).decode()
+
+    c465 = RawSMTP(cfg.host, cfg.port_smtps, use_tls=True, tls_server_name=cfg.sni, insecure=cfg.insecure)
     record("465_greeting", c465.greeting_code == 220, c465.greeting_lines[0][:80])
     code, lines = c465.cmd("EHLO e2e-smtps.example")
     ehlo465 = " ".join(lines)
-    record(
-        "465_EHLO_extensions",
-        code == 250 and "CHUNKING" in ehlo465 and "DSN" in ehlo465 and "SMTPUTF8" in ehlo465,
-        ehlo465[:120],
-    )
+    record("465_EHLO_extensions", code == 250 and "CHUNKING" in ehlo465 and "DSN" in ehlo465 and "SMTPUTF8" in ehlo465, ehlo465[:120])
 
     code, lines = c465.cmd(f"AUTH PLAIN {ir}")
     record("465_AUTH_PLAIN", code == 235, lines[0])
 
-    # 3a. Standard DATA with DSN + SMTPUTF8 + SIZE + 8BITMIME
-    msg_id = f"<{uuid.uuid4()}@hermesdns.com>"
+    msg_id = f"<{uuid.uuid4()}@{domain}>"
     body_data = (
-        f"From: {user}\r\n"
-        f"To: {recipient}\r\n"
+        f"From: {cfg.user}\r\nTo: {cfg.recipient}\r\n"
         "Subject: E2E SMTP DATA Test (Türkçe UTF-8)\r\n"
-        f"Message-ID: {msg_id}\r\n"
-        "MIME-Version: 1.0\r\n"
-        "Content-Type: text/plain; charset=utf-8\r\n"
-        "Content-Transfer-Encoding: 8bit\r\n"
-        "\r\n"
-        "Merhaba hermEX SMTP DATA testi.\r\n"
-        ".Dot-stuffing satırı.\r\n"
+        f"Message-ID: {msg_id}\r\nMIME-Version: 1.0\r\n"
+        "Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n"
+        "Merhaba hermEX SMTP DATA testi.\r\n.Dot-stuffing satırı.\r\n"
     ).encode("utf-8")
 
     envid = uuid.uuid4().hex[:12]
-    code, lines = c465.cmd(
-        f"MAIL FROM:<{user}> SIZE={len(body_data)} BODY=8BITMIME SMTPUTF8 RET=HDRS ENVID={envid}"
-    )
+    code, lines = c465.cmd(f"MAIL FROM:<{cfg.user}> SIZE={len(body_data)} BODY=8BITMIME SMTPUTF8 RET=HDRS ENVID={envid}")
     record("465_MAIL_FROM_extensions", code == 250, lines[0])
 
-    code, lines = c465.cmd(f"RCPT TO:<{recipient}> NOTIFY=SUCCESS,FAILURE ORCPT=rfc822;{recipient}")
+    code, lines = c465.cmd(f"RCPT TO:<{cfg.recipient}> NOTIFY=SUCCESS,FAILURE ORCPT=rfc822;{cfg.recipient}")
     record("465_RCPT_TO_DSN", code == 250, lines[0])
 
     code, lines = c465.cmd("DATA")
@@ -221,39 +219,54 @@ def run_tests(args: argparse.Namespace) -> int:
     code, lines = c465.read_reply()
     record("465_DATA_accepted", code == 250, lines[0])
 
-    # 3b. CHUNKING (BDAT + BDAT LAST)
+    send_bdat_and_pipeline(c465, cfg, domain)
+
+    code, lines = c465.cmd("QUIT")
+    record("465_QUIT", code == 221, lines[0])
+    c465.close()
+
+
+def send_bdat_and_pipeline(c465: RawSMTP, cfg: SMTPConfig, domain: str) -> None:
     chunk_msg = (
-        f"From: {user}\r\n"
-        f"To: {recipient}\r\n"
-        "Subject: E2E SMTP BDAT CHUNKING Test\r\n"
-        f"Message-ID: <{uuid.uuid4()}@hermesdns.com>\r\n"
-        "Content-Type: text/plain; charset=utf-8\r\n"
-        "\r\n"
-        "Chunk 1 body.\r\n"
+        f"From: {cfg.user}\r\nTo: {cfg.recipient}\r\n"
+        f"Subject: E2E SMTP BDAT CHUNKING Test\r\nMessage-ID: <{uuid.uuid4()}@{domain}>\r\n"
+        "Content-Type: text/plain; charset=utf-8\r\n\r\nChunk 1 body.\r\n"
     ).encode("utf-8")
     part1 = chunk_msg[: len(chunk_msg) // 2]
     part2 = chunk_msg[len(chunk_msg) // 2 :]
 
-    c465.cmd(f"MAIL FROM:<{user}>")
-    c465.cmd(f"RCPT TO:<{recipient}>")
+    cm, lm = c465.cmd(f"MAIL FROM:<{cfg.user}>")
+    cr, lr = c465.cmd(f"RCPT TO:<{cfg.recipient}>")
+    record("465_BDAT_envelope", cm == 250 and cr == 250, f"mail={lm[0]} rcpt={lr[0]}")
+
     c465.send_raw(f"BDAT {len(part1)}\r\n".encode() + part1)
     code1, lines1 = c465.read_reply()
     c465.send_raw(f"BDAT {len(part2)} LAST\r\n".encode() + part2)
     code2, lines2 = c465.read_reply()
     record("465_BDAT_CHUNKING", code1 == 250 and code2 == 250, f"{lines1[0]} / {lines2[0]}")
 
-    # 3c. PIPELINING (batch MAIL + RCPT + RSET)
-    c465.send_raw(
-        f"MAIL FROM:<{user}>\r\nRCPT TO:<{recipient}>\r\nRSET\r\n".encode("utf-8")
-    )
+    c465.send_raw(f"MAIL FROM:<{cfg.user}>\r\nRCPT TO:<{cfg.recipient}>\r\nRSET\r\n".encode("utf-8"))
     p1, _ = c465.read_reply()
     p2, _ = c465.read_reply()
     p3, _ = c465.read_reply()
     record("465_PIPELINING", p1 == 250 and p2 == 250 and p3 == 250, f"{p1}/{p2}/{p3}")
 
-    code, lines = c465.cmd("QUIT")
-    record("465_QUIT", code == 221, lines[0])
-    c465.close()
+
+def run_tests(args: argparse.Namespace) -> int:
+    cfg = SMTPConfig(
+        host=args.host,
+        port_smtp=args.port_smtp,
+        port_submission=args.port_submission,
+        port_smtps=args.port_smtps,
+        user=args.user,
+        password=args.password,
+        recipient=args.recipient or args.user,
+        sni=args.tls_server_name or args.host,
+        insecure=args.insecure,
+    )
+    test_port_25(cfg)
+    test_port_587(cfg)
+    test_port_465(cfg)
 
     failed = [r for r in RESULTS if not r[1]]
     print(f"\nSUMMARY: {len(RESULTS) - len(failed)}/{len(RESULTS)} passed, {len(failed)} failed")

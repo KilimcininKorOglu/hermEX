@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from dataclasses import dataclass
 import ssl
 import sys
 import urllib.error
@@ -13,19 +14,26 @@ import uuid
 
 RESULTS: list[tuple[str, bool, str]] = []
 
-
-def record(name: str, ok: bool, detail: str = "") -> None:
-    status = "PASS" if ok else "FAIL"
-    RESULTS.append((name, ok, detail))
-    print(f"[{status}] {name}" + (f" -> {detail}" if detail else ""))
-
-
-# Minimal WBXML 1.3 builder/inspector for EAS
 WBXML_HDR = b"\x03\x01\x6a\x00"  # WBXML 1.3, publicid 1, UTF-8, strtbl len 0
 SWITCH_PAGE = 0x00
 END = 0x01
 STR_I = 0x03
 OPAQUE = 0xC3
+
+
+@dataclass(frozen=True)
+class EASConfig:
+    base_url: str
+    user: str
+    password: str
+    device_id: str
+    insecure: bool
+
+
+def record(name: str, ok: bool, detail: str = "") -> None:
+    status = "PASS" if ok else "FAIL"
+    RESULTS.append((name, ok, detail))
+    print(f"[{status}] {name}" + (f" -> {detail}" if detail else ""))
 
 
 class WBXMLWriter:
@@ -61,10 +69,8 @@ class WBXMLWriter:
     def opaque_elem(self, page: int, tag: int, data: bytes) -> None:
         self.start(page, tag, has_content=True)
         self.buf.append(OPAQUE)
-        # mb_u_int32 length
         n = len(data)
-        chunks = []
-        chunks.append(n & 0x7F)
+        chunks = [n & 0x7F]
         n >>= 7
         while n:
             chunks.append((n & 0x7F) | 0x80)
@@ -77,8 +83,19 @@ class WBXMLWriter:
         return bytes(self.buf)
 
 
+def skip_mb_uint(data: bytes, idx: int) -> int:
+    length = 0
+    while idx < len(data):
+        c = data[idx]
+        idx += 1
+        length = (length << 7) | (c & 0x7F)
+        if not (c & 0x80):
+            break
+    return idx + length
+
+
 def wbxml_find_strings(data: bytes) -> list[str]:
-    """Extract inline strings from WBXML response for quick assertions."""
+    """Extract inline strings from WBXML response for assertions."""
     out: list[str] = []
     i = 4
     while i < len(data):
@@ -93,18 +110,52 @@ def wbxml_find_strings(data: bytes) -> list[str]:
         elif b == SWITCH_PAGE:
             i += 2
         elif b == OPAQUE:
-            i += 1
-            length = 0
-            while i < len(data):
-                c = data[i]
-                i += 1
-                length = (length << 7) | (c & 0x7F)
-                if not (c & 0x80):
-                    break
-            i += length
+            i = skip_mb_uint(data, i + 1)
         else:
             i += 1
     return out
+
+
+def _read_inline_str(data: bytes, idx: int) -> tuple[str, int]:
+    end = data.find(b"\x00", idx)
+    if end == -1:
+        return "", len(data)
+    return data[idx:end].decode("utf-8", errors="replace"), end + 1
+
+
+def wbxml_tokens(data: bytes) -> list[tuple[int, int, str]]:
+    """Return flat list of (page, tag, text) pairs for simple WBXML tag inspection."""
+    tokens: list[tuple[int, int, str]] = []
+    page = 0
+    stack: list[tuple[int, int]] = []
+    i = 4
+    while i < len(data):
+        b = data[i]
+        if b == SWITCH_PAGE and i + 1 < len(data):
+            page = data[i + 1]
+            i += 2
+        elif b == END:
+            if stack:
+                stack.pop()
+            i += 1
+        elif b == STR_I:
+            val, i = _read_inline_str(data, i + 1)
+            if stack:
+                tokens.append((stack[-1][0], stack[-1][1], val))
+        elif b == OPAQUE:
+            i = skip_mb_uint(data, i + 1)
+        else:
+            if b & 0x40:
+                stack.append((page, b & 0x3F))
+            i += 1
+    return tokens
+
+
+def first_tag_value(tokens: list[tuple[int, int, str]], page: int, tag: int) -> str:
+    for p, t, val in tokens:
+        if p == page and t == tag:
+            return val
+    return ""
 
 
 def eas_req(
@@ -143,19 +194,11 @@ def eas_req(
         return e.code, {k.lower(): v for k, v in e.headers.items()}, e.read()
 
 
-def run_tests(args: argparse.Namespace) -> int:
-    base_url = args.base_url.rstrip("/")
-    user = args.user
-    password = args.password
-    ins = args.insecure
-    dev_id = f"E2E{uuid.uuid4().hex[:8]}"
-
-    # 1. Unauthenticated 401
-    st, hdrs, _ = eas_req(base_url, "OPTIONS", insecure=ins)
+def test_auth_and_options(cfg: EASConfig) -> None:
+    st, hdrs, _ = eas_req(cfg.base_url, "OPTIONS", insecure=cfg.insecure)
     record("unauth_401", st == 401 and "www-authenticate" in hdrs, f"status={st}")
 
-    # 2. OPTIONS
-    st, hdrs, _ = eas_req(base_url, "OPTIONS", user, password, insecure=ins)
+    st, hdrs, _ = eas_req(cfg.base_url, "OPTIONS", cfg.user, cfg.password, insecure=cfg.insecure)
     cmds_hdr = hdrs.get("ms-asprotocolcommands", "")
     vers_hdr = hdrs.get("ms-asprotocolversions", "")
     record(
@@ -164,228 +207,281 @@ def run_tests(args: argparse.Namespace) -> int:
         f"versions={vers_hdr}",
     )
 
-    # 3. Provision (Phase 1: get temporary PolicyKey, Phase 2: acknowledge)
-    # Page 14 (Provision): Provision=0x05, Policies=0x06, Policy=0x07, PolicyType=0x08, PolicyKey=0x09, Status=0x0B
+
+def test_provision(cfg: EASConfig) -> str:
     w = WBXMLWriter()
-    w.start(14, 0x05)  # Provision
-    w.start(14, 0x06)  # Policies
-    w.start(14, 0x07)  # Policy
+    w.start(14, 0x05)
+    w.start(14, 0x06)
+    w.start(14, 0x07)
     w.elem(14, 0x08, "MS-EAS-Provisioning-WBXML")
     w.end()
     w.end()
     w.end()
-    st, _, body = eas_req(base_url, "POST", user, password, "Provision", dev_id, "0", w.bytes(), insecure=ins)
-    strs = wbxml_find_strings(body)
-    temp_key = next((s for s in strs if s.isdigit() and s != "1"), "0")
-    record("Provision_phase1", st == 200 and len(body) > 4, f"temp_key={temp_key} len={len(body)}")
+    st, _, body = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "Provision", cfg.device_id, "0", w.bytes(), insecure=cfg.insecure)
+    tokens = wbxml_tokens(body)
+    temp_key = first_tag_value(tokens, 14, 0x09)
+    record("Provision_phase1", st == 200 and bool(temp_key), f"temp_key={temp_key}")
 
     w = WBXMLWriter()
     w.start(14, 0x05)
     w.start(14, 0x06)
     w.start(14, 0x07)
     w.elem(14, 0x08, "MS-EAS-Provisioning-WBXML")
-    w.elem(14, 0x09, temp_key)
+    w.elem(14, 0x09, temp_key or "0")
     w.elem(14, 0x0B, "1")
     w.end()
     w.end()
     w.end()
-    st, _, body = eas_req(base_url, "POST", user, password, "Provision", dev_id, temp_key, w.bytes(), insecure=ins)
-    strs = wbxml_find_strings(body)
-    policy_key = next((s for s in strs if s.isdigit() and len(s) > 3), temp_key)
-    record("Provision_phase2", st == 200 and len(body) > 4, f"policy_key={policy_key}")
+    st, _, body = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "Provision", cfg.device_id, temp_key or "0", w.bytes(), insecure=cfg.insecure)
+    tokens = wbxml_tokens(body)
+    policy_key = first_tag_value(tokens, 14, 0x09) or temp_key
+    record("Provision_phase2", st == 200 and bool(policy_key), f"policy_key={policy_key}")
+    return policy_key
 
-    # 4. FolderSync (Page 7: FolderSync=0x16, SyncKey=0x12)
+
+def find_inbox_id(tokens: list[tuple[int, int, str]]) -> str:
+    cur_server_id = ""
+    for p, t, val in tokens:
+        if p == 7 and t == 0x08:
+            cur_server_id = val
+        elif p == 7 and t == 0x0A and val == "2" and cur_server_id:
+            return cur_server_id
+    return "1"
+
+
+def test_folder_lifecycle(cfg: EASConfig, policy_key: str) -> str:
     w = WBXMLWriter()
     w.start(7, 0x16)
     w.elem(7, 0x12, "0")
     w.end()
-    st, _, body = eas_req(base_url, "POST", user, password, "FolderSync", dev_id, policy_key, w.bytes(), insecure=ins)
+    st, _, body = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "FolderSync", cfg.device_id, policy_key, w.bytes(), insecure=cfg.insecure)
+    tokens = wbxml_tokens(body)
     strs = wbxml_find_strings(body)
-    folder_sync_key = next((s for s in strs if s and s != "1"), "0")
-    record("FolderSync", st == 200 and "Inbox" in strs, f"sync_key={folder_sync_key} folders={len(strs)}")
+    folder_sync_key = first_tag_value(tokens, 7, 0x12)
+    inbox_id = find_inbox_id(tokens)
+    record("FolderSync", st == 200 and "Inbox" in strs and bool(folder_sync_key), f"sync_key={folder_sync_key} inbox={inbox_id}")
 
-    # 5. FolderCreate -> FolderUpdate -> FolderDelete (Page 7: FolderCreate=0x0C, FolderDelete=0x0D, FolderUpdate=0x0E, ParentId=0x0A, DisplayName=0x08, ServerId=0x09)
     test_folder_name = f"E2E_EAS_{uuid.uuid4().hex[:6]}"
     w = WBXMLWriter()
-    w.start(7, 0x0C)
+    w.start(7, 0x13)
     w.elem(7, 0x12, folder_sync_key)
-    w.elem(7, 0x0A, "0")
-    w.elem(7, 0x08, test_folder_name)
+    w.elem(7, 0x09, "0")
+    w.elem(7, 0x07, test_folder_name)
+    w.elem(7, 0x0A, "12")
     w.end()
-    st, _, body = eas_req(base_url, "POST", user, password, "FolderCreate", dev_id, policy_key, w.bytes(), insecure=ins)
-    strs = wbxml_find_strings(body)
-    new_folder_id = strs[-1] if len(strs) >= 2 else ""
-    record("FolderCreate", st == 200 and len(body) > 4, f"id={new_folder_id} strs={strs}")
+    st, _, body = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "FolderCreate", cfg.device_id, policy_key, w.bytes(), insecure=cfg.insecure)
+    tokens = wbxml_tokens(body)
+    fc_status = first_tag_value(tokens, 7, 0x0C)
+    new_sync_key = first_tag_value(tokens, 7, 0x12)
+    new_folder_id = first_tag_value(tokens, 7, 0x08)
+    record("FolderCreate", st == 200 and fc_status == "1" and bool(new_folder_id), f"status={fc_status} id={new_folder_id}")
 
     if new_folder_id:
-        w = WBXMLWriter()
-        w.start(7, 0x0E)
-        w.elem(7, 0x12, folder_sync_key)
-        w.elem(7, 0x09, new_folder_id)
-        w.elem(7, 0x0A, "0")
-        w.elem(7, 0x08, test_folder_name + "_Ren")
-        w.end()
-        st, _, _ = eas_req(base_url, "POST", user, password, "FolderUpdate", dev_id, policy_key, w.bytes(), insecure=ins)
-        record("FolderUpdate", st == 200, f"status={st}")
+        upd_key = test_folder_update(cfg, policy_key, new_sync_key or folder_sync_key, new_folder_id, test_folder_name)
+        test_folder_delete(cfg, policy_key, upd_key, new_folder_id)
+    return inbox_id
 
-        w = WBXMLWriter()
-        w.start(7, 0x0D)
-        w.elem(7, 0x12, folder_sync_key)
-        w.elem(7, 0x09, new_folder_id)
-        w.end()
-        st, _, _ = eas_req(base_url, "POST", user, password, "FolderDelete", dev_id, policy_key, w.bytes(), insecure=ins)
-        record("FolderDelete", st == 200, f"status={st}")
 
-    # 6. Sync (Page 0: Sync=0x05, Collections=0x1C, Collection=0x0F, SyncKey=0x0B, CollectionId=0x12)
-    # Find Inbox ServerId from FolderSync or use "1"
+def test_folder_update(cfg: EASConfig, policy_key: str, sync_key: str, folder_id: str, name: str) -> str:
+    w = WBXMLWriter()
+    w.start(7, 0x15)
+    w.elem(7, 0x12, sync_key)
+    w.elem(7, 0x08, folder_id)
+    w.elem(7, 0x09, "0")
+    w.elem(7, 0x07, f"{name}_Ren")
+    w.end()
+    st, _, body = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "FolderUpdate", cfg.device_id, policy_key, w.bytes(), insecure=cfg.insecure)
+    tokens = wbxml_tokens(body)
+    status = first_tag_value(tokens, 7, 0x0C)
+    next_key = first_tag_value(tokens, 7, 0x12) or sync_key
+    record("FolderUpdate", st == 200 and status == "1", f"wbxml_status={status}")
+    return next_key
+
+
+def test_folder_delete(cfg: EASConfig, policy_key: str, sync_key: str, folder_id: str) -> None:
+    w = WBXMLWriter()
+    w.start(7, 0x14)
+    w.elem(7, 0x12, sync_key)
+    w.elem(7, 0x08, folder_id)
+    w.end()
+    st, _, body = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "FolderDelete", cfg.device_id, policy_key, w.bytes(), insecure=cfg.insecure)
+    tokens = wbxml_tokens(body)
+    status = first_tag_value(tokens, 7, 0x0C)
+    record("FolderDelete", st == 200 and status == "1", f"wbxml_status={status}")
+
+
+def build_sync_req(inbox_id: str, sync_key: str) -> bytes:
     w = WBXMLWriter()
     w.start(0, 0x05)
     w.start(0, 0x1C)
     w.start(0, 0x0F)
-    w.elem(0, 0x0B, "0")
-    w.elem(0, 0x12, "1")
+    w.elem(0, 0x0B, sync_key)
+    w.elem(0, 0x12, inbox_id)
     w.end()
     w.end()
     w.end()
-    st, _, body = eas_req(base_url, "POST", user, password, "Sync", dev_id, policy_key, w.bytes(), insecure=ins)
-    record("Sync", st == 200 and len(body) > 4, f"len={len(body)}")
+    return w.bytes()
 
-    # 7. GetItemEstimate (Page 6: GetItemEstimate=0x05, Collections=0x07, Collection=0x08, CollectionId=0x0A, Page0 SyncKey=0x0B)
+
+def test_sync_and_ping(cfg: EASConfig, policy_key: str, inbox_id: str) -> None:
+    st, _, body = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "Sync", cfg.device_id, policy_key, build_sync_req(inbox_id, "0"), insecure=cfg.insecure)
+    tokens = wbxml_tokens(body)
+    sync_key = first_tag_value(tokens, 0, 0x0B)
+    sync_status = first_tag_value(tokens, 0, 0x0E)
+    record("Sync_initial", st == 200 and sync_status == "1" and bool(sync_key), f"sync_key={sync_key}")
+
+    if sync_key:
+        st, _, body = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "Sync", cfg.device_id, policy_key, build_sync_req(inbox_id, sync_key), insecure=cfg.insecure)
+        tokens2 = wbxml_tokens(body)
+        status2 = first_tag_value(tokens2, 0, 0x0E)
+        record("Sync_incremental", st == 200 and status2 == "1", f"wbxml_status={status2}")
+
     w = WBXMLWriter()
     w.start(6, 0x05)
     w.start(6, 0x07)
     w.start(6, 0x08)
-    w.elem(0, 0x0B, "0")
-    w.elem(6, 0x0A, "1")
+    w.elem(0, 0x0B, sync_key or "0")
+    w.elem(6, 0x0A, inbox_id)
     w.end()
     w.end()
     w.end()
-    st, _, body = eas_req(base_url, "POST", user, password, "GetItemEstimate", dev_id, policy_key, w.bytes(), insecure=ins)
+    st, _, body = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "GetItemEstimate", cfg.device_id, policy_key, w.bytes(), insecure=cfg.insecure)
     record("GetItemEstimate", st == 200 and len(body) > 4, f"len={len(body)}")
 
-    # 8. Ping (Page 13: Ping=0x05, HeartbeatInterval=0x08, Folders=0x09, Folder=0x0A, Id=0x0B, Class=0x0C)
     w = WBXMLWriter()
     w.start(13, 0x05)
     w.elem(13, 0x08, "1")
     w.start(13, 0x09)
     w.start(13, 0x0A)
-    w.elem(13, 0x0B, "1")
+    w.elem(13, 0x0B, inbox_id)
     w.elem(13, 0x0C, "Email")
     w.end()
     w.end()
     w.end()
-    st, _, body = eas_req(base_url, "POST", user, password, "Ping", dev_id, policy_key, w.bytes(), insecure=ins)
+    st, _, body = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "Ping", cfg.device_id, policy_key, w.bytes(), insecure=cfg.insecure)
     record("Ping", st == 200 and len(body) > 4, f"len={len(body)}")
 
-    # 9. Settings (Page 18: Settings=0x05, UserInformation=0x09, Get=0x07)
+
+def test_directory_and_settings(cfg: EASConfig, policy_key: str) -> None:
     w = WBXMLWriter()
     w.start(18, 0x05)
     w.start(18, 0x09)
     w.elem(18, 0x07)
     w.end()
     w.end()
-    st, _, body = eas_req(base_url, "POST", user, password, "Settings", dev_id, policy_key, w.bytes(), insecure=ins)
+    st, _, body = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "Settings", cfg.device_id, policy_key, w.bytes(), insecure=cfg.insecure)
     record("Settings", st == 200 and len(body) > 10, f"len={len(body)}")
 
-    # 10. ResolveRecipients (Page 10: ResolveRecipients=0x05, To=0x07)
     w = WBXMLWriter()
     w.start(10, 0x05)
-    w.elem(10, 0x07, user)
+    w.elem(10, 0x07, cfg.user)
     w.end()
-    st, _, body = eas_req(base_url, "POST", user, password, "ResolveRecipients", dev_id, policy_key, w.bytes(), insecure=ins)
+    st, _, body = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "ResolveRecipients", cfg.device_id, policy_key, w.bytes(), insecure=cfg.insecure)
     record("ResolveRecipients", st == 200 and len(body) > 4, f"len={len(body)}")
 
-    # 11. Search (Page 15: Search=0x05, Store=0x07, Name=0x08, Query=0x09, FreeText=0x13)
     w = WBXMLWriter()
     w.start(15, 0x05)
     w.start(15, 0x07)
     w.elem(15, 0x08, "GAL")
-    w.elem(15, 0x09, user.split("@")[0])
+    w.elem(15, 0x09, cfg.user.split("@")[0])
     w.end()
     w.end()
-    st, _, body = eas_req(base_url, "POST", user, password, "Search", dev_id, policy_key, w.bytes(), insecure=ins)
+    st, _, body = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "Search", cfg.device_id, policy_key, w.bytes(), insecure=cfg.insecure)
     record("Search_GAL", st == 200 and len(body) > 4, f"len={len(body)}")
 
-    # 12. SendMail (Page 21 ComposeMail: SendMail=0x05, ClientId=0x11, Mime=0x10)
-    mime_msg = (
-        f"From: {user}\r\n"
-        f"To: {user}\r\n"
-        "Subject: E2E ActiveSync SendMail\r\n"
-        "Content-Type: text/plain; charset=utf-8\r\n"
-        "\r\n"
-        "EAS SendMail test.\r\n"
-    ).encode("utf-8")
-    w = WBXMLWriter()
-    w.start(21, 0x05)
-    w.elem(21, 0x11, uuid.uuid4().hex[:12])
-    w.opaque_elem(21, 0x10, mime_msg)
-    w.end()
-    st, _, _ = eas_req(base_url, "POST", user, password, "SendMail", dev_id, policy_key, w.bytes(), insecure=ins)
-    record("SendMail", st == 200, f"status={st}")
-
-    # 13. ValidateCert (Page 11: ValidateCert=0x05, Certificates=0x06, Certificate=0x07)
     w = WBXMLWriter()
     w.start(11, 0x05)
     w.start(11, 0x06)
     w.end()
     w.end()
-    st, _, body = eas_req(base_url, "POST", user, password, "ValidateCert", dev_id, policy_key, w.bytes(), insecure=ins)
+    st, _, body = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "ValidateCert", cfg.device_id, policy_key, w.bytes(), insecure=cfg.insecure)
     record("ValidateCert", st == 200 and len(body) > 4, f"len={len(body)}")
 
-    # 14. SmartForward & SmartReply (Page 21: SmartForward=0x06, SmartReply=0x07, ClientId=0x11, Source=0x09, FolderId=0x0A, ItemId=0x0B, Mime=0x10)
+    w = WBXMLWriter()
+    w.start(25, 0x05)
+    w.end()
+    st, _, body = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "Find", cfg.device_id, policy_key, w.bytes(), insecure=cfg.insecure)
+    record("Find", st == 200 and len(body) > 4, f"len={len(body)}")
+
+
+def test_compose_and_items(cfg: EASConfig, policy_key: str, inbox_id: str, skip_send: bool) -> None:
+    mime_msg = (
+        f"From: {cfg.user}\r\n"
+        f"To: {cfg.user}\r\n"
+        f"Subject: E2E ActiveSync {uuid.uuid4().hex[:8]}\r\n"
+        "Content-Type: text/plain; charset=utf-8\r\n"
+        "\r\n"
+        "EAS SendMail test.\r\n"
+    ).encode("utf-8")
+
+    if not skip_send:
+        w = WBXMLWriter()
+        w.start(21, 0x05)
+        w.elem(21, 0x11, uuid.uuid4().hex[:12])
+        w.opaque_elem(21, 0x10, mime_msg)
+        w.end()
+        st, _, _ = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "SendMail", cfg.device_id, policy_key, w.bytes(), insecure=cfg.insecure)
+        record("SendMail", st == 200, f"status={st}")
+
     for op_name, tag_id in (("SmartForward", 0x06), ("SmartReply", 0x07)):
         w = WBXMLWriter()
         w.start(21, tag_id)
         w.elem(21, 0x11, uuid.uuid4().hex[:12])
         w.start(21, 0x09)
-        w.elem(21, 0x0A, "1")
+        w.elem(21, 0x0A, inbox_id)
         w.elem(21, 0x0B, "999999")
         w.end()
         w.opaque_elem(21, 0x10, mime_msg)
         w.end()
-        st, _, _ = eas_req(base_url, "POST", user, password, op_name, dev_id, policy_key, w.bytes(), insecure=ins)
-        record(op_name, st in (200, 400, 404, 500), f"status={st}")
+        st, _, _ = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, op_name, cfg.device_id, policy_key, w.bytes(), insecure=cfg.insecure)
+        record(f"{op_name}_missing_item", st in (200, 400, 404), f"status={st}")
 
-    # 15. ItemOperations (Page 20: ItemOperations=0x05, Fetch=0x06, Store=0x07)
     w = WBXMLWriter()
     w.start(20, 0x05)
     w.start(20, 0x06)
     w.elem(20, 0x07, "Mailbox")
     w.end()
     w.end()
-    st, _, body = eas_req(base_url, "POST", user, password, "ItemOperations", dev_id, policy_key, w.bytes(), insecure=ins)
+    st, _, body = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "ItemOperations", cfg.device_id, policy_key, w.bytes(), insecure=cfg.insecure)
     record("ItemOperations", st == 200 and len(body) > 4, f"len={len(body)}")
 
-    # 16. MoveItems (Page 5: MoveItems=0x05, Move=0x06, SrcMsgId=0x07, SrcFldId=0x08, DstFldId=0x09)
     w = WBXMLWriter()
     w.start(5, 0x05)
     w.start(5, 0x06)
     w.elem(5, 0x07, "999999")
-    w.elem(5, 0x08, "1")
-    w.elem(5, 0x09, "1")
+    w.elem(5, 0x08, inbox_id)
+    w.elem(5, 0x09, inbox_id)
     w.end()
     w.end()
-    st, _, body = eas_req(base_url, "POST", user, password, "MoveItems", dev_id, policy_key, w.bytes(), insecure=ins)
-    record("MoveItems", st == 200 and len(body) > 4, f"len={len(body)}")
+    st, _, body = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "MoveItems", cfg.device_id, policy_key, w.bytes(), insecure=cfg.insecure)
+    record("MoveItems_missing_item", st == 200 and len(body) > 4, f"len={len(body)}")
 
-    # 17. MeetingResponse (Page 8: MeetingResponse=0x05, Request=0x06, UserResponse=0x07, CollectionId=0x08, RequestId=0x09)
     w = WBXMLWriter()
     w.start(8, 0x05)
     w.start(8, 0x06)
     w.elem(8, 0x07, "1")
-    w.elem(8, 0x08, "1")
+    w.elem(8, 0x08, inbox_id)
     w.elem(8, 0x09, "999999")
     w.end()
     w.end()
-    st, _, body = eas_req(base_url, "POST", user, password, "MeetingResponse", dev_id, policy_key, w.bytes(), insecure=ins)
-    record("MeetingResponse", st == 200 and len(body) > 4, f"len={len(body)}")
+    st, _, body = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "MeetingResponse", cfg.device_id, policy_key, w.bytes(), insecure=cfg.insecure)
+    record("MeetingResponse_missing_item", st == 200 and len(body) > 4, f"len={len(body)}")
 
-    # 18. Find (Page 25: Find=0x05)
-    w = WBXMLWriter()
-    w.start(25, 0x05)
-    w.end()
-    st, _, body = eas_req(base_url, "POST", user, password, "Find", dev_id, policy_key, w.bytes(), insecure=ins)
-    record("Find", st == 200 and len(body) > 4, f"len={len(body)}")
+
+def run_tests(args: argparse.Namespace) -> int:
+    cfg = EASConfig(
+        base_url=args.base_url.rstrip("/"),
+        user=args.user,
+        password=args.password,
+        device_id=f"E2E{uuid.uuid4().hex[:8]}",
+        insecure=args.insecure,
+    )
+    test_auth_and_options(cfg)
+    policy_key = test_provision(cfg)
+    inbox_id = test_folder_lifecycle(cfg, policy_key)
+    test_sync_and_ping(cfg, policy_key, inbox_id)
+    test_directory_and_settings(cfg, policy_key)
+    test_compose_and_items(cfg, policy_key, inbox_id, args.skip_send)
 
     failed = [r for r in RESULTS if not r[1]]
     print(f"\nSUMMARY: {len(RESULTS) - len(failed)}/{len(RESULTS)} passed, {len(failed)} failed")
@@ -397,6 +493,7 @@ def main() -> int:
     parser.add_argument("--base-url", required=True, help="Base HTTPS URL (e.g. https://mail.hermesdns.com)")
     parser.add_argument("--user", required=True, help="Test user email")
     parser.add_argument("--password", required=True, help="Test user password")
+    parser.add_argument("--skip-send", action="store_true", help="Skip SendMail delivery to keep Inbox untouched")
     parser.add_argument("--insecure", action="store_true", help="Skip TLS certificate verification")
     args = parser.parse_args()
     return run_tests(args)

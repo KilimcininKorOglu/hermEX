@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Unified runner for all hermEX live E2E test suites."""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import subprocess
+import sys
+
+ALL_SUITES = (
+    "smtp",
+    "imap",
+    "pop3",
+    "dav",
+    "ews",
+    "activesync",
+    "mapihttp",
+    "webmail",
+    "admin_mcp",
+)
+
+
+def build_suite_cmd(suite: str, args: argparse.Namespace, e2e_dir: Path) -> list[str]:
+    base = [sys.executable]
+    ins = ["--insecure"] if args.insecure else []
+    sni = ["--tls-server-name", args.tls_server_name] if args.tls_server_name else []
+
+    if suite == "smtp":
+        return base + [str(e2e_dir / "smtp_test.py"), "--host", args.host, "--user", args.user, "--password", args.password] + sni + ins
+    if suite == "imap":
+        peer = ["--peer-user", args.peer_user] if args.peer_user else []
+        return base + [str(e2e_dir / "imap_test.py"), "--host", args.host, "--user", args.user, "--password", args.password] + peer + sni + ins
+    if suite == "pop3":
+        return base + [str(e2e_dir / "pop3_test.py"), "--host", args.host, "--user", args.user, "--password", args.password] + sni + ins
+    if suite == "admin_mcp":
+        admin_creds = ["--admin-user", args.admin_user, "--admin-password", args.admin_password] if args.admin_user and args.admin_password else []
+        return base + [str(e2e_dir / "admin_mcp_test.py"), "--admin-url", args.admin_url] + admin_creds + ins
+
+    script_map = {
+        "dav": "dav_test.py",
+        "ews": "ews_test.py",
+        "activesync": "activesync_test.py",
+        "mapihttp": "mapihttp_test.py",
+        "webmail": "webmail_test.py",
+    }
+    return base + [str(e2e_dir / script_map[suite]), "--base-url", args.base_url, "--user", args.user, "--password", args.password] + ins
+
+
+def run_suite(suite: str, cmd: list[str]) -> bool:
+    print(f"\n=== RUNNING SUITE: {suite} ===")
+    proc = subprocess.run(cmd, check=False)
+    ok = proc.returncode == 0
+    print(f"=== SUITE {suite}: {'PASS' if ok else 'FAIL'} (exit={proc.returncode}) ===")
+    return ok
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Run all hermEX live E2E test suites")
+    parser.add_argument("--host", required=True, help="Mail host/IP for SMTP/IMAP/POP3")
+    parser.add_argument("--base-url", required=True, help="HTTPS base URL for DAV/EWS/EAS/MAPI/Webmail")
+    parser.add_argument("--admin-url", default="", help="HTTPS base URL for Admin/MCP (optional)")
+    parser.add_argument("--user", required=True, help="Test user email")
+    parser.add_argument("--password", required=True, help="Test user password")
+    parser.add_argument("--peer-user", default="", help="Optional peer user for IMAP ACL tests")
+    parser.add_argument("--admin-user", default="", help="Optional admin login for Admin/MCP tests")
+    parser.add_argument("--admin-password", default="", help="Optional admin password")
+    parser.add_argument("--tls-server-name", default="", help="Optional TLS SNI override")
+    parser.add_argument("--insecure", action="store_true", help="Skip TLS certificate verification")
+    parser.add_argument("--suites", default=",".join(ALL_SUITES), help="Comma-separated suite list")
+    args = parser.parse_args()
+
+    e2e_dir = Path(__file__).resolve().parent
+    selected = [s.strip() for s in args.suites.split(",") if s.strip()]
+    results: list[tuple[str, bool]] = []
+    for suite in selected:
+        if suite not in ALL_SUITES:
+            print(f"Unknown suite: {suite}", file=sys.stderr)
+            return 2
+        if suite == "admin_mcp" and not args.admin_url:
+            continue
+        cmd = build_suite_cmd(suite, args, e2e_dir)
+        results.append((suite, run_suite(suite, cmd)))
+
+    failed = [s for s, ok in results if not ok]
+    print(f"\nALL SUITES SUMMARY: {len(results) - len(failed)}/{len(results)} passed, {len(failed)} failed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

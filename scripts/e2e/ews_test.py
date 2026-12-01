@@ -5,13 +5,24 @@ from __future__ import annotations
 
 import argparse
 import base64
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 import ssl
 import sys
 import urllib.error
 import urllib.request
+import uuid
 import xml.etree.ElementTree as ET
 
 RESULTS: list[tuple[str, bool, str]] = []
+
+
+@dataclass(frozen=True)
+class EWSConfig:
+    base_url: str
+    user: str
+    password: str
+    insecure: bool
 
 
 def record(name: str, ok: bool, detail: str = "") -> None:
@@ -63,226 +74,372 @@ def soap_envelope(body_xml: str) -> bytes:
     ).encode("utf-8")
 
 
-def run_tests(args: argparse.Namespace) -> int:
-    base_url = args.base_url.rstrip("/")
-    user = args.user
-    password = args.password
-    ins = args.insecure
+def ews_call(cfg: EWSConfig, body_xml: str) -> tuple[int, bytes]:
+    st, _, body = http_req(
+        cfg.base_url,
+        "/ews/exchange.asmx",
+        "POST",
+        cfg.user,
+        cfg.password,
+        body=soap_envelope(body_xml),
+        insecure=cfg.insecure,
+    )
+    return st, body
 
-    # 1. Unauthenticated 401 on /ews/exchange.asmx
-    st, hdrs, _ = http_req(base_url, "/ews/exchange.asmx", "POST", body=soap_envelope("<m:GetFolder/>"), insecure=ins)
+
+def parse_xml(body: bytes) -> ET.Element | None:
+    try:
+        return ET.fromstring(body)
+    except ET.ParseError:
+        return None
+
+
+def find_attr(body: bytes, tag_suffix: str, attr: str) -> str:
+    root = parse_xml(body)
+    if root is None:
+        return ""
+    for el in root.iter():
+        if el.tag.endswith(tag_suffix):
+            val = el.attrib.get(attr, "")
+            if val:
+                return val
+    return ""
+
+
+def find_text(body: bytes, tag_suffix: str) -> str:
+    root = parse_xml(body)
+    if root is None:
+        return ""
+    for el in root.iter():
+        if el.tag.endswith(tag_suffix) and el.text:
+            return el.text.strip()
+    return ""
+
+
+def has_success(body: bytes) -> bool:
+    return b'ResponseClass="Success"' in body and b"NoError" in body
+
+
+def has_error(body: bytes) -> bool:
+    return b'ResponseClass="Error"' in body
+
+
+def test_auth_and_autodiscover(cfg: EWSConfig) -> None:
+    st, hdrs, _ = http_req(
+        cfg.base_url,
+        "/ews/exchange.asmx",
+        "POST",
+        body=soap_envelope("<m:GetFolder/>"),
+        insecure=cfg.insecure,
+    )
     record("EWS_unauth_401", st == 401 and "www-authenticate" in hdrs, f"status={st}")
 
-    # 2. Autodiscover JSON v2 (unauthenticated)
     st, _, body = http_req(
-        base_url,
-        f"/autodiscover/autodiscover.json/v1.0/{user}?Protocol=Ews",
+        cfg.base_url,
+        f"/autodiscover/autodiscover.json/v1.0/{cfg.user}?Protocol=Ews",
         "GET",
-        insecure=ins,
+        insecure=cfg.insecure,
     )
     record("Autodiscover_JSON_v2", st == 200 and b"Url" in body, f"status={st}")
 
-    # 3. Autodiscover POX XML
     pox_xml = (
         '<?xml version="1.0" encoding="utf-8"?>'
         '<Autodiscover xmlns="http://schemas.microsoft.com/exchange/autodiscover/outlook/requestschema/2006">'
         "<Request>"
-        f"<EMailAddress>{user}</EMailAddress>"
+        f"<EMailAddress>{cfg.user}</EMailAddress>"
         "<AcceptableResponseSchema>http://schemas.microsoft.com/exchange/autodiscover/outlook/responseschema/2006a</AcceptableResponseSchema>"
         "</Request></Autodiscover>"
     ).encode("utf-8")
-    st, _, body = http_req(base_url, "/autodiscover/autodiscover.xml", "POST", user, password, body=pox_xml, insecure=ins)
+    st, _, body = http_req(
+        cfg.base_url,
+        "/autodiscover/autodiscover.xml",
+        "POST",
+        cfg.user,
+        cfg.password,
+        body=pox_xml,
+        insecure=cfg.insecure,
+    )
     record("Autodiscover_POX", st == 200 and b"EwsUrl" in body, f"status={st}")
 
-    # 4. GetFolder (inbox)
+
+def test_folder_lifecycle(cfg: EWSConfig) -> None:
     get_folder = (
         "<m:GetFolder>"
         "<m:FolderShape><t:BaseShape>Default</t:BaseShape></m:FolderShape>"
         '<m:FolderIds><t:DistinguishedFolderId Id="inbox"/></m:FolderIds>'
         "</m:GetFolder>"
     )
-    st, _, body = http_req(base_url, "/ews/exchange.asmx", "POST", user, password, body=soap_envelope(get_folder), insecure=ins)
-    record("EWS_GetFolder", st == 200 and b"NoError" in body, f"status={st}")
+    st, body = ews_call(cfg, get_folder)
+    record("EWS_GetFolder", st == 200 and has_success(body), f"status={st}")
 
-    # 5. FindFolder
     find_folder = (
         '<m:FindFolder Traversal="Shallow">'
         "<m:FolderShape><t:BaseShape>Default</t:BaseShape></m:FolderShape>"
         '<m:ParentFolderIds><t:DistinguishedFolderId Id="msgfolderroot"/></m:ParentFolderIds>'
         "</m:FindFolder>"
     )
-    st, _, body = http_req(base_url, "/ews/exchange.asmx", "POST", user, password, body=soap_envelope(find_folder), insecure=ins)
-    record("EWS_FindFolder", st == 200 and b"NoError" in body, f"status={st}")
+    st, body = ews_call(cfg, find_folder)
+    record("EWS_FindFolder", st == 200 and has_success(body), f"status={st}")
 
-    # 6. FindItem
+    fname = f"E2E_EWS_{uuid.uuid4().hex[:8]}"
+    create_folder = (
+        "<m:CreateFolder>"
+        '<m:ParentFolderId><t:DistinguishedFolderId Id="msgfolderroot"/></m:ParentFolderId>'
+        f"<m:Folders><t:Folder><t:DisplayName>{fname}</t:DisplayName></t:Folder></m:Folders>"
+        "</m:CreateFolder>"
+    )
+    st, body = ews_call(cfg, create_folder)
+    folder_id = find_attr(body, "FolderId", "Id")
+    record("EWS_CreateFolder", st == 200 and has_success(body) and bool(folder_id), f"status={st}")
+    if not folder_id:
+        return
+
+    update_folder = (
+        "<m:UpdateFolder><m:FolderChanges><t:FolderChange>"
+        f'<t:FolderId Id="{folder_id}"/>'
+        "<t:Updates><t:SetFolderField>"
+        '<t:FieldURI FieldURI="folder:DisplayName"/>'
+        f"<t:Folder><t:DisplayName>{fname}_Ren</t:DisplayName></t:Folder>"
+        "</t:SetFolderField></t:Updates>"
+        "</t:FolderChange></m:FolderChanges></m:UpdateFolder>"
+    )
+    st, body = ews_call(cfg, update_folder)
+    record("EWS_UpdateFolder", st == 200 and has_success(body), f"status={st}")
+
+    empty_folder = (
+        '<m:EmptyFolder DeleteType="HardDelete" DeleteSubFolders="false">'
+        f'<m:FolderIds><t:FolderId Id="{folder_id}"/></m:FolderIds>'
+        "</m:EmptyFolder>"
+    )
+    st, body = ews_call(cfg, empty_folder)
+    record("EWS_EmptyFolder", st == 200 and has_success(body), f"status={st}")
+
+    del_folder = (
+        '<m:DeleteFolder DeleteType="HardDelete">'
+        f'<m:FolderIds><t:FolderId Id="{folder_id}"/></m:FolderIds>'
+        "</m:DeleteFolder>"
+    )
+    st, body = ews_call(cfg, del_folder)
+    record("EWS_DeleteFolder", st == 200 and has_success(body), f"status={st}")
+
+
+def delete_ews_items(cfg: EWSConfig, item_ids: list[str], label: str) -> None:
+    if not item_ids:
+        return
+    ids_xml = "".join(f'<t:ItemId Id="{iid}"/>' for iid in item_ids)
+    del_item = f'<m:DeleteItem DeleteType="HardDelete"><m:ItemIds>{ids_xml}</m:ItemIds></m:DeleteItem>'
+    st, body = ews_call(cfg, del_item)
+    record(label, st == 200 and has_success(body), f"status={st} count={len(item_ids)}")
+
+
+def test_copy_item(cfg: EWSConfig, item_id: str, created_ids: list[str]) -> None:
+    copy_item = (
+        '<m:CopyItem><m:ToFolderId><t:DistinguishedFolderId Id="drafts"/></m:ToFolderId>'
+        f'<m:ItemIds><t:ItemId Id="{item_id}"/></m:ItemIds></m:CopyItem>'
+    )
+    st, body = ews_call(cfg, copy_item)
+    copied_id = find_attr(body, "ItemId", "Id")
+    record("EWS_CopyItem", st == 200 and has_success(body) and bool(copied_id), f"status={st}")
+    if copied_id and copied_id != item_id:
+        created_ids.append(copied_id)
+
+
+def test_item_and_attachment_lifecycle(cfg: EWSConfig) -> None:
     find_item = (
         '<m:FindItem Traversal="Shallow">'
         "<m:ItemShape><t:BaseShape>IdOnly</t:BaseShape></m:ItemShape>"
         '<m:ParentFolderIds><t:DistinguishedFolderId Id="inbox"/></m:ParentFolderIds>'
         "</m:FindItem>"
     )
-    st, _, body = http_req(base_url, "/ews/exchange.asmx", "POST", user, password, body=soap_envelope(find_item), insecure=ins)
-    record("EWS_FindItem", st == 200 and b"NoError" in body, f"status={st}")
+    st, body = ews_call(cfg, find_item)
+    record("EWS_FindItem", st == 200 and has_success(body), f"status={st}")
 
-    # 7. CreateItem (draft) -> GetItem -> DeleteItem
     create_item = (
         '<m:CreateItem MessageDisposition="SaveOnly">'
         '<m:SavedItemFolderId><t:DistinguishedFolderId Id="drafts"/></m:SavedItemFolderId>'
         "<m:Items><t:Message>"
-        "<t:Subject>hermEX EWS E2E Draft</t:Subject>"
+        f"<t:Subject>hermEX EWS E2E {uuid.uuid4().hex[:6]}</t:Subject>"
         '<t:Body BodyType="Text">EWS CreateItem E2E body.</t:Body>'
         "</t:Message></m:Items>"
         "</m:CreateItem>"
     )
-    st, _, body = http_req(base_url, "/ews/exchange.asmx", "POST", user, password, body=soap_envelope(create_item), insecure=ins)
-    item_id = ""
-    if st == 200 and b"NoError" in body:
-        root = ET.fromstring(body)
-        for el in root.iter():
-            if el.tag.endswith("ItemId"):
-                item_id = el.attrib.get("Id", "")
-                break
-    record("EWS_CreateItem", st == 200 and bool(item_id), f"status={st} id={item_id[:16]}")
+    st, body = ews_call(cfg, create_item)
+    item_id = find_attr(body, "ItemId", "Id")
+    record("EWS_CreateItem", st == 200 and has_success(body) and bool(item_id), f"status={st}")
+    if not item_id:
+        return
 
-    if item_id:
+    created_ids = [item_id]
+    try:
         get_item = (
-            "<m:GetItem>"
-            "<m:ItemShape><t:BaseShape>Default</t:BaseShape></m:ItemShape>"
-            f'<m:ItemIds><t:ItemId Id="{item_id}"/></m:ItemIds>'
-            "</m:GetItem>"
+            "<m:GetItem><m:ItemShape><t:BaseShape>Default</t:BaseShape></m:ItemShape>"
+            f'<m:ItemIds><t:ItemId Id="{item_id}"/></m:ItemIds></m:GetItem>'
         )
-        st, _, body = http_req(base_url, "/ews/exchange.asmx", "POST", user, password, body=soap_envelope(get_item), insecure=ins)
-        record("EWS_GetItem", st == 200 and b"NoError" in body, f"status={st}")
+        st, body = ews_call(cfg, get_item)
+        record("EWS_GetItem", st == 200 and has_success(body), f"status={st}")
 
         update_item = (
             '<m:UpdateItem MessageDisposition="SaveOnly" ConflictResolution="AlwaysOverwrite">'
             "<m:ItemChanges><t:ItemChange>"
             f'<t:ItemId Id="{item_id}"/>'
-            "<t:Updates><t:SetItemField>"
-            '<t:FieldURI FieldURI="item:Subject"/>'
+            '<t:Updates><t:SetItemField><t:FieldURI FieldURI="item:Subject"/>'
             "<t:Message><t:Subject>hermEX EWS E2E Draft Updated</t:Subject></t:Message>"
             "</t:SetItemField></t:Updates>"
-            "</t:ItemChange></m:ItemChanges>"
-            "</m:UpdateItem>"
+            "</t:ItemChange></m:ItemChanges></m:UpdateItem>"
         )
-        st, _, body = http_req(base_url, "/ews/exchange.asmx", "POST", user, password, body=soap_envelope(update_item), insecure=ins)
-        record("EWS_UpdateItem", st == 200 and b"NoError" in body, f"status={st}")
+        st, body = ews_call(cfg, update_item)
+        record("EWS_UpdateItem", st == 200 and has_success(body), f"status={st}")
+        updated_id = find_attr(body, "ItemId", "Id")
+        if updated_id:
+            item_id = updated_id
+            created_ids[0] = item_id
 
-        create_att = (
-            "<m:CreateAttachment>"
-            f'<m:ParentItemId Id="{item_id}"/>'
-            "<m:Attachments><t:FileAttachment>"
-            "<t:Name>e2e.txt</t:Name>"
-            f"<t:Content>{base64.b64encode(b'hello ews').decode()}</t:Content>"
-            "</t:FileAttachment></m:Attachments>"
-            "</m:CreateAttachment>"
-        )
-        st, _, body = http_req(base_url, "/ews/exchange.asmx", "POST", user, password, body=soap_envelope(create_att), insecure=ins)
-        att_id = ""
-        if st == 200 and b"NoError" in body:
-            root = ET.fromstring(body)
-            for el in root.iter():
-                if el.tag.endswith("AttachmentId"):
-                    att_id = el.attrib.get("Id", "")
-                    break
-        record("EWS_CreateAttachment", st == 200 and bool(att_id), f"status={st}")
+        test_copy_item(cfg, item_id, created_ids)
+        test_attachments(cfg, item_id)
+    finally:
+        delete_ews_items(cfg, created_ids, "EWS_DeleteItem")
 
-        if att_id:
-            get_att = f'<m:GetAttachment><m:AttachmentIds><t:AttachmentId Id="{att_id}"/></m:AttachmentIds></m:GetAttachment>'
-            st, _, body = http_req(base_url, "/ews/exchange.asmx", "POST", user, password, body=soap_envelope(get_att), insecure=ins)
-            record("EWS_GetAttachment", st == 200 and b"NoError" in body, f"status={st}")
 
-        copy_item = (
-            "<m:CopyItem>"
-            '<m:ToFolderId><t:DistinguishedFolderId Id="drafts"/></m:ToFolderId>'
-            f'<m:ItemIds><t:ItemId Id="{item_id}"/></m:ItemIds>'
-            "</m:CopyItem>"
-        )
-        st, _, body = http_req(base_url, "/ews/exchange.asmx", "POST", user, password, body=soap_envelope(copy_item), insecure=ins)
-        record("EWS_CopyItem", st == 200 and b"ResponseCode" in body, f"status={st}")
-
-        del_item = (
-            '<m:DeleteItem DeleteType="HardDelete">'
-            f'<m:ItemIds><t:ItemId Id="{item_id}"/></m:ItemIds>'
-            "</m:DeleteItem>"
-        )
-        st, _, body = http_req(base_url, "/ews/exchange.asmx", "POST", user, password, body=soap_envelope(del_item), insecure=ins)
-        record("EWS_DeleteItem", st == 200 and b"ResponseCode" in body, f"status={st}")
-
-    # 8. SyncFolderHierarchy & SyncFolderItems
-    sync_hier = (
-        "<m:SyncFolderHierarchy>"
-        "<m:FolderShape><t:BaseShape>Default</t:BaseShape></m:FolderShape>"
-        "</m:SyncFolderHierarchy>"
+def test_attachments(cfg: EWSConfig, item_id: str) -> None:
+    create_att = (
+        f'<m:CreateAttachment><m:ParentItemId Id="{item_id}"/>'
+        "<m:Attachments><t:FileAttachment><t:Name>e2e.txt</t:Name>"
+        f"<t:Content>{base64.b64encode(b'hello ews').decode()}</t:Content>"
+        "</t:FileAttachment></m:Attachments></m:CreateAttachment>"
     )
-    st, _, body = http_req(base_url, "/ews/exchange.asmx", "POST", user, password, body=soap_envelope(sync_hier), insecure=ins)
-    record("EWS_SyncFolderHierarchy", st == 200 and b"NoError" in body, f"status={st}")
+    st, body = ews_call(cfg, create_att)
+    att_id = find_attr(body, "AttachmentId", "Id")
+    record("EWS_CreateAttachment", st == 200 and has_success(body) and bool(att_id), f"status={st}")
+    if not att_id:
+        return
 
-    sync_items = (
-        "<m:SyncFolderItems>"
-        "<m:ItemShape><t:BaseShape>IdOnly</t:BaseShape></m:ItemShape>"
-        '<m:SyncFolderId><t:DistinguishedFolderId Id="inbox"/></m:SyncFolderId>'
-        "<m:MaxChangesReturned>10</m:MaxChangesReturned>"
-        "</m:SyncFolderItems>"
+    get_att = f'<m:GetAttachment><m:AttachmentIds><t:AttachmentId Id="{att_id}"/></m:AttachmentIds></m:GetAttachment>'
+    st, body = ews_call(cfg, get_att)
+    record("EWS_GetAttachment", st == 200 and has_success(body), f"status={st}")
+
+    del_att = f'<m:DeleteAttachment><m:AttachmentIds><t:AttachmentId Id="{att_id}"/></m:AttachmentIds></m:DeleteAttachment>'
+    st, body = ews_call(cfg, del_att)
+    record("EWS_DeleteAttachment", st == 200 and has_success(body), f"status={st}")
+
+
+def test_subscriptions(cfg: EWSConfig) -> None:
+    sub_req = (
+        "<m:Subscribe><m:PullSubscriptionRequest>"
+        '<t:FolderIds><t:DistinguishedFolderId Id="inbox"/></t:FolderIds>'
+        "<t:EventTypes><t:EventType>NewMailEvent</t:EventType></t:EventTypes>"
+        "<t:Timeout>1</t:Timeout>"
+        "</m:PullSubscriptionRequest></m:Subscribe>"
     )
-    st, _, body = http_req(base_url, "/ews/exchange.asmx", "POST", user, password, body=soap_envelope(sync_items), insecure=ins)
-    record("EWS_SyncFolderItems", st == 200 and b"NoError" in body, f"status={st}")
+    st, body = ews_call(cfg, sub_req)
+    sub_id = find_text(body, "SubscriptionId")
+    watermark = find_text(body, "Watermark") or "0"
+    record("EWS_Subscribe", st == 200 and has_success(body) and bool(sub_id), f"status={st}")
+    if not sub_id:
+        return
 
-    # 9. ResolveNames
-    resolve_names = f"<m:ResolveNames><m:UnresolvedEntry>{user.split('@')[0]}</m:UnresolvedEntry></m:ResolveNames>"
-    st, _, body = http_req(base_url, "/ews/exchange.asmx", "POST", user, password, body=soap_envelope(resolve_names), insecure=ins)
-    record("EWS_ResolveNames", st == 200 and b"NoError" in body, f"status={st}")
+    get_ev = f"<m:GetEvents><m:SubscriptionId>{sub_id}</m:SubscriptionId><m:Watermark>{watermark}</m:Watermark></m:GetEvents>"
+    st, body = ews_call(cfg, get_ev)
+    record("EWS_GetEvents", st == 200 and has_success(body), f"status={st}")
 
-    # 10. GetUserOofSettings & SetUserOofSettings
-    oof_req = f"<m:GetUserOofSettingsRequest><t:Mailbox><t:Address>{user}</t:Address></t:Mailbox></m:GetUserOofSettingsRequest>"
-    st, _, body = http_req(base_url, "/ews/exchange.asmx", "POST", user, password, body=soap_envelope(oof_req), insecure=ins)
-    record("EWS_GetUserOofSettings", st == 200 and b"OofSettings" in body, f"status={st}")
+    unsub = f"<m:Unsubscribe><m:SubscriptionId>{sub_id}</m:SubscriptionId></m:Unsubscribe>"
+    st, body = ews_call(cfg, unsub)
+    record("EWS_Unsubscribe", st == 200 and has_success(body), f"status={st}")
 
-    # 11. All remaining EWS operations from dispatch.go
-    extra_ops = [
+
+def test_user_config_and_subscriptions(cfg: EWSConfig) -> None:
+    cfg_name = f"E2E_Cfg_{uuid.uuid4().hex[:8]}"
+    create_cfg = (
+        "<m:CreateUserConfiguration><m:UserConfiguration>"
+        f'<t:UserConfigurationName Name="{cfg_name}"><t:DistinguishedFolderId Id="inbox"/></t:UserConfigurationName>'
+        "<t:XmlData>PGUyZT5vazo8L2UyZT4=</t:XmlData>"
+        "</m:UserConfiguration></m:CreateUserConfiguration>"
+    )
+    st, body = ews_call(cfg, create_cfg)
+    record("EWS_CreateUserConfiguration", st == 200 and has_success(body), f"status={st}")
+
+    get_cfg = (
+        "<m:GetUserConfiguration>"
+        f'<m:UserConfigurationName Name="{cfg_name}"><t:DistinguishedFolderId Id="inbox"/></m:UserConfigurationName>'
+        "<m:UserConfigurationProperties>All</m:UserConfigurationProperties>"
+        "</m:GetUserConfiguration>"
+    )
+    st, body = ews_call(cfg, get_cfg)
+    record("EWS_GetUserConfiguration", st == 200 and has_success(body), f"status={st}")
+
+    upd_cfg = (
+        "<m:UpdateUserConfiguration><m:UserConfiguration>"
+        f'<t:UserConfigurationName Name="{cfg_name}"><t:DistinguishedFolderId Id="inbox"/></t:UserConfigurationName>'
+        "<t:XmlData>PGUyZT51cGQ8L2UyZT4=</t:XmlData>"
+        "</m:UserConfiguration></m:UpdateUserConfiguration>"
+    )
+    st, body = ews_call(cfg, upd_cfg)
+    record("EWS_UpdateUserConfiguration", st == 200 and has_success(body), f"status={st}")
+
+    del_cfg = (
+        "<m:DeleteUserConfiguration>"
+        f'<m:UserConfigurationName Name="{cfg_name}"><t:DistinguishedFolderId Id="inbox"/></m:UserConfigurationName>'
+        "</m:DeleteUserConfiguration>"
+    )
+    st, body = ews_call(cfg, del_cfg)
+    record("EWS_DeleteUserConfiguration", st == 200 and has_success(body), f"status={st}")
+    test_subscriptions(cfg)
+
+
+def test_sync_and_directory_ops(cfg: EWSConfig) -> None:
+    now = datetime.now(timezone.utc)
+    start_str = now.strftime("%Y-%m-%dT00:00:00")
+    end_str = (now + timedelta(days=1)).strftime("%Y-%m-%dT00:00:00")
+
+    ops: list[tuple[str, str]] = [
+        ("EWS_SyncFolderHierarchy", "<m:SyncFolderHierarchy><m:FolderShape><t:BaseShape>Default</t:BaseShape></m:FolderShape></m:SyncFolderHierarchy>"),
+        ("EWS_SyncFolderItems", '<m:SyncFolderItems><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape></m:ItemShape><m:SyncFolderId><t:DistinguishedFolderId Id="inbox"/></m:SyncFolderId><m:MaxChangesReturned>10</m:MaxChangesReturned></m:SyncFolderItems>'),
+        ("EWS_ResolveNames", f"<m:ResolveNames><m:UnresolvedEntry>{cfg.user.split('@')[0]}</m:UnresolvedEntry></m:ResolveNames>"),
         ("EWS_GetAppMarketplaceUrl", "<m:GetAppMarketplaceUrl/>"),
         ("EWS_GetServerTimeZones", "<m:GetServerTimeZones/>"),
-        ("EWS_GetInboxRules", f"<m:GetInboxRules><m:MailboxSmtpAddress>{user}</m:MailboxSmtpAddress></m:GetInboxRules>"),
-        ("EWS_UpdateInboxRules", "<m:UpdateInboxRules><m:Operations/></m:UpdateInboxRules>"),
-        ("EWS_GetDelegate", f"<m:GetDelegate IncludePermissions=\"true\"><m:Mailbox><t:EmailAddress>{user}</t:EmailAddress></m:Mailbox></m:GetDelegate>"),
-        ("EWS_AddDelegate", f"<m:AddDelegate><m:Mailbox><t:EmailAddress>{user}</t:EmailAddress></m:Mailbox><m:DelegateUsers/></m:AddDelegate>"),
-        ("EWS_UpdateDelegate", f"<m:UpdateDelegate><m:Mailbox><t:EmailAddress>{user}</t:EmailAddress></m:Mailbox><m:DelegateUsers/></m:UpdateDelegate>"),
-        ("EWS_RemoveDelegate", f"<m:RemoveDelegate><m:Mailbox><t:EmailAddress>{user}</t:EmailAddress></m:Mailbox><m:UserIds/></m:RemoveDelegate>"),
-        ("EWS_GetUserAvailability", f"<m:GetUserAvailabilityRequest><t:TimeZone><t:Bias>0</t:Bias></t:TimeZone><m:MailboxDataArray><t:MailboxData><t:Email><t:Address>{user}</t:Address></t:Email><t:AttendeeType>Required</t:AttendeeType></t:MailboxData></m:MailboxDataArray><t:FreeBusyViewOptions><t:TimeWindow><t:StartTime>2026-12-01T00:00:00</t:StartTime><t:EndTime>2026-12-02T00:00:00</t:EndTime></t:TimeWindow><t:MergedFreeBusyIntervalInMinutes>30</t:MergedFreeBusyIntervalInMinutes><t:RequestedView>MergedOnly</t:RequestedView></t:FreeBusyViewOptions></m:GetUserAvailabilityRequest>"),
-        ("EWS_SetUserOofSettings", f"<m:SetUserOofSettingsRequest><t:Mailbox><t:Address>{user}</t:Address></t:Mailbox><t:UserOofSettings><t:OofState>Disabled</t:OofState><t:ExternalAudience>None</t:ExternalAudience></t:UserOofSettings></m:SetUserOofSettingsRequest>"),
-        ("EWS_GetMailTips", f"<m:GetMailTips><m:SendingAs><t:EmailAddress>{user}</t:EmailAddress></m:SendingAs><m:Recipients><t:Mailbox><t:EmailAddress>{user}</t:EmailAddress></t:Mailbox></m:Recipients><m:MailTipsRequested>All</m:MailTipsRequested></m:GetMailTips>"),
-        ("EWS_ExpandDL", f"<m:ExpandDL><m:Mailbox><t:EmailAddress>{user}</t:EmailAddress></m:Mailbox></m:ExpandDL>"),
-        ("EWS_GetUserPhoto", f"<m:GetUserPhoto><m:Email>{user}</m:Email><m:SizeRequested>HR48x48</m:SizeRequested></m:GetUserPhoto>"),
+        ("EWS_GetInboxRules", f"<m:GetInboxRules><m:MailboxSmtpAddress>{cfg.user}</m:MailboxSmtpAddress></m:GetInboxRules>"),
+        ("EWS_GetDelegate", f'<m:GetDelegate IncludePermissions="true"><m:Mailbox><t:EmailAddress>{cfg.user}</t:EmailAddress></m:Mailbox></m:GetDelegate>'),
+        ("EWS_GetUserAvailability", f"<m:GetUserAvailabilityRequest><t:TimeZone><t:Bias>0</t:Bias></t:TimeZone><m:MailboxDataArray><t:MailboxData><t:Email><t:Address>{cfg.user}</t:Address></t:Email><t:AttendeeType>Required</t:AttendeeType></t:MailboxData></m:MailboxDataArray><t:FreeBusyViewOptions><t:TimeWindow><t:StartTime>{start_str}</t:StartTime><t:EndTime>{end_str}</t:EndTime></t:TimeWindow><t:MergedFreeBusyIntervalInMinutes>30</t:MergedFreeBusyIntervalInMinutes><t:RequestedView>MergedOnly</t:RequestedView></t:FreeBusyViewOptions></m:GetUserAvailabilityRequest>"),
+        ("EWS_GetUserOofSettings", f"<m:GetUserOofSettingsRequest><t:Mailbox><t:Address>{cfg.user}</t:Address></t:Mailbox></m:GetUserOofSettingsRequest>"),
+        ("EWS_SetUserOofSettings", f"<m:SetUserOofSettingsRequest><t:Mailbox><t:Address>{cfg.user}</t:Address></t:Mailbox><t:UserOofSettings><t:OofState>Disabled</t:OofState><t:ExternalAudience>None</t:ExternalAudience></t:UserOofSettings></m:SetUserOofSettingsRequest>"),
+        ("EWS_GetMailTips", f"<m:GetMailTips><m:SendingAs><t:EmailAddress>{cfg.user}</t:EmailAddress></m:SendingAs><m:Recipients><t:Mailbox><t:EmailAddress>{cfg.user}</t:EmailAddress></t:Mailbox></m:Recipients><m:MailTipsRequested>All</m:MailTipsRequested></m:GetMailTips>"),
         ("EWS_FindConversation", '<m:FindConversation><m:IndexedPageItemView MaxEntriesReturned="10" Offset="0" BasePoint="Beginning"/><m:ParentFolderId><t:DistinguishedFolderId Id="inbox"/></m:ParentFolderId></m:FindConversation>'),
-        ("EWS_GetConversationItems", "<m:GetConversationItems><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape></m:ItemShape><m:Conversations/></m:GetConversationItems>"),
-        ("EWS_ApplyConversationAction", "<m:ApplyConversationAction><m:ConversationActions/></m:ApplyConversationAction>"),
         ("EWS_FindPeople", '<m:FindPeople><m:IndexedPageItemView MaxEntriesReturned="10" Offset="0" BasePoint="Beginning"/><m:ParentFolderId><t:DistinguishedFolderId Id="contacts"/></m:ParentFolderId></m:FindPeople>'),
-        ("EWS_GetPersona", "<m:GetPersona><m:PersonaId Id=\"invalid\"/></m:GetPersona>"),
         ("EWS_GetRoomLists", "<m:GetRoomLists/>"),
-        ("EWS_GetRooms", f"<m:GetRooms><m:RoomList><t:EmailAddress>rooms@{user.split('@')[1]}</t:EmailAddress></m:RoomList></m:GetRooms>"),
-        ("EWS_ConvertId", '<m:ConvertId DestinationFormat="EwsId"><m:SourceIds/></m:ConvertId>'),
-        ("EWS_CreateFolder", '<m:CreateFolder><m:ParentFolderId><t:DistinguishedFolderId Id="msgfolderroot"/></m:ParentFolderId><m:Folders><t:Folder><t:DisplayName>E2E_EWS_Folder</t:DisplayName></t:Folder></m:Folders></m:CreateFolder>'),
-        ("EWS_UpdateFolder", "<m:UpdateFolder><m:FolderChanges/></m:UpdateFolder>"),
-        ("EWS_MoveFolder", '<m:MoveFolder><m:ToFolderId><t:DistinguishedFolderId Id="deleteditems"/></m:ToFolderId><m:FolderIds/></m:MoveFolder>'),
-        ("EWS_CopyFolder", '<m:CopyFolder><m:ToFolderId><t:DistinguishedFolderId Id="msgfolderroot"/></m:ToFolderId><m:FolderIds/></m:CopyFolder>'),
-        ("EWS_DeleteFolder", '<m:DeleteFolder DeleteType="HardDelete"><m:FolderIds/></m:DeleteFolder>'),
-        ("EWS_EmptyFolder", '<m:EmptyFolder DeleteType="HardDelete" DeleteSubFolders="false"><m:FolderIds/></m:EmptyFolder>'),
-        ("EWS_MarkAllItemsAsRead", "<m:MarkAllItemsAsRead><m:ReadFlag>true</m:ReadFlag><m:FolderIds/></m:MarkAllItemsAsRead>"),
-        ("EWS_MoveItem", '<m:MoveItem><m:ToFolderId><t:DistinguishedFolderId Id="drafts"/></m:ToFolderId><m:ItemIds/></m:MoveItem>'),
-        ("EWS_SendItem", '<m:SendItem SaveItemToFolder="false"><m:ItemIds/></m:SendItem>'),
-        ("EWS_DeleteAttachment", "<m:DeleteAttachment><m:AttachmentIds/></m:DeleteAttachment>"),
-        ("EWS_MarkAsJunk", '<m:MarkAsJunk IsJunk="true" MoveItem="false"><m:ItemIds/></m:MarkAsJunk>'),
-        ("EWS_GetUserConfiguration", '<m:GetUserConfiguration><m:UserConfigurationName Name="E2E"><t:DistinguishedFolderId Id="inbox"/></m:UserConfigurationName><m:UserConfigurationProperties>All</m:UserConfigurationProperties></m:GetUserConfiguration>'),
-        ("EWS_CreateUserConfiguration", '<m:CreateUserConfiguration><m:UserConfiguration><t:UserConfigurationName Name="E2E"><t:DistinguishedFolderId Id="inbox"/></t:UserConfigurationName></m:UserConfiguration></m:CreateUserConfiguration>'),
-        ("EWS_UpdateUserConfiguration", '<m:UpdateUserConfiguration><m:UserConfiguration><t:UserConfigurationName Name="E2E"><t:DistinguishedFolderId Id="inbox"/></t:UserConfigurationName></m:UserConfiguration></m:UpdateUserConfiguration>'),
-        ("EWS_DeleteUserConfiguration", '<m:DeleteUserConfiguration><m:UserConfigurationName Name="E2E"><t:DistinguishedFolderId Id="inbox"/></m:UserConfigurationName></m:UserConfigurationName></m:DeleteUserConfiguration>'),
-        ("EWS_Subscribe", '<m:Subscribe><m:PullSubscriptionRequest><t:FolderIds><t:DistinguishedFolderId Id="inbox"/></t:FolderIds><t:EventTypes><t:EventType>NewMailEvent</t:EventType></t:EventTypes><t:Timeout>1</t:Timeout></m:PullSubscriptionRequest></m:Subscribe>'),
-        ("EWS_GetEvents", "<m:GetEvents><m:SubscriptionId>invalid</m:SubscriptionId><m:Watermark>0</m:Watermark></m:GetEvents>"),
-        ("EWS_Unsubscribe", "<m:Unsubscribe><m:SubscriptionId>invalid</m:SubscriptionId></m:Unsubscribe>"),
     ]
-    for name, xml_body in extra_ops:
-        st, _, _ = http_req(base_url, "/ews/exchange.asmx", "POST", user, password, body=soap_envelope(xml_body), insecure=ins)
-        record(name, st in (200, 500), f"status={st}")
+    for name, xml_body in ops:
+        st, body = ews_call(cfg, xml_body)
+        record(name, st == 200 and not has_error(body), f"status={st}")
+
+    st, body = ews_call(cfg, f"<m:GetUserPhoto><m:Email>{cfg.user}</m:Email><m:SizeRequested>HR48x48</m:SizeRequested></m:GetUserPhoto>")
+    record("EWS_GetUserPhoto", st == 200 and (b"NoError" in body or b"ErrorItemNotFound" in body), f"status={st}")
+
+
+def test_negative_cases(cfg: EWSConfig) -> None:
+    bad_get = (
+        "<m:GetItem><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape></m:ItemShape>"
+        '<m:ItemIds><t:ItemId Id="invalid-e2e-item-id"/></m:ItemIds></m:GetItem>'
+    )
+    st, body = ews_call(cfg, bad_get)
+    record("EWS_GetItem_invalid_error", st == 200 and has_error(body), f"status={st}")
+
+    bad_persona = '<m:GetPersona><m:PersonaId Id="invalid"/></m:GetPersona>'
+    st, body = ews_call(cfg, bad_persona)
+    record("EWS_GetPersona_invalid_error", st == 200 and has_error(body), f"status={st}")
+
+
+def run_tests(args: argparse.Namespace) -> int:
+    cfg = EWSConfig(
+        base_url=args.base_url.rstrip("/"),
+        user=args.user,
+        password=args.password,
+        insecure=args.insecure,
+    )
+    test_auth_and_autodiscover(cfg)
+    test_folder_lifecycle(cfg)
+    test_item_and_attachment_lifecycle(cfg)
+    test_user_config_and_subscriptions(cfg)
+    test_sync_and_directory_ops(cfg)
+    test_negative_cases(cfg)
 
     failed = [r for r in RESULTS if not r[1]]
     print(f"\nSUMMARY: {len(RESULTS) - len(failed)}/{len(RESULTS)} passed, {len(failed)} failed")

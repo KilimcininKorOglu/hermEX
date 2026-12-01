@@ -5,11 +5,24 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
+from dataclasses import dataclass
 import socket
 import ssl
 import sys
 
 RESULTS: list[tuple[str, bool, str]] = []
+
+
+@dataclass(frozen=True)
+class POP3Config:
+    host: str
+    port_pop3: int
+    port_pop3s: int
+    user: str
+    password: str
+    sni: str
+    insecure: bool
 
 
 def record(name: str, ok: bool, detail: str = "") -> None:
@@ -31,7 +44,7 @@ class RawPOP3:
         self.port = port
         self.tls_server_name = tls_server_name or host
         self.insecure = insecure
-        self.sock = socket.create_connection((host, port), timeout=15)
+        self.sock: socket.socket | ssl.SSLSocket = socket.create_connection((host, port), timeout=15)
         if use_tls:
             self.sock = self._wrap_tls(self.sock)
         self.buf = b""
@@ -79,29 +92,26 @@ class RawPOP3:
         return resp
 
     def close(self) -> None:
-        try:
+        with contextlib.suppress(OSError):
             self.sock.close()
-        except Exception:
-            pass
 
 
-def run_tests(args: argparse.Namespace) -> int:
-    host = args.host
-    user = args.user
-    password = args.password
-    sni = args.tls_server_name or host
-    insecure = args.insecure
+def parse_stat_count(stat_resp: str) -> int:
+    if not stat_resp.startswith("+OK"):
+        return -1
+    parts = stat_resp.split()
+    return int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else -1
 
-    # 1. Port 110 (plaintext + STLS)
-    c110 = RawPOP3(host, args.port_pop3, use_tls=False, tls_server_name=sni, insecure=insecure)
+
+def test_port_110_stls(cfg: POP3Config) -> None:
+    c110 = RawPOP3(cfg.host, cfg.port_pop3, use_tls=False, tls_server_name=cfg.sni, insecure=cfg.insecure)
     record("110_greeting", c110.greeting.startswith("+OK"), c110.greeting[:80])
 
     first, capa_lines = c110.cmd_multiline("CAPA")
     capa_text = " ".join(capa_lines)
     record("110_CAPA_plaintext", first.startswith("+OK") and "STLS" in capa_text, capa_text[:100])
 
-    # Plaintext USER must be rejected before STLS
-    resp = c110.cmd(f"USER {user}")
+    resp = c110.cmd(f"USER {cfg.user}")
     record("110_plaintext_USER_rejected", resp.startswith("-ERR"), resp)
 
     resp = c110.stls()
@@ -114,8 +124,9 @@ def run_tests(args: argparse.Namespace) -> int:
     record("110_QUIT", resp.startswith("+OK"), resp)
     c110.close()
 
-    # 2. Port 995 (POP3S implicit TLS): AUTH PLAIN, AUTH LOGIN, bad password, LANG, UTF8
-    c995 = RawPOP3(host, args.port_pop3s, use_tls=True, tls_server_name=sni, insecure=insecure)
+
+def test_pop3s_auth(cfg: POP3Config) -> None:
+    c995 = RawPOP3(cfg.host, cfg.port_pop3s, use_tls=True, tls_server_name=cfg.sni, insecure=cfg.insecure)
     record("995_greeting", c995.greeting.startswith("+OK"), c995.greeting[:80])
 
     first, lang_lines = c995.cmd_multiline("LANG")
@@ -124,67 +135,49 @@ def run_tests(args: argparse.Namespace) -> int:
     resp = c995.cmd("UTF8")
     record("995_UTF8", resp.startswith("+OK"), resp)
 
-    # Bad password
-    c995.cmd(f"USER {user}")
+    c995.cmd(f"USER {cfg.user}")
     resp = c995.cmd("PASS WrongPassword123!")
     record("995_bad_password", resp.startswith("-ERR"), resp)
 
-    # AUTH PLAIN (SASL-IR)
-    ir = base64.b64encode(f"\x00{user}\x00{password}".encode()).decode()
+    ir = base64.b64encode(f"\x00{cfg.user}\x00{cfg.password}".encode()).decode()
     resp = c995.cmd(f"AUTH PLAIN {ir}")
     record("995_AUTH_PLAIN", resp.startswith("+OK"), resp)
     c995.cmd("QUIT")
     c995.close()
 
-    # AUTH LOGIN
-    c_login = RawPOP3(host, args.port_pop3s, use_tls=True, tls_server_name=sni, insecure=insecure)
+    c_login = RawPOP3(cfg.host, cfg.port_pop3s, use_tls=True, tls_server_name=cfg.sni, insecure=cfg.insecure)
     resp = c_login.cmd("AUTH LOGIN")
     if resp.startswith("+ "):
-        resp = c_login.cmd(base64.b64encode(user.encode()).decode())
+        resp = c_login.cmd(base64.b64encode(cfg.user.encode()).decode())
         if resp.startswith("+ "):
-            resp = c_login.cmd(base64.b64encode(password.encode()).decode())
+            resp = c_login.cmd(base64.b64encode(cfg.password.encode()).decode())
     record("995_AUTH_LOGIN", resp.startswith("+OK"), resp)
     c_login.cmd("QUIT")
     c_login.close()
 
-    # 3. TRANSACTION state: USER/PASS, STAT, LIST, UIDL, TOP, RETR, DELE, RSET, NOOP, QUIT
-    c = RawPOP3(host, args.port_pop3s, use_tls=True, tls_server_name=sni, insecure=insecure)
-    resp_u = c.cmd(f"USER {user}")
-    resp_p = c.cmd(f"PASS {password}")
+
+def test_transaction_state(cfg: POP3Config) -> None:
+    c = RawPOP3(cfg.host, cfg.port_pop3s, use_tls=True, tls_server_name=cfg.sni, insecure=cfg.insecure)
+    resp_u = c.cmd(f"USER {cfg.user}")
+    resp_p = c.cmd(f"PASS {cfg.password}")
     record("995_USER_PASS", resp_u.startswith("+OK") and resp_p.startswith("+OK"), resp_p)
 
     stat_resp = c.cmd("STAT")
-    record("STAT", stat_resp.startswith("+OK"), stat_resp)
-    msg_count = 0
-    if stat_resp.startswith("+OK"):
-        parts = stat_resp.split()
-        if len(parts) >= 2 and parts[1].isdigit():
-            msg_count = int(parts[1])
+    msg_count = parse_stat_count(stat_resp)
+    record("STAT", stat_resp.startswith("+OK") and msg_count >= 0, stat_resp)
 
-    first, list_lines = c.cmd_multiline("LIST")
-    record("LIST_all", first.startswith("+OK"), f"{len(list_lines)} messages")
+    first_l, list_lines = c.cmd_multiline("LIST")
+    record("LIST_all", first_l.startswith("+OK") and len(list_lines) == msg_count, f"{len(list_lines)} messages")
 
-    first, uidl_lines = c.cmd_multiline("UIDL")
-    record("UIDL_all", first.startswith("+OK"), f"{len(uidl_lines)} uidls")
+    first_u, uidl_lines = c.cmd_multiline("UIDL")
+    record("UIDL_all", first_u.startswith("+OK") and len(uidl_lines) == msg_count, f"{len(uidl_lines)} uidls")
 
     if msg_count >= 1:
-        r_list1 = c.cmd("LIST 1")
-        record("LIST_1", r_list1.startswith("+OK"), r_list1)
+        test_message_ops(c, msg_count)
 
-        r_uidl1 = c.cmd("UIDL 1")
-        record("UIDL_1", r_uidl1.startswith("+OK"), r_uidl1)
-
-        first_top, top_lines = c.cmd_multiline("TOP 1 2")
-        record("TOP_1_2", first_top.startswith("+OK") and len(top_lines) > 0, f"{len(top_lines)} lines")
-
-        first_retr, retr_lines = c.cmd_multiline("RETR 1")
-        record("RETR_1", first_retr.startswith("+OK") and len(retr_lines) > 0, f"{len(retr_lines)} lines")
-
-        r_dele = c.cmd("DELE 1")
-        record("DELE_1", r_dele.startswith("+OK"), r_dele)
-
-        r_rset = c.cmd("RSET")
-        record("RSET", r_rset.startswith("+OK"), r_rset)
+    r_bad_retr = c.cmd("RETR 999999")
+    r_bad_dele = c.cmd("DELE 999999")
+    record("negative_missing_msg", r_bad_retr.startswith("-ERR") and r_bad_dele.startswith("-ERR"), f"retr={r_bad_retr} dele={r_bad_dele}")
 
     r_noop = c.cmd("NOOP")
     record("NOOP", r_noop.startswith("+OK"), r_noop)
@@ -192,6 +185,43 @@ def run_tests(args: argparse.Namespace) -> int:
     r_quit = c.cmd("QUIT")
     record("QUIT", r_quit.startswith("+OK"), r_quit)
     c.close()
+
+
+def test_message_ops(c: RawPOP3, msg_count: int) -> None:
+    r_list1 = c.cmd("LIST 1")
+    record("LIST_1", r_list1.startswith("+OK"), r_list1)
+
+    r_uidl1 = c.cmd("UIDL 1")
+    record("UIDL_1", r_uidl1.startswith("+OK"), r_uidl1)
+
+    first_top, top_lines = c.cmd_multiline("TOP 1 2")
+    record("TOP_1_2", first_top.startswith("+OK") and len(top_lines) > 0, f"{len(top_lines)} lines")
+
+    first_retr, retr_lines = c.cmd_multiline("RETR 1")
+    record("RETR_1", first_retr.startswith("+OK") and len(retr_lines) > 0, f"{len(retr_lines)} lines")
+
+    r_dele = c.cmd("DELE 1")
+    after_dele = parse_stat_count(c.cmd("STAT"))
+    record("DELE_1", r_dele.startswith("+OK") and after_dele == msg_count - 1, f"after={after_dele}")
+
+    r_rset = c.cmd("RSET")
+    after_rset = parse_stat_count(c.cmd("STAT"))
+    record("RSET", r_rset.startswith("+OK") and after_rset == msg_count, f"after={after_rset}")
+
+
+def run_tests(args: argparse.Namespace) -> int:
+    cfg = POP3Config(
+        host=args.host,
+        port_pop3=args.port_pop3,
+        port_pop3s=args.port_pop3s,
+        user=args.user,
+        password=args.password,
+        sni=args.tls_server_name or args.host,
+        insecure=args.insecure,
+    )
+    test_port_110_stls(cfg)
+    test_pop3s_auth(cfg)
+    test_transaction_state(cfg)
 
     failed = [r for r in RESULTS if not r[1]]
     print(f"\nSUMMARY: {len(RESULTS) - len(failed)}/{len(RESULTS)} passed, {len(failed)} failed")

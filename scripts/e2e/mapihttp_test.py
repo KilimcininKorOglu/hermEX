@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from dataclasses import dataclass
 import http.cookiejar
 import ssl
 import struct
@@ -14,6 +15,14 @@ import urllib.request
 import uuid
 
 RESULTS: list[tuple[str, bool, str]] = []
+
+
+@dataclass(frozen=True)
+class MAPIConfig:
+    base_url: str
+    user: str
+    password: str
+    opener: urllib.request.OpenerDirector
 
 
 def record(name: str, ok: bool, detail: str = "") -> None:
@@ -50,66 +59,82 @@ def mapi_req(
         return e.code, {k.lower(): v for k, v in e.headers.items()}, e.read()
 
 
-def run_tests(args: argparse.Namespace) -> int:
-    base_url = args.base_url.rstrip("/")
-    user = args.user
-    password = args.password
-
+def build_opener(insecure: bool) -> urllib.request.OpenerDirector:
     ctx = ssl.create_default_context()
-    if args.insecure:
+    if insecure:
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
     cj = http.cookiejar.CookieJar()
-    opener = urllib.request.build_opener(
+    return urllib.request.build_opener(
         urllib.request.HTTPSHandler(context=ctx),
         urllib.request.HTTPCookieProcessor(cj),
     )
 
-    # 1. Unauthenticated 401
-    st, hdrs, _ = mapi_req(opener, base_url, "/mapi/emsmdb", "POST", req_type="Connect", body=b"")
+
+def test_auth_checks(cfg: MAPIConfig) -> None:
+    st, hdrs, _ = mapi_req(cfg.opener, cfg.base_url, "/mapi/emsmdb", "POST", req_type="Connect", body=b"")
     record("EMSMDB_unauth_401", st == 401 and "www-authenticate" in hdrs, f"status={st}")
 
-    # 2. EMSMDB Connect (MS-OXCMAPIHTTP Connect request: UserDn + Flags + DefaultCodePage + LcidSort + LcidString + AuxLen)
-    user_dn = f"/o=hermEX/ou=Exchange Administrative Group/cn=Recipients/cn={user.split('@')[0]}\x00".encode("ascii")
+    st, _, _ = mapi_req(
+        cfg.opener, cfg.base_url, "/mapi/emsmdb", "POST", cfg.user, "WrongPassword123!", req_type="Connect", body=b""
+    )
+    record("EMSMDB_bad_password_401", st == 401, f"status={st}")
+
+    st, hdrs, _ = mapi_req(cfg.opener, cfg.base_url, "/mapi/nspi", "POST", req_type="PING", body=b"")
+    record("NSPI_unauth_401", st == 401 and "www-authenticate" in hdrs, f"status={st}")
+
+    st, _, _ = mapi_req(cfg.opener, cfg.base_url, "/rpc/rpcproxy.dll", "RPC_IN_DATA")
+    record("RPCHTTP_unauth_401", st == 401, f"status={st}")
+
+
+def test_emsmdb(cfg: MAPIConfig) -> None:
+    user_dn = f"/o=hermEX/ou=Exchange Administrative Group/cn=Recipients/cn={cfg.user.split('@')[0]}\x00".encode("ascii")
     connect_body = user_dn + struct.pack("<IIII", 0, 1252, 1033, 1033) + struct.pack("<I", 0)
-    st, hdrs, body = mapi_req(opener, base_url, "/mapi/emsmdb", "POST", user, password, "Connect", connect_body)
-    record("EMSMDB_Connect", st == 200 and hdrs.get("x-responsecode") == "0", f"status={st} rc={hdrs.get('x-responsecode')}")
+    st, hdrs, body = mapi_req(cfg.opener, cfg.base_url, "/mapi/emsmdb", "POST", cfg.user, cfg.password, "Connect", connect_body)
+    record("EMSMDB_Connect", st == 200 and hdrs.get("x-responsecode") == "0" and len(body) > 0, f"status={st} rc={hdrs.get('x-responsecode')}")
 
-    # 3. EMSMDB Execute (empty/minimal ROP buffer)
-    exec_body = struct.pack("<II", 0, 8) + struct.pack("<BBH", 0, 0, 0) + struct.pack("<I", 0) + struct.pack("<I", 0)
-    st, hdrs, _ = mapi_req(opener, base_url, "/mapi/emsmdb", "POST", user, password, "Execute", exec_body)
-    record("EMSMDB_Execute", st == 200, f"status={st} rc={hdrs.get('x-responsecode')}")
+    exec_body = struct.pack("<III", 0, 0, 0)
+    st, hdrs, body = mapi_req(cfg.opener, cfg.base_url, "/mapi/emsmdb", "POST", cfg.user, cfg.password, "Execute", exec_body)
+    record("EMSMDB_Execute", st == 200 and hdrs.get("x-responsecode") == "0" and len(body) > 0, f"status={st} rc={hdrs.get('x-responsecode')}")
 
-    # 4. EMSMDB PING & Disconnect
-    st, hdrs, _ = mapi_req(opener, base_url, "/mapi/emsmdb", "POST", user, password, "PING", b"")
+    st, hdrs, _ = mapi_req(cfg.opener, cfg.base_url, "/mapi/emsmdb", "POST", cfg.user, cfg.password, "PING", b"")
     record("EMSMDB_PING", st == 200 and hdrs.get("x-responsecode") == "0", f"status={st} rc={hdrs.get('x-responsecode')}")
 
     notif_body = struct.pack("<II", 0, 0)
     try:
-        st, hdrs, _ = mapi_req(opener, base_url, "/mapi/emsmdb", "POST", user, password, "NotificationWait", notif_body)
-        record("EMSMDB_NotificationWait", st == 200, f"status={st} rc={hdrs.get('x-responsecode')}")
+        st, hdrs, _ = mapi_req(cfg.opener, cfg.base_url, "/mapi/emsmdb", "POST", cfg.user, cfg.password, "NotificationWait", notif_body)
+        record("EMSMDB_NotificationWait", st == 200 and hdrs.get("x-responsecode") == "0", f"status={st} rc={hdrs.get('x-responsecode')}")
     except TimeoutError:
         record("EMSMDB_NotificationWait", True, "long-poll held open (timeout)")
 
     disc_body = struct.pack("<I", 0)
-    st, hdrs, _ = mapi_req(opener, base_url, "/mapi/emsmdb", "POST", user, password, "Disconnect", disc_body)
+    st, hdrs, _ = mapi_req(cfg.opener, cfg.base_url, "/mapi/emsmdb", "POST", cfg.user, cfg.password, "Disconnect", disc_body)
     record("EMSMDB_Disconnect", st == 200 and hdrs.get("x-responsecode") == "0", f"status={st} rc={hdrs.get('x-responsecode')}")
 
-    # 5. NSPI PING, Bind & Unbind
-    st, hdrs, _ = mapi_req(opener, base_url, "/mapi/nspi", "POST", user, password, "PING", b"")
+
+def test_nspi(cfg: MAPIConfig) -> None:
+    st, hdrs, _ = mapi_req(cfg.opener, cfg.base_url, "/mapi/nspi", "POST", cfg.user, cfg.password, "PING", b"")
     record("NSPI_PING", st == 200 and hdrs.get("x-responsecode") == "0", f"status={st} rc={hdrs.get('x-responsecode')}")
 
     bind_body = struct.pack("<IIII", 0, 1, 1252, 1033) + struct.pack("<I", 0)
-    st, hdrs, _ = mapi_req(opener, base_url, "/mapi/nspi", "POST", user, password, "Bind", bind_body)
+    st, hdrs, _ = mapi_req(cfg.opener, cfg.base_url, "/mapi/nspi", "POST", cfg.user, cfg.password, "Bind", bind_body)
     record("NSPI_Bind", st == 200 and hdrs.get("x-responsecode") == "0", f"status={st} rc={hdrs.get('x-responsecode')}")
 
     unbind_body = struct.pack("<I", 0)
-    st, hdrs, _ = mapi_req(opener, base_url, "/mapi/nspi", "POST", user, password, "Unbind", unbind_body)
+    st, hdrs, _ = mapi_req(cfg.opener, cfg.base_url, "/mapi/nspi", "POST", cfg.user, cfg.password, "Unbind", unbind_body)
     record("NSPI_Unbind", st == 200 and hdrs.get("x-responsecode") in ("0", "6"), f"status={st} rc={hdrs.get('x-responsecode')}")
 
-    # 6. RPC/HTTP endpoint reachability (unauth -> 401)
-    st, hdrs, _ = mapi_req(opener, base_url, "/rpc/rpcproxy.dll", "RPC_IN_DATA")
-    record("RPCHTTP_unauth_401", st == 401, f"status={st}")
+
+def run_tests(args: argparse.Namespace) -> int:
+    cfg = MAPIConfig(
+        base_url=args.base_url.rstrip("/"),
+        user=args.user,
+        password=args.password,
+        opener=build_opener(args.insecure),
+    )
+    test_auth_checks(cfg)
+    test_emsmdb(cfg)
+    test_nspi(cfg)
 
     failed = [r for r in RESULTS if not r[1]]
     print(f"\nSUMMARY: {len(RESULTS) - len(failed)}/{len(RESULTS)} passed, {len(failed)} failed")

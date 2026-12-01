@@ -4,15 +4,27 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 import http.cookiejar
 import json
 import ssl
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
 RESULTS: list[tuple[str, bool, str]] = []
+
+
+@dataclass(frozen=True)
+class WebmailConfig:
+    base_url: str
+    user: str
+    password: str
+    opener: urllib.request.OpenerDirector
+    cj: http.cookiejar.CookieJar
 
 
 def record(name: str, ok: bool, detail: str = "") -> None:
@@ -44,13 +56,17 @@ def web_req(
         return e.code, {k.lower(): v for k, v in e.headers.items()}, e.read()
 
 
-def run_tests(args: argparse.Namespace) -> int:
-    base_url = args.base_url.rstrip("/")
-    user = args.user
-    password = args.password
+def parse_json_obj(body: bytes) -> dict | None:
+    try:
+        val = json.loads(body)
+        return val if isinstance(val, dict) else None
+    except json.JSONDecodeError:
+        return None
 
+
+def build_opener(insecure: bool) -> tuple[urllib.request.OpenerDirector, http.cookiejar.CookieJar]:
     ctx = ssl.create_default_context()
-    if args.insecure:
+    if insecure:
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
     cj = http.cookiejar.CookieJar()
@@ -59,30 +75,47 @@ def run_tests(args: argparse.Namespace) -> int:
         urllib.request.HTTPRedirectHandler(),
         urllib.request.HTTPCookieProcessor(cj),
     )
+    return opener, cj
 
-    # 1. SPA index & branding
-    st, _, body = web_req(opener, base_url, "/")
+
+def test_public_and_auth(cfg: WebmailConfig) -> dict[str, str]:
+    st, _, body = web_req(cfg.opener, cfg.base_url, "/")
     record("Webmail_SPA_index", st == 200 and b"<html" in body.lower(), f"status={st}")
 
-    st, h, body = web_req(opener, base_url, "/api/v1/branding")
-    record("Webmail_branding", st == 200 and "application/json" in h.get("content-type", "") and "version" in json.loads(body), f"status={st}")
+    st, h, body = web_req(cfg.opener, cfg.base_url, "/api/v1/branding")
+    brand = parse_json_obj(body)
+    record(
+        "Webmail_branding",
+        st == 200 and "application/json" in h.get("content-type", "") and brand is not None and "version" in brand,
+        f"status={st}",
+    )
 
-    # 2. Unauthenticated 401
-    st, _, _ = web_req(opener, base_url, "/api/v1/contacts")
+    st, _, _ = web_req(cfg.opener, cfg.base_url, "/api/v1/contacts")
     record("Webmail_unauth_401", st == 401, f"status={st}")
 
-    # 3. Login
-    st, _, _ = web_req(opener, base_url, "/api/v1/auth/login", "POST", json_body={"email": user, "password": password})
+    st, _, _ = web_req(
+        cfg.opener, cfg.base_url, "/api/v1/auth/login", "POST", json_body={"email": cfg.user, "password": "WrongPassword123!"}
+    )
+    record("Webmail_bad_password_401", st == 401, f"status={st}")
+
+    st, _, _ = web_req(
+        cfg.opener, cfg.base_url, "/api/v1/auth/login", "POST", json_body={"email": cfg.user, "password": cfg.password}
+    )
     record("Webmail_login", st == 200, f"status={st}")
 
-    csrf = ""
-    for c in cj:
-        if "csrf" in c.name.lower():
-            csrf = c.value
-            break
+    csrf = next((c.value for c in cfg.cj if "csrf" in c.name.lower()), "")
     hdrs = {"X-CSRF-Token": csrf} if csrf else {}
 
-    # 4. All GET JSON endpoints from internal/webmailapi/server.go
+    st_empty, _, _ = web_req(cfg.opener, cfg.base_url, "/api/v1/folders", "POST", json_body={"name": ""}, headers=hdrs)
+    record("Webmail_empty_folder_name_400", st_empty == 400, f"status={st_empty}")
+    return hdrs
+
+
+def test_get_endpoints(cfg: WebmailConfig, hdrs: dict[str, str]) -> None:
+    now = datetime.now(timezone.utc)
+    fb_start = now.strftime("%Y-%m-%dT00:00:00Z")
+    fb_end = (now + timedelta(days=1)).strftime("%Y-%m-%dT00:00:00Z")
+
     get_endpoints = [
         ("auth_me", "/api/v1/auth/me"),
         ("account_2fa", "/api/v1/account/2fa"),
@@ -112,12 +145,12 @@ def run_tests(args: argparse.Namespace) -> int:
         ("mailboxes_shared_as_owner", "/api/v1/mailboxes/shared-as-owner"),
         ("identities", "/api/v1/identities"),
         ("vacation", "/api/v1/vacation"),
-        ("directory", f"/api/v1/directory?q={user.split('@')[0]}"),
+        ("directory", f"/api/v1/directory?q={cfg.user.split('@')[0]}"),
         ("favorites", "/api/v1/favorites"),
         ("contacts", "/api/v1/contacts"),
         ("calendar_events", "/api/v1/calendar/events"),
         ("calendar_calendars", "/api/v1/calendar/calendars"),
-        ("calendar_freebusy", f"/api/v1/calendar/freebusy?users={user}&start=2026-12-01T00:00:00Z&end=2026-12-02T00:00:00Z"),
+        ("calendar_freebusy", f"/api/v1/calendar/freebusy?users={cfg.user}&start={fb_start}&end={fb_end}"),
         ("calendar_settings", "/api/v1/calendar/settings"),
         ("rooms", "/api/v1/rooms"),
         ("push_vapid", "/api/v1/push/vapid-public-key"),
@@ -135,71 +168,108 @@ def run_tests(args: argparse.Namespace) -> int:
         ("smime_cert", "/api/v1/smime/certificate"),
     ]
     for name, path in get_endpoints:
-        st, h, _ = web_req(opener, base_url, path, headers=hdrs)
+        st, h, _ = web_req(cfg.opener, cfg.base_url, path, headers=hdrs)
         ct = h.get("content-type", "")
         record(f"GET_{name}", st == 200 and "application/json" in ct, f"status={st} ct={ct}")
 
-    st, h, _ = web_req(opener, base_url, "/api/v1/smime/vault", headers=hdrs)
+    st, h, _ = web_req(cfg.opener, cfg.base_url, "/api/v1/smime/vault", headers=hdrs)
     record("GET_smime_vault", st in (200, 404) and "application/json" in h.get("content-type", ""), f"status={st}")
 
-    st_inb, _, body_inb = web_req(opener, base_url, "/api/v1/mail/inbox", headers=hdrs)
-    msgs = json.loads(body_inb).get("messages", []) if st_inb == 200 else []
-    if msgs:
-        mid = msgs[0].get("id", "")
-        st, h, _ = web_req(opener, base_url, f"/api/v1/mail/notes?id={mid}", headers=hdrs)
-        record("GET_mail_notes", st == 200 and "application/json" in h.get("content-type", ""), f"status={st}")
-    else:
-        st, h, _ = web_req(opener, base_url, "/api/v1/mail/notes?id=inbox:1", headers=hdrs)
-        record("GET_mail_notes", st in (200, 404) and "application/json" in h.get("content-type", ""), f"status={st}")
+    st_inb, _, body_inb = web_req(cfg.opener, cfg.base_url, "/api/v1/mail/inbox", headers=hdrs)
+    inb_data = parse_json_obj(body_inb) or {}
+    msgs = inb_data.get("messages", []) if st_inb == 200 else []
+    mid = msgs[0].get("id", "") if msgs else "inbox:1"
+    st, h, _ = web_req(cfg.opener, cfg.base_url, f"/api/v1/mail/notes?id={urllib.parse.quote(mid)}", headers=hdrs)
+    expected = (200,) if msgs else (200, 404)
+    record("GET_mail_notes", st in expected and "application/json" in h.get("content-type", ""), f"status={st}")
 
-    # 5. Write & delete lifecycle: Folder, Contact, Task, Draft
+
+def test_folder_and_draft_crud(cfg: WebmailConfig, hdrs: dict[str, str]) -> None:
     fld_name = f"E2E_Web_{uuid.uuid4().hex[:6]}"
-    st, _, body = web_req(opener, base_url, "/api/v1/folders", "POST", json_body={"name": fld_name}, headers=hdrs)
-    record("POST_create_folder", st in (200, 201), f"status={st}")
-    fld_id = ""
-    if st in (200, 201):
-        try:
-            d = json.loads(body)
-            fld_id = str(d.get("folder", {}).get("slug") or d.get("folder", {}).get("id") or fld_name)
-        except Exception:
-            fld_id = fld_name
-    st, _, _ = web_req(opener, base_url, f"/api/v1/folders/{fld_id}", "DELETE", headers=hdrs)
-    record("DELETE_folder", st in (200, 204, 404), f"status={st}")
+    st, _, body = web_req(cfg.opener, cfg.base_url, "/api/v1/folders", "POST", json_body={"name": fld_name}, headers=hdrs)
+    data = parse_json_obj(body)
+    fld_id = str((data or {}).get("id") or "")
+    record("POST_create_folder", st in (200, 201) and bool(fld_id), f"status={st} id={fld_id}")
+
+    if fld_id:
+        st, _, _ = web_req(cfg.opener, cfg.base_url, f"/api/v1/folders/{urllib.parse.quote(fld_id)}", "DELETE", headers=hdrs)
+        record("DELETE_folder", st in (200, 204), f"status={st}")
 
     st, _, body = web_req(
-        opener, base_url, "/api/v1/contacts", "POST",
-        json_body={"name": "E2E Webmail Contact", "email": "e2e-web@hermesdns.com"}, headers=hdrs
+        cfg.opener, cfg.base_url, "/api/v1/mail/draft", "POST",
+        json_body={"to": [cfg.user], "subject": f"E2E Webmail Draft {uuid.uuid4().hex[:6]}", "body": "Draft body"},
+        headers=hdrs,
     )
-    cid = json.loads(body).get("contact", {}).get("id", "") if st in (200, 201) else ""
+    draft_data = parse_json_obj(body)
+    draft_id = str((draft_data or {}).get("id") or "")
+    record("POST_mail_draft", st in (200, 201) and bool(draft_id), f"status={st} id={draft_id}")
+
+    if draft_id:
+        st, _, _ = web_req(
+            cfg.opener, cfg.base_url, f"/api/v1/mail/delete?id={urllib.parse.quote(draft_id)}", "DELETE", headers=hdrs
+        )
+        record("DELETE_mail_draft", st in (200, 204), f"status={st}")
+
+
+def test_contact_crud(cfg: WebmailConfig, hdrs: dict[str, str]) -> None:
+    domain = cfg.user.split("@", 1)[1] if "@" in cfg.user else "localhost"
+    st, _, body = web_req(
+        cfg.opener, cfg.base_url, "/api/v1/contacts", "POST",
+        json_body={"name": "E2E Webmail Contact", "email": f"e2e-web@{domain}"}, headers=hdrs,
+    )
+    cdata = parse_json_obj(body)
+    cid = str((cdata or {}).get("contact", {}).get("id") or "")
     record("POST_create_contact", st in (200, 201) and bool(cid), f"status={st}")
-    if cid:
-        st, _, _ = web_req(opener, base_url, f"/api/v1/contacts/{cid}", "DELETE", headers=hdrs)
-        record("DELETE_contact", st in (200, 204), f"status={st}")
-
-    st, _, body = web_req(
-        opener, base_url, "/api/v1/tasks", "POST",
-        json_body={"title": "E2E Task", "status": 0}, headers=hdrs
-    )
-    tid = ""
-    if st in (200, 201):
-        try:
-            d = json.loads(body)
-            tid = d.get("task", {}).get("uid") or d.get("uid") or ""
-        except Exception:
-            pass
-    record("POST_create_task", st in (200, 201), f"status={st}")
-    if tid:
-        st, _, _ = web_req(opener, base_url, f"/api/v1/tasks/{tid}", "DELETE", headers=hdrs)
-        record("DELETE_task", st in (200, 204), f"status={st}")
-
+    if not cid:
+        return
     st, _, _ = web_req(
-        opener, base_url, "/api/v1/mail/draft", "POST",
-        json_body={"to": [user], "subject": "E2E Webmail Draft", "body": "Draft body"}, headers=hdrs
+        cfg.opener, cfg.base_url, f"/api/v1/contacts/{cid}", "PUT",
+        json_body={"name": "E2E Webmail Contact Updated", "email": f"e2e-web@{domain}"}, headers=hdrs,
     )
-    record("POST_mail_draft", st in (200, 201), f"status={st}")
+    record("PUT_update_contact", st == 200, f"status={st}")
+    st, _, _ = web_req(cfg.opener, cfg.base_url, f"/api/v1/contacts/{cid}", "DELETE", headers=hdrs)
+    record("DELETE_contact", st in (200, 204), f"status={st}")
 
-    # 6. Logout
-    st, _, _ = web_req(opener, base_url, "/api/v1/auth/logout", "POST", json_body={}, headers=hdrs)
+
+def test_task_crud(cfg: WebmailConfig, hdrs: dict[str, str]) -> None:
+    st, _, body = web_req(
+        cfg.opener, cfg.base_url, "/api/v1/tasks", "POST",
+        json_body={"title": "E2E Task", "status": 0}, headers=hdrs,
+    )
+    tdata = parse_json_obj(body)
+    tid = str((tdata or {}).get("task", {}).get("uid") or (tdata or {}).get("uid") or "")
+    record("POST_create_task", st in (200, 201) and bool(tid), f"status={st}")
+    if not tid:
+        return
+    st, _, _ = web_req(
+        cfg.opener, cfg.base_url, f"/api/v1/tasks/{urllib.parse.quote(tid)}", "PUT",
+        json_body={"summary": "E2E Task Updated", "priority": 2}, headers=hdrs,
+    )
+    record("PUT_update_task", st == 200, f"status={st}")
+    st, _, _ = web_req(cfg.opener, cfg.base_url, f"/api/v1/tasks/{urllib.parse.quote(tid)}", "DELETE", headers=hdrs)
+    record("DELETE_task", st in (200, 204), f"status={st}")
+
+
+def test_contact_and_task_crud(cfg: WebmailConfig, hdrs: dict[str, str]) -> None:
+    test_contact_crud(cfg, hdrs)
+    test_task_crud(cfg, hdrs)
+
+
+def run_tests(args: argparse.Namespace) -> int:
+    opener, cj = build_opener(args.insecure)
+    cfg = WebmailConfig(
+        base_url=args.base_url.rstrip("/"),
+        user=args.user,
+        password=args.password,
+        opener=opener,
+        cj=cj,
+    )
+    hdrs = test_public_and_auth(cfg)
+    test_get_endpoints(cfg, hdrs)
+    test_folder_and_draft_crud(cfg, hdrs)
+    test_contact_and_task_crud(cfg, hdrs)
+
+    st, _, _ = web_req(cfg.opener, cfg.base_url, "/api/v1/auth/logout", "POST", json_body={}, headers=hdrs)
     record("Webmail_logout", st in (200, 204), f"status={st}")
 
     failed = [r for r in RESULTS if not r[1]]

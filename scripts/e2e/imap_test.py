@@ -4,13 +4,29 @@
 from __future__ import annotations
 
 import argparse
+import base64
+import contextlib
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import re
 import socket
 import ssl
 import sys
 import zlib
-import base64
 
-RESULTS = []
+RESULTS: list[tuple[str, bool, str]] = []
+
+
+@dataclass(frozen=True)
+class IMAPConfig:
+    host: str
+    port_imap: int
+    port_imaps: int
+    user: str
+    password: str
+    peer_user: str
+    sni: str
+    insecure: bool
 
 
 def record(name: str, ok: bool, detail: str = "") -> None:
@@ -32,14 +48,14 @@ class RawIMAP:
         self.port = port
         self.tls_server_name = tls_server_name or host
         self.insecure = insecure
-        self.sock = socket.create_connection((host, port), timeout=15)
+        self.sock: socket.socket | ssl.SSLSocket = socket.create_connection((host, port), timeout=15)
         if use_tls:
             self.sock = self._wrap_tls(self.sock)
         self.buf = b""
         self.tag_num = 0
         self.compressed = False
-        self.decomp = None
-        self.comp = None
+        self.decomp: zlib.Decompress | None = None
+        self.comp: zlib.Compress | None = None
         self.greeting = self._readline()
 
     def _wrap_tls(self, sock: socket.socket) -> ssl.SSLSocket:
@@ -87,18 +103,15 @@ class RawIMAP:
         return self.read_until_tag(tag)
 
     def read_until_tag(self, tag: str) -> tuple[str, str, list[str]]:
-        untagged = []
+        untagged: list[str] = []
         while True:
             line = self._readline()
             if line.endswith("}") and "{" in line:
-                try:
-                    n_str = line[line.rfind("{") + 1 : -1]
-                    if n_str.isdigit():
-                        lit = self._readbytes(int(n_str))
-                        rest = self._readline()
-                        line = line + "\n" + lit.decode("utf-8", errors="replace") + rest
-                except Exception:
-                    pass
+                n_str = line[line.rfind("{") + 1 : -1]
+                if n_str.isdigit():
+                    lit = self._readbytes(int(n_str))
+                    rest = self._readline()
+                    line = line + "\n" + lit.decode("utf-8", errors="replace") + rest
             if line.startswith(tag + " "):
                 parts = line.split(" ", 2)
                 status = parts[1] if len(parts) > 1 else ""
@@ -123,136 +136,103 @@ class RawIMAP:
         return True, txt
 
     def close(self) -> None:
-        try:
+        with contextlib.suppress(OSError):
             self.sock.close()
-        except Exception:
-            pass
 
 
-def run_tests(args: argparse.Namespace) -> int:
-    host = args.host
-    user = args.user
-    password = args.password
-    peer_user = args.peer_user
-    sni = args.tls_server_name or host
-    insecure = args.insecure
+def status_messages(c: RawIMAP, box: str) -> int:
+    st, _, un = c.cmd(f'STATUS "{box}" (MESSAGES)')
+    if st != "OK":
+        return -1
+    joined = " ".join(un)
+    m = re.search(r"MESSAGES\s+(\d+)", joined)
+    return int(m.group(1)) if m else -1
 
-    # 1. Plaintext IMAP + STARTTLS
-    c143 = RawIMAP(host, args.port_imap, use_tls=False, tls_server_name=sni, insecure=insecure)
+
+def test_starttls_and_auth(cfg: IMAPConfig) -> None:
+    c143 = RawIMAP(cfg.host, cfg.port_imap, use_tls=False, tls_server_name=cfg.sni, insecure=cfg.insecure)
     record("143_greeting", "IMAP4rev1" in c143.greeting, c143.greeting[:80])
     st, _, un = c143.cmd("CAPABILITY")
     cap_line = " ".join(un)
-    record(
-        "143_plaintext_capability",
-        st == "OK" and "STARTTLS" in cap_line and "LOGINDISABLED" in cap_line,
-        cap_line[:100],
-    )
-    st_bad, txt_bad, _ = c143.cmd(f'LOGIN "{user}" "{password}"')
+    record("143_plaintext_capability", st == "OK" and "STARTTLS" in cap_line and "LOGINDISABLED" in cap_line, cap_line[:100])
+    st_bad, txt_bad, _ = c143.cmd(f'LOGIN "{cfg.user}" "{cfg.password}"')
     record("143_plaintext_login_disabled", st_bad == "NO", f"{st_bad} {txt_bad}")
 
     ok_tls, txt_tls = c143.starttls()
     record("143_starttls_upgrade", ok_tls, txt_tls)
     st, _, un = c143.cmd("CAPABILITY")
     tls_caps = " ".join(un)
-    record(
-        "143_tls_capability",
-        st == "OK" and "AUTH=PLAIN" in tls_caps and "LOGINDISABLED" not in tls_caps,
-        tls_caps[:100],
-    )
+    record("143_tls_capability", st == "OK" and "AUTH=PLAIN" in tls_caps and "LOGINDISABLED" not in tls_caps, tls_caps[:100])
     c143.cmd("LOGOUT")
     c143.close()
 
-    # 2. IMAPS + ID + NOOP + AUTHENTICATE PLAIN/LOGIN
-    c = RawIMAP(host, args.port_imaps, use_tls=True, tls_server_name=sni, insecure=insecure)
+    c = RawIMAP(cfg.host, cfg.port_imaps, use_tls=True, tls_server_name=cfg.sni, insecure=cfg.insecure)
     record("993_imaps_greeting", "IMAP4rev1" in c.greeting, c.greeting[:80])
-
     st, txt, un = c.cmd('ID ("name" "hermex-e2e" "version" "1.0")')
     record("ID_command", st == "OK" and any("ID " in u for u in un), txt)
-
     st, txt, _ = c.cmd("NOOP")
     record("NOOP_command", st == "OK", txt)
-
-    st, txt, _ = c.cmd(f'LOGIN "{user}" "WrongPassword123!"')
+    st, txt, _ = c.cmd(f'LOGIN "{cfg.user}" "WrongPassword123!"')
     record("LOGIN_bad_password", st == "NO", txt)
 
-    ir = base64.b64encode(f"\x00{user}\x00{password}".encode()).decode()
+    ir = base64.b64encode(f"\x00{cfg.user}\x00{cfg.password}".encode()).decode()
     st, txt, _ = c.cmd(f"AUTHENTICATE PLAIN {ir}")
     record("AUTHENTICATE_PLAIN_IR", st == "OK", txt)
     c.cmd("LOGOUT")
     c.close()
 
-    c_login = RawIMAP(host, args.port_imaps, use_tls=True, tls_server_name=sni, insecure=insecure)
+    c_login = RawIMAP(cfg.host, cfg.port_imaps, use_tls=True, tls_server_name=cfg.sni, insecure=cfg.insecure)
     tag = c_login.next_tag()
     c_login.send_raw(f"{tag} AUTHENTICATE LOGIN\r\n".encode())
     l1 = c_login._readline()
-    c_login.send_raw(base64.b64encode(user.encode()) + b"\r\n")
+    c_login.send_raw(base64.b64encode(cfg.user.encode()) + b"\r\n")
     l2 = c_login._readline()
-    c_login.send_raw(base64.b64encode(password.encode()) + b"\r\n")
+    c_login.send_raw(base64.b64encode(cfg.password.encode()) + b"\r\n")
     st, txt, _ = c_login.read_until_tag(tag)
     record("AUTHENTICATE_LOGIN", st == "OK" and l1.startswith("+ ") and l2.startswith("+ "), txt)
     c_login.cmd("LOGOUT")
     c_login.close()
 
-    c = RawIMAP(host, args.port_imaps, use_tls=True, tls_server_name=sni, insecure=insecure)
-    st, txt, _ = c.cmd(f'LOGIN "{user}" "{password}"')
-    record("LOGIN_valid", st == "OK", txt)
 
-    # 3. NAMESPACE, LIST, SPECIAL-USE, LSUB, CREATE, RENAME, DELETE, SUBSCRIBE
+def build_test_messages(cfg: IMAPConfig) -> tuple[bytes, bytes]:
+    domain = cfg.user.split("@", 1)[1] if "@" in cfg.user else "localhost"
+    date_hdr = datetime.now(timezone.utc).strftime("%a, %d %b %Y %H:%M:%S +0000")
+    msg1 = (
+        f"From: {cfg.user}\r\nTo: {cfg.user}\r\nSubject: E2E IMAP Test 1\r\n"
+        f"Date: {date_hdr}\r\nMessage-ID: <e2e-1@{domain}>\r\n"
+        "Content-Type: text/plain; charset=utf-8\r\n\r\nHello hermEX IMAP E2E body 1.\r\n"
+    ).encode()
+    msg2 = (
+        f"From: {cfg.peer_user or cfg.user}\r\nTo: {cfg.user}\r\nSubject: E2E IMAP Test 2\r\n"
+        f"Date: {date_hdr}\r\nMessage-ID: <e2e-2@{domain}>\r\n"
+        f"In-Reply-To: <e2e-1@{domain}>\r\nReferences: <e2e-1@{domain}>\r\n"
+        "Content-Type: text/plain; charset=utf-8\r\n\r\nReply body 2.\r\n"
+    ).encode()
+    return msg1, msg2
+
+
+def test_folders_and_append(c: RawIMAP, test_box: str, test_box2: str, msg1: bytes, msg2: bytes) -> None:
     st, txt, un = c.cmd("NAMESPACE")
     record("NAMESPACE", st == "OK" and any("NAMESPACE" in u for u in un), txt)
-
     st, txt, un = c.cmd('LIST "" "*"')
     record("LIST_all", st == "OK" and len(un) >= 1, f"{len(un)} folders")
-
     st, txt, un = c.cmd('LIST (SPECIAL-USE) "" "*"')
     record("LIST_special_use", st == "OK", f"{len(un)} special-use")
 
-    test_box = "E2E_TestBox"
-    test_box2 = "E2E_TestBox_Renamed"
     c.cmd(f'DELETE "{test_box}"')
     c.cmd(f'DELETE "{test_box2}"')
-
     st, txt, _ = c.cmd(f'CREATE "{test_box}"')
     record("CREATE", st == "OK", txt)
-
     st, txt, _ = c.cmd(f'SUBSCRIBE "{test_box}"')
     record("SUBSCRIBE", st == "OK", txt)
-
     st, txt, un = c.cmd('LSUB "" "*"')
     record("LSUB", st == "OK" and any(test_box in u for u in un), f"{len(un)} subscribed")
-
     st, txt, _ = c.cmd(f'UNSUBSCRIBE "{test_box}"')
     record("UNSUBSCRIBE", st == "OK", txt)
-
     st, txt, _ = c.cmd(f'RENAME "{test_box}" "{test_box2}"')
     record("RENAME", st == "OK", txt)
-
     st, txt, un = c.cmd(f'STATUS "{test_box2}" (MESSAGES RECENT UIDNEXT UIDVALIDITY UNSEEN HIGHESTMODSEQ)')
     record("STATUS", st == "OK" and any("STATUS" in u for u in un), txt)
-
-    # 4. APPEND (LITERAL+) & MULTIAPPEND & UIDPLUS
-    msg1 = (
-        f"From: {user}\r\n"
-        f"To: {user}\r\n"
-        "Subject: E2E IMAP Test 1\r\n"
-        "Date: Mon, 30 Nov 2026 10:00:00 +0300\r\n"
-        "Message-ID: <e2e-1@hermesdns.com>\r\n"
-        "Content-Type: text/plain; charset=utf-8\r\n"
-        "\r\n"
-        "Hello hermEX IMAP E2E body 1.\r\n"
-    ).encode()
-    msg2 = (
-        f"From: {peer_user or user}\r\n"
-        f"To: {user}\r\n"
-        "Subject: E2E IMAP Test 2\r\n"
-        "Date: Mon, 30 Nov 2026 10:05:00 +0300\r\n"
-        "Message-ID: <e2e-2@hermesdns.com>\r\n"
-        "In-Reply-To: <e2e-1@hermesdns.com>\r\n"
-        "References: <e2e-1@hermesdns.com>\r\n"
-        "Content-Type: text/plain; charset=utf-8\r\n"
-        "\r\n"
-        "Reply body 2.\r\n"
-    ).encode()
 
     tag = c.next_tag()
     c.send_raw(f'{tag} APPEND "{test_box2}" (\\Seen) {{{len(msg1)}+}}\r\n'.encode() + msg1 + b"\r\n")
@@ -270,171 +250,173 @@ def run_tests(args: argparse.Namespace) -> int:
     st, txt, _ = c.read_until_tag(tag)
     record("MULTIAPPEND", st == "OK" and "APPENDUID" in txt, txt)
 
-    # 5. EXAMINE, SELECT, CHECK, UNSELECT, CLOSE
+
+def _check_untagged_cmd(c: RawIMAP, label: str, command: str, needle: str) -> None:
+    st, _, un = c.cmd(command)
+    record(label, st == "OK" and any(needle in u for u in un), str(un)[:120])
+
+
+def test_fetch_search_sort_thread(c: RawIMAP, test_box2: str) -> None:
     st, txt, _ = c.cmd(f'EXAMINE "{test_box2}"')
     record("EXAMINE", st == "OK" and "READ-ONLY" in txt, txt)
-
     st, txt, _ = c.cmd("UNSELECT")
     record("UNSELECT", st == "OK", txt)
-
-    st, txt, un = c.cmd(f'SELECT "{test_box2}" (CONDSTORE)')
-    record("SELECT_CONDSTORE", st == "OK" and any("HIGHESTMODSEQ" in u for u in un), txt)
-
+    _check_untagged_cmd(c, "SELECT_CONDSTORE", f'SELECT "{test_box2}" (CONDSTORE)', "HIGHESTMODSEQ")
     st, txt, _ = c.cmd("CHECK")
     record("CHECK", st == "OK", txt)
 
-    # 6. FETCH & UID FETCH & BINARY & BODY.PEEK vs BODY[]
-    st, txt, un = c.cmd("FETCH 1:* (UID FLAGS INTERNALDATE RFC822.SIZE ENVELOPE BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (SUBJECT)] BODY.PEEK[TEXT])")
+    st, _, un = c.cmd("FETCH 1:* (UID FLAGS INTERNALDATE RFC822.SIZE ENVELOPE BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (SUBJECT)] BODY.PEEK[TEXT])")
     record("FETCH_all_items", st == "OK" and len(un) >= 3, f"{len(un)} responses")
-
     st, txt, un = c.cmd("UID FETCH 1:* (FLAGS MODSEQ)")
     record("UID_FETCH_MODSEQ", st == "OK" and len(un) >= 3, txt)
-
     st, txt, _ = c.cmd("FETCH 1 (BINARY.PEEK[1])")
     record("BINARY_FETCH", st == "OK", txt)
 
-    # 7. STORE, UID STORE, SEARCH, UID SEARCH, ESEARCH, SORT, UID SORT, THREAD, UID THREAD
     st, txt, _ = c.cmd("STORE 2 +FLAGS (\\Flagged)")
     record("STORE_FLAGS", st == "OK", txt)
-
     st, txt, _ = c.cmd("UID STORE 2 -FLAGS (\\Flagged)")
     record("UID_STORE_FLAGS", st == "OK", txt)
 
-    st, txt, un = c.cmd('SEARCH SUBJECT "Test 2"')
-    record("SEARCH", st == "OK" and any("SEARCH 2" in u for u in un), str(un))
+    for label, cmd_str, needle in (
+        ("SEARCH", 'SEARCH SUBJECT "Test 2"', "SEARCH 2"),
+        ("UID_SEARCH", 'UID SEARCH SUBJECT "Test 2"', "SEARCH 2"),
+        ("ESEARCH", "SEARCH RETURN (MIN MAX COUNT ALL) ALL", "ESEARCH"),
+        ("SORT", "SORT (DATE) UTF-8 ALL", "SORT"),
+        ("UID_SORT", "UID SORT (DATE) UTF-8 ALL", "SORT"),
+        ("THREAD_REFERENCES", "THREAD REFERENCES UTF-8 ALL", "THREAD"),
+        ("UID_THREAD_REFERENCES", "UID THREAD REFERENCES UTF-8 ALL", "THREAD"),
+        ("THREAD_ORDEREDSUBJECT", "THREAD ORDEREDSUBJECT UTF-8 ALL", "THREAD"),
+    ):
+        _check_untagged_cmd(c, label, cmd_str, needle)
 
-    st, txt, un = c.cmd('UID SEARCH SUBJECT "Test 2"')
-    record("UID_SEARCH", st == "OK" and any("SEARCH 2" in u for u in un), str(un))
 
-    st, txt, un = c.cmd("SEARCH RETURN (MIN MAX COUNT ALL) ALL")
-    record("ESEARCH", st == "OK" and any("ESEARCH" in u for u in un), str(un))
-
-    st, txt, un = c.cmd("SORT (DATE) UTF-8 ALL")
-    record("SORT", st == "OK" and any("SORT" in u for u in un), str(un))
-
-    st, txt, un = c.cmd("UID SORT (DATE) UTF-8 ALL")
-    record("UID_SORT", st == "OK" and any("SORT" in u for u in un), str(un))
-
-    st, txt, un = c.cmd("THREAD REFERENCES UTF-8 ALL")
-    record("THREAD_REFERENCES", st == "OK" and any("THREAD" in u for u in un), str(un))
-
-    st, txt, un = c.cmd("UID THREAD REFERENCES UTF-8 ALL")
-    record("UID_THREAD_REFERENCES", st == "OK" and any("THREAD" in u for u in un), str(un))
-
-    st, txt, un = c.cmd("THREAD ORDEREDSUBJECT UTF-8 ALL")
-    record("THREAD_ORDEREDSUBJECT", st == "OK" and any("THREAD" in u for u in un), str(un))
-
-    # 8. COPY, UID COPY, MOVE, UID MOVE, UID EXPUNGE, EXPUNGE
-    copy_box = "E2E_CopyBox"
-    c.cmd(f'DELETE "{copy_box}"')
-    c.cmd(f'CREATE "{copy_box}"')
-
-    st, txt, _ = c.cmd(f'COPY 1 "{copy_box}"')
-    record("COPY", st == "OK" and "COPYUID" in txt, txt)
-
-    st, txt, _ = c.cmd(f'UID COPY 1 "{copy_box}"')
-    record("UID_COPY", st == "OK" and "COPYUID" in txt, txt)
-
-    st, txt, _ = c.cmd(f'MOVE 3 "{copy_box}"')
-    record("MOVE", st == "OK", txt)
-
-    st, txt, _ = c.cmd(f'UID MOVE 2 "{copy_box}"')
-    record("UID_MOVE", st == "OK", txt)
-
-    st, txt, _ = c.cmd("STORE 1 +FLAGS.SILENT (\\Deleted)")
-    record("STORE_SILENT_DELETED", st == "OK", txt)
-
-    st, txt, _ = c.cmd("UID EXPUNGE 1")
-    record("UID_EXPUNGE", st == "OK", txt)
-
-    st, txt, _ = c.cmd("EXPUNGE")
-    record("EXPUNGE", st == "OK", txt)
-
-    # 9. ENABLE CONDSTORE QRESYNC & CHANGEDSINCE & UNCHANGEDSINCE & QRESYNC
-    st, txt, un = c.cmd("ENABLE CONDSTORE QRESYNC")
-    record("ENABLE_CONDSTORE_QRESYNC", st == "OK" and any("ENABLED" in u for u in un), str(un))
-
-    st_sel, _, un_sel = c.cmd(f'SELECT "{copy_box}" (CONDSTORE)')
-    uidvalidity = ""
-    for u in un_sel:
-        if "UIDVALIDITY" in u:
-            uidvalidity = u.split("UIDVALIDITY ")[1].split("]")[0].strip()
+def test_qresync_and_quota(c: RawIMAP, copy_box: str) -> None:
+    _check_untagged_cmd(c, "ENABLE_CONDSTORE_QRESYNC", "ENABLE CONDSTORE QRESYNC", "ENABLED")
+    _, _, un_sel = c.cmd(f'SELECT "{copy_box}" (CONDSTORE)')
+    uidvalidity = next((u.split("UIDVALIDITY ")[1].split("]")[0].strip() for u in un_sel if "UIDVALIDITY" in u), "")
     st, txt, _ = c.cmd("FETCH 1:* (FLAGS) (CHANGEDSINCE 0)")
     record("FETCH_CHANGEDSINCE", st == "OK", txt)
-
     st, txt, _ = c.cmd("STORE 1 (UNCHANGEDSINCE 999999999) +FLAGS.SILENT (\\Flagged)")
     record("STORE_UNCHANGEDSINCE", st == "OK", txt)
-
     c.cmd("UNSELECT")
     if uidvalidity:
         st, txt, _ = c.cmd(f'SELECT "{copy_box}" (QRESYNC ({uidvalidity} 1))')
         record("SELECT_QRESYNC", st == "OK", txt)
 
-    # 10. QUOTA & SETQUOTA
-    st, txt, un = c.cmd("GETQUOTAROOT INBOX")
-    record("GETQUOTAROOT", st == "OK" and any("QUOTA" in u for u in un), str(un)[:100])
-
+    _check_untagged_cmd(c, "GETQUOTAROOT", "GETQUOTAROOT INBOX", "QUOTA")
     st, txt, _ = c.cmd('GETQUOTA ""')
     record("GETQUOTA", st == "OK", txt)
-
     st, txt, _ = c.cmd('SETQUOTA "" (STORAGE 102400)')
     record("SETQUOTA_rejected_for_user", st in ("NO", "BAD"), f"{st} {txt}")
 
-    # 11. ACL
-    st, txt, un = c.cmd(f'MYRIGHTS "{copy_box}"')
-    record("MYRIGHTS", st == "OK" and any("MYRIGHTS" in u for u in un), str(un))
 
-    st, txt, un = c.cmd(f'GETACL "{copy_box}"')
-    record("GETACL", st == "OK" and any("ACL" in u for u in un), str(un))
+def test_copy_move_qresync_acl(c: RawIMAP, cfg: IMAPConfig, test_box2: str, copy_box: str) -> None:
+    c.cmd(f'DELETE "{copy_box}"')
+    c.cmd(f'CREATE "{copy_box}"')
 
-    if peer_user:
-        st, txt, un = c.cmd(f'LISTRIGHTS "{copy_box}" "{peer_user}"')
-        record("LISTRIGHTS", st == "OK" and any("LISTRIGHTS" in u for u in un), str(un))
+    st, txt, _ = c.cmd(f'COPY 1 "{copy_box}"')
+    record("COPY", st == "OK" and "COPYUID" in txt, txt)
+    st, txt, _ = c.cmd(f'UID COPY 1 "{copy_box}"')
+    record("UID_COPY", st == "OK" and "COPYUID" in txt, txt)
+    st, txt, _ = c.cmd(f'MOVE 3 "{copy_box}"')
+    record("MOVE", st == "OK", txt)
+    st, txt, _ = c.cmd(f'UID MOVE 2 "{copy_box}"')
+    record("UID_MOVE", st == "OK", txt)
+    st, txt, _ = c.cmd("STORE 1 +FLAGS.SILENT (\\Deleted)")
+    record("STORE_SILENT_DELETED", st == "OK", txt)
+    st, txt, _ = c.cmd("UID EXPUNGE 1")
+    record("UID_EXPUNGE", st == "OK", txt)
+    st, txt, _ = c.cmd("EXPUNGE")
+    record("EXPUNGE", st == "OK", txt)
 
-        st, txt, _ = c.cmd(f'SETACL "{copy_box}" "{peer_user}" lr')
+    src_count = status_messages(c, test_box2)
+    dst_count = status_messages(c, copy_box)
+    record("COPY_MOVE_EXPUNGE_counts", src_count == 0 and dst_count == 4, f"src={src_count} dst={dst_count}")
+
+    test_qresync_and_quota(c, copy_box)
+
+    _check_untagged_cmd(c, "MYRIGHTS", f'MYRIGHTS "{copy_box}"', "MYRIGHTS")
+    _check_untagged_cmd(c, "GETACL", f'GETACL "{copy_box}"', "ACL")
+    if cfg.peer_user:
+        _check_untagged_cmd(c, "LISTRIGHTS", f'LISTRIGHTS "{copy_box}" "{cfg.peer_user}"', "LISTRIGHTS")
+        st, txt, _ = c.cmd(f'SETACL "{copy_box}" "{cfg.peer_user}" lr')
         record("SETACL", st == "OK", txt)
-
-        st, txt, _ = c.cmd(f'DELETEACL "{copy_box}" "{peer_user}"')
+        st, txt, _ = c.cmd(f'DELETEACL "{copy_box}" "{cfg.peer_user}"')
         record("DELETEACL", st == "OK", txt)
 
-    # 12. IDLE (verify real-time * N EXISTS push on APPEND)
+
+def test_idle_close_compress(c: RawIMAP, cfg: IMAPConfig, test_box2: str, copy_box: str, msg1: bytes) -> None:
     c.cmd(f'SELECT "{test_box2}"')
     idle_tag = c.next_tag()
     c.send_raw(f"{idle_tag} IDLE\r\n".encode())
     cont = c._readline()
-    c2 = RawIMAP(host, args.port_imaps, use_tls=True, tls_server_name=sni, insecure=insecure)
-    c2.cmd(f'LOGIN "{user}" "{password}"')
+
+    c2 = RawIMAP(cfg.host, cfg.port_imaps, use_tls=True, tls_server_name=cfg.sni, insecure=cfg.insecure)
+    c2.cmd(f'LOGIN "{cfg.user}" "{cfg.password}"')
     tag2 = c2.next_tag()
     c2.send_raw(f'{tag2} APPEND "{test_box2}" {{{len(msg1)}+}}\r\n'.encode() + msg1 + b"\r\n")
     c2.read_until_tag(tag2)
     c2.cmd("LOGOUT")
     c2.close()
+
     c.sock.settimeout(5)
     push_line = ""
     try:
         push_line = c._readline()
-    except Exception:
-        pass
+    except TimeoutError:
+        push_line = ""
     c.sock.settimeout(15)
     c.send_raw(b"DONE\r\n")
-    st, txt, un_idle = c.read_until_tag(idle_tag)
+    st, _, un_idle = c.read_until_tag(idle_tag)
     got_exists = "EXISTS" in push_line or any("EXISTS" in u for u in un_idle)
     record("IDLE_PUSH_EXISTS", st == "OK" and cont.startswith("+ ") and got_exists, f"push={push_line!r}")
 
-    # 13. CLOSE expunges \Deleted messages
     c.cmd("STORE 1 +FLAGS.SILENT (\\Deleted)")
-    st_close, txt_close, _ = c.cmd("CLOSE")
-    st_st, _, un_st = c.cmd(f'STATUS "{test_box2}" (MESSAGES)')
-    record("CLOSE_expunges_deleted", st_close == "OK" and st_st == "OK" and any("MESSAGES 0" in u for u in un_st), str(un_st))
+    st_close, _, _ = c.cmd("CLOSE")
+    cnt = status_messages(c, test_box2)
+    record("CLOSE_expunges_deleted", st_close == "OK" and cnt == 0, f"messages={cnt}")
 
-    # 14. COMPRESS DEFLATE
     ok_comp, txt_comp = c.enable_compress()
     st_comp, txt_after, _ = c.cmd("NOOP")
     record("COMPRESS_DEFLATE", ok_comp and st_comp == "OK", f"{txt_comp} / {txt_after}")
 
-    # Cleanup
-    c.cmd(f'DELETE "{test_box2}"')
-    c.cmd(f'DELETE "{copy_box}"')
+    st_d1, _, _ = c.cmd(f'DELETE "{test_box2}"')
+    st_d2, _, _ = c.cmd(f'DELETE "{copy_box}"')
+    record("CLEANUP_folders", st_d1 == "OK" and st_d2 == "OK", f"d1={st_d1} d2={st_d2}")
+
+
+def run_tests(args: argparse.Namespace) -> int:
+    cfg = IMAPConfig(
+        host=args.host,
+        port_imap=args.port_imap,
+        port_imaps=args.port_imaps,
+        user=args.user,
+        password=args.password,
+        peer_user=args.peer_user,
+        sni=args.tls_server_name or args.host,
+        insecure=args.insecure,
+    )
+    test_starttls_and_auth(cfg)
+
+    c = RawIMAP(cfg.host, cfg.port_imaps, use_tls=True, tls_server_name=cfg.sni, insecure=cfg.insecure)
+    st, txt, _ = c.cmd(f'LOGIN "{cfg.user}" "{cfg.password}"')
+    record("LOGIN_valid", st == "OK", txt)
+    if st != "OK":
+        c.close()
+        failed = [r for r in RESULTS if not r[1]]
+        print(f"\nSUMMARY: {len(RESULTS) - len(failed)}/{len(RESULTS)} passed, {len(failed)} failed")
+        return 1
+
+    test_box = "E2E_TestBox"
+    test_box2 = "E2E_TestBox_Renamed"
+    copy_box = "E2E_CopyBox"
+    msg1, msg2 = build_test_messages(cfg)
+
+    test_folders_and_append(c, test_box, test_box2, msg1, msg2)
+    test_fetch_search_sort_thread(c, test_box2)
+    test_copy_move_qresync_acl(c, cfg, test_box2, copy_box)
+    test_idle_close_compress(c, cfg, test_box2, copy_box, msg1)
+
     st, txt, _ = c.cmd("LOGOUT")
     record("LOGOUT", st == "OK", txt)
     c.close()
