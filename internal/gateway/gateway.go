@@ -53,6 +53,7 @@ func Handler(routes []Route) (http.Handler, error) {
 		}
 		proxy := httputil.NewSingleHostReverseProxy(u)
 		proxy.Transport = transport
+		proxy.FlushInterval = -1
 		// Without this the standard proxy answers an unreachable backend with a bare
 		// 502 and an empty body, so a user whose webmail is down sees a blank page
 		// and has nothing to report. The service being unreachable is temporary, so

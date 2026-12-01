@@ -1,0 +1,105 @@
+package directory
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+)
+
+func seedMCPTestUsers(t *testing.T) (*SQLDirectory, int64, int64) {
+	t.Helper()
+	d := NewSQL(openTestDB(t))
+	mustCreateDomain(t, d, t.TempDir(), "mcp.test")
+	aliceID, err := d.CreateUser("alice@mcp.test", "secret123", t.TempDir())
+	if err != nil {
+		t.Fatalf("CreateUser alice: %v", err)
+	}
+	bobID, err := d.CreateUser("bob@mcp.test", "secret123", t.TempDir())
+	if err != nil {
+		t.Fatalf("CreateUser bob: %v", err)
+	}
+	return d, aliceID, bobID
+}
+
+func TestMCPTokenCreateAndAuth(t *testing.T) {
+	d, aliceID, _ := seedMCPTestUsers(t)
+	if _, _, err := d.CreateMCPToken(aliceID, "bad", "write_only", 0); !errors.Is(err, ErrInvalidMCPScope) {
+		t.Fatalf("expected ErrInvalidMCPScope, got %v", err)
+	}
+	raw, info, err := d.CreateMCPToken(aliceID, "Claude Desktop", MCPScopeRead, 0)
+	if err != nil {
+		t.Fatalf("CreateMCPToken: %v", err)
+	}
+	if !strings.HasPrefix(raw, MCPTokenPrefix) || info.Scope != MCPScopeRead || info.Username != "alice@mcp.test" {
+		t.Fatalf("unexpected token/info: %q %+v", raw, info)
+	}
+	auth, ok, err := d.AuthenticateMCPToken(raw)
+	if err != nil || !ok || auth.UserID != aliceID || auth.Scope != MCPScopeRead {
+		t.Fatalf("AuthenticateMCPToken failed: ok=%v err=%v auth=%+v", ok, err, auth)
+	}
+}
+
+func TestMCPTokenInvalidRejected(t *testing.T) {
+	d, _, _ := seedMCPTestUsers(t)
+	if _, ok, err := d.AuthenticateMCPToken("hxmcp_invalid"); err != nil || ok {
+		t.Fatalf("expected invalid token rejection, ok=%v err=%v", ok, err)
+	}
+	if _, ok, err := d.AuthenticateMCPToken("notprefix"); err != nil || ok {
+		t.Fatalf("expected non-prefix rejection, ok=%v err=%v", ok, err)
+	}
+}
+
+func TestMCPTokenExpiryAndSuspend(t *testing.T) {
+	d, aliceID, _ := seedMCPTestUsers(t)
+	raw, _, err := d.CreateMCPToken(aliceID, "Active", MCPScopeRead, 0)
+	if err != nil {
+		t.Fatalf("CreateMCPToken active: %v", err)
+	}
+	expRaw, _, err := d.CreateMCPToken(aliceID, "Expired", MCPScopeReadWrite, time.Now().Unix()-10)
+	if err != nil {
+		t.Fatalf("CreateMCPToken expired: %v", err)
+	}
+	if _, ok, err := d.AuthenticateMCPToken(expRaw); err != nil || ok {
+		t.Fatalf("expected expired token rejection, ok=%v err=%v", ok, err)
+	}
+	updated, err := d.UpdateUser("alice@mcp.test", UserUpdate{Status: 1})
+	if err != nil || !updated {
+		t.Fatalf("UpdateUser suspend: updated=%v err=%v", updated, err)
+	}
+	if _, ok, err := d.AuthenticateMCPToken(raw); err != nil || ok {
+		t.Fatalf("expected suspended user rejection, ok=%v err=%v", ok, err)
+	}
+}
+
+func TestMCPTokenListScope(t *testing.T) {
+	d, aliceID, bobID := seedMCPTestUsers(t)
+	if _, _, err := d.CreateMCPToken(aliceID, "AliceCLI", MCPScopeRead, 0); err != nil {
+		t.Fatalf("CreateMCPToken alice: %v", err)
+	}
+	if _, _, err := d.CreateMCPToken(bobID, "BobCLI", MCPScopeReadWrite, 0); err != nil {
+		t.Fatalf("CreateMCPToken bob: %v", err)
+	}
+	aliceList, err := d.ListMCPTokens(aliceID, false)
+	if err != nil || len(aliceList) != 1 {
+		t.Fatalf("ListMCPTokens alice: len=%d err=%v", len(aliceList), err)
+	}
+	allList, err := d.ListMCPTokens(aliceID, true)
+	if err != nil || len(allList) != 2 {
+		t.Fatalf("ListMCPTokens all: len=%d err=%v", len(allList), err)
+	}
+}
+
+func TestMCPTokenDeleteScope(t *testing.T) {
+	d, aliceID, bobID := seedMCPTestUsers(t)
+	_, info, err := d.CreateMCPToken(aliceID, "AliceCLI", MCPScopeRead, 0)
+	if err != nil {
+		t.Fatalf("CreateMCPToken alice: %v", err)
+	}
+	if deleted, err := d.DeleteMCPToken(info.ID, bobID, false); err != nil || deleted {
+		t.Fatalf("expected cross-user delete false, deleted=%v err=%v", deleted, err)
+	}
+	if deleted, err := d.DeleteMCPToken(info.ID, bobID, true); err != nil || !deleted {
+		t.Fatalf("expected allowAny delete true, deleted=%v err=%v", deleted, err)
+	}
+}

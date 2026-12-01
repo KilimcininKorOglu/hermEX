@@ -268,6 +268,8 @@ type Server struct {
 	// logger drops the event (Logger.Emit is nil-safe), so the panel still serves
 	// without one; only the diagnosis is lost.
 	logger *logging.Logger
+	apiMux *http.ServeMux
+	ops    OperatorHooks
 }
 
 // SetLogger attaches the central logger, so a failing request records its real
@@ -302,9 +304,13 @@ func (s *Server) SetLogReader(r LogReader) { s.logs = r }
 // SetLDAPSyncer attaches a directory syncer, enabling the Directory Sync trigger.
 func (s *Server) SetLDAPSyncer(syncer LDAPSyncer) { s.syncer = syncer }
 
+// SetOperatorHooks attaches store/maintenance callbacks used by operator MCP tools.
+func (s *Server) SetOperatorHooks(h OperatorHooks) { s.ops = h }
+
 // Handler returns the admin HTTP handler.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	s.apiMux = mux
 	mux.HandleFunc("POST /admin/login", s.handleLogin)
 	// Outside protect() on purpose: a pending session is exactly what protect
 	// refuses, and this is the one call that clears it.
@@ -582,6 +588,16 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/ui/ldap/bindings/{id}/reset", s.handleUIResetLDAPBinding)
 	mux.HandleFunc("POST /admin/ui/ldap/bindings/{id}/sync", s.handleUISyncLDAPBinding)
 	mux.HandleFunc("POST /admin/ui/ldap/bindings/{id}/delete", s.handleUIUnbindLDAPDomain)
+	mux.Handle("GET /admin/mcp-tokens", s.protect(http.HandlerFunc(s.handleListMCPTokens)))
+	mux.Handle("POST /admin/mcp-tokens", s.protect(http.HandlerFunc(s.handleCreateMCPToken)))
+	mux.Handle("DELETE /admin/mcp-tokens/{id}", s.protect(http.HandlerFunc(s.handleDeleteMCPToken)))
+	mcpHandler := s.handleMCP()
+	mux.Handle("POST /admin/mcp", mcpHandler)
+	mux.Handle("GET /admin/mcp", mcpHandler)
+	mux.Handle("DELETE /admin/mcp", mcpHandler)
+	mux.HandleFunc("GET /admin/ui/mcp-tokens", s.handleUIMCPTokensPage)
+	mux.HandleFunc("POST /admin/ui/mcp-tokens", s.handleUICreateMCPToken)
+	mux.HandleFunc("POST /admin/ui/mcp-tokens/{id}/delete", s.handleUIDeleteMCPToken)
 	mux.HandleFunc("GET /admin/ui/", s.handleUIDashboard)
 	// The panel's own host name (admin_hostname) is opened at its root, so the
 	// root and the bare /admin prefix lead to the UI instead of a 404.
@@ -838,6 +854,15 @@ func (s *Server) handleWhoami(w http.ResponseWriter, r *http.Request) {
 // request context.
 func (s *Server) protect(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ic, ok := r.Context().Value(mcpInternalKey{}).(mcpInternalCall); ok {
+			if ic.readOnly && !isReadMethod(r.Method) {
+				http.Error(w, "forbidden: read-only mcp token", http.StatusForbidden)
+				return
+			}
+			serve.SetUser(r, ic.claims.Login)
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, ic.claims)))
+			return
+		}
 		c, err := r.Cookie(sessionCookie)
 		if err != nil {
 			http.Error(w, "no session", http.StatusUnauthorized)

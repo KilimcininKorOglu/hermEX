@@ -57,6 +57,7 @@
     "tls": "TLS sertifikaları",
     "logs": "Günlükler",
     "mailboxFailures": "Posta kutusu hataları",
+    "mcpTokens": "MCP token'ları",
     "changePassword": "Hesabım"
   },
   "fail": {

@@ -483,6 +483,7 @@ func runServe(c *cmdContext) {
 	go authlimit.RunMaintenance("hermex-admin", logger, srv.Limiter(), dir.GetLoginLockoutSettings)
 	srv.SetLogger(logger)           // a failing request records its real error here, not in the response
 	srv.SetLDAPSyncer(ldapVerifier) // enables the Directory Sync trigger
+	srv.SetOperatorHooks(newOperatorHooks(dir, cfg))
 	// The panel reports the quarantine digest as unable to send without this,
 	// rather than rendering the stored toggle as if it were the whole story.
 	srv.SetDigestSigning(cfg.DigestSecret != "")

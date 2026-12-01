@@ -1,0 +1,72 @@
+{{define "mcp_tokens.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "mcpTokens.title"}}</h1><p class="page-desc">{{t "mcpTokens.desc"}}</p></div></header>
+<div class="stack">
+<section class="card">
+{{template "card-head" (dict "Icon" "key-round" "Title" "mcpTokens.endpointTitle" "Desc" "mcpTokens.endpointDesc")}}
+<p class="hint">{{t "mcpTokens.endpointHint"}} <code>{{.Endpoint}}</code></p>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "plus" "Title" "mcpTokens.createTitle" "Desc" "mcpTokens.createDesc")}}
+<form class="form-grid" data-reset hx-post="/admin/ui/mcp-tokens" hx-target="#mcp-tokens-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "mcpTokens.name"}} <input type="text" name="name" placeholder="{{t "mcpTokens.namePlaceholder"}}" maxlength="128" required></label>
+<label>{{t "mcpTokens.scope"}}
+<select name="scope">
+<option value="read">{{t "mcpTokens.scopeRead"}}</option>
+<option value="read_write">{{t "mcpTokens.scopeReadWrite"}}</option>
+</select></label>
+<label>{{t "mcpTokens.expires"}}
+<select name="expires_days">
+<option value="0">{{t "mcpTokens.never"}}</option>
+<option value="30">{{t "mcpTokens.days30"}}</option>
+<option value="90">{{t "mcpTokens.days90"}}</option>
+<option value="365">{{t "mcpTokens.days365"}}</option>
+</select></label>
+{{if .System}}
+<label>{{t "mcpTokens.targetUser"}} <input type="email" name="user" placeholder="{{.Login}}"></label>
+{{end}}
+<button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "plus"}}"/></svg>{{t "mcpTokens.create"}}</button>
+</form>
+</section>
+
+{{template "mcp-tokens-panel" .}}
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "mcp-tokens-panel"}}<div id="mcp-tokens-panel" class="stack">
+{{if .Error}}<p class="error">{{t .Error}}</p>{{end}}
+{{if .CreatedToken}}
+<section class="card">
+<p class="ok"><strong>{{t "mcpTokens.createdOnce"}}</strong></p>
+<pre class="dns-record">{{.CreatedToken}}</pre>
+</section>
+{{end}}
+<section class="card">
+{{template "card-head" (dict "Icon" "key-round" "Title" "mcpTokens.listTitle" "Desc" "mcpTokens.listDesc")}}
+<table class="grid">
+<thead><tr><th>{{t "mcpTokens.colName"}}</th>{{if .System}}<th>{{t "mcpTokens.colOwner"}}</th>{{end}}<th>{{t "mcpTokens.colPrefix"}}</th><th>{{t "mcpTokens.colScope"}}</th><th>{{t "mcpTokens.colCreated"}}</th><th>{{t "mcpTokens.colExpires"}}</th><th>{{t "mcpTokens.colLastUsed"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Tokens}}<tr>
+<td>{{.Name}}</td>
+{{if $.System}}<td>{{.Username}}</td>{{end}}
+<td><code>{{.Prefix}}...</code></td>
+<td><span class="badge">{{if eq .Scope "read_write"}}{{t "mcpTokens.scopeReadWrite"}}{{else}}{{t "mcpTokens.scopeRead"}}{{end}}</span></td>
+<td class="nowrap">{{template "when" .Created}}</td>
+<td class="nowrap">{{if .Expires.ISO}}{{template "when" .Expires}}{{else}}<span class="muted">{{t "mcpTokens.never"}}</span>{{end}}</td>
+<td class="nowrap">{{if .LastUsed.ISO}}{{template "when" .LastUsed}}{{else}}<span class="muted">{{t "mcpTokens.unused"}}</span>{{end}}</td>
+<td class="actions"><form hx-post="/admin/ui/mcp-tokens/{{.ID}}/delete" hx-target="#mcp-tokens-panel" hx-swap="outerHTML"
+      hx-confirm="{{t "mcpTokens.confirmRevoke" .Name}}" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="danger">{{t "mcpTokens.revoke"}}</button></form></td>
+</tr>
+{{else}}<tr><td colspan="{{if .System}}8{{else}}7{{end}}" class="empty{{if .TokensError}} failed{{end}}">{{t (or .TokensError "mcpTokens.none")}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+</div>{{end}}

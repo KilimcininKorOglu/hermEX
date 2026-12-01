@@ -106,7 +106,7 @@ func cleanTables(t *testing.T, db *sql.DB) {
 
 // cleanStatements empties each table, children before parents (FK order).
 var cleanStatements = []string{
-	`DELETE FROM app_passwords`, `DELETE FROM user_totp_recovery`, `DELETE FROM user_totp`,
+	`DELETE FROM app_passwords`, `DELETE FROM mcp_tokens`, `DELETE FROM user_totp_recovery`, `DELETE FROM user_totp`,
 	`DELETE FROM altnames`, `DELETE FROM aliases`, `DELETE FROM forwards`,
 	`DELETE FROM fetchmail_seen`, `DELETE FROM fetchmail`, `DELETE FROM admin_roles`,
 	`DELETE FROM user_roles`, `DELETE FROM role_permissions`, `DELETE FROM roles`,
@@ -124,7 +124,7 @@ var cleanStatements = []string{
 
 // cleanedRowsQuery sums the rows of every table cleanTables empties.
 const cleanedRowsQuery = `SELECT
- (SELECT COUNT(*) FROM app_passwords) + (SELECT COUNT(*) FROM user_totp_recovery) + (SELECT COUNT(*) FROM user_totp) +
+ (SELECT COUNT(*) FROM app_passwords) + (SELECT COUNT(*) FROM mcp_tokens) + (SELECT COUNT(*) FROM user_totp_recovery) + (SELECT COUNT(*) FROM user_totp) +
  (SELECT COUNT(*) FROM altnames) + (SELECT COUNT(*) FROM aliases) + (SELECT COUNT(*) FROM forwards) +
  (SELECT COUNT(*) FROM fetchmail_seen) + (SELECT COUNT(*) FROM fetchmail) + (SELECT COUNT(*) FROM admin_roles) +
  (SELECT COUNT(*) FROM user_roles) + (SELECT COUNT(*) FROM role_permissions) + (SELECT COUNT(*) FROM roles) +

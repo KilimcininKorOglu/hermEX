@@ -57,6 +57,7 @@
     "tls": "TLS certificates",
     "logs": "Logs",
     "mailboxFailures": "Mailbox failures",
+    "mcpTokens": "MCP tokens",
     "changePassword": "My account"
   },
   "fail": {
