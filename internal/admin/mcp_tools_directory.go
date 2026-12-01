@@ -442,11 +442,23 @@ func (s *Server) registerOrgRoleTools(srv *mcp.Server, sess mcpSession) {
 		})
 	apiCallTool(s, srv, sess, tierSystemWrite, true, "create_role", "Create an RBAC role",
 		func(in mcpRoleIn) (string, string, any, error) {
-			return http.MethodPost, "/admin/roles", in, nil
+			body := map[string]any{
+				"name":        in.Name,
+				"description": in.Description,
+				"permissions": in.Permissions,
+				"userIDs":     in.UserIDs,
+			}
+			return http.MethodPost, "/admin/roles", body, nil
 		})
 	apiCallTool(s, srv, sess, tierSystemWrite, true, "update_role", "Update an RBAC role",
 		func(in mcpRoleIn) (string, string, any, error) {
-			return http.MethodPut, fmt.Sprintf("/admin/roles/%d", in.ID), in, nil
+			body := map[string]any{
+				"name":        in.Name,
+				"description": in.Description,
+				"permissions": in.Permissions,
+				"userIDs":     in.UserIDs,
+			}
+			return http.MethodPut, fmt.Sprintf("/admin/roles/%d", in.ID), body, nil
 		})
 	apiCallTool(s, srv, sess, tierSystemWrite, true, "delete_role", "Delete an RBAC role",
 		func(in mcpRoleIn) (string, string, any, error) {
@@ -461,11 +473,11 @@ func (s *Server) registerLDAPTools(srv *mcp.Server, sess mcpSession) {
 		})
 	apiCallTool(s, srv, sess, tierSystemWrite, true, "create_ldap_connection", "Create an LDAP/AD connection",
 		func(in mcpLDAPConnIn) (string, string, any, error) {
-			return http.MethodPost, "/admin/ldap/connections", in, nil
+			return http.MethodPost, "/admin/ldap/connections", ldapConnPayload(in), nil
 		})
 	apiCallTool(s, srv, sess, tierSystemWrite, true, "update_ldap_connection", "Update an LDAP/AD connection",
 		func(in mcpLDAPConnIn) (string, string, any, error) {
-			return http.MethodPut, fmt.Sprintf("/admin/ldap/connections/%d", in.ID), in, nil
+			return http.MethodPut, fmt.Sprintf("/admin/ldap/connections/%d", in.ID), ldapConnPayload(in), nil
 		})
 	apiCallTool(s, srv, sess, tierSystemWrite, true, "delete_ldap_connection", "Delete an LDAP/AD connection",
 		func(in mcpLDAPConnIn) (string, string, any, error) {
@@ -477,11 +489,21 @@ func (s *Server) registerLDAPTools(srv *mcp.Server, sess mcpSession) {
 		})
 	apiCallTool(s, srv, sess, tierSystemWrite, true, "bind_ldap_domain", "Bind a domain to an LDAP connection",
 		func(in mcpLDAPBindIn) (string, string, any, error) {
-			return http.MethodPost, "/admin/ldap/bindings", in, nil
+			body := map[string]any{
+				"ConnectionID": in.ConnectionID,
+				"DomainID":     in.DomainID,
+				"Preset":       in.Preset,
+				"Mapping":      in.Mapping,
+			}
+			return http.MethodPost, "/admin/ldap/bindings", body, nil
 		})
 	apiCallTool(s, srv, sess, tierDomainWrite, true, "update_ldap_binding", "Update LDAP attribute mapping for a binding",
 		func(in mcpLDAPBindIn) (string, string, any, error) {
-			return http.MethodPut, fmt.Sprintf("/admin/ldap/bindings/%d", in.ID), in.Mapping, nil
+			body := map[string]any{
+				"ConnectionID": in.ConnectionID,
+				"Mapping":      in.Mapping,
+			}
+			return http.MethodPut, fmt.Sprintf("/admin/ldap/bindings/%d", in.ID), body, nil
 		})
 	apiCallTool(s, srv, sess, tierDomainWrite, true, "reset_ldap_binding", "Reset LDAP mapping to preset defaults",
 		func(in mcpLDAPBindIn) (string, string, any, error) {
@@ -495,4 +517,16 @@ func (s *Server) registerLDAPTools(srv *mcp.Server, sess mcpSession) {
 		func(in mcpLDAPBindIn) (string, string, any, error) {
 			return http.MethodPost, fmt.Sprintf("/admin/ldap/bindings/%d/sync", in.ID), nil, nil
 		})
+}
+
+func ldapConnPayload(in mcpLDAPConnIn) map[string]any {
+	return map[string]any{
+		"Name":         in.Name,
+		"URI":          in.URI,
+		"StartTLS":     in.StartTLS,
+		"BindDN":       in.BindDN,
+		"BindPassword": in.BindPassword,
+		"BaseDN":       in.BaseDN,
+		"UsernameAttr": in.UsernameAttr,
+	}
 }

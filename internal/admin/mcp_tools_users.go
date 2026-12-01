@@ -252,15 +252,16 @@ func (s *Server) registerUserMailPolicyTools(srv *mcp.Server, sess mcpSession) {
 		})
 	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_quota", "Set mailbox storage, send, and receive quotas",
 		func(in mcpSetQuotaIn) (string, string, any, error) {
-			return http.MethodPut, "/admin/users/" + pathEscape(in.Email) + "/quota", in, nil
+			return http.MethodPut, "/admin/users/" + pathEscape(in.Email) + "/quota", quotaPayloadKB(in), nil
 		})
 	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_forward", "Configure or disable mail forwarding for a user",
 		func(in mcpSetForwardIn) (string, string, any, error) {
-			return http.MethodPut, "/admin/users/" + pathEscape(in.Email) + "/forward", in, nil
+			body := map[string]any{"forwardType": in.ForwardType, "destination": in.Destination}
+			return http.MethodPut, "/admin/users/" + pathEscape(in.Email) + "/forward", body, nil
 		})
 	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_oof", "Configure or disable out-of-office auto-reply",
 		func(in mcpSetOOFIn) (string, string, any, error) {
-			return http.MethodPut, "/admin/users/" + pathEscape(in.Email) + "/oof", in, nil
+			return http.MethodPut, "/admin/users/" + pathEscape(in.Email) + "/oof", oofPayload(in), nil
 		})
 	addMCPTool(srv, sess, tierDomainWrite, true, "set_user_spam_threshold", "Set per-user spam kill threshold",
 		func(_ context.Context, in mcpUserSpamIn) (*mcp.CallToolResult, error) {
@@ -315,15 +316,15 @@ func buildHideMask(in mcpUserHideIn) uint32 {
 func (s *Server) registerUserDelegationTools(srv *mcp.Server, sess mcpSession) {
 	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_send_as", "Grant or clear Send-As rights",
 		func(in mcpStringListIn) (string, string, any, error) {
-			return http.MethodPut, "/admin/users/" + pathEscape(in.Email) + "/sendas", map[string]any{"delegates": in.Values}, nil
+			return http.MethodPut, "/admin/users/" + pathEscape(in.Email) + "/sendas", in.Values, nil
 		})
 	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_send_on_behalf", "Grant or clear Send-On-Behalf rights",
 		func(in mcpStringListIn) (string, string, any, error) {
-			return http.MethodPut, "/admin/users/" + pathEscape(in.Email) + "/sendonbehalf", map[string]any{"delegates": in.Values}, nil
+			return http.MethodPut, "/admin/users/" + pathEscape(in.Email) + "/sendonbehalf", in.Values, nil
 		})
 	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_store_owners", "Grant or clear full mailbox access (store owners)",
 		func(in mcpStringListIn) (string, string, any, error) {
-			return http.MethodPut, "/admin/users/" + pathEscape(in.Email) + "/storeowners", map[string]any{"owners": in.Values}, nil
+			return http.MethodPut, "/admin/users/" + pathEscape(in.Email) + "/storeowners", in.Values, nil
 		})
 	addMCPTool(srv, sess, tierDomainRead, false, "list_delegates", "List mailbox delegates and access levels",
 		func(_ context.Context, in mcpUserIn) (*mcp.CallToolResult, error) {
@@ -365,11 +366,23 @@ func (s *Server) registerUserDelegationTools(srv *mcp.Server, sess mcpSession) {
 		})
 	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_sent_copy", "Configure sent-items copy for Send-As/Send-On-Behalf",
 		func(in mcpSentCopyIn) (string, string, any, error) {
-			return http.MethodPut, "/admin/users/" + pathEscape(in.Email) + "/sentcopy", in, nil
+			body := map[string]any{
+				"forSendAs":       in.ForSendAs,
+				"forSendOnBehalf": in.ForSendOnBehalf,
+				"exclusive":       in.Exclusive,
+			}
+			return http.MethodPut, "/admin/users/" + pathEscape(in.Email) + "/sentcopy", body, nil
 		})
 	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_meeting_config", "Configure automatic meeting response behavior",
 		func(in mcpMeetingConfigIn) (string, string, any, error) {
-			return http.MethodPut, "/admin/users/" + pathEscape(in.Email) + "/meeting", in, nil
+			body := map[string]any{
+				"autoAccept":                    in.AutoAccept,
+				"declineRecurring":              in.DeclineRecurring,
+				"declineConflict":               in.DeclineConflict,
+				"removeRequestOnResponse":       in.RemoveRequestOnResponse,
+				"leaveCancellationsUnprocessed": in.LeaveCancellationsUnproc,
+			}
+			return http.MethodPut, "/admin/users/" + pathEscape(in.Email) + "/meeting", body, nil
 		})
 	apiCallTool(s, srv, sess, tierDomainRead, false, "show_user_contact", "Show GAL contact attributes for a user",
 		func(in mcpUserIn) (string, string, any, error) {
@@ -536,13 +549,13 @@ func (s *Server) registerUserSessionsRolesFetchTools(srv *mcp.Server, sess mcpSe
 		})
 	apiCallTool(s, srv, sess, tierSystemWrite, true, "grant_admin", "Grant an admin role (system, org, or domain) to a user",
 		func(in mcpAdminRoleIn) (string, string, any, error) {
-			body := map[string]any{"role": in.Role, "scope_id": in.ScopeID}
+			body := map[string]any{"role": in.Role, "scopeID": in.ScopeID}
 			return http.MethodPost, "/admin/users/" + pathEscape(in.Email) + "/roles", body, nil
 		})
 	apiCallTool(s, srv, sess, tierSystemWrite, true, "revoke_admin", "Revoke an admin role from a user",
 		func(in mcpAdminRoleIn) (string, string, any, error) {
-			path := fmt.Sprintf("/admin/users/%s/roles?role=%s&scope_id=%d", pathEscape(in.Email), pathEscape(in.Role), in.ScopeID)
-			return http.MethodDelete, path, nil, nil
+			body := map[string]any{"role": in.Role, "scopeID": in.ScopeID}
+			return http.MethodDelete, "/admin/users/" + pathEscape(in.Email) + "/roles", body, nil
 		})
 	apiCallTool(s, srv, sess, tierDomainRead, false, "list_fetchmail", "List external fetchmail accounts for a user",
 		func(in mcpUserIn) (string, string, any, error) {
@@ -550,10 +563,67 @@ func (s *Server) registerUserSessionsRolesFetchTools(srv *mcp.Server, sess mcpSe
 		})
 	apiCallTool(s, srv, sess, tierDomainWrite, true, "add_fetchmail", "Add an external fetchmail poll configuration",
 		func(in mcpAddFetchmailIn) (string, string, any, error) {
-			return http.MethodPost, "/admin/users/" + pathEscape(in.Email) + "/fetchmail", in, nil
+			return http.MethodPost, "/admin/users/" + pathEscape(in.Email) + "/fetchmail", fetchmailPayload(in), nil
 		})
 	apiCallTool(s, srv, sess, tierDomainWrite, true, "delete_fetchmail", "Delete a fetchmail configuration by ID",
 		func(in mcpDeleteFetchmailIn) (string, string, any, error) {
 			return http.MethodDelete, fmt.Sprintf("/admin/users/%s/fetchmail/%d", pathEscape(in.Email), in.ID), nil, nil
 		})
+}
+
+func quotaPayloadKB(in mcpSetQuotaIn) map[string]any {
+	body := map[string]any{}
+	if in.StorageMB != nil {
+		body["storageKB"] = *in.StorageMB * 1024
+	}
+	if in.SendMB != nil {
+		body["sendKB"] = *in.SendMB * 1024
+	}
+	if in.ReceiveMB != nil {
+		body["receiveKB"] = *in.ReceiveMB * 1024
+	}
+	return body
+}
+
+func oofPayload(in mcpSetOOFIn) map[string]any {
+	return map[string]any{
+		"enabled":         in.Enabled,
+		"internalSubject": in.InternalSubject,
+		"internalReply":   in.InternalReply,
+		"externalEnabled": in.ExternalEnabled,
+		"externalSubject": in.ExternalSubject,
+		"externalReply":   in.ExternalReply,
+		"start":           parseOOFTimeUnix(in.Start),
+		"end":             parseOOFTimeUnix(in.End),
+	}
+}
+
+func parseOOFTimeUnix(raw string) int64 {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return 0
+	}
+	if n, err := strconv.ParseInt(trimmed, 10, 64); err == nil {
+		return n
+	}
+	if t, err := time.Parse(time.RFC3339, trimmed); err == nil {
+		return t.Unix()
+	}
+	return 0
+}
+
+func fetchmailPayload(in mcpAddFetchmailIn) map[string]any {
+	return map[string]any{
+		"srcServer":   in.SrcServer,
+		"srcPort":     in.SrcPort,
+		"srcUser":     in.SrcUser,
+		"srcPassword": in.SrcPass,
+		"protocol":    in.Protocol,
+		"srcFolder":   in.SrcFolder,
+		"fetchall":    in.FetchAll,
+		"keep":        in.Keep,
+		"useSSL":      in.UseSSL,
+		"sslVerify":   in.SSLVerify,
+		"active":      in.Active,
+	}
 }

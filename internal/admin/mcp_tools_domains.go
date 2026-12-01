@@ -136,13 +136,23 @@ func (s *Server) registerDomainCoreTools(srv *mcp.Server, sess mcpSession) {
 		})
 	apiCallTool(s, srv, sess, tierSystemWrite, true, "create_domain", "Create a new served domain",
 		func(in mcpCreateDomainIn) (string, string, any, error) {
-			body := map[string]any{"domain": in.Domain, "maxUser": in.MaxUsers}
+			body := map[string]any{"name": in.Domain, "maxUser": in.MaxUsers}
 			return http.MethodPost, "/admin/domains", body, nil
 		})
 	apiCallTool(s, srv, sess, tierSystemWrite, true, "update_domain", "Update domain settings",
 		func(in mcpUpdateDomainIn) (string, string, any, error) {
 			id, err := s.resolveDomainID(in.Domain)
-			return http.MethodPut, "/admin/domains/" + id, in, err
+			body := map[string]any{
+				"status":         in.Status,
+				"maxUser":        in.MaxUsers,
+				"title":          in.Title,
+				"address":        in.Address,
+				"adminName":      in.AdminName,
+				"tel":            in.Tel,
+				"plusAddressing": in.PlusAddressing,
+				"mtaSTSEnabled":  in.MTASTSEnabled,
+			}
+			return http.MethodPut, "/admin/domains/" + id, body, err
 		})
 	apiCallTool(s, srv, sess, tierPurge, true, "delete_domain", "Delete or purge a domain",
 		func(in mcpDeleteDomainIn) (string, string, any, error) {
