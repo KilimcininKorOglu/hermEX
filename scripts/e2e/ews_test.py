@@ -206,9 +206,37 @@ def test_folder_lifecycle(cfg: EWSConfig) -> None:
     st, body = ews_call(cfg, update_folder)
     record("EWS_UpdateFolder", st == 200 and has_success(body), f"status={st}")
 
+    mark_read = (
+        "<m:MarkAllItemsAsRead><m:ReadFlag>true</m:ReadFlag>"
+        f'<m:FolderIds><t:FolderId Id="{folder_id}"/></m:FolderIds></m:MarkAllItemsAsRead>'
+    )
+    st, body = ews_call(cfg, mark_read)
+    record("EWS_MarkAllItemsAsRead", st == 200 and has_success(body), f"status={st}")
+    test_folder_copy_move_delete(cfg, folder_id)
+
+
+def test_folder_copy_move_delete(cfg: EWSConfig, folder_id: str) -> None:
+    copy_folder = (
+        '<m:CopyFolder><m:ToFolderId><t:DistinguishedFolderId Id="deleteditems"/></m:ToFolderId>'
+        f'<m:FolderIds><t:FolderId Id="{folder_id}"/></m:FolderIds></m:CopyFolder>'
+    )
+    st, body = ews_call(cfg, copy_folder)
+    copied_fid = find_attr(body, "FolderId", "Id")
+    record("EWS_CopyFolder", st == 200 and has_success(body) and bool(copied_fid), f"status={st}")
+    if copied_fid:
+        ews_call(cfg, f'<m:DeleteFolder DeleteType="HardDelete"><m:FolderIds><t:FolderId Id="{copied_fid}"/></m:FolderIds></m:DeleteFolder>')
+
+    move_folder = (
+        '<m:MoveFolder><m:ToFolderId><t:DistinguishedFolderId Id="deleteditems"/></m:ToFolderId>'
+        f'<m:FolderIds><t:FolderId Id="{folder_id}"/></m:FolderIds></m:MoveFolder>'
+    )
+    st, body = ews_call(cfg, move_folder)
+    moved_fid = find_attr(body, "FolderId", "Id") or folder_id
+    record("EWS_MoveFolder", st == 200 and has_success(body), f"status={st}")
+
     empty_folder = (
         '<m:EmptyFolder DeleteType="HardDelete" DeleteSubFolders="false">'
-        f'<m:FolderIds><t:FolderId Id="{folder_id}"/></m:FolderIds>'
+        f'<m:FolderIds><t:FolderId Id="{moved_fid}"/></m:FolderIds>'
         "</m:EmptyFolder>"
     )
     st, body = ews_call(cfg, empty_folder)
@@ -216,7 +244,7 @@ def test_folder_lifecycle(cfg: EWSConfig) -> None:
 
     del_folder = (
         '<m:DeleteFolder DeleteType="HardDelete">'
-        f'<m:FolderIds><t:FolderId Id="{folder_id}"/></m:FolderIds>'
+        f'<m:FolderIds><t:FolderId Id="{moved_fid}"/></m:FolderIds>'
         "</m:DeleteFolder>"
     )
     st, body = ews_call(cfg, del_folder)
@@ -232,7 +260,7 @@ def delete_ews_items(cfg: EWSConfig, item_ids: list[str], label: str) -> None:
     record(label, st == 200 and has_success(body), f"status={st} count={len(item_ids)}")
 
 
-def test_copy_item(cfg: EWSConfig, item_id: str, created_ids: list[str]) -> None:
+def test_copy_move_junk_convert(cfg: EWSConfig, item_id: str, created_ids: list[str]) -> None:
     copy_item = (
         '<m:CopyItem><m:ToFolderId><t:DistinguishedFolderId Id="drafts"/></m:ToFolderId>'
         f'<m:ItemIds><t:ItemId Id="{item_id}"/></m:ItemIds></m:CopyItem>'
@@ -240,8 +268,30 @@ def test_copy_item(cfg: EWSConfig, item_id: str, created_ids: list[str]) -> None
     st, body = ews_call(cfg, copy_item)
     copied_id = find_attr(body, "ItemId", "Id")
     record("EWS_CopyItem", st == 200 and has_success(body) and bool(copied_id), f"status={st}")
-    if copied_id and copied_id != item_id:
-        created_ids.append(copied_id)
+    if not copied_id:
+        return
+
+    junk_req = f'<m:MarkAsJunk IsJunk="false" MoveItem="false"><m:ItemIds><t:ItemId Id="{copied_id}"/></m:ItemIds></m:MarkAsJunk>'
+    st, body = ews_call(cfg, junk_req)
+    record("EWS_MarkAsJunk", st == 200 and has_success(body), f"status={st}")
+
+    conv_req = (
+        '<m:ConvertId DestinationFormat="EwsId"><m:SourceIds>'
+        f'<t:AlternateId Format="EwsId" Id="{copied_id}" Mailbox="{cfg.user}"/>'
+        "</m:SourceIds></m:ConvertId>"
+    )
+    st, body = ews_call(cfg, conv_req)
+    record("EWS_ConvertId", st == 200 and has_success(body), f"status={st}")
+
+    move_item = (
+        '<m:MoveItem><m:ToFolderId><t:DistinguishedFolderId Id="deleteditems"/></m:ToFolderId>'
+        f'<m:ItemIds><t:ItemId Id="{copied_id}"/></m:ItemIds></m:MoveItem>'
+    )
+    st, body = ews_call(cfg, move_item)
+    moved_id = find_attr(body, "ItemId", "Id") or copied_id
+    record("EWS_MoveItem", st == 200 and has_success(body), f"status={st}")
+    if moved_id != item_id:
+        created_ids.append(moved_id)
 
 
 def test_item_and_attachment_lifecycle(cfg: EWSConfig) -> None:
@@ -294,7 +344,7 @@ def test_item_and_attachment_lifecycle(cfg: EWSConfig) -> None:
             item_id = updated_id
             created_ids[0] = item_id
 
-        test_copy_item(cfg, item_id, created_ids)
+        test_copy_move_junk_convert(cfg, item_id, created_ids)
         test_attachments(cfg, item_id)
     finally:
         delete_ews_items(cfg, created_ids, "EWS_DeleteItem")
@@ -412,6 +462,32 @@ def test_sync_and_directory_ops(cfg: EWSConfig) -> None:
 
     st, body = ews_call(cfg, f"<m:GetUserPhoto><m:Email>{cfg.user}</m:Email><m:SizeRequested>HR48x48</m:SizeRequested></m:GetUserPhoto>")
     record("EWS_GetUserPhoto", st == 200 and (b"NoError" in body or b"ErrorItemNotFound" in body), f"status={st}")
+
+    test_extra_ews_ops(cfg)
+
+
+def test_extra_ews_ops(cfg: EWSConfig) -> None:
+    domain = cfg.user.split("@", 1)[1] if "@" in cfg.user else "localhost"
+    strict_ops: list[tuple[str, str]] = [
+        ("EWS_UpdateInboxRules", "<m:UpdateInboxRules><m:Operations/></m:UpdateInboxRules>"),
+        ("EWS_AddDelegate", f"<m:AddDelegate><m:Mailbox><t:EmailAddress>{cfg.user}</t:EmailAddress></m:Mailbox><m:DelegateUsers/></m:AddDelegate>"),
+        ("EWS_UpdateDelegate", f"<m:UpdateDelegate><m:Mailbox><t:EmailAddress>{cfg.user}</t:EmailAddress></m:Mailbox><m:DelegateUsers/></m:UpdateDelegate>"),
+        ("EWS_RemoveDelegate", f"<m:RemoveDelegate><m:Mailbox><t:EmailAddress>{cfg.user}</t:EmailAddress></m:Mailbox><m:UserIds/></m:RemoveDelegate>"),
+        ("EWS_GetConversationItems", "<m:GetConversationItems><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape></m:ItemShape><m:Conversations/></m:GetConversationItems>"),
+        ("EWS_ApplyConversationAction", "<m:ApplyConversationAction><m:ConversationActions/></m:ApplyConversationAction>"),
+        ("EWS_SendItem", '<m:SendItem SaveItemToFolder="false"><m:ItemIds/></m:SendItem>'),
+    ]
+    for name, xml_body in strict_ops:
+        st, body = ews_call(cfg, xml_body)
+        record(name, st == 200 and parse_xml(body) is not None and not has_error(body), f"status={st}")
+
+    lookup_ops: list[tuple[str, str]] = [
+        ("EWS_ExpandDL", f"<m:ExpandDL><m:Mailbox><t:EmailAddress>{cfg.user}</t:EmailAddress></m:Mailbox></m:ExpandDL>"),
+        ("EWS_GetRooms", f"<m:GetRooms><m:RoomList><t:EmailAddress>rooms@{domain}</t:EmailAddress></m:RoomList></m:GetRooms>"),
+    ]
+    for name, xml_body in lookup_ops:
+        st, body = ews_call(cfg, xml_body)
+        record(name, st == 200 and parse_xml(body) is not None, f"status={st}")
 
 
 def test_negative_cases(cfg: EWSConfig) -> None:
