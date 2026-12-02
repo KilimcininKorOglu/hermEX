@@ -8,6 +8,7 @@ import (
 
 func TestSystemExtraCommandsRegistered(t *testing.T) {
 	expected := []string{
+		"show-system-settings",
 		"set-default-syncpolicy", "set-defaults", "set-fetch-policy", "set-log-spill",
 		"set-spam-retention", "set-mail-report-retention", "set-dmarc-sending",
 		"show-mail-report", "list-health-targets", "delete-health-target",
@@ -47,5 +48,36 @@ func TestParseSizeLimitFlags(t *testing.T) {
 	}
 	if err := parseSizeLimitFlag("--smtp-line-bytes=1024", &sl); err != nil || sl.SMTPCommandLineBytes != 1024 {
 		t.Errorf("parseSizeLimitFlag line failed: %v, %d", err, sl.SMTPCommandLineBytes)
+	}
+	if err := parseSizeLimitFlag("--imap-literal-mb=0", &sl); err != nil || sl.IMAPLiteralBytes != 0 {
+		t.Errorf("parseSizeLimitFlag reset to 0 failed: %v, %d", err, sl.IMAPLiteralBytes)
+	}
+	if err := parseSizeLimitFlag("--imap-literal-mb=-1", &sl); err == nil {
+		t.Error("parseSizeLimitFlag should fail on negative MB")
+	}
+}
+
+func TestValidateDigestSettingsAndDefaultAliases(t *testing.T) {
+	if err := validateDigestSettings(directory.DigestSettings{Enabled: true, IntervalHours: 24, BaseURL: "https://mail.example.com"}); err != nil {
+		t.Fatalf("valid digest settings failed: %v", err)
+	}
+	for _, bad := range []directory.DigestSettings{
+		{Enabled: true, IntervalHours: 24, BaseURL: ""},
+		{Enabled: true, IntervalHours: 24, BaseURL: "ftp://mail.example.com"},
+		{Enabled: false, IntervalHours: 0, BaseURL: ""},
+	} {
+		if err := validateDigestSettings(bad); err == nil {
+			t.Errorf("validateDigestSettings(%+v) should fail", bad)
+		}
+	}
+
+	var cd directory.CreateDefaults
+	for _, arg := range []string{"--storage-mb=20", "--receive-mb=5", "--send-mb=10"} {
+		if err := parseGlobalDefaultFlag(arg, &cd); err != nil {
+			t.Fatalf("parseGlobalDefaultFlag(%q) failed: %v", arg, err)
+		}
+	}
+	if *cd.User.StorageKB != 20*1024 || *cd.User.ReceiveKB != 5*1024 || *cd.User.SendKB != 10*1024 {
+		t.Errorf("quota aliases = (%d, %d, %d)", *cd.User.StorageKB, *cd.User.ReceiveKB, *cd.User.SendKB)
 	}
 }

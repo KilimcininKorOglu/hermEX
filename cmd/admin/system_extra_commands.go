@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -15,6 +16,12 @@ import (
 )
 
 var systemExtraCommands = []command{
+	{
+		name:    "show-system-settings",
+		note:    "show all global system settings as JSON",
+		minArgs: 0, maxArgs: 0,
+		run: runShowSystemSettings,
+	},
 	{
 		name:    "set-default-syncpolicy",
 		args:    "[policy-json]",
@@ -136,6 +143,91 @@ func init() {
 	commands = append(commands, systemExtraCommands...)
 }
 
+type cliSettingEntry struct {
+	key string
+	fn  func() (any, error)
+}
+
+func optSysSetting[T any](fn func() (T, bool, error)) func() (any, error) {
+	return func() (any, error) {
+		v, found, err := fn()
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"configured": found, "value": v}, nil
+	}
+}
+
+func valSysSetting[T any](fn func() (T, error)) func() (any, error) {
+	return func() (any, error) {
+		return fn()
+	}
+}
+
+func readRedactedGlobalGatewayCLI(dir *directory.SQLDirectory) func() (any, error) {
+	return func() (any, error) {
+		gw, found, err := dir.GetSMTPGateway(directory.GlobalGateway)
+		if err != nil {
+			return nil, err
+		}
+		hasPass := gw.Password != ""
+		gw.Password = ""
+		return map[string]any{"configured": found, "password_set": hasPass, "value": gw}, nil
+	}
+}
+
+func collectCLISystemSettings(dir *directory.SQLDirectory) (map[string]any, error) {
+	entries := []cliSettingEntry{
+		{"antispam", optSysSetting(dir.GetAntispamSettings)},
+		{"greylist_enabled", valSysSetting(dir.GetGreylistEnabled)},
+		{"greylist_timings", optSysSetting(dir.GetGreylistTimings)},
+		{"message_size", optSysSetting(dir.GetMessageSizeSettings)},
+		{"inbound_rate", optSysSetting(dir.GetRateLimitSettings)},
+		{"outbound_rate", optSysSetting(dir.GetOutboundSettings)},
+		{"global_gateway", readRedactedGlobalGatewayCLI(dir)},
+		{"autoreply", optSysSetting(dir.GetAutoReplySettings)},
+		{"relay", optSysSetting(dir.GetRelaySettings)},
+		{"digest", optSysSetting(dir.GetDigestSettings)},
+		{"conn_limits", optSysSetting(dir.GetConnLimitSettings)},
+		{"http_limits", optSysSetting(dir.GetHTTPRateLimitSettings)},
+		{"login_lockout", optSysSetting(dir.GetLoginLockoutSettings)},
+		{"min_password_length", optSysSetting(dir.GetMinPasswordLength)},
+		{"fetch_policy", optSysSetting(dir.GetFetchSettings)},
+		{"size_limits", optSysSetting(dir.GetSizeLimits)},
+		{"log_retention_days", optSysSetting(dir.GetLogRetentionDays)},
+		{"log_spill_limit_mb", valSysSetting(dir.GetLogSpillLimitMB)},
+		{"dumpster_retention", optSysSetting(dir.GetRecoverableSettings)},
+		{"spam_retention", optSysSetting(dir.GetSpamHistorySettings)},
+		{"mail_report_retention", optSysSetting(dir.GetMailReportSettings)},
+		{"dmarc_sending", optSysSetting(dir.GetDMARCReportSettings)},
+		{"default_syncpolicy", valSysSetting(dir.GetDefaultSyncPolicy)},
+		{"create_defaults", optSysSetting(func() (directory.CreateDefaults, bool, error) { return dir.GetCreateDefaults(0) })},
+		{"tls_settings", optSysSetting(dir.GetTLSSettings)},
+		{"mtasts", optSysSetting(dir.GetMTASTSSettings)},
+	}
+	out := make(map[string]any, len(entries))
+	for idx := range entries {
+		v, err := entries[idx].fn()
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", entries[idx].key, err)
+		}
+		out[entries[idx].key] = v
+	}
+	return out, nil
+}
+
+func runShowSystemSettings(c *cmdContext) {
+	out, err := collectCLISystemSettings(c.dir)
+	if err != nil {
+		log.Fatalf("hermex-admin: show-system-settings: %v", err)
+	}
+	raw, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		log.Fatalf("hermex-admin: show-system-settings: %v", err)
+	}
+	outln(string(raw))
+}
+
 func runSetDefaultSyncPolicy(c *cmdContext) {
 	if len(c.args) < 2 {
 		pol, err := c.dir.GetDefaultSyncPolicy()
@@ -217,8 +309,11 @@ func parseGlobalDefaultQuotaFlag(arg string, cd *directory.CreateDefaults) (bool
 		target **int64
 	}{
 		{"--quota=", &cd.User.StorageKB},
+		{"--storage-mb=", &cd.User.StorageKB},
 		{"--receive-quota=", &cd.User.ReceiveKB},
+		{"--receive-mb=", &cd.User.ReceiveKB},
 		{"--send-quota=", &cd.User.SendKB},
+		{"--send-mb=", &cd.User.SendKB},
 	}
 	for idx := range quotas {
 		if val, ok := strings.CutPrefix(arg, quotas[idx].prefix); ok {
@@ -553,6 +648,9 @@ func runSetRelaySettings(c *cmdContext) {
 	if err != nil {
 		log.Fatalf("hermex-admin: set-relay-settings: %v", err)
 	}
+	if !found {
+		st = directory.RelaySettings{BackoffSeconds: 300, MaxAttempts: 10}
+	}
 	if len(c.args) == 1 {
 		outf("relay settings: backoff=%ds max_attempts=%d (configured=%t)\n", st.BackoffSeconds, st.MaxAttempts, found)
 		return
@@ -566,6 +664,22 @@ func runSetRelaySettings(c *cmdContext) {
 		log.Fatalf("hermex-admin: set-relay-settings: %v", err)
 	}
 	outf("relay settings updated: backoff=%ds max_attempts=%d\n", st.BackoffSeconds, st.MaxAttempts)
+}
+
+func validateDigestSettings(st directory.DigestSettings) error {
+	if st.IntervalHours < 1 {
+		return fmt.Errorf("interval must be at least 1 hour")
+	}
+	if st.BaseURL != "" {
+		u, err := url.Parse(st.BaseURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return fmt.Errorf("invalid base-url %q (must be http:// or https://)", st.BaseURL)
+		}
+	}
+	if st.Enabled && st.BaseURL == "" {
+		return fmt.Errorf("base-url is required when digest is enabled")
+	}
+	return nil
 }
 
 func runSetDigestSettings(c *cmdContext) {
@@ -584,6 +698,9 @@ func runSetDigestSettings(c *cmdContext) {
 		if err := parseDigestFlag(c.args[1+idx], &st); err != nil {
 			log.Fatalf("hermex-admin: set-digest-settings: %v", err)
 		}
+	}
+	if err := validateDigestSettings(st); err != nil {
+		log.Fatalf("hermex-admin: set-digest-settings: %v", err)
 	}
 	if err := c.dir.SetDigestSettings(st); err != nil {
 		log.Fatalf("hermex-admin: set-digest-settings: %v", err)
@@ -665,7 +782,7 @@ func parseSizeLimitMBFlag(arg string, sl *directory.SizeLimits) (bool, error) {
 	for idx := range mbFlags {
 		if val, ok := strings.CutPrefix(arg, mbFlags[idx].prefix); ok {
 			n, err := strconv.ParseInt(val, 10, 64)
-			if err != nil || n < 1 {
+			if err != nil || n < 0 {
 				return true, fmt.Errorf("invalid MB value %q", val)
 			}
 			*mbFlags[idx].target = n * 1024 * 1024
@@ -689,7 +806,7 @@ func parseSizeLimitCountFlag(arg string, sl *directory.SizeLimits) error {
 	for idx := range countFlags {
 		if val, ok := strings.CutPrefix(arg, countFlags[idx].prefix); ok {
 			n, err := strconv.ParseInt(val, 10, 64)
-			if err != nil || n < 1 {
+			if err != nil || n < 0 {
 				return fmt.Errorf("invalid numeric value %q", val)
 			}
 			*countFlags[idx].target = n
