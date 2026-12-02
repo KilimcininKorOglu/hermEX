@@ -31,6 +31,7 @@ import (
 	"hermex/internal/ldapsync"
 	"hermex/internal/lifecycle"
 	"hermex/internal/logging"
+	"hermex/internal/mta"
 	"hermex/internal/objectstore"
 	"hermex/internal/relay"
 	"hermex/internal/serve"
@@ -529,6 +530,8 @@ func runServe(c *cmdContext) {
 	srv.SetLogger(logger)           // a failing request records its real error here, not in the response
 	srv.SetLDAPSyncer(ldapVerifier) // enables the Directory Sync trigger
 	srv.SetOperatorHooks(newOperatorHooks(dir, cfg))
+	mta.EnableTransportRules(dir, cfg.ModerationPath, cfg.Hostname, logger)
+	srv.SetModerationExecutor(newModerationExecutor(dir, cfg, logger))
 	// The panel reports the quarantine digest as unable to send without this,
 	// rather than rendering the stored toggle as if it were the whole story.
 	srv.SetDigestSigning(cfg.DigestSecret != "")
@@ -947,8 +950,12 @@ func backupSharedArtifacts(cfg *config.Config, dest string) bool {
 	} else {
 		outf("backed up the relay spool to %s\n", filepath.Join(dest, "relay.sqlite3"))
 	}
-	if err := backupQuarantine(cfg, filepath.Join(dest, "quarantine")); err != nil {
+	if err := backupDirTree(filepath.Join(cfg.DataDir, "quarantine"), filepath.Join(dest, "quarantine")); err != nil {
 		log.Printf("hermex-admin: back up quarantine: %v", err)
+		ok = false
+	}
+	if err := backupDirTree(filepath.Join(cfg.DataDir, "moderation"), filepath.Join(dest, "moderation")); err != nil {
+		log.Printf("hermex-admin: back up moderation: %v", err)
 		ok = false
 	}
 	return ok
@@ -965,10 +972,9 @@ func backupSpool(cfg *config.Config, dest string) error {
 	return sp.Backup(dest)
 }
 
-// backupQuarantine copies the quarantine .eml tree into dest. A missing tree is not
-// an error: a server that has quarantined nothing has no quarantine directory.
-func backupQuarantine(cfg *config.Config, dest string) error {
-	src := filepath.Join(cfg.DataDir, "quarantine")
+// backupDirTree copies an artifact tree (quarantine or moderation) into dest. A
+// missing source tree is ignored because servers without held items omit it.
+func backupDirTree(src, dest string) error {
 	if _, err := os.Stat(src); os.IsNotExist(err) {
 		return nil
 	}

@@ -120,6 +120,7 @@ var cleanStatements = []string{
 	`DELETE FROM tlsrpt_report_policies`, `DELETE FROM tlsrpt_reports`, `DELETE FROM dmarc_failure_reports`,
 	`DELETE FROM mail_report_settings`, `DELETE FROM dmarc_report_settings`, `DELETE FROM av_quarantine`,
 	`DELETE FROM health_targets`, `DELETE FROM password_policy_settings`,
+	`DELETE FROM moderation_queue`, `DELETE FROM transport_rules`, `DELETE FROM moderation_settings`,
 }
 
 // cleanedRowsQuery sums the rows of every table cleanTables empties.
@@ -137,7 +138,8 @@ const cleanedRowsQuery = `SELECT
  (SELECT COUNT(*) FROM conn_limit_settings) + (SELECT COUNT(*) FROM dmarc_report_records) + (SELECT COUNT(*) FROM dmarc_reports) +
  (SELECT COUNT(*) FROM tlsrpt_report_policies) + (SELECT COUNT(*) FROM tlsrpt_reports) + (SELECT COUNT(*) FROM dmarc_failure_reports) +
  (SELECT COUNT(*) FROM mail_report_settings) + (SELECT COUNT(*) FROM dmarc_report_settings) + (SELECT COUNT(*) FROM av_quarantine) +
- (SELECT COUNT(*) FROM health_targets) + (SELECT COUNT(*) FROM password_policy_settings)`
+ (SELECT COUNT(*) FROM health_targets) + (SELECT COUNT(*) FROM password_policy_settings) +
+ (SELECT COUNT(*) FROM moderation_queue) + (SELECT COUNT(*) FROM transport_rules) + (SELECT COUNT(*) FROM moderation_settings)`
 
 // TestForwardDirective covers the forwards model: a directive set on a user is read
 // back, an alias to that user resolves to the same directive (canonical keying, mail

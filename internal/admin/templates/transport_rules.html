@@ -1,0 +1,81 @@
+{{define "transport_rules.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "transportRules.title"}}</h1><p class="page-desc">{{t "transportRules.desc"}}</p></div></header>
+{{if .Error}}<p class="error">{{t .Error}}</p>{{end}}
+<section class="card">
+{{template "card-head" (dict "Icon" "filter" "Title" "transportRules.rulesTitle" "Desc" "transportRules.rulesDesc")}}
+{{template "transport-rules-panel" .}}
+</section>
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "transport-rules-panel"}}<div id="transport-rules-panel">
+{{template "notice" .Notice}}
+<table class="grid">
+<thead><tr><th>{{t "transportRules.colPriority"}}</th><th>{{t "transportRules.colName"}}</th><th>{{t "transportRules.colScope"}}</th><th>{{t "transportRules.colDirection"}}</th><th>{{t "transportRules.colAction"}}</th><th>{{t "transportRules.colStatus"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Rules}}<tr>
+<td>{{.Priority}}</td>
+<td>{{.Name}}{{if .StopProcessing}} <span class="badge">{{t "transportRules.stopBadge"}}</span>{{end}}</td>
+<td><code>{{.ScopeLabel}}</code></td>
+<td><span class="badge">{{.Direction}}</span></td>
+<td><code>{{.Summary}}</code></td>
+<td>{{if .Enabled}}<span class="status status-ok">{{t "transportRules.enabled"}}</span>{{else}}<span class="status status-off">{{t "transportRules.disabled"}}</span>{{end}}</td>
+<td class="actions">
+{{if .Editable}}
+<form hx-post="/admin/ui/transport-rules/{{.ID}}/toggle" hx-target="#transport-rules-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="secondary">{{if .Enabled}}{{t "transportRules.disable"}}{{else}}{{t "transportRules.enable"}}{{end}}</button></form>
+<form hx-post="/admin/ui/transport-rules/{{.ID}}/delete" hx-target="#transport-rules-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="secondary danger">{{t "transportRules.delete"}}</button></form>
+{{end}}
+</td>
+</tr>
+{{else}}<tr><td colspan="7" class="empty">{{t "transportRules.none"}}</td></tr>{{end}}
+</tbody>
+</table>
+
+{{if .CanCreate}}
+<form class="create-form" hx-post="/admin/ui/transport-rules" hx-target="#transport-rules-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "transportRules.colName"}} <input type="text" name="name" required></label>
+<label>{{t "transportRules.colScope"}}
+<select name="scope">
+{{range .ScopeOptions}}<option value="{{.Value}}">{{.Label}}</option>{{end}}
+</select></label>
+<label>{{t "transportRules.colPriority"}} <input type="number" name="priority" value="100"></label>
+<label>{{t "transportRules.colDirection"}}
+<select name="direction">
+<option value="any">{{t "transportRules.dirAny"}}</option>
+<option value="inbound">{{t "transportRules.dirInbound"}}</option>
+<option value="outbound">{{t "transportRules.dirOutbound"}}</option>
+<option value="internal">{{t "transportRules.dirInternal"}}</option>
+</select></label>
+<label>{{t "transportRules.senders"}} <input type="text" name="senders" placeholder="user@example.com"></label>
+<label>{{t "transportRules.senderDomains"}} <input type="text" name="sender_domains" placeholder="example.com"></label>
+<label>{{t "transportRules.recipients"}} <input type="text" name="recipients" placeholder="user@example.com"></label>
+<label>{{t "transportRules.recipientDomains"}} <input type="text" name="recipient_domains" placeholder="example.com"></label>
+<label>{{t "transportRules.subjectContains"}} <input type="text" name="subject_contains"></label>
+<label>{{t "transportRules.subjectRegex"}} <input type="text" name="subject_regex"></label>
+<label>{{t "transportRules.bodyRegex"}} <input type="text" name="body_regex"></label>
+<label>{{t "transportRules.attachmentExtensions"}} <input type="text" name="attachment_extensions" placeholder="exe,zip"></label>
+<label>{{t "transportRules.colAction"}}
+<select name="action_kind">
+<option value="block">{{t "transportRules.actionBlock"}}</option>
+<option value="drop">{{t "transportRules.actionDrop"}}</option>
+<option value="moderate">{{t "transportRules.actionModerate"}}</option>
+<option value="redirect">{{t "transportRules.actionRedirect"}}</option>
+<option value="bcc">{{t "transportRules.actionBcc"}}</option>
+<option value="add_header">{{t "transportRules.actionAddHeader"}}</option>
+</select></label>
+<label>{{t "transportRules.rejectReason"}} <input type="text" name="reject_reason"></label>
+<label>{{t "transportRules.targets"}} <input type="text" name="targets" placeholder="target@example.com"></label>
+<label>{{t "transportRules.moderators"}} <input type="text" name="moderators" placeholder="mod@example.com"></label>
+<label>{{t "transportRules.headerName"}} <input type="text" name="header_name" placeholder="X-Custom-Tag"></label>
+<label>{{t "transportRules.headerValue"}} <input type="text" name="header_value"></label>
+<label><input type="checkbox" name="stop_processing"> {{t "transportRules.stopProcessing"}}</label>
+<button type="submit">{{t "transportRules.addRule"}}</button>
+</form>
+{{end}}
+</div>{{end}}

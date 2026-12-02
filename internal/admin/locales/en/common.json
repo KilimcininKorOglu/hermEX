@@ -47,6 +47,8 @@
     "quarantine": "Quarantine",
     "spamHistory": "Spam History",
     "senderAccess": "Sender allow/block",
+    "transportRules": "Transport rules",
+    "moderation": "Moderation queue",
     "reports": "Reports",
     "devicesPolicy": "Devices and policy",
     "mobileDevices": "Mobile devices",

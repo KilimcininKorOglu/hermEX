@@ -122,6 +122,10 @@ func (s *Server) handleMailSend(w http.ResponseWriter, r *http.Request) {
 
 	_, keepOwnCopy, err := mta.SendAndRelay(s.accounts, s.spool, c.Email, recipients, raw, time.Now())
 	if err != nil {
+		if trErr, ok := errors.AsType[*mta.TransportRuleRejectedError](err); ok {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": trErr.Error()})
+			return
+		}
 		// Delivery errors carry mailbox filesystem paths and database driver text;
 		// they belong in the log, not in a response to the browser.
 		logError("send-mail", err, logging.Fields{"user": c.Email})
@@ -334,6 +338,10 @@ func (s *Server) handleMailSendRaw(w http.ResponseWriter, r *http.Request) {
 	}
 	_, keepOwnCopy, err := mta.SendAndRelay(s.accounts, s.spool, c.Email, recipients, raw, time.Now())
 	if err != nil {
+		if trErr, ok := errors.AsType[*mta.TransportRuleRejectedError](err); ok {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": trErr.Error()})
+			return
+		}
 		logError("send-raw", err, logging.Fields{"user": c.Email})
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "delivery failed"})
 		return

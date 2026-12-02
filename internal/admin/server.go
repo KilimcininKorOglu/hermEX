@@ -204,6 +204,25 @@ type Directory interface {
 	SetDomainBranding(domain string, b directory.DomainBranding) error
 	GetDomainNameTemplates(domain string) (internal, external string, err error)
 	SetDomainNameTemplates(domain, internal, external string) error
+	ListTransportRules() ([]directory.TransportRule, error)
+	ListTransportRulesForScopes(all bool, orgIDs, domainIDs []int64) ([]directory.TransportRule, error)
+	GetTransportRule(id int64) (directory.TransportRule, bool, error)
+	CreateTransportRule(r directory.TransportRule) (int64, error)
+	UpdateTransportRule(r directory.TransportRule) (bool, error)
+	DeleteTransportRule(id int64) (bool, error)
+	OrgDomainIDs(orgID int64) ([]int64, error)
+	ListModeration(status string, all bool, orgIDs, domainIDs []int64, limit int) ([]directory.ModerationRecord, error)
+	GetModeration(id int64) (directory.ModerationRecord, bool, error)
+	GetModerationSettings() (directory.ModerationSettings, bool, error)
+	SetModerationSettings(directory.ModerationSettings) error
+}
+
+// ModerationExecutor executes moderation approve/reject/preview operations
+// backed by MTA delivery helpers wired by cmd/admin.
+type ModerationExecutor interface {
+	Approve(id int64, actor, reason string) error
+	Reject(id int64, actor, reason string) error
+	Preview(id int64) (string, error)
 }
 
 // LDAPSyncer downsyncs an organization's directory accounts. It is optional,
@@ -225,6 +244,7 @@ type Paths interface {
 	RelaySpoolPath() string
 	AntispamModelPath() string
 	AntispamRulesPath() string
+	ModerationPath(id int64) string
 	ServerHostname() string
 }
 
@@ -267,9 +287,10 @@ type Server struct {
 	// logger records the internal error behind a sanitized client response. A nil
 	// logger drops the event (Logger.Emit is nil-safe), so the panel still serves
 	// without one; only the diagnosis is lost.
-	logger *logging.Logger
-	apiMux *http.ServeMux
-	ops    OperatorHooks
+	logger  *logging.Logger
+	apiMux  *http.ServeMux
+	ops     OperatorHooks
+	modExec ModerationExecutor
 }
 
 // SetLogger attaches the central logger, so a failing request records its real
@@ -306,6 +327,10 @@ func (s *Server) SetLDAPSyncer(syncer LDAPSyncer) { s.syncer = syncer }
 
 // SetOperatorHooks attaches store/maintenance callbacks used by operator MCP tools.
 func (s *Server) SetOperatorHooks(h OperatorHooks) { s.ops = h }
+
+// SetModerationExecutor attaches the moderation decision executor used by the
+// admin panel, API, and MCP tools.
+func (s *Server) SetModerationExecutor(m ModerationExecutor) { s.modExec = m }
 
 // Handler returns the admin HTTP handler.
 func (s *Server) Handler() http.Handler {
@@ -519,6 +544,26 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /admin/ui/sender-access", s.handleUISenderAccess)
 	mux.HandleFunc("POST /admin/ui/sender-access", s.handleUISaveSenderRule)
 	mux.HandleFunc("POST /admin/ui/sender-access/delete", s.handleUIDeleteSenderRule)
+	mux.Handle("GET /admin/transport-rules", s.protect(http.HandlerFunc(s.handleListTransportRules)))
+	mux.Handle("POST /admin/transport-rules", s.protect(http.HandlerFunc(s.handleCreateTransportRule)))
+	mux.Handle("GET /admin/transport-rules/{id}", s.protect(http.HandlerFunc(s.handleGetTransportRule)))
+	mux.Handle("PUT /admin/transport-rules/{id}", s.protect(http.HandlerFunc(s.handleUpdateTransportRule)))
+	mux.Handle("DELETE /admin/transport-rules/{id}", s.protect(http.HandlerFunc(s.handleDeleteTransportRule)))
+	mux.Handle("GET /admin/moderation", s.protect(http.HandlerFunc(s.handleListModeration)))
+	mux.Handle("GET /admin/moderation/settings", s.protect(s.requireSystem(s.handleGetModerationSettings)))
+	mux.Handle("PUT /admin/moderation/settings", s.protect(s.requireSystem(s.handleSetModerationSettings)))
+	mux.Handle("GET /admin/moderation/{id}", s.protect(http.HandlerFunc(s.handleGetModeration)))
+	mux.Handle("POST /admin/moderation/{id}/approve", s.protect(http.HandlerFunc(s.handleApproveModeration)))
+	mux.Handle("POST /admin/moderation/{id}/reject", s.protect(http.HandlerFunc(s.handleRejectModeration)))
+	mux.HandleFunc("GET /admin/ui/transport-rules", s.handleUITransportRules)
+	mux.HandleFunc("POST /admin/ui/transport-rules", s.handleUICreateTransportRule)
+	mux.HandleFunc("POST /admin/ui/transport-rules/{id}/toggle", s.handleUIToggleTransportRule)
+	mux.HandleFunc("POST /admin/ui/transport-rules/{id}/delete", s.handleUIDeleteTransportRule)
+	mux.HandleFunc("GET /admin/ui/moderation", s.handleUIModeration)
+	mux.HandleFunc("GET /admin/ui/moderation/{id}", s.handleUIModerationDetail)
+	mux.HandleFunc("POST /admin/ui/moderation/{id}/approve", s.handleUIApproveModeration)
+	mux.HandleFunc("POST /admin/ui/moderation/{id}/reject", s.handleUIRejectModeration)
+	mux.HandleFunc("POST /admin/ui/moderation/settings", s.handleUISaveModerationSettings)
 	mux.HandleFunc("GET /admin/ui/public-folders", s.handleUIPublicFolders)
 	mux.HandleFunc("GET /admin/ui/public-folders/panel", s.handleUIPublicFoldersPanel)
 	mux.HandleFunc("POST /admin/ui/public-folders/folder", s.handleUICreatePublicFolder)

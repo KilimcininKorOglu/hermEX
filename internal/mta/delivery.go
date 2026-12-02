@@ -583,6 +583,16 @@ func (s *session) Data(r io.Reader) error {
 	if sc.verdict.DMARCSMTPReject {
 		return &smtp.PermError{Message: "5.7.1 message rejected due to DMARC policy"}
 	}
+	if handled, err := s.applySessionTransportRules(sc, received); handled {
+		if err == nil {
+			s.ingestReports(raw, received, sc)
+		}
+		return err
+	}
+	return s.deliverAcceptedSession(raw, sc, received)
+}
+
+func (s *session) deliverAcceptedSession(raw []byte, sc scoring, received time.Time) error {
 	if err := s.deliverTargets(sc, received); err != nil {
 		return err
 	}
@@ -652,17 +662,7 @@ func (s *session) scoreInbound(raw []byte, received time.Time) scoring {
 		Raw: raw, ClientIP: ip, MailFrom: s.from, FromDomain: sc.fromDom,
 	})
 	if s.authservID != "" {
-		ar := antispam.AuthResultsField(s.authservID, sc.verdict, s.from, sc.fromDom)
-		if sc.verdict.DMARC == antispam.AuthPass && sc.fromDom != "" {
-			if br := bimi.Evaluate(context.Background(), net.DefaultResolver, sc.fromDom, true, sc.verdict.DMARCPolicy); br.Location != "" {
-				bimiHdr := "BIMI-Location: " + br.Location + "\r\n"
-				if br.Verified {
-					bimiHdr += "BIMI-Verified: true\r\n"
-				}
-				ar = bimiHdr + ar
-			}
-		}
-		sc.original = append([]byte(ar), stripped...)
+		sc.original = s.prependAuthAndBIMI(sc.verdict, sc.fromDom, stripped)
 	}
 	sc.raw = antispam.Tag(sc.original, sc.verdict)
 	if sc.verdict.Spam {
@@ -677,6 +677,20 @@ func (s *session) scoreInbound(raw []byte, received time.Time) scoring {
 	s.recordVerdict(sc.verdict, ip, reasons, received)
 	s.recordDMARC(sc, ip, received)
 	return sc
+}
+
+func (s *session) prependAuthAndBIMI(verdict antispam.Verdict, fromDom string, stripped []byte) []byte {
+	ar := antispam.AuthResultsField(s.authservID, verdict, s.from, fromDom)
+	if verdict.DMARC == antispam.AuthPass && fromDom != "" {
+		if br := bimi.Evaluate(context.Background(), net.DefaultResolver, fromDom, true, verdict.DMARCPolicy); br.Location != "" {
+			bimiHdr := "BIMI-Location: " + br.Location + "\r\n"
+			if br.Verified {
+				bimiHdr += "BIMI-Verified: true\r\n"
+			}
+			ar = bimiHdr + ar
+		}
+	}
+	return append([]byte(ar), stripped...)
 }
 
 // recordVerdict persists the verdict for the admin Spam History view. It is
@@ -1081,24 +1095,11 @@ func deliverAndRelay(accounts directory.Accounts, spool *relay.Spool, from, enve
 	// The operator's inbound size limit. SMTP refuses an oversized message during
 	// DATA; every other submission path arrives here instead, so the cap is applied
 	// once at the point they all converge on.
-	if err := overSubmissionBounds(raw, len(recipients)); err != nil {
+	if err := checkSubmissionPolicy(accounts, spool, from, recipients, raw); err != nil {
 		return deliverResult{unresolved: recipients}, err
 	}
 	if scanMessage(accounts, avSubmission, from, recipients, raw, received) == avHandled {
 		return deliverResult{}, ErrVirusBlocked
-	}
-	if err := overSendQuota(accounts, from); err != nil {
-		return deliverResult{unresolved: recipients}, err
-	}
-	// Outbound abuse limiting for every client that does not go through SMTP
-	// submission (webmail, EWS, ActiveSync, ROP, DAV scheduling, send-later): the
-	// same per-account external-recipient cap session.Rcpt applies, so a
-	// compromised account is capped whichever protocol it sends through. Nothing is
-	// delivered on refusal, an API send fails whole rather than half.
-	if spool != nil {
-		if err := limitOutbound(accounts, from, recipients); err != nil {
-			return deliverResult{unresolved: recipients}, err
-		}
 	}
 	// A distribution-list recipient expands to its members before delivery; a list
 	// whose posting privilege refuses this sender is reported as undeliverable.
@@ -1110,6 +1111,9 @@ func deliverAndRelay(accounts directory.Accounts, spool *relay.Spool, from, enve
 	// to bounce, never a silent drop.
 	leaves, dests := applyForwards(accounts, leaves)
 	leaves = append(leaves, dests...)
+	if handled, trRes, trErr := applySubmissionTransportRules(accounts, spool, from, envelope, leaves, refused, raw, received); handled {
+		return trRes, trErr
+	}
 	localRaw, relayRaw := outgoingCopies(accounts, from, raw)
 	unresolved, err := Deliver(accounts, envelope, leaves, localRaw, received)
 	if err != nil {
@@ -1123,6 +1127,19 @@ func deliverAndRelay(accounts directory.Accounts, spool *relay.Spool, from, enve
 		unresolved = stuck
 	}
 	return deliverResult{unresolved: append(unresolved, refused...), localRaw: localRaw}, nil
+}
+
+func checkSubmissionPolicy(accounts directory.Accounts, spool *relay.Spool, from string, recipients []string, raw []byte) error {
+	if err := overSubmissionBounds(raw, len(recipients)); err != nil {
+		return err
+	}
+	if err := overSendQuota(accounts, from); err != nil {
+		return err
+	}
+	if spool != nil {
+		return limitOutbound(accounts, from, recipients)
+	}
+	return nil
 }
 
 // outgoingCopies applies the per-tenant outgoing display name: the From display

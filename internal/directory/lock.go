@@ -35,6 +35,9 @@ const (
 	// untouched.
 	LockWebmailSessionPrune = "hermex_webmail_session_prune"
 	LockAdminSessionPrune   = "hermex_admin_session_prune"
+	// LockModerationExpire guards the periodic pass that expires timed-out
+	// pending moderation queue entries and emits their 5.7.1 DSN notices.
+	LockModerationExpire = "hermex_moderation_expire"
 )
 
 // TryLock takes the named advisory lock without waiting and returns a function

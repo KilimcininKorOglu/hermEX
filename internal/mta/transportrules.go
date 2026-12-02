@@ -1,0 +1,434 @@
+package mta
+
+import (
+	"bytes"
+	"fmt"
+	"net/mail"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"hermex/internal/directory"
+	"hermex/internal/logging"
+	"hermex/internal/relay"
+	"hermex/internal/smtp"
+	"hermex/internal/transportrule"
+)
+
+// TransportRuleRejectedError is returned by submission paths when a transport
+// rule blocks every recipient of a message. It implements TerminalDelivery so
+// scheduled-send sweeps drop the message rather than retrying.
+type TransportRuleRejectedError struct {
+	RuleName string
+	Reason   string
+}
+
+func (e *TransportRuleRejectedError) Error() string {
+	if e.Reason != "" {
+		return "5.7.1 " + e.Reason
+	}
+	return fmt.Sprintf("5.7.1 rejected by transport rule %q", e.RuleName)
+}
+
+// TerminalDelivery reports true so send-later drops permanently blocked mail.
+func (*TransportRuleRejectedError) TerminalDelivery() bool { return true }
+
+// Is lets callers match *TransportRuleRejectedError against ErrTransportRuleRejected.
+func (*TransportRuleRejectedError) Is(target error) bool {
+	return target == ErrTransportRuleRejected
+}
+
+// ErrTransportRuleRejected is a sentinel matching *TransportRuleRejectedError.
+var ErrTransportRuleRejected error = &TransportRuleRejectedError{Reason: "rejected by transport rule"}
+
+// TransportRuleDirectory defines the directory operations used by MTA transport
+// rule evaluation and moderation queue management.
+type TransportRuleDirectory interface {
+	ListActiveTransportRules() ([]directory.TransportRule, error)
+	DomainScope(domain string) (domainID, orgID int64, found bool, err error)
+	DomainOrgAdminEmails(domainID int64) ([]string, error)
+	EnqueueModeration(directory.ModerationEntry) (int64, error)
+	GetModerationSettings() (directory.ModerationSettings, bool, error)
+	GetModeration(id int64) (directory.ModerationRecord, bool, error)
+	DecideModeration(id int64, expectedStatus, newStatus, actor, reason string, decidedAt int64) (bool, error)
+	ListExpiredModeration(now int64, limit int) ([]directory.ModerationRecord, error)
+}
+
+type transportRuleConfig struct {
+	dir      TransportRuleDirectory
+	modPath  func(int64) string
+	hostname string
+	logger   *logging.Logger
+}
+
+var trCtx atomic.Pointer[transportRuleConfig]
+
+// EnableTransportRules installs the package-level transport rule engine across
+// mail delivery and submission paths. A nil dir or modPath disables evaluation.
+func EnableTransportRules(dir TransportRuleDirectory, modPath func(int64) string, hostname string, logger *logging.Logger) {
+	if dir == nil || modPath == nil {
+		trCtx.Store(nil)
+		return
+	}
+	trCtx.Store(&transportRuleConfig{
+		dir:      dir,
+		modPath:  modPath,
+		hostname: hostname,
+		logger:   logger,
+	})
+}
+
+type dirDomainResolver struct {
+	dir TransportRuleDirectory
+}
+
+func (r dirDomainResolver) ResolveDomain(domain string) (domainID, orgID int64, isLocal bool, err error) {
+	return r.dir.DomainScope(domain)
+}
+
+func evaluateMessageRules(cfg *transportRuleConfig, sender, authUser string, recipients []string, raw []byte) (transportrule.EvalResult, bool, error) {
+	if cfg == nil || len(recipients) == 0 {
+		return transportrule.EvalResult{}, false, nil
+	}
+	rules, err := cfg.dir.ListActiveTransportRules()
+	if err != nil {
+		logging.SettingsReadFailed(cfg.logger, "mta", "transport_rules", "transport rules skipped", err)
+		return transportrule.EvalResult{}, false, nil
+	}
+	if len(rules) == 0 {
+		return transportrule.EvalResult{}, false, nil
+	}
+	msg := transportrule.Extract(raw, transportrule.RulesNeedBody(rules))
+	res, err := transportrule.Evaluate(rules, transportrule.EvalInput{
+		Sender:     sender,
+		Recipients: recipients,
+		AuthUser:   authUser,
+		Msg:        msg,
+		Resolver:   dirDomainResolver{dir: cfg.dir},
+	})
+	if err != nil {
+		logging.SettingsReadFailed(cfg.logger, "mta", "transport_rules_eval", "transport rule evaluation failed, failing open", err)
+		return transportrule.EvalResult{}, false, nil
+	}
+	return res, true, nil
+}
+
+func prepareDeliveryRaw(baseRaw []byte, item transportrule.DeliveryItem) []byte {
+	out := baseRaw
+	if len(item.AddHeaders) > 0 {
+		out = transportrule.ApplyHeaders(out, item.AddHeaders)
+	}
+	if item.IsRedirect || item.IsBCC {
+		out = transportrule.StampLoopHeader(out, item.Target)
+	}
+	return out
+}
+
+// ApplyFetchedTransportRules enforces inbound transport rules on mail retrieved
+// by fetchmail. It returns the possibly header-modified message and handled=true
+// when fetchmail must skip local INBOX delivery (blocked, dropped, moderated, or
+// solely redirected away).
+func ApplyFetchedTransportRules(accounts directory.Accounts, mailbox string, raw []byte, when time.Time) ([]byte, bool) {
+	cfg := trCtx.Load()
+	if cfg == nil {
+		return raw, false
+	}
+	cleanRaw := transportrule.StripInternalHeaders(raw)
+	sender := fetchedHeaderFrom(cleanRaw)
+	res, active, err := evaluateMessageRules(cfg, sender, "", []string{mailbox}, cleanRaw)
+	if err != nil || !active {
+		return cleanRaw, false
+	}
+	if len(res.Blocked) > 0 {
+		logRuleAction(cfg.logger, "trule.blocked", sender, mailbox, res.Blocked[0].RuleName)
+		return cleanRaw, true
+	}
+	if len(res.Dropped) > 0 {
+		logRuleAction(cfg.logger, "trule.dropped", sender, mailbox, res.Dropped[0].RuleName)
+		return cleanRaw, true
+	}
+	if len(res.Moderated) > 0 {
+		if mErr := holdModerationBatches(cfg, accounts, nil, "", "", cleanRaw, res.Moderated, when); mErr != nil {
+			logPassFailure("trule-fetch-moderate", mailbox, nil, mErr)
+			return cleanRaw, false
+		}
+		return cleanRaw, true
+	}
+	return dispatchFetchedDeliveries(accounts, mailbox, cleanRaw, res.Deliveries, when)
+}
+
+func dispatchFetchedDeliveries(accounts directory.Accounts, mailbox string, raw []byte, items []transportrule.DeliveryItem, when time.Time) ([]byte, bool) {
+	kept := raw
+	keepLocal := false
+	for i := range items {
+		item := items[i]
+		itemRaw := prepareDeliveryRaw(raw, item)
+		if strings.EqualFold(item.Target, mailbox) && !item.IsRedirect && !item.IsBCC {
+			kept = itemRaw
+			keepLocal = true
+			continue
+		}
+		if mboxPath, isLocal := accounts.Resolve(item.Target); isLocal && mboxPath != "" {
+			if unres, dErr := DeliverRetrieved(accounts, item.Target, itemRaw, when); dErr != nil || len(unres) > 0 {
+				logPassFailure("trule-fetch-deliver", item.Target, logging.Fields{"unresolved": len(unres)}, dErr)
+			}
+		}
+	}
+	return kept, !keepLocal
+}
+
+func fetchedHeaderFrom(raw []byte) string {
+	msg, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		return ""
+	}
+	addr, err := mail.ParseAddress(msg.Header.Get("From"))
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(addr.Address))
+}
+
+type sessionRcptMeta struct {
+	localPath string
+	catchAll  bool
+	notify    string
+	orcpt     string
+	fwdDomain string
+}
+
+func (s *session) collectSessionRecipients() ([]string, map[string]sessionRcptMeta) {
+	meta := make(map[string]sessionRcptMeta)
+	var list []string
+	add := func(addr string, m sessionRcptMeta) {
+		low := strings.ToLower(strings.TrimSpace(addr))
+		if low == "" {
+			return
+		}
+		if prev, exists := meta[low]; !exists || prev.localPath == "" {
+			meta[low] = m
+			if !exists {
+				list = append(list, low)
+			}
+		}
+	}
+	for i := range s.targets {
+		t := s.targets[i]
+		add(t.addr, sessionRcptMeta{localPath: t.path, catchAll: t.catchAll})
+	}
+	for i := range s.relayTargets {
+		r := s.relayTargets[i]
+		add(r.Addr, sessionRcptMeta{notify: r.Notify, orcpt: r.ORCPT})
+	}
+	for i := range s.forwards {
+		fg := s.forwards[i]
+		for j := range fg.rcpts {
+			r := fg.rcpts[j]
+			add(r.Addr, sessionRcptMeta{notify: r.Notify, orcpt: r.ORCPT, fwdDomain: fg.domain})
+		}
+	}
+	return list, meta
+}
+
+func (s *session) applySessionTransportRules(sc scoring, received time.Time) (bool, error) {
+	cfg := trCtx.Load()
+	if cfg == nil {
+		return false, nil
+	}
+	if s.authUser == "" {
+		sc.raw = transportrule.StripInternalHeaders(sc.raw)
+		sc.original = transportrule.StripInternalHeaders(sc.original)
+	}
+	rcpts, meta := s.collectSessionRecipients()
+	res, active, err := evaluateMessageRules(cfg, s.from, s.authUser, rcpts, sc.original)
+	if err != nil || !active {
+		return false, nil
+	}
+	if allBlockedResult(res) {
+		logRuleAction(cfg.logger, "trule.blocked", s.from, res.Blocked[0].Recipient, res.Blocked[0].RuleName)
+		return true, &smtp.PermError{Message: "5.7.1 " + res.Blocked[0].Reason}
+	}
+	if err := holdModerationBatches(cfg, s.accounts, s.spool, s.from, s.authUser, sc.original, res.Moderated, received); err != nil {
+		return true, &smtp.TempError{Message: "4.3.0 temporary moderation failure, please retry later"}
+	}
+	s.emitSessionPartialBlockDSNs(cfg, meta, res.Blocked, received)
+	if err := s.deliverSessionRuleItems(sc, meta, res.Deliveries, received); err != nil {
+		return true, err
+	}
+	logDroppedRecipients(cfg.logger, s.from, res.Dropped)
+	return true, nil
+}
+
+func allBlockedResult(res transportrule.EvalResult) bool {
+	return len(res.Deliveries) == 0 && len(res.Moderated) == 0 && len(res.Dropped) == 0 && len(res.Blocked) > 0
+}
+
+func (s *session) emitSessionPartialBlockDSNs(cfg *transportRuleConfig, meta map[string]sessionRcptMeta, blocked []transportrule.BlockedItem, when time.Time) {
+	if s.from == "" {
+		return
+	}
+	for i := range blocked {
+		b := blocked[i]
+		logRuleAction(cfg.logger, "trule.blocked", s.from, b.Recipient, b.RuleName)
+		m := meta[strings.ToLower(b.Recipient)]
+		if !NotifyFailureWanted(m.notify) {
+			continue
+		}
+		emitPolicyRejectDSN(s.accounts, s.spool, cfg.hostname, s.from, b.Recipient, "5.7.1 "+b.Reason, when)
+	}
+}
+
+func (s *session) deliverSessionRuleItems(sc scoring, meta map[string]sessionRcptMeta, items []transportrule.DeliveryItem, received time.Time) error {
+	for i := range items {
+		if err := s.deliverOneSessionRuleItem(sc, meta, items[i], received); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *session) deliverOneSessionRuleItem(sc scoring, meta map[string]sessionRcptMeta, item transportrule.DeliveryItem, received time.Time) error {
+	m := meta[strings.ToLower(item.OrigRecipient)]
+	if path, isLocal := s.accounts.Resolve(item.Target); isLocal {
+		base, folder := s.sessionLocalCopy(item, m, path, sc)
+		itemRaw := markDeliveryHeaders(target{addr: item.Target, catchAll: m.catchAll && !item.IsRedirect && !item.IsBCC}, prepareDeliveryRaw(base, item))
+		if err := deliver(s.accounts, s.from, item.Target, path, itemRaw, received, folder); err != nil {
+			s.logDeliveryFailure(target{addr: item.Target, path: path}, err)
+			return &smtp.TempError{Message: "4.3.0 could not deliver the message, please retry later"}
+		}
+		return nil
+	}
+	return s.spoolSessionExternalRuleItem(sc, m, item, received)
+}
+
+func (s *session) sessionLocalCopy(item transportrule.DeliveryItem, m sessionRcptMeta, path string, sc scoring) ([]byte, int64) {
+	if !item.IsRedirect && !item.IsBCC {
+		return s.recipientFiling(target{addr: item.Target, path: path, catchAll: m.catchAll}, sc)
+	}
+	return sc.raw, sc.folder
+}
+
+func (s *session) spoolSessionExternalRuleItem(sc scoring, m sessionRcptMeta, item transportrule.DeliveryItem, received time.Time) error {
+	if s.spool == nil {
+		return nil
+	}
+	itemRaw := prepareDeliveryRaw(sc.original, item)
+	rcpt := relay.DSNRecipient{Addr: item.Target, Notify: m.notify, ORCPT: m.orcpt}
+	if s.authUser != "" {
+		return s.spool.EnqueueDSN(s.from, s.ret, s.envid, []relay.DSNRecipient{rcpt}, itemRaw, received)
+	}
+	fwdDom := m.fwdDomain
+	if fwdDom == "" {
+		fwdDom = domainPart(item.OrigRecipient)
+	}
+	from := s.forwarding.ReversePath(s.from, fwdDom, received)
+	sealed := s.forwarding.Seal(itemRaw, fwdDom, received)
+	return s.spool.EnqueueForward(from, s.ret, s.envid, []relay.DSNRecipient{rcpt}, sealed, received)
+}
+
+func applySubmissionTransportRules(accounts directory.Accounts, spool *relay.Spool, from, envelope string, leaves, refused []string, raw []byte, received time.Time) (handled bool, res deliverResult, err error) {
+	cfg := trCtx.Load()
+	if cfg == nil {
+		return false, deliverResult{}, nil
+	}
+	evalRes, active, evalErr := evaluateMessageRules(cfg, from, from, leaves, raw)
+	if evalErr != nil || !active {
+		return false, deliverResult{}, nil
+	}
+	if allBlockedResult(evalRes) {
+		logRuleAction(cfg.logger, "trule.blocked", from, evalRes.Blocked[0].Recipient, evalRes.Blocked[0].RuleName)
+		return true, deliverResult{unresolved: append(leaves, refused...)}, &TransportRuleRejectedError{
+			RuleName: evalRes.Blocked[0].RuleName,
+			Reason:   evalRes.Blocked[0].Reason,
+		}
+	}
+	if err := holdModerationBatches(cfg, accounts, spool, from, from, raw, evalRes.Moderated, received); err != nil {
+		return true, deliverResult{unresolved: append(leaves, refused...)}, err
+	}
+	emitSubmissionBlockDSNs(cfg, accounts, spool, envelope, evalRes.Blocked, received)
+	logDroppedRecipients(cfg.logger, from, evalRes.Dropped)
+	unresolved, lastLocal, dErr := deliverSubmissionRuleItems(accounts, spool, from, envelope, evalRes.Deliveries, raw, received)
+	if dErr != nil {
+		return true, deliverResult{unresolved: append(unresolved, refused...)}, dErr
+	}
+	if len(lastLocal) == 0 {
+		var unusedRelay []byte
+		lastLocal, unusedRelay = outgoingCopies(accounts, from, raw)
+		if len(lastLocal) == 0 {
+			lastLocal = unusedRelay
+		}
+	}
+	return true, deliverResult{unresolved: append(unresolved, refused...), localRaw: lastLocal}, nil
+}
+
+func emitSubmissionBlockDSNs(cfg *transportRuleConfig, accounts directory.Accounts, spool *relay.Spool, envelope string, blocked []transportrule.BlockedItem, when time.Time) {
+	if envelope == "" {
+		return
+	}
+	for i := range blocked {
+		logRuleAction(cfg.logger, "trule.blocked", envelope, blocked[i].Recipient, blocked[i].RuleName)
+		emitPolicyRejectDSN(accounts, spool, cfg.hostname, envelope, blocked[i].Recipient, "5.7.1 "+blocked[i].Reason, when)
+	}
+}
+
+func deliverSubmissionRuleItems(accounts directory.Accounts, spool *relay.Spool, from, envelope string, items []transportrule.DeliveryItem, raw []byte, received time.Time) (unresolved []string, lastLocal []byte, err error) {
+	for i := range items {
+		item := items[i]
+		prepared := prepareDeliveryRaw(raw, item)
+		localRaw, relayRaw := outgoingCopies(accounts, from, prepared)
+		lastLocal = localRaw
+		unres, dErr := Deliver(accounts, envelope, []string{item.Target}, localRaw, received)
+		if dErr != nil {
+			return append(unresolved, unres...), lastLocal, dErr
+		}
+		if spool != nil && len(unres) > 0 {
+			stuck, rErr := relayUnresolved(accounts, spool, envelope, unres, relayRaw, received)
+			if rErr != nil {
+				return append(unresolved, stuck...), lastLocal, rErr
+			}
+			unres = stuck
+		}
+		unresolved = append(unresolved, unres...)
+	}
+	return unresolved, lastLocal, nil
+}
+
+func emitPolicyRejectDSN(accounts directory.Accounts, spool *relay.Spool, hostname, sender, failed, reason string, when time.Time) {
+	if sender == "" {
+		return
+	}
+	report, err := BounceWithStatus(hostname, sender, failed, reason, "5.7.1", when)
+	if err != nil {
+		logPassFailure("trule-dsn", sender, nil, err)
+		return
+	}
+	unresolved, dErr := Deliver(accounts, "", []string{sender}, report, when)
+	if dErr != nil {
+		logPassFailure("trule-dsn", sender, nil, dErr)
+		return
+	}
+	if len(unresolved) > 0 && spool != nil {
+		if rErr := spool.Enqueue("", unresolved, report, when); rErr != nil {
+			logPassFailure("trule-dsn-relay", sender, nil, rErr)
+		}
+	}
+}
+
+func logDroppedRecipients(logger *logging.Logger, sender string, dropped []transportrule.DroppedItem) {
+	for i := range dropped {
+		logRuleAction(logger, "trule.dropped", sender, dropped[i].Recipient, dropped[i].RuleName)
+	}
+}
+
+func logRuleAction(logger *logging.Logger, event, sender, rcpt, rule string) {
+	if logger == nil {
+		return
+	}
+	logger.Emit(logging.Event{
+		Level:     logging.LevelInfo,
+		Subsystem: logging.MTA,
+		Name:      event,
+		User:      rcpt,
+		Fields:    logging.Fields{"from": sender, "rule": rule},
+	})
+}

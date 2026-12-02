@@ -100,7 +100,7 @@ func main() {
 	lim := d.startLimiters(scorer)
 	d.wireRuleHooks(lim)
 	srv, provider := d.startServer(scorer, lim, addr, ln)
-	comps := []lifecycle.Component{srv, d.sendLaterLoop(), d.relayLoop()}
+	comps := []lifecycle.Component{srv, d.sendLaterLoop(), d.relayLoop(), d.moderationExpireLoop()}
 	comps = append(comps, d.reportEndpoint(provider)...)
 	d.run(provider, comps, addr)
 }
@@ -168,6 +168,10 @@ func (d *mtaDaemon) wireDelivery() {
 	// Antivirus: install the package-level scanner from clamd_addr (a no-op when
 	// unset), so delivery scans inbound intake and authenticated submission.
 	mta.EnableScanning(d.cfg.ClamdAddr, d.dir, d.cfg.QuarantinePath, d.cfg.Hostname, d.logger)
+
+	// Transport rules: evaluate admin-defined flow rules at SMTP intake and
+	// authenticated submission without requiring a restart on rule edits.
+	mta.EnableTransportRules(d.dir, d.cfg.ModerationPath, d.cfg.Hostname, d.logger)
 
 	// The outbound relay spool holds external recipients of authenticated
 	// submissions until the relay worker delivers them. A single spool serves all
@@ -627,6 +631,42 @@ func (d *mtaDaemon) relayLoop() lifecycle.Component {
 	// pass that settles a delivered recipient must finish before spool.Close runs,
 	// or the settle fails and the next start re-delivers an already-sent message.
 	return lifecycle.Loop(func(ctx context.Context) { relayWorker.Run(ctx, relayInterval) })
+}
+
+// moderationExpireLoop expires timed-out pending moderation queue entries under
+// LockModerationExpire so only one MTA instance emits their expiry DSNs.
+func (d *mtaDaemon) moderationExpireLoop() lifecycle.Component {
+	const pollEvery = 5 * time.Minute
+	guard := d.lockPass(directory.LockModerationExpire)
+	return lifecycle.Loop(func(ctx context.Context) {
+		runModerationExpireOnce(d, guard)
+		t := time.NewTicker(pollEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				runModerationExpireOnce(d, guard)
+			}
+		}
+	})
+}
+
+func runModerationExpireOnce(d *mtaDaemon, guard func() (func(), bool)) {
+	release, ok := guard()
+	if !ok {
+		return
+	}
+	defer release()
+	n, err := mta.ExpireModerationPass(d.dir, d.spool, d.dir, d.cfg.ModerationPath, d.cfg.Hostname, time.Now())
+	if err != nil {
+		d.logger.Emit(logging.Event{Level: logging.LevelError, Subsystem: logging.MTA, Name: "moderation.expire.fail", Err: err.Error()})
+		return
+	}
+	if n > 0 {
+		d.logger.Info(logging.MTA, "moderation.expired", logging.Fields{"count": n})
+	}
 }
 
 // run serves until a shutdown signal arrives, then drains every component and

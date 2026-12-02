@@ -163,6 +163,11 @@ type fakeDir struct {
 	setPwMissing                  bool
 	grantedRole, revokedRole      string
 	grantedScope, revokedScope    int64
+	transportRules                []directory.TransportRule
+	nextTransportRuleID           int64
+	moderationItems               []directory.ModerationRecord
+	moderationSettings            directory.ModerationSettings
+	moderationSettingsFound       bool
 	upsertedUsers                 []string
 	upsertedContacts              []string
 	deletedContacts               []string
@@ -1269,6 +1274,150 @@ func (f *fakeDir) SetUserProperties(username string, props map[uint32]string) (b
 }
 func (f *fakeDir) Maildirs() ([]string, error) { return f.maildirs, nil }
 
+func (f *fakeDir) ListTransportRules() ([]directory.TransportRule, error) {
+	if err := f.readErrs["ListTransportRules"]; err != nil {
+		return nil, err
+	}
+	return append([]directory.TransportRule(nil), f.transportRules...), nil
+}
+
+func (f *fakeDir) ListTransportRulesForScopes(all bool, orgIDs, domainIDs []int64) ([]directory.TransportRule, error) {
+	if err := f.readErrs["ListTransportRules"]; err != nil {
+		return nil, err
+	}
+	if all {
+		return append([]directory.TransportRule(nil), f.transportRules...), nil
+	}
+	var out []directory.TransportRule
+	for i := range f.transportRules {
+		r := f.transportRules[i]
+		if (r.ScopeType == directory.RuleScopeOrg && slices.Contains(orgIDs, r.ScopeID)) ||
+			(r.ScopeType == directory.RuleScopeDomain && slices.Contains(domainIDs, r.ScopeID)) {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) GetTransportRule(id int64) (directory.TransportRule, bool, error) {
+	if err := f.readErrs["GetTransportRule"]; err != nil {
+		return directory.TransportRule{}, false, err
+	}
+	for i := range f.transportRules {
+		if f.transportRules[i].ID == id {
+			return f.transportRules[i], true, nil
+		}
+	}
+	return directory.TransportRule{}, false, nil
+}
+
+func (f *fakeDir) CreateTransportRule(r directory.TransportRule) (int64, error) {
+	if f.createErr != nil {
+		return 0, f.createErr
+	}
+	r = directory.NormalizeTransportRule(r)
+	if err := directory.ValidateTransportRule(r); err != nil {
+		return 0, err
+	}
+	f.nextTransportRuleID++
+	r.ID = f.nextTransportRuleID
+	f.transportRules = append(f.transportRules, r)
+	return r.ID, nil
+}
+
+func (f *fakeDir) UpdateTransportRule(r directory.TransportRule) (bool, error) {
+	if f.createErr != nil {
+		return false, f.createErr
+	}
+	r = directory.NormalizeTransportRule(r)
+	if err := directory.ValidateTransportRule(r); err != nil {
+		return false, err
+	}
+	for i := range f.transportRules {
+		if f.transportRules[i].ID == r.ID {
+			r.CreatedAt = f.transportRules[i].CreatedAt
+			f.transportRules[i] = r
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) DeleteTransportRule(id int64) (bool, error) {
+	for i := range f.transportRules {
+		if f.transportRules[i].ID == id {
+			f.transportRules = append(f.transportRules[:i], f.transportRules[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) OrgDomainIDs(orgID int64) ([]int64, error) {
+	if err := f.readErrs["OrgDomainIDs"]; err != nil {
+		return nil, err
+	}
+	var out []int64
+	for i := range f.domains {
+		if f.domains[i].OrgID == orgID {
+			out = append(out, f.domains[i].ID)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) ListModeration(status string, all bool, orgIDs, domainIDs []int64, limit int) ([]directory.ModerationRecord, error) {
+	if err := f.readErrs["ListModeration"]; err != nil {
+		return nil, err
+	}
+	var out []directory.ModerationRecord
+	for i := range f.moderationItems {
+		rec := f.moderationItems[i]
+		if status != "" && !strings.EqualFold(rec.Status, status) {
+			continue
+		}
+		if !all && !slices.Contains(orgIDs, rec.OrgID) && !slices.Contains(domainIDs, rec.DomainID) {
+			continue
+		}
+		out = append(out, rec)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) GetModeration(id int64) (directory.ModerationRecord, bool, error) {
+	if err := f.readErrs["GetModeration"]; err != nil {
+		return directory.ModerationRecord{}, false, err
+	}
+	for i := range f.moderationItems {
+		if f.moderationItems[i].ID == id {
+			return f.moderationItems[i], true, nil
+		}
+	}
+	return directory.ModerationRecord{}, false, nil
+}
+
+func (f *fakeDir) GetModerationSettings() (directory.ModerationSettings, bool, error) {
+	if err := f.readErrs["GetModerationSettings"]; err != nil {
+		return directory.ModerationSettings{}, false, err
+	}
+	if !f.moderationSettingsFound && f.moderationSettings.DefaultExpireHours == 0 {
+		return directory.ModerationSettings{DefaultExpireHours: 48}, true, nil
+	}
+	return f.moderationSettings, true, nil
+}
+
+func (f *fakeDir) SetModerationSettings(s directory.ModerationSettings) error {
+	if s.DefaultExpireHours < 0 || s.DefaultExpireHours > 8760 {
+		return errors.New("invalid default_expire_hours")
+	}
+	f.moderationSettings = s
+	f.moderationSettingsFound = true
+	return nil
+}
+
 // fakePaths derives resource paths under a fixed root for the tests.
 type fakePaths struct{ root string }
 
@@ -1277,7 +1426,10 @@ func (p fakePaths) MaildirFor(address string) string { return p.root + "/mbox/" 
 func (p fakePaths) RelaySpoolPath() string           { return p.root + "/relay.sqlite3" }
 func (p fakePaths) AntispamModelPath() string        { return p.root + "/antispam-model.json" }
 func (p fakePaths) AntispamRulesPath() string        { return p.root + "/antispam-rules.cf" }
-func (p fakePaths) ServerHostname() string           { return "mail.hermex.test" }
+func (p fakePaths) ModerationPath(id int64) string {
+	return p.root + "/moderation/" + strconv.FormatInt(id, 10) + ".eml"
+}
+func (p fakePaths) ServerHostname() string { return "mail.hermex.test" }
 
 // fakeStore is a scripted MailboxStore for the admin store-backed tabs: it holds
 // the out-of-office settings and the device list keyed by maildir, and captures

@@ -2,6 +2,7 @@ package admin
 
 import (
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -227,4 +228,172 @@ func (s *Server) requirePasswordScope(next http.HandlerFunc) http.HandlerFunc {
 		}
 		http.Error(w, "forbidden: requires password-reset authority", http.StatusForbidden)
 	}
+}
+
+type ruleAccessScopes struct {
+	allRead     bool
+	allWrite    bool
+	orgReadIDs  []int64
+	orgWriteIDs []int64
+	domReadIDs  []int64
+	domWriteIDs []int64
+}
+
+func (a ruleAccessScopes) hasAnyRead() bool {
+	return a.allRead || len(a.orgReadIDs) > 0 || len(a.domReadIDs) > 0
+}
+
+func (a ruleAccessScopes) canReadRule(r directory.TransportRule) bool {
+	if a.allRead {
+		return true
+	}
+	if r.ScopeType == directory.RuleScopeOrg {
+		return slices.Contains(a.orgReadIDs, r.ScopeID)
+	}
+	if r.ScopeType == directory.RuleScopeDomain {
+		return slices.Contains(a.domReadIDs, r.ScopeID)
+	}
+	return false
+}
+
+func (a ruleAccessScopes) canWriteScope(scopeType string, scopeID int64) bool {
+	if a.allWrite {
+		return true
+	}
+	if scopeType == directory.RuleScopeOrg {
+		return slices.Contains(a.orgWriteIDs, scopeID)
+	}
+	if scopeType == directory.RuleScopeDomain {
+		return slices.Contains(a.domWriteIDs, scopeID)
+	}
+	return false
+}
+
+func (a ruleAccessScopes) canReadModeration(rec directory.ModerationRecord) bool {
+	if a.allRead {
+		return true
+	}
+	return (rec.OrgID > 0 && slices.Contains(a.orgReadIDs, rec.OrgID)) ||
+		(rec.DomainID > 0 && slices.Contains(a.domReadIDs, rec.DomainID))
+}
+
+func (a ruleAccessScopes) canWriteModeration(rec directory.ModerationRecord) bool {
+	if a.allWrite {
+		return true
+	}
+	return (rec.OrgID > 0 && slices.Contains(a.orgWriteIDs, rec.OrgID)) ||
+		(rec.DomainID > 0 && slices.Contains(a.domWriteIDs, rec.DomainID))
+}
+
+func (s *Server) callerRuleScopes(userID int64) (ruleAccessScopes, error) {
+	perms := s.adminPerms(userID)
+	sc := ruleAccessScopes{
+		allWrite: hasPerm(perms, directory.PermSystemAdmin, ""),
+	}
+	sc.allRead = sc.allWrite || hasPerm(perms, directory.PermSystemAdminRO, "")
+	if sc.allRead && sc.allWrite {
+		return sc, nil
+	}
+	if err := s.collectOrgRuleScopes(perms, &sc); err != nil {
+		return ruleAccessScopes{}, err
+	}
+	if err := s.collectDomainRuleScopes(perms, &sc); err != nil {
+		return ruleAccessScopes{}, err
+	}
+	return sc, nil
+}
+
+func (s *Server) collectOrgRuleScopes(perms []directory.Permission, sc *ruleAccessScopes) error {
+	for i := range perms {
+		p := perms[i]
+		if p.Name != directory.PermOrgAdmin {
+			continue
+		}
+		if p.Params == "*" {
+			orgs, err := s.dir.ListOrgs()
+			if err != nil {
+				return err
+			}
+			for j := range orgs {
+				sc.addOrgWrite(orgs[j].ID)
+				if err := s.addOrgDomains(orgs[j].ID, sc); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		if id, err := strconv.ParseInt(p.Params, 10, 64); err == nil && id > 0 {
+			sc.addOrgWrite(id)
+			if err := s.addOrgDomains(id, sc); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Server) addOrgDomains(orgID int64, sc *ruleAccessScopes) error {
+	domIDs, err := s.dir.OrgDomainIDs(orgID)
+	if err != nil {
+		return err
+	}
+	for i := range domIDs {
+		sc.addDomWrite(domIDs[i])
+	}
+	return nil
+}
+
+func (s *Server) collectDomainRuleScopes(perms []directory.Permission, sc *ruleAccessScopes) error {
+	for i := range perms {
+		p := perms[i]
+		if p.Name != directory.PermDomainAdmin && p.Name != directory.PermDomainAdminRO {
+			continue
+		}
+		write := p.Name == directory.PermDomainAdmin
+		if p.Params == "*" {
+			if err := s.addAllDomainsScope(write, sc); err != nil {
+				return err
+			}
+			continue
+		}
+		if id, err := strconv.ParseInt(p.Params, 10, 64); err == nil && id > 0 {
+			sc.addDomainScope(id, write)
+		}
+	}
+	return nil
+}
+
+func (s *Server) addAllDomainsScope(write bool, sc *ruleAccessScopes) error {
+	domains, err := s.dir.ListDomains()
+	if err != nil {
+		return err
+	}
+	for i := range domains {
+		sc.addDomainScope(domains[i].ID, write)
+	}
+	return nil
+}
+
+func (a *ruleAccessScopes) addOrgWrite(id int64) {
+	a.orgReadIDs = appendUniqueInt64(a.orgReadIDs, id)
+	a.orgWriteIDs = appendUniqueInt64(a.orgWriteIDs, id)
+}
+
+func (a *ruleAccessScopes) addDomWrite(id int64) {
+	a.domReadIDs = appendUniqueInt64(a.domReadIDs, id)
+	a.domWriteIDs = appendUniqueInt64(a.domWriteIDs, id)
+}
+
+func (a *ruleAccessScopes) addDomainScope(id int64, write bool) {
+	a.domReadIDs = appendUniqueInt64(a.domReadIDs, id)
+	if write {
+		a.domWriteIDs = appendUniqueInt64(a.domWriteIDs, id)
+	}
+}
+
+func appendUniqueInt64(list []int64, id int64) []int64 {
+	if slices.Contains(list, id) {
+		return list
+	}
+	return append(list, id)
 }

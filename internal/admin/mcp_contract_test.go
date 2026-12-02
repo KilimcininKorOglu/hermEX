@@ -198,6 +198,7 @@ func newContractEnvBase(t *testing.T, logs LogReader) *contractEnv {
 	srv.resolver = fakeResolver{}
 	srv.SetLogReader(logs)
 	srv.SetLDAPSyncer(contractLDAPSyncer{})
+	srv.SetModerationExecutor(contractModExecutor{dir: dir})
 	hits := map[string]int{}
 	srv.SetOperatorHooks(buildContractHooks(hits))
 	ts := httptest.NewServer(srv.Handler())
@@ -404,6 +405,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runDomainToolContracts()
 	env.runUserToolContracts()
 	env.runDirectoryToolContracts()
+	env.runTransportToolContracts()
 	env.runSystemToolContracts()
 	env.runOpsToolContracts()
 
@@ -819,6 +821,75 @@ func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {
 	e.assertMailFailureReport()
 }
 
+type contractModExecutor struct {
+	dir *directory.SQLDirectory
+}
+
+func (c contractModExecutor) Approve(id int64, actor, reason string) error {
+	won, err := c.dir.DecideModeration(id, directory.ModStatusPending, directory.ModStatusApproved, actor, reason, time.Now().Unix())
+	if err != nil {
+		return err
+	}
+	if !won {
+		return fmt.Errorf("moderation item %d not pending", id)
+	}
+	return nil
+}
+
+func (c contractModExecutor) Reject(id int64, actor, reason string) error {
+	won, err := c.dir.DecideModeration(id, directory.ModStatusPending, directory.ModStatusRejected, actor, reason, time.Now().Unix())
+	if err != nil {
+		return err
+	}
+	if !won {
+		return fmt.Errorf("moderation item %d not pending", id)
+	}
+	return nil
+}
+
+func (c contractModExecutor) Preview(id int64) (string, error) {
+	return "From: alice@contract.test\r\nSubject: ModTest\r\n\r\ncontract preview", nil
+}
+
+func (e *contractEnv) runTransportToolContracts() {
+	e.t.Helper()
+	created := e.callOK("create_transport_rule", map[string]any{
+		"name": "Contract Block", "scope_type": "domain", "scope_id": e.dom1ID,
+		"priority": 10, "direction": "outbound",
+		"conditions": map[string]any{"subject_contains": []string{"BAD"}},
+		"actions":    map[string]any{"block": true, "reject_reason": "blocked"},
+	})
+	ruleID := unmarshalJSONID(e.t, created, "create_transport_rule")
+	e.callOK("list_transport_rules", nil)
+	e.callOK("show_transport_rule", map[string]any{"id": ruleID})
+	e.callOK("update_transport_rule", map[string]any{"id": ruleID, "settings": map[string]any{"priority": 25, "enabled": false}})
+	e.callOK("delete_transport_rule", map[string]any{"id": ruleID})
+
+	modID1, err := e.dir.EnqueueModeration(directory.ModerationEntry{
+		RuleID: ruleID, RuleName: "Hold 1", ScopeType: directory.RuleScopeDomain, ScopeID: e.dom1ID,
+		DomainID: e.dom1ID, Direction: directory.RuleDirOutbound, MailFrom: "alice@contract.test",
+		Recipients: []string{"ext@far.test"}, Subject: "Hold 1", CreatedAt: time.Now().Unix(), ExpiresAt: time.Now().Unix() + 3600,
+	})
+	if err != nil {
+		e.t.Fatalf("EnqueueModeration 1: %v", err)
+	}
+	modID2, err := e.dir.EnqueueModeration(directory.ModerationEntry{
+		RuleID: ruleID, RuleName: "Hold 2", ScopeType: directory.RuleScopeDomain, ScopeID: e.dom1ID,
+		DomainID: e.dom1ID, Direction: directory.RuleDirOutbound, MailFrom: "alice@contract.test",
+		Recipients: []string{"ext2@far.test"}, Subject: "Hold 2", CreatedAt: time.Now().Unix(), ExpiresAt: time.Now().Unix() + 3600,
+	})
+	if err != nil {
+		e.t.Fatalf("EnqueueModeration 2: %v", err)
+	}
+
+	e.callOK("list_moderation", map[string]any{"status": "pending"})
+	e.callOK("show_moderation", map[string]any{"id": modID1})
+	e.callOK("approve_moderation", map[string]any{"id": modID1, "reason": "ok"})
+	e.callOK("reject_moderation", map[string]any{"id": modID2, "reason": "policy"})
+	e.callOK("show_moderation_settings", nil)
+	e.callOK("set_moderation_settings", map[string]any{"default_expire_hours": 72})
+}
+
 func (e *contractEnv) assertMailReportKind(kind string) {
 	e.t.Helper()
 	raw := e.callOK("list_mail_reports", map[string]any{"kind": kind})
@@ -1122,6 +1193,8 @@ func TestMCPEmptyListsReturnJSONArray(t *testing.T) {
 		{"list_roles", nil},
 		{"list_mailbox_failures", nil},
 		{"list_sender_rules", nil},
+		{"list_transport_rules", nil},
+		{"list_moderation", nil},
 		{"list_sessions", map[string]any{"email": "alice@contract.test"}},
 		{"list_user_quarantine", map[string]any{"email": "alice@contract.test"}},
 		{"list_mail_reports", map[string]any{"kind": "failure"}},

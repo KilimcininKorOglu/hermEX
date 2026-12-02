@@ -66,6 +66,7 @@ func main() {
 	// stored settings without a restart.
 	mta.StartOutboundLimiter("hermex-dav", logger, dir.GetOutboundSettings)
 	mta.StartAutoReply("hermex-dav", logger, dir.GetAutoReplySettings)
+	mta.EnableTransportRules(dir, cfg.ModerationPath, cfg.Hostname, logger)
 	// A meeting message this daemon delivers to a local mailbox gets the same
 	// delivery-time processing the MTA applies.
 	meeting.InstallDeliveryHooks(logger)

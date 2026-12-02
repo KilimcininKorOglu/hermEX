@@ -47,6 +47,8 @@
     "quarantine": "Karantina",
     "spamHistory": "Spam geçmişi",
     "senderAccess": "Gönderen izin/engel",
+    "transportRules": "Aktarım kuralları",
+    "moderation": "Moderasyon kuyruğu",
     "reports": "Raporlar",
     "devicesPolicy": "Cihazlar ve ilkeler",
     "mobileDevices": "Mobil cihazlar",

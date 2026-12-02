@@ -45,6 +45,7 @@ func main() {
 	// Antivirus: install the package-level scanner from clamd_addr (a no-op when
 	// unset), so authenticated submissions are scanned before relay.
 	mta.EnableScanning(cfg.ClamdAddr, dir, cfg.QuarantinePath, cfg.Hostname, logger)
+	mta.EnableTransportRules(dir, cfg.ModerationPath, cfg.Hostname, logger)
 
 	// Push notifications: publish this daemon's own mailbox writes, and subscribe so
 	// a held Ping wakes the instant a change lands instead of on its cadence. No-ops

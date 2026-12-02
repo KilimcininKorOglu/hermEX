@@ -48,6 +48,8 @@ const (
 	tierAnyAdmin accessTier = iota
 	tierDomainRead
 	tierDomainWrite
+	tierOrgOrDomainRead
+	tierOrgOrDomainWrite
 	tierSystemRead
 	tierSystemWrite
 	tierPurge
@@ -82,6 +84,12 @@ var tierChecks = map[accessTier]func([]directory.Permission) bool{
 	tierAnyAdmin:    hasPanelAccessInPerms,
 	tierDomainRead:  hasAnyDomainRead,
 	tierDomainWrite: hasAnyDomainWrite,
+	tierOrgOrDomainRead: func(perms []directory.Permission) bool {
+		return hasAnyDomainRead(perms) || hasPermNamed(perms, directory.PermOrgAdmin)
+	},
+	tierOrgOrDomainWrite: func(perms []directory.Permission) bool {
+		return hasAnyDomainWrite(perms) || hasPermNamed(perms, directory.PermOrgAdmin)
+	},
 	tierSystemRead: func(perms []directory.Permission) bool {
 		return hasPerm(perms, directory.PermSystemAdmin, "") || hasPerm(perms, directory.PermSystemAdminRO, "")
 	},
@@ -94,6 +102,15 @@ var tierChecks = map[accessTier]func([]directory.Permission) bool{
 	tierResetPasswd: func(perms []directory.Permission) bool {
 		return hasPerm(perms, directory.PermSystemAdmin, "") || hasPerm(perms, directory.PermResetPasswd, "") || hasAnyDomainWrite(perms)
 	},
+}
+
+func hasPermNamed(perms []directory.Permission, name string) bool {
+	for i := range perms {
+		if perms[i].Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 func sessionAllows(sess mcpSession, tier accessTier, isWrite bool) bool {

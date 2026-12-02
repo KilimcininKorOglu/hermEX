@@ -75,6 +75,7 @@ func main() {
 	// Antivirus: install the package-level scanner from clamd_addr (a no-op when
 	// unset), so fetched mail is scanned before it reaches a mailbox.
 	mta.EnableScanning(cfg.ClamdAddr, dir, cfg.QuarantinePath, cfg.Hostname, logger)
+	mta.EnableTransportRules(dir, cfg.ModerationPath, cfg.Hostname, logger)
 
 	// Deliver a fetched message into the local mailbox through the normal local path,
 	// keeping the Return-Path its source wrote and triggering no out-of-office reply.
@@ -82,6 +83,11 @@ func main() {
 		// A virus hit is quarantined and the mailbox owner plus admins notified; treat
 		// it as delivered so it is cleared from the source server. clamd down fails open.
 		if mta.ScanFetched(dir, mailbox, raw, when) {
+			return nil
+		}
+		var handled bool
+		raw, handled = mta.ApplyFetchedTransportRules(dir, mailbox, raw, when)
+		if handled {
 			return nil
 		}
 		unresolved, err := mta.DeliverRetrieved(dir, mailbox, raw, when)

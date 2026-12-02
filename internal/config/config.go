@@ -297,3 +297,10 @@ func (c *Config) AntispamRulesPath() string {
 func (c *Config) QuarantinePath(id int64) string {
 	return filepath.Join(c.DataDir, "quarantine", fmt.Sprintf("%d.eml", id))
 }
+
+// ModerationPath is where the transport-rule moderation queue stores a held
+// message's raw bytes: {DataDir}/moderation/{id}.eml. Every mail daemon and the
+// admin server derive the path through this single helper.
+func (c *Config) ModerationPath(id int64) string {
+	return filepath.Join(c.DataDir, "moderation", fmt.Sprintf("%d.eml", id))
+}

@@ -24,12 +24,21 @@ import (
 // result into the sender's mailbox through the local delivery path, so a user
 // whose external mail fails learns of it rather than the failure being silent.
 func Bounce(reportingMTA, sender, failed, reason string, when time.Time) ([]byte, error) {
+	return BounceWithStatus(reportingMTA, sender, failed, reason, "5.0.0", when)
+}
+
+// BounceWithStatus builds an RFC 3464 non-delivery report using status as the
+// machine-readable enhanced status code (for example "5.7.1" for policy rejections).
+func BounceWithStatus(reportingMTA, sender, failed, reason, status string, when time.Time) ([]byte, error) {
+	if status == "" {
+		status = "5.0.0"
+	}
 	var parts bytes.Buffer
 	mw := multipart.NewWriter(&parts)
 	if err := writeReportPart(mw, "text/plain; charset=utf-8", []byte(bounceText(failed, reason))); err != nil {
 		return nil, err
 	}
-	if err := writeReportPart(mw, "message/delivery-status", []byte(deliveryStatus(reportingMTA, failed, reason, when))); err != nil {
+	if err := writeReportPart(mw, "message/delivery-status", []byte(deliveryStatusWithCode(reportingMTA, failed, reason, status, when))); err != nil {
 		return nil, err
 	}
 	if err := mw.Close(); err != nil {
@@ -84,7 +93,7 @@ func bounceText(failed, reason string) string {
 // added, both RFC 3464 standard. Remote-MTA is omitted: the reference reports its
 // own host there for a local-delivery bounce, which would misattribute a relay
 // failure to this server, and the failed exchanger's name is not threaded here.
-func deliveryStatus(reportingMTA, failed, reason string, when time.Time) string {
+func deliveryStatusWithCode(reportingMTA, failed, reason, status string, when time.Time) string {
 	if reportingMTA == "" {
 		reportingMTA = "localhost"
 	}
@@ -95,10 +104,10 @@ func deliveryStatus(reportingMTA, failed, reason string, when time.Time) string 
 			"\r\n"+ // blank line separates the per-message and per-recipient blocks
 			"Final-Recipient: rfc822;%s\r\n"+
 			"Action: failed\r\n"+
-			"Status: 5.0.0\r\n"+
+			"Status: %s\r\n"+
 			"Diagnostic-Code: smtp; %s\r\n"+
 			"Last-Attempt-Date: %s\r\n",
-		reportingMTA, date, failed, oneLine(reason), date,
+		reportingMTA, date, failed, oneLine(status), oneLine(reason), date,
 	)
 }
 

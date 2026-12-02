@@ -41,6 +41,9 @@ func TestLoadAndDerivations(t *testing.T) {
 	if got := c.HomedirFor("Example.com"); got != "/data/mb/domain/example.com" {
 		t.Errorf("HomedirFor = %q", got)
 	}
+	if got := c.ModerationPath(42); got != "/data/mb/moderation/42.eml" {
+		t.Errorf("ModerationPath = %q", got)
+	}
 }
 
 // TestEachDaemonGetsItsOwnHealthAddress loads the configuration of a single

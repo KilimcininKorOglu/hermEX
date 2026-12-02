@@ -1,0 +1,67 @@
+{{define "moderation.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "moderation.title"}}</h1><p class="page-desc">{{t "moderation.desc"}}</p></div></header>
+{{if .Error}}<p class="error">{{t .Error}}</p>{{end}}
+{{if .Detail}}
+<section class="card">
+{{template "card-head" (dict "Icon" "clock" "Title" "moderation.detailTitle" "Desc" "moderation.detailDesc")}}
+<p><strong>{{t "moderation.colRule"}}:</strong> {{.Detail.RuleName}}</p>
+<p><strong>{{t "moderation.colFrom"}}:</strong> {{.Detail.MailFrom}}</p>
+<p><strong>{{t "moderation.colSubject"}}:</strong> {{.Detail.Subject}}</p>
+<p><strong>{{t "moderation.colStatus"}}:</strong> {{.Detail.Status}}</p>
+{{if .Preview}}<pre>{{.Preview}}</pre>{{end}}
+<p><a href="/admin/ui/moderation">{{t "moderation.backToQueue"}}</a></p>
+</section>
+{{end}}
+<section class="card">
+{{template "card-head" (dict "Icon" "clock" "Title" "moderation.queueTitle" "Desc" "moderation.queueDesc")}}
+{{template "moderation-panel" .}}
+</section>
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "moderation-panel"}}<div id="moderation-panel">
+{{template "notice" .Notice}}
+<div class="filter-bar">
+<a href="/admin/ui/moderation?status=pending" class="badge">{{t "moderation.statusPending"}}</a>
+<a href="/admin/ui/moderation?status=approved" class="badge">{{t "moderation.statusApproved"}}</a>
+<a href="/admin/ui/moderation?status=rejected" class="badge">{{t "moderation.statusRejected"}}</a>
+<a href="/admin/ui/moderation?status=expired" class="badge">{{t "moderation.statusExpired"}}</a>
+<a href="/admin/ui/moderation?status=all" class="badge">{{t "moderation.statusAll"}}</a>
+</div>
+<table class="grid">
+<thead><tr><th>{{t "moderation.colCreated"}}</th><th>{{t "moderation.colRule"}}</th><th>{{t "moderation.colDirection"}}</th><th>{{t "moderation.colFrom"}}</th><th>{{t "moderation.colRecipients"}}</th><th>{{t "moderation.colSubject"}}</th><th>{{t "moderation.colExpires"}}</th><th>{{t "moderation.colStatus"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Items}}<tr>
+<td class="nowrap">{{template "when" .Created}}</td>
+<td><a href="/admin/ui/moderation/{{.ID}}">{{.RuleName}}</a></td>
+<td><span class="badge">{{.Direction}}</span></td>
+<td>{{.From}}</td>
+<td>{{.Recipients}}</td>
+<td>{{.Subject}}</td>
+<td class="nowrap">{{if .Expires.ISO}}{{template "when" .Expires}}{{else}}{{t "moderation.noExpiry"}}{{end}}</td>
+<td>{{.Status}}</td>
+<td class="actions">
+{{if .CanDecide}}
+<form hx-post="/admin/ui/moderation/{{.ID}}/approve" hx-target="#moderation-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit">{{t "moderation.approve"}}</button></form>
+<form hx-post="/admin/ui/moderation/{{.ID}}/reject" hx-target="#moderation-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="text" name="reason" placeholder="{{t "moderation.reasonPlaceholder"}}">
+<button type="submit" class="secondary danger">{{t "moderation.reject"}}</button></form>
+{{end}}
+</td>
+</tr>
+{{else}}<tr><td colspan="9" class="empty">{{t "moderation.none"}}</td></tr>{{end}}
+</tbody>
+</table>
+
+{{if .IsSystemAdmin}}
+<form class="create-form" hx-post="/admin/ui/moderation/settings" hx-target="#moderation-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "moderation.expireHoursLabel"}} <input type="number" min="0" max="8760" name="default_expire_hours" value="{{.ExpireHours}}"></label>
+<button type="submit">{{t "moderation.saveSettings"}}</button>
+</form>
+{{end}}
+</div>{{end}}
