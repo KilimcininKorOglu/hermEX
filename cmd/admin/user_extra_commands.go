@@ -118,7 +118,7 @@ func init() {
 	commands = append(commands, userExtraCommands...)
 }
 
-func requireUserMaildir(dir *directory.SQLDirectory, cmdName, email string) string {
+func requireUserExists(dir *directory.SQLDirectory, cmdName, email string) directory.UserDetail {
 	u, ok, err := dir.GetUser(email)
 	if err != nil {
 		log.Fatalf("hermex-admin: %s: %v", cmdName, err)
@@ -126,7 +126,11 @@ func requireUserMaildir(dir *directory.SQLDirectory, cmdName, email string) stri
 	if !ok {
 		log.Fatalf("hermex-admin: %s: user %q not found", cmdName, email)
 	}
-	return u.Maildir
+	return u
+}
+
+func requireUserMaildir(dir *directory.SQLDirectory, cmdName, email string) string {
+	return requireUserExists(dir, cmdName, email).Maildir
 }
 
 func runListUserFolders(c *cmdContext) {
@@ -257,7 +261,7 @@ func runListDelegates(c *cmdContext) {
 func runSetDelegates(c *cmdContext) {
 	email := c.args[1]
 	maildir := requireUserMaildir(c.dir, "set-delegates", email)
-	list := cleanDelegateList(c.args[2:])
+	list := canonicalGranteesCLI(c.dir, "set-delegates", cleanDelegateList(c.args[2:]))
 	if err := admin.NewMailboxStore().SetDelegates(maildir, list); err != nil {
 		log.Fatalf("hermex-admin: set-delegates: %v", err)
 	}
@@ -407,6 +411,7 @@ var cliContactFields = []struct {
 
 func runShowUserContact(c *cmdContext) {
 	email := c.args[1]
+	requireUserExists(c.dir, "show-user-contact", email)
 	props, err := c.dir.GetUserProperties(email)
 	if err != nil {
 		log.Fatalf("hermex-admin: show-user-contact: %v", err)
@@ -420,6 +425,9 @@ func runShowUserContact(c *cmdContext) {
 }
 
 func runSetUserContact(c *cmdContext) {
+	if len(c.args) < 3 {
+		log.Fatal("hermex-admin: set-user-contact: at least one --field=value option is required")
+	}
 	email := c.args[1]
 	updates := map[uint32]string{}
 	for idx := range c.args[2:] {
@@ -449,6 +457,7 @@ func parseContactPropFlag(arg string, updates map[uint32]string) error {
 }
 
 func runListFetchmail(c *cmdContext) {
+	requireUserExists(c.dir, "list-fetchmail", c.args[1])
 	entries, err := c.dir.ListFetchmail(c.args[1])
 	if err != nil {
 		log.Fatalf("hermex-admin: list-fetchmail: %v", err)
@@ -556,8 +565,11 @@ func runDeleteFetchmail(c *cmdContext) {
 		log.Fatalf("hermex-admin: delete-fetchmail: entry %d not found for %s", id, c.args[1])
 	}
 	deleted, err := c.dir.DeleteFetchmail(id)
-	if err != nil || !deleted {
+	if err != nil {
 		log.Fatalf("hermex-admin: delete-fetchmail: %v", err)
+	}
+	if !deleted {
+		log.Fatalf("hermex-admin: delete-fetchmail: entry %d not found", id)
 	}
 	outf("fetchmail entry %d deleted\n", id)
 }

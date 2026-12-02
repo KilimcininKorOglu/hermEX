@@ -64,19 +64,25 @@ func TestParseSizeToKB(t *testing.T) {
 }
 
 func TestParseForwardArgs(t *testing.T) {
-	dest, fType := parseForwardArgs([]string{"boss@example.com", "--keep-copy"})
-	if dest != "boss@example.com" || fType != 0 {
-		t.Errorf("parseForwardArgs with keep-copy = (%s, %d)", dest, fType)
+	dest, fType, err := parseForwardArgs([]string{"boss@example.com", "--keep-copy"})
+	if err != nil || dest != "boss@example.com" || fType != 0 {
+		t.Errorf("parseForwardArgs with keep-copy = (%s, %d, %v)", dest, fType, err)
 	}
-
-	dest2, fType2 := parseForwardArgs([]string{"boss@example.com"})
-	if dest2 != "boss@example.com" || fType2 != 1 {
-		t.Errorf("parseForwardArgs redirect only = (%s, %d)", dest2, fType2)
+	dest2, fType2, err2 := parseForwardArgs([]string{"boss@example.com"})
+	if err2 != nil || dest2 != "boss@example.com" || fType2 != 1 {
+		t.Errorf("parseForwardArgs redirect only = (%s, %d, %v)", dest2, fType2, err2)
 	}
+	dest3, fType3, err3 := parseForwardArgs([]string{"off"})
+	if err3 != nil || dest3 != "" || fType3 != 1 {
+		t.Errorf("parseForwardArgs off = (%s, %d, %v)", dest3, fType3, err3)
+	}
+}
 
-	dest3, fType3 := parseForwardArgs([]string{"off"})
-	if dest3 != "" || fType3 != 1 {
-		t.Errorf("parseForwardArgs off = (%s, %d)", dest3, fType3)
+func TestParseForwardArgsRejectsInvalid(t *testing.T) {
+	for _, bad := range [][]string{{"boss@example.com", "--keep"}, {"a@b.c", "d@e.f"}} {
+		if d, ft, bErr := parseForwardArgs(bad); bErr == nil {
+			t.Errorf("parseForwardArgs(%v) = (%q, %d), want error", bad, d, ft)
+		}
 	}
 }
 
@@ -85,14 +91,22 @@ func TestParseUserUpdateOptions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parseUserUpdateOptions failed: %v", err)
 	}
-	if opts.displayName != "Alice Smith" || opts.status == nil || *opts.status != 1 {
-		t.Errorf("parseUserUpdateOptions name/status = (%q, %v)", opts.displayName, opts.status)
+	if opts.displayName == nil || *opts.displayName != "Alice Smith" || opts.status == nil || *opts.status != 1 {
+		t.Errorf("parseUserUpdateOptions name/status = (%v, %v)", opts.displayName, opts.status)
 	}
-	if opts.web == nil || *opts.web {
-		t.Errorf("parseUserUpdateOptions web = %v, want false", opts.web)
+	if opts.web == nil || *opts.web || opts.lang == nil || *opts.lang != "tr" {
+		t.Errorf("parseUserUpdateOptions web/lang = (%v, %v)", opts.web, opts.lang)
 	}
-	if opts.lang == nil || *opts.lang != "tr" {
-		t.Errorf("parseUserUpdateOptions lang = %v, want tr", opts.lang)
+}
+
+func TestParseUserUpdateOptionsClearName(t *testing.T) {
+	clearOpts, err := parseUserUpdateOptions([]string{"--name="})
+	if err != nil || clearOpts.displayName == nil || *clearOpts.displayName != "" || !clearOpts.hasAny() {
+		t.Errorf("parseUserUpdateOptions clear name failed: %+v, err=%v", clearOpts, err)
+	}
+	var empty userUpdateOpts
+	if empty.hasAny() {
+		t.Error("empty userUpdateOpts.hasAny() should be false")
 	}
 }
 
@@ -142,5 +156,46 @@ func TestParseOOFFlags(t *testing.T) {
 	}
 	if err := parseOOFFlag("--known-only=on", &oof); err != nil || oof.ExternalAudience != 1 {
 		t.Errorf("parseOOFFlag known-only failed: %v, %d", err, oof.ExternalAudience)
+	}
+}
+
+func TestParseWipeActionRejectsInvalid(t *testing.T) {
+	act, err := parseWipeAction(nil)
+	if err != nil || act != "wipe" {
+		t.Fatalf("default action = (%q, %v), want wipe", act, err)
+	}
+	act, err = parseWipeAction([]string{"--cancel"})
+	if err != nil || act != "cancel" {
+		t.Fatalf("cancel action = (%q, %v), want cancel", act, err)
+	}
+	for _, bad := range [][]string{{"--cancle"}, {"--cancel", "--delete"}} {
+		if got, bErr := parseWipeAction(bad); bErr == nil {
+			t.Errorf("parseWipeAction(%v) = %q, want error", bad, got)
+		}
+	}
+}
+
+func TestResolveUserHideMaskStrict(t *testing.T) {
+	m, err := resolveUserHideMask(nil, "a@b.c", []string{"yes"})
+	if err != nil || m != 0x01 {
+		t.Fatalf("resolveUserHideMask yes = (0x%x, %v), want 0x01", m, err)
+	}
+	for _, bad := range [][]string{{"maybe"}, {"on", "--gal=off"}} {
+		if got, bErr := resolveUserHideMask(nil, "a@b.c", bad); bErr == nil {
+			t.Errorf("resolveUserHideMask(%v) = 0x%x, want error", bad, got)
+		}
+	}
+}
+
+func TestApplyQuotaArgsCombined(t *testing.T) {
+	var q objectstore.QuotaLimits
+	if err := applyQuotaArgs([]string{"1G", "--send=50M"}, &q); err != nil {
+		t.Fatalf("applyQuotaArgs failed: %v", err)
+	}
+	if q.StorageKB != 1024*1024 || q.SendKB != 50*1024 {
+		t.Errorf("quota = %+v, want StorageKB=%d SendKB=%d", q, 1024*1024, 50*1024)
+	}
+	if err := applyQuotaArgs([]string{"1G", "bogus"}, &q); err == nil {
+		t.Error("applyQuotaArgs should reject trailing positional arg")
 	}
 }

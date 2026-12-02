@@ -74,9 +74,9 @@ var userCommands = []command{
 	},
 	{
 		name:    "set-quota",
-		args:    "<email> <size|options>...",
-		note:    "set mailbox storage, send, and receive quotas (--storage=, --send=, --receive=)",
-		minArgs: 3, maxArgs: 0,
+		args:    "<email> [size|options]...",
+		note:    "get or set mailbox storage, send, and receive quotas (--storage=, --send=, --receive=)",
+		minArgs: 2, maxArgs: 0,
 		run: runSetQuota,
 	},
 	{
@@ -229,15 +229,41 @@ func runShowUser(c *cmdContext) {
 	}
 	outf("Username:         %s (ID %d)\n", u.Username, u.ID)
 	outf("Domain ID:        %d\n", u.DomainID)
-	outf("Status:           %s\n", userStatusLabel(u.Status))
+	outf("Status:           %s (display type: %d)\n", userStatusLabel(u.Status), u.DisplayType)
+	outf("Lang / Timezone:  %q / %q\n", u.Lang, u.Timezone)
 	outf("Maildir:          %s\n", u.Maildir)
+	outf("LDAP Mastered:    %t\n", u.LDAP)
 	outf("Must Chg Passwd:  %t\n", u.MustChangePassword)
-	showUserExtended(c.dir, email, u.Maildir)
+	outf("Services:         web=%t eas=%t dav=%t smtp=%t pop3-imap=%t chgpasswd=%t\n",
+		u.Web, u.EAS, u.DAV, u.SMTP, u.POP3IMAP, u.ChgPasswd)
+	showUserExtended(c.dir, u)
 }
 
-func showUserExtended(dir *directory.SQLDirectory, email, maildir string) {
-	showUserAddressing(dir, email)
-	showUserGrants(dir, email, maildir)
+func showUserExtended(dir *directory.SQLDirectory, u directory.UserDetail) {
+	showUserAddressing(dir, u.Username)
+	showUserRoles(dir, u.ID)
+	showUserGrants(u.Maildir)
+}
+
+func showUserRoles(dir *directory.SQLDirectory, uid int64) {
+	if roles, err := dir.AdminRoles(uid); err == nil && len(roles) > 0 {
+		parts := make([]string, len(roles))
+		for i, r := range roles {
+			parts[i] = fmt.Sprintf("%s:%d", r.Role, r.ScopeID)
+		}
+		outf("Admin Roles:      %s\n", strings.Join(parts, ", "))
+	}
+	if perms, err := dir.EffectivePermissions(uid); err == nil && len(perms) > 0 {
+		parts := make([]string, len(perms))
+		for i, p := range perms {
+			if p.Params != "" {
+				parts[i] = p.Name + ":" + p.Params
+			} else {
+				parts[i] = p.Name
+			}
+		}
+		outf("Permissions:      %s\n", strings.Join(parts, ", "))
+	}
 }
 
 func showUserAddressing(dir *directory.SQLDirectory, email string) {
@@ -265,20 +291,27 @@ func showUserAltsAndProps(dir *directory.SQLDirectory, email string) {
 	if th, err := dir.GetUserSpamThreshold(email); err == nil && th != nil {
 		outf("Spam Threshold:   %d\n", *th)
 	}
-	if props, err := dir.GetUserProperties(email); err == nil {
-		if name := props[uint32(mapi.PrDisplayName)]; name != "" {
-			outf("Display Name:     %s\n", name)
-		}
-		if mask := directory.HideMask(props); mask&1 != 0 {
-			outf("GAL Visibility:   Hidden\n")
-		}
+	showUserPropsDetails(dir, email)
+}
+
+func showUserPropsDetails(dir *directory.SQLDirectory, email string) {
+	props, err := dir.GetUserProperties(email)
+	if err != nil {
+		return
+	}
+	if name := props[uint32(mapi.PrDisplayName)]; name != "" {
+		outf("Display Name:     %s\n", name)
+	}
+	if mask := directory.HideMask(props); mask != 0 {
+		outf("Address HideMask: 0x%x (gal=%t)\n", mask, mask&1 != 0)
 	}
 }
 
-func showUserGrants(dir *directory.SQLDirectory, email, maildir string) {
+func showUserGrants(maildir string) {
 	ms := admin.NewMailboxStore()
 	if q, used, err := ms.GetQuota(maildir); err == nil {
-		outf("Quota (Storage):  %d KiB (used: %d bytes)\n", q.StorageKB, used)
+		outf("Quotas (KiB):     storage=%d send=%d receive=%d (used: %d bytes)\n",
+			q.StorageKB, q.SendKB, q.ReceiveKB, used)
 	}
 	showUserDelegationGrants(ms, maildir)
 	showUserAutoBehavior(ms, maildir)
@@ -313,7 +346,13 @@ func showUserAutoBehavior(ms admin.MailboxStore, maildir string) {
 
 func runDeleteUser(c *cmdContext) {
 	email := c.args[1]
-	deleteFiles := len(c.args) <= 2 || c.args[2] != "--keep-files"
+	deleteFiles := true
+	if len(c.args) > 2 {
+		if c.args[2] != "--keep-files" {
+			log.Fatalf("hermex-admin: delete-user: unknown option %q", c.args[2])
+		}
+		deleteFiles = false
+	}
 	res, err := c.dir.DeleteUser(email, deleteFiles)
 	if err != nil {
 		log.Fatalf("hermex-admin: delete-user: %v", err)
@@ -325,7 +364,7 @@ func runDeleteUser(c *cmdContext) {
 }
 
 type userUpdateOpts struct {
-	displayName string
+	displayName *string
 	status      *int
 	lang        *string
 	timezone    *string
@@ -359,7 +398,7 @@ func parseUserFlag(arg string, opts *userUpdateOpts) error {
 		return nil
 	}
 	if val, ok := strings.CutPrefix(arg, "--name="); ok {
-		opts.displayName = val
+		opts.displayName = &val
 		return nil
 	}
 	if val, ok := strings.CutPrefix(arg, "--status="); ok {
@@ -441,24 +480,38 @@ func parseUserUpdateOptions(args []string) (userUpdateOpts, error) {
 }
 
 func applyUserUpdate(dir *directory.SQLDirectory, email string, opts userUpdateOpts) error {
-	if opts.displayName != "" {
-		if updated, err := dir.SetUserProperties(email, map[uint32]string{uint32(mapi.PrDisplayName): opts.displayName}); err != nil || !updated {
+	if opts.displayName != nil {
+		updated, err := dir.SetUserProperties(email, map[uint32]string{uint32(mapi.PrDisplayName): *opts.displayName})
+		if err != nil {
 			return fmt.Errorf("update display name: %w", err)
+		}
+		if !updated {
+			return fmt.Errorf("user %q not found", email)
 		}
 	}
 	if !opts.hasDirectoryFields() {
 		return nil
 	}
 	u, ok, err := dir.GetUser(email)
-	if err != nil || !ok {
-		return fmt.Errorf("user %q not found: %v", email, err)
+	if err != nil {
+		return fmt.Errorf("get user %q: %w", email, err)
+	}
+	if !ok {
+		return fmt.Errorf("user %q not found", email)
 	}
 	upd := mergeUserUpdate(u, opts)
 	updated, err := dir.UpdateUser(email, upd)
-	if err != nil || !updated {
-		return fmt.Errorf("update user: %v", err)
+	if err != nil {
+		return fmt.Errorf("update user: %w", err)
+	}
+	if !updated {
+		return fmt.Errorf("user %q not found", email)
 	}
 	return nil
+}
+
+func (o userUpdateOpts) hasAny() bool {
+	return o.displayName != nil || o.hasDirectoryFields()
 }
 
 func (o userUpdateOpts) hasDirectoryFields() bool {
@@ -577,6 +630,9 @@ func runUpdateUser(c *cmdContext) {
 	if err != nil {
 		log.Fatalf("hermex-admin: update-user: %v", err)
 	}
+	if !opts.hasAny() {
+		log.Fatal("hermex-admin: update-user: at least one option is required")
+	}
 	if err := applyUserUpdate(c.dir, email, opts); err != nil {
 		log.Fatalf("hermex-admin: update-user: %v", err)
 	}
@@ -622,6 +678,13 @@ func parseSpamThresholdArg(val string) (*int, error) {
 
 func runSetUserSpamThreshold(c *cmdContext) {
 	email := c.args[1]
+	u, ok, uErr := c.dir.GetUser(email)
+	if uErr != nil {
+		log.Fatalf("hermex-admin: set-user-spam-threshold: %v", uErr)
+	}
+	if !ok || u.ID == 0 {
+		log.Fatalf("hermex-admin: set-user-spam-threshold: user %q not found", email)
+	}
 	if len(c.args) < 3 {
 		th, err := c.dir.GetUserSpamThreshold(email)
 		if err != nil {
@@ -712,30 +775,48 @@ func parseSizeToKB(text string) (int64, error) {
 	return n * multiplier, nil
 }
 
+func applyQuotaArgs(args []string, q *objectstore.QuotaLimits) error {
+	if len(args) == 0 {
+		return nil
+	}
+	start := 0
+	if !strings.HasPrefix(args[0], "--") {
+		kb, err := parseSizeToKB(args[0])
+		if err != nil {
+			return err
+		}
+		// #nosec G115 -- kb is bounded by parseSizeToKB to fit in uint32
+		q.StorageKB = uint32(kb)
+		start = 1
+	}
+	for idx := range args[start:] {
+		if err := parseQuotaFlag(args[start+idx], q); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func runSetQuota(c *cmdContext) {
 	email := c.args[1]
 	u, ok, err := c.dir.GetUser(email)
-	if err != nil || !ok {
-		log.Fatalf("hermex-admin: set-quota: user not found: %v", err)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-quota: %v", err)
+	}
+	if !ok {
+		log.Fatalf("hermex-admin: set-quota: user %q not found", email)
 	}
 	ms := admin.NewMailboxStore()
 	q, usedBytes, err := ms.GetQuota(u.Maildir)
 	if err != nil {
 		log.Fatalf("hermex-admin: set-quota: read current: %v", err)
 	}
-	if !strings.HasPrefix(c.args[2], "--") {
-		kb, err := parseSizeToKB(c.args[2])
-		if err != nil {
-			log.Fatalf("hermex-admin: set-quota: %v", err)
-		}
-		// #nosec G115 -- kb is bounded by parseSizeToKB to fit in uint32
-		q.StorageKB = uint32(kb)
-	} else {
-		for idx := range c.args[2:] {
-			if err := parseQuotaFlag(c.args[2+idx], &q); err != nil {
-				log.Fatalf("hermex-admin: set-quota: %v", err)
-			}
-		}
+	if len(c.args) == 2 {
+		outf("quota for %s: storage=%d KiB send=%d KiB receive=%d KiB (used=%d bytes)\n", email, q.StorageKB, q.SendKB, q.ReceiveKB, usedBytes)
+		return
+	}
+	if err := applyQuotaArgs(c.args[2:], &q); err != nil {
+		log.Fatalf("hermex-admin: set-quota: %v", err)
 	}
 	if err := ms.SetQuota(u.Maildir, q); err != nil {
 		log.Fatalf("hermex-admin: set-quota: %v", err)
@@ -766,28 +847,40 @@ func parseQuotaFlag(arg string, q *objectstore.QuotaLimits) error {
 	return fmt.Errorf("unknown option %q", arg)
 }
 
-func parseForwardArgs(args []string) (string, int) {
+func parseForwardArgs(args []string) (string, int, error) {
 	dest := ""
 	fwdType := directory.ForwardRedirect
 	for idx := range args {
 		a := args[idx]
-		if a == "--keep-copy" {
+		switch {
+		case a == "--keep-copy":
 			fwdType = directory.ForwardCC
-		} else if !strings.HasPrefix(a, "--") && dest == "" {
+		case strings.HasPrefix(a, "--"):
+			return "", 0, fmt.Errorf("unknown option %q", a)
+		case dest != "":
+			return "", 0, fmt.Errorf("unexpected argument %q", a)
+		default:
 			dest = a
 		}
 	}
 	if dest == "off" || dest == "none" {
 		dest = ""
 	}
-	return dest, fwdType
+	return dest, fwdType, nil
 }
 
 func runSetForward(c *cmdContext) {
 	email := c.args[1]
-	dest, fwdType := parseForwardArgs(c.args[2:])
-	if setOK, err := c.dir.SetForward(email, fwdType, dest); err != nil || !setOK {
+	dest, fwdType, err := parseForwardArgs(c.args[2:])
+	if err != nil {
 		log.Fatalf("hermex-admin: set-forward: %v", err)
+	}
+	setOK, err := c.dir.SetForward(email, fwdType, dest)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-forward: %v", err)
+	}
+	if !setOK {
+		log.Fatalf("hermex-admin: set-forward: user %q not found", email)
 	}
 	if dest == "" {
 		outf("auto-forward disabled for %s\n", email)
@@ -940,8 +1033,12 @@ func runSetAltnames(c *cmdContext) {
 	if len(addrs) == 1 && (addrs[0] == "none" || addrs[0] == "empty") {
 		addrs = []string{}
 	}
-	if existed, err := c.dir.SetAltnames(email, addrs); err != nil || !existed {
+	existed, err := c.dir.SetAltnames(email, addrs)
+	if err != nil {
 		log.Fatalf("hermex-admin: set-altnames: %v", err)
+	}
+	if !existed {
+		log.Fatalf("hermex-admin: set-altnames: user %q not found", email)
 	}
 	outf("alternative names updated for %s (%d addresses)\n", email, len(addrs))
 }
@@ -1016,35 +1113,49 @@ func runSetStoreOwners(c *cmdContext) {
 
 func runSetUserHide(c *cmdContext) {
 	email := c.args[1]
-	mask := resolveUserHideMask(c.dir, email, c.args[2:])
+	mask, err := resolveUserHideMask(c.dir, email, c.args[2:])
+	if err != nil {
+		log.Fatalf("hermex-admin: set-user-hide: %v", err)
+	}
 	val := ""
 	if mask != 0 {
 		val = strconv.FormatUint(uint64(mask), 10)
 	}
-	if updated, err := c.dir.SetUserProperties(email, map[uint32]string{uint32(mapi.PrAttrHiddenMask): val}); err != nil || !updated {
+	updated, err := c.dir.SetUserProperties(email, map[uint32]string{uint32(mapi.PrAttrHiddenMask): val})
+	if err != nil {
 		log.Fatalf("hermex-admin: set-user-hide: %v", err)
+	}
+	if !updated {
+		log.Fatalf("hermex-admin: set-user-hide: user %q not found", email)
 	}
 	outf("user %s address-book hide mask set to 0x%x\n", email, mask)
 }
 
-func resolveUserHideMask(dir *directory.SQLDirectory, email string, args []string) uint32 {
+func resolveUserHideMask(dir *directory.SQLDirectory, email string, args []string) (uint32, error) {
 	if !strings.HasPrefix(args[0], "--") {
-		if args[0] == "on" || args[0] == "true" {
-			return 0x01
+		if len(args) > 1 {
+			return 0, fmt.Errorf("unexpected argument %q", args[1])
 		}
-		return 0
+		b, err := parseOnOffFlag(args[0])
+		if err != nil {
+			return 0, err
+		}
+		if *b {
+			return 0x01, nil
+		}
+		return 0, nil
 	}
 	props, err := dir.GetUserProperties(email)
 	if err != nil {
-		log.Fatalf("hermex-admin: set-user-hide: %v", err)
+		return 0, err
 	}
 	mask := directory.HideMask(props)
 	for idx := range args {
 		if err := parseUserHideFlag(args[idx], &mask); err != nil {
-			log.Fatalf("hermex-admin: set-user-hide: %v", err)
+			return 0, err
 		}
 	}
-	return mask
+	return mask, nil
 }
 
 func parseUserHideFlag(arg string, mask *uint32) error {
@@ -1102,34 +1213,51 @@ func runListDevices(c *cmdContext) {
 
 func runWipeDevice(c *cmdContext) {
 	email, deviceID := c.args[1], c.args[2]
+	action, err := parseWipeAction(c.args[3:])
+	if err != nil {
+		log.Fatalf("hermex-admin: wipe-device: %v", err)
+	}
 	u, ok, err := c.dir.GetUser(email)
 	if err != nil || !ok {
-		log.Fatalf("hermex-admin: wipe-device: user not found: %v", err)
+		log.Fatalf("hermex-admin: wipe-device: user %q not found: %v", email, err)
 	}
 	ms := admin.NewMailboxStore()
-	dispatchWipeAction(ms, u.Maildir, deviceID, c.args[3:])
+	dispatchWipeAction(ms, u.Maildir, deviceID, action)
 }
 
-func dispatchWipeAction(ms admin.MailboxStore, maildir, deviceID string, flags []string) {
-	var err error
-	action := "wipe"
-	for idx := range flags {
-		switch flags[idx] {
-		case "--account-only":
-			action = "wipe-account"
-			err = ms.WipeDevice(maildir, deviceID, true)
-		case "--cancel":
-			action = "cancel"
-			err = ms.CancelDeviceWipe(maildir, deviceID)
-		case "--delete":
-			action = "delete"
-			err = ms.DeleteDevice(maildir, deviceID)
-		case "--resync":
-			action = "resync"
-			err = ms.ResyncDevice(maildir, deviceID)
-		}
+func parseWipeAction(flags []string) (string, error) {
+	if len(flags) == 0 {
+		return "wipe", nil
 	}
-	if action == "wipe" {
+	if len(flags) > 1 {
+		return "", fmt.Errorf("only one action flag is allowed, got %q", flags[1])
+	}
+	switch flags[0] {
+	case "--account-only":
+		return "wipe-account", nil
+	case "--cancel":
+		return "cancel", nil
+	case "--delete":
+		return "delete", nil
+	case "--resync":
+		return "resync", nil
+	default:
+		return "", fmt.Errorf("unknown option %q", flags[0])
+	}
+}
+
+func dispatchWipeAction(ms admin.MailboxStore, maildir, deviceID, action string) {
+	var err error
+	switch action {
+	case "wipe-account":
+		err = ms.WipeDevice(maildir, deviceID, true)
+	case "cancel":
+		err = ms.CancelDeviceWipe(maildir, deviceID)
+	case "delete":
+		err = ms.DeleteDevice(maildir, deviceID)
+	case "resync":
+		err = ms.ResyncDevice(maildir, deviceID)
+	default:
 		err = ms.WipeDevice(maildir, deviceID, false)
 	}
 	if err != nil {
@@ -1154,11 +1282,18 @@ func runUserQuarantine(c *cmdContext) {
 		return
 	}
 	action := c.args[2]
+	if action == "list" {
+		if len(c.args) > 3 {
+			log.Fatalf("hermex-admin: user-quarantine: list does not accept a message UID (%q)", c.args[3])
+		}
+		listJunkMessages(st)
+		return
+	}
 	if len(c.args) < 4 {
 		log.Fatalf("hermex-admin: user-quarantine: %s requires a message UID", action)
 	}
 	uidNum, err := strconv.ParseUint(c.args[3], 10, 32)
-	if err != nil {
+	if err != nil || uidNum == 0 {
 		log.Fatalf("hermex-admin: user-quarantine: invalid UID %q", c.args[3])
 	}
 	handleQuarantineAction(st, action, uint32(uidNum))
@@ -1184,8 +1319,12 @@ func listJunkMessages(st *objectstore.Store) {
 func handleQuarantineAction(st *objectstore.Store, action string, uid uint32) {
 	switch action {
 	case "release":
-		if movedMsg, err := st.MoveMessage(int64(mapi.PrivateFIDJunk), uid, int64(mapi.PrivateFIDInbox)); err != nil || movedMsg.UID == 0 {
+		movedMsg, err := st.MoveMessage(int64(mapi.PrivateFIDJunk), uid, int64(mapi.PrivateFIDInbox))
+		if err != nil {
 			log.Fatalf("hermex-admin: user-quarantine release: %v", err)
+		}
+		if movedMsg.UID == 0 {
+			log.Fatalf("hermex-admin: user-quarantine release: message %d not moved", uid)
 		}
 		outf("message %d released to Inbox\n", uid)
 	case "delete":
