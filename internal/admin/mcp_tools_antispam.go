@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"hermex/internal/directory"
 )
 
 func (s *Server) registerAntispamTools(srv *mcp.Server, sess mcpSession) {
@@ -37,17 +39,28 @@ func (s *Server) registerAntispamScoringTools(srv *mcp.Server, sess mcpSession) 
 	mergeSettingsTool(srv, sess, "set_outbound_rate", "Configure outbound SMTP rate limiting", s.dir.GetOutboundSettings, s.dir.SetOutboundSettings)
 }
 
+func withoutMapKey(src map[string]any, skip string) map[string]any {
+	out := make(map[string]any, len(src))
+	for k, v := range src {
+		if k != skip {
+			out[k] = v
+		}
+	}
+	return out
+}
+
 func (s *Server) mcpSetGreylist(_ context.Context, in mcpMapIn) (*mcp.CallToolResult, error) {
 	if on, ok := in.Settings["enabled"].(bool); ok {
 		if err := s.dir.SetGreylistEnabled(on); err != nil {
 			return errResult(err.Error()), nil
 		}
 	}
+	timingsMap := withoutMapKey(in.Settings, "enabled")
 	timings, _, err := s.dir.GetGreylistTimings()
 	if err != nil {
 		return errResult(err.Error()), nil
 	}
-	if err := mergeJSONInto(in.Settings, &timings); err != nil {
+	if err := mergeJSONInto(timingsMap, &timings); err != nil {
 		return errResult(err.Error()), nil
 	}
 	if err := s.dir.SetGreylistTimings(timings); err != nil {
@@ -57,19 +70,9 @@ func (s *Server) mcpSetGreylist(_ context.Context, in mcpMapIn) (*mcp.CallToolRe
 }
 
 func (s *Server) registerAntispamRuleAndRelayTools(srv *mcp.Server, sess mcpSession) {
-	addMCPTool(srv, sess, tierSystemWrite, true, "set_global_gateway", "Configure global outbound SMTP relay gateway",
+	addMCPTool(srv, sess, tierSystemWrite, true, "set_global_gateway", "Configure or clear global outbound SMTP relay gateway",
 		func(_ context.Context, in mcpMapIn) (*mcp.CallToolResult, error) {
-			cur, _, err := s.dir.GetSMTPGateway("")
-			if err != nil {
-				return errResult(err.Error()), nil
-			}
-			if err := mergeJSONInto(in.Settings, &cur); err != nil {
-				return errResult(err.Error()), nil
-			}
-			if err := s.dir.SetSMTPGateway("", cur); err != nil {
-				return errResult(err.Error()), nil
-			}
-			return jsonResult(cur)
+			return s.mcpSetGlobalGateway(in)
 		})
 	addMCPTool(srv, sess, tierSystemRead, false, "list_sender_rules", "List global sender allow/block rules",
 		func(_ context.Context, _ mcpEmptyIn) (*mcp.CallToolResult, error) {
@@ -91,7 +94,7 @@ func (s *Server) registerAntispamRuleAndRelayTools(srv *mcp.Server, sess mcpSess
 			return textResult("sender rule saved"), nil
 		})
 	addMCPTool(srv, sess, tierSystemWrite, true, "delete_sender_rule", "Delete a global sender allow/block rule",
-		func(_ context.Context, in mcpSenderRuleIn) (*mcp.CallToolResult, error) {
+		func(_ context.Context, in mcpPatternIn) (*mcp.CallToolResult, error) {
 			ok, err := s.dir.DeleteSenderRule(strings.TrimSpace(in.Pattern))
 			if err != nil {
 				return errResult(err.Error()), nil
@@ -102,6 +105,38 @@ func (s *Server) registerAntispamRuleAndRelayTools(srv *mcp.Server, sess mcpSess
 			return textResult("sender rule deleted"), nil
 		})
 	s.registerQuarantineAndRelayConfigTools(srv, sess)
+}
+
+func (s *Server) mcpClearGlobalGateway() (*mcp.CallToolResult, error) {
+	removed, err := s.dir.DeleteSMTPGateway("")
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	if !removed {
+		return textResult("global gateway already empty"), nil
+	}
+	return textResult("global gateway cleared"), nil
+}
+
+func (s *Server) mcpSetGlobalGateway(in mcpMapIn) (*mcp.CallToolResult, error) {
+	if clr, ok := in.Settings["clear"].(bool); ok && clr {
+		return s.mcpClearGlobalGateway()
+	}
+	cur, found, err := s.dir.GetSMTPGateway("")
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	if !found {
+		cur = directory.SMTPGateway{}
+	}
+	if err := mergeJSONInto(withoutMapKey(in.Settings, "clear"), &cur); err != nil {
+		return errResult(err.Error()), nil
+	}
+	if err := s.dir.SetSMTPGateway("", cur); err != nil {
+		return errResult(err.Error()), nil
+	}
+	cur.Password = ""
+	return jsonResult(cur)
 }
 
 func (s *Server) registerQuarantineAndRelayConfigTools(srv *mcp.Server, sess mcpSession) {

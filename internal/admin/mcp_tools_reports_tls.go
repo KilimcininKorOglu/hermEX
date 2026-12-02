@@ -29,7 +29,7 @@ func (s *Server) registerTLSMCPTools(srv *mcp.Server, sess mcpSession) {
 			return s.mcpUploadTLSCert(in)
 		})
 	addMCPTool(srv, sess, tierSystemWrite, true, "delete_tls_cert", "Delete a stored TLS certificate",
-		func(_ context.Context, in mcpTLSCertIn) (*mcp.CallToolResult, error) {
+		func(_ context.Context, in mcpNameIn) (*mcp.CallToolResult, error) {
 			if err := s.dir.DeleteTLSCert(strings.TrimSpace(in.Name)); err != nil {
 				return errResult(err.Error()), nil
 			}
@@ -81,22 +81,32 @@ func (s *Server) registerTLSSettingsTools(srv *mcp.Server, sess mcpSession) {
 		})
 	addMCPTool(srv, sess, tierSystemWrite, true, "set_mtasts", "Configure server MTA-STS policy",
 		func(_ context.Context, in mcpMTASTSIn) (*mcp.CallToolResult, error) {
-			cur, _, err := s.dir.GetMTASTSSettings()
-			if err != nil {
-				return errResult(err.Error()), nil
-			}
-			cur.Enabled = in.Enabled
-			if in.Mode != "" {
-				cur.Mode = in.Mode
-			}
-			if in.MaxAge > 0 {
-				cur.MaxAge = in.MaxAge
-			}
-			if err := s.dir.SetMTASTSSettings(cur); err != nil {
-				return errResult(err.Error()), nil
-			}
-			return jsonResult(cur)
+			return s.mcpSetMTASTS(in)
 		})
+}
+
+func (s *Server) mcpSetMTASTS(in mcpMTASTSIn) (*mcp.CallToolResult, error) {
+	cur, has, err := s.dir.GetMTASTSSettings()
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	if !has && cur == (directory.MTASTSSettings{}) {
+		cur = directory.MTASTSSettings{Mode: "testing", MaxAge: directory.MTASTSDefaultMaxAge}
+	}
+	cur.Enabled = in.Enabled
+	if in.Mode != "" {
+		cur.Mode = in.Mode
+	}
+	if in.MaxAge > 0 {
+		cur.MaxAge = in.MaxAge
+	}
+	if cur.Enabled && cur.Mode == "enforce" && !in.ConfirmEnforce {
+		return errResult("enforce mode requires confirm_enforce=true"), nil
+	}
+	if err := s.dir.SetMTASTSSettings(cur); err != nil {
+		return errResult(err.Error()), nil
+	}
+	return jsonResult(cur)
 }
 
 func applyTLSModeInput(cur *directory.TLSSettings, in mcpTLSModeIn) {
@@ -116,7 +126,7 @@ func applyTLSModeInput(cur *directory.TLSSettings, in mcpTLSModeIn) {
 
 func (s *Server) registerReportAndHealthMCPTools(srv *mcp.Server, sess mcpSession) {
 	addMCPTool(srv, sess, tierDomainRead, false, "list_mail_reports", "List DMARC, TLS-RPT, or failure reports",
-		func(_ context.Context, in mcpReportIn) (*mcp.CallToolResult, error) {
+		func(_ context.Context, in mcpListReportsIn) (*mcp.CallToolResult, error) {
 			return s.mcpListMailReports(sess, in.Kind)
 		})
 	addMCPTool(srv, sess, tierDomainRead, false, "show_mail_report", "Show a specific DMARC, TLS-RPT, or failure report",
@@ -132,7 +142,7 @@ func (s *Server) registerReportAndHealthMCPTools(srv *mcp.Server, sess mcpSessio
 			return jsonResult(targets)
 		})
 	addMCPTool(srv, sess, tierSystemWrite, true, "add_health_target", "Add a daemon health target",
-		func(_ context.Context, in mcpHealthTargetIn) (*mcp.CallToolResult, error) {
+		func(_ context.Context, in mcpAddHealthTargetIn) (*mcp.CallToolResult, error) {
 			id, err := s.dir.AddHealthTarget(directory.HealthTarget{Name: in.Name, URL: in.URL})
 			if err != nil {
 				return errResult(err.Error()), nil
@@ -140,7 +150,7 @@ func (s *Server) registerReportAndHealthMCPTools(srv *mcp.Server, sess mcpSessio
 			return jsonResult(map[string]any{"id": id, "name": in.Name, "url": in.URL})
 		})
 	addMCPTool(srv, sess, tierSystemWrite, true, "delete_health_target", "Delete a daemon health target by ID",
-		func(_ context.Context, in mcpHealthTargetIn) (*mcp.CallToolResult, error) {
+		func(_ context.Context, in mcpIDIn) (*mcp.CallToolResult, error) {
 			ok, err := s.dir.DeleteHealthTarget(in.ID)
 			if err != nil {
 				return errResult(err.Error()), nil

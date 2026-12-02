@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"hermex/internal/directory"
 )
 
 type mcpIDIn struct {
@@ -22,10 +24,18 @@ type mcpSenderRuleIn struct {
 	Action  string `json:"action,omitempty" jsonschema:"allow or block"`
 }
 
+type mcpPatternIn struct {
+	Pattern string `json:"pattern"`
+}
+
 type mcpTLSCertIn struct {
-	Name string `json:"name,omitempty"`
-	Cert string `json:"cert,omitempty"`
-	Key  string `json:"key,omitempty"`
+	Name string `json:"name"`
+	Cert string `json:"cert"`
+	Key  string `json:"key"`
+}
+
+type mcpNameIn struct {
+	Name string `json:"name"`
 }
 
 type mcpTLSModeIn struct {
@@ -42,10 +52,9 @@ type mcpMTASTSIn struct {
 	ConfirmEnforce bool   `json:"confirm_enforce,omitempty"`
 }
 
-type mcpHealthTargetIn struct {
-	ID   int64  `json:"id,omitempty"`
-	Name string `json:"name,omitempty"`
-	URL  string `json:"url,omitempty"`
+type mcpAddHealthTargetIn struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
 }
 
 type mcpTailLogsIn struct {
@@ -53,9 +62,13 @@ type mcpTailLogsIn struct {
 	Limit     int    `json:"limit,omitempty"`
 }
 
+type mcpListReportsIn struct {
+	Kind string `json:"kind" jsonschema:"dmarc, tlsrpt, or failure"`
+}
+
 type mcpReportIn struct {
 	Kind string `json:"kind" jsonschema:"dmarc, tlsrpt, or failure"`
-	ID   int64  `json:"id,omitempty"`
+	ID   int64  `json:"id"`
 }
 
 type mcpCreateTokenIn struct {
@@ -78,6 +91,14 @@ func (s *Server) registerSystemMCPTools(srv *mcp.Server, sess mcpSession) {
 }
 
 func (s *Server) registerPolicyAPITools(srv *mcp.Server, sess mcpSession) {
+	addMCPTool(srv, sess, tierSystemRead, false, "show_system_settings", "Show all global system settings (antispam, limits, retention, gateway, TLS, defaults)",
+		func(_ context.Context, _ mcpEmptyIn) (*mcp.CallToolResult, error) {
+			out, err := s.collectSystemSettings()
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			return jsonResult(out)
+		})
 	apiCallTool(s, srv, sess, tierSystemWrite, true, "set_default_syncpolicy", "Configure global default ActiveSync policy",
 		func(in mcpMapIn) (string, string, any, error) {
 			return http.MethodPut, "/admin/syncpolicy", in.Settings, nil
@@ -86,6 +107,77 @@ func (s *Server) registerPolicyAPITools(srv *mcp.Server, sess mcpSession) {
 		func(in mcpMapIn) (string, string, any, error) {
 			return http.MethodPut, "/admin/defaults", in.Settings, nil
 		})
+}
+
+type settingEntry struct {
+	key string
+	fn  func() (any, error)
+}
+
+func optSetting[T any](fn func() (T, bool, error)) func() (any, error) {
+	return func() (any, error) {
+		v, found, err := fn()
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"configured": found, "value": v}, nil
+	}
+}
+
+func valSetting[T any](fn func() (T, error)) func() (any, error) {
+	return func() (any, error) {
+		return fn()
+	}
+}
+
+func (s *Server) collectSystemSettings() (map[string]any, error) {
+	out := map[string]any{}
+	entries := []settingEntry{
+		{"antispam", optSetting(s.dir.GetAntispamSettings)},
+		{"greylist_enabled", valSetting(s.dir.GetGreylistEnabled)},
+		{"greylist_timings", optSetting(s.dir.GetGreylistTimings)},
+		{"message_size", optSetting(s.dir.GetMessageSizeSettings)},
+		{"inbound_rate", optSetting(s.dir.GetRateLimitSettings)},
+		{"outbound_rate", optSetting(s.dir.GetOutboundSettings)},
+		{"global_gateway", s.readRedactedGlobalGateway},
+		{"autoreply", optSetting(s.dir.GetAutoReplySettings)},
+		{"relay", optSetting(s.dir.GetRelaySettings)},
+		{"digest", optSetting(s.dir.GetDigestSettings)},
+		{"conn_limits", optSetting(s.dir.GetConnLimitSettings)},
+		{"http_limits", optSetting(s.dir.GetHTTPRateLimitSettings)},
+		{"login_lockout", optSetting(s.dir.GetLoginLockoutSettings)},
+		{"min_password_length", optSetting(s.dir.GetMinPasswordLength)},
+		{"fetch_policy", optSetting(s.dir.GetFetchSettings)},
+		{"size_limits", optSetting(s.dir.GetSizeLimits)},
+		{"log_retention_days", optSetting(s.dir.GetLogRetentionDays)},
+		{"log_spill_limit_mb", valSetting(s.dir.GetLogSpillLimitMB)},
+		{"dumpster_retention", optSetting(s.dir.GetRecoverableSettings)},
+		{"spam_retention", optSetting(s.dir.GetSpamHistorySettings)},
+		{"mail_report_retention", optSetting(s.dir.GetMailReportSettings)},
+		{"dmarc_sending", optSetting(s.dir.GetDMARCReportSettings)},
+		{"default_syncpolicy", valSetting(s.dir.GetDefaultSyncPolicy)},
+		{"create_defaults", optSetting(func() (directory.CreateDefaults, bool, error) { return s.dir.GetCreateDefaults(0) })},
+		{"tls_settings", optSetting(s.dir.GetTLSSettings)},
+		{"mtasts", optSetting(s.dir.GetMTASTSSettings)},
+	}
+	for i := range entries {
+		v, err := entries[i].fn()
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", entries[i].key, err)
+		}
+		out[entries[i].key] = v
+	}
+	return out, nil
+}
+
+func (s *Server) readRedactedGlobalGateway() (any, error) {
+	gw, found, err := s.dir.GetSMTPGateway("")
+	if err != nil {
+		return nil, err
+	}
+	hasPass := gw.Password != ""
+	gw.Password = ""
+	return map[string]any{"configured": found, "password_set": hasPass, "value": gw}, nil
 }
 
 func (s *Server) registerQueueAndMonitoringTools(srv *mcp.Server, sess mcpSession) {
@@ -146,7 +238,7 @@ func (s *Server) registerQueueAndMonitoringTools(srv *mcp.Server, sess mcpSessio
 	apiCallTool(s, srv, sess, tierAnyAdmin, false, "list_mcp_tokens", "List MCP Bearer tokens (all for system admin, own otherwise)",
 		func(mcpEmptyIn) (string, string, any, error) {
 			all := ""
-			if hasPerm(sess.perms, "system", "") {
+			if hasPerm(sess.perms, directory.PermSystemAdmin, "") || hasPerm(sess.perms, directory.PermSystemAdminRO, "") {
 				all = "?all=1"
 			}
 			return http.MethodGet, "/admin/mcp-tokens" + all, nil, nil
