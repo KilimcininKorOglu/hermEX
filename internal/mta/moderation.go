@@ -58,21 +58,22 @@ func holdOneModerationBatch(cfg *transportRuleConfig, accounts directory.Account
 	mods := resolveBatchModerators(cfg, batch)
 	now := when.Unix()
 	id, err := cfg.dir.EnqueueModeration(directory.ModerationEntry{
-		RuleID:     batch.RuleID,
-		RuleName:   batch.RuleName,
-		ScopeType:  batch.ScopeType,
-		ScopeID:    batch.ScopeID,
-		DomainID:   batch.DomainID,
-		OrgID:      batch.OrgID,
-		Direction:  batch.Direction,
-		AuthUser:   authUser,
-		MailFrom:   from,
-		Recipients: batch.Recipients,
-		Subject:    subject,
-		Moderators: mods,
-		AddHeaders: batch.AddHeaders,
-		CreatedAt:  now,
-		ExpiresAt:  computeExpiresAt(batch, defaultHours, now),
+		RuleID:      batch.RuleID,
+		RuleName:    batch.RuleName,
+		ScopeType:   batch.ScopeType,
+		ScopeID:     batch.ScopeID,
+		DomainID:    batch.DomainID,
+		OrgID:       batch.OrgID,
+		Direction:   batch.Direction,
+		AuthUser:    authUser,
+		MailFrom:    from,
+		Recipients:  batch.Recipients,
+		Subject:     subject,
+		Moderators:  mods,
+		AddHeaders:  batch.AddHeaders,
+		Disclaimers: batch.Disclaimers,
+		CreatedAt:   now,
+		ExpiresAt:   computeExpiresAt(batch, defaultHours, now),
 	})
 	if err != nil {
 		return err
@@ -192,20 +193,13 @@ func PreviewModeration(modPath func(int64) string, id int64) (string, error) {
 // delivers the held message directly without re-evaluating transport rules, and
 // deletes the held .eml file.
 func ApproveModeration(accounts directory.Accounts, spool *relay.Spool, fwd *Forwarding, dir TransportRuleDirectory, modPath func(int64) string, id int64, actor, reason string, when time.Time) error {
-	rec, ok, err := dir.GetModeration(id)
+	rec, raw, err := loadPendingModeration(dir, modPath, id)
 	if err != nil {
 		return err
 	}
-	if !ok {
-		return fmt.Errorf("moderation item %d not found", id)
-	}
-	if rec.Status != directory.ModStatusPending {
-		return fmt.Errorf("moderation item %d is %s, not pending", id, rec.Status)
-	}
-	// #nosec G304 -- modPath derives from server DataDir and integer ID
-	raw, err := os.ReadFile(modPath(id))
+	preparedBody, err := applyApprovedDisclaimers(dir, rec, raw)
 	if err != nil {
-		return fmt.Errorf("read moderated message %d: %w", id, err)
+		return err
 	}
 	won, err := dir.DecideModeration(id, directory.ModStatusPending, directory.ModStatusApproved, actor, reason, when.Unix())
 	if err != nil {
@@ -214,13 +208,44 @@ func ApproveModeration(accounts directory.Accounts, spool *relay.Spool, fwd *For
 	if !won {
 		return fmt.Errorf("moderation item %d was already decided", id)
 	}
-	if err := deliverApprovedModeration(accounts, spool, fwd, rec, raw, when); err != nil {
+	if err := deliverApprovedModeration(accounts, spool, fwd, rec, preparedBody, when); err != nil {
 		return err
 	}
 	if rmErr := os.Remove(modPath(id)); rmErr != nil && !os.IsNotExist(rmErr) {
 		return rmErr
 	}
 	return nil
+}
+
+func loadPendingModeration(dir TransportRuleDirectory, modPath func(int64) string, id int64) (directory.ModerationRecord, []byte, error) {
+	rec, ok, err := dir.GetModeration(id)
+	if err != nil {
+		return directory.ModerationRecord{}, nil, err
+	}
+	if !ok {
+		return directory.ModerationRecord{}, nil, fmt.Errorf("moderation item %d not found", id)
+	}
+	if rec.Status != directory.ModStatusPending {
+		return directory.ModerationRecord{}, nil, fmt.Errorf("moderation item %d is %s, not pending", id, rec.Status)
+	}
+	// #nosec G304 -- modPath derives from server DataDir and integer ID
+	raw, err := os.ReadFile(modPath(id))
+	if err != nil {
+		return directory.ModerationRecord{}, nil, fmt.Errorf("read moderated message %d: %w", id, err)
+	}
+	return rec, raw, nil
+}
+
+func applyApprovedDisclaimers(dir TransportRuleDirectory, rec directory.ModerationRecord, raw []byte) ([]byte, error) {
+	if len(rec.Disclaimers) == 0 {
+		return raw, nil
+	}
+	profile := resolveSenderProfile(dir, nil, rec.MailFrom)
+	res := transportrule.ApplyDisclaimers(raw, rec.MailFrom, profile, rec.Disclaimers)
+	if res.Outcome == transportrule.DisclaimerRejected {
+		return nil, fmt.Errorf("moderation item %d blocked on release: %s", rec.ID, res.Reason)
+	}
+	return res.Raw, nil
 }
 
 func deliverApprovedModeration(accounts directory.Accounts, spool *relay.Spool, fwd *Forwarding, rec directory.ModerationRecord, raw []byte, when time.Time) error {

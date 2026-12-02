@@ -28,11 +28,23 @@ const (
 )
 
 const (
-	maxRuleNameLen    = 128
-	maxRuleRegexLen   = 1024
-	maxRuleHeaderLen  = 2048
-	maxRuleReasonLen  = 255
-	maxRuleExpireHour = 8760 // 365 days
+	maxRuleNameLen       = 128
+	maxRuleRegexLen      = 1024
+	maxRuleHeaderLen     = 2048
+	maxRuleReasonLen     = 255
+	maxRuleExpireHour    = 8760 // 365 days
+	maxDisclaimerHTMLLen = 32768
+	maxDisclaimerTextLen = 16384
+)
+
+// Disclaimer placement and unmodifiable-message fallback constants.
+const (
+	DisclaimerAppend  = "append"
+	DisclaimerPrepend = "prepend"
+
+	DisclaimerFallbackIgnore = "ignore"
+	DisclaimerFallbackWrap   = "wrap"
+	DisclaimerFallbackReject = "reject"
 )
 
 // HeaderMatch matches one RFC 5322 header field by substring or RE2 regex.
@@ -66,17 +78,34 @@ type HeaderOp struct {
 	Value string `json:"value"`
 }
 
+// DisclaimerOp defines an HTML/text disclaimer injected into matched messages.
+type DisclaimerOp struct {
+	Location       string `json:"location,omitempty"`
+	HTML           string `json:"html"`
+	Text           string `json:"text,omitempty"`
+	FallbackAction string `json:"fallback_action,omitempty"`
+}
+
+// AppliedDisclaimer records a matched rule's disclaimer for deferred enforcement
+// (such as moderation approval release) and per-rule deduplication.
+type AppliedDisclaimer struct {
+	RuleID   int64        `json:"rule_id"`
+	RuleName string       `json:"rule_name"`
+	Op       DisclaimerOp `json:"op"`
+}
+
 // TransportRuleActions defines the enforcement actions applied when a rule matches.
 type TransportRuleActions struct {
-	Block        bool       `json:"block,omitempty"`
-	RejectReason string     `json:"reject_reason,omitempty"`
-	Drop         bool       `json:"drop,omitempty"`
-	RedirectTo   []string   `json:"redirect_to,omitempty"`
-	BccTo        []string   `json:"bcc_to,omitempty"`
-	AddHeaders   []HeaderOp `json:"add_headers,omitempty"`
-	Moderate     bool       `json:"moderate,omitempty"`
-	Moderators   []string   `json:"moderators,omitempty"`
-	ExpireHours  *int       `json:"expire_hours,omitempty"`
+	Block        bool          `json:"block,omitempty"`
+	RejectReason string        `json:"reject_reason,omitempty"`
+	Drop         bool          `json:"drop,omitempty"`
+	RedirectTo   []string      `json:"redirect_to,omitempty"`
+	BccTo        []string      `json:"bcc_to,omitempty"`
+	AddHeaders   []HeaderOp    `json:"add_headers,omitempty"`
+	Disclaimer   *DisclaimerOp `json:"disclaimer,omitempty"`
+	Moderate     bool          `json:"moderate,omitempty"`
+	Moderators   []string      `json:"moderators,omitempty"`
+	ExpireHours  *int          `json:"expire_hours,omitempty"`
 }
 
 // TransportRule is one persisted mail flow rule.
@@ -155,6 +184,20 @@ func normalizeActions(a TransportRuleActions) TransportRuleActions {
 		}
 	}
 	a.AddHeaders = ops
+	if a.Disclaimer != nil {
+		d := *a.Disclaimer
+		d.Location = strings.ToLower(strings.TrimSpace(d.Location))
+		if d.Location == "" {
+			d.Location = DisclaimerAppend
+		}
+		d.HTML = strings.TrimSpace(d.HTML)
+		d.Text = strings.TrimSpace(d.Text)
+		d.FallbackAction = strings.ToLower(strings.TrimSpace(d.FallbackAction))
+		if d.FallbackAction == "" {
+			d.FallbackAction = DisclaimerFallbackIgnore
+		}
+		a.Disclaimer = &d
+	}
 	return a
 }
 
@@ -332,7 +375,7 @@ func validateRuleActions(a TransportRuleActions) error {
 			return err
 		}
 	}
-	return nil
+	return validateDisclaimerOp(a.Disclaimer)
 }
 
 func validateRejectAndExpire(a TransportRuleActions) error {
@@ -375,7 +418,53 @@ func countTerminalActions(a TransportRuleActions) int {
 }
 
 func hasDeliveryActionMod(a TransportRuleActions) bool {
-	return len(a.RedirectTo) > 0 || len(a.BccTo) > 0 || len(a.AddHeaders) > 0
+	return len(a.RedirectTo) > 0 || len(a.BccTo) > 0 || len(a.AddHeaders) > 0 || a.Disclaimer != nil
+}
+
+func validateDisclaimerOp(d *DisclaimerOp) error {
+	if d == nil {
+		return nil
+	}
+	if err := validateDisclaimerMode(d.Location, d.FallbackAction); err != nil {
+		return err
+	}
+	return validateDisclaimerBodies(d.HTML, d.Text)
+}
+
+func validateDisclaimerMode(loc, fallback string) error {
+	if loc != DisclaimerAppend && loc != DisclaimerPrepend {
+		return fmt.Errorf("directory: unknown disclaimer location %q", loc)
+	}
+	switch fallback {
+	case DisclaimerFallbackIgnore, DisclaimerFallbackWrap, DisclaimerFallbackReject:
+		return nil
+	default:
+		return fmt.Errorf("directory: unknown disclaimer fallback_action %q", fallback)
+	}
+}
+
+func validateDisclaimerBodies(htmlBody, textBody string) error {
+	if htmlBody == "" || len(htmlBody) > maxDisclaimerHTMLLen || strings.ContainsRune(htmlBody, '\x00') {
+		return fmt.Errorf("directory: disclaimer html must be 1..%d bytes without NUL", maxDisclaimerHTMLLen)
+	}
+	if hasUnsafeDisclaimerHTML(htmlBody) {
+		return errors.New("directory: disclaimer html must not contain active script or embedded tags")
+	}
+	if len(textBody) > maxDisclaimerTextLen || strings.ContainsRune(textBody, '\x00') {
+		return fmt.Errorf("directory: disclaimer text must be <= %d bytes without NUL", maxDisclaimerTextLen)
+	}
+	return nil
+}
+
+func hasUnsafeDisclaimerHTML(s string) bool {
+	low := strings.ToLower(s)
+	blocked := []string{"<script", "<iframe", "<object", "<embed", "javascript:"}
+	for i := range blocked {
+		if strings.Contains(low, blocked[i]) {
+			return true
+		}
+	}
+	return false
 }
 
 func validateActionAddresses(field string, addrs []string) error {

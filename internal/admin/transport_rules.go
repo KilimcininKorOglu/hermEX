@@ -466,6 +466,9 @@ func summarizeRuleActions(r directory.TransportRule) string {
 	if len(r.Actions.AddHeaders) > 0 {
 		parts = append(parts, "add_header:"+strconv.Itoa(len(r.Actions.AddHeaders)))
 	}
+	if d := r.Actions.Disclaimer; d != nil {
+		parts = append(parts, "disclaimer:"+d.Location+"("+d.FallbackAction+")")
+	}
 	return strings.Join(parts, "; ")
 }
 
@@ -528,10 +531,21 @@ func buildUIActions(r *http.Request) (directory.TransportRuleActions, string) {
 		if name != "" {
 			actions.AddHeaders = []directory.HeaderOp{{Name: name, Value: val}}
 		}
+	case "disclaimer":
+		actions.Disclaimer = buildUIDisclaimerAction(r)
 	default:
 		return directory.TransportRuleActions{}, "transportRules.invalidAction"
 	}
 	return actions, ""
+}
+
+func buildUIDisclaimerAction(r *http.Request) *directory.DisclaimerOp {
+	return &directory.DisclaimerOp{
+		Location:       r.FormValue("disclaimer_location"),
+		FallbackAction: r.FormValue("disclaimer_fallback"),
+		HTML:           r.FormValue("disclaimer_html"),
+		Text:           r.FormValue("disclaimer_text"),
+	}
 }
 
 func parseScopeValue(raw string) (scopeType string, scopeID int64, ok bool) {

@@ -65,6 +65,33 @@ func TestValidateTransportRuleRejectsAdversarialInputs(t *testing.T) {
 			tooHigh := maxRuleExpireHour + 1
 			r.Actions = TransportRuleActions{Moderate: true, ExpireHours: &tooHigh}
 		}},
+		{"block_and_disclaimer", func(r *TransportRule) {
+			r.Actions = TransportRuleActions{
+				Block:      true,
+				Disclaimer: &DisclaimerOp{HTML: "<p>Legal</p>"},
+			}
+		}},
+		{"empty_disclaimer_html", func(r *TransportRule) {
+			r.Actions = TransportRuleActions{Disclaimer: &DisclaimerOp{HTML: "   "}}
+		}},
+		{"huge_disclaimer_html", func(r *TransportRule) {
+			r.Actions = TransportRuleActions{Disclaimer: &DisclaimerOp{HTML: strings.Repeat("a", maxDisclaimerHTMLLen+1)}}
+		}},
+		{"disclaimer_script_xss", func(r *TransportRule) {
+			r.Actions = TransportRuleActions{Disclaimer: &DisclaimerOp{HTML: "<p>ok</p><script>alert(1)</script>"}}
+		}},
+		{"disclaimer_iframe_xss", func(r *TransportRule) {
+			r.Actions = TransportRuleActions{Disclaimer: &DisclaimerOp{HTML: "<IFRAME src=https://evil.test>"}}
+		}},
+		{"disclaimer_js_uri", func(r *TransportRule) {
+			r.Actions = TransportRuleActions{Disclaimer: &DisclaimerOp{HTML: `<a href="javascript:alert(1)">x</a>`}}
+		}},
+		{"bad_disclaimer_location", func(r *TransportRule) {
+			r.Actions = TransportRuleActions{Disclaimer: &DisclaimerOp{Location: "middle", HTML: "<p>x</p>"}}
+		}},
+		{"bad_disclaimer_fallback", func(r *TransportRule) {
+			r.Actions = TransportRuleActions{Disclaimer: &DisclaimerOp{HTML: "<p>x</p>", FallbackAction: "bounce"}}
+		}},
 	}
 
 	for i := range cases {
@@ -165,4 +192,39 @@ func TestTransportRuleCRUDOrderingAndScoping(t *testing.T) {
 	deleted, err := d.DeleteTransportRule(rDisabled)
 	mustNoErr(t, "delete rule", err)
 	wantEq(t, "deleted ok", deleted, true)
+}
+
+func TestTransportRuleDisclaimerCRUD(t *testing.T) {
+	d := freshSQL(t)
+	root := t.TempDir()
+	orgID, err := d.CreateOrg("LegalOrg", "")
+	mustNoErr(t, "create org", err)
+	domID := mustCreateDomain(t, d, root, "legal.test")
+	ok, err := d.AssignDomainToOrg(domID, orgID)
+	mustNoErr(t, "assign dom", err)
+	wantEq(t, "assigned", ok, true)
+
+	rule := NormalizeTransportRule(TransportRule{
+		Name: "Org Disclaimer", ScopeType: RuleScopeOrg, ScopeID: orgID,
+		Priority: 10, Enabled: true, Direction: RuleDirOutbound,
+		Actions: TransportRuleActions{
+			Disclaimer: &DisclaimerOp{
+				HTML: "<p>Sent by {name} ({title} - {company})</p>",
+			},
+		},
+	})
+	wantEq(t, "default location", rule.Actions.Disclaimer.Location, DisclaimerAppend)
+	wantEq(t, "default fallback", rule.Actions.Disclaimer.FallbackAction, DisclaimerFallbackIgnore)
+
+	id, err := d.CreateTransportRule(rule)
+	mustNoErr(t, "create disclaimer rule", err)
+	got, found, err := d.GetTransportRule(id)
+	mustNoErr(t, "get disclaimer rule", err)
+	wantEq(t, "found", found, true)
+	if got.Actions.Disclaimer == nil {
+		t.Fatal("expected Disclaimer to survive round-trip")
+	}
+	wantEq(t, "location", got.Actions.Disclaimer.Location, DisclaimerAppend)
+	wantEq(t, "fallback", got.Actions.Disclaimer.FallbackAction, DisclaimerFallbackIgnore)
+	wantEq(t, "html", got.Actions.Disclaimer.HTML, "<p>Sent by {name} ({title} - {company})</p>")
 }

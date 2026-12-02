@@ -63,9 +63,9 @@ func (s *Server) registerTransportRuleMCPTools(srv *mcp.Server, sess mcpSession)
 			return http.MethodGet, fmt.Sprintf("/admin/transport-rules/%d", in.ID), nil, nil
 		})
 	addMCPTool(srv, sess, tierOrgOrDomainWrite, true, "create_transport_rule",
-		"Create a new global, organization, or domain transport rule", s.mcpCreateTransportRule(sess))
+		"Create a new global, organization, or domain transport rule (supports block, drop, redirect, bcc, add_headers, disclaimer, and moderate actions)", s.mcpCreateTransportRule(sess))
 	addMCPTool(srv, sess, tierOrgOrDomainWrite, true, "update_transport_rule",
-		"Update an existing transport rule by ID (partial JSON fields supported)", s.mcpUpdateTransportRule(sess))
+		"Update an existing transport rule by ID including actions.disclaimer (partial JSON fields supported)", s.mcpUpdateTransportRule(sess))
 	apiCallTool(s, srv, sess, tierOrgOrDomainWrite, true, "delete_transport_rule",
 		"Delete a transport rule by ID",
 		func(in mcpIDIn) (string, string, any, error) {

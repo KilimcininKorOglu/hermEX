@@ -127,3 +127,42 @@ func TestOutgoingDisplayNamesFallback(t *testing.T) {
 	wantEq(t, "nameless internal skipped", in2, "")
 	wantEq(t, "nameless external skipped", ex2, "")
 }
+
+func TestSenderProfile(t *testing.T) {
+	d := freshSQL(t)
+	root := t.TempDir()
+	seedDomain(t, d, root, "hermex.test")
+	seedUser(t, d, root, "alice@hermex.test", "password1")
+	ok, err := d.SetUserProperties("alice@hermex.test", map[uint32]string{
+		PropGivenName:   "Alice",
+		PropSurname:     "Kaya",
+		PropCompanyName: "HermesDNS",
+		0x3A17001F:      "Engineering Lead",
+		0x3A18001F:      "Engineering",
+		0x3A19001F:      "Istanbul HQ",
+		0x3A08001F:      "+90 212 555 0101",
+		0x3A1C001F:      "+90 532 555 0102",
+	})
+	mustNoErr(t, "set alice profile", err)
+	wantEq(t, "SetUserProperties found alice", ok, true)
+
+	prof, err := d.SenderProfile("ALICE@hermex.test")
+	mustNoErr(t, "get alice sender profile", err)
+	wantEq(t, "email", prof["email"], "alice@hermex.test")
+	wantEq(t, "domain", prof["domain"], "hermex.test")
+	wantEq(t, "name fallback", prof["name"], "Alice Kaya")
+	wantEq(t, "givenname", prof["givenname"], "Alice")
+	wantEq(t, "surname", prof["surname"], "Kaya")
+	wantEq(t, "title", prof["title"], "Engineering Lead")
+	wantEq(t, "company", prof["company"], "HermesDNS")
+	wantEq(t, "department", prof["department"], "Engineering")
+	wantEq(t, "office", prof["office"], "Istanbul HQ")
+	wantEq(t, "office_phone", prof["office_phone"], "+90 212 555 0101")
+	wantEq(t, "mobile_phone", prof["mobile_phone"], "+90 532 555 0102")
+
+	extProf, err := d.SenderProfile("partner@outside.test")
+	mustNoErr(t, "external sender profile", err)
+	wantEq(t, "ext email", extProf["email"], "partner@outside.test")
+	wantEq(t, "ext domain", extProf["domain"], "outside.test")
+	wantEq(t, "ext empty name", extProf["name"], "")
+}

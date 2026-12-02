@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,7 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/emersion/go-msgauth/dkim"
+
+	"hermex/internal/antispam"
 	"hermex/internal/directory"
+	"hermex/internal/dkimsign"
+	hxmime "hermex/internal/mime"
 	"hermex/internal/relay"
 	"hermex/internal/smtp"
 )
@@ -37,6 +43,7 @@ type fakeTRDir struct {
 	mu       sync.Mutex
 	domains  map[string]struct{ domID, orgID int64 }
 	admins   map[int64][]string
+	profiles map[string]map[string]string
 	rules    []directory.TransportRule
 	modSeq   int64
 	modRows  map[int64]directory.ModerationRecord
@@ -49,6 +56,7 @@ func newFakeTRDir() *fakeTRDir {
 			"acme.test": {domID: 1, orgID: 10},
 		},
 		admins:   map[int64][]string{1: {"admin@acme.test"}},
+		profiles: make(map[string]map[string]string),
 		modRows:  make(map[int64]directory.ModerationRecord),
 		settings: directory.ModerationSettings{DefaultExpireHours: 48},
 	}
@@ -73,6 +81,16 @@ func (f *fakeTRDir) DomainScope(domain string) (domainID, orgID int64, found boo
 
 func (f *fakeTRDir) DomainOrgAdminEmails(domainID int64) ([]string, error) {
 	return append([]string(nil), f.admins[domainID]...), nil
+}
+
+func (f *fakeTRDir) SenderProfile(email string) (map[string]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	low := strings.ToLower(strings.TrimSpace(email))
+	if p, ok := f.profiles[low]; ok {
+		return maps.Clone(p), nil
+	}
+	return map[string]string{"email": low, "domain": domainPart(low)}, nil
 }
 
 func (f *fakeTRDir) EnqueueModeration(e directory.ModerationEntry) (int64, error) {
@@ -297,4 +315,199 @@ func TestModerationRejectAndExpireSend571DSN(t *testing.T) {
 	mustNoErr(t, "expire pass", err)
 	wantEq(t, "expired count", expiredCount, 1)
 	wantEq(t, "alice DSN count (reject + expire)", len(inboxMessages(t, accs.mailboxes["alice@acme.test"])), 2)
+}
+
+func TestSubmissionDisclaimerAndDKIMVerify(t *testing.T) {
+	privPEM, dnsTXT, err := dkimsign.GenerateKey(dkimsign.KeyRSA)
+	mustNoErr(t, "generate dkim key", err)
+	rule := directory.NormalizeTransportRule(directory.TransportRule{
+		ID: 1, Name: "Legal Signature", ScopeType: directory.RuleScopeDomain, ScopeID: 1,
+		Priority: 1, Enabled: true, Direction: directory.RuleDirOutbound,
+		Actions: directory.TransportRuleActions{
+			Disclaimer: &directory.DisclaimerOp{
+				Location: directory.DisclaimerAppend,
+				HTML:     `<p>--<br>{name} ({title} - {company}) Tel:{office_phone}</p>`,
+			},
+		},
+	})
+	dir, accs, sp, modPath := setupTRTest(t, rule)
+	if modPath(1) == "" {
+		t.Fatal("invalid modPath")
+	}
+	sp.Signer = &dkimsign.Signer{Keys: senderKeys{domain: "acme.test", privPEM: privPEM, selector: "s1"}}
+	dir.profiles["alice@acme.test"] = map[string]string{
+		"name": "Alice Kaya", "title": "Engineering Lead", "company": "HermesDNS",
+		"office_phone": "+90 212 555 0101", "email": "alice@acme.test", "domain": "acme.test",
+	}
+
+	raw := []byte("From: Alice <alice@acme.test>\r\n" +
+		"To: partner@far.test\r\n" +
+		"Subject: Contract\r\n" +
+		"Date: Wed, 02 Dec 2026 12:00:00 +0000\r\n" +
+		"Message-ID: <disc1@acme.test>\r\n" +
+		"MIME-Version: 1.0\r\n" +
+		"Content-Type: multipart/alternative; boundary=\"B\"\r\n\r\n" +
+		"--B\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nPlain contract.\r\n" +
+		"--B\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<html><body><p>HTML contract.</p></body></html>\r\n" +
+		"--B--\r\n")
+
+	unres, sErr := DeliverAndRelay(accs, sp, "alice@acme.test", []string{"partner@far.test"}, raw, time.Unix(3000, 0))
+	mustNoErr(t, "deliver disclaimer", sErr)
+	wantEq(t, "unresolved len", len(unres), 0)
+
+	due, cErr := sp.Claim(time.Unix(3000, 0), 10)
+	mustNoErr(t, "claim", cErr)
+	if len(due) != 1 {
+		t.Fatalf("claimed len = %d, want 1", len(due))
+	}
+	parsed := hxmime.ParseStructure(due[0].Body)
+	plainTxt, pErr := parsed.Children[0].DecodedText()
+	mustNoErr(t, "decode plain", pErr)
+	if !strings.Contains(plainTxt, "Alice Kaya (Engineering Lead - HermesDNS) Tel:+90 212 555 0101") {
+		t.Errorf("plain disclaimer missing placeholders: %q", plainTxt)
+	}
+	lookup := func(name string) ([]string, error) {
+		if name == "s1._domainkey.acme.test" {
+			return []string{dnsTXT}, nil
+		}
+		return nil, fmt.Errorf("unexpected lookup %q", name)
+	}
+	vs, vErr := dkim.VerifyWithOptions(bytes.NewReader(due[0].Body), &dkim.VerifyOptions{LookupTXT: lookup})
+	if vErr != nil || len(vs) != 1 || vs[0].Err != nil {
+		t.Fatalf("DKIM verification failed after disclaimer injection: err=%v vs=%+v", vErr, vs)
+	}
+}
+
+func TestSessionInboundBannerAndSMIMEFallbacks(t *testing.T) {
+	smimeRaw := []byte("From: ext@far.test\r\n" +
+		"To: alice@acme.test\r\n" +
+		"Subject: Signed\r\n" +
+		"MIME-Version: 1.0\r\n" +
+		"Content-Type: multipart/signed; protocol=\"application/pkcs7-signature\"; micalg=sha-256; boundary=\"SIG\"\r\n\r\n" +
+		"--SIG\r\nContent-Type: text/plain\r\n\r\nSigned body.\r\n" +
+		"--SIG\r\nContent-Type: application/pkcs7-signature\r\n\r\nSIGBYTES\r\n" +
+		"--SIG--\r\n")
+
+	// Reject fallback refuses S/MIME on SMTP intake and submission.
+	rejectRule := directory.NormalizeTransportRule(directory.TransportRule{
+		ID: 1, Name: "Strict Banner", ScopeType: directory.RuleScopeGlobal, Priority: 1,
+		Enabled: true, Direction: directory.RuleDirAny,
+		Actions: directory.TransportRuleActions{
+			Disclaimer: &directory.DisclaimerOp{
+				Location: directory.DisclaimerPrepend, HTML: "<p>CAUTION</p>", FallbackAction: directory.DisclaimerFallbackReject,
+			},
+		},
+	})
+	dir, accs, sp, modPath := setupTRTest(t, rejectRule)
+	if modPath(1) == "" {
+		t.Fatal("invalid modPath")
+	}
+	s1 := &session{accounts: accs, spool: sp}
+	mustNoErr(t, "mail from", s1.Mail("ext@far.test", smtp.MailParams{}))
+	mustNoErr(t, "rcpt to", s1.Rcpt("alice@acme.test", smtp.RcptParams{}))
+	err := s1.Data(bytes.NewReader(smimeRaw))
+	permErr, isPerm := errors.AsType[*smtp.PermError](err)
+	if !isPerm || !strings.Contains(permErr.Error(), "5.7.1") {
+		t.Fatalf("expected 5.7.1 PermError on reject fallback, got %v", err)
+	}
+
+	// Submission with reject fallback returns ErrTransportRuleRejected.
+	unresRej, subRejErr := DeliverAndRelay(accs, sp, "alice@acme.test", []string{"ext@far.test"}, smimeRaw, time.Unix(3500, 0))
+	if !errors.Is(subRejErr, ErrTransportRuleRejected) || len(unresRej) == 0 {
+		t.Fatalf("expected ErrTransportRuleRejected on S/MIME submission, unres=%v err=%v", unresRej, subRejErr)
+	}
+
+	// Switch to wrap fallback: signed original survives verbatim inside original.eml.
+	dir.rules[0].Actions.Disclaimer.FallbackAction = directory.DisclaimerFallbackWrap
+	s2 := &session{accounts: accs, spool: sp}
+	mustNoErr(t, "mail from 2", s2.Mail("ext@far.test", smtp.MailParams{}))
+	mustNoErr(t, "rcpt to 2", s2.Rcpt("alice@acme.test", smtp.RcptParams{}))
+	mustNoErr(t, "data 2 wrap", s2.Data(bytes.NewReader(smimeRaw)))
+	rawWrapped := inboxRaw(t, accs.mailboxes["alice@acme.test"], 1)
+	if !bytes.Contains(rawWrapped, []byte(`filename="original.eml"`)) || !bytes.Contains(rawWrapped, []byte("SIGBYTES")) {
+		t.Errorf("wrapped S/MIME delivery missing original.eml attachment: %q", string(rawWrapped))
+	}
+
+	// Ignore fallback delivers S/MIME untouched.
+	dir.rules[0].Actions.Disclaimer.FallbackAction = directory.DisclaimerFallbackIgnore
+	s3 := &session{accounts: accs, spool: sp}
+	mustNoErr(t, "mail from 3", s3.Mail("ext@far.test", smtp.MailParams{}))
+	mustNoErr(t, "rcpt to 3", s3.Rcpt("alice@acme.test", smtp.RcptParams{}))
+	mustNoErr(t, "data 3 ignore", s3.Data(bytes.NewReader(smimeRaw)))
+	wantEq(t, "alice inbox count after ignore", len(inboxMessages(t, accs.mailboxes["alice@acme.test"])), 2)
+}
+
+type passScorer struct{}
+
+func (passScorer) Score(antispam.Input) antispam.Verdict {
+	return antispam.Verdict{SPF: antispam.AuthPass, DKIM: antispam.AuthPass, DMARC: antispam.AuthPass}
+}
+
+func TestSessionInboundPrependBannerPreservesAuthResults(t *testing.T) {
+	rule := directory.NormalizeTransportRule(directory.TransportRule{
+		ID: 1, Name: "External Caution", ScopeType: directory.RuleScopeDomain, ScopeID: 1,
+		Priority: 1, Enabled: true, Direction: directory.RuleDirInbound,
+		Actions: directory.TransportRuleActions{
+			Disclaimer: &directory.DisclaimerOp{
+				Location: directory.DisclaimerPrepend,
+				HTML:     `<p>[EXTERNAL] Verify sender.</p>`,
+			},
+		},
+	})
+	trDir, accs, sp, modPath := setupTRTest(t, rule)
+	if trDir == nil || modPath(1) == "" {
+		t.Fatal("invalid test setup")
+	}
+	s := &session{accounts: accs, spool: sp, scorer: passScorer{}, authservID: "mail.acme.test"}
+	mustNoErr(t, "mail from", s.Mail("partner@far.test", smtp.MailParams{}))
+	mustNoErr(t, "rcpt to", s.Rcpt("alice@acme.test", smtp.RcptParams{}))
+	inRaw := []byte("From: partner@far.test\r\nTo: alice@acme.test\r\nSubject: Hello\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nBody line\r\n")
+	mustNoErr(t, "data", s.Data(bytes.NewReader(inRaw)))
+
+	stored := inboxRaw(t, accs.mailboxes["alice@acme.test"], 1)
+	if !bytes.Contains(stored, []byte("Authentication-Results: mail.acme.test;")) {
+		t.Errorf("Authentication-Results stripped from inbound bannered mail: %q", string(stored))
+	}
+	parsed := hxmime.ParseStructure(stored)
+	txt, err := parsed.DecodedText()
+	mustNoErr(t, "decode inbound bannered text", err)
+	if !strings.HasPrefix(txt, "[EXTERNAL] Verify sender.") || !strings.Contains(txt, "Body line") {
+		t.Errorf("unexpected inbound banner text: %q", txt)
+	}
+}
+
+func TestModerationPreservesAndAppliesDisclaimerOnApproval(t *testing.T) {
+	rules := []directory.TransportRule{
+		{
+			ID: 1, Name: "Apply Footer", ScopeType: directory.RuleScopeDomain, ScopeID: 1,
+			Priority: 1, Enabled: true, Direction: directory.RuleDirOutbound,
+			Actions: directory.TransportRuleActions{
+				Disclaimer: &directory.DisclaimerOp{
+					Location: directory.DisclaimerAppend, HTML: "<p>Approved Footer {domain}</p>", FallbackAction: directory.DisclaimerFallbackIgnore,
+				},
+			},
+		},
+		{
+			ID: 2, Name: "Hold Ext", ScopeType: directory.RuleScopeDomain, ScopeID: 1,
+			Priority: 2, Enabled: true, Direction: directory.RuleDirOutbound,
+			Actions: directory.TransportRuleActions{Moderate: true, Moderators: []string{"admin@acme.test"}},
+		},
+	}
+	dir, accs, sp, modPath := setupTRTest(t, rules...)
+	raw := []byte("From: alice@acme.test\r\nTo: partner@far.test\r\nSubject: Pending\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nNeed check.\r\n")
+	unres, err := DeliverAndRelay(accs, sp, "alice@acme.test", []string{"partner@far.test"}, raw, time.Unix(4000, 0))
+	mustNoErr(t, "hold moderated", err)
+	wantEq(t, "unresolved", len(unres), 0)
+
+	rec, ok, err := dir.GetModeration(1)
+	mustNoErr(t, "get moderation", err)
+	wantEq(t, "found moderation", ok, true)
+	wantEq(t, "stored disclaimers len", len(rec.Disclaimers), 1)
+
+	mustNoErr(t, "approve", ApproveModeration(accs, sp, nil, dir, modPath, 1, "admin@acme.test", "ok", time.Unix(4100, 0)))
+	due, err := sp.Claim(time.Unix(4100, 0), 10)
+	mustNoErr(t, "claim released", err)
+	if len(due) != 1 || !bytes.Contains(due[0].Body, []byte("Approved Footer acme.test")) {
+		t.Fatalf("approved delivery missing disclaimer: %+v", due)
+	}
 }

@@ -34,7 +34,16 @@ func TestModerationQueueLifecycleAndAtomicDecision(t *testing.T) {
 		Recipients: []string{"ext@partner.test", "ceo@mod1.test"},
 		Subject:    "Wire transfer", Moderators: []string{"mod@mod1.test"},
 		AddHeaders: []HeaderOp{{Name: "X-Rule", Value: "Held"}},
-		CreatedAt:  1000, ExpiresAt: 2000,
+		Disclaimers: []AppliedDisclaimer{{
+			RuleID:   9,
+			RuleName: "Finance Footer",
+			Op: DisclaimerOp{
+				Location:       DisclaimerAppend,
+				HTML:           "<p>Confidential</p>",
+				FallbackAction: DisclaimerFallbackWrap,
+			},
+		}},
+		CreatedAt: 1000, ExpiresAt: 2000,
 	})
 	mustNoErr(t, "enqueue 1", err)
 
@@ -52,6 +61,8 @@ func TestModerationQueueLifecycleAndAtomicDecision(t *testing.T) {
 	wantEq(t, "rec status", rec.Status, ModStatusPending)
 	wantEq(t, "rec rcpt len", len(rec.Recipients), 2)
 	wantEq(t, "rec headers len", len(rec.AddHeaders), 1)
+	wantEq(t, "rec disclaimers len", len(rec.Disclaimers), 1)
+	wantEq(t, "rec disclaimer fallback", rec.Disclaimers[0].Op.FallbackAction, DisclaimerFallbackWrap)
 
 	allRows, err := d.ListModeration(ModStatusPending, true, nil, nil, 50)
 	mustNoErr(t, "list all pending", err)

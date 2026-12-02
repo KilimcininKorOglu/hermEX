@@ -47,6 +47,7 @@ type TransportRuleDirectory interface {
 	ListActiveTransportRules() ([]directory.TransportRule, error)
 	DomainScope(domain string) (domainID, orgID int64, found bool, err error)
 	DomainOrgAdminEmails(domainID int64) ([]string, error)
+	SenderProfile(email string) (map[string]string, error)
 	EnqueueModeration(directory.ModerationEntry) (int64, error)
 	GetModerationSettings() (directory.ModerationSettings, bool, error)
 	GetModeration(id int64) (directory.ModerationRecord, bool, error)
@@ -154,15 +155,21 @@ func ApplyFetchedTransportRules(accounts directory.Accounts, mailbox string, raw
 		}
 		return cleanRaw, true
 	}
-	return dispatchFetchedDeliveries(accounts, mailbox, cleanRaw, res.Deliveries, when)
+	return dispatchFetchedDeliveries(cfg, accounts, sender, mailbox, cleanRaw, res.Deliveries, when)
 }
 
-func dispatchFetchedDeliveries(accounts directory.Accounts, mailbox string, raw []byte, items []transportrule.DeliveryItem, when time.Time) ([]byte, bool) {
+func dispatchFetchedDeliveries(cfg *transportRuleConfig, accounts directory.Accounts, sender, mailbox string, raw []byte, items []transportrule.DeliveryItem, when time.Time) ([]byte, bool) {
 	kept := raw
 	keepLocal := false
+	profile := profileForDeliveries(cfg.dir, cfg.logger, sender, items)
 	for i := range items {
 		item := items[i]
-		itemRaw := prepareDeliveryRaw(raw, item)
+		dRes := transportrule.ApplyDisclaimers(raw, sender, profile, item.Disclaimers)
+		if dRes.Outcome == transportrule.DisclaimerRejected {
+			logRuleAction(cfg.logger, "trule.blocked", sender, item.Target, dRes.RuleName)
+			continue
+		}
+		itemRaw := prepareDeliveryRaw(dRes.Raw, item)
 		if strings.EqualFold(item.Target, mailbox) && !item.IsRedirect && !item.IsBCC {
 			kept = itemRaw
 			keepLocal = true
@@ -244,6 +251,10 @@ func (s *session) applySessionTransportRules(sc scoring, received time.Time) (bo
 	if err != nil || !active {
 		return false, nil
 	}
+	profile := profileForDeliveries(cfg.dir, cfg.logger, s.from, res.Deliveries)
+	deliveries, rendered, discBlocked := resolveDeliveryDisclaimers(s.from, profile, sc.original, res.Deliveries)
+	res.Deliveries = deliveries
+	res.Blocked = append(res.Blocked, discBlocked...)
 	if allBlockedResult(res) {
 		logRuleAction(cfg.logger, "trule.blocked", s.from, res.Blocked[0].Recipient, res.Blocked[0].RuleName)
 		return true, &smtp.PermError{Message: "5.7.1 " + res.Blocked[0].Reason}
@@ -252,7 +263,7 @@ func (s *session) applySessionTransportRules(sc scoring, received time.Time) (bo
 		return true, &smtp.TempError{Message: "4.3.0 temporary moderation failure, please retry later"}
 	}
 	s.emitSessionPartialBlockDSNs(cfg, meta, res.Blocked, received)
-	if err := s.deliverSessionRuleItems(sc, meta, res.Deliveries, received); err != nil {
+	if err := s.deliverSessionRuleItems(sc, meta, res.Deliveries, rendered, profile, received); err != nil {
 		return true, err
 	}
 	logDroppedRecipients(cfg.logger, s.from, res.Dropped)
@@ -278,27 +289,31 @@ func (s *session) emitSessionPartialBlockDSNs(cfg *transportRuleConfig, meta map
 	}
 }
 
-func (s *session) deliverSessionRuleItems(sc scoring, meta map[string]sessionRcptMeta, items []transportrule.DeliveryItem, received time.Time) error {
+func (s *session) deliverSessionRuleItems(sc scoring, meta map[string]sessionRcptMeta, items []transportrule.DeliveryItem, rendered [][]byte, profile map[string]string, received time.Time) error {
 	for i := range items {
-		if err := s.deliverOneSessionRuleItem(sc, meta, items[i], received); err != nil {
+		if err := s.deliverOneSessionRuleItem(sc, meta, items[i], rendered[i], profile, received); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *session) deliverOneSessionRuleItem(sc scoring, meta map[string]sessionRcptMeta, item transportrule.DeliveryItem, received time.Time) error {
+func (s *session) deliverOneSessionRuleItem(sc scoring, meta map[string]sessionRcptMeta, item transportrule.DeliveryItem, baseRendered []byte, profile map[string]string, received time.Time) error {
 	m := meta[strings.ToLower(item.OrigRecipient)]
 	if path, isLocal := s.accounts.Resolve(item.Target); isLocal {
 		base, folder := s.sessionLocalCopy(item, m, path, sc)
-		itemRaw := markDeliveryHeaders(target{addr: item.Target, catchAll: m.catchAll && !item.IsRedirect && !item.IsBCC}, prepareDeliveryRaw(base, item))
+		localDiscBase := baseRendered
+		if !bytes.Equal(base, sc.original) && len(item.Disclaimers) > 0 {
+			localDiscBase = transportrule.ApplyDisclaimers(base, s.from, profile, item.Disclaimers).Raw
+		}
+		itemRaw := markDeliveryHeaders(target{addr: item.Target, catchAll: m.catchAll && !item.IsRedirect && !item.IsBCC}, prepareDeliveryRaw(localDiscBase, item))
 		if err := deliver(s.accounts, s.from, item.Target, path, itemRaw, received, folder); err != nil {
 			s.logDeliveryFailure(target{addr: item.Target, path: path}, err)
 			return &smtp.TempError{Message: "4.3.0 could not deliver the message, please retry later"}
 		}
 		return nil
 	}
-	return s.spoolSessionExternalRuleItem(sc, m, item, received)
+	return s.spoolSessionExternalRuleItem(m, item, baseRendered, received)
 }
 
 func (s *session) sessionLocalCopy(item transportrule.DeliveryItem, m sessionRcptMeta, path string, sc scoring) ([]byte, int64) {
@@ -308,11 +323,11 @@ func (s *session) sessionLocalCopy(item transportrule.DeliveryItem, m sessionRcp
 	return sc.raw, sc.folder
 }
 
-func (s *session) spoolSessionExternalRuleItem(sc scoring, m sessionRcptMeta, item transportrule.DeliveryItem, received time.Time) error {
+func (s *session) spoolSessionExternalRuleItem(m sessionRcptMeta, item transportrule.DeliveryItem, baseRaw []byte, received time.Time) error {
 	if s.spool == nil {
 		return nil
 	}
-	itemRaw := prepareDeliveryRaw(sc.original, item)
+	itemRaw := prepareDeliveryRaw(baseRaw, item)
 	rcpt := relay.DSNRecipient{Addr: item.Target, Notify: m.notify, ORCPT: m.orcpt}
 	if s.authUser != "" {
 		return s.spool.EnqueueDSN(s.from, s.ret, s.envid, []relay.DSNRecipient{rcpt}, itemRaw, received)
@@ -335,6 +350,10 @@ func applySubmissionTransportRules(accounts directory.Accounts, spool *relay.Spo
 	if evalErr != nil || !active {
 		return false, deliverResult{}, nil
 	}
+	profile := profileForDeliveries(cfg.dir, cfg.logger, from, evalRes.Deliveries)
+	deliveries, rendered, discBlocked := resolveDeliveryDisclaimers(from, profile, raw, evalRes.Deliveries)
+	evalRes.Deliveries = deliveries
+	evalRes.Blocked = append(evalRes.Blocked, discBlocked...)
 	if allBlockedResult(evalRes) {
 		logRuleAction(cfg.logger, "trule.blocked", from, evalRes.Blocked[0].Recipient, evalRes.Blocked[0].RuleName)
 		return true, deliverResult{unresolved: append(leaves, refused...)}, &TransportRuleRejectedError{
@@ -347,7 +366,7 @@ func applySubmissionTransportRules(accounts directory.Accounts, spool *relay.Spo
 	}
 	emitSubmissionBlockDSNs(cfg, accounts, spool, envelope, evalRes.Blocked, received)
 	logDroppedRecipients(cfg.logger, from, evalRes.Dropped)
-	unresolved, lastLocal, dErr := deliverSubmissionRuleItems(accounts, spool, from, envelope, evalRes.Deliveries, raw, received)
+	unresolved, lastLocal, dErr := deliverSubmissionRuleItems(accounts, spool, from, envelope, evalRes.Deliveries, rendered, received)
 	if dErr != nil {
 		return true, deliverResult{unresolved: append(unresolved, refused...)}, dErr
 	}
@@ -371,10 +390,10 @@ func emitSubmissionBlockDSNs(cfg *transportRuleConfig, accounts directory.Accoun
 	}
 }
 
-func deliverSubmissionRuleItems(accounts directory.Accounts, spool *relay.Spool, from, envelope string, items []transportrule.DeliveryItem, raw []byte, received time.Time) (unresolved []string, lastLocal []byte, err error) {
+func deliverSubmissionRuleItems(accounts directory.Accounts, spool *relay.Spool, from, envelope string, items []transportrule.DeliveryItem, rendered [][]byte, received time.Time) (unresolved []string, lastLocal []byte, err error) {
 	for i := range items {
 		item := items[i]
-		prepared := prepareDeliveryRaw(raw, item)
+		prepared := prepareDeliveryRaw(rendered[i], item)
 		localRaw, relayRaw := outgoingCopies(accounts, from, prepared)
 		lastLocal = localRaw
 		unres, dErr := Deliver(accounts, envelope, []string{item.Target}, localRaw, received)
@@ -391,6 +410,59 @@ func deliverSubmissionRuleItems(accounts directory.Accounts, spool *relay.Spool,
 		unresolved = append(unresolved, unres...)
 	}
 	return unresolved, lastLocal, nil
+}
+
+func profileForDeliveries(dir TransportRuleDirectory, logger *logging.Logger, sender string, items []transportrule.DeliveryItem) map[string]string {
+	for i := range items {
+		if len(items[i].Disclaimers) > 0 {
+			return resolveSenderProfile(dir, logger, sender)
+		}
+	}
+	return nil
+}
+
+func resolveSenderProfile(dir TransportRuleDirectory, logger *logging.Logger, sender string) map[string]string {
+	low := strings.ToLower(strings.TrimSpace(sender))
+	fallback := map[string]string{
+		"email":  low,
+		"domain": domainPart(low),
+	}
+	if dir == nil || low == "" {
+		return fallback
+	}
+	prof, err := dir.SenderProfile(low)
+	if err != nil {
+		logging.SettingsReadFailed(logger, "mta", "sender_profile", "disclaimer profile skipped, using envelope fallback", err)
+		return fallback
+	}
+	if prof == nil {
+		return fallback
+	}
+	return prof
+}
+
+func resolveDeliveryDisclaimers(sender string, profile map[string]string, baseRaw []byte, items []transportrule.DeliveryItem) (kept []transportrule.DeliveryItem, rendered [][]byte, blocked []transportrule.BlockedItem) {
+	for i := range items {
+		item := items[i]
+		if len(item.Disclaimers) == 0 {
+			kept = append(kept, item)
+			rendered = append(rendered, baseRaw)
+			continue
+		}
+		res := transportrule.ApplyDisclaimers(baseRaw, sender, profile, item.Disclaimers)
+		if res.Outcome == transportrule.DisclaimerRejected {
+			blocked = append(blocked, transportrule.BlockedItem{
+				Recipient: item.Target,
+				RuleID:    res.RuleID,
+				RuleName:  res.RuleName,
+				Reason:    res.Reason,
+			})
+			continue
+		}
+		kept = append(kept, item)
+		rendered = append(rendered, res.Raw)
+	}
+	return kept, rendered, blocked
 }
 
 func emitPolicyRejectDSN(accounts directory.Accounts, spool *relay.Spool, hostname, sender, failed, reason string, when time.Time) {

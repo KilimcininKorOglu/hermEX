@@ -19,21 +19,22 @@ const (
 
 // ModerationEntry holds metadata for one message held pending moderator approval.
 type ModerationEntry struct {
-	RuleID     int64      `json:"rule_id"`
-	RuleName   string     `json:"rule_name"`
-	ScopeType  string     `json:"scope_type"`
-	ScopeID    int64      `json:"scope_id"`
-	DomainID   int64      `json:"domain_id"`
-	OrgID      int64      `json:"org_id"`
-	Direction  string     `json:"direction"`
-	AuthUser   string     `json:"auth_user"`
-	MailFrom   string     `json:"mail_from"`
-	Recipients []string   `json:"recipients"`
-	Subject    string     `json:"subject"`
-	Moderators []string   `json:"moderators"`
-	AddHeaders []HeaderOp `json:"add_headers,omitempty"`
-	CreatedAt  int64      `json:"created_at"`
-	ExpiresAt  int64      `json:"expires_at"`
+	RuleID      int64               `json:"rule_id"`
+	RuleName    string              `json:"rule_name"`
+	ScopeType   string              `json:"scope_type"`
+	ScopeID     int64               `json:"scope_id"`
+	DomainID    int64               `json:"domain_id"`
+	OrgID       int64               `json:"org_id"`
+	Direction   string              `json:"direction"`
+	AuthUser    string              `json:"auth_user"`
+	MailFrom    string              `json:"mail_from"`
+	Recipients  []string            `json:"recipients"`
+	Subject     string              `json:"subject"`
+	Moderators  []string            `json:"moderators"`
+	AddHeaders  []HeaderOp          `json:"add_headers,omitempty"`
+	Disclaimers []AppliedDisclaimer `json:"disclaimers,omitempty"`
+	CreatedAt   int64               `json:"created_at"`
+	ExpiresAt   int64               `json:"expires_at"`
 }
 
 // ModerationRecord is a persisted ModerationEntry with its ID and decision metadata.
@@ -59,17 +60,21 @@ func (d *SQLDirectory) EnqueueModeration(e ModerationEntry) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	discJSON, err := json.Marshal(e.Disclaimers)
+	if err != nil {
+		return 0, err
+	}
 	res, err := d.db.Exec(
 		`INSERT INTO moderation_queue
 		   (rule_id, rule_name, scope_type, scope_id, domain_id, org_id, direction,
 		    auth_user, mail_from, rcpt_to, subject, moderators, headers_json,
-		    status, created_at, expires_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+		    disclaimers_json, status, created_at, expires_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
 		e.RuleID, capString(e.RuleName, 128), e.ScopeType, e.ScopeID,
 		e.DomainID, e.OrgID, e.Direction, capString(e.AuthUser, 320),
 		capString(e.MailFrom, 320), strings.Join(e.Recipients, moderationSep),
 		capString(e.Subject, 255), strings.Join(e.Moderators, moderationSep),
-		string(hdrJSON), e.CreatedAt, e.ExpiresAt)
+		string(hdrJSON), string(discJSON), e.CreatedAt, e.ExpiresAt)
 	if err != nil {
 		return 0, err
 	}
@@ -81,7 +86,7 @@ func (d *SQLDirectory) GetModeration(id int64) (ModerationRecord, bool, error) {
 	row := d.db.QueryRow(
 		`SELECT id, rule_id, rule_name, scope_type, scope_id, domain_id, org_id,
 		        direction, auth_user, mail_from, rcpt_to, subject, moderators,
-		        headers_json, status, decision_by, decision_reason,
+		        headers_json, disclaimers_json, status, decision_by, decision_reason,
 		        created_at, expires_at, decided_at
 		   FROM moderation_queue WHERE id = ?`, id)
 	rec, err := scanModerationRecord(row)
@@ -106,7 +111,7 @@ func (d *SQLDirectory) ListModeration(status string, all bool, orgIDs, domainIDs
 	}
 	q := `SELECT id, rule_id, rule_name, scope_type, scope_id, domain_id, org_id,
 	             direction, auth_user, mail_from, rcpt_to, subject, moderators,
-	             headers_json, status, decision_by, decision_reason,
+	             headers_json, disclaimers_json, status, decision_by, decision_reason,
 	             created_at, expires_at, decided_at
 	        FROM moderation_queue` + where + ` ORDER BY id DESC LIMIT ?`
 	args = append(args, limit)
@@ -200,7 +205,7 @@ func (d *SQLDirectory) ListExpiredModeration(now int64, limit int) (out []Modera
 	rows, err := d.db.Query(
 		`SELECT id, rule_id, rule_name, scope_type, scope_id, domain_id, org_id,
 		        direction, auth_user, mail_from, rcpt_to, subject, moderators,
-		        headers_json, status, decision_by, decision_reason,
+		        headers_json, disclaimers_json, status, decision_by, decision_reason,
 		        created_at, expires_at, decided_at
 		   FROM moderation_queue
 		  WHERE status = 'pending' AND expires_at > 0 AND expires_at <= ?
@@ -257,11 +262,11 @@ func checkExecResult(res sql.Result) error {
 
 func scanModerationRecord(s rowScanner) (ModerationRecord, error) {
 	var rec ModerationRecord
-	var rcptRaw, modRaw, hdrRaw string
+	var rcptRaw, modRaw, hdrRaw, discRaw string
 	err := s.Scan(
 		&rec.ID, &rec.RuleID, &rec.RuleName, &rec.ScopeType, &rec.ScopeID,
 		&rec.DomainID, &rec.OrgID, &rec.Direction, &rec.AuthUser,
-		&rec.MailFrom, &rcptRaw, &rec.Subject, &modRaw, &hdrRaw,
+		&rec.MailFrom, &rcptRaw, &rec.Subject, &modRaw, &hdrRaw, &discRaw,
 		&rec.Status, &rec.DecisionBy, &rec.DecisionReason,
 		&rec.CreatedAt, &rec.ExpiresAt, &rec.DecidedAt,
 	)
@@ -274,10 +279,21 @@ func scanModerationRecord(s rowScanner) (ModerationRecord, error) {
 	if modRaw != "" {
 		rec.Moderators = strings.Split(modRaw, moderationSep)
 	}
-	if hdrRaw != "" && hdrRaw != "null" {
-		if err := json.Unmarshal([]byte(hdrRaw), &rec.AddHeaders); err != nil {
-			return ModerationRecord{}, fmt.Errorf("directory: moderation %d headers: %w", rec.ID, err)
-		}
+	if err := unmarshalModerationJSON(rec.ID, hdrRaw, "headers", &rec.AddHeaders); err != nil {
+		return ModerationRecord{}, err
+	}
+	if err := unmarshalModerationJSON(rec.ID, discRaw, "disclaimers", &rec.Disclaimers); err != nil {
+		return ModerationRecord{}, err
 	}
 	return rec, nil
+}
+
+func unmarshalModerationJSON(id int64, raw, field string, dst any) error {
+	if raw == "" || raw == "null" {
+		return nil
+	}
+	if err := json.Unmarshal([]byte(raw), dst); err != nil {
+		return fmt.Errorf("directory: moderation %d %s: %w", id, field, err)
+	}
+	return nil
 }

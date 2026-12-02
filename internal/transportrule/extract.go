@@ -66,10 +66,10 @@ func Extract(raw []byte, includeBody bool) ExtractedMessage {
 		Subject:       DecodeHeaderValue(hdrs.Get("Subject")),
 		ReceivedCount: len(hdrs.Values("Received")),
 	}
-	var bodyBuf strings.Builder
+	var bodyBuf []byte
 	walkPart(root, 0, includeBody, &out.Attachments, &bodyBuf)
 	if includeBody {
-		out.BodyText = bodyBuf.String()
+		out.BodyText = string(bodyBuf)
 	}
 	return out
 }
@@ -100,12 +100,12 @@ func collapseWS(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-func walkPart(p *hxmime.Part, depth int, includeBody bool, atts *[]AttachmentInfo, bodyBuf *strings.Builder) {
+func walkPart(p *hxmime.Part, depth int, includeBody bool, atts *[]AttachmentInfo, bodyBuf *[]byte) {
 	if p == nil || depth > maxExtractDepth {
 		return
 	}
 	collectAttachment(p, atts)
-	if includeBody && p.Type == "text" && len(p.Children) == 0 && bodyBuf.Len() < maxBodyExtractBytes {
+	if includeBody && p.Type == "text" && len(p.Children) == 0 && len(*bodyBuf) < maxBodyExtractBytes {
 		appendDecodedTextPart(p, bodyBuf)
 	}
 	for i := range p.Children {
@@ -141,17 +141,17 @@ func partFilename(p *hxmime.Part) string {
 	return ""
 }
 
-func appendDecodedTextPart(p *hxmime.Part, bodyBuf *strings.Builder) {
+func appendDecodedTextPart(p *hxmime.Part, bodyBuf *[]byte) {
 	txt, err := p.DecodedText()
 	if err != nil || txt == "" {
 		return
 	}
-	if bodyBuf.Len() > 0 {
-		bodyBuf.WriteByte('\n')
+	if len(*bodyBuf) > 0 {
+		*bodyBuf = append(*bodyBuf, '\n')
 	}
-	rem := maxBodyExtractBytes - bodyBuf.Len()
+	rem := maxBodyExtractBytes - len(*bodyBuf)
 	if len(txt) > rem {
 		txt = strings.ToValidUTF8(txt[:rem], "")
 	}
-	bodyBuf.WriteString(txt)
+	*bodyBuf = append(*bodyBuf, txt...)
 }

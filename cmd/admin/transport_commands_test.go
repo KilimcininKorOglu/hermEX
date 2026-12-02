@@ -24,10 +24,32 @@ func TestCLITransportRulesAndModeration(t *testing.T) {
 	}
 
 	ruleIDStr, ruleID := assertCLIRuleCRUD(t, env, domID)
+	assertCLIDisclaimerRule(t, env, domID)
 	assertCLIModerationWorkflow(t, env, domID, ruleID)
 	delOut := env.capture(runDeleteTransportRule, "delete-transport-rule", ruleIDStr)
 	assertContainsAll(t, "delete-transport-rule", delOut, "deleted")
 	assertBobInboxCount(t, env, 1)
+	assertBobInboxContains(t, env, "Legal CLI Footer")
+}
+
+func assertCLIDisclaimerRule(t *testing.T, env *cliTestEnv, domID int64) {
+	t.Helper()
+	ruleJSON := `{"name":"Legal Disclaimer","scope_type":"domain","scope_id":` + strconv.FormatInt(domID, 10) + `,"priority":20,"enabled":true,"direction":"outbound","actions":{"disclaimer":{"location":"append","html":"<p>Legal CLI</p>","fallback_action":"wrap"}}}`
+	createOut := env.capture(runCreateTransportRule, "create-transport-rule", ruleJSON)
+	assertContainsAll(t, "create disclaimer rule", createOut, "created")
+
+	rules, err := env.dir.ListTransportRules()
+	if err != nil || len(rules) < 2 {
+		t.Fatalf("ListTransportRules disclaimer: len=%d err=%v", len(rules), err)
+	}
+	discIDStr := strconv.FormatInt(rules[len(rules)-1].ID, 10)
+	showOut := env.capture(runShowTransportRule, "show-transport-rule", discIDStr)
+	assertContainsAll(t, "show disclaimer rule", showOut, "Legal CLI", "wrap")
+
+	updOut := env.capture(runUpdateTransportRule, "update-transport-rule", discIDStr, `{"actions":{"disclaimer":{"location":"prepend","html":"<p>Top Banner</p>","fallback_action":"ignore"}}}`)
+	assertContainsAll(t, "update disclaimer rule", updOut, "updated")
+	delOut := env.capture(runDeleteTransportRule, "delete-transport-rule", discIDStr)
+	assertContainsAll(t, "delete disclaimer rule", delOut, "deleted")
 }
 
 func assertCLIRuleCRUD(t *testing.T, env *cliTestEnv, domID int64) (string, int64) {
@@ -106,6 +128,28 @@ func assertBobInboxCount(t *testing.T, env *cliTestEnv, want int) {
 	}
 }
 
+func assertBobInboxContains(t *testing.T, env *cliTestEnv, needle string) {
+	t.Helper()
+	bobDir, resolved := env.dir.Resolve("bob@clirule.test")
+	if !resolved {
+		t.Fatal("bob mailbox not resolved")
+	}
+	st, err := objectstore.OpenExisting(bobDir)
+	if err != nil {
+		t.Fatalf("open bob store: %v", err)
+	}
+	defer closeLogged("bob store", st)
+	msgs, err := st.ListMessages(int64(mapi.PrivateFIDInbox))
+	if err != nil || len(msgs) == 0 {
+		t.Fatalf("list bob inbox: len=%d err=%v", len(msgs), err)
+	}
+	eml, err := st.GetMessageRaw(int64(mapi.PrivateFIDInbox), msgs[0].UID)
+	if err != nil {
+		t.Fatalf("GetMessageRaw bob msg: %v", err)
+	}
+	assertContainsAll(t, "bob moderated message", string(eml), needle)
+}
+
 func seedCLIModerationItem(t *testing.T, env *cliTestEnv, domID, ruleID int64, rcpt string) int64 {
 	t.Helper()
 	now := time.Now().Unix()
@@ -113,6 +157,10 @@ func seedCLIModerationItem(t *testing.T, env *cliTestEnv, domID, ruleID int64, r
 		RuleID: ruleID, RuleName: "Hold Internal", ScopeType: directory.RuleScopeDomain, ScopeID: domID,
 		DomainID: domID, Direction: directory.RuleDirInternal, AuthUser: "alice@clirule.test",
 		MailFrom: "alice@clirule.test", Recipients: []string{rcpt}, Subject: "CLI Held",
+		Disclaimers: []directory.AppliedDisclaimer{{
+			RuleID: ruleID, RuleName: "CLI Disclaimer",
+			Op: directory.DisclaimerOp{Location: directory.DisclaimerAppend, HTML: "<p>Legal CLI Footer</p>"},
+		}},
 		CreatedAt: now, ExpiresAt: now + 3600,
 	})
 	if err != nil {
@@ -122,7 +170,7 @@ func seedCLIModerationItem(t *testing.T, env *cliTestEnv, domID, ruleID int64, r
 	if mkErr := os.MkdirAll(filepath.Dir(p), 0o700); mkErr != nil {
 		t.Fatal(mkErr)
 	}
-	raw := "From: alice@clirule.test\r\nTo: " + rcpt + "\r\nSubject: CLI Held\r\n\r\nCLI Preview Body\r\n"
+	raw := "From: alice@clirule.test\r\nTo: " + rcpt + "\r\nSubject: CLI Held\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nCLI Preview Body\r\n"
 	if wErr := os.WriteFile(p, []byte(raw), 0o600); wErr != nil {
 		t.Fatal(wErr)
 	}

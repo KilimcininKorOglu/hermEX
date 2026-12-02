@@ -240,3 +240,83 @@ func TestTransportRulesAndModerationUIRenderAndActions(t *testing.T) {
 		t.Fatalf("UI moderation reject = %d rejected=%v", recRej.Code, modExec.rejectedIDs)
 	}
 }
+
+func TestTransportRuleDisclaimerAPIUIAndHostileInputs(t *testing.T) {
+	domains := []directory.DomainInfo{
+		{ID: 1, Name: "acme.test", OrgID: 10},
+		{ID: 2, Name: "other.test", OrgID: 20},
+	}
+	srv, dir, modExec, tok := setupAdminRuleTestServer(t,
+		[]directory.Permission{{Name: directory.PermOrgAdmin, Params: "10"}},
+		domains...,
+	)
+	if modExec == nil {
+		t.Fatal("missing modExec")
+	}
+	h := srv.Handler()
+
+	// OrgAdmin can create disclaimer rule via REST API on own domain.
+	okRec := doAdminJSON(t, h, tok, http.MethodPost, "/admin/transport-rules", directory.TransportRule{
+		Name: "Legal REST", ScopeType: directory.RuleScopeDomain, ScopeID: 1,
+		Priority: 5, Enabled: true, Direction: directory.RuleDirOutbound,
+		Actions: directory.TransportRuleActions{
+			Disclaimer: &directory.DisclaimerOp{
+				Location: directory.DisclaimerAppend, HTML: "<p>{name} - {company}</p>", FallbackAction: directory.DisclaimerFallbackWrap,
+			},
+		},
+	})
+	if okRec.Code != http.StatusCreated || len(dir.transportRules) != 1 {
+		t.Fatalf("API create disclaimer = %d len=%d body=%s", okRec.Code, len(dir.transportRules), okRec.Body.String())
+	}
+
+	// Hostile XSS and invalid fallback must be refused with 400 leaving DB count unchanged.
+	badCases := []directory.TransportRule{
+		{
+			Name: "XSS Attempt", ScopeType: directory.RuleScopeDomain, ScopeID: 1,
+			Actions: directory.TransportRuleActions{Disclaimer: &directory.DisclaimerOp{HTML: "<script>alert(1)</script>"}},
+		},
+		{
+			Name: "Invalid Fallback", ScopeType: directory.RuleScopeDomain, ScopeID: 1,
+			Actions: directory.TransportRuleActions{Disclaimer: &directory.DisclaimerOp{HTML: "<p>ok</p>", FallbackAction: "bounce"}},
+		},
+	}
+	for i := range badCases {
+		badRec := doAdminJSON(t, h, tok, http.MethodPost, "/admin/transport-rules", badCases[i])
+		if badRec.Code != http.StatusBadRequest {
+			t.Errorf("%s: code = %d, want 400", badCases[i].Name, badRec.Code)
+		}
+	}
+	if len(dir.transportRules) != 1 {
+		t.Fatalf("refused disclaimer writes mutated rule count to %d, want 1", len(dir.transportRules))
+	}
+
+	// OrgAdmin UI form creates disclaimer rule and checks cross-tenant isolation.
+	assertUIDisclaimerAndCrossTenant(t, h, dir, tok)
+}
+
+func assertUIDisclaimerAndCrossTenant(t *testing.T, h http.Handler, dir *fakeDir, tok string) {
+	t.Helper()
+	form := url.Values{
+		"name": {"UI Footer"}, "scope": {"domain:1"}, "priority": {"15"}, "direction": {"outbound"},
+		"action_kind": {"disclaimer"}, "disclaimer_location": {"prepend"}, "disclaimer_fallback": {"reject"},
+		"disclaimer_html": {"<p>CAUTION {email}</p>"}, "disclaimer_text": {"CAUTION {email}"},
+	}
+	reqUI := httptest.NewRequest(http.MethodPost, "/admin/ui/transport-rules", strings.NewReader(form.Encode()))
+	reqUI.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqUI.Header.Set(csrfHeader, "csrf-val")
+	reqUI.AddCookie(&http.Cookie{Name: sessionCookie, Value: tok})
+	reqUI.AddCookie(&http.Cookie{Name: csrfCookie, Value: "csrf-val"})
+	recUI := httptest.NewRecorder()
+	h.ServeHTTP(recUI, reqUI)
+	if recUI.Code != http.StatusOK || !strings.Contains(recUI.Body.String(), "disclaimer:prepend(reject)") || len(dir.transportRules) != 2 {
+		t.Fatalf("UI disclaimer form = %d len=%d body=%s", recUI.Code, len(dir.transportRules), recUI.Body.String())
+	}
+
+	otherRec := doAdminJSON(t, h, tok, http.MethodPost, "/admin/transport-rules", directory.TransportRule{
+		Name: "Cross Domain", ScopeType: directory.RuleScopeDomain, ScopeID: 2,
+		Actions: directory.TransportRuleActions{Disclaimer: &directory.DisclaimerOp{HTML: "<p>x</p>"}},
+	})
+	if otherRec.Code != http.StatusForbidden {
+		t.Errorf("cross-domain disclaimer create = %d, want 403", otherRec.Code)
+	}
+}

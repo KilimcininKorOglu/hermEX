@@ -29,13 +29,14 @@ type EvalInput struct {
 }
 
 // DeliveryItem describes one permitted or redirected delivery target together
-// with the accumulated add_header operations for that recipient copy.
+// with the accumulated add_header and disclaimer operations for that recipient copy.
 type DeliveryItem struct {
 	Target        string
 	OrigRecipient string
 	IsRedirect    bool
 	IsBCC         bool
 	AddHeaders    []directory.HeaderOp
+	Disclaimers   []directory.AppliedDisclaimer
 }
 
 // BlockedItem describes a recipient rejected by a block rule.
@@ -65,6 +66,7 @@ type ModeratedBatch struct {
 	Recipients  []string
 	Moderators  []string
 	AddHeaders  []directory.HeaderOp
+	Disclaimers []directory.AppliedDisclaimer
 	ExpireHours *int
 }
 
@@ -188,6 +190,7 @@ type recipientState struct {
 	replaced      bool
 	terminated    bool
 	headers       []directory.HeaderOp
+	disclaimers   []directory.AppliedDisclaimer
 	bccs          []string
 	blocked       *BlockedItem
 	dropped       *DroppedItem
@@ -235,6 +238,13 @@ func applyRuleToState(r directory.TransportRule, st *recipientState) {
 	if len(r.Actions.AddHeaders) > 0 {
 		st.headers = append(st.headers, r.Actions.AddHeaders...)
 	}
+	if r.Actions.Disclaimer != nil {
+		st.disclaimers = appendUniqueDisclaimer(st.disclaimers, directory.AppliedDisclaimer{
+			RuleID:   r.ID,
+			RuleName: r.Name,
+			Op:       *r.Actions.Disclaimer,
+		})
+	}
 	st.bccs = append(st.bccs, r.Actions.BccTo...)
 	if len(r.Actions.RedirectTo) > 0 {
 		st.activeTarget = r.Actions.RedirectTo[0]
@@ -280,6 +290,7 @@ func (c *evalCtx) appendExtraTargets(st *recipientState, res *EvalResult) {
 			OrigRecipient: st.origTarget,
 			IsBCC:         true,
 			AddHeaders:    cloneHeaderOps(st.headers),
+			Disclaimers:   cloneDisclaimers(st.disclaimers),
 		})
 	}
 }
@@ -313,6 +324,7 @@ func (c *evalCtx) finalizePrimaryRecipient(st *recipientState, rcptDom domainMet
 				OrigRecipient: st.origTarget,
 				IsRedirect:    true,
 				AddHeaders:    cloneHeaderOps(st.headers),
+				Disclaimers:   cloneDisclaimers(st.disclaimers),
 			})
 		}
 	default:
@@ -320,6 +332,7 @@ func (c *evalCtx) finalizePrimaryRecipient(st *recipientState, rcptDom domainMet
 			Target:        st.origTarget,
 			OrigRecipient: st.origTarget,
 			AddHeaders:    cloneHeaderOps(st.headers),
+			Disclaimers:   cloneDisclaimers(st.disclaimers),
 		})
 	}
 }
@@ -339,6 +352,7 @@ func (c *evalCtx) addModerated(st *recipientState, rcptDom domainMeta, dir strin
 	if idx, ok := c.modIndex[key]; ok {
 		res.Moderated[idx].Recipients = appendUniqueAddr(res.Moderated[idx].Recipients, st.activeTarget)
 		res.Moderated[idx].AddHeaders = mergeHeaderOps(res.Moderated[idx].AddHeaders, st.headers)
+		res.Moderated[idx].Disclaimers = mergeDisclaimers(res.Moderated[idx].Disclaimers, st.disclaimers)
 		return
 	}
 	c.modIndex[key] = len(res.Moderated)
@@ -353,6 +367,7 @@ func (c *evalCtx) addModerated(st *recipientState, rcptDom domainMeta, dir strin
 		Recipients:  []string{st.activeTarget},
 		Moderators:  append([]string(nil), r.Actions.Moderators...),
 		AddHeaders:  cloneHeaderOps(st.headers),
+		Disclaimers: cloneDisclaimers(st.disclaimers),
 		ExpireHours: r.Actions.ExpireHours,
 	})
 }
@@ -418,4 +433,30 @@ func hasHeaderOp(ops []directory.HeaderOp, op directory.HeaderOp) bool {
 		}
 	}
 	return false
+}
+
+func cloneDisclaimers(in []directory.AppliedDisclaimer) []directory.AppliedDisclaimer {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]directory.AppliedDisclaimer, len(in))
+	copy(out, in)
+	return out
+}
+
+func appendUniqueDisclaimer(list []directory.AppliedDisclaimer, item directory.AppliedDisclaimer) []directory.AppliedDisclaimer {
+	for i := range list {
+		if list[i].RuleID == item.RuleID && item.RuleID > 0 {
+			return list
+		}
+	}
+	return append(list, item)
+}
+
+func mergeDisclaimers(a, b []directory.AppliedDisclaimer) []directory.AppliedDisclaimer {
+	out := cloneDisclaimers(a)
+	for i := range b {
+		out = appendUniqueDisclaimer(out, b[i])
+	}
+	return out
 }

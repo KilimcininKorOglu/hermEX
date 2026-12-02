@@ -68,12 +68,26 @@
 <option value="redirect">{{t "transportRules.actionRedirect"}}</option>
 <option value="bcc">{{t "transportRules.actionBcc"}}</option>
 <option value="add_header">{{t "transportRules.actionAddHeader"}}</option>
+<option value="disclaimer">{{t "transportRules.actionDisclaimer"}}</option>
 </select></label>
 <label>{{t "transportRules.rejectReason"}} <input type="text" name="reject_reason"></label>
 <label>{{t "transportRules.targets"}} <input type="text" name="targets" placeholder="target@example.com"></label>
 <label>{{t "transportRules.moderators"}} <input type="text" name="moderators" placeholder="mod@example.com"></label>
 <label>{{t "transportRules.headerName"}} <input type="text" name="header_name" placeholder="X-Custom-Tag"></label>
 <label>{{t "transportRules.headerValue"}} <input type="text" name="header_value"></label>
+<label>{{t "transportRules.disclaimerLocation"}}
+<select name="disclaimer_location">
+<option value="append">{{t "transportRules.disclaimerAppend"}}</option>
+<option value="prepend">{{t "transportRules.disclaimerPrepend"}}</option>
+</select></label>
+<label>{{t "transportRules.disclaimerFallback"}}
+<select name="disclaimer_fallback">
+<option value="ignore">{{t "transportRules.fallbackIgnore"}}</option>
+<option value="wrap">{{t "transportRules.fallbackWrap"}}</option>
+<option value="reject">{{t "transportRules.fallbackReject"}}</option>
+</select></label>
+<label>{{t "transportRules.disclaimerHTML"}} <textarea name="disclaimer_html" rows="3" placeholder="&lt;p&gt;Confidential notice&lt;/p&gt;"></textarea><small>{{t "transportRules.disclaimerPlaceholders"}}</small></label>
+<label>{{t "transportRules.disclaimerText"}} <textarea name="disclaimer_text" rows="2"></textarea></label>
 <label><input type="checkbox" name="stop_processing"> {{t "transportRules.stopProcessing"}}</label>
 <button type="submit">{{t "transportRules.addRule"}}</button>
 </form>

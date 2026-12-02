@@ -20,18 +20,18 @@ func ApplyHeaders(raw []byte, ops []directory.HeaderOp) []byte {
 		return raw
 	}
 	eol := detectEOL(raw)
-	var b strings.Builder
+	var prefix []byte
 	for i := range ops {
 		line := formatHeaderLine(ops[i].Name, ops[i].Value, eol)
 		if line != "" {
-			b.WriteString(line)
+			prefix = append(prefix, line...)
 		}
 	}
-	if b.Len() == 0 {
+	if len(prefix) == 0 {
 		return raw
 	}
-	out := make([]byte, 0, b.Len()+len(raw))
-	out = append(out, b.String()...)
+	out := make([]byte, 0, len(prefix)+len(raw))
+	out = append(out, prefix...)
 	out = append(out, raw...)
 	return out
 }

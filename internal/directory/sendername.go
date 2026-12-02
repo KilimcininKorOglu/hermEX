@@ -104,3 +104,41 @@ func (d *SQLDirectory) OutgoingDisplayNames(from string) (internal, external str
 	}
 	return FormatSenderName(intTpl, vals), FormatSenderName(extTpl, vals), nil
 }
+
+// senderProfileProptags maps disclaimer placeholder keys to MAPI contact tags.
+var senderProfileProptags = map[string]uint32{
+	"name":         0x3001001F, // PR_DISPLAY_NAME
+	"givenname":    0x3A06001F, // PR_GIVEN_NAME
+	"surname":      0x3A11001F, // PR_SURNAME
+	"company":      0x3A16001F, // PR_COMPANY_NAME
+	"title":        0x3A17001F, // PR_TITLE
+	"department":   0x3A18001F, // PR_DEPARTMENT_NAME
+	"office":       0x3A19001F, // PR_OFFICE_LOCATION
+	"office_phone": 0x3A08001F, // PR_BUSINESS_TELEPHONE_NUMBER
+	"mobile_phone": 0x3A1C001F, // PR_MOBILE_TELEPHONE_NUMBER
+}
+
+// SenderProfile returns profile fields used for transport rule disclaimer
+// placeholder substitution, seeded with email and domain even when the sender
+// has no local mailbox properties.
+func (d *SQLDirectory) SenderProfile(email string) (map[string]string, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	vals := map[string]string{
+		"email":  email,
+		"domain": addrDomain(email),
+	}
+	if email == "" {
+		return vals, nil
+	}
+	props, err := d.GetUserProperties(email)
+	if err != nil {
+		return nil, err
+	}
+	for key, tag := range senderProfileProptags {
+		vals[key] = props[tag]
+	}
+	if strings.TrimSpace(vals["name"]) == "" {
+		vals["name"] = strings.TrimSpace(strings.TrimSpace(vals["givenname"]) + " " + strings.TrimSpace(vals["surname"]))
+	}
+	return vals, nil
+}

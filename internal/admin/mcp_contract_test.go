@@ -865,6 +865,7 @@ func (e *contractEnv) runTransportToolContracts() {
 	e.callOK("show_transport_rule", map[string]any{"id": ruleID})
 	e.callOK("update_transport_rule", map[string]any{"id": ruleID, "settings": map[string]any{"priority": 25, "enabled": false}})
 	e.callOK("delete_transport_rule", map[string]any{"id": ruleID})
+	e.runDisclaimerToolContract()
 
 	modID1, err := e.dir.EnqueueModeration(directory.ModerationEntry{
 		RuleID: ruleID, RuleName: "Hold 1", ScopeType: directory.RuleScopeDomain, ScopeID: e.dom1ID,
@@ -889,6 +890,43 @@ func (e *contractEnv) runTransportToolContracts() {
 	e.callOK("reject_moderation", map[string]any{"id": modID2, "reason": "policy"})
 	e.callOK("show_moderation_settings", nil)
 	e.callOK("set_moderation_settings", map[string]any{"default_expire_hours": 72})
+}
+
+func (e *contractEnv) runDisclaimerToolContract() {
+	e.t.Helper()
+	callMustFailContaining(e.t, e.sess, "create_transport_rule", map[string]any{
+		"name": "Bad Disclaimer", "scope_type": "domain", "scope_id": e.dom1ID,
+		"actions": map[string]any{"disclaimer": map[string]any{"html": "<script>alert(1)</script>"}},
+	}, "script")
+	created := e.callOK("create_transport_rule", map[string]any{
+		"name": "Contract Disclaimer", "scope_type": "domain", "scope_id": e.dom1ID,
+		"priority": 12, "direction": "outbound",
+		"actions": map[string]any{
+			"disclaimer": map[string]any{
+				"location":        "append",
+				"html":            "<p>Legal {name}</p>",
+				"fallback_action": "wrap",
+			},
+		},
+	})
+	discID := unmarshalJSONID(e.t, created, "create_transport_rule disclaimer")
+	shown := e.callOK("show_transport_rule", map[string]any{"id": discID})
+	if !strings.Contains(shown, `"fallback_action":"wrap"`) || !strings.Contains(shown, `Legal {name}`) {
+		e.t.Errorf("show_transport_rule missing disclaimer payload: %s", shown)
+	}
+	e.callOK("update_transport_rule", map[string]any{
+		"id": discID,
+		"settings": map[string]any{
+			"actions": map[string]any{
+				"disclaimer": map[string]any{
+					"location":        "prepend",
+					"html":            "<p>Updated {company}</p>",
+					"fallback_action": "ignore",
+				},
+			},
+		},
+	})
+	e.callOK("delete_transport_rule", map[string]any{"id": discID})
 }
 
 func (e *contractEnv) assertMailReportKind(kind string) {
