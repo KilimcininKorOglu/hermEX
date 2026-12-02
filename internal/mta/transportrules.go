@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"hermex/internal/directory"
+	"hermex/internal/dlp"
 	"hermex/internal/journal"
 	"hermex/internal/logging"
 	"hermex/internal/relay"
@@ -131,7 +132,7 @@ func prepareDeliveryRaw(baseRaw []byte, item transportrule.DeliveryItem) []byte 
 // when fetchmail must skip local INBOX delivery (blocked, dropped, moderated, or
 // solely redirected away).
 func ApplyFetchedTransportRules(accounts directory.Accounts, mailbox string, raw []byte, when time.Time) ([]byte, bool) {
-	cleanRaw := journal.StripUntrustedJournalHeaders(transportrule.StripInternalHeaders(raw))
+	cleanRaw := dlp.StripUntrustedDLPHeaders(journal.StripUntrustedJournalHeaders(transportrule.StripInternalHeaders(raw)))
 	sender := fetchedHeaderFrom(cleanRaw)
 	cfg := trCtx.Load()
 	if cfg == nil {

@@ -21,6 +21,7 @@ import (
 	"hermex/internal/authlimit"
 	"hermex/internal/bimi"
 	"hermex/internal/directory"
+	"hermex/internal/dlp"
 	"hermex/internal/journal"
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
@@ -587,9 +588,12 @@ func (s *session) Data(r io.Reader) error {
 		return &smtp.PermError{Message: "5.7.1 message rejected due to DMARC policy"}
 	}
 	if s.authUser == "" {
-		sc.raw = journal.StripUntrustedJournalHeaders(sc.raw)
-		sc.original = journal.StripUntrustedJournalHeaders(sc.original)
+		sc.raw = dlp.StripUntrustedDLPHeaders(journal.StripUntrustedJournalHeaders(sc.raw))
+		sc.original = dlp.StripUntrustedDLPHeaders(journal.StripUntrustedJournalHeaders(sc.original))
 		raw = sc.original
+	}
+	if handled, err := s.applySessionDLP(&sc, &raw, received); handled {
+		return err
 	}
 	if handled, err := s.applySessionTransportRules(sc, received); handled {
 		if err == nil {
@@ -1041,7 +1045,11 @@ func SendAndRelay(accounts directory.Accounts, spool *relay.Spool, from string, 
 }
 
 func sendAndRelay(accounts directory.Accounts, spool *relay.Spool, from string, recipients []string, raw []byte, received time.Time) (sendResult, error) {
-	res, err := deliverAndRelay(accounts, spool, from, from, recipients, raw, received)
+	return sendAndRelayDLP(accounts, spool, from, recipients, raw, received, DLPSendOptions{})
+}
+
+func sendAndRelayDLP(accounts directory.Accounts, spool *relay.Spool, from string, recipients []string, raw []byte, received time.Time, opts DLPSendOptions) (sendResult, error) {
+	res, err := deliverAndRelayWithDLP(accounts, spool, from, from, recipients, raw, received, opts)
 	if err != nil {
 		return sendResult{unresolved: res.unresolved, keepOwnCopy: true}, err
 	}
@@ -1097,6 +1105,10 @@ func SendReport(accounts directory.Accounts, spool *relay.Spool, account string,
 // reverse-path the message travels with. localRaw is the copy local recipients
 // received, which is what that copy files.
 func deliverAndRelay(accounts directory.Accounts, spool *relay.Spool, from, envelope string, recipients []string, raw []byte, received time.Time) (deliverResult, error) {
+	return deliverAndRelayWithDLP(accounts, spool, from, envelope, recipients, raw, received, DLPSendOptions{})
+}
+
+func deliverAndRelayWithDLP(accounts directory.Accounts, spool *relay.Spool, from, envelope string, recipients []string, raw []byte, received time.Time, dlpOpts DLPSendOptions) (deliverResult, error) {
 	// Antivirus on the authenticated submission path (webmail, EWS, ROP, ActiveSync,
 	// SMTP MSA via the send-later worker, and the local->local leg). A hit is
 	// quarantined and the sender plus admins notified, and the send is blocked so no
@@ -1122,6 +1134,14 @@ func deliverAndRelay(accounts directory.Accounts, spool *relay.Spool, from, enve
 	// to bounce, never a silent drop.
 	leaves, dests := applyForwardsWithLineage(accounts, leaves, forwardedFrom)
 	leaves = append(leaves, dests...)
+	nextRaw, dlpHandled, dlpErr := applySubmissionDLP(accounts, spool, from, from, leaves, raw, received, dlpOpts)
+	if dlpErr != nil {
+		return deliverResult{unresolved: append(leaves, refused...)}, dlpErr
+	}
+	if dlpHandled {
+		return deliverResult{unresolved: refused, localRaw: raw}, nil
+	}
+	raw = nextRaw
 	if handled, trRes, trErr := applySubmissionTransportRules(accounts, spool, from, envelope, leaves, refused, expandedFrom, forwardedFrom, raw, received); handled {
 		return trRes, trErr
 	}

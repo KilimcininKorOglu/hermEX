@@ -181,6 +181,31 @@ interface SendMailRequest {
   // draftId names the draft the message was composed from; the server removes
   // it once the message is sent or scheduled.
   draftId?: string
+  dlpOverride?: boolean
+  dlpOverrideReason?: string
+}
+
+export interface DLPCheckMatch {
+  type: string
+  source: string
+  masked_preview: string
+  count: number
+}
+
+export interface DLPCheckFinding {
+  rule_id: number
+  rule_name: string
+  action: 'block' | 'warn' | 'moderate' | 'audit'
+  policy_tip?: string
+  allow_override: boolean
+  matches: DLPCheckMatch[]
+  total_matches: number
+}
+
+export interface DLPCheckResult {
+  decision: '' | 'block' | 'warn' | 'moderate' | 'audit'
+  allow_override: boolean
+  findings: DLPCheckFinding[]
 }
 
 // ScheduledMailItem is one pending/failed "send later" message in the Scheduled view.
@@ -1348,6 +1373,10 @@ class API {
 
   async sendMail(mail: SendMailRequest): Promise<void> {
     await this.post('/mail/send', mail)
+  }
+
+  async checkDLP(mail: SendMailRequest): Promise<DLPCheckResult> {
+    return this.post<DLPCheckResult>('/mail/dlp-check', mail)
   }
 
   // listScheduled returns the caller's pending/failed "send later" messages.

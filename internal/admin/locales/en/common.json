@@ -48,6 +48,7 @@
     "spamHistory": "Spam History",
     "senderAccess": "Sender allow/block",
     "transportRules": "Transport rules",
+    "dlp": "Data Loss Prevention",
     "moderation": "Moderation queue",
     "journaling": "Compliance journaling",
     "litigationHolds": "Litigation hold & eDiscovery",

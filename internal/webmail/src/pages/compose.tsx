@@ -51,7 +51,8 @@ import {
 } from "@/components/ui/dialog"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
-import api, { SenderIdentity, DiagnosticEntry, Contact as ContactType, MailAttachment, SignatureEntry, TemplateEntry, Mail as MailMessage, CalendarEvent, Task, Note } from "@/utils/api"
+import api, { SenderIdentity, DiagnosticEntry, Contact as ContactType, MailAttachment, SignatureEntry, TemplateEntry, Mail as MailMessage, CalendarEvent, Task, Note, type DLPCheckResult } from "@/utils/api"
+import { canProceedWithDLP, needsDLPPrompt, summarizeDLPMatches } from "@/utils/dlpCheck"
 import { singleFlight } from "@/utils/singleFlight"
 import { draftSession } from "@/utils/draftSession"
 import { DRAG_TYPE, fileFromDrag } from "@/utils/attachmentDrag"
@@ -829,6 +830,8 @@ function useSend(state: ComposeState) {
   const { user } = useAuth()
   const [sending, setSending] = useState(false)
   const [reminderOpen, setReminderOpen] = useState(false)
+  const [dlpPrompt, setDlpPrompt] = useState<DLPCheckResult | null>(null)
+  const [dlpReason, setDlpReason] = useState("")
   const gate = useRef(singleFlight(setSending))
 
   // draftBlocked reports, and explains, a message that cannot be sent as it is.
@@ -877,15 +880,26 @@ function useSend(state: ComposeState) {
     return { sendAt: when.iso, browserSmime: smime.browserSmime }
   }
 
-  const doSend = async (skipReminder: boolean) => {
+  const doSend = async (skipReminder: boolean, dlpOverride = false, dlpOverrideReason = "") => {
     const ready = await precheck(skipReminder)
     if (!ready) return
     const keys = SEND_KEYS[ready.sendAt ? "scheduled" : "now"]
-    toast.success(t(keys.start))
     const draftId = await state.drafts.settle()
     try {
       const payload = await sendPayload(state, state.senders.selected?.email || user?.email || "", ready.sendAt, draftId)
-      await transmit(t, payload, state.options, ready.browserSmime)
+      if (!dlpOverride) {
+        const dlpRes = await api.checkDLP(payload)
+        if (needsDLPPrompt(dlpRes)) {
+          state.drafts.reopen()
+          setDlpReason("")
+          setDlpPrompt(dlpRes)
+          return
+        }
+      }
+      toast.success(t(keys.start))
+      const finalPayload = dlpOverride ? { ...payload, dlpOverride: true, dlpOverrideReason: dlpOverrideReason.trim() || undefined } : payload
+      await transmit(t, finalPayload, state.options, ready.browserSmime)
+      setDlpPrompt(null)
       toast.success(t(keys.done))
       navigate(keys.path)
     } catch (err) {
@@ -897,8 +911,8 @@ function useSend(state: ComposeState) {
 
   // send runs through the gate, so the Ctrl+Enter shortcut and the button cannot
   // both start a send.
-  const send = (skipReminder = false) => {
-    void gate.current.run(() => doSend(skipReminder))
+  const send = (skipReminder = false, dlpOverride = false, dlpOverrideReason = "") => {
+    void gate.current.run(() => doSend(skipReminder, dlpOverride, dlpOverrideReason))
   }
 
   // The shortcut calls the send of the LATEST render through a ref. A listener
@@ -920,7 +934,7 @@ function useSend(state: ComposeState) {
     return () => window.removeEventListener("keydown", onKeyDown)
   }, [])
 
-  return { sending, send, reminderOpen, setReminderOpen }
+  return { sending, send, reminderOpen, setReminderOpen, dlpPrompt, setDlpPrompt, dlpReason, setDlpReason }
 }
 
 type Sender = ReturnType<typeof useSend>
@@ -1582,6 +1596,7 @@ function ComposeFooterActions({ attachments, pickers, options, sender }: { attac
       <ContactPickerDialog picker={pickers.contact} />
       <ItemPickerDialog picker={pickers.item} />
       <AttachReminderDialog sender={sender} />
+      <DLPWarningDialog sender={sender} />
       <Button type="button" variant={active ? "secondary" : "outline"} size="sm" onClick={() => options.setOpen(true)} title={t("compose.mailOptions")}>
         <SlidersHorizontal className="mr-1.5 h-4 w-4" />
         {t("compose.mailOptions")}
@@ -1785,6 +1800,75 @@ function AttachReminderDialog({ sender }: { sender: Sender }) {
             {t("compose.attachReminderSend")}
           </Button>
         </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function DLPWarningDialog({ sender }: { sender: Sender }) {
+  const { t } = useI18n()
+  const prompt = sender.dlpPrompt
+  if (!prompt) return null
+  const blocked = prompt.decision === "block"
+  const canSendAnyway = canProceedWithDLP(prompt, !blocked)
+  const summaryLines = summarizeDLPMatches(prompt)
+  const tips = prompt.findings.map((f) => f.policy_tip).filter((v): v is string => Boolean(v && v.trim()))
+  return (
+    <Dialog open={!!prompt} onOpenChange={(open) => { if (!open) sender.setDlpPrompt(null) }}>
+      <DialogContent className="sm:max-w-xl">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <AlertTriangle className={blocked ? "h-5 w-5 text-destructive" : "h-5 w-5 text-amber-500"} />
+            {t(blocked ? "compose.dlpBlockedTitle" : "compose.dlpWarnTitle")}
+          </DialogTitle>
+          <DialogDescription>
+            {t(blocked ? "compose.dlpBlockedDesc" : "compose.dlpWarnDesc")}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3 text-sm">
+          {tips.map((tip, i) => (
+            <p key={i} className="rounded-md border bg-muted/40 px-3 py-2 text-foreground">{tip}</p>
+          ))}
+          {summaryLines.length > 0 && (
+            <div>
+              <p className="mb-1 font-medium">{t("compose.dlpMatchesLabel")}</p>
+              <ul className="max-h-36 space-y-1 overflow-y-auto rounded-md border p-2 font-mono text-xs">
+                {summaryLines.map((line, idx) => (
+                  <li key={idx}>{line}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {!blocked && prompt.allow_override && (
+            <div>
+              <label htmlFor="dlp-override-reason" className="mb-1 block font-medium">{t("compose.dlpOverrideLabel")}</label>
+              <Textarea
+                id="dlp-override-reason"
+                rows={2}
+                value={sender.dlpReason}
+                onChange={(e) => sender.setDlpReason(e.target.value)}
+                placeholder={t("compose.dlpOverridePlaceholder")}
+              />
+            </div>
+          )}
+          {!blocked && !prompt.allow_override && (
+            <p className="text-xs text-muted-foreground">{t("compose.dlpNoOverrideDesc")}</p>
+          )}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => sender.setDlpPrompt(null)}>
+            {t("compose.dlpGoBack")}
+          </Button>
+          {canSendAnyway && (
+            <Button onClick={() => {
+              const r = sender.dlpReason
+              sender.setDlpPrompt(null)
+              sender.send(true, true, r)
+            }}>
+              {t("compose.dlpSendAnyway")}
+            </Button>
+          )}
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

@@ -77,6 +77,7 @@ func main() {
 	mta.EnableScanning(cfg.ClamdAddr, dir, cfg.QuarantinePath, cfg.Hostname, logger)
 	mta.EnableTransportRules(dir, cfg.ModerationPath, cfg.Hostname, logger)
 	mta.EnableJournaling(dir, cfg.Hostname, logger)
+	mta.EnableDLP(dir, cfg.ModerationPath, cfg.Hostname, logger)
 
 	// Deliver a fetched message into the local mailbox through the normal local path,
 	// keeping the Return-Path its source wrote and triggering no out-of-office reply.

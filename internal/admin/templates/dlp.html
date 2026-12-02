@@ -1,0 +1,101 @@
+{{define "dlp.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "dlp.title"}}</h1><p class="page-desc">{{t "dlp.desc"}}</p></div></header>
+{{if .Error}}<p class="error">{{t .Error}}</p>{{end}}
+<section class="card">
+{{template "card-head" (dict "Icon" "shield" "Title" "dlp.rulesTitle" "Desc" "dlp.rulesDesc")}}
+{{template "dlp-panel" .}}
+</section>
+<section class="card">
+{{template "card-head" (dict "Icon" "shield-alert" "Title" "dlp.incidentsTitle" "Desc" "dlp.incidentsDesc")}}
+<table class="grid">
+<thead><tr><th>{{t "dlp.colWhen"}}</th><th>{{t "dlp.colRule"}}</th><th>{{t "dlp.colAction"}}</th><th>{{t "dlp.colSender"}}</th><th>{{t "dlp.colRecipients"}}</th><th>{{t "dlp.colMatches"}}</th></tr></thead>
+<tbody>
+{{range .Incidents}}<tr>
+<td>{{template "when" .When}}</td>
+<td>{{.RuleName}} <span class="badge">{{.Direction}}</span></td>
+<td><span class="badge">{{.Action}}</span></td>
+<td><code>{{.Sender}}</code></td>
+<td><code>{{.Recipients}}</code></td>
+<td><code>{{.Preview}}</code> ({{.TotalHits}})</td>
+</tr>
+{{else}}<tr><td colspan="6" class="empty">{{t "dlp.noIncidents"}}</td></tr>{{end}}
+</tbody>
+</table>
+</section>
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "dlp-panel"}}<div id="dlp-panel">
+{{template "notice" .Notice}}
+<table class="grid">
+<thead><tr><th>{{t "dlp.colPriority"}}</th><th>{{t "dlp.colName"}}</th><th>{{t "dlp.colScope"}}</th><th>{{t "dlp.colDirection"}}</th><th>{{t "dlp.colDetectors"}}</th><th>{{t "dlp.colAction"}}</th><th>{{t "dlp.colStatus"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Rules}}<tr>
+<td>{{.Priority}}</td>
+<td>{{.Name}}</td>
+<td><code>{{.ScopeLabel}}</code></td>
+<td><span class="badge">{{.Direction}}</span></td>
+<td><code>{{.DetectorsDesc}}</code></td>
+<td><span class="badge">{{.Action}}</span></td>
+<td>{{if .Enabled}}<span class="status status-ok">{{t "dlp.enabled"}}</span>{{else}}<span class="status status-off">{{t "dlp.disabled"}}</span>{{end}}</td>
+<td class="actions">
+{{if .Editable}}
+<form hx-post="/admin/ui/dlp/rules/{{.ID}}/toggle" hx-target="#dlp-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="secondary">{{if .Enabled}}{{t "dlp.disable"}}{{else}}{{t "dlp.enable"}}{{end}}</button></form>
+<form hx-post="/admin/ui/dlp/rules/{{.ID}}/delete" hx-target="#dlp-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="secondary danger">{{t "dlp.delete"}}</button></form>
+{{end}}
+</td>
+</tr>
+{{else}}<tr><td colspan="8" class="empty">{{t "dlp.none"}}</td></tr>{{end}}
+</tbody>
+</table>
+
+{{if .CanCreate}}
+<form class="create-form" hx-post="/admin/ui/dlp/rules" hx-target="#dlp-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "dlp.colName"}} <input type="text" name="name" required></label>
+<label>{{t "dlp.colScope"}}
+<select name="scope">
+{{range .ScopeOptions}}<option value="{{.Value}}">{{.Label}}</option>{{end}}
+</select></label>
+<label>{{t "dlp.colPriority"}} <input type="number" name="priority" value="100"></label>
+<label>{{t "dlp.colDirection"}}
+<select name="direction">
+<option value="outbound">{{t "dlp.dirOutbound"}}</option>
+<option value="internal">{{t "dlp.dirInternal"}}</option>
+<option value="any">{{t "dlp.dirAny"}}</option>
+</select></label>
+<fieldset>
+<legend>{{t "dlp.builtins"}}</legend>
+<label><input type="checkbox" name="builtin" value="credit_card"> {{t "dlp.detCreditCard"}}</label>
+<label><input type="checkbox" name="builtin" value="iban"> {{t "dlp.detIBAN"}}</label>
+<label><input type="checkbox" name="builtin" value="tr_tckn"> {{t "dlp.detTRTCKN"}}</label>
+<label><input type="checkbox" name="builtin" value="tr_vkn"> {{t "dlp.detTRVKN"}}</label>
+<label><input type="checkbox" name="builtin" value="us_ssn"> {{t "dlp.detUSSSN"}}</label>
+</fieldset>
+<label>{{t "dlp.keywords"}} <input type="text" name="keywords" placeholder="gizli, secret, confidential"></label>
+<label>{{t "dlp.regexes"}} <textarea name="regexes" rows="2"></textarea></label>
+<label>{{t "dlp.minMatches"}} <input type="number" name="min_matches" value="1" min="1"></label>
+<label><input type="checkbox" name="scan_attachments" checked> {{t "dlp.scanAttachments"}}</label>
+<label>{{t "dlp.colAction"}}
+<select name="action">
+<option value="warn">{{t "dlp.actWarn"}}</option>
+<option value="block">{{t "dlp.actBlock"}}</option>
+<option value="moderate">{{t "dlp.actModerate"}}</option>
+<option value="audit">{{t "dlp.actAudit"}}</option>
+</select></label>
+<label>{{t "dlp.rejectReason"}} <input type="text" name="reject_reason"></label>
+<label>{{t "dlp.policyTip"}} <input type="text" name="policy_tip"></label>
+<label><input type="checkbox" name="allow_override" checked> {{t "dlp.allowOverride"}}</label>
+<label><input type="checkbox" name="notify_admins"> {{t "dlp.notifyAdmins"}}</label>
+<label>{{t "dlp.notifyEmails"}} <input type="text" name="notify_emails" placeholder="sec@example.com"></label>
+<label>{{t "dlp.moderators"}} <input type="text" name="moderators" placeholder="mod@example.com"></label>
+<label><input type="checkbox" name="stop_processing"> {{t "dlp.stopProcessing"}}</label>
+<button type="submit">{{t "dlp.addRule"}}</button>
+</form>
+{{end}}
+</div>{{end}}

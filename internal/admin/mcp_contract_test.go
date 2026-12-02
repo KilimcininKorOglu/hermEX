@@ -911,6 +911,56 @@ func (e *contractEnv) runComplianceToolContracts() {
 	})
 	e.callOK("delete_journal_rule", map[string]any{"id": jID})
 
+	dlpCreated := e.callOK("create_dlp_rule", map[string]any{
+		"name":       "Contract DLP",
+		"scope_type": "domain",
+		"scope_id":   e.dom1ID,
+		"direction":  "outbound",
+		"action":     "warn",
+		"detectors": map[string]any{
+			"builtin": []string{"credit_card"},
+		},
+	})
+	dlpID := unmarshalJSONID(e.t, dlpCreated, "create_dlp_rule")
+	e.callOK("list_dlp_rules", nil)
+	e.callOK("show_dlp_rule", map[string]any{"id": dlpID})
+	e.callOK("update_dlp_rule", map[string]any{
+		"id":       dlpID,
+		"settings": map[string]any{"enabled": false},
+	})
+	e.callOK("test_dlp", map[string]any{
+		"sender":     "alice@contract.test",
+		"recipients": []string{"ext@partner.test"},
+		"subject":    "Dry Run",
+		"body":       "Hello",
+	})
+	incID, iErr := e.dir.RecordDLPIncident(directory.DLPIncident{
+		RuleID:    dlpID,
+		RuleName:  "Contract DLP",
+		ScopeType: directory.RuleScopeDomain,
+		ScopeID:   e.dom1ID,
+		DomainID:  e.dom1ID,
+		Direction: directory.RuleDirOutbound,
+		Action:    directory.DLPActionWarn,
+		Sender:    "alice@contract.test",
+		Recipients: []string{
+			"ext@partner.test",
+		},
+		Subject: "Test",
+		Matches: []directory.DLPIncidentMatch{
+			{Type: directory.DLPDetectorCreditCard, Source: "body", MaskedPreview: "4111 **** **** 1111", Count: 1},
+		},
+		TotalMatches: 1,
+		CreatedAt:    time.Now().Add(-48 * time.Hour).Unix(),
+	})
+	if iErr != nil {
+		e.t.Fatalf("RecordDLPIncident: %v", iErr)
+	}
+	e.callOK("list_dlp_incidents", nil)
+	e.callOK("show_dlp_incident", map[string]any{"id": incID})
+	e.callOK("purge_dlp_incidents", map[string]any{"days": 1})
+	e.callOK("delete_dlp_rule", map[string]any{"id": dlpID})
+
 	// Seed a held deleted message inside alice@contract.test so list_held_items & export_held_item verify real payloads.
 	st, err := objectstore.OpenExisting(e.aliceDir)
 	if err != nil {
@@ -1280,6 +1330,8 @@ func TestMCPEmptyListsReturnJSONArray(t *testing.T) {
 		{"list_mailbox_failures", nil},
 		{"list_sender_rules", nil},
 		{"list_transport_rules", nil},
+		{"list_dlp_rules", nil},
+		{"list_dlp_incidents", nil},
 		{"list_moderation", nil},
 		{"list_journal_rules", nil},
 		{"list_litigation_holds", nil},

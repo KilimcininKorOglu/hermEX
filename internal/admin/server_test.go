@@ -171,6 +171,10 @@ type fakeDir struct {
 	moderationSettingsFound       bool
 	journalRules                  []directory.JournalRule
 	nextJournalRuleID             int64
+	dlpRules                      []directory.DLPRule
+	nextDLPRuleID                 int64
+	dlpIncidents                  []directory.DLPIncident
+	nextDLPIncidentID             int64
 	litigationHolds               []directory.LitigationHold
 	nextLitigationHoldID          int64
 	heldMailboxes                 map[string]bool
@@ -1514,6 +1518,148 @@ func (f *fakeDir) DeleteJournalRule(id int64) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+func (f *fakeDir) DomainScope(domain string) (int64, int64, bool, error) {
+	dom := strings.ToLower(strings.TrimSpace(domain))
+	for i := range f.domains {
+		if strings.EqualFold(f.domains[i].Name, dom) {
+			return f.domains[i].ID, f.domains[i].OrgID, true, nil
+		}
+	}
+	return 0, 0, false, nil
+}
+
+func (f *fakeDir) ListDLPRules() ([]directory.DLPRule, error) {
+	if err := f.readErrs["ListDLPRules"]; err != nil {
+		return nil, err
+	}
+	return append([]directory.DLPRule(nil), f.dlpRules...), nil
+}
+
+func (f *fakeDir) ListDLPRulesForScopes(all bool, orgIDs, domainIDs []int64) ([]directory.DLPRule, error) {
+	if err := f.readErrs["ListDLPRules"]; err != nil {
+		return nil, err
+	}
+	if all {
+		return append([]directory.DLPRule(nil), f.dlpRules...), nil
+	}
+	var out []directory.DLPRule
+	for i := range f.dlpRules {
+		r := f.dlpRules[i]
+		if (r.ScopeType == directory.RuleScopeOrg && slices.Contains(orgIDs, r.ScopeID)) ||
+			(r.ScopeType == directory.RuleScopeDomain && slices.Contains(domainIDs, r.ScopeID)) {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) GetDLPRule(id int64) (directory.DLPRule, bool, error) {
+	if err := f.readErrs["GetDLPRule"]; err != nil {
+		return directory.DLPRule{}, false, err
+	}
+	for i := range f.dlpRules {
+		if f.dlpRules[i].ID == id {
+			return f.dlpRules[i], true, nil
+		}
+	}
+	return directory.DLPRule{}, false, nil
+}
+
+func (f *fakeDir) CreateDLPRule(r directory.DLPRule) (int64, error) {
+	if f.createErr != nil {
+		return 0, f.createErr
+	}
+	if err := directory.ValidateDLPRule(r); err != nil {
+		return 0, err
+	}
+	r = directory.NormalizeDLPRule(r)
+	f.nextDLPRuleID++
+	r.ID = f.nextDLPRuleID
+	f.dlpRules = append(f.dlpRules, r)
+	return r.ID, nil
+}
+
+func (f *fakeDir) UpdateDLPRule(r directory.DLPRule) (bool, error) {
+	if f.createErr != nil {
+		return false, f.createErr
+	}
+	if err := directory.ValidateDLPRule(r); err != nil {
+		return false, err
+	}
+	r = directory.NormalizeDLPRule(r)
+	for i := range f.dlpRules {
+		if f.dlpRules[i].ID == r.ID {
+			r.CreatedAt = f.dlpRules[i].CreatedAt
+			f.dlpRules[i] = r
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) DeleteDLPRule(id int64) (bool, error) {
+	for i := range f.dlpRules {
+		if f.dlpRules[i].ID == id {
+			f.dlpRules = append(f.dlpRules[:i], f.dlpRules[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) RecordDLPIncident(inc directory.DLPIncident) (int64, error) {
+	f.nextDLPIncidentID++
+	inc.ID = f.nextDLPIncidentID
+	f.dlpIncidents = append(f.dlpIncidents, inc)
+	return inc.ID, nil
+}
+
+func (f *fakeDir) GetDLPIncident(id int64) (directory.DLPIncident, bool, error) {
+	for i := range f.dlpIncidents {
+		if f.dlpIncidents[i].ID == id {
+			return f.dlpIncidents[i], true, nil
+		}
+	}
+	return directory.DLPIncident{}, false, nil
+}
+
+func (f *fakeDir) ListDLPIncidents(action string, all bool, orgIDs, domainIDs []int64, limit int) ([]directory.DLPIncident, error) {
+	if err := f.readErrs["ListDLPIncidents"]; err != nil {
+		return nil, err
+	}
+	if limit <= 0 {
+		limit = 200
+	}
+	var out []directory.DLPIncident
+	for _, inc := range slices.Backward(f.dlpIncidents) {
+		if action != "" && inc.Action != action {
+			continue
+		}
+		if !all && !slices.Contains(orgIDs, inc.OrgID) && !slices.Contains(domainIDs, inc.DomainID) {
+			continue
+		}
+		out = append(out, inc)
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) PurgeDLPIncidents(beforeUnix int64) (int64, error) {
+	var kept []directory.DLPIncident
+	var removed int64
+	for i := range f.dlpIncidents {
+		if f.dlpIncidents[i].CreatedAt < beforeUnix {
+			removed++
+			continue
+		}
+		kept = append(kept, f.dlpIncidents[i])
+	}
+	f.dlpIncidents = kept
+	return removed, nil
 }
 
 func (f *fakeDir) ListLitigationHolds() ([]directory.LitigationHold, error) {

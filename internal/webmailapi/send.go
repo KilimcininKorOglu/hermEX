@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"hermex/internal/directory"
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
 	"hermex/internal/mta"
@@ -46,6 +47,8 @@ type sendRequest struct {
 	EncryptMessage         bool             `json:"encryptMessage"` // server-mode S/MIME encrypt
 	From                   string           `json:"from"`           // chosen sender identity (send-as / on-behalf); empty = self
 	DraftID                string           `json:"draftId"`        // the draft this message was composed from, removed once it is sent
+	DLPOverride            bool             `json:"dlpOverride"`    // true when user overrides warn rules in webmail
+	DLPOverrideReason      string           `json:"dlpOverrideReason"`
 }
 
 // badAttachmentError reports an attachment whose body could not be decoded. It is
@@ -113,23 +116,21 @@ func (s *Server) handleMailSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Scheduled (send-later): file the built message in the Outbox with a deferred
-	// send time; the release worker delivers it when due.
+	// Scheduled (send-later): pre-check blocking DLP policy before storing in Outbox.
 	if req.SendAt != "" {
+		if rejectBlockedScheduledDLP(w, c.Email, recipients, raw) {
+			return
+		}
 		s.scheduleSend(w, c, raw, req.SendAt, req.DraftID)
 		return
 	}
 
-	_, keepOwnCopy, err := mta.SendAndRelay(s.accounts, s.spool, c.Email, recipients, raw, time.Now())
+	_, keepOwnCopy, err := mta.SendAndRelayWithDLP(s.accounts, s.spool, c.Email, recipients, raw, time.Now(), mta.DLPSendOptions{
+		Override:       req.DLPOverride,
+		OverrideReason: req.DLPOverrideReason,
+	})
 	if err != nil {
-		if trErr, ok := errors.AsType[*mta.TransportRuleRejectedError](err); ok {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": trErr.Error()})
-			return
-		}
-		// Delivery errors carry mailbox filesystem paths and database driver text;
-		// they belong in the log, not in a response to the browser.
-		logError("send-mail", err, logging.Fields{"user": c.Email})
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "delivery failed"})
+		writeSendDeliveryError(w, "send-mail", c.Email, err)
 		return
 	}
 
@@ -262,6 +263,46 @@ func collectRecipients(groups ...[]string) []string {
 	return out
 }
 
+func rejectBlockedScheduledDLP(w http.ResponseWriter, email string, recipients []string, raw []byte) bool {
+	evalRes, matched, err := mta.CheckDLP(email, recipients, raw)
+	if err != nil || !matched || evalRes.Decision != directory.DLPActionBlock {
+		return false
+	}
+	primary, hasRule := evalRes.PrimaryRule()
+	if !hasRule {
+		return false
+	}
+	writeDLPBlockJSON(w, &mta.DLPBlockedError{
+		RuleName:  primary.Rule.Name,
+		Reason:    primary.Rule.RejectReason,
+		PolicyTip: primary.Rule.PolicyTip,
+		Matches:   primary.Matches,
+	})
+	return true
+}
+
+func writeSendDeliveryError(w http.ResponseWriter, label, user string, err error) {
+	if dlpErr, ok := errors.AsType[*mta.DLPBlockedError](err); ok {
+		writeDLPBlockJSON(w, dlpErr)
+		return
+	}
+	if trErr, ok := errors.AsType[*mta.TransportRuleRejectedError](err); ok {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": trErr.Error()})
+		return
+	}
+	logError(label, err, logging.Fields{"user": user})
+	writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "delivery failed"})
+}
+
+func writeDLPBlockJSON(w http.ResponseWriter, dlpErr *mta.DLPBlockedError) {
+	writeJSON(w, http.StatusForbidden, map[string]string{
+		"error":      dlpErr.Error(),
+		"code":       "dlp_blocked",
+		"rule":       dlpErr.RuleName,
+		"policy_tip": dlpErr.PolicyTip,
+	})
+}
+
 // handleMailBuild builds the outgoing MIME from the compose fields and returns it
 // unsent (base64), so the SPA can S/MIME sign and/or encrypt it client-side before
 // posting it back to /mail/send-raw. The private key never reaches the server.
@@ -338,12 +379,7 @@ func (s *Server) handleMailSendRaw(w http.ResponseWriter, r *http.Request) {
 	}
 	_, keepOwnCopy, err := mta.SendAndRelay(s.accounts, s.spool, c.Email, recipients, raw, time.Now())
 	if err != nil {
-		if trErr, ok := errors.AsType[*mta.TransportRuleRejectedError](err); ok {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": trErr.Error()})
-			return
-		}
-		logError("send-raw", err, logging.Fields{"user": c.Email})
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "delivery failed"})
+		writeSendDeliveryError(w, "send-raw", c.Email, err)
 		return
 	}
 	afterSend(c, raw, req.DraftID, "mail-raw", keepOwnCopy)

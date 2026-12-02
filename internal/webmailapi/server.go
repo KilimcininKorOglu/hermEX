@@ -102,6 +102,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/mail/message", s.handleMailMessage)
 	mux.HandleFunc("GET /api/v1/bimi/logo", s.handleBIMILogo)
 	mux.HandleFunc("POST /api/v1/mail/send", s.handleMailSend)
+	mux.HandleFunc("POST /api/v1/mail/dlp-check", s.handleMailDLPCheck)
 	mux.HandleFunc("POST /api/v1/mail/build", s.handleMailBuild)
 	mux.HandleFunc("POST /api/v1/mail/send-raw", s.handleMailSendRaw)
 	mux.HandleFunc("POST /api/v1/mail/draft", s.handleMailDraft)
