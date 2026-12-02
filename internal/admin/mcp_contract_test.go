@@ -1,0 +1,1003 @@
+package admin
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"database/sql"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	mysqldriver "github.com/go-sql-driver/mysql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"hermex/internal/directory"
+	"hermex/internal/ldapauth"
+	"hermex/internal/logging"
+	"hermex/internal/mailreport"
+	"hermex/internal/mapi"
+	"hermex/internal/objectstore"
+	"hermex/internal/relay"
+	"hermex/internal/tlsrpt"
+)
+
+type contractLogReader struct{}
+
+func (contractLogReader) Recent(ctx context.Context, subsystem string, limit int64) ([]logging.LogEntry, error) {
+	return []logging.LogEntry{{Subsystem: subsystem, Name: "contract.test"}}, nil
+}
+
+func (contractLogReader) RecentByEvent(ctx context.Context, event string, limit int64) ([]logging.LogEntry, error) {
+	return []logging.LogEntry{{Name: event}}, nil
+}
+
+type contractLDAPSyncer struct{}
+
+func (contractLDAPSyncer) Sync(cfg directory.LDAPConfig) ([]ldapauth.SyncedUser, error) {
+	return nil, nil
+}
+
+func (contractLDAPSyncer) SyncGroups(cfg directory.LDAPConfig) ([]ldapauth.SyncedGroup, error) {
+	return nil, nil
+}
+
+func (contractLDAPSyncer) SyncContacts(cfg directory.LDAPConfig) ([]ldapauth.SyncedContact, error) {
+	return nil, nil
+}
+
+type contractEnv struct {
+	t        *testing.T
+	dir      *directory.SQLDirectory
+	srv      *Server
+	ts       *httptest.Server
+	paths    fakePaths
+	dom1ID   int64
+	dom2ID   int64
+	sysID    int64
+	domAdmID int64
+	aliceDir string
+	opsHits  map[string]int
+	covered  map[string]bool
+	sess     *mcp.ClientSession
+}
+
+func openContractDB(t *testing.T) *sql.DB {
+	t.Helper()
+	dsn := os.Getenv("HERMEX_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("HERMEX_TEST_MYSQL_DSN not set; skipping MariaDB MCP contract test")
+	}
+	cfg, err := mysqldriver.ParseDSN(dsn)
+	if err != nil {
+		t.Fatalf("parse HERMEX_TEST_MYSQL_DSN: %v", err)
+	}
+	dbName := cfg.DBName + "_admin_mcp"
+	cfg.DBName = ""
+	bootDB, err := sql.Open("mysql", cfg.FormatDSN())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, bootDB, "CREATE DATABASE IF NOT EXISTS `"+dbName+"`")
+	closeCloser(t, "bootDB", bootDB)
+	cfg.DBName = dbName
+	db, err := sql.Open("mysql", cfg.FormatDSN())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeCloser(t, "db", db) })
+	return db
+}
+
+func mustExec(t *testing.T, db *sql.DB, query string) {
+	t.Helper()
+	res, err := db.Exec(query)
+	if err != nil || res == nil {
+		t.Fatalf("exec %q: err=%v res=%v", query, err, res)
+	}
+}
+
+func listContractTables(t *testing.T, db *sql.DB) []string {
+	t.Helper()
+	rows, err := db.Query("SHOW TABLES")
+	if err != nil {
+		t.Fatalf("show tables: %v", err)
+	}
+	defer closeCloser(t, "rows", rows)
+	var tables []string
+	for rows.Next() {
+		var name string
+		if scanErr := rows.Scan(&name); scanErr != nil {
+			t.Fatalf("scan table: %v", scanErr)
+		}
+		tables = append(tables, name)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("rows err: %v", err)
+	}
+	return tables
+}
+
+func resetContractDB(t *testing.T, db *sql.DB) *directory.SQLDirectory {
+	t.Helper()
+	mustExec(t, db, "SET FOREIGN_KEY_CHECKS=0")
+	tables := listContractTables(t, db)
+	for i := range tables {
+		mustExec(t, db, "DROP TABLE IF EXISTS `"+tables[i]+"`")
+	}
+	mustExec(t, db, "SET FOREIGN_KEY_CHECKS=1")
+	dir := directory.NewSQL(db)
+	if err := dir.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
+	}
+	return dir
+}
+
+func mustCreateDomain(t *testing.T, dir *directory.SQLDirectory, paths fakePaths, name string) int64 {
+	t.Helper()
+	id, err := dir.CreateDomain(name, paths.HomedirFor(name))
+	if err != nil {
+		t.Fatalf("CreateDomain %s: %v", name, err)
+	}
+	return id
+}
+
+func mustCreateUser(t *testing.T, dir *directory.SQLDirectory, email, maildir string) int64 {
+	t.Helper()
+	id, err := dir.CreateUser(email, "StrongPass!1", maildir)
+	if err != nil || id == 0 {
+		t.Fatalf("CreateUser %s: err=%v id=%d", email, err, id)
+	}
+	return id
+}
+
+func mustGrantRole(t *testing.T, dir *directory.SQLDirectory, uid int64, role string, scopeID int64) {
+	t.Helper()
+	if err := dir.GrantAdminRole(uid, role, scopeID); err != nil {
+		t.Fatalf("GrantAdminRole %d %s: %v", uid, role, err)
+	}
+}
+
+func newContractEnv(t *testing.T) *contractEnv {
+	t.Helper()
+	db := openContractDB(t)
+	dir := resetContractDB(t, db)
+	paths := fakePaths{root: t.TempDir()}
+
+	dom1ID := mustCreateDomain(t, dir, paths, "contract.test")
+	dom2ID := mustCreateDomain(t, dir, paths, "other.test")
+	sysID := mustCreateUser(t, dir, "sys@contract.test", paths.MaildirFor("sys@contract.test"))
+	mustGrantRole(t, dir, sysID, directory.AdminSystem, 0)
+	domAdmID := mustCreateUser(t, dir, "domadmin@contract.test", paths.MaildirFor("domadmin@contract.test"))
+	mustGrantRole(t, dir, domAdmID, directory.AdminDomain, dom1ID)
+	aliceDir := paths.MaildirFor("alice@contract.test")
+	mustCreateUser(t, dir, "alice@contract.test", aliceDir)
+	mustCreateUser(t, dir, "bob@other.test", paths.MaildirFor("bob@other.test"))
+
+	srv := NewServer(dir, paths, []byte("contract-secret"))
+	srv.resolver = fakeResolver{}
+	srv.SetLogReader(contractLogReader{})
+	srv.SetLDAPSyncer(contractLDAPSyncer{})
+	hits := map[string]int{}
+	srv.SetOperatorHooks(buildContractHooks(hits))
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+
+	env := &contractEnv{
+		t: t, dir: dir, srv: srv, ts: ts, paths: paths,
+		dom1ID: dom1ID, dom2ID: dom2ID, sysID: sysID, domAdmID: domAdmID,
+		aliceDir: aliceDir, opsHits: hits, covered: map[string]bool{},
+	}
+	env.seedFixtures()
+	return env
+}
+
+func buildContractHooks(hits map[string]int) OperatorHooks {
+	return OperatorHooks{
+		EnsureSchema: func() error { hits["ensure_schema"]++; return nil },
+		ExportDKIM:   func(domain string) (string, error) { hits["export_dkim"]++; return "PEM-" + domain, nil },
+		ProvisionMailboxes: func() (int, error) {
+			hits["provision_mailboxes"]++
+			return 1, nil
+		},
+		CheckMailbox: func(target string, repair, recover bool) (string, error) {
+			hits["check_mailbox"]++
+			return "ok:" + target, nil
+		},
+		SweepContent: func(email string) (string, error) { hits["sweep_content"]++; return "swept:" + email, nil },
+		PruneEML: func(target string, days int) (string, error) {
+			hits["prune_eml"]++
+			return fmt.Sprintf("pruned:%s:%d", target, days), nil
+		},
+		BackfillPreviews: func(target string) (string, error) {
+			hits["backfill_previews"]++
+			return "backfilled:" + target, nil
+		},
+		MoveMail: func(email, src, dst string, uids []uint32, copyOnly bool) (string, error) {
+			hits["move_mail"]++
+			return fmt.Sprintf("moved:%s:%s->%s", email, src, dst), nil
+		},
+		BackupMail: func(target, destDir string) (string, error) {
+			hits["backup_mail"]++
+			return "backedup:" + target, nil
+		},
+	}
+}
+
+func (e *contractEnv) seedFixtures() {
+	e.t.Helper()
+	e.seedAliceMailbox()
+	e.seedSpool()
+	e.seedReports()
+}
+
+func (e *contractEnv) seedAliceMailbox() {
+	e.t.Helper()
+	st, err := objectstore.Open(e.aliceDir)
+	if err != nil {
+		e.t.Fatalf("objectstore.Open alice: %v", err)
+	}
+	defer closeCloser(e.t, "alice store", st)
+
+	rawMsg := []byte("From: spam@evil.test\r\nSubject: Junk Item\r\n\r\nspam\r\n")
+	if info, aErr := st.AppendMessage(int64(mapi.PrivateFIDJunk), rawMsg, time.Now(), 0); aErr != nil || info.UID == 0 {
+		e.t.Fatalf("AppendMessage junk: err=%v uid=%d", aErr, info.UID)
+	}
+	devJSON := `{"devices":{"dev-contract-1":{"deviceType":"iPhone","wipeStatus":1}}}`
+	if sErr := st.SetActiveSyncDevices(devJSON); sErr != nil {
+		e.t.Fatalf("SetActiveSyncDevices: %v", sErr)
+	}
+}
+
+func (e *contractEnv) seedSpool() {
+	e.t.Helper()
+	sp, err := relay.Open(e.paths.RelaySpoolPath())
+	if err != nil {
+		e.t.Fatalf("relay.Open: %v", err)
+	}
+	defer closeCloser(e.t, "spool", sp)
+	for i := range 2 {
+		rcpt := fmt.Sprintf("ext%d@example.net", i)
+		if enqErr := sp.Enqueue("sys@contract.test", []string{rcpt}, []byte("Subject: q\r\n\r\nhi\r\n"), time.Now()); enqErr != nil {
+			e.t.Fatalf("sp.Enqueue: %v", enqErr)
+		}
+	}
+}
+
+func (e *contractEnv) seedReports() {
+	e.t.Helper()
+	now := time.Now()
+	src := directory.ReportSource{DomainID: e.dom1ID, ReceivedAt: now.Unix(), Via: directory.ViaMail, MailFrom: "rep@example.net"}
+	agg := &mailreport.Aggregate{
+		OrgName: "ExampleOrg", ReportID: "rep-1", Domain: "contract.test",
+		Begin: now.Add(-time.Hour), End: now,
+		Records: []mailreport.Record{{SourceIP: "192.0.2.1", Count: 1, Disposition: "none", DKIM: "pass", SPF: "pass"}},
+	}
+	if id, err := e.dir.StoreDMARCAggregate(src, agg); err != nil || id == 0 {
+		e.t.Fatalf("StoreDMARCAggregate: %v", err)
+	}
+	tr := &tlsrpt.Report{
+		OrganizationName: "ExampleOrg", ReportID: "tls-1",
+		DateRange: tlsrpt.DateRange{Start: now.Add(-time.Hour), End: now},
+		Policies: []tlsrpt.PolicyResult{{
+			Policy:  tlsrpt.PolicyDescriptor{PolicyType: tlsrpt.PolicyTypeSTS, PolicyDomain: "contract.test"},
+			Summary: tlsrpt.Summary{TotalSuccessful: 1},
+		}},
+	}
+	if id, err := e.dir.StoreTLSReport(src, tr); err != nil || id == 0 {
+		e.t.Fatalf("StoreTLSReport: %v", err)
+	}
+	fail := &mailreport.Failure{
+		ArrivalDate: now, SourceIP: "192.0.2.2",
+		ReportedDomain: "contract.test", AuthFailure: "dmarc", OriginalMailFrom: "a@contract.test",
+	}
+	if id, err := e.dir.StoreDMARCFailure(src, fail); err != nil || id == 0 {
+		e.t.Fatalf("StoreDMARCFailure: %v", err)
+	}
+}
+
+func (e *contractEnv) callOK(name string, args map[string]any) string {
+	e.t.Helper()
+	e.covered[name] = true
+	res, err := e.sess.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil {
+		e.t.Fatalf("CallTool %s error: %v", name, err)
+	}
+	txt := extractToolText(res)
+	if res.IsError {
+		e.t.Fatalf("CallTool %s returned IsError: %s", name, txt)
+	}
+	return txt
+}
+
+func callSessOK(t *testing.T, sess *mcp.ClientSession, name string, args map[string]any) string {
+	t.Helper()
+	res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil {
+		t.Fatalf("CallTool %s error: %v", name, err)
+	}
+	txt := extractToolText(res)
+	if res.IsError {
+		t.Fatalf("CallTool %s returned IsError: %s", name, txt)
+	}
+	return txt
+}
+
+func extractToolText(res *mcp.CallToolResult) string {
+	var parts []string
+	for i := range res.Content {
+		if tc, ok := res.Content[i].(*mcp.TextContent); ok {
+			parts = append(parts, tc.Text)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func unmarshalJSONID(t *testing.T, raw, label string) int64 {
+	t.Helper()
+	var obj struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(raw), &obj); err != nil || obj.ID == 0 {
+		t.Fatalf("%s unexpected JSON id: err=%v body=%s", label, err, raw)
+	}
+	return obj.ID
+}
+
+func assertInt64Ptr(t *testing.T, name string, got *int64, want int64) {
+	t.Helper()
+	if got == nil || *got != want {
+		t.Fatalf("%s mismatch: got=%v want=%d", name, got, want)
+	}
+}
+
+func assertJSONHasKeys(t *testing.T, label, raw string, keys ...string) {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		t.Fatalf("%s invalid json: %v body=%s", label, err, raw)
+	}
+	for i := range keys {
+		if m[keys[i]] == nil {
+			t.Fatalf("%s missing key %q in %s", label, keys[i], raw)
+		}
+	}
+}
+
+func TestMCPContractAllTools(t *testing.T) {
+	env := newContractEnv(t)
+	tok, meta, err := env.dir.CreateMCPToken(env.sysID, "ContractRW", directory.MCPScopeReadWrite, 0)
+	if err != nil || meta.ID == 0 {
+		t.Fatalf("CreateMCPToken: err=%v id=%d", err, meta.ID)
+	}
+	env.sess = connectMCPClient(t, env.ts.URL+"/admin/mcp", tok)
+
+	listRes, err := env.sess.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	env.runDomainToolContracts()
+	env.runUserToolContracts()
+	env.runDirectoryToolContracts()
+	env.runSystemToolContracts()
+	env.runOpsToolContracts()
+
+	for i := range listRes.Tools {
+		tl := listRes.Tools[i]
+		if !env.covered[tl.Name] {
+			t.Errorf("registered MCP tool %q was NOT covered by TestMCPContractAllTools", tl.Name)
+		}
+	}
+}
+
+func assertDomainUpdated(t *testing.T, dir *directory.SQLDirectory, domID, wantOrgID int64) {
+	t.Helper()
+	dd, ok, err := dir.GetDomain(domID)
+	if err != nil || !ok {
+		t.Fatalf("GetDomain(%d): ok=%v err=%v", domID, ok, err)
+	}
+	if dd.MaxUser != 25 || !dd.PlusAddressing || !dd.MTASTSEnabled || dd.OrgID != wantOrgID {
+		t.Fatalf("update_domain persistence mismatch: %+v wantOrg=%d", dd, wantOrgID)
+	}
+}
+
+func assertDomainDefaults(t *testing.T, dir *directory.SQLDirectory, domID int64) {
+	t.Helper()
+	cd, hasCD, err := dir.GetCreateDefaults(domID)
+	if err != nil || !hasCD {
+		t.Fatalf("GetCreateDefaults(%d): has=%v err=%v", domID, hasCD, err)
+	}
+	if cd.User.Lang == nil || *cd.User.Lang != "tr" {
+		t.Fatalf("Lang mismatch: %v", cd.User.Lang)
+	}
+	if cd.User.ChgPasswd == nil || *cd.User.ChgPasswd {
+		t.Fatalf("ChgPasswd mismatch: %v", cd.User.ChgPasswd)
+	}
+	assertInt64Ptr(t, "StorageKB", cd.User.StorageKB, 512*1024)
+	assertInt64Ptr(t, "ReceiveKB", cd.User.ReceiveKB, 25*1024)
+	assertInt64Ptr(t, "SendKB", cd.User.SendKB, 10*1024)
+}
+
+func (e *contractEnv) runDomainToolContracts() {
+	e.t.Helper()
+	orgID := unmarshalJSONID(e.t, e.callOK("create_org", map[string]any{"name": "DomLinkOrg"}), "create_org")
+	e.callOK("list_domains", nil)
+	createRaw := e.callOK("create_domain", map[string]any{"domain": "temp.contract.test", "max_users": 15})
+	tempDomID := unmarshalJSONID(e.t, createRaw, "create_domain")
+	e.callOK("update_domain", map[string]any{
+		"domain": "temp.contract.test", "max_users": 25,
+		"plus_addressing": true, "mta_sts_enabled": true, "org_id": orgID,
+	})
+	assertDomainUpdated(e.t, e.dir, tempDomID, orgID)
+
+	e.callOK("set_domain_defaults", map[string]any{"domain": "contract.test", "lang": "tr", "chgpasswd": false, "storage_mb": 512, "receive_mb": 25, "send_mb": 10})
+	assertDomainDefaults(e.t, e.dir, e.dom1ID)
+	e.callOK("delete_domain_defaults", map[string]any{"domain": "contract.test"})
+
+	e.callOK("set_catchall", map[string]any{"domain": "contract.test", "address": "alice@contract.test"})
+	e.callOK("set_split_domain", map[string]any{"domain": "contract.test", "host": "relay.other"})
+	e.callOK("set_domain_gateway", map[string]any{"domain": "contract.test", "enabled": true, "host": "gw.other", "port": 587, "encryption": "starttls"})
+	e.callOK("set_domain_branding", map[string]any{"domain": "contract.test", "app_name": "ContractMail"})
+	e.callOK("set_domain_sendername", map[string]any{"domain": "contract.test", "internal": "{displayName}"})
+	e.callOK("set_domain_syncpolicy", map[string]any{"domain": "contract.test", "policy": map[string]any{"DevicePasswordEnabled": 1}})
+	e.callOK("set_domain_spam_threshold", map[string]any{"domain": "contract.test", "threshold": 9})
+	e.callOK("set_av_scan", map[string]any{"domain": "contract.test", "inbound": true, "outbound": true})
+
+	e.callOK("generate_dkim", map[string]any{"domain": "contract.test", "selector": "sel1", "key_type": "ed25519"})
+	e.callOK("list_dkim", map[string]any{"domain": "contract.test"})
+	e.callOK("activate_dkim", map[string]any{"domain": "contract.test", "selector": "sel1"})
+	e.callOK("enable_dkim", map[string]any{"domain": "contract.test", "selector": "sel1", "enabled": true})
+	domRaw := e.callOK("show_domain", map[string]any{"domain": "contract.test"})
+	assertJSONHasKeys(e.t, "show_domain", domRaw, "catchall", "split_relay_host", "gateway", "av_scan", "branding", "sender_name", "sync_policy")
+	e.callOK("dns_records", map[string]any{"domain": "contract.test"})
+	e.callOK("check_dns", map[string]any{"domain": "contract.test"})
+	e.callOK("export_dkim", map[string]any{"domain": "contract.test"})
+	e.callOK("delete_dkim", map[string]any{"domain": "contract.test", "selector": "sel1"})
+	e.callOK("delete_domain", map[string]any{"domain": "temp.contract.test"})
+	e.callOK("delete_org", map[string]any{"id": orgID})
+}
+
+func assertAliceQuota(t *testing.T, store MailboxStore, maildir string) {
+	t.Helper()
+	limits, usedBytes, err := store.GetQuota(maildir)
+	if err != nil {
+		t.Fatalf("GetQuota: %v", err)
+	}
+	if limits.StorageKB != 200*1024 || limits.SendKB != 20*1024 || limits.ReceiveKB != 30*1024 {
+		t.Fatalf("set_quota persistence mismatch: %+v (used=%d)", limits, usedBytes)
+	}
+}
+
+func assertFilteredUsersDomain(t *testing.T, raw string, wantDomID int64) {
+	t.Helper()
+	var users []directory.UserInfo
+	if err := json.Unmarshal([]byte(raw), &users); err != nil || len(users) == 0 {
+		t.Fatalf("list_users(domain) unexpected: err=%v body=%s", err, raw)
+	}
+	for i := range users {
+		if users[i].DomainID != wantDomID {
+			t.Fatalf("list_users leaked cross-domain user: %+v", users[i])
+		}
+	}
+}
+
+func assertCreatedUserState(t *testing.T, dir *directory.SQLDirectory, email string) {
+	t.Helper()
+	u, ok, err := dir.GetUser(email)
+	if err != nil || !ok {
+		t.Fatalf("GetUser(%s): ok=%v err=%v", email, ok, err)
+	}
+	if u.Status != 1 || u.Lang != "tr" || u.Timezone != "Europe/Istanbul" {
+		t.Fatalf("create_user persistence mismatch: %+v", u)
+	}
+	props, err := dir.GetUserProperties(email)
+	if err != nil || props[uint32(mapi.PrDisplayName)] != "Temp User" {
+		t.Fatalf("create_user displayname mismatch: err=%v props=%v", err, props)
+	}
+}
+
+func assertUpdatedUserAndPassword(t *testing.T, dir *directory.SQLDirectory, email string, wantForce bool) {
+	t.Helper()
+	u, ok, err := dir.GetUser(email)
+	if err != nil || !ok {
+		t.Fatalf("GetUser(%s): ok=%v err=%v", email, ok, err)
+	}
+	if u.Web || u.Status != 0 || u.MustChangePassword != wantForce {
+		t.Fatalf("user state mismatch: %+v wantForce=%v", u, wantForce)
+	}
+	props, err := dir.GetUserProperties(email)
+	if err != nil || props[uint32(mapi.PrDisplayName)] != "Temp Updated" {
+		t.Fatalf("update_user displayname mismatch: err=%v props=%v", err, props)
+	}
+}
+
+func (e *contractEnv) runUserToolContracts() {
+	e.t.Helper()
+	usersRaw := e.callOK("list_users", map[string]any{"domain": "contract.test"})
+	assertFilteredUsersDomain(e.t, usersRaw, e.dom1ID)
+	e.callOK("create_user", map[string]any{
+		"email": "tempuser@contract.test", "password": "StrongPass!1",
+		"displayname": "Temp User", "status": 1, "lang": "tr", "timezone": "Europe/Istanbul",
+	})
+	assertCreatedUserState(e.t, e.dir, "tempuser@contract.test")
+	e.callOK("update_user", map[string]any{"email": "tempuser@contract.test", "displayname": "Temp Updated", "web": false})
+	e.callOK("set_user_status", map[string]any{"email": "tempuser@contract.test", "status": 0})
+	e.callOK("set_password", map[string]any{"email": "tempuser@contract.test", "password": "StrongPass!2", "no_force_change": true, "keep_sessions": true})
+	assertUpdatedUserAndPassword(e.t, e.dir, "tempuser@contract.test", false)
+	e.callOK("set_password", map[string]any{"email": "tempuser@contract.test", "password": "StrongPass!3"})
+	assertUpdatedUserAndPassword(e.t, e.dir, "tempuser@contract.test", true)
+
+	e.callOK("set_user_aliases", map[string]any{"email": "alice@contract.test", "values": []string{"ali@contract.test"}})
+	e.callOK("set_altnames", map[string]any{"email": "alice@contract.test", "values": []string{"alice.alt"}})
+	e.callOK("set_quota", map[string]any{"email": "alice@contract.test", "storage_mb": 200, "send_mb": 20, "receive_mb": 30})
+	assertAliceQuota(e.t, e.srv.store, e.aliceDir)
+	e.callOK("set_forward", map[string]any{"email": "alice@contract.test", "forward_type": 1, "destination": "sys@contract.test"})
+	e.callOK("set_oof", map[string]any{"email": "alice@contract.test", "enabled": true, "external_enabled": true, "known_only": true, "internal_subject": "OOF", "internal_reply": "Away"})
+	oof, err := e.srv.store.GetOOFSettings(e.aliceDir)
+	if err != nil || oof.ExternalAudience != objectstore.OOFExternalKnown {
+		e.t.Fatalf("set_oof known_only mismatch: err=%v oof=%+v", err, oof)
+	}
+	e.callOK("set_user_spam_threshold", map[string]any{"email": "alice@contract.test", "threshold": 7})
+	e.callOK("set_user_syncpolicy", map[string]any{"email": "alice@contract.test", "policy": map[string]any{"DevicePasswordEnabled": 1}})
+	e.callOK("set_user_hide", map[string]any{"email": "alice@contract.test", "gal": true})
+
+	e.runUserDelegationAndFolderContracts()
+	aliceRaw := e.callOK("show_user", map[string]any{"email": "alice@contract.test"})
+	assertJSONHasKeys(e.t, "show_user", aliceRaw, "aliases", "altnames", "forward", "quota", "oof", "send_as", "sent_copy", "meeting_config", "sync_policy")
+	e.callOK("delete_user", map[string]any{"email": "tempuser@contract.test"})
+}
+
+func (e *contractEnv) runUserDelegationAndFolderContracts() {
+	e.t.Helper()
+	e.callOK("set_send_as", map[string]any{"email": "alice@contract.test", "values": []string{"sys@contract.test"}})
+	e.callOK("set_send_on_behalf", map[string]any{"email": "alice@contract.test", "values": []string{"sys@contract.test"}})
+	e.callOK("set_store_owners", map[string]any{"email": "alice@contract.test", "values": []string{"sys@contract.test"}})
+	e.callOK("set_delegates", map[string]any{"email": "alice@contract.test", "values": []string{"sys@contract.test"}})
+	e.callOK("set_delegate_access", map[string]any{"email": "alice@contract.test", "grantee": "sys@contract.test", "access": "read"})
+	e.callOK("list_delegates", map[string]any{"email": "alice@contract.test"})
+	e.callOK("set_sent_copy", map[string]any{"email": "alice@contract.test", "for_send_as": true, "for_send_on_behalf": true, "exclusive": false})
+	e.callOK("set_meeting_config", map[string]any{
+		"email":                           "alice@contract.test",
+		"auto_accept":                     true,
+		"decline_recurring":               false,
+		"decline_conflict":                false,
+		"remove_request_on_response":      true,
+		"leave_cancellations_unprocessed": false,
+	})
+	e.callOK("set_user_contact", map[string]any{"email": "alice@contract.test", "fields": map[string]string{"title": "Engineer"}})
+	e.callOK("show_user_contact", map[string]any{"email": "alice@contract.test"})
+
+	e.callOK("list_user_folders", map[string]any{"email": "alice@contract.test"})
+	e.callOK("set_folder_perm", map[string]any{"email": "alice@contract.test", "folder_id": int64(mapi.PrivateFIDInbox), "grantee": "sys@contract.test", "rights": "reviewer"})
+	e.callOK("list_folder_perms", map[string]any{"email": "alice@contract.test", "folder_id": int64(mapi.PrivateFIDInbox)})
+	e.callOK("remove_folder_perm", map[string]any{"email": "alice@contract.test", "folder_id": int64(mapi.PrivateFIDInbox), "grantee": "sys@contract.test"})
+
+	e.callOK("list_devices", map[string]any{"email": "alice@contract.test"})
+	e.callOK("wipe_device", map[string]any{"email": "alice@contract.test", "device_id": "dev-contract-1", "action": "resync"})
+	qList := e.callOK("list_user_quarantine", map[string]any{"email": "alice@contract.test"})
+	var msgs []objectstore.MessageInfo
+	if err := json.Unmarshal([]byte(qList), &msgs); err != nil || len(msgs) == 0 {
+		e.t.Fatalf("list_user_quarantine unexpected: err=%v body=%s", err, qList)
+	}
+	e.callOK("user_quarantine_action", map[string]any{"email": "alice@contract.test", "action": "release", "uid": msgs[0].UID})
+
+	e.callOK("list_sessions", map[string]any{"email": "alice@contract.test"})
+	e.callOK("revoke_sessions", map[string]any{"email": "alice@contract.test"})
+	e.callOK("grant_admin", map[string]any{"email": "alice@contract.test", "role": "domain", "scope_id": e.dom1ID})
+	e.callOK("revoke_admin", map[string]any{"email": "alice@contract.test", "role": "domain", "scope_id": e.dom1ID})
+	e.callOK("add_fetchmail", map[string]any{"email": "alice@contract.test", "src_server": "imap.example.net", "src_port": 993, "src_user": "a", "src_password": "p", "protocol": "imap", "use_ssl": true, "active": true})
+	fmRaw := e.callOK("list_fetchmail", map[string]any{"email": "alice@contract.test"})
+	fmID := unmarshalFirstID(e.t, fmRaw, "list_fetchmail")
+	e.callOK("delete_fetchmail", map[string]any{"email": "alice@contract.test", "id": fmID})
+}
+
+func unmarshalFirstID(t *testing.T, raw, label string) int64 {
+	t.Helper()
+	var items []struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(raw), &items); err != nil || len(items) == 0 || items[0].ID == 0 {
+		t.Fatalf("%s unexpected array: err=%v body=%s", label, err, raw)
+	}
+	return items[0].ID
+}
+
+func assertContactDisplayName(t *testing.T, dir *directory.SQLDirectory, email, wantName string) {
+	t.Helper()
+	contacts, err := dir.ListContacts()
+	if err != nil {
+		t.Fatalf("ListContacts: %v", err)
+	}
+	for i := range contacts {
+		if strings.EqualFold(contacts[i].Address, email) {
+			if contacts[i].DisplayName != wantName {
+				t.Fatalf("contact %s DisplayName=%q want %q", email, contacts[i].DisplayName, wantName)
+			}
+			return
+		}
+	}
+	t.Fatalf("contact %s not found after update", email)
+}
+
+func (e *contractEnv) runDirectoryToolContracts() {
+	e.t.Helper()
+	e.callOK("create_alias", map[string]any{"alias": "sales@contract.test", "main": "alice@contract.test"})
+	e.callOK("list_aliases", nil)
+	e.callOK("delete_alias", map[string]any{"alias": "sales@contract.test"})
+
+	e.callOK("create_mlist", map[string]any{"listname": "team@contract.test"})
+	e.callOK("list_mlists", nil)
+	e.callOK("set_mlist_members", map[string]any{"listname": "team@contract.test", "members": []string{"alice@contract.test"}})
+	e.callOK("set_mlist_senders", map[string]any{"listname": "team@contract.test", "senders": []string{"sys@contract.test"}})
+	e.callOK("set_mlist_owner", map[string]any{"listname": "team@contract.test", "owner": "sys@contract.test"})
+	e.callOK("show_mlist", map[string]any{"listname": "team@contract.test"})
+	e.callOK("delete_mlist", map[string]any{"listname": "team@contract.test"})
+
+	e.callOK("create_contact", map[string]any{"email": "ext@partner.test", "domain": "contract.test", "displayname": "Partner"})
+	e.callOK("list_contacts", nil)
+	e.callOK("update_contact", map[string]any{"email": "ext@partner.test", "displayname": "Partner Updated"})
+	assertContactDisplayName(e.t, e.dir, "ext@partner.test", "Partner Updated")
+	e.callOK("delete_contact", map[string]any{"email": "ext@partner.test"})
+
+	e.callOK("create_room", map[string]any{"email": "room1@contract.test", "displayname": "Boardroom", "capacity": 10})
+	e.callOK("list_rooms", nil)
+	e.callOK("delete_room", map[string]any{"email": "room1@contract.test"})
+
+	e.callOK("create_public_folder", map[string]any{"domain": "contract.test", "name": "SharedNews"})
+	pfRaw := e.callOK("list_public_folders", map[string]any{"domain": "contract.test"})
+	pfID := unmarshalFirstID(e.t, pfRaw, "list_public_folders")
+	e.callOK("grant_public_folder", map[string]any{"domain": "contract.test", "folder_id": pfID, "grantee": "alice@contract.test", "rights": "editor"})
+	e.callOK("revoke_public_folder", map[string]any{"domain": "contract.test", "folder_id": pfID, "grantee": "alice@contract.test"})
+	e.callOK("delete_public_folder", map[string]any{"domain": "contract.test", "folder_id": pfID})
+
+	e.runOrgRoleAndLDAPContracts()
+}
+
+func (e *contractEnv) runOrgRoleAndLDAPContracts() {
+	e.t.Helper()
+	orgID := unmarshalJSONID(e.t, e.callOK("create_org", map[string]any{"name": "ContractOrg", "description": "desc"}), "create_org")
+	e.callOK("list_orgs", nil)
+	e.callOK("update_org", map[string]any{"id": orgID, "name": "ContractOrg2"})
+	e.callOK("attach_org_domain", map[string]any{"id": orgID, "domain_id": e.dom1ID})
+	e.callOK("detach_org_domain", map[string]any{"id": orgID, "domain_id": e.dom1ID})
+	e.callOK("delete_org", map[string]any{"id": orgID})
+
+	e.callOK("list_role_permissions", nil)
+	roleID := unmarshalJSONID(e.t, e.callOK("create_role", map[string]any{
+		"name": "Helpdesk", "description": "hd",
+		"permissions": []map[string]any{{"name": directory.PermResetPasswd}},
+		"user_ids":    []int64{e.sysID},
+	}), "create_role")
+	e.callOK("list_roles", nil)
+	e.callOK("show_role", map[string]any{"id": roleID})
+	e.callOK("update_role", map[string]any{
+		"id": roleID, "name": "Helpdesk2",
+		"permissions": []map[string]any{{"name": directory.PermResetPasswd}},
+		"user_ids":    []int64{e.sysID},
+	})
+	e.callOK("delete_role", map[string]any{"id": roleID})
+
+	connID := unmarshalJSONID(e.t, e.callOK("create_ldap_connection", map[string]any{
+		"name": "AD1", "uri": "ldaps://ad.contract.test:636",
+		"bind_dn": "cn=bind,dc=contract,dc=test", "bind_password": "secret", "base_dn": "dc=contract,dc=test",
+	}), "create_ldap_connection")
+	e.callOK("list_ldap_connections", nil)
+	e.callOK("update_ldap_connection", map[string]any{"id": connID, "name": "AD1-upd", "uri": "ldaps://ad.contract.test:636", "base_dn": "dc=contract,dc=test"})
+	bindID := unmarshalJSONID(e.t, e.callOK("bind_ldap_domain", map[string]any{"connection_id": connID, "domain_id": e.dom1ID, "preset": "ad"}), "bind_ldap_domain")
+	e.callOK("list_ldap_bindings", nil)
+	e.callOK("update_ldap_binding", map[string]any{"id": bindID, "connection_id": connID, "mapping": map[string]any{"baseDN": "ou=users,dc=contract,dc=test"}})
+	e.callOK("reset_ldap_binding", map[string]any{"id": bindID})
+	e.callOK("ldap_sync", map[string]any{"id": bindID})
+	e.callOK("delete_ldap_binding", map[string]any{"id": bindID})
+	e.callOK("delete_ldap_connection", map[string]any{"id": connID})
+}
+
+func (e *contractEnv) runSystemToolContracts() {
+	e.t.Helper()
+	e.callOK("show_antispam", nil)
+	e.callOK("set_antispam", map[string]any{"settings": map[string]any{"threshold": 12}})
+	callMustFail(e.t, e.sess, "set_antispam", map[string]any{"settings": map[string]any{"unknown_field": 1}})
+	e.callOK("retrain_bayes", nil)
+	e.callOK("set_greylist", map[string]any{"settings": map[string]any{"enabled": true, "min_delay": 60, "unconfirmed_ttl": 3600, "confirmed_ttl": 86400}})
+	e.callOK("set_message_size", map[string]any{"settings": map[string]any{"max_inbound_bytes": 31457280}})
+	e.callOK("set_inbound_rate", map[string]any{"settings": map[string]any{"enabled": true, "burst": 100, "window_seconds": 60}})
+	e.callOK("set_outbound_rate", map[string]any{"settings": map[string]any{"enabled": true, "recipient_cap": 100, "window_seconds": 60}})
+	e.callOK("set_global_gateway", map[string]any{"settings": map[string]any{"enabled": true, "host": "gw.other", "port": 587, "encryption": "starttls"}})
+	e.callOK("set_global_gateway", map[string]any{"settings": map[string]any{"clear": true}})
+	e.callOK("add_sender_rule", map[string]any{"pattern": "*@spam.test", "action": "block"})
+	e.callOK("list_sender_rules", nil)
+	e.callOK("delete_sender_rule", map[string]any{"pattern": "*@spam.test"})
+
+	qID, err := e.dir.QuarantineMessage(directory.QuarantineEntry{
+		Direction: "inbound", MailFrom: "bad@evil.test", Recipients: []string{"alice@contract.test"},
+		Subject: "EICAR", VirusName: "Eicar-Test", DomainID: e.dom1ID, CreatedAt: time.Now().Unix(),
+	})
+	if err != nil {
+		e.t.Fatalf("QuarantineMessage: %v", err)
+	}
+	e.callOK("list_av_quarantine", nil)
+	e.callOK("release_quarantine", map[string]any{"id": qID})
+	e.callOK("spam_history", nil)
+
+	e.runSystemLimitsTLSAndReportContracts()
+}
+
+func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {
+	e.t.Helper()
+	e.callOK("set_autoreply_settings", map[string]any{"settings": map[string]any{"subject_prefix": "Auto:"}})
+	e.callOK("set_relay_settings", map[string]any{"settings": map[string]any{"backoff_seconds": 300, "max_attempts": 10}})
+	rs, found, err := e.dir.GetRelaySettings()
+	if err != nil || !found || rs.BackoffSeconds != 300 || rs.MaxAttempts != 10 {
+		e.t.Fatalf("set_relay_settings snake_case mismatch: found=%v err=%v rs=%+v", found, err, rs)
+	}
+	e.callOK("set_digest_settings", map[string]any{"settings": map[string]any{"enabled": true, "interval_hours": 24, "base_url": "https://mail.contract.test"}})
+	e.callOK("set_conn_limits", map[string]any{"settings": map[string]any{"enabled": true, "max_total": 200, "max_per_client": 50}})
+	e.callOK("set_http_limits", map[string]any{"settings": map[string]any{"enabled": true, "burst": 300, "window_seconds": 60}})
+	e.callOK("set_login_lockout", map[string]any{"settings": map[string]any{"max_fails": 5, "window_seconds": 300, "lockout_seconds": 900}})
+	e.callOK("set_password_policy", map[string]any{"settings": map[string]any{"min_length": 10}})
+	e.callOK("set_fetch_policy", map[string]any{"settings": map[string]any{"allow_internal_sources": false}})
+	e.callOK("set_size_limits", map[string]any{"settings": map[string]any{"imap_command_line_bytes": 8192}})
+	e.callOK("set_log_retention", map[string]any{"settings": map[string]any{"days": 14}})
+	e.callOK("set_log_spill", map[string]any{"settings": map[string]any{"limit_mb": 64}})
+	e.callOK("set_dumpster_retention", map[string]any{"settings": map[string]any{"retention_days": 30}})
+	e.callOK("set_spam_retention", map[string]any{"settings": map[string]any{"retain": 500}})
+	e.callOK("set_mail_report_retention", map[string]any{"settings": map[string]any{"aggregate_days": 30, "failure_days": 14}})
+	e.callOK("set_dmarc_sending", map[string]any{"settings": map[string]any{"enabled": true}})
+	e.callOK("set_default_syncpolicy", map[string]any{"settings": map[string]any{"DevicePasswordEnabled": 1}})
+	e.callOK("set_defaults", map[string]any{"settings": map[string]any{"domain": map[string]any{"maxUser": 50}}})
+
+	certPEM, keyPEM := generateTestCertPEM(e.t)
+	e.callOK("upload_tls_cert", map[string]any{"name": "contract-cert", "cert": certPEM, "key": keyPEM})
+	e.callOK("list_tls_certs", nil)
+	e.callOK("delete_tls_cert", map[string]any{"name": "contract-cert"})
+	e.callOK("set_tls_mode", map[string]any{"mode": "manual"})
+	e.callOK("set_tls_acme", map[string]any{"mode": "acme", "acme_email": "ops@contract.test", "acme_agreed": true})
+	callMustFail(e.t, e.sess, "set_mtasts", map[string]any{"enabled": true, "mode": "enforce", "max_age": 86400})
+	e.callOK("set_mtasts", map[string]any{"enabled": true, "mode": "enforce", "max_age": 86400, "confirm_enforce": true})
+	e.callOK("set_mtasts", map[string]any{"enabled": true, "mode": "testing", "max_age": 86400})
+
+	sysRaw := e.callOK("show_system_settings", nil)
+	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "create_defaults")
+
+	e.assertMailReportKind("dmarc")
+	e.assertMailReportKind("tlsrpt")
+	e.assertMailFailureReport()
+}
+
+func (e *contractEnv) assertMailReportKind(kind string) {
+	e.t.Helper()
+	raw := e.callOK("list_mail_reports", map[string]any{"kind": kind})
+	var reps []directory.ReportListing
+	if err := json.Unmarshal([]byte(raw), &reps); err != nil || len(reps) == 0 || reps[0].ID == 0 {
+		e.t.Fatalf("list_mail_reports(%s) unexpected: err=%v body=%s", kind, err, raw)
+	}
+	e.callOK("show_mail_report", map[string]any{"kind": kind, "id": reps[0].ID})
+}
+
+func (e *contractEnv) assertMailFailureReport() {
+	e.t.Helper()
+	raw := e.callOK("list_mail_reports", map[string]any{"kind": "failure"})
+	var fails []directory.DMARCFailure
+	if err := json.Unmarshal([]byte(raw), &fails); err != nil || len(fails) == 0 || fails[0].ID == 0 {
+		e.t.Fatalf("list_mail_reports(failure) unexpected: err=%v body=%s", err, raw)
+	}
+	e.callOK("show_mail_report", map[string]any{"kind": "failure", "id": fails[0].ID})
+}
+
+func (e *contractEnv) runOpsToolContracts() {
+	e.t.Helper()
+	htID := unmarshalJSONID(e.t, e.callOK("add_health_target", map[string]any{"name": "mta", "url": "http://127.0.0.1:9999/healthz"}), "add_health_target")
+	e.callOK("list_health_targets", nil)
+	e.callOK("delete_health_target", map[string]any{"id": htID})
+
+	mqRaw := e.callOK("mailq", nil)
+	var qItems []relay.QueueEntry
+	if err := json.Unmarshal([]byte(mqRaw), &qItems); err != nil || len(qItems) < 2 {
+		e.t.Fatalf("mailq unexpected: err=%v body=%s", err, mqRaw)
+	}
+	e.callOK("flush_queue", map[string]any{"id": fmt.Sprintf("%d", qItems[0].RecipientID)})
+	e.callOK("delete_queue_item", map[string]any{"id": fmt.Sprintf("%d", qItems[1].RecipientID)})
+
+	e.callOK("status", nil)
+	e.callOK("list_all_devices", nil)
+	e.callOK("taskq_status", nil)
+	e.callOK("tail_logs", map[string]any{"subsystem": "admin", "limit": 10})
+	e.callOK("list_mailbox_failures", nil)
+
+	e.assertTokenLifecycle()
+
+	e.callOK("ensure_schema", nil)
+	e.callOK("provision_mailboxes", nil)
+	e.callOK("check_mailbox", map[string]any{"target": "alice@contract.test", "repair": false})
+	e.callOK("sweep_content", map[string]any{"target": "alice@contract.test"})
+	e.callOK("prune_eml", map[string]any{"target": "alice@contract.test", "days": 30})
+	e.callOK("backfill_previews", map[string]any{"target": "alice@contract.test"})
+	e.callOK("move_mail", map[string]any{"email": "alice@contract.test", "src_folder": "Inbox", "dst_folder": "Trash", "uids": []uint32{1}, "copy": true})
+	e.callOK("backup_mail", map[string]any{"target": "alice@contract.test", "dest_dir": e.t.TempDir()})
+	e.assertAllOperatorHooksHit()
+}
+
+func (e *contractEnv) assertTokenLifecycle() {
+	e.t.Helper()
+	tokRaw := e.callOK("create_mcp_token", map[string]any{"name": "temp-tok", "scope": "read", "user": "domadmin@contract.test", "expires_days": 7})
+	var tokObj struct {
+		Token string                 `json:"token"`
+		Info  directory.MCPTokenInfo `json:"info"`
+	}
+	if err := json.Unmarshal([]byte(tokRaw), &tokObj); err != nil || tokObj.Token == "" || tokObj.Info.ID == 0 {
+		e.t.Fatalf("create_mcp_token unexpected: err=%v body=%s", err, tokRaw)
+	}
+	listRaw := e.callOK("list_mcp_tokens", nil)
+	var toks []directory.MCPTokenInfo
+	if err := json.Unmarshal([]byte(listRaw), &toks); err != nil || len(toks) < 2 {
+		e.t.Fatalf("list_mcp_tokens expected all tokens for sysadmin, got err=%v body=%s", err, listRaw)
+	}
+	e.callOK("revoke_mcp_token", map[string]any{"id": tokObj.Info.ID})
+}
+
+func (e *contractEnv) assertAllOperatorHooksHit() {
+	e.t.Helper()
+	hookNames := []string{
+		"ensure_schema", "export_dkim", "provision_mailboxes", "check_mailbox",
+		"sweep_content", "prune_eml", "backfill_previews", "move_mail", "backup_mail",
+	}
+	for i := range hookNames {
+		name := hookNames[i]
+		if e.opsHits[name] != 1 {
+			e.t.Errorf("operator hook %q hit count=%d, want 1", name, e.opsHits[name])
+		}
+	}
+}
+
+func generateTestCertPEM(t *testing.T) (string, string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("ecdsa.GenerateKey: %v", err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "contract.test"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(24 * time.Hour),
+		DNSNames:     []string{"contract.test"},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatalf("CreateCertificate: %v", err)
+	}
+	keyDER, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		t.Fatalf("MarshalECPrivateKey: %v", err)
+	}
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+	return string(certPEM), string(keyPEM)
+}
+
+func assertMCPUnauthRejected(t *testing.T, url string) {
+	t.Helper()
+	resp, err := http.Post(url, "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatalf("unauth post: %v", err)
+	}
+	closeCloser(t, "unauth body", resp.Body)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without bearer token, got %d", resp.StatusCode)
+	}
+}
+
+func assertMCPReadOnlyScope(t *testing.T, env *contractEnv) {
+	t.Helper()
+	roTok, roMeta, err := env.dir.CreateMCPToken(env.sysID, "SysRead", directory.MCPScopeRead, 0)
+	if err != nil || roMeta.ID == 0 {
+		t.Fatalf("CreateMCPToken SysRead: err=%v", err)
+	}
+	roSess := connectMCPClient(t, env.ts.URL+"/admin/mcp", roTok)
+	roTools, err := roSess.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("ListTools RO: %v", err)
+	}
+	if hasTool(roTools.Tools, "create_domain") || hasTool(roTools.Tools, "set_antispam") || !hasTool(roTools.Tools, "show_system_settings") {
+		t.Fatalf("unexpected read-only tool visibility")
+	}
+	callSessOK(t, roSess, "show_system_settings", nil)
+	callSessOK(t, roSess, "list_domains", nil)
+	callSessOK(t, roSess, "show_domain", map[string]any{"domain": "contract.test"})
+	callSessOK(t, roSess, "show_user", map[string]any{"email": "alice@contract.test"})
+	callSessOK(t, roSess, "list_av_quarantine", nil)
+	callSessOK(t, roSess, "list_mail_reports", map[string]any{"kind": "dmarc"})
+	callSessOK(t, roSess, "list_mcp_tokens", nil)
+}
+
+func callMustFail(t *testing.T, sess *mcp.ClientSession, name string, args map[string]any) {
+	t.Helper()
+	res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil || !res.IsError {
+		t.Fatalf("expected %s(%v) to fail, err=%v res=%+v", name, args, err, res)
+	}
+}
+
+func exerciseDomainAdminAllowedOps(t *testing.T, domSess *mcp.ClientSession, domID int64) {
+	t.Helper()
+	callSessOK(t, domSess, "list_domains", nil)
+	callSessOK(t, domSess, "show_domain", map[string]any{"domain": "contract.test"})
+	callSessOK(t, domSess, "dns_records", map[string]any{"domain": "contract.test"})
+	callSessOK(t, domSess, "check_dns", map[string]any{"domain": "contract.test"})
+	callSessOK(t, domSess, "set_domain_defaults", map[string]any{"domain": "contract.test", "lang": "tr", "storage_mb": 128})
+	callSessOK(t, domSess, "delete_domain_defaults", map[string]any{"domain": "contract.test"})
+
+	callSessOK(t, domSess, "create_public_folder", map[string]any{"domain": "contract.test", "name": "DomPub"})
+	pfRaw := callSessOK(t, domSess, "list_public_folders", map[string]any{"domain": "contract.test"})
+	pfID := unmarshalFirstID(t, pfRaw, "domadmin list_public_folders")
+	callSessOK(t, domSess, "grant_public_folder", map[string]any{"domain": "contract.test", "folder_id": pfID, "grantee": "alice@contract.test", "rights": "reviewer"})
+	callSessOK(t, domSess, "revoke_public_folder", map[string]any{"domain": "contract.test", "folder_id": pfID, "grantee": "alice@contract.test"})
+	callSessOK(t, domSess, "delete_public_folder", map[string]any{"domain": "contract.test", "folder_id": pfID})
+
+	callSessOK(t, domSess, "create_alias", map[string]any{"alias": "dom-alias@contract.test", "main": "alice@contract.test"})
+	callSessOK(t, domSess, "list_aliases", nil)
+	callSessOK(t, domSess, "delete_alias", map[string]any{"alias": "dom-alias@contract.test"})
+
+	callSessOK(t, domSess, "create_contact", map[string]any{"email": "ext@dompartner.test", "domain": "contract.test", "displayname": "DP"})
+	callSessOK(t, domSess, "list_contacts", nil)
+	callSessOK(t, domSess, "update_contact", map[string]any{"email": "ext@dompartner.test", "displayname": "DP2"})
+	callSessOK(t, domSess, "delete_contact", map[string]any{"email": "ext@dompartner.test"})
+
+	usersRaw := callSessOK(t, domSess, "list_users", nil)
+	assertFilteredUsersDomain(t, usersRaw, domID)
+	callSessOK(t, domSess, "create_user", map[string]any{"email": "domu@contract.test", "password": "StrongPass!1", "displayname": "Dom User"})
+	callSessOK(t, domSess, "show_user", map[string]any{"email": "domu@contract.test"})
+	callSessOK(t, domSess, "update_user", map[string]any{"email": "domu@contract.test", "displayname": "Dom User 2"})
+	callSessOK(t, domSess, "set_password", map[string]any{"email": "domu@contract.test", "password": "StrongPass!2"})
+	callSessOK(t, domSess, "delete_user", map[string]any{"email": "domu@contract.test"})
+	callSessOK(t, domSess, "list_av_quarantine", nil)
+	callSessOK(t, domSess, "list_mail_reports", map[string]any{"kind": "dmarc"})
+}
+
+func assertMCPDomainAdminScope(t *testing.T, env *contractEnv) {
+	t.Helper()
+	if id, err := env.dir.CreateContact("ext@otherpartner.test", "Other Partner", "other.test"); err != nil || id == 0 {
+		t.Fatalf("CreateContact other.test: err=%v id=%d", err, id)
+	}
+	domTok, domMeta, err := env.dir.CreateMCPToken(env.domAdmID, "DomRW", directory.MCPScopeReadWrite, 0)
+	if err != nil || domMeta.ID == 0 {
+		t.Fatalf("CreateMCPToken DomRW: err=%v", err)
+	}
+	domSess := connectMCPClient(t, env.ts.URL+"/admin/mcp", domTok)
+	domTools, err := domSess.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("ListTools DomRW: %v", err)
+	}
+	if hasTool(domTools.Tools, "create_domain") || hasTool(domTools.Tools, "export_dkim") || !hasTool(domTools.Tools, "show_user") {
+		t.Fatalf("unexpected domain-admin tool visibility")
+	}
+	exerciseDomainAdminAllowedOps(t, domSess, env.dom1ID)
+	callMustFail(t, domSess, "show_user", map[string]any{"email": "bob@other.test"})
+	callMustFail(t, domSess, "create_user", map[string]any{"email": "x@other.test", "password": "StrongPass!1"})
+	callMustFail(t, domSess, "set_domain_defaults", map[string]any{"domain": "other.test", "lang": "tr"})
+	callMustFail(t, domSess, "list_public_folders", map[string]any{"domain": "other.test"})
+	callMustFail(t, domSess, "create_alias", map[string]any{"alias": "hijack@contract.test", "main": "bob@other.test"})
+	callMustFail(t, domSess, "update_contact", map[string]any{"email": "ext@otherpartner.test", "displayname": "Hijacked"})
+	callMustFail(t, domSess, "delete_contact", map[string]any{"email": "ext@otherpartner.test"})
+}
+
+func TestMCPContractDomainAdmin(t *testing.T) {
+	env := newContractEnv(t)
+	assertMCPDomainAdminScope(t, env)
+}
+
+func TestMCPContractSecurity(t *testing.T) {
+	env := newContractEnv(t)
+	assertMCPUnauthRejected(t, env.ts.URL+"/admin/mcp")
+	assertMCPReadOnlyScope(t, env)
+}
