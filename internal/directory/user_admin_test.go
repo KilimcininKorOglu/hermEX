@@ -341,3 +341,60 @@ func TestDeleteUserLogsMaildirRemoveFailure(t *testing.T) {
 	e := wantWarnEvent(t, sink, "directory.maildir_remove.fail")
 	wantEq(t, "event user", e.Fields["user"], "victim@hermex.test")
 }
+
+// TestInitialContactProps checks validation and MAPI property generation for
+// mandatory displayname or givenname+surname user creation rules.
+func TestInitialContactProps(t *testing.T) {
+	if props, err := InitialContactProps("", "", "", "HermesDNS"); err == nil || len(props) != 0 {
+		t.Fatalf("missing name succeeded: props=%v err=%v", props, err)
+	}
+	if props, err := InitialContactProps("", "Alice", "", ""); err == nil || len(props) != 0 {
+		t.Fatalf("givenname without surname succeeded: props=%v err=%v", props, err)
+	}
+	if props, err := InitialContactProps("", "", "Kaya", ""); err == nil || len(props) != 0 {
+		t.Fatalf("surname without givenname succeeded: props=%v err=%v", props, err)
+	}
+
+	derived, err := InitialContactProps("", " Alice ", " Kaya ", " HermesDNS ")
+	mustNoErr(t, "InitialContactProps derived", err)
+	wantEq(t, "derived displayname", derived[PropDisplayName], "Alice Kaya")
+	wantEq(t, "derived givenname", derived[PropGivenName], "Alice")
+	wantEq(t, "derived surname", derived[PropSurname], "Kaya")
+	wantEq(t, "derived company", derived[PropCompanyName], "HermesDNS")
+
+	explicit, err := InitialContactProps("Postmaster", "", "", "")
+	mustNoErr(t, "InitialContactProps service displayname", err)
+	wantEq(t, "explicit displayname", explicit[PropDisplayName], "Postmaster")
+	if _, hasCo := explicit[PropCompanyName]; hasCo {
+		t.Fatalf("unexpected company property in %v", explicit)
+	}
+}
+
+// TestCreateUserPopulatesCompanyFromDomainTitle verifies that CreateUser
+// inherits domains.title into PR_COMPANY_NAME when non-empty and leaves it unset
+// when empty.
+func TestCreateUserPopulatesCompanyFromDomainTitle(t *testing.T) {
+	d := freshSQL(t)
+	root := t.TempDir()
+	domID := mustCreateDomain(t, d, root, "hermex.test")
+	updated, err := d.UpdateDomain(domID, DomainUpdate{Title: "HermesDNS"})
+	mustNoErr(t, "UpdateDomain title", err)
+	wantEq(t, "UpdateDomain updated", updated, true)
+
+	uid, err := d.CreateUser("alice@hermex.test", "secret-pw1", filepath.Join(root, "alice"))
+	mustNoErr(t, "CreateUser with domain title", err)
+	wantEq(t, "alice id > 0", uid > 0, true)
+	props, err := d.GetUserProperties("alice@hermex.test")
+	mustNoErr(t, "GetUserProperties alice", err)
+	wantEq(t, "alice PropCompanyName", props[PropCompanyName], "HermesDNS")
+
+	seedDomain(t, d, root, "blank.test")
+	uid2, err := d.CreateUser("bob@blank.test", "secret-pw1", filepath.Join(root, "bob"))
+	mustNoErr(t, "CreateUser blank domain title", err)
+	wantEq(t, "bob id > 0", uid2 > 0, true)
+	props2, err := d.GetUserProperties("bob@blank.test")
+	mustNoErr(t, "GetUserProperties bob", err)
+	if val, ok := props2[PropCompanyName]; ok {
+		t.Fatalf("expected no PropCompanyName for blank title, got %q", val)
+	}
+}

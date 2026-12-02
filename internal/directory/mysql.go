@@ -907,7 +907,7 @@ func (d *SQLDirectory) UpdateDomain(id int64, u DomainUpdate) (bool, error) {
 // on disk. The user's domain must already exist.
 func (d *SQLDirectory) CreateUser(username, password, maildir string) (id int64, err error) {
 	username = strings.ToLower(strings.TrimSpace(username))
-	domainID, err := d.domainWithRoom(username)
+	domainID, domainTitle, err := d.domainWithRoom(username)
 	if err != nil {
 		return 0, err
 	}
@@ -938,10 +938,20 @@ func (d *SQLDirectory) CreateUser(username, password, maildir string) (id int64,
 	if err != nil {
 		return 0, err
 	}
+	if err := writeInitialDomainCompany(tx, id, domainTitle); err != nil {
+		return 0, err
+	}
 	if err := provisionMailbox(maildir); err != nil {
 		return 0, err
 	}
 	return id, tx.Commit()
+}
+
+func writeInitialDomainCompany(tx *sql.Tx, id int64, domainTitle string) error {
+	if title := strings.TrimSpace(domainTitle); title != "" {
+		return writeUserProperties(tx, id, map[uint32]string{PropCompanyName: title})
+	}
+	return nil
 }
 
 // provisionMailbox creates an account's mailbox with its standard folders, so the
@@ -972,37 +982,39 @@ func fixMailboxOwnership(path string) error {
 }
 
 // domainWithRoom validates an address and resolves the domain it belongs to,
-// refusing when that domain has reached its mailbox cap.
-func (d *SQLDirectory) domainWithRoom(username string) (int64, error) {
+// returning its ID and configured title, refusing when that domain has reached
+// its mailbox cap.
+func (d *SQLDirectory) domainWithRoom(username string) (int64, string, error) {
 	at := strings.LastIndexByte(username, '@')
 	if at <= 0 {
-		return 0, errors.New("directory: username must be an email address")
+		return 0, "", errors.New("directory: username must be an email address")
 	}
 	if err := ValidateAddress(username); err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	domain := username[at+1:]
 	var domainID, maxUser int64
-	err := d.db.QueryRow(`SELECT id, max_user FROM domains WHERE domainname = ?`, domain).Scan(&domainID, &maxUser)
+	var title string
+	err := d.db.QueryRow(`SELECT id, max_user, title FROM domains WHERE domainname = ?`, domain).Scan(&domainID, &maxUser, &title)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, fmt.Errorf("directory: domain %q not found", domain)
+		return 0, "", fmt.Errorf("directory: domain %q not found", domain)
 	}
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	// Enforce the domain's mailbox cap (0 = unlimited). The count is every user
 	// row in the domain, matching the reference, so distribution lists count too.
 	if maxUser <= 0 {
-		return domainID, nil
+		return domainID, title, nil
 	}
 	var count int64
 	if err := d.db.QueryRow(`SELECT COUNT(*) FROM users WHERE domain_id = ?`, domainID).Scan(&count); err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	if count >= maxUser {
-		return 0, fmt.Errorf("directory: domain %q has reached its user limit of %d", domain, maxUser)
+		return 0, "", fmt.Errorf("directory: domain %q has reached its user limit of %d", domain, maxUser)
 	}
-	return domainID, nil
+	return domainID, title, nil
 }
 
 // SetPassword replaces a user's local password hash, reporting whether the user
