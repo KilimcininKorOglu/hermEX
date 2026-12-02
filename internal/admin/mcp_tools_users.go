@@ -10,6 +10,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"hermex/internal/directory"
+	"hermex/internal/easpolicy"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 )
@@ -43,6 +45,11 @@ type mcpUpdateUserIn struct {
 	EAS         *bool   `json:"eas,omitempty"`
 	DAV         *bool   `json:"dav,omitempty"`
 	ChgPasswd   *bool   `json:"chgpasswd,omitempty"`
+}
+
+type mcpSetUserStatusIn struct {
+	Email  string `json:"email"`
+	Status int    `json:"status" jsonschema:"account status (0 active, 1 suspended, 4 shared)"`
 }
 
 type mcpDeleteUserIn struct {
@@ -197,29 +204,52 @@ func (s *Server) registerUserMCPTools(srv *mcp.Server, sess mcpSession) {
 	s.registerUserSecurityAndFetchTools(srv, sess)
 }
 
+type mcpUserView struct {
+	directory.UserDetail
+	DisplayName   string                      `json:"display_name,omitempty"`
+	Aliases       []string                    `json:"aliases,omitempty"`
+	Altnames      []string                    `json:"altnames,omitempty"`
+	Forward       *directory.ForwardInfo      `json:"forward,omitempty"`
+	SpamThreshold *int                        `json:"spam_threshold,omitempty"`
+	HideMask      uint32                      `json:"hide_mask,omitempty"`
+	Roles         []directory.AdminRole       `json:"roles,omitempty"`
+	Quota         *mcpUserQuotaView           `json:"quota,omitempty"`
+	OOF           *objectstore.OOFSettings    `json:"oof,omitempty"`
+	SendAs        []string                    `json:"send_as,omitempty"`
+	SendOnBehalf  []string                    `json:"send_on_behalf,omitempty"`
+	StoreOwners   []string                    `json:"store_owners,omitempty"`
+	Delegates     []string                    `json:"delegates,omitempty"`
+	SentCopy      *objectstore.SentCopyConfig `json:"sent_copy,omitempty"`
+	MeetingConfig *objectstore.MeetingConfig  `json:"meeting_config,omitempty"`
+	SyncPolicy    easpolicy.Policy            `json:"sync_policy,omitempty"`
+}
+
+type mcpUserQuotaView struct {
+	SendKB    uint32 `json:"sendKB"`
+	ReceiveKB uint32 `json:"receiveKB"`
+	StorageKB uint32 `json:"storageKB"`
+	UsedBytes int64  `json:"usedBytes"`
+}
+
 func (s *Server) registerUserCoreTools(srv *mcp.Server, sess mcpSession) {
-	apiCallTool(s, srv, sess, tierDomainRead, false, "list_users", "List users visible to the admin",
-		func(in mcpListUsersIn) (string, string, any, error) {
-			path := "/admin/users"
-			if in.Domain != "" {
-				path += "?domain=" + pathEscape(in.Domain)
-			}
-			return http.MethodGet, path, nil, nil
+	addMCPTool(srv, sess, tierDomainRead, false, "list_users", "List users visible to the admin",
+		func(_ context.Context, in mcpListUsersIn) (*mcp.CallToolResult, error) {
+			return s.mcpListUsers(sess, in.Domain)
 		})
-	apiCallTool(s, srv, sess, tierDomainRead, false, "show_user", "Show user details, quotas, and permissions",
-		func(in mcpUserIn) (string, string, any, error) {
-			return http.MethodGet, "/admin/users/" + pathEscape(in.Email), nil, nil
+	addMCPTool(srv, sess, tierDomainRead, false, "show_user", "Show user details, quotas, and permissions",
+		func(_ context.Context, in mcpUserIn) (*mcp.CallToolResult, error) {
+			return s.mcpShowUser(sess, in.Email)
 		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "create_user", "Create a user or shared mailbox",
-		func(in mcpCreateUserIn) (string, string, any, error) {
-			return http.MethodPost, "/admin/users", in, nil
+	addMCPTool(srv, sess, tierDomainWrite, true, "create_user", "Create a user or shared mailbox",
+		func(_ context.Context, in mcpCreateUserIn) (*mcp.CallToolResult, error) {
+			return s.mcpCreateUser(sess, in)
 		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "update_user", "Update user settings and protocol flags",
-		func(in mcpUpdateUserIn) (string, string, any, error) {
-			return http.MethodPut, "/admin/users/" + pathEscape(in.Email), in, nil
+	addMCPTool(srv, sess, tierDomainWrite, true, "update_user", "Update user settings and protocol flags",
+		func(_ context.Context, in mcpUpdateUserIn) (*mcp.CallToolResult, error) {
+			return s.mcpUpdateUser(sess, in)
 		})
 	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_user_status", "Set user status (0=active, 1=suspended, 4=shared)",
-		func(in mcpUpdateUserIn) (string, string, any, error) {
+		func(in mcpSetUserStatusIn) (string, string, any, error) {
 			return http.MethodPut, "/admin/users/" + pathEscape(in.Email), map[string]any{"status": in.Status}, nil
 		})
 	apiCallTool(s, srv, sess, tierDomainWrite, true, "delete_user", "Delete a user account",
@@ -230,15 +260,318 @@ func (s *Server) registerUserCoreTools(srv *mcp.Server, sess mcpSession) {
 			}
 			return http.MethodDelete, path, nil, nil
 		})
-	apiCallTool(s, srv, sess, tierResetPasswd, true, "set_password", "Reset a user's password",
-		func(in mcpSetPasswordIn) (string, string, any, error) {
-			body := map[string]any{
-				"password":        in.Password,
-				"no_force_change": in.NoForceChange,
-				"keep_sessions":   in.KeepSessions,
-			}
-			return http.MethodPost, "/admin/users/" + pathEscape(in.Email) + "/password", body, nil
+	addMCPTool(srv, sess, tierResetPasswd, true, "set_password", "Reset a user's password",
+		func(_ context.Context, in mcpSetPasswordIn) (*mcp.CallToolResult, error) {
+			return s.mcpSetPassword(sess, in)
 		})
+}
+
+func (s *Server) mcpListUsers(sess mcpSession, domain string) (*mcp.CallToolResult, error) {
+	if dom := strings.TrimSpace(domain); dom != "" {
+		dd, err := s.requireDomainAccess(sess, dom, false)
+		if err != nil {
+			return errResult(err.Error()), nil
+		}
+		users, err := s.dir.ListUsersInDomain(dd.ID)
+		if err != nil {
+			return errResult(err.Error()), nil
+		}
+		if users == nil {
+			users = []directory.UserInfo{}
+		}
+		return jsonResult(users)
+	}
+	users, err := s.dir.ListUsers()
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	out := filterScopedUsers(users, s.scopedReadDomains, sess.auth.UserID)
+	return jsonResult(out)
+}
+
+func filterScopedUsers(users []directory.UserInfo, scopeFn func(int64) (bool, map[int64]bool), uid int64) []directory.UserInfo {
+	all, ids := scopeFn(uid)
+	if all {
+		if users == nil {
+			return []directory.UserInfo{}
+		}
+		return users
+	}
+	scoped := []directory.UserInfo{}
+	for i := range users {
+		if ids[users[i].DomainID] {
+			scoped = append(scoped, users[i])
+		}
+	}
+	return scoped
+}
+
+func (s *Server) mcpShowUser(sess mcpSession, email string) (*mcp.CallToolResult, error) {
+	u, err := s.requireUserAccess(sess, email, false)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	view := mcpUserView{UserDetail: u}
+	if err := s.fillUserDirExtras(&view, u); err != nil {
+		return errResult(err.Error()), nil
+	}
+	if err := s.fillUserPropsAndRoles(&view, u); err != nil {
+		return errResult(err.Error()), nil
+	}
+	if u.Maildir != "" {
+		if err := s.fillUserStoreGrants(&view, u.Maildir); err != nil {
+			return errResult(err.Error()), nil
+		}
+		if err := s.fillUserStoreBehavior(&view, u.Maildir); err != nil {
+			return errResult(err.Error()), nil
+		}
+	}
+	return jsonResult(view)
+}
+
+func (s *Server) fillUserDirExtras(view *mcpUserView, u directory.UserDetail) error {
+	aliases, err := s.dir.ListAliasesFor(u.Username)
+	if err != nil {
+		return err
+	}
+	view.Aliases = aliases
+	altnames, err := s.dir.ListAltnames(u.Username)
+	if err != nil {
+		return err
+	}
+	view.Altnames = altnames
+	if fwd, found, err := s.dir.GetForward(u.Username); err != nil {
+		return err
+	} else if found {
+		view.Forward = &fwd
+	}
+	th, err := s.dir.GetUserSpamThreshold(u.Username)
+	if err != nil {
+		return err
+	}
+	view.SpamThreshold = th
+	return nil
+}
+
+func (s *Server) fillUserPropsAndRoles(view *mcpUserView, u directory.UserDetail) error {
+	props, err := s.dir.GetUserProperties(u.Username)
+	if err != nil {
+		return err
+	}
+	view.DisplayName = props[uint32(mapi.PrDisplayName)]
+	view.HideMask = directory.HideMask(props)
+	roles, err := s.dir.AdminRoles(u.ID)
+	if err != nil {
+		return err
+	}
+	view.Roles = roles
+	return nil
+}
+
+func (s *Server) fillUserStoreGrants(view *mcpUserView, maildir string) error {
+	q, used, err := s.store.GetQuota(maildir)
+	if err != nil {
+		return err
+	}
+	view.Quota = &mcpUserQuotaView{SendKB: q.SendKB, ReceiveKB: q.ReceiveKB, StorageKB: q.StorageKB, UsedBytes: used}
+	sendAs, err := s.store.GetSendAs(maildir)
+	if err != nil {
+		return err
+	}
+	view.SendAs = sendAs
+	sob, err := s.store.GetSendOnBehalf(maildir)
+	if err != nil {
+		return err
+	}
+	view.SendOnBehalf = sob
+	owners, err := s.store.GetStoreOwners(maildir)
+	if err != nil {
+		return err
+	}
+	view.StoreOwners = owners
+	delegates, err := s.store.GetDelegates(maildir)
+	if err != nil {
+		return err
+	}
+	view.Delegates = delegates
+	return nil
+}
+
+func (s *Server) fillUserStoreBehavior(view *mcpUserView, maildir string) error {
+	oof, err := s.store.GetOOFSettings(maildir)
+	if err != nil {
+		return err
+	}
+	view.OOF = &oof
+	sc, err := s.store.GetSentCopyConfig(maildir)
+	if err != nil {
+		return err
+	}
+	view.SentCopy = &sc
+	mc, err := s.store.GetMeetingConfig(maildir)
+	if err != nil {
+		return err
+	}
+	view.MeetingConfig = &mc
+	pol, err := s.store.GetSyncPolicy(maildir)
+	if err != nil {
+		return err
+	}
+	if len(pol) > 0 {
+		view.SyncPolicy = pol
+	}
+	return nil
+}
+
+func (s *Server) mcpCreateUser(sess mcpSession, in mcpCreateUserIn) (*mcp.CallToolResult, error) {
+	email := strings.ToLower(strings.TrimSpace(in.Email))
+	if email == "" || in.Password == "" {
+		return errResult("email and password are required"), nil
+	}
+	dd, err := s.requireDomainAccess(sess, directory.AddressDomain(email), true)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	if dd.ID == 0 {
+		return errResult("domain not found"), nil
+	}
+	id, err := s.dir.CreateUser(email, in.Password, s.paths.MaildirFor(email))
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	if err := s.applyCreatedUserOptions(email, in); err != nil {
+		return errResult(err.Error()), nil
+	}
+	return jsonResult(map[string]any{"id": id, "email": email})
+}
+
+func (s *Server) applyCreatedUserOptions(email string, in mcpCreateUserIn) error {
+	if err := s.applyCreatedDirectoryFields(email, in); err != nil {
+		return err
+	}
+	if dn := strings.TrimSpace(in.DisplayName); dn != "" {
+		updated, pErr := s.dir.SetUserProperties(email, map[uint32]string{uint32(mapi.PrDisplayName): dn})
+		if pErr != nil || !updated {
+			return fmt.Errorf("set displayname: updated=%v err=%v", updated, pErr)
+		}
+	}
+	return nil
+}
+
+func (s *Server) applyCreatedDirectoryFields(email string, in mcpCreateUserIn) error {
+	lang := strings.TrimSpace(in.Lang)
+	tz := strings.TrimSpace(in.Timezone)
+	if in.Status == 0 && lang == "" && tz == "" {
+		return nil
+	}
+	u, found, err := s.dir.GetUser(email)
+	if err != nil || !found {
+		return fmt.Errorf("reload created user: found=%v err=%v", found, err)
+	}
+	upd := mergeCreatedUserUpdate(u, in.Status, lang, tz)
+	updated, uErr := s.dir.UpdateUser(email, upd)
+	if uErr != nil || !updated {
+		return fmt.Errorf("apply user options: updated=%v err=%v", updated, uErr)
+	}
+	return nil
+}
+
+func mergeCreatedUserUpdate(u directory.UserDetail, status int, lang, tz string) directory.UserUpdate {
+	upd := userUpdateFromDetail(u)
+	if status != 0 {
+		upd.Status = status
+	}
+	if lang != "" {
+		upd.Lang = lang
+	}
+	if tz != "" {
+		upd.Timezone = tz
+	}
+	return upd
+}
+
+func userUpdateFromDetail(u directory.UserDetail) directory.UserUpdate {
+	return directory.UserUpdate{
+		Status: u.Status, Lang: u.Lang, Timezone: u.Timezone,
+		DisplayType: u.DisplayType, Homeserver: u.Homeserver,
+		POP3IMAP: u.POP3IMAP, SMTP: u.SMTP, ChgPasswd: u.ChgPasswd,
+		Web: u.Web, EAS: u.EAS, DAV: u.DAV,
+	}
+}
+
+func (s *Server) mcpUpdateUser(sess mcpSession, in mcpUpdateUserIn) (*mcp.CallToolResult, error) {
+	u, err := s.requireUserAccess(sess, in.Email, true)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	upd := userUpdateFromDetail(u)
+	setIf(&upd.Status, in.Status)
+	setIf(&upd.Lang, in.Lang)
+	setIf(&upd.Timezone, in.Timezone)
+	setIf(&upd.POP3IMAP, in.POP3IMAP)
+	setIf(&upd.SMTP, in.SMTP)
+	setIf(&upd.ChgPasswd, in.ChgPasswd)
+	setIf(&upd.Web, in.Web)
+	setIf(&upd.EAS, in.EAS)
+	setIf(&upd.DAV, in.DAV)
+	updated, err := s.dir.UpdateUser(u.Username, upd)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	if !updated {
+		return errResult("user not found"), nil
+	}
+	if in.DisplayName != nil {
+		dn := strings.TrimSpace(*in.DisplayName)
+		if propOK, pErr := s.dir.SetUserProperties(u.Username, map[uint32]string{uint32(mapi.PrDisplayName): dn}); pErr != nil || !propOK {
+			return errResult(fmt.Sprintf("update displayname failed: ok=%v err=%v", propOK, pErr)), nil
+		}
+	}
+	return textResult("user updated"), nil
+}
+
+func (s *Server) authorizePasswordReset(sess mcpSession, email string) (directory.UserDetail, string) {
+	u, found, err := s.dir.GetUser(email)
+	if err != nil {
+		return directory.UserDetail{}, err.Error()
+	}
+	if !found {
+		return directory.UserDetail{}, fmt.Sprintf("user %q not found", email)
+	}
+	if !hasPerm(sess.perms, directory.PermResetPasswd, "") && !domainWriteAllowed(sess.perms, u.DomainID) {
+		return directory.UserDetail{}, "forbidden: requires password-reset authority"
+	}
+	return u, ""
+}
+
+func (s *Server) mcpSetPassword(sess mcpSession, in mcpSetPasswordIn) (*mcp.CallToolResult, error) {
+	email := strings.TrimSpace(in.Email)
+	if email == "" || in.Password == "" {
+		return errResult("email and password are required"), nil
+	}
+	u, errMsg := s.authorizePasswordReset(sess, email)
+	if errMsg != "" {
+		return errResult(errMsg), nil
+	}
+	setOK, err := s.dir.SetPassword(u.Username, in.Password)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	if !setOK {
+		return errResult("user not found"), nil
+	}
+	forceChange := !in.NoForceChange
+	if flagOK, fErr := s.dir.RequirePasswordChange(u.Username, forceChange); fErr != nil || !flagOK {
+		return errResult(fmt.Sprintf("require password change failed: ok=%v err=%v", flagOK, fErr)), nil
+	}
+	if !in.KeepSessions {
+		s.revokeAllSessions(u.Username)
+	}
+	return jsonResult(map[string]any{
+		"email":                u.Username,
+		"must_change_password": forceChange,
+		"sessions_revoked":     !in.KeepSessions,
+	})
 }
 
 func (s *Server) registerUserMailPolicyTools(srv *mcp.Server, sess mcpSession) {
@@ -470,7 +803,7 @@ func (s *Server) registerUserSecurityAndFetchTools(srv *mcp.Server, sess mcpSess
 			return http.MethodPost, fmt.Sprintf("/admin/users/%s/devices/action", pathEscape(in.Email)), body, nil
 		})
 	addMCPTool(srv, sess, tierDomainRead, false, "list_user_quarantine", "List spam quarantine items for a user",
-		func(_ context.Context, in mcpUserQuarantineIn) (*mcp.CallToolResult, error) {
+		func(_ context.Context, in mcpUserIn) (*mcp.CallToolResult, error) {
 			u, err := s.requireUserAccess(sess, in.Email, false)
 			if err != nil {
 				return errResult(err.Error()), nil
@@ -586,15 +919,20 @@ func quotaPayloadKB(in mcpSetQuotaIn) map[string]any {
 }
 
 func oofPayload(in mcpSetOOFIn) map[string]any {
+	audience := objectstore.OOFExternalAll
+	if in.KnownOnly {
+		audience = objectstore.OOFExternalKnown
+	}
 	return map[string]any{
-		"enabled":         in.Enabled,
-		"internalSubject": in.InternalSubject,
-		"internalReply":   in.InternalReply,
-		"externalEnabled": in.ExternalEnabled,
-		"externalSubject": in.ExternalSubject,
-		"externalReply":   in.ExternalReply,
-		"start":           parseOOFTimeUnix(in.Start),
-		"end":             parseOOFTimeUnix(in.End),
+		"enabled":          in.Enabled,
+		"internalSubject":  in.InternalSubject,
+		"internalReply":    in.InternalReply,
+		"externalEnabled":  in.ExternalEnabled,
+		"externalSubject":  in.ExternalSubject,
+		"externalReply":    in.ExternalReply,
+		"externalAudience": audience,
+		"start":            parseOOFTimeUnix(in.Start),
+		"end":              parseOOFTimeUnix(in.End),
 	}
 }
 
