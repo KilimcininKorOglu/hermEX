@@ -104,6 +104,14 @@ export interface Mail {
   followupDue?: string // follow-up due date (RFC3339), empty when unset
   annotatable?: boolean // the mail has a Message-ID a note can link to (detail read only)
   receiptRequested?: boolean // the reader is asked whether to send the pending read receipt (detail read only)
+  auth?: MailAuth // SPF/DKIM/DMARC verdicts from our own Authentication-Results header
+}
+
+export interface MailAuth {
+  dkim?: string
+  dkimDomain?: string
+  spf?: string
+  dmarc?: string
 }
 
 /** RecoverableItem is one message in a folder's Recoverable Items dumpster. */

@@ -1,4 +1,4 @@
-import type { AttachmentInfo, Mail, MeetingInvite, MeetingResponse, RsvpOptions } from "@/utils/api"
+import type { AttachmentInfo, Mail, MailAuth, MeetingInvite, MeetingResponse, RsvpOptions } from "@/utils/api"
 import { zonedInputFromISO, zonedInputToISO } from "@/utils/date"
 
 // EmailDetail is the reading view's model of one message.
@@ -29,6 +29,7 @@ export interface EmailDetail {
   // receiptRequested asks the reader whether to send the pending read receipt.
   receiptRequested: boolean
   bimi?: { logoUrl: string; verified: boolean }
+  auth?: MailAuth
 }
 
 // BodyView is the body the reader renders plus the S/MIME signature state,
@@ -69,7 +70,22 @@ export function emailDetailOf(result: Mail, view: BodyView): EmailDetail {
     smimeSignedBy: view.smimeSignedBy,
     annotatable: !!result.annotatable,
     receiptRequested: !!result.receiptRequested,
+    ...(result.auth ? { auth: result.auth } : {}),
   }
+}
+
+export type MailAuthLevel = "verified" | "partial" | "failed"
+
+// mailAuthLevel summarizes SPF, DKIM, and DMARC verdicts from the server's
+// own Authentication-Results header into a single indicator tier.
+export function mailAuthLevel(auth?: MailAuth): MailAuthLevel | null {
+  if (!auth || (!auth.dkim && !auth.spf && !auth.dmarc)) return null
+  const values = [auth.dkim, auth.spf, auth.dmarc]
+  if (values.some((v) => v === "fail" || v === "permerror")) return "failed"
+  if (auth.dkim === "pass" && (auth.dmarc === "pass" || (!auth.dmarc && auth.spf === "pass"))) {
+    return "verified"
+  }
+  return "partial"
 }
 
 export type FollowupAction = "flag" | "complete" | "clear"

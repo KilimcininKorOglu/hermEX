@@ -7,6 +7,7 @@ import {
   draftTitleKey,
   emailDetailOf,
   followupPatch,
+  mailAuthLevel,
   proposalRange,
   proposeWindow,
   readerShortcut,
@@ -36,6 +37,22 @@ describe("emailDetailOf", () => {
     expect(emailDetailOf({ ...mail, fromName: "Ada" }, { content: "" }).from).toBe("Ada")
     expect(emailDetailOf({ ...mail, annotatable: true }, { content: "" }).annotatable).toBe(true)
     expect(emailDetailOf({ ...mail, receiptRequested: true }, { content: "" }).receiptRequested).toBe(true)
+    expect(emailDetailOf({ ...mail, auth: { dkim: "pass", dkimDomain: "hermex.test" } }, { content: "" }).auth).toEqual({
+      dkim: "pass",
+      dkimDomain: "hermex.test",
+    })
+  })
+})
+
+describe("mailAuthLevel", () => {
+  it("classifies verified, failed, partial, and absent auth verdicts", () => {
+    expect(mailAuthLevel(undefined)).toBeNull()
+    expect(mailAuthLevel({})).toBeNull()
+    expect(mailAuthLevel({ dkim: "pass", spf: "pass", dmarc: "pass" })).toBe("verified")
+    expect(mailAuthLevel({ dkim: "pass", spf: "pass" })).toBe("verified")
+    expect(mailAuthLevel({ dkim: "fail", spf: "pass", dmarc: "pass" })).toBe("failed")
+    expect(mailAuthLevel({ dkim: "pass", spf: "permerror", dmarc: "none" })).toBe("failed")
+    expect(mailAuthLevel({ dkim: "none", spf: "pass", dmarc: "none" })).toBe("partial")
   })
 })
 

@@ -22,6 +22,8 @@ import {
   Printer,
   Code,
   FileText,
+  Shield,
+  ShieldAlert,
   ShieldCheck,
   BadgeCheck,
   Undo2,
@@ -72,6 +74,7 @@ import {
   draftTitleKey,
   emailDetailOf,
   followupPatch,
+  mailAuthLevel,
   proposeWindow,
   readerShortcut,
   recallable,
@@ -83,11 +86,12 @@ import {
   type BodyView,
   type EmailDetail,
   type FollowupAction,
+  type MailAuthLevel,
   type ReaderAction,
 } from "@/utils/emailDetail"
 import { cn } from "@/lib/utils"
 import api, { folderLabel } from "@/utils/api"
-import type { MeetingInvite, MeetingResponse, RsvpOptions, AttachmentInfo, Mail as MailMessage, Note } from "@/utils/api"
+import type { MailAuth, MeetingInvite, MeetingResponse, RsvpOptions, AttachmentInfo, Mail as MailMessage, Note } from "@/utils/api"
 import * as smimeStore from "@/utils/smime"
 import { hasIdentity as hasBrowserSmime } from "@/utils/smimeIdentity"
 import { formatAbsolute, withTz, formatWhen } from "@/utils/date"
@@ -1096,6 +1100,7 @@ function MessageHeader({ email, categoryColors, actions }: {
             >
               <Copy className="h-3.5 w-3.5" />
             </button>
+            <MailAuthBadge auth={email.auth} />
           </div>
           {rows.map((row) => (
             <RecipientRow key={row.label} label={row.label} addrs={row.addrs} names={row.names} actions={actions} />
@@ -1146,6 +1151,82 @@ function RecipientRow({ label, addrs, names, actions }: {
         </button>
       )}
     </div>
+  )
+}
+
+const AUTH_STATUS_KEYS: Record<string, string> = {
+  pass: "emailDetail.authStatusPass",
+  fail: "emailDetail.authStatusFail",
+  softfail: "emailDetail.authStatusSoftfail",
+  none: "emailDetail.authStatusNone",
+  neutral: "emailDetail.authStatusNeutral",
+  temperror: "emailDetail.authStatusTempError",
+  permerror: "emailDetail.authStatusPermError",
+}
+
+const AUTH_BADGE_META: Record<MailAuthLevel, { icon: LucideIcon; labelKey: string; badgeClass: string }> = {
+  verified: {
+    icon: ShieldCheck,
+    labelKey: "emailDetail.authVerified",
+    badgeClass: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+  },
+  partial: {
+    icon: Shield,
+    labelKey: "emailDetail.authPartial",
+    badgeClass: "border-border bg-muted/60 text-muted-foreground",
+  },
+  failed: {
+    icon: ShieldAlert,
+    labelKey: "emailDetail.authFailed",
+    badgeClass: "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+  },
+}
+
+function MailAuthBadge({ auth }: { auth?: MailAuth }) {
+  const { t } = useI18n()
+  const level = mailAuthLevel(auth)
+  if (!level || !auth) return null
+  const meta = AUTH_BADGE_META[level]
+  const Icon = meta.icon
+  const label = t(meta.labelKey)
+  const formatStatus = (v?: string) => (v && AUTH_STATUS_KEYS[v] ? t(AUTH_STATUS_KEYS[v]) : (v ?? "-"))
+  const rows = [
+    { key: "DKIM", val: auth.dkim, extra: auth.dkimDomain ? t("emailDetail.authSignedBy", { domain: auth.dkimDomain }) : "" },
+    { key: "SPF", val: auth.spf, extra: "" },
+    { key: "DMARC", val: auth.dmarc, extra: "" },
+  ].filter((row) => !!row.val)
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          title={label}
+          aria-label={label}
+          className={cn(
+            "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium transition-opacity hover:opacity-80",
+            meta.badgeClass,
+          )}
+        >
+          <Icon className="h-3.5 w-3.5 shrink-0" />
+          <span>{label}</span>
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-64 p-3 text-xs">
+        <div className="font-semibold text-foreground mb-2">{t("emailDetail.authDetailsTitle")}</div>
+        <div className="space-y-1.5">
+          {rows.map((row) => (
+            <div key={row.key} className="flex items-start justify-between gap-2">
+              <span className="font-medium text-muted-foreground">{row.key}</span>
+              <span className="text-right text-foreground">
+                <span>{formatStatus(row.val)}</span>
+                {row.extra && <span className="block text-[11px] text-muted-foreground">{row.extra}</span>}
+              </span>
+            </div>
+          ))}
+        </div>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 

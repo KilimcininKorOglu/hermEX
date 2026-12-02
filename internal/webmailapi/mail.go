@@ -229,8 +229,9 @@ type mailDetailJSON struct {
 	Annotatable    bool             `json:"annotatable"`              // the mail has a Message-ID a note can link to
 	// ReceiptRequested asks the reader whether to send the read receipt the message
 	// is still waiting for; it is set only when the reader chose to be asked.
-	ReceiptRequested bool      `json:"receiptRequested,omitempty"`
-	BIMI             *bimiJSON `json:"bimi,omitempty"`
+	ReceiptRequested bool          `json:"receiptRequested,omitempty"`
+	BIMI             *bimiJSON     `json:"bimi,omitempty"`
+	Auth             *mailAuthJSON `json:"auth,omitempty"`
 }
 
 // handleMailMessage returns a single message's full detail and marks it read.
@@ -263,6 +264,7 @@ func (s *Server) handleMailMessage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	d := buildMailDetail(raw, folder, uid)
+	d.Auth = extractMailAuth(raw, s.hostname)
 	s.applySmimeStatus(&d, st, raw)
 	// A read-only delegate neither marks the message nor answers for its receipt.
 	if m, becameRead := markReadOnOpen(&d, mb, fid, uid); m != nil && mb.writeAllowed(fid) {
