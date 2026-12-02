@@ -65,8 +65,18 @@ type avQuarantineStore interface {
 	DeleteQuarantine(id int64) error
 }
 
+// normalizeNilSlice replaces a typed nil slice (other than []byte) with an
+// empty slice so JSON encoding emits [] instead of null.
+func normalizeNilSlice(v any) any {
+	rv := reflect.ValueOf(v)
+	if rv.IsValid() && rv.Kind() == reflect.Slice && rv.IsNil() && rv.Type().Elem().Kind() != reflect.Uint8 {
+		return []struct{}{}
+	}
+	return v
+}
+
 func jsonResult(v any) (*mcp.CallToolResult, error) {
-	b, err := json.Marshal(v)
+	b, err := json.Marshal(normalizeNilSlice(v))
 	if err != nil {
 		return nil, err
 	}

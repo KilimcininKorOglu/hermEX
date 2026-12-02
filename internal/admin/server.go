@@ -934,7 +934,7 @@ func writeJSON(w http.ResponseWriter, v any) {
 // content type must be set before the status, so callers go through here rather
 // than calling WriteHeader directly.
 func writeJSONStatus(w http.ResponseWriter, status int, v any) {
-	body, err := json.Marshal(v)
+	body, err := json.Marshal(normalizeNilSlice(v))
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return

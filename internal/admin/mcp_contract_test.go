@@ -42,6 +42,16 @@ func (contractLogReader) RecentByEvent(ctx context.Context, event string, limit 
 	return []logging.LogEntry{{Name: event}}, nil
 }
 
+type emptyLogReader struct{}
+
+func (emptyLogReader) Recent(ctx context.Context, subsystem string, limit int64) ([]logging.LogEntry, error) {
+	return nil, nil
+}
+
+func (emptyLogReader) RecentByEvent(ctx context.Context, event string, limit int64) ([]logging.LogEntry, error) {
+	return nil, nil
+}
+
 type contractLDAPSyncer struct{}
 
 func (contractLDAPSyncer) Sync(cfg directory.LDAPConfig) ([]ldapauth.SyncedUser, error) {
@@ -168,7 +178,7 @@ func mustGrantRole(t *testing.T, dir *directory.SQLDirectory, uid int64, role st
 	}
 }
 
-func newContractEnv(t *testing.T) *contractEnv {
+func newContractEnvBase(t *testing.T, logs LogReader) *contractEnv {
 	t.Helper()
 	db := openContractDB(t)
 	dir := resetContractDB(t, db)
@@ -186,18 +196,23 @@ func newContractEnv(t *testing.T) *contractEnv {
 
 	srv := NewServer(dir, paths, []byte("contract-secret"))
 	srv.resolver = fakeResolver{}
-	srv.SetLogReader(contractLogReader{})
+	srv.SetLogReader(logs)
 	srv.SetLDAPSyncer(contractLDAPSyncer{})
 	hits := map[string]int{}
 	srv.SetOperatorHooks(buildContractHooks(hits))
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
-	env := &contractEnv{
+	return &contractEnv{
 		t: t, dir: dir, srv: srv, ts: ts, paths: paths,
 		dom1ID: dom1ID, dom2ID: dom2ID, sysID: sysID, domAdmID: domAdmID,
 		aliceDir: aliceDir, opsHits: hits, covered: map[string]bool{},
 	}
+}
+
+func newContractEnv(t *testing.T) *contractEnv {
+	t.Helper()
+	env := newContractEnvBase(t, contractLogReader{})
 	env.seedFixtures()
 	return env
 }
@@ -1058,4 +1073,63 @@ func TestMCPContractSecurity(t *testing.T) {
 	env := newContractEnv(t)
 	assertMCPUnauthRejected(t, env.ts.URL+"/admin/mcp")
 	assertMCPReadOnlyScope(t, env)
+}
+
+func TestMCPEmptyListsReturnJSONArray(t *testing.T) {
+	env := newContractEnvBase(t, emptyLogReader{})
+	st, err := objectstore.Open(env.aliceDir)
+	if err != nil {
+		t.Fatalf("objectstore.Open alice: %v", err)
+	}
+	closeCloser(t, "alice store", st)
+
+	tok, meta, err := env.dir.CreateMCPToken(env.sysID, "EmptyLists", directory.MCPScopeReadWrite, 0)
+	if err != nil || meta.ID == 0 {
+		t.Fatalf("CreateMCPToken: err=%v id=%d", err, meta.ID)
+	}
+	sess := connectMCPClient(t, env.ts.URL+"/admin/mcp", tok)
+
+	cases := []struct {
+		tool string
+		args map[string]any
+	}{
+		{"list_orgs", nil},
+		{"list_roles", nil},
+		{"list_mailbox_failures", nil},
+		{"list_sender_rules", nil},
+		{"list_sessions", map[string]any{"email": "alice@contract.test"}},
+		{"list_user_quarantine", map[string]any{"email": "alice@contract.test"}},
+		{"list_mail_reports", map[string]any{"kind": "failure"}},
+		{"list_mail_reports", map[string]any{"kind": "dmarc"}},
+		{"list_mail_reports", map[string]any{"kind": "tlsrpt"}},
+		{"tail_logs", nil},
+	}
+	for i := range cases {
+		raw := strings.TrimSpace(callSessOK(t, sess, cases[i].tool, cases[i].args))
+		if raw != "[]" {
+			t.Errorf("%s(%v) = %s, want []", cases[i].tool, cases[i].args, raw)
+		}
+	}
+}
+
+func TestNormalizeNilSlicePreservesBytes(t *testing.T) {
+	cases := []struct {
+		name string
+		in   any
+		want string
+	}{
+		{"nil_bytes", []byte(nil), "null"},
+		{"nil_strings", []string(nil), "[]"},
+		{"nil_orgs", []directory.OrgInfo(nil), "[]"},
+		{"non_empty_strings", []string{"a"}, `["a"]`},
+	}
+	for i := range cases {
+		raw, err := json.Marshal(normalizeNilSlice(cases[i].in))
+		if err != nil {
+			t.Fatalf("%s marshal error: %v", cases[i].name, err)
+		}
+		if string(raw) != cases[i].want {
+			t.Errorf("%s = %s, want %s", cases[i].name, string(raw), cases[i].want)
+		}
+	}
 }
