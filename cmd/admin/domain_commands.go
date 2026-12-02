@@ -60,7 +60,7 @@ var domainCommands = []command{
 	{
 		name:    "set-domain-gateway",
 		args:    "<domain> [host:port] [options]...",
-		note:    "configure outbound SMTP gateway for domain; --delete to remove",
+		note:    "get, set, or remove (--delete) outbound SMTP gateway for domain",
 		minArgs: 2, maxArgs: 0,
 		run: runSetDomainGateway,
 	},
@@ -74,7 +74,7 @@ var domainCommands = []command{
 	{
 		name:    "set-domain-branding",
 		args:    "<domain> [options]...",
-		note:    "set webmail branding for domain: --name, --logo, --color, --footer",
+		note:    "get or set webmail branding for domain: --name, --logo, --color, --footer",
 		minArgs: 2, maxArgs: 0,
 		run: runSetDomainBranding,
 	},
@@ -88,7 +88,7 @@ var domainCommands = []command{
 	{
 		name:    "set-domain-defaults",
 		args:    "<domain> [options]...",
-		note:    "set new user defaults for domain: --quota, --lang, etc.",
+		note:    "get or set new user defaults for domain: --quota, --lang, etc.",
 		minArgs: 2, maxArgs: 0,
 		run: runSetDomainDefaults,
 	},
@@ -102,7 +102,7 @@ var domainCommands = []command{
 	{
 		name:    "set-domain-syncpolicy",
 		args:    "<domain> [policy-json]",
-		note:    "get or set mobile device sync policy for domain",
+		note:    "get, set, or clear ('none') mobile device sync policy for domain",
 		minArgs: 2, maxArgs: 3,
 		run: runSetDomainSyncPolicy,
 	},
@@ -193,10 +193,29 @@ func runShowDomain(c *cmdContext) {
 	outf("ID:               %d\n", detail.ID)
 	outf("Name:             %s\n", detail.Name)
 	outf("Status:           %s\n", domainStatusLabel(detail.Status))
-	outf("Users:            active=%d inactive=%d (max: %d)\n", detail.ActiveUsers, detail.InactiveUsers, detail.MaxUser)
+	outf("Users:            active=%d inactive=%d virtual=%d (max: %d)\n", detail.ActiveUsers, detail.InactiveUsers, detail.VirtualUsers, detail.MaxUser)
 	outf("Plus Addressing:  %t\n", detail.PlusAddressing)
 	outf("MTA-STS Enabled:  %t\n", detail.MTASTSEnabled)
+	showDomainMeta(detail)
 	showDomainExtended(c.dir, detail.Name, detail.ID)
+}
+
+func showDomainMeta(detail directory.DomainDetail) {
+	if detail.OrgID > 0 {
+		outf("Org ID:           %d\n", detail.OrgID)
+	}
+	if detail.Title != "" {
+		outf("Title:            %s\n", detail.Title)
+	}
+	if detail.Address != "" {
+		outf("Address:          %s\n", detail.Address)
+	}
+	if detail.AdminName != "" {
+		outf("Admin Name:       %s\n", detail.AdminName)
+	}
+	if detail.Tel != "" {
+		outf("Tel:              %s\n", detail.Tel)
+	}
 }
 
 func showDomainExtended(dir *directory.SQLDirectory, name string, domID int64) {
@@ -212,13 +231,20 @@ func showDomainRouting(dir *directory.SQLDirectory, name string) {
 		outf("Split Relay:      %s\n", host)
 	}
 	if gw, ok, err := dir.GetSMTPGateway(name); err == nil && ok {
-		outf("Gateway:          %s:%d (%s)\n", gw.Host, gw.Port, gw.Encryption)
+		outf("Gateway:          %s:%d (%s, enabled=%t)\n", gw.Host, gw.Port, gw.Encryption, gw.Enabled)
 	}
+	showDomainSecurityRouting(dir, name)
+}
+
+func showDomainSecurityRouting(dir *directory.SQLDirectory, name string) {
 	if in, out, err := dir.GetDomainAVScan(name); err == nil {
 		outf("AV Scan:          inbound=%t outbound=%t\n", in, out)
 	}
 	if th, err := dir.GetDomainSpamThreshold(name); err == nil && th != nil {
 		outf("Spam Threshold:   %d\n", *th)
+	}
+	if dkim, ok, err := dir.GetDKIMKeyInfo(name); err == nil && ok {
+		outf("DKIM:             selector=%s enabled=%t active=%t\n", dkim.Selector, dkim.Enabled, dkim.Active)
 	}
 }
 
@@ -227,18 +253,46 @@ func showDomainCustomization(dir *directory.SQLDirectory, name string, domID int
 		outf("Sender Name Fmt:  internal=%q external=%q\n", in, ex)
 	}
 	if brand, ok, err := dir.GetDomainBranding(name); err == nil && ok {
-		outf("Branding:         name=%q logo=%q color=%q\n", brand.AppName, brand.LogoURL, brand.PrimaryColor)
+		outf("Branding:         name=%q logo=%q color=%q footer=%q\n", brand.AppName, brand.LogoURL, brand.PrimaryColor, brand.FooterText)
 	}
 	if cd, ok, err := dir.GetCreateDefaults(domID); err == nil && ok {
-		lang, quota := "", int64(0)
-		if cd.User.Lang != nil {
-			lang = *cd.User.Lang
-		}
-		if cd.User.SendKB != nil {
-			quota = *cd.User.SendKB
-		}
-		outf("Create Defaults:  quota=%d lang=%q\n", quota, lang)
+		showDomainDefaults(cd.User)
 	}
+}
+
+func showDomainDefaults(u directory.UserCreateDefaults) {
+	parts := domainDefaultParts(u)
+	if len(parts) > 0 {
+		outf("Create Defaults:  %s\n", strings.Join(parts, " "))
+	}
+}
+
+func domainDefaultParts(u directory.UserCreateDefaults) []string {
+	var parts []string
+	if u.StorageKB != nil {
+		parts = append(parts, fmt.Sprintf("storage_kb=%d", *u.StorageKB))
+	}
+	if u.ReceiveKB != nil {
+		parts = append(parts, fmt.Sprintf("receive_kb=%d", *u.ReceiveKB))
+	}
+	if u.SendKB != nil {
+		parts = append(parts, fmt.Sprintf("send_kb=%d", *u.SendKB))
+	}
+	if u.Lang != nil {
+		parts = append(parts, fmt.Sprintf("lang=%q", *u.Lang))
+	}
+	for _, bf := range []struct {
+		name string
+		val  *bool
+	}{
+		{"web", u.Web}, {"eas", u.EAS}, {"dav", u.DAV},
+		{"smtp", u.SMTP}, {"pop3_imap", u.POP3IMAP}, {"chgpasswd", u.ChgPasswd},
+	} {
+		if bf.val != nil {
+			parts = append(parts, fmt.Sprintf("%s=%t", bf.name, *bf.val))
+		}
+	}
+	return parts
 }
 
 type domainUpdateOpts struct {
@@ -253,6 +307,17 @@ type domainUpdateOpts struct {
 	tel            *string
 }
 
+func parseDomainStatus(val string) (int, error) {
+	switch strings.ToLower(strings.TrimSpace(val)) {
+	case "active":
+		return 0, nil
+	case "suspended":
+		return 1, nil
+	default:
+		return 0, fmt.Errorf("invalid status %q (must be active or suspended)", val)
+	}
+}
+
 func parseDomainUpdateFlag(arg string, opts *domainUpdateOpts) error {
 	if handled, err := parseDomainUpdateTextFlag(arg, opts); handled || err != nil {
 		return err
@@ -260,39 +325,50 @@ func parseDomainUpdateFlag(arg string, opts *domainUpdateOpts) error {
 	if handled, err := parseDomainUpdateNumFlag(arg, opts); handled || err != nil {
 		return err
 	}
-	switch {
-	case strings.HasPrefix(arg, "--status="):
-		v := strings.TrimPrefix(arg, "--status=")
-		st := 0
-		if v == "suspended" {
-			st = 1
+	if val, ok := strings.CutPrefix(arg, "--status="); ok {
+		st, err := parseDomainStatus(val)
+		if err != nil {
+			return err
 		}
 		opts.status = &st
-	case strings.HasPrefix(arg, "--plus-addressing="):
-		b := strings.TrimPrefix(arg, "--plus-addressing=") == "on"
-		opts.plusAddressing = &b
-	case strings.HasPrefix(arg, "--mta-sts="):
-		b := strings.TrimPrefix(arg, "--mta-sts=") == "on"
-		opts.mtaSTS = &b
-	default:
-		return fmt.Errorf("unknown option %q", arg)
+		return nil
 	}
-	return nil
+	return parseDomainUpdateBoolFlag(arg, opts)
+}
+
+func parseDomainUpdateBoolFlag(arg string, opts *domainUpdateOpts) error {
+	for _, bf := range []struct {
+		prefix string
+		target **bool
+	}{
+		{"--plus-addressing=", &opts.plusAddressing},
+		{"--mta-sts=", &opts.mtaSTS},
+	} {
+		if val, ok := strings.CutPrefix(arg, bf.prefix); ok {
+			b, err := parseOnOffFlag(val)
+			if err != nil {
+				return err
+			}
+			*bf.target = b
+			return nil
+		}
+	}
+	return fmt.Errorf("unknown option %q", arg)
 }
 
 func parseDomainUpdateNumFlag(arg string, opts *domainUpdateOpts) (bool, error) {
 	switch {
 	case strings.HasPrefix(arg, "--max-users="):
 		n, err := strconv.ParseInt(strings.TrimPrefix(arg, "--max-users="), 10, 64)
-		if err != nil {
-			return true, fmt.Errorf("invalid max-users: %w", err)
+		if err != nil || n < 0 {
+			return true, fmt.Errorf("invalid max-users %q", arg)
 		}
 		opts.maxUser = &n
 		return true, nil
 	case strings.HasPrefix(arg, "--org="):
 		n, err := strconv.ParseInt(strings.TrimPrefix(arg, "--org="), 10, 64)
 		if err != nil || n < 0 {
-			return true, fmt.Errorf("invalid org id: %q", arg)
+			return true, fmt.Errorf("invalid org id %q", arg)
 		}
 		opts.orgID = &n
 		return true, nil
@@ -357,13 +433,19 @@ func applyDomainUpdateOpts(upd *directory.DomainUpdate, opts domainUpdateOpts) {
 }
 
 func runUpdateDomain(c *cmdContext) {
+	if len(c.args) < 3 {
+		log.Fatal("hermex-admin: update-domain: at least one option is required")
+	}
 	id, err := resolveDomainID(c.dir, c.args[1])
 	if err != nil {
 		log.Fatalf("hermex-admin: update-domain: %v", err)
 	}
 	cur, ok, err := c.dir.GetDomain(id)
-	if err != nil || !ok {
-		log.Fatalf("hermex-admin: update-domain: domain not found: %v", err)
+	if err != nil {
+		log.Fatalf("hermex-admin: update-domain: %v", err)
+	}
+	if !ok {
+		log.Fatalf("hermex-admin: update-domain: domain %q not found", c.args[1])
 	}
 	opts, err := parseDomainUpdateArgs(c.args[2:])
 	if err != nil {
@@ -380,15 +462,28 @@ func runUpdateDomain(c *cmdContext) {
 		MTASTSEnabled:  cur.MTASTSEnabled,
 	}
 	applyDomainUpdateOpts(&upd, opts)
-	if res, err := c.dir.UpdateDomain(id, upd); err != nil || !res {
+	res, err := c.dir.UpdateDomain(id, upd)
+	if err != nil {
 		log.Fatalf("hermex-admin: update-domain: %v", err)
 	}
-	if opts.orgID != nil {
-		if attached, err := c.dir.AssignDomainToOrg(id, *opts.orgID); err != nil || !attached {
-			log.Fatalf("hermex-admin: update-domain org: %v", err)
-		}
+	if !res {
+		log.Fatalf("hermex-admin: update-domain: domain %d not found", id)
 	}
+	assignDomainOrgIfSet(c.dir, id, opts.orgID)
 	outf("domain %s (ID %d) updated\n", cur.Name, id)
+}
+
+func assignDomainOrgIfSet(dir *directory.SQLDirectory, id int64, orgID *int64) {
+	if orgID == nil {
+		return
+	}
+	attached, err := dir.AssignDomainToOrg(id, *orgID)
+	if err != nil {
+		log.Fatalf("hermex-admin: update-domain org: %v", err)
+	}
+	if !attached {
+		log.Fatalf("hermex-admin: update-domain org: domain %d not found", id)
+	}
 }
 
 func runDeleteDomain(c *cmdContext) {
@@ -398,9 +493,11 @@ func runDeleteDomain(c *cmdContext) {
 	}
 	purge := false
 	for idx := range c.args[2:] {
-		if c.args[2:][idx] == "--purge" {
-			purge = true
+		arg := c.args[2+idx]
+		if arg != "--purge" {
+			log.Fatalf("hermex-admin: delete-domain: unknown option %q", arg)
 		}
+		purge = true
 	}
 	res, err := c.dir.PurgeDomain(id, purge)
 	if err != nil {
@@ -451,6 +548,14 @@ func runSetSplitDomain(c *cmdContext) {
 }
 
 func parseGatewayFlags(args []string, gw *directory.SMTPGateway) bool {
+	remove, err := parseGatewayOptions(args, gw)
+	if err != nil {
+		log.Fatalf("hermex-admin: %v", err)
+	}
+	return remove
+}
+
+func parseGatewayOptions(args []string, gw *directory.SMTPGateway) (bool, error) {
 	remove := false
 	for idx := range args {
 		a := args[idx]
@@ -467,53 +572,123 @@ func parseGatewayFlags(args []string, gw *directory.SMTPGateway) bool {
 			gw.Password = strings.TrimPrefix(a, "--password=")
 		case strings.HasPrefix(a, "--encryption="):
 			gw.Encryption = strings.TrimPrefix(a, "--encryption=")
+		default:
+			return false, fmt.Errorf("unknown option %q", a)
 		}
 	}
-	return remove
+	return remove, nil
 }
 
 func parseHostPort(addr string) (string, int, error) {
+	addr = strings.TrimSpace(addr)
+	if addr == "" || strings.HasPrefix(addr, "-") {
+		return "", 0, fmt.Errorf("invalid host %q", addr)
+	}
 	host, portStr, err := net.SplitHostPort(addr)
 	if err != nil {
+		if strings.Contains(addr, ":") && !strings.HasPrefix(addr, "[") {
+			return "", 0, fmt.Errorf("invalid host:port %q", addr)
+		}
 		return addr, 587, nil
 	}
+	return validateSplitHostPort(host, portStr, addr)
+}
+
+func validateSplitHostPort(host, portStr, raw string) (string, int, error) {
+	if strings.TrimSpace(host) == "" || strings.HasPrefix(host, "-") {
+		return "", 0, fmt.Errorf("invalid host in %q", raw)
+	}
 	port, err := strconv.Atoi(portStr)
-	if err != nil {
-		return "", 0, fmt.Errorf("invalid port in %q", addr)
+	if err != nil || port < 1 || port > 65535 {
+		return "", 0, fmt.Errorf("invalid port in %q", raw)
 	}
 	return host, port, nil
 }
 
 func deleteDomainGateway(c *cmdContext, domain string) {
-	if res, err := c.dir.DeleteSMTPGateway(domain); err != nil || !res {
+	res, err := c.dir.DeleteSMTPGateway(domain)
+	if err != nil {
 		log.Fatalf("hermex-admin: set-domain-gateway: %v", err)
+	}
+	if !res {
+		log.Fatalf("hermex-admin: set-domain-gateway: no gateway configured for domain %s", domain)
 	}
 	outf("gateway removed for domain %s\n", domain)
 }
 
+func printGatewaySummary(label string, gw directory.SMTPGateway, found bool) {
+	if !found {
+		outf("no gateway configured for %s\n", label)
+		return
+	}
+	passState := "unset"
+	if gw.Password != "" {
+		passState = "set"
+	}
+	outf("gateway for %s: host=%s:%d enabled=%t encryption=%s user=%q password=%s\n",
+		label, gw.Host, gw.Port, gw.Enabled, gw.Encryption, gw.Username, passState)
+}
+
 func runSetDomainGateway(c *cmdContext) {
 	domain := c.args[1]
+	if err := requireDomain(c.dir, domain); err != nil {
+		log.Fatalf("hermex-admin: set-domain-gateway: %v", err)
+	}
+	stored, found, sErr := c.dir.GetSMTPGateway(domain)
+	if sErr != nil {
+		log.Fatalf("hermex-admin: set-domain-gateway: %v", sErr)
+	}
 	if len(c.args) == 2 {
+		printGatewaySummary("domain "+domain, stored, found)
+		return
+	}
+	arg2 := c.args[2]
+	if arg2 == "off" || arg2 == "none" {
+		if len(c.args) > 3 {
+			log.Fatalf("hermex-admin: set-domain-gateway: unexpected option %q after %s", c.args[3], arg2)
+		}
 		deleteDomainGateway(c, domain)
 		return
 	}
-	gw := directory.SMTPGateway{Enabled: true, Encryption: directory.GatewaySTARTTLS, Port: 587}
-	if stored, found, sErr := c.dir.GetSMTPGateway(domain); sErr == nil && found {
-		gw.Password = stored.Password
-	}
-	if parseGatewayFlags(c.args[2:], &gw) {
-		deleteDomainGateway(c, domain)
-		return
-	}
-	host, port, err := parseHostPort(c.args[2])
+	gw, remove, err := applyGatewayUpdateArgs(stored, found, c.args[2:])
 	if err != nil {
 		log.Fatalf("hermex-admin: set-domain-gateway: %v", err)
 	}
-	gw.Host, gw.Port = host, port
+	if remove {
+		deleteDomainGateway(c, domain)
+		return
+	}
 	if err := c.dir.SetSMTPGateway(domain, gw); err != nil {
 		log.Fatalf("hermex-admin: set-domain-gateway: %v", err)
 	}
-	outf("gateway for domain %s configured to %s:%d\n", domain, gw.Host, gw.Port)
+	outf("gateway for domain %s configured to %s:%d (enabled=%t)\n", domain, gw.Host, gw.Port, gw.Enabled)
+}
+
+func applyGatewayUpdateArgs(stored directory.SMTPGateway, found bool, args []string) (directory.SMTPGateway, bool, error) {
+	gw := directory.SMTPGateway{Enabled: true, Encryption: directory.GatewaySTARTTLS, Port: 587}
+	if found {
+		gw = stored
+	}
+	if strings.HasPrefix(args[0], "--") {
+		remove, err := parseGatewayOptions(args, &gw)
+		if err != nil {
+			return gw, false, err
+		}
+		if remove {
+			return gw, true, nil
+		}
+		if !found {
+			return gw, false, fmt.Errorf("host:port is required when configuring a new gateway")
+		}
+		return gw, false, nil
+	}
+	host, port, err := parseHostPort(args[0])
+	if err != nil {
+		return gw, false, err
+	}
+	gw.Host, gw.Port = host, port
+	remove, err := parseGatewayOptions(args[1:], &gw)
+	return gw, remove, err
 }
 
 func domainMTATSEnabled(dir *directory.SQLDirectory, domain string) bool {
@@ -531,6 +706,9 @@ func domainMTATSEnabled(dir *directory.SQLDirectory, domain string) bool {
 
 func runCheckDNS(c *cmdContext) {
 	domain := c.args[1]
+	if err := requireDomain(c.dir, domain); err != nil {
+		log.Fatalf("hermex-admin: check-dns: %v", err)
+	}
 	keyInfo, ok, err := c.dir.GetDKIMKeyInfo(domain)
 	selector := ""
 	if err == nil && ok {
@@ -553,8 +731,7 @@ func runCheckDNS(c *cmdContext) {
 	}
 }
 
-func parseBrandingArgs(args []string) directory.DomainBranding {
-	b := directory.DomainBranding{}
+func parseBrandingOptions(args []string, b *directory.DomainBranding) error {
 	for idx := range args {
 		a := args[idx]
 		switch {
@@ -566,14 +743,33 @@ func parseBrandingArgs(args []string) directory.DomainBranding {
 			b.PrimaryColor = strings.TrimPrefix(a, "--color=")
 		case strings.HasPrefix(a, "--footer="):
 			b.FooterText = strings.TrimPrefix(a, "--footer=")
+		default:
+			return fmt.Errorf("unknown option %q", a)
 		}
 	}
-	return b
+	return nil
 }
 
 func runSetDomainBranding(c *cmdContext) {
 	domain := c.args[1]
-	b := parseBrandingArgs(c.args[2:])
+	if err := requireDomain(c.dir, domain); err != nil {
+		log.Fatalf("hermex-admin: set-domain-branding: %v", err)
+	}
+	b, found, err := c.dir.GetDomainBranding(domain)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-domain-branding: %v", err)
+	}
+	if len(c.args) == 2 {
+		if !found {
+			outf("no branding configured for domain %s\n", domain)
+			return
+		}
+		outf("branding for %s: name=%q logo=%q color=%q footer=%q\n", domain, b.AppName, b.LogoURL, b.PrimaryColor, b.FooterText)
+		return
+	}
+	if err := parseBrandingOptions(c.args[2:], &b); err != nil {
+		log.Fatalf("hermex-admin: set-domain-branding: %v", err)
+	}
 	if err := c.dir.SetDomainBranding(domain, b); err != nil {
 		log.Fatalf("hermex-admin: set-domain-branding: %v", err)
 	}
@@ -582,6 +778,9 @@ func runSetDomainBranding(c *cmdContext) {
 
 func runSetDomainSenderName(c *cmdContext) {
 	domain := c.args[1]
+	if err := requireDomain(c.dir, domain); err != nil {
+		log.Fatalf("hermex-admin: set-domain-sendername: %v", err)
+	}
 	internalFmt, externalFmt := "", ""
 	if len(c.args) > 2 {
 		internalFmt = c.args[2]
@@ -595,51 +794,51 @@ func runSetDomainSenderName(c *cmdContext) {
 	outf("sender name format for domain %s updated\n", domain)
 }
 
-func parseDefaultsArgs(args []string) directory.CreateDefaults {
-	cd := directory.CreateDefaults{}
+func parseDefaultsOptions(args []string, cd *directory.CreateDefaults) error {
 	for idx := range args {
-		parseDomainDefaultArg(args[idx], &cd.User)
+		if err := parseDomainDefaultArg(args[idx], &cd.User); err != nil {
+			return err
+		}
 	}
-	return cd
+	return nil
 }
 
-func parseDomainDefaultArg(arg string, u *directory.UserCreateDefaults) {
-	if handled := parseDomainDefaultQuotaLang(arg, u); handled {
-		return
+func parseDomainDefaultArg(arg string, u *directory.UserCreateDefaults) error {
+	handled, err := parseDomainDefaultQuotaLang(arg, u)
+	if err != nil || handled {
+		return err
 	}
-	if err := parseGlobalDefaultBoolFlag(arg, u); err != nil {
-		log.Fatalf("hermex-admin: set-domain-defaults: %v", err)
-	}
+	return parseGlobalDefaultBoolFlag(arg, u)
 }
 
-func parseDomainDefaultQuotaLang(arg string, u *directory.UserCreateDefaults) bool {
-	switch {
-	case strings.HasPrefix(arg, "--quota="):
-		if n, err := strconv.ParseInt(strings.TrimPrefix(arg, "--quota="), 10, 64); err == nil {
-			u.SendKB = &n
-		}
-	case strings.HasPrefix(arg, "--storage-mb="):
-		if n, err := strconv.ParseInt(strings.TrimPrefix(arg, "--storage-mb="), 10, 64); err == nil {
-			kb := n * 1024
-			u.StorageKB = &kb
-		}
-	case strings.HasPrefix(arg, "--receive-mb="):
-		if n, err := strconv.ParseInt(strings.TrimPrefix(arg, "--receive-mb="), 10, 64); err == nil {
-			kb := n * 1024
-			u.ReceiveKB = &kb
-		}
-	case strings.HasPrefix(arg, "--send-mb="):
-		if n, err := strconv.ParseInt(strings.TrimPrefix(arg, "--send-mb="), 10, 64); err == nil {
-			kb := n * 1024
-			u.SendKB = &kb
-		}
-	case strings.HasPrefix(arg, "--lang="):
-		l := strings.TrimPrefix(arg, "--lang=")
-		u.Lang = &l
-	default:
-		return false
+func parseDomainDefaultQuotaLang(arg string, u *directory.UserCreateDefaults) (bool, error) {
+	quotas := []struct {
+		prefix string
+		target **int64
+	}{
+		{"--quota=", &u.StorageKB},
+		{"--storage-mb=", &u.StorageKB},
+		{"--receive-quota=", &u.ReceiveKB},
+		{"--receive-mb=", &u.ReceiveKB},
+		{"--send-quota=", &u.SendKB},
+		{"--send-mb=", &u.SendKB},
 	}
-	return true
+	for idx := range quotas {
+		if val, ok := strings.CutPrefix(arg, quotas[idx].prefix); ok {
+			n, err := strconv.ParseInt(val, 10, 64)
+			if err != nil || n < 0 {
+				return true, fmt.Errorf("invalid quota %q", val)
+			}
+			kb := n * 1024
+			*quotas[idx].target = &kb
+			return true, nil
+		}
+	}
+	if val, ok := strings.CutPrefix(arg, "--lang="); ok {
+		u.Lang = &val
+		return true, nil
+	}
+	return false, nil
 }
 
 func runSetDomainDefaults(c *cmdContext) {
@@ -648,7 +847,25 @@ func runSetDomainDefaults(c *cmdContext) {
 	if err != nil {
 		log.Fatalf("hermex-admin: set-domain-defaults: %v", err)
 	}
-	cd := parseDefaultsArgs(c.args[2:])
+	cd, found, err := c.dir.GetCreateDefaults(domID)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-domain-defaults: %v", err)
+	}
+	if len(c.args) == 2 {
+		if !found {
+			outf("no domain creation defaults configured for %s\n", domain)
+			return
+		}
+		raw, mErr := json.MarshalIndent(cd, "", "  ")
+		if mErr != nil {
+			log.Fatalf("hermex-admin: set-domain-defaults: %v", mErr)
+		}
+		outln(string(raw))
+		return
+	}
+	if err := parseDefaultsOptions(c.args[2:], &cd); err != nil {
+		log.Fatalf("hermex-admin: set-domain-defaults: %v", err)
+	}
 	if err := c.dir.SetCreateDefaults(domID, cd); err != nil {
 		log.Fatalf("hermex-admin: set-domain-defaults: %v", err)
 	}
@@ -657,29 +874,51 @@ func runSetDomainDefaults(c *cmdContext) {
 
 func runSetDomainSyncPolicy(c *cmdContext) {
 	domain := c.args[1]
-	if len(c.args) < 3 {
-		pol, err := c.dir.GetDomainSyncPolicy(domain)
-		if err != nil {
-			log.Fatalf("hermex-admin: set-domain-syncpolicy: %v", err)
-		}
-		raw, err := json.MarshalIndent(pol, "", "  ")
-		if err != nil {
-			log.Fatalf("hermex-admin: set-domain-syncpolicy: %v", err)
-		}
-		outln(string(raw))
-		return
-	}
-	var p easpolicy.Policy
-	if err := json.Unmarshal([]byte(c.args[2]), &p); err != nil {
-		log.Fatalf("hermex-admin: set-domain-syncpolicy: invalid JSON: %v", err)
-	}
-	if err := p.Validate(); err != nil {
-		log.Fatalf("hermex-admin: set-domain-syncpolicy: invalid policy: %v", err)
-	}
-	if res, err := c.dir.SetDomainSyncPolicy(domain, p); err != nil || !res {
+	if err := requireDomain(c.dir, domain); err != nil {
 		log.Fatalf("hermex-admin: set-domain-syncpolicy: %v", err)
 	}
+	if len(c.args) < 3 {
+		printDomainSyncPolicy(c.dir, domain)
+		return
+	}
+	p, err := parseSyncPolicyArg(c.args[2])
+	if err != nil {
+		log.Fatalf("hermex-admin: set-domain-syncpolicy: %v", err)
+	}
+	res, err := c.dir.SetDomainSyncPolicy(domain, p)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-domain-syncpolicy: %v", err)
+	}
+	if !res {
+		log.Fatalf("hermex-admin: set-domain-syncpolicy: domain %q not found", domain)
+	}
 	outf("sync policy for domain %s updated\n", domain)
+}
+
+func printDomainSyncPolicy(dir *directory.SQLDirectory, domain string) {
+	pol, err := dir.GetDomainSyncPolicy(domain)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-domain-syncpolicy: %v", err)
+	}
+	raw, err := json.MarshalIndent(pol, "", "  ")
+	if err != nil {
+		log.Fatalf("hermex-admin: set-domain-syncpolicy: %v", err)
+	}
+	outln(string(raw))
+}
+
+func parseSyncPolicyArg(raw string) (easpolicy.Policy, error) {
+	var p easpolicy.Policy
+	if raw == "none" || raw == "clear" {
+		return p, nil
+	}
+	if err := json.Unmarshal([]byte(raw), &p); err != nil {
+		return p, fmt.Errorf("invalid JSON: %w", err)
+	}
+	if err := p.Validate(); err != nil {
+		return p, fmt.Errorf("invalid policy: %w", err)
+	}
+	return p, nil
 }
 
 func runDeleteDomainDefaults(c *cmdContext) {
@@ -695,7 +934,11 @@ func runDeleteDomainDefaults(c *cmdContext) {
 }
 
 func runListDKIM(c *cmdContext) {
-	keys, err := c.dir.ListDKIMKeys(c.args[1])
+	domain := c.args[1]
+	if err := requireDomain(c.dir, domain); err != nil {
+		log.Fatalf("hermex-admin: list-dkim: %v", err)
+	}
+	keys, err := c.dir.ListDKIMKeys(domain)
 	if err != nil {
 		log.Fatalf("hermex-admin: list-dkim: %v", err)
 	}
@@ -712,6 +955,9 @@ func runListDKIM(c *cmdContext) {
 
 func runSetDomainSpamThreshold(c *cmdContext) {
 	domain := c.args[1]
+	if err := requireDomain(c.dir, domain); err != nil {
+		log.Fatalf("hermex-admin: set-domain-spam-threshold: %v", err)
+	}
 	if len(c.args) < 3 {
 		th, err := c.dir.GetDomainSpamThreshold(domain)
 		if err != nil {
@@ -740,6 +986,9 @@ func runSetDomainSpamThreshold(c *cmdContext) {
 
 func runActivateDKIM(c *cmdContext) {
 	domain, selector := c.args[1], c.args[2]
+	if err := requireDomain(c.dir, domain); err != nil {
+		log.Fatalf("hermex-admin: activate-dkim: %v", err)
+	}
 	if err := c.dir.SetActiveDKIMKey(domain, selector); err != nil {
 		log.Fatalf("hermex-admin: activate-dkim: %v", err)
 	}
@@ -748,6 +997,9 @@ func runActivateDKIM(c *cmdContext) {
 
 func runDeleteDKIM(c *cmdContext) {
 	domain := c.args[1]
+	if err := requireDomain(c.dir, domain); err != nil {
+		log.Fatalf("hermex-admin: delete-dkim: %v", err)
+	}
 	if len(c.args) == 3 {
 		selector := c.args[2]
 		if err := c.dir.DeleteDKIMKeySelector(domain, selector); err != nil {

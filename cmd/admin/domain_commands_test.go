@@ -80,21 +80,73 @@ func TestParseHostPort(t *testing.T) {
 }
 
 func TestParseBrandingArgs(t *testing.T) {
-	args := []string{"--name=Acme Mail", "--logo=https://example.com/logo.png", "--color=#0055ff"}
-	b := parseBrandingArgs(args)
-	if b.AppName != "Acme Mail" || b.LogoURL != "https://example.com/logo.png" || b.PrimaryColor != "#0055ff" {
-		t.Errorf("parseBrandingArgs = %+v", b)
+	args := []string{"--name=Acme Mail", "--logo=https://example.com/logo.png", "--color=#0055ff", "--footer=Acme"}
+	var b directory.DomainBranding
+	if err := parseBrandingOptions(args, &b); err != nil {
+		t.Fatalf("parseBrandingOptions failed: %v", err)
+	}
+	if b.AppName != "Acme Mail" || b.LogoURL != "https://example.com/logo.png" || b.PrimaryColor != "#0055ff" || b.FooterText != "Acme" {
+		t.Errorf("parseBrandingOptions = %+v", b)
+	}
+	if err := parseBrandingOptions([]string{"--unknown=x"}, &b); err == nil {
+		t.Error("parseBrandingOptions should fail on unknown option")
 	}
 }
 
 func TestParseDefaultsArgs(t *testing.T) {
-	args := []string{"--quota=1048576", "--lang=tr"}
-	cd := parseDefaultsArgs(args)
-	if cd.User.SendKB == nil || *cd.User.SendKB != 1048576 {
-		t.Errorf("SendKB = %v, want 1048576", cd.User.SendKB)
+	var cd directory.CreateDefaults
+	args := []string{"--quota=1024", "--lang=tr"}
+	if err := parseDefaultsOptions(args, &cd); err != nil {
+		t.Fatalf("parseDefaultsOptions failed: %v", err)
+	}
+	if cd.User.StorageKB == nil || *cd.User.StorageKB != 1024*1024 {
+		t.Errorf("StorageKB = %v, want %d", cd.User.StorageKB, 1024*1024)
 	}
 	if cd.User.Lang == nil || *cd.User.Lang != "tr" {
 		t.Errorf("Lang = %v, want tr", cd.User.Lang)
+	}
+}
+
+func TestParseDefaultsArgsRejectsInvalid(t *testing.T) {
+	for _, bad := range [][]string{{"--storage-mb=-1"}, {"--quota=abc"}, {"--bogus=1"}} {
+		var cd directory.CreateDefaults
+		if err := parseDefaultsOptions(bad, &cd); err == nil {
+			t.Errorf("parseDefaultsOptions(%v) succeeded with %+v, want error", bad, cd)
+		}
+	}
+}
+
+func TestParseDomainUpdateStrictValidation(t *testing.T) {
+	opts, err := parseDomainUpdateArgs([]string{"--plus-addressing=true", "--mta-sts=no"})
+	if err != nil {
+		t.Fatalf("parseDomainUpdateArgs failed: %v", err)
+	}
+	if opts.plusAddressing == nil || !*opts.plusAddressing {
+		t.Errorf("plusAddressing = %v, want true", opts.plusAddressing)
+	}
+	if opts.mtaSTS == nil || *opts.mtaSTS {
+		t.Errorf("mtaSTS = %v, want false", opts.mtaSTS)
+	}
+	for _, bad := range [][]string{{"--status=bogus"}, {"--plus-addressing=maybe"}, {"--mta-sts=yep"}, {"--max-users=-1"}} {
+		if got, bErr := parseDomainUpdateArgs(bad); bErr == nil {
+			t.Errorf("parseDomainUpdateArgs(%v) = %+v, want error", bad, got)
+		}
+	}
+}
+
+func TestParseHostPortAndGatewayStrict(t *testing.T) {
+	for _, bad := range []string{"", "--disable", "mail.example.com:99999", "mail.example.com:0", ":587"} {
+		if h, p, err := parseHostPort(bad); err == nil {
+			t.Errorf("parseHostPort(%q) = (%q, %d), want error", bad, h, p)
+		}
+	}
+	stored := directory.SMTPGateway{Enabled: true, Host: "smtp.example.com", Port: 587, Username: "u", Password: "secret"}
+	gw, remove, err := applyGatewayUpdateArgs(stored, true, []string{"--disable"})
+	if err != nil || remove || gw.Enabled || gw.Host != "smtp.example.com" || gw.Password != "secret" {
+		t.Fatalf("flag-only gateway update = (%+v, remove=%t, err=%v)", gw, remove, err)
+	}
+	if gwBad, remBad, bErr := applyGatewayUpdateArgs(directory.SMTPGateway{}, false, []string{"--disable"}); bErr == nil {
+		t.Errorf("flag-only gateway update without existing gateway succeeded with (%+v, %t), want error", gwBad, remBad)
 	}
 }
 
@@ -118,16 +170,19 @@ func TestApplyDomainUpdateOpts(t *testing.T) {
 func TestParseGatewayFlags(t *testing.T) {
 	var gw directory.SMTPGateway
 	args := []string{"--user=postmaster", "--password=secret", "--encryption=tls"}
-	remove := parseGatewayFlags(args, &gw)
-	if remove {
-		t.Error("parseGatewayFlags wanted false for delete")
+	remove, err := parseGatewayOptions(args, &gw)
+	if err != nil || remove {
+		t.Fatalf("parseGatewayOptions = (%t, %v), want (false, nil)", remove, err)
 	}
 	if gw.Username != "postmaster" || gw.Password != "secret" || gw.Encryption != "tls" {
 		t.Errorf("gw = %+v", gw)
 	}
 
 	delArgs := []string{"--delete"}
-	if !parseGatewayFlags(delArgs, &gw) {
-		t.Error("parseGatewayFlags wanted true for delete")
+	if rem, dErr := parseGatewayOptions(delArgs, &gw); dErr != nil || !rem {
+		t.Errorf("parseGatewayOptions delete = (%t, %v), want (true, nil)", rem, dErr)
+	}
+	if remBad, uErr := parseGatewayOptions([]string{"--bogus=1"}, &gw); uErr == nil {
+		t.Errorf("parseGatewayOptions should fail on unknown option, got remove=%t", remBad)
 	}
 }
