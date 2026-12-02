@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1057,12 +1058,7 @@ func callMustFailContaining(t *testing.T, sess *mcp.ClientSession, name string, 
 }
 
 func containsString(items []string, target string) bool {
-	for i := range items {
-		if items[i] == target {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(items, target)
 }
 
 func assertMListEmptySlices(t *testing.T, raw string) {

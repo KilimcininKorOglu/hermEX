@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -125,12 +126,7 @@ func sessionAllows(sess mcpSession, tier accessTier, isWrite bool) bool {
 }
 
 func hasPanelAccessInPerms(perms []directory.Permission) bool {
-	for _, p := range perms {
-		if isPanelPermission(p) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(perms, isPanelPermission)
 }
 
 func extractBearerToken(r *http.Request) (string, bool) {
