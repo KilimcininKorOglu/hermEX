@@ -461,12 +461,33 @@ func verifyQuarantineLogRetentionAndSystemSettings(t *testing.T, env *cliTestEnv
 	}
 }
 
+func assertCLIUserProps(t *testing.T, dir *directory.SQLDirectory, email string, want map[uint32]string) {
+	t.Helper()
+	props, err := dir.GetUserProperties(email)
+	if err != nil {
+		t.Fatalf("GetUserProperties(%s): %v", email, err)
+	}
+	for tag, val := range want {
+		if props[tag] != val {
+			t.Fatalf("%s property %#x = %q, want %q (all=%v)", email, tag, props[tag], val, props)
+		}
+	}
+}
+
 func TestCLIIntegrationPublicFolderTokensAndMailq(t *testing.T) {
 	env := newCLITestEnv(t)
 	env.capture(runCreateDomain, "create-domain", "clitest.test")
+	env.capture(runUpdateDomain, "update-domain", "clitest.test", "--title=CLICorp")
 	env.capture(runCreateDomain, "create-domain", "other.test")
-	env.capture(runCreateUser, "create-user", "alice@clitest.test", "StrongPass!1")
-	env.capture(runCreateUser, "create-user", "bob@other.test", "StrongPass!1")
+	env.capture(runCreateUser, "create-user", "alice@clitest.test", "StrongPass!1", "--givenname=Alice", "--surname=Kaya")
+	env.capture(runCreateUser, "create-user", "bob@other.test", "StrongPass!1", "--name=Bob")
+
+	assertCLIUserProps(t, env.dir, "alice@clitest.test", map[uint32]string{
+		directory.PropDisplayName: "Alice Kaya",
+		directory.PropGivenName:   "Alice",
+		directory.PropSurname:     "Kaya",
+		directory.PropCompanyName: "CLICorp",
+	})
 
 	if ch, err := resolvePublicFolderGrantee(env.dir, "clitest.test", "alice@clitest.test", mapi.RightsEditor); err != nil || ch.Username != "alice@clitest.test" {
 		t.Fatalf("same-domain grantee failed: %+v, err=%v", ch, err)

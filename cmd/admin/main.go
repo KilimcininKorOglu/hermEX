@@ -70,9 +70,9 @@ var commands = []command{
 	{name: "ensure-schema", note: "apply pending directory migrations; every daemon does this at startup too",
 		run: func(*cmdContext) { outln("schema ensured") }},
 	{name: "create-domain", args: "<domainname> [--max-users=N]", minArgs: 2, maxArgs: 3, run: runCreateDomain},
-	{name: "create-user", args: "<email> <password> [options]...",
-		note:    "create a user or shared mailbox: --shared, --status, --name, --lang, --timezone",
-		minArgs: 3, maxArgs: 0, run: runCreateUser},
+	{name: "create-user", args: "<email> <password> <--name|--givenname+--surname> [options]...",
+		note:    "create a user or shared mailbox: --name=N or --givenname=G --surname=S required; --shared, --status, --lang, --timezone",
+		minArgs: 4, maxArgs: 0, run: runCreateUser},
 	{name: "create-alias", args: "<alias-address> <user-email>", minArgs: 3, maxArgs: 3, run: runCreateAlias},
 	{name: "provision-mailboxes", note: "create the mailbox of every account that has none on disk; existing mailboxes are not touched",
 		run: runProvisionMailboxes},
@@ -288,12 +288,20 @@ func runCreateDomain(c *cmdContext) {
 
 func runCreateUser(c *cmdContext) {
 	email, password := c.args[1], c.args[2]
-	if _, err := parseUserUpdateOptions(c.args[3:]); err != nil {
+	opts, err := parseUserUpdateOptions(c.args[3:])
+	if err != nil {
+		log.Fatalf("hermex-admin: create-user: %v", err)
+	}
+	props, err := validateCreateUserContact(opts)
+	if err != nil {
 		log.Fatalf("hermex-admin: create-user: %v", err)
 	}
 	maildir := c.cfg.MaildirFor(email)
 	if _, err := c.dir.CreateUser(email, password, maildir); err != nil {
 		log.Fatalf("hermex-admin: %v", err)
+	}
+	if ok, perr := c.dir.SetUserProperties(email, props); perr != nil || !ok {
+		log.Fatalf("hermex-admin: create-user profile: updated=%t err=%v", ok, perr)
 	}
 	applyCreateUserDefaults(c.dir, email, maildir)
 	applyCreateUserOptions(c.dir, email, c.args[3:])

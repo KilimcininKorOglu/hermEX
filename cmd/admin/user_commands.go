@@ -365,6 +365,8 @@ func runDeleteUser(c *cmdContext) {
 
 type userUpdateOpts struct {
 	displayName *string
+	givenName   *string
+	surname     *string
 	status      *int
 	lang        *string
 	timezone    *string
@@ -391,14 +393,33 @@ func parseOnOffFlag(val string) (*bool, error) {
 	}
 }
 
+func parseUserNameFlag(arg string, opts *userUpdateOpts) bool {
+	nameFlags := []struct {
+		prefix string
+		target **string
+	}{
+		{"--name=", &opts.displayName},
+		{"--givenname=", &opts.givenName},
+		{"--first-name=", &opts.givenName},
+		{"--surname=", &opts.surname},
+		{"--last-name=", &opts.surname},
+	}
+	for i := range nameFlags {
+		if val, ok := strings.CutPrefix(arg, nameFlags[i].prefix); ok {
+			*nameFlags[i].target = &val
+			return true
+		}
+	}
+	return false
+}
+
 func parseUserFlag(arg string, opts *userUpdateOpts) error {
 	if arg == "--shared" {
 		st := directory.UserStatusShared
 		opts.status = &st
 		return nil
 	}
-	if val, ok := strings.CutPrefix(arg, "--name="); ok {
-		opts.displayName = &val
+	if parseUserNameFlag(arg, opts) {
 		return nil
 	}
 	if val, ok := strings.CutPrefix(arg, "--status="); ok {
@@ -479,11 +500,41 @@ func parseUserUpdateOptions(args []string) (userUpdateOpts, error) {
 	return opts, nil
 }
 
-func applyUserUpdate(dir *directory.SQLDirectory, email string, opts userUpdateOpts) error {
+func derefStr(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+func validateCreateUserContact(opts userUpdateOpts) (map[uint32]string, error) {
+	return directory.InitialContactProps(
+		derefStr(opts.displayName),
+		derefStr(opts.givenName),
+		derefStr(opts.surname),
+		"",
+	)
+}
+
+func userUpdateContactProps(opts userUpdateOpts) map[uint32]string {
+	props := map[uint32]string{}
 	if opts.displayName != nil {
-		updated, err := dir.SetUserProperties(email, map[uint32]string{uint32(mapi.PrDisplayName): *opts.displayName})
+		props[directory.PropDisplayName] = *opts.displayName
+	}
+	if opts.givenName != nil {
+		props[directory.PropGivenName] = *opts.givenName
+	}
+	if opts.surname != nil {
+		props[directory.PropSurname] = *opts.surname
+	}
+	return props
+}
+
+func applyUserUpdate(dir *directory.SQLDirectory, email string, opts userUpdateOpts) error {
+	if props := userUpdateContactProps(opts); len(props) > 0 {
+		updated, err := dir.SetUserProperties(email, props)
 		if err != nil {
-			return fmt.Errorf("update display name: %w", err)
+			return fmt.Errorf("update profile properties: %w", err)
 		}
 		if !updated {
 			return fmt.Errorf("user %q not found", email)
@@ -510,8 +561,12 @@ func applyUserUpdate(dir *directory.SQLDirectory, email string, opts userUpdateO
 	return nil
 }
 
+func (o userUpdateOpts) hasContactFields() bool {
+	return o.displayName != nil || o.givenName != nil || o.surname != nil
+}
+
 func (o userUpdateOpts) hasAny() bool {
-	return o.displayName != nil || o.hasDirectoryFields()
+	return o.hasContactFields() || o.hasDirectoryFields()
 }
 
 func (o userUpdateOpts) hasDirectoryFields() bool {

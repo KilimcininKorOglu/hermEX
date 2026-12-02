@@ -662,7 +662,7 @@ setup_mail() {
 	admin="postmaster@${domain}"
 	password="$(openssl rand -base64 18)"
 	admin_cli create-domain "$domain" >/dev/null
-	admin_cli create-user "$admin" "$password" >/dev/null
+	admin_cli create-user "$admin" "$password" --name="Postmaster" >/dev/null
 	admin_cli grant-admin "$admin" system >/dev/null
 	admin_cli set-av-scan "$domain" on >/dev/null
 	admin_cli generate-dkim "$domain" >/dev/null

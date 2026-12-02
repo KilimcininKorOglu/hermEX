@@ -3,6 +3,7 @@ package main
 import (
 	"testing"
 
+	"hermex/internal/directory"
 	"hermex/internal/objectstore"
 )
 
@@ -197,5 +198,49 @@ func TestApplyQuotaArgsCombined(t *testing.T) {
 	}
 	if err := applyQuotaArgs([]string{"1G", "bogus"}, &q); err == nil {
 		t.Error("applyQuotaArgs should reject trailing positional arg")
+	}
+}
+
+func TestParseUserGivenSurnameOptions(t *testing.T) {
+	for _, args := range [][]string{
+		{"--givenname=Alice", "--surname=Kaya"},
+		{"--first-name=Alice", "--last-name=Kaya"},
+	} {
+		opts, err := parseUserUpdateOptions(args)
+		if err != nil {
+			t.Fatalf("parseUserUpdateOptions(%v) failed: %v", args, err)
+		}
+		if opts.givenName == nil || *opts.givenName != "Alice" || opts.surname == nil || *opts.surname != "Kaya" {
+			t.Errorf("parseUserUpdateOptions(%v) = (%v, %v), want Alice Kaya", args, opts.givenName, opts.surname)
+		}
+		if !opts.hasAny() {
+			t.Errorf("parseUserUpdateOptions(%v) hasAny = false", args)
+		}
+	}
+}
+
+func TestValidateCreateUserContact(t *testing.T) {
+	for _, bad := range [][]string{nil, {"--givenname=Alice"}, {"--surname=Kaya"}} {
+		opts, err := parseUserUpdateOptions(bad)
+		if err != nil {
+			t.Fatalf("parseUserUpdateOptions(%v): %v", bad, err)
+		}
+		if props, cErr := validateCreateUserContact(opts); cErr == nil {
+			t.Errorf("validateCreateUserContact(%v) = %v, want error", bad, props)
+		}
+	}
+
+	opts, err := parseUserUpdateOptions([]string{"--givenname=Alice", "--surname=Kaya"})
+	if err != nil {
+		t.Fatalf("parseUserUpdateOptions: %v", err)
+	}
+	props, err := validateCreateUserContact(opts)
+	if err != nil {
+		t.Fatalf("validateCreateUserContact failed: %v", err)
+	}
+	if props[directory.PropDisplayName] != "Alice Kaya" ||
+		props[directory.PropGivenName] != "Alice" ||
+		props[directory.PropSurname] != "Kaya" {
+		t.Fatalf("unexpected props: %v", props)
 	}
 }
