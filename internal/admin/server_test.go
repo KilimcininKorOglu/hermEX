@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"hermex/internal/activesync"
@@ -168,6 +169,11 @@ type fakeDir struct {
 	moderationItems               []directory.ModerationRecord
 	moderationSettings            directory.ModerationSettings
 	moderationSettingsFound       bool
+	journalRules                  []directory.JournalRule
+	nextJournalRuleID             int64
+	litigationHolds               []directory.LitigationHold
+	nextLitigationHoldID          int64
+	heldMailboxes                 map[string]bool
 	upsertedUsers                 []string
 	upsertedContacts              []string
 	deletedContacts               []string
@@ -378,6 +384,9 @@ func (f *fakeDir) CreateDomain(name, homedir string) (int64, error) {
 
 func (f *fakeDir) PurgeDomain(domainID int64, deleteFiles bool) (bool, error) {
 	f.purgedDomain, f.purgeFiles = domainID, deleteFiles
+	if f.hasActiveHoldForDomain(domainID) {
+		return false, directory.ErrLitigationHoldActive
+	}
 	return !f.purgeDomainMissing, f.purgeErr
 }
 func (f *fakeDir) GetDomain(id int64) (directory.DomainDetail, bool, error) {
@@ -475,6 +484,9 @@ func (f *fakeDir) UpdateOrg(id int64, name, description string) (bool, error) {
 func (f *fakeDir) DeleteOrg(id int64) (bool, error) {
 	if id == 0 {
 		return false, errors.New("cannot delete the reserved organizationless id 0")
+	}
+	if f.hasActiveHoldForOrg(id) {
+		return false, directory.ErrLitigationHoldActive
 	}
 	if _, ok := f.orgs[id]; !ok {
 		return false, nil
@@ -1109,6 +1121,13 @@ func (f *fakeDir) DeleteUser(username string, deleteFiles bool) (bool, error) {
 	if f.createErr != nil {
 		return false, f.createErr
 	}
+	held, err := f.IsMailboxUnderLitigationHold(username, time.Now())
+	if err != nil {
+		return false, err
+	}
+	if held {
+		return false, directory.ErrLitigationHoldActive
+	}
 	f.deletedUser, f.deleteFiles = username, deleteFiles
 	return !f.deleteMissing, nil
 }
@@ -1418,6 +1437,280 @@ func (f *fakeDir) SetModerationSettings(s directory.ModerationSettings) error {
 	return nil
 }
 
+func (f *fakeDir) ListJournalRules() ([]directory.JournalRule, error) {
+	if err := f.readErrs["ListJournalRules"]; err != nil {
+		return nil, err
+	}
+	return append([]directory.JournalRule(nil), f.journalRules...), nil
+}
+
+func (f *fakeDir) ListJournalRulesForScopes(all bool, orgIDs, domainIDs []int64) ([]directory.JournalRule, error) {
+	if err := f.readErrs["ListJournalRules"]; err != nil {
+		return nil, err
+	}
+	if all {
+		return append([]directory.JournalRule(nil), f.journalRules...), nil
+	}
+	var out []directory.JournalRule
+	for i := range f.journalRules {
+		r := f.journalRules[i]
+		if (r.ScopeType == directory.RuleScopeOrg && slices.Contains(orgIDs, r.ScopeID)) ||
+			(r.ScopeType == directory.RuleScopeDomain && slices.Contains(domainIDs, r.ScopeID)) {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) GetJournalRule(id int64) (directory.JournalRule, bool, error) {
+	if err := f.readErrs["GetJournalRule"]; err != nil {
+		return directory.JournalRule{}, false, err
+	}
+	for i := range f.journalRules {
+		if f.journalRules[i].ID == id {
+			return f.journalRules[i], true, nil
+		}
+	}
+	return directory.JournalRule{}, false, nil
+}
+
+func (f *fakeDir) CreateJournalRule(r directory.JournalRule) (int64, error) {
+	if f.createErr != nil {
+		return 0, f.createErr
+	}
+	if err := directory.ValidateJournalRule(r); err != nil {
+		return 0, err
+	}
+	r = directory.NormalizeJournalRule(r)
+	f.nextJournalRuleID++
+	r.ID = f.nextJournalRuleID
+	f.journalRules = append(f.journalRules, r)
+	return r.ID, nil
+}
+
+func (f *fakeDir) UpdateJournalRule(r directory.JournalRule) (bool, error) {
+	if f.createErr != nil {
+		return false, f.createErr
+	}
+	if err := directory.ValidateJournalRule(r); err != nil {
+		return false, err
+	}
+	r = directory.NormalizeJournalRule(r)
+	for i := range f.journalRules {
+		if f.journalRules[i].ID == r.ID {
+			r.CreatedAt = f.journalRules[i].CreatedAt
+			f.journalRules[i] = r
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) DeleteJournalRule(id int64) (bool, error) {
+	for i := range f.journalRules {
+		if f.journalRules[i].ID == id {
+			f.journalRules = append(f.journalRules[:i], f.journalRules[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) ListLitigationHolds() ([]directory.LitigationHold, error) {
+	if err := f.readErrs["ListLitigationHolds"]; err != nil {
+		return nil, err
+	}
+	return append([]directory.LitigationHold(nil), f.litigationHolds...), nil
+}
+
+func (f *fakeDir) ListLitigationHoldsForScopes(all bool, orgIDs, domainIDs []int64) ([]directory.LitigationHold, error) {
+	if err := f.readErrs["ListLitigationHolds"]; err != nil {
+		return nil, err
+	}
+	if all {
+		return append([]directory.LitigationHold(nil), f.litigationHolds...), nil
+	}
+	var out []directory.LitigationHold
+	for i := range f.litigationHolds {
+		h := f.litigationHolds[i]
+		if f.holdVisible(h, orgIDs, domainIDs) {
+			out = append(out, h)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) holdVisible(h directory.LitigationHold, orgIDs, domainIDs []int64) bool {
+	switch h.TargetType {
+	case directory.HoldTargetOrg:
+		return slices.Contains(orgIDs, h.TargetID)
+	case directory.HoldTargetDomain:
+		return slices.Contains(domainIDs, h.TargetID)
+	case directory.HoldTargetUser:
+		if u, ok := f.knownUsers[h.TargetLabel]; ok {
+			return slices.Contains(domainIDs, u.DomainID)
+		}
+		return f.userDetail.Username == h.TargetLabel && slices.Contains(domainIDs, f.userDetail.DomainID)
+	default:
+		return false
+	}
+}
+
+func (f *fakeDir) GetLitigationHold(id int64) (directory.LitigationHold, bool, error) {
+	if err := f.readErrs["GetLitigationHold"]; err != nil {
+		return directory.LitigationHold{}, false, err
+	}
+	for i := range f.litigationHolds {
+		if f.litigationHolds[i].ID == id {
+			return f.litigationHolds[i], true, nil
+		}
+	}
+	return directory.LitigationHold{}, false, nil
+}
+
+func (f *fakeDir) GetLitigationHoldByTarget(targetType string, targetID int64) (directory.LitigationHold, bool, error) {
+	for i := range f.litigationHolds {
+		if f.litigationHolds[i].TargetType == targetType && f.litigationHolds[i].TargetID == targetID {
+			return f.litigationHolds[i], true, nil
+		}
+	}
+	return directory.LitigationHold{}, false, nil
+}
+
+func (f *fakeDir) CreateLitigationHold(h directory.LitigationHold) (int64, error) {
+	if f.createErr != nil {
+		return 0, f.createErr
+	}
+	if err := directory.ValidateLitigationHold(h); err != nil {
+		return 0, err
+	}
+	h = directory.NormalizeLitigationHold(h)
+	f.resolveFakeHoldTarget(&h)
+	if _, dup, err := f.GetLitigationHoldByTarget(h.TargetType, h.TargetID); err == nil && dup {
+		return 0, errors.New("directory: litigation hold already exists for target")
+	}
+	f.nextLitigationHoldID++
+	h.ID = f.nextLitigationHoldID
+	f.litigationHolds = append(f.litigationHolds, h)
+	return h.ID, nil
+}
+
+func (f *fakeDir) resolveFakeHoldTarget(h *directory.LitigationHold) {
+	switch h.TargetType {
+	case directory.HoldTargetUser:
+		f.resolveFakeUserHold(h)
+	case directory.HoldTargetDomain:
+		f.resolveFakeDomainHold(h)
+	case directory.HoldTargetOrg:
+		f.resolveFakeOrgHold(h)
+	}
+}
+
+func (f *fakeDir) resolveFakeUserHold(h *directory.LitigationHold) {
+	if u, ok := f.knownUsers[h.TargetLabel]; ok && h.TargetID == 0 {
+		h.TargetID = u.ID
+		h.TargetLabel = u.Username
+	}
+	if h.TargetID == 0 {
+		h.TargetID = 100 + f.nextLitigationHoldID + 1
+	}
+}
+
+func (f *fakeDir) resolveFakeDomainHold(h *directory.LitigationHold) {
+	for i := range f.domains {
+		if f.domains[i].Name == h.TargetLabel || f.domains[i].ID == h.TargetID {
+			h.TargetID = f.domains[i].ID
+			h.TargetLabel = f.domains[i].Name
+			return
+		}
+	}
+}
+
+func (f *fakeDir) resolveFakeOrgHold(h *directory.LitigationHold) {
+	for id, org := range f.orgs {
+		if org.Name == h.TargetLabel || id == h.TargetID {
+			h.TargetID = id
+			h.TargetLabel = org.Name
+			return
+		}
+	}
+}
+
+func (f *fakeDir) UpdateLitigationHold(h directory.LitigationHold) (bool, error) {
+	if f.createErr != nil {
+		return false, f.createErr
+	}
+	for i := range f.litigationHolds {
+		if f.litigationHolds[i].ID == h.ID {
+			f.litigationHolds[i].Enabled = h.Enabled
+			f.litigationHolds[i].Reason = strings.TrimSpace(h.Reason)
+			f.litigationHolds[i].ExpiresAt = h.ExpiresAt
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) DeleteLitigationHold(id int64) (bool, error) {
+	for i := range f.litigationHolds {
+		if f.litigationHolds[i].ID == id {
+			f.litigationHolds = append(f.litigationHolds[:i], f.litigationHolds[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) IsMailboxUnderLitigationHold(addressOrUsername string, now time.Time) (bool, error) {
+	if err := f.readErrs["IsMailboxUnderLitigationHold"]; err != nil {
+		return false, err
+	}
+	low := strings.ToLower(strings.TrimSpace(addressOrUsername))
+	if f.heldMailboxes[low] {
+		return true, nil
+	}
+	for i := range f.litigationHolds {
+		h := f.litigationHolds[i]
+		if !h.IsActive(now) {
+			continue
+		}
+		if h.TargetType == directory.HoldTargetUser && h.TargetLabel == low {
+			return true, nil
+		}
+		if u, ok := f.knownUsers[low]; ok {
+			if h.TargetType == directory.HoldTargetDomain && h.TargetID == u.DomainID {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) hasActiveHoldForDomain(domID int64) bool {
+	now := time.Now()
+	for i := range f.litigationHolds {
+		h := f.litigationHolds[i]
+		if !h.IsActive(now) {
+			continue
+		}
+		if h.TargetType == directory.HoldTargetDomain && h.TargetID == domID {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *fakeDir) hasActiveHoldForOrg(orgID int64) bool {
+	now := time.Now()
+	for i := range f.litigationHolds {
+		h := f.litigationHolds[i]
+		if h.IsActive(now) && h.TargetType == directory.HoldTargetOrg && h.TargetID == orgID {
+			return true
+		}
+	}
+	return false
+}
+
 // fakePaths derives resource paths under a fixed root for the tests.
 type fakePaths struct{ root string }
 
@@ -1490,6 +1783,9 @@ type fakeStore struct {
 	rmPermDir     string
 	rmPermFolder  int64
 	rmPermMember  int64
+
+	heldItems  map[string][]objectstore.HeldItem
+	heldExport map[string]map[int64][]byte
 }
 
 func (f *fakeStore) GetOOFSettings(maildir string) (objectstore.OOFSettings, error) {
@@ -1745,6 +2041,29 @@ func (f *fakeStore) RemoveFolderPermission(maildir string, folderID, memberID in
 	}
 	f.rmPermDir, f.rmPermFolder, f.rmPermMember = maildir, folderID, memberID
 	return nil
+}
+
+func (f *fakeStore) ListHeldItems(maildir string, limit int) ([]objectstore.HeldItem, error) {
+	if err := f.readErrs["ListHeldItems"]; err != nil {
+		return nil, err
+	}
+	items := f.heldItems[maildir]
+	if limit > 0 && len(items) > limit {
+		items = items[:limit]
+	}
+	return append([]objectstore.HeldItem(nil), items...), nil
+}
+
+func (f *fakeStore) ExportHeldItem(maildir string, messageID int64) ([]byte, error) {
+	if err := f.readErrs["ExportHeldItem"]; err != nil {
+		return nil, err
+	}
+	if byID := f.heldExport[maildir]; byID != nil {
+		if raw, ok := byID[messageID]; ok {
+			return raw, nil
+		}
+	}
+	return nil, objectstore.ErrNotFound
 }
 
 // adminServer builds a test server with an empty fake mailbox store, so no test

@@ -1,0 +1,620 @@
+package admin
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"hermex/internal/directory"
+	"hermex/internal/logging"
+	"hermex/internal/objectstore"
+)
+
+type litigationHoldView struct {
+	ID         int64
+	TargetType string
+	TargetText string
+	Enabled    bool
+	Reason     string
+	CreatedBy  string
+	ExpiresAt  int64
+	Editable   bool
+}
+
+type heldItemView struct {
+	MessageID    int64
+	FolderID     int64
+	StateLabel   string
+	Subject      string
+	Sender       string
+	DeliveryTime string
+	DeletedAt    string
+	Size         int64
+}
+
+func (s *Server) handleListLitigationHolds(w http.ResponseWriter, r *http.Request) {
+	sc, err := s.callerRuleScopes(claimsOf(r).UserID)
+	if err != nil {
+		s.fail(w, "could not resolve hold scopes", err, http.StatusInternalServerError)
+		return
+	}
+	if !sc.hasAnyRead() {
+		http.Error(w, "forbidden: requires administrator scope", http.StatusForbidden)
+		return
+	}
+	holds, err := s.dir.ListLitigationHoldsForScopes(sc.allRead, sc.orgReadIDs, sc.domReadIDs)
+	if err != nil {
+		s.fail(w, "could not list litigation holds", err, http.StatusInternalServerError)
+		return
+	}
+	if holds == nil {
+		holds = []directory.LitigationHold{}
+	}
+	writeJSON(w, holds)
+}
+
+func (s *Server) handleGetLitigationHold(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathInt64(w, r, "id", "litigation hold id")
+	if !ok {
+		return
+	}
+	hold, loaded := s.loadScopedHold(w, claimsOf(r).UserID, id, false)
+	if !loaded {
+		return
+	}
+	writeJSON(w, hold)
+}
+
+func (s *Server) handleCreateLitigationHold(w http.ResponseWriter, r *http.Request) {
+	cl := claimsOf(r)
+	sc, err := s.callerRuleScopes(cl.UserID)
+	if err != nil {
+		s.fail(w, "could not resolve hold scopes", err, http.StatusInternalServerError)
+		return
+	}
+	var body struct {
+		directory.LitigationHold
+		Enabled *bool `json:"enabled,omitempty"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	in := body.LitigationHold
+	in.Enabled = true
+	if body.Enabled != nil {
+		in.Enabled = *body.Enabled
+	}
+	in.CreatedBy = cl.Login
+	if err := directory.ValidateLitigationHold(in); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	in = directory.NormalizeLitigationHold(in)
+	allowed, scopeErr := s.holdTargetAllowed(sc, true, in)
+	if scopeErr != nil {
+		http.Error(w, scopeErr.Error(), http.StatusBadRequest)
+		return
+	}
+	if !allowed {
+		http.Error(w, "forbidden: hold target outside your write authority", http.StatusForbidden)
+		return
+	}
+	id, err := s.dir.CreateLitigationHold(in)
+	if err != nil {
+		s.fail(w, "could not create litigation hold", err, http.StatusBadRequest)
+		return
+	}
+	created, found, gErr := s.dir.GetLitigationHold(id)
+	if gErr == nil && found {
+		in = created
+	} else {
+		in.ID = id
+	}
+	s.auditSettingChange(cl.Login, "litigation_hold.create", logging.Fields{
+		"hold_id": id, "target_type": in.TargetType, "target_label": in.TargetLabel,
+	})
+	writeJSONStatus(w, http.StatusCreated, in)
+}
+
+func (s *Server) handleUpdateLitigationHold(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathInt64(w, r, "id", "litigation hold id")
+	if !ok {
+		return
+	}
+	cl := claimsOf(r)
+	hold, loaded := s.loadScopedHold(w, cl.UserID, id, true)
+	if !loaded {
+		return
+	}
+	existing := hold
+	if !decodeAndPatchHold(w, r, &existing) {
+		return
+	}
+	if err := directory.ValidateLitigationHold(existing); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	updated, err := s.dir.UpdateLitigationHold(existing)
+	if err != nil {
+		s.fail(w, "could not update litigation hold", err, http.StatusBadRequest)
+		return
+	}
+	if !updated {
+		http.Error(w, "litigation hold not found", http.StatusNotFound)
+		return
+	}
+	if refreshed, found, gErr := s.dir.GetLitigationHold(id); gErr == nil && found {
+		existing = refreshed
+	}
+	s.auditSettingChange(cl.Login, "litigation_hold.update", logging.Fields{
+		"hold_id": id, "enabled": existing.Enabled,
+	})
+	writeJSON(w, existing)
+}
+
+func decodeAndPatchHold(w http.ResponseWriter, r *http.Request, dst *directory.LitigationHold) bool {
+	var patch struct {
+		Enabled   *bool   `json:"enabled,omitempty"`
+		Reason    *string `json:"reason,omitempty"`
+		ExpiresAt *int64  `json:"expires_at,omitempty"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return false
+	}
+	if patch.Enabled != nil {
+		dst.Enabled = *patch.Enabled
+	}
+	if patch.Reason != nil {
+		dst.Reason = *patch.Reason
+	}
+	if patch.ExpiresAt != nil {
+		dst.ExpiresAt = *patch.ExpiresAt
+	}
+	return true
+}
+
+func (s *Server) handleDeleteLitigationHold(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathInt64(w, r, "id", "litigation hold id")
+	if !ok {
+		return
+	}
+	cl := claimsOf(r)
+	hold, loaded := s.loadScopedHold(w, cl.UserID, id, true)
+	if !loaded {
+		return
+	}
+	existing := hold
+	deleted, err := s.dir.DeleteLitigationHold(id)
+	if err != nil {
+		s.fail(w, "could not delete litigation hold", err, http.StatusInternalServerError)
+		return
+	}
+	if !deleted {
+		http.Error(w, "litigation hold not found", http.StatusNotFound)
+		return
+	}
+	s.auditSettingChange(cl.Login, "litigation_hold.delete", logging.Fields{
+		"hold_id": id, "target_type": existing.TargetType, "target_label": existing.TargetLabel,
+	})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleCheckLitigationHold(w http.ResponseWriter, r *http.Request) {
+	email := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("email")))
+	if email == "" {
+		http.Error(w, "email query parameter is required", http.StatusBadRequest)
+		return
+	}
+	sc, err := s.callerRuleScopes(claimsOf(r).UserID)
+	if err != nil {
+		s.fail(w, "could not resolve scopes", err, http.StatusInternalServerError)
+		return
+	}
+	if !sc.hasAnyRead() {
+		http.Error(w, "forbidden: requires administrator scope", http.StatusForbidden)
+		return
+	}
+	if !sc.allRead {
+		u, found, uErr := s.dir.GetUser(email)
+		if uErr != nil {
+			s.fail(w, "could not resolve mailbox", uErr, http.StatusInternalServerError)
+			return
+		}
+		if !found {
+			http.Error(w, "mailbox not found", http.StatusNotFound)
+			return
+		}
+		if !slices.Contains(sc.domReadIDs, u.DomainID) {
+			http.Error(w, "forbidden: mailbox outside your read authority", http.StatusForbidden)
+			return
+		}
+	}
+	held, err := s.dir.IsMailboxUnderLitigationHold(email, time.Now())
+	if err != nil {
+		s.fail(w, "could not check litigation hold", err, http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]any{
+		"email":      email,
+		"under_hold": held,
+	})
+}
+
+func (s *Server) handleListHeldItems(w http.ResponseWriter, r *http.Request) {
+	email := strings.ToLower(strings.TrimSpace(r.PathValue("email")))
+	u, ok := s.authorizeEDiscoveryMailbox(w, r, email)
+	if !ok {
+		return
+	}
+	limit := 100
+	if rawLim := strings.TrimSpace(r.URL.Query().Get("limit")); rawLim != "" {
+		parsed, err := strconv.Atoi(rawLim)
+		if err != nil || parsed <= 0 {
+			http.Error(w, "invalid limit", http.StatusBadRequest)
+			return
+		}
+		limit = parsed
+	}
+	items, err := s.store.ListHeldItems(u.Maildir, limit)
+	if err != nil {
+		s.fail(w, "could not list held items", err, http.StatusInternalServerError)
+		return
+	}
+	if items == nil {
+		items = []objectstore.HeldItem{}
+	}
+	writeJSON(w, items)
+}
+
+func (s *Server) handleExportHeldItem(w http.ResponseWriter, r *http.Request) {
+	email := strings.ToLower(strings.TrimSpace(r.PathValue("email")))
+	u, ok := s.authorizeEDiscoveryMailbox(w, r, email)
+	if !ok {
+		return
+	}
+	mid, idOK := parsePathInt64(w, r, "mid", "message id")
+	if !idOK {
+		return
+	}
+	raw, err := s.store.ExportHeldItem(u.Maildir, mid)
+	if errors.Is(err, objectstore.ErrNotFound) || errors.Is(err, objectstore.ErrNotProvisioned) {
+		http.Error(w, "held item not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		s.fail(w, "could not export held item", err, http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "message/rfc822")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="held-item-%d.eml"`, mid))
+	writeRawBytes(w, raw)
+}
+
+func (s *Server) authorizeEDiscoveryMailbox(w http.ResponseWriter, r *http.Request, email string) (directory.UserDetail, bool) {
+	sc, err := s.callerRuleScopes(claimsOf(r).UserID)
+	if err != nil {
+		s.fail(w, "could not resolve scopes", err, http.StatusInternalServerError)
+		return directory.UserDetail{}, false
+	}
+	if !sc.hasAnyRead() {
+		http.Error(w, "forbidden: requires administrator scope", http.StatusForbidden)
+		return directory.UserDetail{}, false
+	}
+	u, found, err := s.dir.GetUser(email)
+	if err != nil {
+		s.fail(w, "could not load mailbox", err, http.StatusInternalServerError)
+		return directory.UserDetail{}, false
+	}
+	if !found {
+		http.Error(w, "mailbox not found", http.StatusNotFound)
+		return directory.UserDetail{}, false
+	}
+	if !sc.allRead && !slices.Contains(sc.domReadIDs, u.DomainID) {
+		http.Error(w, "forbidden: mailbox outside your read authority", http.StatusForbidden)
+		return directory.UserDetail{}, false
+	}
+	return u, true
+}
+
+func (s *Server) loadScopedHold(w http.ResponseWriter, userID, id int64, write bool) (directory.LitigationHold, bool) {
+	sc, err := s.callerRuleScopes(userID)
+	if err != nil {
+		s.fail(w, "could not resolve hold scopes", err, http.StatusInternalServerError)
+		return directory.LitigationHold{}, false
+	}
+	hold, found, err := s.dir.GetLitigationHold(id)
+	if err != nil {
+		s.fail(w, "could not load litigation hold", err, http.StatusInternalServerError)
+		return directory.LitigationHold{}, false
+	}
+	if !found {
+		http.Error(w, "litigation hold not found", http.StatusNotFound)
+		return directory.LitigationHold{}, false
+	}
+	allowed, scopeErr := s.holdTargetAllowed(sc, write, hold)
+	if scopeErr != nil {
+		s.fail(w, "could not verify hold scope", scopeErr, http.StatusInternalServerError)
+		return directory.LitigationHold{}, false
+	}
+	if !allowed {
+		http.Error(w, "forbidden: hold outside your authority", http.StatusForbidden)
+		return directory.LitigationHold{}, false
+	}
+	return hold, true
+}
+
+func (s *Server) holdTargetAllowed(sc ruleAccessScopes, write bool, h directory.LitigationHold) (bool, error) {
+	if (write && sc.allWrite) || (!write && sc.allRead) {
+		return true, nil
+	}
+	orgIDs, domIDs := sc.orgReadIDs, sc.domReadIDs
+	if write {
+		orgIDs, domIDs = sc.orgWriteIDs, sc.domWriteIDs
+	}
+	switch h.TargetType {
+	case directory.HoldTargetOrg:
+		return s.holdOrgAllowed(orgIDs, h)
+	case directory.HoldTargetDomain:
+		return s.holdDomainAllowed(domIDs, h)
+	case directory.HoldTargetUser:
+		return s.holdUserAllowed(domIDs, h)
+	default:
+		return false, nil
+	}
+}
+
+func (s *Server) holdOrgAllowed(orgIDs []int64, h directory.LitigationHold) (bool, error) {
+	if h.TargetID > 0 {
+		return slices.Contains(orgIDs, h.TargetID), nil
+	}
+	orgs, err := s.dir.ListOrgs()
+	if err != nil {
+		return false, err
+	}
+	for i := range orgs {
+		if orgs[i].Name == h.TargetLabel {
+			return slices.Contains(orgIDs, orgs[i].ID), nil
+		}
+	}
+	return false, nil
+}
+
+func (s *Server) holdDomainAllowed(domIDs []int64, h directory.LitigationHold) (bool, error) {
+	if h.TargetID > 0 {
+		return slices.Contains(domIDs, h.TargetID), nil
+	}
+	domains, err := s.dir.ListDomains()
+	if err != nil {
+		return false, err
+	}
+	for i := range domains {
+		if strings.EqualFold(domains[i].Name, h.TargetLabel) {
+			return slices.Contains(domIDs, domains[i].ID), nil
+		}
+	}
+	return false, nil
+}
+
+func (s *Server) holdUserAllowed(domIDs []int64, h directory.LitigationHold) (bool, error) {
+	u, found, err := s.dir.GetUser(h.TargetLabel)
+	if err != nil {
+		return false, err
+	}
+	if !found {
+		return false, nil
+	}
+	return slices.Contains(domIDs, u.DomainID), nil
+}
+
+func (s *Server) handleUILitigationHolds(w http.ResponseWriter, r *http.Request) {
+	cl, sc, ok := s.uiScopedRulePage(w, r)
+	if !ok {
+		return
+	}
+	s.render(w, r, "litigation_holds.html", s.litigationHoldsPageData(r, cl.UserID, sc, panelNotice{}, "", nil))
+}
+
+func (s *Server) handleUICreateLitigationHold(w http.ResponseWriter, r *http.Request) {
+	cl, sc, ok := s.uiScopedRuleAction(w, r)
+	if !ok {
+		return
+	}
+	hold := directory.NormalizeLitigationHold(directory.LitigationHold{
+		TargetType:  r.FormValue("target_type"),
+		TargetLabel: r.FormValue("target_label"),
+		Enabled:     true,
+		Reason:      r.FormValue("reason"),
+		CreatedBy:   cl.Login,
+	})
+	allowed, scopeErr := s.holdTargetAllowed(sc, true, hold)
+	if scopeErr != nil {
+		s.render(w, r, "litigation-holds-panel", s.litigationHoldsPageData(r, cl.UserID, sc, s.failNotice("litigationHolds.saveFailed", scopeErr), "", nil))
+		return
+	}
+	if !allowed {
+		http.Error(w, "forbidden: hold outside your authority", http.StatusForbidden)
+		return
+	}
+	id, err := s.dir.CreateLitigationHold(hold)
+	if err != nil {
+		s.render(w, r, "litigation-holds-panel", s.litigationHoldsPageData(r, cl.UserID, sc, s.failNotice("litigationHolds.saveFailed", err), "", nil))
+		return
+	}
+	s.auditSettingChange(cl.Login, "litigation_hold.create", logging.Fields{"hold_id": id, "target": hold.TargetLabel})
+	s.render(w, r, "litigation-holds-panel", s.litigationHoldsPageData(r, cl.UserID, sc, okNotice("litigationHolds.saved"), "", nil))
+}
+
+func (s *Server) handleUIToggleLitigationHold(w http.ResponseWriter, r *http.Request) {
+	cl, sc, ok := s.uiScopedRuleAction(w, r)
+	if !ok {
+		return
+	}
+	id, idOK := parsePathInt64(w, r, "id", "hold id")
+	if !idOK {
+		return
+	}
+	hold, found, err := s.dir.GetLitigationHold(id)
+	if err != nil || !found {
+		s.render(w, r, "litigation-holds-panel", s.litigationHoldsPageData(r, cl.UserID, sc, errorNotice("litigationHolds.notFound"), "", nil))
+		return
+	}
+	allowed, scopeErr := s.holdTargetAllowed(sc, true, hold)
+	if scopeErr != nil || !allowed {
+		http.Error(w, "forbidden: hold outside your authority", http.StatusForbidden)
+		return
+	}
+	hold.Enabled = !hold.Enabled
+	if updated, uErr := s.dir.UpdateLitigationHold(hold); uErr != nil || !updated {
+		s.render(w, r, "litigation-holds-panel", s.litigationHoldsPageData(r, cl.UserID, sc, s.failNotice("litigationHolds.saveFailed", uErr), "", nil))
+		return
+	}
+	s.auditSettingChange(cl.Login, "litigation_hold.toggle", logging.Fields{"hold_id": id, "enabled": hold.Enabled})
+	s.render(w, r, "litigation-holds-panel", s.litigationHoldsPageData(r, cl.UserID, sc, okNotice("litigationHolds.saved"), "", nil))
+}
+
+func (s *Server) handleUIDeleteLitigationHold(w http.ResponseWriter, r *http.Request) {
+	cl, sc, ok := s.uiScopedRuleAction(w, r)
+	if !ok {
+		return
+	}
+	id, idOK := parsePathInt64(w, r, "id", "hold id")
+	if !idOK {
+		return
+	}
+	hold, found, err := s.dir.GetLitigationHold(id)
+	if err != nil || !found {
+		s.render(w, r, "litigation-holds-panel", s.litigationHoldsPageData(r, cl.UserID, sc, errorNotice("litigationHolds.notFound"), "", nil))
+		return
+	}
+	allowed, scopeErr := s.holdTargetAllowed(sc, true, hold)
+	if scopeErr != nil || !allowed {
+		http.Error(w, "forbidden: hold outside your authority", http.StatusForbidden)
+		return
+	}
+	if deleted, dErr := s.dir.DeleteLitigationHold(id); dErr != nil || !deleted {
+		s.render(w, r, "litigation-holds-panel", s.litigationHoldsPageData(r, cl.UserID, sc, s.failNotice("litigationHolds.deleteFailed", dErr), "", nil))
+		return
+	}
+	s.auditSettingChange(cl.Login, "litigation_hold.delete", logging.Fields{"hold_id": id, "target": hold.TargetLabel})
+	s.render(w, r, "litigation-holds-panel", s.litigationHoldsPageData(r, cl.UserID, sc, okNotice("litigationHolds.removed"), "", nil))
+}
+
+func (s *Server) handleUIEDiscoveryItems(w http.ResponseWriter, r *http.Request) {
+	cl, sc, ok := s.uiScopedRulePage(w, r)
+	if !ok {
+		return
+	}
+	email := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("email")))
+	if email == "" {
+		s.render(w, r, "ediscovery-panel", s.litigationHoldsPageData(r, cl.UserID, sc, panelNotice{}, "", nil))
+		return
+	}
+	u, found, err := s.dir.GetUser(email)
+	if err != nil || !found || (!sc.allRead && !slices.Contains(sc.domReadIDs, u.DomainID)) {
+		s.render(w, r, "ediscovery-panel", s.litigationHoldsPageData(r, cl.UserID, sc, errorNotice("litigationHolds.mailboxNotFound"), email, nil))
+		return
+	}
+	items, err := s.store.ListHeldItems(u.Maildir, 200)
+	if err != nil {
+		s.render(w, r, "ediscovery-panel", s.litigationHoldsPageData(r, cl.UserID, sc, s.failNotice("litigationHolds.ediscoveryFailed", err), email, nil))
+		return
+	}
+	s.render(w, r, "ediscovery-panel", s.litigationHoldsPageData(r, cl.UserID, sc, panelNotice{}, email, items))
+}
+
+func (s *Server) handleUIEDiscoveryExport(w http.ResponseWriter, r *http.Request) {
+	cl, sc, ok := s.uiScopedRulePage(w, r)
+	if !ok {
+		return
+	}
+	email := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("email")))
+	mid, err := strconv.ParseInt(r.URL.Query().Get("mid"), 10, 64)
+	if email == "" || err != nil || mid <= 0 {
+		http.Error(w, "invalid export parameters", http.StatusBadRequest)
+		return
+	}
+	u, found, gErr := s.dir.GetUser(email)
+	if gErr != nil || !found || (!sc.allRead && !slices.Contains(sc.domReadIDs, u.DomainID)) {
+		http.Error(w, "mailbox not found or forbidden", http.StatusNotFound)
+		return
+	}
+	raw, exErr := s.store.ExportHeldItem(u.Maildir, mid)
+	if exErr != nil {
+		http.Error(w, "held item not found", http.StatusNotFound)
+		return
+	}
+	s.auditSettingChange(cl.Login, "ediscovery.export", logging.Fields{"email": email, "message_id": mid})
+	w.Header().Set("Content-Type", "message/rfc822")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="held-item-%d.eml"`, mid))
+	writeRawBytes(w, raw)
+}
+
+func (s *Server) litigationHoldsPageData(r *http.Request, userID int64, sc ruleAccessScopes, notice panelNotice, searchEmail string, heldItems []objectstore.HeldItem) map[string]any {
+	data := map[string]any{
+		"Nav": "litigationHolds", "CSRF": csrfCookieValue(r), "Notice": notice, "SearchEmail": searchEmail,
+	}
+	holds, err := s.dir.ListLitigationHoldsForScopes(sc.allRead, sc.orgReadIDs, sc.domReadIDs)
+	if err != nil {
+		data["Error"] = s.notice("litigationHolds.unread", err)
+	}
+	views := make([]litigationHoldView, 0, len(holds))
+	for i := range holds {
+		h := holds[i]
+		editable, scopeErr := s.holdTargetAllowed(sc, true, h)
+		if scopeErr != nil {
+			editable = false
+		}
+		views = append(views, litigationHoldView{
+			ID:         h.ID,
+			TargetType: h.TargetType,
+			TargetText: h.TargetLabel,
+			Enabled:    h.Enabled,
+			Reason:     h.Reason,
+			CreatedBy:  h.CreatedBy,
+			ExpiresAt:  h.ExpiresAt,
+			Editable:   editable,
+		})
+	}
+	itemViews := make([]heldItemView, 0, len(heldItems))
+	for i := range heldItems {
+		it := heldItems[i]
+		state := "recoverable"
+		if it.State == objectstore.DeletedStatePurgedHeld {
+			state = "purges"
+		}
+		itemViews = append(itemViews, heldItemView{
+			MessageID:    it.MessageID,
+			FolderID:     it.FolderID,
+			StateLabel:   state,
+			Subject:      it.Subject,
+			Sender:       it.Sender,
+			DeliveryTime: formatHoldTime(it.DeliveryTime),
+			DeletedAt:    formatHoldTime(it.DeletedAt),
+			Size:         it.Size,
+		})
+	}
+	data["Holds"] = views
+	data["HeldItems"] = itemViews
+	data["CanCreate"] = userID != 0 && (sc.allWrite || len(sc.orgWriteIDs) > 0 || len(sc.domWriteIDs) > 0)
+	return data
+}
+
+func formatHoldTime(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format("2006-01-02 15:04")
+}
+
+func writeRawBytes(w http.ResponseWriter, raw []byte) {
+	if written, err := w.Write(raw); err != nil && written >= 0 {
+		return
+	}
+}

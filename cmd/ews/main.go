@@ -46,6 +46,7 @@ func main() {
 	// unset), so authenticated submissions are scanned before relay.
 	mta.EnableScanning(cfg.ClamdAddr, dir, cfg.QuarantinePath, cfg.Hostname, logger)
 	mta.EnableTransportRules(dir, cfg.ModerationPath, cfg.Hostname, logger)
+	mta.EnableJournaling(dir, cfg.Hostname, logger)
 
 	// Push notifications: publish this daemon's own mailbox writes, and subscribe so
 	// a held GetStreamingEvents emits a continuation the instant a watched mailbox

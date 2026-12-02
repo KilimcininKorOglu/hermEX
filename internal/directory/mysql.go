@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"hermex/internal/crypt"
 	"hermex/internal/logging"
@@ -1330,6 +1331,13 @@ func (d *SQLDirectory) DeleteUser(username string, deleteFiles bool) (bool, erro
 	if err != nil {
 		return false, err
 	}
+	held, err := d.IsMailboxUnderLitigationHold(username, time.Now())
+	if err != nil {
+		return false, err
+	}
+	if held {
+		return false, fmt.Errorf("%w: cannot delete user %s", ErrLitigationHoldActive, username)
+	}
 	if err := d.deleteUserRows(username); err != nil {
 		return false, err
 	}
@@ -1362,6 +1370,8 @@ func (d *SQLDirectory) deleteUserRows(username string) (err error) {
 		// pointing at a deleted account would offer it in the panel.
 		`UPDATE domains SET catchall_user_id = NULL
 		   WHERE catchall_user_id = (SELECT id FROM users WHERE username = ?)`,
+		`DELETE FROM litigation_holds
+		  WHERE target_type = 'user' AND target_id = (SELECT id FROM users WHERE username = ?)`,
 		// Last: the user row, whose foreign keys carry away everything keyed to it.
 		`DELETE FROM users WHERE username = ?`,
 	}

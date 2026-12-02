@@ -96,7 +96,12 @@ func (s *Server) recallFromRecipient(addr, messageID, sender string) string {
 		if !isRecallTarget(rst, o.ID, messageID, sender) {
 			continue
 		}
-		return recallCopy(rst, o.ID)
+		held, hErr := s.isHoldActive(addr, rst.Dir())
+		if hErr != nil {
+			logError("recall-hold-check", hErr, logging.Fields{"recipient": addr, "id": o.ID})
+			return "unavailable"
+		}
+		return recallCopy(rst, o.ID, held)
 	}
 	return "unavailable" // no matching unread copy in the inbox (read, moved, or never local)
 }
@@ -118,8 +123,9 @@ func isRecallTarget(rst *objectstore.Store, id int64, messageID, sender string) 
 	return strings.EqualFold(senderOf(props), sender)
 }
 
-// recallCopy deletes an unread copy, reporting what happened to it.
-func recallCopy(rst *objectstore.Store, id int64) string {
+// recallCopy removes an unread copy: soft-deleting to Recoverable Items when
+// preserve is set (litigation hold active), or hard-deleting otherwise.
+func recallCopy(rst *objectstore.Store, id int64, preserve bool) string {
 	read, err := rst.GetMessageReadState(id)
 	if err != nil {
 		logError("recall-read-state", err, logging.Fields{"store": rst.Dir(), "id": id})
@@ -128,8 +134,14 @@ func recallCopy(rst *objectstore.Store, id int64) string {
 	if read {
 		return "read" // already seen: too late to recall
 	}
-	if err := rst.DeleteObject(id); err != nil {
-		logError("recall-delete", err, logging.Fields{"store": rst.Dir(), "id": id})
+	var delErr error
+	if preserve {
+		delErr = rst.SoftDeleteObject(id)
+	} else {
+		delErr = rst.DeleteObject(id)
+	}
+	if delErr != nil {
+		logError("recall-delete", delErr, logging.Fields{"store": rst.Dir(), "id": id})
 		return "unavailable"
 	}
 	return "recalled"

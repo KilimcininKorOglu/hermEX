@@ -49,6 +49,8 @@
     "senderAccess": "Sender allow/block",
     "transportRules": "Transport rules",
     "moderation": "Moderation queue",
+    "journaling": "Compliance journaling",
+    "litigationHolds": "Litigation hold & eDiscovery",
     "reports": "Reports",
     "devicesPolicy": "Devices and policy",
     "mobileDevices": "Mobile devices",

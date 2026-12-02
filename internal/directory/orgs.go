@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // orgNameMaxLen bounds an organization name. The reference admin UI requires
@@ -111,32 +112,47 @@ func (d *SQLDirectory) DeleteOrg(id int64) (deleted bool, err error) {
 	if id == 0 {
 		return false, errors.New("directory: cannot delete the reserved organizationless id 0")
 	}
+	held, err := d.hasActiveHoldForTarget(HoldTargetOrg, id, time.Now())
+	if err != nil {
+		return false, err
+	}
+	if held {
+		return false, fmt.Errorf("%w: cannot delete organization %d", ErrLitigationHoldActive, id)
+	}
 	tx, err := d.db.Begin()
 	if err != nil {
 		return false, err
 	}
 	defer rollbackTx(tx, &err)
+	found, err := purgeOrgRows(tx, id)
+	if err != nil || !found {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
+func purgeOrgRows(tx *sql.Tx, id int64) (bool, error) {
 	res, err := tx.Exec(`DELETE FROM orgs WHERE id = ?`, id)
 	if err != nil {
 		return false, err
 	}
 	n, err := res.RowsAffected()
-	if err != nil {
+	if err != nil || n == 0 {
 		return false, err
 	}
-	if n == 0 {
-		return false, nil
+	statements := []string{
+		`UPDATE domains SET org_id = 0 WHERE org_id = ?`,
+		`DELETE FROM sync_policy WHERE org_id = ?`,
+		`DELETE FROM admin_roles WHERE role = '` + AdminOrg + `' AND scope_id = ?`,
+		`DELETE FROM journal_rules WHERE scope_type = 'org' AND scope_id = ?`,
+		`DELETE FROM litigation_holds WHERE target_type = 'org' AND target_id = ?`,
 	}
-	if _, err := tx.Exec(`UPDATE domains SET org_id = 0 WHERE org_id = ?`, id); err != nil {
-		return false, err
+	for i := range statements {
+		if _, err := tx.Exec(statements[i], id); err != nil {
+			return false, err
+		}
 	}
-	if _, err := tx.Exec(`DELETE FROM sync_policy WHERE org_id = ?`, id); err != nil {
-		return false, err
-	}
-	if _, err := tx.Exec(`DELETE FROM admin_roles WHERE role = ? AND scope_id = ?`, AdminOrg, id); err != nil {
-		return false, err
-	}
-	return true, tx.Commit()
+	return true, nil
 }
 
 // AssignDomainToOrg attaches a domain to an organization, or detaches it when

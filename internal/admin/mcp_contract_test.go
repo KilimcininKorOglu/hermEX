@@ -407,6 +407,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runUserToolContracts()
 	env.runDirectoryToolContracts()
 	env.runTransportToolContracts()
+	env.runComplianceToolContracts()
 	env.runSystemToolContracts()
 	env.runOpsToolContracts()
 
@@ -892,6 +893,57 @@ func (e *contractEnv) runTransportToolContracts() {
 	e.callOK("set_moderation_settings", map[string]any{"default_expire_hours": 72})
 }
 
+func (e *contractEnv) runComplianceToolContracts() {
+	e.t.Helper()
+	jCreated := e.callOK("create_journal_rule", map[string]any{
+		"name":          "Contract Journal",
+		"scope_type":    "domain",
+		"scope_id":      e.dom1ID,
+		"journal_email": "sys@contract.test",
+		"journal_scope": "all",
+	})
+	jID := unmarshalJSONID(e.t, jCreated, "create_journal_rule")
+	e.callOK("list_journal_rules", nil)
+	e.callOK("show_journal_rule", map[string]any{"id": jID})
+	e.callOK("update_journal_rule", map[string]any{
+		"id":       jID,
+		"settings": map[string]any{"enabled": false, "journal_scope": "external"},
+	})
+	e.callOK("delete_journal_rule", map[string]any{"id": jID})
+
+	// Seed a held deleted message inside alice@contract.test so list_held_items & export_held_item verify real payloads.
+	st, err := objectstore.OpenExisting(e.aliceDir)
+	if err != nil {
+		e.t.Fatalf("open alice store for ediscovery: %v", err)
+	}
+	info, err := st.AppendMessage(int64(mapi.PrivateFIDInbox), []byte("From: bob@contract.test\r\nTo: alice@contract.test\r\nSubject: Contract Evidence\r\n\r\nevidence body\r\n"), time.Now(), 0)
+	if err != nil {
+		e.t.Fatalf("append alice msg: %v", err)
+	}
+	if err := st.SoftDeleteMessage(int64(mapi.PrivateFIDInbox), info.UID); err != nil {
+		e.t.Fatalf("soft delete alice msg: %v", err)
+	}
+	closeCloser(e.t, "alice store", st)
+
+	hCreated := e.callOK("create_litigation_hold", map[string]any{
+		"target_type":  "user",
+		"target_label": "alice@contract.test",
+		"reason":       "Contract matter",
+	})
+	hID := unmarshalJSONID(e.t, hCreated, "create_litigation_hold")
+	e.callOK("list_litigation_holds", nil)
+	e.callOK("show_litigation_hold", map[string]any{"id": hID})
+	e.callOK("check_litigation_hold", map[string]any{"email": "alice@contract.test"})
+	e.callOK("list_held_items", map[string]any{"email": "alice@contract.test"})
+	exported := e.callOK("export_held_item", map[string]any{"email": "alice@contract.test", "message_id": info.ID})
+	if !strings.Contains(exported, "Subject: Contract Evidence") {
+		e.t.Errorf("export_held_item missing subject: %s", exported)
+	}
+	disabled := false
+	e.callOK("update_litigation_hold", map[string]any{"id": hID, "enabled": disabled, "reason": "Closed"})
+	e.callOK("delete_litigation_hold", map[string]any{"id": hID})
+}
+
 func (e *contractEnv) runDisclaimerToolContract() {
 	e.t.Helper()
 	callMustFailContaining(e.t, e.sess, "create_transport_rule", map[string]any{
@@ -1229,6 +1281,9 @@ func TestMCPEmptyListsReturnJSONArray(t *testing.T) {
 		{"list_sender_rules", nil},
 		{"list_transport_rules", nil},
 		{"list_moderation", nil},
+		{"list_journal_rules", nil},
+		{"list_litigation_holds", nil},
+		{"list_held_items", map[string]any{"email": "alice@contract.test"}},
 		{"list_sessions", map[string]any{"email": "alice@contract.test"}},
 		{"list_user_quarantine", map[string]any{"email": "alice@contract.test"}},
 		{"list_mail_reports", map[string]any{"kind": "failure"}},

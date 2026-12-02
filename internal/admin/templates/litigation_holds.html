@@ -1,0 +1,80 @@
+{{define "litigation_holds.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "litigationHolds.title"}}</h1><p class="page-desc">{{t "litigationHolds.desc"}}</p></div></header>
+{{if .Error}}<p class="error">{{t .Error}}</p>{{end}}
+<div class="stack">
+<section class="card">
+{{template "card-head" (dict "Icon" "lock" "Title" "litigationHolds.holdsTitle" "Desc" "litigationHolds.holdsDesc")}}
+{{template "litigation-holds-panel" .}}
+</section>
+<section class="card">
+{{template "card-head" (dict "Icon" "search" "Title" "litigationHolds.ediscoveryTitle" "Desc" "litigationHolds.ediscoveryDesc")}}
+{{template "ediscovery-panel" .}}
+</section>
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "litigation-holds-panel"}}<div id="litigation-holds-panel">
+{{template "notice" .Notice}}
+<table class="grid">
+<thead><tr><th>{{t "litigationHolds.colType"}}</th><th>{{t "litigationHolds.colTarget"}}</th><th>{{t "litigationHolds.colReason"}}</th><th>{{t "litigationHolds.colCreatedBy"}}</th><th>{{t "litigationHolds.colStatus"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Holds}}<tr>
+<td><span class="badge">{{.TargetType}}</span></td>
+<td><code>{{.TargetText}}</code></td>
+<td>{{.Reason}}</td>
+<td><code>{{.CreatedBy}}</code></td>
+<td>{{if .Enabled}}<span class="status status-ok">{{t "litigationHolds.enabled"}}</span>{{else}}<span class="status status-off">{{t "litigationHolds.disabled"}}</span>{{end}}</td>
+<td class="actions">
+{{if .Editable}}
+<form hx-post="/admin/ui/litigation-holds/{{.ID}}/toggle" hx-target="#litigation-holds-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="secondary">{{if .Enabled}}{{t "litigationHolds.disable"}}{{else}}{{t "litigationHolds.enable"}}{{end}}</button></form>
+<form hx-post="/admin/ui/litigation-holds/{{.ID}}/delete" hx-target="#litigation-holds-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="secondary danger">{{t "litigationHolds.delete"}}</button></form>
+{{end}}
+</td>
+</tr>
+{{else}}<tr><td colspan="6" class="empty">{{t "litigationHolds.none"}}</td></tr>{{end}}
+</tbody>
+</table>
+
+{{if .CanCreate}}
+<form class="create-form" hx-post="/admin/ui/litigation-holds" hx-target="#litigation-holds-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "litigationHolds.colType"}}
+<select name="target_type">
+<option value="user">{{t "litigationHolds.typeUser"}}</option>
+<option value="domain">{{t "litigationHolds.typeDomain"}}</option>
+<option value="org">{{t "litigationHolds.typeOrg"}}</option>
+</select></label>
+<label>{{t "litigationHolds.colTarget"}} <input type="text" name="target_label" placeholder="alice@example.com / example.com / Org" required></label>
+<label>{{t "litigationHolds.colReason"}} <input type="text" name="reason" placeholder="Matter #2026-01"></label>
+<button type="submit">{{t "litigationHolds.addHold"}}</button>
+</form>
+{{end}}
+</div>{{end}}
+
+{{define "ediscovery-panel"}}<div id="ediscovery-panel">
+{{if .Notice.Text}}<p class="{{.Notice.Kind}}">{{t .Notice.Text}}</p>{{end}}
+<form class="create-form" hx-get="/admin/ui/litigation-holds/ediscovery" hx-target="#ediscovery-panel" hx-swap="outerHTML">
+<label>{{t "litigationHolds.mailboxEmail"}} <input type="email" name="email" value="{{.SearchEmail}}" placeholder="user@example.com" required></label>
+<button type="submit">{{t "litigationHolds.searchHeld"}}</button>
+</form>
+<table class="grid">
+<thead><tr><th>ID</th><th>{{t "litigationHolds.colState"}}</th><th>{{t "litigationHolds.colFrom"}}</th><th>{{t "litigationHolds.colSubject"}}</th><th>{{t "litigationHolds.colDeletedAt"}}</th><th></th></tr></thead>
+<tbody>
+{{range .HeldItems}}<tr>
+<td><code>{{.MessageID}}</code></td>
+<td><span class="badge">{{.StateLabel}}</span></td>
+<td><code>{{.Sender}}</code></td>
+<td>{{.Subject}}</td>
+<td>{{.DeletedAt}}</td>
+<td><a class="secondary" href="/admin/ui/litigation-holds/ediscovery/export?email={{$.SearchEmail}}&amp;mid={{.MessageID}}">{{t "litigationHolds.exportEML"}}</a></td>
+</tr>
+{{else}}<tr><td colspan="6" class="empty">{{t "litigationHolds.noHeldItems"}}</td></tr>{{end}}
+</tbody>
+</table>
+</div>{{end}}

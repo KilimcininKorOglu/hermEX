@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"time"
 )
 
 // PurgeDomain hard-removes a domain and everything scoped to it in one
@@ -36,6 +37,13 @@ func (d *SQLDirectory) PurgeDomain(domainID int64, deleteFiles bool) (bool, erro
 	}
 	if err != nil {
 		return false, err
+	}
+	held, err := d.DomainHasActiveLitigationHold(domainID, time.Now())
+	if err != nil {
+		return false, err
+	}
+	if held {
+		return false, fmt.Errorf("%w: cannot purge domain %s", ErrLitigationHoldActive, domainname)
 	}
 
 	var maildirs []string
@@ -126,6 +134,9 @@ func purgeDomainRows(tx *sql.Tx, domainID int64, domainname string) error {
 		{`DELETE FROM role_permissions WHERE permission IN (?, ?) AND params = ?`,
 			[]any{PermDomainAdmin, PermDomainAdminRO, strconv.FormatInt(domainID, 10)}},
 		{`DELETE FROM create_defaults WHERE scope_id = ?`, []any{domainID}},
+		{`DELETE FROM journal_rules WHERE scope_type = 'domain' AND scope_id = ?`, []any{domainID}},
+		{`DELETE FROM litigation_holds WHERE target_type = 'domain' AND target_id = ?`, []any{domainID}},
+		{`DELETE FROM litigation_holds WHERE target_type = 'user' AND target_id IN (SELECT id FROM users WHERE domain_id = ?)`, []any{domainID}},
 		// Last: the domain row itself, whose foreign keys carry away the users and
 		// everything keyed to them.
 		{`DELETE FROM domains WHERE id = ?`, []any{domainID}},

@@ -1351,7 +1351,7 @@ func runUserQuarantine(c *cmdContext) {
 	if err != nil || uidNum == 0 {
 		log.Fatalf("hermex-admin: user-quarantine: invalid UID %q", c.args[3])
 	}
-	handleQuarantineAction(st, action, uint32(uidNum))
+	handleQuarantineAction(c.dir, c.args[1], st, action, uint32(uidNum))
 }
 
 func listJunkMessages(st *objectstore.Store) {
@@ -1371,7 +1371,7 @@ func listJunkMessages(st *objectstore.Store) {
 	}
 }
 
-func handleQuarantineAction(st *objectstore.Store, action string, uid uint32) {
+func handleQuarantineAction(dir *directory.SQLDirectory, user string, st *objectstore.Store, action string, uid uint32) {
 	switch action {
 	case "release":
 		movedMsg, err := st.MoveMessage(int64(mapi.PrivateFIDJunk), uid, int64(mapi.PrivateFIDInbox))
@@ -1383,6 +1383,17 @@ func handleQuarantineAction(st *objectstore.Store, action string, uid uint32) {
 		}
 		outf("message %d released to Inbox\n", uid)
 	case "delete":
+		held, err := dir.IsMailboxUnderLitigationHold(user, time.Now())
+		if err != nil {
+			log.Fatalf("hermex-admin: user-quarantine delete: hold check: %v", err)
+		}
+		if held {
+			if err := st.SoftDeleteMessage(int64(mapi.PrivateFIDJunk), uid); err != nil {
+				log.Fatalf("hermex-admin: user-quarantine delete: %v", err)
+			}
+			outf("message %d soft-deleted to recoverable items (litigation hold active)\n", uid)
+			return
+		}
 		if err := st.DeleteMessage(int64(mapi.PrivateFIDJunk), uid); err != nil {
 			log.Fatalf("hermex-admin: user-quarantine delete: %v", err)
 		}

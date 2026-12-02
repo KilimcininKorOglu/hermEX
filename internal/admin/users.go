@@ -2,6 +2,7 @@ package admin
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -276,6 +277,10 @@ func setIf[T any](dst *T, v *T) {
 func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	deleteFiles := r.URL.Query().Get("deleteFiles") == "true"
 	found, err := s.dir.DeleteUser(r.PathValue("email"), deleteFiles)
+	if errors.Is(err, directory.ErrLitigationHoldActive) {
+		http.Error(w, "litigation hold is active", http.StatusConflict)
+		return
+	}
 	if err != nil {
 		s.fail(w, "server error", err, http.StatusInternalServerError)
 		return

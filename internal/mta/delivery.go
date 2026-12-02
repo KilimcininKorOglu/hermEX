@@ -21,6 +21,7 @@ import (
 	"hermex/internal/authlimit"
 	"hermex/internal/bimi"
 	"hermex/internal/directory"
+	"hermex/internal/journal"
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
@@ -95,30 +96,31 @@ type forwardGroup struct {
 }
 
 type session struct {
-	accounts     directory.Accounts
-	spool        *relay.Spool
-	logger       *logging.Logger
-	remoteAddr   string
-	scorer       SpamScorer
-	history      HistoryRecorder
-	greylist     *Greylister
-	rateLimit    *RateLimiter
-	thresholds   SpamThresholdResolver
-	recipAccess  RecipientAccessResolver
-	outbound     *OutboundLimiter
-	limiter      *authlimit.Limiter
-	reports      ReportRecorder
-	dmarc        DMARCRecorder
-	from         string
-	targets      []target             // local recipients, filed into mailboxes
-	relayTargets []relay.DSNRecipient // external recipients (with DSN params), spooled for outbound relay
-	ret          string               // RFC 3461 RET (FULL/HDRS) from MAIL FROM; "" when absent
-	envid        string               // RFC 3461 ENVID from MAIL FROM; "" when absent
-	authUser     string               // set on a successful AUTH; empty for unauthenticated intake
-	authMailbox  string               // the authenticated user's mailbox store path
-	authservID   string               // authserv-id of this server's Authentication-Results
-	forwarding   *Forwarding
-	forwards     []forwardGroup // external recipients of unauthenticated mail a local domain relays
+	accounts       directory.Accounts
+	spool          *relay.Spool
+	logger         *logging.Logger
+	remoteAddr     string
+	scorer         SpamScorer
+	history        HistoryRecorder
+	greylist       *Greylister
+	rateLimit      *RateLimiter
+	thresholds     SpamThresholdResolver
+	recipAccess    RecipientAccessResolver
+	outbound       *OutboundLimiter
+	limiter        *authlimit.Limiter
+	reports        ReportRecorder
+	dmarc          DMARCRecorder
+	from           string
+	targets        []target             // local recipients, filed into mailboxes
+	relayTargets   []relay.DSNRecipient // external recipients (with DSN params), spooled for outbound relay
+	ret            string               // RFC 3461 RET (FULL/HDRS) from MAIL FROM; "" when absent
+	envid          string               // RFC 3461 ENVID from MAIL FROM; "" when absent
+	authUser       string               // set on a successful AUTH; empty for unauthenticated intake
+	authMailbox    string               // the authenticated user's mailbox store path
+	authservID     string               // authserv-id of this server's Authentication-Results
+	forwarding     *Forwarding
+	forwards       []forwardGroup // external recipients of unauthenticated mail a local domain relays
+	journalLineage map[string]journal.JournalRecipient
 }
 
 // addForward adds an external recipient a local domain relays this message to.
@@ -334,6 +336,7 @@ func (s *session) Rcpt(to string, params smtp.RcptParams) error {
 			for _, m := range leaves {
 				s.routeListMember(m, params.Notify, domainPart(to))
 			}
+			s.recordExpandedLineage(to, leaves)
 			return nil
 		}
 	}
@@ -583,6 +586,11 @@ func (s *session) Data(r io.Reader) error {
 	if sc.verdict.DMARCSMTPReject {
 		return &smtp.PermError{Message: "5.7.1 message rejected due to DMARC policy"}
 	}
+	if s.authUser == "" {
+		sc.raw = journal.StripUntrustedJournalHeaders(sc.raw)
+		sc.original = journal.StripUntrustedJournalHeaders(sc.original)
+		raw = sc.original
+	}
 	if handled, err := s.applySessionTransportRules(sc, received); handled {
 		if err == nil {
 			s.ingestReports(raw, received, sc)
@@ -602,9 +610,10 @@ func (s *session) deliverAcceptedSession(raw []byte, sc scoring, received time.T
 	if err := s.queueForwards(sc.original, received); err != nil {
 		return err
 	}
-	// Last, so a report is stored only for a message the sender is told was
-	// accepted; a deferred message comes back and is read then.
+	// Last, so a report is stored and journaled only for a message accepted
+	// without deferrals or hard rejections.
 	s.ingestReports(raw, received, sc)
+	s.journalSession(sc.original, received)
 	return nil
 }
 
@@ -1103,15 +1112,17 @@ func deliverAndRelay(accounts directory.Accounts, spool *relay.Spool, from, enve
 	}
 	// A distribution-list recipient expands to its members before delivery; a list
 	// whose posting privilege refuses this sender is reported as undeliverable.
-	leaves, refused := expandRecipientList(accounts, from, recipients)
+	expandedFrom := map[string]string{}
+	forwardedFrom := map[string]string{}
+	leaves, refused := expandRecipientListWithLineage(accounts, from, recipients, expandedFrom)
 	// A recipient with a mail-forward directive routes a copy to its destination; a
 	// Redirect also drops the local copy. Destinations join the delivery set and flow
 	// through the same local-then-relay path below, so a destination in a foreign
 	// domain is relayed and an undeliverable one surfaces as unresolved for the caller
 	// to bounce, never a silent drop.
-	leaves, dests := applyForwards(accounts, leaves)
+	leaves, dests := applyForwardsWithLineage(accounts, leaves, forwardedFrom)
 	leaves = append(leaves, dests...)
-	if handled, trRes, trErr := applySubmissionTransportRules(accounts, spool, from, envelope, leaves, refused, raw, received); handled {
+	if handled, trRes, trErr := applySubmissionTransportRules(accounts, spool, from, envelope, leaves, refused, expandedFrom, forwardedFrom, raw, received); handled {
 		return trRes, trErr
 	}
 	localRaw, relayRaw := outgoingCopies(accounts, from, raw)
@@ -1126,6 +1137,7 @@ func deliverAndRelay(accounts directory.Accounts, spool *relay.Spool, from, enve
 		}
 		unresolved = stuck
 	}
+	journalSubmission(accounts, spool, from, raw, leaves, expandedFrom, forwardedFrom, received)
 	return deliverResult{unresolved: append(unresolved, refused...), localRaw: localRaw}, nil
 }
 
@@ -1197,28 +1209,45 @@ func relayUnresolved(accounts directory.Accounts, spool *relay.Spool, from strin
 // submission path: the envelope sender is the authenticated user, a hosted address,
 // so the copy needs no SRS rewrite and keeps the author signature its From earned.
 // Mail arriving over SMTP takes its forwards in session.routeResolved instead.
-func applyForwards(accounts directory.Accounts, recipients []string) (locals, dests []string) {
+func applyForwardsWithLineage(accounts directory.Accounts, recipients []string, forwardedFrom map[string]string) (locals, dests []string) {
 	fwder, ok := accounts.(directory.Forwarder)
 	if !ok {
 		return recipients, nil
 	}
 	seen := map[string]bool{}
 	for _, rcpt := range recipients {
-		fi, has, err := fwder.GetForward(rcpt)
-		if err != nil || !has || fi.Destination == "" || isSameMailbox(fi.Destination, rcpt) {
+		keepLocal, dest := resolveSingleForward(fwder, rcpt)
+		if keepLocal {
 			locals = append(locals, rcpt)
+		}
+		if dest == "" {
 			continue
 		}
-		if fi.Type == directory.ForwardCC {
-			locals = append(locals, rcpt)
-		}
-		dest := strings.ToLower(strings.TrimSpace(fi.Destination))
+		recordForwardMap(forwardedFrom, rcpt, dest)
 		if !seen[dest] {
 			seen[dest] = true
 			dests = append(dests, dest)
 		}
 	}
 	return locals, dests
+}
+
+func resolveSingleForward(fwder directory.Forwarder, rcpt string) (keepLocal bool, dest string) {
+	fi, has, err := fwder.GetForward(rcpt)
+	if err != nil || !has || fi.Destination == "" || isSameMailbox(fi.Destination, rcpt) {
+		return true, ""
+	}
+	return fi.Type == directory.ForwardCC, strings.ToLower(strings.TrimSpace(fi.Destination))
+}
+
+func recordForwardMap(forwardedFrom map[string]string, owner, dest string) {
+	if forwardedFrom == nil {
+		return
+	}
+	lowOwner := strings.ToLower(strings.TrimSpace(owner))
+	if forwardedFrom[dest] == "" && lowOwner != "" {
+		forwardedFrom[dest] = lowOwner
+	}
 }
 
 // deliver appends a raw message to the inbox of the mailbox at path. The inbox

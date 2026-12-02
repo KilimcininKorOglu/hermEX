@@ -46,6 +46,7 @@ func main() {
 	// unset), so authenticated submissions (ROP) are scanned before relay.
 	mta.EnableScanning(cfg.ClamdAddr, dir, cfg.QuarantinePath, cfg.Hostname, logger)
 	mta.EnableTransportRules(dir, cfg.ModerationPath, cfg.Hostname, logger)
+	mta.EnableJournaling(dir, cfg.Hostname, logger)
 
 	spool := openSpool(cfg)
 	srv := mapihttp.NewServer(dir, dir, cfg.Hostname, spool)

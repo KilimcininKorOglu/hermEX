@@ -684,7 +684,7 @@ func (s *Store) moveRuleMessage(srcFolder int64, uid uint32, data any) (terminal
 func (s *Store) deleteRuleMessage(srcFolder int64, uid uint32) error {
 	trash := int64(mapi.PrivateFIDDeletedItems)
 	if srcFolder == trash {
-		return s.DeleteMessage(srcFolder, uid)
+		return s.SoftDeleteMessage(srcFolder, uid)
 	}
 	return s.moveMessage(srcFolder, uid, trash)
 }

@@ -168,6 +168,7 @@ func (s *session) routeForwardDest(owner, dest, notify string) (routed bool, err
 			return false, nil
 		}
 		s.targets = append(s.targets, target{addr: dest, path: path})
+		s.recordForwardedLineage(owner, dest)
 		return true, nil
 	}
 	relayable, err := isRelayable(s.accounts, dest)
@@ -185,9 +186,11 @@ func (s *session) routeForwardDest(owner, dest, notify string) (routed bool, err
 	if s.authUser != "" {
 		// An authenticated sender's From passed sendas, so the copy is author-signed.
 		s.relayTargets = append(s.relayTargets, rcpt)
+		s.recordForwardedLineage(owner, dest)
 		return true, nil
 	}
 	s.addForward(domainPart(owner), rcpt)
+	s.recordForwardedLineage(owner, dest)
 	return true, nil
 }
 

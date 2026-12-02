@@ -65,6 +65,7 @@
     "limitFailed": "Alan adı oluşturuldu, ancak kullanıcı sınırı ayarlanamadı.",
     "invalidID": "Geçersiz alan adı kimliği.",
     "purgeFailed": "Alan adı temizlenemedi.",
+    "purgeLitigationHold": "Alan adı, kuruluş veya bağlı kullanıcılardan biri aktif yasal saklama (litigation hold) altında olduğu için silme engellendi.",
     "purgeFilesRemain": "Alan adı temizlendi, ancak bazı posta kutusu dosyaları silinemedi. Silinemeyen dosyalar sunucu kaydında yer alıyor.",
     "noSuchDomain": "Böyle bir alan adı yok."
   },

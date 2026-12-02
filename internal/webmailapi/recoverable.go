@@ -80,7 +80,8 @@ func (s *Server) handleRecoverableRecover(w http.ResponseWriter, r *http.Request
 }
 
 // handleRecoverablePurge permanently removes a soft-deleted message from the
-// dumpster. owner targets a shared mailbox and is write-gated on the folder.
+// dumpster unless a litigation hold is active, in which case it moves the item
+// to the hidden Purges layer (is_deleted=2) while reporting OK to the user.
 func (s *Server) handleRecoverablePurge(w http.ResponseWriter, r *http.Request) {
 	mb, ok := s.openMailbox(w, r)
 	if !ok {
@@ -91,11 +92,53 @@ func (s *Server) handleRecoverablePurge(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	held, err := s.isHoldActive(mb.mailboxOwner(), mb.st.Dir())
+	if err != nil {
+		logError("recoverable-hold-check", err, logging.Fields{"folder": fid, "id": mid})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "the dumpster could not be changed"})
+		return
+	}
+	if held {
+		if err := mb.st.PurgeToHold(fid, mid); err != nil {
+			answerDumpsterFailure(w, "recoverable-purge", err, fid, mid)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
 	if err := mb.st.PurgeSoftDeletedInFolder(fid, mid); err != nil {
 		answerDumpsterFailure(w, "recoverable-purge", err, fid, mid)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+type mailboxHoldChecker interface {
+	IsMailboxUnderLitigationHold(addressOrUsername string, now time.Time) (bool, error)
+}
+
+type maildirHoldChecker interface {
+	IsMaildirUnderLitigationHold(maildir string, now time.Time) (bool, error)
+}
+
+func (mb *mailboxCtx) mailboxOwner() string {
+	if mb.owner != "" {
+		return mb.owner
+	}
+	return mb.user
+}
+
+func (s *Server) isHoldActive(addr, maildir string) (bool, error) {
+	now := time.Now()
+	for _, provider := range []any{s.accounts, s.auth} {
+		if c, ok := provider.(mailboxHoldChecker); ok && addr != "" {
+			return c.IsMailboxUnderLitigationHold(addr, now)
+		}
+		if c, ok := provider.(maildirHoldChecker); ok && maildir != "" {
+			return c.IsMaildirUnderLitigationHold(maildir, now)
+		}
+	}
+	return false, nil
 }
 
 // answerDumpsterFailure answers 404 for an item that is not in the dumpster and

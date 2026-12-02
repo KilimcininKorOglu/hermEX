@@ -531,6 +531,7 @@ func runServe(c *cmdContext) {
 	srv.SetLDAPSyncer(ldapVerifier) // enables the Directory Sync trigger
 	srv.SetOperatorHooks(newOperatorHooks(dir, cfg))
 	mta.EnableTransportRules(dir, cfg.ModerationPath, cfg.Hostname, logger)
+	mta.EnableJournaling(dir, cfg.Hostname, logger)
 	srv.SetModerationExecutor(newModerationExecutor(dir, cfg, logger))
 	// The panel reports the quarantine digest as unable to send without this,
 	// rather than rendering the stored toggle as if it were the whole story.

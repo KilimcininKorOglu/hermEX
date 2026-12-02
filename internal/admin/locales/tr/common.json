@@ -49,6 +49,8 @@
     "senderAccess": "Gönderen izin/engel",
     "transportRules": "Aktarım kuralları",
     "moderation": "Moderasyon kuyruğu",
+    "journaling": "Uyumluluk arşivleme",
+    "litigationHolds": "Yasal saklama ve eDiscovery",
     "reports": "Raporlar",
     "devicesPolicy": "Cihazlar ve ilkeler",
     "mobileDevices": "Mobil cihazlar",

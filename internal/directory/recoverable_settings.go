@@ -164,9 +164,16 @@ func (d *SQLDirectory) SweepRecoverableItems(now time.Time) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	held, err := d.HeldMaildirs(now)
+	if err != nil {
+		return 0, err
+	}
 	purged := 0
 	var errs []error
 	for _, md := range maildirs {
+		if held[md] {
+			continue
+		}
 		n, err := purgeMailbox(md, cutoff)
 		if err != nil {
 			errs = append(errs, err)

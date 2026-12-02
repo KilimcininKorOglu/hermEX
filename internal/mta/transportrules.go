@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"hermex/internal/directory"
+	"hermex/internal/journal"
 	"hermex/internal/logging"
 	"hermex/internal/relay"
 	"hermex/internal/smtp"
@@ -130,14 +131,16 @@ func prepareDeliveryRaw(baseRaw []byte, item transportrule.DeliveryItem) []byte 
 // when fetchmail must skip local INBOX delivery (blocked, dropped, moderated, or
 // solely redirected away).
 func ApplyFetchedTransportRules(accounts directory.Accounts, mailbox string, raw []byte, when time.Time) ([]byte, bool) {
+	cleanRaw := journal.StripUntrustedJournalHeaders(transportrule.StripInternalHeaders(raw))
+	sender := fetchedHeaderFrom(cleanRaw)
 	cfg := trCtx.Load()
 	if cfg == nil {
-		return raw, false
+		journalFetched(accounts, sender, []string{mailbox}, cleanRaw, when)
+		return cleanRaw, false
 	}
-	cleanRaw := transportrule.StripInternalHeaders(raw)
-	sender := fetchedHeaderFrom(cleanRaw)
 	res, active, err := evaluateMessageRules(cfg, sender, "", []string{mailbox}, cleanRaw)
 	if err != nil || !active {
+		journalFetched(accounts, sender, []string{mailbox}, cleanRaw, when)
 		return cleanRaw, false
 	}
 	if len(res.Blocked) > 0 {
@@ -155,7 +158,20 @@ func ApplyFetchedTransportRules(accounts directory.Accounts, mailbox string, raw
 		}
 		return cleanRaw, true
 	}
-	return dispatchFetchedDeliveries(cfg, accounts, sender, mailbox, cleanRaw, res.Deliveries, when)
+	kept, handled := dispatchFetchedDeliveries(cfg, accounts, sender, mailbox, cleanRaw, res.Deliveries, when)
+	journalFetchedTargets(accounts, sender, res.Deliveries, cleanRaw, when)
+	return kept, handled
+}
+
+func journalFetchedTargets(accounts directory.Accounts, sender string, items []transportrule.DeliveryItem, raw []byte, when time.Time) {
+	if len(items) == 0 {
+		return
+	}
+	addrs := make([]string, 0, len(items))
+	for i := range items {
+		addrs = append(addrs, items[i].Target)
+	}
+	journalFetched(accounts, sender, addrs, raw, when)
 }
 
 func dispatchFetchedDeliveries(cfg *transportRuleConfig, accounts directory.Accounts, sender, mailbox string, raw []byte, items []transportrule.DeliveryItem, when time.Time) ([]byte, bool) {
@@ -266,6 +282,7 @@ func (s *session) applySessionTransportRules(sc scoring, received time.Time) (bo
 	if err := s.deliverSessionRuleItems(sc, meta, res.Deliveries, rendered, profile, received); err != nil {
 		return true, err
 	}
+	s.journalSessionRuleItems(sc.original, res.Deliveries, received)
 	logDroppedRecipients(cfg.logger, s.from, res.Dropped)
 	return true, nil
 }
@@ -341,7 +358,7 @@ func (s *session) spoolSessionExternalRuleItem(m sessionRcptMeta, item transport
 	return s.spool.EnqueueForward(from, s.ret, s.envid, []relay.DSNRecipient{rcpt}, sealed, received)
 }
 
-func applySubmissionTransportRules(accounts directory.Accounts, spool *relay.Spool, from, envelope string, leaves, refused []string, raw []byte, received time.Time) (handled bool, res deliverResult, err error) {
+func applySubmissionTransportRules(accounts directory.Accounts, spool *relay.Spool, from, envelope string, leaves, refused []string, expanded, forwarded map[string]string, raw []byte, received time.Time) (handled bool, res deliverResult, err error) {
 	cfg := trCtx.Load()
 	if cfg == nil {
 		return false, deliverResult{}, nil
@@ -370,6 +387,7 @@ func applySubmissionTransportRules(accounts directory.Accounts, spool *relay.Spo
 	if dErr != nil {
 		return true, deliverResult{unresolved: append(unresolved, refused...)}, dErr
 	}
+	journalSubmissionRuleItems(accounts, spool, from, raw, evalRes.Deliveries, expanded, forwarded, received)
 	if len(lastLocal) == 0 {
 		var unusedRelay []byte
 		lastLocal, unusedRelay = outgoingCopies(accounts, from, raw)

@@ -172,6 +172,7 @@ func (d *mtaDaemon) wireDelivery() {
 	// Transport rules: evaluate admin-defined flow rules at SMTP intake and
 	// authenticated submission without requiring a restart on rule edits.
 	mta.EnableTransportRules(d.dir, d.cfg.ModerationPath, d.cfg.Hostname, d.logger)
+	mta.EnableJournaling(d.dir, d.cfg.Hostname, d.logger)
 
 	// The outbound relay spool holds external recipients of authenticated
 	// submissions until the relay worker delivers them. A single spool serves all

@@ -2,6 +2,7 @@ package admin
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -114,6 +115,10 @@ func (s *Server) handleDeleteOrg(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	found, err := s.dir.DeleteOrg(id)
+	if errors.Is(err, directory.ErrLitigationHoldActive) {
+		http.Error(w, "litigation hold is active", http.StatusConflict)
+		return
+	}
 	if err != nil {
 		s.fail(w, "could not delete organization", err, http.StatusBadRequest)
 		return
@@ -291,7 +296,10 @@ func (s *Server) handleUIDeleteOrg(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if _, err := s.dir.DeleteOrg(id); err != nil {
+	if _, err := s.dir.DeleteOrg(id); errors.Is(err, directory.ErrLitigationHoldActive) {
+		s.fail(w, "litigation hold is active", err, http.StatusConflict)
+		return
+	} else if err != nil {
 		s.fail(w, "could not delete organization", err, http.StatusBadRequest)
 		return
 	}

@@ -82,6 +82,10 @@ func collectListMembers(exp MListExpander, from string, addrs []string, seen map
 // addresses whose posting privilege refused the sender. A directory that cannot
 // expand lists returns the recipients unchanged.
 func expandRecipientList(accounts directory.Accounts, from string, recipients []string) (leaves, refused []string) {
+	return expandRecipientListWithLineage(accounts, from, recipients, nil)
+}
+
+func expandRecipientListWithLineage(accounts directory.Accounts, from string, recipients []string, expandedFrom map[string]string) (leaves, refused []string) {
 	exp, ok := accounts.(MListExpander)
 	if !ok {
 		return recipients, nil
@@ -94,6 +98,15 @@ func expandRecipientList(accounts directory.Accounts, from string, recipients []
 		case res != directory.MListOK:
 			refused = append(refused, r)
 		default:
+			if expandedFrom != nil {
+				listAddr := strings.ToLower(strings.TrimSpace(r))
+				for i := range ls {
+					low := strings.ToLower(strings.TrimSpace(ls[i]))
+					if low != "" && expandedFrom[low] == "" {
+						expandedFrom[low] = listAddr
+					}
+				}
+			}
 			leaves = append(leaves, ls...)
 		}
 	}

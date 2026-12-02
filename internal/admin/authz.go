@@ -243,17 +243,21 @@ func (a ruleAccessScopes) hasAnyRead() bool {
 	return a.allRead || len(a.orgReadIDs) > 0 || len(a.domReadIDs) > 0
 }
 
-func (a ruleAccessScopes) canReadRule(r directory.TransportRule) bool {
+func (a ruleAccessScopes) canReadScope(scopeType string, scopeID int64) bool {
 	if a.allRead {
 		return true
 	}
-	if r.ScopeType == directory.RuleScopeOrg {
-		return slices.Contains(a.orgReadIDs, r.ScopeID)
+	if scopeType == directory.RuleScopeOrg {
+		return slices.Contains(a.orgReadIDs, scopeID)
 	}
-	if r.ScopeType == directory.RuleScopeDomain {
-		return slices.Contains(a.domReadIDs, r.ScopeID)
+	if scopeType == directory.RuleScopeDomain {
+		return slices.Contains(a.domReadIDs, scopeID)
 	}
 	return false
+}
+
+func (a ruleAccessScopes) canReadRule(r directory.TransportRule) bool {
+	return a.canReadScope(r.ScopeType, r.ScopeID)
 }
 
 func (a ruleAccessScopes) canWriteScope(scopeType string, scopeID int64) bool {

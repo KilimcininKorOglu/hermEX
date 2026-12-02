@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -602,7 +603,10 @@ func (s *Server) handleUIUserDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	deleteFiles := r.PostFormValue("deleteFiles") != ""
-	if _, err := s.dir.DeleteUser(r.PathValue("email"), deleteFiles); err != nil {
+	if _, err := s.dir.DeleteUser(r.PathValue("email"), deleteFiles); errors.Is(err, directory.ErrLitigationHoldActive) {
+		s.fail(w, "litigation hold is active", err, http.StatusConflict)
+		return
+	} else if err != nil {
 		s.fail(w, "could not delete user", err, http.StatusInternalServerError)
 		return
 	}
