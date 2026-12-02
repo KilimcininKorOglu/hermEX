@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -37,7 +38,7 @@ var securityCommands = []command{
 	{
 		name:    "set-greylist",
 		args:    "<on|off> [options]...",
-		note:    "configure greylisting: --delay, --lifetime, --whitelist-days",
+		note:    "configure greylisting: --delay=, --lifetime=, --confirmed-ttl=, --whitelist-days=",
 		minArgs: 2, maxArgs: 0,
 		run: runSetGreylist,
 	},
@@ -58,15 +59,15 @@ var securityCommands = []command{
 	{
 		name:    "set-outbound-rate",
 		args:    "[options]...",
-		note:    "configure outbound recipient rate limits: --limit, --window",
+		note:    "get or set outbound recipient rate limits: --enable, --disable, --limit=N, --window=N",
 		minArgs: 1, maxArgs: 0,
 		run: runSetOutboundRate,
 	},
 	{
 		name:    "set-global-gateway",
-		args:    "<host:port> [options]...",
-		note:    "configure global outbound SMTP relay gateway (--delete to clear)",
-		minArgs: 2, maxArgs: 0,
+		args:    "[host:port|off] [options]...",
+		note:    "get, set, or remove (--delete) global outbound SMTP gateway",
+		minArgs: 1, maxArgs: 0,
 		run: runSetGlobalGateway,
 	},
 	{
@@ -84,7 +85,7 @@ var securityCommands = []command{
 	},
 	{
 		name:    "delete-sender-rule",
-		args:    "<id>",
+		args:    "<pattern>",
 		note:    "delete sender access rule by pattern",
 		minArgs: 2, maxArgs: 2,
 		run: runDeleteSenderRule,
@@ -104,9 +105,9 @@ var securityCommands = []command{
 	},
 	{
 		name:    "spam-history",
-		args:    "[options]...",
-		note:    "view recent antispam filter decisions",
-		minArgs: 1, maxArgs: 0,
+		args:    "[--limit=N]",
+		note:    "list recent antispam classification verdicts (default limit 200)",
+		minArgs: 1, maxArgs: 2,
 		run: runSpamHistory,
 	},
 }
@@ -192,7 +193,11 @@ func parseAntispamFeatureFlag(arg string, st *directory.AntispamSettings) error 
 	case strings.HasPrefix(arg, "--zones="):
 		st.Zones = strings.TrimPrefix(arg, "--zones=")
 	case strings.HasPrefix(arg, "--dmarc-smtp-reject="):
-		st.DMARCSMTPReject = strings.TrimPrefix(arg, "--dmarc-smtp-reject=") == "on"
+		b, err := parseOnOffFlag(strings.TrimPrefix(arg, "--dmarc-smtp-reject="))
+		if err != nil {
+			return err
+		}
+		st.DMARCSMTPReject = *b
 	default:
 		return fmt.Errorf("unknown option %q", arg)
 	}
@@ -215,6 +220,9 @@ func defaultAntispamSettings() directory.AntispamSettings {
 }
 
 func runSetAntispam(c *cmdContext) {
+	if len(c.args) < 2 {
+		log.Fatal("hermex-admin: set-antispam: at least one option is required")
+	}
 	st, hasSettings, err := c.dir.GetAntispamSettings()
 	if err != nil {
 		log.Fatalf("hermex-admin: set-antispam: read current: %v", err)
@@ -260,7 +268,7 @@ func runRetrainBayes(c *cmdContext) {
 		log.Fatalf("hermex-admin: retrain-bayes: list maildirs: %v", err)
 	}
 	model := antispam.NewBayesModel()
-	limit := 50
+	limit := 500
 	if len(dirs) > 1 {
 		limit = max(500/len(dirs), 50)
 	}
@@ -281,40 +289,61 @@ func runRetrainBayes(c *cmdContext) {
 	outf("Bayesian filter retrained from %d mailboxes (%d spam, %d ham)\n", nbox, nspam, nham)
 }
 
-func parseGreylistFlags(args []string, t *directory.GreylistTimings) {
+func parseGreylistFlags(args []string, t *directory.GreylistTimings) error {
 	for idx := range args {
-		a := args[idx]
-		switch {
-		case strings.HasPrefix(a, "--delay="):
-			if n, err := strconv.ParseInt(strings.TrimPrefix(a, "--delay="), 10, 64); err == nil {
-				t.MinDelay = n
-			}
-		case strings.HasPrefix(a, "--lifetime="):
-			if n, err := strconv.ParseInt(strings.TrimPrefix(a, "--lifetime="), 10, 64); err == nil {
-				t.UnconfirmedTTL = n
-			}
-		case strings.HasPrefix(a, "--confirmed-ttl="):
-			if n, err := strconv.ParseInt(strings.TrimPrefix(a, "--confirmed-ttl="), 10, 64); err == nil {
-				t.ConfirmedTTL = n
-			}
+		if err := parseGreylistFlag(args[idx], t); err != nil {
+			return err
 		}
 	}
+	return nil
+}
+
+func parseGreylistFlag(arg string, t *directory.GreylistTimings) error {
+	for _, spec := range []struct {
+		prefix string
+		target *int64
+		mult   int64
+	}{
+		{"--delay=", &t.MinDelay, 1},
+		{"--lifetime=", &t.UnconfirmedTTL, 1},
+		{"--confirmed-ttl=", &t.ConfirmedTTL, 1},
+		{"--whitelist-days=", &t.ConfirmedTTL, 86400},
+	} {
+		if val, ok := strings.CutPrefix(arg, spec.prefix); ok {
+			n, err := strconv.ParseInt(val, 10, 64)
+			if err != nil || n < 1 {
+				return fmt.Errorf("invalid value %q for %s", val, strings.TrimSuffix(spec.prefix, "="))
+			}
+			*spec.target = n * spec.mult
+			return nil
+		}
+	}
+	return fmt.Errorf("unknown option %q", arg)
 }
 
 func runSetGreylist(c *cmdContext) {
-	on := c.args[1] == "on" || c.args[1] == "true"
-	if err := c.dir.SetGreylistEnabled(on); err != nil {
+	b, err := parseOnOffFlag(c.args[1])
+	if err != nil {
 		log.Fatalf("hermex-admin: set-greylist: %v", err)
 	}
+	on := *b
 	if len(c.args) > 2 {
-		timings, found, err := c.dir.GetGreylistTimings()
-		if err != nil || !found {
+		timings, found, gErr := c.dir.GetGreylistTimings()
+		if gErr != nil {
+			log.Fatalf("hermex-admin: set-greylist: read timings: %v", gErr)
+		}
+		if !found {
 			timings = directory.GreylistTimings{MinDelay: 300, UnconfirmedTTL: 86400, ConfirmedTTL: 30 * 86400}
 		}
-		parseGreylistFlags(c.args[2:], &timings)
+		if err := parseGreylistFlags(c.args[2:], &timings); err != nil {
+			log.Fatalf("hermex-admin: set-greylist: %v", err)
+		}
 		if err := c.dir.SetGreylistTimings(timings); err != nil {
 			log.Fatalf("hermex-admin: set-greylist timings: %v", err)
 		}
+	}
+	if err := c.dir.SetGreylistEnabled(on); err != nil {
+		log.Fatalf("hermex-admin: set-greylist: %v", err)
 	}
 	outf("greylisting set to %t\n", on)
 }
@@ -324,6 +353,9 @@ func runSetMessageSize(c *cmdContext) {
 		ms, found, err := c.dir.GetMessageSizeSettings()
 		if err != nil {
 			log.Fatalf("hermex-admin: set-message-size: %v", err)
+		}
+		if !found {
+			ms.MaxInboundBytes = directory.DefaultMaxInboundBytes
 		}
 		outf("max inbound message size: %d bytes (configured=%t)\n", ms.MaxInboundBytes, found)
 		return
@@ -386,32 +418,54 @@ func parseInboundRateFlag(arg string, st *directory.RateLimitSettings) error {
 	return nil
 }
 
-func parseOutboundRateFlags(args []string, s *directory.OutboundSettings) {
+func parseOutboundRateFlags(args []string, s *directory.OutboundSettings) error {
 	for idx := range args {
-		a := args[idx]
-		switch {
-		case strings.HasPrefix(a, "--limit="):
-			if n, err := strconv.Atoi(strings.TrimPrefix(a, "--limit=")); err == nil {
-				s.RecipientCap = n
-			}
-		case strings.HasPrefix(a, "--window="):
-			if n, err := strconv.Atoi(strings.TrimPrefix(a, "--window=")); err == nil {
-				s.WindowSeconds = n
-			}
-		case a == "--enable":
-			s.Enabled = true
-		case a == "--disable":
-			s.Enabled = false
+		if err := parseOutboundRateFlag(args[idx], s); err != nil {
+			return err
 		}
 	}
+	return nil
+}
+
+func parseOutboundRateFlag(arg string, s *directory.OutboundSettings) error {
+	switch {
+	case strings.HasPrefix(arg, "--limit="):
+		n, err := strconv.Atoi(strings.TrimPrefix(arg, "--limit="))
+		if err != nil || n < 1 {
+			return fmt.Errorf("invalid limit %q", arg)
+		}
+		s.RecipientCap = n
+	case strings.HasPrefix(arg, "--window="):
+		n, err := strconv.Atoi(strings.TrimPrefix(arg, "--window="))
+		if err != nil || n < 1 {
+			return fmt.Errorf("invalid window %q", arg)
+		}
+		s.WindowSeconds = n
+	case arg == "--enable":
+		s.Enabled = true
+	case arg == "--disable":
+		s.Enabled = false
+	default:
+		return fmt.Errorf("unknown option %q", arg)
+	}
+	return nil
 }
 
 func runSetOutboundRate(c *cmdContext) {
 	curr, found, err := c.dir.GetOutboundSettings()
-	if err != nil || !found {
-		curr = directory.OutboundSettings{Enabled: true, RecipientCap: 500, WindowSeconds: 3600}
+	if err != nil {
+		log.Fatalf("hermex-admin: set-outbound-rate: %v", err)
 	}
-	parseOutboundRateFlags(c.args[1:], &curr)
+	if !found {
+		curr = directory.OutboundSettings{Enabled: false, RecipientCap: 500, WindowSeconds: 3600}
+	}
+	if len(c.args) == 1 {
+		outf("outbound rate limit: enabled=%t cap=%d window=%ds (configured=%t)\n", curr.Enabled, curr.RecipientCap, curr.WindowSeconds, found)
+		return
+	}
+	if err := parseOutboundRateFlags(c.args[1:], &curr); err != nil {
+		log.Fatalf("hermex-admin: set-outbound-rate: %v", err)
+	}
 	if err := c.dir.SetOutboundSettings(curr); err != nil {
 		log.Fatalf("hermex-admin: set-outbound-rate: %v", err)
 	}
@@ -419,38 +473,45 @@ func runSetOutboundRate(c *cmdContext) {
 }
 
 func runSetGlobalGateway(c *cmdContext) {
-	addr := c.args[1]
-	if addr == "--delete" || addr == "off" || addr == "none" {
+	stored, found, sErr := c.dir.GetSMTPGateway(directory.GlobalGateway)
+	if sErr != nil {
+		log.Fatalf("hermex-admin: set-global-gateway: %v", sErr)
+	}
+	if len(c.args) == 1 {
+		printGatewaySummary("global SMTP", stored, found)
+		return
+	}
+	arg1 := c.args[1]
+	if arg1 == "off" || arg1 == "none" {
+		if len(c.args) > 2 {
+			log.Fatalf("hermex-admin: set-global-gateway: unexpected option %q after %s", c.args[2], arg1)
+		}
 		deleteGlobalGateway(c.dir)
 		return
 	}
-	configureGlobalGateway(c.dir, addr, c.args[2:])
-}
-
-func deleteGlobalGateway(dir *directory.SQLDirectory) {
-	if res, err := dir.DeleteSMTPGateway(directory.GlobalGateway); err != nil || !res {
-		log.Fatalf("hermex-admin: set-global-gateway delete: %v", err)
-	}
-	outln("global SMTP gateway removed")
-}
-
-func configureGlobalGateway(dir *directory.SQLDirectory, addr string, flags []string) {
-	host, port, err := parseHostPort(addr)
+	gw, remove, err := applyGatewayUpdateArgs(stored, found, c.args[1:])
 	if err != nil {
 		log.Fatalf("hermex-admin: set-global-gateway: %v", err)
 	}
-	gw := directory.SMTPGateway{Enabled: true, Host: host, Port: port, Encryption: directory.GatewaySTARTTLS}
-	if stored, found, sErr := dir.GetSMTPGateway(directory.GlobalGateway); sErr == nil && found {
-		gw.Password = stored.Password
-	}
-	if parseGatewayFlags(flags, &gw) {
-		deleteGlobalGateway(dir)
+	if remove {
+		deleteGlobalGateway(c.dir)
 		return
 	}
-	if err := dir.SetSMTPGateway(directory.GlobalGateway, gw); err != nil {
+	if err := c.dir.SetSMTPGateway(directory.GlobalGateway, gw); err != nil {
 		log.Fatalf("hermex-admin: set-global-gateway: %v", err)
 	}
-	outf("global SMTP gateway configured to %s:%d\n", gw.Host, gw.Port)
+	outf("global SMTP gateway configured to %s:%d (enabled=%t)\n", gw.Host, gw.Port, gw.Enabled)
+}
+
+func deleteGlobalGateway(dir *directory.SQLDirectory) {
+	res, err := dir.DeleteSMTPGateway(directory.GlobalGateway)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-global-gateway delete: %v", err)
+	}
+	if !res {
+		log.Fatal("hermex-admin: set-global-gateway delete: no global SMTP gateway configured")
+	}
+	outln("global SMTP gateway removed")
 }
 
 func runListSenderRules(c *cmdContext) {
@@ -511,21 +572,48 @@ func runListAVQuarantine(c *cmdContext) {
 
 func runReleaseQuarantine(c *cmdContext) {
 	id, err := strconv.ParseInt(c.args[1], 10, 64)
-	if err != nil {
+	if err != nil || id <= 0 {
 		log.Fatalf("hermex-admin: release-quarantine: invalid ID %q", c.args[1])
 	}
 	rec, ok, err := c.dir.GetQuarantine(id)
-	if err != nil || !ok {
-		log.Fatalf("hermex-admin: release-quarantine: item %d not found: %v", id, err)
+	if err != nil {
+		log.Fatalf("hermex-admin: release-quarantine: %v", err)
+	}
+	if !ok {
+		log.Fatalf("hermex-admin: release-quarantine: item %d not found", id)
 	}
 	if err := c.dir.DeleteQuarantine(id); err != nil {
 		log.Fatalf("hermex-admin: release-quarantine: %v", err)
 	}
+	if rmErr := os.Remove(c.cfg.QuarantinePath(id)); rmErr != nil && !os.IsNotExist(rmErr) {
+		log.Fatalf("hermex-admin: release-quarantine remove file: %v", rmErr)
+	}
 	outf("quarantine item %d (%s) released/removed\n", id, rec.Subject)
 }
 
+func parseSpamHistoryLimit(args []string) (int, error) {
+	limit := 200
+	for idx := range args {
+		a := args[idx]
+		val, ok := strings.CutPrefix(a, "--limit=")
+		if !ok {
+			return 0, fmt.Errorf("unknown option %q", a)
+		}
+		n, err := strconv.Atoi(val)
+		if err != nil || n < 1 {
+			return 0, fmt.Errorf("invalid limit %q", val)
+		}
+		limit = n
+	}
+	return limit, nil
+}
+
 func runSpamHistory(c *cmdContext) {
-	verdicts, err := c.dir.RecentSpamVerdicts(200)
+	limit, err := parseSpamHistoryLimit(c.args[1:])
+	if err != nil {
+		log.Fatalf("hermex-admin: spam-history: %v", err)
+	}
+	verdicts, err := c.dir.RecentSpamVerdicts(limit)
 	if err != nil {
 		log.Fatalf("hermex-admin: spam-history: %v", err)
 	}

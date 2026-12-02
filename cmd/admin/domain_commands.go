@@ -547,14 +547,6 @@ func runSetSplitDomain(c *cmdContext) {
 	}
 }
 
-func parseGatewayFlags(args []string, gw *directory.SMTPGateway) bool {
-	remove, err := parseGatewayOptions(args, gw)
-	if err != nil {
-		log.Fatalf("hermex-admin: %v", err)
-	}
-	return remove
-}
-
 func parseGatewayOptions(args []string, gw *directory.SMTPGateway) (bool, error) {
 	remove := false
 	for idx := range args {

@@ -46,23 +46,73 @@ func TestParseAntispamFlags(t *testing.T) {
 func TestParseGreylistFlags(t *testing.T) {
 	var timings directory.GreylistTimings
 	flags := []string{"--delay=600", "--lifetime=172800", "--confirmed-ttl=2592000"}
-	parseGreylistFlags(flags, &timings)
+	if err := parseGreylistFlags(flags, &timings); err != nil {
+		t.Fatalf("parseGreylistFlags failed: %v", err)
+	}
 	if timings.MinDelay != 600 || timings.UnconfirmedTTL != 172800 || timings.ConfirmedTTL != 2592000 {
 		t.Errorf("parseGreylistFlags = %+v", timings)
+	}
+	if err := parseGreylistFlags([]string{"--whitelist-days=30"}, &timings); err != nil {
+		t.Fatalf("whitelist-days failed: %v", err)
+	}
+	if timings.ConfirmedTTL != 30*86400 {
+		t.Errorf("ConfirmedTTL = %d, want %d", timings.ConfirmedTTL, 30*86400)
+	}
+}
+
+func TestParseGreylistFlagsRejectsInvalid(t *testing.T) {
+	for _, bad := range []string{"--bogus=1", "--delay=0", "--lifetime=-5", "--whitelist-days=abc"} {
+		var timings directory.GreylistTimings
+		if err := parseGreylistFlags([]string{bad}, &timings); err == nil {
+			t.Errorf("parseGreylistFlags(%q) = %+v, want error", bad, timings)
+		}
 	}
 }
 
 func TestParseOutboundRateFlags(t *testing.T) {
 	var s directory.OutboundSettings
 	flags := []string{"--limit=1000", "--window=3600", "--enable"}
-	parseOutboundRateFlags(flags, &s)
+	if err := parseOutboundRateFlags(flags, &s); err != nil {
+		t.Fatalf("parseOutboundRateFlags failed: %v", err)
+	}
 	if s.RecipientCap != 1000 || s.WindowSeconds != 3600 || !s.Enabled {
 		t.Errorf("parseOutboundRateFlags = %+v", s)
 	}
 
-	disableFlags := []string{"--disable"}
-	parseOutboundRateFlags(disableFlags, &s)
-	if s.Enabled {
-		t.Error("parseOutboundRateFlags wanted Enabled=false")
+	if err := parseOutboundRateFlags([]string{"--disable"}, &s); err != nil || s.Enabled {
+		t.Errorf("parseOutboundRateFlags disable = (enabled=%t, err=%v)", s.Enabled, err)
+	}
+}
+
+func TestParseOutboundRateFlagsRejectsInvalid(t *testing.T) {
+	for _, bad := range []string{"--limit=0", "--window=-1", "--unknown"} {
+		var s directory.OutboundSettings
+		if err := parseOutboundRateFlags([]string{bad}, &s); err == nil {
+			t.Errorf("parseOutboundRateFlags(%q) = %+v, want error", bad, s)
+		}
+	}
+}
+
+func TestParseAntispamDMARCAndSpamHistoryLimit(t *testing.T) {
+	var st directory.AntispamSettings
+	if err := parseAntispamFlag("--dmarc-smtp-reject=true", &st); err != nil || !st.DMARCSMTPReject {
+		t.Errorf("true failed: %v, %t", err, st.DMARCSMTPReject)
+	}
+	if err := parseAntispamFlag("--dmarc-smtp-reject=bogus", &st); err == nil {
+		t.Error("expected error for --dmarc-smtp-reject=bogus")
+	}
+
+	limit, err := parseSpamHistoryLimit(nil)
+	if err != nil || limit != 200 {
+		t.Fatalf("default limit = (%d, %v), want 200", limit, err)
+	}
+	limit, err = parseSpamHistoryLimit([]string{"--limit=25"})
+	if err != nil || limit != 25 {
+		t.Fatalf("explicit limit = (%d, %v), want 25", limit, err)
+	}
+	for _, bad := range []string{"--limit=0", "--bogus=1"} {
+		if got, bErr := parseSpamHistoryLimit([]string{bad}); bErr == nil {
+			t.Errorf("parseSpamHistoryLimit(%q) = %d, want error", bad, got)
+		}
 	}
 }
