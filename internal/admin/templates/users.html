@@ -17,6 +17,9 @@
 {{end}}
 </select></span></label>
 <label>{{t "users.password"}} <input type="password" name="password" placeholder="{{t "users.password"}}" autocomplete="new-password" required></label>
+<label>{{t "users.firstName"}} <input type="text" name="givenname" placeholder="{{t "users.firstName"}}" autocomplete="given-name"></label>
+<label>{{t "users.lastName"}} <input type="text" name="surname" placeholder="{{t "users.lastName"}}" autocomplete="family-name"></label>
+<label>{{t "users.displayName"}} <input type="text" name="displayname" placeholder="{{t "users.displayNamePlaceholder"}}" autocomplete="name"></label>
 {{template "user-create-fields" .Fields}}
 <button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "plus"}}"/></svg>{{t "users.addUser"}}</button>
 </form>

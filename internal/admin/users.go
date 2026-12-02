@@ -36,8 +36,11 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 // over it (a full system admin, or a domain admin of that domain).
 func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Email    string `json:"email"`
-		Password string `json:"password"`
+		Email       string `json:"email"`
+		Password    string `json:"password"`
+		DisplayName string `json:"displayname"`
+		GivenName   string `json:"givenname"`
+		Surname     string `json:"surname"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Email == "" || req.Password == "" {
 		http.Error(w, "an email and password are required", http.StatusBadRequest)
@@ -45,6 +48,11 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if !s.canCreateInDomainOf(claimsOf(r).UserID, req.Email) {
 		http.Error(w, "forbidden: requires an administrator of this user's domain", http.StatusForbidden)
+		return
+	}
+	props, propErr := directory.InitialContactProps(req.DisplayName, req.GivenName, req.Surname, "")
+	if propErr != nil {
+		http.Error(w, propErr.Error(), http.StatusBadRequest)
 		return
 	}
 	id, err := s.dir.CreateUser(req.Email, req.Password, s.paths.MaildirFor(req.Email))
@@ -55,7 +63,15 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "could not create user", err, http.StatusBadRequest)
 		return
 	}
-	writeJSONStatus(w, http.StatusCreated, map[string]any{"id": id, "email": req.Email})
+	if ok, setErr := s.dir.SetUserProperties(req.Email, props); setErr != nil || !ok {
+		s.fail(w, "created user, but could not save profile", setErr, http.StatusInternalServerError)
+		return
+	}
+	writeJSONStatus(w, http.StatusCreated, map[string]any{
+		"id":          id,
+		"email":       req.Email,
+		"displayname": props[directory.PropDisplayName],
+	})
 }
 
 // canCreateInDomainOf reports whether the caller may create a user in the domain

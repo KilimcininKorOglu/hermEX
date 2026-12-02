@@ -55,7 +55,7 @@ func TestSavePasswordPolicy(t *testing.T) {
 // server fault gets, and stores nothing.
 func TestAPIPasswordRefusalsNameTheMinimum(t *testing.T) {
 	for _, tc := range []struct{ method, path, body string }{
-		{"POST", "/admin/users", `{"email":"new@hermex.test","password":"elevenchars"}`},
+		{"POST", "/admin/users", `{"email":"new@hermex.test","password":"elevenchars","displayname":"New User"}`},
 		{"POST", "/admin/users/u@hermex.test/password", `{"password":"elevenchars"}`},
 		{"PUT", "/admin/passwd", `{"old":"pw","new":"elevenchars"}`},
 	} {
@@ -79,7 +79,7 @@ func TestPanelPasswordRefusalsNameTheMinimum(t *testing.T) {
 	session, csrf := loginCookies(t, ts)
 
 	body := wantBody(t, htmxPOST(t, ts, "/admin/ui/users", session, csrf,
-		url.Values{"local": {"new"}, "domain": {"1"}, "password": {"elevenchars"}}), http.StatusOK, "create")
+		url.Values{"local": {"new"}, "domain": {"1"}, "password": {"elevenchars"}, "displayname": {"New User"}}), http.StatusOK, "create")
 	wantContains(t, body, "at least 12 characters", "the create form's refusal")
 	if d.createdUser != "" {
 		t.Errorf("a too-short password created %q", d.createdUser)

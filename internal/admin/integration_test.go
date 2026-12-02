@@ -159,11 +159,16 @@ func loginBoss(t *testing.T, ts *httptest.Server) (session, csrf string) {
 // the config-derived maildir end-to-end.
 func checkAPICreateUser(t *testing.T, ts *httptest.Server, dir *directory.SQLDirectory, session, csrf string) {
 	t.Helper()
-	cr := authedPOST(t, ts, "/admin/users", session, csrf, `{"email":"intern@hermex.test","password":"password2"}`)
+	cr := authedPOST(t, ts, "/admin/users", session, csrf, `{"email":"intern@hermex.test","password":"password2","givenname":"Intern","surname":"User"}`)
 	wantStatus(t, cr, http.StatusCreated, "API create-user")
 	_, ok, err := dir.UserID("intern@hermex.test")
 	mustNoErr(t, err, "look the API-created user up")
 	wantTrue(t, ok, "the API-created user lands in the directory")
+	props, err := dir.GetUserProperties("intern@hermex.test")
+	mustNoErr(t, err, "read API-created user properties")
+	wantEq(t, props[directory.PropDisplayName], "Intern User", "API-created displayname")
+	wantEq(t, props[directory.PropGivenName], "Intern", "API-created givenname")
+	wantEq(t, props[directory.PropSurname], "User", "API-created surname")
 }
 
 // checkLDAPConnectionRoundTrip creates then reads an LDAP connection through the API

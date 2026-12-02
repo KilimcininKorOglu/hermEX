@@ -506,6 +506,15 @@ func assertFilteredUsersDomain(t *testing.T, raw string, wantDomID int64) {
 	}
 }
 
+func assertUserProps(t *testing.T, props map[uint32]string, want map[uint32]string) {
+	t.Helper()
+	for tag, val := range want {
+		if props[tag] != val {
+			t.Fatalf("property %#x = %q, want %q (all=%v)", tag, props[tag], val, props)
+		}
+	}
+}
+
 func assertCreatedUserState(t *testing.T, dir *directory.SQLDirectory, email string) {
 	t.Helper()
 	u, ok, err := dir.GetUser(email)
@@ -516,9 +525,15 @@ func assertCreatedUserState(t *testing.T, dir *directory.SQLDirectory, email str
 		t.Fatalf("create_user persistence mismatch: %+v", u)
 	}
 	props, err := dir.GetUserProperties(email)
-	if err != nil || props[uint32(mapi.PrDisplayName)] != "Temp User" {
-		t.Fatalf("create_user displayname mismatch: err=%v props=%v", err, props)
+	if err != nil {
+		t.Fatalf("GetUserProperties(%s): %v", email, err)
 	}
+	assertUserProps(t, props, map[uint32]string{
+		directory.PropDisplayName: "Temp User",
+		directory.PropGivenName:   "Temp",
+		directory.PropSurname:     "User",
+		directory.PropCompanyName: "ContractCo",
+	})
 }
 
 func assertUpdatedUserAndPassword(t *testing.T, dir *directory.SQLDirectory, email string, wantForce bool) {
@@ -538,11 +553,21 @@ func assertUpdatedUserAndPassword(t *testing.T, dir *directory.SQLDirectory, ema
 
 func (e *contractEnv) runUserToolContracts() {
 	e.t.Helper()
+	e.callOK("update_domain", map[string]any{"domain": "contract.test", "title": "ContractCo"})
 	usersRaw := e.callOK("list_users", map[string]any{"domain": "contract.test"})
 	assertFilteredUsersDomain(e.t, usersRaw, e.dom1ID)
+	callMustFailContaining(e.t, e.sess, "create_user", map[string]any{
+		"email": "noname@contract.test", "password": "StrongPass!1",
+	}, "displayname or both givenname and surname are required")
+	callMustFailContaining(e.t, e.sess, "create_user", map[string]any{
+		"email": "partial@contract.test", "password": "StrongPass!1", "givenname": "OnlyFirst",
+	}, "displayname or both givenname and surname are required")
+	if _, found, gErr := e.dir.GetUser("noname@contract.test"); gErr != nil || found {
+		e.t.Fatalf("refused create_user persisted user: found=%v err=%v", found, gErr)
+	}
 	e.callOK("create_user", map[string]any{
 		"email": "tempuser@contract.test", "password": "StrongPass!1",
-		"displayname": "Temp User", "status": 1, "lang": "tr", "timezone": "Europe/Istanbul",
+		"givenname": "Temp", "surname": "User", "status": 1, "lang": "tr", "timezone": "Europe/Istanbul",
 	})
 	assertCreatedUserState(e.t, e.dir, "tempuser@contract.test")
 	e.callOK("update_user", map[string]any{"email": "tempuser@contract.test", "displayname": "Temp Updated", "web": false})

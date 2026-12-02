@@ -61,27 +61,32 @@ func TestUIUsersPageRequiresSystem(t *testing.T) {
 	}
 	wantStatus(t, authedGET(t, ts, "/admin/ui/user-create-fields?domain=1", session), http.StatusForbidden, "org-admin prefill")
 	wantStatus(t, htmxPOST(t, ts, "/admin/ui/users", session, csrf,
-		url.Values{"local": {"new"}, "domain": {"1"}, "password": {"pw"}}), http.StatusForbidden, "org-admin create")
+		url.Values{"local": {"new"}, "domain": {"1"}, "password": {"pw"}, "displayname": {"New User"}}), http.StatusForbidden, "org-admin create")
 	if d.createdUser != "" {
 		t.Errorf("a refused create provisioned %q", d.createdUser)
 	}
 }
 
 // TestUICreateUser proves the management form creates a user from the local part
-// and the selected domain, and returns the refreshed panel fragment.
+// and the selected domain, sets initial GAL properties, and returns the panel.
 func TestUICreateUser(t *testing.T) {
 	d := &fakeDir{
 		authOK: true, uid: 7, roles: []directory.AdminRole{{Role: directory.AdminSystem}},
-		domainDetail: directory.DomainDetail{ID: 1, Name: "hermex.test"},
+		domainDetail: directory.DomainDetail{ID: 1, Name: "hermex.test", Title: "HermesDNS"},
 	}
 	ts := adminServer(t, d)
 	session, csrf := loginCookies(t, ts)
 
 	resp := htmxPOST(t, ts, "/admin/ui/users", session, csrf,
-		url.Values{"local": {"new"}, "domain": {"1"}, "password": {"pw"}})
+		url.Values{"local": {"new"}, "domain": {"1"}, "password": {"pw"}, "givenname": {"New"}, "surname": {"User"}})
 	body := wantBody(t, resp, http.StatusOK, "create user")
 	if d.createdUser != "new@hermex.test" {
 		t.Errorf("created user %q, want new@hermex.test", d.createdUser)
+	}
+	if d.setPropsUser != "new@hermex.test" || d.setProps[directory.PropDisplayName] != "New User" ||
+		d.setProps[directory.PropGivenName] != "New" || d.setProps[directory.PropSurname] != "User" ||
+		d.setProps[directory.PropCompanyName] != "HermesDNS" {
+		t.Errorf("setProps = user %q %v, want full GAL profile", d.setPropsUser, d.setProps)
 	}
 	if !strings.Contains(body, `id="users-panel"`) {
 		t.Errorf("response is not the users panel fragment: %s", body)
@@ -101,7 +106,7 @@ func TestUICreateUserAppliesDefaults(t *testing.T) {
 	session, csrf := loginCookies(t, ts)
 
 	resp := htmxPOST(t, ts, "/admin/ui/users", session, csrf, url.Values{
-		"local": {"new"}, "domain": {"1"}, "password": {"pw"},
+		"local": {"new"}, "domain": {"1"}, "password": {"pw"}, "displayname": {"New User"},
 		"lang": {"tr"}, "pop3_imap": {"on"}, "web": {"on"}, "storagemb": {"100"},
 	})
 	wantStatus(t, resp, http.StatusOK, "create user defaults")
@@ -152,19 +157,32 @@ func TestUICreateUserNoCSRF(t *testing.T) {
 	}
 }
 
-// TestUICreateUserValidation proves a missing field is reported in the panel
-// without provisioning anything.
+// TestUICreateUserValidation proves missing password or name fields are
+// reported in the panel without provisioning anything.
 func TestUICreateUserValidation(t *testing.T) {
-	d := &fakeDir{authOK: true, uid: 7, roles: []directory.AdminRole{{Role: directory.AdminSystem}}}
-	ts := adminServer(t, d)
-	session, csrf := loginCookies(t, ts)
+	for _, tc := range []struct {
+		name string
+		form url.Values
+		want string
+	}{
+		{"missing-password", url.Values{"local": {"x"}, "domain": {"1"}}, "required"},
+		{"missing-name", url.Values{"local": {"x"}, "domain": {"1"}, "password": {"pw"}}, "first and last name"},
+		{"partial-name", url.Values{"local": {"x"}, "domain": {"1"}, "password": {"pw"}, "givenname": {"Alice"}}, "first and last name"},
+	} {
+		d := &fakeDir{
+			authOK: true, uid: 7, roles: []directory.AdminRole{{Role: directory.AdminSystem}},
+			domainDetail: directory.DomainDetail{ID: 1, Name: "hermex.test"},
+		}
+		ts := adminServer(t, d)
+		session, csrf := loginCookies(t, ts)
 
-	resp := htmxPOST(t, ts, "/admin/ui/users", session, csrf, url.Values{"local": {"x"}, "domain": {"1"}})
-	body := wantBody(t, resp, http.StatusOK, "validation error")
-	if !strings.Contains(body, "required") {
-		t.Errorf("validation panel missing the error: %s", body)
-	}
-	if d.createdUser != "" {
-		t.Errorf("an invalid create still provisioned %q", d.createdUser)
+		resp := htmxPOST(t, ts, "/admin/ui/users", session, csrf, tc.form)
+		body := wantBody(t, resp, http.StatusOK, tc.name)
+		if !strings.Contains(body, tc.want) {
+			t.Errorf("%s: validation panel missing %q: %s", tc.name, tc.want, body)
+		}
+		if d.createdUser != "" {
+			t.Errorf("%s: an invalid create still provisioned %q", tc.name, d.createdUser)
+		}
 	}
 }

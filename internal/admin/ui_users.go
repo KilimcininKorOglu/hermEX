@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"hermex/internal/directory"
+	"hermex/internal/objectstore"
 	"hermex/internal/serve"
 )
 
@@ -230,15 +231,7 @@ func (s *Server) handleUICreateUser(w http.ResponseWriter, r *http.Request) {
 	case domainIDErr != nil:
 		errMsg = "users.selectDomain"
 	default:
-		dd, found, derr := s.dir.GetDomain(domainID)
-		switch {
-		case derr != nil:
-			errMsg = s.notice(domainUnread, derr)
-		case !found:
-			errMsg = "users.selectDomain"
-		default:
-			errMsg = s.createUserWithDefaults(r, local+"@"+dd.Name)
-		}
+		errMsg = s.createUIDomainUser(r, local, domainID)
 	}
 	users, err := s.dir.ListUsers()
 	s.render(w, r, "users-panel", map[string]any{
@@ -247,13 +240,29 @@ func (s *Server) handleUICreateUser(w http.ResponseWriter, r *http.Request) {
 
 }
 
-// createUserWithDefaults creates the user, then applies the form's per-user
-// settings (language, the six service toggles, and the quotas), the values the
-// create form carried, pre-filled from the domain's effective defaults and
-// possibly edited. It returns an error message, or "" on success. The quota is
-// applied only when a limit is set, so an unlimited account does not need its
-// store opened at creation.
-func (s *Server) createUserWithDefaults(r *http.Request, email string) string {
+func (s *Server) createUIDomainUser(r *http.Request, local string, domainID int64) string {
+	dd, found, derr := s.dir.GetDomain(domainID)
+	if derr != nil {
+		return s.notice(domainUnread, derr)
+	}
+	if !found {
+		return "users.selectDomain"
+	}
+	props, nameErr := directory.InitialContactProps(
+		r.PostFormValue("displayname"), r.PostFormValue("givenname"), r.PostFormValue("surname"), dd.Title,
+	)
+	if nameErr != nil {
+		return "users.nameRequired"
+	}
+	return s.createUserWithDefaults(r, local+"@"+dd.Name, props)
+}
+
+// createUserWithDefaults creates the user, then applies the profile properties,
+// per-user settings (language, the six service toggles, and the quotas) from
+// the form. It returns an error message, or "" on success. The quota is applied
+// only when a limit is set, so an unlimited account does not need its store
+// opened at creation.
+func (s *Server) createUserWithDefaults(r *http.Request, email string, props map[uint32]string) string {
 	// The quota is checked before the account exists, so a bad entry never leaves
 	// an account created without the limit the operator meant to give it.
 	q, valid := quotaFromForm(r)
@@ -267,6 +276,9 @@ func (s *Server) createUserWithDefaults(r *http.Request, email string) string {
 		}
 		return s.notice("users.createFailed", err)
 	}
+	if ok, perr := s.dir.SetUserProperties(email, props); perr != nil || !ok {
+		return s.notice("users.profileFailed", perr)
+	}
 	cb := func(name string) bool { return r.PostFormValue(name) != "" }
 	if _, err := s.dir.UpdateUser(email, directory.UserUpdate{
 		Lang:     r.PostFormValue("lang"),
@@ -275,10 +287,15 @@ func (s *Server) createUserWithDefaults(r *http.Request, email string) string {
 	}); err != nil {
 		return s.notice("users.settingsFailed", err)
 	}
-	if q.SendKB > 0 || q.ReceiveKB > 0 || q.StorageKB > 0 {
-		if err := s.store.SetQuota(maildir, q); err != nil {
-			return s.notice("users.quotaFailed", err)
-		}
+	return s.applyCreatedUserQuota(maildir, q)
+}
+
+func (s *Server) applyCreatedUserQuota(maildir string, q objectstore.QuotaLimits) string {
+	if q.SendKB == 0 && q.ReceiveKB == 0 && q.StorageKB == 0 {
+		return ""
+	}
+	if err := s.store.SetQuota(maildir, q); err != nil {
+		return s.notice("users.quotaFailed", err)
 	}
 	return ""
 }

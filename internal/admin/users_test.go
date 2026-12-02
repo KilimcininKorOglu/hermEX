@@ -59,7 +59,7 @@ func TestAdminCreateUser(t *testing.T) {
 	ts := adminServer(t, d)
 	session, csrf := loginCookies(t, ts)
 
-	resp := authedPOST(t, ts, "/admin/users", session, csrf, `{"email":"new@hermex.test","password":"pw"}`)
+	resp := authedPOST(t, ts, "/admin/users", session, csrf, `{"email":"new@hermex.test","password":"pw","givenname":"New","surname":"User"}`)
 	wantStatus(t, resp, http.StatusCreated, "create user")
 	if d.createdUser != "new@hermex.test" {
 		t.Errorf("created user %q, want new@hermex.test", d.createdUser)
@@ -67,19 +67,32 @@ func TestAdminCreateUser(t *testing.T) {
 	if !strings.HasSuffix(d.createdMaildir, "/mbox/new@hermex.test") {
 		t.Errorf("maildir %q not derived through Paths", d.createdMaildir)
 	}
+	if d.setPropsUser != "new@hermex.test" || d.setProps[directory.PropDisplayName] != "New User" ||
+		d.setProps[directory.PropGivenName] != "New" || d.setProps[directory.PropSurname] != "User" {
+		t.Errorf("contact props = user %q %v, want New User profile", d.setPropsUser, d.setProps)
+	}
 }
 
-// TestAdminCreateUserValidates proves a request missing the password is refused
-// before the directory is touched.
+// TestAdminCreateUserValidates proves requests missing the password or name are
+// refused before the directory is touched.
 func TestAdminCreateUserValidates(t *testing.T) {
-	d := &fakeDir{authOK: true, uid: 7, roles: []directory.AdminRole{{Role: directory.AdminSystem}}}
-	ts := adminServer(t, d)
-	session, csrf := loginCookies(t, ts)
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"missing-password", `{"email":"new@hermex.test","displayname":"New User"}`},
+		{"missing-name", `{"email":"new@hermex.test","password":"pw"}`},
+		{"partial-givenname", `{"email":"new@hermex.test","password":"pw","givenname":"New"}`},
+	} {
+		d := &fakeDir{authOK: true, uid: 7, roles: []directory.AdminRole{{Role: directory.AdminSystem}}}
+		ts := adminServer(t, d)
+		session, csrf := loginCookies(t, ts)
 
-	resp := authedPOST(t, ts, "/admin/users", session, csrf, `{"email":"new@hermex.test"}`)
-	wantStatus(t, resp, http.StatusBadRequest, "missing-password")
-	if d.createdUser != "" {
-		t.Errorf("an invalid request still provisioned %q", d.createdUser)
+		resp := authedPOST(t, ts, "/admin/users", session, csrf, tc.body)
+		wantStatus(t, resp, http.StatusBadRequest, tc.name)
+		if d.createdUser != "" {
+			t.Errorf("%s: an invalid request still provisioned %q", tc.name, d.createdUser)
+		}
 	}
 }
 

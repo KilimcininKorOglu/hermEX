@@ -27,7 +27,9 @@ type mcpListUsersIn struct {
 type mcpCreateUserIn struct {
 	Email       string `json:"email"`
 	Password    string `json:"password"`
-	DisplayName string `json:"displayname,omitempty"`
+	DisplayName string `json:"displayname,omitempty" jsonschema:"display name (required unless givenname and surname are both set)"`
+	GivenName   string `json:"givenname,omitempty"`
+	Surname     string `json:"surname,omitempty"`
 	Status      int    `json:"status,omitempty" jsonschema:"account status (0 active, 1 suspended, 4 shared)"`
 	Lang        string `json:"lang,omitempty"`
 	Timezone    string `json:"timezone,omitempty"`
@@ -435,25 +437,31 @@ func (s *Server) mcpCreateUser(sess mcpSession, in mcpCreateUserIn) (*mcp.CallTo
 	if dd.ID == 0 {
 		return errResult("domain not found"), nil
 	}
+	props, propErr := directory.InitialContactProps(in.DisplayName, in.GivenName, in.Surname, dd.Title)
+	if propErr != nil {
+		return errResult(propErr.Error()), nil
+	}
 	id, err := s.dir.CreateUser(email, in.Password, s.paths.MaildirFor(email))
 	if err != nil {
 		return errResult(err.Error()), nil
 	}
-	if err := s.applyCreatedUserOptions(email, in); err != nil {
+	if err := s.applyCreatedUserOptions(email, in, props); err != nil {
 		return errResult(err.Error()), nil
 	}
-	return jsonResult(map[string]any{"id": id, "email": email})
+	return jsonResult(map[string]any{
+		"id":          id,
+		"email":       email,
+		"displayname": props[directory.PropDisplayName],
+	})
 }
 
-func (s *Server) applyCreatedUserOptions(email string, in mcpCreateUserIn) error {
+func (s *Server) applyCreatedUserOptions(email string, in mcpCreateUserIn, props map[uint32]string) error {
 	if err := s.applyCreatedDirectoryFields(email, in); err != nil {
 		return err
 	}
-	if dn := strings.TrimSpace(in.DisplayName); dn != "" {
-		updated, pErr := s.dir.SetUserProperties(email, map[uint32]string{uint32(mapi.PrDisplayName): dn})
-		if pErr != nil || !updated {
-			return fmt.Errorf("set displayname: updated=%v err=%v", updated, pErr)
-		}
+	updated, pErr := s.dir.SetUserProperties(email, props)
+	if pErr != nil || !updated {
+		return fmt.Errorf("set profile: updated=%v err=%v", updated, pErr)
 	}
 	return nil
 }

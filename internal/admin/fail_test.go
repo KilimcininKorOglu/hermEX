@@ -63,11 +63,11 @@ func TestCreateUserDoesNotLeakDriverText(t *testing.T) {
 	session, csrf := loginCookies(t, ts)
 
 	unauth := authedPOST(t, ts, "/admin/users", "invalid-session", csrf,
-		`{"email":"bob@hermex.test","password":"pw"}`)
+		`{"email":"bob@hermex.test","password":"pw","displayname":"Bob User"}`)
 	wantStatus(t, unauth, http.StatusUnauthorized, "unauthenticated users POST")
 
 	resp := authedPOST(t, ts, "/admin/users", session, csrf,
-		`{"email":"bob@hermex.test","password":"pw"}`)
+		`{"email":"bob@hermex.test","password":"pw","displayname":"Bob User"}`)
 	body := wantBody(t, resp, http.StatusBadRequest, "create with directory error")
 
 	for _, leak := range []string{"1062", "Duplicate entry", "users.username"} {
@@ -90,7 +90,7 @@ func TestCreateUserRecordsTheRealError(t *testing.T) {
 	session, csrf := loginCookies(t, ts)
 
 	resp := authedPOST(t, ts, "/admin/users", session, csrf,
-		`{"email":"bob@hermex.test","password":"pw"}`)
+		`{"email":"bob@hermex.test","password":"pw","displayname":"Bob User"}`)
 	wantStatus(t, resp, http.StatusBadRequest, "create records real error")
 
 	e, ok := sink.find("request.fail")
