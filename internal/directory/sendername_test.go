@@ -19,6 +19,14 @@ func TestFormatSenderName(t *testing.T) {
 			map[string]string{"name": "Ali Veli"}, "Ali Veli"},
 		{"company only trims dangling separator", "{name} ({company} - {title})",
 			map[string]string{"name": "Ali Veli", "company": "Acme"}, "Ali Veli (Acme)"},
+		{"title - company full", "{name} ({title} - {company})",
+			map[string]string{"name": "Ali Veli", "title": "Sales", "company": "Acme"}, "Ali Veli (Sales - Acme)"},
+		{"title - company without title keeps company", "{name} ({title} - {company})",
+			map[string]string{"name": "Ali Veli", "company": "Acme"}, "Ali Veli (Acme)"},
+		{"missing name skips rewrite", "{name} ({title} - {company})",
+			map[string]string{"company": "Acme", "title": "Sales"}, ""},
+		{"whitespace name skips rewrite", "{name} ({title} - {company})",
+			map[string]string{"name": "   ", "company": "Acme"}, ""},
 		{"title only trims leading separator", "{name} ({company} - {title})",
 			map[string]string{"name": "Ali Veli", "title": "Sales"}, "Ali Veli (Sales)"},
 		{"non-paren trailing separator trimmed", "{name} | {department}",
@@ -85,4 +93,37 @@ func TestOutgoingDisplayNames(t *testing.T) {
 	in, ex = names()
 	wantEq(t, "the internal display name", in, "Ali Veli (Sales)")
 	wantEq(t, "the external display name", ex, "Ali Veli (Acme - Sales)")
+}
+
+// TestOutgoingDisplayNamesFallback verifies that when PR_DISPLAY_NAME is absent,
+// OutgoingDisplayNames falls back to givenname + surname, and when all name fields
+// are empty it returns "" instead of a parenthetical orphan like "(HermesDNS)".
+func TestOutgoingDisplayNamesFallback(t *testing.T) {
+	d := freshSQL(t)
+	root := t.TempDir()
+	seedDomain(t, d, root, "hermex.test")
+	mustNoErr(t, "set templates",
+		d.SetDomainNameTemplates("hermex.test", "{name} ({title})", "{name} ({title} - {company})"))
+
+	seedUser(t, d, root, "bob@hermex.test", "password1")
+	ok, err := d.SetUserProperties("bob@hermex.test", map[uint32]string{
+		PropGivenName: "Bob", PropSurname: "Demir", PropCompanyName: "HermesDNS",
+	})
+	mustNoErr(t, "set bob profile", err)
+	wantEq(t, "SetUserProperties found bob", ok, true)
+
+	in, ex, err := d.OutgoingDisplayNames("bob@hermex.test")
+	mustNoErr(t, "resolve bob names", err)
+	wantEq(t, "bob internal fallback", in, "Bob Demir")
+	wantEq(t, "bob external fallback", ex, "Bob Demir (HermesDNS)")
+
+	seedUser(t, d, root, "nameless@hermex.test", "password1")
+	ok2, err := d.SetUserProperties("nameless@hermex.test", map[uint32]string{PropCompanyName: "HermesDNS"})
+	mustNoErr(t, "set nameless company", err)
+	wantEq(t, "SetUserProperties found nameless", ok2, true)
+
+	in2, ex2, err := d.OutgoingDisplayNames("nameless@hermex.test")
+	mustNoErr(t, "resolve nameless names", err)
+	wantEq(t, "nameless internal skipped", in2, "")
+	wantEq(t, "nameless external skipped", ex2, "")
 }

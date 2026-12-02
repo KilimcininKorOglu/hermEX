@@ -26,6 +26,9 @@ func FormatSenderName(tpl string, vals map[string]string) string {
 	if strings.TrimSpace(tpl) == "" {
 		return ""
 	}
+	if strings.Contains(tpl, "{name}") && strings.TrimSpace(vals["name"]) == "" {
+		return ""
+	}
 	out := tpl
 	for _, key := range senderNamePlaceholders {
 		out = strings.ReplaceAll(out, "{"+key+"}", vals[key])
@@ -95,6 +98,9 @@ func (d *SQLDirectory) OutgoingDisplayNames(from string) (internal, external str
 	vals := make(map[string]string, len(outgoingNameProptags))
 	for key, tag := range outgoingNameProptags {
 		vals[key] = props[tag]
+	}
+	if strings.TrimSpace(vals["name"]) == "" {
+		vals["name"] = strings.TrimSpace(strings.TrimSpace(props[PropGivenName]) + " " + strings.TrimSpace(props[PropSurname]))
 	}
 	return FormatSenderName(intTpl, vals), FormatSenderName(extTpl, vals), nil
 }
