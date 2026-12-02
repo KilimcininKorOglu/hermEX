@@ -39,7 +39,7 @@ var roleCommands = []command{
 	{
 		name:    "update-role",
 		args:    "<role-id> [options]...",
-		note:    "update custom RBAC role: --name=, --desc=, --perm=type[:scope], --user=email",
+		note:    "update custom RBAC role: --name=, --desc=, --perm=type[:scope], --clear-perms, --user=email, --clear-users",
 		minArgs: 2, maxArgs: 0,
 		run: runUpdateRole,
 	},
@@ -118,14 +118,16 @@ func runShowRole(c *cmdContext) {
 }
 
 type roleFlags struct {
-	name    string
-	desc    string
-	hasName bool
-	hasDesc bool
-	perms   []directory.Permission
-	hasPerm bool
-	userIDs []int64
-	hasUser bool
+	name       string
+	desc       string
+	hasName    bool
+	hasDesc    bool
+	perms      []directory.Permission
+	hasPerm    bool
+	clearPerms bool
+	userIDs    []int64
+	hasUser    bool
+	clearUsers bool
 }
 
 func parseRolePermSpec(spec string) (directory.Permission, error) {
@@ -152,6 +154,10 @@ func parseRoleArgs(dir *directory.SQLDirectory, args []string) (roleFlags, error
 
 func applyRoleArg(dir *directory.SQLDirectory, arg string, rf *roleFlags) error {
 	switch {
+	case arg == "--clear-perms":
+		rf.clearPerms = true
+	case arg == "--clear-users":
+		rf.clearUsers = true
 	case strings.HasPrefix(arg, "--name="):
 		rf.name = strings.TrimPrefix(arg, "--name=")
 		rf.hasName = true
@@ -195,6 +201,12 @@ func runCreateRole(c *cmdContext) {
 	if err != nil {
 		log.Fatalf("hermex-admin: create-role: %v", err)
 	}
+	if rf.hasName {
+		log.Fatal("hermex-admin: create-role: pass role name as the first argument, not --name=")
+	}
+	if rf.clearPerms || rf.clearUsers {
+		log.Fatal("hermex-admin: create-role: --clear-perms and --clear-users apply only to update-role")
+	}
 	id, err := c.dir.CreateRole(name, rf.desc, rf.perms, rf.userIDs)
 	if err != nil {
 		log.Fatalf("hermex-admin: create-role: %v", err)
@@ -203,13 +215,19 @@ func runCreateRole(c *cmdContext) {
 }
 
 func runUpdateRole(c *cmdContext) {
+	if len(c.args) < 3 {
+		log.Fatal("hermex-admin: update-role: at least one option is required")
+	}
 	id, err := strconv.ParseInt(c.args[1], 10, 64)
 	if err != nil || id <= 0 {
 		log.Fatalf("hermex-admin: update-role: invalid role-id %q", c.args[1])
 	}
 	existing, found, err := c.dir.GetRole(id)
-	if err != nil || !found {
-		log.Fatalf("hermex-admin: update-role: role %d not found: %v", id, err)
+	if err != nil {
+		log.Fatalf("hermex-admin: update-role: %v", err)
+	}
+	if !found {
+		log.Fatalf("hermex-admin: update-role: role %d not found", id)
 	}
 	rf, err := parseRoleArgs(c.dir, c.args[2:])
 	if err != nil {
@@ -217,8 +235,11 @@ func runUpdateRole(c *cmdContext) {
 	}
 	name, desc, perms, users := mergeRoleUpdates(existing, rf)
 	updated, err := c.dir.UpdateRole(id, name, desc, perms, users)
-	if err != nil || !updated {
+	if err != nil {
 		log.Fatalf("hermex-admin: update-role: %v", err)
+	}
+	if !updated {
+		log.Fatalf("hermex-admin: update-role: role %d not found", id)
 	}
 	outf("role %d updated\n", id)
 }
@@ -232,10 +253,14 @@ func mergeRoleUpdates(existing directory.RoleDetail, rf roleFlags) (string, stri
 	if rf.hasDesc {
 		desc = rf.desc
 	}
-	if rf.hasPerm {
+	if rf.clearPerms {
+		perms = []directory.Permission{}
+	} else if rf.hasPerm {
 		perms = rf.perms
 	}
-	if rf.hasUser {
+	if rf.clearUsers {
+		users = []int64{}
+	} else if rf.hasUser {
 		users = rf.userIDs
 	}
 	return name, desc, perms, users

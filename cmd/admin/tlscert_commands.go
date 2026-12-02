@@ -86,6 +86,17 @@ func runListTLSCerts(c *cmdContext) {
 	}
 }
 
+func certCoversHost(dnsNames []string, host string) bool {
+	_, parent, hasParent := strings.Cut(host, ".")
+	for _, dn := range dnsNames {
+		dn = strings.ToLower(dn)
+		if dn == host || (hasParent && !strings.HasPrefix(host, "*.") && dn == "*."+parent) {
+			return true
+		}
+	}
+	return false
+}
+
 func runUploadTLSCert(c *cmdContext) {
 	name := strings.ToLower(strings.TrimSpace(c.args[1]))
 	if name == "default" {
@@ -102,6 +113,9 @@ func runUploadTLSCert(c *cmdContext) {
 	leaf, err := parseCertificateLeaf(certBytes, keyBytes)
 	if err != nil {
 		log.Fatalf("hermex-admin: upload-tls-cert: %v", err)
+	}
+	if name != "" && !certCoversHost(leaf.DNSNames, name) {
+		log.Fatalf("hermex-admin: upload-tls-cert: certificate does not cover %q (DNS names: %s)", name, strings.Join(leaf.DNSNames, ", "))
 	}
 	notAfter := leaf.NotAfter.UnixMilli()
 	if err := c.dir.SetTLSCert(name, string(certBytes), string(keyBytes), notAfter); err != nil {
@@ -129,7 +143,7 @@ func runDeleteTLSCert(c *cmdContext) {
 	outf("TLS certificate for %s removed\n", displayName)
 }
 
-func parseTLSModeFlags(args []string, s *directory.TLSSettings) {
+func parseTLSModeFlags(args []string, s *directory.TLSSettings) error {
 	for idx := range args {
 		a := args[idx]
 		switch {
@@ -139,8 +153,11 @@ func parseTLSModeFlags(args []string, s *directory.TLSSettings) {
 			s.ACMECAURL = strings.TrimSpace(strings.TrimPrefix(a, "--ca-url="))
 		case a == "--agree-tos":
 			s.ACMEAgreed = true
+		default:
+			return fmt.Errorf("unknown option %q", a)
 		}
 	}
+	return nil
 }
 
 func validateACMESettings(s directory.TLSSettings) {
@@ -169,7 +186,9 @@ func runSetTLSMode(c *cmdContext) {
 	}
 	settings.Mode = mode
 	if len(c.args) > 2 {
-		parseTLSModeFlags(c.args[2:], &settings)
+		if err := parseTLSModeFlags(c.args[2:], &settings); err != nil {
+			log.Fatalf("hermex-admin: set-tls-mode: %v", err)
+		}
 	}
 	if mode == "acme" {
 		validateACMESettings(settings)

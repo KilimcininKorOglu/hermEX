@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"log"
 	"strconv"
 	"strings"
@@ -42,9 +43,9 @@ var policyCommands = []command{
 	},
 	{
 		name:    "set-log-retention",
-		args:    "<days>",
-		note:    "set central MongoDB audit log retention period in days (0 for no pruning)",
-		minArgs: 2, maxArgs: 2,
+		args:    "[days]",
+		note:    "get or set central MongoDB audit log retention period in days (0 for no pruning)",
+		minArgs: 1, maxArgs: 2,
 		run: runSetLogRetention,
 	},
 	{
@@ -60,21 +61,28 @@ func init() {
 	commands = append(commands, policyCommands...)
 }
 
-func parseConnLimitFlag(a string, s *directory.ConnLimitSettings) {
+func parseConnLimitFlag(a string, s *directory.ConnLimitSettings) error {
 	switch {
 	case a == "--enable":
 		s.Enabled = true
 	case a == "--disable":
 		s.Enabled = false
 	case strings.HasPrefix(a, "--max-total="):
-		if val, err := strconv.Atoi(strings.TrimPrefix(a, "--max-total=")); err == nil && val > 0 {
-			s.MaxTotal = val
+		val, err := strconv.Atoi(strings.TrimPrefix(a, "--max-total="))
+		if err != nil || val < 1 {
+			return fmt.Errorf("invalid max-total %q", a)
 		}
+		s.MaxTotal = val
 	case strings.HasPrefix(a, "--max-per-client="):
-		if val, err := strconv.Atoi(strings.TrimPrefix(a, "--max-per-client=")); err == nil && val > 0 {
-			s.MaxPerClient = val
+		val, err := strconv.Atoi(strings.TrimPrefix(a, "--max-per-client="))
+		if err != nil || val < 1 {
+			return fmt.Errorf("invalid max-per-client %q", a)
 		}
+		s.MaxPerClient = val
+	default:
+		return fmt.Errorf("unknown option %q", a)
 	}
+	return nil
 }
 
 func runSetConnLimits(c *cmdContext) {
@@ -93,7 +101,9 @@ func runSetConnLimits(c *cmdContext) {
 		return
 	}
 	for idx := range c.args[1:] {
-		parseConnLimitFlag(c.args[1+idx], &st)
+		if err := parseConnLimitFlag(c.args[1+idx], &st); err != nil {
+			log.Fatalf("hermex-admin: set-conn-limits: %v", err)
+		}
 	}
 	if err := c.dir.SetConnLimitSettings(st); err != nil {
 		log.Fatalf("hermex-admin: set-conn-limits: set: %v", err)
@@ -101,21 +111,28 @@ func runSetConnLimits(c *cmdContext) {
 	outf("connection limits updated: enabled=%t, max_total=%d, max_per_client=%d\n", st.Enabled, st.MaxTotal, st.MaxPerClient)
 }
 
-func parseHTTPRateLimitFlag(a string, s *directory.HTTPRateLimitSettings) {
+func parseHTTPRateLimitFlag(a string, s *directory.HTTPRateLimitSettings) error {
 	switch {
 	case a == "--enable":
 		s.Enabled = true
 	case a == "--disable":
 		s.Enabled = false
 	case strings.HasPrefix(a, "--burst="):
-		if val, err := strconv.Atoi(strings.TrimPrefix(a, "--burst=")); err == nil && val > 0 {
-			s.Burst = val
+		val, err := strconv.Atoi(strings.TrimPrefix(a, "--burst="))
+		if err != nil || val < 1 {
+			return fmt.Errorf("invalid burst %q", a)
 		}
+		s.Burst = val
 	case strings.HasPrefix(a, "--window="):
-		if val, err := strconv.Atoi(strings.TrimPrefix(a, "--window=")); err == nil && val > 0 {
-			s.WindowSeconds = val
+		val, err := strconv.Atoi(strings.TrimPrefix(a, "--window="))
+		if err != nil || val < 1 {
+			return fmt.Errorf("invalid window %q", a)
 		}
+		s.WindowSeconds = val
+	default:
+		return fmt.Errorf("unknown option %q", a)
 	}
+	return nil
 }
 
 func runSetHTTPLimits(c *cmdContext) {
@@ -134,7 +151,9 @@ func runSetHTTPLimits(c *cmdContext) {
 		return
 	}
 	for idx := range c.args[1:] {
-		parseHTTPRateLimitFlag(c.args[1+idx], &st)
+		if err := parseHTTPRateLimitFlag(c.args[1+idx], &st); err != nil {
+			log.Fatalf("hermex-admin: set-http-limits: %v", err)
+		}
 	}
 	if err := c.dir.SetHTTPRateLimitSettings(st); err != nil {
 		log.Fatalf("hermex-admin: set-http-limits: set: %v", err)
@@ -142,21 +161,30 @@ func runSetHTTPLimits(c *cmdContext) {
 	outf("HTTP rate limits updated: enabled=%t, burst=%d, window=%ds\n", st.Enabled, st.Burst, st.WindowSeconds)
 }
 
-func parseLoginLockoutFlag(a string, s *directory.LoginLockoutSettings) {
+func parseLoginLockoutFlag(a string, s *directory.LoginLockoutSettings) error {
 	switch {
 	case strings.HasPrefix(a, "--max-fails="):
-		if val, err := strconv.Atoi(strings.TrimPrefix(a, "--max-fails=")); err == nil && val > 0 {
-			s.MaxFails = val
+		val, err := strconv.Atoi(strings.TrimPrefix(a, "--max-fails="))
+		if err != nil || val < 1 {
+			return fmt.Errorf("invalid max-fails %q", a)
 		}
+		s.MaxFails = val
 	case strings.HasPrefix(a, "--window="):
-		if val, err := strconv.Atoi(strings.TrimPrefix(a, "--window=")); err == nil && val > 0 {
-			s.WindowSeconds = val
+		val, err := strconv.Atoi(strings.TrimPrefix(a, "--window="))
+		if err != nil || val < 1 {
+			return fmt.Errorf("invalid window %q", a)
 		}
+		s.WindowSeconds = val
 	case strings.HasPrefix(a, "--lockout="):
-		if val, err := strconv.Atoi(strings.TrimPrefix(a, "--lockout=")); err == nil && val > 0 {
-			s.LockoutSeconds = val
+		val, err := strconv.Atoi(strings.TrimPrefix(a, "--lockout="))
+		if err != nil || val < 1 {
+			return fmt.Errorf("invalid lockout %q", a)
 		}
+		s.LockoutSeconds = val
+	default:
+		return fmt.Errorf("unknown option %q", a)
 	}
+	return nil
 }
 
 func runSetLoginLockout(c *cmdContext) {
@@ -176,7 +204,9 @@ func runSetLoginLockout(c *cmdContext) {
 		return
 	}
 	for idx := range c.args[1:] {
-		parseLoginLockoutFlag(c.args[1+idx], &st)
+		if err := parseLoginLockoutFlag(c.args[1+idx], &st); err != nil {
+			log.Fatalf("hermex-admin: set-login-lockout: %v", err)
+		}
 	}
 	if err := c.dir.SetLoginLockoutSettings(st); err != nil {
 		log.Fatalf("hermex-admin: set-login-lockout: set: %v", err)
@@ -204,6 +234,14 @@ func runSetPasswordPolicy(c *cmdContext) {
 }
 
 func runSetLogRetention(c *cmdContext) {
+	if len(c.args) == 1 {
+		days, found, err := c.dir.GetLogRetentionDays()
+		if err != nil {
+			log.Fatalf("hermex-admin: set-log-retention: %v", err)
+		}
+		outf("audit log retention: %d days (configured=%t)\n", days, found)
+		return
+	}
 	days, err := strconv.Atoi(c.args[1])
 	if err != nil || days < 0 {
 		log.Fatalf("hermex-admin: set-log-retention: invalid days %q", c.args[1])

@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"hermex/internal/directory"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 	"hermex/internal/publicfolder"
@@ -130,6 +131,9 @@ func resolveMemberID(pub *publicfolder.Service, domain string, fid int64, user s
 
 func runListPublicFolders(c *cmdContext) {
 	domain := strings.ToLower(strings.TrimSpace(c.args[1]))
+	if err := requireDomain(c.dir, domain); err != nil {
+		log.Fatalf("hermex-admin: list-public-folders: %v", err)
+	}
 	pub := publicfolder.New(c.cfg)
 	folders, err := pub.Folders(domain)
 	if err != nil {
@@ -159,6 +163,9 @@ func runListPublicFolders(c *cmdContext) {
 
 func runCreatePublicFolder(c *cmdContext) {
 	domain := strings.ToLower(strings.TrimSpace(c.args[1]))
+	if err := requireDomain(c.dir, domain); err != nil {
+		log.Fatalf("hermex-admin: create-public-folder: %v", err)
+	}
 	name := strings.TrimSpace(c.args[2])
 	pub := publicfolder.New(c.cfg)
 	fid, err := pub.CreateFolder(domain, name)
@@ -170,6 +177,9 @@ func runCreatePublicFolder(c *cmdContext) {
 
 func runDeletePublicFolder(c *cmdContext) {
 	domain := strings.ToLower(strings.TrimSpace(c.args[1]))
+	if err := requireDomain(c.dir, domain); err != nil {
+		log.Fatalf("hermex-admin: delete-public-folder: %v", err)
+	}
 	fid, err := strconv.ParseInt(c.args[2], 10, 64)
 	if err != nil || fid <= 0 {
 		log.Fatalf("hermex-admin: delete-public-folder: invalid folder-id %q", c.args[2])
@@ -181,8 +191,35 @@ func runDeletePublicFolder(c *cmdContext) {
 	outf("public folder %d deleted from domain %s\n", fid, domain)
 }
 
+func resolvePublicFolderGrantee(dir *directory.SQLDirectory, domain, user string, rights uint32) (objectstore.PermissionChange, error) {
+	grantee := strings.ToLower(strings.TrimSpace(user))
+	change := objectstore.PermissionChange{Op: objectstore.PermAdd, Rights: rights}
+	if grantee == "anyone" || grantee == "default" {
+		change.MemberID = mapi.MemberIDDefault
+		return change, nil
+	}
+	if grantee == "" {
+		return change, fmt.Errorf("grantee is required")
+	}
+	u, ok, err := dir.GetUser(grantee)
+	if err != nil {
+		return change, err
+	}
+	if !ok || u.ID == 0 {
+		return change, fmt.Errorf("user %q not found", grantee)
+	}
+	if !strings.EqualFold(directory.AddressDomain(u.Username), domain) {
+		return change, fmt.Errorf("user %q does not belong to domain %s", u.Username, domain)
+	}
+	change.Username = u.Username
+	return change, nil
+}
+
 func runGrantPublicFolder(c *cmdContext) {
 	domain := strings.ToLower(strings.TrimSpace(c.args[1]))
+	if err := requireDomain(c.dir, domain); err != nil {
+		log.Fatalf("hermex-admin: grant-public-folder: %v", err)
+	}
 	fid, err := strconv.ParseInt(c.args[2], 10, 64)
 	if err != nil || fid <= 0 {
 		log.Fatalf("hermex-admin: grant-public-folder: invalid folder-id %q", c.args[2])
@@ -192,11 +229,9 @@ func runGrantPublicFolder(c *cmdContext) {
 	if err != nil {
 		log.Fatalf("hermex-admin: grant-public-folder: %v", err)
 	}
-	change := objectstore.PermissionChange{Op: objectstore.PermAdd, Rights: rights}
-	if user == "anyone" || user == "default" {
-		change.MemberID = mapi.MemberIDDefault
-	} else {
-		change.Username = strings.ToLower(user)
+	change, err := resolvePublicFolderGrantee(c.dir, domain, user, rights)
+	if err != nil {
+		log.Fatalf("hermex-admin: grant-public-folder: %v", err)
 	}
 	pub := publicfolder.New(c.cfg)
 	if err := pub.Grant(domain, fid, change); err != nil {
@@ -207,6 +242,9 @@ func runGrantPublicFolder(c *cmdContext) {
 
 func runRevokePublicFolder(c *cmdContext) {
 	domain := strings.ToLower(strings.TrimSpace(c.args[1]))
+	if err := requireDomain(c.dir, domain); err != nil {
+		log.Fatalf("hermex-admin: revoke-public-folder: %v", err)
+	}
 	fid, err := strconv.ParseInt(c.args[2], 10, 64)
 	if err != nil || fid <= 0 {
 		log.Fatalf("hermex-admin: revoke-public-folder: invalid folder-id %q", c.args[2])

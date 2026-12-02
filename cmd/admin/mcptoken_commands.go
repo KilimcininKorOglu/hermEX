@@ -74,6 +74,13 @@ func runCreateMCPToken(c *cmdContext) {
 	if !ok {
 		log.Fatalf("hermex-admin: create-mcp-token: user %s not found", email)
 	}
+	perms, pErr := c.dir.EffectivePermissions(uid)
+	if pErr != nil {
+		log.Fatalf("hermex-admin: create-mcp-token: check permissions: %v", pErr)
+	}
+	if len(perms) == 0 {
+		log.Fatalf("hermex-admin: create-mcp-token: user %s has no admin permissions", email)
+	}
 	var exp int64
 	if days > 0 {
 		exp = time.Now().Add(time.Duration(days) * 24 * time.Hour).Unix()
@@ -101,7 +108,7 @@ func runListMCPTokens(c *cmdContext) {
 			log.Fatalf("hermex-admin: list-mcp-tokens: %v", err)
 		}
 		if !ok {
-			log.Fatalf("hermex-admin: list-mcp-token: user %s not found", c.args[1])
+			log.Fatalf("hermex-admin: list-mcp-tokens: user %s not found", c.args[1])
 		}
 	}
 	items, err := c.dir.ListMCPTokens(uid, all)

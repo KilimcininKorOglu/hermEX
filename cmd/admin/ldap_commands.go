@@ -54,7 +54,7 @@ var ldapCommands = []command{
 	{
 		name:    "update-ldap-binding",
 		args:    "<binding-id> [options]...",
-		note:    "update binding: --base-dn=, --alias-attr=, --sync-groups=on|off, --group-base-dn=, --group-filter=, --sync-contacts=on|off, --contact-base-dn=, --contact-filter=",
+		note:    "update binding: --conn-id=, --base-dn=, --alias-attr=, --sync-groups=on|off, --group-base-dn=, --group-filter=, --sync-contacts=on|off, --contact-base-dn=, --contact-filter=",
 		minArgs: 2, maxArgs: 0,
 		run: runUpdateLDAPBinding,
 	},
@@ -132,6 +132,9 @@ func parseLDAPConnStringFlag(arg string, lc *directory.LDAPConnection) error {
 }
 
 func runCreateLDAPConnection(c *cmdContext) {
+	if len(c.args) < 2 {
+		log.Fatal("hermex-admin: create-ldap-connection: connection options are required")
+	}
 	lc := directory.LDAPConnection{UsernameAttr: "mail"}
 	for idx := range c.args[1:] {
 		if err := parseLDAPConnFlag(c.args[1+idx], &lc); err != nil {
@@ -146,23 +149,31 @@ func runCreateLDAPConnection(c *cmdContext) {
 }
 
 func runUpdateLDAPConnection(c *cmdContext) {
+	if len(c.args) < 3 {
+		log.Fatal("hermex-admin: update-ldap-connection: at least one option is required")
+	}
 	id, err := strconv.ParseInt(c.args[1], 10, 64)
 	if err != nil || id <= 0 {
 		log.Fatalf("hermex-admin: update-ldap-connection: invalid conn-id %q", c.args[1])
 	}
 	lc, found, err := c.dir.GetLDAPConnection(id)
-	if err != nil || !found {
-		log.Fatalf("hermex-admin: update-ldap-connection: connection %d not found: %v", id, err)
+	if err != nil {
+		log.Fatalf("hermex-admin: update-ldap-connection: %v", err)
 	}
-	lc.BindPassword = ""
+	if !found {
+		log.Fatalf("hermex-admin: update-ldap-connection: connection %d not found", id)
+	}
 	for idx := range c.args[2:] {
 		if err := parseLDAPConnFlag(c.args[2+idx], &lc); err != nil {
 			log.Fatalf("hermex-admin: update-ldap-connection: %v", err)
 		}
 	}
 	updated, err := c.dir.UpdateLDAPConnection(lc)
-	if err != nil || !updated {
+	if err != nil {
 		log.Fatalf("hermex-admin: update-ldap-connection: %v", err)
+	}
+	if !updated {
+		log.Fatalf("hermex-admin: update-ldap-connection: connection %d not found", id)
 	}
 	outf("LDAP connection %d updated\n", id)
 }
@@ -249,17 +260,28 @@ func runResetLDAPBinding(c *cmdContext) {
 		log.Fatalf("hermex-admin: reset-ldap-binding: invalid binding-id %q", c.args[1])
 	}
 	b, found, err := c.dir.GetLDAPBinding(id)
-	if err != nil || !found {
-		log.Fatalf("hermex-admin: reset-ldap-binding: binding %d not found: %v", id, err)
+	if err != nil {
+		log.Fatalf("hermex-admin: reset-ldap-binding: %v", err)
+	}
+	if !found {
+		log.Fatalf("hermex-admin: reset-ldap-binding: binding %d not found", id)
 	}
 	m, ok := directory.LDAPPreset(b.Preset)
 	if !ok {
 		log.Fatalf("hermex-admin: reset-ldap-binding: binding %d has no preset", id)
 	}
 	m.BaseDN = b.Mapping.BaseDN
+	m.GroupBaseDN = b.Mapping.GroupBaseDN
+	m.GroupFilter = b.Mapping.GroupFilter
+	m.ContactBaseDN = b.Mapping.ContactBaseDN
+	m.ContactFilter = b.Mapping.ContactFilter
 	b.Mapping = m
-	if updated, err := c.dir.UpdateLDAPBinding(b); err != nil || !updated {
+	updated, err := c.dir.UpdateLDAPBinding(b)
+	if err != nil {
 		log.Fatalf("hermex-admin: reset-ldap-binding: %v", err)
+	}
+	if !updated {
+		log.Fatalf("hermex-admin: reset-ldap-binding: binding %d not found", id)
 	}
 	outf("LDAP binding %d reset to preset %q\n", id, b.Preset)
 }
@@ -279,22 +301,44 @@ func runDeleteLDAPBinding(c *cmdContext) {
 	outf("LDAP binding %d deleted\n", id)
 }
 
+func applyLDAPBindingOpt(arg string, b *directory.LDAPBinding) error {
+	if val, ok := strings.CutPrefix(arg, "--conn-id="); ok {
+		cid, err := strconv.ParseInt(val, 10, 64)
+		if err != nil || cid <= 0 {
+			return fmt.Errorf("invalid conn-id %q", val)
+		}
+		b.ConnectionID = cid
+		return nil
+	}
+	return parseLDAPBindingFlag(arg, &b.Mapping)
+}
+
 func runUpdateLDAPBinding(c *cmdContext) {
+	if len(c.args) < 3 {
+		log.Fatal("hermex-admin: update-ldap-binding: at least one option is required")
+	}
 	id, err := strconv.ParseInt(c.args[1], 10, 64)
 	if err != nil || id <= 0 {
 		log.Fatalf("hermex-admin: update-ldap-binding: invalid binding-id %q", c.args[1])
 	}
 	b, found, err := c.dir.GetLDAPBinding(id)
-	if err != nil || !found {
-		log.Fatalf("hermex-admin: update-ldap-binding: binding %d not found: %v", id, err)
+	if err != nil {
+		log.Fatalf("hermex-admin: update-ldap-binding: %v", err)
+	}
+	if !found {
+		log.Fatalf("hermex-admin: update-ldap-binding: binding %d not found", id)
 	}
 	for idx := range c.args[2:] {
-		if err := parseLDAPBindingFlag(c.args[2+idx], &b.Mapping); err != nil {
+		if err := applyLDAPBindingOpt(c.args[2+idx], &b); err != nil {
 			log.Fatalf("hermex-admin: update-ldap-binding: %v", err)
 		}
 	}
-	if updated, err := c.dir.UpdateLDAPBinding(b); err != nil || !updated {
+	updated, err := c.dir.UpdateLDAPBinding(b)
+	if err != nil {
 		log.Fatalf("hermex-admin: update-ldap-binding: %v", err)
+	}
+	if !updated {
+		log.Fatalf("hermex-admin: update-ldap-binding: binding %d not found", id)
 	}
 	outf("LDAP binding %d updated\n", id)
 }

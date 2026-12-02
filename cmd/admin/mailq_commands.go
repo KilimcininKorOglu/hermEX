@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"log"
-	"path/filepath"
 	"strconv"
 	"time"
 
@@ -37,10 +36,6 @@ func init() {
 	commands = append(commands, mailqCommands...)
 }
 
-func openRelaySpool(cfgDataDir string) (*relay.Spool, error) {
-	return relay.Open(filepath.Join(cfgDataDir, "relay.sqlite3"))
-}
-
 func queueEntryStatus(e relay.QueueEntry) string {
 	if e.Held {
 		return "held"
@@ -52,7 +47,7 @@ func queueEntryStatus(e relay.QueueEntry) string {
 }
 
 func runMailq(c *cmdContext) {
-	sp, err := openRelaySpool(c.cfg.DataDir)
+	sp, err := relay.Open(c.cfg.RelaySpoolPath())
 	if err != nil {
 		log.Fatalf("hermex-admin: mailq: open spool: %v", err)
 	}
@@ -74,7 +69,7 @@ func runMailq(c *cmdContext) {
 }
 
 func runFlushQueue(c *cmdContext) {
-	sp, err := openRelaySpool(c.cfg.DataDir)
+	sp, err := relay.Open(c.cfg.RelaySpoolPath())
 	if err != nil {
 		log.Fatalf("hermex-admin: flush-queue: open spool: %v", err)
 	}
@@ -84,7 +79,9 @@ func runFlushQueue(c *cmdContext) {
 		flushSingleItem(sp, c.args[1], now)
 		return
 	}
-	flushAllItems(sp, now)
+	if err := flushAllItems(sp, now); err != nil {
+		log.Fatalf("hermex-admin: flush-queue: %v", err)
+	}
 }
 
 func flushSingleItem(sp *relay.Spool, idStr string, now time.Time) {
@@ -98,28 +95,37 @@ func flushSingleItem(sp *relay.Spool, idStr string, now time.Time) {
 	outf("queue item %d scheduled for immediate retry\n", id)
 }
 
-func flushAllItems(sp *relay.Spool, now time.Time) {
+func flushAllItems(sp *relay.Spool, now time.Time) error {
 	entries, err := sp.List()
 	if err != nil {
-		log.Fatalf("hermex-admin: flush-queue: list: %v", err)
+		return fmt.Errorf("list: %w", err)
 	}
-	count := 0
+	count, failed := 0, 0
 	for idx := range entries {
-		if err := sp.RetryNow(entries[idx].RecipientID, now); err == nil {
-			count++
+		if err := sp.RetryNow(entries[idx].RecipientID, now); err != nil {
+			log.Printf("hermex-admin: flush-queue item %d: %v", entries[idx].RecipientID, err)
+			failed++
+			continue
 		}
+		count++
 	}
 	outf("flushed %d queue items for immediate retry\n", count)
+	if failed > 0 {
+		return fmt.Errorf("%d queue item(s) failed to flush", failed)
+	}
+	return nil
 }
 
 func runDeleteQueueItem(c *cmdContext) {
-	sp, err := openRelaySpool(c.cfg.DataDir)
+	sp, err := relay.Open(c.cfg.RelaySpoolPath())
 	if err != nil {
 		log.Fatalf("hermex-admin: delete-queue-item: open spool: %v", err)
 	}
 	defer closeLogged("the relay spool", sp)
 	if c.args[1] == "all" {
-		deleteAllQueueItems(sp)
+		if err := deleteAllQueueItems(sp); err != nil {
+			log.Fatalf("hermex-admin: delete-queue-item: %v", err)
+		}
 		return
 	}
 	deleteSingleQueueItem(sp, c.args[1])
@@ -136,16 +142,23 @@ func deleteSingleQueueItem(sp *relay.Spool, idStr string) {
 	outf("queue item %d deleted\n", id)
 }
 
-func deleteAllQueueItems(sp *relay.Spool) {
+func deleteAllQueueItems(sp *relay.Spool) error {
 	entries, err := sp.List()
 	if err != nil {
-		log.Fatalf("hermex-admin: delete-queue-item: list: %v", err)
+		return fmt.Errorf("list: %w", err)
 	}
-	count := 0
+	count, failed := 0, 0
 	for idx := range entries {
-		if err := sp.Delete(entries[idx].RecipientID); err == nil {
-			count++
+		if err := sp.Delete(entries[idx].RecipientID); err != nil {
+			log.Printf("hermex-admin: delete-queue-item %d: %v", entries[idx].RecipientID, err)
+			failed++
+			continue
 		}
+		count++
 	}
 	outf("deleted %d items from mail queue\n", count)
+	if failed > 0 {
+		return fmt.Errorf("%d queue item(s) failed to delete", failed)
+	}
+	return nil
 }

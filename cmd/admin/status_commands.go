@@ -31,7 +31,7 @@ var statusCommands = []command{
 	{
 		name:    "list-mail-reports",
 		args:    "[options]...",
-		note:    "list DMARC and TLS aggregate / failure reports: --kind, --domain, --limit",
+		note:    "list DMARC and TLS aggregate / failure reports: --kind, --domain, --limit, --summary",
 		minArgs: 1, maxArgs: 0,
 		run: runListMailReports,
 	},
@@ -100,7 +100,7 @@ func runStatus(c *cmdContext) {
 	}
 }
 
-func parseTailLogsFlags(args []string, sub, event *string, limit *int64) {
+func parseTailLogsFlags(args []string, sub, event *string, limit *int64) error {
 	for idx := range args {
 		a := args[idx]
 		switch {
@@ -109,11 +109,16 @@ func parseTailLogsFlags(args []string, sub, event *string, limit *int64) {
 		case strings.HasPrefix(a, "--event="):
 			*event = strings.TrimPrefix(a, "--event=")
 		case strings.HasPrefix(a, "--limit="):
-			if n, err := strconv.ParseInt(strings.TrimPrefix(a, "--limit="), 10, 64); err == nil && n > 0 {
-				*limit = n
+			n, err := strconv.ParseInt(strings.TrimPrefix(a, "--limit="), 10, 64)
+			if err != nil || n < 1 {
+				return fmt.Errorf("invalid limit %q", a)
 			}
+			*limit = n
+		default:
+			return fmt.Errorf("unknown option %q", a)
 		}
 	}
+	return nil
 }
 
 func runTailLogs(c *cmdContext) {
@@ -124,7 +129,9 @@ func runTailLogs(c *cmdContext) {
 	event := ""
 	limit := int64(50)
 	if len(c.args) > 1 {
-		parseTailLogsFlags(c.args[1:], &subsystem, &event, &limit)
+		if err := parseTailLogsFlags(c.args[1:], &subsystem, &event, &limit); err != nil {
+			log.Fatalf("hermex-admin: tail-logs: %v", err)
+		}
 	}
 	reader, err := logging.NewReader(c.cfg.MongoURI, c.cfg.LogDatabase)
 	if err != nil {
@@ -155,7 +162,7 @@ func runTailLogs(c *cmdContext) {
 	}
 }
 
-func parseMailReportsFlags(args []string, kind, domain *string, limit *int, summary *bool) {
+func parseMailReportsFlags(args []string, kind, domain *string, limit *int, summary *bool) error {
 	for idx := range args {
 		a := args[idx]
 		switch {
@@ -166,11 +173,16 @@ func parseMailReportsFlags(args []string, kind, domain *string, limit *int, summ
 		case strings.HasPrefix(a, "--domain="):
 			*domain = strings.TrimPrefix(a, "--domain=")
 		case strings.HasPrefix(a, "--limit="):
-			if n, err := strconv.Atoi(strings.TrimPrefix(a, "--limit=")); err == nil && n > 0 {
-				*limit = n
+			n, err := strconv.Atoi(strings.TrimPrefix(a, "--limit="))
+			if err != nil || n < 1 {
+				return fmt.Errorf("invalid limit %q", a)
 			}
+			*limit = n
+		default:
+			return fmt.Errorf("unknown option %q", a)
 		}
 	}
+	return nil
 }
 
 func printReportListings(kind string, reps []directory.ReportListing) {
@@ -203,7 +215,9 @@ func runListMailReports(c *cmdContext) {
 	limit := 50
 	summary := false
 	if len(c.args) > 1 {
-		parseMailReportsFlags(c.args[1:], &kind, &domain, &limit, &summary)
+		if err := parseMailReportsFlags(c.args[1:], &kind, &domain, &limit, &summary); err != nil {
+			log.Fatalf("hermex-admin: list-mail-reports: %v", err)
+		}
 	}
 	filter := directory.ReportFilter{All: true, Limit: limit}
 	if domain != "" {
@@ -228,15 +242,43 @@ func printMailReportSummary(dir *directory.SQLDirectory, kind string, filter dir
 		if err != nil {
 			log.Fatalf("hermex-admin: list-mail-reports dmarc summary: %v", err)
 		}
-		outf("DMARC summary: %+v\n", s)
+		printDMARCSummaryTable(s)
 	case "tlsrpt":
 		s, err := dir.TLSSummary(filter)
 		if err != nil {
 			log.Fatalf("hermex-admin: list-mail-reports tlsrpt summary: %v", err)
 		}
-		outf("TLS-RPT summary: %+v\n", s)
+		printTLSSummaryTable(s)
 	default:
 		log.Fatalf("hermex-admin: list-mail-reports: --summary supports dmarc or tlsrpt")
+	}
+}
+
+func printDMARCSummaryTable(rows []directory.DMARCSourceSummary) {
+	if len(rows) == 0 {
+		outln("no DMARC summary data found")
+		return
+	}
+	outf("%-20s %-20s %-16s %-7s %-6s %-6s %-6s %-6s %s\n",
+		"DOMAIN", "HEADER-FROM", "SOURCE-IP", "MSGS", "DKIM", "SPF", "DMARC", "QUAR", "REJ")
+	for idx := range rows {
+		r := rows[idx]
+		outf("%-20s %-20s %-16s %-7d %-6d %-6d %-6d %-6d %d\n",
+			r.Domain, r.HeaderFrom, r.SourceIP, r.Messages, r.DKIMPass, r.SPFPass, r.DMARCPass, r.Quarantined, r.Rejected)
+	}
+}
+
+func printTLSSummaryTable(rows []directory.TLSPolicySummary) {
+	if len(rows) == 0 {
+		outln("no TLS-RPT summary data found")
+		return
+	}
+	outf("%-20s %-20s %-10s %-25s %-8s %s\n",
+		"DOMAIN", "POLICY-DOMAIN", "TYPE", "MX-HOST", "SUCCESS", "FAILURE")
+	for idx := range rows {
+		r := rows[idx]
+		outf("%-20s %-20s %-10s %-25s %-8d %d\n",
+			r.Domain, r.PolicyDomain, r.PolicyType, r.MXHost, r.Success, r.Failure)
 	}
 }
 

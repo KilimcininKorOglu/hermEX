@@ -55,8 +55,12 @@ func TestSpoolFlushAndDelete(t *testing.T) {
 		t.Fatalf("sp.List = (%v, %v), want 1 entry", entries, err)
 	}
 
-	flushAllItems(sp, now.Add(time.Minute))
-	deleteAllQueueItems(sp)
+	if err := flushAllItems(sp, now.Add(time.Minute)); err != nil {
+		t.Fatalf("flushAllItems failed: %v", err)
+	}
+	if err := deleteAllQueueItems(sp); err != nil {
+		t.Fatalf("deleteAllQueueItems failed: %v", err)
+	}
 
 	after, err := sp.List()
 	if err != nil || len(after) != 0 {

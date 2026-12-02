@@ -6,6 +6,12 @@ import (
 	"strings"
 
 	"hermex/internal/directory"
+	"hermex/internal/mapi"
+)
+
+const (
+	displayTypeRoom      = 7
+	displayTypeEquipment = 8
 )
 
 var groupCommands = []command{
@@ -197,20 +203,78 @@ func runCreateMList(c *cmdContext) {
 	if err != nil {
 		log.Fatalf("hermex-admin: create-mlist: %v", err)
 	}
+	if displayName := strings.TrimSpace(name); displayName != "" {
+		found, pErr := c.dir.SetUserProperties(email, map[uint32]string{uint32(mapi.PrDisplayName): displayName})
+		if pErr != nil || !found {
+			log.Fatalf("hermex-admin: create-mlist: set display name: %v (found=%t)", pErr, found)
+		}
+	}
 	outf("distribution list %s created (ID %d, name: %q)\n", email, id, name)
+}
+
+func mlistTypeLabelCLI(t int) string {
+	if t == 2 {
+		return "domain"
+	}
+	return "normal"
+}
+
+func mlistPrivLabelCLI(p int) string {
+	switch p {
+	case 1:
+		return "members"
+	case 2:
+		return "domain"
+	case 3:
+		return "specified"
+	case 4:
+		return "announce"
+	default:
+		return "anyone"
+	}
+}
+
+func findMListByAddr(dir *directory.SQLDirectory, email string) (directory.MListInfo, bool, error) {
+	lists, err := dir.ListMLists()
+	if err != nil {
+		return directory.MListInfo{}, false, err
+	}
+	for idx := range lists {
+		if strings.EqualFold(lists[idx].Listname, email) {
+			return lists[idx], true, nil
+		}
+	}
+	return directory.MListInfo{}, false, nil
 }
 
 func runShowMList(c *cmdContext) {
 	email := c.args[1]
-	members, err := c.dir.ListMembers(email)
+	info, found, err := findMListByAddr(c.dir, email)
+	if err != nil {
+		log.Fatalf("hermex-admin: show-mlist: %v", err)
+	}
+	if !found {
+		log.Fatalf("hermex-admin: show-mlist: list %q not found", email)
+	}
+	members, err := c.dir.ListMembers(info.Listname)
 	if err != nil {
 		log.Fatalf("hermex-admin: show-mlist: list members: %v", err)
 	}
-	senders, err := c.dir.ListSpecifieds(email)
+	senders, err := c.dir.ListSpecifieds(info.Listname)
 	if err != nil {
 		log.Fatalf("hermex-admin: show-mlist: list senders: %v", err)
 	}
-	outf("Distribution List: %s\n", email)
+	printMListDetails(c.dir, info, members, senders)
+}
+
+func printMListDetails(dir *directory.SQLDirectory, info directory.MListInfo, members, senders []string) {
+	outf("Distribution List: %s (ID %d)\n", info.Listname, info.ID)
+	if props, err := dir.GetUserProperties(info.Listname); err == nil && props[uint32(mapi.PrDisplayName)] != "" {
+		outf("Display Name:      %s\n", props[uint32(mapi.PrDisplayName)])
+	}
+	outf("Type / Privilege:  %s / %s\n", mlistTypeLabelCLI(info.ListType), mlistPrivLabelCLI(info.ListPriv))
+	outf("Owner:             %s\n", info.Owner)
+	outf("LDAP Mastered:     %t\n", info.LDAPMastered)
 	outf("Members (%d):\n", len(members))
 	for idx := range members {
 		outf("  - %s\n", members[idx])
@@ -300,7 +364,13 @@ func runCreateRoom(c *cmdContext) {
 	if err != nil || capacity < 0 {
 		log.Fatalf("hermex-admin: create-room: invalid capacity %q", capStr)
 	}
-	equipment := len(c.args) > 4 && c.args[4] == "--equipment"
+	equipment := false
+	if len(c.args) > 4 {
+		if c.args[4] != "--equipment" {
+			log.Fatalf("hermex-admin: create-room: unknown option %q", c.args[4])
+		}
+		equipment = true
+	}
 	maildir := c.cfg.MaildirFor(email)
 	id, err := c.dir.CreateRoom(email, name, maildir, capacity, equipment)
 	if err != nil {
@@ -315,7 +385,7 @@ func runDeleteRoom(c *cmdContext) {
 	if err != nil {
 		log.Fatalf("hermex-admin: delete-room: %v", err)
 	}
-	if !found || (u.DisplayType != 7 && u.DisplayType != 8) {
+	if !found || (u.DisplayType != displayTypeRoom && u.DisplayType != displayTypeEquipment) {
 		log.Fatalf("hermex-admin: delete-room: resource %q not found", email)
 	}
 	res, err := c.dir.DeleteUser(email, true)

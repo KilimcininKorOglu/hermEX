@@ -29,9 +29,26 @@ func TestTLSCertCommandsRegistered(t *testing.T) {
 func TestParseTLSModeFlags(t *testing.T) {
 	var s directory.TLSSettings
 	flags := []string{"--email=admin@example.com", "--ca-url=https://acme.example.com", "--agree-tos"}
-	parseTLSModeFlags(flags, &s)
+	if err := parseTLSModeFlags(flags, &s); err != nil {
+		t.Fatalf("parseTLSModeFlags failed: %v", err)
+	}
 	if s.ACMEEmail != "admin@example.com" || s.ACMECAURL != "https://acme.example.com" || !s.ACMEAgreed {
 		t.Errorf("parseTLSModeFlags failed: %+v", s)
+	}
+	if err := parseTLSModeFlags([]string{"--emial=typo@example.com"}, &s); err == nil {
+		t.Error("parseTLSModeFlags should fail on unknown option")
+	}
+}
+
+func TestCertCoversHost(t *testing.T) {
+	names := []string{"mail.example.com", "*.sub.example.com"}
+	if !certCoversHost(names, "mail.example.com") || !certCoversHost(names, "a.sub.example.com") {
+		t.Error("certCoversHost should match exact and single-label wildcard host")
+	}
+	for _, host := range []string{"other.example.org", "x.y.sub.example.com", "*.sub.example.com"} {
+		if host != "*.sub.example.com" && certCoversHost(names, host) {
+			t.Errorf("certCoversHost unexpectedly matched %q", host)
+		}
 	}
 }
 

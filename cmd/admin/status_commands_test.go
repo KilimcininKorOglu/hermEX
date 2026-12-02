@@ -39,9 +39,16 @@ func TestParseTailLogsFlags(t *testing.T) {
 	event := ""
 	limit := int64(50)
 	flags := []string{"--subsystem=smtp", "--event=auth.fail", "--limit=100"}
-	parseTailLogsFlags(flags, &subsystem, &event, &limit)
+	if err := parseTailLogsFlags(flags, &subsystem, &event, &limit); err != nil {
+		t.Fatalf("parseTailLogsFlags failed: %v", err)
+	}
 	if subsystem != "smtp" || event != "auth.fail" || limit != 100 {
 		t.Errorf("parseTailLogsFlags failed: sub=%q, event=%q, limit=%d", subsystem, event, limit)
+	}
+	for _, bad := range []string{"--unknown=1", "--limit=0", "--limit=abc"} {
+		if err := parseTailLogsFlags([]string{bad}, &subsystem, &event, &limit); err == nil {
+			t.Errorf("parseTailLogsFlags(%q) should fail", bad)
+		}
 	}
 }
 
@@ -51,8 +58,15 @@ func TestParseMailReportsFlags(t *testing.T) {
 	limit := 50
 	summary := false
 	flags := []string{"--kind=tlsrpt", "--domain=example.com", "--limit=25", "--summary"}
-	parseMailReportsFlags(flags, &kind, &domain, &limit, &summary)
+	if err := parseMailReportsFlags(flags, &kind, &domain, &limit, &summary); err != nil {
+		t.Fatalf("parseMailReportsFlags failed: %v", err)
+	}
 	if kind != "tlsrpt" || domain != "example.com" || limit != 25 || !summary {
 		t.Errorf("parseMailReportsFlags failed: kind=%q, domain=%q, limit=%d, summary=%t", kind, domain, limit, summary)
+	}
+	for _, bad := range []string{"--bogus=1", "--limit=-5"} {
+		if err := parseMailReportsFlags([]string{bad}, &kind, &domain, &limit, &summary); err == nil {
+			t.Errorf("parseMailReportsFlags(%q) should fail", bad)
+		}
 	}
 }

@@ -56,3 +56,27 @@ func TestParseLDAPBindingFlag(t *testing.T) {
 		t.Errorf("parseLDAPBindingFlag sync-groups failed: %v", err)
 	}
 }
+
+func TestRoleClearFlagsAndBindingConnID(t *testing.T) {
+	rf, err := parseRoleArgs(nil, []string{"--clear-perms", "--clear-users"})
+	if err != nil {
+		t.Fatalf("parseRoleArgs clear failed: %v", err)
+	}
+	existing := directory.RoleDetail{
+		RoleInfo:    directory.RoleInfo{Name: "Ops"},
+		Permissions: []directory.Permission{{Name: directory.PermSystemAdmin}},
+		UserIDs:     []int64{42},
+	}
+	name, desc, perms, users := mergeRoleUpdates(existing, rf)
+	if name != "Ops" || desc != "" || len(perms) != 0 || len(users) != 0 {
+		t.Errorf("mergeRoleUpdates clear = (%q, %q, %v, %v)", name, desc, perms, users)
+	}
+
+	b := directory.LDAPBinding{ConnectionID: 1}
+	if err := applyLDAPBindingOpt("--conn-id=7", &b); err != nil || b.ConnectionID != 7 {
+		t.Errorf("applyLDAPBindingOpt conn-id = (%d, %v), want 7", b.ConnectionID, err)
+	}
+	if err := applyLDAPBindingOpt("--conn-id=0", &b); err == nil {
+		t.Error("applyLDAPBindingOpt --conn-id=0 should fail")
+	}
+}
