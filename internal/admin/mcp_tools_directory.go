@@ -46,10 +46,19 @@ type mcpSetMListOwnerIn struct {
 	Owner    string `json:"owner"`
 }
 
-type mcpContactIn struct {
+type mcpCreateContactIn struct {
 	Email       string `json:"email"`
 	Domain      string `json:"domain,omitempty"`
 	DisplayName string `json:"displayname,omitempty"`
+}
+
+type mcpUpdateContactIn struct {
+	Email       string `json:"email"`
+	DisplayName string `json:"displayname,omitempty"`
+}
+
+type mcpDeleteContactIn struct {
+	Email string `json:"email"`
 }
 
 type mcpCreateRoomIn struct {
@@ -59,10 +68,14 @@ type mcpCreateRoomIn struct {
 	Equipment   bool   `json:"equipment,omitempty"`
 }
 
-type mcpPublicFolderIn struct {
+type mcpCreatePublicFolderIn struct {
+	Domain string `json:"domain"`
+	Name   string `json:"name"`
+}
+
+type mcpDeletePublicFolderIn struct {
 	Domain   string `json:"domain"`
-	Name     string `json:"name,omitempty"`
-	FolderID int64  `json:"folder_id,omitempty"`
+	FolderID int64  `json:"folder_id"`
 }
 
 type mcpPublicFolderGrantIn struct {
@@ -72,23 +85,55 @@ type mcpPublicFolderGrantIn struct {
 	Rights   string `json:"rights,omitempty"`
 }
 
-type mcpOrgIn struct {
-	ID          int64  `json:"id,omitempty"`
-	Name        string `json:"name,omitempty"`
-	Description string `json:"description,omitempty"`
-	DomainID    int64  `json:"domain_id,omitempty"`
+type mcpRevokePublicFolderIn struct {
+	Domain   string `json:"domain"`
+	FolderID int64  `json:"folder_id"`
+	Grantee  string `json:"grantee"`
 }
 
-type mcpRoleIn struct {
-	ID          int64            `json:"id,omitempty"`
-	Name        string           `json:"name,omitempty"`
+type mcpCreateOrgIn struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
+type mcpUpdateOrgIn struct {
+	ID          int64  `json:"id"`
+	Name        string `json:"name,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
+type mcpOrgDomainIn struct {
+	ID       int64 `json:"id"`
+	DomainID int64 `json:"domain_id"`
+}
+
+type mcpCreateRoleIn struct {
+	Name        string           `json:"name"`
 	Description string           `json:"description,omitempty"`
 	Permissions []map[string]any `json:"permissions,omitempty"`
 	UserIDs     []int64          `json:"user_ids,omitempty"`
 }
 
-type mcpLDAPConnIn struct {
-	ID           int64  `json:"id,omitempty"`
+type mcpUpdateRoleIn struct {
+	ID          int64            `json:"id"`
+	Name        string           `json:"name"`
+	Description string           `json:"description,omitempty"`
+	Permissions []map[string]any `json:"permissions,omitempty"`
+	UserIDs     []int64          `json:"user_ids,omitempty"`
+}
+
+type mcpCreateLDAPConnIn struct {
+	Name         string `json:"name"`
+	URI          string `json:"uri"`
+	StartTLS     bool   `json:"starttls,omitempty"`
+	BindDN       string `json:"bind_dn,omitempty"`
+	BindPassword string `json:"bind_password,omitempty"`
+	BaseDN       string `json:"base_dn,omitempty"`
+	UsernameAttr string `json:"username_attr,omitempty"`
+}
+
+type mcpUpdateLDAPConnIn struct {
+	ID           int64  `json:"id"`
 	Name         string `json:"name,omitempty"`
 	URI          string `json:"uri,omitempty"`
 	StartTLS     bool   `json:"starttls,omitempty"`
@@ -98,12 +143,17 @@ type mcpLDAPConnIn struct {
 	UsernameAttr string `json:"username_attr,omitempty"`
 }
 
-type mcpLDAPBindIn struct {
-	ID           int64          `json:"id,omitempty"`
-	ConnectionID int64          `json:"connection_id,omitempty"`
-	DomainID     int64          `json:"domain_id,omitempty"`
+type mcpBindLDAPIn struct {
+	ConnectionID int64          `json:"connection_id"`
+	DomainID     int64          `json:"domain_id"`
 	Preset       string         `json:"preset,omitempty"`
 	Mapping      map[string]any `json:"mapping,omitempty"`
+}
+
+type mcpUpdateLDAPBindIn struct {
+	ID           int64          `json:"id"`
+	ConnectionID int64          `json:"connection_id,omitempty"`
+	Mapping      map[string]any `json:"mapping"`
 }
 
 func (s *Server) registerDirectoryMCPTools(srv *mcp.Server, sess mcpSession) {
@@ -116,18 +166,21 @@ func (s *Server) registerDirectoryMCPTools(srv *mcp.Server, sess mcpSession) {
 }
 
 func (s *Server) registerAliasTools(srv *mcp.Server, sess mcpSession) {
-	apiCallTool(s, srv, sess, tierDomainRead, false, "list_aliases", "List aliases visible to the admin",
-		func(mcpEmptyIn) (string, string, any, error) {
-			return http.MethodGet, "/admin/aliases", nil, nil
+	addMCPTool(srv, sess, tierDomainRead, false, "list_aliases", "List aliases visible to the admin",
+		func(_ context.Context, _ mcpEmptyIn) (*mcp.CallToolResult, error) {
+			return s.mcpListAliases(sess)
 		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "create_alias", "Create an email alias",
-		func(in mcpCreateAliasIn) (string, string, any, error) {
-			return http.MethodPost, "/admin/aliases", in, nil
+	addMCPTool(srv, sess, tierDomainWrite, true, "create_alias", "Create an email alias",
+		func(_ context.Context, in mcpCreateAliasIn) (*mcp.CallToolResult, error) {
+			return s.mcpCreateAlias(sess, in)
 		})
 	addMCPTool(srv, sess, tierDomainWrite, true, "delete_alias", "Delete an email alias",
 		func(_ context.Context, in mcpDeleteAliasIn) (*mcp.CallToolResult, error) {
-			if _, err := s.requireDomainAccess(sess, directory.AddressDomain(in.Alias), true); err != nil {
-				return errResult(err.Error()), nil
+			if dd, err := s.requireDomainAccess(sess, directory.AddressDomain(in.Alias), true); err != nil || dd.ID == 0 {
+				if err != nil {
+					return errResult(err.Error()), nil
+				}
+				return errResult("domain not found"), nil
 			}
 			del, ok := s.dir.(aliasDeleter)
 			if !ok {
@@ -144,6 +197,45 @@ func (s *Server) registerAliasTools(srv *mcp.Server, sess mcpSession) {
 		})
 }
 
+func (s *Server) mcpListAliases(sess mcpSession) (*mcp.CallToolResult, error) {
+	aliases, err := s.dir.ListAliases()
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	visible := []directory.AliasInfo{}
+	for i := range aliases {
+		if dd, derr := s.requireDomainAccess(sess, directory.AddressDomain(aliases[i].Alias), false); derr == nil && dd.ID > 0 {
+			visible = append(visible, aliases[i])
+		}
+	}
+	return jsonResult(visible)
+}
+
+func (s *Server) mcpCreateAlias(sess mcpSession, in mcpCreateAliasIn) (*mcp.CallToolResult, error) {
+	alias := strings.TrimSpace(in.Alias)
+	mainAddr := strings.TrimSpace(in.Main)
+	if alias == "" || mainAddr == "" {
+		return errResult("alias and main are required"), nil
+	}
+	if dd, err := s.requireDomainAccess(sess, directory.AddressDomain(alias), true); err != nil || dd.ID == 0 {
+		return errResult(errMsgOr(err, "domain not found")), nil
+	}
+	if dd, err := s.requireDomainAccess(sess, directory.AddressDomain(mainAddr), true); err != nil || dd.ID == 0 {
+		return errResult(errMsgOr(err, "domain not found")), nil
+	}
+	if err := s.dir.CreateAlias(alias, mainAddr); err != nil {
+		return errResult(err.Error()), nil
+	}
+	return jsonResult(map[string]any{"alias": alias, "main": mainAddr})
+}
+
+func errMsgOr(err error, fallback string) string {
+	if err != nil {
+		return err.Error()
+	}
+	return fallback
+}
+
 func (s *Server) registerMListTools(srv *mcp.Server, sess mcpSession) {
 	addMCPTool(srv, sess, tierDomainRead, false, "list_mlists", "List mailing lists",
 		func(_ context.Context, _ mcpEmptyIn) (*mcp.CallToolResult, error) {
@@ -151,10 +243,10 @@ func (s *Server) registerMListTools(srv *mcp.Server, sess mcpSession) {
 			if err != nil {
 				return errResult(err.Error()), nil
 			}
-			var visible []directory.MListInfo
-			for _, ml := range lists {
-				if _, derr := s.requireDomainAccess(sess, directory.AddressDomain(ml.Listname), false); derr == nil {
-					visible = append(visible, ml)
+			visible := []directory.MListInfo{}
+			for i := range lists {
+				if dd, derr := s.requireDomainAccess(sess, directory.AddressDomain(lists[i].Listname), false); derr == nil && dd.ID > 0 {
+					visible = append(visible, lists[i])
 				}
 			}
 			return jsonResult(visible)
@@ -236,26 +328,26 @@ func (s *Server) registerContactRoomTools(srv *mcp.Server, sess mcpSession) {
 			if err != nil {
 				return errResult(err.Error()), nil
 			}
-			var visible []directory.ContactInfo
-			for _, c := range contacts {
-				if _, derr := s.requireDomainAccess(sess, c.Domain, false); derr == nil {
-					visible = append(visible, c)
+			visible := []directory.ContactInfo{}
+			for i := range contacts {
+				if dd, derr := s.requireDomainAccess(sess, contacts[i].Domain, false); derr == nil && dd.ID > 0 {
+					visible = append(visible, contacts[i])
 				}
 			}
 			return jsonResult(visible)
 		})
 	addMCPTool(srv, sess, tierDomainWrite, true, "create_contact", "Create a GAL mail contact",
-		func(_ context.Context, in mcpContactIn) (*mcp.CallToolResult, error) {
+		func(_ context.Context, in mcpCreateContactIn) (*mcp.CallToolResult, error) {
 			return s.mcpCreateContact(sess, in)
 		})
 	addMCPTool(srv, sess, tierDomainWrite, true, "update_contact", "Update a GAL mail contact display name",
-		func(_ context.Context, in mcpContactIn) (*mcp.CallToolResult, error) {
+		func(_ context.Context, in mcpUpdateContactIn) (*mcp.CallToolResult, error) {
 			return s.mcpContactMutate(sess, in.Email, "contact updated", func() (bool, error) {
 				return s.dir.UpdateContact(strings.TrimSpace(in.Email), in.DisplayName)
 			})
 		})
 	addMCPTool(srv, sess, tierDomainWrite, true, "delete_contact", "Delete a GAL mail contact",
-		func(_ context.Context, in mcpContactIn) (*mcp.CallToolResult, error) {
+		func(_ context.Context, in mcpDeleteContactIn) (*mcp.CallToolResult, error) {
 			return s.mcpContactMutate(sess, in.Email, "contact deleted", func() (bool, error) {
 				return s.dir.DeleteContact(strings.TrimSpace(in.Email))
 			})
@@ -263,7 +355,7 @@ func (s *Server) registerContactRoomTools(srv *mcp.Server, sess mcpSession) {
 	s.registerRoomTools(srv, sess)
 }
 
-func (s *Server) mcpCreateContact(sess mcpSession, in mcpContactIn) (*mcp.CallToolResult, error) {
+func (s *Server) mcpCreateContact(sess mcpSession, in mcpCreateContactIn) (*mcp.CallToolResult, error) {
 	dom := strings.TrimSpace(in.Domain)
 	if dom == "" {
 		dom = directory.AddressDomain(in.Email)
@@ -279,9 +371,34 @@ func (s *Server) mcpCreateContact(sess mcpSession, in mcpContactIn) (*mcp.CallTo
 	return jsonResult(map[string]any{"id": id, "email": in.Email})
 }
 
+func (s *Server) contactFilingDomain(email string) (string, bool, error) {
+	addr := strings.TrimSpace(email)
+	contacts, err := s.dir.ListContacts()
+	if err != nil {
+		return "", false, err
+	}
+	for i := range contacts {
+		if strings.EqualFold(contacts[i].Address, addr) {
+			return contacts[i].Domain, true, nil
+		}
+	}
+	return "", false, nil
+}
+
 func (s *Server) mcpContactMutate(sess mcpSession, email, okMsg string, fn func() (bool, error)) (*mcp.CallToolResult, error) {
-	if _, err := s.requireDomainAccess(sess, directory.AddressDomain(email), true); err != nil {
+	domain, found, err := s.contactFilingDomain(email)
+	if err != nil {
 		return errResult(err.Error()), nil
+	}
+	if !found {
+		return errResult("contact not found"), nil
+	}
+	dd, err := s.requireDomainAccess(sess, domain, true)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	if dd.ID == 0 {
+		return errResult("domain not found"), nil
 	}
 	ok, err := fn()
 	if err != nil {
@@ -300,10 +417,10 @@ func (s *Server) registerRoomTools(srv *mcp.Server, sess mcpSession) {
 			if err != nil {
 				return errResult(err.Error()), nil
 			}
-			var visible []directory.GALEntry
-			for _, r := range rooms {
-				if _, err := s.requireDomainAccess(sess, directory.AddressDomain(r.Address), false); err == nil {
-					visible = append(visible, r)
+			visible := []directory.GALEntry{}
+			for i := range rooms {
+				if dd, err := s.requireDomainAccess(sess, directory.AddressDomain(rooms[i].Address), false); err == nil && dd.ID > 0 {
+					visible = append(visible, rooms[i])
 				}
 			}
 			return jsonResult(visible)
@@ -337,12 +454,20 @@ func (s *Server) registerRoomTools(srv *mcp.Server, sess mcpSession) {
 }
 
 func (s *Server) registerPublicFolderTools(srv *mcp.Server, sess mcpSession) {
-	apiCallTool(s, srv, sess, tierDomainRead, false, "list_public_folders", "List public folders for a domain",
-		func(in mcpPublicFolderIn) (string, string, any, error) {
-			return http.MethodGet, "/admin/public-folders?domain=" + pathEscape(in.Domain), nil, nil
+	addMCPTool(srv, sess, tierDomainRead, false, "list_public_folders", "List public folders for a domain",
+		func(_ context.Context, in mcpDomainIn) (*mcp.CallToolResult, error) {
+			dd, err := s.requireDomainAccess(sess, in.Domain, false)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			folders, err := s.pub.Folders(dd.Name)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			return jsonResult(publicFoldersJSON(folders))
 		})
 	addMCPTool(srv, sess, tierDomainWrite, true, "create_public_folder", "Create a public folder in a domain",
-		func(_ context.Context, in mcpPublicFolderIn) (*mcp.CallToolResult, error) {
+		func(_ context.Context, in mcpCreatePublicFolderIn) (*mcp.CallToolResult, error) {
 			dd, err := s.requireDomainAccess(sess, in.Domain, true)
 			if err != nil {
 				return errResult(err.Error()), nil
@@ -354,7 +479,7 @@ func (s *Server) registerPublicFolderTools(srv *mcp.Server, sess mcpSession) {
 			return jsonResult(map[string]any{"id": fid, "domain": dd.Name, "name": in.Name})
 		})
 	addMCPTool(srv, sess, tierDomainWrite, true, "delete_public_folder", "Delete a public folder",
-		func(_ context.Context, in mcpPublicFolderIn) (*mcp.CallToolResult, error) {
+		func(_ context.Context, in mcpDeletePublicFolderIn) (*mcp.CallToolResult, error) {
 			dd, err := s.requireDomainAccess(sess, in.Domain, true)
 			if err != nil {
 				return errResult(err.Error()), nil
@@ -369,8 +494,9 @@ func (s *Server) registerPublicFolderTools(srv *mcp.Server, sess mcpSession) {
 			return s.mcpPublicFolderPerm(sess, in, false)
 		})
 	addMCPTool(srv, sess, tierDomainWrite, true, "revoke_public_folder", "Revoke access on a public folder",
-		func(_ context.Context, in mcpPublicFolderGrantIn) (*mcp.CallToolResult, error) {
-			return s.mcpPublicFolderPerm(sess, in, true)
+		func(_ context.Context, in mcpRevokePublicFolderIn) (*mcp.CallToolResult, error) {
+			grantIn := mcpPublicFolderGrantIn{Domain: in.Domain, FolderID: in.FolderID, Grantee: in.Grantee}
+			return s.mcpPublicFolderPerm(sess, grantIn, true)
 		})
 }
 
@@ -409,23 +535,24 @@ func (s *Server) registerOrgRoleTools(srv *mcp.Server, sess mcpSession) {
 			return http.MethodGet, "/admin/orgs", nil, nil
 		})
 	apiCallTool(s, srv, sess, tierSystemWrite, true, "create_org", "Create an organization",
-		func(in mcpOrgIn) (string, string, any, error) {
+		func(in mcpCreateOrgIn) (string, string, any, error) {
 			return http.MethodPost, "/admin/orgs", in, nil
 		})
 	apiCallTool(s, srv, sess, tierSystemWrite, true, "update_org", "Update an organization",
-		func(in mcpOrgIn) (string, string, any, error) {
-			return http.MethodPut, fmt.Sprintf("/admin/orgs/%d", in.ID), in, nil
+		func(in mcpUpdateOrgIn) (string, string, any, error) {
+			body := map[string]string{"name": in.Name, "description": in.Description}
+			return http.MethodPut, fmt.Sprintf("/admin/orgs/%d", in.ID), body, nil
 		})
 	apiCallTool(s, srv, sess, tierSystemWrite, true, "delete_org", "Delete an organization",
-		func(in mcpOrgIn) (string, string, any, error) {
+		func(in mcpIDIn) (string, string, any, error) {
 			return http.MethodDelete, fmt.Sprintf("/admin/orgs/%d", in.ID), nil, nil
 		})
 	apiCallTool(s, srv, sess, tierSystemWrite, true, "attach_org_domain", "Attach a domain to an organization",
-		func(in mcpOrgIn) (string, string, any, error) {
+		func(in mcpOrgDomainIn) (string, string, any, error) {
 			return http.MethodPut, fmt.Sprintf("/admin/orgs/%d/domains/%d", in.ID, in.DomainID), nil, nil
 		})
 	apiCallTool(s, srv, sess, tierSystemWrite, true, "detach_org_domain", "Detach a domain from an organization",
-		func(in mcpOrgIn) (string, string, any, error) {
+		func(in mcpOrgDomainIn) (string, string, any, error) {
 			return http.MethodDelete, fmt.Sprintf("/admin/orgs/%d/domains/%d", in.ID, in.DomainID), nil, nil
 		})
 	apiCallTool(s, srv, sess, tierSystemRead, false, "list_roles", "List RBAC roles",
@@ -437,11 +564,11 @@ func (s *Server) registerOrgRoleTools(srv *mcp.Server, sess mcpSession) {
 			return http.MethodGet, "/admin/roles/permissions", nil, nil
 		})
 	apiCallTool(s, srv, sess, tierSystemRead, false, "show_role", "Show details for an RBAC role",
-		func(in mcpRoleIn) (string, string, any, error) {
+		func(in mcpIDIn) (string, string, any, error) {
 			return http.MethodGet, fmt.Sprintf("/admin/roles/%d", in.ID), nil, nil
 		})
 	apiCallTool(s, srv, sess, tierSystemWrite, true, "create_role", "Create an RBAC role",
-		func(in mcpRoleIn) (string, string, any, error) {
+		func(in mcpCreateRoleIn) (string, string, any, error) {
 			body := map[string]any{
 				"name":        in.Name,
 				"description": in.Description,
@@ -451,7 +578,7 @@ func (s *Server) registerOrgRoleTools(srv *mcp.Server, sess mcpSession) {
 			return http.MethodPost, "/admin/roles", body, nil
 		})
 	apiCallTool(s, srv, sess, tierSystemWrite, true, "update_role", "Update an RBAC role",
-		func(in mcpRoleIn) (string, string, any, error) {
+		func(in mcpUpdateRoleIn) (string, string, any, error) {
 			body := map[string]any{
 				"name":        in.Name,
 				"description": in.Description,
@@ -461,7 +588,7 @@ func (s *Server) registerOrgRoleTools(srv *mcp.Server, sess mcpSession) {
 			return http.MethodPut, fmt.Sprintf("/admin/roles/%d", in.ID), body, nil
 		})
 	apiCallTool(s, srv, sess, tierSystemWrite, true, "delete_role", "Delete an RBAC role",
-		func(in mcpRoleIn) (string, string, any, error) {
+		func(in mcpIDIn) (string, string, any, error) {
 			return http.MethodDelete, fmt.Sprintf("/admin/roles/%d", in.ID), nil, nil
 		})
 }
@@ -472,15 +599,15 @@ func (s *Server) registerLDAPTools(srv *mcp.Server, sess mcpSession) {
 			return http.MethodGet, "/admin/ldap/connections", nil, nil
 		})
 	apiCallTool(s, srv, sess, tierSystemWrite, true, "create_ldap_connection", "Create an LDAP/AD connection",
-		func(in mcpLDAPConnIn) (string, string, any, error) {
-			return http.MethodPost, "/admin/ldap/connections", ldapConnPayload(in), nil
+		func(in mcpCreateLDAPConnIn) (string, string, any, error) {
+			return http.MethodPost, "/admin/ldap/connections", ldapConnPayload(in.Name, in.URI, in.StartTLS, in.BindDN, in.BindPassword, in.BaseDN, in.UsernameAttr), nil
 		})
 	apiCallTool(s, srv, sess, tierSystemWrite, true, "update_ldap_connection", "Update an LDAP/AD connection",
-		func(in mcpLDAPConnIn) (string, string, any, error) {
-			return http.MethodPut, fmt.Sprintf("/admin/ldap/connections/%d", in.ID), ldapConnPayload(in), nil
+		func(in mcpUpdateLDAPConnIn) (string, string, any, error) {
+			return http.MethodPut, fmt.Sprintf("/admin/ldap/connections/%d", in.ID), ldapConnPayload(in.Name, in.URI, in.StartTLS, in.BindDN, in.BindPassword, in.BaseDN, in.UsernameAttr), nil
 		})
 	apiCallTool(s, srv, sess, tierSystemWrite, true, "delete_ldap_connection", "Delete an LDAP/AD connection",
-		func(in mcpLDAPConnIn) (string, string, any, error) {
+		func(in mcpIDIn) (string, string, any, error) {
 			return http.MethodDelete, fmt.Sprintf("/admin/ldap/connections/%d", in.ID), nil, nil
 		})
 	apiCallTool(s, srv, sess, tierDomainRead, false, "list_ldap_bindings", "List LDAP domain bindings",
@@ -488,7 +615,7 @@ func (s *Server) registerLDAPTools(srv *mcp.Server, sess mcpSession) {
 			return http.MethodGet, "/admin/ldap/bindings", nil, nil
 		})
 	apiCallTool(s, srv, sess, tierSystemWrite, true, "bind_ldap_domain", "Bind a domain to an LDAP connection",
-		func(in mcpLDAPBindIn) (string, string, any, error) {
+		func(in mcpBindLDAPIn) (string, string, any, error) {
 			body := map[string]any{
 				"ConnectionID": in.ConnectionID,
 				"DomainID":     in.DomainID,
@@ -498,7 +625,7 @@ func (s *Server) registerLDAPTools(srv *mcp.Server, sess mcpSession) {
 			return http.MethodPost, "/admin/ldap/bindings", body, nil
 		})
 	apiCallTool(s, srv, sess, tierDomainWrite, true, "update_ldap_binding", "Update LDAP attribute mapping for a binding",
-		func(in mcpLDAPBindIn) (string, string, any, error) {
+		func(in mcpUpdateLDAPBindIn) (string, string, any, error) {
 			body := map[string]any{
 				"ConnectionID": in.ConnectionID,
 				"Mapping":      in.Mapping,
@@ -506,27 +633,27 @@ func (s *Server) registerLDAPTools(srv *mcp.Server, sess mcpSession) {
 			return http.MethodPut, fmt.Sprintf("/admin/ldap/bindings/%d", in.ID), body, nil
 		})
 	apiCallTool(s, srv, sess, tierDomainWrite, true, "reset_ldap_binding", "Reset LDAP mapping to preset defaults",
-		func(in mcpLDAPBindIn) (string, string, any, error) {
+		func(in mcpIDIn) (string, string, any, error) {
 			return http.MethodPost, fmt.Sprintf("/admin/ldap/bindings/%d/reset", in.ID), nil, nil
 		})
 	apiCallTool(s, srv, sess, tierSystemWrite, true, "delete_ldap_binding", "Unbind a domain from LDAP",
-		func(in mcpLDAPBindIn) (string, string, any, error) {
+		func(in mcpIDIn) (string, string, any, error) {
 			return http.MethodDelete, fmt.Sprintf("/admin/ldap/bindings/%d", in.ID), nil, nil
 		})
 	apiCallTool(s, srv, sess, tierDomainWrite, true, "ldap_sync", "Trigger LDAP sync for a binding",
-		func(in mcpLDAPBindIn) (string, string, any, error) {
+		func(in mcpIDIn) (string, string, any, error) {
 			return http.MethodPost, fmt.Sprintf("/admin/ldap/bindings/%d/sync", in.ID), nil, nil
 		})
 }
 
-func ldapConnPayload(in mcpLDAPConnIn) map[string]any {
+func ldapConnPayload(name, uri string, startTLS bool, bindDN, bindPassword, baseDN, usernameAttr string) map[string]any {
 	return map[string]any{
-		"Name":         in.Name,
-		"URI":          in.URI,
-		"StartTLS":     in.StartTLS,
-		"BindDN":       in.BindDN,
-		"BindPassword": in.BindPassword,
-		"BaseDN":       in.BaseDN,
-		"UsernameAttr": in.UsernameAttr,
+		"Name":         name,
+		"URI":          uri,
+		"StartTLS":     startTLS,
+		"BindDN":       bindDN,
+		"BindPassword": bindPassword,
+		"BaseDN":       baseDN,
+		"UsernameAttr": usernameAttr,
 	}
 }
