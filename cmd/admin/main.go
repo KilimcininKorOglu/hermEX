@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"os"
 	"os/signal"
@@ -232,21 +233,54 @@ func main() {
 	}
 }
 
+func parseCreateDomainMaxUsers(args []string) (int64, bool, error) {
+	if len(args) == 0 {
+		return 0, false, nil
+	}
+	if len(args) > 1 {
+		return 0, false, fmt.Errorf("unexpected argument %q", args[1])
+	}
+	val, ok := strings.CutPrefix(args[0], "--max-users=")
+	if !ok {
+		return 0, false, fmt.Errorf("unknown option %q", args[0])
+	}
+	n, err := strconv.ParseInt(val, 10, 64)
+	if err != nil || n < 0 {
+		return 0, false, fmt.Errorf("invalid max-users %q", val)
+	}
+	return n, true, nil
+}
+
 func runCreateDomain(c *cmdContext) {
 	domName := c.args[1]
+	maxUsers, hasMax, err := parseCreateDomainMaxUsers(c.args[2:])
+	if err != nil {
+		log.Fatalf("hermex-admin: create-domain: %v", err)
+	}
 	id, err := c.dir.CreateDomain(domName, c.cfg.HomedirFor(domName))
 	if err != nil {
 		log.Fatalf("hermex-admin: %v", err)
 	}
-	if len(c.args) > 2 {
-		if val, ok := strings.CutPrefix(c.args[2], "--max-users="); ok {
-			n, pErr := strconv.ParseInt(val, 10, 64)
-			if pErr != nil || n < 0 {
-				log.Fatalf("hermex-admin: create-domain: invalid max-users %q", val)
-			}
-			if updated, uErr := c.dir.UpdateDomain(id, directory.DomainUpdate{MaxUser: n}); uErr != nil || !updated {
+	if hasMax {
+		cur, ok, gErr := c.dir.GetDomain(id)
+		if gErr != nil || !ok {
+			log.Fatalf("hermex-admin: create-domain: read created domain: %v", gErr)
+		}
+		upd := directory.DomainUpdate{
+			Status:         cur.Status,
+			MaxUser:        maxUsers,
+			Title:          cur.Title,
+			Address:        cur.Address,
+			AdminName:      cur.AdminName,
+			Tel:            cur.Tel,
+			PlusAddressing: cur.PlusAddressing,
+			MTASTSEnabled:  cur.MTASTSEnabled,
+		}
+		if updated, uErr := c.dir.UpdateDomain(id, upd); uErr != nil || !updated {
+			if uErr != nil {
 				log.Fatalf("hermex-admin: create-domain: set max-users: %v", uErr)
 			}
+			log.Fatalf("hermex-admin: create-domain: domain %d not found during max-users update", id)
 		}
 	}
 	outf("domain %s created\n", domName)
@@ -254,6 +288,9 @@ func runCreateDomain(c *cmdContext) {
 
 func runCreateUser(c *cmdContext) {
 	email, password := c.args[1], c.args[2]
+	if _, err := parseUserUpdateOptions(c.args[3:]); err != nil {
+		log.Fatalf("hermex-admin: create-user: %v", err)
+	}
 	maildir := c.cfg.MaildirFor(email)
 	if _, err := c.dir.CreateUser(email, password, maildir); err != nil {
 		log.Fatalf("hermex-admin: %v", err)

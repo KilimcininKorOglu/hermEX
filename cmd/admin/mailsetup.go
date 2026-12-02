@@ -72,15 +72,28 @@ func mtastsMaxAge(text string, current int) (int, error) {
 	return n, nil
 }
 
-func runSetMTASTS(c *cmdContext) {
+func parseSetMTASTSArgs(args []string) (string, bool, error) {
 	maxAge, confirm := "", false
-	for idx := range c.args[2:] {
-		a := c.args[2:][idx]
-		if a == "--confirm-enforce" {
+	for idx := range args {
+		a := args[idx]
+		switch {
+		case a == "--confirm-enforce":
 			confirm = true
-		} else {
+		case strings.HasPrefix(a, "--"):
+			return "", false, fmt.Errorf("set-mtasts: unknown option %q", a)
+		case maxAge != "":
+			return "", false, fmt.Errorf("set-mtasts: unexpected argument %q", a)
+		default:
 			maxAge = a
 		}
+	}
+	return maxAge, confirm, nil
+}
+
+func runSetMTASTS(c *cmdContext) {
+	maxAge, confirm, err := parseSetMTASTSArgs(c.args[2:])
+	if err != nil {
+		log.Fatalf("hermex-admin: %v", err)
 	}
 	if err := setMTASTS(c.dir, c.args[1], maxAge, confirm); err != nil {
 		log.Fatalf("hermex-admin: %v", err)
@@ -234,15 +247,28 @@ func writeDNSRecords(w io.Writer, d mailSetupDir, domain, hostname string) error
 	return nil
 }
 
-func runGenerateDKIM(c *cmdContext) {
+func parseGenerateDKIMArgs(args []string) (string, string, error) {
 	selector, keyType := "", dkimsign.KeyRSA
-	for idx := range c.args[2:] {
-		a := c.args[2+idx]
-		if val, ok := strings.CutPrefix(a, "--key-type="); ok {
-			keyType = strings.ToLower(strings.TrimSpace(val))
-		} else if !strings.HasPrefix(a, "--") && selector == "" {
+	for idx := range args {
+		a := args[idx]
+		switch {
+		case strings.HasPrefix(a, "--key-type="):
+			keyType = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(a, "--key-type=")))
+		case strings.HasPrefix(a, "--"):
+			return "", "", fmt.Errorf("unknown option %q", a)
+		case selector != "":
+			return "", "", fmt.Errorf("unexpected argument %q", a)
+		default:
 			selector = a
 		}
+	}
+	return selector, keyType, nil
+}
+
+func runGenerateDKIM(c *cmdContext) {
+	selector, keyType, err := parseGenerateDKIMArgs(c.args[2:])
+	if err != nil {
+		log.Fatalf("hermex-admin: generate-dkim: %v", err)
 	}
 	msg, err := generateDKIMWithType(c.dir, c.args[1], selector, keyType, dkimsign.GenerateKey)
 	if err != nil {
@@ -274,6 +300,9 @@ func runSetAVScan(c *cmdContext) {
 		}
 		outf("antivirus scanning %s for %s\n", c.args[2], domain)
 		return
+	}
+	if err := requireDomain(c.dir, domain); err != nil {
+		log.Fatalf("hermex-admin: set-av-scan: %v", err)
 	}
 	inbound, outbound, err := c.dir.GetDomainAVScan(domain)
 	if err != nil {
@@ -310,16 +339,27 @@ func parseAVScanFlag(arg string, inbound, outbound *bool) error {
 	return nil
 }
 
-func runSetTLSACME(c *cmdContext) {
+func parseSetTLSACMEArgs(args []string) (string, bool, error) {
 	agreed := false
 	caURL := ""
-	for idx := range c.args[2:] {
-		a := c.args[2+idx]
-		if a == "--agree-tos" {
+	for idx := range args {
+		a := args[idx]
+		switch {
+		case a == "--agree-tos":
 			agreed = true
-		} else if val, ok := strings.CutPrefix(a, "--ca-url="); ok {
-			caURL = strings.TrimSpace(val)
+		case strings.HasPrefix(a, "--ca-url="):
+			caURL = strings.TrimSpace(strings.TrimPrefix(a, "--ca-url="))
+		default:
+			return "", false, fmt.Errorf("set-tls-acme: unknown option %q", a)
 		}
+	}
+	return caURL, agreed, nil
+}
+
+func runSetTLSACME(c *cmdContext) {
+	caURL, agreed, err := parseSetTLSACMEArgs(c.args[2:])
+	if err != nil {
+		log.Fatalf("hermex-admin: %v", err)
 	}
 	if err := setTLSACMEWithURL(c.dir, c.args[1], caURL, agreed); err != nil {
 		log.Fatalf("hermex-admin: %v", err)

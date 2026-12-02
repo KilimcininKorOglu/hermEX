@@ -257,3 +257,55 @@ func TestGenerateAndEnableDKIMWithCustomSelector(t *testing.T) {
 		t.Errorf("enabled=%v active=%v, want both true", d.dkim["example.com"].Enabled, d.dkim["example.com"].Active)
 	}
 }
+
+func TestParseCreateDomainMaxUsers(t *testing.T) {
+	n, has, err := parseCreateDomainMaxUsers(nil)
+	if err != nil || has || n != 0 {
+		t.Fatalf("empty = (%d, %t, %v), want (0, false, nil)", n, has, err)
+	}
+	n, has, err = parseCreateDomainMaxUsers([]string{"--max-users=25"})
+	if err != nil || !has || n != 25 {
+		t.Fatalf("valid = (%d, %t, %v), want (25, true, nil)", n, has, err)
+	}
+	for _, bad := range [][]string{{"--unknown=1"}, {"--max-users=-1"}, {"--max-users=abc"}, {"--max-users=1", "extra"}} {
+		if got, gotHas, gotErr := parseCreateDomainMaxUsers(bad); gotErr == nil {
+			t.Errorf("parseCreateDomainMaxUsers(%v) succeeded with (%d, %t), want error", bad, got, gotHas)
+		}
+	}
+}
+
+func TestParseSetMTASTSArgs(t *testing.T) {
+	age, confirm, err := parseSetMTASTSArgs([]string{"86400", "--confirm-enforce"})
+	if err != nil || age != "86400" || !confirm {
+		t.Fatalf("parseSetMTASTSArgs valid = (%q, %t, %v)", age, confirm, err)
+	}
+	for _, bad := range [][]string{{"--bogus"}, {"86400", "99999"}} {
+		if a, c, bErr := parseSetMTASTSArgs(bad); bErr == nil {
+			t.Errorf("parseSetMTASTSArgs(%v) = (%q, %t), want error", bad, a, c)
+		}
+	}
+}
+
+func TestParseGenerateDKIMArgs(t *testing.T) {
+	sel, kt, err := parseGenerateDKIMArgs([]string{"sel1", "--key-type=ed25519"})
+	if err != nil || sel != "sel1" || kt != "ed25519" {
+		t.Fatalf("parseGenerateDKIMArgs valid = (%q, %q, %v)", sel, kt, err)
+	}
+	for _, bad := range [][]string{{"--bogus=1"}, {"sel1", "sel2"}} {
+		if s, k, bErr := parseGenerateDKIMArgs(bad); bErr == nil {
+			t.Errorf("parseGenerateDKIMArgs(%v) = (%q, %q), want error", bad, s, k)
+		}
+	}
+}
+
+func TestParseSetTLSACMEArgs(t *testing.T) {
+	caURL, agreed, err := parseSetTLSACMEArgs([]string{"--agree-tos", "--ca-url=https://acme.test/dir"})
+	if err != nil || !agreed || caURL != "https://acme.test/dir" {
+		t.Fatalf("parseSetTLSACMEArgs valid = (%q, %t, %v)", caURL, agreed, err)
+	}
+	for _, bad := range [][]string{{"--emial=ops@example.com"}, {"positional"}} {
+		if u, ag, bErr := parseSetTLSACMEArgs(bad); bErr == nil {
+			t.Errorf("parseSetTLSACMEArgs(%v) = (%q, %t), want error", bad, u, ag)
+		}
+	}
+}
