@@ -1,9 +1,11 @@
 package admin
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
 
@@ -71,15 +73,71 @@ func jsonResult(v any) (*mcp.CallToolResult, error) {
 	return textResult(string(b)), nil
 }
 
+func fieldJSONName(f reflect.StructField) string {
+	tag := f.Tag.Get("json")
+	if tag == "-" {
+		return ""
+	}
+	if idx := strings.IndexByte(tag, ','); idx >= 0 {
+		tag = tag[:idx]
+	}
+	if tag != "" {
+		return tag
+	}
+	return f.Name
+}
+
+func normalizeKey(s string) string {
+	return strings.ToLower(strings.ReplaceAll(s, "_", ""))
+}
+
+func structFieldLookup(rt reflect.Type) map[string]string {
+	lookup := make(map[string]string, rt.NumField()*2)
+	for i := range rt.NumField() {
+		f := rt.Field(i)
+		canonical := fieldJSONName(f)
+		if canonical == "" {
+			continue
+		}
+		lookup[canonical] = canonical
+		lookup[normalizeKey(f.Name)] = canonical
+		lookup[normalizeKey(canonical)] = canonical
+	}
+	return lookup
+}
+
+func normalizeSettingsMap(m map[string]any, dst any) map[string]any {
+	rv := reflect.ValueOf(dst)
+	if rv.Kind() != reflect.Pointer || rv.IsNil() || rv.Elem().Kind() != reflect.Struct {
+		return m
+	}
+	lookup := structFieldLookup(rv.Elem().Type())
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		if mapped, ok := lookup[k]; ok {
+			out[mapped] = v
+			continue
+		}
+		if mapped, ok := lookup[normalizeKey(k)]; ok {
+			out[mapped] = v
+			continue
+		}
+		out[k] = v
+	}
+	return out
+}
+
 func mergeJSONInto(m map[string]any, dst any) error {
 	if len(m) == 0 {
 		return nil
 	}
-	b, err := json.Marshal(m)
+	b, err := json.Marshal(normalizeSettingsMap(m, dst))
 	if err != nil {
 		return err
 	}
-	return json.Unmarshal(b, dst)
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	return dec.Decode(dst)
 }
 
 func (s *Server) requireDomainAccess(sess mcpSession, nameOrID string, write bool) (directory.DomainDetail, error) {
@@ -131,7 +189,7 @@ func (s *Server) requireUserAccess(sess mcpSession, email string, write bool) (d
 }
 
 func (s *Server) scopedDomainFilter(sess mcpSession) (all bool, ids []int64, err error) {
-	if hasPerm(sess.perms, "system", "") {
+	if hasPerm(sess.perms, directory.PermSystemAdmin, "") || hasPerm(sess.perms, directory.PermSystemAdminRO, "") {
 		return true, nil, nil
 	}
 	domains, err := s.dir.ListDomains()

@@ -74,7 +74,7 @@ func (s *Server) handleListMCPTokens(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cl := claimsOf(r)
-	all := r.URL.Query().Get("all") == "1" && s.isSystemAdmin(cl.UserID)
+	all := r.URL.Query().Get("all") == "1" && s.isSystemReadAdmin(cl.UserID)
 	items, err := store.ListMCPTokens(cl.UserID, all)
 	if err != nil {
 		s.fail(w, "server error", err, http.StatusInternalServerError)
