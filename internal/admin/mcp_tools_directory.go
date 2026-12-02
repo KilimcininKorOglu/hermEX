@@ -264,20 +264,68 @@ func (s *Server) registerMListTools(srv *mcp.Server, sess mcpSession) {
 		})
 	addMCPTool(srv, sess, tierDomainRead, false, "show_mlist", "Show mailing list details and members",
 		func(_ context.Context, in mcpMListIn) (*mcp.CallToolResult, error) {
-			if _, err := s.requireDomainAccess(sess, directory.AddressDomain(in.Listname), false); err != nil {
-				return errResult(err.Error()), nil
-			}
-			members, err := s.dir.ListMembers(in.Listname)
-			if err != nil {
-				return errResult(err.Error()), nil
-			}
-			senders, err := s.dir.ListSpecifieds(in.Listname)
-			if err != nil {
-				return errResult(err.Error()), nil
-			}
-			return jsonResult(map[string]any{"listname": in.Listname, "members": members, "specifieds": senders})
+			return s.mcpShowMList(sess, in.Listname)
 		})
 	s.registerMListWriteTools(srv, sess)
+}
+
+func (s *Server) findMList(listname string) (directory.MListInfo, bool, error) {
+	lists, err := s.dir.ListMLists()
+	if err != nil {
+		return directory.MListInfo{}, false, err
+	}
+	for i := range lists {
+		if strings.EqualFold(lists[i].Listname, listname) {
+			return lists[i], true, nil
+		}
+	}
+	return directory.MListInfo{}, false, nil
+}
+
+func nonNilStrings(items []string) []string {
+	if items == nil {
+		return []string{}
+	}
+	return items
+}
+
+func (s *Server) mcpShowMList(sess mcpSession, rawListname string) (*mcp.CallToolResult, error) {
+	listname := strings.TrimSpace(rawListname)
+	if listname == "" {
+		return errResult("listname is required"), nil
+	}
+	dd, err := s.requireDomainAccess(sess, directory.AddressDomain(listname), false)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	if dd.ID == 0 {
+		return errResult("domain not found"), nil
+	}
+	info, found, err := s.findMList(listname)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	if !found {
+		return errResult("mailing list not found"), nil
+	}
+	members, err := s.dir.ListMembers(info.Listname)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	senders, err := s.dir.ListSpecifieds(info.Listname)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	return jsonResult(map[string]any{
+		"id":            info.ID,
+		"listname":      info.Listname,
+		"type":          info.ListType,
+		"privilege":     info.ListPriv,
+		"owner":         info.Owner,
+		"ldap_mastered": info.LDAPMastered,
+		"members":       nonNilStrings(members),
+		"specifieds":    nonNilStrings(senders),
+	})
 }
 
 func (s *Server) registerMListWriteTools(srv *mcp.Server, sess mcpSession) {

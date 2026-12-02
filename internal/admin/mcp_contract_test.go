@@ -636,12 +636,17 @@ func (e *contractEnv) runDirectoryToolContracts() {
 	e.callOK("delete_alias", map[string]any{"alias": "sales@contract.test"})
 
 	e.callOK("create_mlist", map[string]any{"listname": "team@contract.test"})
+	emptyMList := e.callOK("show_mlist", map[string]any{"listname": "team@contract.test"})
+	assertMListEmptySlices(e.t, emptyMList)
 	e.callOK("list_mlists", nil)
 	e.callOK("set_mlist_members", map[string]any{"listname": "team@contract.test", "members": []string{"alice@contract.test"}})
 	e.callOK("set_mlist_senders", map[string]any{"listname": "team@contract.test", "senders": []string{"sys@contract.test"}})
 	e.callOK("set_mlist_owner", map[string]any{"listname": "team@contract.test", "owner": "sys@contract.test"})
-	e.callOK("show_mlist", map[string]any{"listname": "team@contract.test"})
+	popMList := e.callOK("show_mlist", map[string]any{"listname": "team@contract.test"})
+	assertMListPopulated(e.t, popMList, "team@contract.test", "sys@contract.test", "alice@contract.test", "sys@contract.test")
+	callMustFailContaining(e.t, e.sess, "show_mlist", map[string]any{"listname": "missing@contract.test"}, "mailing list not found")
 	e.callOK("delete_mlist", map[string]any{"listname": "team@contract.test"})
+	callMustFailContaining(e.t, e.sess, "show_mlist", map[string]any{"listname": "team@contract.test"}, "mailing list not found")
 
 	e.callOK("create_contact", map[string]any{"email": "ext@partner.test", "domain": "contract.test", "displayname": "Partner"})
 	e.callOK("list_contacts", nil)
@@ -925,6 +930,59 @@ func callMustFail(t *testing.T, sess *mcp.ClientSession, name string, args map[s
 	res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
 	if err != nil || !res.IsError {
 		t.Fatalf("expected %s(%v) to fail, err=%v res=%+v", name, args, err, res)
+	}
+}
+
+func callMustFailContaining(t *testing.T, sess *mcp.ClientSession, name string, args map[string]any, wantSubstr string) {
+	t.Helper()
+	res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil || !res.IsError {
+		t.Fatalf("expected %s(%v) to fail, err=%v res=%+v", name, args, err, res)
+	}
+	txt := extractToolText(res)
+	if !strings.Contains(txt, wantSubstr) {
+		t.Fatalf("expected %s(%v) error containing %q, got %q", name, args, wantSubstr, txt)
+	}
+}
+
+func containsString(items []string, target string) bool {
+	for i := range items {
+		if items[i] == target {
+			return true
+		}
+	}
+	return false
+}
+
+func assertMListEmptySlices(t *testing.T, raw string) {
+	t.Helper()
+	if !strings.Contains(raw, `"members":[]`) || !strings.Contains(raw, `"specifieds":[]`) {
+		t.Fatalf("expected non-null empty arrays in show_mlist, got %s", raw)
+	}
+}
+
+func assertMListPopulated(t *testing.T, raw, listname, owner, member, sender string) {
+	t.Helper()
+	var parsed struct {
+		ID         int64    `json:"id"`
+		Listname   string   `json:"listname"`
+		Type       *int     `json:"type"`
+		Privilege  *int     `json:"privilege"`
+		Owner      string   `json:"owner"`
+		Members    []string `json:"members"`
+		Specifieds []string `json:"specifieds"`
+	}
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		t.Fatalf("unmarshal show_mlist: %v body=%s", err, raw)
+	}
+	if parsed.ID == 0 || parsed.Type == nil || parsed.Privilege == nil {
+		t.Fatalf("show_mlist missing id/type/privilege: %s", raw)
+	}
+	if parsed.Listname != listname || parsed.Owner != owner {
+		t.Fatalf("show_mlist header mismatch: %+v", parsed)
+	}
+	if !containsString(parsed.Members, member) || !containsString(parsed.Specifieds, sender) {
+		t.Fatalf("show_mlist entries mismatch: %+v", parsed)
 	}
 }
 
