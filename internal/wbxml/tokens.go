@@ -448,6 +448,9 @@ const (
 	GALFirstName    Tag = 0x100B
 	GALLastName     Tag = 0x100C
 	GALEmailAddress Tag = 0x100F
+	GALPicture      Tag = 0x1010
+	GALStatus       Tag = 0x1011
+	GALData         Tag = 0x1012
 )
 
 // AirSyncBase (code page 0x11).
@@ -577,4 +580,7 @@ const (
 	FNDProperties             Tag = 0x1913
 	FNDTotal                  Tag = 0x1916
 	FNDGalSearchCriterion     Tag = 0x1919
+	FNDMaxPictures            Tag = 0x1920
+	FNDMaxSize                Tag = 0x1921
+	FNDPicture                Tag = 0x1922
 )

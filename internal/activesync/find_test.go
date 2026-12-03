@@ -1,8 +1,16 @@
 package activesync
 
 import (
+	"bytes"
+	"fmt"
+	"net/http/httptest"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
+	"hermex/internal/directory"
+	"hermex/internal/objectstore"
 	"hermex/internal/wbxml"
 )
 
@@ -116,17 +124,211 @@ func TestFindRefusesAnInvalidRange(t *testing.T) {
 	}
 }
 
-// TestFindGalRejected proves a GalSearchCriterion is reported invalid-request: Find
-// over the GAL is not implemented (matching the reference), so the device falls back
-// to the Search command for address-book lookups.
-func TestFindGalRejected(t *testing.T) {
-	ts, _ := seededServer(t)
-
-	req := wbxml.Elem(wbxml.FNDFind,
-		wbxml.Elem(wbxml.FNDExecuteSearch,
-			wbxml.Str(wbxml.FNDGalSearchCriterion, "alice")))
-	_, root := postCommand(t, ts, "Find", req)
-	if s := root.ChildText(wbxml.FNDStatus); s != "2" {
-		t.Errorf("overall Status = %q, want 2 (invalid request: GAL-in-Find unsupported)", s)
+func findGalReq(query, rng string, picOpts ...*wbxml.Node) *wbxml.Node {
+	crit := []*wbxml.Node{
+		wbxml.Str(wbxml.FNDQuery, query),
 	}
+	var opts []*wbxml.Node
+	if rng != "" {
+		opts = append(opts, wbxml.Str(wbxml.FNDRange, rng))
+	}
+	opts = append(opts, picOpts...)
+	if len(opts) > 0 {
+		crit = append(crit, wbxml.Elem(wbxml.FNDOptions, opts...))
+	}
+	return wbxml.Elem(wbxml.FNDFind,
+		wbxml.Elem(wbxml.FNDExecuteSearch,
+			wbxml.Elem(wbxml.FNDGalSearchCriterion, crit...)))
+}
+
+func findGalEmails(resp *wbxml.Node) []string {
+	var out []string
+	for _, c := range resp.Children {
+		if c.Tag != wbxml.FNDResult {
+			continue
+		}
+		if props := c.Child(wbxml.FNDProperties); props != nil {
+			out = append(out, props.ChildText(wbxml.GALEmailAddress))
+		}
+	}
+	return out
+}
+
+// TestFindGalSearch proves GALSearchCriterion queries the directory GAL and
+// returns GAL results under Response>Store("GAL") with Total and Range.
+func TestFindGalSearch(t *testing.T) {
+	ts := galServer(t)
+
+	_, root := postCommand(t, ts, "Find", findGalReq("al", ""))
+	wantEq(t, "overall Status", root.ChildText(wbxml.FNDStatus), "1")
+	resp := findResponse(t, root)
+	wantEq(t, "Response Store", resp.ChildText(wbxml.IOStore), "GAL")
+	wantEq(t, "Response Status", resp.ChildText(wbxml.FNDStatus), "1")
+	wantEq(t, "Total", resp.ChildText(wbxml.FNDTotal), "2")
+	wantEq(t, "Range", resp.ChildText(wbxml.FNDRange), "0-1")
+
+	emails := findGalEmails(resp)
+	wantEq(t, "matched email count", len(emails), 2)
+}
+
+// TestFindGalPaging verifies Range slicing and invalid Range rejection on GAL Find.
+func TestFindGalPaging(t *testing.T) {
+	ts := galServer(t)
+
+	_, root := postCommand(t, ts, "Find", findGalReq("al", "0-0"))
+	wantEq(t, "overall Status", root.ChildText(wbxml.FNDStatus), "1")
+	resp := findResponse(t, root)
+	wantEq(t, "Total", resp.ChildText(wbxml.FNDTotal), "2")
+	wantEq(t, "Range", resp.ChildText(wbxml.FNDRange), "0-0")
+	wantEq(t, "paged Result count", len(findGalEmails(resp)), 1)
+
+	for _, bad := range []string{"0-1000", "5-2", "abc"} {
+		_, badRoot := postCommand(t, ts, "Find", findGalReq("al", bad))
+		if s := badRoot.ChildText(wbxml.FNDStatus); s != "2" {
+			t.Errorf("GAL Find Range %q Status = %q, want 2", bad, s)
+		}
+	}
+}
+
+// TestFindGalNoMatch proves a GAL Find with no hits succeeds with Store="GAL",
+// zero Results, and no Total/Range elements.
+func TestFindGalNoMatch(t *testing.T) {
+	ts := galServer(t)
+
+	_, root := postCommand(t, ts, "Find", findGalReq("nonexistent-xyz", ""))
+	wantEq(t, "overall Status", root.ChildText(wbxml.FNDStatus), "1")
+	resp := findResponse(t, root)
+	wantEq(t, "Response Store", resp.ChildText(wbxml.IOStore), "GAL")
+	wantEq(t, "Response Status", resp.ChildText(wbxml.FNDStatus), "1")
+	wantEq(t, "Result count", len(findGalEmails(resp)), 0)
+	wantEq(t, "Total", resp.ChildText(wbxml.FNDTotal), "")
+	wantEq(t, "Range", resp.ChildText(wbxml.FNDRange), "")
+}
+
+// TestFindGalValidation checks schema/option validation (Status 2) for missing
+// Query, oversized Query (>256 chars), combined criteria, and invalid Picture caps.
+func TestFindGalValidation(t *testing.T) {
+	ts := galServer(t)
+
+	cases := map[string]*wbxml.Node{
+		"missing Query": wbxml.Elem(wbxml.FNDFind,
+			wbxml.Elem(wbxml.FNDExecuteSearch, wbxml.Str(wbxml.FNDGalSearchCriterion, "alice"))),
+		"oversized Query": findGalReq(strings.Repeat("a", 257), ""),
+		"both criteria": wbxml.Elem(wbxml.FNDFind,
+			wbxml.Elem(wbxml.FNDExecuteSearch,
+				wbxml.Elem(wbxml.FNDMailboxSearchCriterion, wbxml.Elem(wbxml.FNDQuery, wbxml.Str(wbxml.FNDFreeText, "a"))),
+				wbxml.Elem(wbxml.FNDGalSearchCriterion, wbxml.Str(wbxml.FNDQuery, "al")))),
+		"MaxSize over 102400": findGalReq("al", "", wbxml.Elem(wbxml.FNDPicture, wbxml.Str(wbxml.FNDMaxSize, "102401"))),
+		"negative MaxSize":    findGalReq("al", "", wbxml.Elem(wbxml.FNDPicture, wbxml.Str(wbxml.FNDMaxSize, "-1"))),
+		"bad MaxPictures":     findGalReq("al", "", wbxml.Elem(wbxml.FNDPicture, wbxml.Str(wbxml.FNDMaxPictures, "nan"))),
+	}
+	for name, req := range cases {
+		_, root := postCommand(t, ts, "Find", req)
+		if got := root.ChildText(wbxml.FNDStatus); got != "2" {
+			t.Errorf("%s: Status = %q, want 2", name, got)
+		}
+	}
+}
+
+// TestFindGalHiddenAndDirectoryFailure proves GAL Find passes HideFromGAL,
+// omits hidden accounts (even by exact address), keeps HideFromResolve accounts
+// visible, and reports Status 2 if the directory fails.
+func TestFindGalHiddenAndDirectoryFailure(t *testing.T) {
+	ts, asked := hidingServer(t, directory.HideFromGAL)
+	_, root := postCommand(t, ts, "Find", findGalReq("al", ""))
+	wantEq(t, "overall Status", root.ChildText(wbxml.FNDStatus), "1")
+	wantEq(t, "hide bits asked", fmt.Sprint(*asked), fmt.Sprint([]uint32{directory.HideFromGAL}))
+	resp := findResponse(t, root)
+	wantEq(t, "visible addresses", strings.Join(findGalEmails(resp), ","), testUser)
+	wantEq(t, "visible Total", resp.ChildText(wbxml.FNDTotal), "1")
+
+	_, exactRoot := postCommand(t, ts, "Find", findGalReq("albert@hermex.test", ""))
+	wantEq(t, "exact lookup for hidden account count", len(findGalEmails(findResponse(t, exactRoot))), 0)
+
+	tsResolveOnly, _ := hidingServer(t, directory.HideFromResolve)
+	_, resRoot := postCommand(t, tsResolveOnly, "Find", findGalReq("al", ""))
+	wantEq(t, "HideFromResolve still visible count", len(findGalEmails(findResponse(t, resRoot))), 2)
+
+	accs := failingGAL{directory.StaticAccounts{
+		testUser: {Password: testPass, MailboxPath: filepath.Join(t.TempDir(), "alice")},
+	}}
+	failTS := httptest.NewServer(NewServer(accs, accs, "mail.hermex.test").Handler())
+	t.Cleanup(failTS.Close)
+	_, failRoot := postCommand(t, failTS, "Find", findGalReq("al", ""))
+	wantEq(t, "directory failure Status", failRoot.ChildText(wbxml.FNDStatus), "2")
+}
+
+func seedGalPhotoUser(t *testing.T, dir string, photo []byte) {
+	t.Helper()
+	st, err := objectstore.Open(dir)
+	mustNoErr(t, "open photo store", err)
+	defer mustClose(t, st)
+	if len(photo) > 0 {
+		mustNoErr(t, "set user photo", st.SetUserPhoto(photo))
+	}
+}
+
+// TestFindGalPictureOptions verifies MS-ASCMD 2.2.3.135.1 Picture support in
+// GAL Find: status 1 with GALData opaque bytes, 173 (no photo), 174 (too large),
+// and 175 (MaxPictures limit reached).
+func TestFindGalPictureOptions(t *testing.T) {
+	rootDir := t.TempDir()
+	aliceDir := filepath.Join(rootDir, "alice")
+	albertDir := filepath.Join(rootDir, "albert")
+	alexDir := filepath.Join(rootDir, "alex")
+
+	smallPhoto := []byte("\x89PNG\r\n\x1a\nsmall")
+	bigPhoto := bytes.Repeat([]byte("P"), 64)
+	seedGalPhotoUser(t, aliceDir, smallPhoto)
+	seedGalPhotoUser(t, albertDir, bigPhoto)
+	seedGalPhotoUser(t, alexDir, nil)
+
+	accs := directory.StaticAccounts{
+		"alice@hermex.test":  {Password: testPass, MailboxPath: aliceDir},
+		"albert@hermex.test": {Password: testPass, MailboxPath: albertDir},
+		"alex@hermex.test":   {Password: testPass, MailboxPath: alexDir},
+	}
+	ts := httptest.NewServer(NewServer(accs, accs, "mail.hermex.test").Handler())
+	t.Cleanup(ts.Close)
+
+	picNode := wbxml.Elem(wbxml.FNDPicture,
+		wbxml.Str(wbxml.FNDMaxSize, "32"),
+		wbxml.Str(wbxml.FNDMaxPictures, "1"))
+	_, root := postCommand(t, ts, "Find", findGalReq("al", "", picNode))
+	wantEq(t, "overall Status", root.ChildText(wbxml.FNDStatus), "1")
+
+	gotStatus := map[string]string{}
+	gotBytes := map[string][]byte{}
+	for _, r := range findResponse(t, root).Children {
+		if r.Tag != wbxml.FNDResult {
+			continue
+		}
+		props := r.Child(wbxml.FNDProperties)
+		email := props.ChildText(wbxml.GALEmailAddress)
+		pic := props.Child(wbxml.GALPicture)
+		if pic == nil {
+			t.Fatalf("%s missing GALPicture", email)
+		}
+		gotStatus[email] = pic.ChildText(wbxml.GALStatus)
+		if data := pic.Child(wbxml.GALData); data != nil {
+			gotBytes[email] = data.Opaque
+		}
+	}
+	wantEq(t, "alice photo status", gotStatus["alice@hermex.test"], strconv.Itoa(rrPictureOK))
+	if !bytes.Equal(gotBytes["alice@hermex.test"], smallPhoto) {
+		t.Errorf("alice photo bytes = %x, want %x", gotBytes["alice@hermex.test"], smallPhoto)
+	}
+	wantEq(t, "albert oversized status", gotStatus["albert@hermex.test"], strconv.Itoa(rrPictureTooLarge))
+	wantEq(t, "alex missing photo status", gotStatus["alex@hermex.test"], strconv.Itoa(rrPictureNone))
+
+	// Limit of 1 picture when two entries have small photos reports 175 on the second.
+	seedGalPhotoUser(t, alexDir, smallPhoto)
+	_, limRoot := postCommand(t, ts, "Find", findGalReq("al", "", wbxml.Elem(wbxml.FNDPicture, wbxml.Str(wbxml.FNDMaxPictures, "1"))))
+	statuses175 := 0
+	for _, r := range findResponse(t, limRoot).Children {
+		if r.Tag == wbxml.FNDResult && r.Child(wbxml.FNDProperties).Child(wbxml.GALPicture).ChildText(wbxml.GALStatus) == strconv.Itoa(rrPictureLimit) {
+			statuses175++
+		}
+	}
+	wantEq(t, "PictureLimitReached (175) count", statuses175, 2)
 }

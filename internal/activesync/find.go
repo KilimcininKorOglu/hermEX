@@ -5,16 +5,20 @@ import (
 	"strconv"
 	"strings"
 
+	"hermex/internal/directory"
 	"hermex/internal/objectstore"
 	"hermex/internal/wbxml"
 )
 
 // Find Status values (MS-ASCMD, Find Since 16.1): the overall command status and
 // the per-Response status. The Find status set has no server-error code, so a
-// store-open failure on the caller's own mailbox is reported as invalid-request.
+// store-open or directory failure is reported as invalid-request.
 const (
 	findStatusSuccess        = 1
 	findStatusInvalidRequest = 2
+
+	findQueryMaxLen    = 256    // MS-ASCMD §6.7 Query maxLength
+	findPictureMaxSize = 102400 // MS-ASCMD §2.2.3.105.1 MaxSize cap (100 KB)
 )
 
 // findPreviewPref renders a bounded plain-text body for each Find hit. Find carries
@@ -22,12 +26,9 @@ const (
 // MIME per hit would bloat a paged result; a truncated plain body keeps it light.
 var findPreviewPref = bodyPref{typ: bodyTypePlain, truncation: 512}
 
-// handleFind answers Find ([MS-ASCMD], Since 16.1), the unified search a 16.x
-// client issues. It serves a MailboxSearchCriterion over the caller's OWN mailbox
-// (the authenticated session, never a client-supplied identity), reusing the same
-// scan the Search command runs, and returns each hit's class, server id, folder id,
-// and a preview of the listing Properties. A GalSearchCriterion is reported
-// invalid-request (the reference does not implement GAL-in-Find either).
+// handleFind answers Find ([MS-ASCMD] 2.2.1.2, Since 16.1), serving both
+// MailboxSearchCriterion (over the caller's own mailbox) and GALSearchCriterion
+// (over the directory Global Address List).
 func (s *Server) handleFind(w http.ResponseWriter, r *http.Request, sess *session) {
 	root, err := readWBXML(r)
 	if err != nil {
@@ -40,10 +41,19 @@ func (s *Server) handleFind(w http.ResponseWriter, r *http.Request, sess *sessio
 		return
 	}
 	mbx := exec.Child(wbxml.FNDMailboxSearchCriterion)
-	if mbx == nil {
+	gal := exec.Child(wbxml.FNDGalSearchCriterion)
+	if (mbx == nil) == (gal == nil) {
 		writeWBXML(w, findStatus(findStatusInvalidRequest))
 		return
 	}
+	if mbx != nil {
+		s.handleMailboxFind(w, mbx, sess)
+		return
+	}
+	s.handleGALFind(w, gal, sess)
+}
+
+func (s *Server) handleMailboxFind(w http.ResponseWriter, mbx *wbxml.Node, sess *session) {
 	query := mbx.Child(wbxml.FNDQuery)
 	freetext := strings.ToLower(strings.TrimSpace(descendantText(query, wbxml.FNDFreeText)))
 	folderFilter := descendantText(query, wbxml.ASCollectionID)
@@ -53,9 +63,8 @@ func (s *Server) handleFind(w http.ResponseWriter, r *http.Request, sess *sessio
 		writeWBXML(w, findStatus(findStatusInvalidRequest))
 		return
 	}
-
 	if freetext == "" {
-		writeWBXML(w, findReply(nil, 0, 0, 0))
+		writeWBXML(w, findReply("Mailbox", nil, 0, 0, 0))
 		return
 	}
 
@@ -72,6 +81,15 @@ func (s *Server) handleFind(w http.ResponseWriter, r *http.Request, sess *sessio
 	end := max(min(hi+1, total), lo)
 	page := hits[lo:end]
 
+	results, ok := s.mailboxFindResults(st, sess, page)
+	if !ok {
+		writeWBXML(w, findStatus(findStatusInvalidRequest))
+		return
+	}
+	writeWBXML(w, findReply("Mailbox", results, lo, pageRangeHi(lo, len(page)), total))
+}
+
+func (s *Server) mailboxFindResults(st *objectstore.Store, sess *session, page []searchHit) ([]*wbxml.Node, bool) {
 	results := make([]*wbxml.Node, 0, len(page))
 	for _, h := range page {
 		collID := strconv.FormatInt(h.fid, 10)
@@ -81,8 +99,7 @@ func (s *Server) handleFind(w http.ResponseWriter, r *http.Request, sess *sessio
 			// A hit whose bytes will not read cannot be described; answering it
 			// with an empty body would show the device a message that is not there.
 			s.recordSwallowed(sess, "find.read.fail", err)
-			writeWBXML(w, findStatus(findStatusInvalidRequest))
-			return
+			return nil, false
 		}
 		appdata := emailAppData(mailRender{st: st, pref: findPreviewPref, protocol: sess.protocol}, raw, h.m, collID, sid)
 		results = append(results, wbxml.Elem(wbxml.FNDResult,
@@ -91,19 +108,131 @@ func (s *Server) handleFind(w http.ResponseWriter, r *http.Request, sess *sessio
 			wbxml.Str(wbxml.ASCollectionID, collID),
 			&wbxml.Node{Tag: wbxml.FNDProperties, Children: appdata.Children}))
 	}
+	return results, true
+}
 
-	rangeHi := lo
-	if len(page) > 0 {
-		rangeHi = lo + len(page) - 1
+func (s *Server) handleGALFind(w http.ResponseWriter, crit *wbxml.Node, sess *session) {
+	queryNode := crit.Child(wbxml.FNDQuery)
+	if queryNode == nil || len(queryNode.Text) > findQueryMaxLen {
+		writeWBXML(w, findStatus(findStatusInvalidRequest))
+		return
 	}
-	writeWBXML(w, findReply(results, lo, rangeHi, total))
+	opts := crit.Child(wbxml.FNDOptions)
+	lo, hi, ok := findRange(opts)
+	picOpt := parseFindPictureOpts(opts)
+	if !ok || picOpt.invalid {
+		writeWBXML(w, findStatus(findStatusInvalidRequest))
+		return
+	}
+
+	query := strings.TrimSpace(queryNode.Text)
+	if query == "" {
+		writeWBXML(w, findReply("GAL", nil, 0, 0, 0))
+		return
+	}
+	entries, total, ok := s.queryGALFind(sess, query, hi)
+	if !ok {
+		writeWBXML(w, findStatus(findStatusInvalidRequest))
+		return
+	}
+	n := len(entries)
+	lo = min(lo, n)
+	page := entries[lo:min(hi+1, n)]
+	results := s.galFindResults(sess, page, picOpt)
+	writeWBXML(w, findReply("GAL", results, lo, pageRangeHi(lo, len(page)), total))
+}
+
+func (s *Server) queryGALFind(sess *session, query string, hi int) ([]directory.GALEntry, int, bool) {
+	gal, ok := s.accounts.(directory.GAL)
+	if !ok {
+		return nil, 0, true
+	}
+	entries, err := gal.SearchGAL(sess.user, query, hi+1, directory.HideFromGAL)
+	if err != nil {
+		s.logDirectoryFail("find.gal.fail", sess, err)
+		return nil, 0, false
+	}
+	entries = directory.VisibleGAL(entries)
+	total, err := galSearchTotal(s.accounts, sess.user, query, entries, hi)
+	if err != nil {
+		s.logDirectoryFail("find.gal.fail", sess, err)
+		return nil, 0, false
+	}
+	return entries, total, true
+}
+
+func parseFindPictureOpts(opts *wbxml.Node) pictureOpts {
+	var o pictureOpts
+	if opts == nil {
+		return o
+	}
+	pic := opts.Child(wbxml.FNDPicture)
+	if pic == nil {
+		return o
+	}
+	o.want = true
+	for _, c := range pic.Children {
+		switch c.Tag {
+		case wbxml.FNDMaxSize:
+			o.maxSize = o.pictureCap(c.Text)
+			if o.maxSize > findPictureMaxSize {
+				o.invalid = true
+			}
+		case wbxml.FNDMaxPictures:
+			o.maxPictures = o.pictureCap(c.Text)
+		}
+	}
+	return o
+}
+
+func (s *Server) galFindResults(sess *session, entries []directory.GALEntry, picOpt pictureOpts) []*wbxml.Node {
+	fail := func(stage string, err error) { s.logDirectoryFail("find."+stage+".fail", sess, err) }
+	pictures := 0
+	results := make([]*wbxml.Node, 0, len(entries))
+	for _, e := range entries {
+		props := []*wbxml.Node{
+			wbxml.Str(wbxml.GALDisplayName, e.DisplayName),
+			wbxml.Str(wbxml.GALFirstName, ""),
+			wbxml.Str(wbxml.GALLastName, ""),
+			wbxml.Str(wbxml.GALEmailAddress, e.Address),
+		}
+		if picOpt.want {
+			props = append(props, galFindPicture(e, picOpt, &pictures, fail))
+		}
+		results = append(results, wbxml.Elem(wbxml.FNDResult, wbxml.Elem(wbxml.FNDProperties, props...)))
+	}
+	return results
+}
+
+func galFindPicture(e directory.GALEntry, opt pictureOpts, pictures *int, fail storeFail) *wbxml.Node {
+	photo := recipientPhoto(e.StorePath, fail)
+	if len(photo) == 0 {
+		return wbxml.Elem(wbxml.GALPicture, wbxml.Str(wbxml.GALStatus, strconv.Itoa(rrPictureNone)))
+	}
+	if opt.maxSize > 0 && len(photo) > opt.maxSize {
+		return wbxml.Elem(wbxml.GALPicture, wbxml.Str(wbxml.GALStatus, strconv.Itoa(rrPictureTooLarge)))
+	}
+	if opt.maxPictures > 0 && *pictures >= opt.maxPictures {
+		return wbxml.Elem(wbxml.GALPicture, wbxml.Str(wbxml.GALStatus, strconv.Itoa(rrPictureLimit)))
+	}
+	*pictures++
+	return wbxml.Elem(wbxml.GALPicture,
+		wbxml.Str(wbxml.GALStatus, strconv.Itoa(rrPictureOK)),
+		wbxml.Opaque(wbxml.GALData, photo))
+}
+
+func pageRangeHi(lo, pageLen int) int {
+	if pageLen == 0 {
+		return lo
+	}
+	return lo + pageLen - 1
 }
 
 // findRangeMax is the highest index a Find Range may name (MS-ASCMD Range (Find):
 // 0 <= m <= n <= 999).
 const findRangeMax = 999
 
-// findRange reads the Options>Range of a mailbox Find. No Range is the default
+// findRange reads the Options>Range of a Find request. No Range is the default
 // 0-99 page. A Range must be m-n with 0 <= m <= n <= findRangeMax; ok is false
 // for any other value, which the command answers as an invalid request.
 func findRange(opts *wbxml.Node) (lo, hi int, ok bool) {
@@ -126,11 +255,11 @@ func findStatus(code int) *wbxml.Node {
 }
 
 // findReply builds a successful Find reply: the overall success, then a Response
-// naming the Mailbox store, its status, the rendered Results, and (when any
-// matched) the returned Range and Total.
-func findReply(results []*wbxml.Node, lo, hi, total int) *wbxml.Node {
+// naming the store ("Mailbox" or "GAL"), its status, the rendered Results, and
+// (when any matched) the returned Range and Total.
+func findReply(storeName string, results []*wbxml.Node, lo, hi, total int) *wbxml.Node {
 	resp := []*wbxml.Node{
-		wbxml.Str(wbxml.IOStore, "Mailbox"),
+		wbxml.Str(wbxml.IOStore, storeName),
 		wbxml.Str(wbxml.FNDStatus, strconv.Itoa(findStatusSuccess)),
 	}
 	resp = append(resp, results...)
