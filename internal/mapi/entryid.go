@@ -16,6 +16,14 @@ type LongTermID struct {
 	Padding       uint16
 }
 
+// Long-term EntryID EIDType values (MS-OXCDATA §2.2.4).
+const (
+	EitLTPrivateFolder  uint16 = 0x0001
+	EitLTPublicFolder   uint16 = 0x0003
+	EitLTPrivateMessage uint16 = 0x0007
+	EitLTPublicMessage  uint16 = 0x0009
+)
+
 // FolderEntryID identifies a folder within a store (MS-OXCDATA §2.2.4.1). The
 // provider id is carried as a flat 16-byte uid, whereas the database id is a
 // structured GUID.

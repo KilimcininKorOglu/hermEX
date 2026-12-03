@@ -8,10 +8,6 @@ import (
 	"hermex/internal/objectstore"
 )
 
-// eitLTPrivateFolder is the FolderType of a folder in a private mailbox
-// ([MS-OXCDATA] 2.2.4).
-const eitLTPrivateFolder uint16 = 0x0001
-
 // PidTagAccess bits ([MS-OXCPRPT] 2.2.1.1).
 const (
 	accessModify          int32 = 0x01
@@ -37,7 +33,7 @@ func folderEntryID(store *objectstore.Store, fid int64) ([]byte, error) {
 	p := ext.NewPush(0)
 	p.FolderEntryID(mapi.FolderEntryID{
 		ProviderUID:  guid.Flat(),
-		EIDType:      eitLTPrivateFolder,
+		EIDType:      mapi.EitLTPrivateFolder,
 		FolderDBGUID: guid,
 		FolderGC:     mapi.ValueToGC(uint64(fid)), // #nosec G115 -- a folder id is a non-negative global counter
 	})

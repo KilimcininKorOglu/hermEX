@@ -43,7 +43,7 @@ func TestFolderEntryIDs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if eid.ProviderUID != guid.Flat() || eid.FolderDBGUID != guid || eid.EIDType != eitLTPrivateFolder {
+		if eid.ProviderUID != guid.Flat() || eid.FolderDBGUID != guid || eid.EIDType != mapi.EitLTPrivateFolder {
 			t.Errorf("%v names another store or type: %+v", tag, eid)
 		}
 		if got := mapi.GCToValue(eid.FolderGC); got != fid {
