@@ -62,10 +62,10 @@ const (
 )
 
 // mlistExpander is the optional directory capability the NSPI layer uses to
-// expand a distribution list's members for the address book. *directory.SQLDirectory
-// satisfies it; the static directory does not, so lists simply expand to nothing.
+// browse a distribution list's members for the address book regardless of posting
+// restrictions. *directory.SQLDirectory satisfies it.
 type mlistExpander interface {
-	ExpandMList(listAddr, from string) ([]string, directory.MListResult, error)
+	BrowseMListMembers(listAddr string) ([]string, bool, error)
 }
 
 // The real directory must satisfy mlistExpander, so a signature drift becomes a
@@ -364,8 +364,8 @@ func (g gal) memberMIDs(curRec uint32, exp mlistExpander, limit int) []uint32 {
 	if !ok || u.dt != dtDistlist {
 		return nil
 	}
-	members, res, err := exp.ExpandMList(u.smtp, u.smtp)
-	if err != nil || res != directory.MListOK {
+	members, ok, err := exp.BrowseMListMembers(u.smtp)
+	if err != nil || !ok {
 		return nil
 	}
 	var mids []uint32

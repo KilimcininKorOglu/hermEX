@@ -453,3 +453,31 @@ func TestUpdateMembersTransactionalAndGuards(t *testing.T) {
 		t.Errorf("ldap members after refusal = %v, want %v", ldapAfter, want)
 	}
 }
+
+// TestBrowseMListMembersIgnoresPostingPrivilege verifies address-book browsing
+// reads normal and domain list members regardless of posting privileges while
+// ExpandMList continues enforcing posting rules when from matches listAddr.
+func TestBrowseMListMembersIgnoresPostingPrivilege(t *testing.T) {
+	d := mlistTestDir(t)
+	mkList(t, d, "int@hermex.test", mlistTypeNormal, mlistPrivInternal, "alice@hermex.test", "bob@hermex.test")
+	mkList(t, d, "spec@hermex.test", mlistTypeNormal, mlistPrivSpecified, "alice@hermex.test")
+	mkList(t, d, "all@hermex.test", mlistTypeDomain, mlistPrivSpecified)
+
+	for _, addr := range []string{"int@hermex.test", "spec@hermex.test", "all@hermex.test"} {
+		got, ok, err := d.BrowseMListMembers(addr)
+		mustNoErr(t, "BrowseMListMembers "+addr, err)
+		wantEq(t, "found "+addr, ok, true)
+		if !slices.Contains(got, "alice@hermex.test") {
+			t.Errorf("BrowseMListMembers(%s) = %v, want alice@", addr, got)
+		}
+	}
+	if _, ok, err := d.BrowseMListMembers("ghost@hermex.test"); err != nil || ok {
+		t.Errorf("ghost BrowseMListMembers = (%v, %v), want (false, nil)", ok, err)
+	}
+	if _, res := expandSorted(t, d, "int@hermex.test", "int@hermex.test"); res != MListPrivilInternal {
+		t.Errorf("ExpandMList(int, int) = %d, want MListPrivilInternal", res)
+	}
+	if _, res := expandSorted(t, d, "spec@hermex.test", "spec@hermex.test"); res != MListPrivilSpecified {
+		t.Errorf("ExpandMList(spec, spec) = %d, want MListPrivilSpecified", res)
+	}
+}

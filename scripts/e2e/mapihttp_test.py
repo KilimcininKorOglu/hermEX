@@ -119,13 +119,13 @@ def test_nspi(cfg: MAPIConfig) -> None:
     st, hdrs, _ = mapi_req(cfg.opener, cfg.base_url, "/mapi/nspi", "POST", cfg.user, cfg.password, "PING", b"")
     record("NSPI_PING", st == 200 and hdrs.get("x-responsecode") == "0", f"status={st} rc={hdrs.get('x-responsecode')}")
 
-    bind_body = struct.pack("<IIII", 0, 1, 1252, 1033) + struct.pack("<I", 0)
+    bind_body = struct.pack("<IBI", 0, 0, 0)
     st, hdrs, _ = mapi_req(cfg.opener, cfg.base_url, "/mapi/nspi", "POST", cfg.user, cfg.password, "Bind", bind_body)
     record("NSPI_Bind", st == 200 and hdrs.get("x-responsecode") == "0", f"status={st} rc={hdrs.get('x-responsecode')}")
 
-    unbind_body = struct.pack("<I", 0)
+    unbind_body = struct.pack("<II", 0, 0)
     st, hdrs, _ = mapi_req(cfg.opener, cfg.base_url, "/mapi/nspi", "POST", cfg.user, cfg.password, "Unbind", unbind_body)
-    record("NSPI_Unbind", st == 200 and hdrs.get("x-responsecode") in ("0", "6"), f"status={st} rc={hdrs.get('x-responsecode')}")
+    record("NSPI_Unbind", st == 200 and hdrs.get("x-responsecode") == "0", f"status={st} rc={hdrs.get('x-responsecode')}")
 
 
 PR_EMS_AB_PUBLIC_DELEGATES = 0x8015000D
@@ -374,7 +374,7 @@ def mapi_mod_link_att(cfg: MAPIConfig, proptag: int, mid: int) -> int:
 
 
 def test_mapihttp_nspi_mod_link_att(cfg: MAPIConfig, alice_mid: int) -> None:
-    bind_body = struct.pack("<IIII", 0, 1, 1252, 1033) + struct.pack("<I", 0)
+    bind_body = struct.pack("<IBI", 0, 0, 0)
     st, hdrs, body_unused = mapi_req(cfg.opener, cfg.base_url, "/mapi/nspi", "POST", cfg.user, cfg.password, "Bind", bind_body)
     if st != 200 or hdrs.get("x-responsecode") != "0" or len(body_unused) == 0:
         record("MAPIHTTP_ModLinkAtt_bind", False, f"status={st}")
@@ -385,7 +385,7 @@ def test_mapihttp_nspi_mod_link_att(cfg: MAPIConfig, alice_mid: int) -> None:
         rc_dt = mapi_mod_link_att(cfg, PR_EMS_AB_MEMBER, alice_mid)
         record("MAPIHTTP_ModLinkAtt_strict_errors", rc_nf == EC_NOT_FOUND and rc_inv == EC_INVALID_PARAM and rc_dt == EC_ACCESS_DENIED, f"nf={rc_nf:#x} inv={rc_inv:#x} dt={rc_dt:#x}")
     finally:
-        mapi_req(cfg.opener, cfg.base_url, "/mapi/nspi", "POST", cfg.user, cfg.password, "Unbind", struct.pack("<I", 0))
+        mapi_req(cfg.opener, cfg.base_url, "/mapi/nspi", "POST", cfg.user, cfg.password, "Unbind", struct.pack("<II", 0, 0))
 
 
 def run_tests(args: argparse.Namespace) -> int:

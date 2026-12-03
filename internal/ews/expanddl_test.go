@@ -17,11 +17,11 @@ type fakeDLDir struct {
 	lists map[string][]string
 }
 
-func (f fakeDLDir) ExpandMList(listAddr, _ string) ([]string, directory.MListResult, error) {
+func (f fakeDLDir) BrowseMListMembers(listAddr string) ([]string, bool, error) {
 	if members, ok := f.lists[strings.ToLower(strings.TrimSpace(listAddr))]; ok {
-		return members, directory.MListOK, nil
+		return members, true, nil
 	}
-	return nil, directory.MListNone, nil
+	return nil, false, nil
 }
 
 func dlServer(t *testing.T, lists map[string][]string) *httptest.Server {

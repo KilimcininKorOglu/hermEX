@@ -22,12 +22,12 @@ func (m memberGAL) SearchGAL(string, string, int, uint32) ([]directory.GALEntry,
 	return m.entries, nil
 }
 
-func (m memberGAL) ExpandMList(listAddr, from string) ([]string, directory.MListResult, error) {
+func (m memberGAL) BrowseMListMembers(listAddr string) ([]string, bool, error) {
 	mem, ok := m.members[strings.ToLower(listAddr)]
 	if !ok {
-		return nil, directory.MListNone, nil
+		return nil, false, nil
 	}
-	return mem, directory.MListOK, nil
+	return mem, true, nil
 }
 
 // TestGetMatchesExpandsListMembers proves a GetMatches against the

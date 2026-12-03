@@ -16,12 +16,13 @@ import (
 // is not supported (a member that is itself a list is returned verbatim), matching
 // the operation's one-level contract.
 
-// mlistExpander is the directory capability of expanding a distribution-list
-// address to its direct members. A directory that cannot expand (e.g. a static
-// test directory) makes ExpandDL report no resolution rather than fault.
+// mlistExpander is the directory capability of reading a distribution list's
+// direct members for ExpandDL without enforcing SMTP posting privileges.
 type mlistExpander interface {
-	ExpandMList(listAddr, from string) ([]string, directory.MListResult, error)
+	BrowseMListMembers(listAddr string) ([]string, bool, error)
 }
+
+var _ mlistExpander = (*directory.SQLDirectory)(nil)
 
 // --- request wire types ---
 
@@ -83,12 +84,12 @@ func (s *Server) handleExpandDL(w http.ResponseWriter, inner []byte, _ *session)
 		return
 	}
 
-	members, result, err := exp.ExpandMList(addr, addr)
+	members, found, err := exp.BrowseMListMembers(addr)
 	if err != nil {
 		writeResponse(w, expandDLError("ErrorInternalServerError"))
 		return
 	}
-	if result != directory.MListOK {
+	if !found {
 		writeResponse(w, expandDLError("ErrorNameResolutionNoResults"))
 		return
 	}

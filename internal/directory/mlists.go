@@ -67,7 +67,9 @@ func addrDomain(addr string) string {
 // caller recurses under its own loop guard. The
 // address-book uses from == listAddr to bypass the privilege gate; the MTA passes
 // the real sender. A non-OK result means no members are returned: MListNone says
-// "not a list, resolve it normally", the PRIVIL_* codes are posting refusals.
+// ExpandMList resolves a distribution-list address to its direct members,
+// enforcing posting privileges for MTA delivery. Use BrowseMListMembers for
+// address-book and ExpandDL read-only directory browsing.
 func (d *SQLDirectory) ExpandMList(listAddr, from string) ([]string, MListResult, error) {
 	listAddr = strings.ToLower(strings.TrimSpace(listAddr))
 	from = strings.ToLower(strings.TrimSpace(from))
@@ -92,6 +94,26 @@ func (d *SQLDirectory) ExpandMList(listAddr, from string) ([]string, MListResult
 		return nil, res, err
 	}
 	return applyInternalOnly(members, from, chkIntl)
+}
+
+// BrowseMListMembers returns a distribution list's direct members (normal
+// associations or domain-list users) for address-book browsing regardless of
+// posting privilege restrictions, without weakening ExpandMList checks.
+func (d *SQLDirectory) BrowseMListMembers(listAddr string) ([]string, bool, error) {
+	listAddr = strings.ToLower(strings.TrimSpace(listAddr))
+	listDomain := addrDomain(listAddr)
+	if listDomain == "" {
+		return nil, false, nil
+	}
+	id, listType, listPriv, found, err := d.lookupMList(listAddr)
+	if err != nil || !found || listPriv < 0 {
+		return nil, false, err
+	}
+	members, res, err := d.listMembers(id, listType, listDomain)
+	if err != nil || res != MListOK {
+		return nil, false, err
+	}
+	return members, true, nil
 }
 
 func matchesMember(member, from string) bool {
