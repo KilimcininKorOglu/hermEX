@@ -240,6 +240,9 @@ func importHandlingFields(hdr textproto.MIMEHeader, msg *Message) {
 	if v := hdr.Get("Sensitivity"); v != "" {
 		msg.Props.Set(mapi.PrSensitivity, parseSensitivity(v))
 	}
+	if strings.Contains(strings.ToLower(hdr.Get("Auto-Submitted")), "auto-forwarded") {
+		msg.Props.Set(mapi.PrAutoForwarded, true)
+	}
 	if v := hdr.Get("Disposition-Notification-To"); v != "" {
 		msg.Props.Set(mapi.PrReadReceiptRequested, true)
 		msg.Props.Set(mapi.PrNonReceiptNotificationRequested, true)

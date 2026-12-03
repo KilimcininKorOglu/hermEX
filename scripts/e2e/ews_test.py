@@ -587,6 +587,194 @@ def test_negative_cases(cfg: EWSConfig) -> None:
     record("EWS_GetPersona_invalid_error", st == 200 and has_error(body), f"status={st}")
 
 
+def find_rule_by_field(body: bytes, child_suffix: str, want: str) -> ET.Element | None:
+    root = parse_xml(body)
+    if root is None:
+        return None
+    for rule_el in root.iter():
+        if not rule_el.tag.endswith("Rule"):
+            continue
+        for child in rule_el:
+            if child.tag.endswith(child_suffix) and child.text and child.text.strip() == want:
+                return rule_el
+    return None
+
+
+def rule_child_text(rule_el: ET.Element, suffix: str) -> str:
+    for child in rule_el:
+        if child.tag.endswith(suffix) and child.text:
+            return child.text.strip()
+    return ""
+
+
+def rule_has_descendant(rule_el: ET.Element, section: str, leaf: str) -> bool:
+    for child in rule_el:
+        if not child.tag.endswith(section):
+            continue
+        for sub in child.iter():
+            if sub.tag.endswith(leaf):
+                return True
+    return False
+
+
+def create_draft_template(cfg: EWSConfig) -> str:
+    req = (
+        '<m:CreateItem MessageDisposition="SaveOnly">'
+        '<m:SavedItemFolderId><t:DistinguishedFolderId Id="drafts"/></m:SavedItemFolderId>'
+        "<m:Items><t:Message>"
+        f"<t:Subject>E2E Reply Template {uuid.uuid4().hex[:6]}</t:Subject>"
+        '<t:Body BodyType="Text">Automated rule reply body.</t:Body>'
+        "</t:Message></m:Items></m:CreateItem>"
+    )
+    st, body = ews_call(cfg, req)
+    if st != 200 or not has_success(body):
+        return ""
+    return find_attr(body, "ItemId", "Id")
+
+
+def verify_created_rule(rule_el: ET.Element | None, rule_id: str) -> bool:
+    if rule_el is None or not rule_id:
+        return False
+    if rule_child_text(rule_el, "IsNotSupported") == "true" or rule_child_text(rule_el, "IsInError") == "true":
+        return False
+    checks = [
+        rule_has_descendant(rule_el, "Conditions", "WithinSizeRange"),
+        rule_has_descendant(rule_el, "Exceptions", "Sensitivity"),
+        rule_has_descendant(rule_el, "Actions", "ForwardAsAttachmentToRecipients"),
+        rule_has_descendant(rule_el, "Actions", "ServerReplyWithMessage"),
+    ]
+    return all(checks)
+
+
+def verify_updated_rule(rule_el: ET.Element | None) -> bool:
+    if rule_el is None:
+        return False
+    return rule_has_descendant(rule_el, "Exceptions", "IsAutomaticForward") and rule_has_descendant(
+        rule_el, "Actions", "PermanentDelete"
+    )
+
+
+def test_inbox_rules_roundtrip(cfg: EWSConfig, tpl_id: str) -> str:
+    st_base, base_body = ews_call(cfg, f"<m:GetInboxRules><m:MailboxSmtpAddress>{cfg.user}</m:MailboxSmtpAddress></m:GetInboxRules>")
+    record("EWS_InboxRules_get_baseline", st_base == 200 and has_success(base_body), f"status={st_base}")
+
+    rule_name = f"E2E_Rule_{uuid.uuid4().hex[:8]}"
+    create_req = (
+        f"<m:UpdateInboxRules><m:MailboxSmtpAddress>{cfg.user}</m:MailboxSmtpAddress><m:Operations>"
+        "<t:CreateRuleOperation><t:Rule>"
+        f"<t:DisplayName>{rule_name}</t:DisplayName><t:Priority>1</t:Priority><t:IsEnabled>true</t:IsEnabled>"
+        "<t:Conditions>"
+        "<t:ContainsSubjectStrings><t:String>e2e-rule-subj</t:String></t:ContainsSubjectStrings>"
+        "<t:HasAttachments>true</t:HasAttachments>"
+        "<t:Importance>High</t:Importance>"
+        "<t:SentToOrCcMe>true</t:SentToOrCcMe>"
+        "<t:WithinSizeRange><t:MinimumSize>10</t:MinimumSize><t:MaximumSize>500</t:MaximumSize></t:WithinSizeRange>"
+        "</t:Conditions>"
+        "<t:Exceptions>"
+        "<t:ContainsSenderStrings><t:String>vip@</t:String></t:ContainsSenderStrings>"
+        "<t:Sensitivity>Confidential</t:Sensitivity>"
+        "</t:Exceptions>"
+        "<t:Actions>"
+        "<t:AssignCategories><t:String>E2ECat</t:String></t:AssignCategories>"
+        f"<t:ForwardAsAttachmentToRecipients><t:Address><t:EmailAddress>{cfg.user}</t:EmailAddress></t:Address></t:ForwardAsAttachmentToRecipients>"
+        "<t:MarkImportance>Low</t:MarkImportance>"
+        "<t:MarkAsRead>true</t:MarkAsRead>"
+        f'<t:ServerReplyWithMessage Id="{tpl_id}"/>'
+        "<t:StopProcessingRules>true</t:StopProcessingRules>"
+        "</t:Actions>"
+        "</t:Rule></t:CreateRuleOperation>"
+        "</m:Operations></m:UpdateInboxRules>"
+    )
+    st_cr, cr_body = ews_call(cfg, create_req)
+    record("EWS_InboxRules_create", st_cr == 200 and has_success(cr_body), f"status={st_cr}")
+
+    st_get, get_body = ews_call(cfg, f"<m:GetInboxRules><m:MailboxSmtpAddress>{cfg.user}</m:MailboxSmtpAddress></m:GetInboxRules>")
+    rule_el = find_rule_by_field(get_body, "DisplayName", rule_name)
+    rule_id = rule_child_text(rule_el, "RuleId") if rule_el is not None else ""
+    record("EWS_InboxRules_get_roundtrip", st_get == 200 and verify_created_rule(rule_el, rule_id), f"rule_id={rule_id}")
+    if not rule_id:
+        return ""
+
+    set_req = (
+        f"<m:UpdateInboxRules><m:MailboxSmtpAddress>{cfg.user}</m:MailboxSmtpAddress><m:Operations>"
+        "<t:SetRuleOperation><t:Rule>"
+        f"<t:RuleId>{rule_id}</t:RuleId><t:DisplayName>{rule_name}_Upd</t:DisplayName><t:Priority>1</t:Priority><t:IsEnabled>true</t:IsEnabled>"
+        "<t:Exceptions><t:IsAutomaticForward>true</t:IsAutomaticForward></t:Exceptions>"
+        "<t:Actions><t:PermanentDelete>true</t:PermanentDelete><t:StopProcessingRules>true</t:StopProcessingRules></t:Actions>"
+        "</t:Rule></t:SetRuleOperation>"
+        "</m:Operations></m:UpdateInboxRules>"
+    )
+    st_set, set_body = ews_call(cfg, set_req)
+    st_get2, get2_body = ews_call(cfg, f"<m:GetInboxRules><m:MailboxSmtpAddress>{cfg.user}</m:MailboxSmtpAddress></m:GetInboxRules>")
+    upd_el = find_rule_by_field(get2_body, "RuleId", rule_id)
+    set_ok = st_set == 200 and st_get2 == 200 and has_success(set_body) and verify_updated_rule(upd_el)
+    record("EWS_InboxRules_set_roundtrip", set_ok, f"status={st_set}")
+    return rule_id
+
+
+def test_inbox_rules_negative(cfg: EWSConfig) -> None:
+    domain = cfg.user.split("@", 1)[1] if "@" in cfg.user else "hermesdns.com"
+    foreign_addr = f"bob@{domain}" if cfg.user != f"bob@{domain}" else f"charlie@{domain}"
+    st_for, for_body = ews_call(cfg, f"<m:GetInboxRules><m:MailboxSmtpAddress>{foreign_addr}</m:MailboxSmtpAddress></m:GetInboxRules>")
+    record("EWS_InboxRules_foreign_denied", st_for == 200 and b"ErrorAccessDenied" in for_body, f"status={st_for}")
+
+    bad_cases: list[tuple[str, str, bytes]] = [
+        (
+            "EWS_InboxRules_unsupported_perm",
+            "<t:DisplayName>u1</t:DisplayName><t:Priority>1</t:Priority><t:IsEnabled>true</t:IsEnabled>"
+            "<t:Conditions><t:IsPermissionControlled>true</t:IsPermissionControlled></t:Conditions>"
+            "<t:Actions><t:Delete>true</t:Delete></t:Actions>",
+            b"UnsupportedRule",
+        ),
+        (
+            "EWS_InboxRules_invalid_size_range",
+            "<t:DisplayName>u2</t:DisplayName><t:Priority>1</t:Priority><t:IsEnabled>true</t:IsEnabled>"
+            "<t:Conditions><t:WithinSizeRange><t:MinimumSize>50</t:MinimumSize><t:MaximumSize>10</t:MaximumSize></t:WithinSizeRange></t:Conditions>"
+            "<t:Actions><t:Delete>true</t:Delete></t:Actions>",
+            b"InvalidSizeRange",
+        ),
+        (
+            "EWS_InboxRules_create_with_id",
+            "<t:RuleId>1</t:RuleId><t:DisplayName>u3</t:DisplayName><t:Priority>1</t:Priority><t:IsEnabled>true</t:IsEnabled>"
+            "<t:Conditions><t:HasAttachments>true</t:HasAttachments></t:Conditions>"
+            "<t:Actions><t:Delete>true</t:Delete></t:Actions>",
+            b"CreateWithRuleId",
+        ),
+    ]
+    for name, rule_xml, want_code in bad_cases:
+        req = (
+            f"<m:UpdateInboxRules><m:MailboxSmtpAddress>{cfg.user}</m:MailboxSmtpAddress><m:Operations>"
+            f"<t:CreateRuleOperation><t:Rule>{rule_xml}</t:Rule></t:CreateRuleOperation>"
+            "</m:Operations></m:UpdateInboxRules>"
+        )
+        st, body = ews_call(cfg, req)
+        ok = st == 200 and b"ErrorInboxRulesValidationError" in body and want_code in body
+        record(name, ok, f"status={st}")
+
+
+def test_inbox_rules(cfg: EWSConfig) -> None:
+    tpl_id = create_draft_template(cfg)
+    record("EWS_InboxRules_template_create", bool(tpl_id), "draft_tpl")
+    if not tpl_id:
+        return
+    rule_id = ""
+    try:
+        rule_id = test_inbox_rules_roundtrip(cfg, tpl_id)
+        test_inbox_rules_negative(cfg)
+    finally:
+        if rule_id:
+            del_req = (
+                f"<m:UpdateInboxRules><m:MailboxSmtpAddress>{cfg.user}</m:MailboxSmtpAddress><m:Operations>"
+                f"<t:DeleteRuleOperation><t:RuleId>{rule_id}</t:RuleId></t:DeleteRuleOperation>"
+                "</m:Operations></m:UpdateInboxRules>"
+            )
+            st_del, del_body = ews_call(cfg, del_req)
+            st_get3, get3_body = ews_call(cfg, f"<m:GetInboxRules><m:MailboxSmtpAddress>{cfg.user}</m:MailboxSmtpAddress></m:GetInboxRules>")
+            gone = st_get3 == 200 and find_rule_by_field(get3_body, "RuleId", rule_id) is None
+            record("EWS_InboxRules_delete_cleanup", st_del == 200 and has_success(del_body) and gone, f"status={st_del}")
+        delete_ews_items(cfg, [tpl_id], "EWS_InboxRules_template_cleanup")
+
+
 def run_tests(args: argparse.Namespace) -> int:
     cfg = EWSConfig(
         base_url=args.base_url.rstrip("/"),
@@ -599,6 +787,7 @@ def run_tests(args: argparse.Namespace) -> int:
     test_item_and_attachment_lifecycle(cfg)
     test_user_config_and_subscriptions(cfg)
     test_sync_and_directory_ops(cfg)
+    test_inbox_rules(cfg)
     test_negative_cases(cfg)
 
     failed = [r for r in RESULTS if not r[1]]

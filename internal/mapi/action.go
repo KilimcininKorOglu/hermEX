@@ -15,6 +15,17 @@ const (
 	OpMarkAsRead  uint8 = 0x0B
 )
 
+// OpForward ActionFlavor flags (MS-OXORULE §2.2.5.1.1) and OpDelete ActionFlags.
+const (
+	ForwardFlavorPreserveSender uint32 = 0x00000001 // PR: preserve sender info / mark autoforwarded
+	ForwardFlavorNoChange       uint32 = 0x00000002 // NC: forward without altering the message
+	ForwardFlavorAttachment     uint32 = 0x00000004 // AT: forward message as attachment
+	ForwardFlavorSMS            uint32 = 0x00000008 // TM: forward as SMS text
+	ForwardFlavorRedirect       uint32 = ForwardFlavorPreserveSender | ForwardFlavorNoChange
+
+	DeleteFlagPermanent uint32 = 0x00000001 // permanently delete (bypass Deleted Items)
+)
+
 // Rule state flags (PidTagRuleState, MS-OXORULE §2.2.4). A rule's PR_RULE_STATE
 // is a bitmask of these: it governs whether the rule runs, whether its last
 // evaluation errored, and how it interacts with out-of-office processing.

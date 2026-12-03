@@ -159,13 +159,13 @@ func TestGetInboxRulesRecognizesAndOr(t *testing.T) {
 // curated vocabulary is listed but marked IsNotSupported with no Conditions/Actions.
 func TestGetInboxRulesMarksUnsupported(t *testing.T) {
 	ts, dir := seededEWS(t)
-	// A content match on a tag the EWS surface does not map (PR_BODY) is recognized
-	// by the evaluator but not by the curated wire vocabulary.
+	// A property comparison between two properties (ResPropCompare) falls
+	// outside the EWS RulePredicatesType vocabulary.
 	seedRule(t, dir, objectstore.Rule{
 		Name:      "Custom",
 		Sequence:  1,
 		State:     mapi.RuleStateEnabled,
-		Condition: contentContainsTag(mapi.PrBody, "secret"),
+		Condition: mapi.Restriction{Type: mapi.ResPropCompare, Value: mapi.ComparePropsRestriction{Relop: mapi.RelopEQ, PropTag1: mapi.PrSubject, PropTag2: mapi.PrNormalizedSubject}},
 		Actions:   mapi.RuleActions{Blocks: []mapi.ActionBlock{objectstore.RuleMarkReadAction()}},
 	})
 	_, rules := getInboxRules(t, ts)
@@ -192,15 +192,6 @@ func TestGetInboxRulesEmpty(t *testing.T) {
 	if blob || len(rules) != 0 {
 		t.Errorf("empty mailbox: blob=%v rules=%d, want false/0", blob, len(rules))
 	}
-}
-
-// contentContainsTag builds a substring content restriction on an arbitrary tag,
-// for seeding a rule the curated wire vocabulary does not recognize.
-func contentContainsTag(tag mapi.PropTag, text string) mapi.Restriction {
-	return mapi.Restriction{Type: mapi.ResContent, Value: mapi.ContentRestriction{
-		PropTag: tag,
-		PropVal: mapi.TaggedPropVal{Tag: tag, Value: text},
-	}}
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
@@ -341,7 +332,7 @@ func TestUpdateInboxRulesSetDelete(t *testing.T) {
 // vocabulary fails validation and stores nothing.
 func TestUpdateInboxRulesUnsupportedRejected(t *testing.T) {
 	ts, dir := seededEWS(t)
-	rule := ruleBody("Bad", 1, `<t:HasAttachments>true</t:HasAttachments>`, `<t:Delete>true</t:Delete>`)
+	rule := ruleBody("Bad", 1, `<t:IsPermissionControlled>true</t:IsPermissionControlled>`, `<t:Delete>true</t:Delete>`)
 	resp, out := soapPost(t, ts, updateInboxRulesReq(createRuleOp(rule)), true)
 	wantEq(t, "unsupported UpdateInboxRules HTTP status", resp.StatusCode, http.StatusOK)
 	if !strings.Contains(out, "ErrorInboxRulesValidationError") {
@@ -360,7 +351,7 @@ func TestUpdateInboxRulesUnsupportedRejected(t *testing.T) {
 func TestUpdateInboxRulesAtomic(t *testing.T) {
 	ts, dir := seededEWS(t)
 	good := createRuleOp(ruleBody("Good", 1, subjectCond("x"), `<t:Delete>true</t:Delete>`))
-	bad := createRuleOp(ruleBody("Bad", 2, `<t:HasAttachments>true</t:HasAttachments>`, `<t:Delete>true</t:Delete>`))
+	bad := createRuleOp(ruleBody("Bad", 2, `<t:IsPermissionControlled>true</t:IsPermissionControlled>`, `<t:Delete>true</t:Delete>`))
 	resp, out := soapPost(t, ts, updateInboxRulesReq(good+bad), true)
 	wantEq(t, "atomic UpdateInboxRules HTTP status", resp.StatusCode, http.StatusOK)
 	if !strings.Contains(out, "ErrorInboxRulesValidationError") {

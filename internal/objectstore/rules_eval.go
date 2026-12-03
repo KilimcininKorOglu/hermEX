@@ -398,6 +398,7 @@ type RunRulesOptions struct {
 	RuleFolderID   int64
 	TargetFolderID int64
 	RuleID         int64
+	OwnerAddrs     []string
 }
 
 // RunRules evaluates a folder's enabled rules against every message in it, the
@@ -437,7 +438,7 @@ func (s *Store) RunRulesIn(opt RunRulesOptions, nowUnix int64) (RuleRunResult, e
 		// "Apply rules now" deliberately discards forward requests: re-running rules
 		// over an existing folder must not re-send (mass-forward) old mail. Forwards
 		// fire only at delivery, through ApplyInboxRules.
-		acted, _, err := s.applyRulesToMessage(opt.TargetFolderID, m, rules, oofActive)
+		acted, _, err := s.applyRulesToMessage(opt.TargetFolderID, m, rules, oofActive, opt.OwnerAddrs)
 		if err != nil {
 			return res, err
 		}
@@ -470,6 +471,13 @@ func onlyRule(rules []Rule, id int64) []Rule {
 // for the delivery path to enqueue (the store cannot send mail), and the caller
 // applies the loop/abuse guards before sending.
 func (s *Store) ApplyInboxRules(m MessageInfo, nowUnix int64) (InboxRuleActions, error) {
+	return s.ApplyInboxRulesForOwner(m, nil, nowUnix)
+}
+
+// ApplyInboxRulesForOwner evaluates the inbox's enabled rules against a
+// delivered message using ownerAddrs (the owner's primary SMTP address plus any
+// aliases/altnames) for SentToMe/SentCcMe/SentOnlyToMe/NotSentToMe matching.
+func (s *Store) ApplyInboxRulesForOwner(m MessageInfo, ownerAddrs []string, nowUnix int64) (InboxRuleActions, error) {
 	inbox := int64(mapi.PrivateFIDInbox)
 	rules, err := s.ListRules(inbox)
 	if err != nil {
@@ -478,7 +486,7 @@ func (s *Store) ApplyInboxRules(m MessageInfo, nowUnix int64) (InboxRuleActions,
 	if len(rules) == 0 {
 		return InboxRuleActions{}, nil
 	}
-	_, acts, err := s.applyRulesToMessage(inbox, m, rules, s.oofActive(nowUnix))
+	_, acts, err := s.applyRulesToMessage(inbox, m, rules, s.oofActive(nowUnix), ownerAddrs)
 	return acts, err
 }
 
@@ -499,17 +507,13 @@ func (s *Store) oofActive(nowUnix int64) bool {
 // message's byte size is injected as PR_MESSAGE_SIZE so size conditions work
 // against a value the property bag does not itself store. It reports whether any
 // rule acted on the message.
-func (s *Store) applyRulesToMessage(folderID int64, m MessageInfo, rules []Rule, oofActive bool) (bool, InboxRuleActions, error) {
+func (s *Store) applyRulesToMessage(folderID int64, m MessageInfo, rules []Rule, oofActive bool, ownerAddrs []string) (bool, InboxRuleActions, error) {
 	props, err := s.GetMessageProperties(m.ID)
 	if err != nil {
 		return false, InboxRuleActions{}, err
 	}
-	// #nosec G115 -- the value is a 32-bit MAPI property, read back at the width it was stored with
-	props.Set(mapi.PrMessageSize, int32(m.Size))
-	// Inject the out-of-office marker exactly when OOF is active, so a RuleOOFActive
-	// (ResExist) condition gates its rule on the away state.
-	if oofActive {
-		props.Set(mapi.PrOOFState, true)
+	if err := s.injectRuleEvalProps(m, &props, oofActive, ownerAddrs); err != nil {
+		return false, InboxRuleActions{}, err
 	}
 
 	acted := false
@@ -584,10 +588,13 @@ func (s *Store) applyRuleBlock(srcFolder int64, uid uint32, b mapi.ActionBlock, 
 	case mapi.OpForward:
 		// Forward is non-terminal: the message stays in srcFolder. The send itself
 		// is the delivery path's job (the store cannot send mail); it sends the
-		// original received bytes, so the store collects only the addresses here.
+		// original received bytes, so the store collects only the addresses and flavor.
 		if addrs := forwardAddresses(b.Data); len(addrs) > 0 {
-			eff.Forwards = append(eff.Forwards, ForwardRequest{To: addrs})
+			eff.Forwards = append(eff.Forwards, ForwardRequest{To: addrs, Flavor: b.Flavor})
 		}
+		return false, nil
+	case mapi.OpReply:
+		s.collectReplyRuleAction(b.Data, eff)
 		return false, nil
 	case mapi.OpDeferAction:
 		collectDeferredAction(b.Data, eff)
@@ -599,9 +606,16 @@ func (s *Store) applyRuleBlock(srcFolder int64, uid uint32, b mapi.ActionBlock, 
 	case mapi.OpMove:
 		return s.moveRuleMessage(srcFolder, uid, b.Data)
 	case mapi.OpDelete:
-		return true, s.deleteRuleMessage(srcFolder, uid)
+		return true, s.deleteOrSoftDeleteRuleMessage(srcFolder, uid, b.Flags)
 	}
 	return false, nil
+}
+
+func (s *Store) deleteOrSoftDeleteRuleMessage(srcFolder int64, uid uint32, flags uint32) error {
+	if flags&mapi.DeleteFlagPermanent != 0 {
+		return s.SoftDeleteMessage(srcFolder, uid)
+	}
+	return s.deleteRuleMessage(srcFolder, uid)
 }
 
 // markRuleMessageRead sets the seen flag, leaving an already-read message alone
@@ -629,9 +643,20 @@ func (s *Store) tagRuleMessage(srcFolder int64, uid uint32, data any) error {
 	if err != nil {
 		return err
 	}
+	if err := s.applyCategoryMerge(mi.ID, &tv); err != nil {
+		return err
+	}
 	var pv mapi.PropertyValues
 	pv.Set(tv.Tag, tv.Value)
-	return s.SetMessageProperties(mi.ID, pv)
+	if err := s.SetMessageProperties(mi.ID, pv); err != nil {
+		return err
+	}
+	if tv.Tag == mapi.PrFlagStatus {
+		if status, ok := toInt64(tv.Value); ok {
+			return s.setIndexFlagged(mi.ID, status == int64(FlagStatusFlagged))
+		}
+	}
+	return nil
 }
 
 // collectDeferredAction reads the opaque deferred-action slot hermEX rides
@@ -904,7 +929,8 @@ func RuleCopyAction(targetFolderID int64) mapi.ActionBlock {
 // re-exported copy, which drops headers) after its loop/abuse guards. RunRules
 // ("apply rules now") discards them on purpose.
 type ForwardRequest struct {
-	To []string
+	To     []string
+	Flavor uint32
 }
 
 // BounceRequest is a reject a matched rule asked for: the delivery path returns a
@@ -922,6 +948,7 @@ type BounceRequest struct {
 // answered.
 type AutoReplyRequest struct {
 	RuleID  int64
+	Subject string
 	Message string
 }
 
@@ -963,6 +990,7 @@ func RuleForwardAction(addresses ...string) mapi.ActionBlock {
 const (
 	deferKindReject   byte = 'R'
 	deferKindVacation byte = 'V'
+	deferKindNoop     byte = 'N'
 )
 
 // RuleRejectAction rejects a message: the delivery path returns a bounce (DSN)

@@ -11,8 +11,11 @@ import (
 	"io"
 	"log"
 	"maps"
+	stdmime "mime"
+	"mime/multipart"
 	"net"
 	"net/mail"
+	"net/textproto"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -1314,7 +1317,7 @@ func fileDelivery(accounts directory.Accounts, from, rcptAddr, path string, raw,
 		return nil
 	}
 	if !applyConversationAlwaysMove(st, info) {
-		applyInboxRules(st, info, rcptAddr, from, raw, received)
+		applyInboxRules(accounts, st, info, rcptAddr, from, raw, received)
 	}
 	// Automatic meeting-request processing runs before the out-of-office pass: when it
 	// answers a meeting request the mailbox must not also emit an OOF reply (the
@@ -1454,14 +1457,14 @@ func applyConversationAlwaysMove(st *objectstore.Store, m objectstore.MessageInf
 // suppression test (never forward a bounce, auto-submitted, bulk/list, role-mailbox,
 // or self message) plus a marker header to break forward-to-forward loops; the
 // per-user send cap lives in the wired hook.
-func applyInboxRules(st *objectstore.Store, m objectstore.MessageInfo, owner, envelopeFrom string, raw []byte, received time.Time) {
+func applyInboxRules(accounts directory.Accounts, st *objectstore.Store, m objectstore.MessageInfo, owner, envelopeFrom string, raw []byte, received time.Time) {
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("mta: inbox rule pass panicked for uid %d, skipped: %v", m.UID, r)
 			logPassFailure("inbox-rules", "", logging.Fields{"uid": m.UID}, r)
 		}
 	}()
-	acts, err := st.ApplyInboxRules(m, received.Unix())
+	acts, err := st.ApplyInboxRulesForOwner(m, ownerAddresses(accounts, owner), received.Unix())
 	if err != nil {
 		log.Printf("mta: inbox rule pass failed for uid %d, skipped: %v", m.UID, err)
 		logPassFailure("inbox-rules", "", logging.Fields{"uid": m.UID}, err)
@@ -1476,7 +1479,7 @@ func applyInboxRules(st *objectstore.Store, m objectstore.MessageInfo, owner, en
 	if suppressed {
 		return
 	}
-	runRuleForwards(acts.Forwards, msg, owner, raw)
+	runRuleForwards(acts.Forwards, msg, owner, raw, received)
 
 	// Reject bounces and vacation auto-replies are sent back to the sender, so they
 	// need a real return address. OnRuleSend enqueues them from the owner's mailbox
@@ -1488,16 +1491,97 @@ func applyInboxRules(st *objectstore.Store, m objectstore.MessageInfo, owner, en
 	runRuleAutoReplies(st, acts.AutoReplies, msg, owner, envelopeFrom, received)
 }
 
-// runRuleForwards redirects the original bytes (a faithful redirect); the marker
-// breaks forward-to-forward loops on a redelivery of the same message.
-func runRuleForwards(forwards []objectstore.ForwardRequest, msg *mail.Message, owner string, raw []byte) {
+func ownerAddresses(accounts directory.Accounts, owner string) []string {
+	addrs := []string{owner}
+	if id, ok := accounts.(directory.Identifier); ok {
+		if all, err := id.Identities(owner); err == nil && len(all) > 0 {
+			addrs = append(addrs, all...)
+		}
+	}
+	return addrs
+}
+
+// runRuleForwards sends either the original bytes or a message/rfc822 attachment wrapper;
+// the marker breaks forward-to-forward loops on a redelivery of the same message.
+func runRuleForwards(forwards []objectstore.ForwardRequest, msg *mail.Message, owner string, raw []byte, received time.Time) {
 	if OnRuleForward == nil || len(forwards) == 0 || msg.Header.Get(forwardMarkerHeader) != "" {
 		return
 	}
 	marked := append([]byte(forwardMarkerHeader+": "+owner+"\r\n"), raw...)
 	for _, fwd := range forwards {
+		if fwd.Flavor == mapi.ForwardFlavorAttachment {
+			wrapped, err := buildAttachmentForward(owner, fwd.To, msg, raw, received)
+			if err != nil {
+				logPassFailure("rule.forward.attach", owner, nil, err)
+				continue
+			}
+			OnRuleForward(owner, fwd.To, wrapped)
+			continue
+		}
 		OnRuleForward(owner, fwd.To, marked)
 	}
+}
+
+func buildAttachmentForward(owner string, to []string, orig *mail.Message, raw []byte, received time.Time) ([]byte, error) {
+	subj := strings.TrimSpace(stripControl(orig.Header.Get("Subject")))
+	if subj != "" {
+		subj = "Fwd: " + subj
+	} else {
+		subj = "Fwd:"
+	}
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	if err := writeAttachmentForwardParts(mw, raw); err != nil {
+		return nil, err
+	}
+	var hdr []byte
+	hdr = appendReplyField(hdr, "From", owner)
+	hdr = appendReplyField(hdr, "To", strings.Join(to, ", "))
+	hdr = appendReplyField(hdr, "Subject", stdmime.QEncoding.Encode("utf-8", subj))
+	hdr = appendReplyField(hdr, "Date", received.UTC().Format(dateLayout))
+	hdr = appendReplyField(hdr, "Message-ID", "<"+newToken()+"@"+domainOf(owner)+">")
+	hdr = appendReplyField(hdr, "Auto-Submitted", "auto-forwarded")
+	hdr = appendReplyField(hdr, forwardMarkerHeader, owner)
+	hdr = appendReplyField(hdr, "MIME-Version", "1.0")
+	hdr = appendReplyField(hdr, "Content-Type", "multipart/mixed; boundary=\""+mw.Boundary()+"\"")
+	hdr = append(hdr, "\r\n"...)
+	return append(hdr, body.Bytes()...), nil
+}
+
+func writeAttachmentForwardParts(mw *multipart.Writer, raw []byte) error {
+	textHdr := textproto.MIMEHeader{
+		"Content-Type": []string{"text/plain; charset=utf-8"},
+	}
+	tp, err := mw.CreatePart(textHdr)
+	if err != nil {
+		return err
+	}
+	if err := writeForwardPart(tp, []byte("Forwarded message attached.\r\n")); err != nil {
+		return err
+	}
+	attHdr := textproto.MIMEHeader{
+		"Content-Type":        []string{"message/rfc822"},
+		"Content-Disposition": []string{`attachment; filename="forwarded.eml"`},
+	}
+	ap, err := mw.CreatePart(attHdr)
+	if err != nil {
+		return err
+	}
+	if err := writeForwardPart(ap, raw); err != nil {
+		return err
+	}
+	return mw.Close()
+}
+
+func writeForwardPart(w io.Writer, data []byte) error {
+	n, err := w.Write(data)
+	if err != nil {
+		return err
+	}
+	if n != len(data) {
+		return io.ErrShortWrite
+	}
+	return nil
 }
 
 // runRuleBounces sends one reject report per bounce action back to the sender.
@@ -1516,7 +1600,11 @@ func runRuleBounces(bounces []objectstore.BounceRequest, owner, envelopeFrom str
 // the rule has not answered yet (RFC 3834 section 2).
 func runRuleAutoReplies(st *objectstore.Store, replies []objectstore.AutoReplyRequest, msg *mail.Message, owner, envelopeFrom string, received time.Time) {
 	for _, ar := range replies {
-		reply, err := buildAutoReply(owner, envelopeFrom, ruleVacationSubject, ar.Message, msg.Header.Get("Message-ID"), received)
+		subj := ar.Subject
+		if subj == "" {
+			subj = ruleVacationSubject
+		}
+		reply, err := buildAutoReply(owner, envelopeFrom, subj, ar.Message, msg.Header.Get("Message-ID"), received)
 		if err != nil {
 			logPassFailure("rule.autoreply", owner, nil, err)
 			continue

@@ -194,6 +194,19 @@ const (
 	// holding, as a JSON map from lowercase-hex 16-byte ConversationId to target
 	// folder_id, persistent MoveAlways rules configured via ActiveSync ItemOperations Move.
 	PrConversationActions = PropTag(0x6782001F) // PtUnicode
+
+	// Standard delivery/recipient rule-evaluation message tags (MS-OXPROPS).
+	PrAutoForwarded  = PropTag(0x0005000B) // PtBoolean (PidTagAutoForwarded)
+	PrMessageToMe    = PropTag(0x0057000B) // PtBoolean (PidTagMessageToMe)
+	PrMessageCcMe    = PropTag(0x0058000B) // PtBoolean (PidTagMessageCcMe)
+	PrMessageRecipMe = PropTag(0x0059000B) // PtBoolean (PidTagMessageRecipientMe)
+
+	// Synthetic rule-evaluation property tags injected into the transient property
+	// bag during inbox rule evaluation (0x6783-0x6786).
+	PrMessageOnlyToMe    = PropTag(0x6783000B) // PtBoolean (owner is the sole To recipient)
+	PrRecipientSmtpAddrs = PropTag(0x6784101F) // PtMvUnicode (lowercase To/Cc SMTP addresses)
+	PrAutoReply          = PropTag(0x6785000B) // PtBoolean (IPM.Note.Rules.OofTemplate* or RFC 3834 Auto-Submitted: auto-replied)
+	PrMessageEncrypted   = PropTag(0x6786000B) // PtBoolean (S/MIME or OpenPGP encrypted message)
 )
 
 // Folder properties the store computes rather than stores ([MS-OXCFOLD]
