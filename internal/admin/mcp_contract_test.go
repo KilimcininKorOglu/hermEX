@@ -1387,3 +1387,24 @@ func TestNormalizeNilSlicePreservesBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPDelegateAndMListComputedGuards(t *testing.T) {
+	env := newContractEnv(t)
+	tok, meta, err := env.dir.CreateMCPToken(env.sysID, "DelegateGuards", directory.MCPScopeReadWrite, 0)
+	if err != nil || meta.ID == 0 {
+		t.Fatalf("CreateMCPToken: err=%v id=%d", err, meta.ID)
+	}
+	sess := connectMCPClient(t, env.ts.URL+"/admin/mcp", tok)
+	if id, err := env.dir.CreateMList("all@contract.test", 2, 2); err != nil || id == 0 {
+		t.Fatalf("CreateMList all@: id=%d err=%v", id, err)
+	}
+	callSessOK(t, sess, "set_delegates", map[string]any{"email": "alice@contract.test", "values": []string{"sys@contract.test"}})
+	callMustFail(t, sess, "set_delegates", map[string]any{"email": "alice@contract.test", "values": []string{"bob@other.test"}})
+	gotDels := callSessOK(t, sess, "list_delegates", map[string]any{"email": "alice@contract.test"})
+	if !strings.Contains(gotDels, "sys@contract.test") || strings.Contains(gotDels, "bob@other.test") {
+		t.Errorf("refused set_delegates mutated store: %s", gotDels)
+	}
+
+	callMustFail(t, sess, "set_delegate_access", map[string]any{"email": "alice@contract.test", "grantee": "ghost@contract.test", "access": "read"})
+	callMustFail(t, sess, "set_mlist_members", map[string]any{"listname": "all@contract.test", "members": []string{"alice@contract.test"}})
+}

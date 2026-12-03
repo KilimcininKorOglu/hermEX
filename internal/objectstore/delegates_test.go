@@ -89,3 +89,36 @@ func TestDelegatesRoundTrip(t *testing.T) {
 		t.Errorf("cleared delegates = %v, want none", got)
 	}
 }
+
+// TestUpdatePublicDelegatesUpdatesBothListsAtomically proves
+// UpdatePublicDelegates applies the same edit callback to PrAbDelegates and
+// PrAbSendOnBehalf in one transaction while keeping each list's own members.
+func TestUpdatePublicDelegatesUpdatesBothListsAtomically(t *testing.T) {
+	s := openTestStore(t)
+	if err := s.SetDelegates([]string{"existing-del@hermex.test"}); err != nil {
+		t.Fatalf("seed delegates: %v", err)
+	}
+	if err := s.SetSendOnBehalf([]string{"existing-sob@hermex.test"}); err != nil {
+		t.Fatalf("seed send-on-behalf: %v", err)
+	}
+	err := s.UpdatePublicDelegates(func(list []string) []string {
+		return append(list, "alice@hermex.test")
+	})
+	if err != nil {
+		t.Fatalf("UpdatePublicDelegates add: %v", err)
+	}
+	del, err := s.GetDelegates()
+	if err != nil {
+		t.Fatalf("GetDelegates: %v", err)
+	}
+	sob, err := s.GetSendOnBehalf()
+	if err != nil {
+		t.Fatalf("GetSendOnBehalf: %v", err)
+	}
+	if wantDel := []string{"existing-del@hermex.test", "alice@hermex.test"}; !slices.Equal(del, wantDel) {
+		t.Errorf("delegates = %v, want %v", del, wantDel)
+	}
+	if wantSob := []string{"existing-sob@hermex.test", "alice@hermex.test"}; !slices.Equal(sob, wantSob) {
+		t.Errorf("send-on-behalf = %v, want %v", sob, wantSob)
+	}
+}

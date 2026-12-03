@@ -193,6 +193,10 @@ func (s *Server) mlistStatus(found bool, err error, what string) map[string]any 
 	switch {
 	case errors.Is(err, directory.ErrMListOwnerScope):
 		data["Error"] = "mlistDetail.ownerScope"
+	case errors.Is(err, directory.ErrMListComputed):
+		data["Error"] = "mlistDetail.computedList"
+	case errors.Is(err, directory.ErrLDAPMastered):
+		data["Error"] = "mlistDetail.ldapMastered"
 	case err != nil:
 		data["Error"] = s.notice(msg("mlistDetail.saveFailed", what), err)
 	case !found:

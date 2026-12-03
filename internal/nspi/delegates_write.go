@@ -3,8 +3,10 @@ package nspi
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"strings"
 
+	"hermex/internal/directory"
 	"hermex/internal/ext"
 	"hermex/internal/mapi"
 )
@@ -49,29 +51,46 @@ func pullModLinkAtt(body []byte) (modLinkAttRequest, error) {
 		return r, err
 	}
 	if hasEntries != 0 {
-		count, err := p.Uint32()
+		entryIDs, err := pullEntryIDSlice(p)
 		if err != nil {
 			return r, err
 		}
-		for range count {
-			cb, err := p.Uint32()
-			if err != nil {
-				return r, err
-			}
-			b, err := p.Raw(int(cb))
-			if err != nil {
-				return r, err
-			}
-			r.entryIDs = append(r.entryIDs, b)
-		}
+		r.entryIDs = entryIDs
 	}
 	return r, skipAuxIn(p)
 }
 
-// ModLinkAtt handles NspiModLinkAtt ([MS-OXNSPI] 3.1.4.1.6 / [MS-OXCMAPIHTTP]
-// 2.2.5.10): it edits the public-delegate list of the mailbox at mid. user is the
-// authenticated caller, who may edit only their own list. The MAPI/HTTP transport
-// alone carries this op; RPC/HTTP leaves it unsupported.
+func pullEntryIDSlice(p *ext.Pull) ([][]byte, error) {
+	count, err := p.Uint32()
+	if err != nil {
+		return nil, err
+	}
+	if count > maxNDRBinaryArray {
+		return nil, fmt.Errorf("nspi: ModLinkAtt EntryIdCount %d exceeds limit", count)
+	}
+	if int64(count)*4 > int64(p.Remaining()) {
+		return nil, ext.ErrUnderflow
+	}
+	out := make([][]byte, 0, count)
+	for range count {
+		cb, err := p.Uint32()
+		if err != nil {
+			return nil, err
+		}
+		if cb > maxNDRBinaryLen {
+			return nil, fmt.Errorf("nspi: ModLinkAtt EntryId cb %d exceeds limit", cb)
+		}
+		b, err := p.Raw(int(cb))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, nil
+}
+
+// ModLinkAtt handles NspiModLinkAtt ([MS-OXNSPI] 3.1.4.1.15 / [MS-OXCMAPIHTTP]
+// 2.2.5.10) over MAPI/HTTP; both MAPI/HTTP and RPC/HTTP delegate to modLinkAttCore.
 func (s *Server) ModLinkAtt(body []byte, user string) []byte {
 	req, err := pullModLinkAtt(body)
 	if err != nil {
@@ -80,65 +99,132 @@ func (s *Server) ModLinkAtt(body []byte, user string) []byte {
 	return s.encodeModLinkAtt(s.modLinkAttCore(req, user))
 }
 
-// modLinkAttCore runs the ModLinkAtt semantics, transport-neutral. Only the
-// public-delegates property is supported; the caller must be the target mailbox's
-// owner; each resolvable entry id is added (deduped) or, with MOD_FLAG_DELETE,
-// removed; the updated list is persisted.
+// modLinkAttCore runs the [MS-OXNSPI] 3.1.4.1.15 ModLinkAtt semantics:
+// PidTagAddressBookPublicDelegates on DT_MAILUSER (syncing PrAbDelegates and
+// PrAbSendOnBehalf) and PidTagAddressBookMember on DT_DISTLIST.
 func (s *Server) modLinkAttCore(req modLinkAttRequest, user string) uint32 {
-	if req.proptag != uint32(mapi.PrEmsAbPublicDelegates) {
-		return ecNotSupported
+	switch req.proptag {
+	case uint32(mapi.PrEmsAbPublicDelegates), uint32(mapi.PrEmsAbMember):
+	default:
+		return ecNotFound
 	}
 	if req.mid == 0 {
-		return ecInvalidObject
-	}
-	writer, ok := s.gal.(delegateWriter)
-	if !ok {
-		return ecNotSupported
+		return ecInvalidParam
 	}
 	g := s.snapshot(user)
 	target, ok := g.byMID(req.mid)
 	if !ok {
-		return ecInvalidObject
+		return ecInvalidParam
 	}
-	// A caller may edit only their own delegate list: the target mailbox must be
-	// the authenticated principal. The compare is against the primary SMTP, so a
-	// caller authenticated by an alias is denied (safe, the admin editor is the
-	// fallback; see the internal spec).
-	if !strings.EqualFold(strings.TrimSpace(user), target.smtp) {
+	if req.proptag == uint32(mapi.PrEmsAbMember) {
+		return s.modDistListMembers(g, target, req, user)
+	}
+	return s.modPublicDelegates(g, target, req, user)
+}
+
+func (s *Server) modPublicDelegates(g gal, target galUser, req modLinkAttRequest, user string) uint32 {
+	if target.dt != dtMailuser {
 		return ecAccessDenied
 	}
-	// The edit applies to the stored list inside one transaction, so a delegate
-	// another client added meanwhile is kept.
-	err := writer.UpdateDelegates(target.smtp, func(list []string) []string {
-		return g.applyDelegateEdits(list, req.entryIDs, req.flags&modFlagDelete != 0)
+	if !callerMatchesAccount(s.gal, user, target.smtp) {
+		return ecAccessDenied
+	}
+	writer, ok := s.gal.(delegateWriter)
+	if !ok {
+		return ecAccessDenied
+	}
+	selfSet := accountIdentities(s.gal, target.smtp)
+	err := writer.UpdatePublicDelegates(target.smtp, func(list []string) []string {
+		return g.applyLinkEdits(list, req.entryIDs, req.flags&modFlagDelete != 0, selfSet)
 	})
 	if err != nil {
-		return ecError
+		return ecAccessDenied
 	}
 	return ecSuccess
 }
 
-// applyDelegateEdits adds or removes each named entry from the delegate list. An
-// EntryID that resolves to no address is skipped, so one malformed id does not
-// fail the whole edit.
-func (g gal) applyDelegateEdits(list []string, entryIDs [][]byte, remove bool) []string {
+func (s *Server) modDistListMembers(g gal, target galUser, req modLinkAttRequest, user string) uint32 {
+	if target.dt != dtDistlist || target.owner == "" {
+		return ecAccessDenied
+	}
+	if !callerMatchesAccount(s.gal, user, target.owner) {
+		return ecAccessDenied
+	}
+	writer, ok := s.gal.(mlistMemberWriter)
+	if !ok {
+		return ecAccessDenied
+	}
+	existed, err := writer.UpdateMembers(target.smtp, func(list []string) []string {
+		return g.applyLinkEdits(list, req.entryIDs, req.flags&modFlagDelete != 0, []string{target.smtp})
+	})
+	if err != nil || !existed {
+		return ecAccessDenied
+	}
+	return ecSuccess
+}
+
+func callerMatchesAccount(src directory.GAL, caller, account string) bool {
+	caller = strings.TrimSpace(caller)
+	if caller == "" || account == "" {
+		return false
+	}
+	if strings.EqualFold(caller, account) {
+		return true
+	}
+	idSrc, ok := src.(directory.Identifier)
+	if !ok {
+		return false
+	}
+	ids, err := idSrc.Identities(caller)
+	if err != nil || len(ids) == 0 {
+		return false
+	}
+	return containsAddr(ids, account)
+}
+
+func accountIdentities(src directory.GAL, account string) []string {
+	out := []string{account}
+	idSrc, ok := src.(directory.Identifier)
+	if !ok {
+		return out
+	}
+	ids, err := idSrc.Identities(account)
+	if err != nil {
+		return out
+	}
+	for _, id := range ids {
+		if !containsAddr(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// applyLinkEdits adds or removes each resolvable entry from list. Self-targets
+// and out-of-scope entries are skipped on add (safe no-op) while removals
+// remain allowed so pre-existing entries can always be cleaned up.
+func (g gal) applyLinkEdits(list []string, entryIDs [][]byte, remove bool, selfSet []string) []string {
 	for _, eid := range entryIDs {
 		addr, ok := g.entryIDToAddress(eid)
 		if !ok {
 			continue
 		}
-		switch {
-		case remove:
+		if remove {
 			list = removeAddr(list, addr)
-		case !g.inScope(addr):
-			// g is the caller's own scope, so an address outside it (another
-			// organization, or no account at all) is never made a delegate.
 			continue
-		case !containsAddr(list, addr):
+		}
+		if g.canAddLinkEntry(list, addr, selfSet) {
 			list = append(list, addr)
 		}
 	}
 	return list
+}
+
+func (g gal) canAddLinkEntry(list []string, addr string, selfSet []string) bool {
+	if !g.inScope(addr) || containsAddr(selfSet, addr) {
+		return false
+	}
+	return !containsAddr(list, addr)
 }
 
 // inScope reports whether addr is an entry of this caller-scoped GAL snapshot.
@@ -169,9 +255,10 @@ func (g gal) entryIDToAddress(eid []byte) (string, bool) {
 	}
 	if len(eid) > permanentEIDHeaderLen && binary.LittleEndian.Uint32(eid[:4]) == entryidTypePermanent {
 		// The DN runs from the header to its NUL terminator; an unterminated DN
-		// (found == false) is rejected rather than read past the buffer.
-		if dn, _, found := bytes.Cut(eid[permanentEIDHeaderLen:], []byte{0}); found {
-			if smtp, ok := dnToSMTP(string(dn)); ok {
+		// (idx < 0) is rejected rather than read past the buffer.
+		if idx := bytes.IndexByte(eid[permanentEIDHeaderLen:], 0); idx >= 0 {
+			dn := string(eid[permanentEIDHeaderLen : permanentEIDHeaderLen+idx])
+			if smtp, ok := dnToSMTP(dn); ok {
 				return smtp, true
 			}
 		}

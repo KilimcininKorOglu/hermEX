@@ -629,3 +629,93 @@ func pullVaryingStringNDR(p *ndr.Pull, wide bool) (string, error) {
 	}
 	return trimNUL(raw), nil
 }
+
+const (
+	maxNDRBinaryArray uint32 = 100000  // [MS-OXNSPI] 2.2.2.7 BinaryArray_r range
+	maxNDRBinaryLen   uint32 = 2097152 // [MS-OXNSPI] 2.2.2.3 Binary_r cb range
+)
+
+type ndrBinarySlot struct {
+	cb  uint32
+	ref uint32
+}
+
+// pullBinaryArrayNDR reads a BinaryArray_r* ([MS-OXNSPI] 2.2.2.7 / 2.2.2.3):
+// cValues(u32), lpbin referent, (if non-null) conformant max_count == cValues,
+// cValues Binary_r headers {cb, lpb ref}, and each non-null payload
+// {max_count == cb, cb bytes}.
+func pullBinaryArrayNDR(p *ndr.Pull) ([][]byte, error) {
+	cValues, err := p.Uint32()
+	if err != nil {
+		return nil, err
+	}
+	if cValues > maxNDRBinaryArray {
+		return nil, fmt.Errorf("%w: BinaryArray_r cValues=%d exceeds limit", ndr.ErrFormat, cValues)
+	}
+	ref, err := p.Uint32()
+	if err != nil {
+		return nil, err
+	}
+	if ref == 0 {
+		return nil, nil
+	}
+	return pullBinaryArrayBodyNDR(p, cValues)
+}
+
+func pullBinaryArrayBodyNDR(p *ndr.Pull, cValues uint32) ([][]byte, error) {
+	maxCount, err := p.Uint32()
+	if err != nil {
+		return nil, err
+	}
+	if maxCount != cValues {
+		return nil, fmt.Errorf("%w: BinaryArray_r cValues=%d max_count=%d", ndr.ErrFormat, cValues, maxCount)
+	}
+	if int64(cValues)*8 > int64(p.Remaining()) {
+		return nil, ndr.ErrUnderflow
+	}
+	slots := make([]ndrBinarySlot, cValues)
+	for i := range slots {
+		slots[i], err = pullBinarySlotNDR(p)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return pullBinaryPayloadsNDR(p, slots)
+}
+
+func pullBinarySlotNDR(p *ndr.Pull) (ndrBinarySlot, error) {
+	cb, err := p.Uint32()
+	if err != nil {
+		return ndrBinarySlot{}, err
+	}
+	if cb > maxNDRBinaryLen {
+		return ndrBinarySlot{}, fmt.Errorf("%w: Binary_r cb=%d exceeds limit", ndr.ErrFormat, cb)
+	}
+	ref, err := p.Uint32()
+	if err != nil {
+		return ndrBinarySlot{}, err
+	}
+	return ndrBinarySlot{cb: cb, ref: ref}, nil
+}
+
+func pullBinaryPayloadsNDR(p *ndr.Pull, slots []ndrBinarySlot) ([][]byte, error) {
+	out := make([][]byte, 0, len(slots))
+	for _, slot := range slots {
+		if slot.ref == 0 {
+			continue
+		}
+		elemMax, err := p.Uint32()
+		if err != nil {
+			return nil, err
+		}
+		if elemMax != slot.cb {
+			return nil, fmt.Errorf("%w: Binary_r cb=%d max_count=%d", ndr.ErrFormat, slot.cb, elemMax)
+		}
+		b, err := p.Raw(int(slot.cb))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, nil
+}

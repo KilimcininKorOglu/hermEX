@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -168,4 +169,47 @@ func TestRecoverableSettingsRefuseANegativeWindow(t *testing.T) {
 	mustNoErr(t, "read the window", err)
 	wantEq(t, "window found", found, true)
 	wantEq(t, "window after the refusal", got.RetentionDays, 30)
+}
+
+// TestUpdatePublicDelegatesSyncsBothLists verifies SQLDirectory.UpdatePublicDelegates
+// updates both PrAbDelegates and PrAbSendOnBehalf and fails cleanly with
+// ErrNotProvisioned for unknown or unprovisioned accounts.
+func TestUpdatePublicDelegatesSyncsBothLists(t *testing.T) {
+	d := setupRecoverableSettings(t)
+	root := t.TempDir()
+	did, err := d.CreateDomain("hermex.test", filepath.Join(root, "domains", "hermex.test"))
+	mustNoErr(t, "create domain", err)
+	wantEq(t, "domain id > 0", did > 0, true)
+	maildir := filepath.Join(root, "alice")
+	uid, err := d.CreateUser("alice@hermex.test", "password1", maildir)
+	mustNoErr(t, "create user", err)
+	wantEq(t, "user id > 0", uid > 0, true)
+
+	st, err := objectstore.Open(maildir)
+	mustNoErr(t, "open mailbox", err)
+	mustNoErr(t, "seed send-on-behalf", st.SetSendOnBehalf([]string{"other@hermex.test"}))
+	mustClose(t, st)
+
+	err = d.UpdatePublicDelegates("alice@hermex.test", func(cur []string) []string {
+		return append(cur, "bob@hermex.test")
+	})
+	mustNoErr(t, "UpdatePublicDelegates", err)
+
+	dels, err := d.Delegates("alice@hermex.test")
+	mustNoErr(t, "Delegates", err)
+	if !slices.Equal(dels, []string{"bob@hermex.test"}) {
+		t.Errorf("delegates = %v, want [bob@hermex.test]", dels)
+	}
+	st2, err := objectstore.OpenExisting(maildir)
+	mustNoErr(t, "reopen mailbox", err)
+	defer mustClose(t, st2)
+	sob, err := st2.GetSendOnBehalf()
+	mustNoErr(t, "GetSendOnBehalf", err)
+	if want := []string{"other@hermex.test", "bob@hermex.test"}; !slices.Equal(sob, want) {
+		t.Errorf("send-on-behalf = %v, want %v", sob, want)
+	}
+
+	if errGhost := d.UpdatePublicDelegates("ghost@hermex.test", func(cur []string) []string { return cur }); !errors.Is(errGhost, objectstore.ErrNotProvisioned) {
+		t.Errorf("missing user err = %v, want ErrNotProvisioned", errGhost)
+	}
 }

@@ -86,16 +86,24 @@ type delegateReader interface {
 var _ delegateReader = (*directory.SQLDirectory)(nil)
 
 // delegateWriter is delegateReader plus the capability to edit a mailbox's
-// public-delegate list in one store transaction, used by ModLinkAtt to edit the
-// caller's own list. *directory.SQLDirectory satisfies it by opening the mailbox
-// store; a directory without it cannot edit delegates, so ModLinkAtt reports the
-// op unsupported.
+// public-delegate and send-on-behalf lists atomically in one store transaction,
+// used by ModLinkAtt when editing PidTagAddressBookPublicDelegates.
 type delegateWriter interface {
 	delegateReader
-	UpdateDelegates(userAddr string, update func([]string) []string) error
+	UpdatePublicDelegates(userAddr string, update func([]string) []string) error
 }
 
 var _ delegateWriter = (*directory.SQLDirectory)(nil)
+
+// mlistMemberWriter is the optional directory capability ModLinkAtt uses to
+// add or remove explicit members of a normal distribution list owned by the
+// caller (PidTagAddressBookMember). *directory.SQLDirectory satisfies it inside
+// a MariaDB transaction.
+type mlistMemberWriter interface {
+	UpdateMembers(listname string, update func([]string) []string) (existed bool, err error)
+}
+
+var _ mlistMemberWriter = (*directory.SQLDirectory)(nil)
 
 // galUser is one GAL entry with its assigned MId. hidden is the PR_ATTR_HIDDEN
 // mask the directory supplied; the surface applying it decides which bit matters.

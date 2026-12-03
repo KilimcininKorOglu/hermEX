@@ -390,3 +390,66 @@ func wantLDAPMastered(t *testing.T, what string, err error) {
 		t.Errorf("%s: err = %v, want ErrLDAPMastered", what, err)
 	}
 }
+
+// TestUpdateMembersTransactionalAndGuards proves UpdateMembers edits normal lists
+// transactionally while refusing missing, LDAP-mastered, domain-computed, or
+// invalid-address updates cleanly without partial mutations.
+func TestUpdateMembersTransactionalAndGuards(t *testing.T) {
+	d := mlistTestDir(t)
+	mkList(t, d, "crew@hermex.test", mlistTypeNormal, mlistPrivAll, "alice@hermex.test")
+	mkList(t, d, "all@hermex.test", mlistTypeDomain, mlistPrivAll)
+	if created, err := d.UpsertLDAPGroup("ldapgrp@hermex.test", []byte{1, 2}, "alice@hermex.test", []string{"bob@hermex.test"}); err != nil || !created {
+		t.Fatalf("UpsertLDAPGroup: created=%v err=%v", created, err)
+	}
+
+	existed, err := d.UpdateMembers("crew@hermex.test", func(cur []string) []string {
+		return append(cur, "bob@hermex.test")
+	})
+	mustNoErr(t, "UpdateMembers add", err)
+	wantEq(t, "crew existed", existed, true)
+	got, err := d.ListMembers("crew@hermex.test")
+	mustNoErr(t, "list crew members", err)
+	if want := []string{"alice@hermex.test", "bob@hermex.test"}; !slices.Equal(got, want) {
+		t.Errorf("crew members = %v, want %v", got, want)
+	}
+
+	existedDom, errDom := d.UpdateMembers("all@hermex.test", func(cur []string) []string { return append(cur, "alice@hermex.test") })
+	wantEq(t, "domain list updated", existedDom, false)
+	if !errors.Is(errDom, ErrMListComputed) {
+		t.Errorf("domain list err = %v, want ErrMListComputed", errDom)
+	}
+	setDomOK, errSetDom := d.SetMembers("all@hermex.test", []string{"alice@hermex.test"})
+	wantEq(t, "SetMembers domain list updated", setDomOK, false)
+	if !errors.Is(errSetDom, ErrMListComputed) {
+		t.Errorf("SetMembers domain list err = %v, want ErrMListComputed", errSetDom)
+	}
+	domMembers, err := d.ListMembers("all@hermex.test")
+	mustNoErr(t, "list domain members after refusal", err)
+	if len(domMembers) != 0 {
+		t.Errorf("domain list associations mutated: %v", domMembers)
+	}
+
+	existedLDAP, errLDAP := d.UpdateMembers("ldapgrp@hermex.test", func(cur []string) []string { return nil })
+	wantEq(t, "ldap list updated", existedLDAP, false)
+	wantLDAPMastered(t, "UpdateMembers on LDAP list", errLDAP)
+
+	existedMiss, errMiss := d.UpdateMembers("ghost@hermex.test", func(cur []string) []string { return cur })
+	mustNoErr(t, "missing list UpdateMembers", errMiss)
+	wantEq(t, "missing list existed", existedMiss, false)
+
+	existedBad, errBad := d.UpdateMembers("crew@hermex.test", func(cur []string) []string { return append(cur, "not-an-address") })
+	wantEq(t, "bad addr updated", existedBad, false)
+	if !errors.Is(errBad, ErrUnroutableAddress) {
+		t.Errorf("bad addr err = %v, want ErrUnroutableAddress", errBad)
+	}
+	crewAfter, err := d.ListMembers("crew@hermex.test")
+	mustNoErr(t, "list crew after refusal", err)
+	if want := []string{"alice@hermex.test", "bob@hermex.test"}; !slices.Equal(crewAfter, want) {
+		t.Errorf("crew members after refusal = %v, want %v", crewAfter, want)
+	}
+	ldapAfter, err := d.ListMembers("ldapgrp@hermex.test")
+	mustNoErr(t, "list ldap after refusal", err)
+	if want := []string{"bob@hermex.test"}; !slices.Equal(ldapAfter, want) {
+		t.Errorf("ldap members after refusal = %v, want %v", ldapAfter, want)
+	}
+}

@@ -45,3 +45,19 @@ func (d *SQLDirectory) UpdateDelegates(userAddr string, update func([]string) []
 	defer closeInto(st, &err)
 	return st.UpdateDelegates(update)
 }
+
+// UpdatePublicDelegates applies update to both PrAbDelegates and PrAbSendOnBehalf
+// of the mailbox at userAddr inside one store transaction. An unresolvable account
+// or missing mailbox answers objectstore.ErrNotProvisioned; the write never creates it.
+func (d *SQLDirectory) UpdatePublicDelegates(userAddr string, update func([]string) []string) (err error) {
+	maildir, ok := d.Resolve(userAddr)
+	if !ok {
+		return objectstore.ErrNotProvisioned
+	}
+	st, err := objectstore.OpenExisting(maildir)
+	if err != nil {
+		return err
+	}
+	defer closeInto(st, &err)
+	return st.UpdatePublicDelegates(update)
+}

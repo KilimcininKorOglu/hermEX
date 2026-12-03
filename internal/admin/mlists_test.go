@@ -162,3 +162,26 @@ func TestUIMListDetailRenders(t *testing.T) {
 		}
 	}
 }
+
+// TestUIMListComputedListRejectedAndFormHidden proves a domain-type computed list
+// hides manual member editing in the form and maps ErrMListComputed cleanly.
+func TestUIMListComputedListRejectedAndFormHidden(t *testing.T) {
+	d := &fakeDir{
+		authOK: true, uid: 7, roles: []directory.AdminRole{{Role: directory.AdminSystem}},
+		mlists:    []directory.MListInfo{{Listname: "all@hermex.test", ListType: 2, ListPriv: 2}},
+		createErr: directory.ErrMListComputed,
+	}
+	ts := adminServer(t, d)
+	session, csrf := loginCookies(t, ts)
+
+	detail := wantBody(t, authedGET(t, ts, "/admin/ui/mlists/all@hermex.test", session), http.StatusOK, "computed list detail")
+	if strings.Contains(detail, "/members\"") {
+		t.Errorf("computed list detail must hide members edit form:\n%s", detail)
+	}
+
+	putResp := htmxPUT(t, ts, "/admin/ui/mlists/all@hermex.test/members", session, csrf, url.Values{"members": {"alice@hermex.test"}})
+	putBody := wantBody(t, putResp, http.StatusOK, "computed list members save")
+	if !strings.Contains(putBody, "automatically") {
+		t.Errorf("computed list refusal missing clear notice:\n%s", putBody)
+	}
+}

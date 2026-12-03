@@ -22,10 +22,12 @@ var (
 	RPCInterfaceVersion uint32 = 56
 )
 
-// NSPI opnums ([MS-OXNSPI] 3.1.4). The write/template ops, ModProps (11),
-// GetTemplateInfo (13), ModLinkAtt (14), answer with a faithful MAPI error rather
-// than an op-range fault: the GAL is read-only (ModProps/ModLinkAtt → ecNotSupported)
-// and there is no display-table archive (GetTemplateInfo → ecUnknownLcid).
+// NSPI opnums ([MS-OXNSPI] 3.1.4). The remaining unimplemented write/template
+// ops, ModProps (11) and GetTemplateInfo (13), answer with a faithful MAPI error
+// rather than an op-range fault: general GAL rows are read-only
+// (ModProps -> ecNotSupported) and there is no display-table archive
+// (GetTemplateInfo -> ecUnknownLcid). ModLinkAtt (14) edits delegates and list
+// members per [MS-OXNSPI] 3.1.4.1.15.
 const (
 	opNspiBind              uint16 = 0
 	opNspiUnbind            uint16 = 1
@@ -93,7 +95,7 @@ var rpcOperations = map[uint16]func(s *Server, stub []byte, caller string) ([]by
 	opNspiModProps:          func(s *Server, stub []byte, _ string) ([]byte, uint32) { return s.rpcModProps(stub) },
 	opNspiGetSpecialTable:   func(s *Server, stub []byte, _ string) ([]byte, uint32) { return s.rpcGetSpecialTable(stub) },
 	opNspiGetTemplateInfo:   func(s *Server, stub []byte, _ string) ([]byte, uint32) { return s.rpcGetTemplateInfo(stub) },
-	opNspiModLinkAtt:        func(s *Server, stub []byte, _ string) ([]byte, uint32) { return s.rpcModLinkAtt(stub) },
+	opNspiModLinkAtt:        (*Server).rpcModLinkAtt,
 	opNspiQueryColumns:      func(s *Server, stub []byte, _ string) ([]byte, uint32) { return s.rpcQueryColumns(stub) },
 	opNspiResolveNames: func(s *Server, stub []byte, caller string) ([]byte, uint32) {
 		return s.rpcResolveNames(stub, false, caller)

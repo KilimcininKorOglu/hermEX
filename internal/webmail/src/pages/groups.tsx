@@ -15,7 +15,7 @@ import { useBusyGate } from "@/hooks/useBusyGate"
  */
 export function GroupsPage() {
   const { t } = useI18n()
-  const [groups, setGroups] = useState<{ address: string; ldapMastered?: boolean }[]>([])
+  const [groups, setGroups] = useState<{ address: string; ldapMastered?: boolean; computed?: boolean }[]>([])
   const [loading, setLoading] = useState(true)
   const [selected, setSelected] = useState<string>("")
   const [members, setMembers] = useState<string>("")
@@ -115,14 +115,17 @@ export function GroupsPage() {
 
           {selected &&
             (() => {
-              // An AD-synced (LDAP-mastered) group is read-only here: the directory
-              // sync owns its membership and would overwrite a local edit.
-              const mastered = groups.find((g) => g.address === selected)?.ldapMastered ?? false
+              // AD-synced (LDAP-mastered) and domain-computed groups are read-only here:
+              // their membership is driven externally and cannot be manually overwritten.
+              const selectedGroup = groups.find((g) => g.address === selected)
+              const mastered = selectedGroup?.ldapMastered ?? false
+              const computed = selectedGroup?.computed ?? false
+              const readOnly = mastered || computed
               return (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="font-medium text-sm">{selected}</span>
-                    {!mastered && (
+                    {!readOnly && (
                       <div className="flex gap-2">
                         <input
                           ref={fileRef}
@@ -140,15 +143,18 @@ export function GroupsPage() {
                       </div>
                     )}
                   </div>
-                  {mastered && (
+                  {mastered && !computed && (
                     <p className="text-xs text-muted-foreground">{t("groups.managedBySync")}</p>
+                  )}
+                  {computed && (
+                    <p className="text-xs text-muted-foreground">{t("groups.computedList")}</p>
                   )}
                   <textarea
                     className="w-full h-72 rounded border bg-background p-3 font-mono text-sm disabled:opacity-60"
                     value={members}
                     onChange={(e) => setMembers(e.target.value)}
                     placeholder={t("groups.placeholder")}
-                    readOnly={mastered}
+                    readOnly={readOnly}
                   />
                 </div>
               )

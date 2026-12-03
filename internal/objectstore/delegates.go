@@ -1,7 +1,9 @@
 package objectstore
 
 import (
+	"database/sql"
 	"encoding/json"
+	"fmt"
 
 	"hermex/internal/mapi"
 )
@@ -37,6 +39,64 @@ func (s *Store) GetDelegates() ([]string, error) {
 // update must not touch the store; see updateStoreString.
 func (s *Store) UpdateDelegates(update func(list []string) []string) error {
 	return s.updateJSONList(mapi.PrAbDelegates, update)
+}
+
+// UpdatePublicDelegates applies update to both the public-delegate list
+// (PrAbDelegates) and the send-on-behalf list (PrAbSendOnBehalf) inside one write
+// transaction, keeping NSPI ModLinkAtt send-on-behalf and shared store-open grants
+// consistent without erasing concurrent edits to either list.
+func (s *Store) UpdatePublicDelegates(update func(list []string) []string) (err error) {
+	tx, err := s.objdb.Begin()
+	if err != nil {
+		return err
+	}
+	defer rollbackTx(tx, &err)
+	if err := s.txUpdateJSONList(tx, mapi.PrAbDelegates, update); err != nil {
+		return err
+	}
+	if err := s.txUpdateJSONList(tx, mapi.PrAbSendOnBehalf, update); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) txUpdateJSONList(tx *sql.Tx, tag mapi.PropTag, update func(list []string) []string) error {
+	if isCIDProp(tag) {
+		return fmt.Errorf("objectstore: %s is stored outside the property table", tag)
+	}
+	raw, err := s.txStoreString(tx, tag)
+	if err != nil {
+		return err
+	}
+	var list []string
+	if raw != "" {
+		if err := json.Unmarshal([]byte(raw), &list); err != nil {
+			return err
+		}
+	}
+	next, err := json.Marshal(update(list))
+	if err != nil {
+		return err
+	}
+	enc, err := s.storedPropval(tag, string(next))
+	if err != nil {
+		return fmt.Errorf("objectstore: encode %s: %w", tag, err)
+	}
+	res, err := tx.Exec(
+		`INSERT INTO store_properties (proptag, propval) VALUES (?, ?)
+		 ON CONFLICT(proptag) DO UPDATE SET propval = excluded.propval`,
+		int64(uint32(tag)), enc)
+	if err != nil {
+		return err
+	}
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rows < 1 {
+		return fmt.Errorf("objectstore: updating %s affected %d rows", tag, rows)
+	}
+	return nil
 }
 
 // UpdateSendAs applies update to the send-as list inside one write transaction,

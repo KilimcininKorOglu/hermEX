@@ -314,6 +314,32 @@ func delegateListOf(t *testing.T, path string) []string {
 	return list
 }
 
+func sendOnBehalfOf(t *testing.T, path string) []string {
+	t.Helper()
+	st, err := objectstore.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mustCloseStore(t, st)
+	list, err := st.GetSendOnBehalf()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return list
+}
+
+func setSendOnBehalfList(t *testing.T, path string, list []string) {
+	t.Helper()
+	st, err := objectstore.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mustCloseStore(t, st)
+	if err := st.SetSendOnBehalf(list); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestAddDelegateCreatesListAndGrants confirms AddDelegate records the delegate on the
 // list and writes the requested per-folder grants to the mailbox ACLs.
 func TestAddDelegateCreatesListAndGrants(t *testing.T) {
@@ -332,6 +358,9 @@ func TestAddDelegateCreatesListAndGrants(t *testing.T) {
 
 	if !containsFold(delegateListOf(t, paths[testUser]), "del@hermex.test") {
 		t.Errorf("delegate must be recorded on the list")
+	}
+	if !containsFold(sendOnBehalfOf(t, paths[testUser]), "del@hermex.test") {
+		t.Errorf("AddDelegate must also grant send-on-behalf parity")
 	}
 	if r := resolveGrant(t, paths[testUser], int64(mapi.PrivateFIDCalendar), "del@hermex.test"); r&mapi.FrightsEditAny == 0 {
 		t.Errorf("Calendar Editor grant must carry edit-any, got %#x", r)
@@ -423,6 +452,7 @@ func TestAddDelegateForeignMailboxDenied(t *testing.T) {
 func TestRemoveDelegateDropsListKeepsGrants(t *testing.T) {
 	ts, paths := delegateServer(t)
 	setDelegateList(t, paths[testUser], []string{"del@hermex.test"})
+	setSendOnBehalfList(t, paths[testUser], []string{"kept-sob@hermex.test", "del@hermex.test"})
 	grantFolder(t, paths[testUser], int64(mapi.PrivateFIDCalendar), "del@hermex.test", mapi.RightsEditor)
 
 	out := delegatePostOK(t, ts, removeDelegateReq(testUser, "del@hermex.test"))
@@ -431,6 +461,10 @@ func TestRemoveDelegateDropsListKeepsGrants(t *testing.T) {
 	}
 	if containsFold(delegateListOf(t, paths[testUser]), "del@hermex.test") {
 		t.Errorf("delegate must be removed from the list")
+	}
+	sob := sendOnBehalfOf(t, paths[testUser])
+	if containsFold(sob, "del@hermex.test") || !containsFold(sob, "kept-sob@hermex.test") {
+		t.Errorf("sendOnBehalf after RemoveDelegate = %v, want [kept-sob@hermex.test]", sob)
 	}
 	if r := resolveGrant(t, paths[testUser], int64(mapi.PrivateFIDCalendar), "del@hermex.test"); r&mapi.FrightsEditAny == 0 {
 		t.Errorf("an explicit folder grant must survive delegate removal, got %#x", r)
@@ -441,14 +475,18 @@ func TestRemoveDelegateDropsListKeepsGrants(t *testing.T) {
 func TestRemoveDelegateNotFound(t *testing.T) {
 	ts, paths := delegateServer(t)
 	setDelegateList(t, paths[testUser], []string{"del@hermex.test"})
+	setSendOnBehalfList(t, paths[testUser], []string{"nobody@hermex.test"})
 
 	out := delegatePostOK(t, ts, removeDelegateReq(testUser, "nobody@hermex.test"))
 	if !strings.Contains(out, "ErrorDelegateNotFound") {
 		t.Errorf("removing a non-member must report ErrorDelegateNotFound:\n%s", out)
 	}
-	// The refused removal must leave the existing delegate list as it was.
+	// The refused removal must leave both lists as they were.
 	if got := delegateListOf(t, paths[testUser]); len(got) != 1 || !containsFold(got, "del@hermex.test") {
 		t.Errorf("delegate list after the refused removal = %v, want [del@hermex.test]", got)
+	}
+	if sob := sendOnBehalfOf(t, paths[testUser]); len(sob) != 1 || !containsFold(sob, "nobody@hermex.test") {
+		t.Errorf("sendOnBehalf after refused removal = %v, want [nobody@hermex.test]", sob)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -681,29 +682,11 @@ func (s *Server) registerUserDelegationTools(srv *mcp.Server, sess mcpSession) {
 		})
 	addMCPTool(srv, sess, tierDomainWrite, true, "set_delegates", "Set mailbox public delegates",
 		func(_ context.Context, in mcpStringListIn) (*mcp.CallToolResult, error) {
-			u, err := s.requireUserAccess(sess, in.Email, true)
-			if err != nil {
-				return errResult(err.Error()), nil
-			}
-			if err := s.store.SetDelegates(u.Maildir, in.Values); err != nil {
-				return errResult(err.Error()), nil
-			}
-			return textResult("delegates updated"), nil
+			return s.mcpSetDelegates(sess, in)
 		})
 	addMCPTool(srv, sess, tierDomainWrite, true, "set_delegate_access", "Set delegate folder access level (none, read, write)",
 		func(_ context.Context, in mcpDelegateAccessIn) (*mcp.CallToolResult, error) {
-			u, err := s.requireUserAccess(sess, in.Email, true)
-			if err != nil {
-				return errResult(err.Error()), nil
-			}
-			lvl, ok := parseDelegateAccess(in.Access)
-			if !ok {
-				return errResult("access must be none, read, or write"), nil
-			}
-			if err := s.store.SetDelegateAccess(u.Maildir, strings.TrimSpace(in.Grantee), lvl); err != nil {
-				return errResult(err.Error()), nil
-			}
-			return textResult("delegate access updated"), nil
+			return s.mcpSetDelegateAccess(sess, in)
 		})
 	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_sent_copy", "Configure sent-items copy for Send-As/Send-On-Behalf",
 		func(in mcpSentCopyIn) (string, string, any, error) {
@@ -972,4 +955,45 @@ func fetchmailPayload(in mcpAddFetchmailIn) map[string]any {
 		"sslVerify":   in.SSLVerify,
 		"active":      in.Active,
 	}
+}
+
+func (s *Server) mcpSetDelegates(sess mcpSession, in mcpStringListIn) (*mcp.CallToolResult, error) {
+	u, err := s.requireUserAccess(sess, in.Email, true)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	foreign, scopeErr := s.outsideOwnerOrg(u.Username, in.Values)
+	if scopeErr != nil {
+		return errResult(scopeErr.Error()), nil
+	}
+	if foreign != "" {
+		return errResult("not another account of the owner's organization: " + foreign), nil
+	}
+	if err := s.store.SetDelegates(u.Maildir, in.Values); err != nil {
+		return errResult(err.Error()), nil
+	}
+	return textResult("delegates updated"), nil
+}
+
+func (s *Server) mcpSetDelegateAccess(sess mcpSession, in mcpDelegateAccessIn) (*mcp.CallToolResult, error) {
+	u, err := s.requireUserAccess(sess, in.Email, true)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	lvl, ok := parseDelegateAccess(in.Access)
+	if !ok {
+		return errResult("access must be none, read, or write"), nil
+	}
+	list, err := s.store.GetDelegates(u.Maildir)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	grantee := strings.TrimSpace(in.Grantee)
+	if !slices.ContainsFunc(list, func(d string) bool { return strings.EqualFold(d, grantee) }) {
+		return errResult("grantee is not on the user's delegate list"), nil
+	}
+	if err := s.store.SetDelegateAccess(u.Maildir, grantee, lvl); err != nil {
+		return errResult(err.Error()), nil
+	}
+	return textResult("delegate access updated"), nil
 }

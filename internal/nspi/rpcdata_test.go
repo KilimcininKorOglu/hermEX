@@ -2,6 +2,7 @@ package nspi
 
 import (
 	"encoding/binary"
+	"slices"
 	"testing"
 
 	"hermex/internal/mapi"
@@ -378,19 +379,140 @@ func TestRPCModPropsNotSupported(t *testing.T) {
 	}
 }
 
-// TestRPCModLinkAttNotSupported: hermEX has no delegate/DL-membership editing, so
-// ModLinkAtt answers a blanket ecNotSupported.
-func TestRPCModLinkAttNotSupported(t *testing.T) {
-	s := testGAL("alice@hermex.test")
-	out, fault := s.DispatchRPC(opNspiModLinkAtt, inHandle().Bytes(), testCaller)
-	if fault != 0 {
-		t.Fatalf("ModLinkAtt faulted %#x; the write-range opnums must answer, not fault", fault)
+// pushBinaryArrayForTest writes a BinaryArray_r IN ([MS-OXNSPI] 2.2.2.7):
+// cValues, lpbin referent, conformant max_count, each Binary_r {cb, lpb ref},
+// and each Binary_r payload {max_count(cb), aligned bytes}.
+func pushBinaryArrayForTest(p *ndr.Push, entries [][]byte) {
+	cValues := uint32(len(entries))
+	p.Uint32(cValues)
+	p.UniquePtr(true)
+	p.Uint32(cValues)
+	for _, b := range entries {
+		p.Uint32(uint32(len(b)))
+		p.UniquePtr(true)
 	}
-	if len(out) != 4 {
-		t.Fatalf("OUT = %d bytes, want 4 (bare result)", len(out))
+	for _, b := range entries {
+		p.Uint32(uint32(len(b)))
+		p.Raw(b)
 	}
-	if tailResult(out) != ecNotSupported {
-		t.Errorf("result %#x, want ecNotSupported", tailResult(out))
+}
+
+func buildModLinkAttStub(flags, proptag, mid uint32, entries [][]byte) []byte {
+	p := inHandle()
+	p.Uint32(flags)
+	p.Uint32(proptag)
+	p.Uint32(mid)
+	pushBinaryArrayForTest(p, entries)
+	return p.Bytes()
+}
+
+func mustModLinkRPCSuccess(t *testing.T, s *Server, stub []byte, caller string, wantCode uint32) {
+	t.Helper()
+	out, fault := s.DispatchRPC(opNspiModLinkAtt, stub, caller)
+	if fault != 0 || len(out) != 4 || tailResult(out) != wantCode {
+		t.Fatalf("RPC ModLinkAtt = (fault=%#x, len=%d, res=%#x), want (0, 4, %#x)", fault, len(out), tailResult(out), wantCode)
+	}
+}
+
+// TestRPCModLinkAttPublicDelegatesAndSendOnBehalf verifies opnum 14 over RPC/HTTP
+// adds and removes delegates across both permanent (odd-length aligned) and
+// ephemeral EntryIDs and syncs sendOnBehalf, ignoring unknown flag bits.
+func TestRPCModLinkAttPublicDelegatesAndSendOnBehalf(t *testing.T) {
+	s, w := delegateWriterServer()
+	g := s.snapshot("boss@hermex.test")
+	boss := mustGALUserByAddr(t, g, "boss@hermex.test")
+	carol := mustGALUserByAddr(t, g, "carol@hermex.test")
+	// Put ephemeral (32B) second after odd-length permanent EntryID to pin 4-byte alignment in Pass 2.
+	aliceEID := permanentEntryID(dtMailuser, userDN("alice@hermex.test"))
+	carolEID := ephemeralEID(carol.mid)
+	stub := buildModLinkAttStub(0x00000010, uint32(mapi.PrEmsAbPublicDelegates), boss.mid, [][]byte{aliceEID, carolEID})
+
+	mustModLinkRPCSuccess(t, s, stub, "boss@hermex.test", ecSuccess)
+	if want := []string{"alice@hermex.test", "carol@hermex.test"}; !slices.Equal(w.delegates["boss@hermex.test"], want) {
+		t.Errorf("delegates = %v, want %v", w.delegates["boss@hermex.test"], want)
+	}
+	if wantSob := []string{"kept-sob@hermex.test", "alice@hermex.test", "carol@hermex.test"}; !slices.Equal(w.sendOnBehalf["boss@hermex.test"], wantSob) {
+		t.Errorf("sendOnBehalf = %v, want %v", w.sendOnBehalf["boss@hermex.test"], wantSob)
+	}
+
+	delStub := buildModLinkAttStub(modFlagDelete, uint32(mapi.PrEmsAbPublicDelegates), boss.mid, [][]byte{aliceEID})
+	mustModLinkRPCSuccess(t, s, delStub, "boss@hermex.test", ecSuccess)
+	if !slices.Equal(w.delegates["boss@hermex.test"], []string{"carol@hermex.test"}) {
+		t.Errorf("after delete, delegates = %v, want [carol]", w.delegates["boss@hermex.test"])
+	}
+}
+
+// TestRPCModLinkAttDistListMembersAndErrors verifies PidTagAddressBookMember
+// over RPC/HTTP, strict MS-OXNSPI error codes, and null lpEntryIds handling.
+func TestRPCModLinkAttDistListMembersAndErrors(t *testing.T) {
+	s, w := delegateWriterServer()
+	g := s.snapshot("boss@hermex.test")
+	crew := mustGALUserByAddr(t, g, "crew@hermex.test")
+	boss := mustGALUserByAddr(t, g, "boss@hermex.test")
+	aliceEID := permanentEntryID(dtMailuser, userDN("alice@hermex.test"))
+	stub := buildModLinkAttStub(0, uint32(mapi.PrEmsAbMember), crew.mid, [][]byte{aliceEID})
+	mustModLinkRPCSuccess(t, s, stub, "boss@hermex.test", ecSuccess)
+	if !slices.Equal(w.members["crew@hermex.test"], []string{"carol@hermex.test", "alice@hermex.test"}) {
+		t.Errorf("crew members = %v, want [carol alice]", w.members["crew@hermex.test"])
+	}
+
+	// Null lpbin pointer returns ecSuccess with zero edits.
+	nullP := inHandle()
+	nullP.Uint32(0)
+	nullP.Uint32(uint32(mapi.PrEmsAbPublicDelegates))
+	nullP.Uint32(boss.mid)
+	nullP.Uint32(0)
+	nullP.UniquePtr(false)
+	mustModLinkRPCSuccess(t, s, nullP.Bytes(), "boss@hermex.test", ecSuccess)
+	mustModLinkRPCSuccess(t, s, buildModLinkAttStub(0, uint32(mapi.PrDisplayName), boss.mid, nil), "boss@hermex.test", ecNotFound)
+	mustModLinkRPCSuccess(t, s, buildModLinkAttStub(0, uint32(mapi.PrEmsAbPublicDelegates), 0, nil), "boss@hermex.test", ecInvalidParam)
+	mustModLinkRPCSuccess(t, s, buildModLinkAttStub(0, uint32(mapi.PrEmsAbMember), boss.mid, nil), "boss@hermex.test", ecAccessDenied)
+}
+
+// TestRPCModLinkAttMalformedNDRFaults ensures malformed NDR inputs produce
+// ndr.FaultNdr without panicking or mutating state.
+func TestRPCModLinkAttMalformedNDRFaults(t *testing.T) {
+	s, w := delegateWriterServer()
+	badArrayMax := func() []byte {
+		p := inHandle()
+		p.Uint32(0)
+		p.Uint32(uint32(mapi.PrEmsAbPublicDelegates))
+		p.Uint32(midBase)
+		p.Uint32(1)
+		p.UniquePtr(true)
+		p.Uint32(99) // mismatch max_count != cValues
+		return p.Bytes()
+	}
+	hugeCount := func() []byte {
+		p := inHandle()
+		p.Uint32(0)
+		p.Uint32(uint32(mapi.PrEmsAbPublicDelegates))
+		p.Uint32(midBase)
+		p.Uint32(100001)
+		p.UniquePtr(true)
+		return p.Bytes()
+	}
+	badElemLen := func() []byte {
+		p := inHandle()
+		p.Uint32(0)
+		p.Uint32(uint32(mapi.PrEmsAbPublicDelegates))
+		p.Uint32(midBase)
+		p.Uint32(1)
+		p.UniquePtr(true)
+		p.Uint32(1)
+		p.Uint32(4)
+		p.UniquePtr(true)
+		p.Uint32(99) // element max_count != cb
+		return p.Bytes()
+	}
+	for i, bad := range [][]byte{inHandle().Bytes(), badArrayMax(), hugeCount(), badElemLen()} {
+		out, fault := s.DispatchRPC(opNspiModLinkAtt, bad, "boss@hermex.test")
+		if fault != ndr.FaultNdr || out != nil {
+			t.Errorf("case %d: (out=%x, fault=%#x), want (nil, FaultNdr)", i, out, fault)
+		}
+	}
+	if len(w.delegates["boss@hermex.test"]) != 0 {
+		t.Errorf("malformed calls mutated delegates: %v", w.delegates["boss@hermex.test"])
 	}
 }
 

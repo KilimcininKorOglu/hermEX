@@ -296,7 +296,9 @@
     "whatOwner": "Sahip",
     "saveFailed": "{0} kaydedilemedi.",
     "noSuchList": "Böyle bir liste yok.",
-    "ownerScope": "Sahip, bu listenin kurumundaki bir hesap olmalı."
+    "ownerScope": "Sahip, bu listenin kurumundaki bir hesap olmalı.",
+    "computedList": "Bu alan adı listesi tüm posta kutusu kullanıcılarını otomatik içerir ve üyeleri elle düzenlenemez.",
+    "ldapMastered": "Bu liste dizinden senkronize ediliyor ve burada düzenlenemez."
   },
   "contacts": {
     "title": "Kişiler",

@@ -39,7 +39,8 @@
     "saved": "Üyeler kaydedildi",
     "saveError": "Üyeler kaydedilemedi",
     "imported": "{{count}} adres içe aktarıldı",
-    "managedBySync": "Bu grup dizinden senkronize ediliyor ve burada düzenlenemez."
+    "managedBySync": "Bu grup dizinden senkronize ediliyor ve burada düzenlenemez.",
+    "computedList": "Bu alan adı grubu tüm alan adı hesaplarını otomatik içerir ve burada düzenlenemez."
   },
   "common": {
     "search": "Ara",

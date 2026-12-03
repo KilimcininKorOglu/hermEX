@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 
 	"hermex/internal/directory"
@@ -136,4 +138,140 @@ func buildNspiQueryRowsStub(handle ContextHandle) []byte {
 	qrStub.Uint32(10) // requested rows
 	qrStub.Uint32(0)  // null column referent
 	return qrStub.Bytes()
+}
+
+type rpcDelegatingAccounts struct {
+	directory.StaticAccounts
+	delegates    map[string][]string
+	sendOnBehalf map[string][]string
+}
+
+func (r rpcDelegatingAccounts) Delegates(userAddr string) ([]string, error) {
+	return r.delegates[strings.ToLower(userAddr)], nil
+}
+
+func (r rpcDelegatingAccounts) UpdatePublicDelegates(userAddr string, update func([]string) []string) error {
+	key := strings.ToLower(userAddr)
+	r.delegates[key] = update(slices.Clone(r.delegates[key]))
+	r.sendOnBehalf[key] = update(slices.Clone(r.sendOnBehalf[key]))
+	return nil
+}
+
+func buildNspiModLinkAttStub(handle ContextHandle, flags, proptag, mid uint32, entryIDs [][]byte) []byte {
+	p := ndr.NewPush()
+	pushCtxHandle(p, handle)
+	p.Uint32(flags)
+	p.Uint32(proptag)
+	p.Uint32(mid)
+	cValues := uint32(len(entryIDs))
+	p.Uint32(cValues)
+	p.UniquePtr(true)
+	p.Uint32(cValues)
+	for _, eid := range entryIDs {
+		p.Uint32(uint32(len(eid)))
+		p.UniquePtr(true)
+	}
+	for _, eid := range entryIDs {
+		p.Uint32(uint32(len(eid)))
+		p.Raw(eid)
+	}
+	return p.Bytes()
+}
+
+// TestEndToEndNSPIModLinkAtt exercises NspiBind followed by NspiModLinkAtt
+// (add delegate, deny foreign edit, fDelete removal) over live RPC/HTTP.
+func TestEndToEndNSPIModLinkAtt(t *testing.T) {
+	accs := rpcDelegatingAccounts{
+		StaticAccounts: directory.StaticAccounts{
+			"alice@hermex.test": {Password: "x", MailboxPath: "/mb/alice"},
+			"bob@hermex.test":   {Password: "x", MailboxPath: "/mb/bob"},
+		},
+		delegates:    map[string][]string{},
+		sendOnBehalf: map[string][]string{},
+	}
+	outBody, pw, inDone, handle := openBoundNSPISession(t, accs)
+
+	bobEID := nspi.MailUserEntryID("bob@hermex.test")
+	wantEq(t, rpcModLinkCall(t, pw, outBody, 0x32, buildNspiModLinkAttStub(handle, 0, uint32(mapi.PrEmsAbPublicDelegates), 0x10, [][]byte{bobEID})), uint32(ecSuccess), "ModLinkAtt add result")
+	if !slices.Equal(accs.delegates["alice@hermex.test"], []string{"bob@hermex.test"}) || !slices.Equal(accs.sendOnBehalf["alice@hermex.test"], []string{"bob@hermex.test"}) {
+		t.Errorf("after add: del=%v sob=%v", accs.delegates["alice@hermex.test"], accs.sendOnBehalf["alice@hermex.test"])
+	}
+
+	denyStub := buildNspiModLinkAttStub(handle, 0, uint32(mapi.PrEmsAbPublicDelegates), 0x11, [][]byte{nspi.MailUserEntryID("alice@hermex.test")})
+	wantEq(t, rpcModLinkCall(t, pw, outBody, 0x33, denyStub), uint32(0x80070005), "foreign edit denied")
+	wantEq(t, len(accs.delegates["bob@hermex.test"]), 0, "bob delegates untouched after denial")
+	wantEq(t, len(accs.sendOnBehalf["bob@hermex.test"]), 0, "bob sendOnBehalf untouched after denial")
+
+	delStub := buildNspiModLinkAttStub(handle, 1, uint32(mapi.PrEmsAbPublicDelegates), 0x10, [][]byte{bobEID})
+	wantEq(t, rpcModLinkCall(t, pw, outBody, 0x34, delStub), uint32(ecSuccess), "ModLinkAtt delete result")
+	wantEq(t, len(accs.delegates["alice@hermex.test"]), 0, "delegates empty after delete")
+	wantEq(t, len(accs.sendOnBehalf["alice@hermex.test"]), 0, "sendOnBehalf empty after delete")
+
+	mustNoErr(t, pw.Close(), "close IN pipe")
+	mustNoErr(t, <-inDone, "RPC_IN_DATA request")
+}
+
+func openBoundNSPISession(t *testing.T, gal directory.GAL) (io.Reader, *io.PipeWriter, chan error, ContextHandle) {
+	t.Helper()
+	nsp := nspi.NewServer(gal, mapi.GUID{Data1: 0xABCD1234})
+	disp := NewDispatcher()
+	disp.Register(nspi.RPCInterfaceUUID, nspi.RPCInterfaceVersion, func(sess *Session, opnum uint16, stub []byte) ([]byte, uint32) {
+		user := ""
+		if sess != nil {
+			user = sess.User
+		}
+		return nsp.DispatchRPC(opnum, stub, user)
+	})
+	srv := httptest.NewServer(NewServer(Config{Auth: okAuth, Dispatch: disp.Dispatch}))
+	t.Cleanup(srv.Close)
+	url := srv.URL + "/rpc/rpcproxy.dll?testhost:6004"
+
+	outResp, err := http.DefaultClient.Do(mustReq(t, "RPC_OUT_DATA", url, bytes.NewReader(connA1())))
+	mustNoErr(t, err, "OUT request")
+	t.Cleanup(func() {
+		if cerr := outResp.Body.Close(); cerr != nil {
+			t.Errorf("close OUT body: %v", cerr)
+		}
+	})
+	if pduA3, err := readPDU(outResp.Body); err != nil || len(pduA3) < 16 {
+		t.Fatalf("read CONN/A3 (len=%d): %v", len(pduA3), err)
+	}
+
+	pr, pw := io.Pipe()
+	inDone := make(chan error, 1)
+	go func() {
+		resp, doErr := http.DefaultClient.Do(mustReq(t, "RPC_IN_DATA", url, pr))
+		if resp != nil {
+			if cerr := resp.Body.Close(); cerr != nil && doErr == nil {
+				doErr = cerr
+			}
+		}
+		inDone <- doErr
+	}()
+	mustWrite(t, pw, connB1(), "CONN/B1")
+	if pduC2, err := readPDU(outResp.Body); err != nil || len(pduC2) < 16 {
+		t.Fatalf("read CONN/C2 (len=%d): %v", len(pduC2), err)
+	}
+
+	mustWrite(t, pw, buildBindPDU(0x30, nspi.RPCInterfaceUUID, nspi.RPCInterfaceVersion, 0), "bind")
+	wantPDUType(t, readReply(t, outResp.Body, "bind ack"), ndr.PktBindAck, "bind reply")
+
+	bindStub := ndr.NewPush()
+	bindStub.Uint32(0)
+	pushNspiStat(bindStub, 1252, 0)
+	bindStub.UniquePtr(false)
+	mustWrite(t, pw, buildRequestPDU(0x31, 0, 0, bindStub.Bytes(), ndr.PfcFirstFrag|ndr.PfcLastFrag), "NspiBind")
+	bp := ndr.NewPull(responseStub(t, readReply(t, outResp.Body, "NspiBind")))
+	mustU32(t, bp, "serverGUID ref")
+	handle, err := pullCtxHandle(bp)
+	mustNoErr(t, err, "pull handle")
+	wantEq(t, mustU32(t, bp, "NspiBind res"), uint32(ecSuccess), "NspiBind result")
+	return outResp.Body, pw, inDone, handle
+}
+
+func rpcModLinkCall(t *testing.T, pw io.Writer, outBody io.Reader, callID uint32, stub []byte) uint32 {
+	t.Helper()
+	mustWrite(t, pw, buildRequestPDU(callID, 0, 14, stub, ndr.PfcFirstFrag|ndr.PfcLastFrag), "ModLinkAtt call")
+	out := responseStub(t, readReply(t, outBody, "ModLinkAtt reply"))
+	return binary.LittleEndian.Uint32(out)
 }

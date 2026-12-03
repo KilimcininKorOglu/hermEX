@@ -440,17 +440,38 @@ func (s *Server) rpcGetTemplateInfo(stub []byte) ([]byte, uint32) {
 	return out.Bytes(), 0
 }
 
-// rpcModLinkAtt handles NspiModLinkAtt (opnum 14) over RPC/HTTP: it returns a
-// blanket ecNotSupported, since the delegate-list write path is served only over
-// MAPI/HTTP (the transport modern Outlook uses) by ModLinkAtt. Only the handle is
-// decoded. OUT: the bare result.
-func (s *Server) rpcModLinkAtt(stub []byte) ([]byte, uint32) {
+// rpcModLinkAtt handles NspiModLinkAtt (opnum 14) over RPC/HTTP
+// ([MS-OXNSPI] 3.1.4.1.15): hRpc, dwFlags, ulPropTag, dwMId, and lpEntryIds
+// (BinaryArray_r). OUT: the bare result.
+func (s *Server) rpcModLinkAtt(stub []byte, caller string) ([]byte, uint32) {
 	p := ndr.NewPull(stub)
 	if err := pullHandle(p); err != nil {
 		return nil, ndr.FaultNdr
 	}
+	flags, err := p.Uint32()
+	if err != nil {
+		return nil, ndr.FaultNdr
+	}
+	proptag, err := p.Uint32()
+	if err != nil {
+		return nil, ndr.FaultNdr
+	}
+	mid, err := p.Uint32()
+	if err != nil {
+		return nil, ndr.FaultNdr
+	}
+	entryIDs, err := pullBinaryArrayNDR(p)
+	if err != nil {
+		return nil, ndr.FaultNdr
+	}
+	result := s.modLinkAttCore(modLinkAttRequest{
+		flags:    flags,
+		proptag:  proptag,
+		mid:      mid,
+		entryIDs: entryIDs,
+	}, caller)
 	out := ndr.NewPush()
-	out.Uint32(ecNotSupported)
+	out.Uint32(result)
 	return out.Bytes(), 0
 }
 

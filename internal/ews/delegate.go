@@ -463,9 +463,9 @@ func (s *Server) handleAddDelegate(w http.ResponseWriter, inner []byte, sess *se
 	}
 
 	msgs, added := s.grantNewDelegates(st, sess.user, list, req.DelegateUsers)
-	// The list is rewritten from the stored value inside one transaction, so a
-	// delegate another client added since the read above is kept.
-	err = st.UpdateDelegates(func(cur []string) []string {
+	// The list and send-on-behalf are updated inside one transaction from current
+	// store state, matching NSPI ModLinkAtt semantics.
+	err = st.UpdatePublicDelegates(func(cur []string) []string {
 		for _, addr := range added {
 			if !containsFold(cur, addr) {
 				cur = append(cur, addr)
@@ -544,12 +544,18 @@ func (s *Server) handleRemoveDelegate(w http.ResponseWriter, inner []byte, sess 
 		return
 	}
 	defer closeStore(st)
-	// The removal is decided against the stored list inside one transaction, so a
-	// delegate another client added meanwhile is not dropped with it.
+	// Remove delegates and their paired send-on-behalf grants atomically; only
+	// addresses removed from the delegate list are stripped from send-on-behalf.
 	var msgs []delegateWriteMessage
-	err = st.UpdateDelegates(func(list []string) []string {
-		msgs, list = removeDelegates(list, req.UserIds)
-		return list
+	var removed []string
+	pass := 0
+	err = st.UpdatePublicDelegates(func(list []string) []string {
+		pass++
+		if pass == 1 {
+			msgs, list, removed = removeDelegates(list, req.UserIds)
+			return list
+		}
+		return stripAddressesFold(list, removed)
 	})
 	if err != nil {
 		s.soapFault(w, "ErrorInternalServerError", "an internal error occurred", err)
@@ -558,10 +564,11 @@ func (s *Server) handleRemoveDelegate(w http.ResponseWriter, inner []byte, sess 
 	writeDelegateMutationResponse(w, "RemoveDelegateResponse", msgs)
 }
 
-// removeDelegates drops each named user from list and returns the per-user
-// response messages and the remaining list.
-func removeDelegates(list []string, users []delegateReqUserId) ([]delegateWriteMessage, []string) {
+// removeDelegates drops each named user from list and returns per-user messages,
+// the remaining list, and the addresses actually removed.
+func removeDelegates(list []string, users []delegateReqUserId) ([]delegateWriteMessage, []string, []string) {
 	msgs := make([]delegateWriteMessage, 0, len(users))
+	var removed []string
 	for _, uid := range users {
 		addr := uid.PrimarySmtpAddress
 		if addr == "" {
@@ -573,10 +580,24 @@ func removeDelegates(list []string, users []delegateReqUserId) ([]delegateWriteM
 			msgs = append(msgs, delegateErr("ErrorDelegateNotFound", "Delegate not found", addr))
 			continue
 		}
+		removed = append(removed, list[idx])
 		list = append(list[:idx], list[idx+1:]...)
 		msgs = append(msgs, delegateOK(addr))
 	}
-	return msgs, list
+	return msgs, list, removed
+}
+
+func stripAddressesFold(list, targets []string) []string {
+	if len(targets) == 0 {
+		return list
+	}
+	out := make([]string, 0, len(list))
+	for _, entry := range list {
+		if !containsFold(targets, entry) {
+			out = append(out, entry)
+		}
+	}
+	return out
 }
 
 // handleUpdateDelegate rewrites the per-folder grants of delegates already on the

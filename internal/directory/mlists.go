@@ -460,15 +460,15 @@ func (d *SQLDirectory) SetMembers(listname string, members []string) (existed bo
 			return false, err
 		}
 	}
-	id, ok, err := d.editableMlistID(listname)
-	if err != nil || !ok {
-		return false, err
-	}
 	tx, err := d.db.Begin()
 	if err != nil {
 		return false, err
 	}
 	defer rollbackTx(tx, &err)
+	id, ok, err := txEditableNormalMListID(tx, strings.ToLower(strings.TrimSpace(listname)))
+	if err != nil || !ok {
+		return false, err
+	}
 	if err := replaceAssociations(tx, id, members); err != nil {
 		return false, err
 	}
@@ -526,6 +526,75 @@ func (d *SQLDirectory) mlistID(listname string) (int64, bool, error) {
 // mastered by the LDAP/AD group sync; the sync owns it, so the edit is refused
 // rather than silently overwritten on the next sync run.
 var ErrLDAPMastered = errors.New("directory: list is mastered by LDAP sync")
+
+// ErrMListComputed is returned when a membership edit targets a domain-type list,
+// whose membership is computed dynamically from domain accounts.
+var ErrMListComputed = errors.New("directory: domain-type list membership is computed and cannot be edited")
+
+// UpdateMembers applies update to a normal-type, non-LDAP-mastered distribution
+// list's explicit members inside one transaction, preserving concurrent edits.
+func (d *SQLDirectory) UpdateMembers(listname string, update func([]string) []string) (existed bool, err error) {
+	listname = strings.ToLower(strings.TrimSpace(listname))
+	tx, err := d.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer rollbackTx(tx, &err)
+	id, ok, err := txEditableNormalMListID(tx, listname)
+	if err != nil || !ok {
+		return false, err
+	}
+	cur, err := txListAssociations(tx, id)
+	if err != nil {
+		return false, err
+	}
+	next := cleanAddrs(update(cur))
+	for _, m := range next {
+		if err := validRoutableAddress(m, "list member"); err != nil {
+			return false, err
+		}
+	}
+	if err := replaceAssociations(tx, id, next); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
+func txEditableNormalMListID(tx *sql.Tx, listname string) (int64, bool, error) {
+	var id int64
+	var listType int
+	var ext []byte
+	err := tx.QueryRow(`SELECT id, list_type, externid FROM mlists WHERE listname = ? FOR UPDATE`, listname).Scan(&id, &listType, &ext)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	if len(ext) > 0 {
+		return id, false, ErrLDAPMastered
+	}
+	if listType != mlistTypeNormal {
+		return id, false, ErrMListComputed
+	}
+	return id, true, nil
+}
+
+func txListAssociations(tx *sql.Tx, listID int64) (out []string, err error) {
+	rows, err := tx.Query(`SELECT username FROM associations WHERE list_id = ? ORDER BY username`, listID)
+	if err != nil {
+		return nil, err
+	}
+	defer closeRows(rows, &err)
+	for rows.Next() {
+		var u string
+		if err := rows.Scan(&u); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
 
 // editableMlistID resolves a list's id for a manual owner/membership edit, refusing
 // one mastered by LDAP (a non-NULL externid): ok=false for a missing list, and

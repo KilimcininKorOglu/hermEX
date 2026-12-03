@@ -296,7 +296,9 @@
     "whatOwner": "owner",
     "saveFailed": "Could not save {0}.",
     "noSuchList": "No such list.",
-    "ownerScope": "The owner must be an account of this list's organization."
+    "ownerScope": "The owner must be an account of this list's organization.",
+    "computedList": "This domain list includes all mailbox users automatically and its members cannot be edited.",
+    "ldapMastered": "This list is synced from the directory and cannot be edited here."
   },
   "contacts": {
     "title": "Contacts",

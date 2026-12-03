@@ -573,6 +573,50 @@ def test_extra_ews_ops(cfg: EWSConfig) -> None:
         st, body = ews_call(cfg, xml_body)
         record(name, st == 200 and parse_xml(body) is not None, f"status={st}")
 
+    test_delegate_roundtrip(cfg, domain)
+
+
+def test_delegate_roundtrip(cfg: EWSConfig, domain: str) -> None:
+    if cfg.user.lower() != f"alice@{domain}".lower():
+        return
+    temp_delegate = f"charlie@{domain}"
+    add_req = (
+        f"<m:AddDelegate><m:Mailbox><t:EmailAddress>{cfg.user}</t:EmailAddress></m:Mailbox>"
+        "<m:DelegateUsers><t:DelegateUser>"
+        f"<t:UserId><t:PrimarySmtpAddress>{temp_delegate}</t:PrimarySmtpAddress></t:UserId>"
+        "<t:DelegatePermissions><t:CalendarFolderPermissionLevel>Reviewer</t:CalendarFolderPermissionLevel></t:DelegatePermissions>"
+        "</t:DelegateUser></m:DelegateUsers></m:AddDelegate>"
+    )
+    rem_req = (
+        f"<m:RemoveDelegate><m:Mailbox><t:EmailAddress>{cfg.user}</t:EmailAddress></m:Mailbox>"
+        "<m:UserIds><t:UserId>"
+        f"<t:PrimarySmtpAddress>{temp_delegate}</t:PrimarySmtpAddress>"
+        "</t:UserId></m:UserIds></m:RemoveDelegate>"
+    )
+    get_req = (
+        f'<m:GetDelegate IncludePermissions="true"><m:Mailbox><t:EmailAddress>{cfg.user}</t:EmailAddress></m:Mailbox></m:GetDelegate>'
+    )
+    try:
+        st_add, b_add = ews_call(cfg, add_req)
+        st_get, b_get = ews_call(cfg, get_req)
+        ok_add = (
+            st_add == 200
+            and st_get == 200
+            and has_success(b_add)
+            and temp_delegate.encode("utf-8") in b_get
+        )
+        record("EWS_Delegate_add_roundtrip", ok_add, f"add={st_add} get={st_get}")
+    finally:
+        st_rem, b_rem = ews_call(cfg, rem_req)
+        st_get2, b_get2 = ews_call(cfg, get_req)
+        ok_rem = (
+            st_rem == 200
+            and st_get2 == 200
+            and has_success(b_rem)
+            and temp_delegate.encode("utf-8") not in b_get2
+        )
+        record("EWS_Delegate_remove_cleanup", ok_rem, f"rem={st_rem} get={st_get2}")
+
 
 def test_negative_cases(cfg: EWSConfig) -> None:
     bad_get = (

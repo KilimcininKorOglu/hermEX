@@ -17,16 +17,18 @@ import (
 // unsupported). The map is keyed by the delegator's lowercased SMTP.
 type delegatingAccounts struct {
 	directory.StaticAccounts
-	delegates map[string][]string
+	delegates    map[string][]string
+	sendOnBehalf map[string][]string
 }
 
 func (d delegatingAccounts) Delegates(userAddr string) ([]string, error) {
 	return d.delegates[strings.ToLower(userAddr)], nil
 }
 
-func (d delegatingAccounts) UpdateDelegates(userAddr string, update func([]string) []string) error {
+func (d delegatingAccounts) UpdatePublicDelegates(userAddr string, update func([]string) []string) error {
 	key := strings.ToLower(userAddr)
 	d.delegates[key] = update(d.delegates[key])
+	d.sendOnBehalf[key] = update(d.sendOnBehalf[key])
 	return nil
 }
 
@@ -71,7 +73,8 @@ func TestNspiModLinkAttWritesOwnDelegateList(t *testing.T) {
 			testUser:          {Password: testPass, MailboxPath: provisionedDir(t)},
 			"bob@hermex.test": {Password: testPass, MailboxPath: provisionedDir(t)},
 		},
-		delegates: map[string][]string{},
+		delegates:    map[string][]string{},
+		sendOnBehalf: map[string][]string{},
 	}
 	ts := httptest.NewServer(NewServer(accs, accs, "mail.hermex.test", nil).Handler())
 	t.Cleanup(ts.Close)
@@ -105,9 +108,13 @@ func TestNspiModLinkAttWritesOwnDelegateList(t *testing.T) {
 		t.Fatalf("alice's delegates = %v, want one", got)
 	}
 	wantEq(t, got[0], "bob@hermex.test", "the delegate alice added")
+	sob := accs.sendOnBehalf["alice@hermex.test"]
+	if len(sob) != 1 || sob[0] != "bob@hermex.test" {
+		t.Fatalf("alice's sendOnBehalf = %v, want [bob@hermex.test]", sob)
+	}
 
 	// alice tries to edit bob's list (mid 0x11), denied (0x80070005), no mutation.
 	wantEq(t, modLink(0x11, ephemeralEID(0x10)), uint32(0x80070005), "ModLinkAtt on another user's list")
-	_, mutated := accs.delegates["bob@hermex.test"]
-	wantEq(t, mutated, false, "a denied ModLinkAtt mutated bob's delegate list")
+	bobDel, mutated := accs.delegates["bob@hermex.test"]
+	wantEq(t, len(bobDel) == 0 && !mutated, true, "a denied ModLinkAtt must not mutate bob's delegate list")
 }

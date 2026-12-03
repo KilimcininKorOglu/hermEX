@@ -13,13 +13,15 @@
 <div class="stack">
 <section class="card">
 {{template "card-head" (dict "Icon" "users" "Title" "mlistDetail.membersTitle" "Desc" "mlistDetail.membersDesc")}}
-{{with index .ReadFailed "members"}}<p class="error">{{t .}}</p>{{else}}
+{{if ne .List.ListType 0}}
+<p class="hint">{{t "mlistDetail.computedList"}}</p>
+{{else}}{{with index .ReadFailed "members"}}<p class="error">{{t .}}</p>{{else}}
 <form hx-put="/admin/ui/mlists/{{.List.Listname}}/members" hx-target="#user-status" hx-swap="outerHTML"
       hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <label>{{t "mlistDetail.members"}} <textarea name="members" rows="6" placeholder="alice@example.com">{{.Members}}</textarea></label>
 <button type="submit">{{t "mlistDetail.saveMembers"}}</button>
 </form>
-{{end}}
+{{end}}{{end}}
 </section>
 
 <div class="card-grid two">

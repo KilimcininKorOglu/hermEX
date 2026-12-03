@@ -243,3 +243,38 @@ func TestGroupsRefuseAnUnroutableMemberAsTheClientsError(t *testing.T) {
 		t.Errorf("put an unroutable member = %d %s, want 400 naming the rule", rec.Code, rec.Body.String())
 	}
 }
+
+type computedListAuth struct{ groupStoreAuth }
+
+func (a *computedListAuth) SetMembers(string, []string) (bool, error) {
+	return false, directory.ErrMListComputed
+}
+
+// TestGroupsComputedDomainList proves domain-type computed lists carry computed=true
+// in GET /api/v1/groups and reject member writes with HTTP 403.
+func TestGroupsComputedDomainList(t *testing.T) {
+	auth := &computedListAuth{groupStoreAuth{owned: map[string][]directory.MListInfo{
+		"alice@hermex.test": {{Listname: "all@hermex.test", ListType: 2}},
+	}}}
+	accounts := directory.StaticAccounts{"alice@hermex.test": {}, "all@hermex.test": {}}
+	secret := []byte("groups-computed-secret")
+	srv := NewServer(auth, accounts, nil, "mail.hermex.test", secret, "", false)
+	token := mustMintToken(t, secret, sessionClaims{Email: "alice@hermex.test", Mailbox: t.TempDir(), Exp: time.Now().Add(time.Hour).Unix()})
+
+	getReq := httptest.NewRequest(http.MethodGet, "/api/v1/groups", nil)
+	getReq.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+	getRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(getRec, getReq)
+	groups := okBody[[]map[string]any](t, "get computed groups", getRec)
+	if len(groups) != 1 || groups[0]["computed"] != true {
+		t.Fatalf("get groups = %+v, want computed=true", groups)
+	}
+
+	putReq := httptest.NewRequest(http.MethodPut, "/api/v1/groups/members",
+		strings.NewReader(`{"address":"all@hermex.test","members":["bob@hermex.test"]}`))
+	putReq.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+	putRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(putRec, putReq)
+	wantStatus(t, "put computed group members", putRec, http.StatusForbidden)
+	wantEq(t, "computed group write muted", auth.setUser, "")
+}
