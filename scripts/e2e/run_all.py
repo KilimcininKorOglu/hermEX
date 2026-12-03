@@ -16,6 +16,7 @@ ALL_SUITES = (
     "ews",
     "activesync",
     "mapihttp",
+    "oab",
     "webmail",
     "admin_mcp",
 )
@@ -42,6 +43,7 @@ def build_suite_cmd(suite: str, args: argparse.Namespace, e2e_dir: Path) -> list
         "ews": "ews_test.py",
         "activesync": "activesync_test.py",
         "mapihttp": "mapihttp_test.py",
+        "oab": "oab_test.py",
         "webmail": "webmail_test.py",
     }
     return base + [str(e2e_dir / script_map[suite]), "--base-url", args.base_url, "--user", args.user, "--password", args.password] + ins

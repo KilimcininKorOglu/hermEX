@@ -260,6 +260,89 @@ def delete_ews_items(cfg: EWSConfig, item_ids: list[str], label: str) -> None:
     record(label, st == 200 and has_success(body), f"status={st} count={len(item_ids)}")
 
 
+def convert_id_chain(cfg: EWSConfig, start_id: str) -> tuple[bool, str]:
+    cur_fmt, cur_id = "EwsId", start_id
+    for dst in ("EntryId", "HexEntryId", "StoreId", "OwaId", "EwsLegacyId", "EwsId"):
+        req = (
+            f'<m:ConvertId DestinationFormat="{dst}"><m:SourceIds>'
+            f'<t:AlternateId Format="{cur_fmt}" Id="{cur_id}" Mailbox="{cfg.user}"/>'
+            "</m:SourceIds></m:ConvertId>"
+        )
+        st, body = ews_call(cfg, req)
+        next_id = find_attr(body, "AlternateId", "Id")
+        if st != 200 or not has_success(body) or not next_id:
+            return False, ""
+        cur_fmt, cur_id = dst, next_id
+    return True, cur_id
+
+
+def test_convert_id_public_folder(cfg: EWSConfig) -> None:
+    pf_req = (
+        '<m:FindFolder Traversal="Shallow">'
+        "<m:FolderShape><t:BaseShape>IdOnly</t:BaseShape></m:FolderShape>"
+        '<m:ParentFolderIds><t:DistinguishedFolderId Id="publicfoldersroot"/></m:ParentFolderIds>'
+        "</m:FindFolder>"
+    )
+    st, body = ews_call(cfg, pf_req)
+    pf_id = find_attr(body, "FolderId", "Id")
+    if st != 200 or not pf_id:
+        record("EWS_ConvertId_public_folder", False, f"find status={st}")
+        return
+    st1, b1 = ews_call(
+        cfg,
+        '<m:ConvertId DestinationFormat="EntryId"><m:SourceIds>'
+        f'<t:AlternatePublicFolderId Format="EwsId" FolderId="{pf_id}"/>'
+        "</m:SourceIds></m:ConvertId>",
+    )
+    pf_entry = find_attr(b1, "AlternateId", "FolderId")
+    st2, b2 = ews_call(
+        cfg,
+        '<m:ConvertId DestinationFormat="EwsId"><m:SourceIds>'
+        f'<t:AlternatePublicFolderId Format="EntryId" FolderId="{pf_entry}"/>'
+        "</m:SourceIds></m:ConvertId>",
+    )
+    pf_rt = find_attr(b2, "AlternateId", "FolderId")
+    ok = st1 == 200 and st2 == 200 and has_success(b1) and has_success(b2) and pf_rt == pf_id
+    record("EWS_ConvertId_public_folder", ok, f"roundtrip={pf_rt == pf_id}")
+
+
+def test_convert_id_cross_format(cfg: EWSConfig, item_id: str) -> None:
+    ok_item, rt_item = convert_id_chain(cfg, item_id)
+    gi_req = (
+        "<m:GetItem><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape></m:ItemShape>"
+        f'<m:ItemIds><t:ItemId Id="{rt_item}"/></m:ItemIds></m:GetItem>'
+    )
+    st_gi, gi_body = ews_call(cfg, gi_req)
+    record(
+        "EWS_ConvertId_cross_format_item",
+        ok_item and rt_item == item_id and st_gi == 200 and has_success(gi_body),
+        f"roundtrip={rt_item == item_id}",
+    )
+
+    gf_req = (
+        "<m:GetFolder><m:FolderShape><t:BaseShape>IdOnly</t:BaseShape></m:FolderShape>"
+        '<m:FolderIds><t:DistinguishedFolderId Id="inbox"/></m:FolderIds></m:GetFolder>'
+    )
+    _, gf_body = ews_call(cfg, gf_req)
+    inbox_id = find_attr(gf_body, "FolderId", "Id")
+    ok_fld, rt_fld = convert_id_chain(cfg, inbox_id)
+    record("EWS_ConvertId_cross_format_folder", ok_fld and rt_fld == inbox_id, f"roundtrip={rt_fld == inbox_id}")
+
+    test_convert_id_public_folder(cfg)
+
+    bad_req = (
+        '<m:ConvertId DestinationFormat="EwsId"><m:SourceIds>'
+        f'<t:AlternateId Format="EntryId" Id="not-valid-base64!!!" Mailbox="{cfg.user}"/>'
+        "</m:SourceIds></m:ConvertId>"
+    )
+    st_bad, bad_body = ews_call(cfg, bad_req)
+    record(
+        "EWS_ConvertId_malformed_error",
+        st_bad == 200 and b"ErrorInvalidIdMalformed" in bad_body,
+        f"status={st_bad}",
+    )
+
+
 def test_copy_move_junk_convert(cfg: EWSConfig, item_id: str, created_ids: list[str]) -> None:
     copy_item = (
         '<m:CopyItem><m:ToFolderId><t:DistinguishedFolderId Id="drafts"/></m:ToFolderId>'
@@ -282,6 +365,7 @@ def test_copy_move_junk_convert(cfg: EWSConfig, item_id: str, created_ids: list[
     )
     st, body = ews_call(cfg, conv_req)
     record("EWS_ConvertId", st == 200 and has_success(body), f"status={st}")
+    test_convert_id_cross_format(cfg, copied_id)
 
     move_item = (
         '<m:MoveItem><m:ToFolderId><t:DistinguishedFolderId Id="deleteditems"/></m:ToFolderId>'

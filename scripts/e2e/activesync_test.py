@@ -6,9 +6,13 @@ from __future__ import annotations
 import argparse
 import base64
 from dataclasses import dataclass
+from email import policy
+from email.message import EmailMessage
 import ssl
 import sys
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
@@ -158,6 +162,47 @@ def first_tag_value(tokens: list[tuple[int, int, str]], page: int, tag: int) -> 
     return ""
 
 
+def _read_opaque(data: bytes, idx: int) -> tuple[bytes, int]:
+    length = 0
+    while idx < len(data):
+        c = data[idx]
+        idx += 1
+        length = (length << 7) | (c & 0x7F)
+        if not (c & 0x80):
+            break
+    return data[idx : idx + length], idx + length
+
+
+def wbxml_tokens_raw(data: bytes) -> list[tuple[int, int, str | bytes]]:
+    """Return flat list of (page, tag, value) pairs including OPAQUE payloads."""
+    tokens: list[tuple[int, int, str | bytes]] = []
+    page = 0
+    stack: list[tuple[int, int]] = []
+    i = 4
+    while i < len(data):
+        b = data[i]
+        if b == SWITCH_PAGE and i + 1 < len(data):
+            page = data[i + 1]
+            i += 2
+        elif b == END:
+            if stack:
+                stack.pop()
+            i += 1
+        elif b == STR_I:
+            val, i = _read_inline_str(data, i + 1)
+            if stack:
+                tokens.append((stack[-1][0], stack[-1][1], val))
+        elif b == OPAQUE:
+            raw, i = _read_opaque(data, i + 1)
+            if stack:
+                tokens.append((stack[-1][0], stack[-1][1], raw))
+        else:
+            if b & 0x40:
+                stack.append((page, b & 0x3F))
+            i += 1
+    return tokens
+
+
 def eas_req(
     base_url: str,
     method: str,
@@ -169,10 +214,13 @@ def eas_req(
     body: bytes | None = None,
     content_type: str = "application/vnd.ms-sync.wbxml",
     insecure: bool = False,
+    extra_params: dict[str, str] | None = None,
 ) -> tuple[int, dict[str, str], bytes]:
     url = base_url.rstrip("/") + "/Microsoft-Server-ActiveSync"
     if cmd:
-        url += f"?Cmd={cmd}&User={user}&DeviceId={device_id}&DeviceType=E2EClient"
+        url += f"?Cmd={cmd}&User={urllib.parse.quote(user or '')}&DeviceId={device_id}&DeviceType=E2EClient"
+        for k, v in (extra_params or {}).items():
+            url += f"&{k}={urllib.parse.quote(v)}"
     req = urllib.request.Request(url, data=body, method=method)
     if user is not None and password is not None:
         token = base64.b64encode(f"{user}:{password}".encode("utf-8")).decode("ascii")
@@ -403,6 +451,20 @@ def test_directory_and_settings(cfg: EASConfig, policy_key: str) -> None:
     st, _, body = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "Find", cfg.device_id, policy_key, w.bytes(), insecure=cfg.insecure)
     record("Find", st == 200 and len(body) > 4, f"len={len(body)}")
 
+    w = WBXMLWriter()
+    w.start(25, 0x05)
+    w.elem(25, 0x06, "1")
+    w.start(25, 0x07)
+    w.start(25, 0x19)
+    w.elem(25, 0x09, cfg.user.split("@")[0])
+    w.end()
+    w.end()
+    w.end()
+    st, _, body = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "Find", cfg.device_id, policy_key, w.bytes(), insecure=cfg.insecure)
+    gal_status = first_tag_value(wbxml_tokens(body), 25, 0x0A)
+    gal_strs = wbxml_find_strings(body)
+    record("Find_GAL", st == 200 and gal_status == "1" and cfg.user in gal_strs, f"status={gal_status}")
+
 
 def test_compose_and_items(cfg: EASConfig, policy_key: str, inbox_id: str, skip_send: bool) -> None:
     mime_msg = (
@@ -466,6 +528,156 @@ def test_compose_and_items(cfg: EASConfig, policy_key: str, inbox_id: str, skip_
     w.end()
     st, _, body = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "MeetingResponse", cfg.device_id, policy_key, w.bytes(), insecure=cfg.insecure)
     record("MeetingResponse_missing_item", st == 200 and len(body) > 4, f"len={len(body)}")
+
+    st_miss, _, _ = eas_req(
+        cfg.base_url,
+        "POST",
+        cfg.user,
+        cfg.password,
+        "GetAttachment",
+        cfg.device_id,
+        policy_key,
+        b"",
+        insecure=cfg.insecure,
+        extra_params={"AttachmentName": "nonexistent:0:0"},
+    )
+    record("GetAttachment_missing", st_miss == 500, f"status={st_miss}")
+
+    if not skip_send:
+        run_attachment_and_move_checks(cfg, policy_key, inbox_id)
+
+
+def extract_synced_item_meta(tokens: list[tuple[int, int, str | bytes]], subj: str) -> tuple[str, bytes]:
+    cur_subj, cur_ref, cur_conv = "", "", b""
+    for p, t, v in tokens:
+        if p == 0 and t == 0x0D and isinstance(v, str):
+            if cur_subj == subj:
+                return cur_ref, cur_conv
+            cur_subj, cur_ref, cur_conv = "", "", b""
+        elif p == 2 and t == 0x14 and isinstance(v, str):
+            cur_subj = v
+        elif p == 17 and t == 0x11 and isinstance(v, str):
+            cur_ref = v
+        elif p == 22 and t == 0x09 and isinstance(v, bytes):
+            cur_conv = v
+    if cur_subj == subj:
+        return cur_ref, cur_conv
+    return "", b""
+
+
+def sync_inbox_for_item(cfg: EASConfig, policy_key: str, inbox_id: str, subj: str) -> tuple[str, bytes]:
+    _, _, body0 = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "Sync", cfg.device_id, policy_key, build_sync_req(inbox_id, "0"), insecure=cfg.insecure)
+    sk0 = first_tag_value(wbxml_tokens(body0), 0, 0x0B)
+    for _ in range(10):
+        cur_sk = sk0
+        for _ in range(10):
+            w = WBXMLWriter()
+            w.start(0, 0x05)
+            w.start(0, 0x1C)
+            w.start(0, 0x0F)
+            w.elem(0, 0x0B, cur_sk)
+            w.elem(0, 0x12, inbox_id)
+            w.elem(0, 0x15, "512")
+            w.end()
+            w.end()
+            w.end()
+            _, _, sb = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "Sync", cfg.device_id, policy_key, w.bytes(), insecure=cfg.insecure)
+            toks = wbxml_tokens_raw(sb)
+            ref, conv = extract_synced_item_meta(toks, subj)
+            if ref and conv:
+                return ref, conv
+            next_sk = first_tag_value(wbxml_tokens(sb), 0, 0x0B)
+            has_more = any(p == 0 and t == 0x14 for p, t, _ in toks)
+            if not has_more or not next_sk:
+                break
+            cur_sk = next_sk
+        time.sleep(0.5)
+    return "", b""
+
+
+def create_temp_move_folder(cfg: EASConfig, policy_key: str) -> tuple[str, str]:
+    w = WBXMLWriter()
+    w.start(7, 0x16)
+    w.elem(7, 0x12, "0")
+    w.end()
+    _, _, fsb = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "FolderSync", cfg.device_id, policy_key, w.bytes(), insecure=cfg.insecure)
+    fs_key = first_tag_value(wbxml_tokens(fsb), 7, 0x12)
+    w = WBXMLWriter()
+    w.start(7, 0x13)
+    w.elem(7, 0x12, fs_key)
+    w.elem(7, 0x09, "0")
+    w.elem(7, 0x07, f"E2E_Move_{uuid.uuid4().hex[:6]}")
+    w.elem(7, 0x0A, "12")
+    w.end()
+    _, _, fcb = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "FolderCreate", cfg.device_id, policy_key, w.bytes(), insecure=cfg.insecure)
+    toks = wbxml_tokens(fcb)
+    return first_tag_value(toks, 7, 0x12), first_tag_value(toks, 7, 0x08)
+
+
+def run_attachment_and_move_checks(cfg: EASConfig, policy_key: str, inbox_id: str) -> None:
+    payload = b"hermex-e2e-attachment-bytes"
+    subj = f"E2E AttMove {uuid.uuid4().hex[:8]}"
+    msg = EmailMessage()
+    msg["From"] = cfg.user
+    msg["To"] = cfg.user
+    msg["Subject"] = subj
+    msg.set_content("EAS GetAttachment + ItemOperations Move E2E.\r\n")
+    msg.add_attachment(payload, maintype="application", subtype="octet-stream", filename="e2e.bin")
+
+    w = WBXMLWriter()
+    w.start(21, 0x05)
+    w.elem(21, 0x11, uuid.uuid4().hex[:12])
+    w.opaque_elem(21, 0x10, msg.as_bytes(policy=policy.SMTP))
+    w.end()
+    st_send, _, _ = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "SendMail", cfg.device_id, policy_key, w.bytes(), insecure=cfg.insecure)
+    if st_send != 200:
+        record("GetAttachment", False, f"send status={st_send}")
+        record("ItemOperations_Move", False, "skipped")
+        return
+
+    ref, conv = sync_inbox_for_item(cfg, policy_key, inbox_id, subj)
+    if not ref or not conv:
+        record("GetAttachment", False, "attachment ref not found in Sync")
+        record("ItemOperations_Move", False, "conversation id not found in Sync")
+        return
+
+    st_att, _, att_bytes = eas_req(
+        cfg.base_url,
+        "POST",
+        cfg.user,
+        cfg.password,
+        "GetAttachment",
+        cfg.device_id,
+        policy_key,
+        b"",
+        insecure=cfg.insecure,
+        extra_params={"AttachmentName": ref},
+    )
+    record("GetAttachment", st_att == 200 and att_bytes == payload, f"status={st_att} bytes={len(att_bytes)}")
+
+    fs_key, dst_id = create_temp_move_folder(cfg, policy_key)
+    try:
+        wm = WBXMLWriter()
+        wm.start(20, 0x05)
+        wm.start(20, 0x16)
+        wm.opaque_elem(20, 0x18, conv)
+        wm.elem(20, 0x17, dst_id)
+        wm.start(20, 0x08)
+        wm.elem(20, 0x19)
+        wm.end()
+        wm.end()
+        wm.end()
+        st_mv, _, mv_body = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "ItemOperations", cfg.device_id, policy_key, wm.bytes(), insecure=cfg.insecure)
+        statuses = [v for p, t, v in wbxml_tokens(mv_body) if p == 20 and t == 0x0D]
+        record("ItemOperations_Move", st_mv == 200 and statuses == ["1", "1"], f"statuses={statuses}")
+    finally:
+        if fs_key and dst_id:
+            wd = WBXMLWriter()
+            wd.start(7, 0x14)
+            wd.elem(7, 0x12, fs_key)
+            wd.elem(7, 0x08, dst_id)
+            wd.end()
+            eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "FolderDelete", cfg.device_id, policy_key, wd.bytes(), insecure=cfg.insecure)
 
 
 def run_tests(args: argparse.Namespace) -> int:
