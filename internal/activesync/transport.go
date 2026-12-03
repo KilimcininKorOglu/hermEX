@@ -131,26 +131,39 @@ func protocolVersion(r *http.Request) string {
 
 // parseQuery extracts the command parameters from the request. ActiveSync sends
 // them either as a plain query string (Cmd=...&User=...&DeviceId=...) or, since
-// 12.1, as a single base64-packed token (MS-ASHTTP §2.2.1.1.1.1).
+// 12.1, as a single base64-packed token (MS-ASHTTP §2.2.1.1.1.1). Per MS-ASHTTP
+// §2.2.1.1.2.8, plain-query requests carry the policy key in X-MS-PolicyKey.
 func parseQuery(r *http.Request) (asRequest, error) {
+	headerKey := strings.TrimSpace(r.Header.Get("X-MS-PolicyKey"))
 	if cmd := r.URL.Query().Get("Cmd"); cmd != "" {
 		q := r.URL.Query()
 		if !validPlainDeviceID(q.Get("DeviceId")) {
 			return asRequest{}, errBadDeviceID
+		}
+		pk := headerKey
+		if pk == "" {
+			pk = q.Get("PolicyKey")
 		}
 		return asRequest{
 			cmd:            cmd,
 			user:           q.Get("User"),
 			deviceID:       q.Get("DeviceId"),
 			deviceType:     q.Get("DeviceType"),
-			policyKey:      q.Get("PolicyKey"),
+			policyKey:      pk,
 			attachmentName: q.Get("AttachmentName"),
 		}, nil
 	}
 	if r.URL.RawQuery == "" {
 		return asRequest{}, errors.New("missing command")
 	}
-	return parseBase64Query(r.URL.RawQuery)
+	req, err := parseBase64Query(r.URL.RawQuery)
+	if err != nil {
+		return asRequest{}, err
+	}
+	if req.policyKey == "" {
+		req.policyKey = headerKey
+	}
+	return req, nil
 }
 
 // parseBase64Query decodes the MS-ASHTTP base64-packed command string. The

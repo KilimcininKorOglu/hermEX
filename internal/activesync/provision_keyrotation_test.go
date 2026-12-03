@@ -178,3 +178,54 @@ func TestNoPolicyNoProvisioningRequired(t *testing.T) {
 		t.Errorf("an unconfigured mailbox answered %d, want 200: it must not churn devices", code)
 	}
 }
+
+func commandStatusWithHeaderKey(t *testing.T, ts *httptest.Server, device, cmd string, root *wbxml.Node, queryKey, headerKey string) int {
+	t.Helper()
+	url := ts.URL + "/Microsoft-Server-ActiveSync?Cmd=" + cmd + "&User=" + testUser + "&DeviceId=" + device + "&DeviceType=iPhone"
+	if queryKey != "" {
+		url += "&PolicyKey=" + queryKey
+	}
+	req, err := http.NewRequest("POST", url, bytes.NewReader(wbxml.Marshal(root)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.SetBasicAuth(testUser, testPass)
+	req.Header.Set("Content-Type", "application/vnd.ms-sync.wbxml")
+	if headerKey != "" {
+		req.Header.Set("X-MS-PolicyKey", headerKey)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustNoErr(t, "close the reply", resp.Body.Close())
+	return resp.StatusCode
+}
+
+// TestXMSPolicyKeyHeaderHonored verifies MS-ASHTTP §2.2.1.1.2.8: plain-query
+// commands carry the provisioned policy key in the X-MS-PolicyKey header, and
+// invalid/stale header keys or unprovisioned devices are rejected with 449.
+func TestXMSPolicyKeyHeaderHonored(t *testing.T) {
+	ts, dir := seededServer(t)
+	setOverride(t, dir, easpolicy.Policy{"DevicePasswordEnabled": 1, "MinDevicePasswordLength": 8})
+	key := provisionDevice(t, ts)
+
+	cases := []struct {
+		name      string
+		device    string
+		queryKey  string
+		headerKey string
+		want      int
+	}{
+		{"plain query with X-MS-PolicyKey header", "dev1", "", key, http.StatusOK},
+		{"header with surrounding whitespace", "dev1", "", " " + key + " ", http.StatusOK},
+		{"missing both header and query key", "dev1", "", "", 449},
+		{"stale header overrides valid query key", "dev1", key, "999999", 449},
+		{"unprovisioned device sending valid header", "dev2", "", key, 449},
+	}
+	for _, tc := range cases {
+		if got := commandStatusWithHeaderKey(t, ts, tc.device, "FolderSync", folderSync(), tc.queryKey, tc.headerKey); got != tc.want {
+			t.Errorf("%s: status = %d, want %d", tc.name, got, tc.want)
+		}
+	}
+}
