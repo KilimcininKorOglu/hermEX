@@ -368,9 +368,10 @@ def test_rpchttp_nspi_mod_link_att(cfg: MAPIConfig) -> int:
 def mapi_mod_link_att(cfg: MAPIConfig, proptag: int, mid: int) -> int:
     body = struct.pack("<IIIBI", 0, proptag, mid, 0, 0)
     st, hdrs, resp_body = mapi_req(cfg.opener, cfg.base_url, "/mapi/nspi", "POST", cfg.user, cfg.password, "ModLinkAtt", body)
-    if st != 200 or hdrs.get("x-responsecode") != "0" or len(resp_body) < 8:
+    _, sep, payload = resp_body.partition(b"\r\n\r\n")
+    if st != 200 or hdrs.get("x-responsecode") != "0" or not sep or len(payload) < 8:
         return 0xFFFFFFFF
-    return struct.unpack_from("<I", resp_body, 4)[0]
+    return struct.unpack_from("<I", payload, 4)[0]
 
 
 def test_mapihttp_nspi_mod_link_att(cfg: MAPIConfig, alice_mid: int) -> None:
