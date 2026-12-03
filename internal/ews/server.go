@@ -17,6 +17,7 @@ import (
 	"hermex/internal/directory"
 	"hermex/internal/logging"
 	"hermex/internal/notify"
+	"hermex/internal/oab"
 	"hermex/internal/objectstore"
 	"hermex/internal/publicfolder"
 	"hermex/internal/relay"
@@ -32,6 +33,7 @@ type Server struct {
 	Limiter  *authlimit.Limiter    // failed-login throttle keyed by account; nil disables it
 	Spool    *relay.Spool          // outbound relay queue; nil sends local-only
 	Pub      *publicfolder.Service // per-domain public folders; nil disables them
+	OAB      *oab.Service          // Offline Address Book generator and cache; nil disables /oab/
 
 	// Notification subscriptions (MS-OXWSNTIF). The registry is in-memory and
 	// process-local: Subscribe and GetEvents are separate HTTP requests that must
@@ -108,6 +110,10 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 	path := strings.ToLower(r.URL.Path)
 	if path == autodiscoverJSONPrefix || strings.HasPrefix(path, autodiscoverJSONPrefix+"/") {
 		s.serveAutodiscoverJSON(w, r)
+		return
+	}
+	if strings.HasPrefix(path, "/oab/") {
+		s.serveOAB(w, r)
 		return
 	}
 	switch path {

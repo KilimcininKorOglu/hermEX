@@ -44,6 +44,9 @@ func TestLoadAndDerivations(t *testing.T) {
 	if got := c.ModerationPath(42); got != "/data/mb/moderation/42.eml" {
 		t.Errorf("ModerationPath = %q", got)
 	}
+	if got := c.OABDir(); got != "/data/mb/oab" {
+		t.Errorf("OABDir = %q", got)
+	}
 }
 
 // TestEachDaemonGetsItsOwnHealthAddress loads the configuration of a single

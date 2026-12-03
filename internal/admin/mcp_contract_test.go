@@ -961,6 +961,17 @@ func (e *contractEnv) runComplianceToolContracts() {
 	e.callOK("purge_dlp_incidents", map[string]any{"days": 1})
 	e.callOK("delete_dlp_rule", map[string]any{"id": dlpID})
 
+	e.callOK("set_oab_settings", map[string]any{
+		"enabled":         true,
+		"refresh_minutes": 30,
+		"diff_retention":  5,
+	})
+	e.callOK("rebuild_oab", map[string]any{"force": true})
+	oabOut := e.callOK("oab_status", map[string]any{"scope_type": "domain", "scope_id": e.dom1ID})
+	if !strings.Contains(oabOut, "oab_guid") || !strings.Contains(oabOut, "/oab/") {
+		e.t.Fatalf("oab_status missing expected fields: %s", oabOut)
+	}
+
 	// Seed a held deleted message inside alice@contract.test so list_held_items & export_held_item verify real payloads.
 	st, err := objectstore.OpenExisting(e.aliceDir)
 	if err != nil {
@@ -1175,6 +1186,10 @@ func assertMCPReadOnlyScope(t *testing.T, env *contractEnv) {
 	callSessOK(t, roSess, "list_av_quarantine", nil)
 	callSessOK(t, roSess, "list_mail_reports", map[string]any{"kind": "dmarc"})
 	callSessOK(t, roSess, "list_mcp_tokens", nil)
+	callSessOK(t, roSess, "oab_status", nil)
+	if hasTool(roTools.Tools, "set_oab_settings") || hasTool(roTools.Tools, "rebuild_oab") {
+		t.Fatalf("read-only MCP token must not expose OAB write tools")
+	}
 }
 
 func callMustFail(t *testing.T, sess *mcp.ClientSession, name string, args map[string]any) {

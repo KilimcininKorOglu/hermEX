@@ -73,6 +73,11 @@ type fakeDir struct {
 	minPwLen          int
 	messageSize       directory.MessageSizeSettings
 	messageSizeFound  bool
+	oabSettings       directory.OABSettings
+	oabSettingsSet    bool
+	oabTenants        map[string]directory.OABTenantState
+	oabOALs           map[string]map[string]directory.OABOALState
+	oabRecords        map[string][]directory.OABRecord
 	sizeLimits        directory.SizeLimits
 	sizeLimitsFound   bool
 	logRetention      int
@@ -1868,6 +1873,7 @@ func (p fakePaths) AntispamRulesPath() string        { return p.root + "/antispa
 func (p fakePaths) ModerationPath(id int64) string {
 	return p.root + "/moderation/" + strconv.FormatInt(id, 10) + ".eml"
 }
+func (p fakePaths) OABDir() string         { return p.root + "/oab" }
 func (p fakePaths) ServerHostname() string { return "mail.hermex.test" }
 
 // fakeStore is a scripted MailboxStore for the admin store-backed tabs: it holds
@@ -2407,4 +2413,178 @@ func (f *fakeDir) SameScope(caller, other string) (bool, error) {
 		return false, nil
 	}
 	return a == b || (f.sameOrg[a] && f.sameOrg[b]), nil
+}
+
+func (f *fakeDir) GetOABSettings() (directory.OABSettings, bool, error) {
+	if err := f.readErrs["GetOABSettings"]; err != nil {
+		return directory.OABSettings{}, false, err
+	}
+	return f.oabSettings, f.oabSettingsSet, nil
+}
+
+func (f *fakeDir) SetOABSettings(s directory.OABSettings) error {
+	if s.RefreshMinutes < directory.MinOABRefreshMinutes || s.RefreshMinutes > directory.MaxOABRefreshMinutes {
+		return errors.New("invalid refresh_minutes")
+	}
+	if s.DiffRetention < 0 || s.DiffRetention > directory.MaxOABDiffRetention {
+		return errors.New("invalid diff_retention")
+	}
+	s.UpdatedAt = time.Now().Unix()
+	f.oabSettings = s
+	f.oabSettingsSet = true
+	return nil
+}
+
+func (f *fakeDir) ListOABTenantScopes() ([]directory.OABTenantScope, error) {
+	if err := f.readErrs["ListOABTenantScopes"]; err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var out []directory.OABTenantScope
+	for i := range f.domains {
+		d := f.domains[i]
+		scopeType, scopeID, name := directory.RuleScopeDomain, d.ID, d.Name
+		if d.OrgID != 0 {
+			scopeType, scopeID = directory.RuleScopeOrg, d.OrgID
+			if org, ok := f.orgs[d.OrgID]; ok {
+				name = org.Name
+			}
+		}
+		key := scopeType + ":" + strconv.FormatInt(scopeID, 10)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, directory.OABTenantScope{ScopeType: scopeType, ScopeID: scopeID, Name: name})
+	}
+	return out, nil
+}
+
+func (f *fakeDir) ResolveUserOABScope(user string) (string, int64, bool, error) {
+	u, ok := f.knownUsers[strings.ToLower(strings.TrimSpace(user))]
+	if !ok {
+		return "", 0, false, nil
+	}
+	for i := range f.domains {
+		if f.domains[i].ID == u.DomainID && f.domains[i].OrgID != 0 {
+			return directory.RuleScopeOrg, f.domains[i].OrgID, true, nil
+		}
+	}
+	return directory.RuleScopeDomain, u.DomainID, true, nil
+}
+
+func (f *fakeDir) EnsureOABTenant(scopeType string, scopeID int64) (directory.OABTenantState, error) {
+	if f.oabTenants == nil {
+		f.oabTenants = map[string]directory.OABTenantState{}
+	}
+	key := scopeType + ":" + strconv.FormatInt(scopeID, 10)
+	if st, ok := f.oabTenants[key]; ok {
+		return st, nil
+	}
+	n := len(f.oabTenants) + 1
+	guid := "aaaaaaaa-0000-4000-8000-00000000000" + strconv.Itoa(n)
+	st := directory.OABTenantState{ScopeType: scopeType, ScopeID: scopeID, OABGUID: guid}
+	f.oabTenants[key] = st
+	return st, nil
+}
+
+func (f *fakeDir) GetOABTenantByGUID(guid string) (directory.OABTenantState, bool, error) {
+	for _, st := range f.oabTenants {
+		if st.OABGUID == guid {
+			return f.attachFakeOALs(st), true, nil
+		}
+	}
+	return directory.OABTenantState{}, false, nil
+}
+
+func (f *fakeDir) GetOABTenantByScope(scopeType string, scopeID int64) (directory.OABTenantState, bool, error) {
+	key := scopeType + ":" + strconv.FormatInt(scopeID, 10)
+	st, ok := f.oabTenants[key]
+	if !ok {
+		return directory.OABTenantState{}, false, nil
+	}
+	return f.attachFakeOALs(st), true, nil
+}
+
+func (f *fakeDir) ListOABTenants() ([]directory.OABTenantState, error) {
+	if err := f.readErrs["ListOABTenants"]; err != nil {
+		return nil, err
+	}
+	out := make([]directory.OABTenantState, 0, len(f.oabTenants))
+	for _, st := range f.oabTenants {
+		out = append(out, f.attachFakeOALs(st))
+	}
+	return out, nil
+}
+
+func (f *fakeDir) attachFakeOALs(st directory.OABTenantState) directory.OABTenantState {
+	if st.ScopeType == directory.RuleScopeOrg {
+		if org, ok := f.orgs[st.ScopeID]; ok {
+			st.ScopeName = org.Name
+		}
+	} else {
+		for i := range f.domains {
+			if f.domains[i].ID == st.ScopeID {
+				st.ScopeName = f.domains[i].Name
+			}
+		}
+	}
+	for _, o := range f.oabOALs[st.OABGUID] {
+		st.OALs = append(st.OALs, o)
+	}
+	return st
+}
+
+func (f *fakeDir) UpdateOABTenantBuild(oabGUID string, builtAt int64, lastErr string) error {
+	for k, st := range f.oabTenants {
+		if st.OABGUID == oabGUID {
+			st.LastBuiltAt = builtAt
+			st.LastError = lastErr
+			f.oabTenants[k] = st
+		}
+	}
+	return nil
+}
+
+func (f *fakeDir) EnsureOABOAL(oabGUID, listKey string) (directory.OABOALState, error) {
+	if f.oabOALs == nil {
+		f.oabOALs = map[string]map[string]directory.OABOALState{}
+	}
+	if f.oabOALs[oabGUID] == nil {
+		f.oabOALs[oabGUID] = map[string]directory.OABOALState{}
+	}
+	if st, ok := f.oabOALs[oabGUID][listKey]; ok {
+		return st, nil
+	}
+	idx := len(f.oabOALs[oabGUID]) + 1
+	guid := "bbbbbbbb-0000-4000-8000-00000000000" + strconv.Itoa(idx)
+	st := directory.OABOALState{OABGUID: oabGUID, ListKey: listKey, OALGUID: guid}
+	f.oabOALs[oabGUID][listKey] = st
+	return st, nil
+}
+
+func (f *fakeDir) SaveOABOAL(st directory.OABOALState) error {
+	if f.oabOALs == nil {
+		f.oabOALs = map[string]map[string]directory.OABOALState{}
+	}
+	if f.oabOALs[st.OABGUID] == nil {
+		f.oabOALs[st.OABGUID] = map[string]directory.OABOALState{}
+	}
+	f.oabOALs[st.OABGUID][st.ListKey] = st
+	return nil
+}
+
+func (f *fakeDir) ListOABRecordsForScope(scopeType string, scopeID int64) ([]directory.OABRecord, error) {
+	key := scopeType + ":" + strconv.FormatInt(scopeID, 10)
+	if recs, ok := f.oabRecords[key]; ok {
+		return append([]directory.OABRecord(nil), recs...), nil
+	}
+	var out []directory.OABRecord
+	for i := range f.users {
+		u := f.users[i]
+		out = append(out, directory.OABRecord{
+			Address: u.Username, DisplayName: u.Username, DisplayType: 0, Props: map[uint32]string{},
+		})
+	}
+	return out, nil
 }

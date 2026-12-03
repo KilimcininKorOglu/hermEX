@@ -41,6 +41,7 @@
     "publicFolders": "Genel klasörler",
     "roles": "Roller",
     "ldap": "Dizin eşitleme",
+    "oab": "Çevrimdışı adres defteri",
     "mailFlow": "Posta akışı",
     "mailq": "Posta kuyruğu",
     "taskq": "Görev kuyruğu",

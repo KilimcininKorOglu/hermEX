@@ -27,6 +27,7 @@ import (
 	"hermex/internal/meeting"
 	"hermex/internal/mta"
 	"hermex/internal/notify"
+	"hermex/internal/oab"
 	"hermex/internal/objectstore"
 	"hermex/internal/publicfolder"
 	"hermex/internal/relay"
@@ -64,6 +65,7 @@ func main() {
 	go authlimit.RunMaintenance("hermex-ews", logger, srv.Limiter, dir.GetLoginLockoutSettings)
 	srv.SetNotify(notify.EnableConsumer(cfg.NotifyURL, cfg.NotifySecret, logger))
 	srv.Pub = publicfolder.New(cfg) // per-domain public folders rooted at HomedirFor
+	srv.OAB = oab.New(cfg.OABDir(), dir, logger)
 	spool := openSpool(cfg)
 	srv.Spool = spool
 	// EWS SOAP request-body cap: read at startup and re-read every minute so an admin's
@@ -174,6 +176,9 @@ func runUntilSignal(cfg *config.Config, db *sql.DB, provider *tlscert.Provider, 
 	// the registry for the life of the process, holding a snapshot as large as the
 	// mailbox.
 	go srv.RunSubscriptionSweep(ctx)
+	if srv.OAB != nil {
+		go srv.OAB.RunMaintenance(ctx)
+	}
 	checks := []health.Check{{Name: "directory", Probe: db.PingContext}}
 	if provider.TLSEnabled() {
 		// Report the serving certificate's remaining validity, so a renewal that

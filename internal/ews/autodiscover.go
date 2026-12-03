@@ -60,6 +60,7 @@ type adProtocol struct {
 	// the profile picture, so the pair names the webmail settings page.
 	EcpURL      string `xml:"EcpUrl,omitempty"`
 	EcpURLPhoto string `xml:"EcpUrl-photo,omitempty"`
+	OABURL      string `xml:"OABUrl,omitempty"`
 	// Internet-protocol providers: Encryption names the transport security
 	// ("SSL" for implicit TLS) and AuthRequired marks SMTP as authenticated.
 	Encryption   string `xml:"Encryption,omitempty"`
@@ -77,7 +78,7 @@ type adEndpoints struct {
 // the client said it speaks it (X-MapiHttpCapability, [MS-OXDSCLI] 2.2.2.1),
 // then Outlook Anywhere, then IMAP, POP3 and authenticated SMTP over implicit
 // TLS. Only TLS endpoints are advertised.
-func accountProtocols(host, user string, mapiHTTP bool) []adProtocol {
+func accountProtocols(host, user, oabURL string, mapiHTTP bool) []adProtocol {
 	base := "https://" + host
 	id := url.QueryEscape(user)
 	var out []adProtocol
@@ -91,7 +92,7 @@ func accountProtocols(host, user string, mapiHTTP bool) []adProtocol {
 	out = append(out, adProtocol{
 		Type: "EXPR", Server: host, EwsURL: base + "/EWS/Exchange.asmx",
 		SSL: "On", AuthPackage: "Basic", ServerExclusiveConnect: "On",
-		EcpURL: base + "/", EcpURLPhoto: ecpPhotoPath,
+		EcpURL: base + "/", EcpURLPhoto: ecpPhotoPath, OABURL: oabURL,
 	})
 	inet := func(typ string, port int) adProtocol {
 		return adProtocol{Type: typ, Server: host, Port: port, LoginName: user, SSL: "On", Encryption: "SSL", SPA: "Off"}
@@ -146,13 +147,14 @@ func (s *Server) serveAutodiscover(w http.ResponseWriter, r *http.Request) {
 		s.writeMobileSyncAutodiscover(w, r, host, user)
 		return
 	}
+	oabURL := s.oabURLForUser(r.Context(), host, user)
 	resp := autodiscoverResponse{
 		Response: outlookResponse{
 			User: adUser{DisplayName: user, AutoDiscoverSMTPAddress: user},
 			Account: adAccount{
 				AccountType: "email",
 				Action:      "settings",
-				Protocol:    accountProtocols(host, user, r.Header.Get("X-MapiHttpCapability") != ""),
+				Protocol:    accountProtocols(host, user, oabURL, r.Header.Get("X-MapiHttpCapability") != ""),
 			},
 		},
 	}

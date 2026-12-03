@@ -1,6 +1,7 @@
 package ews
 
 import (
+	"context"
 	"encoding/xml"
 	"net/http"
 	"strings"
@@ -126,6 +127,7 @@ func (s *Server) serveAutodiscoverSOAP(w http.ResponseWriter, r *http.Request) {
 // requested settings hermEX can answer, omitting any it has no value for (an
 // unavailable setting is simply absent, which the client tolerates).
 func (s *Server) writeUserSettings(w http.ResponseWriter, host, user string, req *adUserSettingsRequest) {
+	oabURL := s.oabURLForUser(context.Background(), host, user)
 	n := len(req.Request.Users.User)
 	if n == 0 {
 		n = 1
@@ -139,7 +141,7 @@ func (s *Server) writeUserSettings(w http.ResponseWriter, host, user string, req
 			"<UserSettingErrors/>"+
 			"<UserSettings>")
 		for _, name := range req.Request.RequestedSettings.Setting {
-			if v, ok := userSettingValue(name, host, user); ok {
+			if v, ok := userSettingValue(name, host, user, oabURL); ok {
 				parts = append(parts, formatADSetting("UserSetting", "StringSetting", name, v))
 			}
 		}
@@ -183,13 +185,17 @@ func (s *Server) writeDomainSettings(w http.ResponseWriter, host string, req *ad
 // or ok=false when hermEX has no value (the setting is then omitted from the
 // response). The EWS and web frontend URLs are host-global; the identity settings echo the
 // authenticated caller, never the request body's mailbox.
-func userSettingValue(name, host, user string) (string, bool) {
+func userSettingValue(name, host, user, oabURL string) (string, bool) {
 	switch name {
 	case "ExternalEwsUrl", "InternalEwsUrl":
 		return "https://" + host + "/EWS/Exchange.asmx", true
 	case "ExternalEcpUrl", "InternalEcpUrl":
 		// The web frontend, the same EcpUrl the POX response carries.
 		return "https://" + host + "/", true
+	case "ExternalOABUrl", "InternalOABUrl":
+		if oabURL != "" {
+			return oabURL, true
+		}
 	case "AutoDiscoverSMTPAddress", "UserDisplayName":
 		return user, true
 	case "EwsSupportedSchemas":

@@ -304,3 +304,9 @@ func (c *Config) QuarantinePath(id int64) string {
 func (c *Config) ModerationPath(id int64) string {
 	return filepath.Join(c.DataDir, "moderation", fmt.Sprintf("%d.eml", id))
 }
+
+// OABDir returns the root directory under DataDir where per-tenant Offline
+// Address Book manifests and LZX bundles are cached: {DataDir}/oab.
+func (c *Config) OABDir() string {
+	return filepath.Join(c.DataDir, "oab")
+}

@@ -240,6 +240,18 @@ type Directory interface {
 	GetDLPIncident(id int64) (directory.DLPIncident, bool, error)
 	ListDLPIncidents(action string, all bool, orgIDs, domainIDs []int64, limit int) ([]directory.DLPIncident, error)
 	PurgeDLPIncidents(beforeUnix int64) (int64, error)
+	GetOABSettings() (directory.OABSettings, bool, error)
+	SetOABSettings(directory.OABSettings) error
+	ListOABTenantScopes() ([]directory.OABTenantScope, error)
+	ResolveUserOABScope(user string) (scopeType string, scopeID int64, ok bool, err error)
+	EnsureOABTenant(scopeType string, scopeID int64) (directory.OABTenantState, error)
+	GetOABTenantByGUID(guid string) (directory.OABTenantState, bool, error)
+	GetOABTenantByScope(scopeType string, scopeID int64) (directory.OABTenantState, bool, error)
+	ListOABTenants() ([]directory.OABTenantState, error)
+	UpdateOABTenantBuild(oabGUID string, builtAt int64, lastErr string) error
+	EnsureOABOAL(oabGUID, listKey string) (directory.OABOALState, error)
+	SaveOABOAL(st directory.OABOALState) error
+	ListOABRecordsForScope(scopeType string, scopeID int64) ([]directory.OABRecord, error)
 }
 
 // ModerationExecutor executes moderation approve/reject/preview operations
@@ -270,6 +282,7 @@ type Paths interface {
 	AntispamModelPath() string
 	AntispamRulesPath() string
 	ModerationPath(id int64) string
+	OABDir() string
 	ServerHostname() string
 }
 
@@ -625,6 +638,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/ui/dlp/rules", s.handleUICreateDLPRule)
 	mux.HandleFunc("POST /admin/ui/dlp/rules/{id}/toggle", s.handleUIToggleDLPRule)
 	mux.HandleFunc("POST /admin/ui/dlp/rules/{id}/delete", s.handleUIDeleteDLPRule)
+	mux.Handle("GET /admin/oab/settings", s.protect(s.requireSystem(s.handleGetOABSettings)))
+	mux.Handle("PUT /admin/oab/settings", s.protect(s.requireSystem(s.handleSetOABSettings)))
+	mux.Handle("GET /admin/oab/status", s.protect(http.HandlerFunc(s.handleGetOABStatus)))
+	mux.Handle("POST /admin/oab/rebuild", s.protect(s.requireSystem(s.handleRebuildOAB)))
+	mux.HandleFunc("GET /admin/ui/oab", s.handleUIOABPage)
+	mux.HandleFunc("POST /admin/ui/oab/settings", s.handleUIOABSettings)
+	mux.HandleFunc("POST /admin/ui/oab/rebuild", s.handleUIOABRebuild)
 	mux.HandleFunc("GET /admin/ui/public-folders", s.handleUIPublicFolders)
 	mux.HandleFunc("GET /admin/ui/public-folders/panel", s.handleUIPublicFoldersPanel)
 	mux.HandleFunc("POST /admin/ui/public-folders/folder", s.handleUICreatePublicFolder)

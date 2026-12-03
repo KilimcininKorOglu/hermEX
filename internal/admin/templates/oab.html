@@ -1,0 +1,57 @@
+{{define "oab.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "oab.title"}}</h1><p class="page-desc">{{t "oab.desc"}}</p></div></header>
+{{if .Error}}<p class="error">{{t .Error}}</p>{{end}}
+{{template "oab-panel" .}}
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "oab-panel"}}<div id="oab-panel">
+{{template "notice" .Notice}}
+{{if .CanWrite}}
+<section class="card">
+{{template "card-head" (dict "Icon" "settings" "Title" "oab.settingsTitle" "Desc" "oab.settingsDesc")}}
+<form class="create-form" hx-post="/admin/ui/oab/settings" hx-target="#oab-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="checkbox"><input type="checkbox" name="enabled"{{if .Settings.Enabled}} checked{{end}}> {{t "oab.enabled"}}</label>
+<label>{{t "oab.refreshMinutes"}} <input type="number" name="refresh_minutes" min="5" max="1440" value="{{.Settings.RefreshMinutes}}" required></label>
+<label>{{t "oab.diffRetention"}} <input type="number" name="diff_retention" min="0" max="30" value="{{.Settings.DiffRetention}}" required></label>
+<button type="submit">{{t "oab.saveSettings"}}</button>
+</form>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "refresh-cw" "Title" "oab.rebuildTitle" "Desc" "oab.rebuildDesc")}}
+<div class="actions">
+<form hx-post="/admin/ui/oab/rebuild" hx-target="#oab-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<input type="hidden" name="force" value="false">
+<button type="submit">{{t "oab.rebuildChanged"}}</button>
+</form>
+<form hx-post="/admin/ui/oab/rebuild" hx-target="#oab-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<input type="hidden" name="force" value="true">
+<button type="submit" class="secondary">{{t "oab.rebuildForce"}}</button>
+</form>
+</div>
+</section>
+{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "book-user" "Title" "oab.tenantsTitle" "Desc" "oab.tenantsDesc")}}
+<table class="grid">
+<thead><tr><th>{{t "oab.colScope"}}</th><th>{{t "oab.colGUID"}}</th><th>{{t "oab.colURL"}}</th><th>{{t "oab.colLastBuilt"}}</th><th>{{t "oab.colLists"}}</th><th>{{t "oab.colError"}}</th></tr></thead>
+<tbody>
+{{range .Tenants}}<tr>
+<td><code>{{.ScopeType}}:{{.ScopeID}}</code>{{if .ScopeName}} ({{.ScopeName}}){{end}}</td>
+<td><code>{{.OABGUID}}</code></td>
+<td><code>{{.OABURL}}</code></td>
+<td>{{if gt .LastBuiltAt 0}}{{.LastBuiltAt}}{{else}}{{t "oab.never"}}{{end}}</td>
+<td>{{range .OALs}}<div><code>{{.ListKey}}</code> seq={{.Seq}} ({{.RecordCount}})</div>{{end}}</td>
+<td>{{if .LastError}}<span class="error">{{.LastError}}</span>{{else}}-{{end}}</td>
+</tr>
+{{else}}<tr><td colspan="6" class="empty">{{t "oab.none"}}</td></tr>{{end}}
+</tbody>
+</table>
+</section>
+</div>{{end}}

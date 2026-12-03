@@ -41,6 +41,7 @@
     "publicFolders": "Public folders",
     "roles": "Roles",
     "ldap": "Directory Sync",
+    "oab": "Offline Address Book",
     "mailFlow": "Mail flow",
     "mailq": "Mail queue",
     "taskq": "Task queue",

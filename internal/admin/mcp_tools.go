@@ -27,6 +27,7 @@ func (s *Server) mcpServerForRequest(r *http.Request) *mcp.Server {
 	s.registerDirectoryMCPTools(srv, sess)
 	s.registerTransportMCPTools(srv, sess)
 	s.registerDLPMCPTools(srv, sess)
+	s.registerOABMCPTools(srv, sess)
 	s.registerComplianceMCPTools(srv, sess)
 	s.registerSystemMCPTools(srv, sess)
 	s.registerOperatorMCPTools(srv, sess)

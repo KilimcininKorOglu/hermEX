@@ -122,6 +122,7 @@ func routeHandler(gw gatewaySettings) http.Handler {
 		{Prefix: "/rpcwithcert/", Target: gw.backendMapi},
 		{Prefix: "/ews/", Target: gw.backendEws},
 		{Prefix: "/autodiscover/", Target: gw.backendEws},
+		{Prefix: "/oab/", Target: gw.backendEws},
 		{Prefix: "/microsoft-server-activesync", Target: gw.backendActiveSync},
 		{Prefix: "/.well-known/carddav", Target: gw.backendDav},
 		{Prefix: "/.well-known/caldav", Target: gw.backendDav},

@@ -148,6 +148,8 @@ func purgeOrgRows(tx *sql.Tx, id int64) (bool, error) {
 		`DELETE FROM litigation_holds WHERE target_type = 'org' AND target_id = ?`,
 		`DELETE FROM dlp_incidents WHERE scope_type = 'org' AND scope_id = ?`,
 		`DELETE FROM dlp_rules WHERE scope_type = 'org' AND scope_id = ?`,
+		`DELETE FROM oab_oals WHERE oab_guid IN (SELECT oab_guid FROM oab_tenants WHERE scope_type = 'org' AND scope_id = ?)`,
+		`DELETE FROM oab_tenants WHERE scope_type = 'org' AND scope_id = ?`,
 	}
 	for i := range statements {
 		if _, err := tx.Exec(statements[i], id); err != nil {

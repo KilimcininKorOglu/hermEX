@@ -139,6 +139,8 @@ func purgeDomainRows(tx *sql.Tx, domainID int64, domainname string) error {
 		{`DELETE FROM litigation_holds WHERE target_type = 'user' AND target_id IN (SELECT id FROM users WHERE domain_id = ?)`, []any{domainID}},
 		{`DELETE FROM dlp_incidents WHERE scope_type = 'domain' AND scope_id = ?`, []any{domainID}},
 		{`DELETE FROM dlp_rules WHERE scope_type = 'domain' AND scope_id = ?`, []any{domainID}},
+		{`DELETE FROM oab_oals WHERE oab_guid IN (SELECT oab_guid FROM oab_tenants WHERE scope_type = 'domain' AND scope_id = ?)`, []any{domainID}},
+		{`DELETE FROM oab_tenants WHERE scope_type = 'domain' AND scope_id = ?`, []any{domainID}},
 		// Last: the domain row itself, whose foreign keys carry away the users and
 		// everything keyed to them.
 		{`DELETE FROM domains WHERE id = ?`, []any{domainID}},
