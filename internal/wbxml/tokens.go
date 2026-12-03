@@ -539,6 +539,10 @@ const (
 	IOResponse            Tag = 0x140E
 	IOEmptyFolderContents Tag = 0x1412
 	IODeleteSubFolders    Tag = 0x1413
+	IOMove                Tag = 0x1416
+	IODstFldId            Tag = 0x1417
+	IOConversationId      Tag = 0x1418
+	IOMoveAlways          Tag = 0x1419
 )
 
 // Email2 codepage (0x16), MS-ASEMAIL/MS-ASWBXML (Since 14.0): the conversation

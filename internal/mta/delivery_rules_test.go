@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"hermex/internal/conversation"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 
@@ -183,5 +184,41 @@ func TestDeliverSurvivesMalformedRule(t *testing.T) {
 	}
 	if len(inbox) != 1 {
 		t.Errorf("inbox has %d messages, want 1 (delivery must survive a rule error)", len(inbox))
+	}
+}
+
+// TestDeliverAppliesConversationAlwaysMove proves that a stored MoveAlways rule
+// automatically moves new replies in that conversation upon delivery while
+// leaving unrelated mail in the Inbox.
+func TestDeliverAppliesConversationAlwaysMove(t *testing.T) {
+	mbox := filepath.Join(t.TempDir(), "alice")
+	st, err := objectstore.Open(mbox)
+	mustNoErr(t, "open mailbox", err)
+	rootRaw := []byte("From: alice@test\r\nTo: bob@example.com\r\nSubject: Quiet thread\r\nMessage-ID: <root-conv@test>\r\n\r\nroot\r\n")
+	mustNoErr(t, "set conversation MoveAlways",
+		st.SetConversationAlwaysMove(conversation.ID(rootRaw), int64(mapi.PrivateFIDDeletedItems)))
+	mustClose(t, st)
+
+	replyRaw := []byte("From: bob@example.com\r\nTo: alice@test\r\nSubject: Re: Quiet thread\r\nReferences: <root-conv@test>\r\nMessage-ID: <reply-conv@test>\r\n\r\nreply body\r\n")
+	mustNoErr(t, "deliver conversation reply",
+		deliver(nil, "bob@example.com", "alice@test", mbox, replyRaw, time.Now(), int64(mapi.PrivateFIDInbox)))
+
+	otherRaw := []byte("From: carol@example.com\r\nTo: alice@test\r\nSubject: Normal mail\r\nMessage-ID: <other-conv@test>\r\n\r\nkeep\r\n")
+	mustNoErr(t, "deliver unrelated message",
+		deliver(nil, "carol@example.com", "alice@test", mbox, otherRaw, time.Now(), int64(mapi.PrivateFIDInbox)))
+
+	st2, err := objectstore.Open(mbox)
+	mustNoErr(t, "reopen mailbox", err)
+	defer mustClose(t, st2)
+
+	inboxMsgs, err := st2.ListMessages(int64(mapi.PrivateFIDInbox))
+	mustNoErr(t, "list inbox", err)
+	if len(inboxMsgs) != 1 || inboxMsgs[0].Subject != "Normal mail" {
+		t.Errorf("inbox has %+v, want only Normal mail", inboxMsgs)
+	}
+	delMsgs, err := st2.ListMessages(int64(mapi.PrivateFIDDeletedItems))
+	mustNoErr(t, "list deleted items", err)
+	if len(delMsgs) != 1 || delMsgs[0].Subject != "Re: Quiet thread" {
+		t.Errorf("deleted items has %+v, want Re: Quiet thread", delMsgs)
 	}
 }

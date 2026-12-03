@@ -8,17 +8,23 @@ import (
 	"hermex/internal/wbxml"
 )
 
-// ItemOperations status codes (MS-ASCMD, Status element of ItemOperations).
+// ItemOperations status codes (MS-ASCMD 2.2.3.177.8, MS-ASCON 2.2.2.10).
 const (
-	ioStatusSuccess  = "1"
-	ioStatusProtocol = "2"  // protocol violation / XML validation error
-	ioStatusConvFail = "14" // mailbox fetch provider: the item failed conversion
-	ioStatusBadAttID = "15" // attachment fetch provider: attachment or attachment ID is invalid
+	ioStatusSuccess      = "1"
+	ioStatusProtocol     = "2"   // protocol violation / XML validation error
+	ioStatusServer       = "3"   // server error
+	ioStatusNotFound     = "6"   // conversation or destination folder does not exist
+	ioStatusConvFail     = "14"  // mailbox fetch provider: the item failed conversion
+	ioStatusBadAttID     = "15"  // attachment fetch provider: attachment or attachment ID is invalid
+	ioStatusPartial      = "17"  // partial success
+	ioStatusInvalidCombo = "105" // destination cannot be Recipient Cache, Outbox, or Drafts
+	ioStatusNoMoveAlways = "155" // MoveAlways element missing from Move request
+	ioStatusInvalidDest  = "156" // destination folder is not of type IPF.Note
 )
 
 // handleItemOperations answers the MS-ASCMD ItemOperations command: a batch of
-// Fetch (a mailbox message's MIME body, or an attachment by FileReference) and
-// EmptyFolderContents operations. Move is not implemented (deferred).
+// Fetch (a mailbox message's MIME body, or an attachment by FileReference),
+// EmptyFolderContents, and Move (conversation move + MoveAlways) operations.
 func (s *Server) handleItemOperations(w http.ResponseWriter, r *http.Request, sess *session) {
 	root, err := readWBXML(r)
 	if err != nil {
@@ -45,6 +51,8 @@ func (s *Server) handleItemOperations(w http.ResponseWriter, r *http.Request, se
 			}
 		case wbxml.IOEmptyFolderContents:
 			responses = append(responses, emptyFolderContents(st, op))
+		case wbxml.IOMove:
+			responses = append(responses, moveConversation(st, op))
 		}
 	}
 	writeWBXML(w, wbxml.Elem(wbxml.IOItemOperations,

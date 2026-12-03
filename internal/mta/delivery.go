@@ -1313,7 +1313,9 @@ func fileDelivery(accounts directory.Accounts, from, rcptAddr, path string, raw,
 	if folder != int64(mapi.PrivateFIDInbox) {
 		return nil
 	}
-	applyInboxRules(st, info, rcptAddr, from, raw, received)
+	if !applyConversationAlwaysMove(st, info) {
+		applyInboxRules(st, info, rcptAddr, from, raw, received)
+	}
 	// Automatic meeting-request processing runs before the out-of-office pass: when it
 	// answers a meeting request the mailbox must not also emit an OOF reply (the
 	// organizer gets a meeting response, not an auto-reply).
@@ -1424,6 +1426,26 @@ const forwardMarkerHeader = "X-HermEX-Forwarded"
 // limiter; the indirection keeps the store free of any mail-send dependency and
 // breaks the store→relay import direction (like OnMeetingRequest).
 var OnRuleForward func(owner string, to []string, raw []byte)
+
+// applyConversationAlwaysMove applies any stored ActiveSync MoveAlways rule for
+// the delivered message's conversation, returning true when it relocated the
+// message out of Inbox so inbox rules do not act on a stale UID.
+func applyConversationAlwaysMove(st *objectstore.Store, m objectstore.MessageInfo) (moved bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("mta: conversation move panicked for uid %d, skipped: %v", m.UID, r)
+			logPassFailure("conversation-move", "", logging.Fields{"uid": m.UID}, r)
+			moved = false
+		}
+	}()
+	ok, err := st.ApplyConversationAlwaysMove(m)
+	if err != nil {
+		log.Printf("mta: conversation move failed for uid %d, skipped: %v", m.UID, err)
+		logPassFailure("conversation-move", "", logging.Fields{"uid": m.UID}, err)
+		return false
+	}
+	return ok
+}
 
 // applyInboxRules runs the mailbox's inbox rules against a just-delivered message,
 // swallowing any error or panic (see deliver for why a rule must never surface an

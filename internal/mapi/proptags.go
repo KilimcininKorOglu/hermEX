@@ -190,6 +190,10 @@ const (
 	// out-of-office reply and each vacation rule) has already answered, so a sender
 	// is answered once per period (RFC 3834 section 2).
 	PrAutoReplyHistory = PropTag(0x6781001F) // PtUnicode
+	// PrConversationActions is the provider-defined store-root property (0x6782)
+	// holding, as a JSON map from lowercase-hex 16-byte ConversationId to target
+	// folder_id, persistent MoveAlways rules configured via ActiveSync ItemOperations Move.
+	PrConversationActions = PropTag(0x6782001F) // PtUnicode
 )
 
 // Folder properties the store computes rather than stores ([MS-OXCFOLD]
