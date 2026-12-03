@@ -170,6 +170,7 @@ var easCommands = map[string]func(*Server, http.ResponseWriter, *http.Request, *
 	"SendMail":          (*Server).handleSendMail,
 	"SmartReply":        (*Server).handleSendMail,
 	"SmartForward":      (*Server).handleSendMail,
+	"GetAttachment":     (*Server).handleGetAttachment,
 	"GetItemEstimate":   (*Server).handleGetItemEstimate,
 	"Ping":              (*Server).handlePing,
 	"Settings":          (*Server).handleSettings,

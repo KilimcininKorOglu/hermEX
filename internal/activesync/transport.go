@@ -80,12 +80,19 @@ const defaultProtocol = "14.1"
 // asRequest holds the command parameters carried in the request line, from
 // either the plain query string or the MS-ASHTTP base64-packed form.
 type asRequest struct {
-	cmd        string
-	user       string
-	deviceID   string
-	deviceType string
-	policyKey  string
+	cmd            string
+	user           string
+	deviceID       string
+	deviceType     string
+	policyKey      string
+	attachmentName string
 }
+
+// MS-ASHTTP §2.2.1.1.1.1.3 packed command parameter TLV tags.
+const (
+	paramTagAttachmentName byte = 0
+	paramTagUser           byte = 8
+)
 
 // commandNames maps the MS-ASHTTP base64 command codes to their command names.
 var commandNames = map[byte]string{
@@ -94,6 +101,7 @@ var commandNames = map[byte]string{
 	2:  "SmartForward",
 	3:  "SmartReply",
 	4:  "GetAttachment",
+	5:  "GetHierarchy",
 	9:  "FolderSync",
 	10: "FolderCreate",
 	11: "FolderDelete",
@@ -131,11 +139,12 @@ func parseQuery(r *http.Request) (asRequest, error) {
 			return asRequest{}, errBadDeviceID
 		}
 		return asRequest{
-			cmd:        cmd,
-			user:       q.Get("User"),
-			deviceID:   q.Get("DeviceId"),
-			deviceType: q.Get("DeviceType"),
-			policyKey:  q.Get("PolicyKey"),
+			cmd:            cmd,
+			user:           q.Get("User"),
+			deviceID:       q.Get("DeviceId"),
+			deviceType:     q.Get("DeviceType"),
+			policyKey:      q.Get("PolicyKey"),
+			attachmentName: q.Get("AttachmentName"),
 		}, nil
 	}
 	if r.URL.RawQuery == "" {
@@ -147,8 +156,8 @@ func parseQuery(r *http.Request) (asRequest, error) {
 // parseBase64Query decodes the MS-ASHTTP base64-packed command string. The
 // decoded layout is: protocol version (1), command code (1), locale (2),
 // device id (length-prefixed), policy key (length-prefixed, 0 or 4 bytes),
-// device type (length-prefixed), then optional command-parameter TLVs (ignored
-// here, the variant fields below are not needed to route a command).
+// device type (length-prefixed), then optional command-parameter TLVs
+// (MS-ASHTTP 2.2.1.1.1.1.1).
 func parseBase64Query(raw string) (asRequest, error) {
 	data, err := decodeBase64(raw)
 	if err != nil {
@@ -184,7 +193,32 @@ func parseBase64Query(raw string) (asRequest, error) {
 		key := uint32(policy[0]) | uint32(policy[1])<<8 | uint32(policy[2])<<16 | uint32(policy[3])<<24
 		req.policyKey = strconv.FormatUint(uint64(key), 10)
 	}
+	if err := parsePackedParams(p, &req); err != nil {
+		return asRequest{}, err
+	}
 	return req, nil
+}
+
+// parsePackedParams reads trailing MS-ASHTTP 2.2.1.1.1.1.1 Encoded Parameter
+// TLVs (1-byte Tag, 1-byte Length, Value bytes) into req.
+func parsePackedParams(p *packed, req *asRequest) error {
+	for p.off < len(p.b) {
+		tag, ok := p.byte()
+		if !ok {
+			return errBadPacked
+		}
+		val, ok := p.lenPrefixed()
+		if !ok {
+			return errBadPacked
+		}
+		switch tag {
+		case paramTagAttachmentName:
+			req.attachmentName = string(val)
+		case paramTagUser:
+			req.user = string(val)
+		}
+	}
+	return nil
 }
 
 // errBadDeviceID reports a plain-query DeviceId outside the MS-ASHTTP grammar.
@@ -284,8 +318,8 @@ func (p *packed) lenPrefixed() ([]byte, bool) {
 var supportedCommands = []string{
 	"Provision", "FolderSync", "FolderCreate", "FolderDelete", "FolderUpdate",
 	"Sync", "GetItemEstimate", "Ping", "SendMail", "SmartForward", "SmartReply",
-	"MeetingResponse", "Settings", "ItemOperations", "MoveItems", "ResolveRecipients",
-	"Search", "Find", "ValidateCert",
+	"GetAttachment", "MeetingResponse", "Settings", "ItemOperations", "MoveItems",
+	"ResolveRecipients", "Search", "Find", "ValidateCert",
 }
 
 // handleOptions answers an EAS OPTIONS request with the capability headers: the

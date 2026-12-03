@@ -1,11 +1,22 @@
 package activesync
 
 import (
+	"errors"
+	stdmime "mime"
+	"net/http"
 	"strconv"
 	"strings"
 
+	"hermex/internal/logging"
 	"hermex/internal/mime"
+	"hermex/internal/objectstore"
+	"hermex/internal/serve"
 	"hermex/internal/wbxml"
+)
+
+var (
+	errMissingAttachmentName = errors.New("missing AttachmentName")
+	errAttachmentNotFound    = errors.New("attachment not found")
 )
 
 // attachMethodNormal is the AirSyncBase attachment Method for a normal by-value
@@ -135,4 +146,70 @@ func attachmentsNode(collID, serverID string, atts []attachInfo) *wbxml.Node {
 		))
 	}
 	return wbxml.Elem(wbxml.ABAttachments, items...)
+}
+
+// resolveAttachment decodes a FileReference and reads the corresponding
+// attachment payload and content type from st.
+func resolveAttachment(st *objectstore.Store, ref string) (data []byte, contentType string, ok bool) {
+	collID, serverID, index, parsed := parseFileRef(ref)
+	folderID, ferr := strconv.ParseInt(collID, 10, 64)
+	uid64, uerr := strconv.ParseUint(serverID, 10, 32)
+	if !parsed || ferr != nil || uerr != nil {
+		return nil, "", false
+	}
+	raw, err := st.GetMessageRaw(folderID, uint32(uid64))
+	if err != nil {
+		return nil, "", false
+	}
+	return attachmentContent(raw, index)
+}
+
+// safeAttachmentContentType validates and normalizes an attachment MIME media
+// type for the Content-Type response header, falling back to
+// application/octet-stream when invalid or carrying parameters.
+func safeAttachmentContentType(ct string) string {
+	mediaType, params, err := stdmime.ParseMediaType(ct)
+	if err != nil || mediaType == "" || len(params) > 0 {
+		return "application/octet-stream"
+	}
+	return mediaType
+}
+
+// handleGetAttachment implements MS-ASCMD 2.2.1.7 GetAttachment, serving the
+// raw decoded attachment body and Content-Type header, or HTTP 500 when the
+// referenced attachment cannot be resolved or was deleted.
+func (s *Server) handleGetAttachment(w http.ResponseWriter, r *http.Request, sess *session) {
+	if sess.req.attachmentName == "" {
+		s.failRequest(w, r, "getattachment.missing_name", errMissingAttachmentName,
+			http.StatusBadRequest, "missing AttachmentName")
+		return
+	}
+	st, err := objectstore.OpenExisting(sess.mailbox)
+	if err != nil {
+		s.failRequest(w, r, "getattachment.open.fail", err,
+			http.StatusInternalServerError, "attachment not available")
+		return
+	}
+	defer s.closeStore(sess.user, st)
+
+	data, contentType, ok := resolveAttachment(st, sess.req.attachmentName)
+	if !ok {
+		s.failRequest(w, r, "getattachment.not_found", errAttachmentNotFound,
+			http.StatusInternalServerError, "attachment not found")
+		return
+	}
+	w.Header().Set("Content-Type", safeAttachmentContentType(contentType))
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusOK)
+	if _, err := w.Write(data); err != nil {
+		s.Logger.Emit(logging.Event{
+			Level:      logging.LevelWarn,
+			Subsystem:  logging.ActiveSync,
+			Name:       "getattachment.write.fail",
+			User:       sess.user,
+			RemoteAddr: serve.ClientAddr(r),
+			Err:        err.Error(),
+		})
+	}
 }

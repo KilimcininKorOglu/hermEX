@@ -96,8 +96,9 @@ func TestOptions(t *testing.T) {
 	cmds := resp.Header.Get("MS-ASProtocolCommands")
 	for _, want := range []string{
 		"Provision", "FolderSync", "Sync", "MeetingResponse", "SendMail",
-		"SmartForward", "SmartReply", "Ping", "Settings", "ItemOperations",
-		"MoveItems", "ResolveRecipients", "Search", "Find", "ValidateCert",
+		"SmartForward", "SmartReply", "GetAttachment", "Ping", "Settings",
+		"ItemOperations", "MoveItems", "ResolveRecipients", "Search", "Find",
+		"ValidateCert",
 	} {
 		if !strings.Contains(cmds, want) {
 			t.Errorf("MS-ASProtocolCommands = %q, missing %s", cmds, want)
@@ -139,14 +140,14 @@ func TestUnauthenticated(t *testing.T) {
 }
 
 // TestPlainQueryDispatch confirms a plain-query command reaches dispatch.
-// GetAttachment is not implemented in v1, so it returns 501, proving the
+// GetHierarchy is not implemented here, so it returns 501, proving the
 // transport and parse path works end to end (implemented commands are exercised
 // by the command tests).
 func TestPlainQueryDispatch(t *testing.T) {
 	ts := testServer(t)
-	resp, _ := do(t, ts, "POST", "/Microsoft-Server-ActiveSync?Cmd=GetAttachment&User="+testUser+"&DeviceId=dev1&DeviceType=iPhone", "", true)
+	resp, body := do(t, ts, "POST", "/Microsoft-Server-ActiveSync?Cmd=GetHierarchy&User="+testUser+"&DeviceId=dev1&DeviceType=iPhone", "", true)
 	if resp.StatusCode != http.StatusNotImplemented {
-		t.Fatalf("status %d, want 501 (dispatch reached)", resp.StatusCode)
+		t.Fatalf("status %d, want 501 (dispatch reached): %s", resp.StatusCode, body)
 	}
 }
 
@@ -185,7 +186,7 @@ func TestParseBase64Query(t *testing.T) {
 func TestQueryRefusesAMalformedDeviceID(t *testing.T) {
 	ts := testServer(t)
 	plain := func(id string) string {
-		return "/Microsoft-Server-ActiveSync?Cmd=GetAttachment&User=" + testUser +
+		return "/Microsoft-Server-ActiveSync?Cmd=GetHierarchy&User=" + testUser +
 			"&DeviceId=" + url.QueryEscape(id) + "&DeviceType=iPhone"
 	}
 	for name, id := range map[string]string{
@@ -196,22 +197,26 @@ func TestQueryRefusesAMalformedDeviceID(t *testing.T) {
 		"a control byte": "dev\x001",
 		"a space":        "dev 1",
 	} {
-		if resp, _ := do(t, ts, "POST", plain(id), "", true); resp.StatusCode != http.StatusBadRequest {
-			t.Errorf("plain DeviceId with %s: status %d, want 400", name, resp.StatusCode)
+		resp, body := do(t, ts, "POST", plain(id), "", true)
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("plain DeviceId with %s: status %d, want 400: %s", name, resp.StatusCode, body)
 		}
 	}
-	if resp, _ := do(t, ts, "POST", plain(strings.Repeat("A9", 16)), "", true); resp.StatusCode != http.StatusNotImplemented {
-		t.Errorf("a 32-character alphanumeric DeviceId: status %d, want 501 (dispatch reached)", resp.StatusCode)
+	respMax, bodyMax := do(t, ts, "POST", plain(strings.Repeat("A9", 16)), "", true)
+	if respMax.StatusCode != http.StatusNotImplemented {
+		t.Errorf("a 32-character alphanumeric DeviceId: status %d, want 501 (dispatch reached): %s", respMax.StatusCode, bodyMax)
 	}
 
-	empty := []byte{0x0E, 0x04, 0x09, 0x04, 0x00, 0x00, 0x03, 'A', 'n', 'd'}
-	if resp, _ := do(t, ts, "POST", "/Microsoft-Server-ActiveSync?"+base64.StdEncoding.EncodeToString(empty), "", true); resp.StatusCode != http.StatusBadRequest {
-		t.Errorf("base64 Device ID of length 0: status %d, want 400", resp.StatusCode)
+	empty := []byte{0x0E, 0x05, 0x09, 0x04, 0x00, 0x00, 0x03, 'A', 'n', 'd'}
+	respEmpty, bodyEmpty := do(t, ts, "POST", "/Microsoft-Server-ActiveSync?"+base64.StdEncoding.EncodeToString(empty), "", true)
+	if respEmpty.StatusCode != http.StatusBadRequest {
+		t.Errorf("base64 Device ID of length 0: status %d, want 400: %s", respEmpty.StatusCode, bodyEmpty)
 	}
-	guid := append([]byte{0x0E, 0x04, 0x09, 0x04, 0x10}, 0xff, 0xfe, 0x00, 0x01, 0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8a, 0x8b)
+	guid := append([]byte{0x0E, 0x05, 0x09, 0x04, 0x10}, 0xff, 0xfe, 0x00, 0x01, 0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8a, 0x8b)
 	guid = append(guid, 0x00, 0x03, 'A', 'n', 'd')
-	if resp, _ := do(t, ts, "POST", "/Microsoft-Server-ActiveSync?"+base64.StdEncoding.EncodeToString(guid), "", true); resp.StatusCode != http.StatusNotImplemented {
-		t.Errorf("base64 Device ID that is a binary GUID: status %d, want 501 (dispatch reached)", resp.StatusCode)
+	respGUID, bodyGUID := do(t, ts, "POST", "/Microsoft-Server-ActiveSync?"+base64.StdEncoding.EncodeToString(guid), "", true)
+	if respGUID.StatusCode != http.StatusNotImplemented {
+		t.Errorf("base64 Device ID that is a binary GUID: status %d, want 501 (dispatch reached): %s", respGUID.StatusCode, bodyGUID)
 	}
 }
 
@@ -255,13 +260,13 @@ func TestBase64GUIDDeviceIDsKeepTheirOwnState(t *testing.T) {
 }
 
 // TestBase64QueryDispatch confirms a base64-packed command also routes through
-// the live endpoint to dispatch (command code 4 = GetAttachment, unimplemented in v1).
+// the live endpoint to dispatch (command code 5 = GetHierarchy, not implemented).
 func TestBase64QueryDispatch(t *testing.T) {
 	ts := testServer(t)
-	packed := []byte{0x0E, 0x04, 0x09, 0x04, 0x04, 'd', 'e', 'v', '1', 0x00, 0x03, 'A', 'n', 'd'}
-	resp, _ := do(t, ts, "POST", "/Microsoft-Server-ActiveSync?"+base64.StdEncoding.EncodeToString(packed), "", true)
+	packed := []byte{0x0E, 0x05, 0x09, 0x04, 0x04, 'd', 'e', 'v', '1', 0x00, 0x03, 'A', 'n', 'd'}
+	resp, body := do(t, ts, "POST", "/Microsoft-Server-ActiveSync?"+base64.StdEncoding.EncodeToString(packed), "", true)
 	if resp.StatusCode != http.StatusNotImplemented {
-		t.Fatalf("status %d, want 501 (base64 command reached dispatch)", resp.StatusCode)
+		t.Fatalf("status %d, want 501 (base64 command reached dispatch): %s", resp.StatusCode, body)
 	}
 }
 

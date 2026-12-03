@@ -168,17 +168,7 @@ func fetchMessage(st *objectstore.Store, fetch *wbxml.Node) *wbxml.Node {
 // request so the client can match the response; a reference that does not resolve
 // to an existing attachment reports a per-Fetch error status with no data.
 func fetchAttachment(st *objectstore.Store, ref string) *wbxml.Node {
-	collID, serverID, index, ok := parseFileRef(ref)
-	folderID, ferr := strconv.ParseInt(collID, 10, 64)
-	uid64, uerr := strconv.ParseUint(serverID, 10, 32)
-	if !ok || ferr != nil || uerr != nil {
-		return attachmentError(ref, ioStatusBadAttID)
-	}
-	raw, err := st.GetMessageRaw(folderID, uint32(uid64))
-	if err != nil {
-		return attachmentError(ref, ioStatusBadAttID)
-	}
-	data, contentType, ok := attachmentContent(raw, index)
+	data, contentType, ok := resolveAttachment(st, ref)
 	if !ok {
 		return attachmentError(ref, ioStatusBadAttID)
 	}
