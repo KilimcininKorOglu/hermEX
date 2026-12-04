@@ -463,6 +463,7 @@ func deliverAppendFirst(accounts directory.Accounts, st *objectstore.Store, pol 
 	if !stillInInbox {
 		return nil
 	}
+	applySnoozeThreadAwaken(st, info, received)
 	runInboxDecorations(accounts, st, from, rcptAddr, raw, received, info, vacSent)
 	return nil
 }
@@ -486,7 +487,19 @@ func applyPostInboxFiling(accounts directory.Accounts, st *objectstore.Store, po
 	if !applyConversationAlwaysMove(st, info) && pol.mode != directory.SieveRuleModeSieveOnly {
 		applyInboxRules(accounts, st, info, rcptAddr, from, raw, received)
 	}
+	applySnoozeThreadAwaken(st, info, received)
 	runInboxDecorations(accounts, st, from, rcptAddr, raw, received, info, vacSent)
+}
+
+func applySnoozeThreadAwaken(st *objectstore.Store, info objectstore.MessageInfo, received time.Time) {
+	defer func() {
+		if r := recover(); r != nil {
+			logPassFailure("snooze-awaken", "", logging.Fields{"uid": info.UID}, r)
+		}
+	}()
+	if _, err := st.AwakenSnoozedThread(info, received); err != nil {
+		logPassFailure("snooze-awaken", "", logging.Fields{"uid": info.UID}, err)
+	}
 }
 
 func runInboxDecorations(accounts directory.Accounts, st *objectstore.Store, from, rcptAddr string, raw []byte, received time.Time, info objectstore.MessageInfo, suppressOOF bool) {

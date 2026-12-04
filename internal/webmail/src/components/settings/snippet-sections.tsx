@@ -14,13 +14,16 @@ type EditorHandle = { getHTML: () => string; setHTML: (html: string) => void }
 
 // SnippetDraft is the add/edit form shared by signatures and templates.
 interface SnippetDraft {
+  originalName?: string
   name: string
+  category: string
+  shortcut: string
   subject: string
   body: string
   isHtml: boolean
 }
 
-const EMPTY_DRAFT: SnippetDraft = { name: "", subject: "", body: "", isHtml: false }
+const EMPTY_DRAFT: SnippetDraft = { name: "", category: "", shortcut: "", subject: "", body: "", isHtml: false }
 
 // SaveKeys names the translation keys a save reports through.
 interface SaveKeys {
@@ -151,12 +154,26 @@ function SnippetForm({ form, keys, withSubject, onSave }: {
       <div className="flex items-center gap-2">
         <Input value={draft.name} onChange={(e) => form.patch({ name: e.target.value })} placeholder={t(keys.name)} className="max-w-xs" />
         {withSubject && (
-          <Input
-            value={draft.subject}
-            onChange={(e) => form.patch({ subject: e.target.value })}
-            placeholder={t(keys.subject ?? "")}
-            className="max-w-xs"
-          />
+          <>
+            <Input
+              value={draft.subject}
+              onChange={(e) => form.patch({ subject: e.target.value })}
+              placeholder={t(keys.subject ?? "")}
+              className="max-w-xs"
+            />
+            <Input
+              value={draft.category}
+              onChange={(e) => form.patch({ category: e.target.value })}
+              placeholder={t("settings.template.categoryPlaceholder")}
+              className="max-w-[160px]"
+            />
+            <Input
+              value={draft.shortcut}
+              onChange={(e) => form.patch({ shortcut: e.target.value })}
+              placeholder={t("settings.template.shortcutPlaceholder")}
+              className="max-w-[140px]"
+            />
+          </>
         )}
         <label className="flex items-center gap-1.5 text-sm cursor-pointer">
           <input type="checkbox" checked={draft.isHtml} onChange={(e) => form.patch({ isHtml: e.target.checked })} />
@@ -198,7 +215,6 @@ function useStoredList<T>(load: () => Promise<T[]>) {
 }
 
 const loadSignatures = async () => (await api.getSignatures()).signatures ?? []
-const loadTemplates = async () => (await api.getTemplates()).templates ?? []
 
 // SignatureSection manages the outgoing-mail signatures (backed by /api/v1/signatures).
 export function SignatureSection() {
@@ -233,7 +249,7 @@ export function SignatureSection() {
                 isHtml={sig.is_html}
                 name={sig.name}
                 detail={<span className="text-xs text-muted-foreground truncate hidden sm:inline">{preview(sig.body)}</span>}
-                onEdit={() => form.edit({ name: sig.name, subject: "", body: sig.body, isHtml: sig.is_html })}
+                onEdit={() => form.edit({ name: sig.name, category: "", shortcut: "", subject: "", body: sig.body, isHtml: sig.is_html })}
                 onDelete={() => void remove(sig.name)}
               />
             ))}
@@ -259,12 +275,31 @@ export function SignatureSection() {
 // TemplateSection manages the message templates (backed by /api/v1/templates).
 export function TemplateSection() {
   const { t } = useI18n()
-  const [templates, setTemplates] = useStoredList<TemplateEntry>(loadTemplates)
+  const [templates, setTemplates] = useState<TemplateEntry[]>([])
+  const [sharedTemplates, setSharedTemplates] = useState<TemplateEntry[]>([])
   const form = useSnippetDraft()
 
+  const refreshTemplates = async () => {
+    const res = await api.getTemplates()
+    setTemplates(res.templates ?? [])
+    setSharedTemplates(res.sharedTemplates ?? [])
+  }
+
+  useEffect(() => {
+    refreshTemplates().catch(() => {})
+  }, [])
+
   const save = () => form.save(async (name, body) => {
-    await api.saveTemplate({ name, subject: form.draft.subject, body, is_html: form.draft.isHtml })
-    setTemplates(await loadTemplates())
+    await api.saveTemplate({
+      originalName: form.draft.originalName,
+      name,
+      category: form.draft.category,
+      shortcut: form.draft.shortcut,
+      subject: form.draft.subject,
+      body,
+      is_html: form.draft.isHtml,
+    })
+    await refreshTemplates()
   }, templateSaveKeys, t)
 
   const remove = async (name: string) => {
@@ -288,17 +323,43 @@ export function TemplateSection() {
                 key={tpl.name}
                 isHtml={tpl.is_html}
                 name={tpl.name}
-                detail={tpl.subject && (
+                detail={
                   <span className="text-xs text-muted-foreground truncate hidden sm:inline">
-                    {t("settings.template.subject")}: {tpl.subject}
+                    {tpl.category ? `[${tpl.category}] ` : ""}
+                    {tpl.shortcut ? `/${tpl.shortcut} ` : ""}
+                    {tpl.subject ? `${t("settings.template.subject")}: ${tpl.subject}` : ""}
                   </span>
-                )}
-                onEdit={() => form.edit({ name: tpl.name, subject: tpl.subject, body: tpl.body, isHtml: tpl.is_html })}
+                }
+                onEdit={() => form.edit({
+                  originalName: tpl.name,
+                  name: tpl.name,
+                  category: tpl.category ?? "",
+                  shortcut: tpl.shortcut ?? "",
+                  subject: tpl.subject,
+                  body: tpl.body,
+                  isHtml: tpl.is_html,
+                })}
                 onDelete={() => void remove(tpl.name)}
               />
             ))}
           </div>
         )}
+        {sharedTemplates.length > 0 && (
+          <div className="space-y-2">
+            <p className="text-sm font-medium">{t("compose.sharedTemplates")}</p>
+            {sharedTemplates.map((tpl) => (
+              <div key={tpl.name} className="flex items-center justify-between rounded-md border px-3 py-2 bg-muted/30">
+                <div className="flex items-center gap-2 min-w-0">
+                  <FormatBadge isHtml={tpl.is_html} />
+                  <span className="truncate text-sm font-medium">{tpl.name}</span>
+                  {tpl.shortcut && <code className="text-xs text-muted-foreground">/{tpl.shortcut}</code>}
+                </div>
+                {tpl.category && <span className="text-xs text-muted-foreground">{tpl.category}</span>}
+              </div>
+            ))}
+          </div>
+        )}
+        <p className="text-xs text-muted-foreground">{t("settings.template.variablesHint")}</p>
         <SnippetForm
           form={form}
           withSubject

@@ -53,23 +53,44 @@ func TestJMAPMailboxesThreadsEmailsAndSearchSnippets(t *testing.T) {
 	verifyQueryAndSnippetResponse(t, res)
 }
 
-func verifyQueryAndSnippetResponse(t *testing.T, res Response) {
+func verifySnoozedMailboxPresent(t *testing.T, resp []any) {
 	t.Helper()
-	if len(res.MethodResponses) != 5 {
-		t.Fatalf("responses=%d, want 5", len(res.MethodResponses))
+	mboxes, mOk := resp[1].(map[string]any)["list"].([]any)
+	if !mOk {
+		t.Fatalf("Mailbox/get list missing: %v", resp[1])
 	}
-	emails, ok := res.MethodResponses[3][1].(map[string]any)["list"].([]any)
+	for i := range mboxes {
+		mb, mbOk := mboxes[i].(map[string]any)
+		if mbOk && mb["role"] == "snoozed" && mb["name"] == "Snoozed" {
+			return
+		}
+	}
+	t.Fatalf("Mailbox/get missing role=snoozed mailbox: %v", mboxes)
+}
+
+func verifyEmailAndSnippet(t *testing.T, emailResp, snippetResp []any) {
+	t.Helper()
+	emails, ok := emailResp[1].(map[string]any)["list"].([]any)
 	if !ok || len(emails) != 1 {
-		t.Fatalf("Email/get list = %v, want 1", res.MethodResponses[3][1])
+		t.Fatalf("Email/get list = %v, want 1", emailResp[1])
 	}
 	firstEmail, ok := emails[0].(map[string]any)
 	if !ok || firstEmail["subject"] != "Q4 Budget" {
 		t.Fatalf("subject = %v", firstEmail)
 	}
-	snippets, ok := res.MethodResponses[4][1].(map[string]any)["list"].([]any)
+	snippets, ok := snippetResp[1].(map[string]any)["list"].([]any)
 	if !ok || len(snippets) != 1 || !strings.Contains(snippets[0].(map[string]any)["preview"].(string), "<mark>") {
-		t.Fatalf("SearchSnippet = %v, want highlighted snippet", res.MethodResponses[4][1])
+		t.Fatalf("SearchSnippet = %v, want highlighted snippet", snippetResp[1])
 	}
+}
+
+func verifyQueryAndSnippetResponse(t *testing.T, res Response) {
+	t.Helper()
+	if len(res.MethodResponses) != 5 {
+		t.Fatalf("responses=%d, want 5", len(res.MethodResponses))
+	}
+	verifySnoozedMailboxPresent(t, res.MethodResponses[0])
+	verifyEmailAndSnippet(t, res.MethodResponses[3], res.MethodResponses[4])
 }
 
 func TestJMAPSubmissionSendAsFailClosedVacationSieveAndQuota(t *testing.T) {

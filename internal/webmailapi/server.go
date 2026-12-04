@@ -269,6 +269,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/v1/account/sent-copy", s.handlePutSentCopy)
 	mux.HandleFunc("GET /api/v1/scheduled", s.handleScheduled)
 	mux.HandleFunc("POST /api/v1/scheduled/cancel", s.handleCancelScheduled)
+	mux.HandleFunc("GET /api/v1/snoozed", s.handleListSnoozed)
+	mux.HandleFunc("POST /api/v1/mail/snooze", s.handleMailSnooze)
+	mux.HandleFunc("POST /api/v1/mail/unsnooze", s.handleMailUnsnooze)
 	mux.HandleFunc("GET /api/v1/search-folders", s.handleGetSearchFolders)
 	mux.HandleFunc("POST /api/v1/search-folders", s.handlePostSearchFolder)
 	mux.HandleFunc("PUT /api/v1/search-folders/{id}", s.handlePutSearchFolder)
@@ -717,6 +720,8 @@ func folderFID(slug string) (int64, bool) {
 		return mapi.PrivateFIDJunk, true
 	case "archive":
 		return mapi.PrivateFIDArchive, true
+	case "snoozed":
+		return mapi.PrivateFIDSnoozed, true
 	default:
 		return 0, false
 	}

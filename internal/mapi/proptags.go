@@ -210,6 +210,9 @@ const (
 	PrRecipientSmtpAddrs = PropTag(0x6784101F) // PtMvUnicode (lowercase To/Cc SMTP addresses)
 	PrAutoReply          = PropTag(0x6785000B) // PtBoolean (IPM.Note.Rules.OofTemplate* or RFC 3834 Auto-Submitted: auto-replied)
 	PrMessageEncrypted   = PropTag(0x6786000B) // PtBoolean (S/MIME or OpenPGP encrypted message)
+	// Snooze metadata tags stored on snoozed messages inside PrivateFIDSnoozed.
+	PrSnoozeUntil      = PropTag(0x67870040) // PtSysTime (UTC NT time when message awakens)
+	PrSnoozeOrigFolder = PropTag(0x67880014) // PtI8 (original folder_id before snoozing)
 )
 
 // Folder properties the store computes rather than stores ([MS-OXCFOLD]

@@ -14,6 +14,7 @@ func TestGetFolderResolvesTheDesktopFolders(t *testing.T) {
 	ts, _ := seededEWS(t)
 	for _, c := range []struct{ id, name string }{
 		{"archive", "Archive"},
+		{"snoozed", "Snoozed"},
 		{"conversationhistory", "Conversation History"},
 		{"recipientcache", "Recipient Cache"},
 		// The rest of the built-in hierarchy. Every mailbox holds these, so a client

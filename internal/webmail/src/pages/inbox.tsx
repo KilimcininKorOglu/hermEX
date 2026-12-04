@@ -22,7 +22,9 @@ import {
   ArrowUpDown,
   MessagesSquare,
   PanelRight,
+  AlarmClock,
 } from "lucide-react"
+import { SnoozePopover } from "@/components/snooze-popover"
 import { WelcomeBanner } from "@/components/welcome-banner"
 import { EmailDetailPage } from "@/pages/email-detail"
 import { useI18n } from "@/hooks/useI18n"
@@ -119,6 +121,7 @@ interface EmailRowProps {
   onToggleStar: (e: React.MouseEvent) => void
   onMarkRead: (e: React.MouseEvent) => void
   onArchive: () => void
+  onSnooze: (isoUntil: string) => Promise<void>
   onDelete: () => void
 }
 
@@ -277,6 +280,7 @@ function EmailRow({
   onToggleStar,
   onMarkRead,
   onArchive,
+  onSnooze,
   onDelete,
 }: EmailRowProps) {
   // A completed follow-up flag is not tinted, because the point of the tint is
@@ -336,6 +340,16 @@ function EmailRow({
       <div className={cn("flex items-center gap-2 shrink-0", compact && "flex-row-reverse")}>
         <RowIndicators email={email} columns={columns} t={t} />
         <RowDate email={email} viewMode={viewMode} />
+        <div className="opacity-0 group-hover:opacity-100 transition-opacity" onClick={(e) => e.stopPropagation()}>
+          <SnoozePopover
+            onSnooze={onSnooze}
+            trigger={
+              <Button variant="ghost" size="icon" className="h-8 w-8" title={t("snoozed.snooze")}>
+                <AlarmClock className="h-4 w-4" />
+              </Button>
+            }
+          />
+        </div>
         <RowMenu
           starred={email.starred}
           t={t}
@@ -976,6 +990,18 @@ export function InboxPage({ folder = "inbox" }: InboxPageProps) {
 
   const handleDelete = () => deleteEmails(sel.ids)
 
+  const snoozeEmails = async (ids: string[], untilIso: string) => {
+    if (ids.length === 0) return
+    try {
+      await Promise.all(ids.map((id) => api.snoozeMail(id, untilIso)))
+      removeFromInbox(ids)
+      sel.clear()
+      toast.success(t("snoozed.snoozedToast"))
+    } catch {
+      toast.error(t("snoozed.snoozeFailed"))
+    }
+  }
+
   const handleMarkRead = async () => {
     const ids = sel.ids
     if (ids.length === 0) return
@@ -1046,6 +1072,7 @@ export function InboxPage({ folder = "inbox" }: InboxPageProps) {
       onToggleStar={(e) => toggleStar(email.id, e)}
       onMarkRead={(e) => markAsRead(email.id, e)}
       onArchive={() => archiveEmails([email.id])}
+      onSnooze={(iso) => snoozeEmails([email.id], iso)}
       onDelete={() => deleteEmails([email.id])}
     />
   )
@@ -1061,7 +1088,18 @@ export function InboxPage({ folder = "inbox" }: InboxPageProps) {
           />
 
           {sel.count > 0 ? (
-            <BulkActionBar ids={sel.ids} actions={bulkActions} onClear={sel.clear} />
+            <div className="flex items-center gap-2 flex-wrap">
+              <BulkActionBar ids={sel.ids} actions={bulkActions} onClear={sel.clear} />
+              <SnoozePopover
+                onSnooze={(iso) => snoozeEmails(sel.ids, iso)}
+                trigger={
+                  <Button variant="outline" size="sm">
+                    <AlarmClock className="h-4 w-4 mr-1" />
+                    {t("snoozed.snooze")}
+                  </Button>
+                }
+              />
+            </div>
           ) : (
             <FolderActions
               loading={loading}

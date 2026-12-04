@@ -38,7 +38,8 @@ const (
 	PrivateFIDArchive                    = 0x1e
 	PrivateFIDConversationHistory        = 0x1f
 	PrivateFIDRecipientCache             = 0x20
-	PrivateFIDUnassignedStart            = 0x21
+	PrivateFIDSnoozed                    = 0x21
+	PrivateFIDUnassignedStart            = 0x22
 )
 
 // Built-in folder identifiers for a public store (MS-OXOSFLD).

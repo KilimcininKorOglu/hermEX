@@ -36,6 +36,10 @@ import {
   ChevronDown,
   type LucideIcon,
 } from "lucide-react"
+import { SnoozePopover } from "@/components/snooze-popover"
+import { CannedResponsePicker } from "@/components/canned-response-picker"
+import { matchShortcutTrigger, renderCannedResponse } from "@/utils/cannedResponses"
+import type { TemplateEntry } from "@/utils/api"
 import { Button } from "@/components/ui/button"
 import { useConfirm } from "@/components/confirm-dialog"
 import { RawTextDialog, type RawTextKind } from "@/components/raw-text-dialog"
@@ -585,9 +589,71 @@ type InviteActions = ReturnType<typeof useInviteActions>
 function useInlineReply(email: EmailDetail | null) {
   const { t } = useI18n()
   const navigate = useNavigate()
+  const { user } = useAuth()
   const [open, setOpen] = useState(false)
   const [body, setBody] = useState("")
+  const [personalTemplates, setPersonalTemplates] = useState<TemplateEntry[]>([])
+  const [sharedTemplates, setSharedTemplates] = useState<TemplateEntry[]>([])
   const { busy, begin, end } = useBusyGate()
+
+  useEffect(() => {
+    let cancelled = false
+    api.getTemplates()
+      .then((res) => {
+        if (cancelled) return
+        setPersonalTemplates(res.templates ?? [])
+        setSharedTemplates(res.sharedTemplates ?? [])
+      })
+      .catch(() => undefined)
+    return () => { cancelled = true }
+  }, [])
+
+  const applyTemplateText = (entry: TemplateEntry) => {
+    const rendered = renderCannedResponse(
+      entry,
+      {
+        senderName: email?.from,
+        senderEmail: email?.fromEmail,
+        myName: user?.email,
+        myEmail: user?.email,
+        subject: email?.subject,
+      },
+      false
+    )
+    setBody((prev) => (prev ? `${prev}\n\n${rendered.body}` : rendered.body))
+  }
+
+  const expandShortcutAt = (cursorPos: number): boolean => {
+    const m = matchShortcutTrigger(body, cursorPos, [...personalTemplates, ...sharedTemplates])
+    if (!m) return false
+    const rendered = renderCannedResponse(
+      m.entry,
+      {
+        senderName: email?.from,
+        senderEmail: email?.fromEmail,
+        myName: user?.email,
+        myEmail: user?.email,
+        subject: email?.subject,
+      },
+      false
+    )
+    setBody(body.slice(0, m.start) + rendered.body + body.slice(m.end))
+    return true
+  }
+
+  const saveAsTemplate = async (meta: { name: string; category: string; shortcut: string }) => {
+    await api.saveTemplate({
+      name: meta.name,
+      category: meta.category,
+      shortcut: meta.shortcut,
+      subject: email ? replySubject(email.subject) : "",
+      body,
+      is_html: false,
+    })
+    const res = await api.getTemplates()
+    setPersonalTemplates(res.templates ?? [])
+    toast.success(t("settings.template.saved"))
+  }
 
   const send = async () => {
     if (!email || !body.trim() || !begin()) return
@@ -605,7 +671,10 @@ function useInlineReply(email: EmailDetail | null) {
     }
   }
 
-  return { open, setOpen, body, setBody, busy, send }
+  return {
+    open, setOpen, body, setBody, busy, send,
+    personalTemplates, sharedTemplates, applyTemplateText, expandShortcutAt, saveAsTemplate,
+  }
 }
 
 type InlineReplyState = ReturnType<typeof useInlineReply>
@@ -662,6 +731,24 @@ function useMessageActions(email: EmailDetail | null, setEmail: (email: EmailDet
     const res = await api.recoverMail(m.id)
     toast.success(t("emailDetail.recovered", { folder: res.folder }))
     navigate("/inbox")
+  })
+
+  const handleSnooze = async (untilIso: string) => {
+    if (!email) return
+    try {
+      await api.snoozeMail(email.id, untilIso)
+      removeFromInbox([email.id])
+      toast.success(email.folder === "snoozed" ? t("snoozed.rescheduled") : t("snoozed.snoozedToast"))
+      navigate("/snoozed")
+    } catch {
+      toast.error(t("snoozed.snoozeFailed"))
+    }
+  }
+
+  const handleUnsnooze = () => run("snoozed.unsnoozeFailed", async (m) => {
+    const res = await api.unsnoozeMail(m.id)
+    toast.success(t("snoozed.unsnoozed"))
+    navigate(`/email/${encodeURIComponent(res.id)}`)
   })
 
   // quoteLabels resolves the localized strings the query-string builders need,
@@ -751,7 +838,8 @@ function useMessageActions(email: EmailDetail | null, setEmail: (email: EmailDet
   const copyAddrs = (addrs: string[]) => copyToClipboard(t, addrs.join(", "), "emailDetail.recipientsCopied")
 
   return {
-    handleDelete, handleRecall, handleRecover, handleReply, handleReplyAll, handleForward, handleMarkUnread,
+    handleDelete, handleRecall, handleRecover, handleSnooze, handleUnsnooze,
+    handleReply, handleReplyAll, handleForward, handleMarkUnread,
     handleFollowup, addLabel, removeLabel, exportEML, exportICS, handleMove, handleCopy, copyAddr, copyAddrs,
   }
 }
@@ -896,6 +984,19 @@ function PrimaryActions({ email, id, embedded, actions, onReply }: {
           <RotateCcw className="h-4 w-4 mr-1" />
           {t("emailDetail.recover")}
         </Button>
+      )}
+      {email.folder === "snoozed" ? (
+        <>
+          <SnoozePopover onSnooze={actions.handleSnooze} title={t("snoozed.reschedule")} />
+          <Button variant="ghost" size="sm" onClick={() => void actions.handleUnsnooze()} title={t("snoozed.unsnooze")}>
+            <Undo2 className="h-4 w-4 mr-1" />
+            {t("snoozed.unsnooze")}
+          </Button>
+        </>
+      ) : (
+        email.folder !== "drafts" && email.folder !== "trash" && email.folder !== "sent" && (
+          <SnoozePopover onSnooze={actions.handleSnooze} title={t("snoozed.snooze")} />
+        )
       )}
     </div>
   )
@@ -1807,22 +1908,42 @@ function InlineReply({ email, reply }: { email: EmailDetail; reply: InlineReplyS
   const { t } = useI18n()
   return (
     <div className="mt-4 rounded-lg border bg-card p-3">
-      <div className="mb-2 flex items-center justify-between">
+      <div className="mb-2 flex items-center justify-between gap-2">
         <span className="text-sm text-muted-foreground">{t("emailDetail.inlineReplyTo", { who: email.fromEmail })}</span>
-        <button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => reply.setOpen(false)}>×</button>
+        <div className="flex items-center gap-2">
+          <CannedResponsePicker
+            personal={reply.personalTemplates}
+            shared={reply.sharedTemplates}
+            onInsert={reply.applyTemplateText}
+            onSaveCurrent={reply.saveAsTemplate}
+            canSaveCurrent={reply.body.trim().length > 0}
+          />
+          <button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => reply.setOpen(false)}>×</button>
+        </div>
       </div>
       <Textarea
         value={reply.body}
         onChange={(e) => reply.setBody(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Tab" || e.key === " ") {
+            const pos = e.currentTarget.selectionStart ?? reply.body.length
+            if (reply.expandShortcutAt(pos)) {
+              e.preventDefault()
+            }
+          }
+        }}
         rows={4}
         placeholder={t("emailDetail.replyPlaceholder")}
         className="mb-2"
       />
-      <div className="flex justify-end gap-2">
-        <Button variant="outline" size="sm" onClick={() => reply.setOpen(false)} disabled={reply.busy}>{t("common.cancel")}</Button>
-        <Button size="sm" onClick={reply.send} disabled={reply.busy || !reply.body.trim()}>
-          {reply.busy ? t("common.sending") : t("common.send")}
-        </Button>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs text-muted-foreground">{t("compose.shortcutTip")}</span>
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" size="sm" onClick={() => reply.setOpen(false)} disabled={reply.busy}>{t("common.cancel")}</Button>
+          <Button size="sm" onClick={reply.send} disabled={reply.busy || !reply.body.trim()}>
+            {reply.busy ? t("common.sending") : t("common.send")}
+          </Button>
+        </div>
       </div>
     </div>
   )

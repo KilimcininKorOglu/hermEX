@@ -512,10 +512,31 @@ export interface SignatureEntry {
 }
 
 export interface TemplateEntry {
+  id?: number
   name: string
+  category?: string
+  shortcut?: string
   subject: string
   body: string
   is_html: boolean
+  scope?: 'personal' | 'domain'
+  originalName?: string
+}
+
+export interface SnoozedMailItem {
+  id: string
+  from: string
+  fromName: string
+  subject: string
+  preview: string
+  date: string
+  snoozeUntil: string
+  origFolder: string
+  read: boolean
+  starred: boolean
+  hasAttachments: boolean
+  size: number
+  labels?: string[]
 }
 
 export interface Category {
@@ -1184,9 +1205,9 @@ class API {
     await this.delete('/signatures?name=' + encodeURIComponent(name))
   }
 
-  // Message templates / snippets
-  async getTemplates(): Promise<{ templates?: TemplateEntry[] }> {
-    return this.get<{ templates?: TemplateEntry[] }>('/templates')
+  // Message templates / canned responses
+  async getTemplates(): Promise<{ templates?: TemplateEntry[]; sharedTemplates?: TemplateEntry[] }> {
+    return this.get<{ templates?: TemplateEntry[]; sharedTemplates?: TemplateEntry[] }>('/templates')
   }
 
   async saveTemplate(entry: TemplateEntry): Promise<{ template?: TemplateEntry }> {
@@ -1195,6 +1216,21 @@ class API {
 
   async deleteTemplate(name: string): Promise<void> {
     await this.delete('/templates?name=' + encodeURIComponent(name))
+  }
+
+  // Snooze management
+  async listSnoozed(): Promise<{ snoozed?: SnoozedMailItem[] }> {
+    return this.get<{ snoozed?: SnoozedMailItem[] }>('/snoozed')
+  }
+
+  async snoozeMail(id: string, until: string, owner?: string): Promise<{ ok: boolean; id: string; snoozeUntil: string; origFolder: string }> {
+    const query = owner ? `?owner=${encodeURIComponent(owner)}` : ''
+    return this.post<{ ok: boolean; id: string; snoozeUntil: string; origFolder: string }>(`/mail/snooze${query}`, { id, until })
+  }
+
+  async unsnoozeMail(id: string, owner?: string): Promise<{ ok: boolean; id: string; folder: string }> {
+    const query = owner ? `?owner=${encodeURIComponent(owner)}` : ''
+    return this.post<{ ok: boolean; id: string; folder: string }>(`/mail/unsnooze${query}`, { id })
   }
 
   // Active client sessions

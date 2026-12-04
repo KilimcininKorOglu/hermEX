@@ -12,6 +12,7 @@ import { ComposePage } from "@/pages/compose"
 import { SentPage } from "@/pages/sent"
 import { DraftsPage } from "@/pages/drafts"
 import { ScheduledPage } from "@/pages/scheduled"
+import { SnoozedPage } from "@/pages/snoozed"
 import { SharedPage } from "@/pages/shared"
 import { TrashPage } from "@/pages/trash"
 import { ContactsPage } from "@/pages/contacts"
@@ -169,6 +170,7 @@ function AppContent() {
           <Route path="sent" element={<SentPage />} />
           <Route path="drafts" element={<DraftsPage />} />
           <Route path="scheduled" element={<ScheduledPage />} />
+          <Route path="snoozed" element={<SnoozedPage />} />
           <Route path="trash" element={<TrashPage />} />
           <Route path="shared" element={<SharedPage />} />
           <Route path="public-folders" element={<PublicFoldersPage />} />

@@ -218,6 +218,8 @@ def test_folders_and_append(c: RawIMAP, test_box: str, test_box2: str, msg1: byt
     record("LIST_all", st == "OK" and len(un) >= 1, f"{len(un)} folders")
     st, txt, un = c.cmd('LIST (SPECIAL-USE) "" "*"')
     record("LIST_special_use", st == "OK", f"{len(un)} special-use")
+    has_snoozed = any("\\snoozed" in u.lower() for u in un)
+    record("LIST_special_use_snoozed", st == "OK" and has_snoozed, f"{len(un)} special-use")
 
     c.cmd(f'DELETE "{test_box}"')
     c.cmd(f'DELETE "{test_box2}"')

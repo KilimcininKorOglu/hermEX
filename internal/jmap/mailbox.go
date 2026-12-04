@@ -46,6 +46,8 @@ func mailboxRole(fid int64) (*string, int) {
 		roleName, order = "junk", 4
 	case int64(mapi.PrivateFIDDeletedItems):
 		roleName, order = "trash", 5
+	case int64(mapi.PrivateFIDSnoozed):
+		roleName, order = "snoozed", 6
 	}
 	if roleName == "" {
 		return nil, order
@@ -403,6 +405,7 @@ func isBuiltinMailbox(fid int64) bool {
 		int64(mapi.PrivateFIDSentItems),
 		int64(mapi.PrivateFIDDeletedItems),
 		int64(mapi.PrivateFIDJunk),
+		int64(mapi.PrivateFIDSnoozed),
 	}, fid)
 }
 

@@ -105,6 +105,7 @@ var distinguishedFolders = map[string]int64{
 	// keeps the addresses it has autocompleted; without a folder to put them in,
 	// the client creates one of its own and the two never agree.
 	"archive":             mapi.PrivateFIDArchive,
+	"snoozed":             mapi.PrivateFIDSnoozed,
 	"conversationhistory": mapi.PrivateFIDConversationHistory,
 	"recipientcache":      mapi.PrivateFIDRecipientCache,
 	// The rest of the built-in hierarchy, by the name EWS gives it. Every mailbox

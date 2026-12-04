@@ -23,6 +23,7 @@ var wellKnownFolders = map[string]int64{
 	"deleted":  int64(mapi.PrivateFIDDeletedItems),
 	"outbox":   int64(mapi.PrivateFIDOutbox),
 	"archive":  int64(mapi.PrivateFIDArchive),
+	"snoozed":  int64(mapi.PrivateFIDSnoozed),
 	"calendar": int64(mapi.PrivateFIDCalendar),
 	"contacts": int64(mapi.PrivateFIDContacts),
 	"tasks":    int64(mapi.PrivateFIDTasks),

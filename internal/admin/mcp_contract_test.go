@@ -490,6 +490,11 @@ func (e *contractEnv) runDomainToolContracts() {
 	e.callOK("check_dns", map[string]any{"domain": "contract.test"})
 	e.callOK("export_dkim", map[string]any{"domain": "contract.test"})
 	e.callOK("delete_dkim", map[string]any{"domain": "contract.test", "selector": "sel1"})
+	crRaw := e.callOK("create_canned_response", map[string]any{"domain": "contract.test", "name": "Support Greeting", "category": "Support", "shortcut": "sup", "subject": "Hello", "body": "Hi {{sender_name}}"})
+	crID := unmarshalJSONID(e.t, crRaw, "create_canned_response")
+	e.callOK("list_canned_responses", map[string]any{"domain": "contract.test"})
+	e.callOK("update_canned_response", map[string]any{"domain": "contract.test", "id": crID, "name": "Support Greeting v2", "body": "Hello again"})
+	e.callOK("delete_canned_response", map[string]any{"domain": "contract.test", "id": crID})
 	e.callOK("delete_domain", map[string]any{"domain": "temp.contract.test"})
 	e.callOK("delete_org", map[string]any{"id": orgID})
 }
@@ -1335,6 +1340,11 @@ func exerciseDomainAdminAllowedOps(t *testing.T, domSess *mcp.ClientSession, dom
 	callSessOK(t, domSess, "delete_user", map[string]any{"email": "domu@contract.test"})
 	callSessOK(t, domSess, "list_av_quarantine", nil)
 	callSessOK(t, domSess, "list_mail_reports", map[string]any{"kind": "dmarc"})
+	crRaw := callSessOK(t, domSess, "create_canned_response", map[string]any{"domain": "contract.test", "name": "DomCanned", "body": "Reply"})
+	crID := unmarshalJSONID(t, crRaw, "domadmin create_canned_response")
+	callSessOK(t, domSess, "list_canned_responses", map[string]any{"domain": "contract.test"})
+	callSessOK(t, domSess, "update_canned_response", map[string]any{"domain": "contract.test", "id": crID, "name": "DomCanned2", "body": "Reply2"})
+	callSessOK(t, domSess, "delete_canned_response", map[string]any{"domain": "contract.test", "id": crID})
 }
 
 func assertMCPDomainAdminScope(t *testing.T, env *contractEnv) {
@@ -1361,6 +1371,8 @@ func assertMCPDomainAdminScope(t *testing.T, env *contractEnv) {
 	callMustFail(t, domSess, "create_user", map[string]any{"email": "x@other.test", "password": "StrongPass!1"})
 	callMustFail(t, domSess, "set_domain_defaults", map[string]any{"domain": "other.test", "lang": "tr"})
 	callMustFail(t, domSess, "list_public_folders", map[string]any{"domain": "other.test"})
+	callMustFail(t, domSess, "list_canned_responses", map[string]any{"domain": "other.test"})
+	callMustFail(t, domSess, "create_canned_response", map[string]any{"domain": "other.test", "name": "Hijack", "body": "x"})
 	callMustFail(t, domSess, "create_alias", map[string]any{"alias": "hijack@contract.test", "main": "bob@other.test"})
 	callMustFail(t, domSess, "update_contact", map[string]any{"email": "ext@otherpartner.test", "displayname": "Hijacked"})
 	callMustFail(t, domSess, "delete_contact", map[string]any{"email": "ext@otherpartner.test"})
@@ -1411,6 +1423,7 @@ func TestMCPEmptyListsReturnJSONArray(t *testing.T) {
 		{"list_mail_reports", map[string]any{"kind": "failure"}},
 		{"list_mail_reports", map[string]any{"kind": "dmarc"}},
 		{"list_mail_reports", map[string]any{"kind": "tlsrpt"}},
+		{"list_canned_responses", map[string]any{"domain": "contract.test"}},
 		{"list_migrations", nil},
 		{"tail_logs", nil},
 	}

@@ -1217,10 +1217,13 @@ func sweepMailbox(ctx context.Context, path string, deliver spooler.DeliverFunc,
 	mbCtx, cancelMailbox := context.WithTimeout(ctx, perMailboxSweepBudget)
 	// A panic releasing this mailbox's sends is this mailbox's failure: its message
 	// stays in the Outbox, so a crash would repeat on every start.
+	var snStats objectstore.SnoozeSweepStats
 	err = lifecycle.Contain(func() error {
-		var perr error
-		stats, perr = spooler.ProcessDueOutboxStats(mbCtx, st, deliver, onGiveUp, time.Now())
-		return perr
+		now := time.Now()
+		var perr, serr error
+		stats, perr = spooler.ProcessDueOutboxStats(mbCtx, st, deliver, onGiveUp, now)
+		snStats, serr = st.ProcessDueSnoozes(mbCtx, now)
+		return errors.Join(perr, serr)
 	})
 	budgetSpent := mbCtx.Err() != nil && ctx.Err() == nil
 	cancelMailbox()
@@ -1242,6 +1245,10 @@ func sweepMailbox(ctx context.Context, path string, deliver spooler.DeliverFunc,
 	if stats.Released > 0 {
 		log.Printf("hermex-mta send-later: released %d scheduled message(s) from %s", stats.Released, path)
 		logger.Info(logging.MTA, "sendlater.release", logging.Fields{"count": stats.Released, "mailbox": path})
+	}
+	if snStats.Awakened > 0 {
+		log.Printf("hermex-mta snooze: awakened %d snoozed message(s) in %s", snStats.Awakened, path)
+		logger.Info(logging.MTA, "snooze.awaken", logging.Fields{"count": snStats.Awakened, "mailbox": path})
 	}
 	return stats, failed, overBudget
 }

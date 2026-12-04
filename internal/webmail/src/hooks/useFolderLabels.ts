@@ -6,6 +6,8 @@ const BUILTIN_LABEL_KEYS: Record<string, string> = {
   inbox: "nav.inbox",
   sent: "nav.sent",
   drafts: "nav.drafts",
+  scheduled: "nav.scheduled",
+  snoozed: "nav.snoozed",
   trash: "nav.trash",
   spam: "nav.spam",
   archive: "nav.archive",

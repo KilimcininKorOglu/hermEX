@@ -31,6 +31,7 @@ var builtinSlugs = map[int64]string{
 	mapi.PrivateFIDDeletedItems: "trash",
 	mapi.PrivateFIDJunk:         "spam",
 	mapi.PrivateFIDArchive:      "archive",
+	mapi.PrivateFIDSnoozed:      "snoozed",
 }
 
 // slugOf is the one slug the server emits for a folder it resolved: the fixed

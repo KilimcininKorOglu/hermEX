@@ -325,9 +325,37 @@ def verify_mcp_domain_and_dns(cfg: AdminMCPConfig, token: str, sid: str) -> None
     verify_mcp_dns_srv(cfg, token, sid, dom_name)
 
 
+def verify_mcp_canned_responses(cfg: AdminMCPConfig, token: str, sid: str, dom_name: str) -> None:
+    name = f"E2E Canned {uuid.uuid4().hex[:6]}"
+    shortcut = f"mcpe2e{uuid.uuid4().hex[:4]}"
+    cr_id = 0
+    try:
+        ok_cr, cr_obj = mcp_tool_json(
+            cfg, token, sid, 27, "create_canned_response",
+            {"domain": dom_name, "name": name, "category": "E2E", "shortcut": shortcut, "subject": "Subj {{subject}}", "body": "Hi {{sender_name}}"},
+        )
+        cr_id = int(cr_obj.get("id", cr_obj.get("ID", 0)) or 0) if isinstance(cr_obj, dict) else 0
+        ok_ls, ls_obj = mcp_tool_json(cfg, token, sid, 28, "list_canned_responses", {"domain": dom_name})
+        listed = any(isinstance(x, dict) and int(x.get("id", x.get("ID", 0)) or 0) == cr_id for x in (ls_obj if isinstance(ls_obj, list) else []))
+        record("MCP_canned_response_create_list", bool(ok_cr and cr_id > 0 and ok_ls and listed), f"id={cr_id}")
+        if cr_id > 0:
+            ok_up, up_obj = mcp_tool_json(
+                cfg, token, sid, 29, "update_canned_response",
+                {"domain": dom_name, "id": cr_id, "name": name + " Upd", "category": "E2E", "shortcut": shortcut, "subject": "Upd", "body": "Body"},
+            )
+            record("MCP_canned_response_update", bool(ok_up and isinstance(up_obj, dict)), f"ok={ok_up}")
+    finally:
+        if cr_id > 0:
+            ok_dl, _ = mcp_tool_json(cfg, token, sid, 30, "delete_canned_response", {"domain": dom_name, "id": cr_id})
+            record("MCP_canned_response_delete", bool(ok_dl), f"id={cr_id}")
+
+
 def exercise_sieve_jmap_mcp(cfg: AdminMCPConfig, token: str, sid: str) -> None:
     verify_mcp_system_sieve_jmap(cfg, token, sid)
     verify_mcp_domain_and_dns(cfg, token, sid)
+    dom_name = first_domain_name(cfg, token, sid)
+    if dom_name:
+        verify_mcp_canned_responses(cfg, token, sid, dom_name)
     ok_sys, sys_obj = mcp_tool_json(cfg, token, sid, 25, "show_system_settings")
     has_mig = isinstance(sys_obj, dict) and "migration_settings" in sys_obj
     record("MCP_migration_settings_present", bool(ok_sys and has_mig), f"ok={ok_sys}")

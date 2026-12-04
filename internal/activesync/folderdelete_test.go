@@ -66,7 +66,7 @@ func TestFolderDeleteDistinguished(t *testing.T) {
 		mapi.PrivateFIDInbox, mapi.PrivateFIDDraft, mapi.PrivateFIDDeletedItems,
 		mapi.PrivateFIDSentItems, mapi.PrivateFIDOutbox, mapi.PrivateFIDCalendar,
 		mapi.PrivateFIDContacts, mapi.PrivateFIDTasks, mapi.PrivateFIDNotes,
-		mapi.PrivateFIDJournal, mapi.PrivateFIDJunk,
+		mapi.PrivateFIDJournal, mapi.PrivateFIDJunk, mapi.PrivateFIDSnoozed,
 	}
 	for _, fid := range builtins {
 		id := strconv.FormatInt(fid, 10)

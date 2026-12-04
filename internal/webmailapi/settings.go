@@ -754,13 +754,27 @@ func (s *Server) handleDeleteSignature(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// ---- Templates (webmail's own key) ----
+// ---- Templates / Canned Responses ----
+
+const (
+	maxPersonalTemplates = 200
+	maxTemplateBodyLen   = 64 * 1024
+)
+
+type domainCannedReader interface {
+	ListDomainCannedResponsesByDomain(domain string) ([]directory.CannedResponse, error)
+}
 
 type templateJSON struct {
-	Name    string `json:"name"`
-	Subject string `json:"subject"`
-	Body    string `json:"body"`
-	IsHTML  bool   `json:"is_html"`
+	ID           int64  `json:"id,omitempty"`
+	Name         string `json:"name"`
+	Category     string `json:"category,omitempty"`
+	Shortcut     string `json:"shortcut,omitempty"`
+	Subject      string `json:"subject"`
+	Body         string `json:"body"`
+	IsHTML       bool   `json:"is_html"`
+	Scope        string `json:"scope,omitempty"`
+	OriginalName string `json:"originalName,omitempty"`
 }
 
 // readTemplates decodes the stored templates; like readSigs, a list that does not
@@ -771,47 +785,136 @@ func readTemplates(m map[string]json.RawMessage) ([]templateJSON, error) {
 	return t, err
 }
 
+func normalizeTemplateInput(in templateJSON) (templateJSON, error) {
+	cr := directory.CannedResponse{
+		Name: in.Name, Category: in.Category, Shortcut: in.Shortcut,
+		Subject: in.Subject, Body: in.Body, IsHTML: in.IsHTML,
+	}
+	if err := directory.ValidateCannedResponse(&cr); err != nil {
+		return templateJSON{}, err
+	}
+	return templateJSON{
+		Name:     cr.Name,
+		Category: cr.Category,
+		Shortcut: cr.Shortcut,
+		Subject:  cr.Subject,
+		Body:     cr.Body,
+		IsHTML:   cr.IsHTML,
+		Scope:    "personal",
+	}, nil
+}
+
+func (s *Server) sharedDomainTemplates(email string) []templateJSON {
+	rd, ok := s.auth.(domainCannedReader)
+	if !ok {
+		return []templateJSON{}
+	}
+	_, domain, hasAt := strings.Cut(strings.ToLower(strings.TrimSpace(email)), "@")
+	if !hasAt || domain == "" {
+		return []templateJSON{}
+	}
+	list, err := rd.ListDomainCannedResponsesByDomain(domain)
+	if err != nil {
+		logError("templates-shared-read", err, logging.Fields{"domain": domain})
+		return []templateJSON{}
+	}
+	out := make([]templateJSON, 0, len(list))
+	for i := range list {
+		out = append(out, templateJSON{
+			ID:       list[i].ID,
+			Name:     list[i].Name,
+			Category: list[i].Category,
+			Shortcut: list[i].Shortcut,
+			Subject:  list[i].Subject,
+			Body:     list[i].Body,
+			IsHTML:   list[i].IsHTML,
+			Scope:    "domain",
+		})
+	}
+	return out
+}
+
 func (s *Server) handleGetTemplates(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.session(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	shared := s.sharedDomainTemplates(c.Email)
 	s.withSettings(w, r, func(_ *objectstore.Store, m map[string]json.RawMessage) (any, bool) {
 		ts, err := readTemplates(m)
 		if err != nil {
 			return settingsUnreadable(err), false
 		}
-		return map[string]any{"templates": ts}, false
+		for i := range ts {
+			if ts[i].Scope == "" {
+				ts[i].Scope = "personal"
+			}
+		}
+		return map[string]any{"templates": ts, "sharedTemplates": shared}, false
 	})
 }
 
+func upsertTemplateList(ts []templateJSON, matchName string, next templateJSON) ([]templateJSON, settingsFailure, bool) {
+	updatedIdx := -1
+	for i := range ts {
+		if ts[i].Name == matchName {
+			updatedIdx = i
+		} else if ts[i].Name == next.Name || (next.Shortcut != "" && ts[i].Shortcut == next.Shortcut) {
+			return nil, settingsFailure{status: http.StatusBadRequest, msg: "duplicate template name or shortcut"}, false
+		}
+	}
+	if updatedIdx >= 0 {
+		ts[updatedIdx] = next
+		return ts, settingsFailure{}, true
+	}
+	if len(ts) >= maxPersonalTemplates {
+		return nil, settingsFailure{status: http.StatusBadRequest, msg: "template limit reached"}, false
+	}
+	return append(ts, next), settingsFailure{}, true
+}
+
 func (s *Server) handlePostTemplate(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.session(r); !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
 	var in templateJSON
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
 		return
+	}
+	matchName := strings.TrimSpace(in.OriginalName)
+	next, verr := normalizeTemplateInput(in)
+	if verr != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": verr.Error()})
+		return
+	}
+	if matchName == "" {
+		matchName = next.Name
 	}
 	s.withSettings(w, r, func(_ *objectstore.Store, m map[string]json.RawMessage) (any, bool) {
 		ts, err := readTemplates(m)
 		if err != nil {
 			return settingsUnreadable(err), false
 		}
-		updated := false
-		for i := range ts {
-			if ts[i].Name == in.Name {
-				ts[i] = in
-				updated = true
-				break
-			}
+		nextList, fail, ok := upsertTemplateList(ts, matchName, next)
+		if !ok {
+			return fail, false
 		}
-		if !updated {
-			ts = append(ts, in)
-		}
-		if err := putSetting(m, "webmailTemplates", ts); err != nil {
+		if err := putSetting(m, "webmailTemplates", nextList); err != nil {
 			return settingsUnsaved(err), false
 		}
-		return map[string]any{"template": in}, true
+		return map[string]any{"template": next}, true
 	})
 }
 
 func (s *Server) handleDeleteTemplate(w http.ResponseWriter, r *http.Request) {
-	name := r.URL.Query().Get("name")
+	name := strings.TrimSpace(r.URL.Query().Get("name"))
+	if name == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "template name required"})
+		return
+	}
 	s.withSettings(w, r, func(_ *objectstore.Store, m map[string]json.RawMessage) (any, bool) {
 		ts, err := readTemplates(m)
 		if err != nil {

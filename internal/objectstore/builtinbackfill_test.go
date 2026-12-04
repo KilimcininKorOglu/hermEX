@@ -16,6 +16,7 @@ func TestAFreshMailboxHasEveryDefaultFolder(t *testing.T) {
 	defer mustClose(t, st)
 	for _, fid := range []uint64{
 		mapi.PrivateFIDArchive,
+		mapi.PrivateFIDSnoozed,
 		mapi.PrivateFIDConversationHistory,
 		mapi.PrivateFIDRecipientCache,
 	} {
@@ -35,10 +36,11 @@ func TestAnOlderMailboxGainsTheMissingFolders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Remove the three folders to make the store look like one provisioned
+	// Remove the folders to make the store look like one provisioned
 	// before they existed.
 	for _, fid := range []uint64{
 		mapi.PrivateFIDArchive,
+		mapi.PrivateFIDSnoozed,
 		mapi.PrivateFIDConversationHistory,
 		mapi.PrivateFIDRecipientCache,
 	} {
@@ -62,6 +64,7 @@ func TestAnOlderMailboxGainsTheMissingFolders(t *testing.T) {
 		name string
 	}{
 		{mapi.PrivateFIDArchive, "Archive"},
+		{mapi.PrivateFIDSnoozed, "Snoozed"},
 		{mapi.PrivateFIDConversationHistory, "Conversation History"},
 		{mapi.PrivateFIDRecipientCache, "Recipient Cache"},
 	} {

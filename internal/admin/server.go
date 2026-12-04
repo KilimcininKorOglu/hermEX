@@ -263,6 +263,10 @@ type Directory interface {
 	EnsureOABOAL(oabGUID, listKey string) (directory.OABOALState, error)
 	SaveOABOAL(st directory.OABOALState) error
 	ListOABRecordsForScope(scopeType string, scopeID int64) ([]directory.OABRecord, error)
+	ListDomainCannedResponses(domainID int64) ([]directory.CannedResponse, error)
+	CreateDomainCannedResponse(cr directory.CannedResponse) (int64, error)
+	UpdateDomainCannedResponse(cr directory.CannedResponse) (bool, error)
+	DeleteDomainCannedResponse(domainID, id int64) (bool, error)
 }
 
 // ModerationExecutor executes moderation approve/reject/preview operations
@@ -447,6 +451,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /admin/domains/{domainID}/dnscheck", s.protect(s.requireSystem(s.handleGetDomainDNS)))
 	mux.Handle("GET /admin/domains/{domainID}/createdefaults", s.protect(s.requireSystem(s.handleGetDomainDefaults)))
 	mux.Handle("PUT /admin/domains/{domainID}/createdefaults", s.protect(s.requireSystem(s.handleSetDomainDefaults)))
+	mux.Handle("GET /admin/domains/{domainID}/canned-responses", s.protect(http.HandlerFunc(s.handleListDomainCannedResponses)))
+	mux.Handle("POST /admin/domains/{domainID}/canned-responses", s.protect(http.HandlerFunc(s.handleCreateDomainCannedResponse)))
+	mux.Handle("PUT /admin/domains/{domainID}/canned-responses/{id}", s.protect(http.HandlerFunc(s.handleUpdateDomainCannedResponse)))
+	mux.Handle("DELETE /admin/domains/{domainID}/canned-responses/{id}", s.protect(http.HandlerFunc(s.handleDeleteDomainCannedResponse)))
 	mux.Handle("GET /admin/defaults", s.protect(s.requireSystem(s.handleGetDefaults)))
 	mux.Handle("PUT /admin/defaults", s.protect(s.requireSystem(s.handleSetDefaults)))
 	mux.Handle("GET /admin/mailq", s.protect(s.requireSystem(s.handleGetMailq)))
@@ -735,6 +743,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/ui/domains/{domainID}/gateway", s.handleUISaveDomainGateway)
 	mux.HandleFunc("POST /admin/ui/domains/{domainID}/gateway/delete", s.handleUIDeleteDomainGateway)
 	mux.HandleFunc("GET /admin/ui/domains/{domainID}/dnscheck", s.handleUIDomainDNS)
+	mux.HandleFunc("POST /admin/ui/domains/{domainID}/canned-responses", s.handleUICreateDomainCannedResponse)
+	mux.HandleFunc("POST /admin/ui/domains/{domainID}/canned-responses/{id}/delete", s.handleUIDeleteDomainCannedResponse)
 	mux.HandleFunc("POST /admin/ui/domains/{domainID}/purge", s.handleUIPurgeDomain)
 	mux.HandleFunc("GET /admin/ui/aliases", s.handleUIAliases)
 	mux.HandleFunc("POST /admin/ui/aliases", s.handleUICreateAlias)

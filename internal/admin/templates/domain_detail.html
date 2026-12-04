@@ -184,6 +184,11 @@
 </form>
 {{end}}
 </section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "message-square" "Title" "domainDetail.cannedTitle" "Desc" "domainDetail.cannedDesc")}}
+{{template "canned-responses-panel" .}}
+</section>
 </section>
 
 <section class="tabpanel">
@@ -381,3 +386,36 @@
 {{end}}
 </tbody>
 </table>{{end}}
+
+{{define "canned-responses-panel"}}<div id="canned-responses-panel">
+{{if .CannedError}}<p class="error">{{t .CannedError}}</p>{{end}}
+{{if .CannedReadError}}<p class="error">{{t .CannedReadError}}</p>{{else}}
+<table class="grid">
+<thead><tr><th>{{t "domainDetail.cannedName"}}</th><th>{{t "domainDetail.cannedCategory"}}</th><th>{{t "domainDetail.cannedShortcut"}}</th><th>{{t "domainDetail.cannedSubject"}}</th><th></th></tr></thead>
+<tbody>
+{{range .CannedResponses}}<tr>
+<td><strong>{{.Name}}</strong>{{if .IsHTML}} <span class="badge">HTML</span>{{end}}</td>
+<td>{{.Category}}</td>
+<td>{{if .Shortcut}}<code>/{{.Shortcut}}</code>{{end}}</td>
+<td>{{.Subject}}</td>
+<td>
+<form hx-post="/admin/ui/domains/{{$.Domain.ID}}/canned-responses/{{.ID}}/delete" hx-target="#canned-responses-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="secondary">{{t "domainDetail.cannedDelete"}}</button>
+</form>
+</td>
+</tr>
+{{else}}<tr><td colspan="5" class="empty">{{t "domainDetail.cannedNone"}}</td></tr>{{end}}
+</tbody>
+</table>
+<form class="form-grid" hx-post="/admin/ui/domains/{{.Domain.ID}}/canned-responses" hx-target="#canned-responses-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "domainDetail.cannedName"}} <input type="text" name="name" maxlength="120" required></label>
+<label>{{t "domainDetail.cannedCategory"}} <input type="text" name="category" maxlength="60"></label>
+<label>{{t "domainDetail.cannedShortcut"}} <input type="text" name="shortcut" maxlength="32" placeholder="greet"></label>
+<label>{{t "domainDetail.cannedSubject"}} <input type="text" name="subject" maxlength="255"></label>
+<label>{{t "domainDetail.cannedBody"}} <textarea name="body" rows="3" required></textarea></label>
+<label class="check"><input type="checkbox" name="is_html" value="1"> {{t "domainDetail.cannedIsHTML"}}</label>
+<p class="hint">{{t "domainDetail.cannedPlaceholders"}} <code>{{"{{sender_name}}"}}</code> <code>{{"{{sender_email}}"}}</code> <code>{{"{{my_name}}"}}</code> <code>{{"{{my_email}}"}}</code> <code>{{"{{subject}}"}}</code> <code>{{"{{date}}"}}</code> <code>{{"{{time}}"}}</code></p>
+<button type="submit">{{t "domainDetail.cannedAdd"}}</button>
+</form>
+{{end}}
+</div>{{end}}

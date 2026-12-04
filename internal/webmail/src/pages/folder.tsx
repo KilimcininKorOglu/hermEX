@@ -5,7 +5,9 @@ import {
   Trash2,
   MoreHorizontal,
   Star,
+  AlarmClock,
 } from "lucide-react"
+import { SnoozePopover } from "@/components/snooze-popover"
 import { cn } from "@/lib/utils"
 import { useI18n } from "@/hooks/useI18n"
 import { slugLabel, useUserFolders } from "@/hooks/useFolderLabels"
@@ -103,6 +105,20 @@ export function FolderPage() {
     }
   }
 
+  const canSnoozeFolder = type !== "drafts" && type !== "trash" && type !== "sent"
+
+  const snoozeIds = async (ids: string[], untilIso: string) => {
+    if (ids.length === 0) return
+    try {
+      await Promise.all(ids.map((id) => api.snoozeMail(id, untilIso)))
+      toast.success(t("snoozed.snoozedToast"))
+      sel.clear()
+      await loadFolder()
+    } catch {
+      toast.error(t("snoozed.snoozeFailed"))
+    }
+  }
+
   const bulkActions: BulkAction[] = [
     { key: "delete", label: t("common.remove"), icon: Trash2, onClick: handleDelete, destructive: true },
   ]
@@ -114,7 +130,22 @@ export function FolderPage() {
         iconClassName={pageColor}
         title={pageTitle}
         badge={<Badge variant="secondary">{emails.length}</Badge>}
-        actions={<BulkActionBar ids={sel.ids} actions={bulkActions} onClear={sel.clear} />}
+        actions={
+          <div className="flex items-center gap-2 flex-wrap">
+            <BulkActionBar ids={sel.ids} actions={bulkActions} onClear={sel.clear} />
+            {canSnoozeFolder && sel.ids.length > 0 && (
+              <SnoozePopover
+                onSnooze={(iso) => snoozeIds(sel.ids, iso)}
+                trigger={
+                  <Button variant="outline" size="sm">
+                    <AlarmClock className="h-4 w-4 mr-1" />
+                    {t("snoozed.snooze")}
+                  </Button>
+                }
+              />
+            )}
+          </div>
+        }
       />
 
       {loading ? (
@@ -182,6 +213,18 @@ export function FolderPage() {
                   {formatAbsolute(email.date)}
                 </div>
               </div>
+              {canSnoozeFolder && (
+                <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
+                  <SnoozePopover
+                    onSnooze={(iso) => snoozeIds([email.id], iso)}
+                    trigger={
+                      <Button variant="ghost" size="icon" className="h-8 w-8" title={t("snoozed.snooze")}>
+                        <AlarmClock className="h-4 w-4" />
+                      </Button>
+                    }
+                  />
+                </div>
+              )}
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button

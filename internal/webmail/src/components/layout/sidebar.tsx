@@ -5,6 +5,7 @@ import {
   Send,
   FileText,
   Clock,
+  AlarmClock,
   Trash2,
   Star,
   AlertCircle,
@@ -87,6 +88,7 @@ const mainNavItems: NavItem[] = [
   { icon: Send, label: "nav.sent", path: "/sent", shortcut: "gt" },
   { icon: FileText, label: "nav.drafts", path: "/drafts", shortcut: "gd" },
   { icon: Clock, label: "nav.scheduled", path: "/scheduled" },
+  { icon: AlarmClock, label: "nav.snoozed", path: "/snoozed" },
   { icon: Trash2, label: "nav.trash", path: "/trash", shortcut: "gT" },
   { icon: Users, label: "nav.shared", path: "/shared" },
   { icon: FolderOpen, label: "nav.publicFolders", path: "/public-folders" },
@@ -1069,8 +1071,9 @@ export function Sidebar({ collapsed, onToggle, mobileOpen = false, onMobileClose
   const [hovered, setHovered] = useState(false)
   const { loadSharedMailboxes, inboxUnread } = useMailbox()
 
-  // Spam total (inbox unread comes from the shared MailboxContext).
+  // Spam total & snoozed count (inbox unread comes from the shared MailboxContext).
   const [spamCount, setSpamCount] = useState(0)
+  const [snoozedCount, setSnoozedCount] = useState(0)
   // The user's own folders, each labelled so two of one name read differently.
   const [customFolders, setCustomFolders] = useState<SidebarFolder[]>([])
   // Pinned favourite folders, shown in a section at the top of the folder list.
@@ -1144,6 +1147,12 @@ export function Sidebar({ collapsed, onToggle, mobileOpen = false, onMobileClose
         if (!cancelled) setSpamCount((spam.emails ?? []).length)
       } catch {
         if (!cancelled) setSpamCount(0)
+      }
+      try {
+        const sn = await api.listSnoozed()
+        if (!cancelled) setSnoozedCount((sn.snoozed ?? []).length)
+      } catch {
+        if (!cancelled) setSnoozedCount(0)
       }
       await loadCustomFolders()
       await loadSavedSearches()
@@ -1307,9 +1316,11 @@ export function Sidebar({ collapsed, onToggle, mobileOpen = false, onMobileClose
   const folderLabels = new Map(customFolders.map((f) => [f.id, f.label]))
 
   // Inject real counts into the nav items (badges only render when > 0).
-  const mainNav = mainNavItems.map((item) =>
-    item.path === "/inbox" ? { ...item, count: inboxUnread } : item
-  )
+  const mainNav = mainNavItems.map((item) => {
+    if (item.path === "/inbox") return { ...item, count: inboxUnread }
+    if (item.path === "/snoozed") return { ...item, count: snoozedCount }
+    return item
+  })
   const folders: NavItem[] = folderItems.map((item) =>
     item.path === "/spam" ? { ...item, count: spamCount } : item
   )

@@ -32,6 +32,7 @@ var migrationRootMap = map[string]int64{
 	"junk email":           int64(mapi.PrivateFIDJunk),
 	"spam":                 int64(mapi.PrivateFIDJunk),
 	"archive":              int64(mapi.PrivateFIDArchive),
+	"snoozed":              int64(mapi.PrivateFIDSnoozed),
 	"outbox":               int64(mapi.PrivateFIDOutbox),
 	"calendar":             int64(mapi.PrivateFIDCalendar),
 	"contacts":             int64(mapi.PrivateFIDContacts),

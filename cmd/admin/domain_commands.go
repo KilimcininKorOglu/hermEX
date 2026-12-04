@@ -134,6 +134,34 @@ var domainCommands = []command{
 		minArgs: 2, maxArgs: 3,
 		run: runDeleteDKIM,
 	},
+	{
+		name:    "list-canned-responses",
+		args:    "<domain>",
+		note:    "list shared canned response templates configured for a domain",
+		minArgs: 2, maxArgs: 2,
+		run: runListCannedResponses,
+	},
+	{
+		name:    "create-canned-response",
+		args:    "<domain> [options]...",
+		note:    "create a domain-shared canned response template (--name=, --body=, --category=, --shortcut=, --subject=, --html)",
+		minArgs: 2, maxArgs: 0,
+		run: runCreateCannedResponse,
+	},
+	{
+		name:    "update-canned-response",
+		args:    "<domain> <id> [options]...",
+		note:    "update a domain-shared canned response template (--name=, --category=, --shortcut=, --subject=, --body=, --html=true|false)",
+		minArgs: 3, maxArgs: 0,
+		run: runUpdateCannedResponse,
+	},
+	{
+		name:    "delete-canned-response",
+		args:    "<domain> <id>",
+		note:    "delete a domain-shared canned response template by id",
+		minArgs: 3, maxArgs: 3,
+		run: runDeleteCannedResponse,
+	},
 }
 
 func init() {
@@ -1029,4 +1057,131 @@ func runDeleteDKIM(c *cmdContext) {
 		log.Fatalf("hermex-admin: delete-dkim: %v", err)
 	}
 	outf("all DKIM keys deleted for %s\n", domain)
+}
+
+func runListCannedResponses(c *cmdContext) {
+	domID, err := resolveDomainID(c.dir, c.args[1])
+	if err != nil {
+		log.Fatalf("hermex-admin: list-canned-responses: %v", err)
+	}
+	list, err := c.dir.ListDomainCannedResponses(domID)
+	if err != nil {
+		log.Fatalf("hermex-admin: list-canned-responses: %v", err)
+	}
+	if len(list) == 0 {
+		outln("no canned responses found")
+		return
+	}
+	outf("%-6s %-24s %-14s %-12s %-6s %s\n", "ID", "NAME", "CATEGORY", "SHORTCUT", "HTML", "SUBJECT")
+	for i := range list {
+		cr := list[i]
+		outf("%-6d %-24s %-14s %-12s %-6t %s\n", cr.ID, cr.Name, cr.Category, cr.Shortcut, cr.IsHTML, cr.Subject)
+	}
+}
+
+func parseCannedFlag(cr *directory.CannedResponse, arg string) (bool, error) {
+	if arg == "--html" {
+		cr.IsHTML = true
+		return true, nil
+	}
+	k, v, ok := strings.Cut(arg, "=")
+	if !ok {
+		return false, fmt.Errorf("option %q must be --key=value or --html", arg)
+	}
+	switch k {
+	case "--name":
+		cr.Name = v
+	case "--category":
+		cr.Category = v
+	case "--shortcut":
+		cr.Shortcut = v
+	case "--subject":
+		cr.Subject = v
+	case "--body":
+		cr.Body = v
+	case "--html":
+		cr.IsHTML = strings.EqualFold(v, "true") || v == "1"
+	default:
+		return false, fmt.Errorf("unknown canned response option %q", k)
+	}
+	return true, nil
+}
+
+func applyCannedOptions(cr *directory.CannedResponse, args []string) error {
+	for _, a := range args {
+		if _, err := parseCannedFlag(cr, a); err != nil {
+			return err
+		}
+	}
+	return directory.ValidateCannedResponse(cr)
+}
+
+func runCreateCannedResponse(c *cmdContext) {
+	domID, err := resolveDomainID(c.dir, c.args[1])
+	if err != nil {
+		log.Fatalf("hermex-admin: create-canned-response: %v", err)
+	}
+	cr := directory.CannedResponse{DomainID: domID}
+	if err := applyCannedOptions(&cr, c.args[2:]); err != nil {
+		log.Fatalf("hermex-admin: create-canned-response: %v", err)
+	}
+	id, err := c.dir.CreateDomainCannedResponse(cr)
+	if err != nil {
+		log.Fatalf("hermex-admin: create-canned-response: %v", err)
+	}
+	outf("created canned response %d (%s) for %s\n", id, cr.Name, c.args[1])
+}
+
+func findCannedByID(list []directory.CannedResponse, id int64) (directory.CannedResponse, bool) {
+	for i := range list {
+		if list[i].ID == id {
+			return list[i], true
+		}
+	}
+	return directory.CannedResponse{}, false
+}
+
+func runUpdateCannedResponse(c *cmdContext) {
+	domID, err := resolveDomainID(c.dir, c.args[1])
+	if err != nil {
+		log.Fatalf("hermex-admin: update-canned-response: %v", err)
+	}
+	id, err := strconv.ParseInt(c.args[2], 10, 64)
+	if err != nil || id <= 0 {
+		log.Fatalf("hermex-admin: update-canned-response: invalid id %q", c.args[2])
+	}
+	list, err := c.dir.ListDomainCannedResponses(domID)
+	if err != nil {
+		log.Fatalf("hermex-admin: update-canned-response: %v", err)
+	}
+	cr, ok := findCannedByID(list, id)
+	if !ok {
+		log.Fatalf("hermex-admin: update-canned-response: canned response %d not found", id)
+	}
+	if err := applyCannedOptions(&cr, c.args[3:]); err != nil {
+		log.Fatalf("hermex-admin: update-canned-response: %v", err)
+	}
+	if _, err := c.dir.UpdateDomainCannedResponse(cr); err != nil {
+		log.Fatalf("hermex-admin: update-canned-response: %v", err)
+	}
+	outf("updated canned response %d (%s)\n", cr.ID, cr.Name)
+}
+
+func runDeleteCannedResponse(c *cmdContext) {
+	domID, err := resolveDomainID(c.dir, c.args[1])
+	if err != nil {
+		log.Fatalf("hermex-admin: delete-canned-response: %v", err)
+	}
+	id, err := strconv.ParseInt(c.args[2], 10, 64)
+	if err != nil || id <= 0 {
+		log.Fatalf("hermex-admin: delete-canned-response: invalid id %q", c.args[2])
+	}
+	deleted, err := c.dir.DeleteDomainCannedResponse(domID, id)
+	if err != nil {
+		log.Fatalf("hermex-admin: delete-canned-response: %v", err)
+	}
+	if !deleted {
+		log.Fatalf("hermex-admin: delete-canned-response: canned response %d not found", id)
+	}
+	outf("deleted canned response %d\n", id)
 }

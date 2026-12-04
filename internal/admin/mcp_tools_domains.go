@@ -133,10 +133,37 @@ type mcpDeleteDKIMIn struct {
 	Selector string `json:"selector,omitempty" jsonschema:"optional selector to delete; omit to delete all"`
 }
 
+type mcpCreateCannedIn struct {
+	Domain   string `json:"domain" jsonschema:"domain name or numeric ID"`
+	Name     string `json:"name" jsonschema:"template display name"`
+	Category string `json:"category,omitempty" jsonschema:"optional template category"`
+	Shortcut string `json:"shortcut,omitempty" jsonschema:"optional /shortcut trigger ([a-z0-9_-])"`
+	Subject  string `json:"subject,omitempty" jsonschema:"optional subject template"`
+	Body     string `json:"body" jsonschema:"template body"`
+	IsHTML   bool   `json:"is_html,omitempty" jsonschema:"true when body contains HTML"`
+}
+
+type mcpUpdateCannedIn struct {
+	Domain   string `json:"domain" jsonschema:"domain name or numeric ID"`
+	ID       int64  `json:"id" jsonschema:"canned response ID"`
+	Name     string `json:"name" jsonschema:"template display name"`
+	Category string `json:"category,omitempty" jsonschema:"optional template category"`
+	Shortcut string `json:"shortcut,omitempty" jsonschema:"optional /shortcut trigger ([a-z0-9_-])"`
+	Subject  string `json:"subject,omitempty" jsonschema:"optional subject template"`
+	Body     string `json:"body" jsonschema:"template body"`
+	IsHTML   bool   `json:"is_html,omitempty" jsonschema:"true when body contains HTML"`
+}
+
+type mcpDeleteCannedIn struct {
+	Domain string `json:"domain" jsonschema:"domain name or numeric ID"`
+	ID     int64  `json:"id" jsonschema:"canned response ID"`
+}
+
 func (s *Server) registerDomainMCPTools(srv *mcp.Server, sess mcpSession) {
 	s.registerDomainCoreTools(srv, sess)
 	s.registerDomainPolicyTools(srv, sess)
 	s.registerDomainDKIMTools(srv, sess)
+	s.registerDomainCannedResponseTools(srv, sess)
 }
 
 type mcpDomainView struct {
@@ -633,4 +660,92 @@ func (s *Server) mcpDeleteDKIM(sess mcpSession, in mcpDeleteDKIMIn) (*mcp.CallTo
 		return errResult(err.Error()), nil
 	}
 	return textResult("dkim keys deleted"), nil
+}
+
+func (s *Server) mcpListCannedResponses(sess mcpSession, in mcpDomainIn) (*mcp.CallToolResult, error) {
+	dd, err := s.requireDomainAccess(sess, in.Domain, false)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	list, err := s.dir.ListDomainCannedResponses(dd.ID)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	return jsonResult(list)
+}
+
+func (s *Server) mcpCreateCannedResponse(sess mcpSession, in mcpCreateCannedIn) (*mcp.CallToolResult, error) {
+	dd, err := s.requireDomainAccess(sess, in.Domain, true)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	cr := directory.CannedResponse{
+		DomainID: dd.ID, Name: in.Name, Category: in.Category,
+		Shortcut: in.Shortcut, Subject: in.Subject, Body: in.Body, IsHTML: in.IsHTML,
+	}
+	if err := directory.ValidateCannedResponse(&cr); err != nil {
+		return errResult(err.Error()), nil
+	}
+	id, err := s.dir.CreateDomainCannedResponse(cr)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	cr.ID = id
+	return jsonResult(cr)
+}
+
+func (s *Server) mcpUpdateCannedResponse(sess mcpSession, in mcpUpdateCannedIn) (*mcp.CallToolResult, error) {
+	dd, err := s.requireDomainAccess(sess, in.Domain, true)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	cr := directory.CannedResponse{
+		ID: in.ID, DomainID: dd.ID, Name: in.Name, Category: in.Category,
+		Shortcut: in.Shortcut, Subject: in.Subject, Body: in.Body, IsHTML: in.IsHTML,
+	}
+	if err := directory.ValidateCannedResponse(&cr); err != nil {
+		return errResult(err.Error()), nil
+	}
+	updated, err := s.dir.UpdateDomainCannedResponse(cr)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	if !updated {
+		return errResult("canned response not found"), nil
+	}
+	return jsonResult(cr)
+}
+
+func (s *Server) mcpDeleteCannedResponse(sess mcpSession, in mcpDeleteCannedIn) (*mcp.CallToolResult, error) {
+	dd, err := s.requireDomainAccess(sess, in.Domain, true)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	deleted, err := s.dir.DeleteDomainCannedResponse(dd.ID, in.ID)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	if !deleted {
+		return errResult("canned response not found"), nil
+	}
+	return textResult("canned response deleted"), nil
+}
+
+func (s *Server) registerDomainCannedResponseTools(srv *mcp.Server, sess mcpSession) {
+	addMCPTool(srv, sess, tierDomainRead, false, "list_canned_responses", "List shared canned responses configured for a domain",
+		func(ctx context.Context, in mcpDomainIn) (*mcp.CallToolResult, error) {
+			return s.mcpListCannedResponses(sess, in)
+		})
+	addMCPTool(srv, sess, tierDomainWrite, true, "create_canned_response", "Create a domain-shared canned response template",
+		func(ctx context.Context, in mcpCreateCannedIn) (*mcp.CallToolResult, error) {
+			return s.mcpCreateCannedResponse(sess, in)
+		})
+	addMCPTool(srv, sess, tierDomainWrite, true, "update_canned_response", "Update an existing domain-shared canned response",
+		func(ctx context.Context, in mcpUpdateCannedIn) (*mcp.CallToolResult, error) {
+			return s.mcpUpdateCannedResponse(sess, in)
+		})
+	addMCPTool(srv, sess, tierDomainWrite, true, "delete_canned_response", "Delete a domain-shared canned response",
+		func(ctx context.Context, in mcpDeleteCannedIn) (*mcp.CallToolResult, error) {
+			return s.mcpDeleteCannedResponse(sess, in)
+		})
 }

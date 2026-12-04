@@ -864,6 +864,8 @@ func specialUse(folderID int64) string {
 		return `\Drafts`
 	case int64(mapi.PrivateFIDJunk):
 		return `\Junk`
+	case int64(mapi.PrivateFIDSnoozed):
+		return `\Snoozed`
 	}
 	return ""
 }

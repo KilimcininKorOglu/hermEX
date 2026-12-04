@@ -162,7 +162,7 @@ func TestIMAPSpecialUse(t *testing.T) {
 	}
 
 	joined := strings.Join(c.mustOK("a2", `LIST "" "*"`), "\n")
-	for _, want := range []string{`\Sent`, `\Drafts`, `\Trash`, `\Junk`} {
+	for _, want := range []string{`\Sent`, `\Drafts`, `\Trash`, `\Junk`, `\Snoozed`} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("LIST missing the SPECIAL-USE attribute %q in:\n%s", want, joined)
 		}

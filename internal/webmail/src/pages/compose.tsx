@@ -82,7 +82,6 @@ import {
   withAutoCc,
   withRecipient,
   withSignature,
-  withTemplate,
   type FormatKind,
   type Recipient,
   type RecipientField,
@@ -92,6 +91,8 @@ import { useMailbox } from "@/contexts/MailboxContext"
 import { useI18n } from "@/hooks/useI18n"
 import { zonedInputToISO, formatDay, formatWhen } from "@/utils/date"
 import { RichTextEditor } from "@/components/RichTextEditor"
+import { CannedResponsePicker } from "@/components/canned-response-picker"
+import { matchShortcutTrigger, renderCannedResponse } from "@/utils/cannedResponses"
 
 type TFunc = ReturnType<typeof useI18n>["t"]
 
@@ -369,17 +370,24 @@ function useRecipients(searchParams: URLSearchParams) {
 
 type Recipients = ReturnType<typeof useRecipients>
 
-// useSignaturesAndTemplates loads the outgoing signatures, the message templates
-// and the rich-text preference, and applies the picked signature or template to
-// a new message once. Editing an existing draft applies neither.
-function useSignaturesAndTemplates(searchParams: URLSearchParams, setSubject: (s: string) => void, setBody: (f: (prev: string) => string) => void) {
+// useSignaturesAndTemplates loads the outgoing signatures, personal and shared
+// canned responses, and the rich-text preference.
+function useSignaturesAndTemplates(searchParams: URLSearchParams, setBody: (f: (prev: string) => string) => void) {
   const [signatures, setSignatures] = useState<SignatureEntry[]>([])
   const [signature, setSignature] = useState<SignatureEntry | null>(null)
   const [templates, setTemplates] = useState<TemplateEntry[]>([])
-  const [template, setTemplate] = useState<TemplateEntry | null>(null)
+  const [sharedTemplates, setSharedTemplates] = useState<TemplateEntry[]>([])
   const [richTextMode, setRichTextMode] = useState(false)
   const signatureApplied = useRef(false)
-  const templateApplied = useRef(false)
+
+  const reloadTemplates = useCallback(() => {
+    api.getTemplates()
+      .then((res) => {
+        setTemplates(res.templates ?? [])
+        setSharedTemplates(res.sharedTemplates ?? [])
+      })
+      .catch(() => undefined)
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -392,7 +400,11 @@ function useSignaturesAndTemplates(searchParams: URLSearchParams, setSubject: (s
       })
       .catch(() => undefined) // no signatures configured
     api.getTemplates()
-      .then((res) => { if (!cancelled) setTemplates(res.templates ?? []) })
+      .then((res) => {
+        if (cancelled) return
+        setTemplates(res.templates ?? [])
+        setSharedTemplates(res.sharedTemplates ?? [])
+      })
       .catch(() => undefined)
     api.getPreferences()
       .then((res) => { if (!cancelled && res.preferences) setRichTextMode(res.preferences.richTextMode ?? false) })
@@ -408,14 +420,7 @@ function useSignaturesAndTemplates(searchParams: URLSearchParams, setSubject: (s
     setBody((prev) => withSignature(prev, signature))
   }, [signature, searchParams, setBody])
 
-  useEffect(() => {
-    if (templateApplied.current || !template || searchParams.get("draft")) return
-    templateApplied.current = true
-    if (template.subject) setSubject(template.subject)
-    setBody((prev) => withTemplate(prev, template))
-  }, [template, searchParams, setSubject, setBody])
-
-  return { signatures, signature, setSignature, templates, template, setTemplate, richTextMode }
+  return { signatures, signature, setSignature, templates, sharedTemplates, reloadTemplates, richTextMode }
 }
 
 type SignaturesAndTemplates = ReturnType<typeof useSignaturesAndTemplates>
@@ -976,11 +981,12 @@ export function ComposePage() {
   const richTextRef = useRef<RichTextHandle | null>(null)
   const confirm = useConfirm()
 
+  const { user } = useAuth()
   const senders = useSenderIdentities()
   const diagnostics = useDiagnostics()
   const recipients = useRecipients(searchParams)
   const content = useMessageContent(searchParams, recipients)
-  const extras = useSignaturesAndTemplates(searchParams, content.setSubject, content.setBody)
+  const extras = useSignaturesAndTemplates(searchParams, content.setBody)
   const attachments = useAttachments()
   const pickers = usePickers(attachments.add)
   const options = useMailOptions()
@@ -990,6 +996,58 @@ export function ComposePage() {
     content, recipients, senders, diagnostics, attachments: attachments.attachments, options,
     richTextMode: extras.richTextMode, richTextRef, scheduledAt, drafts,
   })
+
+  const buildTemplateCtx = () => {
+    const firstTo = recipients.lists.to[0]
+    return {
+      senderName: firstTo?.name || firstTo?.email || "",
+      senderEmail: firstTo?.email || "",
+      myName: user?.email || "",
+      myEmail: user?.email || "",
+      subject: content.subject,
+    }
+  }
+
+  const insertCanned = (entry: TemplateEntry) => {
+    const rendered = renderCannedResponse(entry, buildTemplateCtx(), extras.richTextMode)
+    if (rendered.subject && !content.subject.trim()) {
+      content.setSubject(rendered.subject)
+    }
+    if (extras.richTextMode && richTextRef.current) {
+      const cur = richTextRef.current.getHTML()
+      const next = cur ? `${cur}<br><br>${rendered.body}` : rendered.body
+      richTextRef.current.setHTML(next)
+      content.setBody(next)
+      return
+    }
+    content.setBody((prev) => (prev ? `${prev}\n\n${rendered.body}` : rendered.body))
+  }
+
+  const expandComposeShortcut = (cursorPos: number): boolean => {
+    if (extras.richTextMode) return false
+    const m = matchShortcutTrigger(content.body, cursorPos, [...extras.templates, ...extras.sharedTemplates])
+    if (!m) return false
+    const rendered = renderCannedResponse(m.entry, buildTemplateCtx(), false)
+    if (rendered.subject && !content.subject.trim()) {
+      content.setSubject(rendered.subject)
+    }
+    content.setBody(content.body.slice(0, m.start) + rendered.body + content.body.slice(m.end))
+    return true
+  }
+
+  const saveCurrentAsTemplate = async (meta: { name: string; category: string; shortcut: string }) => {
+    const body = extras.richTextMode && richTextRef.current ? richTextRef.current.getHTML() : content.body
+    await api.saveTemplate({
+      name: meta.name,
+      category: meta.category,
+      shortcut: meta.shortcut,
+      subject: content.subject,
+      body,
+      is_html: extras.richTextMode,
+    })
+    extras.reloadTemplates()
+    toast.success(t("settings.template.saved"))
+  }
 
   const handleDiscard = async () => {
     const { to } = recipients.lists
@@ -1014,6 +1072,9 @@ export function ComposePage() {
         scheduledAt={scheduledAt}
         onToggleSchedule={() => setScheduleOpen((o) => !o)}
         extras={extras}
+        onInsertTemplate={insertCanned}
+        onSaveTemplate={saveCurrentAsTemplate}
+        canSaveTemplate={(content.body.trim().length > 0 || content.subject.trim().length > 0)}
         sender={sender}
         canSend={recipients.lists.to.length > 0}
       />
@@ -1077,6 +1138,12 @@ export function ComposePage() {
             placeholder={t("compose.writeMessage")}
             value={content.body}
             onChange={(e) => content.setBody(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Tab" || e.key === " ") {
+                const pos = e.currentTarget.selectionStart ?? content.body.length
+                if (expandComposeShortcut(pos)) e.preventDefault()
+              }
+            }}
           />
         )}
       </div>
@@ -1126,6 +1193,9 @@ interface ComposeHeaderProps {
   scheduledAt: string
   onToggleSchedule: () => void
   extras: SignaturesAndTemplates
+  onInsertTemplate: (entry: TemplateEntry) => void
+  onSaveTemplate: (meta: { name: string; category: string; shortcut: string }) => Promise<void>
+  canSaveTemplate: boolean
   sender: Sender
   canSend: boolean
 }
@@ -1163,12 +1233,12 @@ function ComposeHeader(p: ComposeHeaderProps) {
           title={t("compose.signature")}
           trigger={<span className="text-xs font-serif italic">{t("compose.signatureShort")}</span>}
         />
-        <EntryPicker
-          entries={p.extras.templates}
-          selected={p.extras.template}
-          onPick={p.extras.setTemplate}
-          title={t("compose.template")}
-          trigger={<span className="text-xs font-bold">{t("compose.templateShort")}</span>}
+        <CannedResponsePicker
+          personal={p.extras.templates}
+          shared={p.extras.sharedTemplates}
+          onInsert={p.onInsertTemplate}
+          onSaveCurrent={p.onSaveTemplate}
+          canSaveCurrent={p.canSaveTemplate}
         />
         <SendButton sender={p.sender} scheduled={!!p.scheduledAt} disabled={!p.canSend} />
       </div>

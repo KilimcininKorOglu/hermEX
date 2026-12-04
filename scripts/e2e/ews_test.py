@@ -172,6 +172,15 @@ def test_folder_lifecycle(cfg: EWSConfig) -> None:
     st, body = ews_call(cfg, get_folder)
     record("EWS_GetFolder", st == 200 and has_success(body), f"status={st}")
 
+    get_snoozed = (
+        "<m:GetFolder>"
+        "<m:FolderShape><t:BaseShape>Default</t:BaseShape></m:FolderShape>"
+        '<m:FolderIds><t:DistinguishedFolderId Id="snoozed"/></m:FolderIds>'
+        "</m:GetFolder>"
+    )
+    st_sn, body_sn = ews_call(cfg, get_snoozed)
+    record("EWS_GetFolder_snoozed", st_sn == 200 and has_success(body_sn) and b"Snoozed" in body_sn, f"status={st_sn}")
+
     find_folder = (
         '<m:FindFolder Traversal="Shallow">'
         "<m:FolderShape><t:BaseShape>Default</t:BaseShape></m:FolderShape>"

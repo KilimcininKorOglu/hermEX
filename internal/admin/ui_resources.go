@@ -137,6 +137,11 @@ func (s *Server) handleUIDomainDetail(w http.ResponseWriter, r *http.Request) {
 	s.addDomainMembers(data, failed, id, dd.Name)
 	s.addDomainMailHandling(data, failed, dd.Name)
 	s.addDomainPolicies(data, failed, dd)
+	canned, cannedErr := s.dir.ListDomainCannedResponses(id)
+	data["CannedResponses"] = canned
+	if cannedErr != nil {
+		data["CannedReadError"] = s.notice("domainDetail.cannedUnread", cannedErr)
+	}
 	maps.Copy(data, s.dkimData(dd.Name))
 	s.addDomainGateway(data, failed, dd.Name)
 	s.addDomainDNSRecords(data, dd.Name, dd.MTASTSEnabled)

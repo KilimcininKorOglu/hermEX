@@ -167,6 +167,13 @@ def verify_mail_list_results(mr: list) -> tuple[bool, str, int]:
     return bool(created_mb and identities and quotas), created_mb, len(identities)
 
 
+def has_mailbox_role(mr: list, role: str) -> bool:
+    if not mr or len(mr[0]) < 2 or not isinstance(mr[0][1], dict):
+        return False
+    mboxes = mr[0][1].get("list") or []
+    return any(isinstance(mb, dict) and mb.get("role") == role for mb in mboxes)
+
+
 def test_mail_and_submission_guard(cfg: JMAPConfig, acct_id: str) -> None:
     fld_name = f"E2E_JMAP_{uuid.uuid4().hex[:6]}"
     res = jmap_call(
@@ -179,8 +186,10 @@ def test_mail_and_submission_guard(cfg: JMAPConfig, acct_id: str) -> None:
             ["Quota/get", {"accountId": acct_id}, "qt0"],
         ],
     )
-    ok, created_mb, id_count = verify_mail_list_results(res.get("methodResponses") or [])
+    mr = res.get("methodResponses") or []
+    ok, created_mb, id_count = verify_mail_list_results(mr)
     record("JMAP_Mailbox_Email_Identity_Quota", ok, f"mb={created_mb} ids={id_count}")
+    record("JMAP_Mailbox_role_snoozed", has_mailbox_role(mr, "snoozed"), "role=snoozed")
     if created_mb:
         jmap_call(cfg, [["Mailbox/set", {"accountId": acct_id, "destroy": [created_mb]}, "mb2"]])
     test_forged_submission_guard(cfg, acct_id)

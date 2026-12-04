@@ -84,7 +84,7 @@ func TestFolderUpdateDistinguished(t *testing.T) {
 	builtins := []int64{
 		mapi.PrivateFIDInbox, mapi.PrivateFIDDraft, mapi.PrivateFIDDeletedItems,
 		mapi.PrivateFIDSentItems, mapi.PrivateFIDOutbox, mapi.PrivateFIDCalendar,
-		mapi.PrivateFIDContacts, mapi.PrivateFIDTasks, mapi.PrivateFIDJunk,
+		mapi.PrivateFIDContacts, mapi.PrivateFIDTasks, mapi.PrivateFIDJunk, mapi.PrivateFIDSnoozed,
 	}
 	for _, fid := range builtins {
 		id := strconv.FormatInt(fid, 10)

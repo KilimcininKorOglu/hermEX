@@ -44,6 +44,7 @@ var builtinFolders = []builtinFolder{
 	{mapi.PrivateFIDJunk, mapi.PrivateFIDIPMSubtree, "Junk Email", mapi.ContainerClassNote, false},
 	{mapi.PrivateFIDConversationActionSettings, mapi.PrivateFIDIPMSubtree, "Conversation Action Settings", "IPF.Configuration", true},
 	{mapi.PrivateFIDArchive, mapi.PrivateFIDIPMSubtree, "Archive", mapi.ContainerClassNote, false},
+	{mapi.PrivateFIDSnoozed, mapi.PrivateFIDIPMSubtree, "Snoozed", mapi.ContainerClassNote, false},
 	{mapi.PrivateFIDConversationHistory, mapi.PrivateFIDIPMSubtree, "Conversation History", mapi.ContainerClassNote, false},
 	// The recipient cache is where a client keeps the addresses it has
 	// autocompleted. It holds contacts, so it carries a contact container class.

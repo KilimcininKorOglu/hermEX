@@ -162,6 +162,7 @@ def test_get_endpoints(cfg: WebmailConfig, hdrs: dict[str, str]) -> None:
         ("sessions", "/api/v1/sessions"),
         ("delegations", "/api/v1/delegations"),
         ("scheduled", "/api/v1/scheduled"),
+        ("snoozed", "/api/v1/snoozed"),
         ("search_folders", "/api/v1/search-folders"),
         ("public_folders", "/api/v1/public-folders"),
         ("filters", "/api/v1/filters"),
@@ -324,6 +325,110 @@ def _undo_send_restore(cfg: WebmailConfig, hdrs: dict[str, str], orig_delay: int
     )
 
 
+def _pick_or_seed_inbox_msg(cfg: WebmailConfig, hdrs: dict[str, str]) -> tuple[str, bool]:
+    _, _, body = web_req(cfg.opener, cfg.base_url, "/api/v1/mail/inbox?limit=5", headers=hdrs)
+    msgs = (parse_json_obj(body) or {}).get("messages") or []
+    if msgs and isinstance(msgs[0], dict) and msgs[0].get("id"):
+        return str(msgs[0]["id"]), False
+    subj = f"E2E Snooze {uuid.uuid4().hex[:6]}"
+    st_s, _, _ = web_req(
+        cfg.opener, cfg.base_url, "/api/v1/mail/send", "POST",
+        json_body={"to": [cfg.user], "subject": subj, "body": "snooze seed"}, headers=hdrs,
+    )
+    if st_s != 200:
+        return "", False
+    import time as _t
+    for _i in range(12):
+        _t.sleep(0.5)
+        _, _, b2 = web_req(cfg.opener, cfg.base_url, "/api/v1/mail/inbox?limit=10", headers=hdrs)
+        for m in (parse_json_obj(b2) or {}).get("messages") or []:
+            if isinstance(m, dict) and m.get("subject") == subj and m.get("id"):
+                return str(m["id"]), True
+    return "", False
+
+
+def _exercise_personal_templates(cfg: WebmailConfig, hdrs: dict[str, str]) -> None:
+    tpl_name = f"E2E Tpl {uuid.uuid4().hex[:6]}"
+    shortcut = f"e2e{uuid.uuid4().hex[:5]}"
+    try:
+        st_bad, _, _ = web_req(
+            cfg.opener, cfg.base_url, "/api/v1/templates", "POST",
+            json_body={"name": tpl_name, "shortcut": "bad space", "body": "hello"}, headers=hdrs,
+        )
+        record("POST_template_bad_shortcut_400", st_bad == 400, f"status={st_bad}")
+
+        st_ok, _, _ = web_req(
+            cfg.opener, cfg.base_url, "/api/v1/templates", "POST",
+            json_body={
+                "name": tpl_name,
+                "category": "E2E",
+                "shortcut": shortcut,
+                "subject": "Re: {{subject}}",
+                "body": "Hi {{sender_name}}",
+                "is_html": False,
+            },
+            headers=hdrs,
+        )
+        _, _, get_b = web_req(cfg.opener, cfg.base_url, "/api/v1/templates", headers=hdrs)
+        gdata = parse_json_obj(get_b) or {}
+        found = any(isinstance(x, dict) and x.get("name") == tpl_name and x.get("shortcut") == shortcut for x in (gdata.get("templates") or []))
+        has_shared_key = "sharedTemplates" in gdata
+        record("Webmail_canned_response_crud", st_ok == 200 and found and has_shared_key, f"st={st_ok} found={found}")
+    finally:
+        web_req(cfg.opener, cfg.base_url, f"/api/v1/templates?name={urllib.parse.quote(tpl_name)}", "DELETE", headers=hdrs)
+
+
+def _verify_snoozed_listed(cfg: WebmailConfig, hdrs: dict[str, str], snoozed_id: str) -> str:
+    st_ls, _, b_ls = web_req(cfg.opener, cfg.base_url, "/api/v1/snoozed", headers=hdrs)
+    listed = (parse_json_obj(b_ls) or {}).get("snoozed") or []
+    in_list = any(isinstance(x, dict) and x.get("id") == snoozed_id for x in listed)
+    record("GET_snoozed_contains_item", st_ls == 200 and in_list, f"st={st_ls} count={len(listed)}")
+
+    u2 = (datetime.now(timezone.utc) + timedelta(hours=4)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    st_re, _, b_re = web_req(cfg.opener, cfg.base_url, "/api/v1/mail/snooze", "POST", json_body={"id": snoozed_id, "until": u2}, headers=hdrs)
+    re_id = str((parse_json_obj(b_re) or {}).get("id") or snoozed_id)
+    record("POST_mail_snooze_reschedule", st_re == 200 and re_id.startswith("snoozed:"), f"st={st_re}")
+    return re_id
+
+
+def _cleanup_snooze_seed(cfg: WebmailConfig, hdrs: dict[str, str], snoozed_id: str, restored_id: str, seeded: bool) -> None:
+    if snoozed_id:
+        st_f, _, b_f = web_req(cfg.opener, cfg.base_url, "/api/v1/mail/unsnooze", "POST", json_body={"id": snoozed_id}, headers=hdrs)
+        if st_f == 200:
+            restored_id = str((parse_json_obj(b_f) or {}).get("id") or restored_id)
+    if seeded and restored_id:
+        web_req(cfg.opener, cfg.base_url, f"/api/v1/mail/delete?id={urllib.parse.quote(restored_id)}", "DELETE", headers=hdrs)
+
+
+def test_snooze_and_canned_responses(cfg: WebmailConfig, hdrs: dict[str, str]) -> None:
+    _exercise_personal_templates(cfg, hdrs)
+    msg_id, seeded = _pick_or_seed_inbox_msg(cfg, hdrs)
+    record("Snooze_inbox_candidate", bool(msg_id), f"id={msg_id}")
+    if not msg_id:
+        return
+    past = (datetime.now(timezone.utc) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    u1 = (datetime.now(timezone.utc) + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    snoozed_id = ""
+    restored_id = msg_id
+    try:
+        st_past, _, _ = web_req(cfg.opener, cfg.base_url, "/api/v1/mail/snooze", "POST", json_body={"id": msg_id, "until": past}, headers=hdrs)
+        record("POST_mail_snooze_past_400", st_past == 400, f"status={st_past}")
+
+        st_sn, _, b_sn = web_req(cfg.opener, cfg.base_url, "/api/v1/mail/snooze", "POST", json_body={"id": msg_id, "until": u1}, headers=hdrs)
+        snoozed_id = str((parse_json_obj(b_sn) or {}).get("id") or "")
+        record("POST_mail_snooze", st_sn == 200 and snoozed_id.startswith("snoozed:"), f"st={st_sn} id={snoozed_id}")
+        if not snoozed_id:
+            return
+        snoozed_id = _verify_snoozed_listed(cfg, hdrs, snoozed_id)
+        st_un, _, b_un = web_req(cfg.opener, cfg.base_url, "/api/v1/mail/unsnooze", "POST", json_body={"id": snoozed_id}, headers=hdrs)
+        restored_id = str((parse_json_obj(b_un) or {}).get("id") or restored_id)
+        record("POST_mail_unsnooze", st_un == 200 and restored_id.startswith("inbox:"), f"st={st_un} restored={restored_id}")
+        if st_un == 200:
+            snoozed_id = ""
+    finally:
+        _cleanup_snooze_seed(cfg, hdrs, snoozed_id, restored_id, seeded)
+
+
 def test_undo_send(cfg: WebmailConfig, hdrs: dict[str, str]) -> None:
     st_get, _, body_get = web_req(cfg.opener, cfg.base_url, "/api/v1/settings/undo-send", headers=hdrs)
     cur = parse_json_obj(body_get) or {}
@@ -391,6 +496,7 @@ def run_tests(args: argparse.Namespace) -> int:
     test_sieve_scripts(cfg, hdrs)
     test_archive_export(cfg, hdrs)
     test_undo_send(cfg, hdrs)
+    test_snooze_and_canned_responses(cfg, hdrs)
 
     st, _, _ = web_req(cfg.opener, cfg.base_url, "/api/v1/auth/logout", "POST", json_body={}, headers=hdrs)
     record("Webmail_logout", st in (200, 204), f"status={st}")

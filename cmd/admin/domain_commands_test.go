@@ -186,3 +186,23 @@ func TestParseGatewayFlags(t *testing.T) {
 		t.Errorf("parseGatewayOptions should fail on unknown option, got remove=%t", remBad)
 	}
 }
+
+func TestApplyCannedOptions(t *testing.T) {
+	cr := directory.CannedResponse{DomainID: 1}
+	err := applyCannedOptions(&cr, []string{
+		"--name=Greeting", "--category=Support", "--shortcut=/hi",
+		"--subject=Hello {{sender_name}}", "--body=<p>Hi</p>", "--html",
+	})
+	if err != nil {
+		t.Fatalf("applyCannedOptions: %v", err)
+	}
+	if cr.Name != "Greeting" || cr.Shortcut != "hi" || !cr.IsHTML {
+		t.Errorf("cr = %+v", cr)
+	}
+	if err := applyCannedOptions(&cr, []string{"--unknown=1"}); err == nil {
+		t.Error("expected unknown flag error")
+	}
+	if _, ok := findCannedByID([]directory.CannedResponse{{ID: 5}}, 5); !ok {
+		t.Error("findCannedByID missed id 5")
+	}
+}

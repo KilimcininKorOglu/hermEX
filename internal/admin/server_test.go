@@ -119,6 +119,8 @@ type fakeDir struct {
 	userSpamThresholdSet   bool
 	domainSpamThreshold    *int
 	domainSpamThresholdSet bool
+	cannedResponses        []directory.CannedResponse
+	cannedSeq              int64
 	branding               directory.DomainBranding
 	brandingSet            bool
 	senderInt, senderExt   string
@@ -2690,6 +2692,77 @@ func (f *fakeDir) ResumeMigrationJob(id int64, newPass string) (bool, error) {
 			if newPass != "" {
 				f.migrationJobs[i].SourcePassSet = true
 			}
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) ListDomainCannedResponses(domainID int64) ([]directory.CannedResponse, error) {
+	if err := f.readErrs["ListDomainCannedResponses"]; err != nil {
+		return nil, err
+	}
+	var out []directory.CannedResponse
+	for _, cr := range f.cannedResponses {
+		if cr.DomainID == domainID {
+			out = append(out, cr)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) CreateDomainCannedResponse(cr directory.CannedResponse) (int64, error) {
+	if err := directory.ValidateCannedResponse(&cr); err != nil {
+		return 0, err
+	}
+	for _, cur := range f.cannedResponses {
+		if cur.DomainID == cr.DomainID && (strings.EqualFold(cur.Name, cr.Name) || (cr.Shortcut != "" && cur.Shortcut == cr.Shortcut)) {
+			return 0, directory.ErrDuplicateCannedResponse
+		}
+	}
+	f.cannedSeq++
+	cr.ID = f.cannedSeq
+	now := time.Now().Unix()
+	cr.CreatedAt, cr.UpdatedAt = now, now
+	f.cannedResponses = append(f.cannedResponses, cr)
+	return cr.ID, nil
+}
+
+func (f *fakeDir) hasCannedConflict(cr directory.CannedResponse) bool {
+	for i := range f.cannedResponses {
+		cur := f.cannedResponses[i]
+		if cur.DomainID != cr.DomainID || cur.ID == cr.ID {
+			continue
+		}
+		if strings.EqualFold(cur.Name, cr.Name) || (cr.Shortcut != "" && cur.Shortcut == cr.Shortcut) {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *fakeDir) UpdateDomainCannedResponse(cr directory.CannedResponse) (bool, error) {
+	if err := directory.ValidateCannedResponse(&cr); err != nil {
+		return false, err
+	}
+	if f.hasCannedConflict(cr) {
+		return false, directory.ErrDuplicateCannedResponse
+	}
+	for i := range f.cannedResponses {
+		if f.cannedResponses[i].ID == cr.ID && f.cannedResponses[i].DomainID == cr.DomainID {
+			cr.CreatedAt = f.cannedResponses[i].CreatedAt
+			cr.UpdatedAt = time.Now().Unix()
+			f.cannedResponses[i] = cr
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) DeleteDomainCannedResponse(domainID, id int64) (bool, error) {
+	for i := range f.cannedResponses {
+		if f.cannedResponses[i].ID == id && f.cannedResponses[i].DomainID == domainID {
+			f.cannedResponses = append(f.cannedResponses[:i], f.cannedResponses[i+1:]...)
 			return true, nil
 		}
 	}
