@@ -295,12 +295,12 @@ func processAliasCSVRow(dir BulkDirectory, rowNum int, idx map[string]int, rec [
 	alias := strings.ToLower(csvField(rec, idx, "alias"))
 	mainAddr := strings.ToLower(csvField(rec, idx, "main"))
 	domA, okA := emailDomainPart(alias)
-	_, okM := emailDomainPart(mainAddr)
+	domM, okM := emailDomainPart(mainAddr)
 	if !okA || !okM {
 		return BulkRowResult{Row: rowNum, Target: alias, Status: "error", Error: "invalid alias or main email"}
 	}
-	if opt.AllowedDomain != nil && !opt.AllowedDomain(domA) {
-		return BulkRowResult{Row: rowNum, Target: alias, Status: "error", Error: fmt.Sprintf("forbidden: domain %q outside scope", domA)}
+	if badDom, denied := outOfScopeDomain(opt.AllowedDomain, domA, domM); denied {
+		return BulkRowResult{Row: rowNum, Target: alias, Status: "error", Error: fmt.Sprintf("forbidden: domain %q outside scope", badDom)}
 	}
 	if opt.DryRun {
 		return BulkRowResult{Row: rowNum, Target: alias, Status: "dry_run"}
@@ -309,6 +309,18 @@ func processAliasCSVRow(dir BulkDirectory, rowNum int, idx map[string]int, rec [
 		return BulkRowResult{Row: rowNum, Target: alias, Status: "error", Error: err.Error()}
 	}
 	return BulkRowResult{Row: rowNum, Target: alias, Status: "created"}
+}
+
+func outOfScopeDomain(allowed func(string) bool, domains ...string) (string, bool) {
+	if allowed == nil {
+		return "", false
+	}
+	for _, dom := range domains {
+		if !allowed(dom) {
+			return dom, true
+		}
+	}
+	return "", false
 }
 
 func generateStrongPassword(n int) (string, error) {

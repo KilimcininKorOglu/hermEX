@@ -165,18 +165,18 @@ func TestCSVBulkImportAliasesScopeAndDryRun(t *testing.T) {
 	if _, err := dir.CreateUser("alice@hermex.test", "StrongPass123!", filepath.Join(t.TempDir(), "a")); err != nil {
 		t.Fatalf("seed user: %v", err)
 	}
-	csvBody := "alias,main\r\nsales@hermex.test,alice@hermex.test\r\nbad@other.test,alice@hermex.test\r\n"
+	csvBody := "alias,main\r\nsales@hermex.test,alice@hermex.test\r\nbad@other.test,alice@hermex.test\r\nhijack@hermex.test,bob@other.test\r\n"
 	opt := CSVBulkOptions{
 		DryRun:        true,
 		AllowedDomain: func(dom string) bool { return dom == "hermex.test" },
 	}
 	dry, err := ImportAliasesCSV(dir, strings.NewReader(csvBody), opt)
-	if err != nil || dry.Created != 1 || dry.Failed != 1 || len(dir.aliases) != 0 {
+	if err != nil || dry.Created != 1 || dry.Failed != 2 || len(dir.aliases) != 0 {
 		t.Fatalf("DryRun aliases = %+v err=%v", dry, err)
 	}
 	opt.DryRun = false
 	res, err := ImportAliasesCSV(dir, strings.NewReader(csvBody), opt)
-	if err != nil || res.Created != 1 || res.Failed != 1 || dir.aliases["sales@hermex.test"] != "alice@hermex.test" {
+	if err != nil || res.Created != 1 || res.Failed != 2 || dir.aliases["sales@hermex.test"] != "alice@hermex.test" {
 		t.Fatalf("ImportAliasesCSV = %+v err=%v aliases=%+v", res, err, dir.aliases)
 	}
 }
