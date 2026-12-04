@@ -244,18 +244,20 @@ def mcp_tool_json(cfg: AdminMCPConfig, token: str, sid: str, call_id: int, name:
     if res.get("isError"):
         return False, {}
     content = res.get("content", [])
-    if not content:
+    txt = str(content[0].get("text", "")).strip() if content else ""
+    if not txt:
         return True, {}
-    txt = str(content[0].get("text", ""))
-    return (True, json.loads(txt)) if txt else (True, {})
+    if txt.startswith(("{", "[")):
+        return True, json.loads(txt)
+    return True, {"text": txt}
 
 
 def verify_mcp_system_sieve(cfg: AdminMCPConfig, token: str, sid: str, orig_sieve: dict) -> None:
     want_scripts = int(orig_sieve.get("max_scripts", 20)) + 1
     try:
         ok, res = mcp_tool_json(cfg, token, sid, 11, "set_sieve_settings", {"settings": {"max_scripts": want_scripts}})
-        matched = isinstance(res, dict) and res.get("max_scripts") == want_scripts
-        record("MCP_set_sieve_settings", bool(ok and matched), f"ok={ok}")
+        matched = isinstance(res, dict) and res.get("MaxScripts") == want_scripts
+        record("MCP_set_sieve_settings", bool(ok and matched), f"ok={ok} res={res}")
     finally:
         if orig_sieve:
             mcp_tool_json(cfg, token, sid, 13, "set_sieve_settings", {"settings": orig_sieve})
@@ -265,8 +267,8 @@ def verify_mcp_system_jmap(cfg: AdminMCPConfig, token: str, sid: str, orig_jmap:
     want_conc = int(orig_jmap.get("max_concurrent_requests", 8))
     try:
         ok, res = mcp_tool_json(cfg, token, sid, 12, "set_jmap_settings", {"settings": {"max_concurrent_requests": want_conc}})
-        matched = isinstance(res, dict) and res.get("max_concurrent_requests") == want_conc
-        record("MCP_set_jmap_settings", bool(ok and matched), f"ok={ok}")
+        matched = isinstance(res, dict) and res.get("MaxConcurrentRequests") == want_conc
+        record("MCP_set_jmap_settings", bool(ok and matched), f"ok={ok} res={res}")
     finally:
         if orig_jmap:
             mcp_tool_json(cfg, token, sid, 14, "set_jmap_settings", {"settings": orig_jmap})
@@ -292,18 +294,31 @@ def verify_mcp_dns_srv(cfg: AdminMCPConfig, token: str, sid: str, dom_name: str)
     record("MCP_dns_includes_sieve_jmap_SRV", bool(ok_dns and ok_chk and srv_present and chk_present), dom_name)
 
 
-def verify_mcp_domain_and_dns(cfg: AdminMCPConfig, token: str, sid: str) -> None:
+def domain_sieve_mode(data: object) -> str:
+    if not isinstance(data, dict):
+        return ""
+    return str(data.get("SieveRuleMode", data.get("sieve_rule_mode", "")))
+
+
+def first_domain_name(cfg: AdminMCPConfig, token: str, sid: str) -> str:
     ok_dl, dom_list = mcp_tool_json(cfg, token, sid, 15, "list_domains")
     if not ok_dl or not isinstance(dom_list, list) or not dom_list:
+        return ""
+    entry = dom_list[0]
+    return str(entry.get("Name", entry.get("name", ""))) if isinstance(entry, dict) else ""
+
+
+def verify_mcp_domain_and_dns(cfg: AdminMCPConfig, token: str, sid: str) -> None:
+    dom_name = first_domain_name(cfg, token, sid)
+    if not dom_name:
         record("MCP_domain_sieve_and_dns", False, "no domain")
         return
-    dom_name = str(dom_list[0].get("name", ""))
     ok_sd, sd = mcp_tool_json(cfg, token, sid, 16, "show_domain", {"domain": dom_name})
-    orig_mode = str(sd.get("sieve_rule_mode", "")) if isinstance(sd, dict) else ""
+    orig_mode = domain_sieve_mode(sd)
     try:
         ok_up, _ = mcp_tool_json(cfg, token, sid, 17, "update_domain", {"domain": dom_name, "sieve_rule_mode": "rules_first"})
         ok_sd2, sd2 = mcp_tool_json(cfg, token, sid, 18, "show_domain", {"domain": dom_name})
-        mode_ok = isinstance(sd2, dict) and sd2.get("sieve_rule_mode") == "rules_first"
+        mode_ok = domain_sieve_mode(sd2) == "rules_first"
         record("MCP_update_domain_sieve_rule_mode", bool(ok_sd and ok_up and ok_sd2 and mode_ok), dom_name)
     finally:
         mcp_tool_json(cfg, token, sid, 19, "update_domain", {"domain": dom_name, "sieve_rule_mode": orig_mode})
