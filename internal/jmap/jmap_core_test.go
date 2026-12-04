@@ -229,7 +229,7 @@ func jmapDo(t *testing.T, srv *Server, method, target, user, pass string, body [
 func jmapCall(t *testing.T, srv *Server, user, pass string, calls [][]any) Response {
 	t.Helper()
 	payload, err := json.Marshal(map[string]any{
-		"using": []string{CapCore, CapMail, CapSubmission, CapVacationResponse, CapSieve, CapQuota},
+		"using":       []string{CapCore, CapMail, CapSubmission, CapVacationResponse, CapSieve, CapQuota},
 		"methodCalls": calls,
 	})
 	if err != nil {

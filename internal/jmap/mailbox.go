@@ -187,12 +187,12 @@ func handleMailboxQuery(ctx *methodCtx, args map[string]any) (string, any, *SetE
 	limit := asInt(args["limit"], len(ids))
 	paged := slicePage(ids, pos, limit)
 	return "Mailbox/query", map[string]any{
-		"accountId":  ctx.caller.accountID,
-		"queryState": stateToken(st, "Mailbox"),
+		"accountId":           ctx.caller.accountID,
+		"queryState":          stateToken(st, "Mailbox"),
 		"canCalculateChanges": true,
-		"position":   pos,
-		"ids":        paged,
-		"total":      len(ids),
+		"position":            pos,
+		"ids":                 paged,
+		"total":               len(ids),
 	}, nil
 }
 

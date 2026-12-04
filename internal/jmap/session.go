@@ -55,7 +55,7 @@ func (s *Server) buildSession(c caller) Session {
 			"mayCreateTopLevelMailbox":   true,
 		},
 		CapSubmission: map[string]any{
-			"maxDelayedSend": 0,
+			"maxDelayedSend":       0,
 			"submissionExtensions": map[string][]string{},
 		},
 		CapVacationResponse: map[string]any{},

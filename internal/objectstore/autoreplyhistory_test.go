@@ -143,7 +143,6 @@ func TestARewordedRuleIsANewList(t *testing.T) {
 	}
 }
 
-
 // TestClaimAutoReplyWithinWindow verifies RFC 5230 vacation :days deduplication:
 // within the window the same sender is suppressed; once the window elapses the
 // sender receives a fresh reply; hostile empty senders never claim or poison state.

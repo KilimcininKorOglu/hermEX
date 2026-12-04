@@ -11,8 +11,8 @@ import (
 	"hermex/internal/authlimit"
 	"hermex/internal/connlimit"
 	"hermex/internal/directory"
-	"hermex/internal/logging"
 	"hermex/internal/lifecycle"
+	"hermex/internal/logging"
 )
 
 // SieveSettingsDir provides live-polled ManageSieve quota and redirect limits.

@@ -160,9 +160,9 @@ func buildPushSubRecord(user, devID, rawURL string, obj map[string]any) director
 
 func (s *Server) dispatchPushVerification(sub directory.JMAPPushSubscription) {
 	payload, err := json.Marshal(map[string]any{
-		"@type":            "PushVerification",
+		"@type":              "PushVerification",
 		"pushSubscriptionId": sub.ID,
-		"verificationCode": sub.VerificationCode,
+		"verificationCode":   sub.VerificationCode,
 	})
 	if err != nil {
 		return

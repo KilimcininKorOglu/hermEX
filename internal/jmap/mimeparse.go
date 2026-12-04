@@ -35,7 +35,7 @@ type parsedMessage struct {
 	headers     mail.Header
 	subject     string
 	messageIDs  []string
-	inReplyTo  []string
+	inReplyTo   []string
 	references  []string
 	from        []emailAddress
 	sender      []emailAddress

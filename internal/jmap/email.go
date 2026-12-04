@@ -11,15 +11,15 @@ import (
 )
 
 type emailSummary struct {
-	id        string
-	folderID  int64
-	uid       uint32
-	blobID    string
-	threadID  string
-	keywords  map[string]bool
-	size      int64
-	received  time.Time
-	parsed    parsedMessage
+	id       string
+	folderID int64
+	uid      uint32
+	blobID   string
+	threadID string
+	keywords map[string]bool
+	size     int64
+	received time.Time
+	parsed   parsedMessage
 }
 
 func formatEmailID(fid int64, uid uint32) string {
