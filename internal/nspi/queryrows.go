@@ -79,7 +79,7 @@ func (s *Server) queryRowsCore(req queryRowsRequest, caller string) rowsetResult
 	if req.count == 0 { // [MS-OXNSPI] 3.1.4.1.8: count must be non-zero
 		return rowsetResult{result: ecInvalidParam, stat: req.stat}
 	}
-	if req.stat.codePage == cpWinUnicode {
+	if req.stat.codePage == cpWinUnicode || !isTableSort(req.stat.sortType) {
 		return rowsetResult{result: ecNotSupported, stat: req.stat}
 	}
 	cols := req.columns
@@ -92,30 +92,17 @@ func (s *Server) queryRowsCore(req queryRowsRequest, caller string) rowsetResult
 
 	g := s.snapshot(caller)
 	st := req.stat
-	var rows []mapi.PropertyValues
+	var mids []uint32
 	if len(req.explicit) > 0 {
-		// Explicit MId list: one row per id (an unknown id yields an all-error
-		// row), and the cursor is not advanced.
-		for _, mid := range req.explicit {
-			if u, ok := g.byMID(mid); ok {
-				rows = append(rows, galUserProps(u))
-			} else {
-				rows = append(rows, nil)
-			}
-		}
+		mids = req.explicit
 	} else {
-		rows, st = g.viewFor(st.containerID).walk(st, req.count)
+		mids, st = g.viewForSort(st.containerID, st.sortType).walkMIDs(st, req.count)
 	}
+	rows := s.buildMatchRows(g, mids, cols)
 	return rowsetResult{result: ecSuccess, stat: st, cols: cols, rows: rows}
 }
 
-// walk advances the cursor: it positions at STAT.cur_rec, applies the signed
-// delta, fetches up to count rows, and returns the rows plus the updated STAT
-// (cur_rec at the next row or END_OF_TABLE, num_pos/total_rec refreshed). It runs
-// over whichever view the container selected (the GAL browse view, or a named
-// list's type view), skipping the entries hidden on that surface while their MIds
-// stay valid for a direct fetch.
-func (v galView) walk(st stat, count uint32) ([]mapi.PropertyValues, stat) {
+func (v galView) walkMIDs(st stat, count uint32) ([]uint32, stat) {
 	total := v.total()
 	start := v.position(st.curRec)
 	if st.delta >= 0 {
@@ -132,9 +119,9 @@ func (v galView) walk(st stat, count uint32) ([]mapi.PropertyValues, stat) {
 		start = 0
 	}
 	n := min(total-start, int(count))
-	var rows []mapi.PropertyValues
+	mids := make([]uint32, 0, n)
 	for i := start; i < start+n; i++ {
-		rows = append(rows, galUserProps(v.userAt(i)))
+		mids = append(mids, v.midAt(i))
 	}
 	if start+n >= total {
 		st.curRec = midEndOfTable
@@ -146,7 +133,7 @@ func (v galView) walk(st stat, count uint32) ([]mapi.PropertyValues, stat) {
 	st.numPos = uint32(start + n)
 	// #nosec G115 -- a position in the in-memory address-book view, bounded by the directory's own size
 	st.totalRec = uint32(total)
-	return rows, st
+	return mids, st
 }
 
 // encodeQueryRows frames a QueryRows response: status + result + the updated
@@ -225,11 +212,11 @@ func (s *Server) UpdateStat(body []byte, caller string) []byte {
 // updateStatCore runs the UpdateStat semantics on a decoded request,
 // transport-neutral: the MAPI/HTTP handler and the RPC/HTTP stub share it.
 func (s *Server) updateStatCore(req updateStatRequest, caller string) updateStatResult {
-	if req.stat.codePage == cpWinUnicode {
+	if req.stat.codePage == cpWinUnicode || !isTableSort(req.stat.sortType) {
 		return updateStatResult{result: ecNotSupported, stat: req.stat}
 	}
 	st := req.stat
-	v := s.snapshot(caller).viewFor(st.containerID)
+	v := s.snapshot(caller).viewForSort(st.containerID, st.sortType)
 	total := v.total()
 	initRow := v.position(st.curRec)
 	row := initRow

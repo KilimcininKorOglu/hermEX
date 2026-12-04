@@ -103,6 +103,7 @@
     "contactTitle": "Contact details",
     "contactDesc": "How this user appears in the address book and to Outlook.",
     "displayName": "Display name",
+    "phoneticDisplayName": "Phonetic display name",
     "nickname": "Nickname",
     "namePrefix": "Name prefix",
     "firstName": "First name",

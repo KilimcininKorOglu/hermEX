@@ -636,3 +636,38 @@ func mustSearchGAL(t *testing.T, d *SQLDirectory, query string, limit int) []GAL
 	mustNoErr(t, "search GAL", err)
 	return got
 }
+
+// TestSQLDirectorySearchGALPhoneticAndListType verifies that SearchGAL loads
+// PidTagAddressBookPhoneticDisplayName (0x8C92001F) and mlists.list_type for
+// NSPI SortTypePhoneticDisplayName and SortTypeDisplayName_W writability checks.
+func TestSQLDirectorySearchGALPhoneticAndListType(t *testing.T) {
+	d, db := freshDirectory(t)
+	if db == nil {
+		t.Fatal("freshDirectory returned nil db")
+	}
+	root := t.TempDir()
+	seedDomain(t, d, root, "hermex.test")
+	seedUser(t, d, root, "alice@hermex.test", "secret-pw1")
+	ok, err := d.SetUserProperties("alice@hermex.test", map[uint32]string{0x8C92001F: "Arisu"})
+	mustNoErr(t, "set phonetic display name", err)
+	wantEq(t, "set phonetic found user", ok, true)
+	engID, err := d.CreateMList("eng@hermex.test", 0, 0)
+	mustNoErr(t, "create manual mlist", err)
+	if engID == 0 {
+		t.Fatal("eng mlist id == 0")
+	}
+	allID, err := d.CreateMList("all@hermex.test", 2, 0)
+	mustNoErr(t, "create domain mlist", err)
+	if allID == 0 {
+		t.Fatal("all mlist id == 0")
+	}
+
+	got := mustSearchGAL(t, d, "", 20)
+	byAddr := map[string]GALEntry{}
+	for _, entry := range got {
+		byAddr[entry.Address] = entry
+	}
+	wantEq(t, "alice phonetic display name", byAddr["alice@hermex.test"].PhoneticDisplayName, "Arisu")
+	wantEq(t, "manual list_type", byAddr["eng@hermex.test"].ListType, 0)
+	wantEq(t, "domain list_type", byAddr["all@hermex.test"].ListType, 2)
+}

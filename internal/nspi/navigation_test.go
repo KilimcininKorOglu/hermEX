@@ -237,3 +237,61 @@ func TestResortRestrictionCursorReset(t *testing.T) {
 		t.Errorf("num_pos = %d, want 0", out.numPos)
 	}
 }
+
+func newPhoneticNavTestServer(t *testing.T) (*Server, uint32, uint32, uint32) {
+	t.Helper()
+	s := NewServer(maskedGAL{
+		{DisplayName: "Alice", PhoneticDisplayName: "Zebra", Address: "alice@hermex.test"},
+		{DisplayName: "Bob", PhoneticDisplayName: "Alpha", Address: "bob@hermex.test"},
+		{DisplayName: "Carl", Address: "carl@hermex.test"},
+	}, testGUID)
+	snap := s.snapshot(testCaller)
+	return s, mustAddrMID(t, snap, "alice@hermex.test"), mustAddrMID(t, snap, "bob@hermex.test"), mustAddrMID(t, snap, "carl@hermex.test")
+}
+
+// TestPhoneticSeekEntries verifies SortTypePhoneticDisplayName in SeekEntries.
+func TestPhoneticSeekEntries(t *testing.T) {
+	s, aMID, bMID, carlMID := newPhoneticNavTestServer(t)
+	if aMID == bMID {
+		t.Fatal("distinct entries collided on MId")
+	}
+	p := ext.NewPush(abkFlags)
+	p.Uint32(0)
+	p.Uint8(1)
+	pushStat(p, stat{sortType: sortTypePhoneticDisplayName, codePage: 1252})
+	p.Uint8(1)
+	mustPush(p.TaggedPropVal(mapi.TaggedPropVal{Tag: mapi.PrAddressBookPhoneticDisplayName, Value: "Beta"}))
+	p.Uint8(0)
+	p.Uint8(0)
+	p.Uint32(0)
+	resSeek, outSeek, rowSeek := decodeSeek(t, s.SeekEntries(p.Bytes(), testCaller))
+	if resSeek != ecSuccess || outSeek.curRec != carlMID || len(rowSeek) == 0 {
+		t.Errorf("SeekEntries phonetic 'Beta' = (res %#x, cur %#x, cols %d), want (0, Carl %#x)", resSeek, outSeek.curRec, len(rowSeek), carlMID)
+	}
+}
+
+// TestPhoneticCompareMidsAndResort verifies SortTypePhoneticDisplayName across
+// CompareMIds and ResortRestriction.
+func TestPhoneticCompareMidsAndResort(t *testing.T) {
+	s, aliceMID, bobMID, carlMID := newPhoneticNavTestServer(t)
+	cmReq := ext.NewPush(abkFlags)
+	cmReq.Uint32(0)
+	cmReq.Uint8(1)
+	pushStat(cmReq, stat{sortType: sortTypePhoneticDisplayName, codePage: 1252})
+	cmReq.Uint32(bobMID)
+	cmReq.Uint32(aliceMID)
+	cmReq.Uint32(0)
+	if cmpVal, res := decodeCompareMids(t, s.CompareMids(cmReq.Bytes(), testCaller)); res != ecSuccess || cmpVal >= 0 {
+		t.Errorf("CompareMids phonetic(bob, alice) = (cmp %d, res %#x), want negative", cmpVal, res)
+	}
+
+	resResort, stOut, mids := decodeResort(t, s.ResortRestriction(buildResort(stat{
+		sortType: sortTypePhoneticDisplayName,
+		codePage: 1252,
+		curRec:   bobMID,
+	}, []uint32{aliceMID, carlMID, bobMID}), testCaller))
+	want := []uint32{bobMID, carlMID, aliceMID}
+	if resResort != ecSuccess || stOut.numPos != 0 || !uint32SlicesEqual(mids, want) {
+		t.Errorf("ResortRestriction phonetic = (res %#x, pos %d, mids %#x), want %#x", resResort, stOut.numPos, mids, want)
+	}
+}

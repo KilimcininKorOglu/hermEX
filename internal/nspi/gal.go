@@ -111,15 +111,17 @@ var _ mlistMemberWriter = (*directory.SQLDirectory)(nil)
 // dtDistlist); dispType is the raw recipient display type (rtUser/rtRoom/…) the
 // named address lists classify on.
 type galUser struct {
-	mid       uint32
-	display   string
-	smtp      string
-	hidden    uint32
-	dt        uint32
-	dispType  int
-	capacity  int    // resource-mailbox seating capacity (rooms/equipment), 0 if unset
-	owner     string // a distribution list's owner address (managedBy), empty if none
-	storePath string // object-store dir, to serve the portrait; empty if no mailbox
+	mid             uint32
+	display         string
+	phoneticDisplay string
+	smtp            string
+	hidden          uint32
+	dt              uint32
+	dispType        int
+	listType        int    // 0 = manual explicit mlist; non-zero = domain/computed list
+	capacity        int    // resource-mailbox seating capacity (rooms/equipment), 0 if unset
+	owner           string // a distribution list's owner address (managedBy), empty if none
+	storePath       string // object-store dir, to serve the portrait; empty if no mailbox
 }
 
 // abDisplayType maps a directory object's display_type to the NSPI entry display
@@ -174,7 +176,19 @@ func (s *Server) snapshot(caller string) gal {
 	})
 	users := make([]galUser, len(entries))
 	for i, e := range entries {
-		users[i] = galUser{mid: midBase + uint32(i), display: e.DisplayName, smtp: e.Address, hidden: e.HiddenFrom, dt: abDisplayType(e.DisplayType), dispType: e.DisplayType, capacity: e.Capacity, owner: e.Owner, storePath: e.StorePath}
+		users[i] = galUser{
+			mid:             midBase + uint32(i),
+			display:         e.DisplayName,
+			phoneticDisplay: e.PhoneticDisplayName,
+			smtp:            e.Address,
+			hidden:          e.HiddenFrom,
+			dt:              abDisplayType(e.DisplayType),
+			dispType:        e.DisplayType,
+			listType:        e.ListType,
+			capacity:        e.Capacity,
+			owner:           e.Owner,
+			storePath:       e.StorePath,
+		}
 	}
 	return gal{users: users}
 }
@@ -220,8 +234,43 @@ func (g gal) position(curRec uint32) int {
 // like the full GAL, so the existing cursor semantics and their tests are
 // unchanged.
 type galView struct {
-	g   gal
-	vis []int
+	g        gal
+	vis      []int
+	phonetic bool
+}
+
+// phoneticKey returns the entry's phonetic display name when set, falling back
+// to its standard display name for deterministic SortTypePhoneticDisplayName order.
+func phoneticKey(u galUser) string {
+	if u.phoneticDisplay != "" {
+		return u.phoneticDisplay
+	}
+	return u.display
+}
+
+// galPhoneticLess defines the total order for SortTypePhoneticDisplayName:
+// phonetic key case-insensitively, breaking ties via galLess.
+func galPhoneticLess(a, b galUser) bool {
+	ap, bp := strings.ToLower(phoneticKey(a)), strings.ToLower(phoneticKey(b))
+	if ap != bp {
+		return ap < bp
+	}
+	return galLess(a.display, a.smtp, b.display, b.smtp)
+}
+
+// viewForSort builds the cursor view a STAT container id browses under sortType
+// (SortTypeDisplayName or SortTypePhoneticDisplayName).
+func (g gal) viewForSort(containerID, sortType uint32) galView {
+	v := g.viewFor(containerID)
+	if sortType == sortTypePhoneticDisplayName && len(v.vis) > 1 {
+		v.phonetic = true
+		sort.Slice(v.vis, func(i, j int) bool {
+			return galPhoneticLess(g.users[v.vis[i]], g.users[v.vis[j]])
+		})
+	} else if sortType == sortTypePhoneticDisplayName {
+		v.phonetic = true
+	}
+	return v
 }
 
 // browseView builds the GAL-browse view: the users not hidden from the GAL
@@ -288,7 +337,16 @@ func (v galView) position(curRec uint32) int {
 	if full < 0 {
 		return 0
 	}
-	return sort.Search(len(v.vis), func(i int) bool { return v.vis[i] >= full })
+	if !v.phonetic {
+		return sort.Search(len(v.vis), func(i int) bool { return v.vis[i] >= full })
+	}
+	if full >= len(v.g.users) {
+		return len(v.vis)
+	}
+	target := v.g.users[full]
+	return sort.Search(len(v.vis), func(i int) bool {
+		return !galPhoneticLess(v.g.users[v.vis[i]], target)
+	})
 }
 
 // midAt returns the MId of the visible row at index i, or MID_END_OF_TABLE when i
@@ -307,7 +365,8 @@ func (v galView) midAt(i int) uint32 {
 func (u galUser) matchesToken(token string) bool {
 	tok := strings.ToLower(token)
 	return strings.Contains(strings.ToLower(u.smtp), tok) ||
-		strings.Contains(strings.ToLower(u.display), tok)
+		strings.Contains(strings.ToLower(u.display), tok) ||
+		(u.phoneticDisplay != "" && strings.Contains(strings.ToLower(u.phoneticDisplay), tok))
 }
 
 // resolve matches a token (a name or address) against each user via
@@ -359,7 +418,24 @@ func (g gal) userByAddress(smtp string) (galUser, bool) {
 // browsing members is not gated by the list's posting privilege. exp is the
 // directory's list expander; without one a list has no members. limit caps the
 // returned set (0 means no cap).
-func (g gal) memberMIDs(curRec uint32, exp mlistExpander, limit int) []uint32 {
+func (g gal) sortMIDs(mids []uint32, sortType uint32, limit int) []uint32 {
+	sort.Slice(mids, func(i, j int) bool {
+		if sortType == sortTypePhoneticDisplayName {
+			ui, okI := g.byMID(mids[i])
+			uj, okJ := g.byMID(mids[j])
+			if okI && okJ {
+				return galPhoneticLess(ui, uj)
+			}
+		}
+		return mids[i] < mids[j]
+	})
+	if limit > 0 && len(mids) > limit {
+		return mids[:limit]
+	}
+	return mids
+}
+
+func (g gal) memberMIDs(curRec uint32, exp mlistExpander, ctx *evalCtx, filter *mapi.Restriction, sortType uint32, limit int) []uint32 {
 	u, ok := g.resolveEntry(curRec)
 	if !ok || u.dt != dtDistlist {
 		return nil
@@ -370,26 +446,19 @@ func (g gal) memberMIDs(curRec uint32, exp mlistExpander, limit int) []uint32 {
 	}
 	var mids []uint32
 	for _, m := range members {
-		if limit > 0 && len(mids) >= limit {
-			break
-		}
 		mu, ok := g.userByAddress(m)
 		if !ok || mu.hidden&abHideFromAL != 0 {
 			continue
 		}
+		if filter != nil && !ctx.eval(mu, filter) {
+			continue
+		}
 		mids = append(mids, mu.mid)
 	}
-	return mids
+	return g.sortMIDs(mids, sortType, limit)
 }
 
-// delegateMIDs reads the public-delegate list of the mailbox at curRec and returns
-// the MIds of its delegates that appear in the GAL, dropping any delegate hidden
-// from the delegate list (abHideDelegate) and any the filter excludes, the
-// delegate-list half of the address-book hide mask. reader is the directory's
-// per-mailbox delegate reader; without one a mailbox has no delegates. limit caps
-// the returned set (0 means no cap). Reading is world-readable, so it takes no
-// caller identity.
-func (g gal) delegateMIDs(curRec uint32, reader delegateReader, filter *mapi.Restriction, limit int) []uint32 {
+func (g gal) delegateMIDs(curRec uint32, reader delegateReader, ctx *evalCtx, filter *mapi.Restriction, sortType uint32, limit int) []uint32 {
 	u, ok := g.resolveEntry(curRec)
 	if !ok {
 		return nil
@@ -400,19 +469,16 @@ func (g gal) delegateMIDs(curRec uint32, reader delegateReader, filter *mapi.Res
 	}
 	var mids []uint32
 	for _, d := range delegates {
-		if limit > 0 && len(mids) >= limit {
-			break
-		}
 		du, ok := g.userByAddress(d)
 		if !ok || du.hidden&abHideDelegate != 0 {
 			continue
 		}
-		if filter != nil && !matchNode(du, filter) {
+		if filter != nil && !ctx.eval(du, filter) {
 			continue
 		}
 		mids = append(mids, du.mid)
 	}
-	return mids
+	return g.sortMIDs(mids, sortType, limit)
 }
 
 // resolveEntry returns the GAL user a STAT.cur_rec addresses for a single-entry
@@ -476,6 +542,9 @@ func galUserProps(u galUser) mapi.PropertyValues {
 		{Tag: mapi.PrSmtpAddress, Value: u.smtp},
 		{Tag: mapi.PrObjectType, Value: objType},
 		{Tag: mapi.PrDisplayType, Value: dispType},
+	}
+	if u.phoneticDisplay != "" {
+		props = append(props, mapi.TaggedPropVal{Tag: mapi.PrAddressBookPhoneticDisplayName, Value: u.phoneticDisplay})
 	}
 	// A resource mailbox (room/equipment) advertises its seating capacity so Outlook
 	// shows it when booking; PR_EMS_AB_ROOM_CAPACITY is a PtLong.

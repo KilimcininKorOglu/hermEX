@@ -24,12 +24,16 @@ func (s *Server) SeekEntries(body []byte, caller string) []byte {
 	return s.encodeSeekEntries(r.result, r.stat, r.cols, r.rows)
 }
 
-// seekTarget reads the display name a SeekEntries target names. The target seeks
-// on the display name, so either the Unicode or the ANSI variant is accepted (same
-// property ID, the reference checks both); any other property, or a display-name
-// tag carrying no string, names no position and reports false.
-func seekTarget(target mapi.TaggedPropVal) (string, bool) {
-	if target.Tag.ID() != mapi.PrDisplayName.ID() {
+// seekTarget reads the sort-key property a SeekEntries target names:
+// PidTagDisplayName for SortTypeDisplayName or
+// PidTagAddressBookPhoneticDisplayName for SortTypePhoneticDisplayName (accepting
+// either Unicode or ANSI variant).
+func seekTarget(target mapi.TaggedPropVal, sortType uint32) (string, bool) {
+	wantID := mapi.PrDisplayName.ID()
+	if sortType == sortTypePhoneticDisplayName {
+		wantID = mapi.PrAddressBookPhoneticDisplayName.ID()
+	}
+	if target.Tag.ID() != wantID {
 		return "", false
 	}
 	name, isText := target.Value.(string)
@@ -43,10 +47,10 @@ func (s *Server) seekEntriesCore(req seekEntriesRequest, caller string) rowsetRe
 	if st.codePage == cpWinUnicode || req.reserved != 0 {
 		return rowsetResult{result: ecNotSupported, stat: st}
 	}
-	if !isDisplayNameSort(st.sortType) {
+	if !isTableSort(st.sortType) {
 		return rowsetResult{result: ecError, stat: st}
 	}
-	target, isText := seekTarget(req.target)
+	target, isText := seekTarget(req.target, st.sortType)
 	if !isText {
 		return rowsetResult{result: ecError, stat: st}
 	}
@@ -65,13 +69,13 @@ func (s *Server) seekEntriesCore(req seekEntriesRequest, caller string) rowsetRe
 	if req.table != nil {
 		// An explicit MId list is the client's own selection: scan it directly,
 		// unfiltered, over the full snapshot.
-		found, pos, ok = g.seekTable(target, req.table)
+		found, pos, ok = g.seekTable(target, req.table, st.sortType)
 		total = len(g.users)
 	} else {
 		// A plain seek walks the view the container selected (the GAL browse view,
 		// or a named list's type view), so entries hidden on that surface are not
 		// landed on.
-		view := g.viewFor(st.containerID)
+		view := g.viewForSort(st.containerID, st.sortType)
 		found, pos, ok = view.seek(target)
 		total = view.total()
 	}
@@ -83,32 +87,41 @@ func (s *Server) seekEntriesCore(req seekEntriesRequest, caller string) rowsetRe
 	st.numPos = uint32(pos)
 	// #nosec G115 -- a position in the in-memory address-book view, bounded by the directory's own size
 	st.totalRec = uint32(total)
-	rows := []mapi.PropertyValues{galUserProps(found)}
+	rows := s.buildMatchRows(g, []uint32{found.mid}, cols)
 	return rowsetResult{result: ecSuccess, stat: st, cols: cols, rows: rows}
 }
 
 // seekTable positions at the first entry of a client-supplied MId list whose
-// display name is >= target, scanning in the list's order. The list is the
-// client's own selection (a direct reference), so hidden entries are not
-// filtered. The returned position is the entry's full-snapshot GAL index.
-func (g gal) seekTable(target string, table []uint32) (galUser, int, bool) {
+// sort key is >= target, scanning in the list's order.
+func (g gal) seekTable(target string, table []uint32, sortType uint32) (galUser, int, bool) {
 	t := strings.ToLower(target)
 	for _, mid := range table {
-		if u, ok := g.byMID(mid); ok && strings.ToLower(u.display) >= t {
+		u, ok := g.byMID(mid)
+		if !ok {
+			continue
+		}
+		key := u.display
+		if sortType == sortTypePhoneticDisplayName {
+			key = phoneticKey(u)
+		}
+		if strings.ToLower(key) >= t {
 			return u, int(mid - midBase), true
 		}
 	}
 	return galUser{}, 0, false
 }
 
-// seek binary-searches the GAL-browse view for the first entry whose display
-// name is >= target (case-insensitively, the order snapshot() sorts by). The
-// view is the display-ordered subsequence visible in the GAL, so the returned
-// position is a visible-space index.
+// seek binary-searches the address-book view for the first entry whose sort key
+// (display name or phonetic key) is >= target (case-insensitively).
 func (v galView) seek(target string) (galUser, int, bool) {
 	t := strings.ToLower(target)
 	i := sort.Search(v.total(), func(i int) bool {
-		return strings.ToLower(v.userAt(i).display) >= t
+		u := v.userAt(i)
+		key := u.display
+		if v.phonetic {
+			key = phoneticKey(u)
+		}
+		return strings.ToLower(key) >= t
 	})
 	if i >= v.total() {
 		return galUser{}, 0, false
@@ -210,20 +223,31 @@ func (s *Server) compareMidsCore(req compareMidsRequest, caller string) compareM
 	if req.stat.codePage == cpWinUnicode {
 		return compareMidsResult{result: ecNotSupported}
 	}
+	if !isTableSort(req.stat.sortType) {
+		return compareMidsResult{result: ecNotSupported}
+	}
 	g := s.snapshot(caller)
-	ok1 := g.hasMID(req.mid1)
-	ok2 := g.hasMID(req.mid2)
+	u1, ok1 := g.byMID(req.mid1)
+	u2, ok2 := g.byMID(req.mid2)
 	if !ok1 || !ok2 {
 		return compareMidsResult{result: ecError}
 	}
+	if req.mid1 == req.mid2 {
+		return compareMidsResult{result: ecSuccess, cmp: 0}
+	}
 	// [MS-OXNSPI] 3.1.4.1.9: negative when MId1 comes before MId2 in the table,
 	// positive when it comes after, zero when both name the same object.
+	if req.stat.sortType == sortTypePhoneticDisplayName {
+		if galPhoneticLess(u1, u2) {
+			return compareMidsResult{result: ecSuccess, cmp: -1}
+		}
+		return compareMidsResult{result: ecSuccess, cmp: 1}
+	}
 	p1, p2 := g.position(req.mid1), g.position(req.mid2)
 	var cmp int32
-	switch {
-	case p1 < p2:
+	if p1 < p2 {
 		cmp = -1
-	case p1 > p2:
+	} else if p1 > p2 {
 		cmp = 1
 	}
 	return compareMidsResult{result: ecSuccess, cmp: cmp}
@@ -300,7 +324,7 @@ type resortResult struct {
 // it.
 func (s *Server) resortRestrictionCore(req resortRestrictionRequest, caller string) resortResult {
 	st := req.stat
-	if st.codePage == cpWinUnicode {
+	if st.codePage == cpWinUnicode || !isTableSort(st.sortType) {
 		return resortResult{result: ecNotSupported, stat: st}
 	}
 	g := s.snapshot(caller)
@@ -314,12 +338,19 @@ func (s *Server) resortRestrictionCore(req resortRestrictionRequest, caller stri
 			}
 		}
 	}
-	slices.Sort(out) // ascending MId == display-name order
+	if st.sortType == sortTypePhoneticDisplayName {
+		out = g.sortMIDs(out, st.sortType, 0)
+	} else {
+		slices.Sort(out)
+	}
 	// #nosec G115 -- a Go slice length; the buffer it measures is orders of magnitude below the field
 	st.totalRec = uint32(len(out))
 	if !found {
 		st.curRec = midBeginningOfTable
 		st.numPos = 0
+	} else {
+		// #nosec G115 -- position within bounded MId list
+		st.numPos = uint32(slices.Index(out, st.curRec))
 	}
 	return resortResult{result: ecSuccess, stat: st, mids: out}
 }

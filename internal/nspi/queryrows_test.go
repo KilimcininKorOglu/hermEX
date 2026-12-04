@@ -228,3 +228,66 @@ func TestQueryRowsZeroCount(t *testing.T) {
 		t.Errorf("count=0 result = %#x, want ecInvalidParam", result)
 	}
 }
+
+// TestQueryRowsAndUpdateStatPhoneticSort verifies SortTypePhoneticDisplayName
+// ordering in QueryRows and UpdateStat, and checks rejection of invalid sortType.
+func TestQueryRowsAndUpdateStatPhoneticSort(t *testing.T) {
+	s := NewServer(maskedGAL{
+		{DisplayName: "Alice", PhoneticDisplayName: "Zebra", Address: "alice@hermex.test"},
+		{DisplayName: "Bob", PhoneticDisplayName: "Alpha", Address: "bob@hermex.test"},
+		{DisplayName: "Carl", Address: "carl@hermex.test"},
+	}, testGUID)
+	snap := s.snapshot(testCaller)
+	bobMID, okB := snap.byAddress("bob@hermex.test")
+	aliceMID, okA := snap.byAddress("alice@hermex.test")
+	if !okA || !okB {
+		t.Fatal("seeded users missing")
+	}
+
+	p := ext.NewPull(s.QueryRows(buildQueryRows(stat{
+		sortType: sortTypePhoneticDisplayName,
+		curRec:   midBeginningOfTable,
+		codePage: 1252,
+	}, nil, 10, nil), testCaller), abkFlags)
+	wantEq(t, "status", mustU32(t, p, "status"), uint32(0))
+	wantEq(t, "result", mustU32(t, p, "result"), ecSuccess)
+	wantEq(t, "STAT marker", mustU8(t, p, "STAT marker"), uint8(0xFF))
+	stInit, err := pullStat(p)
+	mustNoErr(t, "pullStat", err)
+	wantEq(t, "initial phonetic totalRec", stInit.totalRec, uint32(3))
+	wantEq(t, "rows marker", mustU8(t, p, "rows marker"), uint8(0xFF))
+	cols, err := p.PropTagsLong()
+	mustNoErr(t, "PropTagsLong", err)
+	wantEq(t, "row count", mustU32(t, p, "row count"), uint32(3))
+	r0 := decodeRow(t, p, cols)
+	r1 := decodeRow(t, p, cols)
+	r2 := decodeRow(t, p, cols)
+	v0, ok0 := r0.Get(mapi.PrSmtpAddress)
+	v1, ok1 := r1.Get(mapi.PrSmtpAddress)
+	v2, ok2 := r2.Get(mapi.PrSmtpAddress)
+	if !ok0 || !ok1 || !ok2 || v0 != "bob@hermex.test" || v1 != "carl@hermex.test" || v2 != "alice@hermex.test" {
+		t.Fatalf("phonetic rows = [%v %v %v], want [bob carol alice]", v0, v1, v2)
+	}
+
+	// UpdateStat with delta=2 under phonetic sort lands on Alice (index 2).
+	up := ext.NewPush(abkFlags)
+	up.Uint32(0)
+	up.Uint8(1)
+	pushStat(up, stat{sortType: sortTypePhoneticDisplayName, curRec: bobMID, delta: 2, codePage: 1252})
+	up.Uint8(1)
+	up.Uint32(0)
+	ur := ext.NewPull(s.UpdateStat(up.Bytes(), testCaller), abkFlags)
+	wantEq(t, "update status", mustU32(t, ur, "status"), uint32(0))
+	wantEq(t, "update result", mustU32(t, ur, "result"), ecSuccess)
+	wantEq(t, "update STAT marker", mustU8(t, ur, "STAT marker"), uint8(0xFF))
+	ust, uerr := pullStat(ur)
+	mustNoErr(t, "pullStat update", uerr)
+	if ust.curRec != aliceMID {
+		t.Errorf("UpdateStat phonetic curRec = %#x, want Alice %#x", ust.curRec, aliceMID)
+	}
+
+	// QueryRows rejects unsupported sortType with ecNotSupported.
+	bad := ext.NewPull(s.QueryRows(buildQueryRows(stat{sortType: 0x99, codePage: 1252}, nil, 5, nil), testCaller), abkFlags)
+	wantEq(t, "bad status", mustU32(t, bad, "status"), uint32(0))
+	wantEq(t, "bad sortType result", mustU32(t, bad, "result"), ecNotSupported)
+}

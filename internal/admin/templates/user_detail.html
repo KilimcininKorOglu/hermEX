@@ -113,6 +113,7 @@
 <form class="form-grid" hx-put="/admin/ui/users/{{.User.Username}}/contact" hx-target="#user-status" hx-swap="outerHTML"
       hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <label>{{t "userDetail.displayName"}} <input type="text" name="displayname" value="{{index .Contact "displayname"}}"></label>
+<label>{{t "userDetail.phoneticDisplayName"}} <input type="text" name="phonetic_display_name" value="{{index .Contact "phonetic_display_name"}}"></label>
 <label>{{t "userDetail.nickname"}} <input type="text" name="nickname" value="{{index .Contact "nickname"}}"></label>
 <label>{{t "userDetail.namePrefix"}} <input type="text" name="nameprefix" value="{{index .Contact "nameprefix"}}"></label>
 <label>{{t "userDetail.firstName"}} <input type="text" name="givenname" value="{{index .Contact "givenname"}}"></label>

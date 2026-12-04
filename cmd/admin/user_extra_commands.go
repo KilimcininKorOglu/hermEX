@@ -394,6 +394,7 @@ var cliContactFields = []struct {
 	tag   uint32
 }{
 	{"displayname", uint32(mapi.PrDisplayName)},
+	{"phonetic_display_name", uint32(mapi.PrAddressBookPhoneticDisplayName)},
 	{"nickname", uint32(mapi.PrNickname)},
 	{"nameprefix", uint32(mapi.PrDisplayNamePrefix)},
 	{"givenname", uint32(mapi.PrGivenName)},

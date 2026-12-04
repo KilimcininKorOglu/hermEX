@@ -123,6 +123,7 @@ export function ProfilePhotoSection() {
 // and the i18n keys of its label and placeholder.
 const PROFILE_FIELDS: { key: keyof ProfileFields; id: string; label: string; placeholder: string }[] = [
   { key: "display_name", id: "profile-display-name", label: "settings.profile.displayName", placeholder: "settings.profile.displayNamePlaceholder" },
+  { key: "phonetic_display_name", id: "profile-phonetic-display-name", label: "settings.profile.phoneticDisplayName", placeholder: "settings.profile.phoneticDisplayNamePlaceholder" },
   { key: "title", id: "profile-title", label: "settings.profile.jobTitle", placeholder: "settings.profile.titlePlaceholder" },
   { key: "department", id: "profile-department", label: "settings.profile.department", placeholder: "settings.profile.departmentPlaceholder" },
   { key: "phone", id: "profile-phone", label: "settings.profile.phone", placeholder: "settings.profile.phonePlaceholder" },

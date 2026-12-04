@@ -926,10 +926,11 @@ func (s *Server) handleGetProfile(w http.ResponseWriter, r *http.Request) {
 // proptags, the cross-protocol properties the GAL and Outlook also read.
 func profileProps() map[string]mapi.PropTag {
 	return map[string]mapi.PropTag{
-		"display_name": mapi.PrDisplayName,
-		"title":        mapi.PrTitle,
-		"department":   mapi.PrDepartmentName,
-		"phone":        mapi.PrBusinessTelephoneNumber,
+		"display_name":          mapi.PrDisplayName,
+		"phonetic_display_name": mapi.PrAddressBookPhoneticDisplayName,
+		"title":                 mapi.PrTitle,
+		"department":            mapi.PrDepartmentName,
+		"phone":                 mapi.PrBusinessTelephoneNumber,
 	}
 }
 
@@ -942,13 +943,14 @@ func (s *Server) handlePutProfile(w http.ResponseWriter, r *http.Request) {
 	// Updates are often partial (e.g. timezone only), so persist only the directory
 	// fields actually present, an absent field is left untouched, never cleared.
 	var prof struct {
-		DisplayName *string `json:"display_name"`
-		Title       *string `json:"title"`
-		Department  *string `json:"department"`
-		Phone       *string `json:"phone"`
-		Timezone    *string `json:"timezone"`
-		Locale      *string `json:"locale"`
-		Onboarded   *bool   `json:"onboarded"`
+		DisplayName         *string `json:"display_name"`
+		PhoneticDisplayName *string `json:"phonetic_display_name"`
+		Title               *string `json:"title"`
+		Department          *string `json:"department"`
+		Phone               *string `json:"phone"`
+		Timezone            *string `json:"timezone"`
+		Locale              *string `json:"locale"`
+		Onboarded           *bool   `json:"onboarded"`
 		// theme is presentation-only and client-persisted (cookie); the server
 		// intentionally does not store it, so it is not decoded here.
 	}
@@ -962,6 +964,7 @@ func (s *Server) handlePutProfile(w http.ResponseWriter, r *http.Request) {
 		value *string
 	}{
 		{mapi.PrDisplayName, prof.DisplayName},
+		{mapi.PrAddressBookPhoneticDisplayName, prof.PhoneticDisplayName},
 		{mapi.PrTitle, prof.Title},
 		{mapi.PrDepartmentName, prof.Department},
 		{mapi.PrBusinessTelephoneNumber, prof.Phone},

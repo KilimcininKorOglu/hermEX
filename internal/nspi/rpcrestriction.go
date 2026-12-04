@@ -58,26 +58,39 @@ func pullRestrictionDepth(p *ndr.Pull, depth int) (mapi.Restriction, error) {
 	}
 	// #nosec G115 -- pullRestrictionTypeNDR refuses a discriminant above MaxUint8, so the value here always fits
 	r := mapi.Restriction{Type: mapi.RestrictionType(resType)}
-	switch r.Type {
-	case mapi.ResAnd, mapi.ResOr:
-		r.Value, err = pullSubRestrictions(p, depth)
-	case mapi.ResNot:
-		r.Value, err = pullNotRestriction(p, depth)
-	case mapi.ResContent:
-		r.Value, err = pullContentRestriction(p)
-	case mapi.ResProperty:
-		r.Value, err = pullPropertyRestriction(p)
-	case mapi.ResExist:
-		r.Value, err = pullExistRestriction(p)
-	default:
-		return mapi.Restriction{}, fmt.Errorf("%w: NSPI restriction type %#x unsupported", ndr.ErrFormat, resType)
-	}
+	val, err := pullRestrictionPayload(p, r.Type, depth)
 	if err != nil {
 		// A refused node answers no restriction at all: the partly decoded
 		// subtree must not reach a caller that reads the value despite the error.
 		return mapi.Restriction{}, err
 	}
+	r.Value = val
 	return r, nil
+}
+
+func pullRestrictionPayload(p *ndr.Pull, rt mapi.RestrictionType, depth int) (any, error) {
+	switch rt {
+	case mapi.ResAnd, mapi.ResOr:
+		return pullSubRestrictions(p, depth)
+	case mapi.ResNot:
+		return pullNotRestriction(p, depth)
+	case mapi.ResContent:
+		return pullContentRestriction(p)
+	case mapi.ResProperty:
+		return pullPropertyRestriction(p)
+	case mapi.ResPropCompare:
+		return pullComparePropsRestriction(p)
+	case mapi.ResBitmask:
+		return pullBitmaskRestriction(p)
+	case mapi.ResSize:
+		return pullSizeRestriction(p)
+	case mapi.ResExist:
+		return pullExistRestriction(p)
+	case mapi.ResSub:
+		return pullSubRestrictionNode(p, depth)
+	default:
+		return nil, fmt.Errorf("%w: NSPI restriction type %#x unsupported", ndr.ErrFormat, uint8(rt))
+	}
 }
 
 // pullRestrictionTypeNDR reads a restriction node's discriminant, which the union
@@ -220,4 +233,100 @@ func pullExistRestriction(p *ndr.Pull) (any, error) {
 		return nil, err
 	}
 	return mapi.ExistRestriction{PropTag: mapi.PropTag(tag)}, nil
+}
+
+// pullComparePropsRestriction decodes a ComparePropsRestriction_r node
+// ([MS-OXNSPI] 2.2.5 / [MS-OXCDATA] 2.12.6).
+func pullComparePropsRestriction(p *ndr.Pull) (any, error) {
+	relop, err := p.Uint32()
+	if err != nil {
+		return nil, err
+	}
+	if relop > math.MaxUint8 {
+		return nil, fmt.Errorf("%w: compare-props relop %#x out of range", ndr.ErrFormat, relop)
+	}
+	tag1, err := p.Uint32()
+	if err != nil {
+		return nil, err
+	}
+	tag2, err := p.Uint32()
+	if err != nil {
+		return nil, err
+	}
+	return mapi.ComparePropsRestriction{
+		Relop:    mapi.Relop(relop),
+		PropTag1: mapi.PropTag(tag1),
+		PropTag2: mapi.PropTag(tag2),
+	}, nil
+}
+
+// pullBitmaskRestriction decodes a BitMaskRestriction_r node ([MS-OXCDATA] 2.12.7).
+func pullBitmaskRestriction(p *ndr.Pull) (any, error) {
+	relop, err := p.Uint32()
+	if err != nil {
+		return nil, err
+	}
+	if relop > math.MaxUint8 {
+		return nil, fmt.Errorf("%w: bitmask relop %#x out of range", ndr.ErrFormat, relop)
+	}
+	tag, err := p.Uint32()
+	if err != nil {
+		return nil, err
+	}
+	mask, err := p.Uint32()
+	if err != nil {
+		return nil, err
+	}
+	return mapi.BitmaskRestriction{
+		Relop:   mapi.BitmaskRelop(relop),
+		PropTag: mapi.PropTag(tag),
+		Mask:    mask,
+	}, nil
+}
+
+// pullSizeRestriction decodes a SizeRestriction_r node ([MS-OXCDATA] 2.12.8).
+func pullSizeRestriction(p *ndr.Pull) (any, error) {
+	relop, err := p.Uint32()
+	if err != nil {
+		return nil, err
+	}
+	if relop > math.MaxUint8 {
+		return nil, fmt.Errorf("%w: size relop %#x out of range", ndr.ErrFormat, relop)
+	}
+	tag, err := p.Uint32()
+	if err != nil {
+		return nil, err
+	}
+	cb, err := p.Uint32()
+	if err != nil {
+		return nil, err
+	}
+	return mapi.SizeRestriction{
+		Relop:   mapi.Relop(relop),
+		PropTag: mapi.PropTag(tag),
+		Size:    cb,
+	}, nil
+}
+
+// pullSubRestrictionNode decodes a SubRestriction_r node ([MS-OXCDATA] 2.12.10).
+func pullSubRestrictionNode(p *ndr.Pull, depth int) (any, error) {
+	subObj, err := p.Uint32()
+	if err != nil {
+		return nil, err
+	}
+	ref, err := p.Uint32()
+	if err != nil {
+		return nil, err
+	}
+	if ref == 0 {
+		return nil, fmt.Errorf("%w: sub-restriction missing child restriction", ndr.ErrFormat)
+	}
+	subRes, err := pullRestrictionDepth(p, depth+1)
+	if err != nil {
+		return nil, err
+	}
+	return mapi.SubRestriction{
+		SubObject: subObj,
+		Res:       subRes,
+	}, nil
 }

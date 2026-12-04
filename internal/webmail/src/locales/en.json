@@ -488,6 +488,8 @@
       "description": "Your name and contact details shown in the directory and to Outlook",
       "displayName": "Display name",
       "displayNamePlaceholder": "Jane Doe",
+      "phoneticDisplayName": "Phonetic display name",
+      "phoneticDisplayNamePlaceholder": "Jane Doe",
       "jobTitle": "Title",
       "titlePlaceholder": "Engineer",
       "department": "Department",

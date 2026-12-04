@@ -488,6 +488,7 @@ interface UserProfile {
   email2?: string
   email3?: string
   display_name?: string
+  phonetic_display_name?: string
   title?: string
   department?: string
   phone?: string

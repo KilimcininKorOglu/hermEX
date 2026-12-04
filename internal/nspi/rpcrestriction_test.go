@@ -115,14 +115,118 @@ func TestNDRRestrictionAndTree(t *testing.T) {
 	}
 }
 
-// TestNDRRestrictionUnsupported proves a structural restriction kind the GAL
-// never receives is a loud error, not a silent wire desync.
+// TestNDRRestrictionUnsupported proves a truly unsupported restriction type (0x0A,
+// outside the [0x00..0x09] MS-OXNSPI RestrictionUnion_r range) is refused loudly
+// instead of causing a wire desync.
 func TestNDRRestrictionUnsupported(t *testing.T) {
 	buf := []byte{
-		0x06, 0x00, 0x00, 0x00, // RES_BITMASK
-		0x06, 0x00, 0x00, 0x00,
+		0x0A, 0x00, 0x00, 0x00, // RES_COMMENT (not in NSPI RestrictionUnion_r)
+		0x0A, 0x00, 0x00, 0x00,
 	}
 	if res, err := pullRestrictionNDR(ndr.NewPull(buf)); err == nil || res.Value != nil {
 		t.Errorf("pull of an unsupported restriction kind = (%v, %v), want an error and no value", res, err)
+	}
+}
+
+func pushHeaderType(p *ndr.Push, rt mapi.RestrictionType) {
+	p.Uint32(uint32(rt))
+	p.Uint32(uint32(rt))
+}
+
+func TestNDRRestrictionCompareProps(t *testing.T) {
+	p := ndr.NewPush()
+	pushHeaderType(p, mapi.ResPropCompare)
+	p.Uint32(uint32(mapi.RelopEQ))
+	p.Uint32(uint32(mapi.PrDisplayName))
+	p.Uint32(uint32(mapi.PrTransmitableDisplayName))
+	got, err := pullRestrictionNDR(ndr.NewPull(p.Bytes()))
+	if err != nil {
+		t.Fatalf("pull ResPropCompare: %v", err)
+	}
+	v, ok := got.Value.(mapi.ComparePropsRestriction)
+	if !ok || v.Relop != mapi.RelopEQ || v.PropTag1 != mapi.PrDisplayName || v.PropTag2 != mapi.PrTransmitableDisplayName {
+		t.Fatalf("ResPropCompare = %+v (ok=%v)", got.Value, ok)
+	}
+}
+
+func TestNDRRestrictionBitmask(t *testing.T) {
+	p := ndr.NewPush()
+	pushHeaderType(p, mapi.ResBitmask)
+	p.Uint32(uint32(mapi.BmrNez))
+	p.Uint32(uint32(mapi.PrDisplayType))
+	p.Uint32(0x00000001)
+	got, err := pullRestrictionNDR(ndr.NewPull(p.Bytes()))
+	if err != nil {
+		t.Fatalf("pull ResBitmask: %v", err)
+	}
+	v, ok := got.Value.(mapi.BitmaskRestriction)
+	if !ok || v.Relop != mapi.BmrNez || v.PropTag != mapi.PrDisplayType || v.Mask != 0x1 {
+		t.Fatalf("ResBitmask = %+v (ok=%v)", got.Value, ok)
+	}
+}
+
+func TestNDRRestrictionSize(t *testing.T) {
+	p := ndr.NewPush()
+	pushHeaderType(p, mapi.ResSize)
+	p.Uint32(uint32(mapi.RelopGE))
+	p.Uint32(uint32(mapi.PrDisplayName))
+	p.Uint32(10)
+	got, err := pullRestrictionNDR(ndr.NewPull(p.Bytes()))
+	if err != nil {
+		t.Fatalf("pull ResSize: %v", err)
+	}
+	v, ok := got.Value.(mapi.SizeRestriction)
+	if !ok || v.Relop != mapi.RelopGE || v.PropTag != mapi.PrDisplayName || v.Size != 10 {
+		t.Fatalf("ResSize = %+v (ok=%v)", got.Value, ok)
+	}
+}
+
+func TestNDRRestrictionSub(t *testing.T) {
+	p := ndr.NewPush()
+	pushHeaderType(p, mapi.ResSub)
+	p.Uint32(uint32(mapi.PrEmsAbMember))
+	p.UniquePtr(true)
+	pushExistResForTest(p, mapi.PrSmtpAddress)
+	got, err := pullRestrictionNDR(ndr.NewPull(p.Bytes()))
+	if err != nil {
+		t.Fatalf("pull ResSub: %v", err)
+	}
+	v, ok := got.Value.(mapi.SubRestriction)
+	if !ok || v.SubObject != uint32(mapi.PrEmsAbMember) || v.Res.Type != mapi.ResExist {
+		t.Fatalf("ResSub = %+v (ok=%v)", got.Value, ok)
+	}
+}
+
+// TestNDRRestrictionExtendedHostile verifies depth cap, null sub-restriction,
+// and out-of-range relop guards on extended NDR nodes.
+func TestNDRRestrictionExtendedHostile(t *testing.T) {
+	pNull := ndr.NewPush()
+	pushHeaderType(pNull, mapi.ResSub)
+	pNull.Uint32(uint32(mapi.PrEmsAbMember))
+	pNull.UniquePtr(false)
+	if res, err := pullRestrictionNDR(ndr.NewPull(pNull.Bytes())); err == nil || res.Value != nil {
+		t.Errorf("null ResSub child = (%v, %v), want error", res, err)
+	}
+
+	pDeep := ndr.NewPush()
+	for range maxRestrictionDepth + 5 {
+		pushHeaderType(pDeep, mapi.ResSub)
+		pDeep.Uint32(uint32(mapi.PrEmsAbMember))
+		pDeep.UniquePtr(true)
+	}
+	pushExistResForTest(pDeep, mapi.PrSmtpAddress)
+	if res, err := pullRestrictionNDR(ndr.NewPull(pDeep.Bytes())); err == nil || res.Value != nil {
+		t.Errorf("over-deep ResSub = (%v, %v), want depth limit error", res, err)
+	}
+
+	for _, rt := range []mapi.RestrictionType{mapi.ResPropCompare, mapi.ResBitmask, mapi.ResSize} {
+		pBad := ndr.NewPush()
+		pushHeaderType(pBad, rt)
+		pBad.Uint32(0x100)
+		pBad.Uint32(uint32(mapi.PrDisplayName))
+		pBad.Uint32(1)
+		if res, err := pullRestrictionNDR(ndr.NewPull(pBad.Bytes())); err == nil || res.Value != nil {
+			t.Errorf("relop 0x100 on %#x = (%v, %v), want error", uint8(rt), res, err)
+		}
 	}
 }

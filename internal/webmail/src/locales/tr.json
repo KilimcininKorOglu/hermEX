@@ -488,6 +488,8 @@
       "description": "Dizinde ve Outlook'ta görünen adınız ve iletişim bilgileriniz",
       "displayName": "Görünen ad",
       "displayNamePlaceholder": "Ayşe Yılmaz",
+      "phoneticDisplayName": "Fonetik görünen ad",
+      "phoneticDisplayNamePlaceholder": "Ayse Yilmaz",
       "jobTitle": "Unvan",
       "titlePlaceholder": "Mühendis",
       "department": "Departman",

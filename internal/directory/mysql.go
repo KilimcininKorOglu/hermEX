@@ -545,23 +545,25 @@ func (d *SQLDirectory) SearchGAL(caller, query string, limit int, hide uint32) (
 	if err != nil || !ok {
 		return nil, err
 	}
-	const prDisplayName = 0x3001001F // PR_DISPLAY_NAME (PtUnicode)
+	const prDisplayName = 0x3001001F         // PR_DISPLAY_NAME (PtUnicode)
+	const prPhoneticDisplayName = 0x8C92001F // PR_EMS_AB_PHONETIC_DISPLAY_NAME (PtUnicode)
 	// The caller's hide bits are applied on users.hide_mask before the LIMIT, so
 	// hidden entries never use up the answer; the raw mask properties are still
 	// loaded into HiddenFrom, which the surfaces apply again and the NSPI layer
 	// (which passes 0) applies per query. A column that lags its property can
 	// therefore only withhold an entry, never show a hidden one.
 	const q = `
-SELECT u.username, u.display_type, u.maildir, dn.propval_str, hg.propval_str, hb.propval_str, cap.propval_str, ml.owner
+SELECT u.username, u.display_type, u.maildir, dn.propval_str, pdn.propval_str, hg.propval_str, hb.propval_str, cap.propval_str, ml.owner, ml.list_type
   FROM users u JOIN domains d ON u.domain_id = d.id
   LEFT JOIN user_properties dn ON dn.user_id = u.id AND dn.proptag = ? AND dn.order_id = 1
+  LEFT JOIN user_properties pdn ON pdn.user_id = u.id AND pdn.proptag = ? AND pdn.order_id = 1
   LEFT JOIN user_properties hg ON hg.user_id = u.id AND hg.proptag = ? AND hg.order_id = 1
   LEFT JOIN user_properties hb ON hb.user_id = u.id AND hb.proptag = ? AND hb.order_id = 1
   LEFT JOIN user_properties cap ON cap.user_id = u.id AND cap.proptag = ? AND cap.order_id = 1
   LEFT JOIN mlists ml ON ml.listname = u.username` + galMatchWhere + `
  ORDER BY u.username
  LIMIT ?`
-	args := []any{prDisplayName, PropAttrHiddenMask, PropAttrHidden, prRoomCapacity}
+	args := []any{prDisplayName, prPhoneticDisplayName, PropAttrHiddenMask, PropAttrHidden, prRoomCapacity}
 	args = append(args, galMatchArgs(query, hide, scope)...)
 	args = append(args, limit)
 	rows, err := d.db.Query(q, args...)
@@ -584,8 +586,9 @@ SELECT u.username, u.display_type, u.maildir, dn.propval_str, hg.propval_str, hb
 func (d *SQLDirectory) scanGALEntry(rows *sql.Rows) (GALEntry, error) {
 	var addr, maildir string
 	var displayType int
-	var name, hideMask, hideBool, capStr, ownerStr sql.NullString
-	if err := rows.Scan(&addr, &displayType, &maildir, &name, &hideMask, &hideBool, &capStr, &ownerStr); err != nil {
+	var name, phonetic, hideMask, hideBool, capStr, ownerStr sql.NullString
+	var listType sql.NullInt64
+	if err := rows.Scan(&addr, &displayType, &maildir, &name, &phonetic, &hideMask, &hideBool, &capStr, &ownerStr, &listType); err != nil {
 		return GALEntry{}, err
 	}
 	display := addr
@@ -600,7 +603,17 @@ func (d *SQLDirectory) scanGALEntry(rows *sql.Rows) (GALEntry, error) {
 	if err != nil {
 		return GALEntry{}, fmt.Errorf("directory: %s: %w", addr, err)
 	}
-	return GALEntry{DisplayName: display, Address: addr, DisplayType: displayType, HiddenFrom: hideMaskFromProps(hideMask, hideBool), StorePath: storePath, Capacity: capacity, Owner: ownerStr.String}, nil
+	return GALEntry{
+		DisplayName:         display,
+		PhoneticDisplayName: phonetic.String,
+		Address:             addr,
+		DisplayType:         displayType,
+		ListType:            int(listType.Int64),
+		HiddenFrom:          hideMaskFromProps(hideMask, hideBool),
+		StorePath:           storePath,
+		Capacity:            capacity,
+		Owner:               ownerStr.String,
+	}, nil
 }
 
 // galMatchWhere selects the address-book objects a GAL query matches: the object

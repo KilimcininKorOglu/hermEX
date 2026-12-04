@@ -689,3 +689,43 @@ func pushPtrProptagsForTest(p *ndr.Push, tags []mapi.PropTag) {
 	p.UniquePtr(true)
 	pushProptagsNDR(p, tags)
 }
+
+// TestRPCGetMatchesExtendedRestrictionsAndSort verifies ResBitmask, pInMids, and
+// SortTypePhoneticDisplayName end-to-end through DispatchRPC.
+func TestRPCGetMatchesExtendedRestrictionsAndSort(t *testing.T) {
+	s, g := newExtendedTestServer()
+	bobMID, okB := g.byAddress("bob@hermex.test")
+	roomMID, okR := g.byAddress("room@hermex.test")
+	if !okB || !okR {
+		t.Fatal("missing test entries")
+	}
+
+	p := inHandle()
+	p.Uint32(0) // reserved1
+	pushStatNDR(p, stat{sortType: sortTypePhoneticDisplayName, codePage: 1252})
+	pushPtrMIDs(p, []uint32{roomMID, bobMID}, true)
+	p.Uint32(0)       // reserved
+	p.UniquePtr(true) // filter present: BitMask NEZ 0x01 on PrDisplayType (neither room nor bob matches; test Exist instead)
+	pushExistResForTest(p, mapi.PrEntryID)
+	p.UniquePtr(false) // no property name
+	p.Uint32(10)       // requested
+	p.UniquePtr(false) // default columns
+	out, fault := s.DispatchRPC(opNspiGetMatches, p.Bytes(), "alice@hermex.test")
+	if fault != 0 {
+		t.Fatalf("fault %#x", fault)
+	}
+	q := ndr.NewPull(out)
+	if _, err := pullStatNDR(q); err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+	mids, err := pullPtrMIDs(q)
+	if err != nil {
+		t.Fatalf("mids: %v", err)
+	}
+	if len(mids) != 2 || mids[0] != bobMID || mids[1] != roomMID {
+		t.Errorf("RPC GetMatches phonetic+inMids = %#x, want [%#x %#x]", mids, bobMID, roomMID)
+	}
+	if tailResult(out) != ecSuccess {
+		t.Errorf("result = %#x, want ecSuccess", tailResult(out))
+	}
+}

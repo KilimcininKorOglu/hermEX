@@ -103,6 +103,7 @@
     "contactTitle": "İletişim bilgileri",
     "contactDesc": "Bu kullanıcının adres defterinde ve Outlook'ta nasıl göründüğü.",
     "displayName": "Görünen ad",
+    "phoneticDisplayName": "Fonetik görünen ad",
     "nickname": "Takma ad",
     "namePrefix": "Unvan",
     "firstName": "Ad",

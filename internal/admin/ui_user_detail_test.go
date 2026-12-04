@@ -280,11 +280,12 @@ func TestUIUserContact(t *testing.T) {
 	}
 
 	resp := htmxPUT(t, ts, "/admin/ui/users/alice@hermex.test/contact", session, csrf, url.Values{
-		"displayname": {"Alice L."},
-		"title":       {"Curiouser"},
+		"displayname":           {"Alice L."},
+		"phonetic_display_name": {"Arisu"},
+		"title":                 {"Curiouser"},
 	})
 	wantStatus(t, resp, http.StatusOK, "contact save")
-	if d.setPropsUser != "alice@hermex.test" || d.setProps[0x3001001F] != "Alice L." || d.setProps[0x3A17001F] != "Curiouser" {
+	if d.setPropsUser != "alice@hermex.test" || d.setProps[0x3001001F] != "Alice L." || d.setProps[0x8C92001F] != "Arisu" || d.setProps[0x3A17001F] != "Curiouser" {
 		t.Errorf("SetUserProperties = (%q, %v), want the form fields mapped to proptags", d.setPropsUser, d.setProps)
 	}
 }

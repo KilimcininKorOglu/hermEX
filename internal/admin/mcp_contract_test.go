@@ -618,8 +618,11 @@ func (e *contractEnv) runUserDelegationAndFolderContracts() {
 		"remove_request_on_response":      true,
 		"leave_cancellations_unprocessed": false,
 	})
-	e.callOK("set_user_contact", map[string]any{"email": "alice@contract.test", "fields": map[string]string{"title": "Engineer"}})
-	e.callOK("show_user_contact", map[string]any{"email": "alice@contract.test"})
+	e.callOK("set_user_contact", map[string]any{"email": "alice@contract.test", "fields": map[string]string{"title": "Engineer", "phonetic_display_name": "Arisu"}})
+	showContact := e.callOK("show_user_contact", map[string]any{"email": "alice@contract.test"})
+	if !strings.Contains(showContact, `"phonetic_display_name":"Arisu"`) {
+		e.t.Fatalf("show_user_contact missing phonetic_display_name: %s", showContact)
+	}
 
 	e.callOK("list_user_folders", map[string]any{"email": "alice@contract.test"})
 	e.callOK("set_folder_perm", map[string]any{"email": "alice@contract.test", "folder_id": int64(mapi.PrivateFIDInbox), "grantee": "sys@contract.test", "rights": "reviewer"})

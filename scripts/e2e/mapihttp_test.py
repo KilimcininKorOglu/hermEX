@@ -8,6 +8,7 @@ import base64
 from dataclasses import dataclass
 import http.client
 import http.cookiejar
+import json
 import ssl
 import struct
 import sys
@@ -134,6 +135,11 @@ EC_SUCCESS = 0x00000000
 EC_NOT_FOUND = 0x8004010F
 EC_INVALID_PARAM = 0x80070057
 EC_ACCESS_DENIED = 0x80070005
+EC_NOT_SUPPORTED = 0x80040102
+SORT_DISPLAY_NAME = 0x0
+SORT_PHONETIC_DISPLAY_NAME = 0x3
+SORT_DISPLAY_NAME_RO = 0x3E8
+SORT_DISPLAY_NAME_W = 0x3E9
 AB_PROVIDER_GUID = bytes([0xDC, 0xA7, 0x40, 0xC8, 0xC0, 0x42, 0x10, 0x1A, 0xB4, 0xB9, 0x08, 0x00, 0x2B, 0x2F, 0xE1, 0x82])
 NSPI_UUID = uuid.UUID("f5cc5a18-4264-101a-8c59-08002b2f8426").bytes_le
 NDR_UUID = uuid.UUID("8a885d04-1ceb-11c9-9fe8-08002b104860").bytes_le
@@ -144,8 +150,8 @@ def mailuser_eid(addr: str) -> bytes:
     return struct.pack("<I", 0) + AB_PROVIDER_GUID + struct.pack("<II", 1, 0) + dn
 
 
-def nspi_stat(container_id: int = 0, cur_rec: int = 0) -> bytes:
-    return struct.pack("<IIIIIiIII", 0, container_id, cur_rec, 0, 0, 0, 1252, 1033, 1033)
+def nspi_stat(container_id: int = 0, cur_rec: int = 0, sort_type: int = 0) -> bytes:
+    return struct.pack("<IIIIIiIII", sort_type, container_id, cur_rec, 0, 0, 0, 1252, 1033, 1033)
 
 
 def rpc_pdu(ptype: int, flags: int, call_id: int, body: bytes) -> bytes:
@@ -349,7 +355,197 @@ def verify_rpc_distlist_members(sess: RPCSession, domain: str, mids: list[int]) 
     record("RPCHTTP_ModLinkAtt_member_non_owner", rc_non_owner == EC_ACCESS_DENIED, f"rc={rc_non_owner:#x}")
 
 
-def test_rpchttp_nspi_mod_link_att(cfg: MAPIConfig) -> int:
+def rpc_get_matches_filtered(
+    sess: RPCSession,
+    container_id: int,
+    cur_rec: int,
+    sort_type: int,
+    ndr_filter: bytes | None,
+    inmids: list[int] | None = None,
+    requested: int = 50,
+) -> tuple[int, list[int]]:
+    stub = bytearray(sess.handle + struct.pack("<I", 0) + nspi_stat(container_id, cur_rec, sort_type))
+    if not inmids:
+        stub += struct.pack("<I", 0)
+    else:
+        n = len(inmids)
+        stub += struct.pack("<IIIII", 0x20000, n + 1, n, 0, n) + struct.pack(f"<{n}I", *inmids)
+    stub += struct.pack("<I", 0)  # reserved
+    if ndr_filter is None:
+        stub += struct.pack("<I", 0)
+    else:
+        stub += struct.pack("<I", 0x20004) + ndr_filter
+    stub += struct.pack("<III", 0, requested, 0)
+    out = sess.call(5, bytes(stub))
+    rc = struct.unpack_from("<I", out, len(out) - 4)[0]
+    ref = struct.unpack_from("<I", out, 36)[0]
+    if rc != EC_SUCCESS or ref == 0:
+        return rc, []
+    count = struct.unpack_from("<I", out, 44)[0]
+    return rc, list(struct.unpack_from(f"<{count}I", out, 56))
+
+
+def ndr_propval_unicode(tag: int, text: str) -> bytes:
+    raw = text.encode("utf-16-le") + b"\x00\x00"
+    units = len(raw) // 2
+    out = bytearray(struct.pack("<IIIIIIII", tag, 0, tag & 0xFFFF, 0x20008, units, 0, units))
+    out += raw
+    while len(out) % 4 != 0:
+        out.append(0)
+    return bytes(out)
+
+
+def ndr_propval_binary(tag: int, data: bytes) -> bytes:
+    out = bytearray(struct.pack("<IIIIII", tag, 0, tag & 0xFFFF, len(data), 0x20008, len(data)))
+    out += data
+    while len(out) % 4 != 0:
+        out.append(0)
+    return bytes(out)
+
+
+def ndr_res_content(fuzzy: int, tag: int, text: str) -> bytes:
+    return struct.pack("<IIIII", 3, 3, fuzzy, tag, 0x20004) + ndr_propval_unicode(tag, text)
+
+
+def ndr_res_property_bin(relop: int, tag: int, data: bytes) -> bytes:
+    return struct.pack("<IIIII", 4, 4, relop, tag, 0x20004) + ndr_propval_binary(tag, data)
+
+
+def ndr_res_compare_props(relop: int, tag1: int, tag2: int) -> bytes:
+    return struct.pack("<IIIII", 5, 5, relop, tag1, tag2)
+
+
+def ndr_res_bitmask(relop: int, tag: int, mask: int) -> bytes:
+    return struct.pack("<IIIII", 6, 6, relop, tag, mask)
+
+
+def ndr_res_size(relop: int, tag: int, cb: int) -> bytes:
+    return struct.pack("<IIIII", 7, 7, relop, tag, cb)
+
+
+def ndr_res_exist(tag: int) -> bytes:
+    return struct.pack("<IIIII", 8, 8, 0, tag, 0)
+
+
+def ndr_res_sub(sub_obj: int, child: bytes) -> bytes:
+    return struct.pack("<IIII", 9, 9, sub_obj, 0x20004) + child
+
+
+def verify_rpc_get_matches_extended(sess: RPCSession, domain: str, mids: list[int]) -> None:
+    alice_mid, bob_mid, eng_mid = mids[0], mids[1], mids[4]
+    rc_cnt, m_cnt = rpc_get_matches_filtered(sess, 0, 0, SORT_DISPLAY_NAME, ndr_res_content(0x00010010, 0x3001001F, "ali"))
+    record("RPCHTTP_GetMatches_ResContent", rc_cnt == EC_SUCCESS and alice_mid in m_cnt, f"rc={rc_cnt:#x} mids={m_cnt}")
+
+    rc_bm, m_bm = rpc_get_matches_filtered(sess, 0, 0, SORT_DISPLAY_NAME, ndr_res_bitmask(1, 0x39000003, 1))
+    record("RPCHTTP_GetMatches_ResBitmask", rc_bm == EC_SUCCESS and eng_mid in m_bm and alice_mid not in m_bm, f"rc={rc_bm:#x} mids={m_bm}")
+
+    smtp_len = len(f"alice@{domain}".encode("utf-8"))
+    rc_sz, m_sz = rpc_get_matches_filtered(sess, 0, 0, SORT_DISPLAY_NAME, ndr_res_size(4, 0x39FE001F, smtp_len))
+    record("RPCHTTP_GetMatches_ResSize", rc_sz == EC_SUCCESS and alice_mid in m_sz, f"rc={rc_sz:#x} mids={m_sz}")
+
+    rc_cmp, m_cmp = rpc_get_matches_filtered(sess, 0, 0, SORT_DISPLAY_NAME, ndr_res_compare_props(4, 0x3001001F, 0x3A20001F))
+    record("RPCHTTP_GetMatches_ResPropCompare", rc_cmp == EC_SUCCESS and alice_mid in m_cmp, f"rc={rc_cmp:#x} count={len(m_cmp)}")
+
+    eng_eid = mailuser_eid(f"eng@{domain}")
+    rc_dl, m_dl = rpc_get_matches_filtered(sess, 0, 0, SORT_DISPLAY_NAME, ndr_res_property_bin(0x64, 0x0FFF0102, eng_eid))
+    record("RPCHTTP_GetMatches_RelopMemberOfDL", rc_dl == EC_SUCCESS and alice_mid in m_dl, f"rc={rc_dl:#x} mids={m_dl}")
+
+    rc_sub, m_sub = rpc_get_matches_filtered(sess, 0, 0, SORT_DISPLAY_NAME, ndr_res_sub(PR_EMS_AB_MEMBER, ndr_res_content(0x00010001, 0x39FE001F, f"alice@{domain}")))
+    record("RPCHTTP_GetMatches_ResSub", rc_sub == EC_SUCCESS and eng_mid in m_sub, f"rc={rc_sub:#x} mids={m_sub}")
+
+    rc_in, m_in = rpc_get_matches_filtered(sess, 0, 0, SORT_DISPLAY_NAME, ndr_res_exist(0x0FFF0102), [bob_mid, alice_mid])
+    record("RPCHTTP_GetMatches_pInMids", rc_in == EC_SUCCESS and sorted(m_in) == sorted([alice_mid, bob_mid]), f"rc={rc_in:#x} mids={m_in}")
+
+    rc_ro, _ = rpc_get_matches_filtered(sess, PR_EMS_AB_PUBLIC_DELEGATES, bob_mid, SORT_DISPLAY_NAME_RO, None)
+    rc_w_own, _ = rpc_get_matches_filtered(sess, PR_EMS_AB_PUBLIC_DELEGATES, alice_mid, SORT_DISPLAY_NAME_W, None)
+    rc_w_for, _ = rpc_get_matches_filtered(sess, PR_EMS_AB_PUBLIC_DELEGATES, bob_mid, SORT_DISPLAY_NAME_W, None)
+    rc_w_flt, _ = rpc_get_matches_filtered(sess, 0, 0, SORT_DISPLAY_NAME_W, ndr_res_exist(0x0FFF0102))
+    record(
+        "RPCHTTP_GetMatches_SortRO_W",
+        rc_ro == EC_SUCCESS and rc_w_own == EC_SUCCESS and rc_w_for == EC_NOT_SUPPORTED and rc_w_flt == EC_NOT_SUPPORTED,
+        f"ro={rc_ro:#x} w_own={rc_w_own:#x} w_for={rc_w_for:#x} w_flt={rc_w_flt:#x}",
+    )
+
+
+def webmail_json(
+    opener: urllib.request.OpenerDirector,
+    base_url: str,
+    path: str,
+    method: str = "GET",
+    body_obj: dict[str, object] | None = None,
+    headers: dict[str, str] | None = None,
+) -> tuple[int, dict[str, object]]:
+    data = json.dumps(body_obj).encode("utf-8") if body_obj is not None else None
+    req = urllib.request.Request(base_url.rstrip("/") + path, data=data, method=method)
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
+    for k, v in (headers or {}).items():
+        req.add_header(k, v)
+    try:
+        with opener.open(req, timeout=20) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            return resp.status, json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode("utf-8", errors="replace")
+        return e.code, json.loads(raw) if raw else {}
+
+
+def mapihttp_get_matches_phonetic(cfg: MAPIConfig) -> tuple[int, list[int]]:
+    # Build MAPI/HTTP GetMatches body: reserved(4) + hasState(1) + STAT(36) +
+    # hasInMids(0) + reserved(4) + hasFilter(1) + ResExist(PrEntryID) +
+    # hasPropName(0) + rowCount(50) + hasColumns(0) + cbAuxIn(0).
+    stat_bin = nspi_stat(0, 0, SORT_PHONETIC_DISPLAY_NAME)
+    res_exist = struct.pack("<BI", 8, 0x0FFF0102)
+    body = struct.pack("<IB", 0, 1) + stat_bin + struct.pack("<BIB", 0, 0, 1) + res_exist + struct.pack("<BIII", 0, 50, 0, 0)
+    stat_b, hdrs, resp_body = mapi_req(cfg.opener, cfg.base_url, "/mapi/nspi", "POST", cfg.user, cfg.password, "GetMatches", body)
+    _, sep, payload = resp_body.partition(b"\r\n\r\n")
+    if stat_b != 200 or hdrs.get("x-responsecode") != "0" or not sep or len(payload) < 46:
+        return 0xFFFFFFFF, []
+    rc = struct.unpack_from("<I", payload, 4)[0]
+    mids_present = payload[45]
+    if rc != EC_SUCCESS or mids_present == 0:
+        return rc, []
+    count = struct.unpack_from("<I", payload, 46)[0]
+    return rc, list(struct.unpack_from(f"<{count}I", payload, 50))
+
+
+def test_phonetic_sort_end_to_end(cfg: MAPIConfig, alice_mid: int, bob_mid: int) -> None:
+    web_cj = http.cookiejar.CookieJar()
+    ctx = ssl.create_default_context()
+    if cfg.insecure:
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    web_opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=ctx),
+        urllib.request.HTTPCookieProcessor(web_cj),
+    )
+    st_in, _ = webmail_json(web_opener, cfg.base_url, "/api/v1/auth/login", "POST", {"email": cfg.user, "password": cfg.password})
+    csrf = next((c.value for c in web_cj if "csrf" in c.name.lower()), "")
+    hdrs = {"X-CSRF-Token": csrf} if csrf else {}
+    st_get, orig = webmail_json(web_opener, cfg.base_url, "/api/v1/profile", "GET", None, hdrs)
+    orig_phonetic = str(orig.get("phonetic_display_name", ""))
+    if st_in != 200 or st_get != 200:
+        record("E2E_Phonetic_profile_setup", False, f"login={st_in} get={st_get}")
+        return
+    try:
+        st_put, _ = webmail_json(web_opener, cfg.base_url, "/api/v1/profile", "PUT", {"phonetic_display_name": "ZzzLivePhonetic"}, hdrs)
+        bind_body = struct.pack("<IBI", 0, 0, 0)
+        st_b, _, _ = mapi_req(cfg.opener, cfg.base_url, "/mapi/nspi", "POST", cfg.user, cfg.password, "Bind", bind_body)
+        rc_ph, ph_mids = mapihttp_get_matches_phonetic(cfg)
+        mapi_req(cfg.opener, cfg.base_url, "/mapi/nspi", "POST", cfg.user, cfg.password, "Unbind", struct.pack("<II", 0, 0))
+        bob_idx = ph_mids.index(bob_mid) if bob_mid in ph_mids else -1
+        alice_idx = ph_mids.index(alice_mid) if alice_mid in ph_mids else -1
+        record(
+            "MAPIHTTP_GetMatches_SortPhonetic",
+            st_put == 200 and st_b == 200 and rc_ph == EC_SUCCESS and bob_idx >= 0 and alice_idx > bob_idx,
+            f"put={st_put} rc={rc_ph:#x} bob_idx={bob_idx} alice_idx={alice_idx}",
+        )
+    finally:
+        webmail_json(web_opener, cfg.base_url, "/api/v1/profile", "PUT", {"phonetic_display_name": orig_phonetic}, hdrs)
+        webmail_json(web_opener, cfg.base_url, "/api/v1/auth/logout", "POST", {}, hdrs)
+
+
+def test_rpchttp_nspi_mod_link_att(cfg: MAPIConfig) -> tuple[int, int]:
     domain = cfg.user.split("@", 1)[1] if "@" in cfg.user else "hermesdns.com"
     dns = [
         f"/o=hermex/ou=hermex/cn=Recipients/cn={name}@{domain}"
@@ -359,10 +555,11 @@ def test_rpchttp_nspi_mod_link_att(cfg: MAPIConfig) -> int:
         mids = rpc_dn_to_mids(sess, dns)
         record("RPCHTTP_NspiDNToMId", len(mids) == 6 and all(m >= 0x10 for m in mids), f"mids={mids}")
         if len(mids) != 6:
-            return 0x10
+            return 0x10, 0x11
         verify_rpc_delegates(sess, domain, mids)
         verify_rpc_distlist_members(sess, domain, mids)
-        return mids[0]
+        verify_rpc_get_matches_extended(sess, domain, mids)
+        return mids[0], mids[1]
 
 
 def mapi_mod_link_att(cfg: MAPIConfig, proptag: int, mid: int) -> int:
@@ -400,8 +597,9 @@ def run_tests(args: argparse.Namespace) -> int:
     test_auth_checks(cfg)
     test_emsmdb(cfg)
     test_nspi(cfg)
-    alice_mid = test_rpchttp_nspi_mod_link_att(cfg)
+    alice_mid, bob_mid = test_rpchttp_nspi_mod_link_att(cfg)
     test_mapihttp_nspi_mod_link_att(cfg, alice_mid)
+    test_phonetic_sort_end_to_end(cfg, alice_mid, bob_mid)
 
     failed = [r for r in RESULTS if not r[1]]
     print(f"\nSUMMARY: {len(RESULTS) - len(failed)}/{len(RESULTS)} passed, {len(failed)} failed")

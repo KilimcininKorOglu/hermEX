@@ -179,6 +179,7 @@ type userPropertyReader interface {
 var galProfileProptags = []mapi.PropTag{
 	mapi.PrTitle, mapi.PrDepartmentName, mapi.PrCompanyName, mapi.PrOfficeLocation,
 	mapi.PrGivenName, mapi.PrSurname, mapi.PrBusinessTelephoneNumber, mapi.PrMobileTelephoneNumber,
+	mapi.PrAddressBookPhoneticDisplayName,
 }
 
 // anyTagRequested reports whether any of want appears in requested.

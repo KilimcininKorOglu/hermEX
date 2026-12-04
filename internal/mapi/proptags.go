@@ -436,6 +436,10 @@ const (
 	// to encrypt to a recipient; the NSPI layer serves it from the mailbox's
 	// published S/MIME certificate.
 	PrEmsAbX509Cert = PropTag(0x8C6A1102) // PtMvBinary
+	// PrAddressBookPhoneticDisplayName (PidTagAddressBookPhoneticDisplayName,
+	// [MS-OXOABK] §2.2.3.9 / [MS-OXPROPS] §2.562) holds the phonetic reading of
+	// an address-book entry's display name for SortTypePhoneticDisplayName.
+	PrAddressBookPhoneticDisplayName = PropTag(0x8C92001F) // PtUnicode
 	// PrEmsAbPublicDelegates is a STAT container id selecting a mailbox's public
 	// delegates: GetMatches reads the delegate list of the entry at cur_rec, and
 	// ModLinkAtt edits the caller's own list (PidTagAddressBookPublicDelegates).

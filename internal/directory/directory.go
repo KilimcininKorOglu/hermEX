@@ -203,12 +203,17 @@ type Forwarder interface {
 // when none is set; the static (config) directory mirrors the address. The
 // fallback is the degenerate-correct case of the same GAL, not a placeholder.
 type GALEntry struct {
-	DisplayName string
-	Address     string
+	DisplayName         string
+	PhoneticDisplayName string
+	Address             string
 	// DisplayType is the entry's PR_DISPLAY_TYPE_EX object class: a mailbox user
 	// (DT_MAILUSER, the zero value) or a distribution list (DT_DISTLIST). The NSPI
 	// layer renders the right address-book object type and EntryID flavor from it.
 	DisplayType int
+	// ListType distinguishes manual explicit distribution lists (0) from
+	// domain/dynamic computed lists (non-zero); used by NSPI SortTypeDisplayName_W
+	// writability checks.
+	ListType int
 	// Capacity is a resource mailbox's seating capacity (rooms/equipment), 0 when
 	// unset or not applicable. ListRooms and the GAL search both populate it.
 	Capacity int

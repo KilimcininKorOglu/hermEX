@@ -536,9 +536,8 @@ func (s *Server) rpcGetMatches(stub []byte, caller string) ([]byte, uint32) {
 }
 
 // pullGetMatchesPreludeNDR reads a GetMatches IN up to its property-name
-// referent: the handle, the reserved word, the STAT, the reserved input-MID list
-// (discarded, matching is driven by the filter only), a second reserved word, and
-// the optional restriction.
+// referent: the handle, the reserved word, the STAT, the optional explicit
+// input-MId narrowing list, a second reserved word, and the optional restriction.
 func pullGetMatchesPreludeNDR(p *ndr.Pull) (getMatchesRequest, error) {
 	var req getMatchesRequest
 	if err := pullHandle(p); err != nil {
@@ -552,13 +551,14 @@ func pullGetMatchesPreludeNDR(p *ndr.Pull) (getMatchesRequest, error) {
 	if err != nil {
 		return req, err
 	}
-	if err := skipPtrMIDs(p); err != nil { // reserved MID array, ignored
+	inmids, err := pullPtrMIDs(p)
+	if err != nil {
 		return req, err
 	}
 	if err := p.SkipAligned(4); err != nil { // reserved
 		return req, err
 	}
-	req = getMatchesRequest{reserved1: reserved1, stat: st}
+	req = getMatchesRequest{reserved1: reserved1, stat: st, inmids: inmids}
 	req.filter, err = pullPtrRestrictionNDR(p)
 	return req, err
 }

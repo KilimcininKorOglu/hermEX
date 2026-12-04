@@ -428,16 +428,16 @@ func TestAdminSetContact(t *testing.T) {
 	session, csrf := loginCookies(t, ts)
 
 	resp := authedPUT(t, ts, "/admin/users/alice@hermex.test/contact", session, csrf,
-		`{"displayname":"Alice Liddell","title":"Curiouser","unknownfield":"ignored"}`)
+		`{"displayname":"Alice Liddell","phonetic_display_name":"Arisu","title":"Curiouser","unknownfield":"ignored"}`)
 	wantStatus(t, resp, http.StatusNoContent, "set contact")
 	if d.setPropsUser != "alice@hermex.test" {
 		t.Errorf("SetUserProperties called for %q, want alice@hermex.test", d.setPropsUser)
 	}
-	if d.setProps[0x3001001F] != "Alice Liddell" || d.setProps[0x3A17001F] != "Curiouser" {
-		t.Errorf("set props = %v, want displayname+title mapped to proptags", d.setProps)
+	if d.setProps[0x3001001F] != "Alice Liddell" || d.setProps[0x8C92001F] != "Arisu" || d.setProps[0x3A17001F] != "Curiouser" {
+		t.Errorf("set props = %v, want displayname+phonetic+title mapped to proptags", d.setProps)
 	}
-	if len(d.setProps) != 2 {
-		t.Errorf("set props has %d entries, want 2, an unknown field name must not become a property", len(d.setProps))
+	if len(d.setProps) != 3 {
+		t.Errorf("set props has %d entries, want 3, an unknown field name must not become a property", len(d.setProps))
 	}
 }
 

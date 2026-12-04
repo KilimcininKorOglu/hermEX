@@ -52,15 +52,20 @@ func TestParseSentCopyAndMeetingFlags(t *testing.T) {
 	}
 }
 
-func TestParseContactAndFetchmailFlags(t *testing.T) {
+func TestParseContactFlags(t *testing.T) {
 	updates := map[uint32]string{}
 	if err := parseContactPropFlag("--title=Lead", updates); err != nil || updates[uint32(mapi.PrTitle)] != "Lead" {
 		t.Errorf("parseContactPropFlag failed: %v, %v", err, updates)
 	}
+	if err := parseContactPropFlag("--phonetic_display_name=Arisu", updates); err != nil || updates[uint32(mapi.PrAddressBookPhoneticDisplayName)] != "Arisu" {
+		t.Errorf("parseContactPropFlag phonetic failed: %v, %v", err, updates)
+	}
 	if err := parseContactPropFlag("--invalid=x", updates); err == nil {
 		t.Error("expected error for unknown contact field")
 	}
+}
 
+func TestParseFetchmailFlags(t *testing.T) {
 	e := directory.FetchmailEntry{}
 	for idx, arg := range []string{"--server=imap.test", "--port=993", "--user=u", "--password=p", "--protocol=imap", "--fetchall", "--keep"} {
 		if err := parseFetchmailFlag(arg, &e); err != nil {

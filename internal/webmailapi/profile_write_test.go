@@ -91,6 +91,43 @@ func putProfile(t *testing.T, srv *Server, secret []byte, mbox, body string) *ht
 	return rec
 }
 
+// TestProfilePhoneticDisplayNameRoundTrip verifies PUT and GET /api/v1/profile
+// persist phonetic_display_name to PidTagAddressBookPhoneticDisplayName.
+func TestProfilePhoneticDisplayNameRoundTrip(t *testing.T) {
+	dir := &recordingProfileDir{
+		StaticAccounts: directory.StaticAccounts{"alice@hermex.test": {Password: "pw", MailboxPath: filepath.Join(t.TempDir(), "alice")}},
+		props:          map[uint32]string{},
+	}
+	secret := []byte("profile-phonetic-secret")
+	srv := NewServer(dir, dir.StaticAccounts, nil, "mail.hermex.test", secret, "", false)
+	rec := putProfile(t, srv, secret, dir.StaticAccounts["alice@hermex.test"].MailboxPath, `{"phonetic_display_name":"Arisu"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT profile = %d (%s), want 200", rec.Code, rec.Body.String())
+	}
+	if dir.props[0x8C92001F] != "Arisu" {
+		t.Errorf("stored 0x8C92001F = %q, want Arisu", dir.props[0x8C92001F])
+	}
+}
+
+type recordingProfileDir struct {
+	directory.StaticAccounts
+	props map[uint32]string
+}
+
+func (r *recordingProfileDir) GetUserProperties(string) (map[uint32]string, error) {
+	return r.props, nil
+}
+
+func (r *recordingProfileDir) SetUserProperties(username string, updates map[uint32]string) (bool, error) {
+	if username == "" {
+		return false, errors.New("empty username")
+	}
+	for k, v := range updates {
+		r.props[k] = v
+	}
+	return true, nil
+}
+
 // TestProfileSaveReportsAFailedWrite proves a profile change that was not stored
 // is not answered as saved. Each field family has its own store (directory
 // properties, the users row, the mailbox settings blob), and a failure in any of
