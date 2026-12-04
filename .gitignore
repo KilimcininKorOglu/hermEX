@@ -16,8 +16,10 @@ coverage.*
 # Editor / OS
 .DS_Store
 node_modules/*
-# SPA build deps (webmail)
+# SPA & Docs build outputs
 **/node_modules/
 **/.bin/
 .bin/
 internal/webmail/dist/
+website/build/
+website/.docusaurus/

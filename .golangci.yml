@@ -38,6 +38,7 @@ linters:
   exclusions:
     paths:
       - internal/webmail/node_modules
+      - website/node_modules
       - docker-data
     rules:
       # Deferred teardown, matched on the call itself rather than by listing every
@@ -58,4 +59,5 @@ formatters:
   exclusions:
     paths:
       - internal/webmail/node_modules
+      - website/node_modules
       - docker-data

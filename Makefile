@@ -64,7 +64,7 @@ RUNFLAG := $(if $(RUN),-run '$(RUN)',)
 # benchmark in PKG.
 BENCH ?= .
 
-.PHONY: all build spa package test test-host test-race bench vet fmt fmt-check gate gate-host lint lint-modernize require-golangci-lint audit-deps audit-go audit-npm require-govulncheck tidy up down images rebuild clean help compose-check dump-db dump-mail provision-mailboxes restore-db version release
+.PHONY: all build spa package test test-host test-race bench vet fmt fmt-check gate gate-host lint lint-modernize require-golangci-lint audit-deps audit-go audit-npm require-govulncheck tidy up down images rebuild clean help compose-check dump-db dump-mail provision-mailboxes restore-db version release docs-dev docs-build docs-version
 
 all: build
 
@@ -83,6 +83,19 @@ build:
 ## spa: build the webmail SPA bundle into internal/webmail/dist (host node; prebuild runs npm ci)
 spa:
 	cd internal/webmail && npm run build
+
+## docs-dev: start local Docusaurus documentation dev server
+docs-dev:
+	cd website && npm start
+
+## docs-build: build static Docusaurus documentation site (EN + TR)
+docs-build:
+	cd website && npm run build
+
+## docs-version: freeze a versioned snapshot of docs/, e.g. make docs-version VERSION=0.4.5
+docs-version:
+	@test -n "$(VERSION)" || { echo "set VERSION=x.y.z"; exit 2; }
+	cd website && npx docusaurus docs:version "$(VERSION)"
 
 # Release archives: one per platform, each holding a hermex/ directory with the
 # binaries named as installed (hermex-<command>; mapihttp is hermex-mapi, as in

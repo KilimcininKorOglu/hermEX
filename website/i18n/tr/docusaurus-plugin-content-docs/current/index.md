@@ -1,0 +1,33 @@
+---
+id: index
+title: hermEX Dokümantasyonu
+sidebar_label: Genel Bakış
+sidebar_position: 1
+slug: /
+---
+
+# hermEX Dokümantasyonu
+
+hermEX, Go ile yazılmış, modüler ve yerel bir Microsoft Exchange Server alternatifidir. Exchange wire protokollerini ve açık e-posta standartlarını tek bir sunucu yığınında çalıştırır; böylece Outlook, mobil ActiveSync istemcileri, IMAP/POP3/SMTP istemcileri, CalDAV/CardDAV uygulamaları ve webmail değişiklik gerektirmeden bağlanır.
+
+## Başlangıç
+
+- **[Sunucu Kurulumu](./install.md)**: Linux sunucunuzu hazırlayın, `install.sh` komutunu çalıştırın, DNS record'larını (Cloudflare veya başka bir DNS panelinde) yayınlayın, DKIM imzalamayı açın ve 14 daemon'ın tamamını doğrulayın.
+- **[Hızlı Exchange Kurulumu](./quick-exchange-setup.md)**: Admin Panel üzerinden tek sayfada adım adım eksiksiz bir Exchange organizasyonu ve alan adı kurun: kullanıcılar, alan adı yöneticileri, paylaşılan posta kutuları, delegate'ler, takma adlar, posta listeleri, odalar, harici kişiler ve genel klasörler.
+
+## Desteklenen Protokoller
+
+| Hizmet                   | Protokol / Port                                         | Amaç                                                        |
+|--------------------------|---------------------------------------------------------|-------------------------------------------------------------|
+| Posta aktarımı           | SMTP `25`, SMTPS `465`, Submission `587`                | Gelen/giden posta, SPF/DKIM/DMARC/ARC, MTA-STS              |
+| Posta kutusu erişimi     | IMAP `143`, IMAPS `993`, POP3 `110`, POP3S `995`        | Standart posta istemcileri, IDLE, CONDSTORE, ACL            |
+| Sieve filtreleme         | ManageSieve `4190`                                      | Sunucu tarafı posta filtreleme script'leri                  |
+| Tek HTTPS kapısı         | Gateway HTTPS `443`, HTTP `80` (ACME / yönlendirme)     | Webmail SPA, Admin Panel, Autodiscover, Autoconfig, MTA-STS |
+| Exchange protokolleri    | EWS, ActiveSync, MAPI/HTTP, RPC/HTTP, NSPI, OAB (`443`) | Yerel Outlook masaüstü ve mobil Exchange istemcileri        |
+| Açık PIM ve modern posta | CalDAV, CardDAV, JMAP (`443`)                           | Takvim, kişiler ve JMAP istemcileri                         |
+
+## Yeni Dokümantasyon Sayfası Ekleme
+
+Repository kökündeki `docs/` dizinine herhangi bir Markdown dosyası (`.md` veya `.mdx`) ekleyin. Docusaurus dizin yapısından ve `sidebar_position` bilgisinden yan menüyü otomatik olarak oluşturur; GitHub Actions her `main` commit'inde siteyi yeniden derleyip yayınlar.
+
+Çift dilli uyumu korumak için Türkçe çevirisini `website/i18n/tr/docusaurus-plugin-content-docs/current/` dizinine ekleyin.
