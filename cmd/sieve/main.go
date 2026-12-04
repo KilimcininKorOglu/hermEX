@@ -1,0 +1,127 @@
+// Command sieve runs the hermEX RFC 5804 ManageSieve daemon on TCP port 4190.
+package main
+
+import (
+	"context"
+	"database/sql"
+	"flag"
+	"log"
+	"net"
+	"os"
+	"os/signal"
+	"syscall"
+
+	_ "github.com/go-sql-driver/mysql"
+
+	"hermex/internal/authlimit"
+	"hermex/internal/config"
+	"hermex/internal/connlimit"
+	"hermex/internal/directory"
+	"hermex/internal/health"
+	"hermex/internal/ldapauth"
+	"hermex/internal/lifecycle"
+	"hermex/internal/logging"
+	"hermex/internal/managesieve"
+	"hermex/internal/notify"
+	"hermex/internal/objectstore"
+	"hermex/internal/tlscert"
+)
+
+func main() {
+	cfgPath := flag.String("config", "/etc/hermex/config.json", "path to the JSON config file")
+	flag.Parse()
+
+	cfg, db, dir, logger, logClose := openDirectory(*cfgPath)
+	objectstore.SetDefaultLogger(logger)
+
+	addr, ln := listenSieve(cfg)
+	notify.EnableProducer(cfg.NotifyURL, cfg.NotifySecret, logger)
+
+	srv := &managesieve.Server{
+		Auth:     dir,
+		Dir:      dir,
+		Hostname: cfg.Hostname,
+		Logger:   logger,
+		Limiter:  authlimit.New(0, 0, 0),
+	}
+	authlimit.Apply("hermex-sieve", logger, srv.Limiter, dir.GetLoginLockoutSettings)
+	go authlimit.RunMaintenance("hermex-sieve", logger, srv.Limiter, dir.GetLoginLockoutSettings)
+
+	conns := connlimit.New()
+	connlimit.Apply("hermex-sieve", logger, conns, dir.GetConnLimitSettings)
+	go connlimit.RunMaintenance("hermex-sieve", logger, conns, dir.GetConnLimitSettings)
+	srv.SetConnLimiter(conns)
+
+	provider := startTLS(cfg, dir, logger, srv)
+	srv.AddListener(ln)
+	log.Printf("hermex-sieve listening on %s", addr)
+
+	logger.Info(logging.System, "daemon.startup", logging.Fields{"daemon": "sieve", "addr": addr})
+	runUntilSignal(cfg, db, provider, srv, logClose)
+}
+
+func openDirectory(cfgPath string) (*config.Config, *sql.DB, *directory.SQLDirectory, *logging.Logger, func() error) {
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		log.Fatalf("hermex-sieve: %v", err)
+	}
+	db, err := sql.Open("mysql", cfg.DatabaseDSN)
+	if err != nil {
+		log.Fatalf("hermex-sieve: open directory: %v", err)
+	}
+	if err := db.Ping(); err != nil {
+		log.Fatalf("hermex-sieve: directory unreachable: %v", err)
+	}
+	dir := directory.NewSQL(db)
+	dir.SetKeySecret(cfg.KeyWrapSecret())
+	if err := dir.EnsureSchema(); err != nil {
+		log.Fatalf("hermex-sieve: schema: %v", err)
+	}
+	dir.SetLDAPVerifier(ldapauth.New())
+	logger, logClose := logging.Build("hermex-sieve", cfg.MongoURI, cfg.LogDatabase, cfg.LogSpillDir)
+	dir.SetLogger(logger)
+	go logging.RunSpillLimit(context.Background(), "hermex-sieve", logger, dir.GetLogSpillLimitMB)
+	return cfg, db, dir, logger, logClose
+}
+
+func listenSieve(cfg *config.Config) (string, net.Listener) {
+	addr := cfg.SieveAddr
+	if addr == "" {
+		addr = ":4190"
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		log.Fatalf("hermex-sieve: listen %s: %v", addr, err)
+	}
+	return addr, ln
+}
+
+func startTLS(cfg *config.Config, dir *directory.SQLDirectory, logger *logging.Logger, srv *managesieve.Server) *tlscert.Provider {
+	provider, err := tlscert.New(cfg, dir, logger)
+	if err != nil {
+		log.Fatalf("hermex-sieve: tls: %v", err)
+	}
+	if provider.TLSEnabled() {
+		tc, err := provider.TLSConfig()
+		if err != nil {
+			log.Fatalf("hermex-sieve: tls config: %v", err)
+		}
+		srv.TLSConfig = tc
+		go provider.RunMaintenance()
+	}
+	return provider
+}
+
+func runUntilSignal(cfg *config.Config, db *sql.DB, provider *tlscert.Provider, srv *managesieve.Server, logClose func() error) {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	checks := []health.Check{{Name: "directory", Probe: db.PingContext}}
+	if provider.TLSEnabled() {
+		checks = append(checks, tlscert.ExpiryCheck(provider))
+	}
+	comps := append([]lifecycle.Component{srv},
+		health.Components(cfg.HealthAddrFor("sieve"), "sieve", checks...)...)
+	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, logClose, db.Close); err != nil {
+		log.Fatalf("hermex-sieve: %v", err)
+	}
+}

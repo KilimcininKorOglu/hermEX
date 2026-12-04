@@ -30,6 +30,8 @@ type Config struct {
 	ActiveSyncAddr string   `json:"activesync_addr"` // ActiveSync HTTP listen address (default ":8080")
 	EWSAddr        string   `json:"ews_addr"`        // EWS (Exchange Web Services) HTTP listen address (default ":8080")
 	MapiAddr       string   `json:"mapi_addr"`       // MAPI/HTTP (native Outlook) HTTP listen address (default ":8080")
+	SieveAddr      string   `json:"sieve_addr"`      // ManageSieve listen address (default ":4190")
+	JMAPAddr       string   `json:"jmap_addr"`       // JMAP HTTP listen address (default ":8080")
 	AdminAddr      string   `json:"admin_addr"`      // admin API HTTP listen address (default ":8081")
 	AdminSecret    string   `json:"admin_secret"`    // signing key for admin session tokens; required to serve the admin API
 	KeySecret      string   `json:"key_secret"`      // at-rest wrapping secret for the DKIM and TLS private keys the directory stores; empty falls back to admin_secret, and with neither set those keys are stored unencrypted
@@ -61,6 +63,7 @@ type Config struct {
 	GatewayBackendActiveSync string `json:"gateway_backend_activesync"` // ActiveSync backend base URL (default "http://activesync:8080")
 	GatewayBackendDAV        string `json:"gateway_backend_dav"`        // CalDAV/CardDAV backend base URL (default "http://dav:8080")
 	GatewayBackendWebmail    string `json:"gateway_backend_webmail"`    // webmail backend base URL (default "http://webmail:8080")
+	GatewayBackendJMAP       string `json:"gateway_backend_jmap"`       // JMAP backend base URL (default "https://jmap:8080")
 	GatewayBackendMta        string `json:"gateway_backend_mta"`        // MTA HTTP backend base URL for posted TLS reports (default "http://mta:8080")
 	GatewayBackendAdmin      string `json:"gateway_backend_admin"`      // admin panel backend base URL (default "https://admin:8081")
 	AdminHostname            string `json:"admin_hostname"`             // host name the gateway serves the admin panel under; empty keeps the panel off the front door
