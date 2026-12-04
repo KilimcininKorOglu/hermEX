@@ -175,7 +175,7 @@ def mcp_tool_call(cfg: E2EConfig, token: str, sid: str, cid: int, name: str, arg
     return True, {"text": txt}
 
 
-def init_mcp_session(cfg: E2EConfig, hdrs: dict[str, str]) -> tuple[str, int, str]:
+def init_mcp_session(cfg: E2EConfig, hdrs: dict[str, str]) -> tuple[str, int, str, bool]:
     st, _, raw = http_json(
         cfg.opener,
         f"{cfg.admin_url}/admin/mcp-tokens",
@@ -188,8 +188,8 @@ def init_mcp_session(cfg: E2EConfig, hdrs: dict[str, str]) -> tuple[str, int, st
     tok_id = int(data.get("info", {}).get("id") or 0)
     if not tok or tok_id <= 0:
         record("Admin_create_mig_mcp_token", False, f"status={st}")
-        return "", 0, ""
-    _, resp_h, _ = mcp_call(
+        return "", 0, "", False
+    st_init, resp_h, init_data = mcp_call(
         cfg,
         tok,
         {
@@ -200,9 +200,11 @@ def init_mcp_session(cfg: E2EConfig, hdrs: dict[str, str]) -> tuple[str, int, st
         },
     )
     sid = resp_h.get("mcp-session-id", "")
-    mcp_call(cfg, tok, {"jsonrpc": "2.0", "method": "notifications/initialized"}, sid)
-    record("Admin_create_mig_mcp_token", bool(sid), f"id={tok_id}")
-    return tok, tok_id, sid
+    init_ok = st_init == 200 and isinstance(init_data, dict) and "result" in init_data
+    if init_ok:
+        mcp_call(cfg, tok, {"jsonrpc": "2.0", "method": "notifications/initialized"}, sid)
+    record("Admin_create_mig_mcp_token", init_ok, f"id={tok_id} status={st_init}")
+    return tok, tok_id, sid, init_ok
 
 
 def exercise_admin_mcp_migration(cfg: E2EConfig, tok: str, sid: str) -> None:
@@ -284,9 +286,9 @@ def verify_admin_migrations(cfg: E2EConfig) -> None:
         return
     csrf = next((c.value for c in cfg.cj if "csrf" in c.name.lower()), "")
     hdrs = {"X-CSRF-Token": csrf} if csrf else {}
-    tok, tok_id, sid = init_mcp_session(cfg, hdrs)
+    tok, tok_id, sid, init_ok = init_mcp_session(cfg, hdrs)
     try:
-        if tok and sid:
+        if tok and init_ok:
             exercise_admin_mcp_migration(cfg, tok, sid)
     finally:
         if tok_id > 0:
