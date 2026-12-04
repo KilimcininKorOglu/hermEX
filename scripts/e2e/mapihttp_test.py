@@ -269,10 +269,15 @@ class RPCSession:
         assert self.conn_in is not None and self.out_resp is not None
         req_body = struct.pack("<IHH", len(stub), 0, opnum) + stub
         send_chunk(self.conn_in, rpc_pdu(0, 3, self._next_call(), req_body))
-        ptype, pdu = read_pdu_resp(self.out_resp)
-        if ptype != 2:
-            raise RuntimeError(f"RPC call op={opnum} got ptype={ptype}")
-        return pdu[24:]
+        chunks: list[bytes] = []
+        while True:
+            ptype, pdu = read_pdu_resp(self.out_resp)
+            if ptype != 2:
+                raise RuntimeError(f"RPC call op={opnum} got ptype={ptype}")
+            chunks.append(pdu[24:])
+            if pdu[3] & 0x02:
+                break
+        return b"".join(chunks)
 
 
 def rpc_dn_to_mids(sess: RPCSession, dns: list[str]) -> list[int]:
@@ -388,7 +393,7 @@ def rpc_get_matches_filtered(
 def ndr_propval_unicode(tag: int, text: str) -> bytes:
     raw = text.encode("utf-16-le") + b"\x00\x00"
     units = len(raw) // 2
-    out = bytearray(struct.pack("<IIIIIIII", tag, 0, tag & 0xFFFF, 0x20008, units, 0, units))
+    out = bytearray(struct.pack("<IIIIIII", tag, 0, tag & 0xFFFF, 0x20008, units, 0, units))
     out += raw
     while len(out) % 4 != 0:
         out.append(0)
