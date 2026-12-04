@@ -327,7 +327,7 @@ def _undo_send_restore(cfg: WebmailConfig, hdrs: dict[str, str], orig_delay: int
 
 def _pick_or_seed_inbox_msg(cfg: WebmailConfig, hdrs: dict[str, str]) -> tuple[str, bool]:
     _, _, body = web_req(cfg.opener, cfg.base_url, "/api/v1/mail/inbox?limit=5", headers=hdrs)
-    msgs = (parse_json_obj(body) or {}).get("messages") or []
+    msgs = (parse_json_obj(body) or {}).get("emails") or []
     if msgs and isinstance(msgs[0], dict) and msgs[0].get("id"):
         return str(msgs[0]["id"]), False
     subj = f"E2E Snooze {uuid.uuid4().hex[:6]}"
@@ -341,7 +341,7 @@ def _pick_or_seed_inbox_msg(cfg: WebmailConfig, hdrs: dict[str, str]) -> tuple[s
     for _i in range(12):
         _t.sleep(0.5)
         _, _, b2 = web_req(cfg.opener, cfg.base_url, "/api/v1/mail/inbox?limit=10", headers=hdrs)
-        for m in (parse_json_obj(b2) or {}).get("messages") or []:
+        for m in (parse_json_obj(b2) or {}).get("emails") or []:
             if isinstance(m, dict) and m.get("subject") == subj and m.get("id"):
                 return str(m["id"]), True
     return "", False
