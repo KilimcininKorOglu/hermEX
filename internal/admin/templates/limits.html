@@ -12,6 +12,7 @@
 {{template "loginlockout-card" .}}
 {{template "passwordpolicy-card" .}}
 {{template "fetchpolicy-card" .}}
+{{template "migration-settings-card" .}}
 </div>
 </main>
 </div>
@@ -190,6 +191,24 @@
 <form hx-post="/admin/ui/limits/fetchpolicy" hx-target="#fetchpolicy-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <label class="check"><input type="checkbox" name="fetch_allow_internal" value="1"{{if .FetchAllowInternal}} checked{{end}}> {{t "limits.fetchAllow"}}</label>
 <button type="submit">{{t "limits.savePolicy"}}</button>
+</form>
+{{end}}
+</div>{{end}}
+
+{{define "migration-settings-card"}}<section class="card">
+{{template "card-head" (dict "Icon" "folder-sync" "Title" "limits.migrationTitle" "Desc" "limits.migrationDesc")}}
+{{template "migration-settings-panel" .}}
+</section>{{end}}
+
+{{define "migration-settings-panel"}}<div id="migration-settings-panel">
+{{template "notice" .Notice}}
+<p class="hint">{{t "limits.migrationHint"}}</p>
+{{with index .ReadFailed "migrationSettings"}}<p class="error">{{t .}}</p>{{else}}
+<form class="form-grid cols-3" hx-post="/admin/ui/limits/migration" hx-target="#migration-settings-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "limits.migrationMaxUploadMB"}} <input type="number" name="max_upload_mb" value="{{.MigrationMaxUploadMB}}" min="1" max="4096"></label>
+<label>{{t "limits.migrationMaxConcurrent"}} <input type="number" name="max_concurrent_jobs" value="{{.MigrationMaxConcurrent}}" min="1" max="16"></label>
+<label>{{t "limits.migrationIMAPBatch"}} <input type="number" name="imap_batch_size" value="{{.MigrationIMAPBatchSize}}" min="1" max="500"></label>
+<button type="submit">{{t "antispam.saveSettings"}}</button>
 </form>
 {{end}}
 </div>{{end}}

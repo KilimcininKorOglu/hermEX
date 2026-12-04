@@ -1,0 +1,136 @@
+{{define "migration.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "migration.title"}}</h1><p class="page-desc">{{t "migration.desc"}}</p></div></header>
+
+<div class="stack">
+<section class="card">
+{{template "card-head" (dict "Icon" "folder-sync" "Title" "migration.imapTitle" "Desc" "migration.imapDesc")}}
+<form class="form-grid cols-2" hx-post="/admin/ui/migration/imap" hx-target="#migration-jobs-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "migration.targetUser"}}
+<select name="email" required>
+{{range .Users}}<option value="{{.Username}}">{{.Username}}</option>{{end}}
+</select></label>
+<label>{{t "migration.sourceHost"}} <input type="text" name="host" placeholder="imap.example.com" required></label>
+<label>{{t "migration.sourcePort"}} <input type="number" name="port" value="993" min="1" max="65535"></label>
+<label>{{t "migration.security"}}
+<select name="tls">
+<option value="ssl">SSL/TLS (993)</option>
+<option value="starttls">STARTTLS (143)</option>
+<option value="none">{{t "migration.tlsNone"}}</option>
+</select></label>
+<label>{{t "migration.sourceUser"}} <input type="text" name="username" required></label>
+<label>{{t "migration.sourcePass"}} <input type="password" name="password" required></label>
+<label>{{t "migration.folderPrefix"}} <input type="text" name="folder_prefix" placeholder="Archive"></label>
+<div class="checks">
+<label class="check"><input type="checkbox" name="dry_run" value="1"> {{t "migration.dryRun"}}</label>
+<label class="check"><input type="checkbox" name="skip_dedup" value="1"> {{t "migration.skipDedup"}}</label>
+</div>
+<button type="submit">{{t "migration.startIMAP"}}</button>
+</form>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "list-checks" "Title" "migration.jobsTitle" "Desc" "migration.jobsDesc")}}
+<div id="migration-jobs-panel" hx-get="/admin/ui/migration/panel" hx-trigger="every 5s" hx-swap="innerHTML">{{template "migration-jobs-panel" .}}</div>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "archive" "Title" "migration.archiveTitle" "Desc" "migration.archiveDesc")}}
+<form class="form-grid cols-2" method="get" action="/admin/ui/migration/export">
+<label>{{t "migration.targetUser"}}
+<select name="email" required>
+{{range .Users}}<option value="{{.Username}}">{{.Username}}</option>{{end}}
+</select></label>
+<label>{{t "migration.format"}}
+<select name="format">
+<option value="mbox">MBOX (RFC 4155)</option>
+<option value="pst">PST (MS-PST Unicode)</option>
+</select></label>
+<button type="submit" class="secondary">{{t "migration.exportBtn"}}</button>
+</form>
+<hr>
+<div id="migration-archive-result"></div>
+<form class="form-grid cols-2" hx-post="/admin/ui/migration/import-mbox" hx-encoding="multipart/form-data" hx-target="#migration-archive-result" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "migration.targetUser"}}
+<select name="email" required>
+{{range .Users}}<option value="{{.Username}}">{{.Username}}</option>{{end}}
+</select></label>
+<label>{{t "migration.mboxFile"}} ({{.MaxUploadMB}} MB) <input type="file" name="file" accept=".mbox,application/mbox" required></label>
+<label class="check"><input type="checkbox" name="dry_run" value="1"> {{t "migration.dryRun"}}</label>
+<button type="submit">{{t "migration.importMBOX"}}</button>
+</form>
+<form class="form-grid cols-2" hx-post="/admin/ui/migration/import-pst" hx-encoding="multipart/form-data" hx-target="#migration-archive-result" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "migration.targetUser"}}
+<select name="email" required>
+{{range .Users}}<option value="{{.Username}}">{{.Username}}</option>{{end}}
+</select></label>
+<label>{{t "migration.pstFile"}} ({{.MaxUploadMB}} MB) <input type="file" name="file" accept=".pst" required></label>
+<label class="check"><input type="checkbox" name="dry_run" value="1"> {{t "migration.dryRun"}}</label>
+<button type="submit">{{t "migration.importPST"}}</button>
+</form>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "users-round" "Title" "migration.bulkTitle" "Desc" "migration.bulkDesc")}}
+<p class="hint">{{t "migration.bulkHint"}}</p>
+<div id="migration-bulk-result"></div>
+<form class="form-grid cols-2" hx-post="/admin/ui/migration/bulk-users" hx-encoding="multipart/form-data" hx-target="#migration-bulk-result" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "migration.usersCSV"}} <input type="file" name="file" accept=".csv,text/csv" required></label>
+<label class="check"><input type="checkbox" name="dry_run" value="1"> {{t "migration.dryRun"}}</label>
+<button type="submit">{{t "migration.importUsers"}}</button>
+</form>
+<form class="form-grid cols-2" hx-post="/admin/ui/migration/bulk-aliases" hx-encoding="multipart/form-data" hx-target="#migration-bulk-result" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "migration.aliasesCSV"}} <input type="file" name="file" accept=".csv,text/csv" required></label>
+<label class="check"><input type="checkbox" name="dry_run" value="1"> {{t "migration.dryRun"}}</label>
+<button type="submit" class="secondary">{{t "migration.importAliases"}}</button>
+</form>
+</section>
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "migration-jobs-panel"}}
+{{template "notice" .Notice}}
+<table class="grid">
+<thead><tr><th>ID</th><th>{{t "migration.colTarget"}}</th><th>{{t "migration.colSource"}}</th><th>{{t "migration.colStatus"}}</th><th>{{t "migration.colProgress"}}</th><th>{{t "migration.colActions"}}</th></tr></thead>
+<tbody>
+{{range .Jobs}}<tr>
+<td>#{{.ID}}</td>
+<td>{{.TargetEmail}}</td>
+<td>{{.SourceHost}}</td>
+<td><span class="badge">{{.Status}}</span></td>
+<td>{{.CopiedItems}} / {{.TotalItems}} ({{.FoldersDone}}/{{.FoldersTotal}}) {{.CurrentFolder}}{{if .ErrorSummary}} <small class="error">{{.ErrorSummary}}</small>{{end}}</td>
+<td class="nowrap">
+{{if .CanCancel}}<button type="button" class="secondary" hx-post="/admin/ui/migration/{{.ID}}/cancel" hx-target="#migration-jobs-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>{{t "migration.cancel"}}</button>{{end}}
+{{if .CanResume}}<button type="button" class="secondary" hx-post="/admin/ui/migration/{{.ID}}/resume" hx-target="#migration-jobs-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>{{t "migration.resume"}}</button>{{end}}
+</td>
+</tr>
+{{else}}<tr><td colspan="6" class="empty{{if .JobsError}} failed{{end}}">{{t (or .JobsError "migration.none")}}</td></tr>{{end}}
+</tbody>
+</table>
+{{end}}
+
+{{define "migration-archive-result"}}{{template "notice" .Notice}}{{end}}
+
+{{define "migration-bulk-result"}}
+{{template "notice" .Notice}}
+{{with .Summary}}
+{{if .Rows}}
+<table class="grid">
+<thead><tr><th>#</th><th>{{t "migration.colTarget"}}</th><th>{{t "migration.colStatus"}}</th><th>{{t "migration.colPassword"}}</th><th>{{t "migration.colError"}}</th></tr></thead>
+<tbody>
+{{range .Rows}}<tr>
+<td>{{.Row}}</td>
+<td>{{.Target}}</td>
+<td><span class="badge">{{.Status}}</span></td>
+<td>{{if .GeneratedPassword}}<code>{{.GeneratedPassword}}</code>{{end}}</td>
+<td>{{.Error}}</td>
+</tr>{{end}}
+</tbody>
+</table>
+{{end}}
+{{end}}
+{{end}}

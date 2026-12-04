@@ -291,7 +291,16 @@
     "sizeFailed": "Boyut sınırları kaydedilemedi.",
     "sizeSaved": "Boyut sınırları kaydedildi. Her protokol kendi sınırını yeniden başlatma olmadan bir dakika içinde uygular.",
     "fetchFailed": "Posta çekme ilkesi kaydedilemedi.",
-    "fetchSaved": "Posta çekme ilkesi kaydedildi. Çekme işlemi bunu yeniden başlatma olmadan bir dakika içinde uygular."
+    "fetchSaved": "Posta çekme ilkesi kaydedildi. Çekme işlemi bunu yeniden başlatma olmadan bir dakika içinde uygular.",
+    "migrationTitle": "Migrasyon ve toplu işlem",
+    "migrationDesc": "MBOX/PST/CSV içe aktarma yükleme sınırı ve arka plan IMAP taşıma eş zamanlılık sınırları.",
+    "migrationHint": "Admin ve Webmail genelinde uygulanan en büyük arşiv yükleme boyutunu (1 MB - 4096 MB), eş zamanlı IMAP taşıma görev sayısını (1 - 16) ve IMAP toplu çekme boyutunu (1 - 500) belirler.",
+    "migrationMaxUploadMB": "En büyük arşiv yükleme (MB)",
+    "migrationMaxConcurrent": "Eş zamanlı IMAP görevi",
+    "migrationIMAPBatch": "IMAP çekme yığın boyutu",
+    "migrationInvalid": "Geçersiz migrasyon sınırları: yükleme 1-4096 MB, eş zamanlılık 1-16, yığın 1-500 arasında olmalı.",
+    "migrationFailed": "Migrasyon ayarları kaydedilemedi.",
+    "migrationSaved": "Migrasyon ayarları kaydedildi. İşçiler ve yükleme uçları bunu hemen uygular."
   },
   "tls": {
     "title": "TLS sertifikaları",

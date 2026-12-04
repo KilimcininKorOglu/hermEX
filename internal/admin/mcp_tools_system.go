@@ -148,6 +148,7 @@ func (s *Server) collectSystemSettings() (map[string]any, error) {
 		{"login_lockout", optSetting(s.dir.GetLoginLockoutSettings)},
 		{"min_password_length", optSetting(s.dir.GetMinPasswordLength)},
 		{"fetch_policy", optSetting(s.dir.GetFetchSettings)},
+		{"migration_settings", optSetting(s.dir.GetMigrationSettings)},
 		{"size_limits", optSetting(s.dir.GetSizeLimits)},
 		{"sieve_settings", optSetting(s.dir.GetSieveSettings)},
 		{"jmap_settings", optSetting(s.dir.GetJMAPSettings)},

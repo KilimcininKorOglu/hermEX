@@ -410,6 +410,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runComplianceToolContracts()
 	env.runSystemToolContracts()
 	env.runOpsToolContracts()
+	env.runMigrationToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -828,7 +829,7 @@ func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {
 	e.callOK("set_mtasts", map[string]any{"enabled": true, "mode": "testing", "max_age": 86400})
 
 	sysRaw := e.callOK("show_system_settings", nil)
-	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "create_defaults", "sieve_settings", "jmap_settings")
+	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "create_defaults", "sieve_settings", "jmap_settings", "migration_settings")
 
 	e.assertMailReportKind("dmarc")
 	e.assertMailReportKind("tlsrpt")
@@ -1107,6 +1108,46 @@ func (e *contractEnv) runOpsToolContracts() {
 	e.assertAllOperatorHooksHit()
 }
 
+func (e *contractEnv) runMigrationToolContracts() {
+	e.t.Helper()
+	e.callOK("set_migration_settings", map[string]any{"settings": map[string]any{"max_upload_bytes": 67108864, "max_concurrent_jobs": 2, "imap_batch_size": 40}})
+	startRaw := e.callOK("start_imap_migration", map[string]any{
+		"email": "alice@contract.test", "host": "imap.contract.test", "port": 993, "tls": "ssl",
+		"username": "alice", "password": "secret", "dry_run": true,
+	})
+	var job struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(startRaw), &job); err != nil || job.ID <= 0 {
+		e.t.Fatalf("start_imap_migration unexpected: err=%v body=%s", err, startRaw)
+	}
+	e.callOK("list_migrations", map[string]any{"limit": 10})
+	e.callOK("show_migration", map[string]any{"id": job.ID})
+	e.callOK("cancel_migration", map[string]any{"id": job.ID})
+	e.callOK("resume_migration", map[string]any{"id": job.ID, "password": "secret2"})
+
+	mboxRaw := e.callOK("export_mbox", map[string]any{"email": "alice@contract.test"})
+	var mboxOut struct {
+		DataBase64 string `json:"data_base64"`
+	}
+	if err := json.Unmarshal([]byte(mboxRaw), &mboxOut); err != nil {
+		e.t.Fatalf("export_mbox parse: err=%v body=%s", err, mboxRaw)
+	}
+	e.callOK("import_mbox", map[string]any{"email": "alice@contract.test", "data_base64": mboxOut.DataBase64, "dry_run": true})
+
+	pstRaw := e.callOK("export_pst", map[string]any{"email": "alice@contract.test"})
+	var pstOut struct {
+		DataBase64 string `json:"data_base64"`
+	}
+	if err := json.Unmarshal([]byte(pstRaw), &pstOut); err != nil || pstOut.DataBase64 == "" {
+		e.t.Fatalf("export_pst parse: err=%v body=%s", err, pstRaw)
+	}
+	e.callOK("import_pst", map[string]any{"email": "alice@contract.test", "data_base64": pstOut.DataBase64, "dry_run": true})
+
+	e.callOK("bulk_create_users", map[string]any{"csv": "email,password,display_name\nbulkc@contract.test,StrongPass123!,Bulk User\n", "dry_run": true})
+	e.callOK("bulk_create_aliases", map[string]any{"csv": "alias,main\nbulka@contract.test,alice@contract.test\n", "dry_run": true})
+}
+
 func (e *contractEnv) assertTokenLifecycle() {
 	e.t.Helper()
 	tokRaw := e.callOK("create_mcp_token", map[string]any{"name": "temp-tok", "scope": "read", "user": "domadmin@contract.test", "expires_days": 7})
@@ -1310,10 +1351,12 @@ func assertMCPDomainAdminScope(t *testing.T, env *contractEnv) {
 	if err != nil {
 		t.Fatalf("ListTools DomRW: %v", err)
 	}
-	if hasTool(domTools.Tools, "create_domain") || hasTool(domTools.Tools, "export_dkim") || !hasTool(domTools.Tools, "show_user") {
+	if hasTool(domTools.Tools, "create_domain") || hasTool(domTools.Tools, "export_dkim") || hasTool(domTools.Tools, "set_migration_settings") || !hasTool(domTools.Tools, "show_user") {
 		t.Fatalf("unexpected domain-admin tool visibility")
 	}
 	exerciseDomainAdminAllowedOps(t, domSess, env.dom1ID)
+	callMustFail(t, domSess, "export_mbox", map[string]any{"email": "bob@other.test"})
+	callMustFail(t, domSess, "start_imap_migration", map[string]any{"email": "bob@other.test", "host": "imap.other.test", "username": "bob", "password": "pw"})
 	callMustFail(t, domSess, "show_user", map[string]any{"email": "bob@other.test"})
 	callMustFail(t, domSess, "create_user", map[string]any{"email": "x@other.test", "password": "StrongPass!1"})
 	callMustFail(t, domSess, "set_domain_defaults", map[string]any{"domain": "other.test", "lang": "tr"})
@@ -1368,6 +1411,7 @@ func TestMCPEmptyListsReturnJSONArray(t *testing.T) {
 		{"list_mail_reports", map[string]any{"kind": "failure"}},
 		{"list_mail_reports", map[string]any{"kind": "dmarc"}},
 		{"list_mail_reports", map[string]any{"kind": "tlsrpt"}},
+		{"list_migrations", nil},
 		{"tail_logs", nil},
 	}
 	for i := range cases {

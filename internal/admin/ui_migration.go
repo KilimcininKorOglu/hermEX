@@ -1,0 +1,359 @@
+package admin
+
+import (
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"hermex/internal/directory"
+	"hermex/internal/logging"
+	"hermex/internal/migrateops"
+)
+
+type migrationJobView struct {
+	ID            int64
+	Kind          string
+	Status        string
+	TargetEmail   string
+	SourceHost    string
+	CopiedItems   int64
+	TotalItems    int64
+	SkippedItems  int64
+	FailedItems   int64
+	FoldersDone   int
+	FoldersTotal  int
+	CurrentFolder string
+	ErrorSummary  string
+	CanCancel     bool
+	CanResume     bool
+	Created       stamp
+}
+
+func (s *Server) uiScopedWriteAuth(w http.ResponseWriter, r *http.Request) (claims, bool) {
+	cl, ok := s.uiClaims(r)
+	if !ok {
+		http.Error(w, "session expired", http.StatusUnauthorized)
+		return claims{}, false
+	}
+	if !validCSRF(r) {
+		http.Error(w, "missing or invalid CSRF token", http.StatusForbidden)
+		return claims{}, false
+	}
+	perms := s.adminPerms(cl.UserID)
+	if !hasPerm(perms, directory.PermSystemAdmin, "") && !hasPerm(perms, directory.PermDomainAdmin, "*") && !hasSpecificDomainWrite(perms) {
+		http.Error(w, "forbidden: requires domain or system write administrator", http.StatusForbidden)
+		return claims{}, false
+	}
+	return cl, true
+}
+
+func hasSpecificDomainWrite(perms []directory.Permission) bool {
+	for _, p := range perms {
+		if p.Name == directory.PermDomainAdmin {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) migrationPageData(r *http.Request, userID int64, notice panelNotice) map[string]any {
+	all, ids := s.scopedReadDomains(userID)
+	return s.migrationPageDataForScope(r, userID, all, ids, notice)
+}
+
+func (s *Server) migrationPageDataForScope(r *http.Request, _ int64, all bool, ids map[int64]bool, notice panelNotice) map[string]any {
+	users := s.scopedUserList(all, ids)
+	jobs, err := s.dir.ListMigrationJobs(domainIDList(ids), all, 100)
+	c := requestClock(r)
+	views := make([]migrationJobView, 0, len(jobs))
+	for _, j := range jobs {
+		views = append(views, toMigrationJobView(j, c))
+	}
+	return map[string]any{
+		"Nav":         "migration",
+		"CSRF":        csrfCookieValue(r),
+		"Notice":      notice,
+		"Users":       users,
+		"Jobs":        views,
+		"JobsError":   s.listFailure("what.migrations", err),
+		"MaxUploadMB": s.effectiveMigrationSettings().MaxUploadBytes >> 20,
+	}
+}
+
+func toMigrationJobView(j directory.MigrationJob, c clock) migrationJobView {
+	return migrationJobView{
+		ID:            j.ID,
+		Kind:          j.Kind,
+		Status:        j.Status,
+		TargetEmail:   j.TargetEmail,
+		SourceHost:    j.SourceHost,
+		CopiedItems:   j.Progress.CopiedItems,
+		TotalItems:    j.Progress.TotalItems,
+		SkippedItems:  j.Progress.SkippedItems,
+		FailedItems:   j.Progress.FailedItems,
+		FoldersDone:   j.Progress.FoldersDone,
+		FoldersTotal:  j.Progress.FoldersTotal,
+		CurrentFolder: j.Progress.CurrentFolder,
+		ErrorSummary:  j.ErrorSummary,
+		CanCancel:     j.Status == directory.MigrationStatusPending || j.Status == directory.MigrationStatusRunning || j.Status == directory.MigrationStatusPaused,
+		CanResume:     j.Status == directory.MigrationStatusPaused || j.Status == directory.MigrationStatusFailed || j.Status == directory.MigrationStatusCancelled,
+		Created:       c.unix(j.CreatedAt),
+	}
+}
+
+func (s *Server) scopedUserList(all bool, ids map[int64]bool) []directory.UserInfo {
+	users, err := s.dir.ListUsers()
+	if err != nil {
+		return nil
+	}
+	if all {
+		return users
+	}
+	var out []directory.UserInfo
+	for _, u := range users {
+		if ids[u.DomainID] {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+func (s *Server) handleUIMigration(w http.ResponseWriter, r *http.Request) {
+	all, ids, ok := s.uiScopedDomainsPage(w, r)
+	if !ok {
+		return
+	}
+	cl, authed := s.uiClaims(r)
+	if !authed {
+		return
+	}
+	s.render(w, r, "migration.html", s.migrationPageDataForScope(r, cl.UserID, all, ids, panelNotice{}))
+}
+
+func (s *Server) handleUIMigrationPanel(w http.ResponseWriter, r *http.Request) {
+	all, ids, ok := s.uiScopedDomainsPage(w, r)
+	if !ok {
+		return
+	}
+	cl, authed := s.uiClaims(r)
+	if !authed {
+		return
+	}
+	s.render(w, r, "migration-jobs-panel", s.migrationPageDataForScope(r, cl.UserID, all, ids, panelNotice{}))
+}
+
+func (s *Server) uiWriteScopedTargetUser(userID int64, email string) (directory.UserDetail, string) {
+	u, found, err := s.dir.GetUser(strings.TrimSpace(strings.ToLower(email)))
+	if err != nil {
+		return directory.UserDetail{}, "migration.userReadFailed"
+	}
+	if !found {
+		return directory.UserDetail{}, "migration.userNotFound"
+	}
+	if !domainWriteAllowed(s.adminPerms(userID), u.DomainID) {
+		return directory.UserDetail{}, "migration.forbidden"
+	}
+	return u, ""
+}
+
+func (s *Server) handleUIStartIMAPMigration(w http.ResponseWriter, r *http.Request) {
+	cl, ok := s.uiScopedWriteAuth(w, r)
+	if !ok {
+		return
+	}
+	u, errKey := s.uiWriteScopedTargetUser(cl.UserID, r.PostFormValue("email"))
+	if errKey != "" {
+		s.render(w, r, "migration-jobs-panel", s.migrationPageData(r, cl.UserID, errorNotice(errKey)))
+		return
+	}
+	in := imapMigrationReq{
+		Email:        u.Username,
+		Host:         r.PostFormValue("host"),
+		Port:         formIntNonNeg(r, "port"),
+		TLS:          r.PostFormValue("tls"),
+		Username:     r.PostFormValue("username"),
+		Password:     r.PostFormValue("password"),
+		FolderPrefix: r.PostFormValue("folder_prefix"),
+		DryRun:       r.PostFormValue("dry_run") != "",
+		SkipDedup:    r.PostFormValue("skip_dedup") != "",
+	}
+	job, err := buildIMAPMigrationJob(u, in, cl.Login)
+	if err != nil {
+		s.render(w, r, "migration-jobs-panel", s.migrationPageData(r, cl.UserID, errorNotice("migration.imapInvalid")))
+		return
+	}
+	if _, err := s.dir.CreateMigrationJob(job); err != nil {
+		s.render(w, r, "migration-jobs-panel", s.migrationPageData(r, cl.UserID, s.failNotice("migration.startFailed", err)))
+		return
+	}
+	if s.migrationMgr != nil {
+		s.migrationMgr.Wake()
+	}
+	s.render(w, r, "migration-jobs-panel", s.migrationPageData(r, cl.UserID, okNotice("migration.imapStarted")))
+}
+
+func formIntNonNeg(r *http.Request, name string) int {
+	raw := strings.TrimSpace(r.PostFormValue(name))
+	if raw == "" {
+		return 0
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil {
+		return -1
+	}
+	return v
+}
+
+func (s *Server) handleUICancelMigration(w http.ResponseWriter, r *http.Request) {
+	cl, ok := s.uiScopedWriteAuth(w, r)
+	if !ok {
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		s.render(w, r, "migration-jobs-panel", s.migrationPageData(r, cl.UserID, errorNotice("migration.jobNotFound")))
+		return
+	}
+	job, found, err := s.dir.GetMigrationJob(id)
+	if err != nil || !found || !domainWriteAllowed(s.adminPerms(cl.UserID), job.DomainID) {
+		s.render(w, r, "migration-jobs-panel", s.migrationPageData(r, cl.UserID, errorNotice("migration.forbidden")))
+		return
+	}
+	if _, _, cErr := s.dir.CancelMigrationJob(id); cErr != nil {
+		s.render(w, r, "migration-jobs-panel", s.migrationPageData(r, cl.UserID, s.failNotice("migration.cancelFailed", cErr)))
+		return
+	}
+	if s.migrationMgr != nil {
+		s.migrationMgr.Cancel(id)
+	}
+	s.render(w, r, "migration-jobs-panel", s.migrationPageData(r, cl.UserID, okNotice("migration.cancelled")))
+}
+
+func (s *Server) handleUIResumeMigration(w http.ResponseWriter, r *http.Request) {
+	cl, ok := s.uiScopedWriteAuth(w, r)
+	if !ok {
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		s.render(w, r, "migration-jobs-panel", s.migrationPageData(r, cl.UserID, errorNotice("migration.jobNotFound")))
+		return
+	}
+	job, found, err := s.dir.GetMigrationJob(id)
+	if err != nil || !found || !domainWriteAllowed(s.adminPerms(cl.UserID), job.DomainID) {
+		s.render(w, r, "migration-jobs-panel", s.migrationPageData(r, cl.UserID, errorNotice("migration.forbidden")))
+		return
+	}
+	if _, rErr := s.dir.ResumeMigrationJob(id, r.PostFormValue("password")); rErr != nil {
+		s.render(w, r, "migration-jobs-panel", s.migrationPageData(r, cl.UserID, errorNotice("migration.resumeNeedsPass")))
+		return
+	}
+	if s.migrationMgr != nil {
+		s.migrationMgr.Wake()
+	}
+	s.render(w, r, "migration-jobs-panel", s.migrationPageData(r, cl.UserID, okNotice("migration.resumed")))
+}
+
+func (s *Server) handleUIMigrationExport(w http.ResponseWriter, r *http.Request) {
+	all, ids, ok := s.uiScopedDomainsPage(w, r)
+	if !ok {
+		return
+	}
+	email := strings.TrimSpace(strings.ToLower(r.URL.Query().Get("email")))
+	u, found, err := s.dir.GetUser(email)
+	if err != nil || !found {
+		http.Error(w, "no such user", http.StatusNotFound)
+		return
+	}
+	if !all && !ids[u.DomainID] {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
+	if format != "pst" {
+		format = "mbox"
+	}
+	data, ct, expOK := s.exportMailboxBytes(w, u.Username, format, r.URL.Query().Get("folder"))
+	if !expOK {
+		return
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+sanitizeDownloadName(u.Username, format)+`"`)
+	if _, wErr := w.Write(data); wErr != nil {
+		s.logger.Warn(logging.Admin, "ui.export_write", logging.Fields{"email": u.Username, "err": wErr.Error()})
+	}
+}
+
+func (s *Server) handleUIArchiveImport(w http.ResponseWriter, r *http.Request, format string) {
+	cl, ok := s.uiScopedWriteAuth(w, r)
+	if !ok {
+		return
+	}
+	f, upOK := s.openUploadedFile(w, r)
+	if !upOK {
+		return
+	}
+	defer func() {
+		if cErr := f.Close(); cErr != nil {
+			s.logger.Warn(logging.Admin, "ui.import_close", logging.Fields{"err": cErr.Error()})
+		}
+	}()
+	email, folder, dryRun, skipDedup := parseMultipartFlags(r)
+	u, errKey := s.uiWriteScopedTargetUser(cl.UserID, email)
+	if errKey != "" {
+		s.render(w, r, "migration-archive-result", map[string]any{"Notice": errorNotice(errKey)})
+		return
+	}
+	if _, err := s.runArchiveImport(u, f, format, folder, dryRun, skipDedup); err != nil {
+		s.render(w, r, "migration-archive-result", map[string]any{"Notice": errorNotice(msg("migration.importFailed", err.Error()))})
+		return
+	}
+	s.render(w, r, "migration-archive-result", map[string]any{"Notice": okNotice("migration.importDone")})
+}
+
+func (s *Server) handleUIImportMBOX(w http.ResponseWriter, r *http.Request) {
+	s.handleUIArchiveImport(w, r, "mbox")
+}
+
+func (s *Server) handleUIImportPST(w http.ResponseWriter, r *http.Request) {
+	s.handleUIArchiveImport(w, r, "pst")
+}
+
+func (s *Server) handleUIBulkCSV(w http.ResponseWriter, r *http.Request, aliases bool) {
+	cl, ok := s.uiScopedWriteAuth(w, r)
+	if !ok {
+		return
+	}
+	f, upOK := s.openUploadedFile(w, r)
+	if !upOK {
+		return
+	}
+	defer func() {
+		if cErr := f.Close(); cErr != nil {
+			s.logger.Warn(logging.Admin, "ui.bulk_close", logging.Fields{"err": cErr.Error()})
+		}
+	}()
+	opts := s.csvBulkOpts(cl.UserID, formFlag(r, "dry_run"))
+	var sum migrateops.BulkSummary
+	var err error
+	if aliases {
+		sum, err = migrateops.ImportAliasesCSV(adminBulkDir{dir: s.dir}, f, opts)
+	} else {
+		sum, err = migrateops.ImportUsersCSV(adminBulkDir{dir: s.dir}, f, opts)
+	}
+	if err != nil {
+		s.render(w, r, "migration-bulk-result", map[string]any{"Notice": errorNotice(msg("migration.bulkFailed", err.Error()))})
+		return
+	}
+	notice := okNotice(msg("migration.bulkDone", fmt.Sprintf("%d", sum.Created), fmt.Sprintf("%d", sum.Failed)))
+	s.render(w, r, "migration-bulk-result", map[string]any{"Notice": notice, "Summary": sum})
+}
+
+func (s *Server) handleUIBulkUsers(w http.ResponseWriter, r *http.Request) {
+	s.handleUIBulkCSV(w, r, false)
+}
+
+func (s *Server) handleUIBulkAliases(w http.ResponseWriter, r *http.Request) {
+	s.handleUIBulkCSV(w, r, true)
+}

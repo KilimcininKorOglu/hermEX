@@ -252,6 +252,11 @@ type fakeDir struct {
 	updateContactMissing bool
 	deletedContact       string
 	deleteContactMissing bool
+
+	migrationSettings      directory.MigrationSettings
+	migrationSettingsFound bool
+	migrationJobs          []directory.MigrationJob
+	nextMigrationJobID     int64
 }
 
 func (f *fakeDir) Authenticate(_, password string) (string, bool) {
@@ -2605,4 +2610,88 @@ func (f *fakeDir) ListOABRecordsForScope(scopeType string, scopeID int64) ([]dir
 		})
 	}
 	return out, nil
+}
+
+func (f *fakeDir) GetMigrationSettings() (directory.MigrationSettings, bool, error) {
+	return f.migrationSettings, f.migrationSettingsFound, f.readErrs["GetMigrationSettings"]
+}
+
+func (f *fakeDir) SetMigrationSettings(s directory.MigrationSettings) error {
+	f.migrationSettings, f.migrationSettingsFound = s, true
+	return nil
+}
+
+func (f *fakeDir) CreateMigrationJob(j directory.MigrationJob) (int64, error) {
+	f.nextMigrationJobID++
+	j.ID = f.nextMigrationJobID
+	j.Status = directory.MigrationStatusPending
+	j.SourcePassSet = j.SourcePass != ""
+	j.SourcePass = ""
+	j.CreatedAt = time.Now().Unix()
+	j.UpdatedAt = j.CreatedAt
+	f.migrationJobs = append(f.migrationJobs, j)
+	return j.ID, nil
+}
+
+func (f *fakeDir) GetMigrationJob(id int64) (directory.MigrationJob, bool, error) {
+	for _, j := range f.migrationJobs {
+		if j.ID == id {
+			return j, true, nil
+		}
+	}
+	return directory.MigrationJob{}, false, nil
+}
+
+func (f *fakeDir) ListMigrationJobs(domainIDs []int64, all bool, limit int) ([]directory.MigrationJob, error) {
+	if err := f.readErrs["ListMigrationJobs"]; err != nil {
+		return nil, err
+	}
+	if !all && len(domainIDs) == 0 {
+		return nil, nil
+	}
+	allow := map[int64]bool{}
+	for _, did := range domainIDs {
+		allow[did] = true
+	}
+	var out []directory.MigrationJob
+	for i := len(f.migrationJobs) - 1; i >= 0; i-- {
+		j := f.migrationJobs[i]
+		if all || allow[j.DomainID] {
+			out = append(out, j)
+			if limit > 0 && len(out) >= limit {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) CancelMigrationJob(id int64) (bool, bool, error) {
+	for i := range f.migrationJobs {
+		if f.migrationJobs[i].ID == id {
+			if f.migrationJobs[i].Status == directory.MigrationStatusRunning {
+				return true, true, nil
+			}
+			f.migrationJobs[i].Status = directory.MigrationStatusCancelled
+			f.migrationJobs[i].SourcePassSet = false
+			return false, true, nil
+		}
+	}
+	return false, false, nil
+}
+
+func (f *fakeDir) ResumeMigrationJob(id int64, newPass string) (bool, error) {
+	for i := range f.migrationJobs {
+		if f.migrationJobs[i].ID == id {
+			if newPass == "" && !f.migrationJobs[i].SourcePassSet {
+				return true, errors.New("password required")
+			}
+			f.migrationJobs[i].Status = directory.MigrationStatusPending
+			if newPass != "" {
+				f.migrationJobs[i].SourcePassSet = true
+			}
+			return true, nil
+		}
+	}
+	return false, nil
 }

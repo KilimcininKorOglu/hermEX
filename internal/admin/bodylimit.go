@@ -22,9 +22,24 @@ const maxRequestBody = 1 << 20
 // open to memory exhaustion. A request past the cap fails its read and the
 // handler's own error path answers it; the point is that the bytes are never
 // accumulated.
+var migrationUploadPaths = map[string]bool{
+	"/admin/migrations/import-mbox":    true,
+	"/admin/migrations/import-pst":     true,
+	"/admin/bulk/users":                true,
+	"/admin/bulk/aliases":              true,
+	"/admin/ui/migration/import-mbox":  true,
+	"/admin/ui/migration/import-pst":   true,
+	"/admin/ui/migration/bulk-users":   true,
+	"/admin/ui/migration/bulk-aliases": true,
+}
+
+func isMigrationUploadPath(path string) bool {
+	return migrationUploadPaths[path]
+}
+
 func boundBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Body != nil && r.Body != http.NoBody {
+		if r.Body != nil && r.Body != http.NoBody && !isMigrationUploadPath(r.URL.Path) {
 			r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
 		}
 		next.ServeHTTP(w, r)

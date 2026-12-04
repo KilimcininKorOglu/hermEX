@@ -169,6 +169,13 @@ type Directory interface {
 	SetMinPasswordLength(int) error
 	GetFetchSettings() (directory.FetchSettings, bool, error)
 	SetFetchSettings(directory.FetchSettings) error
+	GetMigrationSettings() (directory.MigrationSettings, bool, error)
+	SetMigrationSettings(directory.MigrationSettings) error
+	CreateMigrationJob(directory.MigrationJob) (int64, error)
+	GetMigrationJob(id int64) (directory.MigrationJob, bool, error)
+	ListMigrationJobs(domainIDs []int64, all bool, limit int) ([]directory.MigrationJob, error)
+	CancelMigrationJob(id int64) (wasRunning bool, found bool, err error)
+	ResumeMigrationJob(id int64, newPass string) (bool, error)
 	GetLogRetentionDays() (int, bool, error)
 	SetLogRetentionDays(int) error
 	GetLogSpillLimitMB() (int, error)
@@ -329,10 +336,17 @@ type Server struct {
 	// logger records the internal error behind a sanitized client response. A nil
 	// logger drops the event (Logger.Emit is nil-safe), so the panel still serves
 	// without one; only the diagnosis is lost.
-	logger  *logging.Logger
-	apiMux  *http.ServeMux
-	ops     OperatorHooks
-	modExec ModerationExecutor
+	logger       *logging.Logger
+	apiMux       *http.ServeMux
+	ops          OperatorHooks
+	modExec      ModerationExecutor
+	migrationMgr MigrationController
+}
+
+// MigrationController triggers and cancels background migration worker runs.
+type MigrationController interface {
+	Wake()
+	Cancel(jobID int64)
 }
 
 // SetLogger attaches the central logger, so a failing request records its real
@@ -373,6 +387,9 @@ func (s *Server) SetOperatorHooks(h OperatorHooks) { s.ops = h }
 // SetModerationExecutor attaches the moderation decision executor used by the
 // admin panel, API, and MCP tools.
 func (s *Server) SetModerationExecutor(m ModerationExecutor) { s.modExec = m }
+
+// SetMigrationWorker attaches the background IMAP migration worker manager.
+func (s *Server) SetMigrationWorker(m MigrationController) { s.migrationMgr = m }
 
 // Handler returns the admin HTTP handler.
 func (s *Server) Handler() http.Handler {
@@ -579,6 +596,30 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/ui/limits/loginlockout", s.handleUISaveLoginLockout)
 	mux.HandleFunc("POST /admin/ui/limits/passwordpolicy", s.handleUISavePasswordPolicy)
 	mux.HandleFunc("POST /admin/ui/limits/fetchpolicy", s.handleUISaveFetchPolicy)
+	mux.HandleFunc("POST /admin/ui/limits/migration", s.handleUISaveMigrationSettings)
+	mux.Handle("GET /admin/migration-settings", s.protect(s.requireSystem(s.handleGetMigrationSettings)))
+	mux.Handle("PUT /admin/migration-settings", s.protect(s.requireSystem(s.handleSetMigrationSettings)))
+	mux.Handle("GET /admin/migrations", s.protect(http.HandlerFunc(s.handleListMigrations)))
+	mux.Handle("POST /admin/migrations/imap", s.protect(http.HandlerFunc(s.handleStartIMAPMigration)))
+	mux.Handle("GET /admin/migrations/{id}", s.protect(http.HandlerFunc(s.handleGetMigration)))
+	mux.Handle("POST /admin/migrations/{id}/cancel", s.protect(http.HandlerFunc(s.handleCancelMigration)))
+	mux.Handle("POST /admin/migrations/{id}/resume", s.protect(http.HandlerFunc(s.handleResumeMigration)))
+	mux.Handle("GET /admin/users/{email}/export-mbox", s.protect(s.requireUserScope(s.handleExportUserMBOX)))
+	mux.Handle("GET /admin/users/{email}/export-pst", s.protect(s.requireUserScope(s.handleExportUserPST)))
+	mux.Handle("POST /admin/migrations/import-mbox", s.protect(http.HandlerFunc(s.handleImportMBOX)))
+	mux.Handle("POST /admin/migrations/import-pst", s.protect(http.HandlerFunc(s.handleImportPST)))
+	mux.Handle("POST /admin/bulk/users", s.protect(http.HandlerFunc(s.handleBulkCreateUsers)))
+	mux.Handle("POST /admin/bulk/aliases", s.protect(http.HandlerFunc(s.handleBulkCreateAliases)))
+	mux.HandleFunc("GET /admin/ui/migration", s.handleUIMigration)
+	mux.HandleFunc("GET /admin/ui/migration/panel", s.handleUIMigrationPanel)
+	mux.HandleFunc("POST /admin/ui/migration/imap", s.handleUIStartIMAPMigration)
+	mux.HandleFunc("POST /admin/ui/migration/{id}/cancel", s.handleUICancelMigration)
+	mux.HandleFunc("POST /admin/ui/migration/{id}/resume", s.handleUIResumeMigration)
+	mux.HandleFunc("GET /admin/ui/migration/export", s.handleUIMigrationExport)
+	mux.HandleFunc("POST /admin/ui/migration/import-mbox", s.handleUIImportMBOX)
+	mux.HandleFunc("POST /admin/ui/migration/import-pst", s.handleUIImportPST)
+	mux.HandleFunc("POST /admin/ui/migration/bulk-users", s.handleUIBulkUsers)
+	mux.HandleFunc("POST /admin/ui/migration/bulk-aliases", s.handleUIBulkAliases)
 	mux.Handle("GET /admin/sieve-settings", s.protect(s.requireSystem(s.handleGetSieveSettings)))
 	mux.Handle("PUT /admin/sieve-settings", s.protect(s.requireSystem(s.handleSetSieveSettings)))
 	mux.Handle("GET /admin/jmap-settings", s.protect(s.requireSystem(s.handleGetJMAPSettings)))

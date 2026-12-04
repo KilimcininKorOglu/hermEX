@@ -460,7 +460,7 @@ func verifyQuarantineLogRetentionAndSystemSettings(t *testing.T, env *cliTestEnv
 	if err := json.Unmarshal([]byte(sysRaw), &sysMap); err != nil {
 		t.Fatalf("unmarshal show-system-settings: %v\n%s", err, sysRaw)
 	}
-	if len(sysMap) != 28 || strings.Contains(sysRaw, "topsecret") {
+	if len(sysMap) != 29 || strings.Contains(sysRaw, "topsecret") {
 		t.Fatalf("show-system-settings keys=%d leaked=%t", len(sysMap), strings.Contains(sysRaw, "topsecret"))
 	}
 	verifyCLISieveJMAPCmdsRegistered(t, env, sysMap)
@@ -523,6 +523,7 @@ func verifyCLISieveJMAPCmdsRegistered(t *testing.T, env *cliTestEnv, sysMap map[
 	t.Helper()
 	assertMapHasKey(t, sysMap, "sieve_settings")
 	assertMapHasKey(t, sysMap, "jmap_settings")
+	assertMapHasKey(t, sysMap, "migration_settings")
 	verifyCLISetSieveSettings(t, env)
 	verifyCLISetJMAPSettings(t, env)
 }

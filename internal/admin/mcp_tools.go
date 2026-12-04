@@ -31,6 +31,7 @@ func (s *Server) mcpServerForRequest(r *http.Request) *mcp.Server {
 	s.registerComplianceMCPTools(srv, sess)
 	s.registerSystemMCPTools(srv, sess)
 	s.registerOperatorMCPTools(srv, sess)
+	s.registerMigrationMCPTools(srv, sess)
 	return srv
 }
 

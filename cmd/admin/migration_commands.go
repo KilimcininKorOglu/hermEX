@@ -1,0 +1,537 @@
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"hermex/internal/directory"
+	"hermex/internal/mbox"
+	"hermex/internal/migrateops"
+	"hermex/internal/objectstore"
+	"hermex/internal/pst"
+)
+
+var migrationCommands = []command{
+	{
+		name:    "start-imap-migration",
+		args:    "--email=<addr> --host=<host> --user=<u> --password=<p> [options]...",
+		note:    "queue a one-shot imapsync-style IMAP mailbox migration job",
+		minArgs: 5, maxArgs: 0,
+		run: runStartIMAPMigration,
+	},
+	{
+		name:    "list-migrations",
+		args:    "[--limit=N]",
+		note:    "list background IMAP migration jobs and counters",
+		minArgs: 1, maxArgs: 2,
+		run: runListMigrations,
+	},
+	{
+		name:    "show-migration",
+		args:    "<id>",
+		note:    "show one migration job by ID",
+		minArgs: 2, maxArgs: 2,
+		run: runShowMigration,
+	},
+	{
+		name:    "cancel-migration",
+		args:    "<id>",
+		note:    "cancel a pending, running, or paused migration job",
+		minArgs: 2, maxArgs: 2,
+		run: runCancelMigration,
+	},
+	{
+		name:    "resume-migration",
+		args:    "<id> [--password=<p>]",
+		note:    "resume a paused, failed, or cancelled migration job",
+		minArgs: 2, maxArgs: 3,
+		run: runResumeMigration,
+	},
+	{
+		name:    "export-mbox",
+		args:    "<email> <dest-file> [--folder=<name>]",
+		note:    "export a mailbox (or one folder) in RFC 4155 MBOXRD format",
+		minArgs: 3, maxArgs: 4,
+		run: runExportMBOX,
+	},
+	{
+		name:    "import-mbox",
+		args:    "<email> <src-file> [--folder=<name>] [--dry-run] [--skip-dedup]",
+		note:    "import messages from an MBOX archive into a mailbox",
+		minArgs: 3, maxArgs: 6,
+		run: runImportMBOX,
+	},
+	{
+		name:    "export-pst",
+		args:    "<email> <dest-file>",
+		note:    "export a mailbox in Unicode MS-PST format",
+		minArgs: 3, maxArgs: 3,
+		run: runExportPST,
+	},
+	{
+		name:    "import-pst",
+		args:    "<email> <src-file> [--dry-run] [--skip-dedup]",
+		note:    "import mail and PIM items from an ANSI or Unicode MS-PST archive",
+		minArgs: 3, maxArgs: 5,
+		run: runImportPST,
+	},
+	{
+		name:    "bulk-create-users",
+		args:    "<csv-file> [--dry-run]",
+		note:    "bulk-create users, passwords, quotas, and mailboxes from RFC 4180 CSV",
+		minArgs: 2, maxArgs: 3,
+		run: runBulkCreateUsers,
+	},
+	{
+		name:    "bulk-create-aliases",
+		args:    "<csv-file> [--dry-run]",
+		note:    "bulk-create email aliases from RFC 4180 CSV",
+		minArgs: 2, maxArgs: 3,
+		run: runBulkCreateAliases,
+	},
+	{
+		name:    "set-migration-settings",
+		args:    "[--max-upload-mb=N] [--max-concurrent-jobs=N] [--imap-batch-size=N]",
+		note:    "get or set global migration upload and worker settings",
+		minArgs: 1, maxArgs: 4,
+		run: runSetMigrationSettings,
+	},
+}
+
+func init() {
+	commands = append(commands, migrationCommands...)
+}
+
+func newCLIFlagSet(name string) *flag.FlagSet {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	return fs
+}
+
+type cliBulkDir struct {
+	dir *directory.SQLDirectory
+}
+
+func (b cliBulkDir) CreateUser(username, password, maildir string) (int64, error) {
+	return b.dir.CreateUser(username, password, maildir)
+}
+
+func (b cliBulkDir) SetUserProperties(username string, props map[uint32]string) (bool, error) {
+	return b.dir.SetUserProperties(username, props)
+}
+
+func (b cliBulkDir) RequirePasswordChange(username string, required bool) (bool, error) {
+	return b.dir.RequirePasswordChange(username, required)
+}
+
+func (b cliBulkDir) CreateAlias(alias, main string) error {
+	return b.dir.CreateAlias(alias, main)
+}
+
+func (b cliBulkDir) EnsureMailbox(maildir string) error {
+	if err := os.MkdirAll(maildir, 0o700); err != nil {
+		return err
+	}
+	st, err := objectstore.Open(maildir)
+	if err != nil {
+		return err
+	}
+	return st.Close()
+}
+
+func (b cliBulkDir) SetQuota(maildir string, q objectstore.QuotaLimits) error {
+	st, err := objectstore.OpenExisting(maildir)
+	if err != nil {
+		return err
+	}
+	sErr := st.SetQuota(q)
+	if cErr := st.Close(); sErr == nil {
+		sErr = cErr
+	}
+	return sErr
+}
+
+func runStartIMAPMigration(c *cmdContext) {
+	fs := newCLIFlagSet("start-imap-migration")
+	email := fs.String("email", "", "target email")
+	host := fs.String("host", "", "source IMAP host")
+	port := fs.Int("port", 0, "source IMAP port")
+	tlsMode := fs.String("tls", "ssl", "ssl|starttls|none")
+	noVerify := fs.Bool("no-verify", false, "skip TLS cert verify")
+	user := fs.String("user", "", "source username")
+	pass := fs.String("password", "", "source password")
+	folder := fs.String("folder", "", "folder prefix")
+	dryRun := fs.Bool("dry-run", false, "dry run")
+	skipDedup := fs.Bool("skip-dedup", false, "skip dedup")
+	exclude := fs.String("exclude", "", "comma-separated exclude prefixes")
+	if err := fs.Parse(c.args[1:]); err != nil {
+		log.Fatalf("hermex-admin: start-imap-migration: %v", err)
+	}
+	job := buildCLIIMAPJob(c, *email, *host, *port, *tlsMode, !*noVerify, *user, *pass, *folder, *dryRun, *skipDedup, *exclude)
+	id, err := c.dir.CreateMigrationJob(job)
+	if err != nil {
+		log.Fatalf("hermex-admin: start-imap-migration: %v", err)
+	}
+	outf("job=%d status=pending target=%s\n", id, job.TargetEmail)
+}
+
+func buildCLIIMAPJob(c *cmdContext, email, host string, port int, tlsMode string, verify bool, user, pass, folder string, dryRun, skipDedup bool, excludeRaw string) directory.MigrationJob {
+	if strings.TrimSpace(email) == "" || strings.TrimSpace(host) == "" || strings.TrimSpace(user) == "" || pass == "" {
+		log.Fatalf("hermex-admin: start-imap-migration: --email, --host, --user, and --password are required")
+	}
+	u, found, err := c.dir.GetUser(strings.TrimSpace(email))
+	if err != nil || !found {
+		log.Fatalf("hermex-admin: start-imap-migration: user %q not found (%v)", email, err)
+	}
+	normTLS, normPort := resolveCLIIMAPPort(tlsMode, port)
+	var excl []string
+	for _, p := range strings.Split(excludeRaw, ",") {
+		if t := strings.TrimSpace(p); t != "" {
+			excl = append(excl, t)
+		}
+	}
+	opts, err := json.Marshal(struct {
+		FolderPrefix string   `json:"folder_prefix,omitempty"`
+		DryRun       bool     `json:"dry_run,omitempty"`
+		SkipDedup    bool     `json:"skip_dedup,omitempty"`
+		Exclude      []string `json:"exclude,omitempty"`
+	}{
+		FolderPrefix: strings.TrimSpace(folder),
+		DryRun:       dryRun,
+		SkipDedup:    skipDedup,
+		Exclude:      excl,
+	})
+	if err != nil {
+		log.Fatalf("hermex-admin: start-imap-migration: %v", err)
+	}
+	return directory.MigrationJob{
+		Kind:         directory.MigrationKindIMAPSync,
+		DomainID:     u.DomainID,
+		TargetEmail:  u.Username,
+		SourceHost:   strings.TrimSpace(host),
+		SourcePort:   normPort,
+		SourceTLS:    normTLS,
+		SourceVerify: verify,
+		SourceUser:   strings.TrimSpace(user),
+		SourcePass:   pass,
+		OptionsJSON:  string(opts),
+		CreatedBy:    "cli",
+	}
+}
+
+func resolveCLIIMAPPort(tlsMode string, port int) (string, int) {
+	mode := strings.ToLower(strings.TrimSpace(tlsMode))
+	switch mode {
+	case "", "ssl", "tls":
+		mode = "ssl"
+		if port == 0 {
+			port = 993
+		}
+	case "starttls", "none":
+		if port == 0 {
+			port = 143
+		}
+	default:
+		log.Fatalf("hermex-admin: start-imap-migration: invalid --tls %q", tlsMode)
+	}
+	if port < 1 || port > 65535 {
+		log.Fatalf("hermex-admin: start-imap-migration: invalid --port %d", port)
+	}
+	return mode, port
+}
+
+func runListMigrations(c *cmdContext) {
+	limit := 100
+	if len(c.args) == 2 {
+		val, ok := strings.CutPrefix(c.args[1], "--limit=")
+		n, err := strconv.Atoi(val)
+		if !ok || err != nil || n < 1 || n > 500 {
+			log.Fatalf("hermex-admin: list-migrations: invalid argument %q", c.args[1])
+		}
+		limit = n
+	}
+	jobs, err := c.dir.ListMigrationJobs(nil, true, limit)
+	if err != nil {
+		log.Fatalf("hermex-admin: list-migrations: %v", err)
+	}
+	outln("ID\tSTATUS\tTARGET\tSOURCE\tCOPIED/TOTAL\tERROR")
+	for _, j := range jobs {
+		outf("%d\t%s\t%s\t%s\t%d/%d\t%s\n", j.ID, j.Status, j.TargetEmail, j.SourceHost, j.Progress.CopiedItems, j.Progress.TotalItems, j.ErrorSummary)
+	}
+}
+
+func parsePositiveJobID(cmdName, raw string) int64 {
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id <= 0 {
+		log.Fatalf("hermex-admin: %s: invalid job id %q", cmdName, raw)
+	}
+	return id
+}
+
+func runShowMigration(c *cmdContext) {
+	id := parsePositiveJobID("show-migration", c.args[1])
+	job, found, err := c.dir.GetMigrationJob(id)
+	if err != nil {
+		log.Fatalf("hermex-admin: show-migration: %v", err)
+	}
+	if !found {
+		log.Fatalf("hermex-admin: show-migration: job %d not found", id)
+	}
+	raw, err := json.MarshalIndent(job, "", "  ")
+	if err != nil {
+		log.Fatalf("hermex-admin: show-migration: %v", err)
+	}
+	outln(string(raw))
+}
+
+func runCancelMigration(c *cmdContext) {
+	id := parsePositiveJobID("cancel-migration", c.args[1])
+	wasRunning, found, err := c.dir.CancelMigrationJob(id)
+	if err != nil {
+		log.Fatalf("hermex-admin: cancel-migration: %v", err)
+	}
+	if !found {
+		log.Fatalf("hermex-admin: cancel-migration: job %d not found", id)
+	}
+	outf("job=%d cancelled was_running=%t\n", id, wasRunning)
+}
+
+func runResumeMigration(c *cmdContext) {
+	id := parsePositiveJobID("resume-migration", c.args[1])
+	var pass string
+	if len(c.args) == 3 {
+		val, ok := strings.CutPrefix(c.args[2], "--password=")
+		if !ok {
+			log.Fatalf("hermex-admin: resume-migration: unknown option %q", c.args[2])
+		}
+		pass = val
+	}
+	ok, err := c.dir.ResumeMigrationJob(id, pass)
+	if err != nil {
+		log.Fatalf("hermex-admin: resume-migration: %v", err)
+	}
+	if !ok {
+		log.Fatalf("hermex-admin: resume-migration: job %d not found", id)
+	}
+	outf("job=%d resumed status=pending\n", id)
+}
+
+func openCLIUserStore(c *cmdContext, email string) *objectstore.Store {
+	u, found, err := c.dir.GetUser(strings.TrimSpace(email))
+	if err != nil || !found {
+		log.Fatalf("hermex-admin: user %q not found (%v)", email, err)
+	}
+	st, err := objectstore.OpenExisting(u.Maildir)
+	if err != nil {
+		log.Fatalf("hermex-admin: open store %q: %v", email, err)
+	}
+	return st
+}
+
+func runExportMBOX(c *cmdContext) {
+	folder := ""
+	if len(c.args) == 4 {
+		val, ok := strings.CutPrefix(c.args[3], "--folder=")
+		if !ok {
+			log.Fatalf("hermex-admin: export-mbox: unknown option %q", c.args[3])
+		}
+		folder = val
+	}
+	st := openCLIUserStore(c, c.args[1])
+	defer closeLogged(c.args[1], st)
+	dest := filepath.Clean(c.args[2])
+	f, err := os.Create(dest)
+	if err != nil {
+		log.Fatalf("hermex-admin: export-mbox: %v", err)
+	}
+	stats, eErr := writeMBOXExport(st, folder, f)
+	if cErr := f.Close(); eErr == nil {
+		eErr = cErr
+	}
+	if eErr != nil {
+		log.Fatalf("hermex-admin: export-mbox: %v", eErr)
+	}
+	outf("exported mbox to %s copied=%d folders=%d\n", dest, stats.Copied, stats.Folders)
+}
+
+func writeMBOXExport(st *objectstore.Store, folder string, w io.Writer) (mbox.Stats, error) {
+	if strings.TrimSpace(folder) == "" {
+		return mbox.ExportMailbox(st, w)
+	}
+	folders, err := st.ListFolders()
+	if err != nil {
+		return mbox.Stats{}, err
+	}
+	for _, fld := range folders {
+		if strings.EqualFold(fld.DisplayName, strings.TrimSpace(folder)) {
+			return mbox.ExportFolder(st, fld.ID, w)
+		}
+	}
+	return mbox.Stats{}, fmt.Errorf("folder %q not found", folder)
+}
+
+func runImportMBOX(c *cmdContext) {
+	fs := newCLIFlagSet("import-mbox")
+	folder := fs.String("folder", "", "default folder name")
+	dryRun := fs.Bool("dry-run", false, "dry run")
+	skipDedup := fs.Bool("skip-dedup", false, "skip deduplication")
+	if err := fs.Parse(c.args[3:]); err != nil {
+		log.Fatalf("hermex-admin: import-mbox: %v", err)
+	}
+	st := openCLIUserStore(c, c.args[1])
+	defer closeLogged(c.args[1], st)
+	f, err := os.Open(filepath.Clean(c.args[2]))
+	if err != nil {
+		log.Fatalf("hermex-admin: import-mbox: %v", err)
+	}
+	defer closeLogged(c.args[2], f)
+	defID := resolveCLIFolderID(st, *folder)
+	stats, err := mbox.Import(st, defID, f, mbox.ImportOptions{DryRun: *dryRun, SkipDedup: *skipDedup})
+	if err != nil {
+		log.Fatalf("hermex-admin: import-mbox: %v", err)
+	}
+	outf("imported mbox total=%d copied=%d skipped=%d failed=%d dry_run=%t\n", stats.Total, stats.Copied, stats.Skipped, stats.Failed, *dryRun)
+}
+
+func resolveCLIFolderID(st *objectstore.Store, name string) int64 {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return 0
+	}
+	folders, err := st.ListFolders()
+	if err != nil {
+		return 0
+	}
+	for _, f := range folders {
+		if strings.EqualFold(f.DisplayName, trimmed) {
+			return f.ID
+		}
+	}
+	return 0
+}
+
+func runExportPST(c *cmdContext) {
+	st := openCLIUserStore(c, c.args[1])
+	defer closeLogged(c.args[1], st)
+	dest := filepath.Clean(c.args[2])
+	f, err := os.Create(dest)
+	if err != nil {
+		log.Fatalf("hermex-admin: export-pst: %v", err)
+	}
+	count, eErr := pst.ExportMailbox(st, f)
+	if cErr := f.Close(); eErr == nil {
+		eErr = cErr
+	}
+	if eErr != nil {
+		log.Fatalf("hermex-admin: export-pst: %v", eErr)
+	}
+	outf("exported pst to %s items=%d\n", dest, count)
+}
+
+func runImportPST(c *cmdContext) {
+	fs := newCLIFlagSet("import-pst")
+	dryRun := fs.Bool("dry-run", false, "dry run")
+	skipDedup := fs.Bool("skip-dedup", false, "skip deduplication")
+	if err := fs.Parse(c.args[3:]); err != nil {
+		log.Fatalf("hermex-admin: import-pst: %v", err)
+	}
+	st := openCLIUserStore(c, c.args[1])
+	defer closeLogged(c.args[1], st)
+	f, err := os.Open(filepath.Clean(c.args[2]))
+	if err != nil {
+		log.Fatalf("hermex-admin: import-pst: %v", err)
+	}
+	defer closeLogged(c.args[2], f)
+	info, err := f.Stat()
+	if err != nil {
+		log.Fatalf("hermex-admin: import-pst: %v", err)
+	}
+	stats, err := pst.ImportMailbox(st, f, info.Size(), pst.ImportOptions{DryRun: *dryRun, SkipDedup: *skipDedup})
+	if err != nil {
+		log.Fatalf("hermex-admin: import-pst: %v", err)
+	}
+	outf("imported pst copied=%d skipped=%d failed=%d dry_run=%t\n", stats.Copied, stats.Skipped, stats.Failed, *dryRun)
+}
+
+func runBulkCSV(c *cmdContext, aliases bool) {
+	dryRun := false
+	if len(c.args) == 3 {
+		if c.args[2] != "--dry-run" {
+			log.Fatalf("hermex-admin: %s: unknown option %q", c.args[0], c.args[2])
+		}
+		dryRun = true
+	}
+	f, err := os.Open(filepath.Clean(c.args[1]))
+	if err != nil {
+		log.Fatalf("hermex-admin: %s: %v", c.args[0], err)
+	}
+	defer closeLogged(c.args[1], f)
+	minLen, _, mErr := c.dir.GetMinPasswordLength()
+	if mErr != nil || minLen < 1 {
+		minLen = directory.DefaultMinPasswordLength
+	}
+	opt := migrateops.CSVBulkOptions{DryRun: dryRun, MinPasswordLength: minLen, MaildirFor: c.cfg.MaildirFor}
+	var sum migrateops.BulkSummary
+	if aliases {
+		sum, err = migrateops.ImportAliasesCSV(cliBulkDir{dir: c.dir}, f, opt)
+	} else {
+		sum, err = migrateops.ImportUsersCSV(cliBulkDir{dir: c.dir}, f, opt)
+	}
+	if err != nil {
+		log.Fatalf("hermex-admin: %s: %v", c.args[0], err)
+	}
+	raw, jErr := json.Marshal(sum)
+	if jErr != nil {
+		log.Fatalf("hermex-admin: %s: %v", c.args[0], jErr)
+	}
+	outf("total=%d created=%d failed=%d dry_run=%t %s\n", sum.Total, sum.Created, sum.Failed, sum.DryRun, string(raw))
+}
+
+func runBulkCreateUsers(c *cmdContext) {
+	runBulkCSV(c, false)
+}
+
+func runBulkCreateAliases(c *cmdContext) {
+	runBulkCSV(c, true)
+}
+
+func runSetMigrationSettings(c *cmdContext) {
+	cur, found, err := c.dir.GetMigrationSettings()
+	if err != nil {
+		log.Fatalf("hermex-admin: set-migration-settings: %v", err)
+	}
+	if !found {
+		cur = directory.MigrationSettings{
+			MaxUploadBytes:    directory.DefaultMigrationMaxUploadBytes,
+			MaxConcurrentJobs: directory.DefaultMigrationMaxConcurrent,
+			IMAPBatchSize:     directory.DefaultMigrationIMAPBatchSize,
+		}
+	}
+	if len(c.args) > 1 {
+		fs := newCLIFlagSet("set-migration-settings")
+		upMB := fs.Int64("max-upload-mb", cur.MaxUploadBytes>>20, "max upload MB")
+		conc := fs.Int("max-concurrent-jobs", cur.MaxConcurrentJobs, "max concurrent IMAP jobs")
+		batch := fs.Int("imap-batch-size", cur.IMAPBatchSize, "IMAP batch size")
+		if err := fs.Parse(c.args[1:]); err != nil {
+			log.Fatalf("hermex-admin: set-migration-settings: %v", err)
+		}
+		cur.MaxUploadBytes = *upMB << 20
+		cur.MaxConcurrentJobs = *conc
+		cur.IMAPBatchSize = *batch
+		if err := c.dir.SetMigrationSettings(cur); err != nil {
+			log.Fatalf("hermex-admin: set-migration-settings: %v", err)
+		}
+	}
+	raw, err := json.Marshal(cur)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-migration-settings: %v", err)
+	}
+	outln(string(raw))
+}

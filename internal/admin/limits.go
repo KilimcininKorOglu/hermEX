@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"encoding/json"
 	"math"
 	"net/http"
 	"strconv"
@@ -87,6 +88,7 @@ func (s *Server) addLimitSettings(data map[string]any, failed readFailures) {
 	s.fillLoginLockout(data, failed)
 	s.fillPasswordPolicy(data, failed)
 	s.fillFetchPolicy(data, failed)
+	s.fillMigrationSettings(data, failed)
 }
 
 // fillPasswordPolicy sets the minimum password length on a page-data map: the
@@ -472,4 +474,113 @@ func (s *Server) handleUISaveFetchPolicy(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	s.render(w, r, "fetchpolicy-panel", s.limitsPageData(r, okNotice("limits.fetchSaved")))
+}
+
+type migrationSettingsDTO struct {
+	MaxUploadBytes    int64 `json:"max_upload_bytes"`
+	MaxConcurrentJobs int   `json:"max_concurrent_jobs"`
+	IMAPBatchSize     int   `json:"imap_batch_size"`
+}
+
+func defaultMigrationSettings() directory.MigrationSettings {
+	return directory.MigrationSettings{
+		MaxUploadBytes:    directory.DefaultMigrationMaxUploadBytes,
+		MaxConcurrentJobs: directory.DefaultMigrationMaxConcurrent,
+		IMAPBatchSize:     directory.DefaultMigrationIMAPBatchSize,
+	}
+}
+
+func (s *Server) effectiveMigrationSettings() directory.MigrationSettings {
+	st, found, err := s.dir.GetMigrationSettings()
+	if err != nil || !found {
+		return defaultMigrationSettings()
+	}
+	return st
+}
+
+func (s *Server) fillMigrationSettings(data map[string]any, failed readFailures) {
+	st, found, err := s.dir.GetMigrationSettings()
+	if !s.noteRead(failed, "migrationSettings", "what.migrationSettings", err) {
+		return
+	}
+	if !found {
+		st = defaultMigrationSettings()
+	}
+	data["MigrationMaxUploadMB"] = st.MaxUploadBytes >> 20
+	data["MigrationMaxConcurrent"] = st.MaxConcurrentJobs
+	data["MigrationIMAPBatchSize"] = st.IMAPBatchSize
+}
+
+func (s *Server) handleGetMigrationSettings(w http.ResponseWriter, _ *http.Request) {
+	st, found, err := s.dir.GetMigrationSettings()
+	if err != nil {
+		s.fail(w, "could not read migration settings", err, http.StatusInternalServerError)
+		return
+	}
+	if !found {
+		st = defaultMigrationSettings()
+	}
+	writeJSON(w, migrationSettingsDTO{
+		MaxUploadBytes:    st.MaxUploadBytes,
+		MaxConcurrentJobs: st.MaxConcurrentJobs,
+		IMAPBatchSize:     st.IMAPBatchSize,
+	})
+}
+
+func (s *Server) handleSetMigrationSettings(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		MaxUploadBytes    *int64 `json:"max_upload_bytes"`
+		MaxConcurrentJobs *int   `json:"max_concurrent_jobs"`
+		IMAPBatchSize     *int   `json:"imap_batch_size"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+	cur := s.effectiveMigrationSettings()
+	next := directory.MigrationSettings{
+		MaxUploadBytes:    orKeep(in.MaxUploadBytes, cur.MaxUploadBytes),
+		MaxConcurrentJobs: orKeep(in.MaxConcurrentJobs, cur.MaxConcurrentJobs),
+		IMAPBatchSize:     orKeep(in.IMAPBatchSize, cur.IMAPBatchSize),
+	}
+	if err := directory.ValidMigrationSettings(next); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := s.dir.SetMigrationSettings(next); err != nil {
+		s.fail(w, "could not save migration settings", err, http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, migrationSettingsDTO{
+		MaxUploadBytes:    next.MaxUploadBytes,
+		MaxConcurrentJobs: next.MaxConcurrentJobs,
+		IMAPBatchSize:     next.IMAPBatchSize,
+	})
+}
+
+func (s *Server) handleUISaveMigrationSettings(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.uiAuthorized(w, r); !ok {
+		return
+	}
+	mb := formInt(r, "max_upload_mb")
+	conc := formInt(r, "max_concurrent_jobs")
+	batch := formInt(r, "imap_batch_size")
+	if mb < 1 || !fitsInBytes(int64(mb), 20) {
+		s.render(w, r, "migration-settings-panel", s.limitsPageData(r, errorNotice("limits.migrationInvalid")))
+		return
+	}
+	next := directory.MigrationSettings{
+		MaxUploadBytes:    megabytes(mb),
+		MaxConcurrentJobs: conc,
+		IMAPBatchSize:     batch,
+	}
+	if err := directory.ValidMigrationSettings(next); err != nil {
+		s.render(w, r, "migration-settings-panel", s.limitsPageData(r, errorNotice("limits.migrationInvalid")))
+		return
+	}
+	if err := s.dir.SetMigrationSettings(next); err != nil {
+		s.render(w, r, "migration-settings-panel", s.limitsPageData(r, s.failNotice("limits.migrationFailed", err)))
+		return
+	}
+	s.render(w, r, "migration-settings-panel", s.limitsPageData(r, okNotice("limits.migrationSaved")))
 }

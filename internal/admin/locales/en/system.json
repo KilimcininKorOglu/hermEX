@@ -291,7 +291,16 @@
     "sizeFailed": "Could not save the size limits.",
     "sizeSaved": "Size limits saved. Each protocol applies its own within a minute, no restart.",
     "fetchFailed": "Could not save the fetch policy.",
-    "fetchSaved": "Fetch policy saved. The fetch worker applies it within a minute, no restart."
+    "fetchSaved": "Fetch policy saved. The fetch worker applies it within a minute, no restart.",
+    "migrationTitle": "Migration and bulk operations",
+    "migrationDesc": "Upload limit for MBOX/PST/CSV imports and concurrency limits for background IMAP migrations.",
+    "migrationHint": "Sets the maximum archive upload size enforced across Admin and Webmail (1 MB to 4096 MB), maximum concurrent IMAP sync workers (1 to 16), and IMAP fetch batch size (1 to 500).",
+    "migrationMaxUploadMB": "Maximum archive upload (MB)",
+    "migrationMaxConcurrent": "Concurrent IMAP jobs",
+    "migrationIMAPBatch": "IMAP fetch batch size",
+    "migrationInvalid": "Invalid migration limits: upload must be 1 to 4096 MB, concurrency 1 to 16, batch 1 to 500.",
+    "migrationFailed": "Could not save migration settings.",
+    "migrationSaved": "Migration settings saved. Workers and upload endpoints apply them immediately."
   },
   "tls": {
     "title": "TLS certificates",

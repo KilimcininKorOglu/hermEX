@@ -31,6 +31,7 @@ import (
 	"hermex/internal/ldapsync"
 	"hermex/internal/lifecycle"
 	"hermex/internal/logging"
+	"hermex/internal/migrateops"
 	"hermex/internal/mta"
 	"hermex/internal/objectstore"
 	"hermex/internal/relay"
@@ -571,6 +572,7 @@ func runServe(c *cmdContext) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go srv.RunTaskWorker(ctx, 5*time.Second) // drains the async admin task queue
+	startMigrationWorker(ctx, dir, srv, logger)
 	if logReader != nil {
 		// Enforce the operator's log-retention window by pruning the store.
 		go runLogRetention(ctx, dir, logReader, cfg.LogRetentionDays)
@@ -595,6 +597,19 @@ func runServe(c *cmdContext) {
 	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, cleanups...); err != nil {
 		log.Fatalf("hermex-admin: %v", err)
 	}
+}
+
+// startMigrationWorker resets any stale running jobs after restart and launches
+// the background IMAP migration worker loop.
+func startMigrationWorker(ctx context.Context, dir *directory.SQLDirectory, srv *admin.Server, logger *logging.Logger) {
+	if resetN, rErr := dir.ResetStaleRunningMigrations(); rErr != nil {
+		logger.Warn(logging.Admin, "migration.reset_stale", logging.Fields{"err": rErr.Error()})
+	} else if resetN > 0 {
+		logger.Info(logging.Admin, "migration.reset_stale", logging.Fields{"count": resetN})
+	}
+	migMgr := migrateops.NewManager(dir)
+	srv.SetMigrationWorker(migMgr)
+	go migMgr.Run(ctx)
 }
 
 // pinger is the directory-connection probe the health endpoint reports. It is an
