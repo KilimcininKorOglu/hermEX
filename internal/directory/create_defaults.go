@@ -33,6 +33,8 @@ type UserCreateDefaults struct {
 	Web       *bool   `json:"web,omitempty"`
 	EAS       *bool   `json:"eas,omitempty"`
 	DAV       *bool   `json:"dav,omitempty"`
+	Sieve     *bool   `json:"sieve,omitempty"`
+	JMAP      *bool   `json:"jmap,omitempty"`
 	StorageKB *int64  `json:"storageQuota,omitempty"`
 	ReceiveKB *int64  `json:"receiveQuota,omitempty"`
 	SendKB    *int64  `json:"sendQuota,omitempty"`
@@ -56,6 +58,8 @@ type ResolvedUserDefaults struct {
 	Web       bool
 	EAS       bool
 	DAV       bool
+	Sieve     bool
+	JMAP      bool
 	StorageKB int64
 	ReceiveKB int64
 	SendKB    int64
@@ -63,10 +67,10 @@ type ResolvedUserDefaults struct {
 
 // builtinUserDefaults is the baseline an empty defaults configuration resolves to,
 // it mirrors what CreateUser provisions when no defaults are stored (POP3/IMAP,
-// SMTP, and the DETAIL1-opt-out services web/EAS/DAV on; password change off; no
+// SMTP, and the DETAIL1-opt-out services web/EAS/DAV/Sieve/JMAP on; password change off; no
 // language; unlimited quotas), so pre-fill matches an unconfigured create.
 func builtinUserDefaults() ResolvedUserDefaults {
-	return ResolvedUserDefaults{POP3IMAP: true, SMTP: true, Web: true, EAS: true, DAV: true}
+	return ResolvedUserDefaults{POP3IMAP: true, SMTP: true, Web: true, EAS: true, DAV: true, Sieve: true, JMAP: true}
 }
 
 // GetCreateDefaults returns the stored defaults for a scope (0 = system-wide, a
@@ -144,6 +148,8 @@ func overlayUserDefaults(res *ResolvedUserDefaults, u UserCreateDefaults) {
 	overlay(&res.Web, u.Web)
 	overlay(&res.EAS, u.EAS)
 	overlay(&res.DAV, u.DAV)
+	overlay(&res.Sieve, u.Sieve)
+	overlay(&res.JMAP, u.JMAP)
 	overlay(&res.StorageKB, u.StorageKB)
 	overlay(&res.ReceiveKB, u.ReceiveKB)
 	overlay(&res.SendKB, u.SendKB)

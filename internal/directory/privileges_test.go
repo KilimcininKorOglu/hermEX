@@ -20,27 +20,27 @@ func TestPrivilegesFromBits(t *testing.T) {
 		{
 			name: "legacy row (no bits): plain services off, detail services on",
 			bits: 0,
-			want: ServicePrivileges{Web: true, EAS: true, DAV: true},
+			want: ServicePrivileges{Web: true, EAS: true, DAV: true, Sieve: true, JMAP: true},
 		},
 		{
 			name: "plain bits set",
 			bits: privIMAPPOP3 | privSMTP | privChgPasswd,
-			want: ServicePrivileges{POP3IMAP: true, SMTP: true, ChgPasswd: true, Web: true, EAS: true, DAV: true},
+			want: ServicePrivileges{POP3IMAP: true, SMTP: true, ChgPasswd: true, Web: true, EAS: true, DAV: true, Sieve: true, JMAP: true},
 		},
 		{
 			name: "detail1 set, all detail bits set: all detail services granted",
-			bits: privDetail1 | privWeb | privEAS | privDAV,
-			want: ServicePrivileges{Web: true, EAS: true, DAV: true},
+			bits: privDetail1 | privWeb | privEAS | privDAV | privSieve | privJMAP,
+			want: ServicePrivileges{Web: true, EAS: true, DAV: true, Sieve: true, JMAP: true},
 		},
 		{
 			name: "detail1 set, web bit cleared: only web revoked",
-			bits: privDetail1 | privEAS | privDAV,
-			want: ServicePrivileges{Web: false, EAS: true, DAV: true},
+			bits: privDetail1 | privEAS | privDAV | privSieve | privJMAP,
+			want: ServicePrivileges{Web: false, EAS: true, DAV: true, Sieve: true, JMAP: true},
 		},
 		{
 			name: "detail1 set, all detail bits clear: all detail services revoked",
 			bits: privDetail1,
-			want: ServicePrivileges{Web: false, EAS: false, DAV: false},
+			want: ServicePrivileges{Web: false, EAS: false, DAV: false, Sieve: false, JMAP: false},
 		},
 	}
 	for _, c := range cases {
@@ -59,10 +59,10 @@ func TestPrivilegesFromBits(t *testing.T) {
 func TestPrivilegeBitsRoundTrip(t *testing.T) {
 	cases := []UserUpdate{
 		{}, // every service off
-		{POP3IMAP: true, SMTP: true, ChgPasswd: true, Web: true, EAS: true, DAV: true}, // every service on
-		{POP3IMAP: true, Web: true},        // a plain+detail mix
-		{SMTP: true, EAS: true},            // a different mix
-		{Web: true, EAS: false, DAV: true}, // one detail service revoked
+		{POP3IMAP: true, SMTP: true, ChgPasswd: true, Web: true, EAS: true, DAV: true, Sieve: true, JMAP: true}, // every service on
+		{POP3IMAP: true, Web: true, Sieve: true},        // a plain+detail mix
+		{SMTP: true, EAS: true, JMAP: true},             // a different mix
+		{Web: true, EAS: false, DAV: true, Sieve: true}, // one detail service revoked
 	}
 	for _, u := range cases {
 		got := privilegesFromBits(uint32(privilegeBitsFor(u)))
@@ -73,6 +73,8 @@ func TestPrivilegeBitsRoundTrip(t *testing.T) {
 			Web:       u.Web,
 			EAS:       u.EAS,
 			DAV:       u.DAV,
+			Sieve:     u.Sieve,
+			JMAP:      u.JMAP,
 		}
 		if got != want {
 			t.Errorf("round-trip of %+v = %+v, want %+v", u, got, want)

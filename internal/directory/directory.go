@@ -67,6 +67,8 @@ type ServicePrivileges struct {
 	Web       bool
 	EAS       bool
 	DAV       bool
+	Sieve     bool
+	JMAP      bool
 }
 
 // PasswordSetter is the optional directory capability of replacing a user's
@@ -510,5 +512,5 @@ func (a StaticAccounts) Privileges(user string) (ServicePrivileges, bool) {
 	if _, ok := a[strings.ToLower(user)]; !ok {
 		return ServicePrivileges{}, false
 	}
-	return ServicePrivileges{POP3IMAP: true, SMTP: true, ChgPasswd: true, Web: true, EAS: true, DAV: true}, true
+	return ServicePrivileges{POP3IMAP: true, SMTP: true, ChgPasswd: true, Web: true, EAS: true, DAV: true, Sieve: true, JMAP: true}, true
 }

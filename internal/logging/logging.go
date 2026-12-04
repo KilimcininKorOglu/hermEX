@@ -68,6 +68,8 @@ const (
 	RPC        Subsystem = "rpc"
 	DAV        Subsystem = "dav"
 	ActiveSync Subsystem = "activesync"
+	Sieve      Subsystem = "sieve"
+	JMAP       Subsystem = "jmap"
 	NSPI       Subsystem = "nspi"
 	ROP        Subsystem = "rop"
 	ICS        Subsystem = "ics"

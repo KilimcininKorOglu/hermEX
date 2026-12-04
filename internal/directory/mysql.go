@@ -36,6 +36,8 @@ const (
 	privWeb       = 1 << 9
 	privEAS       = 1 << 10
 	privDAV       = 1 << 11
+	privSieve     = 1 << 12
+	privJMAP      = 1 << 13
 )
 
 // SQLDirectory is a MariaDB/MySQL-backed account directory (the internal spec):
@@ -816,6 +818,7 @@ type DomainDetail struct {
 	VirtualUsers   int64
 	PlusAddressing bool
 	MTASTSEnabled  bool
+	SieveRuleMode  string
 }
 
 // DomainUpdate carries the editable fields of a domain. Status is domain_status
@@ -830,6 +833,7 @@ type DomainUpdate struct {
 	Tel            string
 	PlusAddressing bool
 	MTASTSEnabled  bool
+	SieveRuleMode  string
 }
 
 // GetDomain returns a domain's full record plus its active/inactive/virtual user
@@ -847,14 +851,14 @@ SELECT d.id, d.domainname, d.org_id, d.domain_status, d.homedir,
        COALESCE(SUM(CASE WHEN (u.address_status & 15) = 0 AND u.maildir <> '' THEN 1 ELSE 0 END), 0),
        COALESCE(SUM(CASE WHEN (u.address_status & 15) NOT IN (0, 4) AND u.maildir <> '' THEN 1 ELSE 0 END), 0),
        COALESCE(SUM(CASE WHEN (u.address_status & 15) = 4 OR u.maildir = '' THEN 1 ELSE 0 END), 0),
-       d.plus_addressing, d.mta_sts_enabled
+       d.plus_addressing, d.mta_sts_enabled, d.sieve_rule_mode
   FROM domains d LEFT JOIN users u ON u.domain_id = d.id
  WHERE d.id = ?
  GROUP BY d.id`, id).Scan(
 		&dd.ID, &dd.Name, &dd.OrgID, &dd.Status, &dd.Homedir,
 		&dd.MaxUser, &dd.Title, &dd.Address, &dd.AdminName, &dd.Tel,
 		&dd.ActiveUsers, &dd.InactiveUsers, &dd.VirtualUsers,
-		&plusVal, &mtaSTSVal)
+		&plusVal, &mtaSTSVal, &dd.SieveRuleMode)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DomainDetail{}, false, nil
 	}
@@ -872,6 +876,9 @@ func validateDomainUpdate(u DomainUpdate) error {
 	}
 	if u.MaxUser < 0 || u.MaxUser > math.MaxUint32 {
 		return fmt.Errorf("directory: user limit %d is outside the column range", u.MaxUser)
+	}
+	if !ValidDomainSieveRuleMode(u.SieveRuleMode) {
+		return fmt.Errorf("directory: invalid domain sieve rule mode %q", u.SieveRuleMode)
 	}
 	return nil
 }
@@ -904,9 +911,9 @@ func (d *SQLDirectory) UpdateDomain(id int64, u DomainUpdate) (bool, error) {
 	plusVal := boolToInt(u.PlusAddressing)
 	mtaSTSVal := boolToInt(u.MTASTSEnabled)
 	res, execErr := d.db.Exec(
-		`UPDATE domains SET domain_status = ?, max_user = ?, title = ?, address = ?, admin_name = ?, tel = ?, plus_addressing = ?, mta_sts_enabled = ?
+		`UPDATE domains SET domain_status = ?, max_user = ?, title = ?, address = ?, admin_name = ?, tel = ?, plus_addressing = ?, mta_sts_enabled = ?, sieve_rule_mode = ?
 		  WHERE id = ?`,
-		u.Status, u.MaxUser, u.Title, u.Address, u.AdminName, u.Tel, plusVal, mtaSTSVal, id)
+		u.Status, u.MaxUser, u.Title, u.Address, u.AdminName, u.Tel, plusVal, mtaSTSVal, strings.TrimSpace(u.SieveRuleMode), id)
 	if execErr != nil {
 		return false, execErr
 	}
@@ -1136,6 +1143,8 @@ type UserDetail struct {
 	Web         bool
 	EAS         bool
 	DAV         bool
+	Sieve       bool
+	JMAP        bool
 	LDAP        bool
 	// MustChangePassword is set by an admin password reset; the user must change
 	// their password on next login until they clear it by changing it themselves.
@@ -1164,7 +1173,7 @@ func (d *SQLDirectory) GetUser(username string) (UserDetail, bool, error) {
 	u.Status = addrStatus & 0x0F
 	sp := privilegesFromBits(priv)
 	u.POP3IMAP, u.SMTP, u.ChgPasswd = sp.POP3IMAP, sp.SMTP, sp.ChgPasswd
-	u.Web, u.EAS, u.DAV = sp.Web, sp.EAS, sp.DAV
+	u.Web, u.EAS, u.DAV, u.Sieve, u.JMAP = sp.Web, sp.EAS, sp.DAV, sp.Sieve, sp.JMAP
 	u.LDAP = externid != nil
 	u.MustChangePassword = mustChange != 0
 	return u, true, nil
@@ -1206,6 +1215,8 @@ func privilegesFromBits(priv uint32) ServicePrivileges {
 		Web:       priv&(privWeb|privDetail1) != privDetail1,
 		EAS:       priv&(privEAS|privDetail1) != privDetail1,
 		DAV:       priv&(privDAV|privDetail1) != privDetail1,
+		Sieve:     priv&(privSieve|privDetail1) != privDetail1,
+		JMAP:      priv&(privJMAP|privDetail1) != privDetail1,
 	}
 }
 
@@ -1227,6 +1238,8 @@ func (d *SQLDirectory) Privileges(user string) (ServicePrivileges, bool) {
 		Web:       u.Web,
 		EAS:       u.EAS,
 		DAV:       u.DAV,
+		Sieve:     u.Sieve,
+		JMAP:      u.JMAP,
 	}, true
 }
 
@@ -1245,6 +1258,8 @@ type UserUpdate struct {
 	Web         bool
 	EAS         bool
 	DAV         bool
+	Sieve       bool
+	JMAP        bool
 }
 
 // UpdateUser writes the editable subset of a user's record, reporting whether the
@@ -1299,12 +1314,12 @@ func validUserKind(status, displayType int) error {
 // managedPrivileges is the set of privilege_bits the admin update owns; UpdateUser
 // clears exactly these before writing the new value, preserving the reference's
 // other bits (Chat/Video/Files/Archive/PubAddr) untouched.
-const managedPrivileges = privIMAPPOP3 | privSMTP | privChgPasswd | privDetail1 | privWeb | privEAS | privDAV
+const managedPrivileges = privIMAPPOP3 | privSMTP | privChgPasswd | privDetail1 | privWeb | privEAS | privDAV | privSieve | privJMAP
 
 // privilegeBitsFor builds the managed privilege_bits for an update: POP3/IMAP,
-// SMTP and CHGPASSWD as plain bits, and WEB/EAS/DAV under DETAIL1 (always set so
-// the explicit service bits are honored). It is the inverse of privilegesFromBits
-// over the managed bits.
+// SMTP and CHGPASSWD as plain bits, and WEB/EAS/DAV/Sieve/JMAP under DETAIL1
+// (always set so the explicit service bits are honored). It is the inverse of
+// privilegesFromBits over the managed bits.
 func privilegeBitsFor(u UserUpdate) uint64 {
 	var priv uint64
 	if u.POP3IMAP {
@@ -1325,6 +1340,12 @@ func privilegeBitsFor(u UserUpdate) uint64 {
 	}
 	if u.DAV {
 		priv |= privDAV
+	}
+	if u.Sieve {
+		priv |= privSieve
+	}
+	if u.JMAP {
+		priv |= privJMAP
 	}
 	return priv
 }
@@ -1379,6 +1400,7 @@ func (d *SQLDirectory) deleteUserRows(username string) (err error) {
 		// fetchmail.mailbox is likewise a plain string; removing the entries
 		// cascades their fetchmail_seen rows.
 		`DELETE FROM fetchmail WHERE mailbox = ?`,
+		`DELETE FROM jmap_push_subscriptions WHERE username = ?`,
 		// domains.catchall_user_id carries no FK, so clear it here; a domain left
 		// pointing at a deleted account would offer it in the panel.
 		`UPDATE domains SET catchall_user_id = NULL
