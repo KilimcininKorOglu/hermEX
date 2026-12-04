@@ -110,6 +110,9 @@ const (
 
 	ecNotSearchFolder            uint32 = 0x00000461 // search criteria on a folder that is not a search folder
 	ecSearchFolderScopeViolation uint32 = 0x00000490 // a search scope outside the store, or holding the search folder
+	ecNullObject                 uint32 = 0x000004B9 // RopQueryRows / RopExpandRow before RopSetColumns ([MS-OXCTABL] 3.2.5.5)
+	ecNotExpanded                uint32 = 0x000004F7 // RopCollapseRow on an already collapsed category ([MS-OXCTABL] 3.2.5.18)
+	ecNotCollapsed               uint32 = 0x000004F8 // RopExpandRow on an already expanded category ([MS-OXCTABL] 3.2.5.17)
 	ecNotInitialized             uint32 = 0x80040605 // MAPI_E_NOT_INITIALIZED (a search folder without criteria)
 )
 

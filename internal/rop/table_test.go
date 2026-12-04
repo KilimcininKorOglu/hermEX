@@ -493,25 +493,20 @@ func TestSortTableSortsOnNonDisplayedProperty(t *testing.T) {
 	}
 }
 
-// TestSortTableRejectsCategorized confirms a categorized sort fails loud rather
-// than silently returning a flattened table, the same silent-error class the
-// non-categorized fix closes.
-func TestSortTableRejectsCategorized(t *testing.T) {
+// TestSortTableRejectsInvalidCategorized confirms invalid categorized sort arguments
+// fail loud with ecInvalidParam while valid categorized sorts succeed.
+func TestSortTableRejectsInvalidCategorized(t *testing.T) {
 	dir := provisionedDir(t)
 	seedInboxMessage(t, dir, "x")
 	sess := NewSession(dir, nil, "")
 	defer sess.Close()
 	tableH := openInboxContentsTable(t, sess)
 
-	resp := dispatchOn(sess, buildSortTable(0, 1, 0, []sortOrderEntry{{mapi.PrSubject, sortAscend}}), tableH)
-	p := ext.NewPull(resp, ext.FlagUTF16)
-	if id := mustU8(t, p, "RopId"); id != ropSortTable {
-		t.Fatalf("RopId = %#x", id)
-	}
-	mustU8(t, p, "hindex")
-	if ec := mustU32(t, p, "ec"); ec != ecNotSupported {
-		t.Errorf("categorized SortTable ec = %#x, want ecNotSupported (%#x)", ec, ecNotSupported)
-	}
+	resp := dispatchOn(sess, buildSortTable(0, 2, 0, []sortOrderEntry{{mapi.PrSubject, sortAscend}}), tableH)
+	wantEC(t, resp, ropSortTable, ecInvalidParam, "CategoryCount > SortOrderCount")
+
+	okResp := dispatchOn(sess, buildSortTable(0, 1, 0, []sortOrderEntry{{mapi.PrSubject, sortAscend}}), tableH)
+	wantEC(t, okResp, ropSortTable, ecSuccess, "valid categorized SortTable")
 }
 
 // buildRestrict builds a RopRestrict request carrying r (nil clears the filter,
@@ -1014,18 +1009,8 @@ func TestSeekRowBookmarkNotFound(t *testing.T) {
 	}
 }
 
-// buildSingleROP builds a minimal single-opcode ROP request for ROPs that have no
-// body (or whose body is not consumed when returning ecNotSupported).
-func buildSingleROP(ropID uint8, inIdx uint8) []byte {
-	b := ext.NewPush(ext.FlagUTF16)
-	b.Uint8(ropID)
-	b.Uint8(0)
-	b.Uint8(inIdx)
-	return b.Bytes()
-}
-
 // TestExpandCollapseUnsupported verifies expand/collapse ROPs return ecNotSupported
-// since uncategorized (flat) tables have no category state.
+// on an uncategorized (flat) table while consuming their request payloads cleanly.
 func TestExpandCollapseUnsupported(t *testing.T) {
 	dir := provisionedDir(t)
 	seedInboxMessage(t, dir, "m0")
@@ -1038,9 +1023,9 @@ func TestExpandCollapseUnsupported(t *testing.T) {
 		ropID uint8
 		req   []byte
 	}{
-		{"ExpandRow", ropExpandRow, buildSingleROP(ropExpandRow, 0)},
-		{"CollapseRow", ropCollapseRow, buildSingleROP(ropCollapseRow, 0)},
-		{"SetCollapseState", ropSetCollapseState, buildSingleROP(ropSetCollapseState, 0)},
+		{"ExpandRow", ropExpandRow, buildExpandRow(0, 0, 1)},
+		{"CollapseRow", ropCollapseRow, buildCollapseRow(0, 1)},
+		{"SetCollapseState", ropSetCollapseState, buildSetCollapseState(0, []byte{1, 2})},
 	} {
 		resp := dispatchOn(sess, tc.req, tableH)
 		p := ext.NewPull(resp, ext.FlagUTF16)

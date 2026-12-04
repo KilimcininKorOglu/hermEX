@@ -2,10 +2,12 @@ package rpchttp
 
 import (
 	"testing"
+	"time"
 
 	"hermex/internal/ext"
 	"hermex/internal/mapi"
 	"hermex/internal/ndr"
+	"hermex/internal/objectstore"
 	"hermex/internal/oxmapihttp"
 )
 
@@ -263,4 +265,145 @@ func TestRpcExt2RefusesHostileCallersAndStubs(t *testing.T) {
 	mustNoErr(t, err, "decode post-hostile open-folder")
 	_, rv := ropHeader(t, ext.NewPull(rops, ext.FlagUTF16))
 	wantEq(t, rv, uint32(ecSuccess), "post-hostile open-folder ReturnValue")
+}
+
+// buildCategorizedSortExec builds one batched ROP buffer that opens the Inbox
+// contents table, sets columns, applies a categorized SortTable, and queries rows.
+func buildCategorizedSortExec(folderH uint32) []byte {
+	rb := ext.NewPush(ext.FlagUTF16)
+	// RopGetContentsTable (slot 0 = folder, output slot 1 = table)
+	rb.Uint8(0x05)
+	rb.Uint8(0)
+	rb.Uint8(0)
+	rb.Uint8(1)
+	rb.Uint8(0) // TableFlags
+	// RopSetColumns on slot 1
+	rb.Uint8(0x12)
+	rb.Uint8(0)
+	rb.Uint8(1)
+	rb.Uint8(0) // SetColumnsFlags
+	mustNoErrPush(rb.PropTags([]mapi.PropTag{
+		mapi.PropTag(0x674D0014), // PidTagInstID
+		mapi.PropTag(0x0FF50003), // PidTagRowType
+		mapi.PrSenderName,
+	}))
+	// RopSortTable categorized on slot 1 (CategoryCount=1, ExpandedCount=0)
+	rb.Uint8(0x13)
+	rb.Uint8(0)
+	rb.Uint8(1)
+	rb.Uint8(0)  // SortTableFlags
+	rb.Uint16(1) // SortOrderCount
+	rb.Uint16(1) // CategoryCount
+	rb.Uint16(0) // ExpandedCount
+	rb.Uint16(uint16(mapi.PrSenderName.Type()))
+	rb.Uint16(mapi.PrSenderName.ID())
+	rb.Uint8(0) // Ascending
+	// RopQueryRows on slot 1
+	rb.Uint8(0x15)
+	rb.Uint8(0)
+	rb.Uint8(1)
+	rb.Uint8(0)  // QueryRowsFlags
+	rb.Uint8(1)  // ForwardRead
+	rb.Uint16(8) // RowCount
+	return oxmapihttp.EncodeExecute(rb.Bytes(), []uint32{folderH, 0xFFFFFFFF})
+}
+
+func mustNoErrPush(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
+
+func seedRPCCatInbox(t *testing.T, dir string) {
+	t.Helper()
+	st, err := objectstore.Open(dir)
+	mustNoErr(t, err, "open store")
+	defer func() {
+		if cerr := st.Close(); cerr != nil {
+			t.Errorf("close store: %v", cerr)
+		}
+	}()
+	for _, sender := range []string{"Beta", "Alpha"} {
+		raw := []byte("From: " + sender + "\r\nTo: alice@hermex.test\r\nSubject: Hi\r\n\r\nbody\r\n")
+		info, aerr := st.AppendMessage(int64(mapi.PrivateFIDInbox), raw, time.Now(), 0)
+		mustNoErr(t, aerr, "append")
+		mustNoErr(t, st.ModifyMessageProperties(info.ID, mapi.PropertyValues{
+			{Tag: mapi.PrSenderName, Value: sender},
+		}), "modify props")
+	}
+}
+
+func runRPCExec(t *testing.T, ems *EMSMDB, cxh ContextHandle, reqBuf []byte, label string) ([]byte, []uint32) {
+	t.Helper()
+	resp, fault := ems.Handle(&Session{User: "alice@hermex.test"}, opEcDoRpcExt2, buildRpcExt2Stub(cxh, reqBuf))
+	wantEq(t, fault, uint32(0), label+" fault")
+	echoCxh, pout, result := parseRpcExt2Out(t, resp)
+	wantEq(t, echoCxh.GUID, cxh.GUID, label+" cxh")
+	wantEq(t, result, uint32(ecSuccess), label+" rpc result")
+	rops, handles, err := oxmapihttp.DecodeExecute(pout)
+	mustNoErr(t, err, label+" decode")
+	return rops, handles
+}
+
+func expectScalarU32(t *testing.T, val uint32, err error, what string) uint32 {
+	t.Helper()
+	mustNoErr(t, err, what)
+	return val
+}
+
+func expectScalarU8(t *testing.T, val uint8, err error, what string) uint8 {
+	t.Helper()
+	mustNoErr(t, err, what)
+	return val
+}
+
+// TestRpcExt2CategorizedSortTable confirms RPC/HTTP shares categorized SortTable
+// semantics with direct ROP dispatch via the unified Session.Dispatch path.
+func TestRpcExt2CategorizedSortTable(t *testing.T) {
+	dir := provisionedDir(t)
+	seedRPCCatInbox(t, dir)
+	ems := NewEMSMDB(nil)
+	cxh := connectAt(t, ems, "alice@hermex.test", dir)
+
+	logonRops, h1 := runRPCExec(t, ems, cxh, logonExecuteBuffer(), "logon")
+	lid, lrv := ropHeader(t, ext.NewPull(logonRops, ext.FlagUTF16))
+	wantEq(t, lid, uint8(0xFE), "logon op")
+	wantEq(t, lrv, uint32(ecSuccess), "logon ec")
+
+	openRops, h2 := runRPCExec(t, ems, cxh, openFolderExecuteBuffer(h1[0]), "openFolder")
+	oid, orv := ropHeader(t, ext.NewPull(openRops, ext.FlagUTF16))
+	wantEq(t, oid, uint8(0x02), "openFolder op")
+	wantEq(t, orv, uint32(ecSuccess), "openFolder ec")
+
+	catRops, catHandles := runRPCExec(t, ems, cxh, buildCategorizedSortExec(h2[1]), "catSort")
+	if len(catHandles) < 2 {
+		t.Fatalf("handles = %v, want table handle", catHandles)
+	}
+	cp := ext.NewPull(catRops, ext.FlagUTF16)
+	idGCT, ecGCT := ropHeader(t, cp)
+	wantEq(t, idGCT, uint8(0x05), "GetContentsTable op")
+	wantEq(t, ecGCT, uint32(ecSuccess), "GetContentsTable ec")
+	gctRows, gctErr := cp.Uint32()
+	wantEq(t, expectScalarU32(t, gctRows, gctErr, "GetContentsTable RowCount"), uint32(2), "inbox row count")
+
+	idSC, ecSC := ropHeader(t, cp)
+	wantEq(t, idSC, uint8(0x12), "SetColumns op")
+	wantEq(t, ecSC, uint32(ecSuccess), "SetColumns ec")
+	scStat, scErr := cp.Uint8()
+	wantEq(t, expectScalarU8(t, scStat, scErr, "SetColumns status"), uint8(0), "SetColumns status")
+
+	idST, ecST := ropHeader(t, cp)
+	wantEq(t, idST, uint8(0x13), "SortTable op")
+	wantEq(t, ecST, uint32(ecSuccess), "SortTable ec")
+	stStat, stErr := cp.Uint8()
+	wantEq(t, expectScalarU8(t, stStat, stErr, "SortTable status"), uint8(0), "SortTable status")
+
+	idQR, ecQR := ropHeader(t, cp)
+	wantEq(t, idQR, uint8(0x15), "QueryRows op")
+	wantEq(t, ecQR, uint32(ecSuccess), "QueryRows ec")
+	seekPos, seekErr := cp.Uint8()
+	wantEq(t, expectScalarU8(t, seekPos, seekErr, "QueryRows SeekPos"), uint8(2), "QueryRows END")
+	rc, err := cp.Uint16()
+	mustNoErr(t, err, "QueryRows RowCount")
+	wantEq(t, rc, uint16(2), "collapsed category header count")
 }

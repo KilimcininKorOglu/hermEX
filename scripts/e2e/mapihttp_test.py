@@ -591,6 +591,213 @@ def test_mapihttp_nspi_mod_link_att(cfg: MAPIConfig, alice_mid: int) -> None:
         mapi_req(cfg.opener, cfg.base_url, "/mapi/nspi", "POST", cfg.user, cfg.password, "Unbind", struct.pack("<II", 0, 0))
 
 
+def mapi_make_eid(replid: int, counter: int) -> int:
+    raw = struct.pack("<H", replid) + counter.to_bytes(6, "big")
+    return int.from_bytes(raw, "little")
+
+
+def mapi_exec(cfg: MAPIConfig, rop_ops: bytes, handles: list[int]) -> tuple[bytes, list[int]]:
+    rop_size = 2 + len(rop_ops)
+    inner = struct.pack("<H", rop_size) + rop_ops + struct.pack(f"<{len(handles)}I", *handles)
+    rpc_hdr = struct.pack("<HHHH", 0, 0x0004, len(inner), len(inner))
+    rb = rpc_hdr + inner
+    exec_body = struct.pack("<II", 0, len(rb)) + rb + struct.pack("<I", 0x8000)
+    mbox_path = "/mapi/emsmdb"
+    st, hdrs, resp_body = mapi_req(cfg.opener, cfg.base_url, mbox_path, "POST", cfg.user, cfg.password, "Execute", exec_body)
+    _, sep, payload = resp_body.partition(b"\r\n\r\n")
+    if st != 200 or hdrs.get("x-responsecode") != "0" or not sep or len(payload) < 20:
+        raise RuntimeError(f"MAPI Execute failed: status={st} rc={hdrs.get('x-responsecode')} len={len(payload)}")
+    status_code, err_code, _, out_size = struct.unpack_from("<IIII", payload, 0)
+    if status_code != 0 or err_code != 0 or out_size < 10:
+        raise RuntimeError(f"MAPI Execute payload error: sc={status_code} ec={err_code} out_size={out_size}")
+    out_buf = payload[16 : 16 + out_size]
+    _, _, hdr_size, _ = struct.unpack_from("<HHHH", out_buf, 0)
+    buf_payload = out_buf[8 : 8 + hdr_size]
+    resp_rop_size = struct.unpack_from("<H", buf_payload, 0)[0]
+    resp_rops = buf_payload[2:resp_rop_size]
+    tail = buf_payload[resp_rop_size:]
+    out_handles = list(struct.unpack_from(f"<{len(tail) // 4}I", tail, 0))
+    return resp_rops, out_handles
+
+
+def encode_unicode(text: str) -> bytes:
+    return text.encode("utf-16-le") + b"\x00\x00"
+
+
+def decode_prop_val(buf: bytes, off: int, ptype: int) -> tuple[object, int]:
+    if ptype == 0x0003:
+        return struct.unpack_from("<i", buf, off)[0], off + 4
+    if ptype == 0x0014:
+        return struct.unpack_from("<q", buf, off)[0], off + 8
+    if ptype == 0x0040:
+        return struct.unpack_from("<Q", buf, off)[0], off + 8
+    if ptype == 0x001F:
+        end = off
+        while end + 1 < len(buf) and not (buf[end] == 0 and buf[end + 1] == 0):
+            end += 2
+        return buf[off:end].decode("utf-16-le"), end + 2
+    raise ValueError(f"unsupported E2E prop type {ptype:#x}")
+
+
+def decode_prop_rows(buf: bytes, off: int, count: int, cols: list[int]) -> tuple[list[dict[int, object]], int]:
+    rows: list[dict[int, object]] = []
+    for _ in range(count):
+        row_flag = buf[off]
+        off += 1
+        row: dict[int, object] = {}
+        for col in cols:
+            ptype = col & 0xFFFF
+            if row_flag != 0:
+                avail = buf[off]
+                off += 1
+                if avail == 0x01:
+                    continue
+                if avail != 0x00:
+                    off += 4
+                    continue
+            val, off = decode_prop_val(buf, off, ptype)
+            row[col] = val
+        rows.append(row)
+    return rows, off
+
+
+def build_cat_test_msg_batch(sender: str, subject: str, delivery_ft: int) -> bytes:
+    inbox_eid = mapi_make_eid(1, 0x0D)
+    ops = bytearray()
+    ops += struct.pack("<BBBBHQB", 0x06, 0, 0, 1, 1252, inbox_eid, 0)
+    pvs = bytearray(struct.pack("<H", 3))
+    pvs += struct.pack("<I", 0x0C1A001F) + encode_unicode(sender)
+    pvs += struct.pack("<I", 0x0037001F) + encode_unicode(subject)
+    pvs += struct.pack("<IQ", 0x0E060040, delivery_ft)
+    ops += struct.pack("<BBBH", 0x0A, 0, 1, len(pvs)) + pvs
+    ops += struct.pack("<BBBBB", 0x0C, 0, 1, 1, 0x02)
+    return bytes(ops)
+
+
+def parse_created_mid(resp_rops: bytes) -> int:
+    ec_create = struct.unpack_from("<I", resp_rops, 2)[0]
+    ec_set = struct.unpack_from("<I", resp_rops, 9)[0]
+    ec_save = struct.unpack_from("<I", resp_rops, 17)[0]
+    if ec_create != 0 or ec_set != 0 or ec_save != 0:
+        raise RuntimeError(f"seed message ROPs failed: create={ec_create:#x} set={ec_set:#x} save={ec_save:#x}")
+    return struct.unpack_from("<Q", resp_rops, 22)[0]
+
+
+def test_mapihttp_categorized_sort_table(cfg: MAPIConfig) -> None:
+    mbox_path = "/mapi/emsmdb"
+    user_dn = f"/o=hermEX/ou=Exchange Administrative Group/cn=Recipients/cn={cfg.user.split('@')[0]}\x00".encode("ascii")
+    connect_body = user_dn + struct.pack("<IIII", 0, 1252, 1033, 1033) + struct.pack("<I", 0)
+    st, hdrs, _ = mapi_req(cfg.opener, cfg.base_url, mbox_path, "POST", cfg.user, cfg.password, "Connect", connect_body)
+    if st != 200 or hdrs.get("x-responsecode") != "0":
+        record("MAPIHTTP_CatSort_Connect", False, f"status={st} rc={hdrs.get('x-responsecode')}")
+        return
+
+    tag = f"CatSortE2E-{uuid.uuid4().hex[:8]}"
+    created_mids: list[int] = []
+    inbox_h = 0xFFFFFFFF
+    logon_h = 0xFFFFFFFF
+    table_h = 0xFFFFFFFF
+    try:
+        rops_init = bytearray(struct.pack("<BBBBIIH", 0xFE, 0, 0, 0x01, 0, 0, 0))
+        rops_init += struct.pack("<BBBBQB", 0x02, 0, 0, 1, mapi_make_eid(1, 0x0D), 0)
+        r_init, h_init = mapi_exec(cfg, bytes(rops_init), [0xFFFFFFFF, 0xFFFFFFFF])
+        ec_logon = struct.unpack_from("<I", r_init, 2)[0]
+        if ec_logon != 0:
+            record("MAPIHTTP_CatSort_Logon", False, f"ec={ec_logon:#x}")
+            return
+        logon_h, inbox_h = h_init[0], h_init[1]
+
+        base_ft = 133800000000000000
+        seed_specs = [
+            (f"{tag}-Alpha", f"{tag} OldAlpha", base_ft + 10000000),
+            (f"{tag}-Beta", f"{tag} NewBeta", base_ft + 50000000),
+            (f"{tag}-Alpha", f"{tag} MidAlpha", base_ft + 30000000),
+        ]
+        for sender, subj, ft in seed_specs:
+            r_seed, h_seed = mapi_exec(cfg, build_cat_test_msg_batch(sender, subj, ft), [inbox_h, 0xFFFFFFFF])
+            created_mids.append(parse_created_mid(r_seed))
+            if h_seed[1] != 0xFFFFFFFF:
+                mapi_exec(cfg, struct.pack("<BBB", 0x01, 0, 0), [h_seed[1]])
+
+        cols = [0x674D0014, 0x0FF50003, 0x36020003, 0x0C1A001F, 0x0E060040, 0x0037001F]
+        res_bytes = struct.pack("<BII", 3, 0x00010001, 0x0037001F) + struct.pack("<I", 0x0037001F) + encode_unicode(tag)
+        ops = bytearray()
+        ops += struct.pack("<BBBBB", 0x05, 0, 0, 1, 0)
+        ops += struct.pack("<BBBBH", 0x14, 0, 1, 0, len(res_bytes)) + res_bytes
+        ops += struct.pack("<BBBBH", 0x12, 0, 1, 0, len(cols)) + struct.pack(f"<{len(cols)}I", *cols)
+        ops += struct.pack("<BBBBHHH", 0x13, 0, 1, 0, 3, 1, 0)
+        ops += struct.pack("<HHB", 0x001F, 0x0C1A, 0x01)
+        ops += struct.pack("<HHB", 0x0040, 0x0E06, 0x04)
+        ops += struct.pack("<HHB", 0x001F, 0x0037, 0x00)
+        ops += struct.pack("<BBBBH", 0x15, 0, 1, 0, 1, 10)
+
+        r_cat, h_cat = mapi_exec(cfg, bytes(ops), [inbox_h, 0xFFFFFFFF])
+        table_h = h_cat[1]
+        ec_gct = struct.unpack_from("<I", r_cat, 2)[0]
+        ec_res = struct.unpack_from("<I", r_cat, 12)[0]
+        ec_sc = struct.unpack_from("<I", r_cat, 19)[0]
+        ec_sort = struct.unpack_from("<I", r_cat, 26)[0]
+        ec_qr = struct.unpack_from("<I", r_cat, 33)[0]
+        qr_count = struct.unpack_from("<H", r_cat, 38)[0]
+        hdr_rows, _ = decode_prop_rows(r_cat, 40, qr_count, cols)
+        ok_headers = (
+            ec_gct == 0 and ec_res == 0 and ec_sc == 0 and ec_sort == 0 and ec_qr == 0
+            and len(hdr_rows) == 2
+            and hdr_rows[0].get(0x0C1A001F) == f"{tag}-Beta"
+            and hdr_rows[0].get(0x0FF50003) == 4
+            and hdr_rows[0].get(0x36020003) == 1
+            and hdr_rows[1].get(0x0C1A001F) == f"{tag}-Alpha"
+            and hdr_rows[1].get(0x0E060040) == base_ft + 30000000
+            and hdr_rows[1].get(0x36020003) == 2
+        )
+        record("MAPIHTTP_CatSort_MaxCategory_QueryRows", ok_headers, f"sort_ec={ec_sort:#x} rows={len(hdr_rows)}")
+        if not ok_headers:
+            return
+
+        alpha_cat_id = hdr_rows[1][0x674D0014] & 0xFFFFFFFFFFFFFFFF  # type: ignore[operator]
+        ops_exp = bytearray(struct.pack("<BBBHQ", 0x59, 0, 0, 10, alpha_cat_id))
+        ops_exp += struct.pack("<BBBQI", 0x6B, 0, 0, alpha_cat_id, 0)
+        ops_exp += struct.pack("<BBBQ", 0x5A, 0, 0, alpha_cat_id)
+        r_exp, _ = mapi_exec(cfg, bytes(ops_exp), [table_h])
+        ec_exp, exp_total, ret_cnt = struct.unpack_from("<IIH", r_exp, 2)
+        exp_rows, off_after_exp = decode_prop_rows(r_exp, 12, ret_cnt, cols)
+        ec_gcs, cs_size = struct.unpack_from("<IH", r_exp, off_after_exp + 2)
+        state_blob = r_exp[off_after_exp + 8 : off_after_exp + 8 + cs_size]
+        off_col = off_after_exp + 8 + cs_size
+        ec_col, col_cnt = struct.unpack_from("<II", r_exp, off_col + 2)
+        ok_exp_col = (
+            ec_exp == 0 and exp_total == 2 and len(exp_rows) == 2
+            and exp_rows[0].get(0x0037001F) == f"{tag} MidAlpha"
+            and exp_rows[1].get(0x0037001F) == f"{tag} OldAlpha"
+            and ec_gcs == 0 and len(state_blob) > 0
+            and ec_col == 0 and col_cnt == 2
+        )
+        record("MAPIHTTP_CatSort_Expand_Collapse_GetState", ok_exp_col, f"exp={exp_total} col={col_cnt} gcs={len(state_blob)}")
+
+        ops_set = bytearray(struct.pack("<BBBH", 0x6C, 0, 0, len(state_blob)) + state_blob)
+        ops_set += struct.pack("<BBB", 0x17, 0, 0)
+        r_set, _ = mapi_exec(cfg, bytes(ops_set), [table_h])
+        ec_scs, bk_len = struct.unpack_from("<IH", r_set, 2)
+        bk_blob = r_set[8 : 8 + bk_len]
+        off_qp = 8 + bk_len
+        ec_qp, qp_num, qp_den = struct.unpack_from("<III", r_set, off_qp + 2)
+
+        ops_fin = struct.pack("<BBBH", 0x89, 0, 0, len(bk_blob)) + bk_blob + struct.pack("<BBB", 0x81, 0, 0)
+        r_fin, _ = mapi_exec(cfg, ops_fin, [table_h])
+        ec_free = struct.unpack_from("<I", r_fin, 2)[0]
+        ec_reset = struct.unpack_from("<I", r_fin, 8)[0]
+        ok_restore = ec_scs == 0 and ec_qp == 0 and qp_den == 4 and ec_free == 0 and ec_reset == 0
+        record("MAPIHTTP_CatSort_SetCollapseState_Seek_Reset", ok_restore, f"scs={ec_scs:#x} pos={qp_num}/{qp_den} reset={ec_reset:#x}")
+    finally:
+        if created_mids and inbox_h != 0xFFFFFFFF:
+            hd = struct.pack("<BBBBB", 0x91, 0, 0, 0, 0) + struct.pack("<H", len(created_mids)) + struct.pack(f"<{len(created_mids)}Q", *created_mids)
+            mapi_exec(cfg, hd, [inbox_h])
+        for hnd in (table_h, inbox_h, logon_h):
+            if hnd != 0xFFFFFFFF:
+                mapi_exec(cfg, struct.pack("<BBB", 0x01, 0, 0), [hnd])
+        mapi_req(cfg.opener, cfg.base_url, mbox_path, "POST", cfg.user, cfg.password, "Disconnect", struct.pack("<I", 0))
+
+
 def run_tests(args: argparse.Namespace) -> int:
     cfg = MAPIConfig(
         base_url=args.base_url.rstrip("/"),
@@ -605,6 +812,7 @@ def run_tests(args: argparse.Namespace) -> int:
     alice_mid, bob_mid = test_rpchttp_nspi_mod_link_att(cfg)
     test_mapihttp_nspi_mod_link_att(cfg, alice_mid)
     test_phonetic_sort_end_to_end(cfg, alice_mid, bob_mid)
+    test_mapihttp_categorized_sort_table(cfg)
 
     failed = [r for r in RESULTS if not r[1]]
     print(f"\nSUMMARY: {len(RESULTS) - len(failed)}/{len(RESULTS)} passed, {len(failed)} failed")

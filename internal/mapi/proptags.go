@@ -30,6 +30,9 @@ const (
 	PrParentFolderID                = PropTag(0x67490014) // PtI8 (PidTagParentFolderId)
 	PrFolderID                      = PropTag(0x67480014) // PtI8 (PidTagFolderId)
 	PrMid                           = PropTag(0x674A0014) // PtI8 (PidTagMid, the message id)
+	PrInstID                        = PropTag(0x674D0014) // PtI8 (PidTagInstID, [MS-OXCTABL] 2.2.1.1)
+	PrInstanceNum                   = PropTag(0x674E0003) // PtLong (PidTagInstanceNum, [MS-OXCTABL] 2.2.1.2)
+	PrRowType                       = PropTag(0x0FF50003) // PtLong (PidTagRowType, [MS-OXCTABL] 2.2.1.3)
 )
 
 // ICS / FastTransfer object-identity property tags (MS-OXCFXICS): the change

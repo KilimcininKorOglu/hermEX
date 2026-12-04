@@ -16,8 +16,8 @@ var wiredROPs = []uint8{
 	0x2F, 0x30, 0x31, 0x32, 0x33, 0x35, 0x36, 0x37,
 	0x38, 0x39, 0x3E, 0x3F, 0x40, 0x41, 0x43, 0x44,
 	0x46, 0x4A, 0x4B, 0x4C, 0x4D, 0x4E, 0x4F, 0x50,
-	0x53, 0x54, 0x55, 0x56, 0x58, 0x60, 0x61, 0x63,
-	0x64, 0x66, 0x67, 0x69, 0x6B, 0x70, 0x72, 0x73,
+	0x53, 0x54, 0x55, 0x56, 0x58, 0x59, 0x5A, 0x60, 0x61, 0x63,
+	0x64, 0x66, 0x67, 0x69, 0x6B, 0x6C, 0x70, 0x72, 0x73,
 	0x74, 0x75, 0x76, 0x78, 0x7A, 0x7B, 0x7E, 0x7F,
 	0x80, 0x82, 0x89, 0x91, 0x92, 0x93, 0xFE,
 }
@@ -64,14 +64,14 @@ func TestDispatchAnswersTheSameOpcodeSet(t *testing.T) {
 // gets. They are checked against the dispatch table directly, which is the only
 // place the difference is visible.
 var tableOnlyROPs = []uint8{
-	ropCreateBookmark, ropSetSpooler, ropExpandRow, ropCollapseRow,
+	ropCreateBookmark, ropSetSpooler,
 	ropCommitStream, ropGetStreamSize, ropGetReceiveFolderTable,
-	ropSetCollapseState, ropGetTransportFolder, ropSyncUploadStateStreamEnd,
+	ropGetTransportFolder, ropSyncUploadStateStreamEnd,
 	ropResetTable, ropGetPropertiesList,
 }
 
 // TestDispatchTableCoversEveryWiredOpcode is the companion to the wire probe: it
-// asserts the table holds exactly the opcodes the probe found plus the twelve it
+// asserts the table holds exactly the opcodes the probe found plus the nine it
 // cannot distinguish. Together the two cover every wiring.
 func TestDispatchTableCoversEveryWiredOpcode(t *testing.T) {
 	want := make(map[uint8]bool, len(wiredROPs)+len(tableOnlyROPs))

@@ -267,11 +267,12 @@ const (
 	sortDescend uint8 = 0x01
 )
 
-// sortKey is one resolved RopSortTable column: the property to order by and the
-// direction.
+// sortKey is one resolved RopSortTable column: the property to order by and
+// whether it sorts descending or serves as MaximumCategory aggregation.
 type sortKey struct {
-	tag        mapi.PropTag
-	descending bool
+	tag         mapi.PropTag
+	descending  bool
+	maxCategory bool
 }
 
 // sortableType reports whether a property type has a defined sort order. Any other
@@ -360,14 +361,10 @@ func compareBool(x, y bool) int {
 	return 1
 }
 
-// viewTags is every property the active filter and sort need, read independently
-// of the display columns since a client routinely sorts or filters on a property
-// it does not project.
+// viewTags is every property the active filter, sort, and categorization need,
+// read independently of the display columns.
 func (t *tableState) viewTags() []mapi.PropTag {
-	var tags []mapi.PropTag
-	for _, k := range t.sortKeys {
-		tags = append(tags, k.tag)
-	}
+	tags := t.sortAndCategoryTags()
 	if t.restriction != nil {
 		tags = append(tags, restrictionTags(*t.restriction)...)
 	}
@@ -382,6 +379,13 @@ func withCharsetSiblings(tags []mapi.PropTag) []mapi.PropTag {
 	for _, t := range tags {
 		if sibling, isString := mapi.CharsetSiblingTag(t); isString {
 			tags = append(tags, sibling)
+			continue
+		}
+		switch t.Type() {
+		case mapi.PtMvUnicode:
+			tags = append(tags, t.WithType(mapi.PtMvString8))
+		case mapi.PtMvString8:
+			tags = append(tags, t.WithType(mapi.PtMvUnicode))
 		}
 	}
 	return tags
@@ -400,17 +404,14 @@ func (t *tableState) rowKeyProps(store *objectstore.Store, baseIdx int, tags []m
 	}
 }
 
-// rebuildView recomputes the QueryRows view from the immutable base, filter, then
-// sort, and resets the cursor to the beginning ([MS-OXCTABL]: RopRestrict and
-// RopSortTable reposition to row 0). The filter and sort keys are projected per
-// base row independently of the display columns (an O(N) store walk, acceptable for
-// v1's eager tables). With neither a filter nor a sort the view is the identity
-// (store order). A present value always sorts before an absent one, independent of
-// direction, so a missing sort key is deterministic.
+// rebuildView recomputes the QueryRows view from the immutable base, MVI
+// expansion, filter, sort, and categorization, and resets the cursor to row 0.
 func (t *tableState) rebuildView(store *objectstore.Store) error {
 	t.cursor = 0
-	if t.restriction == nil && len(t.sortKeys) == 0 {
-		t.view = nil // identity (store order)
+	if t.restriction == nil && len(t.sortKeys) == 0 && t.catCount == 0 && t.mviColTag == 0 {
+		t.catRoots = nil
+		t.catByID = nil
+		t.rows = nil // identity (store order)
 		return nil
 	}
 	n := t.baseCount()
@@ -418,18 +419,8 @@ func (t *tableState) rebuildView(store *objectstore.Store) error {
 	if err != nil {
 		return err
 	}
-	view := make([]int, 0, n)
-	for i := range n {
-		if t.restriction == nil || evalRestriction(*t.restriction, bags[i]) {
-			view = append(view, i)
-		}
-	}
-	if len(t.sortKeys) > 0 {
-		slices.SortStableFunc(view, func(a, b int) int {
-			return t.compareRows(bags[a], bags[b])
-		})
-	}
-	t.view = view
+	leaves := filterLeaves(t.restriction, t.expandBaseLeaves(bags))
+	t.buildCategorizedView(leaves)
 	return nil
 }
 
@@ -477,30 +468,6 @@ func (t *tableState) contentsKeyProps(store *objectstore.Store, n int, tags []ma
 	return bags, nil
 }
 
-// compareRows orders two rows by the table's sort keys, in key order. A row
-// missing a key sorts after one that has it, and two rows both missing it tie on
-// that key and fall through to the next.
-func (t *tableState) compareRows(a, b mapi.PropertyValues) int {
-	for _, k := range t.sortKeys {
-		av, aok := a.GetAnyCharset(k.tag)
-		bv, bok := b.GetAnyCharset(k.tag)
-		if !aok || !bok {
-			if c, tie := compareAbsent(aok, bok); !tie {
-				return c
-			}
-			continue
-		}
-		c := compareValues(av, bv)
-		if k.descending {
-			c = -c
-		}
-		if c != 0 {
-			return c
-		}
-	}
-	return 0
-}
-
 // compareAbsent orders a pair where at least one side lacks the key. tie is true
 // when both lack it, which leaves the decision to the next sort key.
 func compareAbsent(aok, bok bool) (c int, tie bool) {
@@ -513,16 +480,14 @@ func compareAbsent(aok, bok bool) (c int, tie bool) {
 	return -1, false // b absent -> a before b
 }
 
-// ropSortTable handles RopSortTable ([MS-OXCTABL] 2.2.2.3): it orders the table's
-// rows by the requested columns and repositions the cursor. Categorized sorts and
-// non-sortable column types are not implemented and fail loud rather than returning
-// a wrongly-ordered table the client would trust.
+// ropSortTable handles RopSortTable ([MS-OXCTABL] 2.2.2.3 & 3.2.5.3): it orders
+// and optionally categorizes a contents table, invalidates bookmarks, and resets cursor.
 func (s *Session) ropSortTable(p *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
-	count, catCount, expanded, ok := pullSortHeader(p)
+	flags, count, catCount, expanded, ok := pullSortHeader(p)
 	if !ok {
 		return false
 	}
-	keys, unsupported, framed := pullSortKeys(p, int(count))
+	specs, framed := pullSortSpecs(p, int(count))
 	if !framed {
 		return false
 	}
@@ -530,15 +495,21 @@ func (s *Session) ropSortTable(p *ext.Pull, out *ext.Push, handles []uint32, hin
 	if !bound {
 		return true
 	}
-	if catCount != 0 || expanded != 0 || unsupported {
+	ts := table.table
+	if ts.kind != tableContents {
 		writeErr(out, ropSortTable, hindex, ecNotSupported)
 		return true
 	}
-	table.table.sortKeys = keys
-	if err := table.table.rebuildView(table.store); err != nil {
+	keys, code := validateSortSpecs(flags, catCount, expanded, specs)
+	if code != ecSuccess {
+		writeErr(out, ropSortTable, hindex, code)
+		return true
+	}
+	if err := ts.applySortAndRebuild(table.store, keys, catCount, expanded); err != nil {
 		writeErr(out, ropSortTable, hindex, ecError)
 		return true
 	}
+	ts.bookmarks = nil
 	out.Uint8(ropSortTable)
 	out.Uint8(hindex)
 	out.Uint32(ecSuccess)
@@ -546,49 +517,23 @@ func (s *Session) ropSortTable(p *ext.Pull, out *ext.Push, handles []uint32, hin
 	return true
 }
 
-// pullSortHeader reads the fixed part of a RopSortTable request. The table flags
-// are discarded; the category counts are returned because a non-zero one asks
-// for a categorized table, which this server refuses rather than flattening.
-func pullSortHeader(p *ext.Pull) (count, catCount, expanded uint16, ok bool) {
-	e1 := p.Skip(1)            // TableFlags
+func (t *tableState) applySortAndRebuild(store *objectstore.Store, keys []sortKey, catCount, expanded uint16) error {
+	oldKeys, oldCat, oldExp := t.sortKeys, t.catCount, t.expandedCount
+	t.sortKeys, t.catCount, t.expandedCount = keys, catCount, expanded
+	if err := t.rebuildView(store); err != nil {
+		t.sortKeys, t.catCount, t.expandedCount = oldKeys, oldCat, oldExp
+		return err
+	}
+	return nil
+}
+
+// pullSortHeader reads the fixed part of a RopSortTable request.
+func pullSortHeader(p *ext.Pull) (flags uint8, count, catCount, expanded uint16, ok bool) {
+	flags, e1 := p.Uint8()     // SortTableFlags
 	count, e2 := p.Uint16()    // SortOrderCount
 	catCount, e3 := p.Uint16() // CategoryCount
 	expanded, e4 := p.Uint16() // ExpandedCount
-	return count, catCount, expanded, e1 == nil && e2 == nil && e3 == nil && e4 == nil
-}
-
-// pullSortKeys reads the request's SortOrder array. unsupported reports a key
-// this server cannot honour, which the caller answers with ecNotSupported rather
-// than returning a wrongly-ordered table; framed is false when the array itself
-// could not be read, which ends the batch.
-func pullSortKeys(p *ext.Pull, count int) (keys []sortKey, unsupported, framed bool) {
-	keys = make([]sortKey, 0, count)
-	for range count {
-		ptype, ea := p.Uint16() // PropertyType
-		pid, eb := p.Uint16()   // PropertyId
-		order, ec := p.Uint8()  // Order
-		if ea != nil || eb != nil || ec != nil {
-			return nil, false, false
-		}
-		if !sortOrderSupported(order, mapi.PropType(ptype)) {
-			unsupported = true
-		}
-		keys = append(keys, sortKey{
-			tag:        mapi.MakeTag(pid, mapi.PropType(ptype)),
-			descending: order == sortDescend,
-		})
-	}
-	return keys, unsupported, true
-}
-
-// sortOrderSupported reports whether one sort key can be honoured: a plain
-// ascending or descending order (not a category order) over a type with a
-// defined ordering.
-func sortOrderSupported(order uint8, ptype mapi.PropType) bool {
-	if order != sortAscend && order != sortDescend {
-		return false // a category order, not plain ascending/descending
-	}
-	return sortableType(ptype)
+	return flags, count, catCount, expanded, e1 == nil && e2 == nil && e3 == nil && e4 == nil
 }
 
 // ropRestrict handles RopRestrict ([MS-OXCTABL] 2.2.2.4): it installs a filter so
@@ -623,11 +568,14 @@ func (s *Session) ropRestrict(p *ext.Pull, out *ext.Push, handles []uint32, hind
 		}
 		restriction = &r
 	}
+	oldRes := table.table.restriction
 	table.table.restriction = restriction
 	if err := table.table.rebuildView(table.store); err != nil {
+		table.table.restriction = oldRes
 		writeErr(out, ropRestrict, hindex, ecError)
 		return true
 	}
+	table.table.bookmarks = nil
 	out.Uint8(ropRestrict)
 	out.Uint8(hindex)
 	out.Uint32(ecSuccess)
@@ -980,24 +928,29 @@ func (s *Session) ropSeekRow(p *ext.Pull, out *ext.Push, handles []uint32, hinde
 // origin toward the end, backward toward the beginning.
 const findRowBackward uint8 = 0x01
 
-// matchRow reports whether the row at the given view position satisfies the
-// restriction (a nil restriction matches every row), projecting the restriction's
-// properties for that row independently of the column set.
+// matchRow reports whether the visible row at viewIdx satisfies r, including
+// category heading rows and MVI-expanded leaves.
 func (t *tableState) matchRow(store *objectstore.Store, viewIdx int, r *mapi.Restriction) (bool, error) {
 	if r == nil {
 		return true, nil
 	}
-	props, err := t.rowKeyProps(store, t.baseIndex(viewIdx), restrictionTags(*r))
+	if t.rows != nil && t.rows[viewIdx].cat != nil {
+		return evalRestriction(*r, t.categoryRow(t.rows[viewIdx].cat)), nil
+	}
+	tags := stripMviTags(restrictionTags(*r))
+	props, err := t.rowKeyProps(store, t.baseIndex(viewIdx), tags)
 	if err != nil {
 		return false, err
+	}
+	if t.rows != nil && t.rows[viewIdx].hasMVIVal {
+		vr := t.rows[viewIdx]
+		props = effectiveLeafBag(tableLeaf{hasMVIVal: true, mviTag: vr.mviTag, mviVal: vr.mviVal, bag: props})
 	}
 	return evalRestriction(*r, props), nil
 }
 
 // ropFindRow handles RopFindRow ([MS-OXCTABL] 2.2.2.13): it scans the view from an
-// origin (beginning/current/end) for the first row matching a restriction, moves
-// the cursor there, and returns that row. With no match it reports HasRowData=0.
-// The custom-bookmark origin needs bookmarks and is not yet supported.
+// origin (beginning/current/end/custom bookmark) for the first row matching a restriction.
 func (s *Session) ropFindRow(p *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
 	req, ok := pullFindRowRequest(p)
 	if !ok {
@@ -1012,9 +965,9 @@ func (s *Session) ropFindRow(p *ext.Pull, out *ext.Push, handles []uint32, hinde
 	if !ok {
 		return true
 	}
-	start, ok := ts.seekOrigin(req.seekPos)
-	if !ok {
-		writeErr(out, ropFindRow, hindex, ecNotSupported) // custom bookmark / invalid
+	start, rowInvisible, originEC := ts.resolveFindStart(req.seekPos, req.bookmark)
+	if originEC != ecSuccess {
+		writeErr(out, ropFindRow, hindex, originEC)
 		return true
 	}
 	found, err := ts.scanForRow(table.store, start, restriction, req.flags&findRowBackward != 0)
@@ -1022,35 +975,37 @@ func (s *Session) ropFindRow(p *ext.Pull, out *ext.Push, handles []uint32, hinde
 		writeErr(out, ropFindRow, hindex, ecError)
 		return true
 	}
+	return writeFindRowResponse(out, hindex, table.store, ts, found, rowInvisible)
+}
 
+func writeFindRowResponse(out *ext.Push, hindex uint8, store *objectstore.Store, ts *tableState, found int, rowInvisible uint8) bool {
 	var rowBytes []byte
 	if found >= 0 {
 		ts.cursor = found
-		if rowBytes, err = ts.encodeRow(table.store, found); err != nil {
+		var err error
+		if rowBytes, err = ts.encodeRow(store, found); err != nil {
 			writeErr(out, ropFindRow, hindex, ecError)
 			return true
 		}
 	}
-
 	out.Uint8(ropFindRow)
 	out.Uint8(hindex)
 	out.Uint32(ecSuccess)
-	out.Uint8(0) // RowNoLongerVisible (bookmark origin always valid here)
+	out.Uint8(rowInvisible)
 	if rowBytes == nil {
-		out.Uint8(0) // HasRowData = 0: no row matched
+		out.Uint8(0)
 		return true
 	}
-	out.Uint8(1) // HasRowData = 1
+	out.Uint8(1)
 	out.Raw(rowBytes)
 	return true
 }
 
-// findRowRequest is a decoded RopFindRow request. The bookmark is read but not
-// kept: it applies only to the custom origin, which is deferred.
 type findRowRequest struct {
 	flags           uint8
 	seekPos         uint8
 	restrictionData []byte
+	bookmark        []byte
 }
 
 func pullFindRowRequest(p *ext.Pull) (findRowRequest, bool) {
@@ -1065,11 +1020,31 @@ func pullFindRowRequest(p *ext.Pull) (findRowRequest, bool) {
 		return req, false
 	}
 	seekPos, e4 := p.Uint8()
-	e5 := p.SkipBinShort() // Bookmark (used only for the custom origin, deferred)
+	bk, e5 := p.BinShort()
 	if e4 != nil || e5 != nil {
 		return req, false
 	}
-	return findRowRequest{flags: flags, seekPos: seekPos, restrictionData: raw}, true
+	return findRowRequest{flags: flags, seekPos: seekPos, restrictionData: raw, bookmark: bk}, true
+}
+
+func (ts *tableState) resolveFindStart(seekPos uint8, bkBytes []byte) (int, uint8, uint32) {
+	if start, ok := ts.seekOrigin(seekPos); ok {
+		return start, 0, ecSuccess
+	}
+	if seekPos != bookmarkCustom {
+		return 0, 0, ecNotSupported
+	}
+	if len(bkBytes) < 2 {
+		return 0, 0, ecInvalidBookmark
+	}
+	ts.ensureBookmarks()
+	idx := (uint16(bkBytes[0]) << 8) | uint16(bkBytes[1])
+	bk, exists := ts.bookmarks[idx]
+	if !exists {
+		return 0, 0, ecInvalidBookmark
+	}
+	origin, invisible := ts.resolveBookmarkOrigin(bk)
+	return origin, invisible, ecSuccess
 }
 
 // parseFindRowRestriction decodes the request's restriction, if it carries one.
@@ -1249,7 +1224,10 @@ func (t *tableState) storedColumns(store *objectstore.Store) ([]mapi.PropTag, er
 	}
 	if t.kind == tableContents {
 		tags, err := store.MessagePropTags(t.messageIDs)
-		return append(append(tags, objectstore.ComputedMessageTags...), mapi.PrMid), err
+		tags = append(tags, objectstore.ComputedMessageTags...)
+		tags = append(tags, mapi.PrMid, mapi.PrFolderID, mapi.PrInstID, mapi.PrInstanceNum,
+			mapi.PrRowType, mapi.PrDepth, mapi.PrContentCount, mapi.PrContentUnreadCount, mapi.PrInstanceKey)
+		return tags, err
 	}
 	ids := make([]int64, len(t.folders))
 	for i, f := range t.folders {
@@ -1286,25 +1264,6 @@ func (s *Session) ropAbort(_ *ext.Pull, out *ext.Push, handles []uint32, hindex 
 	return true
 }
 
-// ropGetCollapseState handles RopGetCollapseState ([MS-OXCTABL] 2.2.2.18): it snapshots
-// the expanded/collapsed state of a categorized table's headings. hermEX serves only
-// flat (uncategorized) tables, which have no headings, so the ROP is not supported.
-// The request body (row id + instance) is consumed so the ROP can sit anywhere in a
-// batch, matching RopSetCollapseState's not-supported answer.
-func (s *Session) ropGetCollapseState(p *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
-	e1 := p.Skip(8) // RowId
-	e2 := p.Skip(4) // RowInstanceNumber
-	if e1 != nil || e2 != nil {
-		return false
-	}
-	_, ok := s.openTable(out, ropGetCollapseState, handles, hindex, ecError)
-	if !ok {
-		return true
-	}
-	writeErr(out, ropGetCollapseState, hindex, ecNotSupported)
-	return true
-}
-
 // ropFreeBookmark handles RopFreeBookmark ([MS-OXCTABL] 2.2.2.16): it releases a
 // bookmark created by RopCreateBookmark. The bookmark blob is hermEX's own opaque
 // 2-byte index (the form RopCreateBookmark emits); freeing an unknown or already-freed
@@ -1332,19 +1291,14 @@ func (s *Session) ropFreeBookmark(p *ext.Pull, out *ext.Push, handles []uint32, 
 }
 
 // ropResetTable handles RopResetTable ([MS-OXCTABL] 2.2.2.14): it returns the table
-// to its initial state, clearing the column set, sort order, restriction, and
-// cursor, so the client starts a fresh SetColumns / Sort / Restrict cycle.
+// to its initial state, clearing the column set, sort order, categorization,
+// restriction, bookmarks, and cursor.
 func (s *Session) ropResetTable(_ *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
 	table, ok := s.openTable(out, ropResetTable, handles, hindex, ecError)
 	if !ok {
 		return true
 	}
-	ts := table.table
-	ts.columns = nil
-	ts.sortKeys = nil
-	ts.restriction = nil
-	ts.view = nil
-	ts.cursor = 0
+	table.table.resetState()
 	out.Uint8(ropResetTable)
 	out.Uint8(hindex)
 	out.Uint32(ecSuccess)
@@ -1354,34 +1308,28 @@ func (s *Session) ropResetTable(_ *ext.Pull, out *ext.Push, handles []uint32, hi
 // ensureBookmarks makes the bookmark map lazy on first use.
 func (ts *tableState) ensureBookmarks() {
 	if ts.bookmarks == nil {
-		ts.bookmarks = make(map[uint16]int)
+		ts.bookmarks = make(map[uint16]tableBookmark)
 	}
 }
 
 // ropCreateBookmark handles RopCreateBookmark ([MS-OXCTABL] 2.2.2.1): it stores the
 // current cursor position under a new bookmark index and returns that index as a
-// BinShort. The bookmark persists until the table is released.
+// BinShort. The bookmark persists until freed or invalidated.
 func (s *Session) ropCreateBookmark(_ *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
 	table, ok := s.openTable(out, ropCreateBookmark, handles, hindex, ecError)
 	if !ok {
 		return true
 	}
-	ts := table.table
-	ts.ensureBookmarks()
-	idx := ts.nextBookmark
-	ts.nextBookmark++
-	ts.bookmarks[idx] = ts.cursor
-
+	bk := table.table.storeBookmarkAt(table.table.cursor)
 	writeBody(out, ropCreateBookmark, hindex, func(b *ext.Push) error {
-		return b.BinShort([]byte{byte(idx >> 8), byte(idx & 0xFF)})
+		return b.BinShort(bk)
 	})
 	return true
 }
 
 // ropSeekRowBookmark handles RopSeekRowBookmark ([MS-OXCTABL] 2.2.2.4): it seeks
-// relative to a stored bookmark the same way ropSeekRow seeks relative to
-// BEGINNING/CURRENT/END. If the bookmark is not found it returns ecNotFound so the
-// client can recreate it.
+// relative to a stored bookmark, reporting RowNoLongerVisible when a categorized
+// bookmark target is hidden beneath a collapsed header.
 func (s *Session) ropSeekRowBookmark(p *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
 	bk, e1 := p.BinShort()   // Bookmark
 	offset, e2 := p.Uint32() // Offset, signed
@@ -1400,20 +1348,16 @@ func (s *Session) ropSeekRowBookmark(p *ext.Pull, out *ext.Push, handles []uint3
 		return true
 	}
 	idx := (uint16(bk[0]) << 8) | uint16(bk[1])
-	origin, ok := ts.bookmarks[idx]
+	stored, ok := ts.bookmarks[idx]
 	if !ok {
 		writeErr(out, ropSeekRowBookmark, hindex, ecNotFound)
 		return true
 	}
+	origin, rowInvisible := ts.resolveBookmarkOrigin(stored)
 	total := ts.total()
 	// #nosec G115 -- the signed and unsigned views of the same 32 bits
 	off := int32(offset)
-	target := origin + int(off)
-	if target < 0 {
-		target = 0
-	} else if target > total {
-		target = total
-	}
+	target := min(max(origin+int(off), 0), total)
 	ts.cursor = target
 	// #nosec G115 -- a row index in an in-memory table view
 	sought := int32(target - origin)
@@ -1424,51 +1368,10 @@ func (s *Session) ropSeekRowBookmark(p *ext.Pull, out *ext.Push, handles []uint3
 	out.Uint8(ropSeekRowBookmark)
 	out.Uint8(hindex)
 	out.Uint32(ecSuccess)
-	out.Uint8(0) // RowInvisible, bookmark origin always valid
+	out.Uint8(rowInvisible)
 	out.Uint8(hasSoughtLess)
 	// #nosec G115 -- the signed and unsigned views of the same 32 bits
 	out.Uint32(uint32(sought))
-	return true
-}
-
-// ropExpandRow handles RopExpandRow ([MS-OXCTABL] 2.2.2.8): it expands a collapsed
-// category to show its child rows. Uncategorized (flat) tables have no categories,
-// so this ROP always returns ecNotSupported. The body (MaxCount u32 + CategoryID u64)
-// is NOT consumed here, this ROP must be alone in its batch.
-func (s *Session) ropExpandRow(_ *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
-	_, ok := s.openTable(out, ropExpandRow, handles, hindex, ecError)
-	if !ok {
-		return true
-	}
-	writeErr(out, ropExpandRow, hindex, ecNotSupported)
-	return true
-}
-
-// ropCollapseRow handles RopCollapseRow ([MS-OXCTABL] 2.2.2.7): it collapses an
-// expanded category to hide its child rows. Uncategorized (flat) tables have no
-// categories, so this ROP always returns ecNotSupported. The body (CategoryID u64)
-// is NOT consumed here, this ROP must be alone in its batch.
-func (s *Session) ropCollapseRow(_ *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
-	_, ok := s.openTable(out, ropCollapseRow, handles, hindex, ecError)
-	if !ok {
-		return true
-	}
-	writeErr(out, ropCollapseRow, hindex, ecNotSupported)
-	return true
-}
-
-// ropSetCollapseState handles RopSetCollapseState ([MS-OXCTABL] 2.2.2.11): it sets
-// the collapsed/expanded state of all categories in the table. Uncategorized
-// (flat) tables have no categories, so this ROP always returns ecNotSupported.
-// The body (collapse_state binary blob) is NOT consumed here, this ROP must be
-// alone in its batch.
-func (s *Session) ropSetCollapseState(_ *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
-	table := s.get(handleAt(handles, hindex))
-	if table == nil || table.kind != kindTable {
-		writeErr(out, ropSetCollapseState, hindex, ecError)
-		return true
-	}
-	writeErr(out, ropSetCollapseState, hindex, ecNotSupported)
 	return true
 }
 

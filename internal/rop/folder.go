@@ -28,29 +28,33 @@ const tableStatusComplete uint8 = 0x00
 // tableState is the in-memory table a Get*Table ROP builds: a snapshot of the
 // rows taken at creation plus the client's chosen column set and a forward
 // cursor. The snapshot slices (messages/folders/attachments) are the immutable
-// base; view holds the base-row indices in QueryRows order after RopSortTable /
-// RopRestrict have been applied (nil means the identity order). Keeping the base
-// immutable lets a later RopRestrict widen back to the full set. QueryRows pages
-// over view, projecting the columns per row.
+// base; rows holds the visible row sequence (category headers + expanded leaves)
+// once RopSortTable, RopRestrict, or MVI expansion has been applied (nil means
+// identity store order).
 type tableState struct {
-	kind         tableKind
-	folderID     int64        // tableContents / tableHierarchy: the folder the table was opened on
-	softDeleted  bool         // tableContents: the table shows the folder's Recoverable Items side
-	notify       bool         // emit a table notification when the folder moves; cleared by NoNotifications
-	signal       *tableSignal // the folder's change baseline the next poll diffs against; nil until seeded
-	columns      []mapi.PropTag
-	messageIDs   []int64                  // tableContents base rows, addressed by store id
-	folders      []objectstore.FolderInfo // tableHierarchy base rows
-	attachments  []mapi.PropertyValues    // tableAttachment base rows (attachment property bags)
-	permissions  []mapi.PropertyValues    // tablePermission base rows (member property bags)
-	rules        []mapi.PropertyValues    // tableRules base rows (rule property bags)
-	sortKeys     []sortKey                // RopSortTable order; empty = store order
-	restriction  *mapi.Restriction        // RopRestrict filter; nil = no filter
-	view         []int                    // base-row indices in display order; nil = identity
-	cursor       int
-	bookmarks    map[uint16]int // named cursor positions keyed by bookmark index
-	nextBookmark uint16
-	rights       rightsResolver // tableHierarchy: the caller's rights, for PidTagRights and PidTagAccess
+	kind          tableKind
+	folderID      int64        // tableContents / tableHierarchy: the folder the table was opened on
+	softDeleted   bool         // tableContents: the table shows the folder's Recoverable Items side
+	notify        bool         // emit a table notification when the folder moves; cleared by NoNotifications
+	signal        *tableSignal // the folder's change baseline the next poll diffs against; nil until seeded
+	columns       []mapi.PropTag
+	messageIDs    []int64                  // tableContents base rows, addressed by store id
+	folders       []objectstore.FolderInfo // tableHierarchy base rows
+	attachments   []mapi.PropertyValues    // tableAttachment base rows (attachment property bags)
+	permissions   []mapi.PropertyValues    // tablePermission base rows (member property bags)
+	rules         []mapi.PropertyValues    // tableRules base rows (rule property bags)
+	sortKeys      []sortKey                // RopSortTable order; empty = store order
+	catCount      uint16                   // categorized SortOrder prefix length
+	expandedCount uint16                   // initially expanded category depth count
+	mviColTag     mapi.PropTag             // MviFlag column set via RopSetColumns
+	catRoots      []*categoryNode          // top-level category headings when catCount > 0
+	catByID       map[uint64]*categoryNode // category headings indexed by CategoryId
+	restriction   *mapi.Restriction        // RopRestrict filter; nil = no filter
+	rows          []visibleRow             // flattened visible view; nil = identity base order
+	cursor        int
+	bookmarks     map[uint16]tableBookmark // named cursor positions keyed by bookmark index
+	nextBookmark  uint16
+	rights        rightsResolver // tableHierarchy: the caller's rights, for PidTagRights and PidTagAccess
 }
 
 // baseCount reports the immutable base row count for the table kind.
@@ -69,44 +73,47 @@ func (t *tableState) baseCount() int {
 	}
 }
 
-// total reports the number of rows QueryRows can page: the view length once a
-// sort or restriction has been applied, else the full base.
+// total reports the number of visible rows QueryRows can page: the active view
+// length once sorted/restricted/categorized, else the full base.
 func (t *tableState) total() int {
-	if t.view != nil {
-		return len(t.view)
+	if t.rows != nil {
+		return len(t.rows)
 	}
 	return t.baseCount()
 }
 
 // baseIndex maps a view position to its immutable base-row index.
 func (t *tableState) baseIndex(idx int) int {
-	if t.view != nil {
-		return t.view[idx]
+	if t.rows != nil {
+		return t.rows[idx].base
 	}
 	return idx
 }
 
-// rowProps projects the column set for the row at idx from the store: a message
-// property bag for a contents table, a folder property bag for a hierarchy one.
-// The row identity (PrMid / PrFolderID) is the object's EID, not a stored
-// property, so it is synthesized when requested, without it the client has no
-// id to OpenMessage / OpenFolder the row it just found (the browse->open chain).
+// rowProps projects the column set for the visible row at idx: category headings
+// synthesize table grouping metadata; leaf rows project from the store or snapshot.
 func (t *tableState) rowProps(store *objectstore.Store, idx int) (mapi.PropertyValues, error) {
-	base := t.baseIndex(idx)
+	var vr visibleRow
+	if t.rows != nil {
+		vr = t.rows[idx]
+		if vr.cat != nil {
+			return t.categoryRow(vr.cat), nil
+		}
+	} else {
+		vr = visibleRow{base: idx}
+	}
+	base := vr.base
 	switch t.kind {
 	case tableHierarchy:
 		return t.folderRow(store, base)
 	case tablePermission:
-		// The member bags are built complete at GetPermissionsTable time and never
-		// mutated, so the requested columns project straight from the snapshot.
 		return t.permissions[base], nil
 	case tableRules:
-		// The rule bags are built complete at GetRulesTable time and never mutated.
 		return t.rules[base], nil
 	case tableAttachment:
 		return t.attachmentRow(base), nil
 	}
-	return t.messageRow(store, base)
+	return t.messageLeafRow(store, vr, t.columns)
 }
 
 // folderRow projects one hierarchy row, synthesizing the folder's EID when the
@@ -222,21 +229,6 @@ func attachmentRecordKey(pos int) []byte {
 func attachmentRowMid(pos int) int64 {
 	// #nosec G115 -- the lead byte and a non-negative list index fill the 64 bits; the signed view holds the same bits
 	return int64(uint64(attachmentKeyLead)<<56 | uint64(pos))
-}
-
-// messageRow projects one contents row, synthesizing the message's EID when the
-// column set asks for it.
-func (t *tableState) messageRow(store *objectstore.Store, base int) (mapi.PropertyValues, error) {
-	mid := t.messageIDs[base]
-	props, err := messageProps(store, mid, t.columns)
-	if err != nil {
-		return nil, err
-	}
-	if slices.Contains(t.columns, mapi.PrMid) {
-		// #nosec G115 -- a store id crosses SQLite's signed 64-bit column; both widths hold the same bits and the value round-trips exactly
-		props.Set(mapi.PrMid, int64(mapi.MakeEIDEx(1, uint64(mid))))
-	}
-	return props, nil
 }
 
 // ropOpenFolder handles RopOpenFolder ([MS-OXCFOLD] 2.2.1.1): it resolves the
@@ -397,23 +389,34 @@ func (s *Session) ropGetContentsTable(p *ext.Pull, out *ext.Push, handles []uint
 	return true
 }
 
-// ropSetColumns handles RopSetColumns ([MS-OXCTABL] 2.2.2.2): it stores the
-// client's column proptag set on the table (used to type each value emitted by
-// QueryRows) and reports the table complete. It operates on the table handle in
-// place, so there is no output handle.
+// ropSetColumns handles RopSetColumns ([MS-OXCTABL] 2.2.2.2): it validates flags
+// and property tags, records MVI expansion columns, and updates the column set.
 func (s *Session) ropSetColumns(p *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
-	e1 := p.Skip(1) // SetColumnsFlags
+	flags, e1 := p.Uint8() // SetColumnsFlags
 	cols, e2 := p.PropTags()
 	if e1 != nil || e2 != nil {
 		return false
 	}
-	table := s.get(handleAt(handles, hindex))
-	if table == nil || table.kind != kindTable {
-		writeErr(out, ropSetColumns, hindex, ecError)
+	table, ok := s.openTable(out, ropSetColumns, handles, hindex, ecNotSupported)
+	if !ok {
 		return true
 	}
-	table.table.columns = cols
-
+	mviCol, errCode := validateSetColumns(flags, cols)
+	if errCode != ecSuccess {
+		table.table.columns = nil
+		writeErr(out, ropSetColumns, hindex, errCode)
+		return true
+	}
+	ts := table.table
+	mviChanged := mviCol != ts.mviColTag
+	ts.columns = cols
+	ts.mviColTag = mviCol
+	if mviChanged && ts.kind == tableContents && table.store != nil {
+		if err := ts.rebuildView(table.store); err != nil {
+			writeErr(out, ropSetColumns, hindex, ecError)
+			return true
+		}
+	}
 	out.Uint8(ropSetColumns)
 	out.Uint8(hindex)
 	out.Uint32(ecSuccess)
