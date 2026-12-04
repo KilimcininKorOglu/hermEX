@@ -21,7 +21,14 @@ ALL_SUITES = (
     "jmap",
     "webmail",
     "admin_mcp",
+    "migration",
 )
+
+
+def admin_auth_args(args: argparse.Namespace) -> list[str]:
+    if not (args.admin_user and args.admin_password):
+        return []
+    return ["--admin-user", args.admin_user, "--admin-password", args.admin_password]
 
 
 def build_suite_cmd(suite: str, args: argparse.Namespace, e2e_dir: Path) -> list[str]:
@@ -34,9 +41,10 @@ def build_suite_cmd(suite: str, args: argparse.Namespace, e2e_dir: Path) -> list
         extra = ["--peer-user", args.peer_user] if suite == "imap" and args.peer_user else []
         return base + [str(e2e_dir / host_scripts[suite]), "--host", args.host, "--user", args.user, "--password", args.password] + extra + sni + ins
     if suite == "admin_mcp":
-        has_creds = bool(args.admin_user and args.admin_password)
-        admin_creds = ["--admin-user", args.admin_user, "--admin-password", args.admin_password] if has_creds else []
-        return base + [str(e2e_dir / "admin_mcp_test.py"), "--admin-url", args.admin_url] + admin_creds + ins
+        return base + [str(e2e_dir / "admin_mcp_test.py"), "--admin-url", args.admin_url] + admin_auth_args(args) + ins
+    if suite == "migration":
+        url_args = ["--admin-url", args.admin_url] if args.admin_url else []
+        return base + [str(e2e_dir / "migration_test.py"), "--base-url", args.base_url, "--user", args.user, "--password", args.password] + url_args + admin_auth_args(args) + ins
 
     script_map = {
         "dav": "dav_test.py",

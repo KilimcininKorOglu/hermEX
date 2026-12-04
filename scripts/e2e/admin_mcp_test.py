@@ -328,6 +328,11 @@ def verify_mcp_domain_and_dns(cfg: AdminMCPConfig, token: str, sid: str) -> None
 def exercise_sieve_jmap_mcp(cfg: AdminMCPConfig, token: str, sid: str) -> None:
     verify_mcp_system_sieve_jmap(cfg, token, sid)
     verify_mcp_domain_and_dns(cfg, token, sid)
+    ok_sys, sys_obj = mcp_tool_call(cfg, token, sid, 25, "show_system_settings")
+    has_mig = isinstance(sys_obj, dict) and "migration_settings" in sys_obj
+    record("MCP_migration_settings_present", bool(ok_sys and has_mig), f"ok={ok_sys}")
+    ok_lm, lm = mcp_tool_call(cfg, token, sid, 26, "list_migrations")
+    record("MCP_list_migrations", bool(ok_lm and isinstance(lm, list)), f"ok={ok_lm}")
 
 
 def run_admin_mcp_lifecycle(cfg: AdminMCPConfig) -> None:

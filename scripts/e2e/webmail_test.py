@@ -303,6 +303,15 @@ def test_sieve_scripts(cfg: WebmailConfig, hdrs: dict[str, str]) -> None:
             )
 
 
+def test_archive_export(cfg: WebmailConfig, hdrs: dict[str, str]) -> None:
+    st_empty, _, _ = web_req(cfg.opener, cfg.base_url, "/api/v1/mail/export-archive?format=mbox", headers=hdrs)
+    record("Webmail_export_archive_mbox", st_empty == 200, f"status={st_empty}")
+    st_pst, _, pst_bytes = web_req(cfg.opener, cfg.base_url, "/api/v1/mail/export-archive?format=pst", headers=hdrs)
+    record("Webmail_export_archive_pst", st_pst == 200 and pst_bytes[:4] == b"!BDN", f"status={st_pst}")
+    st_shared, _, _ = web_req(cfg.opener, cfg.base_url, "/api/v1/mail/export-archive?format=mbox&owner=bob@example.com", headers=hdrs)
+    record("Webmail_export_archive_shared_403", st_shared == 403, f"status={st_shared}")
+
+
 def run_tests(args: argparse.Namespace) -> int:
     opener, cj = build_opener(args.insecure)
     cfg = WebmailConfig(
@@ -317,6 +326,7 @@ def run_tests(args: argparse.Namespace) -> int:
     test_folder_and_draft_crud(cfg, hdrs)
     test_contact_and_task_crud(cfg, hdrs)
     test_sieve_scripts(cfg, hdrs)
+    test_archive_export(cfg, hdrs)
 
     st, _, _ = web_req(cfg.opener, cfg.base_url, "/api/v1/auth/logout", "POST", json_body={}, headers=hdrs)
     record("Webmail_logout", st in (200, 204), f"status={st}")
