@@ -234,6 +234,87 @@ def cleanup_tokens(cfg: AdminMCPConfig, hdrs: dict[str, str], tokens: list[tuple
         record(f"MCP_revoked_token_401_{tok_id}", st_rev == 401, f"status={st_rev}")
 
 
+def mcp_tool_json(cfg: AdminMCPConfig, token: str, sid: str, call_id: int, name: str, arguments: dict | None = None) -> tuple[bool, dict | list]:
+    args = {} if arguments is None else arguments
+    payload = {"jsonrpc": "2.0", "id": call_id, "method": "tools/call", "params": {"name": name, "arguments": args}}
+    st, _, data = mcp_call(cfg.opener, cfg.admin_url, token, payload, sid)
+    if st != 200 or not isinstance(data, dict) or data.get("error"):
+        return False, {}
+    res = data.get("result", {})
+    if res.get("isError"):
+        return False, {}
+    content = res.get("content", [])
+    if not content:
+        return True, {}
+    txt = str(content[0].get("text", ""))
+    return (True, json.loads(txt)) if txt else (True, {})
+
+
+def verify_mcp_system_sieve(cfg: AdminMCPConfig, token: str, sid: str, orig_sieve: dict) -> None:
+    want_scripts = int(orig_sieve.get("max_scripts", 20)) + 1
+    try:
+        ok, res = mcp_tool_json(cfg, token, sid, 11, "set_sieve_settings", {"settings": {"max_scripts": want_scripts}})
+        matched = isinstance(res, dict) and res.get("max_scripts") == want_scripts
+        record("MCP_set_sieve_settings", bool(ok and matched), f"ok={ok}")
+    finally:
+        if orig_sieve:
+            mcp_tool_json(cfg, token, sid, 13, "set_sieve_settings", {"settings": orig_sieve})
+
+
+def verify_mcp_system_jmap(cfg: AdminMCPConfig, token: str, sid: str, orig_jmap: dict) -> None:
+    want_conc = int(orig_jmap.get("max_concurrent_requests", 8))
+    try:
+        ok, res = mcp_tool_json(cfg, token, sid, 12, "set_jmap_settings", {"settings": {"max_concurrent_requests": want_conc}})
+        matched = isinstance(res, dict) and res.get("max_concurrent_requests") == want_conc
+        record("MCP_set_jmap_settings", bool(ok and matched), f"ok={ok}")
+    finally:
+        if orig_jmap:
+            mcp_tool_json(cfg, token, sid, 14, "set_jmap_settings", {"settings": orig_jmap})
+
+
+def verify_mcp_system_sieve_jmap(cfg: AdminMCPConfig, token: str, sid: str) -> None:
+    ok_sys, sys_data = mcp_tool_json(cfg, token, sid, 10, "show_system_settings")
+    sys_dict = sys_data if isinstance(sys_data, dict) else {}
+    orig_sieve = dict(sys_dict.get("sieve_settings", {}))
+    orig_jmap = dict(sys_dict.get("jmap_settings", {}))
+    record("MCP_system_settings_has_sieve_jmap", bool(ok_sys and orig_sieve and orig_jmap), f"ok={ok_sys}")
+    verify_mcp_system_sieve(cfg, token, sid, orig_sieve)
+    verify_mcp_system_jmap(cfg, token, sid, orig_jmap)
+
+
+def verify_mcp_dns_srv(cfg: AdminMCPConfig, token: str, sid: str, dom_name: str) -> None:
+    ok_dns, recs = mcp_tool_json(cfg, token, sid, 20, "dns_records", {"domain": dom_name})
+    ok_chk, chk = mcp_tool_json(cfg, token, sid, 21, "check_dns", {"domain": dom_name})
+    recs_txt = json.dumps(recs)
+    chk_txt = json.dumps(chk)
+    srv_present = f"_sieve._tcp.{dom_name}" in recs_txt and f"_jmap._tcp.{dom_name}" in recs_txt
+    chk_present = "ManageSieve SRV" in chk_txt and "JMAP SRV" in chk_txt
+    record("MCP_dns_includes_sieve_jmap_SRV", bool(ok_dns and ok_chk and srv_present and chk_present), dom_name)
+
+
+def verify_mcp_domain_and_dns(cfg: AdminMCPConfig, token: str, sid: str) -> None:
+    ok_dl, dom_list = mcp_tool_json(cfg, token, sid, 15, "list_domains")
+    if not ok_dl or not isinstance(dom_list, list) or not dom_list:
+        record("MCP_domain_sieve_and_dns", False, "no domain")
+        return
+    dom_name = str(dom_list[0].get("name", ""))
+    ok_sd, sd = mcp_tool_json(cfg, token, sid, 16, "show_domain", {"domain": dom_name})
+    orig_mode = str(sd.get("sieve_rule_mode", "")) if isinstance(sd, dict) else ""
+    try:
+        ok_up, _ = mcp_tool_json(cfg, token, sid, 17, "update_domain", {"domain": dom_name, "sieve_rule_mode": "rules_first"})
+        ok_sd2, sd2 = mcp_tool_json(cfg, token, sid, 18, "show_domain", {"domain": dom_name})
+        mode_ok = isinstance(sd2, dict) and sd2.get("sieve_rule_mode") == "rules_first"
+        record("MCP_update_domain_sieve_rule_mode", bool(ok_sd and ok_up and ok_sd2 and mode_ok), dom_name)
+    finally:
+        mcp_tool_json(cfg, token, sid, 19, "update_domain", {"domain": dom_name, "sieve_rule_mode": orig_mode})
+    verify_mcp_dns_srv(cfg, token, sid, dom_name)
+
+
+def exercise_sieve_jmap_mcp(cfg: AdminMCPConfig, token: str, sid: str) -> None:
+    verify_mcp_system_sieve_jmap(cfg, token, sid)
+    verify_mcp_domain_and_dns(cfg, token, sid)
+
+
 def run_admin_mcp_lifecycle(cfg: AdminMCPConfig) -> None:
     hdrs = admin_login(cfg)
     if hdrs is None:
@@ -246,6 +327,8 @@ def run_admin_mcp_lifecycle(cfg: AdminMCPConfig) -> None:
             if raw_tok:
                 sid = mcp_init_session(cfg, raw_tok, scope)
                 exercise_mcp_tools(cfg, raw_tok, sid, scope)
+                if scope == "read_write":
+                    exercise_sieve_jmap_mcp(cfg, raw_tok, sid)
     finally:
         cleanup_tokens(cfg, hdrs, created)
         st_out, _, _ = http_json(cfg.opener, cfg.admin_url, "/admin/logout", "POST", payload={}, headers=hdrs)

@@ -255,6 +255,54 @@ def test_contact_and_task_crud(cfg: WebmailConfig, hdrs: dict[str, str]) -> None
     test_task_crud(cfg, hdrs)
 
 
+def validate_sieve_syntax(cfg: WebmailConfig, hdrs: dict[str, str]) -> None:
+    st_bad, _, body_bad = web_req(
+        cfg.opener, cfg.base_url, "/api/v1/sieve/validate", "POST", json_body={"script": "invalid_cmd;"}, headers=hdrs
+    )
+    st_good, _, body_good = web_req(
+        cfg.opener, cfg.base_url, "/api/v1/sieve/validate", "POST", json_body={"script": 'require "fileinto";\nkeep;\n'}, headers=hdrs
+    )
+    bad_valid = (parse_json_obj(body_bad) or {}).get("valid")
+    good_valid = (parse_json_obj(body_good) or {}).get("valid")
+    ok = st_bad == 200 and st_good == 200 and bad_valid is False and good_valid is True
+    record("POST_sieve_validate", ok, f"bad={bad_valid} good={good_valid}")
+
+
+def exercise_sieve_crud(cfg: WebmailConfig, hdrs: dict[str, str], name: str) -> None:
+    script_src = 'require "fileinto";\nkeep;\n'
+    st_put, _, _ = web_req(
+        cfg.opener, cfg.base_url, f"/api/v1/sieve/scripts/{name}", "PUT", json_body={"script": script_src}, headers=hdrs
+    )
+    st_get, _, body_get = web_req(cfg.opener, cfg.base_url, f"/api/v1/sieve/scripts/{name}", headers=hdrs)
+    got_src = str((parse_json_obj(body_get) or {}).get("script") or "")
+    record("Webmail_sieve_PUT_GET", st_put == 200 and st_get == 200 and got_src == script_src, f"put={st_put} get={st_get}")
+
+    st_act, _, _ = web_req(cfg.opener, cfg.base_url, f"/api/v1/sieve/scripts/{name}/activate", "POST", json_body={}, headers=hdrs)
+    st_del_act, _, _ = web_req(cfg.opener, cfg.base_url, f"/api/v1/sieve/scripts/{name}", "DELETE", headers=hdrs)
+    record("Webmail_sieve_activate_and_guard", st_act == 200 and st_del_act == 409, f"act={st_act} del_active={st_del_act}")
+
+
+def test_sieve_scripts(cfg: WebmailConfig, hdrs: dict[str, str]) -> None:
+    st, _, body = web_req(cfg.opener, cfg.base_url, "/api/v1/sieve/scripts", headers=hdrs)
+    data = parse_json_obj(body) or {}
+    ok_list = st == 200 and isinstance(data.get("scripts"), list) and "ruleMode" in data and "capabilities" in data
+    record("GET_sieve_scripts", ok_list, f"status={st}")
+    prev_active = str(data.get("active") or "")
+    validate_sieve_syntax(cfg, hdrs)
+
+    name = f"e2e_web_{uuid.uuid4().hex[:6]}"
+    try:
+        exercise_sieve_crud(cfg, hdrs, name)
+    finally:
+        web_req(cfg.opener, cfg.base_url, "/api/v1/sieve/deactivate", "POST", json_body={}, headers=hdrs)
+        st_del, _, _ = web_req(cfg.opener, cfg.base_url, f"/api/v1/sieve/scripts/{name}", "DELETE", headers=hdrs)
+        record("DELETE_sieve_script", st_del in (200, 404), f"status={st_del}")
+        if prev_active:
+            web_req(
+                cfg.opener, cfg.base_url, f"/api/v1/sieve/scripts/{urllib.parse.quote(prev_active)}/activate", "POST", json_body={}, headers=hdrs
+            )
+
+
 def run_tests(args: argparse.Namespace) -> int:
     opener, cj = build_opener(args.insecure)
     cfg = WebmailConfig(
@@ -268,6 +316,7 @@ def run_tests(args: argparse.Namespace) -> int:
     test_get_endpoints(cfg, hdrs)
     test_folder_and_draft_crud(cfg, hdrs)
     test_contact_and_task_crud(cfg, hdrs)
+    test_sieve_scripts(cfg, hdrs)
 
     st, _, _ = web_req(cfg.opener, cfg.base_url, "/api/v1/auth/logout", "POST", json_body={}, headers=hdrs)
     record("Webmail_logout", st in (200, 204), f"status={st}")

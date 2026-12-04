@@ -12,11 +12,13 @@ ALL_SUITES = (
     "smtp",
     "imap",
     "pop3",
+    "sieve",
     "dav",
     "ews",
     "activesync",
     "mapihttp",
     "oab",
+    "jmap",
     "webmail",
     "admin_mcp",
 )
@@ -27,15 +29,13 @@ def build_suite_cmd(suite: str, args: argparse.Namespace, e2e_dir: Path) -> list
     ins = ["--insecure"] if args.insecure else []
     sni = ["--tls-server-name", args.tls_server_name] if args.tls_server_name else []
 
-    if suite == "smtp":
-        return base + [str(e2e_dir / "smtp_test.py"), "--host", args.host, "--user", args.user, "--password", args.password] + sni + ins
-    if suite == "imap":
-        peer = ["--peer-user", args.peer_user] if args.peer_user else []
-        return base + [str(e2e_dir / "imap_test.py"), "--host", args.host, "--user", args.user, "--password", args.password] + peer + sni + ins
-    if suite == "pop3":
-        return base + [str(e2e_dir / "pop3_test.py"), "--host", args.host, "--user", args.user, "--password", args.password] + sni + ins
+    host_scripts = {"smtp": "smtp_test.py", "imap": "imap_test.py", "pop3": "pop3_test.py", "sieve": "sieve_test.py"}
+    if suite in host_scripts:
+        extra = ["--peer-user", args.peer_user] if suite == "imap" and args.peer_user else []
+        return base + [str(e2e_dir / host_scripts[suite]), "--host", args.host, "--user", args.user, "--password", args.password] + extra + sni + ins
     if suite == "admin_mcp":
-        admin_creds = ["--admin-user", args.admin_user, "--admin-password", args.admin_password] if args.admin_user and args.admin_password else []
+        has_creds = bool(args.admin_user and args.admin_password)
+        admin_creds = ["--admin-user", args.admin_user, "--admin-password", args.admin_password] if has_creds else []
         return base + [str(e2e_dir / "admin_mcp_test.py"), "--admin-url", args.admin_url] + admin_creds + ins
 
     script_map = {
@@ -44,6 +44,7 @@ def build_suite_cmd(suite: str, args: argparse.Namespace, e2e_dir: Path) -> list
         "activesync": "activesync_test.py",
         "mapihttp": "mapihttp_test.py",
         "oab": "oab_test.py",
+        "jmap": "jmap_test.py",
         "webmail": "webmail_test.py",
     }
     return base + [str(e2e_dir / script_map[suite]), "--base-url", args.base_url, "--user", args.user, "--password", args.password] + ins

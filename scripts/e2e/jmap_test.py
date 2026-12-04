@@ -1,0 +1,380 @@
+#!/usr/bin/env python3
+"""Comprehensive live RFC 8620/8621/9661/9219 JMAP E2E test suite."""
+
+from __future__ import annotations
+
+import argparse
+import base64
+from dataclasses import dataclass
+import json
+import ssl
+import sys
+import urllib.error
+import urllib.request
+import uuid
+
+RESULTS: list[tuple[str, bool, str]] = []
+CAP_CORE = "urn:ietf:params:jmap:core"
+CAP_MAIL = "urn:ietf:params:jmap:mail"
+CAP_SUB = "urn:ietf:params:jmap:submission"
+CAP_VAC = "urn:ietf:params:jmap:vacationresponse"
+CAP_SIEVE = "urn:ietf:params:jmap:sieve"
+CAP_QUOTA = "urn:ietf:params:jmap:quota"
+ALL_USING = [CAP_CORE, CAP_MAIL, CAP_SUB, CAP_VAC, CAP_SIEVE, CAP_QUOTA]
+
+
+@dataclass(frozen=True)
+class JMAPConfig:
+    base_url: str
+    user: str
+    password: str
+    auth_header: str
+    opener: urllib.request.OpenerDirector
+    noredirect_opener: urllib.request.OpenerDirector
+
+
+def record(name: str, ok: bool, detail: str = "") -> None:
+    status = "PASS" if ok else "FAIL"
+    RESULTS.append((name, ok, detail))
+    print(f"[{status}] {name}" + (f" -> {detail}" if detail else ""))
+
+
+class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: object,
+        code: int,
+        msg: str,
+        headers: object,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        return None
+
+
+def build_openers(insecure: bool) -> tuple[urllib.request.OpenerDirector, urllib.request.OpenerDirector]:
+    ctx = ssl.create_default_context()
+    if insecure:
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    https_h = urllib.request.HTTPSHandler(context=ctx)
+    return urllib.request.build_opener(https_h), urllib.request.build_opener(https_h, NoRedirectHandler())
+
+
+def http_req(
+    opener: urllib.request.OpenerDirector,
+    base_url: str,
+    path: str,
+    method: str = "GET",
+    body: bytes | None = None,
+    headers: dict[str, str] | None = None,
+) -> tuple[int, dict[str, str], bytes]:
+    req = urllib.request.Request(base_url.rstrip("/") + path, data=body, method=method)
+    for k, v in (headers or {}).items():
+        req.add_header(k, v)
+    try:
+        with opener.open(req, timeout=20) as resp:
+            return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read()
+    except urllib.error.HTTPError as e:
+        return e.code, {k.lower(): v for k, v in e.headers.items()}, e.read()
+
+
+def jmap_call(cfg: JMAPConfig, calls: list[list[object]]) -> dict:
+    payload = json.dumps({"using": ALL_USING, "methodCalls": calls}).encode("utf-8")
+    st, _, raw = http_req(
+        cfg.opener,
+        cfg.base_url,
+        "/jmap/api",
+        "POST",
+        body=payload,
+        headers={"Authorization": cfg.auth_header, "Content-Type": "application/json"},
+    )
+    if st != 200:
+        return {"status": st, "methodResponses": []}
+    return json.loads(raw.decode("utf-8"))
+
+
+def test_discovery_and_session(cfg: JMAPConfig) -> str:
+    st_wk, h_wk, _ = http_req(cfg.noredirect_opener, cfg.base_url, "/.well-known/jmap")
+    loc = h_wk.get("location", "")
+    record("JMAP_well_known_redirect", st_wk in (307, 308) and loc.endswith("/jmap/session"), f"st={st_wk} loc={loc}")
+
+    st_un, h_un, _ = http_req(cfg.opener, cfg.base_url, "/jmap/session")
+    record("JMAP_session_unauth_401", st_un == 401 and "www-authenticate" in h_un, f"st={st_un}")
+
+    st_ok, _, raw = http_req(cfg.opener, cfg.base_url, "/jmap/session", headers={"Authorization": cfg.auth_header})
+    sess = json.loads(raw.decode("utf-8")) if st_ok == 200 else {}
+    prim = sess.get("primaryAccounts") or {}
+    acct_id = str(prim.get(CAP_MAIL) or "")
+    caps_ok = set(ALL_USING).issubset(prim.keys())
+    sess_ok = st_ok == 200 and sess.get("username") == cfg.user and sess.get("apiUrl") == "/jmap/api"
+    record("JMAP_session_metadata", sess_ok and caps_ok and bool(acct_id), f"st={st_ok} accountId={acct_id}")
+    return acct_id
+
+
+def test_core_and_blobs(cfg: JMAPConfig, acct_id: str) -> None:
+    res = jmap_call(
+        cfg,
+        [
+            ["Core/echo", {"hello": "jmap", "items": [{"id": "k1"}]}, "c0"],
+            ["Core/echo", {"#picked": {"resultOf": "c0", "name": "Core/echo", "path": "/items/*/id"}}, "c1"],
+        ],
+    )
+    mr = res.get("methodResponses") or []
+    picked = mr[1][1].get("picked") if len(mr) == 2 else None
+    record("JMAP_Core_echo_ResultRef", picked == ["k1"], f"picked={picked}")
+
+    content = b'require ["fileinto"];\nkeep;\n'
+    st_up, _, raw_up = http_req(
+        cfg.opener,
+        cfg.base_url,
+        f"/jmap/upload/{acct_id}",
+        "POST",
+        body=content,
+        headers={"Authorization": cfg.auth_header, "Content-Type": "application/sieve"},
+    )
+    blob_id = str(json.loads(raw_up).get("blobId") or "") if st_up in (200, 201) else ""
+    st_dl, _, raw_dl = http_req(
+        cfg.opener,
+        cfg.base_url,
+        f"/jmap/download/{acct_id}/{blob_id}/probe.sieve",
+        headers={"Authorization": cfg.auth_header},
+    )
+    record("JMAP_Blob_upload_download", st_up in (200, 201) and st_dl == 200 and raw_dl == content, f"up={st_up} dl={st_dl}")
+
+
+def pick_draft_mailbox(cfg: JMAPConfig, acct_id: str) -> str:
+    mb_res = jmap_call(cfg, [["Mailbox/get", {"accountId": acct_id}, "mb_list"]])
+    mr = mb_res.get("methodResponses") or []
+    mb_list = mr[0][1].get("list") or [] if mr else []
+    for m in mb_list:
+        if m.get("role") == "drafts":
+            return str(m.get("id") or "")
+    return str(mb_list[0].get("id") or "") if mb_list else ""
+
+
+def has_jmap_error(mr: list) -> bool:
+    return any(item[0] == "error" for item in mr)
+
+
+def verify_mail_list_results(mr: list) -> tuple[bool, str, int]:
+    if len(mr) != 5 or has_jmap_error(mr):
+        return False, "", 0
+    created_map = mr[1][1].get("created", {})
+    created_mb = str(created_map.get("m1", {}).get("id", ""))
+    identities = mr[3][1].get("list", [])
+    quotas = mr[4][1].get("list", [])
+    return bool(created_mb and identities and quotas), created_mb, len(identities)
+
+
+def test_mail_and_submission_guard(cfg: JMAPConfig, acct_id: str) -> None:
+    fld_name = f"E2E_JMAP_{uuid.uuid4().hex[:6]}"
+    res = jmap_call(
+        cfg,
+        [
+            ["Mailbox/get", {"accountId": acct_id}, "mb0"],
+            ["Mailbox/set", {"accountId": acct_id, "create": {"m1": {"name": fld_name}}}, "mb1"],
+            ["Email/query", {"accountId": acct_id, "limit": 5}, "eq0"],
+            ["Identity/get", {"accountId": acct_id}, "id0"],
+            ["Quota/get", {"accountId": acct_id}, "qt0"],
+        ],
+    )
+    ok, created_mb, id_count = verify_mail_list_results(res.get("methodResponses") or [])
+    record("JMAP_Mailbox_Email_Identity_Quota", ok, f"mb={created_mb} ids={id_count}")
+    if created_mb:
+        jmap_call(cfg, [["Mailbox/set", {"accountId": acct_id, "destroy": [created_mb]}, "mb2"]])
+    test_forged_submission_guard(cfg, acct_id)
+
+
+def test_forged_submission_guard(cfg: JMAPConfig, acct_id: str) -> None:
+    draft_mb = pick_draft_mailbox(cfg, acct_id)
+    mb_map = {draft_mb: True} if draft_mb else {}
+    spoof_res = jmap_call(
+        cfg,
+        [
+            [
+                "Email/set",
+                {
+                    "accountId": acct_id,
+                    "create": {
+                        "d1": {
+                            "mailboxIds": mb_map,
+                            "from": [{"email": f"spoofed-{uuid.uuid4().hex[:6]}@hermesdns.com"}],
+                            "to": [{"email": cfg.user}],
+                            "subject": "E2E JMAP Forged Sender",
+                            "bodyValues": {"t1": {"value": "should not send"}},
+                            "textBody": [{"partId": "t1"}],
+                        }
+                    },
+                },
+                "e0",
+            ],
+            [
+                "EmailSubmission/set",
+                {"accountId": acct_id, "create": {"s1": {"identityId": "id-forged", "emailId": "#d1"}}},
+                "s0",
+            ],
+        ],
+    )
+    smr = spoof_res.get("methodResponses") or []
+    draft_id = str(((smr[0][1].get("created") or {}).get("d1") or {}).get("id") or "") if len(smr) >= 1 else ""
+    not_created = (smr[1][1].get("notCreated") or {}) if len(smr) >= 2 else {}
+    record("JMAP_Submission_forged_sender_refused", "s1" in not_created, f"notCreated={list(not_created.keys())}")
+    if draft_id:
+        jmap_call(cfg, [["Email/set", {"accountId": acct_id, "destroy": [draft_id]}, "e1"]])
+
+
+def upload_sieve_blob(cfg: JMAPConfig, acct_id: str, script: str) -> str:
+    st, _, raw = http_req(
+        cfg.opener,
+        cfg.base_url,
+        f"/jmap/upload/{acct_id}",
+        "POST",
+        body=script.encode("utf-8"),
+        headers={"Authorization": cfg.auth_header, "Content-Type": "application/sieve"},
+    )
+    return str(json.loads(raw).get("blobId") or "") if st in (200, 201) else ""
+
+
+def find_active_sieve_id(cfg: JMAPConfig, acct_id: str) -> str:
+    init_res = jmap_call(cfg, [["SieveScript/get", {"accountId": acct_id}, "sg0"]])
+    mr = init_res.get("methodResponses") or []
+    orig_list = mr[0][1].get("list") or [] if mr else []
+    for s in orig_list:
+        if s.get("isActive"):
+            return str(s["id"])
+    return ""
+
+
+def parse_sieve_set_result(mr: list) -> tuple[bool, str]:
+    if len(mr) < 4:
+        return False, ""
+    bad_err = (mr[0][1].get("error") or {}).get("type")
+    good_err = mr[1][1].get("error")
+    created_id = str(((mr[2][1].get("created") or {}).get("s1") or {}).get("id") or "")
+    qids = mr[3][1].get("ids") or []
+    ok = bad_err == "invalidSieve" and good_err is None and bool(created_id) and created_id in qids
+    return ok, created_id
+
+
+def test_sieve_and_vacation(cfg: JMAPConfig, acct_id: str) -> None:
+    bad_blob = upload_sieve_blob(cfg, acct_id, "not_valid_sieve;\n")
+    good_blob = upload_sieve_blob(cfg, acct_id, 'require "fileinto";\nkeep;\n')
+    prev_active = find_active_sieve_id(cfg, acct_id)
+    tmp_name = f"e2e_jmap_{uuid.uuid4().hex[:6]}"
+    created_id = ""
+    try:
+        res = jmap_call(
+            cfg,
+            [
+                ["SieveScript/validate", {"accountId": acct_id, "blobId": bad_blob}, "sv_bad"],
+                ["SieveScript/validate", {"accountId": acct_id, "blobId": good_blob}, "sv_good"],
+                [
+                    "SieveScript/set",
+                    {
+                        "accountId": acct_id,
+                        "create": {"s1": {"name": tmp_name, "blobId": good_blob}},
+                        "onSuccessActivateScript": "#s1",
+                    },
+                    "ss0",
+                ],
+                ["SieveScript/query", {"accountId": acct_id}, "sq0"],
+            ],
+        )
+        ok, created_id = parse_sieve_set_result(res.get("methodResponses") or [])
+        record("JMAP_SieveScript_validate_set_query", ok, f"id={created_id}")
+    finally:
+        if created_id:
+            deact: dict[str, object] = {"accountId": acct_id, "onSuccessDeactivateScript": True, "destroy": [created_id]}
+            if prev_active:
+                deact["onSuccessActivateScript"] = prev_active
+            jmap_call(cfg, [["SieveScript/set", deact, "ss_clean"]])
+
+    test_vacation_roundtrip(cfg, acct_id)
+
+
+def test_vacation_roundtrip(cfg: JMAPConfig, acct_id: str) -> None:
+    cur_res = jmap_call(cfg, [["VacationResponse/get", {"accountId": acct_id, "ids": ["singleton"]}, "vg0"]])
+    cur_list = (cur_res.get("methodResponses") or [[None, {}]])[0][1].get("list") or [{}]
+    orig = cur_list[0] if cur_list else {}
+    try:
+        res = jmap_call(
+            cfg,
+            [
+                [
+                    "VacationResponse/set",
+                    {
+                        "accountId": acct_id,
+                        "update": {"singleton": {"isEnabled": False, "subject": "E2E JMAP OOF", "textBody": "Probe"}},
+                    },
+                    "vs0",
+                ],
+                ["VacationResponse/get", {"accountId": acct_id, "ids": ["singleton"]}, "vg1"],
+            ],
+        )
+        mr = res.get("methodResponses") or []
+        got = ((mr[1][1].get("list") or [{}])[0]) if len(mr) >= 2 else {}
+        record("JMAP_VacationResponse_roundtrip", got.get("subject") == "E2E JMAP OOF", f"subject={got.get('subject')}")
+    finally:
+        restore = {
+            "isEnabled": bool(orig.get("isEnabled", False)),
+            "subject": str(orig.get("subject") or ""),
+            "textBody": str(orig.get("textBody") or ""),
+        }
+        jmap_call(cfg, [["VacationResponse/set", {"accountId": acct_id, "update": {"singleton": restore}}, "vs_restore"]])
+
+
+def test_push_ssrf_and_eventsource(cfg: JMAPConfig) -> None:
+    res = jmap_call(
+        cfg,
+        [["PushSubscription/set", {"create": {"p1": {"deviceClientId": "e2e", "url": "http://127.0.0.1:9999/hook"}}}, "p0"]],
+    )
+    mr = res.get("methodResponses") or [[None, {}]]
+    not_created = mr[0][1].get("notCreated") or {}
+    record("JMAP_PushSubscription_SSRF_blocked", "p1" in not_created, f"notCreated={list(not_created.keys())}")
+
+    st_sse, _, body_sse = http_req(
+        cfg.opener,
+        cfg.base_url,
+        "/jmap/eventsource?types=*&closeafter=state&ping=0",
+        headers={"Authorization": cfg.auth_header},
+    )
+    txt = body_sse.decode("utf-8", errors="replace")
+    record("JMAP_EventSource_state", st_sse == 200 and "event: state" in txt, f"st={st_sse}")
+
+
+def run_tests(args: argparse.Namespace) -> int:
+    opener, noredirect = build_openers(args.insecure)
+    raw_cred = f"{args.user}:{args.password}".encode("utf-8")
+    cfg = JMAPConfig(
+        base_url=args.base_url.rstrip("/"),
+        user=args.user,
+        password=args.password,
+        auth_header="Basic " + base64.b64encode(raw_cred).decode("ascii"),
+        opener=opener,
+        noredirect_opener=noredirect,
+    )
+    acct_id = test_discovery_and_session(cfg)
+    if acct_id:
+        test_core_and_blobs(cfg, acct_id)
+        test_mail_and_submission_guard(cfg, acct_id)
+        test_sieve_and_vacation(cfg, acct_id)
+        test_push_ssrf_and_eventsource(cfg)
+
+    failed = [r for r in RESULTS if not r[1]]
+    print(f"\nSUMMARY: {len(RESULTS) - len(failed)}/{len(RESULTS)} passed, {len(failed)} failed")
+    return 1 if failed else 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Live RFC 8620/8621/9661/9219 JMAP E2E test suite")
+    parser.add_argument("--base-url", required=True, help="Base HTTPS URL (e.g. https://mail.hermesdns.com)")
+    parser.add_argument("--user", required=True, help="Test user email")
+    parser.add_argument("--password", required=True, help="Test user password")
+    parser.add_argument("--insecure", action="store_true", help="Skip TLS certificate verification")
+    args = parser.parse_args()
+    return run_tests(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
