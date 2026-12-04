@@ -16,6 +16,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import xml.etree.ElementTree as ET
+from xml.sax.saxutils import escape as xml_escape
 
 RESULTS: list[tuple[str, bool, str]] = []
 
@@ -661,26 +663,60 @@ def decode_prop_rows(buf: bytes, off: int, count: int, cols: list[int]) -> tuple
     return rows, off
 
 
-def build_cat_test_msg_batch(sender: str, subject: str, delivery_ft: int) -> bytes:
-    inbox_eid = mapi_make_eid(1, 0x0D)
-    ops = bytearray()
-    ops += struct.pack("<BBBBHQB", 0x06, 0, 0, 1, 1252, inbox_eid, 0)
-    pvs = bytearray(struct.pack("<H", 3))
-    pvs += struct.pack("<I", 0x0C1A001F) + encode_unicode(sender)
-    pvs += struct.pack("<I", 0x0037001F) + encode_unicode(subject)
-    pvs += struct.pack("<IQ", 0x0E060040, delivery_ft)
-    ops += struct.pack("<BBBH", 0x0A, 0, 1, len(pvs)) + pvs
-    ops += struct.pack("<BBBBB", 0x0C, 0, 1, 1, 0x02)
-    return bytes(ops)
+def ews_soap_call(cfg: MAPIConfig, body_xml: str) -> tuple[int, bytes]:
+    soap = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" '
+        'xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types" '
+        'xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages">'
+        '<soap:Header><t:RequestServerVersion Version="Exchange2016"/></soap:Header>'
+        f"<soap:Body>{body_xml}</soap:Body>"
+        "</soap:Envelope>"
+    ).encode("utf-8")
+    req = urllib.request.Request(cfg.base_url.rstrip("/") + "/ews/exchange.asmx", data=soap, method="POST")
+    token = base64.b64encode(f"{cfg.user}:{cfg.password}".encode("utf-8")).decode("ascii")
+    req.add_header("Authorization", f"Basic {token}")
+    req.add_header("Content-Type", "text/xml; charset=utf-8")
+    try:
+        with cfg.opener.open(req, timeout=20) as resp:
+            return resp.status, resp.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
 
 
-def parse_created_mid(resp_rops: bytes) -> int:
-    ec_create = struct.unpack_from("<I", resp_rops, 2)[0]
-    ec_set = struct.unpack_from("<I", resp_rops, 9)[0]
-    ec_save = struct.unpack_from("<I", resp_rops, 17)[0]
-    if ec_create != 0 or ec_set != 0 or ec_save != 0:
-        raise RuntimeError(f"seed message ROPs failed: create={ec_create:#x} set={ec_set:#x} save={ec_save:#x}")
-    return struct.unpack_from("<Q", resp_rops, 22)[0]
+def ews_seed_cat_message(cfg: MAPIConfig, sender: str, subject: str, iso_ts: str) -> str:
+    req_xml = (
+        '<m:CreateItem MessageDisposition="SaveOnly">'
+        '<m:SavedItemFolderId><t:DistinguishedFolderId Id="drafts"/></m:SavedItemFolderId>'
+        "<m:Items><t:Message>"
+        f"<t:Subject>{xml_escape(subject)}</t:Subject>"
+        '<t:Body BodyType="Text">Categorized SortTable E2E</t:Body>'
+        "<t:ExtendedProperty>"
+        '<t:ExtendedFieldURI PropertyTag="0x0C1A" PropertyType="String"/>'
+        f"<t:Value>{xml_escape(sender)}</t:Value>"
+        "</t:ExtendedProperty>"
+        "<t:ExtendedProperty>"
+        '<t:ExtendedFieldURI PropertyTag="0x0E06" PropertyType="SystemTime"/>'
+        f"<t:Value>{iso_ts}</t:Value>"
+        "</t:ExtendedProperty>"
+        "</t:Message></m:Items>"
+        "</m:CreateItem>"
+    )
+    st, body = ews_soap_call(cfg, req_xml)
+    if st != 200:
+        raise RuntimeError(f"EWS CreateItem status={st}")
+    root = ET.fromstring(body)
+    for elem in root.iter():
+        if elem.tag.split("}")[-1] == "ItemId" and elem.attrib.get("Id"):
+            return elem.attrib["Id"]
+    raise RuntimeError(f"EWS CreateItem missing ItemId: {body.decode('utf-8', errors='replace')[:300]}")
+
+
+def ews_hard_delete_items(cfg: MAPIConfig, item_ids: list[str]) -> None:
+    if not item_ids:
+        return
+    ids_xml = "".join(f'<t:ItemId Id="{xml_escape(iid)}"/>' for iid in item_ids)
+    ews_soap_call(cfg, f'<m:DeleteItem DeleteType="HardDelete"><m:ItemIds>{ids_xml}</m:ItemIds></m:DeleteItem>')
 
 
 def test_mapihttp_categorized_sort_table(cfg: MAPIConfig) -> None:
@@ -693,32 +729,30 @@ def test_mapihttp_categorized_sort_table(cfg: MAPIConfig) -> None:
         return
 
     tag = f"CatSortE2E-{uuid.uuid4().hex[:8]}"
-    created_mids: list[int] = []
-    inbox_h = 0xFFFFFFFF
+    created_item_ids: list[str] = []
+    drafts_h = 0xFFFFFFFF
     logon_h = 0xFFFFFFFF
     table_h = 0xFFFFFFFF
     try:
+        seed_specs = [
+            (f"{tag}-Alpha", f"{tag} OldAlpha", "2025-01-02T00:00:01Z"),
+            (f"{tag}-Beta", f"{tag} NewBeta", "2025-01-02T00:00:05Z"),
+            (f"{tag}-Alpha", f"{tag} MidAlpha", "2025-01-02T00:00:03Z"),
+        ]
+        for sender, subj, iso_ts in seed_specs:
+            created_item_ids.append(ews_seed_cat_message(cfg, sender, subj, iso_ts))
+
+        drafts_eid = mapi_make_eid(1, 0x0E)
         rops_init = bytearray(struct.pack("<BBBBIIH", 0xFE, 0, 0, 0x01, 0, 0, 0))
-        rops_init += struct.pack("<BBBBQB", 0x02, 0, 0, 1, mapi_make_eid(1, 0x0D), 0)
+        rops_init += struct.pack("<BBBBQB", 0x02, 0, 0, 1, drafts_eid, 0)
         r_init, h_init = mapi_exec(cfg, bytes(rops_init), [0xFFFFFFFF, 0xFFFFFFFF])
         ec_logon = struct.unpack_from("<I", r_init, 2)[0]
         if ec_logon != 0:
             record("MAPIHTTP_CatSort_Logon", False, f"ec={ec_logon:#x}")
             return
-        logon_h, inbox_h = h_init[0], h_init[1]
+        logon_h, drafts_h = h_init[0], h_init[1]
 
-        base_ft = 133800000000000000
-        seed_specs = [
-            (f"{tag}-Alpha", f"{tag} OldAlpha", base_ft + 10000000),
-            (f"{tag}-Beta", f"{tag} NewBeta", base_ft + 50000000),
-            (f"{tag}-Alpha", f"{tag} MidAlpha", base_ft + 30000000),
-        ]
-        for sender, subj, ft in seed_specs:
-            r_seed, h_seed = mapi_exec(cfg, build_cat_test_msg_batch(sender, subj, ft), [inbox_h, 0xFFFFFFFF])
-            created_mids.append(parse_created_mid(r_seed))
-            if h_seed[1] != 0xFFFFFFFF:
-                mapi_exec(cfg, struct.pack("<BBB", 0x01, 0, 0), [h_seed[1]])
-
+        expected_mid_ft = (1735776003 + 11644473600) * 10000000
         cols = [0x674D0014, 0x0FF50003, 0x36020003, 0x0C1A001F, 0x0E060040, 0x0037001F]
         res_bytes = struct.pack("<BII", 3, 0x00010001, 0x0037001F) + struct.pack("<I", 0x0037001F) + encode_unicode(tag)
         ops = bytearray()
@@ -729,16 +763,15 @@ def test_mapihttp_categorized_sort_table(cfg: MAPIConfig) -> None:
         ops += struct.pack("<HHB", 0x001F, 0x0C1A, 0x01)
         ops += struct.pack("<HHB", 0x0040, 0x0E06, 0x04)
         ops += struct.pack("<HHB", 0x001F, 0x0037, 0x00)
-        ops += struct.pack("<BBBBH", 0x15, 0, 1, 0, 1, 10)
+        ops += struct.pack("<BBBBBH", 0x15, 0, 1, 0, 1, 10)
 
-        r_cat, h_cat = mapi_exec(cfg, bytes(ops), [inbox_h, 0xFFFFFFFF])
+        r_cat, h_cat = mapi_exec(cfg, bytes(ops), [drafts_h, 0xFFFFFFFF])
         table_h = h_cat[1]
-        ec_gct = struct.unpack_from("<I", r_cat, 2)[0]
+        ec_gct, gct_rc = struct.unpack_from("<II", r_cat, 2)
         ec_res = struct.unpack_from("<I", r_cat, 12)[0]
         ec_sc = struct.unpack_from("<I", r_cat, 19)[0]
         ec_sort = struct.unpack_from("<I", r_cat, 26)[0]
-        ec_qr = struct.unpack_from("<I", r_cat, 33)[0]
-        qr_count = struct.unpack_from("<H", r_cat, 38)[0]
+        ec_qr, qr_seek, qr_count = struct.unpack_from("<IBH", r_cat, 33)
         hdr_rows, _ = decode_prop_rows(r_cat, 40, qr_count, cols)
         ok_headers = (
             ec_gct == 0 and ec_res == 0 and ec_sc == 0 and ec_sort == 0 and ec_qr == 0
@@ -747,10 +780,14 @@ def test_mapihttp_categorized_sort_table(cfg: MAPIConfig) -> None:
             and hdr_rows[0].get(0x0FF50003) == 4
             and hdr_rows[0].get(0x36020003) == 1
             and hdr_rows[1].get(0x0C1A001F) == f"{tag}-Alpha"
-            and hdr_rows[1].get(0x0E060040) == base_ft + 30000000
+            and hdr_rows[1].get(0x0E060040) == expected_mid_ft
             and hdr_rows[1].get(0x36020003) == 2
         )
-        record("MAPIHTTP_CatSort_MaxCategory_QueryRows", ok_headers, f"sort_ec={ec_sort:#x} rows={len(hdr_rows)}")
+        record(
+            "MAPIHTTP_CatSort_MaxCategory_QueryRows",
+            ok_headers,
+            f"rows={len(hdr_rows)} ec=({ec_gct:#x},{ec_res:#x},{ec_sc:#x},{ec_sort:#x},{ec_qr:#x})",
+        )
         if not ok_headers:
             return
 
@@ -789,13 +826,11 @@ def test_mapihttp_categorized_sort_table(cfg: MAPIConfig) -> None:
         ok_restore = ec_scs == 0 and ec_qp == 0 and qp_den == 4 and ec_free == 0 and ec_reset == 0
         record("MAPIHTTP_CatSort_SetCollapseState_Seek_Reset", ok_restore, f"scs={ec_scs:#x} pos={qp_num}/{qp_den} reset={ec_reset:#x}")
     finally:
-        if created_mids and inbox_h != 0xFFFFFFFF:
-            hd = struct.pack("<BBBBB", 0x91, 0, 0, 0, 0) + struct.pack("<H", len(created_mids)) + struct.pack(f"<{len(created_mids)}Q", *created_mids)
-            mapi_exec(cfg, hd, [inbox_h])
-        for hnd in (table_h, inbox_h, logon_h):
+        for hnd in (table_h, drafts_h, logon_h):
             if hnd != 0xFFFFFFFF:
                 mapi_exec(cfg, struct.pack("<BBB", 0x01, 0, 0), [hnd])
         mapi_req(cfg.opener, cfg.base_url, mbox_path, "POST", cfg.user, cfg.password, "Disconnect", struct.pack("<I", 0))
+        ews_hard_delete_items(cfg, created_item_ids)
 
 
 def run_tests(args: argparse.Namespace) -> int:
