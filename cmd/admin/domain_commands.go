@@ -32,7 +32,7 @@ var domainCommands = []command{
 	{
 		name:    "update-domain",
 		args:    "<domain> [options]...",
-		note:    "update domain: --status, --max-users, --plus-addressing, --mta-sts, --org, --title, --address, --admin-name, --tel",
+		note:    "update domain: --status, --max-users, --plus-addressing, --mta-sts, --sieve-rule-mode, --org, --title, --address, --admin-name, --tel",
 		minArgs: 2, maxArgs: 0,
 		run: runUpdateDomain,
 	},
@@ -196,6 +196,7 @@ func runShowDomain(c *cmdContext) {
 	outf("Users:            active=%d inactive=%d virtual=%d (max: %d)\n", detail.ActiveUsers, detail.InactiveUsers, detail.VirtualUsers, detail.MaxUser)
 	outf("Plus Addressing:  %t\n", detail.PlusAddressing)
 	outf("MTA-STS Enabled:  %t\n", detail.MTASTSEnabled)
+	outf("Sieve Rule Mode:  %s\n", domainSieveRuleLabel(detail.SieveRuleMode))
 	showDomainMeta(detail)
 	showDomainExtended(c.dir, detail.Name, detail.ID)
 }
@@ -286,6 +287,7 @@ func domainDefaultParts(u directory.UserCreateDefaults) []string {
 		val  *bool
 	}{
 		{"web", u.Web}, {"eas", u.EAS}, {"dav", u.DAV},
+		{"sieve", u.Sieve}, {"jmap", u.JMAP},
 		{"smtp", u.SMTP}, {"pop3_imap", u.POP3IMAP}, {"chgpasswd", u.ChgPasswd},
 	} {
 		if bf.val != nil {
@@ -305,6 +307,14 @@ type domainUpdateOpts struct {
 	address        *string
 	adminName      *string
 	tel            *string
+	sieveRuleMode  *string
+}
+
+func domainSieveRuleLabel(mode string) string {
+	if strings.TrimSpace(mode) == "" {
+		return "inherit"
+	}
+	return mode
 }
 
 func parseDomainStatus(val string) (int, error) {
@@ -392,6 +402,17 @@ func parseDomainUpdateTextFlag(arg string, opts *domainUpdateOpts) (bool, error)
 			return true, nil
 		}
 	}
+	if val, ok := strings.CutPrefix(arg, "--sieve-rule-mode="); ok {
+		mode := strings.TrimSpace(val)
+		if mode == "inherit" {
+			mode = ""
+		}
+		if !directory.ValidDomainSieveRuleMode(mode) {
+			return true, fmt.Errorf("invalid sieve-rule-mode %q", val)
+		}
+		opts.sieveRuleMode = &mode
+		return true, nil
+	}
 	return false, nil
 }
 
@@ -430,6 +451,9 @@ func applyDomainUpdateOpts(upd *directory.DomainUpdate, opts domainUpdateOpts) {
 	if opts.tel != nil {
 		upd.Tel = *opts.tel
 	}
+	if opts.sieveRuleMode != nil {
+		upd.SieveRuleMode = *opts.sieveRuleMode
+	}
 }
 
 func runUpdateDomain(c *cmdContext) {
@@ -460,6 +484,7 @@ func runUpdateDomain(c *cmdContext) {
 		Tel:            cur.Tel,
 		PlusAddressing: cur.PlusAddressing,
 		MTASTSEnabled:  cur.MTASTSEnabled,
+		SieveRuleMode:  cur.SieveRuleMode,
 	}
 	applyDomainUpdateOpts(&upd, opts)
 	res, err := c.dir.UpdateDomain(id, upd)

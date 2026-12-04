@@ -79,6 +79,7 @@ func acmeResolver() fakeResolver {
 			"_imaps._tcp.acme.test":        {{Target: "mail.acme.test.", Port: 993}},
 			"_submission._tcp.acme.test":   {{Target: "mail.acme.test.", Port: 587}},
 			"_caldavs._tcp.acme.test":      {{Target: "mail.acme.test.", Port: 443}},
+			"_sieve._tcp.acme.test":        {{Target: "mail.acme.test.", Port: 4190}},
 		},
 	}
 }
@@ -114,6 +115,8 @@ func TestCheckDomainDNS(t *testing.T) {
 		"Submission SRV":   {true, "mail.acme.test:587"},
 		"CalDAV SRV":       {true, "mail.acme.test:443"},
 		"DAV TXT":          {true, "path=/dav"},
+		"ManageSieve SRV":  {true, "mail.acme.test:4190"},
+		"JMAP SRV":         {false, "no _jmap._tcp"},
 		"CardDAV SRV":      {false, "no _carddavs"},
 		"POP3 SRV":         {false, "no _pop3s"},
 	}

@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"hermex/internal/directory"
 )
@@ -266,6 +267,11 @@ func (s *Server) saveDomainUpdate(id, uid int64, r *http.Request) map[string]any
 	data := map[string]any{}
 	plusVal := r.PostFormValue("plusAddressing") == "1" || r.PostFormValue("plusAddressing") == "on"
 	mtaSTSVal := r.PostFormValue("mtaSTSEnabled") == "1" || r.PostFormValue("mtaSTSEnabled") == "on"
+	sieveMode := strings.TrimSpace(r.PostFormValue("sieveRuleMode"))
+	if !directory.ValidDomainSieveRuleMode(sieveMode) {
+		data["Error"] = "domainDetail.sieveRuleModeInvalid"
+		return data
+	}
 	found, err := s.dir.UpdateDomain(id, directory.DomainUpdate{
 		Status:         formInt(r, "status"),
 		MaxUser:        int64(formInt(r, "maxUser")),
@@ -275,6 +281,7 @@ func (s *Server) saveDomainUpdate(id, uid int64, r *http.Request) map[string]any
 		Tel:            r.PostFormValue("tel"),
 		PlusAddressing: plusVal,
 		MTASTSEnabled:  mtaSTSVal,
+		SieveRuleMode:  sieveMode,
 	})
 	if err != nil {
 		data["Error"] = s.notice("userDetail.saveFailed", err)

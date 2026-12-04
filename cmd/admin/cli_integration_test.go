@@ -158,13 +158,13 @@ func verifyDomainUpdateAndBranding(t *testing.T, env *cliTestEnv, domID int64) {
 }
 
 func verifyDomainPartialUpdate(t *testing.T, env *cliTestEnv, domID int64) {
-	env.capture(runUpdateDomain, "update-domain", "clitest.test", "--title=Acme", "--plus-addressing=true", "--mta-sts=on")
+	env.capture(runUpdateDomain, "update-domain", "clitest.test", "--title=Acme", "--plus-addressing=true", "--mta-sts=on", "--sieve-rule-mode=sieve_only")
 	env.capture(runUpdateDomain, "update-domain", "clitest.test", "--tel=+90123")
 	dd, ok, err := env.dir.GetDomain(domID)
 	if err != nil || !ok {
 		t.Fatalf("GetDomain: ok=%t err=%v", ok, err)
 	}
-	if dd.Title != "Acme" || dd.Tel != "+90123" || dd.MaxUser != 25 || !dd.PlusAddressing || !dd.MTASTSEnabled {
+	if dd.Title != "Acme" || dd.Tel != "+90123" || dd.MaxUser != 25 || !dd.PlusAddressing || !dd.MTASTSEnabled || dd.SieveRuleMode != directory.SieveRuleModeSieveOnly {
 		t.Fatalf("GetDomain after partial updates = %+v", dd)
 	}
 }
@@ -206,7 +206,7 @@ func verifyDomainDefaultsMerge(t *testing.T, env *cliTestEnv, domID int64) {
 	assertContainsAll(t, "defaults read", defRead, "102400", `"lang": "tr"`)
 
 	showOut := env.capture(runShowDomain, "show-domain", "clitest.test")
-	assertContainsAll(t, "show-domain", showOut, "storage_kb=102400", "web=true", `footer="Foot"`)
+	assertContainsAll(t, "show-domain", showOut, "storage_kb=102400", "web=true", `footer="Foot"`, "Sieve Rule Mode:")
 }
 
 func verifyDomainSyncPolicyClear(t *testing.T, env *cliTestEnv) {
@@ -270,7 +270,11 @@ func TestCLIIntegrationUserAndQuarantineLifecycle(t *testing.T) {
 }
 
 func verifyUserUpdatesAndShow(t *testing.T, env *cliTestEnv) {
-	env.capture(runUpdateUser, "update-user", "alice@clitest.test", "--lang=tr")
+	env.capture(runUpdateUser, "update-user", "alice@clitest.test", "--lang=tr", "--sieve=off", "--jmap=on")
+	uAfter, uFound, uErr := env.dir.GetUser("alice@clitest.test")
+	if uErr != nil || !uFound || uAfter.Sieve || !uAfter.JMAP {
+		t.Fatalf("update-user sieve/jmap = (%+v, found=%t, err=%v)", uAfter, uFound, uErr)
+	}
 	env.capture(runUpdateUser, "update-user", "alice@clitest.test", "--name=")
 	props, pErr := env.dir.GetUserProperties("alice@clitest.test")
 	if pErr != nil || props[uint32(mapi.PrDisplayName)] != "" {
@@ -283,7 +287,7 @@ func verifyUserUpdatesAndShow(t *testing.T, env *cliTestEnv) {
 
 	env.capture(runSetUserHide, "set-user-hide", "alice@clitest.test", "--gal=on", "--anr=on")
 	showOut := env.capture(runShowUser, "show-user", "alice@clitest.test")
-	assertContainsAll(t, "show-user", showOut, "Address HideMask: 0x9", `"tr"`, "Services:")
+	assertContainsAll(t, "show-user", showOut, "Address HideMask: 0x9", `"tr"`, "Services:", "sieve=false", "jmap=true")
 }
 
 func verifyUserQuarantineActions(t *testing.T, env *cliTestEnv, maildir string) {
@@ -456,9 +460,10 @@ func verifyQuarantineLogRetentionAndSystemSettings(t *testing.T, env *cliTestEnv
 	if err := json.Unmarshal([]byte(sysRaw), &sysMap); err != nil {
 		t.Fatalf("unmarshal show-system-settings: %v\n%s", err, sysRaw)
 	}
-	if len(sysMap) != 26 || strings.Contains(sysRaw, "topsecret") {
+	if len(sysMap) != 28 || strings.Contains(sysRaw, "topsecret") {
 		t.Fatalf("show-system-settings keys=%d leaked=%t", len(sysMap), strings.Contains(sysRaw, "topsecret"))
 	}
+	verifyCLISieveJMAPCmdsRegistered(t, env, sysMap)
 }
 
 func assertCLIUserProps(t *testing.T, dir *directory.SQLDirectory, email string, want map[uint32]string) {
@@ -512,6 +517,47 @@ func TestCLIIntegrationPublicFolderTokensAndMailq(t *testing.T) {
 	assertContainsAll(t, "create-mcp-token", tokOut, "Token:", "alice@clitest.test")
 
 	verifyMailqLifecycle(t, env)
+}
+
+func verifyCLISieveJMAPCmdsRegistered(t *testing.T, env *cliTestEnv, sysMap map[string]json.RawMessage) {
+	t.Helper()
+	assertMapHasKey(t, sysMap, "sieve_settings")
+	assertMapHasKey(t, sysMap, "jmap_settings")
+	verifyCLISetSieveSettings(t, env)
+	verifyCLISetJMAPSettings(t, env)
+}
+
+func assertMapHasKey(t *testing.T, m map[string]json.RawMessage, key string) {
+	t.Helper()
+	if _, ok := m[key]; !ok {
+		t.Errorf("show-system-settings missing %s", key)
+	}
+}
+
+func verifyCLISetSieveSettings(t *testing.T, env *cliTestEnv) {
+	t.Helper()
+	cmd, ok := lookup("set-sieve-settings")
+	if !ok {
+		t.Fatalf("CLI command set-sieve-settings not registered")
+	}
+	env.capture(cmd.run, "set-sieve-settings", "--rule-mode=rules_first", "--max-scripts=25")
+	sc, found, err := env.dir.GetSieveSettings()
+	if err != nil || !found || sc.RuleMode != directory.SieveRuleModeRulesFirst || sc.MaxScripts != 25 {
+		t.Fatalf("set-sieve-settings = (%+v, %t, %v)", sc, found, err)
+	}
+}
+
+func verifyCLISetJMAPSettings(t *testing.T, env *cliTestEnv) {
+	t.Helper()
+	cmd, ok := lookup("set-jmap-settings")
+	if !ok {
+		t.Fatalf("CLI command set-jmap-settings not registered")
+	}
+	env.capture(cmd.run, "set-jmap-settings", "--max-request-bytes=20971520", "--max-concurrent=8")
+	jc, found, err := env.dir.GetJMAPSettings()
+	if err != nil || !found || jc.MaxRequestBytes != 20971520 || jc.MaxConcurrentRequests != 8 {
+		t.Fatalf("set-jmap-settings = (%+v, %t, %v)", jc, found, err)
+	}
 }
 
 func verifyMailqLifecycle(t *testing.T, env *cliTestEnv) {

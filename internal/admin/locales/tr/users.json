@@ -79,6 +79,8 @@
     "allowWeb": "Webmail girişlerine izin ver",
     "allowEAS": "ActiveSync'e izin ver (mobil)",
     "allowDAV": "CalDAV/CardDAV'a izin ver",
+    "allowSieve": "ManageSieve'e izin ver",
+    "allowJMAP": "JMAP erişimine izin ver",
     "allowChgPasswd": "Parola değiştirmeye izin ver",
     "saveAccount": "Hesabı kaydet",
     "quotaTitle": "Depolama kotası",

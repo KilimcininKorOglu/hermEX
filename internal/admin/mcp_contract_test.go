@@ -425,8 +425,15 @@ func assertDomainUpdated(t *testing.T, dir *directory.SQLDirectory, domID, wantO
 	if err != nil || !ok {
 		t.Fatalf("GetDomain(%d): ok=%v err=%v", domID, ok, err)
 	}
-	if dd.MaxUser != 25 || !dd.PlusAddressing || !dd.MTASTSEnabled || dd.OrgID != wantOrgID {
+	if dd.MaxUser != 25 || !dd.PlusAddressing || !dd.MTASTSEnabled || dd.OrgID != wantOrgID || dd.SieveRuleMode != directory.SieveRuleModeSieveOnly {
 		t.Fatalf("update_domain persistence mismatch: %+v wantOrg=%d", dd, wantOrgID)
+	}
+}
+
+func assertBoolPtr(t *testing.T, name string, got *bool, want bool) {
+	t.Helper()
+	if got == nil || *got != want {
+		t.Fatalf("%s mismatch: got=%v want=%t", name, got, want)
 	}
 }
 
@@ -439,9 +446,9 @@ func assertDomainDefaults(t *testing.T, dir *directory.SQLDirectory, domID int64
 	if cd.User.Lang == nil || *cd.User.Lang != "tr" {
 		t.Fatalf("Lang mismatch: %v", cd.User.Lang)
 	}
-	if cd.User.ChgPasswd == nil || *cd.User.ChgPasswd {
-		t.Fatalf("ChgPasswd mismatch: %v", cd.User.ChgPasswd)
-	}
+	assertBoolPtr(t, "ChgPasswd", cd.User.ChgPasswd, false)
+	assertBoolPtr(t, "Sieve", cd.User.Sieve, false)
+	assertBoolPtr(t, "JMAP", cd.User.JMAP, true)
 	assertInt64Ptr(t, "StorageKB", cd.User.StorageKB, 512*1024)
 	assertInt64Ptr(t, "ReceiveKB", cd.User.ReceiveKB, 25*1024)
 	assertInt64Ptr(t, "SendKB", cd.User.SendKB, 10*1024)
@@ -455,11 +462,11 @@ func (e *contractEnv) runDomainToolContracts() {
 	tempDomID := unmarshalJSONID(e.t, createRaw, "create_domain")
 	e.callOK("update_domain", map[string]any{
 		"domain": "temp.contract.test", "max_users": 25,
-		"plus_addressing": true, "mta_sts_enabled": true, "org_id": orgID,
+		"plus_addressing": true, "mta_sts_enabled": true, "sieve_rule_mode": "sieve_only", "org_id": orgID,
 	})
 	assertDomainUpdated(e.t, e.dir, tempDomID, orgID)
 
-	e.callOK("set_domain_defaults", map[string]any{"domain": "contract.test", "lang": "tr", "chgpasswd": false, "storage_mb": 512, "receive_mb": 25, "send_mb": 10})
+	e.callOK("set_domain_defaults", map[string]any{"domain": "contract.test", "lang": "tr", "chgpasswd": false, "sieve": false, "jmap": true, "storage_mb": 512, "receive_mb": 25, "send_mb": 10})
 	assertDomainDefaults(e.t, e.dir, e.dom1ID)
 	e.callOK("delete_domain_defaults", map[string]any{"domain": "contract.test"})
 
@@ -546,7 +553,7 @@ func assertUpdatedUserAndPassword(t *testing.T, dir *directory.SQLDirectory, ema
 	if err != nil || !ok {
 		t.Fatalf("GetUser(%s): ok=%v err=%v", email, ok, err)
 	}
-	if u.Web || u.Status != 0 || u.MustChangePassword != wantForce {
+	if u.Web || u.Sieve || u.Status != 0 || u.MustChangePassword != wantForce {
 		t.Fatalf("user state mismatch: %+v wantForce=%v", u, wantForce)
 	}
 	props, err := dir.GetUserProperties(email)
@@ -574,7 +581,7 @@ func (e *contractEnv) runUserToolContracts() {
 		"givenname": "Temp", "surname": "User", "status": 1, "lang": "tr", "timezone": "Europe/Istanbul",
 	})
 	assertCreatedUserState(e.t, e.dir, "tempuser@contract.test")
-	e.callOK("update_user", map[string]any{"email": "tempuser@contract.test", "displayname": "Temp Updated", "web": false})
+	e.callOK("update_user", map[string]any{"email": "tempuser@contract.test", "displayname": "Temp Updated", "web": false, "sieve": false, "jmap": true})
 	e.callOK("set_user_status", map[string]any{"email": "tempuser@contract.test", "status": 0})
 	e.callOK("set_password", map[string]any{"email": "tempuser@contract.test", "password": "StrongPass!2", "no_force_change": true, "keep_sessions": true})
 	assertUpdatedUserAndPassword(e.t, e.dir, "tempuser@contract.test", false)
@@ -799,6 +806,8 @@ func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {
 	e.callOK("set_password_policy", map[string]any{"settings": map[string]any{"min_length": 10}})
 	e.callOK("set_fetch_policy", map[string]any{"settings": map[string]any{"allow_internal_sources": false}})
 	e.callOK("set_size_limits", map[string]any{"settings": map[string]any{"imap_command_line_bytes": 8192}})
+	e.callOK("set_sieve_settings", map[string]any{"settings": map[string]any{"rule_mode": "rules_first", "max_scripts": 30}})
+	e.callOK("set_jmap_settings", map[string]any{"settings": map[string]any{"max_request_bytes": 20971520, "max_concurrent_requests": 8}})
 	e.callOK("set_log_retention", map[string]any{"settings": map[string]any{"days": 14}})
 	e.callOK("set_log_spill", map[string]any{"settings": map[string]any{"limit_mb": 64}})
 	e.callOK("set_dumpster_retention", map[string]any{"settings": map[string]any{"retention_days": 30}})
@@ -819,7 +828,7 @@ func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {
 	e.callOK("set_mtasts", map[string]any{"enabled": true, "mode": "testing", "max_age": 86400})
 
 	sysRaw := e.callOK("show_system_settings", nil)
-	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "create_defaults")
+	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "create_defaults", "sieve_settings", "jmap_settings")
 
 	e.assertMailReportKind("dmarc")
 	e.assertMailReportKind("tlsrpt")

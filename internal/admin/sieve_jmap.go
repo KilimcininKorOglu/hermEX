@@ -1,0 +1,251 @@
+package admin
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+
+	"hermex/internal/directory"
+)
+
+func defaultSieveSettings() directory.SieveSettings {
+	return directory.SieveSettings{
+		RuleMode:       directory.DefaultSieveRuleMode,
+		MaxScriptBytes: directory.DefaultSieveMaxScriptBytes,
+		MaxScripts:     directory.DefaultSieveMaxScripts,
+		MaxActions:     directory.DefaultSieveMaxActions,
+		MaxRedirects:   directory.DefaultSieveMaxRedirects,
+	}
+}
+
+func defaultJMAPSettings() directory.JMAPSettings {
+	return directory.JMAPSettings{
+		MaxRequestBytes:       directory.DefaultJMAPMaxRequestBytes,
+		MaxUploadBytes:        directory.DefaultJMAPMaxUploadBytes,
+		MaxConcurrentRequests: directory.DefaultJMAPMaxConcurrentReq,
+		MaxCallsInRequest:     directory.DefaultJMAPMaxCallsInRequest,
+		MaxObjectsInGet:       directory.DefaultJMAPMaxObjectsInGet,
+		MaxObjectsInSet:       directory.DefaultJMAPMaxObjectsInSet,
+	}
+}
+
+func resolvedSieveSettings(d Directory) (directory.SieveSettings, error) {
+	def := defaultSieveSettings()
+	s, found, err := d.GetSieveSettings()
+	if err != nil || !found {
+		return def, err
+	}
+	if !directory.ValidSieveRuleMode(s.RuleMode) {
+		s.RuleMode = def.RuleMode
+	}
+	if s.MaxScriptBytes <= 0 {
+		s.MaxScriptBytes = def.MaxScriptBytes
+	}
+	if s.MaxScripts <= 0 {
+		s.MaxScripts = def.MaxScripts
+	}
+	if s.MaxActions <= 0 {
+		s.MaxActions = def.MaxActions
+	}
+	if s.MaxRedirects <= 0 {
+		s.MaxRedirects = def.MaxRedirects
+	}
+	return s, nil
+}
+
+func resolvedJMAPSettings(d Directory) (directory.JMAPSettings, error) {
+	def := defaultJMAPSettings()
+	s, found, err := d.GetJMAPSettings()
+	if err != nil || !found {
+		return def, err
+	}
+	fillPositive(&s.MaxRequestBytes, def.MaxRequestBytes)
+	fillPositive(&s.MaxUploadBytes, def.MaxUploadBytes)
+	fillPositive(&s.MaxConcurrentRequests, def.MaxConcurrentRequests)
+	fillPositive(&s.MaxCallsInRequest, def.MaxCallsInRequest)
+	fillPositive(&s.MaxObjectsInGet, def.MaxObjectsInGet)
+	fillPositive(&s.MaxObjectsInSet, def.MaxObjectsInSet)
+	return s, nil
+}
+
+func fillPositive[T ~int | ~int64](dst *T, fallback T) {
+	if *dst <= 0 {
+		*dst = fallback
+	}
+}
+
+func validateSieveSettings(s directory.SieveSettings) bool {
+	return directory.ValidSieveRuleMode(s.RuleMode) &&
+		s.MaxScriptBytes > 0 &&
+		s.MaxScripts > 0 &&
+		s.MaxActions > 0 &&
+		s.MaxRedirects > 0
+}
+
+func validateJMAPSettings(s directory.JMAPSettings) bool {
+	return s.MaxRequestBytes > 0 &&
+		s.MaxUploadBytes > 0 &&
+		s.MaxConcurrentRequests > 0 &&
+		s.MaxCallsInRequest > 0 &&
+		s.MaxObjectsInGet > 0 &&
+		s.MaxObjectsInSet > 0
+}
+
+func (s *Server) handleGetSieveSettings(w http.ResponseWriter, r *http.Request) {
+	cfg, err := resolvedSieveSettings(s.dir)
+	if err != nil {
+		s.fail(w, "could not read Sieve settings", err, http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, cfg)
+}
+
+func (s *Server) handleSetSieveSettings(w http.ResponseWriter, r *http.Request) {
+	cur, err := resolvedSieveSettings(s.dir)
+	if err != nil {
+		s.fail(w, "could not read Sieve settings", err, http.StatusInternalServerError)
+		return
+	}
+	var req struct {
+		RuleMode       *string `json:"RuleMode"`
+		MaxScriptBytes *int64  `json:"MaxScriptBytes"`
+		MaxScripts     *int    `json:"MaxScripts"`
+		MaxActions     *int    `json:"MaxActions"`
+		MaxRedirects   *int    `json:"MaxRedirects"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+	setIf(&cur.RuleMode, req.RuleMode)
+	setIf(&cur.MaxScriptBytes, req.MaxScriptBytes)
+	setIf(&cur.MaxScripts, req.MaxScripts)
+	setIf(&cur.MaxActions, req.MaxActions)
+	setIf(&cur.MaxRedirects, req.MaxRedirects)
+	if !validateSieveSettings(cur) {
+		http.Error(w, "invalid Sieve settings", http.StatusBadRequest)
+		return
+	}
+	if err := s.dir.SetSieveSettings(cur); err != nil {
+		s.fail(w, "could not save Sieve settings", err, http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleGetJMAPSettings(w http.ResponseWriter, r *http.Request) {
+	cfg, err := resolvedJMAPSettings(s.dir)
+	if err != nil {
+		s.fail(w, "could not read JMAP settings", err, http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, cfg)
+}
+
+func (s *Server) handleSetJMAPSettings(w http.ResponseWriter, r *http.Request) {
+	cur, err := resolvedJMAPSettings(s.dir)
+	if err != nil {
+		s.fail(w, "could not read JMAP settings", err, http.StatusInternalServerError)
+		return
+	}
+	var req struct {
+		MaxRequestBytes       *int64 `json:"MaxRequestBytes"`
+		MaxUploadBytes        *int64 `json:"MaxUploadBytes"`
+		MaxConcurrentRequests *int   `json:"MaxConcurrentRequests"`
+		MaxCallsInRequest     *int   `json:"MaxCallsInRequest"`
+		MaxObjectsInGet       *int   `json:"MaxObjectsInGet"`
+		MaxObjectsInSet       *int   `json:"MaxObjectsInSet"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+	setIf(&cur.MaxRequestBytes, req.MaxRequestBytes)
+	setIf(&cur.MaxUploadBytes, req.MaxUploadBytes)
+	setIf(&cur.MaxConcurrentRequests, req.MaxConcurrentRequests)
+	setIf(&cur.MaxCallsInRequest, req.MaxCallsInRequest)
+	setIf(&cur.MaxObjectsInGet, req.MaxObjectsInGet)
+	setIf(&cur.MaxObjectsInSet, req.MaxObjectsInSet)
+	if !validateJMAPSettings(cur) {
+		http.Error(w, "invalid JMAP settings", http.StatusBadRequest)
+		return
+	}
+	if err := s.dir.SetJMAPSettings(cur); err != nil {
+		s.fail(w, "could not save JMAP settings", err, http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) fillSieveSettings(data map[string]any, failed readFailures) {
+	cfg, err := resolvedSieveSettings(s.dir)
+	if !s.noteRead(failed, "sieve", "what.sieveSettings", err) {
+		return
+	}
+	data["SieveRuleMode"] = cfg.RuleMode
+	data["SieveMaxScriptKB"] = max(1, cfg.MaxScriptBytes>>10)
+	data["SieveMaxScripts"] = cfg.MaxScripts
+	data["SieveMaxActions"] = cfg.MaxActions
+	data["SieveMaxRedirects"] = cfg.MaxRedirects
+}
+
+func (s *Server) fillJMAPSettings(data map[string]any, failed readFailures) {
+	cfg, err := resolvedJMAPSettings(s.dir)
+	if !s.noteRead(failed, "jmap", "what.jmapSettings", err) {
+		return
+	}
+	data["JMAPMaxRequestMB"] = max(1, cfg.MaxRequestBytes>>20)
+	data["JMAPMaxUploadMB"] = max(1, cfg.MaxUploadBytes>>20)
+	data["JMAPMaxConcurrent"] = cfg.MaxConcurrentRequests
+	data["JMAPMaxCalls"] = cfg.MaxCallsInRequest
+	data["JMAPMaxObjectsGet"] = cfg.MaxObjectsInGet
+	data["JMAPMaxObjectsSet"] = cfg.MaxObjectsInSet
+}
+
+func (s *Server) handleUISaveSieveSettings(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.uiAuthorized(w, r); !ok {
+		return
+	}
+	kb := int64(formInt(r, "sieve_max_script_kb"))
+	cfg := directory.SieveSettings{
+		RuleMode:       strings.TrimSpace(r.PostFormValue("sieve_rule_mode")),
+		MaxScriptBytes: kb << 10,
+		MaxScripts:     formInt(r, "sieve_max_scripts"),
+		MaxActions:     formInt(r, "sieve_max_actions"),
+		MaxRedirects:   formInt(r, "sieve_max_redirects"),
+	}
+	if kb < 1 || !fitsInBytes(kb, 10) || !validateSieveSettings(cfg) {
+		s.render(w, r, "sieve-panel", s.limitsPageData(r, errorNotice("limits.sieveInvalid")))
+		return
+	}
+	if err := s.dir.SetSieveSettings(cfg); err != nil {
+		s.render(w, r, "sieve-panel", s.limitsPageData(r, s.failNotice("limits.sieveFailed", err)))
+		return
+	}
+	s.render(w, r, "sieve-panel", s.limitsPageData(r, okNotice("limits.sieveSaved")))
+}
+
+func (s *Server) handleUISaveJMAPSettings(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.uiAuthorized(w, r); !ok {
+		return
+	}
+	reqMB := int64(formInt(r, "jmap_max_request_mb"))
+	upMB := int64(formInt(r, "jmap_max_upload_mb"))
+	cfg := directory.JMAPSettings{
+		MaxRequestBytes:       reqMB << 20,
+		MaxUploadBytes:        upMB << 20,
+		MaxConcurrentRequests: formInt(r, "jmap_max_concurrent"),
+		MaxCallsInRequest:     formInt(r, "jmap_max_calls"),
+		MaxObjectsInGet:       formInt(r, "jmap_max_get"),
+		MaxObjectsInSet:       formInt(r, "jmap_max_set"),
+	}
+	if reqMB < 1 || upMB < 1 || !fitsInBytes(reqMB, 20) || !fitsInBytes(upMB, 20) || !validateJMAPSettings(cfg) {
+		s.render(w, r, "jmap-panel", s.limitsPageData(r, errorNotice("limits.jmapInvalid")))
+		return
+	}
+	if err := s.dir.SetJMAPSettings(cfg); err != nil {
+		s.render(w, r, "jmap-panel", s.limitsPageData(r, s.failNotice("limits.jmapFailed", err)))
+		return
+	}
+	s.render(w, r, "jmap-panel", s.limitsPageData(r, okNotice("limits.jmapSaved")))
+}

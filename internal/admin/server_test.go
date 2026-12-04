@@ -80,6 +80,10 @@ type fakeDir struct {
 	oabRecords        map[string][]directory.OABRecord
 	sizeLimits        directory.SizeLimits
 	sizeLimitsFound   bool
+	sieveSettings     directory.SieveSettings
+	sieveFound        bool
+	jmapSettings      directory.JMAPSettings
+	jmapFound         bool
 	logRetention      int
 	logRetentionFound bool
 	logSpillMB        int
@@ -787,6 +791,20 @@ func (f *fakeDir) GetSizeLimits() (directory.SizeLimits, bool, error) {
 }
 func (f *fakeDir) SetSizeLimits(s directory.SizeLimits) error {
 	f.sizeLimits, f.sizeLimitsFound = s, true
+	return nil
+}
+func (f *fakeDir) GetSieveSettings() (directory.SieveSettings, bool, error) {
+	return f.sieveSettings, f.sieveFound, f.readErrs["GetSieveSettings"]
+}
+func (f *fakeDir) SetSieveSettings(s directory.SieveSettings) error {
+	f.sieveSettings, f.sieveFound = s, true
+	return nil
+}
+func (f *fakeDir) GetJMAPSettings() (directory.JMAPSettings, bool, error) {
+	return f.jmapSettings, f.jmapFound, f.readErrs["GetJMAPSettings"]
+}
+func (f *fakeDir) SetJMAPSettings(s directory.JMAPSettings) error {
+	f.jmapSettings, f.jmapFound = s, true
 	return nil
 }
 func (f *fakeDir) GetLogRetentionDays() (int, bool, error) {

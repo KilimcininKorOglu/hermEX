@@ -155,6 +155,10 @@ type Directory interface {
 	SetMessageSizeSettings(directory.MessageSizeSettings) error
 	GetSizeLimits() (directory.SizeLimits, bool, error)
 	SetSizeLimits(directory.SizeLimits) error
+	GetSieveSettings() (directory.SieveSettings, bool, error)
+	SetSieveSettings(directory.SieveSettings) error
+	GetJMAPSettings() (directory.JMAPSettings, bool, error)
+	SetJMAPSettings(directory.JMAPSettings) error
 	GetHTTPRateLimitSettings() (directory.HTTPRateLimitSettings, bool, error)
 	SetHTTPRateLimitSettings(directory.HTTPRateLimitSettings) error
 	GetConnLimitSettings() (directory.ConnLimitSettings, bool, error)
@@ -568,11 +572,17 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/ui/recoverable-retention", s.handleUISaveRecoverableRetention)
 	mux.HandleFunc("GET /admin/ui/limits", s.handleUILimits)
 	mux.HandleFunc("POST /admin/ui/limits", s.handleUISaveLimits)
+	mux.HandleFunc("POST /admin/ui/limits/sieve", s.handleUISaveSieveSettings)
+	mux.HandleFunc("POST /admin/ui/limits/jmap", s.handleUISaveJMAPSettings)
 	mux.HandleFunc("POST /admin/ui/limits/requestrate", s.handleUISaveHTTPRateLimit)
 	mux.HandleFunc("POST /admin/ui/limits/connections", s.handleUISaveConnLimit)
 	mux.HandleFunc("POST /admin/ui/limits/loginlockout", s.handleUISaveLoginLockout)
 	mux.HandleFunc("POST /admin/ui/limits/passwordpolicy", s.handleUISavePasswordPolicy)
 	mux.HandleFunc("POST /admin/ui/limits/fetchpolicy", s.handleUISaveFetchPolicy)
+	mux.Handle("GET /admin/sieve-settings", s.protect(s.requireSystem(s.handleGetSieveSettings)))
+	mux.Handle("PUT /admin/sieve-settings", s.protect(s.requireSystem(s.handleSetSieveSettings)))
+	mux.Handle("GET /admin/jmap-settings", s.protect(s.requireSystem(s.handleGetJMAPSettings)))
+	mux.Handle("PUT /admin/jmap-settings", s.protect(s.requireSystem(s.handleSetJMAPSettings)))
 	mux.HandleFunc("GET /admin/ui/settings", s.handleUISettings)
 	mux.HandleFunc("GET /admin/ui/tls", s.handleUITLSCerts)
 	mux.HandleFunc("POST /admin/ui/tls/upload", s.handleUITLSCertUpload)

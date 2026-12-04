@@ -208,6 +208,16 @@ func (s *Server) registerNetworkLimitTools(srv *mcp.Server, sess mcpSession) {
 		})
 	mergeSettingsTool(srv, sess, "set_fetch_policy", "Configure external fetchmail internal-network policy", s.dir.GetFetchSettings, s.dir.SetFetchSettings)
 	mergeSettingsTool(srv, sess, "set_size_limits", "Configure protocol request and command line size limits", s.dir.GetSizeLimits, s.dir.SetSizeLimits)
+	mergeSettingsTool(srv, sess, "set_sieve_settings", "Configure Sieve evaluation order and ManageSieve script limits",
+		func() (directory.SieveSettings, bool, error) {
+			cfg, err := resolvedSieveSettings(s.dir)
+			return cfg, err == nil, err
+		}, s.dir.SetSieveSettings)
+	mergeSettingsTool(srv, sess, "set_jmap_settings", "Configure JMAP request, upload, concurrency, and object limits",
+		func() (directory.JMAPSettings, bool, error) {
+			cfg, err := resolvedJMAPSettings(s.dir)
+			return cfg, err == nil, err
+		}, s.dir.SetJMAPSettings)
 }
 
 func (s *Server) registerRetentionTools(srv *mcp.Server, sess mcpSession) {

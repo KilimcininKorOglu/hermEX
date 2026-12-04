@@ -276,6 +276,7 @@ func runCreateDomain(c *cmdContext) {
 			Tel:            cur.Tel,
 			PlusAddressing: cur.PlusAddressing,
 			MTASTSEnabled:  cur.MTASTSEnabled,
+			SieveRuleMode:  cur.SieveRuleMode,
 		}
 		if updated, uErr := c.dir.UpdateDomain(id, upd); uErr != nil || !updated {
 			if uErr != nil {

@@ -94,6 +94,10 @@ func PrescribeDomainDNS(domain, hostname, dkimName, dkimValue string, sts direct
 			Note: "Advertises the CalDAV well-known path for autodiscovery."},
 		PrescribedRecord{Label: "CardDAV TXT", Name: "_carddavs._tcp." + domain, Type: "TXT", Value: "path=/dav",
 			Note: "Advertises the CardDAV well-known path for autodiscovery."},
+		PrescribedRecord{Label: "ManageSieve SRV", Name: "_sieve._tcp." + domain, Type: "SRV", Value: "0 0 4190 " + hostname,
+			Note: "Lets ManageSieve clients discover the Sieve script management server for this domain."},
+		PrescribedRecord{Label: "JMAP SRV", Name: "_jmap._tcp." + domain, Type: "SRV", Value: "0 0 443 " + hostname,
+			Note: "Lets JMAP clients discover the JMAP service endpoint for this domain."},
 	)
 	if sts.Enabled && domainSTSEnabled {
 		// The policy id is derived from the served policy bytes (mode + max_age + this

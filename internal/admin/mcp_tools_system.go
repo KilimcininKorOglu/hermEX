@@ -149,6 +149,8 @@ func (s *Server) collectSystemSettings() (map[string]any, error) {
 		{"min_password_length", optSetting(s.dir.GetMinPasswordLength)},
 		{"fetch_policy", optSetting(s.dir.GetFetchSettings)},
 		{"size_limits", optSetting(s.dir.GetSizeLimits)},
+		{"sieve_settings", optSetting(s.dir.GetSieveSettings)},
+		{"jmap_settings", optSetting(s.dir.GetJMAPSettings)},
 		{"log_retention_days", optSetting(s.dir.GetLogRetentionDays)},
 		{"log_spill_limit_mb", valSetting(s.dir.GetLogSpillLimitMB)},
 		{"dumpster_retention", optSetting(s.dir.GetRecoverableSettings)},

@@ -57,6 +57,13 @@
 <label>{{t "domainDetail.address"}} <input type="text" name="address" value="{{.Domain.Address}}" maxlength="128"></label>
 <label>{{t "domainDetail.administrator"}} <input type="text" name="adminName" value="{{.Domain.AdminName}}" maxlength="32"></label>
 <label>{{t "domainDetail.telephone"}} <input type="text" name="tel" value="{{.Domain.Tel}}" maxlength="64"></label>
+<label>{{t "domainDetail.sieveRuleMode"}}
+<select name="sieveRuleMode">
+<option value=""{{if eq .Domain.SieveRuleMode ""}} selected{{end}}>{{t "domainDetail.sieveModeInherit"}}</option>
+<option value="sieve_first"{{if eq .Domain.SieveRuleMode "sieve_first"}} selected{{end}}>{{t "domainDetail.sieveModeSieveFirst"}}</option>
+<option value="sieve_only"{{if eq .Domain.SieveRuleMode "sieve_only"}} selected{{end}}>{{t "domainDetail.sieveModeSieveOnly"}}</option>
+<option value="rules_first"{{if eq .Domain.SieveRuleMode "rules_first"}} selected{{end}}>{{t "domainDetail.sieveModeRulesFirst"}}</option>
+</select></label>
 <label class="check"><input type="checkbox" name="plusAddressing" value="1" {{if .Domain.PlusAddressing}}checked{{end}}> {{t "domainDetail.plusAddressing"}}</label>
 <label class="check"><input type="checkbox" name="mtaSTSEnabled" value="1" {{if .Domain.MTASTSEnabled}}checked{{end}}> {{t "domainDetail.mtaSTS"}}</label>
 <button type="submit">{{t "domainDetail.save"}}</button>
@@ -238,6 +245,8 @@
 <label>{{t "users.web"}} <select name="web"><option value="">{{t "domainDetail.inherit"}}</option><option value="1"{{if eq .Web "1"}} selected{{end}}>{{t "userDetail.yes"}}</option><option value="0"{{if eq .Web "0"}} selected{{end}}>{{t "userDetail.no"}}</option></select></label>
 <label>EAS <select name="eas"><option value="">{{t "domainDetail.inherit"}}</option><option value="1"{{if eq .EAS "1"}} selected{{end}}>{{t "userDetail.yes"}}</option><option value="0"{{if eq .EAS "0"}} selected{{end}}>{{t "userDetail.no"}}</option></select></label>
 <label>DAV <select name="dav"><option value="">{{t "domainDetail.inherit"}}</option><option value="1"{{if eq .DAV "1"}} selected{{end}}>{{t "userDetail.yes"}}</option><option value="0"{{if eq .DAV "0"}} selected{{end}}>{{t "userDetail.no"}}</option></select></label>
+<label>Sieve <select name="sieve"><option value="">{{t "domainDetail.inherit"}}</option><option value="1"{{if eq .Sieve "1"}} selected{{end}}>{{t "userDetail.yes"}}</option><option value="0"{{if eq .Sieve "0"}} selected{{end}}>{{t "userDetail.no"}}</option></select></label>
+<label>JMAP <select name="jmap"><option value="">{{t "domainDetail.inherit"}}</option><option value="1"{{if eq .JMAP "1"}} selected{{end}}>{{t "userDetail.yes"}}</option><option value="0"{{if eq .JMAP "0"}} selected{{end}}>{{t "userDetail.no"}}</option></select></label>
 {{end}}
 <label>{{t "users.storageQuota"}}{{template "help" "help.quota.storage"}} <input type="number" name="storagemb" min="0" value="{{.Override.StorageMB}}" placeholder="{{t "domainDetail.inheritParen"}}"></label>
 <label>{{t "users.receiveQuota"}}{{template "help" "help.quota.receive"}} <input type="number" name="receivemb" min="0" value="{{.Override.ReceiveMB}}" placeholder="{{t "domainDetail.inheritParen"}}"></label>

@@ -219,6 +219,8 @@ func (c *dnsChecker) checkServices() {
 	c.srvPair("IMAP SRV", "imaps", "imap")
 	c.srvPair("POP3 SRV", "pop3s", "pop3")
 	c.srv("Submission SRV", "submission", "_submission._tcp → ", "no _submission._tcp SRV record")
+	c.srv("ManageSieve SRV", "sieve", "_sieve._tcp → ", "no _sieve._tcp SRV record")
+	c.srv("JMAP SRV", "jmap", "_jmap._tcp → ", "no _jmap._tcp SRV record")
 	c.checkDAVText()
 }
 

@@ -209,11 +209,12 @@ func TestUIDomainAdminCanManagePlusAddressingAndMTASTS(t *testing.T) {
 		"title":          {"Acme"},
 		"plusAddressing": {"1"},
 		"mtaSTSEnabled":  {"1"},
+		"sieveRuleMode":  {directory.SieveRuleModeSieveOnly},
 	}
 	put := htmxPUT(t, ts, "/admin/ui/domains/1", session, csrf, vals)
 	wantStatus(t, put, http.StatusOK, "save domain by domain admin")
-	if !d.updateDomainArg.PlusAddressing || !d.updateDomainArg.MTASTSEnabled {
-		t.Errorf("updateDomainArg = %+v, want PlusAddressing=true and MTASTSEnabled=true", d.updateDomainArg)
+	if !d.updateDomainArg.PlusAddressing || !d.updateDomainArg.MTASTSEnabled || d.updateDomainArg.SieveRuleMode != directory.SieveRuleModeSieveOnly {
+		t.Errorf("updateDomainArg = %+v, want PlusAddressing=true, MTASTSEnabled=true, SieveRuleMode=sieve_only", d.updateDomainArg)
 	}
 
 	valsOff := url.Values{

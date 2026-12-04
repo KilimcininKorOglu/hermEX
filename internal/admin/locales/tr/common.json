@@ -107,6 +107,8 @@
     "requestRate": "İstek hızı ayarları",
     "connLimit": "Bağlantı sınırları",
     "sizeLimits": "Boyut sınırları",
+    "sieveSettings": "Sieve ayarları",
+    "jmapSettings": "JMAP sınırları",
     "fetchPolicy": "Posta çekme ilkesi",
     "logRetention": "Günlük saklama süresi",
     "logSpill": "Günlük spill sınırı",

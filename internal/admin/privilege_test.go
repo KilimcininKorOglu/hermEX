@@ -21,12 +21,13 @@ func TestUIUserEditPrivileges(t *testing.T) {
 		"pop3_imap": {"on"},
 		"web":       {"on"},
 		"dav":       {"on"},
-		// smtp, eas, chgpasswd intentionally left unchecked
+		"sieve":     {"on"},
+		// smtp, eas, jmap, chgpasswd intentionally left unchecked
 	})
 	wantStatus(t, resp, http.StatusOK, "edit privileges")
 	got := d.updateUser
-	if !got.POP3IMAP || got.SMTP || !got.Web || got.EAS || !got.DAV || got.ChgPasswd {
-		t.Errorf("privilege payload = %+v, want POP3IMAP+Web+DAV on and SMTP/EAS/ChgPasswd off", got)
+	if !got.POP3IMAP || got.SMTP || !got.Web || got.EAS || !got.DAV || !got.Sieve || got.JMAP || got.ChgPasswd {
+		t.Errorf("privilege payload = %+v, want POP3IMAP+Web+DAV+Sieve on and SMTP/EAS/JMAP/ChgPasswd off", got)
 	}
 }
 

@@ -107,6 +107,8 @@
     "requestRate": "the request-rate settings",
     "connLimit": "the connection caps",
     "sizeLimits": "the size limits",
+    "sieveSettings": "the Sieve settings",
+    "jmapSettings": "the JMAP limits",
     "fetchPolicy": "the fetch policy",
     "logRetention": "the log retention",
     "logSpill": "the log spill limit",

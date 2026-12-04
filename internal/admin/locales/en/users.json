@@ -79,6 +79,8 @@
     "allowWeb": "Allow webmail logins",
     "allowEAS": "Allow ActiveSync (mobile)",
     "allowDAV": "Allow CalDAV/CardDAV",
+    "allowSieve": "Allow ManageSieve",
+    "allowJMAP": "Allow JMAP access",
     "allowChgPasswd": "Allow password changes",
     "saveAccount": "Save account",
     "quotaTitle": "Storage quota",

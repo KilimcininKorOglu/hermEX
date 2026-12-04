@@ -137,6 +137,20 @@ var systemExtraCommands = []command{
 		minArgs: 1, maxArgs: 0,
 		run: runSetSizeLimits,
 	},
+	{
+		name:    "set-sieve-settings",
+		args:    "[options]...",
+		note:    "get or set global Sieve rule mode and script limits (--rule-mode=, --max-script-bytes=, --max-scripts=, --max-actions=, --max-redirects=)",
+		minArgs: 1, maxArgs: 0,
+		run: runSetSieveSettings,
+	},
+	{
+		name:    "set-jmap-settings",
+		args:    "[options]...",
+		note:    "get or set global JMAP limits (--max-request-bytes=, --max-upload-bytes=, --max-concurrent=, --max-calls=, --max-objects-get=, --max-objects-set=)",
+		minArgs: 1, maxArgs: 0,
+		run: runSetJMAPSettings,
+	},
 }
 
 func init() {
@@ -194,6 +208,8 @@ func collectCLISystemSettings(dir *directory.SQLDirectory) (map[string]any, erro
 		{"min_password_length", optSysSetting(dir.GetMinPasswordLength)},
 		{"fetch_policy", optSysSetting(dir.GetFetchSettings)},
 		{"size_limits", optSysSetting(dir.GetSizeLimits)},
+		{"sieve_settings", optSysSetting(dir.GetSieveSettings)},
+		{"jmap_settings", optSysSetting(dir.GetJMAPSettings)},
 		{"log_retention_days", optSysSetting(dir.GetLogRetentionDays)},
 		{"log_spill_limit_mb", valSysSetting(dir.GetLogSpillLimitMB)},
 		{"dumpster_retention", optSysSetting(dir.GetRecoverableSettings)},
@@ -340,6 +356,8 @@ func parseGlobalDefaultBoolFlag(arg string, u *directory.UserCreateDefaults) err
 		{"--web=", &u.Web},
 		{"--eas=", &u.EAS},
 		{"--dav=", &u.DAV},
+		{"--sieve=", &u.Sieve},
+		{"--jmap=", &u.JMAP},
 	}
 	for idx := range flags {
 		if val, ok := strings.CutPrefix(arg, flags[idx].prefix); ok {
@@ -352,6 +370,169 @@ func parseGlobalDefaultBoolFlag(arg string, u *directory.UserCreateDefaults) err
 		}
 	}
 	return fmt.Errorf("unknown option %q", arg)
+}
+
+func runSetSieveSettings(c *cmdContext) {
+	st, found, err := c.dir.GetSieveSettings()
+	if err != nil {
+		log.Fatalf("hermex-admin: set-sieve-settings: %v", err)
+	}
+	st = applyDefaultSieveSettingsCLI(st, found)
+	if len(c.args) == 1 {
+		printJSONCLI("set-sieve-settings", st)
+		return
+	}
+	for idx := range c.args[1:] {
+		if err := parseSieveFlagCLI(c.args[1+idx], &st); err != nil {
+			log.Fatalf("hermex-admin: set-sieve-settings: %v", err)
+		}
+	}
+	if err := c.dir.SetSieveSettings(st); err != nil {
+		log.Fatalf("hermex-admin: set-sieve-settings: %v", err)
+	}
+	outln("Sieve settings updated")
+}
+
+func applyDefaultSieveSettingsCLI(st directory.SieveSettings, found bool) directory.SieveSettings {
+	if !found {
+		return directory.SieveSettings{
+			RuleMode:       directory.DefaultSieveRuleMode,
+			MaxScriptBytes: directory.DefaultSieveMaxScriptBytes,
+			MaxScripts:     directory.DefaultSieveMaxScripts,
+			MaxActions:     directory.DefaultSieveMaxActions,
+			MaxRedirects:   directory.DefaultSieveMaxRedirects,
+		}
+	}
+	return st
+}
+
+func parseSieveFlagCLI(arg string, st *directory.SieveSettings) error {
+	if val, ok := strings.CutPrefix(arg, "--rule-mode="); ok {
+		if !directory.ValidSieveRuleMode(val) {
+			return fmt.Errorf("invalid rule mode %q", val)
+		}
+		st.RuleMode = strings.TrimSpace(val)
+		return nil
+	}
+	if val, ok := strings.CutPrefix(arg, "--max-script-bytes="); ok {
+		n, err := parsePositiveInt64CLI(val)
+		if err != nil {
+			return err
+		}
+		st.MaxScriptBytes = n
+		return nil
+	}
+	return parseSieveCountFlagCLI(arg, st)
+}
+
+func parseSieveCountFlagCLI(arg string, st *directory.SieveSettings) error {
+	flags := []struct {
+		prefix string
+		target *int
+	}{
+		{"--max-scripts=", &st.MaxScripts},
+		{"--max-actions=", &st.MaxActions},
+		{"--max-redirects=", &st.MaxRedirects},
+	}
+	return applyPositiveIntFlagCLI(arg, flags)
+}
+
+func runSetJMAPSettings(c *cmdContext) {
+	st, found, err := c.dir.GetJMAPSettings()
+	if err != nil {
+		log.Fatalf("hermex-admin: set-jmap-settings: %v", err)
+	}
+	st = applyDefaultJMAPSettingsCLI(st, found)
+	if len(c.args) == 1 {
+		printJSONCLI("set-jmap-settings", st)
+		return
+	}
+	for idx := range c.args[1:] {
+		if err := parseJMAPFlagCLI(c.args[1+idx], &st); err != nil {
+			log.Fatalf("hermex-admin: set-jmap-settings: %v", err)
+		}
+	}
+	if err := c.dir.SetJMAPSettings(st); err != nil {
+		log.Fatalf("hermex-admin: set-jmap-settings: %v", err)
+	}
+	outln("JMAP settings updated")
+}
+
+func applyDefaultJMAPSettingsCLI(st directory.JMAPSettings, found bool) directory.JMAPSettings {
+	if !found {
+		return directory.JMAPSettings{
+			MaxRequestBytes:       directory.DefaultJMAPMaxRequestBytes,
+			MaxUploadBytes:        directory.DefaultJMAPMaxUploadBytes,
+			MaxConcurrentRequests: directory.DefaultJMAPMaxConcurrentReq,
+			MaxCallsInRequest:     directory.DefaultJMAPMaxCallsInRequest,
+			MaxObjectsInGet:       directory.DefaultJMAPMaxObjectsInGet,
+			MaxObjectsInSet:       directory.DefaultJMAPMaxObjectsInSet,
+		}
+	}
+	return st
+}
+
+func parseJMAPFlagCLI(arg string, st *directory.JMAPSettings) error {
+	int64Flags := []struct {
+		prefix string
+		target *int64
+	}{
+		{"--max-request-bytes=", &st.MaxRequestBytes},
+		{"--max-upload-bytes=", &st.MaxUploadBytes},
+	}
+	for idx := range int64Flags {
+		if val, ok := strings.CutPrefix(arg, int64Flags[idx].prefix); ok {
+			n, err := parsePositiveInt64CLI(val)
+			if err != nil {
+				return err
+			}
+			*int64Flags[idx].target = n
+			return nil
+		}
+	}
+	flags := []struct {
+		prefix string
+		target *int
+	}{
+		{"--max-concurrent=", &st.MaxConcurrentRequests},
+		{"--max-calls=", &st.MaxCallsInRequest},
+		{"--max-objects-get=", &st.MaxObjectsInGet},
+		{"--max-objects-set=", &st.MaxObjectsInSet},
+	}
+	return applyPositiveIntFlagCLI(arg, flags)
+}
+
+func parsePositiveInt64CLI(val string) (int64, error) {
+	n, err := strconv.ParseInt(val, 10, 64)
+	if err != nil || n < 1 {
+		return 0, fmt.Errorf("invalid positive integer %q", val)
+	}
+	return n, nil
+}
+
+func applyPositiveIntFlagCLI(arg string, flags []struct {
+	prefix string
+	target *int
+}) error {
+	for idx := range flags {
+		if val, ok := strings.CutPrefix(arg, flags[idx].prefix); ok {
+			n, err := strconv.Atoi(val)
+			if err != nil || n < 1 {
+				return fmt.Errorf("invalid positive integer %q", val)
+			}
+			*flags[idx].target = n
+			return nil
+		}
+	}
+	return fmt.Errorf("unknown option %q", arg)
+}
+
+func printJSONCLI(cmdName string, v any) {
+	raw, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		log.Fatalf("hermex-admin: %s: %v", cmdName, err)
+	}
+	outln(string(raw))
 }
 
 func runSetFetchPolicy(c *cmdContext) {

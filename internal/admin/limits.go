@@ -80,6 +80,8 @@ func (s *Server) limitsPageData(r *http.Request, notice panelNotice) map[string]
 // and Settings pages share it.
 func (s *Server) addLimitSettings(data map[string]any, failed readFailures) {
 	s.fillSizeLimits(data, failed)
+	s.fillSieveSettings(data, failed)
+	s.fillJMAPSettings(data, failed)
 	s.fillHTTPRateLimit(data, failed)
 	s.fillConnLimit(data, failed)
 	s.fillLoginLockout(data, failed)

@@ -5,6 +5,8 @@
 <header class="page-head"><div><h1>{{t "limits.title"}}</h1><p class="page-desc">{{t "limits.desc"}}</p></div></header>
 <div class="stack">
 {{template "limits-card" .}}
+{{template "sieve-card" .}}
+{{template "jmap-card" .}}
 {{template "http-ratelimit-card" .}}
 {{template "conn-limit-card" .}}
 {{template "loginlockout-card" .}}
@@ -58,6 +60,50 @@
 {{template "card-head" (dict "Icon" "download" "Title" "limits.fetchTitle" "Desc" "limits.fetchDesc")}}
 {{template "fetchpolicy-panel" .}}
 </section>{{end}}
+
+{{define "sieve-card"}}<section class="card">
+{{template "card-head" (dict "Icon" "sliders-horizontal" "Title" "limits.sieveTitle" "Desc" "limits.sieveDesc")}}
+{{template "sieve-panel" .}}
+</section>{{end}}
+
+{{define "sieve-panel"}}<div id="sieve-panel">
+{{template "notice" .Notice}}
+{{with index .ReadFailed "sieve"}}<p class="error">{{t .}}</p>{{else}}
+<form class="form-grid" hx-post="/admin/ui/limits/sieve" hx-target="#sieve-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "limits.sieveRuleMode"}}
+<select name="sieve_rule_mode">
+<option value="sieve_first"{{if eq .SieveRuleMode "sieve_first"}} selected{{end}}>{{t "limits.sieveModeSieveFirst"}}</option>
+<option value="sieve_only"{{if eq .SieveRuleMode "sieve_only"}} selected{{end}}>{{t "limits.sieveModeSieveOnly"}}</option>
+<option value="rules_first"{{if eq .SieveRuleMode "rules_first"}} selected{{end}}>{{t "limits.sieveModeRulesFirst"}}</option>
+</select></label>
+<label>{{t "limits.sieveMaxScriptKB"}} <input type="number" name="sieve_max_script_kb" value="{{.SieveMaxScriptKB}}" min="1"></label>
+<label>{{t "limits.sieveMaxScripts"}} <input type="number" name="sieve_max_scripts" value="{{.SieveMaxScripts}}" min="1"></label>
+<label>{{t "limits.sieveMaxActions"}} <input type="number" name="sieve_max_actions" value="{{.SieveMaxActions}}" min="1"></label>
+<label>{{t "limits.sieveMaxRedirects"}} <input type="number" name="sieve_max_redirects" value="{{.SieveMaxRedirects}}" min="1"></label>
+<button type="submit">{{t "limits.sieveSave"}}</button>
+</form>
+{{end}}
+</div>{{end}}
+
+{{define "jmap-card"}}<section class="card">
+{{template "card-head" (dict "Icon" "server" "Title" "limits.jmapTitle" "Desc" "limits.jmapDesc")}}
+{{template "jmap-panel" .}}
+</section>{{end}}
+
+{{define "jmap-panel"}}<div id="jmap-panel">
+{{template "notice" .Notice}}
+{{with index .ReadFailed "jmap"}}<p class="error">{{t .}}</p>{{else}}
+<form class="form-grid" hx-post="/admin/ui/limits/jmap" hx-target="#jmap-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "limits.jmapMaxRequestMB"}} <input type="number" name="jmap_max_request_mb" value="{{.JMAPMaxRequestMB}}" min="1"></label>
+<label>{{t "limits.jmapMaxUploadMB"}} <input type="number" name="jmap_max_upload_mb" value="{{.JMAPMaxUploadMB}}" min="1"></label>
+<label>{{t "limits.jmapMaxConcurrent"}} <input type="number" name="jmap_max_concurrent" value="{{.JMAPMaxConcurrent}}" min="1"></label>
+<label>{{t "limits.jmapMaxCalls"}} <input type="number" name="jmap_max_calls" value="{{.JMAPMaxCalls}}" min="1"></label>
+<label>{{t "limits.jmapMaxGet"}} <input type="number" name="jmap_max_get" value="{{.JMAPMaxObjectsGet}}" min="1"></label>
+<label>{{t "limits.jmapMaxSet"}} <input type="number" name="jmap_max_set" value="{{.JMAPMaxObjectsSet}}" min="1"></label>
+<button type="submit">{{t "limits.jmapSave"}}</button>
+</form>
+{{end}}
+</div>{{end}}
 
 {{define "limits-panel"}}<div id="limits-panel">
 {{template "notice" .Notice}}

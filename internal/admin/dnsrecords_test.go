@@ -69,6 +69,8 @@ func TestPrescribeDomainDNS(t *testing.T) {
 		{"Submission SRV", "587 " + host},
 		{"CalDAV SRV", "443 " + host},
 		{"CardDAV SRV", "443 " + host},
+		{"ManageSieve SRV", "4190 " + host},
+		{"JMAP SRV", "443 " + host},
 	} {
 		wantRecordSuffix(t, by, c.label, "SRV", c.suffix)
 	}

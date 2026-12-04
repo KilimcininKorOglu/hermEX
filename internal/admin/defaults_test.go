@@ -127,7 +127,7 @@ func TestUISaveDefaults(t *testing.T) {
 	ts := adminServer(t, d)
 	session, csrf := loginCookies(t, ts)
 	resp := htmxPUT(t, ts, "/admin/ui/defaults", session, csrf, url.Values{
-		"maxUser": {"50"}, "lang": {"tr"}, "pop3_imap": {"on"}, "web": {"on"}, "storagemb": {"100"},
+		"maxUser": {"50"}, "lang": {"tr"}, "pop3_imap": {"on"}, "web": {"on"}, "sieve": {"on"}, "storagemb": {"100"},
 	})
 	body := wantBody(t, resp, http.StatusOK, "save defaults")
 	wantContains(t, body, `class="ok"`, "the save is acknowledged")
@@ -137,6 +137,8 @@ func TestUISaveDefaults(t *testing.T) {
 	wantEq(t, deref(cd.User.Lang), "tr", "stored lang")
 	wantEq(t, deref(cd.User.POP3IMAP), true, "a checked toggle stores true")
 	wantEq(t, deref(cd.User.SMTP), false, "an unchecked toggle stores false")
+	wantEq(t, deref(cd.User.Sieve), true, "a checked sieve toggle stores true")
+	wantEq(t, deref(cd.User.JMAP), false, "an unchecked jmap toggle stores false")
 	wantEq(t, deref(cd.User.StorageKB), int64(100*1024), "stored storage quota in KiB")
 }
 

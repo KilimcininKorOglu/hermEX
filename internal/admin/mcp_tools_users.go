@@ -47,6 +47,8 @@ type mcpUpdateUserIn struct {
 	Web         *bool   `json:"web,omitempty"`
 	EAS         *bool   `json:"eas,omitempty"`
 	DAV         *bool   `json:"dav,omitempty"`
+	Sieve       *bool   `json:"sieve,omitempty"`
+	JMAP        *bool   `json:"jmap,omitempty"`
 	ChgPasswd   *bool   `json:"chgpasswd,omitempty"`
 }
 
@@ -504,7 +506,7 @@ func userUpdateFromDetail(u directory.UserDetail) directory.UserUpdate {
 		Status: u.Status, Lang: u.Lang, Timezone: u.Timezone,
 		DisplayType: u.DisplayType, Homeserver: u.Homeserver,
 		POP3IMAP: u.POP3IMAP, SMTP: u.SMTP, ChgPasswd: u.ChgPasswd,
-		Web: u.Web, EAS: u.EAS, DAV: u.DAV,
+		Web: u.Web, EAS: u.EAS, DAV: u.DAV, Sieve: u.Sieve, JMAP: u.JMAP,
 	}
 }
 
@@ -523,6 +525,8 @@ func (s *Server) mcpUpdateUser(sess mcpSession, in mcpUpdateUserIn) (*mcp.CallTo
 	setIf(&upd.Web, in.Web)
 	setIf(&upd.EAS, in.EAS)
 	setIf(&upd.DAV, in.DAV)
+	setIf(&upd.Sieve, in.Sieve)
+	setIf(&upd.JMAP, in.JMAP)
 	updated, err := s.dir.UpdateUser(u.Username, upd)
 	if err != nil {
 		return errResult(err.Error()), nil

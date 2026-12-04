@@ -26,6 +26,7 @@ func userDefaultsFromForm(r *http.Request) directory.UserCreateDefaults {
 	return directory.UserCreateDefaults{
 		Lang: &lang, POP3IMAP: b("pop3_imap"), SMTP: b("smtp"), ChgPasswd: b("chgpasswd"),
 		Web: b("web"), EAS: b("eas"), DAV: b("dav"),
+		Sieve: b("sieve"), JMAP: b("jmap"),
 		StorageKB: mb("storagemb"), ReceiveKB: mb("receivemb"), SendKB: mb("sendmb"),
 	}
 }
@@ -73,6 +74,8 @@ type userOverrideView struct {
 	Web       string
 	EAS       string
 	DAV       string
+	Sieve     string
+	JMAP      string
 	StorageMB string
 	ReceiveMB string
 	SendMB    string
@@ -99,6 +102,7 @@ func userOverrideViewOf(u directory.UserCreateDefaults) userOverrideView {
 	v := userOverrideView{
 		POP3IMAP: tri(u.POP3IMAP), SMTP: tri(u.SMTP), ChgPasswd: tri(u.ChgPasswd),
 		Web: tri(u.Web), EAS: tri(u.EAS), DAV: tri(u.DAV),
+		Sieve: tri(u.Sieve), JMAP: tri(u.JMAP),
 		StorageMB: mb(u.StorageKB), ReceiveMB: mb(u.ReceiveKB), SendMB: mb(u.SendKB),
 	}
 	if u.Lang != nil {
@@ -137,6 +141,7 @@ func userOverrideFromForm(r *http.Request) directory.UserCreateDefaults {
 	return directory.UserCreateDefaults{
 		Lang: langP, POP3IMAP: triP("pop3_imap"), SMTP: triP("smtp"), ChgPasswd: triP("chgpasswd"),
 		Web: triP("web"), EAS: triP("eas"), DAV: triP("dav"),
+		Sieve: triP("sieve"), JMAP: triP("jmap"),
 		StorageKB: mbP("storagemb"), ReceiveKB: mbP("receivemb"), SendKB: mbP("sendmb"),
 	}
 }
@@ -144,9 +149,7 @@ func userOverrideFromForm(r *http.Request) directory.UserCreateDefaults {
 // userOverrideEmpty reports whether an override sets nothing (every field inherits),
 // in which case the per-domain row is removed rather than stored empty.
 func userOverrideEmpty(u directory.UserCreateDefaults) bool {
-	return u.Lang == nil && u.POP3IMAP == nil && u.SMTP == nil && u.ChgPasswd == nil &&
-		u.Web == nil && u.EAS == nil && u.DAV == nil &&
-		u.StorageKB == nil && u.ReceiveKB == nil && u.SendKB == nil
+	return u == (directory.UserCreateDefaults{})
 }
 
 // handleGetDomainDefaults returns a domain's per-domain user-defaults override.

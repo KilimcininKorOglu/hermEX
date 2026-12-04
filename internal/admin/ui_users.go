@@ -169,6 +169,8 @@ type userCreateFields struct {
 	Web       bool
 	EAS       bool
 	DAV       bool
+	Sieve     bool
+	JMAP      bool
 	StorageMB uint32
 	ReceiveMB uint32
 	SendMB    uint32
@@ -179,7 +181,7 @@ type userCreateFields struct {
 func userCreateFieldsOf(rd directory.ResolvedUserDefaults) userCreateFields {
 	return userCreateFields{
 		Lang: rd.Lang, POP3IMAP: rd.POP3IMAP, SMTP: rd.SMTP, ChgPasswd: rd.ChgPasswd,
-		Web: rd.Web, EAS: rd.EAS, DAV: rd.DAV,
+		Web: rd.Web, EAS: rd.EAS, DAV: rd.DAV, Sieve: rd.Sieve, JMAP: rd.JMAP,
 		// #nosec G115 -- a quota the operator set, reported in MB from the KB the directory stores; no realistic quota reaches four petabytes
 		StorageMB: uint32(rd.StorageKB / 1024),
 		// #nosec G115 -- a quota the operator set, reported in MB from the KB the directory stores; no realistic quota reaches four petabytes
@@ -285,6 +287,7 @@ func (s *Server) createUserWithDefaults(r *http.Request, email string, props map
 		Lang:     r.PostFormValue("lang"),
 		POP3IMAP: cb("pop3_imap"), SMTP: cb("smtp"), ChgPasswd: cb("chgpasswd"),
 		Web: cb("web"), EAS: cb("eas"), DAV: cb("dav"),
+		Sieve: cb("sieve"), JMAP: cb("jmap"),
 	}); err != nil {
 		return s.notice("users.settingsFailed", err)
 	}
@@ -582,6 +585,8 @@ func (s *Server) handleUIUserEdit(w http.ResponseWriter, r *http.Request) {
 		Web:         r.PostFormValue("web") != "",
 		EAS:         r.PostFormValue("eas") != "",
 		DAV:         r.PostFormValue("dav") != "",
+		Sieve:       r.PostFormValue("sieve") != "",
+		JMAP:        r.PostFormValue("jmap") != "",
 	})
 	data := map[string]any{}
 	switch {

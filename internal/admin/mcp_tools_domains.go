@@ -36,6 +36,7 @@ type mcpUpdateDomainIn struct {
 	Tel            *string `json:"tel,omitempty"`
 	PlusAddressing *bool   `json:"plus_addressing,omitempty"`
 	MTASTSEnabled  *bool   `json:"mta_sts_enabled,omitempty"`
+	SieveRuleMode  *string `json:"sieve_rule_mode,omitempty" jsonschema:"domain sieve order: empty to inherit, sieve_first, sieve_only, or rules_first"`
 }
 
 type mcpDeleteDomainIn struct {
@@ -87,6 +88,8 @@ type mcpDomainDefaultsIn struct {
 	Web       *bool  `json:"web,omitempty"`
 	EAS       *bool  `json:"eas,omitempty"`
 	DAV       *bool  `json:"dav,omitempty"`
+	Sieve     *bool  `json:"sieve,omitempty"`
+	JMAP      *bool  `json:"jmap,omitempty"`
 	StorageMB *int64 `json:"storage_mb,omitempty"`
 	ReceiveMB *int64 `json:"receive_mb,omitempty"`
 	SendMB    *int64 `json:"send_mb,omitempty"`
@@ -335,6 +338,10 @@ func (s *Server) mcpUpdateDomain(sess mcpSession, in mcpUpdateDomainIn) (*mcp.Ca
 	if err != nil {
 		return errResult(err.Error()), nil
 	}
+	sieveMode := orKeep(in.SieveRuleMode, dd.SieveRuleMode)
+	if !directory.ValidDomainSieveRuleMode(sieveMode) {
+		return errResult("invalid sieve_rule_mode"), nil
+	}
 	upd := directory.DomainUpdate{
 		Status:         orKeep(in.Status, dd.Status),
 		MaxUser:        orKeep(in.MaxUsers, dd.MaxUser),
@@ -344,6 +351,7 @@ func (s *Server) mcpUpdateDomain(sess mcpSession, in mcpUpdateDomainIn) (*mcp.Ca
 		Tel:            orKeep(in.Tel, dd.Tel),
 		PlusAddressing: orKeep(in.PlusAddressing, dd.PlusAddressing),
 		MTASTSEnabled:  orKeep(in.MTASTSEnabled, dd.MTASTSEnabled),
+		SieveRuleMode:  sieveMode,
 	}
 	updated, err := s.dir.UpdateDomain(dd.ID, upd)
 	if err != nil {
@@ -468,6 +476,8 @@ func buildDomainUserDefaults(in mcpDomainDefaultsIn) directory.UserCreateDefault
 		Web:       in.Web,
 		EAS:       in.EAS,
 		DAV:       in.DAV,
+		Sieve:     in.Sieve,
+		JMAP:      in.JMAP,
 		StorageKB: quotaKBFromMB(in.StorageMB),
 		ReceiveKB: quotaKBFromMB(in.ReceiveMB),
 		SendKB:    quotaKBFromMB(in.SendMB),

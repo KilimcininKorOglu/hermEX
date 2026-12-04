@@ -120,9 +120,15 @@ func (s *Server) handleUpdateDomain(w http.ResponseWriter, r *http.Request) {
 		Tel            *string `json:"tel"`
 		PlusAddressing *bool   `json:"plusAddressing"`
 		MTASTSEnabled  *bool   `json:"mtaSTSEnabled"`
+		SieveRuleMode  *string `json:"sieveRuleMode"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+	sieveMode := orKeep(req.SieveRuleMode, cur.SieveRuleMode)
+	if !directory.ValidDomainSieveRuleMode(sieveMode) {
+		http.Error(w, "invalid sieveRuleMode", http.StatusBadRequest)
 		return
 	}
 	upd := directory.DomainUpdate{
@@ -134,6 +140,7 @@ func (s *Server) handleUpdateDomain(w http.ResponseWriter, r *http.Request) {
 		Tel:            orKeep(req.Tel, cur.Tel),
 		PlusAddressing: orKeep(req.PlusAddressing, cur.PlusAddressing),
 		MTASTSEnabled:  orKeep(req.MTASTSEnabled, cur.MTASTSEnabled),
+		SieveRuleMode:  sieveMode,
 	}
 	if res, err := s.dir.UpdateDomain(id, upd); err != nil || !res {
 		s.fail(w, "could not update domain", err, http.StatusBadRequest)

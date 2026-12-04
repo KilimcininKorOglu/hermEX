@@ -234,8 +234,8 @@ func runShowUser(c *cmdContext) {
 	outf("Maildir:          %s\n", u.Maildir)
 	outf("LDAP Mastered:    %t\n", u.LDAP)
 	outf("Must Chg Passwd:  %t\n", u.MustChangePassword)
-	outf("Services:         web=%t eas=%t dav=%t smtp=%t pop3-imap=%t chgpasswd=%t\n",
-		u.Web, u.EAS, u.DAV, u.SMTP, u.POP3IMAP, u.ChgPasswd)
+	outf("Services:         web=%t eas=%t dav=%t sieve=%t jmap=%t smtp=%t pop3-imap=%t chgpasswd=%t\n",
+		u.Web, u.EAS, u.DAV, u.Sieve, u.JMAP, u.SMTP, u.POP3IMAP, u.ChgPasswd)
 	showUserExtended(c.dir, u)
 }
 
@@ -378,6 +378,8 @@ type userUpdateOpts struct {
 	web         *bool
 	eas         *bool
 	dav         *bool
+	sieve       *bool
+	jmap        *bool
 }
 
 func parseOnOffFlag(val string) (*bool, error) {
@@ -475,6 +477,8 @@ func parseUserServiceFlag(arg string, opts *userUpdateOpts) error {
 		{"--web=", &opts.web},
 		{"--eas=", &opts.eas},
 		{"--dav=", &opts.dav},
+		{"--sieve=", &opts.sieve},
+		{"--jmap=", &opts.jmap},
 	}
 	for idx := range boolFlags {
 		bf := boolFlags[idx]
@@ -592,6 +596,8 @@ func mergeUserUpdate(u directory.UserDetail, o userUpdateOpts) directory.UserUpd
 		Web:         u.Web,
 		EAS:         u.EAS,
 		DAV:         u.DAV,
+		Sieve:       u.Sieve,
+		JMAP:        u.JMAP,
 	}
 	if o.status != nil {
 		upd.Status = *o.status
@@ -631,6 +637,12 @@ func applyBoolUpdates(upd *directory.UserUpdate, o userUpdateOpts) {
 	if o.dav != nil {
 		upd.DAV = *o.dav
 	}
+	if o.sieve != nil {
+		upd.Sieve = *o.sieve
+	}
+	if o.jmap != nil {
+		upd.JMAP = *o.jmap
+	}
 }
 
 func applyCreateUserDefaults(dir *directory.SQLDirectory, email, maildir string) {
@@ -654,6 +666,8 @@ func applyCreateUserDefaults(dir *directory.SQLDirectory, email, maildir string)
 		Web:         rd.Web,
 		EAS:         rd.EAS,
 		DAV:         rd.DAV,
+		Sieve:       rd.Sieve,
+		JMAP:        rd.JMAP,
 	}); err != nil {
 		log.Fatalf("hermex-admin: create-user defaults: %v", err)
 	}
