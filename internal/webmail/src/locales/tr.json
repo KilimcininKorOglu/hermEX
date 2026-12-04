@@ -942,6 +942,21 @@
       "processCancellationsDescription": "Organizatör bir toplantıyı ya da bir tekrarını iptal ettiğinde, takviminizde iptal edildi olarak işaretle ve zamanı boş göster. Öğeyi siz kaldırırsınız.",
       "removeRequest": "Yanıtlanan toplantı isteklerini sil",
       "removeRequestDescription": "Yanıtladığınız toplantı isteğini Silinmiş Öğeler klasörüne taşı"
+    },
+    "archive": {
+      "title": "Posta kutusu dışa ve içe aktarma",
+      "description": "Kişisel posta kutunuzu MBOX veya PST olarak indirin ya da bir arşivden ileti içe aktarın.",
+      "exportMbox": "MBOX dışa aktar",
+      "exportPst": "PST dışa aktar",
+      "fileLabel": "Arşiv dosyası (.mbox veya .pst)",
+      "formatLabel": "Biçim",
+      "dryRun": "Deneme modu (içe aktarmadan doğrula)",
+      "skipDedup": "Tekilleştirmeyi atla",
+      "importBtn": "Arşivi içe aktar",
+      "importing": "İçe aktarılıyor...",
+      "importSuccess": "Arşiv içe aktarma tamamlandı.",
+      "importFailed": "Arşiv içe aktarma başarısız.",
+      "resultSummary": "{{copied}} kopyalandı, {{skipped}} atlandı, {{failed}} başarısız."
     }
   },
   "calendar": {

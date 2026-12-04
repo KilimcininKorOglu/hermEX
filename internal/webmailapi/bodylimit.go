@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"sync/atomic"
+
+	"hermex/internal/directory"
 )
 
 // DefaultMaxRequestBody caps any request body the API accepts; it is the fallback
@@ -17,7 +19,26 @@ const DefaultMaxRequestBody = maxImportBytes
 // set by SetMaxRequestBody and read live by boundBody, so the webmail daemon's poll
 // can apply an edit without a restart. The API server is a per-process singleton, so
 // a package-level value is the right scope (mirrors the EWS transport).
-var reqBodyLimit atomic.Int64
+var (
+	reqBodyLimit         atomic.Int64
+	migrationUploadLimit atomic.Int64
+)
+
+// SetMaxMigrationUpload sets the maximum accepted archive upload body in bytes
+// (0 restores DefaultMigrationMaxUploadBytes).
+func SetMaxMigrationUpload(n int64) {
+	if n < 0 {
+		n = 0
+	}
+	migrationUploadLimit.Store(n)
+}
+
+func maxMigrationUpload() int64 {
+	if n := migrationUploadLimit.Load(); n > 0 {
+		return n
+	}
+	return directory.DefaultMigrationMaxUploadBytes
+}
 
 // SetMaxRequestBody sets the maximum accepted request body in bytes (0 restores the
 // built-in default). It is safe to call concurrently with request handling, so an
@@ -56,7 +77,11 @@ func boundBody(next http.Handler) http.Handler {
 			return
 		}
 		state := &overflowState{}
-		r.Body = boundedBody(w, r.Body, maxRequestBody(), state)
+		capBytes := maxRequestBody()
+		if r.URL.Path == "/api/v1/mail/import-archive" {
+			capBytes = maxMigrationUpload()
+		}
+		r.Body = boundedBody(w, r.Body, capBytes, state)
 		next.ServeHTTP(&overflowWriter{ResponseWriter: w, state: state}, r)
 	})
 }

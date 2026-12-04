@@ -8,6 +8,7 @@ import { AppPasswordsCard } from "@/components/settings/app-passwords-card"
 import { AccountSection, PushSection, SessionsSection } from "@/components/settings/account-sections"
 import { AppearanceSection } from "@/components/settings/appearance-section"
 import { AutoReplySection } from "@/components/settings/auto-reply-section"
+import { ImportExportSection } from "@/components/settings/import-export-section"
 import { DelegatesSection } from "@/components/settings/delegates-section"
 import { MeetingSection } from "@/components/settings/meeting-section"
 import {
@@ -48,6 +49,7 @@ export function SettingsPage() {
         onSave={() => void profile.saveProfile()}
       />
       <StorageSection quota={profile.quota} />
+      <ImportExportSection />
       <AppearanceSection
         display={display}
         timezone={profile.timezone}

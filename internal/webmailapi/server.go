@@ -115,6 +115,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/mail/attachment", s.handleAttachment)
 	mux.HandleFunc("GET /api/v1/mail/export", s.handleExport)
 	mux.HandleFunc("GET /api/v1/mail/export-zip", s.handleExportBulk)
+	mux.HandleFunc("GET /api/v1/mail/export-archive", s.handleExportArchive)
+	mux.HandleFunc("POST /api/v1/mail/import-archive", s.handleImportArchive)
 	mux.HandleFunc("POST /api/v1/mail/recover", s.handleRecover)
 	mux.HandleFunc("GET /api/v1/mail/recoverable", s.handleRecoverableList)
 	mux.HandleFunc("POST /api/v1/mail/recoverable/recover", s.handleRecoverableRecover)

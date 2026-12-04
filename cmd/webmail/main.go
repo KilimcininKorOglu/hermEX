@@ -68,6 +68,8 @@ func main() {
 	// change applies without a restart; 0 keeps the built-in default.
 	applyWebmailSizeLimit(logger, dir.GetSizeLimits, webmailapi.SetMaxRequestBody, webmailapi.SetMaxFreeBusyTargets, webmailapi.SetMaxPreviewBytes)
 	go runWebmailSizeMaintenance(logger, dir.GetSizeLimits, webmailapi.SetMaxRequestBody, webmailapi.SetMaxFreeBusyTargets, webmailapi.SetMaxPreviewBytes)
+	applyWebmailMigrationLimit(logger, dir.GetMigrationSettings, webmailapi.SetMaxMigrationUpload)
+	go runWebmailMigrationLimitMaintenance(logger, dir.GetMigrationSettings, webmailapi.SetMaxMigrationUpload)
 	addr := orDefault(cfg.WebmailAddr, ":8080")
 	// Outbound abuse limiting: this daemon queues external mail through
 	// DeliverAndRelay, so a compromised account must meet the same per-account
@@ -215,6 +217,26 @@ func runWebmailSizeMaintenance(logger *logging.Logger, read func() (directory.Si
 	defer tick.Stop()
 	for range tick.C {
 		applyWebmailSizeLimit(logger, read, setRequestBody, setFreeBusyTargets, setPreviewBytes)
+	}
+}
+
+func applyWebmailMigrationLimit(logger *logging.Logger, read func() (directory.MigrationSettings, bool, error), setMaxUpload func(int64)) {
+	s, found, err := read()
+	if err != nil {
+		logging.SettingsReadFailed(logger, "hermex-webmail", "migration-settings", "leaving the migration upload cap unchanged", err)
+		return
+	}
+	if !found {
+		return
+	}
+	setMaxUpload(s.MaxUploadBytes)
+}
+
+func runWebmailMigrationLimitMaintenance(logger *logging.Logger, read func() (directory.MigrationSettings, bool, error), setMaxUpload func(int64)) {
+	tick := time.NewTicker(time.Minute)
+	defer tick.Stop()
+	for range tick.C {
+		applyWebmailMigrationLimit(logger, read, setMaxUpload)
 	}
 }
 

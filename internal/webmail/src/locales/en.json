@@ -942,6 +942,21 @@
       "processCancellationsDescription": "When an organizer cancels a meeting or one of its occurrences, mark it cancelled in your calendar and show the time as free. You remove it yourself.",
       "removeRequest": "Delete answered meeting requests",
       "removeRequestDescription": "Move a meeting request to Deleted Items once you have answered it"
+    },
+    "archive": {
+      "title": "Mailbox export & import",
+      "description": "Download your personal mailbox as MBOX or PST, or import messages from an archive.",
+      "exportMbox": "Export MBOX",
+      "exportPst": "Export PST",
+      "fileLabel": "Archive file (.mbox or .pst)",
+      "formatLabel": "Format",
+      "dryRun": "Dry run (verify without importing)",
+      "skipDedup": "Skip deduplication",
+      "importBtn": "Import archive",
+      "importing": "Importing...",
+      "importSuccess": "Archive import finished.",
+      "importFailed": "Archive import failed.",
+      "resultSummary": "Copied {{copied}}, skipped {{skipped}}, failed {{failed}}."
     }
   },
   "calendar": {

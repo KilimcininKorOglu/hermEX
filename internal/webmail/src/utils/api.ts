@@ -1520,6 +1520,39 @@ class API {
     return this.post<{ uid?: number; folder?: string }>('/mail/import', { file, folder })
   }
 
+  /** Returns the same-origin download URL for full mailbox MBOX or PST export. */
+  exportArchiveURL(format: 'mbox' | 'pst', folder?: string): string {
+    const q = queryString({ format, folder })
+    return `${API_URL}/mail/export-archive?${q}`
+  }
+
+  /** Uploads an MBOX or PST archive file into the caller's own mailbox. */
+  async importArchive(
+    file: File,
+    format: 'mbox' | 'pst',
+    dryRun = false,
+    skipDedup = false,
+  ): Promise<{ format: 'mbox' | 'pst'; dry_run: boolean; copied: number; skipped: number; failed: number }> {
+    const form = new FormData()
+    form.append('file', file)
+    form.append('format', format)
+    if (dryRun) form.append('dry_run', '1')
+    if (skipDedup) form.append('skip_dedup', '1')
+    const headers: Record<string, string> = {}
+    if (this.token) headers['Authorization'] = `Bearer ${this.token}`
+    const res = await fetch(`${API_URL}/mail/import-archive`, {
+      method: 'POST',
+      headers,
+      body: form,
+      credentials: 'include',
+    })
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}))
+      throw new Error(data.error || `HTTP ${res.status}`)
+    }
+    return res.json() as Promise<{ format: 'mbox' | 'pst'; dry_run: boolean; copied: number; skipped: number; failed: number }>
+  }
+
   // Filters
   async getFilters(): Promise<{ filters?: Filter[] }> {
     return this.get<{ filters?: Filter[] }>('/filters')
