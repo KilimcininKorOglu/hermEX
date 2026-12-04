@@ -665,6 +665,31 @@ interface RwzImportResult {
   notes?: string[]
 }
 
+export interface SieveScriptSummary {
+  name: string
+  isActive: boolean
+  sizeBytes: number
+  updatedAt: number
+}
+
+export interface SieveScriptDetail extends SieveScriptSummary {
+  script: string
+}
+
+export interface SieveScriptsResponse {
+  scripts: SieveScriptSummary[]
+  active: string
+  ruleMode: string
+  maxScripts: number
+  maxScriptBytes: number
+  capabilities: string[]
+}
+
+export interface SieveValidationResult {
+  valid: boolean
+  error?: string
+}
+
 // MeetingSettings mirrors /api/v1/settings/meeting: whether answering a request
 // files it away, and whether a delivered cancellation marks the meeting cancelled.
 export interface MeetingSettings {
@@ -1577,6 +1602,35 @@ class API {
       throw new Error(msg)
     }
     return res.json()
+  }
+
+  // Sieve scripts (RFC 5228 / ManageSieve parity)
+  async getSieveScripts(): Promise<SieveScriptsResponse> {
+    return this.get<SieveScriptsResponse>('/sieve/scripts')
+  }
+
+  async getSieveScript(name: string): Promise<SieveScriptDetail> {
+    return this.get<SieveScriptDetail>(`/sieve/scripts/${encodeURIComponent(name)}`)
+  }
+
+  async saveSieveScript(name: string, script: string, activate = false): Promise<SieveScriptDetail> {
+    return this.put<SieveScriptDetail>(`/sieve/scripts/${encodeURIComponent(name)}`, { script, activate })
+  }
+
+  async deleteSieveScript(name: string): Promise<void> {
+    await this.delete(`/sieve/scripts/${encodeURIComponent(name)}`)
+  }
+
+  async activateSieveScript(name: string): Promise<void> {
+    await this.post(`/sieve/scripts/${encodeURIComponent(name)}/activate`, {})
+  }
+
+  async deactivateSieveScripts(): Promise<void> {
+    await this.post('/sieve/deactivate', {})
+  }
+
+  async validateSieveScript(script: string): Promise<SieveValidationResult> {
+    return this.post<SieveValidationResult>('/sieve/validate', { script })
   }
 
   // Vacation/Auto-reply

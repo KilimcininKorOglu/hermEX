@@ -1183,7 +1183,41 @@
     },
     "runFolder": "Folder",
     "runFolderHint": "The folder the filters are applied to",
-    "runThis": "Run this filter on the selected folder"
+    "runThis": "Run this filter on the selected folder",
+    "tabs": {
+      "rules": "Inbox Rules",
+      "sieve": "Sieve Scripts"
+    },
+    "sieve": {
+      "evaluationMode": "Delivery evaluation mode",
+      "modeSieveFirst": "Sieve first, then inbox rules",
+      "modeSieveOnly": "Sieve only (inbox rules skipped)",
+      "modeRulesFirst": "Inbox rules first, then Sieve",
+      "quota": "{{count}} / {{maxScripts}} scripts (max {{maxKB}} KiB)",
+      "scriptsTitle": "Scripts",
+      "newScript": "New",
+      "empty": "No Sieve scripts saved.",
+      "activeBadge": "Active",
+      "activate": "Activate script",
+      "deactivate": "Deactivate active script",
+      "scriptName": "Script name",
+      "scriptSource": "Sieve source (RFC 5228)",
+      "validate": "Validate syntax",
+      "saveAndActivate": "Save & activate",
+      "valid": "Syntax is valid.",
+      "invalid": "Sieve syntax check failed.",
+      "saved": "Sieve script saved.",
+      "activated": "Activated script {{name}}.",
+      "deactivated": "Deactivated active Sieve script.",
+      "deleted": "Deleted script {{name}}.",
+      "nameRequired": "Script name is required.",
+      "loadFailed": "Could not load Sieve scripts.",
+      "loadScriptFailed": "Could not open Sieve script.",
+      "saveFailed": "Could not save Sieve script.",
+      "activateFailed": "Could not activate Sieve script.",
+      "deactivateFailed": "Could not deactivate Sieve script.",
+      "deleteFailed": "Could not delete Sieve script."
+    }
   },
   "contacts": {
     "searchPlaceholder": "Search contacts...",

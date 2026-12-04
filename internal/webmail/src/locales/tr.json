@@ -1183,7 +1183,41 @@
     },
     "runFolder": "Klasör",
     "runFolderHint": "Filtrelerin uygulanacağı klasör",
-    "runThis": "Bu filtreyi seçili klasörde çalıştır"
+    "runThis": "Bu filtreyi seçili klasörde çalıştır",
+    "tabs": {
+      "rules": "Gelen Kutusu Kuralları",
+      "sieve": "Sieve Scriptleri"
+    },
+    "sieve": {
+      "evaluationMode": "Teslimat değerlendirme modu",
+      "modeSieveFirst": "Önce Sieve, sonra gelen kutusu kuralları",
+      "modeSieveOnly": "Yalnızca Sieve (gelen kutusu kuralları atlanır)",
+      "modeRulesFirst": "Önce gelen kutusu kuralları, sonra Sieve",
+      "quota": "{{count}} / {{maxScripts}} script (en fazla {{maxKB}} KiB)",
+      "scriptsTitle": "Scriptler",
+      "newScript": "Yeni",
+      "empty": "Kayıtlı Sieve scripti yok.",
+      "activeBadge": "Etkin",
+      "activate": "Scripti etkinleştir",
+      "deactivate": "Etkin scripti kapat",
+      "scriptName": "Script adı",
+      "scriptSource": "Sieve kaynağı (RFC 5228)",
+      "validate": "Sözdizimini doğrula",
+      "saveAndActivate": "Kaydet ve etkinleştir",
+      "valid": "Sözdizimi geçerli.",
+      "invalid": "Sieve sözdizimi denetimi başarısız.",
+      "saved": "Sieve scripti kaydedildi.",
+      "activated": "{{name}} scripti etkinleştirildi.",
+      "deactivated": "Etkin Sieve scripti kapatıldı.",
+      "deleted": "{{name}} scripti silindi.",
+      "nameRequired": "Script adı zorunludur.",
+      "loadFailed": "Sieve scriptleri yüklenemedi.",
+      "loadScriptFailed": "Sieve scripti açılamadı.",
+      "saveFailed": "Sieve scripti kaydedilemedi.",
+      "activateFailed": "Sieve scripti etkinleştirilemedi.",
+      "deactivateFailed": "Sieve scripti kapatılamadı.",
+      "deleteFailed": "Sieve scripti silinemedi."
+    }
   },
   "contacts": {
     "searchPlaceholder": "Kişilerde ara...",

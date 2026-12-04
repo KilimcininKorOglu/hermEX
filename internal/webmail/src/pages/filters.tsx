@@ -26,6 +26,8 @@ import { toast } from "sonner"
 import { useI18n } from "@/hooks/useI18n"
 import api, { folderLabel } from "@/utils/api"
 import type { Filter, FilterCondition, FilterAction, FilterInput, UserFolder } from "@/utils/api"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { SieveScriptsPanel } from "@/components/sieve-scripts-panel"
 import { useBusyGate } from "@/hooks/useBusyGate"
 import { LEVEL_FIELDS, VALUELESS_FIELDS, draftOf, emptyAction, emptyCondition, emptyDraft, toggledInput, validateDraft } from "@/utils/filterDraft"
 
@@ -758,6 +760,8 @@ export function FiltersPage() {
     setDialogOpen(true)
   }
 
+  const [activeTab, setActiveTab] = useState("rules")
+
   const openEdit = (filter: Filter) => {
     setEditingId(filter.id)
     setDraft(draftOf(filter))
@@ -818,6 +822,7 @@ export function FiltersPage() {
         icon={FilterIcon}
         title={t("nav.filters")}
         actions={
+          activeTab === "rules" ? (
           <>
           <input
             ref={importInputRef}
@@ -874,16 +879,27 @@ export function FiltersPage() {
             {t("filters.newFilter")}
           </Button>
           </>
+          ) : undefined
         }
       />
 
-      <FilterList
-        loading={loading}
-        filters={filters}
-        running={running}
-        actions={{ onMove: moveFilter, onToggle: handleToggle, onRun: handleRunNow, onEdit: openEdit, onDelete: setDeleteTarget }}
-        t={t}
-      />
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
+        <TabsList>
+          <TabsTrigger value="rules">{t("filters.tabs.rules")}</TabsTrigger>
+          <TabsTrigger value="sieve">{t("filters.tabs.sieve")}</TabsTrigger>
+        </TabsList>
+      </Tabs>
+      {activeTab === "rules" ? (
+        <FilterList
+          loading={loading}
+          filters={filters}
+          running={running}
+          actions={{ onMove: moveFilter, onToggle: handleToggle, onRun: handleRunNow, onEdit: openEdit, onDelete: setDeleteTarget }}
+          t={t}
+        />
+      ) : (
+        <SieveScriptsPanel />
+      )}
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
