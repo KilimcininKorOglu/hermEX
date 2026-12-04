@@ -45,6 +45,8 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
  && go build -trimpath -ldflags "$LDFLAGS" -o /out/hermex-gateway ./cmd/gateway \
  && go build -trimpath -ldflags "$LDFLAGS" -o /out/hermex-notify ./cmd/notify \
  && go build -trimpath -ldflags "$LDFLAGS" -o /out/hermex-fetchmail ./cmd/fetchmail \
+ && go build -trimpath -ldflags "$LDFLAGS" -o /out/hermex-sieve ./cmd/sieve \
+ && go build -trimpath -ldflags "$LDFLAGS" -o /out/hermex-jmap ./cmd/jmap \
  && go build -trimpath -ldflags "$LDFLAGS" -o /out/hermex-healthcheck ./cmd/healthcheck
 
 # Minimal runtime image. The daemons run unprivileged: nothing here parses

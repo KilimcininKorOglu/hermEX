@@ -21,7 +21,7 @@ BIN     := bin
 # The only platforms hermEX is built for. Pure Go (no cgo), so both cross-compile
 # from any host; a host-architecture binary (darwin on a Mac) is never produced.
 PLATFORMS := linux/amd64 linux/arm64
-CMDS    := mta imap pop3 webmail dav activesync ews mapihttp gateway notify admin fetchmail antispam-bootstrap antispam-rules
+CMDS    := mta imap pop3 webmail dav activesync ews mapihttp gateway notify admin fetchmail antispam-bootstrap antispam-rules sieve jmap
 
 # Source state stamped into every binary this Makefile builds, and into every
 # container image it builds through compose. The images build from a context with

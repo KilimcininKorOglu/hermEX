@@ -48,6 +48,7 @@ func main() {
 	mta.EnableTransportRules(dir, cfg.ModerationPath, cfg.Hostname, logger)
 	mta.EnableJournaling(dir, cfg.Hostname, logger)
 	mta.EnableDLP(dir, cfg.ModerationPath, cfg.Hostname, logger)
+	mta.EnableSieve(dir, logger)
 
 	// Push notifications: publish this daemon's own mailbox writes, and subscribe so
 	// a held Ping wakes the instant a change lands instead of on its cadence. No-ops

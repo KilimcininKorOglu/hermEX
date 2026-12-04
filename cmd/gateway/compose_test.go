@@ -65,8 +65,8 @@ func TestDefaultBackendsAreComposeServices(t *testing.T) {
 	gw := resolveGateway(&config.Config{})
 	for field, raw := range map[string]string{
 		"mapi": gw.backendMapi, "ews": gw.backendEws, "activesync": gw.backendActiveSync,
-		"dav": gw.backendDav, "webmail": gw.backendWebmail, "mta": gw.backendMta,
-		"admin": gw.backendAdmin,
+		"dav": gw.backendDav, "jmap": gw.backendJmap, "webmail": gw.backendWebmail,
+		"mta": gw.backendMta, "admin": gw.backendAdmin,
 	} {
 		wantComposeHost(t, services, field, raw)
 	}

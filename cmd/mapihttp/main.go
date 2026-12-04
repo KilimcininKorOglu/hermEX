@@ -48,6 +48,7 @@ func main() {
 	mta.EnableTransportRules(dir, cfg.ModerationPath, cfg.Hostname, logger)
 	mta.EnableJournaling(dir, cfg.Hostname, logger)
 	mta.EnableDLP(dir, cfg.ModerationPath, cfg.Hostname, logger)
+	mta.EnableSieve(dir, logger)
 
 	spool := openSpool(cfg)
 	srv := mapihttp.NewServer(dir, dir, cfg.Hostname, spool)

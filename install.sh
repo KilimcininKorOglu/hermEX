@@ -62,6 +62,8 @@ readonly DAEMONS=(
 	"gateway|hermex-gateway||bind|8710"
 	"admin|hermex-admin|serve||8711"
 	"fetchmail|hermex-fetchmail|||8712"
+	"sieve|hermex-sieve|||8713"
+	"jmap|hermex-jmap|||8714"
 )
 
 OS_FAMILY="" OS_ID="" OS_CODENAME="" ARCH="" WORK=""
@@ -348,6 +350,7 @@ write_config() {
   "pop3s_addr": ":995",
   "imap_addr": ":143",
   "imaps_addr": ":993",
+  "sieve_addr": ":4190",
   "gateway_addr": ":443",
   "gateway_http_addr": ":80",
   "webmail_addr": "127.0.0.1:8601",
@@ -358,6 +361,7 @@ write_config() {
   "mta_http_addr": "127.0.0.1:8606",
   "notify_addr": "127.0.0.1:8607",
   "admin_addr": "127.0.0.1:8608",
+  "jmap_addr": "127.0.0.1:8609",
   "gateway_backend_webmail": "https://127.0.0.1:8601",
   "gateway_backend_dav": "https://127.0.0.1:8602",
   "gateway_backend_activesync": "https://127.0.0.1:8603",
@@ -365,6 +369,7 @@ write_config() {
   "gateway_backend_mapi": "https://127.0.0.1:8605",
   "gateway_backend_mta": "https://127.0.0.1:8606",
   "gateway_backend_admin": "https://127.0.0.1:8608",
+  "gateway_backend_jmap": "https://127.0.0.1:8609",
   "admin_hostname": "${ADMIN_HOST}",
   "notify_url": "https://127.0.0.1:8607",
   "webmail_dist": "${PREFIX}/current/webmail",
@@ -552,18 +557,28 @@ register_health_targets() {
 open_firewall() {
 	# firewalld names the 587/tcp service smtp-submission.
 	local services=(smtp smtps smtp-submission imap imaps pop3 pop3s http https)
-	local ports=(25 465 587 143 993 110 995 80 443)
+	local ports=(25 465 587 143 993 110 995 80 443 4190)
 	if systemctl is-active --quiet firewalld; then
 		local s
 		for s in "${services[@]}"; do firewall-cmd -q --permanent --add-service="$s"; done
+		firewall-cmd -q --permanent --add-port=4190/tcp
 		firewall-cmd -q --reload
-		log "firewalld: opened ${services[*]}"
+		log "firewalld: opened ${services[*]} and 4190/tcp"
 	elif command -v ufw >/dev/null && ufw status | grep -q '^Status: active'; then
 		local p
 		for p in "${ports[@]}"; do ufw allow "${p}/tcp" >/dev/null; done
 		log "ufw: opened ${ports[*]}/tcp"
 	else
 		log "no active firewalld or ufw; open TCP ${ports[*]} on your firewall"
+	fi
+}
+
+ensure_sieve_firewall_port() {
+	if systemctl is-active --quiet firewalld; then
+		firewall-cmd -q --permanent --add-port=4190/tcp
+		firewall-cmd -q --reload
+	elif command -v ufw >/dev/null && ufw status | grep -q '^Status: active'; then
+		ufw allow 4190/tcp >/dev/null
 	fi
 }
 
@@ -792,7 +807,34 @@ with open("'"$CONFIG"'", "w") as f:
 '
 		log "migrated legacy webmail2 keys in $CONFIG"
 	fi
+	# Ensure ManageSieve and JMAP listener/backend keys exist in config.json.
+	if [[ -f "$CONFIG" ]]; then
+		python3 -c '
+import json
+with open("'"$CONFIG"'", "r") as f:
+    cfg = json.load(f)
+changed = False
+defaults = {
+    "sieve_addr": ":4190",
+    "jmap_addr": "127.0.0.1:8609",
+    "gateway_backend_jmap": "https://127.0.0.1:8609",
+}
+for k, v in defaults.items():
+    if k not in cfg:
+        cfg[k] = v
+        changed = True
+ha = cfg.setdefault("health_addrs", {})
+for name, addr in (("sieve", "127.0.0.1:8713"), ("jmap", "127.0.0.1:8714")):
+    if name not in ha:
+        ha[name] = addr
+        changed = True
+if changed:
+    with open("'"$CONFIG"'", "w") as f:
+        json.dump(cfg, f, indent=2)
+'
+	fi
 	write_units
+	ensure_sieve_firewall_port
 	# An install made before the journal was kept on disk gets it on its next update.
 	persistent_journal
 	stop_all

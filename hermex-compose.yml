@@ -460,6 +460,62 @@ services:
       start_period: 20s
     restart: unless-stopped
 
+  sieve:
+    container_name: hermex-sieve
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    user: "${HERMEX_UID:-65532}:${HERMEX_GID:-65532}"
+    build: *hermex-build
+    command: ["/usr/local/bin/hermex-sieve", "-config", "/config/config.json"]
+    volumes:
+      - ./docker-data/mailboxes:/data/mailboxes
+      - ./docker-data/config.json:/config/config.json:ro
+      - ./docker-data/spill/sieve:/data/logspill
+    ports:
+      - "8451:4190"
+    depends_on:
+      db:
+        condition: service_healthy
+    mem_limit: 256m
+    cpus: "1.0"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/hermex-healthcheck", "http://127.0.0.1:8090/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+
+  jmap:
+    container_name: hermex-jmap
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    user: "${HERMEX_UID:-65532}:${HERMEX_GID:-65532}"
+    build: *hermex-build
+    command: ["/usr/local/bin/hermex-jmap", "-config", "/config/config.json"]
+    volumes:
+      - ./docker-data/mailboxes:/data/mailboxes
+      - ./docker-data/config.json:/config/config.json:ro
+      - ./docker-data/spill/jmap:/data/logspill
+    ports:
+      - "127.0.0.1:8452:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+    mem_limit: 512m
+    cpus: "1.0"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/hermex-healthcheck", "http://127.0.0.1:8090/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+
   # Central push-notification relay. Internal-only like mongo/clamav: the writer
   # daemons publish mailbox-change wakes here and the long-poll consumers subscribe
   # over SSE, so no host port is exposed. A pure in-memory relay, no database, no
@@ -545,6 +601,8 @@ services:
       activesync:
         condition: service_healthy
       dav:
+        condition: service_healthy
+      jmap:
         condition: service_healthy
       webmail:
         condition: service_healthy

@@ -63,7 +63,7 @@ type Config struct {
 	GatewayBackendActiveSync string `json:"gateway_backend_activesync"` // ActiveSync backend base URL (default "http://activesync:8080")
 	GatewayBackendDAV        string `json:"gateway_backend_dav"`        // CalDAV/CardDAV backend base URL (default "http://dav:8080")
 	GatewayBackendWebmail    string `json:"gateway_backend_webmail"`    // webmail backend base URL (default "http://webmail:8080")
-	GatewayBackendJMAP       string `json:"gateway_backend_jmap"`       // JMAP backend base URL (default "https://jmap:8080")
+	GatewayBackendJMAP       string `json:"gateway_backend_jmap"`       // JMAP backend base URL (default "http://jmap:8080")
 	GatewayBackendMta        string `json:"gateway_backend_mta"`        // MTA HTTP backend base URL for posted TLS reports (default "http://mta:8080")
 	GatewayBackendAdmin      string `json:"gateway_backend_admin"`      // admin panel backend base URL (default "https://admin:8081")
 	AdminHostname            string `json:"admin_hostname"`             // host name the gateway serves the admin panel under; empty keeps the panel off the front door
