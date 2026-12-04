@@ -51,8 +51,9 @@ import {
 } from "@/components/ui/dialog"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
-import api, { SenderIdentity, DiagnosticEntry, Contact as ContactType, MailAttachment, SignatureEntry, TemplateEntry, Mail as MailMessage, CalendarEvent, Task, Note, type DLPCheckResult } from "@/utils/api"
+import api, { SenderIdentity, DiagnosticEntry, Contact as ContactType, MailAttachment, SignatureEntry, TemplateEntry, Mail as MailMessage, CalendarEvent, Task, Note, type DLPCheckResult, type SendMailResponse } from "@/utils/api"
 import { canProceedWithDLP, needsDLPPrompt, summarizeDLPMatches } from "@/utils/dlpCheck"
+import { showUndoSendToast } from "@/utils/undoSendToast"
 import { singleFlight } from "@/utils/singleFlight"
 import { draftSession } from "@/utils/draftSession"
 import { DRAG_TYPE, fileFromDrag } from "@/utils/attachmentDrag"
@@ -795,7 +796,7 @@ type SendPayload = Awaited<ReturnType<typeof sendPayload>>
 // sendBrowserSmime builds the MIME server-side, signs and/or encrypts it in the
 // browser (sign-then-encrypt) and relays the raw result. The key never leaves
 // the browser.
-async function sendBrowserSmime(t: TFunc, payload: SendPayload, o: MailOptions) {
+async function sendBrowserSmime(t: TFunc, payload: SendPayload, o: MailOptions): Promise<SendMailResponse> {
   const { raw } = await api.buildMail(payload)
   let mime = atob(raw)
   if (o.sign) mime = smimeStore.signMime(mime)
@@ -803,12 +804,12 @@ async function sendBrowserSmime(t: TFunc, payload: SendPayload, o: MailOptions) 
     const certs = await recipientCerts(t, [...payload.to, ...payload.cc, ...payload.bcc, payload.from])
     mime = smimeStore.encryptMime(mime, certs)
   }
-  await api.sendRawMail(btoa(mime), payload.to, payload.cc, payload.bcc, payload.draftId)
+  return api.sendRawMail(btoa(mime), payload.to, payload.cc, payload.bcc, payload.draftId)
 }
 
 // transmit sends the payload by the path S/MIME needs: signed or encrypted in the
 // browser, by the server that holds the key, or plain.
-async function transmit(t: TFunc, payload: SendPayload, o: MailOptions, browserSmime: boolean) {
+async function transmit(t: TFunc, payload: SendPayload, o: MailOptions, browserSmime: boolean): Promise<SendMailResponse> {
   if (browserSmime) return sendBrowserSmime(t, payload, o)
   if (o.sign || o.encrypt) return api.sendMail({ ...payload, signMessage: o.sign, encryptMessage: o.encrypt })
   return api.sendMail(payload)
@@ -898,9 +899,11 @@ function useSend(state: ComposeState) {
       }
       toast.success(t(keys.start))
       const finalPayload = dlpOverride ? { ...payload, dlpOverride: true, dlpOverrideReason: dlpOverrideReason.trim() || undefined } : payload
-      await transmit(t, finalPayload, state.options, ready.browserSmime)
+      const res = await transmit(t, finalPayload, state.options, ready.browserSmime)
       setDlpPrompt(null)
-      toast.success(t(keys.done))
+      if (!showUndoSendToast(res, { t, navigate })) {
+        toast.success(t(keys.done))
+      }
       navigate(keys.path)
     } catch (err) {
       state.drafts.reopen()

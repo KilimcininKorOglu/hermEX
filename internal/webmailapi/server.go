@@ -62,6 +62,8 @@ type Server struct {
 	// last writer would drop the other's change; the per-mailbox lock makes the
 	// read-modify-write atomic within this process.
 	settingsLocks sync.Map // mailbox path -> *sync.Mutex
+
+	undoQueue *undoSendQueue
 }
 
 // NewServer builds the API server. accounts and spool back outbound mail
@@ -69,7 +71,16 @@ type Server struct {
 // the built SPA served for all non-API routes; secure marks the session cookie
 // Secure (set when the front door is HTTPS).
 func NewServer(auth Authenticator, accounts directory.Accounts, spool *relay.Spool, hostname string, secret []byte, distDir string, secure bool) *Server {
-	s := &Server{auth: auth, accounts: accounts, spool: spool, hostname: hostname, secret: secret, secure: secure, limiter: authlimit.New(0, 0, 0)}
+	s := &Server{
+		auth:      auth,
+		accounts:  accounts,
+		spool:     spool,
+		hostname:  hostname,
+		secret:    secret,
+		secure:    secure,
+		limiter:   authlimit.New(0, 0, 0),
+		undoQueue: newUndoSendQueue(),
+	}
 	if distDir != "" {
 		s.dist = spaHandler(distDir)
 	}
@@ -102,9 +113,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/mail/message", s.handleMailMessage)
 	mux.HandleFunc("GET /api/v1/bimi/logo", s.handleBIMILogo)
 	mux.HandleFunc("POST /api/v1/mail/send", s.handleMailSend)
+	mux.HandleFunc("POST /api/v1/mail/send-raw", s.handleMailSendRaw)
+	mux.HandleFunc("POST /api/v1/mail/undo-send", s.handleMailUndoSend)
 	mux.HandleFunc("POST /api/v1/mail/dlp-check", s.handleMailDLPCheck)
 	mux.HandleFunc("POST /api/v1/mail/build", s.handleMailBuild)
-	mux.HandleFunc("POST /api/v1/mail/send-raw", s.handleMailSendRaw)
 	mux.HandleFunc("POST /api/v1/mail/draft", s.handleMailDraft)
 	mux.HandleFunc("POST /api/v1/mail/flag", s.handleMailFlag)
 	mux.HandleFunc("POST /api/v1/mail/followup", s.handleMailFollowup)
@@ -155,6 +167,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/v1/settings/meeting", s.handlePutMeetingSettings)
 	mux.HandleFunc("GET /api/v1/settings/read-receipts", s.handleGetReadReceiptSettings)
 	mux.HandleFunc("PUT /api/v1/settings/read-receipts", s.handlePutReadReceiptSettings)
+	mux.HandleFunc("GET /api/v1/settings/undo-send", s.handleGetUndoSendSettings)
+	mux.HandleFunc("PUT /api/v1/settings/undo-send", s.handlePutUndoSendSettings)
 	mux.HandleFunc("GET /api/v1/categories", s.handleGetCategories)
 	mux.HandleFunc("PUT /api/v1/categories", s.handlePutCategories)
 	mux.HandleFunc("GET /api/v1/safe-senders", s.handleGetSafeSenders)

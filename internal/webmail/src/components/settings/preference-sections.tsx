@@ -6,6 +6,7 @@ import type { PreferenceKey, Preferences } from "@/hooks/usePreferences"
 import { ReadReceiptControls } from "./read-receipt-controls"
 import { SettingRow, SettingSection } from "./setting-layout"
 import { SmimeControls } from "./smime-controls"
+import { UndoSendControls } from "./undo-send-controls"
 
 // PreferenceRows renders one switch per preference, each named by
 // `<prefix>.<name>` and described by `<prefix>.<name>Description`.
@@ -66,6 +67,8 @@ export function CompositionSection({ prefs }: { prefs: Preferences }) {
     <SettingSection icon={Mail} title={t("settings.composition.title")} description={t("settings.composition.description")}>
       <div className="space-y-1">
         <PreferenceRows prefs={prefs} rows={COMPOSITION_ROWS} prefix="settings.composition" />
+        <Separator />
+        <UndoSendControls />
       </div>
     </SettingSection>
   )

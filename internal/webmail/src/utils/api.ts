@@ -697,6 +697,26 @@ export interface MeetingSettings {
   processCancellations: boolean
 }
 
+export interface SendMailResponse {
+  ok: boolean
+  scheduled?: boolean
+  undoPending?: boolean
+  undoId?: string
+  undoSeconds?: number
+  undoUntil?: string
+}
+
+export type UndoSendDelay = 0 | 5 | 10 | 20 | 30
+
+export interface UndoSendSettings {
+  delaySeconds: UndoSendDelay
+}
+
+export interface UndoSendResult {
+  ok: boolean
+  draftId?: string
+}
+
 // ReadReceiptSettings mirrors /api/v1/settings/read-receipts: how webmail answers a
 // message that asks for a read receipt, and whether a read on an ActiveSync device
 // sends none.
@@ -1397,8 +1417,12 @@ class API {
     return this.get<{ emails?: Mail[]; total?: number }>(`/search-folders/${encodeURIComponent(id)}/results`)
   }
 
-  async sendMail(mail: SendMailRequest): Promise<void> {
-    await this.post('/mail/send', mail)
+  async sendMail(mail: SendMailRequest): Promise<SendMailResponse> {
+    return this.post<SendMailResponse>('/mail/send', mail)
+  }
+
+  async undoSend(id: string): Promise<UndoSendResult> {
+    return this.post<UndoSendResult>('/mail/undo-send', { id })
   }
 
   async checkDLP(mail: SendMailRequest): Promise<DLPCheckResult> {
@@ -1695,6 +1719,14 @@ class API {
 
   async setReadReceiptSettings(settings: ReadReceiptSettings): Promise<ReadReceiptSettings> {
     return this.put<ReadReceiptSettings>('/settings/read-receipts', settings)
+  }
+
+  async getUndoSendSettings(): Promise<UndoSendSettings> {
+    return this.get<UndoSendSettings>('/settings/undo-send')
+  }
+
+  async setUndoSendSettings(settings: UndoSendSettings): Promise<UndoSendSettings> {
+    return this.put<UndoSendSettings>('/settings/undo-send', settings)
   }
 
   // answerReadReceipt sends the read receipt an opened message asks for, or
@@ -2057,8 +2089,8 @@ class API {
   }
 
   /** Relays a client-built (signed/encrypted) raw message; recipients are supplied separately. */
-  async sendRawMail(raw: string, to: string[], cc: string[], bcc: string[], draftId?: string): Promise<void> {
-    await this.post('/mail/send-raw', { raw, to, cc, bcc, draftId })
+  async sendRawMail(raw: string, to: string[], cc: string[], bcc: string[], draftId?: string): Promise<SendMailResponse> {
+    return this.post<SendMailResponse>('/mail/send-raw', { raw, to, cc, bcc, draftId })
   }
 
   /** Fetches a recipient's published S/MIME public certificate (PEM) for encryption, or null. */

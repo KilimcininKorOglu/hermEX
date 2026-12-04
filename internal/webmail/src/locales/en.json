@@ -330,6 +330,11 @@
     "resolveIssues": "Please resolve the issues before sending",
     "sendingEmail": "Sending email...",
     "emailSent": "Email sent successfully",
+    "sendingWithUndo": "Sending in {{seconds}} seconds...",
+    "undo": "Undo",
+    "sendUndone": "Send canceled. Message moved to Drafts.",
+    "undoExpired": "Too late to undo, message already sent.",
+    "undoFailed": "Could not cancel send.",
     "sendFailed": "Failed to send email. Please try again.",
     "scheduleSend": "Schedule send",
     "signature": "Signature",
@@ -599,7 +604,11 @@
       "omitOriginal": "Do not quote on reply",
       "omitOriginalDescription": "Leave out the original message when you reply",
       "spellCheck": "Spell check",
-      "spellCheckDescription": "Check spelling while typing"
+      "spellCheckDescription": "Check spelling while typing",
+      "undoSend": "Undo Send",
+      "undoSendDescription": "Hold immediate sends briefly so you can cancel them before delivery",
+      "undoSendOff": "Off",
+      "undoSendSeconds": "{{count}} seconds"
     },
     "autoReply": {
       "loadFailed": "Your auto-reply settings could not be loaded, so the form is hidden to keep a save from overwriting them.",

@@ -187,6 +187,7 @@ func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory,
 	}
 	comps := append([]lifecycle.Component{hs},
 		health.Components(cfg.HealthAddrFor("webmail"), "webmail", checks...)...)
+	cleanups = append([]func() error{api.FlushPendingUndo}, cleanups...)
 	cleanups = append(cleanups, db.Close)
 	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, cleanups...); err != nil {
 		log.Fatalf("hermex-webmail: %v", err)

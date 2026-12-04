@@ -116,12 +116,7 @@ func (s *Server) handleMailSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Scheduled (send-later): pre-check blocking DLP policy before storing in Outbox.
-	if req.SendAt != "" {
-		if rejectBlockedScheduledDLP(w, c.Email, recipients, raw) {
-			return
-		}
-		s.scheduleSend(w, c, raw, req.SendAt, req.DraftID)
+	if s.tryDeferOrUndoSend(w, c, representing, recipients, raw, req) {
 		return
 	}
 
@@ -136,6 +131,42 @@ func (s *Server) handleMailSend(w http.ResponseWriter, r *http.Request) {
 
 	afterSend(c, raw, req.DraftID, "mail", keepOwnCopy)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) tryDeferOrUndoSend(w http.ResponseWriter, c sessionClaims, representing string, recipients []string, raw []byte, req sendRequest) bool {
+	if req.SendAt != "" {
+		if rejectBlockedScheduledDLP(w, c.Email, recipients, raw) {
+			return true
+		}
+		s.scheduleSend(w, c, raw, req.SendAt, req.DraftID)
+		return true
+	}
+	return s.tryEnqueueMailUndo(w, c, representing, recipients, raw, req)
+}
+
+func (s *Server) tryEnqueueMailUndo(w http.ResponseWriter, c sessionClaims, representing string, recipients []string, raw []byte, req sendRequest) bool {
+	delay := s.undoSendDelay(c.Mailbox)
+	if delay <= 0 {
+		return false
+	}
+	if !req.DLPOverride && rejectBlockedScheduledDLP(w, c.Email, recipients, raw) {
+		return true
+	}
+	draftRaw, err := s.buildUndoDraftBytes(representing, raw, req)
+	if err != nil {
+		logError("undo-send-draft-build", err, logging.Fields{"user": c.Email})
+		draftRaw = raw
+	}
+	dlpOpts := mta.DLPSendOptions{Override: req.DLPOverride, OverrideReason: req.DLPOverrideReason}
+	s.enqueueUndoResponse(w, c, recipients, raw, draftRaw, req.DraftID, "mail", dlpOpts, delay)
+	return true
+}
+
+func (s *Server) buildUndoDraftBytes(representing string, fallback []byte, req sendRequest) ([]byte, error) {
+	if req.EncryptMessage || len(req.Bcc) == 0 {
+		return fallback, nil
+	}
+	return s.buildDraft(representing, req)
 }
 
 // afterSend files the Sent copy of a delivered message and removes the draft it
@@ -375,6 +406,10 @@ func (s *Server) handleMailSendRaw(w http.ResponseWriter, r *http.Request) {
 	}
 	recipients, ok := validRecipients(w, sendRequest{To: req.To, Cc: req.Cc, Bcc: req.Bcc})
 	if !ok {
+		return
+	}
+	if delay := s.undoSendDelay(c.Mailbox); delay > 0 {
+		s.enqueueUndoResponse(w, c, recipients, raw, raw, req.DraftID, "mail-raw", mta.DLPSendOptions{}, delay)
 		return
 	}
 	_, keepOwnCopy, err := mta.SendAndRelay(s.accounts, s.spool, c.Email, recipients, raw, time.Now())

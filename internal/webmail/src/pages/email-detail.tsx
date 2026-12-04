@@ -62,6 +62,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { toast } from "sonner"
+import { showUndoSendToast } from "@/utils/undoSendToast"
 import { escapeTextBody, sanitizeEmailBody } from "@/utils/sanitize"
 import { forwardParams, replyAllParams, replyParams, type QuoteLabels } from "@/utils/replyParams"
 import { MAX_DRAG_BYTES, blobToBase64, setAttachmentDrag } from "@/utils/attachmentDrag"
@@ -583,6 +584,7 @@ type InviteActions = ReturnType<typeof useInviteActions>
 // compose round-trip.
 function useInlineReply(email: EmailDetail | null) {
   const { t } = useI18n()
+  const navigate = useNavigate()
   const [open, setOpen] = useState(false)
   const [body, setBody] = useState("")
   const { busy, begin, end } = useBusyGate()
@@ -590,8 +592,10 @@ function useInlineReply(email: EmailDetail | null) {
   const send = async () => {
     if (!email || !body.trim() || !begin()) return
     try {
-      await api.sendMail({ to: [email.fromEmail], subject: replySubject(email.subject), body, is_html: false })
-      toast.success(t("emailDetail.replySent"))
+      const res = await api.sendMail({ to: [email.fromEmail], subject: replySubject(email.subject), body, is_html: false })
+      if (!showUndoSendToast(res, { t, navigate })) {
+        toast.success(t("emailDetail.replySent"))
+      }
       setBody("")
       setOpen(false)
     } catch (err) {

@@ -312,6 +312,69 @@ def test_archive_export(cfg: WebmailConfig, hdrs: dict[str, str]) -> None:
     record("Webmail_export_archive_shared_403", st_shared == 403, f"status={st_shared}")
 
 
+def _undo_send_restore(cfg: WebmailConfig, hdrs: dict[str, str], orig_delay: int, draft_id: str) -> None:
+    if draft_id:
+        web_req(
+            cfg.opener, cfg.base_url,
+            f"/api/v1/mail/delete?id={urllib.parse.quote(draft_id)}", "DELETE", headers=hdrs,
+        )
+    web_req(
+        cfg.opener, cfg.base_url, "/api/v1/settings/undo-send", "PUT",
+        json_body={"delaySeconds": orig_delay}, headers=hdrs,
+    )
+
+
+def test_undo_send(cfg: WebmailConfig, hdrs: dict[str, str]) -> None:
+    st_get, _, body_get = web_req(cfg.opener, cfg.base_url, "/api/v1/settings/undo-send", headers=hdrs)
+    cur = parse_json_obj(body_get) or {}
+    orig_delay = int(cur.get("delaySeconds") or 0)
+    record("GET_settings_undo_send", st_get == 200 and "delaySeconds" in cur, f"status={st_get}")
+
+    st_bad, _, _ = web_req(
+        cfg.opener, cfg.base_url, "/api/v1/settings/undo-send", "PUT",
+        json_body={"delaySeconds": 15}, headers=hdrs,
+    )
+    record("PUT_settings_undo_send_invalid_400", st_bad == 400, f"status={st_bad}")
+
+    draft_id = ""
+    try:
+        st_put, _, body_put = web_req(
+            cfg.opener, cfg.base_url, "/api/v1/settings/undo-send", "PUT",
+            json_body={"delaySeconds": 5}, headers=hdrs,
+        )
+        put_ok = st_put == 200 and (parse_json_obj(body_put) or {}).get("delaySeconds") == 5
+        record("PUT_settings_undo_send_5", put_ok, f"status={st_put}")
+
+        st_send, _, body_send = web_req(
+            cfg.opener, cfg.base_url, "/api/v1/mail/send", "POST",
+            json_body={"to": [cfg.user], "subject": f"E2E Undo {uuid.uuid4().hex[:6]}", "body": "Undo test"},
+            headers=hdrs,
+        )
+        sdata = parse_json_obj(body_send) or {}
+        undo_id = str(sdata.get("undoId") or "")
+        record(
+            "POST_mail_send_undo_pending",
+            st_send == 200 and sdata.get("undoPending") is True and bool(undo_id),
+            f"status={st_send} undoPending={sdata.get('undoPending')}",
+        )
+        if undo_id:
+            st_undo, _, body_undo = web_req(
+                cfg.opener, cfg.base_url, "/api/v1/mail/undo-send", "POST",
+                json_body={"id": undo_id}, headers=hdrs,
+            )
+            udata = parse_json_obj(body_undo) or {}
+            draft_id = str(udata.get("draftId") or "")
+            record("POST_mail_undo_send", st_undo == 200 and draft_id.startswith("drafts:"), f"status={st_undo} draftId={draft_id}")
+
+            st_dup, _, _ = web_req(
+                cfg.opener, cfg.base_url, "/api/v1/mail/undo-send", "POST",
+                json_body={"id": undo_id}, headers=hdrs,
+            )
+            record("POST_mail_undo_send_dup_404", st_dup == 404, f"status={st_dup}")
+    finally:
+        _undo_send_restore(cfg, hdrs, orig_delay, draft_id)
+
+
 def run_tests(args: argparse.Namespace) -> int:
     opener, cj = build_opener(args.insecure)
     cfg = WebmailConfig(
@@ -327,6 +390,7 @@ def run_tests(args: argparse.Namespace) -> int:
     test_contact_and_task_crud(cfg, hdrs)
     test_sieve_scripts(cfg, hdrs)
     test_archive_export(cfg, hdrs)
+    test_undo_send(cfg, hdrs)
 
     st, _, _ = web_req(cfg.opener, cfg.base_url, "/api/v1/auth/logout", "POST", json_body={}, headers=hdrs)
     record("Webmail_logout", st in (200, 204), f"status={st}")

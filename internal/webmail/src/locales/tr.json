@@ -330,6 +330,11 @@
     "resolveIssues": "Göndermeden önce lütfen sorunları giderin",
     "sendingEmail": "E-posta gönderiliyor...",
     "emailSent": "E-posta başarıyla gönderildi",
+    "sendingWithUndo": "E-posta {{seconds}} saniye içinde gönderilecek...",
+    "undo": "Geri Al",
+    "sendUndone": "Gönderim iptal edildi. İleti Taslaklar'a taşındı.",
+    "undoExpired": "Geri alma süresi doldu, e-posta gönderildi.",
+    "undoFailed": "Gönderim iptal edilemedi.",
     "sendFailed": "E-posta gönderilemedi. Lütfen tekrar deneyin.",
     "scheduleSend": "Zamanlanmış gönder",
     "signature": "İmza",
@@ -599,7 +604,11 @@
       "omitOriginal": "Yanıtta alıntılama",
       "omitOriginalDescription": "Yanıtlarken orijinal iletiyi dahil etme",
       "spellCheck": "Yazım denetimi",
-      "spellCheckDescription": "Yazarken yazımı denetleyin"
+      "spellCheckDescription": "Yazarken yazımı denetleyin",
+      "undoSend": "Gönderimi Geri Al (Undo Send)",
+      "undoSendDescription": "Anlık gönderimleri teslimattan önce iptal edebilmek için kısa süre bekletin",
+      "undoSendOff": "Kapalı",
+      "undoSendSeconds": "{{count}} saniye"
     },
     "autoReply": {
       "loadFailed": "Otomatik yanıt ayarlarınız yüklenemedi. Kaydetme onları ezmesin diye form gizlendi.",
