@@ -27,7 +27,7 @@ func TestRouteHandlerReachesEachBackend(t *testing.T) {
 	}
 	h := routeHandler(gatewaySettings{
 		backendMapi: backend("mapi"), backendEws: backend("ews"), backendActiveSync: backend("activesync"),
-		backendDav: backend("dav"), backendWebmail: backend("webmail"), backendMta: backend("mta"),
+		backendDav: backend("dav"), backendJmap: backend("jmap"), backendWebmail: backend("webmail"), backendMta: backend("mta"),
 	})
 
 	for path, want := range map[string]string{
@@ -41,6 +41,9 @@ func TestRouteHandlerReachesEachBackend(t *testing.T) {
 		"/.well-known/caldav":                               "dav",
 		"/.well-known/carddav":                              "dav",
 		"/dav/calendars/alice@hermex.test/Calendar/":        "dav",
+		"/.well-known/jmap":                                 "jmap",
+		"/jmap/session":                                     "jmap",
+		"/jmap/api":                                         "jmap",
 		"/tlsrpt":       "mta",
 		"/tlsrpt/":      "mta",
 		"/inbox":        "webmail",
@@ -72,7 +75,7 @@ func TestAdminPanelOnlyUnderItsHostName(t *testing.T) {
 	}
 	gw := gatewaySettings{
 		backendMapi: backend("mapi"), backendEws: backend("ews"), backendActiveSync: backend("activesync"),
-		backendDav: backend("dav"), backendWebmail: backend("webmail"), backendMta: backend("mta"),
+		backendDav: backend("dav"), backendJmap: backend("jmap"), backendWebmail: backend("webmail"), backendMta: backend("mta"),
 		backendAdmin: backend("admin"), adminHost: "admin.example.com",
 	}
 	h := routeHandler(gw)

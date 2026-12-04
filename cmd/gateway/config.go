@@ -17,6 +17,7 @@ type gatewaySettings struct {
 	backendEws        string
 	backendActiveSync string
 	backendDav        string
+	backendJmap       string
 	backendWebmail    string
 	backendMta        string
 	backendAdmin      string
@@ -34,6 +35,7 @@ func resolveGateway(cfg *config.Config) gatewaySettings {
 		backendEws:        orDefault(cfg.GatewayBackendEws, "http://ews:8080"),
 		backendActiveSync: orDefault(cfg.GatewayBackendActiveSync, "http://activesync:8080"),
 		backendDav:        orDefault(cfg.GatewayBackendDAV, "http://dav:8080"),
+		backendJmap:       orDefault(cfg.GatewayBackendJMAP, "http://jmap:8080"),
 		backendWebmail:    orDefault(cfg.GatewayBackendWebmail, "http://webmail:8080"),
 		backendMta:        orDefault(cfg.GatewayBackendMta, "http://mta:8080"),
 		backendAdmin:      orDefault(cfg.GatewayBackendAdmin, "https://admin:8081"),
