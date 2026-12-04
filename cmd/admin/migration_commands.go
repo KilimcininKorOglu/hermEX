@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"hermex/internal/atomicfile"
 	"hermex/internal/directory"
 	"hermex/internal/mbox"
 	"hermex/internal/migrateops"
@@ -347,16 +348,14 @@ func runExportMBOX(c *cmdContext) {
 	st := openCLIUserStore(c, c.args[1])
 	defer closeLogged(c.args[1], st)
 	dest := filepath.Clean(c.args[2])
-	f, err := os.Create(dest)
+	var stats mbox.Stats
+	err := atomicfile.WriteFunc(dest, 0o600, func(w io.Writer) error {
+		s, wErr := writeMBOXExport(st, folder, w)
+		stats = s
+		return wErr
+	})
 	if err != nil {
 		log.Fatalf("hermex-admin: export-mbox: %v", err)
-	}
-	stats, eErr := writeMBOXExport(st, folder, f)
-	if cErr := f.Close(); eErr == nil {
-		eErr = cErr
-	}
-	if eErr != nil {
-		log.Fatalf("hermex-admin: export-mbox: %v", eErr)
 	}
 	outf("exported mbox to %s copied=%d folders=%d\n", dest, stats.Copied, stats.Folders)
 }
@@ -421,16 +420,14 @@ func runExportPST(c *cmdContext) {
 	st := openCLIUserStore(c, c.args[1])
 	defer closeLogged(c.args[1], st)
 	dest := filepath.Clean(c.args[2])
-	f, err := os.Create(dest)
+	var count int
+	err := atomicfile.WriteFunc(dest, 0o600, func(w io.Writer) error {
+		n, wErr := pst.ExportMailbox(st, w)
+		count = n
+		return wErr
+	})
 	if err != nil {
 		log.Fatalf("hermex-admin: export-pst: %v", err)
-	}
-	count, eErr := pst.ExportMailbox(st, f)
-	if cErr := f.Close(); eErr == nil {
-		eErr = cErr
-	}
-	if eErr != nil {
-		log.Fatalf("hermex-admin: export-pst: %v", eErr)
 	}
 	outf("exported pst to %s items=%d\n", dest, count)
 }

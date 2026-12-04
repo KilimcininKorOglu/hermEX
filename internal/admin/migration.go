@@ -450,26 +450,11 @@ func readerAtWithSize(f multipart.File) (io.ReaderAt, int64, func(), error) {
 			}
 		}
 	}
-	tmp, err := os.CreateTemp("", "hermex-pst-upload-*")
+	raw, err := io.ReadAll(f)
 	if err != nil {
 		return nil, 0, func() {}, err
 	}
-	size, cErr := io.Copy(tmp, f)
-	if cErr != nil {
-		closeAndRemoveTemp(tmp)
-		return nil, 0, func() {}, cErr
-	}
-	return tmp, size, func() { closeAndRemoveTemp(tmp) }, nil
-}
-
-func closeAndRemoveTemp(f *os.File) {
-	name := f.Name()
-	if cErr := f.Close(); cErr != nil {
-		return
-	}
-	if rErr := os.Remove(name); rErr != nil {
-		return
-	}
+	return bytes.NewReader(raw), int64(len(raw)), func() {}, nil
 }
 
 func resolveDefaultImportFolder(st *objectstore.Store, name string) int64 {

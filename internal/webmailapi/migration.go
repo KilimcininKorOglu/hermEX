@@ -7,7 +7,6 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -190,24 +189,9 @@ func archiveReaderAt(f multipart.File) (io.ReaderAt, int64, func(), error) {
 			}
 		}
 	}
-	tmp, err := os.CreateTemp("", "hermex-webmail-pst-*")
+	raw, err := io.ReadAll(f)
 	if err != nil {
 		return nil, 0, func() {}, err
 	}
-	size, cErr := io.Copy(tmp, f)
-	if cErr != nil {
-		removeTempArchive(tmp)
-		return nil, 0, func() {}, cErr
-	}
-	return tmp, size, func() { removeTempArchive(tmp) }, nil
-}
-
-func removeTempArchive(f *os.File) {
-	name := f.Name()
-	if err := f.Close(); err != nil {
-		logError("import-archive-temp-close", err, logging.Fields{})
-	}
-	if err := os.Remove(name); err != nil {
-		logError("import-archive-temp-remove", err, logging.Fields{})
-	}
+	return bytes.NewReader(raw), int64(len(raw)), func() {}, nil
 }
