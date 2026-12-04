@@ -49,7 +49,7 @@ func TestSubaddressDeliveryRuleRouting(t *testing.T) {
 
 	targetFolder, err := st.CreateFolder(nil, "Shopping")
 	if err != nil {
-		st.Close()
+		mustClose(t, st)
 		t.Fatal(err)
 	}
 
@@ -61,7 +61,7 @@ func TestSubaddressDeliveryRuleRouting(t *testing.T) {
 		Actions:   mapi.RuleActions{Blocks: []mapi.ActionBlock{objectstore.RuleMoveAction(targetFolder)}},
 	}
 	if _, err := st.AddRule(rule); err != nil {
-		st.Close()
+		mustClose(t, st)
 		t.Fatal(err)
 	}
 	if err := st.Close(); err != nil {
@@ -82,7 +82,7 @@ func TestSubaddressDeliveryRuleRouting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st2.Close()
+	t.Cleanup(func() { mustClose(t, st2) })
 
 	movedMsgs, err := st2.ListMessages(targetFolder)
 	if err != nil {

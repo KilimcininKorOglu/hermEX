@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"hermex/internal/mapi"
 )
@@ -24,10 +25,12 @@ const (
 	maxAutoReplyLists   = 32
 )
 
-// replyList is one automatic reply's answered senders, oldest first.
+// replyList is one automatic reply's answered senders, oldest first, plus optional
+// per-sender timestamps used by time-bounded RFC 5230 vacation windows.
 type replyList struct {
-	Key     string   `json:"k"`
-	Senders []string `json:"s"`
+	Key     string           `json:"k"`
+	Senders []string         `json:"s"`
+	Ts      map[string]int64 `json:"t,omitempty"`
 }
 
 // RuleAutoReplyList is the history list of one vacation rule's reply. The text is
@@ -93,6 +96,77 @@ func claimSender(lists []replyList, key, sender string) ([]replyList, bool) {
 		l.Senders = l.Senders[len(l.Senders)-maxAutoReplySenders:]
 	}
 	return lists, true
+}
+
+// ClaimAutoReplyWithin records that list is about to answer sender at now,
+// returning false if sender was already answered within window. When window <= 0,
+// every non-empty sender claim is recorded with the latest timestamp and returns true
+// only once per exact window behavior (or immediately if already stale).
+func (s *Store) ClaimAutoReplyWithin(list, sender string, window time.Duration, now time.Time) (bool, error) {
+	sender = strings.ToLower(strings.TrimSpace(sender))
+	if sender == "" {
+		return false, nil
+	}
+	if window < 0 {
+		window = 0
+	}
+	allowed := false
+	err := s.updateStoreString(mapi.PrAutoReplyHistory, func(cur string) (string, bool, error) {
+		lists, err := decodeReplyHistory(cur)
+		if err != nil {
+			return "", false, err
+		}
+		lists, allowed = claimSenderWithin(lists, list, sender, int64(window.Seconds()), now.Unix())
+		if !allowed {
+			return "", false, nil
+		}
+		b, err := json.Marshal(lists)
+		return string(b), err == nil, err
+	})
+	return allowed, err
+}
+
+func claimSenderWithin(lists []replyList, key, sender string, windowSec, nowUnix int64) ([]replyList, bool) {
+	i := findOrAddReplyList(&lists, key)
+	l := &lists[i]
+	if l.Ts == nil {
+		l.Ts = make(map[string]int64)
+	}
+	if prev, seen := l.Ts[sender]; seen && nowUnix-prev < windowSec {
+		return lists, false
+	}
+	l.Ts[sender] = nowUnix
+	pruneReplyTimestamps(l)
+	return lists, true
+}
+
+func findOrAddReplyList(lists *[]replyList, key string) int {
+	i := slices.IndexFunc(*lists, func(l replyList) bool { return l.Key == key })
+	if i >= 0 {
+		return i
+	}
+	*lists = append(*lists, replyList{Key: key})
+	if len(*lists) > maxAutoReplyLists {
+		*lists = (*lists)[len(*lists)-maxAutoReplyLists:]
+	}
+	return len(*lists) - 1
+}
+
+func pruneReplyTimestamps(l *replyList) {
+	for len(l.Ts) > maxAutoReplySenders {
+		oldestAddr := ""
+		var oldestTS int64
+		for addr, ts := range l.Ts {
+			if oldestAddr == "" || ts < oldestTS {
+				oldestAddr = addr
+				oldestTS = ts
+			}
+		}
+		if oldestAddr == "" {
+			return
+		}
+		delete(l.Ts, oldestAddr)
+	}
 }
 
 // txDropAutoReplyList forgets every sender list key answered, inside tx, so the

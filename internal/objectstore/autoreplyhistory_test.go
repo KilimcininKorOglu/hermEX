@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 )
 
 func claim(t *testing.T, st *Store, list, sender string) bool {
@@ -140,4 +141,30 @@ func TestARewordedRuleIsANewList(t *testing.T) {
 	if !claim(t, st, RuleAutoReplyList(2, "Away."), "alice@x.test") {
 		t.Error("a second rule with the same text shares the first rule's history")
 	}
+}
+
+
+// TestClaimAutoReplyWithinWindow verifies RFC 5230 vacation :days deduplication:
+// within the window the same sender is suppressed; once the window elapses the
+// sender receives a fresh reply; hostile empty senders never claim or poison state.
+func TestClaimAutoReplyWithinWindow(t *testing.T) {
+	st := openTestStore(t)
+	win := 7 * 24 * time.Hour
+	base := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
+
+	ok, err := st.ClaimAutoReplyWithin("sieve:vac1", "Bob@Example.COM", win, base)
+	mustNoErr(t, "first claim within window", err)
+	wantEq(t, "first claim allowed", ok, true)
+
+	ok, err = st.ClaimAutoReplyWithin("sieve:vac1", " bob@example.com ", win, base.Add(6*24*time.Hour))
+	mustNoErr(t, "second claim inside window", err)
+	wantEq(t, "duplicate within window suppressed", ok, false)
+
+	ok, err = st.ClaimAutoReplyWithin("sieve:vac1", "bob@example.com", win, base.Add(7*24*time.Hour))
+	mustNoErr(t, "claim at window expiry", err)
+	wantEq(t, "reply allowed once window expires", ok, true)
+
+	ok, err = st.ClaimAutoReplyWithin("sieve:vac1", " ", win, base)
+	mustNoErr(t, "empty sender ignored", err)
+	wantEq(t, "empty sender returns false", ok, false)
 }

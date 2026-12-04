@@ -1303,10 +1303,6 @@ func fileDelivery(accounts directory.Accounts, from, rcptAddr, path string, raw,
 	// the wrong hour for anyone not at UTC.
 	st.SetDefaultZone(directory.UserZone(accounts, rcptAddr))
 
-	info, err := st.AppendMessage(folder, stored, received, 0)
-	if err != nil {
-		return err
-	}
 	// Spam filed to Junk is delivered silently: no inbox rules, no meeting
 	// auto-processing, and, crucially, no out-of-office auto-reply, so the server
 	// never backscatters to a spammer. Those passes run only for normal Inbox
@@ -1314,25 +1310,16 @@ func fileDelivery(accounts directory.Accounts, from, rcptAddr, path string, raw,
 	// and swallowed, never returned, so a misbehaving rule or a failed auto-reply
 	// cannot fail delivery and make the sender retry (which would duplicate it).
 	if folder != int64(mapi.PrivateFIDInbox) {
+		info, err := st.AppendMessage(folder, stored, received, 0)
+		if err != nil {
+			return err
+		}
+		if info.ID == 0 {
+			return nil
+		}
 		return nil
 	}
-	if !applyConversationAlwaysMove(st, info) {
-		applyInboxRules(accounts, st, info, rcptAddr, from, raw, received)
-	}
-	// Automatic meeting-request processing runs before the out-of-office pass: when it
-	// answers a meeting request the mailbox must not also emit an OOF reply (the
-	// organizer gets a meeting response, not an auto-reply).
-	if !autoProcessMeeting(accounts, st, from, rcptAddr, info) {
-		maybeAutoReply(accounts, st, rcptAddr, from, raw, received)
-	}
-	// An inbound iTIP REPLY (an attendee's response) updates the organizer's
-	// calendar event so the TrackingTab reflects it; best-effort, never fails
-	// delivery, and runs after the OOF pass so a REPLY never triggers an auto-reply.
-	autoProcessReply(accounts, st, from, info)
-	// A cancellation from a meeting's organizer marks the meeting cancelled in the
-	// attendee's calendar; best-effort like the REPLY pass.
-	autoProcessCancel(st, from, info)
-	return nil
+	return deliverToInbox(accounts, st, from, rcptAddr, raw, stored, received, folder)
 }
 
 // OnMeetingRequest, when set, applies the recipient mailbox's automatic
