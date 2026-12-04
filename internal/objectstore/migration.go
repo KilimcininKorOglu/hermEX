@@ -135,15 +135,15 @@ func NormalizeDedupMessageID(raw string) string {
 // FolderDedupKeys builds a lookup set of Message-ID and fallback metadata keys for items in folderID.
 func (s *Store) FolderDedupKeys(folderID int64) (map[string]bool, error) {
 	keys := map[string]bool{}
-	ids, err := s.ListMessageIDs(folderID)
+	objs, err := s.ListFolderObjects(folderID)
 	if err != nil {
 		return nil, err
 	}
-	if len(ids) > MaxDedupFolderScan {
-		ids = ids[:MaxDedupFolderScan]
+	if len(objs) > MaxDedupFolderScan {
+		objs = objs[:MaxDedupFolderScan]
 	}
-	for _, id := range ids {
-		if err := s.addObjectDedupKeys(keys, id); err != nil {
+	for _, obj := range objs {
+		if err := s.addObjectDedupKeys(keys, obj.ID); err != nil {
 			return nil, err
 		}
 	}

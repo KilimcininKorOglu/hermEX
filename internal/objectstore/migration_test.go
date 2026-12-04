@@ -85,6 +85,9 @@ func TestFolderDedupKeysAndImportMAPIMessage(t *testing.T) {
 	if cok {
 		t.Fatal("PIM contact should not be indexed in imapindex")
 	}
+	pimKeys, err := st.FolderDedupKeys(int64(mapi.PrivateFIDContacts))
+	mustNoErr(t, "FolderDedupKeys contacts", err)
+	wantEq(t, "PIM contact dedup key present", pimKeys["pim:ipm.contact|Jane Doe|Jane Doe"], true)
 	mailDirs, err := st.MailFolderIDs()
 	mustNoErr(t, "MailFolderIDs", err)
 	for _, fp := range mailDirs {
