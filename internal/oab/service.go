@@ -17,7 +17,6 @@ import (
 	"sync"
 	"time"
 
-	"hermex/internal/atomicfile"
 	"hermex/internal/directory"
 	"hermex/internal/logging"
 )
@@ -51,17 +50,23 @@ type Store interface {
 type Service struct {
 	rootDir string
 	store   Store
+	art     ArtifactStore
+	be      oabBackend
 	logger  *logging.Logger
 
 	mu          sync.Mutex
 	tenantLocks map[string]*sync.Mutex
 }
 
-// New constructs an OAB Service storing tenant bundles under rootDir.
+// New constructs an OAB Service backed by MariaDB when store implements
+// ArtifactStore, or storing tenant bundles under rootDir otherwise.
 func New(rootDir string, store Store, logger *logging.Logger) *Service {
+	be, art := selectBackend(rootDir, store)
 	return &Service{
 		rootDir:     rootDir,
 		store:       store,
+		art:         art,
+		be:          be,
 		logger:      logger,
 		tenantLocks: map[string]*sync.Mutex{},
 	}
@@ -107,14 +112,13 @@ func (s *Service) EffectiveSettings() (directory.OABSettings, error) {
 	return st, nil
 }
 
-// EnsureTenantBuilt guarantees a tenant GUID exists and its oab.xml bundle is cached on disk.
+// EnsureTenantBuilt guarantees a tenant GUID exists and its oab.xml bundle is cached.
 func (s *Service) EnsureTenantBuilt(ctx context.Context, scopeType string, scopeID int64) (string, error) {
 	tenant, err := s.store.EnsureOABTenant(scopeType, scopeID)
 	if err != nil {
 		return "", err
 	}
-	manifestPath := filepath.Join(s.rootDir, tenant.OABGUID, manifestFileName)
-	if _, err := os.Stat(manifestPath); err == nil {
+	if s.be.has(tenant.OABGUID, false, manifestFileName) {
 		return tenant.OABGUID, nil
 	}
 	built, err := s.RebuildTenant(ctx, scopeType, scopeID, false)
@@ -125,10 +129,16 @@ func (s *Service) EnsureTenantBuilt(ctx context.Context, scopeType string, scope
 }
 
 // RebuildTenant regenerates one tenant's 6 OAL bundles, differential patches, and oab.xml.
-func (s *Service) RebuildTenant(_ context.Context, scopeType string, scopeID int64, force bool) (directory.OABTenantState, error) {
+func (s *Service) RebuildTenant(ctx context.Context, scopeType string, scopeID int64, force bool) (directory.OABTenantState, error) {
 	lock := s.lockForTenant(fmt.Sprintf("%s:%d", scopeType, scopeID))
 	lock.Lock()
 	defer lock.Unlock()
+
+	releaseDB, lockErr := acquireRebuildLock(ctx, s.art, scopeType, scopeID)
+	if lockErr != nil {
+		return directory.OABTenantState{}, lockErr
+	}
+	defer releaseDB()
 
 	settings, err := s.EffectiveSettings()
 	if err != nil {
@@ -138,29 +148,12 @@ func (s *Service) RebuildTenant(_ context.Context, scopeType string, scopeID int
 	if err != nil {
 		return directory.OABTenantState{}, err
 	}
-	tenantDir, snapDir, err := s.prepareTenantDirs(tenant.OABGUID)
-	if err != nil {
+	if !ValidateUUID(tenant.OABGUID) {
+		return directory.OABTenantState{}, s.failBuild(tenant, fmt.Errorf("oab: invalid tenant guid %q", tenant.OABGUID))
+	}
+	if err := s.rebuildTenantArtifacts(tenant, scopeType, scopeID, settings.DiffRetention, force); err != nil {
 		return directory.OABTenantState{}, s.failBuild(tenant, err)
 	}
-	recs, err := s.store.ListOABRecordsForScope(scopeType, scopeID)
-	if err != nil {
-		return directory.OABTenantState{}, s.failBuild(tenant, err)
-	}
-
-	existing := loadExistingManifest(filepath.Join(tenantDir, manifestFileName))
-	manifestOALs, keepFiles, err := s.buildAllOALs(tenant.OABGUID, tenantDir, snapDir, recs, settings.DiffRetention, force, existing)
-	if err != nil {
-		return directory.OABTenantState{}, s.failBuild(tenant, err)
-	}
-	manifestBytes, err := BuildManifest(manifestOALs)
-	if err != nil {
-		return directory.OABTenantState{}, s.failBuild(tenant, err)
-	}
-	if err := atomicfile.WriteFile(filepath.Join(tenantDir, manifestFileName), manifestBytes, oabFileMode); err != nil {
-		return directory.OABTenantState{}, s.failBuild(tenant, err)
-	}
-	keepFiles[manifestFileName] = true
-	pruneDir(tenantDir, keepFiles, snapshotDirName)
 
 	now := time.Now().Unix()
 	if err := s.store.UpdateOABTenantBuild(tenant.OABGUID, now, ""); err != nil {
@@ -171,6 +164,30 @@ func (s *Service) RebuildTenant(_ context.Context, scopeType string, scopeID int
 	return out, err
 }
 
+func (s *Service) rebuildTenantArtifacts(tenant directory.OABTenantState, scopeType string, scopeID int64, diffRet int, force bool) error {
+	recs, err := s.store.ListOABRecordsForScope(scopeType, scopeID)
+	if err != nil {
+		return err
+	}
+	existing := loadExistingManifestFromBackend(s.be, tenant.OABGUID)
+	manifestOALs, keepFiles, err := s.buildAllOALs(tenant.OABGUID, recs, diffRet, force, existing)
+	if err != nil {
+		return err
+	}
+	manifestBytes, err := BuildManifest(manifestOALs)
+	if err != nil {
+		return err
+	}
+	if err := s.be.write(tenant.OABGUID, false, manifestFileName, manifestBytes); err != nil {
+		return err
+	}
+	keepFiles[manifestFileName] = true
+	if pErr := s.be.prune(tenant.OABGUID, false, keepFiles); pErr != nil {
+		s.emitError("oab.prune.fail", pErr)
+	}
+	return nil
+}
+
 func (s *Service) failBuild(tenant directory.OABTenantState, err error) error {
 	if saveErr := s.store.UpdateOABTenantBuild(tenant.OABGUID, time.Now().Unix(), err.Error()); saveErr != nil {
 		s.emitError("oab.state.update_fail", saveErr)
@@ -178,25 +195,13 @@ func (s *Service) failBuild(tenant directory.OABTenantState, err error) error {
 	return err
 }
 
-func (s *Service) prepareTenantDirs(oabGUID string) (tenantDir, snapDir string, err error) {
-	if !ValidateUUID(oabGUID) {
-		return "", "", fmt.Errorf("oab: invalid tenant guid %q", oabGUID)
-	}
-	tenantDir = filepath.Join(s.rootDir, oabGUID)
-	snapDir = filepath.Join(tenantDir, snapshotDirName)
-	if err := os.MkdirAll(snapDir, oabDirMode); err != nil {
-		return "", "", err
-	}
-	return tenantDir, snapDir, nil
-}
-
-func (s *Service) buildAllOALs(oabGUID, tenantDir, snapDir string, recs []directory.OABRecord, diffRet int, force bool, existing map[string]ManifestOAL) ([]ManifestOAL, map[string]bool, error) {
+func (s *Service) buildAllOALs(oabGUID string, recs []directory.OABRecord, diffRet int, force bool, existing map[string]ManifestOAL) ([]ManifestOAL, map[string]bool, error) {
 	keepFiles := map[string]bool{}
 	keepSnaps := map[string]bool{}
 	manifests := make([]ManifestOAL, 0, len(AddressListSpecs))
 	for i := range AddressListSpecs {
 		spec := AddressListSpecs[i]
-		mOAL, oalFiles, oalSnaps, err := s.buildOneOAL(oabGUID, tenantDir, snapDir, spec, recs, diffRet, force, existing[spec.Key])
+		mOAL, oalFiles, oalSnaps, err := s.buildOneOAL(oabGUID, spec, recs, diffRet, force, existing[spec.Key])
 		if err != nil {
 			return nil, nil, err
 		}
@@ -208,7 +213,9 @@ func (s *Service) buildAllOALs(oabGUID, tenantDir, snapDir string, recs []direct
 			keepSnaps[k] = true
 		}
 	}
-	pruneDir(snapDir, keepSnaps, "")
+	if pErr := s.be.prune(oabGUID, true, keepSnaps); pErr != nil {
+		s.emitError("oab.prune_snap.fail", pErr)
+	}
 	return manifests, keepFiles, nil
 }
 
@@ -223,12 +230,12 @@ type oalArtifactPlan struct {
 	hasPrev     bool
 }
 
-func (s *Service) buildOneOAL(oabGUID, tenantDir, snapDir string, spec ListSpec, recs []directory.OABRecord, diffRet int, force bool, prevManifest ManifestOAL) (ManifestOAL, map[string]bool, map[string]bool, error) {
+func (s *Service) buildOneOAL(oabGUID string, spec ListSpec, recs []directory.OABRecord, diffRet int, force bool, prevManifest ManifestOAL) (ManifestOAL, map[string]bool, map[string]bool, error) {
 	state, err := s.store.EnsureOABOAL(oabGUID, spec.Key)
 	if err != nil {
 		return ManifestOAL{}, nil, nil, err
 	}
-	plan, err := prepareOALPlan(tenantDir, spec, state, recs, force, prevManifest)
+	plan, err := prepareOALPlan(s.be, oabGUID, spec, state, recs, force, prevManifest)
 	if err != nil {
 		return ManifestOAL{}, nil, nil, err
 	}
@@ -236,7 +243,7 @@ func (s *Service) buildOneOAL(oabGUID, tenantDir, snapDir string, spec ListSpec,
 		files, snaps := keepSetFromManifest(prevManifest)
 		return prevManifest, files, snaps, nil
 	}
-	manifest, files, snapName, err := writeOALArtifacts(tenantDir, snapDir, spec, &plan, diffRet)
+	manifest, files, snapName, err := writeOALArtifacts(s.be, oabGUID, spec, &plan, diffRet)
 	if err != nil {
 		return ManifestOAL{}, nil, nil, err
 	}
@@ -250,14 +257,14 @@ func (s *Service) buildOneOAL(oabGUID, tenantDir, snapDir string, spec ListSpec,
 	return manifest, files, snaps, nil
 }
 
-func prepareOALPlan(tenantDir string, spec ListSpec, st directory.OABOALState, recs []directory.OABRecord, force bool, prev ManifestOAL) (oalArtifactPlan, error) {
+func prepareOALPlan(be oabBackend, oabGUID string, spec ListSpec, st directory.OABOALState, recs []directory.OABRecord, force bool, prev ManifestOAL) (oalArtifactPlan, error) {
 	oalRecs := filterAndSortOAL(spec, recs)
 	hash, err := hashOABRecords(spec.Key, oalRecs)
 	if err != nil {
 		return oalArtifactPlan{}, err
 	}
 	hasPrev := prev.ID == st.OALGUID && prev.Full.Seq == st.Seq && st.Seq > 0
-	diskReady := hasPrev && filesExist(tenantDir, prev)
+	diskReady := hasPrev && filesExistInBackend(be, oabGUID, prev)
 	needBuild := force || st.Seq == 0 || st.ContentHash != hash || !diskReady
 	return oalArtifactPlan{
 		state:       st,
@@ -271,7 +278,7 @@ func prepareOALPlan(tenantDir string, spec ListSpec, st directory.OABOALState, r
 	}, nil
 }
 
-func writeOALArtifacts(tenantDir, snapDir string, spec ListSpec, plan *oalArtifactPlan, diffRet int) (ManifestOAL, map[string]bool, string, error) {
+func writeOALArtifacts(be oabBackend, oabGUID string, spec ListSpec, plan *oalArtifactPlan, diffRet int) (ManifestOAL, map[string]bool, string, error) {
 	nextSeq := plan.prevSeq + 1
 	fullRaw, err := BuildFullDetails(HeaderMeta{
 		Name:          spec.Name,
@@ -284,7 +291,7 @@ func writeOALArtifacts(tenantDir, snapDir string, spec ListSpec, plan *oalArtifa
 	}
 	fullLZX := WrapLZX(fullRaw)
 	fullFile := fmt.Sprintf("%s-data-%d.lzx", plan.state.OALGUID, nextSeq)
-	if err := atomicfile.WriteFile(filepath.Join(tenantDir, fullFile), fullLZX, oabFileMode); err != nil {
+	if err := be.write(oabGUID, false, fullFile, fullLZX); err != nil {
 		return ManifestOAL{}, nil, "", err
 	}
 
@@ -293,19 +300,19 @@ func writeOALArtifacts(tenantDir, snapDir string, spec ListSpec, plan *oalArtifa
 	tmplSHA := sha1Hex(tmplLZX)
 	winFile := fmt.Sprintf("%s-lng0409-%d.lzx", plan.state.OALGUID, nextSeq)
 	macFile := fmt.Sprintf("%s-mac0409-%d.lzx", plan.state.OALGUID, nextSeq)
-	if err := atomicfile.WriteFile(filepath.Join(tenantDir, winFile), tmplLZX, oabFileMode); err != nil {
+	if err := be.write(oabGUID, false, winFile, tmplLZX); err != nil {
 		return ManifestOAL{}, nil, "", err
 	}
-	if err := atomicfile.WriteFile(filepath.Join(tenantDir, macFile), tmplLZX, oabFileMode); err != nil {
+	if err := be.write(oabGUID, false, macFile, tmplLZX); err != nil {
 		return ManifestOAL{}, nil, "", err
 	}
 
 	snapName := fmt.Sprintf("%s-full-%d.raw", plan.state.OALGUID, nextSeq)
-	diffs, err := buildRetainedDiffs(tenantDir, snapDir, plan, nextSeq, fullRaw, diffRet)
+	diffs, err := buildRetainedDiffs(be, oabGUID, plan, nextSeq, fullRaw, diffRet)
 	if err != nil {
 		return ManifestOAL{}, nil, "", err
 	}
-	if err := atomicfile.WriteFile(filepath.Join(snapDir, snapName), fullRaw, oabFileMode); err != nil {
+	if err := be.write(oabGUID, true, snapName, fullRaw); err != nil {
 		return ManifestOAL{}, nil, "", err
 	}
 
@@ -336,7 +343,7 @@ func writeOALArtifacts(tenantDir, snapDir string, spec ListSpec, plan *oalArtifa
 	return manifest, files, snapName, nil
 }
 
-func collectExistingDiffs(tenantDir string, plan *oalArtifactPlan) []ManifestFileRef {
+func collectExistingDiffs(be oabBackend, oabGUID string, plan *oalArtifactPlan) []ManifestFileRef {
 	if !plan.hasPrev {
 		return nil
 	}
@@ -346,22 +353,22 @@ func collectExistingDiffs(tenantDir string, plan *oalArtifactPlan) []ManifestFil
 		if df.File == "" {
 			continue
 		}
-		if _, err := os.Stat(filepath.Join(tenantDir, df.File)); err == nil {
+		if be.has(oabGUID, false, df.File) {
 			retained = append(retained, df)
 		}
 	}
 	return retained
 }
 
-func buildRetainedDiffs(tenantDir, snapDir string, plan *oalArtifactPlan, nextSeq int, newFull []byte, diffRet int) ([]ManifestFileRef, error) {
+func buildRetainedDiffs(be oabBackend, oabGUID string, plan *oalArtifactPlan, nextSeq int, newFull []byte, diffRet int) ([]ManifestFileRef, error) {
 	if diffRet <= 0 || plan.prevSeq <= 0 {
 		return nil, nil
 	}
-	retained := collectExistingDiffs(tenantDir, plan)
-	prevSnap := filepath.Join(snapDir, fmt.Sprintf("%s-full-%d.raw", plan.state.OALGUID, plan.prevSeq))
-	oldFull, err := os.ReadFile(prevSnap) // #nosec G304 -- internal snapshot path derived from validated UUID and sequence
+	retained := collectExistingDiffs(be, oabGUID, plan)
+	prevSnap := fmt.Sprintf("%s-full-%d.raw", plan.state.OALGUID, plan.prevSeq)
+	oldFull, _, err := be.read(oabGUID, true, prevSnap)
 	if err == nil {
-		ref, buildErr := writeDiffPatchFile(tenantDir, plan.state.OALGUID, nextSeq, oldFull, newFull)
+		ref, buildErr := writeDiffPatchFile(be, oabGUID, plan.state.OALGUID, nextSeq, oldFull, newFull)
 		if buildErr != nil {
 			return nil, buildErr
 		}
@@ -375,13 +382,13 @@ func buildRetainedDiffs(tenantDir, snapDir string, plan *oalArtifactPlan, nextSe
 	return retained, nil
 }
 
-func writeDiffPatchFile(tenantDir, oalGUID string, nextSeq int, oldFull, newFull []byte) (ManifestFileRef, error) {
+func writeDiffPatchFile(be oabBackend, oabGUID, oalGUID string, nextSeq int, oldFull, newFull []byte) (ManifestFileRef, error) {
 	patchBytes, err := BuildDiffPatch(oldFull, newFull)
 	if err != nil {
 		return ManifestFileRef{}, err
 	}
 	patchFile := fmt.Sprintf("%s-binpatch-%d.lzx", oalGUID, nextSeq)
-	if err := atomicfile.WriteFile(filepath.Join(tenantDir, patchFile), patchBytes, oabFileMode); err != nil {
+	if err := be.write(oabGUID, false, patchFile, patchBytes); err != nil {
 		return ManifestFileRef{}, err
 	}
 	return ManifestFileRef{
@@ -420,7 +427,7 @@ func keepSetFromManifest(m ManifestOAL) (map[string]bool, map[string]bool) {
 	return filesFromManifest(m), snaps
 }
 
-func filesExist(tenantDir string, m ManifestOAL) bool {
+func filesExistInBackend(be oabBackend, oabGUID string, m ManifestOAL) bool {
 	paths := []string{m.Full.File}
 	for i := range m.Templates {
 		paths = append(paths, m.Templates[i].File)
@@ -429,19 +436,16 @@ func filesExist(tenantDir string, m ManifestOAL) bool {
 		paths = append(paths, m.Diffs[i].File)
 	}
 	for i := range paths {
-		if paths[i] == "" {
-			return false
-		}
-		if _, err := os.Stat(filepath.Join(tenantDir, paths[i])); err != nil {
+		if paths[i] == "" || !be.has(oabGUID, false, paths[i]) {
 			return false
 		}
 	}
 	return true
 }
 
-func loadExistingManifest(path string) map[string]ManifestOAL {
+func loadExistingManifestFromBackend(be oabBackend, oabGUID string) map[string]ManifestOAL {
 	out := map[string]ManifestOAL{}
-	raw, err := os.ReadFile(path) // #nosec G304 -- internal manifest path inside validated tenant dir
+	raw, _, err := be.read(oabGUID, false, manifestFileName)
 	if err != nil {
 		return out
 	}
@@ -511,17 +515,8 @@ func (s *Service) pruneOrphanedTenantDirs(activeGUIDs map[string]bool) {
 			activeGUIDs[tenants[i].OABGUID] = true
 		}
 	}
-	entries, err := os.ReadDir(s.rootDir)
-	if err != nil {
-		return
-	}
-	for i := range entries {
-		name := entries[i].Name()
-		if ValidateUUID(name) && !activeGUIDs[name] {
-			if rmErr := os.RemoveAll(filepath.Join(s.rootDir, name)); rmErr != nil {
-				s.emitError("oab.prune.fail", rmErr)
-			}
-		}
+	if err := s.be.pruneOrphanTenants(activeGUIDs); err != nil {
+		s.emitError("oab.prune.fail", err)
 	}
 }
 
@@ -564,6 +559,22 @@ func (s *Service) nextInterval() time.Duration {
 		return time.Minute
 	}
 	return time.Duration(settings.RefreshMinutes) * time.Minute
+}
+
+// OpenFile validates guid/file and returns bytes, Content-Type, and ModTime.
+func (s *Service) OpenFile(oabGUID, fileName string) (data []byte, contentType string, modTime time.Time, err error) {
+	oabGUID = strings.ToLower(strings.TrimSpace(oabGUID))
+	if !ValidateUUID(oabGUID) || !ValidateFileName(fileName) {
+		return nil, "", time.Time{}, os.ErrNotExist
+	}
+	data, modTime, err = s.be.read(oabGUID, false, fileName)
+	if err != nil {
+		return nil, "", time.Time{}, err
+	}
+	if fileName == manifestFileName {
+		return data, "text/xml; charset=utf-8", modTime, nil
+	}
+	return data, "application/octet-stream", modTime, nil
 }
 
 // ResolveFile validates guid/file and returns the safe on-disk file path and Content-Type.

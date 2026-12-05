@@ -32,14 +32,15 @@ func gatewayTLS(cfg *config.Config, dir *directory.SQLDirectory, logger *logging
 	}
 
 	if settings.Mode == "acme" {
-		// CertMagic needs a writable directory for its account, certificate and lock
-		// state. It defaults under DataDir, but the gateway mounts the mailbox root
-		// read-only, so acme_storage points it at a dedicated writable mount.
-		storage := cfg.ACMEStorage
-		if storage == "" {
-			storage = filepath.Join(cfg.DataDir, "acme")
+		legacyDir := cfg.ACMEStorage
+		if legacyDir == "" {
+			legacyDir = filepath.Join(cfg.DataDir, "acme")
 		}
-		acme, err := tlscert.NewACME(cfg, storage, settings, cfg.ACMECARoot, logger)
+		sqlStore := tlscert.NewSQLStorage(dir)
+		if _, mErr := tlscert.MigrateLegacyACMEDir(context.Background(), sqlStore, legacyDir, logger); mErr != nil && logger != nil {
+			logger.Warn(logging.TLS, "acme.legacy_import.fail", logging.Fields{"err": mErr.Error()})
+		}
+		acme, err := tlscert.NewACMEWithStorage(cfg, sqlStore, settings, cfg.ACMECARoot, logger)
 		if err != nil {
 			return nil, nil, err
 		}

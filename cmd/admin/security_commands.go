@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"log"
 	"math"
@@ -283,7 +284,11 @@ func runRetrainBayes(c *cmdContext) {
 		closeLogged("mailbox store", st)
 		nbox++
 	}
-	if err := model.SaveFile(c.cfg.AntispamModelPath()); err != nil {
+	var buf bytes.Buffer
+	if err := model.Save(&buf); err != nil {
+		log.Fatalf("hermex-admin: retrain-bayes: encode model: %v", err)
+	}
+	if _, err := c.dir.SaveAntispamArtifact(directory.AntispamArtifactBayesModel, buf.Bytes(), time.Now().Unix()); err != nil {
 		log.Fatalf("hermex-admin: retrain-bayes: save model: %v", err)
 	}
 	outf("Bayesian filter retrained from %d mailboxes (%d spam, %d ham)\n", nbox, nspam, nham)

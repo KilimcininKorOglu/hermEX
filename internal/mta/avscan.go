@@ -76,6 +76,10 @@ type avDirectory interface {
 	DomainOrgAdminEmails(domainID int64) ([]string, error)
 }
 
+type avPayloadStore interface {
+	SaveQuarantinePayload(id int64, body []byte, createdAt int64) error
+}
+
 type avConfig struct {
 	scanner  *antivirus.Scanner
 	dir      avDirectory
@@ -237,14 +241,11 @@ func (av *avConfig) scanRaw(mode avMode, from string, raw []byte) (res antivirus
 	return res, false, avProceed
 }
 
-// fileQuarantine writes the quarantined message to disk and notifies the affected
-// parties: the recipients of an inbound message, or the sender of an outbound one,
-// plus the domain's and organization's administrators.
+// fileQuarantine stores the quarantined message in MariaDB (or legacy disk path
+// for mock callers) and notifies the affected parties plus the domain/org admins.
 func (av *avConfig) fileQuarantine(accounts directory.Accounts, id int64, entry directory.QuarantineEntry, raw []byte, when time.Time) {
 	from := entry.MailFrom
-	if werr := writeQuarantineEml(av.quarPath(id), raw); werr != nil {
-		av.emit(logging.LevelError, "av.quarantine.eml.fail", from, logging.Fields{"id": id, "err": werr.Error()})
-	}
+	av.persistQuarantinePayload(id, from, raw, when)
 	// A failed lookup returns no admins, which is indistinguishable from a domain
 	// that has none: without this line a directory outage silently skips every
 	// admin alert for a virus event and the log shows a clean quarantine.
@@ -355,6 +356,21 @@ func writeQuarantineEml(path string, raw []byte) error {
 		return err
 	}
 	return atomicfile.WriteFile(path, raw, 0o600)
+}
+
+func (av *avConfig) persistQuarantinePayload(id int64, from string, raw []byte, when time.Time) {
+	if ps, ok := av.dir.(avPayloadStore); ok {
+		if werr := ps.SaveQuarantinePayload(id, raw, when.Unix()); werr != nil {
+			av.emit(logging.LevelError, "av.quarantine.payload.fail", from, logging.Fields{"id": id, "err": werr.Error()})
+		}
+		return
+	}
+	if av.quarPath == nil {
+		return
+	}
+	if werr := writeQuarantineEml(av.quarPath(id), raw); werr != nil {
+		av.emit(logging.LevelError, "av.quarantine.eml.fail", from, logging.Fields{"id": id, "err": werr.Error()})
+	}
 }
 
 // avRecipients flattens a session's local and relay recipients into one list for

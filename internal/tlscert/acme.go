@@ -46,6 +46,16 @@ type ACMEProvider struct {
 // so a misconfigured roots path degrades ACME to the system trust store instead of
 // crash-looping the front door. logger may be nil.
 func NewACME(cfg *config.Config, storageDir string, settings directory.TLSSettings, caRootFile string, logger *logging.Logger) (*ACMEProvider, error) {
+	return NewACMEWithStorage(cfg, &certmagic.FileStorage{Path: storageDir}, settings, caRootFile, logger)
+}
+
+// NewACMEWithStorage builds an ACME-managed certificate source backed by a
+// caller-supplied certmagic.Storage (for example MariaDB SQLStorage in multi-node
+// clusters).
+func NewACMEWithStorage(cfg *config.Config, storage certmagic.Storage, settings directory.TLSSettings, caRootFile string, logger *logging.Logger) (*ACMEProvider, error) {
+	if storage == nil {
+		return nil, errors.New("tlscert: storage is required for ACME")
+	}
 	var magic *certmagic.Config
 	cache := certmagic.NewCache(certmagic.CacheOptions{
 		GetConfigForCert: func(certmagic.Certificate) (*certmagic.Config, error) {
@@ -53,7 +63,7 @@ func NewACME(cfg *config.Config, storageDir string, settings directory.TLSSettin
 		},
 	})
 	magic = certmagic.New(cache, certmagic.Config{
-		Storage: &certmagic.FileStorage{Path: storageDir},
+		Storage: storage,
 	})
 
 	acme := certmagic.ACMEIssuer{

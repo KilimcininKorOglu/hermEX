@@ -144,7 +144,7 @@ func (e *adminModerationExecutor) Reject(id int64, actor, reason string) error {
 }
 
 func (e *adminModerationExecutor) Preview(id int64) (string, error) {
-	return mta.PreviewModeration(e.cfg.ModerationPath, id)
+	return mta.PreviewModerationWithDir(e.dir, e.cfg.ModerationPath, id)
 }
 
 func runListTransportRules(c *cmdContext) {
@@ -282,7 +282,7 @@ func runShowModeration(c *cmdContext) {
 	if !ok {
 		log.Fatalf("hermex-admin: show-moderation: item %d not found", id)
 	}
-	preview, prevErr := mta.PreviewModeration(c.cfg.ModerationPath, id)
+	preview, prevErr := mta.PreviewModerationWithDir(c.dir, c.cfg.ModerationPath, id)
 	if prevErr != nil {
 		preview = ""
 	}

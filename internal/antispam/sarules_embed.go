@@ -133,12 +133,16 @@ func LoadRulesFile(path string) (*SARuleSet, error) {
 	return ParseSARules(string(data)), nil
 }
 
+// SeededRulesBytes returns the embedded baseline ruleset with provenance header.
+func SeededRulesBytes() []byte {
+	return append([]byte(seededHeader), embeddedRulesText()...)
+}
+
 // seedRulesFile writes the embedded baseline (with a provenance header) to path
 // atomically and durably, so a reader never loads a partial rule set.
 func seedRulesFile(path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	data := append([]byte(seededHeader), embeddedRulesText()...)
-	return atomicfile.WriteFile(path, data, 0o600)
+	return atomicfile.WriteFile(path, SeededRulesBytes(), 0o600)
 }

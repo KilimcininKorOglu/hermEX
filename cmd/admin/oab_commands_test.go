@@ -1,8 +1,6 @@
 package main
 
 import (
-	"os"
-	"path/filepath"
 	"strconv"
 	"testing"
 )
@@ -29,7 +27,8 @@ func TestCLIOABCommandsLifecycle(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("GetOABTenantByScope: found=%v err=%v", found, err)
 	}
-	if _, statErr := os.Stat(filepath.Join(env.cfg.OABDir(), st.OABGUID, "oab.xml")); statErr != nil {
-		t.Fatalf("missing oab.xml: %v", statErr)
+	oabFile, hasXML, err := env.dir.GetOABFile(st.OABGUID, false, "oab.xml")
+	if err != nil || !hasXML || len(oabFile.Body) == 0 {
+		t.Fatalf("missing MariaDB oab.xml: hasXML=%v len=%d err=%v", hasXML, len(oabFile.Body), err)
 	}
 }

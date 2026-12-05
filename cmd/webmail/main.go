@@ -26,6 +26,7 @@ import (
 	"hermex/internal/logging"
 	"hermex/internal/meeting"
 	"hermex/internal/mta"
+	"hermex/internal/notify"
 	"hermex/internal/objectstore"
 	"hermex/internal/publicfolder"
 	"hermex/internal/relay"
@@ -42,6 +43,7 @@ func main() {
 	objectstore.SetDefaultLogger(logger) // store infra failures route to the central log
 	mta.SetDefaultLogger(logger)         // post-delivery pass failures route to the central log
 	webmailapi.SetDefaultLogger(logger)  // best-effort API failures (a Sent copy that could not be filed) route there too
+	notify.EnableProducer(cfg.NotifyURL, cfg.NotifySecret, logger)
 
 	// Antivirus: install the package-level scanner from clamd_addr (a no-op when
 	// unset), so authenticated submissions are scanned before relay.

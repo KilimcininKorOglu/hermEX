@@ -9,18 +9,25 @@
 package main
 
 import (
+	"database/sql"
 	"flag"
 	"fmt"
 	"log"
 	"os"
+	"time"
+
+	_ "github.com/go-sql-driver/mysql"
 
 	"hermex/internal/antispam"
 	"hermex/internal/atomicfile"
+	"hermex/internal/config"
+	"hermex/internal/directory"
 )
 
 func main() {
 	from := flag.String("from", "", "directory of SpamAssassin .cf rule files (e.g. an sa-update output)")
 	out := flag.String("out", "", "output ruleset path, e.g. <data_dir>/antispam-rules.cf (default stdout)")
+	cfgPath := flag.String("config", "", "optional hermEX config.json path to store ruleset directly in MariaDB")
 	flag.Parse()
 
 	if *from == "" {
@@ -47,6 +54,15 @@ func main() {
 		"# rules are evaluated; network/plugin rules are ignored.\n\n", *from)
 	payload := append([]byte(header), data...)
 
+	if *cfgPath != "" {
+		if err := saveRulesToMariaDB(*cfgPath, payload); err != nil {
+			log.Fatalf("antispam-rules: %v", err)
+		}
+		log.Printf("antispam-rules: saved ruleset to MariaDB, MTA nodes pick it up automatically within a minute")
+		if *out == "" {
+			return
+		}
+	}
 	if *out == "" {
 		if _, err := os.Stdout.Write(payload); err != nil {
 			log.Fatalf("antispam-rules: writing to stdout: %v", err)
@@ -57,6 +73,28 @@ func main() {
 		log.Fatalf("antispam-rules: write %s: %v", *out, err)
 	}
 	log.Printf("antispam-rules: wrote %s, the MTA picks it up automatically within a minute (no restart)", *out)
+}
+
+func saveRulesToMariaDB(cfgPath string, payload []byte) error {
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+	db, err := sql.Open("mysql", cfg.DatabaseDSN)
+	if err != nil {
+		return fmt.Errorf("open directory: %w", err)
+	}
+	defer func() {
+		if cerr := db.Close(); cerr != nil {
+			log.Printf("antispam-rules: close db: %v", cerr)
+		}
+	}()
+	dir := directory.NewSQL(db)
+	if err := dir.EnsureSchema(); err != nil {
+		return fmt.Errorf("ensure schema: %w", err)
+	}
+	_, err = dir.SaveAntispamArtifact(directory.AntispamArtifactSARules, payload, time.Now().Unix())
+	return err
 }
 
 // writeAtomic replaces path with data atomically and durably, so the MTA never

@@ -51,6 +51,7 @@ func main() {
 	go authlimit.RunMaintenance("hermex-dav", logger, srv.Limiter, dir.GetLoginLockoutSettings)
 	spool := openSpool(cfg, dir, logger)
 	srv.SetSpool(spool)
+	notify.EnableProducer(cfg.NotifyURL, cfg.NotifySecret, logger)
 	// Wire the push subscription transport to the central wake bus so a change in any
 	// daemon wakes a subscribed DAV client sub-second (calendarserver-push). A nil
 	// consumer (no notify_url) degrades the push long-poll to its cadence floor.

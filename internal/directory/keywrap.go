@@ -25,6 +25,7 @@ const (
 	wrapTLS       = "tls-private-key"
 	wrapGateway   = "smtp-gateway-password"
 	wrapMigration = "migration-source-password"
+	wrapACME      = "acme-storage-value"
 )
 
 // SetKeySecret installs the at-rest wrapping secret for the private keys this

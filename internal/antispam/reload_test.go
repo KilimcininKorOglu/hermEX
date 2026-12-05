@@ -260,3 +260,38 @@ func TestReloadRefusesStaleAndUnreadableInputs(t *testing.T) {
 	wantEq(t, v.Spam, true, "live settings and access block retained")
 	wantEq(t, v.SAScore, 9.0, "live ruleset retained")
 }
+
+func TestReloaderSharedWatchers(t *testing.T) {
+	s := New(DefaultWeights, 1)
+	s.SetRules(ParseSARules("body INIT /initonly/\nscore INIT 5.0\n"))
+	mInit := NewBayesModel()
+	s.SetModel(mInit)
+
+	r := NewReloader(s, t.TempDir(), nil)
+	rHash := "h1"
+	mHash := "m1"
+	changed := false
+	r.WatchRules(func(last string) (*SARuleSet, string, bool) {
+		if !changed || last == "h2" {
+			return nil, "", false
+		}
+		return ParseSARules("body UPDATED /sharedtrigger/\nscore UPDATED 8.0\n"), "h2", true
+	}, rHash)
+	r.WatchModel(func(last string) (*BayesModel, string, bool) {
+		if !changed || last == "m2" {
+			return nil, "", false
+		}
+		m2 := NewBayesModel()
+		m2.Train("viagra jackpot", true)
+		return m2, "m2", true
+	}, mHash)
+
+	wantEq(t, len(r.reloadOnce()), 0, "no reload when digest unchanged")
+	changed = true
+	reloaded := r.reloadOnce()
+	wantEq(t, len(reloaded), 2, "reloaded shared ruleset and model once")
+	wantEq(t, len(r.reloadOnce()), 0, "second tick skips matching digest")
+
+	v := s.Score(Input{Raw: []byte("Subject: hi\r\n\r\nsharedtrigger\r\n"), ClientIP: net.IPv4(192, 0, 2, 1)})
+	wantEq(t, v.SAScore, 8.0, "shared ruleset applied to Scorer")
+}

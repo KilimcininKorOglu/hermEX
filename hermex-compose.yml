@@ -489,11 +489,9 @@ services:
       start_period: 20s
     restart: unless-stopped
 
-  # Central push-notification relay. Internal-only like clamav: the writer
-  # daemons publish mailbox-change wakes here and the long-poll consumers subscribe
-  # over SSE, so no host port is exposed. A pure in-memory relay, no database, no
-  # mailbox store, so it needs only the config (for the listen address, the shared
-  # secret, and the TLS cert it terminates with, the same dev cert as the backends).
+  # Central push-notification relay. Internal-only: the writer daemons publish
+  # mailbox-change wakes here (relayed cross-node via MariaDB notify_events) and
+  # the long-poll consumers subscribe over SSE, so no host port is exposed.
   # Nothing depends_on it: a down relay drops every consumer back to polling, so it
   # never blocks the stack from serving mail.
   notify:
@@ -512,6 +510,9 @@ services:
       - ./docker-data/config.json:/config/config.json:ro
       - ./docker-data/mailboxes/tls:/data/mailboxes/tls:ro
       - ./docker-data/spill/notify:/data/logspill
+    depends_on:
+      db:
+        condition: service_healthy
     mem_limit: 256m
     cpus: "1.0"
     healthcheck:

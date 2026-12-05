@@ -32,6 +32,13 @@ type Reloader struct {
 	// counter, so admin CRUD cannot forget to bump it and a delete is detected too).
 	accessFn  func() (*AccessList, uint64, bool)
 	accessVer uint64
+
+	// rulesFn / modelFn, when set via WatchRules / WatchModel, source shared
+	// rulesets and Bayes models from MariaDB without local disk polling.
+	rulesFn   func(lastHash string) (*SARuleSet, string, bool)
+	rulesHash string
+	modelFn   func(lastHash string) (*BayesModel, string, bool)
+	modelHash string
 }
 
 // WatchSettings makes the reloader hot-apply edited settings on its tick: fn
@@ -57,6 +64,20 @@ func (r *Reloader) WatchAccess(fn func() (*AccessList, uint64, bool)) {
 	if _, h, ok := fn(); ok {
 		r.accessVer = h
 	}
+}
+
+// WatchRules configures a shared ruleset source (for example MariaDB
+// antispam_artifacts) returning a new *SARuleSet only when its digest changed.
+func (r *Reloader) WatchRules(fn func(lastHash string) (*SARuleSet, string, bool), initialHash string) {
+	r.rulesFn = fn
+	r.rulesHash = initialHash
+}
+
+// WatchModel configures a shared Bayes model source returning a new *BayesModel
+// only when its digest changed.
+func (r *Reloader) WatchModel(fn func(lastHash string) (*BayesModel, string, bool), initialHash string) {
+	r.modelFn = fn
+	r.modelHash = initialHash
 }
 
 // NewReloader builds a Reloader for dataDir, recording the files' current
@@ -145,9 +166,18 @@ func (r *Reloader) reloadAccess() bool {
 	return true
 }
 
-// reloadRules swaps in the on-disk ruleset when the file changed. A read or parse
-// error keeps the current rules (fail-safe).
+// reloadRules swaps in the shared or on-disk ruleset when changed. A read or
+// parse error keeps the current rules (fail-safe).
 func (r *Reloader) reloadRules() bool {
+	if r.rulesFn != nil {
+		rs, hash, ok := r.rulesFn(r.rulesHash)
+		if !ok || rs == nil {
+			return false
+		}
+		r.scorer.SetRules(rs)
+		r.rulesHash = hash
+		return true
+	}
 	mod, ok := fileModTime(r.rulesPath)
 	if !ok || !mod.After(r.rulesMod) {
 		return false
@@ -165,9 +195,18 @@ func (r *Reloader) reloadRules() bool {
 	return true
 }
 
-// reloadModel swaps in the on-disk Bayes model when the file changed. A read or
+// reloadModel swaps in the shared or on-disk Bayes model when changed. A read or
 // parse error keeps the current model (fail-safe).
 func (r *Reloader) reloadModel() bool {
+	if r.modelFn != nil {
+		m, hash, ok := r.modelFn(r.modelHash)
+		if !ok || m == nil {
+			return false
+		}
+		r.scorer.SetModel(m)
+		r.modelHash = hash
+		return true
+	}
 	mod, ok := fileModTime(r.modelPath)
 	if !ok || !mod.After(r.modelMod) {
 		return false

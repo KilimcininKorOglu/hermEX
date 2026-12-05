@@ -176,6 +176,10 @@ func (d *mtaDaemon) wireDelivery() {
 	mta.EnableDLP(d.dir, d.cfg.ModerationPath, d.cfg.Hostname, d.logger)
 	mta.EnableSieve(d.dir, d.logger)
 
+	if mErr := mta.MigrateLegacySharedFiles(d.dir, d.cfg.DataDir, d.logger); mErr != nil {
+		log.Fatalf("hermex-mta: migrate legacy shared state: %v", mErr)
+	}
+
 	// The outbound relay spool holds external recipients in MariaDB so multiple
 	// MTA nodes share the queue via FOR UPDATE SKIP LOCKED.
 	spool, err := relay.OpenMariaDB(d.cfg.RelayDSN())
@@ -228,37 +232,20 @@ func (d *mtaDaemon) listen() (string, net.Listener) {
 func (d *mtaDaemon) startScoring() *antispam.Scorer {
 	dir, cfg := d.dir, d.cfg
 	scorer := antispam.New(antispam.DefaultWeights, antispam.DefaultThreshold)
-	// Settings (weights, threshold, DNSBL zones) live in the database, seeded from
-	// the built-in defaults on first run; the database is then the source of truth.
 	if settings, err := loadAntispamSettings(dir); err != nil {
 		log.Printf("hermex-mta: anti-spam settings load failed, using built-in defaults: %v", err)
 	} else {
 		scorer.SetConfig(antispamConfig(settings))
 	}
-	// The Bayesian model is loaded at startup, a data_dir model when present,
-	// otherwise the embedded floor, and hot-reloaded after a retrain (below).
-	model, err := antispam.LoadModel(cfg.DataDir)
-	if err != nil {
-		log.Printf("hermex-mta: anti-spam model load failed, using embedded floor: %v", err)
-	}
+	model, modelHash := loadSharedBayesModel(dir, cfg.DataDir)
 	scorer.SetModel(model)
-	// The SpamAssassin ruleset is seeded into data_dir on first run and loaded from
-	// there at startup.
-	rules, err := antispam.LoadRules(cfg.DataDir)
-	if err != nil {
-		log.Printf("hermex-mta: anti-spam ruleset load failed, using embedded baseline: %v", err)
-	}
+	rules, rulesHash := loadSharedSARules(dir, cfg.DataDir)
 	scorer.SetRules(rules)
-	// Operator allow/block rules override the verdict; loaded at startup and
-	// hot-reloaded on change.
 	if list, _, err := antispamAccess(dir); err != nil {
 		log.Printf("hermex-mta: sender access rules load failed, none applied: %v", err)
 	} else {
 		scorer.SetAccess(list)
 	}
-	// Hot-reload edited settings, sender access rules, a refreshed ruleset, and a
-	// retrained model so each takes effect without restarting the MTA, mail flow
-	// never pauses.
 	reloader := antispam.NewReloader(scorer, cfg.DataDir, log.Printf)
 	reloader.WatchSettings(func() (*antispam.Config, int64, bool) {
 		s, found, err := dir.GetAntispamSettings()
@@ -274,8 +261,78 @@ func (d *mtaDaemon) startScoring() *antispam.Scorer {
 		}
 		return list, h, true
 	})
+	reloader.WatchRules(sharedSARulesWatcher(dir), rulesHash)
+	reloader.WatchModel(sharedBayesModelWatcher(dir), modelHash)
 	go reloader.Run(context.Background(), time.Minute)
 	return scorer
+}
+
+func loadSharedBayesModel(dir *directory.SQLDirectory, dataDir string) (*antispam.BayesModel, string) {
+	raw, meta, found, err := dir.GetAntispamArtifact(directory.AntispamArtifactBayesModel)
+	if err != nil {
+		log.Printf("hermex-mta: anti-spam model DB read failed: %v", err)
+	} else if found && len(raw) > 0 {
+		m, parseErr := antispam.LoadBayesModel(bytes.NewReader(raw))
+		if parseErr == nil {
+			return m, meta.SHA256
+		}
+		log.Printf("hermex-mta: anti-spam model DB parse failed, using embedded floor: %v", parseErr)
+	}
+	model, fErr := antispam.LoadModel(dataDir)
+	if fErr != nil {
+		log.Printf("hermex-mta: anti-spam model load failed, using embedded floor: %v", fErr)
+	}
+	return model, ""
+}
+
+func loadSharedSARules(dir *directory.SQLDirectory, dataDir string) (*antispam.SARuleSet, string) {
+	if _, err := dir.SeedAntispamArtifactIfEmpty(directory.AntispamArtifactSARules, antispam.SeededRulesBytes(), time.Now().Unix()); err != nil {
+		log.Printf("hermex-mta: anti-spam ruleset DB seed failed: %v", err)
+	}
+	raw, meta, found, err := dir.GetAntispamArtifact(directory.AntispamArtifactSARules)
+	if err != nil {
+		log.Printf("hermex-mta: anti-spam ruleset DB read failed: %v", err)
+	} else if found && len(raw) > 0 {
+		return antispam.ParseSARules(string(raw)), meta.SHA256
+	}
+	rules, fErr := antispam.LoadRules(dataDir)
+	if fErr != nil {
+		log.Printf("hermex-mta: anti-spam ruleset load failed, using embedded baseline: %v", fErr)
+	}
+	return rules, ""
+}
+
+func sharedSARulesWatcher(dir *directory.SQLDirectory) func(lastHash string) (*antispam.SARuleSet, string, bool) {
+	return func(lastHash string) (*antispam.SARuleSet, string, bool) {
+		meta, found, err := dir.GetAntispamArtifactMeta(directory.AntispamArtifactSARules)
+		if err != nil || !found || meta.SHA256 == "" || meta.SHA256 == lastHash {
+			return nil, "", false
+		}
+		raw, fullMeta, ok, err := dir.GetAntispamArtifact(directory.AntispamArtifactSARules)
+		if err != nil || !ok || len(raw) == 0 {
+			return nil, "", false
+		}
+		return antispam.ParseSARules(string(raw)), fullMeta.SHA256, true
+	}
+}
+
+func sharedBayesModelWatcher(dir *directory.SQLDirectory) func(lastHash string) (*antispam.BayesModel, string, bool) {
+	return func(lastHash string) (*antispam.BayesModel, string, bool) {
+		meta, found, err := dir.GetAntispamArtifactMeta(directory.AntispamArtifactBayesModel)
+		if err != nil || !found || meta.SHA256 == "" || meta.SHA256 == lastHash {
+			return nil, "", false
+		}
+		raw, fullMeta, ok, err := dir.GetAntispamArtifact(directory.AntispamArtifactBayesModel)
+		if err != nil || !ok || len(raw) == 0 {
+			return nil, "", false
+		}
+		m, parseErr := antispam.LoadBayesModel(bytes.NewReader(raw))
+		if parseErr != nil || m == nil {
+			log.Printf("anti-spam: DB model reload failed, keeping current model: %v", parseErr)
+			return nil, "", false
+		}
+		return m, fullMeta.SHA256, true
+	}
 }
 
 // startLimiters starts the four abuse controls, each reading its own DB-backed

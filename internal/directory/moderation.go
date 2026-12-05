@@ -260,6 +260,47 @@ func checkExecResult(res sql.Result) error {
 	return nil
 }
 
+// SaveModerationPayload stores the held raw RFC 5322 message bytes in MariaDB.
+func (d *SQLDirectory) SaveModerationPayload(id int64, body []byte, createdAt int64) error {
+	if id <= 0 {
+		return errors.New("directory: moderation payload requires positive id")
+	}
+	res, err := d.db.Exec(
+		`INSERT INTO moderation_payloads (moderation_id, body, created_at)
+		 VALUES (?, ?, ?)
+		 ON DUPLICATE KEY UPDATE body = VALUES(body), created_at = VALUES(created_at)`,
+		id, body, createdAt)
+	if err != nil {
+		return err
+	}
+	return checkExecResult(res)
+}
+
+// GetModerationPayload loads held moderation message bytes from MariaDB.
+func (d *SQLDirectory) GetModerationPayload(id int64) ([]byte, bool, error) {
+	if id <= 0 {
+		return nil, false, nil
+	}
+	var body []byte
+	err := d.db.QueryRow(`SELECT body FROM moderation_payloads WHERE moderation_id = ?`, id).Scan(&body)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return body, true, nil
+}
+
+// DeleteModerationPayload removes the stored raw bytes for moderation record id.
+func (d *SQLDirectory) DeleteModerationPayload(id int64) error {
+	if id <= 0 {
+		return nil
+	}
+	_, err := d.db.Exec(`DELETE FROM moderation_payloads WHERE moderation_id = ?`, id)
+	return err
+}
+
 func scanModerationRecord(s rowScanner) (ModerationRecord, error) {
 	var rec ModerationRecord
 	var rcptRaw, modRaw, hdrRaw, discRaw string

@@ -46,6 +46,7 @@ type Event struct {
 type Server struct {
 	secret string
 	logger *logging.Logger
+	bus    *busState
 
 	mu   sync.Mutex
 	subs map[chan Event]struct{}
@@ -103,6 +104,7 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.broadcast(ev)
+	s.enqueueBus(ev)
 	w.WriteHeader(http.StatusNoContent)
 }
 

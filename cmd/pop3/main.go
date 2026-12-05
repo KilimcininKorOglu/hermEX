@@ -23,6 +23,7 @@ import (
 	"hermex/internal/ldapauth"
 	"hermex/internal/lifecycle"
 	"hermex/internal/logging"
+	"hermex/internal/notify"
 	"hermex/internal/objectstore"
 	"hermex/internal/pop3"
 	"hermex/internal/serve"
@@ -35,6 +36,7 @@ func main() {
 
 	cfg, db, dir, logger, logClose := openDirectory(*cfgPath)
 	objectstore.SetDefaultLogger(logger) // store infra failures route to the central log
+	notify.EnableProducer(cfg.NotifyURL, cfg.NotifySecret, logger)
 
 	addr, ln := listenPOP3(cfg)
 	srv := &pop3.Server{Auth: dir, Hostname: cfg.Hostname, Logger: logger, Limiter: authlimit.New(0, 0, 0)}

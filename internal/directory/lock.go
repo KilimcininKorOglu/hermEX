@@ -38,6 +38,10 @@ const (
 	// LockModerationExpire guards the periodic pass that expires timed-out
 	// pending moderation queue entries and emits their 5.7.1 DSN notices.
 	LockModerationExpire = "hermex_moderation_expire"
+	// LockOABRebuildPrefix namespaces per-tenant OAB generation advisory locks.
+	LockOABRebuildPrefix = "hermex_oab_rebuild_"
+	// LockNotifyPrune guards periodic pruning of aged notify_events rows.
+	LockNotifyPrune = "hermex_notify_prune"
 )
 
 // TryLock takes the named advisory lock without waiting and returns a function

@@ -1,10 +1,10 @@
 package ews
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/http"
-	"os"
 	"strings"
 
 	"hermex/internal/directory"
@@ -126,27 +126,12 @@ func (s *Server) authorizeOABRequest(ctx context.Context, user, reqGUID, fileNam
 }
 
 func (s *Server) serveOABFile(w http.ResponseWriter, r *http.Request, user, guid, fileName string) {
-	filePath, contentType, err := s.OAB.ResolveFile(guid, fileName)
+	data, contentType, modTime, err := s.OAB.OpenFile(guid, fileName)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
-	f, err := os.Open(filePath) // #nosec G304 -- ResolveFile restricts to validated UUID dir and whitelisted filename
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	defer func() {
-		if closeErr := f.Close(); closeErr != nil {
-			s.Logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.EWS, Name: "oab.close.fail", Err: closeErr.Error()})
-		}
-	}()
-	info, err := f.Stat()
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	etag := fmt.Sprintf(`"%x-%x"`, info.Size(), info.ModTime().UnixNano())
+	etag := fmt.Sprintf(`"%x-%x"`, len(data), modTime.UnixNano())
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", "private, max-age=300")
 	w.Header().Set("ETag", etag)
@@ -160,5 +145,5 @@ func (s *Server) serveOABFile(w http.ResponseWriter, r *http.Request, user, guid
 			Fields:     logging.Fields{"oab_guid": guid, "file": fileName},
 		})
 	}
-	http.ServeContent(w, r, fileName, info.ModTime(), f)
+	http.ServeContent(w, r, fileName, modTime, bytes.NewReader(data))
 }

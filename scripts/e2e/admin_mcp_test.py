@@ -612,6 +612,19 @@ def verify_mcp_ops_and_status(cfg: AdminMCPConfig, token: str, sid: str) -> None
     ok_mq, mq_obj = mcp_tool_json(cfg, token, sid, 64, "mailq")
     record("MCP_mailq_mariadb_spool", bool(ok_mq and isinstance(mq_obj, list)), f"ok={ok_mq} len={len(mq_obj) if isinstance(mq_obj, list) else mq_obj}")
 
+    ok_oab, oab_obj = mcp_tool_json(cfg, token, sid, 65, "rebuild_oab", {"force": False})
+    oab_tenants = oab_obj.get("tenants") if isinstance(oab_obj, dict) else None
+    record("MCP_oab_mariadb_rebuild", bool(ok_oab and isinstance(oab_tenants, list) and len(oab_tenants) >= 1), f"ok={ok_oab} tenants={len(oab_tenants) if isinstance(oab_tenants, list) else oab_obj}")
+
+    ok_avq, avq_obj = mcp_tool_json(cfg, token, sid, 66, "list_av_quarantine")
+    record("MCP_list_av_quarantine", bool(ok_avq and isinstance(avq_obj, list)), f"ok={ok_avq}")
+
+
+def verify_ui_shared_antispam(cfg: AdminMCPConfig, hdrs: dict[str, str]) -> None:
+    st_as, body_as = http_get_text(cfg.opener, cfg.admin_url, "/admin/ui/antispam", headers=hdrs)
+    has_rules = st_as == 200 and "mariadb/antispam_artifacts" in body_as
+    record("Admin_UI_antispam_mariadb_artifacts", has_rules, f"status={st_as} has_rules={has_rules}")
+
 
 def exercise_sieve_jmap_mcp(cfg: AdminMCPConfig, hdrs: dict[str, str], token: str, sid: str) -> None:
     verify_mcp_system_sieve_jmap(cfg, token, sid)
@@ -626,6 +639,7 @@ def exercise_sieve_jmap_mcp(cfg: AdminMCPConfig, hdrs: dict[str, str], token: st
     verify_mcp_audit_trail(cfg, hdrs, token, sid)
     verify_mcp_central_logs(cfg, hdrs, token, sid)
     verify_mcp_ops_and_status(cfg, token, sid)
+    verify_ui_shared_antispam(cfg, hdrs)
     ok_sys, sys_obj = mcp_tool_json(cfg, token, sid, 25, "show_system_settings")
     has_mig = isinstance(sys_obj, dict) and "migration_settings" in sys_obj and "audit_settings" in sys_obj
     record("MCP_migration_and_audit_settings_present", bool(ok_sys and has_mig), f"ok={ok_sys}")

@@ -8,6 +8,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"flag"
 	"log"
@@ -15,7 +16,10 @@ import (
 	"os/signal"
 	"syscall"
 
+	_ "github.com/go-sql-driver/mysql"
+
 	"hermex/internal/config"
+	"hermex/internal/directory"
 	"hermex/internal/health"
 	"hermex/internal/lifecycle"
 	"hermex/internal/logging"
@@ -39,8 +43,12 @@ func main() {
 		log.Fatalf("hermex-notify: %v", err)
 	}
 	logger, logClose := logging.Build("hermex-notify", cfg.LogDSN(), cfg.LogSpillDir)
+	db, dir, busErr := openNotifyBus(cfg, logger)
+	if busErr != nil {
+		log.Fatalf("hermex-notify: %v", busErr)
+	}
 
-	srv := notifyd.New(cfg.NotifySecret, logger)
+	srv := notifyd.New(cfg.NotifySecret, logger).WithBus(dir)
 	addr := notifyAddr(cfg)
 	// No rate limiter here: the relay holds no database to read the settings from,
 	// and it is reachable only from the other daemons on the internal network. Its
@@ -55,10 +63,26 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	log.Printf("hermex-notify listening on %s", addr)
-	comps := append([]lifecycle.Component{hs}, health.Components(cfg.HealthAddrFor("notify"), "notify")...)
-	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, logClose); err != nil {
+	comps := append([]lifecycle.Component{hs, srv.BusComponent()}, health.Components(cfg.HealthAddrFor("notify"), "notify")...)
+	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, db.Close, logClose); err != nil {
 		log.Fatalf("hermex-notify: %v", err)
 	}
+}
+
+func openNotifyBus(cfg *config.Config, logger *logging.Logger) (*sql.DB, *directory.SQLDirectory, error) {
+	db, err := sql.Open("mysql", cfg.DatabaseDSN)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := db.Ping(); err != nil {
+		return nil, nil, errors.Join(err, db.Close())
+	}
+	dir := directory.NewSQL(db)
+	dir.SetLogger(logger)
+	if err := dir.EnsureSchema(); err != nil {
+		return nil, nil, errors.Join(err, db.Close())
+	}
+	return db, dir, nil
 }
 
 // validateConfig ensures that the shared notify_secret is present before starting.

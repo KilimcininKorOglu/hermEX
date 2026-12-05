@@ -17,6 +17,12 @@ import (
 
 const defaultModerationExpireHours = 48
 
+type moderationPayloadStore interface {
+	SaveModerationPayload(id int64, body []byte, createdAt int64) error
+	GetModerationPayload(id int64) ([]byte, bool, error)
+	DeleteModerationPayload(id int64) error
+}
+
 func holdModerationBatches(cfg *transportRuleConfig, accounts directory.Accounts, spool *relay.Spool, from, authUser string, raw []byte, batches []transportrule.ModeratedBatch, when time.Time) error {
 	if len(batches) == 0 {
 		return nil
@@ -78,7 +84,7 @@ func holdOneModerationBatch(cfg *transportRuleConfig, accounts directory.Account
 	if err != nil {
 		return err
 	}
-	if err := writeModerationEml(cfg.modPath(id), raw); err != nil {
+	if err := saveModerationBytes(cfg.dir, cfg.modPath, id, raw, now); err != nil {
 		if won, rErr := cfg.dir.DecideModeration(id, directory.ModStatusPending, directory.ModStatusRejected, "system", "spool write failed", now); rErr != nil || !won {
 			logPassFailure("moderation-cleanup", from, logging.Fields{"id": id, "won": won}, rErr)
 		}
@@ -173,12 +179,15 @@ func BuildModerationNotice(hostname string, id int64, from, subject, ruleName st
 	return append(b, body...)
 }
 
-// PreviewModeration reads up to 64 KiB of the raw moderated message on disk.
+// PreviewModeration reads up to 64 KiB of the raw moderated message from disk.
 func PreviewModeration(modPath func(int64) string, id int64) (string, error) {
-	if modPath == nil {
-		return "", fmt.Errorf("moderation path is not configured")
-	}
-	raw, err := os.ReadFile(modPath(id))
+	return PreviewModerationWithDir(nil, modPath, id)
+}
+
+// PreviewModerationWithDir reads up to 64 KiB of the moderated message from MariaDB
+// when available, falling back to legacy modPath on disk.
+func PreviewModerationWithDir(dir TransportRuleDirectory, modPath func(int64) string, id int64) (string, error) {
+	raw, err := readModerationBytes(dir, modPath, id)
 	if err != nil {
 		return "", err
 	}
@@ -187,6 +196,46 @@ func PreviewModeration(modPath func(int64) string, id int64) (string, error) {
 		return strings.ToValidUTF8(string(raw[:maxPreview]), ""), nil
 	}
 	return strings.ToValidUTF8(string(raw), ""), nil
+}
+
+func saveModerationBytes(dir TransportRuleDirectory, modPath func(int64) string, id int64, raw []byte, now int64) error {
+	if ps, ok := dir.(moderationPayloadStore); ok {
+		return ps.SaveModerationPayload(id, raw, now)
+	}
+	if modPath == nil {
+		return fmt.Errorf("moderation path is not configured")
+	}
+	return writeModerationEml(modPath(id), raw)
+}
+
+func readModerationBytes(dir TransportRuleDirectory, modPath func(int64) string, id int64) ([]byte, error) {
+	if ps, ok := dir.(moderationPayloadStore); ok {
+		if raw, found, err := ps.GetModerationPayload(id); err != nil {
+			return nil, err
+		} else if found {
+			return raw, nil
+		}
+	}
+	if modPath == nil {
+		return nil, fmt.Errorf("moderation path is not configured")
+	}
+	// #nosec G304 -- modPath derives from server DataDir and integer ID
+	return os.ReadFile(modPath(id))
+}
+
+func removeModerationBytes(dir TransportRuleDirectory, modPath func(int64) string, id int64) error {
+	if ps, ok := dir.(moderationPayloadStore); ok {
+		if err := ps.DeleteModerationPayload(id); err != nil {
+			return err
+		}
+	}
+	if modPath == nil {
+		return nil
+	}
+	if rmErr := os.Remove(modPath(id)); rmErr != nil && !os.IsNotExist(rmErr) {
+		return rmErr
+	}
+	return nil
 }
 
 // ApproveModeration atomically marks a pending moderation record approved,
@@ -211,7 +260,7 @@ func ApproveModeration(accounts directory.Accounts, spool *relay.Spool, fwd *For
 	if err := deliverApprovedModeration(accounts, spool, fwd, rec, preparedBody, when); err != nil {
 		return err
 	}
-	if rmErr := os.Remove(modPath(id)); rmErr != nil && !os.IsNotExist(rmErr) {
+	if rmErr := removeModerationBytes(dir, modPath, id); rmErr != nil {
 		return rmErr
 	}
 	return nil
@@ -228,8 +277,7 @@ func loadPendingModeration(dir TransportRuleDirectory, modPath func(int64) strin
 	if rec.Status != directory.ModStatusPending {
 		return directory.ModerationRecord{}, nil, fmt.Errorf("moderation item %d is %s, not pending", id, rec.Status)
 	}
-	// #nosec G304 -- modPath derives from server DataDir and integer ID
-	raw, err := os.ReadFile(modPath(id))
+	raw, err := readModerationBytes(dir, modPath, id)
 	if err != nil {
 		return directory.ModerationRecord{}, nil, fmt.Errorf("read moderated message %d: %w", id, err)
 	}
@@ -320,7 +368,7 @@ func RejectModeration(accounts directory.Accounts, spool *relay.Spool, dir Trans
 	if !won {
 		return fmt.Errorf("moderation item %d was already decided", id)
 	}
-	if rmErr := os.Remove(modPath(id)); rmErr != nil && !os.IsNotExist(rmErr) {
+	if rmErr := removeModerationBytes(dir, modPath, id); rmErr != nil {
 		return rmErr
 	}
 	msg := strings.TrimSpace(reason)
@@ -345,7 +393,7 @@ func ExpireModerationPass(accounts directory.Accounts, spool *relay.Spool, dir T
 		if dErr != nil || !won {
 			continue
 		}
-		if rmErr := os.Remove(modPath(rec.ID)); rmErr != nil && !os.IsNotExist(rmErr) {
+		if rmErr := removeModerationBytes(dir, modPath, rec.ID); rmErr != nil {
 			logPassFailure("moderation-expire-rm", "", nil, rmErr)
 		}
 		emitModerationDecisionDSN(accounts, spool, hostname, rec, fmt.Sprintf("moderation approval timed out (%s)", rec.RuleName), now)

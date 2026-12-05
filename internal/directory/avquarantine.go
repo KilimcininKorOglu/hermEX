@@ -106,10 +106,43 @@ func (d *SQLDirectory) GetQuarantine(id int64) (rec QuarantineRecord, ok bool, e
 	return rec, true, nil
 }
 
-// DeleteQuarantine removes a record by id; the caller deletes the on-disk eml.
+// DeleteQuarantine removes a record by id; ON DELETE CASCADE drops any stored
+// payload in av_quarantine_payloads as well.
 func (d *SQLDirectory) DeleteQuarantine(id int64) error {
 	_, err := d.db.Exec(`DELETE FROM av_quarantine WHERE id = ?`, id)
 	return err
+}
+
+// SaveQuarantinePayload stores the raw quarantined bytes in MariaDB for id.
+func (d *SQLDirectory) SaveQuarantinePayload(id int64, body []byte, createdAt int64) error {
+	if id <= 0 {
+		return errors.New("directory: quarantine payload requires positive id")
+	}
+	res, err := d.db.Exec(
+		`INSERT INTO av_quarantine_payloads (quarantine_id, body, created_at)
+		 VALUES (?, ?, ?)
+		 ON DUPLICATE KEY UPDATE body = VALUES(body), created_at = VALUES(created_at)`,
+		id, body, createdAt)
+	if err != nil {
+		return err
+	}
+	return checkExecResult(res)
+}
+
+// GetQuarantinePayload loads stored quarantine bytes from MariaDB (ok=false if absent).
+func (d *SQLDirectory) GetQuarantinePayload(id int64) ([]byte, bool, error) {
+	if id <= 0 {
+		return nil, false, nil
+	}
+	var body []byte
+	err := d.db.QueryRow(`SELECT body FROM av_quarantine_payloads WHERE quarantine_id = ?`, id).Scan(&body)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return body, true, nil
 }
 
 // DomainOrgAdminEmails returns the login addresses of domainID's domain admins

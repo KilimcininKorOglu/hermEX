@@ -23,6 +23,7 @@ import (
 	"hermex/internal/lifecycle"
 	"hermex/internal/logging"
 	"hermex/internal/mta"
+	"hermex/internal/notify"
 	"hermex/internal/objectstore"
 )
 
@@ -58,6 +59,7 @@ func main() {
 	go logging.RunSpillLimit(context.Background(), "hermex-fetchmail", logger, dir.GetLogSpillLimitMB)
 	objectstore.SetDefaultLogger(logger)
 	mta.SetDefaultLogger(logger) // post-delivery pass failures route to the central log
+	notify.EnableProducer(cfg.NotifyURL, cfg.NotifySecret, logger)
 
 	// Per-message size cap for the fetch clients: a remote source decides how many
 	// bytes it sends, so the operator's inbound limit bounds what one message may

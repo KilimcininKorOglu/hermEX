@@ -1,11 +1,13 @@
 package admin
 
 import (
+	"bytes"
 	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"hermex/internal/antispam"
 	"hermex/internal/directory"
@@ -47,9 +49,13 @@ func perMailboxCap(mailboxes int) int {
 
 // performBayesRetrain rebuilds the Bayesian spam model from every mailbox, the
 // Junk folder as spam, the inbox as ham, and writes it atomically to the path the
-// MTA loads at startup. It is the handler for the "bayes-retrain" task. A mailbox
-// that fails to open is skipped and recorded, so one bad store cannot fail the
-// whole retrain; a mailbox that was never provisioned is skipped, not created.
+type antispamArtifactStore interface {
+	GetAntispamArtifact(kind string) ([]byte, directory.AntispamArtifactMeta, bool, error)
+	SaveAntispamArtifact(kind string, body []byte, updatedAt int64) (directory.AntispamArtifactMeta, error)
+}
+
+// performBayesRetrain builds a Bayes model from all provisioned mailboxes and stores
+// it in MariaDB (or legacy disk path for non-DB unit test fakes).
 func (s *Server) performBayesRetrain() (string, error) {
 	dirs, err := s.dir.Maildirs()
 	if err != nil {
@@ -76,10 +82,24 @@ func (s *Server) performBayesRetrain() (string, error) {
 		}
 		nbox++
 	}
-	if err := model.SaveFile(s.paths.AntispamModelPath()); err != nil {
+	if err := s.persistRetrainedModel(model); err != nil {
 		return "", err
 	}
 	return msg("tasks.retrained", strconv.Itoa(nspam), strconv.Itoa(nham), strconv.Itoa(nbox)), nil
+}
+
+func (s *Server) persistRetrainedModel(model *antispam.BayesModel) error {
+	if store, ok := s.dir.(antispamArtifactStore); ok {
+		var buf bytes.Buffer
+		if err := model.Save(&buf); err != nil {
+			return err
+		}
+		if _, err := store.SaveAntispamArtifact(directory.AntispamArtifactBayesModel, buf.Bytes(), time.Now().Unix()); err != nil {
+			return err
+		}
+		return nil
+	}
+	return model.SaveFile(s.paths.AntispamModelPath())
 }
 
 // antispamPageData builds the anti-spam page model: the editable scoring settings
@@ -152,11 +172,8 @@ func (s *Server) scoringSettings() (antispamScoring, error) {
 	return sc, nil
 }
 
-// addModelStatus reports how much the Bayesian model has been trained on. A model
-// file that exists but cannot be read is reported, not shown as the cold-start
-// model, which only a missing file means.
 func (s *Server) addModelStatus(data map[string]any) {
-	m, err := antispam.LoadModelFile(s.paths.AntispamModelPath())
+	m, err := s.loadAdminBayesModel()
 	switch {
 	case err != nil:
 		data["ModelError"] = s.notice("antispam.modelUnread", err)
@@ -167,21 +184,26 @@ func (s *Server) addModelStatus(data map[string]any) {
 	}
 }
 
-// addRulesStatus reports the live data_dir SpamAssassin ruleset if present,
-// otherwise the embedded baseline that the MTA seeds on first run. A ruleset file
-// that exists but cannot be read is reported, not shown as the baseline.
+func (s *Server) loadAdminBayesModel() (*antispam.BayesModel, error) {
+	if store, ok := s.dir.(antispamArtifactStore); ok {
+		raw, meta, found, err := store.GetAntispamArtifact(directory.AntispamArtifactBayesModel)
+		if err != nil {
+			return nil, err
+		}
+		if found && meta.Kind != "" {
+			return antispam.LoadBayesModel(bytes.NewReader(raw))
+		}
+	}
+	return antispam.LoadModelFile(s.paths.AntispamModelPath())
+}
+
 func (s *Server) addRulesStatus(data map[string]any, sc antispamScoring) {
 	data["SAWeight"] = sc.weights.SARulesHit
 	data["SAThreshold"] = sc.saThreshold
-	rs := antispam.EmbeddedRules()
-	saSource := "antispam.embeddedBaseline"
-	live, err := antispam.LoadRulesFile(s.paths.AntispamRulesPath())
-	switch {
-	case err != nil:
+	rs, saSource, err := s.loadAdminSARules()
+	if err != nil {
 		data["RulesError"] = s.notice("antispam.rulesUnread", err)
 		return
-	case live != nil:
-		rs, saSource = live, "data_dir/"+antispam.RulesFileName
 	}
 	rules, metas := rs.RuleCount()
 	data["SASource"] = saSource
@@ -189,6 +211,26 @@ func (s *Server) addRulesStatus(data map[string]any, sc antispamScoring) {
 	data["SAMetas"] = metas
 	data["SASkipped"] = rs.SkippedRules
 	data["SADropped"] = rs.DroppedMetas
+}
+
+func (s *Server) loadAdminSARules() (*antispam.SARuleSet, string, error) {
+	if store, ok := s.dir.(antispamArtifactStore); ok {
+		raw, meta, found, err := store.GetAntispamArtifact(directory.AntispamArtifactSARules)
+		if err != nil {
+			return nil, "", err
+		}
+		if found && meta.Kind != "" {
+			return antispam.ParseSARules(string(raw)), "mariadb/antispam_artifacts", nil
+		}
+	}
+	live, err := antispam.LoadRulesFile(s.paths.AntispamRulesPath())
+	if err != nil {
+		return nil, "", err
+	}
+	if live != nil {
+		return live, "data_dir/" + antispam.RulesFileName, nil
+	}
+	return antispam.EmbeddedRules(), "antispam.embeddedBaseline", nil
 }
 
 // addGreylistSettings reports the greylist toggle and its timings: the stored

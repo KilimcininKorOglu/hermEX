@@ -5,23 +5,31 @@
 package main
 
 import (
+	"bytes"
+	"database/sql"
 	"errors"
 	"flag"
 	"fmt"
 	"log"
 	"os"
+	"time"
+
+	_ "github.com/go-sql-driver/mysql"
 
 	"hermex/internal/antispam"
 	"hermex/internal/atomicfile"
+	"hermex/internal/config"
+	"hermex/internal/directory"
 )
 
 func main() {
 	spamDir := flag.String("spam", "", "directory of spam message files")
 	hamDir := flag.String("ham", "", "directory of ham (non-spam) message files")
 	out := flag.String("out", "", "output model JSON path (default stdout)")
+	cfgPath := flag.String("config", "", "optional hermEX config.json path to save model directly in MariaDB")
 	flag.Parse()
 
-	ns, nh, err := trainAndSave(*spamDir, *hamDir, *out)
+	ns, nh, err := trainAndSaveWithConfig(*spamDir, *hamDir, *out, *cfgPath)
 	if err != nil {
 		log.Fatalf("antispam-bootstrap: %v", err)
 	}
@@ -36,9 +44,14 @@ func validateFlags(spamDir, hamDir string) error {
 	return nil
 }
 
-// trainAndSave trains a BayesModel from the given spam and ham directories and writes
-// the serialized model to outPath (or stdout if outPath is empty).
+// trainAndSave preserves the 3-argument helper used by tests.
 func trainAndSave(spamDir, hamDir, outPath string) (int, int, error) {
+	return trainAndSaveWithConfig(spamDir, hamDir, outPath, "")
+}
+
+// trainAndSaveWithConfig trains a BayesModel from spam and ham directories and
+// writes the serialized model to MariaDB (when cfgPath is set), outPath, or stdout.
+func trainAndSaveWithConfig(spamDir, hamDir, outPath, cfgPath string) (int, int, error) {
 	if err := validateFlags(spamDir, hamDir); err != nil {
 		return 0, 0, err
 	}
@@ -51,7 +64,14 @@ func trainAndSave(spamDir, hamDir, outPath string) (int, int, error) {
 	if err != nil {
 		return 0, 0, fmt.Errorf("ham corpus: %w", err)
 	}
-
+	if cfgPath != "" {
+		if err := saveBootstrapToMariaDB(cfgPath, model); err != nil {
+			return 0, 0, err
+		}
+		if outPath == "" {
+			return ns, nh, nil
+		}
+	}
 	save := func() error { return model.Save(os.Stdout) }
 	if outPath != "" {
 		save = func() error { return atomicfile.WriteFunc(outPath, 0o644, model.Save) }
@@ -60,4 +80,32 @@ func trainAndSave(spamDir, hamDir, outPath string) (int, int, error) {
 		return 0, 0, fmt.Errorf("write model: %w", err)
 	}
 	return ns, nh, nil
+}
+
+func saveBootstrapToMariaDB(cfgPath string, model *antispam.BayesModel) error {
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+	db, err := sql.Open("mysql", cfg.DatabaseDSN)
+	if err != nil {
+		return fmt.Errorf("open directory: %w", err)
+	}
+	defer func() {
+		if cerr := db.Close(); cerr != nil {
+			log.Printf("antispam-bootstrap: close db: %v", cerr)
+		}
+	}()
+	dir := directory.NewSQL(db)
+	if err := dir.EnsureSchema(); err != nil {
+		return fmt.Errorf("ensure schema: %w", err)
+	}
+	var buf bytes.Buffer
+	if err := model.Save(&buf); err != nil {
+		return fmt.Errorf("encode model: %w", err)
+	}
+	if _, err := dir.SaveAntispamArtifact(directory.AntispamArtifactBayesModel, buf.Bytes(), time.Now().Unix()); err != nil {
+		return fmt.Errorf("save model to MariaDB: %w", err)
+	}
+	return nil
 }

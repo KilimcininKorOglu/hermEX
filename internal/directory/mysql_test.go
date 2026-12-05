@@ -119,15 +119,16 @@ var cleanStatements = []string{
 	`DELETE FROM dkim_keys`, `DELETE FROM tls_certs`, `DELETE FROM smtp_gateways`,
 	`DELETE FROM conn_limit_settings`, `DELETE FROM dmarc_report_records`, `DELETE FROM dmarc_reports`,
 	`DELETE FROM tlsrpt_report_policies`, `DELETE FROM tlsrpt_reports`, `DELETE FROM dmarc_failure_reports`,
-	`DELETE FROM mail_report_settings`, `DELETE FROM dmarc_report_settings`, `DELETE FROM av_quarantine`,
+	`DELETE FROM mail_report_settings`, `DELETE FROM dmarc_report_settings`, `DELETE FROM av_quarantine_payloads`, `DELETE FROM av_quarantine`,
 	`DELETE FROM health_targets`, `DELETE FROM password_policy_settings`,
-	`DELETE FROM moderation_queue`, `DELETE FROM transport_rules`, `DELETE FROM moderation_settings`,
+	`DELETE FROM moderation_payloads`, `DELETE FROM moderation_queue`, `DELETE FROM transport_rules`, `DELETE FROM moderation_settings`,
 	`DELETE FROM journal_rules`, `DELETE FROM litigation_holds`,
 	`DELETE FROM dlp_incidents`, `DELETE FROM dlp_rules`,
 	`DELETE FROM oab_oals`, `DELETE FROM oab_tenants`, `DELETE FROM oab_settings`,
 	`DELETE FROM sieve_settings`, `DELETE FROM jmap_settings`, `DELETE FROM jmap_push_subscriptions`,
 	`DELETE FROM migration_jobs`, `DELETE FROM migration_settings`,
 	`DELETE FROM audit_events`, `DELETE FROM audit_settings`, `DELETE FROM system_logs`,
+	`DELETE FROM antispam_artifacts`, `DELETE FROM oab_files`, `DELETE FROM notify_events`, `DELETE FROM acme_storage`,
 }
 
 // cleanedRowsQuery sums the rows of every table cleanTables empties.
@@ -145,15 +146,16 @@ const cleanedRowsQuery = `SELECT
  (SELECT COUNT(*) FROM dkim_keys) + (SELECT COUNT(*) FROM tls_certs) + (SELECT COUNT(*) FROM smtp_gateways) +
  (SELECT COUNT(*) FROM conn_limit_settings) + (SELECT COUNT(*) FROM dmarc_report_records) + (SELECT COUNT(*) FROM dmarc_reports) +
  (SELECT COUNT(*) FROM tlsrpt_report_policies) + (SELECT COUNT(*) FROM tlsrpt_reports) + (SELECT COUNT(*) FROM dmarc_failure_reports) +
- (SELECT COUNT(*) FROM mail_report_settings) + (SELECT COUNT(*) FROM dmarc_report_settings) + (SELECT COUNT(*) FROM av_quarantine) +
+ (SELECT COUNT(*) FROM mail_report_settings) + (SELECT COUNT(*) FROM dmarc_report_settings) + (SELECT COUNT(*) FROM av_quarantine_payloads) + (SELECT COUNT(*) FROM av_quarantine) +
  (SELECT COUNT(*) FROM health_targets) + (SELECT COUNT(*) FROM password_policy_settings) +
- (SELECT COUNT(*) FROM moderation_queue) + (SELECT COUNT(*) FROM transport_rules) + (SELECT COUNT(*) FROM moderation_settings) +
+ (SELECT COUNT(*) FROM moderation_payloads) + (SELECT COUNT(*) FROM moderation_queue) + (SELECT COUNT(*) FROM transport_rules) + (SELECT COUNT(*) FROM moderation_settings) +
  (SELECT COUNT(*) FROM journal_rules) + (SELECT COUNT(*) FROM litigation_holds) +
  (SELECT COUNT(*) FROM dlp_incidents) + (SELECT COUNT(*) FROM dlp_rules) +
  (SELECT COUNT(*) FROM oab_oals) + (SELECT COUNT(*) FROM oab_tenants) + (SELECT COUNT(*) FROM oab_settings) +
  (SELECT COUNT(*) FROM sieve_settings) + (SELECT COUNT(*) FROM jmap_settings) + (SELECT COUNT(*) FROM jmap_push_subscriptions) +
  (SELECT COUNT(*) FROM migration_jobs) + (SELECT COUNT(*) FROM migration_settings) +
- (SELECT COUNT(*) FROM audit_events) + (SELECT COUNT(*) FROM audit_settings) + (SELECT COUNT(*) FROM system_logs)`
+ (SELECT COUNT(*) FROM audit_events) + (SELECT COUNT(*) FROM audit_settings) + (SELECT COUNT(*) FROM system_logs) +
+ (SELECT COUNT(*) FROM antispam_artifacts) + (SELECT COUNT(*) FROM oab_files) + (SELECT COUNT(*) FROM notify_events) + (SELECT COUNT(*) FROM acme_storage)`
 
 // TestForwardDirective covers the forwards model: a directive set on a user is read
 // back, an alias to that user resolves to the same directive (canonical keying, mail
