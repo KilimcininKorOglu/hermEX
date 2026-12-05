@@ -10,11 +10,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"hermex/internal/config"
 	"hermex/internal/directory"
 	"hermex/internal/logging"
+	"hermex/internal/podbridge"
 )
 
 var statusCommands = []command{
@@ -62,23 +64,48 @@ func formatUptime(sec int64) string {
 }
 
 func probeTarget(client *http.Client, target directory.HealthTarget) (status, latency, version, uptime, errMsg string) {
-	start := time.Now()
-	resp, err := client.Get(target.URL)
-	lat := time.Since(start).Milliseconds()
-	latency = fmt.Sprintf("%dms", lat)
+	item := probeTargetDetailed(context.Background(), client, target)
+	upStr := "-"
+	if item.Status != "Down" && item.Version != "-" {
+		upStr = formatUptime(item.Uptime)
+	}
+	return item.Status, fmt.Sprintf("%dms", item.LatencyMS), item.Version, upStr, item.Err
+}
+
+func probeTargetDetailed(ctx context.Context, client *http.Client, target directory.HealthTarget) podbridge.HealthProbeItem {
+	item := podbridge.HealthProbeItem{Name: target.Name, URL: target.URL, Version: "-"}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.URL, nil)
 	if err != nil {
-		return "Down", latency, "-", "-", err.Error()
+		item.Status = "Down"
+		item.Err = err.Error()
+		return item
+	}
+	start := time.Now()
+	resp, err := client.Do(req)
+	item.LatencyMS = time.Since(start).Milliseconds()
+	if err != nil {
+		item.Status = "Down"
+		item.Err = err.Error()
+		return item
 	}
 	defer closeLogged("health response", resp.Body)
 	var hs daemonHealthStatus
 	if decErr := json.NewDecoder(resp.Body).Decode(&hs); decErr != nil {
-		return "Degraded", latency, "-", "-", fmt.Sprintf("HTTP %d (invalid JSON)", resp.StatusCode)
+		item.Status = "Degraded"
+		item.Err = fmt.Sprintf("HTTP %d (invalid JSON)", resp.StatusCode)
+		return item
 	}
-	st := "Up"
-	if resp.StatusCode != http.StatusOK || !hs.OK {
-		st = "Degraded"
+	item.Status = classifyDaemonStatus(resp.StatusCode, hs.OK)
+	item.Version = hs.Version
+	item.Uptime = hs.Uptime
+	return item
+}
+
+func classifyDaemonStatus(code int, ok bool) string {
+	if code == http.StatusOK && ok {
+		return "Up"
 	}
-	return st, latency, hs.Version, formatUptime(hs.Uptime), ""
+	return "Degraded"
 }
 
 func healthURLFromAddr(addr string) string {
@@ -134,12 +161,99 @@ func runStatus(c *cmdContext) {
 	}
 	client := &http.Client{Timeout: 3 * time.Second}
 	failed := reportStatusTable(client, targets)
+	failed += reportRemotePodsStatus(c)
 	if failed > 0 {
 		if err := outputErr(); err != nil {
 			log.Printf("hermex-admin: status output: %v", err)
 		}
 		os.Exit(1)
 	}
+}
+
+type remotePodStatus struct {
+	pod  directory.Server
+	resp podbridge.HealthResp
+	err  error
+}
+
+func reportRemotePodsStatus(c *cmdContext) int {
+	if c == nil || c.bridge == nil || c.dir == nil || c.cfg == nil {
+		return 0
+	}
+	servers, err := c.dir.ListServers()
+	if err != nil {
+		outf("\ncould not list cluster pods: %v\n", err)
+		return 1
+	}
+	remotes := filterEnabledRemotePods(servers, c.cfg.NodeIDValue())
+	if len(remotes) == 0 {
+		return 0
+	}
+	results := probeRemotePodsCLI(c.bridge, remotes)
+	failed := 0
+	for i := range results {
+		failed += printRemotePodStatus(results[i])
+	}
+	return failed
+}
+
+func filterEnabledRemotePods(servers []directory.Server, localNodeID int) []directory.Server {
+	var remotes []directory.Server
+	for i := range servers {
+		srv := servers[i]
+		if srv.Enabled && srv.ID != localNodeID {
+			remotes = append(remotes, srv)
+		}
+	}
+	return remotes
+}
+
+func probeRemotePodsCLI(bridge *podbridge.Client, remotes []directory.Server) []remotePodStatus {
+	results := make([]remotePodStatus, len(remotes))
+	var wg sync.WaitGroup
+	for i := range remotes {
+		wg.Add(1)
+		go func(idx int, pod directory.Server) {
+			defer wg.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+			defer cancel()
+			resp, err := bridge.AdminHealth(ctx, pod.ID)
+			results[idx] = remotePodStatus{pod: pod, resp: resp, err: err}
+		}(i, remotes[i])
+	}
+	wg.Wait()
+	return results
+}
+
+func printRemotePodStatus(res remotePodStatus) int {
+	outf("\nPod #%d (%s):\n", res.pod.ID, res.pod.Name)
+	outf("%-15s %-10s %-10s %-15s %-12s %s\n", "TARGET", "STATUS", "LATENCY", "VERSION", "UPTIME", "URL")
+	if res.err != nil {
+		outf("%-15s %-10s %-10s %-15s %-12s %s (%v)\n", res.pod.Name, "Down", "-", "-", "-", res.pod.InternalHTTPURL, res.err)
+		return 1
+	}
+	failed := 0
+	for i := range res.resp.Results {
+		it := res.resp.Results[i]
+		if it.Status != "Up" {
+			failed++
+		}
+		printHealthItemRow(it)
+	}
+	return failed
+}
+
+func printHealthItemRow(it podbridge.HealthProbeItem) {
+	lat := fmt.Sprintf("%dms", it.LatencyMS)
+	upt := formatUptime(it.Uptime)
+	if it.Status == "Down" {
+		upt = "-"
+	}
+	if it.Err != "" {
+		outf("%-15s %-10s %-10s %-15s %-12s %s (%s)\n", it.Name, it.Status, lat, it.Version, upt, it.URL, it.Err)
+		return
+	}
+	outf("%-15s %-10s %-10s %-15s %-12s %s\n", it.Name, it.Status, lat, it.Version, upt, it.URL)
 }
 
 func reportStatusTable(client *http.Client, targets []directory.HealthTarget) int {

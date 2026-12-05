@@ -24,10 +24,18 @@
 {{template "foot" .}}{{end}}
 
 {{define "status-panel"}}
+{{template "status-table" (dict "Rows" .Results "EmptyKey" (or .ResultsError "status.noTargets") "Failed" (ne .ResultsError ""))}}
+{{range .PodGroups}}
+<h3 class="subhead">{{t "status.remotePodHeading" .PodName .NodeID}}{{if .Hostname}} <span class="muted">({{.Hostname}})</span>{{end}}</h3>
+{{template "status-table" (dict "Rows" .Results "EmptyKey" "status.noTargets" "Failed" false)}}
+{{end}}
+{{end}}
+
+{{define "status-table"}}
 <table class="grid">
 <thead><tr><th>{{t "status.colService"}}</th><th>{{t "status.colStatus"}}</th><th>{{t "status.colLatency"}}</th><th>{{t "status.colUptime"}}</th><th>{{t "status.colVersion"}}</th><th>{{t "status.colDetail"}}</th></tr></thead>
 <tbody>
-{{range .Results}}<tr>
+{{range .Rows}}<tr>
 <td>{{.Name}}</td>
 <td>{{if eq .Status "Up"}}<span class="status status-ok">{{t "status.up"}}</span>{{else if eq .Status "Degraded"}}<span class="status status-warn">{{t "status.degraded"}}</span>{{else if eq .Status "Down"}}<span class="status status-off">{{t "status.down"}}</span>{{else}}<span class="status status-off">{{.Status}}</span>{{end}}</td>
 <td class="nowrap">{{t "status.latency" .LatencyMS}}</td>
@@ -35,7 +43,7 @@
 <td>{{.Version}}</td>
 <td><small>{{.Err}}</small></td>
 </tr>
-{{else}}<tr><td colspan="6" class="empty{{if .ResultsError}} failed{{end}}">{{if .ResultsError}}{{t .ResultsError}}{{else}}{{t "status.noTargets"}}{{end}}</td></tr>
+{{else}}<tr><td colspan="6" class="empty{{if .Failed}} failed{{end}}">{{t .EmptyKey}}</td></tr>
 {{end}}
 </tbody>
 </table>

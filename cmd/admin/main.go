@@ -620,7 +620,7 @@ func runServe(c *cmdContext) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go srv.RunTaskWorker(ctx, 5*time.Second) // drains the async admin task queue
-	startMigrationWorker(ctx, dir, cfg.NodeIDValue(), srv, logger)
+	startMigrationWorker(ctx, dir, cfg.NodeIDValue(), srv, bridge, logger)
 	if logReader != nil {
 		// Enforce the operator's log-retention window by pruning the store.
 		go runLogRetention(ctx, dir, logReader, cfg.LogRetentionDays)
@@ -672,7 +672,12 @@ func appendPodAndHealthComponents(
 
 // startMigrationWorker resets node-scoped stale running jobs after restart and launches
 // the background IMAP migration worker loop for nodeID.
-func startMigrationWorker(ctx context.Context, dir *directory.SQLDirectory, nodeID int, srv *admin.Server, logger *logging.Logger) {
+func startMigrationWorker(ctx context.Context, dir *directory.SQLDirectory, nodeID int, srv *admin.Server, bridge *podbridge.Client, logger *logging.Logger) {
+	if cleaned, cErr := dir.CleanExpiredMailboxMoveLocks(); cErr != nil {
+		logger.Warn(logging.Admin, "migration.clean_move_locks", logging.Fields{"node_id": nodeID, "err": cErr.Error()})
+	} else if cleaned > 0 {
+		logger.Info(logging.Admin, "migration.clean_move_locks", logging.Fields{"node_id": nodeID, "count": cleaned})
+	}
 	if resetN, rErr := dir.ResetStaleRunningMigrationsForHomeserver(nodeID); rErr != nil {
 		logger.Warn(logging.Admin, "migration.reset_stale", logging.Fields{"node_id": nodeID, "err": rErr.Error()})
 	} else if resetN > 0 {
@@ -680,6 +685,7 @@ func startMigrationWorker(ctx context.Context, dir *directory.SQLDirectory, node
 	}
 	migMgr := migrateops.NewManager(dir)
 	migMgr.SetNodeID(nodeID)
+	migMgr.SetPodMoveDeps(bridge, dir)
 	srv.SetMigrationWorker(migMgr)
 	go migMgr.Run(ctx)
 }

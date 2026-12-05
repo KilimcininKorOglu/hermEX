@@ -427,7 +427,8 @@
     "targetExists": "A daemon with this name is already monitored.",
     "targetAddFailed": "Could not add the daemon.",
     "targetDeleteFailed": "Could not remove the daemon.",
-    "targetGone": "That daemon is no longer monitored."
+    "targetGone": "That daemon is no longer monitored.",
+    "remotePodHeading": "{0} (Pod #{1})"
   },
   "account": {
     "zoneTitle": "Time zone",

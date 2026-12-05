@@ -595,6 +595,22 @@ def verify_mcp_ops_and_status(cfg: AdminMCPConfig, token: str, sid: str) -> None
     has_backup_schema = isinstance(backup_tool, dict) and "include_logs" in props and "output" in props
     record("MCP_backup_db_tool_registered", has_backup_schema, f"found={backup_tool is not None}")
 
+    move_tool = next((t for t in tools if isinstance(t, dict) and t.get("name") == "move_mailbox"), None)
+    mv_props = ((move_tool or {}).get("inputSchema") or {}).get("properties") or {}
+    has_move_schema = isinstance(move_tool, dict) and "email" in mv_props and "target_node" in mv_props and "keep_source" in mv_props
+    record("MCP_move_mailbox_tool_registered", has_move_schema, f"found={move_tool is not None}")
+
+    st_mv_bad, _, d_mv_bad = mcp_call(
+        cfg.opener,
+        cfg.admin_url,
+        token,
+        {"jsonrpc": "2.0", "id": 68, "method": "tools/call", "params": {"name": "move_mailbox", "arguments": {"email": cfg.admin_user, "target_node": 999}}},
+        sid,
+    )
+    res_mv_bad = (d_mv_bad or {}).get("result") or {}
+    mv_rejected = st_mv_bad == 200 and (bool(res_mv_bad.get("isError")) or bool((d_mv_bad or {}).get("error")))
+    record("MCP_move_mailbox_rejects_unknown_node", mv_rejected, f"status={st_mv_bad} isError={res_mv_bad.get('isError')}")
+
     ok_stat, stat_obj = mcp_tool_json(cfg, token, sid, 62, "status")
     stat_ok = ok_stat and isinstance(stat_obj, list) and len(stat_obj) >= 12 and all(
         isinstance(item, dict) and item.get("Status") == "Up" for item in stat_obj
@@ -638,6 +654,17 @@ def verify_mcp_cluster_servers(cfg: AdminMCPConfig, hdrs: dict[str, str], token:
     st_ui, _, body_ui = http_json(cfg.opener, cfg.admin_url, "/admin/ui/servers", headers=hdrs)
     text_ui = body_ui.decode("utf-8", errors="replace")
     record("Admin_UI_servers_200", st_ui == 200 and "primary" in text_ui, f"status={st_ui}")
+
+    st_api_stat, _, b_api_stat = http_json(cfg.opener, cfg.admin_url, "/admin/status", headers=hdrs)
+    st_ui_stat, _, _ = http_json(cfg.opener, cfg.admin_url, "/admin/ui/status", headers=hdrs)
+    st_pan_stat, _, b_pan_stat = http_json(cfg.opener, cfg.admin_url, "/admin/ui/status/panel", headers=hdrs)
+    ok_stat_json, stat_rows = parse_json(b_api_stat)
+    pan_html = b_pan_stat.decode("utf-8", errors="replace")
+    record(
+        "Admin_live_status_endpoints_200",
+        bool(st_api_stat == 200 and ok_stat_json and isinstance(stat_rows, list) and len(stat_rows) >= 12 and st_ui_stat == 200 and st_pan_stat == 200 and "<table" in pan_html),
+        f"api={st_api_stat} ui={st_ui_stat} panel={st_pan_stat}",
+    )
 
     node_id = 250
     try:
@@ -798,6 +825,8 @@ def verify_cluster_internal_guards(cfg: AdminMCPConfig, insecure: bool) -> None:
         "/_internal/cluster/quota-check",
         "/_internal/cluster/pod/photo",
         "/_internal/cluster/pod/admin/ops",
+        "/_internal/cluster/pod/admin/health",
+        "/_internal/cluster/pod/admin/mailbox-move-stage",
     ):
         st_unauth, _, _ = http_json(cfg.opener, cfg.mail_url, path, "POST", payload={})
         st_forged, _, _ = http_json(cfg.opener, cfg.mail_url, path, "POST", payload={}, headers=forged_hdrs)
@@ -807,15 +836,18 @@ def verify_cluster_internal_guards(cfg: AdminMCPConfig, insecure: bool) -> None:
             f"unauth={st_unauth} forged={st_forged}",
         )
 
-    st_adm_unauth, _, _ = http_json(cfg.opener, cfg.admin_url, "/_internal/cluster/pod/admin/store", "POST", payload={})
-    st_adm_forged, _, _ = http_json(
-        cfg.opener, cfg.admin_url, "/_internal/cluster/pod/admin/store", "POST", payload={}, headers=forged_hdrs
-    )
-    record(
-        "Cluster_admin_podbridge_guard_403",
-        st_adm_unauth == 403 and st_adm_forged == 403,
-        f"unauth={st_adm_unauth} forged={st_adm_forged}",
-    )
+    for adm_path in (
+        "/_internal/cluster/pod/admin/store",
+        "/_internal/cluster/pod/admin/health",
+        "/_internal/cluster/pod/admin/mailbox-move-stage",
+    ):
+        st_adm_unauth, _, _ = http_json(cfg.opener, cfg.admin_url, adm_path, "POST", payload={})
+        st_adm_forged, _, _ = http_json(cfg.opener, cfg.admin_url, adm_path, "POST", payload={}, headers=forged_hdrs)
+        record(
+            f"Cluster_admin_podbridge_guard_403_{adm_path.rsplit('/', 1)[-1]}",
+            st_adm_unauth == 403 and st_adm_forged == 403,
+            f"unauth={st_adm_unauth} forged={st_adm_forged}",
+        )
 
     st_brand, _, _ = http_json(cfg.opener, cfg.mail_url, "/api/v1/branding", headers=forged_hdrs)
     record("Cluster_gateway_strips_forged_hop_headers", st_brand == 200, f"status={st_brand}")

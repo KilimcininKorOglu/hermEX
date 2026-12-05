@@ -97,6 +97,25 @@
 </section>
 </div>
 
+{{if gt (len .Servers) 1}}
+<section class="card">
+{{template "card-head" (dict "Icon" "server" "Title" "migration.podMoveTitle" "Desc" "migration.podMoveDesc")}}
+<form class="form-grid cols-2" hx-post="/admin/ui/migration/pod-move" hx-target="#user-status" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<input type="hidden" name="email" value="{{.User.Username}}">
+<input type="hidden" name="return_to" value="user">
+<label>{{t "migration.targetNode"}}
+<select name="target_node" required>
+{{range .Servers}}{{if and .Enabled (ne .ID $.User.Homeserver)}}<option value="{{.ID}}">{{.Name}} (#{{.ID}})</option>{{end}}{{end}}
+</select></label>
+<div class="checks">
+<label class="check"><input type="checkbox" name="keep_source" value="1"> {{t "migration.podMoveKeepSource"}}</label>
+</div>
+<button type="submit">{{t "migration.startPodMove"}}</button>
+</form>
+</section>
+{{end}}
+
 <section class="card">
 {{template "card-head" (dict "Icon" "eye-off" "Title" "userDetail.hideTitle" "Desc" "userDetail.hideDesc")}}
 {{with index .ReadFailed "properties"}}<p class="error">{{t .}}</p>{{else}}
@@ -416,7 +435,7 @@
 {{template "foot" .}}{{end}}
 
 {{define "user-status"}}<div id="user-status">
-{{if .Error}}<p class="error">{{t .Error}}</p>{{else if .Saved}}<p class="ok">{{t "userDetail.saved"}}</p>{{end}}
+{{if .Error}}<p class="error">{{t .Error}}</p>{{else if .SavedKey}}<p class="ok">{{t .SavedKey}}</p>{{else if .Saved}}<p class="ok">{{t "userDetail.saved"}}</p>{{end}}
 </div>{{end}}
 
 {{define "folder-perms"}}

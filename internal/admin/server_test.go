@@ -2751,6 +2751,19 @@ func (f *fakeDir) ResumeMigrationJob(id int64, newPass string) (bool, error) {
 	return false, nil
 }
 
+func (f *fakeDir) HasActivePodMove(email string) (bool, error) {
+	for i := range f.migrationJobs {
+		j := f.migrationJobs[i]
+		if j.Kind != directory.MigrationKindPodMove || !strings.EqualFold(j.TargetEmail, email) {
+			continue
+		}
+		if j.Status == directory.MigrationStatusPending || j.Status == directory.MigrationStatusRunning {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (f *fakeDir) ListDomainCannedResponses(domainID int64) ([]directory.CannedResponse, error) {
 	if err := f.readErrs["ListDomainCannedResponses"]; err != nil {
 		return nil, err

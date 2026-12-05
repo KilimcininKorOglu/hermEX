@@ -37,6 +37,23 @@ type imapMigrationReq struct {
 	Exclude      []string `json:"exclude"`
 }
 
+type podMoveReq struct {
+	Email      string `json:"email"`
+	TargetNode int    `json:"target_node"`
+	KeepSource bool   `json:"keep_source"`
+}
+
+type podMovePlan struct {
+	User   directory.UserDetail
+	Target directory.Server
+}
+
+type podMoveProblem struct {
+	Status int
+	Msg    string
+	Key    string
+}
+
 func (s *Server) applyMigrationUploadLimit(w http.ResponseWriter, r *http.Request) {
 	if r.Body != nil && r.Body != http.NoBody {
 		capBytes := s.effectiveMigrationSettings().MaxUploadBytes
@@ -194,6 +211,103 @@ func (s *Server) handleStartIMAPMigration(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeJSONStatus(w, http.StatusCreated, created)
+}
+
+func (s *Server) validatePodMove(email string, targetNode int) (podMovePlan, *podMoveProblem, error) {
+	target := strings.TrimSpace(strings.ToLower(email))
+	if target == "" {
+		return podMovePlan{}, &podMoveProblem{Status: http.StatusBadRequest, Msg: "email is required", Key: "migration.userNotFound"}, nil
+	}
+	u, found, err := s.dir.GetUser(target)
+	if err != nil {
+		return podMovePlan{}, nil, err
+	}
+	if !found {
+		return podMovePlan{}, &podMoveProblem{Status: http.StatusNotFound, Msg: "no such user", Key: "migration.userNotFound"}, nil
+	}
+	return s.validatePodMoveNode(u, targetNode)
+}
+
+func (s *Server) validatePodMoveNode(u directory.UserDetail, targetNode int) (podMovePlan, *podMoveProblem, error) {
+	if targetNode < 0 {
+		return podMovePlan{}, &podMoveProblem{Status: http.StatusBadRequest, Msg: "invalid target_node", Key: "migration.podMoveInvalidTarget"}, nil
+	}
+	if u.Homeserver == targetNode {
+		return podMovePlan{}, &podMoveProblem{Status: http.StatusBadRequest, Msg: "mailbox is already on target node", Key: "migration.podMoveSameNode"}, nil
+	}
+	dst, found, err := s.dir.GetServer(targetNode)
+	if err != nil {
+		return podMovePlan{}, nil, err
+	}
+	if !found || !dst.Enabled {
+		return podMovePlan{}, &podMoveProblem{Status: http.StatusBadRequest, Msg: "target node does not exist or is disabled", Key: "migration.podMoveInvalidTarget"}, nil
+	}
+	active, aErr := s.dir.HasActivePodMove(u.Username)
+	if aErr != nil {
+		return podMovePlan{}, nil, aErr
+	}
+	if active {
+		return podMovePlan{}, &podMoveProblem{Status: http.StatusConflict, Msg: "an active pod move already exists for this mailbox", Key: "migration.podMoveConflict"}, nil
+	}
+	return podMovePlan{User: u, Target: dst}, nil, nil
+}
+
+func (s *Server) queuePodMoveJob(plan podMovePlan, keepSource bool, createdBy string) (directory.MigrationJob, int64, error) {
+	opts, err := json.Marshal(migrateops.PodMoveOptions{
+		SourceNode: plan.User.Homeserver,
+		TargetNode: plan.Target.ID,
+		KeepSource: keepSource,
+	})
+	if err != nil {
+		return directory.MigrationJob{}, 0, err
+	}
+	job := directory.MigrationJob{
+		Kind:        directory.MigrationKindPodMove,
+		DomainID:    plan.User.DomainID,
+		TargetEmail: plan.User.Username,
+		SourceHost:  fmt.Sprintf("node-%d -> node-%d (%s)", plan.User.Homeserver, plan.Target.ID, plan.Target.Name),
+		OptionsJSON: string(opts),
+		CreatedBy:   createdBy,
+	}
+	id, err := s.dir.CreateMigrationJob(job)
+	if err != nil {
+		return directory.MigrationJob{}, 0, err
+	}
+	if s.migrationMgr != nil {
+		s.migrationMgr.Wake()
+	}
+	if created, found, gErr := s.dir.GetMigrationJob(id); gErr == nil && found {
+		return created, id, nil
+	}
+	job.ID = id
+	return job, id, nil
+}
+
+func (s *Server) handleStartPodMove(w http.ResponseWriter, r *http.Request) {
+	var in podMoveReq
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+	plan, prob, err := s.validatePodMove(in.Email, in.TargetNode)
+	if err != nil {
+		s.fail(w, "could not validate pod move", err, http.StatusInternalServerError)
+		return
+	}
+	if prob != nil {
+		http.Error(w, prob.Msg, prob.Status)
+		return
+	}
+	created, id, err := s.queuePodMoveJob(plan, in.KeepSource, claimsOf(r).Login)
+	if err != nil {
+		s.fail(w, "could not queue pod move", err, http.StatusInternalServerError)
+		return
+	}
+	if created.ID == 0 {
+		writeJSONStatus(w, http.StatusAccepted, map[string]any{"id": id})
+		return
+	}
+	writeJSONStatus(w, http.StatusAccepted, created)
 }
 
 func (s *Server) loadScopedJob(w http.ResponseWriter, r *http.Request, write bool) (directory.MigrationJob, bool) {

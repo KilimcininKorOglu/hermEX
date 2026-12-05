@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"hermex/internal/admin"
 	"hermex/internal/atomicfile"
@@ -106,6 +107,13 @@ var migrationCommands = []command{
 		note:    "get or set global migration upload and worker settings",
 		minArgs: 1, maxArgs: 4,
 		run: runSetMigrationSettings,
+	},
+	{
+		name:    "move-mailbox",
+		args:    "<email> <target-node-id> [--keep-source] [--wait] [--direct]",
+		note:    "move a populated mailbox live to another enabled cluster pod",
+		minArgs: 3, maxArgs: 6,
+		run: runMoveMailbox,
 	},
 }
 
@@ -335,6 +343,145 @@ func runResumeMigration(c *cmdContext) {
 		log.Fatalf("hermex-admin: resume-migration: job %d not found", id)
 	}
 	outf("job=%d resumed status=pending\n", id)
+}
+
+type moveMailboxFlags struct {
+	keepSource bool
+	wait       bool
+	direct     bool
+}
+
+func parseMoveMailboxFlags(args []string) moveMailboxFlags {
+	var out moveMailboxFlags
+	for i := range args {
+		switch args[i] {
+		case "--keep-source":
+			out.keepSource = true
+		case "--wait":
+			out.wait = true
+		case "--direct":
+			out.direct = true
+		default:
+			log.Fatalf("hermex-admin: move-mailbox: unknown option %q", args[i])
+		}
+	}
+	return out
+}
+
+func validateCLIMoveTarget(dir *directory.SQLDirectory, email string, targetNode int) (directory.UserDetail, directory.Server) {
+	u, found, err := dir.GetUser(strings.TrimSpace(strings.ToLower(email)))
+	if err != nil || !found {
+		log.Fatalf("hermex-admin: move-mailbox: user %q not found (%v)", email, err)
+	}
+	if u.Homeserver == targetNode {
+		log.Fatalf("hermex-admin: move-mailbox: %s is already on node %d", u.Username, targetNode)
+	}
+	dst, srvFound, sErr := dir.GetServer(targetNode)
+	if sErr != nil || !srvFound || !dst.Enabled {
+		log.Fatalf("hermex-admin: move-mailbox: target node %d does not exist or is disabled", targetNode)
+	}
+	active, aErr := dir.HasActivePodMove(u.Username)
+	if aErr != nil {
+		log.Fatalf("hermex-admin: move-mailbox: %v", aErr)
+	}
+	if active {
+		log.Fatalf("hermex-admin: move-mailbox: an active pod move already exists for %s", u.Username)
+	}
+	return u, dst
+}
+
+func runMoveMailbox(c *cmdContext) {
+	email := strings.TrimSpace(c.args[1])
+	targetNode, err := strconv.Atoi(c.args[2])
+	if err != nil || targetNode < 0 {
+		log.Fatalf("hermex-admin: move-mailbox: invalid target node %q", c.args[2])
+	}
+	flags := parseMoveMailboxFlags(c.args[3:])
+	u, dst := validateCLIMoveTarget(c.dir, email, targetNode)
+	opts, jErr := json.Marshal(migrateops.PodMoveOptions{
+		SourceNode: u.Homeserver,
+		TargetNode: dst.ID,
+		KeepSource: flags.keepSource,
+	})
+	if jErr != nil {
+		log.Fatalf("hermex-admin: move-mailbox: %v", jErr)
+	}
+	job := directory.MigrationJob{
+		Kind:        directory.MigrationKindPodMove,
+		DomainID:    u.DomainID,
+		TargetEmail: u.Username,
+		SourceHost:  fmt.Sprintf("node-%d -> node-%d (%s)", u.Homeserver, dst.ID, dst.Name),
+		OptionsJSON: string(opts),
+		CreatedBy:   "cli",
+	}
+	id, cErr := c.dir.CreateMigrationJob(job)
+	if cErr != nil {
+		log.Fatalf("hermex-admin: move-mailbox: create job: %v", cErr)
+	}
+	job.ID = id
+	finishCLIMoveMailbox(c, job, dst.ID, flags)
+}
+
+func finishCLIMoveMailbox(c *cmdContext, job directory.MigrationJob, dstID int, flags moveMailboxFlags) {
+	if flags.direct {
+		runCLIDirectPodMove(c, job, dstID)
+		return
+	}
+	if flags.wait {
+		waitCLIMigrationJob(c.dir, job.ID, job.TargetEmail, dstID)
+		return
+	}
+	outf("job=%d status=pending email=%s target=node %d\n", job.ID, job.TargetEmail, dstID)
+}
+
+func runCLIDirectPodMove(c *cmdContext, job directory.MigrationJob, dstID int) {
+	deps := migrateops.PodMoveDeps{
+		Users:     c.dir,
+		MoveStore: c.dir,
+		Bridge:    c.bridge,
+	}
+	prog, err := migrateops.RunPodMove(context.Background(), deps, job, nil)
+	if err != nil {
+		if fErr := c.dir.FinishMigrationJob(job.ID, directory.MigrationStatusFailed, prog, err.Error()); fErr != nil {
+			log.Printf("hermex-admin: move-mailbox: mark job %d failed: %v", job.ID, fErr)
+		}
+		log.Fatalf("hermex-admin: move-mailbox: %v", err)
+	}
+	if fErr := c.dir.FinishMigrationJob(job.ID, directory.MigrationStatusDone, prog, ""); fErr != nil {
+		log.Fatalf("hermex-admin: move-mailbox: mark job %d done: %v", job.ID, fErr)
+	}
+	outf("job=%d status=done email=%s target=node %d copied=%d\n", job.ID, job.TargetEmail, dstID, prog.CopiedItems)
+}
+
+func waitCLIMigrationJob(dir *directory.SQLDirectory, jobID int64, email string, dstID int) {
+	deadline := time.Now().Add(30 * time.Minute)
+	for time.Now().Before(deadline) {
+		job, found, err := dir.GetMigrationJob(jobID)
+		if err != nil || !found {
+			log.Fatalf("hermex-admin: move-mailbox: job %d unavailable (%v)", jobID, err)
+		}
+		if terminal, failed := checkMoveJobState(job, dstID); terminal {
+			if failed {
+				os.Exit(1)
+			}
+			return
+		}
+		time.Sleep(time.Second)
+	}
+	log.Fatalf("hermex-admin: move-mailbox: timed out waiting for job %d (%s)", jobID, email)
+}
+
+func checkMoveJobState(job directory.MigrationJob, dstID int) (bool, bool) {
+	switch job.Status {
+	case directory.MigrationStatusDone:
+		outf("job=%d status=done email=%s target=node %d copied=%d\n", job.ID, job.TargetEmail, dstID, job.Progress.CopiedItems)
+		return true, false
+	case directory.MigrationStatusFailed, directory.MigrationStatusCancelled:
+		outf("job=%d status=%s email=%s target=node %d error=%s\n", job.ID, job.Status, job.TargetEmail, dstID, job.ErrorSummary)
+		return true, true
+	default:
+		return false, false
+	}
 }
 
 func openCLIUserStore(c *cmdContext, email string) *objectstore.Store {

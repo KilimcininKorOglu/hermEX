@@ -37,6 +37,12 @@ type mcpResumeMigrationIn struct {
 	Password string `json:"password,omitempty"`
 }
 
+type mcpMoveMailboxIn struct {
+	Email      string `json:"email"`
+	TargetNode int    `json:"target_node"`
+	KeepSource bool   `json:"keep_source,omitempty"`
+}
+
 type mcpExportMBOXIn struct {
 	Email  string `json:"email"`
 	Folder string `json:"folder,omitempty"`
@@ -111,6 +117,14 @@ func (s *Server) registerIMAPMigrationMCPTools(srv *mcp.Server, sess mcpSession)
 				body["password"] = in.Password
 			}
 			return http.MethodPost, fmt.Sprintf("/admin/migrations/%d/resume", in.ID), body, nil
+		})
+	apiCallTool(s, srv, sess, tierSystemWrite, true, "move_mailbox",
+		"Queue a live populated mailbox move from its current pod to another enabled pod",
+		func(in mcpMoveMailboxIn) (string, string, any, error) {
+			if strings.TrimSpace(in.Email) == "" || in.TargetNode < 0 {
+				return "", "", nil, fmt.Errorf("email and non-negative target_node are required")
+			}
+			return http.MethodPost, "/admin/migrations/pod-move", in, nil
 		})
 }
 

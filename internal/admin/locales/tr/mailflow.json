@@ -548,6 +548,15 @@
     "importFailed": "Arşiv içe aktarma başarısız: {0}",
     "importDone": "Arşiv içe aktarma tamamlandı.",
     "bulkFailed": "CSV toplu içe aktarma başarısız: {0}",
-    "bulkDone": "Toplu işlem tamamlandı: {0} oluşturuldu, {1} başarısız."
+    "bulkDone": "Toplu işlem tamamlandı: {0} oluşturuldu, {1} başarısız.",
+    "podMoveTitle": "Podlar arası canlı posta kutusu taşıma",
+    "podMoveDesc": "Dolu bir posta kutusunu kısa yazma kilidi ve atomik depolama değişimiyle başka bir pod sunucusuna kopyalar. Kesinti anında aktif webmail oturumları sonlandırılır.",
+    "targetNode": "Hedef pod",
+    "podMoveKeepSource": "Doğrulamadan sonra kaynak pod üzerindeki posta kutusu dosyalarını koru",
+    "startPodMove": "Canlı posta kutusu taşımayı başlat",
+    "podMoveStarted": "Podlar arası canlı posta kutusu taşıma görevi kuyruğa alındı.",
+    "podMoveSameNode": "Posta kutusu zaten seçilen pod üzerinde.",
+    "podMoveInvalidTarget": "Hedef pod bulunamadı veya devre dışı.",
+    "podMoveConflict": "Bu posta kutusu için zaten bekleyen veya çalışan bir pod taşıma görevi var."
   }
 }

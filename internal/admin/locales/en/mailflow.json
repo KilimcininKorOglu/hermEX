@@ -548,6 +548,15 @@
     "importFailed": "Archive import failed: {0}",
     "importDone": "Archive import completed.",
     "bulkFailed": "CSV bulk import failed: {0}",
-    "bulkDone": "Bulk operation finished: {0} created, {1} failed."
+    "bulkDone": "Bulk operation finished: {0} created, {1} failed.",
+    "podMoveTitle": "Live pod-to-pod mailbox move",
+    "podMoveDesc": "Copies a populated mailbox to another cluster pod with a brief cutover write lock and atomic storage switch. Active webmail sessions reset at cutover.",
+    "targetNode": "Target pod",
+    "podMoveKeepSource": "Keep source mailbox files on origin pod after verification",
+    "startPodMove": "Start live mailbox move",
+    "podMoveStarted": "Live pod-to-pod mailbox move queued.",
+    "podMoveSameNode": "Mailbox is already assigned to that pod.",
+    "podMoveInvalidTarget": "Target pod does not exist or is disabled.",
+    "podMoveConflict": "An active pod move job is already queued or running for this mailbox."
   }
 }

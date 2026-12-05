@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"hermex/internal/activesync"
@@ -132,8 +133,30 @@ func buildPodHandler(dir *directory.SQLDirectory, cfg *config.Config, router *cl
 		Devices:           podDeviceAdapter{},
 		FreeBusy:          adminPodFreeBusy,
 		ModerationDeliver: adminPodModerationDeliver(dir),
+		HealthProbe:       adminPodHealthProbe(dir, cfg),
 		ExtraRoots:        cfg.DataPartitions,
 	})
+}
+
+func adminPodHealthProbe(dir *directory.SQLDirectory, cfg *config.Config) podbridge.HealthProbeFunc {
+	return func(ctx context.Context) ([]podbridge.HealthProbeItem, error) {
+		targets, err := resolveStatusTargets(dir, cfg)
+		if err != nil {
+			return nil, err
+		}
+		client := &http.Client{Timeout: 3 * time.Second}
+		out := make([]podbridge.HealthProbeItem, len(targets))
+		var wg sync.WaitGroup
+		for i := range targets {
+			wg.Add(1)
+			go func(idx int, t directory.HealthTarget) {
+				defer wg.Done()
+				out[idx] = probeTargetDetailed(ctx, client, t)
+			}(i, targets[i])
+		}
+		wg.Wait()
+		return out, nil
+	}
 }
 
 func optionalInternalPodComponent(

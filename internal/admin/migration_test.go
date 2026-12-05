@@ -352,3 +352,35 @@ func TestAdminMigrationUIScopedAndCSRF(t *testing.T) {
 	}), http.StatusOK, "save migration limits")
 	wantContains(t, saveResp, `value="256"`, "updated max upload reflected")
 }
+
+func TestPodMoveRESTAndUIValidationAndQueueing(t *testing.T) {
+	d, fp := setupMigrationFakeDir(t)
+	d.servers = []directory.Server{
+		{ID: 0, Name: "pod-0", Hostname: "pod0.local", Enabled: true, IsDefault: true},
+		{ID: 1, Name: "pod-1", Hostname: "pod1.local", InternalHTTPURL: "https://pod1.local:443", Enabled: true},
+	}
+	d.roles = []directory.AdminRole{{Role: directory.AdminDomain, ScopeID: 1}}
+	ts, _ := migrationServerWithWorker(t, d, fp)
+	domSess, domCSRF := loginCookies(t, ts)
+
+	// Domain admin cannot trigger pod moves (system-wide infrastructure op).
+	wantStatus(t, authedReq(t, ts, http.MethodPost, "/admin/migrations/pod-move", domSess, domCSRF, `{"email":"alice@acme.test","target_node":1}`), http.StatusForbidden, "domain admin REST pod-move")
+	wantStatus(t, htmxPOST(t, ts, "/admin/ui/migration/pod-move", domSess, domCSRF, url.Values{"email": {"alice@acme.test"}, "target_node": {"1"}}), http.StatusForbidden, "domain admin UI pod-move")
+
+	d.roles = []directory.AdminRole{{Role: directory.AdminSystem}}
+	sysSess, sysCSRF := loginCookies(t, ts)
+
+	// Same homeserver node rejected with 400.
+	wantStatus(t, authedReq(t, ts, http.MethodPost, "/admin/migrations/pod-move", sysSess, sysCSRF, `{"email":"alice@acme.test","target_node":0}`), http.StatusBadRequest, "same node pod-move")
+	// Missing/disabled target node rejected with 400.
+	wantStatus(t, authedReq(t, ts, http.MethodPost, "/admin/migrations/pod-move", sysSess, sysCSRF, `{"email":"alice@acme.test","target_node":9}`), http.StatusBadRequest, "unknown node pod-move")
+
+	// Valid move queued -> 202 Accepted, second overlapping move -> 409 Conflict.
+	wantStatus(t, authedReq(t, ts, http.MethodPost, "/admin/migrations/pod-move", sysSess, sysCSRF, `{"email":"alice@acme.test","target_node":1,"keep_source":true}`), http.StatusAccepted, "valid REST pod-move")
+	wantStatus(t, authedReq(t, ts, http.MethodPost, "/admin/migrations/pod-move", sysSess, sysCSRF, `{"email":"alice@acme.test","target_node":1}`), http.StatusConflict, "duplicate active pod-move")
+
+	migPage := wantBody(t, authedGET(t, ts, "/admin/ui/migration", sysSess), http.StatusOK, "migration UI includes pod-move card")
+	wantContains(t, migPage, "/admin/ui/migration/pod-move", "pod move form action present")
+	usrPage := wantBody(t, authedGET(t, ts, "/admin/ui/users/alice@acme.test", sysSess), http.StatusOK, "user detail includes pod-move card")
+	wantContains(t, usrPage, "/admin/ui/migration/pod-move", "user detail pod move form present")
+}

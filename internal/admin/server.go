@@ -177,6 +177,7 @@ type Directory interface {
 	ListMigrationJobs(domainIDs []int64, all bool, limit int) ([]directory.MigrationJob, error)
 	CancelMigrationJob(id int64) (wasRunning bool, found bool, err error)
 	ResumeMigrationJob(id int64, newPass string) (bool, error)
+	HasActivePodMove(email string) (bool, error)
 	GetLogRetentionDays() (int, bool, error)
 	SetLogRetentionDays(int) error
 	GetLogSpillLimitMB() (int, error)
@@ -663,6 +664,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PUT /admin/migration-settings", s.protect(s.requireSystem(s.handleSetMigrationSettings)))
 	mux.Handle("GET /admin/migrations", s.protect(http.HandlerFunc(s.handleListMigrations)))
 	mux.Handle("POST /admin/migrations/imap", s.protect(http.HandlerFunc(s.handleStartIMAPMigration)))
+	mux.Handle("POST /admin/migrations/pod-move", s.protect(s.requireSystem(s.handleStartPodMove)))
 	mux.Handle("GET /admin/migrations/{id}", s.protect(http.HandlerFunc(s.handleGetMigration)))
 	mux.Handle("POST /admin/migrations/{id}/cancel", s.protect(http.HandlerFunc(s.handleCancelMigration)))
 	mux.Handle("POST /admin/migrations/{id}/resume", s.protect(http.HandlerFunc(s.handleResumeMigration)))
@@ -675,6 +677,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /admin/ui/migration", s.handleUIMigration)
 	mux.HandleFunc("GET /admin/ui/migration/panel", s.handleUIMigrationPanel)
 	mux.HandleFunc("POST /admin/ui/migration/imap", s.handleUIStartIMAPMigration)
+	mux.HandleFunc("POST /admin/ui/migration/pod-move", s.handleUIStartPodMove)
 	mux.HandleFunc("POST /admin/ui/migration/{id}/cancel", s.handleUICancelMigration)
 	mux.HandleFunc("POST /admin/ui/migration/{id}/resume", s.handleUIResumeMigration)
 	mux.HandleFunc("GET /admin/ui/migration/export", s.handleUIMigrationExport)

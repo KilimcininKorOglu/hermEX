@@ -30,8 +30,11 @@ func TestCMDAdminClusterMaintenanceFanOutBackupAndMCPHooks(t *testing.T) {
 	pod1Cfg := *env.cfg
 	pod1Data := t.TempDir()
 	pod1Cfg.DataDir = pod1Data
+	seedPod1Cfg := pod1Cfg
+	pod1Cfg.DataPartitions = []string{env.cfg.DataDir}
 	node1 := 1
 	pod1Cfg.NodeID = &node1
+	seedPod1Cfg.NodeID = &node1
 
 	secret := "cmd-admin-cluster-secret-01234567"
 	env.cfg.InternalPodSecret = secret
@@ -43,7 +46,7 @@ func TestCMDAdminClusterMaintenanceFanOutBackupAndMCPHooks(t *testing.T) {
 	ts1 := httptest.NewServer(pod1Handler)
 	t.Cleanup(ts1.Close)
 
-	seedCLIClusterTopology(t, env, &pod1Cfg, ts1.URL)
+	seedCLIClusterTopology(t, env, &seedPod1Cfg, ts1.URL)
 	assertPod1HandlerRejectsUnsigned(t, ts1.URL)
 
 	ctx := &cmdContext{dir: env.dir, cfg: env.cfg, db: env.db}
@@ -55,6 +58,7 @@ func TestCMDAdminClusterMaintenanceFanOutBackupAndMCPHooks(t *testing.T) {
 	assertClusterRemoteStoreAndQuarantine(t, ctx)
 	assertClusterMaintFanOutAndBackup(t, ctx, hooks)
 	assertClusterBayesRetrainCLI(t, env, ctx)
+	assertClusterHealthAndDirectMoveCLI(t, env, ctx)
 }
 
 func seedCLIClusterTopology(t *testing.T, env *cliTestEnv, pod1Cfg *config.Config, ts1URL string) {
@@ -275,4 +279,24 @@ func captureStdoutWithContext(t *testing.T, ctx *cmdContext, fn func(*cmdContext
 		t.Fatalf("output error for %v: %v", args, err)
 	}
 	return buf.String()
+}
+
+func assertClusterHealthAndDirectMoveCLI(t *testing.T, env *cliTestEnv, ctx *cmdContext) {
+	t.Helper()
+	hr, err := ctx.bridge.AdminHealth(context.Background(), 1)
+	if err != nil || hr.NodeID != 1 {
+		t.Fatalf("AdminHealth(1) = (%+v, %v)", hr, err)
+	}
+	uAlice := mustGetCLIUser(t, env.dir, "alice@clilocal.test")
+	if deleted, dErr := env.dir.DeleteServer(1); dErr == nil || deleted {
+		t.Fatalf("DeleteServer(1) = (%t, %v), want error while in use", deleted, dErr)
+	}
+	out := captureStdoutWithContext(t, ctx, runMoveMailbox, "move-mailbox", "alice@clilocal.test", "1", "--keep-source", "--direct")
+	if !strings.Contains(out, "alice@clilocal.test") || !strings.Contains(out, "node 1") {
+		t.Fatalf("move-mailbox output = %q", out)
+	}
+	uMoved := mustGetCLIUser(t, env.dir, uAlice.Username)
+	if uMoved.Homeserver != 1 {
+		t.Fatalf("alice homeserver = %d, want 1", uMoved.Homeserver)
+	}
 }

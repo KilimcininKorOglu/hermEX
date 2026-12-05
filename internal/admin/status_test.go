@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net"
@@ -10,7 +11,9 @@ import (
 	"strings"
 	"testing"
 
+	"hermex/internal/cluster"
 	"hermex/internal/directory"
+	"hermex/internal/podbridge"
 )
 
 // statusServer builds an admin server over a directory holding the given health
@@ -220,5 +223,57 @@ func TestUptimeText(t *testing.T) {
 		m := healthResult{Uptime: c.secs}.UptimeText()
 		wantEq(t, translate("en", m), c.en, "English uptime")
 		wantEq(t, translate("tr", m), c.tr, "Turkish uptime")
+	}
+}
+
+type statusClusterStore struct {
+	*fakeDir
+}
+
+func (s statusClusterStore) ResolveRoute(addr string) (string, int, bool) {
+	if u, ok := s.knownUsers[strings.ToLower(addr)]; ok {
+		return u.Maildir, u.Homeserver, true
+	}
+	return "", 0, false
+}
+
+func TestClusterLiveStatusProbesRemotePodsAndHandlesDownPod(t *testing.T) {
+	healthy := daemonAnswering(t, http.StatusOK, `{"service":"imap","version":"v1","uptime_seconds":10,"ok":true}`)
+	d := systemDir()
+	d.healthTargets = []directory.HealthTarget{{ID: 1, Name: "imap", URL: healthy.URL + "/healthz"}}
+
+	secret := []byte("status-cluster-secret")
+	h1 := podbridge.NewHandler(podbridge.HandlerConfig{
+		Accounts: d, Secret: secret, NodeID: 1,
+		HealthProbe: func(context.Context) ([]podbridge.HealthProbeItem, error) {
+			return []podbridge.HealthProbeItem{{Name: "remote-imap", URL: "http://127.0.0.1:8702/healthz", Status: "Up", LatencyMS: 2, Version: "v2", Uptime: 55}}, nil
+		},
+	})
+	tsPod1 := httptest.NewServer(h1)
+	t.Cleanup(tsPod1.Close)
+
+	d.servers = []directory.Server{
+		{ID: 0, Name: "pod-0", Hostname: "pod0.local", Enabled: true, IsDefault: true},
+		{ID: 1, Name: "pod-1", Hostname: "pod1.local", InternalHTTPURL: tsPod1.URL, Enabled: true},
+		{ID: 2, Name: "pod-2", Hostname: "pod2.local", InternalHTTPURL: "http://" + refusingAddr(t), Enabled: true},
+	}
+	cs := statusClusterStore{fakeDir: d}
+	router := cluster.NewRouter(0, false, d, cs, nil)
+	srv := NewServer(d, fakePaths{root: t.TempDir()}, []byte("test-secret"))
+	srv.SetBridge(podbridge.NewClient(router, secret, nil))
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+
+	sess, _ := loginCookies(t, ts)
+	panel := wantBody(t, authedGET(t, ts, "/admin/ui/status/panel", sess), http.StatusOK, "cluster status panel")
+	for _, want := range []string{"imap", "pod-1", "remote-imap", "pod-2", "Down"} {
+		wantContains(t, panel, want, "cluster status panel renders remote pods")
+	}
+	resp := authedGET(t, ts, "/admin/status", sess)
+	var got []healthResult
+	mustNoErr(t, json.NewDecoder(resp.Body).Decode(&got), "decode cluster /admin/status")
+	closeBody(t, resp.Body)
+	if len(got) < 3 {
+		t.Fatalf("len(/admin/status) = %d, want >= 3 (local + pod1 + pod2)", len(got))
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"hermex/internal/directory"
+	"hermex/internal/podbridge"
 )
 
 // healthResult is one daemon's probe outcome rendered on the Live status page.
@@ -23,6 +24,23 @@ type healthResult struct {
 	Version   string
 	Uptime    int64
 	Err       string
+	NodeID    int    `json:"node_id,omitempty"`
+	PodName   string `json:"pod_name,omitempty"`
+}
+
+// podHealthGroup groups one remote pod's daemon probe results for the UI panel.
+type podHealthGroup struct {
+	NodeID    int
+	PodName   string
+	Hostname  string
+	Reachable bool
+	Results   []healthResult
+}
+
+type clusterHealthReport struct {
+	Local  []healthResult
+	Groups []podHealthGroup
+	Flat   []healthResult
 }
 
 // UptimeText renders Uptime in its two largest units.
@@ -125,8 +143,116 @@ func failedChecks(checks map[string]string) string {
 // statusData is the Live status table's model: the probe results, or the
 // message that replaces them when the targets could not be read.
 func (s *Server) statusData(r *http.Request) map[string]any {
-	results, err := s.probeHealth(r.Context())
-	return map[string]any{"Results": results, "ResultsError": s.listFailure("what.healthTargets", err)}
+	rep, err := s.probeClusterHealth(r.Context())
+	return map[string]any{
+		"Results":      rep.Local,
+		"PodGroups":    rep.Groups,
+		"ResultsError": s.listFailure("what.healthTargets", err),
+	}
+}
+
+// probeClusterHealth probes local health targets and, when configured as part
+// of a multi-node cluster, queries enabled remote pods via podbridge.
+func (s *Server) probeClusterHealth(ctx context.Context) (clusterHealthReport, error) {
+	local, err := s.probeHealth(ctx)
+	if err != nil {
+		return clusterHealthReport{}, err
+	}
+	rep := clusterHealthReport{Local: local, Flat: local}
+	if s.bridge == nil {
+		return rep, nil
+	}
+	servers, serr := s.dir.ListServers()
+	if serr != nil {
+		return rep, nil
+	}
+	remotes := filterRemoteEnabledServers(servers, s.nodeID)
+	if len(remotes) == 0 {
+		return rep, nil
+	}
+	rep.Groups = s.probeRemotePods(ctx, remotes)
+	rep.Flat = flattenClusterResults(local, rep.Groups)
+	return rep, nil
+}
+
+func filterRemoteEnabledServers(servers []directory.Server, localNodeID int) []directory.Server {
+	var out []directory.Server
+	for i := range servers {
+		srv := servers[i]
+		if srv.Enabled && srv.ID != localNodeID {
+			out = append(out, srv)
+		}
+	}
+	return out
+}
+
+func (s *Server) probeRemotePods(ctx context.Context, remotes []directory.Server) []podHealthGroup {
+	groups := make([]podHealthGroup, len(remotes))
+	var wg sync.WaitGroup
+	for i := range remotes {
+		wg.Add(1)
+		go func(idx int, pod directory.Server) {
+			defer wg.Done()
+			groups[idx] = probeOneRemotePod(ctx, s.bridge, pod)
+		}(i, remotes[i])
+	}
+	wg.Wait()
+	return groups
+}
+
+func probeOneRemotePod(ctx context.Context, bridge *podbridge.Client, pod directory.Server) podHealthGroup {
+	g := podHealthGroup{NodeID: pod.ID, PodName: pod.Name, Hostname: pod.Hostname}
+	pctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	resp, err := bridge.AdminHealth(pctx, pod.ID)
+	if err != nil {
+		g.Results = []healthResult{{
+			Name:    pod.Name,
+			URL:     pod.InternalHTTPURL,
+			Status:  "Down",
+			Err:     err.Error(),
+			NodeID:  pod.ID,
+			PodName: pod.Name,
+		}}
+		return g
+	}
+	g.Reachable = true
+	g.Results = mapPodHealthItems(pod, resp.Results)
+	return g
+}
+
+func mapPodHealthItems(pod directory.Server, items []podbridge.HealthProbeItem) []healthResult {
+	out := make([]healthResult, 0, len(items))
+	for i := range items {
+		it := items[i]
+		out = append(out, healthResult{
+			Name:      it.Name,
+			URL:       it.URL,
+			Status:    it.Status,
+			LatencyMS: it.LatencyMS,
+			Version:   it.Version,
+			Uptime:    it.Uptime,
+			Err:       it.Err,
+			NodeID:    pod.ID,
+			PodName:   pod.Name,
+		})
+	}
+	return out
+}
+
+func flattenClusterResults(local []healthResult, groups []podHealthGroup) []healthResult {
+	flat := append([]healthResult(nil), local...)
+	for i := range groups {
+		g := groups[i]
+		for j := range g.Results {
+			r := g.Results[j]
+			if r.Name != g.PodName {
+				r.Name = g.PodName + "/" + r.Name
+			}
+			flat = append(flat, r)
+		}
+	}
+	return flat
 }
 
 // handleUIStatus renders the Live status page (system admins; read-only tier may
@@ -206,11 +332,12 @@ func (s *Server) handleUIDeleteHealthTarget(w http.ResponseWriter, r *http.Reque
 
 // handleGetStatus returns the probe results as JSON (system admins).
 func (s *Server) handleGetStatus(w http.ResponseWriter, r *http.Request) {
-	res, err := s.probeHealth(r.Context())
+	rep, err := s.probeClusterHealth(r.Context())
 	if err != nil {
 		s.fail(w, "could not read the health targets", err, http.StatusInternalServerError)
 		return
 	}
+	res := rep.Flat
 	if res == nil {
 		res = []healthResult{}
 	}

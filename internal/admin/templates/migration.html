@@ -31,6 +31,26 @@
 </form>
 </section>
 
+{{if gt (len .Servers) 1}}
+<section class="card">
+{{template "card-head" (dict "Icon" "server" "Title" "migration.podMoveTitle" "Desc" "migration.podMoveDesc")}}
+<form class="form-grid cols-2" hx-post="/admin/ui/migration/pod-move" hx-target="#migration-jobs-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "migration.targetUser"}}
+<select name="email" required>
+{{range .Users}}<option value="{{.Username}}">{{.Username}}</option>{{end}}
+</select></label>
+<label>{{t "migration.targetNode"}}
+<select name="target_node" required>
+{{range .Servers}}<option value="{{.ID}}">{{.Name}} (#{{.ID}})</option>{{end}}
+</select></label>
+<div class="checks">
+<label class="check"><input type="checkbox" name="keep_source" value="1"> {{t "migration.podMoveKeepSource"}}</label>
+</div>
+<button type="submit">{{t "migration.startPodMove"}}</button>
+</form>
+</section>
+{{end}}
+
 <section class="card">
 {{template "card-head" (dict "Icon" "list-checks" "Title" "migration.jobsTitle" "Desc" "migration.jobsDesc")}}
 <div id="migration-jobs-panel" hx-get="/admin/ui/migration/panel" hx-trigger="every 5s" hx-swap="innerHTML">{{template "migration-jobs-panel" .}}</div>

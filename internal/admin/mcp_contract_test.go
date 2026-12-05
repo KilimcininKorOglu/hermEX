@@ -1228,6 +1228,16 @@ func (e *contractEnv) runMigrationToolContracts() {
 	e.callOK("show_migration", map[string]any{"id": job.ID})
 	e.callOK("cancel_migration", map[string]any{"id": job.ID})
 	e.callOK("resume_migration", map[string]any{"id": job.ID, "password": "secret2"})
+	e.callOK("create_server", map[string]any{"id": 9, "name": "move-target", "internal_http_url": "https://pod9.internal:443", "enabled": true})
+	mvRaw := e.callOK("move_mailbox", map[string]any{"email": "alice@contract.test", "target_node": 9, "keep_source": true})
+	var mvJob struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(mvRaw), &mvJob); err != nil || mvJob.ID <= 0 {
+		e.t.Fatalf("move_mailbox unexpected: err=%v body=%s", err, mvRaw)
+	}
+	e.callOK("cancel_migration", map[string]any{"id": mvJob.ID})
+	e.callOK("delete_server", map[string]any{"id": 9})
 
 	mboxRaw := e.callOK("export_mbox", map[string]any{"email": "alice@contract.test"})
 	var mboxOut struct {

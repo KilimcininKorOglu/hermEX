@@ -427,7 +427,8 @@
     "targetExists": "Bu adla bir hizmet zaten izleniyor.",
     "targetAddFailed": "Hizmet eklenemedi.",
     "targetDeleteFailed": "Hizmet kaldırılamadı.",
-    "targetGone": "Bu hizmet artık izlenmiyor."
+    "targetGone": "Bu hizmet artık izlenmiyor.",
+    "remotePodHeading": "{0} (Pod #{1})"
   },
   "account": {
     "zoneTitle": "Saat dilimi",

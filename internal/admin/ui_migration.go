@@ -62,23 +62,39 @@ func (s *Server) migrationPageData(r *http.Request, userID int64, notice panelNo
 	return s.migrationPageDataForScope(r, userID, all, ids, notice)
 }
 
-func (s *Server) migrationPageDataForScope(r *http.Request, _ int64, all bool, ids map[int64]bool, notice panelNotice) map[string]any {
+func (s *Server) migrationPageDataForScope(r *http.Request, userID int64, all bool, ids map[int64]bool, notice panelNotice) map[string]any {
 	users := s.scopedUserList(all, ids)
+	servers := enabledServerList(s.dir)
 	jobs, err := s.dir.ListMigrationJobs(domainIDList(ids), all, 100)
 	c := requestClock(r)
 	views := make([]migrationJobView, 0, len(jobs))
-	for _, j := range jobs {
-		views = append(views, toMigrationJobView(j, c))
+	for i := range jobs {
+		views = append(views, toMigrationJobView(jobs[i], c))
 	}
 	return map[string]any{
 		"Nav":         "migration",
 		"CSRF":        csrfCookieValue(r),
 		"Notice":      notice,
 		"Users":       users,
+		"Servers":     servers,
 		"Jobs":        views,
 		"JobsError":   s.listFailure("what.migrations", err),
 		"MaxUploadMB": s.effectiveMigrationSettings().MaxUploadBytes >> 20,
 	}
+}
+
+func enabledServerList(dir Directory) []directory.Server {
+	all, err := dir.ListServers()
+	if err != nil {
+		return nil
+	}
+	var out []directory.Server
+	for i := range all {
+		if all[i].Enabled {
+			out = append(out, all[i])
+		}
+	}
+	return out
 }
 
 func toMigrationJobView(j directory.MigrationJob, c clock) migrationJobView {
@@ -191,6 +207,54 @@ func (s *Server) handleUIStartIMAPMigration(w http.ResponseWriter, r *http.Reque
 		s.migrationMgr.Wake()
 	}
 	s.render(w, r, "migration-jobs-panel", s.migrationPageData(r, cl.UserID, okNotice("migration.imapStarted")))
+}
+
+func (s *Server) handleUIStartPodMove(w http.ResponseWriter, r *http.Request) {
+	cl, ok := s.uiAuthorized(w, r)
+	if !ok {
+		return
+	}
+	email := r.PostFormValue("email")
+	targetNode := formIntNonNeg(r, "target_node")
+	if strings.TrimSpace(r.PostFormValue("target_node")) == "" {
+		targetNode = -1
+	}
+	keepSource := r.PostFormValue("keep_source") != ""
+	returnTo := r.PostFormValue("return_to")
+	errKey := s.runUIPodMove(cl, email, targetNode, keepSource)
+	s.renderUIPodMoveResult(w, r, cl.UserID, returnTo, errKey)
+}
+
+func (s *Server) runUIPodMove(cl claims, email string, targetNode int, keepSource bool) string {
+	plan, prob, err := s.validatePodMove(email, targetNode)
+	if err != nil {
+		s.logger.Warn(logging.Admin, "ui.pod_move_validate", logging.Fields{"email": email, "err": err.Error()})
+		return "migration.startFailed"
+	}
+	if prob != nil {
+		return prob.Key
+	}
+	if _, _, qErr := s.queuePodMoveJob(plan, keepSource, cl.Login); qErr != nil {
+		s.logger.Warn(logging.Admin, "ui.pod_move_queue", logging.Fields{"email": email, "err": qErr.Error()})
+		return "migration.startFailed"
+	}
+	return ""
+}
+
+func (s *Server) renderUIPodMoveResult(w http.ResponseWriter, r *http.Request, userID int64, returnTo, errKey string) {
+	if returnTo == "user" {
+		if errKey != "" {
+			s.render(w, r, "user-status", map[string]any{"Error": errKey})
+			return
+		}
+		s.render(w, r, "user-status", map[string]any{"SavedKey": "migration.podMoveStarted"})
+		return
+	}
+	notice := okNotice("migration.podMoveStarted")
+	if errKey != "" {
+		notice = errorNotice(errKey)
+	}
+	s.render(w, r, "migration-jobs-panel", s.migrationPageData(r, userID, notice))
 }
 
 func formIntNonNeg(r *http.Request, name string) int {
