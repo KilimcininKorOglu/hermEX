@@ -43,10 +43,6 @@ const config: Config = {
           path: '../docs',
           routeBasePath: '/',
           sidebarPath: './sidebars.ts',
-          editUrl: ({locale, docPath}) =>
-            locale === 'tr'
-              ? `https://github.com/KilimcininKorOglu/hermEX/edit/main/website/i18n/tr/docusaurus-plugin-content-docs/current/${docPath}`
-              : `https://github.com/KilimcininKorOglu/hermEX/edit/main/docs/${docPath}`,
           lastVersion: 'current',
           versions: {
             current: {
