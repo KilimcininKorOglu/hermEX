@@ -42,7 +42,20 @@ const (
 	LockOABRebuildPrefix = "hermex_oab_rebuild_"
 	// LockNotifyPrune guards periodic pruning of aged notify_events rows.
 	LockNotifyPrune = "hermex_notify_prune"
+	// LockRecoverableSweep guards the Recoverable Items retention purge pass.
+	LockRecoverableSweep = "hermex_recoverable_sweep"
+	// LockFetchmail guards the fetchmail polling cycle per backend node.
+	LockFetchmail = "hermex_fetchmail_poll"
 )
+
+// NodeLockName scopes an advisory lock base name by backend node ID while keeping
+// node 0 compatible with single-node locks during rolling updates.
+func NodeLockName(base string, nodeID int) string {
+	if nodeID <= 0 {
+		return base
+	}
+	return fmt.Sprintf("%s_node%d", base, nodeID)
+}
 
 // TryLock takes the named advisory lock without waiting and returns a function
 // that releases it. ok is false when another instance already holds the lock, in

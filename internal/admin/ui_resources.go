@@ -66,7 +66,11 @@ func (s *Server) handleUICreateDomain(w http.ResponseWriter, r *http.Request) {
 	} else if id, err := s.dir.CreateDomain(name, s.paths.HomedirFor(name)); err != nil {
 		errMsg = s.notice("domains.createFailed", err)
 	} else if maxUser > 0 {
-		if _, err := s.dir.UpdateDomain(id, directory.DomainUpdate{MaxUser: maxUser}); err != nil {
+		upd := directory.DomainUpdate{MaxUser: maxUser}
+		if dd, found, gErr := s.dir.GetDomain(id); gErr == nil && found {
+			upd.Homeserver = dd.Homeserver
+		}
+		if _, err := s.dir.UpdateDomain(id, upd); err != nil {
 			errMsg = s.notice("domains.limitFailed", err)
 		}
 	}
@@ -133,6 +137,10 @@ func (s *Server) handleUIDomainDetail(w http.ResponseWriter, r *http.Request) {
 	orgs, err := s.dir.ListOrgs()
 	if s.noteRead(failed, "details", "what.orgs", err) {
 		data["Orgs"] = orgs
+	}
+	if servers, sErr := s.dir.ListServers(); sErr == nil {
+		data["Servers"] = servers
+		data["HasSelectedServer"] = serverListHasID(servers, dd.Homeserver)
 	}
 	s.addDomainMembers(data, failed, id, dd.Name)
 	s.addDomainMailHandling(data, failed, dd.Name)
@@ -270,26 +278,22 @@ func (s *Server) handleUISaveDomain(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) saveDomainUpdate(id, uid int64, r *http.Request) map[string]any {
 	data := map[string]any{}
-	plusVal := r.PostFormValue("plusAddressing") == "1" || r.PostFormValue("plusAddressing") == "on"
-	mtaSTSVal := r.PostFormValue("mtaSTSEnabled") == "1" || r.PostFormValue("mtaSTSEnabled") == "on"
-	wkdVal := r.PostFormValue("wkdEnabled") == "1" || r.PostFormValue("wkdEnabled") == "on"
+	cur, ok, curErr := s.dir.GetDomain(id)
+	if curErr != nil {
+		data["Error"] = s.notice("userDetail.saveFailed", curErr)
+		return data
+	}
+	if !ok {
+		data["Error"] = "domains.noSuchDomain"
+		return data
+	}
+	hs := domainFormHomeserver(cur.Homeserver, s.isSystemAdmin(uid), r)
 	sieveMode := strings.TrimSpace(r.PostFormValue("sieveRuleMode"))
 	if !directory.ValidDomainSieveRuleMode(sieveMode) {
 		data["Error"] = "domainDetail.sieveRuleModeInvalid"
 		return data
 	}
-	found, err := s.dir.UpdateDomain(id, directory.DomainUpdate{
-		Status:         formInt(r, "status"),
-		MaxUser:        int64(formInt(r, "maxUser")),
-		Title:          r.PostFormValue("title"),
-		Address:        r.PostFormValue("address"),
-		AdminName:      r.PostFormValue("adminName"),
-		Tel:            r.PostFormValue("tel"),
-		PlusAddressing: plusVal,
-		MTASTSEnabled:  mtaSTSVal,
-		WKDEnabled:     wkdVal,
-		SieveRuleMode:  sieveMode,
-	})
+	found, err := s.dir.UpdateDomain(id, buildUIDomainUpdate(r, hs, sieveMode))
 	if err != nil {
 		data["Error"] = s.notice("userDetail.saveFailed", err)
 		return data
@@ -300,6 +304,43 @@ func (s *Server) saveDomainUpdate(id, uid int64, r *http.Request) map[string]any
 	}
 	s.applyDomainOrg(id, uid, formInt(r, "org"), data)
 	return data
+}
+
+func domainFormHomeserver(current int, sysAdmin bool, r *http.Request) int {
+	if !sysAdmin || strings.TrimSpace(r.PostFormValue("homeserver")) == "" {
+		return current
+	}
+	return formInt(r, "homeserver")
+}
+
+func buildUIDomainUpdate(r *http.Request, hs int, sieveMode string) directory.DomainUpdate {
+	return directory.DomainUpdate{
+		Status:         formInt(r, "status"),
+		Homeserver:     hs,
+		MaxUser:        int64(formInt(r, "maxUser")),
+		Title:          r.PostFormValue("title"),
+		Address:        r.PostFormValue("address"),
+		AdminName:      r.PostFormValue("adminName"),
+		Tel:            r.PostFormValue("tel"),
+		PlusAddressing: formChecked(r, "plusAddressing"),
+		MTASTSEnabled:  formChecked(r, "mtaSTSEnabled"),
+		WKDEnabled:     formChecked(r, "wkdEnabled"),
+		SieveRuleMode:  sieveMode,
+	}
+}
+
+func formChecked(r *http.Request, field string) bool {
+	v := r.PostFormValue(field)
+	return v == "1" || v == "on"
+}
+
+func serverListHasID(list []directory.Server, id int) bool {
+	for idx := range list {
+		if list[idx].ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) applyDomainOrg(id, uid int64, orgID int, data map[string]any) {

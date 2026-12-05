@@ -29,6 +29,17 @@ type pushStore interface {
 	PushSubscriberEmails() ([]string, error)
 }
 
+type nodePushStore interface {
+	PushSubscriberEmailsByHomeserver(nodeID int) ([]string, error)
+}
+
+func (s *Server) subscriberEmailsForNode(store pushStore) ([]string, error) {
+	if ns, ok := store.(nodePushStore); ok {
+		return ns.PushSubscriberEmailsByHomeserver(s.nodeID)
+	}
+	return store.PushSubscriberEmails()
+}
+
 // vapidKeys derives a stable VAPID P-256 keypair from the webmail secret, so every
 // instance sharing the secret signs with the same key and the keys survive restarts
 // with no separate storage. The values are base64url: the public key is the
@@ -275,9 +286,9 @@ func (s *Server) safePoll(store pushStore, seen map[string]int) {
 	s.pollPushOnce(store, seen)
 }
 
-// pollPushOnce checks every subscriber's inbox once and pushes where it grew.
+// pollPushOnce checks every local subscriber's inbox once and pushes where it grew.
 func (s *Server) pollPushOnce(store pushStore, seen map[string]int) {
-	emails, err := store.PushSubscriberEmails()
+	emails, err := s.subscriberEmailsForNode(store)
 	if err != nil {
 		logError("push-subscriber-emails", err, logging.Fields{})
 		return

@@ -627,6 +627,46 @@ def verify_ui_shared_antispam(cfg: AdminMCPConfig, hdrs: dict[str, str]) -> None
     record("Admin_UI_antispam_mariadb_artifacts", has_rules, f"status={st_as} has_rules={has_rules}")
 
 
+def verify_mcp_cluster_servers(cfg: AdminMCPConfig, hdrs: dict[str, str], token: str, sid: str, dom_name: str) -> None:
+    ok_ls, ls_obj = mcp_tool_json(cfg, token, sid, 67, "list_servers")
+    has_primary = isinstance(ls_obj, list) and any(isinstance(s, dict) and s.get("id") == 0 for s in ls_obj)
+    record("MCP_list_servers", bool(ok_ls and has_primary), f"ok={ok_ls} count={len(ls_obj) if isinstance(ls_obj, list) else ls_obj}")
+
+    st_ui, _, body_ui = http_json(cfg.opener, cfg.admin_url, "/admin/ui/servers", headers=hdrs)
+    text_ui = body_ui.decode("utf-8", errors="replace")
+    record("Admin_UI_servers_200", st_ui == 200 and "primary" in text_ui, f"status={st_ui}")
+
+    node_id = 250
+    try:
+        mcp_call(cfg.opener, cfg.admin_url, token, {
+            "jsonrpc": "2.0", "id": 68, "method": "tools/call",
+            "params": {"name": "delete_server", "arguments": {"id": node_id}},
+        }, session_id=sid)
+        ok_cr, _ = mcp_tool_json(cfg, token, sid, 69, "create_server", {
+            "id": node_id, "name": "e2e-pod", "hostname": "e2e-pod.internal",
+            "internal_http_url": "https://e2e-pod.internal:8080", "enabled": True, "weight": 50,
+        })
+        ok_sh, sh_obj = mcp_tool_json(cfg, token, sid, 70, "show_server", {"id": node_id})
+        ok_up, _ = mcp_tool_json(cfg, token, sid, 71, "update_server", {"id": node_id, "notes": "e2e-updated"})
+        ok_dl, _ = mcp_tool_json(cfg, token, sid, 72, "delete_server", {"id": node_id})
+        crud_ok = bool(ok_cr and ok_sh and isinstance(sh_obj, dict) and sh_obj.get("name") == "e2e-pod" and ok_up and ok_dl)
+        record("MCP_server_crud_lifecycle", crud_ok, f"cr={ok_cr} sh={ok_sh} up={ok_up} dl={ok_dl}")
+    finally:
+        mcp_call(cfg.opener, cfg.admin_url, token, {
+            "jsonrpc": "2.0", "id": 73, "method": "tools/call",
+            "params": {"name": "delete_server", "arguments": {"id": node_id}},
+        }, session_id=sid)
+
+    if dom_name:
+        ok_cur, cur_obj = mcp_tool_json(cfg, token, sid, 74, "show_domain", {"domain": dom_name})
+        orig_hs = cur_obj.get("Homeserver", 0) if isinstance(cur_obj, dict) else 0
+        ok_set, _ = mcp_tool_json(cfg, token, sid, 75, "update_domain", {"domain": dom_name, "homeserver": 0})
+        ok_chk, chk_obj = mcp_tool_json(cfg, token, sid, 76, "show_domain", {"domain": dom_name})
+        ok_rst, _ = mcp_tool_json(cfg, token, sid, 77, "update_domain", {"domain": dom_name, "homeserver": orig_hs})
+        hs_ok = bool(ok_cur and ok_set and ok_chk and isinstance(chk_obj, dict) and chk_obj.get("Homeserver") == 0 and ok_rst)
+        record("MCP_domain_homeserver_update_restore", hs_ok, f"orig={orig_hs} cur={ok_chk}")
+
+
 def exercise_sieve_jmap_mcp(cfg: AdminMCPConfig, hdrs: dict[str, str], token: str, sid: str) -> None:
     verify_mcp_system_sieve_jmap(cfg, token, sid)
     verify_mcp_domain_and_dns(cfg, token, sid)
@@ -641,6 +681,7 @@ def exercise_sieve_jmap_mcp(cfg: AdminMCPConfig, hdrs: dict[str, str], token: st
     verify_mcp_central_logs(cfg, hdrs, token, sid)
     verify_mcp_ops_and_status(cfg, token, sid)
     verify_ui_shared_antispam(cfg, hdrs)
+    verify_mcp_cluster_servers(cfg, hdrs, token, sid, dom_name)
     ok_sys, sys_obj = mcp_tool_json(cfg, token, sid, 25, "show_system_settings")
     has_mig = isinstance(sys_obj, dict) and "migration_settings" in sys_obj and "audit_settings" in sys_obj
     record("MCP_migration_and_audit_settings_present", bool(ok_sys and has_mig), f"ok={ok_sys}")

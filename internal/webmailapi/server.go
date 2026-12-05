@@ -63,7 +63,13 @@ type Server struct {
 	// read-modify-write atomic within this process.
 	settingsLocks sync.Map // mailbox path -> *sync.Mutex
 
+	nodeID    int
 	undoQueue *undoSendQueue
+}
+
+// SetNodeID restricts the background push poller to mailboxes assigned to nodeID.
+func (s *Server) SetNodeID(id int) {
+	s.nodeID = id
 }
 
 // NewServer builds the API server. accounts and spool back outbound mail

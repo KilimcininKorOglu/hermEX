@@ -58,6 +58,7 @@ func main() {
 	// The session cookie is marked Secure when the front door terminates TLS, which
 	// the shared config signals via a configured certificate.
 	api := webmailapi.NewServer(dir, dir, spool, cfg.Hostname, []byte(cfg.WebmailSecret), cfg.WebmailDist, cfg.TLSCert != "")
+	api.SetNodeID(cfg.NodeIDValue())
 	// Failed-login lockout: read the stored tuning at startup and re-read it every
 	// minute, so an operator can tighten it during a credential-stuffing wave, or
 	// loosen it when legitimate users are being locked out, without a restart.

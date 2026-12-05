@@ -264,7 +264,7 @@ func trainBayesFolder(st *objectstore.Store, m *antispam.BayesModel, fid int64, 
 }
 
 func runRetrainBayes(c *cmdContext) {
-	dirs, err := c.dir.Maildirs()
+	dirs, err := c.dir.MaildirsByHomeserver(c.cfg.NodeIDValue())
 	if err != nil {
 		log.Fatalf("hermex-admin: retrain-bayes: list maildirs: %v", err)
 	}

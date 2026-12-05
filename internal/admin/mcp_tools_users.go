@@ -50,6 +50,7 @@ type mcpUpdateUserIn struct {
 	Sieve       *bool   `json:"sieve,omitempty"`
 	JMAP        *bool   `json:"jmap,omitempty"`
 	ChgPasswd   *bool   `json:"chgpasswd,omitempty"`
+	Homeserver  *int    `json:"homeserver,omitempty" jsonschema:"assigned backend server node ID (0-255)"`
 }
 
 type mcpSetUserStatusIn struct {
@@ -532,6 +533,8 @@ func (s *Server) mcpUpdateUser(sess mcpSession, in mcpUpdateUserIn) (*mcp.CallTo
 	setIf(&upd.DAV, in.DAV)
 	setIf(&upd.Sieve, in.Sieve)
 	setIf(&upd.JMAP, in.JMAP)
+	setIf(&upd.ChgPasswd, in.ChgPasswd)
+	setIf(&upd.Homeserver, in.Homeserver)
 	updated, err := s.dir.UpdateUser(u.Username, upd)
 	if err != nil {
 		return errResult(err.Error()), nil

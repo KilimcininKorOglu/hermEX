@@ -99,6 +99,7 @@
     "sieveModeSieveOnly": "Sieve only (skip inbox rules)",
     "sieveModeRulesFirst": "Inbox rules first, then Sieve",
     "sieveRuleModeInvalid": "Invalid Sieve rule mode.",
+    "homeserver": "Default homeserver",
     "save": "Save",
     "publicFoldersTitle": "Public folders",
     "publicFoldersDesc": "Folders every user of this domain shares.",

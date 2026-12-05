@@ -114,6 +114,7 @@ type fakeDir struct {
 	tlsCerts       []directory.TLSCertInfo
 	tlsSettings    *directory.TLSSettings
 	mtastsSettings *directory.MTASTSSettings
+	servers        []directory.Server
 
 	userSpamThreshold      *int
 	userSpamThresholdSet   bool
@@ -2974,4 +2975,58 @@ func (f *fakeDir) SetAuditRetentionDays(days int) error {
 	f.auditSettings.UpdatedAt = time.Now().Unix()
 	f.auditSettingsFound = true
 	return nil
+}
+
+func (f *fakeDir) ListServers() ([]directory.Server, error) {
+	if err := f.readErrs["ListServers"]; err != nil {
+		return nil, err
+	}
+	return f.servers, nil
+}
+
+func (f *fakeDir) GetServer(id int) (directory.Server, bool, error) {
+	if err := f.readErrs["GetServer"]; err != nil {
+		return directory.Server{}, false, err
+	}
+	for idx := range f.servers {
+		if f.servers[idx].ID == id {
+			return f.servers[idx], true, nil
+		}
+	}
+	return directory.Server{}, false, nil
+}
+
+func (f *fakeDir) UpsertServer(s directory.Server) error {
+	if err := directory.ValidateServer(s); err != nil {
+		return err
+	}
+	if s.IsDefault {
+		for idx := range f.servers {
+			f.servers[idx].IsDefault = false
+		}
+	}
+	for idx := range f.servers {
+		if f.servers[idx].ID == s.ID {
+			f.servers[idx] = s
+			return nil
+		}
+	}
+	f.servers = append(f.servers, s)
+	return nil
+}
+
+func (f *fakeDir) DeleteServer(id int) (bool, error) {
+	if id == 0 {
+		return false, errors.New("primary node 0 cannot be deleted")
+	}
+	if f.domainDetail.Homeserver == id || f.userDetail.Homeserver == id {
+		return false, directory.ErrServerInUse
+	}
+	for idx := range f.servers {
+		if f.servers[idx].ID == id {
+			f.servers = append(f.servers[:idx], f.servers[idx+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
 }

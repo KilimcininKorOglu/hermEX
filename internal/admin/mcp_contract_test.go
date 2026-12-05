@@ -414,6 +414,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runTransportToolContracts()
 	env.runComplianceToolContracts()
 	env.runSystemToolContracts()
+	env.runServerToolContracts()
 	env.runAuditToolContracts()
 	env.runOpsToolContracts()
 	env.runMigrationToolContracts()
@@ -824,6 +825,33 @@ func (e *contractEnv) runSystemToolContracts() {
 	e.callOK("spam_history", nil)
 
 	e.runSystemLimitsTLSAndReportContracts()
+}
+
+func (e *contractEnv) runServerToolContracts() {
+	e.t.Helper()
+	listOut := e.callOK("list_servers", nil)
+	if !strings.Contains(listOut, "primary") {
+		e.t.Fatalf("list_servers missing default server 0: %s", listOut)
+	}
+	e.callOK("create_server", map[string]any{
+		"id":                5,
+		"name":              "mbx-05",
+		"hostname":          "mbx-05.contract.test",
+		"internal_http_url": "http://10.0.0.5:8080",
+		"enabled":           true,
+		"weight":            200,
+	})
+	showOut := e.callOK("show_server", map[string]any{"id": 5})
+	if !strings.Contains(showOut, "mbx-05") {
+		e.t.Fatalf("show_server missing mbx-05: %s", showOut)
+	}
+	e.callOK("update_server", map[string]any{"id": 5, "notes": "canary node", "weight": 50})
+	callMustFail(e.t, e.sess, "delete_server", map[string]any{"id": 0})
+	callMustFail(e.t, e.sess, "delete_server", map[string]any{"id": 256})
+	e.callOK("delete_server", map[string]any{"id": 5})
+	if _, found, err := e.dir.GetServer(5); err != nil || found {
+		e.t.Fatalf("server 5 should be deleted: found=%v err=%v", found, err)
+	}
 }
 
 func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {

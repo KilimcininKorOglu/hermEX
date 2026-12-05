@@ -128,6 +128,7 @@ type loginRow struct {
 	externid     []byte // non-nil => the account is mastered in an LDAP directory
 	domainID     int64  // the account's domain (address-book scope, selects its LDAP binding)
 	orgID        int64  // the account's organization
+	homeserver   int    // the account's assigned backend pod ID
 	mustChange   bool   // true => an admin reset requires a forced password change
 }
 
@@ -156,16 +157,16 @@ func (r loginRow) eligible() bool {
 // rows (no such address) and more than one (ambiguous) are both a non-match.
 func (d *SQLDirectory) resolve(addr string) (row loginRow, ok bool, err error) {
 	const q = `
-SELECT u.id, u.password, u.maildir, u.address_status, u.display_type, d.domain_status, u.externid, u.domain_id, d.org_id, u.must_change_password
+SELECT u.id, u.password, u.maildir, u.address_status, u.display_type, d.domain_status, u.externid, u.domain_id, d.org_id, u.homeserver, u.must_change_password
   FROM users u JOIN domains d ON u.domain_id = d.id
  WHERE u.username = ?
 UNION
-SELECT u.id, u.password, u.maildir, u.address_status, u.display_type, d.domain_status, u.externid, u.domain_id, d.org_id, u.must_change_password
+SELECT u.id, u.password, u.maildir, u.address_status, u.display_type, d.domain_status, u.externid, u.domain_id, d.org_id, u.homeserver, u.must_change_password
   FROM users u JOIN domains d ON u.domain_id = d.id
   JOIN altnames a ON a.user_id = u.id
  WHERE a.altname = ?
 UNION
-SELECT u.id, u.password, u.maildir, u.address_status, u.display_type, d.domain_status, u.externid, u.domain_id, d.org_id, u.must_change_password
+SELECT u.id, u.password, u.maildir, u.address_status, u.display_type, d.domain_status, u.externid, u.domain_id, d.org_id, u.homeserver, u.must_change_password
   FROM users u JOIN domains d ON u.domain_id = d.id
   JOIN aliases al ON al.mainname = u.username
  WHERE al.aliasname = ?
@@ -179,7 +180,7 @@ SELECT u.id, u.password, u.maildir, u.address_status, u.display_type, d.domain_s
 	for rows.Next() {
 		var r loginRow
 		var mustChange int
-		if err := rows.Scan(&r.id, &r.password, &r.maildir, &r.addrStatus, &r.displayType, &r.domainStatus, &r.externid, &r.domainID, &r.orgID, &mustChange); err != nil {
+		if err := rows.Scan(&r.id, &r.password, &r.maildir, &r.addrStatus, &r.displayType, &r.domainStatus, &r.externid, &r.domainID, &r.orgID, &r.homeserver, &mustChange); err != nil {
 			return loginRow{}, false, err
 		}
 		r.mustChange = mustChange != 0
@@ -313,12 +314,30 @@ func (d *SQLDirectory) upgradeHash(login, stored, password string) {
 // errRehashNotStored reports a sign-in re-hash whose update matched no account.
 var errRehashNotStored = errors.New("directory: the re-hashed password matched no account")
 
-func (d *SQLDirectory) resolveMaildir(addr string) (string, bool) {
+func (d *SQLDirectory) resolveRouteRow(addr string) (string, int, bool) {
 	row, ok, err := d.resolve(addr)
 	if err == nil && ok && row.eligibleDelivery() {
-		return d.storePath(row.maildir), true
+		return d.storePath(row.maildir), row.homeserver, true
 	}
-	return "", false
+	return "", 0, false
+}
+
+func (d *SQLDirectory) resolveMaildir(addr string) (string, bool) {
+	path, _, ok := d.resolveRouteRow(addr)
+	return path, ok
+}
+
+// ResolveRoute maps a recipient address to its store path and assigned homeserver node ID.
+func (d *SQLDirectory) ResolveRoute(address string) (string, int, bool) {
+	norm := strings.ToLower(strings.TrimSpace(address))
+	if path, hs, ok := d.resolveRouteRow(norm); ok {
+		return path, hs, true
+	}
+	sub := subaddress.Parse(norm)
+	if sub.OK && d.PlusAddressingEnabled(AddressDomain(norm)) {
+		return d.resolveRouteRow(sub.Base)
+	}
+	return "", 0, false
 }
 
 // Resolve maps a recipient address to the store path it is delivered to,
@@ -435,15 +454,25 @@ SELECT altname FROM altnames
 // the send-later spooler scans their Outboxes; disabled accounts and non-mailbox
 // objects (distribution lists, rooms) are skipped.
 func (d *SQLDirectory) Maildirs() (out []string, err error) {
-	const q = `
+	return d.maildirsFiltered("", nil)
+}
+
+// MaildirsByHomeserver returns active login-capable mailbox paths assigned to nodeID.
+func (d *SQLDirectory) MaildirsByHomeserver(nodeID int) (out []string, err error) {
+	return d.maildirsFiltered(" AND u.homeserver = ?", []any{nodeID})
+}
+
+func (d *SQLDirectory) maildirsFiltered(extraWhere string, extraArgs []any) (out []string, err error) {
+	q := `
 SELECT DISTINCT u.maildir
   FROM users u JOIN domains d ON u.domain_id = d.id
  WHERE u.maildir <> ''
    AND u.display_type = ?
    AND (u.address_status & ?) = ?
    AND (u.address_status & ?) = 0
-   AND d.domain_status = 0`
-	rows, err := d.db.Query(q, dtMailuser, afUserMask, afUserNormal, afDomainMask)
+   AND d.domain_status = 0` + extraWhere
+	args := append([]any{dtMailuser, afUserMask, afUserNormal, afDomainMask}, extraArgs...)
+	rows, err := d.db.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -458,20 +487,46 @@ SELECT DISTINCT u.maildir
 	return out, rows.Err()
 }
 
-// MailboxOwners implements MailboxOwnerLister over the accounts Maildirs lists,
-// each mailbox with the account that owns it. A maildir recorded on two accounts
-// is listed once, under the first username.
-func (d *SQLDirectory) MailboxOwners() (out []MailboxOwner, err error) {
-	const q = `
-SELECT u.username, u.maildir
+// CountActiveMailboxesOtherHomeserver reports how many active login-capable mailboxes
+// reside on backend nodes other than nodeID.
+func (d *SQLDirectory) CountActiveMailboxesOtherHomeserver(nodeID int) (int64, error) {
+	var n int64
+	err := d.db.QueryRow(`
+SELECT COUNT(*)
   FROM users u JOIN domains d ON u.domain_id = d.id
  WHERE u.maildir <> ''
    AND u.display_type = ?
    AND (u.address_status & ?) = ?
    AND (u.address_status & ?) = 0
    AND d.domain_status = 0
+   AND u.homeserver <> ?`, dtMailuser, afUserMask, afUserNormal, afDomainMask, nodeID).Scan(&n)
+	return n, err
+}
+
+// MailboxOwners implements MailboxOwnerLister over the accounts Maildirs lists,
+// each mailbox with the account that owns it. A maildir recorded on two accounts
+// is listed once, under the first username.
+func (d *SQLDirectory) MailboxOwners() (out []MailboxOwner, err error) {
+	return d.mailboxOwnersFiltered("", nil)
+}
+
+// MailboxOwnersByHomeserver returns MailboxOwner entries hosted on nodeID.
+func (d *SQLDirectory) MailboxOwnersByHomeserver(nodeID int) (out []MailboxOwner, err error) {
+	return d.mailboxOwnersFiltered(" AND u.homeserver = ?", []any{nodeID})
+}
+
+func (d *SQLDirectory) mailboxOwnersFiltered(extraWhere string, extraArgs []any) (out []MailboxOwner, err error) {
+	q := `
+SELECT u.username, u.maildir
+  FROM users u JOIN domains d ON u.domain_id = d.id
+ WHERE u.maildir <> ''
+   AND u.display_type = ?
+   AND (u.address_status & ?) = ?
+   AND (u.address_status & ?) = 0
+   AND d.domain_status = 0` + extraWhere + `
  ORDER BY u.username`
-	rows, err := d.db.Query(q, dtMailuser, afUserMask, afUserNormal, afDomainMask)
+	args := append([]any{dtMailuser, afUserMask, afUserNormal, afDomainMask}, extraArgs...)
+	rows, err := d.db.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -704,6 +759,7 @@ type DomainInfo struct {
 	Name           string
 	OrgID          int64
 	Status         int
+	Homeserver     int
 	PlusAddressing bool
 	MTASTSEnabled  bool
 	WKDEnabled     bool
@@ -711,7 +767,7 @@ type DomainInfo struct {
 
 // ListDomains returns every domain, ordered by name, for the admin API.
 func (d *SQLDirectory) ListDomains() (out []DomainInfo, err error) {
-	rows, err := d.db.Query(`SELECT id, domainname, org_id, domain_status, plus_addressing, mta_sts_enabled, wkd_enabled FROM domains ORDER BY domainname`)
+	rows, err := d.db.Query(`SELECT id, domainname, org_id, domain_status, homeserver, plus_addressing, mta_sts_enabled, wkd_enabled FROM domains ORDER BY domainname`)
 	if err != nil {
 		return nil, err
 	}
@@ -719,7 +775,7 @@ func (d *SQLDirectory) ListDomains() (out []DomainInfo, err error) {
 	for rows.Next() {
 		var di DomainInfo
 		var plusVal, mtaSTSVal, wkdVal int
-		if err := rows.Scan(&di.ID, &di.Name, &di.OrgID, &di.Status, &plusVal, &mtaSTSVal, &wkdVal); err != nil {
+		if err := rows.Scan(&di.ID, &di.Name, &di.OrgID, &di.Status, &di.Homeserver, &plusVal, &mtaSTSVal, &wkdVal); err != nil {
 			return nil, err
 		}
 		di.PlusAddressing = plusVal != 0
@@ -734,38 +790,33 @@ func (d *SQLDirectory) ListDomains() (out []DomainInfo, err error) {
 // LDAP-mastered (its externid is set), so it authenticates against LDAP rather
 // than the local hash.
 type UserInfo struct {
-	ID       int64
-	Username string
-	DomainID int64
-	Status   int
-	LDAP     bool
+	ID         int64
+	Username   string
+	DomainID   int64
+	Status     int
+	Homeserver int
+	LDAP       bool
 }
 
 // ListUsers returns every user, ordered by name, for the admin API.
 func (d *SQLDirectory) ListUsers() (out []UserInfo, err error) {
-	rows, err := d.db.Query(
-		`SELECT id, username, domain_id, address_status, externid IS NOT NULL FROM users ORDER BY username`)
-	if err != nil {
-		return nil, err
-	}
-	defer closeRows(rows, &err)
-	for rows.Next() {
-		var ui UserInfo
-		var ldap int
-		if err := rows.Scan(&ui.ID, &ui.Username, &ui.DomainID, &ui.Status, &ldap); err != nil {
-			return nil, err
-		}
-		ui.LDAP = ldap != 0
-		out = append(out, ui)
-	}
-	return out, rows.Err()
+	return d.listUsersFiltered("")
 }
 
 // ListUsersInDomain returns the users of one domain, ordered by name, for the
 // per-domain admin views.
 func (d *SQLDirectory) ListUsersInDomain(domainID int64) (out []UserInfo, err error) {
-	rows, err := d.db.Query(
-		`SELECT id, username, domain_id, address_status, externid IS NOT NULL FROM users WHERE domain_id = ? ORDER BY username`, domainID)
+	return d.listUsersFiltered("WHERE domain_id = ?", domainID)
+}
+
+// ListUsersByHomeserver returns the users assigned to backend nodeID.
+func (d *SQLDirectory) ListUsersByHomeserver(nodeID int) (out []UserInfo, err error) {
+	return d.listUsersFiltered("WHERE homeserver = ?", nodeID)
+}
+
+func (d *SQLDirectory) listUsersFiltered(where string, args ...any) (out []UserInfo, err error) {
+	q := `SELECT id, username, domain_id, address_status, homeserver, externid IS NOT NULL FROM users ` + where + ` ORDER BY username`
+	rows, err := d.db.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -773,7 +824,7 @@ func (d *SQLDirectory) ListUsersInDomain(domainID int64) (out []UserInfo, err er
 	for rows.Next() {
 		var ui UserInfo
 		var ldap int
-		if err := rows.Scan(&ui.ID, &ui.Username, &ui.DomainID, &ui.Status, &ldap); err != nil {
+		if err := rows.Scan(&ui.ID, &ui.Username, &ui.DomainID, &ui.Status, &ui.Homeserver, &ldap); err != nil {
 			return nil, err
 		}
 		ui.LDAP = ldap != 0
@@ -787,10 +838,14 @@ func (d *SQLDirectory) CreateDomain(domainname, homedir string) (int64, error) {
 	if err := ValidateDomain(domainname); err != nil {
 		return 0, err
 	}
+	hs, err := d.DefaultHomeserver()
+	if err != nil {
+		return 0, err
+	}
 	res, err := d.db.Exec(
 		`INSERT INTO domains (domainname, homedir, org_id, homeserver, domain_status)
-		 VALUES (?, ?, 0, 0, 0)`,
-		strings.ToLower(domainname), homedir)
+		 VALUES (?, ?, 0, ?, 0)`,
+		strings.ToLower(domainname), homedir, hs)
 	if err != nil {
 		return 0, err
 	}
@@ -812,6 +867,7 @@ type DomainDetail struct {
 	Name           string
 	OrgID          int64
 	Status         int
+	Homeserver     int
 	Homedir        string
 	MaxUser        int64
 	Title          string
@@ -832,6 +888,7 @@ type DomainDetail struct {
 // the contact fields are descriptive; MaxUser is enforced at user creation.
 type DomainUpdate struct {
 	Status         int
+	Homeserver     int
 	MaxUser        int64
 	Title          string
 	Address        string
@@ -853,7 +910,7 @@ func (d *SQLDirectory) GetDomain(id int64) (DomainDetail, bool, error) {
 	var dd DomainDetail
 	var plusVal, mtaSTSVal, wkdVal int
 	err := d.db.QueryRow(`
-SELECT d.id, d.domainname, d.org_id, d.domain_status, d.homedir,
+SELECT d.id, d.domainname, d.org_id, d.domain_status, d.homeserver, d.homedir,
        d.max_user, d.title, d.address, d.admin_name, d.tel,
        COALESCE(SUM(CASE WHEN (u.address_status & 15) = 0 AND u.maildir <> '' THEN 1 ELSE 0 END), 0),
        COALESCE(SUM(CASE WHEN (u.address_status & 15) NOT IN (0, 4) AND u.maildir <> '' THEN 1 ELSE 0 END), 0),
@@ -862,7 +919,7 @@ SELECT d.id, d.domainname, d.org_id, d.domain_status, d.homedir,
   FROM domains d LEFT JOIN users u ON u.domain_id = d.id
  WHERE d.id = ?
  GROUP BY d.id`, id).Scan(
-		&dd.ID, &dd.Name, &dd.OrgID, &dd.Status, &dd.Homedir,
+		&dd.ID, &dd.Name, &dd.OrgID, &dd.Status, &dd.Homeserver, &dd.Homedir,
 		&dd.MaxUser, &dd.Title, &dd.Address, &dd.AdminName, &dd.Tel,
 		&dd.ActiveUsers, &dd.InactiveUsers, &dd.VirtualUsers,
 		&plusVal, &mtaSTSVal, &wkdVal, &dd.SieveRuleMode)
@@ -881,6 +938,9 @@ SELECT d.id, d.domainname, d.org_id, d.domain_status, d.homedir,
 func validateDomainUpdate(u DomainUpdate) error {
 	if u.Status != 0 && u.Status != 1 {
 		return fmt.Errorf("directory: unknown domain status %d", u.Status)
+	}
+	if u.Homeserver < 0 || u.Homeserver > 255 {
+		return fmt.Errorf("directory: homeserver %d is outside 0..255", u.Homeserver)
 	}
 	if u.MaxUser < 0 || u.MaxUser > math.MaxUint32 {
 		return fmt.Errorf("directory: user limit %d is outside the column range", u.MaxUser)
@@ -920,9 +980,9 @@ func (d *SQLDirectory) UpdateDomain(id int64, u DomainUpdate) (bool, error) {
 	mtaSTSVal := boolToInt(u.MTASTSEnabled)
 	wkdVal := boolToInt(u.WKDEnabled)
 	res, execErr := d.db.Exec(
-		`UPDATE domains SET domain_status = ?, max_user = ?, title = ?, address = ?, admin_name = ?, tel = ?, plus_addressing = ?, mta_sts_enabled = ?, wkd_enabled = ?, sieve_rule_mode = ?
+		`UPDATE domains SET domain_status = ?, homeserver = ?, max_user = ?, title = ?, address = ?, admin_name = ?, tel = ?, plus_addressing = ?, mta_sts_enabled = ?, wkd_enabled = ?, sieve_rule_mode = ?
 		  WHERE id = ?`,
-		u.Status, u.MaxUser, u.Title, u.Address, u.AdminName, u.Tel, plusVal, mtaSTSVal, wkdVal, strings.TrimSpace(u.SieveRuleMode), id)
+		u.Status, u.Homeserver, u.MaxUser, u.Title, u.Address, u.AdminName, u.Tel, plusVal, mtaSTSVal, wkdVal, strings.TrimSpace(u.SieveRuleMode), id)
 	if execErr != nil {
 		return false, execErr
 	}
@@ -937,7 +997,7 @@ func (d *SQLDirectory) UpdateDomain(id int64, u DomainUpdate) (bool, error) {
 // on disk. The user's domain must already exist.
 func (d *SQLDirectory) CreateUser(username, password, maildir string) (id int64, err error) {
 	username = strings.ToLower(strings.TrimSpace(username))
-	domainID, domainTitle, err := d.domainWithRoom(username)
+	domainID, domainTitle, domainHomeserver, err := d.domainWithRoom(username)
 	if err != nil {
 		return 0, err
 	}
@@ -959,8 +1019,8 @@ func (d *SQLDirectory) CreateUser(username, password, maildir string) (id int64,
 	res, err := tx.Exec(
 		`INSERT INTO users
 		   (username, password, domain_id, homeserver, maildir, lang, timezone, privilege_bits, address_status, display_type)
-		 VALUES (?, ?, ?, 0, ?, '', '', ?, 0, 0)`,
-		username, hash, domainID, maildir, privIMAPPOP3|privSMTP)
+		 VALUES (?, ?, ?, ?, ?, '', '', ?, 0, 0)`,
+		username, hash, domainID, domainHomeserver, maildir, privIMAPPOP3|privSMTP)
 	if err != nil {
 		return 0, err
 	}
@@ -1014,37 +1074,38 @@ func fixMailboxOwnership(path string) error {
 // domainWithRoom validates an address and resolves the domain it belongs to,
 // returning its ID and configured title, refusing when that domain has reached
 // its mailbox cap.
-func (d *SQLDirectory) domainWithRoom(username string) (int64, string, error) {
+func (d *SQLDirectory) domainWithRoom(username string) (int64, string, int, error) {
 	at := strings.LastIndexByte(username, '@')
 	if at <= 0 {
-		return 0, "", errors.New("directory: username must be an email address")
+		return 0, "", 0, errors.New("directory: username must be an email address")
 	}
 	if err := ValidateAddress(username); err != nil {
-		return 0, "", err
+		return 0, "", 0, err
 	}
 	domain := username[at+1:]
 	var domainID, maxUser int64
 	var title string
-	err := d.db.QueryRow(`SELECT id, max_user, title FROM domains WHERE domainname = ?`, domain).Scan(&domainID, &maxUser, &title)
+	var homeserver int
+	err := d.db.QueryRow(`SELECT id, max_user, title, homeserver FROM domains WHERE domainname = ?`, domain).Scan(&domainID, &maxUser, &title, &homeserver)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, "", fmt.Errorf("directory: domain %q not found", domain)
+		return 0, "", 0, fmt.Errorf("directory: domain %q not found", domain)
 	}
 	if err != nil {
-		return 0, "", err
+		return 0, "", 0, err
 	}
 	// Enforce the domain's mailbox cap (0 = unlimited). The count is every user
 	// row in the domain, matching the reference, so distribution lists count too.
 	if maxUser <= 0 {
-		return domainID, title, nil
+		return domainID, title, homeserver, nil
 	}
 	var count int64
 	if err := d.db.QueryRow(`SELECT COUNT(*) FROM users WHERE domain_id = ?`, domainID).Scan(&count); err != nil {
-		return 0, "", err
+		return 0, "", 0, err
 	}
 	if count >= maxUser {
-		return 0, "", fmt.Errorf("directory: domain %q has reached its user limit of %d", domain, maxUser)
+		return 0, "", 0, fmt.Errorf("directory: domain %q has reached its user limit of %d", domain, maxUser)
 	}
-	return domainID, title, nil
+	return domainID, title, homeserver, nil
 }
 
 // SetPassword replaces a user's local password hash, reporting whether the user

@@ -64,6 +64,7 @@
     "defaults": "Varsayılanlar",
     "system": "Sistem",
     "settings": "Ayarlar",
+    "servers": "Küme sunucuları",
     "tls": "TLS sertifikaları",
     "audit": "Audit izi",
     "logs": "Günlükler",
@@ -162,7 +163,8 @@
     "delegateAccess": "Temsilcilerin klasör erişimi",
     "storeOwners": "Depo sahipleri",
     "sendAs": "Olarak gönder izinleri",
-    "sendOnBehalf": "Adına gönder izinleri"
+    "sendOnBehalf": "Adına gönder izinleri",
+    "servers": "Küme sunucuları"
   },
   "time": {
     "justNow": "az önce",

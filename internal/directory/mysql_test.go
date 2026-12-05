@@ -129,6 +129,7 @@ var cleanStatements = []string{
 	`DELETE FROM migration_jobs`, `DELETE FROM migration_settings`,
 	`DELETE FROM audit_events`, `DELETE FROM audit_settings`, `DELETE FROM system_logs`,
 	`DELETE FROM antispam_artifacts`, `DELETE FROM oab_files`, `DELETE FROM notify_events`, `DELETE FROM acme_storage`,
+	`DELETE FROM servers`,
 }
 
 // cleanedRowsQuery sums the rows of every table cleanTables empties.
@@ -155,7 +156,8 @@ const cleanedRowsQuery = `SELECT
  (SELECT COUNT(*) FROM sieve_settings) + (SELECT COUNT(*) FROM jmap_settings) + (SELECT COUNT(*) FROM jmap_push_subscriptions) +
  (SELECT COUNT(*) FROM migration_jobs) + (SELECT COUNT(*) FROM migration_settings) +
  (SELECT COUNT(*) FROM audit_events) + (SELECT COUNT(*) FROM audit_settings) + (SELECT COUNT(*) FROM system_logs) +
- (SELECT COUNT(*) FROM antispam_artifacts) + (SELECT COUNT(*) FROM oab_files) + (SELECT COUNT(*) FROM notify_events) + (SELECT COUNT(*) FROM acme_storage)`
+ (SELECT COUNT(*) FROM antispam_artifacts) + (SELECT COUNT(*) FROM oab_files) + (SELECT COUNT(*) FROM notify_events) + (SELECT COUNT(*) FROM acme_storage) +
+ (SELECT COUNT(*) FROM servers)`
 
 // TestForwardDirective covers the forwards model: a directive set on a user is read
 // back, an alias to that user resolves to the same directive (canonical keying, mail

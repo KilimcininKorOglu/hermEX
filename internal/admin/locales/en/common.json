@@ -64,6 +64,7 @@
     "defaults": "Defaults",
     "system": "System",
     "settings": "Settings",
+    "servers": "Cluster servers",
     "tls": "TLS certificates",
     "audit": "Audit trail",
     "logs": "Logs",
@@ -162,7 +163,8 @@
     "delegateAccess": "the folder access of the delegates",
     "storeOwners": "the store owners",
     "sendAs": "the send-as grants",
-    "sendOnBehalf": "the send-on-behalf grants"
+    "sendOnBehalf": "the send-on-behalf grants",
+    "servers": "the cluster servers"
   },
   "time": {
     "justNow": "just now",

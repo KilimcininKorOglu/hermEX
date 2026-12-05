@@ -1,0 +1,58 @@
+{{define "servers.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "servers.title"}}</h1><p class="page-desc">{{t "servers.desc"}}</p></div></header>
+<div class="stack">
+<section class="card">
+{{template "card-head" (dict "Icon" "server" "Title" "servers.addTitle" "Desc" "servers.addDesc")}}
+<form class="form-grid" data-reset hx-post="/admin/ui/servers" hx-target="#servers-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "servers.id"}} <input type="number" name="id" min="0" max="255" required placeholder="1"></label>
+<label>{{t "servers.name"}} <input type="text" name="name" maxlength="64" required placeholder="pod-1"></label>
+<label>{{t "servers.hostname"}} <input type="text" name="hostname" maxlength="255" placeholder="pod1.internal"></label>
+<label>{{t "servers.httpURL"}} <input type="text" name="internal_http_url" maxlength="255" placeholder="https://pod1.internal:8080"></label>
+<label>{{t "servers.imapAddr"}} <input type="text" name="internal_imap_addr" maxlength="128" placeholder="pod1.internal:143"></label>
+<label>{{t "servers.pop3Addr"}} <input type="text" name="internal_pop3_addr" maxlength="128" placeholder="pod1.internal:110"></label>
+<label>{{t "servers.sieveAddr"}} <input type="text" name="internal_sieve_addr" maxlength="128" placeholder="pod1.internal:4190"></label>
+<label>{{t "servers.smtpAddr"}} <input type="text" name="internal_smtp_addr" maxlength="128" placeholder="pod1.internal:25"></label>
+<label>{{t "servers.lmtpAddr"}} <input type="text" name="internal_lmtp_addr" maxlength="128" placeholder="pod1.internal:24"></label>
+<label>{{t "servers.weight"}} <input type="number" name="weight" min="0" max="65535" value="100"></label>
+<label>{{t "servers.notes"}} <input type="text" name="notes" maxlength="512"></label>
+<label class="check"><input type="checkbox" name="enabled" value="1" checked> {{t "servers.enabled"}}</label>
+<label class="check"><input type="checkbox" name="is_default" value="1"> {{t "servers.isDefault"}}</label>
+<button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "plus"}}"/></svg>{{t "servers.add"}}</button>
+</form>
+</section>
+{{template "servers-panel" .}}
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "servers-panel"}}<div id="servers-panel">
+{{if .Error}}<p class="error">{{t .Error}}</p>{{end}}
+{{if .SavedKey}}<p class="ok">{{t .SavedKey}}</p>{{end}}
+<section class="card">
+{{template "card-head" (dict "Icon" "server" "Title" "servers.listTitle" "Desc" "servers.listDesc")}}
+<table class="grid">
+<thead><tr><th>{{t "servers.id"}}</th><th>{{t "servers.name"}}</th><th>{{t "servers.hostname"}}</th><th>{{t "servers.httpURL"}}</th><th>{{t "servers.weight"}}</th><th>{{t "servers.status"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Servers}}<tr>
+<td><code>{{.ID}}</code>{{if .IsDefault}} <span class="badge">{{t "servers.defaultBadge"}}</span>{{end}}</td>
+<td>{{.Name}}</td>
+<td>{{.Hostname}}</td>
+<td><code>{{.InternalHTTPURL}}</code></td>
+<td>{{.Weight}}</td>
+<td>{{if .Enabled}}<span class="status status-ok">{{t "domains.active"}}</span>{{else}}<span class="status status-off">{{t "domains.suspended"}}</span>{{end}}</td>
+<td class="actions">
+{{if ne .ID 0}}<form hx-post="/admin/ui/servers/{{.ID}}/delete" hx-target="#servers-panel" hx-swap="outerHTML" hx-confirm="{{t "servers.confirmDelete" .Name}}" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="danger">{{t "servers.delete"}}</button></form>{{end}}
+</td>
+</tr>
+{{else}}<tr><td colspan="7" class="empty{{if .ServersError}} failed{{end}}">{{t (or .ServersError "servers.none")}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+</div>{{end}}

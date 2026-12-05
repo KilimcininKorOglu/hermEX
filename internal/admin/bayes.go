@@ -47,17 +47,34 @@ func perMailboxCap(mailboxes int) int {
 	return cap
 }
 
-// performBayesRetrain rebuilds the Bayesian spam model from every mailbox, the
-// Junk folder as spam, the inbox as ham, and writes it atomically to the path the
 type antispamArtifactStore interface {
 	GetAntispamArtifact(kind string) ([]byte, directory.AntispamArtifactMeta, bool, error)
 	SaveAntispamArtifact(kind string, body []byte, updatedAt int64) (directory.AntispamArtifactMeta, error)
 }
 
-// performBayesRetrain builds a Bayes model from all provisioned mailboxes and stores
+type nodeMaildirLister interface {
+	MaildirsByHomeserver(nodeID int) ([]string, error)
+	CountActiveMailboxesOtherHomeserver(nodeID int) (int64, error)
+}
+
+func (s *Server) localBayesMaildirs() ([]string, error) {
+	if scoped, ok := s.dir.(nodeMaildirLister); ok {
+		if remote, rErr := scoped.CountActiveMailboxesOtherHomeserver(s.nodeID); rErr == nil && remote > 0 && s.logger != nil {
+			s.logger.Emit(logging.Event{
+				Level: logging.LevelWarn, Subsystem: logging.Admin,
+				Name:   "bayes.remote_mailboxes_skipped",
+				Fields: logging.Fields{"node_id": s.nodeID, "remote_count": remote},
+			})
+		}
+		return scoped.MaildirsByHomeserver(s.nodeID)
+	}
+	return s.dir.Maildirs()
+}
+
+// performBayesRetrain builds a Bayes model from local-node provisioned mailboxes and stores
 // it in MariaDB (or legacy disk path for non-DB unit test fakes).
 func (s *Server) performBayesRetrain() (string, error) {
-	dirs, err := s.dir.Maildirs()
+	dirs, err := s.localBayesMaildirs()
 	if err != nil {
 		return "", err
 	}

@@ -118,7 +118,7 @@ func (d *SQLDirectory) CreateRoom(email, displayName, maildir string, capacity i
 		return 0, fmt.Errorf("directory: room capacity %d is negative", capacity)
 	}
 	email = strings.ToLower(strings.TrimSpace(email))
-	domainID, err := d.resourceDomainID(email)
+	domainID, homeserver, err := d.resourceDomainID(email)
 	if err != nil {
 		return 0, err
 	}
@@ -137,8 +137,8 @@ func (d *SQLDirectory) CreateRoom(email, displayName, maildir string, capacity i
 	res, err := tx.Exec(
 		`INSERT INTO users
 		   (username, password, domain_id, homeserver, maildir, lang, timezone, privilege_bits, address_status, display_type)
-		 VALUES (?, '', ?, 0, ?, '', '', 0, 0, ?)`,
-		email, domainID, maildir, dt)
+		 VALUES (?, '', ?, ?, ?, '', '', 0, 0, ?)`,
+		email, domainID, homeserver, maildir, dt)
 	if err != nil {
 		return 0, err
 	}
@@ -156,22 +156,23 @@ func (d *SQLDirectory) CreateRoom(email, displayName, maildir string, capacity i
 }
 
 // resourceDomainID validates a resource address and resolves the domain it must
-// be created in.
-func (d *SQLDirectory) resourceDomainID(email string) (int64, error) {
+// be created in along with the domain's default homeserver node ID.
+func (d *SQLDirectory) resourceDomainID(email string) (int64, int, error) {
 	at := strings.LastIndexByte(email, '@')
 	if at <= 0 {
-		return 0, errors.New("directory: room address must be an email address")
+		return 0, 0, errors.New("directory: room address must be an email address")
 	}
 	if err := ValidateAddress(email); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	domain := email[at+1:]
 	var domainID int64
-	err := d.db.QueryRow(`SELECT id FROM domains WHERE domainname = ?`, domain).Scan(&domainID)
+	var homeserver int
+	err := d.db.QueryRow(`SELECT id, homeserver FROM domains WHERE domainname = ?`, domain).Scan(&domainID, &homeserver)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, fmt.Errorf("directory: domain %q not found", domain)
+		return 0, 0, fmt.Errorf("directory: domain %q not found", domain)
 	}
-	return domainID, err
+	return domainID, homeserver, err
 }
 
 // insertRoomProperties stamps the resource's display name and, when positive,

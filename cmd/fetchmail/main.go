@@ -104,14 +104,18 @@ func main() {
 		return nil
 	}
 
+	nodeID := cfg.NodeIDValue()
+	scopedStore := nodeFetchStore{SQLDirectory: dir, nodeID: nodeID}
+	guard := buildFetchGuard(dir, nodeID, logger)
+
 	// lifecycle.Loop, not lifecycle.Func: shutdown must wait for the fetch cycle to
 	// return, because the cleanups that follow close the directory database this
 	// loop delivers through.
 	worker := lifecycle.Loop(func(ctx context.Context) {
-		runFetch(ctx, dir, deliver, fetchInterval, logger)
+		runFetch(ctx, scopedStore, deliver, fetchInterval, guard, logger)
 	})
 
-	logger.Info(logging.System, "daemon.startup", logging.Fields{"daemon": "fetchmail"})
+	logger.Info(logging.System, "daemon.startup", logging.Fields{"daemon": "fetchmail", "node_id": nodeID})
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -122,11 +126,31 @@ func main() {
 	}
 }
 
-// runFetch polls all active accounts once at startup and then every interval until ctx is
-// cancelled. Exactly one process should run this loop: two concurrent pollers could fetch
-// and deliver the same message twice before either records it seen.
-func runFetch(ctx context.Context, store fetchmail.Store, deliver fetchmail.Deliverer, interval time.Duration, logger *logging.Logger) {
-	pollOnce(ctx, store, deliver, logger)
+func buildFetchGuard(dir *directory.SQLDirectory, nodeID int, logger *logging.Logger) func(context.Context) (func(), bool) {
+	lockName := directory.NodeLockName(directory.LockFetchmail, nodeID)
+	return func(passCtx context.Context) (func(), bool) {
+		rel, ok, lockErr := dir.TryLock(passCtx, lockName)
+		if lockErr != nil {
+			logger.Warn(logging.MTA, "fetchmail.lock.fail", logging.Fields{"err": lockErr.Error()})
+			return nil, false
+		}
+		return rel, ok
+	}
+}
+
+type nodeFetchStore struct {
+	*directory.SQLDirectory
+	nodeID int
+}
+
+func (n nodeFetchStore) ListActiveFetchmail() ([]directory.FetchmailEntry, error) {
+	return n.ListActiveFetchmailByHomeserver(n.nodeID)
+}
+
+// runFetch polls active accounts for this node once at startup and then every interval
+// until ctx is cancelled, using guard to avoid duplicate polls in active-passive pods.
+func runFetch(ctx context.Context, store fetchmail.Store, deliver fetchmail.Deliverer, interval time.Duration, guard func(context.Context) (func(), bool), logger *logging.Logger) {
+	pollOnceGuarded(ctx, store, deliver, guard, logger)
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
@@ -134,9 +158,20 @@ func runFetch(ctx context.Context, store fetchmail.Store, deliver fetchmail.Deli
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			pollOnce(ctx, store, deliver, logger)
+			pollOnceGuarded(ctx, store, deliver, guard, logger)
 		}
 	}
+}
+
+func pollOnceGuarded(ctx context.Context, store fetchmail.Store, deliver fetchmail.Deliverer, guard func(context.Context) (func(), bool), logger *logging.Logger) {
+	if guard != nil {
+		release, ok := guard(ctx)
+		if !ok {
+			return
+		}
+		defer release()
+	}
+	pollOnce(ctx, store, deliver, logger)
 }
 
 // pollOnce runs one fetch cycle, logging each failed account and the delivered count.

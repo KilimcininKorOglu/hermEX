@@ -53,6 +53,11 @@
 {{end}}
 </select></label>
 <label>{{t "domains.maxUsers"}} <input type="number" name="maxUser" value="{{.Domain.MaxUser}}" min="0"><small>{{t "domains.unlimitedHint"}}</small></label>
+<label>{{t "domainDetail.homeserver"}}
+{{if .Servers}}<select name="homeserver">
+{{range .Servers}}<option value="{{.ID}}"{{if eq .ID $.Domain.Homeserver}} selected{{end}}>#{{.ID}} - {{.Name}}{{if .Hostname}} ({{.Hostname}}){{end}}</option>
+{{end}}{{if not .HasSelectedServer}}<option value="{{.Domain.Homeserver}}" selected>#{{.Domain.Homeserver}}</option>{{end}}
+</select>{{else}}<input type="number" name="homeserver" value="{{.Domain.Homeserver}}" min="0" max="255">{{end}}</label>
 <label>{{t "domainDetail.title"}} <input type="text" name="title" value="{{.Domain.Title}}" maxlength="128"></label>
 <label>{{t "domainDetail.address"}} <input type="text" name="address" value="{{.Domain.Address}}" maxlength="128"></label>
 <label>{{t "domainDetail.administrator"}} <input type="text" name="adminName" value="{{.Domain.AdminName}}" maxlength="32"></label>

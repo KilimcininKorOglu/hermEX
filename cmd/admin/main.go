@@ -546,6 +546,7 @@ func runServe(c *cmdContext) {
 	// The panel reports the quarantine digest as unable to send without this,
 	// rather than rendering the stored toggle as if it were the whole story.
 	srv.SetDigestSigning(cfg.DigestSecret != "")
+	srv.SetNodeID(cfg.NodeIDValue())
 	importHealthTargets(dir, cfg)
 	logReader := attachLogReader(srv, cfg)
 	cleanups := []func() error{logClose}
@@ -584,8 +585,8 @@ func runServe(c *cmdContext) {
 		// Enforce the operator's log-retention window by pruning the store.
 		go runLogRetention(ctx, dir, logReader, cfg.LogRetentionDays)
 	}
-	// Enforce the operator's Recoverable Items retention window across mailboxes.
-	go runRecoverableRetention(ctx, dir)
+	// Enforce the operator's Recoverable Items retention window across local-node mailboxes.
+	go runRecoverableRetention(ctx, dir, cfg.NodeIDValue())
 	// Delete the stored DMARC and TLS reports older than their retention window.
 	go runMailReportRetention(ctx, dir)
 	// Enforce the audit trail retention window using hash-chain anchor pruning.
@@ -712,9 +713,19 @@ func pruneLogs(ctx context.Context, dir *directory.SQLDirectory, reader *logging
 // items older than the window (default 14 days; 0 or less disables auto-purge). The
 // window is read each run, so an admin-panel change applies without a restart. It
 // returns when ctx is cancelled.
-func runRecoverableRetention(ctx context.Context, dir *directory.SQLDirectory) {
+func runRecoverableRetention(ctx context.Context, dir *directory.SQLDirectory, nodeID int) {
+	lockName := directory.NodeLockName(directory.LockRecoverableSweep, nodeID)
 	sweep := func() {
-		if n, err := dir.SweepRecoverableItems(time.Now()); err != nil {
+		release, ok, lockErr := dir.TryLock(ctx, lockName)
+		if lockErr != nil {
+			log.Printf("hermex-admin: lock recoverable items: %v", lockErr)
+			return
+		}
+		if !ok {
+			return
+		}
+		defer release()
+		if n, err := dir.SweepRecoverableItemsForHomeserver(time.Now(), nodeID); err != nil {
 			log.Printf("hermex-admin: sweep recoverable items: %v", err)
 		} else if n > 0 {
 			log.Printf("hermex-admin: purged %d expired recoverable items", n)

@@ -87,6 +87,11 @@ func (d *SQLDirectory) ListActiveFetchmail() ([]FetchmailEntry, error) {
 	return d.queryFetchmail(`SELECT ` + fetchmailCols + ` FROM fetchmail WHERE active <> 0 ORDER BY id`)
 }
 
+// ListActiveFetchmailByHomeserver returns active poll entries whose target mailbox belongs to nodeID.
+func (d *SQLDirectory) ListActiveFetchmailByHomeserver(nodeID int) ([]FetchmailEntry, error) {
+	return d.queryFetchmail(`SELECT f.id, f.mailbox, f.protocol, f.src_server, f.src_port, f.src_user, f.src_password, f.active, f.fetchall, f.keep, f.use_ssl, f.ssl_verify FROM fetchmail f JOIN users u ON u.username = f.mailbox WHERE f.active <> 0 AND u.homeserver = ? ORDER BY f.id`, nodeID)
+}
+
 // queryFetchmail reads poll configurations and opens each source password. The
 // rows are read in full before any password is rewritten, so the rewrite never
 // runs while the result set holds the connection.

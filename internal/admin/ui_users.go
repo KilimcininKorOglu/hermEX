@@ -323,6 +323,10 @@ func (s *Server) handleUIUserDetail(w http.ResponseWriter, r *http.Request) {
 	data := map[string]any{
 		"Nav": "users", "CSRF": csrfCookieValue(r), "User": u, "Email": u.Username, "ReadFailed": failed,
 	}
+	if servers, sErr := s.dir.ListServers(); sErr == nil {
+		data["Servers"] = servers
+		data["HasSelectedServer"] = serverListHasID(servers, u.Homeserver)
+	}
 	s.addUserAddressing(data, failed, u.Username)
 	s.addUserMailboxSettings(data, failed, u.Maildir, requestLang(r), requestZone(r))
 	s.addUserOpenPGP(data, u.Maildir, u.Username)

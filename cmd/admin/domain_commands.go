@@ -32,9 +32,16 @@ var domainCommands = []command{
 	{
 		name:    "update-domain",
 		args:    "<domain> [options]...",
-		note:    "update domain: --status, --max-users, --plus-addressing, --mta-sts, --wkd, --sieve-rule-mode, --org, --title, --address, --admin-name, --tel",
+		note:    "update domain: --status, --homeserver, --max-users, --plus-addressing, --mta-sts, --wkd, --sieve-rule-mode, --org, --title, --address, --admin-name, --tel",
 		minArgs: 2, maxArgs: 0,
 		run: runUpdateDomain,
+	},
+	{
+		name:    "set-domain-homeserver",
+		args:    "<domain> <node-id>",
+		note:    "assign default backend server node ID (0-255) for a domain",
+		minArgs: 3, maxArgs: 3,
+		run: runSetDomainHomeserver,
 	},
 	{
 		name:    "delete-domain",
@@ -184,10 +191,10 @@ func runListDomains(c *cmdContext) {
 		outln("no domains found")
 		return
 	}
-	outf("%-6s %-30s %-12s %-8s %-8s %-8s\n", "ID", "DOMAIN", "STATUS", "PLUS-ADDR", "MTA-STS", "WKD")
+	outf("%-6s %-30s %-12s %-5s %-8s %-8s %-8s\n", "ID", "DOMAIN", "STATUS", "NODE", "PLUS-ADDR", "MTA-STS", "WKD")
 	for idx := range domains {
 		d := domains[idx]
-		outf("%-6d %-30s %-12s %-8t %-8t %-8t\n", d.ID, d.Name, domainStatusLabel(d.Status), d.PlusAddressing, d.MTASTSEnabled, d.WKDEnabled)
+		outf("%-6d %-30s %-12s %-5d %-8t %-8t %-8t\n", d.ID, d.Name, domainStatusLabel(d.Status), d.Homeserver, d.PlusAddressing, d.MTASTSEnabled, d.WKDEnabled)
 	}
 }
 
@@ -221,6 +228,7 @@ func runShowDomain(c *cmdContext) {
 	outf("ID:               %d\n", detail.ID)
 	outf("Name:             %s\n", detail.Name)
 	outf("Status:           %s\n", domainStatusLabel(detail.Status))
+	outf("Homeserver:       %d\n", detail.Homeserver)
 	outf("Users:            active=%d inactive=%d virtual=%d (max: %d)\n", detail.ActiveUsers, detail.InactiveUsers, detail.VirtualUsers, detail.MaxUser)
 	outf("Plus Addressing:  %t\n", detail.PlusAddressing)
 	outf("MTA-STS Enabled:  %t\n", detail.MTASTSEnabled)
@@ -328,6 +336,7 @@ func domainDefaultParts(u directory.UserCreateDefaults) []string {
 
 type domainUpdateOpts struct {
 	status         *int
+	homeserver     *int
 	maxUser        *int64
 	plusAddressing *bool
 	mtaSTS         *bool
@@ -399,6 +408,13 @@ func parseDomainUpdateBoolFlag(arg string, opts *domainUpdateOpts) error {
 
 func parseDomainUpdateNumFlag(arg string, opts *domainUpdateOpts) (bool, error) {
 	switch {
+	case strings.HasPrefix(arg, "--homeserver="):
+		n, err := parseServerNodeID(strings.TrimPrefix(arg, "--homeserver="))
+		if err != nil {
+			return true, err
+		}
+		opts.homeserver = &n
+		return true, nil
 	case strings.HasPrefix(arg, "--max-users="):
 		n, err := strconv.ParseInt(strings.TrimPrefix(arg, "--max-users="), 10, 64)
 		if err != nil || n < 0 {
@@ -461,6 +477,9 @@ func applyDomainUpdateOpts(upd *directory.DomainUpdate, opts domainUpdateOpts) {
 	if opts.status != nil {
 		upd.Status = *opts.status
 	}
+	if opts.homeserver != nil {
+		upd.Homeserver = *opts.homeserver
+	}
 	if opts.maxUser != nil {
 		upd.MaxUser = *opts.maxUser
 	}
@@ -519,6 +538,7 @@ func runUpdateDomain(c *cmdContext) {
 	}
 	upd := directory.DomainUpdate{
 		Status:         cur.Status,
+		Homeserver:     cur.Homeserver,
 		MaxUser:        cur.MaxUser,
 		Title:          cur.Title,
 		Address:        cur.Address,
@@ -539,6 +559,34 @@ func runUpdateDomain(c *cmdContext) {
 	}
 	assignDomainOrgIfSet(c.dir, id, opts.orgID)
 	outf("domain %s (ID %d) updated\n", cur.Name, id)
+}
+
+func runSetDomainHomeserver(c *cmdContext) {
+	id, err := resolveDomainID(c.dir, c.args[1])
+	if err != nil {
+		log.Fatalf("hermex-admin: set-domain-homeserver: %v", err)
+	}
+	nodeID, err := parseServerNodeID(c.args[2])
+	if err != nil {
+		log.Fatalf("hermex-admin: set-domain-homeserver: %v", err)
+	}
+	cur, ok, err := c.dir.GetDomain(id)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-domain-homeserver: %v", err)
+	}
+	if !ok {
+		log.Fatalf("hermex-admin: set-domain-homeserver: domain %q not found", c.args[1])
+	}
+	upd := directory.DomainUpdate{
+		Status: cur.Status, Homeserver: nodeID, MaxUser: cur.MaxUser,
+		Title: cur.Title, Address: cur.Address, AdminName: cur.AdminName, Tel: cur.Tel,
+		PlusAddressing: cur.PlusAddressing, MTASTSEnabled: cur.MTASTSEnabled,
+		WKDEnabled: cur.WKDEnabled, SieveRuleMode: cur.SieveRuleMode,
+	}
+	if updated, uErr := c.dir.UpdateDomain(id, upd); uErr != nil || !updated {
+		log.Fatalf("hermex-admin: set-domain-homeserver: updated=%v err=%v", updated, uErr)
+	}
+	outf("domain %s homeserver set to %d\n", cur.Name, nodeID)
 }
 
 func assignDomainOrgIfSet(dir *directory.SQLDirectory, id int64, orgID *int64) {

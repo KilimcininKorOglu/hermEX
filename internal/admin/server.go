@@ -276,6 +276,10 @@ type Directory interface {
 	VerifyAuditChain() (directory.AuditVerifyResult, error)
 	GetAuditSettings() (directory.AuditSettings, bool, error)
 	SetAuditRetentionDays(days int) error
+	ListServers() ([]directory.Server, error)
+	GetServer(id int) (directory.Server, bool, error)
+	UpsertServer(s directory.Server) error
+	DeleteServer(id int) (bool, error)
 }
 
 // ModerationExecutor executes moderation approve/reject/preview operations
@@ -351,6 +355,7 @@ type Server struct {
 	// logger drops the event (Logger.Emit is nil-safe), so the panel still serves
 	// without one; only the diagnosis is lost.
 	logger       *logging.Logger
+	nodeID       int
 	apiMux       http.Handler
 	ops          OperatorHooks
 	modExec      ModerationExecutor
@@ -366,6 +371,9 @@ type MigrationController interface {
 // SetLogger attaches the central logger, so a failing request records its real
 // error server-side while the client is answered with a generic message.
 func (s *Server) SetLogger(l *logging.Logger) { s.logger = l }
+
+// SetNodeID sets the local backend node ID for node-scoped operations like Bayes retrain.
+func (s *Server) SetNodeID(id int) { s.nodeID = id }
 
 // SetDigestSigning tells the panel whether a digest signing secret is configured,
 // so it can say plainly that the quarantine digest cannot send without one rather
@@ -708,6 +716,16 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /admin/dlp-rules", s.protect(http.HandlerFunc(s.handleListDLPRules)))
 	mux.Handle("POST /admin/dlp-rules", s.protect(http.HandlerFunc(s.handleCreateDLPRule)))
 	mux.Handle("POST /admin/dlp-rules/test", s.protect(http.HandlerFunc(s.handleTestDLPRules)))
+	mux.Handle("GET /admin/servers", s.protect(s.requireSystem(s.handleListServers)))
+	mux.Handle("POST /admin/servers", s.protect(s.requireSystem(s.handleCreateServer)))
+	mux.Handle("GET /admin/servers/{serverID}", s.protect(s.requireSystem(s.handleGetServer)))
+	mux.Handle("PUT /admin/servers/{serverID}", s.protect(s.requireSystem(s.handleUpdateServer)))
+	mux.Handle("DELETE /admin/servers/{serverID}", s.protect(s.requireSystem(s.handleDeleteServer)))
+	mux.HandleFunc("GET /admin/ui/servers", s.handleUIServers)
+	mux.HandleFunc("POST /admin/ui/servers", s.handleUICreateServer)
+	mux.HandleFunc("PUT /admin/ui/servers/{serverID}", s.handleUIUpdateServer)
+	mux.HandleFunc("POST /admin/ui/servers/{serverID}/delete", s.handleUIDeleteServer)
+	mux.HandleFunc("DELETE /admin/ui/servers/{serverID}", s.handleUIDeleteServer)
 	mux.Handle("GET /admin/dlp-rules/{id}", s.protect(http.HandlerFunc(s.handleGetDLPRule)))
 	mux.Handle("PUT /admin/dlp-rules/{id}", s.protect(http.HandlerFunc(s.handleUpdateDLPRule)))
 	mux.Handle("DELETE /admin/dlp-rules/{id}", s.protect(http.HandlerFunc(s.handleDeleteDLPRule)))

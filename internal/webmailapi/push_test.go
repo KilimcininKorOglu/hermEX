@@ -5,6 +5,8 @@ import (
 	"crypto/ecdh"
 	"encoding/base64"
 	"testing"
+
+	"hermex/internal/directory"
 )
 
 // TestVapidKeysStableAndValid proves the VAPID keypair derived from the secret is
@@ -44,5 +46,34 @@ func TestVapidKeysStableAndValid(t *testing.T) {
 	}
 	if pubOther == pub1 {
 		t.Fatal("different secrets produced the same public key")
+	}
+}
+
+type fakeNodePushStore struct {
+	gotNodeID int
+}
+
+func (f *fakeNodePushStore) SavePushSubscription(directory.PushSubscription) error { return nil }
+func (f *fakeNodePushStore) ListPushSubscriptions(string) ([]directory.PushSubscription, error) {
+	return nil, nil
+}
+func (f *fakeNodePushStore) DeletePushSubscription(string) error { return nil }
+func (f *fakeNodePushStore) PushSubscriberEmails() ([]string, error) {
+	return []string{"global@example.com"}, nil
+}
+func (f *fakeNodePushStore) PushSubscriberEmailsByHomeserver(nodeID int) ([]string, error) {
+	f.gotNodeID = nodeID
+	return []string{"node2@example.com"}, nil
+}
+
+func TestPushPollUsesNodeScopedSubscribers(t *testing.T) {
+	srv := &Server{}
+	srv.SetNodeID(2)
+	store := &fakeNodePushStore{}
+	got, err := srv.subscriberEmailsForNode(store)
+	mustNoErr(t, "subscriberEmailsForNode", err)
+	wantEq(t, "queried nodeID", store.gotNodeID, 2)
+	if len(got) != 1 || got[0] != "node2@example.com" {
+		t.Fatalf("subscriberEmailsForNode = %v, want [node2@example.com]", got)
 	}
 }

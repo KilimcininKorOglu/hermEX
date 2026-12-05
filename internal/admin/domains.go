@@ -113,6 +113,7 @@ func (s *Server) handleUpdateDomain(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		Status         *int    `json:"status"`
+		Homeserver     *int    `json:"homeserver"`
 		MaxUser        *int64  `json:"maxUser"`
 		Title          *string `json:"title"`
 		Address        *string `json:"address"`
@@ -132,8 +133,14 @@ func (s *Server) handleUpdateDomain(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid sieveRuleMode", http.StatusBadRequest)
 		return
 	}
+	hs := orKeep(req.Homeserver, cur.Homeserver)
+	if hs < 0 || hs > 255 {
+		http.Error(w, "homeserver outside 0..255", http.StatusBadRequest)
+		return
+	}
 	upd := directory.DomainUpdate{
 		Status:         orKeep(req.Status, cur.Status),
+		Homeserver:     hs,
 		MaxUser:        orKeep(req.MaxUser, cur.MaxUser),
 		Title:          orKeep(req.Title, cur.Title),
 		Address:        orKeep(req.Address, cur.Address),
@@ -186,7 +193,11 @@ func (s *Server) handleCreateDomain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.MaxUser > 0 {
-		if _, err := s.dir.UpdateDomain(id, directory.DomainUpdate{MaxUser: req.MaxUser}); err != nil {
+		upd := directory.DomainUpdate{MaxUser: req.MaxUser}
+		if dd, ok, gErr := s.dir.GetDomain(id); gErr == nil && ok {
+			upd.Homeserver = dd.Homeserver
+		}
+		if _, err := s.dir.UpdateDomain(id, upd); err != nil {
 			s.fail(w, "created the domain, but could not set the user limit", err, http.StatusInternalServerError)
 			return
 		}

@@ -46,7 +46,11 @@
 </select></label>
 <label>{{t "userDetail.language"}} <input type="text" name="lang" value="{{.User.Lang}}" placeholder="en_US"></label>
 <label>{{t "userDetail.timezone"}} <input type="text" name="timezone" value="{{.User.Timezone}}" placeholder="Europe/Istanbul"></label>
-<label>{{t "userDetail.homeserver"}} <input type="number" name="homeserver" value="{{.User.Homeserver}}" min="0" max="255"></label>
+<label>{{t "userDetail.homeserver"}}
+{{if .Servers}}<select name="homeserver">
+{{range .Servers}}<option value="{{.ID}}"{{if eq .ID $.User.Homeserver}} selected{{end}}>#{{.ID}} - {{.Name}}{{if .Hostname}} ({{.Hostname}}){{end}}</option>
+{{end}}{{if not .HasSelectedServer}}<option value="{{.User.Homeserver}}" selected>#{{.User.Homeserver}}</option>{{end}}
+</select>{{else}}<input type="number" name="homeserver" value="{{.User.Homeserver}}" min="0" max="255">{{end}}</label>
 <div>
 <p class="field-label">{{t "users.allowedProtocols"}}</p>
 <div class="checks">

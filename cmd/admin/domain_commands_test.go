@@ -8,7 +8,7 @@ import (
 
 func TestDomainCommandsRegistered(t *testing.T) {
 	expected := []string{
-		"list-domains", "show-domain", "update-domain", "delete-domain",
+		"list-domains", "show-domain", "update-domain", "set-domain-homeserver", "delete-domain",
 		"set-catchall", "set-split-domain", "set-domain-gateway",
 		"check-dns", "set-domain-branding", "set-domain-sendername",
 		"set-domain-defaults", "set-domain-syncpolicy",
@@ -32,12 +32,18 @@ func TestDomainStatusLabel(t *testing.T) {
 }
 
 func TestParseDomainUpdateArgs(t *testing.T) {
-	args := []string{"--status=suspended", "--max-users=50", "--plus-addressing=off", "--mta-sts=on", "--wkd=on"}
+	args := []string{"--status=suspended", "--homeserver=3", "--max-users=50", "--plus-addressing=off", "--mta-sts=on", "--wkd=on"}
 	opts, err := parseDomainUpdateArgs(args)
 	if err != nil {
 		t.Fatalf("parseDomainUpdateArgs failed: %v", err)
 	}
 	assertUpdateOpts(t, opts)
+	if opts.homeserver == nil || *opts.homeserver != 3 {
+		t.Errorf("homeserver = %v, want 3", opts.homeserver)
+	}
+	if _, badErr := parseDomainUpdateArgs([]string{"--homeserver=256"}); badErr == nil {
+		t.Fatal("expected out-of-range --homeserver=256 to fail")
+	}
 }
 
 func assertBoolOpt(t *testing.T, name string, got *bool, want bool) {

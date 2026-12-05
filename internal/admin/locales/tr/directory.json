@@ -99,6 +99,7 @@
     "sieveModeSieveOnly": "Yalnızca Sieve (gelen kutusu kurallarını atla)",
     "sieveModeRulesFirst": "Önce gelen kutusu kuralları, sonra Sieve",
     "sieveRuleModeInvalid": "Geçersiz Sieve kural modu.",
+    "homeserver": "Varsayılan ana sunucu",
     "save": "Kaydet",
     "publicFoldersTitle": "Genel klasörler",
     "publicFoldersDesc": "Bu alan adının tüm kullanıcılarının paylaştığı klasörler.",

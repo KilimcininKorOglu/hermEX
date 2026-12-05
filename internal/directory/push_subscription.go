@@ -84,7 +84,16 @@ func (d *SQLDirectory) DeletePushSubscription(endpoint string) error {
 // PushSubscriberEmails returns the distinct emails that have at least one push
 // subscription, so the poll loop only watches mailboxes a device is listening to.
 func (d *SQLDirectory) PushSubscriberEmails() (out []string, err error) {
-	rows, err := d.db.Query(`SELECT DISTINCT email FROM push_subscriptions`)
+	return d.queryPushSubscriberEmails(`SELECT DISTINCT email FROM push_subscriptions`)
+}
+
+// PushSubscriberEmailsByHomeserver returns distinct push subscriber emails hosted on nodeID.
+func (d *SQLDirectory) PushSubscriberEmailsByHomeserver(nodeID int) (out []string, err error) {
+	return d.queryPushSubscriberEmails(`SELECT DISTINCT p.email FROM push_subscriptions p JOIN users u ON u.username = p.email WHERE u.homeserver = ?`, nodeID)
+}
+
+func (d *SQLDirectory) queryPushSubscriberEmails(q string, args ...any) (out []string, err error) {
+	rows, err := d.db.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}

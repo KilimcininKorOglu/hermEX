@@ -91,6 +91,13 @@ type Config struct {
 	NotifyURL    string `json:"notify_url"`    // base URL producers/consumers reach the notify daemon at (e.g. "http://notify:8080"); empty = push disabled, poll-only
 	NotifySecret string `json:"notify_secret"` // shared bearer secret authenticating publish/subscribe; required to serve the relay, which refuses to start without it
 
+	// Multi-node cluster identity (Model 2): NodeID selects which users.homeserver mailboxes
+	// local workers process (nil defaults to 0). InternalPodAddr and InternalPodSecret will
+	// power the signed cross-pod HTTP bridge.
+	NodeID            *int   `json:"node_id,omitempty"`
+	InternalPodAddr   string `json:"internal_pod_addr,omitempty"`
+	InternalPodSecret string `json:"internal_pod_secret,omitempty"`
+
 	// LegacyHealthTargets is read for an upgrade only: the monitored daemons live
 	// in the directory database and are managed on the admin Live status page. The admin server imports this list
 	// once, into an empty table, so an existing deployment keeps its monitor.
@@ -124,6 +131,7 @@ func (c *Config) checkSecrets() error {
 		{"key_secret", c.KeySecret},
 		{"digest_secret", c.DigestSecret},
 		{"notify_secret", c.NotifySecret},
+		{"internal_pod_secret", c.InternalPodSecret},
 	} {
 		if entry.value == PlaceholderSecret {
 			return fmt.Errorf("config: %s is still the example placeholder; generate one with: openssl rand -hex 32", entry.field)
@@ -151,7 +159,28 @@ func Load(path string) (*Config, error) {
 	if c.DataDir == "" {
 		return nil, fmt.Errorf("config: data_dir is required")
 	}
+	if err := c.checkNodeID(); err != nil {
+		return nil, err
+	}
 	return &c, nil
+}
+
+// NodeIDValue returns the configured cluster node ID, defaulting to 0 when unset.
+func (c *Config) NodeIDValue() int {
+	if c == nil || c.NodeID == nil {
+		return 0
+	}
+	return *c.NodeID
+}
+
+func (c *Config) checkNodeID() error {
+	if c.NodeID == nil {
+		return nil
+	}
+	if *c.NodeID < 0 || *c.NodeID > 255 {
+		return fmt.Errorf("config: node_id %d is outside 0..255", *c.NodeID)
+	}
+	return nil
 }
 
 // TLSConfig builds a hardened server TLS configuration from the configured

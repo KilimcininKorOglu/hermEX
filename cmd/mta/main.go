@@ -427,7 +427,7 @@ func (d *mtaDaemon) startServer(scorer *antispam.Scorer, lim limiters, addr stri
 	// active by a panel reading the toggle alone, and no goroutine existed to
 	// report otherwise. It now starts, sees the same toggle, and says on every run
 	// that it cannot send.
-	go runDigest(dir, []byte(cfg.DigestSecret), cfg.Hostname, d.lockPass(directory.LockDigest), logger)
+	go runDigest(dir, cfg.NodeIDValue(), []byte(cfg.DigestSecret), cfg.Hostname, d.lockPass(directory.NodeLockName(directory.LockDigest, cfg.NodeIDValue())), logger)
 	srv := &smtp.Server{Backend: &mta.Backend{Accounts: dir, Spool: d.spool, Logger: logger, Scorer: scorer, History: dir, Greylist: lim.greylist, RateLimit: lim.rate, Thresholds: dir, RecipientAccess: dir, Outbound: lim.outbound, Limiter: lim.login, Reports: dir, DMARC: gatedDMARC{sw: d.dmarc, rec: d.spool}, AuthServID: cfg.Hostname, Forwarding: d.forward}, Hostname: cfg.Hostname, Logger: logger}
 	// The built-in ceiling holds from the first accepted connection, so a settings
 	// read that fails at startup still leaves inbound DATA bounded.
@@ -546,8 +546,10 @@ func (d *mtaDaemon) sendLaterLoop() lifecycle.Component {
 	// lifecycle.Loop, not lifecycle.Func: shutdown must wait for the sweep to
 	// return, because the cleanups that follow close the spool and the directory
 	// database this loop delivers through.
+	nodeID := cfg.NodeIDValue()
+	scoped := nodeMailboxOwners{SQLDirectory: dir, nodeID: nodeID}
 	return lifecycle.Loop(func(ctx context.Context) {
-		runSendLater(ctx, dir, bind, d.lockPass(directory.LockSendLater), sendLaterInterval, logger)
+		runSendLater(ctx, scoped, bind, d.lockPass(directory.NodeLockName(directory.LockSendLater, nodeID)), sendLaterInterval, logger)
 	})
 }
 
@@ -1106,12 +1108,31 @@ func runRelayMaintenance(dir *directory.SQLDirectory, logger *logging.Logger, w 
 // configured interval has elapsed since the last; the per-mailbox watermark keeps each
 // pass to mail that arrived since that mailbox's last summary. Release links are valid
 // for the interval plus a week's grace so a user has time to act before they expire.
-func runDigest(dir *directory.SQLDirectory, secret []byte, hostname string, guard func() (func(), bool), logger *logging.Logger) {
+type nodeMailboxOwners struct {
+	*directory.SQLDirectory
+	nodeID int
+}
+
+func (n nodeMailboxOwners) MailboxOwners() ([]directory.MailboxOwner, error) {
+	return n.MailboxOwnersByHomeserver(n.nodeID)
+}
+
+type nodeDigestDirectory struct {
+	*directory.SQLDirectory
+	nodeID int
+}
+
+func (n nodeDigestDirectory) ListUsers() ([]directory.UserInfo, error) {
+	return n.ListUsersByHomeserver(n.nodeID)
+}
+
+func runDigest(dir *directory.SQLDirectory, nodeID int, secret []byte, hostname string, guard func() (func(), bool), logger *logging.Logger) {
 	const checkEvery = time.Hour
 	const grace = 7 * 24 * time.Hour
 	t := time.NewTicker(checkEvery)
 	defer t.Stop()
 	var lastRun time.Time
+	scoped := nodeDigestDirectory{SQLDirectory: dir, nodeID: nodeID}
 	for range t.C {
 		s, found, err := dir.GetDigestSettings()
 		if err != nil || !found || !s.Enabled {
@@ -1128,7 +1149,7 @@ func runDigest(dir *directory.SQLDirectory, secret []byte, hostname string, guar
 			continue
 		}
 		runner := &mta.DigestRunner{
-			Dir: dir, Secret: secret, BaseURL: s.BaseURL, Hostname: hostname,
+			Dir: scoped, Secret: secret, BaseURL: s.BaseURL, Hostname: hostname,
 			TokenTTL: interval + grace, Now: time.Now, Logger: logger,
 		}
 		n, ran := digestOnce(runner, guard)

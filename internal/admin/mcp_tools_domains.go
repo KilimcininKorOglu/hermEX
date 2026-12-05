@@ -28,6 +28,7 @@ type mcpCreateDomainIn struct {
 type mcpUpdateDomainIn struct {
 	Domain         string  `json:"domain" jsonschema:"domain name or numeric ID"`
 	Status         *int    `json:"status,omitempty" jsonschema:"domain status (0 active, 1 suspended)"`
+	Homeserver     *int    `json:"homeserver,omitempty" jsonschema:"default backend node ID for new mailboxes (0-255)"`
 	MaxUsers       *int64  `json:"max_users,omitempty" jsonschema:"max users (0 for unlimited)"`
 	OrgID          *int64  `json:"org_id,omitempty" jsonschema:"organization ID"`
 	Title          *string `json:"title,omitempty"`
@@ -372,6 +373,7 @@ func (s *Server) mcpUpdateDomain(sess mcpSession, in mcpUpdateDomainIn) (*mcp.Ca
 	}
 	upd := directory.DomainUpdate{
 		Status:         orKeep(in.Status, dd.Status),
+		Homeserver:     orKeep(in.Homeserver, dd.Homeserver),
 		MaxUser:        orKeep(in.MaxUsers, dd.MaxUser),
 		Title:          orKeep(in.Title, dd.Title),
 		Address:        orKeep(in.Address, dd.Address),

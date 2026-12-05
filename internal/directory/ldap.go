@@ -188,7 +188,7 @@ func (d *SQLDirectory) UpsertLDAPUser(username string, externid []byte, maildir 
 	case !errors.Is(err, sql.ErrNoRows):
 		return false, err
 	}
-	domainID, err := d.newAccountDomainID(username)
+	domainID, homeserver, err := d.newAccountDomainID(username)
 	if err != nil {
 		return false, err
 	}
@@ -203,8 +203,8 @@ func (d *SQLDirectory) UpsertLDAPUser(username string, externid []byte, maildir 
 	if _, err = tx.Exec(
 		`INSERT INTO users
 		   (username, password, domain_id, homeserver, maildir, lang, timezone, privilege_bits, address_status, display_type, externid)
-		 VALUES (?, '', ?, 0, ?, '', '', ?, 0, 0, ?)`,
-		username, domainID, maildir, privIMAPPOP3|privSMTP, externid); err != nil {
+		 VALUES (?, '', ?, ?, ?, '', '', ?, 0, 0, ?)`,
+		username, domainID, homeserver, maildir, privIMAPPOP3|privSMTP, externid); err != nil {
 		return false, err
 	}
 	if err = provisionMailbox(maildir); err != nil {
@@ -214,18 +214,19 @@ func (d *SQLDirectory) UpsertLDAPUser(username string, externid []byte, maildir 
 }
 
 // newAccountDomainID validates an address a new account is to be created under
-// and returns the id of its domain, which must already exist.
-func (d *SQLDirectory) newAccountDomainID(username string) (int64, error) {
+// and returns the id and homeserver of its domain, which must already exist.
+func (d *SQLDirectory) newAccountDomainID(username string) (int64, int, error) {
 	if err := ValidateAddress(username); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	domain := AddressDomain(username)
 	var domainID int64
-	err := d.db.QueryRow(`SELECT id FROM domains WHERE domainname = ?`, domain).Scan(&domainID)
+	var homeserver int
+	err := d.db.QueryRow(`SELECT id, homeserver FROM domains WHERE domainname = ?`, domain).Scan(&domainID, &homeserver)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, fmt.Errorf("directory: domain %q not found", domain)
+		return 0, 0, fmt.Errorf("directory: domain %q not found", domain)
 	}
-	return domainID, err
+	return domainID, homeserver, err
 }
 
 // ErrInsecureLDAP rejects a configuration that would bind in the clear. The

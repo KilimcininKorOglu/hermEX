@@ -55,7 +55,16 @@ func (d *SQLDirectory) SetRecoverableSettings(s RecoverableSettings) error {
 // AllMaildirs returns every user's mailbox directory, skipping accounts without one
 // (contacts and similar non-login users carry an empty maildir).
 func (d *SQLDirectory) AllMaildirs() (out []string, err error) {
-	rows, err := d.db.Query(`SELECT maildir FROM users WHERE maildir <> ''`)
+	return d.queryAllMaildirs(`SELECT maildir FROM users WHERE maildir <> ''`)
+}
+
+// AllMaildirsByHomeserver returns non-empty mailbox paths belonging to nodeID.
+func (d *SQLDirectory) AllMaildirsByHomeserver(nodeID int) (out []string, err error) {
+	return d.queryAllMaildirs(`SELECT maildir FROM users WHERE maildir <> '' AND homeserver = ?`, nodeID)
+}
+
+func (d *SQLDirectory) queryAllMaildirs(q string, args ...any) (out []string, err error) {
+	rows, err := d.db.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -146,6 +155,23 @@ func provisionIfMissing(md string) (bool, error) {
 // returning how many it purged. A window of 0 or less disables auto-purge (items are
 // kept until manually purged). A mailbox that cannot be opened is skipped, not fatal.
 func (d *SQLDirectory) SweepRecoverableItems(now time.Time) (int, error) {
+	maildirs, err := d.AllMaildirs()
+	if err != nil {
+		return 0, err
+	}
+	return d.sweepRecoverableMaildirs(now, maildirs)
+}
+
+// SweepRecoverableItemsForHomeserver sweeps soft-deleted items only on mailboxes assigned to nodeID.
+func (d *SQLDirectory) SweepRecoverableItemsForHomeserver(now time.Time, nodeID int) (int, error) {
+	maildirs, err := d.AllMaildirsByHomeserver(nodeID)
+	if err != nil {
+		return 0, err
+	}
+	return d.sweepRecoverableMaildirs(now, maildirs)
+}
+
+func (d *SQLDirectory) sweepRecoverableMaildirs(now time.Time, maildirs []string) (int, error) {
 	s, found, err := d.GetRecoverableSettings()
 	if err != nil {
 		return 0, err
@@ -157,13 +183,7 @@ func (d *SQLDirectory) SweepRecoverableItems(now time.Time) (int, error) {
 	if days <= 0 {
 		return 0, nil
 	}
-	// AddDate, not a Duration: days * 24h overflows int64 nanoseconds past about
-	// 106751 days and wraps into a cutoff in the future that purges every item.
 	cutoff := now.AddDate(0, 0, -days)
-	maildirs, err := d.AllMaildirs()
-	if err != nil {
-		return 0, err
-	}
 	held, err := d.HeldMaildirs(now)
 	if err != nil {
 		return 0, err
