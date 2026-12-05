@@ -211,3 +211,18 @@ func TestTokenize(t *testing.T) {
 		}
 	}
 }
+
+func TestBayesMerge(t *testing.T) {
+	dst := NewBayesModel()
+	dst.Train("cheap pills offer", true)
+	src := NewBayesModel()
+	src.Train("cheap pharmacy viagra", true)
+	src.Train("project agenda notes", false)
+	dst.Merge(nil)
+	dst.Merge(src)
+	wantEq(t, dst.SpamMsgs, 2, "merged SpamMsgs")
+	wantEq(t, dst.HamMsgs, 1, "merged HamMsgs")
+	wantEq(t, dst.SpamTokens["cheap"], 2, "merged cheap token")
+	wantEq(t, dst.SpamTokens["viagra"], 1, "merged viagra token")
+	wantEq(t, dst.HamTokens["agenda"], 1, "merged agenda token")
+}

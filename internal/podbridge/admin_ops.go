@@ -1,0 +1,495 @@
+package podbridge
+
+import (
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+
+	"hermex/internal/logging"
+	"hermex/internal/mapi"
+	"hermex/internal/mbox"
+	"hermex/internal/objectstore"
+	"hermex/internal/pst"
+)
+
+func (h *Handler) handleAdminStore(w http.ResponseWriter, r *http.Request) {
+	var req AdminStoreReq
+	if !decodeJSONReq(w, r, &req) {
+		return
+	}
+	clean, ok := h.validStorePath(req.Maildir)
+	if !ok {
+		http.Error(w, "invalid maildir path", http.StatusForbidden)
+		return
+	}
+	fn, found := h.storeOp[req.Op]
+	if !found {
+		http.Error(w, "unknown admin store op", http.StatusBadRequest)
+		return
+	}
+	st, err := openAdminTargetStore(req.Op, clean)
+	if errors.Is(err, objectstore.ErrNotProvisioned) {
+		if isReadOnlyStoreOp(req.Op) {
+			writeJSONResp(w, AdminStoreResp{})
+			return
+		}
+		http.Error(w, objectstore.ErrNotProvisioned.Error(), http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	defer h.closeLogged(st, "podbridge.admin_store.close", clean)
+	resp, err := fn(st, req)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSONResp(w, resp)
+}
+
+func openAdminTargetStore(op, maildir string) (*objectstore.Store, error) {
+	if isExistingOnlyStoreOp(op) {
+		return objectstore.OpenExisting(maildir)
+	}
+	if isReadOnlyStoreOp(op) {
+		return objectstore.OpenExisting(maildir)
+	}
+	return objectstore.Open(maildir)
+}
+
+func isExistingOnlyStoreOp(op string) bool {
+	switch op {
+	case "resync_device", "delete_device", "wipe_device", "cancel_device_wipe", "export_held", "clear_openpgp":
+		return true
+	}
+	return false
+}
+
+func isReadOnlyStoreOp(op string) bool {
+	switch op {
+	case "get_oof", "list_devices", "get_quota", "get_delegates", "get_delegate_access",
+		"get_send_as", "get_send_on_behalf", "get_sent_copy", "get_meeting",
+		"get_store_owners", "get_sync_policy", "list_folders", "list_folder_perms",
+		"list_held", "get_openpgp":
+		return true
+	}
+	return false
+}
+
+func (h *Handler) buildStoreDispatch() map[string]func(*objectstore.Store, AdminStoreReq) (AdminStoreResp, error) {
+	return map[string]func(*objectstore.Store, AdminStoreReq) (AdminStoreResp, error){
+		"get_oof":             storeGetOOF,
+		"set_oof":             storeSetOOF,
+		"list_devices":        h.storeListDevices,
+		"resync_device":       h.storeResyncDevice,
+		"delete_device":       h.storeDeleteDevice,
+		"wipe_device":         h.storeWipeDevice,
+		"cancel_device_wipe":  h.storeCancelDeviceWipe,
+		"get_quota":           storeGetQuota,
+		"set_quota":           storeSetQuota,
+		"get_delegates":       storeGetDelegates,
+		"set_delegates":       storeSetDelegates,
+		"get_delegate_access": storeGetDelegateAccess,
+		"set_delegate_access": storeSetDelegateAccess,
+		"get_send_as":         storeGetSendAs,
+		"set_send_as":         storeSetSendAs,
+		"get_send_on_behalf":  storeGetSendOnBehalf,
+		"set_send_on_behalf":  storeSetSendOnBehalf,
+		"get_sent_copy":       storeGetSentCopy,
+		"set_sent_copy":       storeSetSentCopy,
+		"get_meeting":         storeGetMeeting,
+		"set_meeting":         storeSetMeeting,
+		"get_store_owners":    storeGetStoreOwners,
+		"set_store_owners":    storeSetStoreOwners,
+		"get_sync_policy":     storeGetSyncPolicy,
+		"set_sync_policy":     storeSetSyncPolicy,
+		"list_folders":        storeListFolders,
+		"list_folder_perms":   storeListFolderPerms,
+		"set_folder_perm":     storeSetFolderPerm,
+		"remove_folder_perm":  storeRemoveFolderPerm,
+		"list_held":           storeListHeld,
+		"export_held":         storeExportHeld,
+		"get_openpgp":         storeGetOpenPGP,
+		"clear_openpgp":       storeClearOpenPGP,
+	}
+}
+
+func storeGetOOF(st *objectstore.Store, _ AdminStoreReq) (AdminStoreResp, error) {
+	v, err := st.GetOOFSettings()
+	return AdminStoreResp{OOF: &v}, err
+}
+
+func storeSetOOF(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	if req.OOF == nil {
+		return AdminStoreResp{}, errors.New("missing oof settings")
+	}
+	return AdminStoreResp{}, st.SetOOFSettings(*req.OOF)
+}
+
+func (h *Handler) storeListDevices(st *objectstore.Store, _ AdminStoreReq) (AdminStoreResp, error) {
+	if h.cfg.Devices == nil {
+		return AdminStoreResp{}, errors.New("device store handler unavailable")
+	}
+	devs, err := h.cfg.Devices.List(st)
+	return AdminStoreResp{Devices: devs}, err
+}
+
+func (h *Handler) storeResyncDevice(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	if h.cfg.Devices == nil {
+		return AdminStoreResp{}, errors.New("device store handler unavailable")
+	}
+	return AdminStoreResp{}, h.cfg.Devices.Resync(st, req.DeviceID)
+}
+
+func (h *Handler) storeDeleteDevice(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	if h.cfg.Devices == nil {
+		return AdminStoreResp{}, errors.New("device store handler unavailable")
+	}
+	return AdminStoreResp{}, h.cfg.Devices.Delete(st, req.DeviceID)
+}
+
+func (h *Handler) storeWipeDevice(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	if h.cfg.Devices == nil {
+		return AdminStoreResp{}, errors.New("device store handler unavailable")
+	}
+	return AdminStoreResp{}, h.cfg.Devices.RequestWipe(st, req.DeviceID, req.AccountOnly)
+}
+
+func (h *Handler) storeCancelDeviceWipe(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	if h.cfg.Devices == nil {
+		return AdminStoreResp{}, errors.New("device store handler unavailable")
+	}
+	return AdminStoreResp{}, h.cfg.Devices.CancelWipe(st, req.DeviceID)
+}
+
+func storeGetQuota(st *objectstore.Store, _ AdminStoreReq) (AdminStoreResp, error) {
+	q, err := st.GetQuota()
+	if err != nil {
+		return AdminStoreResp{}, err
+	}
+	used, err := st.MailboxSize()
+	return AdminStoreResp{Quota: &q, UsedBytes: used}, err
+}
+
+func storeSetQuota(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	if req.Quota == nil {
+		return AdminStoreResp{}, errors.New("missing quota limits")
+	}
+	return AdminStoreResp{}, st.SetQuota(*req.Quota)
+}
+
+func storeGetDelegates(st *objectstore.Store, _ AdminStoreReq) (AdminStoreResp, error) {
+	list, err := st.GetDelegates()
+	return AdminStoreResp{List: list}, err
+}
+
+func storeSetDelegates(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	return AdminStoreResp{}, st.SetDelegates(req.List)
+}
+
+func storeGetDelegateAccess(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	out := make(map[string]objectstore.DelegateAccess, len(req.List))
+	for _, g := range req.List {
+		byFolder, err := st.DelegateFolderRights(g)
+		if err != nil {
+			return AdminStoreResp{}, err
+		}
+		out[g] = objectstore.DelegateAccessOf(byFolder)
+	}
+	return AdminStoreResp{DelegateAccess: out}, nil
+}
+
+func storeSetDelegateAccess(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	return AdminStoreResp{}, st.SetDelegateFolderRights(req.Grantee, req.DelegateAcc.Rights())
+}
+
+func storeGetSendAs(st *objectstore.Store, _ AdminStoreReq) (AdminStoreResp, error) {
+	list, err := st.GetSendAs()
+	return AdminStoreResp{List: list}, err
+}
+
+func storeSetSendAs(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	return AdminStoreResp{}, st.SetSendAs(req.List)
+}
+
+func storeGetSendOnBehalf(st *objectstore.Store, _ AdminStoreReq) (AdminStoreResp, error) {
+	list, err := st.GetSendOnBehalf()
+	return AdminStoreResp{List: list}, err
+}
+
+func storeSetSendOnBehalf(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	return AdminStoreResp{}, st.SetSendOnBehalf(req.List)
+}
+
+func storeGetSentCopy(st *objectstore.Store, _ AdminStoreReq) (AdminStoreResp, error) {
+	v, err := st.GetSentCopyConfig()
+	return AdminStoreResp{SentCopy: &v}, err
+}
+
+func storeSetSentCopy(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	if req.SentCopy == nil {
+		return AdminStoreResp{}, errors.New("missing sent-copy config")
+	}
+	return AdminStoreResp{}, st.SetSentCopyConfig(*req.SentCopy)
+}
+
+func storeGetMeeting(st *objectstore.Store, _ AdminStoreReq) (AdminStoreResp, error) {
+	v, err := st.GetMeetingConfig()
+	return AdminStoreResp{Meeting: &v}, err
+}
+
+func storeSetMeeting(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	if req.Meeting == nil {
+		return AdminStoreResp{}, errors.New("missing meeting config")
+	}
+	return AdminStoreResp{}, st.SetMeetingConfig(*req.Meeting)
+}
+
+func storeGetStoreOwners(st *objectstore.Store, _ AdminStoreReq) (AdminStoreResp, error) {
+	list, err := st.GetStoreOwners()
+	return AdminStoreResp{List: list}, err
+}
+
+func storeSetStoreOwners(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	return AdminStoreResp{}, st.SetStoreOwners(req.List)
+}
+
+func storeGetSyncPolicy(st *objectstore.Store, _ AdminStoreReq) (AdminStoreResp, error) {
+	p, err := st.GetSyncPolicy()
+	return AdminStoreResp{SyncPolicy: &p}, err
+}
+
+func storeSetSyncPolicy(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	if req.SyncPolicy == nil {
+		return AdminStoreResp{}, errors.New("missing sync policy")
+	}
+	return AdminStoreResp{}, st.SetSyncPolicy(*req.SyncPolicy)
+}
+
+func storeListFolders(st *objectstore.Store, _ AdminStoreReq) (AdminStoreResp, error) {
+	list, err := st.ListFolders()
+	return AdminStoreResp{Folders: list}, err
+}
+
+func storeListFolderPerms(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	list, err := st.ListPermissions(req.FolderID)
+	return AdminStoreResp{Perms: list}, err
+}
+
+func storeSetFolderPerm(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	return AdminStoreResp{}, st.ModifyPermissions(req.FolderID, false, []objectstore.PermissionChange{
+		{Op: objectstore.PermAdd, Username: req.Username, Rights: req.Rights},
+	})
+}
+
+func storeRemoveFolderPerm(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	return AdminStoreResp{}, st.ModifyPermissions(req.FolderID, false, []objectstore.PermissionChange{
+		{Op: objectstore.PermRemove, MemberID: req.MemberID},
+	})
+}
+
+func storeListHeld(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	items, err := st.ListHeldItems(req.Limit)
+	return AdminStoreResp{HeldItems: items}, err
+}
+
+func storeExportHeld(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	raw, err := st.ExportHeldItem(req.MessageID)
+	return AdminStoreResp{RawB64: base64.StdEncoding.EncodeToString(raw)}, err
+}
+
+func storeGetOpenPGP(st *objectstore.Store, _ AdminStoreReq) (AdminStoreResp, error) {
+	id, found, err := st.GetOpenPGPIdentity()
+	if err != nil {
+		return AdminStoreResp{}, err
+	}
+	if !found {
+		return AdminStoreResp{Found: false}, nil
+	}
+	return AdminStoreResp{OpenPGP: &id, Found: true}, nil
+}
+
+func storeClearOpenPGP(st *objectstore.Store, _ AdminStoreReq) (AdminStoreResp, error) {
+	return AdminStoreResp{}, st.ClearOpenPGPIdentity()
+}
+
+func (h *Handler) handleAdminQuarantine(w http.ResponseWriter, r *http.Request) {
+	var req AdminQuarantineReq
+	if !decodeJSONReq(w, r, &req) {
+		return
+	}
+	clean, ok := h.validStorePath(req.Maildir)
+	if !ok {
+		http.Error(w, "invalid maildir path", http.StatusForbidden)
+		return
+	}
+	st, err := objectstore.OpenExisting(clean)
+	if errors.Is(err, objectstore.ErrNotProvisioned) {
+		writeJSONResp(w, AdminQuarantineResp{})
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	defer h.closeLogged(st, "podbridge.quarantine.close", clean)
+	if err := h.mutateAdminQuarantine(st, req); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	msgs, err := st.ListMessages(int64(mapi.PrivateFIDJunk))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSONResp(w, AdminQuarantineResp{Items: mapQuarantineItems(msgs)})
+}
+
+func (h *Handler) mutateAdminQuarantine(st *objectstore.Store, req AdminQuarantineReq) error {
+	switch req.Op {
+	case "list":
+		return nil
+	case "release":
+		_, err := st.MoveMessage(int64(mapi.PrivateFIDJunk), req.UID, int64(mapi.PrivateFIDInbox))
+		return err
+	case "delete":
+		return st.DeleteMessage(int64(mapi.PrivateFIDJunk), req.UID)
+	default:
+		return errors.New("unknown quarantine op")
+	}
+}
+
+func mapQuarantineItems(msgs []objectstore.MessageInfo) []QuarantineItem {
+	items := make([]QuarantineItem, 0, len(msgs))
+	for _, m := range msgs {
+		items = append(items, QuarantineItem{
+			UID: m.UID, InternalDate: m.InternalDate, Sender: m.Sender, Subject: m.Subject, Size: m.Size,
+		})
+	}
+	return items
+}
+
+func (h *Handler) handleAdminExport(w http.ResponseWriter, r *http.Request) {
+	var req ExportParams
+	if !decodeJSONReq(w, r, &req) {
+		return
+	}
+	clean, ok := h.validStorePath(req.Maildir)
+	if !ok {
+		http.Error(w, "invalid maildir path", http.StatusForbidden)
+		return
+	}
+	st, err := objectstore.OpenExisting(clean)
+	if errors.Is(err, objectstore.ErrNotProvisioned) {
+		http.Error(w, objectstore.ErrNotProvisioned.Error(), http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	defer h.closeLogged(st, "podbridge.export.close", clean)
+	if req.Format == "pst" {
+		w.Header().Set("Content-Type", "application/vnd.ms-outlook")
+		if _, err := pst.ExportMailbox(st, w); err != nil {
+			h.closeLogged(st, "podbridge.export_pst.fail", err.Error())
+		}
+		return
+	}
+	w.Header().Set("Content-Type", "application/mbox; charset=utf-8")
+	if err := exportFilteredMBOX(st, req.Folder, w); err != nil {
+		h.closeLogged(st, "podbridge.export_mbox.fail", err.Error())
+	}
+}
+
+func exportFilteredMBOX(st *objectstore.Store, folder string, w io.Writer) error {
+	trimmed := strings.TrimSpace(folder)
+	if trimmed == "" {
+		_, err := mbox.ExportMailbox(st, w)
+		return err
+	}
+	folders, err := st.ListFolders()
+	if err != nil {
+		return err
+	}
+	for _, f := range folders {
+		if strings.EqualFold(f.DisplayName, trimmed) {
+			_, err := mbox.ExportFolder(st, f.ID, w)
+			return err
+		}
+	}
+	return fmt.Errorf("folder %q not found", trimmed)
+}
+
+func (h *Handler) handleAdminImport(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	clean, ok := h.validStorePath(q.Get("maildir"))
+	if !ok {
+		http.Error(w, "invalid maildir path", http.StatusForbidden)
+		return
+	}
+	st, err := objectstore.Open(clean)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	defer h.closeLogged(st, "podbridge.import.close", clean)
+	dryRun := q.Get("dry_run") == "1"
+	skipDedup := q.Get("skip_dedup") == "1"
+	if q.Get("format") == "pst" {
+		stats, pErr := h.importPSTFromBody(st, r.Body, dryRun, skipDedup)
+		if pErr != nil {
+			http.Error(w, pErr.Error(), http.StatusBadRequest)
+			return
+		}
+		writeJSONResp(w, stats)
+		return
+	}
+	stats, mErr := mbox.Import(st, 0, r.Body, mbox.ImportOptions{DryRun: dryRun, SkipDedup: skipDedup})
+	if mErr != nil {
+		http.Error(w, mErr.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSONResp(w, ArchiveImportStats{
+		Folders: int(stats.Folders), Total: int(stats.Total), Copied: int(stats.Copied),
+		Skipped: int(stats.Skipped), Failed: int(stats.Failed),
+	})
+}
+
+func (h *Handler) importPSTFromBody(st *objectstore.Store, body io.Reader, dryRun, skipDedup bool) (ArchiveImportStats, error) {
+	tmp, err := os.CreateTemp("", "hermex-pod-pst-*")
+	if err != nil {
+		return ArchiveImportStats{}, err
+	}
+	defer func() {
+		if rErr := os.Remove(tmp.Name()); rErr != nil && !errors.Is(rErr, os.ErrNotExist) && h.cfg.Logger != nil {
+			h.cfg.Logger.Emit(logging.Event{
+				Level: logging.LevelWarn, Subsystem: logging.System, Name: "podbridge.pst_tmp_rm.fail", Err: rErr.Error(),
+			})
+		}
+	}()
+	n, err := io.Copy(tmp, body)
+	if err != nil {
+		if cErr := tmp.Close(); cErr != nil {
+			return ArchiveImportStats{}, cErr
+		}
+		return ArchiveImportStats{}, err
+	}
+	stats, iErr := pst.ImportMailbox(st, tmp, n, pst.ImportOptions{DryRun: dryRun, SkipDedup: skipDedup})
+	if cErr := tmp.Close(); cErr != nil && iErr == nil {
+		return ArchiveImportStats{}, cErr
+	}
+	if iErr != nil {
+		return ArchiveImportStats{}, iErr
+	}
+	return ArchiveImportStats{
+		Total:  stats.Copied + stats.Skipped + stats.Failed,
+		Copied: stats.Copied, Skipped: stats.Skipped, Failed: stats.Failed, LastError: stats.LastError,
+	}, nil
+}

@@ -2,6 +2,7 @@ package directory
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -131,4 +132,36 @@ func TestMigrationJobScopeCancelResumeAndStaleReset(t *testing.T) {
 	gotJ2, _, err := d.GetMigrationJob(j2)
 	mustNoErr(t, "get cancelled j2", err)
 	wantEq(t, "j2 status", gotJ2.Status, MigrationStatusCancelled)
+}
+
+func TestMigrationJobHomeserverScopedClaimAndReset(t *testing.T) {
+	d := freshSQL(t)
+	root := t.TempDir()
+	domID, err := d.CreateDomain("hs.test", root)
+	mustNoErr(t, "create hs.test", err)
+	mustNoErr(t, "upsert srv 2", d.UpsertServer(Server{ID: 2, Name: "pod2", Enabled: true}))
+	if _, uErr := d.UpdateDomain(domID, DomainUpdate{Status: 0, Homeserver: 2, MaxUser: 0}); uErr != nil {
+		t.Fatalf("UpdateDomain: %v", uErr)
+	}
+	if _, uErr := d.CreateUser("u2@hs.test", "Secret123!", filepath.Join(root, "u2")); uErr != nil {
+		t.Fatalf("CreateUser: %v", uErr)
+	}
+	jid, err := d.CreateMigrationJob(MigrationJob{
+		Kind: MigrationKindIMAPSync, DomainID: domID, TargetEmail: "u2@hs.test",
+		SourceHost: "s2", SourceUser: "u2", SourcePass: "pw2",
+	})
+	mustNoErr(t, "create jid", err)
+	if _, ok0, err0 := d.ClaimNextMigrationJobForHomeserver(0); err0 != nil || ok0 {
+		t.Fatalf("node 0 claimed remote job: (%v, %v)", ok0, err0)
+	}
+	claimed, ok2, err2 := d.ClaimNextMigrationJobForHomeserver(2)
+	mustNoErr(t, "claim node 2", err2)
+	wantEq(t, "claimed node 2", ok2 && claimed.ID == jid, true)
+
+	if n0, err0 := d.ResetStaleRunningMigrationsForHomeserver(0); err0 != nil || n0 != 0 {
+		t.Fatalf("node 0 reset count = (%d, %v), want 0", n0, err0)
+	}
+	if n2, err2 := d.ResetStaleRunningMigrationsForHomeserver(2); err2 != nil || n2 != 1 {
+		t.Fatalf("node 2 reset count = (%d, %v), want 1", n2, err2)
+	}
 }

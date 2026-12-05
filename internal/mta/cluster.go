@@ -17,6 +17,7 @@ import (
 	"hermex/internal/directory"
 	"hermex/internal/logging"
 	"hermex/internal/objectstore"
+	"hermex/internal/podbridge"
 	"hermex/internal/smtp"
 )
 
@@ -42,7 +43,20 @@ type clusterRuntime struct {
 	client *http.Client
 }
 
-var clusterHook atomic.Pointer[clusterRuntime]
+var (
+	clusterHook   atomic.Pointer[clusterRuntime]
+	podBridgeHook atomic.Pointer[podbridge.Client]
+)
+
+// EnablePodBridge installs the shared pod-bridge client for cross-pod represented Sent Items copies.
+func EnablePodBridge(cl *podbridge.Client) {
+	podBridgeHook.Store(cl)
+}
+
+// DisablePodBridge clears the pod-bridge client for test cleanup.
+func DisablePodBridge() {
+	podBridgeHook.Store(nil)
+}
 
 // EnableClusterDelivery installs the shared cluster router and HMAC secret used
 // by MTA delivery and quota checks across nodes.

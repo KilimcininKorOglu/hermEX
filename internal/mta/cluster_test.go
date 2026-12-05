@@ -15,6 +15,7 @@ import (
 	"hermex/internal/directory"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
+	"hermex/internal/podbridge"
 	"hermex/internal/smtp"
 )
 
@@ -233,4 +234,46 @@ func TestMTAClusterDefersWithTempErrorWhenTargetPodDown(t *testing.T) {
 	if !errors.As(dataErr, &tmp) {
 		t.Fatalf("down pod DATA error = %v, want *smtp.TempError", dataErr)
 	}
+}
+
+func TestMTARemoteSentCopyExclusiveViaPodBridge(t *testing.T) {
+	t.Cleanup(DisablePodBridge)
+	sharedDir := t.TempDir()
+	st, err := objectstore.Open(sharedDir)
+	mustNoErr(t, "open shared", err)
+	mustNoErr(t, "set sent copy", st.SetSentCopyConfig(objectstore.SentCopyConfig{ForSendAs: true, Exclusive: true}))
+	mustClose(t, st)
+
+	pod1Dir := &mtaClusterDir{accts: map[string]mtaClusterAcct{
+		"shared@hermex.test": {pass: "pw", dir: sharedDir, hs: 1},
+		"alice@hermex.test":  {pass: "pw", dir: t.TempDir(), hs: 0},
+	}}
+	secret := []byte("sentcopy-pod-secret")
+	h := podbridge.NewHandler(podbridge.HandlerConfig{
+		Accounts: pod1Dir,
+		Secret:   secret,
+		NodeID:   1,
+	})
+	ts := httptest.NewTLSServer(h)
+	defer ts.Close()
+
+	pod0Dir := &mtaClusterDir{
+		servers: []directory.Server{{ID: 1, Name: "pod1", InternalHTTPURL: ts.URL, Enabled: true}},
+		accts: map[string]mtaClusterAcct{
+			"shared@hermex.test": {pass: "pw", dir: filepath.Join(t.TempDir(), "remote-absent-shared"), hs: 1},
+			"alice@hermex.test":  {pass: "pw", dir: t.TempDir(), hs: 0},
+		},
+	}
+	EnablePodBridge(podbridge.NewClient(cluster.NewRouter(0, false, pod0Dir, pod0Dir, nil), secret, nil))
+
+	msg := []byte("From: shared@hermex.test\r\nTo: ext@example.net\r\nSubject: Remote SentCopy\r\n\r\nhi\r\n")
+	if !fileRepresentedCopy(pod0Dir, "alice@hermex.test", msg, time.Now()) {
+		t.Fatal("fileRepresentedCopy = false, want true (Exclusive remote copy)")
+	}
+	stCheck, err := objectstore.OpenExisting(sharedDir)
+	mustNoErr(t, "reopen shared", err)
+	defer mustClose(t, stCheck)
+	msgs, err := stCheck.ListMessages(int64(mapi.PrivateFIDSentItems))
+	mustNoErr(t, "list sent items", err)
+	wantEq(t, "remote sent items count", len(msgs), 1)
 }

@@ -149,7 +149,7 @@ func (d *SQLDirectory) CreateRoom(email, displayName, maildir string, capacity i
 	if err := insertRoomProperties(tx, id, displayName, capacity); err != nil {
 		return 0, err
 	}
-	if err := provisionMailbox(maildir); err != nil {
+	if err := d.provisionForNode(homeserver, maildir); err != nil {
 		return 0, err
 	}
 	return id, tx.Commit()

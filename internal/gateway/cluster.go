@@ -1,11 +1,14 @@
 package gateway
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/xml"
+	"io"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -128,7 +131,12 @@ func decideClusterTarget(r *http.Request, lowerPath string, cfg ClusterProxyConf
 	if !cfg.Router.EdgeOnly() && isSymmetricGlobalPath(lowerPath) {
 		return "", true, 0
 	}
-	if user := extractRequestUser(r, cfg.WebmailSecret); user != "" {
+	if strings.HasPrefix(lowerPath, "/api/v1/public-folders") {
+		if targetURL, handled, local, st := resolvePublicFolderTarget(r, cfg); handled {
+			return targetURL, local, st
+		}
+	}
+	if user := extractRequestUser(r, lowerPath, cfg.WebmailSecret); user != "" {
 		if targetURL, handled, local, status := resolveNamedUserTarget(cfg.Router, user); handled {
 			return targetURL, local, status
 		}
@@ -141,6 +149,25 @@ func decideClusterTarget(r *http.Request, lowerPath string, cfg ClusterProxyConf
 		return "", false, http.StatusServiceUnavailable
 	}
 	return srv.InternalHTTPURL, false, 0
+}
+
+func resolvePublicFolderTarget(r *http.Request, cfg ClusterProxyConfig) (targetURL string, handled, local bool, status int) {
+	user := extractAuthUser(r, cfg.WebmailSecret)
+	at := strings.LastIndexByte(user, '@')
+	if at <= 0 {
+		return "", false, false, 0
+	}
+	dec, ok := cfg.Router.ResolveDomain(user[at+1:])
+	if !ok {
+		return "", false, false, 0
+	}
+	if dec.Local {
+		return "", true, true, 0
+	}
+	if !dec.HasServer || strings.TrimSpace(dec.Server.InternalHTTPURL) == "" {
+		return "", true, false, http.StatusServiceUnavailable
+	}
+	return dec.Server.InternalHTTPURL, true, false, 0
 }
 
 func resolveNamedUserTarget(router *cluster.Router, user string) (targetURL string, handled, local bool, status int) {
@@ -186,7 +213,28 @@ func isSymmetricGlobalPath(lowerPath string) bool {
 	return strings.HasPrefix(lowerPath, "/tlsrpt") || strings.HasPrefix(lowerPath, "/oab/") || lowerPath == "/api/v1/branding"
 }
 
-func extractRequestUser(r *http.Request, webmailSecret []byte) string {
+func extractRequestUser(r *http.Request, lowerPath string, webmailSecret []byte) string {
+	if owner := extractNamedQueryEmail(r, "owner"); owner != "" {
+		return owner
+	}
+	if davUser := extractDAVPathEmail(r.URL.Path); davUser != "" {
+		return davUser
+	}
+	if anchor := strings.TrimSpace(r.Header.Get("X-AnchorMailbox")); strings.Contains(anchor, "@") {
+		return strings.ToLower(anchor)
+	}
+	if strings.HasPrefix(lowerPath, "/ews/") {
+		if imp := peekEWSImpersonationEmail(r); imp != "" {
+			return imp
+		}
+	}
+	if q := extractQueryEmail(r); q != "" {
+		return q
+	}
+	return extractAuthUser(r, webmailSecret)
+}
+
+func extractAuthUser(r *http.Request, webmailSecret []byte) string {
 	if u, _, ok := r.BasicAuth(); ok {
 		if _, rest, cut := strings.Cut(u, `\`); cut {
 			u = rest
@@ -195,16 +243,84 @@ func extractRequestUser(r *http.Request, webmailSecret []byte) string {
 			return strings.ToLower(strings.TrimSpace(u))
 		}
 	}
-	if u := extractWebmailCookieEmail(r, webmailSecret, time.Now()); u != "" {
-		return u
+	return extractWebmailCookieEmail(r, webmailSecret, time.Now())
+}
+
+func extractNamedQueryEmail(r *http.Request, name string) string {
+	for k, vals := range r.URL.Query() {
+		if strings.EqualFold(k, name) && len(vals) > 0 && strings.Contains(vals[0], "@") {
+			return strings.ToLower(strings.TrimSpace(vals[0]))
+		}
 	}
-	if anchor := strings.TrimSpace(r.Header.Get("X-AnchorMailbox")); strings.Contains(anchor, "@") {
-		return strings.ToLower(anchor)
+	return ""
+}
+
+type peekedBody struct {
+	io.Reader
+	io.Closer
+}
+
+func peekEWSImpersonationEmail(r *http.Request) string {
+	if r.Body == nil || r.Method != http.MethodPost {
+		return ""
 	}
-	if q := extractQueryEmail(r); q != "" {
-		return q
+	orig := r.Body
+	head, err := io.ReadAll(io.LimitReader(orig, 4096))
+	if err != nil {
+		return ""
 	}
-	return extractDAVPathEmail(r.URL.Path)
+	r.Body = peekedBody{Reader: io.MultiReader(bytes.NewReader(head), orig), Closer: orig}
+	return parseEWSImpersonationXML(head)
+}
+
+func parseEWSImpersonationXML(head []byte) string {
+	dec := xml.NewDecoder(bytes.NewReader(head))
+	inImp, inSID := false, false
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return ""
+		}
+		if end, done := elEndExchangeImp(tok); done {
+			if end {
+				return ""
+			}
+			continue
+		}
+		if addr, nextImp, nextSID, ok := matchImpersonationStart(dec, tok, inImp, inSID); ok {
+			return addr
+		} else {
+			inImp, inSID = nextImp, nextSID
+		}
+	}
+}
+
+func elEndExchangeImp(tok xml.Token) (bool, bool) {
+	el, ok := tok.(xml.EndElement)
+	if !ok {
+		return false, false
+	}
+	return el.Name.Local == "ExchangeImpersonation", true
+}
+
+func matchImpersonationStart(dec *xml.Decoder, tok xml.Token, inImp, inSID bool) (addr string, nextImp, nextSID, found bool) {
+	el, ok := tok.(xml.StartElement)
+	if !ok {
+		return "", inImp, inSID, false
+	}
+	switch el.Name.Local {
+	case "ExchangeImpersonation":
+		return "", true, inSID, false
+	case "ConnectingSID":
+		return "", inImp, inImp, false
+	case "PrimarySmtpAddress", "SmtpAddress":
+		if inImp && inSID {
+			if err := dec.DecodeElement(&addr, &el); err == nil && strings.Contains(addr, "@") {
+				return strings.ToLower(strings.TrimSpace(addr)), true, true, true
+			}
+		}
+	}
+	return "", inImp, inSID, false
 }
 
 func extractWebmailCookieEmail(r *http.Request, secret []byte, now time.Time) string {

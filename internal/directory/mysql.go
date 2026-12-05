@@ -59,7 +59,8 @@ type SQLDirectory struct {
 	keySecret atomic.Pointer[[]byte]
 	// logger records best-effort failures (rewraps, lock teardown, maildir
 	// removal) that do not fail the caller's operation. Nil-safe via Emit.
-	logger atomic.Pointer[logging.Logger]
+	logger       atomic.Pointer[logging.Logger]
+	clusterHooks atomic.Pointer[ClusterHooks]
 }
 
 // NewSQL wraps an open database handle. A user's mailbox store is the object
@@ -611,7 +612,7 @@ func (d *SQLDirectory) SearchGAL(caller, query string, limit int, hide uint32) (
 	// (which passes 0) applies per query. A column that lags its property can
 	// therefore only withhold an entry, never show a hidden one.
 	const q = `
-SELECT u.username, u.display_type, u.maildir, dn.propval_str, pdn.propval_str, ofc.propval_str, hg.propval_str, hb.propval_str, cap.propval_str, ml.owner, ml.list_type
+SELECT u.username, u.display_type, u.maildir, u.homeserver, dn.propval_str, pdn.propval_str, ofc.propval_str, hg.propval_str, hb.propval_str, cap.propval_str, ml.owner, ml.list_type
   FROM users u JOIN domains d ON u.domain_id = d.id
   LEFT JOIN user_properties dn ON dn.user_id = u.id AND dn.proptag = ? AND dn.order_id = 1
   LEFT JOIN user_properties pdn ON pdn.user_id = u.id AND pdn.proptag = ? AND pdn.order_id = 1
@@ -644,10 +645,10 @@ SELECT u.username, u.display_type, u.maildir, dn.propval_str, pdn.propval_str, o
 // address, and a mailbox path is resolved only for an object that has one.
 func (d *SQLDirectory) scanGALEntry(rows *sql.Rows) (GALEntry, error) {
 	var addr, maildir string
-	var displayType int
+	var displayType, homeserver int
 	var name, phonetic, office, hideMask, hideBool, capStr, ownerStr sql.NullString
 	var listType sql.NullInt64
-	if err := rows.Scan(&addr, &displayType, &maildir, &name, &phonetic, &office, &hideMask, &hideBool, &capStr, &ownerStr, &listType); err != nil {
+	if err := rows.Scan(&addr, &displayType, &maildir, &homeserver, &name, &phonetic, &office, &hideMask, &hideBool, &capStr, &ownerStr, &listType); err != nil {
 		return GALEntry{}, err
 	}
 	display := addr
@@ -671,6 +672,7 @@ func (d *SQLDirectory) scanGALEntry(rows *sql.Rows) (GALEntry, error) {
 		ListType:            int(listType.Int64),
 		HiddenFrom:          hideMaskFromProps(hideMask, hideBool),
 		StorePath:           storePath,
+		Homeserver:          homeserver,
 		Capacity:            capacity,
 		Owner:               ownerStr.String,
 	}, nil
@@ -1031,7 +1033,7 @@ func (d *SQLDirectory) CreateUser(username, password, maildir string) (id int64,
 	if err := writeInitialDomainCompany(tx, id, domainTitle); err != nil {
 		return 0, err
 	}
-	if err := provisionMailbox(maildir); err != nil {
+	if err := d.provisionForNode(domainHomeserver, maildir); err != nil {
 		return 0, err
 	}
 	return id, tx.Commit()
@@ -1428,7 +1430,8 @@ func privilegeBitsFor(u UserUpdate) uint64 {
 func (d *SQLDirectory) DeleteUser(username string, deleteFiles bool) (bool, error) {
 	username = strings.ToLower(strings.TrimSpace(username))
 	var maildir string
-	err := d.db.QueryRow(`SELECT maildir FROM users WHERE username = ?`, username).Scan(&maildir)
+	var homeserver int
+	err := d.db.QueryRow(`SELECT maildir, homeserver FROM users WHERE username = ?`, username).Scan(&maildir, &homeserver)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -1446,9 +1449,8 @@ func (d *SQLDirectory) DeleteUser(username string, deleteFiles bool) (bool, erro
 		return false, err
 	}
 	if deleteFiles && maildir != "" {
-		// best-effort: the row is gone; an orphaned maildir is harmless, but record the failure
-		if err := os.RemoveAll(maildir); err != nil {
-			d.warn("directory.maildir_remove.fail", err, logging.Fields{"user": username})
+		if err := d.removeMaildirForNode(homeserver, maildir); err != nil {
+			d.warn("directory.maildir_remove.fail", err, logging.Fields{"user": username, "node_id": homeserver})
 		}
 	}
 	return true, nil

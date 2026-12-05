@@ -33,12 +33,18 @@ type RouteDecision struct {
 	HasServer bool
 }
 
+// DomainHomeserverLookup resolves a domain name to its assigned homeserver node ID.
+type DomainHomeserverLookup interface {
+	DomainHomeserver(domain string) (nodeID int, found bool, err error)
+}
+
 // Router caches cluster servers from MariaDB and resolves user routing targets.
 type Router struct {
 	localNodeID int
 	edgeOnly    bool
 	lister      ServerLister
 	resolver    RouteResolver
+	domains     DomainHomeserverLookup
 	logger      *logging.Logger
 
 	mu          sync.RWMutex
@@ -57,10 +63,22 @@ func NewRouter(localNodeID int, edgeOnly bool, lister ServerLister, resolver Rou
 		logger:      logger,
 		servers:     make(map[int]directory.Server),
 	}
+	if dl, ok := lister.(DomainHomeserverLookup); ok {
+		r.domains = dl
+	} else if dl, ok := resolver.(DomainHomeserverLookup); ok {
+		r.domains = dl
+	}
 	if err := r.Refresh(); err != nil && logger != nil {
 		logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.System, Name: "cluster.servers.refresh_fail", Err: err.Error()})
 	}
 	return r
+}
+
+// SetDomainLookup installs an optional DomainHomeserverLookup for domain-level routing.
+func (r *Router) SetDomainLookup(dl DomainHomeserverLookup) {
+	if r != nil {
+		r.domains = dl
+	}
 }
 
 // LocalNodeID reports the local pod's configured node_id.
@@ -215,4 +233,46 @@ func (r *Router) ResolveUser(email string) (RouteDecision, bool) {
 		Server:    srv,
 		HasServer: hasSrv,
 	}, true
+}
+
+// ResolveDomain resolves a domain name to its assigned homeserver node, locality, and target Server.
+func (r *Router) ResolveDomain(domain string) (RouteDecision, bool) {
+	if r == nil || r.domains == nil {
+		return RouteDecision{}, false
+	}
+	nodeID, found, err := r.domains.DomainHomeserver(domain)
+	if err != nil || !found {
+		return RouteDecision{}, false
+	}
+	if r.IsLocal(nodeID) {
+		return RouteDecision{NodeID: nodeID, Local: true}, true
+	}
+	srv, hasSrv := r.Server(nodeID)
+	return RouteDecision{
+		NodeID:    nodeID,
+		Local:     false,
+		Server:    srv,
+		HasServer: hasSrv,
+	}, true
+}
+
+// EnabledServers returns a snapshot of enabled cluster server entries sorted by node ID.
+func (r *Router) EnabledServers() []directory.Server {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	out := make([]directory.Server, 0, len(r.servers))
+	for _, s := range r.servers {
+		if s.Enabled {
+			out = append(out, s)
+		}
+	}
+	r.mu.RUnlock()
+	for i := 1; i < len(out); i++ {
+		for j := i; j > 0 && out[j].ID < out[j-1].ID; j-- {
+			out[j], out[j-1] = out[j-1], out[j]
+		}
+	}
+	return out
 }

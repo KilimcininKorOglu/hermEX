@@ -34,11 +34,20 @@ import (
 // and the copy was written, so the caller files none in the sender's own mailbox. It
 // is never true when the copy failed, so a failure cannot leave the message filed
 // nowhere.
-func fileRepresentedCopy(accounts directory.Accounts, envelopeFrom string, raw []byte, sent time.Time) (only bool) {
-	path, onBehalf, ok := representedMailbox(accounts, envelopeFrom, raw)
+func fileRepresentedCopy(accounts directory.Accounts, envelopeFrom string, raw []byte, sent time.Time) bool {
+	fromAddr, path, onBehalf, ok := representedMailbox(accounts, envelopeFrom, raw)
 	if !ok {
 		return false
 	}
+	if br := podBridgeHook.Load(); br != nil {
+		if remoteOnly, remote := br.FileRemoteSentCopy(fromAddr, envelopeFrom, raw, sent); remote {
+			return remoteOnly
+		}
+	}
+	return fileLocalRepresentedCopy(path, envelopeFrom, onBehalf, raw, sent)
+}
+
+func fileLocalRepresentedCopy(path, envelopeFrom string, onBehalf bool, raw []byte, sent time.Time) (only bool) {
 	st, err := objectstore.OpenExisting(path)
 	if err != nil {
 		logSentCopy(envelopeFrom, "open", err)
@@ -68,31 +77,24 @@ func fileRepresentedCopy(accounts directory.Accounts, envelopeFrom string, raw [
 	return cfg.Exclusive
 }
 
-// representedMailbox reports the maildir of the mailbox a message was sent in the
-// name of, and whether the send named the caller in Sender (on behalf of) or not
-// (send as). ok is false when the message names no other mailbox.
-//
-// The comparison is between MAILDIRS, not addresses. An alias send puts the alias in
-// From and the login in the envelope, two different strings for one account, and
-// comparing addresses would file a second copy of every ordinary aliased send.
-func representedMailbox(accounts directory.Accounts, envelopeFrom string, raw []byte) (path string, onBehalf, ok bool) {
+func representedMailbox(accounts directory.Accounts, envelopeFrom string, raw []byte) (from, path string, onBehalf, ok bool) {
 	msg, err := mail.ReadMessage(bytes.NewReader(raw))
 	if err != nil {
-		return "", false, false
+		return "", "", false, false
 	}
-	from, ok := singleAddress(msg.Header.Get("From"))
+	from, ok = singleAddress(msg.Header.Get("From"))
 	if !ok {
-		return "", false, false
+		return "", "", false, false
 	}
 	reprPath, ok := accounts.Resolve(from)
 	if !ok {
-		return "", false, false
+		return "", "", false, false
 	}
 	senderPath, ok := accounts.Resolve(envelopeFrom)
 	if ok && senderPath == reprPath {
-		return "", false, false // the sender's own mailbox, alias or not
+		return "", "", false, false // the sender's own mailbox, alias or not
 	}
-	return reprPath, hasSingleAddress(msg.Header.Get("Sender")), true
+	return from, reprPath, hasSingleAddress(msg.Header.Get("Sender")), true
 }
 
 // hasSingleAddress reports whether a header names exactly one address.

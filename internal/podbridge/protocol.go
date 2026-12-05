@@ -1,0 +1,400 @@
+// Package podbridge implements the signed internal HTTP bridge between Model 2
+// backend pods for cross-mailbox, domain public-folder, and distributed admin ops.
+package podbridge
+
+import (
+	"time"
+
+	"hermex/internal/antispam"
+	"hermex/internal/easpolicy"
+	"hermex/internal/objectstore"
+	"hermex/internal/publicfolder"
+)
+
+const (
+	// Prefix is the gateway-proxied route prefix handled by podbridge.Handler.
+	Prefix = "/_internal/cluster/pod/"
+	// NonceHeader carries a single-use CSPRNG nonce enforced against replay attacks.
+	NonceHeader = "X-Hermex-Pod-Nonce"
+
+	// PathProvision provisions a remote mailbox directory without creating orphans locally.
+	PathProvision = "/_internal/cluster/pod/provision"
+	// PathRemoveDir removes a remote mailbox or domain directory after directory deletion.
+	PathRemoveDir = "/_internal/cluster/pod/remove-dir"
+	// PathSendAsGrant queries remote PrAbSendAs / PrAbSendOnBehalf grants.
+	PathSendAsGrant = "/_internal/cluster/pod/sendas-grant"
+	// PathSentCopy files a represented Sent Items copy on the mailbox owner's pod.
+	PathSentCopy = "/_internal/cluster/pod/sentcopy"
+	// PathFreeBusy queries remote calendar free/busy visibility for an attendee.
+	PathFreeBusy = "/_internal/cluster/pod/freebusy"
+	// PathMailTips queries remote OOF MailTips for a recipient.
+	PathMailTips = "/_internal/cluster/pod/mailtips"
+	// PathPhoto fetches a remote user's PrUserPhoto bytes.
+	PathPhoto = "/_internal/cluster/pod/photo"
+	// PathSmimeCert fetches a remote user's published S/MIME certificate DER bytes.
+	PathSmimeCert = "/_internal/cluster/pod/smime-cert"
+	// PathOpenPGPKey fetches a remote user's published OpenPGP ASCII armor key.
+	PathOpenPGPKey = "/_internal/cluster/pod/openpgp-key"
+	// PathRecall removes an unread message from a remote recipient's Inbox.
+	PathRecall = "/_internal/cluster/pod/recall"
+	// PathQuarantineRelease releases a Junk item to Inbox by mailbox address and UID.
+	PathQuarantineRelease = "/_internal/cluster/pod/quarantine-release"
+	// PathSharedProbe checks whether caller may open or owns a remote shared mailbox.
+	PathSharedProbe = "/_internal/cluster/pod/shared-probe"
+	// PathDelegates reads or writes a remote user's delegate list.
+	PathDelegates = "/_internal/cluster/pod/delegates"
+	// PathPublicFolder handles cross-pod domain public-folder read/write operations.
+	PathPublicFolder = "/_internal/cluster/pod/publicfolder"
+	// PathAdminStore handles remote Admin/CLI/MCP MailboxStore operations.
+	PathAdminStore = "/_internal/cluster/pod/admin/store"
+	// PathAdminQuarantine handles remote user Junk quarantine listing/release/delete.
+	PathAdminQuarantine = "/_internal/cluster/pod/admin/quarantine"
+	// PathAdminExport streams mbox/pst exports directly from a remote mailbox pod.
+	PathAdminExport = "/_internal/cluster/pod/admin/export"
+	// PathAdminImport streams mbox/pst archives directly into a remote mailbox pod.
+	PathAdminImport = "/_internal/cluster/pod/admin/import"
+	// PathAdminOps runs remote mailbox maintenance checks, repairs, moves, or moderation delivery.
+	PathAdminOps = "/_internal/cluster/pod/admin/ops"
+	// PathAdminBackupStream streams tar.gz backups of a pod's local mailbox and public stores.
+	PathAdminBackupStream = "/_internal/cluster/pod/admin/backup-stream"
+	// PathAdminBayesCollect exports raw token counts from a pod's local mailboxes.
+	PathAdminBayesCollect = "/_internal/cluster/pod/admin/bayes-collect"
+)
+
+// PathReq targets a filesystem directory under configured data roots.
+type PathReq struct {
+	Path string `json:"path"`
+}
+
+// SendAsGrantReq queries send-as or send-on-behalf grants held on Target.
+type SendAsGrantReq struct {
+	Target    string   `json:"target"`
+	CallerIDs []string `json:"caller_ids"`
+}
+
+// SendAsGrantResp reports "none", "send-as", or "on-behalf".
+type SendAsGrantResp struct {
+	Grant string `json:"grant"`
+}
+
+// SentCopyReq requests filing a represented Sent Items copy on the target pod.
+type SentCopyReq struct {
+	From         string `json:"from"`
+	EnvelopeFrom string `json:"envelope_from"`
+	SentUnix     int64  `json:"sent_unix"`
+	RawB64       string `json:"raw_b64"`
+}
+
+// SentCopyResp reports whether Exclusive sent-copy suppression succeeded.
+type SentCopyResp struct {
+	Only bool `json:"only"`
+}
+
+// FreeBusyReq queries calendar busy blocks for Target on behalf of Caller.
+type FreeBusyReq struct {
+	Caller    string    `json:"caller"`
+	Target    string    `json:"target"`
+	Start     time.Time `json:"start"`
+	End       time.Time `json:"end"`
+	Detailed  bool      `json:"detailed"`
+	SkipPerms bool      `json:"skip_perms,omitempty"`
+}
+
+// FreeBusyDetails carries optional appointment details when detailed permissions apply.
+type FreeBusyDetails struct {
+	Subject       string `json:"subject,omitempty"`
+	Location      string `json:"location,omitempty"`
+	IsMeeting     bool   `json:"is_meeting"`
+	IsRecurring   bool   `json:"is_recurring"`
+	IsException   bool   `json:"is_exception"`
+	IsReminderSet bool   `json:"is_reminder_set"`
+	IsPrivate     bool   `json:"is_private"`
+}
+
+// FreeBusyEvent mirrors ews.CalendarEvent across pod RPC without package cycles.
+type FreeBusyEvent struct {
+	StartTime string           `json:"start_time"`
+	EndTime   string           `json:"end_time"`
+	BusyType  string           `json:"busy_type"`
+	Status    int32            `json:"status"`
+	Details   *FreeBusyDetails `json:"details,omitempty"`
+}
+
+// FreeBusyResp returns calendar events or access error ("denied", "not_found", etc.).
+type FreeBusyResp struct {
+	Allowed bool            `json:"allowed"`
+	Error   string          `json:"error,omitempty"`
+	Events  []FreeBusyEvent `json:"events,omitempty"`
+}
+
+// MailTipsReq queries active OOF tip for Target at NowUnix.
+type MailTipsReq struct {
+	Target  string `json:"target"`
+	NowUnix int64  `json:"now_unix"`
+}
+
+// MailTipsResp carries the active internal OOF reply message, if any.
+type MailTipsResp struct {
+	ActiveOOF string `json:"active_oof,omitempty"`
+}
+
+// TargetEmailReq addresses a single user mailbox by primary/alias email.
+type TargetEmailReq struct {
+	Target string `json:"target"`
+}
+
+// PhotoResp carries base64 thumbnail photo bytes.
+type PhotoResp struct {
+	PhotoB64 string `json:"photo_b64,omitempty"`
+}
+
+// CertResp carries base64 DER S/MIME certificate bytes.
+type CertResp struct {
+	CertB64 string `json:"cert_b64,omitempty"`
+}
+
+// OpenPGPKeyResp carries a published ASCII-armored OpenPGP public key.
+type OpenPGPKeyResp struct {
+	PublicKey string `json:"public_key,omitempty"`
+}
+
+// RecallReq asks the recipient pod to remove an unread message matching MessageID/Sender.
+type RecallReq struct {
+	Target    string `json:"target"`
+	MessageID string `json:"message_id"`
+	Sender    string `json:"sender"`
+}
+
+// RecallResp reports recall outcome ("deleted", "already_read", "not_found", "unavailable").
+type RecallResp struct {
+	Status string `json:"status"`
+}
+
+// QuarantineReleaseReq moves UID from Junk to Inbox for Mailbox.
+type QuarantineReleaseReq struct {
+	Mailbox string `json:"mailbox"`
+	UID     uint32 `json:"uid"`
+}
+
+// QuarantineReleaseResp reports whether release succeeded or failed.
+type QuarantineReleaseResp struct {
+	Status string `json:"status"`
+	Error  string `json:"error,omitempty"`
+}
+
+// SharedProbeReq checks whether Caller can open or owns Target's shared mailbox.
+type SharedProbeReq struct {
+	Caller string `json:"caller"`
+	Target string `json:"target"`
+}
+
+// SharedProbeResp reports shared mailbox authorization flags.
+type SharedProbeResp struct {
+	CanOpen bool `json:"can_open"`
+	IsOwner bool `json:"is_owner"`
+}
+
+// DelegatesReq reads or updates Target's PrAbDelegates/PrAbSendOnBehalf lists.
+type DelegatesReq struct {
+	Target           string   `json:"target"`
+	Op               string   `json:"op"` // "get" | "set"
+	Delegates        []string `json:"delegates,omitempty"`
+	SyncSendOnBehalf bool     `json:"sync_send_on_behalf,omitempty"`
+}
+
+// DelegatesResp returns the stored delegate addresses.
+type DelegatesResp struct {
+	Delegates []string `json:"delegates,omitempty"`
+}
+
+// PublicFolderReq executes a domain public-folder read or write on the domain's homeserver.
+type PublicFolderReq struct {
+	Op      string                        `json:"op"`
+	Domain  string                        `json:"domain,omitempty"`
+	Caller  string                        `json:"caller,omitempty"`
+	FID     int64                         `json:"fid,omitempty"`
+	UID     uint32                        `json:"uid,omitempty"`
+	Name    string                        `json:"name,omitempty"`
+	Change  *objectstore.PermissionChange `json:"change,omitempty"`
+	Folder  *int64                        `json:"folder,omitempty"`
+	Flags   uint32                        `json:"flags,omitempty"`
+	FlagSet *bool                         `json:"flag_set,omitempty"`
+	RawB64  string                        `json:"raw_b64,omitempty"`
+}
+
+// PublicFolderMsg carries summarized message metadata for remote IMAP/webmail public folder reads.
+type PublicFolderMsg struct {
+	UID          uint32    `json:"uid"`
+	MessageID    int64     `json:"message_id"`
+	Flags        uint32    `json:"flags"`
+	ModSeq       int64     `json:"mod_seq"`
+	InternalDate time.Time `json:"internal_date"`
+	Size         int64     `json:"size"`
+	Sender       string    `json:"sender"`
+	Subject      string    `json:"subject"`
+}
+
+// PublicFolderResp carries typed responses for PublicFolderReq operations.
+type PublicFolderResp struct {
+	ID          int64                           `json:"id,omitempty"`
+	Rights      uint32                          `json:"rights,omitempty"`
+	UIDValidity uint32                          `json:"uid_validity,omitempty"`
+	UIDNext     uint32                          `json:"uid_next,omitempty"`
+	HighestMod  uint64                          `json:"highest_mod,omitempty"`
+	IsOwner     bool                            `json:"is_owner,omitempty"`
+	Exists      bool                            `json:"exists,omitempty"`
+	UID         uint32                          `json:"uid,omitempty"`
+	RawB64      string                          `json:"raw_b64,omitempty"`
+	Folders     []publicfolder.Folder           `json:"folders,omitempty"`
+	AdminList   []publicfolder.FolderWithGrants `json:"admin_list,omitempty"`
+	Perms       []objectstore.PermissionEntry   `json:"perms,omitempty"`
+	Messages    []PublicFolderMsg               `json:"messages,omitempty"`
+	Expunged    []uint32                        `json:"expunged,omitempty"`
+}
+
+// DeviceInfo mirrors activesync.DeviceInfo without creating a package cycle.
+type DeviceInfo struct {
+	DeviceID      string `json:"deviceId"`
+	DeviceUser    string `json:"deviceUser"`
+	DeviceType    string `json:"deviceType"`
+	UserAgent     string `json:"userAgent"`
+	ASVersion     string `json:"asVersion"`
+	FirstSync     int64  `json:"firstSync"`
+	LastSync      int64  `json:"lastSync"`
+	FoldersSynced int    `json:"foldersSynced"`
+	WipeStatus    int    `json:"wipeStatus"`
+}
+
+// AdminStoreReq invokes one MailboxStore method on a remote pod.
+type AdminStoreReq struct {
+	Op          string                      `json:"op"`
+	Maildir     string                      `json:"maildir"`
+	OOF         *objectstore.OOFSettings    `json:"oof,omitempty"`
+	DeviceID    string                      `json:"device_id,omitempty"`
+	AccountOnly bool                        `json:"account_only,omitempty"`
+	Quota       *objectstore.QuotaLimits    `json:"quota,omitempty"`
+	List        []string                    `json:"list,omitempty"`
+	Grantee     string                      `json:"grantee,omitempty"`
+	DelegateAcc objectstore.DelegateAccess  `json:"delegate_access,omitempty"`
+	SentCopy    *objectstore.SentCopyConfig `json:"sent_copy,omitempty"`
+	Meeting     *objectstore.MeetingConfig  `json:"meeting,omitempty"`
+	SyncPolicy  *easpolicy.Policy           `json:"sync_policy,omitempty"`
+	FolderID    int64                       `json:"folder_id,omitempty"`
+	Username    string                      `json:"username,omitempty"`
+	Rights      uint32                      `json:"rights,omitempty"`
+	MemberID    int64                       `json:"member_id,omitempty"`
+	Limit       int                         `json:"limit,omitempty"`
+	MessageID   int64                       `json:"message_id,omitempty"`
+}
+
+// AdminStoreResp returns typed outputs for any MailboxStore method.
+type AdminStoreResp struct {
+	OOF            *objectstore.OOFSettings              `json:"oof,omitempty"`
+	Devices        []DeviceInfo                          `json:"devices,omitempty"`
+	Quota          *objectstore.QuotaLimits              `json:"quota,omitempty"`
+	UsedBytes      int64                                 `json:"used_bytes,omitempty"`
+	List           []string                              `json:"list,omitempty"`
+	DelegateAccess map[string]objectstore.DelegateAccess `json:"delegate_access,omitempty"`
+	SentCopy       *objectstore.SentCopyConfig           `json:"sent_copy,omitempty"`
+	Meeting        *objectstore.MeetingConfig            `json:"meeting,omitempty"`
+	SyncPolicy     *easpolicy.Policy                     `json:"sync_policy,omitempty"`
+	Folders        []objectstore.FolderInfo              `json:"folders,omitempty"`
+	Perms          []objectstore.PermissionEntry         `json:"perms,omitempty"`
+	HeldItems      []objectstore.HeldItem                `json:"held_items,omitempty"`
+	RawB64         string                                `json:"raw_b64,omitempty"`
+	OpenPGP        *objectstore.OpenPGPIdentity          `json:"openpgp,omitempty"`
+	Found          bool                                  `json:"found,omitempty"`
+}
+
+// AdminQuarantineReq inspects or mutates a user's Junk folder remotely.
+type AdminQuarantineReq struct {
+	Op      string `json:"op"` // "list" | "release" | "delete"
+	Maildir string `json:"maildir"`
+	UID     uint32 `json:"uid,omitempty"`
+}
+
+// QuarantineItem carries Junk message summary fields across pods.
+type QuarantineItem struct {
+	UID          uint32    `json:"uid"`
+	InternalDate time.Time `json:"internal_date"`
+	Sender       string    `json:"sender"`
+	Subject      string    `json:"subject"`
+	Size         int64     `json:"size"`
+}
+
+// AdminQuarantineResp returns Junk quarantine messages.
+type AdminQuarantineResp struct {
+	Items []QuarantineItem `json:"items,omitempty"`
+}
+
+// ArchiveImportStats summarizes remote mbox or pst import execution.
+type ArchiveImportStats struct {
+	Folders   int    `json:"folders,omitempty"`
+	Total     int    `json:"total"`
+	Copied    int    `json:"copied"`
+	Skipped   int    `json:"skipped"`
+	Failed    int    `json:"failed"`
+	LastError string `json:"last_error,omitempty"`
+}
+
+// AdminOpsReq dispatches remote maintenance operations on the hosting pod.
+type AdminOpsReq struct {
+	Op          string   `json:"op"` // "provision_all"|"check"|"sweep"|"prune_eml"|"backfill"|"move_mail"|"moderation_deliver"
+	Email       string   `json:"email,omitempty"`
+	Maildir     string   `json:"maildir,omitempty"`
+	Repair      bool     `json:"repair,omitempty"`
+	AgeDays     int      `json:"age_days,omitempty"`
+	SrcFolder   int64    `json:"src_folder,omitempty"`
+	DstFolder   int64    `json:"dst_folder,omitempty"`
+	UID         uint32   `json:"uid,omitempty"`
+	UIDs        []uint32 `json:"uids,omitempty"`
+	CopyOnly    bool     `json:"copy_only,omitempty"`
+	UnreadOnly  bool     `json:"unread_only,omitempty"`
+	FlaggedOnly bool     `json:"flagged_only,omitempty"`
+	RawB64      string   `json:"raw_b64,omitempty"`
+	From        string   `json:"from,omitempty"`
+	ModID       int64    `json:"mod_id,omitempty"`
+}
+
+// CheckMailboxResult mirrors per-mailbox check/repair findings on a remote pod.
+type CheckMailboxResult struct {
+	Maildir  string   `json:"maildir"`
+	Findings []string `json:"findings,omitempty"`
+	Repaired bool     `json:"repaired,omitempty"`
+	Summary  string   `json:"summary,omitempty"`
+	Error    string   `json:"error,omitempty"`
+}
+
+// AdminOpsResp summarizes the outcome of a remote AdminOpsReq.
+type AdminOpsResp struct {
+	Checked       int                  `json:"checked,omitempty"`
+	Provisioned   int                  `json:"provisioned,omitempty"`
+	Skipped       int                  `json:"skipped,omitempty"`
+	Removed       int                  `json:"removed,omitempty"`
+	Reclaimed     int64                `json:"reclaimed,omitempty"`
+	Updated       int                  `json:"updated,omitempty"`
+	Moved         int                  `json:"moved,omitempty"`
+	Clean         int                  `json:"clean,omitempty"`
+	Issues        int                  `json:"issues,omitempty"`
+	Results       []CheckMailboxResult `json:"results,omitempty"`
+	ErrorMessages []string             `json:"error_messages,omitempty"`
+}
+
+// BackupStreamReq asks a pod to stream a tar.gz snapshot of local mailbox/public stores.
+type BackupStreamReq struct {
+	NodeID        int      `json:"node_id"`
+	TargetMaildir string   `json:"target_maildir,omitempty"`
+	IncludePublic bool     `json:"include_public,omitempty"`
+	Domains       []string `json:"domains,omitempty"`
+}
+
+// BayesCollectReq asks a pod to collect spam/ham token counts across its local mailboxes.
+type BayesCollectReq struct {
+	NodeID int `json:"node_id"`
+}
+
+// BayesCollectResp returns raw token counts and trained mailbox count for cluster merging.
+type BayesCollectResp struct {
+	Model     *antispam.BayesModel `json:"model"`
+	Mailboxes int                  `json:"mailboxes"`
+}

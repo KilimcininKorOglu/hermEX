@@ -208,3 +208,38 @@ func waitSpliceDone(t *testing.T, done <-chan struct{}) {
 		t.Fatal("Splice did not return cleanly after peer close")
 	}
 }
+
+type fakeDomainLookup map[string]int
+
+func (f fakeDomainLookup) DomainHomeserver(domain string) (int, bool, error) {
+	hs, ok := f[domain]
+	return hs, ok, nil
+}
+
+func TestRouterResolveDomainAndEnabledServers(t *testing.T) {
+	src := &fakeServerStore{servers: []directory.Server{
+		{ID: 3, Name: "pod3", Enabled: true, InternalHTTPURL: "https://pod3:8080"},
+		{ID: 1, Name: "pod1", Enabled: false, InternalHTTPURL: "https://pod1:8080"},
+		{ID: 0, Name: "pod0", Enabled: true, InternalHTTPURL: "https://pod0:8080"},
+	}}
+	r := NewRouter(0, false, src, src, nil)
+	r.SetDomainLookup(fakeDomainLookup{"local.test": 0, "remote.test": 3})
+
+	enabled := r.EnabledServers()
+	if len(enabled) != 2 || enabled[0].ID != 0 || enabled[1].ID != 3 {
+		t.Fatalf("EnabledServers = %+v, want IDs [0, 3]", enabled)
+	}
+	assertDomainRoute(t, r, "local.test", 0, true, false)
+	assertDomainRoute(t, r, "remote.test", 3, false, true)
+	if _, ok := r.ResolveDomain("missing.test"); ok {
+		t.Fatal("ResolveDomain(missing.test) = true, want false")
+	}
+}
+
+func assertDomainRoute(t *testing.T, r *Router, domain string, wantNode int, wantLocal, wantHasSrv bool) {
+	t.Helper()
+	dec, ok := r.ResolveDomain(domain)
+	if !ok || dec.Local != wantLocal || dec.NodeID != wantNode || dec.HasServer != wantHasSrv {
+		t.Fatalf("ResolveDomain(%s) = (%+v, %v), want node=%d local=%v hasSrv=%v", domain, dec, ok, wantNode, wantLocal, wantHasSrv)
+	}
+}

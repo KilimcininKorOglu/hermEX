@@ -12,9 +12,12 @@ import (
 // address with no local mailbox (or no delegates set) yields none. The list lives
 // with the mailbox, not in the directory database.
 func (d *SQLDirectory) Delegates(userAddr string) (delegates []string, err error) {
-	maildir, ok := d.Resolve(userAddr)
+	maildir, hs, ok := d.ResolveRoute(userAddr)
 	if !ok {
 		return nil, nil
+	}
+	if h := d.activeClusterHooks(); h != nil && !h.IsLocalNode(hs) {
+		return h.GetRemoteDelegates(hs, userAddr)
 	}
 	// A missing mailbox has no delegates, and this read never creates one.
 	st, err := objectstore.OpenExisting(maildir)
@@ -34,9 +37,16 @@ func (d *SQLDirectory) Delegates(userAddr string) (delegates []string, err error
 // (there is no store to write). An account whose mailbox is missing answers
 // objectstore.ErrNotProvisioned; the write never creates it.
 func (d *SQLDirectory) UpdateDelegates(userAddr string, update func([]string) []string) (err error) {
-	maildir, ok := d.Resolve(userAddr)
+	maildir, hs, ok := d.ResolveRoute(userAddr)
 	if !ok {
 		return nil
+	}
+	if h := d.activeClusterHooks(); h != nil && !h.IsLocalNode(hs) {
+		cur, gErr := h.GetRemoteDelegates(hs, userAddr)
+		if gErr != nil {
+			return gErr
+		}
+		return h.SetRemoteDelegates(hs, userAddr, update(cur), false)
 	}
 	st, err := objectstore.OpenExisting(maildir)
 	if err != nil {
@@ -50,9 +60,16 @@ func (d *SQLDirectory) UpdateDelegates(userAddr string, update func([]string) []
 // of the mailbox at userAddr inside one store transaction. An unresolvable account
 // or missing mailbox answers objectstore.ErrNotProvisioned; the write never creates it.
 func (d *SQLDirectory) UpdatePublicDelegates(userAddr string, update func([]string) []string) (err error) {
-	maildir, ok := d.Resolve(userAddr)
+	maildir, hs, ok := d.ResolveRoute(userAddr)
 	if !ok {
 		return objectstore.ErrNotProvisioned
+	}
+	if h := d.activeClusterHooks(); h != nil && !h.IsLocalNode(hs) {
+		cur, gErr := h.GetRemoteDelegates(hs, userAddr)
+		if gErr != nil {
+			return gErr
+		}
+		return h.SetRemoteDelegates(hs, userAddr, update(cur), true)
 	}
 	st, err := objectstore.OpenExisting(maildir)
 	if err != nil {

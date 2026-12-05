@@ -132,6 +132,59 @@ func assertNodeCountsAndSweep(t *testing.T, d *SQLDirectory) {
 	if swept, err := d.SweepRecoverableItemsForHomeserver(time.Now(), 0); err != nil || swept != 0 {
 		t.Fatalf("SweepRecoverableItemsForHomeserver(0) = (%d, %v), want (0, nil)", swept, err)
 	}
+	assertDomainHomeserverAndHooks(t, d)
+}
+
+type recordingClusterHooks struct {
+	localNode   int
+	provisioned []string
+	removedDirs []string
+	delegates   map[string][]string
+}
+
+func (h *recordingClusterHooks) IsLocalNode(nodeID int) bool { return nodeID == h.localNode }
+func (h *recordingClusterHooks) ProvisionRemoteMailbox(_ int, maildir string) error {
+	h.provisioned = append(h.provisioned, maildir)
+	return nil
+}
+func (h *recordingClusterHooks) RemoveRemoteMaildir(_ int, maildir string) error {
+	h.removedDirs = append(h.removedDirs, maildir)
+	return nil
+}
+func (h *recordingClusterHooks) RemoveRemoteDomainHomedir(_ int, homedir string) error {
+	h.removedDirs = append(h.removedDirs, homedir)
+	return nil
+}
+func (h *recordingClusterHooks) GetRemoteDelegates(_ int, userAddr string) ([]string, error) {
+	return append([]string(nil), h.delegates[userAddr]...), nil
+}
+func (h *recordingClusterHooks) SetRemoteDelegates(_ int, userAddr string, list []string, _ bool) error {
+	h.delegates[userAddr] = append([]string(nil), list...)
+	return nil
+}
+
+func assertDomainHomeserverAndHooks(t *testing.T, d *SQLDirectory) {
+	t.Helper()
+	hs, ok, err := d.DomainHomeserver("node2.test")
+	if err != nil || !ok || hs != 2 {
+		t.Fatalf("DomainHomeserver(node2.test) = (%d, %v, %v), want (2, true, nil)", hs, ok, err)
+	}
+	if _, okMiss, errMiss := d.DomainHomeserver("nope.test"); errMiss != nil || okMiss {
+		t.Fatalf("DomainHomeserver(nope.test) = (%v, %v), want (false, nil)", okMiss, errMiss)
+	}
+	hooks := &recordingClusterHooks{localNode: 0, delegates: map[string][]string{}}
+	d.SetClusterHooks(hooks)
+	t.Cleanup(func() { d.SetClusterHooks(nil) })
+
+	if err := d.UpdatePublicDelegates("alice@node2.test", func(cur []string) []string {
+		return append(cur, "room@node2.test")
+	}); err != nil {
+		t.Fatalf("UpdatePublicDelegates via hook: %v", err)
+	}
+	gotDel, err := d.Delegates("alice@node2.test")
+	if err != nil || len(gotDel) != 1 || gotDel[0] != "room@node2.test" {
+		t.Fatalf("Delegates via hook = (%v, %v), want [room@node2.test]", gotDel, err)
+	}
 }
 
 func assertReassignAndDeleteServer2(t *testing.T, d *SQLDirectory) {

@@ -207,7 +207,7 @@ func (d *SQLDirectory) UpsertLDAPUser(username string, externid []byte, maildir 
 		username, domainID, homeserver, maildir, privIMAPPOP3|privSMTP, externid); err != nil {
 		return false, err
 	}
-	if err = provisionMailbox(maildir); err != nil {
+	if err = d.provisionForNode(homeserver, maildir); err != nil {
 		return false, err
 	}
 	return true, tx.Commit()

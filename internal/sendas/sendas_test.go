@@ -2,11 +2,14 @@ package sendas
 
 import (
 	"errors"
+	"net/http/httptest"
 	"testing"
 
+	"hermex/internal/cluster"
 	"hermex/internal/directory"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
+	"hermex/internal/podbridge"
 )
 
 const caller = "alice@hermex.test"
@@ -280,5 +283,58 @@ func TestAGrantOfAnotherOrganizationIsNotHonored(t *testing.T) {
 		if Allows(accounts, caller, want) {
 			t.Errorf("Allows(%s) = true across organizations", want)
 		}
+	}
+}
+
+type sendasRouteDir struct {
+	directory.StaticAccounts
+	servers []directory.Server
+}
+
+func (d sendasRouteDir) ListServers() ([]directory.Server, error) { return d.servers, nil }
+func (d sendasRouteDir) ResolveRoute(addr string) (string, int, bool) {
+	if p, ok := d.Resolve(addr); ok {
+		return p, 1, true
+	}
+	return "", 0, false
+}
+
+func TestRemoteGrantViaPodBridgeAndFailClosed(t *testing.T) {
+	t.Cleanup(DisableClusterBridge)
+	pod1Dir := t.TempDir()
+	st, err := objectstore.Open(pod1Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetSendOnBehalf([]string{caller}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	accounts := sendasRouteDir{StaticAccounts: directory.StaticAccounts{
+		caller:               {MailboxPath: t.TempDir()},
+		"shared@hermex.test": {Shared: true, MailboxPath: pod1Dir},
+	}}
+	h := podbridge.NewHandler(podbridge.HandlerConfig{
+		Accounts: accounts,
+		Secret:   []byte("sendas-bridge-secret"),
+		NodeID:   1,
+	})
+	ts := httptest.NewTLSServer(h)
+	defer ts.Close()
+	accounts.servers = []directory.Server{{ID: 1, Name: "pod1", InternalHTTPURL: ts.URL, Enabled: true}}
+
+	rt := cluster.NewRouter(0, false, accounts, accounts, nil)
+	EnableClusterBridge(podbridge.NewClient(rt, []byte("sendas-bridge-secret"), nil))
+
+	rep, snd, g := Resolve(accounts, caller, "shared@hermex.test")
+	if g != GrantOnBehalf || rep != "shared@hermex.test" || snd != caller {
+		t.Fatalf("remote Resolve = (%q, %q, %v), want on-behalf", rep, snd, g)
+	}
+
+	EnableClusterBridge(podbridge.NewClient(rt, []byte("wrong-secret"), nil))
+	if _, _, g2 := Resolve(accounts, caller, "shared@hermex.test"); g2 != GrantNone {
+		t.Fatalf("wrong secret remote Resolve = %v, want GrantNone", g2)
 	}
 }

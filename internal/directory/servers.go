@@ -189,6 +189,23 @@ func (d *SQLDirectory) DefaultHomeserver() (int, error) {
 	return id, nil
 }
 
+// DomainHomeserver returns the assigned homeserver node ID for domain.
+func (d *SQLDirectory) DomainHomeserver(domain string) (int, bool, error) {
+	norm := strings.ToLower(strings.TrimSpace(domain))
+	if norm == "" {
+		return 0, false, nil
+	}
+	var hs int
+	err := d.db.QueryRow(`SELECT homeserver FROM domains WHERE domainname = ?`, norm).Scan(&hs)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	return hs, true, nil
+}
+
 func normalizeServer(s Server) Server {
 	s.Name = strings.TrimSpace(s.Name)
 	s.Hostname = strings.TrimSpace(s.Hostname)

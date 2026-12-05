@@ -27,7 +27,8 @@ func TestRouteHandlerReachesEachBackend(t *testing.T) {
 	}
 	h := routeHandler(gatewaySettings{
 		backendMapi: backend("mapi"), backendEws: backend("ews"), backendActiveSync: backend("activesync"),
-		backendDav: backend("dav"), backendJmap: backend("jmap"), backendWebmail: backend("webmail"), backendMta: backend("mta"),
+		backendDav: backend("dav"), backendJmap: backend("jmap"), backendWebmail: backend("webmail"),
+		backendMta: backend("mta"), backendAdmin: backend("admin"),
 	})
 
 	for path, want := range map[string]string{
@@ -46,12 +47,13 @@ func TestRouteHandlerReachesEachBackend(t *testing.T) {
 		"/jmap/api":                                         "jmap",
 		"/.well-known/openpgpkey/policy":                    "webmail",
 		"/.well-known/openpgpkey/hermex.test/hu/iy9q119e":   "webmail",
-		"/tlsrpt":                    "mta",
-		"/tlsrpt/":                   "mta",
-		"/_internal/cluster/deliver": "mta",
-		"/inbox":                     "webmail",
-		"/":                          "webmail",
-		"/ewsx/not-ews":              "webmail",
+		"/tlsrpt":                      "mta",
+		"/tlsrpt/":                     "mta",
+		"/_internal/cluster/deliver":   "mta",
+		"/_internal/cluster/pod/photo": "admin",
+		"/inbox":                       "webmail",
+		"/":                            "webmail",
+		"/ewsx/not-ews":                "webmail",
 	} {
 		rr := httptest.NewRecorder()
 		h.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, path, nil))

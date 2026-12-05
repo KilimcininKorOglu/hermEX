@@ -232,6 +232,8 @@ type GALEntry struct {
 	// serve the user's portrait (PR_EMS_AB_THUMBNAIL_PHOTO) from the mailbox. Empty
 	// for entries without a mailbox (e.g. distribution lists).
 	StorePath string
+	// Homeserver is the backend node ID that hosts the entry's mailbox store.
+	Homeserver int
 }
 
 // GAL optionally searches the Global Address List (the directory's mailbox

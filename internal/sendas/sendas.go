@@ -15,11 +15,26 @@ package sendas
 
 import (
 	"strings"
+	"sync/atomic"
 
 	"hermex/internal/directory"
 	"hermex/internal/objectstore"
+	"hermex/internal/podbridge"
 	"hermex/internal/subaddress"
 )
+
+var podBridge atomic.Pointer[podbridge.Client]
+
+// EnableClusterBridge wires a pod-bridge client so Resolve/Allows check
+// PrAbSendAs and PrAbSendOnBehalf on remote homeserver pods (fail-closed).
+func EnableClusterBridge(cl *podbridge.Client) {
+	podBridge.Store(cl)
+}
+
+// DisableClusterBridge clears the pod-bridge client for test cleanup.
+func DisableClusterBridge() {
+	podBridge.Store(nil)
+}
 
 // Grant names how a caller came by the identity they asked to send under.
 type Grant int
@@ -129,6 +144,11 @@ func Allows(accounts directory.Accounts, caller, want string) bool {
 // a caller who holds both should not have the real sender disclosed. A list that
 // will not read, or a store that will not close cleanly, denies the grant.
 func grantOf(accounts directory.Accounts, want string, ids []string) (g Grant) {
+	if br := podBridge.Load(); br != nil {
+		if g, remote := remoteGrantOf(br, want, ids); remote {
+			return g
+		}
+	}
 	path, ok := accounts.Resolve(want)
 	if !ok {
 		return GrantNone
@@ -145,6 +165,21 @@ func grantOf(accounts directory.Accounts, want string, ids []string) (g Grant) {
 		}
 	}()
 	return grantIn(st, ids)
+}
+
+func remoteGrantOf(br *podbridge.Client, want string, ids []string) (Grant, bool) {
+	grant, remote := br.CheckSendAsGrant(want, ids)
+	if !remote {
+		return GrantNone, false
+	}
+	switch grant {
+	case "send-as":
+		return GrantSendAs, true
+	case "on-behalf":
+		return GrantOnBehalf, true
+	default:
+		return GrantNone, true
+	}
 }
 
 // grantIn reads the two grant lists of an open store, send-as first.

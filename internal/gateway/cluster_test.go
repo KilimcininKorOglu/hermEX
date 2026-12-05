@@ -21,6 +21,12 @@ import (
 type fakeClusterStore struct {
 	servers []directory.Server
 	routes  map[string]int
+	domains map[string]int
+}
+
+func (f *fakeClusterStore) DomainHomeserver(domain string) (int, bool, error) {
+	hs, ok := f.domains[strings.ToLower(domain)]
+	return hs, ok, nil
 }
 
 func (f *fakeClusterStore) ListServers() ([]directory.Server, error) {
@@ -296,4 +302,74 @@ func assertStreamChunks(t *testing.T, body io.Reader, unblock func()) {
 	if err != nil || !strings.Contains(second, "chunk-two") {
 		t.Fatalf("second chunk = (%q, %v), want chunk-two", second, err)
 	}
+}
+
+func TestGatewayClusterCrossUserSharedDAVImpersonationAndPublicFolders(t *testing.T) {
+	podSecret := []byte("pod-secret-value")
+	webSecret := []byte("web-secret-value")
+	store := &fakeClusterStore{
+		routes:  map[string]int{"alice@hermex.test": 0, "bob@hermex.test": 1},
+		domains: map[string]int{"hermex.test": 1},
+	}
+	pod1 := httptest.NewServer(WithClusterProxy(ClusterProxyConfig{
+		Router: cluster.NewRouter(1, false, store, store, nil), InternalSecret: podSecret, WebmailSecret: webSecret,
+	}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bodyBytes, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(w, "pod1:"+r.URL.Path+":"+string(bodyBytes)); err != nil {
+			t.Fatal(err)
+		}
+	})))
+	defer pod1.Close()
+	store.servers = []directory.Server{
+		{ID: 0, Name: "pod0", InternalHTTPURL: "http://127.0.0.1:0", Enabled: true},
+		{ID: 1, Name: "pod1", InternalHTTPURL: pod1.URL, Enabled: true},
+	}
+	pod0 := startGatewayPod(t, 0, false, podSecret, webSecret, store, "pod0")
+	aliceCookie := mintTestWebmailCookie(t, webSecret, "alice@hermex.test", time.Now().Add(time.Hour))
+
+	assertGatewayReply(t, http.MethodGet, pod0.URL+"/api/v1/messages?owner=bob@hermex.test", "", aliceCookie, nil, "pod1:/api/v1/messages:")
+	assertGatewayReply(t, http.MethodGet, pod0.URL+"/dav/calendars/bob@hermex.test/Calendar/", "", nil, func(req *http.Request) {
+		req.SetBasicAuth("alice@hermex.test", "pw")
+	}, "pod1:/dav/calendars/bob@hermex.test/Calendar/:")
+	assertGatewayReply(t, http.MethodGet, pod0.URL+"/api/v1/public-folders", "", aliceCookie, nil, "pod1:/api/v1/public-folders:")
+
+	soap := `<Envelope><Header><ExchangeImpersonation><ConnectingSID><PrimarySmtpAddress>bob@hermex.test</PrimarySmtpAddress></ConnectingSID></ExchangeImpersonation></Header><Body>PAYLOAD</Body></Envelope>`
+	assertGatewayPostReply(t, pod0.URL+"/EWS/Exchange.asmx", soap, "pod1:/EWS/Exchange.asmx:"+soap)
+}
+
+func assertGatewayReply(t *testing.T, method, rawURL, body string, ck *http.Cookie, mod func(*http.Request), want string) {
+	t.Helper()
+	var bodyReader io.Reader
+	if body != "" {
+		bodyReader = strings.NewReader(body)
+	}
+	req, err := http.NewRequest(method, rawURL, bodyReader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ck != nil {
+		req.AddCookie(ck)
+	}
+	if mod != nil {
+		mod(req)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeBody(t, resp)
+	got, err := io.ReadAll(resp.Body)
+	if err != nil || string(got) != want {
+		t.Fatalf("%s = (%q, %v), want %q", rawURL, got, err, want)
+	}
+}
+
+func assertGatewayPostReply(t *testing.T, rawURL, body, want string) {
+	t.Helper()
+	assertGatewayReply(t, http.MethodPost, rawURL, body, nil, func(req *http.Request) {
+		req.SetBasicAuth("alice@hermex.test", "pw")
+	}, want)
 }

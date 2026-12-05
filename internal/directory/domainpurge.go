@@ -31,7 +31,8 @@ import (
 // is gone, but its leftover files need an operator.
 func (d *SQLDirectory) PurgeDomain(domainID int64, deleteFiles bool) (bool, error) {
 	var homedir, domainname string
-	err := d.db.QueryRow(`SELECT homedir, domainname FROM domains WHERE id = ?`, domainID).Scan(&homedir, &domainname)
+	var domainHS int
+	err := d.db.QueryRow(`SELECT homedir, domainname, homeserver FROM domains WHERE id = ?`, domainID).Scan(&homedir, &domainname, &domainHS)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -46,9 +47,9 @@ func (d *SQLDirectory) PurgeDomain(domainID int64, deleteFiles bool) (bool, erro
 		return false, fmt.Errorf("%w: cannot purge domain %s", ErrLitigationHoldActive, domainname)
 	}
 
-	var maildirs []string
+	var targets []domainMaildirTarget
 	if deleteFiles {
-		if maildirs, err = d.domainMaildirs(domainID); err != nil {
+		if targets, err = d.domainMaildirTargets(domainID); err != nil {
 			return false, err
 		}
 	}
@@ -57,7 +58,7 @@ func (d *SQLDirectory) PurgeDomain(domainID int64, deleteFiles bool) (bool, erro
 		return false, err
 	}
 	if deleteFiles {
-		if err := removeDomainFiles(maildirs, homedir); err != nil {
+		if err := d.removePurgedDomainFiles(targets, domainHS, homedir); err != nil {
 			return true, fmt.Errorf("%w: %w", ErrPurgeFilesRemain, err)
 		}
 	}
@@ -67,6 +68,11 @@ func (d *SQLDirectory) PurgeDomain(domainID int64, deleteFiles bool) (bool, erro
 // ErrPurgeFilesRemain marks a purge whose rows are gone but whose on-disk files
 // could not all be removed.
 var ErrPurgeFilesRemain = errors.New("directory: domain purged, but some of its files could not be removed")
+
+type domainMaildirTarget struct {
+	maildir    string
+	homeserver int
+}
 
 // purgeDomainTx runs the whole cascade in one transaction, so a failure leaves
 // the directory as it was.
@@ -82,35 +88,39 @@ func (d *SQLDirectory) purgeDomainTx(domainID int64, domainname string) (err err
 	return tx.Commit()
 }
 
-// removeDomainFiles drops the mailboxes and the domain directory. It runs only
-// after the transaction commits and tries every path, returning each failure.
-func removeDomainFiles(maildirs []string, homedir string) error {
+func (d *SQLDirectory) removePurgedDomainFiles(targets []domainMaildirTarget, domainHS int, homedir string) error {
 	var errs []error
-	for _, m := range maildirs {
-		errs = append(errs, os.RemoveAll(m))
+	for _, t := range targets {
+		if err := d.removeMaildirForNode(t.homeserver, t.maildir); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	if homedir != "" {
-		errs = append(errs, os.RemoveAll(homedir))
+		if err := d.removeDomainHomedirForNode(domainHS, homedir); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	return errors.Join(errs...)
 }
 
-// domainMaildirs lists the on-disk mailbox paths of a domain's users, read
-// before the cascade removes the rows that name them.
-func (d *SQLDirectory) domainMaildirs(domainID int64) (maildirs []string, err error) {
-	rows, err := d.db.Query(`SELECT maildir FROM users WHERE domain_id = ? AND maildir <> ''`, domainID)
+func removeDirStrict(path string) error {
+	return os.RemoveAll(path)
+}
+
+func (d *SQLDirectory) domainMaildirTargets(domainID int64) (targets []domainMaildirTarget, err error) {
+	rows, err := d.db.Query(`SELECT maildir, homeserver FROM users WHERE domain_id = ? AND maildir <> ''`, domainID)
 	if err != nil {
 		return nil, err
 	}
 	defer closeRows(rows, &err)
 	for rows.Next() {
-		var m string
-		if err := rows.Scan(&m); err != nil {
+		var t domainMaildirTarget
+		if err := rows.Scan(&t.maildir, &t.homeserver); err != nil {
 			return nil, err
 		}
-		maildirs = append(maildirs, m)
+		targets = append(targets, t)
 	}
-	return maildirs, rows.Err()
+	return targets, rows.Err()
 }
 
 // purgeDomainRows deletes, in one transaction, every row scoped to the domain

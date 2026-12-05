@@ -131,7 +131,7 @@ func routeHandler(gw gatewaySettings) http.Handler {
 }
 
 func routeHandlerWithCluster(gw gatewaySettings, clusterCfg gateway.ClusterProxyConfig) http.Handler {
-	h, err := gateway.Handler([]gateway.Route{
+	routes := []gateway.Route{
 		{Prefix: "/mapi/", Target: gw.backendMapi},
 		{Prefix: "/rpc/", Target: gw.backendMapi},
 		{Prefix: "/rpcwithcert/", Target: gw.backendMapi},
@@ -151,7 +151,11 @@ func routeHandlerWithCluster(gw gatewaySettings, clusterCfg gateway.ClusterProxy
 		{Prefix: "/tlsrpt", Target: gw.backendMta},
 		{Prefix: "/_internal/cluster/", Target: gw.backendMta},
 		{Prefix: "/", Target: gw.backendWebmail},
-	})
+	}
+	if gw.backendAdmin != "" {
+		routes = append(routes, gateway.Route{Prefix: "/_internal/cluster/pod/", Target: gw.backendAdmin})
+	}
+	h, err := gateway.Handler(routes)
 	if err != nil {
 		log.Fatalf("hermex-gateway: %v", err)
 	}

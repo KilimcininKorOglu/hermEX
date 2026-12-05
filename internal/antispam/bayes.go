@@ -31,6 +31,35 @@ func NewBayesModel() *BayesModel {
 	return &BayesModel{SpamTokens: map[string]int{}, HamTokens: map[string]int{}}
 }
 
+// Merge adds message and token counts from other into m, skipping nil or negative inputs.
+func (m *BayesModel) Merge(other *BayesModel) {
+	if m == nil || other == nil {
+		return
+	}
+	if m.SpamTokens == nil {
+		m.SpamTokens = map[string]int{}
+	}
+	if m.HamTokens == nil {
+		m.HamTokens = map[string]int{}
+	}
+	if other.SpamMsgs > 0 {
+		m.SpamMsgs += other.SpamMsgs
+	}
+	if other.HamMsgs > 0 {
+		m.HamMsgs += other.HamMsgs
+	}
+	mergeTokenCounts(m.SpamTokens, other.SpamTokens)
+	mergeTokenCounts(m.HamTokens, other.HamTokens)
+}
+
+func mergeTokenCounts(dst, src map[string]int) {
+	for tok, n := range src {
+		if n > 0 {
+			dst[tok] += n
+		}
+	}
+}
+
 // Train updates the model with one message's text and its known class.
 func (m *BayesModel) Train(text string, spam bool) {
 	toks := tokenize(text)

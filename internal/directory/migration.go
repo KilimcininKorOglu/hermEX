@@ -245,16 +245,28 @@ func buildMigrationListQuery(domainIDs []int64, all bool, limit int) (string, []
 
 // ClaimNextMigrationJob atomically claims the oldest pending job and unwraps SourcePass for the worker.
 func (d *SQLDirectory) ClaimNextMigrationJob() (j MigrationJob, ok bool, err error) {
+	return d.claimMigrationJob(`SELECT `+migrationJobCols+` FROM migration_jobs WHERE status = ? ORDER BY id LIMIT 1 FOR UPDATE`, MigrationStatusPending)
+}
+
+// ClaimNextMigrationJobForHomeserver atomically claims the oldest pending job whose
+// target account resides on nodeID.
+func (d *SQLDirectory) ClaimNextMigrationJobForHomeserver(nodeID int) (j MigrationJob, ok bool, err error) {
+	q := `SELECT m.` + strings.ReplaceAll(migrationJobCols, ", ", ", m.") + `
+		FROM migration_jobs m
+		LEFT JOIN users u ON u.username = LOWER(m.target_email)
+		WHERE m.status = ? AND COALESCE(u.homeserver, 0) = ?
+		ORDER BY m.id LIMIT 1 FOR UPDATE`
+	return d.claimMigrationJob(q, MigrationStatusPending, nodeID)
+}
+
+func (d *SQLDirectory) claimMigrationJob(query string, args ...any) (j MigrationJob, ok bool, err error) {
 	tx, err := d.db.Begin()
 	if err != nil {
 		return MigrationJob{}, false, err
 	}
 	defer rollbackTx(tx, &err)
 
-	row := tx.QueryRow(
-		`SELECT `+migrationJobCols+` FROM migration_jobs WHERE status = ? ORDER BY id LIMIT 1 FOR UPDATE`,
-		MigrationStatusPending,
-	)
+	row := tx.QueryRow(query, args...)
 	var sealed string
 	j, sealed, err = scanMigrationJobRow(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -413,6 +425,21 @@ func (d *SQLDirectory) ResetStaleRunningMigrations() (int64, error) {
 	res, err := d.db.Exec(
 		`UPDATE migration_jobs SET status = ?, updated_at = ? WHERE status = ?`,
 		MigrationStatusPaused, time.Now().Unix(), MigrationStatusRunning,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// ResetStaleRunningMigrationsForHomeserver marks running jobs for nodeID as paused after node restart.
+func (d *SQLDirectory) ResetStaleRunningMigrationsForHomeserver(nodeID int) (int64, error) {
+	res, err := d.db.Exec(
+		`UPDATE migration_jobs m
+		 LEFT JOIN users u ON u.username = LOWER(m.target_email)
+		 SET m.status = ?, m.updated_at = ?
+		 WHERE m.status = ? AND COALESCE(u.homeserver, 0) = ?`,
+		MigrationStatusPaused, time.Now().Unix(), MigrationStatusRunning, nodeID,
 	)
 	if err != nil {
 		return 0, err
