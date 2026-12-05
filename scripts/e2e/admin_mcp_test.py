@@ -658,11 +658,12 @@ def verify_mcp_cluster_servers(cfg: AdminMCPConfig, hdrs: dict[str, str], token:
     st_api_stat, _, b_api_stat = http_json(cfg.opener, cfg.admin_url, "/admin/status", headers=hdrs)
     st_ui_stat, _, _ = http_json(cfg.opener, cfg.admin_url, "/admin/ui/status", headers=hdrs)
     st_pan_stat, _, b_pan_stat = http_json(cfg.opener, cfg.admin_url, "/admin/ui/status/panel", headers=hdrs)
-    ok_stat_json, stat_rows = parse_json(b_api_stat)
+    stat_rows = json.loads(b_api_stat) if (st_api_stat == 200 and b_api_stat) else None
+    ok_stat_json = isinstance(stat_rows, list) and len(stat_rows) >= 12
     pan_html = b_pan_stat.decode("utf-8", errors="replace")
     record(
         "Admin_live_status_endpoints_200",
-        bool(st_api_stat == 200 and ok_stat_json and isinstance(stat_rows, list) and len(stat_rows) >= 12 and st_ui_stat == 200 and st_pan_stat == 200 and "<table" in pan_html),
+        bool(st_api_stat == 200 and ok_stat_json and st_ui_stat == 200 and st_pan_stat == 200 and "<table" in pan_html),
         f"api={st_api_stat} ui={st_ui_stat} panel={st_pan_stat}",
     )
 
