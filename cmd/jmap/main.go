@@ -27,7 +27,9 @@ import (
 	"hermex/internal/mta"
 	"hermex/internal/notify"
 	"hermex/internal/objectstore"
+	"hermex/internal/podbridge"
 	"hermex/internal/relay"
+	"hermex/internal/sendas"
 	"hermex/internal/serve"
 	"hermex/internal/tlscert"
 )
@@ -46,7 +48,12 @@ func main() {
 	mta.EnableDLP(dir, cfg.ModerationPath, cfg.Hostname, logger)
 	mta.EnableSieve(dir, logger)
 	router := cluster.NewRouter(cfg.NodeIDValue(), cfg.ClusterEdgeOnly, dir, dir, logger)
+	router.SetDomainLookup(dir)
 	mta.EnableClusterDelivery(router, cfg.InternalPodSecretBytes(), logger)
+	bridge := podbridge.NewClient(router, cfg.InternalPodSecretBytes(), logger)
+	dir.SetClusterHooks(bridge)
+	sendas.EnableClusterBridge(bridge)
+	mta.EnablePodBridge(bridge)
 
 	spool := openSpool(cfg, dir, logger)
 	notify.EnableProducer(cfg.NotifyURL, cfg.NotifySecret, logger)

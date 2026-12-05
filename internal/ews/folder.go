@@ -1,6 +1,7 @@
 package ews
 
 import (
+	"context"
 	"encoding/xml"
 	"errors"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 	"hermex/internal/oxews"
+	"hermex/internal/podbridge"
 )
 
 // --- request types (namespace-agnostic: tags carry only the local name, so any
@@ -311,6 +313,9 @@ func folderPermissionSet(st *objectstore.Store, fid int64, calendar bool) (*oxew
 // answer FindFolder gives. The root carries no grant of its own, so it is never
 // run through the per-folder visibility gate.
 func (s *Server) getPublicRoot(cache *storeCache, sess *session) folderResponseMessage {
+	if nodeID, remote := s.remoteDomainNode(directory.AddressDomain(sess.user)); remote {
+		return s.remotePublicRoot(nodeID, sess.user)
+	}
 	st, all, _, code := cache.open(sess, publicMailboxToken)
 	if code != "" && code != codePublicAbsent {
 		return folderErr(code)
@@ -332,6 +337,24 @@ func (s *Server) getPublicRoot(cache *storeCache, sess *session) folderResponseM
 		DisplayName: "Public Folders",
 		Children:    count,
 		Mailbox:     publicMailboxToken,
+	})
+	return folderResponseMessage{
+		ResponseClass: "Success", ResponseCode: "NoError",
+		Folders: &foldersWrap{Folders: []oxews.Folder{f}},
+	}
+}
+
+func (s *Server) remotePublicRoot(nodeID int, user string) folderResponseMessage {
+	resp, err := s.Bridge.PublicFolderCall(context.Background(), nodeID, podbridge.PublicFolderReq{
+		Op: "visible", Domain: directory.AddressDomain(user), Caller: user,
+	})
+	count := 0
+	if err == nil {
+		count = len(resp.Folders)
+	}
+	f := oxews.BuildFolder(oxews.FolderInput{
+		FolderID: int64(mapi.PublicFIDIPMSubtree), DisplayName: "Public Folders",
+		Children: count, Mailbox: publicMailboxToken,
 	})
 	return folderResponseMessage{
 		ResponseClass: "Success", ResponseCode: "NoError",
@@ -374,18 +397,12 @@ func findFolderForTarget(cache *storeCache, sess *session, tgt folderTarget, dee
 	if !tgt.ok {
 		return findFolderError(tgt.code)
 	}
+	if resp, handled := tryRemoteFindPublicRoot(cache, sess, tgt); handled {
+		return resp
+	}
 	st, all, isOwn, code := cache.open(sess, tgt.mailbox)
-	if tgt.public && code == codePublicAbsent {
-		// The caller's domain has no public store: the public folders root is
-		// simply empty for them, not an error (same response as a provisioned
-		// store with no folders the caller may see).
-		return emptyFindFolder()
-	}
-	if code == codePublicAbsent {
-		code = "ErrorFolderNotFound" // a specific public folder in an un-provisioned domain
-	}
 	if code != "" {
-		return findFolderError(code)
+		return findPublicAbsentOrErr(tgt.public, code)
 	}
 	children, code := findFolderChildren(st, sess, tgt, all, isOwn, deep)
 	if code == "" {
@@ -397,6 +414,53 @@ func findFolderForTarget(cache *storeCache, sess *session, tgt folderTarget, dee
 	elems, err := folderElements(st, children, all, delegatedMailbox(tgt, isOwn))
 	if err != nil {
 		return findFolderError("ErrorInternalServerError")
+	}
+	return findFolderResponseMessage{
+		ResponseClass: "Success", ResponseCode: "NoError",
+		RootFolder: &findRootFolder{
+			TotalItemsInView:        len(elems),
+			IncludesLastItemInRange: true,
+			Folders:                 foldersWrap{Folders: elems},
+		},
+	}
+}
+
+func tryRemoteFindPublicRoot(cache *storeCache, sess *session, tgt folderTarget) (findFolderResponseMessage, bool) {
+	if !tgt.public {
+		return findFolderResponseMessage{}, false
+	}
+	if nodeID, remote := cache.s.remoteDomainNode(directory.AddressDomain(sess.user)); remote {
+		return cache.s.remoteFindPublicRoot(nodeID, sess.user), true
+	}
+	return findFolderResponseMessage{}, false
+}
+
+func findPublicAbsentOrErr(isPublic bool, code string) findFolderResponseMessage {
+	if isPublic && code == codePublicAbsent {
+		return emptyFindFolder()
+	}
+	if code == codePublicAbsent {
+		code = "ErrorFolderNotFound"
+	}
+	return findFolderError(code)
+}
+
+func (s *Server) remoteFindPublicRoot(nodeID int, user string) findFolderResponseMessage {
+	resp, err := s.Bridge.PublicFolderCall(context.Background(), nodeID, podbridge.PublicFolderReq{
+		Op: "visible", Domain: directory.AddressDomain(user), Caller: user,
+	})
+	if err != nil || len(resp.Folders) == 0 {
+		return emptyFindFolder()
+	}
+	parentID := int64(mapi.PublicFIDIPMSubtree)
+	elems := make([]oxews.Folder, 0, len(resp.Folders))
+	for _, f := range resp.Folders {
+		elems = append(elems, oxews.BuildFolder(oxews.FolderInput{
+			FolderID:    f.ID,
+			ParentID:    &parentID,
+			DisplayName: f.DisplayName,
+			Mailbox:     publicMailboxToken,
+		}))
 	}
 	return findFolderResponseMessage{
 		ResponseClass: "Success", ResponseCode: "NoError",

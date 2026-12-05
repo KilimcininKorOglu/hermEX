@@ -98,20 +98,11 @@ func isServerMode(st *objectstore.Store) bool {
 // recipientCert resolves a recipient's published public certificate (any user's
 // published cert is readable, as it is meant for encrypting to them).
 func (s *Server) recipientCert(addr string) (*x509.Certificate, bool) {
-	maildir, ok := s.accounts.Resolve(addr)
+	der, ok := s.publishedCert(addr)
 	if !ok {
 		return nil, false
 	}
-	st, ok := openOtherMailbox(maildir, "recipient-cert-open", addr)
-	if !ok {
-		return nil, false
-	}
-	defer closeStore(st)
-	id, ok, err := st.GetSmimeIdentity()
-	if err != nil || !ok || len(id.Cert) == 0 {
-		return nil, false
-	}
-	cert, err := x509.ParseCertificate(id.Cert)
+	cert, err := x509.ParseCertificate(der)
 	if err != nil {
 		return nil, false
 	}

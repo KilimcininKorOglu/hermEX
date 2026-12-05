@@ -19,6 +19,7 @@ import (
 	"hermex/internal/notify"
 	"hermex/internal/oab"
 	"hermex/internal/objectstore"
+	"hermex/internal/podbridge"
 	"hermex/internal/publicfolder"
 	"hermex/internal/relay"
 	"hermex/internal/serve"
@@ -34,6 +35,7 @@ type Server struct {
 	Spool    *relay.Spool          // outbound relay queue; nil sends local-only
 	Pub      *publicfolder.Service // per-domain public folders; nil disables them
 	OAB      *oab.Service          // Offline Address Book generator and cache; nil disables /oab/
+	Bridge   *podbridge.Client     // cross-pod RPC client for remote mailbox/public operations
 
 	// Notification subscriptions (MS-OXWSNTIF). The registry is in-memory and
 	// process-local: Subscribe and GetEvents are separate HTTP requests that must
@@ -78,6 +80,25 @@ func (s *Server) SetNotify(c *notify.Consumer) {
 		return
 	}
 	s.waker = c
+}
+
+// SetBridge configures the cross-pod RPC client for remote mailbox/public lookups.
+func (s *Server) SetBridge(b *podbridge.Client) {
+	s.Bridge = b
+}
+
+func (s *Server) remoteUserNode(email string) (int, bool) {
+	if s == nil || s.Bridge == nil {
+		return 0, false
+	}
+	return s.Bridge.ResolveUserRemote(email)
+}
+
+func (s *Server) remoteDomainNode(domain string) (int, bool) {
+	if s == nil || s.Bridge == nil {
+		return 0, false
+	}
+	return s.Bridge.ResolveDomainRemote(domain)
 }
 
 // NewServer builds an EWS server backed by the directory for authentication and

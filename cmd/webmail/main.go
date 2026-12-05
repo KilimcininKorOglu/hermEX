@@ -29,8 +29,10 @@ import (
 	"hermex/internal/mta"
 	"hermex/internal/notify"
 	"hermex/internal/objectstore"
+	"hermex/internal/podbridge"
 	"hermex/internal/publicfolder"
 	"hermex/internal/relay"
+	"hermex/internal/sendas"
 	"hermex/internal/serve"
 	"hermex/internal/tlscert"
 	"hermex/internal/webmailapi"
@@ -54,7 +56,12 @@ func main() {
 	mta.EnableDLP(dir, cfg.ModerationPath, cfg.Hostname, logger)
 	mta.EnableSieve(dir, logger)
 	router := cluster.NewRouter(cfg.NodeIDValue(), cfg.ClusterEdgeOnly, dir, dir, logger)
+	router.SetDomainLookup(dir)
 	mta.EnableClusterDelivery(router, cfg.InternalPodSecretBytes(), logger)
+	bridge := podbridge.NewClient(router, cfg.InternalPodSecretBytes(), logger)
+	dir.SetClusterHooks(bridge)
+	sendas.EnableClusterBridge(bridge)
+	mta.EnablePodBridge(bridge)
 
 	spool := openSpool(cfg, dir, logger)
 
@@ -67,7 +74,10 @@ func main() {
 	// loosen it when legitimate users are being locked out, without a restart.
 	authlimit.Apply("hermex-webmail", logger, api.Limiter(), dir.GetLoginLockoutSettings)
 	go authlimit.RunMaintenance("hermex-webmail", logger, api.Limiter(), dir.GetLoginLockoutSettings)
-	api.Pub = publicfolder.New(cfg)             // per-domain public folders, rooted at the config's HomedirFor
+	pub := publicfolder.New(cfg)
+	pub.SetBridge(podbridge.NewPublicFolderBridge(bridge))
+	api.Pub = pub                               // per-domain public folders, rooted at the config's HomedirFor
+	api.SetBridge(bridge)                       // cross-pod free/busy, certs, OpenPGP/WKD, recall, quarantine, public folders
 	api.DigestSecret = []byte(cfg.DigestSecret) // verifies quarantine-digest release links (empty disables them)
 
 	// Webmail request-body cap: read at startup and re-read every minute so an admin's

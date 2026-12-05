@@ -30,8 +30,10 @@ import (
 	"hermex/internal/notify"
 	"hermex/internal/oab"
 	"hermex/internal/objectstore"
+	"hermex/internal/podbridge"
 	"hermex/internal/publicfolder"
 	"hermex/internal/relay"
+	"hermex/internal/sendas"
 	"hermex/internal/serve"
 	"hermex/internal/tlscert"
 )
@@ -52,7 +54,12 @@ func main() {
 	mta.EnableDLP(dir, cfg.ModerationPath, cfg.Hostname, logger)
 	mta.EnableSieve(dir, logger)
 	router := cluster.NewRouter(cfg.NodeIDValue(), cfg.ClusterEdgeOnly, dir, dir, logger)
+	router.SetDomainLookup(dir)
 	mta.EnableClusterDelivery(router, cfg.InternalPodSecretBytes(), logger)
+	bridge := podbridge.NewClient(router, cfg.InternalPodSecretBytes(), logger)
+	dir.SetClusterHooks(bridge)
+	sendas.EnableClusterBridge(bridge)
+	mta.EnablePodBridge(bridge)
 
 	// Push notifications: publish this daemon's own mailbox writes, and subscribe so
 	// a held GetStreamingEvents emits a continuation the instant a watched mailbox
@@ -68,7 +75,10 @@ func main() {
 	authlimit.Apply("hermex-ews", logger, srv.Limiter, dir.GetLoginLockoutSettings)
 	go authlimit.RunMaintenance("hermex-ews", logger, srv.Limiter, dir.GetLoginLockoutSettings)
 	srv.SetNotify(notify.EnableConsumer(cfg.NotifyURL, cfg.NotifySecret, logger))
-	srv.Pub = publicfolder.New(cfg) // per-domain public folders rooted at HomedirFor
+	pub := publicfolder.New(cfg)
+	pub.SetBridge(podbridge.NewPublicFolderBridge(bridge))
+	srv.Pub = pub // per-domain public folders rooted at HomedirFor
+	srv.SetBridge(bridge)
 	srv.OAB = oab.New(cfg.OABDir(), dir, logger)
 	spool := openSpool(cfg)
 	srv.Spool = spool

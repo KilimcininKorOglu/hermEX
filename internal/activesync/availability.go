@@ -1,6 +1,7 @@
 package activesync
 
 import (
+	"context"
 	"strconv"
 	"strings"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"hermex/internal/ews"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
+	"hermex/internal/podbridge"
 	"hermex/internal/wbxml"
 )
 
@@ -74,16 +76,52 @@ func parseAvailability(options *wbxml.Node) availabilityWindow {
 	return availabilityWindow{start: start, end: end, ok: true}
 }
 
-// availabilityNode builds a recipient's Availability response: a Status and, on
-// success, the MergedFreeBusy string for the window.
-func availabilityNode(e directory.GALEntry, win availabilityWindow, sess *session) *wbxml.Node {
-	mfb, ok := mergedFreeBusy(e, win, sess)
+func availabilityNodeWithBridge(bridge *podbridge.Client, e directory.GALEntry, win availabilityWindow, sess *session) *wbxml.Node {
+	var (
+		mfb string
+		ok  bool
+	)
+	if bridge != nil {
+		if nodeID, remote := bridge.ResolveUserRemote(e.Address); remote {
+			mfb, ok = remoteMergedFreeBusy(bridge, nodeID, e, win, sess)
+		} else {
+			mfb, ok = mergedFreeBusy(e, win, sess)
+		}
+	} else {
+		mfb, ok = mergedFreeBusy(e, win, sess)
+	}
 	if !ok {
 		return wbxml.Elem(wbxml.RRAvailability, wbxml.Str(wbxml.RRStatus, strconv.Itoa(availStatusNoData)))
 	}
 	return wbxml.Elem(wbxml.RRAvailability,
 		wbxml.Str(wbxml.RRStatus, strconv.Itoa(availStatusSuccess)),
 		wbxml.Str(wbxml.RRMergedFreeBusy, mfb))
+}
+
+func remoteMergedFreeBusy(bridge *podbridge.Client, nodeID int, e directory.GALEntry, win availabilityWindow, sess *session) (string, bool) {
+	if e.StorePath == "" {
+		return "", false
+	}
+	resp, err := bridge.QueryFreeBusy(context.Background(), nodeID, podbridge.FreeBusyReq{
+		Caller:    sess.user,
+		Target:    e.Address,
+		Start:     win.start,
+		End:       win.end,
+		SkipPerms: strings.EqualFold(e.Address, sess.user),
+	})
+	if err != nil || !resp.Allowed {
+		return "", false
+	}
+	events := make([]ews.CalendarEvent, 0, len(resp.Events))
+	for _, ev := range resp.Events {
+		events = append(events, ews.CalendarEvent{
+			StartTime: ev.StartTime,
+			EndTime:   ev.EndTime,
+			BusyType:  ev.BusyType,
+			Status:    ev.Status,
+		})
+	}
+	return quantizeFreeBusy(win.start, win.end, events), true
 }
 
 // mergedFreeBusy computes the recipient's MergedFreeBusy string over the window,

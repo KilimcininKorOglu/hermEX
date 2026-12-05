@@ -40,6 +40,9 @@ func (c *conn) cmdEnable(tag string, args []token) {
 // modseqMap reads the selected folder's per-UID modification sequences fresh, so a
 // STORE reports the new modseq it just assigned (never a cached SELECT snapshot).
 func (c *conn) modseqMap() (map[uint32]uint64, error) {
+	if c.selRemotePub {
+		return c.remoteModSeqMap()
+	}
 	m, err := c.curStore().MessageModSeqs(c.sel.id)
 	if err != nil {
 		c.event(logging.LevelError, "condstore.modseq.fail", logging.Fields{"folder": c.sel.id, "error": err.Error()})
@@ -51,6 +54,9 @@ func (c *conn) modseqMap() (map[uint32]uint64, error) {
 // highestModSeq returns the selected folder's HIGHESTMODSEQ and whether it was
 // read cleanly.
 func (c *conn) highestModSeq() (uint64, bool) {
+	if c.selRemotePub {
+		return c.remoteHighestModSeq()
+	}
 	hi, err := c.curStore().FolderHighestModSeq(c.sel.id)
 	if err != nil {
 		c.event(logging.LevelError, "condstore.highestmodseq.fail", logging.Fields{"folder": c.sel.id, "error": err.Error()})
@@ -97,11 +103,13 @@ func (c *conn) emitQResync(sel *selectedMailbox) {
 	if c.qrUIDValidity != sel.uidValidity {
 		return
 	}
-	vanished, err := c.curStore().VanishedSince(sel.id, c.qrModSeq)
-	if err != nil {
-		c.event(logging.LevelError, "condstore.vanished.fail", logging.Fields{"folder": sel.id, "error": err.Error()})
-	} else if len(vanished) > 0 {
-		c.untagged("VANISHED (EARLIER) %s", esearchSet(vanished))
+	if !c.selRemotePub {
+		vanished, err := c.curStore().VanishedSince(sel.id, c.qrModSeq)
+		if err != nil {
+			c.event(logging.LevelError, "condstore.vanished.fail", logging.Fields{"folder": sel.id, "error": err.Error()})
+		} else if len(vanished) > 0 {
+			c.untagged("VANISHED (EARLIER) %s", esearchSet(vanished))
+		}
 	}
 	modseqs, err := c.modseqMap()
 	if err != nil {

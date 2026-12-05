@@ -1,6 +1,7 @@
 package dav
 
 import (
+	"context"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"hermex/internal/mta"
 	"hermex/internal/objectstore"
 	"hermex/internal/oxcical"
+	"hermex/internal/podbridge"
 	"hermex/internal/serve"
 )
 
@@ -99,7 +101,15 @@ func (s *Server) attendeeResponse(user, recipient string, rangeStart, rangeEnd t
 	if reach, err := directory.MayReach(s.accounts, user, addr); err != nil || !reach {
 		return scheduleRespItem{Recipient: href{Href: recipient}, RequestStatus: "3.8;No authority"}
 	}
-	data, err := s.attendeeFreeBusy(path, user, recipient, rangeStart, rangeEnd, okS, okE)
+	var (
+		data string
+		err  error
+	)
+	if nodeID, remote := s.remoteUserNode(addr); remote {
+		data, err = s.remoteAttendeeFreeBusy(nodeID, user, recipient, rangeStart, rangeEnd, okS, okE)
+	} else {
+		data, err = s.attendeeFreeBusy(path, user, recipient, rangeStart, rangeEnd, okS, okE)
+	}
 	switch {
 	case errors.Is(err, errNoFreeBusyRight):
 		return scheduleRespItem{Recipient: href{Href: recipient}, RequestStatus: "3.8;No authority"}
@@ -283,7 +293,51 @@ func (s *Server) attendeeFreeBusy(mailboxPath, organizer, recipient string, rang
 	if err != nil {
 		return "", err
 	}
+	return renderVFreeBusy(organizer, recipient, rangeStart, rangeEnd, okS, okE, periods), nil
+}
 
+func (s *Server) remoteAttendeeFreeBusy(nodeID int, organizer, recipient string, rangeStart, rangeEnd time.Time, okS, okE bool) (string, error) {
+	win := freeBusyWindow{start: rangeStart, end: rangeEnd, okS: okS, okE: okE}
+	lo, hi := win.expansionBounds()
+	addr := stripMailto(recipient)
+	resp, err := s.Bridge.QueryFreeBusy(context.Background(), nodeID, podbridge.FreeBusyReq{
+		Caller:    organizer,
+		Target:    addr,
+		Start:     lo,
+		End:       hi,
+		SkipPerms: strings.EqualFold(addr, organizer),
+	})
+	if err != nil {
+		return "", err
+	}
+	if !resp.Allowed {
+		if resp.Error == "denied" {
+			return "", errNoFreeBusyRight
+		}
+		return "", errors.New(resp.Error)
+	}
+	periods := remoteBusyPeriods(resp.Events, win)
+	return renderVFreeBusy(organizer, recipient, rangeStart, rangeEnd, okS, okE, periods), nil
+}
+
+func remoteBusyPeriods(events []podbridge.FreeBusyEvent, win freeBusyWindow) []string {
+	var periods []string
+	for _, ev := range events {
+		if !mapi.BusyStatusOccupies(ev.Status) {
+			continue
+		}
+		st, err1 := time.Parse(time.RFC3339, ev.StartTime)
+		en, err2 := time.Parse(time.RFC3339, ev.EndTime)
+		if err1 != nil || err2 != nil || !en.After(st) || !win.overlaps(st, en) {
+			continue
+		}
+		cs, ce := win.clamp(st, en)
+		periods = append(periods, formatICalUTCZ(cs)+"/"+formatICalUTCZ(ce))
+	}
+	return periods
+}
+
+func renderVFreeBusy(organizer, recipient string, rangeStart, rangeEnd time.Time, okS, okE bool, periods []string) string {
 	b := []byte("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//hermEX//CalDAV//EN\r\nMETHOD:REPLY\r\nBEGIN:VFREEBUSY\r\n")
 	if okS {
 		b = fmt.Appendf(b, "DTSTART:%s\r\n", formatICalUTCZ(rangeStart))
@@ -298,7 +352,7 @@ func (s *Server) attendeeFreeBusy(mailboxPath, organizer, recipient string, rang
 		b = fmt.Appendf(b, "FREEBUSY;FBTYPE=BUSY:%s\r\n", p)
 	}
 	b = append(b, "END:VFREEBUSY\r\nEND:VCALENDAR\r\n"...)
-	return string(b), nil
+	return string(b)
 }
 
 // busyPeriods aggregates the BUSY (non-transparent) VEVENT spans in a calendar

@@ -1,6 +1,7 @@
 package webmailapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1224,24 +1225,39 @@ func (s *Server) handleGetSharedMailboxes(w http.ResponseWriter, r *http.Request
 	if lister, ok := s.auth.(directory.SharedMailboxLister); ok {
 		if list, err := lister.SharedMailboxes(c.Email); err == nil {
 			for _, b := range list {
-				st, err := objectstore.OpenExisting(b.StorePath)
-				if err != nil {
-					continue
+				if item, visible := s.sharedMailboxEntry(c.Email, b); visible {
+					boxes = append(boxes, item)
 				}
-				if callerMayOpenShared(st, c.Email) {
-					boxes = append(boxes, map[string]any{
-						"owner":       b.Address,
-						"mailbox":     b.Address,
-						"displayName": b.Address,
-						"rights":      "read",
-						"sendGrant":   s.sendGrant(c.Email, b.Address),
-					})
-				}
-				closeStore(st)
 			}
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"shared_mailboxes": boxes})
+}
+
+func (s *Server) sharedMailboxEntry(caller string, b directory.SharedMailbox) (map[string]any, bool) {
+	if nodeID, remote := s.remoteUserNode(b.Address); remote {
+		probe, err := s.Bridge.ProbeSharedMailbox(context.Background(), nodeID, caller, b.Address)
+		if err != nil || !probe.CanOpen {
+			return nil, false
+		}
+	} else {
+		st, err := objectstore.OpenExisting(b.StorePath)
+		if err != nil {
+			return nil, false
+		}
+		allowed := callerMayOpenShared(st, caller)
+		closeStore(st)
+		if !allowed {
+			return nil, false
+		}
+	}
+	return map[string]any{
+		"owner":       b.Address,
+		"mailbox":     b.Address,
+		"displayName": b.Address,
+		"rights":      "read",
+		"sendGrant":   s.sendGrant(caller, b.Address),
+	}, true
 }
 
 // sendGrant names the From grant the caller holds on a shared mailbox (send-as,
@@ -1274,7 +1290,7 @@ func (s *Server) handleGetSharedAsOwner(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		for _, b := range list {
-			if ownsSharedMailbox(b, c.Email) {
+			if s.ownsSharedMailbox(b, c.Email) {
 				owned = append(owned, b.Address)
 			}
 		}
@@ -1284,7 +1300,15 @@ func (s *Server) handleGetSharedAsOwner(w http.ResponseWriter, r *http.Request) 
 
 // ownsSharedMailbox reports whether user is a store owner of b. A mailbox that
 // cannot be read is recorded and counted as not owned.
-func ownsSharedMailbox(b directory.SharedMailbox, user string) bool {
+func (s *Server) ownsSharedMailbox(b directory.SharedMailbox, user string) bool {
+	if nodeID, remote := s.remoteUserNode(b.Address); remote {
+		probe, err := s.Bridge.ProbeSharedMailbox(context.Background(), nodeID, user, b.Address)
+		if err != nil {
+			logError("shared-as-owner", err, logging.Fields{"mailbox": b.Address, "node_id": nodeID})
+			return false
+		}
+		return probe.IsOwner
+	}
 	st, err := objectstore.OpenExisting(b.StorePath)
 	if err != nil {
 		logError("shared-as-owner", err, logging.Fields{"mailbox": b.Address})

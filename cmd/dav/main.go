@@ -30,7 +30,9 @@ import (
 	"hermex/internal/mta"
 	"hermex/internal/notify"
 	"hermex/internal/objectstore"
+	"hermex/internal/podbridge"
 	"hermex/internal/relay"
+	"hermex/internal/sendas"
 	"hermex/internal/serve"
 	"hermex/internal/tlscert"
 )
@@ -73,7 +75,13 @@ func main() {
 	mta.EnableDLP(dir, cfg.ModerationPath, cfg.Hostname, logger)
 	mta.EnableSieve(dir, logger)
 	router := cluster.NewRouter(cfg.NodeIDValue(), cfg.ClusterEdgeOnly, dir, dir, logger)
+	router.SetDomainLookup(dir)
 	mta.EnableClusterDelivery(router, cfg.InternalPodSecretBytes(), logger)
+	bridge := podbridge.NewClient(router, cfg.InternalPodSecretBytes(), logger)
+	dir.SetClusterHooks(bridge)
+	sendas.EnableClusterBridge(bridge)
+	mta.EnablePodBridge(bridge)
+	srv.SetBridge(bridge)
 	// A meeting message this daemon delivers to a local mailbox gets the same
 	// delivery-time processing the MTA applies.
 	meeting.InstallDeliveryHooks(logger)

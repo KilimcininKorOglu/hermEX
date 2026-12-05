@@ -91,7 +91,7 @@ type Config struct {
 	NotifyURL    string `json:"notify_url"`    // base URL producers/consumers reach the notify daemon at (e.g. "http://notify:8080"); empty = push disabled, poll-only
 	NotifySecret string `json:"notify_secret"` // shared bearer secret authenticating publish/subscribe; required to serve the relay, which refuses to start without it
 
-	// Multi-node cluster identity (Model 2): NodeID selects which users.homeserver mailboxes
+	// Multi-node cluster identity: NodeID selects which users.homeserver mailboxes
 	// local workers process (nil defaults to 0). ClusterEdgeOnly disables local mailbox
 	// serving on front-door daemons and proxies all accounts (including node 0) to
 	// target backend pods via InternalPodSecret.

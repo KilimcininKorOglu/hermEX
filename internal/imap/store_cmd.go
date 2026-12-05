@@ -174,7 +174,7 @@ func (c *conn) storeFlags(i int, req storeRequest) {
 	if newFlags == c.sel.msgs[i].Flags {
 		return
 	}
-	if err := c.curStore().SetMessageFlags(c.sel.id, c.sel.msgs[i].UID, newFlags); err != nil {
+	if err := c.selSetMessageFlags(c.sel.msgs[i].UID, newFlags); err != nil {
 		return
 	}
 	c.sel.msgs[i].Flags = newFlags
@@ -310,7 +310,7 @@ func (c *conn) expungeWhere(match func(objectstore.MessageInfo) bool, emit bool)
 			seq++
 			continue
 		}
-		if err := c.curStore().SoftDeleteMessage(c.sel.id, m.UID); err != nil {
+		if err := c.selSoftDelete(m.UID); err != nil {
 			c.event(logging.LevelError, "expunge.fail", logging.Fields{"folder": c.sel.id, "uid": m.UID, "error": err.Error()})
 			failed++
 			survivors = append(survivors, m)
@@ -347,6 +347,7 @@ func (c *conn) cmdClose(tag string) {
 	}
 	c.sel = nil
 	c.selPublic = false
+	c.selRemotePub = false
 	c.state = stateAuth
 	c.ok(tag, "CLOSE completed")
 }
@@ -360,6 +361,7 @@ func (c *conn) cmdUnselect(tag string) {
 	}
 	c.sel = nil
 	c.selPublic = false
+	c.selRemotePub = false
 	c.state = stateAuth
 	c.ok(tag, "UNSELECT completed")
 }
@@ -394,9 +396,9 @@ func (c *conn) destUIDValidity(st *objectstore.Store, fid int64) (uint32, bool) 
 
 // replyCopyOK completes a COPY command, carrying [COPYUID ...] when messages
 // were copied and destination UIDVALIDITY is readable.
-func (c *conn) replyCopyOK(tag, verb string, destStore *objectstore.Store, destFID int64, srcUIDs, dstUIDs []uint32) {
+func (c *conn) replyCopyOK(tag, verb string, tgt appendTarget, srcUIDs, dstUIDs []uint32) {
 	if len(srcUIDs) > 0 {
-		if uidv, ok := c.destUIDValidity(destStore, destFID); ok {
+		if uidv, ok := c.targetUIDValidity(tgt); ok {
 			c.ok(tag, fmt.Sprintf("[COPYUID %d %s %s] %s completed", uidv, uidList(srcUIDs), uidList(dstUIDs), verb))
 			return
 		}
@@ -425,16 +427,16 @@ func (c *conn) cmdCopy(tag string, args []token, byUID bool) {
 		c.bad(tag, "COPY requires a mailbox name")
 		return
 	}
-	destStore, destFID, ok, errText := c.resolveAppendDest(dest)
+	tgt, ok, errText := c.resolveAppendDestTarget(dest)
 	if !ok {
 		c.no(tag, errText)
 		return
 	}
-	if c.refuseOverQuota(tag, destStore) {
+	if !tgt.remote && c.refuseOverQuota(tag, tgt.st) {
 		return
 	}
 
-	srcUIDs, dstUIDs, ok := c.copyToDest(set, byUID, destStore, destFID)
+	srcUIDs, dstUIDs, ok := c.copyToTarget(set, byUID, tgt)
 	if !ok {
 		c.no(tag, "copy failed")
 		return
@@ -443,7 +445,7 @@ func (c *conn) cmdCopy(tag string, args []token, byUID bool) {
 	if byUID {
 		verb = "UID COPY"
 	}
-	c.replyCopyOK(tag, verb, destStore, destFID, srcUIDs, dstUIDs)
+	c.replyCopyOK(tag, verb, tgt, srcUIDs, dstUIDs)
 }
 
 // cmdMove handles MOVE and (byUID) UID MOVE (RFC 6851): it copies the addressed
@@ -460,7 +462,7 @@ func (c *conn) cmdMove(tag string, args []token, byUID bool) {
 		c.no(tag, "mailbox is read-only")
 		return
 	}
-	set, destStore, destFID, ok := c.moveTarget(tag, args)
+	set, tgt, ok := c.moveTargetDest(tag, args)
 	if !ok {
 		return
 	}
@@ -470,7 +472,7 @@ func (c *conn) cmdMove(tag string, args []token, byUID bool) {
 		verb = "UID MOVE"
 	}
 	// First pass: copy each matching message to the destination.
-	srcUIDs, dstUIDs, ok := c.copyToDest(set, byUID, destStore, destFID)
+	srcUIDs, dstUIDs, ok := c.copyToTarget(set, byUID, tgt)
 	if !ok {
 		c.no(tag, "move failed")
 		return
@@ -480,7 +482,7 @@ func (c *conn) cmdMove(tag string, args []token, byUID bool) {
 		return
 	}
 
-	if uidv, ok := c.destUIDValidity(destStore, destFID); ok {
+	if uidv, ok := c.targetUIDValidity(tgt); ok {
 		c.untagged("OK [COPYUID %d %s %s]", uidv, uidList(srcUIDs), uidList(dstUIDs))
 	}
 	failed := c.expungeMoved(srcUIDs)
@@ -488,46 +490,41 @@ func (c *conn) cmdMove(tag string, args []token, byUID bool) {
 	c.answerExpunge(tag, verb, failed)
 }
 
-// moveTarget parses a MOVE's sequence set and destination and checks the
-// destination may take the messages. When ok is false the reply is already
-// written.
-func (c *conn) moveTarget(tag string, args []token) (seqSet, *objectstore.Store, int64, bool) {
+func (c *conn) moveTargetDest(tag string, args []token) (seqSet, appendTarget, bool) {
 	if len(args) < 2 {
 		c.bad(tag, "MOVE requires a sequence set and a mailbox")
-		return seqSet{}, nil, 0, false
+		return seqSet{}, appendTarget{}, false
 	}
 	set, err := parseSeqArg(args[0])
 	if err != nil {
 		c.bad(tag, "invalid sequence set")
-		return seqSet{}, nil, 0, false
+		return seqSet{}, appendTarget{}, false
 	}
 	dest, ok := args[1].str()
 	if !ok {
 		c.bad(tag, "MOVE requires a mailbox name")
-		return seqSet{}, nil, 0, false
+		return seqSet{}, appendTarget{}, false
 	}
-	destStore, destFID, ok, errText := c.resolveAppendDest(dest)
+	tgt, ok, errText := c.resolveAppendDestTarget(dest)
 	if !ok {
 		c.no(tag, errText)
-		return seqSet{}, nil, 0, false
+		return seqSet{}, appendTarget{}, false
 	}
-	// A move inside one store adds nothing to it, so a full mailbox can still file
-	// its own mail (to Deleted Items, say); only another store would grow.
-	if destStore != c.curStore() && c.refuseOverQuota(tag, destStore) {
-		return seqSet{}, nil, 0, false
+	if !tgt.remote && tgt.st != c.curStore() && c.refuseOverQuota(tag, tgt.st) {
+		return seqSet{}, appendTarget{}, false
 	}
-	return set, destStore, destFID, true
+	return set, tgt, true
 }
 
-// copyToDest copies every message in the set into the destination folder,
-// returning the source and destination UIDs in step. ok is false when any copy
-// failed, and the caller then reports the whole command failed.
 func (c *conn) copyToDest(set seqSet, byUID bool, destStore *objectstore.Store, destFID int64) (srcUIDs, dstUIDs []uint32, ok bool) {
+	return c.copyToTarget(set, byUID, appendTarget{st: destStore, fid: destFID})
+}
+
+func (c *conn) copyToTarget(set seqSet, byUID bool, tgt appendTarget) (srcUIDs, dstUIDs []uint32, ok bool) {
 	max := c.sel.maxSeq()
 	if byUID {
 		max = c.sel.maxUID()
 	}
-	src := c.curStore()
 	for i := range c.sel.msgs {
 		// #nosec G115 -- an IMAP sequence number, an index into the selected mailbox's in-memory message list
 		key := uint32(i + 1)
@@ -537,14 +534,14 @@ func (c *conn) copyToDest(set seqSet, byUID bool, destStore *objectstore.Store, 
 		if !set.contains(key, max) {
 			continue
 		}
-		raw, err := src.GetMessageRaw(c.sel.id, c.sel.msgs[i].UID)
+		raw, err := c.selGetMessageRaw(c.sel.msgs[i].UID)
 		if err != nil {
-			c.rollbackAppend(destStore, destFID, dstUIDs) // RFC 3501 6.4.7: restore the destination
+			c.rollbackTarget(tgt, dstUIDs) // RFC 3501 6.4.7: restore the destination
 			return nil, nil, false
 		}
-		info, err := destStore.AppendMessage(destFID, raw, c.sel.msgs[i].InternalDate, c.sel.msgs[i].Flags)
+		info, err := c.appendToTarget(tgt, raw, c.sel.msgs[i].InternalDate, c.sel.msgs[i].Flags)
 		if err != nil {
-			c.rollbackAppend(destStore, destFID, dstUIDs)
+			c.rollbackTarget(tgt, dstUIDs)
 			return nil, nil, false
 		}
 		srcUIDs = append(srcUIDs, c.sel.msgs[i].UID)
@@ -578,7 +575,7 @@ func (c *conn) cmdAppend(tag string, args []token) {
 		c.bad(tag, "APPEND requires a mailbox and a message")
 		return
 	}
-	destStore, destFID, ok := c.resolveAppendTarget(tag, args[0])
+	tgt, ok := c.resolveAppendTargetDest(tag, args[0])
 	if !ok {
 		return
 	}
@@ -586,7 +583,7 @@ func (c *conn) cmdAppend(tag string, args []token) {
 	// MULTIAPPEND (RFC 3502): one APPEND may carry several (flags? date? message)
 	// groups. Append each; if any fails, roll back the ones already stored so the
 	// command is atomic.
-	uids, failure, malformed := c.appendGroups(args[1:], destStore, destFID)
+	uids, failure, malformed := c.appendTargetGroups(args[1:], tgt)
 	switch {
 	case malformed:
 		c.bad(tag, failure)
@@ -596,63 +593,50 @@ func (c *conn) cmdAppend(tag string, args []token) {
 		return
 	}
 
-	// Surface the new count only when the destination IS the selected folder. Folder
-	// ids are not unique across the own and public stores, so the selection's store
-	// and id must both match, comparing ids alone would falsely fire across stores.
-	if c.state == stateSelected && c.curStore() == destStore && c.sel.id == destFID {
+	if c.sameSelectedTarget(tgt) {
 		c.poll()
 	}
 	// UIDPLUS (RFC 4315): report the assigned UID(s) so the client need not search
 	// for the messages it just uploaded.
-	if uidv, ok := c.destUIDValidity(destStore, destFID); ok {
+	if uidv, ok := c.targetUIDValidity(tgt); ok {
 		c.ok(tag, fmt.Sprintf("[APPENDUID %d %s] APPEND completed", uidv, uidList(uids)))
 		return
 	}
 	c.ok(tag, "APPEND completed")
 }
 
-// resolveAppendTarget parses the destination mailbox token, resolves it, and
-// refuses when over quota.
-func (c *conn) resolveAppendTarget(tag string, mailboxTok token) (*objectstore.Store, int64, bool) {
+func (c *conn) resolveAppendTargetDest(tag string, mailboxTok token) (appendTarget, bool) {
 	mailbox, ok := mailboxTok.str()
 	if !ok {
 		c.bad(tag, "APPEND requires a mailbox name")
-		return nil, 0, false
+		return appendTarget{}, false
 	}
-	destStore, destFID, ok, errText := c.resolveAppendDest(mailbox)
+	tgt, ok, errText := c.resolveAppendDestTarget(mailbox)
 	if !ok {
 		c.no(tag, errText)
-		return nil, 0, false
+		return appendTarget{}, false
 	}
-	if c.refuseOverQuota(tag, destStore) {
-		return nil, 0, false
+	if !tgt.remote && c.refuseOverQuota(tag, tgt.st) {
+		return appendTarget{}, false
 	}
-	return destStore, destFID, true
+	return tgt, true
 }
 
-// appendGroups stores every (flags? date? message) group a MULTIAPPEND (RFC 3502)
-// carries. If any group fails, the ones already stored are rolled back so the
-// command is atomic. A non-empty failure is the text to report; malformed marks
-// it a protocol error rather than a refusal.
-func (c *conn) appendGroups(rest []token, destStore *objectstore.Store, destFID int64) (uids []uint32, failure string, malformed bool) {
+func (c *conn) appendTargetGroups(rest []token, tgt appendTarget) (uids []uint32, failure string, malformed bool) {
 	for len(rest) > 0 {
 		flags, r2 := appendFlags(rest)
 		date, r3 := appendDate(r2)
 		if len(r3) < 1 || !r3[0].literal {
-			c.rollbackAppend(destStore, destFID, uids)
+			c.rollbackTarget(tgt, uids)
 			return nil, "APPEND requires a message literal", true
 		}
-		// An APPEND literal is client-supplied content that never passes through
-		// delivery, so this is the only point it can be scanned. A hit is
-		// quarantined and the whole command fails, rolling back anything a
-		// MULTIAPPEND already stored.
 		if mta.ScanStored(c.srv.Accounts, c.user, "", []byte(r3[0].val), time.Now()) {
-			c.rollbackAppend(destStore, destFID, uids)
+			c.rollbackTarget(tgt, uids)
 			return nil, "APPEND rejected: a virus was detected", false
 		}
-		info, err := destStore.AppendMessage(destFID, []byte(r3[0].val), date, flags)
+		info, err := c.appendToTarget(tgt, []byte(r3[0].val), date, flags)
 		if err != nil {
-			c.rollbackAppend(destStore, destFID, uids)
+			c.rollbackTarget(tgt, uids)
 			return nil, "APPEND failed", false
 		}
 		uids = append(uids, info.UID)

@@ -1,6 +1,7 @@
 package ews
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/xml"
 	"errors"
@@ -80,6 +81,13 @@ func (s *Server) galPhoto(email string, sess *session) ([]byte, error) {
 	// confirm the mailbox exists; the caller's own mailbox is handled above.
 	for _, e := range directory.VisibleGAL(entries) {
 		if strings.EqualFold(e.Address, email) && e.StorePath != "" {
+			if nodeID, remote := s.remoteUserNode(e.Address); remote {
+				photo, pErr := s.Bridge.GetPhoto(context.Background(), nodeID, e.Address)
+				if pErr != nil {
+					return nil, nil
+				}
+				return photo, nil
+			}
 			return storePhoto(e.StorePath), nil
 		}
 	}

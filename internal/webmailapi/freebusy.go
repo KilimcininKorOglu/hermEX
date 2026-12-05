@@ -1,6 +1,7 @@
 package webmailapi
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strings"
@@ -11,7 +12,7 @@ import (
 	"hermex/internal/ews"
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
-	"hermex/internal/objectstore"
+	"hermex/internal/podbridge"
 )
 
 // roomLister is the optional directory capability that lists bookable resource
@@ -102,35 +103,32 @@ func (s *Server) handleFreeBusy(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"freeBusy": out})
 }
 
-// openBusyTarget resolves and opens the mailbox a free/busy request names. A
-// calendar of another organization is not read, whatever its grants say.
-func (s *Server) openBusyTarget(c sessionClaims, email string) (string, *objectstore.Store, bool) {
+func (s *Server) busyFor(c sessionClaims, email string, start, end time.Time) []busyJSON {
 	targetPath, ok := s.accounts.Resolve(email)
 	if !ok {
-		return "", nil, false
+		return []busyJSON{}
 	}
 	if reach, err := directory.MayReach(s.accounts, c.Email, email); err != nil || !reach {
-		return "", nil, false
+		return []busyJSON{}
 	}
-	st, ok := openOtherMailbox(targetPath, "freebusy-open", email)
-	return targetPath, st, ok
+	owner := strings.EqualFold(email, c.Email) || targetPath == c.Mailbox
+	if nodeID, remote := s.remoteUserNode(email); remote {
+		return s.remoteBusyFor(nodeID, c.Email, email, start, end, owner)
+	}
+	return localBusyFor(c.Email, email, targetPath, start, end, owner)
 }
 
-// busyFor returns a target's busy intervals when the caller owns the mailbox or holds
-// a free/busy right on its calendar; otherwise an empty set, so a caller without
-// permission learns nothing about the target's calendar (OWASP A01).
-func (s *Server) busyFor(c sessionClaims, email string, start, end time.Time) []busyJSON {
-	targetPath, st, ok := s.openBusyTarget(c, email)
+func localBusyFor(caller, email, targetPath string, start, end time.Time, owner bool) []busyJSON {
+	st, ok := openOtherMailbox(targetPath, "freebusy-open", email)
 	if !ok {
 		return []busyJSON{}
 	}
 	defer closeStore(st)
 
-	owner := strings.EqualFold(email, c.Email) || targetPath == c.Mailbox
 	if !owner {
-		perm, err := st.ResolvePermission(int64(mapi.PrivateFIDCalendar), c.Email)
+		perm, err := st.ResolvePermission(int64(mapi.PrivateFIDCalendar), caller)
 		if err != nil {
-			logError("freebusy-permission", err, logging.Fields{"user": c.Email, "target": email})
+			logError("freebusy-permission", err, logging.Fields{"user": caller, "target": email})
 			return []busyJSON{}
 		}
 		if perm&freeBusyPerms == 0 {
@@ -138,23 +136,32 @@ func (s *Server) busyFor(c sessionClaims, email string, start, end time.Time) []
 		}
 	}
 
-	// webmail shows only busy blocks (no event detail), so the detailed view is never
-	// requested even for the owner.
 	events, err := ews.CalendarFreeBusy(st, start, end, false)
 	if err != nil {
-		logError("freebusy-scan", err, logging.Fields{"user": c.Email, "target": email})
+		logError("freebusy-scan", err, logging.Fields{"user": caller, "target": email})
 		return []busyJSON{}
 	}
 	busy := make([]busyJSON, 0, len(events))
 	for _, ev := range events {
-		// The grid shows time that is TAKEN. An appointment marked free, or one
-		// marking a home office day (working elsewhere), says where the attendee is
-		// rather than that they are unavailable, so reporting it as busy would empty
-		// the day of candidate times.
-		if !mapi.BusyStatusOccupies(ev.Status) {
-			continue
+		if mapi.BusyStatusOccupies(ev.Status) {
+			busy = append(busy, busyJSON{Start: ev.StartTime, End: ev.EndTime})
 		}
-		busy = append(busy, busyJSON{Start: ev.StartTime, End: ev.EndTime})
+	}
+	return busy
+}
+
+func (s *Server) remoteBusyFor(nodeID int, caller, email string, start, end time.Time, owner bool) []busyJSON {
+	resp, err := s.Bridge.QueryFreeBusy(context.Background(), nodeID, podbridge.FreeBusyReq{
+		Caller: caller, Target: email, Start: start, End: end, SkipPerms: owner,
+	})
+	if err != nil || !resp.Allowed {
+		return []busyJSON{}
+	}
+	busy := make([]busyJSON, 0, len(resp.Events))
+	for _, ev := range resp.Events {
+		if mapi.BusyStatusOccupies(ev.Status) {
+			busy = append(busy, busyJSON{Start: ev.StartTime, End: ev.EndTime})
+		}
 	}
 	return busy
 }

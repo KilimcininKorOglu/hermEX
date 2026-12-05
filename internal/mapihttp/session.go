@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"hermex/internal/cluster"
 	"hermex/internal/directory"
 	"hermex/internal/logging"
 	"hermex/internal/relay"
@@ -42,6 +43,7 @@ type sessionStore struct {
 	mu     sync.Mutex
 	m      map[string]*sessionContext
 	maxAge time.Duration
+	router *cluster.Router
 }
 
 func newSessionStore(maxAge time.Duration) *sessionStore {
@@ -67,7 +69,7 @@ func (s *sessionStore) create(user, mailbox string, accounts directory.Accounts,
 		user:     user,
 		mailbox:  mailbox,
 		sequence: sequence,
-		ropSess:  rop.NewSession(mailbox, accounts, user, rop.WithSpool(spool), rop.WithLogger(logger), rop.WithLocale(locale)),
+		ropSess:  rop.NewSession(mailbox, accounts, user, rop.WithSpool(spool), rop.WithLogger(logger), rop.WithClusterRouter(s.router), rop.WithLocale(locale)),
 		lastSeen: now,
 		created:  now,
 	}

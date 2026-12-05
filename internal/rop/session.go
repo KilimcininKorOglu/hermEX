@@ -8,7 +8,9 @@ package rop
 import (
 	"strings"
 	"sync"
+	"time"
 
+	"hermex/internal/cluster"
 	"hermex/internal/directory"
 	"hermex/internal/ext"
 	"hermex/internal/logging"
@@ -196,6 +198,9 @@ type Session struct {
 	// Nil is a no-op (Logger.Emit is nil-safe).
 	logger *logging.Logger
 
+	router        *cluster.Router
+	wrongServerAt map[string][]time.Time
+
 	// locale is the language and code page the client connected with.
 	locale Locale
 
@@ -234,6 +239,22 @@ func WithLogger(l *logging.Logger) SessionOption {
 	return func(s *Session) { s.logger = l }
 }
 
+// WithClusterRouter supplies the cluster router used by RopLogon to emit
+// ecWrongServer redirects for remote mailboxes.
+func WithClusterRouter(r *cluster.Router) SessionOption {
+	return func(s *Session) { s.router = r }
+}
+
+// SetRouter wires or replaces the cluster router on an active session.
+func (s *Session) SetRouter(r *cluster.Router) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.router = r
+	s.mu.Unlock()
+}
+
 // NewSession builds an empty session bound to a mailbox maildir path. accounts
 // and owner supply the submit context (see Session); pass nil/"" for a read-only
 // session. The store is not opened until RopLogon.
@@ -244,6 +265,7 @@ func NewSession(mailbox string, accounts directory.Accounts, owner string, opts 
 		next:            1,
 		delegateCallers: make(map[*objectstore.Store]string),
 		delegateOwners:  make(map[*objectstore.Store]string),
+		wrongServerAt:   make(map[string][]time.Time),
 	}
 	for _, opt := range opts {
 		opt(s)

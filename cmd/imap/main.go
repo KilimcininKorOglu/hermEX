@@ -28,6 +28,7 @@ import (
 	"hermex/internal/mta"
 	"hermex/internal/notify"
 	"hermex/internal/objectstore"
+	"hermex/internal/podbridge"
 	"hermex/internal/publicfolder"
 	"hermex/internal/serve"
 	"hermex/internal/tlscert"
@@ -51,14 +52,20 @@ func main() {
 	// daemon that stores client-supplied content already does this.
 	mta.EnableScanning(cfg.ClamdAddr, dir, cfg.QuarantinePath, cfg.Hostname, logger)
 	router := cluster.NewRouter(cfg.NodeIDValue(), cfg.ClusterEdgeOnly, dir, dir, logger)
+	router.SetDomainLookup(dir)
+	bridge := podbridge.NewClient(router, cfg.InternalPodSecretBytes(), logger)
+	dir.SetClusterHooks(bridge)
+	pub := publicfolder.New(cfg)
+	pub.SetBridge(podbridge.NewPublicFolderBridge(bridge))
 	srv := &imap.Server{
 		Auth:           dir,
 		Accounts:       dir,
 		Cluster:        router,
+		Bridge:         bridge,
 		InternalSecret: cfg.InternalPodSecretBytes(),
 		Hostname:       cfg.Hostname,
 		Logger:         logger,
-		Pub:            publicfolder.New(cfg),
+		Pub:            pub,
 		Limiter:        authlimit.New(0, 0, 0),
 	}
 	// Failed-login lockout: read the stored tuning at startup and re-read it every

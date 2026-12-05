@@ -40,6 +40,7 @@ import (
 	"hermex/internal/mtasts"
 	"hermex/internal/notify"
 	"hermex/internal/objectstore"
+	"hermex/internal/podbridge"
 	"hermex/internal/relay"
 	"hermex/internal/sendas"
 	"hermex/internal/serve"
@@ -215,7 +216,12 @@ func (d *mtaDaemon) wireDelivery() {
 	// Automatic meeting-request processing and REPLY tracking run at delivery.
 	meeting.InstallDeliveryHooks(d.logger)
 	d.router = cluster.NewRouter(d.cfg.NodeIDValue(), d.cfg.ClusterEdgeOnly, d.dir, d.dir, d.logger)
+	d.router.SetDomainLookup(d.dir)
 	mta.EnableClusterDelivery(d.router, d.cfg.InternalPodSecretBytes(), d.logger)
+	bridge := podbridge.NewClient(d.router, d.cfg.InternalPodSecretBytes(), d.logger)
+	d.dir.SetClusterHooks(bridge)
+	sendas.EnableClusterBridge(bridge)
+	mta.EnablePodBridge(bridge)
 }
 
 // listen opens the plaintext SMTP listener on the configured address.

@@ -18,6 +18,7 @@ import (
 	"hermex/internal/logging"
 	"hermex/internal/notify"
 	"hermex/internal/objectstore"
+	"hermex/internal/podbridge"
 	"hermex/internal/relay"
 	"hermex/internal/serve"
 )
@@ -33,6 +34,8 @@ type Server struct {
 	Logger *logging.Logger
 	// Limiter is the failed-login throttle keyed by account; nil disables it.
 	Limiter *authlimit.Limiter
+	// Bridge forwards cross-pod free/busy and shared-collection metadata RPCs.
+	Bridge *podbridge.Client
 	// spool is the outbound relay queue scheduling-Outbox iTIP messages are handed to
 	// for external recipients (RFC 6638 §5). It is nil by default, then delivery is
 	// local-only and a remote recipient is reported as undeliverable, and set by the
@@ -61,6 +64,16 @@ func NewServer(auth directory.Authenticator, accounts directory.Accounts, hostna
 // messages to external recipients. With no spool (the default) delivery is
 // local-only. It is set once at startup before requests are served.
 func (s *Server) SetSpool(spool *relay.Spool) { s.spool = spool }
+
+// SetBridge configures the cross-pod RPC client for remote attendee free/busy and shared homes.
+func (s *Server) SetBridge(b *podbridge.Client) { s.Bridge = b }
+
+func (s *Server) remoteUserNode(email string) (int, bool) {
+	if s == nil || s.Bridge == nil {
+		return 0, false
+	}
+	return s.Bridge.ResolveUserRemote(email)
+}
 
 // davError logs the full internal error server-side and returns only the generic
 // status text to the client, so raw Go error strings (file paths, store and

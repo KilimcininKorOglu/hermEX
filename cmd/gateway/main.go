@@ -56,6 +56,7 @@ func main() {
 	dir.SetLogger(logger)
 	podSecret := cfg.InternalPodSecretBytes()
 	router := cluster.NewRouter(cfg.NodeIDValue(), cfg.ClusterEdgeOnly, dir, dir, logger)
+	router.SetDomainLookup(dir)
 	h := routeHandlerWithCluster(gw, gateway.ClusterProxyConfig{
 		Router:         router,
 		InternalSecret: podSecret,

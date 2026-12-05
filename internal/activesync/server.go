@@ -20,6 +20,7 @@ import (
 	"hermex/internal/logging"
 	"hermex/internal/notify"
 	"hermex/internal/objectstore"
+	"hermex/internal/podbridge"
 	"hermex/internal/relay"
 	"hermex/internal/serve"
 )
@@ -34,6 +35,7 @@ type Server struct {
 	Spool    *relay.Spool       // outbound relay queue; nil sends local-only
 	roots    *x509.CertPool     // S/MIME trust anchors for ValidateCert; nil = system roots
 	Sessions SessionRecorder    // live-session telemetry sink; nil disables it
+	Bridge   *podbridge.Client  // cross-pod RPC client for remote availability and photos
 	waker    notify.Registrar   // push wake source; nil keeps Ping on its poll cadence only
 	pingHold time.Duration      // unit tests only: how long a Ping is held instead of its heartbeat; zero holds the heartbeat
 }
@@ -47,6 +49,11 @@ func (s *Server) SetNotify(c *notify.Consumer) {
 		return
 	}
 	s.waker = c
+}
+
+// SetBridge configures the cross-pod RPC client for remote availability and portrait reads.
+func (s *Server) SetBridge(b *podbridge.Client) {
+	s.Bridge = b
 }
 
 // NewServer builds an ActiveSync server backed by the directory for

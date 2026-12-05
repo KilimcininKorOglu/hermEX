@@ -9,6 +9,7 @@ import (
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
+	"hermex/internal/podbridge"
 )
 
 func (c *conn) recordACLAudit(action, targetMbox, grantee, rights string) {
@@ -115,13 +116,19 @@ type aclFolder struct {
 	st         *objectstore.Store
 	fid        int64
 	ownPrivate bool
+	remote     bool
+	nodeID     int
+	domain     string
 }
 
 // aclTarget identifies a resolved mailbox that passed the administer check.
 type aclTarget struct {
-	st   *objectstore.Store
-	fid  int64
-	name string
+	st     *objectstore.Store
+	fid    int64
+	name   string
+	remote bool
+	nodeID int
+	domain string
 }
 
 // resolveACLFolder resolves a mailbox name to the store and folder id its ACL lives
@@ -130,6 +137,13 @@ type aclTarget struct {
 // owns it, so they hold full rights there regardless of any stored permission row.
 func (c *conn) resolveACLFolder(name string) *aclFolder {
 	if sub, isPub := isPublicName(name); isPub {
+		if nodeID, domain, remote := c.remotePubNodeID(); remote {
+			m := c.findRemotePublicFolder(nodeID, domain, sub)
+			if m == nil {
+				return nil
+			}
+			return &aclFolder{fid: m.info.ID, remote: true, nodeID: nodeID, domain: domain}
+		}
 		m := c.resolvePublicFolder(sub)
 		if m == nil {
 			return nil
@@ -166,7 +180,7 @@ func (c *conn) cmdMyRights(tag string, args []token) {
 	rights := mapi.RightsAll
 	if !af.ownPrivate {
 		var err error
-		rights, err = af.st.ResolvePermission(af.fid, c.user)
+		rights, err = c.aclResolvePerm(af)
 		if err != nil {
 			c.event(logging.LevelError, "acl.resolve.fail", logging.Fields{"folder": af.fid, "error": err.Error()})
 			c.no(tag, "could not read permissions")
@@ -197,8 +211,8 @@ func (c *conn) cmdGetACL(tag string, args []token) {
 	if target == nil {
 		return
 	}
-	ownPrivate := target.st == c.st
-	entries, err := target.st.ListPermissions(target.fid)
+	ownPrivate := !target.remote && target.st == c.st
+	entries, err := c.aclListPermissions(target)
 	if err != nil {
 		c.no(tag, "could not read the access list")
 		return
@@ -213,7 +227,7 @@ func (c *conn) cmdGetACL(tag string, args []token) {
 	}
 	owner := ownPrivate
 	if !owner {
-		owner, err = c.isPublicOwner(target.st, target.fid)
+		owner, err = c.aclIsOwner(target)
 		if err != nil {
 			c.no(tag, "could not verify mailbox owner")
 			return
@@ -248,17 +262,18 @@ func (c *conn) cmdSetACL(tag string, args []token) {
 		c.no(tag, "[ACL] the identifier is not an account of this organization")
 		return
 	}
-	newRights, err := adjustedRights(target.st, target.fid, id, mode, requested)
+	entries, err := c.aclListPermissions(target)
 	if err != nil {
 		c.no(tag, "cannot read the access list")
 		return
 	}
+	newRights := adjustedRightsFrom(entries, id, mode, requested)
 	change := objectstore.PermissionChange{
 		Op:       objectstore.PermAdd,
 		Username: id,
 		Rights:   mapi.NormalizeRights(newRights&mapi.RightsMaxROP, false),
 	}
-	if err := target.st.ModifyPermissions(target.fid, false, []objectstore.PermissionChange{change}); err != nil {
+	if err := c.aclModifyPerm(target, change); err != nil {
 		c.no(tag, "cannot set ACL")
 		return
 	}
@@ -301,13 +316,14 @@ func (c *conn) cmdDeleteACL(tag string, args []token) {
 		c.bad(tag, "DELETEACL requires a mailbox and identifier")
 		return
 	}
-	memberID, err := aclMemberID(target.st, target.fid, id)
+	entries, err := c.aclListPermissions(target)
 	if err != nil {
 		c.no(tag, "cannot read the access list")
 		return
 	}
+	memberID := findACLMemberID(entries, id)
 	change := objectstore.PermissionChange{Op: objectstore.PermRemove, Username: id, MemberID: memberID}
-	if err := target.st.ModifyPermissions(target.fid, false, []objectstore.PermissionChange{change}); err != nil {
+	if err := c.aclModifyPerm(target, change); err != nil {
 		c.no(tag, "cannot delete ACL")
 		return
 	}
@@ -353,7 +369,7 @@ func (c *conn) aclAdminTarget(tag string, args []token) *aclTarget {
 	// The caller owns their own mailbox outright; for a public folder the administer
 	// right must be granted explicitly.
 	if !af.ownPrivate {
-		rights, err := af.st.ResolvePermission(af.fid, c.user)
+		rights, err := c.aclResolvePerm(af)
 		if err != nil {
 			c.event(logging.LevelError, "acl.resolve.fail", logging.Fields{"folder": af.fid, "error": err.Error()})
 			c.no(tag, "could not verify administer rights")
@@ -364,7 +380,74 @@ func (c *conn) aclAdminTarget(tag string, args []token) *aclTarget {
 			return nil
 		}
 	}
-	return &aclTarget{st: af.st, fid: af.fid, name: name}
+	return &aclTarget{st: af.st, fid: af.fid, name: name, remote: af.remote, nodeID: af.nodeID, domain: af.domain}
+}
+
+func (c *conn) aclResolvePerm(af *aclFolder) (uint32, error) {
+	if af.remote {
+		resp, err := c.remotePublicCall(af.nodeID, podbridge.PublicFolderReq{
+			Op: "resolve_perm", Domain: af.domain, Caller: c.user, FID: af.fid,
+		})
+		return resp.Rights, err
+	}
+	return af.st.ResolvePermission(af.fid, c.user)
+}
+
+func (c *conn) aclListPermissions(tgt *aclTarget) ([]objectstore.PermissionEntry, error) {
+	if tgt.remote {
+		resp, err := c.remotePublicCall(tgt.nodeID, podbridge.PublicFolderReq{
+			Op: "list_perms", Domain: tgt.domain, Caller: c.user, FID: tgt.fid,
+		})
+		return resp.Perms, err
+	}
+	return tgt.st.ListPermissions(tgt.fid)
+}
+
+func (c *conn) aclIsOwner(tgt *aclTarget) (bool, error) {
+	if tgt.remote {
+		resp, err := c.remotePublicCall(tgt.nodeID, podbridge.PublicFolderReq{
+			Op: "is_owner", Domain: tgt.domain, Caller: c.user, FID: tgt.fid,
+		})
+		return resp.IsOwner, err
+	}
+	return c.isPublicOwner(tgt.st, tgt.fid)
+}
+
+func (c *conn) aclModifyPerm(tgt *aclTarget, ch objectstore.PermissionChange) error {
+	if tgt.remote {
+		cCopy := ch
+		_, err := c.remotePublicCall(tgt.nodeID, podbridge.PublicFolderReq{
+			Op: "modify_perms", Domain: tgt.domain, Caller: c.user, FID: tgt.fid, Change: &cCopy,
+		})
+		return err
+	}
+	return tgt.st.ModifyPermissions(tgt.fid, false, []objectstore.PermissionChange{ch})
+}
+
+func adjustedRightsFrom(entries []objectstore.PermissionEntry, id string, mode byte, delta uint32) uint32 {
+	if mode != '+' && mode != '-' {
+		return delta
+	}
+	var cur uint32
+	for _, e := range entries {
+		if e.Name == id {
+			cur = e.Rights
+			break
+		}
+	}
+	if mode == '+' {
+		return cur | delta
+	}
+	return cur &^ delta
+}
+
+func findACLMemberID(entries []objectstore.PermissionEntry, id string) int64 {
+	for _, e := range entries {
+		if e.Name == id {
+			return e.MemberID
+		}
+	}
+	return 0
 }
 
 // adjustedRights applies a SETACL rights string: mode '+' adds delta to the

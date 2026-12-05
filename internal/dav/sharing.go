@@ -1,18 +1,22 @@
 package dav
 
 import (
+	"context"
 	"strings"
 
 	"hermex/internal/directory"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
+	"hermex/internal/podbridge"
 )
 
 // sharedCollection is one owner collection the caller may read, with the rights
 // they hold on it.
 type sharedCollection struct {
-	owner  directory.SharedMailbox
-	rights uint32
+	owner   directory.SharedMailbox
+	rights  uint32
+	syncMax uint64
+	remote  bool
 }
 
 // readableShared returns the shared mailboxes whose fid collection the caller may
@@ -34,12 +38,29 @@ func (s *Server) readableShared(user string, fid int64) ([]sharedCollection, err
 		if strings.EqualFold(m.Address, user) {
 			continue
 		}
-		rights, ok := s.sharedRights(m.StorePath, fid, user)
+		rights, syncMax, remote, ok := s.sharedRightsMeta(m.Address, m.StorePath, fid, user)
 		if ok && rights&mapi.FrightsReadAny != 0 {
-			out = append(out, sharedCollection{owner: m, rights: rights})
+			out = append(out, sharedCollection{owner: m, rights: rights, syncMax: syncMax, remote: remote})
 		}
 	}
 	return out, nil
+}
+
+func (s *Server) sharedRightsMeta(owner, storePath string, fid int64, user string) (uint32, uint64, bool, bool) {
+	if nodeID, remote := s.remoteUserNode(owner); remote {
+		resp, err := s.Bridge.AdminStore(context.Background(), nodeID, podbridge.AdminStoreReq{
+			Op:       "resolve_perm",
+			Maildir:  storePath,
+			FolderID: fid,
+			Username: permissionName(user),
+		})
+		if err != nil {
+			return 0, 0, true, false
+		}
+		return resp.Rights, resp.SyncMax, true, true
+	}
+	rights, ok := s.sharedRights(storePath, fid, user)
+	return rights, 0, false, ok
 }
 
 // sharedRights reads the caller's rights on fid in one owner's mailbox. A mailbox
@@ -80,6 +101,11 @@ func (s *Server) sharedResponses(user string, fid int64, build func(*objectstore
 	}
 	var out []msResponse
 	for _, c := range shared {
+		if c.remote {
+			cr := remoteSharedCollectionResponse(c.owner.Address, fid, c.syncMax, c.rights)
+			out = append(out, cr)
+			continue
+		}
 		ost, err := objectstore.OpenExisting(c.owner.StorePath)
 		if err != nil {
 			continue
@@ -93,4 +119,48 @@ func (s *Server) sharedResponses(user string, fid int64, build func(*objectstore
 		out = append(out, cr)
 	}
 	return out, nil
+}
+
+func remoteSharedCollectionResponse(owner string, fid int64, syncMax uint64, rights uint32) msResponse {
+	if fid == int64(mapi.PrivateFIDContacts) {
+		cr := msResponse{
+			Href: addressbookPathColl(owner, addressbookName),
+			Propstat: []msPropstat{{
+				Status: statusOK,
+				Prop: msProp{
+					ResourceType:       collectionResourceType(),
+					DisplayName:        owner + " contacts",
+					GetCTag:            ctag(syncMax),
+					PushKey:            addressbookPathColl(owner, addressbookName),
+					PushTransports:     pushTransportSet(),
+					SyncToken:          syncToken(syncMax),
+					Owner:              &href{Href: principalPath(owner)},
+					CurrentUserPrivSet: ownerPrivilegeSet(),
+					SupportedReportSet: addressbookReportSet(),
+				},
+			}},
+		}
+		setPrivileges(&cr, rights)
+		return cr
+	}
+	cr := msResponse{
+		Href: calendarPathColl(owner, calendarName),
+		Propstat: []msPropstat{{
+			Status: statusOK,
+			Prop: msProp{
+				ResourceType:       calendarResourceType(),
+				DisplayName:        owner + " calendar",
+				GetCTag:            ctag(syncMax),
+				PushKey:            calendarPathColl(owner, calendarName),
+				PushTransports:     pushTransportSet(),
+				SyncToken:          syncToken(syncMax),
+				SupportedCalComp:   componentSetFor(fid),
+				SupportedReportSet: calendarReportSet(),
+				Owner:              &href{Href: principalPath(owner)},
+				CurrentUserPrivSet: ownerPrivilegeSet(),
+			},
+		}},
+	}
+	setPrivileges(&cr, rights)
+	return cr
 }

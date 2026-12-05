@@ -122,6 +122,7 @@ type galUser struct {
 	capacity        int    // resource-mailbox seating capacity (rooms/equipment), 0 if unset
 	owner           string // a distribution list's owner address (managedBy), empty if none
 	storePath       string // object-store dir, to serve the portrait; empty if no mailbox
+	homeserver      int    // assigned node id from directory GAL entry
 }
 
 // abDisplayType maps a directory object's display_type to the NSPI entry display
@@ -188,6 +189,7 @@ func (s *Server) snapshot(caller string) gal {
 			capacity:        e.Capacity,
 			owner:           e.Owner,
 			storePath:       e.StorePath,
+			homeserver:      e.Homeserver,
 		}
 	}
 	return gal{users: users}

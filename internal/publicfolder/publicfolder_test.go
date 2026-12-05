@@ -255,3 +255,80 @@ func visibleTo(t *testing.T, svc *Service, caller string) []Folder {
 	mustNoErr(t, err, "VisibleFolders("+caller+")")
 	return fs
 }
+
+type fakeRemoteBridge struct {
+	domains map[string]int
+	prov    []string
+	created []string
+	deleted []int64
+	granted []objectstore.PermissionChange
+	folders []FolderWithGrants
+	visible []Folder
+}
+
+func (f *fakeRemoteBridge) ResolveDomainRemote(domain string) (int, bool) {
+	id, ok := f.domains[domain]
+	return id, ok
+}
+
+func (f *fakeRemoteBridge) Provision(_ int, domain string) error {
+	f.prov = append(f.prov, domain)
+	return nil
+}
+
+func (f *fakeRemoteBridge) Folders(_ int, _ string) ([]FolderWithGrants, error) {
+	return f.folders, nil
+}
+
+func (f *fakeRemoteBridge) VisibleFolders(_ int, _ string) ([]Folder, error) {
+	return f.visible, nil
+}
+
+func (f *fakeRemoteBridge) CreateFolder(_ int, _, name string) (int64, error) {
+	f.created = append(f.created, name)
+	return int64(mapi.PublicFIDUnassignedStart), nil
+}
+
+func (f *fakeRemoteBridge) DeleteFolder(_ int, _ string, fid int64) error {
+	f.deleted = append(f.deleted, fid)
+	return nil
+}
+
+func (f *fakeRemoteBridge) Grant(_ int, _ string, _ int64, ch objectstore.PermissionChange) error {
+	f.granted = append(f.granted, ch)
+	return nil
+}
+
+func TestRemoteBridgeDelegationAndInvalidDomain(t *testing.T) {
+	paths := fakePaths{root: t.TempDir()}
+	svc := New(paths)
+	bridge := &fakeRemoteBridge{
+		domains: map[string]int{"remote.test": 2},
+		folders: []FolderWithGrants{{ID: 100, DisplayName: "News"}},
+		visible: []Folder{{ID: 100, DisplayName: "News", Rights: mapi.FrightsVisible}},
+	}
+	svc.SetBridge(bridge)
+
+	mustNoErr(t, svc.Provision("remote.test"), "remote Provision")
+	fid, err := svc.CreateFolder("remote.test", "News")
+	mustNoErr(t, err, "remote CreateFolder")
+	wantEq(t, fid, int64(mapi.PublicFIDUnassignedStart), "remote created fid")
+	if err := svc.Grant("remote.test", fid, objectstore.PermissionChange{
+		Op: objectstore.PermAdd, Username: "alice@remote.test", Rights: mapi.FrightsVisible,
+	}); err != nil {
+		t.Fatalf("remote Grant: %v", err)
+	}
+	all, err := svc.Folders("remote.test")
+	mustNoErr(t, err, "remote Folders")
+	wantEq(t, len(all), 1, "remote Folders len")
+	vis := visibleTo(t, svc, "alice@remote.test")
+	wantEq(t, len(vis), 1, "remote VisibleFolders len")
+	mustNoErr(t, svc.DeleteFolder("remote.test", fid), "remote DeleteFolder")
+	if err := svc.DeleteFolder("remote.test", 1); !errors.Is(err, ErrStructuralFolder) {
+		t.Fatalf("structural DeleteFolder = %v, want ErrStructuralFolder", err)
+	}
+	if err := svc.Provision("../escape"); !errors.Is(err, ErrBadDomain) {
+		t.Fatalf("invalid domain Provision = %v, want ErrBadDomain", err)
+	}
+	wantEq(t, len(bridge.prov), 1, "bridge Provision count")
+}

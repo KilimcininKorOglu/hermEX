@@ -1,4 +1,4 @@
-// Package cluster provides Model 2 pod routing, hop loop prevention, signed
+// Package cluster provides multi-node pod routing, hop loop prevention, signed
 // inter-pod authentication, and transparent TCP/TLS stream splicing.
 package cluster
 

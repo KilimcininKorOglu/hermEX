@@ -2,6 +2,7 @@ package webmailapi
 
 import (
 	"bytes"
+	"context"
 	"crypto/x509"
 	"encoding/base64"
 	"net/http"
@@ -47,6 +48,13 @@ func (s *Server) publishedCert(address string) (der []byte, ok bool) {
 	maildir, ok := s.accounts.Resolve(address)
 	if !ok {
 		return nil, false
+	}
+	if nodeID, remote := s.remoteUserNode(address); remote {
+		remoteDER, err := s.Bridge.GetSmimeCert(context.Background(), nodeID, address)
+		if err != nil || len(remoteDER) == 0 {
+			return nil, false
+		}
+		return remoteDER, true
 	}
 	st, ok := openOtherMailbox(maildir, "published-cert-open", address)
 	if !ok {

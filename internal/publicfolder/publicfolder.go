@@ -21,6 +21,17 @@ import (
 	"hermex/internal/objectstore"
 )
 
+// RemoteBridge forwards domain public-folder operations to the pod hosting the domain.
+type RemoteBridge interface {
+	ResolveDomainRemote(domain string) (nodeID int, remote bool)
+	Provision(nodeID int, domain string) error
+	Folders(nodeID int, domain string) ([]FolderWithGrants, error)
+	VisibleFolders(nodeID int, caller string) ([]Folder, error)
+	CreateFolder(nodeID int, domain, name string) (int64, error)
+	DeleteFolder(nodeID int, domain string, fid int64) error
+	Grant(nodeID int, domain string, fid int64, change objectstore.PermissionChange) error
+}
+
 // ErrStructuralFolder is returned by DeleteFolder when the target is one of the
 // store's built-in skeleton folders (Root / IPM_SUBTREE / NON_IPM_SUBTREE / EFORMS
 // REGISTRY), which must never be deleted. Only administrator-created folders, whose
@@ -37,11 +48,26 @@ type Paths interface {
 // store handles; each call opens and closes a store, matching the rest of the
 // codebase's per-operation store lifetime.
 type Service struct {
-	paths Paths
+	paths  Paths
+	bridge RemoteBridge
 }
 
 // New returns a Service resolving public stores through paths.
 func New(paths Paths) *Service { return &Service{paths: paths} }
+
+// SetBridge attaches an optional cross-pod bridge for remote domain public stores.
+func (svc *Service) SetBridge(b RemoteBridge) {
+	if svc != nil {
+		svc.bridge = b
+	}
+}
+
+func (svc *Service) remoteDomain(domain string) (int, bool) {
+	if svc == nil || svc.bridge == nil {
+		return 0, false
+	}
+	return svc.bridge.ResolveDomainRemote(strings.ToLower(strings.TrimSpace(domain)))
+}
 
 // Folder is a public folder a caller may see, carrying the caller's effective
 // rights so a surface can decide read versus post without a second resolve.
@@ -86,6 +112,9 @@ func (svc *Service) Provision(domain string) error {
 	dir, err := svc.dirFor(domain)
 	if err != nil {
 		return err
+	}
+	if nodeID, remote := svc.remoteDomain(domain); remote {
+		return svc.bridge.Provision(nodeID, domain)
 	}
 	st, err := objectstore.OpenPublic(dir)
 	if err != nil {
@@ -154,6 +183,9 @@ func closeStore(st *objectstore.Store, errp *error) {
 // domain has no public store. This is the shared discovery the EWS, IMAP, and
 // webmail surfaces all render.
 func (svc *Service) VisibleFolders(callerEmail string) (out []Folder, err error) {
+	if nodeID, remote := svc.remoteDomain(domainOf(callerEmail)); remote {
+		return svc.bridge.VisibleFolders(nodeID, callerEmail)
+	}
 	st, ok, err := svc.OpenForCaller(callerEmail)
 	if err != nil || !ok {
 		return nil, err
@@ -190,6 +222,12 @@ type FolderWithGrants struct {
 // for administrative management. It returns nil when the domain has no public store
 // yet, never creating one (a management read must not provision as a side effect).
 func (svc *Service) Folders(domain string) (out []FolderWithGrants, err error) {
+	if _, err := svc.dirFor(domain); err != nil {
+		return nil, err
+	}
+	if nodeID, remote := svc.remoteDomain(domain); remote {
+		return svc.bridge.Folders(nodeID, domain)
+	}
 	st, err := svc.OpenForDomain(domain)
 	if errors.Is(err, objectstore.ErrNotProvisioned) {
 		return nil, nil
@@ -222,6 +260,9 @@ func (svc *Service) CreateFolder(domain, name string) (fid int64, err error) {
 	if err != nil {
 		return 0, err
 	}
+	if nodeID, remote := svc.remoteDomain(domain); remote {
+		return svc.bridge.CreateFolder(nodeID, domain, name)
+	}
 	st, err := objectstore.OpenPublic(dir)
 	if err != nil {
 		return 0, err
@@ -238,6 +279,12 @@ func (svc *Service) DeleteFolder(domain string, fid int64) (err error) {
 	if fid < int64(mapi.PublicFIDUnassignedStart) {
 		return ErrStructuralFolder
 	}
+	if _, err := svc.dirFor(domain); err != nil {
+		return err
+	}
+	if nodeID, remote := svc.remoteDomain(domain); remote {
+		return svc.bridge.DeleteFolder(nodeID, domain, fid)
+	}
 	st, err := svc.OpenForDomain(domain)
 	if err != nil {
 		return err
@@ -250,6 +297,12 @@ func (svc *Service) DeleteFolder(domain string, fid int64) (err error) {
 // shaped) to a public folder. The store must already exist; it is never created by
 // a grant.
 func (svc *Service) Grant(domain string, fid int64, change objectstore.PermissionChange) (err error) {
+	if _, err := svc.dirFor(domain); err != nil {
+		return err
+	}
+	if nodeID, remote := svc.remoteDomain(domain); remote {
+		return svc.bridge.Grant(nodeID, domain, fid, change)
+	}
 	st, err := svc.OpenForDomain(domain)
 	if err != nil {
 		return err

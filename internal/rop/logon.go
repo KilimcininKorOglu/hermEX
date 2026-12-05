@@ -2,9 +2,11 @@ package rop
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
+	"hermex/internal/cluster"
 	"hermex/internal/directory"
 	"hermex/internal/ext"
 	"hermex/internal/logging"
@@ -84,10 +86,19 @@ func (s *Session) openAuthorizedLogonStore(out *ext.Push, hindex uint8, maildir 
 	return st, sendsOnBehalf, true
 }
 
+const (
+	wrongServerWindow  = 10 * time.Second
+	wrongServerMaxHits = 5
+	serverESSDNPrefix  = "/o=First Organization/ou=Exchange Administrative Group (FYDIBOHF23SPDLT)/cn=Configuration/cn=Servers/cn="
+)
+
 func (s *Session) ropLogon(p *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
 	logonFlags, essdn, framed := pullLogonRequest(p)
 	if !framed {
 		return false
+	}
+	if s.writeWrongServerIfRemote(out, hindex, logonFlags, essdn) {
+		return true
 	}
 	maildir, delegate, ownerSMTP := s.logonTarget(essdn)
 	st, sendsOnBehalf, ok := s.openAuthorizedLogonStore(out, hindex, maildir, delegate, ownerSMTP)
@@ -189,6 +200,84 @@ func (s *Session) logonTarget(essdn []byte) (maildir string, delegate bool, owne
 		return s.mailbox, false, ""
 	}
 	return md, true, smtp
+}
+
+func (s *Session) writeWrongServerIfRemote(out *ext.Push, hindex, logonFlags uint8, essdn []byte) bool {
+	if s.router == nil {
+		return false
+	}
+	target := s.wrongServerTargetSMTP(essdn)
+	if target == "" {
+		return false
+	}
+	dec, ok := s.router.ResolveUser(target)
+	if !ok || dec.Local {
+		return false
+	}
+	if !strings.EqualFold(target, s.owner) && !s.mayReach(out, hindex, target) {
+		s.recordROPAudit("mailbox.delegate_open", directory.AuditOutcomeDenied, target, "out_of_org")
+		return true
+	}
+	if s.exceededWrongServerRate(target, time.Now()) {
+		writeErr(out, ropLogon, hindex, ecServerPaused)
+		return true
+	}
+	writeWrongServerResponse(out, hindex, logonFlags, serverESSDNFor(dec))
+	return true
+}
+
+func (s *Session) wrongServerTargetSMTP(essdn []byte) string {
+	if len(essdn) > 0 {
+		if smtp, ok := essdnToSMTP(string(essdn)); ok {
+			return smtp
+		}
+	}
+	return s.owner
+}
+
+func (s *Session) exceededWrongServerRate(target string, now time.Time) bool {
+	if s.wrongServerAt == nil {
+		s.wrongServerAt = make(map[string][]time.Time)
+	}
+	key := strings.ToLower(strings.TrimSpace(target))
+	cutoff := now.Add(-wrongServerWindow)
+	recent := s.wrongServerAt[key][:0]
+	for _, ts := range s.wrongServerAt[key] {
+		if !ts.Before(cutoff) {
+			recent = append(recent, ts)
+		}
+	}
+	if len(recent) >= wrongServerMaxHits {
+		s.wrongServerAt[key] = recent
+		return true
+	}
+	s.wrongServerAt[key] = append(recent, now)
+	return false
+}
+
+func serverESSDNFor(dec cluster.RouteDecision) string {
+	host := strings.TrimSpace(dec.Server.Hostname)
+	if host == "" {
+		host = strings.TrimSpace(dec.Server.Name)
+	}
+	if host == "" {
+		host = "pod-" + strconv.Itoa(dec.NodeID)
+	}
+	dn := serverESSDNPrefix + host
+	if len(dn) > 254 {
+		dn = dn[:254]
+	}
+	return dn
+}
+
+func writeWrongServerResponse(out *ext.Push, hindex, logonFlags uint8, serverESSDN string) {
+	out.Uint8(ropLogon)
+	out.Uint8(hindex)
+	out.Uint32(ecWrongServer)
+	out.Uint8(logonFlags)
+	// #nosec G115 -- serverESSDN length is clamped <= 254 bytes so length+NUL fits in uint8
+	out.Uint8(uint8(len(serverESSDN) + 1))
+	out.Raw(append([]byte(serverESSDN), 0))
 }
 
 // mayReach reports whether the caller may open ownerSMTP's mailbox at all,

@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"hermex/internal/cluster"
 	"hermex/internal/directory"
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
@@ -84,6 +85,7 @@ type EMSMDB struct {
 	accounts directory.Accounts
 	Spool    *relay.Spool    // outbound relay queue for submitted mail; nil sends local-only
 	Logger   *logging.Logger // central activity log handed to each session's ROP layer; nil disables logging
+	Router   *cluster.Router // cluster router used by RopLogon to emit ecWrongServer redirects
 
 	mu       sync.Mutex
 	sessions map[mapi.GUID]*emsmdbSession
@@ -188,6 +190,7 @@ func (e *EMSMDB) connectEx(sess *Session, stub []byte) ([]byte, uint32) {
 		mailbox: sess.Mailbox,
 		cpid:    in.cpid,
 		rop: rop.NewSession(sess.Mailbox, e.accounts, sess.User, rop.WithSpool(e.Spool), rop.WithLogger(e.Logger),
+			rop.WithClusterRouter(e.Router),
 			rop.WithLocale(rop.Locale{CodePage: in.cpid, LCIDString: in.lcidString, LCIDSort: in.lcidSort})),
 		lastSeen: time.Now(),
 	}

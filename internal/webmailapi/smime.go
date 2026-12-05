@@ -31,23 +31,12 @@ func (s *Server) handleRecipientCert(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "address is required"})
 		return
 	}
-	maildir, ok := s.accounts.Resolve(address)
+	der, ok := s.publishedCert(address)
 	if !ok {
 		writeJSON(w, http.StatusOK, nil)
 		return
 	}
-	st, ok := openOtherMailbox(maildir, "recipient-cert-open", address)
-	if !ok {
-		writeJSON(w, http.StatusOK, nil)
-		return
-	}
-	defer closeStore(st)
-	id, ok, err := st.GetSmimeIdentity()
-	if err != nil || !ok || len(id.Cert) == 0 {
-		writeJSON(w, http.StatusOK, nil)
-		return
-	}
-	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: id.Cert})
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 	writeJSON(w, http.StatusOK, map[string]string{"cert": string(pemBytes)})
 }
 

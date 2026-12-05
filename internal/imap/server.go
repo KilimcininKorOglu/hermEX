@@ -23,6 +23,7 @@ import (
 	"hermex/internal/mapi"
 	"hermex/internal/notify"
 	"hermex/internal/objectstore"
+	"hermex/internal/podbridge"
 	"hermex/internal/publicfolder"
 	"hermex/internal/sasl"
 )
@@ -60,8 +61,9 @@ type Server struct {
 	// notice when an APPEND is refused for a virus; nil leaves the refusal
 	// unannounced but still refuses.
 	Accounts       directory.Accounts
-	Cluster        *cluster.Router // optional cluster router for transparent inter-pod TCP proxying
-	InternalSecret []byte          // HMAC secret authenticating X-HERMEX-PROXY upstream handshakes
+	Cluster        *cluster.Router   // optional cluster router for transparent inter-pod TCP proxying
+	Bridge         *podbridge.Client // optional cross-pod RPC client for remote public folders
+	InternalSecret []byte            // HMAC secret authenticating X-HERMEX-PROXY upstream handshakes
 
 	// maxLiteral is the cap on a single IMAP literal in bytes (0 = the built-in
 	// DefaultMaxLiteralSize), held atomically so the IMAP daemon's poll can apply an
@@ -77,6 +79,9 @@ type Server struct {
 
 	conns lifecycle.ConnGroup
 }
+
+// SetBridge configures the cross-pod RPC client for remote public-folder access.
+func (s *Server) SetBridge(b *podbridge.Client) { s.Bridge = b }
 
 // SetNotify wires the push wake source so an IDLE-ing client receives untagged
 // updates the instant its mailbox changes rather than on the IDLE poll cadence. A
@@ -258,23 +263,26 @@ func (s *Server) handle(nc net.Conn) {
 
 // conn is one IMAP client connection.
 type conn struct {
-	srv        *Server
-	nc         net.Conn // underlying connection, swapped for the TLS conn on STARTTLS
-	rd         *commandReader
-	bw         *bufio.Writer
-	werr       error // first response-write error; a set value ends the session
-	state      connState
-	user       string
-	st         *objectstore.Store
-	pubStore   *objectstore.Store // caller's own-domain public store, opened lazily; nil until first public access
-	sel        *selectedMailbox
-	selPublic  bool // the current selection lives in pubStore, not st
-	readOnly   bool
-	isTLS      bool
-	compressed bool          // COMPRESS DEFLATE is active on the link
-	fw         *flate.Writer // DEFLATE writer wrapping nc when compressed; nil otherwise
-	condstore  bool          // CONDSTORE/QRESYNC enabled: FETCH/STORE carry MODSEQ
-	qresync    bool          // QRESYNC enabled: EXPUNGE is reported as VANISHED
+	srv           *Server
+	nc            net.Conn // underlying connection, swapped for the TLS conn on STARTTLS
+	rd            *commandReader
+	bw            *bufio.Writer
+	werr          error // first response-write error; a set value ends the session
+	state         connState
+	user          string
+	st            *objectstore.Store
+	pubStore      *objectstore.Store // caller's own-domain public store, opened lazily; nil until first public access
+	sel           *selectedMailbox
+	selPublic     bool // the current selection lives in pubStore, not st
+	selRemotePub  bool // the current selection lives on a remote domain public-folder pod
+	remotePubNode int
+	remotePubDom  string
+	readOnly      bool
+	isTLS         bool
+	compressed    bool          // COMPRESS DEFLATE is active on the link
+	fw            *flate.Writer // DEFLATE writer wrapping nc when compressed; nil otherwise
+	condstore     bool          // CONDSTORE/QRESYNC enabled: FETCH/STORE carry MODSEQ
+	qresync       bool          // QRESYNC enabled: EXPUNGE is reported as VANISHED
 
 	// qr* hold a pending SELECT (QRESYNC ...) request, consumed by emitSelected to
 	// emit VANISHED (EARLIER) and the changed-message FETCH before the tagged OK.
@@ -772,6 +780,7 @@ func (c *conn) cmdSelect(tag string, args []token, examine bool) {
 	}
 	c.sel = sel
 	c.selPublic = false
+	c.selRemotePub = false
 	c.state = stateSelected
 	c.readOnly = examine
 	c.emitSelected(tag, sel, examine)
@@ -1182,7 +1191,7 @@ func (c *conn) poll() {
 	if c.state != stateSelected || c.sel == nil {
 		return
 	}
-	fresh, err := loadMailbox(c.curStore(), c.sel.id, c.sel.path)
+	fresh, err := c.reloadSelected()
 	if err != nil {
 		return
 	}
@@ -1231,7 +1240,7 @@ func (c *conn) cmdIdle(tag string) {
 	// Register a push wake for the selected mailbox before idling. A nil waker (push
 	// disabled) leaves wake nil, and IDLE runs on its cadence only.
 	var wake <-chan struct{}
-	if c.srv.waker != nil {
+	if c.srv.waker != nil && !c.selRemotePub {
 		ch, cancel := c.srv.waker.Register(c.curStore().Dir())
 		defer cancel()
 		wake = ch

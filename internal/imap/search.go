@@ -37,7 +37,7 @@ func (s *searchCtx) load() {
 		return
 	}
 	s.loaded = true
-	raw, err := s.c.curStore().GetMessageRaw(s.c.sel.id, s.msg.UID)
+	raw, err := s.c.selGetMessageRaw(s.msg.UID)
 	if err != nil {
 		s.c.event(logging.LevelError, "search.read.fail", logging.Fields{
 			"folder": s.c.sel.id,

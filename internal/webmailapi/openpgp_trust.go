@@ -1,6 +1,7 @@
 package webmailapi
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"strings"
@@ -11,9 +12,17 @@ import (
 )
 
 func (s *Server) publishedOpenPGPKey(address string) (string, bool) {
-	maildir, ok := s.accounts.Resolve(strings.ToLower(strings.TrimSpace(address)))
+	addr := strings.ToLower(strings.TrimSpace(address))
+	maildir, ok := s.accounts.Resolve(addr)
 	if !ok {
 		return "", false
+	}
+	if nodeID, remote := s.remoteUserNode(addr); remote {
+		key, err := s.Bridge.GetOpenPGPKey(context.Background(), nodeID, addr)
+		if err != nil || strings.TrimSpace(key) == "" {
+			return "", false
+		}
+		return key, true
 	}
 	st, ok := openOtherMailbox(maildir, "openpgp-published-key", address)
 	if !ok {

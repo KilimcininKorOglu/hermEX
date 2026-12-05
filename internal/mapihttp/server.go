@@ -19,11 +19,13 @@ import (
 	"time"
 
 	"hermex/internal/authlimit"
+	"hermex/internal/cluster"
 	"hermex/internal/directory"
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
 	"hermex/internal/notify"
 	"hermex/internal/nspi"
+	"hermex/internal/podbridge"
 	"hermex/internal/relay"
 	"hermex/internal/rpchttp"
 	"hermex/internal/serve"
@@ -107,6 +109,20 @@ func (s *Server) SetLogger(l *logging.Logger) {
 // request runs the directory's 600k-round hash, so an unauthenticated client can
 // both guess passwords indefinitely and keep the daemon busy doing it.
 func (s *Server) SetLimiter(l *authlimit.Limiter) { s.limiter = l }
+
+// SetCluster installs the cluster router (for RopLogon ecWrongServer) and the
+// pod-bridge client (for remote NSPI portraits and S/MIME certificates).
+func (s *Server) SetCluster(r *cluster.Router, b *podbridge.Client) {
+	if s.sessions != nil {
+		s.sessions.router = r
+	}
+	if s.ems != nil {
+		s.ems.Router = r
+	}
+	if s.nsp != nil {
+		s.nsp.SetBridge(b)
+	}
+}
 
 // mapiEvent logs a MAPI/HTTP operation tagged with the client address (and, when
 // known, the user). A nil logger is a no-op.

@@ -1,6 +1,7 @@
 package webmailapi
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
@@ -8,6 +9,7 @@ import (
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
+	"hermex/internal/podbridge"
 )
 
 type recallResult struct {
@@ -82,6 +84,20 @@ func (s *Server) recallFromRecipient(addr, messageID, sender string) string {
 	if err != nil || !reach {
 		return "unavailable"
 	}
+	if nodeID, remote := s.remoteUserNode(addr); remote {
+		status, rErr := s.Bridge.RecallMessage(context.Background(), nodeID, podbridge.RecallReq{
+			Target: addr, MessageID: messageID, Sender: sender,
+		})
+		if rErr != nil {
+			logError("recall-remote", rErr, logging.Fields{"recipient": addr, "node_id": nodeID})
+			return "unavailable"
+		}
+		return status
+	}
+	return s.localRecallFromRecipient(path, addr, messageID, sender)
+}
+
+func (s *Server) localRecallFromRecipient(path, addr, messageID, sender string) string {
 	rst, ok := openOtherMailbox(path, "recall-open", addr)
 	if !ok {
 		return "unavailable"
@@ -103,7 +119,7 @@ func (s *Server) recallFromRecipient(addr, messageID, sender string) string {
 		}
 		return recallCopy(rst, o.ID, held)
 	}
-	return "unavailable" // no matching unread copy in the inbox (read, moved, or never local)
+	return "unavailable"
 }
 
 // isRecallTarget reports whether one stored object is the copy being recalled:

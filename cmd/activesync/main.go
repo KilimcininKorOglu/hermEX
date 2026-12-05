@@ -30,7 +30,9 @@ import (
 	"hermex/internal/mta"
 	"hermex/internal/notify"
 	"hermex/internal/objectstore"
+	"hermex/internal/podbridge"
 	"hermex/internal/relay"
+	"hermex/internal/sendas"
 	"hermex/internal/serve"
 	"hermex/internal/tlscert"
 )
@@ -51,7 +53,12 @@ func main() {
 	mta.EnableDLP(dir, cfg.ModerationPath, cfg.Hostname, logger)
 	mta.EnableSieve(dir, logger)
 	router := cluster.NewRouter(cfg.NodeIDValue(), cfg.ClusterEdgeOnly, dir, dir, logger)
+	router.SetDomainLookup(dir)
 	mta.EnableClusterDelivery(router, cfg.InternalPodSecretBytes(), logger)
+	bridge := podbridge.NewClient(router, cfg.InternalPodSecretBytes(), logger)
+	dir.SetClusterHooks(bridge)
+	sendas.EnableClusterBridge(bridge)
+	mta.EnablePodBridge(bridge)
 
 	// Push notifications: publish this daemon's own mailbox writes, and subscribe so
 	// a held Ping wakes the instant a change lands instead of on its cadence. No-ops
@@ -60,6 +67,7 @@ func main() {
 
 	srv := activesync.NewServer(dir, dir, cfg.Hostname)
 	srv.Logger = logger
+	srv.SetBridge(bridge)
 	// Failed-login throttle: an account that piles up failed logins is locked
 	// out for the window the operator configured, so a client cannot guess
 	// passwords unbounded (nor keep the daemon busy hashing them).

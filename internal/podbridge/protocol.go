@@ -1,4 +1,4 @@
-// Package podbridge implements the signed internal HTTP bridge between Model 2
+// Package podbridge implements the signed internal HTTP bridge between multi-node
 // backend pods for cross-mailbox, domain public-folder, and distributed admin ops.
 package podbridge
 
@@ -303,6 +303,8 @@ type AdminStoreResp struct {
 	HeldItems      []objectstore.HeldItem                `json:"held_items,omitempty"`
 	RawB64         string                                `json:"raw_b64,omitempty"`
 	OpenPGP        *objectstore.OpenPGPIdentity          `json:"openpgp,omitempty"`
+	Rights         uint32                                `json:"rights,omitempty"`
+	SyncMax        uint64                                `json:"sync_max,omitempty"`
 	Found          bool                                  `json:"found,omitempty"`
 }
 

@@ -1,6 +1,7 @@
 package ews
 
 import (
+	"context"
 	"encoding/xml"
 	"net/http"
 	"strings"
@@ -117,25 +118,33 @@ func (s *Server) mailTipFor(caller, address string, now int64) mailTipsResponseM
 // yields no tip rather than a false "invalid recipient".
 func (s *Server) recipientActiveOOF(caller, address string, now int64) string {
 	address = strings.TrimSpace(address)
-	if address == "" {
-		return ""
-	}
-	// The internal reply is same-organization content, so it is disclosed only
-	// inside the caller's address-book scope. A directory with no scope model
-	// refuses the disclosure rather than serving it deployment-wide, and an
-	// out-of-scope recipient answers exactly like an unknown one, so the response
-	// is not an existence or out-of-office oracle either.
-	scoped, isScoped := s.accounts.(directory.ScopeChecker)
-	if !isScoped {
-		return ""
-	}
-	if same, err := scoped.SameScope(caller, address); err != nil || !same {
+	if address == "" || !s.sameOrgScope(caller, address) {
 		return ""
 	}
 	path, ok := s.accounts.Resolve(address)
 	if !ok {
 		return ""
 	}
+	if nodeID, remote := s.remoteUserNode(address); remote {
+		tip, err := s.Bridge.GetMailTips(context.Background(), nodeID, address, now)
+		if err != nil {
+			return ""
+		}
+		return tip
+	}
+	return localActiveOOF(path, now)
+}
+
+func (s *Server) sameOrgScope(caller, address string) bool {
+	scoped, isScoped := s.accounts.(directory.ScopeChecker)
+	if !isScoped {
+		return false
+	}
+	same, err := scoped.SameScope(caller, address)
+	return err == nil && same
+}
+
+func localActiveOOF(path string, now int64) string {
 	st, err := objectstore.OpenExisting(path)
 	if err != nil {
 		return ""

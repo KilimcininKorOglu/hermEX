@@ -183,7 +183,7 @@ func (c *conn) writeFetch(seq uint32, idx int, items []fetchItem, modseqs map[ui
 	// A read-only selection (EXAMINE, or a public folder the caller cannot post to)
 	// must not implicitly set \Seen, and must never write to the public store.
 	if setSeen && !c.readOnly && msg.Flags&objectstore.FlagSeen == 0 {
-		if c.markSeen(&c.sel.msgs[idx], c.curStore()) {
+		if c.markSeenSelected(&c.sel.msgs[idx]) {
 			msg.Flags = c.sel.msgs[idx].Flags
 			if !hasFlagsField(fields) {
 				fields = append(fields, fmt.Sprintf(`FLAGS (%s)`, formatFlags(msg.Flags, false)))
@@ -208,7 +208,7 @@ type fetchRenderer struct {
 // loadRaw returns the message's wire form, reading it once.
 func (r *fetchRenderer) loadRaw() []byte {
 	if !r.rawLoaded {
-		raw, err := r.c.curStore().GetMessageRaw(r.c.sel.id, r.msg.UID)
+		raw, err := r.c.selGetMessageRaw(r.msg.UID)
 		if err != nil {
 			r.c.event(logging.LevelError, "fetch.read.fail", logging.Fields{
 				"folder": r.c.sel.id,
@@ -302,6 +302,23 @@ func (r *fetchRenderer) renderEnvelopeField() string {
 // read while the store still holds it unread, so it disappears from the unread view
 // now and comes back on the next SELECT. The failure is recorded because nothing
 // else surfaces it: the read itself succeeds either way.
+func (c *conn) markSeenSelected(msg *objectstore.MessageInfo) bool {
+	if c.selRemotePub {
+		flags := msg.Flags | objectstore.FlagSeen
+		if err := c.selSetMessageFlags(msg.UID, flags); err != nil {
+			c.event(logging.LevelError, "fetch.seen.fail", logging.Fields{
+				"folder": c.sel.id,
+				"uid":    msg.UID,
+				"error":  err.Error(),
+			})
+			return false
+		}
+		msg.Flags = flags
+		return true
+	}
+	return c.markSeen(msg, c.curStore())
+}
+
 func (c *conn) markSeen(msg *objectstore.MessageInfo, st *objectstore.Store) bool {
 	flags := msg.Flags | objectstore.FlagSeen
 	if err := st.SetMessageFlags(c.sel.id, msg.UID, flags); err != nil {

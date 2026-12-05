@@ -1,6 +1,8 @@
 package webmailapi
 
 import (
+	"context"
+	"encoding/base64"
 	"net/http"
 	"strconv"
 	"strings"
@@ -10,6 +12,7 @@ import (
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
+	"hermex/internal/podbridge"
 )
 
 // publicFolderJSON is one public folder the caller may see, with live message
@@ -49,6 +52,9 @@ func (s *Server) visiblePublicFolders(email string, readSet map[int64]bool) []pu
 	if s.Pub == nil {
 		return folders
 	}
+	if nodeID, remote := s.remoteDomainNode(publicOwner(email)); remote {
+		return s.remoteVisiblePublicFolders(nodeID, email, readSet)
+	}
 	st, ok, err := s.Pub.OpenForCaller(email)
 	if err != nil {
 		logError("public-folder-open", err, logging.Fields{"user": email})
@@ -81,6 +87,41 @@ func (s *Server) visiblePublicFolders(email string, readSet map[int64]bool) []pu
 	return folders
 }
 
+func (s *Server) remoteVisiblePublicFolders(nodeID int, email string, readSet map[int64]bool) []publicFolderJSON {
+	domain := publicOwner(email)
+	resp, err := s.Bridge.PublicFolderCall(context.Background(), nodeID, podbridge.PublicFolderReq{
+		Op: "visible", Domain: domain, Caller: email,
+	})
+	if err != nil {
+		logError("public-folder-remote-visible", err, logging.Fields{"user": email, "node_id": nodeID})
+		return []publicFolderJSON{}
+	}
+	folders := make([]publicFolderJSON, 0, len(resp.Folders))
+	for _, f := range resp.Folders {
+		total, unread := s.remotePublicCounts(nodeID, domain, email, f.ID, readSet)
+		folders = append(folders, publicFolderJSON{
+			ID: f.ID, Name: f.DisplayName, Total: total, Unread: unread,
+			CanPost: f.Rights&mapi.FrightsCreate != 0,
+		})
+	}
+	return folders
+}
+
+func (s *Server) remotePublicCounts(nodeID int, domain, email string, fid int64, readSet map[int64]bool) (total, unread int) {
+	resp, err := s.Bridge.PublicFolderCall(context.Background(), nodeID, podbridge.PublicFolderReq{
+		Op: "list_msgs", Domain: domain, Caller: email, FID: fid,
+	})
+	if err != nil || !resp.Exists {
+		return 0, 0
+	}
+	for _, m := range resp.Messages {
+		if !readSet[m.MessageID] {
+			unread++
+		}
+	}
+	return len(resp.Messages), unread
+}
+
 // publicFolderCounts counts one public folder against the caller's own read set,
 // since the shared public flag is org-wide and never set on read.
 func publicFolderCounts(st *objectstore.Store, fid int64, readSet map[int64]bool) (total, unread int) {
@@ -110,15 +151,27 @@ func (s *Server) handlePublicFolderMessages(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad fid"})
 		return
 	}
-	st, _, ok := s.publicTarget(c.Email, fid)
+	readSet := s.publicReadSet(c.Mailbox, publicOwner(c.Email))
+	out, ok := s.listPublicFolderMessages(c.Email, fid, readSet)
 	if !ok {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 		return
 	}
+	writeJSON(w, http.StatusOK, map[string]any{"emails": out, "total": len(out)})
+}
+
+func (s *Server) listPublicFolderMessages(email string, fid int64, readSet map[int64]bool) ([]mailJSON, bool) {
+	if s.Pub == nil {
+		return nil, false
+	}
+	if nodeID, remote := s.remoteDomainNode(publicOwner(email)); remote {
+		return s.remotePublicFolderMessages(nodeID, email, fid, readSet)
+	}
+	st, _, ok := s.publicTarget(email, fid)
+	if !ok {
+		return nil, false
+	}
 	defer closeStore(st)
-	// Read state is per-user (from the caller's own store). It replaces the shared
-	// public flag rather than OR-ing with it; that flag is never set on read.
-	readSet := s.publicReadSet(c.Mailbox, publicOwner(c.Email))
 	out := []mailJSON{}
 	if msgs, err := st.ListMessages(fid); err == nil {
 		for _, m := range msgs {
@@ -130,7 +183,33 @@ func (s *Server) handlePublicFolderMessages(w http.ResponseWriter, r *http.Reque
 			})
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"emails": out, "total": len(out)})
+	return out, true
+}
+
+func (s *Server) remotePublicFolderMessages(nodeID int, email string, fid int64, readSet map[int64]bool) ([]mailJSON, bool) {
+	domain := publicOwner(email)
+	permResp, err := s.Bridge.PublicFolderCall(context.Background(), nodeID, podbridge.PublicFolderReq{
+		Op: "resolve_perm", Domain: domain, Caller: strings.ToLower(email), FID: fid,
+	})
+	if err != nil || !permResp.Exists || permResp.Rights&mapi.FrightsReadAny == 0 {
+		return nil, false
+	}
+	msgsResp, err := s.Bridge.PublicFolderCall(context.Background(), nodeID, podbridge.PublicFolderReq{
+		Op: "list_msgs", Domain: domain, Caller: email, FID: fid,
+	})
+	if err != nil || !msgsResp.Exists {
+		return nil, false
+	}
+	out := make([]mailJSON, 0, len(msgsResp.Messages))
+	for _, m := range msgsResp.Messages {
+		out = append(out, mailJSON{
+			ID: strconv.FormatUint(uint64(m.UID), 10), From: m.Sender, FromName: m.Sender,
+			Subject: m.Subject, Date: m.InternalDate.Format(time.RFC3339),
+			Read: readSet[m.MessageID], Starred: int64(m.Flags)&objectstore.FlagFlagged != 0,
+			Folder: "public", Size: int(m.Size),
+		})
+	}
+	return out, true
 }
 
 // handlePublicMessage returns one public-folder message's full detail, gated by
@@ -152,24 +231,74 @@ func (s *Server) handlePublicMessage(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad uid"})
 		return
 	}
-	st, _, ok := s.publicTarget(c.Email, fid)
+	raw, msgID, ok := s.loadPublicMessageRaw(c.Email, fid, uint32(uid64))
 	if !ok {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 		return
 	}
-	defer closeStore(st)
-	raw, err := st.GetMessageRaw(fid, uint32(uid64))
-	if err != nil {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
-		return
-	}
-	// Reading marks the message read for THIS user only, recorded in the caller's
-	// own store and never written back to the shared public store (its flags are
-	// org-wide). Best-effort: a tracking failure must not fail the read itself.
-	if info, err := st.MessageByUID(fid, uint32(uid64)); err == nil {
-		s.markPublicRead(c.Mailbox, publicOwner(c.Email), info.ID)
+	if msgID != 0 {
+		s.markPublicRead(c.Mailbox, publicOwner(c.Email), msgID)
 	}
 	writeJSON(w, http.StatusOK, buildMailDetail(raw, "public", uint32(uid64)))
+}
+
+func (s *Server) loadPublicMessageRaw(email string, fid int64, uid uint32) ([]byte, int64, bool) {
+	if s.Pub == nil {
+		return nil, 0, false
+	}
+	if nodeID, remote := s.remoteDomainNode(publicOwner(email)); remote {
+		return s.remotePublicMessageRaw(nodeID, email, fid, uid)
+	}
+	st, _, ok := s.publicTarget(email, fid)
+	if !ok {
+		return nil, 0, false
+	}
+	defer closeStore(st)
+	raw, err := st.GetMessageRaw(fid, uid)
+	if err != nil {
+		return nil, 0, false
+	}
+	var msgID int64
+	if info, err := st.MessageByUID(fid, uid); err == nil {
+		msgID = info.ID
+	}
+	return raw, msgID, true
+}
+
+func (s *Server) remotePublicMessageRaw(nodeID int, email string, fid int64, uid uint32) ([]byte, int64, bool) {
+	domain := publicOwner(email)
+	permResp, err := s.Bridge.PublicFolderCall(context.Background(), nodeID, podbridge.PublicFolderReq{
+		Op: "resolve_perm", Domain: domain, Caller: strings.ToLower(email), FID: fid,
+	})
+	if err != nil || !permResp.Exists || permResp.Rights&mapi.FrightsReadAny == 0 {
+		return nil, 0, false
+	}
+	rawResp, err := s.Bridge.PublicFolderCall(context.Background(), nodeID, podbridge.PublicFolderReq{
+		Op: "get_raw", Domain: domain, Caller: email, FID: fid, UID: uid,
+	})
+	if err != nil || !rawResp.Exists {
+		return nil, 0, false
+	}
+	raw, err := base64.StdEncoding.DecodeString(rawResp.RawB64)
+	if err != nil {
+		return nil, 0, false
+	}
+	return raw, remotePublicMessageID(s.Bridge, nodeID, domain, email, fid, uid), true
+}
+
+func remotePublicMessageID(bridge *podbridge.Client, nodeID int, domain, email string, fid int64, uid uint32) int64 {
+	msgsResp, err := bridge.PublicFolderCall(context.Background(), nodeID, podbridge.PublicFolderReq{
+		Op: "list_msgs", Domain: domain, Caller: email, FID: fid,
+	})
+	if err != nil {
+		return 0
+	}
+	for _, m := range msgsResp.Messages {
+		if m.UID == uid {
+			return m.MessageID
+		}
+	}
+	return 0
 }
 
 // publicTarget opens the caller's own-domain public store and verifies fid is a

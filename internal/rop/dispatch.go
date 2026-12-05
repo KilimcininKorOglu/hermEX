@@ -101,6 +101,8 @@ const (
 	ecInvalidParam    uint32 = 0x80070057 // MAPI_E_INVALID_PARAMETER (e.g. a bad stream-seek origin)
 	ecDstNullObject   uint32 = 0x00000503 // a copy's destination handle resolves to no object
 	ecUnknownUser     uint32 = 0x000003EB // RopLogon: the user has no mailbox ([MS-OXCSTOR] 3.2.5.1.3)
+	ecWrongServer     uint32 = 0x00000478 // RopLogon: mailbox lives on another server ([MS-OXCSTOR] 2.2.1.1.2)
+	ecServerPaused    uint32 = 0x0000047F // RopLogon: wrong-server rate limit exceeded ([MS-OXCSTOR] 3.2.5.1.1)
 	ecFolderCycle     uint32 = 0x8004060B // MAPI_E_FOLDER_CYCLE (folder copied into its own subtree)
 	ecDuplicateName   uint32 = 0x80040604 // MAPI_E_COLLISION (a sibling folder already has the name)
 	ecNotImplemented  uint32 = 0x80040FFF // ecNotImplemented (RopGetStoreState, as Exchange 2010+)

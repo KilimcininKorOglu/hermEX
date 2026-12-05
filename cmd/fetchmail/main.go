@@ -26,6 +26,7 @@ import (
 	"hermex/internal/mta"
 	"hermex/internal/notify"
 	"hermex/internal/objectstore"
+	"hermex/internal/podbridge"
 )
 
 // fetchInterval is how often the worker polls every active source account. A new remote
@@ -107,7 +108,11 @@ func main() {
 
 	nodeID := cfg.NodeIDValue()
 	router := cluster.NewRouter(nodeID, cfg.ClusterEdgeOnly, dir, dir, logger)
+	router.SetDomainLookup(dir)
 	mta.EnableClusterDelivery(router, cfg.InternalPodSecretBytes(), logger)
+	bridge := podbridge.NewClient(router, cfg.InternalPodSecretBytes(), logger)
+	dir.SetClusterHooks(bridge)
+	mta.EnablePodBridge(bridge)
 	scopedStore := nodeFetchStore{SQLDirectory: dir, nodeID: nodeID}
 	guard := buildFetchGuard(dir, nodeID, logger)
 

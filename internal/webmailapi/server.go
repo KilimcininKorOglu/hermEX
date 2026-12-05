@@ -14,6 +14,7 @@ import (
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
+	"hermex/internal/podbridge"
 	"hermex/internal/publicfolder"
 	"hermex/internal/relay"
 	"hermex/internal/serve"
@@ -45,6 +46,9 @@ type Server struct {
 	// endpoints then return an empty set). Set by the cmd after NewServer.
 	Pub *publicfolder.Service
 
+	// Bridge forwards cross-pod mailbox/public-folder RPCs when target lives on another node.
+	Bridge *podbridge.Client
+
 	// DigestSecret verifies quarantine-digest release tokens (the MTA mints them
 	// with the same secret); empty disables the release page. Set after NewServer.
 	DigestSecret []byte
@@ -70,6 +74,25 @@ type Server struct {
 // SetNodeID restricts the background push poller to mailboxes assigned to nodeID.
 func (s *Server) SetNodeID(id int) {
 	s.nodeID = id
+}
+
+// SetBridge configures the cross-pod RPC client for remote mailbox operations.
+func (s *Server) SetBridge(b *podbridge.Client) {
+	s.Bridge = b
+}
+
+func (s *Server) remoteUserNode(email string) (int, bool) {
+	if s == nil || s.Bridge == nil {
+		return 0, false
+	}
+	return s.Bridge.ResolveUserRemote(email)
+}
+
+func (s *Server) remoteDomainNode(domain string) (int, bool) {
+	if s == nil || s.Bridge == nil {
+		return 0, false
+	}
+	return s.Bridge.ResolveDomainRemote(domain)
 }
 
 // NewServer builds the API server. accounts and spool back outbound mail

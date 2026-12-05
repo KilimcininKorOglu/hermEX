@@ -1,6 +1,7 @@
 package ews
 
 import (
+	"context"
 	"encoding/xml"
 	"fmt"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 	"hermex/internal/oxcical"
+	"hermex/internal/podbridge"
 
 	"hermex/internal/logging"
 )
@@ -172,65 +174,42 @@ func (s *Server) handleGetUserAvailability(w http.ResponseWriter, inner []byte, 
 	writeResponse(w, resp)
 }
 
-// openFreeBusyTarget resolves and opens the mailbox a free/busy request names,
-// returning the error code to answer instead. A calendar of another organization
-// is not read, whatever its grants say.
-func (s *Server) openFreeBusyTarget(sess *session, email string) (string, *objectstore.Store, string) {
-	targetPath, ok := s.accounts.Resolve(email)
-	if !ok {
-		return "", nil, "ErrorMailRecipientNotFound"
-	}
-	if reach, err := directory.MayReach(s.accounts, sess.user, email); err != nil || !reach {
-		return "", nil, "ErrorFreeBusyGenerationFailed"
-	}
-	st, err := objectstore.OpenExisting(targetPath)
-	if err != nil {
-		return "", nil, "ErrorFreeBusyGenerationFailed"
-	}
-	return targetPath, st, ""
-}
-
 // freeBusyForTarget computes one mailbox's free/busy response. The caller's detail
 // level follows the reference: the mailbox owner querying their own calendar always
 // gets the detailed view (the reference passes a null actor, granting it implicitly),
 // while another caller is held to the free/busy rights granted on the target's
 // calendar, none of those rights means the data is denied, not shown as all-free.
 func (s *Server) freeBusyForTarget(sess *session, email string, windowStart, windowEnd time.Time) freeBusyResponse {
-	targetPath, st, code := s.openFreeBusyTarget(sess, email)
-	if code != "" {
-		return errorFreeBusy(code)
+	targetPath, ok := s.accounts.Resolve(email)
+	if !ok {
+		return errorFreeBusy("ErrorMailRecipientNotFound")
+	}
+	if reach, err := directory.MayReach(s.accounts, sess.user, email); err != nil || !reach {
+		return errorFreeBusy("ErrorFreeBusyGenerationFailed")
+	}
+	owner := strings.EqualFold(email, sess.user) || targetPath == sess.mailbox
+	if nodeID, remote := s.remoteUserNode(email); remote {
+		return s.remoteFreeBusyForTarget(nodeID, sess.user, email, windowStart, windowEnd, owner)
+	}
+	return localFreeBusyForTarget(sess.user, targetPath, windowStart, windowEnd, owner)
+}
+
+func localFreeBusyForTarget(caller, targetPath string, windowStart, windowEnd time.Time, owner bool) freeBusyResponse {
+	st, err := objectstore.OpenExisting(targetPath)
+	if err != nil {
+		return errorFreeBusy("ErrorFreeBusyGenerationFailed")
 	}
 	defer closeStore(st)
 
-	// An owner querying their own calendar gets implicit full (detailed) access.
-	// Match on the address as well as the resolved path: Authenticate (which set
-	// sess.mailbox) and Resolve are separate directory lookups that may normalize
-	// differently, and a client may list the requester's own address among the
-	// attendees, the address compare cannot over-grant (it is the same identity)
-	// and catches a path divergence the path compare would miss.
-	owner := strings.EqualFold(email, sess.user) || targetPath == sess.mailbox
-
-	var detailed bool
-	if owner {
-		detailed = true
-	} else {
-		perm, err := st.ResolvePermission(int64(mapi.PrivateFIDCalendar), sess.user)
-		if err != nil {
-			return errorFreeBusy("ErrorFreeBusyGenerationFailed")
-		}
-		if perm&freeBusyPerms == 0 {
-			return errorFreeBusy("ErrorFreeBusyGenerationFailed")
-		}
-		detailed = perm&freeBusyDetailPerms != 0
+	detailed, code := resolveFreeBusyDetail(st, caller, owner)
+	if code != "" {
+		return errorFreeBusy(code)
 	}
 
 	events, err := CalendarFreeBusy(st, windowStart, windowEnd, detailed)
 	if err != nil {
 		return errorFreeBusy("ErrorFreeBusyGenerationFailed")
 	}
-	// The reference computes std::all_of(has_details) over the events, which is the
-	// uniform detail flag, except an empty calendar yields "Detailed" (all_of over
-	// an empty range is true), a wire quirk preserved here.
 	viewType := "FreeBusy"
 	if detailed || len(events) == 0 {
 		viewType = "Detailed"
@@ -241,6 +220,50 @@ func (s *Server) freeBusyForTarget(sess *session, email string, windowStart, win
 			ViewType: viewType,
 			Events:   &calendarEventArray{Events: events},
 		},
+	}
+}
+
+func resolveFreeBusyDetail(st *objectstore.Store, caller string, owner bool) (bool, string) {
+	if owner {
+		return true, ""
+	}
+	perm, err := st.ResolvePermission(int64(mapi.PrivateFIDCalendar), caller)
+	if err != nil || perm&freeBusyPerms == 0 {
+		return false, "ErrorFreeBusyGenerationFailed"
+	}
+	return perm&freeBusyDetailPerms != 0, ""
+}
+
+func (s *Server) remoteFreeBusyForTarget(nodeID int, caller, email string, windowStart, windowEnd time.Time, owner bool) freeBusyResponse {
+	resp, err := s.Bridge.QueryFreeBusy(context.Background(), nodeID, podbridge.FreeBusyReq{
+		Caller: caller, Target: email, Start: windowStart, End: windowEnd,
+		Detailed: true, SkipPerms: owner,
+	})
+	if err != nil || !resp.Allowed {
+		return errorFreeBusy("ErrorFreeBusyGenerationFailed")
+	}
+	events := make([]CalendarEvent, 0, len(resp.Events))
+	hasDetails := owner || len(resp.Events) == 0
+	for _, ev := range resp.Events {
+		ce := CalendarEvent{StartTime: ev.StartTime, EndTime: ev.EndTime, BusyType: ev.BusyType, Status: ev.Status}
+		if ev.Details != nil {
+			hasDetails = true
+			ce.Details = &calendarEventDetails{
+				Subject: ev.Details.Subject, Location: ev.Details.Location,
+				IsMeeting: ev.Details.IsMeeting, IsRecurring: ev.Details.IsRecurring,
+				IsException: ev.Details.IsException, IsReminderSet: ev.Details.IsReminderSet,
+				IsPrivate: ev.Details.IsPrivate,
+			}
+		}
+		events = append(events, ce)
+	}
+	viewType := "FreeBusy"
+	if hasDetails {
+		viewType = "Detailed"
+	}
+	return freeBusyResponse{
+		ResponseMessage: availResponseMessage{ResponseClass: "Success", ResponseCode: "NoError"},
+		FreeBusyView:    &freeBusyView{ViewType: viewType, Events: &calendarEventArray{Events: events}},
 	}
 }
 

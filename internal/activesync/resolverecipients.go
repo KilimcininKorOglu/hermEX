@@ -10,6 +10,7 @@ import (
 
 	"hermex/internal/directory"
 	"hermex/internal/objectstore"
+	"hermex/internal/podbridge"
 	"hermex/internal/wbxml"
 )
 
@@ -79,7 +80,7 @@ func (s *Server) handleResolveRecipients(w http.ResponseWriter, r *http.Request,
 	pictures := 0
 	fail := func(stage string, err error) { s.logDirectoryFail("resolve."+stage+".fail", sess, err) }
 	for _, to := range tos {
-		node, err := resolveOneRecipient(gal, to, opt, win, sess, &pictures, fail)
+		node, err := resolveOneRecipientWithBridge(s.Bridge, gal, to, opt, win, sess, &pictures, fail)
 		if err != nil {
 			// A directory failure is a server error, never an unknown recipient.
 			s.logResolveFail(sess, err)
@@ -173,7 +174,7 @@ type resolvedRecipient struct {
 // The mailbox reads behind a contact match and a picture fail open, because the
 // address-book half has already answered; fail records each such failure, so a
 // store that cannot be read does not look like an empty one.
-func resolveOneRecipient(gal directory.GAL, to string, opt pictureOpts, win availabilityWindow, sess *session, pictures *int, fail storeFail) (*wbxml.Node, error) {
+func resolveOneRecipientWithBridge(bridge *podbridge.Client, gal directory.GAL, to string, opt pictureOpts, win availabilityWindow, sess *session, pictures *int, fail storeFail) (*wbxml.Node, error) {
 	resp := []*wbxml.Node{wbxml.Str(wbxml.RRTo, to)}
 
 	matches, total, err := resolveEntries(gal, to, sess, fail, opt.maxAmbiguous)
@@ -184,7 +185,7 @@ func resolveOneRecipient(gal directory.GAL, to string, opt pictureOpts, win avai
 		wbxml.Str(wbxml.RRStatus, strconv.Itoa(resolutionStatus(len(matches), total))),
 		wbxml.Str(wbxml.RRRecipientCount, strconv.Itoa(total)))
 	for _, m := range matches {
-		resp = append(resp, recipientNode(m, opt, win, sess, pictures, fail))
+		resp = append(resp, recipientNodeWithBridge(bridge, m, opt, win, sess, pictures, fail))
 	}
 	return wbxml.Elem(wbxml.RRResponse, resp...), nil
 }
@@ -308,7 +309,7 @@ func ownContacts(mailbox, query string, limit int, fail storeFail) []objectstore
 
 // recipientNode builds one Recipient: its type, name and address, plus the
 // free/busy and picture the client asked for.
-func recipientNode(m resolvedRecipient, opt pictureOpts, win availabilityWindow, sess *session, pictures *int, fail storeFail) *wbxml.Node {
+func recipientNodeWithBridge(bridge *podbridge.Client, m resolvedRecipient, opt pictureOpts, win availabilityWindow, sess *session, pictures *int, fail storeFail) *wbxml.Node {
 	// [MS-ASCMD] 2.2.3.186.5: Type is 1 for a GAL entry and 2 for a contact entry.
 	kind := "1"
 	if m.contact {
@@ -322,18 +323,15 @@ func recipientNode(m resolvedRecipient, opt pictureOpts, win availabilityWindow,
 	if win.ok {
 		// A contact carries no StorePath, so availabilityNode reports no data for
 		// it, which is the truth: a saved contact has no calendar here to read.
-		rc = append(rc, availabilityNode(m.entry, win, sess))
+		rc = append(rc, availabilityNodeWithBridge(bridge, m.entry, win, sess))
 	}
 	if opt.want {
-		rc = append(rc, pictureNode(m, opt, sess, pictures, fail))
+		rc = append(rc, pictureNodeWithBridge(bridge, m, opt, sess, pictures, fail))
 	}
 	return wbxml.Elem(wbxml.RRRecipient, rc...)
 }
 
-// pictureNode builds a recipient's Picture element, serving the portrait from the
-// cross-protocol photo property (or, for one of the caller's own contacts, from
-// that contact's card) and honoring the MaxSize/MaxPictures caps.
-func pictureNode(m resolvedRecipient, opt pictureOpts, sess *session, pictures *int, fail storeFail) *wbxml.Node {
+func pictureNodeWithBridge(bridge *podbridge.Client, m resolvedRecipient, opt pictureOpts, sess *session, pictures *int, fail storeFail) *wbxml.Node {
 	if opt.maxPictures > 0 && *pictures >= opt.maxPictures {
 		return wbxml.Elem(wbxml.RRPicture, wbxml.Str(wbxml.RRStatus, strconv.Itoa(rrPictureLimit)))
 	}
@@ -341,7 +339,8 @@ func pictureNode(m resolvedRecipient, opt pictureOpts, sess *session, pictures *
 	if m.contact {
 		photo = contactPhoto(sess.mailbox, m.entry.Address, fail)
 	} else {
-		photo = recipientPhoto(m.entry.StorePath, fail)
+		srv := &Server{Bridge: bridge}
+		photo = srv.recipientGALPhoto(m.entry, fail)
 	}
 	if photo == nil {
 		return wbxml.Elem(wbxml.RRPicture, wbxml.Str(wbxml.RRStatus, strconv.Itoa(rrPictureNone)))

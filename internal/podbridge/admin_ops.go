@@ -76,7 +76,7 @@ func isReadOnlyStoreOp(op string) bool {
 	case "get_oof", "list_devices", "get_quota", "get_delegates", "get_delegate_access",
 		"get_send_as", "get_send_on_behalf", "get_sent_copy", "get_meeting",
 		"get_store_owners", "get_sync_policy", "list_folders", "list_folder_perms",
-		"list_held", "get_openpgp":
+		"list_held", "get_openpgp", "resolve_perm":
 		return true
 	}
 	return false
@@ -117,12 +117,25 @@ func (h *Handler) buildStoreDispatch() map[string]func(*objectstore.Store, Admin
 		"export_held":         storeExportHeld,
 		"get_openpgp":         storeGetOpenPGP,
 		"clear_openpgp":       storeClearOpenPGP,
+		"resolve_perm":        storeResolvePerm,
 	}
 }
 
 func storeGetOOF(st *objectstore.Store, _ AdminStoreReq) (AdminStoreResp, error) {
 	v, err := st.GetOOFSettings()
 	return AdminStoreResp{OOF: &v}, err
+}
+
+func storeResolvePerm(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	rights, err := st.ResolvePermission(req.FolderID, req.Username)
+	if err != nil {
+		return AdminStoreResp{}, err
+	}
+	resp := AdminStoreResp{Rights: rights}
+	if syncMax, sErr := st.FolderObjectsSyncMax(req.FolderID); sErr == nil {
+		resp.SyncMax = syncMax
+	}
+	return resp, nil
 }
 
 func storeSetOOF(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {

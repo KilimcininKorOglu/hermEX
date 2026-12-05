@@ -1,6 +1,7 @@
 package activesync
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -193,15 +194,15 @@ func (s *Server) galFindResults(sess *session, entries []directory.GALEntry, pic
 		e := entries[i]
 		props := galEntryProps(e)
 		if picOpt.want {
-			props = append(props, galFindPicture(e, picOpt, &pictures, fail))
+			props = append(props, s.galFindPicture(e, picOpt, &pictures, fail))
 		}
 		results = append(results, wbxml.Elem(wbxml.FNDResult, wbxml.Elem(wbxml.FNDProperties, props...)))
 	}
 	return results
 }
 
-func galFindPicture(e directory.GALEntry, opt pictureOpts, pictures *int, fail storeFail) *wbxml.Node {
-	photo := recipientPhoto(e.StorePath, fail)
+func (s *Server) galFindPicture(e directory.GALEntry, opt pictureOpts, pictures *int, fail storeFail) *wbxml.Node {
+	photo := s.recipientGALPhoto(e, fail)
 	if len(photo) == 0 {
 		return wbxml.Elem(wbxml.GALPicture, wbxml.Str(wbxml.GALStatus, strconv.Itoa(rrPictureNone)))
 	}
@@ -215,6 +216,20 @@ func galFindPicture(e directory.GALEntry, opt pictureOpts, pictures *int, fail s
 	return wbxml.Elem(wbxml.GALPicture,
 		wbxml.Str(wbxml.GALStatus, strconv.Itoa(rrPictureOK)),
 		wbxml.Opaque(wbxml.GALData, photo))
+}
+
+func (s *Server) recipientGALPhoto(e directory.GALEntry, fail storeFail) []byte {
+	if s != nil && s.Bridge != nil && e.Address != "" {
+		if nodeID, remote := s.Bridge.ResolveUserRemote(e.Address); remote {
+			photo, err := s.Bridge.GetPhoto(context.Background(), nodeID, e.Address)
+			if err != nil {
+				fail("photo", err)
+				return nil
+			}
+			return photo
+		}
+	}
+	return recipientPhoto(e.StorePath, fail)
 }
 
 func pageRangeHi(lo, pageLen int) int {

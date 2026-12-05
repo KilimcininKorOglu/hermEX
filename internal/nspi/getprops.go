@@ -1,6 +1,7 @@
 package nspi
 
 import (
+	"context"
 	"errors"
 	"slices"
 
@@ -113,22 +114,46 @@ func (s *Server) lazyProps(u galUser, requested []mapi.PropTag) []mapi.TaggedPro
 	var extra []mapi.TaggedPropVal
 	// The portrait comes from the mailbox's cross-protocol user-photo property.
 	if u.storePath != "" && slices.Contains(requested, mapi.PrEmsAbThumbnailPhoto) {
-		photo, err := userPhoto(u.storePath)
+		photo, err := s.fetchUserPhoto(u)
 		s.logMailboxReadFail("photo", u, err)
-		if err == nil && photo != nil {
+		if err == nil && len(photo) > 0 {
 			extra = append(extra, mapi.TaggedPropVal{Tag: mapi.PrEmsAbThumbnailPhoto, Value: photo})
 		}
 	}
 	// The published S/MIME certificate lets Outlook encrypt to a GAL recipient.
 	// The value is a multi-value binary carrying the one cert DER.
 	if u.storePath != "" && slices.Contains(requested, mapi.PrEmsAbX509Cert) {
-		cert, err := userX509Cert(u.storePath)
+		cert, err := s.fetchUserCert(u)
 		s.logMailboxReadFail("cert", u, err)
-		if err == nil && cert != nil {
+		if err == nil && len(cert) > 0 {
 			extra = append(extra, mapi.TaggedPropVal{Tag: mapi.PrEmsAbX509Cert, Value: [][]byte{cert}})
 		}
 	}
 	return append(extra, s.profileProps(u, requested)...)
+}
+
+func (s *Server) fetchUserPhoto(u galUser) ([]byte, error) {
+	if s.Bridge != nil {
+		if nodeID, remote := s.Bridge.ResolveUserRemote(u.smtp); remote {
+			return s.Bridge.GetPhoto(context.Background(), nodeID, u.smtp)
+		}
+		if u.homeserver != 0 && !s.Bridge.IsLocalNode(u.homeserver) {
+			return s.Bridge.GetPhoto(context.Background(), u.homeserver, u.smtp)
+		}
+	}
+	return userPhoto(u.storePath)
+}
+
+func (s *Server) fetchUserCert(u galUser) ([]byte, error) {
+	if s.Bridge != nil {
+		if nodeID, remote := s.Bridge.ResolveUserRemote(u.smtp); remote {
+			return s.Bridge.GetSmimeCert(context.Background(), nodeID, u.smtp)
+		}
+		if u.homeserver != 0 && !s.Bridge.IsLocalNode(u.homeserver) {
+			return s.Bridge.GetSmimeCert(context.Background(), u.homeserver, u.smtp)
+		}
+	}
+	return userX509Cert(u.storePath)
 }
 
 // logMailboxReadFail records a failed mailbox read the row is served without. A

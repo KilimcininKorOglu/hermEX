@@ -18,6 +18,7 @@ import (
 	"hermex/internal/ext"
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
+	"hermex/internal/podbridge"
 )
 
 // NSPI bind flags ([MS-OXNSPI] 2.2.1.1) and code pages ([MS-OXCDATA] / defs).
@@ -68,7 +69,13 @@ type Server struct {
 	// the S/MIME certificate), so a failing store is visible to the operator even
 	// though the row is still answered. Nil disables logging.
 	Logger *logging.Logger
+
+	// Bridge forwards portrait and S/MIME certificate lookups when a GAL user lives on another pod.
+	Bridge *podbridge.Client
 }
+
+// SetBridge configures the cross-pod RPC client for remote portrait and certificate reads.
+func (s *Server) SetBridge(b *podbridge.Client) { s.Bridge = b }
 
 // NewServer builds an NSPI server over the GAL with a stable server GUID.
 func NewServer(gal directory.GAL, serverGUID mapi.GUID) *Server {

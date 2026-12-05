@@ -1,10 +1,12 @@
 package webmailapi
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"html"
 	"net/http"
+	"strings"
 	"time"
 
 	"hermex/internal/logging"
@@ -49,6 +51,10 @@ func (s *Server) handleQuarantineRelease(w http.ResponseWriter, r *http.Request)
 		writeQuarantinePage(w, http.StatusNotFound, "Not found", "This mailbox could not be found.", "")
 		return
 	}
+	if nodeID, remote := s.remoteUserNode(claims.Mailbox); remote {
+		s.releaseRemoteQuarantine(w, nodeID, claims.Mailbox, claims.UID)
+		return
+	}
 	// A release link reaches the mailbox without a session, so it must never
 	// provision one: only an existing store can hold the quarantined message.
 	st, err := objectstore.OpenExisting(maildir)
@@ -76,6 +82,26 @@ func (s *Server) handleQuarantineRelease(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeQuarantinePage(w, http.StatusOK, "Released", "The message has been moved back to your inbox.", "")
+}
+
+func (s *Server) releaseRemoteQuarantine(w http.ResponseWriter, nodeID int, mailbox string, uid uint32) {
+	err := s.Bridge.ReleaseQuarantine(context.Background(), nodeID, mailbox, uid)
+	if err == nil {
+		writeQuarantinePage(w, http.StatusOK, "Released", "The message has been moved back to your inbox.", "")
+		return
+	}
+	if strings.Contains(err.Error(), "mailbox unavailable") {
+		writeQuarantinePage(w, http.StatusNotFound, "Not found", "This mailbox could not be found.", "")
+		return
+	}
+	if strings.Contains(err.Error(), objectstore.ErrNotFound.Error()) {
+		writeQuarantinePage(w, http.StatusOK, "Already handled",
+			"This message has already been handled, it is no longer in your Junk folder.", "")
+		return
+	}
+	logError("quarantine-release-remote", err, logging.Fields{"mailbox": mailbox, "uid": uid, "node_id": nodeID})
+	writeQuarantinePage(w, http.StatusInternalServerError, "Could not release",
+		"This message could not be released right now. Please try again later.", "")
 }
 
 // releaseFromJunk moves one quarantined message back to the Inbox; a variable
