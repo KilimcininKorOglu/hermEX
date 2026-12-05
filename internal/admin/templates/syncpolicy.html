@@ -11,10 +11,27 @@
       hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <div class="policy-grid">
 {{range .Fields}}
+{{if not .List}}
 <label class="policy-field">{{.Name}}
 {{if .Bool}}<select name="{{.Name}}"><option value="">{{t "domainDetail.unset"}}</option><option value="1"{{if eq .Value "1"}} selected{{end}}>{{t "userDetail.yes"}}</option><option value="0"{{if eq .Value "0"}} selected{{end}}>{{t "userDetail.no"}}</option></select>
 {{else}}<input type="number" min="0" name="{{.Name}}" value="{{.Value}}" placeholder="{{t "domainDetail.unset"}}">{{end}}
 </label>
+{{end}}
+{{end}}
+</div>
+<div class="field-grid">
+{{range .Fields}}
+{{if .List}}
+<div class="policy-field">
+  <label for="sp-{{.Name}}">{{.Name}}</label>
+  <select name="{{.Name}}_mode">
+    <option value="">{{t "domainDetail.unset"}}</option>
+    <option value="set"{{if eq .Mode "set"}} selected{{end}}>{{t "syncPolicy.appListSet"}}</option>
+  </select>
+  <textarea id="sp-{{.Name}}" name="{{.Name}}" rows="4" placeholder="{{t "syncPolicy.appListPlaceholder"}}">{{.Lines}}</textarea>
+  <small>{{if eq .Name "ApprovedApplicationList"}}{{t "syncPolicy.approvedHint"}}{{else}}{{t "syncPolicy.unapprovedHint"}}{{end}}</small>
+</div>
+{{end}}
 {{end}}
 </div>
 <button type="submit">{{t "syncPolicy.save"}}</button>

@@ -275,10 +275,18 @@ func TestDomainSyncPolicyRoundTrip(t *testing.T) {
 	wantEq(t, "policy fields before any override", len(readPolicy()), 0)
 
 	// Set, read back.
-	ok, err := d.SetDomainSyncPolicy("acme.test", easpolicy.Policy{"DevicePasswordEnabled": 1})
+	ok, err := d.SetDomainSyncPolicy("acme.test", easpolicy.Policy{
+		"DevicePasswordEnabled":                1,
+		easpolicy.FieldApprovedApplicationList: []string{"2jmj7l5rSw0yVb/vlWAYkK/YBwk="},
+	})
 	mustNoErr(t, "set the domain sync policy", err)
 	wantEq(t, "SetDomainSyncPolicy found the domain", ok, true)
-	wantEq(t, "the stored policy field", readPolicy()["DevicePasswordEnabled"], 1)
+	rp := readPolicy()
+	domVal, domOK := rp.Int("DevicePasswordEnabled")
+	wantEq(t, "the stored policy field present", domOK, true)
+	wantEq(t, "the stored policy field", domVal, 1)
+	domApps, appsOK := rp.List(easpolicy.FieldApprovedApplicationList)
+	wantEq(t, "the stored domain app list", appsOK && len(domApps) == 1 && domApps[0] == "2jmj7l5rSw0yVb/vlWAYkK/YBwk=", true)
 
 	// Clearing removes the override.
 	ok, err = d.SetDomainSyncPolicy("acme.test", easpolicy.Policy{})

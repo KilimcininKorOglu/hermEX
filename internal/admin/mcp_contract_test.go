@@ -24,6 +24,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"hermex/internal/directory"
+	"hermex/internal/easpolicy"
 	"hermex/internal/ldapauth"
 	"hermex/internal/logging"
 	"hermex/internal/mailreport"
@@ -478,7 +479,14 @@ func (e *contractEnv) runDomainToolContracts() {
 	e.callOK("set_domain_gateway", map[string]any{"domain": "contract.test", "enabled": true, "host": "gw.other", "port": 587, "encryption": "starttls"})
 	e.callOK("set_domain_branding", map[string]any{"domain": "contract.test", "app_name": "ContractMail"})
 	e.callOK("set_domain_sendername", map[string]any{"domain": "contract.test", "internal": "{displayName}"})
-	e.callOK("set_domain_syncpolicy", map[string]any{"domain": "contract.test", "policy": map[string]any{"DevicePasswordEnabled": 1}})
+	e.callOK("set_domain_syncpolicy", map[string]any{
+		"domain": "contract.test",
+		"policy": map[string]any{
+			"DevicePasswordEnabled":                       1,
+			easpolicy.FieldApprovedApplicationList:        []string{"a94a8fe5ccb19ba61c4c0873d391e987982fbbd3"},
+			easpolicy.FieldUnapprovedInROMApplicationList: []string{"calc.exe"},
+		},
+	})
 	e.callOK("set_domain_spam_threshold", map[string]any{"domain": "contract.test", "threshold": 9})
 	e.callOK("set_av_scan", map[string]any{"domain": "contract.test", "inbound": true, "outbound": true})
 
@@ -607,7 +615,14 @@ func (e *contractEnv) runUserToolContracts() {
 		e.t.Fatalf("set_oof known_only mismatch: err=%v oof=%+v", err, oof)
 	}
 	e.callOK("set_user_spam_threshold", map[string]any{"email": "alice@contract.test", "threshold": 7})
-	e.callOK("set_user_syncpolicy", map[string]any{"email": "alice@contract.test", "policy": map[string]any{"DevicePasswordEnabled": 1}})
+	e.callOK("set_user_syncpolicy", map[string]any{
+		"email": "alice@contract.test",
+		"policy": map[string]any{
+			"DevicePasswordEnabled":                       1,
+			easpolicy.FieldApprovedApplicationList:        []string{"2jmj7l5rSw0yVb/vlWAYkK/YBwk="},
+			easpolicy.FieldUnapprovedInROMApplicationList: []string{},
+		},
+	})
 	e.callOK("set_user_hide", map[string]any{"email": "alice@contract.test", "gal": true})
 
 	e.runUserDelegationAndFolderContracts()
@@ -822,7 +837,12 @@ func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {
 	e.callOK("set_spam_retention", map[string]any{"settings": map[string]any{"retain": 500}})
 	e.callOK("set_mail_report_retention", map[string]any{"settings": map[string]any{"aggregate_days": 30, "failure_days": 14}})
 	e.callOK("set_dmarc_sending", map[string]any{"settings": map[string]any{"enabled": true}})
-	e.callOK("set_default_syncpolicy", map[string]any{"settings": map[string]any{"DevicePasswordEnabled": 1}})
+	e.callOK("set_default_syncpolicy", map[string]any{
+		"settings": map[string]any{
+			"DevicePasswordEnabled":                1,
+			easpolicy.FieldApprovedApplicationList: []string{"a94a8fe5ccb19ba61c4c0873d391e987982fbbd3"},
+		},
+	})
 	e.callOK("set_defaults", map[string]any{"settings": map[string]any{"domain": map[string]any{"maxUser": 50}}})
 
 	certPEM, keyPEM := generateTestCertPEM(e.t)

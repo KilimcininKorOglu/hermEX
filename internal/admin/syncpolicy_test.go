@@ -226,3 +226,37 @@ func TestUIUserDetailShowsSyncPolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestSyncPolicyAppListsAPIAndForm(t *testing.T) {
+	store := &fakeStore{}
+	ts := adminServerStore(t, folderUserDir(), store)
+	session, csrf := loginCookies(t, ts)
+
+	okPayload := `{"DevicePasswordEnabled":1,"ApprovedApplicationList":["a94a8fe5ccb19ba61c4c0873d391e987982fbbd3","2jmj7l5rSw0yVb/vlWAYkK/YBwk="],"UnapprovedInROMApplicationList":["calc.exe"]}`
+	wantStatus(t, authedPUT(t, ts, "/admin/users/alice@hermex.test/syncpolicy", session, csrf, okPayload), http.StatusNoContent, "set app lists JSON")
+	if got, ok := store.setSyncPolicy.List(easpolicy.FieldApprovedApplicationList); !ok || len(got) != 2 {
+		t.Fatalf("stored ApprovedApplicationList = %v (%v)", got, ok)
+	}
+	wantStatus(t, authedPUT(t, ts, "/admin/users/alice@hermex.test/syncpolicy", session, csrf, `{"ApprovedApplicationList":["bad-sha1"]}`), http.StatusBadRequest, "bad hash")
+	wantStatus(t, authedPUT(t, ts, "/admin/users/alice@hermex.test/syncpolicy", session, csrf, `{"UnapprovedInROMApplicationList":["../evil.exe"]}`), http.StatusBadRequest, "path traversal")
+
+	uiOK := htmxPUT(t, ts, "/admin/ui/users/alice@hermex.test/syncpolicy", session, csrf, url.Values{
+		easpolicy.FieldApprovedApplicationList + "_mode":        {"set"},
+		easpolicy.FieldApprovedApplicationList:                  {"a94a8fe5ccb19ba61c4c0873d391e987982fbbd3\n"},
+		easpolicy.FieldUnapprovedInROMApplicationList + "_mode": {"set"},
+		easpolicy.FieldUnapprovedInROMApplicationList:           {""},
+	})
+	wantContains(t, wantBody(t, uiOK, http.StatusOK, "ui app lists save"), "Saved", "ui app list save ok")
+	if apps, ok := store.setSyncPolicy.List(easpolicy.FieldApprovedApplicationList); !ok || len(apps) != 1 {
+		t.Fatalf("UI ApprovedApplicationList = %v (%v)", apps, ok)
+	}
+	if rom, ok := store.setSyncPolicy.List(easpolicy.FieldUnapprovedInROMApplicationList); !ok || len(rom) != 0 {
+		t.Fatalf("UI explicit empty UnapprovedInROMApplicationList = %v (%v)", rom, ok)
+	}
+
+	uiBad := htmxPUT(t, ts, "/admin/ui/syncpolicy", session, csrf, url.Values{
+		easpolicy.FieldApprovedApplicationList + "_mode": {"set"},
+		easpolicy.FieldApprovedApplicationList:           {"invalid-hash"},
+	})
+	wantContains(t, wantBody(t, uiBad, http.StatusOK, "ui invalid hash"), easpolicy.FieldApprovedApplicationList, "refused field named")
+}

@@ -98,7 +98,7 @@ type mcpDomainDefaultsIn struct {
 
 type mcpDomainSyncPolicyIn struct {
 	Domain string         `json:"domain" jsonschema:"domain name or numeric ID"`
-	Policy map[string]any `json:"policy" jsonschema:"EAS policy override fields"`
+	Policy map[string]any `json:"policy" jsonschema:"EAS policy override fields (scalars, ApprovedApplicationList, UnapprovedInROMApplicationList)"`
 }
 
 type mcpDomainSpamIn struct {

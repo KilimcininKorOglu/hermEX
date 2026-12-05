@@ -10,12 +10,15 @@ import (
 	"hermex/internal/easpolicy"
 )
 
-// policyFieldView is one policy field rendered for the editor: its name, whether it is
-// a boolean toggle (else a numeric limit), and its current value ("" = inherit).
+// policyFieldView is one policy field rendered for the editor: its name, kind
+// flags (Bool, List), current value, and explicit mode/lines for app lists.
 type policyFieldView struct {
 	Name  string
 	Bool  bool
+	List  bool
 	Value string
+	Mode  string
+	Lines string
 }
 
 // policyView projects a policy onto the canonical ordered field list, marking each
@@ -23,8 +26,17 @@ type policyFieldView struct {
 func policyView(p easpolicy.Policy) []policyFieldView {
 	out := make([]policyFieldView, 0, len(easpolicy.Fields))
 	for _, f := range easpolicy.Fields {
+		if f.Kind == easpolicy.List {
+			mode, lines := "", ""
+			if items, ok := p.List(f.Name); ok {
+				mode = "set"
+				lines = strings.Join(items, "\n")
+			}
+			out = append(out, policyFieldView{Name: f.Name, List: true, Mode: mode, Lines: lines})
+			continue
+		}
 		v := ""
-		if val, ok := p[f.Name]; ok {
+		if val, ok := p.Int(f.Name); ok {
 			v = strconv.Itoa(val)
 		}
 		out = append(out, policyFieldView{Name: f.Name, Bool: f.Kind == easpolicy.Bool, Value: v})
@@ -33,26 +45,56 @@ func policyView(p easpolicy.Policy) []policyFieldView {
 }
 
 // policyFromForm reads a submitted policy editor: a field left blank is omitted (it
-// inherits the layer below), a field with a value is enforced at that integer. An
-// unparseable or out-of-range value is reported rather than silently dropped, so a
-// crafted form post cannot bypass the same range check the JSON API applies.
+// inherits the layer below), a field with a value is enforced. An unparseable, invalid
+// mode, or out-of-range value is reported rather than silently dropped.
 func policyFromForm(r *http.Request) (easpolicy.Policy, error) {
 	p := easpolicy.Policy{}
 	for _, f := range easpolicy.Fields {
-		v := strings.TrimSpace(r.PostFormValue(f.Name))
-		if v == "" {
-			continue
+		if err := readPolicyFormField(p, r, f); err != nil {
+			return nil, err
 		}
-		n, err := strconv.Atoi(v)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %q is not a number", f.Name, v)
-		}
-		p[f.Name] = n
 	}
 	if err := p.Validate(); err != nil {
 		return nil, err
 	}
 	return p, nil
+}
+
+func readPolicyFormField(p easpolicy.Policy, r *http.Request, f easpolicy.Field) error {
+	if f.Kind == easpolicy.List {
+		mode := strings.TrimSpace(r.PostFormValue(f.Name + "_mode"))
+		items := parsePolicyListLines(r.PostFormValue(f.Name))
+		if mode != "" && mode != "set" {
+			return fmt.Errorf("%s: invalid list mode %q", f.Name, mode)
+		}
+		if mode == "set" || len(items) > 0 {
+			p.SetList(f.Name, items)
+		}
+		return nil
+	}
+	v := strings.TrimSpace(r.PostFormValue(f.Name))
+	if v == "" {
+		return nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return fmt.Errorf("%s: %q is not a number", f.Name, v)
+	}
+	p.SetInt(f.Name, n)
+	return nil
+}
+
+func parsePolicyListLines(raw string) []string {
+	var out []string
+	for line := range strings.SplitSeq(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	if out == nil {
+		return []string{}
+	}
+	return out
 }
 
 // invalidPolicy is the message a policy form shows for a value policyFromForm

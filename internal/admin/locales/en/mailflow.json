@@ -245,6 +245,10 @@
     "desc": "The baseline ActiveSync policy every device receives before a domain or per-user override is merged on top.",
     "cardTitle": "ActiveSync device policy (server default)",
     "cardDesc": "Leave a field unset to leave it unenforced. Password rules (length, complex characters, expiration, history, failed-attempt limit) apply only when DevicePasswordEnabled is Yes.",
+    "appListSet": "Enforce list",
+    "appListPlaceholder": "One entry per line",
+    "approvedHint": "Approved in-memory app SHA-1 hashes (40-char hex or 20-byte Base64, one per line).",
+    "unapprovedHint": "Blocked preinstalled ROM application names (e.g. calc.exe, one per line).",
     "save": "Save default policy"
   },
   "createDefaults": {

@@ -100,3 +100,25 @@ func TestUIDomainSyncPolicySave(t *testing.T) {
 		}
 	}
 }
+
+func TestUIDomainSyncPolicyAppListsSave(t *testing.T) {
+	d := &fakeDir{
+		authOK: true, uid: 7, roles: []directory.AdminRole{{Role: directory.AdminSystem}},
+		domainDetail: directory.DomainDetail{ID: 1, Name: "acme.test"},
+	}
+	ts := adminServer(t, d)
+	session, csrf := loginCookies(t, ts)
+	appResp := wantBody(t, htmxPUT(t, ts, "/admin/ui/domains/1/syncpolicy", session, csrf, url.Values{
+		"MinDevicePasswordLength":                               {"8"},
+		easpolicy.FieldApprovedApplicationList + "_mode":        {"set"},
+		easpolicy.FieldApprovedApplicationList:                  {"2jmj7l5rSw0yVb/vlWAYkK/YBwk="},
+		easpolicy.FieldUnapprovedInROMApplicationList + "_mode": {"set"},
+		easpolicy.FieldUnapprovedInROMApplicationList:           {"games.exe"},
+	}), http.StatusOK, "ui domain app lists save")
+	if !strings.Contains(appResp, `class="ok"`) {
+		t.Errorf("domain app list save = %s, want ok", appResp)
+	}
+	if rom, ok := d.domainSyncPolicy.List(easpolicy.FieldUnapprovedInROMApplicationList); !ok || len(rom) != 1 || rom[0] != "games.exe" {
+		t.Errorf("stored domain ROM app list = %v (%v)", rom, ok)
+	}
+}

@@ -132,6 +132,32 @@ func TestStalePolicyKeyForcesReprovision(t *testing.T) {
 	}
 }
 
+// TestStaleAppListKeyForcesReprovision proves updating application lists rotates the
+// policy key and forces an enrolled device to re-provision.
+func TestStaleAppListKeyForcesReprovision(t *testing.T) {
+	ts, dir := seededServer(t)
+	p1 := easpolicy.Policy{"DevicePasswordEnabled": 1, "MinDevicePasswordLength": 8}
+	setOverride(t, dir, p1)
+	k1 := provisionDevice(t, ts)
+
+	p2 := easpolicy.Policy{
+		"DevicePasswordEnabled":                       1,
+		"MinDevicePasswordLength":                     8,
+		easpolicy.FieldApprovedApplicationList:        []string{"2jmj7l5rSw0yVb/vlWAYkK/YBwk="},
+		easpolicy.FieldUnapprovedInROMApplicationList: []string{"calc.exe"},
+	}
+	setOverride(t, dir, p2)
+	if code := commandStatusWithKey(t, ts, "FolderSync", folderSync(), k1); code != 449 {
+		t.Errorf("stale-key after app-list update status %d, want 449", code)
+	}
+	if got := provisionDevice(t, ts); got != easpolicy.Key(p2) {
+		t.Fatalf("reprovision after app-list change got key %q, want %q", got, easpolicy.Key(p2))
+	}
+	if code := commandStatusWithKey(t, ts, "FolderSync", folderSync(), easpolicy.Key(p2)); code != http.StatusOK {
+		t.Errorf("FolderSync with new app-list policy key status %d, want 200", code)
+	}
+}
+
 // TestAPhaseOneKeyIsNotAcknowledgement proves a device cannot skip acknowledging
 // the policy. [MS-ASPROV] ("Acknowledging Security Policy Settings", "Responding
 // to a Security Policy Settings Acknowledgment"): phase one hands out a temporary

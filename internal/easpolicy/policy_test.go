@@ -1,8 +1,11 @@
 package easpolicy
 
 import (
+	"encoding/json"
 	"hash/fnv"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -14,8 +17,8 @@ func TestKeyIsStandardFNV1a(t *testing.T) {
 	p := Policy{"DevicePasswordEnabled": 1, "MinDevicePasswordLength": 6}
 	text := ""
 	for _, f := range Fields {
-		if v, ok := p[f.Name]; ok {
-			text += f.Name + "=" + strconv.Itoa(int(v)) + ";"
+		if v, ok := p.Int(f.Name); ok {
+			text += f.Name + "=" + strconv.Itoa(v) + ";"
 		}
 	}
 	h := fnv.New32a()
@@ -178,10 +181,99 @@ func TestCloneIsIndependentAndDropsEmpty(t *testing.T) {
 // TestFieldsCoverTokens is a guard that the canonical field set stays the expected
 // size, so a field dropped in a refactor is caught rather than silently un-enforced.
 func TestFieldsCoverTokens(t *testing.T) {
-	if len(Fields) != 40 {
-		t.Errorf("Fields has %d entries, want 40 (the modeled EASProvisionDoc scalar set)", len(Fields))
+	if len(Fields) != 42 {
+		t.Errorf("Fields has %d entries, want 42 (the full modeled EASProvisionDoc set)", len(Fields))
 	}
 	if len(known) != len(Fields) {
 		t.Errorf("a duplicate field name collapsed the index: %d indexed, %d listed", len(known), len(Fields))
+	}
+}
+
+func TestAppListsJSONUnmarshalAndValidate(t *testing.T) {
+	raw := `{"DevicePasswordEnabled":1,"ApprovedApplicationList":["a94a8fe5ccb19ba61c4c0873d391e987982fbbd3","2jmj7l5rSw0yVb/vlWAYkK/YBwk="],"UnapprovedInROMApplicationList":["calc.exe","notes"]}`
+	var p Policy
+	if err := json.Unmarshal([]byte(raw), &p); err != nil {
+		t.Fatalf("json.Unmarshal app lists: %v", err)
+	}
+	if err := p.Validate(); err != nil {
+		t.Fatalf("Validate app lists: %v", err)
+	}
+	hashes, ok := p.List(FieldApprovedApplicationList)
+	if !ok || len(hashes) != 2 {
+		t.Fatalf("ApprovedApplicationList = %v, ok=%v", hashes, ok)
+	}
+	if v, ok := p.Int("DevicePasswordEnabled"); !ok || v != 1 {
+		t.Fatalf("DevicePasswordEnabled = %d, ok=%v", v, ok)
+	}
+}
+
+func TestAppListsRejectInvalidInputs(t *testing.T) {
+	badApproved := []string{
+		"", "not-sha1", "a94a8fe5ccb19ba61c4c0873d391e987982fbbd", // 39 hex
+		"a94a8fe5ccb19ba61c4c0873d391e987982fbbd33", // 41 hex
+		"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",  // non-hex
+		"2jmj7l5rSw0yVb/vlWAYkK/YBwk=",              // valid 20 bytes tested below, mutate:
+	}
+	badHashes := append(badApproved[:5], "AAECAwQ=", " a94a8fe5ccb19ba61c4c0873d391e987982fbbd3")
+	for _, h := range badHashes {
+		if err := (Policy{FieldApprovedApplicationList: []string{h}}).Validate(); err == nil {
+			t.Errorf("ApprovedApplicationList accepted invalid hash %q", h)
+		}
+	}
+	badROM := []string{"", " ", ".", "..", "dir/app.exe", `dir\app.exe`, "calc.exe\n", " app.exe", strings.Repeat("a", MaxAppNameBytes+1)}
+	for _, app := range badROM {
+		if err := (Policy{FieldUnapprovedInROMApplicationList: []string{app}}).Validate(); err == nil {
+			t.Errorf("UnapprovedInROMApplicationList accepted invalid app name %q", app)
+		}
+	}
+	overCap := make([]string, MaxAppListEntries+1)
+	for i := range overCap {
+		overCap[i] = "app.exe"
+	}
+	if err := (Policy{FieldUnapprovedInROMApplicationList: overCap}).Validate(); err == nil {
+		t.Error("Validate accepted over-cap app list")
+	}
+}
+
+func TestAppListsJSONNullStrictTypesAndMergeCloneKey(t *testing.T) {
+	for _, bad := range []string{`{"DevicePasswordEnabled":"1"}`, `{"ApprovedApplicationList":[123]}`} {
+		var p Policy
+		if err := json.Unmarshal([]byte(bad), &p); err == nil {
+			t.Errorf("Unmarshal accepted hostile JSON %s", bad)
+		}
+	}
+	var nullList Policy
+	if err := json.Unmarshal([]byte(`{"ApprovedApplicationList":null,"UnapprovedInROMApplicationList":[]}`), &nullList); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := nullList.List(FieldApprovedApplicationList); ok {
+		t.Error("null list should deserialize as unset (inherit)")
+	}
+	if rom, ok := nullList.List(FieldUnapprovedInROMApplicationList); !ok || len(rom) != 0 {
+		t.Fatalf("empty [] list should remain explicit override, got ok=%v len=%d", ok, len(rom))
+	}
+	assertAppListMergeAndKeyRotation(t)
+}
+
+func assertAppListMergeAndKeyRotation(t *testing.T) {
+	t.Helper()
+	base := Policy{FieldApprovedApplicationList: []string{"2jmj7l5rSw0yVb/vlWAYkK/YBwk="}}
+	overrideClear := Policy{FieldApprovedApplicationList: []string{}}
+	merged := Merge(base, overrideClear)
+	if got, ok := merged.List(FieldApprovedApplicationList); !ok || len(got) != 0 {
+		t.Fatalf("explicit empty override did not clear inherited list: got=%v ok=%v", got, ok)
+	}
+	if orig, ok := base.List(FieldApprovedApplicationList); !ok || len(orig) != 1 {
+		t.Fatalf("Merge mutated base list: %v", orig)
+	}
+	cloned := base.Clone()
+	if slice, ok := cloned[FieldApprovedApplicationList].([]string); ok {
+		slice[0] = "mutated"
+	}
+	if orig, ok := base.List(FieldApprovedApplicationList); ok && slices.Contains(orig, "mutated") {
+		t.Fatal("Clone shared backing slice with source")
+	}
+	if Key(base) == Key(overrideClear) || Key(overrideClear) == "1" {
+		t.Fatalf("Key did not distinguish base/clear/empty: base=%s clear=%s", Key(base), Key(overrideClear))
 	}
 }

@@ -198,6 +198,36 @@ func TestProvisionPolicyDocVector(t *testing.T) {
 	}
 }
 
+func TestProvisionAppListVector(t *testing.T) {
+	want := append(append([]byte{}, header...),
+		0x00, 0x0E, // SWITCH_PAGE 14 (Provision)
+		0x4D,                                                           // EASProvisionDoc | content
+		0x77,                                                           // UnapprovedInROMApplicationList (0x37 | 0x40)
+		0x78, 0x03, 'c', 'a', 'l', 'c', '.', 'e', 'x', 'e', 0x00, 0x01, // ApplicationName
+		0x01,                                  // END UnapprovedInROMApplicationList
+		0x79,                                  // ApprovedApplicationList (0x39 | 0x40)
+		0x7A, 0x03, 'a', 'b', 'c', 0x00, 0x01, // Hash
+		0x01, // END ApprovedApplicationList
+		0x39, // empty self-closing ApprovedApplicationList (0x39)
+		0x01, // END EASProvisionDoc
+	)
+	tree := Elem(PVEASProvisionDoc,
+		Elem(PVUnapprovedInROMApplicationList, Str(PVApplicationName, "calc.exe")),
+		Elem(PVApprovedApplicationList, Str(PVHash, "abc")),
+		Empty(PVApprovedApplicationList),
+	)
+	if got := Marshal(tree); !bytes.Equal(got, want) {
+		t.Fatalf("Marshal = % x\nwant      % x", got, want)
+	}
+	got, err := Unmarshal(want)
+	if err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if !reflect.DeepEqual(got, tree) {
+		t.Fatalf("Unmarshal = %#v\nwant      %#v", got, tree)
+	}
+}
+
 // TestRoundTripMultiPage exercises SWITCH_PAGE in both directions (AirSync →
 // Email → AirSyncBase → back) plus opaque content, then checks the tree
 // survives encode+decode unchanged.

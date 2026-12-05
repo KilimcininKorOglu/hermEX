@@ -21,18 +21,31 @@ func TestDefaultSyncPolicy(t *testing.T) {
 	wantEq(t, "policy fields before any is set", len(readPolicy()), 0)
 
 	mustNoErr(t, "set the default policy", d.SetDefaultSyncPolicy(easpolicy.Policy{
-		"DevicePasswordEnabled": 1, "MaxInactivityTimeDeviceLock": 900,
+		"DevicePasswordEnabled":                       1,
+		"MaxInactivityTimeDeviceLock":                 900,
+		easpolicy.FieldApprovedApplicationList:        []string{"a94a8fe5ccb19ba61c4c0873d391e987982fbbd3"},
+		easpolicy.FieldUnapprovedInROMApplicationList: []string{"calc.exe"},
 	}))
 	got := readPolicy()
-	wantEq(t, "stored policy fields", len(got), 2)
-	wantEq(t, "DevicePasswordEnabled", got["DevicePasswordEnabled"], 1)
-	wantEq(t, "MaxInactivityTimeDeviceLock", got["MaxInactivityTimeDeviceLock"], 900)
+	wantEq(t, "stored policy fields", len(got), 4)
+	v1, ok1 := got.Int("DevicePasswordEnabled")
+	wantEq(t, "DevicePasswordEnabled ok", ok1, true)
+	wantEq(t, "DevicePasswordEnabled", v1, 1)
+	v2, ok2 := got.Int("MaxInactivityTimeDeviceLock")
+	wantEq(t, "MaxInactivityTimeDeviceLock ok", ok2, true)
+	wantEq(t, "MaxInactivityTimeDeviceLock", v2, 900)
+	apps, okApps := got.List(easpolicy.FieldApprovedApplicationList)
+	wantEq(t, "ApprovedApplicationList ok", okApps && len(apps) == 1 && apps[0] == "a94a8fe5ccb19ba61c4c0873d391e987982fbbd3", true)
+	rom, okRom := got.List(easpolicy.FieldUnapprovedInROMApplicationList)
+	wantEq(t, "UnapprovedInROMApplicationList ok", okRom && len(rom) == 1 && rom[0] == "calc.exe", true)
 
 	// A second set replaces the single global row rather than appending.
 	mustNoErr(t, "replace the default policy", d.SetDefaultSyncPolicy(easpolicy.Policy{"AllowCamera": 0}))
 	got = readPolicy()
 	wantEq(t, "policy fields after the replace", len(got), 1)
-	wantEq(t, "AllowCamera", got["AllowCamera"], 0)
+	cam, okCam := got.Int("AllowCamera")
+	wantEq(t, "AllowCamera ok", okCam, true)
+	wantEq(t, "AllowCamera", cam, 0)
 
 	mustNoErr(t, "clear the default policy", d.SetDefaultSyncPolicy(nil))
 	wantEq(t, "policy fields after clearing", len(readPolicy()), 0)

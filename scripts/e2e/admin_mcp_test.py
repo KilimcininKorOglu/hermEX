@@ -4,12 +4,14 @@
 from __future__ import annotations
 
 import argparse
+import base64
 from dataclasses import dataclass
 import http.cookiejar
 import json
 import ssl
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
@@ -398,6 +400,89 @@ def verify_mcp_openpgp_and_wkd(cfg: AdminMCPConfig, hdrs: dict[str, str], token:
         mcp_tool_json(cfg, token, sid, 41, "update_domain", {"domain": dom_name, "wkd_enabled": orig_wkd})
 
 
+def _live_eas_provision_bytes(cfg: AdminMCPConfig, mail_base: str) -> bytes:
+    # Minimal WBXML Provision phase-1 request: Provision(0x45) > Policies(0x46) >
+    # Policy(0x47) > PolicyType(0x48)="MS-EAS-Provisioning-WBXML" > END*3 (page 14)
+    wbxml_req = (
+        b"\x03\x01\x6a\x00\x00\x0e\x45\x46\x47\x48\x03"
+        b"MS-EAS-Provisioning-WBXML\x00\x01\x01\x01\x01"
+    )
+    creds = base64.b64encode(f"{cfg.admin_user}:{cfg.admin_password}".encode()).decode()
+    url = (
+        f"{mail_base}/Microsoft-Server-ActiveSync"
+        f"?Cmd=Provision&User={urllib.parse.quote(cfg.admin_user)}"
+        "&DeviceId=e2eapplist1&DeviceType=iPhone"
+    )
+    req = urllib.request.Request(url, data=wbxml_req, method="POST")
+    req.add_header("Authorization", f"Basic {creds}")
+    req.add_header("Content-Type", "application/vnd.ms-sync.wbxml")
+    req.add_header("MS-ASProtocolVersion", "14.1")
+    req.add_header("X-MS-PolicyKey", "0")
+    try:
+        with cfg.opener.open(req, timeout=20) as resp:
+            return resp.read()
+    except urllib.error.HTTPError:
+        return b""
+
+
+def verify_mcp_syncpolicy_app_lists(cfg: AdminMCPConfig, hdrs: dict[str, str], token: str, sid: str, dom_name: str) -> None:
+    target_user = cfg.admin_user
+    orig_st, _, orig_user_bytes = http_json(cfg.opener, cfg.admin_url, f"/admin/users/{urllib.parse.quote(target_user)}/syncpolicy", headers=hdrs)
+    orig_user_pol = json.loads(orig_user_bytes) if orig_st == 200 else {}
+    if not isinstance(orig_user_pol, dict):
+        orig_user_pol = {}
+
+    _, sd = mcp_tool_json(cfg, token, sid, 42, "show_domain", {"domain": dom_name})
+    orig_dom_pol = sd.get("sync_policy", {}) if isinstance(sd, dict) and isinstance(sd.get("sync_policy"), dict) else {}
+
+    bad_hash_st, _, _ = http_json(
+        cfg.opener, cfg.admin_url, f"/admin/users/{urllib.parse.quote(target_user)}/syncpolicy",
+        "PUT", payload={"ApprovedApplicationList": ["not-a-sha1"]}, headers=hdrs,
+    )
+    bad_rom_st, _, _ = http_json(
+        cfg.opener, cfg.admin_url, f"/admin/users/{urllib.parse.quote(target_user)}/syncpolicy",
+        "PUT", payload={"UnapprovedInROMApplicationList": ["../evil.exe"]}, headers=hdrs,
+    )
+    record("SyncPolicy_app_lists_reject_400", bad_hash_st == 400 and bad_rom_st == 400, f"hash={bad_hash_st} rom={bad_rom_st}")
+
+    hex_hash = "a94a8fe5ccb19ba61c4c0873d391e987982fbbd3"
+    b64_hash = "2jmj7l5rSw0yVb/vlWAYkK/YBwk="
+    try:
+        ok_dom, _ = mcp_tool_json(
+            cfg, token, sid, 43, "set_domain_syncpolicy",
+            {"domain": dom_name, "policy": {"ApprovedApplicationList": [hex_hash], "UnapprovedInROMApplicationList": ["games.exe"]}},
+        )
+        ok_sd, sd2 = mcp_tool_json(cfg, token, sid, 44, "show_domain", {"domain": dom_name})
+        dom_sp = sd2.get("sync_policy", {}) if isinstance(sd2, dict) else {}
+        record(
+            "MCP_domain_syncpolicy_app_lists",
+            bool(ok_dom and ok_sd and dom_sp.get("ApprovedApplicationList") == [hex_hash] and dom_sp.get("UnapprovedInROMApplicationList") == ["games.exe"]),
+            f"sp={dom_sp}",
+        )
+
+        user_pol = {
+            **orig_user_pol,
+            "ApprovedApplicationList": [hex_hash, b64_hash],
+            "UnapprovedInROMApplicationList": ["calc.exe"],
+        }
+        ok_usr, _ = mcp_tool_json(cfg, token, sid, 45, "set_user_syncpolicy", {"email": target_user, "policy": user_pol})
+        ok_su, su = mcp_tool_json(cfg, token, sid, 46, "show_user", {"email": target_user})
+        usr_sp = su.get("sync_policy", {}) if isinstance(su, dict) else {}
+        wbxml = _live_eas_provision_bytes(cfg, f"https://mail.{dom_name}")
+        has_wire = (
+            b"\x77" in wbxml and b"calc.exe" in wbxml
+            and b"\x79" in wbxml and hex_hash.encode() in wbxml and b64_hash.encode() in wbxml
+        )
+        record(
+            "MCP_user_syncpolicy_app_lists_and_EAS_wire",
+            bool(ok_usr and ok_su and usr_sp.get("ApprovedApplicationList") == [hex_hash, b64_hash] and has_wire),
+            f"wire_bytes={len(wbxml)} has_wire={has_wire}",
+        )
+    finally:
+        mcp_tool_json(cfg, token, sid, 47, "set_domain_syncpolicy", {"domain": dom_name, "policy": orig_dom_pol})
+        mcp_tool_json(cfg, token, sid, 48, "set_user_syncpolicy", {"email": target_user, "policy": orig_user_pol})
+
+
 def exercise_sieve_jmap_mcp(cfg: AdminMCPConfig, hdrs: dict[str, str], token: str, sid: str) -> None:
     verify_mcp_system_sieve_jmap(cfg, token, sid)
     verify_mcp_domain_and_dns(cfg, token, sid)
@@ -406,6 +491,7 @@ def exercise_sieve_jmap_mcp(cfg: AdminMCPConfig, hdrs: dict[str, str], token: st
         verify_mcp_canned_responses(cfg, token, sid, dom_name)
         verify_mcp_user_contact_office(cfg, token, sid, dom_name)
         verify_mcp_openpgp_and_wkd(cfg, hdrs, token, sid, dom_name)
+        verify_mcp_syncpolicy_app_lists(cfg, hdrs, token, sid, dom_name)
     ok_sys, sys_obj = mcp_tool_json(cfg, token, sid, 25, "show_system_settings")
     has_mig = isinstance(sys_obj, dict) and "migration_settings" in sys_obj
     record("MCP_migration_settings_present", bool(ok_sys and has_mig), f"ok={ok_sys}")

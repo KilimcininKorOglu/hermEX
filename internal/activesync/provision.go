@@ -14,46 +14,48 @@ import (
 // provisionToken maps each EASProvisionDoc policy field to its WBXML token. Every
 // easpolicy.Field name must appear here; TestProvisionTokenCoverage guards that.
 var provisionToken = map[string]wbxml.Tag{
-	"DevicePasswordEnabled":                    wbxml.PVDevicePasswordEnabled,
-	"AlphanumericDevicePasswordRequired":       wbxml.PVAlphanumericDevicePasswordRequired,
-	"RequireStorageCardEncryption":             wbxml.PVRequireStorageCardEncryption,
-	"PasswordRecoveryEnabled":                  wbxml.PVPasswordRecoveryEnabled,
-	"AttachmentsEnabled":                       wbxml.PVAttachmentsEnabled,
-	"MinDevicePasswordLength":                  wbxml.PVMinDevicePasswordLength,
-	"MaxInactivityTimeDeviceLock":              wbxml.PVMaxInactivityTimeDeviceLock,
-	"MaxDevicePasswordFailedAttempts":          wbxml.PVMaxDevicePasswordFailedAttempts,
-	"MaxAttachmentSize":                        wbxml.PVMaxAttachmentSize,
-	"AllowSimpleDevicePassword":                wbxml.PVAllowSimpleDevicePassword,
-	"DevicePasswordExpiration":                 wbxml.PVDevicePasswordExpiration,
-	"DevicePasswordHistory":                    wbxml.PVDevicePasswordHistory,
-	"AllowStorageCard":                         wbxml.PVAllowStorageCard,
-	"AllowCamera":                              wbxml.PVAllowCamera,
-	"RequireDeviceEncryption":                  wbxml.PVRequireDeviceEncryption,
-	"AllowUnsignedApplications":                wbxml.PVAllowUnsignedApplications,
-	"AllowUnsignedInstallationPackages":        wbxml.PVAllowUnsignedInstallationPackages,
-	"MinDevicePasswordComplexCharacters":       wbxml.PVMinDevicePasswordComplexCharacters,
-	"AllowWiFi":                                wbxml.PVAllowWiFi,
-	"AllowTextMessaging":                       wbxml.PVAllowTextMessaging,
-	"AllowPOPIMAPEmail":                        wbxml.PVAllowPOPIMAPEmail,
-	"AllowBluetooth":                           wbxml.PVAllowBluetooth,
-	"AllowIrDA":                                wbxml.PVAllowIrDA,
-	"RequireManualSyncWhenRoaming":             wbxml.PVRequireManualSyncWhenRoaming,
-	"AllowDesktopSync":                         wbxml.PVAllowDesktopSync,
-	"MaxCalendarAgeFilter":                     wbxml.PVMaxCalendarAgeFilter,
-	"AllowHTMLEmail":                           wbxml.PVAllowHTMLEmail,
-	"MaxEmailAgeFilter":                        wbxml.PVMaxEmailAgeFilter,
-	"MaxEmailBodyTruncationSize":               wbxml.PVMaxEmailBodyTruncationSize,
-	"MaxEmailHTMLBodyTruncationSize":           wbxml.PVMaxEmailHTMLBodyTruncationSize,
-	"RequireSignedSMIMEMessages":               wbxml.PVRequireSignedSMIMEMessages,
-	"RequireEncryptedSMIMEMessages":            wbxml.PVRequireEncryptedSMIMEMessages,
-	"RequireSignedSMIMEAlgorithm":              wbxml.PVRequireSignedSMIMEAlgorithm,
-	"RequireEncryptionSMIMEAlgorithm":          wbxml.PVRequireEncryptionSMIMEAlgorithm,
-	"AllowSMIMEEncryptionAlgorithmNegotiation": wbxml.PVAllowSMIMEEncryptionAlgorithmNegotiation,
-	"AllowSMIMESoftCerts":                      wbxml.PVAllowSMIMESoftCerts,
-	"AllowBrowser":                             wbxml.PVAllowBrowser,
-	"AllowConsumerEmail":                       wbxml.PVAllowConsumerEmail,
-	"AllowRemoteDesktop":                       wbxml.PVAllowRemoteDesktop,
-	"AllowInternetSharing":                     wbxml.PVAllowInternetSharing,
+	"DevicePasswordEnabled":                       wbxml.PVDevicePasswordEnabled,
+	"AlphanumericDevicePasswordRequired":          wbxml.PVAlphanumericDevicePasswordRequired,
+	"RequireStorageCardEncryption":                wbxml.PVRequireStorageCardEncryption,
+	"PasswordRecoveryEnabled":                     wbxml.PVPasswordRecoveryEnabled,
+	"AttachmentsEnabled":                          wbxml.PVAttachmentsEnabled,
+	"MinDevicePasswordLength":                     wbxml.PVMinDevicePasswordLength,
+	"MaxInactivityTimeDeviceLock":                 wbxml.PVMaxInactivityTimeDeviceLock,
+	"MaxDevicePasswordFailedAttempts":             wbxml.PVMaxDevicePasswordFailedAttempts,
+	"MaxAttachmentSize":                           wbxml.PVMaxAttachmentSize,
+	"AllowSimpleDevicePassword":                   wbxml.PVAllowSimpleDevicePassword,
+	"DevicePasswordExpiration":                    wbxml.PVDevicePasswordExpiration,
+	"DevicePasswordHistory":                       wbxml.PVDevicePasswordHistory,
+	"AllowStorageCard":                            wbxml.PVAllowStorageCard,
+	"AllowCamera":                                 wbxml.PVAllowCamera,
+	"RequireDeviceEncryption":                     wbxml.PVRequireDeviceEncryption,
+	"AllowUnsignedApplications":                   wbxml.PVAllowUnsignedApplications,
+	"AllowUnsignedInstallationPackages":           wbxml.PVAllowUnsignedInstallationPackages,
+	"MinDevicePasswordComplexCharacters":          wbxml.PVMinDevicePasswordComplexCharacters,
+	"AllowWiFi":                                   wbxml.PVAllowWiFi,
+	"AllowTextMessaging":                          wbxml.PVAllowTextMessaging,
+	"AllowPOPIMAPEmail":                           wbxml.PVAllowPOPIMAPEmail,
+	"AllowBluetooth":                              wbxml.PVAllowBluetooth,
+	"AllowIrDA":                                   wbxml.PVAllowIrDA,
+	"RequireManualSyncWhenRoaming":                wbxml.PVRequireManualSyncWhenRoaming,
+	"AllowDesktopSync":                            wbxml.PVAllowDesktopSync,
+	"MaxCalendarAgeFilter":                        wbxml.PVMaxCalendarAgeFilter,
+	"AllowHTMLEmail":                              wbxml.PVAllowHTMLEmail,
+	"MaxEmailAgeFilter":                           wbxml.PVMaxEmailAgeFilter,
+	"MaxEmailBodyTruncationSize":                  wbxml.PVMaxEmailBodyTruncationSize,
+	"MaxEmailHTMLBodyTruncationSize":              wbxml.PVMaxEmailHTMLBodyTruncationSize,
+	"RequireSignedSMIMEMessages":                  wbxml.PVRequireSignedSMIMEMessages,
+	"RequireEncryptedSMIMEMessages":               wbxml.PVRequireEncryptedSMIMEMessages,
+	"RequireSignedSMIMEAlgorithm":                 wbxml.PVRequireSignedSMIMEAlgorithm,
+	"RequireEncryptionSMIMEAlgorithm":             wbxml.PVRequireEncryptionSMIMEAlgorithm,
+	"AllowSMIMEEncryptionAlgorithmNegotiation":    wbxml.PVAllowSMIMEEncryptionAlgorithmNegotiation,
+	"AllowSMIMESoftCerts":                         wbxml.PVAllowSMIMESoftCerts,
+	"AllowBrowser":                                wbxml.PVAllowBrowser,
+	"AllowConsumerEmail":                          wbxml.PVAllowConsumerEmail,
+	"AllowRemoteDesktop":                          wbxml.PVAllowRemoteDesktop,
+	"AllowInternetSharing":                        wbxml.PVAllowInternetSharing,
+	easpolicy.FieldUnapprovedInROMApplicationList: wbxml.PVUnapprovedInROMApplicationList,
+	easpolicy.FieldApprovedApplicationList:        wbxml.PVApprovedApplicationList,
 }
 
 // defaultSyncPolicyProvider is the optional directory capability the Provision handler
@@ -347,9 +349,7 @@ func provisionResponse(key string, withDoc bool, wipe int, pol easpolicy.Policy)
 	if withDoc {
 		var doc []*wbxml.Node
 		for _, f := range easpolicy.Fields { // canonical wire order
-			if v, ok := pol[f.Name]; ok {
-				doc = append(doc, wbxml.Str(provisionToken[f.Name], strconv.Itoa(v)))
-			}
+			doc = appendPolicyDocNode(doc, f, pol)
 		}
 		if len(doc) == 0 {
 			doc = append(doc, wbxml.Str(wbxml.PVDevicePasswordEnabled, "0"))
@@ -360,6 +360,29 @@ func provisionResponse(key string, withDoc bool, wipe int, pol easpolicy.Policy)
 	return appendWipe(wbxml.Elem(wbxml.PVProvision,
 		wbxml.Str(wbxml.PVStatus, "1"),
 		wbxml.Elem(wbxml.PVPolicies, wbxml.Elem(wbxml.PVPolicy, policy...))), wipe)
+}
+
+func appendPolicyDocNode(doc []*wbxml.Node, f easpolicy.Field, pol easpolicy.Policy) []*wbxml.Node {
+	if f.Kind == easpolicy.List {
+		items, ok := pol.List(f.Name)
+		if !ok {
+			return doc
+		}
+		childTag := wbxml.PVHash
+		if f.Name == easpolicy.FieldUnapprovedInROMApplicationList {
+			childTag = wbxml.PVApplicationName
+		}
+		children := make([]*wbxml.Node, 0, len(items))
+		for _, item := range items {
+			children = append(children, wbxml.Str(childTag, item))
+		}
+		return append(doc, wbxml.Elem(provisionToken[f.Name], children...))
+	}
+	v, ok := pol.Int(f.Name)
+	if !ok {
+		return doc
+	}
+	return append(doc, wbxml.Str(provisionToken[f.Name], strconv.Itoa(v)))
 }
 
 // appendWipe adds the empty remote-wipe element wipe names after the policies, or

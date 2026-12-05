@@ -205,3 +205,47 @@ func TestProvisionServesDomainLayer(t *testing.T) {
 		t.Errorf("AllowHTMLEmail = %q, want 1 (added by the per-user layer)", got)
 	}
 }
+
+func TestProvisionServesAndMergesAppLists(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "mbox")
+	st, err := objectstore.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Explicit empty list on user overrides domain's UnapprovedInROMApplicationList;
+	// ApprovedApplicationList is unset on user and inherits from domain.
+	if err := st.SetSyncPolicy(easpolicy.Policy{
+		easpolicy.FieldUnapprovedInROMApplicationList: []string{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mustNoErr(t, "close the store", st.Close())
+
+	accs := policyAccounts{
+		StaticAccounts: directory.StaticAccounts{testUser: {Password: testPass, MailboxPath: dir}},
+		def:            easpolicy.Policy{easpolicy.FieldApprovedApplicationList: []string{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+		dom: easpolicy.Policy{
+			easpolicy.FieldApprovedApplicationList:        []string{"2jmj7l5rSw0yVb/vlWAYkK/YBwk=", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+			easpolicy.FieldUnapprovedInROMApplicationList: []string{"games.exe"},
+		},
+	}
+	ts := httptest.NewServer(NewServer(accs, accs, "mail.hermex.test").Handler())
+	defer ts.Close()
+
+	phase1 := wbxml.Elem(wbxml.PVProvision,
+		wbxml.Elem(wbxml.PVPolicies, wbxml.Elem(wbxml.PVPolicy,
+			wbxml.Str(wbxml.PVPolicyType, "MS-EAS-Provisioning-WBXML"))))
+	_, root := postCommand(t, ts, "Provision", phase1)
+	doc := root.Child(wbxml.PVPolicies).Child(wbxml.PVPolicy).Child(wbxml.PVData).Child(wbxml.PVEASProvisionDoc)
+	if doc == nil {
+		t.Fatal("phase 1 carried no EASProvisionDoc")
+	}
+	romNode := doc.Child(wbxml.PVUnapprovedInROMApplicationList)
+	if romNode == nil || len(romNode.Children) != 0 {
+		t.Fatalf("UnapprovedInROMApplicationList = %#v, want explicit empty override", romNode)
+	}
+	appNode := doc.Child(wbxml.PVApprovedApplicationList)
+	if appNode == nil || len(appNode.Children) != 2 || appNode.Children[0].Tag != wbxml.PVHash || appNode.Children[0].Text != "2jmj7l5rSw0yVb/vlWAYkK/YBwk=" {
+		t.Fatalf("ApprovedApplicationList = %#v, want 2 inherited domain hashes", appNode)
+	}
+}

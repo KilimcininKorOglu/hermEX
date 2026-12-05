@@ -210,11 +210,15 @@ func verifyDomainDefaultsMerge(t *testing.T, env *cliTestEnv, domID int64) {
 }
 
 func verifyDomainSyncPolicyClear(t *testing.T, env *cliTestEnv) {
-	env.capture(runSetDomainSyncPolicy, "set-domain-syncpolicy", "clitest.test", `{"MinDevicePasswordLength":8}`)
+	env.capture(runSetDomainSyncPolicy, "set-domain-syncpolicy", "clitest.test",
+		`{"MinDevicePasswordLength":8,"ApprovedApplicationList":["a94a8fe5ccb19ba61c4c0873d391e987982fbbd3"],"UnapprovedInROMApplicationList":["calc.exe"]}`)
 	polSet, pSetErr := env.dir.GetDomainSyncPolicy("clitest.test")
-	if pSetErr != nil || polSet["MinDevicePasswordLength"] != 8 {
+	apps, appsOK := polSet.List("ApprovedApplicationList")
+	if pSetErr != nil || polSet["MinDevicePasswordLength"] != 8 || !appsOK || len(apps) != 1 {
 		t.Fatalf("sync policy after set = (%+v, %v)", polSet, pSetErr)
 	}
+	readOut := env.capture(runSetDomainSyncPolicy, "set-domain-syncpolicy", "clitest.test")
+	assertContainsAll(t, "domain syncpolicy read", readOut, "ApprovedApplicationList", "UnapprovedInROMApplicationList", "calc.exe")
 	env.capture(runSetDomainSyncPolicy, "set-domain-syncpolicy", "clitest.test", "none")
 	pol, pErr := env.dir.GetDomainSyncPolicy("clitest.test")
 	if pErr != nil || len(pol) != 0 {

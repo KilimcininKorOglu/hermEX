@@ -245,6 +245,10 @@
     "desc": "Bir alan adı veya kullanıcıya özel geçersiz kılma üstüne eklenmeden önce her cihazın aldığı temel ActiveSync ilkesi.",
     "cardTitle": "ActiveSync cihaz ilkesi (sunucu varsayılanı)",
     "cardDesc": "Bir alanı zorlamamak için ayarsız bırakın. Parola kuralları (uzunluk, karmaşık karakterler, süre sonu, geçmiş, başarısız deneme sınırı) yalnızca DevicePasswordEnabled Evet olduğunda uygulanır.",
+    "appListSet": "Listeyi uygula",
+    "appListPlaceholder": "Her satıra bir değer",
+    "approvedHint": "İzin verilen bellek içi uygulamaların SHA-1 hash listesi (40 karakter hex veya 20 byte Base64, satır başına bir kayıt).",
+    "unapprovedHint": "Engellenen ROM içi uygulama adları (ör. calc.exe, satır başına bir kayıt).",
     "save": "Varsayılan ilkeyi kaydet"
   },
   "createDefaults": {
