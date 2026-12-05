@@ -7,8 +7,8 @@ const config: Config = {
   tagline: 'Modular, native Microsoft Exchange Server replacement in Go',
   favicon: 'img/favicon.svg',
 
-  url: 'https://kilimcininkoroglu.github.io',
-  baseUrl: '/hermEX/',
+  url: 'https://docs.hermexmail.com',
+  baseUrl: '/',
   organizationName: 'KilimcininKorOglu',
   projectName: 'hermEX',
   trailingSlash: false,

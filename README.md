@@ -1,5 +1,7 @@
 # hermEX Mail Server
 
+Documentation: https://docs.hermexmail.com
+
 hermEX is a modular, native Microsoft Exchange Server replacement written
 entirely in Go. It speaks the Exchange client protocols on the wire (IMAP, POP3,
 SMTP, CalDAV, CardDAV, ActiveSync, EWS, MAPI/HTTP with RPC/HTTP and ROP, and
