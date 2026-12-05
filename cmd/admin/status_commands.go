@@ -6,10 +6,13 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"hermex/internal/config"
 	"hermex/internal/directory"
 	"hermex/internal/logging"
 )
@@ -78,8 +81,50 @@ func probeTarget(client *http.Client, target directory.HealthTarget) (status, la
 	return st, latency, hs.Version, formatUptime(hs.Uptime), ""
 }
 
+func healthURLFromAddr(addr string) string {
+	trimmed := strings.TrimSpace(addr)
+	if trimmed == "" {
+		return ""
+	}
+	if strings.HasPrefix(trimmed, "http://") || strings.HasPrefix(trimmed, "https://") {
+		if strings.HasSuffix(trimmed, "/healthz") {
+			return trimmed
+		}
+		return strings.TrimRight(trimmed, "/") + "/healthz"
+	}
+	if strings.HasPrefix(trimmed, ":") {
+		trimmed = "127.0.0.1" + trimmed
+	}
+	return "http://" + trimmed + "/healthz"
+}
+
+func targetsFromHealthAddrs(addrs map[string]string) []directory.HealthTarget {
+	names := make([]string, 0, len(addrs))
+	for name := range addrs {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	targets := make([]directory.HealthTarget, 0, len(names))
+	for idx := range names {
+		name := names[idx]
+		u := healthURLFromAddr(addrs[name])
+		if u != "" {
+			targets = append(targets, directory.HealthTarget{Name: name, URL: u})
+		}
+	}
+	return targets
+}
+
+func resolveStatusTargets(dir *directory.SQLDirectory, cfg *config.Config) ([]directory.HealthTarget, error) {
+	targets, err := dir.ListHealthTargets()
+	if err != nil || len(targets) > 0 || cfg == nil || len(cfg.HealthAddrs) == 0 {
+		return targets, err
+	}
+	return targetsFromHealthAddrs(cfg.HealthAddrs), nil
+}
+
 func runStatus(c *cmdContext) {
-	targets, err := c.dir.ListHealthTargets()
+	targets, err := resolveStatusTargets(c.dir, c.cfg)
 	if err != nil {
 		log.Fatalf("hermex-admin: status: %v", err)
 	}
@@ -88,16 +133,31 @@ func runStatus(c *cmdContext) {
 		return
 	}
 	client := &http.Client{Timeout: 3 * time.Second}
+	failed := reportStatusTable(client, targets)
+	if failed > 0 {
+		if err := outputErr(); err != nil {
+			log.Printf("hermex-admin: status output: %v", err)
+		}
+		os.Exit(1)
+	}
+}
+
+func reportStatusTable(client *http.Client, targets []directory.HealthTarget) int {
 	outf("%-15s %-10s %-10s %-15s %-12s %s\n", "TARGET", "STATUS", "LATENCY", "VERSION", "UPTIME", "URL")
+	failed := 0
 	for idx := range targets {
 		t := targets[idx]
 		st, lat, ver, upt, reason := probeTarget(client, t)
+		if st != "Up" {
+			failed++
+		}
 		if reason != "" {
 			outf("%-15s %-10s %-10s %-15s %-12s %s (%s)\n", t.Name, st, lat, ver, upt, t.URL, reason)
 		} else {
 			outf("%-15s %-10s %-10s %-15s %-12s %s\n", t.Name, st, lat, ver, upt, t.URL)
 		}
 	}
+	return failed
 }
 
 func parseTailLogsFlags(args []string, sub, event *string, limit *int64) error {

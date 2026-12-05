@@ -28,6 +28,7 @@ type OperatorHooks struct {
 	BackfillPreviews   func(target string) (string, error)
 	MoveMail           func(email, srcFolder, dstFolder string, uids []uint32, copyOnly bool) (string, error)
 	BackupMail         func(target, destDir string) (string, error)
+	BackupDB           func(includeLogs bool, output string) (string, error)
 }
 
 type mcpInternalKey struct{}

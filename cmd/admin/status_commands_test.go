@@ -1,7 +1,11 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
+
+	"hermex/internal/directory"
 )
 
 func TestStatusCommandsRegistered(t *testing.T) {
@@ -68,5 +72,49 @@ func TestParseMailReportsFlags(t *testing.T) {
 		if err := parseMailReportsFlags([]string{bad}, &kind, &domain, &limit, &summary); err == nil {
 			t.Errorf("parseMailReportsFlags(%q) should fail", bad)
 		}
+	}
+}
+
+func TestTargetsFromHealthAddrs(t *testing.T) {
+	got := targetsFromHealthAddrs(map[string]string{
+		"mta":     ":8701",
+		"gateway": "127.0.0.1:8710",
+		"empty":   "",
+	})
+	if len(got) != 2 {
+		t.Fatalf("expected 2 sorted targets, got %+v", got)
+	}
+	if got[0].Name != "gateway" || got[0].URL != "http://127.0.0.1:8710/healthz" {
+		t.Fatalf("unexpected first target: %+v", got[0])
+	}
+	if got[1].Name != "mta" || got[1].URL != "http://127.0.0.1:8701/healthz" {
+		t.Fatalf("unexpected second target: %+v", got[1])
+	}
+}
+
+func TestReportStatusTableCountsFailures(t *testing.T) {
+	upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n, err := w.Write([]byte(`{"version":"0.4.5","uptime_seconds":90,"ok":true,"checks":{"db":"ok"}}`))
+		if err != nil || n == 0 {
+			t.Errorf("write response n=%d: %v", n, err)
+		}
+	}))
+	defer upSrv.Close()
+
+	badSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		n, err := w.Write([]byte(`{"version":"0.4.5","uptime_seconds":10,"ok":false,"checks":{"db":"down"}}`))
+		if err != nil || n == 0 {
+			t.Errorf("write response n=%d: %v", n, err)
+		}
+	}))
+	defer badSrv.Close()
+
+	failed := reportStatusTable(upSrv.Client(), []directory.HealthTarget{
+		{Name: "up", URL: upSrv.URL},
+		{Name: "degraded", URL: badSrv.URL},
+	})
+	if failed != 1 {
+		t.Fatalf("reportStatusTable failed count = %d, want 1", failed)
 	}
 }

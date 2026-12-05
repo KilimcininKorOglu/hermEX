@@ -35,6 +35,11 @@ type mcpBackupMailIn struct {
 	DestDir string `json:"dest_dir" jsonschema:"destination directory path on server"`
 }
 
+type mcpBackupDBIn struct {
+	IncludeLogs bool   `json:"include_logs,omitempty" jsonschema:"include system_logs table rows in the SQL dump"`
+	Output      string `json:"output,omitempty" jsonschema:"optional absolute destination path on server (.sql.gz)"`
+}
+
 func (s *Server) registerOperatorMCPTools(srv *mcp.Server, sess mcpSession) {
 	addMCPTool(srv, sess, tierSystemWrite, true, "ensure_schema", "Apply pending directory database migrations",
 		func(_ context.Context, _ mcpEmptyIn) (*mcp.CallToolResult, error) {
@@ -141,6 +146,17 @@ func (s *Server) registerMailboxDataTools(srv *mcp.Server, sess mcpSession) {
 				return errResult("backup_mail hook unavailable"), nil
 			}
 			out, err := s.ops.BackupMail(in.Target, in.DestDir)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			return textResult(out), nil
+		})
+	addMCPTool(srv, sess, tierSystemWrite, true, "backup_db", "Create a compressed MariaDB directory database backup",
+		func(_ context.Context, in mcpBackupDBIn) (*mcp.CallToolResult, error) {
+			if s.ops.BackupDB == nil {
+				return errResult("backup_db hook unavailable"), nil
+			}
+			out, err := s.ops.BackupDB(in.IncludeLogs, in.Output)
 			if err != nil {
 				return errResult(err.Error()), nil
 			}

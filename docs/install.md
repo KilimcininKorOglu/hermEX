@@ -199,24 +199,24 @@ Once your DKIM TXT record resolves in public DNS (usually within 1 to 2 minutes 
 
 ```bash
 # Enable DKIM outbound signing once hermex._domainkey resolves
-sudo /root/install.sh admin enable-dkim example.com
+sudo hermex-admin enable-dkim example.com
 
 # Run live DNS diagnostics (MX, SPF, DKIM, DMARC, SRV, MTA-STS)
-sudo /root/install.sh admin check-dns example.com
+sudo hermex-admin check-dns example.com
 
 # Verify all 14 daemons are active and healthy
-sudo /root/install.sh status
+sudo hermex-admin status
 
 # Check issued ACME TLS certificates
-sudo /root/install.sh admin list-tls-certs
+sudo hermex-admin list-tls-certs
 ```
 
 If you did not enable MTA-STS during installation because `mta-sts.example.com` did not yet resolve, enable it now after publishing `mta-sts.example.com CNAME mail.example.com`:
 
 ```bash
-sudo /root/install.sh admin set-mtasts testing
+sudo hermex-admin set-mtasts testing
 sudo systemctl restart hermex-gateway.service
-sudo /root/install.sh admin dns-records example.com
+sudo hermex-admin dns-records example.com
 ```
 
 Publish the `_mta-sts` and `_smtp._tls` TXT records printed by the final command in your DNS panel.

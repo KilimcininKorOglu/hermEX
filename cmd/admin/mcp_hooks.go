@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,7 +14,7 @@ import (
 	"hermex/internal/objectstore"
 )
 
-func newOperatorHooks(dir *directory.SQLDirectory, cfg *config.Config) admin.OperatorHooks {
+func newOperatorHooks(dir *directory.SQLDirectory, db *sql.DB, cfg *config.Config) admin.OperatorHooks {
 	return admin.OperatorHooks{
 		EnsureSchema:       dir.EnsureSchema,
 		ExportDKIM:         func(domain string) (string, error) { return exportDKIMHook(dir, domain) },
@@ -28,6 +29,9 @@ func newOperatorHooks(dir *directory.SQLDirectory, cfg *config.Config) admin.Ope
 			return runMoveMailHook(dir, email, srcFolder, dstFolder, uids, copyOnly)
 		},
 		BackupMail: func(target, destDir string) (string, error) { return runBackupMailHook(dir, cfg, target, destDir) },
+		BackupDB: func(includeLogs bool, output string) (string, error) {
+			return runBackupDBHook(db, cfg, includeLogs, output)
+		},
 	}
 }
 
@@ -246,4 +250,19 @@ func runBackupMailHook(dir *directory.SQLDirectory, cfg *config.Config, target, 
 	}
 	done, opened := copyStores(sources, destDir)
 	return fmt.Sprintf("backed up %d/%d stores into %s", done, opened, destDir), nil
+}
+
+func runBackupDBHook(db *sql.DB, cfg *config.Config, includeLogs bool, output string) (string, error) {
+	trimmed := strings.TrimSpace(output)
+	if trimmed != "" {
+		if strings.ContainsRune(trimmed, '\x00') || !filepath.IsAbs(trimmed) {
+			return "", fmt.Errorf("output path must be an absolute path")
+		}
+		trimmed = filepath.Clean(trimmed)
+	}
+	res, err := runBackupDBOp(db, cfg, backupDBOpts{IncludeLogs: includeLogs, Output: trimmed})
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("database backed up to %s (%d bytes, include_logs=%t)", res.Path, res.Size, res.IncludeLogs), nil
 }

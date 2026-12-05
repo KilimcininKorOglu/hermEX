@@ -301,6 +301,9 @@ func cliActorName() string {
 			return val
 		}
 	}
+	if wasInvokedAsRoot() {
+		return "root"
+	}
 	if u, err := user.Current(); err == nil && strings.TrimSpace(u.Username) != "" {
 		return u.Username
 	}

@@ -7,7 +7,7 @@ sidebar_position: 3
 
 # Hızlı Exchange Kurulumu (Admin Panel Adımları)
 
-Bu tek sayfalık rehber, **hermEX Yönetim Paneli (Admin Panel)** üzerinden bir alan adı için eksiksiz, çoklu-tenant bir Microsoft Exchange yapısını baştan sona nasıl kuracağınızı adım adım anlatır. Her adımın altında otomasyon tercih edenler için `install.sh admin` CLI karşılığı da yer alır.
+Bu tek sayfalık rehber, **hermEX Yönetim Paneli (Admin Panel)** üzerinden bir alan adı için eksiksiz, çoklu-tenant bir Microsoft Exchange yapısını baştan sona nasıl kuracağınızı adım adım anlatır. Her adımın altında otomasyon tercih edenler için `hermex-admin` CLI karşılığı da yer alır.
 
 ## Admin Panel'e Giriş Yapın
 
@@ -38,8 +38,8 @@ Kuruluşlar, Global Address List (GAL), toplantı odası listeleri ve alan adı 
 
 İsteğe bağlı CLI karşılığı:
 ```bash
-/root/install.sh admin create-org "Acme Corp" "Acme Enterprise Exchange Organization"
-/root/install.sh admin attach-org-domain <ORG_ID> example.com
+hermex-admin create-org "Acme Corp" "Acme Enterprise Exchange Organization"
+hermex-admin attach-org-domain <ORG_ID> example.com
 ```
 
 ---
@@ -97,7 +97,7 @@ Kurulumda oluşturulan ilk alan adını kullanıyorsanız yeni oluşturma adım�
    - **Depo sahipleri** (`Store owners`) bölümüne bu posta kutusunu Webmail, Outlook veya IMAP üzerinden açabilecek kullanıcıları (örneğin `alice@example.com` ve `bob@example.com`) ekleyin.
 
 :::info Posta kutularının diskte oluşturulması
-Admin Panel'den açılan hesapların posta kutusu dizini otomatik veya ilk teslimatta hazırlanır. CLI ile hesap açtıysanız delegate veya sent-copy ayarından önce `/root/install.sh admin provision-mailboxes` çalıştırın.
+Admin Panel'den açılan hesapların posta kutusu dizini otomatik veya ilk teslimatta hazırlanır. CLI ile hesap açtıysanız delegate veya sent-copy ayarından önce `hermex-admin provision-mailboxes` çalıştırın.
 :::
 
 ---
@@ -153,7 +153,7 @@ Takma adlar ayrı bir hesap gerektirmeden servis adreslerini mevcut bir posta ku
    - **Yanıt sonrası isteği gelen kutusundan kaldır** (`Remove request`)
 
 ```bash
-/root/install.sh admin set-meeting-config boardroom@example.com --auto-accept=on --decline-conflict=on --remove-request=on
+hermex-admin set-meeting-config boardroom@example.com --auto-accept=on --decline-conflict=on --remove-request=on
 ```
 
 ---

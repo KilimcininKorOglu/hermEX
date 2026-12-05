@@ -584,6 +584,32 @@ def verify_mcp_central_logs(cfg: AdminMCPConfig, hdrs: dict[str, str], token: st
     )
 
 
+def verify_mcp_ops_and_status(cfg: AdminMCPConfig, token: str, sid: str) -> None:
+    st_tools, _, d_tools = mcp_call(cfg.opener, cfg.admin_url, token, {"jsonrpc": "2.0", "id": 61, "method": "tools/list"}, sid)
+    tools = ((d_tools or {}).get("result") or {}).get("tools", []) if st_tools == 200 else []
+    backup_tool = next((t for t in tools if isinstance(t, dict) and t.get("name") == "backup_db"), None)
+    props = ((backup_tool or {}).get("inputSchema") or {}).get("properties") or {}
+    has_backup_schema = isinstance(backup_tool, dict) and "include_logs" in props and "output" in props
+    record("MCP_backup_db_tool_registered", has_backup_schema, f"found={backup_tool is not None}")
+
+    ok_stat, stat_obj = mcp_tool_json(cfg, token, sid, 62, "status")
+    stat_ok = ok_stat and isinstance(stat_obj, list) and len(stat_obj) >= 12 and all(
+        isinstance(item, dict) and item.get("Status") == "Up" for item in stat_obj
+    )
+    record("MCP_status_all_daemons_up", bool(stat_ok), f"ok={ok_stat} count={len(stat_obj) if isinstance(stat_obj, list) else 0}")
+
+    st_rel, _, d_rel = mcp_call(
+        cfg.opener,
+        cfg.admin_url,
+        token,
+        {"jsonrpc": "2.0", "id": 63, "method": "tools/call", "params": {"name": "backup_db", "arguments": {"output": "relative/bad.sql.gz"}}},
+        sid,
+    )
+    res_rel = (d_rel or {}).get("result") or {}
+    rel_rejected = st_rel == 200 and (bool(res_rel.get("isError")) or bool((d_rel or {}).get("error")))
+    record("MCP_backup_db_rejects_relative_output", rel_rejected, f"status={st_rel} isError={res_rel.get('isError')}")
+
+
 def exercise_sieve_jmap_mcp(cfg: AdminMCPConfig, hdrs: dict[str, str], token: str, sid: str) -> None:
     verify_mcp_system_sieve_jmap(cfg, token, sid)
     verify_mcp_domain_and_dns(cfg, token, sid)
@@ -596,6 +622,7 @@ def exercise_sieve_jmap_mcp(cfg: AdminMCPConfig, hdrs: dict[str, str], token: st
         verify_mcp_webauthn(cfg, hdrs, token, sid, dom_name)
     verify_mcp_audit_trail(cfg, hdrs, token, sid)
     verify_mcp_central_logs(cfg, hdrs, token, sid)
+    verify_mcp_ops_and_status(cfg, token, sid)
     ok_sys, sys_obj = mcp_tool_json(cfg, token, sid, 25, "show_system_settings")
     has_mig = isinstance(sys_obj, dict) and "migration_settings" in sys_obj and "audit_settings" in sys_obj
     record("MCP_migration_and_audit_settings_present", bool(ok_sys and has_mig), f"ok={ok_sys}")

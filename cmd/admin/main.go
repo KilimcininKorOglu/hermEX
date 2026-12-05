@@ -206,6 +206,9 @@ func main() {
 	if len(args) < 1 {
 		usage()
 	}
+	if err := dropPrivilegesIfRoot(); err != nil {
+		log.Fatalf("hermex-admin: %v", err)
+	}
 
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
@@ -534,7 +537,7 @@ func runServe(c *cmdContext) {
 	go authlimit.RunMaintenance("hermex-admin", logger, srv.Limiter(), dir.GetLoginLockoutSettings)
 	srv.SetLogger(logger)           // a failing request records its real error here, not in the response
 	srv.SetLDAPSyncer(ldapVerifier) // enables the Directory Sync trigger
-	srv.SetOperatorHooks(newOperatorHooks(dir, cfg))
+	srv.SetOperatorHooks(newOperatorHooks(dir, db, cfg))
 	mta.EnableTransportRules(dir, cfg.ModerationPath, cfg.Hostname, logger)
 	mta.EnableJournaling(dir, cfg.Hostname, logger)
 	mta.EnableDLP(dir, cfg.ModerationPath, cfg.Hostname, logger)

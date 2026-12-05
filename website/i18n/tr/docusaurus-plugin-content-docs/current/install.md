@@ -199,24 +199,24 @@ DKIM TXT kaydı DNS'te çözülmeye başladığında (Cloudflare'de genellikle 1
 
 ```bash
 # hermex._domainkey çözüldükten sonra giden DKIM imzasını aç
-sudo /root/install.sh admin enable-dkim example.com
+sudo hermex-admin enable-dkim example.com
 
 # Canlı DNS doğrulamasını çalıştır (MX, SPF, DKIM, DMARC, SRV, MTA-STS)
-sudo /root/install.sh admin check-dns example.com
+sudo hermex-admin check-dns example.com
 
 # 14 daemon'ın tamamının active ve healthy olduğunu gör
-sudo /root/install.sh status
+sudo hermex-admin status
 
 # Alınan ACME TLS sertifikalarını kontrol et
-sudo /root/install.sh admin list-tls-certs
+sudo hermex-admin list-tls-certs
 ```
 
 Kurulum sırasında `mta-sts.example.com` henüz çözülmediği için MTA-STS'yi atladıysanız, `mta-sts.example.com CNAME mail.example.com` kaydını ekledikten sonra şimdi açabilirsiniz:
 
 ```bash
-sudo /root/install.sh admin set-mtasts testing
+sudo hermex-admin set-mtasts testing
 sudo systemctl restart hermex-gateway.service
-sudo /root/install.sh admin dns-records example.com
+sudo hermex-admin dns-records example.com
 ```
 
 Son komutun bastığı `_mta-sts` ve `_smtp._tls` TXT kayıtlarını DNS panelinize ekleyin.

@@ -4,10 +4,11 @@
 #   install.sh install --hostname mail.example.com [--version X.Y.Z | --from FILE]
 #              [--domain example.com] [--acme-email you@example.com --agree-tos [--mtasts]]
 #              [--admin-hostname admin.example.com]
-#   install.sh update  [--version X.Y.Z | --from FILE]
+#   install.sh update  [--version X.Y.Z | --from FILE] [--include-logs]
 #   install.sh rollback
-#   install.sh backup-db [--include-logs]
-#   install.sh status
+#
+# Use hermex-admin directly for day-to-day CLI operations (status, backup-db,
+# directory, DNS, DKIM, logs, audit, queue).
 #
 # install  sets up MariaDB and ClamAV from their packages, creates the
 #          hermex system user, the directory database, /etc/hermex/config.json
@@ -21,7 +22,6 @@
 # rollback switches back to the release before the last update and restores the
 #          database backup that update took, since the newer release may have
 #          migrated the schema past what the older one accepts.
-# status   prints the installed release and each daemon's health.
 #
 # Releases come from GitHub (linux/amd64 and linux/arm64), verified against the
 # release's SHA256SUMS. --from installs a local archive instead; the SHA256SUMS
@@ -230,8 +230,7 @@ create_user() {
 create_dirs() {
 	install -d -m 0755 -o root -g root "$PREFIX" "$PREFIX/releases"
 	install -d -m 0750 -o root -g "$SVC_USER" "$ETC" "$ETC/tls"
-	install -d -m 0750 -o "$SVC_USER" -g "$SVC_USER" "$STATE" "$STATE/mail" "$STATE/acme" "$STATE/spill"
-	install -d -m 0700 -o root -g root "$STATE/backup"
+	install -d -m 0750 -o "$SVC_USER" -g "$SVC_USER" "$STATE" "$STATE/mail" "$STATE/acme" "$STATE/spill" "$STATE/backup"
 }
 
 random_secret() { openssl rand -hex 32; }
@@ -398,6 +397,7 @@ activate() {
 	local version="$1"
 	ln -sfn "$PREFIX/releases/$version" "$PREFIX/.current.new"
 	mv -Tf "$PREFIX/.current.new" "$PREFIX/current"
+	ln -sfn "$PREFIX/current/bin/hermex-admin" /usr/local/bin/hermex-admin
 }
 
 # prune_releases keeps the newest KEEP_RELEASES releases by install time (a
@@ -491,7 +491,7 @@ wait_healthy() {
 	done
 }
 
-admin_cli() { runuser -u "$SVC_USER" -- "$PREFIX/current/bin/hermex-admin" -config "$CONFIG" "$@"; }
+admin_cli() { "$PREFIX/current/bin/hermex-admin" -config "$CONFIG" "$@"; }
 
 register_health_targets() {
 	local entry name port
@@ -564,12 +564,6 @@ backup_database() {
 	echo "$dest"
 }
 
-cmd_backup_db() {
-	local dump
-	dump="$(backup_database)"
-	log "database backed up to $dump (include_logs=${ARG_INCLUDE_LOGS:-no})"
-}
-
 cmd_install() {
 	local host version
 	host="${ARG_HOSTNAME:-$(hostname -f)}"
@@ -589,6 +583,9 @@ cmd_install() {
 	version="$(unpack_release)"
 	place_release "$version"
 	activate "$version"
+	install -d -m 0750 -o "$SVC_USER" -g "$SVC_USER" "$STATE/backup"
+	chown "$SVC_USER:$SVC_USER" "$STATE/backup"
+	chmod 0750 "$STATE/backup"
 	write_units
 	admin_cli ensure-schema >/dev/null
 	start_all
@@ -665,7 +662,7 @@ write_records() {
 	{
 		echo "# DNS records for ${domain}: type, name, value (tab separated)."
 		echo "# After the DKIM record is published, start signing with:"
-		echo "#   $0 admin enable-dkim ${domain}"
+		echo "#   hermex-admin enable-dkim ${domain}"
 		admin_cli dns-records "$domain"
 		# The gateway serves the admin panel under this name and gets its certificate.
 		if [[ -n "$ADMIN_HOST" ]]; then printf 'CNAME\t%s\t%s\n' "$ADMIN_HOST" "$host"; fi
@@ -695,7 +692,7 @@ setup_acme() {
 		return 1
 	fi
 	if ! resolves_here "$host"; then
-		log "ACME not enabled: ${host} does not resolve to this server; publish its A record, then run: $0 admin set-tls-acme ${email} --agree-tos && systemctl restart hermex-gateway"
+		log "ACME not enabled: ${host} does not resolve to this server; publish its A record, then run: hermex-admin set-tls-acme ${email} --agree-tos && systemctl restart hermex-gateway"
 		return 1
 	fi
 	admin_cli set-tls-acme "$email" --agree-tos >/dev/null
@@ -711,7 +708,7 @@ setup_mtasts() {
 	answer="${ARG_MTASTS:-$(ask "Publish MTA-STS in testing mode for ${domain}? yes/no" "no")}"
 	[[ "$answer" == "yes" ]] || return 0
 	if ! resolves_here "mta-sts.${domain}"; then
-		log "MTA-STS not enabled: publish mta-sts.${domain} CNAME ${host}, then run: $0 admin set-mtasts testing && systemctl restart hermex-gateway && $0 admin dns-records ${domain}"
+		log "MTA-STS not enabled: publish mta-sts.${domain} CNAME ${host}, then run: hermex-admin set-mtasts testing && systemctl restart hermex-gateway && hermex-admin dns-records ${domain}"
 		return 0
 	fi
 	admin_cli set-mtasts testing >/dev/null
@@ -723,12 +720,13 @@ print_next_steps() {
 
 Next steps:
   1. Publish the DNS records listed above (saved under /root/hermex-dns-*.txt),
-     then enable DKIM signing: $0 admin enable-dkim <domain>
+     then enable DKIM signing: hermex-admin enable-dkim <domain>
   2. Unless it was published under its own host name (admin_hostname in
      $CONFIG), the admin panel is reached through an SSH tunnel (ssh -L 8608:127.0.0.1:8608
      root@<server>, then https://127.0.0.1:8608/admin/ui/ in a browser; the
      certificate is the self-signed internal one).
-  3. Back up $CONFIG off this server: without it the stored keys are lost.
+  3. Check live daemon health at any time with: hermex-admin status
+  4. Back up $CONFIG off this server: without it the stored keys are lost.
 EOF
 }
 
@@ -803,6 +801,9 @@ if changed:
         json.dump(cfg, f, indent=2)
 '
 	fi
+	install -d -m 0750 -o "$SVC_USER" -g "$SVC_USER" "$STATE/backup"
+	chown "$SVC_USER:$SVC_USER" "$STATE/backup"
+	chmod 0750 "$STATE/backup"
 	write_units
 	ensure_sieve_firewall_port
 	# An install made before the journal was kept on disk gets it on its next update.
@@ -864,34 +865,12 @@ cmd_rollback() {
 	log "rolled back to $previous; mail received since the update is still in the mailboxes"
 }
 
-cmd_status() {
-	local entry name port state
-	echo "release: $(current_version)"
-	for entry in "${DAEMONS[@]}"; do
-		IFS='|' read -r name _ _ _ port <<<"$entry"
-		state="$(systemctl is-active "hermex-${name}.service" || true)"
-		if curl -fsS --max-time 3 "http://127.0.0.1:${port}/healthz" >/dev/null 2>&1; then
-			printf '  %-11s %-8s healthy\n' "$name" "$state"
-		else
-			printf '  %-11s %-8s NOT HEALTHY\n' "$name" "$state"
-		fi
-	done
-}
-
 main() {
 	local command="${1:-}"
 	[[ $# -gt 0 ]] && shift
 	case "$command" in
-	install | update | rollback | status | backup-db) ;;
-	admin)
-		require_root
-		# exec hands the exit status and output to hermex-admin itself; a usage
-		# error there is not a failure of this script and must not be reported
-		# as one by the ERR trap.
-		trap - ERR EXIT
-		exec runuser -u "$SVC_USER" -- "$PREFIX/current/bin/hermex-admin" -config "$CONFIG" "$@"
-		;;
-	*) die "usage: $0 install|update|rollback|status|backup-db|admin [options]" ;;
+	install | update | rollback) ;;
+	*) die "usage: $0 install|update|rollback [options]" ;;
 	esac
 	require_root
 	parse_args "$@"

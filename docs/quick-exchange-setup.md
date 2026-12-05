@@ -7,7 +7,7 @@ sidebar_position: 3
 
 # Quick Exchange Setup (Admin Panel Walkthrough)
 
-This single-page walkthrough shows you how to set up a complete, multi-tenant Microsoft Exchange environment for a domain using the **hermEX Admin Panel**. Every step also notes the matching `install.sh admin` CLI command if you prefer automation.
+This single-page walkthrough shows you how to set up a complete, multi-tenant Microsoft Exchange environment for a domain using the **hermEX Admin Panel**. Every step also notes the matching `hermex-admin` CLI command if you prefer automation.
 
 ## Sign In to the Admin Panel
 
@@ -38,8 +38,8 @@ Organizations isolate tenants across the Global Address List (GAL), room lists, 
 
 Optional CLI equivalent:
 ```bash
-/root/install.sh admin create-org "Acme Corp" "Acme Enterprise Exchange Organization"
-/root/install.sh admin attach-org-domain <ORG_ID> example.com
+hermex-admin create-org "Acme Corp" "Acme Enterprise Exchange Organization"
+hermex-admin attach-org-domain <ORG_ID> example.com
 ```
 
 ---
@@ -97,7 +97,7 @@ If you are setting up the primary domain created by `install.sh`, skip creating 
    - Scroll to **Store owners** and add the users who should open this shared mailbox in Webmail, Outlook, or IMAP (for example `alice@example.com` and `bob@example.com`).
 
 :::info Automatic mailbox provisioning
-Accounts created via the Admin Panel have their mailboxes initialized automatically on disk when provisioned or upon first delivery. When creating accounts via CLI, run `/root/install.sh admin provision-mailboxes` before configuring delegates or sent-copy settings.
+Accounts created via the Admin Panel have their mailboxes initialized automatically on disk when provisioned or upon first delivery. When creating accounts via CLI, run `hermex-admin provision-mailboxes` before configuring delegates or sent-copy settings.
 :::
 
 ---
@@ -153,7 +153,7 @@ Aliases route service or role addresses into an existing mailbox without requiri
    - Enable **Remove request after responding**
 
 ```bash
-/root/install.sh admin set-meeting-config boardroom@example.com --auto-accept=on --decline-conflict=on --remove-request=on
+hermex-admin set-meeting-config boardroom@example.com --auto-accept=on --decline-conflict=on --remove-request=on
 ```
 
 ---
