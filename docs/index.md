@@ -15,6 +15,8 @@ hermEX is a modular, native Microsoft Exchange Server replacement written in Go.
 - **[Single-Node Installation](./install.md)**: Prepare a standalone Linux server, run `install.sh`, publish DNS records (Cloudflare or any DNS provider), enable DKIM signing, and verify all 14 daemons.
 - **[Multi-Node Installation](./multi-node-install.md)**: Deploy a multi-pod cluster sharing MariaDB, configure `node_id` and all six shared secrets, register pods in `servers`, assign `homeserver` routing, and verify cross-pod delivery.
 - **[Single-to-Multi Migration](./single-to-multi-node-migration.md)**: Convert an existing single-node server into `Pod 0`, share or migrate MariaDB, join new backend pods, monitor multi-pod health in Live status, and move populated mailboxes live between pods.
+- **[Shared MariaDB 11.8 Cluster](./cluster/shared-mariadb-cluster.md)**: Build a 3-node MariaDB 11.8 Galera cluster behind a Keepalived VIP (`10.0.0.5:3306`) using HAProxy or MaxScale.
+- **Ingress Topologies**: Choose **[DNS Round-Robin](./cluster/ingress-dns-round-robin.md)** (no extra proxy), **[Stateless Edge Proxy Node](./cluster/ingress-edge-proxy.md)** (`cluster_edge_only: true`), or **[L4 TCP Load Balancer](./cluster/ingress-l4-load-balancer.md)** (HAProxy, Envoy, Keepalived VIP, or Cloud NLB).
 - **[Quick Exchange Setup](./quick-exchange-setup.md)**: Configure a complete multi-tenant organization and domain in the Admin Panel, including users, domain administrators, shared mailboxes, delegates, aliases, mailing lists, rooms, external contacts, and public folders.
 - **[HA & Rolling Updates](./high-availability-and-rolling-updates.md)**: Architecture and operations guide for multi-pod horizontal scaling, signed inter-pod HTTP routing, Active-Passive failover pods, shared MariaDB outbound relay spool (`relay_database_dsn`), and Expand-and-Contract rolling updates.
 
@@ -28,9 +30,3 @@ hermEX is a modular, native Microsoft Exchange Server replacement written in Go.
 | Unified HTTPS door     | Gateway HTTPS `443`, HTTP `80` (ACME / redirect)        | Webmail SPA, Admin Panel, Autodiscover, Autoconfig, MTA-STS |
 | Exchange protocols     | EWS, ActiveSync, MAPI/HTTP, RPC/HTTP, NSPI, OAB (`443`) | Native Outlook desktop and mobile Exchange clients          |
 | Open PIM & modern mail | CalDAV, CardDAV, JMAP (`443`)                           | Calendar, contacts, and JMAP clients                        |
-
-## Adding More Documentation Pages
-
-Place any Markdown file (`.md` or `.mdx`) inside the `docs/` directory at the root of the repository. Docusaurus generates the sidebar automatically from directory structure and front matter (`sidebar_position`), and GitHub Actions rebuilds and publishes the site on every push to `main`.
-
-To maintain bilingual parity, add the matching Turkish translation under `website/i18n/tr/docusaurus-plugin-content-docs/current/`.

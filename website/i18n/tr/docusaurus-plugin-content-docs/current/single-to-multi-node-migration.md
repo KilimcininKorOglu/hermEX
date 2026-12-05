@@ -57,7 +57,7 @@ Veritabanını geçici olarak `Pod 0` üzerinde tutmak ya da doğrudan harici bi
 
 ### Seçenek A: Veritabanını Harici HA MariaDB Kümesine Taşımak (Üretim İçin Önerilen)
 
-1. Özel bir VIP arkasında (örneğin `10.0.0.5:3306`) 3 düğümlü bir MariaDB 11.8 Galera kümesi veya yönetilen HA MariaDB kurun.
+1. **[Paylaşımlı MariaDB 11.8 Kümesi](./cluster/shared-mariadb-cluster.md)** rehberindeki adımları izleyerek özel bir VIP arkasında (örneğin `10.0.0.5:3306`) 3 düğümlü bir MariaDB 11.8 Galera kümesi veya yönetilen HA MariaDB kurun.
 2. `email` veritabanını oluşturun ve küme veritabanı kullanıcısına yalnızca özel alt ağdan (`10.0.0.0/24`) erişim yetkisi verin.
 3. Tüm değişimleri eksiksiz aktarmak için `Pod 0` üzerindeki `hermex-*` servislerini kısa süre durdurun, son dump dosyasını alın ve yeni kümeye aktarın:
    ```bash
@@ -120,30 +120,28 @@ Mevcut sunucudaki `/etc/hermex/config.json` dosyasını düzenleyerek açıkça 
 2. İkinci sunucuya (`10.0.0.11`) **[Çoklu Sunucu Kurulumu](./multi-node-install.md)** adımlarını izleyerek aynı hermEX sürümünü kurun.
 3. `Pod 0` `/etc/hermex/config.json` dosyasındaki altı ortak secret değerini (`webmail_secret`, `admin_secret`, `key_secret`, `digest_secret`, `notify_secret` ve `internal_pod_secret`) birebir `Pod 1` yapılandırmasına kopyalayın, `"node_id": 1` yazın, `database_dsn` değerini ortak MariaDB kümesine yönlendirin, `ensure-schema` çalıştırın ve servisleri başlatın.
 4. Özel ağ güvenlik duvarında `Pod 0` ile `Pod 1` arasında `3306`, `443` (veya `internal_pod_addr`), `143`, `110`, `4190` ve `25` TCP portlarının açık olduğunu kontrol edin.
-5. Her iki pod'u `servers` tablosuna kaydedin (CLI, Admin Panel **Küme -> Sunucular** veya MCP `create_server` üzerinden):
+5. Her iki pod'u `servers` tablosuna kaydedin (CLI, Admin Panel **Sistem -> Sunucular** veya MCP `create_server` üzerinden):
    ```bash
-   sudo hermex-admin create-server \
-     --id=0 \
+   sudo hermex-admin update-server 0 \
      --name=pod-0 \
      --hostname=pod0.internal \
-     --http-url=https://10.0.0.10 \
+     --http-url=https://10.0.0.10:443 \
      --imap=10.0.0.10:143 \
      --pop3=10.0.0.10:110 \
      --sieve=10.0.0.10:4190 \
      --smtp=10.0.0.10:25 \
-     --default \
-     --enabled=true
+     --default=on \
+     --enabled=on
 
-   sudo hermex-admin create-server \
-     --id=1 \
-     --name=pod-1 \
+   sudo hermex-admin create-server 1 pod-1 \
      --hostname=pod1.internal \
-     --http-url=https://10.0.0.11 \
+     --http-url=https://10.0.0.11:443 \
      --imap=10.0.0.11:143 \
      --pop3=10.0.0.11:110 \
      --sieve=10.0.0.11:4190 \
      --smtp=10.0.0.11:25 \
-     --enabled=true
+     --default=off \
+     --enabled=on
    ```
    Tüm daemon'lardaki router döngüsünün sunucu tablosunu yenilemesi için 15 saniye bekleyin veya `sudo hermex-admin list-servers` ile kayıtları doğrulayın.
 
@@ -216,7 +214,7 @@ Cutover commit öncesinde servis yeniden başlarsa açılışta `CleanExpiredMai
 
 ## 8. Adım 7: DNS / Edge Yönlendirmesini Güncelleyin ve Uçtan Uca Doğrulayın
 
-1. Genel DNS kayıtlarını (`mail.example.com`, `admin.example.com`, `autodiscover.example.com`, `autoconfig.example.com`, `mta-sts.example.com` ve alan adı `MX` kayıtları), sağlıklı pod'lara L4 TCP `25`, `80`, `110`, `143`, `443`, `465`, `587`, `993`, `995` ve `4190` portlarını ileten edge load balancer veya durumsuz `cluster_edge_only: true` düğümlerine yönlendirin.
+1. Genel posta ve Exchange trafiğini üç ayrı giriş rehberinden birine göre yönlendirin: **[DNS Round-Robin (Ek Proxy Yok)](./cluster/ingress-dns-round-robin.md)**, **[Durumsuz Edge Proxy Düğümü](./cluster/ingress-edge-proxy.md)** (`cluster_edge_only: true`) veya **[L4 TCP Load Balancer](./cluster/ingress-l4-load-balancer.md)** (sağlıklı pod'lara L4 TCP `25`, `80`, `110`, `143`, `443`, `465`, `587`, `993`, `995` ve `4190` portlarını ileten HAProxy, Envoy, Keepalived VIP ya da Bulut LB).
 2. İmzalanmamış harici isteklerin `403` ile reddedildiğini doğrulayın:
    ```bash
    curl -sk -o /dev/null -w '%{http_code}\n' -X POST https://mail.example.com/_internal/cluster/pod/admin/health

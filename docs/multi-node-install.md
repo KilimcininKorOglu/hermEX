@@ -100,6 +100,8 @@ Allow TCP `3306` and your internal pod bridge / cluster ports only between your 
 
 ## 3. Step 1: Prepare the Shared MariaDB Cluster
 
+If you do not yet have a highly available MariaDB cluster, follow **[Shared MariaDB 11.8 Cluster](./cluster/shared-mariadb-cluster.md)** to set up a 3-node Galera cluster behind a Keepalived VIP (`10.0.0.5:3306`) using HAProxy or MaxScale.
+
 On your shared MariaDB cluster (`10.0.0.5`), create the `email` database and a cluster database account reachable from every pod subnet (`10.0.0.%` in this example):
 
 ```sql
@@ -286,7 +288,7 @@ Connect to **Pod 1** (`10.0.0.11`) as `root`.
 
 ## 7. Step 5 (Optional): Install Stateless Edge / Front-Door Nodes (`cluster_edge_only: true`)
 
-If you want dedicated stateless DMZ front-end nodes that store **zero local mailboxes** and proxy all connections (including `node_id: 0` accounts) to backend pods:
+If you want dedicated stateless DMZ front-end nodes that store **zero local mailboxes** and proxy all connections (including `node_id: 0` accounts) to backend pods (see **[Stateless Edge Proxy Node](./cluster/ingress-edge-proxy.md)** for full firewall, VIP, and verification steps):
 
 1. Run the same installation and disable local MariaDB on the edge node.
 2. Set these fields in the edge node's `/etc/hermex/config.json`:
@@ -404,6 +406,8 @@ Changing `users.homeserver` immediately routes traffic to the new pod. Only reas
 ---
 
 ## 10. Step 8: Front-End Load Balancing, DNS, and Shared TLS (ACME)
+
+Choose one of the three complete ingress configurations depending on your availability needs: **[DNS Round-Robin (No Extra Proxy)](./cluster/ingress-dns-round-robin.md)**, **[Stateless Edge Proxy Node](./cluster/ingress-edge-proxy.md)** (`cluster_edge_only: true`), or **[L4 TCP Load Balancer](./cluster/ingress-l4-load-balancer.md)** (HAProxy, Envoy, Keepalived VIP, or Cloud NLB).
 
 Point public DNS (`mail.example.com`, `admin.example.com`, `autodiscover.example.com`, `autoconfig.example.com`, `mta-sts.example.com`, and domain MX records) to your edge load balancer VIP (HAProxy, Envoy, Keepalived, or Round-Robin edge nodes).
 

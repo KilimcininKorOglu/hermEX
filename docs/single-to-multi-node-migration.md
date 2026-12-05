@@ -57,7 +57,7 @@ Choose one of two MariaDB topologies depending on whether you keep the database 
 
 ### Option A: Migrate MariaDB to a Dedicated HA Cluster (Recommended for Production)
 
-1. Provision a 3-node MariaDB 11.8 Galera cluster (or managed HA MariaDB) behind a private VIP (for example `10.0.0.5:3306`).
+1. Provision a 3-node MariaDB 11.8 Galera cluster (or managed HA MariaDB) behind a private VIP (for example `10.0.0.5:3306`) using the complete step-by-step guide in **[Shared MariaDB 11.8 Cluster](./cluster/shared-mariadb-cluster.md)**.
 2. Create the `email` database and grant privileges to your cluster database user over the private subnet (`10.0.0.0/24`).
 3. Restore the database backup taken in Step 1 into the shared MariaDB cluster, or stop all `hermex-*` services on `Pod 0` briefly to take a final consistent `mariadb-dump` and import it cleanly:
    ```bash
@@ -120,30 +120,28 @@ If `internal_pod_addr` is set (for example `10.0.0.10:8443`), inter-pod admin an
 2. Install the identical hermEX release binaries on `Pod 1` (`10.0.0.11`) following **[Multi-Node Installation](./multi-node-install.md)**.
 3. Copy the six shared secrets (`webmail_secret`, `admin_secret`, `key_secret`, `digest_secret`, `notify_secret`, and `internal_pod_secret`) from `Pod 0` `/etc/hermex/config.json` into `Pod 1` `/etc/hermex/config.json`, set `"node_id": 1`, point `database_dsn` to the same MariaDB cluster, and run `ensure-schema` + start services.
 4. Ensure private firewall rules allow TCP `3306`, `443` (or your `internal_pod_addr`), `143`, `110`, `4190`, and `25` between `Pod 0` and `Pod 1`.
-5. Register both pods in the `servers` directory table (using CLI, Admin Panel **Cluster -> Servers**, or MCP `create_server`):
+5. Register both pods in the `servers` directory table (using CLI, Admin Panel **System -> Servers**, or MCP `create_server`):
    ```bash
-   sudo hermex-admin create-server \
-     --id=0 \
+   sudo hermex-admin update-server 0 \
      --name=pod-0 \
      --hostname=pod0.internal \
-     --http-url=https://10.0.0.10 \
+     --http-url=https://10.0.0.10:443 \
      --imap=10.0.0.10:143 \
      --pop3=10.0.0.10:110 \
      --sieve=10.0.0.10:4190 \
      --smtp=10.0.0.10:25 \
-     --default \
-     --enabled=true
+     --default=on \
+     --enabled=on
 
-   sudo hermex-admin create-server \
-     --id=1 \
-     --name=pod-1 \
+   sudo hermex-admin create-server 1 pod-1 \
      --hostname=pod1.internal \
-     --http-url=https://10.0.0.11 \
+     --http-url=https://10.0.0.11:443 \
      --imap=10.0.0.11:143 \
      --pop3=10.0.0.11:110 \
      --sieve=10.0.0.11:4190 \
      --smtp=10.0.0.11:25 \
-     --enabled=true
+     --default=off \
+     --enabled=on
    ```
    Wait up to 15 seconds for every daemon's cluster router loop to refresh the server registry, or confirm immediately with `sudo hermex-admin list-servers`.
 
@@ -216,7 +214,7 @@ If the worker restarts mid-move before cutover commit, startup runs `CleanExpire
 
 ## 8. Step 7: Update DNS / Edge Load Balancing and Verify End-to-End
 
-1. Point public DNS (`mail.example.com`, `admin.example.com`, `autodiscover.example.com`, `autoconfig.example.com`, `mta-sts.example.com`, and domain `MX` records) to your edge load balancer or stateless `cluster_edge_only: true` front nodes forwarding L4 TCP ports `25`, `80`, `110`, `143`, `443`, `465`, `587`, `993`, `995`, and `4190` across healthy pods.
+1. Route public mail and Exchange traffic using one of the three dedicated ingress guides: **[DNS Round-Robin (No Extra Proxy)](./cluster/ingress-dns-round-robin.md)**, **[hermEX Stateless Edge Proxy](./cluster/ingress-edge-proxy.md)** (`cluster_edge_only: true`), or **[L4 TCP Load Balancer](./cluster/ingress-l4-load-balancer.md)** (HAProxy, Envoy, Keepalived VIP, or Cloud LB forwarding L4 TCP ports `25`, `80`, `110`, `143`, `443`, `465`, `587`, `993`, `995`, and `4190`).
 2. Confirm unauthenticated calls to internal endpoints return `403`:
    ```bash
    curl -sk -o /dev/null -w '%{http_code}\n' -X POST https://mail.example.com/_internal/cluster/pod/admin/health

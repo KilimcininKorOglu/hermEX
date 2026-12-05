@@ -15,6 +15,8 @@ hermEX, Go ile yazılmış, modüler ve yerel bir Microsoft Exchange Server alte
 - **[Tek Sunucu Kurulumu](./install.md)**: Tek bir Linux sunucusunu hazırlayın, `install.sh` komutunu çalıştırın, DNS record'larını (Cloudflare veya başka bir DNS panelinde) yayınlayın, DKIM imzalamayı açın ve 14 daemon'ın tamamını doğrulayın.
 - **[Çoklu Sunucu Kurulumu](./multi-node-install.md)**: Ortak MariaDB kullanan çok pod'lu küme kurun, `node_id` ve altı ortak secret değerini yapılandırın, pod'ları `servers` kayıt defterine ekleyin, `homeserver` atamalarını yapın ve çapraz pod akışını doğrulayın.
 - **[Tek Sunucudan Çokluya Geçiş](./single-to-multi-node-migration.md)**: Mevcut bir tek sunuculu kurulumu `Pod 0` düğümüne dönüştürün, MariaDB veritabanını paylaşın veya taşıyın, yeni pod'lar ekleyin, Canlı durum ekranından tüm pod'ları izleyin ve dolu posta kutularını pod'lar arasında canlı taşıyın.
+- **[Paylaşımlı MariaDB 11.8 Kümesi](./cluster/shared-mariadb-cluster.md)**: HAProxy veya MaxScale + Keepalived VIP (`10.0.0.5:3306`) arkasında 3 düğümlü MariaDB 11.8 Galera kümesi kurun.
+- **Trafik Giriş Seçenekleri**: **[DNS Round-Robin](./cluster/ingress-dns-round-robin.md)** (ek proxy olmadan), **[Durumsuz Edge Proxy Düğümü](./cluster/ingress-edge-proxy.md)** (`cluster_edge_only: true`) veya **[L4 TCP Load Balancer](./cluster/ingress-l4-load-balancer.md)** (HAProxy, Envoy, Keepalived VIP veya Bulut LB) kurulumunu seçin.
 - **[Hızlı Exchange Kurulumu](./quick-exchange-setup.md)**: Admin Panel üzerinden tek sayfada adım adım eksiksiz bir Exchange organizasyonu ve alan adı kurun: kullanıcılar, alan adı yöneticileri, paylaşılan posta kutuları, delegate'ler, takma adlar, posta listeleri, odalar, harici kişiler ve genel klasörler.
 - **[HA ve Rolling Update](./high-availability-and-rolling-updates.md)**: Çok pod'lu yatay ölçekleme, imzalı pod'lar arası HTTP yönlendirme, Aktif-Pasif failover pod'ları, paylaşımlı MariaDB giden relay kuyruğu (`relay_database_dsn`) ve Expand-and-Contract rolling update işlemleri için mimari ve operasyon rehberi.
 
@@ -28,9 +30,3 @@ hermEX, Go ile yazılmış, modüler ve yerel bir Microsoft Exchange Server alte
 | Tek HTTPS kapısı         | Gateway HTTPS `443`, HTTP `80` (ACME / yönlendirme)     | Webmail SPA, Admin Panel, Autodiscover, Autoconfig, MTA-STS |
 | Exchange protokolleri    | EWS, ActiveSync, MAPI/HTTP, RPC/HTTP, NSPI, OAB (`443`) | Yerel Outlook masaüstü ve mobil Exchange istemcileri        |
 | Açık PIM ve modern posta | CalDAV, CardDAV, JMAP (`443`)                           | Takvim, kişiler ve JMAP istemcileri                         |
-
-## Yeni Dokümantasyon Sayfası Ekleme
-
-Repository kökündeki `docs/` dizinine herhangi bir Markdown dosyası (`.md` veya `.mdx`) ekleyin. Docusaurus dizin yapısından ve `sidebar_position` bilgisinden yan menüyü otomatik olarak oluşturur; GitHub Actions her `main` commit'inde siteyi yeniden derleyip yayınlar.
-
-Çift dilli uyumu korumak için Türkçe çevirisini `website/i18n/tr/docusaurus-plugin-content-docs/current/` dizinine ekleyin.

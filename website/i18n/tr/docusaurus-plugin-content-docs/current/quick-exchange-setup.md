@@ -2,7 +2,7 @@
 id: quick-exchange-setup
 title: Hızlı Exchange Kurulumu
 sidebar_label: Hızlı Exchange Kurulumu
-sidebar_position: 5
+sidebar_position: 6
 ---
 
 # Hızlı Exchange Kurulumu (Admin Panel Adımları)

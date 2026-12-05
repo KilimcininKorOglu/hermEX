@@ -2,12 +2,12 @@
 id: high-availability-and-rolling-updates
 title: High Availability, Active-Passive Pods & Rolling Updates
 sidebar_label: HA & Rolling Updates
-sidebar_position: 6
+sidebar_position: 7
 ---
 
 # High Availability, Active-Passive Pods & Rolling Updates
 
-This guide explains how hermEX separates shared database state from local mailbox storage, how to build fault-tolerant **Active-Passive backend pods** inside a horizontally scaled multi-pod topology, and how **Expand-and-Contract** schema migrations support rolling updates and safe rollbacks. For step-by-step cluster provisioning from scratch, start with **[Multi-Node Cluster Installation](./multi-node-install.md)**; to convert an existing single-node host, see **[Single-to-Multi Migration](./single-to-multi-node-migration.md)**.
+This guide explains how hermEX separates shared database state from local mailbox storage, how to build fault-tolerant **Active-Passive backend pods** inside a horizontally scaled multi-pod topology, and how **Expand-and-Contract** schema migrations support rolling updates and safe rollbacks. For step-by-step cluster provisioning from scratch, start with **[Multi-Node Cluster Installation](./multi-node-install.md)**; to convert an existing single-node host, see **[Single-to-Multi Migration](./single-to-multi-node-migration.md)**; for database Galera setup and front-door ingress architectures, see **[Shared MariaDB 11.8 Cluster](./cluster/shared-mariadb-cluster.md)** and **[L4 TCP Load Balancer](./cluster/ingress-l4-load-balancer.md)**.
 
 ---
 

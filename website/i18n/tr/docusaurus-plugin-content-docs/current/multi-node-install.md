@@ -100,6 +100,8 @@ TCP `3306` ve dahili pod köprüsü / küme portlarını yalnızca küme düğü
 
 ## 3. Adım 1: Paylaşımlı MariaDB Kümesini Hazırlayın
 
+Henüz yüksek erişilebilir bir MariaDB kümeniz yoksa HAProxy veya MaxScale + Keepalived VIP (`10.0.0.5:3306`) arkasında 3 düğümlü Galera kurulumu için **[Paylaşımlı MariaDB 11.8 Kümesi](./cluster/shared-mariadb-cluster.md)** rehberini izleyin.
+
 Paylaşımlı MariaDB kümeniz üzerinde (`10.0.0.5`), `email` veritabanını ve tüm pod alt ağının (`10.0.0.%`) erişebileceği veritabanı kullanıcısını oluşturun:
 
 ```sql
@@ -286,7 +288,7 @@ Pod 1 kurulumuna geçmeden önce tüm hedeflerin `Up` durumda olduğunu doğrula
 
 ## 7. Adım 5 (İsteğe Bağlı): Durumsuz Edge Düğümleri Kurun (`cluster_edge_only: true`)
 
-Üzerinde **hiç yerel posta kutusu tutmayan** ve `node_id: 0` dahil tüm hesapları backend pod'lara yönlendiren ayrı DMZ ön uç düğümleri kurmak isterseniz:
+Üzerinde **hiç yerel posta kutusu tutmayan** ve `node_id: 0` dahil tüm hesapları backend pod'lara yönlendiren ayrı DMZ ön uç düğümleri kurmak isterseniz (tam yapılandırma, güvenlik duvarı ve Keepalived VIP adımları için **[Durumsuz Edge Proxy Düğümü](./cluster/ingress-edge-proxy.md)** rehberine bakın):
 
 1. Edge düğümü üzerinde yukarıdaki kurulum adımlarını uygulayıp yerel MariaDB servisini kapatın.
 2. Edge düğümünün `/etc/hermex/config.json` dosyasında şu alanları ayarlayın:
@@ -404,6 +406,8 @@ Admin Panel üzerinde **Dizin -> Kullanıcılar -> `<user>` -> Ana sunucu** (**H
 ---
 
 ## 10. Adım 8: Ön Katman Load Balancing, DNS ve Paylaşımlı TLS (ACME)
+
+Yüksek erişilebilirlik hedefinize göre üç eksiksiz giriş rehberinden birini seçin: **[DNS Round-Robin (Ek Proxy Yok)](./cluster/ingress-dns-round-robin.md)**, **[Durumsuz Edge Proxy Düğümü](./cluster/ingress-edge-proxy.md)** (`cluster_edge_only: true`) veya **[L4 TCP Load Balancer](./cluster/ingress-l4-load-balancer.md)** (HAProxy, Envoy, Keepalived VIP veya Bulut LB).
 
 Genel DNS kayıtlarını (`mail.example.com`, `admin.example.com`, `autodiscover.example.com`, `autoconfig.example.com`, `mta-sts.example.com` ve MX kayıtları) ön katman load balancer VIP adresinize (HAProxy, Envoy, Keepalived veya round-robin edge düğümleri) yönlendirin.
 

@@ -2,7 +2,7 @@
 id: quick-exchange-setup
 title: Quick Exchange Setup
 sidebar_label: Quick Exchange Setup
-sidebar_position: 5
+sidebar_position: 6
 ---
 
 # Quick Exchange Setup (Admin Panel Walkthrough)

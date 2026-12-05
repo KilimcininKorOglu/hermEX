@@ -126,6 +126,22 @@ const config: Config = {
               to: '/single-to-multi-node-migration',
             },
             {
+              label: 'Shared MariaDB Cluster',
+              to: '/cluster/shared-mariadb-cluster',
+            },
+            {
+              label: 'DNS Round-Robin',
+              to: '/cluster/ingress-dns-round-robin',
+            },
+            {
+              label: 'Stateless Edge Proxy',
+              to: '/cluster/ingress-edge-proxy',
+            },
+            {
+              label: 'L4 TCP Load Balancer',
+              to: '/cluster/ingress-l4-load-balancer',
+            },
+            {
               label: 'Quick Exchange Setup',
               to: '/quick-exchange-setup',
             },
