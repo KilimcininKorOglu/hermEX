@@ -64,7 +64,7 @@ RUNFLAG := $(if $(RUN),-run '$(RUN)',)
 # benchmark in PKG.
 BENCH ?= .
 
-.PHONY: all build spa package test test-host test-race bench vet fmt fmt-check gate gate-host lint lint-modernize require-golangci-lint audit-deps audit-go audit-npm require-govulncheck tidy up down ps images rebuild clean help compose-check dump-db dump-mail provision-mailboxes restore-db version release docs-dev docs-build docs-version
+.PHONY: all build spa package test test-host test-race bench vet fmt fmt-check gate gate-host lint lint-modernize require-golangci-lint audit-deps audit-go audit-npm require-govulncheck tidy up down ps logs images rebuild clean help compose-check dump-db dump-mail provision-mailboxes restore-db version release docs-dev docs-build docs-version
 
 all: build
 
@@ -273,6 +273,12 @@ down:
 ## ps: list running dev environment containers
 ps:
 	$(COMPOSE) ps
+
+TAIL ?= 200
+
+## logs: show container logs (optionally SVC=<service> TAIL=200)
+logs:
+	$(COMPOSE) logs --tail=$(TAIL) $(SVC)
 
 ## images: rebuild every service image with the source stamp
 # A bare `docker compose build` leaves HERMEX_COMMIT unset, so the binaries in
