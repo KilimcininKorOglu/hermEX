@@ -1,16 +1,16 @@
 ---
 id: install
-title: Sunucu Kurulumu
-sidebar_label: Sunucu Kurulumu
+title: Tek Sunucu Kurulumu
+sidebar_label: Tek Sunucu Kurulumu
 sidebar_position: 2
 ---
 
 import Tabs from '@theme/Tabs';
 import TabItem from '@theme/TabItem';
 
-# Sunucu Kurulumu
+# Tek Sunucu Kurulumu
 
-Bu kılavuz hermEX'i temiz bir Linux sunucuya baştan sona nasıl kuracağınızı anlatır: sunucu gereksinimleri, SSH bağlantısı, interaktif `install.sh` adımları, DNS paneli yapılandırması, DKIM etkinleştirme ve servis doğrulaması.
+Bu kılavuz hermEX'i tek bir temiz Linux sunucuya baştan sona nasıl kuracağınızı anlatır: sunucu gereksinimleri, SSH bağlantısı, interaktif `install.sh` adımları, DNS paneli yapılandırması, DKIM etkinleştirme ve servis doğrulaması. Paylaşımlı MariaDB üzerinde çok sunuculu kurulum için **[Çoklu Sunucu Kurulumu](./multi-node-install.md)** rehberini kullanın.
 
 ## 1. Kurulum Öncesi Gereksinimler
 
@@ -229,4 +229,4 @@ Son komutun bastığı `_mta-sts` ve `_smtp._tls` TXT kayıtlarını DNS panelin
 
 Sunucunuz ve ilk yönetici hesabınız (`postmaster@example.com`) hazır. Admin Panel üzerinden bir kuruluş, domain ayarları, kullanıcılar, delegate'ler, alias'lar, posta listeleri, toplantı odaları, harici kişiler ve genel klasörler kurmak için **[Hızlı Exchange Kurulumu](./quick-exchange-setup.md)** rehberine geçin.
 
-Çok düğümlü kümeleme, Aktif-Pasif failover pod'ları ve Expand-and-Contract kesintisiz güncelleme adımları için **[Yüksek Erişilebilirlik, Aktif-Pasif Pod ve Rolling Update](./high-availability-and-rolling-updates.md)** kılavuzunu inceleyin.
+Birden fazla sunucu ile paylaşımlı MariaDB kümesi kurmak için **[Çoklu Sunucu Kurulumu](./multi-node-install.md)** rehberine geçin. Aktif-Pasif failover pod'ları ve Expand-and-Contract kesintisiz güncelleme adımları için **[Yüksek Erişilebilirlik, Aktif-Pasif Pod ve Rolling Update](./high-availability-and-rolling-updates.md)** kılavuzunu inceleyin.

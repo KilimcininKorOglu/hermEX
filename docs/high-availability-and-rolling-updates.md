@@ -2,12 +2,12 @@
 id: high-availability-and-rolling-updates
 title: High Availability, Active-Passive Pods & Rolling Updates
 sidebar_label: HA & Rolling Updates
-sidebar_position: 4
+sidebar_position: 5
 ---
 
 # High Availability, Active-Passive Pods & Rolling Updates
 
-This guide explains how hermEX separates shared database state from local mailbox storage, how to build fault-tolerant **Active-Passive backend pods** inside a horizontally scaled multi-pod topology, and how **Expand-and-Contract** schema migrations support rolling updates and safe rollbacks.
+This guide explains how hermEX separates shared database state from local mailbox storage, how to build fault-tolerant **Active-Passive backend pods** inside a horizontally scaled multi-pod topology, and how **Expand-and-Contract** schema migrations support rolling updates and safe rollbacks. For step-by-step cluster provisioning from scratch, start with **[Multi-Node Cluster Installation](./multi-node-install.md)**.
 
 ---
 
@@ -110,7 +110,7 @@ Reverse the sequence on stop: stop all 14 `hermex-*` units before releasing the 
 
 Keep `/etc/hermex/config.json` identical on Node A and Node B (except optional node-local logging or NIC bindings if any):
 
-- Copy all five secrets identically: `webmail_secret`, `admin_secret`, `key_secret`, `digest_secret`, and `notify_secret`. An identical `key_secret` is mandatory so both nodes decrypt DKIM private keys, TLS certificates, and SRS tokens from MariaDB.
+- Copy all six cluster secrets identically: `webmail_secret`, `admin_secret`, `key_secret`, `digest_secret`, `notify_secret`, and `internal_pod_secret`. An identical `key_secret` is mandatory so both nodes decrypt DKIM private keys, TLS certificates, and SRS tokens from MariaDB, and `internal_pod_secret` authorizes inter-pod HTTP bridge and proxy hops across the cluster.
 - Point `database_dsn` (and optional `relay_database_dsn`) to the shared MariaDB cluster VIP or HA proxy.
 - Keep identical `data_dir` and `data_partitions` settings on both nodes because `users.maildir` stores the resolved mailbox directory path chosen at account creation.
 - Install identical release binaries under `/opt/hermex/current` on both nodes before failing over (or follow the Rolling Update Runbook below).

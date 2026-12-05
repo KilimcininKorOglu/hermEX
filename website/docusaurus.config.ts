@@ -114,8 +114,12 @@ const config: Config = {
               to: '/',
             },
             {
-              label: 'Server Installation',
+              label: 'Single-Node Installation',
               to: '/install',
+            },
+            {
+              label: 'Multi-Node Installation',
+              to: '/multi-node-install',
             },
             {
               label: 'Quick Exchange Setup',

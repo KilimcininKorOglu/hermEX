@@ -1,16 +1,16 @@
 ---
 id: install
-title: Server Installation
-sidebar_label: Server Installation
+title: Single-Node Server Installation
+sidebar_label: Single-Node Installation
 sidebar_position: 2
 ---
 
 import Tabs from '@theme/Tabs';
 import TabItem from '@theme/TabItem';
 
-# Server Installation
+# Single-Node Server Installation
 
-This guide walks you through installing hermEX on a clean Linux server from start to finish, including hardware and network prerequisites, interactive installer prompts, DNS record setup, DKIM activation, and service verification.
+This guide walks you through installing hermEX on a single clean Linux server from start to finish, including hardware and network prerequisites, interactive installer prompts, DNS record setup, DKIM activation, and service verification. For a multi-server deployment sharing MariaDB across backend pods, see **[Multi-Node Installation](./multi-node-install.md)**.
 
 ## 1. Prerequisites
 
@@ -229,4 +229,4 @@ Publish the `_mta-sts` and `_smtp._tls` TXT records printed by the final command
 
 Your server and primary administrator (`postmaster@example.com`) are live. Continue to **[Quick Exchange Setup](./quick-exchange-setup.md)** to configure an Organization, domain branding, users, delegates, aliases, mailing lists, meeting rooms, external contacts, and public folders in the Admin Panel.
 
-For multi-node clustering, Active-Passive failover pods, and Expand-and-Contract zero-downtime upgrades, see **[High Availability, Active-Passive Pods & Rolling Updates](./high-availability-and-rolling-updates.md)**.
+For scaling across multiple servers with a shared MariaDB cluster, see **[Multi-Node Installation](./multi-node-install.md)**. For Active-Passive failover pods and Expand-and-Contract zero-downtime upgrades, see **[High Availability, Active-Passive Pods & Rolling Updates](./high-availability-and-rolling-updates.md)**.

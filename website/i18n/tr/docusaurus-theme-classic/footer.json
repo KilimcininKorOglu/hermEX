@@ -11,9 +11,13 @@
     "message": "Genel Bakış",
     "description": "The label of footer link with label=Overview"
   },
-  "link.item.label.Server Installation": {
-    "message": "Sunucu Kurulumu",
-    "description": "The label of footer link with label=Server Installation"
+  "link.item.label.Single-Node Installation": {
+    "message": "Tek Sunucu Kurulumu",
+    "description": "The label of footer link with label=Single-Node Installation"
+  },
+  "link.item.label.Multi-Node Installation": {
+    "message": "Çoklu Sunucu Kurulumu",
+    "description": "The label of footer link with label=Multi-Node Installation"
   },
   "link.item.label.Quick Exchange Setup": {
     "message": "Hızlı Exchange Kurulumu",

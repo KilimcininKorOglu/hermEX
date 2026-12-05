@@ -2,12 +2,12 @@
 id: high-availability-and-rolling-updates
 title: Yüksek Erişilebilirlik, Aktif-Pasif Pod ve Rolling Update
 sidebar_label: HA ve Rolling Update
-sidebar_position: 4
+sidebar_position: 5
 ---
 
 # Yüksek Erişilebilirlik, Aktif-Pasif Pod ve Rolling Update
 
-Bu kılavuz hermEX sisteminin paylaşımlı veritabanı durumunu yerel posta kutusu depolamasından nasıl ayırdığını, yatay ölçeklenmiş çok pod'lu mimari içinde hataya dayanıklı **Aktif-Pasif backend pod'larının** nasıl kurulacağını ve **Expand-and-Contract** schema migration yapısının rolling update ile güvenli rollback süreçlerini nasıl desteklediğini açıklar.
+Bu kılavuz hermEX sisteminin paylaşımlı veritabanı durumunu yerel posta kutusu depolamasından nasıl ayırdığını, yatay ölçeklenmiş çok pod'lu mimari içinde hataya dayanıklı **Aktif-Pasif backend pod'larının** nasıl kurulacağını ve **Expand-and-Contract** schema migration yapısının rolling update ile güvenli rollback süreçlerini nasıl desteklediğini açıklar. Sıfırdan adım adım çok sunuculu kurulum için önce **[Çoklu Sunucu Kurulumu](./multi-node-install.md)** rehberini izleyin.
 
 ---
 
@@ -110,7 +110,7 @@ Durdurma işleminde sırayı tersine çevirin: VIP adresini bırakmadan ve depol
 
 Düğüm A ve Düğüm B üzerinde `/etc/hermex/config.json` dosyasını (varsa düğüme özgü ağ bağlama alanları hariç) birebir aynı tutun:
 
-- Beş secret değerini de birebir aynı kopyalayın: `webmail_secret`, `admin_secret`, `key_secret`, `digest_secret` ve `notify_secret`. İki düğümün MariaDB içindeki DKIM private key'lerini, TLS sertifikalarını ve SRS token'larını çözebilmesi için `key_secret` alanının aynı olması zorunludur.
+- Altı küme secret değerini de birebir aynı kopyalayın: `webmail_secret`, `admin_secret`, `key_secret`, `digest_secret`, `notify_secret` ve `internal_pod_secret`. İki düğümün MariaDB içindeki DKIM private key'lerini, TLS sertifikalarını ve SRS token'larını çözebilmesi için `key_secret`, küme içi imzalı HTTP köprüsü ve proxy yönlendirmeleri için ise `internal_pod_secret` alanının aynı olması zorunludur.
 - `database_dsn` (ve isteğe bağlı `relay_database_dsn`) alanlarını paylaşımlı MariaDB cluster VIP veya HA proxy adresine yönlendirin.
 - `users.maildir` sütunu hesap oluşturulurken seçilen tam dizin yolunu sakladığı için `data_dir` ve `data_partitions` ayarlarını iki düğümde de özdeş tutun.
 - Failover öncesinde iki düğümde de `/opt/hermex/current` altında aynı release binary sürümünü kurun (veya aşağıdaki Rolling Update kılavuzunu izleyin).

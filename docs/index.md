@@ -12,7 +12,8 @@ hermEX is a modular, native Microsoft Exchange Server replacement written in Go.
 
 ## Start Here
 
-- **[Server Installation](./install.md)**: Prepare a Linux server, run `install.sh`, publish DNS records (Cloudflare or any DNS provider), enable DKIM signing, and verify all 14 daemons.
+- **[Single-Node Installation](./install.md)**: Prepare a standalone Linux server, run `install.sh`, publish DNS records (Cloudflare or any DNS provider), enable DKIM signing, and verify all 14 daemons.
+- **[Multi-Node Installation](./multi-node-install.md)**: Deploy a multi-pod cluster sharing MariaDB, configure `node_id` and all six shared secrets, register pods in `servers`, assign `homeserver` routing, and verify cross-pod delivery.
 - **[Quick Exchange Setup](./quick-exchange-setup.md)**: Configure a complete multi-tenant organization and domain in the Admin Panel, including users, domain administrators, shared mailboxes, delegates, aliases, mailing lists, rooms, external contacts, and public folders.
 - **[HA & Rolling Updates](./high-availability-and-rolling-updates.md)**: Architecture and operations guide for multi-pod horizontal scaling, signed inter-pod HTTP routing, Active-Passive failover pods, shared MariaDB outbound relay spool (`relay_database_dsn`), and Expand-and-Contract rolling updates.
 
