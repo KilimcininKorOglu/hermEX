@@ -14,7 +14,7 @@ hermEX, Go ile yazılmış, modüler ve yerel bir Microsoft Exchange Server alte
 
 - **[Sunucu Kurulumu](./install.md)**: Linux sunucunuzu hazırlayın, `install.sh` komutunu çalıştırın, DNS record'larını (Cloudflare veya başka bir DNS panelinde) yayınlayın, DKIM imzalamayı açın ve 14 daemon'ın tamamını doğrulayın.
 - **[Hızlı Exchange Kurulumu](./quick-exchange-setup.md)**: Admin Panel üzerinden tek sayfada adım adım eksiksiz bir Exchange organizasyonu ve alan adı kurun: kullanıcılar, alan adı yöneticileri, paylaşılan posta kutuları, delegate'ler, takma adlar, posta listeleri, odalar, harici kişiler ve genel klasörler.
-- **[HA ve Rolling Update](./high-availability-and-rolling-updates.md)**: Model 2 yatay ölçekleme, Aktif-Pasif failover pod'ları, paylaşımlı MariaDB giden relay kuyruğu (`relay_database_dsn`) ve Expand-and-Contract rolling update işlemleri için mimari ve operasyon rehberi.
+- **[HA ve Rolling Update](./high-availability-and-rolling-updates.md)**: Çok pod'lu yatay ölçekleme, imzalı pod'lar arası HTTP yönlendirme, Aktif-Pasif failover pod'ları, paylaşımlı MariaDB giden relay kuyruğu (`relay_database_dsn`) ve Expand-and-Contract rolling update işlemleri için mimari ve operasyon rehberi.
 
 ## Desteklenen Protokoller
 

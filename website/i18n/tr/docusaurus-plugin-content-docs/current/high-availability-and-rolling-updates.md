@@ -7,7 +7,7 @@ sidebar_position: 4
 
 # Yüksek Erişilebilirlik, Aktif-Pasif Pod ve Rolling Update
 
-Bu kılavuz hermEX sisteminin paylaşımlı veritabanı durumunu yerel posta kutusu depolamasından nasıl ayırdığını, **Model 2** yatay ölçekleme mimarisi içinde hataya dayanıklı **Aktif-Pasif backend pod'larının** nasıl kurulacağını ve **Expand-and-Contract** schema migration yapısının rolling update ile güvenli rollback süreçlerini nasıl desteklediğini açıklar.
+Bu kılavuz hermEX sisteminin paylaşımlı veritabanı durumunu yerel posta kutusu depolamasından nasıl ayırdığını, yatay ölçeklenmiş çok pod'lu mimari içinde hataya dayanıklı **Aktif-Pasif backend pod'larının** nasıl kurulacağını ve **Expand-and-Contract** schema migration yapısının rolling update ile güvenli rollback süreçlerini nasıl desteklediğini açıklar.
 
 ---
 
@@ -26,9 +26,9 @@ hermEX her katmanın tutarlılık ve lock gereksinimini karşılamak için iki a
 
 ---
 
-## 2. Model 2 Yatay Ölçekleme Mimarisi
+## 2. Çok Pod'lu Yatay Ölçekleme Mimarisi
 
-**Model 2** yapısında uç proxy düğümleri gelen istemci ve SMTP trafiğini yerel posta kutusu durumu tutmadan karşılar, tüm kontrol ve kuyruk durumu yüksek erişilebilir bir MariaDB cluster'ında saklanır ve posta kutusu verileri `homeserver` alanına göre bağımsız **backend pod'larına** bölünür.
+Çok pod'lu yapılarda uç proxy düğümleri gelen istemci ve SMTP trafiğini yerel posta kutusu kısıtı olmadan karşılar, tüm kontrol ve kuyruk durumu yüksek erişilebilir bir MariaDB cluster'ında saklanır ve posta kutusu verileri `servers` kayıt tablosuyla eşleşen `users.homeserver` ile `domains.homeserver` değerlerine göre bağımsız **backend pod'larına** bölünür.
 
 ```text
                         İnternet / Kurumsal İstemciler
@@ -44,9 +44,9 @@ hermEX her katmanın tutarlılık ve lock gereksinimini karşılamak için iki a
          |                          |                          |
          v                          v                          v
 +------------------+      +------------------+      +------------------+
-| Pod 0 (hs=0)     |      | Pod 1 (hs=1)     |      | Pod N (hs=N)     |
-| Aktif + Pasif    |      | Aktif + Pasif    |      | Aktif + Pasif    |
-| Yerel SQLite WAL |      | Yerel SQLite WAL |      | Yerel SQLite WAL |
+| Pod 0 (hs=0)     | <--> | Pod 1 (hs=1)     | <--> | Pod N (hs=N)     |
+| Aktif + Pasif    | HTTP | Aktif + Pasif    | HTTP | Aktif + Pasif    |
+| Yerel SQLite WAL |Köprü | Yerel SQLite WAL |Köprü | Yerel SQLite WAL |
 | VIP_0 + BlockVol |      | VIP_1 + BlockVol |      | VIP_N + BlockVol |
 +--------+---------+      +--------+---------+      +--------+---------+
          |                          |                          |
@@ -55,14 +55,15 @@ hermEX her katmanın tutarlılık ve lock gereksinimini karşılamak için iki a
                                     v
              +---------------------------------------------+
              | Paylaşımlı MariaDB Cluster (3 Düğümlü HA)   |
-             | - Directory, Politikalar, Audit, System Logs|
+             | - Directory, Servers, Audit, System Logs    |
              | - Giden Relay Spool (birden fazla MTA worker|
              |   arasında FOR UPDATE SKIP LOCKED ile)      |
              +---------------------------------------------+
 ```
 
-:::info Mevcut üretim hazırlığı ve yol haritası kapsamı
-MariaDB dizini, merkezi `system_logs`, Expand-and-Contract schema kontrolleri (`min_compatible` ve `-- migrate:contract`) ve MariaDB giden relay kuyruğu (birden fazla MTA daemon arasında `SELECT ... FOR UPDATE SKIP LOCKED` desteği) bugün üretimde aktiftir. Tek alan adı içinde kullanıcı bazlı `users.homeserver` proxy yönlendirmesi ve kalan yerel dizinlerin (`quarantine/`, `moderation/`, `antispam` kuralları, `oab/` ve düğümler arası `notify` olayları) paylaşımı yaklaşan Model 2 proxy fazında tamamlanacaktır. Bugün çoklu alan adı kuran yapılar ön L4/L7 proxy arkasında alan adlarını bağımsız pod'lara ayırıp tüm pod'ları ortak MariaDB cluster'ına veya ayrılmış veritabanlarına bağlayabilir.
+:::info Ön katman yönlendirmesi ve imzalı pod'lar arası HTTP köprüsü
+- **Şeffaf ön katman yönlendirmesi**: Gateway HTTPS (`X-Hermex-Internal-Auth` HMAC hop koruması), IMAP (`X-HERMEX-PROXY`), POP3, ManageSieve ve MTA SMTP/LMTP bağlantıları, MariaDB `users.homeserver` ve `domains.homeserver` üzerinden çözülen sahip pod'a otomatik yönlendirilir.
+- **Çapraz posta kutusu ve Admin pod köprüsü**: `/_internal/cluster/pod/` altında (`internal_pod_secret` ile imzalı HMAC zaman damgası ve tek kullanımlık nonce doğrulamasıyla), pod'lar çapraz Send-As/Sent-Copy, Webmail/EWS/ActiveSync/CalDAV/CardDAV/NSPI sorguları, public folder işlemleri, Outlook `RopLogon` `ecWrongServer` yönlendirmeleri, uzak Admin store/quarantine/export/import işlemleri, cluster geneli `BayesModel.Merge` eğitimi ve akışlı `pod-<node>.tar.gz` yedeklemelerini şeffaf biçimde devreder. Arka plan IMAP migration worker'ları, push bildirimleri ve saklama temizlikleri her pod'un kendi `node_id` kapsamıyla çalışır.
 :::
 
 ---

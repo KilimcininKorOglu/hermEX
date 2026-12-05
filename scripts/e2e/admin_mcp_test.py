@@ -793,7 +793,12 @@ def verify_cluster_internal_guards(cfg: AdminMCPConfig, insecure: bool) -> None:
         "X-Hermex-Hop": "99",
         "X-Hermex-Internal-Auth": "0.forgednode.deadbeefdeadbeef",
     }
-    for path in ("/_internal/cluster/deliver", "/_internal/cluster/quota-check"):
+    for path in (
+        "/_internal/cluster/deliver",
+        "/_internal/cluster/quota-check",
+        "/_internal/cluster/pod/photo",
+        "/_internal/cluster/pod/admin/ops",
+    ):
         st_unauth, _, _ = http_json(cfg.opener, cfg.mail_url, path, "POST", payload={})
         st_forged, _, _ = http_json(cfg.opener, cfg.mail_url, path, "POST", payload={}, headers=forged_hdrs)
         record(
@@ -801,6 +806,16 @@ def verify_cluster_internal_guards(cfg: AdminMCPConfig, insecure: bool) -> None:
             st_unauth == 403 and st_forged == 403,
             f"unauth={st_unauth} forged={st_forged}",
         )
+
+    st_adm_unauth, _, _ = http_json(cfg.opener, cfg.admin_url, "/_internal/cluster/pod/admin/store", "POST", payload={})
+    st_adm_forged, _, _ = http_json(
+        cfg.opener, cfg.admin_url, "/_internal/cluster/pod/admin/store", "POST", payload={}, headers=forged_hdrs
+    )
+    record(
+        "Cluster_admin_podbridge_guard_403",
+        st_adm_unauth == 403 and st_adm_forged == 403,
+        f"unauth={st_adm_unauth} forged={st_adm_forged}",
+    )
 
     st_brand, _, _ = http_json(cfg.opener, cfg.mail_url, "/api/v1/branding", headers=forged_hdrs)
     record("Cluster_gateway_strips_forged_hop_headers", st_brand == 200, f"status={st_brand}")

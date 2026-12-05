@@ -7,7 +7,7 @@ sidebar_position: 4
 
 # High Availability, Active-Passive Pods & Rolling Updates
 
-This guide explains how hermEX separates shared database state from local mailbox storage, how to build fault-tolerant **Active-Passive backend pods** inside a **Model 2** horizontal scale-out topology, and how **Expand-and-Contract** schema migrations support rolling updates and safe rollbacks.
+This guide explains how hermEX separates shared database state from local mailbox storage, how to build fault-tolerant **Active-Passive backend pods** inside a horizontally scaled multi-pod topology, and how **Expand-and-Contract** schema migrations support rolling updates and safe rollbacks.
 
 ---
 
@@ -26,9 +26,9 @@ Do not mount `/var/lib/hermex/mail` over NFS, SMB/CIFS, GlusterFS, or CephFS. Di
 
 ---
 
-## 2. Model 2 Horizontal Scale-Out Architecture
+## 2. Multi-Pod Horizontal Scale-Out Architecture
 
-In **Model 2**, edge proxies accept inbound client and SMTP traffic without local mailbox state, all control and queue state lives in a highly available MariaDB cluster, and mailbox data is partitioned across independent **backend pods** keyed by `homeserver`.
+In a multi-pod deployment, edge proxies accept inbound client and SMTP traffic without local mailbox affinity constraints, all control and queue state lives in a highly available MariaDB cluster, and mailbox data is partitioned across independent **backend pods** keyed by `users.homeserver` and `domains.homeserver` against the `servers` registry table.
 
 ```text
                        Internet / Corporate Clients
@@ -44,9 +44,9 @@ In **Model 2**, edge proxies accept inbound client and SMTP traffic without loca
          |                          |                          |
          v                          v                          v
 +------------------+      +------------------+      +------------------+
-| Pod 0 (hs=0)     |      | Pod 1 (hs=1)     |      | Pod N (hs=N)     |
-| Active + Passive |      | Active + Passive |      | Active + Passive |
-| Local SQLite WAL |      | Local SQLite WAL |      | Local SQLite WAL |
+| Pod 0 (hs=0)     | <--> | Pod 1 (hs=1)     | <--> | Pod N (hs=N)     |
+| Active + Passive | HTTP | Active + Passive | HTTP | Active + Passive |
+| Local SQLite WAL |Bridge| Local SQLite WAL |Bridge| Local SQLite WAL |
 | VIP_0 + BlockVol |      | VIP_1 + BlockVol |      | VIP_N + BlockVol |
 +--------+---------+      +--------+---------+      +--------+---------+
          |                          |                          |
@@ -55,14 +55,15 @@ In **Model 2**, edge proxies accept inbound client and SMTP traffic without loca
                                     v
              +---------------------------------------------+
              | Shared MariaDB Cluster (3-Node Galera / HA) |
-             | - Directory, Policies, Audit, System Logs   |
+             | - Directory, Servers, Audit, System Logs    |
              | - Outbound Relay Spool (FOR UPDATE SKIP     |
              |   LOCKED across multiple MTA workers)       |
              +---------------------------------------------+
 ```
 
-:::info Current production readiness vs. roadmap items
-The MariaDB directory, centralized `system_logs`, Expand-and-Contract schema checks (`min_compatible` and `-- migrate:contract`), and MariaDB outbound relay spool (`SELECT ... FOR UPDATE SKIP LOCKED` across multiple MTA daemons) are active in production today. Full single-domain per-user `users.homeserver` proxy routing on the edge gateway and shared replication for remaining non-mailbox directories (`quarantine/`, `moderation/`, `antispam` rules, `oab/`, and cross-node `notify` wake events) are scheduled in the upcoming Model 2 proxy phase. Today, multi-domain deployments partition domains across independent pods behind your front L4/L7 proxy while pointing every pod at the shared MariaDB cluster or isolated per-domain DBs.
+:::info Front-door routing & signed inter-pod HTTP bridge
+- **Transparent front-door routing**: Gateway HTTPS (`X-Hermex-Internal-Auth` HMAC hop guard), IMAP (`X-HERMEX-PROXY`), POP3, ManageSieve, and MTA SMTP/LMTP automatically forward client sessions and deliveries to the owning pod resolved from MariaDB `users.homeserver` and `domains.homeserver`.
+- **Cross-mailbox & Admin pod bridge**: Under `/_internal/cluster/pod/` (authenticated via HMAC timestamp and single-use nonce using `internal_pod_secret`), pods transparently delegate cross-mailbox Send-As/Sent-Copy, Webmail/EWS/ActiveSync/CalDAV/CardDAV/NSPI lookups, public folders, Outlook `RopLogon` `ecWrongServer` redirects, remote Admin store/quarantine/export/import ops, cluster `BayesModel.Merge`, and streaming `pod-<node>.tar.gz` backups. Background IMAP migrations, wake events, and retention sweeps filter strictly to each pod's local `node_id`.
 :::
 
 ---

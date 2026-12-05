@@ -1,14 +1,18 @@
 package podbridge
 
 import (
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 
+	"hermex/internal/atomicfile"
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
 	"hermex/internal/mbox"
@@ -475,27 +479,42 @@ func (h *Handler) handleAdminImport(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func writeTempPSTArchive(body io.Reader) (string, int64, error) {
+	var rnd [16]byte
+	if _, err := rand.Read(rnd[:]); err != nil {
+		return "", 0, err
+	}
+	tmpPath := filepath.Join(os.TempDir(), "hermex-pod-pst-"+hex.EncodeToString(rnd[:])+".pst")
+	var size int64
+	if err := atomicfile.WriteFunc(tmpPath, 0o600, func(w io.Writer) error {
+		n, cErr := io.Copy(w, body)
+		size = n
+		return cErr
+	}); err != nil {
+		return "", 0, err
+	}
+	return tmpPath, size, nil
+}
+
 func (h *Handler) importPSTFromBody(st *objectstore.Store, body io.Reader, dryRun, skipDedup bool) (ArchiveImportStats, error) {
-	tmp, err := os.CreateTemp("", "hermex-pod-pst-*")
+	tmpPath, n, err := writeTempPSTArchive(body)
 	if err != nil {
 		return ArchiveImportStats{}, err
 	}
 	defer func() {
-		if rErr := os.Remove(tmp.Name()); rErr != nil && !errors.Is(rErr, os.ErrNotExist) && h.cfg.Logger != nil {
+		if rErr := os.Remove(tmpPath); rErr != nil && !errors.Is(rErr, os.ErrNotExist) && h.cfg.Logger != nil {
 			h.cfg.Logger.Emit(logging.Event{
 				Level: logging.LevelWarn, Subsystem: logging.System, Name: "podbridge.pst_tmp_rm.fail", Err: rErr.Error(),
 			})
 		}
 	}()
-	n, err := io.Copy(tmp, body)
+	// #nosec G304 -- tmpPath is freshly generated with CSPRNG bytes inside os.TempDir()
+	f, err := os.Open(tmpPath)
 	if err != nil {
-		if cErr := tmp.Close(); cErr != nil {
-			return ArchiveImportStats{}, cErr
-		}
 		return ArchiveImportStats{}, err
 	}
-	stats, iErr := pst.ImportMailbox(st, tmp, n, pst.ImportOptions{DryRun: dryRun, SkipDedup: skipDedup})
-	if cErr := tmp.Close(); cErr != nil && iErr == nil {
+	stats, iErr := pst.ImportMailbox(st, f, n, pst.ImportOptions{DryRun: dryRun, SkipDedup: skipDedup})
+	if cErr := f.Close(); cErr != nil && iErr == nil {
 		return ArchiveImportStats{}, cErr
 	}
 	if iErr != nil {
