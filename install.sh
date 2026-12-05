@@ -896,7 +896,7 @@ main() {
 	require_root
 	parse_args "$@"
 	detect_os
-	"cmd_${command}"
+	"cmd_${command//-/_}"
 }
 
 main "$@"
