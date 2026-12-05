@@ -2,6 +2,7 @@ package admin
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"hermex/internal/mbox"
 	"hermex/internal/migrateops"
 	"hermex/internal/objectstore"
+	"hermex/internal/podbridge"
 	"hermex/internal/pst"
 )
 
@@ -316,30 +318,20 @@ func sanitizeDownloadName(email, ext string) string {
 	return safe + "." + ext
 }
 
-func (s *Server) openUserStore(w http.ResponseWriter, email string) (*objectstore.Store, bool) {
+func (s *Server) exportMailboxBytes(w http.ResponseWriter, email, format, folder string) ([]byte, string, bool) {
 	u, found, err := s.dir.GetUser(email)
 	if err != nil {
 		s.fail(w, "server error", err, http.StatusInternalServerError)
-		return nil, false
+		return nil, "", false
 	}
 	if !found {
 		http.Error(w, "no such user", http.StatusNotFound)
-		return nil, false
+		return nil, "", false
 	}
-	st, err := objectstore.OpenExisting(u.Maildir)
-	if errors.Is(err, objectstore.ErrNotProvisioned) {
-		http.Error(w, "mailbox not provisioned", http.StatusNotFound)
-		return nil, false
+	if nodeID, remote := s.remoteUserNode(u.Username); remote {
+		return s.exportRemoteMailboxBytes(w, nodeID, u, format, folder)
 	}
-	if err != nil {
-		s.fail(w, "could not open mailbox", err, http.StatusInternalServerError)
-		return nil, false
-	}
-	return st, true
-}
-
-func (s *Server) exportMailboxBytes(w http.ResponseWriter, email, format, folder string) ([]byte, string, bool) {
-	st, ok := s.openUserStore(w, email)
+	st, ok := s.openExistingUserStore(w, u.Maildir)
 	if !ok {
 		return nil, "", false
 	}
@@ -359,6 +351,38 @@ func (s *Server) exportMailboxBytes(w http.ResponseWriter, email, format, folder
 	if err := exportMBOXStream(st, folder, &buf); err != nil {
 		s.fail(w, "could not export mbox", err, http.StatusInternalServerError)
 		return nil, "", false
+	}
+	return buf.Bytes(), "application/mbox; charset=utf-8", true
+}
+
+func (s *Server) openExistingUserStore(w http.ResponseWriter, maildir string) (*objectstore.Store, bool) {
+	st, err := objectstore.OpenExisting(maildir)
+	if errors.Is(err, objectstore.ErrNotProvisioned) {
+		http.Error(w, "mailbox not provisioned", http.StatusNotFound)
+		return nil, false
+	}
+	if err != nil {
+		s.fail(w, "could not open mailbox", err, http.StatusInternalServerError)
+		return nil, false
+	}
+	return st, true
+}
+
+func (s *Server) exportRemoteMailboxBytes(w http.ResponseWriter, nodeID int, u directory.UserDetail, format, folder string) ([]byte, string, bool) {
+	var buf bytes.Buffer
+	err := s.bridge.AdminExportStream(context.Background(), nodeID, podbridge.ExportParams{
+		Email: u.Username, Maildir: u.Maildir, Format: format, Folder: folder,
+	}, &buf)
+	if err != nil {
+		if strings.Contains(err.Error(), objectstore.ErrNotProvisioned.Error()) {
+			http.Error(w, "mailbox not provisioned", http.StatusNotFound)
+			return nil, "", false
+		}
+		s.fail(w, "could not export "+format, err, http.StatusInternalServerError)
+		return nil, "", false
+	}
+	if format == "pst" {
+		return buf.Bytes(), "application/vnd.ms-outlook", true
 	}
 	return buf.Bytes(), "application/mbox; charset=utf-8", true
 }
@@ -474,7 +498,39 @@ func resolveDefaultImportFolder(st *objectstore.Store, name string) int64 {
 	return 0
 }
 
+func (s *Server) runRemoteArchiveImport(nodeID int, u directory.UserDetail, f multipart.File, format, folder string, dryRun, skipDedup bool) (any, error) {
+	defFID := s.resolveRemoteDefaultFolderID(u.Maildir, folder)
+	return s.bridge.AdminImportStream(context.Background(), nodeID, podbridge.ImportParams{
+		Email:         u.Username,
+		Maildir:       u.Maildir,
+		Format:        format,
+		DefaultFolder: defFID,
+		DryRun:        dryRun,
+		SkipDedup:     skipDedup,
+	}, f)
+}
+
+func (s *Server) resolveRemoteDefaultFolderID(maildir, folder string) int64 {
+	trimmed := strings.TrimSpace(folder)
+	if trimmed == "" || s.store == nil {
+		return 0
+	}
+	folders, err := s.store.ListFolders(maildir)
+	if err != nil {
+		return 0
+	}
+	for _, fld := range folders {
+		if strings.EqualFold(fld.DisplayName, trimmed) {
+			return fld.ID
+		}
+	}
+	return 0
+}
+
 func (s *Server) runArchiveImport(u directory.UserDetail, f multipart.File, format, folder string, dryRun, skipDedup bool) (any, error) {
+	if nodeID, remote := s.remoteUserNode(u.Username); remote {
+		return s.runRemoteArchiveImport(nodeID, u, f, format, folder, dryRun, skipDedup)
+	}
 	st, err := objectstore.OpenExisting(u.Maildir)
 	if err != nil {
 		return nil, err
@@ -528,7 +584,9 @@ func (s *Server) handleImportPST(w http.ResponseWriter, r *http.Request) {
 }
 
 type adminBulkDir struct {
-	dir Directory
+	dir    Directory
+	bridge *podbridge.Client
+	store  MailboxStore
 }
 
 func (a adminBulkDir) CreateUser(username, password, maildir string) (int64, error) {
@@ -548,6 +606,9 @@ func (a adminBulkDir) CreateAlias(alias, main string) error {
 }
 
 func (a adminBulkDir) EnsureMailbox(maildir string) error {
+	if nodeID, remote := resolveRemoteMaildirNode(a.dir, a.bridge, maildir); remote {
+		return a.bridge.ProvisionRemoteMailbox(nodeID, maildir)
+	}
 	if err := os.MkdirAll(maildir, 0o700); err != nil {
 		return err
 	}
@@ -559,6 +620,9 @@ func (a adminBulkDir) EnsureMailbox(maildir string) error {
 }
 
 func (a adminBulkDir) SetQuota(maildir string, q objectstore.QuotaLimits) error {
+	if a.store != nil {
+		return a.store.SetQuota(maildir, q)
+	}
 	return withExistingStore(maildir, func(st *objectstore.Store) error {
 		return st.SetQuota(q)
 	})
@@ -666,7 +730,7 @@ func (s *Server) handleBulkCreateUsers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer cleanup()
-	sum, err := migrateops.ImportUsersCSV(adminBulkDir{dir: s.dir}, rd, s.csvBulkOpts(claimsOf(r).UserID, dryRun))
+	sum, err := migrateops.ImportUsersCSV(adminBulkDir{dir: s.dir, bridge: s.bridge, store: s.store}, rd, s.csvBulkOpts(claimsOf(r).UserID, dryRun))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -683,7 +747,7 @@ func (s *Server) handleBulkCreateAliases(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	defer cleanup()
-	sum, err := migrateops.ImportAliasesCSV(adminBulkDir{dir: s.dir}, rd, s.csvBulkOpts(claimsOf(r).UserID, dryRun))
+	sum, err := migrateops.ImportAliasesCSV(adminBulkDir{dir: s.dir, bridge: s.bridge, store: s.store}, rd, s.csvBulkOpts(claimsOf(r).UserID, dryRun))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return

@@ -1,34 +1,78 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"hermex/internal/admin"
+	"hermex/internal/cluster"
 	"hermex/internal/config"
 	"hermex/internal/directory"
 	"hermex/internal/objectstore"
+	"hermex/internal/podbridge"
 )
 
-func newOperatorHooks(dir *directory.SQLDirectory, db *sql.DB, cfg *config.Config) admin.OperatorHooks {
+func newOperatorHooks(dir *directory.SQLDirectory, db *sql.DB, cfg *config.Config, router *cluster.Router, bridge *podbridge.Client) admin.OperatorHooks {
+	m := clusterMaint{dir: dir, cfg: cfg, router: router, bridge: bridge}
 	return admin.OperatorHooks{
-		EnsureSchema:       dir.EnsureSchema,
-		ExportDKIM:         func(domain string) (string, error) { return exportDKIMHook(dir, domain) },
-		ProvisionMailboxes: func() (int, error) { return provisionMailboxesHook(dir) },
+		EnsureSchema: dir.EnsureSchema,
+		ExportDKIM:   func(domain string) (string, error) { return exportDKIMHook(dir, domain) },
+		ProvisionMailboxes: func() (int, error) {
+			_, _, totalCreated, _, err := m.provisionMailboxes(context.Background())
+			return totalCreated, err
+		},
 		CheckMailbox: func(target string, repair, recover bool) (string, error) {
-			return runCheckMailboxHook(dir, target, repair, recover)
+			return runCheckMailboxHook(m, target, repair, recover)
 		},
-		SweepContent:     func(email string) (string, error) { return sweepContentHook(dir, email) },
-		PruneEML:         func(target string, days int) (string, error) { return runPruneEMLHook(dir, target, days) },
-		BackfillPreviews: func(target string) (string, error) { return runBackfillHook(dir, target) },
+		SweepContent: func(email string) (string, error) {
+			n, err := m.sweepContent(context.Background(), email)
+			if err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("swept %d orphan files", n), nil
+		},
+		PruneEML: func(target string, days int) (string, error) {
+			files, boxes, _, reclaimed, _, err := m.pruneEML(context.Background(), target, days, nil)
+			if err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("pruned %d cached wire copies (%d bytes) from %d mailbox(es)", files, reclaimed, boxes), nil
+		},
+		BackfillPreviews: func(target string) (string, error) {
+			rows, boxes, _, _, err := m.backfillPreviews(context.Background(), target, nil)
+			if err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("filled %d message row(s) in %d mailbox(es)", rows, boxes), nil
+		},
 		MoveMail: func(email, srcFolder, dstFolder string, uids []uint32, copyOnly bool) (string, error) {
-			return runMoveMailHook(dir, email, srcFolder, dstFolder, uids, copyOnly)
+			src, err := resolveFolderArg(srcFolder)
+			if err != nil {
+				return "", err
+			}
+			dst, err := resolveFolderArg(dstFolder)
+			if err != nil {
+				return "", err
+			}
+			moved, err := m.moveMail(context.Background(), email, src, dst, uids, copyOnly)
+			if err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("processed %d/%d messages", moved, len(uids)), nil
 		},
-		BackupMail: func(target, destDir string) (string, error) { return runBackupMailHook(dir, cfg, target, destDir) },
+		BackupMail: func(target, destDir string) (string, error) {
+			if strings.TrimSpace(destDir) == "" {
+				return "", fmt.Errorf("dest_dir is required")
+			}
+			done, _, opened, _, _, err := m.backupMail(context.Background(), target, destDir)
+			if err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("backed up %d/%d stores into %s", done, opened, destDir), nil
+		},
 		BackupDB: func(includeLogs bool, output string) (string, error) {
 			return runBackupDBHook(db, cfg, includeLogs, output)
 		},
@@ -46,68 +90,23 @@ func exportDKIMHook(dir *directory.SQLDirectory, domain string) (string, error) 
 	return fmt.Sprintf("selector: %s._domainkey.%s\n%s", selector, domain, string(pem)), nil
 }
 
-func provisionMailboxesHook(dir *directory.SQLDirectory) (int, error) {
-	dirs, err := dir.Maildirs()
-	if err != nil {
-		return 0, err
-	}
-	created := 0
-	for _, md := range dirs {
-		if _, statErr := os.Stat(filepath.Join(md, "objects.sqlite3")); statErr == nil {
-			continue
-		}
-		st, oErr := objectstore.Open(md)
-		if oErr != nil {
-			return created, oErr
-		}
-		if cErr := st.Close(); cErr != nil {
-			return created, cErr
-		}
-		created++
-	}
-	return created, nil
-}
-
-func sweepContentHook(dir *directory.SQLDirectory, email string) (string, error) {
-	md, ok := dir.Resolve(email)
-	if !ok {
-		return "", fmt.Errorf("unknown mailbox %s", email)
-	}
-	st, err := objectstore.OpenExisting(md)
-	if err != nil {
-		return "", err
-	}
-	defer closeLogged("mailbox "+md, st)
-	n, err := st.SweepOrphanContent()
-	if err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("swept %d orphan files", n), nil
-}
-
-func resolveMaildirsErr(dir *directory.SQLDirectory, target string) ([]string, error) {
-	if target == "all" {
-		return dir.Maildirs()
-	}
-	md, ok := dir.Resolve(target)
-	if !ok {
-		return nil, fmt.Errorf("unknown mailbox %s", target)
-	}
-	return []string{md}, nil
-}
-
-func runCheckMailboxHook(dir *directory.SQLDirectory, target string, repair, recover bool) (string, error) {
-	maildirs, err := resolveMaildirsErr(dir, target)
-	if err != nil {
-		return "", err
-	}
+func runCheckMailboxHook(m clusterMaint, target string, repair, recover bool) (string, error) {
 	var lines []string
-	for _, md := range maildirs {
-		line, cErr := checkOneMailboxHook(md, repair, recover)
-		if cErr != nil {
-			return "", cErr
-		}
+	_, _, _, err := m.checkMailboxes(context.Background(), target, repair, recover, func(line string) {
 		lines = append(lines, line)
+	})
+	if err != nil {
+		return "", err
+	}
+	local, _, rErr := m.resolveTargets(target)
+	if rErr == nil {
+		for _, md := range local {
+			line, cErr := checkOneMailboxHook(md, false, false)
+			if cErr != nil {
+				return "", cErr
+			}
+			lines = append(lines, line)
+		}
 	}
 	return strings.Join(lines, "\n"), nil
 }
@@ -158,98 +157,6 @@ func repairMailboxHook(md string) error {
 	defer closeLogged("mailbox "+md, st)
 	_, err = st.RepairMailbox()
 	return err
-}
-
-func runPruneEMLHook(dir *directory.SQLDirectory, target string, days int) (string, error) {
-	if days <= 0 {
-		days = 30
-	}
-	maildirs, err := resolveMaildirsErr(dir, target)
-	if err != nil {
-		return "", err
-	}
-	cutoff := retentionCutoff(time.Now(), days)
-	var files, boxes int
-	var reclaimed int64
-	for _, md := range maildirs {
-		st, oErr := objectstore.OpenExisting(md)
-		if oErr != nil {
-			continue
-		}
-		n, bytes, pErr := st.PruneEMLCache(cutoff)
-		closeLogged("mailbox "+md, st)
-		if pErr != nil {
-			return "", pErr
-		}
-		files += n
-		reclaimed += bytes
-		if n > 0 {
-			boxes++
-		}
-	}
-	return fmt.Sprintf("pruned %d cached wire copies (%d bytes) from %d mailbox(es)", files, reclaimed, boxes), nil
-}
-
-func runBackfillHook(dir *directory.SQLDirectory, target string) (string, error) {
-	maildirs, err := resolveMaildirsErr(dir, target)
-	if err != nil {
-		return "", err
-	}
-	var rows, boxes int
-	for _, md := range maildirs {
-		st, oErr := objectstore.OpenExisting(md)
-		if oErr != nil {
-			continue
-		}
-		n, bErr := st.BackfillPreviews()
-		closeLogged("mailbox "+md, st)
-		if bErr != nil {
-			return "", bErr
-		}
-		rows += n
-		if n > 0 {
-			boxes++
-		}
-	}
-	return fmt.Sprintf("filled %d message row(s) in %d mailbox(es)", rows, boxes), nil
-}
-
-func runMoveMailHook(dir *directory.SQLDirectory, email, srcFolder, dstFolder string, uids []uint32, copyOnly bool) (string, error) {
-	src, err := resolveFolderArg(srcFolder)
-	if err != nil {
-		return "", err
-	}
-	dst, err := resolveFolderArg(dstFolder)
-	if err != nil {
-		return "", err
-	}
-	md, ok := dir.Resolve(email)
-	if !ok {
-		return "", fmt.Errorf("unknown mailbox %s", email)
-	}
-	st, err := objectstore.OpenExisting(md)
-	if err != nil {
-		return "", err
-	}
-	defer closeLogged("mailbox "+md, st)
-	moved := relocateAll(st, src, dst, uids, copyOnly)
-	return fmt.Sprintf("processed %d/%d messages", moved, len(uids)), nil
-}
-
-func runBackupMailHook(dir *directory.SQLDirectory, cfg *config.Config, target, destDir string) (string, error) {
-	if strings.TrimSpace(destDir) == "" {
-		return "", fmt.Errorf("dest_dir is required")
-	}
-	maildirs, err := resolveMaildirsErr(dir, target)
-	if err != nil {
-		return "", err
-	}
-	var sources []backupSource
-	for _, md := range maildirs {
-		sources = append(sources, backupSource{md, backupRel(cfg, md)})
-	}
-	done, opened := copyStores(sources, destDir)
-	return fmt.Sprintf("backed up %d/%d stores into %s", done, opened, destDir), nil
 }
 
 func runBackupDBHook(db *sql.DB, cfg *config.Config, includeLogs bool, output string) (string, error) {

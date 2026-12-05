@@ -320,12 +320,7 @@ func runListHeldItems(c *cmdContext) {
 		log.Fatalf("hermex-admin: list-held-items: unknown user %s", c.args[1])
 	}
 	limit := parseHeldLimitArg(c.args[2:])
-	st, err := objectstore.OpenExisting(u.Maildir)
-	if err != nil {
-		log.Fatalf("hermex-admin: list-held-items: open store: %v", err)
-	}
-	defer closeLogged("the mailbox store", st)
-	items, err := st.ListHeldItems(limit)
+	items, err := c.mailboxStore().ListHeldItems(u.Maildir, limit)
 	if err != nil {
 		log.Fatalf("hermex-admin: list-held-items: %v", err)
 	}
@@ -365,12 +360,7 @@ func runExportHeldItem(c *cmdContext) {
 		log.Fatalf("hermex-admin: export-held-item: unknown user %s", c.args[1])
 	}
 	mid := parseCLIID(c.args[2], "export-held-item")
-	st, err := objectstore.OpenExisting(u.Maildir)
-	if err != nil {
-		log.Fatalf("hermex-admin: export-held-item: open store: %v", err)
-	}
-	defer closeLogged("the mailbox store", st)
-	raw, err := st.ExportHeldItem(mid)
+	raw, err := c.mailboxStore().ExportHeldItem(u.Maildir, mid)
 	if err != nil {
 		log.Fatalf("hermex-admin: export-held-item: %v", err)
 	}

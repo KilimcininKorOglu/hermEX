@@ -323,8 +323,12 @@ func RenderAuditNDJSON(items []directory.AuditEvent) []byte {
 		if err != nil {
 			continue
 		}
-		buf.Write(line)
-		buf.WriteByte('\n')
+		if _, wErr := buf.Write(line); wErr != nil {
+			return buf.Bytes()
+		}
+		if bErr := buf.WriteByte('\n'); bErr != nil {
+			return buf.Bytes()
+		}
 	}
 	return buf.Bytes()
 }

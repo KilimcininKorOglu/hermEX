@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"strconv"
@@ -67,19 +68,11 @@ func runMoveMail(c *cmdContext) {
 		log.Fatalf("hermex-admin: %v", err)
 	}
 
-	maildir, ok := c.dir.Resolve(target)
-	if !ok {
-		log.Fatalf("hermex-admin: unknown or unreceivable mailbox: %s", target)
+	moved, mErr := c.maint().moveMail(context.Background(), target, src, dst, uids, copyOnly)
+	if mErr != nil {
+		log.Fatalf("hermex-admin: %v", mErr)
 	}
-	// OpenExisting, not Open: a typo in the address must not provision an empty
-	// mailbox and then report that it moved nothing.
-	store, err := objectstore.OpenExisting(maildir)
-	if err != nil {
-		log.Fatalf("hermex-admin: open mailbox %s: %v", maildir, err)
-	}
-	defer closeLogged("mailbox "+maildir, store)
-
-	reportRelocation(relocateAll(store, src, dst, uids, copyOnly), len(uids), target, copyOnly)
+	reportRelocation(moved, len(uids), target, copyOnly)
 }
 
 // relocateAll relocates every message and returns how many succeeded. One

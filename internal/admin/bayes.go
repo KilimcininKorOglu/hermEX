@@ -2,7 +2,9 @@ package admin
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -71,16 +73,57 @@ func (s *Server) localBayesMaildirs() ([]string, error) {
 	return s.dir.Maildirs()
 }
 
-// performBayesRetrain builds a Bayes model from local-node provisioned mailboxes and stores
-// it in MariaDB (or legacy disk path for non-DB unit test fakes).
+// performBayesRetrain builds a Bayes model from local-node (or full cluster when
+// pod bridge is wired) provisioned mailboxes and stores it in MariaDB (or legacy
+// disk path for non-DB unit test fakes).
 func (s *Server) performBayesRetrain() (string, error) {
+	if s.bridge != nil && s.bridge.Router() != nil {
+		return s.performClusterBayesRetrain()
+	}
 	dirs, err := s.localBayesMaildirs()
 	if err != nil {
 		return "", err
 	}
 	model := antispam.NewBayesModel()
-	limit := perMailboxCap(len(dirs))
+	nspam, nham, nbox := s.trainBayesDirs(model, dirs)
+	if err := s.persistRetrainedModel(model); err != nil {
+		return "", err
+	}
+	return msg("tasks.retrained", strconv.Itoa(nspam), strconv.Itoa(nham), strconv.Itoa(nbox)), nil
+}
+
+func (s *Server) performClusterBayesRetrain() (string, error) {
+	model := antispam.NewBayesModel()
 	var nspam, nham, nbox int
+	for _, srv := range s.bridge.Router().EnabledServers() {
+		if s.bridge.IsLocalNode(srv.ID) {
+			dirs, err := s.localBayesMaildirs()
+			if err != nil {
+				return "", err
+			}
+			ls, lh, lb := s.trainBayesDirs(model, dirs)
+			nspam, nham, nbox = nspam+ls, nham+lh, nbox+lb
+			continue
+		}
+		resp, err := s.bridge.CollectBayes(context.Background(), srv.ID)
+		if err != nil {
+			return "", fmt.Errorf("collect bayes from node %d: %w", srv.ID, err)
+		}
+		if resp.Model != nil {
+			model.Merge(resp.Model)
+			nspam += resp.Model.SpamMsgs
+			nham += resp.Model.HamMsgs
+		}
+		nbox += resp.Mailboxes
+	}
+	if err := s.persistRetrainedModel(model); err != nil {
+		return "", err
+	}
+	return msg("tasks.retrained", strconv.Itoa(nspam), strconv.Itoa(nham), strconv.Itoa(nbox)), nil
+}
+
+func (s *Server) trainBayesDirs(model *antispam.BayesModel, dirs []string) (nspam, nham, nbox int) {
+	limit := perMailboxCap(len(dirs))
 	for _, dir := range dirs {
 		st, err := objectstore.OpenExisting(dir)
 		if errors.Is(err, objectstore.ErrNotProvisioned) {
@@ -99,10 +142,7 @@ func (s *Server) performBayesRetrain() (string, error) {
 		}
 		nbox++
 	}
-	if err := s.persistRetrainedModel(model); err != nil {
-		return "", err
-	}
-	return msg("tasks.retrained", strconv.Itoa(nspam), strconv.Itoa(nham), strconv.Itoa(nbox)), nil
+	return nspam, nham, nbox
 }
 
 func (s *Server) persistRetrainedModel(model *antispam.BayesModel) error {

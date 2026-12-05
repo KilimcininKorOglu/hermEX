@@ -572,7 +572,7 @@
   },
   "servers": {
     "title": "Cluster servers",
-    "desc": "Manage backend mailbox pods (0-255) for Model 2 homeserver routing and domain inheritance.",
+    "desc": "Manage backend mailbox pods (0-255) for homeserver routing and domain inheritance.",
     "addTitle": "Register server node",
     "addDesc": "Add a backend pod entry with its internal service endpoints.",
     "listTitle": "Registered nodes",

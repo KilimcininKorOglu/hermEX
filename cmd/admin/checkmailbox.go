@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"log"
 	"os"
@@ -24,20 +25,15 @@ func runCheckMailbox(c *cmdContext) {
 			log.Fatalf("hermex-admin: unknown option %q; want --repair or --recover", arg)
 		}
 	}
-	maildirs := resolveMaildirs(c.dir, c.args[1])
-
-	var checked, withFindings int
-	for _, md := range maildirs {
-		findings, ok := checkOneMailbox(md, repair, recover)
-		if !ok {
-			continue
-		}
-		checked++
-		if len(findings) > 0 {
-			withFindings++
-		}
+	checked, withFindings, first, cErr := c.maint().checkMailboxes(context.Background(), c.args[1], repair, recover, func(line string) {
+		outln(line)
+	})
+	if cErr != nil {
+		log.Fatalf("hermex-admin: check-mailbox: %v", cErr)
 	}
-	requireOpened(checked, maildirs)
+	if checked == 0 && first != "" {
+		log.Fatalf("hermex-admin: no mailbox opened; the first was %s. Run this where the mailbox paths resolve.", first)
+	}
 	outf("checked %d mailbox(es), %d still carrying a finding\n", checked, withFindings)
 	if withFindings > 0 {
 		os.Exit(1)

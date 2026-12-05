@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -11,11 +12,13 @@ import (
 	"strconv"
 	"strings"
 
+	"hermex/internal/admin"
 	"hermex/internal/atomicfile"
 	"hermex/internal/directory"
 	"hermex/internal/mbox"
 	"hermex/internal/migrateops"
 	"hermex/internal/objectstore"
+	"hermex/internal/podbridge"
 	"hermex/internal/pst"
 )
 
@@ -117,7 +120,9 @@ func newCLIFlagSet(name string) *flag.FlagSet {
 }
 
 type cliBulkDir struct {
-	dir *directory.SQLDirectory
+	dir    *directory.SQLDirectory
+	bridge *podbridge.Client
+	store  admin.MailboxStore
 }
 
 func (b cliBulkDir) CreateUser(username, password, maildir string) (int64, error) {
@@ -137,6 +142,11 @@ func (b cliBulkDir) CreateAlias(alias, main string) error {
 }
 
 func (b cliBulkDir) EnsureMailbox(maildir string) error {
+	if b.bridge != nil {
+		if hs, ok, err := b.dir.HomeserverForMaildir(maildir); err == nil && ok && !b.bridge.IsLocalNode(hs) {
+			return b.bridge.ProvisionRemoteMailbox(hs, maildir)
+		}
+	}
 	if err := os.MkdirAll(maildir, 0o700); err != nil {
 		return err
 	}
@@ -148,6 +158,9 @@ func (b cliBulkDir) EnsureMailbox(maildir string) error {
 }
 
 func (b cliBulkDir) SetQuota(maildir string, q objectstore.QuotaLimits) error {
+	if b.store != nil {
+		return b.store.SetQuota(maildir, q)
+	}
 	st, err := objectstore.OpenExisting(maildir)
 	if err != nil {
 		return err
@@ -345,9 +358,24 @@ func runExportMBOX(c *cmdContext) {
 		}
 		folder = val
 	}
+	dest := filepath.Clean(c.args[2])
+	if nodeID, remote := c.maint().remoteUserNode(c.args[1]); remote {
+		u, found, err := c.dir.GetUser(strings.TrimSpace(c.args[1]))
+		if err != nil || !found {
+			log.Fatalf("hermex-admin: user %q not found (%v)", c.args[1], err)
+		}
+		if err := atomicfile.WriteFunc(dest, 0o600, func(w io.Writer) error {
+			return c.bridge.AdminExportStream(context.Background(), nodeID, podbridge.ExportParams{
+				Email: u.Username, Maildir: u.Maildir, Format: "mbox", Folder: folder,
+			}, w)
+		}); err != nil {
+			log.Fatalf("hermex-admin: export-mbox: %v", err)
+		}
+		outf("exported mbox to %s\n", dest)
+		return
+	}
 	st := openCLIUserStore(c, c.args[1])
 	defer closeLogged(c.args[1], st)
-	dest := filepath.Clean(c.args[2])
 	var stats mbox.Stats
 	err := atomicfile.WriteFunc(dest, 0o600, func(w io.Writer) error {
 		s, wErr := writeMBOXExport(st, folder, w)
@@ -384,19 +412,52 @@ func runImportMBOX(c *cmdContext) {
 	if err := fs.Parse(c.args[3:]); err != nil {
 		log.Fatalf("hermex-admin: import-mbox: %v", err)
 	}
-	st := openCLIUserStore(c, c.args[1])
-	defer closeLogged(c.args[1], st)
 	f, err := os.Open(filepath.Clean(c.args[2]))
 	if err != nil {
 		log.Fatalf("hermex-admin: import-mbox: %v", err)
 	}
 	defer closeLogged(c.args[2], f)
+	if nodeID, remote := c.maint().remoteUserNode(c.args[1]); remote {
+		u, found, uErr := c.dir.GetUser(strings.TrimSpace(c.args[1]))
+		if uErr != nil || !found {
+			log.Fatalf("hermex-admin: user %q not found (%v)", c.args[1], uErr)
+		}
+		stats, iErr := c.bridge.AdminImportStream(context.Background(), nodeID, podbridge.ImportParams{
+			Email: u.Username, Maildir: u.Maildir, Format: "mbox",
+			DefaultFolder: resolveRemoteCLIFolderID(c.mailboxStore(), u.Maildir, *folder),
+			DryRun:        *dryRun, SkipDedup: *skipDedup,
+		}, f)
+		if iErr != nil {
+			log.Fatalf("hermex-admin: import-mbox: %v", iErr)
+		}
+		outf("imported mbox total=%d copied=%d skipped=%d failed=%d dry_run=%t\n", stats.Total, stats.Copied, stats.Skipped, stats.Failed, *dryRun)
+		return
+	}
+	st := openCLIUserStore(c, c.args[1])
+	defer closeLogged(c.args[1], st)
 	defID := resolveCLIFolderID(st, *folder)
 	stats, err := mbox.Import(st, defID, f, mbox.ImportOptions{DryRun: *dryRun, SkipDedup: *skipDedup})
 	if err != nil {
 		log.Fatalf("hermex-admin: import-mbox: %v", err)
 	}
 	outf("imported mbox total=%d copied=%d skipped=%d failed=%d dry_run=%t\n", stats.Total, stats.Copied, stats.Skipped, stats.Failed, *dryRun)
+}
+
+func resolveRemoteCLIFolderID(ms admin.MailboxStore, maildir, name string) int64 {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" || ms == nil {
+		return 0
+	}
+	folders, err := ms.ListFolders(maildir)
+	if err != nil {
+		return 0
+	}
+	for _, f := range folders {
+		if strings.EqualFold(f.DisplayName, trimmed) {
+			return f.ID
+		}
+	}
+	return 0
 }
 
 func resolveCLIFolderID(st *objectstore.Store, name string) int64 {
@@ -417,9 +478,24 @@ func resolveCLIFolderID(st *objectstore.Store, name string) int64 {
 }
 
 func runExportPST(c *cmdContext) {
+	dest := filepath.Clean(c.args[2])
+	if nodeID, remote := c.maint().remoteUserNode(c.args[1]); remote {
+		u, found, err := c.dir.GetUser(strings.TrimSpace(c.args[1]))
+		if err != nil || !found {
+			log.Fatalf("hermex-admin: user %q not found (%v)", c.args[1], err)
+		}
+		if err := atomicfile.WriteFunc(dest, 0o600, func(w io.Writer) error {
+			return c.bridge.AdminExportStream(context.Background(), nodeID, podbridge.ExportParams{
+				Email: u.Username, Maildir: u.Maildir, Format: "pst",
+			}, w)
+		}); err != nil {
+			log.Fatalf("hermex-admin: export-pst: %v", err)
+		}
+		outf("exported pst to %s\n", dest)
+		return
+	}
 	st := openCLIUserStore(c, c.args[1])
 	defer closeLogged(c.args[1], st)
-	dest := filepath.Clean(c.args[2])
 	var count int
 	err := atomicfile.WriteFunc(dest, 0o600, func(w io.Writer) error {
 		n, wErr := pst.ExportMailbox(st, w)
@@ -439,13 +515,28 @@ func runImportPST(c *cmdContext) {
 	if err := fs.Parse(c.args[3:]); err != nil {
 		log.Fatalf("hermex-admin: import-pst: %v", err)
 	}
-	st := openCLIUserStore(c, c.args[1])
-	defer closeLogged(c.args[1], st)
 	f, err := os.Open(filepath.Clean(c.args[2]))
 	if err != nil {
 		log.Fatalf("hermex-admin: import-pst: %v", err)
 	}
 	defer closeLogged(c.args[2], f)
+	if nodeID, remote := c.maint().remoteUserNode(c.args[1]); remote {
+		u, found, uErr := c.dir.GetUser(strings.TrimSpace(c.args[1]))
+		if uErr != nil || !found {
+			log.Fatalf("hermex-admin: user %q not found (%v)", c.args[1], uErr)
+		}
+		stats, iErr := c.bridge.AdminImportStream(context.Background(), nodeID, podbridge.ImportParams{
+			Email: u.Username, Maildir: u.Maildir, Format: "pst",
+			DryRun: *dryRun, SkipDedup: *skipDedup,
+		}, f)
+		if iErr != nil {
+			log.Fatalf("hermex-admin: import-pst: %v", iErr)
+		}
+		outf("imported pst copied=%d skipped=%d failed=%d dry_run=%t\n", stats.Copied, stats.Skipped, stats.Failed, *dryRun)
+		return
+	}
+	st := openCLIUserStore(c, c.args[1])
+	defer closeLogged(c.args[1], st)
 	info, err := f.Stat()
 	if err != nil {
 		log.Fatalf("hermex-admin: import-pst: %v", err)
@@ -475,11 +566,12 @@ func runBulkCSV(c *cmdContext, aliases bool) {
 		minLen = directory.DefaultMinPasswordLength
 	}
 	opt := migrateops.CSVBulkOptions{DryRun: dryRun, MinPasswordLength: minLen, MaildirFor: c.cfg.MaildirFor}
+	bulk := cliBulkDir{dir: c.dir, bridge: c.bridge, store: c.mailboxStore()}
 	var sum migrateops.BulkSummary
 	if aliases {
-		sum, err = migrateops.ImportAliasesCSV(cliBulkDir{dir: c.dir}, f, opt)
+		sum, err = migrateops.ImportAliasesCSV(bulk, f, opt)
 	} else {
-		sum, err = migrateops.ImportUsersCSV(cliBulkDir{dir: c.dir}, f, opt)
+		sum, err = migrateops.ImportUsersCSV(bulk, f, opt)
 	}
 	if err != nil {
 		log.Fatalf("hermex-admin: %s: %v", c.args[0], err)

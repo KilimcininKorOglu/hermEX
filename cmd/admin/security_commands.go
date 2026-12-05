@@ -1,7 +1,7 @@
 package main
 
 import (
-	"bytes"
+	"context"
 	"fmt"
 	"log"
 	"math"
@@ -12,7 +12,6 @@ import (
 
 	"hermex/internal/antispam"
 	"hermex/internal/directory"
-	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 )
 
@@ -264,32 +263,9 @@ func trainBayesFolder(st *objectstore.Store, m *antispam.BayesModel, fid int64, 
 }
 
 func runRetrainBayes(c *cmdContext) {
-	dirs, err := c.dir.MaildirsByHomeserver(c.cfg.NodeIDValue())
+	nbox, nspam, nham, err := c.maint().retrainBayes(context.Background())
 	if err != nil {
-		log.Fatalf("hermex-admin: retrain-bayes: list maildirs: %v", err)
-	}
-	model := antispam.NewBayesModel()
-	limit := 500
-	if len(dirs) > 1 {
-		limit = max(500/len(dirs), 50)
-	}
-	var nspam, nham, nbox int
-	for idx := range dirs {
-		st, err := objectstore.OpenExisting(dirs[idx])
-		if err != nil {
-			continue
-		}
-		nspam += trainBayesFolder(st, model, int64(mapi.PrivateFIDJunk), true, limit)
-		nham += trainBayesFolder(st, model, int64(mapi.PrivateFIDInbox), false, limit)
-		closeLogged("mailbox store", st)
-		nbox++
-	}
-	var buf bytes.Buffer
-	if err := model.Save(&buf); err != nil {
-		log.Fatalf("hermex-admin: retrain-bayes: encode model: %v", err)
-	}
-	if _, err := c.dir.SaveAntispamArtifact(directory.AntispamArtifactBayesModel, buf.Bytes(), time.Now().Unix()); err != nil {
-		log.Fatalf("hermex-admin: retrain-bayes: save model: %v", err)
+		log.Fatalf("hermex-admin: retrain-bayes: %v", err)
 	}
 	outf("Bayesian filter retrained from %d mailboxes (%d spam, %d ham)\n", nbox, nspam, nham)
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -197,6 +198,23 @@ func (d *SQLDirectory) DomainHomeserver(domain string) (int, bool, error) {
 	}
 	var hs int
 	err := d.db.QueryRow(`SELECT homeserver FROM domains WHERE domainname = ?`, norm).Scan(&hs)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	return hs, true, nil
+}
+
+// HomeserverForMaildir returns the homeserver node ID owning maildir, if any account references it.
+func (d *SQLDirectory) HomeserverForMaildir(maildir string) (int, bool, error) {
+	clean := filepath.Clean(strings.TrimSpace(maildir))
+	if clean == "" || clean == "." {
+		return 0, false, nil
+	}
+	var hs int
+	err := d.db.QueryRow(`SELECT homeserver FROM users WHERE maildir = ? LIMIT 1`, clean).Scan(&hs)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, false, nil
 	}

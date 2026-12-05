@@ -572,7 +572,7 @@
   },
   "servers": {
     "title": "Küme sunucuları",
-    "desc": "Model 2 homeserver yönlendirmesi ve alan adı kalıtımı için arka uç posta kutusu pod'larını (0-255) yönetin.",
+    "desc": "Homeserver yönlendirmesi ve alan adı kalıtımı için arka uç posta kutusu pod'larını (0-255) yönetin.",
     "addTitle": "Sunucu düğümü ekle",
     "addDesc": "Dahili servis endpoint'leriyle bir arka uç pod kaydı oluşturun.",
     "listTitle": "Kayıtlı düğümler",

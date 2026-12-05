@@ -126,6 +126,7 @@ func assertNodeCountsAndSweep(t *testing.T, d *SQLDirectory) {
 	if other0, err := d.CountActiveMailboxesOtherHomeserver(0); err != nil || other0 != 1 {
 		t.Fatalf("CountActiveMailboxesOtherHomeserver(0) = (%d, %v), want 1", other0, err)
 	}
+	assertHomeserverForMaildir(t, d)
 	if users2, err := d.ListUsersByHomeserver(2); err != nil || len(users2) != 2 {
 		t.Fatalf("ListUsersByHomeserver(2) = (%d, %v), want 2", len(users2), err)
 	}
@@ -133,6 +134,20 @@ func assertNodeCountsAndSweep(t *testing.T, d *SQLDirectory) {
 		t.Fatalf("SweepRecoverableItemsForHomeserver(0) = (%d, %v), want (0, nil)", swept, err)
 	}
 	assertDomainHomeserverAndHooks(t, d)
+}
+
+func assertHomeserverForMaildir(t *testing.T, d *SQLDirectory) {
+	t.Helper()
+	uAlice, uOK, uErr := d.GetUser("alice@node2.test")
+	if uErr != nil || !uOK {
+		t.Fatalf("GetUser alice: ok=%v err=%v", uOK, uErr)
+	}
+	if hsDir, okDir, errDir := d.HomeserverForMaildir(uAlice.Maildir); errDir != nil || !okDir || hsDir != 2 {
+		t.Fatalf("HomeserverForMaildir(%q) = (%d, %v, %v), want (2, true, nil)", uAlice.Maildir, hsDir, okDir, errDir)
+	}
+	if _, okMiss, errMiss := d.HomeserverForMaildir("/nonexistent/maildir"); errMiss != nil || okMiss {
+		t.Fatalf("HomeserverForMaildir missing = (%v, %v), want (false, nil)", okMiss, errMiss)
+	}
 }
 
 type recordingClusterHooks struct {

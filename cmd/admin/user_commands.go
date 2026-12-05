@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -13,6 +14,7 @@ import (
 	"hermex/internal/easpolicy"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
+	"hermex/internal/podbridge"
 )
 
 var userCommands = []command{
@@ -236,13 +238,13 @@ func runShowUser(c *cmdContext) {
 	outf("Must Chg Passwd:  %t\n", u.MustChangePassword)
 	outf("Services:         web=%t eas=%t dav=%t sieve=%t jmap=%t smtp=%t pop3-imap=%t chgpasswd=%t\n",
 		u.Web, u.EAS, u.DAV, u.Sieve, u.JMAP, u.SMTP, u.POP3IMAP, u.ChgPasswd)
-	showUserExtended(c.dir, u)
+	showUserExtended(c, u)
 }
 
-func showUserExtended(dir *directory.SQLDirectory, u directory.UserDetail) {
-	showUserAddressing(dir, u.Username)
-	showUserRoles(dir, u.ID)
-	showUserGrants(u.Maildir)
+func showUserExtended(c *cmdContext, u directory.UserDetail) {
+	showUserAddressing(c.dir, u.Username)
+	showUserRoles(c.dir, u.ID)
+	showUserGrants(c.mailboxStore(), u.Maildir)
 }
 
 func showUserRoles(dir *directory.SQLDirectory, uid int64) {
@@ -307,8 +309,7 @@ func showUserPropsDetails(dir *directory.SQLDirectory, email string) {
 	}
 }
 
-func showUserGrants(maildir string) {
-	ms := admin.NewMailboxStore()
+func showUserGrants(ms admin.MailboxStore, maildir string) {
 	if q, used, err := ms.GetQuota(maildir); err == nil {
 		outf("Quotas (KiB):     storage=%d send=%d receive=%d (used: %d bytes)\n",
 			q.StorageKB, q.SendKB, q.ReceiveKB, used)
@@ -645,7 +646,8 @@ func applyBoolUpdates(upd *directory.UserUpdate, o userUpdateOpts) {
 	}
 }
 
-func applyCreateUserDefaults(dir *directory.SQLDirectory, email, maildir string) {
+func applyCreateUserDefaults(c *cmdContext, email, maildir string) {
+	dir := c.dir
 	u, ok, err := dir.GetUser(email)
 	if err != nil || !ok {
 		return
@@ -674,7 +676,7 @@ func applyCreateUserDefaults(dir *directory.SQLDirectory, email, maildir string)
 	if rd.StorageKB > 0 || rd.ReceiveKB > 0 || rd.SendKB > 0 {
 		// #nosec G115 -- quotas in ResolvedUserDefaults fit in uint32 KiB
 		q := objectstore.QuotaLimits{StorageKB: uint32(rd.StorageKB), ReceiveKB: uint32(rd.ReceiveKB), SendKB: uint32(rd.SendKB)}
-		if err := admin.NewMailboxStore().SetQuota(maildir, q); err != nil {
+		if err := c.mailboxStore().SetQuota(maildir, q); err != nil {
 			log.Fatalf("hermex-admin: create-user quota defaults: %v", err)
 		}
 	}
@@ -798,7 +800,7 @@ func runSetUserSyncPolicy(c *cmdContext) {
 	if err != nil || !ok {
 		log.Fatalf("hermex-admin: set-user-syncpolicy: user %q not found: %v", email, err)
 	}
-	ms := admin.NewMailboxStore()
+	ms := c.mailboxStore()
 	if len(c.args) < 3 {
 		printUserSyncPolicy(ms, u.Maildir)
 		return
@@ -875,7 +877,7 @@ func runSetQuota(c *cmdContext) {
 	if !ok {
 		log.Fatalf("hermex-admin: set-quota: user %q not found", email)
 	}
-	ms := admin.NewMailboxStore()
+	ms := c.mailboxStore()
 	q, usedBytes, err := ms.GetQuota(u.Maildir)
 	if err != nil {
 		log.Fatalf("hermex-admin: set-quota: read current: %v", err)
@@ -964,7 +966,7 @@ func runSetOOF(c *cmdContext) {
 	if err != nil || !ok {
 		log.Fatalf("hermex-admin: set-oof: user not found: %v", err)
 	}
-	ms := admin.NewMailboxStore()
+	ms := c.mailboxStore()
 	oof, err := ms.GetOOFSettings(u.Maildir)
 	if err != nil {
 		log.Fatalf("hermex-admin: set-oof: read current: %v", err)
@@ -1145,7 +1147,7 @@ func runSetSendAs(c *cmdContext) {
 	if err != nil || !ok {
 		log.Fatalf("hermex-admin: set-send-as: user not found: %v", err)
 	}
-	ms := admin.NewMailboxStore()
+	ms := c.mailboxStore()
 	if err := ms.SetSendAs(u.Maildir, delegates); err != nil {
 		log.Fatalf("hermex-admin: set-send-as: %v", err)
 	}
@@ -1159,7 +1161,7 @@ func runSetSendOnBehalf(c *cmdContext) {
 	if err != nil || !ok {
 		log.Fatalf("hermex-admin: set-send-on-behalf: user not found: %v", err)
 	}
-	ms := admin.NewMailboxStore()
+	ms := c.mailboxStore()
 	if err := ms.SetSendOnBehalf(u.Maildir, delegates); err != nil {
 		log.Fatalf("hermex-admin: set-send-on-behalf: %v", err)
 	}
@@ -1173,7 +1175,7 @@ func runSetStoreOwners(c *cmdContext) {
 	if err != nil || !ok {
 		log.Fatalf("hermex-admin: set-store-owners: user not found: %v", err)
 	}
-	ms := admin.NewMailboxStore()
+	ms := c.mailboxStore()
 	if err := ms.SetStoreOwners(u.Maildir, owners); err != nil {
 		log.Fatalf("hermex-admin: set-store-owners: %v", err)
 	}
@@ -1260,7 +1262,7 @@ func runListDevices(c *cmdContext) {
 	if err != nil || !ok {
 		log.Fatalf("hermex-admin: list-devices: user not found: %v", err)
 	}
-	ms := admin.NewMailboxStore()
+	ms := c.mailboxStore()
 	devs, err := ms.ListDevices(u.Maildir)
 	if err != nil {
 		log.Fatalf("hermex-admin: list-devices: %v", err)
@@ -1290,7 +1292,7 @@ func runWipeDevice(c *cmdContext) {
 	if err != nil || !ok {
 		log.Fatalf("hermex-admin: wipe-device: user %q not found: %v", email, err)
 	}
-	ms := admin.NewMailboxStore()
+	ms := c.mailboxStore()
 	dispatchWipeAction(ms, u.Maildir, deviceID, action)
 }
 
@@ -1341,31 +1343,76 @@ func runUserQuarantine(c *cmdContext) {
 	if err != nil || !ok {
 		log.Fatalf("hermex-admin: user-quarantine: user not found: %v", err)
 	}
+	if nodeID, remote := c.maint().remoteUserNode(u.Username); remote {
+		runRemoteUserQuarantine(c, nodeID, u)
+		return
+	}
 	st, err := objectstore.OpenExisting(u.Maildir)
 	if err != nil {
 		log.Fatalf("hermex-admin: user-quarantine: open store: %v", err)
 	}
 	defer closeLogged("the mailbox store", st)
-	if len(c.args) == 2 {
-		listJunkMessages(st)
-		return
-	}
-	action := c.args[2]
-	if action == "list" {
+	if len(c.args) == 2 || c.args[2] == "list" {
 		if len(c.args) > 3 {
 			log.Fatalf("hermex-admin: user-quarantine: list does not accept a message UID (%q)", c.args[3])
 		}
 		listJunkMessages(st)
 		return
 	}
-	if len(c.args) < 4 {
+	action := c.args[2]
+	uid := parseQuarantineUIDArg(c.args[2:], action)
+	handleQuarantineAction(c.dir, c.args[1], st, action, uid)
+}
+
+func parseQuarantineUIDArg(rest []string, action string) uint32 {
+	if len(rest) < 2 {
 		log.Fatalf("hermex-admin: user-quarantine: %s requires a message UID", action)
 	}
-	uidNum, err := strconv.ParseUint(c.args[3], 10, 32)
+	uidNum, err := strconv.ParseUint(rest[1], 10, 32)
 	if err != nil || uidNum == 0 {
-		log.Fatalf("hermex-admin: user-quarantine: invalid UID %q", c.args[3])
+		log.Fatalf("hermex-admin: user-quarantine: invalid UID %q", rest[1])
 	}
-	handleQuarantineAction(c.dir, c.args[1], st, action, uint32(uidNum))
+	return uint32(uidNum)
+}
+
+func runRemoteUserQuarantine(c *cmdContext, nodeID int, u directory.UserDetail) {
+	op := "list"
+	var uid uint32
+	if len(c.args) > 2 && c.args[2] != "list" {
+		op = c.args[2]
+		if op != "release" && op != "delete" {
+			log.Fatalf("hermex-admin: user-quarantine: unknown action %q", op)
+		}
+		uid = parseQuarantineUIDArg(c.args[2:], op)
+	} else if len(c.args) > 3 {
+		log.Fatalf("hermex-admin: user-quarantine: list does not accept a message UID (%q)", c.args[3])
+	}
+	resp, err := c.bridge.AdminQuarantine(context.Background(), nodeID, podbridge.AdminQuarantineReq{
+		Op: op, Maildir: u.Maildir, UID: uid,
+	})
+	if err != nil {
+		log.Fatalf("hermex-admin: user-quarantine %s: %v", op, err)
+	}
+	if op == "release" {
+		outf("message %d released to Inbox\n", uid)
+		return
+	}
+	if op == "delete" {
+		outf("message %d deleted from Junk\n", uid)
+		return
+	}
+	printRemoteQuarantineItems(resp.Items)
+}
+
+func printRemoteQuarantineItems(items []podbridge.QuarantineItem) {
+	if len(items) == 0 {
+		outln("no quarantined messages found in Junk")
+		return
+	}
+	outf("%-10s %-20s %-40s\n", "UID", "DATE", "SUBJECT")
+	for _, it := range items {
+		outf("%-10d %-20s %-40s\n", it.UID, it.InternalDate.Format("2006-01-02 15:04"), it.Subject)
+	}
 }
 
 func listJunkMessages(st *objectstore.Store) {

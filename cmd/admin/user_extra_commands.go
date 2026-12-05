@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 
-	"hermex/internal/admin"
 	"hermex/internal/directory"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
@@ -171,7 +170,7 @@ func requireUserMaildir(dir *directory.SQLDirectory, cmdName, email string) stri
 
 func runListUserFolders(c *cmdContext) {
 	maildir := requireUserMaildir(c.dir, "list-user-folders", c.args[1])
-	folders, err := admin.NewMailboxStore().ListFolders(maildir)
+	folders, err := c.mailboxStore().ListFolders(maildir)
 	if err != nil {
 		log.Fatalf("hermex-admin: list-user-folders: %v", err)
 	}
@@ -196,7 +195,7 @@ func runListFolderPerms(c *cmdContext) {
 	if err != nil {
 		log.Fatalf("hermex-admin: list-folder-perms: invalid folder-id %q", c.args[2])
 	}
-	perms, err := admin.NewMailboxStore().ListFolderPermissions(maildir, fid)
+	perms, err := c.mailboxStore().ListFolderPermissions(maildir, fid)
 	if err != nil {
 		log.Fatalf("hermex-admin: list-folder-perms: %v", err)
 	}
@@ -236,7 +235,7 @@ func runSetFolderPerm(c *cmdContext) {
 		log.Fatalf("hermex-admin: set-folder-perm: %v", err)
 	}
 	rights &= mapi.RightsMaxROP
-	if err := admin.NewMailboxStore().SetFolderPermission(maildir, fid, grantee, rights); err != nil {
+	if err := c.mailboxStore().SetFolderPermission(maildir, fid, grantee, rights); err != nil {
 		log.Fatalf("hermex-admin: set-folder-perm: %v", err)
 	}
 	outf("folder %d permission for %s on %s set to 0x%08x\n", fid, grantee, email, rights)
@@ -249,7 +248,7 @@ func runRemoveFolderPerm(c *cmdContext) {
 	if err != nil {
 		log.Fatalf("hermex-admin: remove-folder-perm: invalid folder-id %q", fidStr)
 	}
-	ms := admin.NewMailboxStore()
+	ms := c.mailboxStore()
 	perms, err := ms.ListFolderPermissions(maildir, fid)
 	if err != nil {
 		log.Fatalf("hermex-admin: remove-folder-perm: %v", err)
@@ -274,7 +273,7 @@ func runRemoveFolderPerm(c *cmdContext) {
 
 func runListDelegates(c *cmdContext) {
 	maildir := requireUserMaildir(c.dir, "list-delegates", c.args[1])
-	ms := admin.NewMailboxStore()
+	ms := c.mailboxStore()
 	list, err := ms.GetDelegates(maildir)
 	if err != nil {
 		log.Fatalf("hermex-admin: list-delegates: %v", err)
@@ -298,7 +297,7 @@ func runSetDelegates(c *cmdContext) {
 	email := c.args[1]
 	maildir := requireUserMaildir(c.dir, "set-delegates", email)
 	list := canonicalGranteesCLI(c.dir, "set-delegates", cleanDelegateList(c.args[2:]))
-	if err := admin.NewMailboxStore().SetDelegates(maildir, list); err != nil {
+	if err := c.mailboxStore().SetDelegates(maildir, list); err != nil {
 		log.Fatalf("hermex-admin: set-delegates: %v", err)
 	}
 	outf("delegates for %s updated (%d delegates)\n", email, len(list))
@@ -318,7 +317,7 @@ func runSetDelegateAccess(c *cmdContext) {
 		log.Fatalf("hermex-admin: set-delegate-access: invalid access %q (must be none, read, or write)", rawAccess)
 	}
 	maildir := requireUserMaildir(c.dir, "set-delegate-access", email)
-	ms := admin.NewMailboxStore()
+	ms := c.mailboxStore()
 	list, err := ms.GetDelegates(maildir)
 	if err != nil {
 		log.Fatalf("hermex-admin: set-delegate-access: %v", err)
@@ -335,7 +334,7 @@ func runSetDelegateAccess(c *cmdContext) {
 func runSetSentCopy(c *cmdContext) {
 	email := c.args[1]
 	maildir := requireUserMaildir(c.dir, "set-sent-copy", email)
-	ms := admin.NewMailboxStore()
+	ms := c.mailboxStore()
 	cfg, err := ms.GetSentCopyConfig(maildir)
 	if err != nil {
 		log.Fatalf("hermex-admin: set-sent-copy: %v", err)
@@ -380,7 +379,7 @@ func parseSentCopyFlag(arg string, cfg *objectstore.SentCopyConfig) error {
 func runSetMeetingConfig(c *cmdContext) {
 	email := c.args[1]
 	maildir := requireUserMaildir(c.dir, "set-meeting-config", email)
-	ms := admin.NewMailboxStore()
+	ms := c.mailboxStore()
 	cfg, err := ms.GetMeetingConfig(maildir)
 	if err != nil {
 		log.Fatalf("hermex-admin: set-meeting-config: %v", err)
@@ -614,12 +613,7 @@ func runDeleteFetchmail(c *cmdContext) {
 
 func runShowUserOpenPGP(c *cmdContext) {
 	u := requireUserExists(c.dir, "show-user-openpgp", c.args[1])
-	st, err := objectstore.OpenExisting(u.Maildir)
-	if err != nil {
-		log.Fatalf("hermex-admin: show-user-openpgp: %v", err)
-	}
-	defer closeLogged("mailbox "+u.Maildir, st)
-	id, ok, err := st.GetOpenPGPIdentity()
+	id, ok, err := c.mailboxStore().GetOpenPGPIdentity(u.Maildir)
 	if err != nil {
 		log.Fatalf("hermex-admin: show-user-openpgp: %v", err)
 	}
@@ -638,12 +632,7 @@ func runShowUserOpenPGP(c *cmdContext) {
 
 func runClearUserOpenPGP(c *cmdContext) {
 	u := requireUserExists(c.dir, "clear-user-openpgp", c.args[1])
-	st, err := objectstore.OpenExisting(u.Maildir)
-	if err != nil {
-		log.Fatalf("hermex-admin: clear-user-openpgp: %v", err)
-	}
-	defer closeLogged("mailbox "+u.Maildir, st)
-	if err := st.ClearOpenPGPIdentity(); err != nil {
+	if err := c.mailboxStore().ClearOpenPGPIdentity(u.Maildir); err != nil {
 		log.Fatalf("hermex-admin: clear-user-openpgp: %v", err)
 	}
 	outf("OpenPGP identity cleared for %s\n", u.Username)

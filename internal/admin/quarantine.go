@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -8,6 +9,7 @@ import (
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
+	"hermex/internal/podbridge"
 )
 
 // quarantineMsg is one Junk-folder message shown in the admin quarantine review:
@@ -49,16 +51,14 @@ func (s *Server) handleUIQuarantineRelease(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	uid, uidOK := quarantineUID(r)
+	email := r.PathValue("email")
 	notice := okNotice("userQuarantine.released")
 	if !uidOK {
 		notice = warnNotice("userQuarantine.releaseFailed")
-	} else if err := s.quarantineMutate(maildir, func(st *objectstore.Store) error {
-		_, err := st.MoveMessage(int64(mapi.PrivateFIDJunk), uid, int64(mapi.PrivateFIDInbox))
-		return err
-	}); err != nil {
+	} else if err := s.mutateQuarantineItem(r.Context(), email, maildir, "release", uid); err != nil {
 		notice = warnNotice("userQuarantine.releaseFailed")
 	}
-	s.renderQuarantine(w, r, r.PathValue("email"), maildir, csrfCookieValue(r), notice)
+	s.renderQuarantine(w, r, email, maildir, csrfCookieValue(r), notice)
 }
 
 // handleUIQuarantineDelete permanently deletes a quarantined message and re-renders
@@ -72,15 +72,30 @@ func (s *Server) handleUIQuarantineDelete(w http.ResponseWriter, r *http.Request
 		return
 	}
 	uid, uidOK := quarantineUID(r)
+	email := r.PathValue("email")
 	notice := okNotice("userQuarantine.deleted")
 	if !uidOK {
 		notice = warnNotice("userQuarantine.deleteFailed")
-	} else if err := s.quarantineMutate(maildir, func(st *objectstore.Store) error {
-		return st.DeleteMessage(int64(mapi.PrivateFIDJunk), uid)
-	}); err != nil {
+	} else if err := s.mutateQuarantineItem(r.Context(), email, maildir, "delete", uid); err != nil {
 		notice = warnNotice("userQuarantine.deleteFailed")
 	}
-	s.renderQuarantine(w, r, r.PathValue("email"), maildir, csrfCookieValue(r), notice)
+	s.renderQuarantine(w, r, email, maildir, csrfCookieValue(r), notice)
+}
+
+func (s *Server) mutateQuarantineItem(ctx context.Context, email, maildir, op string, uid uint32) error {
+	if nodeID, remote := s.remoteUserNode(email); remote {
+		_, err := s.bridge.AdminQuarantine(ctx, nodeID, podbridge.AdminQuarantineReq{
+			Op: op, Maildir: maildir, UID: uid,
+		})
+		return err
+	}
+	return s.quarantineMutate(maildir, func(st *objectstore.Store) error {
+		if op == "release" {
+			_, err := st.MoveMessage(int64(mapi.PrivateFIDJunk), uid, int64(mapi.PrivateFIDInbox))
+			return err
+		}
+		return st.DeleteMessage(int64(mapi.PrivateFIDJunk), uid)
+	})
 }
 
 // quarantineUID reads the target message UID from the posted form.
@@ -98,17 +113,19 @@ func (s *Server) quarantineMutate(maildir string, fn func(*objectstore.Store) er
 // renderQuarantine reads the user's Junk folder and renders the quarantine panel. A
 // mailbox that was never provisioned shows an empty quarantine, and is not created
 // by the read; a store that fails to open is reported.
-func (s *Server) renderQuarantine(w http.ResponseWriter, r *http.Request, email, maildir, csrf string, notice panelNotice) {
-	data := map[string]any{"Email": email, "CSRF": csrf, "Notice": notice}
+func (s *Server) listQuarantineItems(ctx context.Context, email, maildir string) ([]podbridge.QuarantineItem, bool, error) {
+	if nodeID, remote := s.remoteUserNode(email); remote {
+		resp, err := s.bridge.AdminQuarantine(ctx, nodeID, podbridge.AdminQuarantineReq{
+			Op: "list", Maildir: maildir,
+		})
+		return resp.Items, true, err
+	}
 	st, err := objectstore.OpenExisting(maildir)
 	if errors.Is(err, objectstore.ErrNotProvisioned) {
-		s.render(w, r, "quarantine", data)
-		return
+		return nil, false, nil
 	}
 	if err != nil {
-		data["Error"] = s.notice("userQuarantine.junkUnread", err)
-		s.render(w, r, "quarantine", data)
-		return
+		return nil, true, err
 	}
 	msgs, err := st.ListMessages(int64(mapi.PrivateFIDJunk))
 	if cerr := st.Close(); cerr != nil {
@@ -118,13 +135,32 @@ func (s *Server) renderQuarantine(w http.ResponseWriter, r *http.Request, email,
 		})
 	}
 	if err != nil {
+		return nil, true, err
+	}
+	items := make([]podbridge.QuarantineItem, 0, len(msgs))
+	for _, m := range msgs {
+		items = append(items, podbridge.QuarantineItem{
+			UID: m.UID, InternalDate: m.InternalDate, Sender: m.Sender, Subject: m.Subject, Size: m.Size,
+		})
+	}
+	return items, true, nil
+}
+
+func (s *Server) renderQuarantine(w http.ResponseWriter, r *http.Request, email, maildir, csrf string, notice panelNotice) {
+	data := map[string]any{"Email": email, "CSRF": csrf, "Notice": notice}
+	items, provisioned, err := s.listQuarantineItems(r.Context(), email, maildir)
+	if !provisioned {
+		s.render(w, r, "quarantine", data)
+		return
+	}
+	if err != nil {
 		data["Error"] = s.notice("userQuarantine.junkUnread", err)
 		s.render(w, r, "quarantine", data)
 		return
 	}
 	c, lang := requestClock(r), requestLang(r)
-	views := make([]quarantineMsg, 0, len(msgs))
-	for _, m := range msgs {
+	views := make([]quarantineMsg, 0, len(items))
+	for _, m := range items {
 		views = append(views, quarantineMsg{
 			UID:     m.UID,
 			Date:    c.at(m.InternalDate),

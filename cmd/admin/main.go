@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -36,6 +37,7 @@ import (
 	"hermex/internal/mta"
 	"hermex/internal/notify"
 	"hermex/internal/objectstore"
+	"hermex/internal/podbridge"
 	"hermex/internal/serve"
 	"hermex/internal/tlscert"
 )
@@ -45,12 +47,14 @@ import (
 var _ admin.Directory = (*directory.SQLDirectory)(nil)
 
 // cmdContext is what a subcommand is handed: the opened directory and database,
-// the loaded config, and the command line from the command name onward.
+// the loaded config, optional cluster routing handles, and the command line from the command name onward.
 type cmdContext struct {
-	dir  *directory.SQLDirectory
-	cfg  *config.Config
-	db   *sql.DB
-	args []string
+	dir    *directory.SQLDirectory
+	cfg    *config.Config
+	db     *sql.DB
+	router *cluster.Router
+	bridge *podbridge.Client
+	args   []string
 }
 
 // command is one hermex-admin subcommand. The table below is the SINGLE source
@@ -97,12 +101,12 @@ var commands = []command{
 		minArgs: 2, maxArgs: 3, run: runPruneEML},
 	{name: "backfill-previews", args: "<email|all>",
 		note:    "fill the message-list snippet and attachment flag on rows indexed before those columns existed",
-		minArgs: 2, maxArgs: 2, run: func(c *cmdContext) { backfillPreviews(c.dir, c.args[1]) }},
+		minArgs: 2, maxArgs: 2, run: runBackfillPreviews},
 	{name: "move-mail", args: "<email> <src-folder> <dst-folder> <uid>... [--copy]",
 		note:    "relocate messages between two folders of one mailbox",
 		minArgs: 5, run: runMoveMail},
 	{name: "backup-mail", args: "<email|all> <dest-dir>", note: "consistent copy of mail content; safe on a live mailbox",
-		minArgs: 3, maxArgs: 3, run: func(c *cmdContext) { backupMail(c.dir, c.cfg, c.args[1], c.args[2]) }},
+		minArgs: 3, maxArgs: 3, run: runBackupMail},
 	{name: "export-dkim", args: "<domain>", note: "write the domain's DKIM private key to stdout",
 		minArgs: 2, maxArgs: 2, run: func(c *cmdContext) { exportDKIM(c.dir, c.args[1]) }},
 	{name: "ldap-sync", args: "<connection-id>", note: "import each bound domain's LDAP/AD accounts from the connection",
@@ -233,7 +237,11 @@ func main() {
 	if !ok || !cmd.accepts(len(args)) {
 		usage()
 	}
-	cmd.run(&cmdContext{dir: dir, cfg: cfg, db: db, args: args})
+	cc := &cmdContext{dir: dir, cfg: cfg, db: db, args: args}
+	if cmd.name != "serve" {
+		initClusterContext(cc, nil)
+	}
+	cmd.run(cc)
 	if err := outputErr(); err != nil {
 		log.Fatalf("hermex-admin: %s: the report was not delivered: %v", cmd.name, err)
 	}
@@ -312,13 +320,13 @@ func runCreateUser(c *cmdContext) {
 	if ok, perr := c.dir.SetUserProperties(email, props); perr != nil || !ok {
 		log.Fatalf("hermex-admin: create-user profile: updated=%t err=%v", ok, perr)
 	}
-	applyCreateUserDefaults(c.dir, email, maildir)
+	applyCreateUserDefaults(c, email, maildir)
 	applyCreateUserOptions(c.dir, email, c.args[3:])
 	outf("user %s created\n", email)
 }
 
 func runProvisionMailboxes(c *cmdContext) {
-	created, skipped, err := c.dir.ProvisionMissingMailboxes(c.cfg.MailboxRoots())
+	created, skipped, totalCreated, totalSkipped, err := c.maint().provisionMailboxes(context.Background())
 	for _, md := range created {
 		outf("mailbox created: %s\n", md)
 	}
@@ -328,7 +336,7 @@ func runProvisionMailboxes(c *cmdContext) {
 	if err != nil {
 		log.Fatalf("hermex-admin: %v", err)
 	}
-	outf("%d mailbox(es) created, %d skipped\n", len(created), len(skipped))
+	outf("%d mailbox(es) created, %d skipped\n", totalCreated, totalSkipped)
 }
 
 func runCreateAlias(c *cmdContext) {
@@ -392,20 +400,8 @@ func runListContacts(c *cmdContext) {
 }
 
 func runSweepContent(c *cmdContext) {
-	maildir, ok := c.dir.Resolve(c.args[1])
-	if !ok {
-		log.Fatalf("hermex-admin: unknown or unreceivable mailbox: %s", c.args[1])
-	}
-	store, err := objectstore.OpenExisting(maildir)
-	if err != nil {
-		log.Fatalf("hermex-admin: open mailbox %s: %v", maildir, err)
-	}
-	defer closeLogged("mailbox "+maildir, store)
-	removed, err := store.SweepOrphanContent()
-	if errors.Is(err, objectstore.ErrMailboxBusy) {
-		// The sweep deletes content a live writer may be about to reference, so
-		// it declines rather than doing it anyway. Say which mailbox and what to
-		// do, since "busy" alone leaves the operator guessing.
+	removed, err := c.maint().sweepContent(context.Background(), c.args[1])
+	if errors.Is(err, objectstore.ErrMailboxBusy) || (err != nil && strings.Contains(strings.ToLower(err.Error()), "busy")) {
 		log.Fatalf("hermex-admin: %s is open by a running daemon or another session; "+
 			"stop the mail services for this mailbox and retry", c.args[1])
 	}
@@ -424,7 +420,44 @@ func runPruneEML(c *cmdContext) {
 		}
 		days = n
 	}
-	pruneEML(c.dir, c.args[1], days)
+	files, boxes, opened, reclaimed, first, err := c.maint().pruneEML(context.Background(), c.args[1], days, func(md string, wErr error) {
+		log.Printf("hermex-admin: prune/open %s: %v", md, wErr)
+	})
+	if err != nil {
+		log.Fatalf("hermex-admin: prune-eml: %v", err)
+	}
+	if opened == 0 && first != "" {
+		log.Fatalf("hermex-admin: no mailbox opened; the first was %s. Run this where the mailbox paths resolve.", first)
+	}
+	outf("pruned %d cached wire copies (%d bytes) from %d mailbox(es)\n", files, reclaimed, boxes)
+}
+
+func runBackfillPreviews(c *cmdContext) {
+	rows, boxes, opened, first, err := c.maint().backfillPreviews(context.Background(), c.args[1], func(md string, wErr error) {
+		log.Printf("hermex-admin: backfill/open %s: %v", md, wErr)
+	})
+	if err != nil {
+		log.Fatalf("hermex-admin: backfill-previews: %v", err)
+	}
+	if opened == 0 && first != "" {
+		log.Fatalf("hermex-admin: no mailbox opened; the first was %s. Run this where the mailbox paths resolve.", first)
+	}
+	outf("filled %d message row(s) in %d mailbox(es)\n", rows, boxes)
+}
+
+func runBackupMail(c *cmdContext) {
+	target, dest := c.args[1], c.args[2]
+	done, total, opened, firstSrc, sharedOK, err := c.maint().backupMail(context.Background(), target, dest)
+	if err != nil {
+		log.Fatalf("hermex-admin: backup-mail: %v", err)
+	}
+	if opened == 0 && total > 0 {
+		log.Fatalf("hermex-admin: no mailbox opened; the first was %s. Run this where the mailbox paths resolve.", firstSrc)
+	}
+	outf("backed up %d of %d mailbox(es) to %s\n", done, total, dest)
+	if done < total || (target == "all" && !sharedOK) {
+		os.Exit(1)
+	}
 }
 
 func runLDAPSync(c *cmdContext) {
@@ -538,11 +571,12 @@ func runServe(c *cmdContext) {
 	go authlimit.RunMaintenance("hermex-admin", logger, srv.Limiter(), dir.GetLoginLockoutSettings)
 	srv.SetLogger(logger)           // a failing request records its real error here, not in the response
 	srv.SetLDAPSyncer(ldapVerifier) // enables the Directory Sync trigger
-	srv.SetOperatorHooks(newOperatorHooks(dir, db, cfg))
+	initClusterContext(c, logger)
+	router, bridge := c.router, c.bridge
+	srv.SetOperatorHooks(newOperatorHooks(dir, db, cfg, router, bridge))
 	mta.EnableTransportRules(dir, cfg.ModerationPath, cfg.Hostname, logger)
 	mta.EnableJournaling(dir, cfg.Hostname, logger)
 	mta.EnableDLP(dir, cfg.ModerationPath, cfg.Hostname, logger)
-	router := cluster.NewRouter(cfg.NodeIDValue(), cfg.ClusterEdgeOnly, dir, dir, logger)
 	mta.EnableClusterDelivery(router, cfg.InternalPodSecretBytes(), logger)
 	notify.EnableProducer(cfg.NotifyURL, cfg.NotifySecret, logger)
 	srv.SetModerationExecutor(newModerationExecutor(dir, cfg, logger))
@@ -550,6 +584,9 @@ func runServe(c *cmdContext) {
 	// rather than rendering the stored toggle as if it were the whole story.
 	srv.SetDigestSigning(cfg.DigestSecret != "")
 	srv.SetNodeID(cfg.NodeIDValue())
+	podHandler := buildPodHandler(dir, cfg, router, logger)
+	srv.SetClusterHandler(podHandler)
+	srv.SetBridge(bridge)
 	importHealthTargets(dir, cfg)
 	logReader := attachLogReader(srv, cfg)
 	cleanups := []func() error{logClose}
@@ -583,7 +620,7 @@ func runServe(c *cmdContext) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go srv.RunTaskWorker(ctx, 5*time.Second) // drains the async admin task queue
-	startMigrationWorker(ctx, dir, srv, logger)
+	startMigrationWorker(ctx, dir, cfg.NodeIDValue(), srv, logger)
 	if logReader != nil {
 		// Enforce the operator's log-retention window by pruning the store.
 		go runLogRetention(ctx, dir, logReader, cfg.LogRetentionDays)
@@ -605,22 +642,44 @@ func runServe(c *cmdContext) {
 	// The log store is deliberately not probed. It self-heals by spilling to disk
 	// and reconnecting, and no daemon depends on it at startup, so reporting the
 	// panel degraded when it is down would contradict that.
-	comps := append([]lifecycle.Component{hs, lifecycle.Loop(router.RunMaintenance)},
-		health.Components(cfg.HealthAddrFor("admin"), "admin", adminHealthChecks(db, provider)...)...)
+	comps := appendPodAndHealthComponents(hs, router, cfg, db, provider, podHandler, logger, httpLimiter)
 	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, cleanups...); err != nil {
 		log.Fatalf("hermex-admin: %v", err)
 	}
 }
 
-// startMigrationWorker resets any stale running jobs after restart and launches
-// the background IMAP migration worker loop.
-func startMigrationWorker(ctx context.Context, dir *directory.SQLDirectory, srv *admin.Server, logger *logging.Logger) {
-	if resetN, rErr := dir.ResetStaleRunningMigrations(); rErr != nil {
-		logger.Warn(logging.Admin, "migration.reset_stale", logging.Fields{"err": rErr.Error()})
+func appendPodAndHealthComponents(
+	hs lifecycle.Component,
+	router *cluster.Router,
+	cfg *config.Config,
+	db pinger,
+	provider *tlscert.Provider,
+	podHandler http.Handler,
+	logger *logging.Logger,
+	limiter *httplimit.Limiter,
+) []lifecycle.Component {
+	comps := append([]lifecycle.Component{hs, lifecycle.Loop(router.RunMaintenance)},
+		health.Components(cfg.HealthAddrFor("admin"), "admin", adminHealthChecks(db, provider)...)...)
+	podComp, pErr := optionalInternalPodComponent(cfg, podHandler, provider, logger, limiter)
+	if pErr != nil {
+		log.Fatalf("hermex-admin: internal pod listener: %v", pErr)
+	}
+	if podComp != nil {
+		comps = append(comps, podComp)
+	}
+	return comps
+}
+
+// startMigrationWorker resets node-scoped stale running jobs after restart and launches
+// the background IMAP migration worker loop for nodeID.
+func startMigrationWorker(ctx context.Context, dir *directory.SQLDirectory, nodeID int, srv *admin.Server, logger *logging.Logger) {
+	if resetN, rErr := dir.ResetStaleRunningMigrationsForHomeserver(nodeID); rErr != nil {
+		logger.Warn(logging.Admin, "migration.reset_stale", logging.Fields{"node_id": nodeID, "err": rErr.Error()})
 	} else if resetN > 0 {
-		logger.Info(logging.Admin, "migration.reset_stale", logging.Fields{"count": resetN})
+		logger.Info(logging.Admin, "migration.reset_stale", logging.Fields{"node_id": nodeID, "count": resetN})
 	}
 	migMgr := migrateops.NewManager(dir)
+	migMgr.SetNodeID(nodeID)
 	srv.SetMigrationWorker(migMgr)
 	go migMgr.Run(ctx)
 }
@@ -785,124 +844,6 @@ const defaultEMLPruneDays = 30
 // a message is deleted or moved, never while the message is still there. This is
 // the operator's lever for reclaiming that space without deleting mail. Removing
 // a cached copy is always safe because the store re-synthesizes it from the
-// stored object on the next read, so the only cost is one re-export per pruned
-// message that is read again.
-func pruneEML(dir *directory.SQLDirectory, target string, days int) {
-	maildirs := resolveMaildirs(dir, target)
-
-	cutoff := retentionCutoff(time.Now(), days)
-	var files, boxes, opened int
-	var reclaimed int64
-	for _, md := range maildirs {
-		store, err := objectstore.OpenExisting(md)
-		if err != nil {
-			// One unreadable mailbox must not abandon the rest of the run; report
-			// it and carry on, so a single bad account cannot block reclamation.
-			log.Printf("hermex-admin: open mailbox %s: %v", md, err)
-			continue
-		}
-		opened++
-		n, bytes, err := store.PruneEMLCache(cutoff)
-		closeLogged("mailbox "+md, store)
-		if err != nil {
-			log.Printf("hermex-admin: prune %s: %v", md, err)
-		}
-		files += n
-		reclaimed += bytes
-		if n > 0 {
-			boxes++
-		}
-	}
-	requireOpened(opened, maildirs)
-	outf("pruned %d cached wire copies (%d bytes) from %d mailbox(es)\n", files, reclaimed, boxes)
-}
-
-// backfillPreviews fills the message-list projections on index rows written
-// before those columns existed. Without it an upgraded deployment lists every
-// existing message with a blank snippet and no paperclip, because a migration
-// cannot compute either from SQL alone.
-func backfillPreviews(dir *directory.SQLDirectory, target string) {
-	maildirs := resolveMaildirs(dir, target)
-	var rows, boxes, opened int
-	for _, md := range maildirs {
-		store, err := objectstore.OpenExisting(md)
-		if err != nil {
-			// One unreadable mailbox must not abandon the rest of the run.
-			log.Printf("hermex-admin: open mailbox %s: %v", md, err)
-			continue
-		}
-		opened++
-		n, err := store.BackfillPreviews()
-		closeLogged("mailbox "+md, store)
-		if err != nil {
-			log.Printf("hermex-admin: backfill %s: %v", md, err)
-		}
-		rows += n
-		if n > 0 {
-			boxes++
-		}
-	}
-	requireOpened(opened, maildirs)
-	outf("filled %d message row(s) in %d mailbox(es)\n", rows, boxes)
-}
-
-// requireOpened refuses to report success when not one mailbox opened. That is
-// never "nothing to do": it means the run cannot see the mailboxes at all, and a
-// zero count read as success hides it.
-func requireOpened(opened int, maildirs []string) {
-	if opened == 0 && len(maildirs) > 0 {
-		log.Fatalf("hermex-admin: no mailbox opened; the first was %s. Run this where the mailbox paths resolve.", maildirs[0])
-	}
-}
-
-// resolveMaildirs turns an "email or all" argument into the mailbox paths to
-// work on.
-func resolveMaildirs(dir *directory.SQLDirectory, target string) []string {
-	if target == "all" {
-		maildirs, err := dir.AllMaildirs()
-		if err != nil {
-			log.Fatalf("hermex-admin: list mailboxes: %v", err)
-		}
-		return maildirs
-	}
-	maildir, ok := dir.Resolve(target)
-	if !ok {
-		log.Fatalf("hermex-admin: unknown or unreceivable mailbox: %s", target)
-	}
-	return []string{maildir}
-}
-
-// backupMail writes a consistent copy of one mailbox, or of every mailbox and
-// every domain's public store, under dest. The directory dump covers the accounts
-// and the key material; this covers the mail itself, which nothing else in the
-// tooling did. For the "all" target it also snapshots the relay spool and the
-// quarantine samples, the data_dir artifacts that live outside any mailbox store.
-//
-// The copy mirrors the source layout (user/<domain>/<local>, domain/<domain>), so
-// restoring is copying a directory back into place with the services stopped, not
-// running an importer. It works on a live mailbox: the databases are snapshotted
-// inside a read transaction rather than copied as files.
-func backupMail(dir *directory.SQLDirectory, cfg *config.Config, target, dest string) {
-	sources := backupSources(dir, cfg, target)
-	done, opened := copyStores(sources, dest)
-	if opened == 0 && len(sources) > 0 {
-		log.Fatalf("hermex-admin: no mailbox opened; the first was %s. Run this where the mailbox paths resolve.", sources[0].dir)
-	}
-	outf("backed up %d of %d mailbox(es) to %s\n", done, len(sources), dest)
-	failed := done < len(sources)
-	// A full-mailbox backup also captures the data_dir artifacts that mailbox stores
-	// do not hold. A single-mailbox backup skips them: they are shared, not part of
-	// one account.
-	if target == "all" && !backupSharedArtifacts(cfg, dest) {
-		failed = true
-	}
-	if failed {
-		// The exit status is what a scheduled run checks, so a partial backup must
-		// not look like a clean one.
-		os.Exit(1)
-	}
-}
-
 // backupSource pairs a store directory with its path relative to the data root,
 // which is where it is written under dest.
 type backupSource struct{ dir, rel string }

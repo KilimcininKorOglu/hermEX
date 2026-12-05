@@ -134,7 +134,7 @@ func runListPublicFolders(c *cmdContext) {
 	if err := requireDomain(c.dir, domain); err != nil {
 		log.Fatalf("hermex-admin: list-public-folders: %v", err)
 	}
-	pub := publicfolder.New(c.cfg)
+	pub := c.publicFolder()
 	folders, err := pub.Folders(domain)
 	if err != nil {
 		log.Fatalf("hermex-admin: list-public-folders: %v", err)
@@ -167,7 +167,7 @@ func runCreatePublicFolder(c *cmdContext) {
 		log.Fatalf("hermex-admin: create-public-folder: %v", err)
 	}
 	name := strings.TrimSpace(c.args[2])
-	pub := publicfolder.New(c.cfg)
+	pub := c.publicFolder()
 	fid, err := pub.CreateFolder(domain, name)
 	if err != nil {
 		log.Fatalf("hermex-admin: create-public-folder: %v", err)
@@ -184,7 +184,7 @@ func runDeletePublicFolder(c *cmdContext) {
 	if err != nil || fid <= 0 {
 		log.Fatalf("hermex-admin: delete-public-folder: invalid folder-id %q", c.args[2])
 	}
-	pub := publicfolder.New(c.cfg)
+	pub := c.publicFolder()
 	if err := pub.DeleteFolder(domain, fid); err != nil {
 		log.Fatalf("hermex-admin: delete-public-folder: %v", err)
 	}
@@ -233,7 +233,7 @@ func runGrantPublicFolder(c *cmdContext) {
 	if err != nil {
 		log.Fatalf("hermex-admin: grant-public-folder: %v", err)
 	}
-	pub := publicfolder.New(c.cfg)
+	pub := c.publicFolder()
 	if err := pub.Grant(domain, fid, change); err != nil {
 		log.Fatalf("hermex-admin: grant-public-folder: %v", err)
 	}
@@ -250,7 +250,7 @@ func runRevokePublicFolder(c *cmdContext) {
 		log.Fatalf("hermex-admin: revoke-public-folder: invalid folder-id %q", c.args[2])
 	}
 	user := strings.TrimSpace(c.args[3])
-	pub := publicfolder.New(c.cfg)
+	pub := c.publicFolder()
 	memberID, err := resolveMemberID(pub, domain, fid, user)
 	if err != nil {
 		log.Fatalf("hermex-admin: revoke-public-folder: resolve member: %v", err)

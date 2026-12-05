@@ -53,6 +53,14 @@ func (h *Handler) handleAdminOps(w http.ResponseWriter, r *http.Request) {
 	writeJSONResp(w, resp)
 }
 
+type accountMaildirLister interface {
+	MaildirsByHomeserver(nodeID int) ([]string, error)
+}
+
+type accountDomainHomeserverLookup interface {
+	DomainHomeserver(domain string) (int, bool, error)
+}
+
 func (h *Handler) resolveTargetMaildirs(single string) ([]string, int, error) {
 	if strings.TrimSpace(single) != "" {
 		clean, ok := h.validStorePath(single)
@@ -61,14 +69,21 @@ func (h *Handler) resolveTargetMaildirs(single string) ([]string, int, error) {
 		}
 		return []string{clean}, http.StatusOK, nil
 	}
-	if h.cfg.Dir == nil {
-		return nil, http.StatusServiceUnavailable, errors.New("directory unavailable")
+	if h.cfg.Dir != nil {
+		dirs, err := h.cfg.Dir.MaildirsByHomeserver(h.cfg.NodeID)
+		if err != nil {
+			return nil, http.StatusInternalServerError, err
+		}
+		return dirs, http.StatusOK, nil
 	}
-	dirs, err := h.cfg.Dir.MaildirsByHomeserver(h.cfg.NodeID)
-	if err != nil {
-		return nil, http.StatusInternalServerError, err
+	if lister, ok := h.cfg.Accounts.(accountMaildirLister); ok {
+		dirs, err := lister.MaildirsByHomeserver(h.cfg.NodeID)
+		if err != nil {
+			return nil, http.StatusInternalServerError, err
+		}
+		return dirs, http.StatusOK, nil
 	}
-	return dirs, http.StatusOK, nil
+	return nil, http.StatusServiceUnavailable, errors.New("directory unavailable")
 }
 
 func (h *Handler) opProvisionAll(_ AdminOpsReq) (AdminOpsResp, int, error) {
@@ -361,8 +376,17 @@ func (h *Handler) stageBackupStores(tmpRoot string, req BackupStreamReq) error {
 }
 
 func (h *Handler) stagePublicBackups(tmpRoot string, domains []string) error {
+	lookup := accountDomainHomeserverLookup(nil)
+	if h.cfg.Dir != nil {
+		lookup = h.cfg.Dir
+	} else if accLookup, ok := h.cfg.Accounts.(accountDomainHomeserverLookup); ok {
+		lookup = accLookup
+	}
+	if lookup == nil {
+		return errors.New("directory unavailable")
+	}
 	for _, dom := range domains {
-		if hs, ok, err := h.cfg.Dir.DomainHomeserver(dom); err != nil || !ok || hs != h.cfg.NodeID {
+		if hs, ok, err := lookup.DomainHomeserver(dom); err != nil || !ok || hs != h.cfg.NodeID {
 			continue
 		}
 		home := h.cfg.Paths.HomedirFor(dom)

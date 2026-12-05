@@ -337,10 +337,11 @@ func (s *Server) handleUIBulkCSV(w http.ResponseWriter, r *http.Request, aliases
 	opts := s.csvBulkOpts(cl.UserID, formFlag(r, "dry_run"))
 	var sum migrateops.BulkSummary
 	var err error
+	bulk := adminBulkDir{dir: s.dir, bridge: s.bridge, store: s.store}
 	if aliases {
-		sum, err = migrateops.ImportAliasesCSV(adminBulkDir{dir: s.dir}, f, opts)
+		sum, err = migrateops.ImportAliasesCSV(bulk, f, opts)
 	} else {
-		sum, err = migrateops.ImportUsersCSV(adminBulkDir{dir: s.dir}, f, opts)
+		sum, err = migrateops.ImportUsersCSV(bulk, f, opts)
 	}
 	if err != nil {
 		s.render(w, r, "migration-bulk-result", map[string]any{"Notice": errorNotice(msg("migration.bulkFailed", err.Error()))})

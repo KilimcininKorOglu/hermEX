@@ -16,6 +16,7 @@ import (
 	"hermex/internal/easpolicy"
 	"hermex/internal/ldapauth"
 	"hermex/internal/logging"
+	"hermex/internal/podbridge"
 	"hermex/internal/publicfolder"
 	"hermex/internal/serve"
 )
@@ -354,12 +355,14 @@ type Server struct {
 	// logger records the internal error behind a sanitized client response. A nil
 	// logger drops the event (Logger.Emit is nil-safe), so the panel still serves
 	// without one; only the diagnosis is lost.
-	logger       *logging.Logger
-	nodeID       int
-	apiMux       http.Handler
-	ops          OperatorHooks
-	modExec      ModerationExecutor
-	migrationMgr MigrationController
+	logger         *logging.Logger
+	nodeID         int
+	bridge         *podbridge.Client
+	clusterHandler http.Handler
+	apiMux         http.Handler
+	ops            OperatorHooks
+	modExec        ModerationExecutor
+	migrationMgr   MigrationController
 }
 
 // MigrationController triggers and cancels background migration worker runs.
@@ -374,6 +377,28 @@ func (s *Server) SetLogger(l *logging.Logger) { s.logger = l }
 
 // SetNodeID sets the local backend node ID for node-scoped operations like Bayes retrain.
 func (s *Server) SetNodeID(id int) { s.nodeID = id }
+
+// SetBridge attaches the cross-pod bridge client for admin store, public folder, and maintenance routing.
+func (s *Server) SetBridge(b *podbridge.Client) {
+	s.bridge = b
+	if b == nil {
+		return
+	}
+	if _, wrapped := s.store.(*ClusterMailboxStore); !wrapped {
+		s.store = NewClusterMailboxStore(s.store, b, s.dir)
+	}
+	s.pub.SetBridge(podbridge.NewPublicFolderBridge(b))
+}
+
+// SetClusterHandler attaches the signed internal pod-bridge HTTP handler mounted at podbridge.Prefix.
+func (s *Server) SetClusterHandler(h http.Handler) { s.clusterHandler = h }
+
+func (s *Server) remoteUserNode(email string) (int, bool) {
+	if s.bridge == nil {
+		return 0, false
+	}
+	return s.bridge.ResolveUserRemote(email)
+}
 
 // SetDigestSigning tells the panel whether a digest signing secret is configured,
 // so it can say plainly that the quarantine digest cannot send without one rather
@@ -841,7 +866,15 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /admin", toUI)
 	mux.Handle("GET /admin/{$}", toUI)
 	s.apiMux = s.withAuditMiddleware(mux)
-	return noStoreAdmin(s.syncPrefs(boundBody(s.apiMux)))
+	api := noStoreAdmin(s.syncPrefs(boundBody(s.apiMux)))
+	if s.clusterHandler == nil {
+		return api
+	}
+	// Mount signed pod-bridge RPCs outside session auth and request size caps.
+	root := http.NewServeMux()
+	root.Handle(podbridge.Prefix, s.clusterHandler)
+	root.Handle("/", api)
+	return root
 }
 
 // handleLogin authenticates an administrator and, on success, sets the session

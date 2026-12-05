@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"sync"
 	"time"
 
@@ -24,13 +25,38 @@ type JobStore interface {
 	FinishMigrationJob(id int64, status string, p directory.MigrationProgress, errSummary string) error
 }
 
+type nodeJobStore interface {
+	ClaimNextMigrationJobForHomeserver(nodeID int) (directory.MigrationJob, bool, error)
+}
+
+type nodeStaleResetStore interface {
+	ResetStaleRunningMigrationsForHomeserver(nodeID int) (int64, error)
+}
+
 // Manager executes queued IMAP migration jobs concurrently up to the live
 // DB-configured MaxConcurrentJobs limit and supports instant cancellation.
 type Manager struct {
-	store  JobStore
-	wakeCh chan struct{}
-	mu     sync.Mutex
-	active map[int64]context.CancelFunc
+	store      JobStore
+	wakeCh     chan struct{}
+	nodeID     int
+	nodeScoped bool
+	mu         sync.Mutex
+	active     map[int64]context.CancelFunc
+}
+
+// SetNodeID restricts job claiming and startup stale recovery to the given backend pod ID.
+func (m *Manager) SetNodeID(id int) {
+	m.mu.Lock()
+	m.nodeID = id
+	m.nodeScoped = true
+	m.mu.Unlock()
+}
+
+func (m *Manager) nodeScope() (int, bool) {
+	m.mu.Lock()
+	id, scoped := m.nodeID, m.nodeScoped
+	m.mu.Unlock()
+	return id, scoped
 }
 
 // NewManager constructs a migration worker manager backed by store.
@@ -62,6 +88,13 @@ func (m *Manager) Cancel(jobID int64) {
 
 // Run polls the migration job queue and runs claimed jobs until ctx expires.
 func (m *Manager) Run(ctx context.Context) {
+	if nodeID, scoped := m.nodeScope(); scoped {
+		if resetter, ok := m.store.(nodeStaleResetStore); ok {
+			if _, rErr := resetter.ResetStaleRunningMigrationsForHomeserver(nodeID); rErr != nil {
+				log.Printf("migrateops: reset stale jobs for node %d: %v", nodeID, rErr)
+			}
+		}
+	}
 	ticker := time.NewTicker(workerPollInterval)
 	defer ticker.Stop()
 	for {
@@ -93,12 +126,21 @@ func (m *Manager) fillSlots(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		job, ok, err := m.store.ClaimNextMigrationJob()
+		job, ok, err := m.claimNext()
 		if err != nil || !ok {
 			return
 		}
 		m.launchJob(ctx, job, cfg.IMAPBatchSize)
 	}
+}
+
+func (m *Manager) claimNext() (directory.MigrationJob, bool, error) {
+	if nodeID, scoped := m.nodeScope(); scoped {
+		if njs, ok := m.store.(nodeJobStore); ok {
+			return njs.ClaimNextMigrationJobForHomeserver(nodeID)
+		}
+	}
+	return m.store.ClaimNextMigrationJob()
 }
 
 func (m *Manager) activeCount() int {

@@ -1,0 +1,640 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"hermex/internal/activesync"
+	"hermex/internal/admin"
+	"hermex/internal/antispam"
+	"hermex/internal/atomicfile"
+	"hermex/internal/cluster"
+	"hermex/internal/config"
+	"hermex/internal/directory"
+	"hermex/internal/ews"
+	"hermex/internal/httplimit"
+	"hermex/internal/lifecycle"
+	"hermex/internal/logging"
+	"hermex/internal/mapi"
+	"hermex/internal/mta"
+	"hermex/internal/objectstore"
+	"hermex/internal/podbridge"
+	"hermex/internal/publicfolder"
+	"hermex/internal/sendas"
+	"hermex/internal/serve"
+	"hermex/internal/tlscert"
+)
+
+type podDeviceAdapter struct{}
+
+func (podDeviceAdapter) List(st *objectstore.Store) ([]podbridge.DeviceInfo, error) {
+	devs, err := activesync.Devices(st)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]podbridge.DeviceInfo, len(devs))
+	for i, d := range devs {
+		out[i] = podbridge.DeviceInfo{
+			DeviceID: d.DeviceID, DeviceUser: d.DeviceUser, DeviceType: d.DeviceType,
+			UserAgent: d.UserAgent, ASVersion: d.ASVersion, FirstSync: d.FirstSync,
+			LastSync: d.LastSync, FoldersSynced: d.FoldersSynced, WipeStatus: d.WipeStatus,
+		}
+	}
+	return out, nil
+}
+
+func (podDeviceAdapter) Resync(st *objectstore.Store, id string) error {
+	return activesync.ResyncDevice(st, id)
+}
+
+func (podDeviceAdapter) Delete(st *objectstore.Store, id string) error {
+	return activesync.DeleteDevice(st, id)
+}
+
+func (podDeviceAdapter) RequestWipe(st *objectstore.Store, id string, accOnly bool) error {
+	return activesync.RequestWipe(st, id, accOnly)
+}
+
+func (podDeviceAdapter) CancelWipe(st *objectstore.Store, id string) error {
+	return activesync.CancelWipe(st, id)
+}
+
+func adminPodFreeBusy(st *objectstore.Store, start, end time.Time, detailed bool) ([]podbridge.FreeBusyEvent, error) {
+	evs, err := ews.CalendarFreeBusy(st, start, end, detailed)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]podbridge.FreeBusyEvent, 0, len(evs))
+	for _, ev := range evs {
+		pe := podbridge.FreeBusyEvent{
+			StartTime: ev.StartTime,
+			EndTime:   ev.EndTime,
+			BusyType:  ev.BusyType,
+			Status:    ev.Status,
+		}
+		if ev.Details != nil {
+			pe.Details = &podbridge.FreeBusyDetails{
+				Subject: ev.Details.Subject, Location: ev.Details.Location,
+				IsMeeting: ev.Details.IsMeeting, IsRecurring: ev.Details.IsRecurring,
+				IsException: ev.Details.IsException, IsReminderSet: ev.Details.IsReminderSet,
+				IsPrivate: ev.Details.IsPrivate,
+			}
+		}
+		out = append(out, pe)
+	}
+	return out, nil
+}
+
+func adminPodModerationDeliver(dir *directory.SQLDirectory) podbridge.ModerationDeliverFunc {
+	return func(from, rcptAddr string, raw []byte) error {
+		unresolved, err := mta.Deliver(dir, from, []string{rcptAddr}, raw, time.Now())
+		if err != nil {
+			return err
+		}
+		if len(unresolved) > 0 {
+			return fmt.Errorf("unresolved moderation recipient %s", unresolved[0])
+		}
+		return nil
+	}
+}
+
+func initClusterContext(c *cmdContext, logger *logging.Logger) {
+	if c == nil || c.dir == nil || c.cfg == nil {
+		return
+	}
+	c.router = cluster.NewRouter(c.cfg.NodeIDValue(), c.cfg.ClusterEdgeOnly, c.dir, c.dir, logger)
+	c.router.SetDomainLookup(c.dir)
+	c.bridge = podbridge.NewClient(c.router, c.cfg.InternalPodSecretBytes(), logger)
+	c.dir.SetClusterHooks(c.bridge)
+	sendas.EnableClusterBridge(c.bridge)
+	mta.EnablePodBridge(c.bridge)
+}
+
+func buildPodHandler(dir *directory.SQLDirectory, cfg *config.Config, router *cluster.Router, logger *logging.Logger) http.Handler {
+	pub := publicfolder.New(cfg)
+	return podbridge.NewHandler(podbridge.HandlerConfig{
+		Accounts:          dir,
+		Dir:               dir,
+		Router:            router,
+		Paths:             cfg,
+		Pub:               pub,
+		Secret:            cfg.InternalPodSecretBytes(),
+		Logger:            logger,
+		NodeID:            cfg.NodeIDValue(),
+		Devices:           podDeviceAdapter{},
+		FreeBusy:          adminPodFreeBusy,
+		ModerationDeliver: adminPodModerationDeliver(dir),
+		ExtraRoots:        cfg.DataPartitions,
+	})
+}
+
+func optionalInternalPodComponent(
+	cfg *config.Config,
+	handler http.Handler,
+	provider *tlscert.Provider,
+	logger *logging.Logger,
+	limiter *httplimit.Limiter,
+) (lifecycle.Component, error) {
+	addr := strings.TrimSpace(cfg.InternalPodAddr)
+	if addr == "" || handler == nil {
+		return nil, nil
+	}
+	return serve.New(addr, handler, provider, logger, logging.Admin, limiter)
+}
+
+func (c *cmdContext) maint() clusterMaint {
+	return clusterMaint{dir: c.dir, cfg: c.cfg, router: c.router, bridge: c.bridge}
+}
+
+func (c *cmdContext) mailboxStore() admin.MailboxStore {
+	return admin.NewClusterMailboxStore(admin.NewMailboxStore(), c.bridge, c.dir)
+}
+
+func (c *cmdContext) publicFolder() *publicfolder.Service {
+	pub := publicfolder.New(c.cfg)
+	if c.bridge != nil {
+		pub.SetBridge(podbridge.NewPublicFolderBridge(c.bridge))
+	}
+	return pub
+}
+
+type clusterMaint struct {
+	dir    *directory.SQLDirectory
+	cfg    *config.Config
+	router *cluster.Router
+	bridge *podbridge.Client
+}
+
+type remoteMailTarget struct {
+	nodeID  int
+	maildir string
+}
+
+func (m clusterMaint) remoteServers() []directory.Server {
+	if m.router == nil || m.bridge == nil {
+		return nil
+	}
+	var out []directory.Server
+	for _, srv := range m.router.EnabledServers() {
+		if !m.bridge.IsLocalNode(srv.ID) {
+			out = append(out, srv)
+		}
+	}
+	return out
+}
+
+func (m clusterMaint) remoteUserNode(email string) (int, bool) {
+	if m.bridge == nil {
+		return 0, false
+	}
+	return m.bridge.ResolveUserRemote(email)
+}
+
+func (m clusterMaint) resolveUserTargets(email string) (local []string, remote []remoteMailTarget, err error) {
+	maildir, ok := m.dir.Resolve(email)
+	if !ok {
+		return nil, nil, fmt.Errorf("unknown or unreceivable mailbox: %s", email)
+	}
+	if nodeID, isRemote := m.remoteUserNode(email); isRemote {
+		return nil, []remoteMailTarget{{nodeID: nodeID, maildir: maildir}}, nil
+	}
+	return []string{maildir}, nil, nil
+}
+
+func (m clusterMaint) resolveTargets(target string) (local []string, remote []remoteMailTarget, err error) {
+	if target != "all" {
+		return m.resolveUserTargets(target)
+	}
+	remotes := m.remoteServers()
+	if len(remotes) == 0 {
+		local, err = m.dir.AllMaildirs()
+		return local, nil, err
+	}
+	local, err = m.dir.MaildirsByHomeserver(m.cfg.NodeIDValue())
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, srv := range remotes {
+		remote = append(remote, remoteMailTarget{nodeID: srv.ID})
+	}
+	return local, remote, nil
+}
+
+func (m clusterMaint) provisionMailboxes(ctx context.Context) (created, skipped []string, totalCreated, totalSkipped int, err error) {
+	remotes := m.remoteServers()
+	if len(remotes) == 0 {
+		created, skipped, err = m.dir.ProvisionMissingMailboxes(m.cfg.MailboxRoots())
+		return created, skipped, len(created), len(skipped), err
+	}
+	created, skipped, err = m.provisionLocalMailboxes()
+	totalCreated, totalSkipped = len(created), len(skipped)
+	if err != nil {
+		return created, skipped, totalCreated, totalSkipped, err
+	}
+	for _, srv := range remotes {
+		resp, rErr := m.bridge.AdminOps(ctx, srv.ID, podbridge.AdminOpsReq{Op: "provision_all"})
+		if rErr != nil {
+			return created, skipped, totalCreated, totalSkipped, fmt.Errorf("node %d: %w", srv.ID, rErr)
+		}
+		totalCreated += resp.Provisioned
+		totalSkipped += resp.Skipped
+	}
+	return created, skipped, totalCreated, totalSkipped, nil
+}
+
+func (m clusterMaint) provisionLocalMailboxes() (created, skipped []string, err error) {
+	dirs, err := m.dir.MaildirsByHomeserver(m.cfg.NodeIDValue())
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, md := range dirs {
+		if _, statErr := os.Stat(filepath.Join(md, "objects.sqlite3")); statErr == nil {
+			continue
+		}
+		if err := os.MkdirAll(md, 0o700); err != nil {
+			skipped = append(skipped, md)
+			continue
+		}
+		st, oErr := objectstore.Open(md)
+		if oErr != nil {
+			return created, skipped, oErr
+		}
+		if cErr := st.Close(); cErr != nil {
+			return created, skipped, cErr
+		}
+		created = append(created, md)
+	}
+	return created, skipped, nil
+}
+
+func (m clusterMaint) sweepContent(ctx context.Context, email string) (int, error) {
+	md, ok := m.dir.Resolve(email)
+	if !ok {
+		return 0, fmt.Errorf("unknown mailbox %s", email)
+	}
+	if nodeID, isRemote := m.remoteUserNode(email); isRemote {
+		resp, err := m.bridge.AdminOps(ctx, nodeID, podbridge.AdminOpsReq{
+			Op: "sweep", Email: email, Maildir: md,
+		})
+		if err != nil {
+			return 0, err
+		}
+		return resp.Removed, nil
+	}
+	st, err := objectstore.OpenExisting(md)
+	if err != nil {
+		return 0, err
+	}
+	defer closeLogged("mailbox "+md, st)
+	return st.SweepOrphanContent()
+}
+
+func (m clusterMaint) pruneEML(ctx context.Context, target string, days int, onWarn func(string, error)) (files, boxes, opened int, reclaimed int64, first string, err error) {
+	if days <= 0 {
+		days = 30
+	}
+	local, remote, err := m.resolveTargets(target)
+	if err != nil {
+		return 0, 0, 0, 0, "", err
+	}
+	first = firstTargetMaildir(local, remote)
+	cutoff := time.Now().AddDate(0, 0, -days)
+	files, boxes, opened, reclaimed = pruneLocalDirs(local, cutoff, onWarn)
+	for _, rt := range remote {
+		resp, rErr := m.bridge.AdminOps(ctx, rt.nodeID, podbridge.AdminOpsReq{
+			Op: "prune_eml", Maildir: rt.maildir, AgeDays: days,
+		})
+		if rErr != nil {
+			return files, boxes, opened, reclaimed, first, rErr
+		}
+		files += resp.Removed
+		reclaimed += resp.Reclaimed
+		boxes += resp.Updated
+		opened += resp.Checked
+	}
+	return files, boxes, opened, reclaimed, first, nil
+}
+
+func firstTargetMaildir(local []string, remote []remoteMailTarget) string {
+	if len(local) > 0 {
+		return local[0]
+	}
+	if len(remote) > 0 {
+		return remote[0].maildir
+	}
+	return ""
+}
+
+func pruneLocalDirs(dirs []string, cutoff time.Time, onWarn func(string, error)) (files, boxes, opened int, reclaimed int64) {
+	for _, md := range dirs {
+		st, oErr := objectstore.OpenExisting(md)
+		if oErr != nil {
+			if onWarn != nil {
+				onWarn(md, oErr)
+			}
+			continue
+		}
+		opened++
+		n, sz, pErr := st.PruneEMLCache(cutoff)
+		closeLogged("mailbox "+md, st)
+		if pErr != nil && onWarn != nil {
+			onWarn(md, pErr)
+		}
+		files += n
+		reclaimed += sz
+		if n > 0 {
+			boxes++
+		}
+	}
+	return files, boxes, opened, reclaimed
+}
+
+func (m clusterMaint) backfillPreviews(ctx context.Context, target string, onWarn func(string, error)) (rows, boxes, opened int, first string, err error) {
+	local, remote, err := m.resolveTargets(target)
+	if err != nil {
+		return 0, 0, 0, "", err
+	}
+	first = firstTargetMaildir(local, remote)
+	rows, boxes, opened = backfillLocalDirs(local, onWarn)
+	for _, rt := range remote {
+		resp, rErr := m.bridge.AdminOps(ctx, rt.nodeID, podbridge.AdminOpsReq{
+			Op: "backfill", Maildir: rt.maildir,
+		})
+		if rErr != nil {
+			return rows, boxes, opened, first, rErr
+		}
+		rows += resp.Updated
+		opened += resp.Checked
+		if resp.Updated > 0 {
+			boxes += resp.Checked
+		}
+	}
+	return rows, boxes, opened, first, nil
+}
+
+func backfillLocalDirs(dirs []string, onWarn func(string, error)) (rows, boxes, opened int) {
+	for _, md := range dirs {
+		st, oErr := objectstore.OpenExisting(md)
+		if oErr != nil {
+			if onWarn != nil {
+				onWarn(md, oErr)
+			}
+			continue
+		}
+		opened++
+		n, bErr := st.BackfillPreviews()
+		closeLogged("mailbox "+md, st)
+		if bErr != nil && onWarn != nil {
+			onWarn(md, bErr)
+		}
+		rows += n
+		if n > 0 {
+			boxes++
+		}
+	}
+	return rows, boxes, opened
+}
+
+func (m clusterMaint) checkMailboxes(
+	ctx context.Context,
+	target string,
+	repair, recoverDBs bool,
+	reportLine func(string),
+) (checked, withFindings int, first string, err error) {
+	local, remote, err := m.resolveTargets(target)
+	if err != nil {
+		return 0, 0, "", err
+	}
+	if recoverDBs && len(remote) > 0 {
+		return 0, 0, "", errors.New("--recover is not supported remotely; run on the hosting pod")
+	}
+	first = firstTargetMaildir(local, remote)
+	for _, md := range local {
+		findings, ok := checkOneMailbox(md, repair, recoverDBs)
+		if !ok {
+			continue
+		}
+		checked++
+		if len(findings) > 0 {
+			withFindings++
+		}
+	}
+	rc, ri, rErr := m.checkRemoteTargets(ctx, remote, repair, reportLine)
+	return checked + rc, withFindings + ri, first, rErr
+}
+
+func (m clusterMaint) checkRemoteTargets(ctx context.Context, remote []remoteMailTarget, repair bool, reportLine func(string)) (checked, issues int, err error) {
+	for _, rt := range remote {
+		resp, rErr := m.bridge.AdminOps(ctx, rt.nodeID, podbridge.AdminOpsReq{
+			Op: "check", Maildir: rt.maildir, Repair: repair,
+		})
+		if rErr != nil {
+			return checked, issues, rErr
+		}
+		for _, res := range resp.Results {
+			emitRemoteCheckLine(res, reportLine)
+		}
+		checked += resp.Checked
+		issues += resp.Issues
+	}
+	return checked, issues, nil
+}
+
+func emitRemoteCheckLine(res podbridge.CheckMailboxResult, reportLine func(string)) {
+	if reportLine == nil {
+		return
+	}
+	if res.Error != "" {
+		reportLine(fmt.Sprintf("%s: error %s", res.Maildir, res.Error))
+		return
+	}
+	if len(res.Findings) == 0 {
+		reportLine(fmt.Sprintf("%s: ok", res.Maildir))
+		return
+	}
+	for _, f := range res.Findings {
+		reportLine(fmt.Sprintf("%s: %s", res.Maildir, f))
+	}
+}
+
+func (m clusterMaint) moveMail(ctx context.Context, email string, src, dst int64, uids []uint32, copyOnly bool) (int, error) {
+	md, ok := m.dir.Resolve(email)
+	if !ok {
+		return 0, fmt.Errorf("unknown mailbox %s", email)
+	}
+	if nodeID, isRemote := m.remoteUserNode(email); isRemote {
+		resp, err := m.bridge.AdminOps(ctx, nodeID, podbridge.AdminOpsReq{
+			Op: "move_mail", Email: email, Maildir: md,
+			SrcFolder: src, DstFolder: dst, UIDs: uids, CopyOnly: copyOnly,
+		})
+		if err != nil {
+			return 0, err
+		}
+		return resp.Moved, nil
+	}
+	st, err := objectstore.OpenExisting(md)
+	if err != nil {
+		return 0, err
+	}
+	defer closeLogged("mailbox "+md, st)
+	return relocateAll(st, src, dst, uids, copyOnly), nil
+}
+
+func (m clusterMaint) backupMail(ctx context.Context, target, dest string) (done, total, opened int, firstSrc string, sharedOK bool, err error) {
+	if target != "all" {
+		return m.backupSingleUser(ctx, target, dest)
+	}
+	remotes := m.remoteServers()
+	if len(remotes) == 0 {
+		sources := backupSources(m.dir, m.cfg, target)
+		done, opened = copyStores(sources, dest)
+		sharedOK = backupSharedArtifacts(m.cfg, dest)
+		if len(sources) > 0 {
+			firstSrc = sources[0].dir
+		}
+		return done, len(sources), opened, firstSrc, sharedOK, nil
+	}
+	sources, allDomNames, sErr := m.localBackupSources()
+	if sErr != nil {
+		return 0, 0, 0, "", false, sErr
+	}
+	done, opened = copyStores(sources, dest)
+	sharedOK = backupSharedArtifacts(m.cfg, dest)
+	if len(sources) > 0 {
+		firstSrc = sources[0].dir
+	}
+	total = len(sources)
+	for _, srv := range remotes {
+		total++
+		outPath := filepath.Join(dest, fmt.Sprintf("pod-%d.tar.gz", srv.ID))
+		req := podbridge.BackupStreamReq{NodeID: srv.ID, IncludePublic: true, Domains: allDomNames}
+		if bErr := m.streamRemoteBackupFile(ctx, srv.ID, req, outPath); bErr != nil {
+			return done, total, opened, firstSrc, sharedOK, bErr
+		}
+		opened++
+		done++
+	}
+	return done, total, opened, firstSrc, sharedOK, nil
+}
+
+func (m clusterMaint) backupSingleUser(ctx context.Context, email, dest string) (done, total, opened int, firstSrc string, sharedOK bool, err error) {
+	md, ok := m.dir.Resolve(email)
+	if !ok {
+		return 0, 0, 0, "", true, fmt.Errorf("unknown or unreceivable mailbox: %s", email)
+	}
+	if nodeID, isRemote := m.remoteUserNode(email); isRemote {
+		outPath := filepath.Join(dest, fmt.Sprintf("pod-%d.tar.gz", nodeID))
+		req := podbridge.BackupStreamReq{NodeID: nodeID, TargetMaildir: md}
+		if bErr := m.streamRemoteBackupFile(ctx, nodeID, req, outPath); bErr != nil {
+			return 0, 1, 0, md, true, bErr
+		}
+		return 1, 1, 1, md, true, nil
+	}
+	sources := []backupSource{{md, backupRel(m.cfg, md)}}
+	done, opened = copyStores(sources, dest)
+	return done, 1, opened, md, true, nil
+}
+
+func (m clusterMaint) localBackupSources() ([]backupSource, []string, error) {
+	maildirs, err := m.dir.MaildirsByHomeserver(m.cfg.NodeIDValue())
+	if err != nil {
+		return nil, nil, err
+	}
+	domains, err := m.dir.ListDomains()
+	if err != nil {
+		return nil, nil, err
+	}
+	sources := make([]backupSource, 0, len(maildirs))
+	for _, md := range maildirs {
+		sources = append(sources, backupSource{md, backupRel(m.cfg, md)})
+	}
+	domNames := make([]string, 0, len(domains))
+	localNode := m.cfg.NodeIDValue()
+	for _, d := range domains {
+		domNames = append(domNames, d.Name)
+		if d.Homeserver != localNode {
+			continue
+		}
+		home := m.cfg.HomedirFor(d.Name)
+		if _, statErr := os.Stat(filepath.Join(home, "objects.sqlite3")); statErr == nil {
+			sources = append(sources, backupSource{home, backupRel(m.cfg, home)})
+		}
+	}
+	return sources, domNames, nil
+}
+
+func (m clusterMaint) streamRemoteBackupFile(ctx context.Context, nodeID int, req podbridge.BackupStreamReq, outPath string) error {
+	if err := os.MkdirAll(filepath.Dir(outPath), 0o700); err != nil {
+		return err
+	}
+	return atomicfile.WriteFunc(outPath, 0o600, func(w io.Writer) error {
+		return m.bridge.StreamBackupArchive(ctx, nodeID, req, w)
+	})
+}
+
+func (m clusterMaint) retrainBayes(ctx context.Context) (nbox, nspam, nham int, err error) {
+	model, nbox, nspam, nham, err := m.trainLocalBayesModel()
+	if err != nil {
+		return nbox, nspam, nham, err
+	}
+	rb, rs, rh, err := m.mergeRemoteBayesModel(ctx, model)
+	if err != nil {
+		return nbox + rb, nspam + rs, nham + rh, err
+	}
+	nbox, nspam, nham = nbox+rb, nspam+rs, nham+rh
+	var buf bytes.Buffer
+	if sErr := model.Save(&buf); sErr != nil {
+		return nbox, nspam, nham, sErr
+	}
+	if _, aErr := m.dir.SaveAntispamArtifact(directory.AntispamArtifactBayesModel, buf.Bytes(), time.Now().Unix()); aErr != nil {
+		return nbox, nspam, nham, aErr
+	}
+	return nbox, nspam, nham, nil
+}
+
+func (m clusterMaint) trainLocalBayesModel() (model *antispam.BayesModel, nbox, nspam, nham int, err error) {
+	dirs, err := m.dir.MaildirsByHomeserver(m.cfg.NodeIDValue())
+	if err != nil {
+		return nil, 0, 0, 0, err
+	}
+	model = antispam.NewBayesModel()
+	limit := 500
+	if len(dirs) > 1 {
+		limit = max(500/len(dirs), 50)
+	}
+	for idx := range dirs {
+		st, oErr := objectstore.OpenExisting(dirs[idx])
+		if oErr != nil {
+			continue
+		}
+		nspam += trainBayesFolder(st, model, int64(mapi.PrivateFIDJunk), true, limit)
+		nham += trainBayesFolder(st, model, int64(mapi.PrivateFIDInbox), false, limit)
+		closeLogged("mailbox store", st)
+		nbox++
+	}
+	return model, nbox, nspam, nham, nil
+}
+
+func (m clusterMaint) mergeRemoteBayesModel(ctx context.Context, model *antispam.BayesModel) (nbox, nspam, nham int, err error) {
+	for _, srv := range m.remoteServers() {
+		resp, cErr := m.bridge.CollectBayes(ctx, srv.ID)
+		if cErr != nil {
+			return nbox, nspam, nham, fmt.Errorf("collect bayes from node %d: %w", srv.ID, cErr)
+		}
+		if resp.Model != nil {
+			model.Merge(resp.Model)
+			nspam += resp.Model.SpamMsgs
+			nham += resp.Model.HamMsgs
+		}
+		nbox += resp.Mailboxes
+	}
+	return nbox, nspam, nham, nil
+}
