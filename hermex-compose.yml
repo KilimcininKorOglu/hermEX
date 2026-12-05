@@ -53,25 +53,8 @@ services:
       retries: 20
     restart: unless-stopped
 
-  # Central log store (Slice N). Internal-only: the daemons and the test harness
-  # reach it as mongo:27017 on the compose network, so no host port is exposed
-  # (the admin panel, not direct access, is how logs are inspected).
-  mongo:
-    container_name: hermex-mongo
-    security_opt:
-      - no-new-privileges:true
-    image: mongo:7
-    volumes:
-      - ./docker-data/mongo:/data/db
-    healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
-      interval: 5s
-      timeout: 5s
-      retries: 20
-    restart: unless-stopped
-
-  # Antivirus engine (ClamAV clamd + freshclam). Internal-only, like mongo: the
-  # mail daemons reach it as clamav:3310 on the compose network with no host port.
+  # Antivirus engine (ClamAV clamd + freshclam). Internal-only: the mail daemons
+  # reach it as clamav:3310 on the compose network with no host port.
   # Nothing depends_on it; the mail path fails open / temp-fails when it is down,
   # so a slow first freshclam download never blocks the stack from coming up.
   clamav:
@@ -124,11 +107,8 @@ services:
       - ./docker-data/config.json:/src/docker-data/config.json:ro
     environment:
       - HERMEX_TEST_MYSQL_DSN=root:hermexstack@tcp(db:3306)/hermex_test?charset=utf8mb4
-      - HERMEX_TEST_MONGO_URI=mongodb://mongo:27017
     depends_on:
       db:
-        condition: service_healthy
-      mongo:
         condition: service_healthy
     command: sleep infinity
 
@@ -162,8 +142,7 @@ services:
     depends_on:
       db:
         condition: service_healthy
-      # No dependency on mongo: the log sink self-heals (spills to disk and
-      # reconnects), so mail must start and serve even if the log store is absent.
+      # Centralized logs spill to disk if the DB is momentarily unreachable.
     mem_limit: 1g
     cpus: "2.0"
     healthcheck:
@@ -201,8 +180,7 @@ services:
     depends_on:
       db:
         condition: service_healthy
-      # No dependency on mongo: the log sink self-heals (spills to disk and
-      # reconnects), so mail must start and serve even if the log store is absent.
+      # Centralized logs spill to disk if the DB is momentarily unreachable.
     mem_limit: 512m
     cpus: "1.0"
     healthcheck:
@@ -240,8 +218,7 @@ services:
     depends_on:
       db:
         condition: service_healthy
-      # No dependency on mongo: the log sink self-heals (spills to disk and
-      # reconnects), so mail must start and serve even if the log store is absent.
+      # Centralized logs spill to disk if the DB is momentarily unreachable.
     mem_limit: 1g
     cpus: "2.0"
     healthcheck:
@@ -345,8 +322,7 @@ services:
     depends_on:
       db:
         condition: service_healthy
-      # No dependency on mongo: the log sink self-heals (spills to disk and
-      # reconnects), so mail must start and serve even if the log store is absent.
+      # Centralized logs spill to disk if the DB is momentarily unreachable.
     mem_limit: 512m
     cpus: "1.0"
     healthcheck:
@@ -379,8 +355,7 @@ services:
     depends_on:
       db:
         condition: service_healthy
-      # No dependency on mongo: the log sink self-heals (spills to disk and
-      # reconnects), so mail must start and serve even if the log store is absent.
+      # Centralized logs spill to disk if the DB is momentarily unreachable.
     mem_limit: 512m
     cpus: "1.0"
     healthcheck:
@@ -413,8 +388,7 @@ services:
     depends_on:
       db:
         condition: service_healthy
-      # No dependency on mongo: the log sink self-heals (spills to disk and
-      # reconnects), so mail must start and serve even if the log store is absent.
+      # Centralized logs spill to disk if the DB is momentarily unreachable.
     mem_limit: 512m
     cpus: "1.0"
     healthcheck:
@@ -447,8 +421,7 @@ services:
     depends_on:
       db:
         condition: service_healthy
-      # No dependency on mongo: the log sink self-heals (spills to disk and
-      # reconnects), so mail must start and serve even if the log store is absent.
+      # Centralized logs spill to disk if the DB is momentarily unreachable.
     mem_limit: 512m
     cpus: "1.0"
     healthcheck:
@@ -516,7 +489,7 @@ services:
       start_period: 20s
     restart: unless-stopped
 
-  # Central push-notification relay. Internal-only like mongo/clamav: the writer
+  # Central push-notification relay. Internal-only like clamav: the writer
   # daemons publish mailbox-change wakes here and the long-poll consumers subscribe
   # over SSE, so no host port is exposed. A pure in-memory relay, no database, no
   # mailbox store, so it needs only the config (for the listen address, the shared

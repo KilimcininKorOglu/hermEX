@@ -53,7 +53,7 @@ func main() {
 	if err := dir.EnsureSchema(); err != nil {
 		log.Fatalf("hermex-fetchmail: schema: %v", err)
 	}
-	logger, logClose := logging.Build("hermex-fetchmail", cfg.MongoURI, cfg.LogDatabase, cfg.LogSpillDir)
+	logger, logClose := logging.Build("hermex-fetchmail", cfg.LogDSN(), cfg.LogSpillDir)
 	dir.SetLogger(logger)
 	go logging.RunSpillLimit(context.Background(), "hermex-fetchmail", logger, dir.GetLogSpillLimitMB)
 	objectstore.SetDefaultLogger(logger)

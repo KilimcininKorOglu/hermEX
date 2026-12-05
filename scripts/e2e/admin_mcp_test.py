@@ -570,6 +570,20 @@ def verify_mcp_audit_trail(cfg: AdminMCPConfig, hdrs: dict[str, str], token: str
         record("Audit_verify_chain_domain_403", st_ver == 403 and not ok_mver, f"http={st_ver} mcp_ok={ok_mver}")
 
 
+def verify_mcp_central_logs(cfg: AdminMCPConfig, hdrs: dict[str, str], token: str, sid: str) -> None:
+    st_logs, _, b_logs = http_json(cfg.opener, cfg.admin_url, "/admin/ui/logs", headers=hdrs)
+    logs_html = b_logs.decode("utf-8", errors="replace") if st_logs == 200 else ""
+    logs_ui_ok = st_logs == 200 and ("process.start" in logs_html or "<table" in logs_html)
+    ok_tail, tail_obj = mcp_tool_json(cfg, token, sid, 59, "tail_logs", {"limit": 10})
+    ok_fail, fail_obj = mcp_tool_json(cfg, token, sid, 60, "list_mailbox_failures")
+    fail_ok = isinstance(fail_obj, list) or fail_obj == {"text": "null"}
+    record(
+        "Central_MariaDB_logs_UI_and_MCP",
+        bool(logs_ui_ok and ok_tail and isinstance(tail_obj, list) and len(tail_obj) > 0 and ok_fail and fail_ok),
+        f"ui={st_logs} tail={len(tail_obj) if isinstance(tail_obj, list) else tail_obj}",
+    )
+
+
 def exercise_sieve_jmap_mcp(cfg: AdminMCPConfig, hdrs: dict[str, str], token: str, sid: str) -> None:
     verify_mcp_system_sieve_jmap(cfg, token, sid)
     verify_mcp_domain_and_dns(cfg, token, sid)
@@ -581,6 +595,7 @@ def exercise_sieve_jmap_mcp(cfg: AdminMCPConfig, hdrs: dict[str, str], token: st
         verify_mcp_syncpolicy_app_lists(cfg, hdrs, token, sid, dom_name)
         verify_mcp_webauthn(cfg, hdrs, token, sid, dom_name)
     verify_mcp_audit_trail(cfg, hdrs, token, sid)
+    verify_mcp_central_logs(cfg, hdrs, token, sid)
     ok_sys, sys_obj = mcp_tool_json(cfg, token, sid, 25, "show_system_settings")
     has_mig = isinstance(sys_obj, dict) and "migration_settings" in sys_obj and "audit_settings" in sys_obj
     record("MCP_migration_and_audit_settings_present", bool(ok_sys and has_mig), f"ok={ok_sys}")

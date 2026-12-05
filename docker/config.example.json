@@ -23,8 +23,7 @@
   "key_secret": "REPLACE_WITH_A_LONG_RANDOM_STRING",
   "digest_secret": "REPLACE_WITH_A_LONG_RANDOM_STRING",
   "notify_secret": "REPLACE_WITH_A_LONG_RANDOM_STRING",
-  "mongo_uri": "mongodb://mongo:27017",
-  "log_database": "hermex",
+  "log_database_dsn": "",
   "log_retention_days": 0,
   "log_spill_dir": "/data/logspill",
   "health_addr": ":8090"

@@ -30,7 +30,7 @@ Sunucuya bağlanmadan önce şu üç öğeyi hazırlayın:
 | IP Adresi    | 1 adet sabit genel IPv4        | 1 sabit genel IPv4 + sunucu adıyla eşleşen PTR (rDNS) |
 
 :::note Bellek kapasitesi
-`install.sh` sunucuya MariaDB 11.8, MongoDB 8.0 (WiredTiger cache'i 1 GB ile sınırlandırılır), ClamAV (`clamd` + `freshclam`) ve 14 hermEX daemon'ını kurar. ClamAV imza veritabanı tek başına yaklaşık 1.2 GB RAM kullanır; 4 GB altındaki sunucularda imza yükleme sırasında bellek yetersizliği yaşanabilir.
+`install.sh` sunucuya MariaDB 11.8 (dizin, politikalar ve merkezi `system_logs` deposu), ClamAV (`clamd` + `freshclam`) ve 14 hermEX daemon'ını kurar. ClamAV imza veritabanı tek başına yaklaşık 1.2 GB RAM kullanır; 4 GB altındaki sunucularda imza yükleme sırasında bellek yetersizliği yaşanabilir.
 :::
 
 ### Desteklenen İşletim Sistemleri
@@ -38,7 +38,7 @@ Sunucuya bağlanmadan önce şu üç öğeyi hazırlayın:
 `install.sh` kurulum öncesinde dağıtımı ve işlemci mimarisini kontrol eder:
 
 - **RHEL 9, AlmaLinux 9, Rocky Linux 9** (`amd64` / `arm64`)
-- **Debian 12** (`amd64` / `arm64`; Debian `arm64` için MongoDB paketi bulunmadığından günlükler `journald` üzerine yazılır)
+- **Debian 12** (`amd64` / `arm64`)
 - **Ubuntu 22.04 LTS, Ubuntu 24.04 LTS** (`amd64` / `arm64`)
 
 ### Açık Olması Gereken Firewall Portları
@@ -119,7 +119,7 @@ sudo ./install.sh install \
 
 ## 4. Kurulum Bittiğinde Verilen Ekran ve Bilgiler
 
-Kurulum MariaDB, MongoDB, ClamAV, 14 systemd servisini (`hermex-*`), firewall kurallarını, ilk alan adını ve `postmaster@example.com` yöneticisini oluşturduktan sonra ekrana üç önemli çıktı basar:
+Kurulum MariaDB, ClamAV, 14 systemd servisini (`hermex-*`), firewall kurallarını, ilk alan adını ve `postmaster@example.com` yöneticisini oluşturduktan sonra ekrana üç önemli çıktı basar:
 
 1. **Tek sefer gösterilen `postmaster` parolası**:
 ```text

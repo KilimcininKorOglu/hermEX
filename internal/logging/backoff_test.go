@@ -14,12 +14,15 @@ import (
 // The replay removes what it replayed; the new event must survive it.
 func TestASpillDuringReplayIsKept(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "spill.jsonl")
-	s := &MongoSink{spillPath: path}
+	s := &SQLSink{spillPath: path}
 	s.writeTimeout.Store(int64(time.Second))
 	s.spill([]Event{{Subsystem: IMAP, Name: "old"}})
 
 	var replayed int
-	s.ins = inserterFunc(func(_ context.Context, docs []any) error {
+	s.ins = inserterFunc(func(ctx context.Context, docs []logDoc) error {
+		if ctx == nil {
+			return errors.New("nil context")
+		}
 		if replayed == 0 {
 			s.spill([]Event{{Subsystem: IMAP, Name: "during.replay"}})
 		}
@@ -32,7 +35,7 @@ func TestASpillDuringReplayIsKept(t *testing.T) {
 		t.Fatalf("the replay inserted %d events, want the 1 spilled before it", replayed)
 	}
 	docs, err := readSpill(path)
-	if err != nil || len(docs) != 1 || docs[0].(mongoDoc).Name != "during.replay" {
+	if err != nil || len(docs) != 1 || docs[0].Name != "during.replay" {
 		t.Errorf("after the replay the spill holds %v (err %v), want the event spilled during it", docs, err)
 	}
 	if !s.hasSpill.Load() {
@@ -46,11 +49,11 @@ func TestASpillDuringReplayIsKept(t *testing.T) {
 // tick of the outage.
 func TestAFailedReplayBacksOff(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "spill.jsonl")
-	s := &MongoSink{spillPath: path}
+	s := &SQLSink{spillPath: path}
 	s.writeTimeout.Store(int64(time.Second))
 	s.spill([]Event{{Subsystem: IMAP, Name: "kept"}})
 	var calls int
-	s.ins = inserterFunc(func(context.Context, []any) error {
+	s.ins = inserterFunc(func(context.Context, []logDoc) error {
 		calls++
 		return errors.New("store down")
 	})
@@ -74,8 +77,11 @@ func TestAFailedReplayBacksOff(t *testing.T) {
 func TestADownStoreIsNotRetriedForEveryBatch(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "spill.jsonl")
 	var calls atomic.Int32
-	hang := inserterFunc(func(ctx context.Context, _ []any) error {
+	hang := inserterFunc(func(ctx context.Context, docs []logDoc) error {
 		calls.Add(1)
+		if len(docs) == 0 {
+			return nil
+		}
 		<-ctx.Done()
 		return errors.New("store down")
 	})
@@ -83,10 +89,10 @@ func TestADownStoreIsNotRetriedForEveryBatch(t *testing.T) {
 	// Long enough that a writer waiting on the store overflows the buffer.
 	s.writeTimeout.Store(int64(time.Second))
 
-	const events = 20 * mongoBatchSize
+	const events = 20 * sqlBatchSize
 	for i := range events {
 		s.Write(Event{Subsystem: IMAP, Name: "burst"})
-		if i%mongoBatchSize == 0 {
+		if i%sqlBatchSize == 0 {
 			time.Sleep(5 * time.Millisecond) // a busy daemon, not one tight loop
 		}
 	}
@@ -97,7 +103,7 @@ func TestADownStoreIsNotRetriedForEveryBatch(t *testing.T) {
 	}
 
 	if got := calls.Load(); got > 2 {
-		t.Errorf("the down store was tried %d times for %d batches, want it skipped while backing off", got, events/mongoBatchSize)
+		t.Errorf("the down store was tried %d times for %d batches, want it skipped while backing off", got, events/sqlBatchSize)
 	}
 	docs, err := readSpill(path)
 	if err != nil {
@@ -116,10 +122,10 @@ func TestADownStoreIsNotRetriedForEveryBatch(t *testing.T) {
 // retry delivers all events with none dropped.
 func TestReplayMidFailureKeepsAllSpillLines(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "spill.jsonl")
-	s := &MongoSink{spillPath: path}
+	s := &SQLSink{spillPath: path}
 	s.writeTimeout.Store(int64(time.Second))
 
-	const total = mongoBatchSize + 5
+	const total = sqlBatchSize + 5
 	events := make([]Event, total)
 	for i := range events {
 		events[i] = Event{Subsystem: IMAP, Name: "mid.fail"}
@@ -127,7 +133,7 @@ func TestReplayMidFailureKeepsAllSpillLines(t *testing.T) {
 	s.spill(events)
 
 	var batchNum int
-	s.ins = inserterFunc(func(_ context.Context, _ []any) error {
+	s.ins = inserterFunc(func(context.Context, []logDoc) error {
 		batchNum++
 		if batchNum == 2 {
 			return errors.New("store dropped mid-replay")

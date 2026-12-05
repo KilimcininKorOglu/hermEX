@@ -49,7 +49,7 @@ func main() {
 	gw := resolveGateway(cfg)
 	h := routeHandler(gw)
 	addr := gw.addr
-	logger, logClose := logging.Build("hermex-gateway", cfg.MongoURI, cfg.LogDatabase, cfg.LogSpillDir)
+	logger, logClose := logging.Build("hermex-gateway", cfg.LogDSN(), cfg.LogSpillDir)
 
 	db, dir := openCertStore(cfg)
 	dir.SetLogger(logger)

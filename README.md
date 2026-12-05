@@ -52,7 +52,7 @@ certificate store with optional ACME issuance (`internal/tlscert`).
 | Abuse control     | `internal/authlimit` (failed-login lockout), `internal/httplimit` (per-client request cap), `internal/connlimit` (total and per-client connection cap); all DB-backed and tunable without a restart                                                                                                   |
 | Directory & auth  | `internal/directory` (MariaDB-backed), `internal/crypt` (password hashing), `internal/totp` (second factor), `internal/sendas` (which `From` a caller may use), `internal/ldapauth` + `internal/ldapsync` (AD/LDAP sync)                                                                              |
 | Notifications     | `internal/notify` (publisher/consumer) + `internal/notifyd` (SSE relay), a wake bus for IDLE/Ping/streaming across daemons                                                                                                                                                                            |
-| Platform          | `internal/config`, `internal/serve` (HTTP daemon base), `internal/lifecycle` (graceful shutdown), `internal/logging` (Mongo sink), `internal/health`, `internal/migrate` (schema runner), `internal/buildinfo` (source stamp), test support `internal/tlstest` + `internal/avtest`                    |
+| Platform          | `internal/config`, `internal/serve` (HTTP daemon base), `internal/lifecycle` (graceful shutdown), `internal/logging` (MariaDB `system_logs` sink), `internal/health`, `internal/migrate` (schema runner), `internal/buildinfo` (source stamp), test support `internal/tlstest` + `internal/avtest`                    |
 | Web & admin       | `internal/webmail` (React SPA) + `internal/webmailapi`, `internal/admin` (operator panel), `internal/gateway` (single-FQDN front door)                                                                                                                                                              |
 
 ## Development
@@ -64,14 +64,14 @@ Run `make gate` locally before every commit.
 
 CI (`.github/workflows/ci.yml`) runs on every push to `main` and every pull
 request. Two jobs block: the Go gate (`make gate-host`, the same fmt-check, vet
-and test on the runner's toolchain, with MariaDB and MongoDB as service
-containers) and the webmail SPA checks (build, lint, typecheck, test).
+and test on the runner's toolchain, with MariaDB as the service container) and
+the webmail SPA checks (build, lint, typecheck, test).
 golangci-lint and the dependency audit run beside them as reports that never
 fail the build. The live clamd test skips in CI.
 
 | Target                        | What it does                                                                      |
 |-------------------------------|-----------------------------------------------------------------------------------|
-| `make up`                     | Start the dev environment (MariaDB, Mongo, ClamAV, toolchain, every mail service) |
+| `make up`                     | Start the dev environment (MariaDB, ClamAV, toolchain, every mail service) |
 | `make down`                   | Stop the dev environment                                                          |
 | `make build`                  | Compile every command binary into `bin/`                                          |
 | `make gate`                   | `fmt-check` + `vet` + full test, the pre-commit gate                              |
@@ -89,7 +89,7 @@ fail the build. The live clamd test skips in CI.
 | `make tidy`                   | Sync `go.mod` / `go.sum`, downloading any new dependency                          |
 | `make images`                 | Rebuild every service image with the source stamp                                 |
 | `make rebuild SVC=<name>`     | Rebuild and restart one service                                                   |
-| `make dump-db`                | Write a compressed dump of the whole directory database                           |
+| `make dump-db`                | Write a compressed dump of the directory database (`INCLUDE_LOGS=1` includes `system_logs` rows) |
 | `make restore-db DUMP=<file>` | Load a dump back                                                                  |
 | `make dump-mail`              | Write a consistent copy of every mailbox's mail content                           |
 | `make version`                | Report the release and commit a build would carry                                 |
@@ -113,11 +113,11 @@ full run looks the same whether it passed or not. Read the exit code and grep fo
 failures rather than the tail of the log.
 
 Some tests need infrastructure and skip without it, which is why a green
-`make test-host` proves less than a green `make test`: MariaDB, MongoDB and
-clamd are reached through `HERMEX_TEST_MYSQL_DSN`, `HERMEX_TEST_MONGO_URI` and
-`HERMEX_TEST_CLAMD_ADDR`, which the dev container sets and the host does not, and
-the S/MIME interop tests need `openssl` on PATH. The dev image asserts openssl at
-build time, so those four tests always run under `make gate`.
+`make test-host` proves less than a green `make test`: MariaDB and clamd are
+reached through `HERMEX_TEST_MYSQL_DSN` and `HERMEX_TEST_CLAMD_ADDR`, which
+the dev container sets and the host does not, and the S/MIME interop tests
+need `openssl` on PATH. The dev image asserts openssl at build time, so
+those tests always run under `make gate`.
 
 ### Webmail SPA
 
@@ -164,11 +164,10 @@ the database included, is published on the loopback interface only, so the dev
 credentials and the per-protocol HTTP backends are not reachable from the
 network.
 
-Four services are internal-only and expose no host port: **Mongo** (the log
-sink), **ClamAV** (`clamav:3310`, the antivirus engine), **notify** (the SSE push
-relay), and **pebble** (an offline ACME test CA, used only in TLS `acme` mode).
-Nothing `depends_on` them, so the mail path comes up and serves even when any of
-them is down.
+Three services are internal-only and expose no host port: **ClamAV**
+(`clamav:3310`, the antivirus engine), **notify** (the SSE push relay), and
+**pebble** (an offline ACME test CA, used only in TLS `acme` mode). Nothing
+`depends_on` them, so the mail path comes up and serves even when any of them is down.
 
 `cmd/admin serve` (the operator panel) runs as the `admin` compose service on
 host port 8144. It listens on `:8081` in the container (config `admin_addr`),
@@ -407,7 +406,7 @@ admin panel, not on the command line.
 - **Inbound filtering:** delivery scores each message through `internal/antispam` (SPF/DKIM/DMARC auth + a Bayes classifier + rules), then narrows the verdict by operator and recipient allow-block tiers. Each DNS-dependent check carries a deadline, since the queried nameserver belongs to the sender.
 - **Antivirus:** delivery streams each message to ClamAV (`internal/antivirus`); a hit is quarantined (`internal/quarantine`) and the recipient plus domain admins are notified. The scan fails open, so a down clamd never blocks mail.
 - **Push:** `internal/notify` + `cmd/notify` are a self-standing SSE wake bus. Long-poll consumers (MAPI/HTTP async, EWS streaming, IMAP IDLE, EAS Ping, DAV push) wake on a mailbox change; a down relay silently drops every consumer back to polling.
-- **Logging:** a self-healing MongoDB sink. If Mongo is down, events spill to disk and replay on reconnect, and the mail path never hard-depends on it.
+- **Logging:** a self-healing MariaDB batch sink targeting the `system_logs` table (fixed indexed columns plus schema-flexible `fields_json`). If the database is unreachable, events spill to disk (`<daemon>.spill.jsonl`) and replay on reconnect, and the mail path never hard-depends on it. DB backups skip `system_logs` row data by default unless `--include-logs` / `INCLUDE_LOGS=1` is passed.
 
 ## License
 

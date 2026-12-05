@@ -139,7 +139,7 @@ func openDirectory(cfgPath string) (*config.Config, *sql.DB, *directory.SQLDirec
 		log.Fatalf("hermex-webmail: schema: %v", err)
 	}
 	dir.SetLDAPVerifier(ldapauth.New())
-	logger, logClose := logging.Build("hermex-webmail", cfg.MongoURI, cfg.LogDatabase, cfg.LogSpillDir)
+	logger, logClose := logging.Build("hermex-webmail", cfg.LogDSN(), cfg.LogSpillDir)
 	dir.SetLogger(logger)
 	go logging.RunSpillLimit(context.Background(), "hermex-webmail", logger, dir.GetLogSpillLimitMB)
 	return cfg, db, dir, logger, logClose

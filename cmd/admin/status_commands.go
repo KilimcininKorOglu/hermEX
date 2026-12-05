@@ -24,7 +24,7 @@ var statusCommands = []command{
 	{
 		name:    "tail-logs",
 		args:    "[options]...",
-		note:    "query recent central MongoDB logs: --subsystem, --event, --limit",
+		note:    "query recent centralized MariaDB logs: --subsystem, --event, --limit",
 		minArgs: 1, maxArgs: 0,
 		run: runTailLogs,
 	},
@@ -122,8 +122,9 @@ func parseTailLogsFlags(args []string, sub, event *string, limit *int64) error {
 }
 
 func runTailLogs(c *cmdContext) {
-	if c.cfg.MongoURI == "" {
-		log.Fatal("hermex-admin: tail-logs: MongoDB log URI not configured in config")
+	dsn := c.cfg.LogDSN()
+	if dsn == "" {
+		log.Fatal("hermex-admin: tail-logs: central log DSN disabled or not configured")
 	}
 	subsystem := ""
 	event := ""
@@ -133,9 +134,9 @@ func runTailLogs(c *cmdContext) {
 			log.Fatalf("hermex-admin: tail-logs: %v", err)
 		}
 	}
-	reader, err := logging.NewReader(c.cfg.MongoURI, c.cfg.LogDatabase)
+	reader, err := logging.NewReader(dsn)
 	if err != nil {
-		log.Fatalf("hermex-admin: tail-logs: connect to mongo: %v", err)
+		log.Fatalf("hermex-admin: tail-logs: open log reader: %v", err)
 	}
 	defer closeLogged("log reader", reader)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

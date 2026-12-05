@@ -473,10 +473,11 @@ func runGrantAdmin(c *cmdContext) {
 // configured. Returns nil when none is: the panel serves without one, because
 // the log store is not something the mail path or the panel depends on.
 func attachLogReader(srv *admin.Server, cfg *config.Config) *logging.Reader {
-	if cfg.MongoURI == "" {
+	dsn := cfg.LogDSN()
+	if dsn == "" {
 		return nil
 	}
-	reader, err := logging.NewReader(cfg.MongoURI, cfg.LogDatabase)
+	reader, err := logging.NewReader(dsn)
 	if err != nil {
 		log.Fatalf("hermex-admin: log reader: %v", err)
 	}
@@ -522,7 +523,7 @@ func runServe(c *cmdContext) {
 	}
 	ldapVerifier := ldapauth.New()
 	dir.SetLDAPVerifier(ldapVerifier) // an administrator may be LDAP-mastered
-	logger, logClose := logging.Build("hermex-admin", cfg.MongoURI, cfg.LogDatabase, cfg.LogSpillDir)
+	logger, logClose := logging.Build("hermex-admin", cfg.LogDSN(), cfg.LogSpillDir)
 	dir.SetLogger(logger)
 	go logging.RunSpillLimit(context.Background(), "hermex-admin", logger, dir.GetLogSpillLimitMB)
 	srv := admin.NewServer(dir, cfg, []byte(cfg.AdminSecret))
@@ -635,17 +636,13 @@ func adminHealthChecks(db pinger, provider *tlscert.Provider) []health.Check {
 	return checks
 }
 
-// runLogRetention enforces the operator's central-log retention window by pruning the
-// log store. Every minute it reads the configured window (in days) from the directory
-// and deletes events older than that; a window of zero or less means keep forever, so
-// nothing is pruned and the "delete everything" state is impossible. The directory row
-// is seeded once from seedDays (the config value) so an existing deployment keeps its
-// behaviour, after which the admin panel is the source of truth, applied without a
-// restart. Earlier builds expired logs with a Mongo TTL index; that index is dropped
-// once here so its stale window cannot override the operator's setting. It returns when
-// ctx is cancelled.
+// runLogRetention enforces the operator's central-log retention window by pruning
+// system_logs in MariaDB. Every minute it reads the configured window (in days)
+// from the directory and deletes events older than that; a window of zero or less
+// means keep forever. The directory row is seeded once from seedDays so an existing
+// deployment keeps its behaviour, after which the admin panel is the source of truth,
+// applied without a restart. It returns when ctx is cancelled.
 func runLogRetention(ctx context.Context, dir *directory.SQLDirectory, reader *logging.Reader, seedDays int) {
-	dropLegacyTTL(ctx, reader)
 	seedLogRetention(dir, seedDays)
 
 	pruneLogs(ctx, dir, reader) // apply immediately at startup
@@ -658,16 +655,6 @@ func runLogRetention(ctx context.Context, dir *directory.SQLDirectory, reader *l
 		case <-t.C:
 			pruneLogs(ctx, dir, reader)
 		}
-	}
-}
-
-// dropLegacyTTL removes the Mongo TTL index earlier builds expired logs with, so its
-// stale window cannot override the operator's setting.
-func dropLegacyTTL(ctx context.Context, reader *logging.Reader) {
-	dropCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	if err := reader.DropLegacyTTLIndex(dropCtx); err != nil {
-		log.Printf("hermex-admin: drop legacy log TTL index: %v", err)
 	}
 }
 

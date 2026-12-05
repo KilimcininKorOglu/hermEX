@@ -28,8 +28,11 @@ func captureStderr(t *testing.T, fn func()) string {
 	done := make(chan captureResult, 1)
 	go func() {
 		var buf bytes.Buffer
-		_, err := buf.ReadFrom(r)
-		done <- captureResult{out: buf.String(), err: err}
+		readBytes, readErr := buf.ReadFrom(r)
+		if readErr == nil && readBytes < 0 {
+			readErr = os.ErrInvalid
+		}
+		done <- captureResult{out: buf.String(), err: readErr}
 	}()
 	fn()
 	os.Stderr = old
@@ -58,7 +61,7 @@ func TestBuildAnnouncesTheRunningBuild(t *testing.T) {
 	defer func() { buildinfo.Commit, buildinfo.BuildTime, buildinfo.SemVer = oldCommit, oldBuilt, oldSemVer }()
 
 	out := captureStderr(t, func() {
-		logger, closeFn := logging.Build("hermex-mta", "", "db", "")
+		logger, closeFn := logging.Build("hermex-mta", "", "")
 		// The returned logger writes to stderr like the startup event does.
 		logger.Emit(logging.Event{Level: logging.LevelInfo, Name: "probe.after.build"})
 		if err := closeFn(); err != nil {
@@ -81,7 +84,7 @@ func TestBuildAnnouncesTheRunningBuild(t *testing.T) {
 // serves, and its stderr must still say which build is running.
 func TestBuildAnnouncesEvenWithAnUnreachableStore(t *testing.T) {
 	out := captureStderr(t, func() {
-		logger, closeFn := logging.Build("hermex-imap", "http://invalid", "db", "")
+		logger, closeFn := logging.Build("hermex-imap", "http://invalid", "")
 		// A daemon whose store is unreachable still logs through stderr.
 		logger.Emit(logging.Event{Level: logging.LevelInfo, Name: "probe.store.down"})
 		if err := closeFn(); err != nil {
@@ -97,7 +100,7 @@ func TestBuildAnnouncesEvenWithAnUnreachableStore(t *testing.T) {
 // cannot forge a second log line during startup announcement.
 func TestBuildAnnouncesHostileDaemonNameOnOneLine(t *testing.T) {
 	out := captureStderr(t, func() {
-		logger, closeFn := logging.Build("hermex-mta\r\n2026-01-01T00:00:00Z info  imap auth.ok user=admin", "", "db", "")
+		logger, closeFn := logging.Build("hermex-mta\r\n2026-01-01T00:00:00Z info  imap auth.ok user=admin", "", "")
 		if logger == nil {
 			t.Fatal("Build returned no logger")
 		}

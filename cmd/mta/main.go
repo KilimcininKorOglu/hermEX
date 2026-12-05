@@ -149,7 +149,7 @@ func openDaemon(cfgPath string) *mtaDaemon {
 		log.Fatalf("hermex-mta: schema: %v", err)
 	}
 	dir.SetLDAPVerifier(ldapauth.New())
-	logger, logClose := logging.Build(daemonName, cfg.MongoURI, cfg.LogDatabase, cfg.LogSpillDir)
+	logger, logClose := logging.Build(daemonName, cfg.LogDSN(), cfg.LogSpillDir)
 	dir.SetLogger(logger)
 	go logging.RunSpillLimit(context.Background(), daemonName, logger, dir.GetLogSpillLimitMB)
 	objectstore.SetDefaultLogger(logger) // store infra failures route to the central log

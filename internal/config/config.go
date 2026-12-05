@@ -70,11 +70,11 @@ type Config struct {
 	ACMEStorage              string `json:"acme_storage"`               // CertMagic state dir in acme mode (default DataDir/acme)
 	ACMECARoot               string `json:"acme_ca_root"`               // PEM bundle trusting a private ACME CA (dev/pebble only; empty = system roots)
 
-	// Centralized logging (MongoDB). Empty MongoURI keeps logging to stderr only.
-	MongoURI         string `json:"mongo_uri"`          // MongoDB URI for the central log store (empty = stderr only)
-	LogDatabase      string `json:"log_database"`       // Mongo database holding the logs collection (default "hermex")
+	// Centralized logging (MariaDB system_logs table). Empty LogDatabaseDSN uses
+	// DatabaseDSN; set to "off" or "none" to keep logging to stderr only.
+	LogDatabaseDSN   string `json:"log_database_dsn"`   // optional override DSN for centralized MariaDB logs
 	LogRetentionDays int    `json:"log_retention_days"` // seeds the admin-managed log retention (days) on first run; 0 or negative keeps logs forever
-	LogSpillDir      string `json:"log_spill_dir"`      // local dir for log batches buffered while Mongo is unreachable
+	LogSpillDir      string `json:"log_spill_dir"`      // local dir for log batches buffered while DB is unreachable
 
 	// Antivirus (ClamAV clamd). Empty ClamdAddr disables AV scanning entirely; the
 	// mail path never hard-depends on it (per-domain toggles gate scanning, and an
@@ -312,4 +312,21 @@ func (c *Config) ModerationPath(id int64) string {
 // Address Book manifests and LZX bundles are cached: {DataDir}/oab.
 func (c *Config) OABDir() string {
 	return filepath.Join(c.DataDir, "oab")
+}
+
+// LogDSN returns the MariaDB DSN used for centralized operational logs.
+// "off" or "none" disables centralized logging (stderr only); empty defaults
+// to DatabaseDSN so zero-extra-config installations store logs in system_logs.
+func (c *Config) LogDSN() string {
+	if c == nil {
+		return ""
+	}
+	v := strings.TrimSpace(c.LogDatabaseDSN)
+	if strings.EqualFold(v, "off") || strings.EqualFold(v, "none") {
+		return ""
+	}
+	if v != "" {
+		return v
+	}
+	return strings.TrimSpace(c.DatabaseDSN)
 }

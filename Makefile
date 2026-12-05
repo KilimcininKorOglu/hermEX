@@ -174,7 +174,7 @@ gate: fmt-check vet test
 
 ## gate-host: the same three checks on the HOST toolchain, what CI runs
 # CI has no dev container to exec into, so it runs the toolchain directly and
-# starts MariaDB and Mongo as service containers. Set the HERMEX_TEST_* variables
+# starts MariaDB as a service container. Set the HERMEX_TEST_* variables
 # the dev container sets, or the DB-backed tests skip and this proves less than
 # `gate`. Locally, `gate` stays the pre-commit gate.
 gate-host:
@@ -290,9 +290,18 @@ rebuild:
 dump-db:
 	@mkdir -p docker-data/backup
 	@out=docker-data/backup/hermex-$$(date +%Y%m%d-%H%M%S).sql; \
-	$(COMPOSE) exec -T db mariadb-dump -uroot -phermexstack \
-		--single-transaction --routines --events --databases email > $$out.part || \
-		{ rm -f $$out.part; echo "dump failed; nothing written"; exit 1; }; \
+	if [ "$(INCLUDE_LOGS)" = "1" ]; then \
+		$(COMPOSE) exec -T db mariadb-dump -uroot -phermexstack \
+			--single-transaction --routines --events --databases email > $$out.part || \
+			{ rm -f $$out.part; echo "dump failed; nothing written"; exit 1; }; \
+	else \
+		has_logs="$$($(COMPOSE) exec -T db mariadb -uroot -phermexstack -NBe "SHOW TABLES LIKE 'system_logs'" email || true)"; \
+		{ $(COMPOSE) exec -T db mariadb-dump -uroot -phermexstack \
+			--single-transaction --routines --events --ignore-table=email.system_logs --databases email && \
+		  { [ -z "$$has_logs" ] || $(COMPOSE) exec -T db mariadb-dump -uroot -phermexstack \
+			--single-transaction --no-data email system_logs; }; } > $$out.part || \
+			{ rm -f $$out.part; echo "dump failed; nothing written"; exit 1; }; \
+	fi; \
 	gzip $$out.part || { rm -f $$out.part $$out.part.gz; exit 1; }; \
 	gzip -t $$out.part.gz || { rm -f $$out.part.gz; echo "the dump did not verify; nothing written"; exit 1; }; \
 	mv $$out.part.gz $$out.gz; \

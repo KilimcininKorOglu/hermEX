@@ -464,3 +464,24 @@ func TestWebmailConfigMapping(t *testing.T) {
 		t.Fatalf("HealthAddrFor(webmail) = %q, want 127.0.0.1:8704", got)
 	}
 }
+
+func TestConfigLogDSN(t *testing.T) {
+	c := &Config{DatabaseDSN: "u:p@tcp(127.0.0.1:3306)/email"}
+	if got := c.LogDSN(); got != c.DatabaseDSN {
+		t.Fatalf("default LogDSN = %q, want %q", got, c.DatabaseDSN)
+	}
+	c.LogDatabaseDSN = "loguser:pw@tcp(127.0.0.1:3306)/hermex_logs"
+	if got := c.LogDSN(); got != c.LogDatabaseDSN {
+		t.Fatalf("override LogDSN = %q, want %q", got, c.LogDatabaseDSN)
+	}
+	for idx, off := range []string{"off", "NONE", " none "} {
+		c.LogDatabaseDSN = off
+		if got := c.LogDSN(); got != "" {
+			t.Fatalf("case[%d] LogDSN(%q) = %q, want empty", idx, off, got)
+		}
+	}
+	var nilCfg *Config
+	if got := nilCfg.LogDSN(); got != "" {
+		t.Fatalf("nil Config LogDSN = %q, want empty", got)
+	}
+}

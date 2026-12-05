@@ -44,7 +44,7 @@ var policyCommands = []command{
 	{
 		name:    "set-log-retention",
 		args:    "[days]",
-		note:    "get or set central MongoDB audit log retention period in days (0 for no pruning)",
+		note:    "get or set central log retention period in days (0 for no pruning)",
 		minArgs: 1, maxArgs: 2,
 		run: runSetLogRetention,
 	},

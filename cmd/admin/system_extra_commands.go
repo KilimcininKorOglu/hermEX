@@ -758,10 +758,11 @@ func runTaskqStatus(c *cmdContext) {
 }
 
 func runListMailboxFailures(c *cmdContext) {
-	if c.cfg.MongoURI == "" {
-		log.Fatal("hermex-admin: list-mailbox-failures: MongoDB log URI not configured")
+	dsn := c.cfg.LogDSN()
+	if dsn == "" {
+		log.Fatal("hermex-admin: list-mailbox-failures: central log DSN disabled or not configured")
 	}
-	reader, err := logging.NewReader(c.cfg.MongoURI, c.cfg.LogDatabase)
+	reader, err := logging.NewReader(dsn)
 	if err != nil {
 		log.Fatalf("hermex-admin: list-mailbox-failures: %v", err)
 	}

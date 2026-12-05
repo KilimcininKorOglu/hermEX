@@ -2,127 +2,140 @@ package logging
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"time"
-
-	"go.mongodb.org/mongo-driver/v2/bson"
-	"go.mongodb.org/mongo-driver/v2/mongo"
-	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
+
+const logPruneBatch = 5000
 
 // LogEntry is one stored log event, projected for the admin log viewer.
 type LogEntry struct {
-	Time       time.Time `bson:"ts"`
-	Level      string    `bson:"level"`
-	Subsystem  string    `bson:"subsystem"`
-	Name       string    `bson:"event"`
-	User       string    `bson:"user"`
-	RemoteAddr string    `bson:"remote_addr"`
-	Err        string    `bson:"err"`
+	Time       time.Time `json:"ts"`
+	Level      string    `json:"level"`
+	Subsystem  string    `json:"subsystem"`
+	Name       string    `json:"event"`
+	User       string    `json:"user"`
+	RemoteAddr string    `json:"remote_addr"`
+	Err        string    `json:"err"`
 }
 
-// Reader queries the central log store for the admin viewer.
+// Reader queries the centralized MariaDB system_logs table for the admin viewer.
 type Reader struct {
-	client *mongo.Client
-	coll   *mongo.Collection
+	db *sql.DB
 }
 
-// NewReader connects to the "logs" collection in database at uri (database
-// defaults to "hermex"). Like the sink, the connection is lazy: an unreachable
-// store surfaces only when a query runs.
-func NewReader(uri, database string) (*Reader, error) {
-	client, err := mongo.Connect(options.Client().ApplyURI(uri))
+// NewReader configures a lazy pooled MariaDB reader for system_logs.
+func NewReader(dsn string) (*Reader, error) {
+	db, err := openLogDB(dsn)
 	if err != nil {
 		return nil, err
 	}
-	if database == "" {
-		database = "hermex"
-	}
-	return &Reader{client: client, coll: client.Database(database).Collection("logs")}, nil
+	return &Reader{db: db}, nil
 }
 
 // Recent returns the newest log events, most recent first, up to limit, optionally
 // filtered to a single subsystem (empty matches all subsystems).
 func (r *Reader) Recent(ctx context.Context, subsystem string, limit int64) ([]LogEntry, error) {
-	filter := bson.D{}
-	if subsystem != "" {
-		filter = bson.D{{Key: "subsystem", Value: subsystem}}
+	if err := ensureLogTable(ctx, r.db); err != nil {
+		return nil, err
 	}
-	return r.find(ctx, filter, limit)
+	if subsystem != "" {
+		return r.query(ctx,
+			`SELECT occurred_at_ns, level, subsystem, event, user, remote_addr, err
+			 FROM system_logs WHERE subsystem = ? ORDER BY occurred_at_ns DESC, id DESC LIMIT ?`,
+			subsystem, clampLogLimit(limit),
+		)
+	}
+	return r.query(ctx,
+		`SELECT occurred_at_ns, level, subsystem, event, user, remote_addr, err
+		 FROM system_logs ORDER BY occurred_at_ns DESC, id DESC LIMIT ?`,
+		clampLogLimit(limit),
+	)
 }
 
-// RecentByEvent returns the newest events carrying one event name, most recent
-// first, up to limit. An operator surface for a single condition needs this
-// rather than Recent: the condition's own subsystem also carries the ordinary
-// traffic, which pushes a rare event out of any window a page can hold.
+// RecentByEvent returns the newest events carrying one event name, most recent first.
 func (r *Reader) RecentByEvent(ctx context.Context, event string, limit int64) ([]LogEntry, error) {
-	return r.find(ctx, bson.D{{Key: "event", Value: event}}, limit)
+	if err := ensureLogTable(ctx, r.db); err != nil {
+		return nil, err
+	}
+	return r.query(ctx,
+		`SELECT occurred_at_ns, level, subsystem, event, user, remote_addr, err
+		 FROM system_logs WHERE event = ? ORDER BY occurred_at_ns DESC, id DESC LIMIT ?`,
+		event, clampLogLimit(limit),
+	)
 }
 
-// find runs one newest-first query and decodes every matching entry.
-func (r *Reader) find(ctx context.Context, filter bson.D, limit int64) (entries []LogEntry, err error) {
-	cur, err := r.coll.Find(ctx, filter,
-		options.Find().SetSort(bson.D{{Key: "ts", Value: -1}}).SetLimit(limit))
+func clampLogLimit(limit int64) int64 {
+	if limit <= 0 {
+		return 50
+	}
+	if limit > 5000 {
+		return 5000
+	}
+	return limit
+}
+
+func (r *Reader) query(ctx context.Context, stmt string, args ...any) ([]LogEntry, error) {
+	rows, err := r.db.QueryContext(ctx, stmt, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer func() {
-		if cerr := cur.Close(ctx); cerr != nil && err == nil {
-			err = cerr
+		if cErr := rows.Close(); cErr != nil && err == nil {
+			err = cErr
 		}
 	}()
-
-	for cur.Next(ctx) {
+	var entries []LogEntry
+	for rows.Next() {
+		var ns int64
 		var e LogEntry
-		if err := cur.Decode(&e); err != nil {
-			return nil, err
+		if sErr := rows.Scan(&ns, &e.Level, &e.Subsystem, &e.Name, &e.User, &e.RemoteAddr, &e.Err); sErr != nil {
+			return nil, sErr
 		}
+		e.Time = time.Unix(0, ns).UTC()
 		entries = append(entries, e)
 	}
-	return entries, cur.Err()
+	if rErr := rows.Err(); rErr != nil {
+		return nil, rErr
+	}
+	return entries, nil
 }
 
-// PruneOlderThan deletes every stored log event whose timestamp is before cutoff and
-// returns how many were removed. This is how the admin enforces the operator's
-// retention window without a Mongo TTL index, so the window can be changed at runtime;
-// the caller is responsible for never pruning when retention is "keep forever".
+// PruneOlderThan deletes stored log events older than cutoff in bounded batches
+// to avoid long InnoDB lock holds under high log volume.
 func (r *Reader) PruneOlderThan(ctx context.Context, cutoff time.Time) (int64, error) {
-	res, err := r.coll.DeleteMany(ctx, bson.M{"ts": bson.M{"$lt": cutoff}})
-	if err != nil {
+	if err := ensureLogTable(ctx, r.db); err != nil {
 		return 0, err
 	}
-	return res.DeletedCount, nil
+	cutoffNs := cutoff.UTC().UnixNano()
+	var total int64
+	for {
+		res, err := r.db.ExecContext(ctx,
+			`DELETE FROM system_logs WHERE occurred_at_ns < ? LIMIT ?`,
+			cutoffNs, logPruneBatch,
+		)
+		if err != nil {
+			return total, err
+		}
+		if res == nil {
+			return total, errors.New("logging: unexpected nil ExecContext result during prune")
+		}
+		n, aErr := res.RowsAffected()
+		if aErr != nil {
+			return total, aErr
+		}
+		total += n
+		if n < logPruneBatch {
+			return total, nil
+		}
+	}
 }
 
-// DropLegacyTTLIndex removes any TTL index (one carrying expireAfterSeconds) from the
-// logs collection. Earlier builds created such an index from the static retention
-// config; retention is now enforced by PruneOlderThan, so a leftover TTL would silently
-// delete logs on its own stale schedule and override the operator's window. Dropping it
-// is idempotent, a collection with no TTL index is left unchanged.
-func (r *Reader) DropLegacyTTLIndex(ctx context.Context) error {
-	cur, err := r.coll.Indexes().List(ctx)
-	if err != nil {
-		return err
-	}
-	var idx []bson.M
-	if err := cur.All(ctx, &idx); err != nil {
-		return err
-	}
-	for _, m := range idx {
-		if _, ok := m["expireAfterSeconds"]; !ok {
-			continue
-		}
-		name, ok := m["name"].(string)
-		if !ok || name == "" {
-			continue
-		}
-		if err := r.coll.Indexes().DropOne(ctx, name); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// Close disconnects from the log store.
+// Close closes the underlying MariaDB reader pool.
 func (r *Reader) Close() error {
-	return r.client.Disconnect(context.Background())
+	if r == nil || r.db == nil {
+		return nil
+	}
+	return r.db.Close()
 }

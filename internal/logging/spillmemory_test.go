@@ -24,7 +24,10 @@ func TestReplayHoldsOneBatchAtATime(t *testing.T) {
 
 	var peak uint64
 	var docs int
-	ins := inserterFunc(func(_ context.Context, batch []any) error {
+	ins := inserterFunc(func(ctx context.Context, batch []logDoc) error {
+		if ctx == nil {
+			return os.ErrInvalid
+		}
 		runtime.GC()
 		var ms runtime.MemStats
 		runtime.ReadMemStats(&ms)
@@ -32,9 +35,9 @@ func TestReplayHoldsOneBatchAtATime(t *testing.T) {
 		docs += len(batch)
 		return nil
 	})
-	s := &MongoSink{ins: ins, spillPath: path}
+	s := &SQLSink{ins: ins, spillPath: path}
 	s.hasSpill.Store(true)
-	s.writeTimeout.Store(int64(mongoWriteTimeout))
+	s.writeTimeout.Store(int64(sqlWriteTimeout))
 	runtime.GC()
 	var base runtime.MemStats
 	runtime.ReadMemStats(&base)
@@ -58,7 +61,7 @@ func TestReplayHoldsOneBatchAtATime(t *testing.T) {
 // never fills, and every event turned away must be counted rather than vanish.
 func TestSpillStopsAtTheLimit(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "spill.jsonl")
-	s := &MongoSink{spillPath: path}
+	s := &SQLSink{spillPath: path}
 	const limit = 64 << 10
 	s.SetSpillLimit(limit)
 
@@ -102,7 +105,7 @@ func TestSpillStopsAtTheLimit(t *testing.T) {
 // must land on the spilling sink behind the stderr fan-out, in bytes, and a
 // failed read must leave the cap already applied in place.
 func TestApplySpillLimitReachesTheSpillingSink(t *testing.T) {
-	ms := &MongoSink{}
+	ms := &SQLSink{}
 	l := New(NewMultiSink(NewStderrSink(io.Discard), ms))
 
 	ApplySpillLimit("test", l, func() (int, error) { return 3, nil })
@@ -124,7 +127,7 @@ func TestApplySpillLimitReachesTheSpillingSink(t *testing.T) {
 // spilled events remain intact on disk.
 func TestSpillRefusesOversizedEventWithoutDroppingExisting(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "spill.jsonl")
-	s := &MongoSink{spillPath: path}
+	s := &SQLSink{spillPath: path}
 	const limit = 1024
 	s.SetSpillLimit(limit)
 
@@ -139,15 +142,15 @@ func TestSpillRefusesOversizedEventWithoutDroppingExisting(t *testing.T) {
 	}
 	docs, err := readSpill(path)
 	mustNoErr(t, err, "read spill file")
-	if len(docs) != 1 || docs[0].(mongoDoc).Name != "kept.small" {
+	if len(docs) != 1 || docs[0].Name != "kept.small" {
 		t.Errorf("spill holds %v, want only the 1 pre-existing kept.small event", docs)
 	}
 }
 
 // readSpill collects every record the replay would insert from the spill file.
-func readSpill(path string) ([]any, error) {
-	var docs []any
-	err := eachSpillBatch(path, func(batch []any) error {
+func readSpill(path string) ([]logDoc, error) {
+	var docs []logDoc
+	err := eachSpillBatch(path, func(batch []logDoc) error {
 		docs = append(docs, batch...)
 		return nil
 	})

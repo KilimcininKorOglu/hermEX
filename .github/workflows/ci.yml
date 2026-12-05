@@ -40,19 +40,8 @@ jobs:
           --health-interval 2s
           --health-timeout 2s
           --health-retries 15
-      mongo:
-        image: mongo:7
-        ports:
-          - 27017:27017
-        options: >-
-          --tmpfs /data/db
-          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping: 1})'"
-          --health-interval 2s
-          --health-timeout 2s
-          --health-retries 15
     env:
       HERMEX_TEST_MYSQL_DSN: root:hermexstack@tcp(127.0.0.1:3306)/hermex_test?charset=utf8mb4
-      HERMEX_TEST_MONGO_URI: mongodb://127.0.0.1:27017
       CGO_ENABLED: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

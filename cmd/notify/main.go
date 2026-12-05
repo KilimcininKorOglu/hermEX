@@ -38,7 +38,7 @@ func main() {
 	if err := validateConfig(cfg); err != nil {
 		log.Fatalf("hermex-notify: %v", err)
 	}
-	logger, logClose := logging.Build("hermex-notify", cfg.MongoURI, cfg.LogDatabase, cfg.LogSpillDir)
+	logger, logClose := logging.Build("hermex-notify", cfg.LogDSN(), cfg.LogSpillDir)
 
 	srv := notifyd.New(cfg.NotifySecret, logger)
 	addr := notifyAddr(cfg)

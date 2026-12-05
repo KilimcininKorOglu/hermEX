@@ -2,21 +2,17 @@ package logging_test
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
-	"go.mongodb.org/mongo-driver/v2/bson"
-	"go.mongodb.org/mongo-driver/v2/mongo"
-	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	mysqldriver "github.com/go-sql-driver/mysql"
 
 	"hermex/internal/logging"
 )
 
-// TestMultiSinkFansOut proves an event reaches every member sink and that a nil
-// member is skipped rather than panicking.
 func TestMultiSinkFansOut(t *testing.T) {
 	a, b := &capture{}, &capture{}
 	m := logging.NewMultiSink(a, nil, b)
@@ -26,82 +22,85 @@ func TestMultiSinkFansOut(t *testing.T) {
 	}
 }
 
-// TestBuildStderrOnlyWhenNoMongo proves Build returns a working stderr logger when
-// no Mongo URI is configured.
-func TestBuildStderrOnlyWhenNoMongo(t *testing.T) {
-	log, closeFn := logging.Build("test", "", "db", "")
+func TestBuildStderrOnlyWhenNoDSN(t *testing.T) {
+	log, closeFn := logging.Build("test", "", "")
 	if log == nil {
 		t.Fatal("Build returned a nil logger")
 	}
-	log.Info(logging.System, "startup", nil) // must not panic
+	log.Info(logging.System, "startup", nil)
 	if err := closeFn(); err != nil {
 		t.Errorf("close: %v", err)
 	}
 }
 
-// TestBuildFallsBackOnBadURI proves logging never blocks a daemon from starting: a
-// permanently broken (malformed) Mongo URI yields a working stderr logger, not an
-// error. A valid-but-unreachable URI is different, that sink is created and
-// self-heals (see TestConnectFailureSpillsThenRecovers), so it does not fall back.
-func TestBuildFallsBackOnBadURI(t *testing.T) {
-	log, closeFn := logging.Build("test", "http://invalid", "db", "")
+func TestBuildFallsBackOnBadDSN(t *testing.T) {
+	log, closeFn := logging.Build("test", "http://invalid", "")
 	if log == nil {
-		t.Fatal("Build returned a nil logger for a malformed Mongo URI")
+		t.Fatal("Build returned a nil logger for malformed DSN")
 	}
-	log.Info(logging.System, "startup", nil) // stderr path, must not panic
+	log.Info(logging.System, "startup", nil)
 	if err := closeFn(); err != nil {
 		t.Errorf("close: %v", err)
 	}
 }
 
-// TestBuildIntegration proves Build wires the Mongo sink: an event logged through
-// the built logger lands in MongoDB. Skips without the dev container's mongo.
-func TestBuildIntegration(t *testing.T) {
-	uri := os.Getenv("HERMEX_TEST_MONGO_URI")
-	if uri == "" {
-		t.Skip("HERMEX_TEST_MONGO_URI not set (needs the dev container's mongo)")
-	}
-	const db = "hermex_logbuildtest"
-	bg := context.Background()
-
-	raw, err := mongo.Connect(options.Client().ApplyURI(uri))
+func openCleanBuildTestDB(t *testing.T, rawDSN string) (string, *sql.DB) {
+	t.Helper()
+	cfg, err := mysqldriver.ParseDSN(rawDSN)
 	if err != nil {
-		t.Fatalf("connect: %v", err)
+		t.Fatal(err)
 	}
-	defer func() {
-		if err := raw.Disconnect(bg); err != nil {
-			t.Errorf("disconnect: %v", err)
-		}
-	}()
-	if err := raw.Database(db).Drop(bg); err != nil {
-		t.Fatalf("drop the leftover test database: %v", err)
+	dbName := cfg.DBName + "_log_build"
+	cfg.DBName = ""
+	rootDB, err := sql.Open("mysql", cfg.FormatDSN())
+	if err != nil {
+		t.Fatal(err)
 	}
-	defer func() {
-		if err := raw.Database(db).Drop(bg); err != nil {
-			t.Errorf("drop test database: %v", err)
+	if res, eErr := rootDB.Exec("CREATE DATABASE IF NOT EXISTS `" + dbName + "`"); eErr != nil || res == nil {
+		t.Fatalf("create db: %v", eErr)
+	}
+	if cErr := rootDB.Close(); cErr != nil {
+		t.Fatal(cErr)
+	}
+	cfg.DBName = dbName
+	testDSN := cfg.FormatDSN()
+	db, err := sql.Open("mysql", testDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if cErr := db.Close(); cErr != nil {
+			t.Errorf("close db: %v", cErr)
 		}
-	}()
+	})
+	if res, dErr := db.Exec("DROP TABLE IF EXISTS system_logs"); dErr != nil || res == nil {
+		t.Fatalf("drop system_logs: %v", dErr)
+	}
+	return testDSN, db
+}
 
-	log, closeFn := logging.Build("test", uri, db, t.TempDir())
+func TestBuildIntegration(t *testing.T) {
+	rawDSN := os.Getenv("HERMEX_TEST_MYSQL_DSN")
+	if rawDSN == "" {
+		t.Skip("HERMEX_TEST_MYSQL_DSN not set (needs MariaDB)")
+	}
+	testDSN, db := openCleanBuildTestDB(t, rawDSN)
+
+	log, closeFn := logging.Build("test", testDSN, t.TempDir())
 	log.Info(logging.System, "startup", logging.Fields{"daemon": "test"})
-	ctx, cancel := context.WithTimeout(bg, 5*time.Second)
-	defer cancel()
 	if err := closeFn(); err != nil {
 		t.Fatalf("close: %v", err)
 	}
 
-	n, err := raw.Database(db).Collection("logs").CountDocuments(ctx, bson.D{{Key: "event", Value: "startup"}})
-	if err != nil {
-		t.Fatalf("count: %v", err)
+	var count int
+	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM system_logs WHERE event = 'startup'`).Scan(&count); err != nil {
+		t.Fatalf("count startup: %v", err)
 	}
-	if n != 1 {
-		t.Errorf("startup events in Mongo = %d, want 1 (Build did not wire the Mongo sink)", n)
+	if count != 1 {
+		t.Errorf("startup events = %d, want 1", count)
 	}
 }
 
-// TestBuildWithUnwritableSpillDirFallsBack proves an unwritable spill directory
-// logs a warning to stderr, leaves the blocking file untouched, and still returns
-// a working stderr logger.
 func TestBuildWithUnwritableSpillDirFallsBack(t *testing.T) {
 	blocker := filepath.Join(t.TempDir(), "not-a-dir")
 	if err := os.WriteFile(blocker, []byte("keep"), 0o600); err != nil {
@@ -111,25 +110,19 @@ func TestBuildWithUnwritableSpillDirFallsBack(t *testing.T) {
 	var log *logging.Logger
 	var closeFn func() error
 	out := captureStderr(t, func() {
-		log, closeFn = logging.Build("hermex-test", "http://invalid", "db", blocker)
+		log, closeFn = logging.Build("hermex-test", "http://invalid", blocker)
 	})
 	if log == nil {
-		t.Fatal("Build returned a nil logger for an unwritable spill dir")
+		t.Fatal("Build returned a nil logger")
 	}
 	if err := closeFn(); err != nil {
 		t.Errorf("close: %v", err)
 	}
-	if !strings.Contains(out, "logging.spill.unavailable") {
-		t.Errorf("stderr missing logging.spill.unavailable warning:\n%s", out)
-	}
-	if !strings.Contains(out, "process.start") {
-		t.Errorf("stderr missing process.start announcement:\n%s", out)
+	if !strings.Contains(out, "logging.spill.unavailable") || !strings.Contains(out, "process.start") {
+		t.Errorf("unexpected stderr:\n%s", out)
 	}
 	raw, err := os.ReadFile(blocker)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(raw) != "keep" {
-		t.Errorf("blocking file content = %q, want %q (state changed)", string(raw), "keep")
+	if err != nil || string(raw) != "keep" {
+		t.Fatalf("blocking file changed or unread: err=%v raw=%q", err, string(raw))
 	}
 }

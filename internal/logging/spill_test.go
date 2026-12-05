@@ -19,8 +19,8 @@ import (
 func TestSpillReplayAcrossRestart(t *testing.T) {
 	spillPath := filepath.Join(t.TempDir(), "spill.jsonl")
 
-	// Run 1: MongoDB is down, so the two events spill to disk.
-	down := inserterFunc(func(context.Context, []any) error { return errors.New("mongo down") })
+	// Run 1: MariaDB is down, so the two events spill to disk.
+	down := inserterFunc(func(context.Context, []logDoc) error { return errors.New("sql down") })
 	s1 := newAsyncSink(readyConn(down), spillPath)
 	s1.Write(Event{Subsystem: IMAP, Name: "a"})
 	s1.Write(Event{Subsystem: IMAP, Name: "b"})
@@ -67,8 +67,8 @@ func mustSpillFile(t *testing.T, dir, daemon string) string {
 // replay removes the file it read, so a file the two shared would lose them.
 func TestDaemonsSharingASpillDirectoryKeepEachOthersEvents(t *testing.T) {
 	dir := t.TempDir()
-	down := inserterFunc(func(context.Context, []any) error { return errors.New("mongo down") })
-	closeSink := func(s *MongoSink) {
+	down := inserterFunc(func(context.Context, []logDoc) error { return errors.New("sql down") })
+	closeSink := func(s *SQLSink) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
@@ -103,7 +103,7 @@ func TestALegacySpillFileIsReplayedUnderTheNewName(t *testing.T) {
 	legacy := filepath.Join(dir, legacySpillName)
 	spillTo := func(path, name string) {
 		t.Helper()
-		down := inserterFunc(func(context.Context, []any) error { return errors.New("mongo down") })
+		down := inserterFunc(func(context.Context, []logDoc) error { return errors.New("sql down") })
 		s := newAsyncSink(readyConn(down), path)
 		s.Write(Event{Subsystem: IMAP, Name: name})
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -124,7 +124,7 @@ func TestALegacySpillFileIsReplayedUnderTheNewName(t *testing.T) {
 	spillTo(legacy, "stray")
 	mustSpillFile(t, dir, "hermex-imap")
 	docs, err := readSpill(path)
-	if err != nil || len(docs) != 1 || docs[0].(mongoDoc).Name != "before.upgrade" {
+	if err != nil || len(docs) != 1 || docs[0].Name != "before.upgrade" {
 		t.Errorf("the daemon's spill holds %v (err %v), want its own before.upgrade event kept, not replaced", docs, err)
 	}
 }
@@ -191,8 +191,8 @@ func TestSpillReplayHandlesCorruptAndTruncatedLine(t *testing.T) {
 	if total := got.docCount(); total != 2 {
 		t.Fatalf("replayed %d docs, want 2 valid events", total)
 	}
-	wantEq(t, got.docs[0].(mongoDoc).Name, "ok.1", "first replayed event")
-	wantEq(t, got.docs[1].(mongoDoc).Name, "ok.2", "second replayed event")
+	wantEq(t, got.docs[0].Name, "ok.1", "first replayed event")
+	wantEq(t, got.docs[1].Name, "ok.2", "second replayed event")
 	if spillFileHasData(spillPath) {
 		t.Error("spill file was not removed after replaying valid records")
 	}
@@ -205,7 +205,7 @@ func TestSpillToUnwritablePathKeepsStateUnchanged(t *testing.T) {
 	blocker := filepath.Join(t.TempDir(), "not-a-dir")
 	mustNoErr(t, os.WriteFile(blocker, []byte("keep"), 0o600), "write blocker")
 
-	s := &MongoSink{spillPath: filepath.Join(blocker, "spill.jsonl")}
+	s := &SQLSink{spillPath: filepath.Join(blocker, "spill.jsonl")}
 	s.spill([]Event{{Subsystem: IMAP, Name: "blocked"}})
 
 	if s.hasSpill.Load() {
@@ -220,7 +220,7 @@ func TestSpillToUnwritablePathKeepsStateUnchanged(t *testing.T) {
 // before reaching the spill file while the store is down.
 func TestSpillNeverWritesRawPasswordToDisk(t *testing.T) {
 	spillPath := filepath.Join(t.TempDir(), "spill.jsonl")
-	down := inserterFunc(func(context.Context, []any) error { return errors.New("mongo down") })
+	down := inserterFunc(func(context.Context, []logDoc) error { return errors.New("sql down") })
 	s := newAsyncSink(readyConn(down), spillPath)
 	log := New(s)
 	log.Info(Auth, "login", Fields{"password": "spill-secret-pw", "cookie": "sess=xyz"})

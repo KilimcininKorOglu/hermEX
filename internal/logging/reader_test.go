@@ -4,111 +4,80 @@ import (
 	"context"
 	"testing"
 	"time"
-
-	"go.mongodb.org/mongo-driver/v2/bson"
-	"go.mongodb.org/mongo-driver/v2/mongo"
-	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
-// TestReaderPruneOlderThan proves the retention prune deletes only events older than
-// the cutoff and leaves newer ones, the operation the admin runs to enforce the
-// retention window without a TTL index. Skips without the dev container's mongo.
-func TestReaderPruneOlderThan(t *testing.T) {
-	uri := mustMongoURI(t)
-	const db = "hermex_logprunetest"
+func TestReaderRecentAndByEvent(t *testing.T) {
+	dsn, db := mustMySQLTestDSN(t, "_log_reader")
+	if db == nil {
+		t.Fatal("expected non-nil db")
+	}
 	bg := context.Background()
-	raw := openTestMongo(t, bg, uri, db)
+	sink, err := NewSQLSink(dsn, "")
+	mustNoErr(t, err, "NewSQLSink")
+	base := time.Now().UTC()
+	sink.Write(Event{Time: base.Add(-2 * time.Minute), Level: LevelInfo, Subsystem: IMAP, Name: "auth.ok", User: "u1@t.test"})
+	sink.Write(Event{Time: base.Add(-1 * time.Minute), Level: LevelError, Subsystem: MTA, Name: "delivery.mailbox_unusable", User: "u2@t.test", Err: "missing"})
+	sink.Write(Event{Time: base, Level: LevelWarn, Subsystem: IMAP, Name: "auth.fail", User: "u3@t.test", RemoteAddr: "1.2.3.4"})
+	mustNoErr(t, sink.Close(bg), "close sink")
 
-	now := time.Now().UTC()
-	coll := raw.Database(db).Collection("logs")
-	if _, err := coll.InsertMany(bg, []any{
-		bson.M{"ts": now.Add(-100 * 24 * time.Hour), "event": "old"},
-		bson.M{"ts": now.Add(-40 * 24 * time.Hour), "event": "older"},
-		bson.M{"ts": now.Add(-1 * 24 * time.Hour), "event": "recent"},
-	}); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-
-	reader, err := NewReader(uri, db)
-	if err != nil {
-		t.Fatalf("NewReader: %v", err)
-	}
-	defer func() {
-		if err := reader.Close(); err != nil {
-			t.Errorf("close reader: %v", err)
-		}
-	}()
-
-	cutoff := now.Add(-30 * 24 * time.Hour)
-	n, err := reader.PruneOlderThan(bg, cutoff)
-	if err != nil {
-		t.Fatalf("PruneOlderThan: %v", err)
-	}
-	if n != 2 {
-		t.Errorf("pruned %d, want 2 (the two events older than 30 days)", n)
-	}
-	remaining, err := coll.CountDocuments(bg, bson.D{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if remaining != 1 {
-		t.Errorf("%d events remain, want 1 (only the recent one)", remaining)
-	}
-}
-
-// TestReaderDropLegacyTTLIndex proves a leftover TTL index from an earlier build is
-// removed while the ordinary indexes survive, so a stale window cannot override the
-// operator's pruning-based retention. Skips without the dev container's mongo.
-func TestReaderDropLegacyTTLIndex(t *testing.T) {
-	uri := mustMongoURI(t)
-	const db = "hermex_logttldroptest"
-	bg := context.Background()
-	raw := openTestMongo(t, bg, uri, db)
-
-	coll := raw.Database(db).Collection("logs")
-	// A legacy TTL index plus an ordinary filter index, the way an older build left it.
-	_, err := coll.Indexes().CreateMany(bg, []mongo.IndexModel{
-		{Keys: bson.D{{Key: "ts", Value: 1}}, Options: options.Index().SetExpireAfterSeconds(86400)},
-		{Keys: bson.D{{Key: "subsystem", Value: 1}, {Key: "ts", Value: -1}}},
-	})
-	mustNoErr(t, err, "seed indexes")
-
-	reader, err := NewReader(uri, db)
+	r, err := NewReader(dsn)
 	mustNoErr(t, err, "NewReader")
 	defer func() {
-		if err := reader.Close(); err != nil {
-			t.Errorf("close reader: %v", err)
+		if cErr := r.Close(); cErr != nil {
+			t.Errorf("close reader: %v", cErr)
 		}
 	}()
 
-	mustNoErr(t, reader.DropLegacyTTLIndex(bg), "DropLegacyTTLIndex")
-	// Idempotent: a second call with no TTL index left must also succeed.
-	mustNoErr(t, reader.DropLegacyTTLIndex(bg), "DropLegacyTTLIndex (second call)")
+	imapLogs, err := r.Recent(bg, string(IMAP), 10)
+	mustNoErr(t, err, "Recent(imap)")
+	if len(imapLogs) != 2 || imapLogs[0].Name != "auth.fail" || imapLogs[1].Name != "auth.ok" {
+		t.Fatalf("unexpected Recent(imap): %+v", imapLogs)
+	}
 
-	idx := listIndexes(t, bg, coll)
-	wantNoTTLIndex(t, idx, "the indexes after the drop")
-	wantTrue(t, hasIndexNamed(idx, "subsystem_1_ts_-1"), "the ordinary subsystem index survived the drop")
+	failures, err := r.RecentByEvent(bg, "delivery.mailbox_unusable", 10)
+	mustNoErr(t, err, "RecentByEvent")
+	if len(failures) != 1 || failures[0].User != "u2@t.test" || failures[0].Err != "missing" {
+		t.Fatalf("unexpected RecentByEvent: %+v", failures)
+	}
 }
 
-// TestNewReaderRefusesMalformedURIAndDefaultsDatabase checks NewReader without a
-// live Mongo server: a malformed URI is rejected, and an empty database name
-// defaults to "hermex" targeting the "logs" collection.
-func TestNewReaderRefusesMalformedURIAndDefaultsDatabase(t *testing.T) {
-	bad, err := NewReader("http://invalid", "db")
-	if err == nil {
-		t.Fatal("NewReader accepted a malformed URI")
-	}
-	if bad != nil {
-		t.Error("NewReader returned a non-nil reader on error")
-	}
+func TestReaderPruneOlderThan(t *testing.T) {
+	dsn, db := mustMySQLTestDSN(t, "_log_prune")
+	bg := context.Background()
+	mustNoErr(t, ensureLogTable(bg, db), "ensureLogTable")
 
-	r, err := NewReader("mongodb://127.0.0.1:27017", "")
-	mustNoErr(t, err, "NewReader with valid URI and default database")
+	now := time.Now().UTC()
+	ins := sqlInserter{db: db}
+	mustNoErr(t, ins.InsertMany(bg, []logDoc{
+		{Time: now.Add(-100 * 24 * time.Hour), Level: "info", Subsystem: "mta", Name: "old"},
+		{Time: now.Add(-40 * 24 * time.Hour), Level: "info", Subsystem: "mta", Name: "older"},
+		{Time: now.Add(-1 * 24 * time.Hour), Level: "info", Subsystem: "mta", Name: "recent"},
+	}), "seed rows")
+
+	r, err := NewReader(dsn)
+	mustNoErr(t, err, "NewReader")
 	defer func() {
-		if err := r.Close(); err != nil {
-			t.Errorf("close reader: %v", err)
+		if cErr := r.Close(); cErr != nil {
+			t.Errorf("close reader: %v", cErr)
 		}
 	}()
-	wantEq(t, r.coll.Database().Name(), "hermex", "default database name")
-	wantEq(t, r.coll.Name(), "logs", "log collection name")
+
+	n, err := r.PruneOlderThan(bg, now.Add(-30*24*time.Hour))
+	mustNoErr(t, err, "PruneOlderThan")
+	wantEq(t, n, int64(2), "pruned row count")
+
+	var remaining int
+	mustNoErr(t, db.QueryRowContext(bg, `SELECT COUNT(*) FROM system_logs`).Scan(&remaining), "count remaining")
+	wantEq(t, remaining, 1, "remaining row count")
+}
+
+func TestNewReaderRefusesMalformedDSN(t *testing.T) {
+	bad, err := NewReader("http://invalid")
+	if err == nil || bad != nil {
+		t.Fatalf("expected NewReader to reject malformed DSN, got r=%v err=%v", bad, err)
+	}
+	badEmpty, errEmpty := NewReader("u:p@tcp(127.0.0.1:3306)/")
+	if errEmpty == nil || badEmpty != nil {
+		t.Fatalf("expected NewReader to reject DSN without dbname, got r=%v err=%v", badEmpty, errEmpty)
+	}
 }

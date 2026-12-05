@@ -30,7 +30,7 @@ Before you connect to the server, prepare these three items:
 | IP Address   | 1 static public IPv4 address | 1 static public IPv4 + PTR (rDNS) matching your hostname |
 
 :::note Memory sizing
-`install.sh` installs MariaDB 11.8, MongoDB 8.0 (capped at 1 GB WiredTiger cache), ClamAV (`clamd` + `freshclam`), and the 14 hermEX daemons. ClamAV alone uses roughly 1.2 GB of RAM for its signature database, so servers under 4 GB RAM may hit out-of-memory kills during signature loads.
+`install.sh` installs MariaDB 11.8 (directory, policies, and centralized `system_logs`), ClamAV (`clamd` + `freshclam`), and the 14 hermEX daemons. ClamAV alone uses roughly 1.2 GB of RAM for its signature database, so servers under 4 GB RAM may hit out-of-memory kills during signature loads.
 :::
 
 ### Supported Operating Systems
@@ -38,7 +38,7 @@ Before you connect to the server, prepare these three items:
 `install.sh` checks the distribution and architecture before installing packages:
 
 - **RHEL 9, AlmaLinux 9, Rocky Linux 9** (`amd64` / `arm64`)
-- **Debian 12** (`amd64` / `arm64`, note: MongoDB publishes no packages for Debian `arm64`, so daemons log to `journald` instead)
+- **Debian 12** (`amd64` / `arm64`)
 - **Ubuntu 22.04 LTS, Ubuntu 24.04 LTS** (`amd64` / `arm64`)
 
 ### Required Firewall Ports
@@ -119,7 +119,7 @@ sudo ./install.sh install \
 
 ## 4. What the Installer Shows at Completion
 
-Once MariaDB, MongoDB, ClamAV, all 14 systemd units (`hermex-*`), firewall rules, your first domain, and `postmaster@example.com` are created, `install.sh` prints three critical blocks:
+Once MariaDB, ClamAV, all 14 systemd units (`hermex-*`), firewall rules, your first domain, and `postmaster@example.com` are created, `install.sh` prints three critical blocks:
 
 1. **The `postmaster` password** (printed only once):
 ```text

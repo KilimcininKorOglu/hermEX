@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// spillLimiter is a sink whose spill file can be capped (MongoSink).
+// spillLimiter is a sink whose spill file can be capped (SQLSink).
 type spillLimiter interface{ SetSpillLimit(limit int64) }
 
 // SetSpillLimit caps the spill file of every sink behind the logger at limit
@@ -20,8 +20,8 @@ func (l *Logger) SetSpillLimit(limit int64) {
 func setSpillLimit(s Sink, limit int64) {
 	switch v := s.(type) {
 	case *MultiSink:
-		for _, m := range v.sinks {
-			setSpillLimit(m, limit)
+		for idx := range v.sinks {
+			setSpillLimit(v.sinks[idx], limit)
 		}
 	case spillLimiter:
 		v.SetSpillLimit(limit)

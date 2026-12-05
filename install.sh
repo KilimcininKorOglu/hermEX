@@ -6,9 +6,10 @@
 #              [--admin-hostname admin.example.com]
 #   install.sh update  [--version X.Y.Z | --from FILE]
 #   install.sh rollback
+#   install.sh backup-db [--include-logs]
 #   install.sh status
 #
-# install  sets up MariaDB, MongoDB and ClamAV from their packages, creates the
+# install  sets up MariaDB and ClamAV from their packages, creates the
 #          hermex system user, the directory database, /etc/hermex/config.json
 #          (only when absent), the systemd units and the firewall rules, then
 #          installs and starts the release. It then asks for the first mail
@@ -42,9 +43,7 @@ readonly STATE="/var/lib/hermex"
 readonly CONFIG="${ETC}/config.json"
 readonly SVC_USER="hermex"
 readonly MARIADB_SERIES="11.8"
-readonly MONGODB_SERIES="8.0"
 readonly KEEP_RELEASES=3
-readonly MONGO_CACHE_GB=1
 
 # Daemons: name, binary, extra arguments, whether it binds a port below 1024,
 # and its /healthz port on the loopback. The name is the one the daemon reports
@@ -67,7 +66,7 @@ readonly DAEMONS=(
 )
 
 OS_FAMILY="" OS_ID="" OS_CODENAME="" ARCH="" WORK=""
-ARG_HOSTNAME="" ARG_VERSION="" ARG_FROM="" ARG_DOMAIN="" ARG_ACME_EMAIL="" ARG_AGREE_TOS="" ARG_MTASTS="" ARG_ADMIN_HOST=""
+ARG_HOSTNAME="" ARG_VERSION="" ARG_FROM="" ARG_DOMAIN="" ARG_ACME_EMAIL="" ARG_AGREE_TOS="" ARG_MTASTS="" ARG_ADMIN_HOST="" ARG_INCLUDE_LOGS=""
 MAIL_DOMAIN="" ADMIN_HOST=""
 
 log() { printf '==> %s\n' "$*"; }
@@ -128,6 +127,7 @@ parse_args() {
 		--agree-tos) ARG_AGREE_TOS="yes" ;;
 		--mtasts) ARG_MTASTS="yes" ;;
 		--admin-hostname) ARG_ADMIN_HOST="${2:?--admin-hostname needs a value}" && shift ;;
+		--include-logs) ARG_INCLUDE_LOGS="yes" ;;
 		*) die "unknown option: $1" ;;
 		esac
 		shift
@@ -145,15 +145,7 @@ install_rhel_packages() {
 		dnf -y install epel-release
 	fi
 	dnf -y module enable "mariadb:${MARIADB_SERIES}"
-	write_file "/etc/yum.repos.d/mongodb-org-${MONGODB_SERIES}.repo" 0644 root:root <<EOF
-[mongodb-org-${MONGODB_SERIES}]
-name=MongoDB ${MONGODB_SERIES}
-baseurl=https://repo.mongodb.org/yum/redhat/9/mongodb-org/${MONGODB_SERIES}/\$basearch/
-gpgcheck=1
-enabled=1
-gpgkey=https://pgp.mongodb.com/server-${MONGODB_SERIES}.asc
-EOF
-	dnf -y install mariadb-server mongodb-org clamd clamav-freshclam openssl tar curl policycoreutils
+	dnf -y install mariadb-server clamd clamav-freshclam openssl tar curl policycoreutils
 }
 
 # add_apt_key URL DEST: stores a repository signing key in the binary form apt
@@ -181,29 +173,9 @@ install_debian_packages() {
 deb [signed-by=/etc/apt/keyrings/mariadb-keyring.gpg] https://dlm.mariadb.com/repo/mariadb-server/${MARIADB_SERIES}/repo/${OS_ID} ${OS_CODENAME} main
 EOF
 	local packages=(mariadb-server clamav-daemon clamav-freshclam)
-	if mongo_available; then
-		add_mongo_apt_repo
-		packages+=(mongodb-org)
-	fi
 	apt-get update
 	apt-get install -y "${packages[@]}"
 }
-
-add_mongo_apt_repo() {
-	local component="main"
-	[[ "$OS_ID" == "ubuntu" ]] && component="multiverse"
-	add_apt_key "https://pgp.mongodb.com/server-${MONGODB_SERIES}.asc" /etc/apt/keyrings/mongodb-${MONGODB_SERIES}.gpg
-	write_file /etc/apt/sources.list.d/mongodb-org-${MONGODB_SERIES}.list 0644 root:root <<EOF
-deb [signed-by=/etc/apt/keyrings/mongodb-${MONGODB_SERIES}.gpg] https://repo.mongodb.org/apt/${OS_ID} ${OS_CODENAME}/mongodb-org/${MONGODB_SERIES} ${component}
-EOF
-}
-
-# mongo_available reports whether MongoDB publishes packages for this platform.
-# It publishes none for Debian on arm64; there hermEX runs without the central
-# log store and every daemon logs to the journal instead.
-mongo_available() { ! [[ "$OS_ID" == "debian" && "$ARCH" == "arm64" ]]; }
-
-mongo_uri() { if mongo_available; then echo "mongodb://127.0.0.1:27017"; fi; }
 
 clamd_socket() {
 	if [[ "$OS_FAMILY" == "rhel" ]]; then
@@ -245,28 +217,6 @@ EOF
 
 setup_services() {
 	systemctl enable --now mariadb.service
-	if mongo_available; then
-		limit_mongo_cache || true
-		systemctl enable --now mongod.service
-	else
-		log "MongoDB publishes no packages for ${OS_ID} ${ARCH}: no central log store, the daemons log to the journal"
-	fi
-}
-
-# limit_mongo_cache caps the WiredTiger cache at MONGO_CACHE_GB. MongoDB holds
-# only the logs here, yet by default takes half of the memory less 1 GB, beside
-# clamd and every daemon. It edits mongod.conf only when no cache size is set, so
-# an operator's own value stays, and returns 0 only when it changed the file.
-limit_mongo_cache() {
-	local conf=/etc/mongod.conf
-	[[ -f "$conf" ]] || die "$conf is missing"
-	grep -q 'cacheSizeGB' "$conf" && return 1
-	grep -q '^storage:' "$conf" || die "$conf has no storage section to add the cache size to"
-	awk -v gb="$MONGO_CACHE_GB" '
-		{ print }
-		/^storage:/ { print "  wiredTiger:"; print "    engineConfig:"; print "      cacheSizeGB: " gb }
-	' "$conf" | write_file "$conf" 0644 root:root
-	log "capped the MongoDB cache at ${MONGO_CACHE_GB} GB in $conf"
 }
 
 # ------------------------------------------------------------------ layout ---
@@ -374,8 +324,7 @@ write_config() {
   "notify_url": "https://127.0.0.1:8607",
   "webmail_dist": "${PREFIX}/current/webmail",
   "acme_storage": "${STATE}/acme",
-  "mongo_uri": "$(mongo_uri)",
-  "log_database": "hermex",
+  "log_database_dsn": "",
   "log_spill_dir": "${STATE}/spill",
   "clamd_addr": "unix://$(clamd_socket)",
   "health_addrs": {$(health_addrs_json)
@@ -474,8 +423,8 @@ write_unit() {
 [Unit]
 Description=hermEX ${name}
 PartOf=hermex.target
-After=network-online.target mariadb.service mongod.service $(clamd_unit)
-Wants=network-online.target mariadb.service mongod.service $(clamd_unit)
+After=network-online.target mariadb.service $(clamd_unit)
+Wants=network-online.target mariadb.service $(clamd_unit)
 
 [Service]
 User=${SVC_USER}
@@ -596,13 +545,29 @@ persistent_journal() {
 # ---------------------------------------------------------------- commands ---
 
 backup_database() {
-	local dest
+	local dest has_logs
 	dest="$STATE/backup/email-$(date -u +%Y%m%dT%H%M%SZ).sql.gz"
 	install -m 0600 /dev/null "$dest.tmp"
-	mariadb-dump --single-transaction --routines --triggers email | gzip >"$dest.tmp"
+	if [[ "$ARG_INCLUDE_LOGS" == "yes" || "${HERMEX_BACKUP_INCLUDE_LOGS:-0}" == "1" ]]; then
+		mariadb-dump --single-transaction --routines --triggers email | gzip >"$dest.tmp"
+	else
+		has_logs="$(mariadb -NBe "SHOW TABLES LIKE 'system_logs'" email || true)"
+		{
+			mariadb-dump --single-transaction --routines --triggers --ignore-table=email.system_logs email
+			if [[ -n "$has_logs" ]]; then
+				mariadb-dump --single-transaction --no-data email system_logs
+			fi
+		} | gzip >"$dest.tmp"
+	fi
 	sync "$dest.tmp"
 	mv -f "$dest.tmp" "$dest"
 	echo "$dest"
+}
+
+cmd_backup_db() {
+	local dump
+	dump="$(backup_database)"
+	log "database backed up to $dump (include_logs=${ARG_INCLUDE_LOGS:-no})"
 }
 
 cmd_install() {
@@ -818,10 +783,15 @@ defaults = {
     "sieve_addr": ":4190",
     "jmap_addr": "127.0.0.1:8609",
     "gateway_backend_jmap": "https://127.0.0.1:8609",
+    "log_database_dsn": "",
 }
 for k, v in defaults.items():
     if k not in cfg:
         cfg[k] = v
+        changed = True
+for legacy_k in ("mongo_uri", "log_database"):
+    if legacy_k in cfg:
+        cfg.pop(legacy_k, None)
         changed = True
 ha = cfg.setdefault("health_addrs", {})
 for name, addr in (("sieve", "127.0.0.1:8713"), ("jmap", "127.0.0.1:8714")):
@@ -838,8 +808,11 @@ if changed:
 	# An install made before the journal was kept on disk gets it on its next update.
 	persistent_journal
 	stop_all
-	# An install made before the cache cap existed gets it on its next update.
-	if mongo_available && limit_mongo_cache; then systemctl restart mongod.service; fi
+	if systemctl list-unit-files mongod.service >/dev/null 2>&1; then
+		systemctl stop mongod.service 2>/dev/null || true
+		systemctl disable mongod.service 2>/dev/null || true
+		log "stopped and disabled obsolete mongod.service"
+	fi
 	# The dump is taken with every daemon stopped, so it is the exact state the
 	# old release left and a rollback returns to it.
 	dump="$(backup_database)"
@@ -909,7 +882,7 @@ main() {
 	local command="${1:-}"
 	[[ $# -gt 0 ]] && shift
 	case "$command" in
-	install | update | rollback | status) ;;
+	install | update | rollback | status | backup-db) ;;
 	admin)
 		require_root
 		# exec hands the exit status and output to hermex-admin itself; a usage
@@ -918,7 +891,7 @@ main() {
 		trap - ERR EXIT
 		exec runuser -u "$SVC_USER" -- "$PREFIX/current/bin/hermex-admin" -config "$CONFIG" "$@"
 		;;
-	*) die "usage: $0 install|update|rollback|status|admin [options]" ;;
+	*) die "usage: $0 install|update|rollback|status|backup-db|admin [options]" ;;
 	esac
 	require_root
 	parse_args "$@"
