@@ -9,37 +9,55 @@ import (
 	"strings"
 )
 
-// SQLiteVersion reads and writes a SQLite database's recorded schema version.
-// Two stores are in use: the built-in PRAGMA user_version (the IMAP index and
-// the relay spool) and a row in an application table (the object store's
-// configurations table). Read and Write operate on the migration connection, so
-// Write participates in the migration transaction.
+// SQLiteVersion reads and writes a SQLite database's recorded schema state
+// (Version and MinCompatible). Write operates on the migration connection so it
+// commits atomically inside the migration transaction.
 type SQLiteVersion struct {
-	Read  func(ctx context.Context, c *sql.Conn) (int, error)
-	Write func(ctx context.Context, c *sql.Conn, v int) error
+	Read  func(ctx context.Context, c *sql.Conn) (State, error)
+	Write func(ctx context.Context, c *sql.Conn, s State) error
 }
 
-// UserVersion is the SQLiteVersion backed by the built-in PRAGMA user_version,
-// which is part of the database header and so rolls back with the transaction.
+// UserVersion is the SQLiteVersion backed by SQLite's header fields:
+// PRAGMA user_version stores Version and PRAGMA application_id stores
+// MinCompatible, so no extra table or B-tree page is created. Legacy databases
+// with application_id = 0 fail closed with MinCompatible = Version.
 func UserVersion() SQLiteVersion {
 	return SQLiteVersion{
-		Read: func(ctx context.Context, c *sql.Conn) (int, error) {
-			var v int
-			err := c.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v)
-			return v, err
-		},
-		Write: func(ctx context.Context, c *sql.Conn, v int) error {
-			// PRAGMA does not accept bound parameters; v is a trusted int.
-			_, err := c.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", v))
-			return err
-		},
+		Read:  readSQLiteUserState,
+		Write: writeSQLiteUserState,
 	}
 }
 
-// SQLiteDriver migrates a SQLite database. The fast-path version read uses a
-// pooled connection; the slow path pins one connection and opens an immediate
-// write transaction, so concurrent openers serialize on the connection's busy
-// timeout and the migration's steps and version bump commit together.
+func readSQLiteUserState(ctx context.Context, c *sql.Conn) (State, error) {
+	var v int
+	if err := c.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
+		return State{}, err
+	}
+	if v == 0 {
+		return State{}, nil
+	}
+	var appID int
+	if err := c.QueryRowContext(ctx, "PRAGMA application_id").Scan(&appID); err != nil {
+		return State{}, err
+	}
+	minCompat := v
+	if appID > 0 && appID <= v {
+		minCompat = appID
+	}
+	return State{Version: v, MinCompatible: minCompat}, nil
+}
+
+func writeSQLiteUserState(ctx context.Context, c *sql.Conn, s State) error {
+	// PRAGMA does not accept bound parameters; Version and EffectiveMinCompatible
+	// are trusted ints validated before Run applies migrations.
+	if err := execStmt(ctx, c, fmt.Sprintf("PRAGMA user_version=%d", s.Version)); err != nil {
+		return err
+	}
+	return execStmt(ctx, c, fmt.Sprintf("PRAGMA application_id=%d", s.EffectiveMinCompatible()))
+}
+
+// SQLiteDriver migrates a SQLite database inside an immediate write
+// transaction so schema changes and compatibility metadata commit atomically.
 type SQLiteDriver struct {
 	DB  *sql.DB
 	Ver SQLiteVersion
@@ -47,11 +65,11 @@ type SQLiteDriver struct {
 	conn *sql.Conn
 }
 
-// Version reads the recorded version without taking the migration lock.
-func (d *SQLiteDriver) Version(ctx context.Context) (v int, err error) {
+// State reads the recorded (Version, MinCompatible) state without taking a write lock.
+func (d *SQLiteDriver) State(ctx context.Context) (st State, err error) {
 	c, err := d.DB.Conn(ctx)
 	if err != nil {
-		return 0, err
+		return State{}, err
 	}
 	defer func() {
 		if cerr := c.Close(); cerr != nil {
@@ -62,39 +80,35 @@ func (d *SQLiteDriver) Version(ctx context.Context) (v int, err error) {
 }
 
 // Lock pins a connection, opens an immediate write transaction, and re-reads the
-// version inside the lock.
-func (d *SQLiteDriver) Lock(ctx context.Context) (int, error) {
+// authoritative state inside the lock.
+func (d *SQLiteDriver) Lock(ctx context.Context) (State, error) {
 	c, err := d.DB.Conn(ctx)
 	if err != nil {
-		return 0, err
+		return State{}, err
 	}
 	if _, err := c.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
-		return 0, errors.Join(err, c.Close())
+		return State{}, errors.Join(err, c.Close())
 	}
 	d.conn = c
-	v, err := d.Ver.Read(ctx, c)
+	st, err := d.Ver.Read(ctx, c)
 	if err != nil {
-		return 0, errors.Join(err, d.Unlock(ctx, false))
+		return State{}, errors.Join(err, d.Unlock(ctx, false))
 	}
-	return v, nil
+	return st, nil
 }
 
-// Apply runs the migration's steps and records its version within the open
-// transaction.
-func (d *SQLiteDriver) Apply(ctx context.Context, m Migration) error {
-	for _, stmt := range m.Steps {
-		if _, err := d.conn.ExecContext(ctx, stmt); err != nil {
+// Apply runs the migration's steps and records the updated state inside the
+// active write transaction.
+func (d *SQLiteDriver) Apply(ctx context.Context, m Migration, minCompatible int) error {
+	for idx := range m.Steps {
+		if err := execStmt(ctx, d.conn, m.Steps[idx]); err != nil {
 			return err
 		}
 	}
-	return d.Ver.Write(ctx, d.conn, m.Version)
+	return d.Ver.Write(ctx, d.conn, State{Version: m.Version, MinCompatible: minCompatible})
 }
 
 // Unlock commits (ok) or rolls back the transaction and releases the connection.
-// A COMMIT can fail and leave the transaction open (a deferred foreign key still
-// violated at commit), and Close returns the connection to the pool rather than
-// closing it, so a failed COMMIT is rolled back; a connection whose transaction
-// cannot be ended is discarded instead of handed to the next caller.
 func (d *SQLiteDriver) Unlock(ctx context.Context, ok bool) error {
 	if d.conn == nil {
 		return nil

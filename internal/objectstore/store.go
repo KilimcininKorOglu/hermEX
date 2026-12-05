@@ -420,9 +420,10 @@ func (s *Store) createObjectBaseline() error {
 			return fmt.Errorf("exec %q: %w", firstLine(stmt), err)
 		}
 	}
-	if _, err := s.objdb.Exec(
-		`INSERT INTO configurations (config_id, config_value) VALUES (?, ?)`,
-		cfgSchemaVersion, objectSchemaVersion); err != nil {
+	res, err := s.objdb.Exec(
+		`INSERT INTO configurations (config_id, config_value) VALUES (?, ?), (?, ?)`,
+		cfgSchemaVersion, objectSchemaVersion, cfgMinCompatSchemaVersion, objectSchemaVersion)
+	if err != nil || res == nil {
 		return err
 	}
 	guid, err := s.seedStore()
@@ -454,25 +455,53 @@ func (s *Store) checkObjectVersion() error {
 	return nil
 }
 
-// objectDriver migrates objects.sqlite3, whose schema version lives in the
+// objectDriver migrates objects.sqlite3, whose schema state lives in the
 // configurations table rather than PRAGMA user_version.
 func (s *Store) objectDriver() *migrate.SQLiteDriver {
 	return &migrate.SQLiteDriver{
 		DB: s.objdb,
 		Ver: migrate.SQLiteVersion{
-			Read: func(ctx context.Context, c *sql.Conn) (int, error) {
-				var v int
-				err := c.QueryRowContext(ctx,
-					`SELECT config_value FROM configurations WHERE config_id=?`, cfgSchemaVersion).Scan(&v)
-				return v, err
-			},
-			Write: func(ctx context.Context, c *sql.Conn, v int) error {
-				_, err := c.ExecContext(ctx,
-					`UPDATE configurations SET config_value=? WHERE config_id=?`, v, cfgSchemaVersion)
-				return err
-			},
+			Read:  readObjectState,
+			Write: writeObjectState,
 		},
 	}
+}
+
+func readObjectState(ctx context.Context, c *sql.Conn) (migrate.State, error) {
+	var v int
+	if err := c.QueryRowContext(ctx,
+		`SELECT config_value FROM configurations WHERE config_id=?`, cfgSchemaVersion).Scan(&v); err != nil {
+		return migrate.State{}, err
+	}
+	var minCompat int
+	err := c.QueryRowContext(ctx,
+		`SELECT config_value FROM configurations WHERE config_id=?`, cfgMinCompatSchemaVersion).Scan(&minCompat)
+	if errors.Is(err, sql.ErrNoRows) {
+		return migrate.State{Version: v, MinCompatible: v}, nil
+	}
+	if err != nil {
+		return migrate.State{}, err
+	}
+	return migrate.State{Version: v, MinCompatible: minCompat}, nil
+}
+
+func writeObjectState(ctx context.Context, c *sql.Conn, st migrate.State) error {
+	res, err := c.ExecContext(ctx,
+		`UPDATE configurations SET config_value=? WHERE config_id=?`, st.Version, cfgSchemaVersion)
+	if err != nil || res == nil {
+		return err
+	}
+	res2, err := c.ExecContext(ctx,
+		`INSERT INTO configurations (config_id, config_value) VALUES (?, ?)
+		 ON CONFLICT(config_id) DO UPDATE SET config_value = excluded.config_value`,
+		cfgMinCompatSchemaVersion, st.EffectiveMinCompatible())
+	if err != nil {
+		return err
+	}
+	if res2 == nil {
+		return errors.New("objectstore: nil sql result")
+	}
+	return nil
 }
 
 // ensureIndexSchema creates the schema on a fresh IMAP index, rebuilds a damaged

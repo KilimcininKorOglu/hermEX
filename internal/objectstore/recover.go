@@ -172,17 +172,30 @@ func schemaStatements(db *sql.DB, wantTables bool) (_ []schemaObject, err error)
 	return out, rows.Err()
 }
 
-// copyUserVersion carries the schema version the index database records in
-// PRAGMA user_version, which no table holds and the rebuilt file would otherwise
-// report as 0, making the store read as a downgrade.
+// copyUserVersion carries the schema version and min_compatible header fields
+// (PRAGMA user_version and PRAGMA application_id) from the damaged database so
+// the rebuilt file preserves compatibility guarantees.
 func copyUserVersion(db *sql.DB) error {
 	var v int
 	if err := db.QueryRow(`PRAGMA src.user_version`).Scan(&v); err != nil {
 		return err
 	}
 	// PRAGMA takes no bound parameter; v came from SQLite as an integer.
-	_, err := db.Exec(fmt.Sprintf("PRAGMA main.user_version=%d", v))
-	return err
+	if res, err := db.Exec(fmt.Sprintf("PRAGMA main.user_version=%d", v)); err != nil || res == nil {
+		return err
+	}
+	var appID int
+	if err := db.QueryRow(`PRAGMA src.application_id`).Scan(&appID); err != nil {
+		return err
+	}
+	res2, err := db.Exec(fmt.Sprintf("PRAGMA main.application_id=%d", appID))
+	if err != nil {
+		return err
+	}
+	if res2 == nil {
+		return fmt.Errorf("objectstore: nil sql result")
+	}
+	return nil
 }
 
 // copyTable copies one table's rows, narrowing around the ranges SQLite refuses.

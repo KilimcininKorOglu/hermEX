@@ -127,13 +127,16 @@ func TestSQLiteCustomVersionStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	ver := SQLiteVersion{
-		Read: func(ctx context.Context, c *sql.Conn) (int, error) {
+		Read: func(ctx context.Context, c *sql.Conn) (State, error) {
 			var v int
 			err := c.QueryRowContext(ctx, `SELECT v FROM meta WHERE k=1`).Scan(&v)
-			return v, err
+			return State{Version: v, MinCompatible: v}, err
 		},
-		Write: func(ctx context.Context, c *sql.Conn, v int) error {
-			_, err := c.ExecContext(ctx, `UPDATE meta SET v=? WHERE k=1`, v)
+		Write: func(ctx context.Context, c *sql.Conn, st State) error {
+			res, err := c.ExecContext(ctx, `UPDATE meta SET v=? WHERE k=1`, st.Version)
+			if err == nil && res == nil {
+				t.Error("nil sql result")
+			}
 			return err
 		},
 	}
@@ -219,12 +222,12 @@ func TestSQLiteLockedDowngradeRefused(t *testing.T) {
 	db.SetMaxOpenConns(1)
 	reads := 0
 	ver := SQLiteVersion{
-		Read: func(context.Context, *sql.Conn) (int, error) {
+		Read: func(context.Context, *sql.Conn) (State, error) {
 			reads++
 			if reads == 1 {
-				return 0, nil
+				return State{}, nil
 			}
-			return 9, nil
+			return State{Version: 9, MinCompatible: 9}, nil
 		},
 		Write: UserVersion().Write,
 	}

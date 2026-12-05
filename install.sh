@@ -5,7 +5,7 @@
 #              [--domain example.com] [--acme-email you@example.com --agree-tos [--mtasts]]
 #              [--admin-hostname admin.example.com]
 #   install.sh update  [--version X.Y.Z | --from FILE] [--include-logs]
-#   install.sh rollback
+#   install.sh rollback [--restore-db]
 #
 # Use hermex-admin directly for day-to-day CLI operations (status, backup-db,
 # directory, DNS, DKIM, logs, audit, queue).
@@ -19,9 +19,9 @@
 #          /root/hermex-dns-<domain>.txt, and offers Let's Encrypt certificates and an MTA-STS policy in testing mode.
 # update   backs up the directory database, stops every daemon, switches to the
 #          new release, applies its schema migrations and starts it again.
-# rollback switches back to the release before the last update and restores the
-#          database backup that update took, since the newer release may have
-#          migrated the schema past what the older one accepts.
+# rollback switches back to the release before the last update. Across Expand-only
+#          migrations the live MariaDB database is kept intact; pass --restore-db
+#          (or across a Contract boundary) to restore the pre-update DB backup.
 #
 # Releases come from GitHub (linux/amd64 and linux/arm64), verified against the
 # release's SHA256SUMS. --from installs a local archive instead; the SHA256SUMS
@@ -66,7 +66,7 @@ readonly DAEMONS=(
 )
 
 OS_FAMILY="" OS_ID="" OS_CODENAME="" ARCH="" WORK=""
-ARG_HOSTNAME="" ARG_VERSION="" ARG_FROM="" ARG_DOMAIN="" ARG_ACME_EMAIL="" ARG_AGREE_TOS="" ARG_MTASTS="" ARG_ADMIN_HOST="" ARG_INCLUDE_LOGS=""
+ARG_HOSTNAME="" ARG_VERSION="" ARG_FROM="" ARG_DOMAIN="" ARG_ACME_EMAIL="" ARG_AGREE_TOS="" ARG_MTASTS="" ARG_ADMIN_HOST="" ARG_INCLUDE_LOGS="" ARG_RESTORE_DB=""
 MAIL_DOMAIN="" ADMIN_HOST=""
 
 log() { printf '==> %s\n' "$*"; }
@@ -128,6 +128,7 @@ parse_args() {
 		--mtasts) ARG_MTASTS="yes" ;;
 		--admin-hostname) ARG_ADMIN_HOST="${2:?--admin-hostname needs a value}" && shift ;;
 		--include-logs) ARG_INCLUDE_LOGS="yes" ;;
+		--restore-db) ARG_RESTORE_DB="yes" ;;
 		*) die "unknown option: $1" ;;
 		esac
 		shift
@@ -828,21 +829,44 @@ if changed:
 	log "updated hermEX $old -> $new"
 }
 
-# check_rollback_schema refuses a rollback across a migration of the relay spool
-# or the mailbox stores. Those live in files on this server, are migrated in
-# place by the newer release and are not in the database dump, so the older
-# release would refuse every migrated store as newer than itself.
+# read_schema_compat SCHEMA_FILE DB VAR_VER VAR_MIN: reads "<db> <ver> [min]"
+# from SCHEMA_FILE, failing closed to curr_min = ver for legacy 2-column files.
+read_schema_compat() {
+	local file="$1" db="$2" ver="" min="" extra=""
+	read -r _ ver min extra <<<"$(grep "^${db} " "$file" || true)"
+	[[ -n "$ver" ]] || die "missing $db entry in $file"
+	[[ -n "$min" ]] || min="$ver"
+	printf -v "$3" '%s' "$ver"
+	printf -v "$4" '%s' "$min"
+}
+
+# check_rollback_schema refuses a rollback across a Contract migration of the
+# relay spool or mailbox stores, while allowing rollback across Expand steps
+# whose min_compatible floor is <= the previous release version.
 check_rollback_schema() {
-	local previous="$PREFIX/releases/$1/SCHEMA" current="$PREFIX/releases/$2/SCHEMA" db
+	local previous="$PREFIX/releases/$1/SCHEMA" current="$PREFIX/releases/$2/SCHEMA" db prev_ver prev_min curr_ver curr_min
 	[[ -s "$previous" && -s "$current" ]] || die "a release lacks its SCHEMA list; cannot tell whether a rollback is safe"
 	for db in relay objects index; do
-		[[ "$(grep "^$db " "$previous")" == "$(grep "^$db " "$current")" ]] ||
-			die "$2 migrated the $db schema past $1; the mailboxes cannot be rolled back with the database dump"
+		read_schema_compat "$previous" "$db" prev_ver prev_min
+		read_schema_compat "$current" "$db" curr_ver curr_min
+		((prev_ver >= curr_min)) ||
+			die "$2 contracted the $db schema (version $curr_ver, min_compatible $curr_min) past $1 (version $prev_ver); the mailboxes cannot be rolled back with the database dump"
 	done
 }
 
+# directory_needs_db_restore returns 0 when rolling back across a Contract
+# migration of the directory database (or when --restore-db is requested),
+# and 1 when the older binary is compatible with the live Expand schema.
+directory_needs_db_restore() {
+	local previous="$PREFIX/releases/$1/SCHEMA" current="$PREFIX/releases/$2/SCHEMA" prev_ver prev_min curr_ver curr_min
+	[[ "$ARG_RESTORE_DB" == "yes" ]] && return 0
+	read_schema_compat "$previous" "directory" prev_ver prev_min
+	read_schema_compat "$current" "directory" curr_ver curr_min
+	((prev_ver < curr_min))
+}
+
 cmd_rollback() {
-	local previous dump current
+	local previous dump current restore_db="no"
 	[[ -s "$STATE/previous-release" ]] || die "no update to roll back"
 	{
 		read -r previous
@@ -850,14 +874,21 @@ cmd_rollback() {
 	} <"$STATE/previous-release"
 	current="$(current_version)"
 	[[ -d "$PREFIX/releases/$previous" ]] || die "release $previous is no longer on disk"
-	[[ -s "$dump" ]] || die "the database backup $dump is missing"
 	check_rollback_schema "$previous" "$current"
-	log "rolling back $current -> $previous and restoring $dump"
+	if directory_needs_db_restore "$previous" "$current"; then
+		restore_db="yes"
+		[[ -s "$dump" ]] || die "the database backup $dump is missing"
+		log "rolling back $current -> $previous and restoring $dump"
+	else
+		log "rolling back $current -> $previous (keeping live MariaDB directory across Expand schema; pass --restore-db to restore $dump)"
+	fi
 	stop_all
-	# The dump holds only what the old schema had; recreating the database first
-	# also removes the tables and rows the newer release's migrations added.
-	mariadb -e 'DROP DATABASE email; CREATE DATABASE email CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;'
-	gunzip -c "$dump" | mariadb email
+	if [[ "$restore_db" == "yes" ]]; then
+		# The dump holds only what the old schema had; recreating the database first
+		# also removes the tables and rows the newer release's migrations added.
+		mariadb -e 'DROP DATABASE email; CREATE DATABASE email CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;'
+		gunzip -c "$dump" | mariadb email
+	fi
 	activate "$previous"
 	start_all
 	wait_healthy

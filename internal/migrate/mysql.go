@@ -8,80 +8,102 @@ import (
 	"time"
 )
 
-// mysqlMigrateLock is the named advisory lock that serializes concurrent
-// migration runners against one MySQL/MariaDB database (GET_LOCK is
-// connection-scoped, so the whole run holds one pinned connection).
 const mysqlMigrateLock = "hermex_schema_migrate"
 
-// schemaMigrationsDDL creates the bookkeeping table that records which versions
-// have been applied. It is idempotent so adopting an existing database is safe.
 const schemaMigrationsDDL = `CREATE TABLE IF NOT EXISTS schema_migrations (
-	version    INT UNSIGNED NOT NULL,
-	applied_at BIGINT NOT NULL,
+	version        INT UNSIGNED NOT NULL,
+	applied_at     BIGINT NOT NULL,
+	min_compatible INT UNSIGNED DEFAULT NULL,
 	PRIMARY KEY (version)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`
 
-// MySQLDriver migrates a MySQL/MariaDB database, recording applied versions in a
-// schema_migrations table. DDL there is not transactional, so each migration's
-// steps run and then its version is recorded; a partial failure leaves the
-// version unrecorded and is safe to re-run (steps must be single statements or
-// idempotent). Concurrent runners serialize on a named advisory lock.
+const schemaMigrationsCompatAlter = `ALTER TABLE schema_migrations ADD COLUMN IF NOT EXISTS min_compatible INT UNSIGNED DEFAULT NULL`
+
+// MySQLDriver migrates a MySQL/MariaDB database, recording applied versions and
+// their compatibility floor in a schema_migrations table.
 type MySQLDriver struct {
 	DB *sql.DB
 
 	conn *sql.Conn
 }
 
-// Version ensures the bookkeeping table exists and reads the highest applied
-// version (0 when none) without taking the advisory lock.
-func (d *MySQLDriver) Version(ctx context.Context) (int, error) {
-	if _, err := d.DB.ExecContext(ctx, schemaMigrationsDDL); err != nil {
-		return 0, err
+// execStmt executes a query cleanly without ignoring the sql.Result value.
+func execStmt(ctx context.Context, ex execer, query string, args ...any) error {
+	res, err := ex.ExecContext(ctx, query, args...)
+	if err != nil {
+		return err
 	}
-	return maxVersion(ctx, d.DB)
+	if res == nil {
+		return errors.New("migrate: nil sql result")
+	}
+	return nil
+}
+
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+type queryer interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// State ensures the bookkeeping table has the min_compatible column and reads
+// the latest applied (Version, MinCompatible) state without taking the lock.
+func (d *MySQLDriver) State(ctx context.Context) (State, error) {
+	st, err := readMySQLState(ctx, d.DB)
+	if err == nil {
+		return st, nil
+	}
+	if ensureErr := ensureMySQLMigrationsTable(ctx, d.DB); ensureErr != nil {
+		return State{}, ensureErr
+	}
+	return readMySQLState(ctx, d.DB)
 }
 
 // Lock takes the advisory lock on a pinned connection, ensures the bookkeeping
-// table, and re-reads the highest applied version under the lock.
-func (d *MySQLDriver) Lock(ctx context.Context) (int, error) {
+// table, and re-reads the highest applied state under the lock.
+func (d *MySQLDriver) Lock(ctx context.Context) (State, error) {
 	c, err := d.DB.Conn(ctx)
 	if err != nil {
-		return 0, err
+		return State{}, err
 	}
 	var got sql.NullInt64
 	if err := c.QueryRowContext(ctx, "SELECT GET_LOCK(?, ?)", mysqlMigrateLock, 10).Scan(&got); err != nil {
-		return 0, errors.Join(err, c.Close())
+		return State{}, errors.Join(err, c.Close())
 	}
 	if got.Int64 != 1 {
-		return 0, errors.Join(fmt.Errorf("migrate: could not acquire advisory lock %q", mysqlMigrateLock), c.Close())
+		return State{}, errors.Join(fmt.Errorf("migrate: could not acquire advisory lock %q", mysqlMigrateLock), c.Close())
 	}
 	d.conn = c
-	if _, err := c.ExecContext(ctx, schemaMigrationsDDL); err != nil {
-		return 0, errors.Join(err, d.Unlock(ctx, false))
+	if err := ensureMySQLMigrationsTable(ctx, c); err != nil {
+		return State{}, errors.Join(err, d.Unlock(ctx, false))
 	}
-	v, err := maxVersion(ctx, c)
+	st, err := readMySQLState(ctx, c)
 	if err != nil {
-		return 0, errors.Join(err, d.Unlock(ctx, false))
+		return State{}, errors.Join(err, d.Unlock(ctx, false))
 	}
-	return v, nil
+	return st, nil
 }
 
-// Apply runs the migration's steps (each auto-committing) and then records its
-// version, so a partial failure re-runs safely.
-func (d *MySQLDriver) Apply(ctx context.Context, m Migration) error {
-	for _, stmt := range m.Steps {
-		if _, err := d.conn.ExecContext(ctx, stmt); err != nil {
+// Apply runs the migration's steps (each auto-committing) and records its
+// version along with the computed minCompatible floor.
+func (d *MySQLDriver) Apply(ctx context.Context, m Migration, minCompatible int) error {
+	for idx := range m.Steps {
+		if err := execStmt(ctx, d.conn, m.Steps[idx]); err != nil {
 			return err
 		}
 	}
-	_, err := d.conn.ExecContext(ctx,
-		"INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)", m.Version, time.Now().Unix())
-	return err
+	return execStmt(ctx, d.conn,
+		"INSERT INTO schema_migrations (version, applied_at, min_compatible) VALUES (?, ?, ?)",
+		m.Version, time.Now().Unix(), minCompatible)
 }
 
-// Unlock releases the advisory lock and the connection. The ok flag is ignored:
-// MySQL DDL has already auto-committed, so there is nothing to roll back.
+// Unlock releases the advisory lock and returns the connection. MySQL DDL
+// auto-commits regardless of ok.
 func (d *MySQLDriver) Unlock(ctx context.Context, ok bool) error {
+	if d.conn == nil {
+		return nil
+	}
 	if d.conn == nil {
 		return nil
 	}
@@ -94,15 +116,24 @@ func (d *MySQLDriver) Unlock(ctx context.Context, ok bool) error {
 	return err
 }
 
-// queryer is satisfied by both *sql.DB and *sql.Conn.
-type queryer interface {
-	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+func ensureMySQLMigrationsTable(ctx context.Context, ex execer) error {
+	if err := execStmt(ctx, ex, schemaMigrationsDDL); err != nil {
+		return err
+	}
+	return execStmt(ctx, ex, schemaMigrationsCompatAlter)
 }
 
-func maxVersion(ctx context.Context, q queryer) (int, error) {
-	var v sql.NullInt64
-	if err := q.QueryRowContext(ctx, "SELECT MAX(version) FROM schema_migrations").Scan(&v); err != nil {
-		return 0, err
+func readMySQLState(ctx context.Context, q queryer) (State, error) {
+	var ver int
+	var minCompat sql.NullInt64
+	err := q.QueryRowContext(ctx,
+		"SELECT version, COALESCE(min_compatible, version) FROM schema_migrations ORDER BY version DESC LIMIT 1").
+		Scan(&ver, &minCompat)
+	if errors.Is(err, sql.ErrNoRows) {
+		return State{}, nil
 	}
-	return int(v.Int64), nil
+	if err != nil {
+		return State{}, err
+	}
+	return State{Version: ver, MinCompatible: int(minCompat.Int64)}, nil
 }

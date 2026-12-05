@@ -1,3 +1,4 @@
+-- migrate:contract
 -- DKIM Key Rotation: transition dkim_keys from single-key-per-domain to
 -- composite primary key (domain, selector) and add active column.
 -- This allows domains to hold multiple selectors concurrently during DNS propagation (grace period).

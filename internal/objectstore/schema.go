@@ -51,17 +51,18 @@ func baselineSteps(migs []migrate.Migration, version int) []string {
 // configurations config_id rows: store-wide counters and metadata on the object
 // store root, stored bare.
 const (
-	cfgMailboxGUID       = 1
-	cfgCurrentEID        = 2
-	cfgMaximumEID        = 3
-	cfgLastChangeNumber  = 4
-	cfgLastArticleNumber = 5
-	cfgLastCID           = 6
-	cfgSearchState       = 7
-	cfgDefaultPermission = 8
-	cfgAnonymousPerm     = 9
-	cfgSchemaVersion     = 10
-	cfgMappingSignature  = 11
+	cfgMailboxGUID            = 1
+	cfgCurrentEID             = 2
+	cfgMaximumEID             = 3
+	cfgLastChangeNumber       = 4
+	cfgLastArticleNumber      = 5
+	cfgLastCID                = 6
+	cfgSearchState            = 7
+	cfgDefaultPermission      = 8
+	cfgAnonymousPerm          = 9
+	cfgSchemaVersion          = 10
+	cfgMappingSignature       = 11
+	cfgMinCompatSchemaVersion = 16
 	// cfgDatelessRepaired (12) is declared beside its repair in datelessrepair.go,
 	// cfgReadStateRepaired (13) and cfgDraftRepaired (14) beside their own in
 	// appendflags.go, cfgPlainBodyRepaired (15) in plainbodyrepair.go.

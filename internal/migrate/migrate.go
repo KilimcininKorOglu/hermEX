@@ -1,85 +1,114 @@
 // Package migrate applies ordered, forward-only schema migrations to a database
-// and records the version it has reached, so each change runs exactly once and
-// an existing database is carried forward instead of being refused.
+// and records both the reached version and the minimum binary version compatible
+// with that schema (Expand-and-Contract).
 //
-// It serves both engines hermEX uses, hiding their asymmetry behind Driver.
-// SQLite DDL is transactional: a migration's steps and its version bump commit
-// as one unit and roll back cleanly on failure. MySQL/MariaDB DDL is not: each
-// step auto-commits and the version is recorded after the steps succeed, so a
-// partial failure leaves the version unrecorded and must be safe to re-run
-// (steps are single statements or idempotent). Migrations are forward only, a
-// database recorded at a version higher than the binary supports is refused
-// rather than silently downgraded, since data written under a newer schema may
-// be unreadable.
+// Each change runs once. During an Expand migration, existing older binaries
+// whose target version is at least min_compatible continue running safely during
+// a rolling update and failback. Once a Contract migration raises
+// min_compatible past an older binary's version, that older binary refuses to
+// open the database with ErrDowngrade.
 package migrate
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 )
 
-// Migration is one schema version: the SQL statements that advance the database
-// to Version, applied in slice order. Within a set, versions must be positive,
-// unique, and strictly ascending; gaps are allowed.
-type Migration struct {
-	Version int
-	Steps   []string
+// State describes a database's schema version and the lowest binary target
+// version that can still operate safely against it.
+type State struct {
+	Version       int
+	MinCompatible int
 }
 
-// Driver adapts the runner to a specific database and version store. Version is
-// an unlocked read for the common already-current fast path. Lock acquires
-// exclusive migration access and re-reads the version authoritatively. Apply
-// runs one migration's steps and records its version while the lock is held.
-// Unlock releases, committing when ok and otherwise rolling back where the
-// engine supports it. A Driver value is single-use within one Run call and is
-// not safe for concurrent use.
+// EffectiveMinCompatible returns MinCompatible when positive, falling back
+// fail-closed to Version for legacy schemas that have not recorded a lower bound.
+func (s State) EffectiveMinCompatible() int {
+	if s.MinCompatible > 0 {
+		return s.MinCompatible
+	}
+	return s.Version
+}
+
+// CompatibleWith reports whether a binary compiled for binaryTarget may safely
+// operate on a database at state s without downgrading or altering its schema.
+func (s State) CompatibleWith(binaryTarget int) bool {
+	if s.Version <= binaryTarget {
+		return true
+	}
+	return s.EffectiveMinCompatible() <= binaryTarget
+}
+
+// Migration is one schema version: the SQL statements that advance the database
+// to Version, applied in slice order. MinCompatible is 0 for an Expand step
+// (preserving the previous compatibility floor) or a positive version for a
+// Contract step.
+type Migration struct {
+	Version       int
+	MinCompatible int
+	Steps         []string
+}
+
+// Driver adapts the runner to a specific database and version store.
 type Driver interface {
-	Version(ctx context.Context) (int, error)
-	Lock(ctx context.Context) (int, error)
-	Apply(ctx context.Context, m Migration) error
+	State(ctx context.Context) (State, error)
+	Lock(ctx context.Context) (State, error)
+	Apply(ctx context.Context, m Migration, minCompatible int) error
 	Unlock(ctx context.Context, ok bool) error
 }
 
-// ErrDowngrade reports a database recorded at a higher version than this binary
-// supports; opening it could corrupt data written under a schema the binary
-// does not understand, so it is refused.
+// ErrDowngrade reports a database recorded beyond a binary's compatibility floor;
+// opening it could corrupt data written under a newer contract.
 var ErrDowngrade = errors.New("migrate: database schema is newer than this binary")
 
+// NextMinCompatible computes the schema's new min_compatible floor after
+// applying m onto cur.
+func NextMinCompatible(cur State, m Migration) int {
+	base := cur.EffectiveMinCompatible()
+	if cur.Version == 0 {
+		base = m.Version
+	}
+	if m.MinCompatible > base {
+		base = m.MinCompatible
+	}
+	return base
+}
+
+// Summary computes the target (Version, MinCompatible) state represented by
+// baseline plus migs.
+func Summary(baseline int, migs []Migration) State {
+	st := State{Version: baseline, MinCompatible: baseline}
+	for idx := range migs {
+		m := migs[idx]
+		if m.Version > st.Version {
+			st = State{
+				Version:       m.Version,
+				MinCompatible: NextMinCompatible(st, m),
+			}
+		}
+	}
+	return st
+}
+
 // Run brings the database to the highest of baseline and the migration set,
-// applying every pending migration once in ascending order. baseline is the
-// version a freshly created database already sits at without any migration (for
-// stores whose creation path stamps a version directly, such as the object
-// store); pass 0 when the migration set itself carries the initial schema. Run
-// is safe to call on every open: once the database has reached the target it
-// takes no lock and does no work.
+// applying every pending migration once in ascending order, or allowing a
+// compatible Expand schema cleanly without modifying it.
 func Run(ctx context.Context, d Driver, baseline int, migs []Migration) error {
 	if err := validate(migs); err != nil {
 		return err
 	}
-	target := baseline
-	for _, m := range migs {
-		if m.Version > target {
-			target = m.Version
-		}
-	}
+	target := Summary(baseline, migs).Version
 
-	// Fast path: an unlocked read avoids taking the write lock on every open
-	// once the database has reached the target, the overwhelmingly common case.
-	cur, err := d.Version(ctx)
+	cur, err := d.State(ctx)
 	if err != nil {
 		return err
 	}
-	if cur > target {
-		return fmt.Errorf("%w: at version %d, this binary supports %d", ErrDowngrade, cur, target)
-	}
-	if cur == target {
-		return nil
+	if err := checkVersionGate(cur, target); err != nil || cur.Version >= target {
+		return err
 	}
 
-	// Slow path: take the lock and re-read the version inside it, so two
-	// processes racing to migrate the same database serialize and the loser sees
-	// the already-applied version rather than re-applying the steps.
 	cur, err = d.Lock(ctx)
 	if err != nil {
 		return err
@@ -91,31 +120,69 @@ func Run(ctx context.Context, d Driver, baseline int, migs []Migration) error {
 	return err
 }
 
-func apply(ctx context.Context, d Driver, migs []Migration, cur, target int) error {
-	if cur > target {
-		return fmt.Errorf("%w: at version %d, this binary supports %d", ErrDowngrade, cur, target)
-	}
-	for _, m := range migs {
-		if m.Version <= cur {
-			continue
-		}
-		if err := d.Apply(ctx, m); err != nil {
-			return fmt.Errorf("migrate: apply v%d: %w", m.Version, err)
-		}
+func checkVersionGate(cur State, target int) error {
+	if cur.Version > target && !cur.CompatibleWith(target) {
+		return fmt.Errorf("%w: at version %d (min_compatible %d), this binary supports %d",
+			ErrDowngrade, cur.Version, cur.EffectiveMinCompatible(), target)
 	}
 	return nil
 }
 
-// validate rejects a malformed set so the apply order is unambiguous: versions
-// must be positive and strictly ascending (which also makes them unique).
+func apply(ctx context.Context, d Driver, migs []Migration, cur State, target int) error {
+	if err := checkVersionGate(cur, target); err != nil || cur.Version >= target {
+		return err
+	}
+	for idx := range migs {
+		m := migs[idx]
+		if m.Version <= cur.Version {
+			continue
+		}
+		nextMin := NextMinCompatible(cur, m)
+		if err := d.Apply(ctx, m, nextMin); err != nil {
+			return fmt.Errorf("migrate: apply v%d: %w", m.Version, err)
+		}
+		cur = State{Version: m.Version, MinCompatible: nextMin}
+	}
+	return nil
+}
+
+var breakingDDLPatterns = []string{
+	"DROP TABLE",
+	"DROP COLUMN",
+	"DROP PRIMARY KEY",
+	"RENAME TABLE",
+	"RENAME COLUMN",
+	"CHANGE COLUMN",
+}
+
+// HasBreakingDDL reports whether any statement contains destructive or renaming
+// DDL that requires a Contract directive for safe rolling updates.
+func HasBreakingDDL(steps []string) bool {
+	for idx := range steps {
+		norm := strings.Join(strings.Fields(strings.ToUpper(steps[idx])), " ")
+		for pIdx := range breakingDDLPatterns {
+			if strings.Contains(norm, breakingDDLPatterns[pIdx]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// validate rejects malformed migration sets so the apply order and compatibility
+// floor remain monotonic and unambiguous.
 func validate(migs []Migration) error {
 	prev := 0
-	for _, m := range migs {
+	for idx := range migs {
+		m := migs[idx]
 		if m.Version <= 0 {
 			return fmt.Errorf("migrate: invalid version %d (must be positive)", m.Version)
 		}
 		if m.Version <= prev {
 			return fmt.Errorf("migrate: version %d out of order (must be strictly ascending)", m.Version)
+		}
+		if m.MinCompatible < 0 || m.MinCompatible > m.Version {
+			return fmt.Errorf("migrate: invalid min_compatible %d for v%d", m.MinCompatible, m.Version)
 		}
 		prev = m.Version
 	}

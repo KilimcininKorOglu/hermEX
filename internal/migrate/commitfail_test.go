@@ -75,7 +75,7 @@ func TestFailedVersionWriteRollsBackSchema(t *testing.T) {
 	writeErr := errors.New("version write refused")
 	ver := SQLiteVersion{
 		Read: UserVersion().Read,
-		Write: func(context.Context, *sql.Conn, int) error {
+		Write: func(context.Context, *sql.Conn, State) error {
 			return writeErr
 		},
 	}

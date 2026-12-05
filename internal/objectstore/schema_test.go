@@ -81,8 +81,9 @@ func TestOpenCreatesSchema(t *testing.T) {
 	}
 }
 
-// setObjectVersion overwrites the recorded object-store schema version directly,
-// to simulate a database written by a different binary.
+// setObjectVersion overwrites the recorded object-store schema version and
+// minimum-compatible floor directly, to simulate a database written by a
+// different Contract or pre-baseline binary.
 func setObjectVersion(t *testing.T, dir string, v int) {
 	t.Helper()
 	db, err := sql.Open("sqlite", dsn(filepath.Join(dir, "objects.sqlite3")))
@@ -92,6 +93,12 @@ func setObjectVersion(t *testing.T, dir string, v int) {
 	defer mustClose(t, db)
 	if _, err := db.Exec(`UPDATE configurations SET config_value=? WHERE config_id=?`, v, cfgSchemaVersion); err != nil {
 		t.Fatal(err)
+	}
+	if res, err := db.Exec(
+		`INSERT INTO configurations (config_id, config_value) VALUES (?, ?)
+		 ON CONFLICT(config_id) DO UPDATE SET config_value=excluded.config_value`,
+		cfgMinCompatSchemaVersion, v); err != nil || res == nil {
+		t.Fatalf("update minCompat: err=%v res=%v", err, res)
 	}
 }
 
