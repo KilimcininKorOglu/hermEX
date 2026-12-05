@@ -87,7 +87,7 @@ var userExtraCommands = []command{
 	{
 		name:    "set-user-contact",
 		args:    "<email> [--field=value]...",
-		note:    "set GAL contact fields (--title, --company, --department, --office_phone, --mobile_phone, etc.)",
+		note:    "set GAL contact fields (--title, --company, --department, --office, --office_phone, --mobile_phone, etc.)",
 		minArgs: 2, maxArgs: 0,
 		run: runSetUserContact,
 	},
@@ -402,6 +402,7 @@ var cliContactFields = []struct {
 	{"title", uint32(mapi.PrTitle)},
 	{"company", uint32(mapi.PrCompanyName)},
 	{"department", uint32(mapi.PrDepartmentName)},
+	{"office", uint32(mapi.PrOfficeLocation)},
 	{"office_phone", uint32(mapi.PrBusinessTelephoneNumber)},
 	{"mobile_phone", uint32(mapi.PrMobileTelephoneNumber)},
 	{"home_phone", uint32(mapi.PrHomeTelephoneNumber)},

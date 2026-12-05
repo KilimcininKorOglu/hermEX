@@ -3,9 +3,11 @@ package ews
 import (
 	"encoding/xml"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"hermex/internal/directory"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 	"hermex/internal/oxcmail"
@@ -42,6 +44,11 @@ type parsedPersona struct {
 		Address     string `xml:"EmailAddress"`
 		RoutingType string `xml:"RoutingType"`
 	} `xml:"EmailAddress"`
+	OfficeLocations struct {
+		Items []struct {
+			Value string `xml:"Value"`
+		} `xml:"StringAttributedValue"`
+	} `xml:"OfficeLocations"`
 }
 
 // parsedFindPeople reads the response the way a client does: ResponseClass on the
@@ -309,5 +316,37 @@ func TestGetPersonaUnknownAddress(t *testing.T) {
 	wantEq(t, "unknown GetPersona status", resp.StatusCode, http.StatusOK)
 	if !strings.Contains(body, "ErrorPersonNotFound") {
 		t.Fatalf("unknown address: want ErrorPersonNotFound, got %s", body)
+	}
+}
+
+func TestFindPeopleAndGetPersonaCarryOfficeLocation(t *testing.T) {
+	accs := directory.StaticAccounts{
+		"alice@hermex.test": {Password: testPass, MailboxPath: provisionedDir(t)},
+		"bob@hermex.test":   {Password: testPass, MailboxPath: provisionedDir(t)},
+	}
+	gal := officeGAL{StaticAccounts: accs, offices: map[string]string{"bob@hermex.test": "Bosphorus Office"}}
+	ts := httptest.NewServer(NewServer(gal, gal, "mail.hermex.test").Handler())
+	t.Cleanup(ts.Close)
+
+	r1, b1 := soapPost(t, ts, wrapRequest(findPeopleBody("bob")), true)
+	wantEq(t, "FindPeople office HTTP", r1.StatusCode, http.StatusOK)
+	var fp parsedFindPeople
+	if err := xml.Unmarshal([]byte(b1), &fp); err != nil || len(fp.Msg.Personas) != 1 {
+		t.Fatalf("parse FindPeople err=%v body=%s", err, b1)
+	}
+	items1 := fp.Msg.Personas[0].OfficeLocations.Items
+	if len(items1) != 1 || items1[0].Value != "Bosphorus Office" {
+		t.Errorf("FindPeople OfficeLocations = %+v, want Bosphorus Office", items1)
+	}
+
+	r2, b2 := soapPost(t, ts, wrapRequest(getPersonaBody("bob@hermex.test")), true)
+	wantEq(t, "GetPersona office HTTP", r2.StatusCode, http.StatusOK)
+	var gp parsedGetPersona
+	if err := xml.Unmarshal([]byte(b2), &gp); err != nil {
+		t.Fatalf("parse GetPersona err=%v body=%s", err, b2)
+	}
+	items2 := gp.Msg.Persona.OfficeLocations.Items
+	if len(items2) != 1 || items2[0].Value != "Bosphorus Office" {
+		t.Errorf("GetPersona OfficeLocations = %+v, want Bosphorus Office", items2)
 	}
 }

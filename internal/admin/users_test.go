@@ -408,14 +408,14 @@ func TestAdminSetUserAliasesNotFound(t *testing.T) {
 func TestAdminGetContact(t *testing.T) {
 	d := &fakeDir{
 		authOK: true, uid: 7, roles: []directory.AdminRole{{Role: directory.AdminSystem}},
-		userProps: map[uint32]string{0x3001001F: "Alice Liddell", 0x3A4F001F: "Ali"},
+		userProps: map[uint32]string{0x3001001F: "Alice Liddell", 0x3A4F001F: "Ali", 0x3A19001F: "Istanbul HQ"},
 	}
 	ts := adminServer(t, d)
 	session, _ := loginCookies(t, ts)
 
 	resp := authedGET(t, ts, "/admin/users/alice@hermex.test/contact", session)
 	body := wantBody(t, resp, http.StatusOK, "get contact")
-	if !strings.Contains(body, `"displayname":"Alice Liddell"`) || !strings.Contains(body, `"nickname":"Ali"`) {
+	if !strings.Contains(body, `"displayname":"Alice Liddell"`) || !strings.Contains(body, `"nickname":"Ali"`) || !strings.Contains(body, `"office":"Istanbul HQ"`) {
 		t.Errorf("contact body = %s, want the named fields", body)
 	}
 }
@@ -428,16 +428,16 @@ func TestAdminSetContact(t *testing.T) {
 	session, csrf := loginCookies(t, ts)
 
 	resp := authedPUT(t, ts, "/admin/users/alice@hermex.test/contact", session, csrf,
-		`{"displayname":"Alice Liddell","phonetic_display_name":"Arisu","title":"Curiouser","unknownfield":"ignored"}`)
+		`{"displayname":"Alice Liddell","phonetic_display_name":"Arisu","title":"Curiouser","office":"Floor 3","unknownfield":"ignored"}`)
 	wantStatus(t, resp, http.StatusNoContent, "set contact")
 	if d.setPropsUser != "alice@hermex.test" {
 		t.Errorf("SetUserProperties called for %q, want alice@hermex.test", d.setPropsUser)
 	}
-	if d.setProps[0x3001001F] != "Alice Liddell" || d.setProps[0x8C92001F] != "Arisu" || d.setProps[0x3A17001F] != "Curiouser" {
-		t.Errorf("set props = %v, want displayname+phonetic+title mapped to proptags", d.setProps)
+	if d.setProps[0x3001001F] != "Alice Liddell" || d.setProps[0x8C92001F] != "Arisu" || d.setProps[0x3A17001F] != "Curiouser" || d.setProps[0x3A19001F] != "Floor 3" {
+		t.Errorf("set props = %v, want displayname+phonetic+title+office mapped to proptags", d.setProps)
 	}
-	if len(d.setProps) != 3 {
-		t.Errorf("set props has %d entries, want 3, an unknown field name must not become a property", len(d.setProps))
+	if len(d.setProps) != 4 {
+		t.Errorf("set props has %d entries, want 4, an unknown field name must not become a property", len(d.setProps))
 	}
 }
 

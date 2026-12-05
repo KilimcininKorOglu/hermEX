@@ -343,20 +343,31 @@ func galSearchTotal(accounts any, caller, query string, entries []directory.GALE
 	return counter.CountGAL(caller, query, directory.HideFromGAL)
 }
 
+func galEntryProps(e directory.GALEntry) []*wbxml.Node {
+	props := []*wbxml.Node{
+		wbxml.Str(wbxml.GALDisplayName, e.DisplayName),
+	}
+	if e.OfficeLocation != "" {
+		props = append(props, wbxml.Str(wbxml.GALOffice, e.OfficeLocation))
+	}
+	props = append(props,
+		wbxml.Str(wbxml.GALFirstName, ""),
+		wbxml.Str(wbxml.GALLastName, ""),
+		wbxml.Str(wbxml.GALEmailAddress, e.Address),
+	)
+	return props
+}
+
 // searchGALReply builds a Search reply for the GAL store: the overall success, then
 // a Store carrying its status, a Result per GAL match in the page starting at
 // index lo, and (when non-empty) the returned Range and Total.
 func searchGALReply(storeStatus int, entries []directory.GALEntry, lo, total int) *wbxml.Node {
 	store := []*wbxml.Node{wbxml.Str(wbxml.SRStatus, strconv.Itoa(storeStatus))}
-	for _, e := range entries {
+	for i := range entries {
 		// FirstName/LastName are emitted (empty) because some clients will not
 		// render an entry without them; the GALEntry model carries no name parts.
 		store = append(store, wbxml.Elem(wbxml.SRResult,
-			wbxml.Elem(wbxml.SRProperties,
-				wbxml.Str(wbxml.GALDisplayName, e.DisplayName),
-				wbxml.Str(wbxml.GALFirstName, ""),
-				wbxml.Str(wbxml.GALLastName, ""),
-				wbxml.Str(wbxml.GALEmailAddress, e.Address))))
+			wbxml.Elem(wbxml.SRProperties, galEntryProps(entries[i])...)))
 	}
 	if len(entries) > 0 {
 		store = append(store,

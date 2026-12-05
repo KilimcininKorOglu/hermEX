@@ -507,6 +507,8 @@
       "titlePlaceholder": "Engineer",
       "department": "Department",
       "departmentPlaceholder": "Sales",
+      "office": "Office",
+      "officePlaceholder": "Istanbul HQ",
       "phone": "Phone",
       "phonePlaceholder": "+1 555 0100",
       "save": "Save profile",

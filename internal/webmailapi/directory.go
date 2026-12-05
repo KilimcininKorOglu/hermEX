@@ -34,8 +34,14 @@ func (s *Server) handleDirectory(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			logError("gal-search", err, logging.Fields{"user": c.Email})
 		}
-		for _, e := range directory.VisibleGAL(res) {
-			entries = append(entries, map[string]any{"name": e.DisplayName, "email": e.Address, "display_name": e.DisplayName})
+		visible := directory.VisibleGAL(res)
+		for i := range visible {
+			e := visible[i]
+			row := map[string]any{"name": e.DisplayName, "email": e.Address, "display_name": e.DisplayName}
+			if e.OfficeLocation != "" {
+				row["office"] = e.OfficeLocation
+			}
+			entries = append(entries, row)
 		}
 	}
 	// Return under several keys so the SPA's expected field matches regardless.

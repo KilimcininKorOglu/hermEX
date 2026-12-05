@@ -57,6 +57,9 @@ func TestParseContactFlags(t *testing.T) {
 	if err := parseContactPropFlag("--title=Lead", updates); err != nil || updates[uint32(mapi.PrTitle)] != "Lead" {
 		t.Errorf("parseContactPropFlag failed: %v, %v", err, updates)
 	}
+	if err := parseContactPropFlag("--office=Istanbul HQ", updates); err != nil || updates[uint32(mapi.PrOfficeLocation)] != "Istanbul HQ" {
+		t.Errorf("parseContactPropFlag office failed: %v, %v", err, updates)
+	}
 	if err := parseContactPropFlag("--phonetic_display_name=Arisu", updates); err != nil || updates[uint32(mapi.PrAddressBookPhoneticDisplayName)] != "Arisu" {
 		t.Errorf("parseContactPropFlag phonetic failed: %v, %v", err, updates)
 	}

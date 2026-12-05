@@ -3,6 +3,9 @@ package objectstore
 import (
 	"strings"
 	"testing"
+
+	"hermex/internal/mapi"
+	"hermex/internal/oxcmail"
 )
 
 // searchNames returns the display names a query matched, for terse assertions.
@@ -125,5 +128,29 @@ func TestSearchContactsFindsNothingWithoutContacts(t *testing.T) {
 	s := openSeededStore(t)
 	if names := searchNames(t, s, "anybody", 10); len(names) != 0 {
 		t.Errorf("an empty address book returned %v", names)
+	}
+}
+
+func TestSearchContactsAndByAddressCarryOfficeLocation(t *testing.T) {
+	s := openSeededStore(t)
+	ids, err := s.GetNamedPropIDs(true, []mapi.PropertyName{contactEmailNames[0]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msgID, err := s.CreateMessage(int64(mapi.PrivateFIDContacts), &oxcmail.Message{Props: mapi.PropertyValues{
+		{Tag: mapi.PrMessageClass, Value: "IPM.Contact"},
+		{Tag: mapi.PrDisplayName, Value: "Ada Lovelace"},
+		{Tag: mapi.PrOfficeLocation, Value: "Tower B-4"},
+		{Tag: tag(ids[0], mapi.PtUnicode), Value: "ada@partner.example"},
+	}}); err != nil || msgID == 0 {
+		t.Fatalf("CreateMessage err=%v msgID=%d", err, msgID)
+	}
+	matches, err := s.SearchContacts("Ada", 10)
+	if err != nil || len(matches) != 1 || matches[0].OfficeLocation != "Tower B-4" {
+		t.Fatalf("SearchContacts = %+v, err=%v; want OfficeLocation Tower B-4", matches, err)
+	}
+	byAddr, found, err := s.ContactByAddress("ada@partner.example")
+	if err != nil || !found || byAddr.OfficeLocation != "Tower B-4" {
+		t.Fatalf("ContactByAddress = %+v (found=%v, err=%v); want OfficeLocation Tower B-4", byAddr, found, err)
 	}
 }

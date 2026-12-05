@@ -189,13 +189,9 @@ func (s *Server) galFindResults(sess *session, entries []directory.GALEntry, pic
 	fail := func(stage string, err error) { s.logDirectoryFail("find."+stage+".fail", sess, err) }
 	pictures := 0
 	results := make([]*wbxml.Node, 0, len(entries))
-	for _, e := range entries {
-		props := []*wbxml.Node{
-			wbxml.Str(wbxml.GALDisplayName, e.DisplayName),
-			wbxml.Str(wbxml.GALFirstName, ""),
-			wbxml.Str(wbxml.GALLastName, ""),
-			wbxml.Str(wbxml.GALEmailAddress, e.Address),
-		}
+	for i := range entries {
+		e := entries[i]
+		props := galEntryProps(e)
 		if picOpt.want {
 			props = append(props, galFindPicture(e, picOpt, &pictures, fail))
 		}

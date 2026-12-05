@@ -537,6 +537,7 @@ def test_sync_and_directory_ops(cfg: EWSConfig) -> None:
         ("EWS_SyncFolderHierarchy", "<m:SyncFolderHierarchy><m:FolderShape><t:BaseShape>Default</t:BaseShape></m:FolderShape></m:SyncFolderHierarchy>"),
         ("EWS_SyncFolderItems", '<m:SyncFolderItems><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape></m:ItemShape><m:SyncFolderId><t:DistinguishedFolderId Id="inbox"/></m:SyncFolderId><m:MaxChangesReturned>10</m:MaxChangesReturned></m:SyncFolderItems>'),
         ("EWS_ResolveNames", f"<m:ResolveNames><m:UnresolvedEntry>{cfg.user.split('@')[0]}</m:UnresolvedEntry></m:ResolveNames>"),
+        ("EWS_ResolveNames_full_contact", f'<m:ResolveNames ReturnFullContactData="true"><m:UnresolvedEntry>{cfg.user}</m:UnresolvedEntry></m:ResolveNames>'),
         ("EWS_GetAppMarketplaceUrl", "<m:GetAppMarketplaceUrl/>"),
         ("EWS_GetServerTimeZones", "<m:GetServerTimeZones/>"),
         ("EWS_GetInboxRules", f"<m:GetInboxRules><m:MailboxSmtpAddress>{cfg.user}</m:MailboxSmtpAddress></m:GetInboxRules>"),
@@ -555,6 +556,9 @@ def test_sync_and_directory_ops(cfg: EWSConfig) -> None:
 
     st, body = ews_call(cfg, f"<m:GetUserPhoto><m:Email>{cfg.user}</m:Email><m:SizeRequested>HR48x48</m:SizeRequested></m:GetUserPhoto>")
     record("EWS_GetUserPhoto", st == 200 and (b"NoError" in body or b"ErrorItemNotFound" in body), f"status={st}")
+
+    st_gp, body_gp = ews_call(cfg, f"<m:GetPersona><m:EmailAddress><t:EmailAddress>{cfg.user}</t:EmailAddress></m:EmailAddress></m:GetPersona>")
+    record("EWS_GetPersona_self", st_gp == 200 and has_success(body_gp) and cfg.user.encode("utf-8") in body_gp, f"status={st_gp}")
 
     test_extra_ews_ops(cfg)
 

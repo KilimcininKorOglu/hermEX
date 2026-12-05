@@ -55,18 +55,32 @@ type personaEmail struct {
 	RoutingType  string `xml:"RoutingType,omitempty"`
 }
 
+type personaValueAttributions struct {
+	Attribution []string `xml:"http://schemas.microsoft.com/exchange/services/2006/types Attribution"`
+}
+
+type personaStringAttributedValue struct {
+	Value        string                   `xml:"http://schemas.microsoft.com/exchange/services/2006/types Value"`
+	Attributions personaValueAttributions `xml:"http://schemas.microsoft.com/exchange/services/2006/types Attributions"`
+}
+
+type personaStringAttributedValues struct {
+	Items []personaStringAttributedValue `xml:"http://schemas.microsoft.com/exchange/services/2006/types StringAttributedValue"`
+}
+
 // personaOut is a Persona (types namespace). The element order follows the
 // schema's sequence, which is what a validating client checks before it reads
 // any of the values.
 type personaOut struct {
-	XMLName        xml.Name      `xml:"http://schemas.microsoft.com/exchange/services/2006/types Persona"`
-	PersonaID      personaID     `xml:"PersonaId"`
-	PersonaType    string        `xml:"PersonaType,omitempty"`
-	DisplayName    string        `xml:"DisplayName,omitempty"`
-	GivenName      string        `xml:"GivenName,omitempty"`
-	Surname        string        `xml:"Surname,omitempty"`
-	EmailAddress   *personaEmail `xml:"EmailAddress,omitempty"`
-	RelevanceScore *int          `xml:"RelevanceScore,omitempty"`
+	XMLName         xml.Name                       `xml:"http://schemas.microsoft.com/exchange/services/2006/types Persona"`
+	PersonaID       personaID                      `xml:"PersonaId"`
+	PersonaType     string                         `xml:"PersonaType,omitempty"`
+	DisplayName     string                         `xml:"DisplayName,omitempty"`
+	GivenName       string                         `xml:"GivenName,omitempty"`
+	Surname         string                         `xml:"Surname,omitempty"`
+	EmailAddress    *personaEmail                  `xml:"EmailAddress,omitempty"`
+	RelevanceScore  *int                           `xml:"RelevanceScore,omitempty"`
+	OfficeLocations *personaStringAttributedValues `xml:"http://schemas.microsoft.com/exchange/services/2006/types OfficeLocations,omitempty"`
 }
 
 type peopleWrap struct {
@@ -142,20 +156,22 @@ func (s *Server) searchPeople(sess *session, query string) ([]personaOut, error)
 	}
 	var personas []personaOut
 	seen := map[string]bool{}
-	add := func(displayName, address string) {
+	add := func(displayName, address, office string) {
 		key := strings.ToLower(strings.TrimSpace(address))
 		if key == "" || seen[key] {
 			return
 		}
 		seen[key] = true
-		personas = append(personas, newPersona(displayName, address))
+		personas = append(personas, newPersona(displayName, address, office))
 	}
 	// Withhold the addresses the operator hid from the address book.
-	for _, e := range directory.VisibleGAL(entries) {
-		add(e.DisplayName, e.Address)
+	visible := directory.VisibleGAL(entries)
+	for i := range visible {
+		add(visible[i].DisplayName, visible[i].Address, visible[i].OfficeLocation)
 	}
-	for _, c := range s.searchOwnContacts(sess, query, personaSearchLimit-len(personas)) {
-		add(c.DisplayName, c.Address)
+	ownContacts := s.searchOwnContacts(sess, query, personaSearchLimit-len(personas))
+	for i := range ownContacts {
+		add(ownContacts[i].DisplayName, ownContacts[i].Address, ownContacts[i].OfficeLocation)
 	}
 	return personas, nil
 }
@@ -183,12 +199,21 @@ func (s *Server) searchOwnContacts(sess *session, query string, limit int) []obj
 // newPersona builds one persona from a display name and an address. The id is the
 // address: hermEX has no per-persona store item, and a client that caches a row
 // needs a handle that means the same person on the next query.
-func newPersona(displayName, address string) personaOut {
+func newPersona(displayName, address, office string) personaOut {
 	name := displayName
 	if name == "" {
 		name = address
 	}
 	given, surname := splitName(displayName)
+	var offices *personaStringAttributedValues
+	if office != "" {
+		offices = &personaStringAttributedValues{
+			Items: []personaStringAttributedValue{{
+				Value:        office,
+				Attributions: personaValueAttributions{Attribution: []string{"0"}},
+			}},
+		}
+	}
 	return personaOut{
 		PersonaID:   personaID{ID: address},
 		PersonaType: "Person",
@@ -200,6 +225,7 @@ func newPersona(displayName, address string) personaOut {
 			EmailAddress: address,
 			RoutingType:  "SMTP",
 		},
+		OfficeLocations: offices,
 	}
 }
 
@@ -211,9 +237,11 @@ func (s *Server) galPersona(sess *session, target string) (*personaOut, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, e := range directory.VisibleGAL(entries) {
+	visible := directory.VisibleGAL(entries)
+	for i := range visible {
+		e := visible[i]
 		if strings.EqualFold(e.Address, target) {
-			p := newPersona(e.DisplayName, e.Address)
+			p := newPersona(e.DisplayName, e.Address, e.OfficeLocation)
 			return &p, nil
 		}
 	}
@@ -235,7 +263,7 @@ func contactPersona(mailbox, target string) *personaOut {
 	if err != nil || !ok {
 		return nil
 	}
-	p := newPersona(m.DisplayName, m.Address)
+	p := newPersona(m.DisplayName, m.Address, m.OfficeLocation)
 	return &p
 }
 

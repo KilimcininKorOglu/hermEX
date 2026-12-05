@@ -429,6 +429,26 @@ def test_snooze_and_canned_responses(cfg: WebmailConfig, hdrs: dict[str, str]) -
         _cleanup_snooze_seed(cfg, hdrs, snoozed_id, restored_id, seeded)
 
 
+def test_profile_office_roundtrip(cfg: WebmailConfig, hdrs: dict[str, str]) -> None:
+    st_get, _, b_get = web_req(cfg.opener, cfg.base_url, "/api/v1/profile", headers=hdrs)
+    orig = parse_json_obj(b_get) or {}
+    orig_office = str(orig.get("office") or "")
+    test_office = f"E2E Office {uuid.uuid4().hex[:6]}"
+    local_part = cfg.user.split("@")[0]
+    try:
+        st_put, _, b_put = web_req(
+            cfg.opener, cfg.base_url, "/api/v1/profile", "PUT",
+            json_body={"office": test_office}, headers=hdrs,
+        )
+        put_ok = st_put == 200 and (parse_json_obj(b_put) or {}).get("office") == test_office
+        _, _, b_dir = web_req(cfg.opener, cfg.base_url, f"/api/v1/directory?q={urllib.parse.quote(local_part)}", headers=hdrs)
+        entries = (parse_json_obj(b_dir) or {}).get("entries") or []
+        dir_ok = any(isinstance(e, dict) and e.get("email") == cfg.user and e.get("office") == test_office for e in entries)
+        record("Profile_and_directory_office_roundtrip", st_get == 200 and put_ok and dir_ok, f"put={st_put} dir={dir_ok}")
+    finally:
+        web_req(cfg.opener, cfg.base_url, "/api/v1/profile", "PUT", json_body={"office": orig_office}, headers=hdrs)
+
+
 def test_undo_send(cfg: WebmailConfig, hdrs: dict[str, str]) -> None:
     st_get, _, body_get = web_req(cfg.opener, cfg.base_url, "/api/v1/settings/undo-send", headers=hdrs)
     cur = parse_json_obj(body_get) or {}
@@ -497,6 +517,7 @@ def run_tests(args: argparse.Namespace) -> int:
     test_archive_export(cfg, hdrs)
     test_undo_send(cfg, hdrs)
     test_snooze_and_canned_responses(cfg, hdrs)
+    test_profile_office_roundtrip(cfg, hdrs)
 
     st, _, _ = web_req(cfg.opener, cfg.base_url, "/api/v1/auth/logout", "POST", json_body={}, headers=hdrs)
     record("Webmail_logout", st in (200, 204), f"status={st}")

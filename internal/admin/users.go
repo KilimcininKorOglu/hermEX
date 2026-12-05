@@ -393,6 +393,7 @@ var contactFields = []struct {
 	{"title", uint32(mapi.PrTitle)},
 	{"company", uint32(mapi.PrCompanyName)},
 	{"department", uint32(mapi.PrDepartmentName)},
+	{"office", uint32(mapi.PrOfficeLocation)},
 	{"office_phone", uint32(mapi.PrBusinessTelephoneNumber)},
 	{"mobile_phone", uint32(mapi.PrMobileTelephoneNumber)},
 	{"home_phone", uint32(mapi.PrHomeTelephoneNumber)},

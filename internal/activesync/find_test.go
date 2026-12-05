@@ -159,7 +159,8 @@ func findGalEmails(resp *wbxml.Node) []string {
 func TestFindGalSearch(t *testing.T) {
 	ts := galServer(t)
 
-	_, root := postCommand(t, ts, "Find", findGalReq("al", ""))
+	httpResp, root := postCommand(t, ts, "Find", findGalReq("al", ""))
+	wantEq(t, "http status", httpResp.StatusCode, 200)
 	wantEq(t, "overall Status", root.ChildText(wbxml.FNDStatus), "1")
 	resp := findResponse(t, root)
 	wantEq(t, "Response Store", resp.ChildText(wbxml.IOStore), "GAL")
@@ -235,7 +236,8 @@ func TestFindGalValidation(t *testing.T) {
 // visible, and reports Status 2 if the directory fails.
 func TestFindGalHiddenAndDirectoryFailure(t *testing.T) {
 	ts, asked := hidingServer(t, directory.HideFromGAL)
-	_, root := postCommand(t, ts, "Find", findGalReq("al", ""))
+	httpResp, root := postCommand(t, ts, "Find", findGalReq("al", ""))
+	wantEq(t, "http status", httpResp.StatusCode, 200)
 	wantEq(t, "overall Status", root.ChildText(wbxml.FNDStatus), "1")
 	wantEq(t, "hide bits asked", fmt.Sprint(*asked), fmt.Sprint([]uint32{directory.HideFromGAL}))
 	resp := findResponse(t, root)
@@ -331,4 +333,29 @@ func TestFindGalPictureOptions(t *testing.T) {
 		}
 	}
 	wantEq(t, "PictureLimitReached (175) count", statuses175, 2)
+}
+
+func TestFindGALCarriesOfficeWhenPresent(t *testing.T) {
+	accs := directory.StaticAccounts{
+		"alice@hermex.test": {Password: testPass, MailboxPath: t.TempDir()},
+		"alex@hermex.test":  {Password: testPass, MailboxPath: t.TempDir()},
+	}
+	gal := officeTestGAL{StaticAccounts: accs, offices: map[string]string{"alice@hermex.test": "Ankara Annex"}}
+	ts := httptest.NewServer(NewServer(gal, gal, "mail.hermex.test").Handler())
+	t.Cleanup(ts.Close)
+
+	httpResp, root := postCommand(t, ts, "Find", findGalReq("al", ""))
+	wantEq(t, "http status", httpResp.StatusCode, 200)
+	resp := findResponse(t, root)
+	got := map[string]string{}
+	for i := range resp.Children {
+		r := resp.Children[i]
+		if r.Tag != wbxml.FNDResult {
+			continue
+		}
+		p := r.Child(wbxml.FNDProperties)
+		got[p.ChildText(wbxml.GALEmailAddress)] = p.ChildText(wbxml.GALOffice)
+	}
+	wantEq(t, "alice office", got["alice@hermex.test"], "Ankara Annex")
+	wantEq(t, "alex empty office", got["alex@hermex.test"], "")
 }

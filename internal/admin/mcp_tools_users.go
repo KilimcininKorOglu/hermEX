@@ -712,11 +712,11 @@ func (s *Server) registerUserDelegationTools(srv *mcp.Server, sess mcpSession) {
 			}
 			return http.MethodPut, "/admin/users/" + pathEscape(in.Email) + "/meeting", body, nil
 		})
-	apiCallTool(s, srv, sess, tierDomainRead, false, "show_user_contact", "Show GAL contact attributes (including phonetic_display_name) for a user",
+	apiCallTool(s, srv, sess, tierDomainRead, false, "show_user_contact", "Show GAL contact attributes (including office and phonetic_display_name) for a user",
 		func(in mcpUserIn) (string, string, any, error) {
 			return http.MethodGet, "/admin/users/" + pathEscape(in.Email) + "/contact", nil, nil
 		})
-	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_user_contact", "Update GAL contact attributes (including phonetic_display_name) for a user",
+	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_user_contact", "Update GAL contact attributes (including office and phonetic_display_name) for a user",
 		func(in mcpUserContactIn) (string, string, any, error) {
 			return http.MethodPut, "/admin/users/" + pathEscape(in.Email) + "/contact", in.Fields, nil
 		})

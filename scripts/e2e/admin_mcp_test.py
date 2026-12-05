@@ -350,12 +350,35 @@ def verify_mcp_canned_responses(cfg: AdminMCPConfig, token: str, sid: str, dom_n
             record("MCP_canned_response_delete", bool(ok_dl), f"id={cr_id}")
 
 
+def verify_mcp_user_contact_office(cfg: AdminMCPConfig, token: str, sid: str, dom_name: str) -> None:
+    ok_lu, users_obj = mcp_tool_json(cfg, token, sid, 31, "list_users", {"domain": dom_name})
+    if not ok_lu or not isinstance(users_obj, list) or not users_obj:
+        record("MCP_user_contact_office", False, "no users in domain")
+        return
+    first = users_obj[0]
+    email = str(first.get("Username", first.get("username", first.get("Email", first.get("email", ""))))) if isinstance(first, dict) else ""
+    if not email:
+        record("MCP_user_contact_office", False, f"no email in {first}")
+        return
+    _, orig_obj = mcp_tool_json(cfg, token, sid, 32, "show_user_contact", {"email": email})
+    orig_office = str(orig_obj.get("office", "")) if isinstance(orig_obj, dict) else ""
+    test_office = f"MCP Office {uuid.uuid4().hex[:5]}"
+    try:
+        ok_set, _ = mcp_tool_json(cfg, token, sid, 33, "set_user_contact", {"email": email, "fields": {"office": test_office}})
+        ok_get, got_obj = mcp_tool_json(cfg, token, sid, 34, "show_user_contact", {"email": email})
+        got_office = str(got_obj.get("office", "")) if isinstance(got_obj, dict) else ""
+        record("MCP_user_contact_office", bool(ok_set and ok_get and got_office == test_office), f"{email}={got_office}")
+    finally:
+        mcp_tool_json(cfg, token, sid, 35, "set_user_contact", {"email": email, "fields": {"office": orig_office}})
+
+
 def exercise_sieve_jmap_mcp(cfg: AdminMCPConfig, token: str, sid: str) -> None:
     verify_mcp_system_sieve_jmap(cfg, token, sid)
     verify_mcp_domain_and_dns(cfg, token, sid)
     dom_name = first_domain_name(cfg, token, sid)
     if dom_name:
         verify_mcp_canned_responses(cfg, token, sid, dom_name)
+        verify_mcp_user_contact_office(cfg, token, sid, dom_name)
     ok_sys, sys_obj = mcp_tool_json(cfg, token, sid, 25, "show_system_settings")
     has_mig = isinstance(sys_obj, dict) and "migration_settings" in sys_obj
     record("MCP_migration_settings_present", bool(ok_sys and has_mig), f"ok={ok_sys}")

@@ -126,6 +126,7 @@ const PROFILE_FIELDS: { key: keyof ProfileFields; id: string; label: string; pla
   { key: "phonetic_display_name", id: "profile-phonetic-display-name", label: "settings.profile.phoneticDisplayName", placeholder: "settings.profile.phoneticDisplayNamePlaceholder" },
   { key: "title", id: "profile-title", label: "settings.profile.jobTitle", placeholder: "settings.profile.titlePlaceholder" },
   { key: "department", id: "profile-department", label: "settings.profile.department", placeholder: "settings.profile.departmentPlaceholder" },
+  { key: "office", id: "profile-office", label: "settings.profile.office", placeholder: "settings.profile.officePlaceholder" },
   { key: "phone", id: "profile-phone", label: "settings.profile.phone", placeholder: "settings.profile.phonePlaceholder" },
 ]
 

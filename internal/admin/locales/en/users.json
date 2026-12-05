@@ -113,6 +113,7 @@
     "jobTitle": "Job title",
     "company": "Company",
     "department": "Department",
+    "office": "Office",
     "officePhone": "Office phone",
     "mobilePhone": "Mobile phone",
     "homePhone": "Home phone",

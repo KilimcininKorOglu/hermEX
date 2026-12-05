@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"hermex/internal/directory"
+	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 )
 
@@ -123,6 +124,10 @@ func (r *recordingProfileDir) SetUserProperties(username string, updates map[uin
 		return false, errors.New("empty username")
 	}
 	for k, v := range updates {
+		if strings.TrimSpace(v) == "" {
+			delete(r.props, k)
+			continue
+		}
 		r.props[k] = v
 	}
 	return true, nil
@@ -164,5 +169,30 @@ func TestProfileSaveReportsAFailedWrite(t *testing.T) {
 	gone := filepath.Join(t.TempDir(), "missing")
 	if rec := putProfile(t, srv, secret, gone, `{"onboarded":true}`); rec.Code != http.StatusInternalServerError {
 		t.Errorf("PUT onboarded without a mailbox = %d, want 500", rec.Code)
+	}
+}
+
+func TestProfileAndDirectoryOfficeRoundTrip(t *testing.T) {
+	mbox := filepath.Join(t.TempDir(), "alice")
+	dir := &recordingProfileDir{
+		StaticAccounts: directory.StaticAccounts{"alice@hermex.test": {Password: "pw", MailboxPath: mbox}},
+		props:          map[uint32]string{},
+	}
+	secret := []byte("profile-office-secret")
+	srv := NewServer(dir, dir.StaticAccounts, nil, "mail.hermex.test", secret, "", false)
+
+	if rec := putProfile(t, srv, secret, mbox, `{"office":"Istanbul HQ"}`); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"office":"Istanbul HQ"`) {
+		t.Fatalf("PUT office = %d (%s)", rec.Code, rec.Body.String())
+	}
+	if dir.props[uint32(mapi.PrOfficeLocation)] != "Istanbul HQ" {
+		t.Fatalf("stored PrOfficeLocation = %q, want Istanbul HQ", dir.props[uint32(mapi.PrOfficeLocation)])
+	}
+	// Partial update without office keeps stored PrOfficeLocation intact.
+	if rec := putProfile(t, srv, secret, mbox, `{"title":"Lead"}`); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"office":"Istanbul HQ"`) {
+		t.Fatalf("partial PUT dropped office: %d (%s)", rec.Code, rec.Body.String())
+	}
+	// Explicit empty office clears PrOfficeLocation.
+	if rec := putProfile(t, srv, secret, mbox, `{"office":""}`); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"office"`) {
+		t.Fatalf("clear office = %d (%s)", rec.Code, rec.Body.String())
 	}
 }

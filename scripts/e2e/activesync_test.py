@@ -435,7 +435,8 @@ def test_directory_and_settings(cfg: EASConfig, policy_key: str) -> None:
     w.end()
     w.end()
     st, _, body = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "Search", cfg.device_id, policy_key, w.bytes(), insecure=cfg.insecure)
-    record("Search_GAL", st == 200 and len(body) > 4, f"len={len(body)}")
+    search_strs = wbxml_find_strings(body)
+    record("Search_GAL", st == 200 and len(body) > 4 and cfg.user in search_strs, f"len={len(body)}")
 
     w = WBXMLWriter()
     w.start(11, 0x05)

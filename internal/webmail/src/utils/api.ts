@@ -479,6 +479,7 @@ export interface SMIMECertInfo {
 export interface DirectoryEntry {
   email: string
   name: string
+  office?: string
   photo?: string // avatar endpoint URL when the user has a profile photo
 }
 
@@ -491,6 +492,7 @@ interface UserProfile {
   phonetic_display_name?: string
   title?: string
   department?: string
+  office?: string
   phone?: string
   timezone?: string
   locale?: string

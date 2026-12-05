@@ -1,9 +1,11 @@
 package activesync
 
 import (
+	"net/http/httptest"
 	"testing"
 	"time"
 
+	"hermex/internal/directory"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 	"hermex/internal/wbxml"
@@ -69,7 +71,8 @@ func TestSearchGAL(t *testing.T) {
 func TestSearchGALMultiple(t *testing.T) {
 	ts := galServer(t)
 
-	_, root := postCommand(t, ts, "Search", searchReq("GAL", "al"))
+	resp, root := postCommand(t, ts, "Search", searchReq("GAL", "al"))
+	wantEq(t, "http status", resp.StatusCode, 200)
 	store := searchStore(t, root)
 	if total := store.ChildText(wbxml.SRTotal); total != "2" {
 		t.Errorf("Total = %q, want 2", total)
@@ -302,4 +305,45 @@ func TestSearchMailboxNoMatch(t *testing.T) {
 	if store.ChildText(wbxml.SRTotal) != "" {
 		t.Error("an empty mailbox search must carry no Total")
 	}
+}
+
+type officeTestGAL struct {
+	directory.StaticAccounts
+	offices map[string]string
+}
+
+func (g officeTestGAL) SearchGAL(caller, query string, limit int, hide uint32) ([]directory.GALEntry, error) {
+	base, err := g.StaticAccounts.SearchGAL(caller, query, limit, hide)
+	if err != nil {
+		return nil, err
+	}
+	for i := range base {
+		base[i].OfficeLocation = g.offices[base[i].Address]
+	}
+	return base, nil
+}
+
+func TestSearchGALCarriesOfficeWhenPresent(t *testing.T) {
+	accs := directory.StaticAccounts{
+		"alice@hermex.test": {Password: testPass, MailboxPath: t.TempDir()},
+		"alex@hermex.test":  {Password: testPass, MailboxPath: t.TempDir()},
+	}
+	gal := officeTestGAL{StaticAccounts: accs, offices: map[string]string{"alice@hermex.test": "Istanbul HQ"}}
+	ts := httptest.NewServer(NewServer(gal, gal, "mail.hermex.test").Handler())
+	t.Cleanup(ts.Close)
+
+	resp, root := postCommand(t, ts, "Search", searchReq("GAL", "al"))
+	wantEq(t, "http status", resp.StatusCode, 200)
+	store := searchStore(t, root)
+	got := map[string]string{}
+	for i := range store.Children {
+		c := store.Children[i]
+		if c.Tag != wbxml.SRResult {
+			continue
+		}
+		p := c.Child(wbxml.SRProperties)
+		got[p.ChildText(wbxml.GALEmailAddress)] = p.ChildText(wbxml.GALOffice)
+	}
+	wantEq(t, "alice office", got["alice@hermex.test"], "Istanbul HQ")
+	wantEq(t, "alex empty office", got["alex@hermex.test"], "")
 }

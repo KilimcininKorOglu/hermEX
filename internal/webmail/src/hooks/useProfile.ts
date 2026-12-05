@@ -9,6 +9,7 @@ export interface ProfileFields {
   phonetic_display_name: string
   title: string
   department: string
+  office: string
   phone: string
 }
 
@@ -26,7 +27,7 @@ export interface QuotaInfo {
 export function useProfile() {
   const { updatePrefs } = useAuth()
   const { t } = useI18n()
-  const [profile, setProfile] = useState<ProfileFields>({ display_name: "", phonetic_display_name: "", title: "", department: "", phone: "" })
+  const [profile, setProfile] = useState<ProfileFields>({ display_name: "", phonetic_display_name: "", title: "", department: "", office: "", phone: "" })
   const [profileBusy, setProfileBusy] = useState(false)
   const [quota, setQuota] = useState<QuotaInfo>({ used: 0, limit: 0, warn: 0, prohibitSend: 0 })
   // timezone is the IANA zone every date is rendered in; empty means "follow
@@ -41,6 +42,7 @@ export function useProfile() {
           phonetic_display_name: p.phonetic_display_name ?? "",
           title: p.title ?? "",
           department: p.department ?? "",
+          office: p.office ?? "",
           phone: p.phone ?? "",
         })
         setQuota({

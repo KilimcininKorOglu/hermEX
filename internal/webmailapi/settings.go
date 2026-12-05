@@ -1033,6 +1033,7 @@ func profileProps() map[string]mapi.PropTag {
 		"phonetic_display_name": mapi.PrAddressBookPhoneticDisplayName,
 		"title":                 mapi.PrTitle,
 		"department":            mapi.PrDepartmentName,
+		"office":                mapi.PrOfficeLocation,
 		"phone":                 mapi.PrBusinessTelephoneNumber,
 	}
 }
@@ -1050,6 +1051,7 @@ func (s *Server) handlePutProfile(w http.ResponseWriter, r *http.Request) {
 		PhoneticDisplayName *string `json:"phonetic_display_name"`
 		Title               *string `json:"title"`
 		Department          *string `json:"department"`
+		Office              *string `json:"office"`
 		Phone               *string `json:"phone"`
 		Timezone            *string `json:"timezone"`
 		Locale              *string `json:"locale"`
@@ -1062,7 +1064,7 @@ func (s *Server) handlePutProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	props := map[uint32]string{}
-	for _, f := range []struct {
+	fields := []struct {
 		tag   mapi.PropTag
 		value *string
 	}{
@@ -1070,10 +1072,12 @@ func (s *Server) handlePutProfile(w http.ResponseWriter, r *http.Request) {
 		{mapi.PrAddressBookPhoneticDisplayName, prof.PhoneticDisplayName},
 		{mapi.PrTitle, prof.Title},
 		{mapi.PrDepartmentName, prof.Department},
+		{mapi.PrOfficeLocation, prof.Office},
 		{mapi.PrBusinessTelephoneNumber, prof.Phone},
-	} {
-		if f.value != nil {
-			props[uint32(f.tag)] = *f.value
+	}
+	for i := range fields {
+		if fields[i].value != nil {
+			props[uint32(fields[i].tag)] = *fields[i].value
 		}
 	}
 	if err := s.writeProfile(c, props, prof.Timezone, prof.Locale, prof.Onboarded); err != nil {

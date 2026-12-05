@@ -71,13 +71,12 @@ func (s *Store) ContactByAddress(address string) (ContactMatch, bool, error) {
 		return ContactMatch{}, false, err
 	}
 	m := ContactMatch{Address: strings.TrimSpace(address)}
-	pv, err := s.GetMessageProperties(id, mapi.PrDisplayName)
+	pv, err := s.GetMessageProperties(id, mapi.PrDisplayName, mapi.PrOfficeLocation)
 	if err != nil {
-		return m, true, nil // the address matched; the name is what could not be read
+		return m, true, nil
 	}
-	if v, has := pv.Get(mapi.PrDisplayName); has {
-		m.DisplayName, _ = v.(string)
-	}
+	m.DisplayName = propStrVal(pv, mapi.PrDisplayName)
+	m.OfficeLocation = propStrVal(pv, mapi.PrOfficeLocation)
 	return m, true, nil
 }
 
@@ -116,8 +115,9 @@ func bagHasAddress(pv mapi.PropertyValues, tags []mapi.PropTag, want string) boo
 // ContactMatch is one contact an autocomplete query matched: the name to show
 // and the address to send to.
 type ContactMatch struct {
-	DisplayName string
-	Address     string
+	DisplayName    string
+	Address        string
+	OfficeLocation string
 }
 
 // SearchContacts returns the mailbox's contacts whose display name or any of
@@ -207,28 +207,42 @@ func (s *Store) contactIDsMatching(tags []mapi.PropTag, query string, limit int)
 	return ids, rows.Err()
 }
 
-// contactMatch reads one matched contact's name and first usable address. A
-// contact with no address is dropped: it cannot be autocompleted into a
-// recipient field.
-func (s *Store) contactMatch(id int64, tags []mapi.PropTag) (ContactMatch, bool) {
-	pv, err := s.GetMessageProperties(id, tags...)
-	if err != nil {
-		return ContactMatch{}, false
+func propStrVal(pv mapi.PropertyValues, tag mapi.PropTag) string {
+	v, ok := pv.Get(tag)
+	if !ok {
+		return ""
 	}
-	m := ContactMatch{}
-	if v, ok := pv.Get(mapi.PrDisplayName); ok {
-		m.DisplayName, _ = v.(string)
+	if str, isStr := v.(string); isStr {
+		return str
 	}
-	for _, tag := range tags {
+	return ""
+}
+
+func firstContactAddress(pv mapi.PropertyValues, tags []mapi.PropTag) string {
+	for i := range tags {
+		tag := tags[i]
 		if tag == mapi.PrDisplayName {
 			continue
 		}
-		if v, ok := pv.Get(tag); ok {
-			if addr, _ := v.(string); strings.TrimSpace(addr) != "" {
-				m.Address = strings.TrimSpace(addr)
-				break
-			}
+		if addr := strings.TrimSpace(propStrVal(pv, tag)); addr != "" {
+			return addr
 		}
+	}
+	return ""
+}
+
+// contactMatch reads one matched contact's name, office, and first usable address.
+// A contact with no address is dropped: it cannot be autocompleted into a recipient field.
+func (s *Store) contactMatch(id int64, tags []mapi.PropTag) (ContactMatch, bool) {
+	readTags := append(append([]mapi.PropTag(nil), tags...), mapi.PrOfficeLocation)
+	pv, err := s.GetMessageProperties(id, readTags...)
+	if err != nil {
+		return ContactMatch{}, false
+	}
+	m := ContactMatch{
+		DisplayName:    propStrVal(pv, mapi.PrDisplayName),
+		OfficeLocation: propStrVal(pv, mapi.PrOfficeLocation),
+		Address:        firstContactAddress(pv, tags),
 	}
 	if m.Address == "" {
 		return ContactMatch{}, false

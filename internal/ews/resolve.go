@@ -13,7 +13,8 @@ const resolveLimit = 100
 // --- request ---
 
 type resolveNamesRequest struct {
-	UnresolvedEntry string `xml:"UnresolvedEntry"`
+	ReturnFullContactData bool   `xml:"ReturnFullContactData,attr"`
+	UnresolvedEntry       string `xml:"UnresolvedEntry"`
 }
 
 // --- response ---
@@ -35,8 +36,15 @@ type resolutionSet struct {
 	Resolutions             []resolution `xml:"Resolution"`
 }
 
+type resolutionContact struct {
+	DisplayName    string `xml:"http://schemas.microsoft.com/exchange/services/2006/types DisplayName,omitempty"`
+	ContactSource  string `xml:"http://schemas.microsoft.com/exchange/services/2006/types ContactSource,omitempty"`
+	OfficeLocation string `xml:"http://schemas.microsoft.com/exchange/services/2006/types OfficeLocation,omitempty"`
+}
+
 type resolution struct {
-	Mailbox oxews.Mailbox `xml:"http://schemas.microsoft.com/exchange/services/2006/types Mailbox"`
+	Mailbox oxews.Mailbox      `xml:"http://schemas.microsoft.com/exchange/services/2006/types Mailbox"`
+	Contact *resolutionContact `xml:"http://schemas.microsoft.com/exchange/services/2006/types Contact,omitempty"`
 }
 
 // searchGAL queries the directory's address book for the caller. A directory
@@ -71,8 +79,17 @@ func (s *Server) handleResolveNames(w http.ResponseWriter, inner []byte, sess *s
 		return
 	}
 	res := make([]resolution, 0, len(entries))
-	for _, e := range entries {
-		res = append(res, resolution{Mailbox: oxews.Mailbox{Name: e.DisplayName, EmailAddress: e.Address}})
+	for i := range entries {
+		e := entries[i]
+		r := resolution{Mailbox: oxews.Mailbox{Name: e.DisplayName, EmailAddress: e.Address}}
+		if req.ReturnFullContactData {
+			r.Contact = &resolutionContact{
+				DisplayName:    e.DisplayName,
+				ContactSource:  "ActiveDirectory",
+				OfficeLocation: e.OfficeLocation,
+			}
+		}
+		res = append(res, r)
 	}
 	class, code := "Success", "NoError"
 	if len(entries) > 1 {

@@ -207,6 +207,7 @@ type Forwarder interface {
 type GALEntry struct {
 	DisplayName         string
 	PhoneticDisplayName string
+	OfficeLocation      string
 	Address             string
 	// DisplayType is the entry's PR_DISPLAY_TYPE_EX object class: a mailbox user
 	// (DT_MAILUSER, the zero value) or a distribution list (DT_DISTLIST). The NSPI

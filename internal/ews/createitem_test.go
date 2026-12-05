@@ -163,6 +163,46 @@ func TestResolveNames(t *testing.T) {
 	}
 }
 
+type officeGAL struct {
+	directory.StaticAccounts
+	offices map[string]string
+}
+
+func (g officeGAL) SearchGAL(caller, query string, limit int, hide uint32) ([]directory.GALEntry, error) {
+	entries, err := g.StaticAccounts.SearchGAL(caller, query, limit, hide)
+	if err != nil {
+		return nil, err
+	}
+	for i := range entries {
+		entries[i].OfficeLocation = g.offices[entries[i].Address]
+	}
+	return entries, nil
+}
+
+func TestResolveNamesReturnFullContactDataIncludesOfficeLocation(t *testing.T) {
+	accs := directory.StaticAccounts{
+		"alice@hermex.test": {Password: testPass, MailboxPath: provisionedDir(t)},
+		"bob@hermex.test":   {Password: testPass, MailboxPath: provisionedDir(t)},
+	}
+	gal := officeGAL{StaticAccounts: accs, offices: map[string]string{"bob@hermex.test": "Istanbul HQ"}}
+	ts := httptest.NewServer(NewServer(gal, gal, "mail.hermex.test").Handler())
+	t.Cleanup(ts.Close)
+
+	noContactReq := wrapRequest(`<ResolveNames xmlns="` + nsMessages + `" ReturnFullContactData="false"><UnresolvedEntry>bob</UnresolvedEntry></ResolveNames>`)
+	r0, body0 := soapPost(t, ts, noContactReq, true)
+	wantEq(t, "ResolveNames no contact status", r0.StatusCode, http.StatusOK)
+	if strings.Contains(body0, "<Contact") || strings.Contains(body0, "Istanbul HQ") {
+		t.Errorf("expected no Contact block when ReturnFullContactData=false: %s", body0)
+	}
+
+	fullReq := wrapRequest(`<ResolveNames xmlns="` + nsMessages + `" ReturnFullContactData="true"><UnresolvedEntry>bob</UnresolvedEntry></ResolveNames>`)
+	r1, body1 := soapPost(t, ts, fullReq, true)
+	wantEq(t, "ResolveNames full contact status", r1.StatusCode, http.StatusOK)
+	if !strings.Contains(body1, ">Istanbul HQ</OfficeLocation>") || !strings.Contains(body1, ">ActiveDirectory</ContactSource>") {
+		t.Errorf("missing Contact OfficeLocation in ResolveNames: %s", body1)
+	}
+}
+
 // TestCreateItemLeavesTheOnlyCopyToAnExclusiveMailbox sends as a mailbox that files
 // its own copy and asks for it to be the only one: the caller's Sent Items stays
 // empty on SendAndSaveCopy, and the represented mailbox holds the copy.

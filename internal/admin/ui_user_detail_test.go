@@ -275,7 +275,7 @@ func TestUIUserContact(t *testing.T) {
 	session, csrf := loginCookies(t, ts)
 
 	body := wantBody(t, authedGET(t, ts, "/admin/ui/users/alice@hermex.test", session), http.StatusOK, "contact page")
-	if !strings.Contains(body, "Contact details") || !strings.Contains(body, "Alice Liddell") {
+	if !strings.Contains(body, "Contact details") || !strings.Contains(body, "Alice Liddell") || !strings.Contains(body, `name="office"`) {
 		t.Errorf("detail page missing the contact section/values:\n%s", body)
 	}
 
@@ -283,9 +283,10 @@ func TestUIUserContact(t *testing.T) {
 		"displayname":           {"Alice L."},
 		"phonetic_display_name": {"Arisu"},
 		"title":                 {"Curiouser"},
+		"office":                {"Istanbul HQ"},
 	})
 	wantStatus(t, resp, http.StatusOK, "contact save")
-	if d.setPropsUser != "alice@hermex.test" || d.setProps[0x3001001F] != "Alice L." || d.setProps[0x8C92001F] != "Arisu" || d.setProps[0x3A17001F] != "Curiouser" {
+	if d.setPropsUser != "alice@hermex.test" || d.setProps[0x3001001F] != "Alice L." || d.setProps[0x8C92001F] != "Arisu" || d.setProps[0x3A17001F] != "Curiouser" || d.setProps[0x3A19001F] != "Istanbul HQ" {
 		t.Errorf("SetUserProperties = (%q, %v), want the form fields mapped to proptags", d.setPropsUser, d.setProps)
 	}
 }

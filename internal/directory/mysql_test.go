@@ -652,8 +652,8 @@ func TestSQLDirectorySearchGALPhoneticAndListType(t *testing.T) {
 	root := t.TempDir()
 	seedDomain(t, d, root, "hermex.test")
 	seedUser(t, d, root, "alice@hermex.test", "secret-pw1")
-	ok, err := d.SetUserProperties("alice@hermex.test", map[uint32]string{0x8C92001F: "Arisu"})
-	mustNoErr(t, "set phonetic display name", err)
+	ok, err := d.SetUserProperties("alice@hermex.test", map[uint32]string{0x8C92001F: "Arisu", 0x3A19001F: "Istanbul HQ"})
+	mustNoErr(t, "set phonetic and office", err)
 	wantEq(t, "set phonetic found user", ok, true)
 	engID, err := d.CreateMList("eng@hermex.test", 0, 0)
 	mustNoErr(t, "create manual mlist", err)
@@ -672,6 +672,7 @@ func TestSQLDirectorySearchGALPhoneticAndListType(t *testing.T) {
 		byAddr[entry.Address] = entry
 	}
 	wantEq(t, "alice phonetic display name", byAddr["alice@hermex.test"].PhoneticDisplayName, "Arisu")
+	wantEq(t, "alice office location", byAddr["alice@hermex.test"].OfficeLocation, "Istanbul HQ")
 	wantEq(t, "manual list_type", byAddr["eng@hermex.test"].ListType, 0)
 	wantEq(t, "domain list_type", byAddr["all@hermex.test"].ListType, 2)
 }
