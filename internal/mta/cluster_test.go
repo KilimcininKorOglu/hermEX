@@ -28,6 +28,11 @@ type mtaClusterAcct struct {
 type mtaClusterDir struct {
 	servers []directory.Server
 	accts   map[string]mtaClusterAcct
+	locked  map[string]bool
+}
+
+func (d *mtaClusterDir) IsMailboxLocked(addr string) (bool, error) {
+	return d.locked[strings.ToLower(strings.TrimSpace(addr))], nil
 }
 
 func (d *mtaClusterDir) ListServers() ([]directory.Server, error) {
@@ -276,4 +281,21 @@ func TestMTARemoteSentCopyExclusiveViaPodBridge(t *testing.T) {
 	msgs, err := stCheck.ListMessages(int64(mapi.PrivateFIDSentItems))
 	mustNoErr(t, "list sent items", err)
 	wantEq(t, "remote sent items count", len(msgs), 1)
+}
+
+func TestMTATempFailsLockedMailboxMove(t *testing.T) {
+	dir := &mtaClusterDir{
+		accts:  map[string]mtaClusterAcct{"alice@hermex.test": {pass: "pw", dir: t.TempDir(), hs: 0}},
+		locked: map[string]bool{"alice@hermex.test": true},
+	}
+	b := &Backend{Accounts: dir}
+	sess, err := b.NewSession("203.0.113.10:2525")
+	mustNoErr(t, "new session", err)
+	mustNoErr(t, "MAIL FROM", sess.Mail("ext@example.net", smtp.MailParams{}))
+	mustNoErr(t, "RCPT alice", sess.Rcpt("alice@hermex.test", smtp.RcptParams{}))
+	dataErr := sess.Data(strings.NewReader("Subject: MoveLock\r\n\r\nbody\r\n"))
+	var te *smtp.TempError
+	if !errors.As(dataErr, &te) || !strings.Contains(te.Message, "4.3.2") {
+		t.Fatalf("locked DATA err = %v, want *smtp.TempError 4.3.2", dataErr)
+	}
 }

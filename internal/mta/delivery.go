@@ -770,6 +770,9 @@ func (s *session) recordVerdict(v antispam.Verdict, ip net.IP, reasons string, r
 func (s *session) deliverTargets(sc scoring, received time.Time) error {
 	batches := map[int][]DeliverItem{}
 	for _, t := range s.targets {
+		if isMailboxMoveLocked(s.accounts, t.addr) {
+			return &smtp.TempError{Message: "4.3.2 mailbox move in progress, please retry later"}
+		}
 		tRaw, tFolder := s.recipientFiling(t, sc)
 		tRaw = markDeliveryHeaders(t, tRaw)
 		if t.remote {
@@ -1048,6 +1051,9 @@ func deliverEach(accounts directory.Accounts, from string, recipients []string, 
 	}
 	batches := map[int][]DeliverItem{}
 	for _, rcpt := range recipients {
+		if isMailboxMoveLocked(accounts, rcpt) {
+			return unresolved, &smtp.TempError{Message: "4.3.2 mailbox move in progress, please retry later"}
+		}
 		t, ok := resolveDeliveryTarget(accounts, rcpt)
 		if !ok {
 			unresolved = append(unresolved, rcpt)

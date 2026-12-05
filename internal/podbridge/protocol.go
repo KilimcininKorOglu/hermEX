@@ -59,6 +59,14 @@ const (
 	PathAdminBackupStream = "/_internal/cluster/pod/admin/backup-stream"
 	// PathAdminBayesCollect exports raw token counts from a pod's local mailboxes.
 	PathAdminBayesCollect = "/_internal/cluster/pod/admin/bayes-collect"
+	// PathAdminHealth queries a pod's local daemon /healthz endpoints.
+	PathAdminHealth = "/_internal/cluster/pod/admin/health"
+	// PathAdminMoveStage streams a mailbox tar.gz archive into a target staging directory.
+	PathAdminMoveStage = "/_internal/cluster/pod/admin/mailbox-move-stage"
+	// PathAdminMoveCommit verifies a staged mailbox and swaps it atomically into place.
+	PathAdminMoveCommit = "/_internal/cluster/pod/admin/mailbox-move-commit"
+	// PathAdminMoveAbort removes a temporary staging directory for an aborted move.
+	PathAdminMoveAbort = "/_internal/cluster/pod/admin/mailbox-move-abort"
 )
 
 // PathReq targets a filesystem directory under configured data roots.
@@ -399,4 +407,33 @@ type BayesCollectReq struct {
 type BayesCollectResp struct {
 	Model     *antispam.BayesModel `json:"model"`
 	Mailboxes int                  `json:"mailboxes"`
+}
+
+// HealthProbeItem carries one daemon /healthz result reported by a pod.
+type HealthProbeItem struct {
+	Name      string `json:"name"`
+	URL       string `json:"url"`
+	Status    string `json:"status"`
+	LatencyMS int64  `json:"latency_ms"`
+	Version   string `json:"version"`
+	Uptime    int64  `json:"uptime"`
+	Err       string `json:"err,omitempty"`
+}
+
+// HealthResp returns all local daemon health probes for one backend pod.
+type HealthResp struct {
+	NodeID  int               `json:"node_id"`
+	Results []HealthProbeItem `json:"results,omitempty"`
+}
+
+// MoveCommitReq finalizes or aborts a staged mailbox move on the target pod.
+type MoveCommitReq struct {
+	Maildir string `json:"maildir"`
+	Token   string `json:"token"`
+}
+
+// MoveCommitResp reports verified target store counts after swap.
+type MoveCommitResp struct {
+	Folders  int   `json:"folders"`
+	Messages int64 `json:"messages"`
 }

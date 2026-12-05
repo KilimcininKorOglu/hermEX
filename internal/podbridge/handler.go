@@ -1,6 +1,7 @@
 package podbridge
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -35,6 +36,9 @@ type DeviceStore interface {
 // FreeBusyFunc queries calendar availability blocks inside an open store.
 type FreeBusyFunc func(st *objectstore.Store, start, end time.Time, detailed bool) ([]FreeBusyEvent, error)
 
+// HealthProbeFunc probes all local daemons running on a pod.
+type HealthProbeFunc func(ctx context.Context) ([]HealthProbeItem, error)
+
 // ModerationDeliverFunc delivers an approved moderation payload locally.
 type ModerationDeliverFunc func(from, rcptAddr string, raw []byte) error
 
@@ -57,6 +61,7 @@ type HandlerConfig struct {
 	Devices           DeviceStore
 	FreeBusy          FreeBusyFunc
 	ModerationDeliver ModerationDeliverFunc
+	HealthProbe       HealthProbeFunc
 	ExtraRoots        []string
 	// SentCopyMaxBytes bounds base64 raw mail stored remotely via sentcopy.
 	SentCopyMaxBytes int64
@@ -103,6 +108,10 @@ func (h *Handler) buildMux() *http.ServeMux {
 	mux.HandleFunc(PathAdminOps, h.handleAdminOps)
 	mux.HandleFunc(PathAdminBackupStream, h.handleAdminBackupStream)
 	mux.HandleFunc(PathAdminBayesCollect, h.handleAdminBayesCollect)
+	mux.HandleFunc(PathAdminHealth, h.handleAdminHealth)
+	mux.HandleFunc(PathAdminMoveStage, h.handleAdminMoveStage)
+	mux.HandleFunc(PathAdminMoveCommit, h.handleAdminMoveCommit)
+	mux.HandleFunc(PathAdminMoveAbort, h.handleAdminMoveAbort)
 	return mux
 }
 

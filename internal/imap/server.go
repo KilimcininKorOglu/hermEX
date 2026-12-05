@@ -668,6 +668,13 @@ func (c *conn) finishAuth(tag, user, pass string) {
 		c.no(tag, "[AUTHORIZATIONFAILED] IMAP access is disabled for this account")
 		return
 	}
+	c.routeOrOpenMailbox(tag, user, path)
+}
+
+func (c *conn) routeOrOpenMailbox(tag, user, path string) {
+	if c.rejectIfMoving(tag, user) {
+		return
+	}
 	if proxied, err := c.maybeProxyIMAP(tag, user); proxied {
 		if err != nil {
 			c.event(logging.LevelWarn, "proxy.fail", logging.Fields{"error": err.Error()})

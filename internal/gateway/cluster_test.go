@@ -22,6 +22,11 @@ type fakeClusterStore struct {
 	servers []directory.Server
 	routes  map[string]int
 	domains map[string]int
+	locked  map[string]bool
+}
+
+func (f *fakeClusterStore) IsMailboxLocked(email string) (bool, error) {
+	return f.locked[strings.ToLower(strings.TrimSpace(email))], nil
 }
 
 func (f *fakeClusterStore) DomainHomeserver(domain string) (int, bool, error) {
@@ -372,4 +377,31 @@ func assertGatewayPostReply(t *testing.T, rawURL, body, want string) {
 	assertGatewayReply(t, http.MethodPost, rawURL, body, nil, func(req *http.Request) {
 		req.SetBasicAuth("alice@hermex.test", "pw")
 	}, want)
+}
+
+func TestGatewayRejectsLockedMailboxWith503(t *testing.T) {
+	podSecret := []byte("gw-lock-secret")
+	webSecret := []byte("gw-lock-web-secret")
+	store := &fakeClusterStore{
+		routes: map[string]int{"alice@hermex.test": 0},
+		locked: map[string]bool{"alice@hermex.test": true},
+	}
+	pod0 := startGatewayPod(t, 0, false, podSecret, webSecret, store, "pod0")
+	ck := mintTestWebmailCookie(t, webSecret, "alice@hermex.test", time.Now().Add(time.Hour))
+	req, err := http.NewRequest(http.MethodGet, pod0.URL+"/api/v1/messages", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(ck)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeBody(t, resp)
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503", resp.StatusCode)
+	}
+	if resp.Header.Get("Retry-After") == "" {
+		t.Fatal("missing Retry-After header on locked mailbox 503 response")
+	}
 }

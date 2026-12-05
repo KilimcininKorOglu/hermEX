@@ -40,8 +40,20 @@ type Manager struct {
 	wakeCh     chan struct{}
 	nodeID     int
 	nodeScoped bool
+	podMove    PodMoveDeps
 	mu         sync.Mutex
 	active     map[int64]context.CancelFunc
+}
+
+// SetPodMoveDeps installs bridge and directory lock dependencies for pod_move jobs.
+func (m *Manager) SetPodMoveDeps(bridge PodMoveBridge, moveStore PodMoveStore) {
+	m.mu.Lock()
+	m.podMove = PodMoveDeps{
+		Users:     m.store,
+		MoveStore: moveStore,
+		Bridge:    bridge,
+	}
+	m.mu.Unlock()
 }
 
 // SetNodeID restricts job claiming and startup stale recovery to the given backend pod ID.
@@ -179,7 +191,20 @@ type jobOptsPayload struct {
 }
 
 func (m *Manager) executeJob(ctx context.Context, job directory.MigrationJob, batchSize int) {
-	prog, err := m.runIMAPJob(ctx, job, batchSize)
+	var prog directory.MigrationProgress
+	var err error
+	if job.Kind == directory.MigrationKindPodMove {
+		m.mu.Lock()
+		deps := m.podMove
+		m.mu.Unlock()
+		prog, err = RunPodMove(ctx, deps, job, func(p directory.MigrationProgress) {
+			if uErr := m.store.UpdateMigrationProgress(job.ID, p); uErr != nil {
+				return
+			}
+		})
+	} else {
+		prog, err = m.runIMAPJob(ctx, job, batchSize)
+	}
 	status := directory.MigrationStatusDone
 	errMsg := ""
 	if ctx.Err() != nil {

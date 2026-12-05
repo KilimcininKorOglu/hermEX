@@ -25,6 +25,11 @@ type pop3ClusterStore struct {
 		dir string
 		hs  int
 	}
+	locked map[string]bool
+}
+
+func (s *pop3ClusterStore) IsMailboxLocked(addr string) (bool, error) {
+	return s.locked[strings.ToLower(strings.TrimSpace(addr))], nil
 }
 
 func (s *pop3ClusterStore) ListServers() ([]directory.Server, error) {
@@ -186,4 +191,31 @@ func sendPOP3(t *testing.T, conn net.Conn, line string) {
 	if _, err := fmt.Fprintf(conn, "%s\r\n", line); err != nil {
 		t.Fatalf("send %q: %v", line, err)
 	}
+}
+
+func TestPOP3RejectsLockedMailboxMove(t *testing.T) {
+	bobPath := filepath.Join(t.TempDir(), "bob")
+	seedPOP3Mailbox(t, bobPath)
+	store := &pop3ClusterStore{
+		routes: map[string]struct {
+			dir string
+			hs  int
+		}{"bob@hermex.test": {dir: bobPath, hs: 0}},
+		locked: map[string]bool{"bob@hermex.test": true},
+	}
+	auth := directory.StaticAccounts{"bob@hermex.test": {Password: "secret", MailboxPath: bobPath}}
+	pod0 := &Server{
+		Auth:     auth,
+		Cluster:  cluster.NewRouter(0, false, store, store, nil),
+		Hostname: "mail.test",
+	}
+	ln := serveOn(t, pod0)
+	conn, tp := dialTestPOP3(t, ln.Addr().String())
+	defer mustClose(t, conn)
+	sendPOP3(t, conn, "USER bob@hermex.test")
+	wantReply(t, tp, "+OK")
+	sendPOP3(t, conn, "PASS secret")
+	reply := wantReply(t, tp, "-ERR")
+	wantContains(t, reply, "[SYS/TEMP]", "locked mailbox code")
+	wantContains(t, reply, "move in progress", "locked mailbox detail")
 }

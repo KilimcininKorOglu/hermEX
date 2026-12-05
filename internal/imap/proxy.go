@@ -31,6 +31,9 @@ func (c *conn) authProxy(tag string, args []token) {
 		c.no(tag, "[AUTHENTICATIONFAILED] invalid proxy credential")
 		return
 	}
+	if c.rejectIfMoving(tag, claims.User) {
+		return
+	}
 	path, isLocal := c.resolveProxyTargetMailbox(claims.User)
 	if !isLocal {
 		c.no(tag, "[UNAVAILABLE] mailbox not local to this node")
@@ -57,6 +60,14 @@ func (c *conn) resolveProxyTargetMailbox(user string) (string, bool) {
 		return acc.Resolve(user)
 	}
 	return "", false
+}
+
+func (c *conn) rejectIfMoving(tag, user string) bool {
+	if c.srv.Cluster != nil && c.srv.Cluster.IsMailboxLocked(user) {
+		c.no(tag, "[UNAVAILABLE] mailbox move in progress, please retry later")
+		return true
+	}
+	return false
 }
 
 func (c *conn) maybeProxyIMAP(tag, user string) (bool, error) {

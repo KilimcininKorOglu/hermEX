@@ -107,6 +107,11 @@ func WithClusterProxy(cfg ClusterProxyConfig, next http.Handler) http.Handler {
 			r.Header.Del(cluster.HeaderInternalAuth)
 		}
 		clientAddr := resolveOriginAddr(r, trustedAddr)
+		if user := extractRequestUser(r, lowerPath, cfg.WebmailSecret); user != "" && cfg.Router.IsMailboxLocked(user) {
+			w.Header().Set("Retry-After", "5")
+			writeGatewayError(w, r, http.StatusServiceUnavailable, http.StatusText(http.StatusServiceUnavailable), "Mailbox move in progress. Please retry shortly.")
+			return
+		}
 		targetURL, directLocal, failStatus := decideClusterTarget(r, lowerPath, cfg)
 		if failStatus != 0 {
 			writeGatewayError(w, r, failStatus, http.StatusText(failStatus), "Mailbox backend node unavailable.")

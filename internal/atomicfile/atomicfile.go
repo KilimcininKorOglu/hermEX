@@ -91,6 +91,11 @@ func SyncRename(src, path string) error {
 	return commit(src, path)
 }
 
+// SyncRenameDir durably moves directory src onto path and syncs the parent directory.
+func SyncRenameDir(src, path string) error {
+	return commit(src, path)
+}
+
 // IsTemp reports whether a file name is one of this package's temporary files.
 func IsTemp(name string) bool {
 	return strings.HasPrefix(name, ".") && strings.Contains(name, TempMarker)

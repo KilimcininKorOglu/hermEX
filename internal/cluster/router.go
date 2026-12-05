@@ -38,6 +38,10 @@ type DomainHomeserverLookup interface {
 	DomainHomeserver(domain string) (nodeID int, found bool, err error)
 }
 
+type mailboxLockChecker interface {
+	IsMailboxLocked(email string) (bool, error)
+}
+
 // Router caches cluster servers from MariaDB and resolves user routing targets.
 type Router struct {
 	localNodeID int
@@ -45,6 +49,7 @@ type Router struct {
 	lister      ServerLister
 	resolver    RouteResolver
 	domains     DomainHomeserverLookup
+	locks       mailboxLockChecker
 	logger      *logging.Logger
 
 	mu          sync.RWMutex
@@ -68,6 +73,11 @@ func NewRouter(localNodeID int, edgeOnly bool, lister ServerLister, resolver Rou
 	} else if dl, ok := resolver.(DomainHomeserverLookup); ok {
 		r.domains = dl
 	}
+	if lc, ok := resolver.(mailboxLockChecker); ok {
+		r.locks = lc
+	} else if lc, ok := lister.(mailboxLockChecker); ok {
+		r.locks = lc
+	}
 	if err := r.Refresh(); err != nil && logger != nil {
 		logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.System, Name: "cluster.servers.refresh_fail", Err: err.Error()})
 	}
@@ -86,6 +96,15 @@ func (r *Router) LocalNodeID() int { return r.localNodeID }
 
 // EdgeOnly reports whether this node runs in diskless front-door proxy mode.
 func (r *Router) EdgeOnly() bool { return r.edgeOnly }
+
+// IsMailboxLocked reports whether email currently holds an active cutover write lock.
+func (r *Router) IsMailboxLocked(email string) bool {
+	if r == nil || r.locks == nil {
+		return false
+	}
+	locked, err := r.locks.IsMailboxLocked(email)
+	return err == nil && locked
+}
 
 // IsLocal reports whether nodeID should be served locally by this pod.
 func (r *Router) IsLocal(nodeID int) bool {

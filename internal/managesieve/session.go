@@ -271,6 +271,9 @@ func (c *conn) finishLogin(user, pass string) {
 		c.fail("", "Sieve service disabled for user")
 		return
 	}
+	if c.rejectIfMoving(user) {
+		return
+	}
 	if proxied := c.maybeProxySieve(user); proxied {
 		return
 	}

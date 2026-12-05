@@ -340,7 +340,23 @@ func (h *clusterHandler) handleDeliver(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+type lockChecker interface {
+	IsMailboxLocked(email string) (bool, error)
+}
+
+func isMailboxMoveLocked(accounts directory.Accounts, addr string) bool {
+	lc, ok := accounts.(lockChecker)
+	if !ok {
+		return false
+	}
+	locked, err := lc.IsMailboxLocked(addr)
+	return err == nil && locked
+}
+
 func (h *clusterHandler) deliverOne(from string, received time.Time, item DeliverItem) (int, error) {
+	if isMailboxMoveLocked(h.accounts, item.Address) {
+		return http.StatusServiceUnavailable, errors.New("mailbox move in progress")
+	}
 	path, status, err := h.resolveLocalPath(item.Address, item.CatchAll, item.TargetNode)
 	if err != nil {
 		return status, err

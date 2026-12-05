@@ -31,6 +31,7 @@ import (
 	"hermex/internal/ext"
 	"hermex/internal/gateway"
 	"hermex/internal/mapi"
+	"hermex/internal/migrateops"
 	"hermex/internal/nspi"
 	"hermex/internal/objectstore"
 	"hermex/internal/podbridge"
@@ -79,6 +80,7 @@ func TestTwoPodCrossNodeBridgeAndFederation(t *testing.T) {
 	assertCrossPodPIMAndNSPI(t, env)
 	assertPublicFoldersAndWrongServer(t, env)
 	assertAdminStoreBayesAndBackup(t, env)
+	assertLivePodMoveAndRemoteHealth(t, env)
 }
 
 func openTwoPodDB(t *testing.T, dsn string) *sql.DB {
@@ -262,9 +264,13 @@ func startTwoPodHTTPServers(t *testing.T, env *twoPodEnv) {
 	pod1Mux := http.NewServeMux()
 	h1 := podbridge.NewHandler(podbridge.HandlerConfig{
 		Accounts: env.dir, Dir: env.dir, Paths: twoPodPaths{root: env.pod1Root},
-		Pub: publicfolder.New(twoPodPaths{root: env.pod1Root}), Secret: env.secret, NodeID: 1,
+		ExtraRoots: []string{env.pod0Root},
+		Pub:        publicfolder.New(twoPodPaths{root: env.pod1Root}), Secret: env.secret, NodeID: 1,
 		FreeBusy: func(_ *objectstore.Store, s, e time.Time, _ bool) ([]podbridge.FreeBusyEvent, error) {
 			return []podbridge.FreeBusyEvent{{StartTime: s.UTC().Format(time.RFC3339), EndTime: e.UTC().Format(time.RFC3339), BusyType: "Busy", Status: 2}}, nil
+		},
+		HealthProbe: func(context.Context) ([]podbridge.HealthProbeItem, error) {
+			return []podbridge.HealthProbeItem{{Name: "imap", Status: "Up", Version: "test-v1", URL: "http://127.0.0.1:8702/healthz"}}, nil
 		},
 	})
 	pod1Mux.Handle(podbridge.Prefix, h1)
@@ -532,4 +538,75 @@ func mustNoErr(t *testing.T, label string, err error) {
 	if err != nil {
 		t.Fatalf("%s: %v", label, err)
 	}
+}
+
+func assertRemoteHealthProbe(t *testing.T, env *twoPodEnv) {
+	t.Helper()
+	hr, hErr := env.bridge0.AdminHealth(context.Background(), 1)
+	if hErr != nil || hr.NodeID != 1 || len(hr.Results) != 1 || hr.Results[0].Name != "imap" {
+		t.Fatalf("AdminHealth(1) = (%+v, %v)", hr, hErr)
+	}
+}
+
+func seedMoverSourceStore(t *testing.T, env *twoPodEnv) string {
+	t.Helper()
+	moverMaildir := filepath.Join(env.pod0Root, "users", "fed.test", "mover")
+	if _, err := env.dir.CreateUser("mover@fed.test", "StrongTwoPod123!", moverMaildir); err != nil {
+		t.Fatalf("CreateUser mover: %v", err)
+	}
+	st, err := objectstore.Open(moverMaildir)
+	mustNoErr(t, "open mover src", err)
+	if _, aErr := st.AppendMessage(int64(mapi.PrivateFIDInbox), []byte("From: ext@example.net\r\nSubject: LiveMovedMail\r\n\r\npayload\r\n"), time.Now(), 0); aErr != nil {
+		t.Fatalf("append mover msg: %v", aErr)
+	}
+	mustNoErr(t, "close mover src", st.Close())
+	return moverMaildir
+}
+
+func assertMovedStoreOnTarget(t *testing.T, env *twoPodEnv, moverMaildir string) {
+	t.Helper()
+	dstSt, oErr := objectstore.OpenExisting(moverMaildir)
+	mustNoErr(t, "open dst moved store", oErr)
+	defer func() { mustNoErr(t, "close dst store", dstSt.Close()) }()
+	msgs, lErr := dstSt.ListMessages(int64(mapi.PrivateFIDInbox))
+	mustNoErr(t, "list moved inbox", lErr)
+	if len(msgs) != 1 || msgs[0].Subject != "LiveMovedMail" {
+		t.Fatalf("moved inbox msgs = %+v", msgs)
+	}
+	uAfter, uOK, uErr := env.dir.GetUser("mover@fed.test")
+	if uErr != nil || !uOK || uAfter.Homeserver != 1 {
+		t.Fatalf("user homeserver after move = (%+v, ok=%t, err=%v)", uAfter, uOK, uErr)
+	}
+}
+
+func assertLivePodMoveAndRemoteHealth(t *testing.T, env *twoPodEnv) {
+	t.Helper()
+	assertRemoteHealthProbe(t, env)
+	moverMaildir := seedMoverSourceStore(t, env)
+
+	// Shared single-host filesystem test uses keep_source=true (same physical temp path);
+	// cleanup removal on separate pods is covered in migrateops/worker_test.go.
+	optsRaw := `{"source_node":0,"target_node":1,"keep_source":true}`
+	jobID, err := env.dir.CreateMigrationJob(directory.MigrationJob{
+		Kind: directory.MigrationKindPodMove, DomainID: 1, TargetEmail: "mover@fed.test",
+		SourceHost: "pod-0 -> pod-1", OptionsJSON: optsRaw, CreatedBy: "test",
+	})
+	mustNoErr(t, "create move job", err)
+
+	job, ok, gErr := env.dir.GetMigrationJob(jobID)
+	if gErr != nil || !ok {
+		t.Fatalf("GetMigrationJob = (%v, %v)", ok, gErr)
+	}
+	prog, mErr := migrateops.RunPodMove(context.Background(), migrateops.PodMoveDeps{
+		Users: env.dir, MoveStore: env.dir, Bridge: env.bridge0, SkipDrain: true,
+	}, job, func(p directory.MigrationProgress) {
+		if uErr := env.dir.UpdateMigrationProgress(jobID, p); uErr != nil {
+			t.Errorf("UpdateMigrationProgress: %v", uErr)
+		}
+	})
+	mustNoErr(t, "RunPodMove", mErr)
+	if prog.CopiedItems == 0 {
+		t.Fatalf("expected moved message count > 0, got %+v", prog)
+	}
+	assertMovedStoreOnTarget(t, env, moverMaildir)
 }

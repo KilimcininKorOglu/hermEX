@@ -93,6 +93,10 @@ func (c *pop3Session) authenticateOrProxy(user, pass string) (m *mailbox, proxie
 		return nil, false, false
 	}
 	if c.s.Cluster != nil {
+		if c.s.Cluster.IsMailboxLocked(user) {
+			errLine(c.w, "[SYS/TEMP] mailbox move in progress, please retry later")
+			return nil, true, false
+		}
 		if mProxy, proxied, done, handled := c.tryClusterLogin(user); handled {
 			return mProxy, proxied, done
 		}
@@ -133,6 +137,10 @@ func (c *pop3Session) finishProxySASL(initial string) {
 	claims, err := cluster.VerifyProxySASL(c.s.InternalSecret, resp, time.Now())
 	if err != nil {
 		errLine(c.w, "[AUTH] invalid proxy credential")
+		return
+	}
+	if c.s.Cluster != nil && c.s.Cluster.IsMailboxLocked(claims.User) {
+		errLine(c.w, "[SYS/TEMP] mailbox move in progress, please retry later")
 		return
 	}
 	path, isLocal := c.s.resolveProxyMailbox(claims.User)

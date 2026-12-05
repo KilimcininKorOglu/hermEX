@@ -21,6 +21,7 @@ type fakeServerStore struct {
 		dir string
 		hs  int
 	}
+	locked map[string]bool
 }
 
 func (f *fakeServerStore) ListServers() ([]directory.Server, error) {
@@ -241,5 +242,22 @@ func assertDomainRoute(t *testing.T, r *Router, domain string, wantNode int, wan
 	dec, ok := r.ResolveDomain(domain)
 	if !ok || dec.Local != wantLocal || dec.NodeID != wantNode || dec.HasServer != wantHasSrv {
 		t.Fatalf("ResolveDomain(%s) = (%+v, %v), want node=%d local=%v hasSrv=%v", domain, dec, ok, wantNode, wantLocal, wantHasSrv)
+	}
+}
+
+func (f *fakeServerStore) IsMailboxLocked(email string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.locked[strings.ToLower(strings.TrimSpace(email))], nil
+}
+
+func TestRouterIsMailboxLocked(t *testing.T) {
+	src := &fakeServerStore{locked: map[string]bool{"moving@cluster.test": true}}
+	r := NewRouter(0, false, src, src, nil)
+	if !r.IsMailboxLocked("Moving@cluster.test") {
+		t.Fatal("IsMailboxLocked = false, want true")
+	}
+	if r.IsMailboxLocked("free@cluster.test") {
+		t.Fatal("IsMailboxLocked(free) = true, want false")
 	}
 }

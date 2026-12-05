@@ -25,6 +25,11 @@ type imapClusterStore struct {
 		dir string
 		hs  int
 	}
+	locked map[string]bool
+}
+
+func (s *imapClusterStore) IsMailboxLocked(addr string) (bool, error) {
+	return s.locked[strings.ToLower(strings.TrimSpace(addr))], nil
 }
 
 func (s *imapClusterStore) ListServers() ([]directory.Server, error) {
@@ -203,5 +208,34 @@ func TestIMAPProxyUnavailableWhenTargetDown(t *testing.T) {
 	resp := c.do("a1", "LOGIN bob@hermex.test secret")
 	if resp.status != "NO" || !strings.Contains(resp.tagged, "UNAVAILABLE") {
 		t.Fatalf("unreachable target = %+v, want NO [UNAVAILABLE]", resp)
+	}
+}
+
+func TestIMAPRejectsLockedMailboxMove(t *testing.T) {
+	bobPath := filepath.Join(t.TempDir(), "bob")
+	seedOneMessage(t, bobPath)
+	store := &imapClusterStore{
+		routes: map[string]struct {
+			dir string
+			hs  int
+		}{"bob@hermex.test": {dir: bobPath, hs: 0}},
+		locked: map[string]bool{"bob@hermex.test": true},
+	}
+	auth := directory.StaticAccounts{"bob@hermex.test": {Password: "secret", MailboxPath: bobPath}}
+	pod0 := &Server{
+		Auth:     auth,
+		Accounts: auth,
+		Cluster:  cluster.NewRouter(0, false, store, store, nil),
+		Hostname: "mail.test",
+	}
+	ln := serveOn(t, pod0)
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	mustNoErr(t, "dial", err)
+	defer mustClose(t, conn)
+	c := &testClient{t: t, conn: conn, br: bufio.NewReader(conn)}
+	c.expectUntagged("OK", "greeting")
+	resp := c.do("a1", "LOGIN bob@hermex.test secret")
+	if resp.status != "NO" || !strings.Contains(resp.tagged, "UNAVAILABLE") || !strings.Contains(resp.tagged, "move in progress") {
+		t.Fatalf("locked mailbox = %+v, want NO [UNAVAILABLE] move in progress", resp)
 	}
 }

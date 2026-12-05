@@ -22,6 +22,11 @@ type sieveClusterStore struct {
 		dir string
 		hs  int
 	}
+	locked map[string]bool
+}
+
+func (s *sieveClusterStore) IsMailboxLocked(addr string) (bool, error) {
+	return s.locked[strings.ToLower(strings.TrimSpace(addr))], nil
 }
 
 func (s *sieveClusterStore) ListServers() ([]directory.Server, error) {
@@ -198,5 +203,37 @@ func TestManageSieveProxyFailsClosedWhenTargetDown(t *testing.T) {
 	resp := c.readUntilResponse()
 	if !strings.HasPrefix(resp, "NO") {
 		t.Fatalf("target down AUTHENTICATE = %q, want NO", resp)
+	}
+}
+
+func TestManageSieveRejectsLockedMailboxMove(t *testing.T) {
+	bobPath := filepath.Join(t.TempDir(), "bob")
+	st, err := objectstore.Open(bobPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store := &sieveClusterStore{
+		routes: map[string]struct {
+			dir string
+			hs  int
+		}{"bob@hermex.test": {dir: bobPath, hs: 0}},
+		locked: map[string]bool{"bob@hermex.test": true},
+	}
+	pod0Auth := directory.StaticAccounts{"bob@hermex.test": {Password: "secret", MailboxPath: bobPath}}
+	pod0 := &Server{
+		Auth:              pod0Auth,
+		Cluster:           cluster.NewRouter(0, false, store, store, nil),
+		Hostname:          "mail.test",
+		AllowInsecureAuth: true,
+	}
+	c, _ := dialManageSieve(t, pod0)
+	b64 := base64.StdEncoding.EncodeToString([]byte("\x00bob@hermex.test\x00secret"))
+	c.send(`AUTHENTICATE "PLAIN" "` + b64 + `"`)
+	resp := c.readUntilResponse()
+	if !strings.HasPrefix(resp, "NO") || !strings.Contains(resp, "move in progress") {
+		t.Fatalf("locked AUTHENTICATE = %q, want NO move in progress", resp)
 	}
 }

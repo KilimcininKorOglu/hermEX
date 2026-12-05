@@ -24,6 +24,7 @@ const (
 	MigrationKindPSTImport  = "pst_import"
 	MigrationKindCSVUsers   = "csv_users"
 	MigrationKindCSVAliases = "csv_aliases"
+	MigrationKindPodMove    = "pod_move"
 
 	MigrationStatusPending   = "pending"
 	MigrationStatusRunning   = "running"
@@ -80,7 +81,7 @@ type MigrationJob struct {
 // ValidMigrationKind reports whether kind is a supported migration job kind.
 func ValidMigrationKind(kind string) bool {
 	switch kind {
-	case MigrationKindIMAPSync, MigrationKindMBOXImport, MigrationKindPSTImport, MigrationKindCSVUsers, MigrationKindCSVAliases:
+	case MigrationKindIMAPSync, MigrationKindMBOXImport, MigrationKindPSTImport, MigrationKindCSVUsers, MigrationKindCSVAliases, MigrationKindPodMove:
 		return true
 	default:
 		return false
