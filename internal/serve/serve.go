@@ -39,7 +39,10 @@ type Server struct {
 // Option adjusts a Server at construction.
 type Option func(*options)
 
-type options struct{ frontDoor bool }
+type options struct {
+	frontDoor      bool
+	trustForwarded func(*http.Request) bool
+}
 
 // FrontDoor marks this server as the outermost hop, the one clients connect to
 // directly. It drops any X-Forwarded-For the client supplied, so the header the
@@ -47,6 +50,12 @@ type options struct{ frontDoor bool }
 // the front door alone. Without it a client could name any address it liked and so
 // both escape its own rate-limit budget and poison another client's.
 func FrontDoor() Option { return func(o *options) { o.frontDoor = true } }
+
+// TrustForwardedIf preserves X-Forwarded-For when fn reports true for the request
+// (for example, when an authenticated peer pod signed the hop).
+func TrustForwardedIf(fn func(*http.Request) bool) Option {
+	return func(o *options) { o.trustForwarded = fn }
+}
 
 // New binds addr and returns a Server ready to Start, terminating TLS when tls
 // supplies a certificate and serving plaintext otherwise. Binding eagerly here
@@ -104,7 +113,7 @@ func New(addr string, h http.Handler, tlsSrc TLSSource, logger *logging.Logger, 
 	handler := securityHeadersMiddleware(logMiddleware(compressMiddleware(
 		rateLimitMiddleware(recoverMiddleware(h, logger, subsystem), limiter), logger, subsystem), logger, subsystem))
 	if o.frontDoor {
-		handler = stripForwardedFor(handler)
+		handler = stripForwardedFor(handler, o.trustForwarded)
 	}
 	return &Server{httpSrv: &http.Server{
 		Handler:           handler,

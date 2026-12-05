@@ -178,3 +178,36 @@ func TestFrontDoorStripsForgedForwardedFor(t *testing.T) {
 		}
 	}
 }
+
+func TestFrontDoorTrustsSignedForwardedForPeer(t *testing.T) {
+	limiter := httplimit.NewLimiter()
+	limiter.SetLimits(1, time.Minute)
+	limiter.SetEnabled(true)
+	var seen []string
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Header.Get("X-Forwarded-For"))
+		w.WriteHeader(http.StatusOK)
+	})
+	url := startLimited(t, h, limiter, FrontDoor(), TrustForwardedIf(func(r *http.Request) bool {
+		return r.Header.Get("X-Hermex-Internal-Auth") == "valid-hop"
+	}))
+
+	req1 := mustGet(t, url)
+	req1.Header.Set("X-Forwarded-For", "198.51.100.10")
+	req1.Header.Set("X-Hermex-Internal-Auth", "valid-hop")
+	wantEq(t, statusOf(t, req1), http.StatusOK, "trusted peer 1")
+
+	req2 := mustGet(t, url)
+	req2.Header.Set("X-Forwarded-For", "198.51.100.11")
+	req2.Header.Set("X-Hermex-Internal-Auth", "valid-hop")
+	wantEq(t, statusOf(t, req2), http.StatusOK, "trusted peer 2 keeps distinct client IP")
+
+	req3 := mustGet(t, url)
+	req3.Header.Set("X-Forwarded-For", "198.51.100.12")
+	req3.Header.Set("X-Hermex-Internal-Auth", "forged")
+	wantEq(t, statusOf(t, req3), http.StatusOK, "untrusted request uses real peer IP and strips forged XFF")
+
+	if len(seen) != 3 || seen[0] != "198.51.100.10" || seen[1] != "198.51.100.11" || seen[2] != "" {
+		t.Fatalf("seen X-Forwarded-For = %v, want [198.51.100.10 198.51.100.11 '']", seen)
+	}
+}

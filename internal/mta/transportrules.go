@@ -318,15 +318,24 @@ func (s *session) deliverSessionRuleItems(sc scoring, meta map[string]sessionRcp
 
 func (s *session) deliverOneSessionRuleItem(sc scoring, meta map[string]sessionRcptMeta, item transportrule.DeliveryItem, baseRendered []byte, profile map[string]string, received time.Time) error {
 	m := meta[strings.ToLower(item.OrigRecipient)]
-	if path, isLocal := s.accounts.Resolve(item.Target); isLocal {
-		base, folder := s.sessionLocalCopy(item, m, path, sc)
+	if t, isLocal := resolveDeliveryTarget(s.accounts, item.Target); isLocal {
+		base, folder := s.sessionLocalCopy(item, m, t.path, sc)
 		localDiscBase := baseRendered
 		if !bytes.Equal(base, sc.original) && len(item.Disclaimers) > 0 {
 			localDiscBase = transportrule.ApplyDisclaimers(base, s.from, profile, item.Disclaimers).Raw
 		}
 		itemRaw := markDeliveryHeaders(target{addr: item.Target, catchAll: m.catchAll && !item.IsRedirect && !item.IsBCC}, prepareDeliveryRaw(localDiscBase, item))
-		if err := deliver(s.accounts, s.from, item.Target, path, itemRaw, received, folder); err != nil {
-			s.logDeliveryFailure(target{addr: item.Target, path: path}, err)
+		if t.remote {
+			batches := map[int][]DeliverItem{}
+			appendRemoteBatch(batches, t, itemRaw, nil, folder)
+			if err := flushRemoteBatches(batches, s.from, received); err != nil {
+				s.logDeliveryFailure(t, err)
+				return &smtp.TempError{Message: "4.3.0 could not deliver the message, please retry later"}
+			}
+			return nil
+		}
+		if err := deliver(s.accounts, s.from, item.Target, t.path, itemRaw, received, folder); err != nil {
+			s.logDeliveryFailure(t, err)
 			return &smtp.TempError{Message: "4.3.0 could not deliver the message, please retry later"}
 		}
 		return nil

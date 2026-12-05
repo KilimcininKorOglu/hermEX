@@ -10,7 +10,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
@@ -20,6 +19,7 @@ import (
 	"sync/atomic"
 
 	"hermex/internal/authlimit"
+	"hermex/internal/cluster"
 	"hermex/internal/connlimit"
 	"hermex/internal/directory"
 	"hermex/internal/lifecycle"
@@ -27,16 +27,17 @@ import (
 	"hermex/internal/mapi"
 	"hermex/internal/netline"
 	"hermex/internal/objectstore"
-	"hermex/internal/sasl"
 )
 
 // Server accepts POP3 connections and serves mailboxes resolved via Auth.
 type Server struct {
-	Auth      directory.Authenticator
-	Hostname  string
-	TLSConfig *tls.Config        // when non-nil, advertise (CAPA) and accept STLS
-	Logger    *logging.Logger    // central activity log; nil disables logging
-	Limiter   *authlimit.Limiter // failed-login throttle keyed by client IP; nil disables it
+	Auth           directory.Authenticator
+	Hostname       string
+	TLSConfig      *tls.Config        // when non-nil, advertise (CAPA) and accept STLS
+	Logger         *logging.Logger    // central activity log; nil disables logging
+	Limiter        *authlimit.Limiter // failed-login throttle keyed by client IP; nil disables it
+	Cluster        *cluster.Router    // optional cluster router for transparent inter-pod TCP proxying
+	InternalSecret []byte             // HMAC secret authenticating X-HERMEX-PROXY upstream handshakes
 
 	// maxCommandLine is the cap on ONE line read from the client in bytes (0 = the
 	// built-in DefaultMaxCommandLine), held atomically so the daemon's poll can
@@ -204,6 +205,7 @@ type pop3Session struct {
 	w     *ew
 	tp    *textproto.Reader
 	isTLS bool
+	utf8  bool
 	user  string
 	mb    *mailbox // nil until authenticated: the AUTHORIZATION/TRANSACTION split
 }
@@ -294,13 +296,14 @@ func (c *pop3Session) authCommand(cmd, arg string) (done bool) {
 		c.user = arg
 		ok(c.w, "")
 	case "PASS":
-		c.finishPass(arg)
+		return c.finishPass(arg)
 	case "AUTH":
-		c.finishSASL(arg)
+		return c.finishSASL(arg)
 	case "UTF8":
 		// RFC 6856: enter UTF-8 mode (valid only in AUTHORIZATION). hermEX
 		// serves the stored message bytes verbatim and never downgrades, so
 		// this is an acknowledgment with no behavior change.
+		c.utf8 = true
 		ok(c.w, "UTF-8 mode enabled")
 		c.event(logging.LevelInfo, "utf8", nil)
 	case "STLS":
@@ -324,26 +327,47 @@ func (c *pop3Session) loginNeedsTLS(cmd string) bool {
 	return false
 }
 
-// finishPass completes a USER/PASS login. A refusal discards the claimed user, so
-// the next attempt starts clean.
-func (c *pop3Session) finishPass(pass string) {
-	m, okAuth := c.s.finishAuth(c.w, c.conn, c.user, pass)
-	if !okAuth {
+// finishPass completes a USER/PASS login, returning true when proxied session ended.
+func (c *pop3Session) finishPass(pass string) bool {
+	m, proxied, done := c.authenticateOrProxy(c.user, pass)
+	if proxied {
 		c.user = ""
-		return
+		return done
+	}
+	if m == nil {
+		c.user = ""
+		return false
 	}
 	c.mb = m
+	return false
 }
 
-// finishSASL completes an AUTH login (RFC 5034): PLAIN and LOGIN, both password
-// mechanisms that reuse the same Authenticate + privilege gate as USER/PASS.
-func (c *pop3Session) finishSASL(arg string) {
-	authUser, m, okAuth := c.s.authSASL(c.w, c.tp, c.conn, arg)
-	if !okAuth {
-		return
+func splitSASLArg(arg string) (string, string) {
+	mech, initial, found := strings.Cut(strings.TrimSpace(arg), " ")
+	if !found {
+		return mech, ""
 	}
-	c.user = authUser
-	c.mb = m
+	return mech, initial
+}
+
+// finishSASL completes an AUTH login (RFC 5034).
+func (c *pop3Session) finishSASL(arg string) bool {
+	mech, initial := splitSASLArg(arg)
+	switch strings.ToUpper(mech) {
+	case "":
+		c.writeSASLList()
+		return false
+	case "PLAIN":
+		return c.authSessionPlain(initial)
+	case "LOGIN":
+		return c.authSessionLogin(initial)
+	case cluster.ProxySASLMech:
+		c.finishProxySASL(initial)
+		return false
+	default:
+		errLine(c.w, "[AUTH] unsupported authentication mechanism")
+		return false
+	}
 }
 
 // startTLS upgrades the connection in place (RFC 2595), reporting whether the
@@ -623,24 +647,15 @@ func writeDotStuffed(w *ew, data []byte) {
 	w.str(".\r\n")
 }
 
-// finishAuth validates credentials, enforces the POP3/IMAP privilege gate, and on
-// success opens the maildrop. It writes the POP3 reply (+OK on success, -ERR with
-// the right RFC 3206 response code on failure) and returns the opened mailbox for
-// the caller to install. It is the single chokepoint for USER/PASS and every SASL
-// mechanism, so the privilege gate can never be bypassed.
-func (s *Server) finishAuth(w *ew, conn net.Conn, user, pass string) (*mailbox, bool) {
+func (s *Server) verifyCredentials(w *ew, conn net.Conn, user, pass string) (string, bool) {
 	emit := func(level logging.Level, name string, f logging.Fields) {
 		s.Logger.Emit(logging.Event{Level: level, Subsystem: logging.POP3, Name: name, User: user, RemoteAddr: conn.RemoteAddr().String(), Fields: f})
 	}
-	// Throttle online guessing: a client that has piled up failed logins, or an
-	// account that has, is refused before the password is checked, until the
-	// lockout elapses. Both axes count, so neither one host guessing at many
-	// accounts nor many hosts guessing at one account slips through.
 	addr := conn.RemoteAddr().String()
 	if s.Limiter != nil && !s.Limiter.Allowed(addr, user) {
 		emit(logging.LevelWarn, "auth.throttled", nil)
 		errLine(w, "[AUTH] too many failed attempts, try again later")
-		return nil, false
+		return "", false
 	}
 	path, authed := directory.AuthenticateClient(s.Auth, user, pass)
 	if user == "" || !authed {
@@ -649,100 +664,29 @@ func (s *Server) finishAuth(w *ew, conn net.Conn, user, pass string) (*mailbox, 
 		}
 		emit(logging.LevelWarn, "auth.fail", nil)
 		errLine(w, "[AUTH] authentication failed")
-		return nil, false
+		return "", false
 	}
 	if s.Limiter != nil {
 		s.Limiter.Succeed(addr, user)
 	}
-	// A directory that cannot name the account's privileges grants none.
 	if privs, known := s.Auth.Privileges(user); !known || !privs.POP3IMAP {
 		emit(logging.LevelWarn, "auth.denied", logging.Fields{"service": "pop3imap"})
 		errLine(w, "[AUTH] POP3/IMAP access is disabled for this account")
-		return nil, false
+		return "", false
 	}
+	return path, true
+}
+
+func (s *Server) openLocalMaildrop(w *ew, conn net.Conn, user, path, eventName string, fields logging.Fields) (*mailbox, bool) {
 	m, err := openMailbox(path)
 	if err != nil {
 		s.Logger.Emit(logging.Event{Level: logging.LevelError, Subsystem: logging.POP3, Name: "auth.fail", User: user, RemoteAddr: conn.RemoteAddr().String(), Err: err.Error()})
 		errLine(w, "[SYS/TEMP] mailbox unavailable")
 		return nil, false
 	}
-	emit(logging.LevelInfo, "auth.ok", nil)
+	s.Logger.Emit(logging.Event{Level: logging.LevelInfo, Subsystem: logging.POP3, Name: eventName, User: user, RemoteAddr: conn.RemoteAddr().String(), Fields: fields})
 	ok(w, fmt.Sprintf("%d messages", m.count()))
 	return m, true
-}
-
-// authSASL runs the RFC 5034 AUTH exchange. With no mechanism it lists the
-// supported ones; PLAIN and LOGIN are password mechanisms funnelled through
-// finishAuth (CRAM/DIGEST-MD5 are impossible against crypt_sha512 storage). It
-// returns the authenticated user and opened mailbox on success.
-func (s *Server) authSASL(w *ew, tp *textproto.Reader, conn net.Conn, arg string) (string, *mailbox, bool) {
-	mech, initial, _ := strings.Cut(strings.TrimSpace(arg), " ")
-	switch strings.ToUpper(mech) {
-	case "":
-		w.str("+OK\r\n")
-		w.str("PLAIN\r\n")
-		w.str("LOGIN\r\n")
-		w.str(".\r\n")
-		w.flush()
-		return "", nil, false
-	case "PLAIN":
-		return s.authPlain(w, tp, conn, initial)
-	case "LOGIN":
-		return s.authLogin(w, tp, conn, initial)
-	default:
-		errLine(w, "[AUTH] unsupported authentication mechanism")
-		return "", nil, false
-	}
-}
-
-// authPlain handles AUTH PLAIN (RFC 4616): a single base64 token decoding to
-// authzid NUL authcid NUL passwd, inline or after a continuation.
-func (s *Server) authPlain(w *ew, tp *textproto.Reader, conn net.Conn, initial string) (string, *mailbox, bool) {
-	resp, cont := saslResponse(w, tp, s.commandLineLimit(), initial, "")
-	if !cont {
-		errLine(w, "[AUTH] authentication cancelled")
-		return "", nil, false
-	}
-	raw, err := base64.StdEncoding.DecodeString(resp)
-	if err != nil {
-		errLine(w, "[AUTH] invalid base64")
-		return "", nil, false
-	}
-	user, pass, ok := sasl.ParsePlain(string(raw))
-	if !ok {
-		errLine(w, "[AUTH] malformed PLAIN response")
-		return "", nil, false
-	}
-	m, okAuth := s.finishAuth(w, conn, user, pass)
-	return user, m, okAuth
-}
-
-// authLogin handles AUTH LOGIN: the server prompts (base64) for the username then
-// the password; the username may arrive inline with the AUTH command.
-func (s *Server) authLogin(w *ew, tp *textproto.Reader, conn net.Conn, initial string) (string, *mailbox, bool) {
-	u, cont := saslResponse(w, tp, s.commandLineLimit(), initial, "VXNlcm5hbWU6") // base64("Username:")
-	if !cont {
-		errLine(w, "[AUTH] authentication cancelled")
-		return "", nil, false
-	}
-	userBytes, err := base64.StdEncoding.DecodeString(u)
-	if err != nil {
-		errLine(w, "[AUTH] invalid base64")
-		return "", nil, false
-	}
-	p, cont := saslResponse(w, tp, s.commandLineLimit(), "", "UGFzc3dvcmQ6") // base64("Password:")
-	if !cont {
-		errLine(w, "[AUTH] authentication cancelled")
-		return "", nil, false
-	}
-	passBytes, err := base64.StdEncoding.DecodeString(p)
-	if err != nil {
-		errLine(w, "[AUTH] invalid base64")
-		return "", nil, false
-	}
-	user := string(userBytes)
-	m, okAuth := s.finishAuth(w, conn, user, string(passBytes))
-	return user, m, okAuth
 }
 
 // saslResponse returns the client's SASL token: the inline value when present (a

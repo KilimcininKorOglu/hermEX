@@ -16,6 +16,7 @@ import (
 
 	_ "github.com/go-sql-driver/mysql"
 
+	"hermex/internal/cluster"
 	"hermex/internal/config"
 	"hermex/internal/directory"
 	"hermex/internal/fetchmail"
@@ -105,6 +106,8 @@ func main() {
 	}
 
 	nodeID := cfg.NodeIDValue()
+	router := cluster.NewRouter(nodeID, cfg.ClusterEdgeOnly, dir, dir, logger)
+	mta.EnableClusterDelivery(router, cfg.InternalPodSecretBytes(), logger)
 	scopedStore := nodeFetchStore{SQLDirectory: dir, nodeID: nodeID}
 	guard := buildFetchGuard(dir, nodeID, logger)
 
@@ -119,7 +122,7 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	comps := append([]lifecycle.Component{worker},
+	comps := append([]lifecycle.Component{worker, lifecycle.Loop(router.RunMaintenance)},
 		health.Components(cfg.HealthAddrFor("fetchmail"), "fetchmail", health.Check{Name: "directory", Probe: db.PingContext})...)
 	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, logClose, db.Close); err != nil {
 		log.Fatalf("hermex-fetchmail: %v", err)

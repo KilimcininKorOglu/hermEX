@@ -16,6 +16,7 @@ import (
 	_ "github.com/go-sql-driver/mysql"
 
 	"hermex/internal/authlimit"
+	"hermex/internal/cluster"
 	"hermex/internal/config"
 	"hermex/internal/directory"
 	"hermex/internal/ews"
@@ -50,6 +51,8 @@ func main() {
 	mta.EnableJournaling(dir, cfg.Hostname, logger)
 	mta.EnableDLP(dir, cfg.ModerationPath, cfg.Hostname, logger)
 	mta.EnableSieve(dir, logger)
+	router := cluster.NewRouter(cfg.NodeIDValue(), cfg.ClusterEdgeOnly, dir, dir, logger)
+	mta.EnableClusterDelivery(router, cfg.InternalPodSecretBytes(), logger)
 
 	// Push notifications: publish this daemon's own mailbox writes, and subscribe so
 	// a held GetStreamingEvents emits a continuation the instant a watched mailbox
@@ -102,7 +105,7 @@ func main() {
 
 	logger.Info(logging.System, "daemon.startup", logging.Fields{"daemon": "ews", "addr": addr})
 	log.Printf("hermex-ews listening on %s", addr)
-	runUntilSignal(cfg, db, provider, srv, hs, spool.Close, logClose)
+	runUntilSignal(cfg, db, provider, router, srv, hs, spool.Close, logClose)
 }
 
 // orDefault returns v, or fallback when v is empty.
@@ -169,7 +172,7 @@ func startTLS(cfg *config.Config, dir *directory.SQLDirectory, logger *logging.L
 
 // runUntilSignal starts the subscription sweep and serves until a shutdown signal
 // arrives, then drains the server and runs the cleanups in order.
-func runUntilSignal(cfg *config.Config, db *sql.DB, provider *tlscert.Provider, srv *ews.Server, hs lifecycle.Component, cleanups ...func() error) {
+func runUntilSignal(cfg *config.Config, db *sql.DB, provider *tlscert.Provider, router *cluster.Router, srv *ews.Server, hs lifecycle.Component, cleanups ...func() error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	// Drop expired notification subscriptions. A pull or streaming subscription has
@@ -186,7 +189,7 @@ func runUntilSignal(cfg *config.Config, db *sql.DB, provider *tlscert.Provider, 
 		// failed shows as degraded before clients start failing handshakes.
 		checks = append(checks, tlscert.ExpiryCheck(provider))
 	}
-	comps := append([]lifecycle.Component{hs},
+	comps := append([]lifecycle.Component{hs, lifecycle.Loop(router.RunMaintenance)},
 		health.Components(cfg.HealthAddrFor("ews"), "ews", checks...)...)
 	cleanups = append(cleanups, db.Close)
 	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, cleanups...); err != nil {

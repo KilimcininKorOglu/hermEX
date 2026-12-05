@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"hermex/internal/cluster"
 	"hermex/internal/directory"
 	"hermex/internal/logging"
 	"hermex/internal/objectstore"
@@ -180,6 +181,8 @@ func (c *conn) cmdAuthenticate(args []string) {
 		c.authPlain(args[1:])
 	case "LOGIN":
 		c.authLogin(args[1:])
+	case cluster.ProxySASLMech:
+		c.authProxy(args[1:])
 	default:
 		c.fail("", "Unsupported SASL mechanism")
 	}
@@ -268,6 +271,13 @@ func (c *conn) finishLogin(user, pass string) {
 		c.fail("", "Sieve service disabled for user")
 		return
 	}
+	if proxied := c.maybeProxySieve(user); proxied {
+		return
+	}
+	c.openLocalSieveStore(user, mbox, "auth.ok", nil)
+}
+
+func (c *conn) openLocalSieveStore(user, mbox, eventName string, fields logging.Fields) {
 	st, err := objectstore.OpenExisting(mbox)
 	if err != nil {
 		c.event(logging.LevelError, "store.open.fail", logging.Fields{"error": err.Error()})
@@ -278,6 +288,7 @@ func (c *conn) finishLogin(user, pass string) {
 	c.user = user
 	c.st = st
 	c.state = stateAuth
+	c.event(logging.LevelInfo, eventName, fields)
 	c.ok("", "Logged in")
 }
 

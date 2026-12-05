@@ -25,6 +25,7 @@ import (
 
 	"hermex/internal/antispam"
 	"hermex/internal/authlimit"
+	"hermex/internal/cluster"
 	"hermex/internal/config"
 	"hermex/internal/connlimit"
 	"hermex/internal/dane"
@@ -100,7 +101,7 @@ func main() {
 	lim := d.startLimiters(scorer)
 	d.wireRuleHooks(lim)
 	srv, provider := d.startServer(scorer, lim, addr, ln)
-	comps := []lifecycle.Component{srv, d.sendLaterLoop(), d.relayLoop(), d.moderationExpireLoop()}
+	comps := []lifecycle.Component{srv, d.sendLaterLoop(), d.relayLoop(), d.moderationExpireLoop(), lifecycle.Loop(d.router.RunMaintenance)}
 	comps = append(comps, d.reportEndpoint(provider)...)
 	d.run(provider, comps, addr)
 }
@@ -115,6 +116,7 @@ type mtaDaemon struct {
 	spool    *relay.Spool
 	dmarc    *dmarcSwitch
 	forward  *mta.Forwarding
+	router   *cluster.Router
 }
 
 // limiters is the set of abuse controls the SMTP backend and the delivery hooks
@@ -212,6 +214,8 @@ func (d *mtaDaemon) wireDelivery() {
 
 	// Automatic meeting-request processing and REPLY tracking run at delivery.
 	meeting.InstallDeliveryHooks(d.logger)
+	d.router = cluster.NewRouter(d.cfg.NodeIDValue(), d.cfg.ClusterEdgeOnly, d.dir, d.dir, d.logger)
+	mta.EnableClusterDelivery(d.router, d.cfg.InternalPodSecretBytes(), d.logger)
 }
 
 // listen opens the plaintext SMTP listener on the configured address.

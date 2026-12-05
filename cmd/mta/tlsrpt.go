@@ -36,6 +36,7 @@ func (d *mtaDaemon) reportEndpoint(provider *tlscert.Provider) []lifecycle.Compo
 	mux := http.NewServeMux()
 	mux.Handle("/tlsrpt", h)
 	mux.Handle("/tlsrpt/", h)
+	mux.Handle("/_internal/cluster/", mta.NewClusterHandler(d.dir, d.router, d.cfg.InternalPodSecretBytes(), d.logger))
 	hs, err := serve.New(addr, mux, provider, d.logger, logging.MTA, limiter)
 	if err != nil {
 		log.Fatalf("hermex-mta: TLS report endpoint on %s: %v", addr, err)

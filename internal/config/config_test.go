@@ -488,20 +488,37 @@ func TestConfigLogDSN(t *testing.T) {
 
 func TestClusterNodeConfigValidation(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "node.json")
-	if err := os.WriteFile(p, []byte(`{"database_dsn":"d","data_dir":"/x","node_id":3,"internal_pod_addr":":8099","internal_pod_secret":"s"}`), 0o600); err != nil {
+	if err := os.WriteFile(p, []byte(`{"database_dsn":"d","data_dir":"/x","node_id":3,"internal_pod_addr":":8099","internal_pod_secret":"s","cluster_edge_only":true}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c, err := Load(p)
 	if err != nil {
 		t.Fatalf("Load node config: %v", err)
 	}
-	if c.NodeIDValue() != 3 || c.InternalPodAddr != ":8099" || c.InternalPodSecret != "s" {
-		t.Fatalf("unexpected node config: %+v", c)
+	assertLoadedClusterNode(t, c)
+	assertBadClusterConfigs(t)
+}
+
+func assertLoadedClusterNode(t *testing.T, c *Config) {
+	t.Helper()
+	if c.NodeIDValue() != 3 || c.InternalPodAddr != ":8099" {
+		t.Fatalf("unexpected node/addr: %+v", c)
 	}
+	if string(c.InternalPodSecretBytes()) != "s" || !c.ClusterEdgeOnly {
+		t.Fatalf("unexpected secret/edge: %+v", c)
+	}
+	if (*Config)(nil).NodeIDValue() != 0 || (*Config)(nil).InternalPodSecretBytes() != nil {
+		t.Fatal("nil Config defaults unexpected")
+	}
+}
+
+func assertBadClusterConfigs(t *testing.T) {
+	t.Helper()
 	for _, bad := range []string{
 		`{"database_dsn":"d","data_dir":"/x","node_id":-1}`,
 		`{"database_dsn":"d","data_dir":"/x","node_id":256}`,
 		`{"database_dsn":"d","data_dir":"/x","internal_pod_secret":"REPLACE_WITH_A_LONG_RANDOM_STRING"}`,
+		`{"database_dsn":"d","data_dir":"/x","cluster_edge_only":true}`,
 	} {
 		bp := filepath.Join(t.TempDir(), "bad.json")
 		if err := os.WriteFile(bp, []byte(bad), 0o600); err != nil {
@@ -510,8 +527,5 @@ func TestClusterNodeConfigValidation(t *testing.T) {
 		if _, err := Load(bp); err == nil {
 			t.Errorf("expected Load(%s) error, got nil", bad)
 		}
-	}
-	if (*Config)(nil).NodeIDValue() != 0 {
-		t.Fatal("nil Config.NodeIDValue() != 0")
 	}
 }

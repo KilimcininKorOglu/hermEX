@@ -18,6 +18,7 @@ import (
 
 	"hermex/internal/activesync"
 	"hermex/internal/authlimit"
+	"hermex/internal/cluster"
 	"hermex/internal/config"
 	"hermex/internal/directory"
 	"hermex/internal/health"
@@ -49,6 +50,8 @@ func main() {
 	mta.EnableJournaling(dir, cfg.Hostname, logger)
 	mta.EnableDLP(dir, cfg.ModerationPath, cfg.Hostname, logger)
 	mta.EnableSieve(dir, logger)
+	router := cluster.NewRouter(cfg.NodeIDValue(), cfg.ClusterEdgeOnly, dir, dir, logger)
+	mta.EnableClusterDelivery(router, cfg.InternalPodSecretBytes(), logger)
 
 	// Push notifications: publish this daemon's own mailbox writes, and subscribe so
 	// a held Ping wakes the instant a change lands instead of on its cadence. No-ops
@@ -101,7 +104,7 @@ func main() {
 
 	logger.Info(logging.System, "daemon.startup", logging.Fields{"daemon": "activesync", "addr": addr})
 	log.Printf("hermex-activesync listening on %s", addr)
-	runUntilSignal(cfg, db, dir, logger, provider, hs, spool.Close, logClose)
+	runUntilSignal(cfg, db, dir, logger, provider, router, hs, spool.Close, logClose)
 }
 
 // orDefault returns v, or fallback when v is empty.
@@ -168,7 +171,7 @@ func startTLS(cfg *config.Config, dir *directory.SQLDirectory, logger *logging.L
 
 // runUntilSignal starts the session purge and serves until a shutdown signal arrives,
 // then drains the server and runs the cleanups in order.
-func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory, logger *logging.Logger, provider *tlscert.Provider, hs lifecycle.Component, cleanups ...func() error) {
+func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory, logger *logging.Logger, provider *tlscert.Provider, router *cluster.Router, hs lifecycle.Component, cleanups ...func() error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go purgeSessionsLoop(ctx, dir, logger)
@@ -178,7 +181,7 @@ func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory,
 		// failed shows as degraded before clients start failing handshakes.
 		checks = append(checks, tlscert.ExpiryCheck(provider))
 	}
-	comps := append([]lifecycle.Component{hs},
+	comps := append([]lifecycle.Component{hs, lifecycle.Loop(router.RunMaintenance)},
 		health.Components(cfg.HealthAddrFor("activesync"), "activesync", checks...)...)
 	cleanups = append(cleanups, db.Close)
 	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, cleanups...); err != nil {

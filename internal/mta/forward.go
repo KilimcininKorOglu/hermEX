@@ -123,21 +123,21 @@ func (s *session) srsBounce(to string) (handled bool, err error) {
 // routed once and never forwarded again, so forwards cannot loop. A forward
 // setting that cannot be read, or a destination that cannot be routed, leaves
 // the message in the local mailbox rather than losing it.
-func (s *session) routeResolved(to, path, notify string) error {
-	dest, keepLocal := s.forwardOf(to)
+func (s *session) routeResolvedTarget(t target, notify string) error {
+	dest, keepLocal := s.forwardOf(t.addr)
 	if dest == "" {
-		return s.routeLocal(to, path)
+		return s.routeTargetQuotaAndGreylist(t)
 	}
 	if keepLocal {
-		if err := s.routeLocal(to, path); err != nil {
+		if err := s.routeTargetQuotaAndGreylist(t); err != nil {
 			return err
 		}
 	}
-	routed, err := s.routeForwardDest(to, dest, notify)
+	routed, err := s.routeForwardDest(t.addr, dest, notify)
 	if err != nil || routed || keepLocal {
 		return err
 	}
-	return s.routeLocal(to, path)
+	return s.routeTargetQuotaAndGreylist(t)
 }
 
 // forwardOf returns a recipient's forward destination and whether the local
@@ -163,11 +163,11 @@ func (s *session) forwardOf(to string) (dest string, keepLocal bool) {
 // when the destination cannot be reached from here, so the caller keeps the
 // message locally.
 func (s *session) routeForwardDest(owner, dest, notify string) (routed bool, err error) {
-	if path, ok := s.accounts.Resolve(dest); ok {
-		if overReceiveQuota(path) != nil {
+	if t, ok := resolveDeliveryTarget(s.accounts, dest); ok {
+		if overReceiveQuotaFor(t) != nil {
 			return false, nil
 		}
-		s.targets = append(s.targets, target{addr: dest, path: path})
+		s.targets = append(s.targets, t)
 		s.recordForwardedLineage(owner, dest)
 		return true, nil
 	}

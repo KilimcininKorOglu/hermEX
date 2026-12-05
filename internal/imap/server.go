@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"hermex/internal/authlimit"
+	"hermex/internal/cluster"
 	"hermex/internal/connlimit"
 	"hermex/internal/directory"
 	"hermex/internal/lifecycle"
@@ -58,7 +59,9 @@ type Server struct {
 	// Accounts resolves local addresses to mailboxes. It is used to deliver the
 	// notice when an APPEND is refused for a virus; nil leaves the refusal
 	// unannounced but still refuses.
-	Accounts directory.Accounts
+	Accounts       directory.Accounts
+	Cluster        *cluster.Router // optional cluster router for transparent inter-pod TCP proxying
+	InternalSecret []byte          // HMAC secret authenticating X-HERMEX-PROXY upstream handshakes
 
 	// maxLiteral is the cap on a single IMAP literal in bytes (0 = the built-in
 	// DefaultMaxLiteralSize), held atomically so the IMAP daemon's poll can apply an
@@ -531,6 +534,8 @@ func (c *conn) cmdAuthenticate(tag string, args []token) {
 		c.authPlain(tag, args)
 	case "LOGIN":
 		c.authLogin(tag, args)
+	case cluster.ProxySASLMech:
+		c.authProxy(tag, args)
 	default:
 		c.no(tag, "unsupported authentication mechanism")
 	}
@@ -655,6 +660,17 @@ func (c *conn) finishAuth(tag, user, pass string) {
 		c.no(tag, "[AUTHORIZATIONFAILED] IMAP access is disabled for this account")
 		return
 	}
+	if proxied, err := c.maybeProxyIMAP(tag, user); proxied {
+		if err != nil {
+			c.event(logging.LevelWarn, "proxy.fail", logging.Fields{"error": err.Error()})
+			c.no(tag, "[UNAVAILABLE] mailbox server temporarily unavailable")
+		}
+		return
+	}
+	c.openLocalMailboxAndCompleteAuth(tag, user, path, "auth.ok", nil)
+}
+
+func (c *conn) openLocalMailboxAndCompleteAuth(tag, user, path, eventName string, fields logging.Fields) {
 	// The account's mailbox is made when the account is created; a missing one is
 	// an error to report, never one to replace with an empty mailbox.
 	st, err := objectstore.OpenExisting(path)
@@ -666,7 +682,7 @@ func (c *conn) finishAuth(tag, user, pass string) {
 	c.st = st
 	c.user = user
 	c.state = stateAuth
-	c.event(logging.LevelInfo, "auth.ok", nil)
+	c.event(logging.LevelInfo, eventName, fields)
 	c.ok(tag, "[CAPABILITY "+c.caps()+"] LOGIN completed")
 }
 

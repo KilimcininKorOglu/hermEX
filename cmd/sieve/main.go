@@ -14,6 +14,7 @@ import (
 	_ "github.com/go-sql-driver/mysql"
 
 	"hermex/internal/authlimit"
+	"hermex/internal/cluster"
 	"hermex/internal/config"
 	"hermex/internal/connlimit"
 	"hermex/internal/directory"
@@ -36,13 +37,16 @@ func main() {
 
 	addr, ln := listenSieve(cfg)
 	notify.EnableProducer(cfg.NotifyURL, cfg.NotifySecret, logger)
+	router := cluster.NewRouter(cfg.NodeIDValue(), cfg.ClusterEdgeOnly, dir, dir, logger)
 
 	srv := &managesieve.Server{
-		Auth:     dir,
-		Dir:      dir,
-		Hostname: cfg.Hostname,
-		Logger:   logger,
-		Limiter:  authlimit.New(0, 0, 0),
+		Auth:           dir,
+		Dir:            dir,
+		Cluster:        router,
+		InternalSecret: cfg.InternalPodSecretBytes(),
+		Hostname:       cfg.Hostname,
+		Logger:         logger,
+		Limiter:        authlimit.New(0, 0, 0),
 	}
 	authlimit.Apply("hermex-sieve", logger, srv.Limiter, dir.GetLoginLockoutSettings)
 	go authlimit.RunMaintenance("hermex-sieve", logger, srv.Limiter, dir.GetLoginLockoutSettings)
@@ -57,7 +61,7 @@ func main() {
 	log.Printf("hermex-sieve listening on %s", addr)
 
 	logger.Info(logging.System, "daemon.startup", logging.Fields{"daemon": "sieve", "addr": addr})
-	runUntilSignal(cfg, db, provider, srv, logClose)
+	runUntilSignal(cfg, db, provider, srv, router, logClose)
 }
 
 func openDirectory(cfgPath string) (*config.Config, *sql.DB, *directory.SQLDirectory, *logging.Logger, func() error) {
@@ -112,14 +116,14 @@ func startTLS(cfg *config.Config, dir *directory.SQLDirectory, logger *logging.L
 	return provider
 }
 
-func runUntilSignal(cfg *config.Config, db *sql.DB, provider *tlscert.Provider, srv *managesieve.Server, logClose func() error) {
+func runUntilSignal(cfg *config.Config, db *sql.DB, provider *tlscert.Provider, srv *managesieve.Server, router *cluster.Router, logClose func() error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	checks := []health.Check{{Name: "directory", Probe: db.PingContext}}
 	if provider.TLSEnabled() {
 		checks = append(checks, tlscert.ExpiryCheck(provider))
 	}
-	comps := append([]lifecycle.Component{srv},
+	comps := append([]lifecycle.Component{srv, lifecycle.Loop(router.RunMaintenance)},
 		health.Components(cfg.HealthAddrFor("sieve"), "sieve", checks...)...)
 	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, logClose, db.Close); err != nil {
 		log.Fatalf("hermex-sieve: %v", err)

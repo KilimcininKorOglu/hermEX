@@ -8,8 +8,10 @@ import base64
 from dataclasses import dataclass
 import http.cookiejar
 import json
+import socket
 import ssl
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -25,6 +27,7 @@ class AdminMCPConfig:
     admin_password: str
     opener: urllib.request.OpenerDirector
     cj: http.cookiejar.CookieJar
+    mail_url: str = ""
 
 
 def record(name: str, ok: bool, detail: str = "") -> None:
@@ -709,6 +712,114 @@ def run_admin_mcp_lifecycle(cfg: AdminMCPConfig) -> None:
         record("Admin_logout", st_out in (200, 204), f"status={st_out}")
 
 
+def derive_mail_url(admin_url: str, override: str) -> str:
+    if override.strip():
+        return override.strip().rstrip("/")
+    parsed = urllib.parse.urlparse(admin_url)
+    host = parsed.hostname or ""
+    if host.startswith("admin."):
+        mail_host = "mail." + host[len("admin."):]
+        port = f":{parsed.port}" if parsed.port else ""
+        return f"{parsed.scheme}://{mail_host}{port}"
+    return admin_url.rstrip("/")
+
+
+def tls_context(insecure: bool) -> ssl.SSLContext:
+    ctx = ssl.create_default_context()
+    if insecure:
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    return ctx
+
+
+def recv_until(sock: socket.socket, markers: tuple[bytes, ...], timeout: float = 8.0) -> str:
+    sock.settimeout(timeout)
+    buf = bytearray()
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        chunk = sock.recv(4096)
+        if not chunk:
+            break
+        buf.extend(chunk)
+        for m in markers:
+            if m in buf:
+                return buf.decode("utf-8", errors="replace")
+    return buf.decode("utf-8", errors="replace")
+
+
+def probe_imaps_forged_proxy(host: str, insecure: bool) -> tuple[bool, str]:
+    forged = base64.b64encode(b"postmaster@hermesdns.com\x000\x00forged-sig").decode("ascii")
+    with socket.create_connection((host, 993), timeout=10) as raw:
+        with tls_context(insecure).wrap_socket(raw, server_hostname=host) as tls:
+            banner = recv_until(tls, (b"\r\n",))
+            tls.sendall(f"a1 AUTHENTICATE X-HERMEX-PROXY {forged}\r\n".encode("ascii"))
+            reply = recv_until(tls, (b"a1 ",))
+            tls.sendall(b"a2 LOGOUT\r\n")
+    rejected = "a1 NO" in reply or "a1 BAD" in reply
+    return rejected, f"banner={banner.strip()[:40]} reply={reply.strip()}"
+
+
+def probe_pop3s_forged_proxy(host: str, insecure: bool) -> tuple[bool, str]:
+    forged = base64.b64encode(b"postmaster@hermesdns.com\x000\x00forged-sig").decode("ascii")
+    with socket.create_connection((host, 995), timeout=10) as raw:
+        with tls_context(insecure).wrap_socket(raw, server_hostname=host) as tls:
+            banner = recv_until(tls, (b"\r\n",))
+            tls.sendall(f"AUTH X-HERMEX-PROXY {forged}\r\n".encode("ascii"))
+            reply = recv_until(tls, (b"\r\n",))
+            tls.sendall(b"QUIT\r\n")
+    rejected = reply.startswith("-ERR")
+    return rejected, f"banner={banner.strip()[:40]} reply={reply.strip()}"
+
+
+def probe_sieve_forged_proxy(host: str, insecure: bool) -> tuple[bool, str]:
+    forged = base64.b64encode(b"postmaster@hermesdns.com\x000\x00forged-sig").decode("ascii")
+    with socket.create_connection((host, 4190), timeout=10) as raw:
+        greeting = recv_until(raw, (b"OK",))
+        raw.sendall(b"STARTTLS\r\n")
+        stls = recv_until(raw, (b"OK", b"NO", b"BYE"))
+        if not stls.strip().splitlines()[-1].startswith("OK"):
+            return False, f"starttls={stls.strip()} greeting={greeting.strip()[:40]}"
+        with tls_context(insecure).wrap_socket(raw, server_hostname=host) as tls:
+            _ = recv_until(tls, (b"OK",))
+            tls.sendall(f'AUTHENTICATE "X-HERMEX-PROXY" "{forged}"\r\n'.encode("ascii"))
+            reply = recv_until(tls, (b"NO", b"OK", b"BYE"))
+            tls.sendall(b"LOGOUT\r\n")
+    rejected = "NO" in reply or "BYE" in reply
+    return rejected and "OK" not in reply.splitlines()[-1], f"reply={reply.strip()}"
+
+
+def verify_cluster_internal_guards(cfg: AdminMCPConfig, insecure: bool) -> None:
+    forged_hdrs = {
+        "X-Hermex-Hop": "99",
+        "X-Hermex-Internal-Auth": "0.forgednode.deadbeefdeadbeef",
+    }
+    for path in ("/_internal/cluster/deliver", "/_internal/cluster/quota-check"):
+        st_unauth, _, _ = http_json(cfg.opener, cfg.mail_url, path, "POST", payload={})
+        st_forged, _, _ = http_json(cfg.opener, cfg.mail_url, path, "POST", payload={}, headers=forged_hdrs)
+        record(
+            f"Cluster_guard_403_{path.rsplit('/', 1)[-1]}",
+            st_unauth == 403 and st_forged == 403,
+            f"unauth={st_unauth} forged={st_forged}",
+        )
+
+    st_brand, _, _ = http_json(cfg.opener, cfg.mail_url, "/api/v1/branding", headers=forged_hdrs)
+    record("Cluster_gateway_strips_forged_hop_headers", st_brand == 200, f"status={st_brand}")
+
+    mail_host = urllib.parse.urlparse(cfg.mail_url).hostname or ""
+    if not mail_host:
+        return
+    for name, fn in (
+        ("Cluster_imaps_rejects_forged_proxy_sasl", probe_imaps_forged_proxy),
+        ("Cluster_pop3s_rejects_forged_proxy_sasl", probe_pop3s_forged_proxy),
+        ("Cluster_sieve_rejects_forged_proxy_sasl", probe_sieve_forged_proxy),
+    ):
+        try:
+            ok, detail = fn(mail_host, insecure)
+            record(name, ok, detail)
+        except OSError as exc:
+            record(name, False, f"err={exc}")
+
+
 def run_tests(args: argparse.Namespace) -> int:
     opener, cj = build_opener(args.insecure)
     cfg = AdminMCPConfig(
@@ -717,8 +828,10 @@ def run_tests(args: argparse.Namespace) -> int:
         admin_password=args.admin_password,
         opener=opener,
         cj=cj,
+        mail_url=derive_mail_url(args.admin_url, args.mail_url),
     )
     test_mcp_auth_rejections(cfg)
+    verify_cluster_internal_guards(cfg, args.insecure)
     if cfg.admin_user and cfg.admin_password:
         run_admin_mcp_lifecycle(cfg)
 
@@ -730,6 +843,7 @@ def run_tests(args: argparse.Namespace) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Comprehensive live Admin API & MCP Server E2E test suite")
     parser.add_argument("--admin-url", required=True, help="Admin base HTTPS URL (e.g. https://admin.hermesdns.com)")
+    parser.add_argument("--mail-url", default="", help="Mail gateway base HTTPS URL (defaults to admin host with mail. prefix)")
     parser.add_argument("--admin-user", default="", help="Admin username/email (optional; enables full token lifecycle)")
     parser.add_argument("--admin-password", default="", help="Admin password")
     parser.add_argument("--insecure", action="store_true", help="Skip TLS certificate verification")

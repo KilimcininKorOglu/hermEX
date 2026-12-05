@@ -16,6 +16,7 @@ import (
 	_ "github.com/go-sql-driver/mysql"
 
 	"hermex/internal/authlimit"
+	"hermex/internal/cluster"
 	"hermex/internal/config"
 	"hermex/internal/connlimit"
 	"hermex/internal/directory"
@@ -49,7 +50,17 @@ func main() {
 	// unset), so an APPEND cannot park malware in a mailbox unscanned. Every other
 	// daemon that stores client-supplied content already does this.
 	mta.EnableScanning(cfg.ClamdAddr, dir, cfg.QuarantinePath, cfg.Hostname, logger)
-	srv := &imap.Server{Auth: dir, Accounts: dir, Hostname: cfg.Hostname, Logger: logger, Pub: publicfolder.New(cfg), Limiter: authlimit.New(0, 0, 0)}
+	router := cluster.NewRouter(cfg.NodeIDValue(), cfg.ClusterEdgeOnly, dir, dir, logger)
+	srv := &imap.Server{
+		Auth:           dir,
+		Accounts:       dir,
+		Cluster:        router,
+		InternalSecret: cfg.InternalPodSecretBytes(),
+		Hostname:       cfg.Hostname,
+		Logger:         logger,
+		Pub:            publicfolder.New(cfg),
+		Limiter:        authlimit.New(0, 0, 0),
+	}
 	// Failed-login lockout: read the stored tuning at startup and re-read it every
 	// minute, so an operator can tighten it during a credential-stuffing wave, or
 	// loosen it when legitimate users are being locked out, without a restart.
@@ -77,7 +88,7 @@ func main() {
 	addImplicitTLS(cfg, provider, srv)
 
 	logger.Info(logging.System, "daemon.startup", logging.Fields{"daemon": "imap", "addr": addr})
-	runUntilSignal(cfg, db, provider, srv, logClose)
+	runUntilSignal(cfg, db, provider, srv, router, logClose)
 }
 
 // openDirectory loads the config, opens the directory database and builds the
@@ -158,7 +169,7 @@ func addImplicitTLS(cfg *config.Config, provider *tlscert.Provider, srv *imap.Se
 
 // runUntilSignal serves until a shutdown signal arrives, then drains the server and
 // closes the log sink and the directory database.
-func runUntilSignal(cfg *config.Config, db *sql.DB, provider *tlscert.Provider, srv *imap.Server, logClose func() error) {
+func runUntilSignal(cfg *config.Config, db *sql.DB, provider *tlscert.Provider, srv *imap.Server, router *cluster.Router, logClose func() error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	checks := []health.Check{{Name: "directory", Probe: db.PingContext}}
@@ -167,7 +178,7 @@ func runUntilSignal(cfg *config.Config, db *sql.DB, provider *tlscert.Provider, 
 		// failed shows as degraded before clients start failing handshakes.
 		checks = append(checks, tlscert.ExpiryCheck(provider))
 	}
-	comps := append([]lifecycle.Component{srv},
+	comps := append([]lifecycle.Component{srv, lifecycle.Loop(router.RunMaintenance)},
 		health.Components(cfg.HealthAddrFor("imap"), "imap", checks...)...)
 	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, logClose, db.Close); err != nil {
 		log.Fatalf("hermex-imap: %v", err)

@@ -92,11 +92,13 @@ type Config struct {
 	NotifySecret string `json:"notify_secret"` // shared bearer secret authenticating publish/subscribe; required to serve the relay, which refuses to start without it
 
 	// Multi-node cluster identity (Model 2): NodeID selects which users.homeserver mailboxes
-	// local workers process (nil defaults to 0). InternalPodAddr and InternalPodSecret will
-	// power the signed cross-pod HTTP bridge.
+	// local workers process (nil defaults to 0). ClusterEdgeOnly disables local mailbox
+	// serving on front-door daemons and proxies all accounts (including node 0) to
+	// target backend pods via InternalPodSecret.
 	NodeID            *int   `json:"node_id,omitempty"`
 	InternalPodAddr   string `json:"internal_pod_addr,omitempty"`
 	InternalPodSecret string `json:"internal_pod_secret,omitempty"`
+	ClusterEdgeOnly   bool   `json:"cluster_edge_only,omitempty"`
 
 	// LegacyHealthTargets is read for an upgrade only: the monitored daemons live
 	// in the directory database and are managed on the admin Live status page. The admin server imports this list
@@ -159,7 +161,7 @@ func Load(path string) (*Config, error) {
 	if c.DataDir == "" {
 		return nil, fmt.Errorf("config: data_dir is required")
 	}
-	if err := c.checkNodeID(); err != nil {
+	if err := c.checkCluster(); err != nil {
 		return nil, err
 	}
 	return &c, nil
@@ -173,12 +175,20 @@ func (c *Config) NodeIDValue() int {
 	return *c.NodeID
 }
 
-func (c *Config) checkNodeID() error {
-	if c.NodeID == nil {
+// InternalPodSecretBytes returns the configured shared pod secret bytes, or nil if unset.
+func (c *Config) InternalPodSecretBytes() []byte {
+	if c == nil || strings.TrimSpace(c.InternalPodSecret) == "" {
 		return nil
 	}
-	if *c.NodeID < 0 || *c.NodeID > 255 {
+	return []byte(c.InternalPodSecret)
+}
+
+func (c *Config) checkCluster() error {
+	if c.NodeID != nil && (*c.NodeID < 0 || *c.NodeID > 255) {
 		return fmt.Errorf("config: node_id %d is outside 0..255", *c.NodeID)
+	}
+	if c.ClusterEdgeOnly && len(c.InternalPodSecretBytes()) == 0 {
+		return fmt.Errorf("config: cluster_edge_only requires internal_pod_secret")
 	}
 	return nil
 }

@@ -1,0 +1,271 @@
+package gateway
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"hermex/internal/cluster"
+	"hermex/internal/logging"
+	"hermex/internal/serve"
+)
+
+const webmailSessionCookie = "hermex_session"
+
+// ClusterProxyConfig configures transparent user-affinity routing between pods.
+type ClusterProxyConfig struct {
+	Router         *cluster.Router
+	InternalSecret []byte
+	WebmailSecret  []byte
+	Logger         *logging.Logger
+}
+
+type proxyPool struct {
+	transport *http.Transport
+	cache     sync.Map
+}
+
+func newProxyPool() *proxyPool {
+	return &proxyPool{
+		transport: &http.Transport{
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // #nosec G402 -- gateway internal hop to peer gateway presents self-signed/internal certs
+		},
+	}
+}
+
+func (p *proxyPool) get(target string) (*httputil.ReverseProxy, error) {
+	if cached, ok := p.cache.Load(target); ok {
+		if rp, valid := cached.(*httputil.ReverseProxy); valid {
+			return rp, nil
+		}
+	}
+	u, err := url.Parse(strings.TrimSpace(target))
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return nil, err
+	}
+	rp := &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(u)
+			pr.Out.Host = pr.In.Host
+			if xff := pr.In.Header.Get("X-Forwarded-For"); xff != "" {
+				pr.Out.Header.Set("X-Forwarded-For", xff)
+			}
+		},
+		Transport:     p.transport,
+		FlushInterval: -1,
+		ModifyResponse: func(res *http.Response) error {
+			serve.StripSecurityHeaders(res.Header)
+			return nil
+		},
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, _ error) {
+			writeGatewayError(w, r, http.StatusServiceUnavailable,
+				"Service unavailable",
+				"The target mailbox node is temporarily unreachable. Please try again in a moment.")
+		},
+	}
+	actual, loaded := p.cache.LoadOrStore(target, rp)
+	if !loaded {
+		return rp, nil
+	}
+	if out, valid := actual.(*httputil.ReverseProxy); valid {
+		return out, nil
+	}
+	return rp, nil
+}
+
+// WithClusterProxy routes authenticated HTTP requests to the user's assigned
+// homeserver pod when it differs from the local node, enforcing HMAC hop guards.
+func WithClusterProxy(cfg ClusterProxyConfig, next http.Handler) http.Handler {
+	if cfg.Router == nil {
+		return next
+	}
+	pool := newProxyPool()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		inHop, trustedAddr, trusted := cluster.InboundHop(r, cfg.InternalSecret, time.Now())
+		lowerPath := strings.ToLower(r.URL.Path)
+		if strings.HasPrefix(lowerPath, "/_internal/cluster/") {
+			if !trusted {
+				writeGatewayError(w, r, http.StatusForbidden, "Forbidden", "Inter-pod authentication required.")
+				return
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
+		if !trusted {
+			r.Header.Del(cluster.HeaderHop)
+			r.Header.Del(cluster.HeaderInternalAuth)
+		}
+		clientAddr := resolveOriginAddr(r, trustedAddr)
+		targetURL, directLocal, failStatus := decideClusterTarget(r, lowerPath, cfg)
+		if failStatus != 0 {
+			writeGatewayError(w, r, failStatus, http.StatusText(failStatus), "Mailbox backend node unavailable.")
+			return
+		}
+		if directLocal {
+			next.ServeHTTP(w, r)
+			return
+		}
+		forwardToPod(w, r, targetURL, inHop, clientAddr, cfg, pool)
+	})
+}
+
+func resolveOriginAddr(r *http.Request, trustedAddr string) string {
+	if strings.TrimSpace(trustedAddr) != "" {
+		return trustedAddr
+	}
+	return serve.ClientAddr(r)
+}
+
+func decideClusterTarget(r *http.Request, lowerPath string, cfg ClusterProxyConfig) (targetURL string, local bool, status int) {
+	if !cfg.Router.EdgeOnly() && isSymmetricGlobalPath(lowerPath) {
+		return "", true, 0
+	}
+	if user := extractRequestUser(r, cfg.WebmailSecret); user != "" {
+		if targetURL, handled, local, status := resolveNamedUserTarget(cfg.Router, user); handled {
+			return targetURL, local, status
+		}
+	}
+	if !cfg.Router.EdgeOnly() {
+		return "", true, 0
+	}
+	srv, ok := cfg.Router.DefaultServer()
+	if !ok || strings.TrimSpace(srv.InternalHTTPURL) == "" {
+		return "", false, http.StatusServiceUnavailable
+	}
+	return srv.InternalHTTPURL, false, 0
+}
+
+func resolveNamedUserTarget(router *cluster.Router, user string) (targetURL string, handled, local bool, status int) {
+	dec, ok := router.ResolveUser(user)
+	if !ok {
+		return "", false, false, 0
+	}
+	if dec.Local {
+		return "", true, true, 0
+	}
+	if !dec.HasServer || strings.TrimSpace(dec.Server.InternalHTTPURL) == "" {
+		return "", true, false, http.StatusServiceUnavailable
+	}
+	return dec.Server.InternalHTTPURL, true, false, 0
+}
+
+func forwardToPod(w http.ResponseWriter, r *http.Request, targetURL string, inHop int, clientAddr string, cfg ClusterProxyConfig, pool *proxyPool) {
+	if len(cfg.InternalSecret) == 0 {
+		writeGatewayError(w, r, http.StatusServiceUnavailable, "Service unavailable", "Inter-pod cluster secret is not configured.")
+		return
+	}
+	if inHop >= cluster.MaxHops {
+		writeGatewayError(w, r, http.StatusLoopDetected, "Loop detected", "Inter-pod proxy hop limit exceeded.")
+		return
+	}
+	rp, err := pool.get(targetURL)
+	if err != nil || rp == nil {
+		writeGatewayError(w, r, http.StatusServiceUnavailable, "Service unavailable", "Invalid target cluster node endpoint.")
+		return
+	}
+	outReq := r.Clone(r.Context())
+	if err := cluster.StampOutboundHTTP(outReq, cfg.InternalSecret, inHop, clientAddr, time.Now()); err != nil {
+		writeGatewayError(w, r, http.StatusLoopDetected, "Loop detected", err.Error())
+		return
+	}
+	if outReq.Header.Get("X-Forwarded-Proto") == "" && r.TLS != nil {
+		outReq.Header.Set("X-Forwarded-Proto", "https")
+	}
+	rp.ServeHTTP(w, outReq)
+}
+
+func isSymmetricGlobalPath(lowerPath string) bool {
+	return strings.HasPrefix(lowerPath, "/tlsrpt") || strings.HasPrefix(lowerPath, "/oab/") || lowerPath == "/api/v1/branding"
+}
+
+func extractRequestUser(r *http.Request, webmailSecret []byte) string {
+	if u, _, ok := r.BasicAuth(); ok {
+		if _, rest, cut := strings.Cut(u, `\`); cut {
+			u = rest
+		}
+		if strings.Contains(u, "@") {
+			return strings.ToLower(strings.TrimSpace(u))
+		}
+	}
+	if u := extractWebmailCookieEmail(r, webmailSecret, time.Now()); u != "" {
+		return u
+	}
+	if anchor := strings.TrimSpace(r.Header.Get("X-AnchorMailbox")); strings.Contains(anchor, "@") {
+		return strings.ToLower(anchor)
+	}
+	if q := extractQueryEmail(r); q != "" {
+		return q
+	}
+	return extractDAVPathEmail(r.URL.Path)
+}
+
+func extractWebmailCookieEmail(r *http.Request, secret []byte, now time.Time) string {
+	if len(secret) == 0 {
+		return ""
+	}
+	ck, err := r.Cookie(webmailSessionCookie)
+	if err != nil || ck == nil {
+		return ""
+	}
+	payloadB64, sig, ok := strings.Cut(ck.Value, ".")
+	if !ok || !validWebmailSig(secret, payloadB64, sig) {
+		return ""
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(payloadB64)
+	if err != nil {
+		return ""
+	}
+	var claims struct {
+		Email string `json:"email"`
+		Exp   int64  `json:"exp"`
+	}
+	if err := json.Unmarshal(raw, &claims); err != nil || now.Unix() >= claims.Exp {
+		return ""
+	}
+	email := strings.ToLower(strings.TrimSpace(claims.Email))
+	if !strings.Contains(email, "@") {
+		return ""
+	}
+	return email
+}
+
+func validWebmailSig(secret []byte, payload, sig string) bool {
+	m := hmac.New(sha256.New, secret)
+	if _, err := m.Write([]byte(payload)); err != nil {
+		panic(err)
+	}
+	want := base64.RawURLEncoding.EncodeToString(m.Sum(nil))
+	return hmac.Equal([]byte(want), []byte(sig))
+}
+
+func extractQueryEmail(r *http.Request) string {
+	for k, vals := range r.URL.Query() {
+		switch strings.ToLower(k) {
+		case "user", "email", "mailboxid":
+			if len(vals) > 0 && strings.Contains(vals[0], "@") {
+				return strings.ToLower(strings.TrimSpace(vals[0]))
+			}
+		}
+	}
+	return ""
+}
+
+func extractDAVPathEmail(p string) string {
+	if !strings.HasPrefix(strings.ToLower(p), "/dav/") {
+		return ""
+	}
+	for seg := range strings.SplitSeq(p, "/") {
+		if strings.Contains(seg, "@") {
+			return strings.ToLower(strings.TrimSpace(seg))
+		}
+	}
+	return ""
+}

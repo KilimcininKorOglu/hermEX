@@ -23,6 +23,7 @@ import (
 	"hermex/internal/admin"
 	"hermex/internal/atomicfile"
 	"hermex/internal/authlimit"
+	"hermex/internal/cluster"
 	"hermex/internal/config"
 	"hermex/internal/directory"
 	"hermex/internal/health"
@@ -541,6 +542,8 @@ func runServe(c *cmdContext) {
 	mta.EnableTransportRules(dir, cfg.ModerationPath, cfg.Hostname, logger)
 	mta.EnableJournaling(dir, cfg.Hostname, logger)
 	mta.EnableDLP(dir, cfg.ModerationPath, cfg.Hostname, logger)
+	router := cluster.NewRouter(cfg.NodeIDValue(), cfg.ClusterEdgeOnly, dir, dir, logger)
+	mta.EnableClusterDelivery(router, cfg.InternalPodSecretBytes(), logger)
 	notify.EnableProducer(cfg.NotifyURL, cfg.NotifySecret, logger)
 	srv.SetModerationExecutor(newModerationExecutor(dir, cfg, logger))
 	// The panel reports the quarantine digest as unable to send without this,
@@ -602,7 +605,7 @@ func runServe(c *cmdContext) {
 	// The log store is deliberately not probed. It self-heals by spilling to disk
 	// and reconnecting, and no daemon depends on it at startup, so reporting the
 	// panel degraded when it is down would contradict that.
-	comps := append([]lifecycle.Component{hs},
+	comps := append([]lifecycle.Component{hs, lifecycle.Loop(router.RunMaintenance)},
 		health.Components(cfg.HealthAddrFor("admin"), "admin", adminHealthChecks(db, provider)...)...)
 	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, cleanups...); err != nil {
 		log.Fatalf("hermex-admin: %v", err)

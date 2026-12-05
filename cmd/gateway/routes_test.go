@@ -46,11 +46,12 @@ func TestRouteHandlerReachesEachBackend(t *testing.T) {
 		"/jmap/api":                                         "jmap",
 		"/.well-known/openpgpkey/policy":                    "webmail",
 		"/.well-known/openpgpkey/hermex.test/hu/iy9q119e":   "webmail",
-		"/tlsrpt":       "mta",
-		"/tlsrpt/":      "mta",
-		"/inbox":        "webmail",
-		"/":             "webmail",
-		"/ewsx/not-ews": "webmail",
+		"/tlsrpt":                    "mta",
+		"/tlsrpt/":                   "mta",
+		"/_internal/cluster/deliver": "mta",
+		"/inbox":                     "webmail",
+		"/":                          "webmail",
+		"/ewsx/not-ews":              "webmail",
 	} {
 		rr := httptest.NewRecorder()
 		h.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, path, nil))

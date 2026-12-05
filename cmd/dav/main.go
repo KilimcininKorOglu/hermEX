@@ -16,6 +16,7 @@ import (
 	_ "github.com/go-sql-driver/mysql"
 
 	"hermex/internal/authlimit"
+	"hermex/internal/cluster"
 	"hermex/internal/config"
 	"hermex/internal/dav"
 	"hermex/internal/directory"
@@ -71,6 +72,8 @@ func main() {
 	mta.EnableJournaling(dir, cfg.Hostname, logger)
 	mta.EnableDLP(dir, cfg.ModerationPath, cfg.Hostname, logger)
 	mta.EnableSieve(dir, logger)
+	router := cluster.NewRouter(cfg.NodeIDValue(), cfg.ClusterEdgeOnly, dir, dir, logger)
+	mta.EnableClusterDelivery(router, cfg.InternalPodSecretBytes(), logger)
 	// A meeting message this daemon delivers to a local mailbox gets the same
 	// delivery-time processing the MTA applies.
 	meeting.InstallDeliveryHooks(logger)
@@ -93,7 +96,7 @@ func main() {
 
 	logger.Info(logging.System, "daemon.startup", logging.Fields{"daemon": "dav", "addr": addr})
 	log.Printf("hermex-dav listening on %s", addr)
-	runUntilSignal(cfg, db, provider, hs, spool.Close, logClose)
+	runUntilSignal(cfg, db, provider, router, hs, spool.Close, logClose)
 }
 
 // orDefault returns v, or fallback when v is empty.
@@ -162,7 +165,7 @@ func startTLS(cfg *config.Config, dir *directory.SQLDirectory, logger *logging.L
 
 // runUntilSignal serves until a shutdown signal arrives, then drains the server and
 // runs the cleanups in order.
-func runUntilSignal(cfg *config.Config, db *sql.DB, provider *tlscert.Provider, hs lifecycle.Component, cleanups ...func() error) {
+func runUntilSignal(cfg *config.Config, db *sql.DB, provider *tlscert.Provider, router *cluster.Router, hs lifecycle.Component, cleanups ...func() error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	checks := []health.Check{{Name: "directory", Probe: db.PingContext}}
@@ -171,7 +174,7 @@ func runUntilSignal(cfg *config.Config, db *sql.DB, provider *tlscert.Provider, 
 		// failed shows as degraded before clients start failing handshakes.
 		checks = append(checks, tlscert.ExpiryCheck(provider))
 	}
-	comps := append([]lifecycle.Component{hs},
+	comps := append([]lifecycle.Component{hs, lifecycle.Loop(router.RunMaintenance)},
 		health.Components(cfg.HealthAddrFor("dav"), "dav", checks...)...)
 	cleanups = append(cleanups, db.Close)
 	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, cleanups...); err != nil {

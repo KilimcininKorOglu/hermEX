@@ -9,6 +9,7 @@ import (
 	"net"
 
 	"hermex/internal/authlimit"
+	"hermex/internal/cluster"
 	"hermex/internal/connlimit"
 	"hermex/internal/directory"
 	"hermex/internal/lifecycle"
@@ -30,6 +31,8 @@ type Server struct {
 	Limiter           *authlimit.Limiter
 	AllowInsecureAuth bool
 	MaxLineBytes      int
+	Cluster           *cluster.Router
+	InternalSecret    []byte
 
 	conns lifecycle.ConnGroup
 }

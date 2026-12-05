@@ -1,0 +1,438 @@
+package mta
+
+import (
+	"bytes"
+	"crypto/tls"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"hermex/internal/cluster"
+	"hermex/internal/directory"
+	"hermex/internal/logging"
+	"hermex/internal/objectstore"
+	"hermex/internal/smtp"
+)
+
+const (
+	// ClusterDeliverPath is the signed internal HTTP path for remote mailbox delivery.
+	ClusterDeliverPath = "/_internal/cluster/deliver"
+	// ClusterQuotaPath is the signed internal HTTP path for remote mailbox quota queries.
+	ClusterQuotaPath = "/_internal/cluster/quota-check"
+
+	maxClusterBodyBytes = 64 << 20
+	maxQuotaBodyBytes   = 16 << 10
+	clusterHTTPTimeout  = 5 * time.Second
+)
+
+type routeResolver interface {
+	ResolveRoute(address string) (maildir string, homeserver int, ok bool)
+}
+
+type clusterRuntime struct {
+	router *cluster.Router
+	secret []byte
+	logger *logging.Logger
+	client *http.Client
+}
+
+var clusterHook atomic.Pointer[clusterRuntime]
+
+// EnableClusterDelivery installs the shared cluster router and HMAC secret used
+// by MTA delivery and quota checks across nodes.
+func EnableClusterDelivery(router *cluster.Router, secret []byte, logger *logging.Logger) {
+	if router == nil {
+		clusterHook.Store(nil)
+		return
+	}
+	rt := &clusterRuntime{
+		router: router,
+		secret: append([]byte(nil), secret...),
+		logger: logger,
+		client: &http.Client{
+			Timeout: clusterHTTPTimeout,
+			Transport: &http.Transport{
+				TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // #nosec G402 -- internal inter-pod HTTP hop authenticates via signed HMAC headers
+			},
+		},
+	}
+	clusterHook.Store(rt)
+}
+
+// DisableClusterDelivery clears the package cluster runtime for test cleanup.
+func DisableClusterDelivery() {
+	clusterHook.Store(nil)
+}
+
+// DeliverItem describes one resolved recipient payload sent to its target pod.
+type DeliverItem struct {
+	Address    string `json:"address"`
+	RawB64     string `json:"raw_b64"`
+	StoredB64  string `json:"stored_b64,omitempty"`
+	Folder     int64  `json:"folder"`
+	CatchAll   bool   `json:"catch_all,omitempty"`
+	TargetNode int    `json:"target_node"`
+}
+
+// DeliverRequest batches deliveries bound for a single remote backend pod.
+type DeliverRequest struct {
+	From       string        `json:"from"`
+	ReceivedAt int64         `json:"received_at"`
+	Items      []DeliverItem `json:"items"`
+}
+
+// QuotaCheckRequest asks a remote backend pod whether an address is over quota.
+type QuotaCheckRequest struct {
+	Address    string `json:"address"`
+	Kind       string `json:"kind"` // "receive" or "send"
+	TargetNode int    `json:"target_node"`
+}
+
+func resolveDeliveryTarget(accounts directory.Accounts, addr string) (target, bool) {
+	if accounts == nil {
+		return target{}, false
+	}
+	if rt := clusterHook.Load(); rt != nil && rt.router != nil {
+		if _, ok := accounts.(routeResolver); ok {
+			if dec, found := rt.router.ResolveUser(addr); found {
+				return target{
+					addr:       addr,
+					path:       dec.Maildir,
+					homeserver: dec.NodeID,
+					remote:     !dec.Local,
+				}, true
+			}
+			if rt.router.EdgeOnly() {
+				return target{}, false
+			}
+		}
+	}
+	path, ok := accounts.Resolve(addr)
+	if !ok {
+		return target{}, false
+	}
+	return target{addr: addr, path: path}, true
+}
+
+type catchAllAddressGetter interface {
+	GetDomainCatchAll(domain string) (address string, found bool, err error)
+}
+
+func resolveCatchAllTarget(accounts directory.Accounts, addr string) (target, bool) {
+	if g, ok := accounts.(catchAllAddressGetter); ok {
+		if catchAddr, found, err := g.GetDomainCatchAll(domainPart(addr)); err == nil && found && catchAddr != "" {
+			if resolved, okRes := resolveDeliveryTarget(accounts, catchAddr); okRes {
+				resolved.addr = addr
+				resolved.catchAll = true
+				return resolved, true
+			}
+		}
+	}
+	catch, ok := accounts.(directory.CatchAllResolver)
+	if !ok {
+		return target{}, false
+	}
+	path, ok := catch.ResolveCatchAll(addr)
+	if !ok {
+		return target{}, false
+	}
+	return target{addr: addr, path: path, catchAll: true}, true
+}
+
+func appendRemoteBatch(batches map[int][]DeliverItem, t target, raw, stored []byte, folder int64) {
+	item := DeliverItem{
+		Address:    t.addr,
+		RawB64:     base64.StdEncoding.EncodeToString(raw),
+		Folder:     folder,
+		CatchAll:   t.catchAll,
+		TargetNode: t.homeserver,
+	}
+	if len(stored) > 0 {
+		item.StoredB64 = base64.StdEncoding.EncodeToString(stored)
+	}
+	batches[t.homeserver] = append(batches[t.homeserver], item)
+}
+
+func flushRemoteBatches(batches map[int][]DeliverItem, from string, received time.Time) error {
+	for nodeID, items := range batches {
+		if err := deliverRemoteBatch(nodeID, from, received, items); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func overReceiveQuotaFor(t target) error {
+	if !t.remote {
+		return overReceiveQuota(t.path)
+	}
+	over := checkRemoteQuota(t.homeserver, t.addr, "receive")
+	if over {
+		return &smtp.PermError{Message: "5.2.2 mailbox is full (over receive quota)"}
+	}
+	return nil
+}
+
+func postClusterJSON(nodeID int, path string, body any) (*http.Response, *clusterRuntime, error) {
+	rt := clusterHook.Load()
+	if rt == nil || rt.router == nil || len(rt.secret) == 0 {
+		return nil, nil, errors.New("cluster delivery runtime or secret unavailable")
+	}
+	srv, ok := rt.router.Server(nodeID)
+	if !ok || strings.TrimSpace(srv.InternalHTTPURL) == "" {
+		return nil, nil, fmt.Errorf("target server %d unavailable", nodeID)
+	}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return nil, nil, err
+	}
+	endpoint := strings.TrimRight(srv.InternalHTTPURL, "/") + path
+	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return nil, nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if err := cluster.StampOutboundHTTP(req, rt.secret, 0, "", time.Now()); err != nil {
+		return nil, nil, err
+	}
+	resp, err := rt.client.Do(req)
+	if err != nil {
+		return nil, rt, err
+	}
+	return resp, rt, nil
+}
+
+func closeClusterResp(rt *clusterRuntime, name, user string, nodeID int, body io.Closer) {
+	if cerr := body.Close(); cerr != nil {
+		var logger *logging.Logger
+		if rt != nil {
+			logger = rt.logger
+		}
+		logClusterWarn(logger, name, user, nodeID, cerr)
+	}
+}
+
+func checkRemoteQuota(nodeID int, addr, kind string) bool {
+	resp, rt, err := postClusterJSON(nodeID, ClusterQuotaPath, QuotaCheckRequest{
+		Address: addr, Kind: kind, TargetNode: nodeID,
+	})
+	if err != nil {
+		if rt != nil {
+			logClusterWarn(rt.logger, "cluster.quota.fail", addr, nodeID, err)
+		}
+		return false
+	}
+	defer closeClusterResp(rt, "cluster.quota.close_fail", addr, nodeID, resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return false
+	}
+	var res struct {
+		Over bool `json:"over"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxQuotaBodyBytes)).Decode(&res); err != nil {
+		return false
+	}
+	return res.Over
+}
+
+func deliverRemoteBatch(nodeID int, from string, received time.Time, items []DeliverItem) error {
+	resp, rt, err := postClusterJSON(nodeID, ClusterDeliverPath, DeliverRequest{
+		From: from, ReceivedAt: received.Unix(), Items: items,
+	})
+	if err != nil {
+		return err
+	}
+	defer closeClusterResp(rt, "cluster.deliver.close_fail", from, nodeID, resp.Body)
+	if resp.StatusCode == http.StatusOK {
+		return nil
+	}
+	msg, rErr := io.ReadAll(io.LimitReader(resp.Body, 512))
+	if rErr != nil {
+		return fmt.Errorf("remote node %d returned HTTP %d", nodeID, resp.StatusCode)
+	}
+	return fmt.Errorf("remote node %d returned HTTP %d: %s", nodeID, resp.StatusCode, strings.TrimSpace(string(msg)))
+}
+
+func logClusterWarn(logger *logging.Logger, name, user string, nodeID int, err error) {
+	if logger == nil {
+		return
+	}
+	logger.Emit(logging.Event{
+		Level: logging.LevelWarn, Subsystem: logging.MTA, Name: name, User: user,
+		Fields: logging.Fields{"node_id": nodeID}, Err: err.Error(),
+	})
+}
+
+// NewClusterHandler serves signed internal cross-pod delivery and quota requests.
+func NewClusterHandler(accounts directory.Accounts, router *cluster.Router, secret []byte, logger *logging.Logger) http.Handler {
+	h := &clusterHandler{accounts: accounts, router: router, secret: append([]byte(nil), secret...), logger: logger}
+	mux := http.NewServeMux()
+	mux.HandleFunc(ClusterDeliverPath, h.handleDeliver)
+	mux.HandleFunc(ClusterQuotaPath, h.handleQuotaCheck)
+	return mux
+}
+
+type clusterHandler struct {
+	accounts directory.Accounts
+	router   *cluster.Router
+	secret   []byte
+	logger   *logging.Logger
+}
+
+func (h *clusterHandler) authorize(w http.ResponseWriter, r *http.Request) (int, bool) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return 0, false
+	}
+	hop, _, trusted := cluster.InboundHop(r, h.secret, time.Now())
+	if !trusted || hop > cluster.MaxHops {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return 0, false
+	}
+	return hop, true
+}
+
+func (h *clusterHandler) handleDeliver(w http.ResponseWriter, r *http.Request) {
+	hop, ok := h.authorize(w, r)
+	if !ok {
+		return
+	}
+	var req DeliverRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxClusterBodyBytes))
+	if err := dec.Decode(&req); err != nil {
+		http.Error(w, "invalid delivery payload", http.StatusBadRequest)
+		return
+	}
+	received := time.Unix(req.ReceivedAt, 0)
+	if req.ReceivedAt == 0 {
+		received = time.Now()
+	}
+	for idx := range req.Items {
+		if status, err := h.deliverOne(req.From, received, req.Items[idx]); err != nil {
+			h.logFail("cluster.deliver.fail", req.Items[idx].Address, hop, err)
+			http.Error(w, err.Error(), status)
+			return
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(map[string]int{"delivered": len(req.Items)}); err != nil {
+		h.logFail("cluster.deliver.encode_fail", "", hop, err)
+	}
+}
+
+func (h *clusterHandler) deliverOne(from string, received time.Time, item DeliverItem) (int, error) {
+	path, status, err := h.resolveLocalPath(item.Address, item.CatchAll, item.TargetNode)
+	if err != nil {
+		return status, err
+	}
+	raw, err := base64.StdEncoding.DecodeString(item.RawB64)
+	if err != nil {
+		return http.StatusBadRequest, fmt.Errorf("invalid raw_b64: %w", err)
+	}
+	stored := withReturnPath(raw, from)
+	if item.StoredB64 != "" {
+		stored, err = base64.StdEncoding.DecodeString(item.StoredB64)
+		if err != nil {
+			return http.StatusBadRequest, fmt.Errorf("invalid stored_b64: %w", err)
+		}
+	}
+	if err := fileDelivery(h.accounts, from, item.Address, path, raw, stored, received, item.Folder); err != nil {
+		return http.StatusServiceUnavailable, err
+	}
+	return http.StatusOK, nil
+}
+
+func (h *clusterHandler) handleQuotaCheck(w http.ResponseWriter, r *http.Request) {
+	hop, ok := h.authorize(w, r)
+	if !ok {
+		return
+	}
+	var req QuotaCheckRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxQuotaBodyBytes)).Decode(&req); err != nil {
+		http.Error(w, "invalid quota request", http.StatusBadRequest)
+		return
+	}
+	path, status, err := h.resolveLocalPath(req.Address, false, req.TargetNode)
+	if err != nil {
+		http.Error(w, err.Error(), status)
+		return
+	}
+	over, qErr := queryLocalQuota(path, req.Kind)
+	if qErr != nil {
+		h.logFail("cluster.quota.err", req.Address, hop, qErr)
+		http.Error(w, "quota check failed", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(map[string]bool{"over": over}); err != nil {
+		h.logFail("cluster.quota.encode_fail", req.Address, hop, err)
+	}
+}
+
+func queryLocalQuota(path, kind string) (bool, error) {
+	st, err := objectstore.OpenExisting(path)
+	if err != nil {
+		if errors.Is(err, objectstore.ErrNotProvisioned) {
+			return false, nil
+		}
+		return false, err
+	}
+	defer func() {
+		if cerr := closeMailbox(st); cerr != nil {
+			logStoreCloseFailure("cluster-quota", path, cerr)
+		}
+	}()
+	if kind == "send" {
+		return sendQuotaExceeded(st), nil
+	}
+	return st.OverReceiveQuota()
+}
+
+func (h *clusterHandler) resolveLocalPath(addr string, catchAll bool, targetNode int) (string, int, error) {
+	if h.router != nil && !h.router.IsLocal(targetNode) {
+		return "", http.StatusConflict, fmt.Errorf("target node %d is not local to node %d", targetNode, h.router.LocalNodeID())
+	}
+	if path, code, err := h.lookupDirectPath(addr); code != http.StatusNotFound {
+		return path, code, err
+	}
+	if catchAll {
+		if t, ok := resolveCatchAllTarget(h.accounts, addr); ok && !t.remote {
+			return t.path, http.StatusOK, nil
+		}
+	}
+	return "", http.StatusNotFound, fmt.Errorf("recipient %q not local", addr)
+}
+
+func (h *clusterHandler) lookupDirectPath(addr string) (string, int, error) {
+	rr, ok := h.accounts.(routeResolver)
+	if !ok {
+		if path, found := h.accounts.Resolve(addr); found {
+			return path, http.StatusOK, nil
+		}
+		return "", http.StatusNotFound, nil
+	}
+	path, hs, found := rr.ResolveRoute(addr)
+	if !found {
+		return "", http.StatusNotFound, nil
+	}
+	if h.router != nil && !h.router.IsLocal(hs) {
+		return "", http.StatusConflict, fmt.Errorf("recipient homed on node %d", hs)
+	}
+	return path, http.StatusOK, nil
+}
+
+func (h *clusterHandler) logFail(name, addr string, hop int, err error) {
+	if h.logger == nil {
+		return
+	}
+	h.logger.Emit(logging.Event{
+		Level: logging.LevelWarn, Subsystem: logging.MTA, Name: name, User: addr,
+		Fields: logging.Fields{"hop": hop}, Err: err.Error(),
+	})
+}

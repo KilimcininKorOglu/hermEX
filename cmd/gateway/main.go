@@ -23,9 +23,11 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	_ "github.com/go-sql-driver/mysql"
 
+	"hermex/internal/cluster"
 	"hermex/internal/config"
 	"hermex/internal/directory"
 	"hermex/internal/gateway"
@@ -47,12 +49,19 @@ func main() {
 	}
 
 	gw := resolveGateway(cfg)
-	h := routeHandler(gw)
 	addr := gw.addr
 	logger, logClose := logging.Build("hermex-gateway", cfg.LogDSN(), cfg.LogSpillDir)
 
 	db, dir := openCertStore(cfg)
 	dir.SetLogger(logger)
+	podSecret := cfg.InternalPodSecretBytes()
+	router := cluster.NewRouter(cfg.NodeIDValue(), cfg.ClusterEdgeOnly, dir, dir, logger)
+	h := routeHandlerWithCluster(gw, gateway.ClusterProxyConfig{
+		Router:         router,
+		InternalSecret: podSecret,
+		WebmailSecret:  []byte(cfg.WebmailSecret),
+		Logger:         logger,
+	})
 	// Serve this server's own MTA-STS policy for mta-sts.<domain> requests before
 	// proxying everything else; the front door is the HTTPS host the policy lives on.
 	h = withMTASTS(cfg, dir, logger, h)
@@ -68,15 +77,17 @@ func main() {
 	}
 
 	// Per-client HTTP request limiter at the front door, keyed on the peer address
-	// (the gateway is the outermost hop, so no X-Forwarded-For is trusted here).
-	// The settings are read at startup and re-read every minute, so an operator's
-	// change applies without a restart; the limiter is off until enabled and a read
-	// failure leaves it as it is.
+	// (the gateway is the outermost hop, so no X-Forwarded-For is trusted here except
+	// signed inter-pod cluster hops).
 	httpLimiter := httplimit.NewLimiter()
 	httplimit.Apply("hermex-gateway", logger, httpLimiter, dir.GetHTTPRateLimitSettings)
 	go httplimit.RunMaintenance("hermex-gateway", logger, httpLimiter, dir.GetHTTPRateLimitSettings)
 	go logging.RunSpillLimit(context.Background(), "hermex-gateway", logger, dir.GetLogSpillLimitMB)
-	hs, err := serve.New(addr, h, tlsSrc, logger, logging.Gateway, httpLimiter, serve.FrontDoor())
+	trustHop := serve.TrustForwardedIf(func(r *http.Request) bool {
+		_, _, ok := cluster.InboundHop(r, podSecret, time.Now())
+		return ok
+	})
+	hs, err := serve.New(addr, h, tlsSrc, logger, logging.Gateway, httpLimiter, serve.FrontDoor(), trustHop)
 	if err != nil {
 		log.Fatalf("hermex-gateway: %v", err)
 	}
@@ -94,7 +105,7 @@ func main() {
 	if p, ok := tlsSrc.(*tlscert.Provider); ok && p.TLSEnabled() {
 		checks = append(checks, tlscert.ExpiryCheck(p))
 	}
-	comps := append([]lifecycle.Component{hs},
+	comps := append([]lifecycle.Component{hs, lifecycle.Loop(router.RunMaintenance)},
 		health.Components(cfg.HealthAddrFor("gateway"), "gateway", checks...)...)
 	if cfg.GatewayHTTPAddr != "" {
 		// Plain-HTTP listener that only redirects to https, so a bare name or an
@@ -116,6 +127,10 @@ func main() {
 // Both EWS and ActiveSync serve /autodiscover/autodiscover.xml; the gateway routes
 // it to EWS, which answers in the mobilesync schema when the device asks for it.
 func routeHandler(gw gatewaySettings) http.Handler {
+	return routeHandlerWithCluster(gw, gateway.ClusterProxyConfig{})
+}
+
+func routeHandlerWithCluster(gw gatewaySettings, clusterCfg gateway.ClusterProxyConfig) http.Handler {
 	h, err := gateway.Handler([]gateway.Route{
 		{Prefix: "/mapi/", Target: gw.backendMapi},
 		{Prefix: "/rpc/", Target: gw.backendMapi},
@@ -134,12 +149,13 @@ func routeHandler(gw gatewaySettings) http.Handler {
 		// TLS reports posted over HTTPS (RFC 8460 §3), the rua=https: target the
 		// admin panel prescribes in each domain's _smtp._tls record.
 		{Prefix: "/tlsrpt", Target: gw.backendMta},
+		{Prefix: "/_internal/cluster/", Target: gw.backendMta},
 		{Prefix: "/", Target: gw.backendWebmail},
 	})
 	if err != nil {
 		log.Fatalf("hermex-gateway: %v", err)
 	}
-	return withAdminHost(gw, h)
+	return withAdminHost(gw, gateway.WithClusterProxy(clusterCfg, h))
 }
 
 // withAdminHost sends every request whose Host is the configured admin host name

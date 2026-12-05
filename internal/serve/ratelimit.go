@@ -18,14 +18,13 @@ func clientKey(r *http.Request) string {
 	return clientnet.Key(ClientAddr(r))
 }
 
-// stripForwardedFor deletes any X-Forwarded-For the client supplied, so nothing
-// downstream mistakes an attacker-chosen address for the real client. Only the
-// outermost server (the gateway) installs it: there the header can only be a
-// forgery, since no proxy of ours has run yet. The reverse proxy then writes the
-// header itself from the peer address, which is what the backends read.
-func stripForwardedFor(h http.Handler) http.Handler {
+// stripForwardedFor deletes any X-Forwarded-For the client supplied unless trust
+// returns true (e.g. a signed inter-pod hop from another cluster gateway).
+func stripForwardedFor(h http.Handler, trust func(*http.Request) bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.Header.Del("X-Forwarded-For")
+		if trust == nil || !trust(r) {
+			r.Header.Del("X-Forwarded-For")
+		}
 		h.ServeHTTP(w, r)
 	})
 }

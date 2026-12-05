@@ -204,8 +204,10 @@ func logPassFailure(pass, subject string, fields logging.Fields, cause any) {
 // the From of an out-of-office auto-reply) and the mailbox store path it
 // delivers to.
 type target struct {
-	addr string
-	path string
+	addr       string
+	path       string
+	homeserver int
+	remote     bool
 	// catchAll marks a recipient no account owns, filed into its domain's catch-all
 	// mailbox. The delivered message records the address, because that address need
 	// not appear in any header of the message itself.
@@ -399,16 +401,14 @@ func (s *session) tempRouteFailure(to string, err error) error {
 // delivery target; an unresolved address is refused unless this is an
 // authenticated submission relaying to an external domain.
 func (s *session) routeRecipient(to, notify, orcpt string) error {
-	if path, ok := s.accounts.Resolve(to); ok {
-		return s.routeResolved(to, path, notify)
+	if t, ok := resolveDeliveryTarget(s.accounts, to); ok {
+		return s.routeResolvedTarget(t, notify)
 	}
 	// A domain may collect the local parts it does not have in one mailbox. This is
 	// the only place that fallback applies: every other address lookup, authentication
 	// above all, stays exact.
-	if catch, ok := s.accounts.(directory.CatchAllResolver); ok {
-		if path, ok := catch.ResolveCatchAll(to); ok {
-			return s.routeCatchAll(to, path)
-		}
+	if t, ok := resolveCatchAllTarget(s.accounts, to); ok {
+		return s.routeResolvedCatchAll(t)
 	}
 	if handled, err := s.srsBounce(to); handled {
 		return err
@@ -445,28 +445,29 @@ func (s *session) routeSubmissionRelay(to, notify, orcpt string) error {
 
 // routeLocal accepts a recipient that resolves to a local mailbox.
 func (s *session) routeLocal(to, path string) error {
-	if err := overReceiveQuota(path); err != nil {
+	return s.routeTargetQuotaAndGreylist(target{addr: to, path: path})
+}
+
+func (s *session) routeTargetQuotaAndGreylist(t target) error {
+	if err := overReceiveQuotaFor(t); err != nil {
 		return err
 	}
 	// Greylist a first-contact triplet from unauthenticated intake: defer with a
 	// temporary failure so a legitimate MTA retries. Authenticated submission,
 	// allowlisted senders, and bounces are exempt; a store error fails open.
-	if s.authUser == "" && s.greylist != nil && s.greylist.ShouldDefer(clientIP(s.remoteAddr), s.from, to) {
+	if s.authUser == "" && s.greylist != nil && s.greylist.ShouldDefer(clientIP(s.remoteAddr), s.from, t.addr) {
 		return &smtp.TempError{Message: "4.7.1 greylisted, please retry shortly"}
 	}
-	s.targets = append(s.targets, target{addr: to, path: path})
+	s.targets = append(s.targets, t)
 	return nil
 }
 
 // routeCatchAll accepts a recipient no account owns, filing it into its domain's catch-all
 // mailbox. It takes the same quota and greylist decisions as an ordinary local recipient,
 // and marks the target so the delivered message records the address it was sent to.
-func (s *session) routeCatchAll(to, path string) error {
-	if err := s.routeLocal(to, path); err != nil {
-		return err
-	}
-	s.targets[len(s.targets)-1].catchAll = true
-	return nil
+func (s *session) routeResolvedCatchAll(t target) error {
+	t.catchAll = true
+	return s.routeTargetQuotaAndGreylist(t)
 }
 
 // routeListMember files one expanded distribution-list member: a local mailbox
@@ -474,9 +475,9 @@ func (s *session) routeCatchAll(to, path string) error {
 // member is relayed when a spool is available. A member that resolves to nothing
 // is dropped, a list must not bounce because one member went stale.
 func (s *session) routeListMember(m, notify, listDomain string) {
-	if path, ok := s.accounts.Resolve(m); ok {
-		if overReceiveQuota(path) == nil {
-			s.targets = append(s.targets, target{addr: m, path: path})
+	if t, ok := resolveDeliveryTarget(s.accounts, m); ok {
+		if overReceiveQuotaFor(t) == nil {
+			s.targets = append(s.targets, t)
 		}
 		return
 	}
@@ -532,17 +533,23 @@ func overReceiveQuota(path string) error {
 // governs only local senders, and an infra hiccup must never strand a user's
 // mail. The limit is in KiB, 0 means unlimited, and the comparison is 64-bit.
 func overSendQuota(accounts directory.Accounts, sender string) error {
-	path, ok := accounts.Resolve(sender)
+	t, ok := resolveDeliveryTarget(accounts, sender)
 	if !ok {
 		return nil
 	}
-	st, err := objectstore.Open(path)
+	if t.remote {
+		if checkRemoteQuota(t.homeserver, sender, "send") {
+			return &smtp.PermError{Message: "5.2.2 mailbox is full (over send quota)"}
+		}
+		return nil
+	}
+	st, err := objectstore.Open(t.path)
 	if err != nil {
 		return nil
 	}
 	over := sendQuotaExceeded(st)
 	if cerr := closeMailbox(st); cerr != nil {
-		logStoreCloseFailure("over-send-quota", path, cerr)
+		logStoreCloseFailure("over-send-quota", t.path, cerr)
 	}
 	if over {
 		return &smtp.PermError{Message: "5.2.2 mailbox is full (over send quota)"}
@@ -759,20 +766,30 @@ func (s *session) recordVerdict(v antispam.Verdict, ip net.IP, reasons string, r
 	}
 }
 
-// deliverTargets files the message into every local recipient's mailbox.
+// deliverTargets files the message into every local and remote recipient's mailbox.
 func (s *session) deliverTargets(sc scoring, received time.Time) error {
+	batches := map[int][]DeliverItem{}
 	for _, t := range s.targets {
 		tRaw, tFolder := s.recipientFiling(t, sc)
 		tRaw = markDeliveryHeaders(t, tRaw)
+		if t.remote {
+			appendRemoteBatch(batches, t, tRaw, nil, tFolder)
+			continue
+		}
 		if err := deliver(s.accounts, s.from, t.addr, t.path, tRaw, received, tFolder); err != nil {
 			s.logDeliveryFailure(t, err)
-			// A store failure is transient (the mailbox is there, the disk or the
-			// database is not answering), so defer rather than reject: a permanent
-			// reply would make the sender bounce mail this server can accept later.
-			// The error names the mailbox path on disk, so it never reaches the wire.
 			return &smtp.TempError{Message: "4.3.0 could not deliver the message, please retry later"}
 		}
 		s.logger.Emit(logging.Event{Level: logging.LevelInfo, Subsystem: logging.MTA, Name: "delivery.ok", User: t.addr, RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from}})
+	}
+	if err := flushRemoteBatches(batches, s.from, received); err != nil {
+		s.logDeliveryFailure(target{addr: "remote-batch", path: ""}, err)
+		return &smtp.TempError{Message: "4.3.0 could not deliver the message, please retry later"}
+	}
+	for _, items := range batches {
+		for idx := range items {
+			s.logger.Emit(logging.Event{Level: logging.LevelInfo, Subsystem: logging.MTA, Name: "delivery.ok", User: items[idx].Address, RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from}})
+		}
 	}
 	return nil
 }
@@ -1027,23 +1044,27 @@ func DeliverRetrieved(accounts directory.Accounts, recipient string, raw []byte,
 // arrived, which the passes that answer or forward it read.
 func deliverEach(accounts directory.Accounts, from string, recipients []string, raw, stored []byte, received time.Time) (unresolved []string, err error) {
 	if accounts == nil {
-		// A caller with no directory (a daemon that stores mail but never
-		// delivers it, and its tests) can reach this through a notification path.
-		// Every recipient is unresolvable rather than a panic, which is also what
-		// the caller reports.
 		return append([]string(nil), recipients...), nil
 	}
+	batches := map[int][]DeliverItem{}
 	for _, rcpt := range recipients {
-		path, ok := accounts.Resolve(rcpt)
+		t, ok := resolveDeliveryTarget(accounts, rcpt)
 		if !ok {
 			unresolved = append(unresolved, rcpt)
 			continue
 		}
 		tRaw := markDeliveryHeaders(target{addr: rcpt}, raw)
 		tStored := markDeliveryHeaders(target{addr: rcpt}, stored)
-		if err := fileDelivery(accounts, from, rcpt, path, tRaw, tStored, received, int64(mapi.PrivateFIDInbox)); err != nil {
+		if t.remote {
+			appendRemoteBatch(batches, t, tRaw, tStored, int64(mapi.PrivateFIDInbox))
+			continue
+		}
+		if err := fileDelivery(accounts, from, rcpt, t.path, tRaw, tStored, received, int64(mapi.PrivateFIDInbox)); err != nil {
 			return unresolved, err
 		}
+	}
+	if err := flushRemoteBatches(batches, from, received); err != nil {
+		return unresolved, err
 	}
 	return unresolved, nil
 }
