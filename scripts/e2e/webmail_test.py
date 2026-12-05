@@ -500,6 +500,105 @@ def test_undo_send(cfg: WebmailConfig, hdrs: dict[str, str]) -> None:
         _undo_send_restore(cfg, hdrs, orig_delay, draft_id)
 
 
+def _find_mail_by_subject(cfg: WebmailConfig, hdrs: dict[str, str], folder: str, subj: str, tries: int = 16) -> str:
+    import time as _t
+    for _ in range(tries):
+        _, _, body = web_req(cfg.opener, cfg.base_url, f"/api/v1/mail/{folder}?limit=10", headers=hdrs)
+        for m in (parse_json_obj(body) or {}).get("emails") or []:
+            if isinstance(m, dict) and m.get("subject") == subj and m.get("id"):
+                return str(m["id"])
+        _t.sleep(0.5)
+    return ""
+
+
+def _delete_mail_if_present(cfg: WebmailConfig, hdrs: dict[str, str], msg_id: str) -> None:
+    if msg_id:
+        web_req(cfg.opener, cfg.base_url, f"/api/v1/mail/delete?id={urllib.parse.quote(msg_id)}", "DELETE", headers=hdrs)
+
+
+def test_openpgp_lifecycle(cfg: WebmailConfig, hdrs: dict[str, str]) -> None:
+    st_init, _, b_init = web_req(cfg.opener, cfg.base_url, "/api/v1/openpgp/key", headers=hdrs)
+    init_obj = parse_json_obj(b_init) or {}
+    had_existing = st_init == 200 and init_obj.get("hasKeys") is not False
+    record("OpenPGP_GET_initial", st_init == 200, f"status={st_init} existing={had_existing}")
+    if had_existing:
+        return
+
+    subj = f"E2E OpenPGP {uuid.uuid4().hex[:6]}"
+    inbox_id = ""
+    sent_id = ""
+    try:
+        st_bad, _, _ = web_req(
+            cfg.opener, cfg.base_url, "/api/v1/openpgp/key", "POST",
+            json_body={"mode": "browser", "publicKey": "invalid", "privateKey": "-----BEGIN PGP " + "PRIVATE KEY BLOCK-----"},
+            headers=hdrs,
+        )
+        record("OpenPGP_reject_browser_privateKey_400", st_bad == 400, f"status={st_bad}")
+
+        st_gen, _, b_gen = web_req(
+            cfg.opener, cfg.base_url, "/api/v1/openpgp/generate", "POST",
+            json_body={"name": "E2E OpenPGP", "algorithm": "curve25519", "expiryDays": 30},
+            headers=hdrs,
+        )
+        gen_obj = parse_json_obj(b_gen) or {}
+        key_obj = gen_obj.get("key") if isinstance(gen_obj.get("key"), dict) else {}
+        pub_armor = str(key_obj.get("publicKey") or "")
+        rev_armor = str(gen_obj.get("revocationCertificate") or "")
+        record(
+            "OpenPGP_generate_curve25519",
+            st_gen == 200 and len(str(key_obj.get("fingerprint") or "")) == 40 and "BEGIN PGP PUBLIC KEY BLOCK" in pub_armor and bool(rev_armor),
+            f"status={st_gen} mode={key_obj.get('mode')}",
+        )
+
+        st_rev, _, b_rev = web_req(cfg.opener, cfg.base_url, "/api/v1/openpgp/revocation", headers=hdrs)
+        record("OpenPGP_get_revocation", st_rev == 200 and bool((parse_json_obj(b_rev) or {}).get("revocation")), f"status={st_rev}")
+
+        st_rcp, _, b_rcp = web_req(cfg.opener, cfg.base_url, f"/api/v1/openpgp/recipient?address={urllib.parse.quote(cfg.user)}", headers=hdrs)
+        record("OpenPGP_recipient_lookup", st_rcp == 200 and "BEGIN PGP PUBLIC KEY BLOCK" in str((parse_json_obj(b_rcp) or {}).get("publicKey") or ""), f"status={st_rcp}")
+
+        kr_addr = f"peer-{uuid.uuid4().hex[:5]}@hermesdns.com"
+        st_kput, _, _ = web_req(cfg.opener, cfg.base_url, "/api/v1/openpgp/keyring", "POST", json_body={"address": kr_addr, "publicKey": pub_armor}, headers=hdrs)
+        _, _, b_klist = web_req(cfg.opener, cfg.base_url, "/api/v1/openpgp/keyring", headers=hdrs)
+        k_listed = any(isinstance(k, dict) and k.get("address") == kr_addr for k in ((parse_json_obj(b_klist) or {}).get("keys") or []))
+        st_kdel, _, _ = web_req(cfg.opener, cfg.base_url, f"/api/v1/openpgp/keyring?address={urllib.parse.quote(kr_addr)}", "DELETE", headers=hdrs)
+        record("OpenPGP_keyring_crud", st_kput == 200 and k_listed and st_kdel == 200, f"put={st_kput} listed={k_listed} del={st_kdel}")
+
+        st_send, _, _ = web_req(
+            cfg.opener, cfg.base_url, "/api/v1/mail/send", "POST",
+            json_body={
+                "to": [cfg.user],
+                "subject": subj,
+                "body": "E2E OpenPGP signed and encrypted body",
+                "signMessage": True,
+                "encryptMessage": True,
+                "cryptoProtocol": "openpgp",
+                "attachPublicKey": True,
+            },
+            headers=hdrs,
+        )
+        inbox_id = _find_mail_by_subject(cfg, hdrs, "inbox", subj) if st_send == 200 else ""
+        sent_id = _find_mail_by_subject(cfg, hdrs, "sent", subj, tries=4) if st_send == 200 else ""
+        pgp_ok = False
+        detail_info = f"send={st_send} inbox={inbox_id}"
+        if inbox_id:
+            st_msg, _, b_msg = web_req(cfg.opener, cfg.base_url, f"/api/v1/mail/message?id={urllib.parse.quote(inbox_id)}", headers=hdrs)
+            mdata = parse_json_obj(b_msg) or {}
+            pgp_ok = (
+                st_msg == 200
+                and mdata.get("pgpSigned") is True
+                and mdata.get("pgpEncrypted") is True
+                and mdata.get("pgpVerified") is True
+                and "E2E OpenPGP signed and encrypted body" in str(mdata.get("body") or "")
+            )
+            detail_info = f"st={st_msg} signed={mdata.get('pgpSigned')} enc={mdata.get('pgpEncrypted')} ver={mdata.get('pgpVerified')}"
+        record("OpenPGP_send_receive_sign_encrypt", st_send == 200 and pgp_ok, detail_info)
+    finally:
+        _delete_mail_if_present(cfg, hdrs, inbox_id)
+        _delete_mail_if_present(cfg, hdrs, sent_id)
+        st_del, _, _ = web_req(cfg.opener, cfg.base_url, "/api/v1/openpgp/key", "DELETE", headers=hdrs)
+        record("OpenPGP_delete_cleanup", st_del == 200, f"status={st_del}")
+
+
 def run_tests(args: argparse.Namespace) -> int:
     opener, cj = build_opener(args.insecure)
     cfg = WebmailConfig(
@@ -518,6 +617,7 @@ def run_tests(args: argparse.Namespace) -> int:
     test_undo_send(cfg, hdrs)
     test_snooze_and_canned_responses(cfg, hdrs)
     test_profile_office_roundtrip(cfg, hdrs)
+    test_openpgp_lifecycle(cfg, hdrs)
 
     st, _, _ = web_req(cfg.opener, cfg.base_url, "/api/v1/auth/logout", "POST", json_body={}, headers=hdrs)
     record("Webmail_logout", st in (200, 204), f"status={st}")

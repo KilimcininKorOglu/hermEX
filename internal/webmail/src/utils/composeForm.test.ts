@@ -93,12 +93,15 @@ describe("send checks", () => {
     expect(scheduledInstant("2026-09-01T00:00:00Z", toISO, Date.parse("2026-06-01T00:00:00Z"))).toEqual({ iso: "2026-09-01T00:00:00Z" })
   })
 
-  it("refuses S/MIME on a scheduled send and a locked browser key", () => {
+  it("refuses S/MIME and OpenPGP on a scheduled send and a locked browser key", () => {
     const base = { sign: true, encrypt: false, scheduled: false, browserKey: true, unlocked: true }
     expect(smimeBlock({ ...base, sign: false })).toBeNull()
     expect(smimeBlock({ ...base, scheduled: true })).toBe("compose.smimeNoSchedule")
     expect(smimeBlock({ ...base, unlocked: false })).toBe("compose.smimeLocked")
     expect(smimeBlock({ ...base, unlocked: false, browserKey: false })).toBeNull()
+    expect(smimeBlock({ ...base, protocol: "openpgp", scheduled: true })).toBe("compose.openpgpNoSchedule")
+    expect(smimeBlock({ ...base, protocol: "openpgp", unlocked: false })).toBe("compose.openpgpLocked")
+    expect(smimeBlock({ ...base, protocol: "openpgp", unlocked: false, browserKey: false })).toBeNull()
   })
 
   it("spots a mention of an attachment", () => {

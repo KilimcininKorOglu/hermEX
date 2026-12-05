@@ -14,6 +14,7 @@ import (
 	"hermex/internal/mapi"
 	"hermex/internal/mime"
 	"hermex/internal/objectstore"
+	pgplib "hermex/internal/openpgp"
 	"hermex/internal/smime"
 )
 
@@ -200,33 +201,39 @@ func collectAttachments(root *mime.Part, inlined map[string]bool) []attachmentJS
 
 // mailDetailJSON is the full Mail shape returned for a single message read.
 type mailDetailJSON struct {
-	ID             string           `json:"id"`
-	From           string           `json:"from"`
-	FromName       string           `json:"fromName"`
-	To             []string         `json:"to"`
-	Cc             []string         `json:"cc,omitempty"`
-	Bcc            []string         `json:"bcc,omitempty"` // present on the author's own copy (a draft)
-	Subject        string           `json:"subject"`
-	Body           string           `json:"body"`
-	BodyType       string           `json:"bodyType"` // "html" or "text"; a "text" body is escaped by the reader
-	Preview        string           `json:"preview"`
-	Date           string           `json:"date"`
-	Read           bool             `json:"read"`
-	Starred        bool             `json:"starred"`
-	Folder         string           `json:"folder"`
-	HasAttachments bool             `json:"hasAttachments"`
-	Size           int              `json:"size"`
-	SenderTrusted  bool             `json:"senderTrusted,omitempty"` // sender is safe-listed → auto-load remote images
-	Attachments    []attachmentJSON `json:"attachments,omitempty"`
-	SmimeSigned    bool             `json:"smimeSigned,omitempty"`
-	SmimeEncrypted bool             `json:"smimeEncrypted,omitempty"`
-	SmimeVerified  bool             `json:"smimeVerified,omitempty"`
-	SmimeSignedBy  string           `json:"smimeSignedBy,omitempty"`
-	FollowupStatus int32            `json:"followupStatus,omitempty"` // 0 none, 1 complete, 2 flagged
-	FollowupColor  int32            `json:"followupColor,omitempty"`  // 1..6 (purple..red)
-	FollowupDue    string           `json:"followupDue,omitempty"`    // RFC3339, empty when unset
-	Labels         []string         `json:"labels,omitempty"`         // category labels (PidNameKeywords)
-	Annotatable    bool             `json:"annotatable"`              // the mail has a Message-ID a note can link to
+	ID                string           `json:"id"`
+	From              string           `json:"from"`
+	FromName          string           `json:"fromName"`
+	To                []string         `json:"to"`
+	Cc                []string         `json:"cc,omitempty"`
+	Bcc               []string         `json:"bcc,omitempty"` // present on the author's own copy (a draft)
+	Subject           string           `json:"subject"`
+	Body              string           `json:"body"`
+	BodyType          string           `json:"bodyType"` // "html" or "text"; a "text" body is escaped by the reader
+	Preview           string           `json:"preview"`
+	Date              string           `json:"date"`
+	Read              bool             `json:"read"`
+	Starred           bool             `json:"starred"`
+	Folder            string           `json:"folder"`
+	HasAttachments    bool             `json:"hasAttachments"`
+	Size              int              `json:"size"`
+	SenderTrusted     bool             `json:"senderTrusted,omitempty"` // sender is safe-listed → auto-load remote images
+	Attachments       []attachmentJSON `json:"attachments,omitempty"`
+	SmimeSigned       bool             `json:"smimeSigned,omitempty"`
+	SmimeEncrypted    bool             `json:"smimeEncrypted,omitempty"`
+	SmimeVerified     bool             `json:"smimeVerified,omitempty"`
+	SmimeSignedBy     string           `json:"smimeSignedBy,omitempty"`
+	PgpSigned         bool             `json:"pgpSigned,omitempty"`
+	PgpEncrypted      bool             `json:"pgpEncrypted,omitempty"`
+	PgpVerified       bool             `json:"pgpVerified,omitempty"`
+	PgpSignedBy       string           `json:"pgpSignedBy,omitempty"`
+	PgpKeyFingerprint string           `json:"pgpKeyFingerprint,omitempty"`
+	PgpInline         bool             `json:"pgpInline,omitempty"`
+	FollowupStatus    int32            `json:"followupStatus,omitempty"` // 0 none, 1 complete, 2 flagged
+	FollowupColor     int32            `json:"followupColor,omitempty"`  // 1..6 (purple..red)
+	FollowupDue       string           `json:"followupDue,omitempty"`    // RFC3339, empty when unset
+	Labels            []string         `json:"labels,omitempty"`         // category labels (PidNameKeywords)
+	Annotatable       bool             `json:"annotatable"`              // the mail has a Message-ID a note can link to
 	// ReceiptRequested asks the reader whether to send the read receipt the message
 	// is still waiting for; it is set only when the reader chose to be asked.
 	ReceiptRequested bool          `json:"receiptRequested,omitempty"`
@@ -266,6 +273,7 @@ func (s *Server) handleMailMessage(w http.ResponseWriter, r *http.Request) {
 	d := buildMailDetail(raw, folder, uid)
 	d.Auth = extractMailAuth(raw, s.hostname)
 	s.applySmimeStatus(&d, st, raw)
+	s.applyOpenPGPStatus(&d, st, raw)
 	// A read-only delegate neither marks the message nor answers for its receipt.
 	if m, becameRead := markReadOnOpen(&d, mb, fid, uid); m != nil && mb.writeAllowed(fid) {
 		s.receiptOnRead(&d, mb, m.ID, becameRead)
@@ -305,6 +313,49 @@ func (s *Server) applySmimeStatus(d *mailDetailJSON, st *objectstore.Store, raw 
 	case d.SmimeSigned && !d.SmimeEncrypted:
 		d.SmimeVerified, d.SmimeSignedBy = s.smimeStatusFor(raw, d.From)
 	}
+}
+
+func (s *Server) applyOpenPGPStatus(d *mailDetailJSON, st *objectstore.Store, raw []byte) {
+	inlineEnc := pgplib.IsInlineEncrypted(raw)
+	inlineSig := pgplib.IsInlineSigned(raw)
+	d.PgpEncrypted = pgplib.IsEncrypted(raw) || inlineEnc
+	d.PgpSigned = pgplib.IsSigned(raw) || inlineSig
+	d.PgpInline = inlineEnc || inlineSig
+	switch {
+	case d.PgpEncrypted && isOpenPGPServerMode(st):
+		content, ps := s.openpgpOpen(st, raw, d.From)
+		applyDecryptedPGPContent(d, content, ps)
+	case d.PgpSigned && !d.PgpEncrypted:
+		_, ps := s.openpgpOpen(st, raw, d.From)
+		d.PgpVerified = ps.Verified
+		d.PgpSignedBy = ps.SignedBy
+		d.PgpKeyFingerprint = ps.KeyFingerprint
+	}
+}
+
+func applyDecryptedPGPContent(d *mailDetailJSON, content []byte, ps openpgpStatus) {
+	if !bytesContainsPGPMessage(content) && !ps.Inline {
+		inner := mime.ParseStructure(content)
+		innerBody, isHTML := bestBody(inner)
+		body, inlined := inlineCIDImages(innerBody, inner)
+		d.Body = body
+		d.BodyType = bodyTypeName(isHTML)
+		d.Attachments = collectAttachments(inner, inlined)
+		d.HasAttachments = len(d.Attachments) > 0
+	} else if len(content) > 0 {
+		d.Body = string(content)
+		d.BodyType = "text"
+	}
+	if ps.Signed {
+		d.PgpSigned = true
+	}
+	d.PgpVerified = ps.Verified
+	d.PgpSignedBy = ps.SignedBy
+	d.PgpKeyFingerprint = ps.KeyFingerprint
+}
+
+func bytesContainsPGPMessage(b []byte) bool {
+	return len(b) > 0 && strings.Contains(string(b), "-----BEGIN PGP MESSAGE-----")
 }
 
 // markReadOnOpen reports the message's flags and marks it \Seen, preserving its

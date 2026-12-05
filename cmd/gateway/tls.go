@@ -159,12 +159,16 @@ func acmeNames(dir mtastsDirectory, hostname, adminHost string, logger *logging.
 		logger.Warn(logging.TLS, "settings.read", logging.Fields{"detail": "MTA-STS settings unreadable; mta-sts hosts left out of the ACME names", "error": err.Error()})
 	}
 	active := make([]string, 0, len(domains))
+	var wkdExtra []string
 	for _, d := range domains {
 		if d.Status == 0 {
 			active = append(active, d.Name)
+			if d.WKDEnabled {
+				wkdExtra = append(wkdExtra, "openpgpkey."+strings.ToLower(d.Name))
+			}
 		}
 	}
-	return expandACMENames(active, hostname, sts.Enabled, adminHost), nil
+	return expandACMENames(active, hostname, sts.Enabled, append(wkdExtra, adminHost)...), nil
 }
 
 // expandACMENames builds the certificate name set: the server's own hostname plus,

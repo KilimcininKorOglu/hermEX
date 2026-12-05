@@ -224,6 +224,8 @@
     "yes": "Evet",
     "no": "Hayır",
     "savePolicy": "Cihaz ilkesini kaydet",
+    "openpgpTitle": "OpenPGP key",
+    "openpgpDesc": "Kullanıcının yapılandırdığı OpenPGP kimliğine ait salt okunur metadata bilgisi (private key asla gösterilmez).",
     "deleteTitle": "Bu kullanıcıyı sil",
     "deleteDesc": "Hesap dizinden kaldırılır. Bu işlem geri alınamaz.",
     "confirmDelete": "{0} silinsin mi? Bu işlem geri alınamaz.",
@@ -347,5 +349,18 @@
     "addFailed": "Eklenemedi.",
     "deleteFailed": "Silinemedi.",
     "noEntry": "Böyle bir kayıt yok."
+  },
+  "userOpenPGP": {
+    "none": "Yapılandırılmış OpenPGP key yok.",
+    "mode": "Mod",
+    "fingerprint": "Fingerprint",
+    "algorithm": "Algoritma",
+    "status": "Durum",
+    "active": "Etkin",
+    "revoked": "İptal edilmiş",
+    "clear": "OpenPGP kimliğini temizle",
+    "confirmClear": "{0} için kayıtlı OpenPGP kimliği temizlensin mi? Temizlenen private key ve vault geri getirilemez.",
+    "unread": "OpenPGP durumu okunamadı.",
+    "clearFailed": "OpenPGP kimliği temizlenemedi."
   }
 }

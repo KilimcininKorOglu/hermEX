@@ -158,13 +158,13 @@ func verifyDomainUpdateAndBranding(t *testing.T, env *cliTestEnv, domID int64) {
 }
 
 func verifyDomainPartialUpdate(t *testing.T, env *cliTestEnv, domID int64) {
-	env.capture(runUpdateDomain, "update-domain", "clitest.test", "--title=Acme", "--plus-addressing=true", "--mta-sts=on", "--sieve-rule-mode=sieve_only")
+	env.capture(runUpdateDomain, "update-domain", "clitest.test", "--title=Acme", "--plus-addressing=true", "--mta-sts=on", "--wkd=on", "--sieve-rule-mode=sieve_only")
 	env.capture(runUpdateDomain, "update-domain", "clitest.test", "--tel=+90123")
 	dd, ok, err := env.dir.GetDomain(domID)
 	if err != nil || !ok {
 		t.Fatalf("GetDomain: ok=%t err=%v", ok, err)
 	}
-	if dd.Title != "Acme" || dd.Tel != "+90123" || dd.MaxUser != 25 || !dd.PlusAddressing || !dd.MTASTSEnabled || dd.SieveRuleMode != directory.SieveRuleModeSieveOnly {
+	if dd.Title != "Acme" || dd.Tel != "+90123" || dd.MaxUser != 25 || !dd.PlusAddressing || !dd.MTASTSEnabled || !dd.WKDEnabled || dd.SieveRuleMode != directory.SieveRuleModeSieveOnly {
 		t.Fatalf("GetDomain after partial updates = %+v", dd)
 	}
 }

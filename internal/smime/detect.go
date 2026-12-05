@@ -13,9 +13,23 @@ func mediaType(raw []byte) string {
 	return mt
 }
 
-// IsSigned reports whether raw is an RFC 5751 multipart/signed message.
+// IsSigned reports whether raw is an RFC 5751 S/MIME multipart/signed message
+// (explicitly excluding OpenPGP multipart/signed messages).
 func IsSigned(raw []byte) bool {
-	return mediaType(raw) == "multipart/signed"
+	mt, params, err := topMediaType(canonicalizeCRLF(raw))
+	if err != nil || mt != "multipart/signed" {
+		return false
+	}
+	proto := strings.ToLower(strings.TrimSpace(params["protocol"]))
+	return proto == "" || proto == "application/pkcs7-signature" || proto == "application/x-pkcs7-signature"
+}
+
+// IsOpenPGPSigned reports whether raw is an RFC 3156 OpenPGP/MIME signed
+// message: multipart/signed with the application/pgp-signature protocol.
+func IsOpenPGPSigned(raw []byte) bool {
+	mt, params, err := topMediaType(canonicalizeCRLF(raw))
+	return err == nil && mt == "multipart/signed" &&
+		strings.EqualFold(strings.TrimSpace(params["protocol"]), "application/pgp-signature")
 }
 
 // IsEncrypted reports whether raw is an RFC 5751 application/pkcs7-mime message
@@ -32,14 +46,13 @@ func IsEncrypted(raw []byte) bool {
 func IsOpenPGPEncrypted(raw []byte) bool {
 	mt, params, err := topMediaType(canonicalizeCRLF(raw))
 	return err == nil && mt == "multipart/encrypted" &&
-		strings.EqualFold(params["protocol"], "application/pgp-encrypted")
+		strings.EqualFold(strings.TrimSpace(params["protocol"]), "application/pgp-encrypted")
 }
 
 // IsSMIME reports whether raw is a signed or encrypted message, S/MIME or
-// OpenPGP (a multipart/signed of either protocol is IsSigned). These are exactly
-// the messages whose original bytes must be preserved verbatim, because
-// re-synthesizing the MIME tree would invalidate the signature or mangle the
-// envelope.
+// OpenPGP. These are the messages whose original bytes must be preserved
+// verbatim, because re-synthesizing the MIME tree would invalidate the
+// signature or mangle the envelope.
 func IsSMIME(raw []byte) bool {
-	return IsSigned(raw) || IsEncrypted(raw) || IsOpenPGPEncrypted(raw)
+	return IsSigned(raw) || IsOpenPGPSigned(raw) || IsEncrypted(raw) || IsOpenPGPEncrypted(raw)
 }

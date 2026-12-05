@@ -367,6 +367,11 @@
 </form>
 {{end}}
 </section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "key" "Title" "userDetail.openpgpTitle" "Desc" "userDetail.openpgpDesc")}}
+{{template "user-openpgp" .}}
+</section>
 </section>
 
 <section class="tabpanel">
@@ -503,4 +508,23 @@
 {{end}}
 </tbody>
 </table>
+</div>{{end}}
+
+
+{{define "user-openpgp"}}<div id="user-openpgp">
+{{if .OpenPGPError}}<p class="error">{{t .OpenPGPError}}</p>
+{{else if not .OpenPGP.Configured}}<p class="empty">{{t "userOpenPGP.none"}}</p>
+{{else}}
+<table class="dense"><tbody>
+<tr><th>{{t "userOpenPGP.mode"}}</th><td><span class="badge">{{.OpenPGP.Mode}}</span></td></tr>
+<tr><th>{{t "userOpenPGP.fingerprint"}}</th><td><code>{{.OpenPGP.Fingerprint}}</code></td></tr>
+<tr><th>{{t "userOpenPGP.algorithm"}}</th><td>{{.OpenPGP.Algorithm}} ({{.OpenPGP.Bits}} bit)</td></tr>
+<tr><th>{{t "userOpenPGP.status"}}</th><td>{{if .OpenPGP.Revoked}}{{t "userOpenPGP.revoked"}}{{else}}{{t "userOpenPGP.active"}}{{end}}</td></tr>
+{{if .OpenPGP.WKDURL}}<tr><th>WKD URL</th><td><code>{{.OpenPGP.WKDURL}}</code></td></tr>{{end}}
+</tbody></table>
+<form class="inline" hx-post="/admin/ui/users/{{.Email}}/openpgp/clear" hx-target="#user-openpgp" hx-swap="outerHTML"
+      hx-confirm="{{t "userOpenPGP.confirmClear" .Email}}" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<button type="submit" class="danger">{{t "userOpenPGP.clear"}}</button>
+</form>
+{{end}}
 </div>{{end}}

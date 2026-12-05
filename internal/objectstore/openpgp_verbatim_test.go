@@ -6,7 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ProtonMail/go-crypto/openpgp"
+
 	"hermex/internal/mapi"
+	pgplib "hermex/internal/openpgp"
 )
 
 // TestOpenPGPEncryptedIsServedVerbatim proves an OpenPGP/MIME encrypted message is
@@ -41,5 +44,39 @@ func TestOpenPGPEncryptedIsServedVerbatim(t *testing.T) {
 	mustNoErr(t, "read after the cache drop", err)
 	if !bytes.Equal(again, raw) {
 		t.Errorf("served form after the cache drop differs from the arrival bytes:\n%s", again)
+	}
+}
+
+func TestOpenPGPRealCiphertextDecryptionAfterCacheDrop(t *testing.T) {
+	aPub, aPriv, _, _, err := pgplib.GenerateKey("Alice", "alice@hermex.test", pgplib.AlgoCurve25519, "apass", 0)
+	mustNoErr(t, "gen alice", err)
+	bPub, bPriv, _, _, err := pgplib.GenerateKey("Bob", "bob@hermex.test", pgplib.AlgoCurve25519, "bpass", 0)
+	mustNoErr(t, "gen bob", err)
+	aPubEnt, _, err := pgplib.ParsePublicKey(aPub)
+	mustNoErr(t, "parse alice pub", err)
+	aSec, _, err := pgplib.ParsePrivateKey(aPriv, "apass")
+	mustNoErr(t, "parse alice priv", err)
+	bPubEnt, _, err := pgplib.ParsePublicKey(bPub)
+	mustNoErr(t, "parse bob pub", err)
+	bSec, _, err := pgplib.ParsePrivateKey(bPriv, "bpass")
+	mustNoErr(t, "parse bob priv", err)
+
+	inner := []byte("Content-Type: text/plain; charset=utf-8\r\n\r\nVerbatim OpenPGP secret\r\n")
+	enc, err := pgplib.SignAndEncrypt(inner, aSec, []*openpgp.Entity{bPubEnt, aPubEnt})
+	mustNoErr(t, "SignAndEncrypt", err)
+	raw := append([]byte("From: alice@hermex.test\r\nTo: bob@hermex.test\r\nSubject: Sealed\r\nMIME-Version: 1.0\r\n"), enc...)
+
+	st, err := Open(t.TempDir())
+	mustNoErr(t, "open store", err)
+	defer mustClose(t, st)
+	info, err := st.AppendMessage(int64(mapi.PrivateFIDInbox), raw, time.Now(), 0)
+	mustNoErr(t, "append", err)
+	mustNoErr(t, "drop eml", os.Remove(st.emlPath(midString(uint64(info.ID)))))
+
+	got, err := st.GetMessageRaw(int64(mapi.PrivateFIDInbox), info.UID)
+	mustNoErr(t, "read verbatim", err)
+	dr, err := pgplib.Decrypt(got, bSec, openpgp.EntityList{aPubEnt})
+	if err != nil || !dr.Signed || !dr.Verified || !bytes.Contains(dr.Plaintext, []byte("Verbatim OpenPGP secret")) {
+		t.Fatalf("Decrypt after store rebuild failed: dr=%+v err=%v", dr, err)
 	}
 }

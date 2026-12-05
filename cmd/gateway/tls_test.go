@@ -110,6 +110,29 @@ func TestACMENamesLeaveOutASuspendedDomain(t *testing.T) {
 	if !slices.Contains(names, "mail.tenant.com") || !slices.Contains(names, "mta-sts.tenant.com") {
 		t.Errorf("names = %v, want the active domain's mail and mta-sts hosts", names)
 	}
+	if slices.Contains(names, "openpgpkey.tenant.com") {
+		t.Errorf("names = %v, unexpected openpgpkey host when WKD is off", names)
+	}
+}
+
+func TestACMENamesIncludesOpenPGPWKDWhenEnabled(t *testing.T) {
+	dir := &fakeMTASTSDir{
+		domains: []directory.DomainInfo{
+			{Name: "wkd.test", WKDEnabled: true},
+			{Name: "plain.test", WKDEnabled: false},
+			{Name: "suspended.test", Status: 1, WKDEnabled: true},
+		},
+	}
+	names, err := acmeNames(dir, "mail.hermex.test", "", nil)
+	if err != nil {
+		t.Fatalf("acmeNames: %v", err)
+	}
+	if !slices.Contains(names, "openpgpkey.wkd.test") {
+		t.Errorf("names = %v, want openpgpkey.wkd.test", names)
+	}
+	if slices.Contains(names, "openpgpkey.plain.test") || slices.Contains(names, "openpgpkey.suspended.test") {
+		t.Errorf("names = %v, unexpected openpgpkey host for disabled/suspended domain", names)
+	}
 }
 
 // TestACMENamesReturnADomainListFailure proves an unreadable domain list is an

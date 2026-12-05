@@ -41,6 +41,16 @@ describe("emailDetailOf", () => {
       dkim: "pass",
       dkimDomain: "hermex.test",
     })
+    const pgp = emailDetailOf(
+      { ...mail, smimeEncrypted: false, pgpEncrypted: true, pgpInline: true },
+      { content: "<p>pgp</p>", pgpSigned: true, pgpVerified: true, pgpSignedBy: "ada@hermex.test", pgpKeyFingerprint: "ABCD1234" },
+    )
+    expect(pgp.pgpEncrypted).toBe(true)
+    expect(pgp.pgpSigned).toBe(true)
+    expect(pgp.pgpVerified).toBe(true)
+    expect(pgp.pgpSignedBy).toBe("ada@hermex.test")
+    expect(pgp.pgpKeyFingerprint).toBe("ABCD1234")
+    expect(pgp.pgpInline).toBe(true)
   })
 })
 

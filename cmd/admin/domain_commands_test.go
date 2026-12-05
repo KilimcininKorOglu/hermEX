@@ -32,7 +32,7 @@ func TestDomainStatusLabel(t *testing.T) {
 }
 
 func TestParseDomainUpdateArgs(t *testing.T) {
-	args := []string{"--status=suspended", "--max-users=50", "--plus-addressing=off", "--mta-sts=on"}
+	args := []string{"--status=suspended", "--max-users=50", "--plus-addressing=off", "--mta-sts=on", "--wkd=on"}
 	opts, err := parseDomainUpdateArgs(args)
 	if err != nil {
 		t.Fatalf("parseDomainUpdateArgs failed: %v", err)
@@ -40,19 +40,24 @@ func TestParseDomainUpdateArgs(t *testing.T) {
 	assertUpdateOpts(t, opts)
 }
 
+func assertBoolOpt(t *testing.T, name string, got *bool, want bool) {
+	t.Helper()
+	if got == nil || *got != want {
+		t.Errorf("%s = %v, want %t", name, got, want)
+	}
+}
+
 func assertUpdateOpts(t *testing.T, opts domainUpdateOpts) {
+	t.Helper()
 	if opts.status == nil || *opts.status != 1 {
 		t.Errorf("status = %v, want 1", opts.status)
 	}
 	if opts.maxUser == nil || *opts.maxUser != 50 {
 		t.Errorf("maxUser = %v, want 50", opts.maxUser)
 	}
-	if opts.plusAddressing == nil || *opts.plusAddressing != false {
-		t.Errorf("plusAddressing = %v, want false", opts.plusAddressing)
-	}
-	if opts.mtaSTS == nil || *opts.mtaSTS != true {
-		t.Errorf("mtaSTS = %v, want true", opts.mtaSTS)
-	}
+	assertBoolOpt(t, "plusAddressing", opts.plusAddressing, false)
+	assertBoolOpt(t, "mtaSTS", opts.mtaSTS, true)
+	assertBoolOpt(t, "wkd", opts.wkd, true)
 }
 
 func TestParseDomainUpdateArgsBad(t *testing.T) {
@@ -156,13 +161,15 @@ func TestApplyDomainUpdateOpts(t *testing.T) {
 	mu := int64(20)
 	pa := false
 	ms := true
+	wkd := true
 	applyDomainUpdateOpts(&upd, domainUpdateOpts{
 		status:         &st,
 		maxUser:        &mu,
 		plusAddressing: &pa,
 		mtaSTS:         &ms,
+		wkd:            &wkd,
 	})
-	if upd.Status != 1 || upd.MaxUser != 20 || upd.PlusAddressing != false || upd.MTASTSEnabled != true {
+	if upd.Status != 1 || upd.MaxUser != 20 || upd.PlusAddressing != false || upd.MTASTSEnabled != true || upd.WKDEnabled != true {
 		t.Errorf("applyDomainUpdateOpts result: %+v", upd)
 	}
 }

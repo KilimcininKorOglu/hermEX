@@ -144,7 +144,7 @@ func (s *Server) handleUIDomainDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	maps.Copy(data, s.dkimData(dd.Name))
 	s.addDomainGateway(data, failed, dd.Name)
-	s.addDomainDNSRecords(data, dd.Name, dd.MTASTSEnabled)
+	s.addDomainDNSRecords(data, dd.Name, dd.MTASTSEnabled, dd.WKDEnabled)
 	s.render(w, r, "domain_detail.html", data)
 }
 
@@ -218,7 +218,7 @@ func (s *Server) addDomainPolicies(data map[string]any, failed readFailures, dd 
 // the MTA-STS/TLSRPT records when publishing is enabled globally and for this domain.
 // When either input could not be read no list is built, because it would tell the
 // owner to generate a key that may exist, or leave out the MTA-STS records the domain needs.
-func (s *Server) addDomainDNSRecords(data map[string]any, domain string, domainSTSEnabled bool) {
+func (s *Server) addDomainDNSRecords(data map[string]any, domain string, domainSTSEnabled, domainWKDEnabled bool) {
 	sts, stsFound, err := s.dir.GetMTASTSSettings()
 	if !stsFound {
 		sts = directory.MTASTSSettings{}
@@ -237,7 +237,7 @@ func (s *Server) addDomainDNSRecords(data map[string]any, domain string, domainS
 		if txtVal, ok := data["DKIMPublicTXT"].(string); ok {
 			dkimValue = txtVal
 		}
-		data["DNSRecords"] = PrescribeDomainDNS(domain, s.paths.ServerHostname(), dkimName, dkimValue, sts, domainSTSEnabled)
+		data["DNSRecords"] = PrescribeDomainDNS(domain, s.paths.ServerHostname(), dkimName, dkimValue, sts, domainSTSEnabled, domainWKDEnabled)
 	}
 }
 
@@ -272,6 +272,7 @@ func (s *Server) saveDomainUpdate(id, uid int64, r *http.Request) map[string]any
 	data := map[string]any{}
 	plusVal := r.PostFormValue("plusAddressing") == "1" || r.PostFormValue("plusAddressing") == "on"
 	mtaSTSVal := r.PostFormValue("mtaSTSEnabled") == "1" || r.PostFormValue("mtaSTSEnabled") == "on"
+	wkdVal := r.PostFormValue("wkdEnabled") == "1" || r.PostFormValue("wkdEnabled") == "on"
 	sieveMode := strings.TrimSpace(r.PostFormValue("sieveRuleMode"))
 	if !directory.ValidDomainSieveRuleMode(sieveMode) {
 		data["Error"] = "domainDetail.sieveRuleModeInvalid"
@@ -286,6 +287,7 @@ func (s *Server) saveDomainUpdate(id, uid int64, r *http.Request) map[string]any
 		Tel:            r.PostFormValue("tel"),
 		PlusAddressing: plusVal,
 		MTASTSEnabled:  mtaSTSVal,
+		WKDEnabled:     wkdVal,
 		SieveRuleMode:  sieveMode,
 	})
 	if err != nil {

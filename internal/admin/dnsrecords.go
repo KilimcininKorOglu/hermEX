@@ -22,16 +22,10 @@ type PrescribedRecord struct {
 
 // PrescribeDomainDNS returns the full set of DNS records a domain owner must
 // publish so mail for domain routes to this server and passes SPF/DKIM/DMARC.
-// hostname is the server's public mail FQDN, the MX target and the
-// autodiscover/autoconfig host clients are pointed at. dkimName/dkimValue carry
-// the domain's generated DKIM record; both empty means no key exists yet, and the
-// DKIM row points the owner at the DKIM panel rather than dropping the
-// requirement, so the prescription stays complete. When MTA-STS publishing is
-// enabled (sts.Enabled) and enabled for this domain (domainSTSEnabled) the
-// prescription also includes the policy host, the _mta-sts presence record
-// carrying the current policy id, and the TLSRPT reporting record; these are
-// omitted when publishing is off, since their host serves no policy until then.
-func PrescribeDomainDNS(domain, hostname, dkimName, dkimValue string, sts directory.MTASTSSettings, domainSTSEnabled bool) []PrescribedRecord {
+// When MTA-STS publishing is enabled (sts.Enabled && domainSTSEnabled) it adds
+// mta-sts/TLSRPT records, and when domainWKDEnabled is true it prescribes the
+// openpgpkey.<domain> WKD host CNAME.
+func PrescribeDomainDNS(domain, hostname, dkimName, dkimValue string, sts directory.MTASTSSettings, domainSTSEnabled, domainWKDEnabled bool) []PrescribedRecord {
 	recs := []PrescribedRecord{
 		{Label: "MX", Name: domain, Type: "MX", Value: "10 " + hostname,
 			Note: "Routes inbound mail for this domain to the server."},
@@ -113,6 +107,15 @@ func PrescribeDomainDNS(domain, hostname, dkimName, dkimValue string, sts direct
 				Value: "v=TLSRPTv1; rua=mailto:postmaster@" + domain + ",https://" + hostname + "/tlsrpt",
 				Note:  "Asks senders to report TLS problems delivering to this domain (RFC 8460), by mail to the postmaster address or posted over HTTPS; this server stores both. A sender reports to each address, and the second copy of a report is recognised and dropped."},
 		)
+	}
+	if domainWKDEnabled {
+		recs = append(recs, PrescribedRecord{
+			Label: "OpenPGP WKD host",
+			Name:  "openpgpkey." + domain,
+			Type:  "CNAME",
+			Value: hostname,
+			Note:  "Points openpgpkey." + domain + " at the server to serve OpenPGP Web Key Directory (WKD) lookups over HTTPS; lets the server obtain a TLS certificate for this host automatically in ACME mode.",
+		})
 	}
 	return recs
 }

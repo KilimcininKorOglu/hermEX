@@ -74,6 +74,7 @@ const (
 	ROP        Subsystem = "rop"
 	ICS        Subsystem = "ics"
 	SMIME      Subsystem = "smime"
+	OpenPGP    Subsystem = "openpgp"
 	TLS        Subsystem = "tls"
 	Webmail    Subsystem = "webmail"
 	Gateway    Subsystem = "gateway"

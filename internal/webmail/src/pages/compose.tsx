@@ -25,6 +25,7 @@ import {
   ChevronDown,
   Shield,
   Key,
+  KeyRound,
   SlidersHorizontal,
   Contact as ContactIcon,
   type LucideIcon,
@@ -60,6 +61,8 @@ import { DRAG_TYPE, fileFromDrag } from "@/utils/attachmentDrag"
 import { taskToVTodo, noteToText, safeItemName } from "@/utils/attachItem"
 import * as smimeStore from "@/utils/smime"
 import { hasIdentity as hasBrowserSmime } from "@/utils/smimeIdentity"
+import * as openpgpStore from "@/utils/openpgp"
+import { hasBrowserOpenPGP } from "@/utils/openpgpIdentity"
 import { mailOptionsActive } from "@/utils/mailOptions"
 import { draftRecipients, prefillFromDraft, prefillFromParams } from "@/utils/composePrefill"
 import {
@@ -170,6 +173,21 @@ async function recipientCerts(t: TFunc, addresses: string[]): Promise<string[]> 
     certs.push(rc.cert)
   }
   return certs
+}
+
+// recipientOpenPGPKeys fetches every recipient's published or keyring OpenPGP public key.
+async function recipientOpenPGPKeys(t: TFunc, addresses: string[]): Promise<string[]> {
+  const keys: string[] = []
+  for (const addr of uniqueAddresses(addresses)) {
+    try {
+      const rc = await api.getRecipientOpenPGP(addr)
+      if (!rc?.publicKey) throw new Error("missing")
+      keys.push(rc.publicKey)
+    } catch {
+      throw new Error(t("compose.openpgpNoRecipientKey", { addr }))
+    }
+  }
+  return keys
 }
 
 // useSenderIdentities loads the identities the user may send as and picks the
@@ -646,9 +664,35 @@ function useMailOptions() {
   const [deliveryReceipt, setDeliveryReceipt] = useState(false)
   const [sign, setSign] = useState(false)
   const [encrypt, setEncrypt] = useState(false)
+  const [protocol, setProtocol] = useState<"smime" | "openpgp">("smime")
+  const [attachPublicKey, setAttachPublicKey] = useState(false)
+  const [hasSmime, setHasSmime] = useState(false)
+  const [hasOpenPGP, setHasOpenPGP] = useState(false)
+
+  useEffect(() => {
+    let alive = true
+    void Promise.all([
+      api.getSMIMECertificate().catch(() => ({ hasKeys: false as const })),
+      api.getOpenPGPKey().catch(() => ({ hasKeys: false as const })),
+    ]).then(([sm, pgp]) => {
+      if (!alive) return
+      const s = !("hasKeys" in sm)
+      const p = !("hasKeys" in pgp)
+      setHasSmime(s)
+      setHasOpenPGP(p)
+      if (p && !s) setProtocol("openpgp")
+    })
+    return () => {
+      alive = false
+    }
+  }, [])
+
   return {
     open, setOpen, importance, setImportance, sensitivity, setSensitivity,
-    readReceipt, setReadReceipt, deliveryReceipt, setDeliveryReceipt, sign, setSign, encrypt, setEncrypt,
+    readReceipt, setReadReceipt, deliveryReceipt, setDeliveryReceipt,
+    sign, setSign, encrypt, setEncrypt,
+    protocol, setProtocol, attachPublicKey, setAttachPublicKey,
+    hasSmime, hasOpenPGP,
   }
 }
 
@@ -812,11 +856,48 @@ async function sendBrowserSmime(t: TFunc, payload: SendPayload, o: MailOptions):
   return api.sendRawMail(btoa(mime), payload.to, payload.cc, payload.bcc, payload.draftId)
 }
 
-// transmit sends the payload by the path S/MIME needs: signed or encrypted in the
-// browser, by the server that holds the key, or plain.
-async function transmit(t: TFunc, payload: SendPayload, o: MailOptions, browserSmime: boolean): Promise<SendMailResponse> {
-  if (browserSmime) return sendBrowserSmime(t, payload, o)
-  if (o.sign || o.encrypt) return api.sendMail({ ...payload, signMessage: o.sign, encryptMessage: o.encrypt })
+async function resolveCallerPublicKeyArmor(): Promise<string | null> {
+  const unlockedArmor = openpgpStore.getUnlockedPublicKeyArmor()
+  if (unlockedArmor) return unlockedArmor
+  const res = await api.getOpenPGPKey()
+  if ("hasKeys" in res) return null
+  return res.publicKey || null
+}
+
+async function sendBrowserOpenPGP(t: TFunc, payload: SendPayload, o: MailOptions): Promise<SendMailResponse> {
+  let buildPayload = payload
+  if (o.attachPublicKey) {
+    const pubArmor = await resolveCallerPublicKeyArmor()
+    if (pubArmor) {
+      const pubAtt: MailAttachment = { filename: "publickey.asc", contentType: "application/pgp-keys", content: btoa(pubArmor) }
+      buildPayload = { ...payload, attachments: [...(payload.attachments ?? []), pubAtt] }
+    }
+  }
+  const { raw } = await api.buildMail(buildPayload)
+  let mime = atob(raw)
+  if (o.sign) mime = await openpgpStore.signMimeOpenPGP(mime)
+  if (o.encrypt) {
+    const keys = await recipientOpenPGPKeys(t, [...payload.to, ...payload.cc, ...payload.bcc, payload.from])
+    mime = await openpgpStore.encryptMimeOpenPGP(mime, keys)
+  }
+  return api.sendRawMail(btoa(mime), payload.to, payload.cc, payload.bcc, payload.draftId)
+}
+
+// transmit sends the payload by the path S/MIME or OpenPGP needs: in browser,
+// on the server, or plain.
+async function transmit(t: TFunc, payload: SendPayload, o: MailOptions, browserKey: boolean): Promise<SendMailResponse> {
+  if (o.protocol === "openpgp" && (o.sign || o.encrypt)) {
+    if (browserKey) return sendBrowserOpenPGP(t, payload, o)
+    return api.sendMail({
+      ...payload,
+      signMessage: o.sign,
+      encryptMessage: o.encrypt,
+      cryptoProtocol: "openpgp",
+      attachPublicKey: o.attachPublicKey || undefined,
+    })
+  }
+  if (browserKey) return sendBrowserSmime(t, payload, o)
+  if (o.sign || o.encrypt) return api.sendMail({ ...payload, signMessage: o.sign, encryptMessage: o.encrypt, cryptoProtocol: "smime" })
   return api.sendMail(payload)
 }
 
@@ -853,11 +934,21 @@ function useSend(state: ComposeState) {
     return true
   }
 
-  // smimeReady reports whether the S/MIME options can run, and whether the key
-  // is in this browser; it explains a refusal itself.
+  // smimeReady reports whether S/MIME or OpenPGP options can run and whether
+  // the signing key stays in this browser; it explains a refusal itself.
   const smimeReady = async (scheduled: boolean): Promise<{ ok: boolean; browserSmime: boolean }> => {
     const o = state.options
-    const browserSmime = (o.sign || o.encrypt) && (await hasBrowserSmime())
+    const active = o.sign || o.encrypt
+    if (o.protocol === "openpgp") {
+      const browserPGP = active && (await hasBrowserOpenPGP())
+      const block = smimeBlock({
+        sign: o.sign, encrypt: o.encrypt, scheduled, browserKey: browserPGP,
+        unlocked: openpgpStore.isOpenPGPUnlocked(), protocol: "openpgp",
+      })
+      if (block) toast.error(t(block))
+      return { ok: !block, browserSmime: browserPGP }
+    }
+    const browserSmime = active && (await hasBrowserSmime())
     const block = smimeBlock({ sign: o.sign, encrypt: o.encrypt, scheduled, browserKey: browserSmime, unlocked: smimeStore.isUnlocked() })
     if (block) toast.error(t(block))
     return { ok: !block, browserSmime }
@@ -1676,6 +1767,26 @@ function ComposeFooterActions({ attachments, pickers, options, sender }: { attac
       </Button>
       <ToggleOption on={options.sign} onToggle={() => options.setSign((v) => !v)} icon={Shield} label={t("compose.signMessage")} />
       <ToggleOption on={options.encrypt} onToggle={() => options.setEncrypt((v) => !v)} icon={Key} label={t("compose.encryptMessage")} />
+      {(options.hasOpenPGP || options.sign || options.encrypt) && (options.hasOpenPGP || options.hasSmime) && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => options.setProtocol((p) => (p === "openpgp" ? "smime" : "openpgp"))}
+          title={t("compose.cryptoProtocolLabel")}
+        >
+          <KeyRound className="mr-1.5 h-3.5 w-3.5" />
+          {t(options.protocol === "openpgp" ? "compose.cryptoProtocolOpenPGP" : "compose.cryptoProtocolSmime")}
+        </Button>
+      )}
+      {options.protocol === "openpgp" && (options.sign || options.encrypt) && (
+        <ToggleOption
+          on={options.attachPublicKey}
+          onToggle={() => options.setAttachPublicKey((v) => !v)}
+          icon={KeyRound}
+          label={t("compose.openpgpAttachPublicKey")}
+        />
+      )}
     </div>
   )
 }

@@ -1963,6 +1963,9 @@ type fakeStore struct {
 
 	heldItems  map[string][]objectstore.HeldItem
 	heldExport map[string]map[int64][]byte
+
+	openpgpIdentities map[string]objectstore.OpenPGPIdentity
+	clearedOpenPGPDir string
 }
 
 func (f *fakeStore) GetOOFSettings(maildir string) (objectstore.OOFSettings, error) {
@@ -2241,6 +2244,23 @@ func (f *fakeStore) ExportHeldItem(maildir string, messageID int64) ([]byte, err
 		}
 	}
 	return nil, objectstore.ErrNotFound
+}
+
+func (f *fakeStore) GetOpenPGPIdentity(maildir string) (objectstore.OpenPGPIdentity, bool, error) {
+	if err := f.readErrs["GetOpenPGPIdentity"]; err != nil {
+		return objectstore.OpenPGPIdentity{}, false, err
+	}
+	id, ok := f.openpgpIdentities[maildir]
+	return id, ok, nil
+}
+
+func (f *fakeStore) ClearOpenPGPIdentity(maildir string) error {
+	if f.setErr != nil {
+		return f.setErr
+	}
+	delete(f.openpgpIdentities, maildir)
+	f.clearedOpenPGPDir = maildir
+	return nil
 }
 
 // adminServer builds a test server with an empty fake mailbox store, so no test

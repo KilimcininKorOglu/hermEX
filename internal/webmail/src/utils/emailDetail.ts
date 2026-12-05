@@ -24,6 +24,12 @@ export interface EmailDetail {
   smimeEncrypted?: boolean
   smimeVerified?: boolean
   smimeSignedBy?: string
+  pgpSigned?: boolean
+  pgpEncrypted?: boolean
+  pgpVerified?: boolean
+  pgpSignedBy?: string
+  pgpKeyFingerprint?: string
+  pgpInline?: boolean
   // annotatable reports whether the mail has a Message-ID a note can link to.
   annotatable: boolean
   // receiptRequested asks the reader whether to send the pending read receipt.
@@ -32,13 +38,34 @@ export interface EmailDetail {
   auth?: MailAuth
 }
 
-// BodyView is the body the reader renders plus the S/MIME signature state,
-// which a client-side decryption can override.
+// BodyView is the body the reader renders plus the S/MIME and OpenPGP signature
+// states, which a client-side decryption can override.
 export interface BodyView {
   content: string
   smimeSigned?: boolean
   smimeVerified?: boolean
   smimeSignedBy?: string
+  pgpSigned?: boolean
+  pgpVerified?: boolean
+  pgpSignedBy?: string
+  pgpKeyFingerprint?: string
+  pgpInline?: boolean
+}
+
+function openpgpViewFields(result: Mail, view: BodyView): Partial<EmailDetail> {
+  const pgpSigned = view.pgpSigned ?? result.pgpSigned
+  const pgpVerified = view.pgpVerified ?? result.pgpVerified
+  const pgpSignedBy = view.pgpSignedBy ?? result.pgpSignedBy
+  const pgpKeyFingerprint = view.pgpKeyFingerprint ?? result.pgpKeyFingerprint
+  const pgpInline = view.pgpInline ?? result.pgpInline
+  return {
+    ...(pgpSigned !== undefined ? { pgpSigned } : {}),
+    ...(result.pgpEncrypted !== undefined ? { pgpEncrypted: result.pgpEncrypted } : {}),
+    ...(pgpVerified !== undefined ? { pgpVerified } : {}),
+    ...(pgpSignedBy !== undefined ? { pgpSignedBy } : {}),
+    ...(pgpKeyFingerprint !== undefined ? { pgpKeyFingerprint } : {}),
+    ...(pgpInline !== undefined ? { pgpInline } : {}),
+  }
 }
 
 // emailDetailOf builds the reading view's model from the API message and the
@@ -68,6 +95,7 @@ export function emailDetailOf(result: Mail, view: BodyView): EmailDetail {
     smimeEncrypted: result.smimeEncrypted,
     smimeVerified: view.smimeVerified,
     smimeSignedBy: view.smimeSignedBy,
+    ...openpgpViewFields(result, view),
     annotatable: !!result.annotatable,
     receiptRequested: !!result.receiptRequested,
     ...(result.auth ? { auth: result.auth } : {}),

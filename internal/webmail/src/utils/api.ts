@@ -2,7 +2,7 @@ import type { VaultEnvelope } from './smimeVault'
 import { sharedSenderIdentity } from './senderIdentity'
 import { passwordChangeFailure } from './passwordChange'
 
-const API_URL = window.location.origin + '/api/v1'
+const API_URL = (typeof window !== 'undefined' ? window.location.origin : '') + '/api/v1'
 
 // maxBulkExport mirrors the server cap on a single bulk EML export; the UI warns
 // when a selection exceeds it rather than letting the overflow drop silently.
@@ -99,6 +99,12 @@ export interface Mail {
   smimeEncrypted?: boolean // message was S/MIME encrypted (decrypted for display)
   smimeVerified?: boolean // the signature verified successfully
   smimeSignedBy?: string // the signer's address
+  pgpSigned?: boolean // message carries an OpenPGP signature
+  pgpEncrypted?: boolean // message was OpenPGP encrypted (decrypted for display)
+  pgpVerified?: boolean // the OpenPGP signature verified successfully
+  pgpSignedBy?: string // the OpenPGP signer's address
+  pgpKeyFingerprint?: string // signing key fingerprint when present
+  pgpInline?: boolean // message uses legacy inline OpenPGP instead of PGP/MIME
   followupStatus?: number // follow-up flag: 0 none, 1 complete, 2 flagged
   followupColor?: number // follow-up flag colour: 1..6 (purple..red)
   followupDue?: string // follow-up due date (RFC3339), empty when unset
@@ -168,8 +174,10 @@ interface SendMailRequest {
   attachments?: MailAttachment[]
   requestReadReceipt?: boolean // ask the recipient's client for a read receipt
   requestDeliveryReceipt?: boolean // ask the transport for a delivery report
-  signMessage?: boolean // S/MIME sign the message
-  encryptMessage?: boolean // S/MIME encrypt the message
+  signMessage?: boolean // Sign the outgoing message (S/MIME or OpenPGP)
+  encryptMessage?: boolean // Encrypt the outgoing message (S/MIME or OpenPGP)
+  cryptoProtocol?: 'smime' | 'openpgp' // Signing/encryption protocol selector (default smime)
+  attachPublicKey?: boolean // Attach caller public OpenPGP key (.asc) in server mode
   importance?: string // "low" | "normal" | "high"
   sensitivity?: string // "personal" | "private" | "confidential"
   // sendAt, when a future absolute RFC3339 instant, defers delivery: the server
@@ -474,6 +482,33 @@ export interface SMIMECertInfo {
   hasPrivateKey?: boolean
   mode?: string // "browser" | "server"
   hasVault?: boolean
+}
+
+export interface OpenPGPKeyMeta {
+  fingerprint: string
+  keyId: string
+  algorithm: string
+  bits: number
+  userIds: string[]
+  emails: string[]
+  createdAt: string
+  expiresAt?: string
+  revoked: boolean
+  primaryKeyType?: string
+}
+
+export interface OpenPGPKeyInfo extends OpenPGPKeyMeta {
+  mode: 'browser' | 'server'
+  hasVault: boolean
+  hasRevocation: boolean
+  publicKey: string
+  wkdUrl?: string
+}
+
+export interface OpenPGPKeyringEntry {
+  address: string
+  publicKey: string
+  info: OpenPGPKeyMeta
 }
 
 export interface DirectoryEntry {
@@ -2171,6 +2206,55 @@ class API {
 
   async deleteSMIMECertificate(): Promise<{ status: string }> {
     return this.delete<{ status: string }>('/smime/certificate')
+  }
+
+  // OpenPGP identity & personal keyring management (/api/v1/openpgp/*)
+  async getOpenPGPKey(): Promise<{ hasKeys: false } | OpenPGPKeyInfo> {
+    return this.get<{ hasKeys: false } | OpenPGPKeyInfo>('/openpgp/key')
+  }
+
+  async uploadBrowserOpenPGP(publicKey: string, vault: VaultEnvelope, revocation?: string): Promise<OpenPGPKeyInfo> {
+    return this.post<OpenPGPKeyInfo>('/openpgp/key', { mode: 'browser', publicKey, vault, revocation })
+  }
+
+  async uploadServerOpenPGP(privateKey: string, passphrase: string, revocation?: string): Promise<OpenPGPKeyInfo> {
+    return this.post<OpenPGPKeyInfo>('/openpgp/key', { mode: 'server', privateKey, passphrase, revocation })
+  }
+
+  async generateOpenPGPKey(params: { name?: string; algorithm: 'curve25519' | 'rsa4096'; expiryDays?: number }): Promise<{ key: OpenPGPKeyInfo; revocationCertificate: string }> {
+    return this.post<{ key: OpenPGPKeyInfo; revocationCertificate: string }>('/openpgp/generate', params)
+  }
+
+  async getOpenPGPVault(): Promise<VaultEnvelope> {
+    return this.get<VaultEnvelope>('/openpgp/vault')
+  }
+
+  async getOpenPGPRevocation(): Promise<{ revocation: string }> {
+    return this.get<{ revocation: string }>('/openpgp/revocation')
+  }
+
+  async deleteOpenPGPKey(): Promise<{ status: string }> {
+    return this.delete<{ status: string }>('/openpgp/key')
+  }
+
+  async getRecipientOpenPGP(address: string): Promise<{ publicKey: string; info: OpenPGPKeyMeta }> {
+    return this.get<{ publicKey: string; info: OpenPGPKeyMeta }>(`/openpgp/recipient?address=${encodeURIComponent(address)}`)
+  }
+
+  async verifyOpenPGPSigner(fingerprint: string, from: string): Promise<{ trusted: boolean }> {
+    return this.post<{ trusted: boolean }>('/openpgp/verify-signer', { fingerprint, from })
+  }
+
+  async listOpenPGPKeyring(): Promise<{ keys: OpenPGPKeyringEntry[] }> {
+    return this.get<{ keys: OpenPGPKeyringEntry[] }>('/openpgp/keyring')
+  }
+
+  async putOpenPGPKeyring(address: string, publicKey: string): Promise<OpenPGPKeyringEntry> {
+    return this.post<OpenPGPKeyringEntry>('/openpgp/keyring', { address, publicKey })
+  }
+
+  async deleteOpenPGPKeyring(address: string): Promise<{ status: string }> {
+    return this.delete<{ status: string }>(`/openpgp/keyring?address=${encodeURIComponent(address)}`)
   }
 
   // Generic methods

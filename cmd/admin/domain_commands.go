@@ -32,7 +32,7 @@ var domainCommands = []command{
 	{
 		name:    "update-domain",
 		args:    "<domain> [options]...",
-		note:    "update domain: --status, --max-users, --plus-addressing, --mta-sts, --sieve-rule-mode, --org, --title, --address, --admin-name, --tel",
+		note:    "update domain: --status, --max-users, --plus-addressing, --mta-sts, --wkd, --sieve-rule-mode, --org, --title, --address, --admin-name, --tel",
 		minArgs: 2, maxArgs: 0,
 		run: runUpdateDomain,
 	},
@@ -184,10 +184,10 @@ func runListDomains(c *cmdContext) {
 		outln("no domains found")
 		return
 	}
-	outf("%-6s %-30s %-12s %-8s %-8s\n", "ID", "DOMAIN", "STATUS", "PLUS-ADDR", "MTA-STS")
+	outf("%-6s %-30s %-12s %-8s %-8s %-8s\n", "ID", "DOMAIN", "STATUS", "PLUS-ADDR", "MTA-STS", "WKD")
 	for idx := range domains {
 		d := domains[idx]
-		outf("%-6d %-30s %-12s %-8t %-8t\n", d.ID, d.Name, domainStatusLabel(d.Status), d.PlusAddressing, d.MTASTSEnabled)
+		outf("%-6d %-30s %-12s %-8t %-8t %-8t\n", d.ID, d.Name, domainStatusLabel(d.Status), d.PlusAddressing, d.MTASTSEnabled, d.WKDEnabled)
 	}
 }
 
@@ -224,6 +224,7 @@ func runShowDomain(c *cmdContext) {
 	outf("Users:            active=%d inactive=%d virtual=%d (max: %d)\n", detail.ActiveUsers, detail.InactiveUsers, detail.VirtualUsers, detail.MaxUser)
 	outf("Plus Addressing:  %t\n", detail.PlusAddressing)
 	outf("MTA-STS Enabled:  %t\n", detail.MTASTSEnabled)
+	outf("WKD Enabled:      %t\n", detail.WKDEnabled)
 	outf("Sieve Rule Mode:  %s\n", domainSieveRuleLabel(detail.SieveRuleMode))
 	showDomainMeta(detail)
 	showDomainExtended(c.dir, detail.Name, detail.ID)
@@ -330,6 +331,7 @@ type domainUpdateOpts struct {
 	maxUser        *int64
 	plusAddressing *bool
 	mtaSTS         *bool
+	wkd            *bool
 	orgID          *int64
 	title          *string
 	address        *string
@@ -381,6 +383,7 @@ func parseDomainUpdateBoolFlag(arg string, opts *domainUpdateOpts) error {
 	}{
 		{"--plus-addressing=", &opts.plusAddressing},
 		{"--mta-sts=", &opts.mtaSTS},
+		{"--wkd=", &opts.wkd},
 	} {
 		if val, ok := strings.CutPrefix(arg, bf.prefix); ok {
 			b, err := parseOnOffFlag(val)
@@ -461,12 +464,23 @@ func applyDomainUpdateOpts(upd *directory.DomainUpdate, opts domainUpdateOpts) {
 	if opts.maxUser != nil {
 		upd.MaxUser = *opts.maxUser
 	}
+	applyDomainBoolOpts(upd, opts)
+	applyDomainTextOpts(upd, opts)
+}
+
+func applyDomainBoolOpts(upd *directory.DomainUpdate, opts domainUpdateOpts) {
 	if opts.plusAddressing != nil {
 		upd.PlusAddressing = *opts.plusAddressing
 	}
 	if opts.mtaSTS != nil {
 		upd.MTASTSEnabled = *opts.mtaSTS
 	}
+	if opts.wkd != nil {
+		upd.WKDEnabled = *opts.wkd
+	}
+}
+
+func applyDomainTextOpts(upd *directory.DomainUpdate, opts domainUpdateOpts) {
 	if opts.title != nil {
 		upd.Title = *opts.title
 	}
@@ -512,6 +526,7 @@ func runUpdateDomain(c *cmdContext) {
 		Tel:            cur.Tel,
 		PlusAddressing: cur.PlusAddressing,
 		MTASTSEnabled:  cur.MTASTSEnabled,
+		WKDEnabled:     cur.WKDEnabled,
 		SieveRuleMode:  cur.SieveRuleMode,
 	}
 	applyDomainUpdateOpts(&upd, opts)
@@ -736,17 +751,21 @@ func applyGatewayUpdateArgs(stored directory.SMTPGateway, found bool, args []str
 	return gw, remove, err
 }
 
-func domainMTATSEnabled(dir *directory.SQLDirectory, domain string) bool {
+func domainMTATSEnabled(dir *directory.SQLDirectory, domain string) (stsOn, wkdOn bool) {
 	id, err := resolveDomainID(dir, domain)
 	if err != nil {
-		return false
+		return false, false
 	}
 	det, ok, err := dir.GetDomain(id)
-	if err != nil || !ok || !det.MTASTSEnabled {
-		return false
+	if err != nil || !ok {
+		return false, false
 	}
-	sts, found, err := dir.GetMTASTSSettings()
-	return err == nil && found && sts.Enabled
+	wkdOn = det.WKDEnabled
+	if det.MTASTSEnabled {
+		sts, found, err := dir.GetMTASTSSettings()
+		stsOn = err == nil && found && sts.Enabled
+	}
+	return stsOn, wkdOn
 }
 
 func runCheckDNS(c *cmdContext) {
@@ -759,10 +778,10 @@ func runCheckDNS(c *cmdContext) {
 	if err == nil && ok {
 		selector = keyInfo.Selector
 	}
-	stsEnabled := domainMTATSEnabled(c.dir, domain)
+	stsEnabled, wkdEnabled := domainMTATSEnabled(c.dir, domain)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	rep := admin.CheckDomainDNS(ctx, net.DefaultResolver, domain, c.cfg.Hostname, selector, stsEnabled)
+	rep := admin.CheckDomainDNS(ctx, net.DefaultResolver, domain, c.cfg.Hostname, selector, stsEnabled, wkdEnabled)
 	outf("DNS check for %s:\n", domain)
 	for idx := range rep.Items {
 		item := rep.Items[idx]

@@ -25,6 +25,7 @@ import {
   Shield,
   ShieldAlert,
   ShieldCheck,
+  KeyRound,
   BadgeCheck,
   Undo2,
   RotateCcw,
@@ -99,6 +100,8 @@ import api, { folderLabel } from "@/utils/api"
 import type { MailAuth, MeetingInvite, MeetingResponse, RsvpOptions, AttachmentInfo, Mail as MailMessage, Note } from "@/utils/api"
 import * as smimeStore from "@/utils/smime"
 import { hasIdentity as hasBrowserSmime } from "@/utils/smimeIdentity"
+import * as openpgpStore from "@/utils/openpgp"
+import { hasBrowserOpenPGP } from "@/utils/openpgpIdentity"
 import { formatAbsolute, withTz, formatWhen } from "@/utils/date"
 import { getShortcutMode } from "@/utils/shortcutMode"
 import { useAuth } from "@/contexts/AuthContext"
@@ -177,25 +180,74 @@ async function decryptedView(result: MailMessage, base: BodyView): Promise<BodyV
   return { content, smimeSigned: true, smimeSignedBy: verdict.signedBy, smimeVerified: await signerTrusted(verdict, result.from) }
 }
 
+async function openpgpSignerTrusted(verified: boolean, fingerprint: string, from: string): Promise<boolean> {
+  if (!verified || !fingerprint) return false
+  try {
+    return (await api.verifyOpenPGPSigner(fingerprint, from)).trusted
+  } catch {
+    return false
+  }
+}
+
+async function fetchSenderOpenPGPKeys(from: string): Promise<string[]> {
+  if (!from) return []
+  try {
+    const res = await api.getRecipientOpenPGP(from)
+    return res?.publicKey ? [res.publicKey] : []
+  } catch {
+    return []
+  }
+}
+
+async function decryptedOpenPGPView(result: MailMessage): Promise<BodyView> {
+  const [raw, candidateKeys] = await Promise.all([api.getMessageRaw(result.id), fetchSenderOpenPGPKeys(result.from)])
+  const dec = await openpgpStore.decryptMimeOpenPGP(raw, candidateKeys)
+  const content = dec.isHtml ? dec.plaintext : escapeTextBody(dec.plaintext)
+  const trusted = dec.signed ? await openpgpSignerTrusted(dec.verified, dec.signerFingerprint, result.from) : false
+  return {
+    content,
+    pgpSigned: dec.signed,
+    pgpVerified: trusted,
+    pgpSignedBy: dec.signed ? result.from : undefined,
+    pgpKeyFingerprint: dec.signerFingerprint || undefined,
+    pgpInline: dec.inline,
+  }
+}
+
 // bodyView returns the body the reader renders. The body goes into an HTML
 // sink, so a text/plain body is escaped first: the server reports which one it
-// sent in bodyType. An S/MIME encrypted message is decrypted client-side by a
-// browser-mode reader (key unlocked in this page); a server-mode reader's message was
-// already decrypted server-side.
+// sent in bodyType. An S/MIME or OpenPGP encrypted message is decrypted
+// client-side by a browser-mode reader (key unlocked in this page); a
+// server-mode reader's message was already decrypted server-side.
 async function bodyView(result: MailMessage, t: TFunc): Promise<BodyView> {
   const base: BodyView = {
     content: result.bodyType === "text" ? escapeTextBody(result.body) : result.body,
     smimeSigned: result.smimeSigned,
     smimeVerified: result.smimeVerified,
     smimeSignedBy: result.smimeSignedBy,
+    pgpSigned: result.pgpSigned,
+    pgpVerified: result.pgpVerified,
+    pgpSignedBy: result.pgpSignedBy,
+    pgpKeyFingerprint: result.pgpKeyFingerprint,
+    pgpInline: result.pgpInline,
   }
-  if (!result.smimeEncrypted || !(await hasBrowserSmime())) return base
-  if (!smimeStore.isUnlocked()) return { ...base, content: `<p>${t("emailDetail.smimeLockedBody")}</p>` }
-  try {
-    return await decryptedView(result, base)
-  } catch {
-    return { ...base, content: `<p>${t("emailDetail.smimeDecryptFailed")}</p>` }
+  if (result.smimeEncrypted && (await hasBrowserSmime())) {
+    if (!smimeStore.isUnlocked()) return { ...base, content: `<p>${t("emailDetail.smimeLockedBody")}</p>` }
+    try {
+      return await decryptedView(result, base)
+    } catch {
+      return { ...base, content: `<p>${t("emailDetail.smimeDecryptFailed")}</p>` }
+    }
   }
+  if (result.pgpEncrypted && (await hasBrowserOpenPGP())) {
+    if (!openpgpStore.isOpenPGPUnlocked()) return { ...base, content: `<p>${t("emailDetail.openpgpLockedBody")}</p>` }
+    try {
+      return await decryptedOpenPGPView(result)
+    } catch {
+      return { ...base, content: `<p>${t("emailDetail.openpgpDecryptFailed")}</p>` }
+    }
+  }
+  return base
 }
 
 // inviteOf detects a meeting invite so the reader can offer RSVP actions. A
@@ -910,6 +962,7 @@ export function EmailDetailPage({ id: propId, embedded }: { id?: string; embedde
         <div className="px-6 pb-6">
           <ReceiptPrompt email={email} onAnswered={() => setEmail((e) => e && { ...e, receiptRequested: false })} />
           <SmimeBanner email={email} />
+          <OpenPGPBanner email={email} />
           <MessageBody content={email.content} showImages={message.showImages} onShowImages={() => message.setShowImages(true)} />
         </div>
         {email.attachments.length > 0 && <AttachmentList email={email} prefs={prefs} attachments={attachments} />}
@@ -1762,6 +1815,41 @@ function SmimeBanner({ email }: { email: EmailDetail }) {
   )
 }
 
+function openpgpText(t: TFunc, email: EmailDetail): string {
+  const parts: string[] = []
+  if (email.pgpEncrypted) parts.push(t("emailDetail.openpgpEncrypted"))
+  if (email.pgpSigned) {
+    const key = email.pgpVerified ? "emailDetail.openpgpSignedVerified" : "emailDetail.openpgpSignedUnverified"
+    parts.push(t(key, { signer: email.pgpSignedBy || email.fromEmail }))
+  }
+  if (email.pgpInline) parts.push(t("emailDetail.openpgpInlineBadge"))
+  return parts.join(" · ")
+}
+
+function OpenPGPBanner({ email }: { email: EmailDetail }) {
+  const { t } = useI18n()
+  if (!email.pgpSigned && !email.pgpEncrypted) return null
+  const unverified = email.pgpSigned && !email.pgpVerified
+  return (
+    <div
+      className={
+        "mb-4 flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm " +
+        (unverified
+          ? "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200"
+          : "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-700 dark:bg-emerald-950 dark:text-emerald-200")
+      }
+    >
+      <span className="flex items-center gap-2">
+        <KeyRound className="h-4 w-4 shrink-0" />
+        <span>{openpgpText(t, email)}</span>
+      </span>
+      {email.pgpKeyFingerprint && (
+        <span className="font-mono text-xs opacity-80">{email.pgpKeyFingerprint}</span>
+      )}
+    </div>
+  )
+}
+
 // MessageBody renders the sanitized body, with remote images blocked until
 // the reader asks for them.
 function MessageBody({ content, showImages, onShowImages }: { content: string; showImages: boolean; onShowImages: () => void }) {
@@ -1809,15 +1897,39 @@ function AttachmentList({ email, prefs, attachments }: { email: EmailDetail; pre
       </div>
       <div className="flex flex-wrap gap-2">
         {email.attachments.map((att) => (
-          <AttachmentItem key={att.index} emailId={email.id} att={att} prefs={prefs} attachments={attachments} />
+          <AttachmentItem key={att.index} emailId={email.id} senderEmail={email.fromEmail} att={att} prefs={prefs} attachments={attachments} />
         ))}
       </div>
     </div>
   )
 }
 
-function AttachmentItem({ emailId, att, prefs, attachments }: {
+function isOpenPGPKeyAttachment(att: AttachmentInfo): boolean {
+  const ct = (att.contentType || "").toLowerCase()
+  const name = (att.filename || "").toLowerCase()
+  if (ct.includes("pgp-signature") || name.endsWith("signature.asc")) return false
+  return ct.includes("pgp-keys") || name.endsWith(".asc")
+}
+
+async function importOpenPGPKeyAttachment(src: string, senderEmail: string, t: TFunc) {
+  try {
+    const res = await fetch(src, { credentials: "include" })
+    if (!res.ok) throw new Error()
+    const text = await res.text()
+    const match = text.match(/-----BEGIN PGP PUBLIC KEY BLOCK-----[\s\S]*?-----END PGP PUBLIC KEY BLOCK-----/)
+    if (!match) throw new Error()
+    const meta = await openpgpStore.inspectOpenPGPPublicKey(match[0])
+    const address = meta.emails[0] || senderEmail
+    await api.putOpenPGPKeyring(address, match[0])
+    toast.success(t("emailDetail.openpgpAttachmentKeyImported", { address }))
+  } catch {
+    toast.error(t("emailDetail.openpgpAttachmentKeyInvalid"))
+  }
+}
+
+function AttachmentItem({ emailId, senderEmail, att, prefs, attachments }: {
   emailId: string
+  senderEmail: string
   att: AttachmentInfo
   prefs: ReaderPrefs
   attachments: Attachments
@@ -1851,16 +1963,28 @@ function AttachmentItem({ emailId, att, prefs, attachments }: {
       {/* Open the attachment on its own, for reading a long document without
           the message around it. It is a link rather than a button so the
           browser's own "open in a new window" and "copy address" apply to it. */}
-      <a
-        href={inlineSrc}
-        target="_blank"
-        rel="noreferrer"
-        className="flex items-center gap-1 self-start text-xs text-muted-foreground hover:text-foreground transition-colors"
-        title={t("emailDetail.openAttachment", { filename: att.filename })}
-      >
-        <ExternalLink className="h-3.5 w-3.5" />
-        {t("emailDetail.openInNewTab")}
-      </a>
+      <div className="flex items-center gap-3">
+        <a
+          href={inlineSrc}
+          target="_blank"
+          rel="noreferrer"
+          className="flex items-center gap-1 self-start text-xs text-muted-foreground hover:text-foreground transition-colors"
+          title={t("emailDetail.openAttachment", { filename: att.filename })}
+        >
+          <ExternalLink className="h-3.5 w-3.5" />
+          {t("emailDetail.openInNewTab")}
+        </a>
+        {isOpenPGPKeyAttachment(att) && (
+          <button
+            type="button"
+            onClick={() => void importOpenPGPKeyAttachment(src, senderEmail, t)}
+            className="flex items-center gap-1 self-start text-xs text-primary hover:underline"
+          >
+            <KeyRound className="h-3.5 w-3.5" />
+            {t("emailDetail.openpgpImportAttachmentKey")}
+          </button>
+        )}
+      </div>
       {prefs.filePreview && <AttachmentPreview att={att} src={src} inlineSrc={inlineSrc} prefs={prefs} attachments={attachments} />}
     </div>
   )

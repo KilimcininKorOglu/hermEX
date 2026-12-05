@@ -43,11 +43,13 @@ type sendRequest struct {
 	Sensitivity            string           `json:"sensitivity"` // "personal"|"private"|"confidential" → PR_SENSITIVITY
 	Attachments            []mailAttachment `json:"attachments"`
 	SendAt                 string           `json:"sendAt"`
-	SignMessage            bool             `json:"signMessage"`    // server-mode S/MIME sign
-	EncryptMessage         bool             `json:"encryptMessage"` // server-mode S/MIME encrypt
-	From                   string           `json:"from"`           // chosen sender identity (send-as / on-behalf); empty = self
-	DraftID                string           `json:"draftId"`        // the draft this message was composed from, removed once it is sent
-	DLPOverride            bool             `json:"dlpOverride"`    // true when user overrides warn rules in webmail
+	SignMessage            bool             `json:"signMessage"`     // server-mode S/MIME or OpenPGP sign
+	EncryptMessage         bool             `json:"encryptMessage"`  // server-mode S/MIME or OpenPGP encrypt
+	CryptoProtocol         string           `json:"cryptoProtocol"`  // "smime" (default) or "openpgp"
+	AttachPublicKey        bool             `json:"attachPublicKey"` // attach sender's OpenPGP public key (.asc)
+	From                   string           `json:"from"`            // chosen sender identity (send-as / on-behalf); empty = self
+	DraftID                string           `json:"draftId"`         // the draft this message was composed from, removed once it is sent
+	DLPOverride            bool             `json:"dlpOverride"`     // true when user overrides warn rules in webmail
 	DLPOverrideReason      string           `json:"dlpOverrideReason"`
 }
 
@@ -105,6 +107,7 @@ func (s *Server) handleMailSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.maybeAttachOpenPGPPublicKey(c.Mailbox, &req)
 	raw, err := s.buildOutgoing(representing, sender, req)
 	if err != nil {
 		writeBuildError(w, err, "could not build the message")
@@ -215,20 +218,46 @@ func validRecipients(w http.ResponseWriter, req sendRequest) ([]string, bool) {
 	return recipients, true
 }
 
-// signOutgoing applies server-mode S/MIME: sign and encrypt here with the
-// server-held key. Browser-mode users do this in the browser and use
+func (s *Server) maybeAttachOpenPGPPublicKey(mailbox string, req *sendRequest) {
+	if !req.AttachPublicKey {
+		return
+	}
+	st, err := objectstore.OpenExisting(mailbox)
+	if err != nil {
+		return
+	}
+	defer closeStore(st)
+	id, ok, err := st.GetOpenPGPIdentity()
+	if err != nil || !ok || id.PublicKey == "" {
+		return
+	}
+	req.Attachments = append(req.Attachments, mailAttachment{
+		Filename:    "publickey.asc",
+		ContentType: "application/pgp-keys",
+		Content:     base64.StdEncoding.EncodeToString([]byte(id.PublicKey)),
+	})
+}
+
+// signOutgoing applies server-mode S/MIME or OpenPGP: sign and encrypt here with
+// the server-held key. Browser-mode users do this in the browser and use
 // /mail/send-raw, so they do not set these. It answers the client itself on
 // failure and reports false.
 func (s *Server) signOutgoing(w http.ResponseWriter, c sessionClaims, raw []byte, recipients []string, req sendRequest) ([]byte, bool) {
 	if !req.SignMessage && !req.EncryptMessage {
 		return raw, true
 	}
-	signed, err := s.applySmime(c.Mailbox, raw, recipients, req.SignMessage, req.EncryptMessage)
+	var signed []byte
+	var err error
+	if strings.EqualFold(strings.TrimSpace(req.CryptoProtocol), "openpgp") {
+		signed, err = s.applyOpenPGP(c.Mailbox, raw, recipients, req.SignMessage, req.EncryptMessage)
+	} else {
+		signed, err = s.applySmime(c.Mailbox, raw, recipients, req.SignMessage, req.EncryptMessage)
+	}
 	if err != nil {
 		// The wrapped error names the signing library's internals and, on the
-		// encrypt path, a recipient's certificate state. The caller is told what
+		// encrypt path, a recipient's certificate/key state. The caller is told what
 		// failed, not how.
-		logError("smime-apply", err, logging.Fields{"user": c.Email})
+		logError("crypto-apply", err, logging.Fields{"user": c.Email, "protocol": req.CryptoProtocol})
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "could not sign or encrypt the message"})
 		return nil, false
 	}
@@ -357,6 +386,7 @@ func (s *Server) handleMailBuild(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "you may not send as this address"})
 		return
 	}
+	s.maybeAttachOpenPGPPublicKey(c.Mailbox, &req)
 	raw, err := s.buildOutgoing(representing, sender, req)
 	if err != nil {
 		writeBuildError(w, err, "could not build the message")

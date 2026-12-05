@@ -152,20 +152,26 @@ export function scheduledInstant(value: string, toISO: (v: string) => string | n
   return { iso }
 }
 
-// SmimeRequest is what a send asks of S/MIME and where the key lives.
+// SmimeRequest is what a send asks of message security and where the key lives.
 export interface SmimeRequest {
   sign: boolean
   encrypt: boolean
   scheduled: boolean
   browserKey: boolean
   unlocked: boolean
+  protocol?: "smime" | "openpgp"
 }
 
-// smimeBlock returns the i18n key of the reason an S/MIME send cannot run, or
-// null. A scheduled message is released by the server later, so it cannot carry
-// a browser signature, and a browser key has to be unlocked to sign.
+// smimeBlock returns the i18n key of the reason a signed/encrypted send cannot
+// run, or null. A scheduled message is released by the server later, so it cannot
+// carry a browser signature, and a browser key has to be unlocked to sign.
 export function smimeBlock(r: SmimeRequest): string | null {
   if (!r.sign && !r.encrypt) return null
+  if (r.protocol === "openpgp") {
+    if (r.scheduled) return "compose.openpgpNoSchedule"
+    if (r.browserKey && r.sign && !r.unlocked) return "compose.openpgpLocked"
+    return null
+  }
   if (r.scheduled) return "compose.smimeNoSchedule"
   if (r.browserKey && r.sign && !r.unlocked) return "compose.smimeLocked"
   return null

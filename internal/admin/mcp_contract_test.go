@@ -426,7 +426,7 @@ func assertDomainUpdated(t *testing.T, dir *directory.SQLDirectory, domID, wantO
 	if err != nil || !ok {
 		t.Fatalf("GetDomain(%d): ok=%v err=%v", domID, ok, err)
 	}
-	if dd.MaxUser != 25 || !dd.PlusAddressing || !dd.MTASTSEnabled || dd.OrgID != wantOrgID || dd.SieveRuleMode != directory.SieveRuleModeSieveOnly {
+	if dd.MaxUser != 25 || !dd.PlusAddressing || !dd.MTASTSEnabled || !dd.WKDEnabled || dd.OrgID != wantOrgID || dd.SieveRuleMode != directory.SieveRuleModeSieveOnly {
 		t.Fatalf("update_domain persistence mismatch: %+v wantOrg=%d", dd, wantOrgID)
 	}
 }
@@ -463,9 +463,11 @@ func (e *contractEnv) runDomainToolContracts() {
 	tempDomID := unmarshalJSONID(e.t, createRaw, "create_domain")
 	e.callOK("update_domain", map[string]any{
 		"domain": "temp.contract.test", "max_users": 25,
-		"plus_addressing": true, "mta_sts_enabled": true, "sieve_rule_mode": "sieve_only", "org_id": orgID,
+		"plus_addressing": true, "mta_sts_enabled": true, "wkd_enabled": true, "sieve_rule_mode": "sieve_only", "org_id": orgID,
 	})
 	assertDomainUpdated(e.t, e.dir, tempDomID, orgID)
+	e.callOK("show_user_openpgp", map[string]any{"email": "alice@contract.test"})
+	e.callOK("clear_user_openpgp", map[string]any{"email": "alice@contract.test"})
 
 	e.callOK("set_domain_defaults", map[string]any{"domain": "contract.test", "lang": "tr", "chgpasswd": false, "sieve": false, "jmap": true, "storage_mb": 512, "receive_mb": 25, "send_mb": 10})
 	assertDomainDefaults(e.t, e.dir, e.dom1ID)

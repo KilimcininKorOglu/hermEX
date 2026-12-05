@@ -5,6 +5,7 @@ import { useI18n } from "@/hooks/useI18n"
 import type { PreferenceKey, Preferences } from "@/hooks/usePreferences"
 import { ReadReceiptControls } from "./read-receipt-controls"
 import { SettingRow, SettingSection } from "./setting-layout"
+import { OpenPGPControls } from "./openpgp-controls"
 import { SmimeControls } from "./smime-controls"
 import { UndoSendControls } from "./undo-send-controls"
 
@@ -84,6 +85,8 @@ export function PrivacySection({ prefs }: { prefs: Preferences }) {
         <ReadReceiptControls />
         <Separator />
         <SmimeControls />
+        <Separator />
+        <OpenPGPControls />
       </div>
     </SettingSection>
   )

@@ -213,6 +213,15 @@ const (
 	// Snooze metadata tags stored on snoozed messages inside PrivateFIDSnoozed.
 	PrSnoozeUntil      = PropTag(0x67870040) // PtSysTime (UTC NT time when message awakens)
 	PrSnoozeOrigFolder = PropTag(0x67880014) // PtI8 (original folder_id before snoozing)
+	// PrOpenPGPIdentity is the provider-defined store-root property (0x6789)
+	// holding the user's OpenPGP identity as JSON (mode, armored public key,
+	// optional server-encrypted private key or client-sealed vault, and optional
+	// revocation certificate).
+	PrOpenPGPIdentity = PropTag(0x6789001F) // PtUnicode
+	// PrOpenPGPKeyStore is the provider-defined store-root property (0x678A)
+	// holding trusted/imported recipient OpenPGP public keys as a JSON map of
+	// lowercased email address to ASCII-armored public key block.
+	PrOpenPGPKeyStore = PropTag(0x678A001F) // PtUnicode
 )
 
 // Folder properties the store computes rather than stores ([MS-OXCFOLD]

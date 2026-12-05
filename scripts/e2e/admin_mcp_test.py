@@ -372,13 +372,40 @@ def verify_mcp_user_contact_office(cfg: AdminMCPConfig, token: str, sid: str, do
         mcp_tool_json(cfg, token, sid, 35, "set_user_contact", {"email": email, "fields": {"office": orig_office}})
 
 
-def exercise_sieve_jmap_mcp(cfg: AdminMCPConfig, token: str, sid: str) -> None:
+def verify_mcp_openpgp_and_wkd(cfg: AdminMCPConfig, hdrs: dict[str, str], token: str, sid: str, dom_name: str) -> None:
+    ok_lu, users_obj = mcp_tool_json(cfg, token, sid, 36, "list_users", {"domain": dom_name})
+    first = users_obj[0] if (ok_lu and isinstance(users_obj, list) and users_obj) else None
+    email = str(first.get("Username", first.get("username", first.get("Email", first.get("email", ""))))) if isinstance(first, dict) else ""
+    if email:
+        ok_mcp_pgp, _ = mcp_tool_json(cfg, token, sid, 37, "show_user_openpgp", {"email": email})
+        st_rest_pgp, _, _ = http_json(cfg.opener, cfg.admin_url, f"/admin/users/{email}/openpgp", headers=hdrs)
+        record("MCP_and_Admin_show_user_openpgp", bool(ok_mcp_pgp and st_rest_pgp == 200), f"{email} rest={st_rest_pgp}")
+
+    _, sd = mcp_tool_json(cfg, token, sid, 38, "show_domain", {"domain": dom_name})
+    orig_wkd = bool(sd.get("WKDEnabled", sd.get("wkd_enabled", False))) if isinstance(sd, dict) else False
+    try:
+        ok_up, _ = mcp_tool_json(cfg, token, sid, 39, "update_domain", {"domain": dom_name, "wkd_enabled": True})
+        ok_dns, recs = mcp_tool_json(cfg, token, sid, 40, "dns_records", {"domain": dom_name})
+        cname_present = f"openpgpkey.{dom_name}" in json.dumps(recs)
+        mail_base = f"https://mail.{dom_name}"
+        st_wkd, _, _ = http_json(cfg.opener, mail_base, f"/.well-known/openpgpkey/{dom_name}/policy")
+        record(
+            "MCP_domain_wkd_and_live_policy",
+            bool(ok_up and ok_dns and cname_present and st_wkd == 200),
+            f"{dom_name} cname={cname_present} policy={st_wkd}",
+        )
+    finally:
+        mcp_tool_json(cfg, token, sid, 41, "update_domain", {"domain": dom_name, "wkd_enabled": orig_wkd})
+
+
+def exercise_sieve_jmap_mcp(cfg: AdminMCPConfig, hdrs: dict[str, str], token: str, sid: str) -> None:
     verify_mcp_system_sieve_jmap(cfg, token, sid)
     verify_mcp_domain_and_dns(cfg, token, sid)
     dom_name = first_domain_name(cfg, token, sid)
     if dom_name:
         verify_mcp_canned_responses(cfg, token, sid, dom_name)
         verify_mcp_user_contact_office(cfg, token, sid, dom_name)
+        verify_mcp_openpgp_and_wkd(cfg, hdrs, token, sid, dom_name)
     ok_sys, sys_obj = mcp_tool_json(cfg, token, sid, 25, "show_system_settings")
     has_mig = isinstance(sys_obj, dict) and "migration_settings" in sys_obj
     record("MCP_migration_settings_present", bool(ok_sys and has_mig), f"ok={ok_sys}")
@@ -399,7 +426,7 @@ def run_admin_mcp_lifecycle(cfg: AdminMCPConfig) -> None:
                 sid = mcp_init_session(cfg, raw_tok, scope)
                 exercise_mcp_tools(cfg, raw_tok, sid, scope)
                 if scope == "read_write":
-                    exercise_sieve_jmap_mcp(cfg, raw_tok, sid)
+                    exercise_sieve_jmap_mcp(cfg, hdrs, raw_tok, sid)
     finally:
         cleanup_tokens(cfg, hdrs, created)
         st_out, _, _ = http_json(cfg.opener, cfg.admin_url, "/admin/logout", "POST", payload={}, headers=hdrs)

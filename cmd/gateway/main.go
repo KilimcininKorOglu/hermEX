@@ -129,6 +129,8 @@ func routeHandler(gw gatewaySettings) http.Handler {
 		{Prefix: "/dav/", Target: gw.backendDav},
 		{Prefix: "/.well-known/jmap", Target: gw.backendJmap},
 		{Prefix: "/jmap/", Target: gw.backendJmap},
+		// OpenPGP Web Key Directory (WKD) policy and key endpoints served by webmail.
+		{Prefix: "/.well-known/openpgpkey/", Target: gw.backendWebmail},
 		// TLS reports posted over HTTPS (RFC 8460 §3), the rua=https: target the
 		// admin panel prescribes in each domain's _smtp._tls record.
 		{Prefix: "/tlsrpt", Target: gw.backendMta},

@@ -197,17 +197,17 @@ func setTLSACMEWithURL(d mailSetupDir, email, caURL string, agreed bool) error {
 
 // writeDNSRecords prints the records the domain must publish, one per line as
 // type, name and value separated by tabs, the same set the panel prescribes.
-func isDomainSTSEnabled(d mailSetupDir, domain string) bool {
+func domainRecordFlags(d mailSetupDir, domain string) (stsEnabled, wkdEnabled bool) {
 	domains, listErr := d.ListDomains()
 	if listErr != nil {
-		return false
+		return false, false
 	}
 	for idx := range domains {
-		if strings.EqualFold(domains[idx].Name, domain) && domains[idx].MTASTSEnabled {
-			return true
+		if strings.EqualFold(domains[idx].Name, domain) {
+			return domains[idx].MTASTSEnabled, domains[idx].WKDEnabled
 		}
 	}
-	return false
+	return false, false
 }
 
 func dkimRecordPair(d mailSetupDir, domain string) (string, string, error) {
@@ -236,8 +236,8 @@ func writeDNSRecords(w io.Writer, d mailSetupDir, domain, hostname string) error
 	if !stsFound {
 		sts = directory.MTASTSSettings{}
 	}
-	domainSTSEnabled := isDomainSTSEnabled(d, domain)
-	recs := admin.PrescribeDomainDNS(domain, hostname, name, value, sts, domainSTSEnabled)
+	domainSTSEnabled, domainWKDEnabled := domainRecordFlags(d, domain)
+	recs := admin.PrescribeDomainDNS(domain, hostname, name, value, sts, domainSTSEnabled, domainWKDEnabled)
 	for idx := range recs {
 		r := recs[idx]
 		if bytesWritten, writeErr := fmt.Fprintf(w, "%s\t%s\t%s\n", r.Type, r.Name, r.Value); writeErr != nil || bytesWritten < 0 {

@@ -797,6 +797,14 @@ func (s *Server) registerUserSecurityAndFetchTools(srv *mcp.Server, sess mcpSess
 			body := map[string]string{"deviceId": in.DeviceID, "action": in.Action}
 			return http.MethodPost, fmt.Sprintf("/admin/users/%s/devices/action", pathEscape(in.Email)), body, nil
 		})
+	apiCallTool(s, srv, sess, tierDomainRead, false, "show_user_openpgp", "Read-only OpenPGP key status and WKD URL for a user (never returns private keys)",
+		func(in mcpUserIn) (string, string, any, error) {
+			return http.MethodGet, "/admin/users/" + pathEscape(in.Email) + "/openpgp", nil, nil
+		})
+	apiCallTool(s, srv, sess, tierDomainWrite, true, "clear_user_openpgp", "Clear stored OpenPGP identity for a user (recovery operation)",
+		func(in mcpUserIn) (string, string, any, error) {
+			return http.MethodDelete, "/admin/users/" + pathEscape(in.Email) + "/openpgp", nil, nil
+		})
 	addMCPTool(srv, sess, tierDomainRead, false, "list_user_quarantine", "List spam quarantine items for a user",
 		func(_ context.Context, in mcpUserIn) (*mcp.CallToolResult, error) {
 			u, err := s.requireUserAccess(sess, in.Email, false)

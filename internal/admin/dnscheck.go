@@ -49,22 +49,17 @@ type dnsReport = DNSReport
 // every result reflects real DNS state. selector is the domain's stored DKIM selector,
 // so the check queries the name the domain's own key publishes under. stsEnabled
 // instructs the check to query MTA-STS and TLS-RPT records when MTA-STS is active.
-func CheckDomainDNS(ctx context.Context, r DNSResolver, domain, hostname, selector string, stsEnabled bool) DNSReport {
-	return checkDomainDNS(ctx, r, domain, hostname, selector, stsEnabled)
+func CheckDomainDNS(ctx context.Context, r DNSResolver, domain, hostname, selector string, stsEnabled, wkdEnabled bool) DNSReport {
+	return checkDomainDNS(ctx, r, domain, hostname, selector, stsEnabled, wkdEnabled)
 }
 
-// checkDomainDNS resolves the mail-relevant DNS records for a domain and reports
-// what was found. It is a read-only diagnostic over the supplied resolver, it
-// reports the live records rather than comparing against an expected target, so
-// every result reflects real DNS state. selector is the domain's stored DKIM selector,
-// so the check queries the name the domain's own key publishes under. stsEnabled
-// instructs the check to query MTA-STS and TLS-RPT records when MTA-STS is active.
-func checkDomainDNS(ctx context.Context, r dnsResolver, domain, hostname, selector string, stsEnabled bool) dnsReport {
+func checkDomainDNS(ctx context.Context, r dnsResolver, domain, hostname, selector string, stsEnabled, wkdEnabled bool) dnsReport {
 	c := &dnsChecker{ctx: ctx, r: r, domain: domain, selector: selector, rep: dnsReport{Domain: domain}}
 	c.checkReachability(hostname)
 	c.checkMX()
 	c.checkAuth()
 	c.checkMTASTS(stsEnabled)
+	c.checkWKD(wkdEnabled)
 	c.checkAutodiscovery()
 	c.checkServices()
 	return c.rep
@@ -200,6 +195,13 @@ func (c *dnsChecker) checkMTASTS(enabled bool) {
 	c.txt("TLS reporting", "_smtp._tls."+c.domain, "v=TLSRPTv1", "no _smtp._tls TXT record")
 }
 
+func (c *dnsChecker) checkWKD(enabled bool) {
+	if !enabled {
+		return
+	}
+	c.host("OpenPGP WKD host", "openpgpkey."+c.domain)
+}
+
 // checkAutodiscovery reports the Outlook/Thunderbird client-discovery records.
 func (c *dnsChecker) checkAutodiscovery() {
 	c.host("Autodiscover", "autodiscover."+c.domain)
@@ -299,28 +301,28 @@ func findTXT(records []string, prefix string) string {
 
 // resolveDomainName maps the route's domain id to its name, writing the matching
 // error response and returning ok=false when the id is bad or unknown.
-func (s *Server) resolveDomainName(w http.ResponseWriter, r *http.Request) (string, bool) {
+func (s *Server) resolveDomainDetail(w http.ResponseWriter, r *http.Request) (domainName string, wkdEnabled bool, ok bool) {
 	id, err := strconv.ParseInt(r.PathValue("domainID"), 10, 64)
 	if err != nil {
 		http.Error(w, "invalid domain id", http.StatusBadRequest)
-		return "", false
+		return "", false, false
 	}
 	dd, found, err := s.dir.GetDomain(id)
 	if err != nil {
 		s.fail(w, "server error", err, http.StatusInternalServerError)
-		return "", false
+		return "", false, false
 	}
 	if !found {
 		http.Error(w, "no such domain", http.StatusNotFound)
-		return "", false
+		return "", false, false
 	}
-	return dd.Name, true
+	return dd.Name, dd.WKDEnabled, true
 }
 
 // handleGetDomainDNS runs the DNS health check for a domain and returns the report
 // as JSON (system administrators only).
 func (s *Server) handleGetDomainDNS(w http.ResponseWriter, r *http.Request) {
-	name, ok := s.resolveDomainName(w, r)
+	name, wkdEnabled, ok := s.resolveDomainDetail(w, r)
 	if !ok {
 		return
 	}
@@ -331,7 +333,7 @@ func (s *Server) handleGetDomainDNS(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	writeJSON(w, checkDomainDNS(ctx, s.resolver, name, s.paths.ServerHostname(), selector, s.mtaSTSEnabled()))
+	writeJSON(w, checkDomainDNS(ctx, s.resolver, name, s.paths.ServerHostname(), selector, s.mtaSTSEnabled(), wkdEnabled))
 }
 
 // handleUIDomainDNS runs the DNS health check and returns the report partial for
@@ -340,7 +342,7 @@ func (s *Server) handleUIDomainDNS(w http.ResponseWriter, r *http.Request) {
 	if !s.uiRequireSystemPage(w, r) {
 		return
 	}
-	name, ok := s.resolveDomainName(w, r)
+	name, wkdEnabled, ok := s.resolveDomainDetail(w, r)
 	if !ok {
 		return
 	}
@@ -351,7 +353,7 @@ func (s *Server) handleUIDomainDNS(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	s.render(w, r, "dns-report", checkDomainDNS(ctx, s.resolver, name, s.paths.ServerHostname(), selector, s.mtaSTSEnabled()))
+	s.render(w, r, "dns-report", checkDomainDNS(ctx, s.resolver, name, s.paths.ServerHostname(), selector, s.mtaSTSEnabled(), wkdEnabled))
 }
 
 func (s *Server) mtaSTSEnabled() bool {

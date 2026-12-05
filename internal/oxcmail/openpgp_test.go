@@ -5,7 +5,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ProtonMail/go-crypto/openpgp"
+
 	"hermex/internal/mapi"
+	pgplib "hermex/internal/openpgp"
 )
 
 // pgpMail builds an OpenPGP/MIME message (RFC 3156) of the given type and
@@ -142,5 +145,61 @@ func wantProp(t *testing.T, what, got, want string) {
 	t.Helper()
 	if got != want {
 		t.Errorf("%s = %q, want %q", what, got, want)
+	}
+}
+
+func TestOpenPGPRealCryptoSurvivesMAPIRoundTrip(t *testing.T) {
+	aPub, aPriv, _, _, err := pgplib.GenerateKey("Alice", "alice@hermex.test", pgplib.AlgoCurve25519, "apass", 0)
+	mustImport(t, err)
+	bPub, bPriv, _, _, err := pgplib.GenerateKey("Bob", "bob@hermex.test", pgplib.AlgoCurve25519, "bpass", 0)
+	mustImport(t, err)
+	aPubEnt, _, err := pgplib.ParsePublicKey(aPub)
+	mustImport(t, err)
+	aSec, _, err := pgplib.ParsePrivateKey(aPriv, "apass")
+	mustImport(t, err)
+	bPubEnt, _, err := pgplib.ParsePublicKey(bPub)
+	mustImport(t, err)
+	bSec, _, err := pgplib.ParsePrivateKey(bPriv, "bpass")
+	mustImport(t, err)
+
+	inner := []byte("Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\nReal OpenPGP MAPI roundtrip\r\n")
+	signedMIME, err := pgplib.Sign(inner, aSec)
+	mustImport(t, err)
+	assertOXCVerified(t, signedMIME, aPubEnt)
+
+	encMIME, err := pgplib.SignAndEncrypt(inner, aSec, []*openpgp.Entity{bPubEnt, aPubEnt})
+	mustImport(t, err)
+	assertOXCDecrypted(t, encMIME, bSec, aPubEnt)
+}
+
+func assertOXCVerified(t *testing.T, signedBody []byte, signer *openpgp.Entity) {
+	t.Helper()
+	resolver, names := namedResolver()
+	full := append([]byte("From: alice@hermex.test\r\nTo: bob@hermex.test\r\nSubject: Signed\r\nMIME-Version: 1.0\r\n"), signedBody...)
+	msg, err := Import(full, Options{Resolver: resolver})
+	mustImport(t, err)
+	id := names[mapi.NameGpgOLMsgClass]
+	wantProp(t, "GpgOL signed override", propString(msg.Props, mapi.MakeTag(id, mapi.PtString8)), classGpgOLSigned)
+	exported, err := Export(msg, Options{Resolver: resolver})
+	mustImport(t, err)
+	vr, err := pgplib.Verify(exported, openpgp.EntityList{signer})
+	if err != nil || !vr.Verified {
+		t.Fatalf("Verify after oxcmail Export failed: vr=%+v err=%v", vr, err)
+	}
+}
+
+func assertOXCDecrypted(t *testing.T, encBody []byte, decKey, signer *openpgp.Entity) {
+	t.Helper()
+	resolver, names := namedResolver()
+	full := append([]byte("From: alice@hermex.test\r\nTo: bob@hermex.test\r\nSubject: Enc\r\nMIME-Version: 1.0\r\n"), encBody...)
+	msg, err := Import(full, Options{Resolver: resolver})
+	mustImport(t, err)
+	id := names[mapi.NameGpgOLMsgClass]
+	wantProp(t, "GpgOL encrypted override", propString(msg.Props, mapi.MakeTag(id, mapi.PtString8)), classGpgOLEncrypted)
+	exported, err := Export(msg, Options{Resolver: resolver})
+	mustImport(t, err)
+	dr, err := pgplib.Decrypt(exported, decKey, openpgp.EntityList{signer})
+	if err != nil || !dr.Signed || !dr.Verified || !bytes.Contains(dr.Plaintext, []byte("Real OpenPGP MAPI roundtrip")) {
+		t.Fatalf("Decrypt after oxcmail Export failed: dr=%+v err=%v", dr, err)
 	}
 }

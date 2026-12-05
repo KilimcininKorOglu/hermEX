@@ -97,7 +97,7 @@ func reportItem(rep dnsReport, label string) (dnsCheckItem, bool) {
 // TestCheckDomainDNS proves the check reports each resolved record (with the
 // trailing dot stripped) and flags a missing one rather than erroring.
 func TestCheckDomainDNS(t *testing.T) {
-	rep := checkDomainDNS(context.Background(), acmeResolver(), "acme.test", "mail.acme.test", dkimSelector, false)
+	rep := checkDomainDNS(context.Background(), acmeResolver(), "acme.test", "mail.acme.test", dkimSelector, false, false)
 
 	want := map[string]struct {
 		ok     bool
@@ -143,7 +143,7 @@ func TestCheckDomainDNSUsesTheStoredSelector(t *testing.T) {
 	r.txt["s2024._domainkey.acme.test"] = []string{"v=DKIM1; k=ed25519; p=AAAA"}
 	delete(r.txt, "hermex._domainkey.acme.test")
 
-	rep := checkDomainDNS(context.Background(), r, "acme.test", "mail.acme.test", "s2024", false)
+	rep := checkDomainDNS(context.Background(), r, "acme.test", "mail.acme.test", "s2024", false, false)
 
 	it, ok := reportItem(rep, "DKIM")
 	if !ok {
@@ -157,7 +157,7 @@ func TestCheckDomainDNSUsesTheStoredSelector(t *testing.T) {
 // TestCheckDomainDNSAllMissing proves a domain with no records reports every item
 // as missing rather than failing.
 func TestCheckDomainDNSAllMissing(t *testing.T) {
-	rep := checkDomainDNS(context.Background(), fakeResolver{}, "ghost.test", "mail.ghost.test", dkimSelector, false)
+	rep := checkDomainDNS(context.Background(), fakeResolver{}, "ghost.test", "mail.ghost.test", dkimSelector, false, false)
 	if len(rep.Items) == 0 {
 		t.Fatal("empty report")
 	}
@@ -172,7 +172,7 @@ func TestCheckDomainDNSAllMissing(t *testing.T) {
 // could not answer is reported as not checked. It was reported as a missing record,
 // so a resolver outage told the operator to publish records that already exist.
 func TestCheckDomainDNSDoesNotReportAFailedLookupAsMissing(t *testing.T) {
-	rep := checkDomainDNS(context.Background(), fakeResolver{failAll: true}, "acme.test", "mail.acme.test", dkimSelector, false)
+	rep := checkDomainDNS(context.Background(), fakeResolver{failAll: true}, "acme.test", "mail.acme.test", dkimSelector, false, false)
 	if len(rep.Items) == 0 {
 		t.Fatal("empty report")
 	}
@@ -194,7 +194,7 @@ func TestCheckDomainDNSPairsAFoundRecordWithAFailedLookup(t *testing.T) {
 	r.servfail = map[string]bool{
 		"_imap._tcp.acme.test": true, "_carddav._tcp.acme.test": true, "_carddavs._tcp.acme.test": true,
 	}
-	rep := checkDomainDNS(context.Background(), r, "acme.test", "mail.acme.test", dkimSelector, false)
+	rep := checkDomainDNS(context.Background(), r, "acme.test", "mail.acme.test", dkimSelector, false, false)
 	for label, want := range map[string]struct{ ok, failed bool }{
 		"IMAP SRV":    {true, false},
 		"CardDAV SRV": {false, true},
@@ -336,15 +336,17 @@ func TestUIDomainDNSCheck(t *testing.T) {
 func TestCheckDomainDNSWithMTASTS(t *testing.T) {
 	r := acmeResolver()
 	r.host["mta-sts.acme.test"] = []string{"1.2.3.4"}
+	r.host["openpgpkey.acme.test"] = []string{"1.2.3.4"}
 	r.txt["_mta-sts.acme.test"] = []string{"v=STSv1; id=20260101"}
 	r.txt["_smtp._tls.acme.test"] = []string{"v=TLSRPTv1; rua=mailto:postmaster@acme.test"}
 
-	rep := checkDomainDNS(context.Background(), r, "acme.test", "mail.acme.test", dkimSelector, true)
+	rep := checkDomainDNS(context.Background(), r, "acme.test", "mail.acme.test", dkimSelector, true, true)
 
 	for label, want := range map[string]string{
-		"MTA-STS host":  "1.2.3.4",
-		"MTA-STS":       "v=STSv1",
-		"TLS reporting": "v=TLSRPTv1",
+		"MTA-STS host":     "1.2.3.4",
+		"MTA-STS":          "v=STSv1",
+		"TLS reporting":    "v=TLSRPTv1",
+		"OpenPGP WKD host": "1.2.3.4",
 	} {
 		it, ok := reportItem(rep, label)
 		if !ok {

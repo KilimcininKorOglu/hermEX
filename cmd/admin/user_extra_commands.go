@@ -11,6 +11,7 @@ import (
 	"hermex/internal/directory"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
+	pgplib "hermex/internal/openpgp"
 )
 
 var userExtraCommands = []command{
@@ -111,6 +112,20 @@ var userExtraCommands = []command{
 		note:    "delete a fetchmail poll configuration by ID",
 		minArgs: 3, maxArgs: 3,
 		run: runDeleteFetchmail,
+	},
+	{
+		name:    "show-user-openpgp",
+		args:    "<email>",
+		note:    "show read-only OpenPGP key status for user (never prints private keys)",
+		minArgs: 2, maxArgs: 2,
+		run: runShowUserOpenPGP,
+	},
+	{
+		name:    "clear-user-openpgp",
+		args:    "<email>",
+		note:    "clear a user's stored OpenPGP identity",
+		minArgs: 2, maxArgs: 2,
+		run: runClearUserOpenPGP,
 	},
 }
 
@@ -574,4 +589,41 @@ func runDeleteFetchmail(c *cmdContext) {
 		log.Fatalf("hermex-admin: delete-fetchmail: entry %d not found", id)
 	}
 	outf("fetchmail entry %d deleted\n", id)
+}
+
+func runShowUserOpenPGP(c *cmdContext) {
+	u := requireUserExists(c.dir, "show-user-openpgp", c.args[1])
+	st, err := objectstore.OpenExisting(u.Maildir)
+	if err != nil {
+		log.Fatalf("hermex-admin: show-user-openpgp: %v", err)
+	}
+	defer closeLogged("mailbox "+u.Maildir, st)
+	id, ok, err := st.GetOpenPGPIdentity()
+	if err != nil {
+		log.Fatalf("hermex-admin: show-user-openpgp: %v", err)
+	}
+	if !ok || id.PublicKey == "" {
+		outf("User:        %s\nConfigured:  false\n", u.Username)
+		return
+	}
+	ent, info, err := pgplib.ParsePublicKey(id.PublicKey)
+	if err != nil || ent == nil {
+		outf("User:        %s\nConfigured:  true\nMode:        %s\n", u.Username, id.Mode)
+		return
+	}
+	outf("User:        %s\nConfigured:  true\nMode:        %s\nFingerprint: %s\nKey ID:      %s\nAlgorithm:   %s (%d bit)\nRevoked:     %t\n",
+		u.Username, id.Mode, info.Fingerprint, info.KeyID, info.Algorithm, info.Bits, info.Revoked)
+}
+
+func runClearUserOpenPGP(c *cmdContext) {
+	u := requireUserExists(c.dir, "clear-user-openpgp", c.args[1])
+	st, err := objectstore.OpenExisting(u.Maildir)
+	if err != nil {
+		log.Fatalf("hermex-admin: clear-user-openpgp: %v", err)
+	}
+	defer closeLogged("mailbox "+u.Maildir, st)
+	if err := st.ClearOpenPGPIdentity(); err != nil {
+		log.Fatalf("hermex-admin: clear-user-openpgp: %v", err)
+	}
+	outf("OpenPGP identity cleared for %s\n", u.Username)
 }

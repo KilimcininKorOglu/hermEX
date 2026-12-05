@@ -120,6 +120,7 @@ func (s *Server) handleUpdateDomain(w http.ResponseWriter, r *http.Request) {
 		Tel            *string `json:"tel"`
 		PlusAddressing *bool   `json:"plusAddressing"`
 		MTASTSEnabled  *bool   `json:"mtaSTSEnabled"`
+		WKDEnabled     *bool   `json:"wkdEnabled"`
 		SieveRuleMode  *string `json:"sieveRuleMode"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -140,6 +141,7 @@ func (s *Server) handleUpdateDomain(w http.ResponseWriter, r *http.Request) {
 		Tel:            orKeep(req.Tel, cur.Tel),
 		PlusAddressing: orKeep(req.PlusAddressing, cur.PlusAddressing),
 		MTASTSEnabled:  orKeep(req.MTASTSEnabled, cur.MTASTSEnabled),
+		WKDEnabled:     orKeep(req.WKDEnabled, cur.WKDEnabled),
 		SieveRuleMode:  sieveMode,
 	}
 	if res, err := s.dir.UpdateDomain(id, upd); err != nil || !res {

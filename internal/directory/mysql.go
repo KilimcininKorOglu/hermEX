@@ -706,23 +706,25 @@ type DomainInfo struct {
 	Status         int
 	PlusAddressing bool
 	MTASTSEnabled  bool
+	WKDEnabled     bool
 }
 
 // ListDomains returns every domain, ordered by name, for the admin API.
 func (d *SQLDirectory) ListDomains() (out []DomainInfo, err error) {
-	rows, err := d.db.Query(`SELECT id, domainname, org_id, domain_status, plus_addressing, mta_sts_enabled FROM domains ORDER BY domainname`)
+	rows, err := d.db.Query(`SELECT id, domainname, org_id, domain_status, plus_addressing, mta_sts_enabled, wkd_enabled FROM domains ORDER BY domainname`)
 	if err != nil {
 		return nil, err
 	}
 	defer closeRows(rows, &err)
 	for rows.Next() {
 		var di DomainInfo
-		var plusVal, mtaSTSVal int
-		if err := rows.Scan(&di.ID, &di.Name, &di.OrgID, &di.Status, &plusVal, &mtaSTSVal); err != nil {
+		var plusVal, mtaSTSVal, wkdVal int
+		if err := rows.Scan(&di.ID, &di.Name, &di.OrgID, &di.Status, &plusVal, &mtaSTSVal, &wkdVal); err != nil {
 			return nil, err
 		}
 		di.PlusAddressing = plusVal != 0
 		di.MTASTSEnabled = mtaSTSVal != 0
+		di.WKDEnabled = wkdVal != 0
 		out = append(out, di)
 	}
 	return out, rows.Err()
@@ -821,6 +823,7 @@ type DomainDetail struct {
 	VirtualUsers   int64
 	PlusAddressing bool
 	MTASTSEnabled  bool
+	WKDEnabled     bool
 	SieveRuleMode  string
 }
 
@@ -836,6 +839,7 @@ type DomainUpdate struct {
 	Tel            string
 	PlusAddressing bool
 	MTASTSEnabled  bool
+	WKDEnabled     bool
 	SieveRuleMode  string
 }
 
@@ -847,21 +851,21 @@ type DomainUpdate struct {
 // (suspended/deleted users).
 func (d *SQLDirectory) GetDomain(id int64) (DomainDetail, bool, error) {
 	var dd DomainDetail
-	var plusVal, mtaSTSVal int
+	var plusVal, mtaSTSVal, wkdVal int
 	err := d.db.QueryRow(`
 SELECT d.id, d.domainname, d.org_id, d.domain_status, d.homedir,
        d.max_user, d.title, d.address, d.admin_name, d.tel,
        COALESCE(SUM(CASE WHEN (u.address_status & 15) = 0 AND u.maildir <> '' THEN 1 ELSE 0 END), 0),
        COALESCE(SUM(CASE WHEN (u.address_status & 15) NOT IN (0, 4) AND u.maildir <> '' THEN 1 ELSE 0 END), 0),
        COALESCE(SUM(CASE WHEN (u.address_status & 15) = 4 OR u.maildir = '' THEN 1 ELSE 0 END), 0),
-       d.plus_addressing, d.mta_sts_enabled, d.sieve_rule_mode
+       d.plus_addressing, d.mta_sts_enabled, d.wkd_enabled, d.sieve_rule_mode
   FROM domains d LEFT JOIN users u ON u.domain_id = d.id
  WHERE d.id = ?
  GROUP BY d.id`, id).Scan(
 		&dd.ID, &dd.Name, &dd.OrgID, &dd.Status, &dd.Homedir,
 		&dd.MaxUser, &dd.Title, &dd.Address, &dd.AdminName, &dd.Tel,
 		&dd.ActiveUsers, &dd.InactiveUsers, &dd.VirtualUsers,
-		&plusVal, &mtaSTSVal, &dd.SieveRuleMode)
+		&plusVal, &mtaSTSVal, &wkdVal, &dd.SieveRuleMode)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DomainDetail{}, false, nil
 	}
@@ -870,6 +874,7 @@ SELECT d.id, d.domainname, d.org_id, d.domain_status, d.homedir,
 	}
 	dd.PlusAddressing = plusVal != 0
 	dd.MTASTSEnabled = mtaSTSVal != 0
+	dd.WKDEnabled = wkdVal != 0
 	return dd, true, nil
 }
 
@@ -913,10 +918,11 @@ func (d *SQLDirectory) UpdateDomain(id int64, u DomainUpdate) (bool, error) {
 	}
 	plusVal := boolToInt(u.PlusAddressing)
 	mtaSTSVal := boolToInt(u.MTASTSEnabled)
+	wkdVal := boolToInt(u.WKDEnabled)
 	res, execErr := d.db.Exec(
-		`UPDATE domains SET domain_status = ?, max_user = ?, title = ?, address = ?, admin_name = ?, tel = ?, plus_addressing = ?, mta_sts_enabled = ?, sieve_rule_mode = ?
+		`UPDATE domains SET domain_status = ?, max_user = ?, title = ?, address = ?, admin_name = ?, tel = ?, plus_addressing = ?, mta_sts_enabled = ?, wkd_enabled = ?, sieve_rule_mode = ?
 		  WHERE id = ?`,
-		u.Status, u.MaxUser, u.Title, u.Address, u.AdminName, u.Tel, plusVal, mtaSTSVal, strings.TrimSpace(u.SieveRuleMode), id)
+		u.Status, u.MaxUser, u.Title, u.Address, u.AdminName, u.Tel, plusVal, mtaSTSVal, wkdVal, strings.TrimSpace(u.SieveRuleMode), id)
 	if execErr != nil {
 		return false, execErr
 	}

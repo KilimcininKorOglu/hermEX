@@ -15,6 +15,7 @@ func TestUserExtraCommandsRegistered(t *testing.T) {
 		"set-sent-copy", "set-meeting-config",
 		"show-user-contact", "set-user-contact",
 		"list-fetchmail", "add-fetchmail", "delete-fetchmail",
+		"show-user-openpgp", "clear-user-openpgp",
 	}
 	for idx := range expected {
 		name := expected[idx]

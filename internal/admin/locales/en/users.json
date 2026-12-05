@@ -224,6 +224,8 @@
     "yes": "Yes",
     "no": "No",
     "savePolicy": "Save device policy",
+    "openpgpTitle": "OpenPGP key",
+    "openpgpDesc": "Read-only metadata for the user's configured OpenPGP identity (private keys are never exposed).",
     "deleteTitle": "Delete this user",
     "deleteDesc": "The account is removed from the directory. This cannot be undone.",
     "confirmDelete": "Delete {0}? This cannot be undone.",
@@ -347,5 +349,18 @@
     "addFailed": "Could not add.",
     "deleteFailed": "Could not delete.",
     "noEntry": "No such entry."
+  },
+  "userOpenPGP": {
+    "none": "No OpenPGP key configured.",
+    "mode": "Mode",
+    "fingerprint": "Fingerprint",
+    "algorithm": "Algorithm",
+    "status": "Status",
+    "active": "Active",
+    "revoked": "Revoked",
+    "clear": "Clear OpenPGP identity",
+    "confirmClear": "Clear the stored OpenPGP identity for {0}? Private keys and vaults cannot be recovered once cleared.",
+    "unread": "Could not read OpenPGP status.",
+    "clearFailed": "Could not clear OpenPGP identity."
   }
 }

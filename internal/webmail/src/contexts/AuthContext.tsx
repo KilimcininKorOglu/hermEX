@@ -3,6 +3,7 @@ import api from '../utils/api'
 import { setDisplayTimeZone } from '../utils/date'
 import { getCookie, setCookie, deleteCookie } from '../utils/cookies'
 import { forgetIdentity } from '../utils/smimeIdentity'
+import { forgetOpenPGPIdentity } from '../utils/openpgpIdentity'
 
 interface UserPrefs {
   onboarded?: boolean
@@ -173,9 +174,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch (err) {
       console.error('Logout request failed:', err)
     }
-    // The unlocked S/MIME key is this account's; the next sign-in in this page
-    // must not sign or decrypt with it.
+    // Unlocked S/MIME and OpenPGP keys belong to this account; the next sign-in
+    // in this page must not sign or decrypt with them.
     forgetIdentity()
+    forgetOpenPGPIdentity()
     setUser(null)
     setIsAuthenticated(false)
     api.setToken(null)

@@ -6,10 +6,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ProtonMail/go-crypto/openpgp"
 	"golang.org/x/text/encoding/charmap"
 
 	"hermex/internal/directory"
 	hxmime "hermex/internal/mime"
+	pgplib "hermex/internal/openpgp"
 )
 
 func testDisclaimerItem(id int64, loc, fb, htmlTpl, textTpl string) directory.AppliedDisclaimer {
@@ -340,4 +342,56 @@ func TestEvaluateCollectsDisclaimersForDeliveryAndModeration(t *testing.T) {
 	if len(res.Moderated) != 1 || len(res.Moderated[0].Disclaimers) != 1 || res.Moderated[0].Disclaimers[0].RuleID != 5 {
 		t.Fatalf("Moderated disclaimers = %+v", res.Moderated)
 	}
+}
+
+func mustPGPNoErr(t *testing.T, label string, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("%s: %v", label, err)
+	}
+}
+
+func mustBuildSignedOpenPGPMessage(t *testing.T) (*openpgp.Entity, []byte) {
+	t.Helper()
+	aPub, aPriv, _, _, err := pgplib.GenerateKey("Alice", "alice@acme.test", pgplib.AlgoCurve25519, "apass", 0)
+	mustPGPNoErr(t, "GenerateKey", err)
+	aPubEnt, _, err := pgplib.ParsePublicKey(aPub)
+	mustPGPNoErr(t, "ParsePublicKey", err)
+	aSec, _, err := pgplib.ParsePrivateKey(aPriv, "apass")
+	mustPGPNoErr(t, "ParsePrivateKey", err)
+	inner := []byte("Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\nSigned OpenPGP body.\r\n")
+	signedBody, err := pgplib.Sign(inner, aSec)
+	mustPGPNoErr(t, "Sign", err)
+	signedMsg := append([]byte("From: alice@acme.test\r\nTo: bob@ext.test\r\nSubject: Signed\r\nMIME-Version: 1.0\r\n"), signedBody...)
+	return aPubEnt, signedMsg
+}
+
+func assertDisclaimerOpenPGPVerify(t *testing.T, raw []byte, pub *openpgp.Entity, ctx string) {
+	t.Helper()
+	vr, err := pgplib.Verify(raw, openpgp.EntityList{pub})
+	if err != nil || !vr.Verified {
+		t.Fatalf("%s Verify failed: vr=%+v err=%v", ctx, vr, err)
+	}
+}
+
+func TestDisclaimerPreservesRealOpenPGPVerification(t *testing.T) {
+	aPubEnt, signedMsg := mustBuildSignedOpenPGPMessage(t)
+
+	ignoreRule := testDisclaimerItem(30, directory.DisclaimerAppend, directory.DisclaimerFallbackIgnore, "<p>Legal</p>", "")
+	ignRes := ApplyDisclaimers(signedMsg, "alice@acme.test", nil, []directory.AppliedDisclaimer{ignoreRule})
+	if ignRes.Outcome != DisclaimerIgnored || !bytes.Equal(ignRes.Raw, signedMsg) {
+		t.Fatalf("ignore real OpenPGP signed failed: outcome=%s", ignRes.Outcome)
+	}
+	assertDisclaimerOpenPGPVerify(t, ignRes.Raw, aPubEnt, "DisclaimerFallbackIgnore")
+
+	wrapRule := testDisclaimerItem(31, directory.DisclaimerAppend, directory.DisclaimerFallbackWrap, "<p>Wrapped Legal</p>", "")
+	wrapRes := ApplyDisclaimers(signedMsg, "alice@acme.test", nil, []directory.AppliedDisclaimer{wrapRule})
+	if wrapRes.Outcome != DisclaimerWrapped {
+		t.Fatalf("wrap Outcome = %s, want wrapped", wrapRes.Outcome)
+	}
+	wp := hxmime.ParseStructure(wrapRes.Raw)
+	if len(wp.Children) != 2 {
+		t.Fatalf("wrapped children = %d, want 2", len(wp.Children))
+	}
+	assertDisclaimerOpenPGPVerify(t, wp.Children[1].RawBody(), aPubEnt, "DisclaimerFallbackWrap")
 }

@@ -47,6 +47,8 @@ type MailboxStore interface {
 	RemoveFolderPermission(maildir string, folderID, memberID int64) error
 	ListHeldItems(maildir string, limit int) ([]objectstore.HeldItem, error)
 	ExportHeldItem(maildir string, messageID int64) ([]byte, error)
+	GetOpenPGPIdentity(maildir string) (objectstore.OpenPGPIdentity, bool, error)
+	ClearOpenPGPIdentity(maildir string) error
 }
 
 // mailboxStore is the production MailboxStore: it opens the object store at the
@@ -273,6 +275,20 @@ func (mailboxStore) ExportHeldItem(maildir string, messageID int64) (raw []byte,
 		return e
 	})
 	return raw, err
+}
+
+func (mailboxStore) GetOpenPGPIdentity(maildir string) (id objectstore.OpenPGPIdentity, found bool, err error) {
+	err = readStore(maildir, func(st *objectstore.Store) error {
+		id, found, err = st.GetOpenPGPIdentity()
+		return err
+	})
+	return id, found, err
+}
+
+func (mailboxStore) ClearOpenPGPIdentity(maildir string) error {
+	return withExistingStore(maildir, func(st *objectstore.Store) error {
+		return st.ClearOpenPGPIdentity()
+	})
 }
 
 // readStore runs fn against the existing store at maildir. A mailbox that was
