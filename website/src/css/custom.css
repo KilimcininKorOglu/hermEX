@@ -27,14 +27,6 @@
   letter-spacing: -0.01em;
 }
 
-.hero--hermex {
-  background: linear-gradient(135deg, rgba(79, 70, 229, 0.08), rgba(14, 165, 233, 0.06));
-  border: 1px solid var(--ifm-color-emphasis-200);
-  border-radius: 12px;
-  padding: 2rem;
-  margin-bottom: 2rem;
-}
-
 table {
   display: table;
   width: 100%;

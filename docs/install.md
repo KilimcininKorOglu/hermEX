@@ -3,6 +3,8 @@ id: install
 title: Single-Node Server Installation
 sidebar_label: Single-Node Installation
 sidebar_position: 2
+description: Install hermEX on a single Linux server with install.sh, configure Cloudflare DNS records, enable DKIM signing, and verify all 14 mail daemons.
+keywords: [hermEX install, single-node mail server, install.sh, DKIM, MTA-STS, Linux mail server]
 ---
 
 import Tabs from '@theme/Tabs';

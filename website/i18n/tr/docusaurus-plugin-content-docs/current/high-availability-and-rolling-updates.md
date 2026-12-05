@@ -3,6 +3,8 @@ id: high-availability-and-rolling-updates
 title: Yüksek Erişilebilirlik, Aktif-Pasif Pod ve Rolling Update
 sidebar_label: HA ve Rolling Update
 sidebar_position: 7
+description: DRBD ve Pacemaker ile Aktif-Pasif failover pod'ları kurun, Expand-and-Contract güncellemeleri yapın ve giden relay yükünü MariaDB ile ölçekleyin.
+keywords: [yüksek erişilebilirlik, DRBD, Pacemaker, rolling update, relay_database_dsn, Aktif-Pasif pod]
 ---
 
 # Yüksek Erişilebilirlik, Aktif-Pasif Pod ve Rolling Update

@@ -3,6 +3,7 @@
   "position": 5,
   "link": {
     "type": "generated-index",
-    "description": "Complete configuration guides for Shared MariaDB 11.8 Galera clusters (with HAProxy/MaxScale and Keepalived) and the three multi-node ingress architectures (DNS Round-Robin, hermEX Stateless Edge Proxy, and L4 TCP Load Balancers)."
+    "slug": "/cluster",
+    "description": "Configuration guides for Shared MariaDB 11.8 Galera clusters, DNS round-robin, stateless edge proxy nodes, and L4 TCP passthrough load balancers."
   }
 }

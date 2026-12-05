@@ -3,6 +3,8 @@ id: shared-mariadb-cluster
 title: Shared MariaDB 11.8 Cluster
 sidebar_label: Shared MariaDB 11.8 Cluster
 sidebar_position: 1
+description: Configure a 3-node MariaDB 11.8 Galera Cluster behind a Keepalived virtual IP using HAProxy or MariaDB MaxScale for multi-pod hermEX mail clusters.
+keywords: [MariaDB 11.8 Galera, Keepalived VIP, HAProxy MariaDB, MaxScale, multi-node mail database]
 ---
 
 # Shared MariaDB 11.8 Galera Cluster Setup

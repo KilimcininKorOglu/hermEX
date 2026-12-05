@@ -3,6 +3,8 @@ id: high-availability-and-rolling-updates
 title: High Availability, Active-Passive Pods & Rolling Updates
 sidebar_label: HA & Rolling Updates
 sidebar_position: 7
+description: Build Active-Passive failover pods with DRBD or Pacemaker, run Expand-and-Contract rolling updates, and scale outbound mail via shared MariaDB spool.
+keywords: [high availability mail, DRBD, Pacemaker, rolling updates, relay_database_dsn, Active-Passive pods]
 ---
 
 # High Availability, Active-Passive Pods & Rolling Updates

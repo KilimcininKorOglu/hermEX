@@ -3,6 +3,8 @@ id: single-to-multi-node-migration
 title: Tek Sunucudan Çoklu Sunucuya Geçiş
 sidebar_label: Tek Sunucudan Çokluya Geçiş
 sidebar_position: 4
+description: Çalışan tek sunuculu hermEX kurulumunu çoklu pod kümesine dönüştürün ve dolu posta kutularını Web UI, CLI, REST veya MCP ile pod'lar arasında canlı taşıyın.
+keywords: [tek sunucudan çokluya geçiş, canlı posta kutusu taşıma, pod_move, move-mailbox CLI, hermEX ölçekleme]
 ---
 
 # Tek Sunucudan Çoklu Sunucuya (Multi-Node) Geçiş Rehberi

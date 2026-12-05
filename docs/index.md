@@ -4,6 +4,8 @@ title: hermEX Documentation
 sidebar_label: Overview
 sidebar_position: 1
 slug: /
+description: Official hermEX documentation for deploying and scaling a native Microsoft Exchange Server replacement written in Go with IMAP, ActiveSync, and EWS.
+keywords: [hermEX, Exchange replacement, Go mail server, ActiveSync, EWS, MAPI/HTTP, IMAP, JMAP]
 ---
 
 # hermEX Documentation

@@ -3,6 +3,8 @@ id: ingress-l4-load-balancer
 title: "Ingress Option 3: L4 TCP Load Balancer"
 sidebar_label: L4 Load Balancer (HAProxy / Envoy / Keepalived / Cloud)
 sidebar_position: 4
+description: Configure Layer-4 TCP passthrough load balancing across all 10 hermEX mail ports using HAProxy, Envoy, Keepalived VRRP VIP, or cloud load balancers.
+keywords: [L4 TCP load balancer, HAProxy IMAP IDLE, Envoy tcp_proxy, Keepalived VRRP, AWS NLB mail, Hetzner LB]
 ---
 
 # Ingress Option 3: L4 TCP Load Balancer (HAProxy, Envoy, Keepalived VIP, Cloud LB)

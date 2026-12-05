@@ -3,6 +3,8 @@ id: single-to-multi-node-migration
 title: Single-Server to Multi-Node Migration
 sidebar_label: Single-to-Multi Migration
 sidebar_position: 4
+description: Convert a live single-node hermEX server to a multi-pod cluster and migrate populated mailboxes across pods without downtime via Web UI, CLI, REST, or MCP.
+keywords: [single to multi node migration, live mailbox move, pod_move, move-mailbox CLI, hermEX scaling]
 ---
 
 # Single-Server to Multi-Node Cluster Migration

@@ -4,6 +4,8 @@ title: hermEX Dokümantasyonu
 sidebar_label: Genel Bakış
 sidebar_position: 1
 slug: /
+description: Go ile yazılmış, modüler ve yerel Microsoft Exchange Server alternatifi hermEX için kurulum, çoklu sunucu kümeleme ve yönetim dokümantasyonu.
+keywords: [hermEX, Exchange alternatifi, Go mail sunucusu, ActiveSync, EWS, MAPI/HTTP, IMAP, JMAP]
 ---
 
 # hermEX Dokümantasyonu

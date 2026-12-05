@@ -3,6 +3,8 @@ id: multi-node-install
 title: Multi-Node Cluster Installation
 sidebar_label: Multi-Node Installation
 sidebar_position: 3
+description: Deploy a multi-node hermEX cluster sharing MariaDB 11.8, configure node_id and cluster secrets, register backend pods, and verify cross-pod delivery.
+keywords: [multi-node mail cluster, hermEX pods, homeserver routing, MariaDB cluster, internal pod bridge]
 ---
 
 # Multi-Node Cluster Installation

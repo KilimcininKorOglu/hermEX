@@ -3,6 +3,8 @@ id: ingress-edge-proxy
 title: "Giriş Seçeneği 2: hermEX Durumsuz Edge Proxy"
 sidebar_label: Durumsuz Edge Proxy Düğümü
 sidebar_position: 3
+description: cluster_edge_only ayarıyla yerel posta kutusu tutmayan durumsuz DMZ edge proxy düğümleri kurun, firewall ve isteğe bağlı Keepalived VIP ayarlayın.
+keywords: [cluster_edge_only, durumsuz mail proxy, DMZ edge düğümü, Keepalived VIP, hermEX kümesi]
 ---
 
 # Giriş Seçeneği 2: hermEX Durumsuz Edge Proxy (`cluster_edge_only: true`)

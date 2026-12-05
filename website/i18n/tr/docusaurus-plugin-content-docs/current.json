@@ -4,7 +4,7 @@
     "description": "The label for category Cluster Infrastructure & Ingress in sidebar docs"
   },
   "sidebar.docs.category.Cluster Infrastructure & Ingress.link.generated-index.description": {
-    "message": "Paylaşımlı MariaDB 11.8 Galera kümesi (HAProxy/MaxScale + Keepalived) ve üç çoklu pod trafik giriş yöntemi (DNS Round-Robin, durumsuz edge proxy ve L4 TCP Load Balancer) için eksiksiz yapılandırma kılavuzları.",
+    "message": "Paylaşımlı MariaDB 11.8 Galera kümesi, DNS round-robin, durumsuz edge proxy düğümleri ve L4 TCP passthrough load balancer yapılandırma rehberleri.",
     "description": "The generated-index page description for category Cluster Infrastructure & Ingress in sidebar docs"
   }
 }

@@ -3,6 +3,8 @@ id: ingress-edge-proxy
 title: "Ingress Option 2: hermEX Stateless Edge Proxy"
 sidebar_label: Stateless Edge Proxy Node
 sidebar_position: 3
+description: Deploy stateless hermEX DMZ edge proxy nodes with cluster_edge_only enabled, firewall rules, zero local mailboxes, and optional Keepalived VIP.
+keywords: [cluster_edge_only, stateless mail proxy, DMZ edge node, Keepalived VIP, hermEX cluster]
 ---
 
 # Ingress Option 2: hermEX Stateless Edge Proxy (`cluster_edge_only: true`)

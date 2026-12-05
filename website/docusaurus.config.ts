@@ -1,9 +1,15 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import {themes as prismThemes} from 'prism-react-renderer';
 import type {Config} from '@docusaurus/types';
 import type * as Preset from '@docusaurus/preset-classic';
 
+const hermexVersion = fs
+  .readFileSync(path.resolve(__dirname, '../VERSION'), 'utf8')
+  .trim();
+
 const config: Config = {
-  title: 'hermEX Docs',
+  title: 'hermEX',
   tagline: 'Modular, native Microsoft Exchange Server replacement in Go',
   favicon: 'img/favicon.svg',
 
@@ -35,6 +41,40 @@ const config: Config = {
     },
   },
 
+  headTags: [
+    {
+      tagName: 'script',
+      attributes: {
+        type: 'application/ld+json',
+      },
+      innerHTML: JSON.stringify({
+        '@context': 'https://schema.org',
+        '@type': 'WebSite',
+        name: 'hermEX Documentation',
+        url: 'https://docs.hermexmail.com',
+        inLanguage: ['en', 'tr'],
+      }),
+    },
+    {
+      tagName: 'script',
+      attributes: {
+        type: 'application/ld+json',
+      },
+      innerHTML: JSON.stringify({
+        '@context': 'https://schema.org',
+        '@type': 'SoftwareApplication',
+        name: 'hermEX',
+        description:
+          'Modular, native Microsoft Exchange Server replacement in Go supporting IMAP, POP3, SMTP, ActiveSync, EWS, MAPI/HTTP, CalDAV, CardDAV, and JMAP.',
+        applicationCategory: 'BusinessApplication',
+        operatingSystem: 'Linux',
+        softwareVersion: hermexVersion,
+        url: 'https://docs.hermexmail.com',
+        sameAs: 'https://github.com/KilimcininKorOglu/hermEX',
+      }),
+    },
+  ],
+
   presets: [
     [
       'classic',
@@ -46,11 +86,17 @@ const config: Config = {
           lastVersion: 'current',
           versions: {
             current: {
-              label: 'v0.4.5',
+              label: `v${hermexVersion}`,
             },
           },
         },
         blog: false,
+        sitemap: {
+          changefreq: 'weekly',
+          priority: 0.5,
+          ignorePatterns: ['/search', '/tr/search'],
+          filename: 'sitemap.xml',
+        },
         theme: {
           customCss: './src/css/custom.css',
         },
@@ -72,6 +118,19 @@ const config: Config = {
   ],
 
   themeConfig: {
+    image: 'https://docs.hermexmail.com/img/social-card.png',
+    metadata: [
+      {name: 'robots', content: 'index, follow'},
+      {name: 'theme-color', content: '#4f46e5'},
+      {name: 'application-name', content: 'hermEX Documentation'},
+      {
+        name: 'keywords',
+        content:
+          'hermEX, Microsoft Exchange replacement, Go mail server, IMAP, POP3, SMTP, ActiveSync, EWS, MAPI/HTTP, CalDAV, CardDAV, JMAP, MariaDB Galera',
+      },
+      {property: 'og:type', content: 'website'},
+      {property: 'og:site_name', content: 'hermEX Documentation'},
+    ],
     colorMode: {
       defaultMode: 'light',
       respectPrefersColorScheme: true,
@@ -84,9 +143,9 @@ const config: Config = {
       },
       items: [
         {
-          type: 'docsVersionDropdown',
+          href: 'https://github.com/KilimcininKorOglu/hermEX/releases',
+          label: `v${hermexVersion}`,
           position: 'right',
-          dropdownActiveClassDisabled: true,
         },
         {
           type: 'localeDropdown',
@@ -103,7 +162,7 @@ const config: Config = {
       style: 'dark',
       links: [
         {
-          title: 'Documentation',
+          title: 'Getting Started',
           items: [
             {
               label: 'Overview',
@@ -122,6 +181,19 @@ const config: Config = {
               to: '/single-to-multi-node-migration',
             },
             {
+              label: 'Quick Exchange Setup',
+              to: '/quick-exchange-setup',
+            },
+          ],
+        },
+        {
+          title: 'Cluster & HA',
+          items: [
+            {
+              label: 'Cluster Overview',
+              to: '/cluster',
+            },
+            {
               label: 'Shared MariaDB Cluster',
               to: '/cluster/shared-mariadb-cluster',
             },
@@ -136,10 +208,6 @@ const config: Config = {
             {
               label: 'L4 TCP Load Balancer',
               to: '/cluster/ingress-l4-load-balancer',
-            },
-            {
-              label: 'Quick Exchange Setup',
-              to: '/quick-exchange-setup',
             },
             {
               label: 'HA & Rolling Updates',
@@ -161,12 +229,12 @@ const config: Config = {
           ],
         },
       ],
-      copyright: `Copyright © ${new Date().getFullYear()} hermEX Contributors. Built with Docusaurus.`,
+      copyright: `Copyright © ${new Date().getFullYear()} hermEX Contributors.`,
     },
     prism: {
       theme: prismThemes.github,
       darkTheme: prismThemes.dracula,
-      additionalLanguages: ['bash', 'json', 'yaml', 'ini'],
+      additionalLanguages: ['bash', 'json', 'yaml', 'ini', 'sql'],
     },
   } satisfies Preset.ThemeConfig,
 };

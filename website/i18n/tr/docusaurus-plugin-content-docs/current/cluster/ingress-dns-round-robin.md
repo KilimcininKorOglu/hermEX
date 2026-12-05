@@ -3,6 +3,8 @@ id: ingress-dns-round-robin
 title: "Giriş Seçeneği 1: Doğrudan DNS Round-Robin"
 sidebar_label: DNS Round-Robin (Ek Proxy Yok)
 sidebar_position: 2
+description: Ayrı bir load balancer olmadan çoklu A kaydı, eşit öncelikli MX, SPF, PTR ve BIND 9 zone dosyasıyla çok pod'lu hermEX kümesini yayınlayın.
+keywords: [DNS round-robin mail, çoklu MX kurulumu, BIND 9 zone, Cloudflare DNS only, mail SPF]
 ---
 
 # Giriş Seçeneği 1: Doğrudan DNS Round-Robin (Ön Servis Olmadan)

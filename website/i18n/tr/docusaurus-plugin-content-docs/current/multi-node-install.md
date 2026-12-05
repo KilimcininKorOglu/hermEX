@@ -3,6 +3,8 @@ id: multi-node-install
 title: Çoklu Sunucu (Multi-Node) Kurulumu
 sidebar_label: Çoklu Sunucu Kurulumu
 sidebar_position: 3
+description: Paylaşımlı MariaDB 11.8 üzerinde çoklu hermEX pod kümesi kurun, node_id ile ortak secret değerlerini ayarlayın ve çapraz pod teslimatı test edin.
+keywords: [çoklu sunucu mail kümesi, hermEX pod, homeserver yönlendirme, MariaDB kümesi, dahili pod köprüsü]
 ---
 
 # Çoklu Sunucu (Multi-Node) Kurulumu

@@ -3,6 +3,8 @@ id: install
 title: Tek Sunucu Kurulumu
 sidebar_label: Tek Sunucu Kurulumu
 sidebar_position: 2
+description: hermEX'i install.sh ile tek bir Linux sunucusuna kurun, Cloudflare DNS kayıtlarını yayınlayın, DKIM imzalamayı açın ve 14 servisi doğrulayın.
+keywords: [hermEX kurulum, tek sunucu mail, install.sh, DKIM, MTA-STS, Linux e-posta sunucusu]
 ---
 
 import Tabs from '@theme/Tabs';

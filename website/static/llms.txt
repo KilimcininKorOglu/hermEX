@@ -1,0 +1,26 @@
+# hermEX Documentation
+
+> hermEX is a modular, native Microsoft Exchange Server replacement written in Go. It implements IMAP, POP3, SMTP/LMTP, CalDAV, CardDAV, ActiveSync, EWS, MAPI/HTTP with ROP, NSPI, OAB, ManageSieve, JMAP, and a React Webmail and Admin Panel inside one stack.
+
+## Core Documentation
+
+- [Overview](https://docs.hermexmail.com/): Architecture summary, supported protocols, and navigation.
+- [Single-Node Server Installation](https://docs.hermexmail.com/install): Step-by-step installation on RHEL/AlmaLinux/Rocky 9, Debian 12, and Ubuntu LTS using install.sh, DNS setup, DKIM, MTA-STS, and verification.
+- [Multi-Node Cluster Installation](https://docs.hermexmail.com/multi-node-install): Deploy multiple backend pods (node_id 0-255) sharing MariaDB, six cluster secrets, servers registry, homeserver routing, and cross-pod proxy verification.
+- [Single-Server to Multi-Node Migration](https://docs.hermexmail.com/single-to-multi-node-migration): Convert an existing standalone server into Pod 0, attach additional pods, monitor Multi-Pod Live status, and perform live two-phase populated mailbox moves via Web UI, REST, CLI, or MCP.
+- [Quick Exchange Setup](https://docs.hermexmail.com/quick-exchange-setup): Configure organizations, domains, users, domain admins, shared mailboxes, delegates, aliases, mailing lists, rooms, external contacts, and public folders.
+- [HA, Active-Passive Pods & Rolling Updates](https://docs.hermexmail.com/high-availability-and-rolling-updates): DRBD/Pacemaker Active-Passive failover pods, Expand-and-Contract schema upgrades, rollbacks, and shared MariaDB outbound relay spool (relay_database_dsn).
+
+## Cluster Infrastructure & Ingress
+
+- [Cluster Overview](https://docs.hermexmail.com/cluster): Index of database and ingress topology guides.
+- [Shared MariaDB 11.8 Cluster](https://docs.hermexmail.com/cluster/shared-mariadb-cluster): Deploy a 3-node MariaDB 11.8 Galera cluster behind a Keepalived VIP using HAProxy or MaxScale.
+- [Ingress Option 1: Direct DNS Round-Robin](https://docs.hermexmail.com/cluster/ingress-dns-round-robin): Expose multi-pod clusters without a front proxy using DNS round-robin A records, equal-priority MX, SPF, PTR, and BIND 9 zone config.
+- [Ingress Option 2: hermEX Stateless Edge Proxy](https://docs.hermexmail.com/cluster/ingress-edge-proxy): Deploy diskless front-door DMZ edge nodes with cluster_edge_only enabled, firewall rules, and optional Keepalived VIP.
+- [Ingress Option 3: L4 TCP Load Balancer](https://docs.hermexmail.com/cluster/ingress-l4-load-balancer): Configure L4 TCP passthrough (PROXY protocol disabled) across all 10 public ports using HAProxy, Envoy, Keepalived VRRP VIP, or Cloud NLB/LB.
+
+## Source & Turkish Docs
+
+- [Turkish Documentation](https://docs.hermexmail.com/tr/): Complete Turkish translation of every guide.
+- [GitHub Repository](https://github.com/KilimcininKorOglu/hermEX)
+- [Releases](https://github.com/KilimcininKorOglu/hermEX/releases)

@@ -3,6 +3,8 @@ id: shared-mariadb-cluster
 title: Paylaşımlı MariaDB 11.8 Kümesi
 sidebar_label: Paylaşımlı MariaDB 11.8 Kümesi
 sidebar_position: 1
+description: Çok pod'lu hermEX kümeleri için HAProxy veya MariaDB MaxScale ve Keepalived VIP arkasında 3 düğümlü MariaDB 11.8 Galera Kümesi kurulumunu yapın.
+keywords: [MariaDB 11.8 Galera, Keepalived VIP, HAProxy MariaDB, MaxScale, çoklu pod veritabanı]
 ---
 
 # Paylaşımlı MariaDB 11.8 Galera Kümesi Kurulumu

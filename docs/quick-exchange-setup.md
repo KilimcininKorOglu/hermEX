@@ -3,6 +3,8 @@ id: quick-exchange-setup
 title: Quick Exchange Setup
 sidebar_label: Quick Exchange Setup
 sidebar_position: 6
+description: Configure multi-tenant organizations, domains, users, shared mailboxes, delegates, aliases, rooms, and public folders in the hermEX Admin Panel.
+keywords: [hermEX Admin Panel, shared mailboxes, delegates, public folders, GAL, Send-As, mailing lists]
 ---
 
 # Quick Exchange Setup (Admin Panel Walkthrough)

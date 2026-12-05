@@ -3,6 +3,8 @@ id: ingress-dns-round-robin
 title: "Ingress Option 1: Direct DNS Round-Robin"
 sidebar_label: DNS Round-Robin (No Extra Proxy)
 sidebar_position: 2
+description: Expose a multi-pod hermEX mail cluster without an extra load balancer using DNS round-robin A records, equal-priority MX, SPF, PTR, and BIND 9.
+keywords: [DNS round-robin mail, multi-MX setup, BIND 9 zone, Cloudflare DNS only, mail cluster SPF]
 ---
 
 # Ingress Option 1: Direct DNS Round-Robin (No Front Proxy)

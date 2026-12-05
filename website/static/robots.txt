@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://docs.hermexmail.com/sitemap.xml
+Sitemap: https://docs.hermexmail.com/tr/sitemap.xml

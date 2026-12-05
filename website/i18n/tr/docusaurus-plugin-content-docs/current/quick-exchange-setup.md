@@ -3,6 +3,8 @@ id: quick-exchange-setup
 title: Hızlı Exchange Kurulumu
 sidebar_label: Hızlı Exchange Kurulumu
 sidebar_position: 6
+description: hermEX Admin Panel üzerinden çoklu kuruluş, alan adı, kullanıcı, paylaşılan posta kutusu, delegate, takma ad, oda ve genel klasörleri yapılandırın.
+keywords: [hermEX Admin Panel, paylaşılan posta kutusu, delegate, genel klasörler, GAL, Send-As]
 ---
 
 # Hızlı Exchange Kurulumu (Admin Panel Adımları)
