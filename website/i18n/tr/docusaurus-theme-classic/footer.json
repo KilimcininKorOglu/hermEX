@@ -19,6 +19,10 @@
     "message": "Çoklu Sunucu Kurulumu",
     "description": "The label of footer link with label=Multi-Node Installation"
   },
+  "link.item.label.Single-to-Multi Migration": {
+    "message": "Tek Sunucudan Çokluya Geçiş",
+    "description": "The label of footer link with label=Single-to-Multi Migration"
+  },
   "link.item.label.Quick Exchange Setup": {
     "message": "Hızlı Exchange Kurulumu",
     "description": "The label of footer link with label=Quick Exchange Setup"

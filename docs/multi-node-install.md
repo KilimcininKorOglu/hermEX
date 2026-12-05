@@ -9,7 +9,7 @@ sidebar_position: 3
 
 This guide walks you through installing and configuring a **multi-node (multi-pod) hermEX cluster** from scratch. You run the same binaries on every server, share control state through a central MariaDB cluster, partition mailboxes across independent backend pods (`node_id` `0` through `255`), and optionally place stateless edge proxy nodes (`cluster_edge_only: true`) in front.
 
-For a standalone single-server setup, use **[Single-Node Installation](./install.md)**. For DRBD/Pacemaker Active-Passive failover pairs and rolling upgrades, continue to **[HA & Rolling Updates](./high-availability-and-rolling-updates.md)** after completing this setup.
+For a standalone single-server setup, use **[Single-Node Installation](./install.md)**. To convert an existing single-node host into a multi-pod cluster and move populated mailboxes live, see **[Single-to-Multi Migration](./single-to-multi-node-migration.md)**. For DRBD/Pacemaker Active-Passive failover pairs and rolling upgrades, continue to **[HA & Rolling Updates](./high-availability-and-rolling-updates.md)** after completing this setup.
 
 ---
 
@@ -398,7 +398,7 @@ sudo hermex-admin update-user bob@example.com --homeserver=1
 In the Admin Panel, open **Directory -> Users -> `<user>` -> Homeserver**.
 
 :::danger Do not reassign `homeserver` on an active populated mailbox without moving its data
-Changing `users.homeserver` immediately routes traffic to the new pod. Only reassign an empty account before first mail delivery, or migrate the mailbox contents cleanly before switching `homeserver`.
+Changing `users.homeserver` immediately routes traffic to the new pod. Only reassign an empty account before first mail delivery, or use live `pod_move` (`POST /admin/migrations/pod-move`, Admin UI, CLI `hermex-admin move-mailbox`, or MCP `move_mailbox`) documented in **[Single-to-Multi Migration](./single-to-multi-node-migration.md)** to transfer populated mailbox data safely.
 :::
 
 ---

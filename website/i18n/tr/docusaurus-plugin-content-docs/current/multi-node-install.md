@@ -9,7 +9,7 @@ sidebar_position: 3
 
 Bu rehber, sıfırdan **çoklu sunucu (multi-node / multi-pod) hermEX kümesi** kurulumunu ve yapılandırmasını adım adım anlatır. Her sunucuda aynı binary paketini çalıştırır, kontrol durumunu merkezi bir MariaDB kümesinde paylaşır, posta kutularını bağımsız backend pod'lara (`node_id` `0` ile `255` arası) dağıtır ve isterseniz ön katmana durumsuz edge proxy düğümleri (`cluster_edge_only: true`) yerleştirirsiniz.
 
-Tek sunucuda kurulum için **[Tek Sunucu Kurulumu](./install.md)** rehberini kullanın. Her pod için DRBD/Pacemaker Aktif-Pasif failover ikilileri ve sıfır/düşük kesintili sürüm yükseltmeleri için bu kurulumdan sonra **[HA ve Rolling Update](./high-availability-and-rolling-updates.md)** kılavuzuna geçin.
+Tek sunucuda kurulum için **[Tek Sunucu Kurulumu](./install.md)** rehberini kullanın. Mevcut tek sunuculu kurulumu sonradan çoklu pod kümesine dönüştürmek ve dolu posta kutularını canlı taşımak için **[Tek Sunucudan Çokluya Geçiş](./single-to-multi-node-migration.md)** kılavuzunu kullanın. Her pod için DRBD/Pacemaker Aktif-Pasif failover ikilileri ve sıfır/düşük kesintili sürüm yükseltmeleri için bu kurulumdan sonra **[HA ve Rolling Update](./high-availability-and-rolling-updates.md)** kılavuzuna geçin.
 
 ---
 
@@ -398,7 +398,7 @@ sudo hermex-admin update-user bob@example.com --homeserver=1
 Admin Panel üzerinde **Dizin -> Kullanıcılar -> `<user>` -> Ana sunucu** (**Homeserver**) alanını kullanabilirsiniz.
 
 :::danger İçinde posta bulunan aktif bir kullanıcının `homeserver` değerini veriyi taşımadan değiştirmeyin
-`users.homeserver` alanını değiştirmek trafiği hemen yeni pod'a yönlendirir. Bu değişikliği yalnızca ilk teslimat öncesi boş hesaplarda yapın veya posta kutusu verisini taşıdıktan sonra güncelleyin.
+`users.homeserver` alanını değiştirmek trafiği hemen yeni pod'a yönlendirir. Bu değişikliği yalnızca ilk teslimat öncesi boş hesaplarda yapın ya da dolu posta kutusunu güvenli biçimde taşımak için **[Tek Sunucudan Çokluya Geçiş](./single-to-multi-node-migration.md)** rehberinde anlatılan canlı `pod_move` yöntemini (Admin Panel, REST `POST /admin/migrations/pod-move`, CLI `hermex-admin move-mailbox` veya MCP `move_mailbox`) kullanın.
 :::
 
 ---

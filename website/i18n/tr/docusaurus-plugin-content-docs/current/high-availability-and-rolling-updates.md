@@ -2,12 +2,12 @@
 id: high-availability-and-rolling-updates
 title: Yüksek Erişilebilirlik, Aktif-Pasif Pod ve Rolling Update
 sidebar_label: HA ve Rolling Update
-sidebar_position: 5
+sidebar_position: 6
 ---
 
 # Yüksek Erişilebilirlik, Aktif-Pasif Pod ve Rolling Update
 
-Bu kılavuz hermEX sisteminin paylaşımlı veritabanı durumunu yerel posta kutusu depolamasından nasıl ayırdığını, yatay ölçeklenmiş çok pod'lu mimari içinde hataya dayanıklı **Aktif-Pasif backend pod'larının** nasıl kurulacağını ve **Expand-and-Contract** schema migration yapısının rolling update ile güvenli rollback süreçlerini nasıl desteklediğini açıklar. Sıfırdan adım adım çok sunuculu kurulum için önce **[Çoklu Sunucu Kurulumu](./multi-node-install.md)** rehberini izleyin.
+Bu kılavuz hermEX sisteminin paylaşımlı veritabanı durumunu yerel posta kutusu depolamasından nasıl ayırdığını, yatay ölçeklenmiş çok pod'lu mimari içinde hataya dayanıklı **Aktif-Pasif backend pod'larının** nasıl kurulacağını ve **Expand-and-Contract** schema migration yapısının rolling update ile güvenli rollback süreçlerini nasıl desteklediğini açıklar. Sıfırdan çok sunuculu kurulum için **[Çoklu Sunucu Kurulumu](./multi-node-install.md)** rehberini, mevcut tek sunucudan geçiş için **[Tek Sunucudan Çokluya Geçiş](./single-to-multi-node-migration.md)** rehberini izleyin.
 
 ---
 

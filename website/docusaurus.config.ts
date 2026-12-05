@@ -122,6 +122,10 @@ const config: Config = {
               to: '/multi-node-install',
             },
             {
+              label: 'Single-to-Multi Migration',
+              to: '/single-to-multi-node-migration',
+            },
+            {
               label: 'Quick Exchange Setup',
               to: '/quick-exchange-setup',
             },
