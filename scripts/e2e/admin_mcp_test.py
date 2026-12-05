@@ -621,8 +621,9 @@ def verify_mcp_ops_and_status(cfg: AdminMCPConfig, token: str, sid: str) -> None
 
 
 def verify_ui_shared_antispam(cfg: AdminMCPConfig, hdrs: dict[str, str]) -> None:
-    st_as, body_as = http_get_text(cfg.opener, cfg.admin_url, "/admin/ui/antispam", headers=hdrs)
-    has_rules = st_as == 200 and "mariadb/antispam_artifacts" in body_as
+    st_as, _, body_as = http_json(cfg.opener, cfg.admin_url, "/admin/ui/antispam", headers=hdrs)
+    text_as = body_as.decode("utf-8", errors="replace")
+    has_rules = st_as == 200 and "mariadb/antispam_artifacts" in text_as
     record("Admin_UI_antispam_mariadb_artifacts", has_rules, f"status={st_as} has_rules={has_rules}")
 
 
