@@ -68,6 +68,10 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "created user, but could not save profile", setErr, http.StatusInternalServerError)
 		return
 	}
+	s.recordAudit(r, directory.AuditEvent{
+		Category: "user", Action: "user.create", TargetType: "user", Target: req.Email,
+		DetailsJSON: encodeSanitizedDetails(map[string]any{"user_id": id, "displayname": props[directory.PropDisplayName]}),
+	})
 	writeJSONStatus(w, http.StatusCreated, map[string]any{
 		"id":          id,
 		"email":       req.Email,
@@ -134,6 +138,10 @@ func (s *Server) handleSetPassword(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "server error", flagErr, http.StatusInternalServerError)
 		return
 	}
+	s.recordAudit(r, directory.AuditEvent{
+		Category: "user", Action: "user.password", TargetType: "user", Target: r.PathValue("email"),
+		DetailsJSON: encodeSanitizedDetails(map[string]any{"force_change": true, "sessions_revoked": true}),
+	})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -294,6 +302,10 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no such user", http.StatusNotFound)
 		return
 	}
+	s.recordAudit(r, directory.AuditEvent{
+		Category: "user", Action: "user.delete", TargetType: "user", Target: r.PathValue("email"),
+		DetailsJSON: encodeSanitizedDetails(map[string]any{"delete_files": deleteFiles}),
+	})
 	w.WriteHeader(http.StatusNoContent)
 }
 

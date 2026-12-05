@@ -64,21 +64,33 @@ func (s *Session) openLogonStore(maildir string) (*objectstore.Store, uint32) {
 // LOGON_PMB_RESPONSE. It returns false only when the request body is malformed
 // (dispatch then stops); a store-open failure is reported in band as an error
 // ReturnValue (a well-formed response), so dispatch can continue.
+func (s *Session) openAuthorizedLogonStore(out *ext.Push, hindex uint8, maildir string, delegate bool, ownerSMTP string) (*objectstore.Store, bool, bool) {
+	if delegate && !s.mayReach(out, hindex, ownerSMTP) {
+		s.recordROPAudit("mailbox.delegate_open", directory.AuditOutcomeDenied, ownerSMTP, "out_of_org")
+		return nil, false, false
+	}
+	st, ec := s.openLogonStore(maildir)
+	if ec != ecSuccess {
+		writeErr(out, ropLogon, hindex, ec)
+		return nil, false, false
+	}
+	sendsOnBehalf, ok := s.authorizeLogon(out, st, hindex, delegate)
+	if !ok {
+		if delegate {
+			s.recordROPAudit("mailbox.delegate_open", directory.AuditOutcomeDenied, ownerSMTP, "no_permission")
+		}
+		return nil, false, false
+	}
+	return st, sendsOnBehalf, true
+}
+
 func (s *Session) ropLogon(p *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
 	logonFlags, essdn, framed := pullLogonRequest(p)
 	if !framed {
 		return false
 	}
 	maildir, delegate, ownerSMTP := s.logonTarget(essdn)
-	if delegate && !s.mayReach(out, hindex, ownerSMTP) {
-		return true
-	}
-	st, ec := s.openLogonStore(maildir)
-	if ec != ecSuccess {
-		writeErr(out, ropLogon, hindex, ec)
-		return true
-	}
-	sendsOnBehalf, ok := s.authorizeLogon(out, st, hindex, delegate)
+	st, sendsOnBehalf, ok := s.openAuthorizedLogonStore(out, hindex, maildir, delegate, ownerSMTP)
 	if !ok {
 		return true
 	}
@@ -100,6 +112,7 @@ func (s *Session) ropLogon(p *ext.Pull, out *ext.Push, handles []uint32, hindex 
 		// the mailbox owner as the From identity a send-on-behalf submit goes out under.
 		s.delegateCallers[st] = s.owner
 		s.delegateOwners[st] = ownerSMTP
+		s.recordROPAudit("mailbox.delegate_open", directory.AuditOutcomeSuccess, ownerSMTP, "logon")
 	}
 	h := s.alloc(&object{kind: kindLogon, store: st, logon: s.logonIdentityFor(ownerSMTP)})
 	setHandle(handles, hindex, h)

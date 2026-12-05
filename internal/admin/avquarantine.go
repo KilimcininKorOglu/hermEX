@@ -107,7 +107,7 @@ func (s *Server) handleUISaveDomainAVScan(w http.ResponseWriter, r *http.Request
 			data["Error"] = s.notice("domainDetail.avFailed", err)
 		} else {
 			data["Saved"] = true
-			s.auditSettingChange(cl.Login, "av_scan", logging.Fields{
+			s.auditSettingChangeReq(r, cl.Login, "av_scan", logging.Fields{
 				"domain": dd.Name, "old_inbound": auditOld(oldIn, oldErr), "new_inbound": inbound,
 				"old_outbound": auditOld(oldOut, oldErr), "new_outbound": outbound,
 			})

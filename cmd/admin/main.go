@@ -233,6 +233,7 @@ func main() {
 	if err := outputErr(); err != nil {
 		log.Fatalf("hermex-admin: %s: the report was not delivered: %v", cmd.name, err)
 	}
+	recordCLIAudit(dir, cmd.name, args)
 }
 
 func parseCreateDomainMaxUsers(args []string) (int64, bool, error) {
@@ -582,6 +583,8 @@ func runServe(c *cmdContext) {
 	go runRecoverableRetention(ctx, dir)
 	// Delete the stored DMARC and TLS reports older than their retention window.
 	go runMailReportRetention(ctx, dir)
+	// Enforce the audit trail retention window using hash-chain anchor pruning.
+	go runAuditRetention(ctx, dir)
 	go runAdminSessionPrune(ctx, dir)
 	log.Printf("hermex-admin serving the admin API on %s", addr)
 	// The same liveness and readiness contract every other daemon serves. This

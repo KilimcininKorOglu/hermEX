@@ -150,7 +150,7 @@ func (s *Server) handleUITLSSettings(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, "tls-certs-panel", s.tlsCertsPageData(r, s.failNotice("tls.modeFailed", err)))
 		return
 	}
-	s.auditSettingChange(cl.Login, "tls_mode", logging.Fields{"old_mode": auditOld(oldSettings.Mode, oldErr), "new_mode": settings.Mode})
+	s.auditSettingChangeReq(r, cl.Login, "tls_mode", logging.Fields{"old_mode": auditOld(oldSettings.Mode, oldErr), "new_mode": settings.Mode})
 	s.render(w, r, "tls-certs-panel", s.tlsCertsPageData(r, okNotice("tls.modeSaved")))
 }
 
@@ -176,7 +176,7 @@ func (s *Server) handleUIMTASTSSettings(w http.ResponseWriter, r *http.Request) 
 		s.render(w, r, "tls-certs-panel", s.tlsCertsPageData(r, s.failNotice("tls.mtastsFailed", err)))
 		return
 	}
-	s.auditSettingChange(cl.Login, "mtasts", logging.Fields{
+	s.auditSettingChangeReq(r, cl.Login, "mtasts", logging.Fields{
 		"old_enabled": auditOld(oldSTS.Enabled, oldErr), "new_enabled": enabled,
 		"old_mode": auditOld(oldSTS.Mode, oldErr), "new_mode": mode,
 	})

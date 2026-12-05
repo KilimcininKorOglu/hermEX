@@ -173,6 +173,11 @@ func (s *Server) handleSetFolderPermission(w http.ResponseWriter, r *http.Reques
 		s.fail(w, "could not set permission", err, http.StatusInternalServerError)
 		return
 	}
+	s.recordAudit(r, directory.AuditEvent{
+		Category: "mailbox", Action: "mailbox.folder_perm_set", ActorType: directory.AuditActorAdmin,
+		TargetType: "mailbox", Target: r.PathValue("email"),
+		DetailsJSON: encodeSanitizedDetails(map[string]any{"folder_id": fid, "member": member, "rights": in.Rights & mapi.RightsMaxROP}),
+	})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -197,6 +202,11 @@ func (s *Server) handleRemoveFolderPermission(w http.ResponseWriter, r *http.Req
 		s.fail(w, "could not remove permission", err, http.StatusInternalServerError)
 		return
 	}
+	s.recordAudit(r, directory.AuditEvent{
+		Category: "mailbox", Action: "mailbox.folder_perm_remove", ActorType: directory.AuditActorAdmin,
+		TargetType: "mailbox", Target: r.PathValue("email"),
+		DetailsJSON: encodeSanitizedDetails(map[string]any{"folder_id": fid, "member_id": memberID}),
+	})
 	w.WriteHeader(http.StatusNoContent)
 }
 

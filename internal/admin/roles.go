@@ -3,6 +3,8 @@ package admin
 import (
 	"encoding/json"
 	"net/http"
+
+	"hermex/internal/directory"
 )
 
 // resolveUser resolves an {email} path value to a user id, writing a 404 (and
@@ -55,6 +57,10 @@ func (s *Server) handleGrantRole(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "could not grant role", err, http.StatusBadRequest)
 		return
 	}
+	s.recordAudit(r, directory.AuditEvent{
+		Category: "role", Action: "role.grant", TargetType: "user", Target: r.PathValue("email"),
+		DetailsJSON: encodeSanitizedDetails(map[string]any{"role": req.Role, "scope_id": req.ScopeID}),
+	})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -73,5 +79,9 @@ func (s *Server) handleRevokeRole(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "server error", err, http.StatusInternalServerError)
 		return
 	}
+	s.recordAudit(r, directory.AuditEvent{
+		Category: "role", Action: "role.revoke", TargetType: "user", Target: r.PathValue("email"),
+		DetailsJSON: encodeSanitizedDetails(map[string]any{"role": req.Role, "scope_id": req.ScopeID}),
+	})
 	w.WriteHeader(http.StatusNoContent)
 }

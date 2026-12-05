@@ -40,7 +40,7 @@ func (s *Server) handleUISaveDomainSplit(w http.ResponseWriter, r *http.Request)
 			data["Error"] = s.notice("domainDetail.splitFailed", err)
 		} else {
 			data["Saved"] = true
-			s.auditSettingChange(cl.Login, "split_domain", logging.Fields{
+			s.auditSettingChangeReq(r, cl.Login, "split_domain", logging.Fields{
 				"domain": dd.Name, "old_host": auditOld(old, oldErr), "new_host": host,
 			})
 		}

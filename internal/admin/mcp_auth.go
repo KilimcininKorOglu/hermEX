@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -31,16 +32,28 @@ type OperatorHooks struct {
 
 type mcpInternalKey struct{}
 type mcpSessionKey struct{}
+type mcpAPICalledKey struct{}
+
+type mcpAPICalledMarker struct {
+	called atomic.Bool
+}
 
 type mcpInternalCall struct {
-	claims   claims
-	readOnly bool
+	claims        claims
+	readOnly      bool
+	tokenID       int64
+	tokenName     string
+	remoteIP      string
+	correlationID string
 }
 
 type mcpSession struct {
-	auth     directory.MCPTokenAuth
-	perms    []directory.Permission
-	readOnly bool
+	srv           *Server
+	auth          directory.MCPTokenAuth
+	perms         []directory.Permission
+	readOnly      bool
+	remoteIP      string
+	correlationID string
 }
 
 type accessTier int
@@ -175,9 +188,12 @@ func (s *Server) handleMCP() http.Handler {
 		}
 		serve.SetUser(r, auth.Username)
 		sess := mcpSession{
-			auth:     auth,
-			perms:    perms,
-			readOnly: auth.Scope != directory.MCPScopeReadWrite,
+			srv:           s,
+			auth:          auth,
+			perms:         perms,
+			readOnly:      auth.Scope != directory.MCPScopeReadWrite,
+			remoteIP:      serve.ClientAddr(r),
+			correlationID: newAuditCorrelationID(),
 		}
 		ctx := context.WithValue(r.Context(), mcpSessionKey{}, sess)
 		streamable.ServeHTTP(w, r.WithContext(ctx))
@@ -185,6 +201,9 @@ func (s *Server) handleMCP() http.Handler {
 }
 
 func (s *Server) callAPI(ctx context.Context, sess mcpSession, method, path string, body any) (int, []byte, error) {
+	if m, ok := ctx.Value(mcpAPICalledKey{}).(*mcpAPICalledMarker); ok {
+		m.called.Store(true)
+	}
 	var bodyReader *bytes.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -196,12 +215,19 @@ func (s *Server) callAPI(ctx context.Context, sess mcpSession, method, path stri
 		bodyReader = bytes.NewReader(nil)
 	}
 	req := httptest.NewRequest(method, path, bodyReader)
+	if sess.remoteIP != "" {
+		req.RemoteAddr = sess.remoteIP
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	ic := mcpInternalCall{
-		claims:   claims{Login: sess.auth.Username, UserID: sess.auth.UserID},
-		readOnly: sess.readOnly,
+		claims:        claims{Login: sess.auth.Username, UserID: sess.auth.UserID},
+		readOnly:      sess.readOnly,
+		tokenID:       sess.auth.TokenID,
+		tokenName:     sess.auth.TokenName,
+		remoteIP:      sess.remoteIP,
+		correlationID: sess.correlationID,
 	}
 	req = req.WithContext(context.WithValue(ctx, mcpInternalKey{}, ic))
 	rec := httptest.NewRecorder()

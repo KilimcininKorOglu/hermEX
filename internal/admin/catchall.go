@@ -28,7 +28,7 @@ func (s *Server) handleUISaveDomainCatchAll(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	data["Saved"] = true
-	s.auditSettingChange(cl.Login, "catchall", logging.Fields{
+	s.auditSettingChangeReq(r, cl.Login, "catchall", logging.Fields{
 		"domain": dd.Name, "old": auditOld(old, oldErr), "new": address,
 	})
 	s.render(w, r, "user-status", data)

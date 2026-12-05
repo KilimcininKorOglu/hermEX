@@ -85,7 +85,7 @@ func (s *Server) handleCreateDomainCannedResponse(w http.ResponseWriter, r *http
 		return
 	}
 	cr.ID = id
-	s.auditSettingChange(claimsOf(r).Login, "canned.create", logging.Fields{"domain_id": domainID, "name": cr.Name})
+	s.auditSettingChangeReq(r, claimsOf(r).Login, "canned.create", logging.Fields{"domain_id": domainID, "name": cr.Name})
 	writeJSONStatus(w, http.StatusCreated, cr)
 }
 
@@ -121,7 +121,7 @@ func (s *Server) handleUpdateDomainCannedResponse(w http.ResponseWriter, r *http
 		http.Error(w, "no such canned response", http.StatusNotFound)
 		return
 	}
-	s.auditSettingChange(claimsOf(r).Login, "canned.update", logging.Fields{"domain_id": domainID, "id": cr.ID, "name": cr.Name})
+	s.auditSettingChangeReq(r, claimsOf(r).Login, "canned.update", logging.Fields{"domain_id": domainID, "id": cr.ID, "name": cr.Name})
 	writeJSON(w, cr)
 }
 
@@ -144,7 +144,7 @@ func (s *Server) handleDeleteDomainCannedResponse(w http.ResponseWriter, r *http
 		http.Error(w, "no such canned response", http.StatusNotFound)
 		return
 	}
-	s.auditSettingChange(claimsOf(r).Login, "canned.delete", logging.Fields{"domain_id": domainID, "id": id})
+	s.auditSettingChangeReq(r, claimsOf(r).Login, "canned.delete", logging.Fields{"domain_id": domainID, "id": id})
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
@@ -212,7 +212,7 @@ func (s *Server) handleUICreateDomainCannedResponse(w http.ResponseWriter, r *ht
 	} else if id, err := s.dir.CreateDomainCannedResponse(cr); err != nil {
 		errMsg = s.notice("domainDetail.cannedSaveFailed", err)
 	} else {
-		s.auditSettingChange(actor, "canned.create", logging.Fields{"domain_id": domainID, "canned_id": id, "name": cr.Name})
+		s.auditSettingChangeReq(r, actor, "canned.create", logging.Fields{"domain_id": domainID, "canned_id": id, "name": cr.Name})
 	}
 	s.renderCannedPanel(w, r, domainID, errMsg)
 }
@@ -229,7 +229,7 @@ func (s *Server) handleUIDeleteDomainCannedResponse(w http.ResponseWriter, r *ht
 	} else if deleted, derr := s.dir.DeleteDomainCannedResponse(domainID, id); derr != nil {
 		errMsg = s.notice("domainDetail.cannedDeleteFailed", derr)
 	} else if deleted {
-		s.auditSettingChange(actor, "canned.delete", logging.Fields{"domain_id": domainID, "id": id})
+		s.auditSettingChangeReq(r, actor, "canned.delete", logging.Fields{"domain_id": domainID, "id": id})
 	}
 	s.renderCannedPanel(w, r, domainID, errMsg)
 }

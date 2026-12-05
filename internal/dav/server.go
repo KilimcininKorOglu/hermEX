@@ -422,15 +422,48 @@ func (s *Server) resolveTarget(r *http.Request, authUser, authMailbox, pathUser 
 	if !found {
 		return "", false, nil
 	}
-	// Folder grants speak for the owner's own organization only.
 	if reach, err := directory.MayReach(s.accounts, authUser, pathUser); err != nil || !reach {
+		s.auditSharedDAV(r, authUser, pathUser, false, kind)
 		return "", false, err
 	}
 	allowed, err := s.ownerAllows(r, ownerMaildir, authUser, kind, coll)
+	s.auditSharedDAV(r, authUser, pathUser, err == nil && allowed, kind)
 	if err != nil || !allowed {
 		return "", false, err
 	}
 	return ownerMaildir, true, nil
+}
+
+func davAuditAction(method string) string {
+	switch method {
+	case http.MethodGet, http.MethodHead, "PROPFIND", "REPORT":
+		return "mailbox.delegate_read"
+	default:
+		return "mailbox.delegate_write"
+	}
+}
+
+func auditOutcome(allowed bool) string {
+	if allowed {
+		return directory.AuditOutcomeSuccess
+	}
+	return directory.AuditOutcomeDenied
+}
+
+func (s *Server) auditSharedDAV(r *http.Request, actor, target string, allowed bool, kind resourceKind) {
+	if r == nil || r.Method == "OPTIONS" {
+		return
+	}
+	ev := directory.AuditEvent{
+		Source: directory.AuditSourceDAV, Category: "mailbox", Action: davAuditAction(r.Method), Outcome: auditOutcome(allowed),
+		Actor: actor, ActorType: directory.AuditActorDelegate, AuthMethod: "basic",
+		RemoteIP: serve.ClientAddr(r), TargetType: "mailbox", Target: target,
+		DetailsJSON: `{"method":"` + r.Method + `","kind":` + string(rune('0'+int(kind))) + `,"path":"` + strings.ReplaceAll(r.URL.Path, `"`, "") + `"}`,
+	}
+	recOK, err := directory.RecordScopedAudit(s.accounts, ev, target)
+	if err != nil {
+		s.Logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.DAV, Name: "audit.fail", User: actor, Err: err.Error(), Fields: logging.Fields{"recorded": recOK}})
+	}
 }
 
 // ownerAllows reports whether the owner's folder rights admit this request for

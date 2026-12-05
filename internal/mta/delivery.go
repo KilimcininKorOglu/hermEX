@@ -286,7 +286,41 @@ func refuseHostedSender(accounts directory.Accounts, from string) error {
 // send-as permission. The send-as path fails closed: only a grant that can be
 // positively confirmed lets an authenticated user put another mailbox in the From.
 func (s *session) authorizedSender(from string) bool {
-	return sendas.Allows(s.accounts, s.authUser, from)
+	if strings.TrimSpace(from) == "" {
+		return false
+	}
+	repr, snd, g := sendas.Resolve(s.accounts, s.authUser, from)
+	s.auditMTASendAs(from, g)
+	return g != sendas.GrantNone && repr != "" && snd != ""
+}
+
+func remoteIPString(remoteAddr string) string {
+	if ip := clientIP(remoteAddr); ip != nil {
+		return ip.String()
+	}
+	return strings.TrimSpace(remoteAddr)
+}
+
+func (s *session) auditMTASendAs(from string, g sendas.Grant) {
+	if g == sendas.GrantOwn || strings.TrimSpace(from) == "" {
+		return
+	}
+	action, outcome := "mailbox.send_as", directory.AuditOutcomeSuccess
+	switch g {
+	case sendas.GrantOnBehalf:
+		action = "mailbox.send_on_behalf"
+	case sendas.GrantNone:
+		outcome = directory.AuditOutcomeDenied
+	}
+	ev := directory.AuditEvent{
+		Source: directory.AuditSourceMTA, Category: "mailbox", Action: action, Outcome: outcome,
+		Actor: s.authUser, ActorType: directory.AuditActorDelegate, AuthMethod: "smtp_auth",
+		RemoteIP: remoteIPString(s.remoteAddr), TargetType: "mailbox", Target: from,
+		DetailsJSON: `{"from":"` + strings.ReplaceAll(from, `"`, "") + `"}`,
+	}
+	if recorded, err := directory.RecordScopedAudit(s.accounts, ev, from); err != nil || (recorded && err != nil) {
+		s.logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.MTA, Name: "audit.fail", User: s.authUser, Err: err.Error()})
+	}
 }
 
 // authorizeHeaderFrom applies the send-as gate to the From header of an

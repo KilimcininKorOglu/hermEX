@@ -123,7 +123,7 @@ func (s *Server) handleDecideModerationAPI(w http.ResponseWriter, r *http.Reques
 	if approve {
 		action = "moderation.approve"
 	}
-	s.auditSettingChange(cl.Login, action, logging.Fields{"moderation_id": id, "reason": reason})
+	s.auditSettingChangeReq(r, cl.Login, action, logging.Fields{"moderation_id": id, "reason": reason})
 	writeJSON(w, map[string]any{"id": id, "status": decisionStatus(approve)})
 }
 
@@ -178,7 +178,7 @@ func (s *Server) handleSetModerationSettings(w http.ResponseWriter, r *http.Requ
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	s.auditSettingChange(claimsOf(r).Login, "moderation_settings", logging.Fields{
+	s.auditSettingChangeReq(r, claimsOf(r).Login, "moderation_settings", logging.Fields{
 		"old_hours": auditOld(old.DefaultExpireHours, oldErr), "old_found": oldFound,
 		"new_hours": in.DefaultExpireHours,
 	})
@@ -272,7 +272,7 @@ func (s *Server) handleUIDecideModeration(w http.ResponseWriter, r *http.Request
 		okKey = "moderation.approvedNotice"
 		auditName = "moderation.approve"
 	}
-	s.auditSettingChange(cl.Login, auditName, logging.Fields{"moderation_id": id, "reason": reason})
+	s.auditSettingChangeReq(r, cl.Login, auditName, logging.Fields{"moderation_id": id, "reason": reason})
 	s.render(w, r, "moderation-panel", s.moderationPageData(r, cl.UserID, sc, directory.ModStatusPending, okNotice(okKey)))
 }
 
@@ -295,7 +295,7 @@ func (s *Server) handleUISaveModerationSettings(w http.ResponseWriter, r *http.R
 		s.render(w, r, "moderation-panel", s.moderationPageData(r, cl.UserID, sc, directory.ModStatusPending, s.failNotice("moderation.saveFailed", err)))
 		return
 	}
-	s.auditSettingChange(cl.Login, "moderation_settings", logging.Fields{"default_expire_hours": hours})
+	s.auditSettingChangeReq(r, cl.Login, "moderation_settings", logging.Fields{"default_expire_hours": hours})
 	s.render(w, r, "moderation-panel", s.moderationPageData(r, cl.UserID, sc, directory.ModStatusPending, okNotice("moderation.settingsSaved")))
 }
 

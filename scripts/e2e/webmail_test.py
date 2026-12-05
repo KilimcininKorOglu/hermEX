@@ -807,6 +807,19 @@ def test_webauthn_lifecycle(cfg: WebmailConfig, hdrs: dict[str, str], insecure: 
             record("WebAuthn_delete_cleanup", st_del == 200, f"status={st_del}")
 
 
+def test_shared_and_sendas_audit(cfg: WebmailConfig, hdrs: dict[str, str]) -> None:
+    st_sh, _, b_sh = web_req(cfg.opener, cfg.base_url, "/api/v1/mailboxes/shared", headers=hdrs)
+    d_sh = parse_json_obj(b_sh) or {}
+    record("Webmail_shared_mailboxes_list", st_sh == 200 and isinstance(d_sh.get("shared_mailboxes"), list), f"st={st_sh}")
+
+    st_deny, _, _ = web_req(
+        cfg.opener, cfg.base_url, "/api/v1/mail/send", "POST",
+        json_body={"to": [cfg.user], "from": "unauth-audit-check@example.com", "subject": "audit check", "body": "no-send"},
+        headers=hdrs,
+    )
+    record("Webmail_unauth_sendas_403_audited", st_deny == 403, f"st={st_deny}")
+
+
 def run_tests(args: argparse.Namespace) -> int:
     opener, cj = build_opener(args.insecure)
     cfg = WebmailConfig(
@@ -827,6 +840,7 @@ def run_tests(args: argparse.Namespace) -> int:
     test_profile_office_roundtrip(cfg, hdrs)
     test_openpgp_lifecycle(cfg, hdrs)
     test_webauthn_lifecycle(cfg, hdrs, args.insecure)
+    test_shared_and_sendas_audit(cfg, hdrs)
 
     st, _, _ = web_req(cfg.opener, cfg.base_url, "/api/v1/auth/logout", "POST", json_body={}, headers=hdrs)
     record("Webmail_logout", st in (200, 204), f"status={st}")

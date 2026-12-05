@@ -148,6 +148,10 @@ func (s *Server) handleUpdateDomain(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "could not update domain", err, http.StatusBadRequest)
 		return
 	}
+	s.recordAudit(r, directory.AuditEvent{
+		Category: "domain", Action: "domain.update", TargetType: "domain", Target: cur.Name, DomainID: id,
+		DetailsJSON: encodeSanitizedDetails(map[string]any{"status": upd.Status, "max_user": upd.MaxUser, "mtasts": upd.MTASTSEnabled}),
+	})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -187,6 +191,10 @@ func (s *Server) handleCreateDomain(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	s.recordAudit(r, directory.AuditEvent{
+		Category: "domain", Action: "domain.create", TargetType: "domain", Target: req.Name, DomainID: id,
+		DetailsJSON: encodeSanitizedDetails(map[string]any{"max_user": req.MaxUser}),
+	})
 	writeJSONStatus(w, http.StatusCreated, map[string]any{"id": id, "name": req.Name})
 }
 
@@ -217,5 +225,9 @@ func (s *Server) handleDeleteDomain(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no such domain", http.StatusNotFound)
 		return
 	}
+	s.recordAudit(r, directory.AuditEvent{
+		Category: "domain", Action: "domain.purge", TargetType: "domain", Target: strconv.FormatInt(id, 10), DomainID: id,
+		DetailsJSON: encodeSanitizedDetails(map[string]any{"delete_files": r.URL.Query().Get("deleteFiles") == "true"}),
+	})
 	w.WriteHeader(http.StatusNoContent)
 }

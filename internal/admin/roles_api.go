@@ -77,6 +77,10 @@ func (s *Server) handleRoleCreate(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "could not create role", err, http.StatusBadRequest)
 		return
 	}
+	s.recordAudit(r, directory.AuditEvent{
+		Category: "role", Action: "role.create", TargetType: "role", Target: in.Name,
+		DetailsJSON: encodeSanitizedDetails(map[string]any{"role_id": id, "permissions": len(in.Permissions), "users": len(in.UserIDs)}),
+	})
 	writeJSONStatus(w, http.StatusCreated, map[string]any{"id": id})
 }
 
@@ -120,6 +124,10 @@ func (s *Server) handleRoleUpdate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no such role", http.StatusNotFound)
 		return
 	}
+	s.recordAudit(r, directory.AuditEvent{
+		Category: "role", Action: "role.update", TargetType: "role", Target: in.Name,
+		DetailsJSON: encodeSanitizedDetails(map[string]any{"role_id": id, "permissions": len(in.Permissions), "users": len(in.UserIDs)}),
+	})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -138,5 +146,9 @@ func (s *Server) handleRoleDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no such role", http.StatusNotFound)
 		return
 	}
+	s.recordAudit(r, directory.AuditEvent{
+		Category: "role", Action: "role.delete", TargetType: "role", Target: strconv.FormatInt(id, 10),
+		DetailsJSON: encodeSanitizedDetails(map[string]any{"role_id": id}),
+	})
 	w.WriteHeader(http.StatusNoContent)
 }

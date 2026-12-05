@@ -1,6 +1,8 @@
 package imap
 
 import (
+	"encoding/json"
+	"fmt"
 	"strings"
 
 	"hermex/internal/directory"
@@ -8,6 +10,27 @@ import (
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 )
+
+func (c *conn) recordACLAudit(action, targetMbox, grantee, rights string) {
+	if c.srv == nil || c.srv.Accounts == nil {
+		return
+	}
+	raw := "{}"
+	if b, err := json.Marshal(map[string]any{"folder": targetMbox, "grantee": grantee, "rights": rights}); err == nil {
+		raw = string(b)
+	}
+	ev := directory.AuditEvent{
+		Source: directory.AuditSourceIMAP, Category: "mailbox", Action: action, Outcome: directory.AuditOutcomeSuccess,
+		Actor: c.user, ActorType: directory.AuditActorOwner, AuthMethod: "imap",
+		TargetType: "mailbox", Target: c.user, DetailsJSON: raw,
+	}
+	if c.nc != nil && c.nc.RemoteAddr() != nil {
+		ev.RemoteIP = c.nc.RemoteAddr().String()
+	}
+	if recorded, err := directory.RecordScopedAudit(c.srv.Accounts, ev, c.user); err != nil || (recorded && err != nil) {
+		c.event(logging.LevelWarn, "acl.audit.fail", logging.Fields{"action": action, "err": fmt.Sprintf("%v", err)})
+	}
+}
 
 // ACL (RFC 4314). The IMAP right letters map onto the MAPI folder-permission bits
 // the object store already enforces, so a shared-folder grant set over one protocol
@@ -239,6 +262,7 @@ func (c *conn) cmdSetACL(tag string, args []token) {
 		c.no(tag, "cannot set ACL")
 		return
 	}
+	c.recordACLAudit("mailbox.acl_set", target.name, id, rightsStr)
 	c.ok(tag, "SETACL completed")
 }
 
@@ -287,6 +311,7 @@ func (c *conn) cmdDeleteACL(tag string, args []token) {
 		c.no(tag, "cannot delete ACL")
 		return
 	}
+	c.recordACLAudit("mailbox.acl_delete", target.name, id, "")
 	c.ok(tag, "DELETEACL completed")
 }
 

@@ -43,12 +43,13 @@ type MCPTokenInfo struct {
 	LastUsedAt int64  `json:"last_used_at"`
 }
 
-// MCPTokenAuth holds the authenticated owner identity and token scope.
+// MCPTokenAuth holds the authenticated owner identity, token metadata, and scope.
 type MCPTokenAuth struct {
-	TokenID  int64
-	UserID   int64
-	Username string
-	Scope    string
+	TokenID   int64
+	TokenName string
+	UserID    int64
+	Username  string
+	Scope     string
 }
 
 // ValidMCPScope reports whether scope is MCPScopeRead or MCPScopeReadWrite.
@@ -193,12 +194,12 @@ func (d *SQLDirectory) AuthenticateMCPToken(rawToken string) (MCPTokenAuth, bool
 	var auth MCPTokenAuth
 	var expiresAt int64
 	err := d.db.QueryRow(
-		`SELECT t.id, t.user_id, u.username, t.scope, t.expires_at
+		`SELECT t.id, t.name, t.user_id, u.username, t.scope, t.expires_at
 		 FROM mcp_tokens t
 		 JOIN users u ON u.id = t.user_id
 		 WHERE t.token_hash = ? AND u.address_status = 0`,
 		hash,
-	).Scan(&auth.TokenID, &auth.UserID, &auth.Username, &auth.Scope, &expiresAt)
+	).Scan(&auth.TokenID, &auth.TokenName, &auth.UserID, &auth.Username, &auth.Scope, &expiresAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return MCPTokenAuth{}, false, nil
 	}

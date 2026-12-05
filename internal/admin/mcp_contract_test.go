@@ -410,6 +410,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runTransportToolContracts()
 	env.runComplianceToolContracts()
 	env.runSystemToolContracts()
+	env.runAuditToolContracts()
 	env.runOpsToolContracts()
 	env.runMigrationToolContracts()
 
@@ -1140,6 +1141,41 @@ func (e *contractEnv) runOpsToolContracts() {
 	e.callOK("move_mail", map[string]any{"email": "alice@contract.test", "src_folder": "Inbox", "dst_folder": "Trash", "uids": []uint32{1}, "copy": true})
 	e.callOK("backup_mail", map[string]any{"target": "alice@contract.test", "dest_dir": e.t.TempDir()})
 	e.assertAllOperatorHooksHit()
+}
+
+func (e *contractEnv) runAuditToolContracts() {
+	e.t.Helper()
+	e.callOK("set_audit_retention", map[string]any{"retention_days": 120})
+	first := e.assertMCPListAuditEvent()
+	showRaw := e.callOK("show_audit_event", map[string]any{"id": first.ID})
+	if !strings.Contains(showRaw, first.EventHash) {
+		e.t.Fatalf("show_audit_event missing hash: %s", showRaw)
+	}
+	csvRaw := e.callOK("export_audit_events", map[string]any{"format": "csv", "source": "mcp", "limit": 5})
+	if !strings.Contains(csvRaw, "auth_token_name") || !strings.Contains(csvRaw, first.AuthTokenName) {
+		e.t.Fatalf("export_audit_events csv unexpected: %s", csvRaw)
+	}
+	verRaw := e.callOK("verify_audit_chain", nil)
+	if !strings.Contains(verRaw, `"valid":true`) {
+		e.t.Fatalf("verify_audit_chain failed: %s", verRaw)
+	}
+}
+
+func (e *contractEnv) assertMCPListAuditEvent() directory.AuditEvent {
+	e.t.Helper()
+	listRaw := e.callOK("list_audit_events", map[string]any{"source": "mcp", "limit": 20})
+	var listResp struct {
+		Events []directory.AuditEvent `json:"events"`
+		Total  int                    `json:"total"`
+	}
+	if err := json.Unmarshal([]byte(listRaw), &listResp); err != nil || listResp.Total == 0 || len(listResp.Events) == 0 {
+		e.t.Fatalf("list_audit_events expected mcp events: err=%v body=%s", err, listRaw)
+	}
+	first := listResp.Events[0]
+	if first.Source != directory.AuditSourceMCP || first.AuthTokenID <= 0 || first.AuthTokenName == "" || first.CorrelationID == "" {
+		e.t.Fatalf("mcp audit correlation missing fields: %+v", first)
+	}
+	return first
 }
 
 func (e *contractEnv) runMigrationToolContracts() {

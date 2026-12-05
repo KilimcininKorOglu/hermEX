@@ -389,7 +389,7 @@ func (s *Server) handleDeleteUserWebAuthn(w http.ResponseWriter, r *http.Request
 		http.Error(w, "passkey not found", http.StatusNotFound)
 		return
 	}
-	s.auditSettingChange(claimsOf(r).Login, "user.webauthn.delete", logging.Fields{
+	s.auditSettingChangeReq(r, claimsOf(r).Login, "user.webauthn.delete", logging.Fields{
 		"target": u.Username, "credential_id": id,
 	})
 	w.WriteHeader(http.StatusNoContent)
@@ -409,7 +409,7 @@ func (s *Server) handleClearUserSecondFactor(w http.ResponseWriter, r *http.Requ
 		s.fail(w, "could not clear user two-factor authentication", err, http.StatusInternalServerError)
 		return
 	}
-	s.auditSettingChange(claimsOf(r).Login, "user.2fa.clear", logging.Fields{"target": u.Username})
+	s.auditSettingChangeReq(r, claimsOf(r).Login, "user.2fa.clear", logging.Fields{"target": u.Username})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -446,7 +446,7 @@ func (s *Server) handleUIUserDeleteWebAuthn(w http.ResponseWriter, r *http.Reque
 		})
 		return
 	}
-	s.auditSettingChange(cl.Login, "user.webauthn.delete", logging.Fields{"target": u.Username, "credential_id": id})
+	s.auditSettingChangeReq(r, cl.Login, "user.webauthn.delete", logging.Fields{"target": u.Username, "credential_id": id})
 	data := map[string]any{"Email": u.Username, "CSRF": csrfCookieValue(r)}
 	s.addUserWebAuthn(data, u.Username)
 	s.render(w, r, "user-webauthn", data)
@@ -475,7 +475,7 @@ func (s *Server) handleUIUserClearSecondFactor(w http.ResponseWriter, r *http.Re
 		})
 		return
 	}
-	s.auditSettingChange(cl.Login, "user.2fa.clear", logging.Fields{"target": u.Username})
+	s.auditSettingChangeReq(r, cl.Login, "user.2fa.clear", logging.Fields{"target": u.Username})
 	data := map[string]any{"Email": u.Username, "CSRF": csrfCookieValue(r)}
 	s.addUserWebAuthn(data, u.Username)
 	s.render(w, r, "user-webauthn", data)

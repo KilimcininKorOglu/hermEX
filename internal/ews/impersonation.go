@@ -1,24 +1,35 @@
 package ews
 
 import (
+	"encoding/json"
 	"net/http"
 
 	"hermex/internal/directory"
 	"hermex/internal/logging"
+	"hermex/internal/serve"
 )
 
-// ExchangeImpersonation ([MS-OXWSCDATA] 2.2.4.14) lets an authenticated caller act
-// on another user's mailbox by carrying a <t:ExchangeImpersonation><t:ConnectingSID>
-// SOAP header. As in Exchange, only the ApplicationImpersonation role an
-// administrator assigns authorizes it (directory.Impersonator); the target's
-// delegate list does not. Impersonating one's own mailbox is always permitted.
-// The header is processed before the operation,
-// so a failure is a SOAP Fault rather than a per-operation response.
-//
-// On success the session's effective identity (user + mailbox) becomes the target
-// so every handler operates on the target's store, while realUser keeps the
-// authenticated principal for the audit log. SID-based ConnectingSID is not
-// supported (hermEX resolves identities by address, not by Windows SID).
+func (s *Server) recordEWSAudit(r *http.Request, actor, actorType, action, outcome, target string, details map[string]any) {
+	rawDetails := "{}"
+	if len(details) > 0 {
+		if b, err := json.Marshal(details); err == nil {
+			rawDetails = string(b)
+		}
+	}
+	ev := directory.AuditEvent{
+		Source: directory.AuditSourceEWS, Category: "mailbox", Action: action, Outcome: outcome,
+		Actor: actor, ActorType: actorType, AuthMethod: "basic",
+		TargetType: "mailbox", Target: target, DetailsJSON: rawDetails,
+	}
+	if r != nil {
+		ev.RemoteIP = serve.ClientAddr(r)
+	}
+	if recorded, err := directory.RecordScopedAudit(s.accounts, ev, target); err != nil && recorded {
+		s.Logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.EWS, Name: "audit.fail", User: actor, Err: err.Error()})
+	} else if err != nil {
+		s.Logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.EWS, Name: "audit.fail", User: actor, Err: err.Error()})
+	}
+}
 
 // impersonationTarget is the resolved intent of an ExchangeImpersonation header:
 // the address to impersonate, or a flag that only an unsupported SID was supplied.
@@ -30,36 +41,27 @@ type impersonationTarget struct {
 // applyImpersonation gates and applies an ExchangeImpersonation header. It returns
 // true to proceed (with sess swapped to the target on success) and false when it
 // has already written a SOAP Fault. A nil target means no header was present.
-func (s *Server) applyImpersonation(w http.ResponseWriter, sess *session, imp *impersonationTarget) bool {
+func (s *Server) applyImpersonation(w http.ResponseWriter, r *http.Request, sess *session, imp *impersonationTarget) bool {
 	if imp == nil {
 		return true
 	}
 	if imp.isSID {
+		s.recordEWSAudit(r, sess.realUser, directory.AuditActorImpersonation, "mailbox.impersonate", directory.AuditOutcomeDenied, "", map[string]any{"reason": "sid_unsupported"})
 		writeSOAPFault(w, "ErrorImpersonationFailed", "ExchangeImpersonation: SID-based ConnectingSID is not supported")
 		return false
 	}
-	if imp.addr == "" {
-		return true // an empty ConnectingSID: act as the authenticated user
-	}
-	// Impersonating one's own mailbox is a permitted no-op.
-	if s.isOwnMailbox(sess, imp.addr) {
+	if imp.addr == "" || s.isOwnMailbox(sess, imp.addr) {
 		return true
 	}
-	// The denial path is deliberately identical for an unknown target and a known
-	// target that has not delegated to the caller, so the response is not a
-	// mailbox-existence oracle (OWASP A01).
-	// Only the ApplicationImpersonation role an administrator assigns admits the
-	// caller. The target's delegate list does not: a delegate reaches the owner's
-	// folders within the folder permissions, while impersonation acts as the owner
-	// with every right, sending included. A directory without the capability
-	// grants nothing.
 	targetPath, ok := s.accounts.Resolve(imp.addr)
 	if !ok {
+		s.recordEWSAudit(r, sess.realUser, directory.AuditActorImpersonation, "mailbox.impersonate", directory.AuditOutcomeDenied, imp.addr, map[string]any{"reason": "unknown_target"})
 		writeSOAPFault(w, "ErrorImpersonateUserDenied", "ExchangeImpersonation: not permitted")
 		return false
 	}
 	imper, hasCap := s.accounts.(directory.Impersonator)
 	if !hasCap {
+		s.recordEWSAudit(r, sess.realUser, directory.AuditActorImpersonation, "mailbox.impersonate", directory.AuditOutcomeDenied, imp.addr, map[string]any{"reason": "no_capability"})
 		writeSOAPFault(w, "ErrorImpersonateUserDenied", "ExchangeImpersonation: not permitted")
 		return false
 	}
@@ -69,12 +71,14 @@ func (s *Server) applyImpersonation(w http.ResponseWriter, sess *session, imp *i
 		return false
 	}
 	if !allowed {
+		s.recordEWSAudit(r, sess.realUser, directory.AuditActorImpersonation, "mailbox.impersonate", directory.AuditOutcomeDenied, imp.addr, map[string]any{"reason": "role_denied"})
 		writeSOAPFault(w, "ErrorImpersonateUserDenied", "ExchangeImpersonation: not permitted")
 		return false
 	}
 	sess.user = imp.addr
 	sess.mailbox = targetPath
 	sess.impersonating = imp.addr
+	s.recordEWSAudit(r, sess.realUser, directory.AuditActorImpersonation, "mailbox.impersonate", directory.AuditOutcomeSuccess, imp.addr, nil)
 	return true
 }
 

@@ -212,6 +212,7 @@ func collectCLISystemSettings(dir *directory.SQLDirectory) (map[string]any, erro
 		{"sieve_settings", optSysSetting(dir.GetSieveSettings)},
 		{"jmap_settings", optSysSetting(dir.GetJMAPSettings)},
 		{"log_retention_days", optSysSetting(dir.GetLogRetentionDays)},
+		{"audit_settings", optSysSetting(dir.GetAuditSettings)},
 		{"log_spill_limit_mb", valSysSetting(dir.GetLogSpillLimitMB)},
 		{"dumpster_retention", optSysSetting(dir.GetRecoverableSettings)},
 		{"spam_retention", optSysSetting(dir.GetSpamHistorySettings)},

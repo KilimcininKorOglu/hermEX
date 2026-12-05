@@ -181,6 +181,7 @@ func (s *Server) handleUILoginPage(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleUILoginSubmit(w http.ResponseWriter, r *http.Request) {
 	login := r.PostFormValue("login")
 	serve.SetUser(r, login)
+	setAuditActorHint(r, login, 0)
 	addr := serve.ClientAddr(r)
 	if !s.limiter.Allowed(addr, login) {
 		w.WriteHeader(http.StatusTooManyRequests)
@@ -207,14 +208,17 @@ func (s *Server) handleUILoginSubmit(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, "login.html", map[string]any{"Error": s.notice("login.serverError", err)})
 		return
 	}
+	setAuditActorHint(r, login, uid)
 	if required {
 		session, csrf := s.issuePendingSession(login, uid)
 		setSessionCookies(w, session, csrf)
+		s.recordLoginAudit(r, login, uid, "password", session, "auth.login_pending_2fa", directory.AuditOutcomeSuccess, map[string]any{"pending_2fa": true})
 		http.Redirect(w, r, "/admin/ui/second-factor", http.StatusSeeOther)
 		return
 	}
 	session, csrf := s.issueSession(login, uid)
 	setSessionCookies(w, session, csrf)
+	s.recordLoginAudit(r, login, uid, "password", session, "auth.login", directory.AuditOutcomeSuccess, nil)
 	http.Redirect(w, r, "/admin/ui/", http.StatusSeeOther)
 }
 

@@ -116,7 +116,7 @@ func (s *Server) handleCreateLitigationHold(w http.ResponseWriter, r *http.Reque
 	} else {
 		in.ID = id
 	}
-	s.auditSettingChange(cl.Login, "litigation_hold.create", logging.Fields{
+	s.auditSettingChangeReq(r, cl.Login, "litigation_hold.create", logging.Fields{
 		"hold_id": id, "target_type": in.TargetType, "target_label": in.TargetLabel,
 	})
 	writeJSONStatus(w, http.StatusCreated, in)
@@ -152,7 +152,7 @@ func (s *Server) handleUpdateLitigationHold(w http.ResponseWriter, r *http.Reque
 	if refreshed, found, gErr := s.dir.GetLitigationHold(id); gErr == nil && found {
 		existing = refreshed
 	}
-	s.auditSettingChange(cl.Login, "litigation_hold.update", logging.Fields{
+	s.auditSettingChangeReq(r, cl.Login, "litigation_hold.update", logging.Fields{
 		"hold_id": id, "enabled": existing.Enabled,
 	})
 	writeJSON(w, existing)
@@ -200,7 +200,7 @@ func (s *Server) handleDeleteLitigationHold(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "litigation hold not found", http.StatusNotFound)
 		return
 	}
-	s.auditSettingChange(cl.Login, "litigation_hold.delete", logging.Fields{
+	s.auditSettingChangeReq(r, cl.Login, "litigation_hold.delete", logging.Fields{
 		"hold_id": id, "target_type": existing.TargetType, "target_label": existing.TargetLabel,
 	})
 	w.WriteHeader(http.StatusNoContent)
@@ -447,7 +447,7 @@ func (s *Server) handleUICreateLitigationHold(w http.ResponseWriter, r *http.Req
 		s.render(w, r, "litigation-holds-panel", s.litigationHoldsPageData(r, cl.UserID, sc, s.failNotice("litigationHolds.saveFailed", err), "", nil))
 		return
 	}
-	s.auditSettingChange(cl.Login, "litigation_hold.create", logging.Fields{"hold_id": id, "target": hold.TargetLabel})
+	s.auditSettingChangeReq(r, cl.Login, "litigation_hold.create", logging.Fields{"hold_id": id, "target": hold.TargetLabel})
 	s.render(w, r, "litigation-holds-panel", s.litigationHoldsPageData(r, cl.UserID, sc, okNotice("litigationHolds.saved"), "", nil))
 }
 
@@ -475,7 +475,7 @@ func (s *Server) handleUIToggleLitigationHold(w http.ResponseWriter, r *http.Req
 		s.render(w, r, "litigation-holds-panel", s.litigationHoldsPageData(r, cl.UserID, sc, s.failNotice("litigationHolds.saveFailed", uErr), "", nil))
 		return
 	}
-	s.auditSettingChange(cl.Login, "litigation_hold.toggle", logging.Fields{"hold_id": id, "enabled": hold.Enabled})
+	s.auditSettingChangeReq(r, cl.Login, "litigation_hold.toggle", logging.Fields{"hold_id": id, "enabled": hold.Enabled})
 	s.render(w, r, "litigation-holds-panel", s.litigationHoldsPageData(r, cl.UserID, sc, okNotice("litigationHolds.saved"), "", nil))
 }
 
@@ -502,7 +502,7 @@ func (s *Server) handleUIDeleteLitigationHold(w http.ResponseWriter, r *http.Req
 		s.render(w, r, "litigation-holds-panel", s.litigationHoldsPageData(r, cl.UserID, sc, s.failNotice("litigationHolds.deleteFailed", dErr), "", nil))
 		return
 	}
-	s.auditSettingChange(cl.Login, "litigation_hold.delete", logging.Fields{"hold_id": id, "target": hold.TargetLabel})
+	s.auditSettingChangeReq(r, cl.Login, "litigation_hold.delete", logging.Fields{"hold_id": id, "target": hold.TargetLabel})
 	s.render(w, r, "litigation-holds-panel", s.litigationHoldsPageData(r, cl.UserID, sc, okNotice("litigationHolds.removed"), "", nil))
 }
 
@@ -550,7 +550,7 @@ func (s *Server) handleUIEDiscoveryExport(w http.ResponseWriter, r *http.Request
 		http.Error(w, "held item not found", http.StatusNotFound)
 		return
 	}
-	s.auditSettingChange(cl.Login, "ediscovery.export", logging.Fields{"email": email, "message_id": mid})
+	s.auditSettingChangeReq(r, cl.Login, "ediscovery.export", logging.Fields{"email": email, "message_id": mid})
 	w.Header().Set("Content-Type", "message/rfc822")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="held-item-%d.eml"`, mid))
 	writeRawBytes(w, raw)

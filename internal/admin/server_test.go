@@ -121,6 +121,9 @@ type fakeDir struct {
 	domainSpamThresholdSet bool
 	cannedResponses        []directory.CannedResponse
 	cannedSeq              int64
+	auditEvents            []directory.AuditEvent
+	auditSettings          directory.AuditSettings
+	auditSettingsFound     bool
 	branding               directory.DomainBranding
 	brandingSet            bool
 	senderInt, senderExt   string
@@ -2815,4 +2818,159 @@ func (f *fakeDir) DeleteDomainCannedResponse(domainID, id int64) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+func (f *fakeDir) RecordAuditEvent(ev directory.AuditEvent) (int64, error) {
+	if err := f.readErrs["RecordAuditEvent"]; err != nil {
+		return 0, err
+	}
+	if ev.OccurredAt == 0 {
+		ev.OccurredAt = time.Now().Unix()
+	}
+	if ev.Outcome == "" {
+		ev.Outcome = directory.AuditOutcomeSuccess
+	}
+	if ev.ActorType == "" {
+		ev.ActorType = directory.AuditActorAdmin
+	}
+	if ev.DetailsJSON == "" {
+		ev.DetailsJSON = "{}"
+	}
+	prevHash := directory.AuditGenesisHash
+	if len(f.auditEvents) > 0 {
+		prevHash = f.auditEvents[len(f.auditEvents)-1].EventHash
+	} else if f.auditSettings.PrunedAnchorHash != "" {
+		prevHash = f.auditSettings.PrunedAnchorHash
+	}
+	ev.ID = int64(len(f.auditEvents) + 1)
+	ev.PrevHash = prevHash
+	ev.EventHash = directory.ComputeAuditHash(prevHash, ev)
+	f.auditEvents = append(f.auditEvents, ev)
+	return ev.ID, nil
+}
+
+func eqOrEmpty(val, want string) bool {
+	return want == "" || val == want
+}
+
+func (f *fakeDir) auditMatchesFilter(ev directory.AuditEvent, flt directory.AuditFilter) bool {
+	if !flt.AllScopes && !slices.Contains(flt.OrgIDs, ev.OrgID) && !slices.Contains(flt.DomainIDs, ev.DomainID) {
+		return false
+	}
+	if !eqOrEmpty(ev.Source, flt.Source) || !eqOrEmpty(ev.Category, flt.Category) {
+		return false
+	}
+	if !eqOrEmpty(ev.Action, flt.Action) || !eqOrEmpty(ev.Outcome, flt.Outcome) {
+		return false
+	}
+	return f.auditMatchesIdentityAndTime(ev, flt)
+}
+
+func (f *fakeDir) auditMatchesIdentityAndTime(ev directory.AuditEvent, flt directory.AuditFilter) bool {
+	if !eqOrEmpty(ev.Actor, flt.Actor) || !eqOrEmpty(ev.Target, flt.Target) {
+		return false
+	}
+	if flt.AuthTokenID > 0 && ev.AuthTokenID != flt.AuthTokenID {
+		return false
+	}
+	if !eqOrEmpty(ev.SessionID, flt.SessionID) || !eqOrEmpty(ev.CorrelationID, flt.CorrelationID) || !eqOrEmpty(ev.RemoteIP, flt.RemoteIP) {
+		return false
+	}
+	return f.auditMatchesBoundsAndQuery(ev, flt)
+}
+
+func (f *fakeDir) auditMatchesBoundsAndQuery(ev directory.AuditEvent, flt directory.AuditFilter) bool {
+	if flt.Since > 0 && ev.OccurredAt < flt.Since {
+		return false
+	}
+	if flt.Until > 0 && ev.OccurredAt > flt.Until {
+		return false
+	}
+	if flt.Query == "" {
+		return true
+	}
+	q := strings.ToLower(flt.Query)
+	return strings.Contains(strings.ToLower(ev.Actor), q) ||
+		strings.Contains(strings.ToLower(ev.Target), q) ||
+		strings.Contains(strings.ToLower(ev.Action), q) ||
+		strings.Contains(strings.ToLower(ev.AuthTokenName), q) ||
+		strings.Contains(strings.ToLower(ev.DetailsJSON), q)
+}
+
+func (f *fakeDir) ListAuditEvents(flt directory.AuditFilter) ([]directory.AuditEvent, int, error) {
+	if err := f.readErrs["ListAuditEvents"]; err != nil {
+		return nil, 0, err
+	}
+	if !flt.AllScopes && len(flt.OrgIDs) == 0 && len(flt.DomainIDs) == 0 {
+		return []directory.AuditEvent{}, 0, nil
+	}
+	var matched []directory.AuditEvent
+	for idx := range slices.Backward(f.auditEvents) {
+		if f.auditMatchesFilter(f.auditEvents[idx], flt) {
+			matched = append(matched, f.auditEvents[idx])
+		}
+	}
+	limit := flt.Limit
+	if limit <= 0 || limit > 1000 {
+		limit = 100
+	}
+	offset := min(max(flt.Offset, 0), len(matched))
+	end := min(offset+limit, len(matched))
+	return matched[offset:end], len(matched), nil
+}
+
+func (f *fakeDir) GetAuditEvent(id int64) (directory.AuditEvent, bool, error) {
+	if err := f.readErrs["GetAuditEvent"]; err != nil {
+		return directory.AuditEvent{}, false, err
+	}
+	for idx := range f.auditEvents {
+		if f.auditEvents[idx].ID == id {
+			return f.auditEvents[idx], true, nil
+		}
+	}
+	return directory.AuditEvent{}, false, nil
+}
+
+func (f *fakeDir) VerifyAuditChain() (directory.AuditVerifyResult, error) {
+	if err := f.readErrs["VerifyAuditChain"]; err != nil {
+		return directory.AuditVerifyResult{}, err
+	}
+	res := directory.AuditVerifyResult{Valid: true, PrunedThroughID: f.auditSettings.PrunedThroughID}
+	prev := directory.AuditGenesisHash
+	if f.auditSettings.PrunedAnchorHash != "" {
+		prev = f.auditSettings.PrunedAnchorHash
+	}
+	for i, ev := range f.auditEvents {
+		if i == 0 {
+			res.FirstID = ev.ID
+		}
+		res.LastID = ev.ID
+		res.Checked++
+		if ev.PrevHash != prev || directory.ComputeAuditHash(ev.PrevHash, ev) != ev.EventHash {
+			res.Valid, res.BrokenID, res.Reason = false, ev.ID, "hash mismatch"
+			return res, nil
+		}
+		prev = ev.EventHash
+	}
+	return res, nil
+}
+
+func (f *fakeDir) GetAuditSettings() (directory.AuditSettings, bool, error) {
+	if err := f.readErrs["GetAuditSettings"]; err != nil {
+		return directory.AuditSettings{}, false, err
+	}
+	if !f.auditSettingsFound {
+		return directory.AuditSettings{RetentionDays: directory.DefaultAuditRetentionDays}, false, nil
+	}
+	return f.auditSettings, true, nil
+}
+
+func (f *fakeDir) SetAuditRetentionDays(days int) error {
+	if days < 0 {
+		return errors.New("audit retention days must be >= 0")
+	}
+	f.auditSettings.RetentionDays = days
+	f.auditSettings.UpdatedAt = time.Now().Unix()
+	f.auditSettingsFound = true
+	return nil
 }

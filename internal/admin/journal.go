@@ -92,7 +92,7 @@ func (s *Server) handleCreateJournalRule(w http.ResponseWriter, r *http.Request)
 		s.fail(w, "could not create journal rule", err, http.StatusBadRequest)
 		return
 	}
-	s.auditSettingChange(cl.Login, "journal_rule.create", logging.Fields{
+	s.auditSettingChangeReq(r, cl.Login, "journal_rule.create", logging.Fields{
 		"rule_id": id, "name": in.Name, "scope_type": in.ScopeType, "scope_id": in.ScopeID,
 	})
 	in.ID = id
@@ -133,7 +133,7 @@ func (s *Server) handleUpdateJournalRule(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "journal rule not found", http.StatusNotFound)
 		return
 	}
-	s.auditSettingChange(cl.Login, "journal_rule.update", logging.Fields{
+	s.auditSettingChangeReq(r, cl.Login, "journal_rule.update", logging.Fields{
 		"rule_id": id, "name": in.Name, "enabled": in.Enabled,
 	})
 	writeJSON(w, in)
@@ -162,7 +162,7 @@ func (s *Server) handleDeleteJournalRule(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "journal rule not found", http.StatusNotFound)
 		return
 	}
-	s.auditSettingChange(cl.Login, "journal_rule.delete", logging.Fields{"rule_id": id, "name": existing.Name})
+	s.auditSettingChangeReq(r, cl.Login, "journal_rule.delete", logging.Fields{"rule_id": id, "name": existing.Name})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -224,7 +224,7 @@ func (s *Server) handleUICreateJournalRule(w http.ResponseWriter, r *http.Reques
 		s.render(w, r, "journaling-panel", s.journalingPageData(r, cl.UserID, sc, s.failNotice("journaling.saveFailed", err)))
 		return
 	}
-	s.auditSettingChange(cl.Login, "journal_rule.create", logging.Fields{"rule_id": id, "name": rule.Name})
+	s.auditSettingChangeReq(r, cl.Login, "journal_rule.create", logging.Fields{"rule_id": id, "name": rule.Name})
 	s.render(w, r, "journaling-panel", s.journalingPageData(r, cl.UserID, sc, okNotice("journaling.saved")))
 }
 
@@ -251,7 +251,7 @@ func (s *Server) handleUIToggleJournalRule(w http.ResponseWriter, r *http.Reques
 		s.render(w, r, "journaling-panel", s.journalingPageData(r, cl.UserID, sc, s.failNotice("journaling.saveFailed", uErr)))
 		return
 	}
-	s.auditSettingChange(cl.Login, "journal_rule.toggle", logging.Fields{"rule_id": id, "enabled": rule.Enabled})
+	s.auditSettingChangeReq(r, cl.Login, "journal_rule.toggle", logging.Fields{"rule_id": id, "enabled": rule.Enabled})
 	s.render(w, r, "journaling-panel", s.journalingPageData(r, cl.UserID, sc, okNotice("journaling.saved")))
 }
 
@@ -277,7 +277,7 @@ func (s *Server) handleUIDeleteJournalRule(w http.ResponseWriter, r *http.Reques
 		s.render(w, r, "journaling-panel", s.journalingPageData(r, cl.UserID, sc, s.failNotice("journaling.deleteFailed", dErr)))
 		return
 	}
-	s.auditSettingChange(cl.Login, "journal_rule.delete", logging.Fields{"rule_id": id, "name": rule.Name})
+	s.auditSettingChangeReq(r, cl.Login, "journal_rule.delete", logging.Fields{"rule_id": id, "name": rule.Name})
 	s.render(w, r, "journaling-panel", s.journalingPageData(r, cl.UserID, sc, okNotice("journaling.removed")))
 }
 

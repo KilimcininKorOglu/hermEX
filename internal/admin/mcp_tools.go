@@ -30,6 +30,7 @@ func (s *Server) mcpServerForRequest(r *http.Request) *mcp.Server {
 	s.registerOABMCPTools(srv, sess)
 	s.registerComplianceMCPTools(srv, sess)
 	s.registerSystemMCPTools(srv, sess)
+	s.registerAuditMCPTools(srv, sess)
 	s.registerOperatorMCPTools(srv, sess)
 	s.registerMigrationMCPTools(srv, sess)
 	return srv
@@ -62,8 +63,13 @@ func addMCPTool[In any](
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        name,
 		Description: desc,
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
-		res, err := fn(ctx, in)
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
+		marker := &mcpAPICalledMarker{}
+		actx := context.WithValue(ctx, mcpAPICalledKey{}, marker)
+		res, err := fn(actx, in)
+		if !marker.called.Load() && shouldAuditDirectMCP(name, isWrite) {
+			sess.srv.recordDirectMCPToolAudit(sess, name, in, res, err)
+		}
 		if err != nil {
 			return errResult(err.Error()), nil, nil
 		}

@@ -72,7 +72,7 @@ func (s *Server) handleSetOABSettings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	s.auditSettingChange(claimsOf(r).Login, "oab_settings_updated", logging.Fields{
+	s.auditSettingChangeReq(r, claimsOf(r).Login, "oab_settings_updated", logging.Fields{
 		"enabled": in.Enabled, "refresh_minutes": in.RefreshMinutes, "diff_retention": in.DiffRetention,
 	})
 	st, err := s.effectiveOABSettings()
@@ -172,7 +172,7 @@ func (s *Server) handleRebuildOAB(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "oab rebuild failed", err, http.StatusInternalServerError)
 		return
 	}
-	s.auditSettingChange(claimsOf(r).Login, "oab_rebuilt", logging.Fields{
+	s.auditSettingChangeReq(r, claimsOf(r).Login, "oab_rebuilt", logging.Fields{
 		"scope_type": scopeType, "scope_id": in.ScopeID, "force": in.Force, "tenants": len(tenants),
 	})
 	settings, err := s.effectiveOABSettings()
@@ -230,7 +230,7 @@ func (s *Server) handleUIOABSettings(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, "oab-panel", s.oabPageData(r, cl.UserID, sc, s.failNotice("oab.saveFailed", err)))
 		return
 	}
-	s.auditSettingChange(cl.Login, "oab_settings_updated", logging.Fields{
+	s.auditSettingChangeReq(r, cl.Login, "oab_settings_updated", logging.Fields{
 		"enabled": st.Enabled, "refresh_minutes": st.RefreshMinutes, "diff_retention": st.DiffRetention,
 	})
 	s.render(w, r, "oab-panel", s.oabPageData(r, cl.UserID, sc, okNotice("oab.saved")))
@@ -253,7 +253,7 @@ func (s *Server) handleUIOABRebuild(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, "oab-panel", s.oabPageData(r, cl.UserID, sc, s.failNotice("oab.rebuildFailed", err)))
 		return
 	}
-	s.auditSettingChange(cl.Login, "oab_rebuilt", logging.Fields{"force": force, "tenants": len(tenants)})
+	s.auditSettingChangeReq(r, cl.Login, "oab_rebuilt", logging.Fields{"force": force, "tenants": len(tenants)})
 	s.render(w, r, "oab-panel", s.oabPageData(r, cl.UserID, sc, okNotice(msg("oab.rebuilt", strconv.Itoa(len(tenants))))))
 }
 

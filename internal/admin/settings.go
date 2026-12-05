@@ -25,6 +25,7 @@ func (s *Server) settingsPageData(r *http.Request, notice panelNotice) map[strin
 	s.addLimitSettings(data, failed)
 	s.fillLogRetention(data, failed)
 	s.fillLogSpill(data, failed)
+	s.fillAuditRetention(data, failed)
 	s.fillRecoverableRetention(data, failed)
 	s.fillSpamRetention(data, failed)
 	return data

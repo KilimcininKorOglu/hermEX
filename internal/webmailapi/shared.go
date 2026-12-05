@@ -40,13 +40,13 @@ func (s *Server) openMailbox(w http.ResponseWriter, r *http.Request) (*mailboxCt
 		}
 		return &mailboxCtx{st: st, user: c.Email}, true
 	}
-	return s.openShared(w, c.Email, want)
+	return s.openShared(w, r, c.Email, want, c.Jti)
 }
 
 // openShared opens the shared mailbox the caller named. The store path comes
 // from the directory's own SharedMailboxes() listing, never from the request, so
 // a forged owner can only ever name a mailbox already shared with this caller.
-func (s *Server) openShared(w http.ResponseWriter, caller, want string) (*mailboxCtx, bool) {
+func (s *Server) openShared(w http.ResponseWriter, r *http.Request, caller, want, jti string) (*mailboxCtx, bool) {
 	lister, ok := s.auth.(directory.SharedMailboxLister)
 	if !ok {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
@@ -59,7 +59,13 @@ func (s *Server) openShared(w http.ResponseWriter, caller, want string) (*mailbo
 	}
 	for _, b := range boxes {
 		if strings.EqualFold(b.Address, want) {
-			return openSharedStore(w, b, caller)
+			mb, opened := openSharedStore(w, b, caller)
+			if opened {
+				s.recordWebmailAudit(r, jti, caller, directory.AuditActorDelegate, sharedAccessAction(r), directory.AuditOutcomeSuccess, b.Address, map[string]any{"method": r.Method, "path": r.URL.Path})
+			} else {
+				s.recordWebmailAudit(r, jti, caller, directory.AuditActorDelegate, "mailbox.delegate_open", directory.AuditOutcomeDenied, b.Address, map[string]any{"path": r.URL.Path})
+			}
+			return mb, opened
 		}
 	}
 	writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})

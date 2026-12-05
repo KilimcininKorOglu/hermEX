@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,12 +26,7 @@ func (s *Server) mcpTokenStore() (MCPTokenStore, bool) {
 }
 
 func (s *Server) hasPanelAccess(userID int64) bool {
-	for _, p := range s.adminPerms(userID) {
-		if isPanelPermission(p) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(s.adminPerms(userID), isPanelPermission)
 }
 
 func (s *Server) resolveMCPTokenTarget(caller claims, targetEmail string) (int64, int, string) {
@@ -128,6 +124,10 @@ func (s *Server) handleCreateMCPToken(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "server error", err, http.StatusInternalServerError)
 		return
 	}
+	s.recordAudit(r, directory.AuditEvent{
+		Category: "token", Action: "mcp_token.create", TargetType: "mcp_token", Target: info.Username,
+		DetailsJSON: encodeSanitizedDetails(map[string]any{"created_token_id": info.ID, "name": info.Name, "scope": info.Scope}),
+	})
 	writeJSONStatus(w, http.StatusCreated, map[string]any{
 		"token": raw,
 		"info":  info,
@@ -155,5 +155,9 @@ func (s *Server) handleDeleteMCPToken(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "token not found", http.StatusNotFound)
 		return
 	}
+	s.recordAudit(r, directory.AuditEvent{
+		Category: "token", Action: "mcp_token.revoke", TargetType: "mcp_token", Target: strconv.FormatInt(id, 10),
+		DetailsJSON: encodeSanitizedDetails(map[string]any{"revoked_token_id": id}),
+	})
 	writeJSON(w, map[string]bool{"deleted": true})
 }

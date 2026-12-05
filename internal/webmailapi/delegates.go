@@ -285,6 +285,9 @@ func (s *Server) handlePostDelegation(w http.ResponseWriter, r *http.Request) {
 		if f, failed := saveDelegation(st, m, d); failed {
 			return f, false
 		}
+		s.recordWebmailAudit(r, c.Jti, c.Email, directory.AuditActorOwner, "mailbox.delegate_grant", directory.AuditOutcomeSuccess, grantee, map[string]any{
+			"send_as": d.CanSendAs, "send_on_behalf": d.CanSendOnBehalf, "rights": d.Rights,
+		})
 		return delegationOut(c.Email, d), true
 	})
 }
@@ -312,6 +315,11 @@ func saveDelegation(st *objectstore.Store, m map[string]json.RawMessage, d deleg
 
 func (s *Server) handleDeleteDelegation(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	c, sessOK := s.session(r)
+	if !sessOK {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
 	s.withSettings(w, r, func(st *objectstore.Store, m map[string]json.RawMessage) (any, bool) {
 		g, err := loadGrants(st)
 		if err != nil {
@@ -336,6 +344,7 @@ func (s *Server) handleDeleteDelegation(w http.ResponseWriter, r *http.Request) 
 		if err := putSetting(m, "webmailDelegations", slices.DeleteFunc(saved, func(d delegationJSON) bool { return strings.EqualFold(d.Grantee, grantee) })); err != nil {
 			return grantsUnsaved(err), false
 		}
+		s.recordWebmailAudit(r, c.Jti, c.Email, directory.AuditActorOwner, "mailbox.delegate_revoke", directory.AuditOutcomeSuccess, grantee, nil)
 		return map[string]bool{"ok": true}, true
 	})
 }

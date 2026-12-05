@@ -119,7 +119,7 @@ func (s *Server) handleCreateDLPRule(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "could not create dlp rule", err, http.StatusBadRequest)
 		return
 	}
-	s.auditSettingChange(cl.Login, "dlp_rule.create", logging.Fields{
+	s.auditSettingChangeReq(r, cl.Login, "dlp_rule.create", logging.Fields{
 		"rule_id": id, "name": in.Name, "scope_type": in.ScopeType, "scope_id": in.ScopeID,
 	})
 	in.ID = id
@@ -160,7 +160,7 @@ func (s *Server) handleUpdateDLPRule(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "dlp rule not found", http.StatusNotFound)
 		return
 	}
-	s.auditSettingChange(cl.Login, "dlp_rule.update", logging.Fields{
+	s.auditSettingChangeReq(r, cl.Login, "dlp_rule.update", logging.Fields{
 		"rule_id": id, "name": in.Name, "enabled": in.Enabled,
 	})
 	writeJSON(w, in)
@@ -189,7 +189,7 @@ func (s *Server) handleDeleteDLPRule(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "dlp rule not found", http.StatusNotFound)
 		return
 	}
-	s.auditSettingChange(cl.Login, "dlp_rule.delete", logging.Fields{"rule_id": id, "name": existing.Name})
+	s.auditSettingChangeReq(r, cl.Login, "dlp_rule.delete", logging.Fields{"rule_id": id, "name": existing.Name})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -362,7 +362,7 @@ func (s *Server) handlePurgeDLPIncidents(w http.ResponseWriter, r *http.Request)
 		s.fail(w, "could not purge dlp incidents", err, http.StatusInternalServerError)
 		return
 	}
-	s.auditSettingChange(claimsOf(r).Login, "dlp_incident.purge", logging.Fields{"days": days, "deleted": removed})
+	s.auditSettingChangeReq(r, claimsOf(r).Login, "dlp_incident.purge", logging.Fields{"days": days, "deleted": removed})
 	writeJSON(w, map[string]any{"deleted": removed, "days": days})
 }
 
@@ -394,7 +394,7 @@ func (s *Server) handleUICreateDLPRule(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, "dlp-panel", s.dlpPageData(r, cl.UserID, sc, s.failNotice("dlp.saveFailed", err)))
 		return
 	}
-	s.auditSettingChange(cl.Login, "dlp_rule.create", logging.Fields{"rule_id": id, "name": rule.Name})
+	s.auditSettingChangeReq(r, cl.Login, "dlp_rule.create", logging.Fields{"rule_id": id, "name": rule.Name})
 	s.render(w, r, "dlp-panel", s.dlpPageData(r, cl.UserID, sc, okNotice("dlp.saved")))
 }
 
@@ -467,7 +467,7 @@ func (s *Server) handleUIToggleDLPRule(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, "dlp-panel", s.dlpPageData(r, cl.UserID, sc, s.failNotice("dlp.saveFailed", uErr)))
 		return
 	}
-	s.auditSettingChange(cl.Login, "dlp_rule.toggle", logging.Fields{"rule_id": id, "enabled": rule.Enabled})
+	s.auditSettingChangeReq(r, cl.Login, "dlp_rule.toggle", logging.Fields{"rule_id": id, "enabled": rule.Enabled})
 	s.render(w, r, "dlp-panel", s.dlpPageData(r, cl.UserID, sc, okNotice("dlp.saved")))
 }
 
@@ -493,7 +493,7 @@ func (s *Server) handleUIDeleteDLPRule(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, "dlp-panel", s.dlpPageData(r, cl.UserID, sc, s.failNotice("dlp.deleteFailed", dErr)))
 		return
 	}
-	s.auditSettingChange(cl.Login, "dlp_rule.delete", logging.Fields{"rule_id": id, "name": rule.Name})
+	s.auditSettingChangeReq(r, cl.Login, "dlp_rule.delete", logging.Fields{"rule_id": id, "name": rule.Name})
 	s.render(w, r, "dlp-panel", s.dlpPageData(r, cl.UserID, sc, okNotice("dlp.removed")))
 }
 

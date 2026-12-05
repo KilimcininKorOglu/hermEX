@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"hermex/internal/directory"
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
 	"hermex/internal/mta"
@@ -47,7 +48,7 @@ func (s *Server) handleSendMail(w http.ResponseWriter, r *http.Request, sess *se
 	// same way every other send path does, and fail closed rather than relay a
 	// DKIM-aligned message the caller may not send as. The status table has no
 	// sender row; AccessDenied is its answer for a request the user may not make.
-	if !s.authorizedFrom(sess.user, cm.mime) {
+	if !s.authorizedFromReq(r, sess.user, cm.mime) {
 		s.composeFail(w, r, sess, "sendmail.sender.denied", errUnauthorizedFrom, statusAccessDenied)
 		return
 	}
@@ -279,15 +280,46 @@ var errUnauthorizedFrom = errors.New("message From not authorized for caller")
 //
 // The device composed the MIME itself, so the Sender header is already whatever it
 // wrote: this decides the permission, not the headers.
-func (s *Server) authorizedFrom(caller string, mime []byte) bool {
+func (s *Server) authorizedFromReq(r *http.Request, caller string, mime []byte) bool {
 	from, claim := sendas.HeaderFrom(mime)
 	switch claim {
 	case sendas.FromAbsent:
 		return true
 	case sendas.FromOne:
-		return sendas.Allows(s.accounts, caller, from)
+		if strings.TrimSpace(from) == "" {
+			return false
+		}
+		repr, snd, g := sendas.Resolve(s.accounts, caller, from)
+		s.auditActiveSyncSendAs(r, caller, from, g)
+		return g != sendas.GrantNone && repr != "" && snd != ""
 	}
 	return false
+}
+
+func (s *Server) auditActiveSyncSendAs(r *http.Request, caller, want string, g sendas.Grant) {
+	if g == sendas.GrantOwn {
+		return
+	}
+	action, outcome := "mailbox.send_as", directory.AuditOutcomeSuccess
+	switch g {
+	case sendas.GrantOnBehalf:
+		action = "mailbox.send_on_behalf"
+	case sendas.GrantNone:
+		outcome = directory.AuditOutcomeDenied
+	}
+	ev := directory.AuditEvent{
+		Source: directory.AuditSourceActiveSync, Category: "mailbox", Action: action, Outcome: outcome,
+		Actor: caller, ActorType: directory.AuditActorDelegate, AuthMethod: "basic",
+		TargetType: "mailbox", Target: want, DetailsJSON: `{"from":"` + strings.ReplaceAll(want, `"`, "") + `"}`,
+	}
+	if r != nil {
+		ev.RemoteIP = serve.ClientAddr(r)
+	}
+	if recorded, err := directory.RecordScopedAudit(s.accounts, ev, want); err != nil && !recorded {
+		s.Logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.ActiveSync, Name: "audit.fail", User: caller, Err: err.Error()})
+	} else if err != nil {
+		s.Logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.ActiveSync, Name: "audit.fail", User: caller, Err: err.Error()})
+	}
 }
 
 // composeMail is a decoded ComposeMail request: the message MIME, whether to save

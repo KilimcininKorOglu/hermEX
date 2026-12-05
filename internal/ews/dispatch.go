@@ -20,7 +20,7 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request, sess *session)
 	// An ExchangeImpersonation header is gated and applied before the operation: on
 	// success it swaps the session to the target, on failure it has already written
 	// a SOAP Fault and the operation never runs.
-	if !s.applyImpersonation(w, sess, imp) {
+	if !s.applyImpersonation(w, r, sess, imp) {
 		return
 	}
 	s.Logger.Emit(logging.Event{

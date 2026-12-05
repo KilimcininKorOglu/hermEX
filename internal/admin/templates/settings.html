@@ -59,6 +59,10 @@
 {{template "log-spill-panel" .}}
 </section>
 <section class="card">
+{{template "card-head" (dict "Icon" "shield-check" "Title" "settings.auditRetentionTitle" "Desc" "settings.auditRetentionDesc")}}
+{{template "audit-retention-panel" .}}
+</section>
+<section class="card">
 {{template "card-head" (dict "Icon" "archive" "Title" "settings.recoverableTitle" "Desc" "settings.recoverableDesc")}}
 {{template "recoverable-retention-panel" .}}
 </section>
@@ -86,6 +90,17 @@
 <form class="narrow" hx-post="/admin/ui/log-spill" hx-target="#log-spill-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <label>{{t "settings.spillMB"}} <input type="number" name="log_spill_limit_mb" value="{{.LogSpillLimitMB}}" min="0"></label>
 <button type="submit">{{t "settings.saveLogSpill"}}</button>
+</form>
+{{end}}
+</div>{{end}}
+
+{{define "audit-retention-panel"}}<div id="audit-retention-panel">
+{{template "notice" .Notice}}
+<p class="hint">{{t "settings.auditHintA"}} <strong>0</strong> {{t "settings.auditHintB"}}</p>
+{{with index .ReadFailed "audit-retention"}}<p class="error">{{t .}}</p>{{else}}
+<form class="narrow" hx-post="/admin/ui/audit-retention" hx-target="#audit-retention-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "settings.daysToKeep"}} <input type="number" name="audit_retention_days" value="{{.AuditRetentionDays}}" min="0"></label>
+<button type="submit">{{t "settings.saveAuditRetention"}}</button>
 </form>
 {{end}}
 </div>{{end}}

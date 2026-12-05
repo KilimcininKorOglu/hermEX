@@ -270,6 +270,12 @@ type Directory interface {
 	ListWebAuthnCredentials(user string) ([]directory.WebAuthnCredential, error)
 	DeleteWebAuthnCredential(user string, id int64) (bool, error)
 	ClearUserSecondFactor(user string) error
+	RecordAuditEvent(ev directory.AuditEvent) (int64, error)
+	ListAuditEvents(f directory.AuditFilter) ([]directory.AuditEvent, int, error)
+	GetAuditEvent(id int64) (directory.AuditEvent, bool, error)
+	VerifyAuditChain() (directory.AuditVerifyResult, error)
+	GetAuditSettings() (directory.AuditSettings, bool, error)
+	SetAuditRetentionDays(days int) error
 }
 
 // ModerationExecutor executes moderation approve/reject/preview operations
@@ -344,7 +350,7 @@ type Server struct {
 	// logger drops the event (Logger.Emit is nil-safe), so the panel still serves
 	// without one; only the diagnosis is lost.
 	logger       *logging.Logger
-	apiMux       *http.ServeMux
+	apiMux       http.Handler
 	ops          OperatorHooks
 	modExec      ModerationExecutor
 	migrationMgr MigrationController
@@ -401,7 +407,6 @@ func (s *Server) SetMigrationWorker(m MigrationController) { s.migrationMgr = m 
 // Handler returns the admin HTTP handler.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	s.apiMux = mux
 	mux.HandleFunc("POST /admin/login", s.handleLogin)
 	// Outside protect() on purpose: a pending session is exactly what protect
 	// refuses, and this is the one call that clears it.
@@ -778,6 +783,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/ui/rooms", s.handleUICreateRoom)
 	mux.HandleFunc("POST /admin/ui/rooms/{email}/delete", s.handleUIDeleteRoom)
 	mux.HandleFunc("GET /admin/ui/logs", s.handleUILogs)
+	mux.HandleFunc("GET /admin/ui/audit", s.handleUIAudit)
+	mux.HandleFunc("POST /admin/ui/audit/verify", s.handleUIVerifyAudit)
+	mux.HandleFunc("POST /admin/ui/audit-retention", s.handleUISaveAuditRetention)
+	mux.Handle("GET /admin/audit", s.protect(http.HandlerFunc(s.handleListAudit)))
+	mux.Handle("GET /admin/audit/export", s.protect(http.HandlerFunc(s.handleExportAudit)))
+	mux.Handle("GET /admin/audit/verify", s.protect(s.requireSystem(s.handleVerifyAudit)))
+	mux.Handle("GET /admin/audit/settings", s.protect(s.requireSystem(s.handleGetAuditSettings)))
+	mux.Handle("PUT /admin/audit/settings", s.protect(s.requireSystem(s.handleSetAuditSettings)))
+	mux.Handle("GET /admin/audit/{id}", s.protect(http.HandlerFunc(s.handleGetAudit)))
 	mux.HandleFunc("GET /admin/ui/mailbox-failures", s.handleUIMailboxFailures)
 	mux.HandleFunc("GET /admin/ui/ldap", s.handleUILDAP)
 	mux.HandleFunc("POST /admin/ui/ldap/connections", s.handleUICreateLDAPConnection)
@@ -807,7 +821,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /{$}", toUI)
 	mux.Handle("GET /admin", toUI)
 	mux.Handle("GET /admin/{$}", toUI)
-	return noStoreAdmin(s.syncPrefs(boundBody(mux)))
+	s.apiMux = s.withAuditMiddleware(mux)
+	return noStoreAdmin(s.syncPrefs(boundBody(s.apiMux)))
 }
 
 // handleLogin authenticates an administrator and, on success, sets the session
@@ -827,6 +842,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	// A login carries no session yet, so a failed sign-in would otherwise be logged
 	// with no account at all. Reported from the claimed login, before it is verified.
 	serve.SetUser(r, req.Login)
+	setAuditActorHint(r, req.Login, 0)
 	// Throttled on both axes: the login blunts guessing against one operator, the
 	// address blunts one host working through many operator logins.
 	addr := serve.ClientAddr(r)
@@ -852,14 +868,17 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "server error", err, http.StatusInternalServerError)
 		return
 	}
+	setAuditActorHint(r, req.Login, uid)
 	if required {
 		session, csrf := s.issuePendingSession(req.Login, uid)
 		setSessionCookies(w, session, csrf)
+		s.recordLoginAudit(r, req.Login, uid, "password", session, "auth.login_pending_2fa", directory.AuditOutcomeSuccess, map[string]any{"pending_2fa": true})
 		writeJSON(w, map[string]any{"login": req.Login, "secondFactorRequired": true, "csrfToken": csrf})
 		return
 	}
 	session, csrf := s.issueSession(req.Login, uid)
 	setSessionCookies(w, session, csrf)
+	s.recordLoginAudit(r, req.Login, uid, "password", session, "auth.login", directory.AuditOutcomeSuccess, map[string]any{"roles": len(roles)})
 	writeJSON(w, map[string]any{"login": req.Login, "roles": roles, "csrfToken": csrf})
 }
 

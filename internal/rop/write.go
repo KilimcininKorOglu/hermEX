@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"hermex/internal/directory"
 	"hermex/internal/ext"
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
@@ -1059,13 +1060,41 @@ func recipientSMTP(bag mapi.PropertyValues) string {
 // uses. An address the owner holds no claim to is replaced with the owner's own,
 // never trusted, so a client cannot put another user in the From.
 func (s *Session) ownerSubmitIdentity(props mapi.PropertyValues) (representing, sender string) {
-	v, _ := props.Get(mapi.PrSentRepresentingSmtpAddress)
-	want, _ := v.(string)
+	v, hasVal := props.Get(mapi.PrSentRepresentingSmtpAddress)
+	want := ""
+	if hasVal {
+		if str, isStr := v.(string); isStr {
+			want = str
+		}
+	}
 	representing, sender, g := sendas.Resolve(s.accounts, s.owner, want)
-	if g == sendas.GrantNone {
+	switch g {
+	case sendas.GrantSendAs:
+		s.recordROPAudit("mailbox.send_as", directory.AuditOutcomeSuccess, representing, want)
+	case sendas.GrantOnBehalf:
+		s.recordROPAudit("mailbox.send_on_behalf", directory.AuditOutcomeSuccess, representing, want)
+	case sendas.GrantNone:
+		s.recordROPAudit("mailbox.send_as", directory.AuditOutcomeDenied, want, want)
 		return s.owner, s.owner
 	}
 	return representing, sender
+}
+
+func (s *Session) recordROPAudit(action, outcome, target, detail string) {
+	if s.accounts == nil || s.owner == "" {
+		return
+	}
+	ev := directory.AuditEvent{
+		Source: directory.AuditSourceMAPI, Category: "mailbox", Action: action, Outcome: outcome,
+		Actor: s.owner, ActorType: directory.AuditActorDelegate, AuthMethod: "mapi",
+		TargetType: "mailbox", Target: target,
+		DetailsJSON: `{"detail":"` + strings.ReplaceAll(detail, `"`, "") + `"}`,
+	}
+	if recorded, err := directory.RecordScopedAudit(s.accounts, ev, target); err != nil && !recorded {
+		s.logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.MAPI, Name: "audit.fail", User: s.owner, Err: err.Error()})
+	} else if err != nil {
+		s.logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.MAPI, Name: "audit.fail", User: s.owner, Err: err.Error()})
+	}
 }
 
 // stampSubmitIdentity fixes the representing/sender identities and submit time on a

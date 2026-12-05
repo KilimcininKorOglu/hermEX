@@ -459,13 +459,21 @@ func verifyQuarantineLogRetentionAndSystemSettings(t *testing.T, env *cliTestEnv
 	}
 
 	env.capture(runSetGlobalGateway, "set-global-gateway", "relay.global.test:465", "--user=u", "--password=topsecret")
+	verifySystemSettingsCLI(t, env)
+}
+
+func verifySystemSettingsCLI(t *testing.T, env *cliTestEnv) {
+	t.Helper()
 	sysRaw := env.capture(runShowSystemSettings, "show-system-settings")
 	var sysMap map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(sysRaw), &sysMap); err != nil {
 		t.Fatalf("unmarshal show-system-settings: %v\n%s", err, sysRaw)
 	}
-	if len(sysMap) != 29 || strings.Contains(sysRaw, "topsecret") {
+	if len(sysMap) != 30 || strings.Contains(sysRaw, "topsecret") {
 		t.Fatalf("show-system-settings keys=%d leaked=%t", len(sysMap), strings.Contains(sysRaw, "topsecret"))
+	}
+	if rawAudit, hasAudit := sysMap["audit_settings"]; !hasAudit || len(rawAudit) == 0 {
+		t.Fatalf("show-system-settings missing audit_settings: %v", sysMap)
 	}
 	verifyCLISieveJMAPCmdsRegistered(t, env, sysMap)
 }

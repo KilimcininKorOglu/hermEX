@@ -100,7 +100,7 @@ func (s *Server) handleCreateTransportRule(w http.ResponseWriter, r *http.Reques
 		s.fail(w, "could not create transport rule", err, http.StatusBadRequest)
 		return
 	}
-	s.auditSettingChange(cl.Login, "transport_rule.create", logging.Fields{
+	s.auditSettingChangeReq(r, cl.Login, "transport_rule.create", logging.Fields{
 		"rule_id": id, "name": in.Name, "scope_type": in.ScopeType, "scope_id": in.ScopeID,
 	})
 	in.ID = id
@@ -134,7 +134,7 @@ func (s *Server) handleUpdateTransportRule(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "transport rule not found", http.StatusNotFound)
 		return
 	}
-	s.auditSettingChange(cl.Login, "transport_rule.update", logging.Fields{
+	s.auditSettingChangeReq(r, cl.Login, "transport_rule.update", logging.Fields{
 		"rule_id": id, "name": in.Name, "enabled": in.Enabled,
 	})
 	writeJSON(w, in)
@@ -214,7 +214,7 @@ func (s *Server) handleDeleteTransportRule(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "transport rule not found", http.StatusNotFound)
 		return
 	}
-	s.auditSettingChange(cl.Login, "transport_rule.delete", logging.Fields{"rule_id": id, "name": existing.Name})
+	s.auditSettingChangeReq(r, cl.Login, "transport_rule.delete", logging.Fields{"rule_id": id, "name": existing.Name})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -245,7 +245,7 @@ func (s *Server) handleUICreateTransportRule(w http.ResponseWriter, r *http.Requ
 		s.render(w, r, "transport-rules-panel", s.transportRulesPageData(r, cl.UserID, sc, s.failNotice("transportRules.saveFailed", err)))
 		return
 	}
-	s.auditSettingChange(cl.Login, "transport_rule.create", logging.Fields{"rule_id": id, "name": rule.Name})
+	s.auditSettingChangeReq(r, cl.Login, "transport_rule.create", logging.Fields{"rule_id": id, "name": rule.Name})
 	s.render(w, r, "transport-rules-panel", s.transportRulesPageData(r, cl.UserID, sc, okNotice("transportRules.saved")))
 }
 
@@ -277,7 +277,7 @@ func (s *Server) handleUIToggleTransportRule(w http.ResponseWriter, r *http.Requ
 		s.render(w, r, "transport-rules-panel", s.transportRulesPageData(r, cl.UserID, sc, errorNotice("transportRules.notFound")))
 		return
 	}
-	s.auditSettingChange(cl.Login, "transport_rule.toggle", logging.Fields{"rule_id": id, "enabled": rule.Enabled})
+	s.auditSettingChangeReq(r, cl.Login, "transport_rule.toggle", logging.Fields{"rule_id": id, "enabled": rule.Enabled})
 	s.render(w, r, "transport-rules-panel", s.transportRulesPageData(r, cl.UserID, sc, okNotice("transportRules.saved")))
 }
 
@@ -308,7 +308,7 @@ func (s *Server) handleUIDeleteTransportRule(w http.ResponseWriter, r *http.Requ
 		s.render(w, r, "transport-rules-panel", s.transportRulesPageData(r, cl.UserID, sc, errorNotice("transportRules.notFound")))
 		return
 	}
-	s.auditSettingChange(cl.Login, "transport_rule.delete", logging.Fields{"rule_id": id, "name": rule.Name})
+	s.auditSettingChangeReq(r, cl.Login, "transport_rule.delete", logging.Fields{"rule_id": id, "name": rule.Name})
 	s.render(w, r, "transport-rules-panel", s.transportRulesPageData(r, cl.UserID, sc, okNotice("transportRules.removed")))
 }
 

@@ -154,6 +154,7 @@ func (s *Server) collectSystemSettings() (map[string]any, error) {
 		{"jmap_settings", optSetting(s.dir.GetJMAPSettings)},
 		{"log_retention_days", optSetting(s.dir.GetLogRetentionDays)},
 		{"log_spill_limit_mb", valSetting(s.dir.GetLogSpillLimitMB)},
+		{"audit_settings", optSetting(s.dir.GetAuditSettings)},
 		{"dumpster_retention", optSetting(s.dir.GetRecoverableSettings)},
 		{"spam_retention", optSetting(s.dir.GetSpamHistorySettings)},
 		{"mail_report_retention", optSetting(s.dir.GetMailReportSettings)},

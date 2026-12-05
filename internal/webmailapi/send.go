@@ -101,7 +101,7 @@ func (s *Server) handleMailSend(w http.ResponseWriter, r *http.Request) {
 	// Authorize the chosen From identity (fail-closed). The envelope sender stays
 	// the authenticated caller so bounces return to them and the relay's own
 	// send-as gate always passes; only the header From/Sender reflect the identity.
-	representing, sender, ok := s.resolveSender(c.Email, req.From)
+	representing, sender, ok := s.resolveSenderAudit(r, c, req.From)
 	if !ok {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "you may not send as this address"})
 		return
@@ -381,7 +381,7 @@ func (s *Server) handleMailBuild(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "not a valid email address: " + bad})
 		return
 	}
-	representing, sender, ok := s.resolveSender(c.Email, req.From)
+	representing, sender, ok := s.resolveSenderAudit(r, c, req.From)
 	if !ok {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "you may not send as this address"})
 		return
@@ -430,7 +430,7 @@ func (s *Server) handleMailSendRaw(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid raw message"})
 		return
 	}
-	if _, _, allowed := s.resolveSender(c.Email, from); !allowed {
+	if !s.allowRawSender(r, c, from) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "you may not send as this address"})
 		return
 	}

@@ -513,6 +513,63 @@ def verify_mcp_webauthn(cfg: AdminMCPConfig, hdrs: dict[str, str], token: str, s
             mcp_tool_json(cfg, token, sid, 52, "delete_user", {"email": temp_user, "delete_files": True})
 
 
+def verify_mcp_audit_trail(cfg: AdminMCPConfig, hdrs: dict[str, str], token: str, sid: str) -> None:
+    st_ui, _, _ = http_json(cfg.opener, cfg.admin_url, "/admin/ui/audit", headers=hdrs)
+    st_api, _, b_api = http_json(cfg.opener, cfg.admin_url, "/admin/audit?limit=10", headers=hdrs)
+    api_obj = json.loads(b_api) if (st_api == 200 and b_api) else {}
+    record("Admin_UI_and_API_audit_list", st_ui == 200 and st_api == 200 and isinstance(api_obj.get("events"), list), f"ui={st_ui} api={st_api}")
+
+    ok_mcp, mcp_obj = mcp_tool_json(cfg, token, sid, 53, "list_audit_events", {"source": "mcp", "limit": 20})
+    mcp_events = mcp_obj.get("events", []) if isinstance(mcp_obj, dict) else []
+    corr_ok = any(
+        isinstance(ev, dict)
+        and ev.get("source") == "mcp"
+        and int(ev.get("auth_token_id") or 0) > 0
+        and bool(ev.get("auth_token_name"))
+        and bool(ev.get("remote_ip"))
+        and bool(ev.get("correlation_id"))
+        for ev in mcp_events
+    )
+    record("MCP_list_audit_events_correlation", bool(ok_mcp and corr_ok), f"ok={ok_mcp} count={len(mcp_events)}")
+
+    first_id = int(mcp_events[0].get("id") or 0) if mcp_events else 0
+    ok_show, ev_obj = mcp_tool_json(cfg, token, sid, 54, "show_audit_event", {"id": first_id}) if first_id > 0 else (False, {})
+    record(
+        "MCP_show_audit_event",
+        bool(ok_show and isinstance(ev_obj, dict) and int(ev_obj.get("id") or 0) == first_id and len(str(ev_obj.get("event_hash") or "")) == 64),
+        f"id={first_id} ok={ok_show}",
+    )
+
+    ok_ej, ej_obj = mcp_tool_json(cfg, token, sid, 55, "export_audit_events", {"format": "json", "limit": 5})
+    st_nd, _, raw_nd = mcp_call(cfg.opener, cfg.admin_url, token, {"jsonrpc": "2.0", "id": 56, "method": "tools/call", "params": {"name": "export_audit_events", "arguments": {"format": "ndjson", "limit": 5}}}, sid)
+    nd_txt = str(((raw_nd or {}).get("result") or {}).get("content", [{}])[0].get("text") or "")
+    nd_lines = [ln for ln in nd_txt.splitlines() if ln.strip()]
+    nd_ok = st_nd == 200 and len(nd_lines) > 0 and all(isinstance(json.loads(ln), dict) for ln in nd_lines)
+
+    st_mc, _, raw_mc = mcp_call(cfg.opener, cfg.admin_url, token, {"jsonrpc": "2.0", "id": 57, "method": "tools/call", "params": {"name": "export_audit_events", "arguments": {"format": "csv", "limit": 5}}}, sid)
+    mc_txt = str(((raw_mc or {}).get("result") or {}).get("content", [{}])[0].get("text") or "")
+    st_hc, _, b_hc = http_json(cfg.opener, cfg.admin_url, "/admin/audit/export?format=csv&limit=5", headers=hdrs)
+    csv_hdr = "id,occurred_at_utc,source,"
+    record(
+        "Audit_export_json_ndjson_csv",
+        bool(ok_ej and isinstance(ej_obj, dict) and "events" in ej_obj and nd_ok and st_mc == 200 and csv_hdr in mc_txt and st_hc == 200 and csv_hdr.encode() in b_hc and b"\r\n" in b_hc),
+        f"json={ok_ej} ndjson={nd_ok} http_csv={st_hc}",
+    )
+
+    st_as, _, _ = http_json(cfg.opener, cfg.admin_url, "/admin/audit/settings", headers=hdrs)
+    st_ver, _, b_ver = http_json(cfg.opener, cfg.admin_url, "/admin/audit/verify", headers=hdrs)
+    ok_mver, mver_obj = mcp_tool_json(cfg, token, sid, 58, "verify_audit_chain")
+    if st_as == 200:
+        ver_obj = json.loads(b_ver) if (st_ver == 200 and b_ver) else {}
+        record(
+            "Audit_verify_chain_sysadmin",
+            bool(st_ver == 200 and ver_obj.get("valid") is True and ok_mver and isinstance(mver_obj, dict) and mver_obj.get("valid") is True),
+            f"http={st_ver} valid={ver_obj.get('valid')}",
+        )
+    else:
+        record("Audit_verify_chain_domain_403", st_ver == 403 and not ok_mver, f"http={st_ver} mcp_ok={ok_mver}")
+
+
 def exercise_sieve_jmap_mcp(cfg: AdminMCPConfig, hdrs: dict[str, str], token: str, sid: str) -> None:
     verify_mcp_system_sieve_jmap(cfg, token, sid)
     verify_mcp_domain_and_dns(cfg, token, sid)
@@ -523,9 +580,10 @@ def exercise_sieve_jmap_mcp(cfg: AdminMCPConfig, hdrs: dict[str, str], token: st
         verify_mcp_openpgp_and_wkd(cfg, hdrs, token, sid, dom_name)
         verify_mcp_syncpolicy_app_lists(cfg, hdrs, token, sid, dom_name)
         verify_mcp_webauthn(cfg, hdrs, token, sid, dom_name)
+    verify_mcp_audit_trail(cfg, hdrs, token, sid)
     ok_sys, sys_obj = mcp_tool_json(cfg, token, sid, 25, "show_system_settings")
-    has_mig = isinstance(sys_obj, dict) and "migration_settings" in sys_obj
-    record("MCP_migration_settings_present", bool(ok_sys and has_mig), f"ok={ok_sys}")
+    has_mig = isinstance(sys_obj, dict) and "migration_settings" in sys_obj and "audit_settings" in sys_obj
+    record("MCP_migration_and_audit_settings_present", bool(ok_sys and has_mig), f"ok={ok_sys}")
     ok_lm, lm = mcp_tool_json(cfg, token, sid, 26, "list_migrations")
     record("MCP_list_migrations", bool(ok_lm and isinstance(lm, list)), f"ok={ok_lm}")
 

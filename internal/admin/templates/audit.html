@@ -1,0 +1,154 @@
+{{define "audit.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head">
+<div><h1>{{t "auditTrail.title"}}</h1><p class="page-desc">{{t "auditTrail.desc"}}</p></div>
+<div class="head-actions">
+<a class="button secondary" href="/admin/audit/export?format=csv{{.ExportQuery}}"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "download"}}"/></svg>{{t "auditTrail.exportCSV"}}</a>
+<a class="button secondary" href="/admin/audit/export?format=json{{.ExportQuery}}"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "download"}}"/></svg>{{t "auditTrail.exportJSON"}}</a>
+<a class="button secondary" href="/admin/audit/export?format=ndjson{{.ExportQuery}}"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "download"}}"/></svg>{{t "auditTrail.exportNDJSON"}}</a>
+</div>
+</header>
+
+<div class="stack">
+{{if .IsSystemRead}}
+<section class="card">
+{{template "card-head" (dict "Icon" "shield-check" "Title" "audit.integrityTitle" "Desc" "audit.integrityDesc")}}
+{{template "audit-verify-panel" .}}
+</section>
+{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "search" "Title" "audit.filterTitle" "Desc" "audit.filterDesc")}}
+<form class="filter-grid" method="get" action="/admin/ui/audit">
+<label>{{t "auditTrail.source"}}
+<select name="source">
+<option value="">{{t "auditTrail.all"}}</option>
+{{$src := index .Filter "source"}}
+<option value="admin_ui"{{if eq $src "admin_ui"}} selected{{end}}>admin_ui</option>
+<option value="admin_api"{{if eq $src "admin_api"}} selected{{end}}>admin_api</option>
+<option value="mcp"{{if eq $src "mcp"}} selected{{end}}>mcp</option>
+<option value="cli"{{if eq $src "cli"}} selected{{end}}>cli</option>
+<option value="webmail"{{if eq $src "webmail"}} selected{{end}}>webmail</option>
+<option value="ews"{{if eq $src "ews"}} selected{{end}}>ews</option>
+<option value="imap"{{if eq $src "imap"}} selected{{end}}>imap</option>
+<option value="dav"{{if eq $src "dav"}} selected{{end}}>dav</option>
+<option value="mapi"{{if eq $src "mapi"}} selected{{end}}>mapi</option>
+<option value="activesync"{{if eq $src "activesync"}} selected{{end}}>activesync</option>
+<option value="mta"{{if eq $src "mta"}} selected{{end}}>mta</option>
+</select>
+</label>
+<label>{{t "auditTrail.category"}}
+<select name="category">
+<option value="">{{t "auditTrail.all"}}</option>
+{{$cat := index .Filter "category"}}
+<option value="auth"{{if eq $cat "auth"}} selected{{end}}>auth</option>
+<option value="user"{{if eq $cat "user"}} selected{{end}}>user</option>
+<option value="domain"{{if eq $cat "domain"}} selected{{end}}>domain</option>
+<option value="org"{{if eq $cat "org"}} selected{{end}}>org</option>
+<option value="role"{{if eq $cat "role"}} selected{{end}}>role</option>
+<option value="token"{{if eq $cat "token"}} selected{{end}}>token</option>
+<option value="mailbox"{{if eq $cat "mailbox"}} selected{{end}}>mailbox</option>
+<option value="compliance"{{if eq $cat "compliance"}} selected{{end}}>compliance</option>
+<option value="audit"{{if eq $cat "audit"}} selected{{end}}>audit</option>
+<option value="system"{{if eq $cat "system"}} selected{{end}}>system</option>
+</select>
+</label>
+<label>{{t "auditTrail.outcome"}}
+<select name="outcome">
+<option value="">{{t "auditTrail.all"}}</option>
+{{$out := index .Filter "outcome"}}
+<option value="success"{{if eq $out "success"}} selected{{end}}>success</option>
+<option value="denied"{{if eq $out "denied"}} selected{{end}}>denied</option>
+<option value="failure"{{if eq $out "failure"}} selected{{end}}>failure</option>
+</select>
+</label>
+<label>{{t "auditTrail.actor"}} <input type="text" name="actor" value="{{index .Filter "actor"}}" placeholder="admin@example.com"></label>
+<label>{{t "auditTrail.target"}} <input type="text" name="target" value="{{index .Filter "target"}}" placeholder="user@example.com"></label>
+<label>{{t "auditTrail.tokenID"}} <input type="text" name="token_id" value="{{index .Filter "token_id"}}" placeholder="42"></label>
+<label>{{t "auditTrail.sessionID"}} <input type="text" name="session_id" value="{{index .Filter "session_id"}}"></label>
+<label>{{t "auditTrail.correlationID"}} <input type="text" name="correlation_id" value="{{index .Filter "correlation_id"}}"></label>
+<label>{{t "auditTrail.remoteIP"}} <input type="text" name="ip" value="{{index .Filter "ip"}}" placeholder="192.0.2.1"></label>
+<label>{{t "auditTrail.from"}} <input type="date" name="from" value="{{index .Filter "from"}}"></label>
+<label>{{t "auditTrail.to"}} <input type="date" name="to" value="{{index .Filter "to"}}"></label>
+<label>{{t "auditTrail.search"}} <input type="text" name="q" value="{{index .Filter "q"}}" placeholder="{{t "auditTrail.searchPlaceholder"}}"></label>
+<div class="form-actions">
+<button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "filter"}}"/></svg>{{t "auditTrail.filterBtn"}}</button>
+<a class="button secondary" href="/admin/ui/audit">{{t "auditTrail.resetBtn"}}</a>
+</div>
+</form>
+</section>
+
+{{if .Error}}<p class="error">{{t .Error}}</p>{{end}}
+
+<table class="grid">
+<thead><tr>
+<th>{{t "auditTrail.colTime"}}</th>
+<th>{{t "auditTrail.colSource"}}</th>
+<th>{{t "auditTrail.colAction"}}</th>
+<th>{{t "auditTrail.colOutcome"}}</th>
+<th>{{t "auditTrail.colActor"}}</th>
+<th>{{t "auditTrail.colChannel"}}</th>
+<th>{{t "auditTrail.colTarget"}}</th>
+<th>{{t "auditTrail.colDetails"}}</th>
+</tr></thead>
+<tbody>
+{{range .Events}}
+<tr>
+<td class="nowrap">{{template "when" .Time}}</td>
+<td><a href="/admin/ui/audit?source={{.Source}}"><code>{{.Source}}</code></a></td>
+<td><div><strong>{{.Action}}</strong></div><small>{{.Category}}</small></td>
+<td><span class="status{{if eq .Outcome "success"}} status-ok{{else if eq .Outcome "denied"}} status-warn{{else}} status-off{{end}}">{{.Outcome}}</span></td>
+<td>
+{{if .Actor}}<a href="/admin/ui/audit?actor={{.Actor}}">{{.Actor}}</a>{{else}}<small>-</small>{{end}}
+<div><small>{{.ActorType}}</small></div>
+</td>
+<td>
+{{if .AuthTokenID}}<div><a href="/admin/ui/audit?token_id={{.AuthTokenID}}">MCP #{{.AuthTokenID}}{{if .AuthTokenName}} ({{.AuthTokenName}}){{end}}</a></div>{{end}}
+{{if .SessionID}}<div><small>{{t "auditTrail.session"}}: <a href="/admin/ui/audit?session_id={{.SessionID}}"><code>{{.SessionID}}</code></a></small></div>{{end}}
+{{if .RemoteIP}}<div><small>{{t "auditTrail.ip"}}: <a href="/admin/ui/audit?ip={{.RemoteIP}}"><code>{{.RemoteIP}}</code></a></small></div>{{end}}
+{{if .CorrelationID}}<div><small>{{t "auditTrail.corr"}}: <a href="/admin/ui/audit?correlation_id={{.CorrelationID}}"><code>{{.CorrelationID}}</code></a></small></div>{{end}}
+</td>
+<td>{{if .Target}}<a href="/admin/ui/audit?target={{.Target}}">{{.Target}}</a>{{if .TargetType}} <div><small>{{.TargetType}}</small></div>{{end}}{{else}}<small>-</small>{{end}}</td>
+<td>
+<details>
+<summary>{{t "auditTrail.inspect"}}</summary>
+<pre><code>{{.DetailsJSON}}</code></pre>
+<div><small>ID: {{.ID}} | Org: {{.OrgID}} | Domain: {{.DomainID}}</small></div>
+<div><small>prev: <code>{{.PrevHash}}</code></small></div>
+<div><small>hash: <code>{{.EventHash}}</code></small></div>
+</details>
+</td>
+</tr>
+{{else}}
+<tr><td colspan="8" class="empty">{{t "auditTrail.none"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+
+{{if or .HasPrev .HasNext}}
+<div class="pager">
+{{if .HasPrev}}<a class="button secondary" href="/admin/ui/audit?offset={{.PrevOffset}}{{.PageQuery}}">{{t "auditTrail.prevPage"}}</a>{{end}}
+<span class="hint">{{t "auditTrail.totalCount"}}: {{.Total}}</span>
+{{if .HasNext}}<a class="button secondary" href="/admin/ui/audit?offset={{.NextOffset}}{{.PageQuery}}">{{t "auditTrail.nextPage"}}</a>{{end}}
+</div>
+{{end}}
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "audit-verify-panel"}}<div id="audit-verify-panel">
+{{if .VerifyError}}<p class="error">{{t .VerifyError}}</p>{{end}}
+{{if .HasResult}}
+{{if .VerifyResult.Valid}}
+<p class="ok">{{t "auditTrail.chainValid"}} ({{.VerifyResult.Checked}} {{t "auditTrail.eventsChecked"}})</p>
+{{else}}
+<p class="error">{{t "auditTrail.chainBroken"}} (#{{.VerifyResult.BrokenID}}: {{.VerifyResult.Reason}})</p>
+{{end}}
+{{end}}
+<form hx-post="/admin/ui/audit/verify" hx-target="#audit-verify-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<button type="submit" class="secondary"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "shield-check"}}"/></svg>{{t "auditTrail.verifyBtn"}}</button>
+</form>
+</div>{{end}}

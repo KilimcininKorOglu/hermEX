@@ -25,25 +25,42 @@ func seedMCPTestUsers(t *testing.T) (*SQLDirectory, int64, int64) {
 	return d, aliceID, bobID
 }
 
+func requireMCPTokenAuth(t *testing.T, d *SQLDirectory, raw string, wantUser int64, wantScope, wantName string) {
+	t.Helper()
+	auth, ok, err := d.AuthenticateMCPToken(raw)
+	if err != nil || !ok {
+		t.Fatalf("AuthenticateMCPToken failed: ok=%v err=%v", ok, err)
+	}
+	if auth.UserID != wantUser || auth.Scope != wantScope || auth.TokenName != wantName {
+		t.Fatalf("unexpected auth payload: %+v", auth)
+	}
+}
+
+func requireMCPTokenRejected(t *testing.T, d *SQLDirectory, raw string) {
+	t.Helper()
+	auth, ok, err := d.AuthenticateMCPToken(raw)
+	if err != nil || ok {
+		t.Fatalf("expected rejection for %q, ok=%v err=%v auth=%+v", raw, ok, err, auth)
+	}
+}
+
 func TestMCPTokenCreateAndAuth(t *testing.T) {
 	d, aliceID, bobID := seedMCPTestUsers(t)
 	if bobID <= 0 {
 		t.Fatalf("expected positive bobID, got %d", bobID)
 	}
-	if _, _, err := d.CreateMCPToken(aliceID, "bad", "write_only", 0); !errors.Is(err, ErrInvalidMCPScope) {
-		t.Fatalf("expected ErrInvalidMCPScope, got %v", err)
+	raw, info, err := d.CreateMCPToken(aliceID, "bad", "write_only", 0)
+	if !errors.Is(err, ErrInvalidMCPScope) || raw != "" || info.ID != 0 {
+		t.Fatalf("expected ErrInvalidMCPScope, got err=%v", err)
 	}
-	raw, info, err := d.CreateMCPToken(aliceID, "Claude Desktop", MCPScopeRead, 0)
+	raw, info, err = d.CreateMCPToken(aliceID, "Claude Desktop", MCPScopeRead, 0)
 	if err != nil {
 		t.Fatalf("CreateMCPToken: %v", err)
 	}
 	if !strings.HasPrefix(raw, MCPTokenPrefix) || info.Scope != MCPScopeRead || info.Username != "alice@mcp.test" {
 		t.Fatalf("unexpected token/info: %q %+v", raw, info)
 	}
-	auth, ok, err := d.AuthenticateMCPToken(raw)
-	if err != nil || !ok || auth.UserID != aliceID || auth.Scope != MCPScopeRead {
-		t.Fatalf("AuthenticateMCPToken failed: ok=%v err=%v auth=%+v", ok, err, auth)
-	}
+	requireMCPTokenAuth(t, d, raw, aliceID, MCPScopeRead, "Claude Desktop")
 }
 
 func TestMCPTokenInvalidRejected(t *testing.T) {
@@ -72,16 +89,12 @@ func TestMCPTokenExpiryAndSuspend(t *testing.T) {
 	if err != nil || expInfo.ID <= 0 {
 		t.Fatalf("CreateMCPToken expired: %v", err)
 	}
-	if _, ok, err := d.AuthenticateMCPToken(expRaw); err != nil || ok {
-		t.Fatalf("expected expired token rejection, ok=%v err=%v", ok, err)
-	}
+	requireMCPTokenRejected(t, d, expRaw)
 	updated, err := d.UpdateUser("alice@mcp.test", UserUpdate{Status: 1})
 	if err != nil || !updated {
 		t.Fatalf("UpdateUser suspend: updated=%v err=%v", updated, err)
 	}
-	if _, ok, err := d.AuthenticateMCPToken(raw); err != nil || ok {
-		t.Fatalf("expected suspended user rejection, ok=%v err=%v", ok, err)
-	}
+	requireMCPTokenRejected(t, d, raw)
 }
 
 func TestMCPTokenListScope(t *testing.T) {
