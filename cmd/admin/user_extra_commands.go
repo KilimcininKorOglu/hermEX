@@ -127,6 +127,27 @@ var userExtraCommands = []command{
 		minArgs: 2, maxArgs: 2,
 		run: runClearUserOpenPGP,
 	},
+	{
+		name:    "list-user-webauthn",
+		args:    "<email>",
+		note:    "list two-factor and WebAuthn passkeys registered for user",
+		minArgs: 2, maxArgs: 2,
+		run: runListUserWebAuthn,
+	},
+	{
+		name:    "delete-user-webauthn",
+		args:    "<email> <id>",
+		note:    "delete one WebAuthn passkey or security key for user",
+		minArgs: 3, maxArgs: 3,
+		run: runDeleteUserWebAuthn,
+	},
+	{
+		name:    "clear-user-2fa",
+		args:    "<email>",
+		note:    "clear TOTP, all WebAuthn passkeys, and recovery codes for user",
+		minArgs: 2, maxArgs: 2,
+		run: runClearUser2FA,
+	},
 }
 
 func init() {
@@ -626,4 +647,53 @@ func runClearUserOpenPGP(c *cmdContext) {
 		log.Fatalf("hermex-admin: clear-user-openpgp: %v", err)
 	}
 	outf("OpenPGP identity cleared for %s\n", u.Username)
+}
+
+func runListUserWebAuthn(c *cmdContext) {
+	u := requireUserExists(c.dir, "list-user-webauthn", c.args[1])
+	creds, err := c.dir.ListWebAuthnCredentials(u.Username)
+	if err != nil {
+		log.Fatalf("hermex-admin: list-user-webauthn: %v", err)
+	}
+	hasTOTP, hasWA, err := directory.SecondFactorKinds(c.dir, u.Username)
+	if err != nil {
+		log.Fatalf("hermex-admin: list-user-webauthn: %v", err)
+	}
+	rem, err := c.dir.RecoveryCodesRemaining(u.Username)
+	if err != nil {
+		log.Fatalf("hermex-admin: list-user-webauthn: %v", err)
+	}
+	outf("User: %s\nTOTP: %t\nWebAuthn: %t (%d)\nRecoveryRemaining: %d\n",
+		u.Username, hasTOTP, hasWA, len(creds), rem)
+	for _, cred := range creds {
+		kind := "hardware"
+		if cred.BackupEligible || cred.BackupState {
+			kind = "synced"
+		}
+		outf("%d\t%s\t%s\t%s\t%d\n", cred.ID, cred.Name, cred.RPID, kind, cred.LastUsedAt)
+	}
+}
+
+func runDeleteUserWebAuthn(c *cmdContext) {
+	u := requireUserExists(c.dir, "delete-user-webauthn", c.args[1])
+	id, err := strconv.ParseInt(c.args[2], 10, 64)
+	if err != nil {
+		log.Fatalf("hermex-admin: delete-user-webauthn: invalid id %q", c.args[2])
+	}
+	deleted, err := c.dir.DeleteWebAuthnCredential(u.Username, id)
+	if err != nil {
+		log.Fatalf("hermex-admin: delete-user-webauthn: %v", err)
+	}
+	if !deleted {
+		log.Fatalf("hermex-admin: delete-user-webauthn: credential %d not found for %s", id, u.Username)
+	}
+	outf("WebAuthn credential %d deleted for %s\n", id, u.Username)
+}
+
+func runClearUser2FA(c *cmdContext) {
+	u := requireUserExists(c.dir, "clear-user-2fa", c.args[1])
+	if err := c.dir.ClearUserSecondFactor(u.Username); err != nil {
+		log.Fatalf("hermex-admin: clear-user-2fa: %v", err)
+	}
+	outf("Two-factor authentication cleared for %s\n", u.Username)
 }

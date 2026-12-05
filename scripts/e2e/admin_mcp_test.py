@@ -483,6 +483,36 @@ def verify_mcp_syncpolicy_app_lists(cfg: AdminMCPConfig, hdrs: dict[str, str], t
         mcp_tool_json(cfg, token, sid, 48, "set_user_syncpolicy", {"email": target_user, "policy": orig_user_pol})
 
 
+def verify_mcp_webauthn(cfg: AdminMCPConfig, hdrs: dict[str, str], token: str, sid: str, dom_name: str) -> None:
+    st_beg, _, b_beg = http_json(cfg.opener, cfg.admin_url, "/admin/webauthn/login/begin", "POST", payload={})
+    d_beg = json.loads(b_beg) if (st_beg == 200 and b_beg) else {}
+    rp_id = str((d_beg.get("publicKey") or {}).get("rpId", "")) if isinstance(d_beg, dict) else ""
+    host = urllib.parse.urlparse(cfg.admin_url).hostname or ""
+    rp_ok = bool(rp_id) and (host == rp_id or host.endswith("." + rp_id))
+    record("Admin_webauthn_login_begin_rp", st_beg == 200 and rp_ok, f"st={st_beg} rpId={rp_id}")
+
+    temp_user = f"e2ewa-{uuid.uuid4().hex[:8]}@{dom_name}"
+    created = False
+    try:
+        ok_cu, _ = mcp_tool_json(
+            cfg, token, sid, 49, "create_user",
+            {"email": temp_user, "password": "TempPass!2345", "displayname": "E2E Passkey User"},
+        )
+        created = bool(ok_cu)
+        ok_list, wa_obj = mcp_tool_json(cfg, token, sid, 50, "list_user_webauthn", {"email": temp_user})
+        st_rest, _, b_rest = http_json(cfg.opener, cfg.admin_url, f"/admin/users/{temp_user}/webauthn", headers=hdrs)
+        rest_obj = json.loads(b_rest) if (st_rest == 200 and b_rest) else {}
+        ok_clr, _ = mcp_tool_json(cfg, token, sid, 51, "clear_user_2fa", {"email": temp_user})
+        record(
+            "MCP_and_Admin_user_webauthn_2fa",
+            bool(created and ok_list and isinstance(wa_obj, dict) and "credentials" in wa_obj and st_rest == 200 and "totpEnabled" in rest_obj and ok_clr),
+            f"user={temp_user} rest={st_rest}",
+        )
+    finally:
+        if created:
+            mcp_tool_json(cfg, token, sid, 52, "delete_user", {"email": temp_user, "delete_files": True})
+
+
 def exercise_sieve_jmap_mcp(cfg: AdminMCPConfig, hdrs: dict[str, str], token: str, sid: str) -> None:
     verify_mcp_system_sieve_jmap(cfg, token, sid)
     verify_mcp_domain_and_dns(cfg, token, sid)
@@ -492,6 +522,7 @@ def exercise_sieve_jmap_mcp(cfg: AdminMCPConfig, hdrs: dict[str, str], token: st
         verify_mcp_user_contact_office(cfg, token, sid, dom_name)
         verify_mcp_openpgp_and_wkd(cfg, hdrs, token, sid, dom_name)
         verify_mcp_syncpolicy_app_lists(cfg, hdrs, token, sid, dom_name)
+        verify_mcp_webauthn(cfg, hdrs, token, sid, dom_name)
     ok_sys, sys_obj = mcp_tool_json(cfg, token, sid, 25, "show_system_settings")
     has_mig = isinstance(sys_obj, dict) and "migration_settings" in sys_obj
     record("MCP_migration_settings_present", bool(ok_sys and has_mig), f"ok={ok_sys}")

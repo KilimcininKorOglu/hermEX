@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useCallback, useEffect } from 'react'
 import api from '../utils/api'
+import { getPasskeyAssertion } from '../utils/webauthn'
 import { setDisplayTimeZone } from '../utils/date'
 import { getCookie, setCookie, deleteCookie } from '../utils/cookies'
 import { forgetIdentity } from '../utils/smimeIdentity'
@@ -24,6 +25,8 @@ interface AuthUser extends UserPrefs {
   // API answers 403 for everything but the code prompt while it is set, so this
   // flag decides which screen to draw, not whether the data is protected.
   secondFactorRequired?: boolean
+  hasTotp?: boolean
+  hasWebauthn?: boolean
 }
 
 interface AuthContextType {
@@ -33,6 +36,7 @@ interface AuthContextType {
   loading: boolean
   error: string | null
   login: (email: string, password: string) => Promise<boolean>
+  loginWithPasskey: () => Promise<boolean>
   logout: () => Promise<void>
   // updatePrefs merges presentation prefs into the live user (after onboarding or
   // a settings change) and re-applies the display timezone immediately so dates
@@ -74,6 +78,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       showWelcomeBanner: me.show_welcome_banner,
       mustChangePassword: me.must_change_password,
       secondFactorRequired: me.second_factor_required,
+      hasTotp: me.has_totp,
+      hasWebauthn: me.has_webauthn,
     })
     setIsAuthenticated(true)
     setDisplayTimeZone(me.timezone || '')
@@ -132,14 +138,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setError(null)
     try {
       // Token is now in HttpOnly cookie - no need to store in memory
-      const res = await api.post<{ expiresIn?: number; secondFactorRequired?: boolean }>(
-        '/auth/login', { email, password })
+      const res = await api.post<{
+        expiresIn?: number
+        secondFactorRequired?: boolean
+        hasTotp?: boolean
+        hasWebauthn?: boolean
+      }>('/auth/login', { email, password })
       setCookie(sessionMarkerKey, '1')
       // The password was right, but the account carries a second factor. Nothing
       // else is readable yet, so the identity stops here and the app routes to
       // the code prompt.
       if (res?.secondFactorRequired) {
-        setUser({ email, secondFactorRequired: true })
+        setUser({
+          email,
+          secondFactorRequired: true,
+          hasTotp: res.hasTotp ?? true,
+          hasWebauthn: res.hasWebauthn ?? false,
+        })
         setIsAuthenticated(true)
         return true
       }
@@ -160,6 +175,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return true
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Login failed')
+      return false
+    } finally {
+      setLoading(false)
+    }
+  }, [applyMe])
+
+  const loginWithPasskey = useCallback(async (): Promise<boolean> => {
+    setLoading(true)
+    setError(null)
+    try {
+      const begin = await api.webauthnLoginBegin()
+      const assertion = await getPasskeyAssertion(begin.publicKey)
+      await api.webauthnLoginFinish(begin.challengeId, assertion)
+      setCookie(sessionMarkerKey, '1')
+      const me = await api.me()
+      if (me?.authenticated && me.email) {
+        applyMe(me)
+      }
+      return true
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Passkey login failed')
       return false
     } finally {
       setLoading(false)
@@ -198,6 +234,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     loading,
     error,
     login,
+    loginWithPasskey,
     logout,
     updatePrefs,
     refresh,

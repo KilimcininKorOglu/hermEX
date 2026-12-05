@@ -21,6 +21,9 @@
     "badgeRole": "Yönetici",
     "password": "Parola",
     "submit": "Giriş yap",
+    "passkeySubmit": "Passkey ile giriş yap",
+    "passkeyUnsupported": "Tarayıcınız passkey kullanımını desteklemiyor.",
+    "passkeyFailed": "Passkey doğrulaması başarısız oldu.",
     "tooMany": "Çok fazla başarısız deneme oldu. Daha sonra yeniden deneyin.",
     "serverError": "Sunucu hatası. Lütfen yeniden deneyin.",
     "invalid": "E-posta veya parola yanlış."

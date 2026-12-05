@@ -389,6 +389,11 @@
 {{template "card-head" (dict "Icon" "key" "Title" "userDetail.openpgpTitle" "Desc" "userDetail.openpgpDesc")}}
 {{template "user-openpgp" .}}
 </section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "shield-check" "Title" "userDetail.webauthnTitle" "Desc" "userDetail.webauthnDesc")}}
+{{template "user-webauthn" .}}
+</section>
 </section>
 
 <section class="tabpanel">
@@ -543,5 +548,34 @@
       hx-confirm="{{t "userOpenPGP.confirmClear" .Email}}" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <button type="submit" class="danger">{{t "userOpenPGP.clear"}}</button>
 </form>
+{{end}}
+</div>{{end}}
+
+{{define "user-webauthn"}}<div id="user-webauthn">
+{{if .WebAuthnError}}<p class="error">{{t .WebAuthnError}}</p>
+{{else}}
+<table class="dense"><tbody>
+<tr><th>{{t "userWebAuthn.totp"}}</th><td>{{if .WebAuthn.TOTPEnabled}}<span class="badge">{{t "userWebAuthn.enabled"}}</span>{{else}}{{t "userWebAuthn.disabled"}}{{end}}</td></tr>
+<tr><th>{{t "userWebAuthn.recovery"}}</th><td>{{.WebAuthn.RecoveryRemaining}}</td></tr>
+</tbody></table>
+{{if .WebAuthn.Credentials}}
+<table class="grid">
+<thead><tr><th>{{t "userWebAuthn.name"}}</th><th>{{t "userWebAuthn.rpId"}}</th><th>{{t "userWebAuthn.type"}}</th><th></th></tr></thead>
+<tbody>
+{{range .WebAuthn.Credentials}}<tr>
+<td>{{.Name}}</td><td><code>{{.RPID}}</code></td>
+<td>{{if or .BackupState .BackupEligible}}{{t "userWebAuthn.synced"}}{{else}}{{t "userWebAuthn.hardware"}}{{end}}</td>
+<td class="actions"><form class="inline" hx-post="/admin/ui/users/{{$.Email}}/webauthn/{{.ID}}/delete" hx-target="#user-webauthn" hx-swap="outerHTML"
+      hx-confirm="{{t "userWebAuthn.confirmDelete" .Name}}" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="danger">{{t "userWebAuthn.delete"}}</button></form></td>
+</tr>{{end}}
+</tbody></table>
+{{else}}<p class="empty">{{t "userWebAuthn.none"}}</p>{{end}}
+{{if or .WebAuthn.TOTPEnabled .WebAuthn.Credentials}}
+<form class="inline" hx-post="/admin/ui/users/{{.Email}}/2fa/clear" hx-target="#user-webauthn" hx-swap="outerHTML"
+      hx-confirm="{{t "userWebAuthn.confirmClear" .Email}}" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<button type="submit" class="danger">{{t "userWebAuthn.clearAll"}}</button>
+</form>
+{{end}}
 {{end}}
 </div>{{end}}

@@ -11,14 +11,19 @@
 <div class="badge-photo" aria-hidden="true"><img src="{{asset "favicon.svg"}}" alt=""></div>
 <form class="badge-form" method="post" action="/admin/ui/second-factor" data-badge-form>
 <input type="hidden" name="_csrf" value="{{.CSRF}}">
-<div><h1 class="badge-title">{{t "secondFactor.title"}}</h1><p class="badge-note">{{t "secondFactor.desc"}}</p></div>
+<div><h1 class="badge-title">{{t "secondFactor.title"}}</h1><p class="badge-note">{{if .HasWebAuthn}}{{t "secondFactor.passkeyDesc"}}{{else}}{{t "secondFactor.desc"}}{{end}}</p></div>
 {{if .Error}}<p class="badge-error" role="alert">{{t .Error}}</p>{{end}}
+<p class="badge-error" data-webauthn-error role="alert" hidden></p>
+{{if .HasWebAuthn}}
+<button class="badge-submit" type="button" data-webauthn-2fa data-failed-msg="{{t "secondFactor.passkeyFailed"}}">{{t "secondFactor.verifyPasskey"}}</button>
+{{end}}
 <label class="badge-field">{{t "secondFactor.code"}}
-<input class="badge-code" type="text" name="code" autocomplete="one-time-code" required autofocus>
+<input class="badge-code" type="text" name="code" autocomplete="one-time-code" required {{if not .HasWebAuthn}}autofocus{{end}}>
 </label>
 <button class="badge-submit" type="submit">{{t "secondFactor.verify"}}</button>
 </form>
 </div>
 </main>
 </div>
+{{if .HasWebAuthn}}<script src="{{asset "webauthn.js"}}" defer></script>{{end}}
 {{template "foot" .}}{{end}}

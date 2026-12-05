@@ -152,5 +152,16 @@ func (s *Server) renderCodeForm(w http.ResponseWriter, r *http.Request, status i
 	if status != http.StatusOK {
 		w.WriteHeader(status)
 	}
-	s.render(w, r, "second_factor.html", map[string]any{"Error": errMsg, "CSRF": csrfCookieValue(r)})
+	hasTOTP, hasWebAuthn := true, false
+	if cl, ok := s.pendingClaims(r); ok {
+		if tOn, wOn, err := directory.SecondFactorKinds(s.dir, cl.Login); err == nil {
+			hasTOTP, hasWebAuthn = tOn, wOn
+		}
+	}
+	s.render(w, r, "second_factor.html", map[string]any{
+		"Error":       errMsg,
+		"CSRF":        csrfCookieValue(r),
+		"HasTOTP":     hasTOTP,
+		"HasWebAuthn": hasWebAuthn,
+	})
 }

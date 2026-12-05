@@ -15,15 +15,18 @@
 <div class="badge-photo" aria-hidden="true"><img src="{{asset "favicon.svg"}}" alt=""></div>
 <form class="badge-form" method="post" action="/admin/ui/login" data-badge-form>
 {{if .Error}}<p class="badge-error" role="alert">{{t .Error}}</p>{{end}}
+<p class="badge-error" data-webauthn-error role="alert" hidden></p>
 <label class="badge-field">{{t "login.email"}}
-<input type="email" name="login" autocomplete="username" placeholder="{{t "login.emailPlaceholder"}}" required autofocus>
+<input type="email" name="login" autocomplete="username webauthn" placeholder="{{t "login.emailPlaceholder"}}" required autofocus>
 </label>
 <label class="badge-field">{{t "login.password"}}
 <input type="password" name="password" autocomplete="current-password" required>
 </label>
 <button class="badge-submit" type="submit">{{t "login.submit"}}</button>
+<button class="badge-link" type="button" data-webauthn-login data-failed-msg="{{t "login.passkeyFailed"}}" data-unsupported-msg="{{t "login.passkeyUnsupported"}}">{{t "login.passkeySubmit"}}</button>
 </form>
 </div>
 </main>
 </div>
+<script src="{{asset "webauthn.js"}}" defer></script>
 {{template "foot" .}}{{end}}

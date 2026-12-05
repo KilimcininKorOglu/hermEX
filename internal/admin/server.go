@@ -267,6 +267,9 @@ type Directory interface {
 	CreateDomainCannedResponse(cr directory.CannedResponse) (int64, error)
 	UpdateDomainCannedResponse(cr directory.CannedResponse) (bool, error)
 	DeleteDomainCannedResponse(domainID, id int64) (bool, error)
+	ListWebAuthnCredentials(user string) ([]directory.WebAuthnCredential, error)
+	DeleteWebAuthnCredential(user string, id int64) (bool, error)
+	ClearUserSecondFactor(user string) error
 }
 
 // ModerationExecutor executes moderation approve/reject/preview operations
@@ -403,6 +406,10 @@ func (s *Server) Handler() http.Handler {
 	// Outside protect() on purpose: a pending session is exactly what protect
 	// refuses, and this is the one call that clears it.
 	mux.HandleFunc("POST /admin/2fa/verify", s.handleSecondFactorVerify)
+	mux.HandleFunc("POST /admin/webauthn/login/begin", s.handleWebAuthnLoginBegin)
+	mux.HandleFunc("POST /admin/webauthn/login/finish", s.handleWebAuthnLoginFinish)
+	mux.HandleFunc("POST /admin/webauthn/2fa/begin", s.handleWebAuthn2FABegin)
+	mux.HandleFunc("POST /admin/webauthn/2fa/finish", s.handleWebAuthn2FAFinish)
 	mux.Handle("POST /admin/logout", s.protect(http.HandlerFunc(s.handleLogout)))
 	mux.Handle("GET /admin/whoami", s.protect(http.HandlerFunc(s.handleWhoami)))
 	// Domain list/create: list is scope-filtered in the handler; creating a new
@@ -477,6 +484,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PUT /admin/users/{email}/quota", s.protect(s.requireUserScope(s.handleSetUserQuota)))
 	mux.Handle("GET /admin/users/{email}/openpgp", s.protect(s.requireUserScope(s.handleGetUserOpenPGP)))
 	mux.Handle("DELETE /admin/users/{email}/openpgp", s.protect(s.requireUserScope(s.handleClearUserOpenPGP)))
+	mux.Handle("GET /admin/users/{email}/webauthn", s.protect(s.requireUserScope(s.handleGetUserWebAuthn)))
+	mux.Handle("DELETE /admin/users/{email}/webauthn/{id}", s.protect(s.requireUserScope(s.handleDeleteUserWebAuthn)))
+	mux.Handle("DELETE /admin/users/{email}/2fa", s.protect(s.requireUserScope(s.handleClearUserSecondFactor)))
 	mux.Handle("POST /admin/users/{email}/password", s.protect(s.requirePasswordScope(s.handleSetPassword)))
 	mux.Handle("PUT /admin/passwd", s.protect(http.HandlerFunc(s.handleChangeOwnPassword)))
 	mux.Handle("GET /admin/users/{email}/roles", s.protect(s.requireSystem(s.handleListRoles)))
@@ -553,6 +563,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/ui/users/{email}/devices/action", s.handleUIUserDevices)
 	mux.HandleFunc("PUT /admin/ui/users/{email}/quota", s.handleUIUserQuota)
 	mux.HandleFunc("POST /admin/ui/users/{email}/openpgp/clear", s.handleUIUserClearOpenPGP)
+	mux.HandleFunc("POST /admin/ui/users/{email}/webauthn/{id}/delete", s.handleUIUserDeleteWebAuthn)
+	mux.HandleFunc("POST /admin/ui/users/{email}/2fa/clear", s.handleUIUserClearSecondFactor)
 	mux.HandleFunc("PUT /admin/ui/users/{email}/spam-threshold", s.handleUIUserSpamThreshold)
 	mux.HandleFunc("PUT /admin/ui/users/{email}/hide", s.handleUIUserHide)
 	mux.HandleFunc("POST /admin/ui/users/{email}/roles/grant", s.handleUIUserGrantRole)

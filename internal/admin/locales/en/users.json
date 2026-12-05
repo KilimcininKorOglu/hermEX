@@ -226,6 +226,8 @@
     "savePolicy": "Save device policy",
     "openpgpTitle": "OpenPGP key",
     "openpgpDesc": "Read-only metadata for the user's configured OpenPGP identity (private keys are never exposed).",
+    "webauthnTitle": "Two-factor authentication and passkeys",
+    "webauthnDesc": "Inspect registered passkeys or security keys and reset two-factor access when a device is lost.",
     "deleteTitle": "Delete this user",
     "deleteDesc": "The account is removed from the directory. This cannot be undone.",
     "confirmDelete": "Delete {0}? This cannot be undone.",
@@ -362,5 +364,24 @@
     "confirmClear": "Clear the stored OpenPGP identity for {0}? Private keys and vaults cannot be recovered once cleared.",
     "unread": "Could not read OpenPGP status.",
     "clearFailed": "Could not clear OpenPGP identity."
+  },
+  "userWebAuthn": {
+    "totp": "TOTP authenticator",
+    "enabled": "Enabled",
+    "disabled": "Disabled",
+    "recovery": "Recovery codes remaining",
+    "name": "Device",
+    "rpId": "RP ID",
+    "type": "Type",
+    "synced": "Synced passkey",
+    "hardware": "Security key",
+    "delete": "Remove",
+    "confirmDelete": "Remove passkey {0}?",
+    "none": "No passkeys or security keys registered.",
+    "clearAll": "Reset all 2FA",
+    "confirmClear": "Remove TOTP, all passkeys, and all recovery codes for {0}?",
+    "unread": "Could not read two-factor status.",
+    "deleteFailed": "Could not remove passkey.",
+    "clearFailed": "Could not reset two-factor authentication."
   }
 }

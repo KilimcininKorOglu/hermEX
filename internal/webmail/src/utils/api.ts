@@ -1,6 +1,12 @@
 import type { VaultEnvelope } from './smimeVault'
 import { sharedSenderIdentity } from './senderIdentity'
 import { passwordChangeFailure } from './passwordChange'
+import type {
+  ClientAssertionPayload,
+  ClientRegistrationPayload,
+  ServerCreationOptions,
+  ServerRequestOptions,
+} from './webauthn'
 
 const API_URL = (typeof window !== 'undefined' ? window.location.origin : '') + '/api/v1'
 
@@ -44,6 +50,8 @@ interface MeResponse {
   show_welcome_banner?: boolean
   must_change_password?: boolean
   second_factor_required?: boolean
+  has_totp?: boolean
+  has_webauthn?: boolean
 }
 
 // UserPrefs are the interface preferences the admin panel shares: the theme ("" when
@@ -60,6 +68,19 @@ export interface SecondFactorStatus {
   enabled: boolean
   pending: boolean
   recoveryRemaining: number
+  webauthnCount?: number
+}
+
+export interface WebAuthnCredentialInfo {
+  id: number
+  name: string
+  rpId: string
+  alg: number
+  transports?: string[]
+  backupEligible: boolean
+  backupState: boolean
+  createdAt: number
+  lastUsedAt: number
 }
 
 // AppPasswordEntry is one per-client credential as it is listed. The secret is
@@ -1054,7 +1075,9 @@ class API {
         // A 401 on an auth endpoint (login/refresh/logout) is a real result the
         // caller must handle (e.g. show "invalid credentials"); only a 401 on a
         // normal API call means the session expired, so bounce to /login then.
-        if (response.status === 401 && !endpoint.startsWith('/auth/')) {
+        const isPasswordPrompt =
+          endpoint.startsWith('/account/webauthn') || endpoint === '/account/2fa/recovery-codes'
+        if (response.status === 401 && !endpoint.startsWith('/auth/') && !isPasswordPrompt) {
           if (window.location.pathname !== '/login') {
             window.location.href = '/login'
           }
@@ -1095,6 +1118,64 @@ class API {
   // takes either a code from the authenticator or one of the recovery codes.
   async verifySecondFactor(code: string): Promise<void> {
     await this.post('/auth/2fa/verify', { code })
+  }
+
+  async webauthnLoginBegin(): Promise<{ challengeId: string; publicKey: ServerRequestOptions }> {
+    return this.post<{ challengeId: string; publicKey: ServerRequestOptions }>('/auth/webauthn/login/begin', {})
+  }
+
+  async webauthnLoginFinish(challengeId: string, credential: ClientAssertionPayload): Promise<{ expiresIn?: number }> {
+    return this.post<{ expiresIn?: number }>('/auth/webauthn/login/finish', { challengeId, credential })
+  }
+
+  async webauthn2FABegin(): Promise<{ challengeId: string; publicKey: ServerRequestOptions }> {
+    return this.post<{ challengeId: string; publicKey: ServerRequestOptions }>('/auth/webauthn/2fa/begin', {})
+  }
+
+  async webauthn2FAFinish(challengeId: string, credential: ClientAssertionPayload): Promise<{ expiresIn?: number }> {
+    return this.post<{ expiresIn?: number }>('/auth/webauthn/2fa/finish', { challengeId, credential })
+  }
+
+  async listWebAuthn(): Promise<{
+    credentials: WebAuthnCredentialInfo[]
+    totpEnabled?: boolean
+    recoveryRemaining: number
+  }> {
+    return this.get<{
+      credentials: WebAuthnCredentialInfo[]
+      totpEnabled?: boolean
+      recoveryRemaining: number
+    }>('/account/webauthn')
+  }
+
+  async beginWebAuthnRegister(password: string): Promise<{ challengeId: string; publicKey: ServerCreationOptions }> {
+    return this.post<{ challengeId: string; publicKey: ServerCreationOptions }>('/account/webauthn/register/begin', { password })
+  }
+
+  async finishWebAuthnRegister(
+    challengeId: string,
+    name: string,
+    credential: ClientRegistrationPayload,
+  ): Promise<{ credential: WebAuthnCredentialInfo; recoveryCodes?: string[] }> {
+    return this.post<{ credential: WebAuthnCredentialInfo; recoveryCodes?: string[] }>(
+      '/account/webauthn/register/finish',
+      { challengeId, name, credential },
+    )
+  }
+
+  async renameWebAuthn(id: number, name: string): Promise<void> {
+    await this.patch(`/account/webauthn/${id}`, { name })
+  }
+
+  async deleteWebAuthn(id: number, password: string): Promise<void> {
+    await this.request(`/account/webauthn/${id}`, {
+      method: 'DELETE',
+      body: JSON.stringify({ password }),
+    })
+  }
+
+  async regenerateRecoveryCodes(password: string): Promise<{ recoveryCodes: string[] }> {
+    return this.post<{ recoveryCodes: string[] }>('/account/2fa/recovery-codes', { password })
   }
 
   // secondFactorStatus reports the caller's own enrollment.

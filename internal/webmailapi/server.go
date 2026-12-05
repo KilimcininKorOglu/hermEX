@@ -100,10 +100,20 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/v1/auth/me", s.handleMe)
 	mux.HandleFunc("POST /api/v1/auth/2fa/verify", s.handleSecondFactorVerify)
+	mux.HandleFunc("POST /api/v1/auth/webauthn/login/begin", s.handleWebAuthnLoginBegin)
+	mux.HandleFunc("POST /api/v1/auth/webauthn/login/finish", s.handleWebAuthnLoginFinish)
+	mux.HandleFunc("POST /api/v1/auth/webauthn/2fa/begin", s.handleWebAuthn2FABegin)
+	mux.HandleFunc("POST /api/v1/auth/webauthn/2fa/finish", s.handleWebAuthn2FAFinish)
 	mux.HandleFunc("GET /api/v1/account/2fa", s.handleSecondFactorStatus)
 	mux.HandleFunc("POST /api/v1/account/2fa/begin", s.handleSecondFactorBegin)
 	mux.HandleFunc("POST /api/v1/account/2fa/activate", s.handleSecondFactorActivate)
 	mux.HandleFunc("POST /api/v1/account/2fa/disable", s.handleSecondFactorDisable)
+	mux.HandleFunc("POST /api/v1/account/2fa/recovery-codes", s.handleRegenerateRecoveryCodes)
+	mux.HandleFunc("GET /api/v1/account/webauthn", s.handleWebAuthnList)
+	mux.HandleFunc("POST /api/v1/account/webauthn/register/begin", s.handleWebAuthnRegisterBegin)
+	mux.HandleFunc("POST /api/v1/account/webauthn/register/finish", s.handleWebAuthnRegisterFinish)
+	mux.HandleFunc("PATCH /api/v1/account/webauthn/{id}", s.handleWebAuthnRename)
+	mux.HandleFunc("DELETE /api/v1/account/webauthn/{id}", s.handleWebAuthnDelete)
 	mux.HandleFunc("GET /api/v1/account/app-passwords", s.handleAppPasswordList)
 	mux.HandleFunc("POST /api/v1/account/app-passwords", s.handleAppPasswordCreate)
 	mux.HandleFunc("DELETE /api/v1/account/app-passwords/{id}", s.handleAppPasswordDelete)
@@ -596,10 +606,16 @@ func (s *Server) issuePendingSession(w http.ResponseWriter, email, mbox string) 
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
+	hasTOTP, hasWebAuthn, err := directory.SecondFactorKinds(s.auth, email)
+	if err != nil {
+		hasTOTP, hasWebAuthn = true, false
+	}
 	s.setSessionCookie(w, tok, exp)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"secondFactorRequired": true,
 		"expiresIn":            int(pendingTTL.Seconds()),
+		"hasTotp":              hasTOTP,
+		"hasWebauthn":          hasWebAuthn,
 	})
 }
 
@@ -657,10 +673,16 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	// else, because the mailbox it would describe is exactly what the second
 	// factor is still standing in front of.
 	if c.Pending {
+		hasTOTP, hasWebAuthn, sfErr := directory.SecondFactorKinds(s.auth, c.Email)
+		if sfErr != nil {
+			hasTOTP, hasWebAuthn = true, false
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"authenticated":          true,
 			"email":                  c.Email,
 			"second_factor_required": true,
+			"has_totp":               hasTOTP,
+			"has_webauthn":           hasWebAuthn,
 		})
 		return
 	}

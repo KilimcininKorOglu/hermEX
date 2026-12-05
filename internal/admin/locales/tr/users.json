@@ -226,6 +226,8 @@
     "savePolicy": "Cihaz ilkesini kaydet",
     "openpgpTitle": "OpenPGP key",
     "openpgpDesc": "Kullanıcının yapılandırdığı OpenPGP kimliğine ait salt okunur metadata bilgisi (private key asla gösterilmez).",
+    "webauthnTitle": "İki adımlı doğrulama ve passkey'ler",
+    "webauthnDesc": "Kayıtlı passkey ve security key cihazlarını görüntüleyin veya cihaz kaybında iki adımlı doğrulamayı sıfırlayın.",
     "deleteTitle": "Bu kullanıcıyı sil",
     "deleteDesc": "Hesap dizinden kaldırılır. Bu işlem geri alınamaz.",
     "confirmDelete": "{0} silinsin mi? Bu işlem geri alınamaz.",
@@ -362,5 +364,24 @@
     "confirmClear": "{0} için kayıtlı OpenPGP kimliği temizlensin mi? Temizlenen private key ve vault geri getirilemez.",
     "unread": "OpenPGP durumu okunamadı.",
     "clearFailed": "OpenPGP kimliği temizlenemedi."
+  },
+  "userWebAuthn": {
+    "totp": "TOTP doğrulayıcı",
+    "enabled": "Etkin",
+    "disabled": "Kapalı",
+    "recovery": "Kalan kurtarma kodu",
+    "name": "Cihaz",
+    "rpId": "RP ID",
+    "type": "Tür",
+    "synced": "Eşitlenen passkey",
+    "hardware": "Security key",
+    "delete": "Kaldır",
+    "confirmDelete": "{0} passkey kaydı kaldırılsın mı?",
+    "none": "Kayıtlı passkey veya security key yok.",
+    "clearAll": "Tüm 2FA ayarlarını sıfırla",
+    "confirmClear": "{0} için TOTP, tüm passkey kayıtları ve kurtarma kodları kaldırılsın mı?",
+    "unread": "İki adımlı doğrulama durumu okunamadı.",
+    "deleteFailed": "Passkey kaldırılamadı.",
+    "clearFailed": "İki adımlı doğrulama sıfırlanamadı."
   }
 }

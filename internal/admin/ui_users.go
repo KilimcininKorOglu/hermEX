@@ -326,6 +326,7 @@ func (s *Server) handleUIUserDetail(w http.ResponseWriter, r *http.Request) {
 	s.addUserAddressing(data, failed, u.Username)
 	s.addUserMailboxSettings(data, failed, u.Maildir, requestLang(r), requestZone(r))
 	s.addUserOpenPGP(data, u.Maildir, u.Username)
+	s.addUserWebAuthn(data, u.Username)
 	s.addUserGrants(data, failed, u.Maildir)
 	s.addUserLists(data, u, requestClock(r))
 	s.render(w, r, "user_detail.html", data)

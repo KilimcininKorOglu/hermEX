@@ -201,6 +201,11 @@ type mcpDeleteFetchmailIn struct {
 	ID    int64  `json:"id"`
 }
 
+type mcpDeleteWebAuthnIn struct {
+	Email string `json:"email"`
+	ID    int64  `json:"id"`
+}
+
 func (s *Server) registerUserMCPTools(srv *mcp.Server, sess mcpSession) {
 	s.registerUserCoreTools(srv, sess)
 	s.registerUserMailPolicyTools(srv, sess)
@@ -804,6 +809,18 @@ func (s *Server) registerUserSecurityAndFetchTools(srv *mcp.Server, sess mcpSess
 	apiCallTool(s, srv, sess, tierDomainWrite, true, "clear_user_openpgp", "Clear stored OpenPGP identity for a user (recovery operation)",
 		func(in mcpUserIn) (string, string, any, error) {
 			return http.MethodDelete, "/admin/users/" + pathEscape(in.Email) + "/openpgp", nil, nil
+		})
+	apiCallTool(s, srv, sess, tierDomainRead, false, "list_user_webauthn", "List a user's TOTP state, recovery count, and registered WebAuthn passkeys",
+		func(in mcpUserIn) (string, string, any, error) {
+			return http.MethodGet, "/admin/users/" + pathEscape(in.Email) + "/webauthn", nil, nil
+		})
+	apiCallTool(s, srv, sess, tierDomainWrite, true, "delete_user_webauthn", "Delete one registered WebAuthn passkey or security key for a user",
+		func(in mcpDeleteWebAuthnIn) (string, string, any, error) {
+			return http.MethodDelete, fmt.Sprintf("/admin/users/%s/webauthn/%d", pathEscape(in.Email), in.ID), nil, nil
+		})
+	apiCallTool(s, srv, sess, tierDomainWrite, true, "clear_user_2fa", "Clear TOTP, all WebAuthn passkeys, and recovery codes for a user (recovery operation)",
+		func(in mcpUserIn) (string, string, any, error) {
+			return http.MethodDelete, "/admin/users/" + pathEscape(in.Email) + "/2fa", nil, nil
 		})
 	addMCPTool(srv, sess, tierDomainRead, false, "list_user_quarantine", "List spam quarantine items for a user",
 		func(_ context.Context, in mcpUserIn) (*mcp.CallToolResult, error) {

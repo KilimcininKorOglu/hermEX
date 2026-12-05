@@ -451,6 +451,9 @@
   "secondFactor": {
     "title": "Two-step verification",
     "desc": "Enter the code from your authenticator app, or one of your recovery codes.",
+    "passkeyDesc": "Verify with your passkey or security key, or enter a code.",
+    "verifyPasskey": "Verify with Passkey or security key",
+    "passkeyFailed": "Passkey verification failed.",
     "code": "Verification code",
     "verify": "Verify",
     "expired": "Your session expired. Sign in again.",

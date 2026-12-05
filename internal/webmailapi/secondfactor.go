@@ -38,7 +38,12 @@ func (s *Server) secondFactorEnabled(user string) (bool, error) {
 // submission, and logging out.
 func pendingAllowed(path string) bool {
 	switch path {
-	case "/api/v1/auth/login", "/api/v1/auth/logout", "/api/v1/auth/me", "/api/v1/auth/2fa/verify":
+	case "/api/v1/auth/login",
+		"/api/v1/auth/logout",
+		"/api/v1/auth/me",
+		"/api/v1/auth/2fa/verify",
+		"/api/v1/auth/webauthn/2fa/begin",
+		"/api/v1/auth/webauthn/2fa/finish":
 		return true
 	}
 	return false
@@ -105,6 +110,7 @@ type secondFactorJSON struct {
 	Enabled           bool `json:"enabled"`
 	Pending           bool `json:"pending"`
 	RecoveryRemaining int  `json:"recoveryRemaining"`
+	WebAuthnCount     int  `json:"webauthnCount"`
 }
 
 func (s *Server) handleSecondFactorStatus(w http.ResponseWriter, r *http.Request) {
@@ -125,12 +131,21 @@ func (s *Server) handleSecondFactorStatus(w http.ResponseWriter, r *http.Request
 		return
 	}
 	out := secondFactorJSON{Enabled: found && e.Enabled, Pending: found && !e.Enabled}
-	if out.Enabled {
-		if n, err := sf.RecoveryCodesRemaining(c.Email); err == nil {
+	s.populateSecondFactorExtras(&out, sf, c.Email)
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) populateSecondFactorExtras(out *secondFactorJSON, sf directory.SecondFactorStore, email string) {
+	if ws, hasWS := s.webauthnStore(); hasWS {
+		if creds, wErr := ws.ListWebAuthnCredentials(email); wErr == nil {
+			out.WebAuthnCount = len(creds)
+		}
+	}
+	if out.Enabled || out.WebAuthnCount > 0 {
+		if n, err := sf.RecoveryCodesRemaining(email); err == nil {
 			out.RecoveryRemaining = n
 		}
 	}
-	writeJSON(w, http.StatusOK, out)
 }
 
 // handleSecondFactorBegin mints a fresh secret and returns it with the

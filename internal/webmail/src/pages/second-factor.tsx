@@ -4,20 +4,22 @@ import { toast } from "sonner"
 import { useI18n } from "@/hooks/useI18n"
 import { useAuth } from "@/contexts/AuthContext"
 import { SignInBadge, useBranding } from "@/components/sign-in-badge"
+import { getPasskeyAssertion, isWebAuthnSupported } from "@/utils/webauthn"
 import api from "@/utils/api"
 
-// SecondFactorPage is the code prompt a login stops at when the account carries
-// a second factor. The session cookie it holds authenticates nothing but this
-// endpoint, so the screen is not what protects the mailbox: the API refuses
-// every other path until a code is accepted here.
+// SecondFactorPage prompts for a hardware security key / passkey, TOTP code, or
+// recovery code after password authentication succeeds.
 export function SecondFactorPage() {
   const navigate = useNavigate()
   const { t } = useI18n()
-  const { refresh, logout } = useAuth()
+  const { user, refresh, logout } = useAuth()
   const branding = useBranding()
   const [code, setCode] = useState("")
   const [verifying, setVerifying] = useState(false)
   const [refused, setRefused] = useState(false)
+
+  const hasWebAuthn = Boolean(user?.hasWebauthn) && isWebAuthnSupported()
+  const hasTOTP = user?.hasTotp ?? true
 
   const submit = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -36,43 +38,74 @@ export function SecondFactorPage() {
     }
   }
 
+  const verifyPasskey = async () => {
+    if (verifying) return
+    setVerifying(true)
+    setRefused(false)
+    try {
+      const begin = await api.webauthn2FABegin()
+      const assertion = await getPasskeyAssertion(begin.publicKey)
+      await api.webauthn2FAFinish(begin.challengeId, assertion)
+      await refresh()
+      navigate("/inbox", { replace: true })
+    } catch {
+      toast.error(t("secondFactor.passkeyInvalid"))
+      setVerifying(false)
+      setRefused(true)
+    }
+  }
+
   const cancel = async () => {
     await logout()
     navigate("/login", { replace: true })
   }
+
+  const subtitle = hasWebAuthn && !hasTOTP
+    ? t("secondFactor.subtitlePasskey")
+    : hasWebAuthn
+      ? t("secondFactor.subtitleBoth")
+      : t("secondFactor.subtitle")
 
   return (
     <SignInBadge branding={branding} state={verifying ? "pending" : refused ? "refused" : undefined}>
       <form onSubmit={submit} className="badge-form">
         <div>
           <h2 className="badge-title">{t("secondFactor.title")}</h2>
-          <p className="badge-note">{t("secondFactor.subtitle")}</p>
+          <p className="badge-note">{subtitle}</p>
         </div>
         {refused && (
           <p className="badge-error" role="alert">
             {t("secondFactor.invalid")}
           </p>
         )}
+        {hasWebAuthn && (
+          <button
+            type="button"
+            onClick={() => void verifyPasskey()}
+            className="badge-submit"
+            disabled={verifying}
+          >
+            {t("secondFactor.verifyPasskey")}
+          </button>
+        )}
         <label className="badge-field" htmlFor="sf-code">
-          {t("secondFactor.codeLabel")}
+          {hasTOTP ? t("secondFactor.codeLabel") : t("secondFactor.recoveryLabel")}
           <input
             id="sf-code"
             className="badge-code"
-            // One field takes both a six-digit code and a recovery code, so the
-            // user never has to decide which box they are in.
             inputMode="text"
             autoComplete="one-time-code"
-            autoFocus
+            autoFocus={!hasWebAuthn}
             value={code}
             onChange={(e) => setCode(e.target.value)}
             required
           />
         </label>
         <p className="badge-note">{t("secondFactor.recoveryHint")}</p>
-        <button type="submit" className="badge-submit" disabled={verifying}>
+        <button type="submit" className={hasWebAuthn ? "badge-link" : "badge-submit"} disabled={verifying}>
           {verifying ? t("common.saving") : t("secondFactor.submit")}
         </button>
-        <button type="button" onClick={cancel} className="badge-link">
+        <button type="button" onClick={() => void cancel()} className="badge-link">
           {t("secondFactor.cancel")}
         </button>
       </form>

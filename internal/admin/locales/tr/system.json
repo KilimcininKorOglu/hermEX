@@ -451,6 +451,9 @@
   "secondFactor": {
     "title": "İki adımlı doğrulama",
     "desc": "Kimlik doğrulayıcı uygulamanızdaki kodu ya da kurtarma kodlarınızdan birini girin.",
+    "passkeyDesc": "Passkey veya security key ile doğrulayın ya da doğrulama kodu girin.",
+    "verifyPasskey": "Passkey veya security key ile doğrula",
+    "passkeyFailed": "Passkey doğrulaması başarısız oldu.",
     "code": "Doğrulama kodu",
     "verify": "Doğrula",
     "expired": "Oturumunuzun süresi doldu. Yeniden giriş yapın.",

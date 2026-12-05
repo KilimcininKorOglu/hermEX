@@ -4,12 +4,18 @@
 from __future__ import annotations
 
 import argparse
+import base64
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import hashlib
 import http.cookiejar
 import json
+import os
 import ssl
+import struct
+import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -599,6 +605,208 @@ def test_openpgp_lifecycle(cfg: WebmailConfig, hdrs: dict[str, str]) -> None:
         record("OpenPGP_delete_cleanup", st_del == 200, f"status={st_del}")
 
 
+def _b64u(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def _cbor_hdr(major: int, n: int) -> bytes:
+    prefix = major << 5
+    if n < 24:
+        return bytes([prefix | n])
+    if n < 256:
+        return bytes([prefix | 24, n])
+    if n < 65536:
+        return struct.pack(">BH", prefix | 25, n)
+    return struct.pack(">BI", prefix | 26, n)
+
+
+def _cbor_enc(val: object) -> bytes:
+    if isinstance(val, bool):
+        return b"\xf5" if val else b"\xf4"
+    if isinstance(val, int):
+        if val >= 0:
+            return _cbor_hdr(0, val)
+        return _cbor_hdr(1, -1 - val)
+    if isinstance(val, bytes):
+        return _cbor_hdr(2, len(val)) + val
+    if isinstance(val, str):
+        raw = val.encode("utf-8")
+        return _cbor_hdr(3, len(raw)) + raw
+    if isinstance(val, dict):
+        items = sorted(val.items(), key=lambda kv: _cbor_enc(kv[0]))
+        out = [_cbor_hdr(5, len(items))]
+        for k, v in items:
+            out.append(_cbor_enc(k))
+            out.append(_cbor_enc(v))
+        return b"".join(out)
+    raise TypeError(f"unsupported CBOR type: {type(val)}")
+
+
+class _E2EPasskeyDevice:
+    def __init__(self, workdir: str) -> None:
+        self.key_path = os.path.join(workdir, "p256.pem")
+        subprocess.run(
+            ["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", self.key_path],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        spki = subprocess.check_output(
+            ["openssl", "ec", "-in", self.key_path, "-pubout", "-outform", "DER"],
+            stderr=subprocess.DEVNULL,
+        )
+        if len(spki) < 65 or spki[-65] != 0x04:
+            raise RuntimeError("unexpected SPKI DER layout for P-256")
+        self.x = spki[-64:-32]
+        self.y = spki[-32:]
+        self.cred_id = b"e2e-cred-" + os.urandom(8)
+        self.user_handle = b""
+        self.sign_count = 0
+
+    def attest(self, rp_id: str, origin: str, challenge: str, user_handle_b64: str) -> dict:
+        if user_handle_b64:
+            pad = "=" * ((4 - len(user_handle_b64) % 4) % 4)
+            self.user_handle = base64.urlsafe_b64decode(user_handle_b64 + pad)
+        cose = _cbor_enc({1: 2, 3: -7, -1: 1, -2: self.x, -3: self.y})
+        rp_hash = hashlib.sha256(rp_id.encode("utf-8")).digest()
+        ad = (
+            rp_hash
+            + bytes([0x01 | 0x04 | 0x08 | 0x10 | 0x40])
+            + struct.pack(">I", self.sign_count)
+            + (b"\x00" * 16)
+            + struct.pack(">H", len(self.cred_id))
+            + self.cred_id
+            + cose
+        )
+        att_obj = _cbor_enc({"fmt": "none", "attStmt": {}, "authData": ad})
+        cd = json.dumps({"type": "webauthn.create", "challenge": challenge, "origin": origin}).encode("utf-8")
+        cid = _b64u(self.cred_id)
+        return {
+            "id": cid,
+            "rawId": cid,
+            "type": "public-key",
+            "transports": ["internal"],
+            "response": {"clientDataJSON": _b64u(cd), "attestationObject": _b64u(att_obj)},
+        }
+
+    def assertion(self, rp_id: str, origin: str, challenge: str, uv: bool, count: int) -> dict:
+        self.sign_count = count
+        rp_hash = hashlib.sha256(rp_id.encode("utf-8")).digest()
+        flags = 0x01 | (0x04 if uv else 0x00)
+        ad = rp_hash + bytes([flags]) + struct.pack(">I", count)
+        cd = json.dumps({"type": "webauthn.get", "challenge": challenge, "origin": origin}).encode("utf-8")
+        signed = ad + hashlib.sha256(cd).digest()
+        sig = subprocess.run(
+            ["openssl", "dgst", "-sha256", "-sign", self.key_path],
+            input=signed,
+            capture_output=True,
+            check=True,
+        ).stdout
+        cid = _b64u(self.cred_id)
+        resp = {
+            "clientDataJSON": _b64u(cd),
+            "authenticatorData": _b64u(ad),
+            "signature": _b64u(sig),
+        }
+        if self.user_handle:
+            resp["userHandle"] = _b64u(self.user_handle)
+        return {"id": cid, "rawId": cid, "type": "public-key", "response": resp}
+
+
+def test_webauthn_lifecycle(cfg: WebmailConfig, hdrs: dict[str, str], insecure: bool) -> None:
+    cred_db_id = 0
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            dev = _E2EPasskeyDevice(td)
+            st_bad, _, _ = web_req(
+                cfg.opener, cfg.base_url, "/api/v1/account/webauthn/register/begin", "POST",
+                json_body={"password": "WrongPassword!"}, headers=hdrs,
+            )
+            st_beg, _, b_beg = web_req(
+                cfg.opener, cfg.base_url, "/api/v1/account/webauthn/register/begin", "POST",
+                json_body={"password": cfg.password}, headers=hdrs,
+            )
+            beg = parse_json_obj(b_beg) or {}
+            pk = beg.get("publicKey") or {}
+            rp_id = str((pk.get("rp") or {}).get("id", ""))
+            host = urllib.parse.urlparse(cfg.base_url).hostname or ""
+            rp_matches = bool(rp_id) and (host == rp_id or host.endswith("." + rp_id))
+            record("WebAuthn_register_begin", st_bad == 401 and st_beg == 200 and rp_matches, f"bad={st_bad} beg={st_beg} rpId={rp_id}")
+            if st_beg != 200:
+                return
+
+            att = dev.attest(rp_id, cfg.base_url, str(pk.get("challenge", "")), str((pk.get("user") or {}).get("id", "")))
+            st_fin, _, b_fin = web_req(
+                cfg.opener, cfg.base_url, "/api/v1/account/webauthn/register/finish", "POST",
+                json_body={"challengeId": beg.get("challengeId"), "name": "E2E Passkey", "credential": att}, headers=hdrs,
+            )
+            fin = parse_json_obj(b_fin) or {}
+            cred_db_id = int((fin.get("credential") or {}).get("id") or 0)
+            rec_codes = fin.get("recoveryCodes") or []
+            record("WebAuthn_register_finish_recovery", st_fin == 200 and cred_db_id > 0 and len(rec_codes) > 0, f"id={cred_db_id} codes={len(rec_codes)}")
+
+            st_ren, _, _ = web_req(
+                cfg.opener, cfg.base_url, f"/api/v1/account/webauthn/{cred_db_id}", "PATCH",
+                json_body={"name": "E2E Passkey Renamed"}, headers=hdrs,
+            )
+            st_lst, _, b_lst = web_req(cfg.opener, cfg.base_url, "/api/v1/account/webauthn", headers=hdrs)
+            record("WebAuthn_list_and_rename", st_ren == 200 and st_lst == 200 and b"E2E Passkey Renamed" in b_lst, f"ren={st_ren} lst={st_lst}")
+
+            # 2FA WebAuthn flow after password login in an isolated session.
+            op2, _ = build_opener(insecure)
+            st_l2, _, b_l2 = web_req(op2, cfg.base_url, "/api/v1/auth/login", "POST", json_body={"email": cfg.user, "password": cfg.password})
+            l2 = parse_json_obj(b_l2) or {}
+            st_gate, _, _ = web_req(op2, cfg.base_url, "/api/v1/folders")
+            st_2beg, _, b_2beg = web_req(op2, cfg.base_url, "/api/v1/auth/webauthn/2fa/begin", "POST", json_body={})
+            d2beg = parse_json_obj(b_2beg) or {}
+            pk2 = d2beg.get("publicKey") or {}
+            ass2 = dev.assertion(str(pk2.get("rpId", "")), cfg.base_url, str(pk2.get("challenge", "")), False, 1)
+            st_2fin, _, _ = web_req(op2, cfg.base_url, "/api/v1/auth/webauthn/2fa/finish", "POST", json_body={"challengeId": d2beg.get("challengeId"), "credential": ass2})
+            st_ok2, _, _ = web_req(op2, cfg.base_url, "/api/v1/account/webauthn")
+            record(
+                "WebAuthn_2fa_flow",
+                st_l2 == 200 and l2.get("secondFactorRequired") is True and l2.get("hasWebauthn") is True and st_gate == 403 and st_2beg == 200 and st_2fin == 200 and st_ok2 == 200,
+                f"gate={st_gate} 2fa={st_2fin} after={st_ok2}",
+            )
+
+            # Passwordless passkey login (UV=0 rejected, UV=1 accepted, rollback rejected).
+            op3, _ = build_opener(insecure)
+            _, _, b_pb1 = web_req(op3, cfg.base_url, "/api/v1/auth/webauthn/login/begin", "POST", json_body={})
+            dpb1 = parse_json_obj(b_pb1) or {}
+            ass_no_uv = dev.assertion(str((dpb1.get("publicKey") or {}).get("rpId", "")), cfg.base_url, str((dpb1.get("publicKey") or {}).get("challenge", "")), False, 2)
+            st_no_uv, _, _ = web_req(op3, cfg.base_url, "/api/v1/auth/webauthn/login/finish", "POST", json_body={"challengeId": dpb1.get("challengeId"), "credential": ass_no_uv})
+
+            st_pb2, _, b_pb2 = web_req(op3, cfg.base_url, "/api/v1/auth/webauthn/login/begin", "POST", json_body={})
+            dpb2 = parse_json_obj(b_pb2) or {}
+            ass_uv = dev.assertion(str((dpb2.get("publicKey") or {}).get("rpId", "")), cfg.base_url, str((dpb2.get("publicKey") or {}).get("challenge", "")), True, 3)
+            st_uv, _, _ = web_req(op3, cfg.base_url, "/api/v1/auth/webauthn/login/finish", "POST", json_body={"challengeId": dpb2.get("challengeId"), "credential": ass_uv})
+            st_me3, _, b_me3 = web_req(op3, cfg.base_url, "/api/v1/auth/me")
+            me3 = parse_json_obj(b_me3) or {}
+
+            _, _, b_pb3 = web_req(build_opener(insecure)[0], cfg.base_url, "/api/v1/auth/webauthn/login/begin", "POST", json_body={})
+            dpb3 = parse_json_obj(b_pb3) or {}
+            ass_clone = dev.assertion(str((dpb3.get("publicKey") or {}).get("rpId", "")), cfg.base_url, str((dpb3.get("publicKey") or {}).get("challenge", "")), True, 2)
+            st_clone, _, _ = web_req(build_opener(insecure)[0], cfg.base_url, "/api/v1/auth/webauthn/login/finish", "POST", json_body={"challengeId": dpb3.get("challengeId"), "credential": ass_clone})
+
+            st_regen, _, b_reg = web_req(
+                cfg.opener, cfg.base_url, "/api/v1/account/2fa/recovery-codes", "POST",
+                json_body={"password": cfg.password}, headers=hdrs,
+            )
+            d_reg = parse_json_obj(b_reg) or {}
+            record(
+                "WebAuthn_passwordless_login_and_recovery_regen",
+                st_no_uv == 401 and st_pb2 == 200 and st_uv == 200 and st_me3 == 200 and me3.get("authenticated") is True and st_clone == 401 and st_regen == 200 and len(d_reg.get("recoveryCodes") or []) > 0,
+                f"no_uv={st_no_uv} uv={st_uv} clone={st_clone} regen={st_regen}",
+            )
+    finally:
+        if cred_db_id > 0:
+            st_del, _, _ = web_req(
+                cfg.opener, cfg.base_url, f"/api/v1/account/webauthn/{cred_db_id}", "DELETE",
+                json_body={"password": cfg.password}, headers=hdrs,
+            )
+            record("WebAuthn_delete_cleanup", st_del == 200, f"status={st_del}")
+
+
 def run_tests(args: argparse.Namespace) -> int:
     opener, cj = build_opener(args.insecure)
     cfg = WebmailConfig(
@@ -618,6 +826,7 @@ def run_tests(args: argparse.Namespace) -> int:
     test_snooze_and_canned_responses(cfg, hdrs)
     test_profile_office_roundtrip(cfg, hdrs)
     test_openpgp_lifecycle(cfg, hdrs)
+    test_webauthn_lifecycle(cfg, hdrs, args.insecure)
 
     st, _, _ = web_req(cfg.opener, cfg.base_url, "/api/v1/auth/logout", "POST", json_body={}, headers=hdrs)
     record("Webmail_logout", st in (200, 204), f"status={st}")

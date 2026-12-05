@@ -21,6 +21,9 @@
     "badgeRole": "Administrator",
     "password": "Password",
     "submit": "Sign in",
+    "passkeySubmit": "Sign in with Passkey",
+    "passkeyUnsupported": "Passkeys are not supported in this browser.",
+    "passkeyFailed": "Passkey verification failed.",
     "tooMany": "Too many failed attempts, try again later.",
     "serverError": "Server error, please try again.",
     "invalid": "Invalid email or password."

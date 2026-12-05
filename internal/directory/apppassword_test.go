@@ -8,6 +8,7 @@ import (
 
 	"hermex/internal/logging"
 	"hermex/internal/totp"
+	"hermex/internal/webauthn"
 )
 
 // twoAccounts provisions two mailboxes, which is what proves a credential is
@@ -406,4 +407,31 @@ func TestAppPasswordLastUsedFailureIsLogged(t *testing.T) {
 	if _, hasID := e.Fields["id"]; !hasID {
 		t.Errorf("event missing id field: %+v", e.Fields)
 	}
+}
+
+// TestWebAuthnClosesAccountPasswordOnProtocols verifies horizontal parity: when
+// an account enrolls only a WebAuthn passkey (without TOTP), client protocols
+// (IMAP, POP3, SMTP, EAS, EWS, DAV, MAPI, Sieve, JMAP) reject the account
+// password and require an app password.
+func TestWebAuthnClosesAccountPasswordOnProtocols(t *testing.T) {
+	d := twoAccounts(t)
+	wantAuthProto(t, d, "u@acme.test", "password1", true)
+
+	credID, err := d.CreateWebAuthnCredential("u@acme.test", WebAuthnCredential{
+		CredentialID: []byte("proto-parity-cred"),
+		PublicKey:    []byte{0xa1},
+		Alg:          webauthn.AlgES256,
+		RPID:         "acme.test",
+	})
+	mustNoErr(t, "CreateWebAuthnCredential", err)
+
+	wantAuthProto(t, d, "u@acme.test", "password1", false)
+	secret, err := d.CreateAppPassword("u@acme.test", "IMAP Client")
+	mustNoErr(t, "CreateAppPassword", err)
+	wantAuthProto(t, d, "u@acme.test", secret, true)
+
+	deleted, err := d.DeleteWebAuthnCredential("u@acme.test", credID)
+	mustNoErr(t, "DeleteWebAuthnCredential", err)
+	wantEq(t, "deleted webauthn cred", deleted, true)
+	wantAuthProto(t, d, "u@acme.test", "password1", true)
 }

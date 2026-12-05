@@ -52,6 +52,9 @@ export function SecondFactorCard() {
 
   useEffect(() => {
     void load()
+    const onChanged = () => void load()
+    window.addEventListener("hermex:2fa-changed", onChanged)
+    return () => window.removeEventListener("hermex:2fa-changed", onChanged)
   }, [load])
 
   const begin = async () => {
@@ -78,6 +81,7 @@ export function SecondFactorCard() {
       setCodes(res.recoveryCodes)
       setStep("codes")
       await load()
+      window.dispatchEvent(new Event("hermex:2fa-changed"))
     } catch {
       toast.error(t("settings.twoFactor.invalidCode"))
     } finally {
@@ -94,6 +98,7 @@ export function SecondFactorCard() {
       setPassword("")
       toast.success(t("settings.twoFactor.disabled"))
       await load()
+      window.dispatchEvent(new Event("hermex:2fa-changed"))
     } catch {
       toast.error(t("settings.twoFactor.disableFailed"))
     } finally {

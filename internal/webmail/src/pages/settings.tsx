@@ -4,6 +4,7 @@ import { useDisplaySettings } from "@/hooks/useDisplaySettings"
 import { usePreferences } from "@/hooks/usePreferences"
 import { useProfile } from "@/hooks/useProfile"
 import { SecondFactorCard } from "@/components/settings/second-factor-card"
+import { PasskeysCard } from "@/components/settings/passkeys-card"
 import { AppPasswordsCard } from "@/components/settings/app-passwords-card"
 import { AccountSection, PushSection, SessionsSection } from "@/components/settings/account-sections"
 import { AppearanceSection } from "@/components/settings/appearance-section"
@@ -73,6 +74,7 @@ export function SettingsPage() {
       {/* Second factor, next to the password it backs, and the per-client
           credentials it makes necessary. */}
       <SecondFactorCard />
+      <PasskeysCard />
       <AppPasswordsCard />
       <MailColumnsSection display={display} />
       <InboxNavSection display={display} />

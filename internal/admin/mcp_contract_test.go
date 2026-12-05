@@ -469,6 +469,13 @@ func (e *contractEnv) runDomainToolContracts() {
 	assertDomainUpdated(e.t, e.dir, tempDomID, orgID)
 	e.callOK("show_user_openpgp", map[string]any{"email": "alice@contract.test"})
 	e.callOK("clear_user_openpgp", map[string]any{"email": "alice@contract.test"})
+	credID, waErr := e.dir.CreateWebAuthnCredential("alice@contract.test", directory.WebAuthnCredential{
+		CredentialID: []byte("contract-cred-1"), PublicKey: []byte{0xa1}, Alg: -7, Name: "Contract Key", RPID: "contract.test",
+	})
+	mustNoErr(e.t, waErr, "seed contract webauthn")
+	e.callOK("list_user_webauthn", map[string]any{"email": "alice@contract.test"})
+	e.callOK("delete_user_webauthn", map[string]any{"email": "alice@contract.test", "id": credID})
+	e.callOK("clear_user_2fa", map[string]any{"email": "alice@contract.test"})
 
 	e.callOK("set_domain_defaults", map[string]any{"domain": "contract.test", "lang": "tr", "chgpasswd": false, "sieve": false, "jmap": true, "storage_mb": 512, "receive_mb": 25, "send_mb": 10})
 	assertDomainDefaults(e.t, e.dir, e.dom1ID)

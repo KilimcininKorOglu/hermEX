@@ -35,41 +35,64 @@ type SecondFactorStore interface {
 // which absorbs the clock drift of the user's phone. One step is thirty seconds.
 const TOTPSkew = 1
 
-// SecondFactorEnabled reports whether the account must clear a second factor. A
-// directory without the capability has no second factor at all, so it reports
-// false; a directory that HAS the capability but cannot answer returns the
-// error, because the permissive answer here is the one that skips the factor.
-func SecondFactorEnabled(dir any, user string) (bool, error) {
-	sf, ok := dir.(SecondFactorStore)
-	if !ok {
-		return false, nil
+// SecondFactorKinds reports whether TOTP or WebAuthn is enabled for user.
+// Any read failure returns an error so callers fail closed.
+func SecondFactorKinds(dir any, user string) (hasTOTP, hasWebAuthn bool, err error) {
+	if sf, ok := dir.(SecondFactorStore); ok {
+		e, found, eErr := sf.TOTPEnrollment(user)
+		if eErr != nil {
+			return false, false, eErr
+		}
+		hasTOTP = found && e.Enabled
 	}
-	e, found, err := sf.TOTPEnrollment(user)
+	if ws, ok := dir.(WebAuthnStore); ok {
+		w, wErr := ws.HasWebAuthnCredentials(user)
+		if wErr != nil {
+			return false, false, wErr
+		}
+		hasWebAuthn = w
+	}
+	return hasTOTP, hasWebAuthn, nil
+}
+
+// SecondFactorEnabled reports whether the account must clear a second factor
+// (either TOTP or WebAuthn). A directory without the capability has no second
+// factor at all, so it reports false; a directory that HAS the capability but
+// cannot answer returns the error, because the permissive answer here is the
+// one that skips the factor.
+func SecondFactorEnabled(dir any, user string) (bool, error) {
+	hasTOTP, hasWebAuthn, err := SecondFactorKinds(dir, user)
 	if err != nil {
 		return false, err
 	}
-	return found && e.Enabled, nil
+	return hasTOTP || hasWebAuthn, nil
 }
 
 // SpendSecondFactor accepts a code from the authenticator or one of the recovery
 // codes and reports whether one was spent. Both login surfaces call it, so the
 // order cannot drift between them: the authenticator is tried first, and a typo
-// there never burns a recovery code.
+// there never burns a recovery code. Accounts with WebAuthn enabled (with or
+// without TOTP) can also redeem recovery codes.
 func SpendSecondFactor(dir any, user, code string, now time.Time) (bool, error) {
 	sf, ok := dir.(SecondFactorStore)
 	if !ok {
 		return false, nil
 	}
-	e, found, err := sf.TOTPEnrollment(user)
-	if err != nil || !found || !e.Enabled {
+	hasTOTP, hasWebAuthn, err := SecondFactorKinds(dir, user)
+	if err != nil || (!hasTOTP && !hasWebAuthn) {
 		return false, err
 	}
 	code = strings.TrimSpace(code)
-	if step, matched := totp.Verify(e.Secret, code, now, TOTPSkew); matched {
-		// Verify only says the code belongs to this secret and window. The store
-		// decides whether that step has already been spent, which is what stops a
-		// code observed once from being replayed inside its own window.
-		return sf.ConsumeTOTPStep(user, step)
+	if hasTOTP {
+		e, found, eErr := sf.TOTPEnrollment(user)
+		if eErr != nil {
+			return false, eErr
+		}
+		if found && e.Enabled {
+			if step, matched := totp.Verify(e.Secret, code, now, TOTPSkew); matched {
+				return sf.ConsumeTOTPStep(user, step)
+			}
+		}
 	}
 	return sf.ConsumeRecoveryCode(user, code)
 }
@@ -194,9 +217,9 @@ func (d *SQLDirectory) ActivateTOTP(user string, step int64, recoveryHashes []st
 	return tx.Commit()
 }
 
-// DisableTOTP removes the enrollment and every recovery code. The codes go with
-// it because they are useless without it and would otherwise be reused by a
-// later enrollment that never showed them to the user.
+// DisableTOTP removes the TOTP enrollment and removes recovery codes when the
+// account holds no active WebAuthn credentials. If WebAuthn remains active,
+// the shared recovery codes are preserved so the user retains backup access.
 func (d *SQLDirectory) DisableTOTP(user string) (err error) {
 	id, ok, err := d.userIDFor(user)
 	if err != nil || !ok {
@@ -207,11 +230,17 @@ func (d *SQLDirectory) DisableTOTP(user string) (err error) {
 		return err
 	}
 	defer rollbackTx(tx, &err)
-	if _, err := tx.Exec(`DELETE FROM user_totp_recovery WHERE user_id = ?`, id); err != nil {
-		return err
-	}
 	if _, err := tx.Exec(`DELETE FROM user_totp WHERE user_id = ?`, id); err != nil {
 		return err
+	}
+	var credCount int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM user_webauthn_credentials WHERE user_id = ?`, id).Scan(&credCount); err != nil {
+		return err
+	}
+	if credCount == 0 {
+		if _, err := tx.Exec(`DELETE FROM user_totp_recovery WHERE user_id = ?`, id); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

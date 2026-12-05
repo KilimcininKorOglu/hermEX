@@ -259,6 +259,8 @@ type fakeDir struct {
 	migrationSettingsFound bool
 	migrationJobs          []directory.MigrationJob
 	nextMigrationJobID     int64
+	webauthnCreds          map[string][]directory.WebAuthnCredential
+	webauthnCleared        []string
 }
 
 func (f *fakeDir) Authenticate(_, password string) (string, bool) {
@@ -1885,6 +1887,32 @@ func (f *fakeDir) hasActiveHoldForOrg(orgID int64) bool {
 		}
 	}
 	return false
+}
+
+func (f *fakeDir) ListWebAuthnCredentials(user string) ([]directory.WebAuthnCredential, error) {
+	if err := f.readErrs["ListWebAuthnCredentials"]; err != nil {
+		return nil, err
+	}
+	return append([]directory.WebAuthnCredential(nil), f.webauthnCreds[strings.ToLower(strings.TrimSpace(user))]...), nil
+}
+
+func (f *fakeDir) DeleteWebAuthnCredential(user string, id int64) (bool, error) {
+	u := strings.ToLower(strings.TrimSpace(user))
+	list := f.webauthnCreds[u]
+	for i := range list {
+		if list[i].ID == id {
+			f.webauthnCreds[u] = append(list[:i], list[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) ClearUserSecondFactor(user string) error {
+	u := strings.ToLower(strings.TrimSpace(user))
+	delete(f.webauthnCreds, u)
+	f.webauthnCleared = append(f.webauthnCleared, u)
+	return nil
 }
 
 // fakePaths derives resource paths under a fixed root for the tests.
