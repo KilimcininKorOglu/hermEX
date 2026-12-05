@@ -121,6 +121,10 @@ const config: Config = {
               label: 'Quick Exchange Setup',
               to: '/quick-exchange-setup',
             },
+            {
+              label: 'HA & Rolling Updates',
+              to: '/high-availability-and-rolling-updates',
+            },
           ],
         },
         {

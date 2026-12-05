@@ -30,7 +30,7 @@ Sunucuya bağlanmadan önce şu üç öğeyi hazırlayın:
 | IP Adresi    | 1 adet sabit genel IPv4        | 1 sabit genel IPv4 + sunucu adıyla eşleşen PTR (rDNS) |
 
 :::note Bellek kapasitesi
-`install.sh` sunucuya MariaDB 11.8 (dizin, politikalar ve merkezi `system_logs` deposu), ClamAV (`clamd` + `freshclam`) ve 14 hermEX daemon'ını kurar. ClamAV imza veritabanı tek başına yaklaşık 1.2 GB RAM kullanır; 4 GB altındaki sunucularda imza yükleme sırasında bellek yetersizliği yaşanabilir.
+`install.sh` sunucuya MariaDB 11.8 (dizin, politikalar, giden relay kuyruğu ve merkezi `system_logs` deposu), ClamAV (`clamd` + `freshclam`) ve 14 hermEX daemon'ını kurar. ClamAV imza veritabanı tek başına yaklaşık 1.2 GB RAM kullanır; 4 GB altındaki sunucularda imza yükleme sırasında bellek yetersizliği yaşanabilir.
 :::
 
 ### Desteklenen İşletim Sistemleri
@@ -228,3 +228,5 @@ Son komutun bastığı `_mta-sts` ve `_smtp._tls` TXT kayıtlarını DNS panelin
 ## Sonraki Adım
 
 Sunucunuz ve ilk yönetici hesabınız (`postmaster@example.com`) hazır. Admin Panel üzerinden bir kuruluş, domain ayarları, kullanıcılar, delegate'ler, alias'lar, posta listeleri, toplantı odaları, harici kişiler ve genel klasörler kurmak için **[Hızlı Exchange Kurulumu](./quick-exchange-setup.md)** rehberine geçin.
+
+Çok düğümlü kümeleme, Aktif-Pasif failover pod'ları ve Expand-and-Contract kesintisiz güncelleme adımları için **[Yüksek Erişilebilirlik, Aktif-Pasif Pod ve Rolling Update](./high-availability-and-rolling-updates.md)** kılavuzunu inceleyin.

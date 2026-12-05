@@ -30,7 +30,7 @@ Before you connect to the server, prepare these three items:
 | IP Address   | 1 static public IPv4 address | 1 static public IPv4 + PTR (rDNS) matching your hostname |
 
 :::note Memory sizing
-`install.sh` installs MariaDB 11.8 (directory, policies, and centralized `system_logs`), ClamAV (`clamd` + `freshclam`), and the 14 hermEX daemons. ClamAV alone uses roughly 1.2 GB of RAM for its signature database, so servers under 4 GB RAM may hit out-of-memory kills during signature loads.
+`install.sh` installs MariaDB 11.8 (directory, policies, outbound relay spool, and centralized `system_logs`), ClamAV (`clamd` + `freshclam`), and the 14 hermEX daemons. ClamAV alone uses roughly 1.2 GB of RAM for its signature database, so servers under 4 GB RAM may hit out-of-memory kills during signature loads.
 :::
 
 ### Supported Operating Systems
@@ -228,3 +228,5 @@ Publish the `_mta-sts` and `_smtp._tls` TXT records printed by the final command
 ## Next Step
 
 Your server and primary administrator (`postmaster@example.com`) are live. Continue to **[Quick Exchange Setup](./quick-exchange-setup.md)** to configure an Organization, domain branding, users, delegates, aliases, mailing lists, meeting rooms, external contacts, and public folders in the Admin Panel.
+
+For multi-node clustering, Active-Passive failover pods, and Expand-and-Contract zero-downtime upgrades, see **[High Availability, Active-Passive Pods & Rolling Updates](./high-availability-and-rolling-updates.md)**.
