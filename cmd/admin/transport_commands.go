@@ -126,7 +126,7 @@ func buildAdminForwarding(dir *directory.SQLDirectory, cfg *config.Config, logge
 }
 
 func (e *adminModerationExecutor) Approve(id int64, actor, reason string) error {
-	sp, err := relay.Open(e.cfg.RelaySpoolPath())
+	sp, err := relay.OpenMariaDB(e.cfg.RelayDSN())
 	if err != nil {
 		return err
 	}
@@ -135,7 +135,7 @@ func (e *adminModerationExecutor) Approve(id int64, actor, reason string) error 
 }
 
 func (e *adminModerationExecutor) Reject(id int64, actor, reason string) error {
-	sp, err := relay.Open(e.cfg.RelaySpoolPath())
+	sp, err := relay.OpenMariaDB(e.cfg.RelayDSN())
 	if err != nil {
 		return err
 	}

@@ -303,6 +303,7 @@ type Paths interface {
 	HomedirFor(domain string) string
 	MaildirFor(address string) string
 	RelaySpoolPath() string
+	RelayDSN() string
 	AntispamModelPath() string
 	AntispamRulesPath() string
 	ModerationPath(id int64) string
@@ -379,7 +380,7 @@ func NewServer(dir Directory, paths Paths, secret []byte) *Server {
 	return &Server{
 		dir: dir, paths: paths, secret: secret,
 		store: mailboxStore{}, pub: publicfolder.New(paths),
-		mailq: relaySpool{path: paths.RelaySpoolPath()}, resolver: net.DefaultResolver,
+		mailq: relaySpool{target: paths.RelayDSN()}, resolver: net.DefaultResolver,
 		limiter: authlimit.New(0, 0, 0),
 	}
 }

@@ -34,7 +34,6 @@ import (
 	"hermex/internal/migrateops"
 	"hermex/internal/mta"
 	"hermex/internal/objectstore"
-	"hermex/internal/relay"
 	"hermex/internal/serve"
 	"hermex/internal/tlscert"
 )
@@ -949,19 +948,10 @@ func copyStores(sources []backupSource, dest string) (done, opened int) {
 	return done, opened
 }
 
-// backupSharedArtifacts captures the data_dir artifacts no mailbox store holds: the
-// relay spool (external mail already accepted with a 250 but not yet delivered) and
-// the quarantine .eml samples the restored directory rows reference. Without these a
-// data_dir loss silently drops accepted outbound mail and leaves quarantine rows
-// dangling. It reports whether both were written.
+// backupSharedArtifacts captures the data_dir artifact trees no mailbox store
+// holds: the quarantine and moderation .eml samples that directory rows reference.
 func backupSharedArtifacts(cfg *config.Config, dest string) bool {
 	ok := true
-	if err := backupSpool(cfg, filepath.Join(dest, "relay.sqlite3")); err != nil {
-		log.Printf("hermex-admin: back up relay spool: %v", err)
-		ok = false
-	} else {
-		outf("backed up the relay spool to %s\n", filepath.Join(dest, "relay.sqlite3"))
-	}
 	if err := backupDirTree(filepath.Join(cfg.DataDir, "quarantine"), filepath.Join(dest, "quarantine")); err != nil {
 		log.Printf("hermex-admin: back up quarantine: %v", err)
 		ok = false
@@ -971,17 +961,6 @@ func backupSharedArtifacts(cfg *config.Config, dest string) bool {
 		ok = false
 	}
 	return ok
-}
-
-// backupSpool writes a consistent snapshot of the relay spool into dest via the
-// spool's VACUUM INTO backup, so accepted-but-undelivered outbound mail is captured.
-func backupSpool(cfg *config.Config, dest string) error {
-	sp, err := relay.Open(cfg.RelaySpoolPath())
-	if err != nil {
-		return err
-	}
-	defer closeLogged("the relay spool", sp)
-	return sp.Backup(dest)
 }
 
 // backupDirTree copies an artifact tree (quarantine or moderation) into dest. A

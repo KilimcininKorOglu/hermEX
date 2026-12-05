@@ -73,6 +73,7 @@ type Config struct {
 	// Centralized logging (MariaDB system_logs table). Empty LogDatabaseDSN uses
 	// DatabaseDSN; set to "off" or "none" to keep logging to stderr only.
 	LogDatabaseDSN   string `json:"log_database_dsn"`   // optional override DSN for centralized MariaDB logs
+	RelayDatabaseDSN string `json:"relay_database_dsn"` // optional override DSN for MariaDB outbound relay spool; empty uses DatabaseDSN
 	LogRetentionDays int    `json:"log_retention_days"` // seeds the admin-managed log retention (days) on first run; 0 or negative keeps logs forever
 	LogSpillDir      string `json:"log_spill_dir"`      // local dir for log batches buffered while DB is unreachable
 
@@ -326,6 +327,18 @@ func (c *Config) LogDSN() string {
 		return ""
 	}
 	if v != "" {
+		return v
+	}
+	return strings.TrimSpace(c.DatabaseDSN)
+}
+
+// RelayDSN returns the MariaDB DSN used for the outbound relay spool and mail
+// reports. An empty RelayDatabaseDSN defaults to DatabaseDSN.
+func (c *Config) RelayDSN() string {
+	if c == nil {
+		return ""
+	}
+	if v := strings.TrimSpace(c.RelayDatabaseDSN); v != "" {
 		return v
 	}
 	return strings.TrimSpace(c.DatabaseDSN)

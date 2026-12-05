@@ -112,7 +112,7 @@ BUILD_ID := $(if $(HERMEX_TAGGED),$(HERMEX_VERSION),$(HERMEX_VERSION)-dev+$(HERM
 # SCHEMA lists "<db> <version> <min_compatible>" for each migrated database, so
 # the installer allows rollbacks across Expand migrations and blocks rollbacks
 # across Contract boundaries.
-SCHEMA_SETS := directory=internal/directory/migrations relay=internal/relay/migrations objects=internal/objectstore/migrations/objects index=internal/objectstore/migrations/index
+SCHEMA_SETS := directory=internal/directory/migrations relay=internal/relay/migrations/mariadb objects=internal/objectstore/migrations/objects index=internal/objectstore/migrations/index
 
 ## package: release archives for linux/amd64 and linux/arm64 + SHA256SUMS into bin/pkg/
 package: build spa

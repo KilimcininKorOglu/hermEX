@@ -24,6 +24,7 @@
   "digest_secret": "REPLACE_WITH_A_LONG_RANDOM_STRING",
   "notify_secret": "REPLACE_WITH_A_LONG_RANDOM_STRING",
   "log_database_dsn": "",
+  "relay_database_dsn": "",
   "log_retention_days": 0,
   "log_spill_dir": "/data/logspill",
   "health_addr": ":8090"

@@ -8,23 +8,67 @@ import (
 	"time"
 )
 
-const mysqlMigrateLock = "hermex_schema_migrate"
+const (
+	defaultMySQLMigrateLock  = "hermex_schema_migrate"
+	defaultMySQLMigrateTable = "schema_migrations"
 
-const schemaMigrationsDDL = `CREATE TABLE IF NOT EXISTS schema_migrations (
-	version        INT UNSIGNED NOT NULL,
-	applied_at     BIGINT NOT NULL,
-	min_compatible INT UNSIGNED DEFAULT NULL,
-	PRIMARY KEY (version)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`
-
-const schemaMigrationsCompatAlter = `ALTER TABLE schema_migrations ADD COLUMN IF NOT EXISTS min_compatible INT UNSIGNED DEFAULT NULL`
+	schemaMigrationsDDL = "CREATE TABLE IF NOT EXISTS `schema_migrations` (" +
+		"version INT UNSIGNED NOT NULL, " +
+		"applied_at BIGINT NOT NULL, " +
+		"min_compatible INT UNSIGNED DEFAULT NULL, " +
+		"PRIMARY KEY (version)" +
+		") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+)
 
 // MySQLDriver migrates a MySQL/MariaDB database, recording applied versions and
-// their compatibility floor in a schema_migrations table.
+// their compatibility floor in Table (default "schema_migrations") while
+// serializing on LockName (default "hermex_schema_migrate").
 type MySQLDriver struct {
-	DB *sql.DB
+	DB       *sql.DB
+	Table    string
+	LockName string
 
 	conn *sql.Conn
+}
+
+func (d *MySQLDriver) lockName() string {
+	if d.LockName != "" {
+		return d.LockName
+	}
+	return defaultMySQLMigrateLock
+}
+
+func (d *MySQLDriver) tableName() (string, error) {
+	tbl := d.Table
+	if tbl == "" {
+		return defaultMySQLMigrateTable, nil
+	}
+	if !isSafeSQLIdent(tbl) {
+		return "", fmt.Errorf("migrate: invalid migration table name %q", tbl)
+	}
+	return tbl, nil
+}
+
+func isSafeSQLIdent(s string) bool {
+	if s == "" || len(s) > 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if !isIdentChar(s[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func isIdentChar(c byte) bool {
+	if c >= 'a' && c <= 'z' {
+		return true
+	}
+	if c >= 'A' && c <= 'Z' {
+		return true
+	}
+	return (c >= '0' && c <= '9') || c == '_'
 }
 
 // execStmt executes a query cleanly without ignoring the sql.Result value.
@@ -50,35 +94,43 @@ type queryer interface {
 // State ensures the bookkeeping table has the min_compatible column and reads
 // the latest applied (Version, MinCompatible) state without taking the lock.
 func (d *MySQLDriver) State(ctx context.Context) (State, error) {
-	st, err := readMySQLState(ctx, d.DB)
-	if err == nil {
+	tbl, err := d.tableName()
+	if err != nil {
+		return State{}, err
+	}
+	st, rErr := readMySQLState(ctx, d.DB, tbl)
+	if rErr == nil {
 		return st, nil
 	}
-	if ensureErr := ensureMySQLMigrationsTable(ctx, d.DB); ensureErr != nil {
+	if ensureErr := ensureMySQLMigrationsTable(ctx, d.DB, tbl); ensureErr != nil {
 		return State{}, ensureErr
 	}
-	return readMySQLState(ctx, d.DB)
+	return readMySQLState(ctx, d.DB, tbl)
 }
 
 // Lock takes the advisory lock on a pinned connection, ensures the bookkeeping
 // table, and re-reads the highest applied state under the lock.
 func (d *MySQLDriver) Lock(ctx context.Context) (State, error) {
+	tbl, err := d.tableName()
+	if err != nil {
+		return State{}, err
+	}
 	c, err := d.DB.Conn(ctx)
 	if err != nil {
 		return State{}, err
 	}
 	var got sql.NullInt64
-	if err := c.QueryRowContext(ctx, "SELECT GET_LOCK(?, ?)", mysqlMigrateLock, 10).Scan(&got); err != nil {
+	if err := c.QueryRowContext(ctx, "SELECT GET_LOCK(?, ?)", d.lockName(), 10).Scan(&got); err != nil {
 		return State{}, errors.Join(err, c.Close())
 	}
 	if got.Int64 != 1 {
-		return State{}, errors.Join(fmt.Errorf("migrate: could not acquire advisory lock %q", mysqlMigrateLock), c.Close())
+		return State{}, errors.Join(fmt.Errorf("migrate: could not acquire advisory lock %q", d.lockName()), c.Close())
 	}
 	d.conn = c
-	if err := ensureMySQLMigrationsTable(ctx, c); err != nil {
+	if err := ensureMySQLMigrationsTable(ctx, c, tbl); err != nil {
 		return State{}, errors.Join(err, d.Unlock(ctx, false))
 	}
-	st, err := readMySQLState(ctx, c)
+	st, err := readMySQLState(ctx, c, tbl)
 	if err != nil {
 		return State{}, errors.Join(err, d.Unlock(ctx, false))
 	}
@@ -88,14 +140,18 @@ func (d *MySQLDriver) Lock(ctx context.Context) (State, error) {
 // Apply runs the migration's steps (each auto-committing) and records its
 // version along with the computed minCompatible floor.
 func (d *MySQLDriver) Apply(ctx context.Context, m Migration, minCompatible int) error {
+	tbl, err := d.tableName()
+	if err != nil {
+		return err
+	}
 	for idx := range m.Steps {
 		if err := execStmt(ctx, d.conn, m.Steps[idx]); err != nil {
 			return err
 		}
 	}
-	return execStmt(ctx, d.conn,
-		"INSERT INTO schema_migrations (version, applied_at, min_compatible) VALUES (?, ?, ?)",
-		m.Version, time.Now().Unix(), minCompatible)
+	// #nosec G202 -- tbl is validated by isSafeSQLIdent to match ^[A-Za-z0-9_]+$
+	q := "INSERT INTO `" + tbl + "` (version, applied_at, min_compatible) VALUES (?, ?, ?)"
+	return execStmt(ctx, d.conn, q, m.Version, time.Now().Unix(), minCompatible)
 }
 
 // Unlock releases the advisory lock and returns the connection. MySQL DDL
@@ -104,31 +160,40 @@ func (d *MySQLDriver) Unlock(ctx context.Context, ok bool) error {
 	if d.conn == nil {
 		return nil
 	}
-	if d.conn == nil {
-		return nil
-	}
 	c := d.conn
 	d.conn = nil
-	_, err := c.ExecContext(ctx, "SELECT RELEASE_LOCK(?)", mysqlMigrateLock)
+	res, err := c.ExecContext(ctx, "SELECT RELEASE_LOCK(?)", d.lockName())
+	if err == nil && res == nil && ok {
+		err = errors.New("migrate: nil release lock result")
+	}
 	if cerr := c.Close(); err == nil {
 		err = cerr
 	}
 	return err
 }
 
-func ensureMySQLMigrationsTable(ctx context.Context, ex execer) error {
-	if err := execStmt(ctx, ex, schemaMigrationsDDL); err != nil {
+func ensureMySQLMigrationsTable(ctx context.Context, ex execer, tbl string) error {
+	// #nosec G202 -- tbl is validated by isSafeSQLIdent to match ^[A-Za-z0-9_]+$
+	ddl := "CREATE TABLE IF NOT EXISTS `" + tbl + "` (" +
+		"version INT UNSIGNED NOT NULL, " +
+		"applied_at BIGINT NOT NULL, " +
+		"min_compatible INT UNSIGNED DEFAULT NULL, " +
+		"PRIMARY KEY (version)" +
+		") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+	if err := execStmt(ctx, ex, ddl); err != nil {
 		return err
 	}
-	return execStmt(ctx, ex, schemaMigrationsCompatAlter)
+	// #nosec G202 -- tbl is validated by isSafeSQLIdent to match ^[A-Za-z0-9_]+$
+	alter := "ALTER TABLE `" + tbl + "` ADD COLUMN IF NOT EXISTS min_compatible INT UNSIGNED DEFAULT NULL"
+	return execStmt(ctx, ex, alter)
 }
 
-func readMySQLState(ctx context.Context, q queryer) (State, error) {
+func readMySQLState(ctx context.Context, q queryer, tbl string) (State, error) {
 	var ver int
 	var minCompat sql.NullInt64
-	err := q.QueryRowContext(ctx,
-		"SELECT version, COALESCE(min_compatible, version) FROM schema_migrations ORDER BY version DESC LIMIT 1").
-		Scan(&ver, &minCompat)
+	// #nosec G202 -- tbl is validated by isSafeSQLIdent to match ^[A-Za-z0-9_]+$
+	query := "SELECT version, COALESCE(min_compatible, version) FROM `" + tbl + "` ORDER BY version DESC LIMIT 1"
+	err := q.QueryRowContext(ctx, query).Scan(&ver, &minCompat)
 	if errors.Is(err, sql.ErrNoRows) {
 		return State{}, nil
 	}

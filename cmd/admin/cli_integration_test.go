@@ -27,7 +27,7 @@ type cliTestEnv struct {
 	cfg *config.Config
 }
 
-func openCLITestDB(t *testing.T) *sql.DB {
+func openCLITestDB(t *testing.T) (*sql.DB, string) {
 	t.Helper()
 	dsn := os.Getenv("HERMEX_TEST_MYSQL_DSN")
 	if dsn == "" {
@@ -48,7 +48,8 @@ func openCLITestDB(t *testing.T) *sql.DB {
 		t.Fatalf("close bootDB: %v", cErr)
 	}
 	cfg.DBName = dbName
-	db, err := sql.Open("mysql", cfg.FormatDSN())
+	testDSN := cfg.FormatDSN()
+	db, err := sql.Open("mysql", testDSN)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +58,7 @@ func openCLITestDB(t *testing.T) *sql.DB {
 			t.Errorf("close db: %v", cErr)
 		}
 	})
-	return db
+	return db, testDSN
 }
 
 func mustCLIExec(t *testing.T, db *sql.DB, query string) {
@@ -95,7 +96,7 @@ func listCLITables(t *testing.T, db *sql.DB) []string {
 
 func newCLITestEnv(t *testing.T) *cliTestEnv {
 	t.Helper()
-	db := openCLITestDB(t)
+	db, dsn := openCLITestDB(t)
 	mustCLIExec(t, db, "SET FOREIGN_KEY_CHECKS=0")
 	for _, tbl := range listCLITables(t, db) {
 		mustCLIExec(t, db, "DROP TABLE IF EXISTS `"+tbl+"`")
@@ -107,9 +108,10 @@ func newCLITestEnv(t *testing.T) *cliTestEnv {
 		t.Fatalf("EnsureSchema: %v", err)
 	}
 	cfg := &config.Config{
-		DataDir:   t.TempDir(),
-		Hostname:  "mail.clitest.test",
-		KeySecret: "cli-test-wrapping-secret-32bytes",
+		DataDir:     t.TempDir(),
+		DatabaseDSN: dsn,
+		Hostname:    "mail.clitest.test",
+		KeySecret:   "cli-test-wrapping-secret-32bytes",
 	}
 	dir.SetKeySecret(cfg.KeyWrapSecret())
 	return &cliTestEnv{t: t, db: db, dir: dir, cfg: cfg}
@@ -574,7 +576,7 @@ func verifyCLISetJMAPSettings(t *testing.T, env *cliTestEnv) {
 }
 
 func verifyMailqLifecycle(t *testing.T, env *cliTestEnv) {
-	sp, err := relay.Open(env.cfg.RelaySpoolPath())
+	sp, err := relay.OpenMariaDB(env.cfg.RelayDSN())
 	if err != nil {
 		t.Fatalf("relay.Open: %v", err)
 	}

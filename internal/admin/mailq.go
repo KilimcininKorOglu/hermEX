@@ -21,13 +21,11 @@ type MailQueue interface {
 }
 
 // relaySpool is the production MailQueue: it opens the shared relay spool at the
-// configured path for each call and closes it before returning, matching how the
-// mailbox store accesses per-mailbox stores (SQLite WAL handles the concurrency
-// with the relay worker that drains the same spool). It holds no state.
-type relaySpool struct{ path string }
+// configured DSN/path for each call and closes it before returning.
+type relaySpool struct{ target string }
 
-func withRelaySpool(path string, fn func(*relay.Spool) error) error {
-	sp, err := relay.Open(path)
+func withRelaySpool(target string, fn func(*relay.Spool) error) error {
+	sp, err := relay.Open(target)
 	if err != nil {
 		return err
 	}
@@ -39,7 +37,7 @@ func withRelaySpool(path string, fn func(*relay.Spool) error) error {
 }
 
 func (rs relaySpool) List() (entries []relay.QueueEntry, err error) {
-	err = withRelaySpool(rs.path, func(sp *relay.Spool) error {
+	err = withRelaySpool(rs.target, func(sp *relay.Spool) error {
 		var lerr error
 		entries, lerr = sp.List()
 		return lerr
@@ -48,13 +46,13 @@ func (rs relaySpool) List() (entries []relay.QueueEntry, err error) {
 }
 
 func (rs relaySpool) RetryNow(recipientID int64) error {
-	return withRelaySpool(rs.path, func(sp *relay.Spool) error {
+	return withRelaySpool(rs.target, func(sp *relay.Spool) error {
 		return sp.RetryNow(recipientID, time.Now())
 	})
 }
 
 func (rs relaySpool) Delete(recipientID int64) error {
-	return withRelaySpool(rs.path, func(sp *relay.Spool) error {
+	return withRelaySpool(rs.target, func(sp *relay.Spool) error {
 		return sp.Delete(recipientID)
 	})
 }

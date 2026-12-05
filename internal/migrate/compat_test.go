@@ -103,6 +103,35 @@ func TestMySQLExpandAndContractRollingUpdate(t *testing.T) {
 	}
 }
 
+func TestMySQLCustomTableAndLockIsolation(t *testing.T) {
+	db := openMySQL(t)
+	mustExecCompatSQL(t, db, `DROP TABLE IF EXISTS custom_relay_migrations`)
+	mustExecCompatSQL(t, db, `DROP TABLE IF EXISTS custom_relay_t`)
+	t.Cleanup(func() {
+		mustExecCompatSQL(t, db, `DROP TABLE IF EXISTS custom_relay_migrations`)
+		mustExecCompatSQL(t, db, `DROP TABLE IF EXISTS custom_relay_t`)
+	})
+
+	drv := &MySQLDriver{DB: db, Table: "custom_relay_migrations", LockName: "hermex_test_custom_lock"}
+	migs := []Migration{{Version: 1, Steps: []string{`CREATE TABLE IF NOT EXISTS custom_relay_t (id INT PRIMARY KEY)`}}}
+	if err := Run(context.Background(), drv, 0, migs); err != nil {
+		t.Fatalf("custom MySQLDriver Run failed: %v", err)
+	}
+	var gotVer int
+	if err := db.QueryRow(`SELECT version FROM custom_relay_migrations ORDER BY version DESC LIMIT 1`).Scan(&gotVer); err != nil || gotVer != 1 {
+		t.Fatalf("custom_relay_migrations version = %d (err %v), want 1", gotVer, err)
+	}
+
+	badDrv := &MySQLDriver{DB: db, Table: "bad;table"}
+	if err := Run(context.Background(), badDrv, 0, migs); err == nil {
+		t.Fatal("invalid table identifier should be rejected")
+	}
+	var afterVer int
+	if err := db.QueryRow(`SELECT version FROM custom_relay_migrations ORDER BY version DESC LIMIT 1`).Scan(&afterVer); err != nil || afterVer != 1 {
+		t.Fatalf("custom_relay_migrations changed after invalid table refusal: %d (err %v), want 1", afterVer, err)
+	}
+}
+
 func TestLoadFSDirectivesAndErrors(t *testing.T) {
 	fsys := fstest.MapFS{
 		"m/0001_init.sql":     {Data: []byte("CREATE TABLE t (id INT);")},
@@ -141,6 +170,7 @@ func TestRepoMigrationsBreakingDDLHaveContract(t *testing.T) {
 	}{
 		{"../directory/migrations", 1},
 		{"../relay/migrations", 1},
+		{"../relay/migrations/mariadb", 1},
 		{"migrations/objects", 25},
 		{"migrations/index", 5},
 	}

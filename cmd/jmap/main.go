@@ -105,7 +105,7 @@ func openDirectory(cfgPath string) (*config.Config, *sql.DB, *directory.SQLDirec
 }
 
 func openSpool(cfg *config.Config, dir *directory.SQLDirectory, logger *logging.Logger) *relay.Spool {
-	spool, err := relay.Open(cfg.RelaySpoolPath())
+	spool, err := relay.OpenMariaDB(cfg.RelayDSN())
 	if err != nil {
 		log.Fatalf("hermex-jmap: open relay spool: %v", err)
 	}

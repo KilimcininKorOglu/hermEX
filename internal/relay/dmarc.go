@@ -40,13 +40,21 @@ func (s *Spool) RecordDMARC(now time.Time, o DMARCObservation) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(`
+	day := now.UTC().Format(dayFormat)
+	if s.mysql {
+		hash := dmarcCounterHash(o, dkim, spf)
+		return execRelayStmt(s.db, `
+INSERT INTO relay_dmarc_counters (report_day, policy_domain, key_hash, source_ip, envelope_from, dkim_eval, spf_eval, disposition, dkim_results, spf_results, messages)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+ON DUPLICATE KEY UPDATE messages = messages + 1`,
+			day, o.PolicyDomain, hash, o.SourceIP, o.EnvelopeFrom, o.DKIM, o.SPF, o.Disposition, dkim, spf)
+	}
+	return execRelayStmt(s.db, `
 INSERT INTO dmarc_counters (report_day, policy_domain, source_ip, envelope_from, dkim_eval, spf_eval, disposition, dkim_results, spf_results, messages)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
 ON CONFLICT(report_day, policy_domain, source_ip, envelope_from, dkim_eval, spf_eval, disposition, dkim_results, spf_results)
 DO UPDATE SET messages = messages + 1`,
-		now.UTC().Format(dayFormat), o.PolicyDomain, o.SourceIP, o.EnvelopeFrom, o.DKIM, o.SPF, o.Disposition, dkim, spf)
-	return err
+		day, o.PolicyDomain, o.SourceIP, o.EnvelopeFrom, o.DKIM, o.SPF, o.Disposition, dkim, spf)
 }
 
 // encodeAuthResults renders a result list as the JSON a counter row stores, keeping
@@ -71,11 +79,12 @@ func encodeAuthResults(in []mailreport.AuthResult) (string, error) {
 // recorded and no report is due.
 func (s *Spool) DMARCRecords(day time.Time, policyDomain string) (got []mailreport.Record, err error) {
 	d := day.UTC().Truncate(24 * time.Hour).Format(dayFormat)
+	// #nosec G202 -- s.table returns fixed literal table name
 	rows, err := s.db.Query(`
 SELECT source_ip, envelope_from, dkim_eval, spf_eval, disposition, dkim_results, spf_results, messages
-  FROM dmarc_counters
+  FROM `+s.table("dmarc_counters")+`
  WHERE report_day = ? AND policy_domain = ?
- ORDER BY source_ip, envelope_from, dkim_eval, spf_eval, disposition, dkim_results, spf_results`,
+ ORDER BY source_ip, envelope_from, dkim_eval, spf_eval, disposition`,
 		d, policyDomain)
 	if err != nil {
 		return nil, err
@@ -103,12 +112,13 @@ SELECT source_ip, envelope_from, dkim_eval, spf_eval, disposition, dkim_results,
 // for the UTC day containing day and whose report has not been dispatched yet.
 func (s *Spool) UnreportedDMARCDomains(day time.Time) (got []string, err error) {
 	d := day.UTC().Truncate(24 * time.Hour).Format(dayFormat)
+	// #nosec G202 -- s.table returns fixed literal table name
 	rows, err := s.db.Query(`
 SELECT DISTINCT c.policy_domain
-  FROM dmarc_counters c
+  FROM `+s.table("dmarc_counters")+` c
  WHERE c.report_day = ?
    AND NOT EXISTS (
-       SELECT 1 FROM dmarc_reports_sent r
+       SELECT 1 FROM `+s.table("dmarc_reports_sent")+` r
         WHERE r.report_day = c.report_day AND r.policy_domain = c.policy_domain)
  ORDER BY c.policy_domain`, d)
 	if err != nil {
@@ -131,20 +141,25 @@ SELECT DISTINCT c.policy_domain
 // same key is ignored.
 func (s *Spool) MarkDMARCReported(day time.Time, policyDomain string, now time.Time) error {
 	d := day.UTC().Truncate(24 * time.Hour).Format(dayFormat)
-	_, err := s.db.Exec(`
+	if s.mysql {
+		return execRelayStmt(s.db, `
+INSERT IGNORE INTO relay_dmarc_reports_sent (report_day, policy_domain, sent_at)
+VALUES (?, ?, ?)`, d, policyDomain, now.Unix())
+	}
+	return execRelayStmt(s.db, `
 INSERT INTO dmarc_reports_sent (report_day, policy_domain, sent_at)
 VALUES (?, ?, ?)
 ON CONFLICT(report_day, policy_domain) DO NOTHING`, d, policyDomain, now.Unix())
-	return err
 }
 
 // PruneDMARCReports deletes DMARC counters and dispatch records for report days
 // strictly before the UTC day containing before, bounding both tables.
 func (s *Spool) PruneDMARCReports(before time.Time) error {
 	cutoff := before.UTC().Truncate(24 * time.Hour).Format(dayFormat)
-	if _, err := s.db.Exec(`DELETE FROM dmarc_counters WHERE report_day < ?`, cutoff); err != nil {
+	// #nosec G202 -- s.table returns fixed literal table name
+	if err := execRelayStmt(s.db, `DELETE FROM `+s.table("dmarc_counters")+` WHERE report_day < ?`, cutoff); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(`DELETE FROM dmarc_reports_sent WHERE report_day < ?`, cutoff)
-	return err
+	// #nosec G202 -- s.table returns fixed literal table name
+	return execRelayStmt(s.db, `DELETE FROM `+s.table("dmarc_reports_sent")+` WHERE report_day < ?`, cutoff)
 }

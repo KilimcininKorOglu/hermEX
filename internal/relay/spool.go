@@ -38,11 +38,13 @@ var spoolMigrationFS embed.FS
 // unversioned spool adopts it as a no-op and records the version.
 var spoolMigrations = migrate.MustLoadFS(spoolMigrationFS, "migrations")
 
-// Spool is the durable outbound queue backed by a single SQLite database. A
-// message row holds the raw bytes once; a recipient row per external address
-// carries that address's own attempt count, next-eligible time, and last error.
+// Spool is the durable outbound queue backed by MariaDB in production (or a
+// single SQLite database in standalone unit tests). A message row holds the raw
+// bytes once; a recipient row per external address carries that address's own
+// attempt count, next-eligible time, and last error.
 type Spool struct {
-	db *sql.DB
+	db    *sql.DB
+	mysql bool
 	// Signer optionally DKIM-signs each message once as it is enqueued, before it fans
 	// out to recipients. nil leaves outbound mail unsigned.
 	Signer Signer
@@ -131,16 +133,18 @@ func dsn(path string) string {
 		fmt.Sprintf("&_pragma=journal_size_limit(%d)", journalSizeLimit)
 }
 
-// Open opens the relay spool at path, creating and initializing it if absent.
-// Every daemon opens the spool at startup, so on a fresh install several create
-// it at once; initlock serializes that.
-func Open(path string) (s *Spool, err error) {
-	unlock, err := initlock.Take(path + ".init-lock")
+// Open opens the relay spool from either a MariaDB DSN (production) or a local
+// SQLite path (isolated unit tests).
+func Open(target string) (s *Spool, err error) {
+	if isMariaDBDSN(target) {
+		return OpenMariaDB(target)
+	}
+	unlock, err := initlock.Take(target + ".init-lock")
 	if err != nil {
 		return nil, err
 	}
 	defer func() { err = errors.Join(err, unlock()) }()
-	db, err := sql.Open("sqlite", dsn(path))
+	db, err := sql.Open("sqlite", dsn(target))
 	if err != nil {
 		return nil, err
 	}
@@ -154,17 +158,17 @@ func Open(path string) (s *Spool, err error) {
 // Close releases the database handle.
 func (s *Spool) Close() error { return s.db.Close() }
 
-// Backup writes a consistent snapshot of the spool to dest via VACUUM INTO, so a
-// live spool holding accepted-but-undelivered outbound mail is captured without a
-// torn copy. VACUUM INTO writes its target in place and refuses an existing one,
-// so the snapshot goes to a fresh name beside dest and is moved over it durably:
-// an interrupted run leaves the previous backup, never a torn one under dest.
+// Backup writes a consistent SQLite snapshot of the spool to dest via VACUUM INTO.
+// MariaDB-backed spools are backed up centrally via backup-db.
 func (s *Spool) Backup(dest string) error {
+	if s.mysql {
+		return errors.New("relay: Backup applies only to SQLite spools; use backup-db for MariaDB")
+	}
 	tmp := filepath.Join(filepath.Dir(dest), "."+filepath.Base(dest)+atomicfile.TempMarker+"vacuum")
 	if err := os.Remove(tmp); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	if _, err := s.db.Exec(`VACUUM INTO ?`, tmp); err != nil {
+	if err := execRelayStmt(s.db, `VACUUM INTO ?`, tmp); err != nil {
 		if rmErr := os.Remove(tmp); rmErr != nil && !os.IsNotExist(rmErr) {
 			return errors.Join(err, rmErr)
 		}
@@ -229,7 +233,8 @@ func (s *Spool) insert(from, ret, envid string, recipients []DSNRecipient, body 
 		return err
 	}
 	defer rollbackTx(tx, &err)
-	res, err := tx.Exec(`INSERT INTO messages (envelope_from, body, enqueued_at, ret, envid) VALUES (?, ?, ?, ?, ?)`,
+	// #nosec G202 -- s.table returns fixed literal table name
+	res, err := tx.Exec(`INSERT INTO `+s.table("messages")+` (envelope_from, body, enqueued_at, ret, envid) VALUES (?, ?, ?, ?, ?)`,
 		from, body, now.Unix(), ret, envid)
 	if err != nil {
 		return err
@@ -238,9 +243,11 @@ func (s *Spool) insert(from, ret, envid string, recipients []DSNRecipient, body 
 	if err != nil {
 		return err
 	}
-	for _, rcpt := range recipients {
-		if _, err := tx.Exec(
-			`INSERT INTO recipients (message_id, recipient, next_attempt, notify, orcpt) VALUES (?, ?, ?, ?, ?)`,
+	for idx := range recipients {
+		rcpt := recipients[idx]
+		// #nosec G202 -- s.table returns fixed literal table name
+		if err := execRelayStmt(tx,
+			`INSERT INTO `+s.table("recipients")+` (message_id, recipient, next_attempt, last_error, notify, orcpt) VALUES (?, ?, ?, '', ?, ?)`,
 			mid, rcpt.Addr, now.Unix(), rcpt.Notify, rcpt.ORCPT); err != nil {
 			return err
 		}
@@ -250,13 +257,11 @@ func (s *Spool) insert(from, ret, envid string, recipients []DSNRecipient, body 
 
 // Claim returns up to limit recipient deliveries whose next-attempt time has
 // arrived (next_attempt <= now), oldest first, so the worker drains the backlog
-// fairly.
-//
-// A row whose delivery was started but never settled is deliberately excluded: it
-// may already have been accepted by the recipient's mail exchanger, and handing it
-// back here would send the message a second time. Unsettled reports those rows for
-// the worker to resolve without a new SMTP session.
+// fairly. Under MariaDB it uses FOR UPDATE SKIP LOCKED inside a short transaction.
 func (s *Spool) Claim(now time.Time, limit int) (got []Item, err error) {
+	if s.mysql {
+		return s.claimMariaDB(now, limit)
+	}
 	rows, err := s.db.Query(`
 SELECT r.id, m.envelope_from, r.recipient, m.body, r.attempts, r.notify
   FROM recipients r JOIN messages m ON m.id = r.message_id
@@ -267,50 +272,61 @@ SELECT r.id, m.envelope_from, r.recipient, m.body, r.attempts, r.notify
 		return nil, err
 	}
 	defer closeRows(rows, &err)
-	var items []Item
-	for rows.Next() {
-		var it Item
-		if err := rows.Scan(&it.RecipientID, &it.From, &it.Recipient, &it.Body, &it.Attempts, &it.Notify); err != nil {
-			return nil, err
-		}
-		items = append(items, it)
+	return scanClaimRows(rows)
+}
+
+// TryMarkStarted atomically claims recipientID for a delivery attempt. It
+// returns (false, nil) when another worker already claimed, delivered, or held
+// the row.
+func (s *Spool) TryMarkStarted(recipientID int64, now time.Time) (bool, error) {
+	if s.mysql {
+		return s.tryMarkStartedMariaDB(recipientID, now)
 	}
-	return items, rows.Err()
+	res, err := s.db.Exec(
+		`UPDATE recipients SET delivery_started = ? WHERE id = ? AND delivery_started = 0 AND delivered = 0 AND held = 0`,
+		now.Unix(), recipientID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }
 
 // MarkStarted records that a delivery attempt for this recipient is under way.
-// It is written before the attempt, because a stamp with no send is recoverable
-// (the sender gets the message back) while a send with no stamp is not (it is
-// sent again).
 func (s *Spool) MarkStarted(recipientID int64, now time.Time) error {
-	_, err := s.db.Exec(`UPDATE recipients SET delivery_started = ? WHERE id = ?`, now.Unix(), recipientID)
-	return err
+	claimed, err := s.TryMarkStarted(recipientID, now)
+	if err != nil {
+		return err
+	}
+	if !claimed {
+		return errors.New("relay: recipient already claimed or settled")
+	}
+	return nil
 }
 
 // ClearStarted removes the in-flight stamp after an attempt that answered with a
-// failure. The outcome is known, so the stamp has nothing left to record and the
-// row returns to the ordinary retry path.
+// failure.
 func (s *Spool) ClearStarted(recipientID int64) error {
-	_, err := s.db.Exec(`UPDATE recipients SET delivery_started = 0 WHERE id = ?`, recipientID)
-	return err
+	// #nosec G202 -- s.table returns fixed literal table name
+	return execRelayStmt(s.db, `UPDATE `+s.table("recipients")+` SET delivery_started = 0 WHERE id = ?`, recipientID)
 }
 
 // MarkDelivered records that the recipient's mail exchanger accepted the message.
-// From here the only thing left is removing the row, which Unsettled lets a later
-// pass retry without opening a second SMTP session.
 func (s *Spool) MarkDelivered(recipientID int64) error {
-	_, err := s.db.Exec(`UPDATE recipients SET delivered = 1 WHERE id = ?`, recipientID)
-	return err
+	// #nosec G202 -- s.table returns fixed literal table name
+	return execRelayStmt(s.db, `UPDATE `+s.table("recipients")+` SET delivered = 1 WHERE id = ?`, recipientID)
 }
 
 // Unsettled returns every recipient whose delivery was started or completed but
-// whose row was never removed, oldest first. Delivered separates the two cases the
-// worker must treat differently: a delivered row needs only its settle retried,
-// while a started-but-not-delivered row has an unknowable outcome.
+// whose row was never removed, oldest first.
 func (s *Spool) Unsettled() (got []Item, err error) {
+	// #nosec G202 -- s.table returns fixed literal table name
 	rows, err := s.db.Query(`
 SELECT r.id, m.envelope_from, r.recipient, m.body, r.attempts, r.notify, r.delivered
-  FROM recipients r JOIN messages m ON m.id = r.message_id
+  FROM ` + s.table("recipients") + ` r JOIN ` + s.table("messages") + ` m ON m.id = r.message_id
  WHERE r.delivery_started > 0 OR r.delivered > 0
  ORDER BY r.id`)
 	if err != nil {
@@ -334,37 +350,33 @@ SELECT r.id, m.envelope_from, r.recipient, m.body, r.attempts, r.notify, r.deliv
 // recipient, the message row, and its body, is removed too.
 func (s *Spool) Sent(recipientID int64) error { return s.settle(recipientID) }
 
-// Fail removes a permanently undeliverable recipient. Like Sent it drops the
-// message body once no recipient remains; the caller is responsible for emitting
-// the bounce before calling it.
+// Fail removes a permanently undeliverable recipient.
 func (s *Spool) Fail(recipientID int64) error { return s.settle(recipientID) }
 
 // Retry reschedules a recipient after a transient failure, recording the next
 // eligible time, the incremented attempt count, and the error that deferred it.
 func (s *Spool) Retry(recipientID int64, nextAttempt time.Time, lastErr string) error {
-	_, err := s.db.Exec(
-		`UPDATE recipients SET attempts = attempts + 1, next_attempt = ?, last_error = ? WHERE id = ?`,
+	// #nosec G202 -- s.table returns fixed literal table name
+	return execRelayStmt(s.db,
+		`UPDATE `+s.table("recipients")+` SET attempts = attempts + 1, next_attempt = ?, last_error = ? WHERE id = ?`,
 		nextAttempt.Unix(), lastErr, recipientID)
-	return err
 }
 
-// Hold parks a recipient whose delivery failed inside this server. Unlike Retry it
-// leaves the attempt count alone, and Claim skips the row until RetryNow releases
-// it, so the message is neither retried into the same fault nor bounced.
+// Hold parks a recipient whose delivery failed inside this server.
 func (s *Spool) Hold(recipientID int64, lastErr string) error {
-	_, err := s.db.Exec(`UPDATE recipients SET held = 1, last_error = ? WHERE id = ?`, lastErr, recipientID)
-	return err
+	// #nosec G202 -- s.table returns fixed literal table name
+	return execRelayStmt(s.db, `UPDATE `+s.table("recipients")+` SET held = 1, last_error = ? WHERE id = ?`, lastErr, recipientID)
 }
 
 // List returns every queued recipient delivery joined with its message, newest
-// enqueue first, for the administrative mail-queue view. It reads all rows: the
-// outbound spool is a transient backlog, not a mailbox, so no pagination.
+// enqueue first, for the administrative mail-queue view.
 func (s *Spool) List() (got []QueueEntry, err error) {
+	// #nosec G202 -- s.table returns fixed literal table name
 	rows, err := s.db.Query(`
 SELECT r.id, m.id, m.envelope_from, r.recipient, r.attempts,
        m.enqueued_at, r.next_attempt, r.last_error, LENGTH(m.body),
        r.delivery_started, r.delivered, r.held
-  FROM recipients r JOIN messages m ON m.id = r.message_id
+  FROM ` + s.table("recipients") + ` r JOIN ` + s.table("messages") + ` m ON m.id = r.message_id
  ORDER BY m.enqueued_at DESC, r.id`)
 	if err != nil {
 		return nil, err
@@ -386,19 +398,14 @@ SELECT r.id, m.id, m.envelope_from, r.recipient, r.attempts,
 	return out, rows.Err()
 }
 
-// RetryNow makes a deferred recipient eligible for immediate delivery by moving
-// its next-attempt time to when (the worker claims rows whose time has arrived).
-// It is the administrative "flush" action; the attempt count and last error are
-// kept so the delivery history is preserved. A recipient already gone is a no-op.
+// RetryNow makes a deferred recipient eligible for immediate delivery.
 func (s *Spool) RetryNow(recipientID int64, when time.Time) error {
-	_, err := s.db.Exec(`UPDATE recipients SET next_attempt = ?, held = 0 WHERE id = ?`,
+	// #nosec G202 -- s.table returns fixed literal table name
+	return execRelayStmt(s.db, `UPDATE `+s.table("recipients")+` SET next_attempt = ?, held = 0 WHERE id = ?`,
 		when.Unix(), recipientID)
-	return err
 }
 
-// Delete removes a queued recipient at an administrator's request, dropping the
-// message body once no recipient remains, without emitting a bounce (unlike
-// Fail, the worker's permanent-failure path). A recipient already gone is a no-op.
+// Delete removes a queued recipient at an administrator's request.
 func (s *Spool) Delete(recipientID int64) error { return s.settle(recipientID) }
 
 // settle deletes a recipient row and, when its message has no recipients left,
@@ -410,21 +417,25 @@ func (s *Spool) settle(recipientID int64) (err error) {
 	}
 	defer rollbackTx(tx, &err)
 	var mid int64
-	if err := tx.QueryRow(`SELECT message_id FROM recipients WHERE id = ?`, recipientID).Scan(&mid); err != nil {
+	// #nosec G202 -- s.table returns fixed literal table name
+	if err := tx.QueryRow(`SELECT message_id FROM `+s.table("recipients")+` WHERE id = ?`, recipientID).Scan(&mid); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM recipients WHERE id = ?`, recipientID); err != nil {
+	// #nosec G202 -- s.table returns fixed literal table name
+	if err := execRelayStmt(tx, `DELETE FROM `+s.table("recipients")+` WHERE id = ?`, recipientID); err != nil {
 		return err
 	}
 	var remaining int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM recipients WHERE message_id = ?`, mid).Scan(&remaining); err != nil {
+	// #nosec G202 -- s.table returns fixed literal table name
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM `+s.table("recipients")+` WHERE message_id = ?`, mid).Scan(&remaining); err != nil {
 		return err
 	}
 	if remaining == 0 {
-		if _, err := tx.Exec(`DELETE FROM messages WHERE id = ?`, mid); err != nil {
+		// #nosec G202 -- s.table returns fixed literal table name
+		if err := execRelayStmt(tx, `DELETE FROM `+s.table("messages")+` WHERE id = ?`, mid); err != nil {
 			return err
 		}
 	}
@@ -435,24 +446,12 @@ func (s *Spool) settle(recipientID int64) (err error) {
 	return nil
 }
 
-// reclaimWhenDrained returns the spool database and its write-ahead log to their
-// empty size once the spool holds no message at all. A message row holds the
-// whole body, so both files keep the size of the largest message until something
-// reclaims them: journal_size_limit alone leaves the log at that bound, and
-// SQLite never shrinks the database file without VACUUM.
-//
-// A drained spool is the one moment this is safe and cheap. No reader is
-// streaming a message body, the database holds almost no live data, and the
-// exclusive lock VACUUM takes delays nobody because nothing is queued.
-//
-// The order matters. In WAL mode VACUUM rewrites the database into the log, so
-// the file on disk only shrinks once the checkpoint lands; running the
-// checkpoint first would leave the database at its old size.
-//
-// Both steps run after the settle is committed, so a failure must not fail the
-// caller: the recipient is already settled and a retry would settle it twice. A
-// refused step is recorded, and the next drain reclaims the files.
+// reclaimWhenDrained returns the SQLite spool database and its write-ahead log
+// to their empty size once the spool holds no message at all.
 func (s *Spool) reclaimWhenDrained() {
+	if s.mysql {
+		return
+	}
 	var messages int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM messages`).Scan(&messages); err != nil {
 		s.logSwallowed("count the queued messages", err)
@@ -461,11 +460,11 @@ func (s *Spool) reclaimWhenDrained() {
 	if messages != 0 {
 		return
 	}
-	if _, err := s.db.Exec(`VACUUM`); err != nil {
+	if err := execRelayStmt(s.db, `VACUUM`); err != nil {
 		s.logSwallowed("compact the spool database", err)
 		return
 	}
-	if _, err := s.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+	if err := execRelayStmt(s.db, `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
 		s.logSwallowed("truncate the write-ahead log", err)
 	}
 }

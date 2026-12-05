@@ -1924,6 +1924,7 @@ type fakePaths struct{ root string }
 func (p fakePaths) HomedirFor(domain string) string  { return p.root + "/dom/" + domain }
 func (p fakePaths) MaildirFor(address string) string { return p.root + "/mbox/" + address }
 func (p fakePaths) RelaySpoolPath() string           { return p.root + "/relay.sqlite3" }
+func (p fakePaths) RelayDSN() string                 { return p.RelaySpoolPath() }
 func (p fakePaths) AntispamModelPath() string        { return p.root + "/antispam-model.json" }
 func (p fakePaths) AntispamRulesPath() string        { return p.root + "/antispam-rules.cf" }
 func (p fakePaths) ModerationPath(id int64) string {

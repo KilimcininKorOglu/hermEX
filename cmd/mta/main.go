@@ -176,12 +176,16 @@ func (d *mtaDaemon) wireDelivery() {
 	mta.EnableDLP(d.dir, d.cfg.ModerationPath, d.cfg.Hostname, d.logger)
 	mta.EnableSieve(d.dir, d.logger)
 
-	// The outbound relay spool holds external recipients of authenticated
-	// submissions until the relay worker delivers them. A single spool serves all
-	// users; it lives under the data root alongside the mailbox stores.
-	spool, err := relay.Open(d.cfg.RelaySpoolPath())
+	// The outbound relay spool holds external recipients in MariaDB so multiple
+	// MTA nodes share the queue via FOR UPDATE SKIP LOCKED.
+	spool, err := relay.OpenMariaDB(d.cfg.RelayDSN())
 	if err != nil {
 		log.Fatalf("hermex-mta: open relay spool: %v", err)
+	}
+	if imported, mErr := relay.MigrateLegacySQLite(spool, d.cfg.RelaySpoolPath(), d.logger); mErr != nil {
+		log.Fatalf("hermex-mta: migrate legacy relay spool: %v", mErr)
+	} else if imported > 0 && d.logger == nil {
+		log.Printf("hermex-mta: migrated %d legacy relay spool items to MariaDB", imported)
 	}
 	// DKIM-sign outbound mail with the sending domain's enabled key as it is spooled.
 	spool.Signer = &dkimsign.Signer{Keys: d.dir, Logger: d.logger}

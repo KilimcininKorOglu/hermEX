@@ -17,13 +17,20 @@ const dayFormat = "2006-01-02"
 // outcomes accumulate. It satisfies the worker's TLSReporter, letting the spool
 // double as the report store.
 func (s *Spool) RecordTLS(now time.Time, policyDomain, policyType, mxHost, resultType string) error {
-	_, err := s.db.Exec(`
+	day := now.UTC().Format(dayFormat)
+	if s.mysql {
+		return execRelayStmt(s.db, `
+INSERT INTO relay_tlsrpt_counters (report_day, policy_domain, policy_type, mx_host, result_type, sessions)
+VALUES (?, ?, ?, ?, ?, 1)
+ON DUPLICATE KEY UPDATE sessions = sessions + 1`,
+			day, policyDomain, policyType, mxHost, resultType)
+	}
+	return execRelayStmt(s.db, `
 INSERT INTO tlsrpt_counters (report_day, policy_domain, policy_type, mx_host, result_type, sessions)
 VALUES (?, ?, ?, ?, ?, 1)
 ON CONFLICT(report_day, policy_domain, policy_type, mx_host, result_type)
 DO UPDATE SET sessions = sessions + 1`,
-		now.UTC().Format(dayFormat), policyDomain, policyType, mxHost, resultType)
-	return err
+		day, policyDomain, policyType, mxHost, resultType)
 }
 
 // TLSReport assembles the daily aggregate TLS report (RFC 8460 §4.4) for one
@@ -34,9 +41,10 @@ DO UPDATE SET sessions = sessions + 1`,
 // report. org, contact, and reportID populate the report's identifying fields.
 func (s *Spool) TLSReport(day time.Time, policyDomain, org, contact, reportID string) (got *tlsrpt.Report, err error) {
 	d := day.UTC().Truncate(24 * time.Hour)
+	// #nosec G202 -- s.table returns fixed literal table name
 	rows, err := s.db.Query(`
 SELECT policy_type, mx_host, result_type, sessions
-  FROM tlsrpt_counters
+  FROM `+s.table("tlsrpt_counters")+`
  WHERE report_day = ? AND policy_domain = ?
  ORDER BY policy_type, mx_host, result_type`,
 		d.Format(dayFormat), policyDomain)
@@ -104,12 +112,13 @@ SELECT policy_type, mx_host, result_type, sessions
 // report per domain.
 func (s *Spool) UnreportedDomains(day time.Time) (got []string, err error) {
 	d := day.UTC().Truncate(24 * time.Hour).Format(dayFormat)
+	// #nosec G202 -- s.table returns fixed literal table name
 	rows, err := s.db.Query(`
 SELECT DISTINCT c.policy_domain
-  FROM tlsrpt_counters c
+  FROM `+s.table("tlsrpt_counters")+` c
  WHERE c.report_day = ?
    AND NOT EXISTS (
-       SELECT 1 FROM tlsrpt_reports_sent r
+       SELECT 1 FROM `+s.table("tlsrpt_reports_sent")+` r
         WHERE r.report_day = c.report_day AND r.policy_domain = c.policy_domain)
  ORDER BY c.policy_domain`, d)
 	if err != nil {
@@ -132,11 +141,15 @@ SELECT DISTINCT c.policy_domain
 // call for the same key is ignored.
 func (s *Spool) MarkReported(day time.Time, policyDomain string, now time.Time) error {
 	d := day.UTC().Truncate(24 * time.Hour).Format(dayFormat)
-	_, err := s.db.Exec(`
+	if s.mysql {
+		return execRelayStmt(s.db, `
+INSERT IGNORE INTO relay_tlsrpt_reports_sent (report_day, policy_domain, sent_at)
+VALUES (?, ?, ?)`, d, policyDomain, now.Unix())
+	}
+	return execRelayStmt(s.db, `
 INSERT INTO tlsrpt_reports_sent (report_day, policy_domain, sent_at)
 VALUES (?, ?, ?)
 ON CONFLICT(report_day, policy_domain) DO NOTHING`, d, policyDomain, now.Unix())
-	return err
 }
 
 // PruneTLSReports deletes TLS-RPT counters and dispatch records for report days
@@ -144,9 +157,10 @@ ON CONFLICT(report_day, policy_domain) DO NOTHING`, d, policyDomain, now.Unix())
 // sent for the previous day, so a retention window of a few days is ample.
 func (s *Spool) PruneTLSReports(before time.Time) error {
 	cutoff := before.UTC().Truncate(24 * time.Hour).Format(dayFormat)
-	if _, err := s.db.Exec(`DELETE FROM tlsrpt_counters WHERE report_day < ?`, cutoff); err != nil {
+	// #nosec G202 -- s.table returns fixed literal table name
+	if err := execRelayStmt(s.db, `DELETE FROM `+s.table("tlsrpt_counters")+` WHERE report_day < ?`, cutoff); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(`DELETE FROM tlsrpt_reports_sent WHERE report_day < ?`, cutoff)
-	return err
+	// #nosec G202 -- s.table returns fixed literal table name
+	return execRelayStmt(s.db, `DELETE FROM `+s.table("tlsrpt_reports_sent")+` WHERE report_day < ?`, cutoff)
 }

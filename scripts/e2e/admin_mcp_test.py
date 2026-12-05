@@ -609,6 +609,9 @@ def verify_mcp_ops_and_status(cfg: AdminMCPConfig, token: str, sid: str) -> None
     rel_rejected = st_rel == 200 and (bool(res_rel.get("isError")) or bool((d_rel or {}).get("error")))
     record("MCP_backup_db_rejects_relative_output", rel_rejected, f"status={st_rel} isError={res_rel.get('isError')}")
 
+    ok_mq, mq_obj = mcp_tool_json(cfg, token, sid, 64, "mailq")
+    record("MCP_mailq_mariadb_spool", bool(ok_mq and isinstance(mq_obj, list)), f"ok={ok_mq} len={len(mq_obj) if isinstance(mq_obj, list) else mq_obj}")
+
 
 def exercise_sieve_jmap_mcp(cfg: AdminMCPConfig, hdrs: dict[str, str], token: str, sid: str) -> None:
     verify_mcp_system_sieve_jmap(cfg, token, sid)

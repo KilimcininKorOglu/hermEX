@@ -47,7 +47,7 @@ func queueEntryStatus(e relay.QueueEntry) string {
 }
 
 func runMailq(c *cmdContext) {
-	sp, err := relay.Open(c.cfg.RelaySpoolPath())
+	sp, err := relay.OpenMariaDB(c.cfg.RelayDSN())
 	if err != nil {
 		log.Fatalf("hermex-admin: mailq: open spool: %v", err)
 	}
@@ -69,7 +69,7 @@ func runMailq(c *cmdContext) {
 }
 
 func runFlushQueue(c *cmdContext) {
-	sp, err := relay.Open(c.cfg.RelaySpoolPath())
+	sp, err := relay.OpenMariaDB(c.cfg.RelayDSN())
 	if err != nil {
 		log.Fatalf("hermex-admin: flush-queue: open spool: %v", err)
 	}
@@ -117,7 +117,7 @@ func flushAllItems(sp *relay.Spool, now time.Time) error {
 }
 
 func runDeleteQueueItem(c *cmdContext) {
-	sp, err := relay.Open(c.cfg.RelaySpoolPath())
+	sp, err := relay.OpenMariaDB(c.cfg.RelayDSN())
 	if err != nil {
 		log.Fatalf("hermex-admin: delete-queue-item: open spool: %v", err)
 	}

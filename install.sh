@@ -325,6 +325,7 @@ write_config() {
   "webmail_dist": "${PREFIX}/current/webmail",
   "acme_storage": "${STATE}/acme",
   "log_database_dsn": "",
+  "relay_database_dsn": "",
   "log_spill_dir": "${STATE}/spill",
   "clamd_addr": "unix://$(clamd_socket)",
   "health_addrs": {$(health_addrs_json)
@@ -783,6 +784,7 @@ defaults = {
     "jmap_addr": "127.0.0.1:8609",
     "gateway_backend_jmap": "https://127.0.0.1:8609",
     "log_database_dsn": "",
+    "relay_database_dsn": "",
 }
 for k, v in defaults.items():
     if k not in cfg:
@@ -841,12 +843,12 @@ read_schema_compat() {
 }
 
 # check_rollback_schema refuses a rollback across a Contract migration of the
-# relay spool or mailbox stores, while allowing rollback across Expand steps
-# whose min_compatible floor is <= the previous release version.
+# per-mailbox stores, while allowing rollback across Expand steps whose
+# min_compatible floor is <= the previous release version.
 check_rollback_schema() {
 	local previous="$PREFIX/releases/$1/SCHEMA" current="$PREFIX/releases/$2/SCHEMA" db prev_ver prev_min curr_ver curr_min
 	[[ -s "$previous" && -s "$current" ]] || die "a release lacks its SCHEMA list; cannot tell whether a rollback is safe"
-	for db in relay objects index; do
+	for db in objects index; do
 		read_schema_compat "$previous" "$db" prev_ver prev_min
 		read_schema_compat "$current" "$db" curr_ver curr_min
 		((prev_ver >= curr_min)) ||
@@ -855,14 +857,17 @@ check_rollback_schema() {
 }
 
 # directory_needs_db_restore returns 0 when rolling back across a Contract
-# migration of the directory database (or when --restore-db is requested),
-# and 1 when the older binary is compatible with the live Expand schema.
+# migration of the MariaDB schemas (directory or relay), or when --restore-db is
+# requested, and 1 when the older binary is compatible with the live Expand schema.
 directory_needs_db_restore() {
-	local previous="$PREFIX/releases/$1/SCHEMA" current="$PREFIX/releases/$2/SCHEMA" prev_ver prev_min curr_ver curr_min
+	local previous="$PREFIX/releases/$1/SCHEMA" current="$PREFIX/releases/$2/SCHEMA" db prev_ver prev_min curr_ver curr_min
 	[[ "$ARG_RESTORE_DB" == "yes" ]] && return 0
-	read_schema_compat "$previous" "directory" prev_ver prev_min
-	read_schema_compat "$current" "directory" curr_ver curr_min
-	((prev_ver < curr_min))
+	for db in directory relay; do
+		read_schema_compat "$previous" "$db" prev_ver prev_min
+		read_schema_compat "$current" "$db" curr_ver curr_min
+		((prev_ver < curr_min)) && return 0
+	done
+	return 1
 }
 
 cmd_rollback() {

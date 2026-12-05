@@ -147,7 +147,7 @@ func openDirectory(cfgPath string) (*config.Config, *sql.DB, *directory.SQLDirec
 // openSpool opens the shared relay spool the MTA drains. External recipients of
 // submitted mail are enqueued there; without it native Outlook would send local-only.
 func openSpool(cfg *config.Config) *relay.Spool {
-	spool, err := relay.Open(cfg.RelaySpoolPath())
+	spool, err := relay.OpenMariaDB(cfg.RelayDSN())
 	if err != nil {
 		log.Fatalf("hermex-mapi: open relay spool: %v", err)
 	}

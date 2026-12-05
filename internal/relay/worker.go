@@ -398,13 +398,14 @@ func (w *Worker) ProcessDue(ctx context.Context, now time.Time) (sent int, err e
 // attempt delivers one claimed recipient once and settles it. A store error stops
 // the pass and is returned; a delivery failure only defers that recipient.
 func (w *Worker) attempt(it Item, now time.Time) (bool, error) {
-	// Stamp the attempt before handing the message to delivery. A stamp with no
-	// send is recoverable (the sender gets the message back); a send with no
-	// stamp is not, because nothing then stops the next pass from sending it
-	// again. A failure to write the stamp leaves the row untouched and
-	// undelivered, so the pass simply stops.
-	if me := w.Spool.MarkStarted(it.RecipientID, now); me != nil {
+	// Atomically claim the row before delivering. When another relay worker on
+	// a sibling node already claimed, delivered, or held it, skip without sending.
+	claimed, me := w.Spool.TryMarkStarted(it.RecipientID, now)
+	if me != nil {
 		return false, me
+	}
+	if !claimed {
+		return false, nil
 	}
 	// A panic while delivering this recipient is its failed attempt, not the end of
 	// the daemon: the row is still queued, so a crash would repeat on every start.

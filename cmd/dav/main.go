@@ -137,7 +137,7 @@ func openDirectory(cfgPath string) (*config.Config, *sql.DB, *directory.SQLDirec
 // messages with external recipients are enqueued there, DKIM-signed with the sending
 // domain's key as they are spooled (RFC 6638 §5).
 func openSpool(cfg *config.Config, dir *directory.SQLDirectory, logger *logging.Logger) *relay.Spool {
-	spool, err := relay.Open(cfg.RelaySpoolPath())
+	spool, err := relay.OpenMariaDB(cfg.RelayDSN())
 	if err != nil {
 		log.Fatalf("hermex-dav: open relay spool: %v", err)
 	}
