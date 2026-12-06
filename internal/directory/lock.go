@@ -49,6 +49,9 @@ const (
 	// LockAlertEval guards periodic threshold alert evaluation so only one admin
 	// pod fires or resolves alerts per interval.
 	LockAlertEval = "hermex_alert_eval"
+	// LockBackupScheduler guards the scheduled backup loop so only one admin
+	// pod runs a due backup policy at a time.
+	LockBackupScheduler = "hermex_backup_scheduler"
 )
 
 // NodeLockName scopes an advisory lock base name by backend node ID while keeping

@@ -35,6 +35,11 @@ const (
 	wrapOTLPHeaders         = "observability-otel-headers"
 	wrapAlertWebhookSecret  = "observability-alert-secret"
 	wrapAlertTargetHeaders  = "observability-alert-headers"
+	wrapBackupS3AccessKey   = "backup-s3-access-key"
+	wrapBackupS3SecretKey   = "backup-s3-secret-key"
+	wrapBackupSFTPKey       = "backup-sftp-private-key"
+	wrapBackupSFTPPass      = "backup-sftp-password"
+	wrapBackupEncryptPass   = "backup-encrypt-passphrase"
 )
 
 // SetKeySecret installs the at-rest wrapping secret for the private keys this
