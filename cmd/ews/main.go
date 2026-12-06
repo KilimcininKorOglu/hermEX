@@ -29,6 +29,7 @@ import (
 	"hermex/internal/mta"
 	"hermex/internal/notify"
 	"hermex/internal/oab"
+	"hermex/internal/oauth2auth"
 	"hermex/internal/objectstore"
 	"hermex/internal/podbridge"
 	"hermex/internal/publicfolder"
@@ -151,6 +152,7 @@ func openDirectory(cfgPath string) (*config.Config, *sql.DB, *directory.SQLDirec
 	}
 	dir.SetLDAPVerifier(ldapauth.New())
 	logger, logClose := logging.Build("hermex-ews", cfg.LogDSN(), cfg.LogSpillDir)
+	dir.SetOAuthVerifier(oauth2auth.NewVerifier(dir, cfg.Hostname, logger))
 	dir.SetLogger(logger)
 	go logging.RunSpillLimit(context.Background(), "hermex-ews", logger, dir.GetLogSpillLimitMB)
 	return cfg, db, dir, logger, logClose

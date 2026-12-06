@@ -35,6 +35,7 @@ import (
 	"hermex/internal/httplimit"
 	"hermex/internal/lifecycle"
 	"hermex/internal/logging"
+	"hermex/internal/oauth2auth"
 	"hermex/internal/serve"
 	"hermex/internal/tlscert"
 )
@@ -53,6 +54,7 @@ func main() {
 	logger, logClose := logging.Build("hermex-gateway", cfg.LogDSN(), cfg.LogSpillDir)
 
 	db, dir := openCertStore(cfg)
+	dir.SetOAuthVerifier(oauth2auth.NewVerifier(dir, cfg.Hostname, logger))
 	dir.SetLogger(logger)
 	podSecret := cfg.InternalPodSecretBytes()
 	router := cluster.NewRouter(cfg.NodeIDValue(), cfg.ClusterEdgeOnly, dir, dir, logger)
@@ -145,8 +147,12 @@ func routeHandlerWithCluster(gw gatewaySettings, clusterCfg gateway.ClusterProxy
 		{Prefix: "/dav/", Target: gw.backendDav},
 		{Prefix: "/.well-known/jmap", Target: gw.backendJmap},
 		{Prefix: "/jmap/", Target: gw.backendJmap},
-		// OpenPGP Web Key Directory (WKD) policy and key endpoints served by webmail.
+		// OpenPGP Web Key Directory (WKD) and OAuth2/OIDC endpoints served by webmail.
 		{Prefix: "/.well-known/openpgpkey/", Target: gw.backendWebmail},
+		{Prefix: "/.well-known/oauth-authorization-server", Target: gw.backendWebmail},
+		{Prefix: "/.well-known/openid-configuration", Target: gw.backendWebmail},
+		{Prefix: "/.well-known/jwks.json", Target: gw.backendWebmail},
+		{Prefix: "/oauth2/", Target: gw.backendWebmail},
 		// TLS reports posted over HTTPS (RFC 8460 §3), the rua=https: target the
 		// admin panel prescribes in each domain's _smtp._tls record.
 		{Prefix: "/tlsrpt", Target: gw.backendMta},

@@ -312,7 +312,7 @@ func (s *Server) handle(conn net.Conn) {
 // a handler abandons the connection.
 func (c *smtpConn) loop() {
 	for {
-		line, err := netline.ReadLine(c.tp.R, c.srv.commandLineLimit())
+		line, err := c.readSMTPCommandLine()
 		if errors.Is(err, errLineTooLong) {
 			c.reply(500, "5.5.2 line too long")
 			continue
@@ -384,7 +384,11 @@ func (c *smtpConn) cmdHELO(arg string) bool {
 func (c *smtpConn) cmdEHLO(arg string) bool {
 	c.resetTxn()
 	c.greeted, c.helo = true, arg
-	c.srv.greetEHLO(c.w, arg, c.tls, c.canAuth && c.tls)
+	oauthAvail := false
+	if oa, ok := c.sess.(OAuthAuthenticator); ok && oa.OAuthAvailable() {
+		oauthAvail = true
+	}
+	c.srv.greetEHLO(c.w, arg, c.tls, c.canAuth && c.tls, oauthAvail)
 	return true
 }
 
@@ -910,7 +914,7 @@ func truncated(err error) error {
 	return err
 }
 
-func (s *Server) greetEHLO(w *ew, arg string, isTLS, authAvailable bool) {
+func (s *Server) greetEHLO(w *ew, arg string, isTLS, authAvailable, oauthAvailable bool) {
 	lines := []string{
 		fmt.Sprintf("%s Hello %s", s.hostname(), strings.TrimSpace(arg)),
 		"PIPELINING",
@@ -929,7 +933,11 @@ func (s *Server) greetEHLO(w *ew, arg string, isTLS, authAvailable bool) {
 		lines = append(lines, "STARTTLS")
 	}
 	if authAvailable {
-		lines = append(lines, "AUTH PLAIN LOGIN")
+		authLine := "AUTH PLAIN LOGIN"
+		if oauthAvailable {
+			authLine += " OAUTHBEARER XOAUTH2"
+		}
+		lines = append(lines, authLine)
 	}
 	for i, l := range lines {
 		sep := "-"
@@ -967,12 +975,35 @@ func (s *Server) SetMaxCommandLine(n int64) {
 	s.maxCommandLine.Store(n)
 }
 
-// commandLineLimit is the line cap in force right now.
 func (s *Server) commandLineLimit() int {
 	if n := s.maxCommandLine.Load(); n > 0 {
 		return int(n)
 	}
 	return DefaultMaxCommandLine
+}
+
+func (c *smtpConn) readSMTPCommandLine() (string, error) {
+	if !c.tls {
+		return netline.ReadLine(c.tp.R, c.srv.commandLineLimit())
+	}
+	oa, ok := c.sess.(OAuthAuthenticator)
+	if !ok || !oa.OAuthAvailable() {
+		return netline.ReadLine(c.tp.R, c.srv.commandLineLimit())
+	}
+	return c.readTLSAuthOrCommandLine()
+}
+
+func (c *smtpConn) readTLSAuthOrCommandLine() (string, error) {
+	prefix, err := c.tp.R.Peek(16)
+	if err == nil && hasAuthOAuthPrefix(string(prefix)) {
+		return netline.ReadLine(c.tp.R, c.srv.saslLineLimit())
+	}
+	return netline.ReadLine(c.tp.R, c.srv.commandLineLimit())
+}
+
+func hasAuthOAuthPrefix(p string) bool {
+	up := strings.ToUpper(p)
+	return strings.HasPrefix(up, "AUTH XOAUTH2") || strings.HasPrefix(up, "AUTH OAUTHBEARER")
 }
 
 // errLineTooLong is returned when a command line exceeds the cap; the caller

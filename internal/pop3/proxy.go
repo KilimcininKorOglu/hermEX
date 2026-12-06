@@ -27,6 +27,10 @@ func (c *pop3Session) writeSASLList() {
 	c.w.str("+OK\r\n")
 	c.w.str("PLAIN\r\n")
 	c.w.str("LOGIN\r\n")
+	if directory.OAuthAvailable(c.s.Auth) {
+		c.w.str("OAUTHBEARER\r\n")
+		c.w.str("XOAUTH2\r\n")
+	}
 	c.w.str(".\r\n")
 	c.w.flush()
 }

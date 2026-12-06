@@ -189,13 +189,11 @@ type session struct {
 // basicAuth validates HTTP Basic credentials against the directory and returns
 // the user and mailbox path. On failure it writes a 401 challenge.
 func (s *Server) basicAuth(w http.ResponseWriter, r *http.Request) (user, mailbox string, ok bool) {
+	if tok, hasBearer := directory.ExtractBearerToken(r); hasBearer {
+		return s.bearerAuth(w, r, tok)
+	}
 	u, p, hasAuth := r.BasicAuth()
 	if hasAuth {
-		// Throttle online guessing: an account that has piled up failed logins, or
-		// the address they came from, is refused before the password is checked,
-		// which also stops the 600k-round hash from running. The address axis reads
-		// the forwarded client rather than the raw connection, since behind the
-		// front door every request otherwise carries the proxy's own address.
 		addr := serve.ClientAddr(r)
 		if s.Limiter != nil && !s.Limiter.Allowed(addr, u) {
 			s.logThrottled(r, u)
@@ -213,7 +211,29 @@ func (s *Server) basicAuth(w http.ResponseWriter, r *http.Request) (user, mailbo
 		}
 		s.logAuth(r, u, "auth.fail")
 	}
-	w.Header().Set("WWW-Authenticate", `Basic realm="hermEX"`)
+	directory.SetHTTPUnauthorizedChallenges(w, "hermEX", directory.OAuthAvailable(s.auth))
+	http.Error(w, "unauthorized", http.StatusUnauthorized)
+	return "", "", false
+}
+
+func (s *Server) bearerAuth(w http.ResponseWriter, r *http.Request, tok string) (string, string, bool) {
+	addr := serve.ClientAddr(r)
+	if s.Limiter != nil && !s.Limiter.Allowed(addr, "bearer") {
+		s.logThrottled(r, "")
+		http.Error(w, "too many failed attempts, try again later", http.StatusTooManyRequests)
+		return "", "", false
+	}
+	if path, canon, good := directory.AuthenticateClientBearer(r.Context(), s.auth, "", "ews", tok); good {
+		if s.Limiter != nil {
+			s.Limiter.Succeed(addr, canon)
+		}
+		return canon, path, true
+	}
+	if s.Limiter != nil {
+		s.Limiter.Fail(addr, "bearer")
+	}
+	s.logAuth(r, "", "auth.oauth.fail")
+	directory.SetHTTPUnauthorizedChallenges(w, "hermEX", directory.OAuthAvailable(s.auth))
 	http.Error(w, "unauthorized", http.StatusUnauthorized)
 	return "", "", false
 }

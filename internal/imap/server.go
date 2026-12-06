@@ -32,7 +32,7 @@ import (
 // the lexer accepts non-synchronizing literals; AUTH=PLAIN because the server
 // implements the SASL PLAIN mechanism; IDLE (RFC 2177) because the server pushes
 // real-time mailbox updates while a client idles.
-const capabilities = "IMAP4rev1 LITERAL+ NAMESPACE AUTH=PLAIN AUTH=LOGIN IDLE CHILDREN ID UNSELECT UIDPLUS MOVE SPECIAL-USE QUOTA ESEARCH MULTIAPPEND SORT THREAD=ORDEREDSUBJECT THREAD=REFERENCES BINARY ENABLE CONDSTORE QRESYNC ACL"
+const capabilities = "IMAP4rev1 LITERAL+ SASL-IR NAMESPACE AUTH=PLAIN AUTH=LOGIN IDLE CHILDREN ID UNSELECT UIDPLUS MOVE SPECIAL-USE QUOTA ESEARCH MULTIAPPEND SORT THREAD=ORDEREDSUBJECT THREAD=REFERENCES BINARY ENABLE CONDSTORE QRESYNC ACL"
 
 // idlePollCadence is the fallback poll interval during IDLE when the push relay is
 // absent or a wake is missed, the degradation floor that keeps IDLE emitting
@@ -296,9 +296,12 @@ type conn struct {
 // already encrypted (RFC 3501 §6.2.1).
 func (c *conn) caps() string {
 	caps := capabilities
+	if directory.OAuthAvailable(c.srv.Auth) {
+		caps = strings.Replace(caps, "AUTH=PLAIN AUTH=LOGIN", "AUTH=PLAIN AUTH=LOGIN AUTH=OAUTHBEARER AUTH=XOAUTH2", 1)
+	}
 	if c.loginNeedsTLS() {
-		// RFC 3501 §6.2.3: no plaintext password before the link is encrypted,
-		// so LOGIN is announced disabled and no AUTH= mechanism is offered.
+		// RFC 3501 §6.2.3 & RFC 7628 §3: no credentials before TLS is active.
+		caps = strings.Replace(caps, " AUTH=PLAIN AUTH=LOGIN AUTH=OAUTHBEARER AUTH=XOAUTH2", "", 1)
 		caps = strings.Replace(caps, " AUTH=PLAIN AUTH=LOGIN", "", 1)
 		caps += " STARTTLS LOGINDISABLED"
 	}
@@ -542,6 +545,10 @@ func (c *conn) cmdAuthenticate(tag string, args []token) {
 		c.authPlain(tag, args)
 	case "LOGIN":
 		c.authLogin(tag, args)
+	case "OAUTHBEARER":
+		c.authOAuth(tag, args, false)
+	case "XOAUTH2":
+		c.authOAuth(tag, args, true)
 	case cluster.ProxySASLMech:
 		c.authProxy(tag, args)
 	default:

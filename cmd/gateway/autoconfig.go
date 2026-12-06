@@ -11,10 +11,21 @@ import (
 	"hermex/internal/serve"
 )
 
-// domainLister is the slice of the directory the autoconfig handler reads, to
-// confirm a request names an active local domain.
 type domainLister interface {
 	ListDomains() ([]directory.DomainInfo, error)
+}
+
+type oauthStatusLookup interface {
+	OAuthDomainStatus(domain string) (available, required bool)
+}
+
+type mailServerAd struct {
+	Type       string   `xml:"type,attr"`
+	Hostname   string   `xml:"hostname"`
+	Port       int      `xml:"port"`
+	SocketType string   `xml:"socketType"`
+	Username   string   `xml:"username"`
+	Auth       []string `xml:"authentication"`
 }
 
 // The two locations a mail client fetches its account configuration from
@@ -38,15 +49,6 @@ type emailProvider struct {
 	ShortName   string         `xml:"displayShortName"`
 	Incoming    []mailServerAd `xml:"incomingServer"`
 	Outgoing    []mailServerAd `xml:"outgoingServer"`
-}
-
-type mailServerAd struct {
-	Type       string `xml:"type,attr"`
-	Hostname   string `xml:"hostname"`
-	Port       int    `xml:"port"`
-	SocketType string `xml:"socketType"`
-	Username   string `xml:"username"`
-	Auth       string `xml:"authentication"`
 }
 
 // withAutoconfig answers the mail-client autoconfiguration request locally and
@@ -74,7 +76,8 @@ func withAutoconfig(hostname string, dir domainLister, logger *logging.Logger, n
 			http.Error(w, "no configuration", http.StatusNotFound)
 			return
 		}
-		if err := writeClientConfig(w, hostname, domain); err != nil {
+		auths := autoconfigAuthModes(dir, domain)
+		if err := writeClientConfig(w, hostname, domain, auths); err != nil {
 			logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.Gateway,
 				Name: "autoconfig.write.fail", RemoteAddr: serve.ClientAddr(r), Err: err.Error()})
 		}
@@ -108,14 +111,28 @@ func isActiveDomain(dir domainLister, domain string) (bool, error) {
 	return false, nil
 }
 
-// writeClientConfig writes the account settings: IMAP and POP3 over implicit
-// TLS, and submission on 465 (implicit TLS) and 587 (STARTTLS), all signing in
-// with the full address. Only TLS endpoints are advertised. A build or write
-// failure is returned so the caller records it.
-func writeClientConfig(w http.ResponseWriter, hostname, domain string) error {
+func autoconfigAuthModes(dir domainLister, domain string) []string {
+	oa, ok := dir.(oauthStatusLookup)
+	if !ok {
+		return []string{"password-cleartext"}
+	}
+	avail, req := oa.OAuthDomainStatus(domain)
+	if !avail {
+		return []string{"password-cleartext"}
+	}
+	if req {
+		return []string{"OAuth2"}
+	}
+	return []string{"OAuth2", "password-cleartext"}
+}
+
+func writeClientConfig(w http.ResponseWriter, hostname, domain string, authModes []string) error {
+	if len(authModes) == 0 {
+		authModes = []string{"password-cleartext"}
+	}
 	server := func(typ string, port int, socket string) mailServerAd {
 		return mailServerAd{Type: typ, Hostname: hostname, Port: port, SocketType: socket,
-			Username: "%EMAILADDRESS%", Auth: "password-cleartext"}
+			Username: "%EMAILADDRESS%", Auth: authModes}
 	}
 	cfg := clientConfig{Version: "1.1", Provider: emailProvider{
 		ID: domain, Domain: domain, DisplayName: domain, ShortName: domain,

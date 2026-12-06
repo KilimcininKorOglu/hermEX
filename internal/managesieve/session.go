@@ -2,6 +2,7 @@ package managesieve
 
 import (
 	"bufio"
+	"context"
 	"crypto/tls"
 	"encoding/base64"
 	"errors"
@@ -65,7 +66,11 @@ func (s *Server) handle(nc net.Conn) {
 func (c *conn) stepCommand() bool {
 	settings := c.srv.liveSettings()
 	maxLit := settings.MaxScriptBytes + 8192
-	cmd, err := readCommand(c.br, c.srv.MaxLineBytes, maxLit)
+	lineMax := c.srv.MaxLineBytes
+	if (c.isTLS || c.srv.AllowInsecureAuth) && directory.OAuthAvailable(c.srv.Auth) && lineMax < sasl.MaxSASLLineBytes {
+		lineMax = sasl.MaxSASLLineBytes
+	}
+	cmd, err := readCommand(c.br, lineMax, maxLit)
 	if errors.Is(err, errLineTooLong) {
 		c.fail("COMMAND-TOO-LONG", "Command line too long")
 		return true
@@ -117,7 +122,11 @@ func (c *conn) writeCapabilities(withOK bool) {
 	writeCapLine(c.bw, &c.werr, "IMPLEMENTATION", "hermEX ManageSieve")
 	writeCapLine(c.bw, &c.werr, "SIEVE", strings.Join(sieve.Capabilities, " "))
 	if c.isTLS || c.srv.AllowInsecureAuth {
-		writeCapLine(c.bw, &c.werr, "SASL", "PLAIN LOGIN")
+		mechs := "PLAIN LOGIN"
+		if directory.OAuthAvailable(c.srv.Auth) {
+			mechs = "PLAIN LOGIN OAUTHBEARER XOAUTH2"
+		}
+		writeCapLine(c.bw, &c.werr, "SASL", mechs)
 	}
 	if !c.isTLS && c.srv.TLSConfig != nil {
 		writeCapLine(c.bw, &c.werr, "STARTTLS")
@@ -175,14 +184,21 @@ func (c *conn) cmdAuthenticate(args []string) {
 		c.fail("", "AUTHENTICATE expects mechanism [initial-response]")
 		return
 	}
-	mech := strings.ToUpper(args[0])
+	c.dispatchAuthenticateMech(strings.ToUpper(args[0]), args[1:])
+}
+
+func (c *conn) dispatchAuthenticateMech(mech string, rest []string) {
 	switch mech {
 	case "PLAIN":
-		c.authPlain(args[1:])
+		c.authPlain(rest)
 	case "LOGIN":
-		c.authLogin(args[1:])
+		c.authLogin(rest)
+	case "OAUTHBEARER":
+		c.authOAuth(rest, false)
+	case "XOAUTH2":
+		c.authOAuth(rest, true)
 	case cluster.ProxySASLMech:
-		c.authProxy(args[1:])
+		c.authProxy(rest)
 	default:
 		c.fail("", "Unsupported SASL mechanism")
 	}
@@ -243,12 +259,103 @@ func (c *conn) authLogin(rest []string) {
 	c.finishLogin(string(ub), string(pb))
 }
 
+func (c *conn) authOAuth(rest []string, isXOAUTH2 bool) {
+	if !directory.OAuthAvailable(c.srv.Auth) {
+		c.fail("", "Unsupported SASL mechanism")
+		return
+	}
+	enc, ok := c.readOAuthSASLToken(rest)
+	if !ok {
+		c.fail("", "Authentication cancelled")
+		return
+	}
+	raw, okDec := sasl.DecodeBase64Response(enc)
+	if !okDec {
+		c.fail("", "Malformed SASL payload")
+		return
+	}
+	creds, okParse := parseSieveOAuthPayload(raw, isXOAUTH2)
+	if !okParse {
+		c.failSieveOAuth(isXOAUTH2)
+		return
+	}
+	c.completeSieveOAuth(creds, isXOAUTH2)
+}
+
+func (c *conn) readOAuthSASLToken(rest []string) (string, bool) {
+	if len(rest) == 1 {
+		return rest[0], true
+	}
+	writeStatusLineChallenge(c.bw, &c.werr, "")
+	c.flush()
+	s, err := readStringLine(c.br, max(c.srv.MaxLineBytes, sasl.MaxSASLLineBytes), sasl.MaxSASLLineBytes)
+	if err != nil || s == "*" {
+		return "", false
+	}
+	return s, true
+}
+
+func parseSieveOAuthPayload(raw string, isXOAUTH2 bool) (sasl.OAuthCredentials, bool) {
+	if isXOAUTH2 {
+		return sasl.ParseXOAUTH2(raw)
+	}
+	return sasl.ParseOAUTHBEARER(raw)
+}
+
+func (c *conn) completeSieveOAuth(creds sasl.OAuthCredentials, isXOAUTH2 bool) {
+	if !c.checkAuthAllowed(creds.User) {
+		return
+	}
+	mbox, canon, ok := directory.AuthenticateClientBearer(context.Background(), c.srv.Auth, creds.User, "sieve", creds.Token)
+	if !ok {
+		c.recordAuthFailure(creds.User)
+		c.failSieveOAuth(isXOAUTH2)
+		return
+	}
+	privs, found := c.srv.Auth.Privileges(canon)
+	if !found || !privs.Sieve {
+		c.fail("", "Sieve service disabled for user")
+		return
+	}
+	if c.rejectIfMoving(canon) {
+		return
+	}
+	if proxied := c.maybeProxySieve(canon); proxied {
+		return
+	}
+	c.openLocalSieveStore(canon, mbox, "auth.oauth.ok", nil)
+}
+
 func (c *conn) readSASLReply() (string, bool) {
 	s, err := readStringLine(c.br, c.srv.MaxLineBytes, 4096)
 	if err != nil || s == "*" {
 		return "", false
 	}
 	return s, true
+}
+
+func (c *conn) failSieveOAuth(isXOAUTH2 bool) {
+	scope := "openid email offline_access sieve"
+	var b64 string
+	var ok bool
+	if isXOAUTH2 {
+		b64, ok = sasl.FormatXOAUTH2Error("401", scope)
+	} else {
+		oidc := ""
+		if h := strings.TrimSpace(c.srv.Hostname); h != "" {
+			oidc = "https://" + h + "/.well-known/openid-configuration"
+		}
+		b64, ok = sasl.FormatOAUTHBEARERError("invalid_token", scope, oidc)
+	}
+	if ok && b64 != "" {
+		writeMS(c.bw, &c.werr, quoteMS(b64)+"\r\n")
+		c.flush()
+		if _, rOK := c.readSASLReply(); !rOK {
+			c.fail("", "Authentication cancelled")
+			return
+		}
+	}
+	c.fail("", "Invalid credentials")
 }
 
 func writeStatusLineChallenge(bw *bufio.Writer, werr *error, prompt string) {

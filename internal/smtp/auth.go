@@ -18,10 +18,18 @@ type Authenticator interface {
 	Auth(username, password string) bool
 }
 
-// handleAuth runs the AUTH exchange (RFC 4954) for PLAIN and LOGIN. AUTH is
-// refused on a plaintext link or by a session that cannot authenticate. A
-// successful exchange replies 235 and returns true; a rejected credential
-// replies 535.
+// OAuthAuthenticator is an optional Session capability for SASL OAUTHBEARER
+// and XOAUTH2 Bearer token verification over TLS.
+type OAuthAuthenticator interface {
+	AuthBearer(user, token string) bool
+	OAuthAvailable() bool
+	OAuthHostname() string
+}
+
+// handleAuth runs the AUTH exchange (RFC 4954) for PLAIN, LOGIN, OAUTHBEARER,
+// and XOAUTH2. AUTH is refused on a plaintext link or by a session that cannot
+// authenticate. A successful exchange replies 235 and returns true; a rejected
+// credential replies 535.
 func (s *Server) handleAuth(w *ew, tp *textproto.Reader, arg string, sess Session, isTLS, canAuth bool) bool {
 	auth, ok := sess.(Authenticator)
 	if !canAuth || !ok {
@@ -38,10 +46,89 @@ func (s *Server) handleAuth(w *ew, tp *textproto.Reader, arg string, sess Sessio
 		return authPlain(w, tp, s.commandLineLimit(), initial, auth)
 	case "LOGIN":
 		return authLogin(w, tp, s.commandLineLimit(), initial, auth)
+	case "OAUTHBEARER":
+		return s.authOAuth(w, tp, sess, initial, false)
+	case "XOAUTH2":
+		return s.authOAuth(w, tp, sess, initial, true)
 	default:
 		reply(w, 504, "5.5.4 Unrecognized authentication type")
 		return false
 	}
+}
+
+func (s *Server) saslLineLimit() int {
+	lim := s.commandLineLimit()
+	if lim < sasl.MaxSASLLineBytes {
+		return sasl.MaxSASLLineBytes
+	}
+	return lim
+}
+
+func (s *Server) authOAuth(w *ew, tp *textproto.Reader, sess Session, initial string, isXOAUTH2 bool) bool {
+	oa, ok := sess.(OAuthAuthenticator)
+	if !ok || !oa.OAuthAvailable() {
+		reply(w, 504, "5.5.4 Unrecognized authentication type")
+		return false
+	}
+	resp, cont := authResponse(w, tp, s.saslLineLimit(), initial, "")
+	if !cont {
+		return false
+	}
+	raw, okDec := sasl.DecodeBase64Response(resp)
+	if !okDec {
+		reply(w, 501, "5.5.2 invalid base64")
+		return false
+	}
+	creds, okParse := parseSMTPOAuthPayload(raw, isXOAUTH2)
+	if !okParse {
+		s.failSMTPOAuth(w, tp, oa.OAuthHostname(), isXOAUTH2)
+		return false
+	}
+	if !oa.AuthBearer(creds.User, creds.Token) {
+		s.failSMTPOAuth(w, tp, oa.OAuthHostname(), isXOAUTH2)
+		return false
+	}
+	reply(w, 235, "2.7.0 authentication successful")
+	return true
+}
+
+func parseSMTPOAuthPayload(raw string, isXOAUTH2 bool) (sasl.OAuthCredentials, bool) {
+	if isXOAUTH2 {
+		return sasl.ParseXOAUTH2(raw)
+	}
+	return sasl.ParseOAUTHBEARER(raw)
+}
+
+func (s *Server) failSMTPOAuth(w *ew, tp *textproto.Reader, host string, isXOAUTH2 bool) {
+	challenge := smtpOAuthErrorChallenge(host, isXOAUTH2)
+	if challenge != "" {
+		reply(w, 334, challenge)
+		if _, err := netline.ReadLine(tp.R, s.saslLineLimit()); err != nil {
+			reply(w, 535, "5.7.8 authentication failed")
+			return
+		}
+	}
+	reply(w, 535, "5.7.8 authentication failed")
+}
+
+func smtpOAuthErrorChallenge(host string, isXOAUTH2 bool) string {
+	scope := "openid email offline_access smtp"
+	if isXOAUTH2 {
+		b64, ok := sasl.FormatXOAUTH2Error("401", scope)
+		if !ok {
+			return ""
+		}
+		return b64
+	}
+	oidc := ""
+	if strings.TrimSpace(host) != "" {
+		oidc = "https://" + strings.TrimSpace(host) + "/.well-known/openid-configuration"
+	}
+	b64, ok := sasl.FormatOAUTHBEARERError("invalid_token", scope, oidc)
+	if !ok {
+		return ""
+	}
+	return b64
 }
 
 // authPlain handles AUTH PLAIN: the credential is a single base64 token decoding

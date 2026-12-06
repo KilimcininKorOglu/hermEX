@@ -177,6 +177,44 @@ func (s *session) Auth(username, password string) bool {
 	return true
 }
 
+// AuthBearer implements smtp.OAuthAuthenticator for SASL OAUTHBEARER / XOAUTH2
+// submission logins over TLS.
+func (s *session) AuthBearer(user, token string) bool {
+	authn, ok := s.accounts.(directory.Authenticator)
+	if !ok {
+		return false
+	}
+	if s.limiter != nil && !s.limiter.Allowed(s.remoteAddr, user) {
+		return false
+	}
+	path, canon, authed := directory.AuthenticateClientBearer(context.Background(), s.accounts, user, "smtp", token)
+	if !authed {
+		if s.limiter != nil {
+			s.limiter.Fail(s.remoteAddr, user)
+		}
+		s.logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.MTA, Name: "auth.oauth.fail", User: user, RemoteAddr: s.remoteAddr})
+		return false
+	}
+	if s.limiter != nil {
+		s.limiter.Succeed(s.remoteAddr, canon)
+	}
+	if privs, known := authn.Privileges(canon); !known || !privs.SMTP {
+		return false
+	}
+	s.authUser, s.authMailbox = canon, path
+	return true
+}
+
+// OAuthAvailable reports whether the session's directory supports OAuth2.
+func (s *session) OAuthAvailable() bool {
+	return directory.OAuthAvailable(s.accounts)
+}
+
+// OAuthHostname returns this MTA's authserv/OIDC host name.
+func (s *session) OAuthHostname() string {
+	return s.authservID
+}
+
 // target is one resolved recipient: the address it was accepted for (used as
 // defaultLogger is the activity log the post-delivery passes report through.
 // Those passes run deep inside delivery, on package functions that carry no

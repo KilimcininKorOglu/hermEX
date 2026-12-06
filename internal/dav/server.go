@@ -322,13 +322,11 @@ const allowMethods = "OPTIONS, PROPFIND, PROPPATCH, REPORT, GET, HEAD, PUT, DELE
 // the user and mailbox path. On failure it writes a 401 challenge and returns
 // ok=false.
 func (s *Server) basicAuth(w http.ResponseWriter, r *http.Request) (user, mailbox string, ok bool) {
+	if tok, hasBearer := directory.ExtractBearerToken(r); hasBearer {
+		return s.bearerAuth(w, r, tok)
+	}
 	u, p, hasAuth := r.BasicAuth()
 	if hasAuth {
-		// Throttle online guessing: an account that has piled up failed logins, or
-		// the address they came from, is refused before the password is checked,
-		// which also stops the 600k-round hash from running. The address axis reads
-		// the forwarded client rather than the raw connection, since behind the
-		// front door every request otherwise carries the proxy's own address.
 		addr := serve.ClientAddr(r)
 		if s.Limiter != nil && !s.Limiter.Allowed(addr, u) {
 			s.logThrottled(r, u)
@@ -336,25 +334,55 @@ func (s *Server) basicAuth(w http.ResponseWriter, r *http.Request) (user, mailbo
 			return "", "", false
 		}
 		if path, good := directory.AuthenticateClient(s.auth, u, p); good {
-			// The credentials were right, so the attempt is a success even when the
-			// service privilege then refuses it.
 			if s.Limiter != nil {
-				s.Limiter.Succeed(addr, u)
+				s.limiterSucceed(addr, u)
 			}
-			if privs, known := s.auth.Privileges(u); !known || !privs.DAV {
-				http.Error(w, "DAV access is disabled for this account", http.StatusForbidden)
-				return "", "", false
-			}
-			return u, path, true
+			return s.checkDAVPrivileges(w, u, path)
 		}
 		if s.Limiter != nil {
 			s.Limiter.Fail(addr, u)
 		}
 		s.logAuth(r, u, "auth.fail")
 	}
-	w.Header().Set("WWW-Authenticate", `Basic realm="hermEX"`)
+	directory.SetHTTPUnauthorizedChallenges(w, "hermEX", directory.OAuthAvailable(s.auth))
 	http.Error(w, "unauthorized", http.StatusUnauthorized)
 	return "", "", false
+}
+
+func (s *Server) bearerAuth(w http.ResponseWriter, r *http.Request, tok string) (string, string, bool) {
+	addr := serve.ClientAddr(r)
+	if s.Limiter != nil && !s.Limiter.Allowed(addr, "bearer") {
+		s.logThrottled(r, "")
+		http.Error(w, "too many failed attempts, try again later", http.StatusTooManyRequests)
+		return "", "", false
+	}
+	if path, canon, good := directory.AuthenticateClientBearer(r.Context(), s.auth, "", "dav", tok); good {
+		if s.Limiter != nil {
+			s.Limiter.Succeed(addr, canon)
+		}
+		return s.checkDAVPrivileges(w, canon, path)
+	}
+	if s.Limiter != nil {
+		s.Limiter.Fail(addr, "bearer")
+	}
+	s.logAuth(r, "", "auth.oauth.fail")
+	directory.SetHTTPUnauthorizedChallenges(w, "hermEX", directory.OAuthAvailable(s.auth))
+	http.Error(w, "unauthorized", http.StatusUnauthorized)
+	return "", "", false
+}
+
+func (s *Server) limiterSucceed(addr, u string) {
+	if s.Limiter != nil {
+		s.Limiter.Succeed(addr, u)
+	}
+}
+
+func (s *Server) checkDAVPrivileges(w http.ResponseWriter, u, path string) (string, string, bool) {
+	if privs, known := s.auth.Privileges(u); !known || !privs.DAV {
+		http.Error(w, "DAV access is disabled for this account", http.StatusForbidden)
+		return "", "", false
+	}
+	return u, path, true
 }
 
 // closeStore closes a mailbox store a request opened. The reply is already

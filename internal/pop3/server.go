@@ -27,6 +27,7 @@ import (
 	"hermex/internal/mapi"
 	"hermex/internal/netline"
 	"hermex/internal/objectstore"
+	"hermex/internal/sasl"
 )
 
 // Server accepts POP3 connections and serves mailboxes resolved via Auth.
@@ -69,6 +70,22 @@ func (s *Server) commandLineLimit() int {
 		return int(n)
 	}
 	return DefaultMaxCommandLine
+}
+
+func (c *pop3Session) saslLineLimit() int {
+	lim := c.s.commandLineLimit()
+	if lim < sasl.MaxSASLLineBytes {
+		return sasl.MaxSASLLineBytes
+	}
+	return lim
+}
+
+func (s *Server) loopLineLimit(isTLS bool) int {
+	lim := s.commandLineLimit()
+	if isTLS && directory.OAuthAvailable(s.Auth) && lim < sasl.MaxSASLLineBytes {
+		return sasl.MaxSASLLineBytes
+	}
+	return lim
 }
 
 // AddListener registers a listener (the plaintext and any implicit-TLS one) for
@@ -236,7 +253,7 @@ func (c *pop3Session) closeMailbox() {
 // serve reads and runs commands until the client quits or the link fails.
 func (c *pop3Session) serve() {
 	for {
-		line, err := netline.ReadLine(c.tp.R, c.s.commandLineLimit())
+		line, err := netline.ReadLine(c.tp.R, c.s.loopLineLimit(c.isTLS))
 		if errors.Is(err, netline.ErrTooLong) {
 			// The rest of the line is already discarded, so the connection is at a
 			// line boundary: tell the client and keep serving.
@@ -361,6 +378,10 @@ func (c *pop3Session) finishSASL(arg string) bool {
 		return c.authSessionPlain(initial)
 	case "LOGIN":
 		return c.authSessionLogin(initial)
+	case "OAUTHBEARER":
+		return c.authSessionOAuth(initial, false)
+	case "XOAUTH2":
+		return c.authSessionOAuth(initial, true)
 	case cluster.ProxySASLMech:
 		c.finishProxySASL(initial)
 		return false
@@ -729,7 +750,11 @@ func (s *Server) writeCapa(w *ew, isTLS bool) {
 	}
 	w.str("UIDL\r\n")
 	if !plaintext {
-		w.str("SASL PLAIN LOGIN\r\n")
+		if directory.OAuthAvailable(s.Auth) {
+			w.str("SASL PLAIN LOGIN OAUTHBEARER XOAUTH2\r\n")
+		} else {
+			w.str("SASL PLAIN LOGIN\r\n")
+		}
 	}
 	w.str("PIPELINING\r\n")
 	w.str("RESP-CODES\r\n")

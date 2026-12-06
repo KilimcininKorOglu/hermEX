@@ -19,9 +19,12 @@ type caller struct {
 }
 
 func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (caller, bool) {
+	if tok, hasBearer := directory.ExtractBearerToken(r); hasBearer {
+		return s.authenticateBearer(w, r, tok)
+	}
 	user, pass, ok := r.BasicAuth()
 	if !ok || strings.TrimSpace(user) == "" {
-		w.Header().Set("WWW-Authenticate", `Basic realm="hermEX JMAP"`)
+		directory.SetHTTPUnauthorizedChallenges(w, "hermEX JMAP", directory.OAuthAvailable(s.auth))
 		http.Error(w, http.StatusText(http.StatusUnauthorized), http.StatusUnauthorized)
 		return caller{}, false
 	}
@@ -35,10 +38,32 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (caller, b
 		if s.Limiter != nil {
 			s.Limiter.Fail(remote, user)
 		}
-		w.Header().Set("WWW-Authenticate", `Basic realm="hermEX JMAP"`)
+		directory.SetHTTPUnauthorizedChallenges(w, "hermEX JMAP", directory.OAuthAvailable(s.auth))
 		http.Error(w, http.StatusText(http.StatusUnauthorized), http.StatusUnauthorized)
 		return caller{}, false
 	}
+	return s.finishAuth(w, remote, user, mbox)
+}
+
+func (s *Server) authenticateBearer(w http.ResponseWriter, r *http.Request, tok string) (caller, bool) {
+	remote := clientnet.Key(serve.ClientAddr(r))
+	if s.Limiter != nil && !s.Limiter.Allowed(remote, "bearer") {
+		http.Error(w, http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests)
+		return caller{}, false
+	}
+	mbox, canon, authOK := directory.AuthenticateClientBearer(r.Context(), s.auth, "", "jmap", tok)
+	if !authOK {
+		if s.Limiter != nil {
+			s.Limiter.Fail(remote, "bearer")
+		}
+		directory.SetHTTPUnauthorizedChallenges(w, "hermEX JMAP", directory.OAuthAvailable(s.auth))
+		http.Error(w, http.StatusText(http.StatusUnauthorized), http.StatusUnauthorized)
+		return caller{}, false
+	}
+	return s.finishAuth(w, remote, canon, mbox)
+}
+
+func (s *Server) finishAuth(w http.ResponseWriter, remote, user, mbox string) (caller, bool) {
 	privs, found := s.auth.Privileges(user)
 	if !found || !privs.JMAP {
 		http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)

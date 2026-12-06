@@ -215,7 +215,13 @@ func forwardToPod(w http.ResponseWriter, r *http.Request, targetURL string, inHo
 }
 
 func isSymmetricGlobalPath(lowerPath string) bool {
-	return strings.HasPrefix(lowerPath, "/tlsrpt") || strings.HasPrefix(lowerPath, "/oab/") || lowerPath == "/api/v1/branding"
+	return strings.HasPrefix(lowerPath, "/tlsrpt") ||
+		strings.HasPrefix(lowerPath, "/oab/") ||
+		lowerPath == "/api/v1/branding" ||
+		lowerPath == "/.well-known/oauth-authorization-server" ||
+		lowerPath == "/.well-known/openid-configuration" ||
+		lowerPath == "/.well-known/jwks.json" ||
+		strings.HasPrefix(lowerPath, "/oauth2/")
 }
 
 func extractRequestUser(r *http.Request, lowerPath string, webmailSecret []byte) string {
@@ -248,7 +254,38 @@ func extractAuthUser(r *http.Request, webmailSecret []byte) string {
 			return strings.ToLower(strings.TrimSpace(u))
 		}
 	}
+	if email := extractBearerRoutingHint(r); email != "" {
+		return email
+	}
 	return extractWebmailCookieEmail(r, webmailSecret, time.Now())
+}
+
+// extractBearerRoutingHint inspects an unverified JWT Bearer payload purely as a
+// cluster routing hint; backends still perform full cryptographic verification.
+func extractBearerRoutingHint(r *http.Request) string {
+	hdr := strings.TrimSpace(r.Header.Get("Authorization"))
+	scheme, tok, ok := strings.Cut(hdr, " ")
+	if !ok || !strings.EqualFold(scheme, "Bearer") {
+		return ""
+	}
+	parts := strings.Split(strings.TrimSpace(tok), ".")
+	if len(parts) != 3 {
+		return ""
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return ""
+	}
+	var claims map[string]any
+	if err := json.Unmarshal(raw, &claims); err != nil {
+		return ""
+	}
+	for _, k := range []string{"email", "upn", "preferred_username", "sub"} {
+		if v, ok := claims[k].(string); ok && strings.Contains(v, "@") {
+			return strings.ToLower(strings.TrimSpace(v))
+		}
+	}
+	return ""
 }
 
 func extractNamedQueryEmail(r *http.Request, name string) string {

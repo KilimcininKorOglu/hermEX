@@ -39,6 +39,7 @@ import (
 	"hermex/internal/mta"
 	"hermex/internal/mtasts"
 	"hermex/internal/notify"
+	"hermex/internal/oauth2auth"
 	"hermex/internal/objectstore"
 	"hermex/internal/podbridge"
 	"hermex/internal/relay"
@@ -153,6 +154,7 @@ func openDaemon(cfgPath string) *mtaDaemon {
 	}
 	dir.SetLDAPVerifier(ldapauth.New())
 	logger, logClose := logging.Build(daemonName, cfg.LogDSN(), cfg.LogSpillDir)
+	dir.SetOAuthVerifier(oauth2auth.NewVerifier(dir, cfg.Hostname, logger))
 	dir.SetLogger(logger)
 	go logging.RunSpillLimit(context.Background(), daemonName, logger, dir.GetLogSpillLimitMB)
 	objectstore.SetDefaultLogger(logger) // store infra failures route to the central log
