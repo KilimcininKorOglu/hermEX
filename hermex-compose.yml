@@ -133,6 +133,7 @@ services:
     # for a non-root user. This sysctl is namespaced to this container.
     sysctls:
       - net.ipv4.ip_unprivileged_port_start=0
+    image: hermex-daemon:local
     build: *hermex-build
     command: ["/usr/local/bin/hermex-mta", "-config", "/config/config.json"]
     volumes:
@@ -175,6 +176,7 @@ services:
     # for a non-root user. This sysctl is namespaced to this container.
     sysctls:
       - net.ipv4.ip_unprivileged_port_start=0
+    image: hermex-daemon:local
     build: *hermex-build
     command: ["/usr/local/bin/hermex-pop3", "-config", "/config/config.json"]
     volumes:
@@ -213,6 +215,7 @@ services:
     # for a non-root user. This sysctl is namespaced to this container.
     sysctls:
       - net.ipv4.ip_unprivileged_port_start=0
+    image: hermex-daemon:local
     build: *hermex-build
     command: ["/usr/local/bin/hermex-imap", "-config", "/config/config.json"]
     volumes:
@@ -249,6 +252,7 @@ services:
     # uid 0. The id is the invoking user's (the Makefile exports it) so the
     # bind-mounted mail data stays writable; 65532 is the image default.
     user: "${HERMEX_UID:-65532}:${HERMEX_GID:-65532}"
+    image: hermex-daemon:local
     build: *hermex-build
     command: ["/usr/local/bin/hermex-webmail", "-config", "/config/config.json"]
     volumes:
@@ -285,6 +289,7 @@ services:
     # Unprivileged, like the mail daemons: this one reads the directory and the
     # relay spool, so a bug in it must not land an attacker at uid 0.
     user: "${HERMEX_UID:-65532}:${HERMEX_GID:-65532}"
+    image: hermex-daemon:local
     build: *hermex-build
     command: ["/usr/local/bin/hermex-admin", "-config", "/config/config.json", "serve"]
     volumes:
@@ -317,6 +322,7 @@ services:
     # uid 0. The id is the invoking user's (the Makefile exports it) so the
     # bind-mounted mail data stays writable; 65532 is the image default.
     user: "${HERMEX_UID:-65532}:${HERMEX_GID:-65532}"
+    image: hermex-daemon:local
     build: *hermex-build
     command: ["/usr/local/bin/hermex-dav", "-config", "/config/config.json"]
     volumes:
@@ -350,6 +356,7 @@ services:
     # uid 0. The id is the invoking user's (the Makefile exports it) so the
     # bind-mounted mail data stays writable; 65532 is the image default.
     user: "${HERMEX_UID:-65532}:${HERMEX_GID:-65532}"
+    image: hermex-daemon:local
     build: *hermex-build
     command: ["/usr/local/bin/hermex-activesync", "-config", "/config/config.json"]
     volumes:
@@ -383,6 +390,7 @@ services:
     # uid 0. The id is the invoking user's (the Makefile exports it) so the
     # bind-mounted mail data stays writable; 65532 is the image default.
     user: "${HERMEX_UID:-65532}:${HERMEX_GID:-65532}"
+    image: hermex-daemon:local
     build: *hermex-build
     command: ["/usr/local/bin/hermex-ews", "-config", "/config/config.json"]
     volumes:
@@ -416,6 +424,7 @@ services:
     # uid 0. The id is the invoking user's (the Makefile exports it) so the
     # bind-mounted mail data stays writable; 65532 is the image default.
     user: "${HERMEX_UID:-65532}:${HERMEX_GID:-65532}"
+    image: hermex-daemon:local
     build: *hermex-build
     command: ["/usr/local/bin/hermex-mapi", "-config", "/config/config.json"]
     volumes:
@@ -446,6 +455,7 @@ services:
     cap_drop:
       - ALL
     user: "${HERMEX_UID:-65532}:${HERMEX_GID:-65532}"
+    image: hermex-daemon:local
     build: *hermex-build
     command: ["/usr/local/bin/hermex-sieve", "-config", "/config/config.json"]
     volumes:
@@ -474,6 +484,7 @@ services:
     cap_drop:
       - ALL
     user: "${HERMEX_UID:-65532}:${HERMEX_GID:-65532}"
+    image: hermex-daemon:local
     build: *hermex-build
     command: ["/usr/local/bin/hermex-jmap", "-config", "/config/config.json"]
     volumes:
@@ -510,6 +521,7 @@ services:
     # uid 0. The id is the invoking user's (the Makefile exports it) so the
     # bind-mounted mail data stays writable; 65532 is the image default.
     user: "${HERMEX_UID:-65532}:${HERMEX_GID:-65532}"
+    image: hermex-daemon:local
     build: *hermex-build
     command: ["/usr/local/bin/hermex-notify", "-config", "/config/config.json"]
     volumes:
@@ -549,6 +561,7 @@ services:
     # uid 0. The id is the invoking user's (the Makefile exports it) so the
     # bind-mounted mail data stays writable; 65532 is the image default.
     user: "${HERMEX_UID:-65532}:${HERMEX_GID:-65532}"
+    image: hermex-daemon:local
     build: *hermex-build
     command: ["/usr/local/bin/hermex-gateway", "-config", "/config/config.json"]
     volumes:
@@ -628,6 +641,7 @@ services:
     # uid 0. The id is the invoking user's (the Makefile exports it) so the
     # bind-mounted mail data stays writable; 65532 is the image default.
     user: "${HERMEX_UID:-65532}:${HERMEX_GID:-65532}"
+    image: hermex-daemon:local
     build: *hermex-build
     command: ["/usr/local/bin/hermex-fetchmail", "-config", "/config/config.json"]
     volumes:

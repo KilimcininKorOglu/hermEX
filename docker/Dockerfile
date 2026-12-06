@@ -32,22 +32,14 @@ COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    export LDFLAGS="$LDFLAGS -X hermex/internal/buildinfo.SemVer=$(cat VERSION)" \
- && go build -trimpath -ldflags "$LDFLAGS" -o /out/hermex-mta ./cmd/mta \
- && go build -trimpath -ldflags "$LDFLAGS" -o /out/hermex-pop3 ./cmd/pop3 \
- && go build -trimpath -ldflags "$LDFLAGS" -o /out/hermex-imap ./cmd/imap \
- && go build -trimpath -ldflags "$LDFLAGS" -o /out/hermex-webmail ./cmd/webmail \
- && go build -trimpath -ldflags "$LDFLAGS" -o /out/hermex-dav ./cmd/dav \
- && go build -trimpath -ldflags "$LDFLAGS" -o /out/hermex-admin ./cmd/admin \
- && go build -trimpath -ldflags "$LDFLAGS" -o /out/hermex-activesync ./cmd/activesync \
- && go build -trimpath -ldflags "$LDFLAGS" -o /out/hermex-ews ./cmd/ews \
- && go build -trimpath -ldflags "$LDFLAGS" -o /out/hermex-mapi ./cmd/mapihttp \
- && go build -trimpath -ldflags "$LDFLAGS" -o /out/hermex-gateway ./cmd/gateway \
- && go build -trimpath -ldflags "$LDFLAGS" -o /out/hermex-notify ./cmd/notify \
- && go build -trimpath -ldflags "$LDFLAGS" -o /out/hermex-fetchmail ./cmd/fetchmail \
- && go build -trimpath -ldflags "$LDFLAGS" -o /out/hermex-sieve ./cmd/sieve \
- && go build -trimpath -ldflags "$LDFLAGS" -o /out/hermex-jmap ./cmd/jmap \
- && go build -trimpath -ldflags "$LDFLAGS" -o /out/hermex-healthcheck ./cmd/healthcheck
+    export LDFLAGS="$LDFLAGS -s -w -X hermex/internal/buildinfo.SemVer=$(cat VERSION)" \
+ && mkdir -p /out \
+ && go build -trimpath -ldflags "$LDFLAGS" -o /out/ \
+    ./cmd/mta ./cmd/pop3 ./cmd/imap ./cmd/webmail ./cmd/dav ./cmd/admin \
+    ./cmd/activesync ./cmd/ews ./cmd/mapihttp ./cmd/gateway ./cmd/notify \
+    ./cmd/fetchmail ./cmd/sieve ./cmd/jmap ./cmd/healthcheck \
+ && for b in /out/*; do mv "$b" "/out/hermex-${b##*/}"; done \
+ && mv /out/hermex-mapihttp /out/hermex-mapi
 
 # Minimal runtime image. The daemons run unprivileged: nothing here parses
 # attacker-supplied network input as uid 0. The three that listen below port 1024

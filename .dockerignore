@@ -3,3 +3,13 @@ helper-projects/
 docker-data/
 contract-map/
 *.md
+bin/
+website/
+internal/webmail/
+docs/
+scripts/
+.claude/
+.agents/
+.github/
+.playwright-mcp/
+*.tar.gz

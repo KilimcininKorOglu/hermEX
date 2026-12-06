@@ -20,7 +20,7 @@ COMPOSE := docker compose -f hermex-compose.yml
 BIN     := bin
 # The only platforms hermEX is built for. Pure Go (no cgo), so both cross-compile
 # from any host; a host-architecture binary (darwin on a Mac) is never produced.
-PLATFORMS := linux/amd64 linux/arm64
+PLATFORMS ?= linux/amd64 linux/arm64
 CMDS    := mta imap pop3 webmail dav activesync ews mapihttp gateway notify admin fetchmail antispam-bootstrap antispam-rules sieve jmap
 
 # Source state stamped into every binary this Makefile builds, and into every
@@ -59,6 +59,8 @@ PKG ?= ./internal/... ./cmd/...
 SHARD_PKGS = $(if $(SHARD),$(shell scripts/ci-shard.sh $(SHARD)),$(PKG))
 RUN ?=
 RUNFLAG := $(if $(RUN),-run '$(RUN)',)
+TEST_TAGS ?= fastcrypt
+TEST_TAG_FLAG := $(if $(TEST_TAGS),-tags '$(TEST_TAGS)',)
 
 # Benchmark scope. BENCH is a regexp over benchmark names; the default runs every
 # benchmark in PKG.
@@ -68,15 +70,13 @@ BENCH ?= .
 
 all: build
 
-## build: compile every command for linux/amd64 and linux/arm64 into bin/<os>-<arch>/
+## build: compile every command for $(PLATFORMS) into bin/<os>-<arch>/
 build:
 	@for p in $(PLATFORMS); do \
 		os=$${p%/*}; arch=$${p#*/}; out=$(BIN)/$$os-$$arch; \
-		mkdir -p $$out; \
-		for c in $(CMDS); do \
-			echo "  build $$p $$c"; \
-			CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags '$(LDFLAGS)' -o $$out/$$c ./cmd/$$c || exit 1; \
-		done; \
+		rm -rf $$out && mkdir -p $$out; \
+		echo "  build $$p ($(words $(CMDS)) commands)"; \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags '-s -w $(LDFLAGS)' -o $$out/ $(addprefix ./cmd/,$(CMDS)) || exit 1; \
 	done
 	@echo "built $(words $(CMDS)) binaries for $(PLATFORMS) -> $(BIN)/"
 
@@ -155,15 +155,15 @@ package: build spa
 
 ## test: canonical gate in the dev container (override PKG / RUN for a subset)
 test:
-	$(COMPOSE) exec -T dev go test -count=1 $(RUNFLAG) $(PKG)
+	$(COMPOSE) exec -T dev go test $(TEST_TAG_FLAG) -count=1 $(RUNFLAG) $(PKG)
 
 ## test-host: host quick-feedback test run (DB-backed tests skip; same PKG/RUN)
 test-host:
-	go test -count=1 $(RUNFLAG) $(PKG)
+	go test $(TEST_TAG_FLAG) -count=1 $(RUNFLAG) $(PKG)
 
 ## test-race: race-detector test run in the dev container (same PKG/RUN); needs cgo
 test-race:
-	$(COMPOSE) exec -T -e CGO_ENABLED=1 dev go test -race -count=1 $(RUNFLAG) $(PKG)
+	$(COMPOSE) exec -T -e CGO_ENABLED=1 dev go test $(TEST_TAG_FLAG) -race -count=1 $(RUNFLAG) $(PKG)
 
 ## bench: run benchmarks over PKG on the HOST (override BENCH to select them)
 # A host target like test-host and lint, and deliberately not part of gate: a
@@ -199,8 +199,8 @@ gate: fmt-check vet test
 gate-host:
 	@out="$$(gofmt -l internal cmd)"; \
 	if [ -n "$$out" ]; then echo "gofmt needed on:"; echo "$$out"; exit 1; fi
-	go vet ./internal/... ./cmd/...
-	go test -count=1 $(RUNFLAG) $(SHARD_PKGS)
+	go vet $(SHARD_PKGS)
+	go test $(TEST_TAG_FLAG) -count=1 $(RUNFLAG) $(SHARD_PKGS)
 
 ## lint: golangci-lint over PKG, on the HOST (deliberately not part of gate)
 # This is a host target like test-host: the dev image carries the Go toolchain
@@ -285,7 +285,7 @@ logs:
 # those images report "unknown" and a running container cannot say what it was
 # built from. This target is the whole-stack counterpart to `rebuild`.
 images:
-	$(COMPOSE) build
+	$(COMPOSE) build mta dev
 
 ## rebuild: rebuild and restart a single service, e.g. make rebuild SVC=webmail
 rebuild:

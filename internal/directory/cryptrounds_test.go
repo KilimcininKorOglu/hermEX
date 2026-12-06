@@ -20,8 +20,11 @@ func TestNewHashesCarryTheCurrentWorkFactor(t *testing.T) {
 		t.Fatalf("hash %q carries no rounds parameter, so it was made at the scheme default", h)
 	}
 	rounds, ok := crypt.Rounds(h)
-	if !ok || rounds != cryptRounds {
-		t.Errorf("hash was made at %d rounds (ok=%v), want %d", rounds, ok, cryptRounds)
+	if !ok || rounds != activeCryptRounds {
+		t.Errorf("hash was made at %d rounds (ok=%v), want %d", rounds, ok, activeCryptRounds)
+	}
+	if cryptRounds != 600000 {
+		t.Errorf("production cryptRounds = %d, want 600000", cryptRounds)
 	}
 	if !sqlCryptVerify("correct horse battery staple", h) {
 		t.Error("the hash does not verify its own password")
@@ -39,10 +42,14 @@ func TestNewHashesCarryTheCurrentWorkFactor(t *testing.T) {
 func TestDecoyMatchesTheCurrentWorkFactor(t *testing.T) {
 	rounds, ok := crypt.Rounds(decoyPasswordHash)
 	if !ok {
-		t.Fatalf("the decoy is not a sha512-crypt hash: %q", decoyPasswordHash)
+		t.Fatalf("the production decoy is not a sha512-crypt hash: %q", decoyPasswordHash)
 	}
 	if rounds != cryptRounds {
-		t.Errorf("the decoy costs %d rounds against a real hash's %d, so a failed lookup is measurably cheaper than a wrong password", rounds, cryptRounds)
+		t.Errorf("the production decoy costs %d rounds against a real hash's %d, so a failed lookup is measurably cheaper than a wrong password", rounds, cryptRounds)
+	}
+	activeRounds, activeOK := crypt.Rounds(activeDecoyHash)
+	if !activeOK || activeRounds != activeCryptRounds {
+		t.Errorf("the active decoy costs %d rounds (ok=%v) against activeCryptRounds %d", activeRounds, activeOK, activeCryptRounds)
 	}
 }
 
@@ -75,19 +82,22 @@ func TestNeedsRehashCoversEveryWeakerHash(t *testing.T) {
 	for _, stored := range []string{
 		"$6$salt$hash",               // the 5000-round default
 		"$6$rounds=5000$salt$hash",   // the same, stated
-		"$6$rounds=210000$salt$hash", // raised, but not to here
+		"$6$rounds=210000$salt$hash", // raised, but not to production cryptRounds
 		"$1$salt$hash",               // md5-crypt
 		"",                           // no hash at all
 	} {
-		if !needsRehash(stored) {
-			t.Errorf("%q is treated as strong enough", stored)
+		if !needsRehashAt(stored, cryptRounds) {
+			t.Errorf("%q is treated as strong enough for production cryptRounds", stored)
 		}
+	}
+	if !needsRehash("$6$salt$hash") {
+		t.Errorf("5000-round default must always need rehash under activeCryptRounds (%d)", activeCryptRounds)
 	}
 	for _, stored := range []string{
 		"$6$rounds=600000$salt$hash",
 		"$6$rounds=1000000$salt$hash", // an operator who went further keeps it
 	} {
-		if needsRehash(stored) {
+		if needsRehashAt(stored, cryptRounds) || needsRehash(stored) {
 			t.Errorf("%q would be needlessly re-hashed", stored)
 		}
 	}

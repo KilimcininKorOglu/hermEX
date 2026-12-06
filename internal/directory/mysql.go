@@ -225,7 +225,7 @@ func (d *SQLDirectory) authenticateRow(user, password string) authResult {
 	// Run the same-cost decoy verify and fall through to the uniform failure return.
 	usable := err == nil && found && row.eligible()
 	if !usable {
-		sqlCryptVerify(password, decoyPasswordHash)
+		sqlCryptVerify(password, activeDecoyHash)
 		return authResult{}
 	}
 	if !d.verifyPassword(row, login, password) {
@@ -1894,17 +1894,20 @@ func (d *SQLDirectory) ListAliases() (out []AliasInfo, err error) {
 const cryptRounds = 600000
 
 // sqlCryptNewHash produces a sha512-crypt ($6$) hash with a random salt at
-// cryptRounds, the default credential scheme for the directory.
+// activeCryptRounds, the active credential scheme work factor.
 func sqlCryptNewHash(password string) (string, error) {
-	return crypt.NewSHA512(password, cryptRounds)
+	return crypt.NewSHA512(password, activeCryptRounds)
 }
 
 // needsRehash reports whether a stored hash was made with less work than the
-// directory now requires. A hash in any other scheme (md5-crypt, which this
-// directory still accepts for interoperability) always qualifies.
+// active work factor requires.
 func needsRehash(stored string) bool {
+	return needsRehashAt(stored, activeCryptRounds)
+}
+
+func needsRehashAt(stored string, minRounds int) bool {
 	rounds, ok := crypt.Rounds(stored)
-	return !ok || rounds < cryptRounds
+	return !ok || rounds < minRounds
 }
 
 // sqlCryptVerify checks a password against a stored crypt(3) hash. Both schemes
