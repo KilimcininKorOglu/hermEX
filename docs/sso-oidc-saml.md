@@ -81,13 +81,14 @@ hermex-admin -config /etc/hermex/config.json bind-sso-domain 1 example.com --enf
 
 ### Option 2: Keycloak (SAML 2.0)
 
-1. Create the SAML provider in hermEX first so hermEX generates its SP X.509 certificate and private key automatically:
+1. Create the SAML provider in hermEX pointing at your Keycloak SAML IdP descriptor URL (or `--sso-url=...`) so hermEX generates its SP X.509 certificate and private key automatically:
 
 ```bash
 hermex-admin -config /etc/hermex/config.json create-sso-provider \
   --slug=keycloak-saml \
   --name="Keycloak SAML" \
   --type=saml2 \
+  --metadata-url=https://sso.example.com/realms/corp/protocol/saml/descriptor \
   --email-attr=email \
   --webmail=on \
   --admin=on \
@@ -155,13 +156,14 @@ hermex-admin -config /etc/hermex/config.json create-sso-provider \
    - **Logout URL**: `https://mail.example.com/api/v1/auth/sso/entra-saml/slo`
 3. Under **Attributes & Claims**, note the claim URI for the user's primary mail address (default `http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress` or `user.mail`).
 4. Copy the **App Federation Metadata Url** under **SAML Certificates**.
-5. Create the provider in hermEX (set `--email-attr` to the Entra claim URI and `--sign-requests=off` unless you upload a verification certificate to Entra ID) and import metadata:
+5. Create the provider in hermEX with Entra's App Federation Metadata URL (set `--email-attr` to the Entra claim URI and `--sign-requests=off` unless you upload a verification certificate to Entra ID) and import metadata:
 
 ```bash
 hermex-admin -config /etc/hermex/config.json create-sso-provider \
   --slug=entra-saml \
   --name="Microsoft Entra SAML" \
   --type=saml2 \
+  --metadata-url="https://login.microsoftonline.com/<TENANT_ID>/federationmetadata/2007-06/federationmetadata.xml?appid=<APP_ID>" \
   --email-attr="http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress" \
   --webmail=on \
   --admin=off \

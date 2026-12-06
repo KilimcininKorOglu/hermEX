@@ -81,13 +81,14 @@ hermex-admin -config /etc/hermex/config.json bind-sso-domain 1 example.com --enf
 
 ### Seçenek 2: Keycloak (SAML 2.0)
 
-1. hermEX üzerinde önce SAML 2.0 sağlayıcısını oluşturun; böylece SP X.509 sertifikası ve private key otomatik üretilir:
+1. hermEX üzerinde SAML 2.0 sağlayıcısını Keycloak IdP metadata URL (veya `--sso-url=...`) ile oluşturun; böylece SP X.509 sertifikası ve private key otomatik üretilir:
 
 ```bash
 hermex-admin -config /etc/hermex/config.json create-sso-provider \
   --slug=keycloak-saml \
   --name="Keycloak SAML" \
   --type=saml2 \
+  --metadata-url=https://sso.example.com/realms/corp/protocol/saml/descriptor \
   --email-attr=email \
   --webmail=on \
   --admin=on \
@@ -155,13 +156,14 @@ hermex-admin -config /etc/hermex/config.json create-sso-provider \
    - **Logout URL**: `https://mail.example.com/api/v1/auth/sso/entra-saml/slo`
 3. **Attributes & Claims** altında birincil e-posta claim URI değerini doğrulayın (varsayılan `http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress`).
 4. **SAML Certificates** bölümünden **App Federation Metadata Url** adresini kopyalayın.
-5. Sağlayıcıyı oluşturup metadata URL'sinden otomatik içe aktarın:
+5. Sağlayıcıyı Entra App Federation Metadata URL ile oluşturup metadata XML'ini otomatik içe aktarın:
 
 ```bash
 hermex-admin -config /etc/hermex/config.json create-sso-provider \
   --slug=entra-saml \
   --name="Microsoft Entra SAML" \
   --type=saml2 \
+  --metadata-url="https://login.microsoftonline.com/<TENANT_ID>/federationmetadata/2007-06/federationmetadata.xml?appid=<APP_ID>" \
   --email-attr="http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress" \
   --webmail=on \
   --admin=off \

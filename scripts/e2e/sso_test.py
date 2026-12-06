@@ -132,16 +132,43 @@ def api_json(
 def generate_idp_keypair(work_dir: str, entity_id: str) -> tuple[str, str, str, str]:
     key_path = os.path.join(work_dir, "idp.key")
     cert_path = os.path.join(work_dir, "idp.crt")
+    csr_path = os.path.join(work_dir, "idp.csr")
+    cn = (urllib.parse.urlparse(entity_id).hostname or "e2e-idp.test")[:48]
+    not_before = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y%m%d%H%M%SZ")
     subprocess.run(
-        [
-            "openssl", "req", "-x509", "-newkey", "rsa:2048",
-            "-keyout", key_path, "-out", cert_path,
-            "-days", "7", "-nodes", "-subj", f"/CN={entity_id[:48]}",
-        ],
+        ["openssl", "genrsa", "-out", key_path, "2048"],
         check=True,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
+    subprocess.run(
+        ["openssl", "req", "-new", "-key", key_path, "-out", csr_path, "-subj", f"/CN={cn}"],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    x509_res = subprocess.run(
+        [
+            "openssl", "x509", "-req", "-in", csr_path, "-signkey", key_path,
+            "-not_before", not_before, "-days", "7", "-out", cert_path,
+        ],
+        check=False,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    if x509_res.returncode != 0:
+        import time
+
+        subprocess.run(
+            [
+                "openssl", "req", "-x509", "-key", key_path, "-out", cert_path,
+                "-days", "7", "-subj", f"/CN={cn}",
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        time.sleep(8)
     with open(cert_path, "r", encoding="utf-8") as fh:
         cert_pem = fh.read().strip()
     b64_der = "".join(
@@ -311,8 +338,9 @@ def resolve_user_domain_id(opener: urllib.request.OpenerDirector, cfg: SSOE2ECon
     if resp.status != 200:
         raise RuntimeError(f"GET /admin/domains HTTP {resp.status}")
     for row in json.loads(resp.body):
-        if str(row.get("name", "")).lower() == dom:
-            return int(row["id"])
+        name = str(row.get("Name") or row.get("name") or "").lower()
+        if name == dom:
+            return int(row.get("ID") or row.get("id"))
     raise RuntimeError(f"Domain {dom} not found in /admin/domains")
 
 
@@ -331,6 +359,7 @@ def run_admin_sso_crud(
     r_create = api_json(adm_op, "POST", f"{cfg.admin_url}/admin/sso/providers", {
         "slug": slug, "name": "E2E SAML IdP", "provider_type": "saml2",
         "enabled": True, "webmail_enabled": True, "admin_enabled": True,
+        "saml_sso_url": f"{idp_entity}/placeholder-sso",
         "saml_email_attribute": "email", "saml_sign_requests": True, "saml_want_assertions_signed": True,
     }, csrf=csrf)
     ok_create = r_create.status == 201 and json.loads(r_create.body).get("id", 0) > 0
@@ -379,8 +408,15 @@ def run_saml_flows(
     form = urllib.parse.urlencode({"SAMLResponse": saml_b64, "RelayState": relay}).encode("utf-8")
     r_acs = http_req(w_op, "POST", web_acs, form, {"Content-Type": "application/x-www-form-urlencoded"})
     me_resp = http_req(w_op, "GET", f"{cfg.base_url}/api/v1/auth/me")
-    ok_web_saml = r_acs.status == 302 and r_acs.headers.get("location") == "/calendar" and me_resp.status == 200 and cfg.user.lower() in me_resp.body.decode("utf-8", "replace").lower()
-    record("Live Webmail SAML 2.0 login (/auth/me HTTP 200)", ok_web_saml, f"acs={r_acs.status} me={me_resp.status}")
+    sess_resp = http_req(w_op, "GET", f"{cfg.base_url}/api/v1/sessions")
+    ok_web_saml = (
+        r_acs.status == 302
+        and r_acs.headers.get("location") == "/calendar"
+        and me_resp.status == 200
+        and sess_resp.status == 200
+        and cfg.user.lower() in me_resp.body.decode("utf-8", "replace").lower()
+    )
+    record("Live Webmail SAML 2.0 login (/auth/me + /sessions HTTP 200)", ok_web_saml, f"acs={r_acs.status} me={me_resp.status} sess={sess_resp.status}")
 
     # 2. Replay refusal
     r_op, _ = build_opener(cfg.insecure, follow_redirects=False)
@@ -417,8 +453,8 @@ def run_saml_flows(
     # 6. SAML IdP-initiated SLO on Webmail
     lr_b64 = build_signed_logout_request(state.temp_dir, key_path, cert_b64, idp_entity, f"{cfg.base_url}/api/v1/auth/sso/{slug}/slo", cfg.user, "e2e-web-idx-1")
     slo_res = http_req(w_op, "POST", f"{cfg.base_url}/api/v1/auth/sso/{slug}/slo", urllib.parse.urlencode({"SAMLRequest": lr_b64, "RelayState": "slo-1"}).encode("utf-8"), {"Content-Type": "application/x-www-form-urlencoded"})
-    after_slo_me = http_req(w_op, "GET", f"{cfg.base_url}/api/v1/auth/me")
-    record("Live Webmail SAML Single Logout clears session", slo_res.status == 302 and after_slo_me.status == 401, f"slo={slo_res.status} me={after_slo_me.status}")
+    after_slo_sess = http_req(w_op, "GET", f"{cfg.base_url}/api/v1/sessions")
+    record("Live Webmail SAML Single Logout clears session", slo_res.status == 302 and after_slo_sess.status == 401, f"slo={slo_res.status} sessions={after_slo_sess.status}")
 
 
 def run_enforcement_and_breakglass(adm_op: urllib.request.OpenerDirector, cfg: SSOE2EConfig, csrf: str, state: TempSSOState) -> None:
@@ -502,9 +538,9 @@ def run_live_oidc_pkce_flow(adm_op: urllib.request.OpenerDirector, cfg: SSOE2ECo
 
     sso_op, _ = build_opener(cfg.insecure, follow_redirects=False)
     r_cb = http_req(sso_op, "GET", cb_url)
-    r_me = http_req(sso_op, "GET", f"{cfg.base_url}/api/v1/auth/me")
-    ok_oidc = r_cb.status == 302 and r_cb.headers.get("location") == "/contacts" and r_me.status == 200
-    record("Live HTTPS OIDC PKCE S256 Webmail SSO flow", ok_oidc, f"cb={r_cb.status} me={r_me.status}")
+    r_sess = http_req(sso_op, "GET", f"{cfg.base_url}/api/v1/sessions")
+    ok_oidc = r_cb.status == 302 and r_cb.headers.get("location") == "/contacts" and r_sess.status == 200
+    record("Live HTTPS OIDC PKCE S256 Webmail SSO flow", ok_oidc, f"cb={r_cb.status} sessions={r_sess.status}")
 
 
 def cleanup(adm_op: urllib.request.OpenerDirector, cfg: SSOE2EConfig, csrf: str, state: TempSSOState) -> None:
