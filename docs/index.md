@@ -23,6 +23,7 @@ hermEX is a modular, native Microsoft Exchange Server replacement written in Go.
 - **[HA & Rolling Updates](./high-availability-and-rolling-updates.md)**: Architecture and operations guide for multi-pod horizontal scaling, signed inter-pod HTTP routing, Active-Passive failover pods, shared MariaDB outbound relay spool (`relay_database_dsn`), and Expand-and-Contract rolling updates.
 - **[OpenLDAP & Active Directory Sync](./ldap-and-ad-sync.md)**: Synchronize users, aliases (`proxyAddresses`), profile fields, photos, distribution groups, and GAL contacts from OpenLDAP (`inetorgperson`) or Microsoft Active Directory (`ad`) with live LDAPS/StartTLS bind-to-verify authentication.
 - **[OAuth2, OIDC & SASL Modern Auth](./oauth2-modern-auth.md)**: Configure external IdP JWKS/Introspection validation or built-in OAuth2/OIDC PKCE authorization with `OAUTHBEARER`, `XOAUTH2`, HTTP Bearer, `require_oauth`, and Thunderbird Autoconfig.
+- **[Web SSO (OIDC, OAuth2 & SAML 2.0)](./sso-oidc-saml.md)**: Enable enterprise browser Single Sign-On for Webmail and Admin Panel with Keycloak, Microsoft Entra ID, and Authentik, including SP/IdP SAML metadata, Single Logout, per-domain enforcement, and `?local=1` break-glass recovery.
 
 ## Supported Protocols
 

@@ -59,6 +59,10 @@
     "message": "OAuth2 ve Modern Auth",
     "description": "The label of footer link with label=OAuth2 & Modern Auth"
   },
+  "link.item.label.Web SSO (OIDC & SAML)": {
+    "message": "Web SSO (OIDC ve SAML)",
+    "description": "The label of footer link with label=Web SSO (OIDC & SAML)"
+  },
   "link.item.label.HA & Rolling Updates": {
     "message": "HA ve Rolling Update",
     "description": "The label of footer link with label=HA & Rolling Updates"

@@ -23,6 +23,7 @@ hermEX, Go ile yazılmış, modüler ve yerel bir Microsoft Exchange Server alte
 - **[HA ve Rolling Update](./high-availability-and-rolling-updates.md)**: Çok pod'lu yatay ölçekleme, imzalı pod'lar arası HTTP yönlendirme, Aktif-Pasif failover pod'ları, paylaşımlı MariaDB giden relay kuyruğu (`relay_database_dsn`) ve Expand-and-Contract rolling update işlemleri için mimari ve operasyon rehberi.
 - **[OpenLDAP ve Active Directory Eşitleme](./ldap-and-ad-sync.md)**: OpenLDAP (`inetorgperson`) veya Microsoft Active Directory (`ad`) dizinlerinden kullanıcı, profil, alias (`proxyAddresses`), fotoğraf, grup ve GAL kişilerini eşitleyin ve tüm servislerde LDAPS/StartTLS üzerinden canlı kimlik doğrulayın.
 - **[OAuth2, OIDC ve SASL Modern Auth](./oauth2-modern-auth.md)**: Harici IdP JWKS/Introspection doğrulaması veya yerleşik OAuth2/OIDC PKCE sunucusu ile `OAUTHBEARER`, `XOAUTH2`, HTTP Bearer, `require_oauth` politikası ve Thunderbird Autoconfig yapılandırın.
+- **[Web SSO (OIDC, OAuth2 ve SAML 2.0)](./sso-oidc-saml.md)**: Webmail ve Admin Panel için Keycloak, Microsoft Entra ID ve Authentik ile kurumsal Single Sign-On, SAML SP/IdP metadata aktarımı, Single Logout, alan adı bazlı zorunlu SSO ve `?local=1` break-glass kurtarma yapılandırın.
 
 ## Desteklenen Protokoller
 

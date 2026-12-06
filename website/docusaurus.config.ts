@@ -192,6 +192,10 @@ const config: Config = {
               label: 'OAuth2 & Modern Auth',
               to: '/oauth2-modern-auth',
             },
+            {
+              label: 'Web SSO (OIDC & SAML)',
+              to: '/sso-oidc-saml',
+            },
           ],
         },
         {
