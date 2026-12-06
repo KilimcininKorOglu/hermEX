@@ -330,9 +330,9 @@ func newestMail(rows []foundMail) []mailJSON {
 	for _, msg := range rows {
 		out = append(out, mailJSON{
 			ID: messageID(msg.slug, msg.UID), From: msg.Sender, FromName: msg.Sender,
-			Subject: msg.Subject, Date: msg.InternalDate.Format(time.RFC3339),
+			Subject: msg.Subject, Preview: msg.Preview, Date: msg.InternalDate.Format(time.RFC3339),
 			Read: msg.Flags&objectstore.FlagSeen != 0, Starred: msg.Flags&objectstore.FlagFlagged != 0,
-			Folder: msg.slug, Size: int(msg.Size),
+			Folder: msg.slug, HasAttachments: msg.HasAttachments, Size: int(msg.Size),
 		})
 	}
 	return out

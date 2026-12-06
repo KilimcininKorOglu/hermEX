@@ -1,9 +1,13 @@
 package jmap
 
 import (
+	"context"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+
+	"hermex/internal/objectstore"
 )
 
 func handleEmailQuery(ctx *methodCtx, args map[string]any) (string, any, *SetError) {
@@ -13,7 +17,7 @@ func handleEmailQuery(ctx *methodCtx, args map[string]any) (string, any, *SetErr
 	}
 	defer closeStoreLogged(ctx.srv, st)
 
-	all, err := loadAllEmailSummaries(st)
+	all, err := loadCandidateEmailSummaries(st, args["filter"])
 	if err != nil {
 		return "", nil, &SetError{Type: "serverFail"}
 	}
@@ -213,13 +217,182 @@ func matchFilterTextFields(em emailSummary, flt map[string]any) bool {
 	if s := asString(flt["subject"]); s != "" && !strings.Contains(strings.ToLower(em.parsed.subject), strings.ToLower(s)) {
 		return false
 	}
-	if s := asString(flt["body"]); s != "" && !strings.Contains(strings.ToLower(em.parsed.preview), strings.ToLower(s)) {
+	if s := asString(flt["body"]); s != "" && !matchEmailBodyText(em, s) {
 		return false
 	}
 	if s := asString(flt["text"]); s != "" && !matchAnyEmailText(em, s) {
 		return false
 	}
 	return true
+}
+
+func matchEmailBodyText(em emailSummary, needle string) bool {
+	low := strings.ToLower(needle)
+	if strings.Contains(strings.ToLower(em.parsed.preview), low) {
+		return true
+	}
+	for i := range em.parsed.textParts {
+		if strings.Contains(strings.ToLower(em.parsed.textParts[i].textContent), low) {
+			return true
+		}
+	}
+	return false
+}
+
+func loadCandidateEmailSummaries(st *objectstore.Store, rawFlt any) ([]emailSummary, error) {
+	sq, ok := buildJMAPSearchQuery(rawFlt)
+	if !ok {
+		return loadAllEmailSummaries(st)
+	}
+	res, err := st.SearchMessages(context.Background(), sq)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]emailSummary, 0, len(res.Hits))
+	for _, h := range res.Hits {
+		em, found, lerr := loadOneEmailSummary(st, h.FolderID, h.Message.UID)
+		if lerr != nil {
+			return nil, lerr
+		}
+		if found {
+			out = append(out, em)
+		}
+	}
+	return out, nil
+}
+
+func buildJMAPSearchQuery(rawFlt any) (objectstore.SearchQuery, bool) {
+	var sq objectstore.SearchQuery
+	hasConstraint := false
+	if !collectJMAPFilter(rawFlt, &sq, &hasConstraint) || !hasConstraint {
+		return objectstore.SearchQuery{}, false
+	}
+	return sq, true
+}
+
+func collectJMAPFilter(rawFlt any, sq *objectstore.SearchQuery, hasConstraint *bool) bool {
+	flt, ok := rawFlt.(map[string]any)
+	if !ok || len(flt) == 0 {
+		return false
+	}
+	if op := asString(flt["operator"]); op != "" {
+		return collectJMAPOp(strings.ToUpper(op), flt["conditions"], sq, hasConstraint)
+	}
+	applyJMAPFoldersAndFlags(flt, sq, hasConstraint)
+	applyJMAPDatesAndText(flt, sq, hasConstraint)
+	return true
+}
+
+func collectJMAPOp(op string, rawConds any, sq *objectstore.SearchQuery, hasConstraint *bool) bool {
+	if op != "AND" {
+		return false
+	}
+	arr, ok := rawConds.([]any)
+	if !ok {
+		return true
+	}
+	for _, item := range arr {
+		if !collectJMAPFilter(item, sq, hasConstraint) {
+			return false
+		}
+	}
+	return true
+}
+
+func applyJMAPFoldersAndFlags(flt map[string]any, sq *objectstore.SearchQuery, hasConstraint *bool) {
+	if want := asString(flt["inMailbox"]); want != "" {
+		fid, ok := parseMailboxID(want)
+		if !ok {
+			fid = -1
+		}
+		sq.FolderIDs = []int64{fid}
+		*hasConstraint = true
+	}
+	for _, idStr := range stringSlice(flt["inMailboxOtherThan"]) {
+		if fid, ok := parseMailboxID(idStr); ok {
+			sq.ExcludeFolderIDs = append(sq.ExcludeFolderIDs, fid)
+			*hasConstraint = true
+		}
+	}
+	if hasAtt, ok := flt["hasAttachment"].(bool); ok {
+		sq.HasAttachment = &hasAtt
+		*hasConstraint = true
+	}
+	applyJMAPKeywordFlag(asString(flt["hasKeyword"]), true, sq, hasConstraint)
+	applyJMAPKeywordFlag(asString(flt["notKeyword"]), false, sq, hasConstraint)
+}
+
+func applyJMAPKeywordFlag(kw string, want bool, sq *objectstore.SearchQuery, hasConstraint *bool) {
+	switch kw {
+	case "$seen":
+		sq.Read = &want
+		*hasConstraint = true
+	case "$flagged":
+		sq.Flagged = &want
+		*hasConstraint = true
+	}
+}
+
+func applyJMAPDatesAndText(flt map[string]any, sq *objectstore.SearchQuery, hasConstraint *bool) {
+	if ts, ok := parseJMAPTime(flt["after"]); ok {
+		sq.After = &ts
+		*hasConstraint = true
+	}
+	if ts, ok := parseJMAPTime(flt["before"]); ok {
+		sq.Before = &ts
+		*hasConstraint = true
+	}
+	fields := []struct {
+		key string
+		dst *[]string
+	}{
+		{"from", &sq.From},
+		{"to", &sq.ToOnly},
+		{"cc", &sq.Cc},
+		{"subject", &sq.Subject},
+		{"body", &sq.Body},
+		{"text", &sq.General},
+	}
+	for _, f := range fields {
+		if s := asString(flt[f.key]); isJMAPFTSTermSafe(s) {
+			*f.dst = append(*f.dst, s)
+			*hasConstraint = true
+		}
+	}
+}
+
+func parseJMAPTime(raw any) (time.Time, bool) {
+	s := asString(raw)
+	if s == "" {
+		return time.Time{}, false
+	}
+	ts, err := time.Parse(time.RFC3339, s)
+	return ts, err == nil
+}
+
+func isJMAPFTSTermSafe(s string) bool {
+	words := 0
+	curLen := 0
+	for _, r := range strings.TrimSpace(s) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			curLen++
+			continue
+		}
+		if curLen > 0 {
+			if curLen < 3 {
+				return false
+			}
+			words++
+			curLen = 0
+		}
+	}
+	if curLen > 0 {
+		if curLen < 3 {
+			return false
+		}
+		words++
+	}
+	return words > 0
 }
 
 func matchAddrFilter(addrs []emailAddress, raw any) bool {

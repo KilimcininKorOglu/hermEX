@@ -1,15 +1,14 @@
 package activesync
 
 import (
+	"context"
 	"net/http"
-	"sort"
 	"strconv"
 	"strings"
 
 	"hermex/internal/directory"
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
-	"hermex/internal/mime"
 	"hermex/internal/objectstore"
 	"hermex/internal/wbxml"
 )
@@ -86,8 +85,10 @@ func (s *Server) handleMailboxSearch(w http.ResponseWriter, store *wbxml.Node, s
 	folderFilter := descendantText(store.Child(wbxml.SRQuery), wbxml.ASCollectionID)
 
 	pref := bodyPref{}
+	deep := false
 	if opts := store.Child(wbxml.SROptions); opts != nil {
 		pref = parseBodyPref(opts)
+		deep = opts.Child(wbxml.SRDeepTraversal) != nil
 	}
 	lo, hi, status := searchRange(store)
 	if status != srStoreOK {
@@ -107,7 +108,7 @@ func (s *Server) handleMailboxSearch(w http.ResponseWriter, store *wbxml.Node, s
 	}
 	defer s.closeStore(sess.user, st)
 
-	hits := mailboxSearchHits(st, freetext, folderFilter)
+	hits := mailboxSearchHits(st, freetext, folderFilter, deep)
 
 	total := len(hits)
 	lo = min(max(lo, 0), total)
@@ -147,98 +148,124 @@ type searchHit struct {
 	m   objectstore.MessageInfo
 }
 
-// mailboxSearchHits scans the caller's mail folders for messages matching the
-// (already lowercased) freetext and returns them sorted newest-first. A non-empty
-// folderFilter (a numeric CollectionId) narrows the scan to that one folder; the
-// caller slices the requested Range out of the returned set, so the sort makes the
-// stateless paging deterministic. Shared by the Search and Find commands.
-func mailboxSearchHits(st *objectstore.Store, freetext, folderFilter string) []searchHit {
-	folders := mailboxSearchFolders()
-	if fid, err := strconv.ParseInt(folderFilter, 10, 64); err == nil {
-		folders = []int64{fid}
+func findHasDeepTraversal(opts *wbxml.Node) bool {
+	return opts != nil && opts.Child(wbxml.FNDDeepTraversal) != nil
+}
+
+// mailboxSearchHits queries the caller's mail folders via the mailbox FTS5 index
+// for messages matching the (already lowercased) freetext and returns them sorted
+// newest-first. A non-empty folderFilter (a numeric CollectionId) narrows the scan
+// to that folder (and its descendants when deepTraversal is set). Shared by the
+// Search and Find commands.
+func mailboxSearchHits(st *objectstore.Store, freetext, folderFilter string, deepTraversal bool) []searchHit {
+	folders, ok := resolveASFolderIDs(st, folderFilter, deepTraversal)
+	if !ok || len(folders) == 0 {
+		return nil
 	}
-	var hits []searchHit
-	for _, fid := range folders {
-		msgs, err := st.ListMessages(fid)
-		if err != nil {
-			continue
-		}
-		for _, m := range msgs {
-			if messageMatches(st, fid, m, freetext) {
-				hits = append(hits, searchHit{fid, m})
-			}
-		}
+	terms := strings.Fields(freetext)
+	if len(terms) == 0 {
+		return nil
 	}
-	sort.SliceStable(hits, func(i, j int) bool {
-		return hits[i].m.InternalDate.After(hits[j].m.InternalDate)
+	res, err := st.SearchMessages(context.Background(), objectstore.SearchQuery{
+		FolderIDs: folders,
+		General:   terms,
+		Limit:     0,
 	})
+	if err != nil {
+		return nil
+	}
+	hits := make([]searchHit, 0, len(res.Hits))
+	for _, h := range res.Hits {
+		hits = append(hits, searchHit{fid: h.FolderID, m: h.Message})
+	}
 	return hits
 }
 
-// mailboxSearchFolders is the well-known mail folder set a Store=Mailbox search
-// scans when the query names no specific CollectionId.
-func mailboxSearchFolders() []int64 {
-	return []int64{
-		mapi.PrivateFIDInbox,
-		mapi.PrivateFIDSentItems,
-		mapi.PrivateFIDDraft,
-		mapi.PrivateFIDDeletedItems,
-		mapi.PrivateFIDJunk,
+func resolveASFolderIDs(st *objectstore.Store, folderFilter string, deepTraversal bool) ([]int64, bool) {
+	if folderFilter != "" {
+		fid, err := strconv.ParseInt(folderFilter, 10, 64)
+		if err != nil {
+			return nil, false
+		}
+		if !deepTraversal {
+			return []int64{fid}, true
+		}
+		return subtreeASFolderIDs(st, fid)
 	}
+	return allASMailFolderIDs(st)
 }
 
-// messageMatches reports whether a message matches the (already lowercased) query.
-// Subject and sender come from the folder index (no message read); only when they
-// miss is the body read and scanned, the same subject/sender-then-body order the
-// webmail search uses.
-func messageMatches(st *objectstore.Store, fid int64, m objectstore.MessageInfo, query string) bool {
-	if strings.Contains(strings.ToLower(m.Subject+" "+m.Sender), query) {
+func subtreeASFolderIDs(st *objectstore.Store, rootID int64) ([]int64, bool) {
+	all, err := st.FolderPaths()
+	if err != nil {
+		return nil, false
+	}
+	byParent := make(map[int64][]int64)
+	exists := false
+	for _, f := range all {
+		if f.ID == rootID {
+			exists = true
+		}
+		if f.ParentID != nil {
+			byParent[*f.ParentID] = append(byParent[*f.ParentID], f.ID)
+		}
+	}
+	if !exists {
+		return nil, false
+	}
+	return collectSubtreeIDs(rootID, byParent), true
+}
+
+func collectSubtreeIDs(rootID int64, byParent map[int64][]int64) []int64 {
+	var out []int64
+	queue := []int64{rootID}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		out = append(out, cur)
+		queue = append(queue, byParent[cur]...)
+	}
+	return out
+}
+
+func allASMailFolderIDs(st *objectstore.Store) ([]int64, bool) {
+	all, err := st.FolderPaths()
+	if err != nil {
+		return nil, false
+	}
+	var out []int64
+	for _, f := range all {
+		if isASMailFolder(st, f.ID) {
+			out = append(out, f.ID)
+		}
+	}
+	return out, true
+}
+
+func isASMailFolder(st *objectstore.Store, fid int64) bool {
+	switch fid {
+	case int64(mapi.PrivateFIDInbox),
+		int64(mapi.PrivateFIDSentItems),
+		int64(mapi.PrivateFIDDraft),
+		int64(mapi.PrivateFIDDeletedItems),
+		int64(mapi.PrivateFIDJunk),
+		int64(mapi.PrivateFIDArchive),
+		int64(mapi.PrivateFIDSnoozed):
 		return true
 	}
-	raw, err := st.GetMessageRaw(fid, m.UID)
+	if fid < mapi.PrivateFIDUnassignedStart {
+		return false
+	}
+	props, err := st.GetFolderProperties(fid)
 	if err != nil {
 		return false
 	}
-	return strings.Contains(strings.ToLower(messageBodyText(raw)), query)
-}
-
-// messageBodyText returns the message's best text body (HTML preferred, then plain)
-// for a full-text match, mirroring the webmail search's body extraction.
-func messageBodyText(raw []byte) string {
-	var plain, html string
-	var walk func(p *mime.Part)
-	walk = func(p *mime.Part) {
-		if p == nil {
-			return
-		}
-		collectBodyPart(p, &plain, &html)
-		for _, ch := range p.Children {
-			walk(ch)
-		}
+	cls, has := props.GetAnyCharset(mapi.PrContainerClass)
+	clsStr, isStr := cls.(string)
+	if !has || !isStr || clsStr == "" {
+		return true
 	}
-	walk(mime.ParseStructure(raw))
-	if html != "" {
-		return html
-	}
-	return plain
-}
-
-// collectBodyPart records the first plain and the first HTML text part it sees,
-// skipping anything the message marks as an attachment.
-func collectBodyPart(p *mime.Part, plain, html *string) {
-	if p.Type != "text" || p.Disposition == "attachment" {
-		return
-	}
-	c, err := p.DecodedContent()
-	if err != nil {
-		return
-	}
-	switch {
-	case p.Subtype == "html" && *html == "":
-		*html = string(c)
-	case p.Subtype == "plain" && *plain == "":
-		*plain = string(c)
-	}
+	return strings.EqualFold(clsStr, "IPF.Note")
 }
 
 // searchRangeMax is the most rows one Mailbox or GAL Search may ask for

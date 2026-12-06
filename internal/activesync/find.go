@@ -58,6 +58,7 @@ func (s *Server) handleMailboxFind(w http.ResponseWriter, mbx *wbxml.Node, sess 
 	query := mbx.Child(wbxml.FNDQuery)
 	freetext := strings.ToLower(strings.TrimSpace(descendantText(query, wbxml.FNDFreeText)))
 	folderFilter := descendantText(query, wbxml.ASCollectionID)
+	deep := findHasDeepTraversal(mbx.Child(wbxml.FNDOptions))
 
 	lo, hi, ok := findRange(mbx.Child(wbxml.FNDOptions))
 	if !ok {
@@ -76,7 +77,7 @@ func (s *Server) handleMailboxFind(w http.ResponseWriter, mbx *wbxml.Node, sess 
 	}
 	defer s.closeStore(sess.user, st)
 
-	hits := mailboxSearchHits(st, freetext, folderFilter)
+	hits := mailboxSearchHits(st, freetext, folderFilter, deep)
 	total := len(hits)
 	lo = min(max(lo, 0), total)
 	end := max(min(hi+1, total), lo)

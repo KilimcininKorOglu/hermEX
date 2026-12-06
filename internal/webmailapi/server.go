@@ -794,6 +794,8 @@ type mailJSON struct {
 	FromName       string   `json:"fromName"`
 	Subject        string   `json:"subject"`
 	Preview        string   `json:"preview"`
+	Snippet        string   `json:"snippet,omitempty"`
+	HighlightTerms []string `json:"highlightTerms,omitempty"`
 	Date           string   `json:"date"`
 	Read           bool     `json:"read"`
 	Starred        bool     `json:"starred"`

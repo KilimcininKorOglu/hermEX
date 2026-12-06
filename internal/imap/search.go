@@ -3,6 +3,7 @@ package imap
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"hermex/internal/logging"
 	"hermex/internal/objectstore"
@@ -91,12 +93,17 @@ func (c *conn) cmdSearch(tag string, args []token, byUID bool) {
 		cur.next()
 		cur.next()
 	}
+	rawKeys := cur.toks[cur.i:]
 	m, err := parseSearchKeys(cur)
 	if err != nil {
 		c.bad(tag, "invalid SEARCH criteria")
 		return
 	}
-	results := c.searchMatches(m, byUID)
+	var candIDs map[int64]bool
+	if !c.selRemotePub {
+		candIDs = c.searchFTSCandidateIDs(rawKeys)
+	}
+	results := c.searchMatches(m, byUID, candIDs)
 	if hasReturn {
 		c.writeESearch(tag, byUID, returnOpts, results)
 	} else if len(results) == 0 {
@@ -113,9 +120,12 @@ func (c *conn) cmdSearch(tag string, args []token, byUID bool) {
 
 // searchMatches runs the criteria over the selected mailbox and returns the
 // matching UIDs (byUID) or message numbers.
-func (c *conn) searchMatches(m matcher, byUID bool) []uint32 {
+func (c *conn) searchMatches(m matcher, byUID bool, candIDs map[int64]bool) []uint32 {
 	var results []uint32
 	for i := range c.sel.msgs {
+		if candIDs != nil && !candIDs[c.sel.msgs[i].ID] {
+			continue
+		}
 		// #nosec G115 -- an IMAP sequence number, an index into the selected mailbox's in-memory message list
 		sc := &searchCtx{seq: uint32(i + 1), msg: c.sel.msgs[i], c: c}
 		if !m(sc) {
@@ -128,6 +138,157 @@ func (c *conn) searchMatches(m matcher, byUID bool) []uint32 {
 		}
 	}
 	return results
+}
+
+func (c *conn) searchFTSCandidateIDs(toks []token) map[int64]bool {
+	q, ok := extractIMAPFTSQuery(toks)
+	if !ok {
+		return nil
+	}
+	st := c.curStore()
+	if st == nil {
+		return nil
+	}
+	candIDs, used, err := st.SearchFolderCandidateIDs(context.Background(), c.sel.id, q)
+	if err != nil {
+		c.event(logging.LevelWarn, "search.fts.fail", logging.Fields{
+			"folder": c.sel.id,
+			"error":  err.Error(),
+		})
+		return nil
+	}
+	if !used {
+		return nil
+	}
+	return candIDs
+}
+
+func extractIMAPFTSQuery(toks []token) (objectstore.SearchQuery, bool) {
+	var q objectstore.SearchQuery
+	hasText := false
+	cur := &tokenCursor{toks: toks}
+	for {
+		t, ok := cur.next()
+		if !ok {
+			return q, hasText
+		}
+		if t.kind == tLParen || t.kind == tRParen {
+			return objectstore.SearchQuery{}, false
+		}
+		matched, valid := stepIMAPFTSToken(cur, strings.ToUpper(t.val), &q)
+		if !valid {
+			return objectstore.SearchQuery{}, false
+		}
+		if matched {
+			hasText = true
+		}
+	}
+}
+
+func stepIMAPFTSToken(cur *tokenCursor, key string, q *objectstore.SearchQuery) (bool, bool) {
+	if key == "NOT" || key == "OR" {
+		return false, false
+	}
+	if _, ok := constantSearchKeys[key]; ok {
+		return false, true
+	}
+	if key == "HEADER" {
+		return false, skipTokens(cur, 2)
+	}
+	if isIMAPFTSOneArgSkipKey(key) {
+		return false, skipTokens(cur, 1)
+	}
+	return applyIMAPFTSTextKey(cur, key, q)
+}
+
+func isIMAPFTSOneArgSkipKey(key string) bool {
+	switch key {
+	case "KEYWORD", "UNKEYWORD", "UID", "LARGER", "SMALLER", "SINCE", "BEFORE", "ON", "SENTSINCE", "SENTBEFORE":
+		return true
+	}
+	return false
+}
+
+func skipTokens(cur *tokenCursor, n int) bool {
+	for range n {
+		t, ok := cur.next()
+		if !ok || t.kind == tLParen || t.kind == tRParen {
+			return false
+		}
+	}
+	return true
+}
+
+func applyIMAPFTSTextKey(cur *tokenCursor, key string, q *objectstore.SearchQuery) (bool, bool) {
+	dst, isTextKey := imapFTSTextTarget(key, q)
+	if !isTextKey {
+		return false, true
+	}
+	v, ok := cur.next()
+	if !ok {
+		return false, false
+	}
+	allowAddr := key == "FROM" || key == "TO" || key == "CC" || key == "BCC"
+	if isIMAPFTSWordSafe(v.val, allowAddr) {
+		*dst = append(*dst, v.val)
+		return true, true
+	}
+	return false, true
+}
+
+func imapFTSTextTarget(key string, q *objectstore.SearchQuery) (*[]string, bool) {
+	switch key {
+	case "FROM":
+		return &q.From, true
+	case "TO":
+		return &q.ToOnly, true
+	case "CC":
+		return &q.Cc, true
+	case "BCC":
+		return &q.Bcc, true
+	case "SUBJECT":
+		return &q.Subject, true
+	case "BODY":
+		return &q.Body, true
+	case "TEXT":
+		return &q.General, true
+	}
+	return nil, false
+}
+
+func isIMAPFTSWordSafe(val string, allowAddr bool) bool {
+	words := 0
+	curLen := 0
+	for _, r := range val {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			curLen++
+			continue
+		}
+		if !isIMAPFTSAllowedSep(r, allowAddr) {
+			return false
+		}
+		if curLen > 0 {
+			if curLen < 3 {
+				return false
+			}
+			words++
+			curLen = 0
+		}
+	}
+	if curLen > 0 {
+		if curLen < 3 {
+			return false
+		}
+		words++
+	}
+	return words > 0
+}
+
+func isIMAPFTSAllowedSep(r rune, allowAddr bool) bool {
+	if r == ' ' || r == '\t' || r == '-' {
+		return true
+	}
+	return allowAddr && (r == '@' || r == '.' || r == '_' || r == '+')
 }
 
 // parseReturnOpts consumes an RFC 4731 "RETURN (opt ...)" clause if present,

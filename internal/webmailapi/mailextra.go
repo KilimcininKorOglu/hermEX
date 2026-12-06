@@ -3,7 +3,6 @@ package webmailapi
 import (
 	"archive/zip"
 	"bytes"
-	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -237,8 +236,8 @@ const maxBulkExport = 200
 // half, the per-message read and parse. Whichever is reached first stops the
 // walk, and the reply says so rather than presenting a partial answer as whole.
 const (
-	maxSearchResults   = 200
-	maxSearchBodyReads = 2000
+	maxSearchResults    = 200
+	maxSearchQueryBytes = 4096
 )
 
 // handleExportBulk streams the selected messages as a zip of .eml files (the bulk
@@ -550,166 +549,266 @@ func (s *Server) handleLabels(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// handleSearch scans the mail folders for messages matching the query. The query
-// is KQL-style: field:value filters (from/to/subject/body/category/has/is) plus
-// general terms matched against subject/sender/body. Bare tokens preserve the
-// legacy plain-text behaviour.
+// handleSearch queries the mailbox SQLite FTS5 index across readable mail
+// folders (including custom folders and subfolders; excluding Spam and Trash
+// unless explicitly scoped via in:spam, in:trash, or in:all).
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
-	st, ok := s.openStore(w, r)
+	raw := strings.TrimSpace(r.URL.Query().Get("q"))
+	if len(raw) > maxSearchQueryBytes {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "search query too long"})
+		return
+	}
+	mb, ok := s.openMailbox(w, r)
 	if !ok {
 		return
 	}
-	defer closeStore(st)
-	raw := strings.TrimSpace(r.URL.Query().Get("q"))
+	defer closeStore(mb.st)
 	if raw == "" {
 		writeJSON(w, http.StatusOK, map[string]any{"emails": []mailJSON{}, "total": 0, "query": raw})
 		return
 	}
-	sc := &mailScan{st: st, kql: parseKQL(raw), ctx: r.Context(), results: []mailJSON{}}
-	sc.run()
+	kql := parseKQLAt(raw, time.Now(), s.callerZone(r))
+	fids, empty, err := resolveSearchFolders(mb, kql)
+	if err != nil {
+		logError("search-folders", err, logging.Fields{"user": mb.user})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "search failed"})
+		return
+	}
+	if empty {
+		writeJSON(w, http.StatusOK, map[string]any{"emails": []mailJSON{}, "total": 0, "query": raw, "truncated": false})
+		return
+	}
+	res, err := mb.st.SearchMessages(r.Context(), toStoreSearchQuery(kql, fids, r.URL.Query().Get("sort")))
+	if err != nil {
+		logError("search-fts", err, logging.Fields{"user": mb.user})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "search failed"})
+		return
+	}
+	emails := make([]mailJSON, 0, len(res.Hits))
+	for _, hit := range res.Hits {
+		emails = append(emails, searchHitJSON(hit))
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"emails": sc.results, "total": len(sc.results), "query": raw,
-		// The count is what was returned, not what exists: say plainly when the
-		// walk stopped early so the caller can narrow instead of trusting a
-		// partial answer.
-		"truncated": sc.truncated,
+		"emails":    emails,
+		"total":     len(emails),
+		"query":     raw,
+		"truncated": res.Truncated,
 	})
 }
 
-// mailScan is one bounded search pass over the mail folders.
-type mailScan struct {
-	st        *objectstore.Store
-	kql       kqlQuery
-	ctx       context.Context
-	results   []mailJSON
-	bodyReads int
-	truncated bool
-}
-
-// run walks every search folder newest-first until a match cap or the caller's
-// context stops it.
-func (sc *mailScan) run() {
-	for _, f := range searchFolders() {
-		msgs, err := sc.st.ListMessages(f.fid)
-		if err != nil {
-			continue
-		}
-		// Newest first. The listing is ordered by UID ascending, so walking it
-		// forwards under a cap would keep the OLDEST matches, which is the wrong
-		// end of the mailbox for a search.
-		for _, m := range slices.Backward(msgs) {
-			if sc.exhausted() {
-				return
-			}
-			if sc.matches(f.fid, m) {
-				sc.results = append(sc.results, searchResult(f.slug, m))
-			}
-		}
+func toStoreSearchQuery(kql kqlQuery, fids []int64, sortKey string) objectstore.SearchQuery {
+	return objectstore.SearchQuery{
+		FolderIDs:      fids,
+		From:           kql.From,
+		To:             kql.To,
+		Cc:             kql.Cc,
+		Bcc:            kql.Bcc,
+		Subject:        kql.Subject,
+		Body:           kql.Body,
+		Categories:     kql.Category,
+		Attachments:    kql.Attachment,
+		General:        kql.General,
+		NotFrom:        kql.NotFrom,
+		NotTo:          kql.NotTo,
+		NotCc:          kql.NotCc,
+		NotBcc:         kql.NotBcc,
+		NotSubject:     kql.NotSubject,
+		NotBody:        kql.NotBody,
+		NotCategories:  kql.NotCategory,
+		NotAttachments: kql.NotAttachment,
+		NotGeneral:     kql.NotGeneral,
+		HasAttachment:  kql.HasAtt,
+		Read:           kql.Read,
+		Flagged:        kql.Starred,
+		After:          kql.After,
+		Before:         kql.Before,
+		MinSize:        kql.MinSize,
+		MaxSize:        kql.MaxSize,
+		Limit:          maxSearchResults,
+		Sort:           sortKey,
+		WantSnippet:    true,
 	}
 }
 
-// exhausted reports whether the walk must stop, and records that the answer is
-// partial. A caller who navigated away must not leave the walk running.
-func (sc *mailScan) exhausted() bool {
-	if sc.ctx.Err() != nil || len(sc.results) >= maxSearchResults || sc.bodyReads >= maxSearchBodyReads {
-		sc.truncated = true
+func searchHitJSON(hit objectstore.SearchHit) mailJSON {
+	slug := slugOf(hit.FolderID)
+	m := hit.Message
+	return mailJSON{
+		ID:             messageID(slug, m.UID),
+		From:           m.Sender,
+		FromName:       m.Sender,
+		Subject:        m.Subject,
+		Preview:        m.Preview,
+		Snippet:        hit.Snippet,
+		HighlightTerms: hit.HighlightTerms,
+		Date:           m.InternalDate.Format("2006-01-02T15:04:05Z07:00"),
+		Read:           m.Flags&objectstore.FlagSeen != 0,
+		Starred:        m.Flags&objectstore.FlagFlagged != 0,
+		Folder:         slug,
+		HasAttachments: m.HasAttachments,
+		Size:           int(m.Size),
+		Labels:         hit.Labels,
+	}
+}
+
+func resolveSearchFolders(mb *mailboxCtx, kql kqlQuery) ([]int64, bool, error) {
+	folders, err := mb.st.ListFolders()
+	if err != nil {
+		return nil, false, err
+	}
+	parent := make(map[int64]int64, len(folders))
+	byID := make(map[int64]objectstore.FolderInfo, len(folders))
+	for _, f := range folders {
+		byID[f.ID] = f
+		if f.ParentID != nil {
+			parent[f.ID] = *f.ParentID
+		}
+	}
+	if len(kql.In) > 0 {
+		return filterScopedFolders(mb, folders, parent, byID, kql)
+	}
+	return filterDefaultFolders(mb, folders, parent, byID, kql)
+}
+
+func filterDefaultFolders(mb *mailboxCtx, folders []objectstore.FolderInfo, parent map[int64]int64, byID map[int64]objectstore.FolderInfo, kql kqlQuery) ([]int64, bool, error) {
+	excluded := buildExcludedSet(folders, parent, byID, kql.ExcludeIn)
+	var out []int64
+	for _, f := range folders {
+		if !isSearchableMailFolder(f) {
+			continue
+		}
+		if !kql.IncludeAll && isExcludedByDefault(f.ID, parent) {
+			continue
+		}
+		if excluded[f.ID] || !mb.readAllowed(f.ID) {
+			continue
+		}
+		out = append(out, f.ID)
+	}
+	return out, len(out) == 0, nil
+}
+
+func filterScopedFolders(mb *mailboxCtx, folders []objectstore.FolderInfo, parent map[int64]int64, byID map[int64]objectstore.FolderInfo, kql kqlQuery) ([]int64, bool, error) {
+	included := map[int64]bool{}
+	for _, ref := range kql.In {
+		for _, id := range matchFolderSubtree(folders, parent, byID, ref) {
+			included[id] = true
+		}
+	}
+	if kql.IncludeAll {
+		for _, f := range folders {
+			included[f.ID] = true
+		}
+	}
+	excluded := buildExcludedSet(folders, parent, byID, kql.ExcludeIn)
+	var out []int64
+	for _, f := range folders {
+		if !isSearchableMailFolder(f) || !included[f.ID] || excluded[f.ID] || !mb.readAllowed(f.ID) {
+			continue
+		}
+		out = append(out, f.ID)
+	}
+	return out, len(out) == 0, nil
+}
+
+func buildExcludedSet(folders []objectstore.FolderInfo, parent map[int64]int64, byID map[int64]objectstore.FolderInfo, refs []string) map[int64]bool {
+	excluded := make(map[int64]bool)
+	for _, ref := range refs {
+		for _, id := range matchFolderSubtree(folders, parent, byID, ref) {
+			excluded[id] = true
+		}
+	}
+	return excluded
+}
+
+func isSearchableMailFolder(f objectstore.FolderInfo) bool {
+	if _, ok := builtinSlugs[f.ID]; ok {
 		return true
+	}
+	return isUserFolderID(f.ID)
+}
+
+func isExcludedByDefault(fid int64, parent map[int64]int64) bool {
+	if fid == mapi.PrivateFIDJunk || fid == mapi.PrivateFIDDeletedItems {
+		return true
+	}
+	return underTrash(parent, fid)
+}
+
+func matchFolderSubtree(folders []objectstore.FolderInfo, parent map[int64]int64, byID map[int64]objectstore.FolderInfo, ref string) []int64 {
+	var roots []int64
+	if fid, ok := folderFID(ref); ok {
+		roots = append(roots, fid)
+	} else if fid, ok := parseCustomSlug(ref); ok && isUserFolderID(fid) {
+		roots = append(roots, fid)
+	} else {
+		roots = matchFoldersByNameOrPath(folders, parent, byID, ref)
+	}
+	if len(roots) == 0 {
+		return nil
+	}
+	var out []int64
+	for _, f := range folders {
+		if hasAnyAncestor(f.ID, parent, roots) {
+			out = append(out, f.ID)
+		}
+	}
+	return out
+}
+
+func matchFoldersByNameOrPath(folders []objectstore.FolderInfo, parent map[int64]int64, byID map[int64]objectstore.FolderInfo, ref string) []int64 {
+	var roots []int64
+	want := strings.ToLower(strings.Trim(ref, "/"))
+	for _, f := range folders {
+		if !isSearchableMailFolder(f) {
+			continue
+		}
+		if strings.EqualFold(f.DisplayName, want) || strings.EqualFold(folderRelPath(f.ID, parent, byID), want) {
+			roots = append(roots, f.ID)
+		}
+	}
+	return roots
+}
+
+func folderRelPath(fid int64, parent map[int64]int64, byID map[int64]objectstore.FolderInfo) string {
+	var parts []string
+	cur := fid
+	for depth := 0; depth < 16; depth++ {
+		f, ok := byID[cur]
+		if !ok || cur <= mapi.PrivateFIDIPMSubtree {
+			break
+		}
+		parts = append(parts, f.DisplayName)
+		p, hasP := parent[cur]
+		if !hasP || p == cur {
+			break
+		}
+		cur = p
+	}
+	slices.Reverse(parts)
+	return strings.Join(parts, "/")
+}
+
+func hasAnyAncestor(fid int64, parent map[int64]int64, roots []int64) bool {
+	if slices.Contains(roots, fid) {
+		return true
+	}
+	cur := fid
+	for depth := 0; depth < 16; depth++ {
+		p, ok := parent[cur]
+		if !ok || p == cur {
+			return false
+		}
+		if slices.Contains(roots, p) {
+			return true
+		}
+		cur = p
 	}
 	return false
 }
 
-// matches applies every filter to one message. The index columns are tested
-// first so a message the cheap filters reject never costs a body read.
-func (sc *mailScan) matches(fid int64, m objectstore.MessageInfo) bool {
-	sender := strings.ToLower(m.Sender)
-	subject := strings.ToLower(m.Subject)
-	if !containsAny(sender, sc.kql.From) || !containsAny(subject, sc.kql.Subject) {
-		return false
-	}
-	if sc.kql.Read != nil && (m.Flags&objectstore.FlagSeen != 0) != *sc.kql.Read {
-		return false
-	}
-	if !sc.needsBody() {
-		return true
-	}
-	sc.bodyReads++
-	rawMsg, err := sc.st.GetMessageRaw(fid, m.UID)
-	if err != nil {
-		return false
-	}
-	root := mime.ParseStructure(rawMsg)
-	return sc.bodyMatches(subject, sender, root)
-}
-
-// needsBody reports whether any active filter has to read the raw MIME.
-func (sc *mailScan) needsBody() bool {
-	return len(sc.kql.General) > 0 || len(sc.kql.Body) > 0 || len(sc.kql.To) > 0 || sc.kql.HasAtt != nil
-}
-
-// bodyMatches applies the filters that need the parsed message.
-func (sc *mailScan) bodyMatches(subject, sender string, root *mime.Part) bool {
-	content, _ := bestBody(root)
-	body := strings.ToLower(content)
-	if len(sc.kql.To) > 0 && !containsAny(strings.ToLower(recipientsOf(root)), sc.kql.To) {
-		return false
-	}
-	if len(sc.kql.Body) > 0 && !containsAny(body, sc.kql.Body) {
-		return false
-	}
-	if sc.kql.HasAtt != nil && mimeHasAttachment(root) != *sc.kql.HasAtt {
-		return false
-	}
-	if len(sc.kql.General) == 0 {
-		return true
-	}
-	// General terms match against subject/sender/body together.
-	hay := subject + " " + sender + " " + body
-	return slices.ContainsFunc(sc.kql.General, func(term string) bool {
-		return strings.Contains(hay, term)
-	})
-}
-
-// searchResult renders one matched message for the SPA.
-func searchResult(slug string, m objectstore.MessageInfo) mailJSON {
-	return mailJSON{
-		ID: messageID(slug, m.UID), From: m.Sender, FromName: m.Sender,
-		Subject: m.Subject, Date: m.InternalDate.Format("2006-01-02T15:04:05Z07:00"),
-		Read: m.Flags&objectstore.FlagSeen != 0, Starred: m.Flags&objectstore.FlagFlagged != 0,
-		Folder: slug, Size: int(m.Size),
-	}
-}
-
-// recipientsOf collects To/Cc/Bcc display strings from a MIME tree so the KQL
-// "to:" filter can match addressees (the index's sender-only row misses them).
-func recipientsOf(root *mime.Part) string {
-	var parts []string
-	hdr := root.Header()
-	for _, h := range []string{"To", "Cc", "Bcc"} {
-		if v := hdr.Get(h); v != "" {
-			parts = append(parts, v)
-		}
-	}
-	return strings.Join(parts, " ")
-}
-
-// mimeHasAttachment reports whether a MIME tree contains a part with
-// Content-Disposition: attachment.
-func mimeHasAttachment(p *mime.Part) bool {
-	if p == nil {
-		return false
-	}
-	if p.Disposition == "attachment" {
-		return true
-	}
-	return slices.ContainsFunc(p.Children, mimeHasAttachment)
-}
-
-// searchFolders is the set of mail folders the search scans.
+// searchFolders is the default well-known mail folder list preserved for saved searches.
 func searchFolders() []searchFolder {
-	// The order is fixed and not incidental: a bounded scan stops partway on a
-	// large mailbox, so which folders it reached has to be the same every time or
-	// the same query would answer differently on each run. Inbox first, because
-	// that is where a search is nearly always aimed.
 	return []searchFolder{
 		{"inbox", mapi.PrivateFIDInbox},
 		{"sent", mapi.PrivateFIDSentItems},
@@ -719,8 +818,6 @@ func searchFolders() []searchFolder {
 	}
 }
 
-// searchFolder is one folder a search walks: the slug the SPA addresses it by
-// and the well-known folder id.
 type searchFolder struct {
 	slug string
 	fid  int64
