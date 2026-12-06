@@ -217,3 +217,24 @@ func TestGatewayForwardsW3CTraceparentAndRecordsErrors(t *testing.T) {
 		t.Fatalf("gateway proxy code=%d traceparent=%q, want 200/%q", rec.Code, gotTraceparent, wantTP)
 	}
 }
+
+func TestGatewayPreservesClientHostHeader(t *testing.T) {
+	var gotHost string
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotHost = r.Host
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer backend.Close()
+
+	h, err := Handler([]Route{{Prefix: "/", Target: backend.URL}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Host = "mail.example.com"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || gotHost != "mail.example.com" {
+		t.Fatalf("backend Host = %q (code=%d), want %q", gotHost, rec.Code, "mail.example.com")
+	}
+}
