@@ -21,6 +21,7 @@ hermEX, Go ile yazılmış, modüler ve yerel bir Microsoft Exchange Server alte
 - **Trafik Giriş Seçenekleri**: **[DNS Round-Robin](./cluster/ingress-dns-round-robin.md)** (ek proxy olmadan), **[Durumsuz Edge Proxy Düğümü](./cluster/ingress-edge-proxy.md)** (`cluster_edge_only: true`) veya **[L4 TCP Load Balancer](./cluster/ingress-l4-load-balancer.md)** (HAProxy, Envoy, Keepalived VIP veya Bulut LB) kurulumunu seçin.
 - **[Hızlı Exchange Kurulumu](./quick-exchange-setup.md)**: Admin Panel üzerinden tek sayfada adım adım eksiksiz bir Exchange organizasyonu ve alan adı kurun: kullanıcılar, alan adı yöneticileri, paylaşılan posta kutuları, delegate'ler, takma adlar, posta listeleri, odalar, harici kişiler ve genel klasörler.
 - **[HA ve Rolling Update](./high-availability-and-rolling-updates.md)**: Çok pod'lu yatay ölçekleme, imzalı pod'lar arası HTTP yönlendirme, Aktif-Pasif failover pod'ları, paylaşımlı MariaDB giden relay kuyruğu (`relay_database_dsn`) ve Expand-and-Contract rolling update işlemleri için mimari ve operasyon rehberi.
+- **[OpenLDAP ve Active Directory Eşitleme](./ldap-and-ad-sync.md)**: OpenLDAP (`inetorgperson`) veya Microsoft Active Directory (`ad`) dizinlerinden kullanıcı, profil, alias (`proxyAddresses`), fotoğraf, grup ve GAL kişilerini eşitleyin ve tüm servislerde LDAPS/StartTLS üzerinden canlı kimlik doğrulayın.
 
 ## Desteklenen Protokoller
 

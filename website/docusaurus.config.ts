@@ -126,7 +126,7 @@ const config: Config = {
       {
         name: 'keywords',
         content:
-          'hermEX, Microsoft Exchange replacement, Go mail server, IMAP, POP3, SMTP, ActiveSync, EWS, MAPI/HTTP, CalDAV, CardDAV, JMAP, MariaDB Galera',
+          'hermEX, Microsoft Exchange replacement, Go mail server, IMAP, POP3, SMTP, ActiveSync, EWS, MAPI/HTTP, CalDAV, CardDAV, JMAP, MariaDB Galera, OpenLDAP, Active Directory, LDAP',
       },
       {property: 'og:type', content: 'website'},
       {property: 'og:site_name', content: 'hermEX Documentation'},
@@ -183,6 +183,10 @@ const config: Config = {
             {
               label: 'Quick Exchange Setup',
               to: '/quick-exchange-setup',
+            },
+            {
+              label: 'LDAP & AD Sync',
+              to: '/ldap-and-ad-sync',
             },
           ],
         },

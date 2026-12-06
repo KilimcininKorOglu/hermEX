@@ -51,6 +51,10 @@
     "message": "Hızlı Exchange Kurulumu",
     "description": "The label of footer link with label=Quick Exchange Setup"
   },
+  "link.item.label.LDAP & AD Sync": {
+    "message": "LDAP ve Active Directory Eşitleme",
+    "description": "The label of footer link with label=LDAP & AD Sync"
+  },
   "link.item.label.HA & Rolling Updates": {
     "message": "HA ve Rolling Update",
     "description": "The label of footer link with label=HA & Rolling Updates"
