@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# hermEX Fast Pre-push Hook (<9s budget)
+# Runs format check, go vet, and SPA lint/typecheck only on changed files before pushing.
+
+z40="0000000000000000000000000000000000000000"
+changed_raw=""
+
+if [ -t 0 ]; then
+  changed_raw=$(git -c core.quotepath=false diff --name-only origin/main...HEAD 2>/dev/null || git -c core.quotepath=false diff --name-only HEAD~1 2>/dev/null || true)
+else
+  while IFS=' ' read -r _ local_sha _ remote_sha; do
+    [ -n "${local_sha:-}" ] || continue
+    [ "$local_sha" != "$z40" ] || continue
+    if [ "${remote_sha:-}" = "$z40" ] || [ -z "${remote_sha:-}" ]; then
+      range="origin/main...$local_sha"
+    else
+      range="$remote_sha...$local_sha"
+    fi
+    files=$(git -c core.quotepath=false diff --name-only "$range" 2>/dev/null \
+      || git -c core.quotepath=false diff --name-only "${local_sha}~1" "$local_sha" 2>/dev/null \
+      || git -c core.quotepath=false diff-tree --no-commit-id --name-only -r "$local_sha" 2>/dev/null \
+      || true)
+    if [ -n "$files" ]; then
+      changed_raw=$(printf '%s\n%s' "$changed_raw" "$files")
+    fi
+  done
+fi
+
+changed_files=$(printf '%s\n' "$changed_raw" | grep -v '^$' | LC_ALL=C sort -u || true)
+[ -n "$changed_files" ] || exit 0
+
+go_existing=()
+go_dirs_raw=""
+spa_changed=0
+
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  case "$f" in
+    *.go)
+      if [ -f "$f" ]; then
+        go_existing+=("$f")
+      fi
+      dir=$(dirname "$f")
+      go_dirs_raw=$(printf '%s\n%s' "$go_dirs_raw" "$dir")
+      ;;
+    internal/webmail/src/*|internal/webmail/package.json|internal/webmail/tsconfig*.json)
+      spa_changed=1
+      ;;
+  esac
+done <<< "$changed_files"
+
+if [ "${#go_existing[@]}" -eq 0 ] && [ -z "$go_dirs_raw" ] && [ "$spa_changed" -eq 0 ]; then
+  exit 0
+fi
+
+vet_pkgs=()
+if [ -n "$go_dirs_raw" ]; then
+  go_dirs=$(printf '%s\n' "$go_dirs_raw" | grep -v '^$' | LC_ALL=C sort -u || true)
+  if [ -n "$go_dirs" ]; then
+    while IFS= read -r dir; do
+      [ -n "$dir" ] || continue
+      if [ -d "$dir" ] && [ -n "$(find "$dir" -maxdepth 1 -name '*.go' -print -quit)" ]; then
+        vet_pkgs+=("./$dir")
+      fi
+    done <<< "$go_dirs"
+  fi
+fi
+
+if [ "${#go_existing[@]}" -eq 0 ] && [ "${#vet_pkgs[@]}" -eq 0 ] && [ "$spa_changed" -eq 0 ]; then
+  exit 0
+fi
+
+start_time=$(date +%s)
+printf '==> hermEX pre-push gate running on changed files...\n'
+
+# 1. Format check on changed existing Go files
+if [ "${#go_existing[@]}" -gt 0 ]; then
+  fmt_out=$(gofmt -l "${go_existing[@]}")
+  if [ -n "$fmt_out" ]; then
+    printf 'ERROR: The following Go files require gofmt:\n%s\n' "$fmt_out" >&2
+    exit 1
+  fi
+  printf 'Format check passed\n'
+fi
+
+# 2. Go vet on touched Go packages that still contain .go files
+if [ "${#vet_pkgs[@]}" -gt 0 ]; then
+  go vet "${vet_pkgs[@]}"
+  printf 'Go vet passed\n'
+fi
+
+# 3. Webmail SPA checks if any webmail source or config changed
+if [ "$spa_changed" -eq 1 ] && [ -d internal/webmail ]; then
+  printf '==> Running SPA fast lint & typecheck...\n'
+  (
+    cd internal/webmail
+    npm run lint
+    npm run typecheck
+  )
+  printf 'SPA lint & typecheck passed\n'
+fi
+
+end_time=$(date +%s)
+duration=$((end_time - start_time))
+printf '==> Pre-push verification passed in %ss (budget: <9s)\n' "$duration"
+exit 0

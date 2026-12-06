@@ -8,6 +8,7 @@ website/
 internal/webmail/
 docs/
 scripts/
+.githooks/
 .claude/
 .agents/
 .github/
