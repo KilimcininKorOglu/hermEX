@@ -19,6 +19,7 @@ import (
 	"hermex/internal/podbridge"
 	"hermex/internal/publicfolder"
 	"hermex/internal/serve"
+	"hermex/internal/sso"
 )
 
 // Directory is what the admin server needs from the account directory: password
@@ -302,6 +303,27 @@ type Directory interface {
 	DeleteOAuthClient(id int64) (bool, error)
 	ListOAuthGrants(user string) ([]directory.OAuthGrant, error)
 	RevokeOAuthGrantByID(user string, id int64) (bool, error)
+	CreateSSOProvider(p directory.SSOProvider) (int64, error)
+	UpdateSSOProvider(p directory.SSOProvider) (bool, error)
+	GetSSOProvider(id int64) (directory.SSOProvider, bool, error)
+	GetSSOProviderBySlug(slug string) (directory.SSOProvider, bool, error)
+	ListSSOProviders() ([]directory.SSOProvider, error)
+	ListEnabledSSOProviders(target string) ([]directory.SSOProvider, error)
+	DeleteSSOProvider(id int64) (bool, error)
+	BindSSODomain(b directory.SSODomainBinding) (int64, error)
+	UpdateSSODomainBinding(b directory.SSODomainBinding) (bool, error)
+	GetSSODomainBinding(id int64) (directory.SSODomainBinding, bool, error)
+	ListSSODomainBindings(domainID int64) ([]directory.SSODomainBinding, error)
+	DeleteSSODomainBinding(id int64) (bool, error)
+	IsPasswordLoginDisabledForPortal(target, email string) (bool, error)
+	ResolveActiveUserForSSO(address string) (directory.SSOUserResolution, bool, error)
+	CreateSSOAuthState(st directory.SSOAuthState) error
+	ConsumeSSOAuthState(stateHash string, providerID int64, target string, now int64) (directory.SSOAuthState, bool, error)
+	RecordSAMLAssertionReplay(replayKey string, expiresAt int64) (bool, error)
+	SaveSSOSession(sess directory.SSOSession) error
+	GetSSOSession(sessionJTI string) (directory.SSOSession, bool, error)
+	DeleteSSOSession(sessionJTI string) error
+	TerminateSAMLSSOSessions(providerID int64, nameID, sessionIndex string) (int64, error)
 }
 
 // ModerationExecutor executes moderation approve/reject/preview operations
@@ -384,6 +406,7 @@ type Server struct {
 	ops            OperatorHooks
 	modExec        ModerationExecutor
 	migrationMgr   MigrationController
+	ssoMgr         *sso.Manager
 }
 
 // MigrationController triggers and cancels background migration worker runs.
@@ -431,13 +454,20 @@ func (s *Server) SetDigestSigning(configured bool) { s.digestSigning = configure
 // mailbox store opens each user's object store on demand for the store-backed
 // tabs (out-of-office).
 func NewServer(dir Directory, paths Paths, secret []byte) *Server {
-	return &Server{
+	s := &Server{
 		dir: dir, paths: paths, secret: secret,
 		store: mailboxStore{}, pub: publicfolder.New(paths),
 		mailq: relaySpool{target: paths.RelayDSN()}, resolver: net.DefaultResolver,
 		limiter: authlimit.New(0, 0, 0),
 	}
+	if dir != nil {
+		s.ssoMgr = sso.NewManager(dir)
+	}
+	return s
 }
+
+// SetSSOManager overrides the Web SSO protocol manager (for example in tests).
+func (s *Server) SetSSOManager(m *sso.Manager) { s.ssoMgr = m }
 
 // Limiter exposes the panel's own failed-login limiter so the daemon can apply the
 // stored tuning to it, the same tuning this panel edits.
@@ -592,6 +622,24 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /admin/oauth/clients/{id}", s.protect(s.requireSystem(s.handleDeleteOAuthClient)))
 	mux.Handle("GET /admin/oauth/grants/{email}", s.protect(s.requireUserScope(s.handleListOAuthGrants)))
 	mux.Handle("DELETE /admin/oauth/grants/{email}/{id}", s.protect(s.requireUserScope(s.handleRevokeOAuthGrant)))
+	mux.HandleFunc("GET /admin/sso/auth/{slug}/login", s.handleAdminSSOLogin)
+	mux.HandleFunc("GET /admin/sso/auth/{slug}/callback", s.handleAdminSSOCallback)
+	mux.HandleFunc("POST /admin/sso/auth/{slug}/acs", s.handleAdminSSOACS)
+	mux.HandleFunc("GET /admin/sso/auth/{slug}/metadata", s.handleAdminSSOMetadata)
+	mux.HandleFunc("GET /admin/sso/auth/{slug}/slo", s.handleAdminSSOSLO)
+	mux.HandleFunc("POST /admin/sso/auth/{slug}/slo", s.handleAdminSSOSLO)
+	mux.Handle("GET /admin/sso/providers", s.protect(s.requireSystem(s.handleListSSOProviders)))
+	mux.Handle("POST /admin/sso/providers", s.protect(s.requireSystem(s.handleCreateSSOProvider)))
+	mux.Handle("GET /admin/sso/providers/{id}", s.protect(s.requireSystem(s.handleGetSSOProvider)))
+	mux.Handle("PUT /admin/sso/providers/{id}", s.protect(s.requireSystem(s.handleUpdateSSOProvider)))
+	mux.Handle("DELETE /admin/sso/providers/{id}", s.protect(s.requireSystem(s.handleDeleteSSOProvider)))
+	mux.Handle("POST /admin/sso/providers/{id}/import-metadata", s.protect(s.requireSystem(s.handleImportSSOMetadata)))
+	mux.Handle("POST /admin/sso/providers/{id}/rotate-sp-key", s.protect(s.requireSystem(s.handleRotateSSOSPKey)))
+	mux.Handle("GET /admin/sso/bindings", s.protect(http.HandlerFunc(s.handleListSSOBindings)))
+	mux.Handle("POST /admin/sso/bindings", s.protect(http.HandlerFunc(s.handleCreateSSOBinding)))
+	mux.Handle("GET /admin/sso/bindings/{id}", s.protect(http.HandlerFunc(s.handleGetSSOBinding)))
+	mux.Handle("PUT /admin/sso/bindings/{id}", s.protect(http.HandlerFunc(s.handleUpdateSSOBinding)))
+	mux.Handle("DELETE /admin/sso/bindings/{id}", s.protect(http.HandlerFunc(s.handleDeleteSSOBinding)))
 	mux.Handle("GET /admin/roles", s.protect(s.requireSystem(s.handleRolesList)))
 	mux.Handle("POST /admin/roles", s.protect(s.requireSystem(s.handleRoleCreate)))
 	mux.Handle("GET /admin/roles/permissions", s.protect(s.requireSystem(s.handleRolePermissions)))
@@ -900,6 +948,16 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /admin/ui/oauth/clients/{id}", s.handleUIOAuthClient)
 	mux.HandleFunc("PUT /admin/ui/oauth/clients/{id}", s.handleUISaveOAuthClient)
 	mux.HandleFunc("POST /admin/ui/oauth/clients/{id}/delete", s.handleUIDeleteOAuthClient)
+	mux.HandleFunc("GET /admin/ui/sso", s.handleUISSO)
+	mux.HandleFunc("POST /admin/ui/sso/providers", s.handleUICreateSSOProvider)
+	mux.HandleFunc("GET /admin/ui/sso/providers/{id}", s.handleUISSOProvider)
+	mux.HandleFunc("PUT /admin/ui/sso/providers/{id}", s.handleUISaveSSOProvider)
+	mux.HandleFunc("POST /admin/ui/sso/providers/{id}/import-metadata", s.handleUIImportSSOMetadata)
+	mux.HandleFunc("POST /admin/ui/sso/providers/{id}/rotate-sp-key", s.handleUIRotateSSOSPKey)
+	mux.HandleFunc("POST /admin/ui/sso/providers/{id}/delete", s.handleUIDeleteSSOProvider)
+	mux.HandleFunc("POST /admin/ui/sso/bindings", s.handleUIBindSSODomain)
+	mux.HandleFunc("PUT /admin/ui/sso/bindings/{id}", s.handleUISaveSSOBinding)
+	mux.HandleFunc("POST /admin/ui/sso/bindings/{id}/delete", s.handleUIDeleteSSOBinding)
 	mux.Handle("GET /admin/mcp-tokens", s.protect(http.HandlerFunc(s.handleListMCPTokens)))
 	mux.Handle("POST /admin/mcp-tokens", s.protect(http.HandlerFunc(s.handleCreateMCPToken)))
 	mux.Handle("DELETE /admin/mcp-tokens/{id}", s.protect(http.HandlerFunc(s.handleDeleteMCPToken)))

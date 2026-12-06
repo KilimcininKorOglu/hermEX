@@ -1,0 +1,99 @@
+{{define "sso_provider.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head">
+<div>
+<nav class="crumbs" aria-label="{{t "userDetail.breadcrumb"}}"><a href="/admin/ui/sso">{{t "nav.sso"}}</a><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "chevron-right"}}"/></svg><span>{{with .Provider}}{{.Name}}{{else}}{{t "sso.providerTitle"}}{{end}}</span></nav>
+<h1>{{with .Provider}}{{.Name}}{{else}}{{t "sso.providerTitle"}}{{end}}</h1>
+</div>
+</header>
+{{template "sso-status" .}}
+<div class="stack">
+{{with index .ReadFailed "provider"}}<section class="card"><p class="error">{{t .}}</p></section>{{else}}
+{{with .Provider}}
+<section class="card">
+{{template "card-head" (dict "Icon" "link" "Title" "sso.endpointsTitle" "Desc" "sso.endpointsDesc")}}
+<div class="form-grid">
+{{if eq .ProviderType "saml2"}}
+<label class="full">{{t "sso.webmailMetadataURL"}} <input type="text" readonly value="{{$.Endpoints.WebmailMetadata}}"></label>
+<label class="full">{{t "sso.webmailACSURL"}} <input type="text" readonly value="{{$.Endpoints.WebmailACS}}"></label>
+<label class="full">{{t "sso.webmailSLOURL"}} <input type="text" readonly value="{{$.Endpoints.WebmailSLO}}"></label>
+<label class="full">{{t "sso.adminMetadataURL"}} <input type="text" readonly value="{{$.Endpoints.AdminMetadata}}"></label>
+<label class="full">{{t "sso.adminACSURL"}} <input type="text" readonly value="{{$.Endpoints.AdminACS}}"></label>
+<label class="full">{{t "sso.adminSLOURL"}} <input type="text" readonly value="{{$.Endpoints.AdminSLO}}"></label>
+{{else}}
+<label class="full">{{t "sso.webmailCallbackURL"}} <input type="text" readonly value="{{$.Endpoints.WebmailCallback}}"></label>
+<label class="full">{{t "sso.adminCallbackURL"}} <input type="text" readonly value="{{$.Endpoints.AdminCallback}}"></label>
+{{end}}
+</div>
+</section>
+<section class="card">
+{{template "card-head" (dict "Icon" "shield-check" "Title" "sso.providerTitle" "Desc" "sso.providerDesc")}}
+<form class="form-grid" hx-put="/admin/ui/sso/providers/{{.ID}}" hx-target="#sso-status" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<label>{{t "sso.slug"}} <input type="text" name="slug" value="{{.Slug}}" maxlength="64" required></label>
+<label>{{t "sso.name"}} <input type="text" name="name" value="{{.Name}}" maxlength="128" required></label>
+<label>{{t "sso.providerType"}}
+<select name="provider_type">
+<option value="oidc"{{if eq .ProviderType "oidc"}} selected{{end}}>{{t "sso.typeOIDC"}}</option>
+<option value="oauth2"{{if eq .ProviderType "oauth2"}} selected{{end}}>{{t "sso.typeOAuth2"}}</option>
+<option value="saml2"{{if eq .ProviderType "saml2"}} selected{{end}}>{{t "sso.typeSAML2"}}</option>
+</select></label>
+<label>{{t "sso.issuer"}} <input type="url" name="issuer" value="{{.Issuer}}"></label>
+<label>{{t "sso.authEndpoint"}} <input type="url" name="authorization_endpoint" value="{{.AuthorizationEndpoint}}"></label>
+<label>{{t "sso.tokenEndpoint"}} <input type="url" name="token_endpoint" value="{{.TokenEndpoint}}"></label>
+<label>{{t "sso.userinfoEndpoint"}} <input type="url" name="userinfo_endpoint" value="{{.UserinfoEndpoint}}"></label>
+<label>{{t "sso.jwksURI"}} <input type="url" name="jwks_uri" value="{{.JWKSURI}}"></label>
+<label>{{t "sso.endSessionEndpoint"}} <input type="url" name="end_session_endpoint" value="{{.EndSessionEndpoint}}"></label>
+<label>{{t "sso.clientID"}} <input type="text" name="client_id" value="{{.ClientID}}"></label>
+<label>{{t "sso.clientSecret"}} <input type="password" name="client_secret" placeholder="{{if .ClientSecretSet}}{{t "sso.unchanged"}}{{else}}{{t "sso.unsetParen"}}{{end}}" autocomplete="new-password"></label>
+<label>{{t "sso.scopes"}} <input type="text" name="scopes" value="{{.Scopes}}"></label>
+<label>{{t "sso.emailClaim"}} <input type="text" name="email_claim" value="{{.EmailClaim}}"></label>
+<label class="full">{{t "sso.samlIdPEntityID"}} <input type="text" name="saml_idp_entity_id" value="{{.SAMLIdPEntityID}}"></label>
+<label>{{t "sso.samlSSOURL"}} <input type="url" name="saml_sso_url" value="{{.SAMLSSOURL}}"></label>
+<label>{{t "sso.samlSLOURL"}} <input type="url" name="saml_slo_url" value="{{.SAMLSLOURL}}"></label>
+<label>{{t "sso.samlNameIDFormat"}} <input type="text" name="saml_name_id_format" value="{{.SAMLNameIDFormat}}"></label>
+<label>{{t "sso.samlEmailAttribute"}} <input type="text" name="saml_email_attribute" value="{{.SAMLEmailAttribute}}"></label>
+<label class="full">{{t "sso.samlIdPCertsPEM"}} <textarea name="saml_idp_certs_pem" rows="4">{{.SAMLIdPCertsPEM}}</textarea></label>
+<label class="full">{{t "sso.samlSPCertPEM"}} <textarea name="saml_sp_cert_pem" rows="4" readonly>{{.SAMLSPCertPEM}}</textarea></label>
+<label class="check"><input type="checkbox" name="enabled" {{if .Enabled}}checked{{end}}> {{t "sso.enabled"}}</label>
+<label class="check"><input type="checkbox" name="webmail_enabled" {{if .WebmailEnabled}}checked{{end}}> {{t "sso.webmailEnabled"}}</label>
+<label class="check"><input type="checkbox" name="admin_enabled" {{if .AdminEnabled}}checked{{end}}> {{t "sso.adminEnabled"}}</label>
+<label class="check"><input type="checkbox" name="enforce_local_2fa" {{if .EnforceLocal2FA}}checked{{end}}> {{t "sso.enforceLocal2FA"}}</label>
+<label class="check"><input type="checkbox" name="disable_password_login" {{if .DisablePasswordLogin}}checked{{end}}> {{t "sso.disablePasswordLogin"}}</label>
+<label class="check"><input type="checkbox" name="saml_sign_requests" {{if .SAMLSignRequests}}checked{{end}}> {{t "sso.samlSignRequests"}}</label>
+<label class="check"><input type="checkbox" name="saml_want_assertions_signed" {{if .SAMLWantAssertionsSigned}}checked{{end}}> {{t "sso.samlWantAssertionsSigned"}}</label>
+{{if $.CanWrite}}<button type="submit">{{t "sso.save"}}</button>{{end}}
+</form>
+</section>
+{{if and $.CanWrite (eq .ProviderType "saml2")}}
+<section class="card">
+{{template "card-head" (dict "Icon" "upload" "Title" "sso.importMetadataTitle" "Desc" "sso.importMetadataDesc")}}
+<form class="form-grid" hx-post="/admin/ui/sso/providers/{{.ID}}/import-metadata" hx-target="#sso-status" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<label class="full">{{t "sso.metadataURL"}} <input type="url" name="metadata_url" value="{{.SAMLMetadataURL}}" placeholder="https://idp.example.com/saml/metadata"></label>
+<label class="full">{{t "sso.metadataXML"}} <textarea name="metadata_xml" rows="5"></textarea></label>
+<button type="submit">{{t "sso.importMetadata"}}</button>
+</form>
+<form style="margin-top:1rem" hx-post="/admin/ui/sso/providers/{{.ID}}/rotate-sp-key" hx-target="#sso-status" hx-swap="outerHTML"
+      hx-confirm="{{t "sso.confirmRotateSPKey"}}" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="secondary">{{t "sso.rotateSPKey"}}</button>
+</form>
+</section>
+{{end}}
+{{if $.CanWrite}}
+<section class="card danger-zone">
+{{template "card-head" (dict "Icon" "trash-2" "Title" "sso.deleteProviderTitle" "Desc" "sso.deleteProviderDesc")}}
+<form class="delete-form" hx-post="/admin/ui/sso/providers/{{.ID}}/delete" hx-target="#sso-status" hx-swap="outerHTML"
+      hx-confirm="{{t "sso.confirmDeleteProvider" .Name}}" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="danger">{{t "sso.delete"}}</button>
+</form>
+</section>
+{{end}}
+{{end}}
+{{end}}
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}

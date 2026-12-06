@@ -511,9 +511,19 @@ func inferAuthAction(p string) string {
 	}
 }
 
+func isDirectoryPath(p string) bool {
+	prefixes := []string{"/aliases", "/mlists", "/contacts", "/rooms", "/ldap", "/oauth", "/sso"}
+	for i := range prefixes {
+		if strings.Contains(p, prefixes[i]) {
+			return true
+		}
+	}
+	return false
+}
+
 func categoryForPath(p string) string {
 	switch {
-	case strings.Contains(p, "/aliases") || strings.Contains(p, "/mlists") || strings.Contains(p, "/contacts") || strings.Contains(p, "/rooms") || strings.Contains(p, "/ldap") || strings.Contains(p, "/oauth"):
+	case isDirectoryPath(p):
 		return "directory"
 	case strings.Contains(p, "/migration") || strings.Contains(p, "/export"):
 		return "mailbox"
@@ -538,8 +548,21 @@ func inferTargetType(p string) string {
 		return "migration"
 	case strings.Contains(p, "/oauth"):
 		return oauthTargetType(p)
+	case strings.Contains(p, "/sso"):
+		return ssoTargetType(p)
 	default:
 		return "setting"
+	}
+}
+
+func ssoTargetType(p string) string {
+	switch {
+	case strings.Contains(p, "/sso/providers"):
+		return "sso_provider"
+	case strings.Contains(p, "/sso/bindings"):
+		return "sso_binding"
+	default:
+		return "sso"
 	}
 }
 

@@ -270,6 +270,12 @@ type fakeDir struct {
 	oauthBindings          map[int64]directory.OAuthDomainBinding
 	oauthClients           map[int64]directory.OAuthClient
 	oauthGrants            []directory.OAuthGrant
+	ssoProviders           map[int64]directory.SSOProvider
+	ssoBindings            map[int64]directory.SSODomainBinding
+	ssoStates              map[string]directory.SSOAuthState
+	ssoReplays             map[string]int64
+	ssoSessions            map[string]directory.SSOSession
+	ssoUsers               map[string]directory.SSOUserResolution
 }
 
 func (f *fakeDir) Authenticate(_, password string) (string, bool) {

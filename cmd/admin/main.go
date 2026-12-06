@@ -1068,6 +1068,9 @@ func runAdminSessionPrune(ctx context.Context, dir *directory.SQLDirectory) {
 		if _, err := dir.PurgeExpiredAdminSessions(time.Now().Unix()); err != nil {
 			log.Printf("hermex-admin: prune expired sessions: %v", err)
 		}
+		if _, err := dir.PruneExpiredSSOData(time.Now().Unix()); err != nil {
+			log.Printf("hermex-admin: prune expired sso data: %v", err)
+		}
 	}
 	sweep()
 	t := time.NewTicker(time.Minute)

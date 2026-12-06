@@ -26,7 +26,14 @@
     "passkeyFailed": "Passkey doğrulaması başarısız oldu.",
     "tooMany": "Çok fazla başarısız deneme oldu. Daha sonra yeniden deneyin.",
     "serverError": "Sunucu hatası. Lütfen yeniden deneyin.",
-    "invalid": "E-posta veya parola yanlış."
+    "invalid": "E-posta veya parola yanlış.",
+    "ssoSignInWith": "{0} ile giriş yap",
+    "ssoLocalBypass": "Acil durum yerel admin girişi",
+    "passwordDisabled": "SSO zorunlu olduğu için yerel parola girişi devre dışı bırakıldı.",
+    "ssoAccountNotFound": "SSO kimliğinizle eşleşen etkin bir hermEX hesabı bulunamadı.",
+    "ssoNotAdmin": "Bu hesap Admin Panel erişimi için yetkili değil.",
+    "ssoUnavailable": "Bu SSO sağlayıcısı Admin Panel için etkin değil.",
+    "ssoFailed": "Single Sign-On kimlik doğrulaması başarısız oldu."
   },
   "nav": {
     "main": "Ana menü",
@@ -46,6 +53,7 @@
     "roles": "Roller",
     "ldap": "Dizin eşitleme",
     "oauth": "OAuth2 / SSO",
+    "sso": "Web SSO (OIDC / SAML)",
     "oab": "Çevrimdışı adres defteri",
     "mailFlow": "Posta akışı",
     "mailq": "Posta kuyruğu",
@@ -170,7 +178,10 @@
     "storeOwners": "Depo sahipleri",
     "sendAs": "Olarak gönder izinleri",
     "sendOnBehalf": "Adına gönder izinleri",
-    "servers": "Küme sunucuları"
+    "servers": "Küme sunucuları",
+    "ssoProvider": "SSO sağlayıcısı",
+    "ssoProviders": "SSO sağlayıcıları",
+    "ssoBindings": "Alan adı SSO bağlantıları"
   },
   "time": {
     "justNow": "az önce",

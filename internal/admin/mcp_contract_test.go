@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -31,6 +32,7 @@ import (
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 	"hermex/internal/relay"
+	"hermex/internal/sso"
 	"hermex/internal/tlsrpt"
 )
 
@@ -419,6 +421,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runOpsToolContracts()
 	env.runMigrationToolContracts()
 	env.runOAuthToolContracts()
+	env.runSSOToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -844,6 +847,42 @@ func (e *contractEnv) runOAuthToolContracts() {
 	e.callOK("delete_oauth_client", map[string]any{"id": clientRowID})
 	e.callOK("delete_oauth_binding", map[string]any{"id": bindID})
 	e.callOK("delete_oauth_provider", map[string]any{"id": provID})
+}
+
+func (e *contractEnv) runSSOToolContracts() {
+	e.t.Helper()
+	provID := unmarshalJSONID(e.t, e.callOK("create_sso_provider", map[string]any{
+		"slug": "contract-saml", "name": "Contract SAML", "provider_type": "saml2",
+		"enabled": true, "webmail_enabled": true, "admin_enabled": false,
+		"saml_idp_entity_id": "https://idp.contract.test/saml",
+		"saml_sso_url":       "https://idp.contract.test/saml/sso",
+		"client_secret":      "sso-secret-top",
+	}), "create_sso_provider")
+	provs := e.callOK("list_sso_providers", nil)
+	if strings.Contains(provs, "sso-secret-top") || strings.Contains(provs, "PRIVATE KEY") {
+		e.t.Fatalf("list_sso_providers leaked secret or SP private key: %s", provs)
+	}
+	e.callOK("update_sso_provider", map[string]any{"id": provID, "name": "Contract SAML v2", "admin_enabled": true})
+	certPEM, spKeyPEM, certErr := sso.GenerateSAMLSPKeyPair("https://idp.contract.test/imported")
+	if certErr != nil || spKeyPEM == "" {
+		e.t.Fatalf("GenerateSAMLSPKeyPair: %v", certErr)
+	}
+	certBlock, restPEM := pem.Decode([]byte(certPEM))
+	if certBlock == nil || len(restPEM) > len(certPEM) {
+		e.t.Fatalf("pem.Decode cert failed")
+	}
+	certB64 := base64.StdEncoding.EncodeToString(certBlock.Bytes)
+	metaXML := `<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" entityID="https://idp.contract.test/imported"><md:IDPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol"><md:KeyDescriptor use="signing"><ds:KeyInfo><ds:X509Data><ds:X509Certificate>` + certB64 + `</ds:X509Certificate></ds:X509Data></ds:KeyInfo></md:KeyDescriptor><md:SingleSignOnService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="https://idp.contract.test/imported/sso"/></md:IDPSSODescriptor></md:EntityDescriptor>`
+	e.callOK("import_sso_metadata", map[string]any{"id": provID, "metadata_xml": metaXML})
+	e.callOK("rotate_sso_sp_key", map[string]any{"id": provID})
+
+	bindID := unmarshalJSONID(e.t, e.callOK("bind_sso_domain", map[string]any{
+		"domain": "contract.test", "provider_id": provID, "enforce_sso": false, "enabled": true,
+	}), "bind_sso_domain")
+	e.callOK("list_sso_bindings", nil)
+	e.callOK("update_sso_binding", map[string]any{"id": bindID, "enforce_sso": true})
+	e.callOK("delete_sso_binding", map[string]any{"id": bindID})
+	e.callOK("delete_sso_provider", map[string]any{"id": provID})
 }
 
 func (e *contractEnv) runSystemToolContracts() {

@@ -45,21 +45,28 @@ func (s *Server) isWebmailPasswordDisabled(email string) (bool, error) {
 	return s.ssoDir.IsPasswordLoginDisabledForPortal(directory.SSOTargetWebmail, email)
 }
 
+func isWebmailLoopbackHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	return h == "localhost" || strings.HasPrefix(h, "localhost:") ||
+		strings.HasPrefix(h, "127.0.0.1") || strings.HasPrefix(h, "[::1]")
+}
+
 func (s *Server) externalBaseURL(r *http.Request) string {
-	scheme := "https"
-	if r.TLS == nil && !s.secure {
-		if fp := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto"))); fp == "https" || fp == "http" {
-			scheme = fp
-		} else {
-			scheme = "http"
-		}
-	}
 	host := strings.TrimSpace(r.Host)
 	if host == "" {
 		host = s.hostname
 	}
 	if host == "" {
 		host = "localhost"
+	}
+	scheme := "https"
+	if r.TLS == nil && !s.secure {
+		fp := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")))
+		if fp == "https" || fp == "http" {
+			scheme = fp
+		} else if isWebmailLoopbackHost(host) || strings.HasSuffix(strings.ToLower(host), ".test") {
+			scheme = "http"
+		}
 	}
 	return scheme + "://" + host
 }

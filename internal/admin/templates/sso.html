@@ -1,0 +1,103 @@
+{{define "sso.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "sso.title"}}</h1><p class="page-desc">{{t "sso.desc"}}</p></div></header>
+{{template "sso-status" .}}
+<div class="stack">
+{{if .CanWrite}}
+<section class="card">
+{{template "card-head" (dict "Icon" "shield-check" "Title" "sso.addProviderTitle" "Desc" "sso.addProviderDesc")}}
+<form class="form-grid" hx-post="/admin/ui/sso/providers" hx-target="#sso-overview-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "sso.slug"}} <input type="text" name="slug" maxlength="64" placeholder="keycloak" required></label>
+<label>{{t "sso.name"}} <input type="text" name="name" maxlength="128" placeholder="Corporate SSO" required></label>
+<label>{{t "sso.providerType"}}
+<select name="provider_type">
+<option value="oidc">{{t "sso.typeOIDC"}}</option>
+<option value="oauth2">{{t "sso.typeOAuth2"}}</option>
+<option value="saml2">{{t "sso.typeSAML2"}}</option>
+</select></label>
+<label>{{t "sso.issuer"}} <input type="url" name="issuer" placeholder="https://idp.example.com"></label>
+<label>{{t "sso.clientID"}} <input type="text" name="client_id" autocomplete="off"></label>
+<label>{{t "sso.clientSecret"}} <input type="password" name="client_secret" autocomplete="new-password"></label>
+<label>{{t "sso.scopes"}} <input type="text" name="scopes" value="openid email profile"></label>
+<label>{{t "sso.emailClaim"}} <input type="text" name="email_claim" value="email"></label>
+<label class="full">{{t "sso.samlIdPEntityID"}} <input type="text" name="saml_idp_entity_id" placeholder="https://idp.example.com/saml"></label>
+<label>{{t "sso.samlSSOURL"}} <input type="url" name="saml_sso_url" placeholder="https://idp.example.com/saml/sso"></label>
+<label>{{t "sso.samlSLOURL"}} <input type="url" name="saml_slo_url" placeholder="https://idp.example.com/saml/slo"></label>
+<label>{{t "sso.samlEmailAttribute"}} <input type="text" name="saml_email_attribute" value="email"></label>
+<label class="check"><input type="checkbox" name="enabled" checked> {{t "sso.enabled"}}</label>
+<label class="check"><input type="checkbox" name="webmail_enabled" checked> {{t "sso.webmailEnabled"}}</label>
+<label class="check"><input type="checkbox" name="admin_enabled"> {{t "sso.adminEnabled"}}</label>
+<label class="check"><input type="checkbox" name="enforce_local_2fa"> {{t "sso.enforceLocal2FA"}}</label>
+<label class="check"><input type="checkbox" name="disable_password_login"> {{t "sso.disablePasswordLogin"}}</label>
+<label class="check"><input type="checkbox" name="saml_sign_requests" checked> {{t "sso.samlSignRequests"}}</label>
+<label class="check"><input type="checkbox" name="saml_want_assertions_signed" checked> {{t "sso.samlWantAssertionsSigned"}}</label>
+<button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "plus"}}"/></svg>{{t "sso.addProvider"}}</button>
+</form>
+</section>
+{{end}}
+{{template "sso-overview-panel" .}}
+{{if .CanWrite}}
+<section class="card">
+{{template "card-head" (dict "Icon" "globe" "Title" "sso.bindDomainTitle" "Desc" "sso.bindDomainDesc")}}
+<form class="create-form" hx-post="/admin/ui/sso/bindings" hx-target="#sso-overview-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "sso.domain"}}
+<select name="domain_id">
+{{range .FreeDomains}}<option value="{{.ID}}">{{.Name}}</option>
+{{else}}<option value="">{{t "sso.noFreeDomain"}}</option>
+{{end}}
+</select></label>
+<label>{{t "sso.provider"}}
+<select name="provider_id">
+{{range .Providers}}<option value="{{.ID}}">{{.Name}} ({{.ProviderType}})</option>
+{{else}}<option value="">{{t "sso.noProvider"}}</option>
+{{end}}
+</select></label>
+<label class="check"><input type="checkbox" name="enforce_sso"> {{t "sso.enforceSSO"}}</label>
+<label class="check"><input type="checkbox" name="enabled" checked> {{t "sso.enabled"}}</label>
+<button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "plus"}}"/></svg>{{t "sso.bindDomain"}}</button>
+</form>
+</section>
+{{end}}
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "sso-status"}}<div id="sso-status">{{template "notice" .Notice}}</div>{{end}}
+
+{{define "sso-overview-panel"}}<div id="sso-overview-panel" class="stack">
+{{template "sso-status" .}}
+{{if .System}}
+<section class="card">
+{{template "card-head" (dict "Icon" "shield-check" "Title" "sso.providersTitle" "Desc" "sso.providersDesc")}}
+<table class="grid">
+<thead><tr><th>{{t "sso.name"}}</th><th>{{t "sso.slug"}}</th><th>{{t "sso.providerType"}}</th><th>{{t "sso.webmailEnabled"}}</th><th>{{t "sso.adminEnabled"}}</th><th>{{t "sso.enabled"}}</th></tr></thead>
+<tbody>
+{{range .Providers}}<tr><td><a href="/admin/ui/sso/providers/{{.ID}}">{{.Name}}</a></td><td><code>{{.Slug}}</code></td><td>{{.ProviderType}}</td><td>{{if .WebmailEnabled}}{{t "sso.statusYes"}}{{else}}{{t "sso.statusNo"}}{{end}}</td><td>{{if .AdminEnabled}}{{t "sso.statusYes"}}{{else}}{{t "sso.statusNo"}}{{end}}</td><td>{{if .Enabled}}{{t "sso.statusYes"}}{{else}}{{t "sso.statusNo"}}{{end}}</td></tr>
+{{else}}<tr><td colspan="6" class="empty{{if .ProvidersError}} failed{{end}}">{{t (or .ProvidersError "sso.noProviders")}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+{{end}}
+<section class="card">
+{{template "card-head" (dict "Icon" "globe" "Title" "sso.bindingsTitle" "Desc" "sso.bindingsDesc")}}
+<table class="grid">
+<thead><tr><th>{{t "sso.domain"}}</th><th>{{t "sso.provider"}}</th><th>{{t "sso.enforceSSO"}}</th><th>{{t "sso.enabled"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Bindings}}<tr><td>{{.Domain}}</td><td>{{.ProviderName}} (<code>{{.ProviderSlug}}</code>)</td><td>{{if .EnforceSSO}}{{t "sso.statusYes"}}{{else}}{{t "sso.statusNo"}}{{end}}</td><td>{{if .Enabled}}{{t "sso.statusYes"}}{{else}}{{t "sso.statusNo"}}{{end}}</td><td>
+<form hx-post="/admin/ui/sso/bindings/{{.ID}}/delete" hx-target="#sso-overview-panel" hx-swap="outerHTML"
+      hx-confirm="{{t "sso.confirmUnbind" .Domain}}" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="secondary">{{t "sso.unbind"}}</button>
+</form>
+</td></tr>
+{{else}}<tr><td colspan="5" class="empty{{if .BindingsError}} failed{{end}}">{{t (or .BindingsError "sso.noBindings")}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+</div>{{end}}

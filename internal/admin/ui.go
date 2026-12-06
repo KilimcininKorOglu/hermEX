@@ -173,39 +173,48 @@ func (s *Server) handleUILoginPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/admin/ui/", http.StatusSeeOther)
 		return
 	}
-	s.render(w, r, "login.html", nil)
+	s.render(w, r, "login.html", s.adminLoginPageData(r, ""))
 }
 
 // handleUILoginSubmit authenticates the login form and, on success, starts a
 // session and redirects to the dashboard; on failure it re-renders the form.
 func (s *Server) handleUILoginSubmit(w http.ResponseWriter, r *http.Request) {
+	if s.isAdminPasswordDisabled(r) {
+		w.WriteHeader(http.StatusForbidden)
+		s.render(w, r, "login.html", s.adminLoginPageData(r, "login.passwordDisabled"))
+		return
+	}
 	login := r.PostFormValue("login")
 	serve.SetUser(r, login)
 	setAuditActorHint(r, login, 0)
 	addr := serve.ClientAddr(r)
 	if !s.limiter.Allowed(addr, login) {
 		w.WriteHeader(http.StatusTooManyRequests)
-		s.render(w, r, "login.html", map[string]any{"Error": "login.tooMany"})
+		s.render(w, r, "login.html", s.adminLoginPageData(r, "login.tooMany"))
 		return
 	}
 	uid, _, ok, err := s.authAdmin(login, r.PostFormValue("password"))
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
-		s.render(w, r, "login.html", map[string]any{"Error": s.notice("login.serverError", err)})
+		s.render(w, r, "login.html", s.adminLoginPageData(r, s.notice("login.serverError", err)))
 		return
 	}
 	if !ok {
 		s.limiter.Fail(addr, login)
 		w.WriteHeader(http.StatusUnauthorized)
-		s.render(w, r, "login.html", map[string]any{"Error": "login.invalid"})
+		s.render(w, r, "login.html", s.adminLoginPageData(r, "login.invalid"))
 		return
 	}
+	s.completePasswordUILogin(w, r, addr, login, uid)
+}
+
+func (s *Server) completePasswordUILogin(w http.ResponseWriter, r *http.Request, addr, login string, uid int64) {
 	s.limiter.Succeed(addr, login)
 	s.adoptSignInPrefs(r, login)
 	required, err := s.secondFactorRequired(login)
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
-		s.render(w, r, "login.html", map[string]any{"Error": s.notice("login.serverError", err)})
+		s.render(w, r, "login.html", s.adminLoginPageData(r, s.notice("login.serverError", err)))
 		return
 	}
 	setAuditActorHint(r, login, uid)
@@ -336,9 +345,12 @@ func (s *Server) handleUILogout(w http.ResponseWriter, r *http.Request) {
 	// Clearing the cookies only asks the browser to forget the token; anyone who
 	// captured it keeps a working session until it expires. Revoke the row too.
 	s.revokeSession(cl)
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/admin", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
-	// #nosec G124 -- clearing the readable CSRF cookie; it is Secure and SameSite=Strict
-	http.SetCookie(w, &http.Cookie{Name: csrfCookie, Path: "/admin", MaxAge: -1, Secure: true, SameSite: http.SameSiteStrictMode})
+	ssoLogoutURL := s.resolveAdminSSOLogoutURL(r, cl.Jti)
+	clearAdminSessionCookies(w)
+	if ssoLogoutURL != "" {
+		http.Redirect(w, r, ssoLogoutURL, http.StatusSeeOther)
+		return
+	}
 	http.Redirect(w, r, "/admin/ui/login", http.StatusSeeOther)
 }
 

@@ -26,7 +26,14 @@
     "passkeyFailed": "Passkey verification failed.",
     "tooMany": "Too many failed attempts, try again later.",
     "serverError": "Server error, please try again.",
-    "invalid": "Invalid email or password."
+    "invalid": "Invalid email or password.",
+    "ssoSignInWith": "Sign in with {0}",
+    "ssoLocalBypass": "Emergency local admin login",
+    "passwordDisabled": "Local password login is disabled because SSO is enforced.",
+    "ssoAccountNotFound": "No active hermEX account matched your SSO identity.",
+    "ssoNotAdmin": "This account is not authorized to access the Admin Panel.",
+    "ssoUnavailable": "This SSO provider is not enabled for the Admin Panel.",
+    "ssoFailed": "Single Sign-On authentication failed."
   },
   "nav": {
     "main": "Main",
@@ -46,6 +53,7 @@
     "roles": "Roles",
     "ldap": "Directory Sync",
     "oauth": "OAuth2 / SSO",
+    "sso": "Web SSO (OIDC / SAML)",
     "oab": "Offline Address Book",
     "mailFlow": "Mail flow",
     "mailq": "Mail queue",
@@ -170,7 +178,10 @@
     "storeOwners": "the store owners",
     "sendAs": "the send-as grants",
     "sendOnBehalf": "the send-on-behalf grants",
-    "servers": "the cluster servers"
+    "servers": "the cluster servers",
+    "ssoProvider": "the SSO provider",
+    "ssoProviders": "the SSO providers",
+    "ssoBindings": "the SSO domain bindings"
   },
   "time": {
     "justNow": "just now",

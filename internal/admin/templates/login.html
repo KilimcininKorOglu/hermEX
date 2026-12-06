@@ -13,9 +13,18 @@
 </div>
 <div class="badge-body">
 <div class="badge-photo" aria-hidden="true"><img src="{{asset "favicon.svg"}}" alt=""></div>
-<form class="badge-form" method="post" action="/admin/ui/login" data-badge-form>
+<form class="badge-form" method="post" action="/admin/ui/login{{if .LocalBypass}}?local=1{{end}}" data-badge-form>
 {{if .Error}}<p class="badge-error" role="alert">{{t .Error}}</p>{{end}}
 <p class="badge-error" data-webauthn-error role="alert" hidden></p>
+{{if .SSOProviders}}
+<div class="badge-sso" style="display:flex;flex-direction:column;gap:0.5rem;width:100%">
+{{range .SSOProviders}}
+<a class="badge-submit" style="text-align:center;text-decoration:none;display:block" href="/admin/sso/auth/{{.Slug}}/login">{{t "login.ssoSignInWith" .Name}}</a>
+{{end}}
+</div>
+{{end}}
+{{if not .PasswordDisabled}}
+{{if .LocalBypass}}<input type="hidden" name="local_bypass" value="1">{{end}}
 <label class="badge-field">{{t "login.email"}}
 <input type="email" name="login" autocomplete="username webauthn" placeholder="{{t "login.emailPlaceholder"}}" required autofocus>
 </label>
@@ -24,6 +33,9 @@
 </label>
 <button class="badge-submit" type="submit">{{t "login.submit"}}</button>
 <button class="badge-link" type="button" data-webauthn-login data-failed-msg="{{t "login.passkeyFailed"}}" data-unsupported-msg="{{t "login.passkeyUnsupported"}}">{{t "login.passkeySubmit"}}</button>
+{{else}}
+<a class="badge-link" href="/admin/ui/login?local=1">{{t "login.ssoLocalBypass"}}</a>
+{{end}}
 </form>
 </div>
 </main>
