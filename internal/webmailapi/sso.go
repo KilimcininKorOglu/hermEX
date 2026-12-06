@@ -269,16 +269,16 @@ func (s *Server) completeFullWebmailSSOSession(w http.ResponseWriter, r *http.Re
 	}
 	if store, ok := s.auth.(ssoSessionStore); ok {
 		if sErr := store.SaveSSOSession(directory.SSOSession{
-			SessionJTI:        jti,
-			ProviderID:        p.ID,
-			Target:            directory.SSOTargetWebmail,
-			UserID:            acct.UserID,
-			UserEmail:         acct.Email,
-			SAMLNameID:        res.SAMLNameID,
-			SAMLNameIDFormat:  res.SAMLNameIDFormat,
-			SAMLSessionIndex:  res.SAMLSessionIndex,
-			IDTokenHint:       res.IDTokenHint,
-			ExpiresAt:         exp.Unix(),
+			SessionJTI:       jti,
+			ProviderID:       p.ID,
+			Target:           directory.SSOTargetWebmail,
+			UserID:           acct.UserID,
+			UserEmail:        acct.Email,
+			SAMLNameID:       res.SAMLNameID,
+			SAMLNameIDFormat: res.SAMLNameIDFormat,
+			SAMLSessionIndex: res.SAMLSessionIndex,
+			IDTokenHint:      res.IDTokenHint,
+			ExpiresAt:        exp.Unix(),
 		}); sErr != nil {
 			logError("sso-save-session", sErr, logging.Fields{"user": acct.Email})
 		}

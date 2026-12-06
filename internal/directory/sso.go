@@ -92,17 +92,17 @@ type SSOAuthState struct {
 // SSOSession records a federated login bound to a hermEX web session JTI so
 // logout and IdP-initiated SLO can correlate the remote session.
 type SSOSession struct {
-	SessionJTI        string
-	ProviderID        int64
-	Target            string
-	UserID            int64
-	UserEmail         string
-	SAMLNameID        string
-	SAMLNameIDFormat  string
-	SAMLSessionIndex  string
-	IDTokenHint       string // wrapped at rest with wrapSSOIDToken
-	ExpiresAt         int64
-	CreatedAt         int64
+	SessionJTI       string
+	ProviderID       int64
+	Target           string
+	UserID           int64
+	UserEmail        string
+	SAMLNameID       string
+	SAMLNameIDFormat string
+	SAMLSessionIndex string
+	IDTokenHint      string // wrapped at rest with wrapSSOIDToken
+	ExpiresAt        int64
+	CreatedAt        int64
 }
 
 // SSOUserResolution returns the resolved active hermEX account for an SSO login.

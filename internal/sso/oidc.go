@@ -28,10 +28,10 @@ import (
 )
 
 const (
-	authStateTTL     = 10 * time.Minute
+	authStateTTL      = 10 * time.Minute
 	discoveryCacheTTL = 5 * time.Minute
-	maxHTTPBodyBytes = 512 << 10
-	samlClockSkew    = 2 * time.Minute
+	maxHTTPBodyBytes  = 512 << 10
+	samlClockSkew     = 2 * time.Minute
 )
 
 var allowedJWTAlgs = []string{

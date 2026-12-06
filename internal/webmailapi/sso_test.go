@@ -29,8 +29,8 @@ import (
 )
 
 const (
-	webNSAML  = "urn:oasis:names:tc:SAML:2.0:assertion"
-	webNSAMLP = "urn:oasis:names:tc:SAML:2.0:protocol"
+	webNSAML   = "urn:oasis:names:tc:SAML:2.0:assertion"
+	webNSAMLP  = "urn:oasis:names:tc:SAML:2.0:protocol"
 	webSuccess = "urn:oasis:names:tc:SAML:2.0:status:Success"
 )
 
@@ -252,11 +252,11 @@ func (d *ssoTestDir) TOTPEnrollment(user string) (directory.TOTPEnrollment, bool
 }
 
 func (d *ssoTestDir) BeginTOTPEnrollment(string, string) error         { return nil }
-func (d *ssoTestDir) ActivateTOTP(string, int64, []string) error      { return nil }
-func (d *ssoTestDir) DisableTOTP(string) error                        { return nil }
-func (d *ssoTestDir) ConsumeTOTPStep(string, int64) (bool, error)     { return false, nil }
+func (d *ssoTestDir) ActivateTOTP(string, int64, []string) error       { return nil }
+func (d *ssoTestDir) DisableTOTP(string) error                         { return nil }
+func (d *ssoTestDir) ConsumeTOTPStep(string, int64) (bool, error)      { return false, nil }
 func (d *ssoTestDir) ConsumeRecoveryCode(string, string) (bool, error) { return false, nil }
-func (d *ssoTestDir) RecoveryCodesRemaining(string) (int, error)      { return 0, nil }
+func (d *ssoTestDir) RecoveryCodesRemaining(string) (int, error)       { return 0, nil }
 
 type testWebOIDCIdP struct {
 	server    *httptest.Server

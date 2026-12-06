@@ -619,11 +619,11 @@ func (s *sso2FADir) TOTPEnrollment(string) (directory.TOTPEnrollment, bool, erro
 	return directory.TOTPEnrollment{Secret: "JBSWY3DPEHPK3PXP", Enabled: true}, true, nil
 }
 func (s *sso2FADir) BeginTOTPEnrollment(string, string) error         { return nil }
-func (s *sso2FADir) ActivateTOTP(string, int64, []string) error      { return nil }
-func (s *sso2FADir) DisableTOTP(string) error                        { return nil }
-func (s *sso2FADir) ConsumeTOTPStep(string, int64) (bool, error)     { return false, nil }
+func (s *sso2FADir) ActivateTOTP(string, int64, []string) error       { return nil }
+func (s *sso2FADir) DisableTOTP(string) error                         { return nil }
+func (s *sso2FADir) ConsumeTOTPStep(string, int64) (bool, error)      { return false, nil }
 func (s *sso2FADir) ConsumeRecoveryCode(string, string) (bool, error) { return false, nil }
-func (s *sso2FADir) RecoveryCodesRemaining(string) (int, error)      { return 0, nil }
+func (s *sso2FADir) RecoveryCodesRemaining(string) (int, error)       { return 0, nil }
 
 func TestAdminSSOEnforceLocal2FA(t *testing.T) {
 	base := ssoAdminBaseDir(directory.AdminRole{Role: directory.AdminSystem})
