@@ -11,6 +11,7 @@
 - [Quick Exchange Setup](https://docs.hermexmail.com/quick-exchange-setup): Configure organizations, domains, users, domain admins, shared mailboxes, delegates, aliases, mailing lists, rooms, external contacts, and public folders.
 - [HA, Active-Passive Pods & Rolling Updates](https://docs.hermexmail.com/high-availability-and-rolling-updates): DRBD/Pacemaker Active-Passive failover pods, Expand-and-Contract schema upgrades, rollbacks, and shared MariaDB outbound relay spool (relay_database_dsn).
 - [OpenLDAP & Active Directory Sync](https://docs.hermexmail.com/ldap-and-ad-sync): Configure OpenLDAP (inetorgperson) and Microsoft Active Directory (ad) paged sync, built-in periodic scheduler, GAL hiding for disabled/removed users, proxyAddresses aliases, groups, and LDAPS/StartTLS auth.
+- [OAuth2, OIDC & SASL Modern Auth](https://docs.hermexmail.com/oauth2-modern-auth): Configure hybrid external IdP JWT/JWKS/Introspection validation or built-in OAuth2/OIDC PKCE authorization with SASL OAUTHBEARER, XOAUTH2, HTTP Bearer, require_oauth policies, and Thunderbird Autoconfig.
 
 ## Cluster Infrastructure & Ingress
 

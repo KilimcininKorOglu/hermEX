@@ -22,6 +22,7 @@ ALL_SUITES = (
     "webmail",
     "admin_mcp",
     "migration",
+    "oauth2",
 )
 
 
@@ -45,6 +46,9 @@ def build_suite_cmd(suite: str, args: argparse.Namespace, e2e_dir: Path) -> list
     if suite == "migration":
         url_args = ["--admin-url", args.admin_url] if args.admin_url else []
         return base + [str(e2e_dir / "migration_test.py"), "--base-url", args.base_url, "--user", args.user, "--password", args.password] + url_args + admin_auth_args(args) + ins
+    if suite == "oauth2":
+        url_args = ["--admin-url", args.admin_url] if args.admin_url else []
+        return base + [str(e2e_dir / "oauth2_test.py"), "--host", args.host, "--base-url", args.base_url, "--user", args.user, "--password", args.password] + url_args + admin_auth_args(args) + sni + ins
 
     script_map = {
         "dav": "dav_test.py",

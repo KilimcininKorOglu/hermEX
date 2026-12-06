@@ -55,6 +55,10 @@
     "message": "LDAP ve Active Directory Eşitleme",
     "description": "The label of footer link with label=LDAP & AD Sync"
   },
+  "link.item.label.OAuth2 & Modern Auth": {
+    "message": "OAuth2 ve Modern Auth",
+    "description": "The label of footer link with label=OAuth2 & Modern Auth"
+  },
   "link.item.label.HA & Rolling Updates": {
     "message": "HA ve Rolling Update",
     "description": "The label of footer link with label=HA & Rolling Updates"

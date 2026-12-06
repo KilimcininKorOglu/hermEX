@@ -188,6 +188,10 @@ const config: Config = {
               label: 'LDAP & AD Sync',
               to: '/ldap-and-ad-sync',
             },
+            {
+              label: 'OAuth2 & Modern Auth',
+              to: '/oauth2-modern-auth',
+            },
           ],
         },
         {
