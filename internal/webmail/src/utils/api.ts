@@ -141,6 +141,8 @@ export interface Mail {
   body: string
   bodyType?: string // "html" or "text"; a "text" body must be escaped before it is rendered
   preview: string
+  snippet?: string
+  highlightTerms?: string[]
   date: string
   read: boolean
   starred: boolean
@@ -889,9 +891,8 @@ interface SearchResponse {
   total: number
   query: string
   /**
-   * The server stopped the scan before it ran out of mail. Search walks the
-   * folders without an index, so a broad query is bounded rather than allowed
-   * to read the whole mailbox; the answer is then partial and says so.
+   * The server stopped the scan before it reached the FTS5 result limit or hit a
+   * canceled context; when true, the caller can refine the search query.
    */
   truncated?: boolean
 }
@@ -1951,8 +1952,10 @@ class API {
   }
 
   // Search
-  async search(query: string): Promise<SearchResponse> {
-    return this.get<SearchResponse>(`/search?q=${encodeURIComponent(query)}`)
+  async search(query: string, owner?: string): Promise<SearchResponse> {
+    return this.get<SearchResponse>(
+      `/search?q=${encodeURIComponent(query)}${ownerQuery(owner ?? this.mailboxOwner, '&')}`,
+    )
   }
 
   // Threads. The inbox is grouped into conversations server-side; an optional

@@ -886,6 +886,156 @@ def test_shared_and_sendas_audit(cfg: WebmailConfig, hdrs: dict[str, str]) -> No
     record("Webmail_unauth_sendas_403_audited", st_deny == 403, f"st={st_deny}")
 
 
+def _minimal_search_pdf(text: str) -> bytes:
+    stream = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET\n".encode("latin-1")
+    objs = [
+        b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n",
+        b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n",
+        b"3 0 obj << /Type /Page /Parent 2 0 R /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj\n",
+        b"4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n",
+        b"5 0 obj << /Length " + str(len(stream)).encode("ascii") + b" >> stream\n" + stream + b"endstream endobj\n",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for o in objs:
+        offsets.append(len(out))
+        out.extend(o)
+    xref = len(out)
+    out.extend(f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode("ascii"))
+    for off in offsets:
+        out.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    out.extend(f"trailer << /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode("ascii"))
+    return bytes(out)
+
+
+def _build_search_test_eml(sender: str, subject: str, body_needle: str, tag: str) -> bytes:
+    bnd = f"e2esrch_{tag}"
+    pdf_b64 = base64.encodebytes(_minimal_search_pdf(f"PdfAttachSecret_{tag}")).decode("ascii").strip()
+    txt_b64 = base64.encodebytes(f"TxtAttachSecret_{tag} inside text attachment.".encode("utf-8")).decode("ascii").strip()
+    return (
+        f"From: {sender}\r\n"
+        f"To: {sender}\r\n"
+        f"Subject: {subject}\r\n"
+        f"Date: Sun, 05 Jul 2026 10:00:00 +0000\r\n"
+        f"MIME-Version: 1.0\r\n"
+        f"Content-Type: multipart/mixed; boundary=\"{bnd}\"\r\n\r\n"
+        f"--{bnd}\r\n"
+        f"Content-Type: text/plain; charset=utf-8\r\n\r\n"
+        f"Body text containing {body_needle} for FTS5 snippet check.\r\n"
+        f"--{bnd}\r\n"
+        f"Content-Type: text/plain; charset=utf-8; name=\"notes_{tag}.txt\"\r\n"
+        f"Content-Disposition: attachment; filename=\"notes_{tag}.txt\"\r\n"
+        f"Content-Transfer-Encoding: base64\r\n\r\n"
+        f"{txt_b64}\r\n"
+        f"--{bnd}\r\n"
+        f"Content-Type: application/pdf; name=\"brief_{tag}.pdf\"\r\n"
+        f"Content-Disposition: attachment; filename=\"brief_{tag}.pdf\"\r\n"
+        f"Content-Transfer-Encoding: base64\r\n\r\n"
+        f"{pdf_b64}\r\n"
+        f"--{bnd}--\r\n"
+    ).encode("utf-8")
+
+
+def _search_api(cfg: WebmailConfig, hdrs: dict[str, str], q: str, owner: str = "") -> tuple[int, list[dict]]:
+    path = f"/api/v1/search?q={urllib.parse.quote(q)}"
+    if owner:
+        path += f"&owner={urllib.parse.quote(owner)}"
+    st, _, body = web_req(cfg.opener, cfg.base_url, path, headers=hdrs)
+    data = parse_json_obj(body) or {}
+    emails = [x for x in (data.get("emails") or []) if isinstance(x, dict)]
+    return st, emails
+
+
+def _cleanup_search_e2e(cfg: WebmailConfig, hdrs: dict[str, str], fld_id: str, trash_id: str, spam_id: str) -> None:
+    if fld_id:
+        _, _, b_ls = web_req(cfg.opener, cfg.base_url, f"/api/v1/mail/{urllib.parse.quote(fld_id)}?limit=20", headers=hdrs)
+        for m in (parse_json_obj(b_ls) or {}).get("emails") or []:
+            if isinstance(m, dict) and m.get("id"):
+                web_req(cfg.opener, cfg.base_url, f"/api/v1/mail/delete?id={urllib.parse.quote(str(m['id']))}", "DELETE", headers=hdrs)
+        web_req(cfg.opener, cfg.base_url, f"/api/v1/folders/{urllib.parse.quote(fld_id)}", "DELETE", headers=hdrs)
+    for folder, mid in (("trash", trash_id), ("spam", spam_id)):
+        if mid:
+            web_req(cfg.opener, cfg.base_url, f"/api/v1/mail/delete?id={urllib.parse.quote(mid)}", "DELETE", headers=hdrs)
+            web_req(cfg.opener, cfg.base_url, "/api/v1/mail/recoverable/purge", "POST", json_body={"folder": folder, "id": mid}, headers=hdrs)
+
+
+def test_search_fts5_kql(cfg: WebmailConfig, hdrs: dict[str, str]) -> None:
+    tag = uuid.uuid4().hex[:8]
+    fld_name = f"E2E_Search_{tag}"
+    fld_id = ""
+    inbox_msg_id = ""
+    spam_msg_id = ""
+    trash_msg_id = ""
+    body_needle = f"E2EKQLBodyNeedle_{tag}"
+    spam_subj = f"E2ESpamNeedle_{tag}"
+    trash_subj = f"E2ETrashNeedle_{tag}"
+    try:
+        st_f, _, b_f = web_req(cfg.opener, cfg.base_url, "/api/v1/folders", "POST", json_body={"name": fld_name}, headers=hdrs)
+        fld_id = str((parse_json_obj(b_f) or {}).get("id") or "")
+        record("Search_FTS5_create_custom_folder", st_f in (200, 201) and bool(fld_id), f"st={st_f}")
+
+        raw_main = _build_search_test_eml(cfg.user, f"KQL Suite {tag}", body_needle, tag)
+        st_i1, _, b_i1 = web_req(
+            cfg.opener, cfg.base_url, "/api/v1/mail/import", "POST",
+            json_body={"file": base64.b64encode(raw_main).decode("ascii"), "folder": "inbox"}, headers=hdrs,
+        )
+        uid1 = (parse_json_obj(b_i1) or {}).get("uid")
+        if st_i1 == 200 and uid1:
+            inbox_msg_id = f"inbox:{uid1}"
+            web_req(cfg.opener, cfg.base_url, "/api/v1/mail/labels", "POST", json_body={"id": inbox_msg_id, "labels": ["VIPSearch"]}, headers=hdrs)
+            if fld_id:
+                web_req(cfg.opener, cfg.base_url, "/api/v1/mail/move", "POST", json_body={"id": inbox_msg_id, "to": fld_id}, headers=hdrs)
+
+        raw_spam = f"From: {cfg.user}\r\nTo: {cfg.user}\r\nSubject: {spam_subj}\r\n\r\nSpam body {tag}.\r\n".encode("utf-8")
+        st_is, _, b_is = web_req(
+            cfg.opener, cfg.base_url, "/api/v1/mail/import", "POST",
+            json_body={"file": base64.b64encode(raw_spam).decode("ascii"), "folder": "spam"}, headers=hdrs,
+        )
+        if st_is == 200 and (parse_json_obj(b_is) or {}).get("uid"):
+            spam_msg_id = f"spam:{parse_json_obj(b_is)['uid']}"
+
+        raw_tr = f"From: {cfg.user}\r\nTo: {cfg.user}\r\nSubject: {trash_subj}\r\n\r\nTrash body {tag}.\r\n".encode("utf-8")
+        st_it, _, b_it = web_req(
+            cfg.opener, cfg.base_url, "/api/v1/mail/import", "POST",
+            json_body={"file": base64.b64encode(raw_tr).decode("ascii"), "folder": "trash"}, headers=hdrs,
+        )
+        if st_it == 200 and (parse_json_obj(b_it) or {}).get("uid"):
+            trash_msg_id = f"trash:{parse_json_obj(b_it)['uid']}"
+
+        st1, e1 = _search_api(cfg, hdrs, body_needle)
+        hit1 = e1[0] if e1 else {}
+        record(
+            "Search_FTS5_custom_folder_snippet_labels",
+            st1 == 200 and len(e1) == 1 and "VIPSearch" in (hit1.get("labels") or []) and bool(hit1.get("snippet")) and hit1.get("hasAttachments") is True,
+            f"st={st1} count={len(e1)}",
+        )
+        st_cat, e_cat = _search_api(cfg, hdrs, f"category:VIPSearch {body_needle}")
+        record("Search_FTS5_KQL_category", st_cat == 200 and len(e_cat) == 1, f"count={len(e_cat)}")
+
+        st_in, e_in = _search_api(cfg, hdrs, f"in:{fld_name} {body_needle}")
+        record("Search_FTS5_KQL_in_custom", st_in == 200 and len(e_in) == 1, f"count={len(e_in)}")
+
+        st_txt, e_txt = _search_api(cfg, hdrs, f"attachment:TxtAttachSecret_{tag}")
+        st_pdf, e_pdf = _search_api(cfg, hdrs, f"attachment:PdfAttachSecret_{tag}")
+        st_name, e_name = _search_api(cfg, hdrs, f"attachment:notes_{tag}.txt")
+        record("Search_FTS5_KQL_attachment_txt_pdf", st_txt == 200 and len(e_txt) == 1 and st_pdf == 200 and len(e_pdf) == 1 and st_name == 200 and len(e_name) == 1, f"txt={len(e_txt)} pdf={len(e_pdf)} name={len(e_name)}")
+
+        st_rng, e_rng = _search_api(cfg, hdrs, f"after:2026-07-01 before:2026-07-10 larger:100B {body_needle}")
+        st_neg, e_neg = _search_api(cfg, hdrs, f"{body_needle} -category:VIPSearch")
+        record("Search_FTS5_KQL_dates_size_neg", st_rng == 200 and len(e_rng) == 1 and st_neg == 200 and len(e_neg) == 0, f"rng={len(e_rng)} neg={len(e_neg)}")
+
+        _, e_sp0 = _search_api(cfg, hdrs, spam_subj)
+        _, e_sp1 = _search_api(cfg, hdrs, f"in:spam {spam_subj}")
+        _, e_tr0 = _search_api(cfg, hdrs, trash_subj)
+        _, e_tr1 = _search_api(cfg, hdrs, f"in:all {trash_subj}")
+        record("Search_FTS5_KQL_spam_trash_scoping", len(e_sp0) == 0 and len(e_sp1) == 1 and len(e_tr0) == 0 and len(e_tr1) == 1, f"sp=({len(e_sp0)},{len(e_sp1)}) tr=({len(e_tr0)},{len(e_tr1)})")
+
+        st_own, _ = _search_api(cfg, hdrs, "test", owner="unauthorized-owner@example.com")
+        record("Search_FTS5_shared_owner_failclosed", st_own in (403, 404), f"st={st_own}")
+    finally:
+        _cleanup_search_e2e(cfg, hdrs, fld_id, trash_msg_id, spam_msg_id)
+
+
 def run_tests(args: argparse.Namespace) -> int:
     opener, cj = build_opener(args.insecure)
     cfg = WebmailConfig(
@@ -908,6 +1058,7 @@ def run_tests(args: argparse.Namespace) -> int:
     test_openpgp_lifecycle(cfg, hdrs)
     test_webauthn_lifecycle(cfg, hdrs, args.insecure)
     test_shared_and_sendas_audit(cfg, hdrs)
+    test_search_fts5_kql(cfg, hdrs)
 
     st, _, _ = web_req(cfg.opener, cfg.base_url, "/api/v1/auth/logout", "POST", json_body={}, headers=hdrs)
     record("Webmail_logout", st in (200, 204), f"status={st}")
