@@ -205,8 +205,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const logout = useCallback(async () => {
     // Invalidate the HttpOnly session cookie server-side; clear local state
     // regardless of the request outcome so the UI never gets stuck signed in.
+    let logoutUrl: string | undefined
     try {
-      await api.logout()
+      const res = await api.logout()
+      logoutUrl = res?.logout_url
     } catch (err) {
       console.error('Logout request failed:', err)
     }
@@ -218,6 +220,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setIsAuthenticated(false)
     api.setToken(null)
     deleteCookie(sessionMarkerKey)
+    if (logoutUrl && /^https?:\/\//i.test(logoutUrl)) {
+      window.location.assign(logoutUrl)
+    }
   }, [])
 
   const updatePrefs = useCallback((prefs: UserPrefs) => {

@@ -221,7 +221,8 @@ func isSymmetricGlobalPath(lowerPath string) bool {
 		lowerPath == "/.well-known/oauth-authorization-server" ||
 		lowerPath == "/.well-known/openid-configuration" ||
 		lowerPath == "/.well-known/jwks.json" ||
-		strings.HasPrefix(lowerPath, "/oauth2/")
+		strings.HasPrefix(lowerPath, "/oauth2/") ||
+		strings.HasPrefix(lowerPath, "/api/v1/auth/sso/")
 }
 
 func extractRequestUser(r *http.Request, lowerPath string, webmailSecret []byte) string {

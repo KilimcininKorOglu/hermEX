@@ -1640,7 +1640,15 @@
     "signInPasskey": "Sign in with Passkey",
     "passkeyFailed": "Passkey verification could not be completed.",
     "invalidCredentials": "Invalid email or password",
-    "connectionError": "Connection error. Please try again."
+    "connectionError": "Connection error. Please try again.",
+    "orContinueWith": "Or continue with SSO",
+    "signInWithSSO": "Sign in with {{provider}}",
+    "passwordDisabledBySSO": "Password login is disabled for this portal. Sign in with your identity provider.",
+    "ssoErrorAccountNotFound": "No active hermEX mailbox matched your SSO account.",
+    "ssoErrorWebmailDisabled": "Webmail access is disabled for your account.",
+    "ssoErrorUnavailable": "This SSO provider is disabled or unavailable.",
+    "ssoErrorStartFailed": "Could not start the SSO login flow.",
+    "ssoErrorFailed": "SSO authentication could not be verified."
   },
   "header": {
     "searchPlaceholder": "Search emails...",

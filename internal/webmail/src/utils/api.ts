@@ -111,6 +111,23 @@ export interface OAuthGrantEntry {
   created_at: number
 }
 
+export interface SSOProviderSummary {
+  slug: string
+  name: string
+  provider_type: string
+  matched?: boolean
+}
+
+export interface SSOProvidersResponse {
+  providers: SSOProviderSummary[]
+  password_login_disabled: boolean
+}
+
+export interface LogoutResponse {
+  ok?: boolean
+  logout_url?: string
+}
+
 export interface Mail {
   id: string
   from: string // bare sender address
@@ -1125,9 +1142,14 @@ class API {
     return this.post<AuthLoginResponse>('/auth/login', credentials)
   }
 
-  // logout invalidates the session cookie on the server.
-  async logout(): Promise<void> {
-    await this.post('/auth/logout')
+  // logout invalidates the session cookie on the server and returns an optional external IdP logout URL.
+  async logout(): Promise<LogoutResponse> {
+    return this.post<LogoutResponse>('/auth/logout')
+  }
+
+  async ssoProviders(email?: string): Promise<SSOProvidersResponse> {
+    const qs = email ? `?${queryString({ email })}` : ''
+    return this.get<SSOProvidersResponse>(`/auth/sso/providers${qs}`)
   }
 
   // me returns the caller's session status for rehydration. /auth/me is a soft

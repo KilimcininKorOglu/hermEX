@@ -35,6 +35,7 @@ import (
 	"hermex/internal/relay"
 	"hermex/internal/sendas"
 	"hermex/internal/serve"
+	"hermex/internal/sso"
 	"hermex/internal/tlscert"
 	"hermex/internal/webmailapi"
 )
@@ -73,6 +74,7 @@ func main() {
 	oauthSrv := oauth2auth.NewServer(dir, oauthVerifier)
 	api := webmailapi.NewServer(dir, dir, spool, cfg.Hostname, []byte(cfg.WebmailSecret), cfg.WebmailDist, cfg.TLSCert != "")
 	api.SetOAuthServer(oauthSrv, oauthVerifier)
+	api.SetSSOManager(sso.NewManager(dir), dir)
 	api.SetNodeID(cfg.NodeIDValue())
 	// Failed-login lockout: read the stored tuning at startup and re-read it every
 	// minute, so an operator can tighten it during a credential-stuffing wave, or
@@ -306,6 +308,9 @@ func runWebmailOAuthPrune(ctx context.Context, dir *directory.SQLDirectory, logg
 		case <-t.C:
 			if err := dir.PruneExpiredOAuth(time.Now().Unix()); err != nil {
 				logger.Info(logging.Webmail, "oauth.prune.fail", logging.Fields{"error": err.Error()})
+			}
+			if _, err := dir.PruneExpiredSSOData(time.Now().Unix()); err != nil {
+				logger.Info(logging.Webmail, "sso.prune.fail", logging.Fields{"error": err.Error()})
 			}
 		}
 	}

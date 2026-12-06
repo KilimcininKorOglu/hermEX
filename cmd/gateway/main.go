@@ -153,6 +153,7 @@ func routeHandlerWithCluster(gw gatewaySettings, clusterCfg gateway.ClusterProxy
 		{Prefix: "/.well-known/openid-configuration", Target: gw.backendWebmail},
 		{Prefix: "/.well-known/jwks.json", Target: gw.backendWebmail},
 		{Prefix: "/oauth2/", Target: gw.backendWebmail},
+		{Prefix: "/api/v1/auth/sso/", Target: gw.backendWebmail},
 		// TLS reports posted over HTTPS (RFC 8460 §3), the rua=https: target the
 		// admin panel prescribes in each domain's _smtp._tls record.
 		{Prefix: "/tlsrpt", Target: gw.backendMta},

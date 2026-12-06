@@ -19,6 +19,7 @@ import (
 	"hermex/internal/publicfolder"
 	"hermex/internal/relay"
 	"hermex/internal/serve"
+	"hermex/internal/sso"
 )
 
 // Authenticator validates webmail credentials and returns the caller's mailbox
@@ -72,6 +73,8 @@ type Server struct {
 	undoQueue     *undoSendQueue
 	oauthSrv      *oauth2auth.Server
 	oauthVerifier *oauth2auth.Verifier
+	ssoMgr        *sso.Manager
+	ssoDir        ssoDirectory
 }
 
 // SetOAuthServer wires the built-in OAuth2 Authorization Server and Bearer verifier.
@@ -137,6 +140,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/v1/auth/me", s.handleMe)
+	mux.HandleFunc("GET /api/v1/auth/sso/providers", s.handleSSOProviders)
+	mux.HandleFunc("GET /api/v1/auth/sso/{slug}/login", s.handleSSOLogin)
+	mux.HandleFunc("GET /api/v1/auth/sso/{slug}/callback", s.handleSSOCallback)
+	mux.HandleFunc("POST /api/v1/auth/sso/{slug}/acs", s.handleSSOACS)
+	mux.HandleFunc("GET /api/v1/auth/sso/{slug}/metadata", s.handleSSOMetadata)
+	mux.HandleFunc("GET /api/v1/auth/sso/{slug}/slo", s.handleSSOSLO)
+	mux.HandleFunc("POST /api/v1/auth/sso/{slug}/slo", s.handleSSOSLO)
 	mux.HandleFunc("POST /api/v1/auth/2fa/verify", s.handleSecondFactorVerify)
 	mux.HandleFunc("POST /api/v1/auth/webauthn/login/begin", s.handleWebAuthnLoginBegin)
 	mux.HandleFunc("POST /api/v1/auth/webauthn/login/finish", s.handleWebAuthnLoginFinish)
@@ -429,6 +439,9 @@ func securityHeaders(next http.Handler) http.Handler {
 // must change their password: the auth probes and the change endpoint itself, so
 // the user can log in, read their state, change the password, and log out.
 func forcedChangeAllowed(path string) bool {
+	if strings.HasPrefix(path, "/api/v1/auth/sso/") {
+		return true
+	}
 	switch path {
 	case "/api/v1/auth/login", "/api/v1/auth/logout", "/api/v1/auth/me", "/api/v1/account/password":
 		return true
@@ -595,6 +608,10 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many failed attempts, try again later"})
 		return
 	}
+	if dis, err := s.isWebmailPasswordDisabled(req.Email); err == nil && dis {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "password login is disabled; sign in with SSO"})
+		return
+	}
 	// Login admits an account that must change its password so it can reach the
 	// forced-change screen; the per-request gate then confines it to the
 	// remediation allowlist until the change clears the flag.
@@ -694,21 +711,18 @@ func (s *Server) issueSession(w http.ResponseWriter, r *http.Request, email, mbo
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	logoutURL := ""
 	// Revoke the server-side session so the cleared token cannot be replayed.
 	if c, ok := s.session(r); ok {
+		logoutURL = s.resolveSSOLogoutURL(r, c.Jti)
 		s.revokeCurrentSession(c)
 	}
-	// #nosec G124 -- Secure tracks the deployment: set whenever the server serves TLS, cleared only for a plain-HTTP dev run
-	http.SetCookie(w, &http.Cookie{
-		Name:     sessionCookie,
-		Value:    "",
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   s.secure,
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   -1,
-	})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	s.clearBrowserSessionCookies(w)
+	out := map[string]any{"ok": true}
+	if logoutURL != "" {
+		out["logout_url"] = logoutURL
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // handleMe is the always-200 session probe the SPA calls on load.

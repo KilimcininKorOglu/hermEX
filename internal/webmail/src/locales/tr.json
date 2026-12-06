@@ -1640,7 +1640,15 @@
     "signInPasskey": "Passkey ile giriş yap",
     "passkeyFailed": "Passkey doğrulaması tamamlanamadı.",
     "invalidCredentials": "Geçersiz e-posta veya parola",
-    "connectionError": "Bağlantı hatası. Lütfen tekrar deneyin."
+    "connectionError": "Bağlantı hatası. Lütfen tekrar deneyin.",
+    "orContinueWith": "Veya SSO ile devam et",
+    "signInWithSSO": "{{provider}} ile giriş yap",
+    "passwordDisabledBySSO": "Bu portal için parola ile giriş devre dışı bırakıldı. Kimlik sağlayıcınızla giriş yapın.",
+    "ssoErrorAccountNotFound": "SSO hesabınızla eşleşen aktif bir hermEX posta kutusu bulunamadı.",
+    "ssoErrorWebmailDisabled": "Hesabınız için Webmail erişimi devre dışı.",
+    "ssoErrorUnavailable": "Bu SSO provider şu anda etkin değil veya bulunamadı.",
+    "ssoErrorStartFailed": "SSO oturum açma akışı başlatılamadı.",
+    "ssoErrorFailed": "SSO kimlik doğrulaması doğrulanamadı."
   },
   "header": {
     "searchPlaceholder": "E-postalarda ara...",

@@ -37,6 +37,9 @@ func (s *Server) secondFactorEnabled(user string) (bool, error) {
 // cleared the password but not the second factor: the auth probes, the code
 // submission, and logging out.
 func pendingAllowed(path string) bool {
+	if strings.HasPrefix(path, "/api/v1/auth/sso/") {
+		return true
+	}
 	switch path {
 	case "/api/v1/auth/login",
 		"/api/v1/auth/logout",
