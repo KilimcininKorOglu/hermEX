@@ -210,6 +210,9 @@ func (d *SQLDirectory) AuthenticateAppPassword(user, password string) (string, b
 // because the permissive answer is the one that admits the account password to a
 // protocol the second factor was supposed to close.
 func (d *SQLDirectory) AuthenticateProtocol(user, password string) (string, bool) {
+	if required, err := d.DomainRequiresOAuth(user); err == nil && required {
+		return "", false
+	}
 	enabled, err := SecondFactorEnabled(d, user)
 	if err != nil {
 		return "", false

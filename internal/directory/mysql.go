@@ -45,8 +45,9 @@ const (
 // gates on account status, domain status, and object class, and verifies
 // crypt(3) sha512 passwords. It implements both Accounts and Authenticator.
 type SQLDirectory struct {
-	db       *sql.DB
-	verifier LDAPVerifier // verifies LDAP-mastered (externid) logins; nil => denied
+	db            *sql.DB
+	verifier      LDAPVerifier  // verifies LDAP-mastered (externid) logins; nil => denied
+	oauthVerifier OAuthVerifier // verifies OAuth2 Bearer tokens; nil => denied
 	// spamRetain is the runtime spam-history retention bound RecordSpamVerdict
 	// enforces. It is held atomically so the MTA's poll can update an operator's
 	// edited value while inbound sessions record verdicts concurrently, with no
