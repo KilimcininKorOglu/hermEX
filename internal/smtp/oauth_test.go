@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
 
 type oauthAuthSession struct {
@@ -72,4 +73,34 @@ func TestSMTPOAuthBearerContinuationAndErrorChallenge(t *testing.T) {
 	}
 	send(t, tconn, "AQ==\r\n")
 	wantReplyPrefix(t, readCodedReply(t, tr, 535, "AUTH OAUTHBEARER failed"), "5.7.8 ", "535 code")
+}
+
+func TestSMTPOAuthShortCommandsDoNotBlockAndLongNonAuthRejected(t *testing.T) {
+	sess := &oauthAuthSession{validTokens: map[string]string{"good-tok": "alice@oauth.test"}}
+	srv := startAuthServer(t, sess, 0)
+	tr, tconn := dialTLS(t, srv.addr, srv.certPath)
+	if err := tconn.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatalf("set deadline: %v", err)
+	}
+
+	send(t, tconn, "EHLO c.test\r\n")
+	readCodedReply(t, tr, 250, "EHLO")
+	send(t, tconn, "NOOP\r\n")
+	readCodedReply(t, tr, 250, "short NOOP (<16 bytes)")
+	send(t, tconn, "RSET\r\n")
+	readCodedReply(t, tr, 250, "short RSET (<16 bytes)")
+
+	xo := b64SMTP("user=alice@oauth.test\x01auth=Bearer good-tok\x01\x01")
+	send(t, tconn, "AUTH XOAUTH2 "+xo+"\r\n")
+	wantReplyPrefix(t, readCodedReply(t, tr, 235, "AUTH XOAUTH2 valid"), "2.7.0 ", "235 code")
+
+	send(t, tconn, "QUIT\r\n")
+	readCodedReply(t, tr, 221, "short QUIT (<16 bytes)")
+
+	tr2, tconn2 := dialTLS(t, srv.addr, srv.certPath)
+	if err := tconn2.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatalf("set deadline 2: %v", err)
+	}
+	send(t, tconn2, "NOOP "+strings.Repeat("x", DefaultMaxCommandLine+32)+"\r\n")
+	readCodedReply(t, tr2, 500, "oversize non-OAuth command rejected")
 }

@@ -994,11 +994,16 @@ func (c *smtpConn) readSMTPCommandLine() (string, error) {
 }
 
 func (c *smtpConn) readTLSAuthOrCommandLine() (string, error) {
-	prefix, err := c.tp.R.Peek(16)
-	if err == nil && hasAuthOAuthPrefix(string(prefix)) {
-		return netline.ReadLine(c.tp.R, c.srv.saslLineLimit())
+	line, err := netline.ReadLine(c.tp.R, c.srv.saslLineLimit())
+	if err != nil {
+		return "", err
 	}
-	return netline.ReadLine(c.tp.R, c.srv.commandLineLimit())
+	if !hasAuthOAuthPrefix(line) {
+		if lim := c.srv.commandLineLimit(); lim > 0 && len(line) > lim {
+			return "", errLineTooLong
+		}
+	}
+	return line, nil
 }
 
 func hasAuthOAuthPrefix(p string) bool {
