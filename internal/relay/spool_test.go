@@ -347,3 +347,31 @@ func TestFailedSpoolBackupKeepsThePreviousCopy(t *testing.T) {
 		t.Error("the previous backup changed under a failed one")
 	}
 }
+
+func TestSpoolQueueStats(t *testing.T) {
+	sp := openSpool(t)
+	emptySum, err := sp.QueueStats()
+	mustNoErr(t, err, "empty queue stats")
+	wantEq(t, emptySum.Total, 0, "empty total")
+
+	t0 := time.Unix(2_500_000, 0)
+	body := []byte("From: a@local\r\nSubject: q\r\n\r\nhi\r\n")
+	mustNoErr(t, sp.Enqueue("a@local", []string{"p@remote", "d@remote", "h@remote"}, body, t0), "enqueue")
+	due := mustClaim(t, sp, t0, 10)
+	for _, it := range due {
+		switch it.Recipient {
+		case "d@remote":
+			mustNoErr(t, sp.Retry(it.RecipientID, t0.Add(time.Minute), "451 defer"), "retry d")
+		case "h@remote":
+			mustNoErr(t, sp.Hold(it.RecipientID, "held err"), "hold h")
+		}
+	}
+
+	sum, err := sp.QueueStats()
+	mustNoErr(t, err, "populated queue stats")
+	wantEq(t, sum.Total, 3, "total queued")
+	wantEq(t, sum.Pending, 1, "pending queued")
+	wantEq(t, sum.Deferred, 1, "deferred queued")
+	wantEq(t, sum.Held, 1, "held queued")
+	wantEq(t, sum.OldestEnqueuedUnix, t0.Unix(), "oldest enqueued")
+}

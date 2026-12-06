@@ -134,6 +134,8 @@ var cleanStatements = []string{
 	`DELETE FROM mailbox_move_locks`, `DELETE FROM migration_jobs`, `DELETE FROM migration_settings`,
 	`DELETE FROM audit_events`, `DELETE FROM audit_settings`, `DELETE FROM system_logs`,
 	`DELETE FROM antispam_artifacts`, `DELETE FROM oab_files`, `DELETE FROM notify_events`, `DELETE FROM acme_storage`,
+	`DELETE FROM alert_events`, `DELETE FROM alert_rule_targets`, `DELETE FROM alert_rules`, `DELETE FROM alert_targets`,
+	`DELETE FROM observability_settings`,
 	`DELETE FROM servers`,
 }
 
@@ -167,6 +169,7 @@ const cleanedRowsQuery = `SELECT
  (SELECT COUNT(*) FROM mailbox_move_locks) + (SELECT COUNT(*) FROM migration_jobs) + (SELECT COUNT(*) FROM migration_settings) +
  (SELECT COUNT(*) FROM audit_events) + (SELECT COUNT(*) FROM audit_settings) + (SELECT COUNT(*) FROM system_logs) +
  (SELECT COUNT(*) FROM antispam_artifacts) + (SELECT COUNT(*) FROM oab_files) + (SELECT COUNT(*) FROM notify_events) + (SELECT COUNT(*) FROM acme_storage) +
+ (SELECT COUNT(*) FROM alert_events) + (SELECT COUNT(*) FROM alert_rule_targets) + (SELECT COUNT(*) FROM alert_rules) + (SELECT COUNT(*) FROM alert_targets) + (SELECT COUNT(*) FROM observability_settings) +
  (SELECT COUNT(*) FROM servers)`
 
 // TestForwardDirective covers the forwards model: a directive set on a user is read

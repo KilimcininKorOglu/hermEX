@@ -46,6 +46,9 @@ const (
 	LockRecoverableSweep = "hermex_recoverable_sweep"
 	// LockFetchmail guards the fetchmail polling cycle per backend node.
 	LockFetchmail = "hermex_fetchmail_poll"
+	// LockAlertEval guards periodic threshold alert evaluation so only one admin
+	// pod fires or resolves alerts per interval.
+	LockAlertEval = "hermex_alert_eval"
 )
 
 // NodeLockName scopes an advisory lock base name by backend node ID while keeping

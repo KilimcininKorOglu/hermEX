@@ -32,6 +32,9 @@ const (
 	wrapSSOClientSecret     = "sso-provider-client-secret"
 	wrapSSOSPKey            = "sso-saml-sp-private-key"
 	wrapSSOIDToken          = "sso-session-id-token-hint"
+	wrapOTLPHeaders         = "observability-otel-headers"
+	wrapAlertWebhookSecret  = "observability-alert-secret"
+	wrapAlertTargetHeaders  = "observability-alert-headers"
 )
 
 // SetKeySecret installs the at-rest wrapping secret for the private keys this

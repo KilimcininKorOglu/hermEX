@@ -1,0 +1,340 @@
+// Package observability provides Prometheus /metrics exposition, OpenTelemetry
+// distributed tracing with live DB configuration reload, cluster metric stream
+// aggregation, and threshold-based alert evaluation and dispatch.
+package observability
+
+import (
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+	dto "github.com/prometheus/client_model/go"
+)
+
+var (
+	regOnce sync.Once
+	promReg *prometheus.Registry
+	metrics *metricSet
+
+	domainLabelsEnabled atomic.Bool
+)
+
+type metricSet struct {
+	buildInfo           *prometheus.GaugeVec
+	httpRequests        *prometheus.CounterVec
+	httpDuration        *prometheus.HistogramVec
+	httpInFlight        *prometheus.GaugeVec
+	httpRateLimited     *prometheus.CounterVec
+	gatewayUpstreamErr  *prometheus.CounterVec
+	tcpActive           *prometheus.GaugeVec
+	tcpConnectionsTotal *prometheus.CounterVec
+	authFailures        *prometheus.CounterVec
+	authLockouts        *prometheus.CounterVec
+	smtpMessages        *prometheus.CounterVec
+	mtaDeliveries       *prometheus.CounterVec
+	relayDeliveries     *prometheus.CounterVec
+	antispamVerdicts    *prometheus.CounterVec
+	avScans             *prometheus.CounterVec
+	mailboxFailures     prometheus.Counter
+	logDropped          *prometheus.CounterVec
+	domainMail          *prometheus.CounterVec
+}
+
+func initRegistry() (*prometheus.Registry, *metricSet) {
+	regOnce.Do(func() {
+		r := prometheus.NewRegistry()
+		r.MustRegister(collectors.NewGoCollector())
+		r.MustRegister(collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
+		ms := newMetricSet(r)
+		promReg = r
+		metrics = ms
+	})
+	return promReg, metrics
+}
+
+func newMetricSet(r *prometheus.Registry) *metricSet {
+	ms := &metricSet{
+		buildInfo: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "hermex_build_info",
+			Help: "Build metadata for the running hermEX service.",
+		}, []string{"service", "version", "commit"}),
+		httpRequests: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_http_requests_total",
+			Help: "Total HTTP requests handled grouped by subsystem, method and status class.",
+		}, []string{"subsystem", "method", "status_class"}),
+		httpDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name:    "hermex_http_request_duration_seconds",
+			Help:    "HTTP request latency distribution in seconds.",
+			Buckets: []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10},
+		}, []string{"subsystem", "method"}),
+		httpInFlight: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "hermex_http_requests_in_flight",
+			Help: "Current number of active in-flight HTTP requests per subsystem.",
+		}, []string{"subsystem"}),
+		httpRateLimited: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_http_rate_limited_total",
+			Help: "Total HTTP requests rejected with 429 by the rate limiter.",
+		}, []string{"subsystem"}),
+		gatewayUpstreamErr: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_gateway_upstream_errors_total",
+			Help: "Total backend proxy errors encountered by the gateway.",
+		}, []string{"route"}),
+		tcpActive: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "hermex_tcp_connections_active",
+			Help: "Current active TCP client connections by mail protocol.",
+		}, []string{"protocol"}),
+		tcpConnectionsTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_tcp_connections_total",
+			Help: "Total TCP connections by mail protocol and outcome.",
+		}, []string{"protocol", "outcome"}),
+		authFailures: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_auth_failures_total",
+			Help: "Total authentication failures recorded by the brute-force limiter.",
+		}, []string{"subsystem"}),
+		authLockouts: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_auth_lockouts_total",
+			Help: "Total authentication lockouts triggered by the brute-force limiter.",
+		}, []string{"subsystem"}),
+		smtpMessages: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_smtp_messages_total",
+			Help: "Total inbound or submission SMTP transactions by outcome.",
+		}, []string{"result"}),
+		mtaDeliveries: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_mta_deliveries_total",
+			Help: "Total local mailbox delivery outcomes processed by the MTA.",
+		}, []string{"result"}),
+		relayDeliveries: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_relay_deliveries_total",
+			Help: "Total outbound relay delivery outcomes.",
+		}, []string{"result"}),
+		antispamVerdicts: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_antispam_verdicts_total",
+			Help: "Total antispam scoring outcomes with SPF, DKIM and DMARC results.",
+		}, []string{"verdict", "spf", "dkim", "dmarc"}),
+		avScans: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_av_scans_total",
+			Help: "Total antivirus scan results.",
+		}, []string{"result"}),
+		mailboxFailures: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "hermex_mailbox_failures_total",
+			Help: "Total unusable mailbox errors encountered during delivery.",
+		}),
+		logDropped: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_log_dropped_total",
+			Help: "Total log events dropped or spilled by the central logging pipeline.",
+		}, []string{"kind"}),
+		domainMail: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_domain_mail_total",
+			Help: "Mail flow outcomes labeled by domain when domain labels are enabled.",
+		}, []string{"domain", "direction", "result"}),
+	}
+	registerMetricSet(r, ms)
+	return ms
+}
+
+func registerMetricSet(r *prometheus.Registry, ms *metricSet) {
+	r.MustRegister(
+		ms.buildInfo, ms.httpRequests, ms.httpDuration, ms.httpInFlight, ms.httpRateLimited,
+		ms.gatewayUpstreamErr, ms.tcpActive, ms.tcpConnectionsTotal, ms.authFailures,
+		ms.authLockouts, ms.smtpMessages, ms.mtaDeliveries, ms.relayDeliveries,
+		ms.antispamVerdicts, ms.avScans, ms.mailboxFailures, ms.logDropped, ms.domainMail,
+	)
+}
+
+// Registry returns the dedicated Prometheus registry for the current daemon.
+func Registry() *prometheus.Registry {
+	r, ms := initRegistry()
+	if ms == nil {
+		return r
+	}
+	return r
+}
+
+// GatherFamilies gathers current metric families from the daemon registry.
+func GatherFamilies() ([]*dto.MetricFamily, error) {
+	return Registry().Gather()
+}
+
+// InitService registers service identity metadata on hermex_build_info.
+func InitService(service, version, commit string) {
+	_, ms := initRegistry()
+	ms.buildInfo.Reset()
+	ms.buildInfo.WithLabelValues(service, version, commit).Set(1)
+}
+
+// MetricsHandler returns the HTTP handler serving GET /metrics in Prometheus format.
+func MetricsHandler() http.Handler {
+	return promhttp.HandlerFor(Registry(), promhttp.HandlerOpts{
+		EnableOpenMetrics: true,
+	})
+}
+
+// SetDomainLabelsEnabled toggles recording of domain-labeled mail metrics at runtime.
+func SetDomainLabelsEnabled(enabled bool) {
+	domainLabelsEnabled.Store(enabled)
+}
+
+// DomainLabelsEnabled reports whether optional domain labels are currently enabled.
+func DomainLabelsEnabled() bool {
+	return domainLabelsEnabled.Load()
+}
+
+// RecordHTTPRequest records request counter and latency histogram for HTTP servers.
+func RecordHTTPRequest(subsystem, method string, status int, dur time.Duration) {
+	_, ms := initRegistry()
+	ms.httpRequests.WithLabelValues(subsystem, method, statusClass(status)).Inc()
+	ms.httpDuration.WithLabelValues(subsystem, method).Observe(dur.Seconds())
+}
+
+// IncHTTPInFlight increments active HTTP requests for subsystem.
+func IncHTTPInFlight(subsystem string) {
+	_, ms := initRegistry()
+	ms.httpInFlight.WithLabelValues(subsystem).Inc()
+}
+
+// DecHTTPInFlight decrements active HTTP requests for subsystem.
+func DecHTTPInFlight(subsystem string) {
+	_, ms := initRegistry()
+	ms.httpInFlight.WithLabelValues(subsystem).Dec()
+}
+
+// RecordHTTPRateLimit increments the HTTP rate-limiter refusal counter.
+func RecordHTTPRateLimit(subsystem string) {
+	_, ms := initRegistry()
+	ms.httpRateLimited.WithLabelValues(subsystem).Inc()
+}
+
+// RecordGatewayUpstreamError increments gateway backend error counter for route.
+func RecordGatewayUpstreamError(route string) {
+	_, ms := initRegistry()
+	ms.gatewayUpstreamErr.WithLabelValues(route).Inc()
+}
+
+func statusClass(code int) string {
+	if code <= 0 {
+		return "unknown"
+	}
+	return strconv.Itoa(code/100) + "xx"
+}
+
+// TCPObserver implements lifecycle.ConnObserver to export TCP connection metrics.
+type TCPObserver struct {
+	proto string
+}
+
+// NewTCPObserver builds a connection observer for protocol (smtp, imap, pop3, sieve).
+func NewTCPObserver(proto string) TCPObserver {
+	return TCPObserver{proto: proto}
+}
+
+// OnAccept records an accepted TCP client connection.
+func (o TCPObserver) OnAccept() {
+	_, ms := initRegistry()
+	ms.tcpActive.WithLabelValues(o.proto).Inc()
+	ms.tcpConnectionsTotal.WithLabelValues(o.proto, "accepted").Inc()
+}
+
+// OnClose decrements the active connection gauge when a session closes.
+func (o TCPObserver) OnClose() {
+	_, ms := initRegistry()
+	ms.tcpActive.WithLabelValues(o.proto).Dec()
+}
+
+// OnRefuse records a connection refused by the admission gate.
+func (o TCPObserver) OnRefuse() {
+	_, ms := initRegistry()
+	ms.tcpConnectionsTotal.WithLabelValues(o.proto, "refused").Inc()
+}
+
+// OnPanic records a recovered connection handler panic.
+func (o TCPObserver) OnPanic() {
+	_, ms := initRegistry()
+	ms.tcpConnectionsTotal.WithLabelValues(o.proto, "panic").Inc()
+}
+
+// RecordAuthFailure increments auth failures for subsystem.
+func RecordAuthFailure(subsystem string) {
+	_, ms := initRegistry()
+	ms.authFailures.WithLabelValues(subsystem).Inc()
+}
+
+// RecordAuthLockout increments auth lockouts for subsystem.
+func RecordAuthLockout(subsystem string) {
+	_, ms := initRegistry()
+	ms.authLockouts.WithLabelValues(subsystem).Inc()
+}
+
+// RecordSMTPMessage increments inbound/submission SMTP transaction counters.
+func RecordSMTPMessage(result, domain string) {
+	_, ms := initRegistry()
+	ms.smtpMessages.WithLabelValues(result).Inc()
+	recordDomainMetric(ms, domain, "inbound", result)
+}
+
+// RecordMTADelivery increments local MTA delivery counters.
+func RecordMTADelivery(result, domain string) {
+	_, ms := initRegistry()
+	ms.mtaDeliveries.WithLabelValues(result).Inc()
+	recordDomainMetric(ms, domain, "local", result)
+}
+
+// RecordRelayDelivery increments outbound relay delivery counters.
+func RecordRelayDelivery(result, domain string) {
+	_, ms := initRegistry()
+	ms.relayDeliveries.WithLabelValues(result).Inc()
+	recordDomainMetric(ms, domain, "outbound", result)
+}
+
+func recordDomainMetric(ms *metricSet, domain, direction, result string) {
+	if !domainLabelsEnabled.Load() {
+		return
+	}
+	clean := strings.ToLower(strings.TrimSpace(domain))
+	if clean == "" {
+		return
+	}
+	ms.domainMail.WithLabelValues(clean, direction, result).Inc()
+}
+
+// RecordAntispam increments antispam verdict counters.
+func RecordAntispam(verdict, spf, dkim, dmarc string) {
+	_, ms := initRegistry()
+	ms.antispamVerdicts.WithLabelValues(
+		nonEmptyLabel(verdict),
+		nonEmptyLabel(spf),
+		nonEmptyLabel(dkim),
+		nonEmptyLabel(dmarc),
+	).Inc()
+}
+
+func nonEmptyLabel(v string) string {
+	clean := strings.ToLower(strings.TrimSpace(v))
+	if clean == "" {
+		return "none"
+	}
+	return clean
+}
+
+// RecordAVScan increments antivirus scan result counters.
+func RecordAVScan(result string) {
+	_, ms := initRegistry()
+	ms.avScans.WithLabelValues(nonEmptyLabel(result)).Inc()
+}
+
+// RecordMailboxFailure increments unusable mailbox failure counter.
+func RecordMailboxFailure() {
+	_, ms := initRegistry()
+	ms.mailboxFailures.Inc()
+}
+
+// RecordLogDropped increments dropped/spilled log counters for kind (sql, spill, stderr).
+func RecordLogDropped(kind string) {
+	_, ms := initRegistry()
+	ms.logDropped.WithLabelValues(nonEmptyLabel(kind)).Inc()
+}

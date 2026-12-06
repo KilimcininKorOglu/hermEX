@@ -113,6 +113,16 @@ type QueueEntry struct {
 	Held bool
 }
 
+// QueueSummary aggregates outbound relay spool counts and oldest message age.
+type QueueSummary struct {
+	Pending            int
+	Deferred           int
+	Interrupted        int
+	Held               int
+	Total              int
+	OldestEnqueuedUnix int64
+}
+
 // journalSizeLimit is the size a checkpoint truncates the write-ahead log back
 // to, in bytes. A message row holds the whole body, so one large message writes
 // its whole size into the log, and SQLite never shrinks that file on its own.
@@ -407,6 +417,43 @@ func (s *Spool) RetryNow(recipientID int64, when time.Time) error {
 
 // Delete removes a queued recipient at an administrator's request.
 func (s *Spool) Delete(recipientID int64) error { return s.settle(recipientID) }
+
+// QueueStats summarizes relay queue states and oldest enqueue unix timestamp.
+func (s *Spool) QueueStats() (sum QueueSummary, err error) {
+	// #nosec G202 -- s.table returns fixed literal table name
+	rows, err := s.db.Query(`
+SELECT r.attempts, r.delivery_started, r.delivered, r.held, m.enqueued_at
+  FROM ` + s.table("recipients") + ` r JOIN ` + s.table("messages") + ` m ON m.id = r.message_id`)
+	if err != nil {
+		return QueueSummary{}, err
+	}
+	defer closeRows(rows, &err)
+	for rows.Next() {
+		var attempts, started, delivered, held, enq int64
+		if err := rows.Scan(&attempts, &started, &delivered, &held, &enq); err != nil {
+			return QueueSummary{}, err
+		}
+		classifyQueueRow(&sum, attempts, started, delivered, held, enq)
+	}
+	return sum, rows.Err()
+}
+
+func classifyQueueRow(sum *QueueSummary, attempts, started, delivered, held, enq int64) {
+	sum.Total++
+	if enq > 0 && (sum.OldestEnqueuedUnix == 0 || enq < sum.OldestEnqueuedUnix) {
+		sum.OldestEnqueuedUnix = enq
+	}
+	switch {
+	case held != 0:
+		sum.Held++
+	case started > 0 || delivered > 0:
+		sum.Interrupted++
+	case attempts > 0:
+		sum.Deferred++
+	default:
+		sum.Pending++
+	}
+}
 
 // settle deletes a recipient row and, when its message has no recipients left,
 // the message itself. A recipient already gone is treated as settled.
