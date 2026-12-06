@@ -766,9 +766,18 @@ func (s *Store) MoveMessage(src int64, uid uint32, dst int64) (MessageInfo, erro
 	if err != nil {
 		return MessageInfo{}, err
 	}
+	cats, catErr := s.GetCategories(m.ID)
+	if catErr != nil {
+		s.logStoreError("move.getcategories", catErr)
+	}
 	info, err := s.AppendMessage(dst, raw, m.InternalDate, m.Flags)
 	if err != nil {
 		return MessageInfo{}, err
+	}
+	if catErr == nil && len(cats) > 0 {
+		if setErr := s.SetCategories(info.ID, cats); setErr != nil {
+			s.logStoreError("move.setcategories", setErr)
+		}
 	}
 	if err := s.DeleteMessage(src, uid); err != nil {
 		return MessageInfo{}, err

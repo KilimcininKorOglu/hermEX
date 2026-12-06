@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -233,4 +234,39 @@ func appendMultipartMessage(t *testing.T, from, to, cc, subject, body, attName, 
 	out = append(out, base64.StdEncoding.EncodeToString(attData)...)
 	out = append(out, ("\r\n--" + b + "--\r\n")...)
 	return out
+}
+
+func TestMoveMessagePreservesCategoriesAndFTS(t *testing.T) {
+	st, err := Open(t.TempDir())
+	mustNoErr(t, "open", err)
+	t.Cleanup(func() { mustClose(t, st) })
+
+	inbox := int64(mapi.PrivateFIDInbox)
+	customFID, err := st.CreateFolder(nil, "Projects")
+	mustNoErr(t, "create folder", err)
+
+	info, err := st.AppendMessage(inbox,
+		[]byte("From: a@hermex.test\r\nTo: b@hermex.test\r\nSubject: Category Move Check\r\n\r\nbody\r\n"),
+		time.Now(), 0)
+	mustNoErr(t, "append", err)
+	wantCats := []string{"VIPSearch"}
+	mustNoErr(t, "set categories", st.SetCategories(info.ID, wantCats))
+
+	moved, err := st.MoveMessage(inbox, info.UID, customFID)
+	mustNoErr(t, "move", err)
+
+	gotCats, err := st.GetCategories(moved.ID)
+	mustNoErr(t, "get moved categories", err)
+	if !slices.Equal(gotCats, wantCats) {
+		t.Fatalf("moved GetCategories = %v, want %v", gotCats, wantCats)
+	}
+
+	res, err := st.SearchMessages(context.Background(), SearchQuery{
+		FolderIDs:  []int64{customFID},
+		Categories: wantCats,
+	})
+	mustNoErr(t, "search moved category", err)
+	if len(res.Hits) != 1 || res.Hits[0].Message.ID != moved.ID {
+		t.Fatalf("SearchMessages category after move = %+v, want 1 hit", res.Hits)
+	}
 }

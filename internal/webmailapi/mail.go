@@ -747,12 +747,21 @@ func copyMessage(st *objectstore.Store, fid int64, uid uint32, dst int64) error 
 	if err != nil {
 		return err
 	}
+	cats, catErr := st.GetCategories(m.ID)
+	if catErr != nil {
+		logError("copy-categories-read", catErr, logging.Fields{"folder": fid, "uid": uid})
+	}
 	info, err := st.AppendMessage(dst, raw, m.InternalDate, m.Flags)
 	if err != nil {
 		return err
 	}
 	if info.UID == 0 {
 		return errors.New("webmailapi: the copy was stored without a UID")
+	}
+	if catErr == nil && len(cats) > 0 {
+		if setErr := st.SetCategories(info.ID, cats); setErr != nil {
+			logError("copy-categories-write", setErr, logging.Fields{"folder": dst, "uid": info.UID})
+		}
 	}
 	return nil
 }
