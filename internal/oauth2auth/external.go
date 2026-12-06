@@ -245,6 +245,11 @@ func parseIntrospectResponse(resp *http.Response) (jwt.MapClaims, error) {
 	return claims, nil
 }
 
+// ParseJWKPublicKey decodes an RSA, EC, or OKP (Ed25519) JSON Web Key.
+func ParseJWKPublicKey(k JWK) (crypto.PublicKey, error) {
+	return parseJWKPublicKey(k)
+}
+
 func parseJWKPublicKey(k JWK) (crypto.PublicKey, error) {
 	switch strings.ToUpper(k.Kty) {
 	case "RSA":

@@ -115,6 +115,8 @@ var cleanStatements = []string{
 	`DELETE FROM ldap_bindings`, `DELETE FROM ldap_connections`,
 	`DELETE FROM oauth_domain_bindings`, `DELETE FROM oauth_providers`, `DELETE FROM oauth_auth_codes`,
 	`DELETE FROM oauth_grants`, `DELETE FROM oauth_signing_keys`, `DELETE FROM oauth_clients`,
+	`DELETE FROM sso_sessions`, `DELETE FROM sso_assertion_replays`, `DELETE FROM sso_auth_states`,
+	`DELETE FROM sso_domain_bindings`, `DELETE FROM sso_providers`,
 	`DELETE FROM users`,
 	`DELETE FROM domains`, `DELETE FROM orgs`, `DELETE FROM ldap_config`,
 	`DELETE FROM sync_policy`, `DELETE FROM create_defaults`, `DELETE FROM active_sessions`,
@@ -146,6 +148,8 @@ const cleanedRowsQuery = `SELECT
  (SELECT COUNT(*) FROM ldap_bindings) + (SELECT COUNT(*) FROM ldap_connections) +
  (SELECT COUNT(*) FROM oauth_domain_bindings) + (SELECT COUNT(*) FROM oauth_providers) + (SELECT COUNT(*) FROM oauth_clients) +
  (SELECT COUNT(*) FROM oauth_auth_codes) + (SELECT COUNT(*) FROM oauth_grants) + (SELECT COUNT(*) FROM oauth_signing_keys) +
+ (SELECT COUNT(*) FROM sso_sessions) + (SELECT COUNT(*) FROM sso_assertion_replays) + (SELECT COUNT(*) FROM sso_auth_states) +
+ (SELECT COUNT(*) FROM sso_domain_bindings) + (SELECT COUNT(*) FROM sso_providers) +
  (SELECT COUNT(*) FROM users) +
  (SELECT COUNT(*) FROM domains) + (SELECT COUNT(*) FROM orgs) + (SELECT COUNT(*) FROM ldap_config) +
  (SELECT COUNT(*) FROM sync_policy) + (SELECT COUNT(*) FROM create_defaults) + (SELECT COUNT(*) FROM active_sessions) +

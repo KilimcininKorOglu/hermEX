@@ -29,6 +29,9 @@ const (
 	wrapOAuthProviderSecret = "oauth-provider-client-secret"
 	wrapOAuthClientSecret   = "oauth-client-secret"
 	wrapOAuthSigningKey     = "oauth-signing-private-key"
+	wrapSSOClientSecret     = "sso-provider-client-secret"
+	wrapSSOSPKey            = "sso-saml-sp-private-key"
+	wrapSSOIDToken          = "sso-session-id-token-hint"
 )
 
 // SetKeySecret installs the at-rest wrapping secret for the private keys this
