@@ -13,6 +13,7 @@ import (
 	"hermex/internal/directory"
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
+	"hermex/internal/oauth2auth"
 	"hermex/internal/objectstore"
 	"hermex/internal/podbridge"
 	"hermex/internal/publicfolder"
@@ -67,8 +68,16 @@ type Server struct {
 	// read-modify-write atomic within this process.
 	settingsLocks sync.Map // mailbox path -> *sync.Mutex
 
-	nodeID    int
-	undoQueue *undoSendQueue
+	nodeID        int
+	undoQueue     *undoSendQueue
+	oauthSrv      *oauth2auth.Server
+	oauthVerifier *oauth2auth.Verifier
+}
+
+// SetOAuthServer wires the built-in OAuth2 Authorization Server and Bearer verifier.
+func (s *Server) SetOAuthServer(srv *oauth2auth.Server, v *oauth2auth.Verifier) {
+	s.oauthSrv = srv
+	s.oauthVerifier = v
 }
 
 // SetNodeID restricts the background push poller to mailboxes assigned to nodeID.
@@ -352,6 +361,17 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/openpgp/keyring", s.handlePutOpenPGPKeyring)
 	mux.HandleFunc("DELETE /api/v1/openpgp/keyring", s.handleDeleteOpenPGPKeyring)
 	mux.HandleFunc("GET /.well-known/openpgpkey/", s.handleWKD)
+	mux.HandleFunc("GET /.well-known/oauth-authorization-server", s.handleOAuthMetadata)
+	mux.HandleFunc("GET /.well-known/openid-configuration", s.handleOAuthMetadata)
+	mux.HandleFunc("GET /.well-known/jwks.json", s.handleOAuthJWKS)
+	mux.HandleFunc("GET /oauth2/authorize", s.handleOAuthAuthorize)
+	mux.HandleFunc("POST /oauth2/token", s.handleOAuthToken)
+	mux.HandleFunc("POST /oauth2/revoke", s.handleOAuthRevoke)
+	mux.HandleFunc("GET /oauth2/userinfo", s.handleOAuthUserInfo)
+	mux.HandleFunc("GET /api/v1/oauth/consent", s.handleOAuthConsentInfo)
+	mux.HandleFunc("POST /api/v1/oauth/consent", s.handleOAuthConsentSubmit)
+	mux.HandleFunc("GET /api/v1/account/oauth-grants", s.handleOAuthGrantList)
+	mux.HandleFunc("DELETE /api/v1/account/oauth-grants/{id}", s.handleOAuthGrantRevoke)
 	mux.HandleFunc("GET /api/v1/branding", s.handleBranding)
 	mux.HandleFunc("GET /api/v1/avatar", s.handleGetAvatar)
 	mux.HandleFunc("PUT /api/v1/profile/avatar", s.handlePutAvatar)

@@ -28,6 +28,7 @@ import (
 	"hermex/internal/meeting"
 	"hermex/internal/mta"
 	"hermex/internal/notify"
+	"hermex/internal/oauth2auth"
 	"hermex/internal/objectstore"
 	"hermex/internal/podbridge"
 	"hermex/internal/publicfolder"
@@ -67,7 +68,11 @@ func main() {
 
 	// The session cookie is marked Secure when the front door terminates TLS, which
 	// the shared config signals via a configured certificate.
+	oauthVerifier := oauth2auth.NewVerifier(dir, cfg.Hostname, logger)
+	dir.SetOAuthVerifier(oauthVerifier)
+	oauthSrv := oauth2auth.NewServer(dir, oauthVerifier)
 	api := webmailapi.NewServer(dir, dir, spool, cfg.Hostname, []byte(cfg.WebmailSecret), cfg.WebmailDist, cfg.TLSCert != "")
+	api.SetOAuthServer(oauthSrv, oauthVerifier)
 	api.SetNodeID(cfg.NodeIDValue())
 	// Failed-login lockout: read the stored tuning at startup and re-read it every
 	// minute, so an operator can tighten it during a credential-stuffing wave, or
@@ -195,6 +200,7 @@ func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory,
 	// Web push: poll push subscribers' inboxes and notify their devices of new mail.
 	api.StartPushPoller(ctx, 15*time.Second)
 	go runWebmailSessionPrune(ctx, dir, logger)
+	go runWebmailOAuthPrune(ctx, dir, logger)
 	checks := []health.Check{{Name: "directory", Probe: db.PingContext}}
 	if provider.TLSEnabled() {
 		// Report the serving certificate's remaining validity, so a renewal that
@@ -286,6 +292,21 @@ func runWebmailSessionPrune(ctx context.Context, dir *directory.SQLDirectory, lo
 			return
 		case <-t.C:
 			sweep()
+		}
+	}
+}
+
+func runWebmailOAuthPrune(ctx context.Context, dir *directory.SQLDirectory, logger *logging.Logger) {
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if err := dir.PruneExpiredOAuth(time.Now().Unix()); err != nil {
+				logger.Info(logging.Webmail, "oauth.prune.fail", logging.Fields{"error": err.Error()})
+			}
 		}
 	}
 }

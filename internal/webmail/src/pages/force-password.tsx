@@ -1,5 +1,6 @@
 import { useState } from "react"
-import { useNavigate } from "react-router-dom"
+import { useNavigate, useSearchParams } from "react-router-dom"
+import { safeNextPath } from "@/utils/redirect"
 import { toast } from "sonner"
 import { useI18n } from "@/hooks/useI18n"
 import { useAuth } from "@/contexts/AuthContext"
@@ -13,6 +14,8 @@ import { PasswordTooShortError, passwordsMismatch } from "@/utils/passwordChange
 // we refresh the session and continue to the inbox.
 export function ForcePasswordChangePage() {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const nextTarget = safeNextPath(searchParams.get("next"))
   const { t } = useI18n()
   const { refresh } = useAuth()
   const branding = useBranding()
@@ -38,7 +41,7 @@ export function ForcePasswordChangePage() {
     try {
       await api.changePassword(current, next)
       await refresh()
-      navigate("/inbox", { replace: true })
+      navigate(nextTarget, { replace: true })
     } catch (err) {
       fail(err instanceof PasswordTooShortError
         ? t("forcePassword.tooShort", { count: String(err.minLength) })

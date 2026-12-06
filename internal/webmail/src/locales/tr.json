@@ -1024,6 +1024,16 @@
       "lastUsed": "Son kullanım {{when}}",
       "neverUsed": "Hiç kullanılmadı"
     },
+    "oauthGrants": {
+      "title": "Bağlı OAuth2 uygulamaları",
+      "description": "OAuth2 ile yetkilendirilmiş posta uygulamaları. Erişim ve yenileme token'larını hemen sonlandırmak için iptal edebilirsiniz.",
+      "empty": "Bağlı OAuth2 uygulaması yok.",
+      "revoke": "İptal et",
+      "revoked": "Uygulamanın OAuth2 erişimi iptal edildi.",
+      "revokeFailed": "Uygulama erişimi iptal edilemedi.",
+      "lastUsed": "Son kullanım {{when}}",
+      "neverUsed": "Hiç kullanılmadı"
+    },
     "passkeys": {
       "title": "Passkey ve güvenlik anahtarları",
       "description": "Oturum açmak için Face ID, Touch ID, Windows Hello veya bir security key kullanın.",
@@ -1877,5 +1887,14 @@
     "inSeconds": "{{n}} sn sonra",
     "inMinutes": "{{n}} dk sonra",
     "inHours": "{{n}} sa sonra"
+  },
+  "oauthConsent": {
+    "title": "Uygulamayı Yetkilendir",
+    "prompt": "{{client}} uygulaması posta kutunuza ({{email}}) erişim izni istiyor.",
+    "scopesTitle": "İstenen izinler",
+    "approve": "Erişime izin ver",
+    "deny": "Reddet",
+    "invalidRequest": "Geçersiz veya süresi dolmuş yetkilendirme isteği.",
+    "submitFailed": "Yetkilendirme kararı kaydedilemedi."
   }
 }

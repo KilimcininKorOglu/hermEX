@@ -1,5 +1,6 @@
 import { useState } from "react"
-import { useNavigate } from "react-router-dom"
+import { useNavigate, useSearchParams } from "react-router-dom"
+import { safeNextPath, withNextParam } from "@/utils/redirect"
 import { toast } from "sonner"
 import { useI18n } from "@/hooks/useI18n"
 import { useAuth } from "@/contexts/AuthContext"
@@ -11,6 +12,8 @@ import api from "@/utils/api"
 // recovery code after password authentication succeeds.
 export function SecondFactorPage() {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const nextTarget = safeNextPath(searchParams.get("next"))
   const { t } = useI18n()
   const { user, refresh, logout } = useAuth()
   const branding = useBranding()
@@ -29,7 +32,7 @@ export function SecondFactorPage() {
     try {
       await api.verifySecondFactor(code.trim())
       await refresh()
-      navigate("/inbox", { replace: true })
+      navigate(nextTarget, { replace: true })
     } catch {
       toast.error(t("secondFactor.invalid"))
       setCode("")
@@ -47,7 +50,7 @@ export function SecondFactorPage() {
       const assertion = await getPasskeyAssertion(begin.publicKey)
       await api.webauthn2FAFinish(begin.challengeId, assertion)
       await refresh()
-      navigate("/inbox", { replace: true })
+      navigate(nextTarget, { replace: true })
     } catch {
       toast.error(t("secondFactor.passkeyInvalid"))
       setVerifying(false)
@@ -57,7 +60,7 @@ export function SecondFactorPage() {
 
   const cancel = async () => {
     await logout()
-    navigate("/login", { replace: true })
+    navigate(withNextParam("/login", nextTarget), { replace: true })
   }
 
   const subtitle = hasWebAuthn && !hasTOTP

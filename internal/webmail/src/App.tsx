@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom"
+import { BrowserRouter, Routes, Route, Navigate, useLocation, useSearchParams } from "react-router-dom"
 import { useState, useEffect } from "react"
 import api from "@/utils/api"
 import { ThemeProvider } from "@/components/theme-provider"
@@ -32,6 +32,8 @@ import { ThreadsPage } from "@/pages/threads"
 import { OnboardingPage } from "@/pages/onboarding"
 import { ForcePasswordChangePage } from "@/pages/force-password"
 import { SecondFactorPage } from "@/pages/second-factor"
+import { OAuthConsentPage } from "@/pages/oauth-consent"
+import { safeNextPath, withNextParam } from "@/utils/redirect"
 import { firstGate, type Gate } from "@/utils/authGate"
 import { ShortcutsDialog } from "@/components/shortcuts-dialog"
 import { ConfirmProvider } from "@/components/confirm-dialog"
@@ -55,6 +57,7 @@ function StartupRedirect() {
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, isLoading } = useAuth()
+  const location = useLocation()
 
   if (isLoading) {
     return (
@@ -65,7 +68,8 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   }
 
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace />
+    const next = location.pathname + location.search
+    return <Navigate to={withNextParam("/login", next)} replace />
   }
 
   return children
@@ -77,9 +81,12 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
 // `except`, so it cannot bounce to itself.
 function RequireGates({ except, children }: { except?: Gate; children: React.ReactNode }) {
   const { user } = useAuth()
+  const location = useLocation()
+  const [searchParams] = useSearchParams()
   const gate = firstGate(user)
   if (gate && gate !== except) {
-    return <Navigate to={gate} replace />
+    const next = searchParams.get("next") || location.pathname + location.search
+    return <Navigate to={withNextParam(gate, next)} replace />
   }
   return children
 }
@@ -88,8 +95,9 @@ function RequireGates({ except, children }: { except?: Gate; children: React.Rea
 // user back to the inbox so the route cannot be revisited to redo first-run.
 function OnboardingGate() {
   const { user } = useAuth()
+  const [searchParams] = useSearchParams()
   if (user && user.onboarded) {
-    return <Navigate to="/inbox" replace />
+    return <Navigate to={safeNextPath(searchParams.get("next"))} replace />
   }
   return <OnboardingPage />
 }
@@ -98,8 +106,9 @@ function OnboardingGate() {
 // cleared it back to the inbox so the route cannot be revisited.
 function SecondFactorGate() {
   const { user } = useAuth()
+  const [searchParams] = useSearchParams()
   if (user && !user.secondFactorRequired) {
-    return <Navigate to="/inbox" replace />
+    return <Navigate to={safeNextPath(searchParams.get("next"))} replace />
   }
   return <SecondFactorPage />
 }
@@ -108,8 +117,9 @@ function SecondFactorGate() {
 // who does not need to change their password back to the inbox.
 function ForcePasswordGate() {
   const { user } = useAuth()
+  const [searchParams] = useSearchParams()
   if (user && !user.mustChangePassword) {
-    return <Navigate to="/inbox" replace />
+    return <Navigate to={safeNextPath(searchParams.get("next"))} replace />
   }
   return <ForcePasswordChangePage />
 }
@@ -146,6 +156,16 @@ function AppContent() {
             <ProtectedRoute>
               <RequireGates except="/onboarding">
                 <OnboardingGate />
+              </RequireGates>
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/oauth/consent"
+          element={
+            <ProtectedRoute>
+              <RequireGates>
+                <OAuthConsentPage />
               </RequireGates>
             </ProtectedRoute>
           }

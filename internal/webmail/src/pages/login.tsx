@@ -1,5 +1,6 @@
 import { useState, useEffect, type SubmitEvent } from 'react'
-import { Navigate } from 'react-router-dom'
+import { Navigate, useSearchParams } from 'react-router-dom'
+import { safeNextPath } from '@/utils/redirect'
 import { useAuth } from '../contexts/AuthContext'
 import { useI18n } from '@/hooks/useI18n'
 import { SignInBadge, useBranding } from '@/components/sign-in-badge'
@@ -15,6 +16,8 @@ export function LoginPage() {
   const branding = useBranding()
   const { login, loginWithPasskey, isAuthenticated } = useAuth()
   const { t } = useI18n()
+  const [searchParams] = useSearchParams()
+  const nextTarget = safeNextPath(searchParams.get('next'))
   const canPasskey = isWebAuthnSupported()
 
   const appName = branding?.app_name || 'hermEX'
@@ -23,7 +26,7 @@ export function LoginPage() {
   }, [appName, t])
 
   if (isAuthenticated) {
-    return <Navigate to="/inbox" replace />
+    return <Navigate to={nextTarget} replace />
   }
 
   const handleSubmit = async (e: SubmitEvent<HTMLFormElement>) => {

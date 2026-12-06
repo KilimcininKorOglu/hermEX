@@ -92,6 +92,25 @@ export interface AppPasswordEntry {
   lastUsedAt: number
 }
 
+export interface OAuthConsentInfo {
+  client_id: string
+  client_name: string
+  redirect_uri: string
+  scopes: string[]
+  state: string
+  email: string
+}
+
+export interface OAuthGrantEntry {
+  id: number
+  client_id: string
+  client_name: string
+  scopes: string
+  expires_at: number
+  last_used_at: number
+  created_at: number
+}
+
 export interface Mail {
   id: string
   from: string // bare sender address
@@ -1079,7 +1098,11 @@ class API {
           endpoint.startsWith('/account/webauthn') || endpoint === '/account/2fa/recovery-codes'
         if (response.status === 401 && !endpoint.startsWith('/auth/') && !isPasswordPrompt) {
           if (window.location.pathname !== '/login') {
-            window.location.href = '/login'
+            const path = typeof window.location.pathname === 'string' ? window.location.pathname : ''
+            const search = typeof window.location.search === 'string' ? window.location.search : ''
+            const next = `${path}${search}`
+            const safe = next.startsWith('/') && !next.startsWith('//') && !next.includes('\\') && next !== '/' && next !== '/inbox' ? next : ''
+            window.location.href = safe ? `/login?next=${encodeURIComponent(safe)}` : '/login'
           }
           return null as T
         }
@@ -1216,6 +1239,22 @@ class API {
   // deleteAppPassword revokes one credential without touching the others.
   async deleteAppPassword(id: number): Promise<void> {
     await this.delete(`/account/app-passwords/${id}`)
+  }
+
+  async getOAuthConsent(rawQuery: string): Promise<OAuthConsentInfo> {
+    return this.get<OAuthConsentInfo>(`/oauth/consent?query=${encodeURIComponent(rawQuery)}`)
+  }
+
+  async submitOAuthConsent(query: string, decision: 'approve' | 'deny'): Promise<{ redirect_url: string }> {
+    return this.post<{ redirect_url: string }>('/oauth/consent', { query, decision })
+  }
+
+  async listOAuthGrants(): Promise<{ grants: OAuthGrantEntry[] }> {
+    return this.get<{ grants: OAuthGrantEntry[] }>('/account/oauth-grants')
+  }
+
+  async revokeOAuthGrant(id: number): Promise<{ revoked: boolean }> {
+    return this.delete<{ revoked: boolean }>(`/account/oauth-grants/${id}`)
   }
 
   // changePassword updates the authenticated user's own password. A refusal is

@@ -1024,6 +1024,16 @@
       "lastUsed": "Last used {{when}}",
       "neverUsed": "Never used"
     },
+    "oauthGrants": {
+      "title": "Connected OAuth2 apps",
+      "description": "Mail applications authorized via OAuth2. Revoke any client to end its access and refresh tokens immediately.",
+      "empty": "No connected OAuth2 applications.",
+      "revoke": "Revoke",
+      "revoked": "OAuth2 application access revoked.",
+      "revokeFailed": "Could not revoke application access.",
+      "lastUsed": "Last used {{when}}",
+      "neverUsed": "Never used"
+    },
     "passkeys": {
       "title": "Passkeys and security keys",
       "description": "Use Face ID, Touch ID, Windows Hello, or a hardware security key to sign in.",
@@ -1877,5 +1887,14 @@
     "inSeconds": "in {{n}} s",
     "inMinutes": "in {{n}} min",
     "inHours": "in {{n}} h"
+  },
+  "oauthConsent": {
+    "title": "Authorize Application",
+    "prompt": "{{client}} is requesting permission to access your mailbox ({{email}}).",
+    "scopesTitle": "Requested permissions",
+    "approve": "Allow access",
+    "deny": "Deny",
+    "invalidRequest": "Invalid or expired authorization request.",
+    "submitFailed": "Could not record authorization decision."
   }
 }
