@@ -17,6 +17,11 @@ type mcpEmailTargetIn struct {
 	Target string `json:"target" jsonschema:"user email or 'all'"`
 }
 
+type mcpBackfillSearchIn struct {
+	Target  string `json:"target" jsonschema:"user email or 'all'"`
+	Rebuild bool   `json:"rebuild,omitempty" jsonschema:"rebuild the FTS5 index from scratch before indexing"`
+}
+
 type mcpPruneEMLIn struct {
 	Target string `json:"target" jsonschema:"user email or 'all'"`
 	Days   int    `json:"days,omitempty" jsonschema:"age in days (default 30)"`
@@ -129,6 +134,7 @@ func (s *Server) registerMailboxDataTools(srv *mcp.Server, sess mcpSession) {
 			}
 			return textResult(out), nil
 		})
+	s.registerBackfillSearchMCPTool(srv, sess)
 	addMCPTool(srv, sess, tierSystemWrite, true, "move_mail", "Move or copy messages between folders in a mailbox",
 		func(_ context.Context, in mcpMoveMailIn) (*mcp.CallToolResult, error) {
 			if s.ops.MoveMail == nil {
@@ -157,6 +163,20 @@ func (s *Server) registerMailboxDataTools(srv *mcp.Server, sess mcpSession) {
 				return errResult("backup_db hook unavailable"), nil
 			}
 			out, err := s.ops.BackupDB(in.IncludeLogs, in.Output)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			return textResult(out), nil
+		})
+}
+
+func (s *Server) registerBackfillSearchMCPTool(srv *mcp.Server, sess mcpSession) {
+	addMCPTool(srv, sess, tierSystemWrite, true, "backfill_search", "Index unindexed messages into the FTS5 search index (optionally rebuild)",
+		func(_ context.Context, in mcpBackfillSearchIn) (*mcp.CallToolResult, error) {
+			if s.ops.BackfillSearch == nil {
+				return errResult("backfill_search hook unavailable"), nil
+			}
+			out, err := s.ops.BackfillSearch(in.Target, in.Rebuild)
 			if err != nil {
 				return errResult(err.Error()), nil
 			}

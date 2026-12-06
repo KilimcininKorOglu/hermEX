@@ -428,7 +428,15 @@
     "targetAddFailed": "Could not add the daemon.",
     "targetDeleteFailed": "Could not remove the daemon.",
     "targetGone": "That daemon is no longer monitored.",
-    "remotePodHeading": "{0} (Pod #{1})"
+    "remotePodHeading": "{0} (Pod #{1})",
+    "searchIndexTitle": "Search Index (FTS5)",
+    "searchIndexDesc": "Index unindexed mailbox messages into SQLite FTS5 or rebuild the full-text index across targets.",
+    "searchIndexTarget": "Target (email or all)",
+    "searchIndexRebuild": "Rebuild from scratch (--rebuild)",
+    "searchIndexRun": "Run search backfill",
+    "searchIndexDone": "Search index backfill completed: {0}",
+    "searchIndexFailed": "Could not run search index backfill.",
+    "searchIndexUnavailable": "Search index maintenance hook is unavailable in this mode."
   },
   "account": {
     "zoneTitle": "Time zone",

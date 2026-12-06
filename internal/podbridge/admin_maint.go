@@ -3,6 +3,7 @@ package podbridge
 import (
 	"archive/tar"
 	"compress/gzip"
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -37,6 +38,7 @@ func (h *Handler) handleAdminOps(w http.ResponseWriter, r *http.Request) {
 		"sweep":              h.opSweep,
 		"prune_eml":          h.opPruneEML,
 		"backfill":           h.opBackfill,
+		"backfill_search":    h.opBackfillSearch,
 		"move_mail":          h.opMoveMail,
 		"moderation_deliver": h.opModerationDeliver,
 	}
@@ -267,6 +269,46 @@ func backfillOne(md string) (int, error) {
 		return 0, fmt.Errorf("%s: %w", md, err)
 	}
 	n, bErr := st.BackfillPreviews()
+	if cErr := st.Close(); cErr != nil && bErr == nil {
+		bErr = cErr
+	}
+	return n, bErr
+}
+
+func (h *Handler) opBackfillSearch(req AdminOpsReq) (AdminOpsResp, int, error) {
+	dirs, status, err := h.resolveTargetMaildirs(req.Maildir)
+	if err != nil {
+		return AdminOpsResp{}, status, err
+	}
+	var resp AdminOpsResp
+	for _, md := range dirs {
+		n, bErr := backfillSearchOne(md, req.Rebuild)
+		if bErr != nil {
+			resp.ErrorMessages = append(resp.ErrorMessages, bErr.Error())
+			continue
+		}
+		resp.Checked++
+		resp.Updated += n
+	}
+	return resp, http.StatusOK, nil
+}
+
+func backfillSearchOne(md string, rebuild bool) (int, error) {
+	st, err := objectstore.OpenExisting(md)
+	if errors.Is(err, objectstore.ErrNotProvisioned) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", md, err)
+	}
+	ctx := context.Background()
+	var n int
+	var bErr error
+	if rebuild {
+		n, bErr = st.RebuildSearchIndex(ctx)
+	} else {
+		n, bErr = st.BackfillSearchIndex(ctx)
+	}
 	if cErr := st.Close(); cErr != nil && bErr == nil {
 		bErr = cErr
 	}

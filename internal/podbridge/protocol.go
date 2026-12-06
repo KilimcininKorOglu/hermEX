@@ -351,10 +351,11 @@ type ArchiveImportStats struct {
 
 // AdminOpsReq dispatches remote maintenance operations on the hosting pod.
 type AdminOpsReq struct {
-	Op          string   `json:"op"` // "provision_all"|"check"|"sweep"|"prune_eml"|"backfill"|"move_mail"|"moderation_deliver"
+	Op          string   `json:"op"` // "provision_all"|"check"|"sweep"|"prune_eml"|"backfill"|"backfill_search"|"move_mail"|"moderation_deliver"
 	Email       string   `json:"email,omitempty"`
 	Maildir     string   `json:"maildir,omitempty"`
 	Repair      bool     `json:"repair,omitempty"`
+	Rebuild     bool     `json:"rebuild,omitempty"`
 	AgeDays     int      `json:"age_days,omitempty"`
 	SrcFolder   int64    `json:"src_folder,omitempty"`
 	DstFolder   int64    `json:"dst_folder,omitempty"`

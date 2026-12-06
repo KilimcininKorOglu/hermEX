@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"sort"
 	"strconv"
@@ -342,4 +343,86 @@ func (s *Server) handleGetStatus(w http.ResponseWriter, r *http.Request) {
 		res = []healthResult{}
 	}
 	writeJSON(w, res)
+}
+
+type backfillSearchReq struct {
+	Target  string `json:"target"`
+	Rebuild bool   `json:"rebuild"`
+}
+
+// handleBackfillSearch populates or rebuilds the SQLite FTS5 search index via
+// the operator maintenance hook (requires full system admin).
+func (s *Server) handleBackfillSearch(w http.ResponseWriter, r *http.Request) {
+	var req backfillSearchReq
+	if r.Body != nil {
+		err := json.NewDecoder(r.Body).Decode(&req)
+		if err != nil && !errors.Is(err, io.EOF) {
+			http.Error(w, "invalid JSON", http.StatusBadRequest)
+			return
+		}
+	}
+	target := strings.TrimSpace(req.Target)
+	if target == "" {
+		target = "all"
+	}
+	if s.ops.BackfillSearch == nil {
+		writeJSONStatus(w, http.StatusServiceUnavailable, map[string]string{"error": "search index backfill unavailable"})
+		return
+	}
+	summary, err := s.ops.BackfillSearch(target, req.Rebuild)
+	if err != nil {
+		s.fail(w, "could not backfill search index", err, http.StatusInternalServerError)
+		return
+	}
+	s.recordAudit(r, directory.AuditEvent{
+		Category:    "system",
+		Action:      "search_index.backfill",
+		TargetType:  "mailbox",
+		Target:      target,
+		DetailsJSON: encodeSanitizedDetails(map[string]any{"target": target, "rebuild": req.Rebuild, "summary": summary}),
+	})
+	writeJSON(w, map[string]any{
+		"ok":      true,
+		"target":  target,
+		"rebuild": req.Rebuild,
+		"summary": summary,
+	})
+}
+
+// handleUIBackfillSearch runs FTS5 search index backfill from the Status page
+// (requires full system admin + CSRF).
+func (s *Server) handleUIBackfillSearch(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.uiAuthorized(w, r); !ok {
+		return
+	}
+	target := strings.TrimSpace(r.PostFormValue("target"))
+	if target == "" {
+		target = "all"
+	}
+	rebuild := r.PostFormValue("rebuild") != ""
+	data := map[string]any{
+		"CSRF":          csrfCookieValue(r),
+		"SearchTarget":  target,
+		"SearchRebuild": rebuild,
+	}
+	if s.ops.BackfillSearch == nil {
+		data["SearchErr"] = "status.searchIndexUnavailable"
+		s.render(w, r, "status-search-index", data)
+		return
+	}
+	summary, err := s.ops.BackfillSearch(target, rebuild)
+	if err != nil {
+		data["SearchErr"] = s.notice("status.searchIndexFailed", err)
+		s.render(w, r, "status-search-index", data)
+		return
+	}
+	s.recordAudit(r, directory.AuditEvent{
+		Category:    "system",
+		Action:      "search_index.backfill",
+		TargetType:  "mailbox",
+		Target:      target,
+		DetailsJSON: encodeSanitizedDetails(map[string]any{"target": target, "rebuild": rebuild, "summary": summary}),
+	})
+	data["SearchSummary"] = summary
+	s.render(w, r, "status-search-index", data)
 }

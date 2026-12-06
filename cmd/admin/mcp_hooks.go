@@ -48,6 +48,13 @@ func newOperatorHooks(dir *directory.SQLDirectory, db *sql.DB, cfg *config.Confi
 			}
 			return fmt.Sprintf("filled %d message row(s) in %d mailbox(es)", rows, boxes), nil
 		},
+		BackfillSearch: func(target string, rebuild bool) (string, error) {
+			rows, boxes, _, _, err := m.backfillSearch(context.Background(), target, rebuild, nil)
+			if err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("indexed %d message(s) in %d mailbox(es)", rows, boxes), nil
+		},
 		MoveMail: func(email, srcFolder, dstFolder string, uids []uint32, copyOnly bool) (string, error) {
 			src, err := resolveFolderArg(srcFolder)
 			if err != nil {

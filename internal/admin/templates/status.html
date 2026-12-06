@@ -18,6 +18,10 @@
 </form>
 {{template "status-targets" .}}
 </section>
+<section class="card">
+{{template "card-head" (dict "Icon" "refresh-cw" "Title" "status.searchIndexTitle" "Desc" "status.searchIndexDesc")}}
+{{template "status-search-index" .}}
+</section>
 </div>
 </main>
 </div>
@@ -59,4 +63,14 @@
 {{end}}
 </tbody>
 </table>
+</div>{{end}}
+
+{{define "status-search-index"}}<div id="status-search-index">
+{{if .SearchErr}}<p class="error">{{t .SearchErr}}</p>{{else if .SearchSummary}}<p class="ok">{{t "status.searchIndexDone" .SearchSummary}}</p>{{end}}
+<form class="form-grid" hx-post="/admin/ui/search-index/backfill" hx-target="#status-search-index" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "status.searchIndexTarget"}} <input type="text" name="target" maxlength="254" value="{{or .SearchTarget "all"}}" placeholder="all" required></label>
+<label class="check"><input type="checkbox" name="rebuild" value="1"{{if .SearchRebuild}} checked{{end}}> {{t "status.searchIndexRebuild"}}</label>
+<button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "refresh-cw"}}"/></svg>{{t "status.searchIndexRun"}}</button>
+</form>
 </div>{{end}}

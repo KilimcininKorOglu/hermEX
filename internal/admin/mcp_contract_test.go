@@ -339,6 +339,10 @@ func buildContractHooks(hits map[string]int) OperatorHooks {
 			hits["backfill_previews"]++
 			return "backfilled:" + target, nil
 		},
+		BackfillSearch: func(target string, rebuild bool) (string, error) {
+			hits["backfill_search"]++
+			return fmt.Sprintf("indexed:%s:%t", target, rebuild), nil
+		},
 		MoveMail: func(email, src, dst string, uids []uint32, copyOnly bool) (string, error) {
 			hits["move_mail"]++
 			return fmt.Sprintf("moved:%s:%s->%s", email, src, dst), nil
@@ -1356,6 +1360,7 @@ func (e *contractEnv) runOpsToolContracts() {
 	e.callOK("sweep_content", map[string]any{"target": "alice@contract.test"})
 	e.callOK("prune_eml", map[string]any{"target": "alice@contract.test", "days": 30})
 	e.callOK("backfill_previews", map[string]any{"target": "alice@contract.test"})
+	e.callOK("backfill_search", map[string]any{"target": "alice@contract.test", "rebuild": true})
 	e.callOK("move_mail", map[string]any{"email": "alice@contract.test", "src_folder": "Inbox", "dst_folder": "Trash", "uids": []uint32{1}, "copy": true})
 	e.callOK("backup_mail", map[string]any{"target": "alice@contract.test", "dest_dir": e.t.TempDir()})
 	e.callOK("backup_db", map[string]any{"include_logs": false})
@@ -1469,7 +1474,7 @@ func (e *contractEnv) assertAllOperatorHooksHit() {
 	e.t.Helper()
 	hookNames := []string{
 		"ensure_schema", "export_dkim", "provision_mailboxes", "check_mailbox",
-		"sweep_content", "prune_eml", "backfill_previews", "move_mail", "backup_mail", "backup_db",
+		"sweep_content", "prune_eml", "backfill_previews", "backfill_search", "move_mail", "backup_mail", "backup_db",
 	}
 	for i := range hookNames {
 		name := hookNames[i]

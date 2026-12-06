@@ -472,6 +472,64 @@ func backfillLocalDirs(dirs []string, onWarn func(string, error)) (rows, boxes, 
 	return rows, boxes, opened
 }
 
+func (m clusterMaint) backfillSearch(ctx context.Context, target string, rebuild bool, onWarn func(string, error)) (rows, boxes, opened int, first string, err error) {
+	local, remote, err := m.resolveTargets(target)
+	if err != nil {
+		return 0, 0, 0, "", err
+	}
+	first = firstTargetMaildir(local, remote)
+	rows, boxes, opened = backfillSearchLocalDirs(ctx, local, rebuild, onWarn)
+	for _, rt := range remote {
+		resp, rErr := m.bridge.AdminOps(ctx, rt.nodeID, podbridge.AdminOpsReq{
+			Op: "backfill_search", Maildir: rt.maildir, Rebuild: rebuild,
+		})
+		if rErr != nil {
+			return rows, boxes, opened, first, rErr
+		}
+		rows += resp.Updated
+		opened += resp.Checked
+		if resp.Updated > 0 {
+			boxes += resp.Checked
+		}
+	}
+	return rows, boxes, opened, first, nil
+}
+
+func backfillSearchLocalDirs(ctx context.Context, dirs []string, rebuild bool, onWarn func(string, error)) (rows, boxes, opened int) {
+	for _, md := range dirs {
+		n, didOpen, bErr := backfillSearchOneLocal(ctx, md, rebuild)
+		if !didOpen {
+			if bErr != nil && onWarn != nil {
+				onWarn(md, bErr)
+			}
+			continue
+		}
+		opened++
+		if bErr != nil && onWarn != nil {
+			onWarn(md, bErr)
+		}
+		rows += n
+		if n > 0 {
+			boxes++
+		}
+	}
+	return rows, boxes, opened
+}
+
+func backfillSearchOneLocal(ctx context.Context, md string, rebuild bool) (int, bool, error) {
+	st, err := objectstore.OpenExisting(md)
+	if err != nil {
+		return 0, false, err
+	}
+	defer closeLogged("mailbox "+md, st)
+	if rebuild {
+		n, rErr := st.RebuildSearchIndex(ctx)
+		return n, true, rErr
+	}
+	n, bErr := st.BackfillSearchIndex(ctx)
+	return n, true, bErr
+}
+
 func (m clusterMaint) checkMailboxes(
 	ctx context.Context,
 	target string,

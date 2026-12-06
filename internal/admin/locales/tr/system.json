@@ -428,7 +428,15 @@
     "targetAddFailed": "Hizmet eklenemedi.",
     "targetDeleteFailed": "Hizmet kaldırılamadı.",
     "targetGone": "Bu hizmet artık izlenmiyor.",
-    "remotePodHeading": "{0} (Pod #{1})"
+    "remotePodHeading": "{0} (Pod #{1})",
+    "searchIndexTitle": "Arama İndeksi (FTS5)",
+    "searchIndexDesc": "Henüz indekslenmemiş posta kutusu mesajlarını SQLite FTS5 indeksine ekleyin veya indeksi baştan oluşturun.",
+    "searchIndexTarget": "Hedef (e-posta veya all)",
+    "searchIndexRebuild": "Baştan yeniden oluştur (--rebuild)",
+    "searchIndexRun": "Arama indeksini güncelle",
+    "searchIndexDone": "Arama indeksi güncellendi: {0}",
+    "searchIndexFailed": "Arama indeksi güncellenemedi.",
+    "searchIndexUnavailable": "Arama indeksi bakım kancası bu kipte kullanılabilir değil."
   },
   "account": {
     "zoneTitle": "Saat dilimi",

@@ -188,6 +188,7 @@ func assertClusterMaintFanOutAndBackup(t *testing.T, ctx *cmdContext, hooks admi
 	if out, err := hooks.BackfillPreviews("all"); err != nil || !strings.Contains(out, "filled") {
 		t.Fatalf("BackfillPreviews(all) = (%q, %v)", out, err)
 	}
+	assertClusterSearchBackfill(t, hooks)
 	if out, err := hooks.MoveMail("bob@cliremote.test", "junk", "inbox", []uint32{1}, false); err != nil || !strings.Contains(out, "1/1") {
 		t.Fatalf("MoveMail remote = (%q, %v)", out, err)
 	}
@@ -197,6 +198,16 @@ func assertClusterMaintFanOutAndBackup(t *testing.T, ctx *cmdContext, hooks admi
 		t.Fatalf("BackupMail(all) = (%q, %v)", bOut, bErr)
 	}
 	assertTarGzHasStoreDB(t, filepath.Join(backupDir, "pod-1.tar.gz"))
+}
+
+func assertClusterSearchBackfill(t *testing.T, hooks admin.OperatorHooks) {
+	t.Helper()
+	if out, err := hooks.BackfillSearch("all", false); err != nil || !strings.Contains(out, "indexed") {
+		t.Fatalf("BackfillSearch(all, false) = (%q, %v)", out, err)
+	}
+	if out, err := hooks.BackfillSearch("all", true); err != nil || !strings.Contains(out, "indexed") {
+		t.Fatalf("BackfillSearch(all, true) = (%q, %v)", out, err)
+	}
 }
 
 func assertTarGzHasStoreDB(t *testing.T, archivePath string) {

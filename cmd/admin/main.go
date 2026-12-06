@@ -103,6 +103,9 @@ var commands = []command{
 	{name: "backfill-previews", args: "<email|all>",
 		note:    "fill the message-list snippet and attachment flag on rows indexed before those columns existed",
 		minArgs: 2, maxArgs: 2, run: runBackfillPreviews},
+	{name: "backfill-search", args: "<email|all> [--rebuild]",
+		note:    "populate or rebuild the FTS5 full-text search index for existing messages",
+		minArgs: 2, maxArgs: 3, run: runBackfillSearch},
 	{name: "move-mail", args: "<email> <src-folder> <dst-folder> <uid>... [--copy]",
 		note:    "relocate messages between two folders of one mailbox",
 		minArgs: 5, run: runMoveMail},
@@ -444,6 +447,26 @@ func runBackfillPreviews(c *cmdContext) {
 		log.Fatalf("hermex-admin: no mailbox opened; the first was %s. Run this where the mailbox paths resolve.", first)
 	}
 	outf("filled %d message row(s) in %d mailbox(es)\n", rows, boxes)
+}
+
+func runBackfillSearch(c *cmdContext) {
+	rebuild := false
+	if len(c.args) == 3 {
+		if c.args[2] != "--rebuild" {
+			log.Fatalf("hermex-admin: backfill-search: unknown option %q (only --rebuild is accepted)", c.args[2])
+		}
+		rebuild = true
+	}
+	rows, boxes, opened, first, err := c.maint().backfillSearch(context.Background(), c.args[1], rebuild, func(md string, wErr error) {
+		log.Printf("hermex-admin: backfill-search/open %s: %v", md, wErr)
+	})
+	if err != nil {
+		log.Fatalf("hermex-admin: backfill-search: %v", err)
+	}
+	if opened == 0 && first != "" {
+		log.Fatalf("hermex-admin: no mailbox opened; the first was %s. Run this where the mailbox paths resolve.", first)
+	}
+	outf("indexed %d message(s) in %d mailbox(es)\n", rows, boxes)
 }
 
 func runBackupMail(c *cmdContext) {

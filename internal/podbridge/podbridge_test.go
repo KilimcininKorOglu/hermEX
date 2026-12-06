@@ -338,12 +338,21 @@ func assertAdminOpsAndBackupStream(t *testing.T, ctx context.Context, bh *bridge
 	if err != nil || bf.Checked != 1 {
 		t.Fatalf("AdminOps(backfill) = (%+v, %v)", bf, err)
 	}
+	assertBackfillSearchOp(t, ctx, bh)
 	var tgz bytes.Buffer
 	mustBridgeOK(t, "StreamBackupArchive", bh.client.StreamBackupArchive(ctx, 1, BackupStreamReq{NodeID: 1, TargetMaildir: bh.bobDir}, &tgz))
 	assertTarGzContains(t, &tgz, "objects.sqlite3")
 	mresp, err := bh.client.AdminMetrics(ctx, 1)
 	if err != nil || mresp.NodeID != 1 || len(mresp.Streams) != 1 || mresp.Streams[0].Service != "imap" {
 		t.Fatalf("AdminMetrics = (%+v, %v)", mresp, err)
+	}
+}
+
+func assertBackfillSearchOp(t *testing.T, ctx context.Context, bh *bridgeHarness) {
+	t.Helper()
+	bfs, err := bh.client.AdminOps(ctx, 1, AdminOpsReq{Op: "backfill_search", Maildir: bh.bobDir, Rebuild: true})
+	if err != nil || bfs.Checked != 1 {
+		t.Fatalf("AdminOps(backfill_search) = (%+v, %v)", bfs, err)
 	}
 }
 
