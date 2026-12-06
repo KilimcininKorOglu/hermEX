@@ -1,0 +1,43 @@
+{{define "oauth_client.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head">
+<div>
+<nav class="crumbs" aria-label="{{t "userDetail.breadcrumb"}}"><a href="/admin/ui/oauth">{{t "nav.oauth"}}</a><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "chevron-right"}}"/></svg><span>{{with .Client}}{{.Name}}{{else}}{{t "oauth.clientTitle"}}{{end}}</span></nav>
+<h1>{{with .Client}}{{.Name}}{{else}}{{t "oauth.clientTitle"}}{{end}}</h1>
+</div>
+</header>
+{{template "oauth-status" .}}
+<div class="stack">
+<section class="card">
+{{template "card-head" (dict "Icon" "key" "Title" "oauth.clientTitle" "Desc" "oauth.clientDesc")}}
+{{with index .ReadFailed "client"}}<p class="error">{{t .}}</p>{{else}}
+{{with .Client}}
+<form class="form-grid" hx-put="/admin/ui/oauth/clients/{{.ID}}" hx-target="#oauth-status" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<label>{{t "oauth.clientID"}} <input type="text" name="client_id" value="{{.ClientID}}" maxlength="128" required></label>
+<label>{{t "oauth.name"}} <input type="text" name="name" value="{{.Name}}" maxlength="128" required></label>
+<label class="full">{{t "oauth.redirectURIs"}} <textarea name="redirect_uris" rows="3">{{.RedirectURIs}}</textarea></label>
+<label>{{t "oauth.scopes"}} <input type="text" name="scopes" value="{{.Scopes}}"></label>
+<label>{{t "oauth.clientSecret"}} <input type="password" name="client_secret" placeholder="{{if .ClientSecretSet}}{{t "oauth.unchanged"}}{{else}}{{t "oauth.unsetParen"}}{{end}}" autocomplete="new-password"></label>
+<label class="check"><input type="checkbox" name="is_public" {{if .IsPublic}}checked{{end}}> {{t "oauth.isPublic"}}</label>
+<label class="check"><input type="checkbox" name="enabled" {{if .Enabled}}checked{{end}}> {{t "oauth.enabled"}}</label>
+{{if $.CanWrite}}<button type="submit">{{t "oauth.save"}}</button>{{end}}
+</form>
+{{end}}
+{{end}}
+</section>
+{{if and .CanWrite .Client}}
+<section class="card danger-zone">
+{{template "card-head" (dict "Icon" "trash-2" "Title" "oauth.deleteClientTitle" "Desc" "oauth.deleteClientDesc")}}
+<form class="delete-form" hx-post="/admin/ui/oauth/clients/{{.ID}}/delete" hx-target="#oauth-status" hx-swap="outerHTML"
+      hx-confirm="{{t "oauth.confirmDeleteClient" .Client.Name}}" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<button type="submit" class="danger">{{t "oauth.delete"}}</button>
+</form>
+</section>
+{{end}}
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}

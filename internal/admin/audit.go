@@ -513,7 +513,7 @@ func inferAuthAction(p string) string {
 
 func categoryForPath(p string) string {
 	switch {
-	case strings.Contains(p, "/aliases") || strings.Contains(p, "/mlists") || strings.Contains(p, "/contacts") || strings.Contains(p, "/rooms") || strings.Contains(p, "/ldap"):
+	case strings.Contains(p, "/aliases") || strings.Contains(p, "/mlists") || strings.Contains(p, "/contacts") || strings.Contains(p, "/rooms") || strings.Contains(p, "/ldap") || strings.Contains(p, "/oauth"):
 		return "directory"
 	case strings.Contains(p, "/migration") || strings.Contains(p, "/export"):
 		return "mailbox"
@@ -536,8 +536,25 @@ func inferTargetType(p string) string {
 		return "room"
 	case strings.Contains(p, "/migration"):
 		return "migration"
+	case strings.Contains(p, "/oauth"):
+		return oauthTargetType(p)
 	default:
 		return "setting"
+	}
+}
+
+func oauthTargetType(p string) string {
+	switch {
+	case strings.Contains(p, "/oauth/providers"):
+		return "oauth_provider"
+	case strings.Contains(p, "/oauth/bindings"):
+		return "oauth_binding"
+	case strings.Contains(p, "/oauth/clients"):
+		return "oauth_client"
+	case strings.Contains(p, "/oauth/grants"):
+		return "oauth_grant"
+	default:
+		return "oauth"
 	}
 }
 

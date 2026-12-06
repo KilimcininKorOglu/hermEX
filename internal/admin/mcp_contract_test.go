@@ -418,6 +418,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runAuditToolContracts()
 	env.runOpsToolContracts()
 	env.runMigrationToolContracts()
+	env.runOAuthToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -800,6 +801,49 @@ func (e *contractEnv) runOrgRoleAndLDAPContracts() {
 	e.callOK("ldap_sync", map[string]any{"id": bindID})
 	e.callOK("delete_ldap_binding", map[string]any{"id": bindID})
 	e.callOK("delete_ldap_connection", map[string]any{"id": connID})
+}
+
+func (e *contractEnv) runOAuthToolContracts() {
+	e.t.Helper()
+	provID := unmarshalJSONID(e.t, e.callOK("create_oauth_provider", map[string]any{
+		"name": "ContractOIDC", "provider_type": "oidc", "issuer": "https://idp.contract.test",
+		"jwks_uri": "https://idp.contract.test/jwks.json", "client_secret": "top-secret",
+	}), "create_oauth_provider")
+	provs := e.callOK("list_oauth_providers", nil)
+	if strings.Contains(provs, "top-secret") {
+		e.t.Fatalf("list_oauth_providers leaked secret: %s", provs)
+	}
+	e.callOK("update_oauth_provider", map[string]any{"id": provID, "name": "ContractOIDC2", "issuer": "https://idp.contract.test"})
+
+	bindID := unmarshalJSONID(e.t, e.callOK("bind_oauth_domain", map[string]any{
+		"domain": "contract.test", "provider_id": provID, "use_builtin": true, "require_oauth": false,
+	}), "bind_oauth_domain")
+	e.callOK("list_oauth_bindings", nil)
+	e.callOK("update_oauth_binding", map[string]any{"id": bindID, "require_oauth": true})
+
+	clientRowID := unmarshalJSONID(e.t, e.callOK("create_oauth_client", map[string]any{
+		"client_id": "thunderbird-contract", "name": "Thunderbird Contract", "redirect_uris": "http://localhost", "is_public": true,
+	}), "create_oauth_client")
+	e.callOK("list_oauth_clients", nil)
+	e.callOK("update_oauth_client", map[string]any{"id": clientRowID, "name": "Thunderbird Contract v2"})
+
+	aliceID, found, err := e.dir.UserID("alice@contract.test")
+	if err != nil || !found {
+		e.t.Fatalf("UserID alice: found=%v err=%v", found, err)
+	}
+	grantID, err := e.dir.CreateOAuthGrant(directory.OAuthGrant{
+		UserID: aliceID, ClientID: "thunderbird-contract", ClientName: "Thunderbird Contract v2",
+		Scopes: "openid email imap", RefreshTokenHash: "hash-contract-1", TokenJTI: "jti-contract-1",
+		ExpiresAt: time.Now().Add(time.Hour).Unix(), CreatedAt: time.Now().Unix(),
+	})
+	if err != nil || grantID == 0 {
+		e.t.Fatalf("CreateOAuthGrant: id=%d err=%v", grantID, err)
+	}
+	e.callOK("list_oauth_grants", map[string]any{"email": "alice@contract.test"})
+	e.callOK("revoke_oauth_grant", map[string]any{"email": "alice@contract.test", "id": grantID})
+	e.callOK("delete_oauth_client", map[string]any{"id": clientRowID})
+	e.callOK("delete_oauth_binding", map[string]any{"id": bindID})
+	e.callOK("delete_oauth_provider", map[string]any{"id": provID})
 }
 
 func (e *contractEnv) runSystemToolContracts() {

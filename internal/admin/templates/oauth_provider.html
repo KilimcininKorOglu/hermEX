@@ -1,0 +1,54 @@
+{{define "oauth_provider.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head">
+<div>
+<nav class="crumbs" aria-label="{{t "userDetail.breadcrumb"}}"><a href="/admin/ui/oauth">{{t "nav.oauth"}}</a><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "chevron-right"}}"/></svg><span>{{with .Provider}}{{.Name}}{{else}}{{t "oauth.providerTitle"}}{{end}}</span></nav>
+<h1>{{with .Provider}}{{.Name}}{{else}}{{t "oauth.providerTitle"}}{{end}}</h1>
+</div>
+</header>
+{{template "oauth-status" .}}
+<div class="stack">
+<section class="card">
+{{template "card-head" (dict "Icon" "key-round" "Title" "oauth.providerTitle" "Desc" "oauth.providerDesc")}}
+{{with index .ReadFailed "provider"}}<p class="error">{{t .}}</p>{{else}}
+{{with .Provider}}
+<form class="form-grid" hx-put="/admin/ui/oauth/providers/{{.ID}}" hx-target="#oauth-status" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<label>{{t "oauth.name"}} <input type="text" name="name" value="{{.Name}}" maxlength="128" required></label>
+<label>{{t "oauth.providerType"}}
+<select name="provider_type">
+<option value="oidc"{{if eq .ProviderType "oidc"}} selected{{end}}>{{t "oauth.typeOIDC"}}</option>
+<option value="oauth2"{{if eq .ProviderType "oauth2"}} selected{{end}}>{{t "oauth.typeOAuth2"}}</option>
+<option value="builtin"{{if eq .ProviderType "builtin"}} selected{{end}}>{{t "oauth.typeBuiltin"}}</option>
+</select></label>
+<label class="full">{{t "oauth.issuer"}} <input type="url" name="issuer" value="{{.Issuer}}" required></label>
+<label>{{t "oauth.authEndpoint"}} <input type="url" name="authorization_endpoint" value="{{.AuthorizationEndpoint}}"></label>
+<label>{{t "oauth.tokenEndpoint"}} <input type="url" name="token_endpoint" value="{{.TokenEndpoint}}"></label>
+<label>{{t "oauth.jwksURI"}} <input type="url" name="jwks_uri" value="{{.JWKSURI}}"></label>
+<label>{{t "oauth.introspectionEndpoint"}} <input type="url" name="introspection_endpoint" value="{{.IntrospectionEndpoint}}"></label>
+<label>{{t "oauth.clientID"}} <input type="text" name="client_id" value="{{.ClientID}}"></label>
+<label>{{t "oauth.clientSecret"}} <input type="password" name="client_secret" placeholder="{{if .ClientSecretSet}}{{t "oauth.unchanged"}}{{else}}{{t "oauth.unsetParen"}}{{end}}" autocomplete="new-password"></label>
+<label>{{t "oauth.audience"}} <input type="text" name="audience" value="{{.Audience}}"></label>
+<label>{{t "oauth.scopes"}} <input type="text" name="scopes" value="{{.Scopes}}"></label>
+<label>{{t "oauth.usernameClaim"}} <input type="text" name="username_claim" value="{{.UsernameClaim}}"></label>
+<label class="check"><input type="checkbox" name="enabled" {{if .Enabled}}checked{{end}}> {{t "oauth.enabled"}}</label>
+{{if $.CanWrite}}<button type="submit">{{t "oauth.save"}}</button>{{end}}
+</form>
+{{end}}
+{{end}}
+</section>
+{{if and .CanWrite .Provider}}
+<section class="card danger-zone">
+{{template "card-head" (dict "Icon" "trash-2" "Title" "oauth.deleteProviderTitle" "Desc" "oauth.deleteProviderDesc")}}
+<form class="delete-form" hx-post="/admin/ui/oauth/providers/{{.ID}}/delete" hx-target="#oauth-status" hx-swap="outerHTML"
+      hx-confirm="{{t "oauth.confirmDeleteProvider" .Provider.Name}}" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<button type="submit" class="danger">{{t "oauth.delete"}}</button>
+</form>
+</section>
+{{end}}
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}

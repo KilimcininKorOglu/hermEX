@@ -266,6 +266,10 @@ type fakeDir struct {
 	nextMigrationJobID     int64
 	webauthnCreds          map[string][]directory.WebAuthnCredential
 	webauthnCleared        []string
+	oauthProviders         map[int64]directory.OAuthProvider
+	oauthBindings          map[int64]directory.OAuthDomainBinding
+	oauthClients           map[int64]directory.OAuthClient
+	oauthGrants            []directory.OAuthGrant
 }
 
 func (f *fakeDir) Authenticate(_, password string) (string, bool) {

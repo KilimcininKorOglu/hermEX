@@ -1,0 +1,123 @@
+{{define "oauth.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "oauth.title"}}</h1><p class="page-desc">{{t "oauth.desc"}}</p></div></header>
+{{template "oauth-status" .}}
+<div class="stack">
+{{if .CanWrite}}
+<section class="card">
+{{template "card-head" (dict "Icon" "key-round" "Title" "oauth.addProviderTitle" "Desc" "oauth.addProviderDesc")}}
+<form class="form-grid" hx-post="/admin/ui/oauth/providers" hx-target="#oauth-overview-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "oauth.name"}} <input type="text" name="name" maxlength="128" required></label>
+<label>{{t "oauth.providerType"}}
+<select name="provider_type">
+<option value="oidc">{{t "oauth.typeOIDC"}}</option>
+<option value="oauth2">{{t "oauth.typeOAuth2"}}</option>
+<option value="builtin">{{t "oauth.typeBuiltin"}}</option>
+</select></label>
+<label class="full">{{t "oauth.issuer"}} <input type="url" name="issuer" placeholder="https://idp.example.com" required></label>
+<label>{{t "oauth.clientID"}} <input type="text" name="client_id" autocomplete="off"></label>
+<label>{{t "oauth.clientSecret"}} <input type="password" name="client_secret" autocomplete="new-password"></label>
+<label>{{t "oauth.jwksURI"}} <input type="url" name="jwks_uri" placeholder="https://idp.example.com/.well-known/jwks.json"></label>
+<label>{{t "oauth.introspectionEndpoint"}} <input type="url" name="introspection_endpoint"></label>
+<label>{{t "oauth.audience"}} <input type="text" name="audience"></label>
+<label>{{t "oauth.scopes"}} <input type="text" name="scopes" value="openid email profile"></label>
+<label>{{t "oauth.usernameClaim"}} <input type="text" name="username_claim" value="email"></label>
+<label class="check"><input type="checkbox" name="enabled" checked> {{t "oauth.enabled"}}</label>
+<button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "plus"}}"/></svg>{{t "oauth.addProvider"}}</button>
+</form>
+</section>
+{{end}}
+{{template "oauth-overview-panel" .}}
+{{if .CanWrite}}
+<section class="card">
+{{template "card-head" (dict "Icon" "globe" "Title" "oauth.bindDomainTitle" "Desc" "oauth.bindDomainDesc")}}
+<form class="create-form" hx-post="/admin/ui/oauth/bindings" hx-target="#oauth-overview-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "oauth.domain"}}
+<select name="domain_id">
+{{range .FreeDomains}}<option value="{{.ID}}">{{.Name}}</option>
+{{else}}<option value="">{{t "oauth.noFreeDomain"}}</option>
+{{end}}
+</select></label>
+<label>{{t "oauth.provider"}}
+<select name="provider_id">
+{{range .Providers}}<option value="{{.ID}}">{{.Name}} ({{.ProviderType}})</option>
+{{else}}<option value="">{{t "oauth.noProvider"}}</option>
+{{end}}
+</select></label>
+<label class="check"><input type="checkbox" name="use_builtin" checked> {{t "oauth.useBuiltin"}}</label>
+<label class="check"><input type="checkbox" name="require_oauth"> {{t "oauth.requireOAuth"}}</label>
+<label class="check"><input type="checkbox" name="enabled" checked> {{t "oauth.enabled"}}</label>
+<button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "plus"}}"/></svg>{{t "oauth.bindDomain"}}</button>
+</form>
+</section>
+<section class="card">
+{{template "card-head" (dict "Icon" "key" "Title" "oauth.addClientTitle" "Desc" "oauth.addClientDesc")}}
+<form class="form-grid" hx-post="/admin/ui/oauth/clients" hx-target="#oauth-overview-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "oauth.clientID"}} <input type="text" name="client_id" maxlength="128" required></label>
+<label>{{t "oauth.name"}} <input type="text" name="name" maxlength="128" required></label>
+<label class="full">{{t "oauth.redirectURIs"}} <textarea name="redirect_uris" rows="2" placeholder="http://localhost https://oauth.pstmn.io/v1/callback"></textarea></label>
+<label>{{t "oauth.scopes"}} <input type="text" name="scopes" value="openid email profile offline_access mail"></label>
+<label>{{t "oauth.clientSecret"}} <input type="password" name="client_secret" autocomplete="new-password"></label>
+<label class="check"><input type="checkbox" name="is_public" checked> {{t "oauth.isPublic"}}</label>
+<label class="check"><input type="checkbox" name="enabled" checked> {{t "oauth.enabled"}}</label>
+<button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "plus"}}"/></svg>{{t "oauth.addClient"}}</button>
+</form>
+</section>
+{{end}}
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "oauth-status"}}<div id="oauth-status">{{template "notice" .Notice}}</div>{{end}}
+
+{{define "oauth-overview-panel"}}<div id="oauth-overview-panel" class="stack">
+{{template "oauth-status" .}}
+{{if .System}}
+<section class="card">
+{{template "card-head" (dict "Icon" "key-round" "Title" "oauth.providersTitle" "Desc" "oauth.providersDesc")}}
+<table class="grid">
+<thead><tr><th>{{t "oauth.name"}}</th><th>{{t "oauth.providerType"}}</th><th>{{t "oauth.issuer"}}</th><th>{{t "oauth.enabled"}}</th></tr></thead>
+<tbody>
+{{range .Providers}}<tr><td><a href="/admin/ui/oauth/providers/{{.ID}}">{{.Name}}</a></td><td>{{.ProviderType}}</td><td>{{.Issuer}}</td><td>{{if .Enabled}}{{t "oauth.statusYes"}}{{else}}{{t "oauth.statusNo"}}{{end}}</td></tr>
+{{else}}<tr><td colspan="4" class="empty{{if .ProvidersError}} failed{{end}}">{{t (or .ProvidersError "oauth.noProviders")}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+{{end}}
+<section class="card">
+{{template "card-head" (dict "Icon" "globe" "Title" "oauth.bindingsTitle" "Desc" "oauth.bindingsDesc")}}
+<table class="grid">
+<thead><tr><th>{{t "oauth.domain"}}</th><th>{{t "oauth.provider"}}</th><th>{{t "oauth.useBuiltin"}}</th><th>{{t "oauth.requireOAuth"}}</th><th>{{t "oauth.enabled"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Bindings}}<tr><td>{{.Domain}}</td><td>{{.ProviderName}}</td><td>{{if .UseBuiltin}}{{t "oauth.statusYes"}}{{else}}{{t "oauth.statusNo"}}{{end}}</td><td>{{if .RequireOAuth}}{{t "oauth.statusYes"}}{{else}}{{t "oauth.statusNo"}}{{end}}</td><td>{{if .Enabled}}{{t "oauth.statusYes"}}{{else}}{{t "oauth.statusNo"}}{{end}}</td><td>
+<form hx-post="/admin/ui/oauth/bindings/{{.ID}}/delete" hx-target="#oauth-overview-panel" hx-swap="outerHTML"
+      hx-confirm="{{t "oauth.confirmUnbind" .Domain}}" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="secondary">{{t "oauth.unbind"}}</button>
+</form>
+</td></tr>
+{{else}}<tr><td colspan="6" class="empty{{if .BindingsError}} failed{{end}}">{{t (or .BindingsError "oauth.noBindings")}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+{{if .System}}
+<section class="card">
+{{template "card-head" (dict "Icon" "key" "Title" "oauth.clientsTitle" "Desc" "oauth.clientsDesc")}}
+<table class="grid">
+<thead><tr><th>{{t "oauth.clientID"}}</th><th>{{t "oauth.name"}}</th><th>{{t "oauth.isPublic"}}</th><th>{{t "oauth.enabled"}}</th></tr></thead>
+<tbody>
+{{range .Clients}}<tr><td><a href="/admin/ui/oauth/clients/{{.ID}}">{{.ClientID}}</a></td><td>{{.Name}}</td><td>{{if .IsPublic}}{{t "oauth.statusYes"}}{{else}}{{t "oauth.statusNo"}}{{end}}</td><td>{{if .Enabled}}{{t "oauth.statusYes"}}{{else}}{{t "oauth.statusNo"}}{{end}}</td></tr>
+{{else}}<tr><td colspan="4" class="empty{{if .ClientsError}} failed{{end}}">{{t (or .ClientsError "oauth.noClients")}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+{{end}}
+</div>{{end}}
