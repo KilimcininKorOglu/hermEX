@@ -16,6 +16,7 @@ import (
 	"hermex/internal/easpolicy"
 	"hermex/internal/ldapauth"
 	"hermex/internal/logging"
+	"hermex/internal/observability"
 	"hermex/internal/podbridge"
 	"hermex/internal/publicfolder"
 	"hermex/internal/serve"
@@ -324,6 +325,25 @@ type Directory interface {
 	GetSSOSession(sessionJTI string) (directory.SSOSession, bool, error)
 	DeleteSSOSession(sessionJTI string) error
 	TerminateSAMLSSOSessions(providerID int64, nameID, sessionIndex string) (int64, error)
+	GetObservabilitySettings() (directory.ObservabilitySettings, error)
+	SetObservabilitySettings(s directory.ObservabilitySettings) error
+	SetMetricsBearerTokenHash(hash, prefix string) error
+	ClearMetricsBearerToken() error
+	ListAlertTargets() ([]directory.AlertTarget, error)
+	GetAlertTarget(id int64) (directory.AlertTarget, bool, error)
+	CreateAlertTarget(t directory.AlertTarget) (int64, error)
+	UpdateAlertTarget(t directory.AlertTarget) (bool, error)
+	DeleteAlertTarget(id int64) (bool, error)
+	ListAlertRules() ([]directory.AlertRule, error)
+	GetAlertRule(id int64) (directory.AlertRule, bool, error)
+	CreateAlertRule(r directory.AlertRule) (int64, error)
+	UpdateAlertRule(r directory.AlertRule) (bool, error)
+	DeleteAlertRule(id int64) (bool, error)
+	UpdateAlertRuleState(id int64, state string, lastValue float64, summary string, evalAt, firingSince, lastNotified int64) error
+	InsertAlertEvent(ev directory.AlertEvent) (int64, error)
+	ListAlertEvents(f directory.AlertEventFilter) ([]directory.AlertEvent, error)
+	PruneAlertEventsBefore(cutoffUnix int64) (int64, error)
+	CountRecentLogEvents(ctx context.Context, events []string, sinceUnixNano int64) (int64, error)
 }
 
 // ModerationExecutor executes moderation approve/reject/preview operations
@@ -407,6 +427,7 @@ type Server struct {
 	modExec        ModerationExecutor
 	migrationMgr   MigrationController
 	ssoMgr         *sso.Manager
+	alertMail      observability.MailSendFunc
 }
 
 // MigrationController triggers and cancels background migration worker runs.
@@ -436,6 +457,9 @@ func (s *Server) SetBridge(b *podbridge.Client) {
 
 // SetClusterHandler attaches the signed internal pod-bridge HTTP handler mounted at podbridge.Prefix.
 func (s *Server) SetClusterHandler(h http.Handler) { s.clusterHandler = h }
+
+// SetAlertMailSender attaches an optional outbound email sender used by email alert targets.
+func (s *Server) SetAlertMailSender(fn observability.MailSendFunc) { s.alertMail = fn }
 
 func (s *Server) remoteUserNode(email string) (int, bool) {
 	if s.bridge == nil {
@@ -958,6 +982,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/ui/sso/bindings", s.handleUIBindSSODomain)
 	mux.HandleFunc("PUT /admin/ui/sso/bindings/{id}", s.handleUISaveSSOBinding)
 	mux.HandleFunc("POST /admin/ui/sso/bindings/{id}/delete", s.handleUIDeleteSSOBinding)
+	s.registerObservabilityRoutes(mux)
 	mux.Handle("GET /admin/mcp-tokens", s.protect(http.HandlerFunc(s.handleListMCPTokens)))
 	mux.Handle("POST /admin/mcp-tokens", s.protect(http.HandlerFunc(s.handleCreateMCPToken)))
 	mux.Handle("DELETE /admin/mcp-tokens/{id}", s.protect(http.HandlerFunc(s.handleDeleteMCPToken)))

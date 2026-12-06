@@ -16,6 +16,7 @@ import (
 // reads its own durable relay spool instead.
 type MailQueue interface {
 	List() ([]relay.QueueEntry, error)
+	Stats() (relay.QueueSummary, error)
 	RetryNow(recipientID int64) error
 	Delete(recipientID int64) error
 }
@@ -43,6 +44,15 @@ func (rs relaySpool) List() (entries []relay.QueueEntry, err error) {
 		return lerr
 	})
 	return entries, err
+}
+
+func (rs relaySpool) Stats() (sum relay.QueueSummary, err error) {
+	err = withRelaySpool(rs.target, func(sp *relay.Spool) error {
+		var serr error
+		sum, serr = sp.QueueStats()
+		return serr
+	})
+	return sum, err
 }
 
 func (rs relaySpool) RetryNow(recipientID int64) error {

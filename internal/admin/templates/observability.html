@@ -1,0 +1,195 @@
+{{define "observability.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "observability.title"}}</h1><p class="page-desc">{{t "observability.desc"}}</p></div></header>
+{{template "observability-panel" .}}
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "observability-panel"}}<div id="observability-panel" class="stack">
+{{template "notice" .Notice}}
+{{if .ErrorDetail}}<p class="error">{{.ErrorDetail}}</p>{{end}}
+{{if .NewMetricsToken}}
+<section class="card">
+<p class="ok"><strong>{{t "observability.tokenOnce"}}</strong></p>
+<pre class="dns-record">{{.NewMetricsToken}}</pre>
+</section>
+{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "activity" "Title" "observability.metricsTitle" "Desc" "observability.metricsDesc")}}
+<p class="hint">{{t "observability.metricsEndpointLabel"}}: <code>{{.MetricsEndpoint}}</code></p>
+{{if .Settings}}
+<p class="hint">{{t "observability.tokenPrefixLabel"}}:
+{{if .Settings.MetricsBearerPrefix}}<code>{{.Settings.MetricsBearerPrefix}}...</code>{{else}}<span class="muted">{{t "observability.noToken"}}</span>{{end}}</p>
+{{end}}
+{{if .CanWrite}}
+<div class="actions">
+<form hx-post="/admin/ui/observability/token/rotate" hx-target="#observability-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "key-round"}}"/></svg>{{t "observability.rotateToken"}}</button>
+</form>
+<form hx-post="/admin/ui/observability/token/revoke" hx-target="#observability-panel" hx-swap="outerHTML"
+      hx-confirm="{{t "observability.confirmRevokeToken"}}" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<button type="submit" class="danger">{{t "observability.revokeToken"}}</button>
+</form>
+</div>
+{{end}}
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "settings" "Title" "observability.settingsTitle" "Desc" "observability.settingsDesc")}}
+{{if .SettingsError}}<p class="error">{{t .SettingsError}}</p>{{else}}
+<form class="form-grid" hx-post="/admin/ui/observability/settings" hx-target="#observability-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="check"><input type="checkbox" name="metrics_enabled" {{if .Settings.MetricsEnabled}}checked{{end}}> {{t "observability.metricsEnabled"}}</label>
+<label class="check"><input type="checkbox" name="metrics_domain_labels" {{if .Settings.MetricsDomainLabels}}checked{{end}}> {{t "observability.metricsDomainLabels"}}</label>
+<label class="check"><input type="checkbox" name="otel_enabled" {{if .Settings.OTELEnabled}}checked{{end}}> {{t "observability.otelEnabled"}}</label>
+<label>{{t "observability.otelEndpoint"}} <input type="url" name="otel_endpoint" value="{{.Settings.OTELEndpoint}}" placeholder="https://collector.example.com/v1/traces"></label>
+<label>{{t "observability.otelServicePrefix"}} <input type="text" name="otel_service_prefix" value="{{.Settings.OTELServicePrefix}}" placeholder="hermex"></label>
+<label>{{t "observability.otelSampleRate"}} <input type="number" step="0.01" min="0" max="1" name="otel_sample_rate" value="{{.Settings.OTELSampleRate}}"></label>
+<label class="full">{{t "observability.otelHeaders"}} <input type="password" name="otel_headers" autocomplete="new-password" placeholder="{{if .Settings.OTELHeadersSet}}{{t "observability.otelHeadersHint"}}{{else}}Authorization=Bearer ...{{end}}"></label>
+<label class="check"><input type="checkbox" name="clear_otel_headers"> {{t "observability.clearOtelHeaders"}}</label>
+<label class="check"><input type="checkbox" name="otel_insecure" {{if .Settings.OTELInsecure}}checked{{end}}> {{t "observability.otelInsecure"}}</label>
+<label class="check"><input type="checkbox" name="otel_allow_internal" {{if .Settings.OTELAllowInternal}}checked{{end}}> {{t "observability.otelAllowInternal"}}</label>
+<label>{{t "observability.evalIntervalSec"}} <input type="number" min="5" max="3600" name="alert_eval_interval_sec" value="{{.Settings.AlertEvalIntervalSec}}"></label>
+<label>{{t "observability.retentionDays"}} <input type="number" min="1" max="3650" name="alert_history_retention_days" value="{{.Settings.AlertHistoryRetentionDays}}"></label>
+{{if .CanWrite}}
+<div class="actions full">
+<button type="submit">{{t "observability.save"}}</button>
+<button type="button" class="secondary" hx-post="/admin/ui/observability/otel/test" hx-target="#observability-panel" hx-swap="outerHTML"
+        hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "send"}}"/></svg>{{t "observability.testOTLP"}}</button>
+</div>
+{{end}}
+</form>
+{{end}}
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "send" "Title" "observability.targetsTitle" "Desc" "observability.targetsDesc")}}
+{{if .CanWrite}}
+<form class="form-grid" hx-post="/admin/ui/observability/targets" hx-target="#observability-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "observability.targetName"}} <input type="text" name="name" required placeholder="Ops Webhook"></label>
+<label>{{t "observability.targetKind"}}
+<select name="kind">
+{{range .TargetKinds}}<option value="{{.}}">{{.}}</option>{{end}}
+</select></label>
+<label>{{t "observability.targetURL"}} <input type="url" name="url" placeholder="https://hooks.example.com/alert"></label>
+<label>{{t "observability.targetSecret"}} <input type="password" name="secret" autocomplete="new-password"></label>
+<label>{{t "observability.targetEmailTo"}} <input type="email" name="email_to" placeholder="ops@example.com"></label>
+<label>{{t "observability.targetHeaders"}} <input type="text" name="custom_headers" placeholder="X-Env: prod"></label>
+<label class="check"><input type="checkbox" name="allow_internal"> {{t "observability.allowInternal"}}</label>
+<label class="check"><input type="checkbox" name="enabled" checked> {{t "observability.enabled"}}</label>
+<button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "plus"}}"/></svg>{{t "observability.addTarget"}}</button>
+</form>
+{{end}}
+<table class="grid">
+<thead><tr><th>{{t "observability.colName"}}</th><th>{{t "observability.colKind"}}</th><th>{{t "observability.colDest"}}</th><th>{{t "observability.colStatus"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Targets}}<tr>
+<td>{{.Name}}</td>
+<td><code>{{.Kind}}</code></td>
+<td><code>{{if .URL}}{{.URL}}{{else}}{{.EmailTo}}{{end}}</code></td>
+<td>{{if .Enabled}}{{t "observability.statusEnabled"}}{{else}}{{t "observability.statusDisabled"}}{{end}}</td>
+<td class="actions">
+{{if $.CanWrite}}
+<form hx-post="/admin/ui/observability/targets/test" hx-target="#observability-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="id" value="{{.ID}}">
+<button type="submit" class="secondary">{{t "observability.test"}}</button>
+</form>
+<form hx-post="/admin/ui/observability/targets/delete" hx-target="#observability-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="id" value="{{.ID}}">
+<button type="submit" class="danger">{{t "observability.delete"}}</button>
+</form>
+{{end}}
+</td></tr>
+{{else}}<tr><td colspan="5" class="empty{{if .TargetsError}} failed{{end}}">{{t (or .TargetsError "observability.noTargets")}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "triangle-alert" "Title" "observability.rulesTitle" "Desc" "observability.rulesDesc")}}
+{{if .CanWrite}}
+<form class="form-grid" hx-post="/admin/ui/observability/rules" hx-target="#observability-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "observability.ruleName"}} <input type="text" name="name" required placeholder="Daemon Down"></label>
+<label>{{t "observability.metric"}}
+<select name="metric">
+{{range .Metrics}}<option value="{{.}}">{{.}}</option>{{end}}
+</select></label>
+<label>{{t "observability.operator"}}
+<select name="operator">
+{{range .Operators}}<option value="{{.}}">{{.}}</option>{{end}}
+</select></label>
+<label>{{t "observability.threshold"}} <input type="number" step="any" name="threshold" value="0" required></label>
+<label>{{t "observability.windowSec"}} <input type="number" min="0" name="window_seconds" value="300"></label>
+<label>{{t "observability.cooldownSec"}} <input type="number" min="0" name="cooldown_seconds" value="900"></label>
+<label>{{t "observability.severity"}}
+<select name="severity">
+{{range .Severities}}<option value="{{.}}">{{.}}</option>{{end}}
+</select></label>
+<label>{{t "observability.targetsSelect"}}
+<select name="target_ids" multiple size="3">
+{{range .Targets}}<option value="{{.ID}}">{{.Name}} ({{.Kind}})</option>{{end}}
+</select></label>
+<label class="check"><input type="checkbox" name="enabled" checked> {{t "observability.enabled"}}</label>
+<label class="check"><input type="checkbox" name="notify_resolved" checked> {{t "observability.notifyResolved"}}</label>
+<div class="actions full">
+<button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "plus"}}"/></svg>{{t "observability.addRule"}}</button>
+<button type="button" class="secondary" hx-post="/admin/ui/observability/evaluate" hx-target="#observability-panel" hx-swap="outerHTML"
+        hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>{{t "observability.evaluateNow"}}</button>
+</div>
+</form>
+{{end}}
+<table class="grid">
+<thead><tr><th>{{t "observability.colName"}}</th><th>{{t "observability.colCondition"}}</th><th>{{t "observability.colSeverity"}}</th><th>{{t "observability.colState"}}</th><th>{{t "observability.colLastValue"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Rules}}<tr>
+<td>{{.Name}}</td>
+<td><code>{{.Metric}} {{.Operator}} {{.Threshold}}</code></td>
+<td><span class="badge">{{.Severity}}</span></td>
+<td>{{.State}}</td>
+<td>{{.LastValue}}</td>
+<td class="actions">
+{{if $.CanWrite}}
+<form hx-post="/admin/ui/observability/rules/toggle" hx-target="#observability-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="id" value="{{.ID}}">
+<button type="submit" class="secondary">{{t "observability.toggle"}}</button>
+</form>
+<form hx-post="/admin/ui/observability/rules/delete" hx-target="#observability-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="id" value="{{.ID}}">
+<button type="submit" class="danger">{{t "observability.delete"}}</button>
+</form>
+{{end}}
+</td></tr>
+{{else}}<tr><td colspan="6" class="empty{{if .RulesError}} failed{{end}}">{{t (or .RulesError "observability.noRules")}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "shield-check" "Title" "observability.eventsTitle" "Desc" "observability.eventsDesc")}}
+<table class="grid">
+<thead><tr><th>{{t "observability.colTime"}}</th><th>{{t "observability.colRule"}}</th><th>{{t "observability.colMetric"}}</th><th>{{t "observability.colState"}}</th><th>{{t "observability.colSummary"}}</th><th>{{t "observability.colTarget"}}</th><th>{{t "observability.colDelivery"}}</th></tr></thead>
+<tbody>
+{{range .Events}}<tr>
+<td class="nowrap">{{template "when" .When}}</td>
+<td>{{.RuleName}}</td>
+<td><code>{{.Metric}}</code></td>
+<td><span class="badge">{{.Status}}</span></td>
+<td>{{.Summary}}</td>
+<td>{{.TargetName}}</td>
+<td>{{if .DeliveryOK}}{{t "observability.deliveryOK"}}{{else}}{{t "observability.deliveryFail"}}{{end}}</td>
+</tr>
+{{else}}<tr><td colspan="7" class="empty{{if .EventsError}} failed{{end}}">{{t (or .EventsError "observability.noEvents")}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+</div>{{end}}

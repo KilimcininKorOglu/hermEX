@@ -471,7 +471,7 @@ func verifySystemSettingsCLI(t *testing.T, env *cliTestEnv) {
 	if err := json.Unmarshal([]byte(sysRaw), &sysMap); err != nil {
 		t.Fatalf("unmarshal show-system-settings: %v\n%s", err, sysRaw)
 	}
-	if len(sysMap) != 30 || strings.Contains(sysRaw, "topsecret") {
+	if len(sysMap) != 31 || strings.Contains(sysRaw, "topsecret") {
 		t.Fatalf("show-system-settings keys=%d leaked=%t", len(sysMap), strings.Contains(sysRaw, "topsecret"))
 	}
 	if rawAudit, hasAudit := sysMap["audit_settings"]; !hasAudit || len(rawAudit) == 0 {

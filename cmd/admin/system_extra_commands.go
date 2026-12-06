@@ -222,6 +222,7 @@ func collectCLISystemSettings(dir *directory.SQLDirectory) (map[string]any, erro
 		{"create_defaults", optSysSetting(func() (directory.CreateDefaults, bool, error) { return dir.GetCreateDefaults(0) })},
 		{"tls_settings", optSysSetting(dir.GetTLSSettings)},
 		{"mtasts", optSysSetting(dir.GetMTASTSSettings)},
+		{"observability", readRedactedObservabilityCLI(dir)},
 	}
 	out := make(map[string]any, len(entries))
 	for idx := range entries {

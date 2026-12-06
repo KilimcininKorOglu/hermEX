@@ -591,6 +591,7 @@ func runServe(c *cmdContext) {
 	// rather than rendering the stored toggle as if it were the whole story.
 	srv.SetDigestSigning(cfg.DigestSecret != "")
 	srv.SetNodeID(cfg.NodeIDValue())
+	srv.SetAlertMailSender(newAlertMailSender(dir, cfg))
 	podHandler := buildPodHandler(dir, cfg, router, logger)
 	srv.SetClusterHandler(podHandler)
 	srv.SetBridge(bridge)
@@ -641,6 +642,8 @@ func runServe(c *cmdContext) {
 	// Enforce the audit trail retention window using hash-chain anchor pruning.
 	go runAuditRetention(ctx, dir)
 	go runAdminSessionPrune(ctx, dir)
+	go runAlertEvaluator(ctx, srv, dir, logger)
+	go runAlertRetention(ctx, dir)
 	log.Printf("hermex-admin serving the admin API on %s", addr)
 	// The same liveness and readiness contract every other daemon serves. This
 	// one is the consumer of all of theirs for the Live monitor, and had none of

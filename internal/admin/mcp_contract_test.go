@@ -422,6 +422,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runMigrationToolContracts()
 	env.runOAuthToolContracts()
 	env.runSSOToolContracts()
+	env.runObservabilityToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -1572,6 +1573,14 @@ func assertMCPDomainAdminScope(t *testing.T, env *contractEnv) {
 	callMustFail(t, domSess, "create_alias", map[string]any{"alias": "hijack@contract.test", "main": "bob@other.test"})
 	callMustFail(t, domSess, "update_contact", map[string]any{"email": "ext@otherpartner.test", "displayname": "Hijacked"})
 	callMustFail(t, domSess, "delete_contact", map[string]any{"email": "ext@otherpartner.test"})
+	assertDomainAdminNoSystemObsTools(t, domTools.Tools)
+}
+
+func assertDomainAdminNoSystemObsTools(t *testing.T, tools []*mcp.Tool) {
+	t.Helper()
+	if hasTool(tools, "show_observability_settings") || hasTool(tools, "create_alert_target") || hasTool(tools, "evaluate_alerts") {
+		t.Fatalf("domain-admin MCP token must not expose system observability/alert tools")
+	}
 }
 
 func TestMCPContractDomainAdmin(t *testing.T) {
@@ -1621,6 +1630,9 @@ func TestMCPEmptyListsReturnJSONArray(t *testing.T) {
 		{"list_mail_reports", map[string]any{"kind": "tlsrpt"}},
 		{"list_canned_responses", map[string]any{"domain": "contract.test"}},
 		{"list_migrations", nil},
+		{"list_alert_targets", nil},
+		{"list_alert_rules", nil},
+		{"list_alert_events", nil},
 		{"tail_logs", nil},
 	}
 	for i := range cases {
@@ -1672,4 +1684,72 @@ func TestMCPDelegateAndMListComputedGuards(t *testing.T) {
 
 	callMustFail(t, sess, "set_delegate_access", map[string]any{"email": "alice@contract.test", "grantee": "ghost@contract.test", "access": "read"})
 	callMustFail(t, sess, "set_mlist_members", map[string]any{"listname": "all@contract.test", "members": []string{"alice@contract.test"}})
+}
+
+func (e *contractEnv) runObservabilityToolContracts() {
+	e.t.Helper()
+	otlpSrv := newObservabilityContractHTTPServer(e.t)
+	defer otlpSrv.Close()
+
+	e.callOK("show_observability_settings", nil)
+	callMustFail(e.t, e.sess, "set_observability_settings", map[string]any{
+		"otel_enabled": true, "otel_endpoint": otlpSrv.URL + "/v1/traces", "otel_allow_internal": false,
+	})
+	e.callOK("set_observability_settings", map[string]any{
+		"metrics_enabled": true, "metrics_domain_labels": true,
+		"otel_enabled": true, "otel_endpoint": otlpSrv.URL + "/v1/traces",
+		"otel_insecure": true, "otel_allow_internal": true,
+		"otel_sample_rate": 1.0, "otel_service_prefix": "hermex-contract",
+		"otel_headers": "Authorization: Bearer contract-otel",
+	})
+	e.callOK("test_otlp", nil)
+	tokRaw := e.callOK("rotate_metrics_token", nil)
+	if !strings.Contains(tokRaw, `"token":"hxm_`) {
+		e.t.Fatalf("rotate_metrics_token missing token prefix: %s", tokRaw)
+	}
+	e.callOK("revoke_metrics_token", nil)
+
+	e.runAlertTargetToolContracts(otlpSrv.URL + "/webhook")
+}
+
+func (e *contractEnv) runAlertTargetToolContracts(hookURL string) {
+	e.t.Helper()
+	callMustFail(e.t, e.sess, "create_alert_target", map[string]any{
+		"name": "SSRF Hook", "kind": "webhook", "url": hookURL, "allow_internal": false,
+	})
+	tRaw := e.callOK("create_alert_target", map[string]any{
+		"name": "Contract Hook", "kind": "webhook", "url": hookURL,
+		"secret": "contract-hmac", "allow_internal": true, "enabled": true,
+	})
+	tID := unmarshalJSONID(e.t, tRaw, "create_alert_target")
+	e.callOK("list_alert_targets", nil)
+	e.callOK("update_alert_target", map[string]any{"id": tID, "name": "Contract Hook 2"})
+	e.callOK("test_alert_target", map[string]any{"id": tID})
+
+	e.runAlertRuleToolContracts(tID)
+	e.callOK("delete_alert_target", map[string]any{"id": tID})
+}
+
+func (e *contractEnv) runAlertRuleToolContracts(targetID int64) {
+	e.t.Helper()
+	rRaw := e.callOK("create_alert_rule", map[string]any{
+		"name": "Queue Depth Contract", "metric": "mailq_total", "operator": "gte",
+		"threshold": 0, "severity": "warning", "enabled": true, "target_ids": []int64{targetID},
+	})
+	rID := unmarshalJSONID(e.t, rRaw, "create_alert_rule")
+	e.callOK("list_alert_rules", nil)
+	e.callOK("update_alert_rule", map[string]any{"id": rID, "severity": "critical"})
+	e.callOK("evaluate_alerts", nil)
+	evRaw := e.callOK("list_alert_events", map[string]any{"limit": 20})
+	if !strings.Contains(evRaw, `"Queue Depth Contract"`) {
+		e.t.Fatalf("list_alert_events missing evaluated firing event: %s", evRaw)
+	}
+	e.callOK("delete_alert_rule", map[string]any{"id": rID})
+}
+
+func newObservabilityContractHTTPServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
 }

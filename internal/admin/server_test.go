@@ -276,6 +276,12 @@ type fakeDir struct {
 	ssoReplays             map[string]int64
 	ssoSessions            map[string]directory.SSOSession
 	ssoUsers               map[string]directory.SSOUserResolution
+	obsSettings            *directory.ObservabilitySettings
+	alertTargets           map[int64]directory.AlertTarget
+	alertRules             map[int64]directory.AlertRule
+	alertEvents            []directory.AlertEvent
+	nextAlertID            int64
+	recentLogCounts        map[string]int64
 }
 
 func (f *fakeDir) Authenticate(_, password string) (string, bool) {

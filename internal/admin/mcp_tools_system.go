@@ -164,6 +164,7 @@ func (s *Server) collectSystemSettings() (map[string]any, error) {
 		{"create_defaults", optSetting(func() (directory.CreateDefaults, bool, error) { return s.dir.GetCreateDefaults(0) })},
 		{"tls_settings", optSetting(s.dir.GetTLSSettings)},
 		{"mtasts", optSetting(s.dir.GetMTASTSSettings)},
+		{"observability", s.readRedactedObservabilitySettings},
 	}
 	for i := range entries {
 		v, err := entries[i].fn()
@@ -173,6 +174,14 @@ func (s *Server) collectSystemSettings() (map[string]any, error) {
 		out[entries[i].key] = v
 	}
 	return out, nil
+}
+
+func (s *Server) readRedactedObservabilitySettings() (any, error) {
+	cfg, err := s.dir.GetObservabilitySettings()
+	if err != nil {
+		return nil, err
+	}
+	return redactObservabilitySettings(cfg), nil
 }
 
 func (s *Server) readRedactedGlobalGateway() (any, error) {

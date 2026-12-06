@@ -78,6 +78,7 @@
     "audit": "Audit trail",
     "logs": "Logs",
     "mailboxFailures": "Mailbox failures",
+    "observability": "Observability & Alerts",
     "mcpTokens": "MCP tokens",
     "changePassword": "My account"
   },
@@ -181,7 +182,11 @@
     "servers": "the cluster servers",
     "ssoProvider": "the SSO provider",
     "ssoProviders": "the SSO providers",
-    "ssoBindings": "the SSO domain bindings"
+    "ssoBindings": "the SSO domain bindings",
+    "observability": "the observability settings",
+    "alertTargets": "the alert targets",
+    "alertRules": "the alert rules",
+    "alertEvents": "the alert events"
   },
   "time": {
     "justNow": "just now",
