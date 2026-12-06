@@ -30,7 +30,7 @@ func ParseXOAUTH2(raw string) (OAuthCredentials, bool) {
 		return OAuthCredentials{}, false
 	}
 	var creds OAuthCredentials
-	for _, p := range strings.Split(body, "\x01") {
+	for p := range strings.SplitSeq(body, "\x01") {
 		if !applyXOAUTH2Field(&creds, p) {
 			return OAuthCredentials{}, false
 		}
@@ -96,8 +96,7 @@ func parseOAuthKVList(body, authzid string) (OAuthCredentials, bool, bool) {
 	if body == "" {
 		return creds, false, false
 	}
-	fields := strings.Split(body, "\x01")
-	for _, f := range fields {
+	for f := range strings.SplitSeq(body, "\x01") {
 		if f == "" {
 			return creds, hasAuth, false
 		}

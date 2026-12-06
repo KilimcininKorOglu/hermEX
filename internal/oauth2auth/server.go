@@ -408,7 +408,7 @@ func redirectURIAllowed(allowedList, got string) bool {
 	if err != nil {
 		return false
 	}
-	for _, entry := range strings.Fields(strings.ReplaceAll(allowedList, ",", " ")) {
+	for entry := range strings.FieldsSeq(strings.ReplaceAll(allowedList, ",", " ")) {
 		if entry == got {
 			return true
 		}
