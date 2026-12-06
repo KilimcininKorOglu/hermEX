@@ -27,6 +27,7 @@ import (
 	"hermex/internal/notify"
 	"hermex/internal/oauth2auth"
 	"hermex/internal/objectstore"
+	"hermex/internal/observability"
 	"hermex/internal/pop3"
 	"hermex/internal/serve"
 	"hermex/internal/tlscert"
@@ -72,7 +73,7 @@ func main() {
 	addImplicitTLS(cfg, provider, srv)
 
 	logger.Info(logging.System, "daemon.startup", logging.Fields{"daemon": "pop3", "addr": addr})
-	runUntilSignal(cfg, db, provider, srv, router, logClose)
+	runUntilSignal(cfg, db, dir, logger, provider, srv, router, logClose)
 }
 
 // openDirectory loads the config, opens the directory database and builds the
@@ -179,9 +180,10 @@ func runPOP3SizeMaintenance(logger *logging.Logger, read func() (directory.SizeL
 
 // runUntilSignal serves until a shutdown signal arrives, then drains the server and
 // closes the log sink and the directory database.
-func runUntilSignal(cfg *config.Config, db *sql.DB, provider *tlscert.Provider, srv *pop3.Server, router *cluster.Router, logClose func() error) {
+func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory, logger *logging.Logger, provider *tlscert.Provider, srv *pop3.Server, router *cluster.Router, logClose func() error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	obsClose := observability.StartDaemon(ctx, "pop3", dir, logger)
 	checks := []health.Check{{Name: "directory", Probe: db.PingContext}}
 	if provider.TLSEnabled() {
 		// Report the serving certificate's remaining validity, so a renewal that
@@ -190,7 +192,7 @@ func runUntilSignal(cfg *config.Config, db *sql.DB, provider *tlscert.Provider, 
 	}
 	comps := append([]lifecycle.Component{srv, lifecycle.Loop(router.RunMaintenance)},
 		health.Components(cfg.HealthAddrFor("pop3"), "pop3", checks...)...)
-	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, logClose, db.Close); err != nil {
+	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, logClose, db.Close, func() error { obsClose(); return nil }); err != nil {
 		log.Fatalf("hermex-pop3: %v", err)
 	}
 }

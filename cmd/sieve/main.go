@@ -26,6 +26,7 @@ import (
 	"hermex/internal/notify"
 	"hermex/internal/oauth2auth"
 	"hermex/internal/objectstore"
+	"hermex/internal/observability"
 	"hermex/internal/tlscert"
 )
 
@@ -62,7 +63,7 @@ func main() {
 	log.Printf("hermex-sieve listening on %s", addr)
 
 	logger.Info(logging.System, "daemon.startup", logging.Fields{"daemon": "sieve", "addr": addr})
-	runUntilSignal(cfg, db, provider, srv, router, logClose)
+	runUntilSignal(cfg, db, dir, logger, provider, srv, router, logClose)
 }
 
 func openDirectory(cfgPath string) (*config.Config, *sql.DB, *directory.SQLDirectory, *logging.Logger, func() error) {
@@ -118,16 +119,17 @@ func startTLS(cfg *config.Config, dir *directory.SQLDirectory, logger *logging.L
 	return provider
 }
 
-func runUntilSignal(cfg *config.Config, db *sql.DB, provider *tlscert.Provider, srv *managesieve.Server, router *cluster.Router, logClose func() error) {
+func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory, logger *logging.Logger, provider *tlscert.Provider, srv *managesieve.Server, router *cluster.Router, logClose func() error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	obsClose := observability.StartDaemon(ctx, "sieve", dir, logger)
 	checks := []health.Check{{Name: "directory", Probe: db.PingContext}}
 	if provider.TLSEnabled() {
 		checks = append(checks, tlscert.ExpiryCheck(provider))
 	}
 	comps := append([]lifecycle.Component{srv, lifecycle.Loop(router.RunMaintenance)},
 		health.Components(cfg.HealthAddrFor("sieve"), "sieve", checks...)...)
-	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, logClose, db.Close); err != nil {
+	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, logClose, db.Close, func() error { obsClose(); return nil }); err != nil {
 		log.Fatalf("hermex-sieve: %v", err)
 	}
 }

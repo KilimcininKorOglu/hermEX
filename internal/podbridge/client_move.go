@@ -15,6 +15,13 @@ func (c *Client) AdminHealth(ctx context.Context, nodeID int) (HealthResp, error
 	return resp, err
 }
 
+// AdminMetrics scrapes all local daemon /metrics endpoints on remote nodeID.
+func (c *Client) AdminMetrics(ctx context.Context, nodeID int) (MetricsResp, error) {
+	var resp MetricsResp
+	err := c.postNodeJSON(ctx, nodeID, PathAdminMetrics, struct{}{}, &resp)
+	return resp, err
+}
+
 // AdminMoveStageStream uploads a gzip-compressed tar mailbox snapshot to target nodeID.
 func (c *Client) AdminMoveStageStream(ctx context.Context, nodeID int, maildir, token string, tgz io.Reader) error {
 	baseURL, err := c.resolveNodeBaseURL(nodeID)

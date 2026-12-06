@@ -15,6 +15,7 @@ import (
 
 	"hermex/internal/cluster"
 	"hermex/internal/logging"
+	"hermex/internal/observability"
 )
 
 const (
@@ -305,6 +306,7 @@ func (c *Client) doNodeRequest(ctx context.Context, hc *http.Client, nodeID int,
 	if err := c.stampRequest(req); err != nil {
 		return nil, err
 	}
+	observability.InjectHTTPHeaders(ctx, req.Header)
 	return hc.Do(req)
 }
 

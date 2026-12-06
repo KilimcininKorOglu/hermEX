@@ -81,14 +81,30 @@ type attempt struct {
 // daemon: a credential-stuffing wave has to be answerable by tightening the
 // threshold, and a lockout storm hitting legitimate users by loosening it, without
 // rebuilding and restarting the affected daemon.
+// attempt tracks failures against a single key.
+type authObserverFunc func(subsystem string, locked bool)
+
+var globalAuthObserver atomic.Pointer[authObserverFunc]
+
+// SetGlobalObserver installs an optional callback invoked on login failures and lockouts.
+func SetGlobalObserver(fn func(subsystem string, locked bool)) {
+	if fn == nil {
+		globalAuthObserver.Store(nil)
+		return
+	}
+	wrapped := authObserverFunc(fn)
+	globalAuthObserver.Store(&wrapped)
+}
+
 type Limiter struct {
-	mu       sync.Mutex
-	attempts map[string]*attempt
-	recency  *list.List // keys, most recently failed at the front
-	maxFails atomic.Int64
-	window   atomic.Int64     // rolling window in nanoseconds
-	lockout  atomic.Int64     // cooldown in nanoseconds
-	now      func() time.Time // injectable clock for tests
+	mu        sync.Mutex
+	attempts  map[string]*attempt
+	recency   *list.List // keys, most recently failed at the front
+	maxFails  atomic.Int64
+	window    atomic.Int64     // rolling window in nanoseconds
+	lockout   atomic.Int64     // cooldown in nanoseconds
+	subsystem atomic.Value     // string
+	now       func() time.Time // injectable clock for tests
 }
 
 // Default tuning: five failures inside a fifteen-minute window locks the key out
@@ -140,6 +156,18 @@ func (l *Limiter) MaxFails() int          { return int(l.maxFails.Load()) }
 func (l *Limiter) Window() time.Duration  { return time.Duration(l.window.Load()) }
 func (l *Limiter) Lockout() time.Duration { return time.Duration(l.lockout.Load()) }
 
+// SetSubsystem labels authentication metrics emitted by this limiter.
+func (l *Limiter) SetSubsystem(name string) {
+	l.subsystem.Store(name)
+}
+
+func (l *Limiter) subsystemName() string {
+	if v, ok := l.subsystem.Load().(string); ok && v != "" {
+		return v
+	}
+	return "auth"
+}
+
 // Allowed reports whether a login attempt from addr for account may proceed. Both
 // axes are checked and either one locked out refuses the attempt. An empty axis
 // (the caller could not identify that side) is skipped, so the limiter never
@@ -168,15 +196,18 @@ func (l *Limiter) allowedKey(key string) bool {
 // ignored.
 func (l *Limiter) Fail(addr, account string) {
 	maxFails := l.maxFails.Load()
-	l.failKey(ipKey(addr), maxFails*ipFailFactor, accountKey(account))
-	l.failKey(accountKey(account), maxFails, "")
+	lockedIP := l.failKey(ipKey(addr), maxFails*ipFailFactor, accountKey(account))
+	lockedAcct := l.failKey(accountKey(account), maxFails, "")
+	if p := globalAuthObserver.Load(); p != nil && *p != nil {
+		(*p)(l.subsystemName(), lockedIP || lockedAcct)
+	}
 }
 
 // failKey records one failed attempt for one axis, locking it out at maxFails. On
 // the address axis owner names the account the failure was for ("" when none).
-func (l *Limiter) failKey(key string, maxFails int64, owner string) {
+func (l *Limiter) failKey(key string, maxFails int64, owner string) bool {
 	if key == "" {
-		return
+		return false
 	}
 	now := l.now()
 	window, lockout := time.Duration(l.window.Load()), time.Duration(l.lockout.Load())
@@ -201,7 +232,9 @@ func (l *Limiter) failKey(key string, maxFails int64, owner string) {
 	}
 	if int64(a.count) >= maxFails {
 		a.lockedUntil = now.Add(lockout)
+		return true
 	}
+	return false
 }
 
 // Succeed clears the account's own counter and removes from the address's counter

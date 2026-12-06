@@ -99,6 +99,9 @@ func newBridgeHarness(t *testing.T, nodeID int) *bridgeHarness {
 		FreeBusy: func(_ *objectstore.Store, s, e time.Time, _ bool) ([]FreeBusyEvent, error) {
 			return []FreeBusyEvent{{StartTime: s.UTC().Format(time.RFC3339), EndTime: e.UTC().Format(time.RFC3339), BusyType: "Busy", Status: 2}}, nil
 		},
+		MetricsScrape: func(_ context.Context) ([]NamedMetricStream, error) {
+			return []NamedMetricStream{{Service: "imap", Body: "# TYPE sample_g gauge\nsample_g 1\n"}}, nil
+		},
 	})
 	ts := httptest.NewTLSServer(h)
 	t.Cleanup(ts.Close)
@@ -338,6 +341,10 @@ func assertAdminOpsAndBackupStream(t *testing.T, ctx context.Context, bh *bridge
 	var tgz bytes.Buffer
 	mustBridgeOK(t, "StreamBackupArchive", bh.client.StreamBackupArchive(ctx, 1, BackupStreamReq{NodeID: 1, TargetMaildir: bh.bobDir}, &tgz))
 	assertTarGzContains(t, &tgz, "objects.sqlite3")
+	mresp, err := bh.client.AdminMetrics(ctx, 1)
+	if err != nil || mresp.NodeID != 1 || len(mresp.Streams) != 1 || mresp.Streams[0].Service != "imap" {
+		t.Fatalf("AdminMetrics = (%+v, %v)", mresp, err)
+	}
 }
 
 func assertTarGzContains(t *testing.T, tgz *bytes.Buffer, wantSuffix string) {

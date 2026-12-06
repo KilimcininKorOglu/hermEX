@@ -19,6 +19,13 @@ import (
 // waits for the active handlers under the caller's deadline. New handlers can
 // only start while not draining, the draining flag and the wait-group's Add are
 // serialized by the same mutex, so no Add ever races the drain's Wait.
+type ConnObserver interface {
+	OnAccept()
+	OnClose()
+	OnRefuse()
+	OnPanic()
+}
+
 type ConnGroup struct {
 	mu        sync.Mutex
 	listeners []net.Listener
@@ -27,6 +34,21 @@ type ConnGroup struct {
 	gate      Gate
 	refuse    func(net.Conn)
 	onPanic   func(remote string, v any, stack []byte)
+	observer  ConnObserver
+}
+
+// SetObserver installs optional connection metrics callbacks. Call before Start.
+func (g *ConnGroup) SetObserver(obs ConnObserver) {
+	g.mu.Lock()
+	g.observer = obs
+	g.mu.Unlock()
+}
+
+func (g *ConnGroup) currentObserver() ConnObserver {
+	g.mu.Lock()
+	obs := g.observer
+	g.mu.Unlock()
+	return obs
 }
 
 // panicStackBytes bounds the stack trace a recovered panic records. A trace long
@@ -57,6 +79,9 @@ func (g *ConnGroup) guard(handle func(net.Conn), nc net.Conn) {
 		v := recover()
 		if v == nil {
 			return
+		}
+		if obs := g.currentObserver(); obs != nil {
+			obs.OnPanic()
 		}
 		closeConn(nc)
 		g.mu.Lock()
@@ -145,8 +170,12 @@ func (g *ConnGroup) Serve(l net.Listener, handle func(net.Conn)) error {
 		g.handlers.Add(1)
 		g.mu.Unlock()
 
+		obs := g.currentObserver()
 		release, admitted := admit(gate, nc)
 		if !admitted {
+			if obs != nil {
+				obs.OnRefuse()
+			}
 			// The refusal writes to the connection, so it runs on its own goroutine:
 			// a client that never reads would otherwise stall the accept loop. It is
 			// still tracked, so Shutdown waits for it.
@@ -156,9 +185,15 @@ func (g *ConnGroup) Serve(l net.Listener, handle func(net.Conn)) error {
 			}()
 			continue
 		}
+		if obs != nil {
+			obs.OnAccept()
+		}
 		go func() {
 			defer g.handlers.Done()
 			defer release()
+			if obs != nil {
+				defer obs.OnClose()
+			}
 			g.guard(handle, nc)
 		}()
 	}

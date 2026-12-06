@@ -20,11 +20,13 @@ import (
 	"time"
 
 	"github.com/emersion/go-msgauth/dmarc"
+	"go.opentelemetry.io/otel/attribute"
 
 	"hermex/internal/dane"
 	"hermex/internal/lifecycle"
 	"hermex/internal/logging"
 	"hermex/internal/mtasts"
+	"hermex/internal/observability"
 	"hermex/internal/tlsrpt"
 )
 
@@ -407,9 +409,13 @@ func (w *Worker) attempt(it Item, now time.Time) (bool, error) {
 	if !claimed {
 		return false, nil
 	}
+	_, span := observability.StartSpan(context.Background(), "relay.deliver",
+		attribute.String("recipient.domain", rcptDomain(it.Recipient)),
+	)
 	// A panic while delivering this recipient is its failed attempt, not the end of
 	// the daemon: the row is still queued, so a crash would repeat on every start.
 	e := lifecycle.Contain(func() error { return w.deliver(it) })
+	observability.EndSpan(span, e)
 	if e == nil {
 		if se := w.settleDelivered(it); se != nil {
 			return false, se
@@ -436,6 +442,7 @@ func (w *Worker) settleHeld(it Item, e error) error {
 	if he := w.Spool.Hold(it.RecipientID, "held after an internal error: "+e.Error()); he != nil {
 		return he
 	}
+	observability.RecordRelayDelivery("held", rcptDomain(it.Recipient))
 	fields := logging.Fields{"from": it.From, "attempts": it.Attempts}
 	if pe, ok := errors.AsType[*lifecycle.PanicError](e); ok {
 		fields["stack"] = string(pe.Stack)
@@ -456,6 +463,7 @@ func (w *Worker) settleDelivered(it Item) error {
 	if se := w.Spool.Sent(it.RecipientID); se != nil {
 		return se
 	}
+	observability.RecordRelayDelivery("delivered", rcptDomain(it.Recipient))
 	w.log(logging.LevelInfo, "relay.sent", it, nil)
 	return nil
 }
@@ -470,6 +478,7 @@ func (w *Worker) settleFailure(it Item, now time.Time, e error) error {
 	if re := w.Spool.Retry(it.RecipientID, now.Add(w.retryDelay(it.Attempts)), e.Error()); re != nil {
 		return re
 	}
+	observability.RecordRelayDelivery("deferred", rcptDomain(it.Recipient))
 	w.log(logging.LevelWarn, "relay.defer", it, e)
 	return nil
 }
@@ -482,13 +491,23 @@ func (w *Worker) settleFailure(it Item, now time.Time, e error) error {
 func (w *Worker) settleGiveUp(it Item, now time.Time, e error) error {
 	be := w.giveUp(it, e)
 	if be == nil {
+		observability.RecordRelayDelivery("bounced", rcptDomain(it.Recipient))
 		return w.Spool.Fail(it.RecipientID)
 	}
 	if re := w.Spool.Retry(it.RecipientID, now.Add(bounceRetryBackoff), "bounce undeliverable: "+be.Error()); re != nil {
 		return re
 	}
+	observability.RecordRelayDelivery("deferred", rcptDomain(it.Recipient))
 	w.log(logging.LevelError, "relay.bounce.stuck", it, be)
 	return nil
+}
+
+func rcptDomain(addr string) string {
+	_, dom, ok := strings.Cut(addr, "@")
+	if !ok {
+		return ""
+	}
+	return dom
 }
 
 // errInterruptedDelivery is the cause reported to the sender for a delivery whose

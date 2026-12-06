@@ -24,6 +24,7 @@ import (
 	"hermex/internal/lifecycle"
 	"hermex/internal/logging"
 	"hermex/internal/notifyd"
+	"hermex/internal/observability"
 	"hermex/internal/serve"
 )
 
@@ -62,9 +63,10 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	obsClose := observability.StartDaemon(ctx, "notify", dir, logger)
 	log.Printf("hermex-notify listening on %s", addr)
 	comps := append([]lifecycle.Component{hs, srv.BusComponent()}, health.Components(cfg.HealthAddrFor("notify"), "notify")...)
-	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, db.Close, logClose); err != nil {
+	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, db.Close, logClose, func() error { obsClose(); return nil }); err != nil {
 		log.Fatalf("hermex-notify: %v", err)
 	}
 }

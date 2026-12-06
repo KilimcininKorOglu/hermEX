@@ -23,6 +23,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
 
+	"hermex/internal/authlimit"
 	"hermex/internal/buildinfo"
 	"hermex/internal/directory"
 	"hermex/internal/logging"
@@ -281,6 +282,13 @@ func TestOTLP(ctx context.Context, service string, cfg directory.ObservabilitySe
 func StartDaemon(ctx context.Context, service string, src SettingsSource, logger *logging.Logger) func() {
 	initPropagator()
 	InitService(service, buildinfo.Display(), buildinfo.Revision())
+	logging.SetDropObserver(RecordLogDropped)
+	authlimit.SetGlobalObserver(func(sub string, locked bool) {
+		RecordAuthFailure(sub)
+		if locked {
+			RecordAuthLockout(sub)
+		}
+	})
 	if src == nil {
 		return func() {}
 	}

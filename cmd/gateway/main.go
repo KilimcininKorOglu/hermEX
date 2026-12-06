@@ -36,6 +36,7 @@ import (
 	"hermex/internal/lifecycle"
 	"hermex/internal/logging"
 	"hermex/internal/oauth2auth"
+	"hermex/internal/observability"
 	"hermex/internal/serve"
 	"hermex/internal/tlscert"
 )
@@ -99,6 +100,7 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	obsClose := observability.StartDaemon(ctx, "gateway", dir, logger)
 	log.Printf("hermex-gateway listening on %s", addr)
 	// Report the front door certificate's remaining validity, so a renewal that
 	// failed shows as degraded before clients start failing handshakes. Only the
@@ -119,7 +121,7 @@ func main() {
 		}
 		comps = append(comps, rs)
 	}
-	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, logClose, db.Close); err != nil {
+	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, logClose, db.Close, func() error { obsClose(); return nil }); err != nil {
 		log.Fatalf("hermex-gateway: %v", err)
 	}
 }

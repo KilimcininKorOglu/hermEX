@@ -26,6 +26,7 @@ import (
 	"hermex/internal/mta"
 	"hermex/internal/notify"
 	"hermex/internal/objectstore"
+	"hermex/internal/observability"
 	"hermex/internal/podbridge"
 )
 
@@ -127,9 +128,10 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	obsClose := observability.StartDaemon(ctx, "fetchmail", dir, logger)
 	comps := append([]lifecycle.Component{worker, lifecycle.Loop(router.RunMaintenance)},
 		health.Components(cfg.HealthAddrFor("fetchmail"), "fetchmail", health.Check{Name: "directory", Probe: db.PingContext})...)
-	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, logClose, db.Close); err != nil {
+	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, logClose, db.Close, func() error { obsClose(); return nil }); err != nil {
 		log.Fatalf("hermex-fetchmail: %v", err)
 	}
 }

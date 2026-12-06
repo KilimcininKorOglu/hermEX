@@ -13,6 +13,7 @@ import (
 
 	"hermex/internal/buildinfo"
 	"hermex/internal/lifecycle"
+	"hermex/internal/observability"
 )
 
 // Check is an optional readiness probe, typically a database ping, that reports
@@ -67,6 +68,7 @@ func Handler(service, version string, started time.Time, checks ...Check) http.H
 			log.Printf("health: encode /healthz response for %s: %v", service, err)
 		}
 	})
+	mux.Handle("GET /metrics", observability.MetricsHandler())
 	return mux
 }
 

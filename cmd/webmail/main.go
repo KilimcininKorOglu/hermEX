@@ -30,6 +30,7 @@ import (
 	"hermex/internal/notify"
 	"hermex/internal/oauth2auth"
 	"hermex/internal/objectstore"
+	"hermex/internal/observability"
 	"hermex/internal/podbridge"
 	"hermex/internal/publicfolder"
 	"hermex/internal/relay"
@@ -199,6 +200,7 @@ func startTLS(cfg *config.Config, dir *directory.SQLDirectory, logger *logging.L
 func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory, logger *logging.Logger, provider *tlscert.Provider, router *cluster.Router, api *webmailapi.Server, hs lifecycle.Component, cleanups ...func() error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	obsClose := observability.StartDaemon(ctx, "webmail", dir, logger)
 	// Web push: poll push subscribers' inboxes and notify their devices of new mail.
 	api.StartPushPoller(ctx, 15*time.Second)
 	go runWebmailSessionPrune(ctx, dir, logger)
@@ -212,7 +214,7 @@ func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory,
 	comps := append([]lifecycle.Component{hs, lifecycle.Loop(router.RunMaintenance)},
 		health.Components(cfg.HealthAddrFor("webmail"), "webmail", checks...)...)
 	cleanups = append([]func() error{api.FlushPendingUndo}, cleanups...)
-	cleanups = append(cleanups, db.Close)
+	cleanups = append(cleanups, db.Close, func() error { obsClose(); return nil })
 	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, cleanups...); err != nil {
 		log.Fatalf("hermex-webmail: %v", err)
 	}

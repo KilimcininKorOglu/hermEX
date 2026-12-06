@@ -14,6 +14,7 @@ import (
 	"hermex/internal/directory"
 	"hermex/internal/lifecycle"
 	"hermex/internal/logging"
+	"hermex/internal/observability"
 )
 
 // SieveSettingsDir provides live-polled ManageSieve quota and redirect limits.
@@ -67,12 +68,14 @@ func (s *Server) AddListener(l net.Listener) { s.conns.AddListener(l) }
 // Start serves all registered listeners until Shutdown.
 func (s *Server) Start() error {
 	s.conns.SetPanicHandler(s.logConnPanic)
+	s.conns.SetObserver(observability.NewTCPObserver("sieve"))
 	return s.conns.Start(s.handle)
 }
 
 // Serve accepts connections on l until closed; used directly by unit tests.
 func (s *Server) Serve(l net.Listener) error {
 	s.conns.SetPanicHandler(s.logConnPanic)
+	s.conns.SetObserver(observability.NewTCPObserver("sieve"))
 	return s.conns.Serve(l, s.handle)
 }
 

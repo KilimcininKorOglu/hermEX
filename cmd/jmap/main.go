@@ -28,6 +28,7 @@ import (
 	"hermex/internal/notify"
 	"hermex/internal/oauth2auth"
 	"hermex/internal/objectstore"
+	"hermex/internal/observability"
 	"hermex/internal/podbridge"
 	"hermex/internal/relay"
 	"hermex/internal/sendas"
@@ -88,7 +89,7 @@ func main() {
 
 	logger.Info(logging.System, "daemon.startup", logging.Fields{"daemon": "jmap", "addr": addr})
 	log.Printf("hermex-jmap listening on %s", addr)
-	runUntilSignal(cfg, db, provider, router, hs, spool.Close, logClose)
+	runUntilSignal(cfg, db, dir, logger, provider, router, hs, spool.Close, logClose)
 }
 
 func openDirectory(cfgPath string) (*config.Config, *sql.DB, *directory.SQLDirectory, *logging.Logger, func() error) {
@@ -136,16 +137,17 @@ func startTLS(cfg *config.Config, dir *directory.SQLDirectory, logger *logging.L
 	return provider
 }
 
-func runUntilSignal(cfg *config.Config, db *sql.DB, provider *tlscert.Provider, router *cluster.Router, hs lifecycle.Component, cleanups ...func() error) {
+func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory, logger *logging.Logger, provider *tlscert.Provider, router *cluster.Router, hs lifecycle.Component, cleanups ...func() error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	obsClose := observability.StartDaemon(ctx, "jmap", dir, logger)
 	checks := []health.Check{{Name: "directory", Probe: db.PingContext}}
 	if provider.TLSEnabled() {
 		checks = append(checks, tlscert.ExpiryCheck(provider))
 	}
 	comps := append([]lifecycle.Component{hs, lifecycle.Loop(router.RunMaintenance)},
 		health.Components(cfg.HealthAddrFor("jmap"), "jmap", checks...)...)
-	cleanups = append(cleanups, db.Close)
+	cleanups = append(cleanups, db.Close, func() error { obsClose(); return nil })
 	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, cleanups...); err != nil {
 		log.Fatalf("hermex-jmap: %v", err)
 	}

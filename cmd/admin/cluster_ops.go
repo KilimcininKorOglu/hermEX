@@ -134,6 +134,7 @@ func buildPodHandler(dir *directory.SQLDirectory, cfg *config.Config, router *cl
 		FreeBusy:          adminPodFreeBusy,
 		ModerationDeliver: adminPodModerationDeliver(dir),
 		HealthProbe:       adminPodHealthProbe(dir, cfg),
+		MetricsScrape:     adminPodMetricsScrape(dir, cfg),
 		ExtraRoots:        cfg.DataPartitions,
 	})
 }
@@ -157,6 +158,51 @@ func adminPodHealthProbe(dir *directory.SQLDirectory, cfg *config.Config) podbri
 		wg.Wait()
 		return out, nil
 	}
+}
+
+func adminPodMetricsScrape(dir *directory.SQLDirectory, cfg *config.Config) podbridge.MetricsScrapeFunc {
+	return func(ctx context.Context) ([]podbridge.NamedMetricStream, error) {
+		targets, err := resolveStatusTargets(dir, cfg)
+		if err != nil {
+			return nil, err
+		}
+		client := &http.Client{Timeout: 3 * time.Second}
+		out := make([]podbridge.NamedMetricStream, len(targets))
+		var wg sync.WaitGroup
+		for i := range targets {
+			wg.Add(1)
+			go func(idx int, t directory.HealthTarget) {
+				defer wg.Done()
+				out[idx] = scrapeOneHealthTarget(ctx, client, t)
+			}(i, targets[i])
+		}
+		wg.Wait()
+		var streams []podbridge.NamedMetricStream
+		for _, item := range out {
+			if item.Body != "" {
+				streams = append(streams, item)
+			}
+		}
+		return streams, nil
+	}
+}
+
+func scrapeOneHealthTarget(ctx context.Context, client *http.Client, t directory.HealthTarget) podbridge.NamedMetricStream {
+	metricsURL := strings.TrimRight(strings.TrimSuffix(strings.TrimSpace(t.URL), "/healthz"), "/") + "/metrics"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, metricsURL, nil)
+	if err != nil {
+		return podbridge.NamedMetricStream{}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return podbridge.NamedMetricStream{}
+	}
+	raw, rerr := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
+	cerr := resp.Body.Close()
+	if rerr != nil || cerr != nil || resp.StatusCode != http.StatusOK {
+		return podbridge.NamedMetricStream{}
+	}
+	return podbridge.NamedMetricStream{Service: t.Name, Body: string(raw)}
 }
 
 func optionalInternalPodComponent(

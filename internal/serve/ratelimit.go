@@ -7,6 +7,8 @@ import (
 
 	"hermex/internal/clientnet"
 	"hermex/internal/httplimit"
+	"hermex/internal/logging"
+	"hermex/internal/observability"
 )
 
 // clientKey is the client the limiter counts a request against (clientnet.Key):
@@ -40,7 +42,7 @@ func stripForwardedFor(h http.Handler, trust func(*http.Request) bool) http.Hand
 // authenticated user: this middleware runs before any handler has verified
 // credentials, so keying on a claimed identity would let anyone exhaust another
 // account's budget by sending requests in its name.
-func rateLimitMiddleware(h http.Handler, limiter *httplimit.Limiter) http.Handler {
+func rateLimitMiddleware(h http.Handler, limiter *httplimit.Limiter, subsystem logging.Subsystem) http.Handler {
 	if limiter == nil {
 		return h
 	}
@@ -50,6 +52,7 @@ func rateLimitMiddleware(h http.Handler, limiter *httplimit.Limiter) http.Handle
 			h.ServeHTTP(w, r)
 			return
 		}
+		observability.RecordHTTPRateLimit(string(subsystem))
 		secs := int(retryAfter / time.Second)
 		if retryAfter%time.Second != 0 {
 			secs++ // round up, so a client that waits exactly this long is admitted

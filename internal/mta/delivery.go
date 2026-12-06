@@ -29,6 +29,7 @@ import (
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
+	"hermex/internal/observability"
 	"hermex/internal/relay"
 	"hermex/internal/sendas"
 	"hermex/internal/smtp"
@@ -769,6 +770,11 @@ func (s *session) scoreInbound(raw []byte, received time.Time) scoring {
 	if s.logger != nil {
 		s.logger.Emit(logging.Event{Level: logging.LevelInfo, Subsystem: logging.MTA, Name: "spam.scored", RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from, "score": sc.verdict.Score, "spam": sc.verdict.Spam, "reasons": reasons}})
 	}
+	verdictLabel := "ham"
+	if sc.verdict.Spam {
+		verdictLabel = "spam"
+	}
+	observability.RecordAntispam(verdictLabel, string(sc.verdict.SPF), string(sc.verdict.DKIM), string(sc.verdict.DMARC))
 	s.recordVerdict(sc.verdict, ip, reasons, received)
 	s.recordDMARC(sc, ip, received)
 	return sc
@@ -818,17 +824,21 @@ func (s *session) deliverTargets(sc scoring, received time.Time) error {
 			continue
 		}
 		if err := deliver(s.accounts, s.from, t.addr, t.path, tRaw, received, tFolder); err != nil {
+			observability.RecordMTADelivery("deferred", addrDomain(t.addr))
 			s.logDeliveryFailure(t, err)
 			return &smtp.TempError{Message: "4.3.0 could not deliver the message, please retry later"}
 		}
+		observability.RecordMTADelivery("delivered", addrDomain(t.addr))
 		s.logger.Emit(logging.Event{Level: logging.LevelInfo, Subsystem: logging.MTA, Name: "delivery.ok", User: t.addr, RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from}})
 	}
 	if err := flushRemoteBatches(batches, s.from, received); err != nil {
+		observability.RecordMTADelivery("deferred", "")
 		s.logDeliveryFailure(target{addr: "remote-batch", path: ""}, err)
 		return &smtp.TempError{Message: "4.3.0 could not deliver the message, please retry later"}
 	}
 	for _, items := range batches {
 		for idx := range items {
+			observability.RecordMTADelivery("delivered", addrDomain(items[idx].Address))
 			s.logger.Emit(logging.Event{Level: logging.LevelInfo, Subsystem: logging.MTA, Name: "delivery.ok", User: items[idx].Address, RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from}})
 		}
 	}
@@ -846,7 +856,16 @@ func (s *session) logDeliveryFailure(t target, err error) {
 	if !objectstore.IsPermanentDBFailure(err) {
 		return
 	}
+	observability.RecordMailboxFailure()
 	s.logger.Emit(logging.Event{Level: logging.LevelError, Subsystem: logging.MTA, Name: "delivery.mailbox_unusable", User: t.addr, RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from, "mailbox": t.path}, Err: err.Error()})
+}
+
+func addrDomain(addr string) string {
+	_, dom, ok := strings.Cut(addr, "@")
+	if !ok {
+		return ""
+	}
+	return dom
 }
 
 // markDeliveryHeaders prepends delivery headers for catch-all and subaddressed deliveries.

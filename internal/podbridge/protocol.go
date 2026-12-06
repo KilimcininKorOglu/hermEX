@@ -61,6 +61,8 @@ const (
 	PathAdminBayesCollect = "/_internal/cluster/pod/admin/bayes-collect"
 	// PathAdminHealth queries a pod's local daemon /healthz endpoints.
 	PathAdminHealth = "/_internal/cluster/pod/admin/health"
+	// PathAdminMetrics scrapes a pod's local daemon /metrics endpoints.
+	PathAdminMetrics = "/_internal/cluster/pod/admin/metrics"
 	// PathAdminMoveStage streams a mailbox tar.gz archive into a target staging directory.
 	PathAdminMoveStage = "/_internal/cluster/pod/admin/mailbox-move-stage"
 	// PathAdminMoveCommit verifies a staged mailbox and swaps it atomically into place.
@@ -424,6 +426,18 @@ type HealthProbeItem struct {
 type HealthResp struct {
 	NodeID  int               `json:"node_id"`
 	Results []HealthProbeItem `json:"results,omitempty"`
+}
+
+// NamedMetricStream carries one local daemon's /metrics exposition payload.
+type NamedMetricStream struct {
+	Service string `json:"service"`
+	Body    string `json:"body"`
+}
+
+// MetricsResp returns scraped local daemon Prometheus exposition payloads for one pod.
+type MetricsResp struct {
+	NodeID  int                 `json:"node_id"`
+	Streams []NamedMetricStream `json:"streams,omitempty"`
 }
 
 // MoveCommitReq finalizes or aborts a staged mailbox move on the target pod.

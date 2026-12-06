@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"hermex/internal/logging"
+	"hermex/internal/observability"
 )
 
 // userKey addresses the per-request identity slot in the request context.
@@ -79,6 +80,7 @@ func logMiddleware(h http.Handler, logger *logging.Logger, subsystem logging.Sub
 		// otherwise flush the headers without it.
 		if rid != "" {
 			w.Header().Set("X-Request-Id", rid)
+			r.Header.Set("X-Request-Id", rid)
 		}
 		acting := &requestUser{}
 		r = r.WithContext(context.WithValue(r.Context(), userKey{}, acting))
@@ -88,6 +90,14 @@ func logMiddleware(h http.Handler, logger *logging.Logger, subsystem logging.Sub
 		if reported := acting.get(); reported != "" {
 			user = reported
 		}
+		fields := logging.Fields{
+			"method": r.Method,
+			"path":   r.URL.Path,
+			"status": rec.status,
+		}
+		if tid := observability.TraceIDFromContext(r.Context()); tid != "" {
+			fields["trace_id"] = tid
+		}
 		logger.Emit(logging.Event{
 			Level:      levelForStatus(rec.status),
 			Subsystem:  subsystem,
@@ -96,11 +106,7 @@ func logMiddleware(h http.Handler, logger *logging.Logger, subsystem logging.Sub
 			RemoteAddr: ClientAddr(r),
 			RequestID:  rid,
 			DurationMs: time.Since(start).Milliseconds(),
-			Fields: logging.Fields{
-				"method": r.Method,
-				"path":   r.URL.Path,
-				"status": rec.status,
-			},
+			Fields:     fields,
 		})
 	})
 }

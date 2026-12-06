@@ -41,6 +41,7 @@ import (
 	"hermex/internal/notify"
 	"hermex/internal/oauth2auth"
 	"hermex/internal/objectstore"
+	"hermex/internal/observability"
 	"hermex/internal/podbridge"
 	"hermex/internal/relay"
 	"hermex/internal/sendas"
@@ -754,6 +755,7 @@ func (d *mtaDaemon) run(provider *tlscert.Provider, comps []lifecycle.Component,
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	obsClose := observability.StartDaemon(ctx, "mta", d.dir, d.logger)
 	checks := []health.Check{{Name: "directory", Probe: d.db.PingContext}}
 	if provider.TLSEnabled() {
 		// Report the serving certificate's remaining validity, so a renewal that
@@ -761,7 +763,7 @@ func (d *mtaDaemon) run(provider *tlscert.Provider, comps []lifecycle.Component,
 		checks = append(checks, tlscert.ExpiryCheck(provider))
 	}
 	comps = append(comps, health.Components(d.cfg.HealthAddrFor("mta"), "mta", checks...)...)
-	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, d.spool.Close, d.logClose, d.db.Close); err != nil {
+	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, d.spool.Close, d.logClose, d.db.Close, func() error { obsClose(); return nil }); err != nil {
 		log.Fatalf("hermex-mta: %v", err)
 	}
 }

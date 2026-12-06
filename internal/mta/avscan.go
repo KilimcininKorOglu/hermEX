@@ -15,6 +15,7 @@ import (
 	"hermex/internal/atomicfile"
 	"hermex/internal/directory"
 	"hermex/internal/logging"
+	"hermex/internal/observability"
 )
 
 // virusBlocked is the error a submission returns when its message was quarantined.
@@ -183,6 +184,7 @@ func scanMessageLabelled(accounts directory.Accounts, mode avMode, from string, 
 	}
 
 	if len(raw) > av.maxScan {
+		observability.RecordAVScan("skipped")
 		av.emit(logging.LevelWarn, "av.skip.toolarge", from, logging.Fields{"bytes": len(raw)})
 		return avProceed
 	}
@@ -192,6 +194,7 @@ func scanMessageLabelled(accounts directory.Accounts, mode avMode, from string, 
 		return decision
 	}
 	if res.Clean {
+		observability.RecordAVScan("clean")
 		return avProceed
 	}
 
@@ -210,6 +213,7 @@ func scanMessageLabelled(accounts directory.Accounts, mode avMode, from string, 
 	}
 	id, qerr := av.dir.QuarantineMessage(entry)
 	if qerr != nil {
+		observability.RecordAVScan("error")
 		av.emit(logging.LevelError, "av.quarantine.fail", from, logging.Fields{"virus": res.VirusName, "err": qerr.Error()})
 		// Never deliver a known virus: defer inbound (retry), drop authenticated.
 		if mode == avInboundSMTP {
@@ -218,6 +222,7 @@ func scanMessageLabelled(accounts directory.Accounts, mode avMode, from string, 
 		return avHandled
 	}
 	av.fileQuarantine(accounts, id, entry, raw, when)
+	observability.RecordAVScan("infected")
 	av.emit(logging.LevelWarn, "av.quarantined", from, logging.Fields{"id": id, "virus": res.VirusName, "direction": direction})
 	return avHandled
 }
@@ -228,6 +233,7 @@ func scanMessageLabelled(accounts directory.Accounts, mode avMode, from string, 
 func (av *avConfig) scanRaw(mode avMode, from string, raw []byte) (res antivirus.Result, failed bool, decision avDecision) {
 	res, err := av.scanner.Scan(raw)
 	if scanIncomplete(res, err) {
+		observability.RecordAVScan("unavailable")
 		av.emit(logging.LevelError, "av.scanner.unavailable", from, logging.Fields{"err": err.Error()})
 		if mode == avInboundSMTP {
 			return res, true, avTempFail
@@ -235,6 +241,7 @@ func (av *avConfig) scanRaw(mode avMode, from string, raw []byte) (res antivirus
 		return res, true, avProceed // authenticated submission and fetchmail fail open
 	}
 	if err != nil {
+		observability.RecordAVScan("error")
 		// clamd named a virus and the connection then failed: the verdict stands.
 		av.emit(logging.LevelError, "av.scanner.error", from, logging.Fields{"err": err.Error(), "virus": res.VirusName})
 	}

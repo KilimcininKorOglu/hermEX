@@ -31,6 +31,7 @@ import (
 	"hermex/internal/notify"
 	"hermex/internal/oauth2auth"
 	"hermex/internal/objectstore"
+	"hermex/internal/observability"
 	"hermex/internal/podbridge"
 	"hermex/internal/relay"
 	"hermex/internal/sendas"
@@ -115,7 +116,7 @@ func main() {
 
 	logger.Info(logging.System, "daemon.startup", logging.Fields{"daemon": "mapihttp", "addr": addr})
 	log.Printf("hermex-mapi listening on %s", addr)
-	runUntilSignal(cfg, db, provider, router, srv, hs, spool.Close, logClose)
+	runUntilSignal(cfg, db, dir, logger, provider, router, srv, hs, spool.Close, logClose)
 }
 
 // orDefault returns v, or fallback when v is empty.
@@ -183,9 +184,10 @@ func startTLS(cfg *config.Config, dir *directory.SQLDirectory, logger *logging.L
 
 // runUntilSignal starts the session maintenance and serves until a shutdown signal
 // arrives, then drains the server and runs the cleanups in order.
-func runUntilSignal(cfg *config.Config, db *sql.DB, provider *tlscert.Provider, router *cluster.Router, srv *mapihttp.Server, hs lifecycle.Component, cleanups ...func() error) {
+func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory, logger *logging.Logger, provider *tlscert.Provider, router *cluster.Router, srv *mapihttp.Server, hs lifecycle.Component, cleanups ...func() error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	obsClose := observability.StartDaemon(ctx, "mapihttp", dir, logger)
 	// Reclaim sessions whose client vanished without Disconnect; each one otherwise
 	// pins an open mailbox store for the life of the process.
 	go srv.RunSessionMaintenance(ctx)
@@ -197,7 +199,7 @@ func runUntilSignal(cfg *config.Config, db *sql.DB, provider *tlscert.Provider, 
 	}
 	comps := append([]lifecycle.Component{hs, lifecycle.Loop(router.RunMaintenance)},
 		health.Components(cfg.HealthAddrFor("mapi"), "mapi", checks...)...)
-	cleanups = append(cleanups, db.Close)
+	cleanups = append(cleanups, db.Close, func() error { obsClose(); return nil })
 	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, cleanups...); err != nil {
 		log.Fatalf("hermex-mapi: %v", err)
 	}

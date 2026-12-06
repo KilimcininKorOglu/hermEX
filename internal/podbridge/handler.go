@@ -18,6 +18,7 @@ import (
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
+	"hermex/internal/observability"
 	"hermex/internal/publicfolder"
 )
 
@@ -38,6 +39,9 @@ type FreeBusyFunc func(st *objectstore.Store, start, end time.Time, detailed boo
 
 // HealthProbeFunc probes all local daemons running on a pod.
 type HealthProbeFunc func(ctx context.Context) ([]HealthProbeItem, error)
+
+// MetricsScrapeFunc scrapes all local daemon /metrics endpoints running on a pod.
+type MetricsScrapeFunc func(ctx context.Context) ([]NamedMetricStream, error)
 
 // ModerationDeliverFunc delivers an approved moderation payload locally.
 type ModerationDeliverFunc func(from, rcptAddr string, raw []byte) error
@@ -62,6 +66,7 @@ type HandlerConfig struct {
 	FreeBusy          FreeBusyFunc
 	ModerationDeliver ModerationDeliverFunc
 	HealthProbe       HealthProbeFunc
+	MetricsScrape     MetricsScrapeFunc
 	ExtraRoots        []string
 	// SentCopyMaxBytes bounds base64 raw mail stored remotely via sentcopy.
 	SentCopyMaxBytes int64
@@ -109,6 +114,7 @@ func (h *Handler) buildMux() *http.ServeMux {
 	mux.HandleFunc(PathAdminBackupStream, h.handleAdminBackupStream)
 	mux.HandleFunc(PathAdminBayesCollect, h.handleAdminBayesCollect)
 	mux.HandleFunc(PathAdminHealth, h.handleAdminHealth)
+	mux.HandleFunc(PathAdminMetrics, h.handleAdminMetrics)
 	mux.HandleFunc(PathAdminMoveStage, h.handleAdminMoveStage)
 	mux.HandleFunc(PathAdminMoveCommit, h.handleAdminMoveCommit)
 	mux.HandleFunc(PathAdminMoveAbort, h.handleAdminMoveAbort)
@@ -120,7 +126,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !h.authorize(w, r) {
 		return
 	}
-	h.mux.ServeHTTP(w, r)
+	ctx := observability.ExtractHTTPHeaders(r.Context(), r.Header)
+	ctx, span := observability.StartSpan(ctx, "podbridge "+r.URL.Path)
+	defer span.End()
+	h.mux.ServeHTTP(w, r.WithContext(ctx))
 }
 
 func (h *Handler) authorize(w http.ResponseWriter, r *http.Request) bool {

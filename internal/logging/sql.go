@@ -188,6 +188,25 @@ type connector func(ctx context.Context) (inserter, error)
 
 // SQLSink writes events to MariaDB system_logs in batches from a background goroutine.
 // Write never blocks: when the buffer is full the event is dropped and counted.
+type dropObserverFunc func(kind string)
+
+var globalDropObserver atomic.Pointer[dropObserverFunc]
+
+// SetDropObserver installs an optional callback invoked when log events drop or spill.
+func SetDropObserver(fn func(kind string)) {
+	if fn == nil {
+		globalDropObserver.Store(nil)
+		return
+	}
+	wrapped := dropObserverFunc(fn)
+	globalDropObserver.Store(&wrapped)
+}
+
+func notifyLogDrop(kind string) {
+	if p := globalDropObserver.Load(); p != nil && *p != nil {
+		(*p)(kind)
+	}
+}
 type SQLSink struct {
 	in      chan Event
 	closing chan struct{}
@@ -260,6 +279,7 @@ func (s *SQLSink) Write(e Event) {
 	case s.in <- e:
 	default:
 		s.dropped.Add(1)
+		notifyLogDrop("sql")
 	}
 }
 
@@ -319,6 +339,7 @@ func (s *SQLSink) flush(batch *[]Event) {
 	select {
 	case s.toStore <- b:
 	default:
+		notifyLogDrop("spill")
 		s.spill(b)
 	}
 }

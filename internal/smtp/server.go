@@ -24,6 +24,7 @@ import (
 	"hermex/internal/lifecycle"
 	"hermex/internal/logging"
 	"hermex/internal/netline"
+	"hermex/internal/observability"
 )
 
 // Backend creates a Session for each accepted connection.
@@ -120,12 +121,14 @@ type submissionConn struct{ net.Conn }
 // lifecycle.Component.
 func (s *Server) Start() error {
 	s.conns.SetPanicHandler(s.logConnPanic)
+	s.conns.SetObserver(observability.NewTCPObserver("smtp"))
 	return s.conns.Start(s.handle)
 }
 
 // Serve accepts connections on l until it is closed; tests drive it directly.
 func (s *Server) Serve(l net.Listener) error {
 	s.conns.SetPanicHandler(s.logConnPanic)
+	s.conns.SetObserver(observability.NewTCPObserver("smtp"))
 	return s.conns.Serve(l, s.handle)
 }
 
@@ -596,10 +599,12 @@ func (c *smtpConn) trace() string {
 // one place DATA and BDAT agree on.
 func (c *smtpConn) reportBody(err error) {
 	if err != nil {
+		observability.RecordSMTPMessage("rejected", "")
 		c.event(logging.LevelWarn, "message.reject", logging.Fields{"recipients": c.rcptCount, "reason": err.Error()})
 		replyDataErr(c.w, err)
 		return
 	}
+	observability.RecordSMTPMessage("accepted", "")
 	c.event(logging.LevelInfo, "message.accept", logging.Fields{"recipients": c.rcptCount})
 	c.reply(250, "OK")
 }

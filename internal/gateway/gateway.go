@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"strings"
 
+	"hermex/internal/observability"
 	"hermex/internal/serve"
 )
 
@@ -44,35 +45,11 @@ func Handler(routes []Route) (http.Handler, error) {
 	// the gateway→backend hop (the external hop to the client stays verified).
 	transport := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}} // #nosec G402 -- gateway to backend internal hop presents self-signed certs, the external hop to the client stays verified
 	for _, r := range routes {
-		u, err := url.Parse(r.Target)
+		p, err := compileProxyRoute(r, transport)
 		if err != nil {
-			return nil, fmt.Errorf("gateway: target %q: %w", r.Target, err)
+			return nil, err
 		}
-		if u.Scheme == "" || u.Host == "" {
-			return nil, fmt.Errorf("gateway: target %q must be an absolute URL", r.Target)
-		}
-		proxy := httputil.NewSingleHostReverseProxy(u)
-		proxy.Transport = transport
-		proxy.FlushInterval = -1
-		// Without this the standard proxy answers an unreachable backend with a bare
-		// 502 and an empty body, so a user whose webmail is down sees a blank page
-		// and has nothing to report. The service being unreachable is temporary, so
-		// the status says so.
-		// The front door stamps its own security headers on the way out, and the
-		// backend stamped the same ones. The proxy copies backend headers in
-		// addition to what is already set, so both would reach the client, and a
-		// header that arrives twice may be ignored altogether. The backend's copy
-		// is dropped here so exactly one survives.
-		proxy.ModifyResponse = func(res *http.Response) error {
-			serve.StripSecurityHeaders(res.Header)
-			return nil
-		}
-		proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, _ error) {
-			writeGatewayError(w, r, http.StatusServiceUnavailable,
-				"Service unavailable",
-				"This service is temporarily unreachable. Please try again in a moment.")
-		}
-		compiledRoutes = append(compiledRoutes, compiled{strings.ToLower(r.Prefix), proxy})
+		compiledRoutes = append(compiledRoutes, compiled{strings.ToLower(r.Prefix), p})
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		path := strings.ToLower(req.URL.Path)
@@ -90,4 +67,35 @@ func Handler(routes []Route) (http.Handler, error) {
 		}
 		compiledRoutes[best].proxy.ServeHTTP(w, req)
 	}), nil
+}
+
+func compileProxyRoute(r Route, transport *http.Transport) (*httputil.ReverseProxy, error) {
+	u, err := url.Parse(r.Target)
+	if err != nil {
+		return nil, fmt.Errorf("gateway: target %q: %w", r.Target, err)
+	}
+	if u.Scheme == "" || u.Host == "" {
+		return nil, fmt.Errorf("gateway: target %q must be an absolute URL", r.Target)
+	}
+	prefix := strings.ToLower(r.Prefix)
+	proxy := &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(u)
+			pr.SetXForwarded()
+			observability.InjectHTTPHeaders(pr.In.Context(), pr.Out.Header)
+		},
+		Transport:     transport,
+		FlushInterval: -1,
+		ModifyResponse: func(res *http.Response) error {
+			serve.StripSecurityHeaders(res.Header)
+			return nil
+		},
+		ErrorHandler: func(w http.ResponseWriter, req *http.Request, _ error) {
+			observability.RecordGatewayUpstreamError(prefix)
+			writeGatewayError(w, req, http.StatusServiceUnavailable,
+				"Service unavailable",
+				"This service is temporarily unreachable. Please try again in a moment.")
+		},
+	}
+	return proxy, nil
 }

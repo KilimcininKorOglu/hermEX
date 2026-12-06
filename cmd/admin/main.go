@@ -37,6 +37,7 @@ import (
 	"hermex/internal/mta"
 	"hermex/internal/notify"
 	"hermex/internal/objectstore"
+	"hermex/internal/observability"
 	"hermex/internal/podbridge"
 	"hermex/internal/serve"
 	"hermex/internal/tlscert"
@@ -625,6 +626,8 @@ func runServe(c *cmdContext) {
 	logger.Info(logging.Admin, "daemon.startup", logging.Fields{"daemon": "admin", "addr": addr})
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	obsClose := observability.StartDaemon(ctx, "admin", dir, logger)
+	cleanups = append(cleanups, db.Close, func() error { obsClose(); return nil })
 	go srv.RunTaskWorker(ctx, 5*time.Second) // drains the async admin task queue
 	startMigrationWorker(ctx, dir, cfg.NodeIDValue(), srv, bridge, logger)
 	if logReader != nil {

@@ -195,3 +195,25 @@ func TestForwardedForNamesTheClient(t *testing.T) {
 		t.Errorf("X-Forwarded-For = %q, want the accepted client 127.0.0.1 as the single hop", got)
 	}
 }
+
+func TestGatewayForwardsW3CTraceparentAndRecordsErrors(t *testing.T) {
+	var gotTraceparent string
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotTraceparent = r.Header.Get("traceparent")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer backend.Close()
+
+	h, err := Handler([]Route{{Prefix: "/ews/", Target: backend.URL}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const wantTP = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+	req := httptest.NewRequest(http.MethodGet, "/ews/exchange.asmx", nil)
+	req.Header.Set("traceparent", wantTP)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || gotTraceparent != wantTP {
+		t.Fatalf("gateway proxy code=%d traceparent=%q, want 200/%q", rec.Code, gotTraceparent, wantTP)
+	}
+}

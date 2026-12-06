@@ -23,6 +23,7 @@ import (
 	"hermex/internal/mapi"
 	"hermex/internal/notify"
 	"hermex/internal/objectstore"
+	"hermex/internal/observability"
 	"hermex/internal/podbridge"
 	"hermex/internal/publicfolder"
 	"hermex/internal/sasl"
@@ -180,12 +181,14 @@ func (s *Server) AddListener(l net.Listener) { s.conns.AddListener(l) }
 // lifecycle.Component.
 func (s *Server) Start() error {
 	s.conns.SetPanicHandler(s.logConnPanic)
+	s.conns.SetObserver(observability.NewTCPObserver("imap"))
 	return s.conns.Start(s.handle)
 }
 
 // Serve accepts connections on l until it is closed; tests drive it directly.
 func (s *Server) Serve(l net.Listener) error {
 	s.conns.SetPanicHandler(s.logConnPanic)
+	s.conns.SetObserver(observability.NewTCPObserver("imap"))
 	return s.conns.Serve(l, s.handle)
 }
 

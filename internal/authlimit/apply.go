@@ -1,6 +1,7 @@
 package authlimit
 
 import (
+	"strings"
 	"time"
 
 	"hermex/internal/directory"
@@ -31,6 +32,7 @@ const (
 // logger carries the failure to the central store: a read that keeps failing leaves
 // the lockout tuning stale, which is exactly what an operator must be able to see.
 func Apply(daemon string, logger *logging.Logger, l *Limiter, read Reader) {
+	l.SetSubsystem(strings.TrimPrefix(daemon, "hermex-"))
 	s, found, err := read()
 	if err != nil {
 		logging.SettingsReadFailed(logger, daemon, "login-lockout",

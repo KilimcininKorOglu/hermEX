@@ -260,3 +260,22 @@ func TestHandlerRejectsHostileRequests(t *testing.T) {
 		t.Fatalf("probe invoked %d times after valid GET, want 1", got)
 	}
 }
+
+func TestHandlerServesMetrics(t *testing.T) {
+	h := Handler("imap", "test", time.Now())
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /metrics status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "go_goroutines") || !strings.Contains(body, "hermex_mailbox_failures_total") {
+		t.Fatalf("unexpected /metrics body:\n%s", body)
+	}
+
+	postRec := httptest.NewRecorder()
+	h.ServeHTTP(postRec, httptest.NewRequest(http.MethodPost, "/metrics", nil))
+	if postRec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /metrics status = %d, want 405", postRec.Code)
+	}
+}
