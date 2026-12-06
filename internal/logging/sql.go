@@ -207,6 +207,7 @@ func notifyLogDrop(kind string) {
 		(*p)(kind)
 	}
 }
+
 type SQLSink struct {
 	in      chan Event
 	closing chan struct{}
