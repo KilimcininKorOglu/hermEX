@@ -36,6 +36,9 @@ func (s *Store) DeleteMessage(folderID int64, uid uint32) error {
 	if _, err := s.idxdb.Exec(`DELETE FROM mapping WHERE message_id=?`, messageID); err != nil {
 		return err
 	}
+	if err := deleteFTS(s.idxdb, messageID); err != nil {
+		return err
+	}
 	// The cached eml is a regenerable cache; removeEML logs a real IO failure
 	// rather than orphaning the file silently, and treats absence as normal.
 	s.removeEML(mid)
@@ -68,6 +71,9 @@ func (s *Store) DeleteObject(messageID int64) error {
 		return err
 	}
 	if _, err := s.idxdb.Exec(`DELETE FROM mapping WHERE message_id=?`, messageID); err != nil {
+		return err
+	}
+	if err := deleteFTS(s.idxdb, messageID); err != nil {
 		return err
 	}
 	s.removeEML(mid)

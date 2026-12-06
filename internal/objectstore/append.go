@@ -236,6 +236,7 @@ func (s *Store) refreshEML(messageID int64) {
 func (s *Store) messageEdited(messageID int64) {
 	s.refreshMessageSize(messageID)
 	s.refreshEML(messageID)
+	s.syncSearchRow(messageID)
 }
 
 // refreshMessageSize recomputes the message_size column from the message as it now

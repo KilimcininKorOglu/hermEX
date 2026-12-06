@@ -1,8 +1,10 @@
 package objectstore
 
 import (
+	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 
 	"hermex/internal/ext"
@@ -447,7 +449,92 @@ func (s *Store) matchFolder(q sqlQuery, fid int64, r mapi.Restriction) ([]int64,
 	if err != nil {
 		return nil, err
 	}
+	if _, inTx := q.(*sql.Tx); !inTx && len(cands) > 0 {
+		cands = s.prefilterSearchCandidatesFTS(fid, cands, r)
+	}
 	return s.matchCandidates(cands, r)
+}
+
+func (s *Store) prefilterSearchCandidatesFTS(fid int64, cands []searchCandidate, r mapi.Restriction) []searchCandidate {
+	kwTag, hasKW, kwErr := s.KeywordsPropTagExisting()
+	if kwErr != nil {
+		hasKW = false
+	}
+	sq, ok := extractRestrictionFTSQuery(r, kwTag, hasKW)
+	if !ok {
+		return cands
+	}
+	candSet, used, err := s.SearchFolderCandidateIDs(context.Background(), fid, sq)
+	if err != nil || !used {
+		return cands
+	}
+	kept := make([]searchCandidate, 0, len(candSet))
+	for _, c := range cands {
+		if candSet[c.id] {
+			kept = append(kept, c)
+		}
+	}
+	return kept
+}
+
+func extractRestrictionFTSQuery(r mapi.Restriction, kwTag mapi.PropTag, hasKW bool) (SearchQuery, bool) {
+	var sq SearchQuery
+	added := collectRestrictionFTSTerms(r, &sq, kwTag, hasKW)
+	return sq, added
+}
+
+func collectRestrictionFTSTerms(r mapi.Restriction, sq *SearchQuery, kwTag mapi.PropTag, hasKW bool) bool {
+	switch r.Type {
+	case mapi.ResAnd:
+		kids, _ := r.Value.([]mapi.Restriction)
+		anyAdded := false
+		for _, k := range kids {
+			if collectRestrictionFTSTerms(k, sq, kwTag, hasKW) {
+				anyAdded = true
+			}
+		}
+		return anyAdded
+	case mapi.ResComment:
+		c, ok := r.Value.(mapi.CommentRestriction)
+		return ok && c.Res != nil && collectRestrictionFTSTerms(*c.Res, sq, kwTag, hasKW)
+	case mapi.ResContent:
+		c, ok := r.Value.(mapi.ContentRestriction)
+		return ok && applyContentRestrictionFTS(c, sq, kwTag, hasKW)
+	}
+	return false
+}
+
+func applyContentRestrictionFTS(c mapi.ContentRestriction, sq *SearchQuery, kwTag mapi.PropTag, hasKW bool) bool {
+	needle, ok := c.PropVal.Value.(string)
+	if !ok || !isRestrictionFTSTermSafe(needle) {
+		return false
+	}
+	if hasKW && kwTag != 0 && c.PropTag == kwTag {
+		sq.Categories = append(sq.Categories, needle)
+		return true
+	}
+	switch c.PropTag {
+	case mapi.PrSubject, mapi.PrNormalizedSubject:
+		sq.Subject = append(sq.Subject, needle)
+		return true
+	case mapi.PrBody, mapi.PrBodyA, mapi.PrHTML:
+		sq.Body = append(sq.Body, needle)
+		return true
+	}
+	return false
+}
+
+func isRestrictionFTSTermSafe(s string) bool {
+	words := tokenizeFTSWords(strings.TrimSpace(s))
+	if len(words) == 0 {
+		return false
+	}
+	for _, w := range words {
+		if len([]rune(w)) < 3 {
+			return false
+		}
+	}
+	return true
 }
 
 // MatchMessages reports which of the given messages match r, evaluated on the

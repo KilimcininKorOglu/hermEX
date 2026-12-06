@@ -64,6 +64,7 @@ func (s *Store) fillPlainBodies() error {
 			return err
 		}
 		s.refreshMessageSize(id)
+		s.syncSearchRow(id)
 	}
 	return nil
 }

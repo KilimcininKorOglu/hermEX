@@ -675,28 +675,12 @@ func (s *Store) folderSubtreeIDs(folderID int64) (_ []int64, err error) {
 // dropIndexFolder removes a folder's index rows, mappings, and cached eml
 // files. A folder with no index rows (lazily created) is not an error.
 func (s *Store) dropIndexFolder(folderID int64) (err error) {
-	rows, err := s.idxdb.Query(`SELECT message_id, mid_string FROM messages WHERE folder_id=?`, folderID)
+	msgs, err := s.listFolderIndexMids(folderID)
 	if err != nil {
 		return err
 	}
-	defer closeRows(rows, &err)
-	type msg struct {
-		id  int64
-		mid string
-	}
-	var msgs []msg
-	for rows.Next() {
-		var m msg
-		if err := rows.Scan(&m.id, &m.mid); err != nil {
-			return err
-		}
-		msgs = append(msgs, m)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
 	for _, m := range msgs {
-		if _, err := s.idxdb.Exec(`DELETE FROM mapping WHERE message_id=?`, m.id); err != nil {
+		if err := s.dropFolderMessageMapping(m.id); err != nil {
 			return err
 		}
 	}
@@ -710,6 +694,35 @@ func (s *Store) dropIndexFolder(folderID int64) (err error) {
 		s.removeEML(m.mid)
 	}
 	return nil
+}
+
+type indexMid struct {
+	id  int64
+	mid string
+}
+
+func (s *Store) listFolderIndexMids(folderID int64) (_ []indexMid, err error) {
+	rows, err := s.idxdb.Query(`SELECT message_id, mid_string FROM messages WHERE folder_id=?`, folderID)
+	if err != nil {
+		return nil, err
+	}
+	defer closeRows(rows, &err)
+	var msgs []indexMid
+	for rows.Next() {
+		var m indexMid
+		if err := rows.Scan(&m.id, &m.mid); err != nil {
+			return nil, err
+		}
+		msgs = append(msgs, m)
+	}
+	return msgs, rows.Err()
+}
+
+func (s *Store) dropFolderMessageMapping(messageID int64) error {
+	if _, err := s.idxdb.Exec(`DELETE FROM mapping WHERE message_id=?`, messageID); err != nil {
+		return err
+	}
+	return deleteFTS(s.idxdb, messageID)
 }
 
 // boolProp reads a boolean-typed property, reporting false when absent or not a

@@ -93,6 +93,9 @@ func (s *Store) dropIndexRow(id int64, mid string) error {
 	if _, err := s.idxdb.Exec(`DELETE FROM mapping WHERE message_id=?`, id); err != nil {
 		return err
 	}
+	if err := deleteFTS(s.idxdb, id); err != nil {
+		return err
+	}
 	if err := os.Remove(s.emlPath(mid)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}

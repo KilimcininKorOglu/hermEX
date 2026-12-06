@@ -92,6 +92,9 @@ func (s *Store) indexMessageTx(tx *sql.Tx, folderID, messageID int64, mid string
 		messageID, mid); err != nil {
 		return 0, err
 	}
+	if err := s.indexMessageFTS(tx, messageID, msg); err != nil {
+		return 0, err
+	}
 	return uid, nil
 }
 

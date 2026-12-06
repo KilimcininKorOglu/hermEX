@@ -388,6 +388,9 @@ func (um *UploadMessage) Commit() (_ uint64, err error) {
 	// render), making the client's edit look lost. Unconditional like the other
 	// message mutators: for a new id there is no cache file and this is a no-op.
 	um.store.refreshEML(id)
+	if um.store.indexedMessage(id) {
+		um.store.syncSearchRow(id)
+	}
 	op := "modify"
 	if um.isNew {
 		op = "create"
@@ -678,6 +681,12 @@ func (s *Store) reindexMoved(srcMID, destFolderID, dstMID int64, dstName string,
 		if _, err := tx.Exec(q, srcMID, dstMID); err != nil {
 			return err
 		}
+	}
+	if err := deleteFTSTx(tx, srcMID); err != nil {
+		return err
+	}
+	if err := deleteFTSTx(tx, dstMID); err != nil {
+		return err
 	}
 	if _, err := s.indexMessageTx(tx, destFolderID, dstMID, dstName, msg, e.size, time.Unix(e.received, 0), e.flags()); err != nil {
 		return err

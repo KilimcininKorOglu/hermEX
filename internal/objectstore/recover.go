@@ -131,10 +131,7 @@ func rebuildInto(db *sql.DB) ([]TableRecovery, error) {
 			return nil, fmt.Errorf("objectstore: create %s: %w", s.name, err)
 		}
 	}
-	out := make([]TableRecovery, 0, len(tables))
-	for _, s := range tables {
-		out = append(out, copyTable(db, s.name))
-	}
+	out := recoverTables(db, tables)
 	for _, s := range rest {
 		// An index the salvaged rows violate is reported, not fatal: the data is
 		// worth more than the index, and the operator is told which one is absent.
@@ -143,6 +140,21 @@ func rebuildInto(db *sql.DB) ([]TableRecovery, error) {
 		}
 	}
 	return out, copyUserVersion(db)
+}
+
+func recoverTables(db *sql.DB, tables []schemaObject) []TableRecovery {
+	out := make([]TableRecovery, 0, len(tables))
+	for _, s := range tables {
+		if !isVirtualTableDDL(s.ddl) {
+			out = append(out, copyTable(db, s.name))
+		}
+	}
+	for _, s := range tables {
+		if isVirtualTableDDL(s.ddl) {
+			out = append(out, copyVirtualTable(db, s.name))
+		}
+	}
+	return out
 }
 
 // schemaObject is one entry of the damaged database's own schema.
@@ -169,7 +181,61 @@ func schemaStatements(db *sql.DB, wantTables bool) (_ []schemaObject, err error)
 		}
 		out = append(out, s)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if wantTables {
+		return filterFTSShadowTables(out), nil
+	}
+	return out, nil
+}
+
+func isVirtualTableDDL(ddl string) bool {
+	return strings.Contains(strings.ToUpper(ddl), "CREATE VIRTUAL TABLE")
+}
+
+func filterFTSShadowTables(objs []schemaObject) []schemaObject {
+	var vtabs []string
+	for _, o := range objs {
+		if isVirtualTableDDL(o.ddl) {
+			vtabs = append(vtabs, o.name)
+		}
+	}
+	if len(vtabs) == 0 {
+		return objs
+	}
+	out := make([]schemaObject, 0, len(objs))
+	for _, o := range objs {
+		if isShadowTableOfAny(o.name, vtabs) {
+			continue
+		}
+		out = append(out, o)
+	}
+	return out
+}
+
+func isShadowTableOfAny(name string, vtabs []string) bool {
+	for _, vt := range vtabs {
+		for _, suf := range []string{"_data", "_idx", "_content", "_docsize", "_config"} {
+			if name == vt+suf {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func copyVirtualTable(db *sql.DB, name string) TableRecovery {
+	tr := TableRecovery{Name: name}
+	res, err := db.Exec(`INSERT INTO main."` + name + `" (rowid, subject, sender, rcpt_to, rcpt_cc, rcpt_bcc, body, categories, att_names, att_text) SELECT rowid, subject, sender, rcpt_to, rcpt_cc, rcpt_bcc, body, categories, att_names, att_text FROM src."` + name + `"`)
+	if err != nil {
+		tr.Unreadable = true
+		return tr
+	}
+	if n, rErr := res.RowsAffected(); rErr == nil {
+		tr.Rows = int(n)
+	}
+	return tr
 }
 
 // copyUserVersion carries the schema version and min_compatible header fields

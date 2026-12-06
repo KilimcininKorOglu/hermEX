@@ -66,7 +66,11 @@ func TestOpenCreatesSchema(t *testing.T) {
 		t.Errorf("object store tables:\n got  %v\n want %v", got, wantObjects)
 	}
 
-	wantIndex := []string{"folders", "mapping", "messages", "vanished"}
+	wantIndex := []string{
+		"folders", "fts_meta", "mapping", "message_fts",
+		"message_fts_config", "message_fts_content", "message_fts_data",
+		"message_fts_docsize", "message_fts_idx", "messages", "vanished",
+	}
 	if got := tableNames(t, s.idxdb); !slices.Equal(got, wantIndex) {
 		t.Errorf("index tables:\n got  %v\n want %v", got, wantIndex)
 	}

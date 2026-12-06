@@ -86,8 +86,10 @@ func vanishIndexRow(tx *sql.Tx, fid, uid, messageID int64) error {
 	if _, err := tx.Exec(`DELETE FROM messages WHERE message_id=?`, messageID); err != nil {
 		return err
 	}
-	_, err = tx.Exec(`DELETE FROM mapping WHERE message_id=?`, messageID)
-	return err
+	if _, err := tx.Exec(`DELETE FROM mapping WHERE message_id=?`, messageID); err != nil {
+		return err
+	}
+	return deleteFTSTx(tx, messageID)
 }
 
 // VanishedSince returns the UIDs expunged from a folder with a vanish-modseq greater
