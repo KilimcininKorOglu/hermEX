@@ -126,7 +126,8 @@ def test_pwa_endpoints(cfg: WebmailConfig) -> None:
         f"status={st_idx}",
     )
 
-    st_br, h_br, b_br = web_req(cfg.opener, cfg.base_url, "/api/v1/branding")
+    host = urllib.parse.urlparse(cfg.base_url).hostname or ""
+    st_br, h_br, b_br = web_req(cfg.opener, cfg.base_url, f"/api/v1/branding?domain={urllib.parse.quote(host)}")
     brand = parse_json_obj(b_br) or {}
     record(
         "Webmail_PWA_branding_no_store",
