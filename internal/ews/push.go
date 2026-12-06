@@ -133,7 +133,12 @@ func (s *Server) registerPushSubscription(sess *session, allFolders bool, folder
 	s.subs[id] = sub
 	s.subMu.Unlock()
 	s.ensurePushClient()
-	go s.pushWorker(id, sub)
+	var wake <-chan struct{}
+	cancel := func() {}
+	if s.waker != nil {
+		wake, cancel = s.waker.Register(sub.mailbox)
+	}
+	go s.pushWorker(id, sub, wake, cancel)
 	return id
 }
 
@@ -148,13 +153,8 @@ func (s *Server) registerPushSubscription(sess *session, allFolders bool, folder
 // accepting notifications is in use, and cancelling it on a fixed deadline stops
 // the client's push with no notice. An abandoned callback still reclaims it, through
 // the failure budget.
-func (s *Server) pushWorker(id string, sub *ewsSubscription) {
-	var wake <-chan struct{}
-	if s.waker != nil {
-		ch, cancel := s.waker.Register(sub.mailbox)
-		defer cancel()
-		wake = ch
-	}
+func (s *Server) pushWorker(id string, sub *ewsSubscription, wake <-chan struct{}, cancel func()) {
+	defer cancel()
 	ticker := time.NewTicker(sub.statusFreq)
 	defer ticker.Stop()
 

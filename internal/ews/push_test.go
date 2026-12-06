@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -215,4 +216,26 @@ func TestDeliverPushRefusesInternal(t *testing.T) {
 	subCount := len(srv2.subs)
 	srv2.subMu.Unlock()
 	wantEq(t, "subs registered after unauth push Subscribe", subCount, 0)
+}
+
+func (f *fakeStreamWaker) has(mailbox string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.chans[mailbox] != nil
+}
+
+// TestPushSubscribeRegistersWakeBeforeReturning proves that push subscription
+// registration binds the mailbox wake channel synchronously before Subscribe returns
+// so immediate post-subscribe deliveries never miss their first wake signal.
+func TestPushSubscribeRegistersWakeBeforeReturning(t *testing.T) {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+	srv, sess, path := subServer(t)
+	srv.pushAllowInternal = true
+	waker := &fakeStreamWaker{chans: map[string]chan struct{}{}}
+	srv.waker = waker
+
+	id := srv.registerPushSubscription(sess, true, nil, eventWants{created: true}, "http://127.0.0.1/cb", 1, nil)
+	defer srv.removeSubscription(id, sess.user)
+
+	wantEq(t, "waker registered before Subscribe returns", waker.has(path), true)
 }
