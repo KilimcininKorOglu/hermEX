@@ -80,3 +80,21 @@ func TestRoleClearFlagsAndBindingConnID(t *testing.T) {
 		t.Error("applyLDAPBindingOpt --conn-id=0 should fail")
 	}
 }
+
+func TestLDAPSyncIntervalAndHideMissingFlags(t *testing.T) {
+	var b directory.LDAPBinding
+	if err := applyLDAPBindingOpt("--sync-interval=15", &b); err != nil || b.SyncIntervalMinutes != 15 {
+		t.Errorf("applyLDAPBindingOpt --sync-interval=15 = (%d, %v), want 15", b.SyncIntervalMinutes, err)
+	}
+	if err := applyLDAPBindingOpt("--sync-interval=4", &b); err == nil {
+		t.Error("applyLDAPBindingOpt --sync-interval=4 should fail")
+	}
+	if err := applyLDAPBindingOpt("--hide-missing=on", &b); err != nil || !b.Mapping.HideMissingUsers {
+		t.Errorf("applyLDAPBindingOpt --hide-missing=on = (%v, %v), want true", b.Mapping.HideMissingUsers, err)
+	}
+	var bound directory.LDAPBinding
+	opts, err := parseBindLDAPDomainOpts([]string{"--preset=ad", "--sync-interval=30", "--hide-missing=off"}, &bound)
+	if err != nil || bound.SyncIntervalMinutes != 30 || !opts.hideMissingSet || opts.hideMissing {
+		t.Errorf("parseBindLDAPDomainOpts = (%+v, %+v, %v)", opts, bound, err)
+	}
+}

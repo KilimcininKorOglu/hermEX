@@ -270,3 +270,50 @@ func TestProfileFieldTagsMatchMAPI(t *testing.T) {
 	}
 	wantEq(t, "the last profile field", ldapProfileFields[len(ldapProfileFields)-1].Key, LDAPPhotoFieldKey)
 }
+
+// TestSetLDAPUserHiddenPreservesMailAndManualFlags proves SetLDAPUserHidden
+// toggles GAL visibility for LDAP-mastered accounts without deleting them,
+// restores previously hidden users, and never clears manual operator hides.
+func TestSetLDAPUserHiddenPreservesMailAndManualFlags(t *testing.T) {
+	d, db := freshDirectory(t)
+	root := t.TempDir()
+	seedDomain(t, d, root, "hermex.test")
+	seedUser(t, d, root, "caller@hermex.test", "password123")
+	seedUser(t, d, root, "gone@hermex.test", "password123")
+	seedUser(t, d, root, "manual@hermex.test", "password123")
+	seedUser(t, d, root, "local@hermex.test", "password123")
+
+	for _, u := range []string{"gone@hermex.test", "manual@hermex.test"} {
+		res, err := db.Exec(`UPDATE users SET externid = ? WHERE username = ?`, []byte{0xAA}, u)
+		mustNoErr(t, "mark LDAP user "+u, err)
+		wantAffected(t, "updated "+u, res)
+	}
+	ok, err := d.SetUserProperties("manual@hermex.test", map[uint32]string{PropAttrHiddenMask: "1"})
+	mustNoErr(t, "manually hide user", err)
+	wantEq(t, "manual hide stored", ok, true)
+
+	changedLocal, err := d.SetLDAPUserHidden("local@hermex.test", true)
+	mustNoErr(t, "hide local user no-op", err)
+	wantEq(t, "local user untouched", changedLocal, false)
+
+	changed, err := d.SetLDAPUserHidden("gone@hermex.test", true)
+	mustNoErr(t, "hide missing LDAP user", err)
+	wantEq(t, "missing LDAP user hidden", changed, true)
+	wantEq(t, "gone user hide_mask", storedHideMask(t, db, "gone@hermex.test"), HideFromGAL|HideFromResolve)
+
+	galEntries, err := d.SearchGAL("caller@hermex.test", "gone", 10, HideFromGAL)
+	mustNoErr(t, "search GAL for hidden user", err)
+	wantEq(t, "hidden LDAP user omitted from GAL", len(galEntries), 0)
+
+	// Re-appearing in LDAP restores GAL visibility for gone@.
+	restored, err := d.SetLDAPUserHidden("gone@hermex.test", false)
+	mustNoErr(t, "restore re-enabled LDAP user", err)
+	wantEq(t, "restored LDAP user", restored, true)
+	wantEq(t, "restored user hide_mask", storedHideMask(t, db, "gone@hermex.test"), uint32(0))
+
+	// Manual operator hide must never be cleared by directory unhiding.
+	clearedManual, err := d.SetLDAPUserHidden("manual@hermex.test", false)
+	mustNoErr(t, "unhide manual hidden user no-op", err)
+	wantEq(t, "manual hide preserved", clearedManual, false)
+	wantEq(t, "manual user hide_mask preserved", storedHideMask(t, db, "manual@hermex.test"), uint32(1))
+}

@@ -2,6 +2,7 @@ package admin
 
 import (
 	"slices"
+	"strconv"
 
 	"hermex/internal/directory"
 )
@@ -61,6 +62,9 @@ func (f *fakeDir) DeleteLDAPConnection(id int64) (bool, error) {
 }
 
 func (f *fakeDir) CreateLDAPBinding(b directory.LDAPBinding) (int64, error) {
+	if err := directory.ValidateLDAPSyncInterval(b.SyncIntervalMinutes); err != nil {
+		return 0, err
+	}
 	if f.ldapBindings == nil {
 		f.ldapBindings = map[int64]directory.LDAPBinding{}
 	}
@@ -75,13 +79,58 @@ func (f *fakeDir) CreateLDAPBinding(b directory.LDAPBinding) (int64, error) {
 }
 
 func (f *fakeDir) UpdateLDAPBinding(b directory.LDAPBinding) (bool, error) {
+	if err := directory.ValidateLDAPSyncInterval(b.SyncIntervalMinutes); err != nil {
+		return false, err
+	}
 	have, ok := f.ldapBindings[b.ID]
 	if !ok {
 		return false, nil
 	}
-	have.ConnectionID, have.Preset, have.Mapping = b.ConnectionID, b.Preset, b.Mapping
+	have.ConnectionID, have.Preset, have.Mapping, have.SyncIntervalMinutes = b.ConnectionID, b.Preset, b.Mapping, b.SyncIntervalMinutes
 	f.ldapBindings[b.ID] = have
 	return true, nil
+}
+
+func (f *fakeDir) RecordLDAPBindingSynced(bindingID, syncedAt int64) error {
+	b, ok := f.ldapBindings[bindingID]
+	if ok {
+		b.LastSyncedAt = syncedAt
+		f.ldapBindings[bindingID] = b
+	}
+	return nil
+}
+
+func (f *fakeDir) ScheduleDueLDAPSyncs(now int64) (int, error) {
+	queued := 0
+	for id, b := range f.ldapBindings {
+		if !fakeBindingDue(f.tasks, b, id, now) {
+			continue
+		}
+		b.LastSyncedAt = now
+		f.ldapBindings[id] = b
+		if _, err := f.CreateTask("ldapsync", strconv.FormatInt(id, 10), "scheduler"); err != nil {
+			return queued, err
+		}
+		queued++
+	}
+	return queued, nil
+}
+
+func fakeBindingDue(tasks []directory.TaskInfo, b directory.LDAPBinding, id, now int64) bool {
+	if b.SyncIntervalMinutes <= 0 {
+		return false
+	}
+	if b.LastSyncedAt > 0 && b.LastSyncedAt+int64(b.SyncIntervalMinutes)*60 > now {
+		return false
+	}
+	idStr := strconv.FormatInt(id, 10)
+	for idx := range tasks {
+		t := tasks[idx]
+		if t.Type == "ldapsync" && t.Params == idStr && (t.Status == directory.TaskPending || t.Status == directory.TaskRunning) {
+			return false
+		}
+	}
+	return true
 }
 
 func (f *fakeDir) GetLDAPBinding(id int64) (directory.LDAPBinding, bool, error) {

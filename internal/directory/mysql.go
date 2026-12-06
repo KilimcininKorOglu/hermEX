@@ -798,6 +798,7 @@ type UserInfo struct {
 	Status     int
 	Homeserver int
 	LDAP       bool
+	LDAPHidden bool
 }
 
 // ListUsers returns every user, ordered by name, for the admin API.
@@ -817,7 +818,7 @@ func (d *SQLDirectory) ListUsersByHomeserver(nodeID int) (out []UserInfo, err er
 }
 
 func (d *SQLDirectory) listUsersFiltered(where string, args ...any) (out []UserInfo, err error) {
-	q := `SELECT id, username, domain_id, address_status, homeserver, externid IS NOT NULL FROM users ` + where + ` ORDER BY username`
+	q := `SELECT id, username, domain_id, address_status, homeserver, externid IS NOT NULL, ldap_hidden FROM users ` + where + ` ORDER BY username`
 	rows, err := d.db.Query(q, args...)
 	if err != nil {
 		return nil, err
@@ -825,11 +826,12 @@ func (d *SQLDirectory) listUsersFiltered(where string, args ...any) (out []UserI
 	defer closeRows(rows, &err)
 	for rows.Next() {
 		var ui UserInfo
-		var ldap int
-		if err := rows.Scan(&ui.ID, &ui.Username, &ui.DomainID, &ui.Status, &ui.Homeserver, &ldap); err != nil {
+		var ldap, ldapHidden int
+		if err := rows.Scan(&ui.ID, &ui.Username, &ui.DomainID, &ui.Status, &ui.Homeserver, &ldap, &ldapHidden); err != nil {
 			return nil, err
 		}
 		ui.LDAP = ldap != 0
+		ui.LDAPHidden = ldapHidden != 0
 		out = append(out, ui)
 	}
 	return out, rows.Err()

@@ -358,3 +358,32 @@ func TestTaskWorkerRecordsUnreadableBindings(t *testing.T) {
 		t.Errorf("the failed read was not recorded (event %+v)", e)
 	}
 }
+
+// TestUISaveLDAPBindingScheduleAndScheduler verifies saving sync interval and
+// hide_missing_users in the UI, rejecting invalid intervals, and queuing due
+// tasks via runScheduleTick.
+func TestUISaveLDAPBindingScheduleAndScheduler(t *testing.T) {
+	d := ldapAPIDir(directory.AdminRole{Role: directory.AdminSystem})
+	ts := adminServerWithSyncer(t, d, &fakeSyncer{users: []ldapauth.SyncedUser{{Username: "a@a.test"}}})
+	session, csrf := loginCookies(t, ts)
+
+	badBody := wantBody(t, htmxPUT(t, ts, "/admin/ui/ldap/bindings/1", session, csrf, url.Values{
+		"sync_interval_minutes": {"3"}, "hide_missing_users": {"on"},
+	}), http.StatusOK, "reject invalid interval")
+	wantContains(t, badBody, "5", "invalid interval notice shown")
+	wantEq(t, d.ldapBindings[1].SyncIntervalMinutes, 0, "invalid interval not saved")
+
+	okBody := wantBody(t, htmxPUT(t, ts, "/admin/ui/ldap/bindings/1", session, csrf, url.Values{
+		"sync_interval_minutes": {"15"}, "hide_missing_users": {"on"},
+	}), http.StatusOK, "save schedule and hideMissingUsers")
+	wantContains(t, okBody, "Configuration saved", "valid schedule saved")
+	wantEq(t, d.ldapBindings[1].SyncIntervalMinutes, 15, "saved interval")
+	wantTrue(t, d.ldapBindings[1].Mapping.HideMissingUsers, "saved hide_missing_users")
+
+	srv := NewServer(d, fakePaths{root: t.TempDir()}, []byte("test-secret"))
+	srv.SetLDAPSyncer(&fakeSyncer{users: []ldapauth.SyncedUser{{Username: "a@a.test"}}})
+	srv.runScheduleTick(2000)
+	if len(d.tasks) != 1 || d.tasks[0].Type != "ldapsync" || d.tasks[0].CreatedBy != "scheduler" {
+		t.Fatalf("tasks after scheduler tick = %+v, want one scheduled ldapsync", d.tasks)
+	}
+}

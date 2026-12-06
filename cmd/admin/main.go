@@ -484,6 +484,12 @@ func runLDAPSync(c *cmdContext) {
 	if err != nil {
 		log.Fatalf("hermex-admin: ldap sync: %v", err)
 	}
+	now := time.Now().Unix()
+	for idx := range ids {
+		if recErr := c.dir.RecordLDAPBindingSynced(ids[idx], now); recErr != nil {
+			log.Printf("hermex-admin: record sync time for binding %d: %v", ids[idx], recErr)
+		}
+	}
 }
 
 func runGrantAdmin(c *cmdContext) {

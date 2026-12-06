@@ -788,9 +788,14 @@ func (e *contractEnv) runOrgRoleAndLDAPContracts() {
 	}), "create_ldap_connection")
 	e.callOK("list_ldap_connections", nil)
 	e.callOK("update_ldap_connection", map[string]any{"id": connID, "name": "AD1-upd", "uri": "ldaps://ad.contract.test:636", "base_dn": "dc=contract,dc=test"})
-	bindID := unmarshalJSONID(e.t, e.callOK("bind_ldap_domain", map[string]any{"connection_id": connID, "domain_id": e.dom1ID, "preset": "ad"}), "bind_ldap_domain")
+	bindID := unmarshalJSONID(e.t, e.callOK("bind_ldap_domain", map[string]any{"connection_id": connID, "domain_id": e.dom1ID, "preset": "ad", "sync_interval_minutes": 15}), "bind_ldap_domain")
 	e.callOK("list_ldap_bindings", nil)
-	e.callOK("update_ldap_binding", map[string]any{"id": bindID, "connection_id": connID, "mapping": map[string]any{"baseDN": "ou=users,dc=contract,dc=test"}})
+	callMustFail(e.t, e.sess, "update_ldap_binding", map[string]any{"id": bindID, "connection_id": connID, "sync_interval_minutes": 2, "mapping": map[string]any{"hideMissingUsers": true}})
+	e.callOK("update_ldap_binding", map[string]any{"id": bindID, "connection_id": connID, "sync_interval_minutes": 30, "mapping": map[string]any{"baseDN": "ou=users,dc=contract,dc=test", "hideMissingUsers": true}})
+	listed := e.callOK("list_ldap_bindings", nil)
+	if !strings.Contains(listed, `"SyncIntervalMinutes":30`) || !strings.Contains(listed, `"hideMissingUsers":true`) {
+		e.t.Fatalf("list_ldap_bindings after update = %s, want SyncIntervalMinutes=30 and hideMissingUsers=true", listed)
+	}
 	e.callOK("reset_ldap_binding", map[string]any{"id": bindID})
 	e.callOK("ldap_sync", map[string]any{"id": bindID})
 	e.callOK("delete_ldap_binding", map[string]any{"id": bindID})

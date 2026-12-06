@@ -49,10 +49,11 @@ func (in connectionInput) connection(id int64) directory.LDAPConnection {
 // bindingInput is the JSON body that creates or edits a binding. A create with a
 // Preset starts from that preset's mapping; an edit ignores Preset and DomainID.
 type bindingInput struct {
-	ConnectionID int64
-	DomainID     int64
-	Preset       string
-	Mapping      directory.LDAPMapping
+	ConnectionID        int64
+	DomainID            int64
+	Preset              string
+	Mapping             directory.LDAPMapping
+	SyncIntervalMinutes int
 }
 
 // pathID parses the {id} path value, writing a 400 when it is not a number.
@@ -233,6 +234,8 @@ func (s *Server) failBindingWrite(w http.ResponseWriter, err error) {
 		s.fail(w, "the domain is already bound to a connection", err, http.StatusConflict)
 	case errors.Is(err, directory.ErrLDAPPreset):
 		s.fail(w, "unknown preset", err, http.StatusBadRequest)
+	case errors.Is(err, directory.ErrInvalidSyncInterval):
+		s.fail(w, err.Error(), err, http.StatusBadRequest)
 	default:
 		s.fail(w, "could not save the binding", err, http.StatusBadRequest)
 	}
@@ -259,7 +262,8 @@ func (s *Server) handleCreateLDAPBinding(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	id, err := s.dir.CreateLDAPBinding(directory.LDAPBinding{
-		ConnectionID: in.ConnectionID, DomainID: in.DomainID, Preset: in.Preset, Mapping: in.Mapping})
+		ConnectionID: in.ConnectionID, DomainID: in.DomainID, Preset: in.Preset,
+		Mapping: in.Mapping, SyncIntervalMinutes: in.SyncIntervalMinutes})
 	if err != nil {
 		s.failBindingWrite(w, err)
 		return
@@ -293,12 +297,12 @@ func (s *Server) handlePutLDAPBinding(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, badMappingMsg, http.StatusBadRequest)
 		return
 	}
-	s.saveBinding(w, r, b, in.Mapping, in.ConnectionID)
+	s.saveBinding(w, r, b, in.Mapping, in.ConnectionID, in.SyncIntervalMinutes)
 }
 
 // saveBinding applies an edited mapping to a stored binding, honouring the
 // system-only settings, and answers 204.
-func (s *Server) saveBinding(w http.ResponseWriter, r *http.Request, b directory.LDAPBinding, m directory.LDAPMapping, connID int64) {
+func (s *Server) saveBinding(w http.ResponseWriter, r *http.Request, b directory.LDAPBinding, m directory.LDAPMapping, connID int64, syncInterval int) {
 	if !s.isSystemAdmin(claimsOf(r).UserID) {
 		m, connID = keepSystemFields(m, b.Mapping), 0
 	}
@@ -306,6 +310,7 @@ func (s *Server) saveBinding(w http.ResponseWriter, r *http.Request, b directory
 		b.ConnectionID = connID
 	}
 	b.Mapping = m
+	b.SyncIntervalMinutes = syncInterval
 	if _, err := s.dir.UpdateLDAPBinding(b); err != nil {
 		s.failBindingWrite(w, err)
 		return

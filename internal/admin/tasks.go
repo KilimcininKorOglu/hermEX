@@ -27,8 +27,17 @@ func (s *Server) performLDAPSync(params string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return ldapsync.RunBindings(ids, s.dir, s.syncer, s.dir, s.paths.MaildirFor,
+	summary, err := ldapsync.RunBindings(ids, s.dir, s.syncer, s.dir, s.paths.MaildirFor,
 		func(f string, a ...any) { log.Printf("ldapsync: "+f, a...) })
+	if err == nil {
+		now := time.Now().Unix()
+		for idx := range ids {
+			if recErr := s.dir.RecordLDAPBindingSynced(ids[idx], now); recErr != nil {
+				log.Printf("ldapsync: record sync time for binding %d: %v", ids[idx], recErr)
+			}
+		}
+	}
+	return summary, err
 }
 
 // ldapSyncTargets resolves a sync task's params to the binding ids it covers.
@@ -105,11 +114,29 @@ func (s *Server) logTaskPanic(t directory.TaskInfo, err error) {
 		Err: err.Error(), Fields: fields})
 }
 
+const ldapScheduleCheckInterval = 30 * time.Second
+
+// runScheduleTick enqueues due periodic LDAP sync tasks when an LDAP syncer
+// is attached to the admin server.
+func (s *Server) runScheduleTick(now int64) {
+	if s.syncer == nil {
+		return
+	}
+	if _, err := s.dir.ScheduleDueLDAPSyncs(now); err != nil {
+		log.Printf("hermex-admin: ldap sync scheduler: %v", err)
+	}
+}
+
 // RunTaskWorker drains the admin task queue until ctx is cancelled, running
 // pending tasks back-to-back and polling every poll interval when the queue is
-// empty. A daemon starts exactly one worker.
+// empty. It also checks periodic LDAP sync schedules every 30 seconds.
 func (s *Server) RunTaskWorker(ctx context.Context, poll time.Duration) {
+	var nextSchedule time.Time
 	for {
+		if now := time.Now(); !now.Before(nextSchedule) {
+			s.runScheduleTick(now.Unix())
+			nextSchedule = now.Add(ldapScheduleCheckInterval)
+		}
 		ran, err := s.runNextTask()
 		if err != nil {
 			log.Printf("hermex-admin: task worker: %v", err)

@@ -46,15 +46,15 @@ var ldapCommands = []command{
 	},
 	{
 		name:    "bind-ldap-domain",
-		args:    "<conn-id> <domain> [--preset=ad|inetorgperson] [--base-dn=]",
+		args:    "<conn-id> <domain> [--preset=ad|inetorgperson] [--base-dn=] [--sync-interval=<min>] [--hide-missing=on|off]",
 		note:    "bind a domain to an LDAP connection for directory sync",
-		minArgs: 3, maxArgs: 5,
+		minArgs: 3, maxArgs: 7,
 		run: runBindLDAPDomain,
 	},
 	{
 		name:    "update-ldap-binding",
 		args:    "<binding-id> [options]...",
-		note:    "update binding: --conn-id=, --base-dn=, --alias-attr=, --sync-groups=on|off, --group-base-dn=, --group-filter=, --sync-contacts=on|off, --contact-base-dn=, --contact-filter=",
+		note:    "update binding: --conn-id=, --base-dn=, --alias-attr=, --sync-groups=on|off, --group-base-dn=, --group-filter=, --sync-contacts=on|off, --contact-base-dn=, --contact-filter=, --sync-interval=, --hide-missing=on|off",
 		minArgs: 2, maxArgs: 0,
 		run: runUpdateLDAPBinding,
 	},
@@ -210,10 +210,14 @@ func runListLDAPBindings(c *cmdContext) {
 		outln("no LDAP bindings configured")
 		return
 	}
-	outf("%-6s %-8s %-25s %-12s %s\n", "ID", "CONN-ID", "DOMAIN", "PRESET", "BASE-DN")
+	outf("%-6s %-8s %-25s %-12s %-10s %s\n", "ID", "CONN-ID", "DOMAIN", "PRESET", "INTERVAL", "BASE-DN")
 	for idx := range bindings {
 		b := bindings[idx]
-		outf("%-6d %-8d %-25s %-12s %s\n", b.ID, b.ConnectionID, b.Domain, b.Preset, b.Mapping.BaseDN)
+		interval := "manual"
+		if b.SyncIntervalMinutes > 0 {
+			interval = fmt.Sprintf("%dm", b.SyncIntervalMinutes)
+		}
+		outf("%-6d %-8d %-25s %-12s %-10s %s\n", b.ID, b.ConnectionID, b.Domain, b.Preset, interval, b.Mapping.BaseDN)
 	}
 }
 
@@ -227,31 +231,80 @@ func runBindLDAPDomain(c *cmdContext) {
 		log.Fatalf("hermex-admin: bind-ldap-domain: %v", err)
 	}
 	b := directory.LDAPBinding{ConnectionID: connID, DomainID: domID}
-	for idx := range c.args[3:] {
-		a := c.args[3+idx]
-		switch {
-		case strings.HasPrefix(a, "--preset="):
-			b.Preset = strings.TrimPrefix(a, "--preset=")
-		case strings.HasPrefix(a, "--base-dn="):
-			b.Mapping.BaseDN = strings.TrimPrefix(a, "--base-dn=")
-		default:
-			log.Fatalf("hermex-admin: bind-ldap-domain: unknown option %q", a)
-		}
+	opts, err := parseBindLDAPDomainOpts(c.args[3:], &b)
+	if err != nil {
+		log.Fatalf("hermex-admin: bind-ldap-domain: %v", err)
 	}
 	if b.Preset != "" {
-		if m, ok := directory.LDAPPreset(b.Preset); ok {
-			base := b.Mapping.BaseDN
-			b.Mapping = m
-			b.Mapping.BaseDN = base
-		} else {
+		m, ok := directory.LDAPPreset(b.Preset)
+		if !ok {
 			log.Fatalf("hermex-admin: bind-ldap-domain: unknown preset %q", b.Preset)
 		}
+		if opts.baseDN != "" {
+			m.BaseDN = opts.baseDN
+		}
+		if opts.hideMissingSet {
+			m.HideMissingUsers = opts.hideMissing
+		}
+		b.Mapping = m
 	}
 	id, err := c.dir.CreateLDAPBinding(b)
 	if err != nil {
 		log.Fatalf("hermex-admin: bind-ldap-domain: %v", err)
 	}
 	outf("domain %s bound to connection %d with binding ID %d\n", c.args[2], connID, id)
+}
+
+type bindLDAPOpts struct {
+	baseDN         string
+	hideMissingSet bool
+	hideMissing    bool
+}
+
+func parseBindLDAPDomainOpts(args []string, b *directory.LDAPBinding) (bindLDAPOpts, error) {
+	var opts bindLDAPOpts
+	for idx := range args {
+		a := args[idx]
+		if err := applyBindLDAPOpt(a, b, &opts); err != nil {
+			return opts, err
+		}
+	}
+	return opts, nil
+}
+
+func applyBindLDAPOpt(a string, b *directory.LDAPBinding, opts *bindLDAPOpts) error {
+	switch {
+	case strings.HasPrefix(a, "--preset="):
+		b.Preset = strings.TrimPrefix(a, "--preset=")
+	case strings.HasPrefix(a, "--base-dn="):
+		opts.baseDN = strings.TrimPrefix(a, "--base-dn=")
+		b.Mapping.BaseDN = opts.baseDN
+	case strings.HasPrefix(a, "--sync-interval="):
+		return applySyncIntervalOpt(strings.TrimPrefix(a, "--sync-interval="), b)
+	case strings.HasPrefix(a, "--hide-missing="):
+		flag, err := parseOnOffFlag(strings.TrimPrefix(a, "--hide-missing="))
+		if err != nil {
+			return err
+		}
+		opts.hideMissingSet = true
+		opts.hideMissing = *flag
+		b.Mapping.HideMissingUsers = *flag
+	default:
+		return fmt.Errorf("unknown option %q", a)
+	}
+	return nil
+}
+
+func applySyncIntervalOpt(raw string, b *directory.LDAPBinding) error {
+	n, err := strconv.Atoi(raw)
+	if err != nil {
+		return fmt.Errorf("invalid --sync-interval %q: %w", raw, err)
+	}
+	if err := directory.ValidateLDAPSyncInterval(n); err != nil {
+		return err
+	}
+	b.SyncIntervalMinutes = n
+	return nil
 }
 
 func runResetLDAPBinding(c *cmdContext) {
@@ -310,6 +363,9 @@ func applyLDAPBindingOpt(arg string, b *directory.LDAPBinding) error {
 		b.ConnectionID = cid
 		return nil
 	}
+	if val, ok := strings.CutPrefix(arg, "--sync-interval="); ok {
+		return applySyncIntervalOpt(val, b)
+	}
 	return parseLDAPBindingFlag(arg, &b.Mapping)
 }
 
@@ -360,6 +416,12 @@ func parseLDAPBindingFlag(arg string, m *directory.LDAPMapping) error {
 			return err
 		}
 		m.SyncContacts = *b
+	case strings.HasPrefix(arg, "--hide-missing="):
+		b, err := parseOnOffFlag(strings.TrimPrefix(arg, "--hide-missing="))
+		if err != nil {
+			return err
+		}
+		m.HideMissingUsers = *b
 	default:
 		return fmt.Errorf("unknown option %q", arg)
 	}

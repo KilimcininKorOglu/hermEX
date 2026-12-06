@@ -39,7 +39,8 @@ func (f *fakeDir) LDAPConfigForBinding(id int64) (directory.LDAPConfig, bool, er
 		BaseDN: c.BaseDN, UsernameAttr: c.UsernameAttr, SyncFields: m.Fields, AliasAttr: m.AliasAttr,
 		SyncGroups: m.SyncGroups, GroupBaseDN: m.GroupBaseDN, GroupFilter: m.GroupFilter,
 		SyncContacts: m.SyncContacts, ContactBaseDN: m.ContactBaseDN, ContactFilter: m.ContactFilter,
-		DomainID: b.DomainID, Domain: b.Domain,
+		HideMissingUsers: m.HideMissingUsers,
+		DomainID:         b.DomainID, Domain: b.Domain,
 	}
 	if m.BaseDN != "" {
 		cfg.BaseDN = m.BaseDN

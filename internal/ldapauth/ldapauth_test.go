@@ -23,6 +23,7 @@ type fakeConn struct {
 	searchRes   *ldap.SearchResult
 	searchErr   error
 	filters     []string // the filter of each Search call, in order
+	pageSizes   []uint32 // page size passed to SearchWithPaging calls
 	closed      bool
 	closeErr    error
 }
@@ -34,6 +35,11 @@ func (f *fakeConn) StartTLS(c *tls.Config) error {
 func (f *fakeConn) Bind(dn, _ string) error { f.binds = append(f.binds, dn); return f.bindErr[dn] }
 func (f *fakeConn) Search(r *ldap.SearchRequest) (*ldap.SearchResult, error) {
 	f.filters = append(f.filters, r.Filter)
+	return f.searchRes, f.searchErr
+}
+func (f *fakeConn) SearchWithPaging(r *ldap.SearchRequest, pagingSize uint32) (*ldap.SearchResult, error) {
+	f.filters = append(f.filters, r.Filter)
+	f.pageSizes = append(f.pageSizes, pagingSize)
 	return f.searchRes, f.searchErr
 }
 func (f *fakeConn) Close() error { f.closed = true; return f.closeErr }
@@ -701,5 +707,46 @@ func TestSyncContactsSkipsEntryWithoutMail(t *testing.T) {
 	}
 	if len(contacts) != 0 {
 		t.Errorf("contacts = %+v, want none for entry without mail", contacts)
+	}
+}
+
+// TestSyncUsesPagedSearchAndParsesADDisabled verifies Sync uses RFC 2696
+// SearchWithPaging and marks AD disabled entries.
+func TestSyncUsesPagedSearchAndParsesADDisabled(t *testing.T) {
+	enabled := dirEntry("uid=alice,dc=hermex,dc=test", "alice@hermex.test", []byte{0x01})
+	enabled.Attributes = append(enabled.Attributes, &ldap.EntryAttribute{Name: "userAccountControl", Values: []string{"512"}})
+	disabled := dirEntry("uid=bob,dc=hermex,dc=test", "bob@hermex.test", []byte{0x02})
+	disabled.Attributes = append(disabled.Attributes, &ldap.EntryAttribute{Name: "userAccountControl", Values: []string{"514"}})
+
+	fc := &fakeConn{searchRes: &ldap.SearchResult{Entries: []*ldap.Entry{enabled, disabled}}}
+	users, err := verifierWith(fc).Sync(cfg)
+	if err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	if len(fc.pageSizes) != 1 || fc.pageSizes[0] != defaultPageSize {
+		t.Fatalf("Sync pageSizes = %v, want [%d]", fc.pageSizes, defaultPageSize)
+	}
+	if len(users) != 2 || users[0].Disabled || !users[1].Disabled {
+		t.Fatalf("Sync disabled flags = %+v, want [false, true]", users)
+	}
+}
+
+// TestSyncGroupsAndContactsUsePagedSearch verifies SyncGroups and SyncContacts
+// use RFC 2696 SearchWithPaging.
+func TestSyncGroupsAndContactsUsePagedSearch(t *testing.T) {
+	gfc := &fakeConn{searchRes: &ldap.SearchResult{}}
+	if _, err := verifierWith(gfc).SyncGroups(directory.LDAPConfig{BaseDN: "dc=hermex,dc=test", SyncGroups: true, StartTLS: true}); err != nil {
+		t.Fatalf("SyncGroups: %v", err)
+	}
+	if len(gfc.pageSizes) != 1 || gfc.pageSizes[0] != defaultPageSize {
+		t.Errorf("SyncGroups pageSizes = %v, want [%d]", gfc.pageSizes, defaultPageSize)
+	}
+
+	cfc := &fakeConn{searchRes: &ldap.SearchResult{}}
+	if _, err := verifierWith(cfc).SyncContacts(contactCfg); err != nil {
+		t.Fatalf("SyncContacts: %v", err)
+	}
+	if len(cfc.pageSizes) != 1 || cfc.pageSizes[0] != defaultPageSize {
+		t.Errorf("SyncContacts pageSizes = %v, want [%d]", cfc.pageSizes, defaultPageSize)
 	}
 }

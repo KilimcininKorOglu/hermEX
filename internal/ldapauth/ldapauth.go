@@ -10,11 +10,20 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/go-ldap/ldap/v3"
 
 	"hermex/internal/directory"
+)
+
+const (
+	// defaultPageSize uses RFC 2696 paged search so directories larger than AD's
+	// 1000-entry default MaxPageSize sync completely without hitting size limits.
+	defaultPageSize uint32 = 500
+	// adAccountDisable is ADS_UF_ACCOUNTDISABLE (0x0002) in AD userAccountControl.
+	adAccountDisable uint64 = 0x0002
 )
 
 // conn is the subset of *ldap.Conn the verifier uses, abstracted so the
@@ -23,6 +32,7 @@ type conn interface {
 	StartTLS(*tls.Config) error
 	Bind(username, password string) error
 	Search(*ldap.SearchRequest) (*ldap.SearchResult, error)
+	SearchWithPaging(*ldap.SearchRequest, uint32) (*ldap.SearchResult, error)
 	Close() error
 }
 
@@ -130,6 +140,7 @@ type SyncedUser struct {
 	Fields   map[string]string // enabled profile string fields, key (not attr) -> value
 	Photo    []byte            // the enabled binary portrait, nil when not synced/empty
 	Aliases  []string          // the account's additional addresses, empty when not synced
+	Disabled bool              // true when AD userAccountControl carries ADS_UF_ACCOUNTDISABLE
 }
 
 // Sync lists the directory's accounts for downsync into the local directory: it
@@ -145,16 +156,16 @@ func (v *Verifier) Sync(cfg directory.LDAPConfig) (users []SyncedUser, retErr er
 
 	attr := loginAttr(cfg)
 	profile := cfg.EnabledProfileSync() // field key -> LDAP attribute
-	want := []string{attr, "objectGUID", "entryUUID"}
+	want := []string{attr, "objectGUID", "entryUUID", "userAccountControl"}
 	for _, a := range profile {
 		want = append(want, a)
 	}
 	if cfg.AliasAttr != "" {
 		want = append(want, cfg.AliasAttr)
 	}
-	res, err := c.Search(ldap.NewSearchRequest(
+	res, err := c.SearchWithPaging(ldap.NewSearchRequest(
 		cfg.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
-		fmt.Sprintf("(%s=*)", attr), want, nil))
+		fmt.Sprintf("(%s=*)", attr), want, nil), defaultPageSize)
 	if err != nil {
 		return nil, err
 	}
@@ -184,9 +195,26 @@ func syncedUser(e *ldap.Entry, attr string, profile map[string]string) (SyncedUs
 	if len(id) == 0 {
 		return SyncedUser{}, false
 	}
-	su := SyncedUser{Username: login, ExternID: id, DN: e.DN}
+	su := SyncedUser{
+		Username: login,
+		ExternID: id,
+		DN:       e.DN,
+		Disabled: isADAccountDisabled(e),
+	}
 	readProfile(&su, e, profile)
 	return su, true
+}
+
+func isADAccountDisabled(e *ldap.Entry) bool {
+	raw := strings.TrimSpace(e.GetAttributeValue("userAccountControl"))
+	if raw == "" {
+		return false
+	}
+	uac, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil {
+		return false
+	}
+	return uac&adAccountDisable != 0
 }
 
 // aliasAddresses turns raw alias attribute values into deliverable addresses. Active
@@ -275,9 +303,9 @@ func (v *Verifier) SyncGroups(cfg directory.LDAPConfig) (groups []SyncedGroup, r
 	if filter == "" {
 		filter = "(&(objectClass=group)(mail=*))"
 	}
-	res, err := c.Search(ldap.NewSearchRequest(
+	res, err := c.SearchWithPaging(ldap.NewSearchRequest(
 		base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
-		filter, []string{"mail", "managedBy", "member"}, nil))
+		filter, []string{"mail", "managedBy", "member"}, nil), defaultPageSize)
 	if err != nil {
 		return nil, err
 	}
@@ -329,9 +357,9 @@ func (v *Verifier) SyncContacts(cfg directory.LDAPConfig) (contacts []SyncedCont
 	if filter == "" {
 		filter = "(&(objectClass=contact)(mail=*))"
 	}
-	res, err := c.Search(ldap.NewSearchRequest(
+	res, err := c.SearchWithPaging(ldap.NewSearchRequest(
 		base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
-		filter, []string{"mail", "displayName", "cn", "objectGUID", "entryUUID"}, nil))
+		filter, []string{"mail", "displayName", "cn", "objectGUID", "entryUUID"}, nil), defaultPageSize)
 	if err != nil {
 		return nil, err
 	}

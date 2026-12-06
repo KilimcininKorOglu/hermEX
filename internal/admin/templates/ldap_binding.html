@@ -64,6 +64,17 @@
 {{end}}
 </section>
 </div>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "history" "Title" "ldap.scheduleTitle" "Desc" "ldap.scheduleDesc")}}
+<div class="form-grid">
+<label>{{t "ldap.syncInterval"}} <input type="number" name="sync_interval_minutes" min="0" max="10080" value="{{.Binding.SyncIntervalMinutes}}"></label>
+<div><span class="label">{{t "ldap.lastSynced"}}</span><p class="hint">{{if .LastSynced}}{{.LastSynced}}{{else}}{{t "ldap.neverSynced"}}{{end}}</p></div>
+</div>
+<p class="hint">{{t "ldap.syncIntervalHint"}}</p>
+<label class="check"><input type="checkbox" name="hide_missing_users" {{if .Binding.Mapping.HideMissingUsers}}checked{{end}}> {{t "ldap.hideMissingUsers"}}</label>
+<p class="hint">{{t "ldap.hideMissingUsersHint"}}</p>
+</section>
 {{if not .System}}<p class="hint">{{t "ldap.systemOnly"}}</p>{{end}}
 
 {{if .CanWrite}}<div><button type="submit">{{t "ldap.save"}}</button></div>{{end}}

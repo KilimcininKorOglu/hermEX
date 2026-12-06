@@ -291,3 +291,58 @@ func TestLDAPPresets(t *testing.T) {
 	wantEq(t, "an unknown preset resolves", ok, false)
 	wantEq(t, "an unknown preset field count", len(unknown.Fields), 0)
 }
+
+// TestLDAPBindingScheduleValidationAndScheduler proves valid sync intervals
+// persist, invalid ones are rejected, and ScheduleDueLDAPSyncs atomically queues
+// due bindings once without duplicating pending/running tasks.
+func TestLDAPBindingScheduleValidationAndScheduler(t *testing.T) {
+	d, db := freshDirectory(t)
+	dom1 := mustCreateDomain(t, d, t.TempDir(), "sched1.test")
+	dom2 := mustCreateDomain(t, d, t.TempDir(), "sched2.test")
+	cID, err := d.CreateLDAPConnection(LDAPConnection{Name: "sched", URI: "ldaps://s.test"})
+	mustNoErr(t, "create connection", err)
+
+	for _, bad := range []int{-5, 1, 4, MaxLDAPSyncIntervalMinutes + 1} {
+		if _, err := d.CreateLDAPBinding(LDAPBinding{ConnectionID: cID, DomainID: dom1, SyncIntervalMinutes: bad}); !errors.Is(err, ErrInvalidSyncInterval) {
+			t.Errorf("CreateLDAPBinding(interval=%d) err = %v, want ErrInvalidSyncInterval", bad, err)
+		}
+	}
+
+	resClean, err := db.Exec(`DELETE FROM admin_tasks`)
+	mustNoErr(t, "clear admin_tasks", err)
+	if resClean == nil {
+		t.Fatal("nil Delete result")
+	}
+	adMap, okAD := LDAPPreset(LDAPPresetAD)
+	wantEq(t, "ad preset ok", okAD, true)
+	inetMap, okInet := LDAPPreset(LDAPPresetInetOrgPerson)
+	wantEq(t, "inet preset ok", okInet, true)
+
+	b1, err := d.CreateLDAPBinding(LDAPBinding{ConnectionID: cID, DomainID: dom1, Preset: LDAPPresetAD, Mapping: adMap, SyncIntervalMinutes: 15})
+	mustNoErr(t, "create scheduled binding", err)
+	b2, err := d.CreateLDAPBinding(LDAPBinding{ConnectionID: cID, DomainID: dom2, Preset: LDAPPresetInetOrgPerson, Mapping: inetMap, SyncIntervalMinutes: 0})
+	mustNoErr(t, "create manual binding", err)
+
+	got1, found, err := d.GetLDAPBinding(b1)
+	mustNoErr(t, "read binding", err)
+	wantEq(t, "binding found", found, true)
+	wantEq(t, "SyncIntervalMinutes", got1.SyncIntervalMinutes, 15)
+	wantEq(t, "HideMissingUsers preset default", got1.Mapping.HideMissingUsers, true)
+	got2, found2, err := d.GetLDAPBinding(b2)
+	mustNoErr(t, "read manual binding", err)
+	wantEq(t, "manual binding found", found2, true)
+	wantEq(t, "inetorgperson HideMissingUsers default", got2.Mapping.HideMissingUsers, true)
+
+	now := int64(2000)
+	queued, err := d.ScheduleDueLDAPSyncs(now)
+	mustNoErr(t, "first schedule tick", err)
+	wantEq(t, "queued on first due tick", queued, 1)
+
+	queuedAgain, err := d.ScheduleDueLDAPSyncs(now + 1000)
+	mustNoErr(t, "second schedule tick while task still pending", err)
+	wantEq(t, "no duplicate pending task queued", queuedAgain, 0)
+
+	var taskCount int
+	mustNoErr(t, "count tasks", db.QueryRow(`SELECT COUNT(*) FROM admin_tasks WHERE task_type = 'ldapsync'`).Scan(&taskCount))
+	wantEq(t, "admin_tasks count", taskCount, 1)
+}

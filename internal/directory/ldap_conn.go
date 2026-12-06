@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"hermex/internal/logging"
+	"strconv"
 	"strings"
 
 	mysqldriver "github.com/go-sql-driver/mysql"
@@ -27,6 +28,24 @@ var ErrLDAPConnectionName = errors.New("directory: an LDAP connection needs a un
 // ErrLDAPPreset refuses a binding naming a preset this build does not know.
 var ErrLDAPPreset = errors.New("directory: unknown LDAP mapping preset")
 
+const (
+	// MinLDAPSyncIntervalMinutes is the shortest allowed periodic sync interval.
+	MinLDAPSyncIntervalMinutes = 5
+	// MaxLDAPSyncIntervalMinutes is the longest allowed periodic sync interval (7 days).
+	MaxLDAPSyncIntervalMinutes = 10080
+)
+
+// ErrInvalidSyncInterval rejects periodic sync intervals outside 0 (manual) or 5..10080 minutes.
+var ErrInvalidSyncInterval = errors.New("directory: sync interval must be 0 (manual) or between 5 and 10080 minutes")
+
+// ValidateLDAPSyncInterval validates a binding's periodic auto-sync interval in minutes.
+func ValidateLDAPSyncInterval(minutes int) error {
+	if minutes == 0 || (minutes >= MinLDAPSyncIntervalMinutes && minutes <= MaxLDAPSyncIntervalMinutes) {
+		return nil
+	}
+	return ErrInvalidSyncInterval
+}
+
 // LDAPConnection is one reachable LDAP/AD directory: its address, transport, the
 // service account that searches it, the default search base and the attribute a
 // login is matched against. Several domains can bind to one connection.
@@ -44,12 +63,14 @@ type LDAPConnection struct {
 // LDAPBinding attaches one local domain to one connection with that domain's
 // downsync mapping. Preset names the mapping template it started from ("" = none).
 type LDAPBinding struct {
-	ID           int64
-	ConnectionID int64
-	DomainID     int64
-	Domain       string // the bound domain's name, filled on read
-	Preset       string
-	Mapping      LDAPMapping
+	ID                  int64
+	ConnectionID        int64
+	DomainID            int64
+	Domain              string // the bound domain's name, filled on read
+	Preset              string
+	Mapping             LDAPMapping
+	SyncIntervalMinutes int
+	LastSyncedAt        int64
 }
 
 // transport returns the connection's reachability fields as an LDAPConfig, so the
@@ -268,13 +289,16 @@ func (d *SQLDirectory) DeleteLDAPConnection(id int64) (bool, error) {
 // domain that is already bound is refused with ErrLDAPDomainBound, and an unknown
 // preset with ErrLDAPPreset.
 func (d *SQLDirectory) CreateLDAPBinding(b LDAPBinding) (int64, error) {
+	if err := ValidateLDAPSyncInterval(b.SyncIntervalMinutes); err != nil {
+		return 0, err
+	}
 	syncJSON, err := bindingSyncJSON(b)
 	if err != nil {
 		return 0, err
 	}
 	res, err := d.db.Exec(
-		`INSERT INTO ldap_bindings (connection_id, domain_id, preset, sync_config) VALUES (?, ?, ?, ?)`,
-		b.ConnectionID, b.DomainID, b.Preset, syncJSON)
+		`INSERT INTO ldap_bindings (connection_id, domain_id, preset, sync_config, sync_interval_minutes) VALUES (?, ?, ?, ?, ?)`,
+		b.ConnectionID, b.DomainID, b.Preset, syncJSON, b.SyncIntervalMinutes)
 	if isDuplicateKey(err) {
 		return 0, ErrLDAPDomainBound
 	}
@@ -284,16 +308,19 @@ func (d *SQLDirectory) CreateLDAPBinding(b LDAPBinding) (int64, error) {
 	return res.LastInsertId()
 }
 
-// UpdateLDAPBinding replaces a binding's connection, preset and mapping (the domain
-// stays), reporting found=false for an unknown id.
+// UpdateLDAPBinding replaces a binding's connection, preset, mapping, and sync
+// schedule (the domain stays), reporting found=false for an unknown id.
 func (d *SQLDirectory) UpdateLDAPBinding(b LDAPBinding) (bool, error) {
+	if err := ValidateLDAPSyncInterval(b.SyncIntervalMinutes); err != nil {
+		return false, err
+	}
 	syncJSON, err := bindingSyncJSON(b)
 	if err != nil {
 		return false, err
 	}
 	res, err := d.db.Exec(
-		`UPDATE ldap_bindings SET connection_id = ?, preset = ?, sync_config = ? WHERE id = ?`,
-		b.ConnectionID, b.Preset, syncJSON, b.ID)
+		`UPDATE ldap_bindings SET connection_id = ?, preset = ?, sync_config = ?, sync_interval_minutes = ? WHERE id = ?`,
+		b.ConnectionID, b.Preset, syncJSON, b.SyncIntervalMinutes, b.ID)
 	if err != nil {
 		return false, err
 	}
@@ -312,11 +339,11 @@ func bindingSyncJSON(b LDAPBinding) (any, error) {
 // domain name, in the column order scanBinding expects. Each is spelled out in
 // full so no query text is assembled at run time.
 const (
-	bindingByID = `SELECT b.id, b.connection_id, b.domain_id, d.domainname, b.preset, b.sync_config
+	bindingByID = `SELECT b.id, b.connection_id, b.domain_id, d.domainname, b.preset, b.sync_config, b.sync_interval_minutes, b.last_synced_at
   FROM ldap_bindings b JOIN domains d ON d.id = b.domain_id WHERE b.id = ?`
-	bindingByDomain = `SELECT b.id, b.connection_id, b.domain_id, d.domainname, b.preset, b.sync_config
+	bindingByDomain = `SELECT b.id, b.connection_id, b.domain_id, d.domainname, b.preset, b.sync_config, b.sync_interval_minutes, b.last_synced_at
   FROM ldap_bindings b JOIN domains d ON d.id = b.domain_id WHERE b.domain_id = ?`
-	bindingsOfConnection = `SELECT b.id, b.connection_id, b.domain_id, d.domainname, b.preset, b.sync_config
+	bindingsOfConnection = `SELECT b.id, b.connection_id, b.domain_id, d.domainname, b.preset, b.sync_config, b.sync_interval_minutes, b.last_synced_at
   FROM ldap_bindings b JOIN domains d ON d.id = b.domain_id
   WHERE (? = 0 OR b.connection_id = ?) ORDER BY d.domainname`
 )
@@ -325,7 +352,7 @@ const (
 func scanBinding(sc interface{ Scan(...any) error }) (LDAPBinding, error) {
 	var b LDAPBinding
 	var syncJSON sql.NullString
-	if err := sc.Scan(&b.ID, &b.ConnectionID, &b.DomainID, &b.Domain, &b.Preset, &syncJSON); err != nil {
+	if err := sc.Scan(&b.ID, &b.ConnectionID, &b.DomainID, &b.Domain, &b.Preset, &syncJSON, &b.SyncIntervalMinutes, &b.LastSyncedAt); err != nil {
 		return LDAPBinding{}, err
 	}
 	if syncJSON.Valid && syncJSON.String != "" {
@@ -435,10 +462,81 @@ func effectiveConfig(c LDAPConnection, b LDAPBinding) LDAPConfig {
 		SyncFields: m.Fields, AliasAttr: m.AliasAttr,
 		SyncGroups: m.SyncGroups, GroupBaseDN: m.GroupBaseDN, GroupFilter: m.GroupFilter,
 		SyncContacts: m.SyncContacts, ContactBaseDN: m.ContactBaseDN, ContactFilter: m.ContactFilter,
-		DomainID: b.DomainID, Domain: b.Domain,
+		HideMissingUsers: m.HideMissingUsers,
+		DomainID:         b.DomainID, Domain: b.Domain,
 	}
 	if strings.TrimSpace(m.BaseDN) != "" {
 		cfg.BaseDN = m.BaseDN
 	}
 	return cfg
+}
+
+// RecordLDAPBindingSynced stores the last completed sync unix timestamp for bindingID.
+func (d *SQLDirectory) RecordLDAPBindingSynced(bindingID, syncedAt int64) error {
+	_, err := d.db.Exec(`UPDATE ldap_bindings SET last_synced_at = ? WHERE id = ?`, syncedAt, bindingID)
+	return err
+}
+
+// ScheduleDueLDAPSyncs atomically claims any scheduled bindings due at now and
+// queues one ldapsync admin task per due binding that does not already have a
+// pending or running sync task.
+func (d *SQLDirectory) ScheduleDueLDAPSyncs(now int64) (queued int, err error) {
+	tx, err := d.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer rollbackTx(tx, &err)
+
+	dueIDs, err := dueLDAPBindingIDsTx(tx, now)
+	if err != nil || len(dueIDs) == 0 {
+		return 0, err
+	}
+	for idx := range dueIDs {
+		if err := enqueueScheduledLDAPSyncTx(tx, dueIDs[idx], now); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return len(dueIDs), nil
+}
+
+func dueLDAPBindingIDsTx(tx *sql.Tx, now int64) (ids []int64, err error) {
+	rows, err := tx.Query(
+		`SELECT b.id FROM ldap_bindings b
+		  WHERE b.sync_interval_minutes > 0
+		    AND (b.last_synced_at = 0 OR b.last_synced_at + (CAST(b.sync_interval_minutes AS SIGNED) * 60) <= ?)
+		    AND NOT EXISTS (
+		      SELECT 1 FROM admin_tasks t
+		       WHERE t.task_type = 'ldapsync'
+		         AND t.params = CAST(b.id AS CHAR)
+		         AND t.status IN (?, ?)
+		    )
+		  ORDER BY b.id
+		  FOR UPDATE`,
+		now, TaskPending, TaskRunning)
+	if err != nil {
+		return nil, err
+	}
+	defer closeRows(rows, &err)
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+func enqueueScheduledLDAPSyncTx(tx *sql.Tx, bindingID, now int64) error {
+	if _, err := tx.Exec(`UPDATE ldap_bindings SET last_synced_at = ? WHERE id = ?`, now, bindingID); err != nil {
+		return err
+	}
+	_, err := tx.Exec(
+		`INSERT INTO admin_tasks (task_type, status, params, created_by, created_at, updated_at)
+		 VALUES ('ldapsync', ?, ?, 'scheduler', ?, ?)`,
+		TaskPending, strconv.FormatInt(bindingID, 10), now, now)
+	return err
 }

@@ -698,6 +698,61 @@ def verify_mcp_cluster_servers(cfg: AdminMCPConfig, hdrs: dict[str, str], token:
         record("MCP_domain_homeserver_update_restore", hs_ok, f"orig={orig_hs} cur={ok_chk}")
 
 
+def verify_mcp_ldap_sync_options(cfg: AdminMCPConfig, hdrs: dict[str, str], token: str, sid: str, dom_name: str) -> None:
+    if not dom_name:
+        return
+    ok_sd, sd = mcp_tool_json(cfg, token, sid, 78, "show_domain", {"domain": dom_name})
+    dom_id = int(sd.get("ID", sd.get("id", 0)) or 0) if ok_sd and isinstance(sd, dict) else 0
+    if dom_id <= 0:
+        record("MCP_ldap_schedule_and_hide_missing", False, f"no domain id for {dom_name}")
+        return
+    conn_name = f"e2e-ldap-{uuid.uuid4().hex[:6]}"
+    conn_id, bind_id = 0, 0
+    try:
+        ok_cc, cc_obj = mcp_tool_json(cfg, token, sid, 79, "create_ldap_connection", {
+            "name": conn_name, "uri": "ldaps://ad-e2e.invalid:636", "base_dn": "dc=e2e,dc=invalid",
+        })
+        conn_id = int(cc_obj.get("id", cc_obj.get("ID", 0)) or 0) if isinstance(cc_obj, dict) else 0
+        if not ok_cc or conn_id <= 0:
+            record("MCP_ldap_schedule_and_hide_missing", False, f"create conn failed ok={ok_cc} obj={cc_obj}")
+            return
+        ok_bd, bd_obj = mcp_tool_json(cfg, token, sid, 80, "bind_ldap_domain", {
+            "connection_id": conn_id, "domain_id": dom_id, "preset": "ad", "sync_interval_minutes": 15,
+        })
+        bind_id = int(bd_obj.get("id", bd_obj.get("ID", 0)) or 0) if isinstance(bd_obj, dict) else 0
+        ok_lb, lb_obj = mcp_tool_json(cfg, token, sid, 81, "list_ldap_bindings")
+        b_row = next((b for b in (lb_obj if isinstance(lb_obj, list) else []) if int(b.get("ID", 0) or 0) == bind_id), {})
+        b_ok = (
+            ok_bd and bind_id > 0 and ok_lb
+            and int(b_row.get("SyncIntervalMinutes", 0) or 0) == 15
+            and bool((b_row.get("Mapping") or {}).get("hideMissingUsers"))
+        )
+        ok_bad, _ = mcp_tool_json(cfg, token, sid, 82, "update_ldap_binding", {
+            "id": bind_id, "connection_id": conn_id, "sync_interval_minutes": 2,
+            "mapping": {"hideMissingUsers": True},
+        })
+        ok_upd, _ = mcp_tool_json(cfg, token, sid, 83, "update_ldap_binding", {
+            "id": bind_id, "connection_id": conn_id, "sync_interval_minutes": 30,
+            "mapping": {"hideMissingUsers": False},
+        })
+        ok_lb2, lb2_obj = mcp_tool_json(cfg, token, sid, 84, "list_ldap_bindings")
+        b_row2 = next((b for b in (lb2_obj if isinstance(lb2_obj, list) else []) if int(b.get("ID", 0) or 0) == bind_id), {})
+        upd_ok = (
+            not ok_bad and ok_upd and ok_lb2
+            and int(b_row2.get("SyncIntervalMinutes", 0) or 0) == 30
+            and not bool((b_row2.get("Mapping") or {}).get("hideMissingUsers"))
+        )
+        st_ui, _, ui_raw = http_json(cfg.opener, cfg.admin_url, f"/admin/ui/ldap/bindings/{bind_id}", headers=hdrs)
+        ui_txt = ui_raw.decode("utf-8", errors="replace")
+        ui_ok = st_ui == 200 and 'name="sync_interval_minutes"' in ui_txt and 'name="hide_missing_users"' in ui_txt
+        record("MCP_ldap_schedule_and_hide_missing", bool(b_ok and upd_ok and ui_ok), f"bind={b_ok} upd={upd_ok} ui={st_ui}")
+    finally:
+        if bind_id > 0:
+            mcp_tool_json(cfg, token, sid, 85, "delete_ldap_binding", {"id": bind_id})
+        if conn_id > 0:
+            mcp_tool_json(cfg, token, sid, 86, "delete_ldap_connection", {"id": conn_id})
+
+
 def exercise_sieve_jmap_mcp(cfg: AdminMCPConfig, hdrs: dict[str, str], token: str, sid: str) -> None:
     verify_mcp_system_sieve_jmap(cfg, token, sid)
     verify_mcp_domain_and_dns(cfg, token, sid)
@@ -713,6 +768,7 @@ def exercise_sieve_jmap_mcp(cfg: AdminMCPConfig, hdrs: dict[str, str], token: st
     verify_mcp_ops_and_status(cfg, token, sid)
     verify_ui_shared_antispam(cfg, hdrs)
     verify_mcp_cluster_servers(cfg, hdrs, token, sid, dom_name)
+    verify_mcp_ldap_sync_options(cfg, hdrs, token, sid, dom_name)
     ok_sys, sys_obj = mcp_tool_json(cfg, token, sid, 25, "show_system_settings")
     has_mig = isinstance(sys_obj, dict) and "migration_settings" in sys_obj and "audit_settings" in sys_obj
     record("MCP_migration_and_audit_settings_present", bool(ok_sys and has_mig), f"ok={ok_sys}")

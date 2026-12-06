@@ -42,6 +42,7 @@ type fakeDir struct {
 	fetchSettings      directory.FetchSettings
 	fetchSettingsFound bool
 	maildirs           []string
+	ldapHidden         map[string]bool
 	verdicts           []directory.SpamVerdict
 	spamHistory        directory.SpamHistorySettings
 	spamHistoryFound   bool
@@ -527,6 +528,14 @@ func (f *fakeDir) AssignDomainToOrg(domainID, orgID int64) (bool, error) {
 func (f *fakeDir) UpsertLDAPUser(username string, _ []byte, _ string) (bool, error) {
 	f.upsertedUsers = append(f.upsertedUsers, username)
 	return f.upsertNew, nil
+}
+func (f *fakeDir) SetLDAPUserHidden(username string, hidden bool) (bool, error) {
+	if f.ldapHidden == nil {
+		f.ldapHidden = map[string]bool{}
+	}
+	prev := f.ldapHidden[username]
+	f.ldapHidden[username] = hidden
+	return prev != hidden, nil
 }
 func (f *fakeDir) ApplyLDAPProfile(_ string, _ map[string]string) (bool, error) { return true, nil }
 func (f *fakeDir) UpsertLDAPGroup(_ string, _ []byte, _ string, _ []string) (bool, error) {

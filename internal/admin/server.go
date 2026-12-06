@@ -115,7 +115,10 @@ type Directory interface {
 	UpdateLDAPBinding(b directory.LDAPBinding) (bool, error)
 	GetLDAPBinding(id int64) (directory.LDAPBinding, bool, error)
 	DeleteLDAPBinding(id int64) (bool, error)
+	RecordLDAPBindingSynced(bindingID, syncedAt int64) error
+	ScheduleDueLDAPSyncs(now int64) (int, error)
 	UpsertLDAPUser(username string, externid []byte, maildir string) (created bool, err error)
+	SetLDAPUserHidden(username string, hidden bool) (changed bool, err error)
 	ApplyLDAPProfile(username string, values map[string]string) (bool, error)
 	SyncAliasesFor(username string, aliases []string) (skipped []string, found bool, err error)
 	UpsertLDAPGroup(listname string, externid []byte, owner string, members []string) (created bool, err error)

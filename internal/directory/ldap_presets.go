@@ -36,7 +36,8 @@ func LDAPPreset(name string) (LDAPMapping, bool) {
 				"displayName": "", "givenName": "", "surname": "", "title": "", "department": "",
 				"company": "", "office": "", "businessPhone": "", "mobile": "",
 			}),
-			AliasAttr: "proxyAddresses",
+			AliasAttr:        "proxyAddresses",
+			HideMissingUsers: true,
 		}, true
 	case LDAPPresetInetOrgPerson:
 		return LDAPMapping{
@@ -45,6 +46,7 @@ func LDAPPreset(name string) (LDAPMapping, bool) {
 				"department": "departmentNumber", "company": "o", "office": "roomNumber",
 				"businessPhone": "", "mobile": "",
 			}),
+			HideMissingUsers: true,
 		}, true
 	}
 	return LDAPMapping{}, false

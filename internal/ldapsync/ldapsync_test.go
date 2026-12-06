@@ -58,6 +58,8 @@ type fakeStore struct {
 	upsertedNames   map[string]string
 	contactDomain   string
 	deletedContacts []string
+	domainUsers     map[int64][]directory.UserInfo
+	hiddenCalls     map[string]bool
 	upsertErr       error // returned by every group and contact upsert when set
 }
 
@@ -88,6 +90,16 @@ func (f *fakeStore) SyncAliasesFor(username string, aliases []string) ([]string,
 	}
 	f.aliases[username] = aliases
 	return nil, true, nil
+}
+func (f *fakeStore) ListUsersInDomain(id int64) ([]directory.UserInfo, error) {
+	return f.domainUsers[id], nil
+}
+func (f *fakeStore) SetLDAPUserHidden(username string, hidden bool) (bool, error) {
+	if f.hiddenCalls == nil {
+		f.hiddenCalls = map[string]bool{}
+	}
+	f.hiddenCalls[username] = hidden
+	return true, nil
 }
 func (f *fakeStore) ListMListsInDomain(id int64) ([]directory.MListInfo, error) {
 	return f.lists[id], nil
@@ -423,5 +435,51 @@ func TestRunBindingsRunsEveryBinding(t *testing.T) {
 	}
 	if !strings.Contains(summary, "a.test: ") || !strings.Contains(summary, "b.test: ") {
 		t.Errorf("summary %q does not name both domains", summary)
+	}
+}
+
+// TestRunHidesMissingAndDisabledUsersWithoutTouchingLocal proves HideMissingUsers
+// hides missing or disabled LDAP-mastered accounts, avoids provisioning disabled
+// users, never touches local users, and restores accounts that reappear.
+func TestRunHidesMissingAndDisabledUsersWithoutTouchingLocal(t *testing.T) {
+	syncer := &fakeSyncer{
+		users: []ldapauth.SyncedUser{
+			{Username: "alice@hermex.test", ExternID: []byte{1}, Disabled: false},
+			{Username: "disabled@hermex.test", ExternID: []byte{2}, Disabled: true},
+		},
+	}
+	store := &fakeStore{
+		domainUsers: map[int64][]directory.UserInfo{
+			1: {
+				{Username: "alice@hermex.test", LDAP: true, LDAPHidden: true},
+				{Username: "disabled@hermex.test", LDAP: true, LDAPHidden: false},
+				{Username: "departed@hermex.test", LDAP: true, LDAPHidden: false},
+				{Username: "local@hermex.test", LDAP: false, LDAPHidden: false},
+				{Username: "manualhidden@hermex.test", LDAP: true, LDAPHidden: false},
+			},
+		},
+	}
+
+	syncer.users = append(syncer.users, ldapauth.SyncedUser{Username: "manualhidden@hermex.test", ExternID: []byte{5}})
+	cfg := bound(directory.LDAPConfig{HideMissingUsers: true})
+	summary := mustRun(t, cfg, syncer, store)
+
+	if slices.Contains(store.upsertedUsers, "disabled@hermex.test") {
+		t.Fatalf("disabled AD user was upserted: %v", store.upsertedUsers)
+	}
+	if !store.hiddenCalls["disabled@hermex.test"] || !store.hiddenCalls["departed@hermex.test"] {
+		t.Errorf("hiddenCalls = %v, want disabled and departed hidden", store.hiddenCalls)
+	}
+	if hid, touched := store.hiddenCalls["alice@hermex.test"]; !touched || hid {
+		t.Errorf("alice hiddenCall = (%v, %v), want restored (false, true)", hid, touched)
+	}
+	if _, touched := store.hiddenCalls["local@hermex.test"]; touched {
+		t.Errorf("local user touched by LDAP visibility reconcile: %v", store.hiddenCalls)
+	}
+	if _, touched := store.hiddenCalls["manualhidden@hermex.test"]; touched {
+		t.Errorf("active user with LDAPHidden=false touched: %v", store.hiddenCalls)
+	}
+	if !strings.Contains(summary, "Hidden from GAL: 2, restored: 1.") {
+		t.Errorf("summary = %q, want visibility counts", summary)
 	}
 }

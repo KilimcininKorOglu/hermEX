@@ -219,8 +219,16 @@ func TestLDAPBindingCreateFromPreset(t *testing.T) {
 	session, csrf := loginCookies(t, ts)
 
 	wantStatus(t, authedPOST(t, ts, "/admin/ldap/bindings", session, csrf,
-		`{"ConnectionID":1,"DomainID":3,"Preset":"inetorgperson"}`), http.StatusCreated, "bind from preset")
+		`{"ConnectionID":1,"DomainID":3,"Preset":"inetorgperson","SyncIntervalMinutes":15}`), http.StatusCreated, "bind from preset")
 	wantEq(t, d.ldapBindings[1].Mapping.Fields["company"].Attr, "o", "the preset mapping is stored")
+	wantEq(t, d.ldapBindings[1].Mapping.HideMissingUsers, true, "preset enables HideMissingUsers")
+	wantEq(t, d.ldapBindings[1].SyncIntervalMinutes, 15, "sync interval stored")
 	wantStatus(t, authedPOST(t, ts, "/admin/ldap/bindings", session, csrf, `{"ConnectionID":2,"DomainID":3}`),
 		http.StatusConflict, "second binding of the domain")
+	wantStatus(t, authedPUT(t, ts, "/admin/ldap/bindings/1", session, csrf,
+		`{"SyncIntervalMinutes":4,"Mapping":{"hideMissingUsers":false}}`), http.StatusBadRequest, "reject invalid sync interval")
+	wantStatus(t, authedPUT(t, ts, "/admin/ldap/bindings/1", session, csrf,
+		`{"SyncIntervalMinutes":30,"Mapping":{"hideMissingUsers":false}}`), http.StatusNoContent, "update schedule and hide toggle")
+	wantEq(t, d.ldapBindings[1].SyncIntervalMinutes, 30, "updated sync interval")
+	wantEq(t, d.ldapBindings[1].Mapping.HideMissingUsers, false, "updated HideMissingUsers")
 }

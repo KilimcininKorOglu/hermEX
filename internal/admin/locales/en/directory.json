@@ -558,7 +558,16 @@
     "noPresetToReset": "This domain has no preset to return to.",
     "unavailable": "Directory sync is not available.",
     "queueFailed": "Could not queue the sync.",
-    "queued": "Directory sync queued as task #{0}, watch the Task queue for its result."
+    "queued": "Directory sync queued as task #{0}, watch the Task queue for its result.",
+    "scheduleTitle": "Schedule and user visibility",
+    "scheduleDesc": "Run periodic background syncs automatically and hide removed or disabled directory users from the GAL without deleting mailboxes.",
+    "syncInterval": "Auto-sync interval (minutes, 0 = manual)",
+    "syncIntervalHint": "Enter 0 for manual sync only, or 5 to 10080 minutes (up to 7 days) for automatic background synchronization.",
+    "lastSynced": "Last synced",
+    "neverSynced": "Never",
+    "hideMissingUsers": "Hide missing or disabled directory users from GAL",
+    "hideMissingUsersHint": "Preserves all mailbox files and folders; only hides LDAP-mastered users absent or disabled in the directory from address-book lookups, and restores them if re-enabled.",
+    "badInterval": "Auto-sync interval must be 0 (manual) or between 5 and 10080 minutes."
   },
   "oab": {
     "title": "Offline Address Book (OAB)",

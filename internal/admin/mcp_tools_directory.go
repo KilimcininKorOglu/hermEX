@@ -144,16 +144,18 @@ type mcpUpdateLDAPConnIn struct {
 }
 
 type mcpBindLDAPIn struct {
-	ConnectionID int64          `json:"connection_id"`
-	DomainID     int64          `json:"domain_id"`
-	Preset       string         `json:"preset,omitempty"`
-	Mapping      map[string]any `json:"mapping,omitempty"`
+	ConnectionID        int64          `json:"connection_id"`
+	DomainID            int64          `json:"domain_id"`
+	Preset              string         `json:"preset,omitempty"`
+	Mapping             map[string]any `json:"mapping,omitempty"`
+	SyncIntervalMinutes int            `json:"sync_interval_minutes,omitempty"`
 }
 
 type mcpUpdateLDAPBindIn struct {
-	ID           int64          `json:"id"`
-	ConnectionID int64          `json:"connection_id,omitempty"`
-	Mapping      map[string]any `json:"mapping"`
+	ID                  int64          `json:"id"`
+	ConnectionID        int64          `json:"connection_id,omitempty"`
+	Mapping             map[string]any `json:"mapping"`
+	SyncIntervalMinutes int            `json:"sync_interval_minutes,omitempty"`
 }
 
 func (s *Server) registerDirectoryMCPTools(srv *mcp.Server, sess mcpSession) {
@@ -665,18 +667,20 @@ func (s *Server) registerLDAPTools(srv *mcp.Server, sess mcpSession) {
 	apiCallTool(s, srv, sess, tierSystemWrite, true, "bind_ldap_domain", "Bind a domain to an LDAP connection",
 		func(in mcpBindLDAPIn) (string, string, any, error) {
 			body := map[string]any{
-				"ConnectionID": in.ConnectionID,
-				"DomainID":     in.DomainID,
-				"Preset":       in.Preset,
-				"Mapping":      in.Mapping,
+				"ConnectionID":        in.ConnectionID,
+				"DomainID":            in.DomainID,
+				"Preset":              in.Preset,
+				"Mapping":             in.Mapping,
+				"SyncIntervalMinutes": in.SyncIntervalMinutes,
 			}
 			return http.MethodPost, "/admin/ldap/bindings", body, nil
 		})
 	apiCallTool(s, srv, sess, tierDomainWrite, true, "update_ldap_binding", "Update LDAP attribute mapping for a binding",
 		func(in mcpUpdateLDAPBindIn) (string, string, any, error) {
 			body := map[string]any{
-				"ConnectionID": in.ConnectionID,
-				"Mapping":      in.Mapping,
+				"ConnectionID":        in.ConnectionID,
+				"Mapping":             in.Mapping,
+				"SyncIntervalMinutes": in.SyncIntervalMinutes,
 			}
 			return http.MethodPut, fmt.Sprintf("/admin/ldap/bindings/%d", in.ID), body, nil
 		})

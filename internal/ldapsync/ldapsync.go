@@ -31,6 +31,8 @@ type Store interface {
 	UpsertLDAPUser(username string, externid []byte, maildir string) (bool, error)
 	ApplyLDAPProfile(username string, values map[string]string) (bool, error)
 	SyncAliasesFor(username string, aliases []string) (skipped []string, found bool, err error)
+	ListUsersInDomain(domainID int64) ([]directory.UserInfo, error)
+	SetLDAPUserHidden(username string, hidden bool) (bool, error)
 	UpsertLDAPGroup(listname string, externid []byte, owner string, members []string) (bool, error)
 	ListMListsInDomain(domainID int64) ([]directory.MListInfo, error)
 	DeleteMList(listname string) (bool, error)
@@ -66,6 +68,11 @@ func Run(cfg directory.LDAPConfig, syncer Syncer, store Store, maildirFor func(s
 	summary := fmt.Sprintf("Synced %d directory entries: %d created, %d updated, %d outside %s.",
 		len(users), res.created, res.updated, res.foreign, cfg.Domain)
 
+	visSummary, err := reconcileMissingUsers(cfg, res.active, store, logf)
+	summary += visSummary
+	if err != nil {
+		return summary, err
+	}
 	groupSummary, err := runGroupPass(cfg, syncer, store, res.dnToEmail, logf)
 	summary += groupSummary
 	if err != nil {
@@ -118,37 +125,101 @@ func inDomain(addr, domain string) bool {
 // userResult is the outcome of the user pass.
 type userResult struct {
 	dnToEmail                 map[string]string
+	active                    map[string]bool
 	created, updated, foreign int
 }
 
-// syncUsers applies each account of the bound domain to the local directory,
-// returning the DN-to-login map the group pass resolves members through and the
-// counts. An account in another domain is not created or updated, but its DN is
-// still recorded, so a group of this domain can list it as a member.
+// syncUsers applies each active account of the bound domain to the local
+// directory, returning the active login set, the DN-to-login map the group pass
+// resolves members through, and the counts. An account in another domain is not
+// created or updated, but its DN is still recorded, so a group of this domain can
+// list it as a member. Disabled directory entries are never provisioned or kept active.
 func syncUsers(users []ldapauth.SyncedUser, cfg directory.LDAPConfig, store Store, maildirFor func(string) string, logf func(string, ...any)) userResult {
-	res := userResult{dnToEmail: make(map[string]string, len(users))}
+	res := userResult{
+		dnToEmail: make(map[string]string, len(users)),
+		active:    make(map[string]bool, len(users)),
+	}
 	for _, u := range users {
-		if !inDomain(u.Username, cfg.Domain) {
-			res.foreign++
-			res.recordDN(u)
-			continue
-		}
-		maildir := maildirFor(u.Username)
-		isNew, err := store.UpsertLDAPUser(u.Username, u.ExternID, maildir)
-		if err != nil {
-			logf("skip %s: %v", u.Username, err)
-			continue
-		}
-		if isNew {
-			res.created++
-		} else {
-			res.updated++
-		}
-		res.recordDN(u)
-		applyProfile(u, maildir, store, logf)
-		applyAliases(u, cfg, store, logf)
+		syncOneUser(&res, u, cfg, store, maildirFor, logf)
 	}
 	return res
+}
+
+func syncOneUser(res *userResult, u ldapauth.SyncedUser, cfg directory.LDAPConfig, store Store, maildirFor func(string) string, logf func(string, ...any)) {
+	if !inDomain(u.Username, cfg.Domain) {
+		res.foreign++
+		if !u.Disabled {
+			res.recordDN(u)
+		}
+		return
+	}
+	if u.Disabled {
+		return
+	}
+	res.active[strings.ToLower(strings.TrimSpace(u.Username))] = true
+	maildir := maildirFor(u.Username)
+	isNew, err := store.UpsertLDAPUser(u.Username, u.ExternID, maildir)
+	if err != nil {
+		logf("skip %s: %v", u.Username, err)
+		return
+	}
+	if isNew {
+		res.created++
+	} else {
+		res.updated++
+	}
+	res.recordDN(u)
+	applyProfile(u, maildir, store, logf)
+	applyAliases(u, cfg, store, logf)
+}
+
+func reconcileMissingUsers(cfg directory.LDAPConfig, active map[string]bool, store Store, logf func(string, ...any)) (string, error) {
+	if !cfg.HideMissingUsers {
+		return "", nil
+	}
+	localUsers, err := store.ListUsersInDomain(cfg.DomainID)
+	if err != nil {
+		return "", fmt.Errorf("list users in %s: %w", cfg.Domain, err)
+	}
+	hidden, restored := 0, 0
+	for idx := range localUsers {
+		dh, dr := reconcileOneUserVisibility(localUsers[idx], active, store, logf)
+		hidden += dh
+		restored += dr
+	}
+	if hidden == 0 && restored == 0 {
+		return "", nil
+	}
+	return fmt.Sprintf(" Hidden from GAL: %d, restored: %d.", hidden, restored), nil
+}
+
+func reconcileOneUserVisibility(u directory.UserInfo, active map[string]bool, store Store, logf func(string, ...any)) (hidden, restored int) {
+	if !u.LDAP {
+		return 0, 0
+	}
+	present := active[strings.ToLower(strings.TrimSpace(u.Username))]
+	if !present {
+		changed, err := store.SetLDAPUserHidden(u.Username, true)
+		if err != nil {
+			logf("hide missing %s: %v", u.Username, err)
+			return 0, 0
+		}
+		if changed {
+			return 1, 0
+		}
+		return 0, 0
+	}
+	if u.LDAPHidden {
+		changed, err := store.SetLDAPUserHidden(u.Username, false)
+		if err != nil {
+			logf("restore %s: %v", u.Username, err)
+			return 0, 0
+		}
+		if changed {
+			return 0, 1
+		}
+	}
+	return 0, 0
 }
 
 // recordDN remembers an account's DN for group member resolution.

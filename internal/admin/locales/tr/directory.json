@@ -558,7 +558,16 @@
     "noPresetToReset": "Bu alan adının dönülecek bir hazır ayarı yok.",
     "unavailable": "Dizin eşitleme kullanılamıyor.",
     "queueFailed": "Eşitleme kuyruğa alınamadı.",
-    "queued": "Dizin eşitleme #{0} numaralı görev olarak kuyruğa alındı. Sonucu için Görev kuyruğu sayfasını izleyin."
+    "queued": "Dizin eşitleme #{0} numaralı görev olarak kuyruğa alındı. Sonucu için Görev kuyruğu sayfasını izleyin.",
+    "scheduleTitle": "Zamanlama ve kullanıcı görünürlüğü",
+    "scheduleDesc": "Arka planda periyodik eşitlemeyi otomatik çalıştırın ve dizinden silinen veya devre dışı bırakılan kullanıcıları posta kutularını silmeden GAL'dan gizleyin.",
+    "syncInterval": "Otomatik eşitleme aralığı (dakika, 0 = manuel)",
+    "syncIntervalHint": "Yalnızca manuel eşitleme için 0, otomatik arka plan eşitlemesi için 5 ile 10080 dakika (en fazla 7 gün) arası bir değer girin.",
+    "lastSynced": "Son eşitleme",
+    "neverSynced": "Henüz eşitlenmedi",
+    "hideMissingUsers": "Dizinde olmayan veya devre dışı bırakılan kullanıcıları GAL'dan gizle",
+    "hideMissingUsersHint": "Posta kutusu dosyalarını ve klasörlerini korur; yalnızca dizinde bulunmayan veya devre dışı bırakılan LDAP kullanıcılarını adres defterinden gizler, hesap geri açılınca görünür yapar.",
+    "badInterval": "Otomatik eşitleme aralığı 0 (manuel) veya 5 ile 10080 dakika arasında olmalıdır."
   },
   "oab": {
     "title": "Çevrimdışı Adres Defteri (OAB)",

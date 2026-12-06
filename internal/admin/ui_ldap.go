@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"hermex/internal/directory"
 )
@@ -349,7 +350,8 @@ func (s *Server) handleUILDAPBinding(w http.ResponseWriter, r *http.Request) {
 	failed := readFailures{}
 	data := map[string]any{"Nav": "ldap", "CSRF": csrfCookieValue(r), "ReadFailed": failed,
 		"Binding": b, "PresetKey": presetKey(b.Preset), "Fields": fieldViews(b.Mapping),
-		"CanWrite": canWrite, "System": system}
+		"LastSynced": formatLDAPLastSynced(b.LastSyncedAt),
+		"CanWrite":   canWrite, "System": system}
 	if system {
 		conns, err := s.dir.ListLDAPConnections()
 		if s.noteRead(failed, "mapping", "what.ldapConnections", err) {
@@ -389,7 +391,30 @@ func mappingFromForm(r *http.Request) directory.LDAPMapping {
 	m.GroupFilter = strings.TrimSpace(r.PostFormValue("group_filter"))
 	m.ContactBaseDN = strings.TrimSpace(r.PostFormValue("contact_base_dn"))
 	m.ContactFilter = strings.TrimSpace(r.PostFormValue("contact_filter"))
+	m.HideMissingUsers = r.PostFormValue("hide_missing_users") != ""
 	return m
+}
+
+func formatLDAPLastSynced(ts int64) string {
+	if ts <= 0 {
+		return ""
+	}
+	return time.Unix(ts, 0).UTC().Format("2006-01-02 15:04 UTC")
+}
+
+func parseLDAPSyncIntervalForm(raw string) (int, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, true
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, false
+	}
+	if err := directory.ValidateLDAPSyncInterval(n); err != nil {
+		return 0, false
+	}
+	return n, true
 }
 
 // handleUISaveLDAPBinding stores a binding's mapping. Only a system administrator
@@ -404,6 +429,11 @@ func (s *Server) handleUISaveLDAPBinding(w http.ResponseWriter, r *http.Request)
 		s.render(w, r, "ldap-status", map[string]any{"Notice": errorNotice("ldap.badAttr")})
 		return
 	}
+	interval, validInt := parseLDAPSyncIntervalForm(r.PostFormValue("sync_interval_minutes"))
+	if !validInt {
+		s.render(w, r, "ldap-status", map[string]any{"Notice": errorNotice("ldap.badInterval")})
+		return
+	}
 	if s.isSystemAdmin(cl.UserID) {
 		if connID, err := strconv.ParseInt(r.PostFormValue("connection_id"), 10, 64); err == nil && connID != 0 {
 			b.ConnectionID = connID
@@ -412,6 +442,7 @@ func (s *Server) handleUISaveLDAPBinding(w http.ResponseWriter, r *http.Request)
 		m = keepSystemFields(m, b.Mapping)
 	}
 	b.Mapping = m
+	b.SyncIntervalMinutes = interval
 	notice := okNotice("ldap.saved")
 	if _, err := s.dir.UpdateLDAPBinding(b); err != nil {
 		notice = s.failNotice("ldap.saveFailed", err)

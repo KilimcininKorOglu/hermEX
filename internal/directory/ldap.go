@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -55,6 +56,9 @@ type LDAPConfig struct {
 	SyncContacts  bool
 	ContactBaseDN string
 	ContactFilter string
+	// HideMissingUsers hides LDAP-mastered accounts missing or disabled in the
+	// directory from the GAL and ANR without deleting mailboxes or local data.
+	HideMissingUsers bool
 	// DomainID and Domain name the bound domain. A downsync creates users and lists
 	// only in this domain and files contacts under it.
 	DomainID int64
@@ -74,15 +78,16 @@ type LDAPSyncField struct {
 // their zero value, so older rows stay valid. BaseDN, set, overrides the
 // connection's search base for that domain (a binding only).
 type LDAPMapping struct {
-	BaseDN        string                   `json:"baseDN,omitempty"`
-	Fields        map[string]LDAPSyncField `json:"fields,omitempty"`
-	AliasAttr     string                   `json:"aliasAttr,omitempty"`
-	SyncGroups    bool                     `json:"syncGroups,omitempty"`
-	GroupBaseDN   string                   `json:"groupBaseDN,omitempty"`
-	GroupFilter   string                   `json:"groupFilter,omitempty"`
-	SyncContacts  bool                     `json:"syncContacts,omitempty"`
-	ContactBaseDN string                   `json:"contactBaseDN,omitempty"`
-	ContactFilter string                   `json:"contactFilter,omitempty"`
+	BaseDN           string                   `json:"baseDN,omitempty"`
+	Fields           map[string]LDAPSyncField `json:"fields,omitempty"`
+	AliasAttr        string                   `json:"aliasAttr,omitempty"`
+	SyncGroups       bool                     `json:"syncGroups,omitempty"`
+	GroupBaseDN      string                   `json:"groupBaseDN,omitempty"`
+	GroupFilter      string                   `json:"groupFilter,omitempty"`
+	SyncContacts     bool                     `json:"syncContacts,omitempty"`
+	ContactBaseDN    string                   `json:"contactBaseDN,omitempty"`
+	ContactFilter    string                   `json:"contactFilter,omitempty"`
+	HideMissingUsers bool                     `json:"hideMissingUsers,omitempty"`
 }
 
 // ldapProfileField is one syncable AD/LDAP profile attribute and where its value
@@ -266,5 +271,130 @@ func (sc LDAPMapping) isEmpty() bool {
 			return false
 		}
 	}
-	return len(sc.Fields) == 0 && !sc.SyncGroups && !sc.SyncContacts
+	return len(sc.Fields) == 0 && !sc.SyncGroups && !sc.SyncContacts && !sc.HideMissingUsers
+}
+
+// SetLDAPUserHidden hides or restores an LDAP-mastered account in the GAL and
+// ANR without altering its mailbox or data. Only accounts with externid are
+// touched, and unhiding clears only hiding previously applied by directory sync.
+func (d *SQLDirectory) SetLDAPUserHidden(username string, hidden bool) (changed bool, err error) {
+	username = strings.ToLower(strings.TrimSpace(username))
+	tx, err := d.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer rollbackTx(tx, &err)
+
+	userID, ldapHidden, found, err := loadLDAPHideTargetTx(tx, username)
+	if err != nil || !found {
+		return false, err
+	}
+	if hidden {
+		changed, err = hideLDAPUserTx(tx, userID, ldapHidden)
+	} else {
+		changed, err = unhideLDAPUserTx(tx, userID, ldapHidden)
+	}
+	if err != nil {
+		return false, err
+	}
+	if !changed {
+		return false, nil
+	}
+	return true, tx.Commit()
+}
+
+func loadLDAPHideTargetTx(tx *sql.Tx, username string) (userID int64, ldapHidden bool, found bool, err error) {
+	var rawHidden int
+	err = tx.QueryRow(
+		`SELECT id, ldap_hidden FROM users WHERE username = ? AND externid IS NOT NULL FOR UPDATE`,
+		username).Scan(&userID, &rawHidden)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, false, nil
+	}
+	if err != nil {
+		return 0, false, false, err
+	}
+	return userID, rawHidden != 0, true, nil
+}
+
+func hideLDAPUserTx(tx *sql.Tx, userID int64, ldapHidden bool) (bool, error) {
+	props, err := loadUserHidePropsTx(tx, userID)
+	if err != nil {
+		return false, err
+	}
+	mask := HideMask(props)
+	newMask := mask | HideFromGAL | HideFromResolve
+	if ldapHidden && newMask == mask {
+		return false, nil
+	}
+	if err := writeUserHideMaskTx(tx, userID, newMask); err != nil {
+		return false, err
+	}
+	if err := syncHideMask(tx, userID); err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(`UPDATE users SET ldap_hidden = 1 WHERE id = ?`, userID); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func unhideLDAPUserTx(tx *sql.Tx, userID int64, ldapHidden bool) (bool, error) {
+	if !ldapHidden {
+		return false, nil
+	}
+	props, err := loadUserHidePropsTx(tx, userID)
+	if err != nil {
+		return false, err
+	}
+	newMask := HideMask(props) &^ (HideFromGAL | HideFromResolve)
+	if err := writeUserHideMaskTx(tx, userID, newMask); err != nil {
+		return false, err
+	}
+	if err := syncHideMask(tx, userID); err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(`UPDATE users SET ldap_hidden = 0 WHERE id = ?`, userID); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func loadUserHidePropsTx(tx *sql.Tx, userID int64) (props map[uint32]string, err error) {
+	rows, err := tx.Query(
+		`SELECT proptag, propval_str FROM user_properties WHERE user_id = ? AND order_id = 1 AND proptag IN (?, ?)`,
+		userID, PropAttrHiddenMask, PropAttrHidden)
+	if err != nil {
+		return nil, err
+	}
+	defer closeRows(rows, &err)
+	props = map[uint32]string{}
+	for rows.Next() {
+		var tag uint32
+		var val sql.NullString
+		if err := rows.Scan(&tag, &val); err != nil {
+			return nil, err
+		}
+		props[tag] = val.String
+	}
+	return props, rows.Err()
+}
+
+func writeUserHideMaskTx(tx *sql.Tx, userID int64, newMask uint32) error {
+	if newMask == 0 {
+		_, err := tx.Exec(
+			`DELETE FROM user_properties WHERE user_id = ? AND order_id = 1 AND proptag IN (?, ?)`,
+			userID, PropAttrHiddenMask, PropAttrHidden)
+		return err
+	}
+	if _, err := tx.Exec(
+		`INSERT INTO user_properties (user_id, proptag, order_id, propval_str, propval_bin) VALUES (?, ?, 1, ?, NULL)
+		 ON DUPLICATE KEY UPDATE propval_str = VALUES(propval_str), propval_bin = NULL`,
+		userID, PropAttrHiddenMask, strconv.FormatUint(uint64(newMask), 10)); err != nil {
+		return err
+	}
+	_, err := tx.Exec(
+		`DELETE FROM user_properties WHERE user_id = ? AND order_id = 1 AND proptag = ?`,
+		userID, PropAttrHidden)
+	return err
 }
