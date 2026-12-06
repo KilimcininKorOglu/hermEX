@@ -41,6 +41,10 @@ services:
       - MARIADB_DATABASE=email
     volumes:
       - ./docker-data/db:/var/lib/mysql
+    command:
+      - --innodb-flush-log-at-trx-commit=2
+      - --sync-binlog=0
+      - --skip-log-bin
     ports:
       # Bound to the loopback address: the database is a development convenience for
       # tools on this machine, not a service for the network. Publishing it on every
@@ -105,6 +109,8 @@ services:
       - ./docker-data/mailboxes/tls:/src/docker-data/mailboxes/tls:ro
       - ./docker-data/db:/src/docker-data/db:ro
       - ./docker-data/config.json:/src/docker-data/config.json:ro
+    tmpfs:
+      - /tmp:size=2G,mode=1777,exec
     environment:
       - HERMEX_TEST_MYSQL_DSN=root:hermexstack@tcp(db:3306)/hermex_test?charset=utf8mb4
     depends_on:

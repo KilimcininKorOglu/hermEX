@@ -18,6 +18,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -142,19 +143,112 @@ func listContractTables(t *testing.T, db *sql.DB) []string {
 	return tables
 }
 
+var contractSeedSQL = map[string]string{
+	"servers":             `INSERT IGNORE INTO servers (id, name, hostname, enabled, is_default, weight, notes, updated_at) VALUES (0, 'primary', 'localhost', 1, 1, 100, 'Default local pod', UNIX_TIMESTAMP())`,
+	"moderation_settings": `INSERT IGNORE INTO moderation_settings (id, default_expire_hours, updated_at) VALUES (1, 48, 0)`,
+	"audit_settings":      `INSERT IGNORE INTO audit_settings (id) VALUES (1)`,
+}
+
+var contractSchemaOnce sync.Once
+
 func resetContractDB(t *testing.T, db *sql.DB) *directory.SQLDirectory {
 	t.Helper()
-	mustExec(t, db, "SET FOREIGN_KEY_CHECKS=0")
-	tables := listContractTables(t, db)
-	for i := range tables {
-		mustExec(t, db, "DROP TABLE IF EXISTS `"+tables[i]+"`")
-	}
-	mustExec(t, db, "SET FOREIGN_KEY_CHECKS=1")
 	dir := directory.NewSQL(db)
-	if err := dir.EnsureSchema(); err != nil {
-		t.Fatalf("EnsureSchema: %v", err)
+	var initErr error
+	var firstRun bool
+	contractSchemaOnce.Do(func() {
+		firstRun = true
+		mustExec(t, db, "SET FOREIGN_KEY_CHECKS=0")
+		tables := listContractTables(t, db)
+		for i := range tables {
+			mustExec(t, db, "DROP TABLE IF EXISTS `"+tables[i]+"`")
+		}
+		mustExec(t, db, "SET FOREIGN_KEY_CHECKS=1")
+		initErr = dir.EnsureSchema()
+	})
+	if initErr != nil {
+		t.Fatalf("EnsureSchema: %v", initErr)
+	}
+	if !firstRun {
+		truncateDirtyContractTables(t, db)
 	}
 	return dir
+}
+
+func truncateDirtyContractTables(t *testing.T, db *sql.DB) {
+	t.Helper()
+	tables := listContractTables(t, db)
+	dirty := dirtyContractTables(t, db, tables)
+	if len(dirty) == 0 {
+		return
+	}
+	mustExec(t, db, "SET FOREIGN_KEY_CHECKS=0")
+	for _, tbl := range dirty {
+		mustExec(t, db, "TRUNCATE TABLE `"+tbl+"`")
+	}
+	mustExec(t, db, "SET FOREIGN_KEY_CHECKS=1")
+	reseedContractDefaults(t, db, dirty)
+}
+
+func reseedContractDefaults(t *testing.T, db *sql.DB, truncated []string) {
+	t.Helper()
+	for _, tbl := range truncated {
+		if stmt, ok := contractSeedSQL[tbl]; ok {
+			mustExec(t, db, stmt)
+		}
+	}
+}
+
+func dirtyContractTables(t *testing.T, db *sql.DB, tables []string) []string {
+	t.Helper()
+	var dataTables []string
+	for _, tbl := range tables {
+		if tbl != "schema_migrations" {
+			dataTables = append(dataTables, tbl)
+		}
+	}
+	if len(dataTables) == 0 {
+		return nil
+	}
+	counts := make([]int64, len(dataTables))
+	ptrs := make([]any, len(dataTables))
+	parts := make([]string, len(dataTables))
+	for i, tbl := range dataTables {
+		ptrs[i] = &counts[i]
+		parts[i] = "(SELECT COUNT(*) FROM `" + tbl + "`)"
+	}
+	if err := db.QueryRow("SELECT " + strings.Join(parts, ", ")).Scan(ptrs...); err != nil {
+		t.Fatalf("count contract tables: %v", err)
+	}
+	autoInc := readContractAutoIncTables(t, db)
+	var dirty []string
+	for i, tbl := range dataTables {
+		if counts[i] > 0 || autoInc[tbl] {
+			dirty = append(dirty, tbl)
+		}
+	}
+	return dirty
+}
+
+func readContractAutoIncTables(t *testing.T, db *sql.DB) map[string]bool {
+	t.Helper()
+	rows, err := db.Query(`SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME != 'schema_migrations' AND AUTO_INCREMENT > 1`)
+	if err != nil {
+		t.Fatalf("query auto_increment tables: %v", err)
+	}
+	defer closeCloser(t, "auto_inc rows", rows)
+	out := make(map[string]bool)
+	for rows.Next() {
+		var name string
+		if sErr := rows.Scan(&name); sErr != nil {
+			t.Fatalf("scan auto_inc table: %v", sErr)
+		}
+		out[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("auto_inc rows err: %v", err)
+	}
+	return out
 }
 
 func mustCreateDomain(t *testing.T, dir *directory.SQLDirectory, paths fakePaths, name string) int64 {

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -94,18 +95,34 @@ func listCLITables(t *testing.T, db *sql.DB) []string {
 	return tables
 }
 
+var cliSeedSQL = map[string]string{
+	"servers":             `INSERT IGNORE INTO servers (id, name, hostname, enabled, is_default, weight, notes, updated_at) VALUES (0, 'primary', 'localhost', 1, 1, 100, 'Default local pod', UNIX_TIMESTAMP())`,
+	"moderation_settings": `INSERT IGNORE INTO moderation_settings (id, default_expire_hours, updated_at) VALUES (1, 48, 0)`,
+	"audit_settings":      `INSERT IGNORE INTO audit_settings (id) VALUES (1)`,
+}
+
+var cliSchemaOnce sync.Once
+
 func newCLITestEnv(t *testing.T) *cliTestEnv {
 	t.Helper()
 	db, dsn := openCLITestDB(t)
-	mustCLIExec(t, db, "SET FOREIGN_KEY_CHECKS=0")
-	for _, tbl := range listCLITables(t, db) {
-		mustCLIExec(t, db, "DROP TABLE IF EXISTS `"+tbl+"`")
-	}
-	mustCLIExec(t, db, "SET FOREIGN_KEY_CHECKS=1")
-
 	dir := directory.NewSQL(db)
-	if err := dir.EnsureSchema(); err != nil {
-		t.Fatalf("EnsureSchema: %v", err)
+	var initErr error
+	var firstRun bool
+	cliSchemaOnce.Do(func() {
+		firstRun = true
+		mustCLIExec(t, db, "SET FOREIGN_KEY_CHECKS=0")
+		for _, tbl := range listCLITables(t, db) {
+			mustCLIExec(t, db, "DROP TABLE IF EXISTS `"+tbl+"`")
+		}
+		mustCLIExec(t, db, "SET FOREIGN_KEY_CHECKS=1")
+		initErr = dir.EnsureSchema()
+	})
+	if initErr != nil {
+		t.Fatalf("EnsureSchema: %v", initErr)
+	}
+	if !firstRun {
+		truncateDirtyCLITables(t, db)
 	}
 	cfg := &config.Config{
 		DataDir:     t.TempDir(),
@@ -115,6 +132,86 @@ func newCLITestEnv(t *testing.T) *cliTestEnv {
 	}
 	dir.SetKeySecret(cfg.KeyWrapSecret())
 	return &cliTestEnv{t: t, db: db, dir: dir, cfg: cfg}
+}
+
+func truncateDirtyCLITables(t *testing.T, db *sql.DB) {
+	t.Helper()
+	dirty := dirtyCLITables(t, db)
+	if len(dirty) == 0 {
+		return
+	}
+	mustCLIExec(t, db, "SET FOREIGN_KEY_CHECKS=0")
+	for _, tbl := range dirty {
+		mustCLIExec(t, db, "TRUNCATE TABLE `"+tbl+"`")
+	}
+	mustCLIExec(t, db, "SET FOREIGN_KEY_CHECKS=1")
+	reseedCLIDefaults(t, db, dirty)
+}
+
+func reseedCLIDefaults(t *testing.T, db *sql.DB, truncated []string) {
+	t.Helper()
+	for _, tbl := range truncated {
+		if stmt, ok := cliSeedSQL[tbl]; ok {
+			mustCLIExec(t, db, stmt)
+		}
+	}
+}
+
+func dirtyCLITables(t *testing.T, db *sql.DB) []string {
+	t.Helper()
+	tables := listCLITables(t, db)
+	var dataTables []string
+	for _, tbl := range tables {
+		if tbl != "schema_migrations" {
+			dataTables = append(dataTables, tbl)
+		}
+	}
+	if len(dataTables) == 0 {
+		return nil
+	}
+	counts := make([]int64, len(dataTables))
+	ptrs := make([]any, len(dataTables))
+	parts := make([]string, len(dataTables))
+	for i, tbl := range dataTables {
+		ptrs[i] = &counts[i]
+		parts[i] = "(SELECT COUNT(*) FROM `" + tbl + "`)"
+	}
+	if err := db.QueryRow("SELECT " + strings.Join(parts, ", ")).Scan(ptrs...); err != nil {
+		t.Fatalf("count cli tables: %v", err)
+	}
+	autoInc := readCLIAutoIncTables(t, db)
+	var dirty []string
+	for i, tbl := range dataTables {
+		if counts[i] > 0 || autoInc[tbl] {
+			dirty = append(dirty, tbl)
+		}
+	}
+	return dirty
+}
+
+func readCLIAutoIncTables(t *testing.T, db *sql.DB) map[string]bool {
+	t.Helper()
+	rows, err := db.Query(`SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME != 'schema_migrations' AND AUTO_INCREMENT > 1`)
+	if err != nil {
+		t.Fatalf("query auto_increment tables: %v", err)
+	}
+	defer func() {
+		if cErr := rows.Close(); cErr != nil {
+			t.Errorf("close auto_inc rows: %v", cErr)
+		}
+	}()
+	out := make(map[string]bool)
+	for rows.Next() {
+		var name string
+		if sErr := rows.Scan(&name); sErr != nil {
+			t.Fatalf("scan auto_inc table: %v", sErr)
+		}
+		out[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("auto_inc rows err: %v", err)
+	}
+	return out
 }
 
 func (e *cliTestEnv) capture(runFn func(*cmdContext), args ...string) string {

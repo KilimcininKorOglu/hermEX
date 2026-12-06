@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -52,8 +54,18 @@ func closeLog(t *testing.T, what string, c interface{ Close() error }) {
 	}
 }
 
+var (
+	ensureTestDBMu sync.Mutex
+	ensuredTestDBs = map[string]bool{}
+)
+
 func ensureTestDatabase(t *testing.T, cfg *mysqldriver.Config, dbName string) {
 	t.Helper()
+	ensureTestDBMu.Lock()
+	defer ensureTestDBMu.Unlock()
+	if ensuredTestDBs[dbName] {
+		return
+	}
 	adminCfg := *cfg
 	adminCfg.DBName = ""
 	admin, err := sql.Open("mysql", adminCfg.FormatDSN())
@@ -83,94 +95,102 @@ func ensureTestDatabase(t *testing.T, cfg *mysqldriver.Config, dbName string) {
 		t.Fatalf("create test database %q affected %d rows, want 0 or 1", dbName, created)
 	}
 	mustClose(t, admin)
+	ensuredTestDBs[dbName] = true
 }
 
 func cleanTables(t *testing.T, db *sql.DB) {
 	t.Helper()
-	before := countRows(t, db, "tables to clean", cleanedRowsQuery)
+	counts, before := readCleanTableCounts(t, db)
+	if before == 0 {
+		return
+	}
+	removed := deleteDirtyCleanTables(t, db, counts)
+	wantEq(t, "rows removed by cleanTables", removed, before)
+	_, after := readCleanTableCounts(t, db)
+	wantEq(t, "rows left after cleanTables", after, int64(0))
+}
+
+func readCleanTableCounts(t *testing.T, db *sql.DB) ([]int64, int64) {
+	t.Helper()
+	counts := make([]int64, len(cleanTableNames))
+	ptrs := make([]any, len(cleanTableNames))
+	parts := make([]string, len(cleanTableNames))
+	for i, tbl := range cleanTableNames {
+		ptrs[i] = &counts[i]
+		parts[i] = "(SELECT COUNT(*) FROM " + tbl + ")"
+	}
+	query := "SELECT " + strings.Join(parts, ", ")
+	if err := db.QueryRow(query).Scan(ptrs...); err != nil {
+		t.Fatalf("count clean tables: %v", err)
+	}
+	var total int64
+	for _, c := range counts {
+		total += c
+	}
+	return counts, total
+}
+
+func deleteDirtyCleanTables(t *testing.T, db *sql.DB, counts []int64) int64 {
+	t.Helper()
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatalf("begin cleanTables tx: %v", err)
+	}
 	var removed int64
-	for _, stmt := range cleanStatements {
-		res, err := db.Exec(stmt)
-		if err != nil {
-			t.Fatalf("%s: %v", stmt, err)
+	for i, tbl := range cleanTableNames {
+		if counts[i] == 0 {
+			continue
 		}
-		n, err := res.RowsAffected()
-		mustNoErr(t, "count the rows of "+stmt, err)
+		res, dErr := tx.Exec("DELETE FROM " + tbl)
+		if dErr != nil {
+			if rErr := tx.Rollback(); rErr != nil {
+				t.Logf("rollback cleanTables: %v", rErr)
+			}
+			t.Fatalf("DELETE FROM %s: %v", tbl, dErr)
+		}
+		n, nErr := res.RowsAffected()
+		mustNoErr(t, "count removed rows of "+tbl, nErr)
 		removed += n
 	}
-	// Every listed table is in cleanedRowsQuery too, so the rows removed equal the
-	// rows there were, and none are left; a table missing from either list shows.
-	wantEq(t, "rows removed by cleanTables", removed, before)
-	wantEq(t, "rows left after cleanTables", countRows(t, db, "cleaned tables", cleanedRowsQuery), int64(0))
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit cleanTables tx: %v", err)
+	}
+	return removed
 }
 
-// cleanStatements empties each table, children before parents (FK order).
-var cleanStatements = []string{
-	`DELETE FROM app_passwords`, `DELETE FROM mcp_tokens`, `DELETE FROM user_totp_recovery`, `DELETE FROM user_totp`,
-	`DELETE FROM user_webauthn_credentials`, `DELETE FROM user_webauthn_handles`, `DELETE FROM webauthn_challenges`,
-	`DELETE FROM altnames`, `DELETE FROM aliases`, `DELETE FROM forwards`,
-	`DELETE FROM fetchmail_seen`, `DELETE FROM fetchmail`, `DELETE FROM admin_roles`,
-	`DELETE FROM user_roles`, `DELETE FROM role_permissions`, `DELETE FROM roles`,
-	`DELETE FROM associations`, `DELETE FROM specifieds`, `DELETE FROM mlists`,
-	`DELETE FROM ldap_bindings`, `DELETE FROM ldap_connections`,
-	`DELETE FROM oauth_domain_bindings`, `DELETE FROM oauth_providers`, `DELETE FROM oauth_auth_codes`,
-	`DELETE FROM oauth_grants`, `DELETE FROM oauth_signing_keys`, `DELETE FROM oauth_clients`,
-	`DELETE FROM sso_sessions`, `DELETE FROM sso_assertion_replays`, `DELETE FROM sso_auth_states`,
-	`DELETE FROM sso_domain_bindings`, `DELETE FROM sso_providers`,
-	`DELETE FROM users`,
-	`DELETE FROM domains`, `DELETE FROM orgs`, `DELETE FROM ldap_config`,
-	`DELETE FROM sync_policy`, `DELETE FROM create_defaults`, `DELETE FROM active_sessions`,
-	`DELETE FROM webmail_sessions`, `DELETE FROM admin_sessions`, `DELETE FROM push_subscriptions`,
-	`DELETE FROM dkim_keys`, `DELETE FROM tls_certs`, `DELETE FROM smtp_gateways`,
-	`DELETE FROM conn_limit_settings`, `DELETE FROM dmarc_report_records`, `DELETE FROM dmarc_reports`,
-	`DELETE FROM tlsrpt_report_policies`, `DELETE FROM tlsrpt_reports`, `DELETE FROM dmarc_failure_reports`,
-	`DELETE FROM mail_report_settings`, `DELETE FROM dmarc_report_settings`, `DELETE FROM av_quarantine_payloads`, `DELETE FROM av_quarantine`,
-	`DELETE FROM health_targets`, `DELETE FROM password_policy_settings`,
-	`DELETE FROM moderation_payloads`, `DELETE FROM moderation_queue`, `DELETE FROM transport_rules`, `DELETE FROM moderation_settings`,
-	`DELETE FROM journal_rules`, `DELETE FROM litigation_holds`,
-	`DELETE FROM dlp_incidents`, `DELETE FROM dlp_rules`,
-	`DELETE FROM oab_oals`, `DELETE FROM oab_tenants`, `DELETE FROM oab_settings`,
-	`DELETE FROM sieve_settings`, `DELETE FROM jmap_settings`, `DELETE FROM jmap_push_subscriptions`,
-	`DELETE FROM mailbox_move_locks`, `DELETE FROM migration_jobs`, `DELETE FROM migration_settings`,
-	`DELETE FROM audit_events`, `DELETE FROM audit_settings`, `DELETE FROM system_logs`,
-	`DELETE FROM antispam_artifacts`, `DELETE FROM oab_files`, `DELETE FROM notify_events`, `DELETE FROM acme_storage`,
-	`DELETE FROM alert_events`, `DELETE FROM alert_rule_targets`, `DELETE FROM alert_rules`, `DELETE FROM alert_targets`,
-	`DELETE FROM observability_settings`,
-	`DELETE FROM servers`,
+// cleanTableNames lists every cleaned table in FK order (children before parents).
+var cleanTableNames = []string{
+	"app_passwords", "mcp_tokens", "user_totp_recovery", "user_totp",
+	"user_webauthn_credentials", "user_webauthn_handles", "webauthn_challenges",
+	"altnames", "aliases", "forwards",
+	"fetchmail_seen", "fetchmail", "admin_roles",
+	"user_roles", "role_permissions", "roles",
+	"associations", "specifieds", "mlists",
+	"ldap_bindings", "ldap_connections",
+	"oauth_domain_bindings", "oauth_providers", "oauth_auth_codes",
+	"oauth_grants", "oauth_signing_keys", "oauth_clients",
+	"sso_sessions", "sso_assertion_replays", "sso_auth_states",
+	"sso_domain_bindings", "sso_providers",
+	"users",
+	"domains", "orgs", "ldap_config",
+	"sync_policy", "create_defaults", "active_sessions",
+	"webmail_sessions", "admin_sessions", "push_subscriptions",
+	"dkim_keys", "tls_certs", "smtp_gateways",
+	"conn_limit_settings", "dmarc_report_records", "dmarc_reports",
+	"tlsrpt_report_policies", "tlsrpt_reports", "dmarc_failure_reports",
+	"mail_report_settings", "dmarc_report_settings", "av_quarantine_payloads", "av_quarantine",
+	"health_targets", "password_policy_settings",
+	"moderation_payloads", "moderation_queue", "transport_rules", "moderation_settings",
+	"journal_rules", "litigation_holds",
+	"dlp_incidents", "dlp_rules",
+	"oab_oals", "oab_tenants", "oab_settings",
+	"sieve_settings", "jmap_settings", "jmap_push_subscriptions",
+	"mailbox_move_locks", "migration_jobs", "migration_settings",
+	"audit_events", "audit_settings", "system_logs",
+	"antispam_artifacts", "oab_files", "notify_events", "acme_storage",
+	"alert_events", "alert_rule_targets", "alert_rules", "alert_targets", "observability_settings",
+	"servers",
 }
-
-// cleanedRowsQuery sums the rows of every table cleanTables empties.
-const cleanedRowsQuery = `SELECT
- (SELECT COUNT(*) FROM app_passwords) + (SELECT COUNT(*) FROM mcp_tokens) + (SELECT COUNT(*) FROM user_totp_recovery) + (SELECT COUNT(*) FROM user_totp) +
- (SELECT COUNT(*) FROM user_webauthn_credentials) + (SELECT COUNT(*) FROM user_webauthn_handles) + (SELECT COUNT(*) FROM webauthn_challenges) +
- (SELECT COUNT(*) FROM altnames) + (SELECT COUNT(*) FROM aliases) + (SELECT COUNT(*) FROM forwards) +
- (SELECT COUNT(*) FROM fetchmail_seen) + (SELECT COUNT(*) FROM fetchmail) + (SELECT COUNT(*) FROM admin_roles) +
- (SELECT COUNT(*) FROM user_roles) + (SELECT COUNT(*) FROM role_permissions) + (SELECT COUNT(*) FROM roles) +
- (SELECT COUNT(*) FROM associations) + (SELECT COUNT(*) FROM specifieds) + (SELECT COUNT(*) FROM mlists) +
- (SELECT COUNT(*) FROM ldap_bindings) + (SELECT COUNT(*) FROM ldap_connections) +
- (SELECT COUNT(*) FROM oauth_domain_bindings) + (SELECT COUNT(*) FROM oauth_providers) + (SELECT COUNT(*) FROM oauth_clients) +
- (SELECT COUNT(*) FROM oauth_auth_codes) + (SELECT COUNT(*) FROM oauth_grants) + (SELECT COUNT(*) FROM oauth_signing_keys) +
- (SELECT COUNT(*) FROM sso_sessions) + (SELECT COUNT(*) FROM sso_assertion_replays) + (SELECT COUNT(*) FROM sso_auth_states) +
- (SELECT COUNT(*) FROM sso_domain_bindings) + (SELECT COUNT(*) FROM sso_providers) +
- (SELECT COUNT(*) FROM users) +
- (SELECT COUNT(*) FROM domains) + (SELECT COUNT(*) FROM orgs) + (SELECT COUNT(*) FROM ldap_config) +
- (SELECT COUNT(*) FROM sync_policy) + (SELECT COUNT(*) FROM create_defaults) + (SELECT COUNT(*) FROM active_sessions) +
- (SELECT COUNT(*) FROM webmail_sessions) + (SELECT COUNT(*) FROM admin_sessions) + (SELECT COUNT(*) FROM push_subscriptions) +
- (SELECT COUNT(*) FROM dkim_keys) + (SELECT COUNT(*) FROM tls_certs) + (SELECT COUNT(*) FROM smtp_gateways) +
- (SELECT COUNT(*) FROM conn_limit_settings) + (SELECT COUNT(*) FROM dmarc_report_records) + (SELECT COUNT(*) FROM dmarc_reports) +
- (SELECT COUNT(*) FROM tlsrpt_report_policies) + (SELECT COUNT(*) FROM tlsrpt_reports) + (SELECT COUNT(*) FROM dmarc_failure_reports) +
- (SELECT COUNT(*) FROM mail_report_settings) + (SELECT COUNT(*) FROM dmarc_report_settings) + (SELECT COUNT(*) FROM av_quarantine_payloads) + (SELECT COUNT(*) FROM av_quarantine) +
- (SELECT COUNT(*) FROM health_targets) + (SELECT COUNT(*) FROM password_policy_settings) +
- (SELECT COUNT(*) FROM moderation_payloads) + (SELECT COUNT(*) FROM moderation_queue) + (SELECT COUNT(*) FROM transport_rules) + (SELECT COUNT(*) FROM moderation_settings) +
- (SELECT COUNT(*) FROM journal_rules) + (SELECT COUNT(*) FROM litigation_holds) +
- (SELECT COUNT(*) FROM dlp_incidents) + (SELECT COUNT(*) FROM dlp_rules) +
- (SELECT COUNT(*) FROM oab_oals) + (SELECT COUNT(*) FROM oab_tenants) + (SELECT COUNT(*) FROM oab_settings) +
- (SELECT COUNT(*) FROM sieve_settings) + (SELECT COUNT(*) FROM jmap_settings) + (SELECT COUNT(*) FROM jmap_push_subscriptions) +
- (SELECT COUNT(*) FROM mailbox_move_locks) + (SELECT COUNT(*) FROM migration_jobs) + (SELECT COUNT(*) FROM migration_settings) +
- (SELECT COUNT(*) FROM audit_events) + (SELECT COUNT(*) FROM audit_settings) + (SELECT COUNT(*) FROM system_logs) +
- (SELECT COUNT(*) FROM antispam_artifacts) + (SELECT COUNT(*) FROM oab_files) + (SELECT COUNT(*) FROM notify_events) + (SELECT COUNT(*) FROM acme_storage) +
- (SELECT COUNT(*) FROM alert_events) + (SELECT COUNT(*) FROM alert_rule_targets) + (SELECT COUNT(*) FROM alert_rules) + (SELECT COUNT(*) FROM alert_targets) + (SELECT COUNT(*) FROM observability_settings) +
- (SELECT COUNT(*) FROM servers)`
 
 // TestForwardDirective covers the forwards model: a directive set on a user is read
 // back, an alias to that user resolves to the same directive (canonical keying, mail

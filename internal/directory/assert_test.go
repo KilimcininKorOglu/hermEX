@@ -20,13 +20,26 @@ import (
 // The helpers here carry the setup, the comparison and the failure message so a
 // test body reads as what it seeds and what it asserts.
 
+var (
+	freshSchemaOnce sync.Once
+	freshSchemaErr  error
+)
+
+func ensureFreshSchemaOnce(t *testing.T, d *SQLDirectory) {
+	t.Helper()
+	freshSchemaOnce.Do(func() {
+		freshSchemaErr = d.EnsureSchema()
+	})
+	mustNoErr(t, "ensure schema", freshSchemaErr)
+}
+
 // freshDirectory opens the test database, applies the schema, and clears every
 // table, so each test starts from an empty directory.
 func freshDirectory(t *testing.T) (*SQLDirectory, *sql.DB) {
 	t.Helper()
 	db := openTestDB(t)
 	d := NewSQL(db)
-	mustNoErr(t, "ensure schema", d.EnsureSchema())
+	ensureFreshSchemaOnce(t, d)
 	cleanTables(t, db)
 	return d, db
 }
@@ -37,7 +50,7 @@ func freshSQL(t *testing.T) *SQLDirectory {
 	t.Helper()
 	db := openTestDB(t)
 	d := NewSQL(db)
-	mustNoErr(t, "ensure schema", d.EnsureSchema())
+	ensureFreshSchemaOnce(t, d)
 	cleanTables(t, db)
 	return d
 }
