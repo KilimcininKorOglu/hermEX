@@ -129,7 +129,13 @@ def mcp_call(
     )
     if resp.status != 200:
         raise RuntimeError(f"MCP {method} HTTP {resp.status}: {resp.body.decode('utf-8', 'replace')}")
-    return json.loads(resp.body.decode())
+    raw = resp.body.decode("utf-8", "replace").strip()
+    if raw.startswith("event:") or "\ndata:" in raw:
+        for line in raw.splitlines():
+            if line.startswith("data:"):
+                raw = line[len("data:") :].strip()
+                break
+    return json.loads(raw)
 
 
 def check_unauth_rbac(opener: urllib.request.OpenerDirector, admin_url: str) -> None:
@@ -234,14 +240,18 @@ def check_ui_and_mcp(
     ui_html = r_ui.body.decode("utf-8", "replace")
     record("Admin UI /admin/ui/backups renders targets, policies and runs", r_ui.status == 200 and f"e2e-local-{suffix}" in ui_html and f"e2e-db-{suffix}" in ui_html, f"status={r_ui.status}")
 
-    r_tok = admin_api(opener, admin_url, csrf, "POST", "/admin/mcp-tokens", {"name": f"e2e-bak-mcp-{suffix}", "scope": "readwrite", "ttl_days": 1})
-    tok_obj = json.loads(r_tok.body.decode()) if r_tok.status in (200, 201) else {}
+    r_tok = admin_api(opener, admin_url, csrf, "POST", "/admin/mcp-tokens", {"name": f"e2e-bak-mcp-{suffix}", "scope": "read_write", "expires_days": 1})
+    if r_tok.status not in (200, 201):
+        record("MCP exposes backup tools", False, f"token create HTTP {r_tok.status}")
+        return
+    tok_obj = json.loads(r_tok.body.decode())
     raw_tok = str(tok_obj.get("token", ""))
-    meta = tok_obj.get("meta")
-    if isinstance(meta, dict):
-        state.mcp_token_id = int(meta.get("id", 0))
+    info = tok_obj.get("info")
+    if isinstance(info, dict):
+        state.mcp_token_id = int(info.get("id", 0))
     else:
         state.mcp_token_id = int(tok_obj.get("id", 0))
+    mcp_call(opener, admin_url, raw_tok, "initialize", {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "e2e-backup", "version": "1.0"}})
     tools_resp = mcp_call(opener, admin_url, raw_tok, "tools/list", {})
     names = {t["name"] for t in tools_resp.get("result", {}).get("tools", [])}
     want = {"list_backup_targets", "create_backup_target", "list_backup_policies", "run_backup_policy", "verify_backup_run"}
