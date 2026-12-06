@@ -25,6 +25,7 @@ ALL_SUITES = (
     "oauth2",
     "sso",
     "observability",
+    "backup",
 )
 
 
@@ -55,6 +56,8 @@ def build_suite_cmd(suite: str, args: argparse.Namespace, e2e_dir: Path) -> list
         return base + [str(e2e_dir / "sso_test.py"), "--base-url", args.base_url, "--admin-url", args.admin_url, "--user", args.user, "--password", args.password] + admin_auth_args(args) + ins
     if suite == "observability":
         return base + [str(e2e_dir / "observability_test.py"), "--admin-url", args.admin_url, "--base-url", args.base_url] + admin_auth_args(args) + ins
+    if suite == "backup":
+        return base + [str(e2e_dir / "backup_test.py"), "--admin-url", args.admin_url] + admin_auth_args(args) + ins
 
     script_map = {
         "dav": "dav_test.py",
@@ -98,7 +101,7 @@ def main() -> int:
         if suite not in ALL_SUITES:
             print(f"Unknown suite: {suite}", file=sys.stderr)
             return 2
-        if suite in ("admin_mcp", "sso", "observability") and not args.admin_url:
+        if suite in ("admin_mcp", "sso", "observability", "backup") and not args.admin_url:
             continue
         cmd = build_suite_cmd(suite, args, e2e_dir)
         results.append((suite, run_suite(suite, cmd)))
