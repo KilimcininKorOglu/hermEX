@@ -79,6 +79,7 @@
     "logs": "Logs",
     "mailboxFailures": "Mailbox failures",
     "observability": "Observability & Alerts",
+    "backups": "Backups",
     "mcpTokens": "MCP tokens",
     "changePassword": "My account"
   },
@@ -186,7 +187,10 @@
     "observability": "the observability settings",
     "alertTargets": "the alert targets",
     "alertRules": "the alert rules",
-    "alertEvents": "the alert events"
+    "alertEvents": "the alert events",
+    "backupTargets": "the backup targets",
+    "backupPolicies": "the backup policies",
+    "backupRuns": "the backup run history"
   },
   "time": {
     "justNow": "just now",

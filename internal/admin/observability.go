@@ -777,13 +777,57 @@ func (s *Server) measureAlertMetric(ctx context.Context, metric string, windowSe
 		return s.measureLogCountMetric(ctx, []string{"auth.throttled", "auth.lockout"}, since, "recent auth lockout events")
 	case observability.MetricMailboxFailuresRecent:
 		return s.measureLogCountMetric(ctx, []string{mailboxUnusableEvent}, since, "recent mailbox delivery failure events")
+	default:
+		return s.measureExtendedAlertMetric(ctx, metric, windowSec, since)
+	}
+}
+
+func (s *Server) measureExtendedAlertMetric(ctx context.Context, metric string, windowSec int, since int64) (observability.MetricSample, error) {
+	switch metric {
 	case observability.MetricAVErrorsRecent:
 		return s.measureLogCountMetric(ctx, []string{"av.scanner.unavailable", "av.scanner.error"}, since, "recent antivirus scanner errors")
 	case observability.MetricLogSpillActive:
 		return s.measureLogSpillActive(ctx, since)
+	case observability.MetricBackupFailuresRecent:
+		return s.measureBackupFailuresRecent(windowSec)
+	case observability.MetricBackupLastSuccessAgeHours:
+		return s.measureBackupLastSuccessAge()
 	default:
 		return observability.MetricSample{}, fmt.Errorf("unsupported metric %q", metric)
 	}
+}
+
+func (s *Server) measureBackupFailuresRecent(windowSec int) (observability.MetricSample, error) {
+	sinceUnix := time.Now().Add(-time.Duration(windowSec) * time.Second).Unix()
+	cnt, err := s.dir.CountFailedBackupRunsSince(sinceUnix)
+	if err != nil {
+		return observability.MetricSample{}, err
+	}
+	return observability.MetricSample{
+		Value:   float64(cnt),
+		Summary: fmt.Sprintf("%d failed backup run(s) in window", cnt),
+	}, nil
+}
+
+func (s *Server) measureBackupLastSuccessAge() (observability.MetricSample, error) {
+	st, err := s.dir.GetBackupStats()
+	if err != nil {
+		return observability.MetricSample{}, err
+	}
+	if st.PoliciesEnabled == 0 {
+		return observability.MetricSample{Value: 0, Summary: "no enabled backup policies"}, nil
+	}
+	if st.LastSuccessAt <= 0 {
+		return observability.MetricSample{Value: 9999, Summary: "no successful backup recorded yet"}, nil
+	}
+	ageHours := time.Since(time.Unix(st.LastSuccessAt, 0)).Hours()
+	if ageHours < 0 {
+		ageHours = 0
+	}
+	return observability.MetricSample{
+		Value:   ageHours,
+		Summary: fmt.Sprintf("last successful backup %.1f hours ago", ageHours),
+	}, nil
 }
 
 func (s *Server) measureDaemonDown(ctx context.Context) (observability.MetricSample, error) {

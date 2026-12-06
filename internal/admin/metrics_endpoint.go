@@ -293,7 +293,29 @@ func (s *Server) collectClusterGauges(ctx context.Context) []*dto.MetricFamily {
 			[]observability.GaugeSample{{Labels: map[string]string{"window": "24h"}, Value: float64(cnt)}},
 		))
 	}
+	if bStats, err := s.dir.GetBackupStats(); err == nil {
+		fams = append(fams, backupGaugeFamilies(bStats)...)
+	}
 	return fams
+}
+
+func backupGaugeFamilies(st directory.BackupStats) []*dto.MetricFamily {
+	statusOK := 0.0
+	if st.LastFinishedStatus == "succeeded" || st.LastFinishedStatus == "pruned" || st.LastFinishedStatus == "" {
+		statusOK = 1.0
+	}
+	return []*dto.MetricFamily{
+		observability.BuildGaugeFamily("hermex_backup_targets_enabled", "Number of enabled backup storage targets.",
+			[]observability.GaugeSample{{Value: float64(st.TargetsEnabled)}}),
+		observability.BuildGaugeFamily("hermex_backup_policies_enabled", "Number of enabled scheduled backup policies.",
+			[]observability.GaugeSample{{Value: float64(st.PoliciesEnabled)}}),
+		observability.BuildGaugeFamily("hermex_backup_last_success_timestamp_seconds", "Unix timestamp of the latest successful backup run.",
+			[]observability.GaugeSample{{Value: float64(st.LastSuccessAt)}}),
+		observability.BuildGaugeFamily("hermex_backup_last_status", "Outcome of the latest finished backup run (1=succeeded, 0=failed).",
+			[]observability.GaugeSample{{Value: statusOK}}),
+		observability.BuildGaugeFamily("hermex_backup_last_size_bytes", "Artifact size in bytes of the latest successful backup run.",
+			[]observability.GaugeSample{{Value: float64(st.LastSuccessSizeBytes)}}),
+	}
 }
 
 func (s *Server) healthGaugeFamilies(ctx context.Context) []*dto.MetricFamily {

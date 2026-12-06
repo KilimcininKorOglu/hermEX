@@ -592,6 +592,8 @@ func runServe(c *cmdContext) {
 	srv.SetDigestSigning(cfg.DigestSecret != "")
 	srv.SetNodeID(cfg.NodeIDValue())
 	srv.SetAlertMailSender(newAlertMailSender(dir, cfg))
+	backupExec := newAdminBackupExecutor(dir, db, cfg, router, bridge)
+	srv.SetBackupExecutor(backupExec)
 	podHandler := buildPodHandler(dir, cfg, router, logger)
 	srv.SetClusterHandler(podHandler)
 	srv.SetBridge(bridge)
@@ -644,6 +646,7 @@ func runServe(c *cmdContext) {
 	go runAdminSessionPrune(ctx, dir)
 	go runAlertEvaluator(ctx, srv, dir, logger)
 	go runAlertRetention(ctx, dir)
+	go runBackupScheduler(ctx, dir, backupExec, logger)
 	log.Printf("hermex-admin serving the admin API on %s", addr)
 	// The same liveness and readiness contract every other daemon serves. This
 	// one is the consumer of all of theirs for the Live monitor, and had none of

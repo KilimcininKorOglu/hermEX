@@ -79,6 +79,7 @@
     "logs": "Günlükler",
     "mailboxFailures": "Posta kutusu hataları",
     "observability": "Gözlemlenebilirlik ve Alarmlar",
+    "backups": "Yedeklemeler",
     "mcpTokens": "MCP token'ları",
     "changePassword": "Hesabım"
   },
@@ -186,7 +187,10 @@
     "observability": "Gözlemlenebilirlik ayarları",
     "alertTargets": "Alarm hedefleri",
     "alertRules": "Alarm kuralları",
-    "alertEvents": "Alarm geçmişi"
+    "alertEvents": "Alarm geçmişi",
+    "backupTargets": "Yedekleme hedefleri",
+    "backupPolicies": "Yedekleme politikaları",
+    "backupRuns": "Yedekleme geçmişi"
   },
   "time": {
     "justNow": "az önce",

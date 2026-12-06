@@ -344,6 +344,26 @@ type Directory interface {
 	ListAlertEvents(f directory.AlertEventFilter) ([]directory.AlertEvent, error)
 	PruneAlertEventsBefore(cutoffUnix int64) (int64, error)
 	CountRecentLogEvents(ctx context.Context, events []string, sinceUnixNano int64) (int64, error)
+	ListBackupTargets() ([]directory.BackupTarget, error)
+	GetBackupTarget(id int64) (directory.BackupTarget, bool, error)
+	CreateBackupTarget(t directory.BackupTarget) (int64, error)
+	UpdateBackupTarget(t directory.BackupTarget) (bool, error)
+	UpdateBackupTargetTestStatus(id int64, ok bool, errMsg string, testedAt int64) error
+	DeleteBackupTarget(id int64) (bool, error)
+	ListBackupPolicies() ([]directory.BackupPolicy, error)
+	GetBackupPolicy(id int64) (directory.BackupPolicy, bool, error)
+	CreateBackupPolicy(p directory.BackupPolicy) (int64, error)
+	UpdateBackupPolicy(p directory.BackupPolicy) (bool, error)
+	UpdateBackupPolicyScheduleState(id, nextRunAt, lastRunAt int64, status, errMsg string) error
+	DeleteBackupPolicy(id int64) (bool, error)
+	InsertBackupRun(r directory.BackupRun) (int64, error)
+	FinishBackupRun(r directory.BackupRun) error
+	MarkBackupRunVerified(id, verifiedAt int64, ok bool, errMsg string) error
+	MarkBackupRunsPruned(ids []int64, prunedAt int64) error
+	ListBackupRuns(f directory.BackupRunFilter) ([]directory.BackupRun, error)
+	GetBackupRun(id int64) (directory.BackupRun, bool, error)
+	CountFailedBackupRunsSince(sinceUnix int64) (int64, error)
+	GetBackupStats() (directory.BackupStats, error)
 }
 
 // ModerationExecutor executes moderation approve/reject/preview operations
@@ -428,7 +448,17 @@ type Server struct {
 	migrationMgr   MigrationController
 	ssoMgr         *sso.Manager
 	alertMail      observability.MailSendFunc
+	backupExec     BackupExecutor
 }
+
+// BackupExecutor runs scheduled backup policies on demand and verifies remote artifacts.
+type BackupExecutor interface {
+	RunPolicy(ctx context.Context, policyID int64, triggerKind string) (directory.BackupRun, error)
+	VerifyRun(ctx context.Context, runID int64) (bool, string, error)
+}
+
+// SetBackupExecutor attaches the backup runner implementation used for run-now and verify actions.
+func (s *Server) SetBackupExecutor(exec BackupExecutor) { s.backupExec = exec }
 
 // MigrationController triggers and cancels background migration worker runs.
 type MigrationController interface {
@@ -983,6 +1013,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /admin/ui/sso/bindings/{id}", s.handleUISaveSSOBinding)
 	mux.HandleFunc("POST /admin/ui/sso/bindings/{id}/delete", s.handleUIDeleteSSOBinding)
 	s.registerObservabilityRoutes(mux)
+	s.registerBackupRoutes(mux)
 	mux.Handle("GET /admin/mcp-tokens", s.protect(http.HandlerFunc(s.handleListMCPTokens)))
 	mux.Handle("POST /admin/mcp-tokens", s.protect(http.HandlerFunc(s.handleCreateMCPToken)))
 	mux.Handle("DELETE /admin/mcp-tokens/{id}", s.protect(http.HandlerFunc(s.handleDeleteMCPToken)))

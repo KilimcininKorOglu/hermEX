@@ -1,0 +1,184 @@
+{{define "backups.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "backups.title"}}</h1><p class="page-desc">{{t "backups.desc"}}</p></div></header>
+{{template "backups-panel" .}}
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "backups-panel"}}<div id="backups-panel" class="stack">
+{{template "notice" .Notice}}
+{{if .ErrorDetail}}<p class="error">{{.ErrorDetail}}</p>{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "key-round" "Title" "backups.drTitle" "Desc" "backups.drDesc")}}
+<p class="hint">{{t "backups.drConfigWarning"}}</p>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "hard-drive" "Title" "backups.targetsTitle" "Desc" "backups.targetsDesc")}}
+{{if .CanWrite}}
+<form class="form-grid" hx-post="/admin/ui/backups/targets" hx-target="#backups-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "backups.targetName"}} <input type="text" name="name" required placeholder="offsite-s3"></label>
+<label>{{t "backups.targetKind"}}
+<select name="kind">
+{{range .TargetKinds}}<option value="{{.}}">{{.}}</option>{{end}}
+</select></label>
+<label>{{t "backups.s3Endpoint"}} <input type="url" name="s3_endpoint" placeholder="https://s3.eu-central-1.amazonaws.com"></label>
+<label>{{t "backups.s3Region"}} <input type="text" name="s3_region" placeholder="eu-central-1"></label>
+<label>{{t "backups.s3Bucket"}} <input type="text" name="s3_bucket" placeholder="hermex-backups"></label>
+<label>{{t "backups.s3Prefix"}} <input type="text" name="s3_prefix" placeholder="prod/mail"></label>
+<label>{{t "backups.s3AccessKey"}} <input type="password" name="s3_access_key" autocomplete="new-password"></label>
+<label>{{t "backups.s3SecretKey"}} <input type="password" name="s3_secret_key" autocomplete="new-password"></label>
+<label>{{t "backups.s3SSE"}}
+<select name="s3_sse">
+{{range .SSEModes}}<option value="{{.}}">{{if .}}{{.}}{{else}}(none){{end}}</option>{{end}}
+</select></label>
+<label>{{t "backups.s3KmsKey"}} <input type="text" name="s3_kms_key_id" placeholder="alias/hermex-backup"></label>
+<label>{{t "backups.sftpHost"}} <input type="text" name="sftp_host" placeholder="backup.example.com"></label>
+<label>{{t "backups.sftpPort"}} <input type="number" name="sftp_port" value="22" min="1" max="65535"></label>
+<label>{{t "backups.sftpUser"}} <input type="text" name="sftp_user" placeholder="hermexbackup"></label>
+<label>{{t "backups.sftpPath"}} <input type="text" name="sftp_path" placeholder="/srv/backups/hermex"></label>
+<label class="full">{{t "backups.sftpHostKey"}} <input type="text" name="sftp_host_key" placeholder="ssh-ed25519 AAAA..."></label>
+<label class="full">{{t "backups.sftpPrivateKey"}} <textarea name="sftp_private_key" rows="2" placeholder="OpenSSH private key (PEM)"></textarea></label>
+<label>{{t "backups.sftpPassword"}} <input type="password" name="sftp_password" autocomplete="new-password"></label>
+<label>{{t "backups.localPath"}} <input type="text" name="local_path" placeholder="/mnt/backups/hermex"></label>
+<label class="full">{{t "backups.encryptPassphrase"}} <input type="password" name="encrypt_passphrase" autocomplete="new-password"></label>
+<label class="check"><input type="checkbox" name="encrypt_enabled"> {{t "backups.encryptEnabled"}}</label>
+<label class="check"><input type="checkbox" name="s3_path_style"> {{t "backups.s3PathStyle"}}</label>
+<label class="check"><input type="checkbox" name="allow_internal"> {{t "backups.allowInternal"}}</label>
+<label class="check"><input type="checkbox" name="enabled" checked> {{t "backups.enabled"}}</label>
+<div class="actions full">
+<button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "plus"}}"/></svg>{{t "backups.addTarget"}}</button>
+</div>
+</form>
+{{end}}
+<table class="grid">
+<thead><tr><th>{{t "backups.colName"}}</th><th>{{t "backups.colKind"}}</th><th>{{t "backups.colDest"}}</th><th>{{t "backups.colSecurity"}}</th><th>{{t "backups.colLastTest"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Targets}}<tr>
+<td>{{.Name}}</td>
+<td><code>{{.Kind}}</code></td>
+<td>{{if eq .Kind "s3"}}{{.S3Bucket}}{{if .S3Prefix}}/{{.S3Prefix}}{{end}}{{else if eq .Kind "sftp"}}{{.SFTPHost}}:{{.SFTPPort}}{{.SFTPPath}}{{else}}{{.LocalPath}}{{end}}</td>
+<td>{{if .EncryptEnabled}}<span class="badge ok">AES-256-GCM</span>{{else}}<span class="badge">{{t "backups.plainArchive"}}</span>{{end}}</td>
+<td>{{if .LastTestedAt}}{{if .LastTestOK}}<span class="badge ok">OK</span>{{else}}<span class="badge bad">ERR</span>{{end}}{{else}}<span class="muted">-</span>{{end}}</td>
+<td class="actions">
+{{if $.CanWrite}}
+<form hx-post="/admin/ui/backups/targets/test" hx-target="#backups-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="id" value="{{.ID}}">
+<button type="submit" class="secondary">{{t "backups.test"}}</button>
+</form>
+<form hx-post="/admin/ui/backups/targets/delete" hx-target="#backups-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="id" value="{{.ID}}">
+<button type="submit" class="danger">{{t "backups.delete"}}</button>
+</form>
+{{end}}
+</td></tr>
+{{else}}<tr><td colspan="6" class="empty{{if .TargetsError}} failed{{end}}">{{t (or .TargetsError "backups.noTargets")}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "clock" "Title" "backups.policiesTitle" "Desc" "backups.policiesDesc")}}
+{{if .CanWrite}}
+<form class="form-grid" hx-post="/admin/ui/backups/policies" hx-target="#backups-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "backups.policyName"}} <input type="text" name="name" required placeholder="nightly-full"></label>
+<label>{{t "backups.policyTarget"}}
+<select name="target_id" required>
+{{range .Targets}}<option value="{{.ID}}">{{.Name}} ({{.Kind}})</option>{{end}}
+</select></label>
+<label>{{t "backups.scope"}}
+<select name="scope">
+{{range .Scopes}}<option value="{{.}}">{{.}}</option>{{end}}
+</select></label>
+<label>{{t "backups.compression"}}
+<select name="compression">
+{{range .Compressions}}<option value="{{.}}">{{.}}</option>{{end}}
+</select></label>
+<label>{{t "backups.schedulePreset"}}
+<select name="schedule_preset">
+{{range .Presets}}<option value="{{.}}">{{.}}</option>{{end}}
+</select></label>
+<label>{{t "backups.cronExpr"}} <input type="text" name="cron_expr" placeholder="0 2 * * *"></label>
+<label>{{t "backups.timezone"}} <input type="text" name="timezone" value="UTC" placeholder="Europe/Istanbul"></label>
+<label>{{t "backups.retentionMode"}}
+<select name="retention_mode">
+{{range .RetentionModes}}<option value="{{.}}">{{.}}</option>{{end}}
+</select></label>
+<label>{{t "backups.retainCount"}} <input type="number" name="retain_count" value="14" min="1"></label>
+<label>{{t "backups.retainDays"}} <input type="number" name="retain_days" value="30" min="1"></label>
+<label>{{t "backups.gfsDaily"}} <input type="number" name="gfs_daily" value="7" min="0"></label>
+<label>{{t "backups.gfsWeekly"}} <input type="number" name="gfs_weekly" value="4" min="0"></label>
+<label>{{t "backups.gfsMonthly"}} <input type="number" name="gfs_monthly" value="6" min="0"></label>
+<label class="check"><input type="checkbox" name="include_logs"> {{t "backups.includeLogs"}}</label>
+<label class="check"><input type="checkbox" name="enabled" checked> {{t "backups.enabled"}}</label>
+<div class="actions full">
+<button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "plus"}}"/></svg>{{t "backups.addPolicy"}}</button>
+</div>
+</form>
+{{end}}
+<table class="grid">
+<thead><tr><th>{{t "backups.colName"}}</th><th>{{t "backups.colTarget"}}</th><th>{{t "backups.colScope"}}</th><th>{{t "backups.colSchedule"}}</th><th>{{t "backups.colNextRun"}}</th><th>{{t "backups.colState"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Policies}}<tr>
+<td>{{.Name}}</td>
+<td>{{.TargetName}}</td>
+<td><code>{{.Scope}}</code> / <code>{{.Compression}}</code></td>
+<td><code>{{.CronExpr}}</code> ({{.Timezone}})</td>
+<td class="nowrap">{{template "when" .NextWhen}}</td>
+<td>{{if .Enabled}}<span class="badge ok">{{t "backups.statusEnabled"}}</span>{{else}}<span class="badge">{{t "backups.statusDisabled"}}</span>{{end}}</td>
+<td class="actions">
+{{if $.CanWrite}}
+<form hx-post="/admin/ui/backups/policies/run" hx-target="#backups-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="id" value="{{.ID}}">
+<button type="submit">{{t "backups.runNow"}}</button>
+</form>
+<form hx-post="/admin/ui/backups/policies/toggle" hx-target="#backups-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="id" value="{{.ID}}">
+<button type="submit" class="secondary">{{t "backups.toggle"}}</button>
+</form>
+<form hx-post="/admin/ui/backups/policies/delete" hx-target="#backups-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="id" value="{{.ID}}">
+<button type="submit" class="danger">{{t "backups.delete"}}</button>
+</form>
+{{end}}
+</td></tr>
+{{else}}<tr><td colspan="7" class="empty{{if .PoliciesError}} failed{{end}}">{{t (or .PoliciesError "backups.noPolicies")}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "archive" "Title" "backups.runsTitle" "Desc" "backups.runsDesc")}}
+<table class="grid">
+<thead><tr><th>{{t "backups.colTime"}}</th><th>{{t "backups.colPolicy"}}</th><th>{{t "backups.colTarget"}}</th><th>{{t "backups.colStatus"}}</th><th>{{t "backups.colObject"}}</th><th>{{t "backups.colSize"}}</th><th>{{t "backups.colVerified"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Runs}}<tr>
+<td class="nowrap">{{template "when" .StartedWhen}}</td>
+<td>{{.PolicyName}}</td>
+<td>{{.TargetName}}</td>
+<td><span class="badge">{{.Status}}</span></td>
+<td><code>{{.ObjectKey}}</code></td>
+<td>{{.SizeBytes}}</td>
+<td>{{if .VerifiedAt}}{{if .VerifyOK}}<span class="badge ok">OK</span>{{else}}<span class="badge bad">ERR</span>{{end}}{{else}}<span class="muted">-</span>{{end}}</td>
+<td class="actions">
+{{if and $.CanWrite .ObjectKey (ne .Status "pruned")}}
+<form hx-post="/admin/ui/backups/runs/verify" hx-target="#backups-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="id" value="{{.ID}}">
+<button type="submit" class="secondary">{{t "backups.verify"}}</button>
+</form>
+{{end}}
+</td></tr>
+{{else}}<tr><td colspan="8" class="empty{{if .RunsError}} failed{{end}}">{{t (or .RunsError "backups.noRuns")}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+</div>{{end}}

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	mysqldriver "github.com/go-sql-driver/mysql"
 
 	"hermex/internal/atomicfile"
+	"hermex/internal/backup"
 	"hermex/internal/config"
 )
 
@@ -71,10 +73,42 @@ func runBackupDB(c *cmdContext) {
 
 func runBackupDBOp(db *sql.DB, cfg *config.Config, opts backupDBOpts) (backupDBResult, error) {
 	bin, err := findDumpBinary()
-	if err != nil {
-		return backupDBResult{}, err
+	if err == nil {
+		return runBackupDBWithRunner(db, cfg, opts, time.Now().UTC(), execDumpRunner(bin))
 	}
-	return runBackupDBWithRunner(db, cfg, opts, time.Now().UTC(), execDumpRunner(bin))
+	return runBackupDBWithRunner(db, cfg, opts, time.Now().UTC(), pureGoDumpRunner(db))
+}
+
+func pureGoDumpRunner(db *sql.DB) dumpRunner {
+	return func(args, _ []string, out io.Writer) error {
+		if db == nil {
+			return errors.New("neither mariadb-dump binary nor open database handle available")
+		}
+		if hasArg(args, "--no-data") {
+			return nil
+		}
+		includeLogs := !containsArgPrefix(args, "--ignore-table=")
+		dbName := args[len(args)-1]
+		return backup.DumpDatabaseSQL(context.Background(), db, dbName, includeLogs, out)
+	}
+}
+
+func hasArg(args []string, want string) bool {
+	for _, a := range args {
+		if a == want {
+			return true
+		}
+	}
+	return false
+}
+
+func containsArgPrefix(args []string, prefix string) bool {
+	for _, a := range args {
+		if strings.HasPrefix(a, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func parseBackupDBFlags(args []string, getenv func(string) string) (backupDBOpts, error) {

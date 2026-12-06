@@ -25,6 +25,7 @@ import (
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"hermex/internal/backup"
 	"hermex/internal/directory"
 	"hermex/internal/easpolicy"
 	"hermex/internal/ldapauth"
@@ -299,6 +300,7 @@ func newContractEnvBase(t *testing.T, logs LogReader) *contractEnv {
 	srv.SetModerationExecutor(contractModExecutor{dir: dir})
 	hits := map[string]int{}
 	srv.SetOperatorHooks(buildContractHooks(hits))
+	srv.SetBackupExecutor(&contractBackupExec{dir: dir, db: db})
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
@@ -517,6 +519,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runOAuthToolContracts()
 	env.runSSOToolContracts()
 	env.runObservabilityToolContracts()
+	env.runBackupToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -1672,8 +1675,8 @@ func assertMCPDomainAdminScope(t *testing.T, env *contractEnv) {
 
 func assertDomainAdminNoSystemObsTools(t *testing.T, tools []*mcp.Tool) {
 	t.Helper()
-	if hasTool(tools, "show_observability_settings") || hasTool(tools, "create_alert_target") || hasTool(tools, "evaluate_alerts") {
-		t.Fatalf("domain-admin MCP token must not expose system observability/alert tools")
+	if hasTool(tools, "show_observability_settings") || hasTool(tools, "create_alert_target") || hasTool(tools, "evaluate_alerts") || hasTool(tools, "list_backup_targets") || hasTool(tools, "run_backup_policy") {
+		t.Fatalf("domain-admin MCP token must not expose system observability/alert/backup tools")
 	}
 }
 
@@ -1727,6 +1730,9 @@ func TestMCPEmptyListsReturnJSONArray(t *testing.T) {
 		{"list_alert_targets", nil},
 		{"list_alert_rules", nil},
 		{"list_alert_events", nil},
+		{"list_backup_targets", nil},
+		{"list_backup_policies", nil},
+		{"list_backup_runs", nil},
 		{"tail_logs", nil},
 	}
 	for i := range cases {
@@ -1846,4 +1852,70 @@ func newObservabilityContractHTTPServer(t *testing.T) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
+}
+
+type contractBackupExec struct {
+	dir *directory.SQLDirectory
+	db  *sql.DB
+}
+
+func (c *contractBackupExec) RunPolicy(ctx context.Context, policyID int64, triggerKind string) (directory.BackupRun, error) {
+	runner := backup.NewRunner(backup.RunnerDeps{
+		Dir:      c.dir,
+		Database: c.db,
+		DBName:   "contract",
+	})
+	return runner.RunPolicy(ctx, policyID, triggerKind, time.Now().UTC())
+}
+
+func (c *contractBackupExec) VerifyRun(ctx context.Context, runID int64) (bool, string, error) {
+	runner := backup.NewRunner(backup.RunnerDeps{
+		Dir:      c.dir,
+		Database: c.db,
+		DBName:   "contract",
+	})
+	return runner.VerifyRun(ctx, runID, time.Now().UTC())
+}
+
+func (e *contractEnv) runBackupToolContracts() {
+	e.t.Helper()
+	callMustFail(e.t, e.sess, "create_backup_target", map[string]any{
+		"name": "Bad SSRF S3", "kind": "s3", "s3_endpoint": "http://127.0.0.1:9000",
+		"s3_bucket": "b", "s3_access_key": "a", "s3_secret_key": "s", "allow_internal": false,
+	})
+	dst := e.t.TempDir()
+	tRaw := e.callOK("create_backup_target", map[string]any{
+		"name": "Contract Local Backup", "kind": "local", "local_path": dst,
+		"encrypt_enabled": true, "encrypt_passphrase": "contract-backup-pass",
+	})
+	tID := unmarshalJSONID(e.t, tRaw, "create_backup_target")
+	e.callOK("list_backup_targets", nil)
+	e.callOK("update_backup_target", map[string]any{"id": tID, "name": "Contract Local Backup 2"})
+	e.callOK("test_backup_target", map[string]any{"id": tID})
+	e.runBackupPolicyToolContracts(tID)
+	e.callOK("delete_backup_target", map[string]any{"id": tID})
+}
+
+func (e *contractEnv) runBackupPolicyToolContracts(targetID int64) {
+	e.t.Helper()
+	pRaw := e.callOK("create_backup_policy", map[string]any{
+		"name": "Contract DB Zstd", "target_id": targetID, "scope": "db",
+		"compression": "zstd", "schedule_preset": "daily", "retention_mode": "gfs",
+		"gfs_daily": 7, "gfs_weekly": 4, "gfs_monthly": 6,
+	})
+	pID := unmarshalJSONID(e.t, pRaw, "create_backup_policy")
+	e.callOK("list_backup_policies", nil)
+	e.callOK("update_backup_policy", map[string]any{"id": pID, "retain_count": 10})
+	runRaw := e.callOK("run_backup_policy", map[string]any{"id": pID})
+	runID := unmarshalJSONID(e.t, runRaw, "run_backup_policy")
+	e.callOK("list_backup_runs", map[string]any{"policy_id": pID, "limit": 10})
+	e.callOK("verify_backup_run", map[string]any{"id": runID})
+
+	var runObj directory.BackupRun
+	if err := json.Unmarshal([]byte(runRaw), &runObj); err != nil || runObj.ObjectKey == "" {
+		e.t.Fatalf("parse run_backup_policy object_key: err=%v raw=%s", err, runRaw)
+	}
+	e.callOK("list_backup_objects", map[string]any{"id": targetID})
+	e.callOK("delete_backup_object", map[string]any{"id": targetID, "key": runObj.ObjectKey})
+	e.callOK("delete_backup_policy", map[string]any{"id": pID})
 }

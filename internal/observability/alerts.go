@@ -23,15 +23,17 @@ import (
 
 // Supported threshold alert metric names.
 const (
-	MetricDaemonDown            = "daemon_down"
-	MetricMailqTotal            = "mailq_total"
-	MetricMailqHeld             = "mailq_held"
-	MetricMailqOldestSeconds    = "mailq_oldest_seconds"
-	MetricTLSCertExpiryDays     = "tls_cert_expiry_days"
-	MetricAuthLockoutsRecent    = "auth_lockouts_recent"
-	MetricLogSpillActive        = "log_spill_active"
-	MetricMailboxFailuresRecent = "mailbox_failures_recent"
-	MetricAVErrorsRecent        = "av_errors_recent"
+	MetricDaemonDown                = "daemon_down"
+	MetricMailqTotal                = "mailq_total"
+	MetricMailqHeld                 = "mailq_held"
+	MetricMailqOldestSeconds        = "mailq_oldest_seconds"
+	MetricTLSCertExpiryDays         = "tls_cert_expiry_days"
+	MetricAuthLockoutsRecent        = "auth_lockouts_recent"
+	MetricLogSpillActive            = "log_spill_active"
+	MetricMailboxFailuresRecent     = "mailbox_failures_recent"
+	MetricAVErrorsRecent            = "av_errors_recent"
+	MetricBackupFailuresRecent      = "backup_failures_recent"
+	MetricBackupLastSuccessAgeHours = "backup_last_success_age_hours"
 )
 
 // AllMetrics lists supported threshold alert metric names in stable order.
@@ -46,6 +48,8 @@ func AllMetrics() []string {
 		MetricLogSpillActive,
 		MetricMailboxFailuresRecent,
 		MetricAVErrorsRecent,
+		MetricBackupFailuresRecent,
+		MetricBackupLastSuccessAgeHours,
 	}
 }
 

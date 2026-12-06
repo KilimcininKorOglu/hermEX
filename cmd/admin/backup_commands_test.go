@@ -163,3 +163,10 @@ func TestRunBackupDBWithRunnerWritesAtomicGzip(t *testing.T) {
 		t.Fatalf("unexpected gunzipped content: %q", got)
 	}
 }
+
+func TestPureGoDumpRunnerFallbackRequiresDBHandle(t *testing.T) {
+	fn := pureGoDumpRunner(nil)
+	if err := fn([]string{"--single-transaction", "email"}, nil, io.Discard); err == nil {
+		t.Fatal("expected error when both mariadb-dump binary and db handle are nil")
+	}
+}

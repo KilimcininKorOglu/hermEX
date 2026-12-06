@@ -282,6 +282,10 @@ type fakeDir struct {
 	alertEvents            []directory.AlertEvent
 	nextAlertID            int64
 	recentLogCounts        map[string]int64
+	backupTargets          map[int64]directory.BackupTarget
+	backupPolicies         map[int64]directory.BackupPolicy
+	backupRuns             map[int64]directory.BackupRun
+	nextBackupID           int64
 }
 
 func (f *fakeDir) Authenticate(_, password string) (string, bool) {
