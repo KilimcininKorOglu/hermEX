@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react"
 import { useI18n } from "@/hooks/useI18n"
 import { LoginPrefs } from "@/components/login-prefs"
+import { syncThemeColorMeta } from "@/utils/pwa"
 import "@/styles/badge.css"
 
 export interface Branding {
@@ -60,7 +61,10 @@ export function useBranding(): Branding | null {
         // Apply branding when the tenant set ANY customization, not just an
         // app name, a tenant may override only the logo, colour, or footer.
         const hasBranding = !!b && (!!b.app_name || !!b.logo_url || !!b.primary_color || !!b.footer_text)
-        if (!cancelled) setBranding(hasBranding ? b : null)
+        if (!cancelled) {
+          setBranding(hasBranding ? b : null)
+          syncThemeColorMeta(b?.primary_color)
+        }
       })
       .catch(() => {})
     return () => {

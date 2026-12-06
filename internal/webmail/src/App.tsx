@@ -5,6 +5,7 @@ import { ThemeProvider } from "@/components/theme-provider"
 import { PrefsSync } from "@/components/prefs-sync"
 import { AuthProvider, useAuth } from "@/contexts/AuthContext"
 import { MailboxProvider } from "@/contexts/MailboxContext"
+import { PWAProvider } from "@/contexts/PWAContext"
 import { Layout } from "@/components/layout/layout"
 import { InboxPage } from "@/pages/inbox"
 import { EmailDetailPage } from "@/pages/email-detail"
@@ -36,6 +37,7 @@ import { OAuthConsentPage } from "@/pages/oauth-consent"
 import { safeNextPath, withNextParam } from "@/utils/redirect"
 import { firstGate, type Gate } from "@/utils/authGate"
 import { ShortcutsDialog } from "@/components/shortcuts-dialog"
+import { PwaStatusBanner } from "@/components/pwa-banner"
 import { ConfirmProvider } from "@/components/confirm-dialog"
 import { Toaster } from "@/components/ui/sonner"
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts"
@@ -218,13 +220,16 @@ function AppContent() {
 function App() {
   return (
     <ThemeProvider defaultTheme="system" storageKey="webmail-theme">
-      <AuthProvider>
-        <PrefsSync />
-        <BrowserRouter>
-          <AppContent />
-        </BrowserRouter>
-        <Toaster />
-      </AuthProvider>
+      <PWAProvider>
+        <AuthProvider>
+          <PrefsSync />
+          <BrowserRouter>
+            <AppContent />
+          </BrowserRouter>
+          <PwaStatusBanner />
+          <Toaster />
+        </AuthProvider>
+      </PWAProvider>
     </ThemeProvider>
   )
 }

@@ -62,6 +62,11 @@ func spaHandler(distDir string) http.Handler {
 		} else {
 			w.Header().Set("Cache-Control", revalidateCache)
 		}
+		if clean == "/sw.js" {
+			w.Header().Set("Service-Worker-Allowed", "/")
+		} else if strings.HasSuffix(clean, ".webmanifest") {
+			w.Header().Set("Content-Type", manifestContentType)
+		}
 		files.ServeHTTP(w, r)
 	})
 }

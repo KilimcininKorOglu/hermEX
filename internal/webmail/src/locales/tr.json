@@ -1904,5 +1904,13 @@
     "deny": "Reddet",
     "invalidRequest": "Geçersiz veya süresi dolmuş yetkilendirme isteği.",
     "submitFailed": "Yetkilendirme kararı kaydedilemedi."
+  },
+  "pwa": {
+    "installApp": "Uygulamayı yükle",
+    "offlineBanner": "Çevrimdışısınız. Bağlantı dönene kadar canlı mail eşitlemesi duraklatıldı.",
+    "retry": "Yeniden dene",
+    "updateAvailable": "Webmail'in yeni bir sürümü hazır.",
+    "reloadNow": "Yenile",
+    "dismiss": "Kapat"
   }
 }

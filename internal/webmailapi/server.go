@@ -383,6 +383,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/account/oauth-grants", s.handleOAuthGrantList)
 	mux.HandleFunc("DELETE /api/v1/account/oauth-grants/{id}", s.handleOAuthGrantRevoke)
 	mux.HandleFunc("GET /api/v1/branding", s.handleBranding)
+	mux.HandleFunc("GET /manifest.webmanifest", s.handleManifest)
 	mux.HandleFunc("GET /api/v1/avatar", s.handleGetAvatar)
 	mux.HandleFunc("PUT /api/v1/profile/avatar", s.handlePutAvatar)
 	mux.HandleFunc("DELETE /api/v1/profile/avatar", s.handleDeleteAvatar)

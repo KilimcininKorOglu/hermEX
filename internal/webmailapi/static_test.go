@@ -20,6 +20,8 @@ func builtSPA(t *testing.T) http.Handler {
 	for name, body := range map[string]string{
 		"index.html":                `<!doctype html><script src="/assets/index-BzkJEwiv.js"></script>`,
 		"sw.js":                     "self.addEventListener('install', () => {})",
+		"manifest.webmanifest":      `{"name":"hermEX Webmail"}`,
+		"offline.html":              `<!doctype html><html><body>Offline</body></html>`,
 		"assets/index-BzkJEwiv.js":  "console.log('app')",
 		"assets/index-C0-j9O52.css": "body{}",
 	} {
@@ -67,7 +69,7 @@ func TestShellIsRevalidated(t *testing.T) {
 	// the shell are all mutable at a fixed address. ("/index.html" is not in the
 	// list: the file server redirects it to "/", which is what a browser asks
 	// for anyway.)
-	for _, p := range []string{"/sw.js", "/", "/mail/inbox"} {
+	for _, p := range []string{"/sw.js", "/manifest.webmanifest", "/offline.html", "/", "/mail/inbox"} {
 		rec := getSPA(t, h, p)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("%s: status %d, want 200", p, rec.Code)
@@ -75,6 +77,14 @@ func TestShellIsRevalidated(t *testing.T) {
 		if got := rec.Header().Get("Cache-Control"); got != "no-cache" {
 			t.Errorf("%s: Cache-Control = %q, want no-cache", p, got)
 		}
+	}
+	swRec := getSPA(t, h, "/sw.js")
+	if got := swRec.Header().Get("Service-Worker-Allowed"); got != "/" {
+		t.Errorf("/sw.js Service-Worker-Allowed = %q, want /", got)
+	}
+	mfRec := getSPA(t, h, "/manifest.webmanifest")
+	if ct := mfRec.Header().Get("Content-Type"); !strings.Contains(ct, "application/manifest+json") {
+		t.Errorf("/manifest.webmanifest Content-Type = %q, want application/manifest+json", ct)
 	}
 }
 

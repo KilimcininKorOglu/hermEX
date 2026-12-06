@@ -121,17 +121,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       })
       .catch(() => {
-        // Network/other failure: clear the marker so we stop probing on future
-        // loads (the soft check itself no longer returns 401).
-        deleteCookie(sessionMarkerKey)
+        // Keep the marker when offline so a cold PWA resume does not wipe session
+        // intent before connectivity returns; otherwise stop probing on load.
+        if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+          deleteCookie(sessionMarkerKey)
+        }
       })
       .finally(() => {
         if (active) setHydrating(false)
       })
+    const onOnline = () => {
+      if (!active || !getCookie(sessionMarkerKey)) return
+      void refresh()
+    }
+    window.addEventListener('online', onOnline)
     return () => {
       active = false
+      window.removeEventListener('online', onOnline)
     }
-  }, [applyMe])
+  }, [applyMe, refresh])
 
   const login = useCallback(async (email: string, password: string): Promise<boolean> => {
     setLoading(true)

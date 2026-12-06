@@ -117,6 +117,71 @@ def test_public_and_auth(cfg: WebmailConfig) -> dict[str, str]:
     return hdrs
 
 
+def test_pwa_endpoints(cfg: WebmailConfig) -> None:
+    st_idx, _, b_idx = web_req(cfg.opener, cfg.base_url, "/")
+    idx_txt = b_idx.decode("utf-8", "replace")
+    record(
+        "Webmail_PWA_index_links",
+        st_idx == 200 and 'rel="manifest"' in idx_txt and 'name="theme-color"' in idx_txt,
+        f"status={st_idx}",
+    )
+
+    st_br, h_br, b_br = web_req(cfg.opener, cfg.base_url, "/api/v1/branding")
+    brand = parse_json_obj(b_br) or {}
+    record(
+        "Webmail_PWA_branding_no_store",
+        st_br == 200 and "no-store" in h_br.get("cache-control", ""),
+        f"cc={h_br.get('cache-control', '')}",
+    )
+
+    st_mf, h_mf, b_mf = web_req(cfg.opener, cfg.base_url, "/manifest.webmanifest")
+    mf = parse_json_obj(b_mf) or {}
+    icons = {i.get("src") for i in mf.get("icons", []) if isinstance(i, dict)}
+    want_icons = {"/favicon.svg", "/pwa-192.png", "/pwa-512.png", "/pwa-maskable-512.png"}
+    want_name = brand.get("app_name") or "hermEX Webmail"
+    record(
+        "Webmail_PWA_manifest",
+        st_mf == 200
+        and "application/manifest+json" in h_mf.get("content-type", "")
+        and h_mf.get("cache-control") == "no-cache"
+        and "host" in h_mf.get("vary", "").lower()
+        and mf.get("display") == "standalone"
+        and mf.get("start_url") == "/"
+        and mf.get("scope") == "/"
+        and mf.get("name") == want_name
+        and want_icons.issubset(icons),
+        f"status={st_mf} name={mf.get('name')} icons={len(icons)}",
+    )
+
+    st_sw, h_sw, b_sw = web_req(cfg.opener, cfg.base_url, "/sw.js")
+    sw_txt = b_sw.decode("utf-8", "replace")
+    record(
+        "Webmail_PWA_service_worker",
+        st_sw == 200
+        and h_sw.get("cache-control") == "no-cache"
+        and h_sw.get("service-worker-allowed") == "/"
+        and "/vite.svg" not in sw_txt
+        and "/favicon.svg" in sw_txt
+        and '"/api/"' in sw_txt,
+        f"status={st_sw} sw_allowed={h_sw.get('service-worker-allowed', '')}",
+    )
+
+    st_off, h_off, b_off = web_req(cfg.opener, cfg.base_url, "/offline.html")
+    record(
+        "Webmail_PWA_offline_page",
+        st_off == 200 and "text/html" in h_off.get("content-type", "") and b"offline" in b_off.lower(),
+        f"status={st_off}",
+    )
+
+    for icon_path in ("/pwa-192.png", "/pwa-512.png", "/pwa-maskable-512.png"):
+        st_ic, h_ic, b_ic = web_req(cfg.opener, cfg.base_url, icon_path)
+        record(
+            f"Webmail_PWA_icon_{icon_path.strip('/')}",
+            st_ic == 200 and "image/png" in h_ic.get("content-type", "") and b_ic.startswith(b"\x89PNG\r\n\x1a\n"),
+            f"status={st_ic} bytes={len(b_ic)}",
+        )
+
+
 def test_get_endpoints(cfg: WebmailConfig, hdrs: dict[str, str]) -> None:
     now = datetime.now(timezone.utc)
     fb_start = now.strftime("%Y-%m-%dT00:00:00Z")
@@ -830,6 +895,7 @@ def run_tests(args: argparse.Namespace) -> int:
         cj=cj,
     )
     hdrs = test_public_and_auth(cfg)
+    test_pwa_endpoints(cfg)
     test_get_endpoints(cfg, hdrs)
     test_folder_and_draft_crud(cfg, hdrs)
     test_contact_and_task_crud(cfg, hdrs)

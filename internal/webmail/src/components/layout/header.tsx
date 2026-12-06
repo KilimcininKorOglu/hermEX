@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { Search, Bell, Sun, Moon, Menu, User, LogOut, ChevronDown, Keyboard, Languages, Check } from "lucide-react"
+import { Search, Bell, Sun, Moon, Menu, User, LogOut, ChevronDown, Keyboard, Languages, Check, Download } from "lucide-react"
 import { useTheme } from "@/components/theme-provider"
 import { useI18n } from "@/hooks/useI18n"
 import { Button } from "@/components/ui/button"
@@ -18,6 +18,7 @@ import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
 import { useAuth } from "@/contexts/AuthContext"
 import { useMailbox } from "@/contexts/MailboxContext"
+import { usePWA } from "@/contexts/PWAContext"
 import api from "@/utils/api"
 import { LOCALE_NAMES } from "@/utils/locale"
 
@@ -40,6 +41,7 @@ export function Header({ onMenuToggle, sidebarCollapsed }: HeaderProps) {
   const navigate = useNavigate()
   const [searchQuery, setSearchQuery] = useState("")
   const { inboxEmails } = useMailbox()
+  const { canInstall, promptInstall } = usePWA()
 
   // Surface unread inbox messages as notifications from the shared inbox state
   // (no separate fetch; stays in sync as messages are read/deleted).
@@ -101,6 +103,20 @@ export function Header({ onMenuToggle, sidebarCollapsed }: HeaderProps) {
 
         {/* Right: Actions */}
         <div className="flex items-center gap-2">
+          {/* Install PWA */}
+          {canInstall && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="relative"
+              onClick={() => void promptInstall()}
+              title={t("pwa.installApp")}
+              aria-label={t("pwa.installApp")}
+            >
+              <Download className="h-5 w-5" />
+            </Button>
+          )}
+
           {/* Language Selector */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>

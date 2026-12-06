@@ -1904,5 +1904,13 @@
     "deny": "Deny",
     "invalidRequest": "Invalid or expired authorization request.",
     "submitFailed": "Could not record authorization decision."
+  },
+  "pwa": {
+    "installApp": "Install app",
+    "offlineBanner": "You are offline. Live mail sync is paused until your connection returns.",
+    "retry": "Retry",
+    "updateAvailable": "A new version of Webmail is available.",
+    "reloadNow": "Reload",
+    "dismiss": "Dismiss"
   }
 }
