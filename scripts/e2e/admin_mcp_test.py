@@ -847,6 +847,38 @@ def verify_mcp_contacts_export_import(cfg: AdminMCPConfig, token: str, sid: str)
     record("MCP_export_and_import_contacts", bool(ok), f"vcf={ok_vcf} csv={ok_csv} imp={ok_imp}")
 
 
+def verify_mcp_calendar_sharing(cfg: AdminMCPConfig, hdrs: dict[str, str], token: str, sid: str) -> None:
+    ok_get, orig = mcp_tool_json(cfg, token, sid, 87, "show_calendar_sharing_settings")
+    orig_dict = orig if isinstance(orig, dict) else {}
+    orig_max_detail = str(orig_dict.get("public_max_detail_level") or "full")
+    orig_max_links = int(orig_dict.get("public_max_links_per_user") or 10)
+    target_detail = "limited" if orig_max_detail == "full" else "full"
+    try:
+        ok_set, upd = mcp_tool_json(
+            cfg, token, sid, 88, "set_calendar_sharing_settings",
+            {"public_max_detail_level": target_detail, "public_max_links_per_user": orig_max_links},
+        )
+        ok_subs, subs_obj = mcp_tool_json(cfg, token, sid, 89, "list_calendar_subscriptions", {"limit": 20})
+        ok_links, links_obj = mcp_tool_json(cfg, token, sid, 90, "list_calendar_public_links", {"limit": 20})
+        st_rest, _, _ = http_json(cfg.opener, cfg.admin_url, "/admin/calendar-sharing", headers=hdrs)
+        st_ui, _, b_ui = http_json(cfg.opener, cfg.admin_url, "/admin/ui/limits", headers=hdrs)
+        ui_has = st_ui == 200 and b"/admin/ui/limits/calendar-sharing" in b_ui
+        subs_ok = ok_subs and isinstance(subs_obj, dict) and isinstance(subs_obj.get("subscriptions"), list)
+        links_ok = ok_links and isinstance(links_obj, dict) and isinstance(links_obj.get("links"), list)
+        upd_ok = ok_set and isinstance(upd, dict) and upd.get("public_max_detail_level") == target_detail
+        record(
+            "MCP_and_Admin_calendar_sharing",
+            bool(ok_get and upd_ok and subs_ok and links_ok and st_rest == 200 and ui_has),
+            f"get={ok_get} set={upd_ok} subs={subs_ok} links={links_ok} rest={st_rest} ui={st_ui}",
+        )
+    finally:
+        if orig_dict:
+            mcp_tool_json(
+                cfg, token, sid, 91, "set_calendar_sharing_settings",
+                {"public_max_detail_level": orig_max_detail, "public_max_links_per_user": orig_max_links},
+            )
+
+
 def run_admin_mcp_lifecycle(cfg: AdminMCPConfig) -> None:
     hdrs = admin_login(cfg)
     if hdrs is None:
@@ -863,6 +895,7 @@ def run_admin_mcp_lifecycle(cfg: AdminMCPConfig) -> None:
                     exercise_sieve_jmap_mcp(cfg, hdrs, raw_tok, sid)
                     verify_mcp_contacts_export_import(cfg, raw_tok, sid)
                     verify_mcp_public_folders(cfg, raw_tok, sid)
+                    verify_mcp_calendar_sharing(cfg, hdrs, raw_tok, sid)
     finally:
         cleanup_tokens(cfg, hdrs, created)
         st_out, _, _ = http_json(cfg.opener, cfg.admin_url, "/admin/logout", "POST", payload={}, headers=hdrs)

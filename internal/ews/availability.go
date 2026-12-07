@@ -5,12 +5,14 @@ import (
 	"encoding/xml"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"hermex/internal/directory"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
+	"hermex/internal/oxcfg"
 	"hermex/internal/oxcical"
 	"hermex/internal/podbridge"
 
@@ -49,6 +51,7 @@ type freeBusyViewOptions struct {
 		StartTime string `xml:"StartTime"`
 		EndTime   string `xml:"EndTime"`
 	} `xml:"TimeWindow"`
+	MergedFreeBusyIntervalInMinutes int `xml:"MergedFreeBusyIntervalInMinutes"`
 	// RequestedView is parsed but ignored: the reference derives the detail level
 	// from the caller's calendar permission, never from the requested view.
 	RequestedView string `xml:"RequestedView"`
@@ -77,8 +80,35 @@ type availResponseMessage struct {
 }
 
 type freeBusyView struct {
-	ViewType string              `xml:"http://schemas.microsoft.com/exchange/services/2006/types FreeBusyViewType"`
-	Events   *calendarEventArray `xml:"http://schemas.microsoft.com/exchange/services/2006/types CalendarEventArray"`
+	ViewType       string              `xml:"http://schemas.microsoft.com/exchange/services/2006/types FreeBusyViewType"`
+	MergedFreeBusy string              `xml:"http://schemas.microsoft.com/exchange/services/2006/types MergedFreeBusy,omitempty"`
+	Events         *calendarEventArray `xml:"http://schemas.microsoft.com/exchange/services/2006/types CalendarEventArray"`
+	WorkingHours   *ewsWorkingHours    `xml:"http://schemas.microsoft.com/exchange/services/2006/types WorkingHours,omitempty"`
+}
+
+type ewsWorkingHours struct {
+	TimeZone           ewsSerializableTZ  `xml:"TimeZone"`
+	WorkingPeriodArray []ewsWorkingPeriod `xml:"WorkingPeriodArray>WorkingPeriod"`
+}
+
+type ewsSerializableTZ struct {
+	Bias         int                   `xml:"Bias"`
+	StandardTime ewsSerializableTZTime `xml:"StandardTime"`
+	DaylightTime ewsSerializableTZTime `xml:"DaylightTime"`
+}
+
+type ewsSerializableTZTime struct {
+	Bias      int    `xml:"Bias"`
+	Time      string `xml:"Time"`
+	DayOrder  int    `xml:"DayOrder"`
+	Month     int    `xml:"Month"`
+	DayOfWeek string `xml:"DayOfWeek"`
+}
+
+type ewsWorkingPeriod struct {
+	DayOfWeek          string `xml:"DayOfWeek"`
+	StartTimeInMinutes int    `xml:"StartTimeInMinutes"`
+	EndTimeInMinutes   int    `xml:"EndTimeInMinutes"`
 }
 
 type calendarEventArray struct {
@@ -167,11 +197,25 @@ func (s *Server) handleGetUserAvailability(w http.ResponseWriter, inner []byte, 
 		return
 	}
 
+	intervalMin := clampMergedInterval(req.FreeBusyViewOptions.MergedFreeBusyIntervalInMinutes)
 	resp := getUserAvailabilityResponse{}
 	for _, md := range items {
-		resp.Responses = append(resp.Responses, s.freeBusyForTarget(sess, md.Email.Address, windowStart, windowEnd))
+		resp.Responses = append(resp.Responses, s.freeBusyForTarget(sess, md.Email.Address, windowStart, windowEnd, intervalMin))
 	}
 	writeResponse(w, resp)
+}
+
+func clampMergedInterval(raw int) int {
+	if raw == 0 {
+		return 30
+	}
+	if raw < 5 {
+		return 5
+	}
+	if raw > 1440 {
+		return 1440
+	}
+	return raw
 }
 
 // freeBusyForTarget computes one mailbox's free/busy response. The caller's detail
@@ -179,7 +223,7 @@ func (s *Server) handleGetUserAvailability(w http.ResponseWriter, inner []byte, 
 // gets the detailed view (the reference passes a null actor, granting it implicitly),
 // while another caller is held to the free/busy rights granted on the target's
 // calendar, none of those rights means the data is denied, not shown as all-free.
-func (s *Server) freeBusyForTarget(sess *session, email string, windowStart, windowEnd time.Time) freeBusyResponse {
+func (s *Server) freeBusyForTarget(sess *session, email string, windowStart, windowEnd time.Time, intervalMin int) freeBusyResponse {
 	targetPath, ok := s.accounts.Resolve(email)
 	if !ok {
 		return errorFreeBusy("ErrorMailRecipientNotFound")
@@ -189,12 +233,12 @@ func (s *Server) freeBusyForTarget(sess *session, email string, windowStart, win
 	}
 	owner := strings.EqualFold(email, sess.user) || targetPath == sess.mailbox
 	if nodeID, remote := s.remoteUserNode(email); remote {
-		return s.remoteFreeBusyForTarget(nodeID, sess.user, email, windowStart, windowEnd, owner)
+		return s.remoteFreeBusyForTarget(nodeID, sess.user, email, windowStart, windowEnd, intervalMin, owner)
 	}
-	return localFreeBusyForTarget(sess.user, targetPath, windowStart, windowEnd, owner)
+	return localFreeBusyForTarget(s.accounts, email, sess.user, targetPath, windowStart, windowEnd, intervalMin, owner)
 }
 
-func localFreeBusyForTarget(caller, targetPath string, windowStart, windowEnd time.Time, owner bool) freeBusyResponse {
+func localFreeBusyForTarget(accounts directory.Accounts, email, caller, targetPath string, windowStart, windowEnd time.Time, intervalMin int, owner bool) freeBusyResponse {
 	st, err := objectstore.OpenExisting(targetPath)
 	if err != nil {
 		return errorFreeBusy("ErrorFreeBusyGenerationFailed")
@@ -210,6 +254,7 @@ func localFreeBusyForTarget(caller, targetPath string, windowStart, windowEnd ti
 	if err != nil {
 		return errorFreeBusy("ErrorFreeBusyGenerationFailed")
 	}
+	maskPrivateEvents(events, owner)
 	viewType := "FreeBusy"
 	if detailed || len(events) == 0 {
 		viewType = "Detailed"
@@ -217,8 +262,10 @@ func localFreeBusyForTarget(caller, targetPath string, windowStart, windowEnd ti
 	return freeBusyResponse{
 		ResponseMessage: availResponseMessage{ResponseClass: "Success", ResponseCode: "NoError"},
 		FreeBusyView: &freeBusyView{
-			ViewType: viewType,
-			Events:   &calendarEventArray{Events: events},
+			ViewType:       viewType,
+			MergedFreeBusy: buildMergedFreeBusy(events, windowStart, windowEnd, intervalMin),
+			Events:         &calendarEventArray{Events: events},
+			WorkingHours:   buildEWSWorkingHoursFromStore(accounts, email, st, windowStart),
 		},
 	}
 }
@@ -234,7 +281,7 @@ func resolveFreeBusyDetail(st *objectstore.Store, caller string, owner bool) (bo
 	return perm&freeBusyDetailPerms != 0, ""
 }
 
-func (s *Server) remoteFreeBusyForTarget(nodeID int, caller, email string, windowStart, windowEnd time.Time, owner bool) freeBusyResponse {
+func (s *Server) remoteFreeBusyForTarget(nodeID int, caller, email string, windowStart, windowEnd time.Time, intervalMin int, owner bool) freeBusyResponse {
 	resp, err := s.Bridge.QueryFreeBusy(context.Background(), nodeID, podbridge.FreeBusyReq{
 		Caller: caller, Target: email, Start: windowStart, End: windowEnd,
 		Detailed: true, SkipPerms: owner,
@@ -242,12 +289,28 @@ func (s *Server) remoteFreeBusyForTarget(nodeID int, caller, email string, windo
 	if err != nil || !resp.Allowed {
 		return errorFreeBusy("ErrorFreeBusyGenerationFailed")
 	}
-	events := make([]CalendarEvent, 0, len(resp.Events))
-	hasDetails := owner || len(resp.Events) == 0
-	for _, ev := range resp.Events {
+	events := convertRemoteFreeBusyEvents(resp.Events)
+	maskPrivateEvents(events, owner)
+	viewType := "FreeBusy"
+	if owner || len(resp.Events) == 0 || hasRemoteEventDetails(resp.Events) {
+		viewType = "Detailed"
+	}
+	return freeBusyResponse{
+		ResponseMessage: availResponseMessage{ResponseClass: "Success", ResponseCode: "NoError"},
+		FreeBusyView: &freeBusyView{
+			ViewType:       viewType,
+			MergedFreeBusy: buildMergedFreeBusy(events, windowStart, windowEnd, intervalMin),
+			Events:         &calendarEventArray{Events: events},
+			WorkingHours:   buildEWSWorkingHoursFromBridge(s.accounts, email, resp.WorkingHours, windowStart),
+		},
+	}
+}
+
+func convertRemoteFreeBusyEvents(in []podbridge.FreeBusyEvent) []CalendarEvent {
+	events := make([]CalendarEvent, 0, len(in))
+	for _, ev := range in {
 		ce := CalendarEvent{StartTime: ev.StartTime, EndTime: ev.EndTime, BusyType: ev.BusyType, Status: ev.Status}
 		if ev.Details != nil {
-			hasDetails = true
 			ce.Details = &calendarEventDetails{
 				Subject: ev.Details.Subject, Location: ev.Details.Location,
 				IsMeeting: ev.Details.IsMeeting, IsRecurring: ev.Details.IsRecurring,
@@ -257,14 +320,16 @@ func (s *Server) remoteFreeBusyForTarget(nodeID int, caller, email string, windo
 		}
 		events = append(events, ce)
 	}
-	viewType := "FreeBusy"
-	if hasDetails {
-		viewType = "Detailed"
+	return events
+}
+
+func hasRemoteEventDetails(in []podbridge.FreeBusyEvent) bool {
+	for i := range in {
+		if in[i].Details != nil {
+			return true
+		}
 	}
-	return freeBusyResponse{
-		ResponseMessage: availResponseMessage{ResponseClass: "Success", ResponseCode: "NoError"},
-		FreeBusyView:    &freeBusyView{ViewType: viewType, Events: &calendarEventArray{Events: events}},
-	}
+	return false
 }
 
 // CalendarFreeBusy enumerates the target's calendar for appointments overlapping
@@ -312,7 +377,7 @@ func CalendarFreeBusy(st *objectstore.Store, windowStart, windowEnd time.Time, d
 	}
 	var events []CalendarEvent
 	for _, obj := range objs {
-		pv, err := st.GetMessageProperties(obj.ID, startTag, endTag, busyTag, recurTag, locTag, reminderTag, mapi.PrSubject)
+		pv, err := st.GetMessageProperties(obj.ID, startTag, endTag, busyTag, recurTag, locTag, reminderTag, mapi.PrSubject, mapi.PrSensitivity)
 		if err != nil {
 			continue
 		}
@@ -332,6 +397,7 @@ func CalendarFreeBusy(st *objectstore.Store, windowStart, windowEnd time.Time, d
 				Subject:       strVal(pv, mapi.PrSubject),
 				Location:      strVal(pv, locTag),
 				IsReminderSet: boolVal(pv, reminderTag),
+				IsPrivate:     longVal(pv, mapi.PrSensitivity) >= 2,
 			}
 		}
 		events = append(events, ev)
@@ -391,6 +457,7 @@ func occurrenceEvent(o oxcical.Occurrence, detailed bool) CalendarEvent {
 			IsRecurring:   true,
 			IsException:   o.Exception,
 			IsReminderSet: o.ReminderSet,
+			IsPrivate:     o.IsPrivate,
 		}
 	}
 	return ev
@@ -561,4 +628,184 @@ func (s *Server) logTruncatedAvailability(sess *session, asked, allowed int) {
 	s.Logger.Warn(logging.EWS, "availability.truncated", logging.Fields{
 		"user": sess.user, "asked": asked, "allowed": allowed,
 	})
+}
+
+func maskPrivateEvents(events []CalendarEvent, owner bool) {
+	if owner {
+		return
+	}
+	for i := range events {
+		if events[i].Details != nil && events[i].Details.IsPrivate {
+			events[i].Details.Subject = ""
+			events[i].Details.Location = ""
+		}
+	}
+}
+
+func buildMergedFreeBusy(events []CalendarEvent, windowStart, windowEnd time.Time, intervalMin int) string {
+	step := time.Duration(intervalMin) * time.Minute
+	spans := parseEventSpans(events)
+	var b strings.Builder
+	for cur := windowStart; cur.Before(windowEnd) && b.Len() < 25000; cur = cur.Add(step) {
+		slotEnd := cur.Add(step)
+		if slotEnd.After(windowEnd) {
+			slotEnd = windowEnd
+		}
+		b.WriteByte(mergedSlotChar(spans, cur, slotEnd))
+	}
+	return b.String()
+}
+
+type availSpan struct {
+	start time.Time
+	end   time.Time
+	rank  int
+}
+
+func parseEventSpans(events []CalendarEvent) []availSpan {
+	out := make([]availSpan, 0, len(events))
+	for i := range events {
+		s, errS := time.Parse(time.RFC3339, events[i].StartTime)
+		e, errE := time.Parse(time.RFC3339, events[i].EndTime)
+		if errS != nil || errE != nil {
+			continue
+		}
+		out = append(out, availSpan{start: s, end: e, rank: mergedStatusRank(events[i].Status, events[i].BusyType)})
+	}
+	return out
+}
+
+func mergedStatusRank(status int32, busyType string) int {
+	switch status {
+	case mapi.BusyOOF:
+		return 3
+	case mapi.BusyBusy:
+		return 2
+	case mapi.BusyTentative:
+		return 1
+	}
+	switch busyType {
+	case "OOF":
+		return 3
+	case "Busy":
+		return 2
+	case "Tentative":
+		return 1
+	default:
+		return 0
+	}
+}
+
+func mergedSlotChar(spans []availSpan, cur, slotEnd time.Time) byte {
+	best := 0
+	for i := range spans {
+		if spans[i].start.Before(slotEnd) && spans[i].end.After(cur) && spans[i].rank > best {
+			best = spans[i].rank
+		}
+	}
+	return byte('0' + best)
+}
+
+func buildEWSWorkingHoursFromStore(accounts directory.Accounts, email string, st *objectstore.Store, ref time.Time) *ewsWorkingHours {
+	wh, found, err := st.GetWorkHours()
+	if err != nil || !found {
+		wh = oxcfg.DefaultWorkHours()
+	}
+	loc := resolveWorkingLocation(accounts, email, wh.TimeZone.Name)
+	if !wh.TimeZone.HasBias {
+		wh.TimeZone = oxcfg.BuildWorkHoursTimeZone(loc, loc.String(), ref.Year())
+	}
+	return formatEWSWorkingHours(wh)
+}
+
+func buildEWSWorkingHoursFromBridge(accounts directory.Accounts, email string, fb *podbridge.FreeBusyWorkHours, ref time.Time) *ewsWorkingHours {
+	wh := oxcfg.DefaultWorkHours()
+	tzName := ""
+	if fb != nil {
+		wh.StartMinute = fb.StartMinute
+		wh.EndMinute = fb.EndMinute
+		tzName = fb.Timezone
+		wh.WorkDays = make([]time.Weekday, 0, len(fb.WorkDays))
+		for i := range fb.WorkDays {
+			wh.WorkDays = append(wh.WorkDays, time.Weekday(fb.WorkDays[i]))
+		}
+	}
+	loc := resolveWorkingLocation(accounts, email, tzName)
+	wh.TimeZone = oxcfg.BuildWorkHoursTimeZone(loc, loc.String(), ref.Year())
+	return formatEWSWorkingHours(wh)
+}
+
+func resolveWorkingLocation(accounts directory.Accounts, email, rawName string) *time.Location {
+	if rawName != "" {
+		if loc := oxcical.ZoneByID(rawName); loc != nil {
+			return loc
+		}
+	}
+	if accounts != nil {
+		if loc := directory.UserZone(accounts, email); loc != nil {
+			return loc
+		}
+	}
+	return time.UTC
+}
+
+func formatEWSWorkingHours(wh oxcfg.WorkHours) *ewsWorkingHours {
+	days := oxcfg.FormatWorkDays(wh.WorkDays)
+	if days == "" {
+		days = "Monday Tuesday Wednesday Thursday Friday"
+	}
+	return &ewsWorkingHours{
+		TimeZone: ewsSerializableTZ{
+			Bias:         wh.TimeZone.BiasMinutes,
+			StandardTime: toEWSTZTime(wh.TimeZone.Standard),
+			DaylightTime: toEWSTZTime(wh.TimeZone.Daylight),
+		},
+		WorkingPeriodArray: []ewsWorkingPeriod{{
+			DayOfWeek:          days,
+			StartTimeInMinutes: wh.StartMinute,
+			EndTimeInMinutes:   wh.EndMinute,
+		}},
+	}
+}
+
+func toEWSTZTime(tr *oxcfg.DSTTransition) ewsSerializableTZTime {
+	if tr == nil {
+		return ewsSerializableTZTime{Time: "00:00:00", DayOfWeek: "Sunday"}
+	}
+	month, order := parseRelativeDSTDate(tr.ChangeDate.Date)
+	return ewsSerializableTZTime{
+		Bias:      tr.Bias,
+		Time:      nonEmptyEWS(tr.ChangeDate.Time, "02:00:00"),
+		DayOrder:  order,
+		Month:     month,
+		DayOfWeek: weekdayNameForIndex(tr.ChangeDate.DayOfWeek),
+	}
+}
+
+func parseRelativeDSTDate(raw string) (month, order int) {
+	parts := strings.Split(strings.TrimSpace(raw), "/")
+	if len(parts) != 3 {
+		return 0, 0
+	}
+	m, errM := strconv.Atoi(parts[1])
+	o, errO := strconv.Atoi(parts[2])
+	if errM != nil || errO != nil {
+		return 0, 0
+	}
+	return m, o
+}
+
+func weekdayNameForIndex(idx int) string {
+	names := []string{"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"}
+	if idx >= 0 && idx < len(names) {
+		return names[idx]
+	}
+	return "Sunday"
+}
+
+func nonEmptyEWS(s, fallback string) string {
+	if strings.TrimSpace(s) != "" {
+		return strings.TrimSpace(s)
+	}
+	return fallback
 }

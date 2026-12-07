@@ -13,6 +13,7 @@
 {{template "passwordpolicy-card" .}}
 {{template "fetchpolicy-card" .}}
 {{template "migration-settings-card" .}}
+{{template "calendar-sharing-card" .}}
 </div>
 </main>
 </div>
@@ -210,5 +211,52 @@
 <label>{{t "limits.migrationIMAPBatch"}} <input type="number" name="imap_batch_size" value="{{.MigrationIMAPBatchSize}}" min="1" max="500"></label>
 <button type="submit">{{t "antispam.saveSettings"}}</button>
 </form>
+{{end}}
+</div>{{end}}
+
+{{define "calendar-sharing-card"}}<section class="card">
+{{template "card-head" (dict "Icon" "calendar" "Title" "limits.calendarSharingTitle" "Desc" "limits.calendarSharingDesc")}}
+{{template "calendar-sharing-panel" .}}
+</section>{{end}}
+
+{{define "calendar-sharing-panel"}}<div id="calendar-sharing-panel">
+{{template "notice" .Notice}}
+<p class="hint">{{t "limits.calendarSharingHint"}}</p>
+{{with index .ReadFailed "calendarSharing"}}<p class="error">{{t .}}</p>{{else}}
+<form class="form-grid cols-3" hx-post="/admin/ui/limits/calendar-sharing" hx-target="#calendar-sharing-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="check"><input type="checkbox" name="subscriptions_enabled" value="1"{{if .CalendarSharing.SubscriptionsEnabled}} checked{{end}}> {{t "limits.calendarSubsEnabled"}}</label>
+<label class="check"><input type="checkbox" name="subscription_allow_internal" value="1"{{if .CalendarSharing.SubscriptionAllowInternal}} checked{{end}}> {{t "limits.calendarSubsAllowInternal"}}</label>
+<label class="check"><input type="checkbox" name="public_sharing_enabled" value="1"{{if .CalendarSharing.PublicSharingEnabled}} checked{{end}}> {{t "limits.calendarPublicEnabled"}}</label>
+<label>{{t "limits.calendarSubMinRefresh"}} <input type="number" name="subscription_min_refresh_sec" value="{{.CalendarSharing.SubscriptionMinRefreshSec}}" min="60" max="604800"></label>
+<label>{{t "limits.calendarSubDefaultRefresh"}} <input type="number" name="subscription_default_refresh_sec" value="{{.CalendarSharing.SubscriptionDefaultRefresh}}" min="60" max="604800"></label>
+<label>{{t "limits.calendarSubMaxMB"}} <input type="number" name="subscription_max_mb" value="{{.CalendarSubMaxMB}}" min="1" max="50"></label>
+<label>{{t "limits.calendarSubMaxPerUser"}} <input type="number" name="subscription_max_per_user" value="{{.CalendarSharing.SubscriptionMaxPerUser}}" min="0" max="200"></label>
+<label>{{t "limits.calendarPublicMaxDetail"}}
+<select name="public_max_detail_level">
+<option value="availability"{{if eq .CalendarSharing.PublicMaxDetailLevel "availability"}} selected{{end}}>availability</option>
+<option value="limited"{{if eq .CalendarSharing.PublicMaxDetailLevel "limited"}} selected{{end}}>limited</option>
+<option value="full"{{if eq .CalendarSharing.PublicMaxDetailLevel "full"}} selected{{end}}>full</option>
+</select></label>
+<label>{{t "limits.calendarPublicMaxLinks"}} <input type="number" name="public_max_links_per_user" value="{{.CalendarSharing.PublicMaxLinksPerUser}}" min="0" max="200"></label>
+<button type="submit">{{t "antispam.saveSettings"}}</button>
+</form>
+{{if .CalendarSubscriptions}}
+<h3>{{t "limits.calendarSubsListTitle"}}</h3>
+<table class="grid">
+<thead><tr><th>{{t "limits.calendarColUser"}}</th><th>{{t "limits.calendarColName"}}</th><th>{{t "limits.calendarColURL"}}</th><th>{{t "limits.calendarColStatus"}}</th><th>{{t "limits.calendarColAction"}}</th></tr></thead>
+<tbody>
+{{range .CalendarSubscriptions}}<tr><td>{{.UserEmail}}</td><td>{{.Name}}</td><td><code>{{.URL}}</code></td><td>{{.LastStatus}} ({{.EventCount}})</td><td><button type="button" class="danger" hx-post="/admin/ui/limits/calendar-subscriptions/{{.ID}}/delete" hx-target="#calendar-sharing-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>{{t "limits.calendarDelete"}}</button></td></tr>{{end}}
+</tbody>
+</table>
+{{end}}
+{{if .CalendarPublicLinks}}
+<h3>{{t "limits.calendarLinksListTitle"}}</h3>
+<table class="grid">
+<thead><tr><th>{{t "limits.calendarColUser"}}</th><th>{{t "limits.calendarColLabel"}}</th><th>{{t "limits.calendarColToken"}}</th><th>{{t "limits.calendarColDetail"}}</th><th>{{t "limits.calendarColAction"}}</th></tr></thead>
+<tbody>
+{{range .CalendarPublicLinks}}<tr><td>{{.UserEmail}}</td><td>{{.Label}}</td><td><code>{{.TokenPrefix}}...</code></td><td>{{.DetailLevel}} ({{.AccessCount}})</td><td><button type="button" class="danger" hx-post="/admin/ui/limits/calendar-public-links/{{.ID}}/delete" hx-target="#calendar-sharing-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>{{t "limits.calendarRevoke"}}</button></td></tr>{{end}}
+</tbody>
+</table>
+{{end}}
 {{end}}
 </div>{{end}}

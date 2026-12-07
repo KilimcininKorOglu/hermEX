@@ -37,6 +37,9 @@ type DeviceStore interface {
 // FreeBusyFunc queries calendar availability blocks inside an open store.
 type FreeBusyFunc func(st *objectstore.Store, start, end time.Time, detailed bool) ([]FreeBusyEvent, error)
 
+// PublicCalendarFunc renders filtered public calendar items from an open store.
+type PublicCalendarFunc func(st *objectstore.Store, req PublicCalendarReq) (PublicCalendarResp, error)
+
 // HealthProbeFunc probes all local daemons running on a pod.
 type HealthProbeFunc func(ctx context.Context) ([]HealthProbeItem, error)
 
@@ -64,6 +67,7 @@ type HandlerConfig struct {
 	NodeID            int
 	Devices           DeviceStore
 	FreeBusy          FreeBusyFunc
+	PublicCalendar    PublicCalendarFunc
 	ModerationDeliver ModerationDeliverFunc
 	HealthProbe       HealthProbeFunc
 	MetricsScrape     MetricsScrapeFunc
@@ -97,6 +101,7 @@ func (h *Handler) buildMux() *http.ServeMux {
 	mux.HandleFunc(PathSendAsGrant, h.handleSendAsGrant)
 	mux.HandleFunc(PathSentCopy, h.handleSentCopy)
 	mux.HandleFunc(PathFreeBusy, h.handleFreeBusy)
+	mux.HandleFunc(PathPublicCalendar, h.handlePublicCalendar)
 	mux.HandleFunc(PathMailTips, h.handleMailTips)
 	mux.HandleFunc(PathPhoto, h.handlePhoto)
 	mux.HandleFunc(PathSmimeCert, h.handleSmimeCert)

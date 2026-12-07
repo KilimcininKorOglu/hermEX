@@ -19,6 +19,7 @@ type Occurrence struct {
 	Location    string
 	BusyStatus  int32
 	ReminderSet bool
+	IsPrivate   bool
 	// Exception reports that an exception of the series changed the occurrence.
 	Exception bool
 }
@@ -67,11 +68,13 @@ func (e *eventExport) seriesDetails() Occurrence {
 		// An appointment without PidLidBusyStatus reads as free.
 		busy = mapi.BusyFree
 	}
+	sens, sensOK := propInt32(e.p, mapi.PrSensitivity)
 	return Occurrence{
 		Subject:     getStr(e.p, mapi.PrSubject),
 		Location:    namedStr(e.p, e.named, mapi.NameAppointmentLocation),
 		BusyStatus:  busy,
 		ReminderSet: namedBool(e.p, e.named, mapi.NameReminderSet),
+		IsPrivate:   sensOK && sens >= 2,
 	}
 }
 

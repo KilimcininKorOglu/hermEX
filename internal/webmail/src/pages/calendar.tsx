@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from "react"
-import { CalendarDays, Plus, MapPin, Clock, Edit, Trash2, MoreHorizontal, Users, Repeat, Bell, Printer, ChevronLeft, ChevronRight, Settings2, Share2, X } from "lucide-react"
+import { CalendarDays, Plus, MapPin, Clock, Edit, Trash2, MoreHorizontal, Users, Repeat, Bell, Printer, ChevronLeft, ChevronRight, Settings2, Share2, X, Download, Upload, Rss, Globe } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { PageHeader } from "@/components/page-header"
 import { Input } from "@/components/ui/input"
@@ -31,7 +31,11 @@ import { toast } from "sonner"
 import { AttendeePicker } from "@/components/attendee-picker"
 import { CategoryChips, toggledCategories, type CategoryOption } from "@/components/category-chips"
 import { EventTitle, eventTitleText } from "@/components/event-title"
-import { withTz, getDisplayTimeZone, addDaysToKey, eventDayKey, zonedDayKey, zonedDayStartISO } from "@/utils/date"
+import { SchedulingAssistant } from "@/components/scheduling-assistant"
+import { CalendarImportDialog } from "@/components/calendar-import-dialog"
+import { CalendarSubscriptionDialog } from "@/components/calendar-subscription-dialog"
+import { CalendarPublicShareDialog } from "@/components/calendar-public-share-dialog"
+import { withTz, getDisplayTimeZone, eventDayKey, zonedDayKey, zonedDayStartISO } from "@/utils/date"
 import {
   dayKeyOf,
   dayLabel,
@@ -46,7 +50,7 @@ import {
   wallTime,
   weekDays,
 } from "@/utils/calendarGrid"
-import api, { type Calendar, type CalendarEvent, type UserFreeBusy, type Room, type CalendarSettings } from "@/utils/api"
+import api, { type Calendar, type CalendarEvent, type CalendarSubscription, type Room, type CalendarSettings } from "@/utils/api"
 import {
   emptyEventForm,
   eventFormError,
@@ -278,6 +282,7 @@ function useCalendarData(cursor: Date) {
   const [events, setEvents] = useState<CalendarEvent[]>([])
   const [loading, setLoading] = useState(true)
   const [calendars, setCalendars] = useState<Calendar[]>([])
+  const [subscriptions, setSubscriptions] = useState<CalendarSubscription[]>([])
   const [visibleCalendarIds, setVisibleCalendarIds] = useState<Set<string>>(new Set(["default"]))
   const [rooms, setRooms] = useState<Room[]>([])
   // allCategories is the user's master category list (name + color), loaded once
@@ -286,14 +291,19 @@ function useCalendarData(cursor: Date) {
 
   const loadCalendars = useCallback(async () => {
     try {
-      const res = await api.getCalendars()
+      const [res, subRes] = await Promise.all([
+        api.getCalendars(),
+        api.listCalendarSubscriptions().catch(() => ({ subscriptions: [] as CalendarSubscription[] })),
+      ])
       const cals = res.calendars ?? []
+      const subs = (subRes.subscriptions ?? []).filter((s) => s.enabled)
       setCalendars(cals)
-      // Show all calendars by default.
-      setVisibleCalendarIds(new Set(cals.map((c) => c.id)))
+      setSubscriptions(subs)
+      setVisibleCalendarIds(new Set([...cals.map((c) => c.id), ...subs.map((s) => `sub:${s.id}`)]))
     } catch {
       // Fallback: single default calendar.
       setCalendars([])
+      setSubscriptions([])
     }
   }, [])
 
@@ -343,7 +353,12 @@ function useCalendarData(cursor: Date) {
     })
   }
 
-  return { events, loading, load, calendars, loadCalendars, visibleCalendarIds, toggleVisible, rooms, allCategories }
+  const overlayCalendars: Calendar[] = [
+    ...calendars,
+    ...subscriptions.map((s) => ({ id: `sub:${s.id}`, name: s.name, color: s.color, isDefault: false })),
+  ]
+
+  return { events, loading, load, calendars, overlayCalendars, loadCalendars, visibleCalendarIds, toggleVisible, rooms, allCategories }
 }
 
 // announceCreated reports a new event, warning when a booked room declined.
@@ -388,7 +403,13 @@ function useEventEditor(load: () => Promise<void>) {
     openWith(null, null, { ...emptyEventForm(), start: wallInput(day, startMin), end: wallInput(day, endMin) })
   }
 
-  const openEdit = (ev: CalendarEvent) => openWith(ev.uid, ev.tracking ?? null, eventFormOf(ev))
+  const openEdit = (ev: CalendarEvent) => {
+    if (ev.readOnly) {
+      toast.info(t("calendar.subscriptions.readOnly"))
+      return
+    }
+    openWith(ev.uid, ev.tracking ?? null, eventFormOf(ev))
+  }
 
   const save = async (payload: EventPayload) => {
     if (editingUID) {
@@ -463,51 +484,21 @@ function useEventEditor(load: () => Promise<void>) {
 
 type EventEditor = ReturnType<typeof useEventEditor>
 
-// freeBusyError returns the i18n key of the first reason a free/busy lookup
-// cannot run, or null when it can.
-function freeBusyError(emails: string[], date: string): string | null {
-  if (emails.length === 0) return "calendar.enterEmail"
-  if (!date) return "calendar.pickDate"
-  return null
-}
-
-// useFreeBusy holds the availability lookup dialog.
+// useFreeBusy holds the interactive Scheduling Assistant lookup dialog.
 function useFreeBusy() {
-  const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const [emails, setEmails] = useState("")
   const [date, setDate] = useState(() => zonedDayKey(new Date()))
-  const [loading, setLoading] = useState(false)
-  const [results, setResults] = useState<UserFreeBusy[] | null>(null)
+  const [selectedStart, setSelectedStart] = useState("")
+  const [selectedEnd, setSelectedEnd] = useState("")
 
   const show = () => {
-    setResults(null)
+    setSelectedStart("")
+    setSelectedEnd("")
     setOpen(true)
   }
 
-  const check = async () => {
-    const list = parseAttendees(emails)
-    const problem = freeBusyError(list, date)
-    if (problem) {
-      toast.error(t(problem))
-      return
-    }
-    // Query the whole day in the display zone.
-    const dayStart = zonedDayStartISO(date)
-    const dayEnd = zonedDayStartISO(addDaysToKey(date, 1))
-    setLoading(true)
-    setResults(null)
-    try {
-      const res = await api.getFreeBusy(list, dayStart, dayEnd)
-      setResults(res.freeBusy ?? [])
-    } catch (err) {
-      toast.error(errorText(err, t("calendar.availabilityFailed")))
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  return { open, setOpen, show, emails, setEmails, date, setDate, loading, results, check }
+  return { open, setOpen, show, emails, setEmails, date, setDate, selectedStart, setSelectedStart, selectedEnd, setSelectedEnd }
 }
 
 type FreeBusy = ReturnType<typeof useFreeBusy>
@@ -609,6 +600,9 @@ export function CalendarPage() {
   // calendars, so the toggle is hidden otherwise.
   const [sideBySide, setSideBySide] = useState(false)
   const [shareCal, setShareCal] = useState<Calendar | null>(null)
+  const [importOpen, setImportOpen] = useState(false)
+  const [subOpen, setSubOpen] = useState(false)
+  const [publicShareOpen, setPublicShareOpen] = useState(false)
   const data = useCalendarData(cursor)
   const editor = useEventEditor(data.load)
   const freeBusy = useFreeBusy()
@@ -618,9 +612,9 @@ export function CalendarPage() {
   // weekdayLabels rotated to start on firstDayOfWeek, so the month-grid header
   // and the time-grid day header columns align with monthMatrix/weekDays.
   const weekdayLabels = [...dayNames.slice(grid.firstDayOfWeek), ...dayNames.slice(0, grid.firstDayOfWeek)]
-  const visibleCalendars = data.calendars.filter((c) => data.visibleCalendarIds.has(c.id))
-  const shownEvents = shownEventsOf(data.events, data.calendars, data.visibleCalendarIds)
-  const eventColor = eventColorFor(data.calendars)
+  const visibleCalendars = data.overlayCalendars.filter((c) => data.visibleCalendarIds.has(c.id))
+  const shownEvents = shownEventsOf(data.events, data.overlayCalendars, data.visibleCalendarIds)
+  const eventColor = eventColorFor(data.overlayCalendars)
 
   return (
     <div className="space-y-4">
@@ -633,14 +627,20 @@ export function CalendarPage() {
         cursor={cursor}
         onCursor={setCursor}
         onAvailability={freeBusy.show}
+        onImport={() => setImportOpen(true)}
+        onExport={() => {
+          window.location.assign(api.exportCalendarICSUrl(data.calendars[0]?.id ?? "calendar"))
+        }}
+        onSubscriptions={() => setSubOpen(true)}
+        onPublicShare={() => setPublicShareOpen(true)}
         showSideBySide={visibleCalendars.length >= 2 && isTimeGrid(view)}
         sideBySide={sideBySide}
         onToggleSideBySide={() => setSideBySide((s) => !s)}
         onCreate={editor.openCreate}
       />
-      {data.calendars.length > 0 && (
+      {data.overlayCalendars.length > 0 && (
         <CalendarChips
-          calendars={data.calendars}
+          calendars={data.overlayCalendars}
           visibleIds={data.visibleCalendarIds}
           onToggle={data.toggleVisible}
           onEdit={calEditor.openEdit}
@@ -663,8 +663,41 @@ export function CalendarPage() {
         sideBySide={sideBySide}
         visibleCalendars={visibleCalendars}
       />
-      <EventDialog editor={editor} calendars={data.calendars} rooms={data.rooms} categories={data.allCategories} />
-      <FreeBusyDialog freeBusy={freeBusy} />
+      <EventDialog editor={editor} calendars={data.calendars} rooms={data.rooms} categories={data.allCategories} userEmail={user?.email ?? ""} />
+      <FreeBusyDialog
+        freeBusy={freeBusy}
+        userEmail={user?.email ?? ""}
+        onScheduleSlot={(startISO, endISO) => {
+          freeBusy.setOpen(false)
+          editor.openCreate()
+          editor.setForm((prev) => ({
+            ...prev,
+            allDay: false,
+            start: isoToLocalInput(startISO),
+            end: isoToLocalInput(endISO),
+            attendees: freeBusy.emails,
+          }))
+        }}
+      />
+      <CalendarImportDialog
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        calendars={data.calendars}
+        onImported={data.load}
+      />
+      <CalendarSubscriptionDialog
+        open={subOpen}
+        onOpenChange={setSubOpen}
+        onChanged={async () => {
+          await data.loadCalendars()
+          await data.load()
+        }}
+      />
+      <CalendarPublicShareDialog
+        open={publicShareOpen}
+        onOpenChange={setPublicShareOpen}
+        calendars={data.calendars}
+      />
       <EventDeleteDialog editor={editor} />
       <CalendarDialog calEditor={calEditor} />
       <ConfirmDeleteDialog
@@ -700,6 +733,10 @@ function CalendarToolbar(props: {
   cursor: Date
   onCursor: (d: Date) => void
   onAvailability: () => void
+  onImport: () => void
+  onExport: () => void
+  onSubscriptions: () => void
+  onPublicShare: () => void
   showSideBySide: boolean
   sideBySide: boolean
   onToggleSideBySide: () => void
@@ -749,6 +786,22 @@ function CalendarToolbar(props: {
         <Button variant="outline" onClick={props.onAvailability}>
           <Users className="mr-2 h-4 w-4" />
           {t("calendar.availability")}
+        </Button>
+        <Button variant="outline" onClick={props.onImport} title={t("calendar.import.button")}>
+          <Upload className="mr-1.5 h-4 w-4" />
+          <span className="hidden xl:inline">{t("calendar.import.button")}</span>
+        </Button>
+        <Button variant="outline" onClick={props.onExport} title={t("calendar.export.button")}>
+          <Download className="mr-1.5 h-4 w-4" />
+          <span className="hidden xl:inline">{t("calendar.export.button")}</span>
+        </Button>
+        <Button variant="outline" onClick={props.onSubscriptions} title={t("calendar.subscriptions.button")}>
+          <Rss className="mr-1.5 h-4 w-4" />
+          <span className="hidden xl:inline">{t("calendar.subscriptions.button")}</span>
+        </Button>
+        <Button variant="outline" onClick={props.onPublicShare} title={t("calendar.publicShare.button")}>
+          <Globe className="mr-1.5 h-4 w-4" />
+          <span className="hidden xl:inline">{t("calendar.publicShare.button")}</span>
         </Button>
         {props.showSideBySide && (
           <Button
@@ -839,6 +892,7 @@ function CalendarChip({ cal, visible, onToggle, onEdit, onShare, onDelete }: {
     >
       <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: color }} />
       <span className="truncate max-w-24">{cal.name}</span>
+      {!cal.id.startsWith("sub:") && (
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
@@ -867,6 +921,7 @@ function CalendarChip({ cal, visible, onToggle, onEdit, onShare, onDelete }: {
           )}
         </DropdownMenuContent>
       </DropdownMenu>
+      )}
     </div>
   )
 }
@@ -1156,25 +1211,83 @@ interface FieldProps {
   update: (patch: Partial<EventForm>) => void
 }
 
-function EventDialog({ editor, calendars, rooms, categories }: {
+function isoToLocalInput(iso: string): string {
+  const d = new Date(iso)
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: getDisplayTimeZone(),
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(d)
+  const get = (k: string) => parts.find((p) => p.type === k)?.value ?? "00"
+  const hh = get("hour") === "24" ? "00" : get("hour")
+  return `${get("year")}-${get("month")}-${get("day")}T${hh}:${get("minute")}`
+}
+
+function EventDialog({ editor, calendars, rooms, categories, userEmail }: {
   editor: EventEditor
   calendars: Calendar[]
   rooms: Room[]
   categories: CategoryOption[]
+  userEmail: string
 }) {
   const { t } = useI18n()
   const { form, setForm } = editor
+  const [tab, setTab] = useState<"details" | "assistant">("details")
   const update = (patch: Partial<EventForm>) => setForm((prev) => ({ ...prev, ...patch }))
   const tracking = editor.editingUID ? editor.editingTracking ?? [] : []
+  const assistantDate = (form.start || "").slice(0, 10) || zonedDayKey(new Date())
+  const assistantStartHM = form.start && form.start.includes("T") ? form.start.slice(11, 16) : undefined
+  const assistantEndHM = form.end && form.end.includes("T") ? form.end.slice(11, 16) : undefined
+  const allAttendees = Array.from(new Set([
+    ...(userEmail ? [userEmail] : []),
+    ...parseAttendees(form.attendees),
+    ...parseAttendees(form.optionalAttendees),
+  ]))
   return (
-    <Dialog open={editor.dialogOpen} onOpenChange={editor.setDialogOpen}>
+    <Dialog open={editor.dialogOpen} onOpenChange={(next) => { if (!next) setTab("details"); editor.setDialogOpen(next) }}>
       {/* The event form is taller than a laptop viewport; scroll it so its
           buttons stay reachable. */}
-      <DialogContent className="max-h-[85vh] overflow-y-auto">
+      <DialogContent className={tab === "assistant" ? "max-w-4xl max-h-[85vh] overflow-y-auto" : "max-h-[85vh] overflow-y-auto"}>
         <DialogHeader>
           <DialogTitle>{editor.editingUID ? t("calendar.editEvent") : t("calendar.newEvent")}</DialogTitle>
           <DialogDescription>{t("calendar.dialogDescription")}</DialogDescription>
         </DialogHeader>
+        <div className="flex gap-2 border-b pb-2">
+          <Button type="button" size="sm" variant={tab === "details" ? "secondary" : "ghost"} onClick={() => setTab("details")}>
+            {t("calendar.scheduling.tabDetails")}
+          </Button>
+          <Button type="button" size="sm" variant={tab === "assistant" ? "secondary" : "ghost"} onClick={() => setTab("assistant")}>
+            {t("calendar.scheduling.tabAssistant")}
+          </Button>
+        </div>
+        {tab === "assistant" ? (
+          <div className="py-2">
+            <SchedulingAssistant
+              attendees={allAttendees}
+              date={assistantDate}
+              durationMinutes={30}
+              selectedStartTime={assistantStartHM}
+              selectedEndTime={assistantEndHM}
+              onDateChange={(d) => {
+                const startT = assistantStartHM ?? "09:00"
+                const endT = assistantEndHM ?? "09:30"
+                update({ allDay: false, start: `${d}T${startT}`, end: `${d}T${endT}` })
+              }}
+              onSelectSlot={(startISO, endISO) => {
+                update({
+                  allDay: false,
+                  start: isoToLocalInput(startISO),
+                  end: isoToLocalInput(endISO),
+                })
+                setTab("details")
+              }}
+            />
+          </div>
+        ) : (
         <div className="space-y-4 py-2">
           <div className="space-y-2">
             <Label htmlFor="ev-summary">{t("calendar.title")}</Label>
@@ -1206,6 +1319,7 @@ function EventDialog({ editor, calendars, rooms, categories }: {
           <AttendeeFields form={form} update={update} rooms={rooms} />
           {rooms.length > 0 && <RoomPicker form={form} setForm={setForm} rooms={rooms} />}
         </div>
+        )}
         <DialogFooter>
           <Button variant="outline" onClick={() => editor.setDialogOpen(false)} disabled={editor.busy}>
             {t("common.cancel")}
@@ -1461,14 +1575,22 @@ function RoomPicker({ form, setForm, rooms }: {
   )
 }
 
-// FreeBusyDialog looks up when the named people are busy on one day.
-function FreeBusyDialog({ freeBusy }: { freeBusy: FreeBusy }) {
+// FreeBusyDialog hosts the interactive visual Scheduling Assistant grid.
+function FreeBusyDialog({ freeBusy, userEmail, onScheduleSlot }: {
+  freeBusy: FreeBusy
+  userEmail: string
+  onScheduleSlot: (startISO: string, endISO: string) => void
+}) {
   const { t } = useI18n()
+  const targetEmails = Array.from(new Set([
+    ...(userEmail ? [userEmail] : []),
+    ...parseAttendees(freeBusy.emails),
+  ]))
   return (
     <Dialog open={freeBusy.open} onOpenChange={freeBusy.setOpen}>
-      <DialogContent>
+      <DialogContent className="max-w-4xl max-h-[85vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{t("calendar.checkAvailability")}</DialogTitle>
+          <DialogTitle>{t("calendar.scheduling.tabAssistant")}</DialogTitle>
           <DialogDescription>
             {t("calendar.availabilityDescription")}
           </DialogDescription>
@@ -1482,53 +1604,31 @@ function FreeBusyDialog({ freeBusy }: { freeBusy: FreeBusy }) {
               placeholder={t("calendar.searchNameEmail")}
             />
           </div>
-          <div className="space-y-2">
-            <Label htmlFor="fb-date">{t("common.date")}</Label>
-            <Input id="fb-date" type="date" value={freeBusy.date} onChange={(e) => freeBusy.setDate(e.target.value)} />
-          </div>
-          {freeBusy.results && <FreeBusyResults results={freeBusy.results} />}
+          <SchedulingAssistant
+            attendees={targetEmails}
+            date={freeBusy.date}
+            durationMinutes={30}
+            selectedStartTime={freeBusy.selectedStart ? freeBusy.selectedStart.slice(11, 16) : undefined}
+            selectedEndTime={freeBusy.selectedEnd ? freeBusy.selectedEnd.slice(11, 16) : undefined}
+            onDateChange={freeBusy.setDate}
+            onSelectSlot={(s, e) => {
+              freeBusy.setSelectedStart(s)
+              freeBusy.setSelectedEnd(e)
+            }}
+          />
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => freeBusy.setOpen(false)} disabled={freeBusy.loading}>
+          <Button variant="outline" onClick={() => freeBusy.setOpen(false)}>
             {t("common.close")}
           </Button>
-          <Button onClick={freeBusy.check} disabled={freeBusy.loading}>
-            {freeBusy.loading ? t("calendar.checking") : t("calendar.check")}
-          </Button>
+          {freeBusy.selectedStart && freeBusy.selectedEnd && (
+            <Button onClick={() => onScheduleSlot(freeBusy.selectedStart, freeBusy.selectedEnd)}>
+              {t("calendar.scheduling.scheduleSelected")}
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  )
-}
-
-function FreeBusyResults({ results }: { results: UserFreeBusy[] }) {
-  const { t } = useI18n()
-  return (
-    <div className="space-y-3 rounded-lg border bg-muted/30 p-3">
-      {results.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{t("common.noResults")}</p>
-      ) : (
-        results.map((r) => (
-          <div key={r.user}>
-            <p className="text-sm font-medium">{r.user}</p>
-            {r.busy.length === 0 ? (
-              <p className="text-sm text-muted-foreground">{t("calendar.freeAllDay")}</p>
-            ) : (
-              <ul className="mt-1 space-y-0.5">
-                {r.busy.map((b, i) => (
-                  <li key={i} className="flex items-center gap-1.5 text-sm text-muted-foreground">
-                    <Clock className="h-3.5 w-3.5" />
-                    {clockTime(b.start)}
-                    {" – "}
-                    {clockTime(b.end)}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        ))
-      )}
-    </div>
   )
 }
 

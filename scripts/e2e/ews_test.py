@@ -589,6 +589,59 @@ def test_extra_ews_ops(cfg: EWSConfig) -> None:
     test_delegate_roundtrip(cfg, domain)
 
 
+def test_availability_working_hours_and_privacy(cfg: EWSConfig) -> None:
+    day = (datetime.now(timezone.utc) + timedelta(days=5)).replace(hour=9, minute=0, second=0, microsecond=0)
+    ev_start = day.strftime("%Y-%m-%dT%H:%M:%SZ")
+    ev_end = (day + timedelta(minutes=60)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    win_start = day.strftime("%Y-%m-%dT00:00:00")
+    win_end = (day + timedelta(days=1)).strftime("%Y-%m-%dT00:00:00")
+    tag = uuid.uuid4().hex[:8]
+    created_id = ""
+    try:
+        create_req = (
+            '<m:CreateItem SendMeetingInvitations="SendToNone">'
+            '<m:SavedItemFolderId><t:DistinguishedFolderId Id="calendar"/></m:SavedItemFolderId>'
+            "<m:Items><t:CalendarItem>"
+            f"<t:Subject>E2E Private Avail {tag}</t:Subject>"
+            "<t:Sensitivity>Private</t:Sensitivity>"
+            f"<t:Start>{ev_start}</t:Start>"
+            f"<t:End>{ev_end}</t:End>"
+            "<t:LegacyFreeBusyStatus>Busy</t:LegacyFreeBusyStatus>"
+            "</t:CalendarItem></m:Items></m:CreateItem>"
+        )
+        st_cr, body_cr = ews_call(cfg, create_req)
+        created_id = find_attr(body_cr, "ItemId", "Id")
+        record("EWS_CreateCalendarItem_private", st_cr == 200 and has_success(body_cr) and bool(created_id), f"status={st_cr}")
+
+        avail_req = (
+            "<m:GetUserAvailabilityRequest>"
+            "<t:TimeZone><t:Bias>0</t:Bias></t:TimeZone>"
+            f"<m:MailboxDataArray><t:MailboxData><t:Email><t:Address>{cfg.user}</t:Address></t:Email>"
+            "<t:AttendeeType>Required</t:AttendeeType></t:MailboxData></m:MailboxDataArray>"
+            "<t:FreeBusyViewOptions>"
+            f"<t:TimeWindow><t:StartTime>{win_start}</t:StartTime><t:EndTime>{win_end}</t:EndTime></t:TimeWindow>"
+            "<t:MergedFreeBusyIntervalInMinutes>30</t:MergedFreeBusyIntervalInMinutes>"
+            "<t:RequestedView>DetailedMerged</t:RequestedView>"
+            "</t:FreeBusyViewOptions></m:GetUserAvailabilityRequest>"
+        )
+        st_av, body_av = ews_call(cfg, avail_req)
+        merged = find_text(body_av, "MergedFreeBusy")
+        has_wh = b"WorkingHours" in body_av and b"WorkingPeriodArray" in body_av
+        has_busy_slot = "2" in merged
+        record(
+            "EWS_GetUserAvailability_merged_and_working_hours",
+            st_av == 200 and not has_error(body_av) and bool(merged) and has_busy_slot and has_wh,
+            f"st={st_av} len={len(merged)} wh={has_wh}",
+        )
+    finally:
+        if created_id:
+            ews_call(
+                cfg,
+                '<m:DeleteItem DeleteType="HardDelete" SendMeetingCancellations="SendToNone">'
+                f'<m:ItemIds><t:ItemId Id="{created_id}"/></m:ItemIds></m:DeleteItem>',
+            )
+
+
 def test_delegate_roundtrip(cfg: EWSConfig, domain: str) -> None:
     if cfg.user.lower() != f"alice@{domain}".lower():
         return
@@ -909,6 +962,7 @@ def run_tests(args: argparse.Namespace) -> int:
     test_item_and_attachment_lifecycle(cfg)
     test_user_config_and_subscriptions(cfg)
     test_sync_and_directory_ops(cfg)
+    test_availability_working_hours_and_privacy(cfg)
     test_inbox_rules(cfg)
     test_public_folder_write_lifecycle(cfg)
     test_negative_cases(cfg)

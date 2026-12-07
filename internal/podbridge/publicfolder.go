@@ -10,6 +10,8 @@ import (
 	"hermex/internal/directory"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
+	"hermex/internal/oxcfg"
+	"hermex/internal/oxcical"
 	"hermex/internal/publicfolder"
 )
 
@@ -63,7 +65,55 @@ func (h *Handler) evaluateFreeBusy(st *objectstore.Store, req FreeBusyReq) FreeB
 	if err != nil {
 		return FreeBusyResp{Allowed: false, Error: "query_failed"}
 	}
-	return FreeBusyResp{Allowed: true, Events: events}
+	return FreeBusyResp{
+		Allowed:      true,
+		Events:       events,
+		WorkingHours: h.buildFreeBusyWorkHours(st, req.Target),
+	}
+}
+
+func (h *Handler) buildFreeBusyWorkHours(st *objectstore.Store, target string) *FreeBusyWorkHours {
+	wh, found, err := st.GetWorkHours()
+	if err != nil || !found {
+		wh = oxcfg.DefaultWorkHours()
+	}
+	tzName := resolveWorkHoursZone(wh.TimeZone.Name, h.lookupUserTZ(target))
+	days := make([]int, 0, len(wh.WorkDays))
+	for i := range wh.WorkDays {
+		days = append(days, int(wh.WorkDays[i]))
+	}
+	return &FreeBusyWorkHours{
+		Timezone:    tzName,
+		StartMinute: wh.StartMinute,
+		EndMinute:   wh.EndMinute,
+		WorkDays:    days,
+	}
+}
+
+func (h *Handler) lookupUserTZ(target string) string {
+	if h.cfg.Dir != nil {
+		if loc := directory.UserZone(h.cfg.Dir, target); loc != nil {
+			return loc.String()
+		}
+	}
+	if h.cfg.Accounts != nil {
+		if loc := directory.UserZone(h.cfg.Accounts, target); loc != nil {
+			return loc.String()
+		}
+	}
+	return ""
+}
+
+func resolveWorkHoursZone(whZone, userTZ string) string {
+	if whZone != "" {
+		if loc := oxcical.ZoneByID(whZone); loc != nil {
+			return loc.String()
+		}
+	}
+	if userTZ != "" {
+		return userTZ
+	}
+	return "UTC"
 }
 
 func (h *Handler) handleMailTips(w http.ResponseWriter, r *http.Request) {

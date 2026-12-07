@@ -354,6 +354,9 @@ export interface CalendarEvent {
   // Read-only: the organizer cancelled the meeting, or this instance of it. It
   // stays in the calendar, occupying no time, until the user removes it.
   canceled?: boolean
+  readOnly?: boolean
+  subscriptionId?: number
+  color?: string
 }
 
 type CalendarEventInput = Omit<CalendarEvent, "uid"> & { uid?: string }
@@ -384,14 +387,108 @@ export interface Room {
   capacity?: number
 }
 
-interface BusyInterval {
+export interface BusyInterval {
   start: string // RFC3339 UTC
   end: string // RFC3339 UTC
+  status?: number
+  busyType?: 'free' | 'tentative' | 'busy' | 'oof' | string
+}
+
+export interface WorkingHoursInfo {
+  timezone: string
+  startMinute: number
+  endMinute: number
+  workDays: number[]
 }
 
 export interface UserFreeBusy {
   user: string
+  status?: 'ok' | 'denied' | 'not_found' | 'error' | string
   busy: BusyInterval[]
+  workingHours?: WorkingHoursInfo
+}
+
+export interface TimeSuggestion {
+  start: string
+  end: string
+  score: number
+  allFree: boolean
+  withinWorkHours: boolean
+  availableCount: number
+  totalCount: number
+  conflicts: string[]
+  outsideWorkHours: string[]
+}
+
+export type CalendarImportMode = 'skip' | 'update' | 'duplicate'
+
+export interface CalendarImportItem {
+  uid: string
+  summary: string
+  start?: string
+  end?: string
+  action: string
+  reason?: string
+}
+
+export interface CalendarImportResult {
+  dryRun: boolean
+  total: number
+  created: number
+  updated: number
+  skipped: number
+  items: CalendarImportItem[]
+}
+
+export interface CalendarSubscription {
+  id: number
+  name: string
+  url: string
+  color: string
+  enabled: boolean
+  refreshIntervalSec: number
+  lastSyncAt: number
+  nextSyncAt: number
+  lastStatus: string
+  lastError: string
+  eventCount: number
+}
+
+export interface CalendarPublicLink {
+  id: number
+  calendarId: string
+  label: string
+  token: string
+  webUrl: string
+  icsUrl: string
+  detailLevel: 'availability' | 'limited' | 'full'
+  enabled: boolean
+  expiresAt: number
+  lastAccessedAt: number
+  accessCount: number
+  createdAt: number
+}
+
+export interface PublicCalendarEvent {
+  uid?: string
+  subject?: string
+  location?: string
+  description?: string
+  start: string
+  end: string
+  allDay: boolean
+  busyStatus: string
+  isPrivate?: boolean
+  isRecurring?: boolean
+}
+
+export interface PublicCalendarResponse {
+  label: string
+  calendarName: string
+  timezone: string
+  detailLevel: 'availability' | 'limited' | 'full'
+  icsUrl: string
+  events: PublicCalendarEvent[]
 }
 
 export interface Task {
@@ -2372,8 +2469,7 @@ class API {
     return this.get<{ rooms?: Room[] }>('/rooms')
   }
 
-  // getFreeBusy returns busy intervals for the given users within a window,
-  // computed from their real calendar events (no event details are exposed).
+  // getFreeBusy returns busy intervals and working hours for the given users.
   async getFreeBusy(
     users: string[],
     start: string,
@@ -2381,6 +2477,129 @@ class API {
   ): Promise<{ freeBusy?: UserFreeBusy[] }> {
     const params = new URLSearchParams({ users: users.join(','), start, end })
     return this.get<{ freeBusy?: UserFreeBusy[] }>(`/calendar/freebusy?${params.toString()}`)
+  }
+
+  async findMeetingTime(params: {
+    users: string[]
+    start: string
+    end: string
+    duration: number
+    step?: number
+    limit?: number
+  }): Promise<{ suggestions?: TimeSuggestion[] }> {
+    const q = new URLSearchParams({
+      users: params.users.join(','),
+      start: params.start,
+      end: params.end,
+      duration: String(params.duration),
+    })
+    if (params.step) q.set('step', String(params.step))
+    if (params.limit) q.set('limit', String(params.limit))
+    return this.get<{ suggestions?: TimeSuggestion[] }>(`/calendar/find-time?${q.toString()}`)
+  }
+
+  exportCalendarICSUrl(calendarId: string): string {
+    return `/api/v1/calendar/calendars/${encodeURIComponent(calendarId || 'calendar')}/ics`
+  }
+
+  async importCalendarICS(
+    file: File,
+    options: { calendarId: string; mode: CalendarImportMode; dryRun: boolean },
+  ): Promise<CalendarImportResult> {
+    const form = new FormData()
+    form.append('file', file)
+    form.append('calendarId', options.calendarId)
+    form.append('mode', options.mode)
+    form.append('dryRun', options.dryRun ? 'true' : 'false')
+    const headers: Record<string, string> = {}
+    if (this.token) headers['Authorization'] = `Bearer ${this.token}`
+    const res = await fetch(`${API_URL}/calendar/import`, {
+      method: 'POST',
+      headers,
+      body: form,
+      credentials: 'include',
+    })
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({ error: `HTTP ${res.status}` }))
+      throw new Error(errBody.error || `HTTP ${res.status}`)
+    }
+    return res.json()
+  }
+
+  async listCalendarSubscriptions(): Promise<{
+    subscriptions?: CalendarSubscription[]
+    enabled?: boolean
+    maxPerUser?: number
+    minRefreshSec?: number
+  }> {
+    return this.get('/calendar/subscriptions')
+  }
+
+  async createCalendarSubscription(input: {
+    name: string
+    url: string
+    color: string
+    refreshIntervalSec?: number
+  }): Promise<CalendarSubscription> {
+    return this.post('/calendar/subscriptions', input)
+  }
+
+  async updateCalendarSubscription(
+    id: number,
+    input: { name?: string; color?: string; enabled?: boolean; refreshIntervalSec?: number },
+  ): Promise<CalendarSubscription> {
+    return this.put(`/calendar/subscriptions/${id}`, input)
+  }
+
+  async deleteCalendarSubscription(id: number): Promise<void> {
+    await this.delete(`/calendar/subscriptions/${id}`)
+  }
+
+  async syncCalendarSubscription(id: number): Promise<CalendarSubscription> {
+    return this.post(`/calendar/subscriptions/${id}/sync`, {})
+  }
+
+  async listCalendarPublicLinks(): Promise<{
+    links?: CalendarPublicLink[]
+    enabled?: boolean
+    maxDetailLevel?: 'availability' | 'limited' | 'full'
+    maxLinks?: number
+  }> {
+    return this.get('/calendar/public-links')
+  }
+
+  async createCalendarPublicLink(input: {
+    calendarId: string
+    label: string
+    detailLevel: 'availability' | 'limited' | 'full'
+    expiresAt?: number
+  }): Promise<CalendarPublicLink> {
+    return this.post('/calendar/public-links', input)
+  }
+
+  async updateCalendarPublicLink(
+    id: number,
+    input: { label?: string; detailLevel?: 'availability' | 'limited' | 'full'; enabled?: boolean; expiresAt?: number },
+  ): Promise<CalendarPublicLink> {
+    return this.put(`/calendar/public-links/${id}`, input)
+  }
+
+  async rotateCalendarPublicLink(id: number): Promise<CalendarPublicLink> {
+    return this.post(`/calendar/public-links/${id}/rotate`, {})
+  }
+
+  async deleteCalendarPublicLink(id: number): Promise<void> {
+    await this.delete(`/calendar/public-links/${id}`)
+  }
+
+  async getPublicCalendar(token: string, range?: { start: string; end: string }): Promise<PublicCalendarResponse> {
+    const qs = range ? `?${new URLSearchParams({ start: range.start, end: range.end }).toString()}` : ''
+    const res = await fetch(`/api/v1/public/calendar/${encodeURIComponent(token)}${qs}`)
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({ error: `HTTP ${res.status}` }))
+      throw new Error(errBody.error || `HTTP ${res.status}`)
+    }
+    return res.json()
   }
 
   // Tasks (CalDAV VTODO-backed)

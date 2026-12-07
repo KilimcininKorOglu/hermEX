@@ -22,53 +22,57 @@ import (
 type fakeDir struct {
 	// sameOrg names the domains that belong to one organization, so SameScope
 	// joins them; a domain absent from it stands alone.
-	sameOrg            map[string]bool
-	authOK             bool
-	password           string // when set, Authenticate accepts only this password (else authOK alone governs)
-	uid                int64
-	uiPrefs            map[string]directory.UserPrefs // interface preferences by login
-	healthTargets      []directory.HealthTarget       // the Live status page's stored targets
-	roles              []directory.AdminRole
-	perms              []directory.Permission
-	domains            []directory.DomainInfo
-	users              []directory.UserInfo
-	rooms              []directory.GALEntry
-	createdRoom        string
-	createdRoomName    string
-	createdRoomCap     int
-	createdRoomEquip   bool
-	aliases            []directory.AliasInfo
-	listUsersErr       error
-	fetchSettings      directory.FetchSettings
-	fetchSettingsFound bool
-	maildirs           []string
-	ldapHidden         map[string]bool
-	verdicts           []directory.SpamVerdict
-	spamHistory        directory.SpamHistorySettings
-	spamHistoryFound   bool
-	settings           directory.AntispamSettings
-	settingsFound      bool
-	avInbound          bool
-	avOutbound         bool
-	splitHost          string
-	quarantine         []directory.QuarantineRecord
-	quarantineIDs      []int64 // the domain scope the last ListQuarantine was given
-	contactsDomainID   int64   // the domain the last ListContactsInDomain named
-	mlistsDomainID     int64   // the domain the last ListMListsInDomain named
-	quarantineAll      bool
-	reports            fakeReports
-	senderRules        []directory.SenderRule
-	greylistOn         bool
-	greylistTimings    directory.GreylistTimings
-	greylistTimingsSet bool
-	rateLimit          directory.RateLimitSettings
-	rateLimitFound     bool
-	httpRateLimit      directory.HTTPRateLimitSettings
-	httpRateLimitFound bool
-	connLimit          directory.ConnLimitSettings
-	connLimitFound     bool
-	loginLockout       directory.LoginLockoutSettings
-	loginLockoutFound  bool
+	sameOrg               map[string]bool
+	authOK                bool
+	password              string // when set, Authenticate accepts only this password (else authOK alone governs)
+	uid                   int64
+	uiPrefs               map[string]directory.UserPrefs // interface preferences by login
+	healthTargets         []directory.HealthTarget       // the Live status page's stored targets
+	roles                 []directory.AdminRole
+	perms                 []directory.Permission
+	domains               []directory.DomainInfo
+	users                 []directory.UserInfo
+	rooms                 []directory.GALEntry
+	createdRoom           string
+	createdRoomName       string
+	createdRoomCap        int
+	createdRoomEquip      bool
+	aliases               []directory.AliasInfo
+	listUsersErr          error
+	fetchSettings         directory.FetchSettings
+	fetchSettingsFound    bool
+	calendarSharing       directory.CalendarSharingSettings
+	calendarSharingFound  bool
+	calendarSubscriptions []directory.CalendarSubscription
+	calendarPublicLinks   []directory.CalendarPublicLink
+	maildirs              []string
+	ldapHidden            map[string]bool
+	verdicts              []directory.SpamVerdict
+	spamHistory           directory.SpamHistorySettings
+	spamHistoryFound      bool
+	settings              directory.AntispamSettings
+	settingsFound         bool
+	avInbound             bool
+	avOutbound            bool
+	splitHost             string
+	quarantine            []directory.QuarantineRecord
+	quarantineIDs         []int64 // the domain scope the last ListQuarantine was given
+	contactsDomainID      int64   // the domain the last ListContactsInDomain named
+	mlistsDomainID        int64   // the domain the last ListMListsInDomain named
+	quarantineAll         bool
+	reports               fakeReports
+	senderRules           []directory.SenderRule
+	greylistOn            bool
+	greylistTimings       directory.GreylistTimings
+	greylistTimingsSet    bool
+	rateLimit             directory.RateLimitSettings
+	rateLimitFound        bool
+	httpRateLimit         directory.HTTPRateLimitSettings
+	httpRateLimitFound    bool
+	connLimit             directory.ConnLimitSettings
+	connLimitFound        bool
+	loginLockout          directory.LoginLockoutSettings
+	loginLockoutFound     bool
 	// minPwLen, when set, is the stored minimum password length the fake enforces
 	// on CreateUser and SetPassword the way the directory does.
 	minPwLen          int
@@ -3067,6 +3071,61 @@ func (f *fakeDir) DeleteServer(id int) (bool, error) {
 	for idx := range f.servers {
 		if f.servers[idx].ID == id {
 			f.servers = append(f.servers[:idx], f.servers[idx+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) GetCalendarSharingSettings() (directory.CalendarSharingSettings, bool, error) {
+	if err := f.readErrs["GetCalendarSharingSettings"]; err != nil {
+		return directory.CalendarSharingSettings{}, false, err
+	}
+	return f.calendarSharing, f.calendarSharingFound, nil
+}
+
+func (f *fakeDir) SetCalendarSharingSettings(s directory.CalendarSharingSettings) error {
+	f.calendarSharing = s
+	f.calendarSharingFound = true
+	return nil
+}
+
+func (f *fakeDir) AdminListCalendarSubscriptions(limit int) ([]directory.CalendarSubscription, error) {
+	if err := f.readErrs["AdminListCalendarSubscriptions"]; err != nil {
+		return nil, err
+	}
+	if limit > 0 && len(f.calendarSubscriptions) > limit {
+		return f.calendarSubscriptions[:limit], nil
+	}
+	return f.calendarSubscriptions, nil
+}
+
+func (f *fakeDir) DeleteCalendarSubscription(id int64, userEmail string) (bool, error) {
+	for i := range f.calendarSubscriptions {
+		s := f.calendarSubscriptions[i]
+		if s.ID == id && (userEmail == "" || strings.EqualFold(s.UserEmail, userEmail)) {
+			f.calendarSubscriptions = append(f.calendarSubscriptions[:i], f.calendarSubscriptions[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) AdminListCalendarPublicLinks(limit int) ([]directory.CalendarPublicLink, error) {
+	if err := f.readErrs["AdminListCalendarPublicLinks"]; err != nil {
+		return nil, err
+	}
+	if limit > 0 && len(f.calendarPublicLinks) > limit {
+		return f.calendarPublicLinks[:limit], nil
+	}
+	return f.calendarPublicLinks, nil
+}
+
+func (f *fakeDir) DeleteCalendarPublicLink(id int64, userEmail string) (bool, error) {
+	for i := range f.calendarPublicLinks {
+		l := f.calendarPublicLinks[i]
+		if l.ID == id && (userEmail == "" || strings.EqualFold(l.UserEmail, userEmail)) {
+			f.calendarPublicLinks = append(f.calendarPublicLinks[:i], f.calendarPublicLinks[i+1:]...)
 			return true, nil
 		}
 	}

@@ -16,6 +16,8 @@ import (
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
+	"hermex/internal/oxcfg"
+	"hermex/internal/oxcical"
 	"hermex/internal/sendas"
 )
 
@@ -478,13 +480,33 @@ func validResolution(n int) bool {
 // SPA can render the month/week grids starting on the configured week-start day
 // and at the configured time-slot resolution, shading or hiding non-working hours.
 func (s *Server) handleGetCalendarSettings(w http.ResponseWriter, r *http.Request) {
-	s.withSettings(w, r, func(_ *objectstore.Store, m map[string]json.RawMessage) (any, bool) {
-		return readCalendarSettings(m), false
+	s.withSettings(w, r, func(st *objectstore.Store, m map[string]json.RawMessage) (any, bool) {
+		cs := readCalendarSettings(m)
+		if _, hasExplicit := m["webmailCalendarSettings"]; !hasExplicit {
+			hydrateCalendarSettingsFromFAI(st, &cs)
+		}
+		return cs, false
 	})
 }
 
+func hydrateCalendarSettingsFromFAI(st *objectstore.Store, cs *calendarSettingsJSON) {
+	wh, found, err := st.GetWorkHours()
+	if err != nil || !found {
+		return
+	}
+	cs.WorkDayStart = inRange(wh.StartMinute/60, 0, 23, cs.WorkDayStart)
+	cs.WorkDayEnd = inRange(wh.EndMinute/60, 0, 23, cs.WorkDayEnd)
+	if len(wh.WorkDays) > 0 {
+		days := make([]int, 0, len(wh.WorkDays))
+		for i := range wh.WorkDays {
+			days = append(days, int(wh.WorkDays[i]))
+		}
+		cs.WorkDays = days
+	}
+}
+
 // handlePutCalendarSettings persists the user's calendar display settings in the
-// shared webmail settings blob, clamping each field to its valid range.
+// shared webmail settings blob and mirrors working hours to IPM.Configuration.WorkHours.
 func (s *Server) handlePutCalendarSettings(w http.ResponseWriter, r *http.Request) {
 	var in calendarSettingsJSON
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
@@ -492,12 +514,55 @@ func (s *Server) handlePutCalendarSettings(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	clampCalendarSettings(&in)
-	s.withSettings(w, r, func(_ *objectstore.Store, m map[string]json.RawMessage) (any, bool) {
+	callerEmail := ""
+	if claims, ok := s.session(r); ok {
+		callerEmail = claims.Email
+	}
+	s.withSettings(w, r, func(st *objectstore.Store, m map[string]json.RawMessage) (any, bool) {
 		if err := putSetting(m, "webmailCalendarSettings", in); err != nil {
 			return settingsUnsaved(err), false
 		}
+		syncWorkHoursFAI(st, s.accounts, callerEmail, in)
 		return in, true
 	})
+}
+
+func syncWorkHoursFAI(st *objectstore.Store, accounts directory.Accounts, userEmail string, in calendarSettingsJSON) {
+	if in.WorkDayEnd <= in.WorkDayStart {
+		return
+	}
+	wh, found, err := st.GetWorkHours()
+	if err != nil || !found {
+		wh = oxcfg.DefaultWorkHours()
+	}
+	wh.StartMinute = in.WorkDayStart * 60
+	wh.EndMinute = in.WorkDayEnd * 60
+	wh.WorkDays = intsToWeekdays(in.WorkDays)
+	loc := directory.UserZone(accounts, userEmail)
+	if loc == nil {
+		loc = time.UTC
+	}
+	tzLabel := loc.String()
+	if win, ok := oxcical.WindowsZoneFor(loc.String()); ok {
+		tzLabel = win
+	}
+	wh.TimeZone = oxcfg.BuildWorkHoursTimeZone(loc, tzLabel, time.Now().Year())
+	if sErr := st.SetWorkHours(wh); sErr != nil {
+		logError("workhours-fai-write", sErr, logging.Fields{"user": userEmail})
+	}
+}
+
+func intsToWeekdays(days []int) []time.Weekday {
+	out := make([]time.Weekday, 0, len(days))
+	for i := range days {
+		if days[i] >= 0 && days[i] <= 6 {
+			out = append(out, time.Weekday(days[i]))
+		}
+	}
+	if len(out) == 0 {
+		return oxcfg.DefaultWorkHours().WorkDays
+	}
+	return out
 }
 
 // ---- Categories (shared shape {name,color}) ----

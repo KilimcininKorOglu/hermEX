@@ -66,6 +66,10 @@ const (
 	// dedicated table.
 	PrWebmailSettings = PropTag(0x6772001F) // PtUnicode
 
+	// PrRoamingDatatypes indicates which roaming stream properties an FAI
+	// configuration message carries ([MS-OXOCFG] 2.2.2.1; bit 0x02 = XML stream).
+	PrRoamingDatatypes = PropTag(0x7C060003) // PtLong
+
 	// PrRoamingXmlStream is the XML payload of an FAI configuration message
 	// ([MS-OXOCFG] 2.2.1). The master category list rides it as the XML of
 	// [MS-OXOCFG] 2.2.5, which is what makes the list interoperate with Outlook.

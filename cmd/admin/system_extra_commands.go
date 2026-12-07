@@ -208,6 +208,7 @@ func collectCLISystemSettings(dir *directory.SQLDirectory) (map[string]any, erro
 		{"min_password_length", optSysSetting(dir.GetMinPasswordLength)},
 		{"fetch_policy", optSysSetting(dir.GetFetchSettings)},
 		{"migration_settings", optSysSetting(dir.GetMigrationSettings)},
+		{"calendar_sharing", optSysSetting(dir.GetCalendarSharingSettings)},
 		{"size_limits", optSysSetting(dir.GetSizeLimits)},
 		{"sieve_settings", optSysSetting(dir.GetSieveSettings)},
 		{"jmap_settings", optSysSetting(dir.GetJMAPSettings)},

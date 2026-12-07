@@ -524,6 +524,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runSSOToolContracts()
 	env.runObservabilityToolContracts()
 	env.runBackupToolContracts()
+	env.runCalendarToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -1088,7 +1089,7 @@ func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {
 	e.callOK("set_mtasts", map[string]any{"enabled": true, "mode": "testing", "max_age": 86400})
 
 	sysRaw := e.callOK("show_system_settings", nil)
-	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "create_defaults", "sieve_settings", "jmap_settings", "migration_settings")
+	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "create_defaults", "sieve_settings", "jmap_settings", "migration_settings", "calendar_sharing")
 
 	e.assertMailReportKind("dmarc")
 	e.assertMailReportKind("tlsrpt")
@@ -1990,4 +1991,44 @@ func findPublicGrantFlags(folders []publicFolderJSON, fid int64, user string) (h
 		}
 	}
 	return hasDefault, hasUser
+}
+
+func (e *contractEnv) runCalendarToolContracts() {
+	e.t.Helper()
+	e.callOK("show_calendar_sharing_settings", nil)
+	e.callOK("set_calendar_sharing_settings", map[string]any{
+		"subscriptions_enabled":     true,
+		"subscription_max_per_user": 8,
+		"public_sharing_enabled":    true,
+		"public_max_detail_level":   "limited",
+		"public_max_links_per_user": 6,
+	})
+	callMustFail(e.t, e.sess, "set_calendar_sharing_settings", map[string]any{"public_max_detail_level": "invalid"})
+
+	subID, err := e.dir.CreateCalendarSubscription(directory.CalendarSubscription{
+		UserEmail: "alice@contract.test",
+		Name:      "Contract Cal",
+		URL:       "https://calendar.contract.test/feed.ics",
+		Enabled:   true,
+	})
+	mustNoErr(e.t, err, "CreateCalendarSubscription")
+	subsRaw := e.callOK("list_calendar_subscriptions", map[string]any{"limit": 50})
+	if !strings.Contains(subsRaw, "Contract Cal") {
+		e.t.Fatalf("list_calendar_subscriptions missing seeded entry: %s", subsRaw)
+	}
+	e.callOK("delete_calendar_subscription", map[string]any{"id": subID})
+
+	link, err := e.dir.CreateCalendarPublicLink(directory.CalendarPublicLink{
+		UserEmail:   "alice@contract.test",
+		CalendarID:  "calendar",
+		Label:       "Contract Public",
+		DetailLevel: directory.CalendarDetailLimited,
+		Enabled:     true,
+	})
+	mustNoErr(e.t, err, "CreateCalendarPublicLink")
+	linksRaw := e.callOK("list_calendar_public_links", map[string]any{"limit": 50})
+	if !strings.Contains(linksRaw, link.TokenPrefix) || strings.Contains(linksRaw, link.Token) {
+		e.t.Fatalf("list_calendar_public_links token exposure mismatch: %s", linksRaw)
+	}
+	e.callOK("revoke_calendar_public_link", map[string]any{"id": link.ID})
 }

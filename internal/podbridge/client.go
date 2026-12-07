@@ -161,6 +161,13 @@ func (c *Client) QueryFreeBusy(ctx context.Context, nodeID int, req FreeBusyReq)
 	return resp, err
 }
 
+// FetchRemotePublicCalendar queries a user's filtered calendar view from a remote pod.
+func (c *Client) FetchRemotePublicCalendar(ctx context.Context, nodeID int, req PublicCalendarReq) (PublicCalendarResp, error) {
+	var resp PublicCalendarResp
+	err := c.postNodeJSON(ctx, nodeID, PathPublicCalendar, req, &resp)
+	return resp, err
+}
+
 // GetMailTips retrieves the active OOF tip for a remote recipient.
 func (c *Client) GetMailTips(ctx context.Context, nodeID int, target string, now int64) (string, error) {
 	var resp MailTipsResp

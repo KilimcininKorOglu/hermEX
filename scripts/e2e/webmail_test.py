@@ -1240,6 +1240,172 @@ def test_public_folder_write_and_acl(cfg: WebmailConfig, hdrs: dict[str, str]) -
             web_req(cfg.opener, cfg.base_url, f"/api/v1/public-folders/{sub2_fid}", "DELETE", headers=hdrs)
 
 
+def test_calendar_scheduling_import_subs_public(cfg: WebmailConfig, hdrs: dict[str, str], insecure: bool) -> None:
+    tag = uuid.uuid4().hex[:8]
+    day = (datetime.now(timezone.utc) + timedelta(days=7)).replace(hour=10, minute=0, second=0, microsecond=0)
+    win_start = day.strftime("%Y-%m-%dT00:00:00Z")
+    win_end = (day + timedelta(days=1)).strftime("%Y-%m-%dT23:59:59Z")
+    pub_uid = f"e2e-pub-{tag}@hermex.test"
+    priv_uid = f"e2e-priv-{tag}@hermex.test"
+    dt_pub_s = day.strftime("%Y%m%dT%H%M%SZ")
+    dt_pub_e = (day + timedelta(hours=1)).strftime("%Y%m%dT%H%M%SZ")
+    dt_prv_s = (day + timedelta(hours=2)).strftime("%Y%m%dT%H%M%SZ")
+    dt_prv_e = (day + timedelta(hours=3)).strftime("%Y%m%dT%H%M%SZ")
+
+    st_fb, _, b_fb = web_req(
+        cfg.opener, cfg.base_url,
+        f"/api/v1/calendar/freebusy?users={urllib.parse.quote(cfg.user)}&start={urllib.parse.quote(win_start)}&end={urllib.parse.quote(win_end)}",
+        headers=hdrs,
+    )
+    fb_rows = (parse_json_obj(b_fb) or {}).get("freeBusy") or []
+    fb_ok = st_fb == 200 and len(fb_rows) == 1 and fb_rows[0].get("status") == "ok" and isinstance(fb_rows[0].get("workingHours"), dict)
+    record("Webmail_calendar_freebusy_working_hours", fb_ok, f"st={st_fb}")
+
+    st_ft, _, b_ft = web_req(
+        cfg.opener, cfg.base_url,
+        f"/api/v1/calendar/find-time?users={urllib.parse.quote(cfg.user)}&start={urllib.parse.quote(win_start)}&end={urllib.parse.quote(win_end)}&duration=30",
+        headers=hdrs,
+    )
+    ft_sugg = (parse_json_obj(b_ft) or {}).get("suggestions")
+    record("Webmail_calendar_find_time", st_ft == 200 and isinstance(ft_sugg, list) and len(ft_sugg) > 0, f"st={st_ft}")
+
+    ics_initial = "\r\n".join([
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//hermEX//E2E//EN",
+        "BEGIN:VEVENT",
+        f"UID:{pub_uid}",
+        f"DTSTAMP:{dt_pub_s}",
+        f"DTSTART:{dt_pub_s}",
+        f"DTEND:{dt_pub_e}",
+        f"SUMMARY:E2E Public Event {tag}",
+        "END:VEVENT",
+        "BEGIN:VEVENT",
+        f"UID:{priv_uid}",
+        f"DTSTAMP:{dt_prv_s}",
+        f"DTSTART:{dt_prv_s}",
+        f"DTEND:{dt_prv_e}",
+        f"SUMMARY:E2E Secret Title {tag}",
+        "CLASS:PRIVATE",
+        "END:VEVENT",
+        "END:VCALENDAR",
+        "",
+    ])
+    link_id = 0
+    try:
+        st_dry, _, b_dry = web_req(
+            cfg.opener, cfg.base_url, "/api/v1/calendar/import", "POST",
+            json_body={"ics": ics_initial, "calendarId": "calendar", "mode": "skip", "dryRun": True}, headers=hdrs,
+        )
+        dry = parse_json_obj(b_dry) or {}
+        record("Webmail_calendar_import_dry_run", st_dry == 200 and dry.get("dryRun") is True and dry.get("total") == 2 and dry.get("created") == 2, f"st={st_dry}")
+
+        st_imp, _, b_imp = web_req(
+            cfg.opener, cfg.base_url, "/api/v1/calendar/import", "POST",
+            json_body={"ics": ics_initial, "calendarId": "calendar", "mode": "skip", "dryRun": False}, headers=hdrs,
+        )
+        imp = parse_json_obj(b_imp) or {}
+        record("Webmail_calendar_import_create", st_imp == 200 and imp.get("created") == 2, f"st={st_imp}")
+
+        st_skip, _, b_skip = web_req(
+            cfg.opener, cfg.base_url, "/api/v1/calendar/import", "POST",
+            json_body={"ics": ics_initial, "calendarId": "calendar", "mode": "skip", "dryRun": False}, headers=hdrs,
+        )
+        skip_res = parse_json_obj(b_skip) or {}
+        record("Webmail_calendar_import_skip_dup", st_skip == 200 and skip_res.get("skipped") == 2 and skip_res.get("created") == 0, f"st={st_skip}")
+
+        ics_update = "\r\n".join([
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//hermEX//E2E//EN",
+            "BEGIN:VEVENT",
+            f"UID:{pub_uid}",
+            f"DTSTAMP:{dt_prv_s}",
+            "SEQUENCE:2",
+            f"DTSTART:{dt_pub_s}",
+            f"DTEND:{dt_pub_e}",
+            f"SUMMARY:E2E Updated Event {tag}",
+            "END:VEVENT",
+            "END:VCALENDAR",
+            "",
+        ])
+        st_upd, _, b_upd = web_req(
+            cfg.opener, cfg.base_url, "/api/v1/calendar/import", "POST",
+            json_body={"ics": ics_update, "calendarId": "calendar", "mode": "update", "dryRun": False}, headers=hdrs,
+        )
+        upd_res = parse_json_obj(b_upd) or {}
+        record("Webmail_calendar_import_update_sequence", st_upd == 200 and upd_res.get("updated") == 1, f"st={st_upd}")
+
+        st_exp, _, b_exp = web_req(cfg.opener, cfg.base_url, "/api/v1/calendar/calendars/calendar/ics", headers=hdrs)
+        record(
+            "Webmail_calendar_export_ics",
+            st_exp == 200 and b"BEGIN:VCALENDAR" in b_exp and pub_uid.encode("utf-8") in b_exp and f"E2E Updated Event {tag}".encode("utf-8") in b_exp,
+            f"st={st_exp} bytes={len(b_exp)}",
+        )
+
+        st_ssrf, _, _ = web_req(
+            cfg.opener, cfg.base_url, "/api/v1/calendar/subscriptions", "POST",
+            json_body={"name": "SSRF Loopback", "url": "http://127.0.0.1:8080/cal.ics"}, headers=hdrs,
+        )
+        record("Webmail_calendar_sub_ssrf_400", st_ssrf == 400, f"st={st_ssrf}")
+
+        st_pl, _, b_pl = web_req(
+            cfg.opener, cfg.base_url, "/api/v1/calendar/public-links", "POST",
+            json_body={"calendarId": "calendar", "label": f"E2E Share {tag}", "detailLevel": "full"}, headers=hdrs,
+        )
+        pl = parse_json_obj(b_pl) or {}
+        link_id = int(pl.get("id") or 0)
+        tok = str(pl.get("token") or "")
+        record("Webmail_calendar_public_link_create", st_pl == 201 and link_id > 0 and bool(tok), f"st={st_pl} id={link_id}")
+        if not tok:
+            return
+
+        op_pub, _ = build_opener(insecure)
+        st_pj, _, b_pj = web_req(
+            op_pub, cfg.base_url,
+            f"/api/v1/public/calendar/{urllib.parse.quote(tok)}?start={urllib.parse.quote(win_start)}&end={urllib.parse.quote(win_end)}",
+        )
+        pj = parse_json_obj(b_pj) or {}
+        ev_list = pj.get("events") or []
+        pub_ok = (
+            st_pj == 200
+            and f"E2E Updated Event {tag}".encode("utf-8") in b_pj
+            and f"E2E Secret Title {tag}".encode("utf-8") not in b_pj
+            and any(isinstance(ev, dict) and ev.get("isPrivate") is True for ev in ev_list)
+        )
+        record("Webmail_public_calendar_json_masks_private", pub_ok, f"st={st_pj} events={len(ev_list)}")
+
+        st_pi, h_pi, b_pi = web_req(
+            op_pub, cfg.base_url,
+            f"/cal/public/{urllib.parse.quote(tok)}.ics?start={urllib.parse.quote(win_start)}&end={urllib.parse.quote(win_end)}",
+        )
+        etag = h_pi.get("etag", "")
+        st_304, _, _ = web_req(
+            op_pub, cfg.base_url,
+            f"/cal/public/{urllib.parse.quote(tok)}.ics?start={urllib.parse.quote(win_start)}&end={urllib.parse.quote(win_end)}",
+            headers={"If-None-Match": etag} if etag else None,
+        )
+        ics_ok = (
+            st_pi == 200
+            and b"BEGIN:VCALENDAR" in b_pi
+            and f"E2E Secret Title {tag}".encode("utf-8") not in b_pi
+            and bool(etag)
+            and st_304 == 304
+        )
+        record("Webmail_public_calendar_ics_and_etag_304", ics_ok, f"st={st_pi} 304={st_304}")
+
+        st_rot, _, b_rot = web_req(cfg.opener, cfg.base_url, f"/api/v1/calendar/public-links/{link_id}/rotate", "POST", json_body={}, headers=hdrs)
+        new_tok = str((parse_json_obj(b_rot) or {}).get("token") or "")
+        st_old, _, _ = web_req(op_pub, cfg.base_url, f"/api/v1/public/calendar/{urllib.parse.quote(tok)}")
+        st_new, _, _ = web_req(op_pub, cfg.base_url, f"/api/v1/public/calendar/{urllib.parse.quote(new_tok)}")
+        record("Webmail_public_calendar_rotate", st_rot == 200 and st_old == 404 and st_new == 200, f"rot={st_rot} old={st_old} new={st_new}")
+    finally:
+        if link_id > 0:
+            web_req(cfg.opener, cfg.base_url, f"/api/v1/calendar/public-links/{link_id}", "DELETE", headers=hdrs)
+        for uid in (pub_uid, priv_uid):
+            web_req(cfg.opener, cfg.base_url, f"/api/v1/calendar/events/{urllib.parse.quote(uid)}", "DELETE", headers=hdrs)
+
+
 def run_tests(args: argparse.Namespace) -> int:
     opener, cj = build_opener(args.insecure)
     cfg = WebmailConfig(
@@ -1264,6 +1430,7 @@ def run_tests(args: argparse.Namespace) -> int:
     test_shared_and_sendas_audit(cfg, hdrs)
     test_search_fts5_kql(cfg, hdrs)
     test_public_folder_write_and_acl(cfg, hdrs)
+    test_calendar_scheduling_import_subs_public(cfg, hdrs, args.insecure)
 
     st, _, _ = web_req(cfg.opener, cfg.base_url, "/api/v1/auth/logout", "POST", json_body={}, headers=hdrs)
     record("Webmail_logout", st in (200, 204), f"status={st}")

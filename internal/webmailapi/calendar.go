@@ -53,7 +53,10 @@ type eventJSON struct {
 	// Canceled marks a meeting, or one instance of a series, its organizer
 	// called off. The item stays until the user removes it, and it occupies no
 	// time. It is read-only: the server sets it from the delivered cancellation.
-	Canceled bool `json:"canceled,omitempty"`
+	Canceled       bool   `json:"canceled,omitempty"`
+	ReadOnly       bool   `json:"readOnly,omitempty"`
+	SubscriptionID int64  `json:"subscriptionId,omitempty"`
+	Color          string `json:"color,omitempty"`
 }
 
 // attendeeStatusJSON is one attendee's response status for the organizer's
@@ -476,6 +479,10 @@ func (s *Server) handleGetEvents(w http.ResponseWriter, r *http.Request) {
 		for _, o := range objs {
 			events = append(events, win.rows(o.ID, cal.ID)...)
 		}
+	}
+	if claims, ok := s.session(r); ok {
+		subStart, subEnd, subWin := eventWindow(r)
+		events = append(events, s.subscriptionEventsForUser(claims.Email, subStart, subEnd, subWin)...)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"events": events})
 }

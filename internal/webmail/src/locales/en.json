@@ -1208,7 +1208,82 @@
     "respAccepted": "Accepted",
     "respDeclined": "Declined",
     "optionalAttendees": "Optional attendees",
-    "busyWorkingElsewhere": "Working Elsewhere"
+    "busyWorkingElsewhere": "Working Elsewhere",
+    "scheduling": {
+      "tabDetails": "Details",
+      "tabAssistant": "Scheduling Assistant",
+      "durationMin": "Duration",
+      "addAttendeesHint": "Add attendees or rooms to view everyone's timeline and find an open time slot.",
+      "outsideWorkHours": "Outside working hours",
+      "noData": "No data",
+      "suggestedTimes": "Suggested times",
+      "scheduleSelected": "Create event at selected time"
+    },
+    "export": {
+      "button": "Export .ics"
+    },
+    "import": {
+      "button": "Import .ics",
+      "title": "Import Calendar (.ics)",
+      "description": "Import events from an iCalendar (.ics) file into one of your calendars.",
+      "fileLabel": "iCalendar (.ics) file",
+      "conflictPolicy": "Conflict handling (matching UID)",
+      "policySkip": "Skip existing events",
+      "policyUpdate": "Update if newer (SEQUENCE / DTSTAMP)",
+      "policyDuplicate": "Duplicate as new events",
+      "preview": "Preview",
+      "submit": "Import",
+      "previewReady": "Import preview ready",
+      "success": "Calendar imported",
+      "failed": "Failed to import calendar",
+      "total": "Total",
+      "created": "Created",
+      "updated": "Updated",
+      "skipped": "Skipped"
+    },
+    "subscriptions": {
+      "button": "Subscriptions",
+      "title": "External Calendar Subscriptions",
+      "description": "Subscribe to read-only external webcal:// or HTTPS iCalendar feeds.",
+      "namePlaceholder": "Team Holidays",
+      "urlLabel": "Feed URL (webcal:// or https://)",
+      "subscribe": "Subscribe",
+      "syncNow": "Sync now",
+      "empty": "No external calendar subscriptions yet.",
+      "added": "Subscription added",
+      "synced": "Subscription synced",
+      "deleted": "Subscription deleted",
+      "failed": "Subscription failed",
+      "disabledByAdmin": "External calendar subscriptions are disabled by the administrator.",
+      "readOnly": "Subscribed calendars are read-only"
+    },
+    "publicShare": {
+      "button": "Share link",
+      "title": "Public Calendar Links",
+      "description": "Create read-only web and .ics links for external guests. Private items always hide titles and details.",
+      "label": "Label",
+      "labelPlaceholder": "e.g. Guest Schedule",
+      "detailLevel": "Detail level",
+      "detailAvailability": "Availability only (Free/Busy)",
+      "detailLimited": "Limited (Subject & Location)",
+      "detailFull": "Full details (excluding Private items)",
+      "expiresAt": "Expires on (optional)",
+      "createLink": "Create share link",
+      "unnamed": "Shared Calendar",
+      "copyWeb": "Copy Web Link",
+      "copyICS": "Copy .ics URL",
+      "copied": "Link copied to clipboard",
+      "created": "Public share link created",
+      "rotated": "Share link token rotated",
+      "revoked": "Public share link revoked",
+      "rotate": "Rotate link token",
+      "empty": "No public calendar links created yet.",
+      "disabledByAdmin": "Public calendar sharing is disabled by the administrator."
+    },
+    "publicView": {
+      "downloadICS": "Download .ics",
+      "notFound": "This shared calendar link is invalid, disabled, or expired."
+    }
   },
   "filters": {
     "description": "Sort and act on incoming mail automatically",

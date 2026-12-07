@@ -369,3 +369,118 @@ func TestAvailabilityWindowEdges(t *testing.T) {
 		}
 	}
 }
+
+func seedPrivateAppointment(t *testing.T, path string, start, end time.Time, busyStatus int32, subject, location string) {
+	t.Helper()
+	st, err := objectstore.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mustCloseStore(t, st)
+	ids, err := st.GetNamedPropIDs(true, []mapi.PropertyName{
+		mapi.NameAppointmentStartWhole,
+		mapi.NameAppointmentEndWhole,
+		mapi.NameBusyStatus,
+		mapi.NameAppointmentLocation,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	props := mapi.PropertyValues{
+		{Tag: namedTag(ids[0], mapi.PtSysTime), Value: mapi.UnixToNTTime(start)},
+		{Tag: namedTag(ids[1], mapi.PtSysTime), Value: mapi.UnixToNTTime(end)},
+		{Tag: namedTag(ids[2], mapi.PtLong), Value: busyStatus},
+		{Tag: namedTag(ids[3], mapi.PtUnicode), Value: location},
+		{Tag: mapi.PrSubject, Value: subject},
+		{Tag: mapi.PrSensitivity, Value: int32(2)},
+	}
+	id, err := st.CreateMessage(int64(mapi.PrivateFIDCalendar), &oxcmail.Message{Props: props})
+	if err != nil || id <= 0 {
+		t.Fatalf("CreateMessage private: id=%d err=%v", id, err)
+	}
+}
+
+func TestAvailabilityMergedFreeBusyPrecedenceAndWorkingHours(t *testing.T) {
+	ts, paths := availabilityServer(t)
+	day := func(h, m int) time.Time { return time.Date(2026, 6, 19, h, m, 0, 0, time.UTC) }
+	// 12:00..14:00 OOF overlaps with 13:30..14:30 Busy, interval 60 min across 00..24
+	// Expect slot 12-13=3, slot 13-14=3 (OOF>Busy), slot 14-15=2 (Busy).
+	seedAppointment(t, paths["alice@hermex.test"], day(12, 0), day(14, 0), mapi.BusyOOF, "Away", false)
+	seedAppointment(t, paths["alice@hermex.test"], day(13, 30), day(14, 30), mapi.BusyBusy, "Sync", false)
+
+	st, err := objectstore.Open(paths["alice@hermex.test"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustSetWorkHoursEWS(t, st)
+	mustCloseStore(t, st)
+
+	body := wrapRequest(`<GetUserAvailabilityRequest xmlns="` + nsMessages + `" xmlns:t="` + nsTypes + `">` +
+		`<t:TimeZone><t:Bias>0</t:Bias></t:TimeZone>` +
+		`<t:MailboxDataArray><t:MailboxData><t:Email><t:Address>alice@hermex.test</t:Address></t:Email></t:MailboxData></t:MailboxDataArray>` +
+		`<t:FreeBusyViewOptions><t:TimeWindow>` +
+		`<t:StartTime>2026-06-19T00:00:00Z</t:StartTime><t:EndTime>2026-06-20T00:00:00Z</t:EndTime>` +
+		`</t:TimeWindow><t:MergedFreeBusyIntervalInMinutes>60</t:MergedFreeBusyIntervalInMinutes>` +
+		`<t:RequestedView>DetailedMerged</t:RequestedView></t:FreeBusyViewOptions></GetUserAvailabilityRequest>`)
+	out := availabilityPostOK(t, ts, body)
+	wantMerged := ">000000000000332000000000<"
+	if !strings.Contains(out, wantMerged) {
+		t.Fatalf("expected MergedFreeBusy %s, got: %s", wantMerged, out)
+	}
+	if !strings.Contains(out, "<StartTimeInMinutes>510</StartTimeInMinutes>") || !strings.Contains(out, "<EndTimeInMinutes>1050</EndTimeInMinutes>") {
+		t.Fatalf("expected custom WorkingHours in response, got: %s", out)
+	}
+}
+
+func mustSetWorkHoursEWS(t *testing.T, st *objectstore.Store) {
+	t.Helper()
+	const xmlPayload = `<Root xmlns="WorkingHours.xsd"><WorkHoursVersion1>` +
+		`<TimeZone><Bias>-180</Bias><Name>Europe/Istanbul</Name></TimeZone>` +
+		`<TimeSlot><Start>08:30:00</Start><End>17:30:00</End></TimeSlot>` +
+		`<WorkDays>Monday Tuesday Wednesday Thursday Friday</WorkDays>` +
+		`</WorkHoursVersion1></Root>`
+	props := mapi.PropertyValues{
+		{Tag: mapi.PrMessageClass, Value: "IPM.Configuration.WorkHours"},
+		{Tag: mapi.PrAssociated, Value: true},
+		{Tag: mapi.PrRoamingDatatypes, Value: int32(2)},
+		{Tag: mapi.PrRoamingXmlStream, Value: []byte(xmlPayload)},
+	}
+	whID, err := st.CreateMessage(int64(mapi.PrivateFIDCalendar), &oxcmail.Message{Props: props})
+	if err != nil || whID <= 0 {
+		t.Fatalf("CreateMessage workhours: id=%d err=%v", whID, err)
+	}
+}
+
+func TestAvailabilityPrivateAppointmentMasking(t *testing.T) {
+	ts, paths := availabilityServer(t)
+	bob, err := objectstore.Open(paths["bob@hermex.test"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bob.ModifyPermissions(int64(mapi.PrivateFIDCalendar), false, []objectstore.PermissionChange{
+		{Op: objectstore.PermAdd, Username: "alice@hermex.test", Rights: mapi.FrightsFreeBusyDetailed | mapi.FrightsVisible},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mustCloseStore(t, bob)
+
+	start := time.Date(2026, 6, 19, 10, 15, 0, 0, time.UTC)
+	end := time.Date(2026, 6, 19, 10, 45, 0, 0, time.UTC)
+	seedPrivateAppointment(t, paths["bob@hermex.test"], start, end, mapi.BusyBusy, "Secret Therapy", "Private Office")
+	seedPrivateAppointment(t, paths["alice@hermex.test"], start, end, mapi.BusyBusy, "My Private Note", "Home")
+
+	// Cross-user detailed query must strip Subject & Location when IsPrivate=true ([MS-OXWAVLS] 3.1.4.1.3.10).
+	bobOut := availabilityPostOK(t, ts, availabilityReq("bob@hermex.test", winStart, winEnd, true))
+	if !strings.Contains(bobOut, "<IsPrivate>true</IsPrivate>") {
+		t.Fatalf("expected IsPrivate true: %s", bobOut)
+	}
+	if strings.Contains(bobOut, "Secret Therapy") || strings.Contains(bobOut, "Private Office") {
+		t.Fatalf("non-owner private appointment leaked subject/location: %s", bobOut)
+	}
+
+	// Owner self-query keeps own private Subject & Location.
+	aliceOut := availabilityPostOK(t, ts, availabilityReq("alice@hermex.test", winStart, winEnd, true))
+	if !strings.Contains(aliceOut, ">My Private Note<") || !strings.Contains(aliceOut, "<IsPrivate>true</IsPrivate>") {
+		t.Fatalf("owner private appointment details missing: %s", aliceOut)
+	}
+}

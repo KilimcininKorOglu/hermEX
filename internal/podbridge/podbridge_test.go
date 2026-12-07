@@ -261,9 +261,10 @@ func assertIdentityAndRecallRPC(t *testing.T, ctx context.Context, bh *bridgeHar
 		Caller: "alice@hermex.test", Target: "bob@hermex.test",
 		Start: time.Now().Add(-time.Hour), End: time.Now().Add(time.Hour), Detailed: true,
 	})
-	if err != nil || !fb.Allowed || len(fb.Events) != 1 {
+	if err != nil || !fb.Allowed || len(fb.Events) != 1 || fb.WorkingHours == nil {
 		t.Fatalf("QueryFreeBusy = (%+v, %v)", fb, err)
 	}
+	assertPublicCalendarRPC(t, ctx, bh)
 	if tip, tErr := bh.client.GetMailTips(ctx, 1, "bob@hermex.test", time.Now().Unix()); tErr != nil || tip != "Away on pod 1" {
 		t.Fatalf("GetMailTips = (%q, %v)", tip, tErr)
 	}
@@ -271,6 +272,21 @@ func assertIdentityAndRecallRPC(t *testing.T, ctx context.Context, bh *bridgeHar
 		t.Fatalf("GetPhoto = (%q, %v)", pic, pErr)
 	}
 	assertCertKeyAndRecallRPC(t, ctx, bh)
+}
+
+func assertPublicCalendarRPC(t *testing.T, ctx context.Context, bh *bridgeHarness) {
+	t.Helper()
+	pubReq := PublicCalendarReq{
+		User:        "bob@hermex.test",
+		CalendarID:  "primary",
+		DetailLevel: "limited",
+		Start:       time.Now().Add(-24 * time.Hour),
+		End:         time.Now().Add(24 * time.Hour),
+	}
+	pubResp, pubErr := bh.client.FetchRemotePublicCalendar(ctx, 1, pubReq)
+	if pubErr != nil || pubResp.CalendarName == "" {
+		t.Fatalf("FetchRemotePublicCalendar = (%+v, %v)", pubResp, pubErr)
+	}
 }
 
 func assertCertKeyAndRecallRPC(t *testing.T, ctx context.Context, bh *bridgeHarness) {

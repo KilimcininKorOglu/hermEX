@@ -34,6 +34,7 @@ import { OnboardingPage } from "@/pages/onboarding"
 import { ForcePasswordChangePage } from "@/pages/force-password"
 import { SecondFactorPage } from "@/pages/second-factor"
 import { OAuthConsentPage } from "@/pages/oauth-consent"
+import { PublicCalendarPage } from "@/pages/public-calendar"
 import { safeNextPath, withNextParam } from "@/utils/redirect"
 import { firstGate, type Gate } from "@/utils/authGate"
 import { ShortcutsDialog } from "@/components/shortcuts-dialog"
@@ -134,6 +135,7 @@ function AppContent() {
     <ConfirmProvider>
       <Routes>
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/cal/public/:token" element={<PublicCalendarPage />} />
         <Route
           path="/second-factor"
           element={

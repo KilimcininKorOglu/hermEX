@@ -291,7 +291,23 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/calendar/calendars", s.handleCreateCalendar)
 	mux.HandleFunc("PATCH /api/v1/calendar/calendars/{id}", s.handleUpdateCalendar)
 	mux.HandleFunc("DELETE /api/v1/calendar/calendars/{id}", s.handleDeleteCalendar)
+	mux.HandleFunc("GET /api/v1/calendar/calendars/{id}/ics", s.handleExportCalendarICS)
+	mux.HandleFunc("POST /api/v1/calendar/import", s.handleImportCalendar)
 	mux.HandleFunc("GET /api/v1/calendar/freebusy", s.handleFreeBusy)
+	mux.HandleFunc("GET /api/v1/calendar/find-time", s.handleFindTime)
+	mux.HandleFunc("GET /api/v1/calendar/subscriptions", s.handleListSubscriptions)
+	mux.HandleFunc("POST /api/v1/calendar/subscriptions", s.handleCreateSubscription)
+	mux.HandleFunc("PUT /api/v1/calendar/subscriptions/{id}", s.handleUpdateSubscription)
+	mux.HandleFunc("DELETE /api/v1/calendar/subscriptions/{id}", s.handleDeleteSubscription)
+	mux.HandleFunc("POST /api/v1/calendar/subscriptions/{id}/sync", s.handleSyncSubscription)
+	mux.HandleFunc("GET /api/v1/calendar/public-links", s.handleListPublicLinks)
+	mux.HandleFunc("POST /api/v1/calendar/public-links", s.handleCreatePublicLink)
+	mux.HandleFunc("PUT /api/v1/calendar/public-links/{id}", s.handleUpdatePublicLink)
+	mux.HandleFunc("DELETE /api/v1/calendar/public-links/{id}", s.handleDeletePublicLink)
+	mux.HandleFunc("POST /api/v1/calendar/public-links/{id}/rotate", s.handleRotatePublicLink)
+	mux.HandleFunc("GET /api/v1/public/calendar/{token}", s.handleGetPublicCalendarJSON)
+	mux.HandleFunc("GET /api/v1/public/calendar/{token}/ics", s.handleGetPublicCalendarICS)
+	mux.HandleFunc("GET /cal/public/{file}", s.handlePublicCalendarWebOrICS)
 	mux.HandleFunc("GET /api/v1/calendar/settings", s.handleGetCalendarSettings)
 	mux.HandleFunc("PUT /api/v1/calendar/settings", s.handlePutCalendarSettings)
 	mux.HandleFunc("GET /api/v1/settings/appearance", s.handleGetAppearanceSettings)
@@ -454,7 +470,7 @@ func securityHeaders(next http.Handler) http.Handler {
 // must change their password: the auth probes and the change endpoint itself, so
 // the user can log in, read their state, change the password, and log out.
 func forcedChangeAllowed(path string) bool {
-	if strings.HasPrefix(path, "/api/v1/auth/sso/") {
+	if strings.HasPrefix(path, "/api/v1/auth/sso/") || strings.HasPrefix(path, "/api/v1/public/") {
 		return true
 	}
 	switch path {

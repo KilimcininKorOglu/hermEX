@@ -1208,7 +1208,82 @@
     "respAccepted": "Kabul",
     "respDeclined": "Reddedildi",
     "optionalAttendees": "İsteğe bağlı katılımcılar",
-    "busyWorkingElsewhere": "Başka yerde çalışıyor"
+    "busyWorkingElsewhere": "Başka yerde çalışıyor",
+    "scheduling": {
+      "tabDetails": "Detaylar",
+      "tabAssistant": "Zamanlama Asistanı",
+      "durationMin": "Süre",
+      "addAttendeesHint": "Herkesin zaman çizelgesini görmek ve uygun zaman bulmak için katılımcı veya oda ekleyin.",
+      "outsideWorkHours": "Çalışma saati dışı",
+      "noData": "Veri yok",
+      "suggestedTimes": "Önerilen zamanlar",
+      "scheduleSelected": "Seçilen saatte etkinlik oluştur"
+    },
+    "export": {
+      "button": ".ics Dışa Aktar"
+    },
+    "import": {
+      "button": ".ics İçe Aktar",
+      "title": "Takvim İçe Aktar (.ics)",
+      "description": "Bir iCalendar (.ics) dosyasındaki etkinlikleri seçili takviminize aktarın.",
+      "fileLabel": "iCalendar (.ics) dosyası",
+      "conflictPolicy": "Çakışma kuralı (aynı UID)",
+      "policySkip": "Mevcut etkinlikleri atla",
+      "policyUpdate": "Daha yeniyse güncelle (SEQUENCE / DTSTAMP)",
+      "policyDuplicate": "Yeni etkinlik olarak çoğalt",
+      "preview": "Önizle",
+      "submit": "İçe Aktar",
+      "previewReady": "Önizleme hazır",
+      "success": "Takvim içe aktarıldı",
+      "failed": "Takvim içe aktarılamadı",
+      "total": "Toplam",
+      "created": "Oluşturulan",
+      "updated": "Güncellenen",
+      "skipped": "Atlanan"
+    },
+    "subscriptions": {
+      "button": "Abonelikler",
+      "title": "Harici Takvim Abonelikleri",
+      "description": "Salt-okunur harici webcal:// veya HTTPS iCalendar akışlarına abone olun.",
+      "namePlaceholder": "Ekip Tatilleri",
+      "urlLabel": "Feed URL (webcal:// veya https://)",
+      "subscribe": "Abone Ol",
+      "syncNow": "Şimdi sync et",
+      "empty": "Henüz harici takvim aboneliği yok.",
+      "added": "Abonelik eklendi",
+      "synced": "Abonelik senkronize edildi",
+      "deleted": "Abonelik silindi",
+      "failed": "Abonelik başarısız",
+      "disabledByAdmin": "Harici takvim abonelikleri yönetici tarafından devre dışı bırakıldı.",
+      "readOnly": "Abone olunan takvimler salt-okunurdur"
+    },
+    "publicShare": {
+      "button": "Paylaşım linki",
+      "title": "Genel Takvim Linkleri",
+      "description": "Harici misafirler için salt-okunur web ve .ics linkleri oluşturun. Özel etkinliklerin başlığı ve detayları her zaman gizlenir.",
+      "label": "Etiket",
+      "labelPlaceholder": "örn. Misafir Takvimi",
+      "detailLevel": "Detay seviyesi",
+      "detailAvailability": "Yalnızca uygunluk (Free/Busy)",
+      "detailLimited": "Sınırlı (Başlık ve Konum)",
+      "detailFull": "Tam detay (Özel etkinlikler hariç)",
+      "expiresAt": "Son geçerlilik tarihi (isteğe bağlı)",
+      "createLink": "Paylaşım linki oluştur",
+      "unnamed": "Paylaşılan Takvim",
+      "copyWeb": "Web Linkini Kopyala",
+      "copyICS": ".ics URL Kopyala",
+      "copied": "Link panoya kopyalandı",
+      "created": "Genel paylaşım linki oluşturuldu",
+      "rotated": "Paylaşım token yenilendi",
+      "revoked": "Paylaşım linki iptal edildi",
+      "rotate": "Token yenile",
+      "empty": "Henüz genel takvim linki yok.",
+      "disabledByAdmin": "Genel takvim paylaşımı yönetici tarafından devre dışı bırakıldı."
+    },
+    "publicView": {
+      "downloadICS": ".ics İndir",
+      "notFound": "Bu paylaşılan takvim linki geçersiz, devre dışı veya süresi dolmuş."
+    }
   },
   "filters": {
     "description": "Gelen postaları otomatik olarak sırala ve işle",

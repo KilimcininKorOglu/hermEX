@@ -177,6 +177,12 @@ type Directory interface {
 	SetFetchSettings(directory.FetchSettings) error
 	GetMigrationSettings() (directory.MigrationSettings, bool, error)
 	SetMigrationSettings(directory.MigrationSettings) error
+	GetCalendarSharingSettings() (directory.CalendarSharingSettings, bool, error)
+	SetCalendarSharingSettings(directory.CalendarSharingSettings) error
+	AdminListCalendarSubscriptions(limit int) ([]directory.CalendarSubscription, error)
+	DeleteCalendarSubscription(id int64, userEmail string) (bool, error)
+	AdminListCalendarPublicLinks(limit int) ([]directory.CalendarPublicLink, error)
+	DeleteCalendarPublicLink(id int64, userEmail string) (bool, error)
 	CreateMigrationJob(directory.MigrationJob) (int64, error)
 	GetMigrationJob(id int64) (directory.MigrationJob, bool, error)
 	ListMigrationJobs(domainIDs []int64, all bool, limit int) ([]directory.MigrationJob, error)
@@ -806,6 +812,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/ui/limits/passwordpolicy", s.handleUISavePasswordPolicy)
 	mux.HandleFunc("POST /admin/ui/limits/fetchpolicy", s.handleUISaveFetchPolicy)
 	mux.HandleFunc("POST /admin/ui/limits/migration", s.handleUISaveMigrationSettings)
+	mux.HandleFunc("POST /admin/ui/limits/calendar-sharing", s.handleUISaveCalendarSharing)
+	mux.HandleFunc("POST /admin/ui/limits/calendar-subscriptions/{id}/delete", s.handleUIDeleteCalendarSubscription)
+	mux.HandleFunc("POST /admin/ui/limits/calendar-public-links/{id}/delete", s.handleUIDeleteCalendarPublicLink)
+	mux.Handle("GET /admin/calendar-sharing", s.protect(s.requireSystem(s.handleGetCalendarSharingSettings)))
+	mux.Handle("PUT /admin/calendar-sharing", s.protect(s.requireSystem(s.handleSetCalendarSharingSettings)))
+	mux.Handle("GET /admin/calendar/subscriptions", s.protect(s.requireSystem(s.handleAdminListCalendarSubscriptions)))
+	mux.Handle("DELETE /admin/calendar/subscriptions/{id}", s.protect(s.requireSystem(s.handleAdminDeleteCalendarSubscription)))
+	mux.Handle("GET /admin/calendar/public-links", s.protect(s.requireSystem(s.handleAdminListCalendarPublicLinks)))
+	mux.Handle("DELETE /admin/calendar/public-links/{id}", s.protect(s.requireSystem(s.handleAdminDeleteCalendarPublicLink)))
 	mux.Handle("GET /admin/migration-settings", s.protect(s.requireSystem(s.handleGetMigrationSettings)))
 	mux.Handle("PUT /admin/migration-settings", s.protect(s.requireSystem(s.handleSetMigrationSettings)))
 	mux.Handle("GET /admin/migrations", s.protect(http.HandlerFunc(s.handleListMigrations)))

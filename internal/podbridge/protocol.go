@@ -27,6 +27,8 @@ const (
 	PathSentCopy = "/_internal/cluster/pod/sentcopy"
 	// PathFreeBusy queries remote calendar free/busy visibility for an attendee.
 	PathFreeBusy = "/_internal/cluster/pod/freebusy"
+	// PathPublicCalendar queries filtered public calendar events for a guest share token.
+	PathPublicCalendar = "/_internal/cluster/pod/public-calendar"
 	// PathMailTips queries remote OOF MailTips for a recipient.
 	PathMailTips = "/_internal/cluster/pod/mailtips"
 	// PathPhoto fetches a remote user's PrUserPhoto bytes.
@@ -130,11 +132,51 @@ type FreeBusyEvent struct {
 	Details   *FreeBusyDetails `json:"details,omitempty"`
 }
 
-// FreeBusyResp returns calendar events or access error ("denied", "not_found", etc.).
+// FreeBusyWorkHours carries a mailbox's configured working hours and time zone.
+type FreeBusyWorkHours struct {
+	Timezone    string `json:"timezone"`
+	StartMinute int    `json:"start_minute"`
+	EndMinute   int    `json:"end_minute"`
+	WorkDays    []int  `json:"work_days"`
+}
+
+// FreeBusyResp returns calendar events, working hours, or access error ("denied", "not_found", etc.).
 type FreeBusyResp struct {
-	Allowed bool            `json:"allowed"`
-	Error   string          `json:"error,omitempty"`
-	Events  []FreeBusyEvent `json:"events,omitempty"`
+	Allowed      bool               `json:"allowed"`
+	Error        string             `json:"error,omitempty"`
+	Events       []FreeBusyEvent    `json:"events,omitempty"`
+	WorkingHours *FreeBusyWorkHours `json:"working_hours,omitempty"`
+}
+
+// PublicCalendarReq requests a user's filtered public calendar items across pods.
+type PublicCalendarReq struct {
+	User        string    `json:"user"`
+	CalendarID  string    `json:"calendar_id"`
+	DetailLevel string    `json:"detail_level"`
+	Start       time.Time `json:"start"`
+	End         time.Time `json:"end"`
+}
+
+// PublicCalendarEvent represents one anonymized or detailed event returned to a guest viewer.
+type PublicCalendarEvent struct {
+	UID         string `json:"uid,omitempty"`
+	Subject     string `json:"subject,omitempty"`
+	Location    string `json:"location,omitempty"`
+	Description string `json:"description,omitempty"`
+	Start       string `json:"start"`
+	End         string `json:"end"`
+	AllDay      bool   `json:"all_day"`
+	BusyStatus  string `json:"busy_status"`
+	IsPrivate   bool   `json:"is_private,omitempty"`
+	IsRecurring bool   `json:"is_recurring,omitempty"`
+}
+
+// PublicCalendarResp carries rendered guest calendar items and optional raw iCalendar feed.
+type PublicCalendarResp struct {
+	CalendarName string                `json:"calendar_name"`
+	Timezone     string                `json:"timezone"`
+	Events       []PublicCalendarEvent `json:"events"`
+	RawICS       []byte                `json:"raw_ics,omitempty"`
 }
 
 // MailTipsReq queries active OOF tip for Target at NowUnix.
