@@ -1,6 +1,7 @@
 package oxcical
 
 import (
+	"slices"
 	"strings"
 	"time"
 )
@@ -143,12 +144,19 @@ func writeComponent(b *builder, c *icomp) {
 func renderIline(l iline) string {
 	var out []byte
 	out = append(out, l.name...)
-	for k, vals := range l.params {
-		for _, v := range vals {
-			out = append(out, ';')
-			out = append(out, k...)
-			out = append(out, '=')
-			out = append(out, v...)
+	if len(l.params) > 0 {
+		keys := make([]string, 0, len(l.params))
+		for k := range l.params {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		for _, k := range keys {
+			for _, v := range l.params[k] {
+				out = append(out, ';')
+				out = append(out, k...)
+				out = append(out, '=')
+				out = append(out, v...)
+			}
 		}
 	}
 	out = append(out, ':')

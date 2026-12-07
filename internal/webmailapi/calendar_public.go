@@ -365,12 +365,12 @@ func (s *Server) handleGetPublicCalendarICS(w http.ResponseWriter, r *http.Reque
 	}
 	sum := sha256.Sum256(resp.RawICS)
 	etag := `"` + hex.EncodeToString(sum[:8]) + `"`
-	if r.Header.Get("If-None-Match") == etag {
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Cache-Control", "private, max-age=60")
+	if strings.TrimSpace(r.Header.Get("If-None-Match")) == etag {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	w.Header().Set("ETag", etag)
-	w.Header().Set("Cache-Control", "private, max-age=60")
 	w.Header().Set("Content-Type", "text/calendar; charset=utf-8")
 	w.Header().Set("Content-Disposition", `inline; filename="`+safeICSFilename(resp.CalendarName, "public")+`"`)
 	w.WriteHeader(http.StatusOK)

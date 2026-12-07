@@ -84,15 +84,16 @@ func assertExpandedStreamOccurrences(t *testing.T, occs []StreamOccurrence) {
 }
 
 func TestParseCalendarStreamLimitAndExportDedup(t *testing.T) {
-	var b strings.Builder
-	b.WriteString("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n")
+	parts := make([]string, 0, MaxStreamEvents+4)
+	parts = append(parts, "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n")
 	for i := range MaxStreamEvents + 1 {
-		b.WriteString("BEGIN:VEVENT\r\n")
-		fmt.Fprintf(&b, "UID:ev-%d\r\n", i)
-		b.WriteString("DTSTART:20260401T100000Z\r\nDTEND:20260401T110000Z\r\nSUMMARY:X\r\nEND:VEVENT\r\n")
+		parts = append(parts,
+			"BEGIN:VEVENT\r\n",
+			fmt.Sprintf("UID:ev-%d\r\n", i),
+			"DTSTART:20260401T100000Z\r\nDTEND:20260401T110000Z\r\nSUMMARY:X\r\nEND:VEVENT\r\n")
 	}
-	b.WriteString("END:VCALENDAR\r\n")
-	if st, err := ParseCalendarStream([]byte(b.String())); err == nil || st != nil {
+	parts = append(parts, "END:VCALENDAR\r\n")
+	if st, err := ParseCalendarStream([]byte(strings.Join(parts, ""))); err == nil || st != nil {
 		t.Fatal("expected event cap error")
 	}
 
@@ -119,5 +120,42 @@ func TestParseCalendarStreamLimitAndExportDedup(t *testing.T) {
 	}
 	if strings.Count(text, "BEGIN:VEVENT") != 2 || !strings.Contains(text, "NAME:Team Feed") {
 		t.Fatalf("unexpected exported calendar:\n%s", text)
+	}
+}
+
+func TestExportCalendarDeterministicParameters(t *testing.T) {
+	ev := []byte(strings.Join([]string{
+		"BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//hermEX//Test//EN",
+		"BEGIN:VEVENT",
+		"UID:det-param-1",
+		"DTSTAMP:20260401T080000Z",
+		"DTSTART:20260401T100000Z",
+		"DTEND:20260401T110000Z",
+		"SUMMARY:Deterministic Parameters",
+		`ATTENDEE;CN="Bob";ROLE=REQ-PARTICIPANT;PARTSTAT=ACCEPTED;RSVP=TRUE:mailto:bob@example.test`,
+		"END:VEVENT",
+		"END:VCALENDAR",
+	}, "\r\n") + "\r\n")
+
+	sanitized, ok := SanitizePublicICS(ev, "full", false)
+	if !ok {
+		t.Fatal("SanitizePublicICS failed")
+	}
+	first, err := ExportCalendar("Calendar", [][]byte{sanitized})
+	if err != nil {
+		t.Fatalf("ExportCalendar: %v", err)
+	}
+	for i := range 30 {
+		sanN, okN := SanitizePublicICS(ev, "full", false)
+		if !okN {
+			t.Fatal("SanitizePublicICS failed")
+		}
+		got, err := ExportCalendar("Calendar", [][]byte{sanN})
+		if err != nil {
+			t.Fatalf("ExportCalendar(%d): %v", i, err)
+		}
+		if string(got) != string(first) {
+			t.Fatalf("non-deterministic parameter serialization at iteration %d:\nfirst:\n%s\ngot:\n%s", i, first, got)
+		}
 	}
 }
