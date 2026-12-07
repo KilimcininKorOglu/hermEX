@@ -312,8 +312,41 @@ func (s *Server) handleGetPublicCalendarJSON(w http.ResponseWriter, r *http.Requ
 		"timezone":     resp.Timezone,
 		"detailLevel":  effLevel,
 		"icsUrl":       "/cal/public/" + link.Token + ".ics",
-		"events":       resp.Events,
+		"events":       toPublicCalendarEventsJSON(resp.Events),
 	})
+}
+
+type publicCalendarEventJSON struct {
+	UID         string `json:"uid,omitempty"`
+	Subject     string `json:"subject,omitempty"`
+	Location    string `json:"location,omitempty"`
+	Description string `json:"description,omitempty"`
+	Start       string `json:"start"`
+	End         string `json:"end"`
+	AllDay      bool   `json:"allDay"`
+	BusyStatus  string `json:"busyStatus"`
+	IsPrivate   bool   `json:"isPrivate,omitempty"`
+	IsRecurring bool   `json:"isRecurring,omitempty"`
+}
+
+func toPublicCalendarEventsJSON(events []podbridge.PublicCalendarEvent) []publicCalendarEventJSON {
+	out := make([]publicCalendarEventJSON, 0, len(events))
+	for i := range events {
+		ev := events[i]
+		out = append(out, publicCalendarEventJSON{
+			UID:         ev.UID,
+			Subject:     ev.Subject,
+			Location:    ev.Location,
+			Description: ev.Description,
+			Start:       ev.Start,
+			End:         ev.End,
+			AllDay:      ev.AllDay,
+			BusyStatus:  ev.BusyStatus,
+			IsPrivate:   ev.IsPrivate,
+			IsRecurring: ev.IsRecurring,
+		})
+	}
+	return out
 }
 
 func (s *Server) handleGetPublicCalendarICS(w http.ResponseWriter, r *http.Request) {

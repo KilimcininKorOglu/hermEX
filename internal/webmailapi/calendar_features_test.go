@@ -124,6 +124,25 @@ func (f *fakeCalSharingDir) UpdateCalendarSubscriptionSync(id int64, u directory
 	return nil
 }
 
+func hasMaskedPrivateAndPublic(events []struct {
+	UID        string `json:"uid"`
+	Subject    string `json:"subject"`
+	BusyStatus string `json:"busyStatus"`
+	IsPrivate  bool   `json:"isPrivate"`
+}) bool {
+	var sawPublic, sawPriv bool
+	for i := range events {
+		ev := events[i]
+		if ev.Subject == "Public Workshop" && ev.BusyStatus != "" && !ev.IsPrivate {
+			sawPublic = true
+		}
+		if ev.IsPrivate && ev.Subject == "" {
+			sawPriv = true
+		}
+	}
+	return sawPublic && sawPriv
+}
+
 func (f *fakeCalSharingDir) DeleteCalendarSubscription(id int64, userEmail string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -546,17 +565,7 @@ func TestPublicCalendarSharePrivacyAndTokenLifecycle(t *testing.T) {
 	}
 
 	// Unauthenticated guest JSON request succeeds, shows public title, and MASKS private event!
-	guestReq := httptest.NewRequest(http.MethodGet, "/api/v1/public/calendar/"+created.Token, nil)
-	guestRec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(guestRec, guestReq)
-	wantStatus(t, "guest public calendar json", guestRec, http.StatusOK)
-	body := guestRec.Body.String()
-	if !strings.Contains(body, "Public Workshop") {
-		t.Fatalf("expected public event in guest json: %s", body)
-	}
-	if strings.Contains(body, "Secret Medical") || strings.Contains(body, "Secret Clinic") {
-		t.Fatalf("private event leaked on full public share: %s", body)
-	}
+	assertPublicGuestJSON(t, srv, created.Token)
 
 	// Guest .ics feed supports ETag + 304 and also scrubs private event.
 	icsReq := httptest.NewRequest(http.MethodGet, "/cal/public/"+created.Token+".ics", nil)
@@ -580,6 +589,32 @@ func TestPublicCalendarSharePrivacyAndTokenLifecycle(t *testing.T) {
 	oldRec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(oldRec, oldGuest)
 	wantStatus(t, "old token 404 after rotate", oldRec, http.StatusNotFound)
+}
+
+func assertPublicGuestJSON(t *testing.T, srv *Server, token string) {
+	t.Helper()
+	guestReq := httptest.NewRequest(http.MethodGet, "/api/v1/public/calendar/"+token, nil)
+	guestRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(guestRec, guestReq)
+	wantStatus(t, "guest public calendar json", guestRec, http.StatusOK)
+	body := guestRec.Body.String()
+	if !strings.Contains(body, "Public Workshop") || strings.Contains(body, "Secret Medical") || strings.Contains(body, "Secret Clinic") {
+		t.Fatalf("unexpected guest public json privacy/visibility: %s", body)
+	}
+	var guestPayload struct {
+		Events []struct {
+			UID        string `json:"uid"`
+			Subject    string `json:"subject"`
+			BusyStatus string `json:"busyStatus"`
+			IsPrivate  bool   `json:"isPrivate"`
+		} `json:"events"`
+	}
+	if err := json.Unmarshal(guestRec.Body.Bytes(), &guestPayload); err != nil {
+		t.Fatalf("unmarshal guest public json: %v", err)
+	}
+	if !hasMaskedPrivateAndPublic(guestPayload.Events) {
+		t.Fatalf("expected camelCase isPrivate masked item and public item, got: %s", body)
+	}
 }
 
 func seedPublicAndPrivateCalEvents(t *testing.T, st *objectstore.Store) {
