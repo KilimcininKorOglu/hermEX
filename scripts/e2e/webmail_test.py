@@ -1402,8 +1402,14 @@ def test_calendar_scheduling_import_subs_public(cfg: WebmailConfig, hdrs: dict[s
     finally:
         if link_id > 0:
             web_req(cfg.opener, cfg.base_url, f"/api/v1/calendar/public-links/{link_id}", "DELETE", headers=hdrs)
-        for uid in (pub_uid, priv_uid):
-            web_req(cfg.opener, cfg.base_url, f"/api/v1/calendar/events/{urllib.parse.quote(uid)}", "DELETE", headers=hdrs)
+        _, _, b_evs = web_req(
+            cfg.opener, cfg.base_url,
+            f"/api/v1/calendar/events?start={urllib.parse.quote(win_start)}&end={urllib.parse.quote(win_end)}",
+            headers=hdrs,
+        )
+        for ev in (parse_json_obj(b_evs) or {}).get("events") or []:
+            if isinstance(ev, dict) and tag in str(ev.get("summary") or "") and ev.get("uid"):
+                web_req(cfg.opener, cfg.base_url, f"/api/v1/calendar/events/{urllib.parse.quote(str(ev['uid']))}", "DELETE", headers=hdrs)
 
 
 def run_tests(args: argparse.Namespace) -> int:
