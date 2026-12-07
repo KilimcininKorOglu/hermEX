@@ -1942,3 +1942,48 @@ func (e *contractEnv) runBackupPolicyToolContracts(targetID int64) {
 	e.callOK("delete_backup_object", map[string]any{"id": targetID, "key": runObj.ObjectKey})
 	e.callOK("delete_backup_policy", map[string]any{"id": pID})
 }
+
+func TestMCPRevokePublicFolderPreservesAnyone(t *testing.T) {
+	env := newContractEnv(t)
+	tok, meta, err := env.dir.CreateMCPToken(env.sysID, "RevokeBugSysRW", directory.MCPScopeReadWrite, 0)
+	if err != nil || meta.ID == 0 {
+		t.Fatalf("CreateMCPToken: err=%v", err)
+	}
+	env.sess = connectMCPClient(t, env.ts.URL+"/admin/mcp", tok)
+	env.callOK("create_public_folder", map[string]any{"domain": "contract.test", "name": "RevokeBug"})
+	pfID := unmarshalFirstID(t, env.callOK("list_public_folders", map[string]any{"domain": "contract.test"}), "list_public_folders")
+	env.callOK("grant_public_folder", map[string]any{"domain": "contract.test", "folder_id": pfID, "grantee": "anyone", "rights": "reviewer"})
+	env.callOK("grant_public_folder", map[string]any{"domain": "contract.test", "folder_id": pfID, "grantee": "alice@contract.test", "rights": "editor"})
+	env.callOK("revoke_public_folder", map[string]any{"domain": "contract.test", "folder_id": pfID, "grantee": "alice@contract.test"})
+
+	var folders []publicFolderJSON
+	raw := env.callOK("list_public_folders", map[string]any{"domain": "contract.test"})
+	if err := json.Unmarshal([]byte(raw), &folders); err != nil {
+		t.Fatalf("unmarshal public folders: %v", err)
+	}
+	hasDefault, hasAlice := findPublicGrantFlags(folders, pfID, "alice@contract.test")
+	if !hasDefault {
+		t.Fatalf("revoking alice removed default ('anyone') grant: %+v", folders)
+	}
+	if hasAlice {
+		t.Fatalf("alice grant remained after revoke_public_folder: %+v", folders)
+	}
+	callMustFail(t, env.sess, "revoke_public_folder", map[string]any{"domain": "contract.test", "folder_id": pfID, "grantee": "missing@contract.test"})
+}
+
+func findPublicGrantFlags(folders []publicFolderJSON, fid int64, user string) (hasDefault, hasUser bool) {
+	for _, f := range folders {
+		if f.ID != fid {
+			continue
+		}
+		for _, g := range f.Grants {
+			if g.MemberID == 0 {
+				hasDefault = true
+			}
+			if strings.EqualFold(g.Name, user) {
+				hasUser = true
+			}
+		}
+	}
+	return hasDefault, hasUser
+}

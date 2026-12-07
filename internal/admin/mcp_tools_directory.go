@@ -9,7 +9,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"hermex/internal/directory"
+	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
+	"hermex/internal/publicfolder"
 )
 
 type mcpCreateAliasIn struct {
@@ -555,28 +557,58 @@ func (s *Server) mcpPublicFolderPerm(sess mcpSession, in mcpPublicFolderGrantIn,
 	if err != nil {
 		return errResult(err.Error()), nil
 	}
-	var rights uint32
-	if !revoke {
-		var ok bool
-		rights, ok = parseFolderRights(in.Rights)
-		if !ok {
-			return errResult("invalid rights value"), nil
-		}
+	if revoke {
+		return s.mcpRevokePublicFolderPerm(dd.Name, in.FolderID, in.Grantee)
+	}
+	rights, ok := parseFolderRights(in.Rights)
+	if !ok {
+		return errResult("invalid rights value"), nil
 	}
 	change, msg := s.publicGrantChange(dd.Name, in.Grantee, rights)
 	if msg != "" {
 		return errResult(msg), nil
 	}
-	if revoke {
-		change.Op = objectstore.PermRemove
-	}
 	if err := s.pub.Grant(dd.Name, in.FolderID, change); err != nil {
 		return errResult(err.Error()), nil
 	}
-	if revoke {
-		return textResult("public folder permission revoked"), nil
-	}
 	return textResult("public folder permission granted"), nil
+}
+
+func (s *Server) mcpRevokePublicFolderPerm(domain string, fid int64, rawGrantee string) (*mcp.CallToolResult, error) {
+	grantee := strings.ToLower(strings.TrimSpace(rawGrantee))
+	if grantee == "" {
+		return errResult("grantee is required"), nil
+	}
+	folders, err := s.pub.Folders(domain)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	memberID, found := resolvePublicMemberID(folders, fid, grantee)
+	if !found {
+		return errResult("grantee not found on public folder"), nil
+	}
+	change := objectstore.PermissionChange{Op: objectstore.PermRemove, MemberID: memberID}
+	if err := s.pub.Grant(domain, fid, change); err != nil {
+		return errResult(err.Error()), nil
+	}
+	return textResult("public folder permission revoked"), nil
+}
+
+func resolvePublicMemberID(folders []publicfolder.FolderWithGrants, fid int64, grantee string) (int64, bool) {
+	if grantee == anyoneGrantee || grantee == "default" {
+		return mapi.MemberIDDefault, true
+	}
+	for _, f := range folders {
+		if f.ID != fid {
+			continue
+		}
+		for _, g := range f.Grants {
+			if g.MemberID > 0 && strings.EqualFold(g.Name, grantee) {
+				return g.MemberID, true
+			}
+		}
+	}
+	return 0, false
 }
 
 func (s *Server) registerOrgRoleTools(srv *mcp.Server, sess mcpSession) {
