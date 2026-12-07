@@ -66,6 +66,30 @@ func (b *publicFolderBridge) CreateFolder(nodeID int, domain, name string) (int6
 	return resp.ID, nil
 }
 
+func (b *publicFolderBridge) CreateSubfolder(nodeID int, domain, caller string, parentFID *int64, name string) (int64, error) {
+	resp, err := b.client.PublicFolderCall(context.Background(), nodeID, PublicFolderReq{
+		Op:        "create_subfolder",
+		Domain:    domain,
+		Caller:    caller,
+		ParentFID: parentFID,
+		Name:      name,
+	})
+	if err != nil {
+		return 0, mapRemotePublicErr(err)
+	}
+	return resp.ID, nil
+}
+
+func (b *publicFolderBridge) RenameFolder(nodeID int, domain string, fid int64, newName string) error {
+	_, err := b.client.PublicFolderCall(context.Background(), nodeID, PublicFolderReq{
+		Op:     "rename_folder",
+		Domain: domain,
+		FID:    fid,
+		Name:   newName,
+	})
+	return mapRemotePublicErr(err)
+}
+
 func (b *publicFolderBridge) DeleteFolder(nodeID int, domain string, fid int64) error {
 	_, err := b.client.PublicFolderCall(context.Background(), nodeID, PublicFolderReq{
 		Op:     "delete_folder",
@@ -95,6 +119,9 @@ func mapRemotePublicErr(err error) error {
 	}
 	if strings.Contains(err.Error(), publicfolder.ErrStructuralFolder.Error()) {
 		return publicfolder.ErrStructuralFolder
+	}
+	if strings.Contains(err.Error(), publicfolder.ErrAccessDenied.Error()) {
+		return publicfolder.ErrAccessDenied
 	}
 	return err
 }

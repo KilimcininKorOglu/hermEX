@@ -22,10 +22,17 @@ var publicFolderCommands = []command{
 	},
 	{
 		name:    "create-public-folder",
-		args:    "<domain> <name>",
-		note:    "create a top-level public folder in a domain",
-		minArgs: 3, maxArgs: 3,
+		args:    "<domain> <name> [--parent=<id>]",
+		note:    "create a top-level or nested public folder in a domain",
+		minArgs: 3, maxArgs: 4,
 		run: runCreatePublicFolder,
+	},
+	{
+		name:    "rename-public-folder",
+		args:    "<domain> <folder-id> <new-name>",
+		note:    "rename a non-structural public folder in a domain",
+		minArgs: 4, maxArgs: 4,
+		run: runRenamePublicFolder,
 	},
 	{
 		name:    "delete-public-folder",
@@ -145,7 +152,11 @@ func runListPublicFolders(c *cmdContext) {
 	}
 	for fIdx := range folders {
 		f := folders[fIdx]
-		outf("Folder #%d: %s\n", f.ID, f.DisplayName)
+		if f.ParentID != nil {
+			outf("Folder #%d: %s (parent #%d)\n", f.ID, f.DisplayName, *f.ParentID)
+		} else {
+			outf("Folder #%d: %s\n", f.ID, f.DisplayName)
+		}
 		if len(f.Grants) == 0 {
 			outln("  (no permissions configured)")
 			continue
@@ -161,18 +172,61 @@ func runListPublicFolders(c *cmdContext) {
 	}
 }
 
+func parseCreatePublicFolderArgs(args []string) (domain, name string, parentID *int64, err error) {
+	domain = strings.ToLower(strings.TrimSpace(args[1]))
+	name = strings.TrimSpace(args[2])
+	if domain == "" || name == "" {
+		return "", "", nil, fmt.Errorf("domain and name are required")
+	}
+	if len(args) < 4 {
+		return domain, name, nil, nil
+	}
+	flag := strings.TrimSpace(args[3])
+	rawID, ok := strings.CutPrefix(flag, "--parent=")
+	if !ok {
+		return "", "", nil, fmt.Errorf("unknown flag %q (expected --parent=<id>)", flag)
+	}
+	id, parseErr := strconv.ParseInt(strings.TrimSpace(rawID), 10, 64)
+	if parseErr != nil || id <= 0 {
+		return "", "", nil, fmt.Errorf("invalid parent folder id %q", rawID)
+	}
+	return domain, name, &id, nil
+}
+
 func runCreatePublicFolder(c *cmdContext) {
-	domain := strings.ToLower(strings.TrimSpace(c.args[1]))
+	domain, name, parentID, err := parseCreatePublicFolderArgs(c.args)
+	if err != nil {
+		log.Fatalf("hermex-admin: create-public-folder: %v", err)
+	}
 	if err := requireDomain(c.dir, domain); err != nil {
 		log.Fatalf("hermex-admin: create-public-folder: %v", err)
 	}
-	name := strings.TrimSpace(c.args[2])
 	pub := c.publicFolder()
-	fid, err := pub.CreateFolder(domain, name)
+	fid, err := pub.CreateSubfolder(domain, parentID, name)
 	if err != nil {
 		log.Fatalf("hermex-admin: create-public-folder: %v", err)
 	}
 	outf("public folder %q created with id %d in domain %s\n", name, fid, domain)
+}
+
+func runRenamePublicFolder(c *cmdContext) {
+	domain := strings.ToLower(strings.TrimSpace(c.args[1]))
+	if err := requireDomain(c.dir, domain); err != nil {
+		log.Fatalf("hermex-admin: rename-public-folder: %v", err)
+	}
+	fid, err := strconv.ParseInt(c.args[2], 10, 64)
+	if err != nil || fid <= 0 {
+		log.Fatalf("hermex-admin: rename-public-folder: invalid folder-id %q", c.args[2])
+	}
+	newName := strings.TrimSpace(c.args[3])
+	if newName == "" {
+		log.Fatalf("hermex-admin: rename-public-folder: new-name is required")
+	}
+	pub := c.publicFolder()
+	if err := pub.RenameFolder(domain, fid, newName); err != nil {
+		log.Fatalf("hermex-admin: rename-public-folder: %v", err)
+	}
+	outf("public folder %d renamed to %q in domain %s\n", fid, newName, domain)
 }
 
 func runDeletePublicFolder(c *cmdContext) {

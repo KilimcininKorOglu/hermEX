@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"hermex/internal/directory"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 	"hermex/internal/publicfolder"
@@ -353,22 +354,30 @@ func (h *Handler) handlePublicFolder(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) buildPublicDispatch() map[string]func(PublicFolderReq) (PublicFolderResp, int, error) {
 	return map[string]func(PublicFolderReq) (PublicFolderResp, int, error){
-		"provision":     h.pubProvision,
-		"folders":       h.pubAdminFolders,
-		"visible":       h.pubVisible,
-		"create_folder": h.pubCreateFolder,
-		"delete_folder": h.pubDeleteFolder,
-		"grant":         h.pubGrant,
-		"list_msgs":     h.pubListMessages,
-		"get_raw":       h.pubGetRaw,
-		"append":        h.pubAppend,
-		"set_flag":      h.pubSetFlag,
-		"expunge":       h.pubExpunge,
-		"status":        h.pubStatus,
-		"list_perms":    h.pubListPerms,
-		"modify_perms":  h.pubModifyPerms,
-		"is_owner":      h.pubIsOwner,
-		"resolve_perm":  h.pubResolvePerm,
+		"provision":              h.pubProvision,
+		"folders":                h.pubAdminFolders,
+		"visible":                h.pubVisible,
+		"create_folder":          h.pubCreateFolder,
+		"create_subfolder":       h.pubCreateSubfolder,
+		"rename_folder":          h.pubRenameFolder,
+		"delete_folder":          h.pubDeleteFolder,
+		"grant":                  h.pubGrant,
+		"list_msgs":              h.pubListMessages,
+		"get_raw":                h.pubGetRaw,
+		"msg_meta":               h.pubMsgMeta,
+		"append":                 h.pubAppend,
+		"append_post":            h.pubAppendPost,
+		"update_post":            h.pubUpdatePost,
+		"move_msg":               h.pubMoveMsg,
+		"copy_msg":               h.pubCopyMsg,
+		"set_flag":               h.pubSetFlag,
+		"expunge":                h.pubExpunge,
+		"status":                 h.pubStatus,
+		"list_perms":             h.pubListPerms,
+		"modify_perms":           h.pubModifyPerms,
+		"modify_perms_recursive": h.pubModifyPermsRecursive,
+		"is_owner":               h.pubIsOwner,
+		"resolve_perm":           h.pubResolvePerm,
 	}
 }
 
@@ -424,6 +433,67 @@ func (h *Handler) pubCreateFolder(req PublicFolderReq) (PublicFolderResp, int, e
 		return PublicFolderResp{}, http.StatusBadRequest, err
 	}
 	return PublicFolderResp{ID: fid}, http.StatusOK, nil
+}
+
+func (h *Handler) pubCreateSubfolder(req PublicFolderReq) (PublicFolderResp, int, error) {
+	svc, err := h.requirePubSvc()
+	if err != nil {
+		return PublicFolderResp{}, http.StatusServiceUnavailable, err
+	}
+	if strings.TrimSpace(req.Caller) != "" && req.ParentFID != nil {
+		fid, cErr := svc.CreateSubfolderForCaller(req.Caller, *req.ParentFID, req.Name)
+		if errors.Is(cErr, publicfolder.ErrAccessDenied) {
+			return PublicFolderResp{}, http.StatusForbidden, cErr
+		}
+		if cErr != nil {
+			return PublicFolderResp{}, http.StatusBadRequest, cErr
+		}
+		return PublicFolderResp{ID: fid}, http.StatusOK, nil
+	}
+	fid, cErr := svc.CreateSubfolder(req.Domain, req.ParentFID, req.Name)
+	if cErr != nil {
+		return PublicFolderResp{}, http.StatusBadRequest, cErr
+	}
+	return PublicFolderResp{ID: fid}, http.StatusOK, nil
+}
+
+func (h *Handler) pubRenameFolder(req PublicFolderReq) (PublicFolderResp, int, error) {
+	svc, err := h.requirePubSvc()
+	if err != nil {
+		return PublicFolderResp{}, http.StatusServiceUnavailable, err
+	}
+	domain := req.Domain
+	if domain == "" && req.Caller != "" {
+		domain = directory.AddressDomain(req.Caller)
+	}
+	if strings.TrimSpace(req.Caller) != "" {
+		if ok, status, err := h.checkPubOwner(req); !ok {
+			return PublicFolderResp{}, status, err
+		}
+	}
+	if rErr := svc.RenameFolder(domain, req.FID, req.Name); rErr != nil {
+		return PublicFolderResp{}, http.StatusBadRequest, rErr
+	}
+	return PublicFolderResp{Exists: true}, http.StatusOK, nil
+}
+
+func (h *Handler) checkPubOwner(req PublicFolderReq) (bool, int, error) {
+	st, ok, err := h.openPubStore(req)
+	if err != nil {
+		return false, http.StatusInternalServerError, err
+	}
+	if !ok {
+		return false, http.StatusNotFound, errors.New("public store not found")
+	}
+	defer h.closeLogged(st, "podbridge.pub.close", req.Caller)
+	rights, rErr := st.ResolvePermission(req.FID, strings.ToLower(strings.TrimSpace(req.Caller)))
+	if rErr != nil {
+		return false, http.StatusInternalServerError, rErr
+	}
+	if rights&mapi.FrightsOwner == 0 {
+		return false, http.StatusForbidden, publicfolder.ErrAccessDenied
+	}
+	return true, http.StatusOK, nil
 }
 
 func (h *Handler) pubDeleteFolder(req PublicFolderReq) (PublicFolderResp, int, error) {
@@ -483,10 +553,16 @@ func (h *Handler) pubListMessages(req PublicFolderReq) (PublicFolderResp, int, e
 	}
 	out := make([]PublicFolderMsg, 0, len(msgs))
 	for _, m := range msgs {
-		out = append(out, PublicFolderMsg{
+		item := PublicFolderMsg{
 			UID: m.UID, MessageID: m.ID, Flags: uint32(m.Flags), ModSeq: 0,
 			InternalDate: m.InternalDate, Size: m.Size, Sender: m.Sender, Subject: m.Subject,
-		})
+			Preview: m.Preview, HasAttachments: m.HasAttachments,
+		}
+		if meta, mErr := st.MessagePostMeta(m.ID); mErr == nil {
+			item.Creator = meta.Creator
+			item.MessageClass = meta.MessageClass
+		}
+		out = append(out, item)
 	}
 	return PublicFolderResp{Exists: true, Messages: out}, http.StatusOK, nil
 }
@@ -504,6 +580,32 @@ func (h *Handler) pubGetRaw(req PublicFolderReq) (PublicFolderResp, int, error) 
 	return PublicFolderResp{Exists: true, RawB64: base64.StdEncoding.EncodeToString(raw)}, http.StatusOK, nil
 }
 
+func (h *Handler) pubMsgMeta(req PublicFolderReq) (PublicFolderResp, int, error) {
+	st, ok, err := h.openPubStore(req)
+	if err != nil || !ok {
+		return PublicFolderResp{}, http.StatusNotFound, errors.New("public store not found")
+	}
+	defer h.closeLogged(st, "podbridge.pub.close", req.Caller)
+	info, err := st.MessageByUID(req.FID, req.UID)
+	if err != nil {
+		return PublicFolderResp{Exists: false}, http.StatusOK, nil
+	}
+	meta, err := st.MessagePostMeta(info.ID)
+	if err != nil {
+		return PublicFolderResp{Exists: true, MessageID: info.ID}, http.StatusOK, nil
+	}
+	return PublicFolderResp{
+		Exists:        true,
+		MessageID:     info.ID,
+		Creator:       meta.Creator,
+		MessageClass:  meta.MessageClass,
+		ConvTopic:     meta.ConvTopic,
+		ConvIndexB64:  base64.StdEncoding.EncodeToString(meta.ConvIndex),
+		InternetMsgID: meta.InternetMsgID,
+		References:    meta.References,
+	}, http.StatusOK, nil
+}
+
 func (h *Handler) pubAppend(req PublicFolderReq) (PublicFolderResp, int, error) {
 	st, ok, err := h.openPubStore(req)
 	if err != nil || !ok {
@@ -518,7 +620,89 @@ func (h *Handler) pubAppend(req PublicFolderReq) (PublicFolderResp, int, error) 
 	if err != nil {
 		return PublicFolderResp{}, http.StatusInternalServerError, err
 	}
-	return PublicFolderResp{Exists: true, UID: info.UID, ID: info.ID}, http.StatusOK, nil
+	return PublicFolderResp{Exists: true, UID: info.UID, ID: info.ID, MessageID: info.ID}, http.StatusOK, nil
+}
+
+func (h *Handler) pubAppendPost(req PublicFolderReq) (PublicFolderResp, int, error) {
+	st, ok, err := h.openPubStore(req)
+	if err != nil || !ok {
+		return PublicFolderResp{}, http.StatusNotFound, errors.New("public store not found")
+	}
+	defer h.closeLogged(st, "podbridge.pub.close", req.Caller)
+	raw, err := base64.StdEncoding.DecodeString(req.RawB64)
+	if err != nil {
+		return PublicFolderResp{}, http.StatusBadRequest, err
+	}
+	var idx []byte
+	if req.ConvIndexB64 != "" {
+		decoded, dErr := base64.StdEncoding.DecodeString(req.ConvIndexB64)
+		if dErr != nil {
+			return PublicFolderResp{}, http.StatusBadRequest, dErr
+		}
+		idx = decoded
+	}
+	creator := req.Creator
+	if creator == "" {
+		creator = req.Caller
+	}
+	info, err := st.AppendPost(req.FID, raw, time.Now(), int64(req.Flags), objectstore.PostMeta{
+		CreatorEmail: creator,
+		ConvTopic:    req.ConvTopic,
+		ConvIndex:    idx,
+	})
+	if err != nil {
+		return PublicFolderResp{}, http.StatusInternalServerError, err
+	}
+	return PublicFolderResp{Exists: true, UID: info.UID, ID: info.ID, MessageID: info.ID}, http.StatusOK, nil
+}
+
+func (h *Handler) pubUpdatePost(req PublicFolderReq) (PublicFolderResp, int, error) {
+	st, ok, err := h.openPubStore(req)
+	if err != nil || !ok {
+		return PublicFolderResp{}, http.StatusNotFound, errors.New("public store not found")
+	}
+	defer h.closeLogged(st, "podbridge.pub.close", req.Caller)
+	raw, err := base64.StdEncoding.DecodeString(req.RawB64)
+	if err != nil {
+		return PublicFolderResp{}, http.StatusBadRequest, err
+	}
+	info, err := st.UpdatePost(req.FID, req.UID, raw, req.Caller)
+	if errors.Is(err, objectstore.ErrNotFound) {
+		return PublicFolderResp{Exists: false}, http.StatusOK, nil
+	}
+	if err != nil {
+		return PublicFolderResp{}, http.StatusInternalServerError, err
+	}
+	return PublicFolderResp{Exists: true, UID: info.UID, ID: info.ID, MessageID: info.ID}, http.StatusOK, nil
+}
+
+func (h *Handler) pubMoveMsg(req PublicFolderReq) (PublicFolderResp, int, error) {
+	return h.pubMoveOrCopyMsg(req, true)
+}
+
+func (h *Handler) pubCopyMsg(req PublicFolderReq) (PublicFolderResp, int, error) {
+	return h.pubMoveOrCopyMsg(req, false)
+}
+
+func (h *Handler) pubMoveOrCopyMsg(req PublicFolderReq, remove bool) (PublicFolderResp, int, error) {
+	st, ok, err := h.openPubStore(req)
+	if err != nil || !ok {
+		return PublicFolderResp{}, http.StatusNotFound, errors.New("public store not found")
+	}
+	defer h.closeLogged(st, "podbridge.pub.close", req.Caller)
+	var info objectstore.MessageInfo
+	if remove {
+		info, err = st.MoveMessage(req.FID, req.UID, req.DestFID)
+	} else {
+		info, err = st.CopyMessage(req.FID, req.UID, req.DestFID)
+	}
+	if errors.Is(err, objectstore.ErrNotFound) {
+		return PublicFolderResp{Exists: false}, http.StatusOK, nil
+	}
+	if err != nil {
+		return PublicFolderResp{}, http.StatusInternalServerError, err
+	}
+	return PublicFolderResp{Exists: true, UID: info.UID, ID: info.ID, MessageID: info.ID}, http.StatusOK, nil
 }
 
 func (h *Handler) pubSetFlag(req PublicFolderReq) (PublicFolderResp, int, error) {
@@ -607,6 +791,52 @@ func (h *Handler) pubModifyPerms(req PublicFolderReq) (PublicFolderResp, int, er
 		return PublicFolderResp{}, http.StatusBadRequest, err
 	}
 	return PublicFolderResp{Exists: true}, http.StatusOK, nil
+}
+
+func (h *Handler) pubModifyPermsRecursive(req PublicFolderReq) (PublicFolderResp, int, error) {
+	if req.Change == nil {
+		return PublicFolderResp{}, http.StatusBadRequest, errors.New("missing permission change")
+	}
+	st, ok, err := h.openPubStore(req)
+	if err != nil || !ok {
+		return PublicFolderResp{}, http.StatusNotFound, errors.New("public store not found")
+	}
+	defer h.closeLogged(st, "podbridge.pub.close", req.Caller)
+	folders, err := st.ListFolders()
+	if err != nil {
+		return PublicFolderResp{}, http.StatusInternalServerError, err
+	}
+	caller := strings.ToLower(strings.TrimSpace(req.Caller))
+	for _, subFID := range collectDescendantFIDs(folders, req.FID) {
+		if caller != "" {
+			rights, rErr := st.ResolvePermission(subFID, caller)
+			if rErr != nil || rights&mapi.FrightsOwner == 0 {
+				continue
+			}
+		}
+		if mErr := st.ModifyPermissions(subFID, false, []objectstore.PermissionChange{*req.Change}); mErr != nil {
+			return PublicFolderResp{}, http.StatusBadRequest, mErr
+		}
+	}
+	return PublicFolderResp{Exists: true}, http.StatusOK, nil
+}
+
+func collectDescendantFIDs(folders []objectstore.FolderInfo, root int64) []int64 {
+	children := make(map[int64][]int64)
+	for _, f := range folders {
+		if f.ParentID != nil {
+			children[*f.ParentID] = append(children[*f.ParentID], f.ID)
+		}
+	}
+	var out []int64
+	queue := append([]int64(nil), children[root]...)
+	for len(queue) > 0 {
+		id := queue[0]
+		queue = queue[1:]
+		out = append(out, id)
+		queue = append(queue, children[id]...)
+	}
+	return out
 }
 
 func (h *Handler) pubIsOwner(req PublicFolderReq) (PublicFolderResp, int, error) {

@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -29,9 +30,10 @@ type pubGrantView struct {
 
 // pubFolderView is one public folder with its grants, projected for the admin page.
 type pubFolderView struct {
-	ID     int64
-	Name   string
-	Grants []pubGrantView
+	ID       int64
+	ParentID *int64
+	Name     string
+	Grants   []pubGrantView
 }
 
 // publicFolderViews loads a domain's public folders and projects them for display,
@@ -51,7 +53,7 @@ func (s *Server) publicFolderViews(domain string) ([]pubFolderView, error) {
 			}
 			grants = append(grants, pubGrantView{MemberID: g.MemberID, Name: name, Level: rightsLevelName(g.Rights)})
 		}
-		out = append(out, pubFolderView{ID: f.ID, Name: f.DisplayName, Grants: grants})
+		out = append(out, pubFolderView{ID: f.ID, ParentID: f.ParentID, Name: f.DisplayName, Grants: grants})
 	}
 	return out, nil
 }
@@ -114,15 +116,51 @@ func (s *Server) handleUICreatePublicFolder(w http.ResponseWriter, r *http.Reque
 	}
 	domain := r.PostFormValue("domain")
 	name := strings.TrimSpace(r.PostFormValue("name"))
+	parentFID, parentOK := parseOptionalParentFID(r.PostFormValue("parent_fid"))
 	errMsg := ""
 	switch {
 	case domain == "":
 		errMsg = "publicFolders.selectDomainFirst"
 	case name == "":
 		errMsg = "publicFolders.enterName"
+	case !parentOK:
+		errMsg = "publicFolders.badParent"
 	default:
-		if _, err := s.pub.CreateFolder(domain, name); err != nil {
+		if _, err := s.pub.CreateSubfolder(domain, parentFID, name); err != nil {
 			errMsg = s.notice("publicFolders.createFailed", err)
+		}
+	}
+	s.renderPublicPanel(w, r, domain, csrfCookieValue(r), errMsg)
+}
+
+func parseOptionalParentFID(raw string) (*int64, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, true
+	}
+	v, err := strconv.ParseInt(trimmed, 10, 64)
+	if err != nil || v <= 0 {
+		return nil, false
+	}
+	return &v, true
+}
+
+func (s *Server) handleUIRenamePublicFolder(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.uiAuthorized(w, r); !ok {
+		return
+	}
+	domain := r.PostFormValue("domain")
+	fid, fidErr := strconv.ParseInt(r.PostFormValue("fid"), 10, 64)
+	name := strings.TrimSpace(r.PostFormValue("name"))
+	errMsg := ""
+	switch {
+	case fidErr != nil:
+		errMsg = s.notice("publicFolders.renameFailed", fidErr)
+	case name == "":
+		errMsg = "publicFolders.enterName"
+	default:
+		if err := s.pub.RenameFolder(domain, fid, name); err != nil {
+			errMsg = s.notice("publicFolders.renameFailed", err)
 		}
 	}
 	s.renderPublicPanel(w, r, domain, csrfCookieValue(r), errMsg)
@@ -242,9 +280,10 @@ func (s *Server) handleGetPublicFolders(w http.ResponseWriter, r *http.Request) 
 
 // publicFolderJSON is one public folder with its grants for the JSON API.
 type publicFolderJSON struct {
-	ID     int64              `json:"id"`
-	Name   string             `json:"name"`
-	Grants []folderMemberJSON `json:"grants"`
+	ID       int64              `json:"id"`
+	ParentID *int64             `json:"parent_id,omitempty"`
+	Name     string             `json:"name"`
+	Grants   []folderMemberJSON `json:"grants"`
 }
 
 // publicFoldersJSON projects the service folders to the JSON shape, naming each
@@ -256,7 +295,154 @@ func publicFoldersJSON(folders []publicfolder.FolderWithGrants) []publicFolderJS
 		for _, g := range f.Grants {
 			grants = append(grants, folderMemberJSON{MemberID: g.MemberID, Name: g.Name, Rights: g.Rights, Level: rightsLevelName(g.Rights)})
 		}
-		out = append(out, publicFolderJSON{ID: f.ID, Name: f.DisplayName, Grants: grants})
+		out = append(out, publicFolderJSON{ID: f.ID, ParentID: f.ParentID, Name: f.DisplayName, Grants: grants})
 	}
 	return out
+}
+
+func (s *Server) handleCreatePublicFolderREST(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Domain   string `json:"domain"`
+		ParentID *int64 `json:"parent_id,omitempty"`
+		Name     string `json:"name"`
+	}
+	if !decodePublicJSON(w, r, &in) {
+		return
+	}
+	domain := strings.ToLower(strings.TrimSpace(in.Domain))
+	name := strings.TrimSpace(in.Name)
+	if domain == "" || name == "" {
+		http.Error(w, "domain and name are required", http.StatusBadRequest)
+		return
+	}
+	fid, err := s.pub.CreateSubfolder(domain, in.ParentID, name)
+	if err != nil {
+		writePublicRESTErr(w, err)
+		return
+	}
+	writeJSONStatus(w, http.StatusCreated, map[string]any{
+		"id": fid, "domain": domain, "parent_id": in.ParentID, "name": name,
+	})
+}
+
+func (s *Server) handleRenamePublicFolderREST(w http.ResponseWriter, r *http.Request) {
+	fid, ok := parsePathInt64(w, r, "fid", "folder id")
+	if !ok {
+		return
+	}
+	var in struct {
+		Domain string `json:"domain"`
+		Name   string `json:"name"`
+	}
+	if !decodePublicJSON(w, r, &in) {
+		return
+	}
+	domain := strings.ToLower(strings.TrimSpace(in.Domain))
+	name := strings.TrimSpace(in.Name)
+	if domain == "" || name == "" {
+		http.Error(w, "domain and name are required", http.StatusBadRequest)
+		return
+	}
+	if err := s.pub.RenameFolder(domain, fid, name); err != nil {
+		writePublicRESTErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"id": fid, "domain": domain, "name": name})
+}
+
+func (s *Server) handleDeletePublicFolderREST(w http.ResponseWriter, r *http.Request) {
+	fid, ok := parsePathInt64(w, r, "fid", "folder id")
+	if !ok {
+		return
+	}
+	domain := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("domain")))
+	if domain == "" {
+		http.Error(w, "domain is required", http.StatusBadRequest)
+		return
+	}
+	if err := s.pub.DeleteFolder(domain, fid); err != nil {
+		writePublicRESTErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]bool{"deleted": true})
+}
+
+func (s *Server) handleGrantPublicFolderREST(w http.ResponseWriter, r *http.Request) {
+	fid, ok := parsePathInt64(w, r, "fid", "folder id")
+	if !ok {
+		return
+	}
+	var in struct {
+		Domain  string `json:"domain"`
+		Grantee string `json:"grantee"`
+		Rights  string `json:"rights"`
+	}
+	if !decodePublicJSON(w, r, &in) {
+		return
+	}
+	domain := strings.ToLower(strings.TrimSpace(in.Domain))
+	rights, rOK := parseFolderRights(in.Rights)
+	if domain == "" || !rOK {
+		http.Error(w, "valid domain and rights are required", http.StatusBadRequest)
+		return
+	}
+	change, msg := s.publicGrantChange(domain, in.Grantee, rights)
+	if msg != "" {
+		http.Error(w, msg, http.StatusBadRequest)
+		return
+	}
+	if err := s.pub.Grant(domain, fid, change); err != nil {
+		writePublicRESTErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]bool{"granted": true})
+}
+
+func (s *Server) handleRevokePublicFolderREST(w http.ResponseWriter, r *http.Request) {
+	fid, ok := parsePathInt64(w, r, "fid", "folder id")
+	if !ok {
+		return
+	}
+	domain := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("domain")))
+	grantee := strings.ToLower(strings.TrimSpace(r.PathValue("grantee")))
+	if domain == "" || grantee == "" {
+		http.Error(w, "domain and grantee are required", http.StatusBadRequest)
+		return
+	}
+	folders, err := s.pub.Folders(domain)
+	if err != nil {
+		writePublicRESTErr(w, err)
+		return
+	}
+	memberID, found := resolvePublicMemberID(folders, fid, grantee)
+	if !found {
+		http.Error(w, "grantee not found", http.StatusNotFound)
+		return
+	}
+	if err := s.pub.Grant(domain, fid, objectstore.PermissionChange{Op: objectstore.PermRemove, MemberID: memberID}); err != nil {
+		writePublicRESTErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]bool{"revoked": true})
+}
+
+func decodePublicJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
+func writePublicRESTErr(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, publicfolder.ErrStructuralFolder), errors.Is(err, publicfolder.ErrBadDomain):
+		http.Error(w, err.Error(), http.StatusBadRequest)
+	case errors.Is(err, objectstore.ErrNotProvisioned), errors.Is(err, objectstore.ErrNotFound):
+		http.Error(w, err.Error(), http.StatusNotFound)
+	case errors.Is(err, objectstore.ErrFolderExists):
+		http.Error(w, err.Error(), http.StatusConflict)
+	default:
+		http.Error(w, err.Error(), http.StatusBadRequest)
+	}
 }

@@ -163,6 +163,55 @@ type updateOptions struct {
 	suppress   bool
 }
 
+func openItemWithPublicPolicy(cache *storeCache, sess *session, id oxews.ItemID, isEdit bool) (*objectstore.Store, string) {
+	if id.Mailbox != publicMailboxToken {
+		need := mapi.FrightsDeleteAny
+		if isEdit {
+			need = mapi.FrightsEditAny
+		}
+		return cache.openForItem(sess, id, need)
+	}
+	st, _, _, code := cache.open(sess, id.Mailbox)
+	if code == codePublicAbsent {
+		return nil, "ErrorFolderNotFound"
+	}
+	if code != "" {
+		return nil, code
+	}
+	rights, err := st.ResolvePermission(id.FolderID, sess.user)
+	if err != nil {
+		return nil, "ErrorInternalServerError"
+	}
+	if !hasAnyOrOwnedRight(rights, isEdit) {
+		return nil, "ErrorAccessDenied"
+	}
+	if code := checkItemFolder(st, id); code != "" {
+		return nil, code
+	}
+	creator, err := st.MessageCreator(id.MessageID)
+	if err != nil {
+		return nil, "ErrorItemNotFound"
+	}
+	if !checkCreatorRights(rights, creator, sess.user, isEdit) {
+		return nil, "ErrorAccessDenied"
+	}
+	return st, ""
+}
+
+func hasAnyOrOwnedRight(rights uint32, isEdit bool) bool {
+	if isEdit {
+		return rights&(mapi.FrightsEditAny|mapi.FrightsEditOwned) != 0
+	}
+	return rights&(mapi.FrightsDeleteAny|mapi.FrightsDeleteOwned) != 0
+}
+
+func checkCreatorRights(rights uint32, creator, user string, isEdit bool) bool {
+	if isEdit {
+		return objectstore.CanEditMessage(rights, creator, user)
+	}
+	return objectstore.CanDeleteMessage(rights, creator, user)
+}
+
 // updateOne applies one ItemChange and returns its response message. An item of
 // the object store alone (a calendar item or occurrence) has no IMAP uid and is
 // edited by its object id.
@@ -172,7 +221,7 @@ func (s *Server) updateOne(cache *storeCache, sess *session, ch itemChangeReq, o
 		return itemError("ErrorInvalidRequest")
 	}
 	// The id self-encodes its mailbox; a delegated item is gated on edit access.
-	st, code := cache.openForItem(sess, id, mapi.FrightsEditAny)
+	st, code := openItemWithPublicPolicy(cache, sess, id, true)
 	if code != "" {
 		return itemError(code)
 	}
@@ -444,8 +493,8 @@ func (s *Server) deleteOne(cache *storeCache, sess *session, ref itemRef, req de
 	if err != nil {
 		return itemError("ErrorInvalidRequest")
 	}
-	// The id self-encodes its mailbox; a delegated item is gated on delete access.
-	st, code := cache.openForItem(sess, id, mapi.FrightsDeleteAny)
+	// The id self-encodes its mailbox; a delegated or public item is gated on delete access.
+	st, code := openItemWithPublicPolicy(cache, sess, id, false)
 	if code != "" {
 		return itemError(code)
 	}
@@ -460,10 +509,11 @@ func (s *Server) deleteOne(cache *storeCache, sess *session, ref itemRef, req de
 	return itemResponseMessage{ResponseClass: "Success", ResponseCode: "NoError"}
 }
 
-// deleteMessage deletes one indexed message: HardDelete and SoftDelete into the
-// Recoverable Items dumpster, anything else into Deleted Items.
+// deleteMessage deletes one indexed message: HardDelete and SoftDelete (plus any
+// public-folder item, since public stores have no private Deleted Items) go into
+// Recoverable Items; other deletes move to Deleted Items.
 func deleteMessage(st *objectstore.Store, id oxews.ItemID, deleteType string) error {
-	if deleteType == "HardDelete" || deleteType == "SoftDelete" {
+	if id.Mailbox == publicMailboxToken || deleteType == "HardDelete" || deleteType == "SoftDelete" {
 		return st.SoftDeleteMessage(id.FolderID, id.UID)
 	}
 	_, err := moveMessage(st, id.FolderID, id.UID, int64(mapi.PrivateFIDDeletedItems))
@@ -614,6 +664,10 @@ func checkMoveCopySource(cache *storeCache, sess *session, dest moveCopyDest, id
 	}
 	if srcOwn {
 		return checkItemFolder(srcSt, id)
+	}
+	if remove && id.Mailbox == publicMailboxToken {
+		_, code := openItemWithPublicPolicy(cache, sess, id, false)
+		return code
 	}
 	// A non-own source is gated on delete (move) or read (copy) of the source folder.
 	need := mapi.FrightsReadAny

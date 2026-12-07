@@ -155,7 +155,8 @@ func TestPublicFoldersRequiresSystem(t *testing.T) {
 	// The writes are refused too: a granted "anyone" right opens a folder to the
 	// whole domain.
 	for path, form := range map[string]url.Values{
-		"/admin/ui/public-folders/folder": {"domain": {"local.test"}, "name": {"Leak"}},
+		"/admin/ui/public-folders/folder":        {"domain": {"local.test"}, "name": {"Leak"}},
+		"/admin/ui/public-folders/folder/rename": {"domain": {"local.test"}, "fid": {"5"}, "name": {"LeakRename"}},
 		"/admin/ui/public-folders/grant": {"domain": {"local.test"}, "fid": {"5"}, "grantee": {"anyone"},
 			"rights": {rightsValue(mapi.RightsOwner)}},
 		"/admin/ui/public-folders/grant/remove":  {"domain": {"local.test"}, "fid": {"5"}, "memberID": {"0"}},
@@ -163,4 +164,129 @@ func TestPublicFoldersRequiresSystem(t *testing.T) {
 	} {
 		wantStatus(t, htmxPOST(t, ts, path, session, csrf, form), http.StatusForbidden, "org-admin "+path)
 	}
+	assertOrgAdminForbiddenREST(t, ts, session, csrf)
+}
+
+func assertOrgAdminForbiddenREST(t *testing.T, ts *httptest.Server, session, csrf string) {
+	t.Helper()
+	reqs := []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{"POST", "/admin/public-folders", `{"domain":"local.test","name":"Leak"}`},
+		{"PATCH", "/admin/public-folders/5", `{"domain":"local.test","name":"LeakRename"}`},
+		{"POST", "/admin/public-folders/5/grants", `{"domain":"local.test","grantee":"anyone","rights":"reviewer"}`},
+		{"DELETE", "/admin/public-folders/5/grants/anyone?domain=local.test", ""},
+		{"DELETE", "/admin/public-folders/5?domain=local.test", ""},
+	}
+	for _, r := range reqs {
+		wantStatus(t, authedReq(t, ts, r.method, r.path, session, csrf, r.body), http.StatusForbidden, "org-admin "+r.method+" "+r.path)
+	}
+}
+
+func pubFolderParentByName(t *testing.T, ts *httptest.Server, session, name string) (int64, *int64) {
+	t.Helper()
+	resp := authedGET(t, ts, "/admin/public-folders?domain=local.test", session)
+	defer closeBody(t, resp.Body)
+	var folders []struct {
+		ID       int64  `json:"id"`
+		ParentID *int64 `json:"parent_id"`
+		Name     string `json:"name"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&folders); err != nil {
+		t.Fatalf("decode public-folders JSON: %v", err)
+	}
+	for _, f := range folders {
+		if f.Name == name {
+			return f.ID, f.ParentID
+		}
+	}
+	t.Fatalf("folder %q not in JSON list %+v", name, folders)
+	return 0, nil
+}
+
+// TestPublicFoldersUISubfolderAndRename verifies UI subfolder creation with
+// parent_fid and UI in-place rename.
+func TestPublicFoldersUISubfolderAndRename(t *testing.T) {
+	d := pubFoldersDir()
+	ts := adminServer(t, d)
+	session, csrf := loginCookies(t, ts)
+
+	wantBody(t, htmxPOST(t, ts, "/admin/ui/public-folders/folder", session, csrf,
+		url.Values{"domain": {"local.test"}, "name": {"Engineering"}}), http.StatusOK, "create parent")
+	parentID := pubFolderID(t, ts, session, "Engineering")
+
+	subResp := wantBody(t, htmxPOST(t, ts, "/admin/ui/public-folders/folder", session, csrf,
+		url.Values{
+			"domain":     {"local.test"},
+			"parent_fid": {strconv.FormatInt(parentID, 10)},
+			"name":       {"RFCs"},
+		}), http.StatusOK, "create subfolder")
+	wantContains(t, subResp, "<h3>RFCs", "subfolder heading appears")
+	subID, gotParent := pubFolderParentByName(t, ts, session, "RFCs")
+	if gotParent == nil || *gotParent != parentID {
+		t.Fatalf("subfolder parent_id = %v, want %d", gotParent, parentID)
+	}
+
+	renamed := wantBody(t, htmxPOST(t, ts, "/admin/ui/public-folders/folder/rename", session, csrf,
+		url.Values{
+			"domain": {"local.test"},
+			"fid":    {strconv.FormatInt(subID, 10)},
+			"name":   {"Architecture"},
+		}), http.StatusOK, "rename subfolder")
+	wantContains(t, renamed, "<h3>Architecture", "renamed folder appears")
+	wantNotContains(t, renamed, "<h3>RFCs", "old subfolder name disappears")
+	gotID, gotParentAfter := pubFolderParentByName(t, ts, session, "Architecture")
+	if gotID != subID || gotParentAfter == nil || *gotParentAfter != parentID {
+		t.Fatalf("after rename id=%d parent=%v, want id=%d parent=%d", gotID, gotParentAfter, subID, parentID)
+	}
+}
+
+// TestPublicFoldersRESTLifecycle exercises the 5 system-admin REST endpoints for
+// public folders and ACLs against a real domain store.
+func TestPublicFoldersRESTLifecycle(t *testing.T) {
+	d := pubFoldersDir()
+	ts := adminServer(t, d)
+	session, csrf := loginCookies(t, ts)
+
+	rootBody := wantBody(t, authedReq(t, ts, "POST", "/admin/public-folders", session, csrf,
+		`{"domain":"local.test","name":"Projects"}`), http.StatusCreated, "REST create root")
+	var rootOut struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(rootBody), &rootOut); err != nil || rootOut.ID <= 0 {
+		t.Fatalf("decode root create: %v body=%s", err, rootBody)
+	}
+
+	subReq := `{"domain":"local.test","parent_id":` + strconv.FormatInt(rootOut.ID, 10) + `,"name":"Alpha"}`
+	subBody := wantBody(t, authedReq(t, ts, "POST", "/admin/public-folders", session, csrf, subReq),
+		http.StatusCreated, "REST create subfolder")
+	var subOut struct {
+		ID       int64  `json:"id"`
+		ParentID *int64 `json:"parent_id"`
+	}
+	if err := json.Unmarshal([]byte(subBody), &subOut); err != nil || subOut.ParentID == nil || *subOut.ParentID != rootOut.ID {
+		t.Fatalf("decode subfolder create: %v body=%s", err, subBody)
+	}
+
+	wantStatus(t, authedReq(t, ts, "PATCH", "/admin/public-folders/"+strconv.FormatInt(subOut.ID, 10), session, csrf,
+		`{"domain":"local.test","name":"Beta"}`), http.StatusOK, "REST rename")
+	gotID, _ := pubFolderParentByName(t, ts, session, "Beta")
+	if gotID != subOut.ID {
+		t.Fatalf("renamed id = %d, want %d", gotID, subOut.ID)
+	}
+
+	grantPath := "/admin/public-folders/" + strconv.FormatInt(subOut.ID, 10) + "/grants"
+	wantStatus(t, authedReq(t, ts, "POST", grantPath, session, csrf,
+		`{"domain":"local.test","grantee":"anyone","rights":"reviewer"}`), http.StatusOK, "REST grant anyone")
+	wantStatus(t, authedReq(t, ts, "POST", grantPath, session, csrf,
+		`{"domain":"local.test","grantee":"poster@local.test","rights":"editor"}`), http.StatusOK, "REST grant poster")
+	wantStatus(t, authedReq(t, ts, "DELETE", grantPath+"/poster@local.test?domain=local.test", session, csrf, ""),
+		http.StatusOK, "REST revoke poster")
+
+	wantStatus(t, authedReq(t, ts, "DELETE", "/admin/public-folders/"+strconv.FormatInt(subOut.ID, 10)+"?domain=local.test",
+		session, csrf, ""), http.StatusOK, "REST delete subfolder")
+	wantStatus(t, authedReq(t, ts, "DELETE", "/admin/public-folders/"+strconv.FormatInt(rootOut.ID, 10)+"?domain=local.test",
+		session, csrf, ""), http.StatusOK, "REST delete parent")
 }

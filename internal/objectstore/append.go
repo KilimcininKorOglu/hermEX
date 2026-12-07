@@ -56,31 +56,17 @@ type MessageInfo struct {
 // the exact RFC822 size IMAP reports for the message. It returns the message's
 // index metadata, including its allocated UID.
 func (s *Store) AppendMessage(folderID int64, raw []byte, internalDate time.Time, flags int64) (info MessageInfo, err error) {
-	// Every error exit here is a real store failure (a conversion, SQL, or IO
-	// error), there is no benign not-found path on the write side, so report
-	// any of them under the store subsystem.
-	defer func() {
-		if err != nil {
-			s.logStoreError("append", err)
-		}
-	}()
-	resolver := oxcmail.Options{
-		Resolver: s.GetNamedPropIDs,
-		// The served form carries the promoted header fields back out.
-		PropName: s.NamedPropName,
-		// A TNEF part carries named properties its sender chose.
+	return s.appendWithOverlay(folderID, raw, internalDate, flags, nil)
+}
+
+func (s *Store) mailImportOptions(internalDate time.Time) oxcmail.Options {
+	return oxcmail.Options{
+		Resolver:        s.GetNamedPropIDs,
+		PropName:        s.NamedPropName,
 		ForeignResolver: s.GetForeignNamedPropIDs,
-		// A received vCard is stored as an attached contact, and the served form
-		// sends that contact back out as a vCard.
 		ContactFromCard: oxvcard.CardContact,
 		ContactCard:     oxvcard.EmbeddedCard,
-		// A message without a Date header is dated when it arrived, which for an
-		// IMAP APPEND is the internal date the client named, not the append time.
-		ArrivalTime: internalDate,
-		// A delivered meeting request/response carries its appointment as a
-		// text/calendar part; bridge to the iCalendar converter (oxcmail cannot
-		// import it directly without a cycle) so Import overlays the scheduling
-		// class and appointment properties onto the stored message.
+		ArrivalTime:     internalDate,
 		CalendarImporter: func(ical []byte) (mapi.PropertyValues, error) {
 			var zones oxcical.ZoneLosses
 			m, err := oxcical.Import(ical, oxcical.Options{
@@ -95,19 +81,27 @@ func (s *Store) AppendMessage(folderID int64, raw []byte, internalDate time.Time
 			return m.Props, nil
 		},
 	}
+}
 
+func (s *Store) appendWithOverlay(folderID int64, raw []byte, internalDate time.Time, flags int64, overlay func(*oxcmail.Message)) (info MessageInfo, err error) {
+	defer func() {
+		if err != nil {
+			s.logStoreError("append", err)
+		}
+	}()
+	resolver := s.mailImportOptions(internalDate)
 	msg, err := oxcmail.Import(raw, resolver)
 	if err != nil {
 		return MessageInfo{}, fmt.Errorf("objectstore: import: %w", err)
 	}
-	// Delivery stamps the delivery time when the message does not carry one.
 	if !msg.Props.Has(mapi.PrMessageDeliveryTime) {
 		msg.Props.Set(mapi.PrMessageDeliveryTime, mapi.UnixToNTTime(internalDate))
 	}
-	// An append marked \Seen stores a read message and one marked \Draft an unsent
-	// one, so what every non-IMAP protocol reads agrees with the index row.
 	if bits := appendMsgFlags(flags); bits != 0 {
 		addMessageFlags(&msg.Props, bits)
+	}
+	if overlay != nil {
+		overlay(msg)
 	}
 
 	eid, err := s.CreateMessage(folderID, msg)
@@ -129,15 +123,7 @@ func (s *Store) AppendMessage(folderID int64, raw []byte, internalDate time.Time
 	if err != nil {
 		return MessageInfo{}, err
 	}
-	// Re-publish now the IMAP index row exists. CreateMessage already published a
-	// "create" for the object store (which MAPI/EWS diff), but the message is not
-	// visible to IMAP/EAS until indexed here, so a consumer woken by that earlier
-	// event would not yet see it. This second wake fires once the index is in place.
 	s.publishChange("create", 0, mid)
-	// Every projection the index row holds is repeated here, so the returned row is
-	// the same row ListMessages would read back. A field left at its zero value is
-	// not "unknown" to a caller, it reads as "this message carries no attachment"
-	// and "this message has no preview", and the caller renders that.
 	return MessageInfo{
 		ID: eid,
 		// #nosec G115 -- an IMAP UID is a 32-bit counter kept in SQLite's signed 64-bit column

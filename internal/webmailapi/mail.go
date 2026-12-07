@@ -239,6 +239,11 @@ type mailDetailJSON struct {
 	ReceiptRequested bool          `json:"receiptRequested,omitempty"`
 	BIMI             *bimiJSON     `json:"bimi,omitempty"`
 	Auth             *mailAuthJSON `json:"auth,omitempty"`
+	Creator          string        `json:"creator,omitempty"`
+	MessageClass     string        `json:"messageClass,omitempty"`
+	CanEdit          bool          `json:"canEdit,omitempty"`
+	CanDelete        bool          `json:"canDelete,omitempty"`
+	CanReply         bool          `json:"canReply,omitempty"`
 }
 
 // handleMailMessage returns a single message's full detail and marks it read.

@@ -755,29 +755,13 @@ func (s *Store) copyMessage(src int64, uid uint32, dst int64) error {
 }
 
 // MoveMessage moves a message from the src folder to dst by copying its raw
-// content, date, and flags into dst and deleting the source. It returns the
-// destination copy's info, whose UID is the new per-folder server id.
+// content, date, flags, categories, and post metadata into dst and deleting the
+// source. It returns the destination copy's info, whose UID is the new
+// per-folder server id.
 func (s *Store) MoveMessage(src int64, uid uint32, dst int64) (MessageInfo, error) {
-	m, err := s.MessageByUID(src, uid)
+	info, err := s.CopyMessage(src, uid, dst)
 	if err != nil {
 		return MessageInfo{}, err
-	}
-	raw, err := s.GetMessageRaw(src, uid)
-	if err != nil {
-		return MessageInfo{}, err
-	}
-	cats, catErr := s.GetCategories(m.ID)
-	if catErr != nil {
-		s.logStoreError("move.getcategories", catErr)
-	}
-	info, err := s.AppendMessage(dst, raw, m.InternalDate, m.Flags)
-	if err != nil {
-		return MessageInfo{}, err
-	}
-	if catErr == nil && len(cats) > 0 {
-		if setErr := s.SetCategories(info.ID, cats); setErr != nil {
-			s.logStoreError("move.setcategories", setErr)
-		}
 	}
 	if err := s.DeleteMessage(src, uid); err != nil {
 		return MessageInfo{}, err

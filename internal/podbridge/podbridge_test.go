@@ -9,6 +9,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"errors"
 	"io"
 	"math/big"
@@ -391,4 +392,53 @@ func assertTarGzContains(t *testing.T, tgz *bytes.Buffer, wantSuffix string) {
 		}
 	}
 	t.Fatalf("backup tar.gz stream missing %s", wantSuffix)
+}
+
+func TestPublicFolderRemotePostEditMoveAndSubfolder(t *testing.T) {
+	ctx := context.Background()
+	bh := newBridgeHarness(t, 1)
+	if err := bh.client.PublicFolderCallProvisionForTest(ctx, 1, "hermex.test"); err != nil {
+		t.Fatalf("provision failed: %v", err)
+	}
+	pub := publicfolder.New(bridgePaths{root: bh.root})
+	pub.SetBridge(NewPublicFolderBridge(bh.client))
+
+	rootFID, err := pub.CreateFolder("hermex.test", "Announcements")
+	mustBridgeOK(t, "CreateFolder", err)
+	mustBridgeOK(t, "Grant owner", pub.Grant("hermex.test", rootFID, objectstore.PermissionChange{
+		Op: objectstore.PermAdd, Username: "bob@hermex.test", Rights: mapi.RightsOwner,
+	}))
+	subFID, err := pub.CreateSubfolder("hermex.test", &rootFID, "Engineering")
+	mustBridgeOK(t, "CreateSubfolder", err)
+	mustBridgeOK(t, "RenameFolder", pub.RenameFolder("hermex.test", subFID, "Platform"))
+
+	raw := base64.StdEncoding.EncodeToString([]byte("From: bob@hermex.test\r\nSubject: Hi\r\n\r\nBody\r\n"))
+	appResp, err := bh.client.PublicFolderCall(ctx, 1, PublicFolderReq{
+		Op: "append_post", Domain: "hermex.test", Caller: "bob@hermex.test", FID: rootFID, RawB64: raw,
+	})
+	mustBridgeOK(t, "append_post", err)
+	metaResp, err := bh.client.PublicFolderCall(ctx, 1, PublicFolderReq{
+		Op: "msg_meta", Domain: "hermex.test", Caller: "bob@hermex.test", FID: rootFID, UID: appResp.UID,
+	})
+	mustBridgeOK(t, "msg_meta", err)
+	if metaResp.MessageClass != "IPM.Post" || metaResp.Creator != "bob@hermex.test" {
+		t.Fatalf("msg_meta mismatch: %+v", metaResp)
+	}
+	editedRaw := base64.StdEncoding.EncodeToString([]byte("From: bob@hermex.test\r\nSubject: Hi2\r\n\r\nUpdated\r\n"))
+	updResp, err := bh.client.PublicFolderCall(ctx, 1, PublicFolderReq{
+		Op: "update_post", Domain: "hermex.test", Caller: "bob@hermex.test", FID: rootFID, UID: appResp.UID, RawB64: editedRaw,
+	})
+	mustBridgeOK(t, "update_post", err)
+	mvResp, err := bh.client.PublicFolderCall(ctx, 1, PublicFolderReq{
+		Op: "move_msg", Domain: "hermex.test", Caller: "bob@hermex.test", FID: rootFID, UID: updResp.UID, DestFID: subFID,
+	})
+	mustBridgeOK(t, "move_msg", err)
+	if !mvResp.Exists || mvResp.UID == 0 {
+		t.Fatalf("move_msg response unexpected: %+v", mvResp)
+	}
+}
+
+func (c *Client) PublicFolderCallProvisionForTest(ctx context.Context, nodeID int, domain string) error {
+	_, err := c.PublicFolderCall(ctx, nodeID, PublicFolderReq{Op: "provision", Domain: domain})
+	return err
 }

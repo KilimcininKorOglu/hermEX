@@ -134,3 +134,29 @@ func TestNormalizeSubject(t *testing.T) {
 		}
 	}
 }
+
+func TestChildIndexAppendsResponseBlocks(t *testing.T) {
+	t0 := time.Unix(1718200000, 0)
+	root := Index(ID([]byte("Message-Id: <root@x>\r\nSubject: Topic\r\n\r\nbody\r\n")), t0)
+	reply1 := ChildIndex(root, t0.Add(10*time.Second))
+	if len(reply1) != 27 {
+		t.Fatalf("reply1 len = %d, want 27", len(reply1))
+	}
+	if !bytes.Equal(reply1[:22], root) {
+		t.Error("reply1 must preserve 22-byte root header")
+	}
+	if reply1[26]&0x0f != 0 {
+		t.Errorf("reply1 seq = %d, want 0", reply1[26]&0x0f)
+	}
+	reply2 := ChildIndex(reply1, t0.Add(2*time.Minute))
+	if len(reply2) != 32 {
+		t.Fatalf("reply2 len = %d, want 32", len(reply2))
+	}
+	if reply2[31]&0x0f != 1 {
+		t.Errorf("reply2 seq = %d, want 1", reply2[31]&0x0f)
+	}
+	short := ChildIndex([]byte{0x01, 0x02}, t0)
+	if len(short) != 27 {
+		t.Fatalf("short fallback len = %d, want 27", len(short))
+	}
+}

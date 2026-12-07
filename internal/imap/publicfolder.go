@@ -13,6 +13,7 @@ import (
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 	"hermex/internal/podbridge"
+	"hermex/internal/publicfolder"
 )
 
 // The public folders shared namespace (RFC 2342). hermEX's IMAP hierarchy uses
@@ -83,10 +84,9 @@ type publicFolderMatch struct {
 	rights uint32
 }
 
-// resolvePublicFolder finds a top-level public folder by name in the caller's
-// domain store and returns it with the caller's effective rights, but only when
-// the caller may at least see it (FrightsVisible). v1 public folders are a flat
-// set directly under the IPM subtree, so a name with a further "/" never matches.
+// resolvePublicFolder finds a public folder by relative path ("Team" or
+// "Team/Sub") in the caller's domain store and returns it with the caller's
+// effective rights, only when the caller may see it (FrightsVisible).
 func (c *conn) resolvePublicFolder(sub string) *publicFolderMatch {
 	st, ok := c.openPub()
 	if !ok {
@@ -96,8 +96,9 @@ func (c *conn) resolvePublicFolder(sub string) *publicFolderMatch {
 	if err != nil {
 		return nil
 	}
+	paths := publicFolderPaths(all)
 	for _, f := range all {
-		if f.ParentID != nil || f.DisplayName != sub {
+		if paths[f.ID] != sub {
 			continue
 		}
 		rights, err := st.ResolvePermission(f.ID, c.user)
@@ -107,6 +108,46 @@ func (c *conn) resolvePublicFolder(sub string) *publicFolderMatch {
 		return &publicFolderMatch{info: f, rights: rights}
 	}
 	return nil
+}
+
+func publicFolderPaths(folders []objectstore.FolderInfo) map[int64]string {
+	byID := make(map[int64]objectstore.FolderInfo, len(folders))
+	for _, f := range folders {
+		byID[f.ID] = f
+	}
+	out := make(map[int64]string, len(folders))
+	var build func(id int64, depth int) string
+	build = func(id int64, depth int) string {
+		if p, ok := out[id]; ok {
+			return p
+		}
+		f, ok := byID[id]
+		if !ok || depth > len(byID) {
+			return ""
+		}
+		if f.ParentID == nil {
+			out[id] = f.DisplayName
+			return f.DisplayName
+		}
+		if parentPath := build(*f.ParentID, depth+1); parentPath != "" {
+			out[id] = parentPath + hierarchySep + f.DisplayName
+			return out[id]
+		}
+		out[id] = f.DisplayName
+		return f.DisplayName
+	}
+	for _, f := range folders {
+		build(f.ID, 0)
+	}
+	return out
+}
+
+func remotePublicFolderPaths(folders []publicfolder.Folder) map[int64]string {
+	infos := make([]objectstore.FolderInfo, len(folders))
+	for i, f := range folders {
+		infos[i] = objectstore.FolderInfo{ID: f.ID, ParentID: f.ParentID, DisplayName: f.DisplayName}
+	}
+	return publicFolderPaths(infos)
 }
 
 func (c *conn) remotePubNodeID() (int, string, bool) {
@@ -129,24 +170,161 @@ func (c *conn) remotePublicCall(nodeID int, req podbridge.PublicFolderReq) (podb
 }
 
 func (c *conn) findRemotePublicFolder(nodeID int, domain, sub string) *publicFolderMatch {
-	if strings.Contains(sub, "/") {
-		return nil
-	}
 	resp, err := c.remotePublicCall(nodeID, podbridge.PublicFolderReq{
 		Op: "visible", Domain: domain, Caller: c.user,
 	})
 	if err != nil {
 		return nil
 	}
+	paths := remotePublicFolderPaths(resp.Folders)
 	for _, f := range resp.Folders {
-		if f.DisplayName == sub {
+		if paths[f.ID] == sub {
 			return &publicFolderMatch{
-				info:   objectstore.FolderInfo{ID: f.ID, DisplayName: f.DisplayName},
+				info:   objectstore.FolderInfo{ID: f.ID, ParentID: f.ParentID, DisplayName: f.DisplayName},
 				rights: f.Rights,
 			}
 		}
 	}
 	return nil
+}
+
+func (c *conn) lookupPublicFolder(sub string) *publicFolderMatch {
+	if sub == "" {
+		return nil
+	}
+	if nodeID, domain, remote := c.remotePubNodeID(); remote {
+		return c.findRemotePublicFolder(nodeID, domain, sub)
+	}
+	return c.resolvePublicFolder(sub)
+}
+
+func isPublicRenameTarget(to string) bool {
+	_, ok := isPublicName(strings.TrimSuffix(to, hierarchySep))
+	return ok
+}
+
+func splitPublicPath(sub string) (parentSub, leaf string) {
+	idx := strings.LastIndex(sub, hierarchySep)
+	if idx < 0 {
+		return "", sub
+	}
+	return sub[:idx], sub[idx+len(hierarchySep):]
+}
+
+func (c *conn) cmdCreatePublic(tag, sub string) {
+	if errText := c.runPublicCreate(sub); errText != "" {
+		c.no(tag, errText)
+		return
+	}
+	c.ok(tag, "CREATE completed")
+}
+
+func (c *conn) runPublicCreate(sub string) string {
+	if c.srv == nil || c.srv.Pub == nil {
+		return "[NOPERM] public folders unavailable"
+	}
+	parentSub, leaf := splitPublicPath(sub)
+	if sub == "" || parentSub == "" || leaf == "" {
+		return "[NOPERM] top-level public folders require an administrator"
+	}
+	parent := c.lookupPublicFolder(parentSub)
+	if parent == nil {
+		return "[TRYCREATE] parent public folder does not exist"
+	}
+	if c.lookupPublicFolder(sub) != nil {
+		return "mailbox already exists"
+	}
+	return c.createPublicSubfolder(parent.info.ID, leaf)
+}
+
+func (c *conn) createPublicSubfolder(parentFID int64, leaf string) string {
+	fid, err := c.srv.Pub.CreateSubfolderForCaller(c.user, parentFID, leaf)
+	switch {
+	case errors.Is(err, publicfolder.ErrAccessDenied):
+		return "[NOPERM] permission denied"
+	case errors.Is(err, objectstore.ErrFolderExists):
+		return "mailbox already exists"
+	case err != nil || fid == 0:
+		return "cannot create public folder"
+	default:
+		return ""
+	}
+}
+
+func (c *conn) cmdDeletePublic(tag, sub string) {
+	if c.srv == nil || c.srv.Pub == nil {
+		c.no(tag, "[NOPERM] public folders unavailable")
+		return
+	}
+	if sub == "" {
+		c.no(tag, "[NOPERM] cannot delete public folders root")
+		return
+	}
+	m := c.lookupPublicFolder(sub)
+	if m == nil {
+		c.no(tag, "no such mailbox")
+		return
+	}
+	if m.info.ID < int64(mapi.PublicFIDUnassignedStart) || m.rights&mapi.FrightsOwner == 0 {
+		c.no(tag, "[NOPERM] owner rights required to delete public folder")
+		return
+	}
+	if err := c.srv.Pub.DeleteFolder(directory.AddressDomain(c.user), m.info.ID); err != nil {
+		c.no(tag, "cannot delete public folder")
+		return
+	}
+	c.ok(tag, "DELETE completed")
+}
+
+func (c *conn) cmdRenamePublic(tag, from, to string) {
+	fid, newLeaf, errText := c.validatePublicRename(from, to)
+	if errText != "" {
+		c.no(tag, errText)
+		return
+	}
+	if err := c.srv.Pub.RenameFolder(directory.AddressDomain(c.user), fid, newLeaf); err != nil {
+		c.no(tag, "cannot rename public folder")
+		return
+	}
+	c.ok(tag, "RENAME completed")
+}
+
+func parsePublicRenamePaths(from, to string) (fromSub, toSub, newLeaf, errText string) {
+	fromSub, fromPub := isPublicName(from)
+	toSub, toPub := isPublicName(to)
+	if !fromPub || !toPub {
+		return "", "", "", "[NOPERM] cannot rename across namespaces"
+	}
+	if fromSub == "" || toSub == "" {
+		return "", "", "", "[NOPERM] cannot rename public folder"
+	}
+	fromParent, _ := splitPublicPath(fromSub)
+	toParent, newLeaf := splitPublicPath(toSub)
+	if fromParent != toParent || newLeaf == "" {
+		return "", "", "", "[NOPERM] reparenting public folders via RENAME is not supported"
+	}
+	return fromSub, toSub, newLeaf, ""
+}
+
+func (c *conn) validatePublicRename(from, to string) (int64, string, string) {
+	if c.srv == nil || c.srv.Pub == nil {
+		return 0, "", "[NOPERM] cannot rename public folder"
+	}
+	fromSub, toSub, newLeaf, errText := parsePublicRenamePaths(from, to)
+	if errText != "" {
+		return 0, "", errText
+	}
+	m := c.lookupPublicFolder(fromSub)
+	if m == nil {
+		return 0, "", "no such mailbox"
+	}
+	if c.lookupPublicFolder(toSub) != nil {
+		return 0, "", "destination already exists"
+	}
+	if m.rights&mapi.FrightsOwner == 0 {
+		return 0, "", "[NOPERM] owner rights required to rename public folder"
+	}
+	return m.info.ID, newLeaf, ""
 }
 
 func mapPublicFolderMsgs(msgs []podbridge.PublicFolderMsg) []objectstore.MessageInfo {
@@ -256,11 +434,12 @@ func (c *conn) remoteHighestModSeq() (uint64, bool) {
 }
 
 type appendTarget struct {
-	st     *objectstore.Store
-	fid    int64
-	remote bool
-	nodeID int
-	domain string
+	st       *objectstore.Store
+	fid      int64
+	isPublic bool
+	remote   bool
+	nodeID   int
+	domain   string
 }
 
 func (c *conn) resolveAppendDestTarget(name string) (appendTarget, bool, string) {
@@ -269,8 +448,9 @@ func (c *conn) resolveAppendDestTarget(name string) (appendTarget, bool, string)
 			return c.resolveRemotePublicAppend(nodeID, domain, sub)
 		}
 	}
+	_, isPub := isPublicName(name)
 	st, fid, ok, errText := c.resolveAppendDest(name)
-	return appendTarget{st: st, fid: fid}, ok, errText
+	return appendTarget{st: st, fid: fid, isPublic: isPub}, ok, errText
 }
 
 func (c *conn) resolveRemotePublicAppend(nodeID int, domain, sub string) (appendTarget, bool, string) {
@@ -284,7 +464,7 @@ func (c *conn) resolveRemotePublicAppend(nodeID int, domain, sub string) (append
 	if m.rights&mapi.FrightsCreate == 0 {
 		return appendTarget{}, false, "[NOPERM] no post rights on this public folder"
 	}
-	return appendTarget{fid: m.info.ID, remote: true, nodeID: nodeID, domain: domain}, true, ""
+	return appendTarget{fid: m.info.ID, isPublic: true, remote: true, nodeID: nodeID, domain: domain}, true, ""
 }
 
 func (c *conn) appendToTarget(tgt appendTarget, raw []byte, date time.Time, flags int64) (objectstore.MessageInfo, error) {
@@ -292,17 +472,21 @@ func (c *conn) appendToTarget(tgt appendTarget, raw []byte, date time.Time, flag
 		// #nosec G115 -- IMAP flag bitmask fits in low 32 bits
 		f32 := uint32(flags & math.MaxUint32)
 		resp, err := c.remotePublicCall(tgt.nodeID, podbridge.PublicFolderReq{
-			Op:     "append",
-			Domain: tgt.domain,
-			Caller: c.user,
-			FID:    tgt.fid,
-			Flags:  f32,
-			RawB64: base64.StdEncoding.EncodeToString(raw),
+			Op:      "append_post",
+			Domain:  tgt.domain,
+			Caller:  c.user,
+			Creator: c.user,
+			FID:     tgt.fid,
+			Flags:   f32,
+			RawB64:  base64.StdEncoding.EncodeToString(raw),
 		})
 		if err != nil {
 			return objectstore.MessageInfo{}, err
 		}
 		return objectstore.MessageInfo{UID: resp.UID, ID: resp.ID}, nil
+	}
+	if tgt.isPublic {
+		return tgt.st.AppendPost(tgt.fid, raw, date, flags, objectstore.PostMeta{CreatorEmail: c.user})
 	}
 	return tgt.st.AppendMessage(tgt.fid, raw, date, flags)
 }
@@ -401,8 +585,9 @@ func (c *conn) selectPublic(tag, name, sub string, examine bool) {
 	c.sel = sel
 	c.selPublic = true
 	c.selRemotePub = false
+	c.selPubRights = m.rights
 	c.state = stateSelected
-	c.readOnly = examine || m.rights&(mapi.FrightsEditAny|mapi.FrightsDeleteAny) == 0
+	c.readOnly = examine || m.rights&(mapi.FrightsEditAny|mapi.FrightsEditOwned|mapi.FrightsDeleteAny|mapi.FrightsDeleteOwned) == 0
 	c.emitSelected(tag, sel, examine)
 }
 
@@ -424,10 +609,11 @@ func (c *conn) selectRemotePublic(tag, name, sub string, examine bool, nodeID in
 	c.sel = sel
 	c.selPublic = false
 	c.selRemotePub = true
+	c.selPubRights = m.rights
 	c.remotePubNode = nodeID
 	c.remotePubDom = domain
 	c.state = stateSelected
-	c.readOnly = examine || m.rights&(mapi.FrightsEditAny|mapi.FrightsDeleteAny) == 0
+	c.readOnly = examine || m.rights&(mapi.FrightsEditAny|mapi.FrightsEditOwned|mapi.FrightsDeleteAny|mapi.FrightsDeleteOwned) == 0
 	c.emitSelected(tag, sel, examine)
 }
 
@@ -440,7 +626,47 @@ func (c *conn) failSelect(tag, text string) {
 	c.sel = nil
 	c.selPublic = false
 	c.selRemotePub = false
+	c.selPubRights = 0
 	c.no(tag, text)
+}
+
+func (c *conn) selectedMsgCreator(m objectstore.MessageInfo) (string, bool) {
+	if c.selRemotePub {
+		resp, err := c.remotePublicCall(c.remotePubNode, podbridge.PublicFolderReq{
+			Op: "msg_meta", Domain: c.remotePubDom, Caller: c.user, FID: c.sel.id, UID: m.UID,
+		})
+		return resp.Creator, err == nil && resp.Exists
+	}
+	creator, err := c.pubStore.MessageCreator(m.ID)
+	return creator, err == nil
+}
+
+func (c *conn) canEditSelected(m objectstore.MessageInfo) bool {
+	if !c.selPublic && !c.selRemotePub {
+		return true
+	}
+	if c.selPubRights&mapi.FrightsEditAny != 0 {
+		return true
+	}
+	if c.selPubRights&mapi.FrightsEditOwned == 0 {
+		return false
+	}
+	creator, ok := c.selectedMsgCreator(m)
+	return ok && objectstore.CanEditMessage(c.selPubRights, creator, c.user)
+}
+
+func (c *conn) canDeleteSelected(m objectstore.MessageInfo) bool {
+	if !c.selPublic && !c.selRemotePub {
+		return true
+	}
+	if c.selPubRights&mapi.FrightsDeleteAny != 0 {
+		return true
+	}
+	if c.selPubRights&mapi.FrightsDeleteOwned == 0 {
+		return false
+	}
+	creator, ok := c.selectedMsgCreator(m)
+	return ok && objectstore.CanDeleteMessage(c.selPubRights, creator, c.user)
 }
 
 // statusMeta holds folder-level counters reported by STATUS.
@@ -578,9 +804,7 @@ func (c *conn) emitSelected(tag string, sel *selectedMailbox, examine bool) {
 }
 
 // listPublicFolders appends the caller's ACL-visible public folders to a LIST/LSUB
-// response. Public folders carry no per-user subscription state in v1, so they
-// appear in LSUB as well (effectively always subscribed). The IPM subtree carries
-// no grant, so each child is filtered individually.
+// response.
 func (c *conn) listPublicFolders(verb, full string) {
 	if nodeID, domain, remote := c.remotePubNodeID(); remote {
 		c.listRemotePublicFolders(verb, full, nodeID, domain)
@@ -594,19 +818,9 @@ func (c *conn) listPublicFolders(verb, full string) {
 	if err != nil {
 		return
 	}
-	visible := c.visiblePublicRoots(st, all)
-	if len(visible) == 0 {
-		return
-	}
-	if imapMatch(full, publicNamespaceRoot) {
-		c.untagged(`%s (\HasChildren \Noselect) "%s" %s`, verb, hierarchySep, safeQuoted(publicNamespaceRoot))
-	}
-	for _, f := range visible {
-		path := publicNamespacePrefix + f.DisplayName
-		if imapMatch(full, path) {
-			c.untagged(`%s (\HasNoChildren) "%s" %s`, verb, hierarchySep, safeQuoted(path))
-		}
-	}
+	paths := publicFolderPaths(all)
+	visible := c.visiblePublicFolders(st, all)
+	c.emitPublicList(verb, full, visible, paths)
 }
 
 func (c *conn) listRemotePublicFolders(verb, full string, nodeID int, domain string) {
@@ -616,25 +830,49 @@ func (c *conn) listRemotePublicFolders(verb, full string, nodeID int, domain str
 	if err != nil || len(resp.Folders) == 0 {
 		return
 	}
+	paths := remotePublicFolderPaths(resp.Folders)
+	infos := make([]objectstore.FolderInfo, len(resp.Folders))
+	for i, f := range resp.Folders {
+		infos[i] = objectstore.FolderInfo{ID: f.ID, ParentID: f.ParentID, DisplayName: f.DisplayName}
+	}
+	c.emitPublicList(verb, full, infos, paths)
+}
+
+func (c *conn) emitPublicList(verb, full string, visible []objectstore.FolderInfo, paths map[int64]string) {
+	if len(visible) == 0 {
+		return
+	}
+	hasChild := make(map[int64]bool, len(visible))
+	for _, f := range visible {
+		if f.ParentID != nil {
+			hasChild[*f.ParentID] = true
+		}
+	}
 	if imapMatch(full, publicNamespaceRoot) {
 		c.untagged(`%s (\HasChildren \Noselect) "%s" %s`, verb, hierarchySep, safeQuoted(publicNamespaceRoot))
 	}
-	for _, f := range resp.Folders {
-		path := publicNamespacePrefix + f.DisplayName
-		if imapMatch(full, path) {
-			c.untagged(`%s (\HasNoChildren) "%s" %s`, verb, hierarchySep, safeQuoted(path))
+	for _, f := range visible {
+		rel := paths[f.ID]
+		if rel == "" {
+			continue
 		}
+		path := publicNamespacePrefix + rel
+		if !imapMatch(full, path) {
+			continue
+		}
+		attr := `\HasNoChildren`
+		if hasChild[f.ID] {
+			attr = `\HasChildren`
+		}
+		c.untagged(`%s (%s) "%s" %s`, verb, attr, hierarchySep, safeQuoted(path))
 	}
 }
 
-// visiblePublicRoots narrows a public store's folders to the top-level ones the
-// caller holds visibility on.
-func (c *conn) visiblePublicRoots(st *objectstore.Store, all []objectstore.FolderInfo) []objectstore.FolderInfo {
+// visiblePublicFolders narrows a public store's folders to all ones the caller
+// holds visibility on.
+func (c *conn) visiblePublicFolders(st *objectstore.Store, all []objectstore.FolderInfo) []objectstore.FolderInfo {
 	var visible []objectstore.FolderInfo
 	for _, f := range all {
-		if f.ParentID != nil {
-			continue
-		}
 		rights, err := st.ResolvePermission(f.ID, c.user)
 		if err != nil || rights&mapi.FrightsVisible == 0 {
 			continue

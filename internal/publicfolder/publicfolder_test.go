@@ -260,6 +260,7 @@ type fakeRemoteBridge struct {
 	domains map[string]int
 	prov    []string
 	created []string
+	renamed []string
 	deleted []int64
 	granted []objectstore.PermissionChange
 	folders []FolderWithGrants
@@ -289,6 +290,16 @@ func (f *fakeRemoteBridge) CreateFolder(_ int, _, name string) (int64, error) {
 	return int64(mapi.PublicFIDUnassignedStart), nil
 }
 
+func (f *fakeRemoteBridge) CreateSubfolder(_ int, _, _ string, _ *int64, name string) (int64, error) {
+	f.created = append(f.created, name)
+	return int64(mapi.PublicFIDUnassignedStart) + 1, nil
+}
+
+func (f *fakeRemoteBridge) RenameFolder(_ int, _ string, _ int64, newName string) error {
+	f.renamed = append(f.renamed, newName)
+	return nil
+}
+
 func (f *fakeRemoteBridge) DeleteFolder(_ int, _ string, fid int64) error {
 	f.deleted = append(f.deleted, fid)
 	return nil
@@ -313,6 +324,9 @@ func TestRemoteBridgeDelegationAndInvalidDomain(t *testing.T) {
 	fid, err := svc.CreateFolder("remote.test", "News")
 	mustNoErr(t, err, "remote CreateFolder")
 	wantEq(t, fid, int64(mapi.PublicFIDUnassignedStart), "remote created fid")
+	if err := svc.RenameFolder("remote.test", fid, "News2"); err != nil {
+		t.Fatalf("remote RenameFolder: %v", err)
+	}
 	if err := svc.Grant("remote.test", fid, objectstore.PermissionChange{
 		Op: objectstore.PermAdd, Username: "alice@remote.test", Rights: mapi.FrightsVisible,
 	}); err != nil {
@@ -331,4 +345,40 @@ func TestRemoteBridgeDelegationAndInvalidDomain(t *testing.T) {
 		t.Fatalf("invalid domain Provision = %v, want ErrBadDomain", err)
 	}
 	wantEq(t, len(bridge.prov), 1, "bridge Provision count")
+}
+
+func TestSubfolderInheritanceAndCreatorOwner(t *testing.T) {
+	svc := New(fakePaths{root: t.TempDir()})
+	parentFID, err := svc.CreateFolder("sub.test", "General")
+	mustNoErr(t, err, "CreateFolder General")
+	mustNoErr(t, svc.Grant("sub.test", parentFID, objectstore.PermissionChange{
+		Op: objectstore.PermAdd, MemberID: mapi.MemberIDDefault, Rights: mapi.RightsReviewer,
+	}), "grant default reviewer")
+	mustNoErr(t, svc.Grant("sub.test", parentFID, objectstore.PermissionChange{
+		Op: objectstore.PermAdd, Username: "alice@sub.test", Rights: mapi.RightsPublishingAuthor,
+	}), "grant alice PublishingAuthor")
+
+	if _, denErr := svc.CreateSubfolderForCaller("bob@sub.test", parentFID, "Denied"); !errors.Is(denErr, ErrAccessDenied) {
+		t.Fatalf("bob without CreateSubfolder got %v, want ErrAccessDenied", denErr)
+	}
+	childFID, err := svc.CreateSubfolderForCaller("alice@sub.test", parentFID, "Engineering")
+	mustNoErr(t, err, "CreateSubfolderForCaller Engineering")
+
+	bobVis := visibleTo(t, svc, "bob@sub.test")
+	wantEq(t, len(bobVis), 2, "bob sees parent and inherited child")
+	aliceVis := visibleTo(t, svc, "alice@sub.test")
+	for _, f := range aliceVis {
+		if f.ID == childFID {
+			if f.ParentID == nil || *f.ParentID != parentFID {
+				t.Fatalf("child ParentID = %v, want %d", f.ParentID, parentFID)
+			}
+			if f.Rights&mapi.FrightsOwner == 0 {
+				t.Fatalf("creator alice missing FrightsOwner on child: %#x", f.Rights)
+			}
+		}
+	}
+	mustNoErr(t, svc.RenameFolder("sub.test", childFID, "Platform"), "RenameFolder")
+	if err := svc.RenameFolder("sub.test", int64(mapi.PublicFIDIPMSubtree), "Bad"); !errors.Is(err, ErrStructuralFolder) {
+		t.Fatalf("structural RenameFolder = %v, want ErrStructuralFolder", err)
+	}
 }

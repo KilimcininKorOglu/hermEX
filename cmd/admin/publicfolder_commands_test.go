@@ -8,8 +8,8 @@ import (
 
 func TestPublicFolderCommandsRegistered(t *testing.T) {
 	expected := []string{
-		"list-public-folders", "create-public-folder", "delete-public-folder",
-		"grant-public-folder", "revoke-public-folder",
+		"list-public-folders", "create-public-folder", "rename-public-folder",
+		"delete-public-folder", "grant-public-folder", "revoke-public-folder",
 	}
 	for idx := range expected {
 		name := expected[idx]
@@ -57,5 +57,29 @@ func TestFormatRightsLevel(t *testing.T) {
 	}
 	if got := formatRightsLevel(0x12345); got != "Custom (0x12345)" {
 		t.Errorf("formatRightsLevel(0x12345) = %q, want Custom (0x12345)", got)
+	}
+}
+
+func TestParseCreatePublicFolderArgsValid(t *testing.T) {
+	dom, name, parent, err := parseCreatePublicFolderArgs([]string{"create-public-folder", "LOCAL.TEST", "News"})
+	if err != nil || dom != "local.test" || name != "News" || parent != nil {
+		t.Fatalf("top-level parse = (%q, %q, %v, %v)", dom, name, parent, err)
+	}
+	dom, name, parent, err = parseCreatePublicFolderArgs([]string{"create-public-folder", "local.test", "Sub", "--parent=42"})
+	if err != nil || dom != "local.test" || name != "Sub" || parent == nil || *parent != 42 {
+		t.Fatalf("subfolder parse = (%q, %q, %v, %v)", dom, name, parent, err)
+	}
+}
+
+func TestParseCreatePublicFolderArgsErrors(t *testing.T) {
+	badInputs := [][]string{
+		{"create-public-folder", "local.test", "Sub", "--parent=abc"},
+		{"create-public-folder", "local.test", "Sub", "--parent=0"},
+		{"create-public-folder", "local.test", "Sub", "--other=1"},
+	}
+	for _, args := range badInputs {
+		if _, _, _, err := parseCreatePublicFolderArgs(args); err == nil {
+			t.Errorf("expected error for args %v", args)
+		}
 	}
 }

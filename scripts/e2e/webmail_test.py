@@ -1137,6 +1137,111 @@ def test_search_fts5_kql(cfg: WebmailConfig, hdrs: dict[str, str]) -> None:
         _cleanup_search_e2e(cfg, hdrs, fld_id, trash_msg_id, spam_msg_id)
 
 
+def test_public_folder_write_and_acl(cfg: WebmailConfig, hdrs: dict[str, str]) -> None:
+    st, _, body = web_req(cfg.opener, cfg.base_url, "/api/v1/public-folders", headers=hdrs)
+    data = parse_json_obj(body) or {}
+    folders = data.get("folders") or []
+    owner_parent = next((f for f in folders if f.get("can_manage_acl") and f.get("can_create_subfolder")), None)
+    record("Webmail_public_folder_has_owner_root", st == 200 and owner_parent is not None, f"status={st} count={len(folders)}")
+    if not owner_parent:
+        return
+    parent_fid = int(owner_parent["id"])
+    tag = uuid.uuid4().hex[:6]
+    sub1_fid = 0
+    sub2_fid = 0
+    copied_draft_id = ""
+    try:
+        st_c1, _, b_c1 = web_req(cfg.opener, cfg.base_url, "/api/v1/public-folders", "POST", json_body={"parent_id": parent_fid, "name": f"E2E_Pub_{tag}"}, headers=hdrs)
+        sub1_fid = int((parse_json_obj(b_c1) or {}).get("id") or 0)
+        record("Webmail_public_folder_create_subfolder", st_c1 == 201 and sub1_fid > 0, f"status={st_c1} id={sub1_fid}")
+
+        st_c2, _, b_c2 = web_req(cfg.opener, cfg.base_url, "/api/v1/public-folders", "POST", json_body={"parent_id": parent_fid, "name": f"E2E_Pub2_{tag}"}, headers=hdrs)
+        sub2_fid = int((parse_json_obj(b_c2) or {}).get("id") or 0)
+        if not sub1_fid or not sub2_fid:
+            return
+
+        st_ren, _, _ = web_req(cfg.opener, cfg.base_url, f"/api/v1/public-folders/{sub1_fid}", "PATCH", json_body={"name": f"E2E_PubRen_{tag}"}, headers=hdrs)
+        record("Webmail_public_folder_rename", st_ren == 200, f"status={st_ren}")
+
+        st_acl, _, b_acl = web_req(cfg.opener, cfg.base_url, f"/api/v1/public-folders/{sub1_fid}/acl", headers=hdrs)
+        acl_data = parse_json_obj(b_acl) or {}
+        record("Webmail_public_folder_get_acl", st_acl == 200 and acl_data.get("is_owner") is True, f"status={st_acl}")
+
+        st_sole, _, _ = web_req(cfg.opener, cfg.base_url, f"/api/v1/public-folders/{sub1_fid}/acl", "POST", json_body={"grantee": cfg.user, "rights": 0x401}, headers=hdrs)
+        record("Webmail_public_folder_sole_owner_409", st_sole == 409, f"status={st_sole}")
+
+        st_any, _, _ = web_req(cfg.opener, cfg.base_url, f"/api/v1/public-folders/{sub1_fid}/acl", "POST", json_body={"grantee": "anyone", "rights": 0x401, "recursive": True}, headers=hdrs)
+        record("Webmail_public_folder_acl_anyone_grant", st_any == 200, f"status={st_any}")
+        st_rev, _, _ = web_req(cfg.opener, cfg.base_url, f"/api/v1/public-folders/{sub1_fid}/acl/anyone", "DELETE", headers=hdrs)
+        record("Webmail_public_folder_acl_anyone_revoke", st_rev == 200, f"status={st_rev}")
+
+        att_raw = base64.b64encode(f"attach-{tag}".encode("utf-8")).decode("ascii")
+        st_p1, _, b_p1 = web_req(
+            cfg.opener, cfg.base_url, f"/api/v1/public-folders/{sub1_fid}/posts", "POST",
+            json_body={
+                "subject": f"E2E Post {tag}",
+                "body": f"<p>Post body {tag}</p>",
+                "is_html": True,
+                "attachments": [{"filename": f"note-{tag}.txt", "contentType": "text/plain", "content": att_raw}],
+            },
+            headers=hdrs,
+        )
+        uid1 = int((parse_json_obj(b_p1) or {}).get("uid") or 0)
+        record("Webmail_public_folder_create_post", st_p1 == 201 and uid1 > 0, f"status={st_p1} uid={uid1}")
+        if not uid1:
+            return
+
+        st_att, _, b_att = web_req(cfg.opener, cfg.base_url, f"/api/v1/public-folders/{sub1_fid}/messages/{uid1}/attachment/0", headers=hdrs)
+        record("Webmail_public_folder_get_attachment", st_att == 200 and f"attach-{tag}".encode("utf-8") == b_att, f"status={st_att}")
+
+        st_rep, _, b_rep = web_req(
+            cfg.opener, cfg.base_url, f"/api/v1/public-folders/{sub1_fid}/posts", "POST",
+            json_body={"subject": f"Re: E2E Post {tag}", "body": "Reply body", "reply_to_uid": uid1},
+            headers=hdrs,
+        )
+        uid2 = int((parse_json_obj(b_rep) or {}).get("uid") or 0)
+        record("Webmail_public_folder_reply_post", st_rep == 201 and uid2 > 0, f"status={st_rep} uid={uid2}")
+
+        st_ed, _, b_ed = web_req(
+            cfg.opener, cfg.base_url, f"/api/v1/public-folders/{sub1_fid}/messages/{uid1}", "PUT",
+            json_body={"subject": f"E2E Post Edited {tag}", "body": "Edited body"},
+            headers=hdrs,
+        )
+        uid1_ed = int((parse_json_obj(b_ed) or {}).get("uid") or 0)
+        record("Webmail_public_folder_edit_post", st_ed == 200 and uid1_ed > 0, f"status={st_ed} uid={uid1_ed}")
+
+        st_mv, _, b_mv = web_req(
+            cfg.opener, cfg.base_url, f"/api/v1/public-folders/{sub1_fid}/messages/{uid1_ed}/move", "POST",
+            json_body={"target_type": "public", "target_folder_id": sub2_fid, "copy": False},
+            headers=hdrs,
+        )
+        moved_uid = int((parse_json_obj(b_mv) or {}).get("uid") or 0)
+        record("Webmail_public_folder_move_to_public", st_mv == 200 and moved_uid > 0, f"status={st_mv} uid={moved_uid}")
+
+        if moved_uid:
+            st_mb, _, b_mb = web_req(
+                cfg.opener, cfg.base_url, f"/api/v1/public-folders/{sub2_fid}/messages/{moved_uid}/move", "POST",
+                json_body={"target_type": "mailbox", "target_mailbox_folder": "Drafts", "copy": True},
+                headers=hdrs,
+            )
+            draft_uid = int((parse_json_obj(b_mb) or {}).get("uid") or 0)
+            if draft_uid:
+                copied_draft_id = f"drafts:{draft_uid}"
+            record("Webmail_public_folder_copy_to_mailbox", st_mb == 200 and draft_uid > 0, f"status={st_mb}")
+
+        if uid2:
+            st_dm, _, _ = web_req(cfg.opener, cfg.base_url, f"/api/v1/public-folders/{sub1_fid}/messages/{uid2}", "DELETE", headers=hdrs)
+            record("Webmail_public_folder_delete_post", st_dm == 200, f"status={st_dm}")
+    finally:
+        if copied_draft_id:
+            web_req(cfg.opener, cfg.base_url, f"/api/v1/mail/delete?id={urllib.parse.quote(copied_draft_id)}", "DELETE", headers=hdrs)
+        if sub1_fid:
+            st_d1, _, _ = web_req(cfg.opener, cfg.base_url, f"/api/v1/public-folders/{sub1_fid}", "DELETE", headers=hdrs)
+            record("Webmail_public_folder_delete_sub1", st_d1 == 200, f"status={st_d1}")
+        if sub2_fid:
+            web_req(cfg.opener, cfg.base_url, f"/api/v1/public-folders/{sub2_fid}", "DELETE", headers=hdrs)
+
+
 def run_tests(args: argparse.Namespace) -> int:
     opener, cj = build_opener(args.insecure)
     cfg = WebmailConfig(
@@ -1160,6 +1265,7 @@ def run_tests(args: argparse.Namespace) -> int:
     test_webauthn_lifecycle(cfg, hdrs, args.insecure)
     test_shared_and_sendas_audit(cfg, hdrs)
     test_search_fts5_kql(cfg, hdrs)
+    test_public_folder_write_and_acl(cfg, hdrs)
 
     st, _, _ = web_req(cfg.opener, cfg.base_url, "/api/v1/auth/logout", "POST", json_body={}, headers=hdrs)
     record("Webmail_logout", st in (200, 204), f"status={st}")

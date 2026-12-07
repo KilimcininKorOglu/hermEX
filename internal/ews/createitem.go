@@ -137,6 +137,11 @@ func (s *Server) handleCreateItem(w http.ResponseWriter, inner []byte, sess *ses
 	send := disp == "SendOnly" || disp == "SendAndSaveCopy"
 	save := disp == "SaveOnly" || disp == "SendAndSaveCopy"
 
+	if pubMsgs, handled := s.tryCreatePublicItems(sess, req, disp); handled {
+		writeResponse(w, createItemResponse{Messages: pubMsgs})
+		return
+	}
+
 	msgs := s.createMessages(st, sess, req, disp, send, save)
 	msgs = append(msgs, s.createCalendarItems(st, sess, req)...)
 	msgs = append(msgs, s.createTasks(st, req)...)
@@ -308,6 +313,70 @@ func fileCreatedItem(st *objectstore.Store, raw []byte, disp string, ext mapi.Pr
 	id := oxews.EncodeItemID(oxews.ItemID{FolderID: folder, MessageID: info.ID, UID: info.UID})
 	items.Messages = []oxews.Message{{ItemID: oxews.ItemIDElem{ID: id, ChangeKey: changeKey(st, info.ID)}}}
 	return nil
+}
+
+func (s *Server) tryCreatePublicItems(sess *session, req createItemRequest, disp string) ([]itemResponseMessage, bool) {
+	if disp != "SaveOnly" || (len(req.SavedItemFolderID.Folders) == 0 && len(req.SavedItemFolderID.Distinguished) == 0) {
+		return nil, false
+	}
+	targets := resolveTargets(req.SavedItemFolderID)
+	if len(targets) == 0 || targets[0].mailbox != publicMailboxToken {
+		return nil, false
+	}
+	if !targets[0].ok {
+		return []itemResponseMessage{itemError(targets[0].code)}, true
+	}
+	return s.savePublicPostBatch(sess, targets[0].fid, req.Items.Messages), true
+}
+
+func (s *Server) savePublicPostBatch(sess *session, fid int64, items []createMessage) []itemResponseMessage {
+	cache := s.newStoreCache()
+	defer cache.closeAll()
+	st, _, _, code := cache.open(sess, publicMailboxToken)
+	if code == codePublicAbsent {
+		return []itemResponseMessage{itemError("ErrorFolderNotFound")}
+	}
+	if code != "" {
+		return []itemResponseMessage{itemError(code)}
+	}
+	if cErr := folderCreateAccess(st, fid, sess.user); cErr != "" {
+		return []itemResponseMessage{itemError(cErr)}
+	}
+	msgs := make([]itemResponseMessage, 0, len(items))
+	for _, m := range items {
+		msgs = append(msgs, s.savePublicPostItem(st, sess, fid, m))
+	}
+	return msgs
+}
+
+func (s *Server) savePublicPostItem(st *objectstore.Store, sess *session, fid int64, m createMessage) itemResponseMessage {
+	representing, sender, ok := s.resolveSender(sess.user, m.From.Mailbox.EmailAddress)
+	if !ok {
+		return itemError("ErrorSendAsDenied")
+	}
+	ext, code := extendedValues(st, m.Extended)
+	if code != "" {
+		return itemError(code)
+	}
+	raw, err := s.renderCreated(m, representing, sender, nil)
+	if err != nil {
+		return itemError("ErrorInternalServerError")
+	}
+	info, err := st.AppendPost(fid, raw, time.Now(), objectstore.FlagSeen, objectstore.PostMeta{
+		CreatorEmail: sess.user,
+		ConvTopic:    m.Subject,
+	})
+	if err != nil {
+		return itemError("ErrorItemSave")
+	}
+	if info, err = storeExtended(st, info, ext); err != nil {
+		return itemError("ErrorItemSave")
+	}
+	id := oxews.EncodeItemID(oxews.ItemID{FolderID: fid, MessageID: info.ID, UID: info.UID, Mailbox: publicMailboxToken})
+	return itemResponseMessage{
+		ResponseClass: "Success", ResponseCode: "NoError",
+		Items: &itemsWrap{Messages: []oxews.Message{{ItemID: oxews.ItemIDElem{ID: id, ChangeKey: changeKey(st, info.ID)}}}},
+	}
 }
 
 // storeExtended writes the client's extended properties onto a filed message and

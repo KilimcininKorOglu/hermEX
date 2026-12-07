@@ -299,6 +299,61 @@ def verify_mcp_dns_srv(cfg: AdminMCPConfig, token: str, sid: str, dom_name: str)
     record("MCP_dns_includes_sieve_jmap_SRV", bool(ok_dns and ok_chk and srv_present and chk_present), dom_name)
 
 
+def verify_mcp_public_folders(cfg: AdminMCPConfig, token: str, sid: str) -> None:
+    ok_d, doms = mcp_tool_json(cfg, token, sid, 60, "list_domains", {})
+    dom_list = doms if isinstance(doms, list) else []
+    if not ok_d or not dom_list:
+        record("MCP_public_folders_domain", False, "no domain")
+        return
+    dom_name = str(dom_list[0].get("name") or dom_list[0].get("Name") or "")
+    ok_u, users = mcp_tool_json(cfg, token, sid, 61, "list_users", {"domain": dom_name})
+    user_list = users if isinstance(users, list) else []
+    grantee = ""
+    if ok_u:
+        for u in user_list:
+            addr = str(u.get("username") or u.get("email") or "")
+            if addr.endswith("@" + dom_name):
+                grantee = addr
+                break
+    tag = uuid.uuid4().hex[:6]
+    root_name = f"E2E_MCP_PF_{tag}"
+    ren_name = f"E2E_MCP_PFRen_{tag}"
+    sub_name = f"E2E_MCP_Sub_{tag}"
+    root_fid = 0
+    try:
+        ok_cr, cr_res = mcp_tool_json(cfg, token, sid, 62, "create_public_folder", {"domain": dom_name, "name": root_name})
+        ok_ls, ls_res = mcp_tool_json(cfg, token, sid, 63, "list_public_folders", {"domain": dom_name})
+        pf_list = ls_res if isinstance(ls_res, list) else []
+        match = next((f for f in pf_list if (f.get("name") or f.get("DisplayName")) == root_name), None)
+        root_fid = int((match or {}).get("id") or (match or {}).get("ID") or (cr_res.get("id") if isinstance(cr_res, dict) else 0) or 0)
+        record("MCP_create_public_folder", bool(ok_cr and ok_ls and root_fid > 0), f"fid={root_fid}")
+        if not root_fid:
+            return
+
+        ok_rn, _ = mcp_tool_json(cfg, token, sid, 64, "rename_public_folder", {"domain": dom_name, "folder_id": root_fid, "name": ren_name})
+        record("MCP_rename_public_folder", ok_rn, f"fid={root_fid}")
+
+        ok_sub, _ = mcp_tool_json(cfg, token, sid, 65, "create_public_folder", {"domain": dom_name, "name": sub_name, "parent_id": root_fid})
+        record("MCP_create_public_subfolder", ok_sub, f"parent={root_fid}")
+
+        ok_g1, _ = mcp_tool_json(cfg, token, sid, 66, "grant_public_folder", {"domain": dom_name, "folder_id": root_fid, "grantee": "anyone", "rights": "reviewer"})
+        ok_g2 = True
+        ok_rev = True
+        if grantee:
+            ok_g2, _ = mcp_tool_json(cfg, token, sid, 67, "grant_public_folder", {"domain": dom_name, "folder_id": root_fid, "grantee": grantee, "rights": "editor"})
+            ok_rev, _ = mcp_tool_json(cfg, token, sid, 68, "revoke_public_folder", {"domain": dom_name, "folder_id": root_fid, "grantee": grantee})
+        ok_ls2, ls_res2 = mcp_tool_json(cfg, token, sid, 69, "list_public_folders", {"domain": dom_name})
+        pf_after = next((f for f in (ls_res2 if isinstance(ls_res2, list) else []) if int(f.get("id") or f.get("ID") or 0) == root_fid), {})
+        grants = pf_after.get("grants") or pf_after.get("Grants") or []
+        anyone_kept = any(int(g.get("member_id") if "member_id" in g else g.get("MemberID", -1)) == 0 for g in grants)
+        user_gone = not grantee or not any(str(g.get("name") or g.get("Name") or "").lower() == grantee.lower() for g in grants)
+        record("MCP_public_folder_acl_and_revoke_preserves_anyone", bool(ok_g1 and ok_g2 and ok_rev and ok_ls2 and anyone_kept and user_gone), f"kept={anyone_kept} gone={user_gone}")
+    finally:
+        if root_fid:
+            ok_del, _ = mcp_tool_json(cfg, token, sid, 70, "delete_public_folder", {"domain": dom_name, "folder_id": root_fid})
+            record("MCP_delete_public_folder_cleanup", ok_del, f"fid={root_fid}")
+
+
 def domain_sieve_mode(data: object) -> str:
     if not isinstance(data, dict):
         return ""
@@ -807,6 +862,7 @@ def run_admin_mcp_lifecycle(cfg: AdminMCPConfig) -> None:
                 if scope == "read_write":
                     exercise_sieve_jmap_mcp(cfg, hdrs, raw_tok, sid)
                     verify_mcp_contacts_export_import(cfg, raw_tok, sid)
+                    verify_mcp_public_folders(cfg, raw_tok, sid)
     finally:
         cleanup_tokens(cfg, hdrs, created)
         st_out, _, _ = http_json(cfg.opener, cfg.admin_url, "/admin/logout", "POST", payload={}, headers=hdrs)

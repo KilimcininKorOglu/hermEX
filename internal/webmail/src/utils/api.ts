@@ -170,6 +170,11 @@ export interface Mail {
   annotatable?: boolean // the mail has a Message-ID a note can link to (detail read only)
   receiptRequested?: boolean // the reader is asked whether to send the pending read receipt (detail read only)
   auth?: MailAuth // SPF/DKIM/DMARC verdicts from our own Authentication-Results header
+  creator?: string
+  messageClass?: string
+  canEdit?: boolean
+  canDelete?: boolean
+  canReply?: boolean
 }
 
 export interface MailAuth {
@@ -189,13 +194,50 @@ export interface RecoverableItem {
   size: number
 }
 
-/** PublicFolder is one organization public folder the caller may read. */
+/** PublicFolder is one organization public folder the caller may read or manage. */
 export interface PublicFolder {
   id: number
+  parent_id?: number | null
   name: string
   total: number
   unread: number
+  rights?: number
   can_post: boolean
+  can_create_subfolder?: boolean
+  can_manage_acl?: boolean
+  can_edit_any?: boolean
+  can_delete_any?: boolean
+  can_edit_owned?: boolean
+  can_delete_owned?: boolean
+}
+
+export interface PublicACLEntry {
+  member_id: number
+  grantee: string
+  rights: number
+  is_default: boolean
+}
+
+export interface PublicFolderACLResponse {
+  fid: number
+  is_owner: boolean
+  acl: PublicACLEntry[]
+}
+
+export interface PublicPostPayload {
+  subject: string
+  body: string
+  is_html?: boolean
+  body_type?: 'html' | 'text'
+  attachments?: MailAttachment[]
+  reply_to_uid?: number
+}
+
+export interface MovePublicMessagePayload {
+  target_type: 'public' | 'mailbox'
+  target_folder_id?: number
+  target_mailbox_folder?: string
+  copy: boolean
 }
 
 export interface MailAttachment {
@@ -1578,9 +1620,58 @@ class API {
     return this.get<{ emails?: Mail[]; total?: number }>(`/public-folders/${fid}/messages`)
   }
 
-  // getPublicMessage reads one public-folder message (read-only; never marks seen).
+  // getPublicMessage reads one public-folder message and records per-user read state.
   async getPublicMessage(fid: number, uid: string): Promise<Mail> {
     return this.get<Mail>(`/public-message?fid=${fid}&uid=${encodeURIComponent(uid)}`)
+  }
+
+  publicAttachmentUrl(fid: number, uid: string, index: number, disposition?: 'inline' | 'attachment'): string {
+    const q = disposition ? `?disposition=${encodeURIComponent(disposition)}` : ''
+    return `${API_URL}/public-folders/${fid}/messages/${encodeURIComponent(uid)}/attachment/${index}${q}`
+  }
+
+  async createPublicFolder(parentId: number, name: string): Promise<{ id: number; parent_id: number; name: string }> {
+    return this.post<{ id: number; parent_id: number; name: string }>('/public-folders', { parent_id: parentId, name })
+  }
+
+  async renamePublicFolder(fid: number, name: string): Promise<{ id: number; name: string }> {
+    return this.patch<{ id: number; name: string }>(`/public-folders/${fid}`, { name })
+  }
+
+  async deletePublicFolder(fid: number): Promise<{ deleted: boolean }> {
+    return this.delete<{ deleted: boolean }>(`/public-folders/${fid}`)
+  }
+
+  async createPublicPost(fid: number, payload: PublicPostPayload): Promise<{ id: number; uid: number; message_class: string }> {
+    return this.post<{ id: number; uid: number; message_class: string }>(`/public-folders/${fid}/posts`, payload)
+  }
+
+  async updatePublicPost(fid: number, uid: string, payload: PublicPostPayload): Promise<{ id: number; uid: number }> {
+    return this.put<{ id: number; uid: number }>(`/public-folders/${fid}/messages/${encodeURIComponent(uid)}`, payload)
+  }
+
+  async deletePublicMessage(fid: number, uid: string): Promise<{ deleted: boolean }> {
+    return this.delete<{ deleted: boolean }>(`/public-folders/${fid}/messages/${encodeURIComponent(uid)}`)
+  }
+
+  async movePublicMessage(fid: number, uid: string, payload: MovePublicMessagePayload): Promise<{ id: number | string; uid?: number; copied: boolean }> {
+    return this.post<{ id: number | string; uid?: number; copied: boolean }>(`/public-folders/${fid}/messages/${encodeURIComponent(uid)}/move`, payload)
+  }
+
+  async copyFromMailboxToPublic(fid: number, messageId: string, copy: boolean): Promise<{ id: number; uid: number; copied: boolean }> {
+    return this.post<{ id: number; uid: number; copied: boolean }>(`/public-folders/${fid}/messages/from-mailbox`, { message_id: messageId, copy })
+  }
+
+  async getPublicFolderACL(fid: number): Promise<PublicFolderACLResponse> {
+    return this.get<PublicFolderACLResponse>(`/public-folders/${fid}/acl`)
+  }
+
+  async setPublicFolderACL(fid: number, grantee: string, rights: number, recursive: boolean): Promise<{ success: boolean }> {
+    return this.post<{ success: boolean }>(`/public-folders/${fid}/acl`, { grantee, rights, recursive })
+  }
+
+  async deletePublicFolderACL(fid: number, grantee: string): Promise<{ success: boolean }> {
+    return this.delete<{ success: boolean }>(`/public-folders/${fid}/acl/${encodeURIComponent(grantee)}`)
   }
 
   // searchDirectory resolves names/addresses from the organization directory

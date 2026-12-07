@@ -28,15 +28,22 @@ type RemoteBridge interface {
 	Folders(nodeID int, domain string) ([]FolderWithGrants, error)
 	VisibleFolders(nodeID int, caller string) ([]Folder, error)
 	CreateFolder(nodeID int, domain, name string) (int64, error)
+	CreateSubfolder(nodeID int, domain, caller string, parentFID *int64, name string) (int64, error)
+	RenameFolder(nodeID int, domain string, fid int64, newName string) error
 	DeleteFolder(nodeID int, domain string, fid int64) error
 	Grant(nodeID int, domain string, fid int64, change objectstore.PermissionChange) error
 }
 
-// ErrStructuralFolder is returned by DeleteFolder when the target is one of the
-// store's built-in skeleton folders (Root / IPM_SUBTREE / NON_IPM_SUBTREE / EFORMS
-// REGISTRY), which must never be deleted. Only administrator-created folders, whose
-// ids start at PublicFIDUnassignedStart, may be removed.
+// ErrStructuralFolder is returned by DeleteFolder or RenameFolder when the
+// target is one of the store's built-in skeleton folders (Root / IPM_SUBTREE /
+// NON_IPM_SUBTREE / EFORMS REGISTRY), which must never be modified or deleted.
+// Only administrator- or user-created folders, whose ids start at
+// PublicFIDUnassignedStart, may be renamed or removed.
 var ErrStructuralFolder = errors.New("publicfolder: cannot delete a structural folder")
+
+// ErrAccessDenied reports that the caller lacks the required ACL right for
+// the requested public-folder operation.
+var ErrAccessDenied = errors.New("publicfolder: access denied")
 
 // Paths supplies the per-domain public-store directory. *config.Config satisfies
 // it via HomedirFor, the documented domain public-store directory.
@@ -73,6 +80,7 @@ func (svc *Service) remoteDomain(domain string) (int, bool) {
 // rights so a surface can decide read versus post without a second resolve.
 type Folder struct {
 	ID          int64
+	ParentID    *int64 `json:"parent_id,omitempty"`
 	DisplayName string
 	Rights      uint32
 }
@@ -205,7 +213,7 @@ func (svc *Service) VisibleFolders(callerEmail string) (out []Folder, err error)
 		if rights&mapi.FrightsVisible == 0 {
 			continue
 		}
-		out = append(out, Folder{ID: f.ID, DisplayName: f.DisplayName, Rights: rights})
+		out = append(out, Folder{ID: f.ID, ParentID: f.ParentID, DisplayName: f.DisplayName, Rights: rights})
 	}
 	return out, nil
 }
@@ -214,6 +222,7 @@ func (svc *Service) VisibleFolders(callerEmail string) (out []Folder, err error)
 // its full permission table (every member, not ACL-filtered for a caller).
 type FolderWithGrants struct {
 	ID          int64
+	ParentID    *int64 `json:"parent_id,omitempty"`
 	DisplayName string
 	Grants      []objectstore.PermissionEntry
 }
@@ -247,7 +256,7 @@ func (svc *Service) Folders(domain string) (out []FolderWithGrants, err error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, FolderWithGrants{ID: f.ID, DisplayName: f.DisplayName, Grants: grants})
+		out = append(out, FolderWithGrants{ID: f.ID, ParentID: f.ParentID, DisplayName: f.DisplayName, Grants: grants})
 	}
 	return out, nil
 }
@@ -256,19 +265,117 @@ func (svc *Service) Folders(domain string) (out []FolderWithGrants, err error) {
 // named name directly under its IPM subtree, returning the new folder id. Creating
 // the first folder is what enables a domain's public folders.
 func (svc *Service) CreateFolder(domain, name string) (fid int64, err error) {
+	return svc.CreateSubfolder(domain, nil, name)
+}
+
+// CreateSubfolder creates a folder under parentFID (or top-level IPM subtree
+// when parentFID is nil). When parentFID is set, the child folder inherits the
+// parent's ACL.
+func (svc *Service) CreateSubfolder(domain string, parentFID *int64, name string) (fid int64, err error) {
 	dir, err := svc.dirFor(domain)
 	if err != nil {
 		return 0, err
 	}
 	if nodeID, remote := svc.remoteDomain(domain); remote {
-		return svc.bridge.CreateFolder(nodeID, domain, name)
+		if parentFID == nil {
+			return svc.bridge.CreateFolder(nodeID, domain, name)
+		}
+		return svc.bridge.CreateSubfolder(nodeID, domain, "", parentFID, name)
 	}
 	st, err := objectstore.OpenPublic(dir)
 	if err != nil {
 		return 0, err
 	}
 	defer closeStore(st, &err)
-	return st.CreateFolder(nil, name)
+	if err := ensureParentExists(st, parentFID); err != nil {
+		return 0, err
+	}
+	fid, err = st.CreateFolder(parentFID, name)
+	if err != nil || parentFID == nil {
+		return fid, err
+	}
+	if copyErr := st.CopyPermissions(*parentFID, fid); copyErr != nil {
+		return 0, copyErr
+	}
+	return fid, nil
+}
+
+func ensureParentExists(st *objectstore.Store, parentFID *int64) error {
+	if parentFID == nil {
+		return nil
+	}
+	_, found, err := st.FolderInfoByID(*parentFID)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return objectstore.ErrNotFound
+	}
+	return nil
+}
+
+// CreateSubfolderForCaller checks FrightsCreateSubfolder on parentFID for
+// callerEmail, creates the subfolder, copies the parent ACL, and grants the
+// creator RightsOwner.
+func (svc *Service) CreateSubfolderForCaller(callerEmail string, parentFID int64, name string) (fid int64, err error) {
+	domain := domainOf(callerEmail)
+	if _, err := svc.dirFor(domain); err != nil {
+		return 0, ErrAccessDenied
+	}
+	if nodeID, remote := svc.remoteDomain(domain); remote {
+		return svc.bridge.CreateSubfolder(nodeID, domain, callerEmail, &parentFID, name)
+	}
+	st, ok, err := svc.OpenForCaller(callerEmail)
+	if err != nil {
+		return 0, err
+	}
+	if !ok {
+		return 0, ErrAccessDenied
+	}
+	defer closeStore(st, &err)
+	caller := strings.ToLower(strings.TrimSpace(callerEmail))
+	rights, err := st.ResolvePermission(parentFID, caller)
+	if err != nil {
+		return 0, err
+	}
+	if rights&mapi.FrightsCreateSubfolder == 0 {
+		return 0, ErrAccessDenied
+	}
+	fid, err = st.CreateFolder(&parentFID, name)
+	if err != nil {
+		return 0, err
+	}
+	if copyErr := st.CopyPermissions(parentFID, fid); copyErr != nil {
+		return 0, copyErr
+	}
+	ownerGrant := []objectstore.PermissionChange{{
+		Op:       objectstore.PermAdd,
+		Username: caller,
+		Rights:   mapi.RightsOwner,
+	}}
+	if modErr := st.ModifyPermissions(fid, false, ownerGrant); modErr != nil {
+		return 0, modErr
+	}
+	return fid, nil
+}
+
+// RenameFolder renames a non-structural public folder in place.
+func (svc *Service) RenameFolder(domain string, fid int64, newName string) (err error) {
+	if fid < int64(mapi.PublicFIDUnassignedStart) {
+		return ErrStructuralFolder
+	}
+	if _, err := svc.dirFor(domain); err != nil {
+		return err
+	}
+	if nodeID, remote := svc.remoteDomain(domain); remote {
+		return svc.bridge.RenameFolder(nodeID, domain, fid, newName)
+	}
+	st, err := svc.OpenForDomain(domain)
+	if err != nil {
+		return err
+	}
+	defer closeStore(st, &err)
+	return st.SetFolderName(fid, newName)
 }
 
 // DeleteFolder removes an administrator-created public folder by id. It refuses a

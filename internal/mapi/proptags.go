@@ -312,8 +312,11 @@ const (
 	// forward action performed on a message and when, which a client renders as
 	// the replied/forwarded icon. SmartReply and SmartForward stamp these onto the
 	// source message so the icon survives across devices.
+	PrIconIndex             = PropTag(0x10800003) // PtLong (PidTagIconIndex, MS-OXOPOST 2.2.2.3: 1 for IPM.Post)
 	PrLastVerbExecuted      = PropTag(0x10810003) // PtLong (PidTagLastVerbExecuted, a NOTEIVERB value)
 	PrLastVerbExecutionTime = PropTag(0x10820040) // PtSysTime (PidTagLastVerbExecutionTime)
+	PrCreatorName           = PropTag(0x3FF8001F) // PtUnicode (PidTagCreatorName, MS-OXCMSG 2.2.1.51)
+	PrLastModifierName      = PropTag(0x3FFA001F) // PtUnicode (PidTagLastModifierName, MS-OXCPRPT 2.2.1.5)
 	PrInternetMessageID     = PropTag(0x1035001F) // PtUnicode
 	PrInReplyToID           = PropTag(0x1042001F) // PtUnicode
 	PrInternetReferences    = PropTag(0x1039001F) // PtUnicode

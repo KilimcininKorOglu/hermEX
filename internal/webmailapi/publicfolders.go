@@ -11,18 +11,45 @@ import (
 	"hermex/internal/directory"
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
+	"hermex/internal/mime"
 	"hermex/internal/objectstore"
 	"hermex/internal/podbridge"
 )
 
 // publicFolderJSON is one public folder the caller may see, with live message
-// counts and whether the caller may post to it.
+// counts and MS-OXCPERM capability booleans.
 type publicFolderJSON struct {
-	ID      int64  `json:"id"`
-	Name    string `json:"name"`
-	Total   int    `json:"total"`
-	Unread  int    `json:"unread"`
-	CanPost bool   `json:"can_post"`
+	ID                 int64  `json:"id"`
+	ParentID           *int64 `json:"parent_id,omitempty"`
+	Name               string `json:"name"`
+	Total              int    `json:"total"`
+	Unread             int    `json:"unread"`
+	Rights             uint32 `json:"rights"`
+	CanPost            bool   `json:"can_post"`
+	CanCreateSubfolder bool   `json:"can_create_subfolder"`
+	CanManageACL       bool   `json:"can_manage_acl"`
+	CanEditAny         bool   `json:"can_edit_any"`
+	CanDeleteAny       bool   `json:"can_delete_any"`
+	CanEditOwned       bool   `json:"can_edit_owned"`
+	CanDeleteOwned     bool   `json:"can_delete_owned"`
+}
+
+func buildPublicFolderJSON(id int64, parentID *int64, name string, total, unread int, rights uint32) publicFolderJSON {
+	return publicFolderJSON{
+		ID:                 id,
+		ParentID:           parentID,
+		Name:               name,
+		Total:              total,
+		Unread:             unread,
+		Rights:             rights,
+		CanPost:            rights&mapi.FrightsCreate != 0,
+		CanCreateSubfolder: rights&mapi.FrightsCreateSubfolder != 0,
+		CanManageACL:       rights&mapi.FrightsOwner != 0,
+		CanEditAny:         rights&mapi.FrightsEditAny != 0,
+		CanDeleteAny:       rights&mapi.FrightsDeleteAny != 0,
+		CanEditOwned:       rights&mapi.FrightsEditOwned != 0,
+		CanDeleteOwned:     rights&mapi.FrightsDeleteOwned != 0,
+	}
 }
 
 // handleGetPublicFolders lists the public folders in the caller's OWN domain that
@@ -35,9 +62,6 @@ func (s *Server) handleGetPublicFolders(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
-	// Per-user read state lives in the caller's OWN store; the shared public flag
-	// is org-wide and intentionally never set on read, so the unread badge is
-	// computed against this user's read set, not the shared flag.
 	readSet := s.publicReadSet(c.Mailbox, publicOwner(c.Email))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"owner":   publicOwner(c.Email),
@@ -45,8 +69,6 @@ func (s *Server) handleGetPublicFolders(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-// visiblePublicFolders lists the public folders the caller may see
-// (FrightsVisible), each with its live counts.
 func (s *Server) visiblePublicFolders(email string, readSet map[int64]bool) []publicFolderJSON {
 	folders := []publicFolderJSON{}
 	if s.Pub == nil {
@@ -70,19 +92,16 @@ func (s *Server) visiblePublicFolders(email string, readSet map[int64]bool) []pu
 	}
 	user := strings.ToLower(email)
 	for _, f := range all {
-		rights, err := st.ResolvePermission(f.ID, user)
-		if err != nil {
-			logError("public-folder-rights", err, logging.Fields{"user": email, "folder": f.ID})
+		rights, rErr := st.ResolvePermission(f.ID, user)
+		if rErr != nil {
+			logError("public-folder-rights", rErr, logging.Fields{"user": email, "folder": f.ID})
 			continue
 		}
 		if rights&mapi.FrightsVisible == 0 {
 			continue
 		}
 		total, unread := publicFolderCounts(st, f.ID, readSet)
-		folders = append(folders, publicFolderJSON{
-			ID: f.ID, Name: f.DisplayName, Total: total, Unread: unread,
-			CanPost: rights&mapi.FrightsCreate != 0,
-		})
+		folders = append(folders, buildPublicFolderJSON(f.ID, f.ParentID, f.DisplayName, total, unread, rights))
 	}
 	return folders
 }
@@ -99,10 +118,7 @@ func (s *Server) remoteVisiblePublicFolders(nodeID int, email string, readSet ma
 	folders := make([]publicFolderJSON, 0, len(resp.Folders))
 	for _, f := range resp.Folders {
 		total, unread := s.remotePublicCounts(nodeID, domain, email, f.ID, readSet)
-		folders = append(folders, publicFolderJSON{
-			ID: f.ID, Name: f.DisplayName, Total: total, Unread: unread,
-			CanPost: f.Rights&mapi.FrightsCreate != 0,
-		})
+		folders = append(folders, buildPublicFolderJSON(f.ID, f.ParentID, f.DisplayName, total, unread, f.Rights))
 	}
 	return folders
 }
@@ -122,8 +138,6 @@ func (s *Server) remotePublicCounts(nodeID int, domain, email string, fid int64,
 	return len(resp.Messages), unread
 }
 
-// publicFolderCounts counts one public folder against the caller's own read set,
-// since the shared public flag is org-wide and never set on read.
 func publicFolderCounts(st *objectstore.Store, fid int64, readSet map[int64]bool) (total, unread int) {
 	msgs, err := st.ListMessages(fid)
 	if err != nil {
@@ -167,23 +181,46 @@ func (s *Server) listPublicFolderMessages(email string, fid int64, readSet map[i
 	if nodeID, remote := s.remoteDomainNode(publicOwner(email)); remote {
 		return s.remotePublicFolderMessages(nodeID, email, fid, readSet)
 	}
-	st, _, ok := s.publicTarget(email, fid)
+	st, _, rights, ok := s.publicTargetWithRights(email, fid, mapi.FrightsReadAny)
 	if !ok {
 		return nil, false
 	}
 	defer closeStore(st)
-	out := []mailJSON{}
-	if msgs, err := st.ListMessages(fid); err == nil {
-		for _, m := range msgs {
-			out = append(out, mailJSON{
-				ID: strconv.FormatUint(uint64(m.UID), 10), From: m.Sender, FromName: m.Sender,
-				Subject: m.Subject, Date: m.InternalDate.Format(time.RFC3339),
-				Read: readSet[m.ID], Starred: m.Flags&objectstore.FlagFlagged != 0,
-				Folder: "public", Size: int(m.Size),
-			})
-		}
+	msgs, err := st.ListMessages(fid)
+	if err != nil {
+		return []mailJSON{}, true
+	}
+	out := make([]mailJSON, 0, len(msgs))
+	for _, m := range msgs {
+		item := buildLocalPublicMailJSON(st, m, email, rights, readSet)
+		out = append(out, item)
 	}
 	return out, true
+}
+
+func buildLocalPublicMailJSON(st *objectstore.Store, m objectstore.MessageInfo, email string, rights uint32, readSet map[int64]bool) mailJSON {
+	var creator, class string
+	if meta, err := st.MessagePostMeta(m.ID); err == nil {
+		creator = meta.Creator
+		class = meta.MessageClass
+	}
+	return mailJSON{
+		ID:             strconv.FormatUint(uint64(m.UID), 10),
+		From:           m.Sender,
+		FromName:       m.Sender,
+		Subject:        m.Subject,
+		Preview:        m.Preview,
+		Date:           m.InternalDate.Format(time.RFC3339),
+		Read:           readSet[m.ID],
+		Starred:        m.Flags&objectstore.FlagFlagged != 0,
+		Folder:         "public",
+		HasAttachments: m.HasAttachments,
+		Size:           int(m.Size),
+		Creator:        creator,
+		MessageClass:   class,
+		CanEdit:        objectstore.CanEditMessage(rights, creator, email),
+		CanDelete:      objectstore.CanDeleteMessage(rights, creator, email),
+	}
 }
 
 func (s *Server) remotePublicFolderMessages(nodeID int, email string, fid int64, readSet map[int64]bool) ([]mailJSON, bool) {
@@ -203,18 +240,28 @@ func (s *Server) remotePublicFolderMessages(nodeID int, email string, fid int64,
 	out := make([]mailJSON, 0, len(msgsResp.Messages))
 	for _, m := range msgsResp.Messages {
 		out = append(out, mailJSON{
-			ID: strconv.FormatUint(uint64(m.UID), 10), From: m.Sender, FromName: m.Sender,
-			Subject: m.Subject, Date: m.InternalDate.Format(time.RFC3339),
-			Read: readSet[m.MessageID], Starred: int64(m.Flags)&objectstore.FlagFlagged != 0,
-			Folder: "public", Size: int(m.Size),
+			ID:             strconv.FormatUint(uint64(m.UID), 10),
+			From:           m.Sender,
+			FromName:       m.Sender,
+			Subject:        m.Subject,
+			Preview:        m.Preview,
+			Date:           m.InternalDate.Format(time.RFC3339),
+			Read:           readSet[m.MessageID],
+			Starred:        int64(m.Flags)&objectstore.FlagFlagged != 0,
+			Folder:         "public",
+			HasAttachments: m.HasAttachments,
+			Size:           int(m.Size),
+			Creator:        m.Creator,
+			MessageClass:   m.MessageClass,
+			CanEdit:        objectstore.CanEditMessage(permResp.Rights, m.Creator, email),
+			CanDelete:      objectstore.CanDeleteMessage(permResp.Rights, m.Creator, email),
 		})
 	}
 	return out, true
 }
 
 // handlePublicMessage returns one public-folder message's full detail, gated by
-// the same read ACL. It is read-only: the folder's flags are shared org-wide, so
-// reading does NOT mark \Seen.
+// the read ACL and recording per-user read state in the caller's mailbox.
 func (s *Server) handlePublicMessage(w http.ResponseWriter, r *http.Request) {
 	c, ok := s.session(r)
 	if !ok {
@@ -231,7 +278,7 @@ func (s *Server) handlePublicMessage(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad uid"})
 		return
 	}
-	raw, msgID, ok := s.loadPublicMessageRaw(c.Email, fid, uint32(uid64))
+	detail, msgID, ok := s.loadPublicMessageDetail(c.Email, fid, uint32(uid64))
 	if !ok {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 		return
@@ -239,51 +286,98 @@ func (s *Server) handlePublicMessage(w http.ResponseWriter, r *http.Request) {
 	if msgID != 0 {
 		s.markPublicRead(c.Mailbox, publicOwner(c.Email), msgID)
 	}
-	writeJSON(w, http.StatusOK, buildMailDetail(raw, "public", uint32(uid64)))
+	writeJSON(w, http.StatusOK, detail)
 }
 
-func (s *Server) loadPublicMessageRaw(email string, fid int64, uid uint32) ([]byte, int64, bool) {
+func (s *Server) loadPublicMessageDetail(email string, fid int64, uid uint32) (mailDetailJSON, int64, bool) {
+	raw, msgID, meta, rights, ok := s.loadPublicMessageFull(email, fid, uid)
+	if !ok {
+		return mailDetailJSON{}, 0, false
+	}
+	d := buildMailDetail(raw, "public", uid)
+	d.Creator = meta.Creator
+	d.MessageClass = meta.MessageClass
+	d.CanEdit = objectstore.CanEditMessage(rights, meta.Creator, email)
+	d.CanDelete = objectstore.CanDeleteMessage(rights, meta.Creator, email)
+	d.CanReply = rights&mapi.FrightsCreate != 0
+	return d, msgID, true
+}
+
+func (s *Server) loadPublicMessageFull(email string, fid int64, uid uint32) ([]byte, int64, objectstore.PostThreadInfo, uint32, bool) {
 	if s.Pub == nil {
-		return nil, 0, false
+		return nil, 0, objectstore.PostThreadInfo{}, 0, false
 	}
 	if nodeID, remote := s.remoteDomainNode(publicOwner(email)); remote {
-		return s.remotePublicMessageRaw(nodeID, email, fid, uid)
+		return s.remotePublicMessageFull(nodeID, email, fid, uid)
 	}
-	st, _, ok := s.publicTarget(email, fid)
+	st, _, rights, ok := s.publicTargetWithRights(email, fid, mapi.FrightsReadAny)
 	if !ok {
-		return nil, 0, false
+		return nil, 0, objectstore.PostThreadInfo{}, 0, false
 	}
 	defer closeStore(st)
 	raw, err := st.GetMessageRaw(fid, uid)
 	if err != nil {
-		return nil, 0, false
+		return nil, 0, objectstore.PostThreadInfo{}, 0, false
 	}
-	var msgID int64
-	if info, err := st.MessageByUID(fid, uid); err == nil {
-		msgID = info.ID
+	info, err := st.MessageByUID(fid, uid)
+	if err != nil {
+		return raw, 0, objectstore.PostThreadInfo{}, rights, true
 	}
-	return raw, msgID, true
+	meta, err := st.MessagePostMeta(info.ID)
+	if err != nil {
+		return raw, info.ID, objectstore.PostThreadInfo{}, rights, true
+	}
+	return raw, info.ID, meta, rights, true
 }
 
-func (s *Server) remotePublicMessageRaw(nodeID int, email string, fid int64, uid uint32) ([]byte, int64, bool) {
+func (s *Server) remotePublicMessageFull(nodeID int, email string, fid int64, uid uint32) ([]byte, int64, objectstore.PostThreadInfo, uint32, bool) {
 	domain := publicOwner(email)
 	permResp, err := s.Bridge.PublicFolderCall(context.Background(), nodeID, podbridge.PublicFolderReq{
 		Op: "resolve_perm", Domain: domain, Caller: strings.ToLower(email), FID: fid,
 	})
 	if err != nil || !permResp.Exists || permResp.Rights&mapi.FrightsReadAny == 0 {
-		return nil, 0, false
+		return nil, 0, objectstore.PostThreadInfo{}, 0, false
 	}
 	rawResp, err := s.Bridge.PublicFolderCall(context.Background(), nodeID, podbridge.PublicFolderReq{
 		Op: "get_raw", Domain: domain, Caller: email, FID: fid, UID: uid,
 	})
 	if err != nil || !rawResp.Exists {
-		return nil, 0, false
+		return nil, 0, objectstore.PostThreadInfo{}, 0, false
 	}
 	raw, err := base64.StdEncoding.DecodeString(rawResp.RawB64)
 	if err != nil {
-		return nil, 0, false
+		return nil, 0, objectstore.PostThreadInfo{}, 0, false
 	}
-	return raw, remotePublicMessageID(s.Bridge, nodeID, domain, email, fid, uid), true
+	metaResp, err := s.Bridge.PublicFolderCall(context.Background(), nodeID, podbridge.PublicFolderReq{
+		Op: "msg_meta", Domain: domain, Caller: email, FID: fid, UID: uid,
+	})
+	if err != nil || !metaResp.Exists {
+		return raw, remotePublicMessageID(s.Bridge, nodeID, domain, email, fid, uid), objectstore.PostThreadInfo{}, permResp.Rights, true
+	}
+	return raw, metaResp.MessageID, objectstore.PostThreadInfo{
+		Creator:       metaResp.Creator,
+		MessageClass:  metaResp.MessageClass,
+		ConvTopic:     metaResp.ConvTopic,
+		ConvIndex:     decodeBase64Bytes(metaResp.ConvIndexB64),
+		InternetMsgID: metaResp.InternetMsgID,
+		References:    metaResp.References,
+	}, permResp.Rights, true
+}
+
+func decodeBase64Bytes(s string) []byte {
+	if s == "" {
+		return nil
+	}
+	b, err := base64.StdEncoding.DecodeString(s)
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
+func (s *Server) loadPublicMessageRaw(email string, fid int64, uid uint32) ([]byte, int64, bool) {
+	raw, msgID, _, _, ok := s.loadPublicMessageFull(email, fid, uid)
+	return raw, msgID, ok
 }
 
 func remotePublicMessageID(bridge *podbridge.Client, nodeID int, domain, email string, fid int64, uid uint32) int64 {
@@ -301,37 +395,86 @@ func remotePublicMessageID(bridge *podbridge.Client, nodeID int, domain, email s
 	return 0
 }
 
-// publicTarget opens the caller's own-domain public store and verifies fid is a
-// folder the caller may read (FrightsReadAny). The domain is derived server-side
-// from the caller, so a forged fid can never reach another tenant. The caller
-// owns the returned store and must Close it when ok is true.
-func (s *Server) publicTarget(email string, fid int64) (*objectstore.Store, string, bool) {
+// handlePublicAttachment downloads the Nth attachment of a readable public
+// folder message while applying strict MIME type sniffing and nosniff headers.
+func (s *Server) handlePublicAttachment(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.session(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	fid, uid, idx, ok := parsePublicAttachmentParams(w, r)
+	if !ok {
+		return
+	}
+	raw, _, found := s.loadPublicMessageRaw(c.Email, fid, uid)
+	if !found {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	part := nthAttachment(mime.ParseStructure(raw), idx)
+	if part == nil {
+		http.Error(w, "attachment not found", http.StatusNotFound)
+		return
+	}
+	body, err := part.DecodedContent()
+	if err != nil {
+		http.Error(w, "cannot decode", http.StatusInternalServerError)
+		return
+	}
+	filename := safeAttachmentName(part.Filename(), "attachment")
+	served := servedAttachmentType(part.Type+"/"+part.Subtype, body)
+	w.Header().Set("Content-Type", served)
+	w.Header().Set("Content-Disposition", attachmentDisposition(served, r.URL.Query().Get("disposition"), filename))
+	w.Header().Set("Cache-Control", "no-store")
+	// #nosec G705 -- servedAttachmentType allows only sniffer-verified PDF/image else octet-stream, paired with nosniff
+	writeBody(w, body)
+}
+
+func parsePublicAttachmentParams(w http.ResponseWriter, r *http.Request) (fid int64, uid uint32, idx int, ok bool) {
+	var err error
+	fid, err = strconv.ParseInt(r.PathValue("fid"), 10, 64)
+	if err != nil {
+		http.Error(w, "bad fid", http.StatusBadRequest)
+		return 0, 0, 0, false
+	}
+	uid64, err := strconv.ParseUint(r.PathValue("uid"), 10, 32)
+	if err != nil {
+		http.Error(w, "bad uid", http.StatusBadRequest)
+		return 0, 0, 0, false
+	}
+	idx, err = strconv.Atoi(r.PathValue("idx"))
+	if err != nil || idx < 0 {
+		http.Error(w, "bad attachment index", http.StatusBadRequest)
+		return 0, 0, 0, false
+	}
+	return fid, uint32(uid64), idx, true
+}
+
+func (s *Server) publicTargetWithRights(email string, fid int64, need uint32) (*objectstore.Store, string, uint32, bool) {
 	if s.Pub == nil {
-		return nil, "", false
+		return nil, "", 0, false
 	}
 	st, ok, err := s.Pub.OpenForCaller(email)
 	if err != nil {
 		logError("public-folder-open", err, logging.Fields{"user": email})
 	}
 	if err != nil || !ok {
-		return nil, "", false
+		return nil, "", 0, false
 	}
-	name, ok := readablePublicFolder(st, email, fid)
-	if !ok {
+	name, rights, allowed := resolvePublicFolderRights(st, email, fid, need)
+	if !allowed {
 		closeStore(st)
-		return nil, "", false
+		return nil, "", 0, false
 	}
-	return st, name, true
+	return st, name, rights, true
 }
 
-// readablePublicFolder returns the display name of public folder fid when it
-// exists and the caller holds FrightsReadAny on it. A failed read is recorded and
-// answers not readable.
-func readablePublicFolder(st *objectstore.Store, email string, fid int64) (string, bool) {
+func resolvePublicFolderRights(st *objectstore.Store, email string, fid int64, need uint32) (string, uint32, bool) {
 	all, err := st.ListFolders()
 	if err != nil {
 		logError("public-folder-list", err, logging.Fields{"user": email})
-		return "", false
+		return "", 0, false
 	}
 	name := ""
 	for _, f := range all {
@@ -341,21 +484,16 @@ func readablePublicFolder(st *objectstore.Store, email string, fid int64) (strin
 		}
 	}
 	if name == "" {
-		return "", false
+		return "", 0, false
 	}
 	rights, err := st.ResolvePermission(fid, strings.ToLower(email))
 	if err != nil {
 		logError("public-folder-rights", err, logging.Fields{"user": email, "folder": fid})
-		return "", false
+		return "", 0, false
 	}
-	return name, rights&mapi.FrightsReadAny != 0
+	return name, rights, rights&need != 0
 }
 
-// publicReadSet returns the caller's per-user read set for the given public
-// owner, read from the caller's OWN store (mailbox). It is best-effort: any
-// failure to open the store or read the table yields an empty set (everything
-// unread), never an error to the client, so public-folder browsing degrades
-// gracefully when per-user read state is unavailable.
 func (s *Server) publicReadSet(mailbox, owner string) map[int64]bool {
 	own, err := objectstore.OpenExisting(mailbox)
 	if err != nil {
@@ -369,9 +507,6 @@ func (s *Server) publicReadSet(mailbox, owner string) map[int64]bool {
 	return set
 }
 
-// markPublicRead records, in the caller's OWN store (mailbox), that the user has
-// read a public message. Best-effort by design: public-folder reading must
-// succeed even when the per-user read state cannot be written.
 func (s *Server) markPublicRead(mailbox, owner string, messageID int64) {
 	own, err := objectstore.OpenExisting(mailbox)
 	if err != nil {
@@ -384,8 +519,6 @@ func (s *Server) markPublicRead(mailbox, owner string, messageID int64) {
 	}
 }
 
-// publicOwner returns the caller's domain, the key the SPA shows beside the
-// public-folder section.
 func publicOwner(email string) string {
 	return directory.AddressDomain(email)
 }

@@ -7,6 +7,7 @@ import argparse
 import base64
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import re
 import ssl
 import sys
 import urllib.error
@@ -832,6 +833,67 @@ def test_inbox_rules(cfg: EWSConfig) -> None:
         delete_ews_items(cfg, [tpl_id], "EWS_InboxRules_template_cleanup")
 
 
+def test_public_folder_write_lifecycle(cfg: EWSConfig) -> None:
+    pf_req = (
+        '<m:FindFolder Traversal="Shallow">'
+        "<m:FolderShape><t:BaseShape>IdOnly</t:BaseShape></m:FolderShape>"
+        '<m:ParentFolderIds><t:DistinguishedFolderId Id="publicfoldersroot"/></m:ParentFolderIds>'
+        "</m:FindFolder>"
+    )
+    st, body = ews_call(cfg, pf_req)
+    folder_ids = re.findall(rb'<t:FolderId Id="([^"]+)"', body)
+    if st != 200 or not folder_ids:
+        record("EWS_public_folder_find", False, f"status={st} count={len(folder_ids)}")
+        return
+    tag = uuid.uuid4().hex[:6]
+    sub_id = ""
+    for raw_fid in folder_ids:
+        cand_fid = raw_fid.decode("utf-8")
+        cr_req = (
+            "<m:CreateFolder>"
+            f'<m:ParentFolderId><t:FolderId Id="{cand_fid}"/></m:ParentFolderId>'
+            f"<m:Folders><t:Folder><t:DisplayName>E2E_EWS_Pub_{tag}</t:DisplayName></t:Folder></m:Folders>"
+            "</m:CreateFolder>"
+        )
+        st_cr, body_cr = ews_call(cfg, cr_req)
+        if st_cr == 200 and has_success(body_cr):
+            sub_id = find_attr(body_cr, "FolderId", "Id")
+            break
+    record("EWS_public_folder_create_subfolder", bool(sub_id), f"sub_id={bool(sub_id)}")
+    if not sub_id:
+        return
+    try:
+        ren_req = (
+            "<m:UpdateFolder><m:FolderChanges><t:FolderChange>"
+            f'<t:FolderId Id="{sub_id}"/>'
+            "<t:Updates><t:SetFolderField>"
+            '<t:FieldURI FieldURI="folder:DisplayName"/>'
+            f"<t:Folder><t:DisplayName>E2E_EWS_Ren_{tag}</t:DisplayName></t:Folder>"
+            "</t:SetFolderField></t:Updates>"
+            "</t:FolderChange></m:FolderChanges></m:UpdateFolder>"
+        )
+        st_rn, body_rn = ews_call(cfg, ren_req)
+        record("EWS_public_folder_rename", st_rn == 200 and has_success(body_rn), f"status={st_rn}")
+
+        ci_req = (
+            '<m:CreateItem MessageDisposition="SaveOnly">'
+            f'<m:SavedItemFolderId><t:FolderId Id="{sub_id}"/></m:SavedItemFolderId>'
+            f'<m:Items><t:Message><t:Subject>E2E Public Post {tag}</t:Subject><t:Body BodyType="Text">Body {tag}</t:Body></t:Message></m:Items>'
+            "</m:CreateItem>"
+        )
+        st_ci, body_ci = ews_call(cfg, ci_req)
+        item_id = find_attr(body_ci, "ItemId", "Id")
+        record("EWS_public_folder_create_post", st_ci == 200 and has_success(body_ci) and bool(item_id), f"status={st_ci}")
+        if item_id:
+            di_req = f'<m:DeleteItem DeleteType="MoveToDeletedItems"><m:ItemIds><t:ItemId Id="{item_id}"/></m:ItemIds></m:DeleteItem>'
+            st_di, body_di = ews_call(cfg, di_req)
+            record("EWS_public_folder_delete_post", st_di == 200 and has_success(body_di), f"status={st_di}")
+    finally:
+        del_req = f'<m:DeleteFolder DeleteType="SoftDelete"><m:FolderIds><t:FolderId Id="{sub_id}"/></m:FolderIds></m:DeleteFolder>'
+        st_df, body_df = ews_call(cfg, del_req)
+        record("EWS_public_folder_delete_cleanup", st_df == 200 and has_success(body_df), f"status={st_df}")
+
+
 def run_tests(args: argparse.Namespace) -> int:
     cfg = EWSConfig(
         base_url=args.base_url.rstrip("/"),
@@ -845,6 +907,7 @@ def run_tests(args: argparse.Namespace) -> int:
     test_user_config_and_subscriptions(cfg)
     test_sync_and_directory_ops(cfg)
     test_inbox_rules(cfg)
+    test_public_folder_write_lifecycle(cfg)
     test_negative_cases(cfg)
 
     failed = [r for r in RESULTS if not r[1]]

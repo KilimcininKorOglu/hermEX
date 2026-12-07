@@ -278,6 +278,7 @@ type conn struct {
 	sel           *selectedMailbox
 	selPublic     bool // the current selection lives in pubStore, not st
 	selRemotePub  bool // the current selection lives on a remote domain public-folder pod
+	selPubRights  uint32
 	remotePubNode int
 	remotePubDom  string
 	readOnly      bool
@@ -798,6 +799,7 @@ func (c *conn) cmdSelect(tag string, args []token, examine bool) {
 	c.sel = sel
 	c.selPublic = false
 	c.selRemotePub = false
+	c.selPubRights = 0
 	c.state = stateSelected
 	c.readOnly = examine
 	c.emitSelected(tag, sel, examine)
@@ -1000,6 +1002,10 @@ func (c *conn) cmdCreate(tag string, args []token) {
 	// A trailing hierarchy separator (declaring intent to hold children) is
 	// stripped; the folder itself is what gets created.
 	name = strings.TrimSuffix(name, hierarchySep)
+	if sub, isPub := isPublicName(name); isPub {
+		c.cmdCreatePublic(tag, sub)
+		return
+	}
 	if strings.EqualFold(name, inboxName) {
 		c.no(tag, "INBOX already exists")
 		return
@@ -1075,6 +1081,10 @@ func (c *conn) cmdDelete(tag string, args []token) {
 		c.bad(tag, "DELETE requires a mailbox name")
 		return
 	}
+	if sub, isPub := isPublicName(strings.TrimSuffix(name, hierarchySep)); isPub {
+		c.cmdDeletePublic(tag, sub)
+		return
+	}
 	if strings.EqualFold(name, inboxName) {
 		c.no(tag, "cannot delete INBOX")
 		return
@@ -1109,6 +1119,10 @@ func (c *conn) cmdRename(tag string, args []token) {
 	}
 	if refusal := renameRefusal(from, to); refusal != "" {
 		c.no(tag, refusal)
+		return
+	}
+	if _, fromPub := isPublicName(strings.TrimSuffix(from, hierarchySep)); fromPub || isPublicRenameTarget(to) {
+		c.cmdRenamePublic(tag, strings.TrimSuffix(from, hierarchySep), strings.TrimSuffix(to, hierarchySep))
 		return
 	}
 	tree, err := loadFolderTree(c.st)

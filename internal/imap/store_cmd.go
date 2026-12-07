@@ -38,7 +38,7 @@ func (c *conn) cmdStore(tag string, args []token, byUID bool) {
 		c.bad(tag, problem)
 		return
 	}
-	modified, reported, err := c.applyStore(set, byUID, req)
+	modified, reported, denied, err := c.applyStore(set, byUID, req)
 	if err != nil {
 		c.no(tag, "cannot read message modseqs")
 		return
@@ -47,7 +47,14 @@ func (c *conn) cmdStore(tag string, args []token, byUID bool) {
 		c.no(tag, "cannot read message modseqs")
 		return
 	}
+	c.finishStoreReply(tag, byUID, denied, modified)
+}
 
+func (c *conn) finishStoreReply(tag string, byUID, denied bool, modified []uint32) {
+	if denied {
+		c.no(tag, "[NOPERM] permission denied")
+		return
+	}
 	verb := "STORE"
 	if byUID {
 		verb = "UID STORE"
@@ -121,10 +128,10 @@ type storeRequest struct {
 // applyStore writes the requested flag change to every message in the set. It
 // returns the UIDs UNCHANGEDSINCE rejected (their modseq had moved on) and the
 // message indices to report back via FETCH.
-func (c *conn) applyStore(set seqSet, byUID bool, req storeRequest) (modified []uint32, reported []int, err error) {
+func (c *conn) applyStore(set seqSet, byUID bool, req storeRequest) (modified []uint32, reported []int, denied bool, err error) {
 	preModseqs, err := c.loadPreModseqs(req.condUsed)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	max := c.storeMaxID(byUID)
 	for i := range c.sel.msgs {
@@ -135,6 +142,10 @@ func (c *conn) applyStore(set seqSet, byUID bool, req storeRequest) (modified []
 			modified = append(modified, c.sel.msgs[i].UID)
 			continue // changed since the client's modseq; do not touch it
 		}
+		if !c.canEditSelected(c.sel.msgs[i]) {
+			denied = true
+			continue
+		}
 		c.storeFlags(i, req)
 		// .SILENT suppresses the FETCH, except a conditional STORE still reports the
 		// new MODSEQ so the client can track it (RFC 7162).
@@ -142,7 +153,7 @@ func (c *conn) applyStore(set seqSet, byUID bool, req storeRequest) (modified []
 			reported = append(reported, i)
 		}
 	}
-	return modified, reported, nil
+	return modified, reported, denied, nil
 }
 
 func (c *conn) loadPreModseqs(condUsed bool) (map[uint32]uint64, error) {
@@ -310,6 +321,12 @@ func (c *conn) expungeWhere(match func(objectstore.MessageInfo) bool, emit bool)
 			seq++
 			continue
 		}
+		if !c.canDeleteSelected(m) {
+			failed++
+			survivors = append(survivors, m)
+			seq++
+			continue
+		}
 		if err := c.selSoftDelete(m.UID); err != nil {
 			c.event(logging.LevelError, "expunge.fail", logging.Fields{"folder": c.sel.id, "uid": m.UID, "error": err.Error()})
 			failed++
@@ -348,6 +365,7 @@ func (c *conn) cmdClose(tag string) {
 	c.sel = nil
 	c.selPublic = false
 	c.selRemotePub = false
+	c.selPubRights = 0
 	c.state = stateAuth
 	c.ok(tag, "CLOSE completed")
 }
@@ -362,6 +380,7 @@ func (c *conn) cmdUnselect(tag string) {
 	c.sel = nil
 	c.selPublic = false
 	c.selRemotePub = false
+	c.selPubRights = 0
 	c.state = stateAuth
 	c.ok(tag, "UNSELECT completed")
 }

@@ -338,9 +338,21 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/search-folders/{id}", s.handleDeleteSearchFolder)
 	mux.HandleFunc("GET /api/v1/search-folders/{id}/results", s.handleSearchFolderResults)
 
-	// Public folders (per-domain, read-only browser).
+	// Public folders (per-domain hierarchy, posting, move/delete, subfolder & ACL).
 	mux.HandleFunc("GET /api/v1/public-folders", s.handleGetPublicFolders)
+	mux.HandleFunc("POST /api/v1/public-folders", s.handleCreatePublicFolder)
+	mux.HandleFunc("PATCH /api/v1/public-folders/{fid}", s.handleRenamePublicFolder)
+	mux.HandleFunc("DELETE /api/v1/public-folders/{fid}", s.handleDeletePublicFolder)
 	mux.HandleFunc("GET /api/v1/public-folders/{fid}/messages", s.handlePublicFolderMessages)
+	mux.HandleFunc("POST /api/v1/public-folders/{fid}/posts", s.handleCreatePublicPost)
+	mux.HandleFunc("PUT /api/v1/public-folders/{fid}/messages/{uid}", s.handleUpdatePublicPost)
+	mux.HandleFunc("DELETE /api/v1/public-folders/{fid}/messages/{uid}", s.handleDeletePublicMessage)
+	mux.HandleFunc("POST /api/v1/public-folders/{fid}/messages/{uid}/move", s.handleMovePublicMessage)
+	mux.HandleFunc("POST /api/v1/public-folders/{fid}/messages/from-mailbox", s.handleCopyFromMailboxToPublic)
+	mux.HandleFunc("GET /api/v1/public-folders/{fid}/messages/{uid}/attachment/{idx}", s.handlePublicAttachment)
+	mux.HandleFunc("GET /api/v1/public-folders/{fid}/acl", s.handleGetPublicFolderACL)
+	mux.HandleFunc("POST /api/v1/public-folders/{fid}/acl", s.handleSetPublicFolderACL)
+	mux.HandleFunc("DELETE /api/v1/public-folders/{fid}/acl/{grantee}", s.handleDeletePublicFolderACL)
 	mux.HandleFunc("GET /api/v1/public-message", s.handlePublicMessage)
 	mux.HandleFunc("GET /api/v1/filters", s.handleGetFilters)
 	mux.HandleFunc("POST /api/v1/filters", s.handlePostFilter)
@@ -805,6 +817,10 @@ type mailJSON struct {
 	HasAttachments bool     `json:"hasAttachments"`
 	Size           int      `json:"size"`
 	Labels         []string `json:"labels,omitempty"`
+	Creator        string   `json:"creator,omitempty"`
+	MessageClass   string   `json:"messageClass,omitempty"`
+	CanEdit        bool     `json:"canEdit,omitempty"`
+	CanDelete      bool     `json:"canDelete,omitempty"`
 }
 
 // folderFID maps the SPA's folder slugs to well-known private folder ids.

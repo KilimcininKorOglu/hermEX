@@ -71,8 +71,15 @@ type mcpCreateRoomIn struct {
 }
 
 type mcpCreatePublicFolderIn struct {
-	Domain string `json:"domain"`
-	Name   string `json:"name"`
+	Domain   string `json:"domain"`
+	Name     string `json:"name"`
+	ParentID *int64 `json:"parent_id,omitempty"`
+}
+
+type mcpRenamePublicFolderIn struct {
+	Domain   string `json:"domain"`
+	FolderID int64  `json:"folder_id"`
+	Name     string `json:"name"`
 }
 
 type mcpDeletePublicFolderIn struct {
@@ -518,17 +525,28 @@ func (s *Server) registerPublicFolderTools(srv *mcp.Server, sess mcpSession) {
 			}
 			return jsonResult(publicFoldersJSON(folders))
 		})
-	addMCPTool(srv, sess, tierDomainWrite, true, "create_public_folder", "Create a public folder in a domain",
+	addMCPTool(srv, sess, tierDomainWrite, true, "create_public_folder", "Create a public folder or subfolder in a domain",
 		func(_ context.Context, in mcpCreatePublicFolderIn) (*mcp.CallToolResult, error) {
 			dd, err := s.requireDomainAccess(sess, in.Domain, true)
 			if err != nil {
 				return errResult(err.Error()), nil
 			}
-			fid, err := s.pub.CreateFolder(dd.Name, strings.TrimSpace(in.Name))
+			fid, err := s.pub.CreateSubfolder(dd.Name, in.ParentID, strings.TrimSpace(in.Name))
 			if err != nil {
 				return errResult(err.Error()), nil
 			}
-			return jsonResult(map[string]any{"id": fid, "domain": dd.Name, "name": in.Name})
+			return jsonResult(map[string]any{"id": fid, "domain": dd.Name, "parent_id": in.ParentID, "name": in.Name})
+		})
+	addMCPTool(srv, sess, tierDomainWrite, true, "rename_public_folder", "Rename a public folder in a domain",
+		func(_ context.Context, in mcpRenamePublicFolderIn) (*mcp.CallToolResult, error) {
+			dd, err := s.requireDomainAccess(sess, in.Domain, true)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			if err := s.pub.RenameFolder(dd.Name, in.FolderID, strings.TrimSpace(in.Name)); err != nil {
+				return errResult(err.Error()), nil
+			}
+			return textResult("public folder renamed"), nil
 		})
 	addMCPTool(srv, sess, tierDomainWrite, true, "delete_public_folder", "Delete a public folder",
 		func(_ context.Context, in mcpDeletePublicFolderIn) (*mcp.CallToolResult, error) {

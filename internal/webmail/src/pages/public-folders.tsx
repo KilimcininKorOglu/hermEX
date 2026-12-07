@@ -1,11 +1,40 @@
-import { useState, useEffect } from "react"
-import { formatAbsolute, formatDate } from "@/utils/date"
-import { FolderOpen, ChevronRight, ChevronLeft, Mail as MailIcon } from "lucide-react"
+import { useState, useEffect, useCallback } from "react"
+import {
+  ArrowRightLeft,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Edit3,
+  FolderOpen,
+  FolderPlus,
+  Mail as MailIcon,
+  Paperclip,
+  Pencil,
+  Plus,
+  Reply,
+  Shield,
+  Trash2,
+} from "lucide-react"
 import { toast } from "sonner"
+import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useConfirm } from "@/components/confirm-dialog"
+import { PublicFolderAclDialog } from "@/components/public-folder-acl-dialog"
+import { PublicFolderMoveDialog } from "@/components/public-folder-move-dialog"
+import { PublicFolderPostDialog, PublicPostMode } from "@/components/public-folder-post-dialog"
 import { useI18n } from "@/hooks/useI18n"
+import { formatAbsolute, formatDate } from "@/utils/date"
 import { escapeTextBody, sanitizeEmailBody } from "@/utils/sanitize"
-import api, { PublicFolder, Mail } from "@/utils/api"
+import api, { Mail, PublicFolder } from "@/utils/api"
 
 const skeletons = (
   <div className="p-4 space-y-2">
@@ -15,9 +44,44 @@ const skeletons = (
   </div>
 )
 
-// ListBody shows skeletons while loading, the failure when the list could not be
-// read, an empty notice for no rows, or the rows. A failed read never shows as an
-// empty list.
+interface FolderTreeNode {
+  folder: PublicFolder
+  depth: number
+}
+
+function buildFolderTree(folders: PublicFolder[]): FolderTreeNode[] {
+  const byId = new Map<number, PublicFolder>()
+  const children = new Map<number, PublicFolder[]>()
+  for (const f of folders) {
+    byId.set(f.id, f)
+    const pid = f.parent_id ?? 0
+    const list = children.get(pid) ?? []
+    list.push(f)
+    children.set(pid, list)
+  }
+  const result: FolderTreeNode[] = []
+  const visited = new Set<number>()
+  const walk = (parentId: number, depth: number) => {
+    for (const f of children.get(parentId) ?? []) {
+      if (visited.has(f.id)) continue
+      visited.add(f.id)
+      result.push({ folder: f, depth })
+      walk(f.id, depth + 1)
+    }
+  }
+  walk(0, 0)
+  for (const f of folders) {
+    if (!visited.has(f.id)) {
+      if (!f.parent_id || !byId.has(f.parent_id)) {
+        visited.add(f.id)
+        result.push({ folder: f, depth: 0 })
+        walk(f.id, 1)
+      }
+    }
+  }
+  return result
+}
+
 function ListBody({
   loading,
   failed,
@@ -39,49 +103,180 @@ function ListBody({
     return (
       <div className="flex flex-col items-center justify-center h-64 text-muted-foreground">
         <Icon className="h-12 w-12 mb-3 opacity-30" />
-        <p className={failed ? "text-sm text-destructive" : "text-sm"}>{failed ? t("publicFolders.loadFailed") : emptyText}</p>
+        <p className={failed ? "text-sm text-destructive" : "text-sm"}>
+          {failed ? t("publicFolders.loadFailed") : emptyText}
+        </p>
       </div>
     )
   }
   return <div className="p-2">{children}</div>
 }
 
-// BackHeader is a view title with a back button.
 function BackHeader({ onBack, children }: { onBack: () => void; children: React.ReactNode }) {
   const { t } = useI18n()
   return (
-    <div className="flex items-center gap-2 border-b px-4 py-3">
-      <button onClick={onBack} className="p-1 rounded hover:bg-accent" aria-label={t("common.back")} title={t("common.back")}>
-        <ChevronLeft className="h-5 w-5" />
-      </button>
-      {children}
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
+      <div className="flex items-center gap-2 min-w-0">
+        <button onClick={onBack} className="p-1 rounded hover:bg-accent" aria-label={t("common.back")} title={t("common.back")}>
+          <ChevronLeft className="h-5 w-5" />
+        </button>
+        {children}
+      </div>
     </div>
   )
 }
 
-// PublicMessageView shows one public-folder message, read-only.
-function PublicMessageView({ message, onBack }: { message: Mail; onBack: () => void }) {
+function FolderNameDialog({
+  open,
+  title,
+  description,
+  initialValue,
+  placeholder,
+  confirmLabel,
+  onOpenChange,
+  onSubmit,
+}: {
+  open: boolean
+  title: string
+  description: string
+  initialValue: string
+  placeholder: string
+  confirmLabel: string
+  onOpenChange: (open: boolean) => void
+  onSubmit: (name: string) => Promise<void>
+}) {
+  const { t } = useI18n()
+  const [name, setName] = useState(initialValue)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    if (open) setName(initialValue)
+  }, [open, initialValue])
+
+  const submit = async () => {
+    const trimmed = name.trim()
+    if (!trimmed || busy) return
+    setBusy(true)
+    try {
+      await onSubmit(trimmed)
+      onOpenChange(false)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-sm">
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
+        <Input
+          placeholder={placeholder}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void submit()
+          }}
+        />
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
+            {t("common.cancel")}
+          </Button>
+          <Button onClick={() => void submit()} disabled={busy || !name.trim()}>
+            {confirmLabel}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function PublicMessageView({
+  folder,
+  message,
+  onBack,
+  onReply,
+  onEdit,
+  onDelete,
+  onMoveOrCopy,
+}: {
+  folder: PublicFolder
+  message: Mail
+  onBack: () => void
+  onReply: () => void
+  onEdit: () => void
+  onDelete: () => void
+  onMoveOrCopy: () => void
+}) {
   const { t } = useI18n()
   const body = message.bodyType === "text" ? escapeTextBody(message.body) : message.body
   const { html } = sanitizeEmailBody(body, true)
+  const canReply = message.canReply ?? folder.can_post
+  const attachments = message.attachments ?? []
+
   return (
     <div className="flex flex-col h-full">
       <BackHeader onBack={onBack}>
         <h1 className="font-semibold truncate">{message.subject || t("common.noSubject")}</h1>
       </BackHeader>
-      <div className="flex-1 overflow-y-auto p-4">
-        <div className="text-sm text-muted-foreground mb-4">
-          <span className="font-medium text-foreground">{message.fromName || message.from}</span>
-          {message.fromName && <span> &lt;{message.from}&gt;</span>}
-          {message.date && <span> - {formatAbsolute(message.date)}</span>}
+      <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2 bg-muted/20">
+        {canReply && (
+          <Button variant="outline" size="sm" onClick={onReply}>
+            <Reply className="mr-1.5 h-3.5 w-3.5" />
+            {t("publicFolders.replyPost")}
+          </Button>
+        )}
+        {message.canEdit && (
+          <Button variant="outline" size="sm" onClick={onEdit}>
+            <Edit3 className="mr-1.5 h-3.5 w-3.5" />
+            {t("publicFolders.editPost")}
+          </Button>
+        )}
+        <Button variant="outline" size="sm" onClick={onMoveOrCopy}>
+          <ArrowRightLeft className="mr-1.5 h-3.5 w-3.5" />
+          {message.canDelete ? t("publicFolders.move") : t("publicFolders.copy")}
+        </Button>
+        {message.canDelete && (
+          <Button variant="outline" size="sm" className="text-destructive hover:text-destructive" onClick={onDelete}>
+            <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+            {t("common.delete")}
+          </Button>
+        )}
+      </div>
+      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        <div className="text-sm text-muted-foreground space-y-1">
+          <div>
+            <span className="font-medium text-foreground">{message.fromName || message.from}</span>
+            {message.fromName && <span> &lt;{message.from}&gt;</span>}
+            {message.date && <span> · {formatAbsolute(message.date)}</span>}
+          </div>
+          {message.creator && (
+            <div className="text-xs">{t("publicFolders.postedBy", { creator: message.creator })}</div>
+          )}
         </div>
+        {attachments.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {attachments.map((att) => (
+              <a
+                key={att.index}
+                href={api.publicAttachmentUrl(folder.id, message.id, att.index, "attachment")}
+                download={att.filename}
+                className="inline-flex items-center gap-1.5 rounded-md border bg-muted/40 px-2.5 py-1.5 text-xs hover:bg-accent"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>{att.filename}</span>
+              </a>
+            ))}
+          </div>
+        )}
         <div className="prose prose-sm max-w-none dark:prose-invert" dangerouslySetInnerHTML={{ __html: html }} />
       </div>
     </div>
   )
 }
 
-// MessageRow is one message in a public folder's list.
 function MessageRow({ m, onOpen }: { m: Mail; onOpen: (m: Mail) => void }) {
   const { t } = useI18n()
   return (
@@ -91,10 +286,16 @@ function MessageRow({ m, onOpen }: { m: Mail; onOpen: (m: Mail) => void }) {
     >
       <MailIcon className="h-5 w-5 text-muted-foreground shrink-0" />
       <div className="flex-1 min-w-0">
-        <p className="font-medium truncate">{m.subject || t("common.noSubject")}</p>
+        <div className="flex items-center gap-2">
+          <p className={`truncate ${!m.read ? "font-semibold" : "font-medium"}`}>
+            {m.subject || t("common.noSubject")}
+          </p>
+          {m.hasAttachments && <Paperclip className="h-3.5 w-3.5 text-muted-foreground shrink-0" />}
+        </div>
         <p className="text-xs text-muted-foreground truncate">
-          {m.fromName || m.from}
-          {m.date ? " - " + formatDate(m.date) : ""}
+          {m.creator || m.fromName || m.from}
+          {m.date ? " · " + formatDate(m.date) : ""}
+          {m.preview ? " · " + m.preview : ""}
         </p>
       </div>
       <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" />
@@ -102,14 +303,15 @@ function MessageRow({ m, onOpen }: { m: Mail; onOpen: (m: Mail) => void }) {
   )
 }
 
-// FolderRow is one public folder in the folder list.
-function FolderRow({ f, onOpen }: { f: PublicFolder; onOpen: (f: PublicFolder) => void }) {
+function FolderRow({ node, onOpen }: { node: FolderTreeNode; onOpen: (f: PublicFolder) => void }) {
   const { t } = useI18n()
+  const { folder: f, depth } = node
   const count = String(f.total)
   return (
     <button
       onClick={() => onOpen(f)}
-      className="w-full flex items-center gap-3 px-3 py-3 rounded-md hover:bg-accent transition-colors text-left"
+      style={{ paddingLeft: `${12 + depth * 20}px` }}
+      className="w-full flex items-center gap-3 pr-3 py-3 rounded-md hover:bg-accent transition-colors text-left"
     >
       <FolderOpen className="h-5 w-5 text-muted-foreground shrink-0" />
       <div className="flex-1 min-w-0">
@@ -124,34 +326,40 @@ function FolderRow({ f, onOpen }: { f: PublicFolder; onOpen: (f: PublicFolder) =
   )
 }
 
-// useFolderList loads the folders the caller may see and who owns them.
 function useFolderList() {
   const [folders, setFolders] = useState<PublicFolder[]>([])
   const [owner, setOwner] = useState("")
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
-  useEffect(() => {
-    let cancelled = false
-    api.getPublicFolders()
-      .then((res) => {
-        if (cancelled) return
-        setFolders(res.folders ?? [])
-        setOwner(res.owner ?? "")
-      })
-      .catch(() => { if (!cancelled) setFailed(true) })
-      .finally(() => { if (!cancelled) setLoading(false) })
-    return () => { cancelled = true }
+
+  const refresh = useCallback(async () => {
+    try {
+      const res = await api.getPublicFolders()
+      setFolders(res.folders ?? [])
+      setOwner(res.owner ?? "")
+      setFailed(false)
+    } catch {
+      setFailed(true)
+    } finally {
+      setLoading(false)
+    }
   }, [])
-  return { folders, owner, loading, failed }
+
+  useEffect(() => {
+    void refresh()
+  }, [refresh])
+
+  return { folders, owner, loading, failed, refresh }
 }
 
 /**
- * PublicFoldersPage is the read-only organization public-folders browser: a list
- * of the folders the caller may see, then one folder's messages, then one
- * message. Access is gated server-side per the publicfolder service.
+ * PublicFoldersPage provides permission-gated browsing, posting, replies,
+ * editing, soft deletion, move/copy, subfolder creation, and ACL management
+ * for the caller's domain public folders.
  */
 export function PublicFoldersPage() {
   const { t } = useI18n()
+  const confirm = useConfirm()
   const list = useFolderList()
   const [folder, setFolder] = useState<PublicFolder | null>(null)
   const [messages, setMessages] = useState<Mail[]>([])
@@ -159,62 +367,270 @@ export function PublicFoldersPage() {
   const [msgFailed, setMsgFailed] = useState(false)
   const [message, setMessage] = useState<Mail | null>(null)
 
+  const [postDialog, setPostDialog] = useState<{ open: boolean; mode: PublicPostMode; target?: Mail | null }>({
+    open: false,
+    mode: "new",
+  })
+  const [aclOpen, setAclOpen] = useState(false)
+  const [moveOpen, setMoveOpen] = useState(false)
+  const [subfolderOpen, setSubfolderOpen] = useState(false)
+  const [renameOpen, setRenameOpen] = useState(false)
+
+  const loadFolderMessages = useCallback(async (fid: number) => {
+    setMsgFailed(false)
+    setMsgLoading(true)
+    try {
+      const res = await api.getPublicFolderMessages(fid)
+      setMessages(res.emails ?? [])
+    } catch {
+      setMsgFailed(true)
+    } finally {
+      setMsgLoading(false)
+    }
+  }, [])
+
   const openFolder = (f: PublicFolder) => {
     setFolder(f)
     setMessage(null)
     setMessages([])
-    setMsgFailed(false)
-    setMsgLoading(true)
-    api.getPublicFolderMessages(f.id)
-      .then((res) => setMessages(res.emails ?? []))
-      .catch(() => setMsgFailed(true))
-      .finally(() => setMsgLoading(false))
+    void loadFolderMessages(f.id)
   }
 
   const openMessage = (m: Mail) => {
     if (!folder) return
-    api.getPublicMessage(folder.id, m.id).then(setMessage).catch(() => toast.error(t("publicFolders.messageLoadFailed")))
+    api.getPublicMessage(folder.id, m.id)
+      .then((detail) => {
+        setMessage(detail)
+        void loadFolderMessages(folder.id)
+        void list.refresh()
+      })
+      .catch(() => toast.error(t("publicFolders.messageLoadFailed")))
   }
 
-  // One message, read-only.
-  if (message && folder) {
-    return <PublicMessageView message={message} onBack={() => setMessage(null)} />
+  const handleDeleteCurrentMessage = async () => {
+    if (!folder || !message) return
+    const ok = await confirm({
+      title: t("publicFolders.deleteMessageTitle"),
+      message: t("publicFolders.deleteMessageConfirm", { subject: message.subject || t("common.noSubject") }),
+      confirmLabel: t("common.delete"),
+      destructive: true,
+    })
+    if (!ok) return
+    try {
+      await api.deletePublicMessage(folder.id, message.id)
+      toast.success(t("publicFolders.messageDeleted"))
+      setMessage(null)
+      await loadFolderMessages(folder.id)
+      await list.refresh()
+    } catch {
+      toast.error(t("publicFolders.deleteMessageFailed"))
+    }
   }
 
-  // One folder's messages.
-  if (folder) {
-    return (
-      <div className="flex flex-col h-full">
-        <BackHeader onBack={() => setFolder(null)}>
-          <FolderOpen className="h-5 w-5 text-muted-foreground" />
-          <h1 className="font-semibold truncate">{folder.name}</h1>
-        </BackHeader>
-        <div className="flex-1 overflow-y-auto">
-          <ListBody loading={msgLoading} failed={msgFailed} empty={messages.length === 0} icon={MailIcon} emptyText={t("publicFolders.emptyFolder")}>
-            {messages.map((m) => (
-              <MessageRow key={m.id} m={m} onOpen={openMessage} />
-            ))}
-          </ListBody>
-        </div>
-      </div>
-    )
+  const handleDeleteCurrentFolder = async () => {
+    if (!folder) return
+    const ok = await confirm({
+      title: t("publicFolders.deleteFolderTitle"),
+      message: t("publicFolders.deleteFolderConfirm", { name: folder.name }),
+      confirmLabel: t("publicFolders.deleteFolder"),
+      destructive: true,
+    })
+    if (!ok) return
+    try {
+      await api.deletePublicFolder(folder.id)
+      toast.success(t("publicFolders.folderDeleted"))
+      setFolder(null)
+      setMessage(null)
+      await list.refresh()
+    } catch {
+      toast.error(t("publicFolders.deleteFolderFailed"))
+    }
   }
 
-  // The folder list.
+  const activeFolder = folder ? list.folders.find((f) => f.id === folder.id) ?? folder : null
+  const treeNodes = buildFolderTree(list.folders)
+
   return (
     <div className="flex flex-col h-full">
-      <div className="flex items-center gap-3 border-b px-4 py-3">
-        <FolderOpen className="h-5 w-5 text-muted-foreground" />
-        <h1 className="font-semibold">{t("nav.publicFolders")}</h1>
-        {list.owner && <span className="text-xs text-muted-foreground">{list.owner}</span>}
-      </div>
-      <div className="flex-1 overflow-y-auto">
-        <ListBody loading={list.loading} failed={list.failed} empty={list.folders.length === 0} icon={FolderOpen} emptyText={t("publicFolders.empty")}>
-          {list.folders.map((f) => (
-            <FolderRow key={f.id} f={f} onOpen={openFolder} />
-          ))}
-        </ListBody>
-      </div>
+      {message && activeFolder ? (
+        <PublicMessageView
+          folder={activeFolder}
+          message={message}
+          onBack={() => setMessage(null)}
+          onReply={() => setPostDialog({ open: true, mode: "reply", target: message })}
+          onEdit={() => setPostDialog({ open: true, mode: "edit", target: message })}
+          onDelete={() => void handleDeleteCurrentMessage()}
+          onMoveOrCopy={() => setMoveOpen(true)}
+        />
+      ) : activeFolder ? (
+        <div className="flex flex-col h-full">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                onClick={() => setFolder(null)}
+                className="p-1 rounded hover:bg-accent"
+                aria-label={t("common.back")}
+                title={t("common.back")}
+              >
+                <ChevronLeft className="h-5 w-5" />
+              </button>
+              <FolderOpen className="h-5 w-5 text-muted-foreground shrink-0" />
+              <h1 className="font-semibold truncate">{activeFolder.name}</h1>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {activeFolder.can_post && (
+                <Button size="sm" onClick={() => setPostDialog({ open: true, mode: "new", target: null })}>
+                  <Plus className="mr-1.5 h-4 w-4" />
+                  {t("publicFolders.newPost")}
+                </Button>
+              )}
+              {activeFolder.can_create_subfolder && (
+                <Button variant="outline" size="sm" onClick={() => setSubfolderOpen(true)}>
+                  <FolderPlus className="mr-1.5 h-4 w-4" />
+                  {t("publicFolders.newSubfolder")}
+                </Button>
+              )}
+              {activeFolder.can_manage_acl && (
+                <>
+                  <Button variant="outline" size="sm" onClick={() => setAclOpen(true)}>
+                    <Shield className="mr-1.5 h-4 w-4" />
+                    {t("publicFolders.permissions")}
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={() => setRenameOpen(true)}>
+                    <Pencil className="mr-1.5 h-4 w-4" />
+                    {t("publicFolders.renameFolder")}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="text-destructive hover:text-destructive"
+                    onClick={() => void handleDeleteCurrentFolder()}
+                  >
+                    <Trash2 className="mr-1.5 h-4 w-4" />
+                    {t("publicFolders.deleteFolder")}
+                  </Button>
+                </>
+              )}
+            </div>
+          </div>
+          <div className="flex-1 overflow-y-auto">
+            <ListBody
+              loading={msgLoading}
+              failed={msgFailed}
+              empty={messages.length === 0}
+              icon={MailIcon}
+              emptyText={t("publicFolders.emptyFolder")}
+            >
+              {messages.map((m) => (
+                <MessageRow key={m.id} m={m} onOpen={openMessage} />
+              ))}
+            </ListBody>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-col h-full">
+          <div className="flex items-center gap-3 border-b px-4 py-3">
+            <FolderOpen className="h-5 w-5 text-muted-foreground" />
+            <h1 className="font-semibold">{t("nav.publicFolders")}</h1>
+            {list.owner && <span className="text-xs text-muted-foreground">{list.owner}</span>}
+          </div>
+          <div className="flex-1 overflow-y-auto">
+            <ListBody
+              loading={list.loading}
+              failed={list.failed}
+              empty={treeNodes.length === 0}
+              icon={FolderOpen}
+              emptyText={t("publicFolders.empty")}
+            >
+              {treeNodes.map((node) => (
+                <FolderRow key={node.folder.id} node={node} onOpen={openFolder} />
+              ))}
+            </ListBody>
+          </div>
+        </div>
+      )}
+
+      {activeFolder && (
+        <>
+          <PublicFolderPostDialog
+            open={postDialog.open}
+            onOpenChange={(open) => setPostDialog((prev) => ({ ...prev, open }))}
+            folderId={activeFolder.id}
+            mode={postDialog.mode}
+            targetMessage={postDialog.target}
+            onSaved={(nextUid) => {
+              void loadFolderMessages(activeFolder.id)
+              void list.refresh()
+              if (postDialog.mode === "edit" && nextUid) {
+                api.getPublicMessage(activeFolder.id, String(nextUid)).then(setMessage).catch(() => setMessage(null))
+              }
+            }}
+          />
+
+          <PublicFolderAclDialog
+            open={aclOpen}
+            onOpenChange={setAclOpen}
+            folderId={activeFolder.id}
+            folderName={activeFolder.name}
+            isOwner={Boolean(activeFolder.can_manage_acl)}
+            onUpdated={() => void list.refresh()}
+          />
+
+          {message && (
+            <PublicFolderMoveDialog
+              open={moveOpen}
+              onOpenChange={setMoveOpen}
+              sourceFolderId={activeFolder.id}
+              messageUid={message.id}
+              publicFolders={list.folders}
+              canMove={Boolean(message.canDelete)}
+              onMoved={(copied) => {
+                if (!copied) setMessage(null)
+                void loadFolderMessages(activeFolder.id)
+                void list.refresh()
+              }}
+            />
+          )}
+
+          <FolderNameDialog
+            open={subfolderOpen}
+            onOpenChange={setSubfolderOpen}
+            title={t("publicFolders.newSubfolderTitle")}
+            description={t("publicFolders.newSubfolderDescription", { parent: activeFolder.name })}
+            initialValue=""
+            placeholder={t("publicFolders.subfolderNamePlaceholder")}
+            confirmLabel={t("common.create")}
+            onSubmit={async (name) => {
+              try {
+                await api.createPublicFolder(activeFolder.id, name)
+                toast.success(t("publicFolders.subfolderCreated"))
+                await list.refresh()
+              } catch {
+                toast.error(t("publicFolders.subfolderFailed"))
+              }
+            }}
+          />
+
+          <FolderNameDialog
+            open={renameOpen}
+            onOpenChange={setRenameOpen}
+            title={t("publicFolders.renameFolderTitle")}
+            description={t("publicFolders.renameFolderDescription", { name: activeFolder.name })}
+            initialValue={activeFolder.name}
+            placeholder={t("sidebar.folderNamePlaceholder")}
+            confirmLabel={t("common.save")}
+            onSubmit={async (name) => {
+              try {
+                await api.renamePublicFolder(activeFolder.id, name)
+                toast.success(t("publicFolders.folderRenamed"))
+                await list.refresh()
+              } catch {
+                toast.error(t("publicFolders.renameFailed"))
+              }
+            }}
+          />
+        </>
+      )}
     </div>
   )
 }

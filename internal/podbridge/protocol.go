@@ -219,47 +219,64 @@ type DelegatesResp struct {
 
 // PublicFolderReq executes a domain public-folder read or write on the domain's homeserver.
 type PublicFolderReq struct {
-	Op      string                        `json:"op"`
-	Domain  string                        `json:"domain,omitempty"`
-	Caller  string                        `json:"caller,omitempty"`
-	FID     int64                         `json:"fid,omitempty"`
-	UID     uint32                        `json:"uid,omitempty"`
-	Name    string                        `json:"name,omitempty"`
-	Change  *objectstore.PermissionChange `json:"change,omitempty"`
-	Folder  *int64                        `json:"folder,omitempty"`
-	Flags   uint32                        `json:"flags,omitempty"`
-	FlagSet *bool                         `json:"flag_set,omitempty"`
-	RawB64  string                        `json:"raw_b64,omitempty"`
+	Op           string                        `json:"op"`
+	Domain       string                        `json:"domain,omitempty"`
+	Caller       string                        `json:"caller,omitempty"`
+	FID          int64                         `json:"fid,omitempty"`
+	ParentFID    *int64                        `json:"parent_fid,omitempty"`
+	DestFID      int64                         `json:"dest_fid,omitempty"`
+	UID          uint32                        `json:"uid,omitempty"`
+	Name         string                        `json:"name,omitempty"`
+	Creator      string                        `json:"creator,omitempty"`
+	ConvTopic    string                        `json:"conv_topic,omitempty"`
+	ConvIndexB64 string                        `json:"conv_index_b64,omitempty"`
+	Recursive    bool                          `json:"recursive,omitempty"`
+	Change       *objectstore.PermissionChange `json:"change,omitempty"`
+	Folder       *int64                        `json:"folder,omitempty"`
+	Flags        uint32                        `json:"flags,omitempty"`
+	FlagSet      *bool                         `json:"flag_set,omitempty"`
+	RawB64       string                        `json:"raw_b64,omitempty"`
 }
 
 // PublicFolderMsg carries summarized message metadata for remote IMAP/webmail public folder reads.
 type PublicFolderMsg struct {
-	UID          uint32    `json:"uid"`
-	MessageID    int64     `json:"message_id"`
-	Flags        uint32    `json:"flags"`
-	ModSeq       int64     `json:"mod_seq"`
-	InternalDate time.Time `json:"internal_date"`
-	Size         int64     `json:"size"`
-	Sender       string    `json:"sender"`
-	Subject      string    `json:"subject"`
+	UID            uint32    `json:"uid"`
+	MessageID      int64     `json:"message_id"`
+	Flags          uint32    `json:"flags"`
+	ModSeq         int64     `json:"mod_seq"`
+	InternalDate   time.Time `json:"internal_date"`
+	Size           int64     `json:"size"`
+	Sender         string    `json:"sender"`
+	Subject        string    `json:"subject"`
+	Preview        string    `json:"preview,omitempty"`
+	HasAttachments bool      `json:"has_attachments,omitempty"`
+	Creator        string    `json:"creator,omitempty"`
+	MessageClass   string    `json:"message_class,omitempty"`
 }
 
 // PublicFolderResp carries typed responses for PublicFolderReq operations.
 type PublicFolderResp struct {
-	ID          int64                           `json:"id,omitempty"`
-	Rights      uint32                          `json:"rights,omitempty"`
-	UIDValidity uint32                          `json:"uid_validity,omitempty"`
-	UIDNext     uint32                          `json:"uid_next,omitempty"`
-	HighestMod  uint64                          `json:"highest_mod,omitempty"`
-	IsOwner     bool                            `json:"is_owner,omitempty"`
-	Exists      bool                            `json:"exists,omitempty"`
-	UID         uint32                          `json:"uid,omitempty"`
-	RawB64      string                          `json:"raw_b64,omitempty"`
-	Folders     []publicfolder.Folder           `json:"folders,omitempty"`
-	AdminList   []publicfolder.FolderWithGrants `json:"admin_list,omitempty"`
-	Perms       []objectstore.PermissionEntry   `json:"perms,omitempty"`
-	Messages    []PublicFolderMsg               `json:"messages,omitempty"`
-	Expunged    []uint32                        `json:"expunged,omitempty"`
+	ID            int64                           `json:"id,omitempty"`
+	MessageID     int64                           `json:"message_id,omitempty"`
+	Rights        uint32                          `json:"rights,omitempty"`
+	UIDValidity   uint32                          `json:"uid_validity,omitempty"`
+	UIDNext       uint32                          `json:"uid_next,omitempty"`
+	HighestMod    uint64                          `json:"highest_mod,omitempty"`
+	IsOwner       bool                            `json:"is_owner,omitempty"`
+	Exists        bool                            `json:"exists,omitempty"`
+	UID           uint32                          `json:"uid,omitempty"`
+	RawB64        string                          `json:"raw_b64,omitempty"`
+	Creator       string                          `json:"creator,omitempty"`
+	MessageClass  string                          `json:"message_class,omitempty"`
+	ConvTopic     string                          `json:"conv_topic,omitempty"`
+	ConvIndexB64  string                          `json:"conv_index_b64,omitempty"`
+	InternetMsgID string                          `json:"internet_msg_id,omitempty"`
+	References    string                          `json:"references,omitempty"`
+	Folders       []publicfolder.Folder           `json:"folders,omitempty"`
+	AdminList     []publicfolder.FolderWithGrants `json:"admin_list,omitempty"`
+	Perms         []objectstore.PermissionEntry   `json:"perms,omitempty"`
+	Messages      []PublicFolderMsg               `json:"messages,omitempty"`
+	Expunged      []uint32                        `json:"expunged,omitempty"`
 }
 
 // DeviceInfo mirrors activesync.DeviceInfo without creating a package cycle.

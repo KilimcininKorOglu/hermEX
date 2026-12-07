@@ -9,6 +9,7 @@ import (
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 	"hermex/internal/oxews"
+	"hermex/internal/publicfolder"
 )
 
 // --- CreateFolder ---
@@ -80,6 +81,10 @@ func (s *Server) handleCreateFolder(w http.ResponseWriter, inner []byte, sess *s
 		writeResponse(w, createFolderResponse{Messages: []folderResponseMessage{folderError(targets[0].code)}})
 		return
 	}
+	if targets[0].mailbox == publicMailboxToken {
+		s.handleCreatePublicFolder(w, sess, targets[0], req.Folders.Folders)
+		return
+	}
 	parentFID := targets[0].fid
 	var parent *int64
 	if parentFID != mapi.PrivateFIDIPMSubtree && parentFID != mapi.PrivateFIDRoot {
@@ -99,6 +104,47 @@ func (s *Server) handleCreateFolder(w http.ResponseWriter, inner []byte, sess *s
 		msgs = append(msgs, createOneFolder(st, parentFID, parent, f))
 	}
 	writeResponse(w, createFolderResponse{Messages: msgs})
+}
+
+func (s *Server) handleCreatePublicFolder(w http.ResponseWriter, sess *session, target folderTarget, folders []newFolderXML) {
+	if s.Pub == nil {
+		writeResponse(w, createFolderResponse{Messages: []folderResponseMessage{folderError("ErrorFolderNotFound")}})
+		return
+	}
+	if target.fid == int64(mapi.PublicFIDIPMSubtree) || target.fid == int64(mapi.PublicFIDRoot) {
+		writeResponse(w, createFolderResponse{Messages: []folderResponseMessage{folderError("ErrorAccessDenied")}})
+		return
+	}
+	msgs := make([]folderResponseMessage, 0, len(folders))
+	for _, f := range folders {
+		msgs = append(msgs, s.createOnePublicFolder(sess.user, target.fid, f))
+	}
+	writeResponse(w, createFolderResponse{Messages: msgs})
+}
+
+func (s *Server) createOnePublicFolder(caller string, parentFID int64, f newFolderXML) folderResponseMessage {
+	if f.DisplayName == "" {
+		return folderError("ErrorInvalidRequest")
+	}
+	class, ok := f.class()
+	if !ok {
+		return folderError("ErrorInvalidRequest")
+	}
+	fid, err := s.Pub.CreateSubfolderForCaller(caller, parentFID, f.DisplayName)
+	switch {
+	case err == nil:
+		return createdFolder(oxews.FolderInput{
+			FolderID: fid, ParentID: &parentFID, DisplayName: f.DisplayName, Class: class, Mailbox: publicMailboxToken,
+		})
+	case errors.Is(err, publicfolder.ErrAccessDenied):
+		return folderError("ErrorAccessDenied")
+	case errors.Is(err, objectstore.ErrFolderExists):
+		return folderError("ErrorFolderExists")
+	case errors.Is(err, objectstore.ErrNotProvisioned), errors.Is(err, objectstore.ErrNotFound):
+		return folderError("ErrorFolderNotFound")
+	default:
+		return folderError("ErrorInternalServerError")
+	}
 }
 
 // createOneFolder creates one requested folder under the parent. parent is nil
@@ -247,31 +293,55 @@ func (s *Server) handleDeleteFolder(w http.ResponseWriter, inner []byte, sess *s
 		s.soapFault(w, "ErrorInvalidRequest", "DeleteFolder: invalid request", err)
 		return
 	}
-	st, err := objectstore.OpenExisting(sess.mailbox)
-	if err != nil {
-		s.soapFault(w, "ErrorInternalServerError", "an internal error occurred", err)
-		return
-	}
-	defer closeStore(st)
+	cache := s.newStoreCache()
+	defer cache.closeAll()
 
 	var msgs []folderResponseMessage
 	for _, ref := range req.FolderIDs.Folders {
-		fid, _, err := oxews.DecodeFolderID(ref.ID)
-		if err != nil {
-			msgs = append(msgs, folderError("ErrorInvalidRequest"))
-			continue
-		}
-		if fid < mapi.PrivateFIDUnassignedStart {
-			msgs = append(msgs, folderError("ErrorDeleteDistinguishedFolder"))
-			continue
-		}
-		if err := st.DeleteFolder(fid); err != nil {
-			msgs = append(msgs, folderError("ErrorItemNotFound"))
-			continue
-		}
-		msgs = append(msgs, folderResponseMessage{ResponseClass: "Success", ResponseCode: "NoError"})
+		msgs = append(msgs, deleteOneFolder(cache, sess, ref))
 	}
 	writeResponse(w, deleteFolderResponse{Messages: msgs})
+}
+
+func checkDeleteFolderAccess(st *objectstore.Store, sess *session, mb string, isOwn bool, fid int64) string {
+	if isOwn {
+		if fid < mapi.PrivateFIDUnassignedStart {
+			return "ErrorDeleteDistinguishedFolder"
+		}
+		return ""
+	}
+	if mb != publicMailboxToken {
+		return "ErrorAccessDenied"
+	}
+	if fid < int64(mapi.PublicFIDUnassignedStart) {
+		return "ErrorDeleteDistinguishedFolder"
+	}
+	rights, rErr := st.ResolvePermission(fid, sess.user)
+	if rErr != nil || rights&mapi.FrightsOwner == 0 {
+		return "ErrorAccessDenied"
+	}
+	return ""
+}
+
+func deleteOneFolder(cache *storeCache, sess *session, ref refID) folderResponseMessage {
+	fid, mb, err := oxews.DecodeFolderID(ref.ID)
+	if err != nil {
+		return folderError("ErrorInvalidRequest")
+	}
+	st, _, isOwn, code := cache.open(sess, mb)
+	if code == codePublicAbsent {
+		return folderError("ErrorFolderNotFound")
+	}
+	if code != "" {
+		return folderError(code)
+	}
+	if accessErr := checkDeleteFolderAccess(st, sess, mb, isOwn, fid); accessErr != "" {
+		return folderError(accessErr)
+	}
+	if err := st.DeleteFolder(fid); err != nil {
+		return folderError("ErrorItemNotFound")
+	}
+	return folderResponseMessage{ResponseClass: "Success", ResponseCode: "NoError"}
 }
 
 // --- UpdateFolder ---
@@ -326,22 +396,18 @@ func (s *Server) handleUpdateFolder(w http.ResponseWriter, inner []byte, sess *s
 		s.soapFault(w, "ErrorInvalidRequest", "UpdateFolder: invalid request", err)
 		return
 	}
-	st, err := objectstore.OpenExisting(sess.mailbox)
-	if err != nil {
-		s.soapFault(w, "ErrorInternalServerError", "an internal error occurred", err)
-		return
-	}
-	defer closeStore(st)
+	cache := s.newStoreCache()
+	defer cache.closeAll()
 
 	var msgs []folderResponseMessage
 	for _, ch := range req.FolderChanges.Changes {
-		msgs = append(msgs, s.updateOneFolder(st, sess.user, ch))
+		msgs = append(msgs, s.updateOneFolder(cache, sess, ch))
 	}
 	writeResponse(w, updateFolderResponse{Messages: msgs})
 }
 
 // updateOneFolder applies one folder change: a rename, a permission set, or both.
-func (s *Server) updateOneFolder(st *objectstore.Store, owner string, ch folderChange) folderResponseMessage {
+func (s *Server) updateOneFolder(cache *storeCache, sess *session, ch folderChange) folderResponseMessage {
 	targets := resolveTargets(ch.folderRefs)
 	if len(targets) != 1 {
 		return folderError("ErrorInvalidRequest")
@@ -349,23 +415,56 @@ func (s *Server) updateOneFolder(st *objectstore.Store, owner string, ch folderC
 	if !targets[0].ok {
 		return folderError(targets[0].code)
 	}
+	st, isPublic, code := openFolderForUpdate(cache, sess, targets[0])
+	if code != "" {
+		return folderError(code)
+	}
 	fid := targets[0].fid
 	newName, permSet := folderUpdates(ch)
-
-	if newName != "" {
-		if fid < mapi.PrivateFIDUnassignedStart {
-			return folderError("ErrorAccessDenied")
-		}
-		if msg, ok := applyFolderRename(st, fid, newName); !ok {
-			return msg
-		}
+	if msg, ok := applyPublicOrOwnRename(st, fid, isPublic, newName); !ok {
+		return msg
 	}
 	if permSet != nil {
-		if msg, ok := s.applyPermissionSet(st, owner, fid, permSet); !ok {
+		if msg, ok := s.applyPermissionSet(st, sess.user, fid, isPublic, permSet); !ok {
 			return msg
 		}
 	}
-	return folderOK(fid)
+	return folderOKFor(fid, targets[0].mailbox)
+}
+
+func openFolderForUpdate(cache *storeCache, sess *session, target folderTarget) (*objectstore.Store, bool, string) {
+	st, _, isOwn, code := cache.open(sess, target.mailbox)
+	if code == codePublicAbsent {
+		return nil, false, "ErrorFolderNotFound"
+	}
+	if code != "" {
+		return nil, false, code
+	}
+	isPublic := target.mailbox == publicMailboxToken
+	if !isOwn {
+		if !isPublic {
+			return nil, false, "ErrorAccessDenied"
+		}
+		rights, err := st.ResolvePermission(target.fid, sess.user)
+		if err != nil || rights&mapi.FrightsOwner == 0 {
+			return nil, false, "ErrorAccessDenied"
+		}
+	}
+	return st, isPublic, ""
+}
+
+func applyPublicOrOwnRename(st *objectstore.Store, fid int64, isPublic bool, newName string) (folderResponseMessage, bool) {
+	if newName == "" {
+		return folderResponseMessage{}, true
+	}
+	minFID := int64(mapi.PrivateFIDUnassignedStart)
+	if isPublic {
+		minFID = int64(mapi.PublicFIDUnassignedStart)
+	}
+	if fid < minFID {
+		return folderError("ErrorAccessDenied"), false
+	}
+	return applyFolderRename(st, fid, newName)
 }
 
 // folderUpdates reads the two updates UpdateFolder honors out of a change's
@@ -412,21 +511,28 @@ func applyFolderRename(st *objectstore.Store, fid int64, newName string) (folder
 // A CalendarPermissionSet states each member's free/busy access, so its rights
 // are stored as stated; a PermissionSet does not, so the free/busy access the
 // member's read rights imply is filled in.
-func (s *Server) applyPermissionSet(st *objectstore.Store, owner string, fid int64, set *oxews.PermissionSet) (folderResponseMessage, bool) {
+func (s *Server) applyPermissionSet(st *objectstore.Store, owner string, fid int64, isPublic bool, set *oxews.PermissionSet) (folderResponseMessage, bool) {
 	members, statesFreeBusy := set.Permissions, false
 	if len(set.CalendarPermissions) > 0 {
 		members, statesFreeBusy = set.CalendarPermissions, true
 	}
 	changes := make([]objectstore.PermissionChange, 0, len(members))
+	hasOwner := false
 	for _, p := range members {
 		memberID, username, ok := s.resolvePermissionUser(owner, p.UserID)
 		if !ok {
 			continue
 		}
 		rights := mapi.NormalizeRights(oxews.PermissionRights(p)&mapi.RightsMaxROP, !statesFreeBusy)
+		if rights&mapi.FrightsOwner != 0 && memberID != mapi.MemberIDDefault && memberID != mapi.MemberIDAnonymous {
+			hasOwner = true
+		}
 		changes = append(changes, objectstore.PermissionChange{
 			Op: objectstore.PermAdd, MemberID: memberID, Username: username, Rights: rights,
 		})
+	}
+	if isPublic && !hasOwner {
+		return folderError("ErrorAccessDenied"), false
 	}
 	if err := st.ModifyPermissions(fid, true, changes); err != nil {
 		return folderError("ErrorFolderSave"), false
@@ -618,8 +724,12 @@ func folderError(code string) folderResponseMessage {
 
 // folderOK builds a success folder response message carrying the folder's id.
 func folderOK(fid int64) folderResponseMessage {
+	return folderOKFor(fid, "")
+}
+
+func folderOKFor(fid int64, mailbox string) folderResponseMessage {
 	return folderResponseMessage{
 		ResponseClass: "Success", ResponseCode: "NoError",
-		Folders: &foldersWrap{Folders: []oxews.Folder{oxews.BuildFolder(oxews.FolderInput{FolderID: fid})}},
+		Folders: &foldersWrap{Folders: []oxews.Folder{oxews.BuildFolder(oxews.FolderInput{FolderID: fid, Mailbox: mailbox})}},
 	}
 }

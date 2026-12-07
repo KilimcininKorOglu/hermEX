@@ -405,7 +405,13 @@
     "enterGrantee": "Enter a grantee (an address or \"anyone\").",
     "lookupFailed": "Could not look up user.",
     "noSuchUser": "No such user. Grant to \"anyone\" or a user's primary address.",
-    "otherDomain": "Grant a user in this domain, or \"anyone\"."
+    "otherDomain": "Grant a user in this domain, or \"anyone\".",
+    "parentFolder": "Parent folder",
+    "topLevel": "Top level",
+    "rename": "Rename",
+    "renamePlaceholder": "New folder name",
+    "renameFailed": "Could not rename folder.",
+    "badParent": "Parent folder is not valid."
   },
   "roles": {
     "title": "Roles",

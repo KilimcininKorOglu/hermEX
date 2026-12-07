@@ -6,6 +6,7 @@
 package conversation
 
 import (
+	"crypto/rand"
 	// #nosec G501 -- MD5 derives a fixed 16-byte conversation id, the GUID width; it authenticates nothing
 	"crypto/md5"
 	stdmime "mime"
@@ -60,6 +61,49 @@ func Index(convID []byte, when time.Time) []byte {
 	idx = append(idx, byte(ft>>32), byte(ft>>24), byte(ft>>16), byte(ft>>8), byte(ft))
 	idx = append(idx, convID...)
 	return idx
+}
+
+// ChildIndex appends one 5-byte response block to parentIndex for a reply
+// posted at when (MS-OXOMSG 2.2.1.3 / MS-OXOPOST 3.1.4.4). If parentIndex is
+// shorter than the 22-byte header, a fresh header is synthesized first.
+func ChildIndex(parentIndex []byte, when time.Time) []byte {
+	base := parentIndex
+	if len(base) < 22 {
+		base = Index(IDFromParts("", "", "", ""), when)
+	}
+	headerFT := (uint64(base[1])<<56 | uint64(base[2])<<48 | uint64(base[3])<<40 | uint64(base[4])<<32 | uint64(base[5])<<24)
+	curFT := mapi.UnixToNTTime(when)
+	var delta uint64
+	if curFT > headerFT {
+		delta = curFT - headerFT
+	}
+	timeDelta := encodeDeltaBlock(delta)
+	var rnd [1]byte
+	if _, err := rand.Read(rnd[:]); err != nil {
+		rnd[0] = byte(when.UnixNano())
+	}
+	seq := ((len(base) - 22) / 5) & 0x0f
+	// #nosec G115 -- seq is bounded 0..15 by &0x0f and rnd[0] high nibble fits in 4 bits
+	tail := (rnd[0] & 0xf0) | byte(seq)
+	out := make([]byte, len(base)+5)
+	copy(out, base)
+	out[len(base)] = byte(timeDelta >> 24)
+	out[len(base)+1] = byte(timeDelta >> 16)
+	out[len(base)+2] = byte(timeDelta >> 8)
+	out[len(base)+3] = byte(timeDelta)
+	out[len(base)+4] = tail
+	return out
+}
+
+func encodeDeltaBlock(delta uint64) uint32 {
+	low := delta >> 18
+	if low <= 0x7fffffff {
+		// #nosec G115 -- bounded to 31 bits by guard above
+		return uint32(low)
+	}
+	high := (delta >> 23) & 0x7fffffff
+	// #nosec G115 -- masked to 31 bits and sets DeltaCode MSB
+	return uint32(0x80000000 | high)
 }
 
 // rootKey resolves a message's thread root: the first (oldest) Message-ID in

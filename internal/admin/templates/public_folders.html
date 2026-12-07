@@ -28,6 +28,7 @@
 <form class="create-form" data-reset hx-post="/admin/ui/public-folders/folder" hx-target="#pf-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <input type="hidden" name="domain" value="{{.Domain}}">
 <label>{{t "publicFolders.folderName"}} <input type="text" name="name" placeholder="{{t "publicFolders.folderNamePlaceholder"}}" required></label>
+<label>{{t "publicFolders.parentFolder"}} <select name="parent_fid"><option value="">{{t "publicFolders.topLevel"}}</option>{{range .Folders}}<option value="{{.ID}}">{{.Name}} (#{{.ID}})</option>{{end}}</select></label>
 <button type="submit">{{t "publicFolders.create"}}</button>
 </form>
 </section>
@@ -36,7 +37,11 @@
 <section class="card">
 <div class="card-head">
 <span class="card-icon"><svg class="icon" aria-hidden="true"><use href="{{icon "folder-open"}}"/></svg></span>
-<div class="card-title"><h3>{{.Name}}</h3><p class="card-desc">{{t "publicFolders.folderDesc"}}</p></div>
+<div class="card-title"><h3>{{.Name}}</h3><p class="card-desc">{{if .ParentID}}#{{$fid}} (parent #{{.ParentID}}) &middot; {{end}}{{t "publicFolders.folderDesc"}}</p></div>
+<form class="page-actions" hx-post="/admin/ui/public-folders/folder/rename" hx-target="#pf-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="domain" value="{{$.Domain}}"><input type="hidden" name="fid" value="{{$fid}}">
+<input type="text" name="name" value="{{.Name}}" placeholder="{{t "publicFolders.renamePlaceholder"}}" required>
+<button type="submit" class="secondary">{{t "publicFolders.rename"}}</button></form>
 <form class="page-actions" hx-post="/admin/ui/public-folders/folder/delete" hx-target="#pf-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'
       hx-confirm="{{t "publicFolders.confirmDelete" .Name}}">
 <input type="hidden" name="domain" value="{{$.Domain}}"><input type="hidden" name="fid" value="{{$fid}}">

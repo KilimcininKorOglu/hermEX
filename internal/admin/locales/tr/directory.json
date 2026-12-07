@@ -405,7 +405,13 @@
     "enterGrantee": "İzin verilecek kişiyi girin (bir adres veya \"anyone\").",
     "lookupFailed": "Kullanıcı aranamadı.",
     "noSuchUser": "Böyle bir kullanıcı yok. İzni \"anyone\" değerine veya bir kullanıcının birincil adresine verin.",
-    "otherDomain": "Bu alan adındaki bir kullanıcıya veya \"anyone\" değerine izin verin."
+    "otherDomain": "Bu alan adındaki bir kullanıcıya veya \"anyone\" değerine izin verin.",
+    "parentFolder": "Üst klasör",
+    "topLevel": "Üst düzey",
+    "rename": "Yeniden adlandır",
+    "renamePlaceholder": "Yeni klasör adı",
+    "renameFailed": "Klasör yeniden adlandırılamadı.",
+    "badParent": "Üst klasör geçersiz."
   },
   "roles": {
     "title": "Roller",
