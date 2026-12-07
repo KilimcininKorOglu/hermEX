@@ -345,7 +345,7 @@ def verify_mcp_public_folders(cfg: AdminMCPConfig, token: str, sid: str) -> None
         ok_ls2, ls_res2 = mcp_tool_json(cfg, token, sid, 69, "list_public_folders", {"domain": dom_name})
         pf_after = next((f for f in (ls_res2 if isinstance(ls_res2, list) else []) if int(f.get("id") or f.get("ID") or 0) == root_fid), {})
         grants = pf_after.get("grants") or pf_after.get("Grants") or []
-        anyone_kept = any(int(g.get("member_id") if "member_id" in g else g.get("MemberID", -1)) == 0 for g in grants)
+        anyone_kept = any(int(g.get("memberID", g.get("member_id", g.get("MemberID", -1)))) == 0 for g in grants)
         user_gone = not grantee or not any(str(g.get("name") or g.get("Name") or "").lower() == grantee.lower() for g in grants)
         record("MCP_public_folder_acl_and_revoke_preserves_anyone", bool(ok_g1 and ok_g2 and ok_rev and ok_ls2 and anyone_kept and user_gone), f"kept={anyone_kept} gone={user_gone}")
     finally:

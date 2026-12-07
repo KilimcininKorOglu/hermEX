@@ -7,7 +7,6 @@ import argparse
 import base64
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-import re
 import ssl
 import sys
 import urllib.error
@@ -841,14 +840,18 @@ def test_public_folder_write_lifecycle(cfg: EWSConfig) -> None:
         "</m:FindFolder>"
     )
     st, body = ews_call(cfg, pf_req)
-    folder_ids = re.findall(rb'<t:FolderId Id="([^"]+)"', body)
+    root = parse_xml(body)
+    folder_ids = [
+        el.attrib["Id"]
+        for el in (root.iter() if root is not None else [])
+        if el.tag.endswith("FolderId") and el.attrib.get("Id")
+    ]
     if st != 200 or not folder_ids:
         record("EWS_public_folder_find", False, f"status={st} count={len(folder_ids)}")
         return
     tag = uuid.uuid4().hex[:6]
     sub_id = ""
-    for raw_fid in folder_ids:
-        cand_fid = raw_fid.decode("utf-8")
+    for cand_fid in folder_ids:
         cr_req = (
             "<m:CreateFolder>"
             f'<m:ParentFolderId><t:FolderId Id="{cand_fid}"/></m:ParentFolderId>'

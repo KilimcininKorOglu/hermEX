@@ -1221,13 +1221,11 @@ def test_public_folder_write_and_acl(cfg: WebmailConfig, hdrs: dict[str, str]) -
         if moved_uid:
             st_mb, _, b_mb = web_req(
                 cfg.opener, cfg.base_url, f"/api/v1/public-folders/{sub2_fid}/messages/{moved_uid}/move", "POST",
-                json_body={"target_type": "mailbox", "target_mailbox_folder": "Drafts", "copy": True},
+                json_body={"target_type": "mailbox", "target_mailbox_folder": "drafts", "copy": True},
                 headers=hdrs,
             )
-            draft_uid = int((parse_json_obj(b_mb) or {}).get("uid") or 0)
-            if draft_uid:
-                copied_draft_id = f"drafts:{draft_uid}"
-            record("Webmail_public_folder_copy_to_mailbox", st_mb == 200 and draft_uid > 0, f"status={st_mb}")
+            copied_draft_id = str((parse_json_obj(b_mb) or {}).get("id") or "")
+            record("Webmail_public_folder_copy_to_mailbox", st_mb == 200 and bool(copied_draft_id), f"status={st_mb} id={copied_draft_id}")
 
         if uid2:
             st_dm, _, _ = web_req(cfg.opener, cfg.base_url, f"/api/v1/public-folders/{sub1_fid}/messages/{uid2}", "DELETE", headers=hdrs)
