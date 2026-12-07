@@ -363,9 +363,13 @@ func safeICSFilename(name, fallbackID string) string {
 	for i := 0; i < len(name); i++ {
 		c := name[i]
 		if isSafeFilenameChar(c) {
-			b.WriteByte(c)
+			if err := b.WriteByte(c); err != nil {
+				logError("safe-ics-filename", err, nil)
+			}
 		} else if c == ' ' && b.Len() > 0 {
-			b.WriteByte('_')
+			if err := b.WriteByte('_'); err != nil {
+				logError("safe-ics-filename", err, nil)
+			}
 		}
 	}
 	if b.Len() == 0 {
