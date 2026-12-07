@@ -1,6 +1,9 @@
 package oxvcard
 
-import "hermex/internal/mapi"
+import (
+	"hermex/internal/mapi"
+	"hermex/internal/oxcmail"
+)
 
 // PropIDResolver resolves named properties to store property ids. With create
 // true (used by Import) names not yet known are allocated; the result is
@@ -46,8 +49,38 @@ var contactNamed = []namedField{
 	{mapi.NameWorkAddressCountry, mapi.PtUnicode},
 	{mapi.NameWorkAddressPostOfficeBox, mapi.PtUnicode},
 	{mapi.NameFileAs, mapi.PtUnicode},
+	{mapi.NameBilling, mapi.PtUnicode},
 	{mapi.NameInstantMessagingAddress, mapi.PtUnicode},
 	{mapi.NameHasPicture, mapi.PtBoolean},
+}
+
+// VCardUID reads the preserved vCard UID from msg, or "" if absent.
+func VCardUID(msg *oxcmail.Message, opt Options) string {
+	tag, err := resolveOne(opt, nameVCardUID, mapi.PtUnicode, false)
+	if err != nil || tag == 0 {
+		return ""
+	}
+	return getStr(&msg.Props, tag)
+}
+
+// SetVCardUID sets the preserved vCard UID named property on msg when non-empty.
+func SetVCardUID(msg *oxcmail.Message, opt Options, uid string) error {
+	if uid == "" {
+		return nil
+	}
+	tag, err := resolveOne(opt, nameVCardUID, mapi.PtUnicode, true)
+	if err != nil {
+		return err
+	}
+	if tag != 0 {
+		msg.Props.Set(tag, uid)
+	}
+	return nil
+}
+
+// ResolveNameTag resolves a single named property to its store proptag.
+func ResolveNameTag(opt Options, name mapi.PropertyName, typ mapi.PropType, create bool) (mapi.PropTag, error) {
+	return resolveOne(opt, name, typ, create)
 }
 
 // namedTags resolves contactNamed to full store proptags. With create the

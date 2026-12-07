@@ -52,6 +52,21 @@ type mcpExportPSTIn struct {
 	Email string `json:"email"`
 }
 
+type mcpExportContactsIn struct {
+	Email   string `json:"email"`
+	Format  string `json:"format,omitempty" jsonschema:"vcf (default) or csv"`
+	Version string `json:"version,omitempty" jsonschema:"4.0 (default) or 3.0 for vcf"`
+}
+
+type mcpImportContactsIn struct {
+	Email           string `json:"email"`
+	DataBase64      string `json:"data_base64" jsonschema:"base64-encoded vCard (.vcf) or CSV (.csv) bytes"`
+	Format          string `json:"format,omitempty" jsonschema:"vcf or csv (auto-detected if omitted)"`
+	Filename        string `json:"filename,omitempty" jsonschema:"optional filename hint such as contacts.vcf or contacts.csv"`
+	DuplicatePolicy string `json:"duplicate_policy,omitempty" jsonschema:"skip (default), update, or create"`
+	DryRun          bool   `json:"dry_run,omitempty"`
+}
+
 type mcpImportArchiveIn struct {
 	Email         string `json:"email"`
 	DataBase64    string `json:"data_base64" jsonschema:"base64-encoded MBOX or PST archive bytes"`
@@ -152,6 +167,30 @@ func (s *Server) registerArchiveAndBulkMCPTools(srv *mcp.Server, sess mcpSession
 			path := "/admin/users/" + pathEscape(email) + "/export-pst"
 			return s.mcpExportArchiveResult(ctx, sess, email, "pst", path)
 		})
+	addMCPTool(srv, sess, tierDomainRead, false, "export_contacts",
+		"Export a user's personal Contacts folder in vCard (.vcf) or Outlook-compatible CSV (.csv) format as base64",
+		func(ctx context.Context, in mcpExportContactsIn) (*mcp.CallToolResult, error) {
+			email := strings.TrimSpace(in.Email)
+			if email == "" {
+				return errResult("email is required"), nil
+			}
+			ext := "vcf"
+			if strings.EqualFold(strings.TrimSpace(in.Format), "csv") {
+				ext = "csv"
+			}
+			q := url.Values{}
+			if strings.TrimSpace(in.Format) != "" {
+				q.Set("format", strings.TrimSpace(in.Format))
+			}
+			if strings.TrimSpace(in.Version) != "" {
+				q.Set("version", strings.TrimSpace(in.Version))
+			}
+			path := "/admin/users/" + pathEscape(email) + "/export-contacts"
+			if encoded := q.Encode(); encoded != "" {
+				path += "?" + encoded
+			}
+			return s.mcpExportArchiveResult(ctx, sess, email, ext, path)
+		})
 	addMCPTool(srv, sess, tierDomainWrite, true, "import_mbox",
 		"Import base64-encoded MBOX messages into a user mailbox",
 		func(ctx context.Context, in mcpImportArchiveIn) (*mcp.CallToolResult, error) {
@@ -161,6 +200,11 @@ func (s *Server) registerArchiveAndBulkMCPTools(srv *mcp.Server, sess mcpSession
 		"Import a base64-encoded PST archive (mail and PIM items) into a user mailbox",
 		func(ctx context.Context, in mcpImportArchiveIn) (*mcp.CallToolResult, error) {
 			return s.mcpImportArchiveCall(ctx, sess, "/admin/migrations/import-pst", "archive.pst", in)
+		})
+	addMCPTool(srv, sess, tierDomainWrite, true, "import_contacts",
+		"Import base64-encoded vCard (.vcf) or CSV contacts into a user's Contacts folder",
+		func(ctx context.Context, in mcpImportContactsIn) (*mcp.CallToolResult, error) {
+			return s.mcpImportContactsCall(ctx, sess, in)
 		})
 	apiCallTool(s, srv, sess, tierDomainWrite, true, "bulk_create_users",
 		"Create users and provision mailboxes in bulk from RFC 4180 CSV",
@@ -219,6 +263,46 @@ func (s *Server) mcpImportArchiveCall(ctx context.Context, sess mcpSession, path
 		return errResult(fmt.Sprintf("HTTP %d: %s", status, strings.TrimSpace(string(resp)))), nil
 	}
 	return textResult(strings.TrimSpace(string(resp))), nil
+}
+
+func (s *Server) mcpImportContactsCall(ctx context.Context, sess mcpSession, in mcpImportContactsIn) (*mcp.CallToolResult, error) {
+	if strings.TrimSpace(in.Email) == "" || strings.TrimSpace(in.DataBase64) == "" {
+		return errResult("email and data_base64 are required"), nil
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(in.DataBase64))
+	if err != nil {
+		return errResult("invalid base64 data: " + err.Error()), nil
+	}
+	filename, fields := buildContactsImportMultipart(in)
+	status, resp, err := s.callAPIMultipart(ctx, sess, "/admin/migrations/import-contacts", "file", filename, raw, fields)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	if status >= 400 {
+		return errResult(fmt.Sprintf("HTTP %d: %s", status, strings.TrimSpace(string(resp)))), nil
+	}
+	return textResult(strings.TrimSpace(string(resp))), nil
+}
+
+func buildContactsImportMultipart(in mcpImportContactsIn) (string, map[string]string) {
+	filename := strings.TrimSpace(in.Filename)
+	if filename == "" {
+		filename = "bulk-contacts.vcf"
+		if strings.EqualFold(strings.TrimSpace(in.Format), "csv") {
+			filename = "bulk-contacts.csv"
+		}
+	}
+	fields := map[string]string{"email": strings.TrimSpace(in.Email)}
+	if fmtVal := strings.TrimSpace(in.Format); fmtVal != "" {
+		fields["format"] = fmtVal
+	}
+	if polVal := strings.TrimSpace(in.DuplicatePolicy); polVal != "" {
+		fields["duplicate_policy"] = polVal
+	}
+	if in.DryRun {
+		fields["dry_run"] = "1"
+	}
+	return filename, fields
 }
 
 func (s *Server) callAPIMultipart(ctx context.Context, sess mcpSession, path, field, filename string, fileBytes []byte, fields map[string]string) (int, []byte, error) {

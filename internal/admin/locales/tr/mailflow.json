@@ -557,6 +557,18 @@
     "podMoveStarted": "Podlar arası canlı posta kutusu taşıma görevi kuyruğa alındı.",
     "podMoveSameNode": "Posta kutusu zaten seçilen pod üzerinde.",
     "podMoveInvalidTarget": "Hedef pod bulunamadı veya devre dışı.",
-    "podMoveConflict": "Bu posta kutusu için zaten bekleyen veya çalışan bir pod taşıma görevi var."
+    "podMoveConflict": "Bu posta kutusu için zaten bekleyen veya çalışan bir pod taşıma görevi var.",
+    "contactsTitle": "Kişi içe / dışa aktarma (vCard & CSV)",
+    "contactsDesc": "Bir kullanıcının Kişiler klasörünü ve dağıtım listelerini vCard 4.0/3.0 veya Outlook uyumlu CSV olarak dışa ya da içe aktarın.",
+    "contactsFormat": "Kişi biçimi",
+    "contactsVersion": "vCard sürümü",
+    "contactsFile": "Kişiler dosyası (.vcf / .csv)",
+    "contactsPolicy": "Tekrarlanan kişi kuralı",
+    "policySkip": "Mevcutları atla",
+    "policyUpdate": "Mevcutları güncelle",
+    "policyCreate": "Yeni kopya oluştur",
+    "exportContactsBtn": "Kişileri indir",
+    "importContactsBtn": "Kişileri içe aktar",
+    "contactsImportDone": "Kişi içe aktarma tamamlandı: {0} oluşturuldu, {1} güncellendi, {2} atlandı, {3} başarısız."
   }
 }

@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"hermex/internal/atomicfile"
+	"hermex/internal/contactio"
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
 	"hermex/internal/mbox"
@@ -412,16 +413,31 @@ func (h *Handler) handleAdminExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer h.closeLogged(st, "podbridge.export.close", clean)
-	if req.Format == "pst" {
+	h.writeAdminExportPayload(w, st, req)
+}
+
+func (h *Handler) writeAdminExportPayload(w http.ResponseWriter, st *objectstore.Store, req ExportParams) {
+	switch req.Format {
+	case "pst":
 		w.Header().Set("Content-Type", "application/vnd.ms-outlook")
 		if _, err := pst.ExportMailbox(st, w); err != nil {
 			h.closeLogged(st, "podbridge.export_pst.fail", err.Error())
 		}
-		return
-	}
-	w.Header().Set("Content-Type", "application/mbox; charset=utf-8")
-	if err := exportFilteredMBOX(st, req.Folder, w); err != nil {
-		h.closeLogged(st, "podbridge.export_mbox.fail", err.Error())
+	case contactio.FormatVCF, contactio.FormatCSV:
+		res, cErr := contactio.Export(st, req.Format, req.Version)
+		if cErr != nil {
+			http.Error(w, cErr.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", res.ContentType)
+		if _, wErr := w.Write(res.Data); wErr != nil {
+			h.closeLogged(st, "podbridge.export_contacts.fail", wErr.Error())
+		}
+	default:
+		w.Header().Set("Content-Type", "application/mbox; charset=utf-8")
+		if err := exportFilteredMBOX(st, req.Folder, w); err != nil {
+			h.closeLogged(st, "podbridge.export_mbox.fail", err.Error())
+		}
 	}
 }
 
@@ -459,7 +475,12 @@ func (h *Handler) handleAdminImport(w http.ResponseWriter, r *http.Request) {
 	defer h.closeLogged(st, "podbridge.import.close", clean)
 	dryRun := q.Get("dry_run") == "1"
 	skipDedup := q.Get("skip_dedup") == "1"
-	if q.Get("format") == "pst" {
+	format := q.Get("format")
+	if format == contactio.FormatVCF || format == contactio.FormatCSV {
+		h.handleAdminContactsImport(w, r, st, format, dryRun)
+		return
+	}
+	if format == "pst" {
 		stats, pErr := h.importPSTFromBody(st, r.Body, dryRun, skipDedup)
 		if pErr != nil {
 			http.Error(w, pErr.Error(), http.StatusBadRequest)
@@ -477,6 +498,30 @@ func (h *Handler) handleAdminImport(w http.ResponseWriter, r *http.Request) {
 		Folders: int(stats.Folders), Total: int(stats.Total), Copied: int(stats.Copied),
 		Skipped: int(stats.Skipped), Failed: int(stats.Failed),
 	})
+}
+
+func (h *Handler) handleAdminContactsImport(w http.ResponseWriter, r *http.Request, st *objectstore.Store, format string, dryRun bool) {
+	q := r.URL.Query()
+	raw, rErr := io.ReadAll(io.LimitReader(r.Body, (32<<20)+1))
+	if rErr != nil {
+		http.Error(w, rErr.Error(), http.StatusBadRequest)
+		return
+	}
+	if len(raw) > 32<<20 {
+		http.Error(w, "contacts upload exceeds 32 MiB limit", http.StatusRequestEntityTooLarge)
+		return
+	}
+	sum, cErr := contactio.Import(st, raw, contactio.ImportOptions{
+		Format:          format,
+		Filename:        q.Get("filename"),
+		DuplicatePolicy: q.Get("duplicate_policy"),
+		DryRun:          dryRun,
+	})
+	if cErr != nil {
+		http.Error(w, cErr.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSONResp(w, sum)
 }
 
 func writeTempPSTArchive(body io.Reader) (string, int64, error) {

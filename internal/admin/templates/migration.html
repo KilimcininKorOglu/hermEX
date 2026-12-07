@@ -107,6 +107,44 @@
 <button type="submit" class="secondary">{{t "migration.importAliases"}}</button>
 </form>
 </section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "contact" "Title" "migration.contactsTitle" "Desc" "migration.contactsDesc")}}
+<form class="form-grid cols-2" method="get" action="/admin/ui/migration/export-contacts">
+<label>{{t "migration.targetUser"}}
+<select name="email" required>
+{{range .Users}}<option value="{{.Username}}">{{.Username}}</option>{{end}}
+</select></label>
+<label>{{t "migration.contactsFormat"}}
+<select name="format">
+<option value="vcf">vCard (.vcf)</option>
+<option value="csv">CSV (.csv)</option>
+</select></label>
+<label>{{t "migration.contactsVersion"}}
+<select name="version">
+<option value="4.0">vCard 4.0</option>
+<option value="3.0">vCard 3.0</option>
+</select></label>
+<button type="submit" class="secondary">{{t "migration.exportContactsBtn"}}</button>
+</form>
+<hr>
+<div id="migration-contacts-result"></div>
+<form class="form-grid cols-2" hx-post="/admin/ui/migration/import-contacts" hx-encoding="multipart/form-data" hx-target="#migration-contacts-result" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "migration.targetUser"}}
+<select name="email" required>
+{{range .Users}}<option value="{{.Username}}">{{.Username}}</option>{{end}}
+</select></label>
+<label>{{t "migration.contactsFile"}} <input type="file" name="file" accept=".vcf,.vcard,.csv,text/vcard,text/csv" required></label>
+<label>{{t "migration.contactsPolicy"}}
+<select name="duplicate_policy">
+<option value="skip">{{t "migration.policySkip"}}</option>
+<option value="update">{{t "migration.policyUpdate"}}</option>
+<option value="create">{{t "migration.policyCreate"}}</option>
+</select></label>
+<label class="check"><input type="checkbox" name="dry_run" value="1"> {{t "migration.dryRun"}}</label>
+<button type="submit">{{t "migration.importContactsBtn"}}</button>
+</form>
+</section>
 </div>
 </main>
 </div>
@@ -134,6 +172,8 @@
 {{end}}
 
 {{define "migration-archive-result"}}{{template "notice" .Notice}}{{end}}
+
+{{define "migration-contacts-result"}}{{template "notice" .Notice}}{{end}}
 
 {{define "migration-bulk-result"}}
 {{template "notice" .Notice}}

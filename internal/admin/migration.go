@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"hermex/internal/contactio"
 	"hermex/internal/directory"
 	"hermex/internal/logging"
 	"hermex/internal/mbox"
@@ -557,6 +558,12 @@ func parseMultipartFlags(r *http.Request) (email, folder string, dryRun, skipDed
 	return email, folder, dryRun, skipDedup
 }
 
+func parseContactsMultipartFlags(r *http.Request) (email string, dryRun bool) {
+	email = strings.TrimSpace(nonEmptyAdminStr(r.FormValue("email"), r.URL.Query().Get("email")))
+	dryRun = formFlag(r, "dry_run")
+	return email, dryRun
+}
+
 func formFlag(r *http.Request, name string) bool {
 	v := strings.ToLower(strings.TrimSpace(r.FormValue(name)))
 	if v == "" {
@@ -566,17 +573,25 @@ func formFlag(r *http.Request, name string) bool {
 }
 
 func (s *Server) openUploadedFile(w http.ResponseWriter, r *http.Request) (multipart.File, bool) {
-	s.applyMigrationUploadLimit(w, r)
-	if err := r.ParseMultipartForm(32 << 20); err != nil {
-		s.writeUploadParseErr(w, err)
-		return nil, false
-	}
-	f, _, err := r.FormFile("file")
-	if err != nil {
-		http.Error(w, "missing uploaded file field 'file'", http.StatusBadRequest)
+	f, hdr, ok := s.openUploadedFileWithHeader(w, r)
+	if !ok || hdr == nil {
 		return nil, false
 	}
 	return f, true
+}
+
+func (s *Server) openUploadedFileWithHeader(w http.ResponseWriter, r *http.Request) (multipart.File, *multipart.FileHeader, bool) {
+	s.applyMigrationUploadLimit(w, r)
+	if err := r.ParseMultipartForm(32 << 20); err != nil {
+		s.writeUploadParseErr(w, err)
+		return nil, nil, false
+	}
+	f, hdr, err := r.FormFile("file")
+	if err != nil {
+		http.Error(w, "missing uploaded file field 'file'", http.StatusBadRequest)
+		return nil, nil, false
+	}
+	return f, hdr, true
 }
 
 func readerAtWithSize(f multipart.File) (io.ReaderAt, int64, func(), error) {
@@ -695,6 +710,153 @@ func (s *Server) handleImportMBOX(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleImportPST(w http.ResponseWriter, r *http.Request) {
 	s.handleArchiveImport(w, r, "pst")
+}
+
+func (s *Server) exportContactsBytes(w http.ResponseWriter, email, format, version string) (contactio.ExportResult, bool) {
+	normFmt, err := contactio.NormalizeExportFormat(format)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return contactio.ExportResult{}, false
+	}
+	v3, err := contactio.NormalizeVCardVersion(version)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return contactio.ExportResult{}, false
+	}
+	normVer := "4.0"
+	if v3 {
+		normVer = "3.0"
+	}
+	u, found, err := s.dir.GetUser(email)
+	if err != nil {
+		s.fail(w, "server error", err, http.StatusInternalServerError)
+		return contactio.ExportResult{}, false
+	}
+	if !found {
+		http.Error(w, "no such user", http.StatusNotFound)
+		return contactio.ExportResult{}, false
+	}
+	if nodeID, remote := s.remoteUserNode(u.Username); remote {
+		return s.exportRemoteContactsBytes(w, nodeID, u, normFmt, normVer)
+	}
+	st, ok := s.openExistingUserStore(w, u.Maildir)
+	if !ok {
+		return contactio.ExportResult{}, false
+	}
+	defer func() {
+		if cErr := st.Close(); cErr != nil {
+			s.logger.Warn(logging.Admin, "export_contacts.store_close", logging.Fields{"email": email, "err": cErr.Error()})
+		}
+	}()
+	res, err := contactio.Export(st, normFmt, normVer)
+	if err != nil {
+		s.fail(w, "could not export contacts", err, http.StatusInternalServerError)
+		return contactio.ExportResult{}, false
+	}
+	return res, true
+}
+
+func (s *Server) exportRemoteContactsBytes(w http.ResponseWriter, nodeID int, u directory.UserDetail, format, version string) (contactio.ExportResult, bool) {
+	var buf bytes.Buffer
+	err := s.bridge.AdminExportStream(context.Background(), nodeID, podbridge.ExportParams{
+		Email: u.Username, Maildir: u.Maildir, Format: format, Version: version,
+	}, &buf)
+	if err != nil {
+		if strings.Contains(err.Error(), objectstore.ErrNotProvisioned.Error()) {
+			http.Error(w, "mailbox not provisioned", http.StatusNotFound)
+			return contactio.ExportResult{}, false
+		}
+		s.fail(w, "could not export contacts", err, http.StatusInternalServerError)
+		return contactio.ExportResult{}, false
+	}
+	ct := "text/vcard; charset=utf-8"
+	if format == contactio.FormatCSV {
+		ct = "text/csv; charset=utf-8; header=present"
+	}
+	return contactio.ExportResult{Data: buf.Bytes(), ContentType: ct, Ext: format}, true
+}
+
+func (s *Server) handleExportUserContacts(w http.ResponseWriter, r *http.Request) {
+	email := r.PathValue("email")
+	q := r.URL.Query()
+	res, ok := s.exportContactsBytes(w, email, q.Get("format"), q.Get("version"))
+	if !ok {
+		return
+	}
+	w.Header().Set("Content-Type", res.ContentType)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+sanitizeDownloadName(email, res.Ext)+`"`)
+	w.Header().Set("Cache-Control", "no-store")
+	// #nosec G705 -- attachment download with explicit text/vcard or text/csv Content-Type
+	if _, err := w.Write(res.Data); err != nil {
+		s.logger.Warn(logging.Admin, "export.contacts_write", logging.Fields{"email": email, "err": err.Error()})
+	}
+}
+
+func (s *Server) runContactsImport(u directory.UserDetail, f multipart.File, filename, format, policy string, dryRun bool) (contactio.ImportSummary, error) {
+	raw, err := io.ReadAll(f)
+	if err != nil {
+		return contactio.ImportSummary{}, err
+	}
+	detFmt, err := contactio.DetectFormat(format, filename, raw)
+	if err != nil {
+		return contactio.ImportSummary{}, err
+	}
+	if _, pErr := contactio.NormalizePolicy(policy); pErr != nil {
+		return contactio.ImportSummary{}, pErr
+	}
+	if nodeID, remote := s.remoteUserNode(u.Username); remote {
+		return s.bridge.AdminImportContactsStream(context.Background(), nodeID, podbridge.ImportParams{
+			Email: u.Username, Maildir: u.Maildir, Format: detFmt,
+			Filename: filename, DuplicatePolicy: policy, DryRun: dryRun,
+		}, bytes.NewReader(raw))
+	}
+	st, err := objectstore.OpenExisting(u.Maildir)
+	if err != nil {
+		return contactio.ImportSummary{}, err
+	}
+	defer func() {
+		if cErr := st.Close(); cErr != nil {
+			s.logger.Warn(logging.Admin, "import_contacts.store_close", logging.Fields{"email": u.Username, "err": cErr.Error()})
+		}
+	}()
+	return contactio.Import(st, raw, contactio.ImportOptions{
+		Format:          detFmt,
+		Filename:        filename,
+		DuplicatePolicy: policy,
+		DryRun:          dryRun,
+	})
+}
+
+func (s *Server) handleImportContacts(w http.ResponseWriter, r *http.Request) {
+	f, hdr, ok := s.openUploadedFileWithHeader(w, r)
+	if !ok {
+		return
+	}
+	defer func() {
+		if cErr := f.Close(); cErr != nil {
+			s.logger.Warn(logging.Admin, "import_contacts.file_close", logging.Fields{"err": cErr.Error()})
+		}
+	}()
+	email, dryRun := parseContactsMultipartFlags(r)
+	u, ok := s.requireDomainWriteUser(w, r, email)
+	if !ok {
+		return
+	}
+	format := nonEmptyAdminStr(r.FormValue("format"), r.URL.Query().Get("format"))
+	policy := nonEmptyAdminStr(r.FormValue("duplicate_policy"), r.URL.Query().Get("duplicate_policy"))
+	sum, err := s.runContactsImport(u, f, hdr.Filename, format, policy, dryRun)
+	if err != nil {
+		http.Error(w, "contacts import failed: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, map[string]any{"email": u.Username, "summary": sum})
+}
+
+func nonEmptyAdminStr(a, b string) string {
+	if strings.TrimSpace(a) != "" {
+		return a
+	}
+	return b
 }
 
 type adminBulkDir struct {

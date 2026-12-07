@@ -326,6 +326,24 @@ func assertAdminStoreAndArchiveOps(t *testing.T, ctx context.Context, bh *bridge
 	}, &exported); err != nil || !strings.Contains(exported.String(), "Subject: Migrated") {
 		t.Fatalf("AdminExportStream err=%v len=%d", err, exported.Len())
 	}
+	assertAdminContactsStream(t, ctx, bh)
+}
+
+func assertAdminContactsStream(t *testing.T, ctx context.Context, bh *bridgeHarness) {
+	t.Helper()
+	vcardData := "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Pod Contact\r\nEMAIL:podcontact@hermex.test\r\nUID:pod-c-1\r\nEND:VCARD\r\n"
+	csum, err := bh.client.AdminImportContactsStream(ctx, 1, ImportParams{
+		Email: "bob@hermex.test", Maildir: bh.bobDir, Format: "vcf", DuplicatePolicy: "skip",
+	}, strings.NewReader(vcardData))
+	if err != nil || csum.Created != 1 {
+		t.Fatalf("AdminImportContactsStream = (%+v, %v), want Created=1", csum, err)
+	}
+	var expVCF bytes.Buffer
+	if err := bh.client.AdminExportStream(ctx, 1, ExportParams{
+		Email: "bob@hermex.test", Maildir: bh.bobDir, Format: "vcf", Version: "4.0",
+	}, &expVCF); err != nil || !strings.Contains(expVCF.String(), "podcontact@hermex.test") {
+		t.Fatalf("AdminExportStream vcf err=%v body=%s", err, expVCF.String())
+	}
 }
 
 func assertAdminOpsAndBackupStream(t *testing.T, ctx context.Context, bh *bridgeHarness) {

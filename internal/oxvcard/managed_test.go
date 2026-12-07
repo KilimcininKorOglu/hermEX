@@ -19,6 +19,9 @@ const fullVCard = "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Ada Lovelace\r\n" +
 	"ADR;TYPE=work:PO 2;;2 Engine Rd;London;LDN;EC2;UK\r\n" +
 	"ADR:PO 3;;3 Other Way;Leeds;WYK;LS1;UK\r\n" +
 	"EMAIL:a@one.test\r\nEMAIL:a@two.test\r\nEMAIL:a@three.test\r\n" +
+	"ANNIVERSARY:1815-12-11\r\nRELATED;TYPE=spouse:William\r\n" +
+	"X-MS-MANAGER;N:Charles\r\nX-MS-ASSISTANT;N:Babbage\r\n" +
+	"X-MS-OFFICE:Lab 1\r\nX-MS-BILLING:Proj-1\r\n" +
 	"IMPP:xmpp:ada@chat.test\r\nCATEGORIES:science,history\r\n" +
 	"PHOTO:data:image/png;base64,iVBORw0KGgo=\r\nUID:ada-0001\r\nEND:VCARD\r\n"
 

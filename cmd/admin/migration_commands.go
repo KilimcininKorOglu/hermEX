@@ -15,6 +15,7 @@ import (
 
 	"hermex/internal/admin"
 	"hermex/internal/atomicfile"
+	"hermex/internal/contactio"
 	"hermex/internal/directory"
 	"hermex/internal/mbox"
 	"hermex/internal/migrateops"
@@ -86,6 +87,20 @@ var migrationCommands = []command{
 		note:    "import mail and PIM items from an ANSI or Unicode MS-PST archive",
 		minArgs: 3, maxArgs: 5,
 		run: runImportPST,
+	},
+	{
+		name:    "export-contacts",
+		args:    "<email> <dest-file> [--format=vcf|csv] [--version=4.0|3.0]",
+		note:    "export a mailbox's Contacts folder in vCard (.vcf) or CSV format",
+		minArgs: 3, maxArgs: 5,
+		run: runExportContacts,
+	},
+	{
+		name:    "import-contacts",
+		args:    "<email> <src-file> [--format=vcf|csv] [--duplicate-policy=skip|update|create] [--dry-run]",
+		note:    "import vCard (.vcf) or CSV contacts into a mailbox's Contacts folder",
+		minArgs: 3, maxArgs: 6,
+		run: runImportContacts,
 	},
 	{
 		name:    "bulk-create-users",
@@ -693,6 +708,113 @@ func runImportPST(c *cmdContext) {
 		log.Fatalf("hermex-admin: import-pst: %v", err)
 	}
 	outf("imported pst copied=%d skipped=%d failed=%d dry_run=%t\n", stats.Copied, stats.Skipped, stats.Failed, *dryRun)
+}
+
+func runExportContacts(c *cmdContext) {
+	normFmt, normVer := parseExportContactsArgs(c.args[3:])
+	dest := filepath.Clean(c.args[2])
+	if nodeID, remote := c.maint().remoteUserNode(c.args[1]); remote {
+		exportRemoteContacts(c, nodeID, c.args[1], dest, normFmt, normVer)
+		return
+	}
+	st := openCLIUserStore(c, c.args[1])
+	defer closeLogged(c.args[1], st)
+	res, err := contactio.Export(st, normFmt, normVer)
+	if err != nil {
+		log.Fatalf("hermex-admin: export-contacts: %v", err)
+	}
+	if err := atomicfile.WriteFile(dest, res.Data, 0o600); err != nil {
+		log.Fatalf("hermex-admin: export-contacts: %v", err)
+	}
+	outf("exported contacts to %s format=%s count=%d\n", dest, res.Ext, res.Count)
+}
+
+func parseExportContactsArgs(args []string) (normFmt, normVer string) {
+	fs := newCLIFlagSet("export-contacts")
+	format := fs.String("format", "vcf", "vcf or csv")
+	version := fs.String("version", "4.0", "4.0 or 3.0")
+	if err := fs.Parse(args); err != nil {
+		log.Fatalf("hermex-admin: export-contacts: %v", err)
+	}
+	var err error
+	normFmt, err = contactio.NormalizeExportFormat(*format)
+	if err != nil {
+		log.Fatalf("hermex-admin: export-contacts: %v", err)
+	}
+	v3, err := contactio.NormalizeVCardVersion(*version)
+	if err != nil {
+		log.Fatalf("hermex-admin: export-contacts: %v", err)
+	}
+	if v3 {
+		return normFmt, "3.0"
+	}
+	return normFmt, "4.0"
+}
+
+func exportRemoteContacts(c *cmdContext, nodeID int, email, dest, normFmt, normVer string) {
+	u, found, uErr := c.dir.GetUser(strings.TrimSpace(email))
+	if uErr != nil || !found {
+		log.Fatalf("hermex-admin: user %q not found (%v)", email, uErr)
+	}
+	if err := atomicfile.WriteFunc(dest, 0o600, func(w io.Writer) error {
+		return c.bridge.AdminExportStream(context.Background(), nodeID, podbridge.ExportParams{
+			Email: u.Username, Maildir: u.Maildir, Format: normFmt, Version: normVer,
+		}, w)
+	}); err != nil {
+		log.Fatalf("hermex-admin: export-contacts: %v", err)
+	}
+	outf("exported contacts to %s format=%s\n", dest, normFmt)
+}
+
+func runImportContacts(c *cmdContext) {
+	fs := newCLIFlagSet("import-contacts")
+	format := fs.String("format", "", "vcf or csv")
+	policy := fs.String("duplicate-policy", "skip", "skip, update, or create")
+	dryRun := fs.Bool("dry-run", false, "dry run")
+	if err := fs.Parse(c.args[3:]); err != nil {
+		log.Fatalf("hermex-admin: import-contacts: %v", err)
+	}
+	src := filepath.Clean(c.args[2])
+	raw, err := os.ReadFile(src)
+	if err != nil {
+		log.Fatalf("hermex-admin: import-contacts: %v", err)
+	}
+	detFmt, err := contactio.DetectFormat(*format, src, raw)
+	if err != nil {
+		log.Fatalf("hermex-admin: import-contacts: %v", err)
+	}
+	if _, pErr := contactio.NormalizePolicy(*policy); pErr != nil {
+		log.Fatalf("hermex-admin: import-contacts: %v", pErr)
+	}
+	sum := execCLIContactsImport(c, c.args[1], raw, src, detFmt, *policy, *dryRun)
+	outf("imported contacts format=%s policy=%s total=%d created=%d updated=%d skipped=%d failed=%d dry_run=%t\n",
+		sum.Format, sum.Policy, sum.Total, sum.Created, sum.Updated, sum.Skipped, sum.Failed, sum.DryRun)
+}
+
+func execCLIContactsImport(c *cmdContext, email string, raw []byte, filename, format, policy string, dryRun bool) contactio.ImportSummary {
+	if nodeID, remote := c.maint().remoteUserNode(email); remote {
+		u, found, uErr := c.dir.GetUser(strings.TrimSpace(email))
+		if uErr != nil || !found {
+			log.Fatalf("hermex-admin: user %q not found (%v)", email, uErr)
+		}
+		sum, err := c.bridge.AdminImportContactsStream(context.Background(), nodeID, podbridge.ImportParams{
+			Email: u.Username, Maildir: u.Maildir, Format: format,
+			Filename: filename, DuplicatePolicy: policy, DryRun: dryRun,
+		}, strings.NewReader(string(raw)))
+		if err != nil {
+			log.Fatalf("hermex-admin: import-contacts: %v", err)
+		}
+		return sum
+	}
+	st := openCLIUserStore(c, email)
+	defer closeLogged(email, st)
+	sum, err := contactio.Import(st, raw, contactio.ImportOptions{
+		Format: format, Filename: filename, DuplicatePolicy: policy, DryRun: dryRun,
+	})
+	if err != nil {
+		log.Fatalf("hermex-admin: import-contacts: %v", err)
+	}
+	return sum
 }
 
 func runBulkCSV(c *cmdContext, aliases bool) {

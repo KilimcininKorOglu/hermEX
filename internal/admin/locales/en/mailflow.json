@@ -557,6 +557,18 @@
     "podMoveStarted": "Live pod-to-pod mailbox move queued.",
     "podMoveSameNode": "Mailbox is already assigned to that pod.",
     "podMoveInvalidTarget": "Target pod does not exist or is disabled.",
-    "podMoveConflict": "An active pod move job is already queued or running for this mailbox."
+    "podMoveConflict": "An active pod move job is already queued or running for this mailbox.",
+    "contactsTitle": "Contacts import / export (vCard & CSV)",
+    "contactsDesc": "Export or import a user's personal Contacts folder and distribution lists in vCard 4.0/3.0 or Outlook-compatible CSV.",
+    "contactsFormat": "Contacts format",
+    "contactsVersion": "vCard version",
+    "contactsFile": "Contacts file (.vcf / .csv)",
+    "contactsPolicy": "Duplicate handling",
+    "policySkip": "Skip existing",
+    "policyUpdate": "Update existing",
+    "policyCreate": "Create new copies",
+    "exportContactsBtn": "Download contacts",
+    "importContactsBtn": "Import contacts",
+    "contactsImportDone": "Contacts import completed: {0} created, {1} updated, {2} skipped, {3} failed."
   }
 }

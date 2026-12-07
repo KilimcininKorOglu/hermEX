@@ -325,7 +325,108 @@ def test_task_crud(cfg: WebmailConfig, hdrs: dict[str, str]) -> None:
 
 def test_contact_and_task_crud(cfg: WebmailConfig, hdrs: dict[str, str]) -> None:
     test_contact_crud(cfg, hdrs)
+    test_contact_bulk_export_import(cfg, hdrs)
     test_task_crud(cfg, hdrs)
+
+
+def _post_contacts_import(
+    cfg: WebmailConfig, hdrs: dict[str, str], query: str, ctype: str, payload: bytes
+) -> tuple[int, dict | None]:
+    url = cfg.base_url.rstrip("/") + "/api/v1/contacts/import?" + query
+    req = urllib.request.Request(url, data=payload, method="POST")
+    req.add_header("Content-Type", ctype)
+    for k, v in hdrs.items():
+        req.add_header(k, v)
+    try:
+        with cfg.opener.open(req, timeout=20) as resp:
+            return resp.status, parse_json_obj(resp.read())
+    except urllib.error.HTTPError as e:
+        return e.code, parse_json_obj(e.read())
+
+
+def test_contact_bulk_export_import(cfg: WebmailConfig, hdrs: dict[str, str]) -> None:
+    domain = cfg.user.split("@", 1)[1] if "@" in cfg.user else "localhost"
+    tag = uuid.uuid4().hex[:6]
+    email_base = f"e2e-bulk-{tag}@{domain}"
+    email_imp = f"e2e-bulk-imp-{tag}@{domain}"
+    group_name = f"E2E Bulk Group {tag}"
+    created_ids: list[str] = []
+    try:
+        st_c, _, body_c = web_req(
+            cfg.opener, cfg.base_url, "/api/v1/contacts", "POST",
+            json_body={
+                "name": f"Çağrı Şğüöç İ {tag}",
+                "email": email_base,
+                "mobilePhone": "+90 532 100 0001",
+                "company": "Hermes Test Şti. " + ("Ü" * 40),
+            },
+            headers=hdrs,
+        )
+        cid = str((parse_json_obj(body_c) or {}).get("contact", {}).get("id") or "")
+        if cid:
+            created_ids.append(cid)
+        st_g, _, body_g = web_req(
+            cfg.opener, cfg.base_url, "/api/v1/contacts", "POST",
+            json_body={"name": group_name, "is_group": True, "members": [email_base]},
+            headers=hdrs,
+        )
+        gid = str((parse_json_obj(body_g) or {}).get("contact", {}).get("id") or "")
+        if gid:
+            created_ids.append(gid)
+
+        st_v4, h_v4, b_v4 = web_req(cfg.opener, cfg.base_url, "/api/v1/contacts/export?format=vcf&version=4.0", headers=hdrs)
+        txt_v4 = b_v4.decode("utf-8")
+        v4_ok = (
+            st_c == 200 and st_g == 200 and st_v4 == 200
+            and "text/vcard" in h_v4.get("content-type", "")
+            and h_v4.get("cache-control", "") == "no-store"
+            and email_base in txt_v4
+            and "KIND:group" in txt_v4
+            and f"MEMBER:mailto:{email_base}" in txt_v4
+        )
+        record("Contacts_bulk_export_v4_and_group", v4_ok, f"st={st_v4} len={len(b_v4)}")
+
+        st_v3, _, b_v3 = web_req(cfg.opener, cfg.base_url, "/api/v1/contacts/export?format=vcf&version=3.0", headers=hdrs)
+        txt_v3 = b_v3.decode("utf-8")
+        record("Contacts_bulk_export_v3", st_v3 == 200 and "VERSION:3.0" in txt_v3, f"st={st_v3}")
+
+        st_csv, h_csv, b_csv = web_req(cfg.opener, cfg.base_url, "/api/v1/contacts/export?format=csv", headers=hdrs)
+        txt_csv = b_csv.decode("utf-8")
+        csv_ok = (
+            st_csv == 200
+            and "text/csv" in h_csv.get("content-type", "")
+            and b_csv.startswith(b"\xef\xbb\xbf")
+            and "'+90 532 100 0001" in txt_csv
+            and group_name not in txt_csv
+        )
+        record("Contacts_bulk_export_csv", csv_ok, f"st={st_csv}")
+
+        st_bad, _, _ = web_req(cfg.opener, cfg.base_url, "/api/v1/contacts/export?format=xml", headers=hdrs)
+        record("Contacts_bulk_export_bad_format_400", st_bad == 400, f"st={st_bad}")
+
+        csv_in = f"Display Name,E-mail Address,Mobile Phone\r\nE2E CSV {tag},{email_imp},+90 533 000 0002\r\n".encode("utf-8")
+        st_dry, sum_dry = _post_contacts_import(cfg, hdrs, "format=csv&duplicate_policy=skip&dry_run=1", "text/csv", csv_in)
+        st_imp, sum_imp = _post_contacts_import(cfg, hdrs, "format=csv&duplicate_policy=skip", "text/csv", csv_in)
+        st_skp, sum_skp = _post_contacts_import(cfg, hdrs, "format=csv&duplicate_policy=skip", "text/csv", csv_in)
+        upd_vcf = f"BEGIN:VCARD\r\nVERSION:4.0\r\nFN:E2E CSV Updated {tag}\r\nEMAIL:{email_imp}\r\nEND:VCARD\r\n".encode("utf-8")
+        st_upd, sum_upd = _post_contacts_import(cfg, hdrs, "format=vcf&duplicate_policy=update", "text/vcard", upd_vcf)
+        imp_ok = (
+            st_dry == 200 and (sum_dry or {}).get("dry_run") is True and (sum_dry or {}).get("created") == 1
+            and st_imp == 200 and (sum_imp or {}).get("created") == 1
+            and st_skp == 200 and (sum_skp or {}).get("skipped") == 1
+            and st_upd == 200 and (sum_upd or {}).get("updated") == 1
+        )
+        record("Contacts_bulk_import_csv_vcf_policies", imp_ok, f"dry={sum_dry} imp={sum_imp} skp={sum_skp} upd={sum_upd}")
+    finally:
+        st_l, _, body_l = web_req(cfg.opener, cfg.base_url, "/api/v1/contacts", headers=hdrs)
+        if st_l == 200:
+            listed = parse_json_obj(body_l) or {}
+            for c in listed.get("contacts", []) or []:
+                c_id = str(c.get("id") or "")
+                c_em = str(c.get("email") or "")
+                c_nm = str(c.get("name") or "")
+                if c_id in created_ids or email_imp == c_em or c_nm == group_name:
+                    web_req(cfg.opener, cfg.base_url, f"/api/v1/contacts/{c_id}", "DELETE", headers=hdrs)
 
 
 def validate_sieve_syntax(cfg: WebmailConfig, hdrs: dict[str, str]) -> None:

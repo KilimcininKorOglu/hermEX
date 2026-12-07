@@ -2,7 +2,9 @@ package oxvcard
 
 import (
 	"fmt"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"hermex/internal/mapi"
 	"hermex/internal/oxcmail"
@@ -280,4 +282,32 @@ func TestExportShape(t *testing.T) {
 	if card.get("FN") == nil || card.get("FN").text() != "Ada Lovelace" {
 		t.Error("exported FN missing/wrong")
 	}
+}
+
+// TestExportPreservesUTF8AcrossFoldBoundary checks RFC 6350 section 3.2:
+// folding physical lines at 75 octets must never split a multi-byte UTF-8 character.
+func TestExportPreservesUTF8AcrossFoldBoundary(t *testing.T) {
+	r := newResolver()
+	note := strings.Repeat("Şğüöçıİ", 16)
+	msg := &oxcmail.Message{Props: mapi.PropertyValues{
+		{Tag: mapi.PrMessageClass, Value: "IPM.Contact"},
+		{Tag: mapi.PrDisplayName, Value: "Çağrı Öztürk"},
+		{Tag: mapi.PrBody, Value: note},
+	}}
+	out, err := Export(msg, Options{Resolver: r.resolve})
+	mustNoErr(t, err, "export utf8")
+	if !utf8.Valid(out) {
+		t.Fatalf("folded output is not valid UTF-8: %q", out)
+	}
+	for _, phys := range strings.Split(strings.TrimSuffix(string(out), "\r\n"), "\r\n") {
+		if len(phys) > 75 {
+			t.Errorf("physical line exceeds 75 octets (%d): %q", len(phys), phys)
+		}
+		if !utf8.ValidString(phys) {
+			t.Errorf("physical line split UTF-8 character: %q", phys)
+		}
+	}
+	back, err := Import(out, Options{Resolver: r.resolve})
+	mustNoErr(t, err, "re-import utf8")
+	wantEq(t, str(back, mapi.PrBody), note, "NOTE round-trip")
 }

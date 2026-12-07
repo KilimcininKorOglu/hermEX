@@ -1041,6 +1041,26 @@ export interface Contact {
   members?: string[]
 }
 
+export type ContactDuplicatePolicy = 'skip' | 'update' | 'create'
+
+export interface ContactImportError {
+  index: number
+  name?: string
+  error: string
+}
+
+export interface ContactImportSummary {
+  format: 'vcf' | 'csv'
+  policy: ContactDuplicatePolicy
+  dry_run: boolean
+  total: number
+  created: number
+  updated: number
+  skipped: number
+  failed: number
+  errors?: ContactImportError[]
+}
+
 // ============================================================================
 // API Client
 // ============================================================================
@@ -2098,6 +2118,47 @@ class API {
   // Content-Disposition attachment, so pointing an <a download> at it saves the .vcf.
   contactVCardUrl(id: string): string {
     return `${API_URL}/contacts/${encodeURIComponent(id)}/vcard`
+  }
+
+  exportContactsUrl(format: 'vcf' | 'csv', version?: '4.0' | '3.0'): string {
+    const params: Record<string, string> = { format }
+    if (format === 'vcf' && version) params.version = version
+    return `${API_URL}/contacts/export?${queryString(params)}`
+  }
+
+  async exportContacts(format: 'vcf' | 'csv', version?: '4.0' | '3.0'): Promise<Blob> {
+    const headers: Record<string, string> = {}
+    if (this.token) headers['Authorization'] = `Bearer ${this.token}`
+    const res = await fetch(this.exportContactsUrl(format, version), {
+      headers,
+      credentials: 'include',
+    })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    return res.blob()
+  }
+
+  async importContacts(
+    file: File,
+    options: { duplicatePolicy?: ContactDuplicatePolicy; dryRun?: boolean; format?: 'vcf' | 'csv' } = {},
+  ): Promise<ContactImportSummary> {
+    const form = new FormData()
+    form.append('file', file)
+    if (options.format) form.append('format', options.format)
+    if (options.duplicatePolicy) form.append('duplicate_policy', options.duplicatePolicy)
+    if (options.dryRun) form.append('dry_run', '1')
+    const headers: Record<string, string> = {}
+    if (this.token) headers['Authorization'] = `Bearer ${this.token}`
+    const res = await fetch(`${API_URL}/contacts/import`, {
+      method: 'POST',
+      headers,
+      body: form,
+      credentials: 'include',
+    })
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}))
+      throw new Error(data.error || `HTTP ${res.status}`)
+    }
+    return res.json() as Promise<ContactImportSummary>
   }
 
   async uploadContactPhoto(id: string, file: File): Promise<void> {

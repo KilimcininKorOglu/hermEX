@@ -144,9 +144,11 @@ func shouldAuditHTTP(r *http.Request) bool {
 func isSensitiveExportPath(p string) bool {
 	return strings.HasSuffix(p, "/export-mbox") ||
 		strings.HasSuffix(p, "/export-pst") ||
+		strings.HasSuffix(p, "/export-contacts") ||
 		strings.HasSuffix(p, "/ediscovery/export") ||
 		strings.Contains(p, "/ediscovery/") && strings.HasSuffix(p, "/export") ||
 		p == "/admin/ui/migration/export" ||
+		p == "/admin/ui/migration/export-contacts" ||
 		p == "/admin/audit/export"
 }
 

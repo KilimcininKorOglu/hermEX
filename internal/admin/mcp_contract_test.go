@@ -1448,6 +1448,19 @@ func (e *contractEnv) runMigrationToolContracts() {
 	}
 	e.callOK("import_pst", map[string]any{"email": "alice@contract.test", "data_base64": pstOut.DataBase64, "dry_run": true})
 
+	contactsVCard := base64.StdEncoding.EncodeToString([]byte("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:MCP Contact\r\nEMAIL:mcp@contract.test\r\nEND:VCARD\r\n"))
+	e.callOK("import_contacts", map[string]any{
+		"email": "alice@contract.test", "data_base64": contactsVCard,
+		"format": "vcf", "duplicate_policy": "skip", "dry_run": true,
+	})
+	contactsExpRaw := e.callOK("export_contacts", map[string]any{"email": "alice@contract.test", "format": "csv"})
+	var contactsExp struct {
+		Format string `json:"format"`
+	}
+	if err := json.Unmarshal([]byte(contactsExpRaw), &contactsExp); err != nil || contactsExp.Format != "csv" {
+		e.t.Fatalf("export_contacts parse: err=%v body=%s", err, contactsExpRaw)
+	}
+
 	e.callOK("bulk_create_users", map[string]any{"csv": "email,password,display_name\nbulkc@contract.test,StrongPass123!,Bulk User\n", "dry_run": true})
 	e.callOK("bulk_create_aliases", map[string]any{"csv": "alias,main\nbulka@contract.test,alice@contract.test\n", "dry_run": true})
 }
@@ -1665,6 +1678,11 @@ func assertMCPDomainAdminScope(t *testing.T, env *contractEnv) {
 	}
 	exerciseDomainAdminAllowedOps(t, domSess, env.dom1ID)
 	callMustFail(t, domSess, "export_mbox", map[string]any{"email": "bob@other.test"})
+	callMustFail(t, domSess, "export_contacts", map[string]any{"email": "bob@other.test"})
+	callMustFail(t, domSess, "import_contacts", map[string]any{
+		"email":       "bob@other.test",
+		"data_base64": base64.StdEncoding.EncodeToString([]byte("Display Name,E-mail Address\nX,x@other.test\n")),
+	})
 	callMustFail(t, domSess, "start_imap_migration", map[string]any{"email": "bob@other.test", "host": "imap.other.test", "username": "bob", "password": "pw"})
 	callMustFail(t, domSess, "show_user", map[string]any{"email": "bob@other.test"})
 	callMustFail(t, domSess, "create_user", map[string]any{"email": "x@other.test", "password": "StrongPass!1"})

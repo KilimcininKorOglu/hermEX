@@ -23,14 +23,16 @@ const maxRequestBody = 1 << 20
 // handler's own error path answers it; the point is that the bytes are never
 // accumulated.
 var migrationUploadPaths = map[string]bool{
-	"/admin/migrations/import-mbox":    true,
-	"/admin/migrations/import-pst":     true,
-	"/admin/bulk/users":                true,
-	"/admin/bulk/aliases":              true,
-	"/admin/ui/migration/import-mbox":  true,
-	"/admin/ui/migration/import-pst":   true,
-	"/admin/ui/migration/bulk-users":   true,
-	"/admin/ui/migration/bulk-aliases": true,
+	"/admin/migrations/import-mbox":       true,
+	"/admin/migrations/import-pst":        true,
+	"/admin/migrations/import-contacts":   true,
+	"/admin/bulk/users":                   true,
+	"/admin/bulk/aliases":                 true,
+	"/admin/ui/migration/import-mbox":     true,
+	"/admin/ui/migration/import-pst":      true,
+	"/admin/ui/migration/import-contacts": true,
+	"/admin/ui/migration/bulk-users":      true,
+	"/admin/ui/migration/bulk-aliases":    true,
 }
 
 func isMigrationUploadPath(path string) bool {

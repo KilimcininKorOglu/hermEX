@@ -23,6 +23,8 @@ func TestCLIMigrationCommandsRegistered(t *testing.T) {
 		"import-mbox",
 		"export-pst",
 		"import-pst",
+		"export-contacts",
+		"import-contacts",
 		"bulk-create-users",
 		"bulk-create-aliases",
 		"set-migration-settings",
@@ -91,6 +93,18 @@ func verifyCLIArchiveRoundtrip(t *testing.T, env *cliTestEnv, tmp string) {
 	assertContainsAll(t, "import-mbox", impMbox, "copied=1")
 	impPST := runCLICmd(t, env, "import-pst", "dst@migrcli.test", pstPath, "--skip-dedup")
 	assertContainsAll(t, "import-pst", impPST, "copied=1")
+
+	vcfIn := filepath.Join(tmp, "contacts.vcf")
+	if err := os.WriteFile(vcfIn, []byte("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:CLI Contact\r\nEMAIL:cli@migrcli.test\r\nUID:cli-c-1\r\nEND:VCARD\r\n"), 0o600); err != nil {
+		t.Fatalf("write contacts.vcf: %v", err)
+	}
+	impC := runCLICmd(t, env, "import-contacts", "src@migrcli.test", vcfIn, "--duplicate-policy=skip")
+	assertContainsAll(t, "import-contacts", impC, "created=1")
+	csvOut := filepath.Join(tmp, "contacts.csv")
+	expC := runCLICmd(t, env, "export-contacts", "src@migrcli.test", csvOut, "--format=csv")
+	assertContainsAll(t, "export-contacts", expC, "format=csv", "count=1")
+	impDstC := runCLICmd(t, env, "import-contacts", "dst@migrcli.test", csvOut)
+	assertContainsAll(t, "import-contacts csv", impDstC, "format=csv", "created=1")
 
 	uDst, _, err := env.dir.GetUser("dst@migrcli.test")
 	if err != nil {

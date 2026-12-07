@@ -38,6 +38,7 @@ func Export(msg *oxcmail.Message, opt Options) ([]byte, error) {
 	if tag, ok := named[mapi.NameInstantMessagingAddress]; ok {
 		addLine(b, b.imType(), getStr(p, tag))
 	}
+	exportExtended(b, p, named)
 	exportURLs(b, p)
 	exportCategories(b, p, catTag)
 	exportPhoto(b, msg)
@@ -47,6 +48,30 @@ func Export(msg *oxcmail.Message, opt Options) ([]byte, error) {
 
 	b.add("END:VCARD")
 	return b.buf, nil
+}
+
+func exportExtended(b *builder, p *mapi.PropertyValues, named map[mapi.PropertyName]mapi.PropTag) {
+	if v, ok := p.Get(mapi.PrWeddingAnniversary); ok {
+		if nt, ok := v.(uint64); ok && nt != 0 {
+			name := "ANNIVERSARY"
+			if b.v3 {
+				name = "X-MS-ANNIVERSARY"
+			}
+			b.line(name, mapi.NTTimeToUnix(nt).UTC().Format("2006-01-02"))
+		}
+	}
+	if spouse := getStr(p, mapi.PrSpouseName); spouse != "" {
+		if b.v3 {
+			b.line("X-MS-SPOUSE;N", spouse)
+		} else {
+			b.line("RELATED;TYPE=spouse", spouse)
+		}
+	}
+	addLine(b, "X-MS-MANAGER;N", getStr(p, mapi.PrManagerName))
+	addLine(b, "X-MS-ASSISTANT;N", getStr(p, mapi.PrAssistant))
+	addLine(b, "X-MS-OFFICE", getStr(p, mapi.PrOfficeLocation))
+	addLine(b, "X-MS-BILLING", namedStr(p, named, mapi.NameBilling))
+	addLine(b, "X-MS-FILEAS", namedStr(p, named, mapi.NameFileAs))
 }
 
 // exportIdentity emits who the contact is: the mandatory FN, the structured

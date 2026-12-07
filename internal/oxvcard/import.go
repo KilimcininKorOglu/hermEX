@@ -41,13 +41,17 @@ func Import(raw []byte, opt Options) (*oxcmail.Message, error) {
 	if err != nil {
 		return nil, err
 	}
+	return buildMessageFromCard(card, opt, named, uidTag), nil
+}
 
+func buildMessageFromCard(card *vcard, opt Options, named map[mapi.PropertyName]mapi.PropTag, uidTag mapi.PropTag) *oxcmail.Message {
 	msg := &oxcmail.Message{}
 	p := &msg.Props
 	p.Set(mapi.PrMessageClass, "IPM.Contact")
 
 	importIdentity(p, card)
 	importOrganization(p, card)
+	importExtendedContactFields(p, card, named)
 	importContactPoints(p, card)
 	importAddresses(p, card, named)
 	importEmails(p, card, named)
@@ -58,7 +62,7 @@ func Import(raw []byte, opt Options) (*oxcmail.Message, error) {
 	}
 	importPhoto(msg, card, named)
 
-	return msg, nil
+	return msg
 }
 
 // importIdentity stores who the contact is: the display name, the structured
@@ -82,6 +86,56 @@ func importIdentity(p *mapi.PropertyValues, card *vcard) {
 			p.Set(mapi.PrBirthday, nt)
 		}
 	}
+	importAnniversary(p, card)
+}
+
+func importAnniversary(p *mapi.PropertyValues, card *vcard) {
+	for _, prop := range []string{"ANNIVERSARY", "X-MS-ANNIVERSARY", "X-ANNIVERSARY"} {
+		if l := card.get(prop); l != nil {
+			if nt, ok := parseBirthday(l.text()); ok {
+				p.Set(mapi.PrWeddingAnniversary, nt)
+				return
+			}
+		}
+	}
+}
+
+func importExtendedContactFields(p *mapi.PropertyValues, card *vcard, named map[mapi.PropertyName]mapi.PropTag) {
+	if spouse := importSpouse(card); spouse != "" {
+		setIf(p, mapi.PrSpouseName, spouse)
+	}
+	for _, pair := range []struct {
+		names []string
+		tag   mapi.PropTag
+	}{
+		{[]string{"X-MS-MANAGER"}, mapi.PrManagerName},
+		{[]string{"X-MS-ASSISTANT", "X-ASSISTANT"}, mapi.PrAssistant},
+		{[]string{"X-MS-OFFICE"}, mapi.PrOfficeLocation},
+	} {
+		for _, prop := range pair.names {
+			if l := card.get(prop); l != nil && strings.TrimSpace(l.text()) != "" {
+				setIf(p, pair.tag, l.text())
+				break
+			}
+		}
+	}
+	if l := card.get("X-MS-BILLING"); l != nil {
+		setNamed(p, named, mapi.NameBilling, l.text())
+	}
+}
+
+func importSpouse(card *vcard) string {
+	for _, l := range card.all("RELATED") {
+		if l.hasType("spouse") {
+			if v := strings.TrimSpace(l.text()); v != "" {
+				return l.text()
+			}
+		}
+	}
+	if l := card.get("X-MS-SPOUSE"); l != nil {
+		return l.text()
+	}
+	return ""
 }
 
 // importOrganization stores where the contact works and what they are noted as.

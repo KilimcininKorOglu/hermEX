@@ -12,6 +12,7 @@ import {
   MoreHorizontal,
   User,
   Download,
+  Upload,
   Users,
   LayoutGrid,
   List as ListIcon,
@@ -44,6 +45,8 @@ import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { Label } from "@/components/ui/label"
 import { CategoryChips, toggledCategories, type CategoryOption } from "@/components/category-chips"
+import { ContactImportDialog } from "@/components/contact-import-dialog"
+import { exportContactFilename, type ContactsBulkFormat } from "@/utils/contactImport"
 import {
   contactFormOf,
   contactSaveError,
@@ -771,6 +774,7 @@ export function ContactsPage() {
   const [galEntries, setGalEntries] = useState<DirectoryEntry[]>([])
   const [searchQuery, setSearchQuery] = useState("")
   const [showAddDialog, setShowAddDialog] = useState(false)
+  const [showImportDialog, setShowImportDialog] = useState(false)
   const [editingContact, setEditingContact] = useState<Contact | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Contact | null>(null)
   // allCategories is the user's master category list (name + color), loaded once
@@ -899,12 +903,11 @@ export function ContactsPage() {
     }
   }
 
-  const handleExportVCard = async () => {
+  const handleBulkExport = async (format: ContactsBulkFormat, version?: "4.0" | "3.0") => {
     try {
-      const res = await fetch("/api/v1/contacts/export", { credentials: "include" })
-      if (!res.ok) throw new Error()
-      const url = URL.createObjectURL(await res.blob())
-      downloadUrl(url, "contacts.vcf")
+      const blob = await api.exportContacts(format, version)
+      const url = URL.createObjectURL(blob)
+      downloadUrl(url, exportContactFilename(format))
       URL.revokeObjectURL(url)
     } catch {
       toast.error(t("contacts.exportFailed"))
@@ -926,10 +929,29 @@ export function ContactsPage() {
         title={t("nav.contacts")}
         actions={
           <>
-            <Button variant="outline" onClick={handleExportVCard}>
-              <Download className="h-4 w-4 mr-1" />
-              {t("contacts.exportVCard")}
+            <Button variant="outline" onClick={() => setShowImportDialog(true)}>
+              <Upload className="h-4 w-4 mr-1" />
+              {t("contacts.import")}
             </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline">
+                  <Download className="h-4 w-4 mr-1" />
+                  {t("contacts.export")}
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onClick={() => void handleBulkExport("vcf", "4.0")}>
+                  {t("contacts.exportVCard4")}
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => void handleBulkExport("vcf", "3.0")}>
+                  {t("contacts.exportVCard3")}
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => void handleBulkExport("csv")}>
+                  {t("contacts.exportCSV")}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
             <Button onClick={handleAdd}>
               <Plus className="h-4 w-4 mr-1" />
               {t("contacts.addContact")}
@@ -976,6 +998,12 @@ export function ContactsPage() {
         t={t}
         onCancel={() => setDeleteTarget(null)}
         onConfirm={() => void handleDelete()}
+      />
+
+      <ContactImportDialog
+        open={showImportDialog}
+        onOpenChange={setShowImportDialog}
+        onImported={loadContacts}
       />
     </div>
   )

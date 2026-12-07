@@ -422,3 +422,63 @@ func (s *Server) handleUIBulkUsers(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleUIBulkAliases(w http.ResponseWriter, r *http.Request) {
 	s.handleUIBulkCSV(w, r, true)
 }
+
+func (s *Server) handleUIMigrationExportContacts(w http.ResponseWriter, r *http.Request) {
+	all, ids, ok := s.uiScopedDomainsPage(w, r)
+	if !ok {
+		return
+	}
+	email := strings.TrimSpace(strings.ToLower(r.URL.Query().Get("email")))
+	u, found, err := s.dir.GetUser(email)
+	if err != nil || !found {
+		http.Error(w, "no such user", http.StatusNotFound)
+		return
+	}
+	if !all && !ids[u.DomainID] {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	q := r.URL.Query()
+	res, expOK := s.exportContactsBytes(w, u.Username, q.Get("format"), q.Get("version"))
+	if !expOK {
+		return
+	}
+	w.Header().Set("Content-Type", res.ContentType)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+sanitizeDownloadName(u.Username, res.Ext)+`"`)
+	w.Header().Set("Cache-Control", "no-store")
+	// #nosec G705 -- attachment download with explicit text/vcard or text/csv Content-Type
+	if _, wErr := w.Write(res.Data); wErr != nil {
+		s.logger.Warn(logging.Admin, "ui.export_contacts_write", logging.Fields{"email": u.Username, "err": wErr.Error()})
+	}
+}
+
+func (s *Server) handleUIImportContacts(w http.ResponseWriter, r *http.Request) {
+	cl, ok := s.uiScopedWriteAuth(w, r)
+	if !ok {
+		return
+	}
+	f, hdr, upOK := s.openUploadedFileWithHeader(w, r)
+	if !upOK {
+		return
+	}
+	defer func() {
+		if cErr := f.Close(); cErr != nil {
+			s.logger.Warn(logging.Admin, "ui.import_contacts_close", logging.Fields{"err": cErr.Error()})
+		}
+	}()
+	email, dryRun := parseContactsMultipartFlags(r)
+	u, errKey := s.uiWriteScopedTargetUser(cl.UserID, email)
+	if errKey != "" {
+		s.render(w, r, "migration-contacts-result", map[string]any{"Notice": errorNotice(errKey)})
+		return
+	}
+	sum, err := s.runContactsImport(u, f, hdr.Filename, r.FormValue("format"), r.FormValue("duplicate_policy"), dryRun)
+	if err != nil {
+		s.render(w, r, "migration-contacts-result", map[string]any{"Notice": errorNotice(msg("migration.importFailed", err.Error()))})
+		return
+	}
+	notice := okNotice(msg("migration.contactsImportDone",
+		fmt.Sprintf("%d", sum.Created), fmt.Sprintf("%d", sum.Updated),
+		fmt.Sprintf("%d", sum.Skipped), fmt.Sprintf("%d", sum.Failed)))
+	s.render(w, r, "migration-contacts-result", map[string]any{"Notice": notice})
+}

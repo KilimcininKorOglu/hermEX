@@ -281,6 +281,28 @@ func verifyAdminArchiveRoundtrip(t *testing.T, ts *httptest.Server, fp fakePaths
 	if err != nil || len(msgs) != 2 {
 		t.Fatalf("carol inbox messages = %d err=%v, want 2", len(msgs), err)
 	}
+
+	verifyAdminContactsExportImport(t, ts, sess, csrf)
+}
+
+func verifyAdminContactsExportImport(t *testing.T, ts *httptest.Server, sess, csrf string) {
+	t.Helper()
+	wantStatus(t, authedGET(t, ts, "/admin/users/bob@other.test/export-contacts", sess), http.StatusForbidden, "cross-domain contacts export")
+
+	csvIn := "Display Name,E-mail Address,Mobile Phone\r\nAdmin Contact,adm@acme.test,+90 532 100 0000\r\n"
+	impOut := wantBody(t, authedMultipart(t, ts, "/admin/migrations/import-contacts", sess, csrf, "file", "contacts.csv", []byte(csvIn),
+		map[string]string{"email": "alice@acme.test", "duplicate_policy": "skip"}, false), http.StatusOK, "import contacts csv")
+	wantContains(t, impOut, `"created":1`, "admin import contacts created=1")
+
+	vcfResp := authedGET(t, ts, "/admin/users/alice@acme.test/export-contacts?format=vcf&version=4.0", sess)
+	vcfBytes := readBody(t, vcfResp)
+	wantStatus(t, vcfResp, http.StatusOK, "export contacts vcf")
+	wantContains(t, string(vcfBytes), "adm@acme.test", "exported vcf contains imported contact")
+
+	csvResp := authedGET(t, ts, "/admin/users/alice@acme.test/export-contacts?format=csv", sess)
+	csvBytes := readBody(t, csvResp)
+	wantStatus(t, csvResp, http.StatusOK, "export contacts csv")
+	wantContains(t, string(csvBytes), "'+90 532 100 0000", "exported csv neutralizes + phone")
 }
 
 func verifyAdminBulkCSV(t *testing.T, ts *httptest.Server, sess, csrf string) {

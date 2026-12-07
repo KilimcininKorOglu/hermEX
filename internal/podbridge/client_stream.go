@@ -12,24 +12,28 @@ import (
 	"strings"
 
 	"hermex/internal/cluster"
+	"hermex/internal/contactio"
 )
 
 // ExportParams selects the remote user mailbox format and optional folder.
 type ExportParams struct {
 	Email   string `json:"email"`
 	Maildir string `json:"maildir"`
-	Format  string `json:"format"` // "mbox" | "pst"
+	Format  string `json:"format"` // "mbox" | "pst" | "vcf" | "csv"
 	Folder  string `json:"folder,omitempty"`
+	Version string `json:"version,omitempty"`
 }
 
-// ImportParams carries remote archive import options via query parameters.
+// ImportParams carries remote archive/contacts import options via query parameters.
 type ImportParams struct {
-	Email         string
-	Maildir       string
-	Format        string // "mbox" | "pst"
-	DefaultFolder int64
-	DryRun        bool
-	SkipDedup     bool
+	Email           string
+	Maildir         string
+	Format          string // "mbox" | "pst" | "vcf" | "csv"
+	Filename        string
+	DefaultFolder   int64
+	DryRun          bool
+	SkipDedup       bool
+	DuplicatePolicy string
 }
 
 // AdminExportStream streams a remote mailbox export (mbox/pst) directly into dst.
@@ -52,24 +56,38 @@ func (c *Client) AdminExportStream(ctx context.Context, nodeID int, p ExportPara
 
 // AdminImportStream uploads raw archive bytes to nodeID for remote mbox/pst import.
 func (c *Client) AdminImportStream(ctx context.Context, nodeID int, p ImportParams, src io.Reader) (ArchiveImportStats, error) {
-	baseURL, err := c.resolveNodeBaseURL(nodeID)
-	if err != nil {
-		return ArchiveImportStats{}, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, buildImportEndpoint(baseURL, p), src)
-	if err != nil {
-		return ArchiveImportStats{}, err
-	}
-	req.Header.Set("Content-Type", "application/octet-stream")
-	if err := c.stampRequest(req); err != nil {
-		return ArchiveImportStats{}, err
-	}
-	resp, err := c.streamHTTP.Do(req)
+	resp, err := c.postAdminImportStream(ctx, nodeID, p, src)
 	if err != nil {
 		return ArchiveImportStats{}, err
 	}
 	defer c.closeBody(resp.Body, PathAdminImport, nodeID)
-	return decodeImportStatsResp(nodeID, resp)
+	return decodeStreamJSONResp[ArchiveImportStats](nodeID, resp)
+}
+
+// AdminImportContactsStream uploads raw vCard/CSV bytes to nodeID for remote contacts import.
+func (c *Client) AdminImportContactsStream(ctx context.Context, nodeID int, p ImportParams, src io.Reader) (contactio.ImportSummary, error) {
+	resp, err := c.postAdminImportStream(ctx, nodeID, p, src)
+	if err != nil {
+		return contactio.ImportSummary{}, err
+	}
+	defer c.closeBody(resp.Body, PathAdminImport, nodeID)
+	return decodeStreamJSONResp[contactio.ImportSummary](nodeID, resp)
+}
+
+func (c *Client) postAdminImportStream(ctx context.Context, nodeID int, p ImportParams, src io.Reader) (*http.Response, error) {
+	baseURL, err := c.resolveNodeBaseURL(nodeID)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, buildImportEndpoint(baseURL, p), src)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/octet-stream")
+	if err := c.stampRequest(req); err != nil {
+		return nil, err
+	}
+	return c.streamHTTP.Do(req)
 }
 
 func (c *Client) resolveNodeBaseURL(nodeID int) (string, error) {
@@ -83,13 +101,14 @@ func (c *Client) resolveNodeBaseURL(nodeID int) (string, error) {
 	return srv.InternalHTTPURL, nil
 }
 
-func decodeImportStatsResp(nodeID int, resp *http.Response) (ArchiveImportStats, error) {
+func decodeStreamJSONResp[T any](nodeID int, resp *http.Response) (T, error) {
+	var zero T
 	if resp.StatusCode != http.StatusOK {
-		return ArchiveImportStats{}, readRemoteHTTPError(nodeID, resp.StatusCode, resp.Body)
+		return zero, readRemoteHTTPError(nodeID, resp.StatusCode, resp.Body)
 	}
-	var out ArchiveImportStats
+	var out T
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxRPCRespBytes)).Decode(&out); err != nil {
-		return ArchiveImportStats{}, err
+		return zero, err
 	}
 	return out, nil
 }
@@ -100,6 +119,12 @@ func buildImportEndpoint(baseURL string, p ImportParams) string {
 	q.Set("maildir", p.Maildir)
 	q.Set("format", p.Format)
 	q.Set("default_folder", strconv.FormatInt(p.DefaultFolder, 10))
+	if p.Filename != "" {
+		q.Set("filename", p.Filename)
+	}
+	if p.DuplicatePolicy != "" {
+		q.Set("duplicate_policy", p.DuplicatePolicy)
+	}
 	if p.DryRun {
 		q.Set("dry_run", "1")
 	}

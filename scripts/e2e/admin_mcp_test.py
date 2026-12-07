@@ -776,6 +776,22 @@ def exercise_sieve_jmap_mcp(cfg: AdminMCPConfig, hdrs: dict[str, str], token: st
     record("MCP_list_migrations", bool(ok_lm and isinstance(lm, list)), f"ok={ok_lm}")
 
 
+def verify_mcp_contacts_export_import(cfg: AdminMCPConfig, token: str, sid: str) -> None:
+    ok_vcf, out_vcf = mcp_tool_json(cfg, token, sid, 53, "export_contacts", {"email": cfg.admin_user, "format": "vcf", "version": "4.0"})
+    ok_csv, out_csv = mcp_tool_json(cfg, token, sid, 54, "export_contacts", {"email": cfg.admin_user, "format": "csv"})
+    sample = base64.b64encode(b"BEGIN:VCARD\r\nVERSION:4.0\r\nFN:MCP E2E Probe\r\nEMAIL:mcpe2e@example.invalid\r\nEND:VCARD\r\n").decode("ascii")
+    ok_imp, out_imp = mcp_tool_json(
+        cfg, token, sid, 55, "import_contacts",
+        {"email": cfg.admin_user, "data_base64": sample, "format": "vcf", "duplicate_policy": "skip", "dry_run": True},
+    )
+    ok = (
+        ok_vcf and isinstance(out_vcf, dict) and out_vcf.get("format") == "vcf" and "data_base64" in out_vcf
+        and ok_csv and isinstance(out_csv, dict) and out_csv.get("format") == "csv" and "data_base64" in out_csv
+        and ok_imp and isinstance(out_imp, dict) and isinstance(out_imp.get("summary"), dict) and out_imp["summary"].get("dry_run") is True
+    )
+    record("MCP_export_and_import_contacts", bool(ok), f"vcf={ok_vcf} csv={ok_csv} imp={ok_imp}")
+
+
 def run_admin_mcp_lifecycle(cfg: AdminMCPConfig) -> None:
     hdrs = admin_login(cfg)
     if hdrs is None:
@@ -790,6 +806,7 @@ def run_admin_mcp_lifecycle(cfg: AdminMCPConfig) -> None:
                 exercise_mcp_tools(cfg, raw_tok, sid, scope)
                 if scope == "read_write":
                     exercise_sieve_jmap_mcp(cfg, hdrs, raw_tok, sid)
+                    verify_mcp_contacts_export_import(cfg, raw_tok, sid)
     finally:
         cleanup_tokens(cfg, hdrs, created)
         st_out, _, _ = http_json(cfg.opener, cfg.admin_url, "/admin/logout", "POST", payload={}, headers=hdrs)

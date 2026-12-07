@@ -5,6 +5,7 @@ import (
 	"mime/quotedprintable"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"hermex/internal/mime"
 )
@@ -22,13 +23,21 @@ type vcard struct {
 	lines []vline
 }
 
-// parseVCard parses the first BEGIN:VCARD…END:VCARD block in raw. Lines are
-// unfolded first (RFC 6350 §3.2). It returns an error if no complete card is
-// present: a card cut before its END:VCARD (RFC 6350 §3.3) may have lost fields,
-// so it is refused rather than read as whole.
+// parseVCard parses the first BEGIN:VCARD...END:VCARD block in raw.
 func parseVCard(raw []byte) (*vcard, error) {
-	c := &vcard{}
-	in := false
+	cards, err := parseAllVCards(raw)
+	if err != nil {
+		return nil, err
+	}
+	return cards[0], nil
+}
+
+// parseAllVCards parses every complete BEGIN:VCARD...END:VCARD block in raw.
+// Lines are unfolded first (RFC 6350 section 3.2). Unclosed blocks before EOF are
+// ignored; if no complete non-empty card is present, errNoCard is returned.
+func parseAllVCards(raw []byte) ([]*vcard, error) {
+	var cards []*vcard
+	var cur *vcard
 	for _, line := range unfold(raw) {
 		if line == "" {
 			continue
@@ -37,16 +46,20 @@ func parseVCard(raw []byte) (*vcard, error) {
 		upper := strings.ToUpper(name)
 		switch {
 		case isCardBoundary(upper, "BEGIN", value):
-			in = true
+			cur = &vcard{}
 		case isCardBoundary(upper, "END", value):
-			if in && len(c.lines) > 0 {
-				return c, nil
+			if cur != nil && len(cur.lines) > 0 {
+				cards = append(cards, cur)
 			}
-		case in:
-			c.lines = append(c.lines, vline{name: upper, params: params, value: decodeValue(params, value)})
+			cur = nil
+		case cur != nil:
+			cur.lines = append(cur.lines, vline{name: upper, params: params, value: decodeValue(params, value)})
 		}
 	}
-	return nil, errNoCard
+	if len(cards) == 0 {
+		return nil, errNoCard
+	}
+	return cards, nil
 }
 
 // isCardBoundary reports whether a content line opens or closes a card.
@@ -110,7 +123,7 @@ func splitLine(line string) (name string, params map[string][]string, value stri
 	if colon >= 0 {
 		left, value = line[:colon], line[colon+1:]
 	}
-	parts := strings.Split(left, ";")
+	parts := splitParams(left)
 	name = parts[0]
 	if dot := strings.IndexByte(name, '.'); dot >= 0 { // strip group prefix
 		name = name[dot+1:]
@@ -123,10 +136,60 @@ func splitLine(line string) (name string, params map[string][]string, value stri
 		}
 		key = strings.ToUpper(strings.TrimSpace(key))
 		for v := range strings.SplitSeq(val, ",") {
-			params[key] = append(params[key], strings.Trim(strings.TrimSpace(v), `"`))
+			cleaned := decodeParamValue(strings.Trim(strings.TrimSpace(v), `"`))
+			params[key] = append(params[key], cleaned)
 		}
 	}
 	return name, params, value
+}
+
+// splitParams splits property name and parameters on unquoted semicolons.
+func splitParams(left string) []string {
+	var parts []string
+	start := 0
+	quoted := false
+	for i := 0; i < len(left); i++ {
+		switch left[i] {
+		case '"':
+			quoted = !quoted
+		case ';':
+			if !quoted {
+				parts = append(parts, left[start:i])
+				start = i + 1
+			}
+		}
+	}
+	return append(parts, left[start:])
+}
+
+// decodeParamValue decodes RFC 6868 section 3 caret escapes (^n, ^^, ^') in a
+// vCard parameter value.
+func decodeParamValue(v string) string {
+	if !strings.ContainsRune(v, '^') {
+		return v
+	}
+	var out strings.Builder
+	out.Grow(len(v))
+	for i := 0; i < len(v); i++ {
+		if v[i] == '^' && i+1 < len(v) {
+			switch v[i+1] {
+			case 'n':
+				out.WriteByte('\n')
+				i++
+				continue
+			case '^':
+				out.WriteByte('^')
+				i++
+				continue
+			case '\'':
+				out.WriteByte('"')
+				i++
+				continue
+			}
+		}
+		out.WriteByte(v[i])
+	}
+	return out.String()
 }
 
 // indexNameColon returns the index of the colon separating the name/params from
@@ -314,14 +377,33 @@ func (b *builder) line(name, value string) {
 }
 
 // fold writes s to buf as one logical line, breaking physical lines at 75 octets
-// with a leading space on each continuation, terminated by CRLF.
+// (or 74 octets on continuation lines so leading space + content stays <= 75) on
+// UTF-8 rune boundaries per RFC 6350 section 3.2, terminated by CRLF.
 func fold(buf *[]byte, s string) {
-	const limit = 75
+	limit := 75
 	for len(s) > limit {
-		*buf = append(*buf, s[:limit]...)
+		cut := utf8Cut(s, limit)
+		*buf = append(*buf, s[:cut]...)
 		*buf = append(*buf, "\r\n "...)
-		s = s[limit:]
+		s = s[cut:]
+		limit = 74
 	}
 	*buf = append(*buf, s...)
 	*buf = append(*buf, "\r\n"...)
+}
+
+// utf8Cut returns the largest byte offset <= maxBytes that starts a UTF-8 rune
+// so multi-byte characters are never split across folded lines.
+func utf8Cut(s string, maxBytes int) int {
+	if len(s) <= maxBytes {
+		return len(s)
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	if cut == 0 {
+		return len(s)
+	}
+	return cut
 }

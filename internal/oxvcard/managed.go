@@ -44,6 +44,11 @@ var managedFixed = []mapi.PropTag{
 	mapi.PrOtherAddressPostalCode,
 	mapi.PrOtherAddressCountry,
 	mapi.PrOtherAddressPostOfficeBox,
+	mapi.PrWeddingAnniversary,
+	mapi.PrOfficeLocation,
+	mapi.PrManagerName,
+	mapi.PrAssistant,
+	mapi.PrSpouseName,
 }
 
 // ManagedTags returns every property tag Import can write, resolved without

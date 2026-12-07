@@ -268,6 +268,8 @@ func (s *Server) Handler() http.Handler {
 
 	// Contacts.
 	mux.HandleFunc("GET /api/v1/contacts", s.handleGetContacts)
+	mux.HandleFunc("GET /api/v1/contacts/export", s.handleExportContacts)
+	mux.HandleFunc("POST /api/v1/contacts/import", s.handleImportContacts)
 	mux.HandleFunc("POST /api/v1/contacts", s.handleCreateContact)
 	mux.HandleFunc("PUT /api/v1/contacts/{id}", s.handleUpdateContact)
 	mux.HandleFunc("DELETE /api/v1/contacts/{id}", s.handleDeleteContact)
