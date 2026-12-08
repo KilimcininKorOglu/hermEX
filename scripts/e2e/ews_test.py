@@ -1032,6 +1032,220 @@ def test_ediscovery_operations(cfg: EWSConfig, admin_cfg: EWSConfig | None) -> N
         ews_call(admin_cfg, f"<m:SetHoldOnMailboxes><m:ActionType>Remove</m:ActionType><m:HoldId>{hold_guid}</m:HoldId></m:SetHoldOnMailboxes>")
 
 
+def test_contact_crud_sync_and_mimecontent(cfg: EWSConfig) -> None:
+    tag = uuid.uuid4().hex[:8]
+    created_ids: list[str] = []
+    photo_b64 = base64.b64encode(b"e2e-contact-photo-bytes").decode("ascii")
+    try:
+        # 1. Create Contact with scalar + dict + photo
+        full_name = f"E2EZz_{tag} Lovelace"
+        create_contact_xml = (
+            '<m:CreateItem MessageDisposition="SaveOnly">'
+            '<m:SavedItemFolderId><t:DistinguishedFolderId Id="contacts"/></m:SavedItemFolderId>'
+            "<m:Items><t:Contact>"
+            f"<t:FileAs>{full_name}</t:FileAs>"
+            "<t:FileAsMapping>LastCommaFirst</t:FileAsMapping>"
+            f"<t:DisplayName>{full_name}</t:DisplayName>"
+            "<t:GivenName>Ada</t:GivenName>"
+            "<t:Surname>Lovelace</t:Surname>"
+            '<t:Body BodyType="Text">OriginalNote</t:Body>'
+            '<t:EmailAddresses><t:Entry Key="EmailAddress1">ada@example.org</t:Entry></t:EmailAddresses>'
+            '<t:PhysicalAddresses><t:Entry Key="Business"><t:City>Istanbul</t:City></t:Entry></t:PhysicalAddresses>'
+            '<t:PhoneNumbers><t:Entry Key="BusinessPhone">+902120001122</t:Entry><t:Entry Key="MobilePhone">+905559998877</t:Entry></t:PhoneNumbers>'
+            '<t:ImAddresses><t:Entry Key="ImAddress1">xmpp:ada@example.org</t:Entry></t:ImAddresses>'
+            f"<t:Photo>{photo_b64}</t:Photo>"
+            "</t:Contact></m:Items></m:CreateItem>"
+        )
+        st, body = ews_call(cfg, create_contact_xml)
+        cid = find_attr(body, "ItemId", "Id")
+        if cid:
+            created_ids.append(cid)
+        record("EWS_Contact_Create", st == 200 and has_success(body) and bool(cid), f"st={st}")
+        if not cid:
+            return
+
+        # 2. GetItem AllProperties + IncludeMimeContent (vCard 3.0 + Photo)
+        st, body = ews_call(
+            cfg,
+            "<m:GetItem>"
+            "<m:ItemShape><t:BaseShape>AllProperties</t:BaseShape><t:IncludeMimeContent>true</t:IncludeMimeContent></m:ItemShape>"
+            f'<m:ItemIds><t:ItemId Id="{cid}"/></m:ItemIds></m:GetItem>',
+        )
+        mime_b64 = find_text(body, "MimeContent")
+        mime_txt = base64.b64decode(mime_b64).decode("utf-8", errors="replace") if mime_b64 else ""
+        record(
+            "EWS_Contact_GetItem_And_MimeContent",
+            st == 200 and has_success(body) and b"HasPicture>true<" in body and photo_b64.encode("ascii") in body and "BEGIN:VCARD" in mime_txt,
+            f"st={st}",
+        )
+
+        # 3. FindItem ContactsView + IndexedFieldURI restriction
+        st_cv, b_cv = ews_call(
+            cfg,
+            '<m:FindItem Traversal="Shallow">'
+            "<m:ItemShape><t:BaseShape>Default</t:BaseShape></m:ItemShape>"
+            f'<m:ContactsView InitialName="E2EZz_{tag}" FinalName="E2EZz_{tag}"/>'
+            '<m:ParentFolderIds><t:DistinguishedFolderId Id="contacts"/></m:ParentFolderIds></m:FindItem>',
+        )
+        st_ix, b_ix = ews_call(
+            cfg,
+            '<m:FindItem Traversal="Shallow">'
+            "<m:ItemShape><t:BaseShape>Default</t:BaseShape></m:ItemShape>"
+            '<m:Restriction><t:IsEqualTo><t:IndexedFieldURI FieldURI="contacts:PhoneNumber" FieldIndex="MobilePhone"/>'
+            '<t:FieldURIOrConstant><t:Constant Value="+905559998877"/></t:FieldURIOrConstant></t:IsEqualTo></m:Restriction>'
+            '<m:ParentFolderIds><t:DistinguishedFolderId Id="contacts"/></m:ParentFolderIds></m:FindItem>',
+        )
+        record(
+            "EWS_Contact_ContactsView_And_IndexedFind",
+            st_cv == 200 and full_name.encode("utf-8") in b_cv and st_ix == 200 and full_name.encode("utf-8") in b_ix,
+            f"cv={st_cv} ix={st_ix}",
+        )
+
+        # 4. SyncFolderItems prime -> UpdateItem (Set + Indexed + Append + Delete Photo) -> delta sync
+        _, b_sp = ews_call(
+            cfg,
+            "<m:SyncFolderItems><m:ItemShape><t:BaseShape>Default</t:BaseShape></m:ItemShape>"
+            '<m:SyncFolderId><t:DistinguishedFolderId Id="contacts"/></m:SyncFolderId><m:MaxChangesReturned>50</m:MaxChangesReturned></m:SyncFolderItems>',
+        )
+        sync_state = find_text(b_sp, "SyncState")
+        st_up, b_up = ews_call(
+            cfg,
+            f'<m:UpdateItem><m:ItemChanges><t:ItemChange><t:ItemId Id="{cid}"/><t:Updates>'
+            '<t:SetItemField><t:FieldURI FieldURI="contacts:JobTitle"/><t:Contact><t:JobTitle>LeadEng</t:JobTitle></t:Contact></t:SetItemField>'
+            '<t:SetItemField><t:IndexedFieldURI FieldURI="contacts:EmailAddress" FieldIndex="EmailAddress2"/>'
+            '<t:Contact><t:EmailAddresses><t:Entry Key="EmailAddress2">ada2@example.org</t:Entry></t:EmailAddresses></t:Contact></t:SetItemField>'
+            '<t:AppendToItemField><t:FieldURI FieldURI="item:Body"/><t:Contact><t:Body BodyType="Text"> Appended</t:Body></t:Contact></t:AppendToItemField>'
+            '<t:DeleteItemField><t:FieldURI FieldURI="contacts:Photo"/></t:DeleteItemField>'
+            "</t:Updates></t:ItemChange></m:ItemChanges></m:UpdateItem>",
+        )
+        _, b_sd = ews_call(
+            cfg,
+            "<m:SyncFolderItems><m:ItemShape><t:BaseShape>AllProperties</t:BaseShape></m:ItemShape>"
+            f'<m:SyncFolderId><t:DistinguishedFolderId Id="contacts"/></m:SyncFolderId><m:SyncState>{sync_state}</m:SyncState>'
+            "<m:MaxChangesReturned>50</m:MaxChangesReturned></m:SyncFolderItems>",
+        )
+        record(
+            "EWS_Contact_Update_Indexed_SyncDelta",
+            st_up == 200 and has_success(b_up) and b"LeadEng" in b_sd and b"ada2@example.org" in b_sd and b"OriginalNote Appended" in b_sd,
+            f"up={st_up}",
+        )
+
+        # 5. CreateAttachment / DeleteAttachment IsContactPhoto sync
+        st_ca, b_ca = ews_call(
+            cfg,
+            f'<m:CreateAttachment><m:ParentItemId Id="{cid}"/><m:Attachments><t:FileAttachment>'
+            f"<t:Name>ContactPicture.jpg</t:Name><t:IsContactPhoto>true</t:IsContactPhoto><t:Content>{photo_b64}</t:Content>"
+            "</t:FileAttachment></m:Attachments></m:CreateAttachment>",
+        )
+        att_id = find_attr(b_ca, "AttachmentId", "Id")
+        _, b_gp = ews_call(
+            cfg,
+            "<m:GetItem><m:ItemShape><t:BaseShape>AllProperties</t:BaseShape></m:ItemShape>"
+            f'<m:ItemIds><t:ItemId Id="{cid}"/></m:ItemIds></m:GetItem>',
+        )
+        st_da, b_da = ews_call(
+            cfg,
+            f'<m:DeleteAttachment><m:AttachmentIds><t:AttachmentId Id="{att_id}"/></m:AttachmentIds></m:DeleteAttachment>',
+        )
+        _, b_gp2 = ews_call(
+            cfg,
+            "<m:GetItem><m:ItemShape><t:BaseShape>Default</t:BaseShape></m:ItemShape>"
+            f'<m:ItemIds><t:ItemId Id="{cid}"/></m:ItemIds></m:GetItem>',
+        )
+        record(
+            "EWS_Contact_PhotoAttachment_Sync",
+            st_ca == 200 and b"HasPicture>true<" in b_gp and st_da == 200 and has_success(b_da) and b"HasPicture>true<" not in b_gp2,
+            f"ca={st_ca} da={st_da}",
+        )
+
+        # 6. CreateItem MimeContent: vCard, iCalendar, and S/MIME verbatim into Inbox
+        vc_raw = f"BEGIN:VCARD\r\nVERSION:3.0\r\nUID:e2e-vc-{tag}\r\nFN:E2E VCard {tag}\r\nN:VCard;E2E;;;\r\nEND:VCARD\r\n".encode("utf-8")
+        st_vc, b_vc = ews_call(
+            cfg,
+            '<m:CreateItem><m:Items><t:Contact>'
+            f"<t:MimeContent>{base64.b64encode(vc_raw).decode('ascii')}</t:MimeContent>"
+            "</t:Contact></m:Items></m:CreateItem>",
+        )
+        vc_id = find_attr(b_vc, "ItemId", "Id")
+        if vc_id:
+            created_ids.append(vc_id)
+
+        ical_raw = (
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//hermEX//E2E//EN\r\nBEGIN:VEVENT\r\n"
+            f"UID:e2e-cal-{tag}@hermesdns.com\r\nDTSTAMP:20260601T080000Z\r\nDTSTART:20260615T090000Z\r\nDTEND:20260615T100000Z\r\nSUMMARY:E2E ICal {tag}\r\n"
+            "END:VEVENT\r\nEND:VCALENDAR\r\n"
+        ).encode("utf-8")
+        st_cal, b_cal = ews_call(
+            cfg,
+            '<m:CreateItem SendMeetingInvitations="SendToNone"><m:Items><t:CalendarItem>'
+            f"<t:MimeContent>{base64.b64encode(ical_raw).decode('ascii')}</t:MimeContent>"
+            "</t:CalendarItem></m:Items></m:CreateItem>",
+        )
+        cal_id = find_attr(b_cal, "ItemId", "Id")
+        if cal_id:
+            created_ids.append(cal_id)
+
+        smime_raw = (
+            f"From: {cfg.user}\r\n"
+            "To: bob@hermesdns.com\r\n"
+            f"Subject: E2E SMIME {tag}\r\n"
+            "MIME-Version: 1.0\r\n"
+            'Content-Type: multipart/signed; protocol="application/pkcs7-signature"; micalg=sha-256; boundary="e2e-sm"\r\n'
+            "\r\n--e2e-sm\r\nContent-Type: text/plain\r\n\r\nSigned body e2e.\r\n"
+            '--e2e-sm\r\nContent-Type: application/pkcs7-signature; name="smime.p7s"\r\n\r\nU0lH\r\n--e2e-sm--\r\n'
+        ).encode("utf-8")
+        st_sm, b_sm = ews_call(
+            cfg,
+            '<m:CreateItem MessageDisposition="SaveOnly">'
+            '<m:SavedItemFolderId><t:DistinguishedFolderId Id="inbox"/></m:SavedItemFolderId>'
+            f"<m:Items><t:Message><t:MimeContent>{base64.b64encode(smime_raw).decode('ascii')}</t:MimeContent></t:Message></m:Items></m:CreateItem>",
+        )
+        sm_id = find_attr(b_sm, "ItemId", "Id")
+        if sm_id:
+            created_ids.append(sm_id)
+        _, b_sm_get = ews_call(
+            cfg,
+            "<m:GetItem><m:ItemShape><t:BaseShape>Default</t:BaseShape><t:IncludeMimeContent>true</t:IncludeMimeContent></m:ItemShape>"
+            f'<m:ItemIds><t:ItemId Id="{sm_id}"/></m:ItemIds></m:GetItem>',
+        )
+        got_sm = base64.b64decode(find_text(b_sm_get, "MimeContent")) if find_text(b_sm_get, "MimeContent") else b""
+        record(
+            "EWS_MimeContent_VCard_ICal_SMIME_Verbatim",
+            st_vc == 200 and bool(vc_id) and st_cal == 200 and bool(cal_id) and st_sm == 200 and got_sm == smime_raw,
+            f"vc={st_vc} cal={st_cal} sm={st_sm}",
+        )
+
+        # 7. Negative checks: Contact in Inbox, Forged From SendOnly, Task MimeContent
+        _, b_bad_folder = ews_call(
+            cfg,
+            '<m:CreateItem><m:SavedItemFolderId><t:DistinguishedFolderId Id="inbox"/></m:SavedItemFolderId>'
+            "<m:Items><t:Contact><t:DisplayName>Bad</t:DisplayName></t:Contact></m:Items></m:CreateItem>",
+        )
+        forged_raw = base64.b64encode(b"From: boss@hermesdns.com\r\nTo: bob@hermesdns.com\r\nSubject: X\r\n\r\nHi").decode("ascii")
+        _, b_forged = ews_call(
+            cfg,
+            '<m:CreateItem MessageDisposition="SendOnly">'
+            f"<m:Items><t:Message><t:MimeContent>{forged_raw}</t:MimeContent></t:Message></m:Items></m:CreateItem>",
+        )
+        task_mime = base64.b64encode(b"Subject: T\r\n\r\nBody").decode("ascii")
+        _, b_task = ews_call(
+            cfg,
+            "<m:CreateItem><m:Items><t:Task>"
+            f"<t:MimeContent>{task_mime}</t:MimeContent></t:Task></m:Items></m:CreateItem>",
+        )
+        record(
+            "EWS_Contact_And_MimeContent_Negative",
+            b"ErrorCannotCreateContactInNonContactFolder" in b_bad_folder
+            and b"ErrorSendAsDenied" in b_forged
+            and b"ErrorUnsupportedMimeConversion" in b_task,
+            "negative codes verified",
+        )
+    finally:
+        if created_ids:
+            refs = "".join(f'<t:ItemId Id="{item_id}"/>' for item_id in created_ids)
+            ews_call(cfg, f'<m:DeleteItem DeleteType="HardDelete"><m:ItemIds>{refs}</m:ItemIds></m:DeleteItem>')
+
+
 def run_tests(args: argparse.Namespace) -> int:
     cfg = EWSConfig(
         base_url=args.base_url.rstrip("/"),
@@ -1052,6 +1266,7 @@ def run_tests(args: argparse.Namespace) -> int:
     test_public_folder_write_lifecycle(cfg)
     test_mrm_and_online_archive(cfg)
     test_ediscovery_operations(cfg, admin_cfg)
+    test_contact_crud_sync_and_mimecontent(cfg)
     test_negative_cases(cfg)
 
     failed = [r for r in RESULTS if not r[1]]
