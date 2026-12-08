@@ -1227,7 +1227,7 @@ func (s *Server) writeUserLocale(email string, timezone, locale *string) error {
 // ---- Mailboxes ----
 
 func (s *Server) handleGetMailboxes(w http.ResponseWriter, r *http.Request) {
-	st, ok := s.openStore(w, r)
+	st, ok := s.openOwnMailStoreOnly(w, r)
 	if !ok {
 		return
 	}
@@ -1240,30 +1240,45 @@ func (s *Server) handleGetMailboxes(w http.ResponseWriter, r *http.Request) {
 	if folders, err := userFolders(st); err == nil {
 		for _, f := range folders {
 			names = append(names, f.DisplayName)
-			listed = append(listed, userFolderEntry(f))
+			listed = append(listed, userFolderEntry(st, f))
 		}
 	} else {
 		logError("list-folders", err, nil)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"mailboxes": names, "folders": listed})
+	folderRetention := collectFolderRetentionMap(st)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"mailboxes":       names,
+		"folders":         listed,
+		"folderRetention": folderRetention,
+	})
 }
 
 // userFolderJSON is one user folder as the SPA addresses it: its slug, its
 // display name, and the slug of its parent when that is another user folder ("" at
 // the top), so two folders of one name can be told apart by where they sit.
 type userFolderJSON struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Parent string `json:"parent"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Parent        string `json:"parent"`
+	PolicyTag     string `json:"policyTag,omitempty"`
+	RetentionDays int32  `json:"retentionDays,omitempty"`
+	ArchiveTag    string `json:"archiveTag,omitempty"`
+	ArchiveDays   int32  `json:"archiveDays,omitempty"`
 }
 
 // userFolderEntry renders one user folder for the listing.
-func userFolderEntry(f objectstore.FolderInfo) userFolderJSON {
+func userFolderEntry(st *objectstore.Store, f objectstore.FolderInfo) userFolderJSON {
 	out := userFolderJSON{ID: customSlug(f.ID), Name: f.DisplayName}
 	if f.ParentID != nil {
 		if fid, ok := folderSlugFor(*f.ParentID); ok {
 			out.Parent = fid
 		}
+	}
+	if stamp, err := st.GetFolderRetention(f.ID); err == nil {
+		out.PolicyTag = stamp.PolicyTag
+		out.RetentionDays = stamp.RetentionPeriod
+		out.ArchiveTag = stamp.ArchiveTag
+		out.ArchiveDays = stamp.ArchivePeriod
 	}
 	return out
 }

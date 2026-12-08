@@ -639,3 +639,30 @@ const (
 	PrRuleLevel        = PropTag(0x66830003) // PtLong (PidTagRuleLevel)
 	PrRuleProviderData = PropTag(0x66840102) // PtBinary (PidTagRuleProviderData)
 )
+
+// Messaging Records Management (MRM) and Online Archive property tags
+// ([MS-OXPROPS], [MS-OXCMSG] §2.2.1.48-§2.2.1.58).
+const (
+	PrArchiveTag        = PropTag(0x30180102) // PtBinary (PidTagArchiveTag, 16-byte GUID)
+	PrPolicyTag         = PropTag(0x30190102) // PtBinary (PidTagPolicyTag, 16-byte GUID)
+	PrRetentionPeriod   = PropTag(0x301A0003) // PtLong (PidTagRetentionPeriod, days; 0 = never expire)
+	PrStartDateEtc      = PropTag(0x301B0102) // PtBinary (PidTagStartDateEtc, 12 bytes: [4B period][8B FILETIME])
+	PrRetentionDate     = PropTag(0x301C0040) // PtSysTime (PidTagRetentionDate)
+	PrRetentionFlags    = PropTag(0x301D0003) // PtLong (PidTagRetentionFlags)
+	PrArchivePeriod     = PropTag(0x301E0003) // PtLong (PidTagArchivePeriod, days; 0 = never archive)
+	PrArchiveDate       = PropTag(0x301F0040) // PtSysTime (PidTagArchiveDate)
+	PrIpmArchiveEntryID = PropTag(0x35FF0102) // PtBinary (PidTagIpmArchiveEntryId)
+)
+
+// Bitmask flags for PidTagRetentionFlags ([MS-OXCMSG] §2.2.1.54).
+const (
+	RetentionFlagExplicitTag        int32 = 0x0001
+	RetentionFlagUserOverride       int32 = 0x0002
+	RetentionFlagAutoTag            int32 = 0x0004
+	RetentionFlagPersonalTag        int32 = 0x0008
+	RetentionFlagExplicitArchiveTag int32 = 0x0010
+	RetentionFlagKeepInPlace        int32 = 0x0020
+	RetentionFlagSystemData         int32 = 0x0040
+	RetentionFlagNeedsRescan        int32 = 0x0080
+	RetentionFlagPendingRescan      int32 = 0x0100
+)

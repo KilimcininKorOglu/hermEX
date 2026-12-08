@@ -390,6 +390,9 @@ func (c *conn) cmdUnselect(tag string) {
 // once a mailbox is full nothing new may be put in it, from delivery or from a
 // client. A store that cannot report its usage refuses the command as failed.
 func (c *conn) refuseOverQuota(tag string, st *objectstore.Store) bool {
+	if c.archStore != nil && st == c.archStore {
+		return c.refuseArchiveOverQuota(tag, st)
+	}
 	over, err := st.OverReceiveQuota()
 	switch {
 	case err != nil:
@@ -455,9 +458,9 @@ func (c *conn) cmdCopy(tag string, args []token, byUID bool) {
 		return
 	}
 
-	srcUIDs, dstUIDs, ok := c.copyToTarget(set, byUID, tgt)
-	if !ok {
-		c.no(tag, "copy failed")
+	srcUIDs, dstUIDs, err := c.copyToTargetWithErr(set, byUID, tgt)
+	if err != nil {
+		c.no(tag, copyTargetErrText(err, "copy failed"))
 		return
 	}
 	verb := "COPY"
@@ -491,9 +494,9 @@ func (c *conn) cmdMove(tag string, args []token, byUID bool) {
 		verb = "UID MOVE"
 	}
 	// First pass: copy each matching message to the destination.
-	srcUIDs, dstUIDs, ok := c.copyToTarget(set, byUID, tgt)
-	if !ok {
-		c.no(tag, "move failed")
+	srcUIDs, dstUIDs, err := c.copyToTargetWithErr(set, byUID, tgt)
+	if err != nil {
+		c.no(tag, copyTargetErrText(err, "move failed"))
 		return
 	}
 	if len(srcUIDs) == 0 {
@@ -540,10 +543,16 @@ func (c *conn) copyToDest(set seqSet, byUID bool, destStore *objectstore.Store, 
 }
 
 func (c *conn) copyToTarget(set seqSet, byUID bool, tgt appendTarget) (srcUIDs, dstUIDs []uint32, ok bool) {
+	srcUIDs, dstUIDs, err := c.copyToTargetWithErr(set, byUID, tgt)
+	return srcUIDs, dstUIDs, err == nil
+}
+
+func (c *conn) copyToTargetWithErr(set seqSet, byUID bool, tgt appendTarget) (srcUIDs, dstUIDs []uint32, err error) {
 	max := c.sel.maxSeq()
 	if byUID {
 		max = c.sel.maxUID()
 	}
+	crossOwnStore := !tgt.remote && !c.selRemotePub && !c.selPublic && !tgt.isPublic && c.curStore() != tgt.st
 	for i := range c.sel.msgs {
 		// #nosec G115 -- an IMAP sequence number, an index into the selected mailbox's in-memory message list
 		key := uint32(i + 1)
@@ -553,20 +562,26 @@ func (c *conn) copyToTarget(set seqSet, byUID bool, tgt appendTarget) (srcUIDs, 
 		if !set.contains(key, max) {
 			continue
 		}
-		raw, err := c.selGetMessageRaw(c.sel.msgs[i].UID)
-		if err != nil {
+		info, copyErr := c.copyOneToTarget(tgt, c.sel.msgs[i], crossOwnStore)
+		if copyErr != nil {
 			c.rollbackTarget(tgt, dstUIDs) // RFC 3501 6.4.7: restore the destination
-			return nil, nil, false
-		}
-		info, err := c.appendToTarget(tgt, raw, c.sel.msgs[i].InternalDate, c.sel.msgs[i].Flags)
-		if err != nil {
-			c.rollbackTarget(tgt, dstUIDs)
-			return nil, nil, false
+			return nil, nil, copyErr
 		}
 		srcUIDs = append(srcUIDs, c.sel.msgs[i].UID)
 		dstUIDs = append(dstUIDs, info.UID)
 	}
-	return srcUIDs, dstUIDs, true
+	return srcUIDs, dstUIDs, nil
+}
+
+func (c *conn) copyOneToTarget(tgt appendTarget, msg objectstore.MessageInfo, crossOwnStore bool) (objectstore.MessageInfo, error) {
+	if crossOwnStore {
+		return c.copyCrossStoreMessage(tgt, msg)
+	}
+	raw, err := c.selGetMessageRaw(msg.UID)
+	if err != nil {
+		return objectstore.MessageInfo{}, err
+	}
+	return c.appendToTarget(tgt, raw, msg.InternalDate, msg.Flags)
 }
 
 // expungeMoved soft-deletes each moved source message through expungeWhere, so a
@@ -656,7 +671,7 @@ func (c *conn) appendTargetGroups(rest []token, tgt appendTarget) (uids []uint32
 		info, err := c.appendToTarget(tgt, []byte(r3[0].val), date, flags)
 		if err != nil {
 			c.rollbackTarget(tgt, uids)
-			return nil, "APPEND failed", false
+			return nil, copyTargetErrText(err, "APPEND failed"), false
 		}
 		uids = append(uids, info.UID)
 		rest = r3[1:]

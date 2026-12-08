@@ -215,6 +215,10 @@ func (s *Server) addDomainPolicies(data map[string]any, failed readFailures, dd 
 	if s.noteRead(failed, "override", "what.defaultsOverride", err) {
 		data["Override"] = userOverrideViewOf(override.User)
 	}
+	retPolicies, rErr := s.dir.ListRetentionPolicies()
+	if s.noteRead(failed, "retention", "what.mrmPolicies", rErr) {
+		data["RetentionPolicies"] = retPolicies
+	}
 	branding, _, err := s.dir.GetDomainBranding(dd.Name)
 	if s.noteRead(failed, "branding", "what.branding", err) {
 		data["Branding"] = branding

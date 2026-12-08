@@ -2,6 +2,7 @@ package jmap
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -11,7 +12,8 @@ import (
 )
 
 func handleEmailQuery(ctx *methodCtx, args map[string]any) (string, any, *SetError) {
-	st, serr := ctx.srv.openStoreForAccount(ctx.caller, asString(args["accountId"]))
+	reqAcct := asString(args["accountId"])
+	st, serr := ctx.srv.openStoreForAccount(ctx.caller, reqAcct)
 	if serr != nil {
 		return "", nil, serr
 	}
@@ -31,7 +33,7 @@ func handleEmailQuery(ctx *methodCtx, args map[string]any) (string, any, *SetErr
 	pos := max(asInt(args["position"], 0), 0)
 	limit := asInt(args["limit"], len(ids))
 	return "Email/query", map[string]any{
-		"accountId":           ctx.caller.accountID,
+		"accountId":           resolvedAccountID(ctx.caller, reqAcct),
 		"queryState":          stateToken(st, "Email"),
 		"canCalculateChanges": true,
 		"position":            pos,
@@ -41,14 +43,15 @@ func handleEmailQuery(ctx *methodCtx, args map[string]any) (string, any, *SetErr
 }
 
 func handleEmailQueryChanges(ctx *methodCtx, args map[string]any) (string, any, *SetError) {
-	st, serr := ctx.srv.openStoreForAccount(ctx.caller, asString(args["accountId"]))
+	reqAcct := asString(args["accountId"])
+	st, serr := ctx.srv.openStoreForAccount(ctx.caller, reqAcct)
 	if serr != nil {
 		return "", nil, serr
 	}
 	defer closeStoreLogged(ctx.srv, st)
 
 	return "Email/queryChanges", map[string]any{
-		"accountId":     ctx.caller.accountID,
+		"accountId":     resolvedAccountID(ctx.caller, reqAcct),
 		"oldQueryState": asString(args["sinceQueryState"]),
 		"newQueryState": stateToken(st, "Email"),
 		"removed":       []string{},
@@ -58,7 +61,8 @@ func handleEmailQueryChanges(ctx *methodCtx, args map[string]any) (string, any, 
 }
 
 func handleSearchSnippetGet(ctx *methodCtx, args map[string]any) (string, any, *SetError) {
-	st, serr := ctx.srv.openStoreForAccount(ctx.caller, asString(args["accountId"]))
+	reqAcct := asString(args["accountId"])
+	st, serr := ctx.srv.openStoreForAccount(ctx.caller, reqAcct)
 	if serr != nil {
 		return "", nil, serr
 	}
@@ -79,7 +83,7 @@ func handleSearchSnippetGet(ctx *methodCtx, args map[string]any) (string, any, *
 		})
 	}
 	return "SearchSnippet/get", map[string]any{
-		"accountId": ctx.caller.accountID,
+		"accountId": resolvedAccountID(ctx.caller, reqAcct),
 		"list":      list,
 		"notFound":  nonNilStrings(notFound),
 	}, nil
@@ -155,19 +159,10 @@ func matchFilterFoldersAndFlags(em emailSummary, flt map[string]any) bool {
 	if want := asString(flt["inMailbox"]); want != "" && mbID != want {
 		return false
 	}
-	if slicesContains(stringSlice(flt["inMailboxOtherThan"]), mbID) {
+	if slices.Contains(stringSlice(flt["inMailboxOtherThan"]), mbID) {
 		return false
 	}
 	return matchFilterKeywordsAndAtt(em, flt)
-}
-
-func slicesContains(list []string, target string) bool {
-	for i := range list {
-		if list[i] == target {
-			return true
-		}
-	}
-	return false
 }
 
 func matchFilterKeywordsAndAtt(em emailSummary, flt map[string]any) bool {

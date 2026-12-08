@@ -99,9 +99,9 @@ var complianceCommands = []command{
 	},
 	{
 		name:    "export-held-item",
-		args:    "<email> <message-id> [output-file]",
+		args:    "<email> <message-id> [output-file] [--store=primary|archive]",
 		note:    "export a held deleted item as raw RFC 5322 .eml to stdout or file",
-		minArgs: 3, maxArgs: 4,
+		minArgs: 3, maxArgs: 5,
 		run: runExportHeldItem,
 	},
 }
@@ -324,7 +324,13 @@ func runListHeldItems(c *cmdContext) {
 	if err != nil {
 		log.Fatalf("hermex-admin: list-held-items: %v", err)
 	}
-	printHeldItemsTable(items)
+	printHeldItemsTable("primary", items)
+	if u.ArchiveMaildir != "" {
+		archItems, aErr := c.mailboxStore().ListHeldItems(u.ArchiveMaildir, limit)
+		if aErr == nil && len(archItems) > 0 {
+			printHeldItemsTable("archive", archItems)
+		}
+	}
 }
 
 func parseHeldLimitArg(extra []string) int {
@@ -338,20 +344,36 @@ func parseHeldLimitArg(extra []string) int {
 	return parsed
 }
 
-func printHeldItemsTable(items []objectstore.HeldItem) {
+func printHeldItemsTable(storeName string, items []objectstore.HeldItem) {
 	if len(items) == 0 {
-		outln("no held deleted items found")
+		outf("no held deleted items found in %s\n", storeName)
 		return
 	}
-	outf("%-8s %-12s %-25s %s\n", "ID", "LAYER", "SENDER", "SUBJECT")
+	outf("%-8s %-9s %-12s %-25s %s\n", "ID", "STORE", "LAYER", "SENDER", "SUBJECT")
 	for i := range items {
 		it := items[i]
 		layer := "recoverable"
 		if it.State == objectstore.DeletedStatePurgedHeld {
 			layer = "purges"
 		}
-		outf("%-8d %-12s %-25s %s\n", it.MessageID, layer, it.Sender, it.Subject)
+		outf("%-8d %-9s %-12s %-25s %s\n", it.MessageID, storeName, layer, it.Sender, it.Subject)
 	}
+}
+
+func parseExportHeldArgs(args []string, primaryDir, archiveDir string) (maildir, outFile string) {
+	maildir = primaryDir
+	for _, arg := range args {
+		if storeVal, ok := strings.CutPrefix(arg, "--store="); ok {
+			if strings.EqualFold(storeVal, "archive") {
+				maildir = archiveDir
+			}
+			continue
+		}
+		if outFile == "" {
+			outFile = arg
+		}
+	}
+	return maildir, outFile
 }
 
 func runExportHeldItem(c *cmdContext) {
@@ -360,15 +382,19 @@ func runExportHeldItem(c *cmdContext) {
 		log.Fatalf("hermex-admin: export-held-item: unknown user %s", c.args[1])
 	}
 	mid := parseCLIID(c.args[2], "export-held-item")
-	raw, err := c.mailboxStore().ExportHeldItem(u.Maildir, mid)
+	maildir, outFile := parseExportHeldArgs(c.args[3:], u.Maildir, u.ArchiveMaildir)
+	if maildir == "" {
+		log.Fatalf("hermex-admin: export-held-item: requested archive store is not provisioned")
+	}
+	raw, err := c.mailboxStore().ExportHeldItem(maildir, mid)
 	if err != nil {
 		log.Fatalf("hermex-admin: export-held-item: %v", err)
 	}
-	if len(c.args) > 3 {
-		if wErr := atomicfile.WriteFile(c.args[3], raw, 0o600); wErr != nil {
+	if outFile != "" {
+		if wErr := atomicfile.WriteFile(outFile, raw, 0o600); wErr != nil {
 			log.Fatalf("hermex-admin: export-held-item: write file: %v", wErr)
 		}
-		outf("exported message %d to %s (%d bytes)\n", mid, c.args[3], len(raw))
+		outf("exported message %d to %s (%d bytes)\n", mid, outFile, len(raw))
 		return
 	}
 	outf("%s", raw)

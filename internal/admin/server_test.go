@@ -290,6 +290,15 @@ type fakeDir struct {
 	backupPolicies         map[int64]directory.BackupPolicy
 	backupRuns             map[int64]directory.BackupRun
 	nextBackupID           int64
+	mrmTags                map[int64]directory.RetentionTag
+	mrmPolicies            map[int64]directory.RetentionPolicy
+	mrmSettings            directory.MRMSettings
+	mrmSettingsFound       bool
+	mrmRuns                []directory.MRMRun
+	nextMRMID              int64
+	userArchives           map[string]directory.ArchiveStatus
+	userRetentions         map[string]directory.UserRetentionState
+	domainRetPolicies      map[int64]int64
 }
 
 func (f *fakeDir) Authenticate(_, password string) (string, bool) {
@@ -1955,12 +1964,13 @@ func (f *fakeDir) ClearUserSecondFactor(user string) error {
 // fakePaths derives resource paths under a fixed root for the tests.
 type fakePaths struct{ root string }
 
-func (p fakePaths) HomedirFor(domain string) string  { return p.root + "/dom/" + domain }
-func (p fakePaths) MaildirFor(address string) string { return p.root + "/mbox/" + address }
-func (p fakePaths) RelaySpoolPath() string           { return p.root + "/relay.sqlite3" }
-func (p fakePaths) RelayDSN() string                 { return p.RelaySpoolPath() }
-func (p fakePaths) AntispamModelPath() string        { return p.root + "/antispam-model.json" }
-func (p fakePaths) AntispamRulesPath() string        { return p.root + "/antispam-rules.cf" }
+func (p fakePaths) HomedirFor(domain string) string         { return p.root + "/dom/" + domain }
+func (p fakePaths) MaildirFor(address string) string        { return p.root + "/mbox/" + address }
+func (p fakePaths) ArchiveMaildirFor(address string) string { return p.root + "/archive/" + address }
+func (p fakePaths) RelaySpoolPath() string                  { return p.root + "/relay.sqlite3" }
+func (p fakePaths) RelayDSN() string                        { return p.RelaySpoolPath() }
+func (p fakePaths) AntispamModelPath() string               { return p.root + "/antispam-model.json" }
+func (p fakePaths) AntispamRulesPath() string               { return p.root + "/antispam-rules.cf" }
 func (p fakePaths) ModerationPath(id int64) string {
 	return p.root + "/moderation/" + strconv.FormatInt(id, 10) + ".eml"
 }

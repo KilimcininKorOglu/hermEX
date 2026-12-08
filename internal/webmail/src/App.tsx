@@ -27,6 +27,7 @@ import { SearchPage } from "@/pages/search"
 import { SavedSearchPage } from "@/pages/saved-search"
 import { SpamPage } from "@/pages/spam"
 import { FolderPage } from "@/pages/folder"
+import { OnlineArchivePage } from "@/pages/online-archive"
 import { FiltersPage } from "@/pages/filters"
 import { GroupsPage } from "@/pages/groups"
 import { ThreadsPage } from "@/pages/threads"
@@ -209,6 +210,8 @@ function AppContent() {
           <Route path="search" element={<SearchPage />} />
           <Route path="saved-search/:id" element={<SavedSearchPage />} />
           <Route path="spam" element={<SpamPage />} />
+          <Route path="online-archive" element={<OnlineArchivePage />} />
+          <Route path="online-archive/:folder" element={<OnlineArchivePage />} />
           <Route path="folder/:type" element={<FolderPage />} />
           <Route path="email/:id" element={<EmailDetailPage />} />
         </Route>

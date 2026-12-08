@@ -27,9 +27,18 @@ type Folder struct {
 	// UnreadCount is nil for a calendar or a contacts folder, whose types have
 	// none.
 	UnreadCount *int `xml:"UnreadCount,omitempty"`
+	// Retention tags ([MS-OXWSURPT]) emitted when present or requested.
+	PolicyTag  *RetentionTagType `xml:"PolicyTag,omitempty"`
+	ArchiveTag *RetentionTagType `xml:"ArchiveTag,omitempty"`
 	// SearchParameters closes a SearchFolderType; it is emitted only when GetFolder
 	// asked for it and the folder is a search folder (otherwise nil).
 	SearchParameters *SearchParameters `xml:"SearchParameters,omitempty"`
+}
+
+// RetentionTagType represents <t:PolicyTag> and <t:ArchiveTag> ([MS-OXWSURPT] §2.2.4.1).
+type RetentionTagType struct {
+	IsExplicit bool   `xml:"IsExplicit,attr"`
+	Value      string `xml:",chardata"`
 }
 
 // FolderID is the EWS <t:FolderId> element: an opaque id plus a change key, both

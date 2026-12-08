@@ -28,6 +28,7 @@ func userDefaultsFromForm(r *http.Request) directory.UserCreateDefaults {
 		Web: b("web"), EAS: b("eas"), DAV: b("dav"),
 		Sieve: b("sieve"), JMAP: b("jmap"),
 		StorageKB: mb("storagemb"), ReceiveKB: mb("receivemb"), SendKB: mb("sendmb"),
+		ArchiveEnabled: b("archive_enabled"), ArchiveQuotaKB: mb("archive_quotamb"),
 	}
 }
 
@@ -45,7 +46,7 @@ func quotaKB(s string) int64 {
 // quotasValid reports whether every quota a defaults set carries is unset or a
 // non-negative size. It guards the form and the JSON API alike.
 func quotasValid(u directory.UserCreateDefaults) bool {
-	for _, q := range []*int64{u.StorageKB, u.ReceiveKB, u.SendKB} {
+	for _, q := range []*int64{u.StorageKB, u.ReceiveKB, u.SendKB, u.ArchiveQuotaKB} {
 		if q != nil && *q < 0 {
 			return false
 		}
@@ -79,6 +80,8 @@ type userOverrideView struct {
 	StorageMB string
 	ReceiveMB string
 	SendMB    string
+	ArchiveEn string
+	ArchiveMB string
 }
 
 // userOverrideViewOf projects a stored override (pointer-per-field) onto the
@@ -104,6 +107,7 @@ func userOverrideViewOf(u directory.UserCreateDefaults) userOverrideView {
 		Web: tri(u.Web), EAS: tri(u.EAS), DAV: tri(u.DAV),
 		Sieve: tri(u.Sieve), JMAP: tri(u.JMAP),
 		StorageMB: mb(u.StorageKB), ReceiveMB: mb(u.ReceiveKB), SendMB: mb(u.SendKB),
+		ArchiveEn: tri(u.ArchiveEnabled), ArchiveMB: mb(u.ArchiveQuotaKB),
 	}
 	if u.Lang != nil {
 		v.Lang = *u.Lang
@@ -143,6 +147,7 @@ func userOverrideFromForm(r *http.Request) directory.UserCreateDefaults {
 		Web: triP("web"), EAS: triP("eas"), DAV: triP("dav"),
 		Sieve: triP("sieve"), JMAP: triP("jmap"),
 		StorageKB: mbP("storagemb"), ReceiveKB: mbP("receivemb"), SendKB: mbP("sendmb"),
+		ArchiveEnabled: triP("archive_enabled"), ArchiveQuotaKB: mbP("archive_quotamb"),
 	}
 }
 

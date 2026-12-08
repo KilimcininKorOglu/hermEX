@@ -117,7 +117,8 @@ func buildAllMailboxes(st *objectstore.Store) ([]jmapMailbox, error) {
 }
 
 func handleMailboxGet(ctx *methodCtx, args map[string]any) (string, any, *SetError) {
-	st, serr := ctx.srv.openStoreForAccount(ctx.caller, asString(args["accountId"]))
+	reqAcct := asString(args["accountId"])
+	st, serr := ctx.srv.openStoreForAccount(ctx.caller, reqAcct)
 	if serr != nil {
 		return "", nil, serr
 	}
@@ -130,7 +131,7 @@ func handleMailboxGet(ctx *methodCtx, args map[string]any) (string, any, *SetErr
 	reqIDs := stringSlice(args["ids"])
 	list, notFound := filterMailboxes(all, reqIDs)
 	return "Mailbox/get", map[string]any{
-		"accountId": ctx.caller.accountID,
+		"accountId": resolvedAccountID(ctx.caller, reqAcct),
 		"state":     stateToken(st, "Mailbox"),
 		"list":      list,
 		"notFound":  nonNilStrings(notFound),
@@ -165,7 +166,8 @@ func handleMailboxChanges(ctx *methodCtx, args map[string]any) (string, any, *Se
 }
 
 func handleMailboxQuery(ctx *methodCtx, args map[string]any) (string, any, *SetError) {
-	st, serr := ctx.srv.openStoreForAccount(ctx.caller, asString(args["accountId"]))
+	reqAcct := asString(args["accountId"])
+	st, serr := ctx.srv.openStoreForAccount(ctx.caller, reqAcct)
 	if serr != nil {
 		return "", nil, serr
 	}
@@ -189,7 +191,7 @@ func handleMailboxQuery(ctx *methodCtx, args map[string]any) (string, any, *SetE
 	limit := asInt(args["limit"], len(ids))
 	paged := slicePage(ids, pos, limit)
 	return "Mailbox/query", map[string]any{
-		"accountId":           ctx.caller.accountID,
+		"accountId":           resolvedAccountID(ctx.caller, reqAcct),
 		"queryState":          stateToken(st, "Mailbox"),
 		"canCalculateChanges": true,
 		"position":            pos,
@@ -224,14 +226,15 @@ func matchParentFilter(mbParent *string, flt map[string]any) bool {
 }
 
 func handleMailboxQueryChanges(ctx *methodCtx, args map[string]any) (string, any, *SetError) {
-	st, serr := ctx.srv.openStoreForAccount(ctx.caller, asString(args["accountId"]))
+	reqAcct := asString(args["accountId"])
+	st, serr := ctx.srv.openStoreForAccount(ctx.caller, reqAcct)
 	if serr != nil {
 		return "", nil, serr
 	}
 	defer closeStoreLogged(ctx.srv, st)
 
 	return "Mailbox/queryChanges", map[string]any{
-		"accountId":     ctx.caller.accountID,
+		"accountId":     resolvedAccountID(ctx.caller, reqAcct),
 		"oldQueryState": asString(args["sinceQueryState"]),
 		"newQueryState": stateToken(st, "Mailbox"),
 		"removed":       []string{},
@@ -241,7 +244,8 @@ func handleMailboxQueryChanges(ctx *methodCtx, args map[string]any) (string, any
 }
 
 func handleMailboxSet(ctx *methodCtx, args map[string]any) (string, any, *SetError) {
-	st, serr := ctx.srv.openStoreForAccount(ctx.caller, asString(args["accountId"]))
+	reqAcct := asString(args["accountId"])
+	st, serr := ctx.srv.openStoreForAccount(ctx.caller, reqAcct)
 	if serr != nil {
 		return "", nil, serr
 	}
@@ -260,7 +264,7 @@ func handleMailboxSet(ctx *methodCtx, args map[string]any) (string, any, *SetErr
 	destroyed = destroyMailboxes(st, args, notDestroyed)
 
 	return "Mailbox/set", map[string]any{
-		"accountId":    ctx.caller.accountID,
+		"accountId":    resolvedAccountID(ctx.caller, reqAcct),
 		"oldState":     oldState,
 		"newState":     stateToken(st, "Mailbox"),
 		"created":      createdMap,

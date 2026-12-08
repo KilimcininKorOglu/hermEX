@@ -152,7 +152,7 @@ func findItemForTarget(cache *storeCache, sess *session, tgt folderTarget, field
 	if tgt.recoverable {
 		return recoverableItemsFor(cache, sess, tgt, fields, restr)
 	}
-	st, _, isOwn, code := cache.open(sess, tgt.mailbox)
+	st, _, isOwn, code := cache.openTarget(sess, tgt)
 	if code == codePublicAbsent {
 		code = "ErrorFolderNotFound" // a public folder whose domain store is gone
 	}
@@ -179,7 +179,7 @@ func findItemForTarget(cache *storeCache, sess *session, tgt folderTarget, field
 // (no per-folder ACL applies to an aggregate), and each item keeps its original
 // parent folder in its id.
 func recoverableItemsFor(cache *storeCache, sess *session, tgt folderTarget, fields []extField, restr *oxews.Restriction) findItemResponseMessage {
-	st, _, isOwn, code := cache.open(sess, tgt.mailbox)
+	st, _, isOwn, code := cache.openTarget(sess, tgt)
 	if code != "" {
 		return findItemError(code)
 	}
@@ -408,7 +408,7 @@ func folderVisibleAccess(st *objectstore.Store, fid int64, user string) string {
 // caller's own mailbox, the target's for a delegated one, so the client reopens
 // the right mailbox on a follow-up.
 func delegatedMailbox(tgt folderTarget, isOwn bool) string {
-	if isOwn {
+	if isOwn && tgt.mailbox != archiveMailboxToken {
 		return ""
 	}
 	return tgt.mailbox
@@ -555,6 +555,7 @@ func mailItem(st *objectstore.Store, id oxews.ItemID, itemID, changeKey string,
 		Body:           body,
 		BodyType:       bodyType,
 	}
+	populateItemRetentionMeta(st, id.MessageID, &meta)
 	if meta.ItemClass == oxews.MeetingRequestClass {
 		mr := oxews.BuildMeetingRequest(msg, meta, meetingMeta(st, msg))
 		mr.ExtendedProperties = extra.ext

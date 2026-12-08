@@ -288,7 +288,7 @@ func (d *SQLDirectory) IsMaildirUnderLitigationHold(maildir string, now time.Tim
 		`SELECT u.id, u.domain_id, d.org_id
 		   FROM users u
 		   JOIN domains d ON d.id = u.domain_id
-		  WHERE u.maildir = ?`, md).Scan(&userID, &domainID, &orgID)
+		  WHERE u.maildir = ? OR u.archive_maildir = ?`, md, md).Scan(&userID, &domainID, &orgID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -301,19 +301,23 @@ func (d *SQLDirectory) IsMaildirUnderLitigationHold(maildir string, now time.Tim
 // HeldMaildirs returns the set of maildir paths protected by any active user,
 // domain, or organization hold at now.
 func (d *SQLDirectory) HeldMaildirs(now time.Time) (out map[string]bool, err error) {
+	nowUnix := now.Unix()
 	rows, err := d.db.Query(
-		`SELECT DISTINCT u.maildir
-		   FROM users u
-		   JOIN domains d ON d.id = u.domain_id
-		   JOIN litigation_holds h
-		     ON h.enabled = 1
-		    AND (h.expires_at = 0 OR h.expires_at > ?)
-		    AND (
-		         (h.target_type = 'user' AND h.target_id = u.id)
-		      OR (h.target_type = 'domain' AND h.target_id = u.domain_id)
-		      OR (d.org_id > 0 AND h.target_type = 'org' AND h.target_id = d.org_id)
-		    )
-		  WHERE u.maildir <> ''`, now.Unix())
+		`SELECT DISTINCT md FROM (
+		   SELECT u.maildir AS md
+		     FROM users u
+		     JOIN domains d ON d.id = u.domain_id
+		     JOIN litigation_holds h ON h.enabled = 1 AND (h.expires_at = 0 OR h.expires_at > ?)
+		      AND ((h.target_type = 'user' AND h.target_id = u.id) OR (h.target_type = 'domain' AND h.target_id = u.domain_id) OR (d.org_id > 0 AND h.target_type = 'org' AND h.target_id = d.org_id))
+		    WHERE u.maildir <> ''
+		   UNION
+		   SELECT u.archive_maildir AS md
+		     FROM users u
+		     JOIN domains d ON d.id = u.domain_id
+		     JOIN litigation_holds h ON h.enabled = 1 AND (h.expires_at = 0 OR h.expires_at > ?)
+		      AND ((h.target_type = 'user' AND h.target_id = u.id) OR (h.target_type = 'domain' AND h.target_id = u.domain_id) OR (d.org_id > 0 AND h.target_type = 'org' AND h.target_id = d.org_id))
+		    WHERE u.archive_maildir <> ''
+		 ) AS held_dirs`, nowUnix, nowUnix)
 	if err != nil {
 		return nil, err
 	}

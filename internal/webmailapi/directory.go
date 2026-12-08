@@ -57,7 +57,7 @@ func (s *Server) handleCreateFolder(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "name is required"})
 		return
 	}
-	st, ok := s.openStore(w, r)
+	st, ok := s.openOwnMailStoreOnly(w, r)
 	if !ok {
 		return
 	}
@@ -85,7 +85,7 @@ func (s *Server) handleRenameFolder(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "name is required"})
 		return
 	}
-	st, ok := s.openStore(w, r)
+	st, ok := s.openOwnMailStoreOnly(w, r)
 	if !ok {
 		return
 	}
@@ -114,7 +114,7 @@ func (s *Server) handleRenameFolder(w http.ResponseWriter, r *http.Request) {
 // handleDeleteFolder removes a user folder by its slug.
 func (s *Server) handleDeleteFolder(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	st, c, ok := s.openStoreSession(w, r)
+	st, ok := s.openOwnMailStoreOnly(w, r)
 	if !ok {
 		return
 	}
@@ -151,7 +151,7 @@ func (s *Server) handleDeleteFolder(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not delete folder"})
 			return
 		}
-		s.unpinFolder(st, c.Mailbox, id)
+		s.unpinFolder(st, st.Dir(), id)
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "movedToTrash": true})
 		return
 	}
@@ -166,7 +166,7 @@ func (s *Server) handleDeleteFolder(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not delete folder"})
 		return
 	}
-	s.unpinFolder(st, c.Mailbox, id)
+	s.unpinFolder(st, st.Dir(), id)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "movedToTrash": false})
 }
 
@@ -176,7 +176,7 @@ func (s *Server) handleDeleteFolder(w http.ResponseWriter, r *http.Request) {
 // slug (trash/spam/...) or a user folder by its id slug.
 func (s *Server) handleEmptyFolder(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	st, ok := s.openStore(w, r)
+	st, ok := s.openOwnMailStoreOnly(w, r)
 	if !ok {
 		return
 	}

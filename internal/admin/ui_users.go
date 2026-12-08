@@ -240,6 +240,8 @@ type userCreateFields struct {
 	StorageMB uint32
 	ReceiveMB uint32
 	SendMB    uint32
+	ArchiveEn bool
+	ArchiveMB uint32
 }
 
 // userCreateFieldsOf projects resolved create-defaults onto the form model,
@@ -253,7 +255,10 @@ func userCreateFieldsOf(rd directory.ResolvedUserDefaults) userCreateFields {
 		// #nosec G115 -- a quota the operator set, reported in MB from the KB the directory stores; no realistic quota reaches four petabytes
 		ReceiveMB: uint32(rd.ReceiveKB / 1024),
 		// #nosec G115 -- a quota the operator set, reported in MB from the KB the directory stores; no realistic quota reaches four petabytes
-		SendMB: uint32(rd.SendKB / 1024),
+		SendMB:    uint32(rd.SendKB / 1024),
+		ArchiveEn: rd.ArchiveEnabled,
+		// #nosec G115 -- a quota the operator set, reported in MB from the KB the directory stores; no realistic quota reaches four petabytes
+		ArchiveMB: uint32(rd.ArchiveQuotaKB / 1024),
 	}
 }
 
@@ -357,6 +362,11 @@ func (s *Server) createUserWithDefaults(r *http.Request, email string, props map
 	}); err != nil {
 		return s.notice("users.settingsFailed", err)
 	}
+	if cb("archive_enabled") {
+		if _, aErr := s.dir.EnableUserArchive(email, s.archiveMaildirFor(email), "", archiveQuotaKBFromForm(r)); aErr != nil {
+			return s.notice("onlineArchive.saveFailed", aErr)
+		}
+	}
 	return s.applyCreatedUserQuota(maildir, q)
 }
 
@@ -395,6 +405,7 @@ func (s *Server) handleUIUserDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	s.addUserAddressing(data, failed, u.Username)
 	s.addUserMailboxSettings(data, failed, u.Maildir, requestLang(r), requestZone(r))
+	s.addUserArchiveAndRetention(data, failed, u.Username)
 	s.addUserOpenPGP(data, u.Maildir, u.Username)
 	s.addUserWebAuthn(data, u.Username)
 	s.addUserGrants(data, failed, u.Maildir)

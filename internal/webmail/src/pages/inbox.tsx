@@ -23,6 +23,7 @@ import {
   MessagesSquare,
   PanelRight,
   AlarmClock,
+  HardDrive,
 } from "lucide-react"
 import { SnoozePopover } from "@/components/snooze-popover"
 import { WelcomeBanner } from "@/components/welcome-banner"
@@ -859,6 +860,10 @@ export function InboxPage({ folder = "inbox" }: InboxPageProps) {
   // set is mirrored to a cookie so the first render reads it synchronously; a
   // change in Settings fires "mail-columns-changed" to re-read live.
   const [columns, setColumns] = useState<MailListColumns>(() => getMailColumns())
+  const [onlineArchiveEnabled, setOnlineArchiveEnabled] = useState(false)
+  useEffect(() => {
+    api.getArchiveStatus().then((st) => setOnlineArchiveEnabled(Boolean(st.enabled))).catch(() => {})
+  }, [])
   useEffect(() => {
     const onCols = () => setColumns(getMailColumns())
     document.addEventListener("mail-columns-changed", onCols)
@@ -1018,6 +1023,25 @@ export function InboxPage({ folder = "inbox" }: InboxPageProps) {
 
   const bulkActions: BulkAction[] = [
     { key: "archive", label: t("common.archive"), icon: Archive, onClick: handleArchive },
+    ...(onlineArchiveEnabled
+      ? [{
+          key: "onlineArchive",
+          label: t("inbox.moveToOnlineArchive"),
+          icon: HardDrive,
+          onClick: async () => {
+            const ids = sel.ids
+            if (ids.length === 0) return
+            try {
+              await api.moveToArchive(ids)
+              removeFromInbox(ids)
+              sel.clear()
+              toast.success(t("inbox.movedToOnlineArchive", { count: String(ids.length) }))
+            } catch {
+              toast.error(t("inbox.moveToOnlineArchiveFailed"))
+            }
+          },
+        }]
+      : []),
     { key: "markRead", label: t("common.markRead"), icon: MailOpen, onClick: handleMarkRead },
     { key: "delete", label: t("common.delete"), icon: Trash2, onClick: handleDelete, destructive: true },
   ]

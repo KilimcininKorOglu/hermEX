@@ -234,6 +234,7 @@ func (s *Server) handle(nc net.Conn) {
 	defer func() {
 		c.closeStore("mailbox.close.fail", c.st)
 		c.closeStore("publicfolder.close.fail", c.pubStore)
+		c.closeStore("archive.close.fail", c.archStore)
 	}()
 
 	c.event(logging.LevelInfo, "conn.accept", logging.Fields{"tls": c.isTLS})
@@ -275,8 +276,11 @@ type conn struct {
 	user          string
 	st            *objectstore.Store
 	pubStore      *objectstore.Store // caller's own-domain public store, opened lazily; nil until first public access
+	archStore     *objectstore.Store // caller's Online Archive store, opened lazily; nil until first archive access
+	archQuotaKB   int64
 	sel           *selectedMailbox
 	selPublic     bool // the current selection lives in pubStore, not st
+	selArchive    bool // the current selection lives in archStore, not st
 	selRemotePub  bool // the current selection lives on a remote domain public-folder pod
 	selPubRights  uint32
 	remotePubNode int
@@ -781,6 +785,10 @@ func (c *conn) cmdSelect(tag string, args []token, examine bool) {
 		c.selectPublic(tag, name, sub, examine)
 		return
 	}
+	if sub, isArch := isArchiveName(name); isArch {
+		c.selectArchive(tag, name, sub, examine)
+		return
+	}
 	tree, err := loadFolderTree(c.st)
 	if err != nil {
 		c.failSelect(tag, "cannot read mailbox list")
@@ -797,6 +805,7 @@ func (c *conn) cmdSelect(tag string, args []token, examine bool) {
 		return
 	}
 	c.sel = sel
+	c.selArchive = false
 	c.selPublic = false
 	c.selRemotePub = false
 	c.selPubRights = 0
@@ -858,6 +867,7 @@ func (c *conn) cmdList(tag string, args []token, lsub bool) {
 	}
 	full := ref + pat
 	c.listOwnFolders(verb, full, tree, lsub, onlySpecialUse)
+	c.listArchiveFolders(verb, full, lsub, onlySpecialUse)
 	if !onlySpecialUse {
 		c.listPublicFolders(verb, full)
 	}
@@ -916,6 +926,18 @@ func specialUse(folderID int64) string {
 
 // --- status ---
 
+func (c *conn) dispatchStatusSpecial(tag, name string, items []string) bool {
+	if sub, isPub := isPublicName(name); isPub {
+		c.statusPublic(tag, name, sub, items)
+		return true
+	}
+	if sub, isArch := isArchiveName(name); isArch {
+		c.statusArchive(tag, name, sub, items)
+		return true
+	}
+	return false
+}
+
 func (c *conn) cmdStatus(tag string, args []token) {
 	if c.state == stateNotAuth {
 		c.no(tag, "must authenticate first")
@@ -927,8 +949,7 @@ func (c *conn) cmdStatus(tag string, args []token) {
 		return
 	}
 	items := parenAtoms(args[1:])
-	if sub, isPub := isPublicName(name); isPub {
-		c.statusPublic(tag, name, sub, items)
+	if c.dispatchStatusSpecial(tag, name, items) {
 		return
 	}
 	tree, err := loadFolderTree(c.st)
@@ -985,6 +1006,18 @@ func statusParts(items []string, msgs []objectstore.MessageInfo, uidv, uidn uint
 
 // --- folder management ---
 
+func (c *conn) dispatchCreateSpecial(tag, name string) bool {
+	if sub, isPub := isPublicName(name); isPub {
+		c.cmdCreatePublic(tag, sub)
+		return true
+	}
+	if sub, isArch := isArchiveName(name); isArch {
+		c.cmdCreateArchive(tag, sub)
+		return true
+	}
+	return false
+}
+
 func (c *conn) cmdCreate(tag string, args []token) {
 	if c.state == stateNotAuth {
 		c.no(tag, "must authenticate first")
@@ -1002,8 +1035,7 @@ func (c *conn) cmdCreate(tag string, args []token) {
 	// A trailing hierarchy separator (declaring intent to hold children) is
 	// stripped; the folder itself is what gets created.
 	name = strings.TrimSuffix(name, hierarchySep)
-	if sub, isPub := isPublicName(name); isPub {
-		c.cmdCreatePublic(tag, sub)
+	if c.dispatchCreateSpecial(tag, name) {
 		return
 	}
 	if strings.EqualFold(name, inboxName) {
@@ -1019,16 +1051,15 @@ func (c *conn) cmdCreate(tag string, args []token) {
 		c.no(tag, "mailbox already exists")
 		return
 	}
-	if err := c.createMailbox(tree, name); err != nil {
+	if err := c.createMailboxInStore(c.st, tree, name); err != nil {
 		c.no(tag, "cannot create mailbox")
 		return
 	}
 	c.ok(tag, "CREATE completed")
 }
 
-// createMailbox creates a mailbox path and rejects a zero folder id.
-func (c *conn) createMailbox(tree *folderTree, path string) error {
-	id, err := c.createPath(tree, path)
+func (c *conn) createMailboxInStore(st *objectstore.Store, tree *folderTree, path string) error {
+	id, err := c.createPathInStore(st, tree, path)
 	if err != nil {
 		return err
 	}
@@ -1038,9 +1069,7 @@ func (c *conn) createMailbox(tree *folderTree, path string) error {
 	return nil
 }
 
-// createPath creates a mailbox path, creating any missing intermediate folders,
-// and returns the leaf folder id.
-func (c *conn) createPath(tree *folderTree, path string) (int64, error) {
+func (c *conn) createPathInStore(st *objectstore.Store, tree *folderTree, path string) (int64, error) {
 	parts := strings.Split(path, hierarchySep)
 	var parent *int64
 	prefix := ""
@@ -1055,12 +1084,11 @@ func (c *conn) createPath(tree *folderTree, path string) (int64, error) {
 			parent = &id
 			continue
 		}
-		id, err := c.st.CreateFolder(parent, part)
+		id, err := st.CreateFolder(parent, part)
 		if err != nil {
 			return 0, err
 		}
-		// Refresh the tree so subsequent resolve() calls see the new folder.
-		if tree, err = loadFolderTree(c.st); err != nil {
+		if tree, err = loadFolderTree(st); err != nil {
 			return 0, err
 		}
 		parent = &id
@@ -1085,6 +1113,10 @@ func (c *conn) cmdDelete(tag string, args []token) {
 		c.cmdDeletePublic(tag, sub)
 		return
 	}
+	if sub, isArch := isArchiveName(strings.TrimSuffix(name, hierarchySep)); isArch {
+		c.cmdDeleteArchive(tag, sub)
+		return
+	}
 	if strings.EqualFold(name, inboxName) {
 		c.no(tag, "cannot delete INBOX")
 		return
@@ -1106,6 +1138,18 @@ func (c *conn) cmdDelete(tag string, args []token) {
 	c.ok(tag, "DELETE completed")
 }
 
+func (c *conn) dispatchRenameSpecial(tag, from, to string) bool {
+	if _, fromPub := isPublicName(strings.TrimSuffix(from, hierarchySep)); fromPub || isPublicRenameTarget(to) {
+		c.cmdRenamePublic(tag, strings.TrimSuffix(from, hierarchySep), strings.TrimSuffix(to, hierarchySep))
+		return true
+	}
+	if _, fromArch := isArchiveName(strings.TrimSuffix(from, hierarchySep)); fromArch || isArchiveRenameTarget(to) {
+		c.cmdRenameArchive(tag, strings.TrimSuffix(from, hierarchySep), strings.TrimSuffix(to, hierarchySep))
+		return true
+	}
+	return false
+}
+
 func (c *conn) cmdRename(tag string, args []token) {
 	if c.state == stateNotAuth {
 		c.no(tag, "must authenticate first")
@@ -1121,8 +1165,7 @@ func (c *conn) cmdRename(tag string, args []token) {
 		c.no(tag, refusal)
 		return
 	}
-	if _, fromPub := isPublicName(strings.TrimSuffix(from, hierarchySep)); fromPub || isPublicRenameTarget(to) {
-		c.cmdRenamePublic(tag, strings.TrimSuffix(from, hierarchySep), strings.TrimSuffix(to, hierarchySep))
+	if c.dispatchRenameSpecial(tag, from, to) {
 		return
 	}
 	tree, err := loadFolderTree(c.st)
@@ -1130,17 +1173,14 @@ func (c *conn) cmdRename(tag string, args []token) {
 		c.no(tag, "cannot read mailbox list")
 		return
 	}
-	if refusal := c.renameFolder(tree, from, strings.TrimSuffix(to, hierarchySep)); refusal != "" {
+	if refusal := c.renameFolderInStore(c.st, tree, from, strings.TrimSuffix(to, hierarchySep)); refusal != "" {
 		c.no(tag, refusal)
 		return
 	}
 	c.ok(tag, "RENAME completed")
 }
 
-// renameFolder resolves both ends of a RENAME against the mailbox list and
-// performs it, creating any missing intermediate folders of the destination. A
-// non-empty return is the refusal to report.
-func (c *conn) renameFolder(tree *folderTree, from, to string) string {
+func (c *conn) renameFolderInStore(st *objectstore.Store, tree *folderTree, from, to string) string {
 	node, found := tree.resolve(from)
 	if !found {
 		return "no such mailbox"
@@ -1148,14 +1188,28 @@ func (c *conn) renameFolder(tree *folderTree, from, to string) string {
 	if tree.has(to) {
 		return "destination already exists"
 	}
-	parent, leaf, err := c.resolveParent(tree, to)
+	parent, leaf, err := c.resolveParentInStore(st, tree, to)
 	if err != nil {
 		return "cannot create destination parent"
 	}
-	if err := c.st.RenameFolder(node.info.ID, parent, leaf); err != nil {
+	if err := st.RenameFolder(node.info.ID, parent, leaf); err != nil {
 		return "cannot rename mailbox"
 	}
 	return ""
+}
+
+func (c *conn) resolveParentInStore(st *objectstore.Store, tree *folderTree, path string) (parent *int64, leaf string, err error) {
+	idx := strings.LastIndex(path, hierarchySep)
+	if idx < 0 {
+		return nil, path, nil
+	}
+	parentPath := path[:idx]
+	leaf = path[idx+len(hierarchySep):]
+	id, err := c.createPathInStore(st, tree, parentPath)
+	if err != nil {
+		return nil, "", err
+	}
+	return &id, leaf, nil
 }
 
 // renameRefusal reports why a RENAME cannot be attempted, before the mailbox list
@@ -1168,22 +1222,6 @@ func renameRefusal(from, to string) string {
 		return "renaming INBOX is not supported"
 	}
 	return ""
-}
-
-// resolveParent splits a mailbox path into its parent folder id (nil for root)
-// and leaf display name, creating missing intermediate folders.
-func (c *conn) resolveParent(tree *folderTree, path string) (parent *int64, leaf string, err error) {
-	idx := strings.LastIndex(path, hierarchySep)
-	if idx < 0 {
-		return nil, path, nil
-	}
-	parentPath := path[:idx]
-	leaf = path[idx+len(hierarchySep):]
-	id, err := c.createPath(tree, parentPath)
-	if err != nil {
-		return nil, "", err
-	}
-	return &id, leaf, nil
 }
 
 func (c *conn) cmdSubscribe(tag string, args []token, subscribe bool) {

@@ -86,6 +86,61 @@
 </section>
 
 <section class="card">
+{{template "card-head" (dict "Icon" "hard-drive" "Title" "onlineArchive.title" "Desc" "onlineArchive.desc")}}
+{{with index .ReadFailed "archive"}}<p class="error">{{t .}}</p>{{else}}
+<table class="dense"><tbody>
+<tr><th>{{t "onlineArchive.status"}}</th><td>{{if .Archive.Enabled}}<span class="status status-ok">{{t "onlineArchive.enabled"}}</span>{{else if .Archive.Provisioned}}<span class="status status-warn">{{t "onlineArchive.disabled"}}</span>{{else}}<span class="status status-off">{{t "onlineArchive.notProvisioned"}}</span>{{end}}</td></tr>
+{{if .Archive.Provisioned}}
+<tr><th>GUID</th><td><code>{{.Archive.GUID}}</code></td></tr>
+<tr><th>{{t "onlineArchive.usage"}}</th><td>{{.Archive.MessageCount}} / {{.Archive.UsedBytes}} bytes</td></tr>
+{{end}}
+</tbody></table>
+{{if .Archive.Enabled}}
+<form class="form-grid" hx-put="/admin/ui/users/{{.User.Username}}/archive" hx-target="#user-status" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "onlineArchive.displayName"}} <input type="text" name="display_name" value="{{.Archive.DisplayName}}"></label>
+<label>{{t "onlineArchive.quotaMB"}} <input type="number" name="archive_quotamb" min="0" value="{{.ArchiveQuotaMB}}"></label>
+<button type="submit">{{t "onlineArchive.save"}}</button>
+</form>
+<div class="actions">
+<form class="inline" hx-post="/admin/ui/users/{{.User.Username}}/archive/disable" hx-target="#user-status" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<button type="submit" class="secondary">{{t "onlineArchive.disable"}}</button>
+</form>
+<form class="inline" hx-post="/admin/ui/users/{{.User.Username}}/archive/purge" hx-target="#user-status" hx-swap="outerHTML" hx-confirm="{{t "onlineArchive.confirmPurge" .User.Username}}" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<button type="submit" class="danger">{{t "onlineArchive.purge"}}</button>
+</form>
+</div>
+{{else}}
+<form class="create-form" hx-post="/admin/ui/users/{{.User.Username}}/archive/enable" hx-target="#user-status" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "onlineArchive.quotaMB"}} <input type="number" name="archive_quotamb" min="0" value="51200"></label>
+<button type="submit">{{t "onlineArchive.enable"}}</button>
+</form>
+{{if .Archive.Provisioned}}
+<form class="inline" hx-post="/admin/ui/users/{{.User.Username}}/archive/purge" hx-target="#user-status" hx-swap="outerHTML" hx-confirm="{{t "onlineArchive.confirmPurge" .User.Username}}" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<button type="submit" class="danger">{{t "onlineArchive.purge"}}</button>
+</form>
+{{end}}
+{{end}}
+{{end}}
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "clock" "Title" "mrmRetention.userTitle" "Desc" "mrmRetention.userDesc")}}
+{{with index .ReadFailed "retention"}}<p class="error">{{t .}}</p>{{else}}
+<form class="form-grid" hx-put="/admin/ui/users/{{.User.Username}}/retention" hx-target="#user-status" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "mrmRetention.policyLabel"}}
+<select name="retention_policy_id">
+<option value="0">{{t "mrmRetention.inheritDomain"}}</option>
+{{range .RetentionPolicies}}<option value="{{.ID}}"{{if eq .ID $.UserRetention.PolicyID}} selected{{end}}>{{.Name}}</option>
+{{end}}
+</select></label>
+<label class="check"><input type="checkbox" name="retention_hold" value="1"{{if .UserRetention.RetentionHold}} checked{{end}}> {{t "mrmRetention.retentionHold"}}</label>
+<label>{{t "mrmRetention.holdComment"}} <input type="text" name="retention_hold_comment" value="{{.UserRetention.HoldComment}}"></label>
+<button type="submit">{{t "mrmRetention.saveUserRetention"}}</button>
+</form>
+{{end}}
+</section>
+
+<section class="card">
 {{template "card-head" (dict "Icon" "shield-alert" "Title" "userDetail.spamTitle" "Desc" "userDetail.spamDesc")}}
 {{with index .ReadFailed "spam"}}<p class="error">{{t .}}</p>{{else}}
 <form hx-put="/admin/ui/users/{{.User.Username}}/spam-threshold" hx-target="#user-status" hx-swap="outerHTML"

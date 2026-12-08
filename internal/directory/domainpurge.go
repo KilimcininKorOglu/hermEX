@@ -108,7 +108,11 @@ func removeDirStrict(path string) error {
 }
 
 func (d *SQLDirectory) domainMaildirTargets(domainID int64) (targets []domainMaildirTarget, err error) {
-	rows, err := d.db.Query(`SELECT maildir, homeserver FROM users WHERE domain_id = ? AND maildir <> ''`, domainID)
+	rows, err := d.db.Query(
+		`SELECT maildir, homeserver FROM users WHERE domain_id = ? AND maildir <> ''
+		 UNION ALL
+		 SELECT archive_maildir, homeserver FROM users WHERE domain_id = ? AND archive_maildir <> ''`,
+		domainID, domainID)
 	if err != nil {
 		return nil, err
 	}

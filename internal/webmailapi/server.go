@@ -192,6 +192,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/mail/recoverable/recover", s.handleRecoverableRecover)
 	mux.HandleFunc("POST /api/v1/mail/recoverable/purge", s.handleRecoverablePurge)
 	mux.HandleFunc("POST /api/v1/mail/labels", s.handleLabels)
+	mux.HandleFunc("POST /api/v1/mail/move-to-archive", s.handleMoveToArchive)
+	mux.HandleFunc("POST /api/v1/mail/restore-from-archive", s.handleRestoreFromArchive)
+	mux.HandleFunc("GET /api/v1/archive/status", s.handleArchiveStatus)
+	mux.HandleFunc("GET /api/v1/retention/tags", s.handleGetRetentionTags)
+	mux.HandleFunc("PUT /api/v1/folders/{folder}/retention", s.handleSetFolderRetention)
+	mux.HandleFunc("PUT /api/v1/mail/retention", s.handleSetMessageRetention)
+	mux.HandleFunc("PUT /api/v1/mail/{id}/retention", s.handleSetMessageRetention)
 	mux.HandleFunc("POST /api/v1/mail/mark-all-read", s.handleMarkAllRead)
 	mux.HandleFunc("POST /api/v1/mail/read-receipt", s.handleMailReadReceipt)
 	mux.HandleFunc("GET /api/v1/mail/source", s.handleSource)
@@ -839,6 +846,11 @@ type mailJSON struct {
 	MessageClass   string   `json:"messageClass,omitempty"`
 	CanEdit        bool     `json:"canEdit,omitempty"`
 	CanDelete      bool     `json:"canDelete,omitempty"`
+	PolicyTag      string   `json:"policyTag,omitempty"`
+	RetentionDays  int32    `json:"retentionDays,omitempty"`
+	RetentionDate  string   `json:"retentionDate,omitempty"`
+	ArchiveTag     string   `json:"archiveTag,omitempty"`
+	ArchiveDate    string   `json:"archiveDate,omitempty"`
 }
 
 // folderFID maps the SPA's folder slugs to well-known private folder ids.
@@ -929,6 +941,7 @@ func labelledRows(st *objectstore.Store, folder string, msgs []objectstore.Messa
 	for _, m := range msgs {
 		row := mailRow(folder, m)
 		row.Labels = labels[m.ID]
+		applyRowRetention(&row, st, m.ID)
 		rows = append(rows, row)
 	}
 	return rows

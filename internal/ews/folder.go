@@ -180,7 +180,7 @@ func (s *Server) getOneFolder(cache *storeCache, sess *session, tgt folderTarget
 		// distinguished, always-present container rendered synthetically.
 		return s.getPublicRoot(cache, sess)
 	}
-	st, all, isOwn, code := cache.open(sess, tgt.mailbox)
+	st, all, isOwn, code := cache.openTarget(sess, tgt)
 	if code == codePublicAbsent {
 		code = "ErrorFolderNotFound" // a public folder whose domain store is gone
 	}
@@ -218,8 +218,11 @@ func renderFolderElement(st *objectstore.Store, fid int64, all []objectstore.Fol
 }
 
 // addShapedParts adds the parts of a folder element a shape returns only when
-// asked: the permission set, and a search folder's search parameters.
+// asked: the permission set, retention tags, and a search folder's search parameters.
 func addShapedParts(st *objectstore.Store, fid int64, f *oxews.Folder, idMailbox string, shape folderShape) error {
+	if err := addFolderRetentionTags(st, fid, f, shape); err != nil {
+		return err
+	}
 	if shape.wantsPermissionSet() {
 		ps, err := folderPermissionSet(st, fid, f.XMLName.Local == "CalendarFolder")
 		if err != nil {
@@ -238,6 +241,43 @@ func addShapedParts(st *objectstore.Store, fid int64, f *oxews.Folder, idMailbox
 	}
 	f.SearchParameters = sp
 	return err
+}
+
+func (sh folderShape) wantsFieldURI(uri string) bool {
+	if sh.BaseShape == "AllProperties" {
+		return true
+	}
+	for _, fu := range sh.AdditionalProperties.FieldURIs {
+		if fu.URI == uri {
+			return true
+		}
+	}
+	return false
+}
+
+func addFolderRetentionTags(st *objectstore.Store, fid int64, f *oxews.Folder, shape folderShape) error {
+	wantPolicy := shape.wantsFieldURI("folder:PolicyTag")
+	wantArchive := shape.wantsFieldURI("folder:ArchiveTag")
+	if !wantPolicy && !wantArchive {
+		return nil
+	}
+	stamp, err := st.GetFolderRetention(fid)
+	if err != nil {
+		return err
+	}
+	if wantPolicy && stamp.HasPolicyTag {
+		f.PolicyTag = &oxews.RetentionTagType{
+			IsExplicit: stamp.RetentionFlags&mapi.RetentionFlagExplicitTag != 0,
+			Value:      stamp.PolicyTag,
+		}
+	}
+	if wantArchive && stamp.HasArchiveTag {
+		f.ArchiveTag = &oxews.RetentionTagType{
+			IsExplicit: stamp.RetentionFlags&mapi.RetentionFlagExplicitArchiveTag != 0,
+			Value:      stamp.ArchiveTag,
+		}
+	}
+	return nil
 }
 
 // searchParameters reads a search folder's criteria as its SearchParameters,
@@ -400,7 +440,7 @@ func findFolderForTarget(cache *storeCache, sess *session, tgt folderTarget, dee
 	if resp, handled := tryRemoteFindPublicRoot(cache, sess, tgt); handled {
 		return resp
 	}
-	st, all, isOwn, code := cache.open(sess, tgt.mailbox)
+	st, all, isOwn, code := cache.openTarget(sess, tgt)
 	if code != "" {
 		return findPublicAbsentOrErr(tgt.public, code)
 	}
@@ -669,6 +709,10 @@ func (s *Server) openFolders(w http.ResponseWriter, sess *session) (*objectstore
 // tenant's public store.
 const publicMailboxToken = "\x00public-folders"
 
+// archiveMailboxToken routes a folder/item reference to the caller's own
+// secondary Online Archive store ([MS-OXWSARCH]).
+const archiveMailboxToken = "\x00archive"
+
 // codePublicAbsent is an internal store-cache result meaning the caller's domain
 // has no public store. It is never written to the wire: the publicfoldersroot
 // enumeration maps it to an empty success, and a specific public-folder id maps it
@@ -682,6 +726,7 @@ type folderTarget struct {
 	mailbox     string // target mailbox SMTP from the ref's Mailbox child; "" = the caller's own
 	public      bool   // the publicfoldersroot distinguished id: enumerate the domain public store
 	recoverable bool   // the recoverableitemsdeletions distinguished id: the mailbox-wide soft-deleted dumpster
+	archOwner   string // requested Mailbox on an archive distinguished id, checked for self-access
 }
 
 // filterVisible keeps only the folders the caller may see, those on which their
@@ -715,49 +760,41 @@ func refMailbox(m *delegateMailbox) string {
 // error code: a distinguished name we do not map is a folder this mailbox lacks
 // (ErrorFolderNotFound), while an undecodable opaque id is malformed
 // (ErrorInvalidRequest).
+func resolveDistinguishedTarget(d refID) folderTarget {
+	id := strings.ToLower(d.ID)
+	switch id {
+	case "publicfoldersroot":
+		return folderTarget{fid: int64(mapi.PublicFIDIPMSubtree), ok: true, mailbox: publicMailboxToken, public: true}
+	case "recoverableitemsdeletions":
+		return folderTarget{code: "ErrorFolderNotFound", recoverable: true, mailbox: refMailbox(d.Mailbox)}
+	case "archiverecoverableitemsdeletions":
+		return folderTarget{code: "ErrorFolderNotFound", recoverable: true, mailbox: archiveMailboxToken, archOwner: refMailbox(d.Mailbox)}
+	}
+	if fid, ok := archiveDistinguishedFolders[id]; ok {
+		return folderTarget{fid: fid, ok: true, mailbox: archiveMailboxToken, archOwner: refMailbox(d.Mailbox)}
+	}
+	if fid, ok := distinguishedFolders[id]; ok {
+		return folderTarget{fid: fid, ok: true, mailbox: refMailbox(d.Mailbox)}
+	}
+	return folderTarget{code: "ErrorFolderNotFound"}
+}
+
 func resolveTargets(refs folderRefs) []folderTarget {
 	var out []folderTarget
 	for _, d := range refs.Distinguished {
-		if strings.EqualFold(d.ID, "publicfoldersroot") {
-			// The public folders root is not a folder in the caller's mailbox: it is
-			// the caller's domain public store IPM subtree, enumerated per-child by ACL.
-			out = append(out, folderTarget{fid: int64(mapi.PublicFIDIPMSubtree), ok: true, mailbox: publicMailboxToken, public: true})
-		} else if strings.EqualFold(d.ID, "recoverableitemsdeletions") {
-			// The Recoverable Items dumpster is a mailbox-wide aggregate of soft-deleted
-			// items, not a real folder, so it carries no fid. It stays ok=false (every
-			// handler but FindItem still reports ErrorFolderNotFound, their prior behavior);
-			// FindItem checks the recoverable flag before the ok check and serves the
-			// aggregate. The reference does not back this name; hermEX adds it as a
-			// modern-Exchange extension so a native client's Recover Deleted Items has a
-			// surface.
-			out = append(out, folderTarget{code: "ErrorFolderNotFound", recoverable: true, mailbox: refMailbox(d.Mailbox)})
-		} else if fid, ok := distinguishedFolders[strings.ToLower(d.ID)]; ok {
-			out = append(out, folderTarget{fid: fid, ok: true, mailbox: refMailbox(d.Mailbox)})
-		} else {
-			// A distinguished id is a fixed EWS enum; one we do not map is a
-			// folder this mailbox does not have (recoverable-items, search
-			// folders, voicemail), not a bad request. ErrorFolderNotFound lets a
-			// client that probes the whole distinguished set (enumerating the
-			// mailbox root) skip the absent folders instead of aborting the
-			// entire batch.
-			out = append(out, folderTarget{code: "ErrorFolderNotFound"})
-		}
+		out = append(out, resolveDistinguishedTarget(d))
 	}
 	for _, f := range refs.Folders {
-		if fid, mb, err := oxews.DecodeFolderID(f.ID); err == nil {
-			// The mailbox embedded in the opaque id is authoritative (the id is
-			// self-contained); fall back to the Mailbox element when the id carries none.
-			if mb == "" {
-				mb = refMailbox(f.Mailbox)
-			}
-			// A public-store IPM subtree id (the public root, e.g. minted as a public
-			// child's ParentFolderId) is the public folders root, enumerated per-child
-			// by ACL, the same as the publicfoldersroot distinguished name.
-			public := mb == publicMailboxToken && fid == int64(mapi.PublicFIDIPMSubtree)
-			out = append(out, folderTarget{fid: fid, ok: true, mailbox: mb, public: public})
-		} else {
+		fid, mb, err := oxews.DecodeFolderID(f.ID)
+		if err != nil {
 			out = append(out, folderTarget{code: "ErrorInvalidRequest"})
+			continue
 		}
+		if mb == "" {
+			mb = refMailbox(f.Mailbox)
+		}
+		public := mb == publicMailboxToken && fid == int64(mapi.PublicFIDIPMSubtree)
+		out = append(out, folderTarget{fid: fid, ok: true, mailbox: mb, public: public})
 	}
 	return out
 }
@@ -782,9 +819,23 @@ func (s *Server) newStoreCache() *storeCache {
 // open resolves a target mailbox (the caller's own when mailbox is empty or names the
 // caller), opens it once, and returns its folder list and whether it is the caller's
 // own mailbox. A non-empty code names the per-folder error to report instead.
+func (c *storeCache) openTarget(sess *session, tgt folderTarget) (*objectstore.Store, []objectstore.FolderInfo, bool, string) {
+	if tgt.archOwner != "" && !sameCaller(tgt.archOwner, sess.user) {
+		return nil, nil, false, "ErrorAccessDenied"
+	}
+	return c.open(sess, tgt.mailbox)
+}
+
+func sameCaller(a, b string) bool {
+	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
+}
+
 func (c *storeCache) open(sess *session, mailbox string) (*objectstore.Store, []objectstore.FolderInfo, bool, string) {
 	if mailbox == publicMailboxToken {
 		return c.openPublic(sess)
+	}
+	if mailbox == archiveMailboxToken {
+		return c.openArchive(sess)
 	}
 	dir, isOwn, code := c.mailboxDir(sess, mailbox)
 	if code != "" {
@@ -831,6 +882,38 @@ func (c *storeCache) mailboxDir(sess *session, mailbox string) (dir string, isOw
 // the domain comes from the authenticated caller, not from any id). It returns
 // codePublicAbsent when the domain has no public store, isOwn=false so the per-folder
 // ACL gate applies, and caches the handle by directory like any other store.
+func (c *storeCache) openArchive(sess *session) (*objectstore.Store, []objectstore.FolderInfo, bool, string) {
+	ar, ok := c.s.accounts.(directory.ArchiveResolver)
+	if !ok {
+		return nil, nil, false, "ErrorArchiveMailboxNotEnabled"
+	}
+	info, found, err := ar.GetArchiveInfo(sess.user)
+	if err != nil {
+		return nil, nil, false, "ErrorInternalServerError"
+	}
+	if !found || !info.Enabled || info.Maildir == "" {
+		return nil, nil, false, "ErrorArchiveMailboxNotEnabled"
+	}
+	if st, cached := c.stores[info.Maildir]; cached {
+		return st, c.folders[info.Maildir], true, ""
+	}
+	st, err := objectstore.OpenExisting(info.Maildir)
+	if errors.Is(err, objectstore.ErrNotProvisioned) {
+		return nil, nil, false, "ErrorArchiveMailboxNotEnabled"
+	}
+	if err != nil {
+		return nil, nil, false, "ErrorInternalServerError"
+	}
+	all, err := st.ListFolders()
+	if err != nil {
+		closeStore(st)
+		return nil, nil, false, "ErrorInternalServerError"
+	}
+	c.stores[info.Maildir] = st
+	c.folders[info.Maildir] = all
+	return st, all, true, ""
+}
+
 func (c *storeCache) openPublic(sess *session) (*objectstore.Store, []objectstore.FolderInfo, bool, string) {
 	if c.s.Pub == nil {
 		return nil, nil, false, codePublicAbsent

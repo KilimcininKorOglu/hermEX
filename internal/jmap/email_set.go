@@ -11,7 +11,8 @@ import (
 )
 
 func handleEmailSet(ctx *methodCtx, args map[string]any) (string, any, *SetError) {
-	st, serr := ctx.srv.openStoreForAccount(ctx.caller, asString(args["accountId"]))
+	reqAcct := asString(args["accountId"])
+	st, serr := ctx.srv.openStoreForAccount(ctx.caller, reqAcct)
 	if serr != nil {
 		return "", nil, serr
 	}
@@ -29,7 +30,7 @@ func handleEmailSet(ctx *methodCtx, args map[string]any) (string, any, *SetError
 	destroyed := destroyEmails(st, args, notDestroyed)
 
 	return "Email/set", map[string]any{
-		"accountId":    ctx.caller.accountID,
+		"accountId":    resolvedAccountID(ctx.caller, reqAcct),
 		"oldState":     oldState,
 		"newState":     stateToken(st, "Email"),
 		"created":      createdMap,
@@ -351,8 +352,13 @@ func destroyEmails(st *objectstore.Store, args map[string]any, notDestroyed map[
 }
 
 func handleEmailCopy(ctx *methodCtx, args map[string]any) (string, any, *SetError) {
-	if asString(args["fromAccountId"]) != ctx.caller.accountID || asString(args["accountId"]) != ctx.caller.accountID {
-		return "", nil, &SetError{Type: "accountNotFound"}
+	fromAcct := resolvedAccountID(ctx.caller, asString(args["fromAccountId"]))
+	toAcct := resolvedAccountID(ctx.caller, asString(args["accountId"]))
+	if asString(args["fromAccountId"]) != fromAcct || asString(args["accountId"]) != toAcct {
+		return "", nil, &SetError{Type: "accountNotFound", Description: "unknown or unauthorized accountId"}
+	}
+	if fromAcct != toAcct {
+		return copyCrossAccountEmails(ctx, fromAcct, toAcct, args)
 	}
 	resName, resArgs, err := handleEmailImport(ctx, args)
 	if err != nil || resName == "" {
@@ -362,7 +368,8 @@ func handleEmailCopy(ctx *methodCtx, args map[string]any) (string, any, *SetErro
 }
 
 func handleEmailImport(ctx *methodCtx, args map[string]any) (string, any, *SetError) {
-	st, serr := ctx.srv.openStoreForAccount(ctx.caller, asString(args["accountId"]))
+	reqAcct := asString(args["accountId"])
+	st, serr := ctx.srv.openStoreForAccount(ctx.caller, reqAcct)
 	if serr != nil {
 		return "", nil, serr
 	}
@@ -384,7 +391,7 @@ func handleEmailImport(ctx *methodCtx, args map[string]any) (string, any, *SetEr
 		importOneEmail(ctx, st, cid, obj, created, notCreated)
 	}
 	return "Email/import", map[string]any{
-		"accountId":  ctx.caller.accountID,
+		"accountId":  resolvedAccountID(ctx.caller, reqAcct),
 		"oldState":   oldState,
 		"newState":   stateToken(st, "Email"),
 		"created":    created,

@@ -65,6 +65,15 @@ func (c *conn) cmdGetQuotaRoot(tag string, args []token) {
 		c.no(tag, "no such mailbox")
 		return
 	}
+	if _, isArch := isArchiveName(mailbox); isArch {
+		c.untagged(`QUOTAROOT %s %s`, safeQuoted(mailbox), safeQuoted(archiveNamespaceRoot))
+		if !c.writeArchiveQuota(archiveNamespaceRoot) {
+			c.no(tag, "cannot read the archive quota")
+			return
+		}
+		c.ok(tag, "GETQUOTAROOT completed")
+		return
+	}
 	c.untagged(`QUOTAROOT %s ""`, safeQuoted(mailbox))
 	if !c.writeQuota("") {
 		c.no(tag, "cannot read the mailbox quota")
@@ -83,6 +92,14 @@ func (c *conn) cmdGetQuota(tag string, args []token) {
 	root, ok := arg0(args)
 	if !ok {
 		c.bad(tag, "GETQUOTA requires a quota root")
+		return
+	}
+	if root == archiveNamespaceRoot {
+		if !c.writeArchiveQuota(archiveNamespaceRoot) {
+			c.no(tag, "cannot read the archive quota")
+			return
+		}
+		c.ok(tag, "GETQUOTA completed")
 		return
 	}
 	if root != "" {

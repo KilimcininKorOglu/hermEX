@@ -96,33 +96,42 @@ func (s *Server) handleGetDomain(w http.ResponseWriter, r *http.Request) {
 // the reference grants OrgAdmin, but hermEX's OrgAdmin is intentionally narrow,
 // so domain edit stays system-only). Unspecified fields keep their current value
 // (a read-merge), so a partial update never zeroes the rest. An unknown id is 404.
-func (s *Server) handleUpdateDomain(w http.ResponseWriter, r *http.Request) {
+func (s *Server) lookupDomainForUpdate(w http.ResponseWriter, r *http.Request) (int64, directory.DomainDetail, bool) {
 	id, err := strconv.ParseInt(r.PathValue("domainID"), 10, 64)
 	if err != nil {
 		http.Error(w, "invalid domain id", http.StatusBadRequest)
-		return
+		return 0, directory.DomainDetail{}, false
 	}
 	cur, ok, err := s.dir.GetDomain(id)
 	if err != nil {
 		s.fail(w, "server error", err, http.StatusInternalServerError)
-		return
+		return 0, directory.DomainDetail{}, false
 	}
 	if !ok {
 		http.Error(w, "no such domain", http.StatusNotFound)
+		return 0, directory.DomainDetail{}, false
+	}
+	return id, cur, true
+}
+
+func (s *Server) handleUpdateDomain(w http.ResponseWriter, r *http.Request) {
+	id, cur, ok := s.lookupDomainForUpdate(w, r)
+	if !ok {
 		return
 	}
 	var req struct {
-		Status         *int    `json:"status"`
-		Homeserver     *int    `json:"homeserver"`
-		MaxUser        *int64  `json:"maxUser"`
-		Title          *string `json:"title"`
-		Address        *string `json:"address"`
-		AdminName      *string `json:"adminName"`
-		Tel            *string `json:"tel"`
-		PlusAddressing *bool   `json:"plusAddressing"`
-		MTASTSEnabled  *bool   `json:"mtaSTSEnabled"`
-		WKDEnabled     *bool   `json:"wkdEnabled"`
-		SieveRuleMode  *string `json:"sieveRuleMode"`
+		Status                   *int    `json:"status"`
+		Homeserver               *int    `json:"homeserver"`
+		MaxUser                  *int64  `json:"maxUser"`
+		Title                    *string `json:"title"`
+		Address                  *string `json:"address"`
+		AdminName                *string `json:"adminName"`
+		Tel                      *string `json:"tel"`
+		PlusAddressing           *bool   `json:"plusAddressing"`
+		MTASTSEnabled            *bool   `json:"mtaSTSEnabled"`
+		WKDEnabled               *bool   `json:"wkdEnabled"`
+		SieveRuleMode            *string `json:"sieveRuleMode"`
+		DefaultRetentionPolicyID *int64  `json:"defaultRetentionPolicyId"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid request", http.StatusBadRequest)
@@ -155,11 +164,28 @@ func (s *Server) handleUpdateDomain(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "could not update domain", err, http.StatusBadRequest)
 		return
 	}
+	if err := s.applyDomainRetentionPolicyUpdate(id, req.DefaultRetentionPolicyID); err != nil {
+		s.fail(w, "could not assign domain retention policy", err, http.StatusBadRequest)
+		return
+	}
 	s.recordAudit(r, directory.AuditEvent{
 		Category: "domain", Action: "domain.update", TargetType: "domain", Target: cur.Name, DomainID: id,
 		DetailsJSON: encodeSanitizedDetails(map[string]any{"status": upd.Status, "max_user": upd.MaxUser, "mtasts": upd.MTASTSEnabled}),
 	})
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) applyDomainRetentionPolicyUpdate(domainID int64, rawPolicyID *int64) error {
+	if rawPolicyID == nil {
+		return nil
+	}
+	var pid *int64
+	if *rawPolicyID > 0 {
+		v := *rawPolicyID
+		pid = &v
+	}
+	_, err := s.dir.SetDomainDefaultRetentionPolicy(domainID, pid)
+	return err
 }
 
 // orKeep resolves one field of a read-merge update: the requested value when the

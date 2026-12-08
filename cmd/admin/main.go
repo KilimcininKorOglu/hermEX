@@ -34,6 +34,7 @@ import (
 	"hermex/internal/lifecycle"
 	"hermex/internal/logging"
 	"hermex/internal/migrateops"
+	"hermex/internal/mrm"
 	"hermex/internal/mta"
 	"hermex/internal/notify"
 	"hermex/internal/objectstore"
@@ -662,6 +663,8 @@ func runServe(c *cmdContext) {
 	}
 	// Enforce the operator's Recoverable Items retention window across local-node mailboxes.
 	go runRecoverableRetention(ctx, dir, cfg.NodeIDValue())
+	// Enforce MRM retention/archive policies across local-node mailboxes.
+	go runMRMAssistant(ctx, dir, cfg.NodeIDValue(), logger)
 	// Delete the stored DMARC and TLS reports older than their retention window.
 	go runMailReportRetention(ctx, dir)
 	// Enforce the audit trail retention window using hash-chain anchor pruning.
@@ -850,6 +853,43 @@ func runRecoverableRetention(ctx context.Context, dir *directory.SQLDirectory, n
 	}
 }
 
+func runMRMSweepPass(ctx context.Context, dir *directory.SQLDirectory, runner *mrm.Runner, lockName string, lastRun *time.Time) {
+	s, _, err := dir.GetMRMSettings()
+	if err != nil || !s.Enabled {
+		return
+	}
+	if !lastRun.IsZero() && time.Since(*lastRun) < time.Duration(s.IntervalMinutes)*time.Minute {
+		return
+	}
+	release, ok, lockErr := dir.TryLock(ctx, lockName)
+	if lockErr != nil || !ok {
+		return
+	}
+	defer release()
+	if _, err := runner.RunOnce(ctx, "scheduled", "system", nil); err != nil {
+		log.Printf("hermex-admin: mrm sweep: %v", err)
+		return
+	}
+	*lastRun = time.Now()
+}
+
+// runMRMAssistant periodically runs Managed Folder Assistant across local-node mailboxes.
+func runMRMAssistant(ctx context.Context, dir *directory.SQLDirectory, nodeID int, logger *logging.Logger) {
+	runner := mrm.NewRunner(dir, nodeID, logger)
+	lockName := directory.NodeLockName(directory.LockMRMSweep, nodeID)
+	lastRun := time.Time{}
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			runMRMSweepPass(ctx, dir, runner, lockName, &lastRun)
+		}
+	}
+}
+
 // runMailReportRetention deletes the stored DMARC and TLS reports older than the
 // operator's retention windows every minute. PruneMailReports reads the windows on
 // each run, so an admin-panel change applies without a restart. It returns when
@@ -892,15 +932,26 @@ const defaultEMLPruneDays = 30
 // which is where it is written under dest.
 type backupSource struct{ dir, rel string }
 
+func singleMailboxBackupSources(dir *directory.SQLDirectory, cfg *config.Config, target string) []backupSource {
+	maildir, ok := dir.Resolve(target)
+	if !ok {
+		log.Fatalf("hermex-admin: unknown or unreceivable mailbox: %s", target)
+	}
+	sources := []backupSource{{maildir, backupRel(cfg, maildir)}}
+	info, found, err := dir.GetArchiveInfo(target)
+	if err == nil && found && info.Maildir != "" {
+		if _, statErr := os.Stat(filepath.Join(info.Maildir, "objects.sqlite3")); statErr == nil {
+			sources = append(sources, backupSource{info.Maildir, backupRel(cfg, info.Maildir)})
+		}
+	}
+	return sources
+}
+
 // backupSources lists the stores the target covers: one mailbox, or every mailbox
 // plus every domain's public store.
 func backupSources(dir *directory.SQLDirectory, cfg *config.Config, target string) []backupSource {
 	if target != "all" {
-		maildir, ok := dir.Resolve(target)
-		if !ok {
-			log.Fatalf("hermex-admin: unknown or unreceivable mailbox: %s", target)
-		}
-		return []backupSource{{maildir, backupRel(cfg, maildir)}}
+		return singleMailboxBackupSources(dir, cfg, target)
 	}
 	maildirs, err := dir.AllMaildirs()
 	if err != nil {

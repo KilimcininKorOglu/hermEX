@@ -30,6 +30,7 @@ type OperatorHooks struct {
 	MoveMail           func(email, srcFolder, dstFolder string, uids []uint32, copyOnly bool) (string, error)
 	BackupMail         func(target, destDir string) (string, error)
 	BackupDB           func(includeLogs bool, output string) (string, error)
+	RunMRM             func(actor string, dryRun *bool) (directory.MRMRun, error)
 }
 
 type mcpInternalKey struct{}

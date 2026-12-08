@@ -87,6 +87,8 @@ type updateMessageFields struct {
 	CcRecipients  mailboxList              `xml:"CcRecipients"`
 	BccRecipients mailboxList              `xml:"BccRecipients"`
 	IsRead        string                   `xml:"IsRead"`
+	PolicyTag     *oxews.RetentionTagType  `xml:"PolicyTag"`
+	ArchiveTag    *oxews.RetentionTagType  `xml:"ArchiveTag"`
 	Extended      []oxews.ExtendedProperty `xml:"ExtendedProperty"`
 }
 
@@ -94,12 +96,14 @@ type updateMessageFields struct {
 // than accepted and dropped, because a client that is told its edit succeeded
 // has no way to learn that the message still holds the old value.
 const (
-	fieldSubject = "item:Subject"
-	fieldBody    = "item:Body"
-	fieldTo      = "message:ToRecipients"
-	fieldCc      = "message:CcRecipients"
-	fieldBcc     = "message:BccRecipients"
-	fieldIsRead  = "message:IsRead"
+	fieldSubject    = "item:Subject"
+	fieldBody       = "item:Body"
+	fieldTo         = "message:ToRecipients"
+	fieldCc         = "message:CcRecipients"
+	fieldBcc        = "message:BccRecipients"
+	fieldIsRead     = "message:IsRead"
+	fieldPolicyTag  = "item:PolicyTag"
+	fieldArchiveTag = "item:ArchiveTag"
 )
 
 // rewritesContent reports whether a field changes what the message says, as
@@ -258,6 +262,9 @@ func (s *Server) updateMessage(cache *storeCache, sess *session, st *objectstore
 	if err := s.updateReadFlag(st, sess, id, ch.Updates.SetFields, suppress); err != nil {
 		return itemError("ErrorItemNotFound")
 	}
+	if code := s.applyItemRetentionChange(st, sess.user, id.MessageID, ch); code != "" {
+		return itemError(code)
+	}
 	// The send runs on the updated message, so the recipients and body the same
 	// request just wrote are the ones that go out. sendOne consumes the draft, so
 	// the response carries no item id: the message the client asked about is gone
@@ -287,7 +294,8 @@ func checkedChange(st *objectstore.Store, ch itemChangeReq) (extUpdate, string) 
 // everyFieldIsWritten reports whether the handler writes every field named.
 func everyFieldIsWritten(fields []setItemField) bool {
 	for _, sf := range fields {
-		if sf.Extended == nil && !rewritesContent(sf.FieldURI.URI) && sf.FieldURI.URI != fieldIsRead {
+		if sf.Extended == nil && !rewritesContent(sf.FieldURI.URI) &&
+			sf.FieldURI.URI != fieldIsRead && sf.FieldURI.URI != fieldPolicyTag && sf.FieldURI.URI != fieldArchiveTag {
 			return false
 		}
 	}
@@ -577,9 +585,11 @@ func (s *Server) moveOrCopy(w http.ResponseWriter, inner []byte, sess *session, 
 
 // moveCopyDest is the gated destination one Move/CopyItem writes into.
 type moveCopyDest struct {
-	st      *objectstore.Store
-	fid     int64
-	mailbox string // stamped into the new item ids, empty for the caller's own mailbox
+	st         *objectstore.Store
+	fid        int64
+	mailbox    string // stamped into the new item ids, empty for the caller's own mailbox
+	isOwn      bool
+	quotaBytes int64
 }
 
 // openMoveCopyDest resolves and gates the destination folder once: a folder in a
@@ -592,7 +602,7 @@ func openMoveCopyDest(cache *storeCache, sess *session, refs folderRefs) (moveCo
 	if !targets[0].ok {
 		return moveCopyDest{}, targets[0].code
 	}
-	st, _, isOwn, code := cache.open(sess, targets[0].mailbox)
+	st, _, isOwn, code := cache.openTarget(sess, targets[0])
 	if code != "" {
 		return moveCopyDest{}, code
 	}
@@ -601,7 +611,13 @@ func openMoveCopyDest(cache *storeCache, sess *session, refs folderRefs) (moveCo
 			return moveCopyDest{}, code
 		}
 	}
-	return moveCopyDest{st: st, fid: targets[0].fid, mailbox: delegatedMailbox(targets[0], isOwn)}, ""
+	return moveCopyDest{
+		st:         st,
+		fid:        targets[0].fid,
+		mailbox:    delegatedMailbox(targets[0], isOwn),
+		isOwn:      isOwn,
+		quotaBytes: archiveQuotaBytes(cache.s, sess.user, targets[0].mailbox),
+	}, ""
 }
 
 // folderCreateAccess reports the response code refusing a caller who cannot
@@ -626,7 +642,8 @@ func moveCopyOne(cache *storeCache, sess *session, dest moveCopyDest, itemID str
 	if id.Instance != 0 {
 		return itemError("ErrorCalendarCannotMoveOrCopyOccurrence")
 	}
-	if code := checkMoveCopySource(cache, sess, dest, id, remove); code != "" {
+	srcSt, code := checkMoveCopySource(cache, sess, dest, id, remove)
+	if code != "" {
 		return itemError(code)
 	}
 	// A copy adds to the destination, and so does a move out of another store; a
@@ -635,6 +652,9 @@ func moveCopyOne(cache *storeCache, sess *session, dest moveCopyDest, itemID str
 		if code := quotaCode(dest.st); code != "" {
 			return itemError(code)
 		}
+	}
+	if srcSt != dest.st {
+		return moveCopyCrossStore(srcSt, dest, id, remove)
 	}
 	if id.UID == 0 {
 		return moveCopyObject(dest, id, remove)
@@ -650,36 +670,29 @@ func moveCopyOne(cache *storeCache, sess *session, dest moveCopyDest, itemID str
 	}
 }
 
-// checkMoveCopySource opens and gates the source of one item; an empty code means
-// the operation may proceed.
-func checkMoveCopySource(cache *storeCache, sess *session, dest moveCopyDest, id oxews.ItemID, remove bool) string {
+func checkMoveCopySource(cache *storeCache, sess *session, dest moveCopyDest, id oxews.ItemID, remove bool) (*objectstore.Store, string) {
 	srcSt, _, srcOwn, code := cache.open(sess, id.Mailbox)
 	if code != "" {
-		return code
+		return nil, code
 	}
-	// The copy runs within a single store; moving an item across mailboxes is not
-	// supported (the source and destination must be the same mailbox).
 	if srcSt != dest.st {
-		return "ErrorAccessDenied"
+		if !srcOwn || !dest.isOwn {
+			return nil, "ErrorAccessDenied"
+		}
+		return srcSt, checkItemFolder(srcSt, id)
 	}
 	if srcOwn {
-		return checkItemFolder(srcSt, id)
+		return srcSt, checkItemFolder(srcSt, id)
 	}
 	if remove && id.Mailbox == publicMailboxToken {
 		_, code := openItemWithPublicPolicy(cache, sess, id, false)
-		return code
+		return srcSt, code
 	}
-	// A non-own source is gated on delete (move) or read (copy) of the source folder.
 	need := mapi.FrightsReadAny
 	if remove {
 		need = mapi.FrightsDeleteAny
 	}
-	// checkItemAccess also binds the message to the folder that was authorized.
-	// The recovery below addresses a soft-deleted message by id alone, so without
-	// that binding a delegate could pair a folder they hold rights on with a
-	// message deleted from a folder they cannot reach, and restore it into a
-	// folder they can read.
-	return checkItemAccess(srcSt, id, sess.user, need)
+	return srcSt, checkItemAccess(srcSt, id, sess.user, need)
 }
 
 // applyMoveCopy performs the move or copy. A soft-deleted source item (recovered

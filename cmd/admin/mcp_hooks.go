@@ -11,6 +11,7 @@ import (
 	"hermex/internal/cluster"
 	"hermex/internal/config"
 	"hermex/internal/directory"
+	"hermex/internal/mrm"
 	"hermex/internal/objectstore"
 	"hermex/internal/podbridge"
 )
@@ -82,6 +83,9 @@ func newOperatorHooks(dir *directory.SQLDirectory, db *sql.DB, cfg *config.Confi
 		},
 		BackupDB: func(includeLogs bool, output string) (string, error) {
 			return runBackupDBHook(db, cfg, includeLogs, output)
+		},
+		RunMRM: func(actor string, dryRun *bool) (directory.MRMRun, error) {
+			return mrm.NewRunner(dir, cfg.NodeIDValue(), nil).RunOnce(context.Background(), "manual", actor, dryRun)
 		},
 	}
 }

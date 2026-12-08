@@ -141,6 +141,12 @@ func (s *Server) writeUserSettings(w http.ResponseWriter, host, user string, req
 			"<UserSettingErrors/>"+
 			"<UserSettings>")
 		for _, name := range req.Request.RequestedSettings.Setting {
+			if name == "AlternateMailboxes" {
+				if elem, ok := s.formatAlternateMailboxSetting(host, user); ok {
+					parts = append(parts, elem)
+				}
+				continue
+			}
 			if v, ok := userSettingValue(name, host, user, oabURL); ok {
 				parts = append(parts, formatADSetting("UserSetting", "StringSetting", name, v))
 			}

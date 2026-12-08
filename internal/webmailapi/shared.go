@@ -12,19 +12,18 @@ import (
 )
 
 // mailboxCtx is the resolved store for a mail request: the caller's own mailbox,
-// or a shared mailbox named by ?owner=.
+// their Online Archive (?mailbox=archive), or a shared mailbox (?owner=).
 type mailboxCtx struct {
-	st     *objectstore.Store
-	owner  string // canonical shared-mailbox address; "" for the own mailbox
-	shared bool
-	user   string // the authenticated caller's address
+	st      *objectstore.Store
+	owner   string // canonical shared-mailbox address; "" for the own mailbox
+	shared  bool
+	archive bool
+	user    string // the authenticated caller's address
 }
 
-// openMailbox opens the caller's own mailbox, or a shared mailbox named by the
-// ?owner= query param. The shared store path is ALWAYS server-derived from the
-// directory's SharedMailboxes() (never from the request), and the open is gated,
-// so a forged owner can never reach an arbitrary store (IDOR-safe). Writes the
-// error response and returns false on failure.
+// openMailbox opens the caller's own mailbox, their Online Archive when
+// ?mailbox=archive is set, or a shared mailbox named by ?owner=. All store
+// paths are strictly server-derived from directory lookups (IDOR-safe).
 func (s *Server) openMailbox(w http.ResponseWriter, r *http.Request) (*mailboxCtx, bool) {
 	c, ok := s.session(r)
 	if !ok {
@@ -32,6 +31,14 @@ func (s *Server) openMailbox(w http.ResponseWriter, r *http.Request) (*mailboxCt
 		return nil, false
 	}
 	want := strings.TrimSpace(r.URL.Query().Get("owner"))
+	wantArchive := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("mailbox")), "archive")
+	if wantArchive {
+		if want != "" && !strings.EqualFold(want, c.Email) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "archive access denied"})
+			return nil, false
+		}
+		return s.openArchiveMailbox(w, c.Email)
+	}
 	if want == "" || strings.EqualFold(want, c.Email) {
 		st, err := objectstore.OpenExisting(c.Mailbox)
 		if err != nil {
@@ -41,6 +48,62 @@ func (s *Server) openMailbox(w http.ResponseWriter, r *http.Request) (*mailboxCt
 		return &mailboxCtx{st: st, user: c.Email}, true
 	}
 	return s.openShared(w, r, c.Email, want, c.Jti)
+}
+
+// openArchiveMailbox opens the authenticated user's own In-Place Online Archive
+// without auto-provisioning.
+func (s *Server) openArchiveMailbox(w http.ResponseWriter, user string) (*mailboxCtx, bool) {
+	arch, found, err := s.lookupUserArchive(user)
+	if err != nil {
+		logError("archive-lookup", err, logging.Fields{"user": user})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "archive lookup failed"})
+		return nil, false
+	}
+	if !found || !arch.Enabled || arch.Maildir == "" {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "online archive is not enabled"})
+		return nil, false
+	}
+	st, err := objectstore.OpenExisting(arch.Maildir)
+	if errors.Is(err, objectstore.ErrNotProvisioned) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "online archive is not provisioned"})
+		return nil, false
+	}
+	if err != nil {
+		logError("archive-open", err, logging.Fields{"user": user})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "online archive unavailable"})
+		return nil, false
+	}
+	return &mailboxCtx{st: st, user: user, archive: true}, true
+}
+
+// openOwnMailStore opens the caller's own primary store, or their Online
+// Archive when ?mailbox=archive is set. Shared ?owner= access is forbidden.
+func (s *Server) openOwnMailStore(w http.ResponseWriter, r *http.Request) (*objectstore.Store, sessionClaims, bool) {
+	c, ok := s.session(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return nil, sessionClaims{}, false
+	}
+	if want := strings.TrimSpace(r.URL.Query().Get("owner")); want != "" && !strings.EqualFold(want, c.Email) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+		return nil, sessionClaims{}, false
+	}
+	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("mailbox")), "archive") {
+		mb, ok := s.openArchiveMailbox(w, c.Email)
+		if !ok {
+			return nil, sessionClaims{}, false
+		}
+		return mb.st, c, true
+	}
+	st, ok := openSessionStore(w, c)
+	return st, c, ok
+}
+
+// openOwnMailStoreOnly opens the caller's own primary store or Online Archive
+// when the caller's session claims are not needed directly.
+func (s *Server) openOwnMailStoreOnly(w http.ResponseWriter, r *http.Request) (*objectstore.Store, bool) {
+	st, _, ok := s.openOwnMailStore(w, r)
+	return st, ok
 }
 
 // openShared opens the shared mailbox the caller named. The store path comes

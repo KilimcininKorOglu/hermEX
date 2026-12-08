@@ -22,22 +22,28 @@ type DomainCreateDefaults struct {
 	MaxUser int64 `json:"maxUser,omitempty"`
 }
 
+// DefaultArchiveQuotaKB is the default Online Archive quota (50 GiB in KiB).
+const DefaultArchiveQuotaKB int64 = 50 * 1024 * 1024
+
 // UserCreateDefaults seeds the new-user form. Every field is a pointer so a
 // per-domain override can set just some fields and inherit the rest from the
 // system layer (and ultimately the built-in default). Quotas are in KiB.
 type UserCreateDefaults struct {
-	Lang      *string `json:"lang,omitempty"`
-	POP3IMAP  *bool   `json:"pop3_imap,omitempty"`
-	SMTP      *bool   `json:"smtp,omitempty"`
-	ChgPasswd *bool   `json:"changePassword,omitempty"`
-	Web       *bool   `json:"web,omitempty"`
-	EAS       *bool   `json:"eas,omitempty"`
-	DAV       *bool   `json:"dav,omitempty"`
-	Sieve     *bool   `json:"sieve,omitempty"`
-	JMAP      *bool   `json:"jmap,omitempty"`
-	StorageKB *int64  `json:"storageQuota,omitempty"`
-	ReceiveKB *int64  `json:"receiveQuota,omitempty"`
-	SendKB    *int64  `json:"sendQuota,omitempty"`
+	Lang              *string `json:"lang,omitempty"`
+	POP3IMAP          *bool   `json:"pop3_imap,omitempty"`
+	SMTP              *bool   `json:"smtp,omitempty"`
+	ChgPasswd         *bool   `json:"changePassword,omitempty"`
+	Web               *bool   `json:"web,omitempty"`
+	EAS               *bool   `json:"eas,omitempty"`
+	DAV               *bool   `json:"dav,omitempty"`
+	Sieve             *bool   `json:"sieve,omitempty"`
+	JMAP              *bool   `json:"jmap,omitempty"`
+	StorageKB         *int64  `json:"storageQuota,omitempty"`
+	ReceiveKB         *int64  `json:"receiveQuota,omitempty"`
+	SendKB            *int64  `json:"sendQuota,omitempty"`
+	ArchiveEnabled    *bool   `json:"archiveEnabled,omitempty"`
+	ArchiveQuotaKB    *int64  `json:"archiveQuotaKB,omitempty"`
+	RetentionPolicyID *int64  `json:"retentionPolicyId,omitempty"`
 }
 
 // LangValid reports whether the language is unset, empty (the built-in default)
@@ -51,18 +57,21 @@ func (u UserCreateDefaults) LangValid() bool {
 // system and per-domain layers and filling every unset field with the built-in
 // default. It is what the new-user form is pre-filled from.
 type ResolvedUserDefaults struct {
-	Lang      string
-	POP3IMAP  bool
-	SMTP      bool
-	ChgPasswd bool
-	Web       bool
-	EAS       bool
-	DAV       bool
-	Sieve     bool
-	JMAP      bool
-	StorageKB int64
-	ReceiveKB int64
-	SendKB    int64
+	Lang              string
+	POP3IMAP          bool
+	SMTP              bool
+	ChgPasswd         bool
+	Web               bool
+	EAS               bool
+	DAV               bool
+	Sieve             bool
+	JMAP              bool
+	StorageKB         int64
+	ReceiveKB         int64
+	SendKB            int64
+	ArchiveEnabled    bool
+	ArchiveQuotaKB    int64
+	RetentionPolicyID int64
 }
 
 // builtinUserDefaults is the baseline an empty defaults configuration resolves to,
@@ -70,7 +79,10 @@ type ResolvedUserDefaults struct {
 // SMTP, and the DETAIL1-opt-out services web/EAS/DAV/Sieve/JMAP on; password change off; no
 // language; unlimited quotas), so pre-fill matches an unconfigured create.
 func builtinUserDefaults() ResolvedUserDefaults {
-	return ResolvedUserDefaults{POP3IMAP: true, SMTP: true, Web: true, EAS: true, DAV: true, Sieve: true, JMAP: true}
+	return ResolvedUserDefaults{
+		POP3IMAP: true, SMTP: true, Web: true, EAS: true, DAV: true, Sieve: true, JMAP: true,
+		ArchiveQuotaKB: DefaultArchiveQuotaKB,
+	}
 }
 
 // GetCreateDefaults returns the stored defaults for a scope (0 = system-wide, a
@@ -153,6 +165,9 @@ func overlayUserDefaults(res *ResolvedUserDefaults, u UserCreateDefaults) {
 	overlay(&res.StorageKB, u.StorageKB)
 	overlay(&res.ReceiveKB, u.ReceiveKB)
 	overlay(&res.SendKB, u.SendKB)
+	overlay(&res.ArchiveEnabled, u.ArchiveEnabled)
+	overlay(&res.ArchiveQuotaKB, u.ArchiveQuotaKB)
+	overlay(&res.RetentionPolicyID, u.RetentionPolicyID)
 }
 
 // overlay writes a layer's field onto the resolved value when the layer sets it.

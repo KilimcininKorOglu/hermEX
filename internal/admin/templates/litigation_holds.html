@@ -66,17 +66,18 @@
 <button type="submit">{{t "litigationHolds.searchHeld"}}</button>
 </form>
 <table class="grid">
-<thead><tr><th>ID</th><th>{{t "litigationHolds.colState"}}</th><th>{{t "litigationHolds.colFrom"}}</th><th>{{t "litigationHolds.colSubject"}}</th><th>{{t "litigationHolds.colDeletedAt"}}</th><th></th></tr></thead>
+<thead><tr><th>ID</th><th>Store</th><th>{{t "litigationHolds.colState"}}</th><th>{{t "litigationHolds.colFrom"}}</th><th>{{t "litigationHolds.colSubject"}}</th><th>{{t "litigationHolds.colDeletedAt"}}</th><th></th></tr></thead>
 <tbody>
 {{range .HeldItems}}<tr>
 <td><code>{{.MessageID}}</code></td>
+<td><span class="badge">{{.Store}}</span></td>
 <td><span class="badge">{{.StateLabel}}</span></td>
 <td><code>{{.Sender}}</code></td>
 <td>{{.Subject}}</td>
 <td>{{.DeletedAt}}</td>
-<td><a class="secondary" href="/admin/ui/litigation-holds/ediscovery/export?email={{$.SearchEmail}}&amp;mid={{.MessageID}}">{{t "litigationHolds.exportEML"}}</a></td>
+<td><a class="secondary" href="/admin/ui/litigation-holds/ediscovery/export?email={{$.SearchEmail}}&amp;mid={{.MessageID}}&amp;store={{.Store}}">{{t "litigationHolds.exportEML"}}</a></td>
 </tr>
-{{else}}<tr><td colspan="6" class="empty">{{t "litigationHolds.noHeldItems"}}</td></tr>{{end}}
+{{else}}<tr><td colspan="7" class="empty">{{t "litigationHolds.noHeldItems"}}</td></tr>{{end}}
 </tbody>
 </table>
 </div>{{end}}

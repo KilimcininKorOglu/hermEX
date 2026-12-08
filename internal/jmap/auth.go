@@ -12,10 +12,14 @@ import (
 )
 
 type caller struct {
-	email     string
-	accountID string
-	mailbox   string
-	privs     directory.ServicePrivileges
+	email             string
+	accountID         string
+	mailbox           string
+	privs             directory.ServicePrivileges
+	archiveAccountID  string
+	archiveMaildir    string
+	archiveName       string
+	archiveQuotaBytes int64
 }
 
 func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (caller, bool) {
@@ -82,19 +86,34 @@ func (s *Server) buildCaller(user, mbox string, privs directory.ServicePrivilege
 			canon = strings.ToLower(c)
 		}
 	}
-	return caller{
+	c := caller{
 		email:     canon,
 		accountID: AccountIDFor(canon),
 		mailbox:   mbox,
 		privs:     privs,
 	}
+	if info, ok := s.resolveArchiveForUser(canon); ok {
+		c.archiveAccountID = AccountIDFor(canon + "#archive")
+		c.archiveMaildir = info.Maildir
+		c.archiveName = info.DisplayName
+		c.archiveQuotaBytes = info.QuotaKB * 1024
+	}
+	return c
+}
+
+func resolvedAccountID(c caller, reqAccountID string) string {
+	if c.archiveAccountID != "" && reqAccountID == c.archiveAccountID {
+		return c.archiveAccountID
+	}
+	return c.accountID
 }
 
 func (s *Server) openStoreForAccount(c caller, reqAccountID string) (*objectstore.Store, *SetError) {
-	if reqAccountID != "" && reqAccountID != c.accountID {
+	path, valid := storePathForAccount(c, reqAccountID)
+	if !valid {
 		return nil, &SetError{Type: "accountNotFound", Description: "unknown or unauthorized accountId"}
 	}
-	st, err := objectstore.OpenExisting(c.mailbox)
+	st, err := objectstore.OpenExisting(path)
 	if err != nil {
 		s.Logger.Emit(logging.Event{
 			Level:     logging.LevelError,
@@ -106,4 +125,14 @@ func (s *Server) openStoreForAccount(c caller, reqAccountID string) (*objectstor
 		return nil, &SetError{Type: "serverFail", Description: "mailbox unavailable"}
 	}
 	return st, nil
+}
+
+func storePathForAccount(c caller, reqAccountID string) (string, bool) {
+	if reqAccountID == "" || reqAccountID == c.accountID {
+		return c.mailbox, true
+	}
+	if c.archiveAccountID != "" && reqAccountID == c.archiveAccountID {
+		return c.archiveMaildir, true
+	}
+	return "", false
 }

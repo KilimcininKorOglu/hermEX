@@ -47,6 +47,9 @@ func isPublicName(name string) (sub string, ok bool) {
 // are not unique across the two stores, so the selection's store and id only mean
 // something together.
 func (c *conn) curStore() *objectstore.Store {
+	if c.selArchive {
+		return c.archStore
+	}
 	if c.selPublic {
 		return c.pubStore
 	}
@@ -434,12 +437,13 @@ func (c *conn) remoteHighestModSeq() (uint64, bool) {
 }
 
 type appendTarget struct {
-	st       *objectstore.Store
-	fid      int64
-	isPublic bool
-	remote   bool
-	nodeID   int
-	domain   string
+	st        *objectstore.Store
+	fid       int64
+	isPublic  bool
+	isArchive bool
+	remote    bool
+	nodeID    int
+	domain    string
 }
 
 func (c *conn) resolveAppendDestTarget(name string) (appendTarget, bool, string) {
@@ -449,8 +453,9 @@ func (c *conn) resolveAppendDestTarget(name string) (appendTarget, bool, string)
 		}
 	}
 	_, isPub := isPublicName(name)
+	_, isArch := isArchiveName(name)
 	st, fid, ok, errText := c.resolveAppendDest(name)
-	return appendTarget{st: st, fid: fid, isPublic: isPub}, ok, errText
+	return appendTarget{st: st, fid: fid, isPublic: isPub, isArchive: isArch}, ok, errText
 }
 
 func (c *conn) resolveRemotePublicAppend(nodeID int, domain, sub string) (appendTarget, bool, string) {
@@ -487,6 +492,11 @@ func (c *conn) appendToTarget(tgt appendTarget, raw []byte, date time.Time, flag
 	}
 	if tgt.isPublic {
 		return tgt.st.AppendPost(tgt.fid, raw, date, flags, objectstore.PostMeta{CreatorEmail: c.user})
+	}
+	if tgt.isArchive {
+		if err := c.checkStoreQuotaForSize(tgt, int64(len(raw))); err != nil {
+			return objectstore.MessageInfo{}, err
+		}
 	}
 	return tgt.st.AppendMessage(tgt.fid, raw, date, flags)
 }
@@ -545,6 +555,9 @@ func (c *conn) resolveAppendDest(name string) (st *objectstore.Store, fid int64,
 		}
 		return c.pubStore, m.info.ID, true, ""
 	}
+	if sub, isArch := isArchiveName(name); isArch {
+		return c.resolveArchiveDest(sub)
+	}
 	tree, err := loadFolderTree(c.st)
 	if err != nil {
 		return nil, 0, false, "cannot read mailbox list"
@@ -583,6 +596,7 @@ func (c *conn) selectPublic(tag, name, sub string, examine bool) {
 		return
 	}
 	c.sel = sel
+	c.selArchive = false
 	c.selPublic = true
 	c.selRemotePub = false
 	c.selPubRights = m.rights
@@ -891,6 +905,10 @@ func (c *conn) cmdNamespace(tag string) {
 		c.no(tag, "must authenticate first")
 		return
 	}
-	c.untagged(`NAMESPACE (("" "%s")) NIL (("%s" "%s"))`, hierarchySep, publicNamespacePrefix, hierarchySep)
+	if _, _, hasArchive := c.openArchive(); hasArchive {
+		c.untagged(`NAMESPACE (("" "%s")("%s" "%s")) NIL (("%s" "%s"))`, hierarchySep, archiveNamespacePrefix, hierarchySep, publicNamespacePrefix, hierarchySep)
+	} else {
+		c.untagged(`NAMESPACE (("" "%s")) NIL (("%s" "%s"))`, hierarchySep, publicNamespacePrefix, hierarchySep)
+	}
 	c.ok(tag, "NAMESPACE completed")
 }

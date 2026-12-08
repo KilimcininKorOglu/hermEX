@@ -273,6 +273,17 @@ func (c *Config) MaildirFor(address string) string {
 	return filepath.Join(c.maildirRoot(address), "user", domain, local)
 }
 
+// ArchiveMaildirFor derives a user's secondary In-Place Online Archive store
+// directory under the same FNV-1a placement pool: {root}/archive/{domain}/{local}.
+func (c *Config) ArchiveMaildirFor(address string) string {
+	address = strings.ToLower(strings.TrimSpace(address))
+	local, domain := address, ""
+	if at := strings.LastIndexByte(address, '@'); at >= 0 {
+		local, domain = address[:at], address[at+1:]
+	}
+	return filepath.Join(c.maildirRoot(address), "archive", domain, local)
+}
+
 // MailboxRoots lists every root a mailbox may be placed under: DataDir and the
 // placement pool.
 func (c *Config) MailboxRoots() []string {

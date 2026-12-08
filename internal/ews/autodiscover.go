@@ -32,9 +32,20 @@ type adUser struct {
 }
 
 type adAccount struct {
-	AccountType string       `xml:"AccountType"`
-	Action      string       `xml:"Action"`
-	Protocol    []adProtocol `xml:"Protocol"`
+	AccountType        string                 `xml:"AccountType"`
+	Action             string                 `xml:"Action"`
+	AlternativeMailbox []adAlternativeMailbox `xml:"AlternativeMailbox,omitempty"`
+	Protocol           []adProtocol           `xml:"Protocol"`
+}
+
+// adAlternativeMailbox describes a secondary Archive mailbox in POX
+// Autodiscover ([MS-OXDSCLI] §2.2.4.1.1.2.5).
+type adAlternativeMailbox struct {
+	Type        string `xml:"Type"`
+	DisplayName string `xml:"DisplayName"`
+	LegacyDN    string `xml:"LegacyDN,omitempty"`
+	Server      string `xml:"Server,omitempty"`
+	SmtpAddress string `xml:"SmtpAddress,omitempty"`
 }
 
 // adProtocol is one Protocol element ([MS-OXDSCLI] 2.2.4.1.1.2.3). The classic
@@ -148,13 +159,15 @@ func (s *Server) serveAutodiscover(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	oabURL := s.oabURLForUser(r.Context(), host, user)
+	mapiHTTP := r.Header.Get("X-MapiHttpCapability") != ""
 	resp := autodiscoverResponse{
 		Response: outlookResponse{
 			User: adUser{DisplayName: user, AutoDiscoverSMTPAddress: user},
 			Account: adAccount{
-				AccountType: "email",
-				Action:      "settings",
-				Protocol:    accountProtocols(host, user, oabURL, r.Header.Get("X-MapiHttpCapability") != ""),
+				AccountType:        "email",
+				Action:             "settings",
+				AlternativeMailbox: s.poxAlternativeMailboxes(host, user, mapiHTTP),
+				Protocol:           accountProtocols(host, user, oabURL, mapiHTTP),
 			},
 		},
 	}

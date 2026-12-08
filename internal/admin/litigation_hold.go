@@ -27,6 +27,7 @@ type litigationHoldView struct {
 }
 
 type heldItemView struct {
+	Store        string
 	MessageID    int64
 	FolderID     int64
 	StateLabel   string
@@ -35,6 +36,11 @@ type heldItemView struct {
 	DeliveryTime string
 	DeletedAt    string
 	Size         int64
+}
+
+type heldItemResult struct {
+	Store string `json:"store"`
+	objectstore.HeldItem
 }
 
 func (s *Server) handleListLitigationHolds(w http.ResponseWriter, r *http.Request) {
@@ -262,13 +268,10 @@ func (s *Server) handleListHeldItems(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = parsed
 	}
-	items, err := s.store.ListHeldItems(u.Maildir, limit)
+	items, err := s.collectHeldItems(u, limit)
 	if err != nil {
 		s.fail(w, "could not list held items", err, http.StatusInternalServerError)
 		return
-	}
-	if items == nil {
-		items = []objectstore.HeldItem{}
 	}
 	writeJSON(w, items)
 }
@@ -283,7 +286,12 @@ func (s *Server) handleExportHeldItem(w http.ResponseWriter, r *http.Request) {
 	if !idOK {
 		return
 	}
-	raw, err := s.store.ExportHeldItem(u.Maildir, mid)
+	maildir := heldItemMaildir(u, r.URL.Query().Get("store"))
+	if maildir == "" {
+		http.Error(w, "held item not found", http.StatusNotFound)
+		return
+	}
+	raw, err := s.store.ExportHeldItem(maildir, mid)
 	if errors.Is(err, objectstore.ErrNotFound) || errors.Is(err, objectstore.ErrNotProvisioned) {
 		http.Error(w, "held item not found", http.StatusNotFound)
 		return
@@ -295,6 +303,38 @@ func (s *Server) handleExportHeldItem(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "message/rfc822")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="held-item-%d.eml"`, mid))
 	writeRawBytes(w, raw)
+}
+
+func heldItemMaildir(u directory.UserDetail, storeName string) string {
+	if strings.EqualFold(strings.TrimSpace(storeName), "archive") {
+		return u.ArchiveMaildir
+	}
+	return u.Maildir
+}
+
+func (s *Server) collectHeldItems(u directory.UserDetail, limit int) ([]heldItemResult, error) {
+	primary, err := s.store.ListHeldItems(u.Maildir, limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]heldItemResult, 0, len(primary))
+	for i := range primary {
+		out = append(out, heldItemResult{Store: "primary", HeldItem: primary[i]})
+	}
+	if u.ArchiveMaildir == "" {
+		return out, nil
+	}
+	archived, aErr := s.store.ListHeldItems(u.ArchiveMaildir, limit)
+	if errors.Is(aErr, objectstore.ErrNotProvisioned) {
+		return out, nil
+	}
+	if aErr != nil {
+		return nil, aErr
+	}
+	for i := range archived {
+		out = append(out, heldItemResult{Store: "archive", HeldItem: archived[i]})
+	}
+	return out, nil
 }
 
 func (s *Server) authorizeEDiscoveryMailbox(w http.ResponseWriter, r *http.Request, email string) (directory.UserDetail, bool) {
@@ -516,7 +556,7 @@ func (s *Server) handleUIEDiscoveryItems(w http.ResponseWriter, r *http.Request)
 		s.render(w, r, "ediscovery-panel", s.litigationHoldsPageData(r, cl.UserID, sc, errorNotice("litigationHolds.mailboxNotFound"), email, nil))
 		return
 	}
-	items, err := s.store.ListHeldItems(u.Maildir, 200)
+	items, err := s.collectHeldItems(u, 200)
 	if err != nil {
 		s.render(w, r, "ediscovery-panel", s.litigationHoldsPageData(r, cl.UserID, sc, s.failNotice("litigationHolds.ediscoveryFailed", err), email, nil))
 		return
@@ -544,18 +584,24 @@ func (s *Server) handleUIEDiscoveryExport(w http.ResponseWriter, r *http.Request
 		http.Error(w, "mailbox not found or forbidden", http.StatusNotFound)
 		return
 	}
-	raw, exErr := s.store.ExportHeldItem(u.Maildir, mid)
+	storeName := r.URL.Query().Get("store")
+	maildir := heldItemMaildir(u, storeName)
+	if maildir == "" {
+		http.Error(w, "held item not found", http.StatusNotFound)
+		return
+	}
+	raw, exErr := s.store.ExportHeldItem(maildir, mid)
 	if exErr != nil {
 		http.Error(w, "held item not found", http.StatusNotFound)
 		return
 	}
-	s.auditSettingChangeReq(r, cl.Login, "ediscovery.export", logging.Fields{"email": email, "message_id": mid})
+	s.auditSettingChangeReq(r, cl.Login, "ediscovery.export", logging.Fields{"email": email, "message_id": mid, "store": storeName})
 	w.Header().Set("Content-Type", "message/rfc822")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="held-item-%d.eml"`, mid))
 	writeRawBytes(w, raw)
 }
 
-func (s *Server) litigationHoldsPageData(r *http.Request, userID int64, sc ruleAccessScopes, notice panelNotice, searchEmail string, heldItems []objectstore.HeldItem) map[string]any {
+func (s *Server) litigationHoldsPageData(r *http.Request, userID int64, sc ruleAccessScopes, notice panelNotice, searchEmail string, heldItems []heldItemResult) map[string]any {
 	data := map[string]any{
 		"Nav": "litigationHolds", "CSRF": csrfCookieValue(r), "Notice": notice, "SearchEmail": searchEmail,
 	}
@@ -589,6 +635,7 @@ func (s *Server) litigationHoldsPageData(r *http.Request, userID int64, sc ruleA
 			state = "purges"
 		}
 		itemViews = append(itemViews, heldItemView{
+			Store:        it.Store,
 			MessageID:    it.MessageID,
 			FolderID:     it.FolderID,
 			StateLabel:   state,

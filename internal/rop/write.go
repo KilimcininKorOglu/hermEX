@@ -264,7 +264,7 @@ func (s *Session) ropSaveChangesMessage(p *ext.Pull, out *ext.Push, handles []ui
 	case kindEmbedded:
 		s.saveEmbeddedMessage(out, obj, hindex, ihindex2, handleAt(handles, ihindex2))
 	case kindNewMessage:
-		saveComposedMessage(out, obj, hindex, ihindex2)
+		s.saveComposedMessage(out, obj, hindex, ihindex2)
 	default:
 		writeErr(out, ropSaveChangesMessage, hindex, ecError)
 	}
@@ -296,7 +296,7 @@ func (s *Session) saveUploadedMessage(out *ext.Push, obj *object, hindex, ihinde
 		writeErr(out, ropSaveChangesMessage, hindex, ecError)
 		return
 	}
-	if obj.uploadMsg.IsNew() && refuseOverQuota(out, ropSaveChangesMessage, hindex, obj.store) {
+	if obj.uploadMsg.IsNew() && s.refuseOverQuota(out, ropSaveChangesMessage, hindex, obj.store) {
 		return
 	}
 	mid, err := obj.uploadMsg.Commit()
@@ -438,9 +438,9 @@ func mergeAttachProps(bag, written mapi.PropertyValues) mapi.PropertyValues {
 
 // saveComposedMessage persists a message built through the compose handle,
 // creating it on the first save and editing it in place on any later one.
-func saveComposedMessage(out *ext.Push, obj *object, hindex, ihindex uint8) {
+func (s *Session) saveComposedMessage(out *ext.Push, obj *object, hindex, ihindex uint8) {
 	nm := obj.newMsg
-	if !nm.saved && refuseOverQuota(out, ropSaveChangesMessage, hindex, obj.store) {
+	if !nm.saved && s.refuseOverQuota(out, ropSaveChangesMessage, hindex, obj.store) {
 		return
 	}
 	id, err := persistComposedMessage(obj.store, nm)

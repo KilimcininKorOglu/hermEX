@@ -66,6 +66,7 @@
     "moderation": "Moderation queue",
     "journaling": "Compliance journaling",
     "litigationHolds": "Litigation hold & eDiscovery",
+    "mrm": "MRM Retention & Archive",
     "reports": "Reports",
     "devicesPolicy": "Devices and policy",
     "mobileDevices": "Mobile devices",
@@ -191,7 +192,13 @@
     "alertEvents": "the alert events",
     "backupTargets": "the backup targets",
     "backupPolicies": "the backup policies",
-    "backupRuns": "the backup run history"
+    "backupRuns": "the backup run history",
+    "mrmTags": "the MRM retention tags",
+    "mrmPolicies": "the MRM retention policies",
+    "mrmSettings": "the MRM settings",
+    "mrmRuns": "the MRM run history",
+    "archive": "the Online Archive status",
+    "userRetention": "the user retention settings"
   },
   "time": {
     "justNow": "just now",

@@ -264,8 +264,11 @@ func (s *Session) ropMoveCopyMessages(p *ext.Pull, out *ext.Push, handles []uint
 	if !ok {
 		return true
 	}
+	if src.store.Dir() != dst.store.Dir() {
+		return s.dispatchCrossStoreMoveCopy(out, src, dst, hindex, ids, wantCopy == 0)
+	}
 	// Both ends are one mailbox, so a move adds nothing; a copy adds the messages.
-	if wantCopy != 0 && refuseOverQuota(out, ropMoveCopyMessages, hindex, dst.store) {
+	if wantCopy != 0 && s.refuseOverQuota(out, ropMoveCopyMessages, hindex, dst.store) {
 		return true
 	}
 	partial := moveCopyEach(src, dst, ids, wantCopy == 0)
@@ -273,6 +276,27 @@ func (s *Session) ropMoveCopyMessages(p *ext.Pull, out *ext.Push, handles []uint
 	out.Uint8(hindex)
 	out.Uint32(ecSuccess)
 	out.Uint8(partial) // PartialCompletion
+	return true
+}
+
+func (s *Session) dispatchCrossStoreMoveCopy(out *ext.Push, src, dst *object, hindex uint8, ids []uint64, move bool) bool {
+	if s.refuseOverQuota(out, ropMoveCopyMessages, hindex, dst.store) {
+		return true
+	}
+	dstQuotaBytes, err := s.dstQuotaBytes(dst.store)
+	if err != nil {
+		writeErr(out, ropMoveCopyMessages, hindex, ecError)
+		return true
+	}
+	partial, quotaHit, moved := moveCopyCrossStoreEach(src, dst, ids, move, dstQuotaBytes)
+	if moved == 0 && quotaHit {
+		writeErr(out, ropMoveCopyMessages, hindex, ecQuotaExceeded)
+		return true
+	}
+	out.Uint8(ropMoveCopyMessages)
+	out.Uint8(hindex)
+	out.Uint32(ecSuccess)
+	out.Uint8(partial)
 	return true
 }
 
@@ -297,7 +321,7 @@ func (s *Session) moveCopyEndpoints(out *ext.Push, handles []uint32, hindex, dhi
 		writeErr(out, ropMoveCopyMessages, hindex, ecError)
 		return nil, nil, false
 	}
-	if dst.store == nil || src.store.Dir() != dst.store.Dir() {
+	if dst.store == nil || (src.store.Dir() != dst.store.Dir() && !s.isOwnStorePair(src.store, dst.store)) {
 		writeErr(out, ropMoveCopyMessages, hindex, ecNotSupported)
 		return nil, nil, false
 	}

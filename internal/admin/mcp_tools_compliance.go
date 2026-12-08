@@ -55,6 +55,7 @@ type mcpHoldCheckIn struct {
 type mcpExportHeldItemIn struct {
 	Email     string `json:"email"`
 	MessageID int64  `json:"message_id"`
+	Store     string `json:"store,omitempty" jsonschema:"primary or archive (default primary)"`
 }
 
 func (s *Server) registerComplianceMCPTools(srv *mcp.Server, sess mcpSession) {
@@ -174,6 +175,9 @@ func (s *Server) registerEDiscoveryMCPTools(srv *mcp.Server, sess mcpSession) {
 				return "", "", nil, fmt.Errorf("email and positive message_id are required")
 			}
 			path := fmt.Sprintf("/admin/ediscovery/%s/items/%d/export", url.PathEscape(email), in.MessageID)
+			if store := strings.TrimSpace(in.Store); store != "" {
+				path += "?store=" + url.QueryEscape(store)
+			}
 			return http.MethodGet, path, nil, nil
 		})
 }

@@ -233,7 +233,12 @@ type mailDetailJSON struct {
 	FollowupColor     int32            `json:"followupColor,omitempty"`  // 1..6 (purple..red)
 	FollowupDue       string           `json:"followupDue,omitempty"`    // RFC3339, empty when unset
 	Labels            []string         `json:"labels,omitempty"`         // category labels (PidNameKeywords)
-	Annotatable       bool             `json:"annotatable"`              // the mail has a Message-ID a note can link to
+	PolicyTag         string           `json:"policyTag,omitempty"`
+	RetentionDays     int32            `json:"retentionDays,omitempty"`
+	RetentionDate     string           `json:"retentionDate,omitempty"`
+	ArchiveTag        string           `json:"archiveTag,omitempty"`
+	ArchiveDate       string           `json:"archiveDate,omitempty"`
+	Annotatable       bool             `json:"annotatable"` // the mail has a Message-ID a note can link to
 	// ReceiptRequested asks the reader whether to send the read receipt the message
 	// is still waiting for; it is set only when the reader chose to be asked.
 	ReceiptRequested bool          `json:"receiptRequested,omitempty"`
@@ -406,6 +411,7 @@ func addStoredProps(d *mailDetailJSON, st *objectstore.Store, fid int64, uid uin
 	}
 	addFollowupFlag(d, st, m.ID)
 	d.Labels = storedCategories(st, m.ID)
+	addDetailRetention(d, st, m.ID)
 }
 
 // storedCategories reads a message's category list for a rendered view, and

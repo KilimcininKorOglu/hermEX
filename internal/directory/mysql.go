@@ -868,41 +868,43 @@ func (d *SQLDirectory) CreateDomain(domainname, homedir string) (int64, error) {
 // users by their address_status nibble and maildir, matching the reference's
 // active/inactive/virtual split.
 type DomainDetail struct {
-	ID             int64
-	Name           string
-	OrgID          int64
-	Status         int
-	Homeserver     int
-	Homedir        string
-	MaxUser        int64
-	Title          string
-	Address        string
-	AdminName      string
-	Tel            string
-	ActiveUsers    int64
-	InactiveUsers  int64
-	VirtualUsers   int64
-	PlusAddressing bool
-	MTASTSEnabled  bool
-	WKDEnabled     bool
-	SieveRuleMode  string
+	ID                       int64
+	Name                     string
+	OrgID                    int64
+	Status                   int
+	Homeserver               int
+	Homedir                  string
+	MaxUser                  int64
+	Title                    string
+	Address                  string
+	AdminName                string
+	Tel                      string
+	ActiveUsers              int64
+	InactiveUsers            int64
+	VirtualUsers             int64
+	PlusAddressing           bool
+	MTASTSEnabled            bool
+	WKDEnabled               bool
+	SieveRuleMode            string
+	DefaultRetentionPolicyID int64
 }
 
 // DomainUpdate carries the editable fields of a domain. Status is domain_status
 // (0 = active, 1 = suspended) and is enforced directly by every authority point;
 // the contact fields are descriptive; MaxUser is enforced at user creation.
 type DomainUpdate struct {
-	Status         int
-	Homeserver     int
-	MaxUser        int64
-	Title          string
-	Address        string
-	AdminName      string
-	Tel            string
-	PlusAddressing bool
-	MTASTSEnabled  bool
-	WKDEnabled     bool
-	SieveRuleMode  string
+	Status                   int
+	Homeserver               int
+	MaxUser                  int64
+	Title                    string
+	Address                  string
+	AdminName                string
+	Tel                      string
+	PlusAddressing           bool
+	MTASTSEnabled            bool
+	WKDEnabled               bool
+	SieveRuleMode            string
+	DefaultRetentionPolicyID int64
 }
 
 // GetDomain returns a domain's full record plus its active/inactive/virtual user
@@ -914,20 +916,21 @@ type DomainUpdate struct {
 func (d *SQLDirectory) GetDomain(id int64) (DomainDetail, bool, error) {
 	var dd DomainDetail
 	var plusVal, mtaSTSVal, wkdVal int
+	var defaultRetID sql.NullInt64
 	err := d.db.QueryRow(`
 SELECT d.id, d.domainname, d.org_id, d.domain_status, d.homeserver, d.homedir,
        d.max_user, d.title, d.address, d.admin_name, d.tel,
        COALESCE(SUM(CASE WHEN (u.address_status & 15) = 0 AND u.maildir <> '' THEN 1 ELSE 0 END), 0),
        COALESCE(SUM(CASE WHEN (u.address_status & 15) NOT IN (0, 4) AND u.maildir <> '' THEN 1 ELSE 0 END), 0),
        COALESCE(SUM(CASE WHEN (u.address_status & 15) = 4 OR u.maildir = '' THEN 1 ELSE 0 END), 0),
-       d.plus_addressing, d.mta_sts_enabled, d.wkd_enabled, d.sieve_rule_mode
+       d.plus_addressing, d.mta_sts_enabled, d.wkd_enabled, d.sieve_rule_mode, d.default_retention_policy_id
   FROM domains d LEFT JOIN users u ON u.domain_id = d.id
  WHERE d.id = ?
  GROUP BY d.id`, id).Scan(
 		&dd.ID, &dd.Name, &dd.OrgID, &dd.Status, &dd.Homeserver, &dd.Homedir,
 		&dd.MaxUser, &dd.Title, &dd.Address, &dd.AdminName, &dd.Tel,
 		&dd.ActiveUsers, &dd.InactiveUsers, &dd.VirtualUsers,
-		&plusVal, &mtaSTSVal, &wkdVal, &dd.SieveRuleMode)
+		&plusVal, &mtaSTSVal, &wkdVal, &dd.SieveRuleMode, &defaultRetID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DomainDetail{}, false, nil
 	}
@@ -937,6 +940,7 @@ SELECT d.id, d.domainname, d.org_id, d.domain_status, d.homeserver, d.homedir,
 	dd.PlusAddressing = plusVal != 0
 	dd.MTASTSEnabled = mtaSTSVal != 0
 	dd.WKDEnabled = wkdVal != 0
+	dd.DefaultRetentionPolicyID = defaultRetID.Int64
 	return dd, true, nil
 }
 
@@ -1223,7 +1227,15 @@ type UserDetail struct {
 	LDAP        bool
 	// MustChangePassword is set by an admin password reset; the user must change
 	// their password on next login until they clear it by changing it themselves.
-	MustChangePassword bool
+	MustChangePassword   bool
+	ArchiveEnabled       bool
+	ArchiveGUID          string
+	ArchiveMaildir       string
+	ArchiveName          string
+	ArchiveQuotaKB       int64
+	RetentionPolicyID    int64
+	RetentionHold        bool
+	RetentionHoldComment string
 }
 
 // GetUser returns one user's administrative record, ok=false when no user has
@@ -1234,11 +1246,16 @@ func (d *SQLDirectory) GetUser(username string) (UserDetail, bool, error) {
 	var addrStatus int
 	var priv uint32
 	var externid []byte
-	var mustChange int
+	var mustChange, archEnabled, retHold int
+	var retPolicyID sql.NullInt64
 	err := d.db.QueryRow(
-		`SELECT id, username, domain_id, address_status, lang, timezone, privilege_bits, display_type, homeserver, maildir, externid, must_change_password
+		`SELECT id, username, domain_id, address_status, lang, timezone, privilege_bits, display_type, homeserver, maildir, externid, must_change_password,
+		        archive_enabled, archive_guid, archive_maildir, archive_name, archive_quota_kb,
+		        retention_policy_id, retention_hold, retention_hold_comment
 		   FROM users WHERE username = ?`, username).
-		Scan(&u.ID, &u.Username, &u.DomainID, &addrStatus, &u.Lang, &u.Timezone, &priv, &u.DisplayType, &u.Homeserver, &u.Maildir, &externid, &mustChange)
+		Scan(&u.ID, &u.Username, &u.DomainID, &addrStatus, &u.Lang, &u.Timezone, &priv, &u.DisplayType, &u.Homeserver, &u.Maildir, &externid, &mustChange,
+			&archEnabled, &u.ArchiveGUID, &u.ArchiveMaildir, &u.ArchiveName, &u.ArchiveQuotaKB,
+			&retPolicyID, &retHold, &u.RetentionHoldComment)
 	if errors.Is(err, sql.ErrNoRows) {
 		return UserDetail{}, false, nil
 	}
@@ -1251,6 +1268,9 @@ func (d *SQLDirectory) GetUser(username string) (UserDetail, bool, error) {
 	u.Web, u.EAS, u.DAV, u.Sieve, u.JMAP = sp.Web, sp.EAS, sp.DAV, sp.Sieve, sp.JMAP
 	u.LDAP = externid != nil
 	u.MustChangePassword = mustChange != 0
+	u.ArchiveEnabled = archEnabled != 0
+	u.RetentionPolicyID = retPolicyID.Int64
+	u.RetentionHold = retHold != 0
 	return u, true, nil
 }
 
@@ -1432,9 +1452,9 @@ func privilegeBitsFor(u UserUpdate) uint64 {
 // deleteFiles is set the maildir is removed from disk after the row is gone.
 func (d *SQLDirectory) DeleteUser(username string, deleteFiles bool) (bool, error) {
 	username = strings.ToLower(strings.TrimSpace(username))
-	var maildir string
+	var maildir, archiveMaildir string
 	var homeserver int
-	err := d.db.QueryRow(`SELECT maildir, homeserver FROM users WHERE username = ?`, username).Scan(&maildir, &homeserver)
+	err := d.db.QueryRow(`SELECT maildir, archive_maildir, homeserver FROM users WHERE username = ?`, username).Scan(&maildir, &archiveMaildir, &homeserver)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -1451,9 +1471,14 @@ func (d *SQLDirectory) DeleteUser(username string, deleteFiles bool) (bool, erro
 	if err := d.deleteUserRows(username); err != nil {
 		return false, err
 	}
-	if deleteFiles && maildir != "" {
-		if err := d.removeMaildirForNode(homeserver, maildir); err != nil {
-			d.warn("directory.maildir_remove.fail", err, logging.Fields{"user": username, "node_id": homeserver})
+	if deleteFiles {
+		for _, md := range []string{maildir, archiveMaildir} {
+			if md == "" {
+				continue
+			}
+			if err := d.removeMaildirForNode(homeserver, md); err != nil {
+				d.warn("directory.maildir_remove.fail", err, logging.Fields{"user": username, "node_id": homeserver, "dir": md})
+			}
 		}
 	}
 	return true, nil

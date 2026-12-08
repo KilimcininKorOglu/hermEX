@@ -198,8 +198,10 @@ type Session struct {
 	// Nil is a no-op (Logger.Emit is nil-safe).
 	logger *logging.Logger
 
-	router        *cluster.Router
-	wrongServerAt map[string][]time.Time
+	router          *cluster.Router
+	wrongServerAt   map[string][]time.Time
+	archiveResolver directory.ArchiveResolver
+	archiveStores   map[*objectstore.Store]int64
 
 	// locale is the language and code page the client connected with.
 	locale Locale
@@ -245,6 +247,12 @@ func WithClusterRouter(r *cluster.Router) SessionOption {
 	return func(s *Session) { s.router = r }
 }
 
+// WithArchiveResolver supplies the Online Archive resolver used by RopLogon
+// to resolve secondary archive ESSDNs into store paths and quotas.
+func WithArchiveResolver(r directory.ArchiveResolver) SessionOption {
+	return func(s *Session) { s.archiveResolver = r }
+}
+
 // SetRouter wires or replaces the cluster router on an active session.
 func (s *Session) SetRouter(r *cluster.Router) {
 	if s == nil {
@@ -266,6 +274,7 @@ func NewSession(mailbox string, accounts directory.Accounts, owner string, opts 
 		delegateCallers: make(map[*objectstore.Store]string),
 		delegateOwners:  make(map[*objectstore.Store]string),
 		wrongServerAt:   make(map[string][]time.Time),
+		archiveStores:   make(map[*objectstore.Store]int64),
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -359,6 +368,7 @@ func (s *Session) release(h uint32) {
 	if o.kind == kindLogon && o.store != nil {
 		delete(s.delegateCallers, o.store)
 		delete(s.delegateOwners, o.store)
+		delete(s.archiveStores, o.store)
 		s.closeStore(o.store)
 	}
 	delete(s.handles, h)

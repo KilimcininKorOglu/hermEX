@@ -43,18 +43,25 @@ func TestGetFolderResolvesTheDesktopFolders(t *testing.T) {
 
 // TestGetFolderRefusesAFolderTheMailboxLacks is the negative control: a name is
 // resolved because the mailbox holds that folder, not because the name is known.
-// hermEX has no archive mailbox and no voice mail, so those names stay
-// ErrorFolderNotFound, which is what lets a client probing the whole distinguished
-// set skip them instead of aborting the batch.
+// An unprovisioned archive mailbox reports ErrorArchiveMailboxNotEnabled
+// ([MS-OXWSCDATA] §2.2.5.24); unmapped folders such as voicemail stay ErrorFolderNotFound.
 func TestGetFolderRefusesAFolderTheMailboxLacks(t *testing.T) {
 	ts, _ := seededEWS(t)
 	resp, before := soapPost(t, ts, findFolderReq("msgfolderroot", "Deep"), true)
 	wantEq(t, "before FindFolder status", resp.StatusCode, http.StatusOK)
-	for _, id := range []string{"archivemsgfolderroot", "voicemail", "favorites", "", "../../etc/passwd"} {
-		resp, out := soapPost(t, ts, distinguishedGetFolder(id), true)
-		wantEq(t, id+" status", resp.StatusCode, http.StatusOK)
-		if !strings.Contains(out, "ErrorFolderNotFound") {
-			t.Errorf("%s was resolved, but the mailbox holds no such folder: %s", id, out)
+	for _, tc := range []struct {
+		id, code string
+	}{
+		{"archivemsgfolderroot", "ErrorArchiveMailboxNotEnabled"},
+		{"voicemail", "ErrorFolderNotFound"},
+		{"favorites", "ErrorFolderNotFound"},
+		{"", "ErrorFolderNotFound"},
+		{"../../etc/passwd", "ErrorFolderNotFound"},
+	} {
+		resp, out := soapPost(t, ts, distinguishedGetFolder(tc.id), true)
+		wantEq(t, tc.id+" status", resp.StatusCode, http.StatusOK)
+		if !strings.Contains(out, tc.code) {
+			t.Errorf("%s expected %s: %s", tc.id, tc.code, out)
 		}
 	}
 	resp, after := soapPost(t, ts, findFolderReq("msgfolderroot", "Deep"), true)

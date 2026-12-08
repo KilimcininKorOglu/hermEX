@@ -120,3 +120,12 @@ var distinguishedFolders = map[string]int64{
 	"quickcontacts":  mapi.PrivateFIDQuickContacts,
 	"imcontactlist":  mapi.PrivateFIDIMContactList,
 }
+
+// archiveDistinguishedFolders maps Online Archive distinguished folder IDs
+// ([MS-OXWSCDATA] §2.2.5.10) to the archive store's corresponding folder IDs.
+var archiveDistinguishedFolders = map[string]int64{
+	"archiveroot":          mapi.PrivateFIDRoot,
+	"archivemsgfolderroot": mapi.PrivateFIDIPMSubtree,
+	"archiveinbox":         mapi.PrivateFIDInbox,
+	"archivedeleteditems":  mapi.PrivateFIDDeletedItems,
+}

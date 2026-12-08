@@ -42,6 +42,9 @@ type Message struct {
 	ToRecipients       *RecipientList     `xml:"ToRecipients,omitempty"`
 	CcRecipients       *RecipientList     `xml:"CcRecipients,omitempty"`
 	IsRead             bool               `xml:"IsRead"`
+	PolicyTag          *RetentionTagType  `xml:"PolicyTag,omitempty"`
+	ArchiveTag         *RetentionTagType  `xml:"ArchiveTag,omitempty"`
+	RetentionDate      string             `xml:"RetentionDate,omitempty"`
 }
 
 // ItemIDElem is the EWS <t:ItemId> element.
@@ -89,6 +92,9 @@ type ItemMeta struct {
 	Size           int
 	Body           string
 	BodyType       string // "Text" or "HTML"
+	PolicyTag      *RetentionTagType
+	ArchiveTag     *RetentionTagType
+	RetentionDate  string
 }
 
 // BuildItem renders a full <t:Message> from an opened MAPI message plus the
@@ -104,6 +110,9 @@ func BuildItem(msg *oxcmail.Message, meta ItemMeta) Message {
 		HasAttachments: meta.HasAttachments,
 		IsRead:         meta.IsRead,
 		Size:           meta.Size,
+		PolicyTag:      meta.PolicyTag,
+		ArchiveTag:     meta.ArchiveTag,
+		RetentionDate:  meta.RetentionDate,
 	}
 	if !meta.Received.IsZero() {
 		m.DateTimeReceived = meta.Received.UTC().Format(ewsTime)

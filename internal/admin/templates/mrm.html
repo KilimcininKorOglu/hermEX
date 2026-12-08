@@ -1,0 +1,152 @@
+{{define "mrm.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "mrmRetention.title"}}</h1><p class="page-desc">{{t "mrmRetention.desc"}}</p></div></header>
+<div class="stack">
+<section class="card">
+{{template "card-head" (dict "Icon" "sliders-horizontal" "Title" "mrmRetention.settingsTitle" "Desc" "mrmRetention.settingsDesc")}}
+{{template "mrm-settings-panel" .}}
+</section>
+<section class="card">
+{{template "card-head" (dict "Icon" "tag" "Title" "mrmRetention.tagsTitle" "Desc" "mrmRetention.tagsDesc")}}
+{{template "mrm-tags-panel" .}}
+</section>
+<section class="card">
+{{template "card-head" (dict "Icon" "shield" "Title" "mrmRetention.policiesTitle" "Desc" "mrmRetention.policiesDesc")}}
+{{template "mrm-policies-panel" .}}
+</section>
+<section class="card">
+{{template "card-head" (dict "Icon" "play" "Title" "mrmRetention.runsTitle" "Desc" "mrmRetention.runsDesc")}}
+{{template "mrm-runs-panel" .}}
+</section>
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "mrm-settings-panel"}}<div id="mrm-settings-panel">
+{{template "notice" .Notice}}
+{{with index .ReadFailed "settings"}}<p class="error">{{t .}}</p>{{else}}
+<form class="form-grid" hx-post="/admin/ui/mrm/settings" hx-target="#mrm-settings-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="check"><input type="checkbox" name="enabled" value="1"{{if .Settings.Enabled}} checked{{end}}> {{t "mrmRetention.enabled"}}</label>
+<label>{{t "mrmRetention.interval"}} <input type="number" name="interval_minutes" min="1" max="10080" value="{{.Settings.IntervalMinutes}}" required></label>
+<label>{{t "mrmRetention.batchSize"}} <input type="number" name="batch_size" min="10" max="10000" value="{{.Settings.BatchSize}}" required></label>
+<label class="check"><input type="checkbox" name="dry_run" value="1"{{if .Settings.DryRun}} checked{{end}}> {{t "mrmRetention.dryRun"}}</label>
+{{if .CanWrite}}<button type="submit">{{t "mrmRetention.saveSettings"}}</button>{{end}}
+</form>
+{{end}}
+</div>{{end}}
+
+{{define "mrm-tags-panel"}}<div id="mrm-tags-panel">
+{{template "notice" .Notice}}
+{{with index .ReadFailed "tags"}}<p class="error">{{t .}}</p>{{else}}
+<table class="grid">
+<thead><tr><th>{{t "mrmRetention.colName"}}</th><th>{{t "mrmRetention.colType"}}</th><th>{{t "mrmRetention.colCategory"}}</th><th>{{t "mrmRetention.colDays"}}</th><th>{{t "mrmRetention.colAction"}}</th><th>GUID</th><th></th></tr></thead>
+<tbody>
+{{range .Tags}}<tr>
+<td><strong>{{.Name}}</strong>{{if .IsSystem}} <span class="badge">system</span>{{end}}</td>
+<td><span class="badge">{{.TagType}}</span></td>
+<td>{{.CategoryName}}</td>
+<td>{{.RetentionDays}}</td>
+<td><code>{{.Action}}</code></td>
+<td><code>{{.GUID}}</code></td>
+<td class="actions">{{if and $.CanWrite (not .IsSystem)}}
+<form hx-post="/admin/ui/mrm/tags/{{.ID}}/delete" hx-target="#mrm-tags-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="secondary danger">{{t "mrmRetention.delete"}}</button></form>
+{{end}}</td>
+</tr>
+{{else}}<tr><td colspan="7" class="empty">{{t "mrmRetention.noTags"}}</td></tr>{{end}}
+</tbody>
+</table>
+{{if .CanWrite}}
+<form class="form-grid" hx-post="/admin/ui/mrm/tags" hx-target="#mrm-tags-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "mrmRetention.colName"}} <input type="text" name="name" required></label>
+<label>{{t "mrmRetention.colType"}}
+<select name="tag_type">
+<option value="All">All (Default Policy Tag)</option>
+<option value="Personal">Personal Tag</option>
+<option value="Category">Category Tag</option>
+<option value="Inbox">Inbox (RPT)</option>
+<option value="SentItems">Sent Items (RPT)</option>
+<option value="DeletedItems">Deleted Items (RPT)</option>
+<option value="JunkEmail">Junk Email (RPT)</option>
+<option value="Drafts">Drafts (RPT)</option>
+<option value="Archive">Archive (RPT)</option>
+</select></label>
+<label>{{t "mrmRetention.colCategory"}} <input type="text" name="category_name" placeholder="Legal / Tax / Urgent"></label>
+<label>{{t "mrmRetention.colDays"}} <input type="number" name="retention_days" min="0" value="365" required></label>
+<label>{{t "mrmRetention.colAction"}}
+<select name="action">
+<option value="MoveToArchive">MoveToArchive</option>
+<option value="MoveToDeletedItems">MoveToDeletedItems</option>
+<option value="DeleteAndAllowRecovery">DeleteAndAllowRecovery</option>
+<option value="PermanentlyDelete">PermanentlyDelete</option>
+<option value="MarkAsPastRetentionLimit">MarkAsPastRetentionLimit</option>
+<option value="None">None (Never)</option>
+</select></label>
+<label class="check"><input type="checkbox" name="is_visible" value="1" checked> {{t "mrmRetention.visible"}}</label>
+<button type="submit">{{t "mrmRetention.addTag"}}</button>
+</form>
+{{end}}
+{{end}}
+</div>{{end}}
+
+{{define "mrm-policies-panel"}}<div id="mrm-policies-panel">
+{{template "notice" .Notice}}
+{{with index .ReadFailed "policies"}}<p class="error">{{t .}}</p>{{else}}
+<table class="grid">
+<thead><tr><th>{{t "mrmRetention.colName"}}</th><th>{{t "mrmRetention.colDesc"}}</th><th>{{t "mrmRetention.colTags"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Policies}}<tr>
+<td><strong>{{.Name}}</strong>{{if .IsDefaultTemplate}} <span class="badge">template</span>{{end}}</td>
+<td>{{.Description}}</td>
+<td>{{range .Tags}}<span class="badge">{{.Name}} ({{.Action}} {{.RetentionDays}}d)</span> {{end}}</td>
+<td class="actions">{{if $.CanWrite}}
+<form hx-post="/admin/ui/mrm/policies/{{.ID}}/delete" hx-target="#mrm-policies-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="secondary danger">{{t "mrmRetention.delete"}}</button></form>
+{{end}}</td>
+</tr>
+{{else}}<tr><td colspan="4" class="empty">{{t "mrmRetention.noPolicies"}}</td></tr>{{end}}
+</tbody>
+</table>
+{{if .CanWrite}}
+<form class="form-grid" hx-post="/admin/ui/mrm/policies" hx-target="#mrm-policies-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "mrmRetention.colName"}} <input type="text" name="name" required></label>
+<label>{{t "mrmRetention.colDesc"}} <input type="text" name="description"></label>
+<div class="checks">
+{{range .Tags}}<label class="check"><input type="checkbox" name="tag_ids" value="{{.ID}}"> {{.Name}} ({{.TagType}})</label>
+{{end}}
+</div>
+<button type="submit">{{t "mrmRetention.addPolicy"}}</button>
+</form>
+{{end}}
+{{end}}
+</div>{{end}}
+
+{{define "mrm-runs-panel"}}<div id="mrm-runs-panel">
+{{template "notice" .Notice}}
+{{if .CanWrite}}
+<form class="create-form" hx-post="/admin/ui/mrm/run" hx-target="#mrm-runs-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="check"><input type="checkbox" name="dry_run" value="1"> {{t "mrmRetention.dryRun"}}</label>
+<button type="submit">{{t "mrmRetention.runNow"}}</button>
+</form>
+{{end}}
+{{with index .ReadFailed "runs"}}<p class="error">{{t .}}</p>{{else}}
+<table class="grid">
+<thead><tr><th>ID</th><th>{{t "mrmRetention.colTrigger"}}</th><th>{{t "mrmRetention.colStatus"}}</th><th>{{t "mrmRetention.colScanned"}}</th><th>{{t "mrmRetention.colArchived"}}</th><th>{{t "mrmRetention.colDeleted"}}</th><th>{{t "mrmRetention.colErrors"}}</th></tr></thead>
+<tbody>
+{{range .Runs}}<tr>
+<td><code>{{.ID}}</code></td>
+<td>{{.TriggerType}} ({{.TriggeredBy}})</td>
+<td><span class="badge">{{.Status}}</span>{{if .DryRun}} <span class="badge">dry-run</span>{{end}}</td>
+<td>{{.MailboxesScanned}} ({{.ItemsEvaluated}})</td>
+<td>{{.ItemsArchived}}</td>
+<td>{{.ItemsMovedDeleted}} / {{.ItemsSoftDeleted}} / {{.ItemsPurged}}</td>
+<td>{{.ErrorCount}}</td>
+</tr>
+{{else}}<tr><td colspan="7" class="empty">{{t "mrmRetention.noRuns"}}</td></tr>{{end}}
+</tbody>
+</table>
+{{end}}
+</div>{{end}}

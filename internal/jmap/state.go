@@ -53,7 +53,8 @@ func recordChange(st *objectstore.Store, entityType, entityID, op string) {
 }
 
 func handleChangesBase(ctx *methodCtx, args map[string]any, entityType string) (string, any, *SetError) {
-	st, serr := ctx.srv.openStoreForAccount(ctx.caller, asString(args["accountId"]))
+	reqAcct := asString(args["accountId"])
+	st, serr := ctx.srv.openStoreForAccount(ctx.caller, reqAcct)
 	if serr != nil {
 		return "", nil, serr
 	}
@@ -74,7 +75,7 @@ func handleChangesBase(ctx *methodCtx, args map[string]any, entityType string) (
 		newState = "0"
 	}
 	return entityType + "/changes", map[string]any{
-		"accountId":      ctx.caller.accountID,
+		"accountId":      resolvedAccountID(ctx.caller, reqAcct),
 		"oldState":       oldState,
 		"newState":       newState,
 		"hasMoreChanges": more,

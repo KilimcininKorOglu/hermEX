@@ -64,6 +64,20 @@ type createFolderResponse struct {
 	Messages []folderResponseMessage `xml:"ResponseMessages>CreateFolderResponseMessage"`
 }
 
+func validateCreateFolderTarget(refs folderRefs, caller string) (folderTarget, string) {
+	targets := resolveTargets(refs)
+	if len(targets) == 0 {
+		return folderTarget{}, "ErrorInvalidRequest"
+	}
+	if !targets[0].ok {
+		return folderTarget{}, targets[0].code
+	}
+	if targets[0].archOwner != "" && !sameCaller(targets[0].archOwner, caller) {
+		return folderTarget{}, "ErrorAccessDenied"
+	}
+	return targets[0], ""
+}
+
 // handleCreateFolder answers CreateFolder: it creates each requested folder under
 // the parent (the IPM subtree root maps to a top-level folder).
 func (s *Server) handleCreateFolder(w http.ResponseWriter, inner []byte, sess *session) {
@@ -72,36 +86,37 @@ func (s *Server) handleCreateFolder(w http.ResponseWriter, inner []byte, sess *s
 		s.soapFault(w, "ErrorInvalidRequest", "CreateFolder: invalid request", err)
 		return
 	}
-	targets := resolveTargets(req.ParentFolderID)
-	if len(targets) == 0 {
-		writeResponse(w, createFolderResponse{Messages: []folderResponseMessage{folderError("ErrorInvalidRequest")}})
+	target, code := validateCreateFolderTarget(req.ParentFolderID, sess.user)
+	if code != "" {
+		writeResponse(w, createFolderResponse{Messages: []folderResponseMessage{folderError(code)}})
 		return
 	}
-	if !targets[0].ok {
-		writeResponse(w, createFolderResponse{Messages: []folderResponseMessage{folderError(targets[0].code)}})
+	if target.mailbox == publicMailboxToken {
+		s.handleCreatePublicFolder(w, sess, target, req.Folders.Folders)
 		return
 	}
-	if targets[0].mailbox == publicMailboxToken {
-		s.handleCreatePublicFolder(w, sess, targets[0], req.Folders.Folders)
-		return
-	}
-	parentFID := targets[0].fid
+	parentFID := target.fid
 	var parent *int64
 	if parentFID != mapi.PrivateFIDIPMSubtree && parentFID != mapi.PrivateFIDRoot {
 		p := parentFID
 		parent = &p
 	}
-
-	st, err := objectstore.OpenExisting(sess.mailbox)
-	if err != nil {
-		s.soapFault(w, "ErrorInternalServerError", "an internal error occurred", err)
+	cache := s.newStoreCache()
+	defer cache.closeAll()
+	st, _, isOwn, openCode := cache.openTarget(sess, target)
+	if openCode != "" {
+		writeResponse(w, createFolderResponse{Messages: []folderResponseMessage{folderError(openCode)}})
 		return
 	}
-	defer closeStore(st)
+	if !isOwn {
+		writeResponse(w, createFolderResponse{Messages: []folderResponseMessage{folderError("ErrorAccessDenied")}})
+		return
+	}
+	idMailbox := delegatedMailbox(target, isOwn)
 
 	var msgs []folderResponseMessage
 	for _, f := range req.Folders.Folders {
-		msgs = append(msgs, createOneFolder(st, parentFID, parent, f))
+		msgs = append(msgs, createOneFolder(st, parentFID, parent, idMailbox, f))
 	}
 	writeResponse(w, createFolderResponse{Messages: msgs})
 }
@@ -149,7 +164,7 @@ func (s *Server) createOnePublicFolder(caller string, parentFID int64, f newFold
 
 // createOneFolder creates one requested folder under the parent. parent is nil
 // for a top-level folder.
-func createOneFolder(st *objectstore.Store, parentFID int64, parent *int64, f newFolderXML) folderResponseMessage {
+func createOneFolder(st *objectstore.Store, parentFID int64, parent *int64, idMailbox string, f newFolderXML) folderResponseMessage {
 	if f.DisplayName == "" {
 		return folderError("ErrorInvalidRequest")
 	}
@@ -174,7 +189,7 @@ func createOneFolder(st *objectstore.Store, parentFID int64, parent *int64, f ne
 	if err != nil {
 		return folderError("ErrorInternalServerError")
 	}
-	return createdFolder(oxews.FolderInput{FolderID: fid, DisplayName: f.DisplayName, Class: class})
+	return createdFolder(oxews.FolderInput{FolderID: fid, ParentID: &parentFID, DisplayName: f.DisplayName, Class: class, Mailbox: idMailbox})
 }
 
 // createSearchFolder creates a search folder and gives it the criteria its
@@ -357,8 +372,15 @@ type updateFolderRequest struct {
 type folderChange struct {
 	folderRefs
 	Updates struct {
-		Sets []setFolderField `xml:"SetFolderField"`
+		Sets    []setFolderField    `xml:"SetFolderField"`
+		Deletes []deleteFolderField `xml:"DeleteFolderField"`
 	} `xml:"Updates"`
+}
+
+type deleteFolderField struct {
+	FieldURI struct {
+		URI string `xml:"FieldURI,attr"`
+	} `xml:"FieldURI"`
 }
 
 // setFolderField carries a FieldURI and the new value inside a <Folder>. v1
@@ -372,8 +394,10 @@ type setFolderField struct {
 	// Folder is the folder element carrying the new value, whichever kind it is
 	// (a calendar's permissions arrive in a t:CalendarFolder).
 	Folder struct {
-		DisplayName   *string              `xml:"DisplayName"`
-		PermissionSet *oxews.PermissionSet `xml:"PermissionSet"`
+		DisplayName   *string                 `xml:"DisplayName"`
+		PermissionSet *oxews.PermissionSet    `xml:"PermissionSet"`
+		PolicyTag     *oxews.RetentionTagType `xml:"PolicyTag"`
+		ArchiveTag    *oxews.RetentionTagType `xml:"ArchiveTag"`
 	} `xml:",any"`
 }
 
@@ -429,11 +453,14 @@ func (s *Server) updateOneFolder(cache *storeCache, sess *session, ch folderChan
 			return msg
 		}
 	}
+	if msg, ok := s.applyFolderRetentionChange(st, sess.user, fid, ch); !ok {
+		return msg
+	}
 	return folderOKFor(fid, targets[0].mailbox)
 }
 
 func openFolderForUpdate(cache *storeCache, sess *session, target folderTarget) (*objectstore.Store, bool, string) {
-	st, _, isOwn, code := cache.open(sess, target.mailbox)
+	st, _, isOwn, code := cache.openTarget(sess, target)
 	if code == codePublicAbsent {
 		return nil, false, "ErrorFolderNotFound"
 	}

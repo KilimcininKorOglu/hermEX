@@ -29,6 +29,7 @@ func (s *Server) mcpServerForRequest(r *http.Request) *mcp.Server {
 	s.registerDLPMCPTools(srv, sess)
 	s.registerOABMCPTools(srv, sess)
 	s.registerComplianceMCPTools(srv, sess)
+	s.registerMRMMCPTools(srv, sess)
 	s.registerSystemMCPTools(srv, sess)
 	s.registerAuditMCPTools(srv, sess)
 	s.registerOperatorMCPTools(srv, sess)

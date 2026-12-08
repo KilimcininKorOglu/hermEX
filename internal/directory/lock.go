@@ -52,6 +52,8 @@ const (
 	// LockBackupScheduler guards the scheduled backup loop so only one admin
 	// pod runs a due backup policy at a time.
 	LockBackupScheduler = "hermex_backup_scheduler"
+	// LockMRMSweep guards the Messaging Records Management assistant loop.
+	LockMRMSweep = "hermex_mrm_sweep"
 )
 
 // NodeLockName scopes an advisory lock base name by backend node ID while keeping

@@ -135,6 +135,18 @@ type aclTarget struct {
 // in, covering both the caller's own folders and public folders. ownPrivate marks a
 // folder in the caller's own mailbox, the directory already established the caller
 // owns it, so they hold full rights there regardless of any stored permission row.
+func (c *conn) resolveStoreACLFolder(st *objectstore.Store, name string, ownPrivate bool) *aclFolder {
+	tree, err := loadFolderTree(st)
+	if err != nil {
+		return nil
+	}
+	node, found := tree.resolve(name)
+	if !found {
+		return nil
+	}
+	return &aclFolder{st: st, fid: node.info.ID, ownPrivate: ownPrivate}
+}
+
 func (c *conn) resolveACLFolder(name string) *aclFolder {
 	if sub, isPub := isPublicName(name); isPub {
 		if nodeID, domain, remote := c.remotePubNodeID(); remote {
@@ -150,15 +162,14 @@ func (c *conn) resolveACLFolder(name string) *aclFolder {
 		}
 		return &aclFolder{st: c.pubStore, fid: m.info.ID, ownPrivate: false}
 	}
-	tree, err := loadFolderTree(c.st)
-	if err != nil {
-		return nil
+	if sub, isArch := isArchiveName(name); isArch {
+		st, _, ok := c.openArchive()
+		if !ok {
+			return nil
+		}
+		return c.resolveStoreACLFolder(st, sub, true)
 	}
-	node, found := tree.resolve(name)
-	if !found {
-		return nil
-	}
-	return &aclFolder{st: c.st, fid: node.info.ID, ownPrivate: true}
+	return c.resolveStoreACLFolder(c.st, name, true)
 }
 
 // cmdMyRights handles MYRIGHTS <mailbox>: the caller's effective rights on it.

@@ -260,6 +260,22 @@
 </section>
 
 <section class="card">
+{{template "card-head" (dict "Icon" "clock" "Title" "mrmRetention.domainTitle" "Desc" "mrmRetention.domainDesc")}}
+{{with index .ReadFailed "retention"}}<p class="error">{{t .}}</p>{{else}}
+<form class="create-form" hx-put="/admin/ui/domains/{{.Domain.ID}}/retention-policy" hx-target="#user-status" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "mrmRetention.policyLabel"}}
+<select name="retention_policy_id">
+<option value="0">{{t "mrmRetention.noneAssigned"}}</option>
+{{range .RetentionPolicies}}<option value="{{.ID}}"{{if eq .ID $.Domain.DefaultRetentionPolicyID}} selected{{end}}>{{.Name}}</option>
+{{end}}
+</select></label>
+<button type="submit">{{t "mrmRetention.savePolicy"}}</button>
+</form>
+{{end}}
+</section>
+
+<section class="card">
 {{template "card-head" (dict "Icon" "sliders-horizontal" "Title" "domainDetail.overrideTitle" "Desc" "domainDetail.overrideDesc")}}
 {{with index .ReadFailed "override"}}<p class="error">{{t .}}</p>{{else}}
 <form hx-put="/admin/ui/domains/{{.Domain.ID}}/createdefaults" hx-target="#user-status" hx-swap="outerHTML"

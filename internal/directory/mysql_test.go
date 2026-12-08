@@ -191,6 +191,7 @@ var cleanTableNames = []string{
 	"antispam_artifacts", "oab_files", "notify_events", "acme_storage",
 	"alert_events", "alert_rule_targets", "alert_rules", "alert_targets", "observability_settings",
 	"backup_runs", "backup_policies", "backup_targets",
+	"mrm_settings", "mrm_runs", "retention_policy_tags", "retention_policies", "retention_tags",
 	"servers",
 }
 

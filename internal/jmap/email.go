@@ -148,7 +148,8 @@ func loadOneEmailSummary(st *objectstore.Store, fid int64, uid uint32) (emailSum
 }
 
 func handleEmailGet(ctx *methodCtx, args map[string]any) (string, any, *SetError) {
-	st, serr := ctx.srv.openStoreForAccount(ctx.caller, asString(args["accountId"]))
+	reqAcct := asString(args["accountId"])
+	st, serr := ctx.srv.openStoreForAccount(ctx.caller, reqAcct)
 	if serr != nil {
 		return "", nil, serr
 	}
@@ -169,7 +170,7 @@ func handleEmailGet(ctx *methodCtx, args map[string]any) (string, any, *SetError
 		list = append(list, serializeEmail(summaries[i], props, fetchText || fetchAll, fetchHTML || fetchAll))
 	}
 	return "Email/get", map[string]any{
-		"accountId": ctx.caller.accountID,
+		"accountId": resolvedAccountID(ctx.caller, reqAcct),
 		"state":     stateToken(st, "Email"),
 		"list":      list,
 		"notFound":  nonNilStrings(notFound),
@@ -305,7 +306,7 @@ func buildBodyValues(pm parsedMessage, wantText, wantHTML bool) map[string]any {
 
 func extractHeaderField(pm parsedMessage, prop string) any {
 	rawSpec := strings.TrimPrefix(prop, "header:")
-	name := strings.SplitN(rawSpec, ":", 2)[0]
+	name, _, _ := strings.Cut(rawSpec, ":")
 	vals := pm.headers[textproto.CanonicalMIMEHeaderKey(name)]
 	if strings.Contains(rawSpec, ":all") {
 		return nonNilStrings(vals)
@@ -328,7 +329,8 @@ func handleEmailChanges(ctx *methodCtx, args map[string]any) (string, any, *SetE
 }
 
 func handleEmailParse(ctx *methodCtx, args map[string]any) (string, any, *SetError) {
-	st, serr := ctx.srv.openStoreForAccount(ctx.caller, asString(args["accountId"]))
+	reqAcct := asString(args["accountId"])
+	st, serr := ctx.srv.openStoreForAccount(ctx.caller, reqAcct)
 	if serr != nil {
 		return "", nil, serr
 	}
@@ -355,7 +357,7 @@ func handleEmailParse(ctx *methodCtx, args map[string]any) (string, any, *SetErr
 		parsed[blobIDs[i]] = serializeEmail(em, props, fetchText, fetchHTML)
 	}
 	return "Email/parse", map[string]any{
-		"accountId":   ctx.caller.accountID,
+		"accountId":   resolvedAccountID(ctx.caller, reqAcct),
 		"parsed":      parsed,
 		"notParsable": nonNilStrings(notParsable),
 		"notFound":    nonNilStrings(notFound),

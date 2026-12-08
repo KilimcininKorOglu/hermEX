@@ -50,7 +50,8 @@ func buildThreads(st *objectstore.Store) (map[string][]string, error) {
 }
 
 func handleThreadGet(ctx *methodCtx, args map[string]any) (string, any, *SetError) {
-	st, serr := ctx.srv.openStoreForAccount(ctx.caller, asString(args["accountId"]))
+	reqAcct := asString(args["accountId"])
+	st, serr := ctx.srv.openStoreForAccount(ctx.caller, reqAcct)
 	if serr != nil {
 		return "", nil, serr
 	}
@@ -78,7 +79,7 @@ func handleThreadGet(ctx *methodCtx, args map[string]any) (string, any, *SetErro
 		}
 	}
 	return "Thread/get", map[string]any{
-		"accountId": ctx.caller.accountID,
+		"accountId": resolvedAccountID(ctx.caller, reqAcct),
 		"state":     stateToken(st, "Thread"),
 		"list":      list,
 		"notFound":  nonNilStrings(notFound),

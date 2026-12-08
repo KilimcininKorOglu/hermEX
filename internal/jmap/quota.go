@@ -2,10 +2,13 @@ package jmap
 
 import "hermex/internal/objectstore"
 
-func buildQuotas(ctx *methodCtx, st *objectstore.Store) []map[string]any {
+func buildQuotas(ctx *methodCtx, st *objectstore.Store, acctID string) []map[string]any {
 	usedBytes, err := st.MailboxSize()
 	if err != nil {
 		usedBytes = 0
+	}
+	if ctx.caller.archiveAccountID != "" && acctID == ctx.caller.archiveAccountID {
+		return buildArchiveQuota(usedBytes, ctx.caller.archiveQuotaBytes)
 	}
 	limits, err := st.GetQuota()
 	hardBytes := int64(0)
@@ -52,13 +55,15 @@ func buildQuotas(ctx *methodCtx, st *objectstore.Store) []map[string]any {
 }
 
 func handleQuotaGet(ctx *methodCtx, args map[string]any) (string, any, *SetError) {
-	st, serr := ctx.srv.openStoreForAccount(ctx.caller, asString(args["accountId"]))
+	reqAcct := asString(args["accountId"])
+	st, serr := ctx.srv.openStoreForAccount(ctx.caller, reqAcct)
 	if serr != nil {
 		return "", nil, serr
 	}
 	defer closeStoreLogged(ctx.srv, st)
 
-	all := buildQuotas(ctx, st)
+	acctID := resolvedAccountID(ctx.caller, reqAcct)
+	all := buildQuotas(ctx, st, acctID)
 	reqIDs := stringSlice(args["ids"])
 	var list []map[string]any
 	var nf []string
@@ -81,7 +86,7 @@ func handleQuotaGet(ctx *methodCtx, args map[string]any) (string, any, *SetError
 		list = []map[string]any{}
 	}
 	return "Quota/get", map[string]any{
-		"accountId": ctx.caller.accountID,
+		"accountId": acctID,
 		"state":     stateToken(st, "Quota"),
 		"list":      list,
 		"notFound":  nonNilStrings(nf),
@@ -93,13 +98,15 @@ func handleQuotaChanges(ctx *methodCtx, args map[string]any) (string, any, *SetE
 }
 
 func handleQuotaQuery(ctx *methodCtx, args map[string]any) (string, any, *SetError) {
-	st, serr := ctx.srv.openStoreForAccount(ctx.caller, asString(args["accountId"]))
+	reqAcct := asString(args["accountId"])
+	st, serr := ctx.srv.openStoreForAccount(ctx.caller, reqAcct)
 	if serr != nil {
 		return "", nil, serr
 	}
 	defer closeStoreLogged(ctx.srv, st)
 
-	all := buildQuotas(ctx, st)
+	acctID := resolvedAccountID(ctx.caller, reqAcct)
+	all := buildQuotas(ctx, st, acctID)
 	ids := make([]string, len(all))
 	for i := range all {
 		ids[i] = asString(all[i]["id"])
@@ -107,7 +114,7 @@ func handleQuotaQuery(ctx *methodCtx, args map[string]any) (string, any, *SetErr
 	pos := max(asInt(args["position"], 0), 0)
 	limit := asInt(args["limit"], len(ids))
 	return "Quota/query", map[string]any{
-		"accountId":           ctx.caller.accountID,
+		"accountId":           acctID,
 		"queryState":          stateToken(st, "Quota"),
 		"canCalculateChanges": true,
 		"position":            pos,
@@ -117,14 +124,15 @@ func handleQuotaQuery(ctx *methodCtx, args map[string]any) (string, any, *SetErr
 }
 
 func handleQuotaQueryChanges(ctx *methodCtx, args map[string]any) (string, any, *SetError) {
-	st, serr := ctx.srv.openStoreForAccount(ctx.caller, asString(args["accountId"]))
+	reqAcct := asString(args["accountId"])
+	st, serr := ctx.srv.openStoreForAccount(ctx.caller, reqAcct)
 	if serr != nil {
 		return "", nil, serr
 	}
 	defer closeStoreLogged(ctx.srv, st)
 
 	return "Quota/queryChanges", map[string]any{
-		"accountId":     ctx.caller.accountID,
+		"accountId":     resolvedAccountID(ctx.caller, reqAcct),
 		"oldQueryState": asString(args["sinceQueryState"]),
 		"newQueryState": stateToken(st, "Quota"),
 		"removed":       []string{},

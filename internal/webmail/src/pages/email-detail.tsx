@@ -35,6 +35,7 @@ import {
   CalendarClock,
   CalendarX,
   ChevronDown,
+  HardDrive,
   type LucideIcon,
 } from "lucide-react"
 import { SnoozePopover } from "@/components/snooze-popover"
@@ -97,7 +98,7 @@ import {
 } from "@/utils/emailDetail"
 import { cn } from "@/lib/utils"
 import api, { folderLabel } from "@/utils/api"
-import type { MailAuth, MeetingInvite, MeetingResponse, RsvpOptions, AttachmentInfo, Mail as MailMessage, Note } from "@/utils/api"
+import type { MailAuth, MeetingInvite, MeetingResponse, RetentionPolicyResponse, RsvpOptions, AttachmentInfo, Mail as MailMessage, Note } from "@/utils/api"
 import * as smimeStore from "@/utils/smime"
 import { hasIdentity as hasBrowserSmime } from "@/utils/smimeIdentity"
 import * as openpgpStore from "@/utils/openpgp"
@@ -303,12 +304,20 @@ function useReaderPrefs() {
   // settings (reference SettingsFilePreviewerWidget). Preview defaults on.
   const [filePreview, setFilePreview] = useState(true)
   const [pdfZoom, setPdfZoom] = useState("page-width")
+  const [archiveEnabled, setArchiveEnabled] = useState(false)
+  const [retentionPolicy, setRetentionPolicy] = useState<RetentionPolicyResponse | null>(null)
   // The cap itself is the operator's, served with the appearance settings. The
   // fallback here only covers the moment before that request answers.
   const [previewMaxBytes, setPreviewMaxBytes] = useState(FALLBACK_PREVIEW_MAX_BYTES)
 
   useEffect(() => {
     let cancelled = false
+    api.getArchiveStatus()
+      .then((st) => { if (!cancelled) setArchiveEnabled(Boolean(st.enabled)) })
+      .catch(() => {})
+    api.getRetentionTags()
+      .then((pol) => { if (!cancelled) setRetentionPolicy(pol) })
+      .catch(() => {})
     api.getCategories()
       .then((res) => {
         if (cancelled) return
@@ -339,7 +348,7 @@ function useReaderPrefs() {
     return () => { cancelled = true }
   }, [])
 
-  return { categoryColors, copyFolders, omitOriginal, showItemData, filePreview, pdfZoom, previewMaxBytes }
+  return { categoryColors, copyFolders, omitOriginal, showItemData, filePreview, pdfZoom, previewMaxBytes, archiveEnabled, retentionPolicy }
 }
 
 type ReaderPrefs = ReturnType<typeof useReaderPrefs>
@@ -886,13 +895,38 @@ function useMessageActions(email: EmailDetail | null, setEmail: (email: EmailDet
     toast.success(t("emailDetail.copiedTo", { folder: label }))
   })
 
+  const handleMoveToOnlineArchive = () => run("inbox.moveToOnlineArchiveFailed", async (m) => {
+    await api.moveToArchive([m.id])
+    toast.success(t("inbox.movedToOnlineArchive", { count: "1" }))
+    navigate("/inbox")
+  })
+
+  const handleSetRetention = async (policyTag?: string | null, archiveTag?: string | null, clear?: boolean) => {
+    if (!email) return
+    try {
+      const res = await api.setMessageRetention(email.id, { policyTag, archiveTag, clear })
+      setEmail({
+        ...email,
+        policyTag: res.policyTag,
+        retentionDays: res.retentionDays,
+        retentionDate: res.retentionDate,
+        archiveTag: res.archiveTag,
+        archiveDate: res.archiveDate,
+      })
+      toast.success(t("retention.updated"))
+    } catch {
+      toast.error(t("retention.updateFailed"))
+    }
+  }
+
   const copyAddr = (addr: string) => copyToClipboard(t, addr, "emailDetail.emailCopied")
   const copyAddrs = (addrs: string[]) => copyToClipboard(t, addrs.join(", "), "emailDetail.recipientsCopied")
 
   return {
     handleDelete, handleRecall, handleRecover, handleSnooze, handleUnsnooze,
     handleReply, handleReplyAll, handleForward, handleMarkUnread,
-    handleFollowup, addLabel, removeLabel, exportEML, exportICS, handleMove, handleCopy, copyAddr, copyAddrs,
+    handleFollowup, addLabel, removeLabel, exportEML, exportICS, handleMove, handleCopy,
+    handleMoveToOnlineArchive, handleSetRetention, copyAddr, copyAddrs,
   }
 }
 
@@ -952,7 +986,7 @@ export function EmailDetailPage({ id: propId, embedded }: { id?: string; embedde
         />
       </div>
       <div className="rounded-lg border bg-card">
-        <MessageHeader email={email} categoryColors={prefs.categoryColors} actions={actions} />
+        <MessageHeader email={email} categoryColors={prefs.categoryColors} retentionPolicy={prefs.retentionPolicy} actions={actions} />
         {/* A note links to its mail by the Message-ID; a mail without one
             cannot carry a note, so the panel is not offered. */}
         {email.annotatable && <NotesPanel notes={message.notes} editor={notes} />}
@@ -1091,6 +1125,11 @@ function SecondaryActions({ email, actions, prefs, hasInvite, onItemData }: {
       </IconAction>
       <FolderMenu title={t("emailDetail.moveToFolder")} icon={<FolderInput className="h-5 w-5" />} custom={[]} onPick={actions.handleMove} />
       <FolderMenu title={t("emailDetail.copyToFolder")} icon={<Copy className="h-5 w-5" />} custom={prefs.copyFolders} onPick={actions.handleCopy} />
+      {prefs.archiveEnabled && (
+        <IconAction title={t("inbox.moveToOnlineArchive")} onClick={actions.handleMoveToOnlineArchive}>
+          <HardDrive className="h-5 w-5" />
+        </IconAction>
+      )}
       <IconAction title={t("emailDetail.exportEML")} onClick={actions.exportEML}>
         <Download className="h-5 w-5" />
       </IconAction>
@@ -1212,9 +1251,10 @@ function FolderMenu({ title, icon, custom, onPick }: {
 
 // MessageHeader shows the subject, the sender, the recipients, the date and
 // the category labels.
-function MessageHeader({ email, categoryColors, actions }: {
+function MessageHeader({ email, categoryColors, retentionPolicy, actions }: {
   email: EmailDetail
   categoryColors: Record<string, string>
+  retentionPolicy: RetentionPolicyResponse | null
   actions: MessageActions
 }) {
   const { t } = useI18n()
@@ -1265,6 +1305,7 @@ function MessageHeader({ email, categoryColors, actions }: {
           ))}
           <div className="mt-1 text-sm text-muted-foreground" title={formatAbsolute(email.date)}>{formatWhen(email.date, t)}</div>
           <LabelBar labels={email.labels} categoryColors={categoryColors} actions={actions} />
+          <RetentionBar email={email} policy={retentionPolicy} onSet={actions.handleSetRetention} />
         </div>
       </div>
     </div>
@@ -1389,6 +1430,52 @@ function MailAuthBadge({ auth }: { auth?: MailAuth }) {
 }
 
 // LabelBar lists the message's category labels and adds one inline.
+function RetentionBar({ email, policy, onSet }: {
+  email: EmailDetail
+  policy: RetentionPolicyResponse | null
+  onSet: (policyTag?: string | null, archiveTag?: string | null, clear?: boolean) => Promise<void>
+}) {
+  const { t } = useI18n()
+  const tags = policy?.tags ?? []
+  const personalRetentionTags = tags.filter((tag) => tag.isVisible && tag.action !== "MoveToArchive")
+  const hasInfo = Boolean(email.retentionDate || email.archiveDate || email.policyTag || policy?.hold || personalRetentionTags.length > 0)
+  if (!hasInfo) return null
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+      {policy?.hold && (
+        <Badge variant="outline" className="border-amber-500/40 text-amber-600 dark:text-amber-400">
+          {t("retention.activeHold")}
+        </Badge>
+      )}
+      {email.retentionDate && (
+        <Badge variant="outline">
+          {t("retention.expiresOn", { date: email.retentionDate.slice(0, 10) })}
+        </Badge>
+      )}
+      {email.archiveDate && (
+        <Badge variant="outline">
+          {t("retention.archivesOn", { date: email.archiveDate.slice(0, 10) })}
+        </Badge>
+      )}
+      {personalRetentionTags.length > 0 && (
+        <select
+          aria-label={t("retention.selectMessageTag")}
+          className="h-6 rounded border bg-background px-1.5 text-xs text-foreground"
+          value={email.policyTag ?? ""}
+          onChange={(e) => void onSet(e.target.value || "", undefined, false)}
+        >
+          <option value="">{t("retention.inherit")}</option>
+          {personalRetentionTags.map((tag) => (
+            <option key={tag.guid} value={tag.guid}>
+              {tag.name} ({tag.retentionDays > 0 ? t("retention.daysUnit", { days: String(tag.retentionDays) }) : t("retention.neverExpire")})
+            </option>
+          ))}
+        </select>
+      )}
+    </div>
+  )
+}
+
 function LabelBar({ labels, categoryColors, actions }: {
   labels: string[]
   categoryColors: Record<string, string>

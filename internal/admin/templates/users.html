@@ -37,6 +37,7 @@
 <label>{{t "users.storageQuota"}}{{template "help" "help.quota.storage"}} <input type="number" name="storagemb" min="0" value="{{.StorageMB}}"></label>
 <label>{{t "users.receiveQuota"}}{{template "help" "help.quota.receive"}} <input type="number" name="receivemb" min="0" value="{{.ReceiveMB}}"></label>
 <label>{{t "users.sendQuota"}}{{template "help" "help.quota.send"}} <input type="number" name="sendmb" min="0" value="{{.SendMB}}"></label>
+<label>{{t "onlineArchive.quotaMB"}} <input type="number" name="archive_quotamb" min="0" value="{{.ArchiveMB}}"></label>
 </div>
 <div>
 <p class="field-label">{{t "users.allowedProtocols"}}</p>
@@ -49,6 +50,7 @@
 <label class="check"><input type="checkbox" name="dav"{{if .DAV}} checked{{end}}> DAV</label>
 <label class="check"><input type="checkbox" name="sieve"{{if .Sieve}} checked{{end}}> Sieve</label>
 <label class="check"><input type="checkbox" name="jmap"{{if .JMAP}} checked{{end}}> JMAP</label>
+<label class="check"><input type="checkbox" name="archive_enabled"{{if .ArchiveEn}} checked{{end}}> {{t "onlineArchive.enable"}}</label>
 </div>
 </div>
 </div>{{end}}

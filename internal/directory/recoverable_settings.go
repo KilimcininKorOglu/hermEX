@@ -52,15 +52,17 @@ func (d *SQLDirectory) SetRecoverableSettings(s RecoverableSettings) error {
 	return err
 }
 
-// AllMaildirs returns every user's mailbox directory, skipping accounts without one
-// (contacts and similar non-login users carry an empty maildir).
+// AllMaildirs returns every user's primary and archive mailbox directories,
+// skipping accounts without one (contacts and similar non-login users carry an
+// empty maildir).
 func (d *SQLDirectory) AllMaildirs() (out []string, err error) {
-	return d.queryAllMaildirs(`SELECT maildir FROM users WHERE maildir <> ''`)
+	return d.queryAllMaildirs(`SELECT maildir FROM users WHERE maildir <> '' UNION SELECT archive_maildir FROM users WHERE archive_maildir <> ''`)
 }
 
-// AllMaildirsByHomeserver returns non-empty mailbox paths belonging to nodeID.
+// AllMaildirsByHomeserver returns non-empty primary and archive mailbox paths
+// belonging to nodeID.
 func (d *SQLDirectory) AllMaildirsByHomeserver(nodeID int) (out []string, err error) {
-	return d.queryAllMaildirs(`SELECT maildir FROM users WHERE maildir <> '' AND homeserver = ?`, nodeID)
+	return d.queryAllMaildirs(`SELECT maildir FROM users WHERE maildir <> '' AND homeserver = ? UNION SELECT archive_maildir FROM users WHERE archive_maildir <> '' AND homeserver = ?`, nodeID, nodeID)
 }
 
 func (d *SQLDirectory) queryAllMaildirs(q string, args ...any) (out []string, err error) {

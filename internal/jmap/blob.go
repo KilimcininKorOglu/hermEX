@@ -56,7 +56,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.writeJSONStatus(w, http.StatusCreated, map[string]any{
-		"accountId": c.accountID,
+		"accountId": resolvedAccountID(c, acctID),
 		"blobId":    rec.BlobID,
 		"type":      rec.MediaType,
 		"size":      rec.SizeBytes,

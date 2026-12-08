@@ -18,6 +18,11 @@ export interface EmailDetail {
   followupColor?: number
   followupDue?: string
   labels: string[]
+  policyTag?: string
+  retentionDays?: number
+  retentionDate?: string
+  archiveTag?: string
+  archiveDate?: string
   attachments: AttachmentInfo[]
   folder: string
   smimeSigned?: boolean
@@ -89,6 +94,11 @@ export function emailDetailOf(result: Mail, view: BodyView): EmailDetail {
     followupColor: result.followupColor,
     followupDue: result.followupDue,
     labels: result.labels ?? [],
+    policyTag: result.policyTag,
+    retentionDays: result.retentionDays,
+    retentionDate: result.retentionDate,
+    archiveTag: result.archiveTag,
+    archiveDate: result.archiveDate,
     attachments: result.attachments ?? [],
     folder: result.folder ?? "",
     smimeSigned: view.smimeSigned,

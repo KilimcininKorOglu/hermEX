@@ -148,6 +148,7 @@ var contractSeedSQL = map[string]string{
 	"servers":             `INSERT IGNORE INTO servers (id, name, hostname, enabled, is_default, weight, notes, updated_at) VALUES (0, 'primary', 'localhost', 1, 1, 100, 'Default local pod', UNIX_TIMESTAMP())`,
 	"moderation_settings": `INSERT IGNORE INTO moderation_settings (id, default_expire_hours, updated_at) VALUES (1, 48, 0)`,
 	"audit_settings":      `INSERT IGNORE INTO audit_settings (id) VALUES (1)`,
+	"mrm_settings":        `INSERT IGNORE INTO mrm_settings (id, enabled, interval_minutes, batch_size, dry_run, updated_at) VALUES (1, 1, 60, 500, 0, 0)`,
 }
 
 var contractSchemaOnce sync.Once
@@ -355,6 +356,10 @@ func buildContractHooks(hits map[string]int) OperatorHooks {
 			hits["backup_db"]++
 			return fmt.Sprintf("backedup-db:%t:%s", includeLogs, output), nil
 		},
+		RunMRM: func(actor string, dryRun *bool) (directory.MRMRun, error) {
+			hits["run_mrm"]++
+			return directory.MRMRun{ID: 1, TriggerType: "manual", TriggeredBy: actor, DryRun: dryRun != nil && *dryRun, Status: "succeeded"}, nil
+		},
 	}
 }
 
@@ -515,6 +520,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runDirectoryToolContracts()
 	env.runTransportToolContracts()
 	env.runComplianceToolContracts()
+	env.runMRMAndArchiveToolContracts()
 	env.runSystemToolContracts()
 	env.runServerToolContracts()
 	env.runAuditToolContracts()
@@ -1286,6 +1292,46 @@ func (e *contractEnv) runComplianceToolContracts() {
 	e.callOK("delete_litigation_hold", map[string]any{"id": hID})
 }
 
+func (e *contractEnv) runMRMAndArchiveToolContracts() {
+	e.t.Helper()
+	tagRaw := e.callOK("create_retention_tag", map[string]any{
+		"name": "Contract MRM 90d", "tag_type": directory.RetentionTagPersonal,
+		"retention_days": 90, "action": directory.RetentionActionMoveToArchive,
+	})
+	tagID := unmarshalJSONID(e.t, tagRaw, "create_retention_tag")
+	e.callOK("list_retention_tags", nil)
+	e.callOK("update_retention_tag", map[string]any{"id": tagID, "settings": map[string]any{"retention_days": 120}})
+
+	polRaw := e.callOK("create_retention_policy", map[string]any{
+		"name": "Contract MRM Policy", "tag_ids": []int64{tagID},
+	})
+	polID := unmarshalJSONID(e.t, polRaw, "create_retention_policy")
+	e.callOK("list_retention_policies", nil)
+	e.callOK("show_retention_policy", map[string]any{"id": polID})
+	e.callOK("update_retention_policy", map[string]any{"id": polID, "settings": map[string]any{"description": "updated"}})
+	e.callOK("set_domain_retention_policy", map[string]any{"domain": "contract.test", "retention_policy_id": polID})
+	e.callOK("set_user_retention", map[string]any{
+		"email": "alice@contract.test", "retention_policy_id": polID, "retention_hold": true, "retention_hold_comment": "hold",
+	})
+	e.callOK("show_user_retention", map[string]any{"email": "alice@contract.test"})
+
+	e.callOK("enable_user_archive", map[string]any{"email": "alice@contract.test", "quota_kb": 102400})
+	e.callOK("show_user_archive", map[string]any{"email": "alice@contract.test"})
+	e.callOK("update_user_archive", map[string]any{"email": "alice@contract.test", "display_name": "Contract Archive", "quota_kb": 204800})
+	e.callOK("disable_user_archive", map[string]any{"email": "alice@contract.test"})
+	e.callOK("purge_user_archive", map[string]any{"email": "alice@contract.test"})
+
+	e.callOK("show_mrm_settings", nil)
+	e.callOK("set_mrm_settings", map[string]any{"enabled": true, "interval_minutes": 30, "batch_size": 250, "dry_run": true})
+	e.callOK("run_mrm", map[string]any{"dry_run": true})
+	e.callOK("list_mrm_runs", map[string]any{"limit": 10})
+
+	e.callOK("set_user_retention", map[string]any{"email": "alice@contract.test", "retention_hold": false})
+	e.callOK("set_domain_retention_policy", map[string]any{"domain": "contract.test"})
+	e.callOK("delete_retention_policy", map[string]any{"id": polID})
+	e.callOK("delete_retention_tag", map[string]any{"id": tagID})
+}
+
 func (e *contractEnv) runDisclaimerToolContract() {
 	e.t.Helper()
 	callMustFailContaining(e.t, e.sess, "create_transport_rule", map[string]any{
@@ -1498,7 +1544,7 @@ func (e *contractEnv) assertAllOperatorHooksHit() {
 	e.t.Helper()
 	hookNames := []string{
 		"ensure_schema", "export_dkim", "provision_mailboxes", "check_mailbox",
-		"sweep_content", "prune_eml", "backfill_previews", "backfill_search", "move_mail", "backup_mail", "backup_db",
+		"sweep_content", "prune_eml", "backfill_previews", "backfill_search", "move_mail", "backup_mail", "backup_db", "run_mrm",
 	}
 	for i := range hookNames {
 		name := hookNames[i]

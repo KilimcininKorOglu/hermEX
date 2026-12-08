@@ -100,8 +100,7 @@ func (s *Session) ropLogon(p *ext.Pull, out *ext.Push, handles []uint32, hindex 
 	if s.writeWrongServerIfRemote(out, hindex, logonFlags, essdn) {
 		return true
 	}
-	maildir, delegate, ownerSMTP := s.logonTarget(essdn)
-	st, sendsOnBehalf, ok := s.openAuthorizedLogonStore(out, hindex, maildir, delegate, ownerSMTP)
+	st, delegate, sendsOnBehalf, ownerSMTP, ok := s.openLogonTargetStore(out, hindex, essdn)
 	if !ok {
 		return true
 	}
@@ -226,8 +225,20 @@ func (s *Session) writeWrongServerIfRemote(out *ext.Push, hindex, logonFlags uin
 	return true
 }
 
+func (s *Session) openLogonTargetStore(out *ext.Push, hindex uint8, essdn []byte) (st *objectstore.Store, delegate, sendsOnBehalf bool, ownerSMTP string, ok bool) {
+	if archSt, _, matched, archOK := s.tryOpenArchiveStore(out, hindex, essdn); matched {
+		return archSt, false, false, "", archOK
+	}
+	maildir, delegate, ownerSMTP := s.logonTarget(essdn)
+	st, sendsOnBehalf, ok = s.openAuthorizedLogonStore(out, hindex, maildir, delegate, ownerSMTP)
+	return st, delegate, sendsOnBehalf, ownerSMTP, ok
+}
+
 func (s *Session) wrongServerTargetSMTP(essdn []byte) string {
 	if len(essdn) > 0 {
+		if target := s.archiveTargetSMTP(essdn); target != "" {
+			return target
+		}
 		if smtp, ok := essdnToSMTP(string(essdn)); ok {
 			return smtp
 		}

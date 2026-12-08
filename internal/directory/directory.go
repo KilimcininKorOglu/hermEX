@@ -283,6 +283,30 @@ type RoomLister interface {
 	ListRooms(caller string) ([]GALEntry, error)
 }
 
+// ArchiveInfo describes a user's secondary In-Place Online Archive mailbox.
+type ArchiveInfo struct {
+	Username    string `json:"username"`
+	Enabled     bool   `json:"enabled"`
+	GUID        string `json:"guid"`
+	Maildir     string `json:"maildir"`
+	DisplayName string `json:"display_name"`
+	QuotaKB     int64  `json:"quota_kb"`
+	Homeserver  int    `json:"homeserver"`
+}
+
+// ArchiveResolver optionally resolves a user's secondary Online Archive mailbox
+// by primary username or by archive GUID.
+type ArchiveResolver interface {
+	GetArchiveInfo(user string) (ArchiveInfo, bool, error)
+	ResolveArchiveByGUID(guid string) (ArchiveInfo, bool, error)
+}
+
+// RetentionPolicyProvider optionally resolves a user's effective MRM retention
+// policy (direct user assignment or domain default) and retention hold state.
+type RetentionPolicyProvider interface {
+	GetEffectiveUserRetention(user string) (*EffectiveRetentionPolicy, bool, error)
+}
+
 // StaticAccounts is a fixed map of lowercase address/username to Account. It
 // implements both Accounts and Authenticator and suits tests and small
 // deployments.

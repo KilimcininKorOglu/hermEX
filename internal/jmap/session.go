@@ -71,6 +71,22 @@ func (s *Server) buildSession(c caller) Session {
 			"sieveExtensions":    sieve.Capabilities,
 		}
 	}
+	accounts := map[string]Account{
+		c.accountID: {
+			Name:                c.email,
+			IsPersonal:          true,
+			IsReadOnly:          false,
+			AccountCapabilities: acctCaps,
+		},
+	}
+	if c.archiveAccountID != "" {
+		accounts[c.archiveAccountID] = Account{
+			Name:                c.archiveName,
+			IsPersonal:          true,
+			IsReadOnly:          false,
+			AccountCapabilities: archiveAccountCapabilities(acctCaps),
+		}
+	}
 	return Session{
 		Capabilities: map[string]any{
 			CapCore:             coreCap,
@@ -80,14 +96,7 @@ func (s *Server) buildSession(c caller) Session {
 			CapSieve:            map[string]any{},
 			CapQuota:            map[string]any{},
 		},
-		Accounts: map[string]Account{
-			c.accountID: {
-				Name:                c.email,
-				IsPersonal:          true,
-				IsReadOnly:          false,
-				AccountCapabilities: acctCaps,
-			},
-		},
+		Accounts: accounts,
 		PrimaryAccounts: map[string]string{
 			CapCore:             c.accountID,
 			CapMail:             c.accountID,

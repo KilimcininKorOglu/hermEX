@@ -32,6 +32,8 @@ import {
   Share2,
   Eraser,
   StarOff,
+  HardDrive,
+  Shield,
 } from "lucide-react"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
@@ -58,7 +60,7 @@ import {
 import { useAuth } from "@/contexts/AuthContext"
 import { useMailbox } from "@/contexts/MailboxContext"
 import { useI18n } from "@/hooks/useI18n"
-import api, { folderLabel, type SearchFolder } from "@/utils/api"
+import api, { folderLabel, type ArchiveStatus, type FolderRetention, type RetentionTag, type SearchFolder } from "@/utils/api"
 import { ShareFolderDialog } from "@/components/share-folder-dialog"
 
 interface SidebarProps {
@@ -600,6 +602,7 @@ interface CustomFolderActions {
   onToggleFavorite: (folder: SidebarFolder) => void
   onRename: (folder: SidebarFolder) => void
   onShare: (folder: SidebarFolder) => void
+  onRetention: (folder: SidebarFolder) => void
   onEmpty: (folder: SidebarFolder) => void
   onDelete: (folder: SidebarFolder) => void
 }
@@ -640,6 +643,10 @@ const CustomFolderItem = ({
         <DropdownMenuItem onClick={() => actions.onShare(folder)}>
           <Share2 className="mr-2 h-4 w-4" />
           {t("share.dialogTitle")}
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => actions.onRetention(folder)}>
+          <Shield className="mr-2 h-4 w-4" />
+          {t("sidebar.retentionPolicy")}
         </DropdownMenuItem>
         <DropdownMenuItem onClick={() => actions.onEmpty(folder)}>
           <Eraser className="mr-2 h-4 w-4" />
@@ -1078,6 +1085,13 @@ export function Sidebar({ collapsed, onToggle, mobileOpen = false, onMobileClose
   const [customFolders, setCustomFolders] = useState<SidebarFolder[]>([])
   // Pinned favourite folders, shown in a section at the top of the folder list.
   const [favorites, setFavorites] = useState<string[]>([])
+  const [archiveStatus, setArchiveStatus] = useState<ArchiveStatus | null>(null)
+  const [retentionTags, setRetentionTags] = useState<RetentionTag[]>([])
+  const [folderRetentionMap, setFolderRetentionMap] = useState<Record<string, FolderRetention>>({})
+  const [retDialogFolder, setRetDialogFolder] = useState<SidebarFolder | null>(null)
+  const [retPolicyChoice, setRetPolicyChoice] = useState("")
+  const [retArchiveChoice, setRetArchiveChoice] = useState("")
+  const [retBusy, setRetBusy] = useState(false)
 
   // Load shared mailboxes on mount
   useEffect(() => {
@@ -1157,6 +1171,24 @@ export function Sidebar({ collapsed, onToggle, mobileOpen = false, onMobileClose
       await loadCustomFolders()
       await loadSavedSearches()
       await loadFavorites()
+      try {
+        const st = await api.getArchiveStatus()
+        if (!cancelled) setArchiveStatus(st)
+      } catch {
+        if (!cancelled) setArchiveStatus(null)
+      }
+      try {
+        const ret = await api.getRetentionTags()
+        if (!cancelled) {
+          setRetentionTags(ret.tags ?? [])
+          setFolderRetentionMap(ret.folderRetention ?? {})
+        }
+      } catch {
+        if (!cancelled) {
+          setRetentionTags([])
+          setFolderRetentionMap({})
+        }
+      }
     }
     loadCounts()
     return () => {
@@ -1310,8 +1342,33 @@ export function Sidebar({ collapsed, onToggle, mobileOpen = false, onMobileClose
       setShareDialogFolder({ name: folder.id, label: folder.label })
       setShareDialogOpen(true)
     },
+    onRetention: (folder) => {
+      const existing = folderRetentionMap[folder.id]
+      setRetDialogFolder(folder)
+      setRetPolicyChoice(existing?.policyTag ?? "")
+      setRetArchiveChoice(existing?.archiveTag ?? "")
+    },
     onEmpty: (folder) => void handleEmptyFolder(folder),
     onDelete: setFolderDeleteTarget,
+  }
+
+  const submitFolderRetention = async () => {
+    if (!retDialogFolder) return
+    setRetBusy(true)
+    try {
+      await api.setFolderRetention(retDialogFolder.id, {
+        policyTag: retPolicyChoice,
+        archiveTag: retArchiveChoice,
+      })
+      const ret = await api.getRetentionTags()
+      setFolderRetentionMap(ret.folderRetention ?? {})
+      setRetDialogFolder(null)
+      toast.success(t("retention.updated"))
+    } catch {
+      toast.error(t("retention.updateFailed"))
+    } finally {
+      setRetBusy(false)
+    }
   }
   const folderLabels = new Map(customFolders.map((f) => [f.id, f.label]))
 
@@ -1345,6 +1402,19 @@ export function Sidebar({ collapsed, onToggle, mobileOpen = false, onMobileClose
         ))}
 
         <SharedMailboxesSection isExpanded={isExpanded} />
+
+        {archiveStatus?.enabled && (
+          <NavItemComponent
+            item={{
+              icon: HardDrive,
+              label: "sidebar.onlineArchive",
+              path: "/online-archive",
+              count: archiveStatus.messageCount,
+              color: "text-indigo-500",
+            }}
+            isExpanded={isExpanded}
+          />
+        )}
 
         <Separator className="my-3" />
 
@@ -1402,6 +1472,57 @@ export function Sidebar({ collapsed, onToggle, mobileOpen = false, onMobileClose
           if (!open) setShareDialogFolder(null)
         }}
       />
+
+      <Dialog open={retDialogFolder !== null} onOpenChange={(open) => { if (!open) setRetDialogFolder(null) }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("retention.folderDialogTitle")}</DialogTitle>
+            <DialogDescription>
+              {t("retention.folderDialogDescription", { name: retDialogFolder?.label ?? "" })}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            <div className="space-y-1">
+              <label className="text-xs font-medium">{t("retention.retentionTag")}</label>
+              <select
+                className="h-9 w-full rounded-md border bg-background px-2 text-sm"
+                value={retPolicyChoice}
+                onChange={(e) => setRetPolicyChoice(e.target.value)}
+              >
+                <option value="">{t("retention.inherit")}</option>
+                {retentionTags
+                  .filter((tag) => tag.isVisible && tag.action !== "MoveToArchive")
+                  .map((tag) => (
+                    <option key={tag.guid} value={tag.guid}>{tag.name}</option>
+                  ))}
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium">{t("retention.archiveTag")}</label>
+              <select
+                className="h-9 w-full rounded-md border bg-background px-2 text-sm"
+                value={retArchiveChoice}
+                onChange={(e) => setRetArchiveChoice(e.target.value)}
+              >
+                <option value="">{t("retention.inherit")}</option>
+                {retentionTags
+                  .filter((tag) => tag.isVisible && tag.action === "MoveToArchive")
+                  .map((tag) => (
+                    <option key={tag.guid} value={tag.guid}>{tag.name}</option>
+                  ))}
+              </select>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRetDialogFolder(null)} disabled={retBusy}>
+              {t("common.cancel")}
+            </Button>
+            <Button onClick={() => void submitFolderRetention()} disabled={retBusy}>
+              {t("common.save")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <SavedSearchDialog
         open={sfDialogOpen}

@@ -167,6 +167,11 @@ export interface Mail {
   followupStatus?: number // follow-up flag: 0 none, 1 complete, 2 flagged
   followupColor?: number // follow-up flag colour: 1..6 (purple..red)
   followupDue?: string // follow-up due date (RFC3339), empty when unset
+  policyTag?: string // MRM retention policy tag GUID
+  retentionDays?: number
+  retentionDate?: string // computed retention expiry RFC3339
+  archiveTag?: string // MRM archive move tag GUID
+  archiveDate?: string // computed archive move date RFC3339
   annotatable?: boolean // the mail has a Message-ID a note can link to (detail read only)
   receiptRequested?: boolean // the reader is asked whether to send the pending read receipt (detail read only)
   auth?: MailAuth // SPF/DKIM/DMARC verdicts from our own Authentication-Results header
@@ -1046,6 +1051,56 @@ export interface UserFolder {
   id: string
   name: string
   parent: string
+  policyTag?: string
+  retentionDays?: number
+  archiveTag?: string
+  archiveDays?: number
+}
+
+export interface ArchiveStatus {
+  enabled: boolean
+  guid?: string
+  displayName: string
+  quotaKB: number
+  quotaBytes: number
+  usedBytes: number
+  messageCount: number
+  folderCounts?: Record<string, number>
+  folderUnread?: Record<string, number>
+}
+
+export interface RetentionTag {
+  id: number
+  guid: string
+  name: string
+  description?: string
+  tagType: string
+  categoryName?: string
+  retentionDays: number
+  action: string
+  isVisible: boolean
+}
+
+export interface FolderRetention {
+  policyTag?: string
+  retentionDays?: number
+  archiveTag?: string
+  archiveDays?: number
+}
+
+export interface RetentionPolicyResponse {
+  policyName: string
+  source: string
+  hold: boolean
+  holdComment: string
+  tags: RetentionTag[]
+  folderRetention: Record<string, FolderRetention>
+}
+
+export interface RetentionSetPayload {
+  policyTag?: string | null
+  archiveTag?: string | null
+  clear?: boolean
 }
 
 /**
@@ -1686,8 +1741,68 @@ class API {
 
   // getMailboxes returns the user's own folders, each with the id slug every
   // other folder call addresses it by.
-  async getMailboxes(): Promise<{ folders?: UserFolder[] }> {
-    return this.get<{ folders?: UserFolder[] }>('/mailboxes')
+  async getMailboxes(mailbox?: 'archive'): Promise<{ mailboxes?: string[]; folders?: UserFolder[]; folderRetention?: Record<string, FolderRetention> }> {
+    const qs = mailbox ? `?mailbox=${mailbox}` : ''
+    return this.get<{ mailboxes?: string[]; folders?: UserFolder[]; folderRetention?: Record<string, FolderRetention> }>(`/mailboxes${qs}`)
+  }
+
+  // Online Archive & MRM Retention API methods.
+  async getArchiveStatus(): Promise<ArchiveStatus> {
+    return this.get<ArchiveStatus>('/archive/status')
+  }
+
+  async getArchiveMailboxes(): Promise<{ mailboxes?: string[]; folders?: UserFolder[]; folderRetention?: Record<string, FolderRetention> }> {
+    return this.getMailboxes('archive')
+  }
+
+  async getArchiveFolder(
+    folder: string,
+    opts?: { page?: number; pageSize?: number; sort?: string; dir?: string; filter?: string }
+  ): Promise<{ emails?: Mail[]; total?: number; unread?: number }> {
+    const qs = queryString({
+      mailbox: 'archive',
+      page: opts?.page,
+      pageSize: opts?.pageSize,
+      sort: opts?.sort,
+      dir: opts?.dir,
+      filter: opts?.filter,
+    })
+    return this.get<{ emails?: Mail[]; total?: number; unread?: number }>(`/mail/${encodeURIComponent(folder)}${qs ? '?' + qs : ''}`)
+  }
+
+  async getArchiveMessage(id: string): Promise<Mail> {
+    return this.get<Mail>(`/mail/message?id=${encodeURIComponent(id)}&mailbox=archive`)
+  }
+
+  async searchArchive(q: string): Promise<{ emails?: Mail[]; total?: number; truncated?: boolean }> {
+    return this.get<{ emails?: Mail[]; total?: number; truncated?: boolean }>(`/search?mailbox=archive&q=${encodeURIComponent(q)}`)
+  }
+
+  async createArchiveFolder(name: string): Promise<{ name: string; id: string }> {
+    return this.post<{ name: string; id: string }>('/folders?mailbox=archive', { name })
+  }
+
+  async moveToArchive(ids: string[], toFolder?: string): Promise<{ ok: boolean; moved: number }> {
+    return this.post<{ ok: boolean; moved: number }>('/mail/move-to-archive', { ids, toFolder })
+  }
+
+  async restoreFromArchive(ids: string[], toFolder?: string): Promise<{ ok: boolean; moved: number }> {
+    return this.post<{ ok: boolean; moved: number }>('/mail/restore-from-archive', { ids, toFolder })
+  }
+
+  async getRetentionTags(mailbox?: 'archive'): Promise<RetentionPolicyResponse> {
+    const qs = mailbox ? `?mailbox=${mailbox}` : ''
+    return this.get<RetentionPolicyResponse>(`/retention/tags${qs}`)
+  }
+
+  async setFolderRetention(folder: string, payload: RetentionSetPayload, mailbox?: 'archive'): Promise<{ ok: boolean } & FolderRetention> {
+    const qs = mailbox ? `?mailbox=${mailbox}` : ''
+    return this.put<{ ok: boolean } & FolderRetention>(`/folders/${encodeURIComponent(folder)}/retention${qs}`, payload)
+  }
+
+  async setMessageRetention(id: string, payload: RetentionSetPayload, mailbox?: 'archive'): Promise<{ ok: boolean; id: string; policyTag?: string; retentionDays?: number; retentionDate?: string; archiveTag?: string; archiveDate?: string }> {
+    const qs = mailbox ? `?mailbox=${mailbox}` : ''
+    return this.put(`/mail/retention${qs}`, { id, ...payload })
   }
 
   // getGroups lists the distribution lists the caller owns (the managedBy owner).
