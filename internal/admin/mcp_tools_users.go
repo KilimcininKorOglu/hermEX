@@ -842,32 +842,27 @@ func (s *Server) registerUserSecurityAndFetchTools(srv *mcp.Server, sess mcpSess
 			return jsonResult(msgs)
 		})
 	addMCPTool(srv, sess, tierQuarantineWrite, true, "user_quarantine_action", "Release or delete a quarantined message for a user",
-		func(_ context.Context, in mcpUserQuarantineIn) (*mcp.CallToolResult, error) {
+		func(ctx context.Context, in mcpUserQuarantineIn) (*mcp.CallToolResult, error) {
 			u, err := s.requireQuarantineUserAccess(sess, in.Email, true)
 			if err != nil {
 				return errResult(err.Error()), nil
 			}
-			return s.runUserQuarantineOp(u.Maildir, in)
+			return s.runUserQuarantineOp(ctx, u.Username, u.Maildir, in)
 		})
 	s.registerUserSessionsRolesFetchTools(srv, sess)
 }
 
-func (s *Server) runUserQuarantineOp(maildir string, in mcpUserQuarantineIn) (*mcp.CallToolResult, error) {
+func (s *Server) runUserQuarantineOp(ctx context.Context, email, maildir string, in mcpUserQuarantineIn) (*mcp.CallToolResult, error) {
+	op := "release"
+	msg := "quarantined message released to inbox"
 	if in.Action == "delete" {
-		if err := s.quarantineMutate(maildir, func(st *objectstore.Store) error {
-			return st.DeleteMessage(int64(mapi.PrivateFIDJunk), in.UID)
-		}); err != nil {
-			return errResult(err.Error()), nil
-		}
-		return textResult("quarantined message deleted"), nil
+		op = "delete"
+		msg = "quarantined message deleted"
 	}
-	if err := s.quarantineMutate(maildir, func(st *objectstore.Store) error {
-		_, err := st.MoveMessage(int64(mapi.PrivateFIDJunk), in.UID, int64(mapi.PrivateFIDInbox))
-		return err
-	}); err != nil {
+	if err := s.mutateQuarantineItem(ctx, email, maildir, op, in.UID); err != nil {
 		return errResult(err.Error()), nil
 	}
-	return textResult("quarantined message released to inbox"), nil
+	return textResult(msg), nil
 }
 
 func (s *Server) registerUserSessionsRolesFetchTools(srv *mcp.Server, sess mcpSession) {

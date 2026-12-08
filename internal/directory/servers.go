@@ -207,14 +207,14 @@ func (d *SQLDirectory) DomainHomeserver(domain string) (int, bool, error) {
 	return hs, true, nil
 }
 
-// HomeserverForMaildir returns the homeserver node ID owning maildir, if any account references it.
+// HomeserverForMaildir returns the homeserver node ID owning maildir (primary or online archive).
 func (d *SQLDirectory) HomeserverForMaildir(maildir string) (int, bool, error) {
 	clean := filepath.Clean(strings.TrimSpace(maildir))
 	if clean == "" || clean == "." {
 		return 0, false, nil
 	}
 	var hs int
-	err := d.db.QueryRow(`SELECT homeserver FROM users WHERE maildir = ? LIMIT 1`, clean).Scan(&hs)
+	err := d.db.QueryRow(`SELECT homeserver FROM users WHERE maildir = ? OR archive_maildir = ? LIMIT 1`, clean, clean).Scan(&hs)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, false, nil
 	}

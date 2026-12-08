@@ -365,6 +365,12 @@ func (c *Config) OABDir() string {
 	return filepath.Join(c.DataDir, "oab")
 }
 
+// EDiscoveryDir returns the root directory under DataDir where async
+// eDiscovery legal export bundles are staged and served: {DataDir}/ediscovery.
+func (c *Config) EDiscoveryDir() string {
+	return filepath.Join(c.DataDir, "ediscovery")
+}
+
 // LogDSN returns the MariaDB DSN used for centralized operational logs.
 // "off" or "none" disables centralized logging (stderr only); empty defaults
 // to DatabaseDSN so zero-extra-config installations store logs in system_logs.

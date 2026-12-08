@@ -200,6 +200,9 @@ func deliverPreFilingSieve(accounts directory.Accounts, st *objectstore.Store, p
 	handled = true
 	bytesToStore := selectStoredBytes(out, from, stored)
 	if out.Reject != "" {
+		if pErr := st.PreservePreFilingDiscard(inboxFID, bytesToStore, received); pErr != nil {
+			logPassFailure("sieve.preserve_reject", rcptAddr, nil, pErr)
+		}
 		emitSieveReject(rcptAddr, from, out.Reject, raw, received)
 		return true, false, objectstore.MessageInfo{}, false
 	}
@@ -213,6 +216,10 @@ func deliverPreFilingSieve(accounts directory.Accounts, st *objectstore.Store, p
 			return false, false, objectstore.MessageInfo{}, false
 		}
 		kept = true
+	} else if len(out.FileInto) == 0 {
+		if pErr := st.PreservePreFilingDiscard(inboxFID, bytesToStore, received); pErr != nil {
+			logPassFailure("sieve.preserve_discard", rcptAddr, nil, pErr)
+		}
 	}
 	return handled, kept, info, vacSent
 }
@@ -226,7 +233,7 @@ func deliverPostRulesSieve(accounts directory.Accounts, st *objectstore.Store, p
 	}
 	bytesToStore := selectStoredBytes(out, from, stored)
 	if out.Reject != "" {
-		deleteQuietly(st, folder, info.UID, rcptAddr)
+		discardRespectingHold(st, folder, info.UID, rcptAddr)
 		emitSieveReject(rcptAddr, from, out.Reject, raw, received)
 		return false, false
 	}
@@ -234,7 +241,7 @@ func deliverPostRulesSieve(accounts directory.Accounts, st *objectstore.Store, p
 	vacSent = runSieveSideEffects(accounts, st, out, scriptName, rcptAddr, from, raw, received)
 	keepInbox := out.ImplicitKeep || out.ExplicitKeep || keepFallback
 	if !keepInbox {
-		deleteQuietly(st, folder, info.UID, rcptAddr)
+		discardRespectingHold(st, folder, info.UID, rcptAddr)
 		return false, vacSent
 	}
 	updated, err := updateKeptInboxCopy(st, folder, *info, out, bytesToStore, received)
@@ -264,6 +271,12 @@ func recoverSievePostPanic(rcptAddr string) {
 func deleteQuietly(st *objectstore.Store, folder int64, uid uint32, owner string) {
 	if err := st.DeleteMessage(folder, uid); err != nil {
 		logPassFailure("sieve.delete", owner, logging.Fields{"uid": uid}, err)
+	}
+}
+
+func discardRespectingHold(st *objectstore.Store, folder int64, uid uint32, owner string) {
+	if err := st.HoldSafeDeleteUID(folder, uid); err != nil {
+		logPassFailure("sieve.discard_hold", owner, logging.Fields{"uid": uid}, err)
 	}
 }
 

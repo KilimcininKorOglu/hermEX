@@ -457,11 +457,17 @@ func (s *Server) handleUICreateLitigationHold(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
+	expAt, expOK := parseHoldExpiresInput(r.FormValue("expires_at"))
+	if !expOK {
+		s.render(w, r, "litigation-holds-panel", s.litigationHoldsPageData(r, cl.UserID, sc, errorNotice("litigationHolds.saveFailed"), "", nil))
+		return
+	}
 	hold := directory.NormalizeLitigationHold(directory.LitigationHold{
 		TargetType:  r.FormValue("target_type"),
 		TargetLabel: r.FormValue("target_label"),
 		Enabled:     true,
 		Reason:      r.FormValue("reason"),
+		ExpiresAt:   expAt,
 		CreatedBy:   cl.Login,
 	})
 	allowed, scopeErr := s.holdTargetAllowed(sc, true, hold)
@@ -595,7 +601,7 @@ func (s *Server) handleUIEDiscoveryExport(w http.ResponseWriter, r *http.Request
 		http.Error(w, "held item not found", http.StatusNotFound)
 		return
 	}
-	s.auditSettingChangeReq(r, cl.Login, "ediscovery.export", logging.Fields{"email": email, "message_id": mid, "store": storeName})
+	s.auditSettingChangeReq(r, cl.Login, "ediscovery_item.export", logging.Fields{"email": email, "message_id": mid, "store": storeName})
 	w.Header().Set("Content-Type", "message/rfc822")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="held-item-%d.eml"`, mid))
 	writeRawBytes(w, raw)
@@ -664,4 +670,18 @@ func writeRawBytes(w http.ResponseWriter, raw []byte) {
 	if written, err := w.Write(raw); err != nil && written >= 0 {
 		return
 	}
+}
+
+func parseHoldExpiresInput(raw string) (int64, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return 0, true
+	}
+	if n, err := strconv.ParseInt(trimmed, 10, 64); err == nil && n >= 0 {
+		return n, true
+	}
+	if t, err := time.Parse("2006-01-02", trimmed); err == nil {
+		return t.Add(24*time.Hour - time.Second).UTC().Unix(), true
+	}
+	return 0, false
 }

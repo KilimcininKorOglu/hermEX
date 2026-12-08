@@ -307,6 +307,12 @@ type RetentionPolicyProvider interface {
 	GetEffectiveUserRetention(user string) (*EffectiveRetentionPolicy, bool, error)
 }
 
+// DiscoveryAuthorizer optionally reports whether a user holds SystemAdmin or
+// DiscoveryManagement RBAC authority for EWS/API eDiscovery operations.
+type DiscoveryAuthorizer interface {
+	HasDiscoveryAccessByEmail(email string) (bool, error)
+}
+
 // StaticAccounts is a fixed map of lowercase address/username to Account. It
 // implements both Accounts and Authenticator and suits tests and small
 // deployments.

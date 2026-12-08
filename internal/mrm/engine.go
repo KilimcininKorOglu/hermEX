@@ -328,13 +328,17 @@ func (r *Runner) execMoveToArchive(st, archSt *objectstore.Store, tgt directory.
 }
 
 func (r *Runner) execPermanentDelete(st *objectstore.Store, fid, msgID int64, dryRun, litHold bool, run *directory.MRMRun) {
+	queryHold := false
+	if doc, err := st.StoreHoldDocument(msgID); err == nil {
+		dec := objectstore.ResolveHoldDecision(st.Dir(), doc)
+		if dec.Protected {
+			litHold = true
+			queryHold = dec.QueryHold
+		}
+	}
 	if litHold {
 		if !dryRun {
-			if err := st.SoftDeleteObject(msgID); err != nil {
-				r.recordErr(run, err)
-				return
-			}
-			if err := st.PurgeToHold(fid, msgID); err != nil {
+			if err := purgeHeldMRMItem(st, fid, msgID, queryHold); err != nil {
 				r.recordErr(run, err)
 				return
 			}
@@ -349,6 +353,16 @@ func (r *Runner) execPermanentDelete(st *objectstore.Store, fid, msgID int64, dr
 		}
 	}
 	run.ItemsPurged++
+}
+
+func purgeHeldMRMItem(st *objectstore.Store, fid, msgID int64, queryHold bool) error {
+	if err := st.SoftDeleteObject(msgID); err != nil {
+		return err
+	}
+	if queryHold {
+		return st.PurgeToDiscoveryHold(fid, msgID)
+	}
+	return st.PurgeToHold(fid, msgID)
 }
 
 func (r *Runner) recordErr(run *directory.MRMRun, err error) {

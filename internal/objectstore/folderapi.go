@@ -765,27 +765,73 @@ func (s *Store) isBuiltinFolder(folderID int64) bool {
 // as they did before.
 func (s *Store) dumpsterSubtree(subtree []int64) error {
 	if s.kind != storePrivate {
-		return nil
+		return s.dumpsterPublicSubtree(subtree)
 	}
 	trash := int64(mapi.PrivateFIDDeletedItems)
 	for _, fid := range subtree {
 		if fid == trash {
 			continue // already where the mail is being moved to
 		}
-		ids, err := s.allFolderMessageIDs(fid)
-		if err != nil {
+		if err := s.moveSubtreeMessagesTo(fid, trash); err != nil {
 			return err
 		}
-		for _, id := range ids {
-			// Soft-delete first: it drops the index row and stamps PR_DELETED_ON,
-			// which is what makes the message recoverable rather than merely moved.
-			if err := s.SoftDeleteObject(id); err != nil && !errors.Is(err, ErrNotFound) {
-				return err
-			}
-			if _, err := s.objdb.Exec(
-				`UPDATE messages SET parent_fid=? WHERE message_id=?`, trash, id); err != nil {
-				return err
-			}
+	}
+	return nil
+}
+
+func (s *Store) moveSubtreeMessagesTo(fid, dstFID int64) error {
+	ids, err := s.allFolderMessageIDs(fid)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		// Soft-delete first only for live items; Purges(2), Versions(3), and
+		// DiscoveryHolds(4) keep their lifecycle state intact.
+		if err := s.SoftDeleteObject(id); err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		if _, err := s.objdb.Exec(
+			`UPDATE messages SET parent_fid=? WHERE message_id=?`, dstFID, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) dumpsterPublicSubtree(subtree []int64) error {
+	for _, fid := range subtree {
+		if err := s.preservePublicFolderMessages(fid); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) preservePublicFolderMessages(fid int64) error {
+	ids, err := s.allFolderMessageIDs(fid)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		doc, dErr := s.StoreHoldDocument(id)
+		if dErr != nil {
+			continue
+		}
+		dec := ResolveHoldDecision(s.dir, doc)
+		if !dec.Protected {
+			continue
+		}
+		if err := s.SoftDeleteObject(id); err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		targetState := DeletedStatePurgedHeld
+		if dec.QueryHold {
+			targetState = DeletedStateDiscoveryHold
+		}
+		if _, uErr := s.objdb.Exec(
+			`UPDATE messages SET parent_fid=?, is_deleted=? WHERE message_id=?`,
+			int64(mapi.PublicFIDIPMSubtree), targetState, id); uErr != nil {
+			return uErr
 		}
 	}
 	return nil

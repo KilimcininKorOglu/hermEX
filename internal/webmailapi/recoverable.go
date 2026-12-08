@@ -92,14 +92,14 @@ func (s *Server) handleRecoverablePurge(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	held, err := s.isHoldActive(mb.mailboxOwner(), mb.st.Dir())
+	protect, queryHold, err := s.resolveRecoverableHold(mb, mid)
 	if err != nil {
 		logError("recoverable-hold-check", err, logging.Fields{"folder": fid, "id": mid})
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "the dumpster could not be changed"})
 		return
 	}
-	if held {
-		if err := mb.st.PurgeToHold(fid, mid); err != nil {
+	if protect {
+		if err := purgeUnderHold(mb.st, fid, mid, queryHold); err != nil {
 			answerDumpsterFailure(w, "recoverable-purge", err, fid, mid)
 			return
 		}
@@ -111,6 +111,13 @@ func (s *Server) handleRecoverablePurge(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func purgeUnderHold(st *objectstore.Store, fid, mid int64, queryHold bool) error {
+	if queryHold {
+		return st.PurgeToDiscoveryHold(fid, mid)
+	}
+	return st.PurgeToHold(fid, mid)
 }
 
 type mailboxHoldChecker interface {
@@ -126,6 +133,20 @@ func (mb *mailboxCtx) mailboxOwner() string {
 		return mb.owner
 	}
 	return mb.user
+}
+
+func (s *Server) resolveRecoverableHold(mb *mailboxCtx, mid int64) (protected bool, queryHold bool, err error) {
+	if doc, dErr := mb.st.StoreHoldDocument(mid); dErr == nil {
+		dec := objectstore.ResolveHoldDecision(mb.st.Dir(), doc)
+		if dec.Protected {
+			return true, dec.QueryHold, nil
+		}
+	}
+	held, err := s.isHoldActive(mb.mailboxOwner(), mb.st.Dir())
+	if err != nil || !held {
+		return false, false, err
+	}
+	return true, false, nil
 }
 
 func (s *Server) isHoldActive(addr, maildir string) (bool, error) {

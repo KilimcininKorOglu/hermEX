@@ -146,6 +146,8 @@ func assertDiscoveryManagementOperator(t *testing.T) {
 		"target_type": "user", "target_label": "alice@acme.test", "reason": "Legal Hold",
 	}, http.StatusCreated)
 	assertStatusCheck(t, srv, tok, http.MethodGet, "/admin/ediscovery/alice@acme.test/items", nil, http.StatusOK)
+	assertStatusCheck(t, srv, tok, http.MethodGet, "/admin/ediscovery/cases", nil, http.StatusOK)
+	assertStatusCheck(t, srv, tok, http.MethodPost, "/admin/ediscovery/cases", map[string]any{"name": "Discovery RBAC Matter"}, http.StatusCreated)
 	assertStatusCheck(t, srv, tok, http.MethodGet, "/admin/dlp-rules", nil, http.StatusForbidden)
 	assertStatusCheck(t, srv, tok, http.MethodGet, "/admin/audit", nil, http.StatusForbidden)
 	assertStatusCheck(t, srv, tok, http.MethodGet, "/admin/mailq", nil, http.StatusForbidden)
@@ -166,6 +168,7 @@ func assertComplianceAdminOperator(t *testing.T) {
 	assertUIFormStatus(t, srv, tok, "/admin/ui/moderation/settings", url.Values{"default_expire_hours": {"24"}}, http.StatusOK)
 	assertStatusCheck(t, srv, tok, http.MethodGet, "/admin/litigation-holds", nil, http.StatusOK)
 	assertStatusCheck(t, srv, tok, http.MethodGet, "/admin/ediscovery/alice@acme.test/items", nil, http.StatusForbidden)
+	assertStatusCheck(t, srv, tok, http.MethodGet, "/admin/ediscovery/cases", nil, http.StatusForbidden)
 	assertStatusCheck(t, srv, tok, http.MethodGet, "/admin/audit", nil, http.StatusForbidden)
 	assertStatusCheck(t, srv, tok, http.MethodGet, "/admin/mailq", nil, http.StatusForbidden)
 	assertStatusCheck(t, srv, tok, http.MethodGet, "/admin/backups/targets", nil, http.StatusForbidden)
@@ -248,19 +251,19 @@ func TestMCPFineGrainedSeparationOfDuties(t *testing.T) {
 			name:        "SystemAdminRO",
 			perms:       []directory.Permission{{Name: directory.PermSystemAdminRO}},
 			wantVisible: []string{"list_litigation_holds", "list_roles", "list_audit_events", "verify_audit_chain", "mailq", "list_backup_targets"},
-			wantHidden:  []string{"list_held_items", "export_held_item", "create_role", "run_backup_policy"},
+			wantHidden:  []string{"list_held_items", "export_held_item", "list_ediscovery_cases", "create_role", "run_backup_policy"},
 		},
 		{
 			name:        "DiscoveryManagement",
 			perms:       []directory.Permission{{Name: directory.PermDiscoveryManagement}},
-			wantVisible: []string{"list_litigation_holds", "create_litigation_hold", "list_held_items", "export_held_item"},
+			wantVisible: []string{"list_litigation_holds", "create_litigation_hold", "list_held_items", "export_held_item", "list_ediscovery_cases", "validate_kql"},
 			wantHidden:  []string{"list_dlp_rules", "list_audit_events", "mailq", "list_av_quarantine", "list_backup_targets"},
 		},
 		{
 			name:        "ComplianceAdmin",
 			perms:       []directory.Permission{{Name: directory.PermComplianceAdmin}},
 			wantVisible: []string{"list_dlp_rules", "purge_dlp_incidents", "list_journal_rules", "list_transport_rules", "set_moderation_settings", "list_litigation_holds"},
-			wantHidden:  []string{"list_held_items", "export_held_item", "list_audit_events", "mailq", "list_backup_targets"},
+			wantHidden:  []string{"list_held_items", "export_held_item", "list_ediscovery_cases", "list_audit_events", "mailq", "list_backup_targets"},
 		},
 		{
 			name:        "AuditReader",

@@ -27,6 +27,7 @@ import (
 	"hermex/internal/cluster"
 	"hermex/internal/config"
 	"hermex/internal/directory"
+	"hermex/internal/ediscovery"
 	"hermex/internal/health"
 	"hermex/internal/httplimit"
 	"hermex/internal/ldapauth"
@@ -237,6 +238,7 @@ func main() {
 	if err := dir.EnsureSchema(); err != nil {
 		log.Fatalf("hermex-admin: schema: %v", err)
 	}
+	directory.RegisterHoldResolver(dir)
 
 	cmd, ok := lookup(args[0])
 	if !ok || !cmd.accepts(len(args)) {
@@ -657,6 +659,7 @@ func runServe(c *cmdContext) {
 	cleanups = append(cleanups, db.Close, func() error { obsClose(); return nil })
 	go srv.RunTaskWorker(ctx, 5*time.Second) // drains the async admin task queue
 	startMigrationWorker(ctx, dir, cfg.NodeIDValue(), srv, bridge, logger)
+	startEDiscoveryWorker(ctx, dir, cfg, srv, bridge, logger)
 	if logReader != nil {
 		// Enforce the operator's log-retention window by pruning the store.
 		go runLogRetention(ctx, dir, logReader, cfg.LogRetentionDays)
@@ -729,6 +732,12 @@ func startMigrationWorker(ctx context.Context, dir *directory.SQLDirectory, node
 	migMgr.SetPodMoveDeps(bridge, dir)
 	srv.SetMigrationWorker(migMgr)
 	go migMgr.Run(ctx)
+}
+
+func startEDiscoveryWorker(ctx context.Context, dir *directory.SQLDirectory, cfg *config.Config, srv *admin.Server, bridge *podbridge.Client, logger *logging.Logger) {
+	mgr := ediscovery.NewManager(dir, cfg, bridge, cfg.NodeIDValue(), logger)
+	srv.SetEDiscoveryManager(mgr)
+	go mgr.Run(ctx)
 }
 
 // pinger is the directory-connection probe the health endpoint reports. It is an

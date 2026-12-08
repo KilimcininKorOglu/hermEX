@@ -66,6 +66,7 @@
     "moderation": "Moderation queue",
     "journaling": "Compliance journaling",
     "litigationHolds": "Litigation hold & eDiscovery",
+    "ediscovery": "eDiscovery Cases & Export",
     "mrm": "MRM Retention & Archive",
     "reports": "Reports",
     "devicesPolicy": "Devices and policy",

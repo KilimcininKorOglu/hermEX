@@ -71,6 +71,12 @@ const (
 	PathAdminMoveCommit = "/_internal/cluster/pod/admin/mailbox-move-commit"
 	// PathAdminMoveAbort removes a temporary staging directory for an aborted move.
 	PathAdminMoveAbort = "/_internal/cluster/pod/admin/mailbox-move-abort"
+	// PathAdminEDiscoverySearch runs an eDiscovery KQL search against a remote mailbox or public store.
+	PathAdminEDiscoverySearch = "/_internal/cluster/pod/admin/ediscovery-search"
+	// PathAdminEDiscoveryItem exports RFC 5322 bytes and state metadata for one remote item.
+	PathAdminEDiscoveryItem = "/_internal/cluster/pod/admin/ediscovery-item"
+	// PathAdminEDiscoveryArtifact streams a finished eDiscovery export ZIP bundle from a worker pod.
+	PathAdminEDiscoveryArtifact = "/_internal/cluster/pod/admin/ediscovery-artifact"
 )
 
 // PathReq targets a filesystem directory under configured data roots.
@@ -510,4 +516,36 @@ type MoveCommitReq struct {
 type MoveCommitResp struct {
 	Folders  int   `json:"folders"`
 	Messages int64 `json:"messages"`
+}
+
+// EDiscoverySearchReq runs an eDiscovery search against a store directory on a pod.
+type EDiscoverySearchReq struct {
+	StorePath          string `json:"store_path"`
+	Query              string `json:"query"`
+	IncludeRecoverable bool   `json:"include_recoverable,omitempty"`
+	IncludeVersions    bool   `json:"include_versions,omitempty"`
+	Limit              int    `json:"limit,omitempty"`
+}
+
+// EDiscoverySearchResp wraps the single-store search result from a remote pod.
+type EDiscoverySearchResp struct {
+	Result objectstore.EDiscoveryStoreResult `json:"result"`
+}
+
+// EDiscoveryItemReq requests raw RFC 5322 bytes and state metadata for one item.
+type EDiscoveryItemReq struct {
+	StorePath string `json:"store_path"`
+	MessageID int64  `json:"message_id"`
+}
+
+// EDiscoveryItemResp returns the base64 raw message and folder/state metadata.
+type EDiscoveryItemResp struct {
+	RawB64   string `json:"raw_b64"`
+	FolderID int64  `json:"folder_id"`
+	State    int    `json:"state"`
+}
+
+// EDiscoveryArtifactReq identifies a finished eDiscovery export ZIP by GUID.
+type EDiscoveryArtifactReq struct {
+	ExportGUID string `json:"export_guid"`
 }

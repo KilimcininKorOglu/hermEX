@@ -342,7 +342,7 @@ func applySubmissionPostEffects(ctx *methodCtx, st *objectstore.Store, args map[
 			resolvedID = ctx.created[strings.TrimPrefix(id, "#")]
 		}
 		if fid, uid, ok := parseEmailID(resolvedID); ok {
-			if err := st.DeleteMessage(fid, uid); err != nil {
+			if err := st.SoftDeleteMessage(fid, uid); err != nil {
 				ctx.srv.logErr("jmap.submission.destroy_draft", err)
 			}
 		}

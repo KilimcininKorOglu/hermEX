@@ -15,6 +15,7 @@ import (
 
 	"hermex/internal/authlimit"
 	"hermex/internal/directory"
+	"hermex/internal/ediscovery"
 	"hermex/internal/logging"
 	"hermex/internal/notify"
 	"hermex/internal/oab"
@@ -36,6 +37,7 @@ type Server struct {
 	Pub      *publicfolder.Service // per-domain public folders; nil disables them
 	OAB      *oab.Service          // Offline Address Book generator and cache; nil disables /oab/
 	Bridge   *podbridge.Client     // cross-pod RPC client for remote mailbox/public operations
+	Paths    ediscovery.Paths      // optional paths provider for eDiscovery public folders/artifacts
 
 	// Notification subscriptions (MS-OXWSNTIF). The registry is in-memory and
 	// process-local: Subscribe and GetEvents are separate HTTP requests that must
@@ -184,6 +186,7 @@ type session struct {
 	// the request is not impersonated).
 	realUser      string
 	impersonating string
+	mgmtRole      *managementRoleHeader
 }
 
 // basicAuth validates HTTP Basic credentials against the directory and returns

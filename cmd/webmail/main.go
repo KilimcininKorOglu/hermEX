@@ -162,6 +162,7 @@ func openDirectory(cfgPath string) (*config.Config, *sql.DB, *directory.SQLDirec
 	if err := dir.EnsureSchema(); err != nil {
 		log.Fatalf("hermex-webmail: schema: %v", err)
 	}
+	directory.RegisterHoldResolver(dir)
 	dir.SetLDAPVerifier(ldapauth.New())
 	logger, logClose := logging.Build("hermex-webmail", cfg.LogDSN(), cfg.LogSpillDir)
 	dir.SetLogger(logger)

@@ -174,31 +174,67 @@ func findItemForTarget(cache *storeCache, sess *session, tgt folderTarget, field
 	return itemListing{st: st, idMailbox: delegatedMailbox(tgt, isOwn), fields: fields, filter: filter, view: req.CalendarView}.folder(tgt.fid)
 }
 
-// recoverableItemsFor lists the Recoverable Items dumpster, which aggregates
-// soft-deleted items mailbox-wide. It is served only for the caller's own mailbox
-// (no per-folder ACL applies to an aggregate), and each item keeps its original
-// parent folder in its id.
+// recoverableItemsFor lists one of the Recoverable Items sub-containers
+// (Deletions, Purges, Versions, DiscoveryHolds). Regular callers see only their
+// own Deletions; DiscoveryManagement callers may inspect all layers including
+// Purges, Versions, and DiscoveryHolds.
 func recoverableItemsFor(cache *storeCache, sess *session, tgt folderTarget, fields []extField, restr *oxews.Restriction) findItemResponseMessage {
+	state := tgt.recoverableState
+	if state == 0 {
+		state = objectstore.DeletedStateRecoverable
+	}
+	isDiscovery := cache.s.isDiscoveryCaller(sess.realUser)
+	if state > objectstore.DeletedStateRecoverable && !isDiscovery {
+		return findItemError("ErrorAccessDenied")
+	}
 	st, _, isOwn, code := cache.openTarget(sess, tgt)
 	if code != "" {
 		return findItemError(code)
 	}
-	if !isOwn {
+	if !isOwn && !isDiscovery {
 		return findItemError("ErrorAccessDenied")
 	}
 	filter, code := restrictionReader{st: st}.read(restr)
 	if code != "" {
 		return findItemError(code)
 	}
-	items, err := st.ListAllSoftDeleted()
+	found, err := loadRecoverableFoundInfos(st, state)
 	if err != nil {
 		return findItemError("ErrorInternalServerError")
 	}
+	return itemListing{st: st, idMailbox: delegatedMailbox(tgt, isOwn), fields: fields, filter: filter}.foundMail(found)
+}
+
+func loadRecoverableFoundInfos(st *objectstore.Store, state int) ([]foundInfo, error) {
+	if state == objectstore.DeletedStateRecoverable {
+		items, err := st.ListAllSoftDeleted()
+		if err != nil {
+			return nil, err
+		}
+		found := make([]foundInfo, len(items))
+		for i, it := range items {
+			found[i] = foundInfo{folder: it.FolderID, info: it.Info}
+		}
+		return found, nil
+	}
+	items, err := st.ListByDeletedState(state, 0)
+	if err != nil {
+		return nil, err
+	}
 	found := make([]foundInfo, len(items))
 	for i, it := range items {
-		found[i] = foundInfo{folder: it.FolderID, info: it.Info}
+		found[i] = foundInfo{
+			folder: it.FolderID,
+			info: objectstore.MessageInfo{
+				ID:           it.MessageID,
+				Subject:      it.Subject,
+				Sender:       it.Sender,
+				Size:         it.Size,
+				InternalDate: it.DeliveryTime,
+			},
+		}
 	}
-	return itemListing{st: st, fields: fields, filter: filter}.foundMail(found)
+	return found, nil
 }
 
 // folder lists one folder's items in the shape its class calls for. Tasks and

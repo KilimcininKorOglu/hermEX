@@ -72,6 +72,7 @@ type HandlerConfig struct {
 	HealthProbe       HealthProbeFunc
 	MetricsScrape     MetricsScrapeFunc
 	ExtraRoots        []string
+	DataDir           string
 	// SentCopyMaxBytes bounds base64 raw mail stored remotely via sentcopy.
 	SentCopyMaxBytes int64
 }
@@ -123,6 +124,9 @@ func (h *Handler) buildMux() *http.ServeMux {
 	mux.HandleFunc(PathAdminMoveStage, h.handleAdminMoveStage)
 	mux.HandleFunc(PathAdminMoveCommit, h.handleAdminMoveCommit)
 	mux.HandleFunc(PathAdminMoveAbort, h.handleAdminMoveAbort)
+	mux.HandleFunc(PathAdminEDiscoverySearch, h.handleAdminEDiscoverySearch)
+	mux.HandleFunc(PathAdminEDiscoveryItem, h.handleAdminEDiscoveryItem)
+	mux.HandleFunc(PathAdminEDiscoveryArtifact, h.handleAdminEDiscoveryArtifact)
 	return mux
 }
 

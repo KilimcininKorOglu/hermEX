@@ -140,6 +140,7 @@ func openDirectory(cfgPath string) (*config.Config, *sql.DB, *directory.SQLDirec
 	if err := dir.EnsureSchema(); err != nil {
 		log.Fatalf("hermex-dav: schema: %v", err)
 	}
+	directory.RegisterHoldResolver(dir)
 	dir.SetLDAPVerifier(ldapauth.New())
 	logger, logClose := logging.Build("hermex-dav", cfg.LogDSN(), cfg.LogSpillDir)
 	dir.SetOAuthVerifier(oauth2auth.NewVerifier(dir, cfg.Hostname, logger))

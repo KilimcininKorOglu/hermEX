@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"hermex/internal/directory"
+	"hermex/internal/kql"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 )
@@ -375,5 +376,39 @@ fileinto :create "Vendors/Acme";
 	}
 	if n := folderMessageCount(t, st2, int64(mapi.PrivateFIDInbox)); n != 1 {
 		t.Fatalf("Inbox count when disabled = %d, want 1", n)
+	}
+}
+
+func TestSieveDiscardPreservesUnderHold(t *testing.T) {
+	dir := newFakeSieveDir(directory.SieveRuleModeSieveFirst)
+	EnableSieve(dir, nil)
+	t.Cleanup(func() { EnableSieve(nil, nil) })
+
+	accounts, mbox, st := setupSieveTestAccount(t, "held@alpha.test")
+	defer objectstore.RegisterHoldResolver(nil)
+	objectstore.RegisterHoldResolver(func(storeDir string, doc kql.Document) objectstore.HoldDecision {
+		if storeDir == mbox {
+			return objectstore.HoldDecision{Protected: true}
+		}
+		return objectstore.HoldDecision{}
+	})
+	installSieveScript(t, st, "discard-all", "discard;\n")
+	mustClose(t, st)
+
+	mustDeliverLocal(t, accounts, "sender@ext.test", "held@alpha.test",
+		"From: sender@ext.test\r\nTo: held@alpha.test\r\nSubject: Discarded Under Hold\r\n\r\nevidence payload\r\n",
+		time.Date(2026, 6, 1, 15, 0, 0, 0, time.UTC))
+
+	st2, err := objectstore.OpenExisting(mbox)
+	mustNoErr(t, "reopen store", err)
+	defer mustClose(t, st2)
+
+	if n := folderMessageCount(t, st2, int64(mapi.PrivateFIDInbox)); n != 0 {
+		t.Fatalf("Inbox live count = %d, want 0 after sieve discard", n)
+	}
+	held, err := st2.ListHeldItems(20)
+	mustNoErr(t, "list held items", err)
+	if len(held) != 1 || held[0].Subject != "Discarded Under Hold" {
+		t.Fatalf("held items = %+v, want discarded email preserved under hold", held)
 	}
 }

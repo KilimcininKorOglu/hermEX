@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
+	"hermex/internal/kql"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 )
@@ -380,5 +382,43 @@ func TestSubfolderInheritanceAndCreatorOwner(t *testing.T) {
 	mustNoErr(t, svc.RenameFolder("sub.test", childFID, "Platform"), "RenameFolder")
 	if err := svc.RenameFolder("sub.test", int64(mapi.PublicFIDIPMSubtree), "Bad"); !errors.Is(err, ErrStructuralFolder) {
 		t.Fatalf("structural RenameFolder = %v, want ErrStructuralFolder", err)
+	}
+}
+
+func TestPublicFolderDeletePreservesMessagesUnderHold(t *testing.T) {
+	svc := New(fakePaths{root: t.TempDir()})
+	fid, err := svc.CreateFolder("pubhold.test", "LegalArchive")
+	mustNoErr(t, err, "CreateFolder")
+	pubDir, err := svc.dirFor("pubhold.test")
+	mustNoErr(t, err, "dirFor")
+
+	defer objectstore.RegisterHoldResolver(nil)
+	objectstore.RegisterHoldResolver(func(storeDir string, doc kql.Document) objectstore.HoldDecision {
+		if storeDir == pubDir {
+			return objectstore.HoldDecision{Protected: true}
+		}
+		return objectstore.HoldDecision{}
+	})
+
+	st, err := svc.OpenForDomain("pubhold.test")
+	mustNoErr(t, err, "OpenForDomain")
+	_, postErr := st.AppendMessage(fid, []byte("From: a@pubhold.test\r\nSubject: Held Public Post\r\n\r\nbody\r\n"), time.Now(), 0)
+	mustNoErr(t, postErr, "append public post")
+	mustNoErr(t, st.Close(), "close before delete")
+
+	if delErr := svc.DeleteFolder("pubhold.test", fid); delErr != nil {
+		t.Fatalf("DeleteFolder returned unexpected error %v", delErr)
+	}
+	stAfter, err := svc.OpenForDomain("pubhold.test")
+	mustNoErr(t, err, "reopen public store")
+	defer func() {
+		if cErr := stAfter.Close(); cErr != nil {
+			t.Fatal(cErr)
+		}
+	}()
+	held, err := stAfter.ListHeldItems(20)
+	mustNoErr(t, err, "ListHeldItems")
+	if len(held) != 1 || held[0].Subject != "Held Public Post" {
+		t.Fatalf("public held items = %+v, want preserved public post after folder delete", held)
 	}
 }

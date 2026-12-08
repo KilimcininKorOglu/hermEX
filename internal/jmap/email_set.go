@@ -341,7 +341,7 @@ func destroyEmails(st *objectstore.Store, args map[string]any, notDestroyed map[
 			notDestroyed[ids[i]] = SetError{Type: "notFound"}
 			continue
 		}
-		if err := st.DeleteMessage(fid, uid); err != nil {
+		if err := st.SoftDeleteMessage(fid, uid); err != nil {
 			notDestroyed[ids[i]] = SetError{Type: "notFound"}
 			continue
 		}

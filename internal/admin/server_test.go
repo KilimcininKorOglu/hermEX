@@ -299,6 +299,14 @@ type fakeDir struct {
 	userArchives           map[string]directory.ArchiveStatus
 	userRetentions         map[string]directory.UserRetentionState
 	domainRetPolicies      map[int64]int64
+	ediscCases             map[int64]directory.EDiscoveryCase
+	ediscCustodians        map[int64][]directory.EDiscoveryCustodian
+	ediscHolds             map[int64]directory.EDiscoveryHold
+	ediscSearches          map[int64]directory.EDiscoverySearch
+	ediscExports           map[int64]directory.EDiscoveryExport
+	ediscSettings          directory.EDiscoverySettings
+	ediscSettingsSet       bool
+	ediscSeq               int64
 }
 
 func (f *fakeDir) Authenticate(_, password string) (string, bool) {
@@ -1975,6 +1983,7 @@ func (p fakePaths) ModerationPath(id int64) string {
 	return p.root + "/moderation/" + strconv.FormatInt(id, 10) + ".eml"
 }
 func (p fakePaths) OABDir() string         { return p.root + "/oab" }
+func (p fakePaths) EDiscoveryDir() string  { return p.root + "/ediscovery" }
 func (p fakePaths) ServerHostname() string { return "mail.hermex.test" }
 
 // fakeStore is a scripted MailboxStore for the admin store-backed tabs: it holds

@@ -54,6 +54,8 @@ const (
 	LockBackupScheduler = "hermex_backup_scheduler"
 	// LockMRMSweep guards the Messaging Records Management assistant loop.
 	LockMRMSweep = "hermex_mrm_sweep"
+	// LockEDiscoveryCleanup guards expired legal export artifact pruning.
+	LockEDiscoveryCleanup = "hermex_ediscovery_cleanup"
 )
 
 // NodeLockName scopes an advisory lock base name by backend node ID while keeping

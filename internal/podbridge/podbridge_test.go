@@ -97,6 +97,7 @@ func newBridgeHarness(t *testing.T, nodeID int) *bridgeHarness {
 		Pub:      publicfolder.New(paths),
 		Secret:   secret,
 		NodeID:   nodeID,
+		DataDir:  root,
 		FreeBusy: func(_ *objectstore.Store, s, e time.Time, _ bool) ([]FreeBusyEvent, error) {
 			return []FreeBusyEvent{{StartTime: s.UTC().Format(time.RFC3339), EndTime: e.UTC().Format(time.RFC3339), BusyType: "Busy", Status: 2}}, nil
 		},
@@ -457,4 +458,52 @@ func TestPublicFolderRemotePostEditMoveAndSubfolder(t *testing.T) {
 func (c *Client) PublicFolderCallProvisionForTest(ctx context.Context, nodeID int, domain string) error {
 	_, err := c.PublicFolderCall(ctx, nodeID, PublicFolderReq{Op: "provision", Domain: domain})
 	return err
+}
+
+func TestAdminEDiscoverySearchItemAndArtifact(t *testing.T) {
+	ctx := context.Background()
+	bh := newBridgeHarness(t, 1)
+	st, err := objectstore.Open(bh.bobDir)
+	mustBridgeOK(t, "Open", err)
+	msgInfo, err := st.AppendMessage(int64(mapi.PrivateFIDInbox),
+		[]byte("From: alice@hermex.test\r\nTo: bob@hermex.test\r\nSubject: Remote Matter\r\n\r\nSecret project X\r\n"),
+		time.Unix(1700000000, 0), 0)
+	mustBridgeOK(t, "AppendMessage", err)
+	mustBridgeOK(t, "Close", st.Close())
+
+	sResp, err := bh.client.AdminEDiscoverySearch(ctx, 1, EDiscoverySearchReq{
+		StorePath: bh.bobDir, Query: `subject:"Remote Matter"`, IncludeRecoverable: true, IncludeVersions: true,
+	})
+	mustBridgeOK(t, "AdminEDiscoverySearch", err)
+	if len(sResp.Result.Items) != 1 || sResp.Result.Items[0].MessageID != msgInfo.ID {
+		t.Fatalf("remote search items = %+v", sResp.Result.Items)
+	}
+
+	iResp, err := bh.client.AdminEDiscoveryItem(ctx, 1, EDiscoveryItemReq{StorePath: bh.bobDir, MessageID: msgInfo.ID})
+	mustBridgeOK(t, "AdminEDiscoveryItem", err)
+	raw, dErr := base64.StdEncoding.DecodeString(iResp.RawB64)
+	mustBridgeOK(t, "DecodeString", dErr)
+	if !strings.Contains(string(raw), "Secret project X") {
+		t.Fatalf("unexpected raw item payload: %q", string(raw))
+	}
+
+	assertEDiscoveryArtifactStreamingAndTraversal(t, ctx, bh)
+}
+
+func assertEDiscoveryArtifactStreamingAndTraversal(t *testing.T, ctx context.Context, bh *bridgeHarness) {
+	t.Helper()
+	guid := "exp_12345678"
+	artDir := filepath.Join(bh.root, "ediscovery", guid)
+	mustBridgeOK(t, "MkdirAll", os.MkdirAll(artDir, 0o750))
+	mustBridgeOK(t, "WriteFile", os.WriteFile(filepath.Join(artDir, "package.zip"), []byte("PK-TEST-ZIP"), 0o600))
+
+	var buf bytes.Buffer
+	mustBridgeOK(t, "StreamEDiscoveryArtifact", bh.client.StreamEDiscoveryArtifact(ctx, 1, guid, &buf))
+	if buf.String() != "PK-TEST-ZIP" {
+		t.Fatalf("artifact stream = %q, want PK-TEST-ZIP", buf.String())
+	}
+	var bad bytes.Buffer
+	if tErr := bh.client.StreamEDiscoveryArtifact(ctx, 1, "../escape", &bad); tErr == nil {
+		t.Fatal("expected traversal GUID to be rejected")
+	}
 }

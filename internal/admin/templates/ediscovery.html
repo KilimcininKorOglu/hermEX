@@ -1,0 +1,160 @@
+{{define "ediscovery.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "ediscovery.title"}}</h1><p class="page-desc">{{t "ediscovery.desc"}}</p></div></header>
+{{if .Error}}<p class="error">{{t .Error}}</p>{{end}}
+{{template "ediscovery-cases-panel" .}}
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "ediscovery-cases-panel"}}<div id="ediscovery-cases-panel" class="stack">
+{{template "notice" .Notice}}
+<section class="card">
+{{template "card-head" (dict "Icon" "briefcase" "Title" "ediscovery.casesTitle" "Desc" "ediscovery.casesDesc")}}
+<table class="grid">
+<thead><tr><th>ID</th><th>{{t "ediscovery.colCaseName"}}</th><th>{{t "ediscovery.colCaseNumber"}}</th><th>{{t "ediscovery.colStatus"}}</th><th>{{t "ediscovery.colCreatedBy"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Cases}}<tr>
+<td><code>{{.ID}}</code></td>
+<td><a href="/admin/ui/ediscovery/cases/{{.ID}}">{{.Name}}</a></td>
+<td><code>{{.CaseNumber}}</code></td>
+<td><span class="badge">{{.Status}}</span></td>
+<td><code>{{.CreatedBy}}</code></td>
+<td class="actions">
+<form hx-post="/admin/ui/ediscovery/cases/{{.ID}}/status" hx-target="#ediscovery-cases-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="secondary">{{t "ediscovery.toggleCase"}}</button></form>
+<form hx-post="/admin/ui/ediscovery/cases/{{.ID}}/delete" hx-target="#ediscovery-cases-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="secondary danger">{{t "ediscovery.delete"}}</button></form>
+</td>
+</tr>
+{{else}}<tr><td colspan="6" class="empty">{{t "ediscovery.noCases"}}</td></tr>{{end}}
+</tbody>
+</table>
+<form class="create-form" hx-post="/admin/ui/ediscovery/cases" hx-target="#ediscovery-cases-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "ediscovery.colCaseName"}} <input type="text" name="name" required></label>
+<label>{{t "ediscovery.colCaseNumber"}} <input type="text" name="case_number" placeholder="MATTER-2026-01"></label>
+<label>{{t "ediscovery.colDesc"}} <input type="text" name="description"></label>
+<button type="submit">{{t "ediscovery.createCase"}}</button>
+</form>
+</section>
+
+{{if .SelectedCase}}
+<section class="card">
+{{template "card-head" (dict "Icon" "users" "Title" "ediscovery.custodiansTitle" "Desc" "ediscovery.custodiansDesc")}}
+<table class="grid">
+<thead><tr><th>{{t "ediscovery.colType"}}</th><th>{{t "ediscovery.colTarget"}}</th><th>{{t "ediscovery.colDesc"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Custodians}}<tr>
+<td><span class="badge">{{.TargetType}}</span></td>
+<td><code>{{.TargetLabel}}</code></td>
+<td>{{.Notes}}</td>
+<td><form hx-post="/admin/ui/ediscovery/cases/{{$.SelectedCase.ID}}/custodians/{{.ID}}/delete" hx-target="#ediscovery-cases-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'><button type="submit" class="secondary danger">{{t "ediscovery.delete"}}</button></form></td>
+</tr>
+{{else}}<tr><td colspan="4" class="empty">{{t "ediscovery.noCustodians"}}</td></tr>{{end}}
+</tbody>
+</table>
+<form class="create-form" hx-post="/admin/ui/ediscovery/cases/{{.SelectedCase.ID}}/custodians" hx-target="#ediscovery-cases-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "ediscovery.colType"}} <select name="target_type"><option value="user">user</option><option value="domain">domain</option><option value="org">org</option><option value="public_folder">public_folder</option><option value="all">all</option></select></label>
+<label>{{t "ediscovery.colTarget"}} <input type="text" name="target_label" required></label>
+<label>{{t "ediscovery.colDesc"}} <input type="text" name="notes"></label>
+<button type="submit">{{t "ediscovery.addCustodian"}}</button>
+</form>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "shield" "Title" "ediscovery.holdsTitle" "Desc" "ediscovery.holdsDesc")}}
+<table class="grid">
+<thead><tr><th>GUID</th><th>{{t "ediscovery.colHoldName"}}</th><th>KQL</th><th>{{t "ediscovery.colStatus"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Holds}}<tr>
+<td><code>{{.HoldGUID}}</code></td>
+<td>{{.Name}}</td>
+<td><code>{{.Query}}</code></td>
+<td><span class="badge">{{if .Enabled}}active{{else}}disabled{{end}}</span></td>
+<td><form hx-post="/admin/ui/ediscovery/holds/{{.ID}}/delete" hx-target="#ediscovery-cases-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'><button type="submit" class="secondary danger">{{t "ediscovery.delete"}}</button></form></td>
+</tr>
+{{else}}<tr><td colspan="5" class="empty">{{t "ediscovery.noHolds"}}</td></tr>{{end}}
+</tbody>
+</table>
+<form class="create-form" hx-post="/admin/ui/ediscovery/cases/{{.SelectedCase.ID}}/holds" hx-target="#ediscovery-cases-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "ediscovery.colHoldName"}} <input type="text" name="name" required></label>
+<label>KQL <input type="text" name="query" placeholder='subject:"Project X" OR Confidential'></label>
+<label>{{t "ediscovery.colType"}} <select name="target_type"><option value="user">user</option><option value="domain">domain</option><option value="org">org</option><option value="public_folder">public_folder</option><option value="all">all</option></select></label>
+<label>{{t "ediscovery.colTarget"}} <input type="text" name="target_label" required></label>
+<label><input type="checkbox" name="include_public_folders" value="1"> Public Folders</label>
+<button type="submit">{{t "ediscovery.createHold"}}</button>
+</form>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "search" "Title" "ediscovery.searchesTitle" "Desc" "ediscovery.searchesDesc")}}
+<table class="grid">
+<thead><tr><th>ID</th><th>GUID</th><th>{{t "ediscovery.colSearchName"}}</th><th>KQL</th><th>{{t "ediscovery.colStatus"}}</th><th>{{t "ediscovery.colItems"}}</th><th>{{t "ediscovery.colBytes"}}</th></tr></thead>
+<tbody>
+{{range .Searches}}<tr>
+<td><code>{{.ID}}</code></td>
+<td><code>{{.SearchGUID}}</code></td>
+<td>{{.Name}}</td>
+<td><code>{{.Query}}</code></td>
+<td><span class="badge">{{.Status}}</span></td>
+<td>{{.UniqueItemCount}} / {{.ItemCount}}</td>
+<td>{{.TotalBytes}}</td>
+</tr>
+{{else}}<tr><td colspan="7" class="empty">{{t "ediscovery.noSearches"}}</td></tr>{{end}}
+</tbody>
+</table>
+<form class="create-form" hx-post="/admin/ui/ediscovery/cases/{{.SelectedCase.ID}}/searches" hx-target="#ediscovery-cases-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "ediscovery.colSearchName"}} <input type="text" name="name" required></label>
+<label>KQL <input type="text" name="query" placeholder="contract AND received>=2026-01-01"></label>
+<label>{{t "ediscovery.colScope"}} <select name="scope_type"><option value="custodians">custodians</option><option value="mailboxes">mailboxes</option><option value="domain">domain</option><option value="org">org</option><option value="all">all</option></select></label>
+<label>{{t "ediscovery.colTarget"}} <input type="text" name="scope_targets" placeholder="comma-separated"></label>
+<label><input type="checkbox" name="include_primary" value="1" checked> Primary</label>
+<label><input type="checkbox" name="include_archive" value="1" checked> Archive</label>
+<label><input type="checkbox" name="include_public_folders" value="1"> Public Folders</label>
+<label><input type="checkbox" name="include_recoverable" value="1" checked> Recoverable</label>
+<label><input type="checkbox" name="include_versions" value="1" checked> Versions</label>
+<label><input type="checkbox" name="deduplicate" value="1" checked> Dedup</label>
+<button type="submit">{{t "ediscovery.runSearch"}}</button>
+</form>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "archive" "Title" "ediscovery.exportsTitle" "Desc" "ediscovery.exportsDesc")}}
+<table class="grid">
+<thead><tr><th>GUID</th><th>{{t "ediscovery.colExportName"}}</th><th>{{t "ediscovery.colFormat"}}</th><th>{{t "ediscovery.colStatus"}}</th><th>SHA-256</th><th></th></tr></thead>
+<tbody>
+{{range .Exports}}<tr>
+<td><code>{{.ExportGUID}}</code></td>
+<td>{{.Name}}</td>
+<td><span class="badge">{{.Format}}</span></td>
+<td><span class="badge">{{.Status}}</span></td>
+<td><code>{{.PackageSHA256}}</code></td>
+<td>{{if eq .Status "done"}}<a class="secondary" href="/admin/ui/ediscovery/exports/{{.ID}}/download">{{t "ediscovery.downloadZIP"}}</a>{{end}}</td>
+</tr>
+{{else}}<tr><td colspan="6" class="empty">{{t "ediscovery.noExports"}}</td></tr>{{end}}
+</tbody>
+</table>
+<form class="create-form" hx-post="/admin/ui/ediscovery/cases/{{.SelectedCase.ID}}/exports" hx-target="#ediscovery-cases-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>Search ID <input type="number" name="search_id" min="1" required></label>
+<label>{{t "ediscovery.colExportName"}} <input type="text" name="name" required></label>
+<label>{{t "ediscovery.colFormat"}} <select name="format"><option value="zip_eml">ZIP (.eml + manifest)</option><option value="pst_per_mailbox">PST per mailbox</option><option value="pst_merged">PST merged</option></select></label>
+<label><input type="checkbox" name="deduplicate" value="1" checked> Dedup</label>
+<button type="submit">{{t "ediscovery.startExport"}}</button>
+</form>
+</section>
+{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "settings" "Title" "ediscovery.settingsTitle" "Desc" "ediscovery.settingsDesc")}}
+<form class="create-form" hx-post="/admin/ui/ediscovery/settings" hx-target="#ediscovery-cases-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>TTL (hours) <input type="number" name="export_ttl_hours" value="{{.Settings.ExportTTLHours}}" min="1" max="8760"></label>
+<label>Max workers <input type="number" name="max_concurrent_jobs" value="{{.Settings.MaxConcurrentJobs}}" min="1" max="16"></label>
+<label>Max export (MiB) <input type="number" name="max_export_size_mb" value="{{.Settings.MaxExportSizeMB}}" min="10"></label>
+<label>PST split (MiB) <input type="number" name="default_pst_split_mb" value="{{.Settings.DefaultPSTSplitMB}}" min="10"></label>
+<label>Max mailboxes <input type="number" name="max_search_mailboxes" value="{{.Settings.MaxSearchMailboxes}}" min="1"></label>
+<button type="submit">{{t "ediscovery.saveSettings"}}</button>
+</form>
+</section>
+</div>{{end}}

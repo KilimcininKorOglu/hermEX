@@ -55,7 +55,7 @@ func resolveRemoteMaildirFromUsers(dir Directory, maildir string) (int, bool) {
 	}
 	for _, u := range users {
 		detail, found, uErr := dir.GetUser(u.Username)
-		if uErr == nil && found && detail.Maildir == maildir {
+		if uErr == nil && found && (detail.Maildir == maildir || detail.ArchiveMaildir == maildir) {
 			return detail.Homeserver, true
 		}
 	}

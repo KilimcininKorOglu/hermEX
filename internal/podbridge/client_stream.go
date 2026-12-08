@@ -50,8 +50,11 @@ func (c *Client) AdminExportStream(ctx context.Context, nodeID int, p ExportPara
 	if resp.StatusCode != http.StatusOK {
 		return readRemoteHTTPError(nodeID, resp.StatusCode, resp.Body)
 	}
-	_, copyErr := io.Copy(dst, resp.Body)
-	return copyErr
+	copied, copyErr := io.Copy(dst, resp.Body)
+	if copyErr != nil {
+		return fmt.Errorf("podbridge: stream ediscovery artifact after %d bytes: %w", copied, copyErr)
+	}
+	return nil
 }
 
 // AdminImportStream uploads raw archive bytes to nodeID for remote mbox/pst import.
@@ -148,6 +151,30 @@ func (c *Client) StreamBackupArchive(ctx context.Context, nodeID int, req Backup
 	if resp.StatusCode != http.StatusOK {
 		return readRemoteHTTPError(nodeID, resp.StatusCode, resp.Body)
 	}
-	_, copyErr := io.Copy(dst, resp.Body)
-	return copyErr
+	copied, copyErr := io.Copy(dst, resp.Body)
+	if copyErr != nil {
+		return fmt.Errorf("podbridge: stream ediscovery artifact after %d bytes: %w", copied, copyErr)
+	}
+	return nil
+}
+
+// StreamEDiscoveryArtifact streams a finished eDiscovery export package.zip from nodeID into dst.
+func (c *Client) StreamEDiscoveryArtifact(ctx context.Context, nodeID int, exportGUID string, dst io.Writer) error {
+	payload, err := json.Marshal(EDiscoveryArtifactReq{ExportGUID: exportGUID})
+	if err != nil {
+		return err
+	}
+	resp, err := c.doNodeRequest(ctx, c.streamHTTP, nodeID, PathAdminEDiscoveryArtifact, bytes.NewReader(payload), "application/json")
+	if err != nil {
+		return err
+	}
+	defer c.closeBody(resp.Body, PathAdminEDiscoveryArtifact, nodeID)
+	if resp.StatusCode != http.StatusOK {
+		return readRemoteHTTPError(nodeID, resp.StatusCode, resp.Body)
+	}
+	copied, copyErr := io.Copy(dst, resp.Body)
+	if copyErr != nil {
+		return fmt.Errorf("podbridge: stream ediscovery artifact after %d bytes: %w", copied, copyErr)
+	}
+	return nil
 }

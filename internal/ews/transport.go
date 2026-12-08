@@ -130,10 +130,16 @@ type soapEnvelope struct {
 // impersonate. The inner element tags are matched by local name (Go's xml matches
 // across namespaces on input), so the types-namespace prefix the client uses does
 // not have to be reproduced here.
+type managementRoleHeader struct {
+	UserRoles        []string `xml:"UserRoles>Role"`
+	ApplicationRoles []string `xml:"ApplicationRoles>Role"`
+}
+
 type soapHeader struct {
 	Impersonation *struct {
 		ConnectingSID connectingSID `xml:"ConnectingSID"`
 	} `xml:"ExchangeImpersonation"`
+	ManagementRole *managementRoleHeader `xml:"ManagementRole"`
 }
 
 // connectingSID is the ConnectingSID choice ([MS-OXWSCDATA] 2.2.4.14): the
@@ -174,19 +180,24 @@ func (h soapHeader) target() *impersonationTarget {
 // XML for the handler to unmarshal, and the ExchangeImpersonation target (nil when
 // the header is absent).
 func readEnvelope(r *http.Request) (op string, inner []byte, imp *impersonationTarget, err error) {
+	op, inner, imp, _, err = readEnvelopeWithRole(r)
+	return op, inner, imp, err
+}
+
+func readEnvelopeWithRole(r *http.Request) (op string, inner []byte, imp *impersonationTarget, role *managementRoleHeader, err error) {
 	limit := int64(DefaultMaxRequestBody)
 	if v := reqBodyLimit.Load(); v > 0 {
 		limit = v
 	}
 	body, err := serve.ReadBody(r.Body, limit)
 	if err != nil {
-		return "", nil, nil, err
+		return "", nil, nil, nil, err
 	}
 	var env soapEnvelope
 	if err := xml.Unmarshal(body, &env); err != nil {
-		return "", nil, nil, err
+		return "", nil, nil, nil, err
 	}
-	return firstElementName(env.Body.Inner), env.Body.Inner, env.Header.target(), nil
+	return firstElementName(env.Body.Inner), env.Body.Inner, env.Header.target(), env.Header.ManagementRole, nil
 }
 
 // firstElementName returns the local name of the first XML element in a fragment,

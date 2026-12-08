@@ -263,11 +263,12 @@ func (h *Handler) isRecipientUnderHold(addr, dir string) bool {
 		return false
 	}
 	held, err := h.cfg.Dir.IsMailboxUnderLitigationHold(addr, time.Now())
-	if err == nil && held {
+	if err != nil || held {
 		return true
 	}
 	if dir != "" {
-		if hDir, hErr := h.cfg.Dir.IsMailboxUnderLitigationHold(dir, time.Now()); hErr == nil && hDir {
+		hDir, hErr := h.cfg.Dir.IsMaildirUnderLitigationHold(dir, time.Now())
+		if hErr != nil || hDir {
 			return true
 		}
 	}

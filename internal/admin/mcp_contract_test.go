@@ -28,6 +28,7 @@ import (
 	"hermex/internal/backup"
 	"hermex/internal/directory"
 	"hermex/internal/easpolicy"
+	"hermex/internal/ediscovery"
 	"hermex/internal/ldapauth"
 	"hermex/internal/logging"
 	"hermex/internal/mailreport"
@@ -520,6 +521,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runDirectoryToolContracts()
 	env.runTransportToolContracts()
 	env.runComplianceToolContracts()
+	env.runEDiscoveryToolContracts()
 	env.runMRMAndArchiveToolContracts()
 	env.runSystemToolContracts()
 	env.runServerToolContracts()
@@ -1290,6 +1292,86 @@ func (e *contractEnv) runComplianceToolContracts() {
 	disabled := false
 	e.callOK("update_litigation_hold", map[string]any{"id": hID, "enabled": disabled, "reason": "Closed"})
 	e.callOK("delete_litigation_hold", map[string]any{"id": hID})
+}
+
+func (e *contractEnv) runEDiscoveryToolContracts() {
+	e.t.Helper()
+	st, err := objectstore.OpenExisting(e.aliceDir)
+	if err != nil {
+		e.t.Fatalf("open alice store for multi-mailbox ediscovery: %v", err)
+	}
+	msgInfo, err := st.AppendMessage(int64(mapi.PrivateFIDInbox),
+		[]byte("From: cfo@contract.test\r\nTo: alice@contract.test\r\nSubject: Helios MCP Matter\r\n\r\nContractual clause alpha.\r\n"),
+		time.Now(), 0)
+	if err != nil {
+		e.t.Fatalf("append ediscovery contract msg: %v", err)
+	}
+	closeCloser(e.t, "alice store", st)
+
+	caseID := unmarshalJSONID(e.t, e.callOK("create_ediscovery_case", map[string]any{
+		"name": "Contract Matter", "case_number": "CM-01", "description": "MCP contract",
+	}), "create_ediscovery_case")
+	e.callOK("list_ediscovery_cases", nil)
+	e.callOK("show_ediscovery_case", map[string]any{"id": caseID})
+	e.callOK("update_ediscovery_case", map[string]any{"id": caseID, "name": "Contract Matter v2", "case_number": "CM-01"})
+	e.callOK("set_ediscovery_case_status", map[string]any{"id": caseID, "status": directory.EDiscoveryCaseClosed})
+	e.callOK("set_ediscovery_case_status", map[string]any{"id": caseID, "status": directory.EDiscoveryCaseActive})
+
+	custID := unmarshalJSONID(e.t, e.callOK("add_ediscovery_custodian", map[string]any{
+		"case_id": caseID, "target_type": "user", "target_label": "alice@contract.test",
+	}), "add_ediscovery_custodian")
+	e.callOK("list_ediscovery_custodians", map[string]any{"case_id": caseID})
+
+	holdID := unmarshalJSONID(e.t, e.callOK("create_ediscovery_hold", map[string]any{
+		"case_id": caseID, "name": "Contract In-Place Hold", "query": "Helios",
+		"targets": []map[string]any{{"target_type": "user", "target_label": "alice@contract.test"}},
+	}), "create_ediscovery_hold")
+	e.callOK("list_ediscovery_holds", map[string]any{"case_id": caseID})
+	e.callOK("update_ediscovery_hold", map[string]any{
+		"id": holdID, "name": "Contract In-Place Hold v2", "query": "Helios", "enabled": true,
+	})
+	e.callOK("validate_kql", map[string]any{"query": "Helios AND alpha"})
+
+	searchID := unmarshalJSONID(e.t, e.callOK("create_ediscovery_search", map[string]any{
+		"case_id": caseID, "name": "Contract Search", "query": "Helios",
+		"scope_type": "custodians", "include_recoverable": true, "include_versions": true, "deduplicate": true,
+	}), "create_ediscovery_search")
+	mgr := ediscovery.NewManager(e.dir, e.paths, nil, 0, nil)
+	if !mgr.ProcessOneSearch(context.Background()) {
+		e.t.Fatal("expected ediscovery search job claimed")
+	}
+	e.callOK("list_ediscovery_searches", map[string]any{"case_id": caseID})
+	e.callOK("show_ediscovery_search", map[string]any{"id": searchID})
+	preview := e.callOK("preview_ediscovery_item", map[string]any{
+		"search_id": searchID, "mailbox": "alice@contract.test", "message_id": msgInfo.ID,
+	})
+	if !strings.Contains(preview, "Contractual clause alpha.") {
+		e.t.Errorf("preview_ediscovery_item missing payload: %s", preview)
+	}
+
+	expID := unmarshalJSONID(e.t, e.callOK("create_ediscovery_export", map[string]any{
+		"case_id": caseID, "search_id": searchID, "name": "Contract Bundle", "format": "zip_eml", "deduplicate": true,
+	}), "create_ediscovery_export")
+	if !mgr.ProcessOneExport(context.Background()) {
+		e.t.Fatal("expected ediscovery export job claimed")
+	}
+	e.callOK("list_ediscovery_exports", map[string]any{"case_id": caseID})
+	e.callOK("show_ediscovery_export", map[string]any{"id": expID})
+	e.callOK("show_ediscovery_export_manifest", map[string]any{"id": expID})
+
+	e.callOK("run_ediscovery_search", map[string]any{"id": searchID})
+	e.callOK("cancel_ediscovery_search", map[string]any{"id": searchID})
+	e.callOK("show_ediscovery_settings", nil)
+	e.callOK("set_ediscovery_settings", map[string]any{
+		"export_ttl_hours": 72, "max_concurrent_jobs": 2, "max_export_size_mb": 1024,
+		"default_pst_split_mb": 512, "max_search_mailboxes": 100,
+	})
+
+	e.callOK("delete_ediscovery_export", map[string]any{"id": expID})
+	e.callOK("delete_ediscovery_search", map[string]any{"id": searchID})
+	e.callOK("delete_ediscovery_hold", map[string]any{"id": holdID})
+	e.callOK("remove_ediscovery_custodian", map[string]any{"case_id": caseID, "custodian_id": custID})
+	e.callOK("delete_ediscovery_case", map[string]any{"id": caseID})
 }
 
 func (e *contractEnv) runMRMAndArchiveToolContracts() {

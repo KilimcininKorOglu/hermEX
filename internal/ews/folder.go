@@ -720,13 +720,14 @@ const archiveMailboxToken = "\x00archive"
 const codePublicAbsent = "\x00public-absent"
 
 type folderTarget struct {
-	fid         int64
-	ok          bool
-	code        string // when ok is false, the per-folder error code to report
-	mailbox     string // target mailbox SMTP from the ref's Mailbox child; "" = the caller's own
-	public      bool   // the publicfoldersroot distinguished id: enumerate the domain public store
-	recoverable bool   // the recoverableitemsdeletions distinguished id: the mailbox-wide soft-deleted dumpster
-	archOwner   string // requested Mailbox on an archive distinguished id, checked for self-access
+	fid              int64
+	ok               bool
+	code             string // when ok is false, the per-folder error code to report
+	mailbox          string // target mailbox SMTP from the ref's Mailbox child; "" = the caller's own
+	public           bool   // the publicfoldersroot distinguished id: enumerate the domain public store
+	recoverable      bool   // Recoverable Items distinguished folder (Deletions/Purges/Versions/DiscoveryHolds)
+	recoverableState int    // objectstore DeletedState* when recoverable is true
+	archOwner        string // requested Mailbox on an archive distinguished id, checked for self-access
 }
 
 // filterVisible keeps only the folders the caller may see, those on which their
@@ -760,15 +761,32 @@ func refMailbox(m *delegateMailbox) string {
 // error code: a distinguished name we do not map is a folder this mailbox lacks
 // (ErrorFolderNotFound), while an undecodable opaque id is malformed
 // (ErrorInvalidRequest).
+type recoverableFolderSpec struct {
+	state   int
+	archive bool
+}
+
+var recoverableDistinguishedFolders = map[string]recoverableFolderSpec{
+	"recoverableitemsdeletions":             {state: objectstore.DeletedStateRecoverable, archive: false},
+	"recoverableitemspurges":                {state: objectstore.DeletedStatePurgedHeld, archive: false},
+	"recoverableitemsversions":              {state: objectstore.DeletedStateVersion, archive: false},
+	"recoverableitemsdiscoveryholds":        {state: objectstore.DeletedStateDiscoveryHold, archive: false},
+	"archiverecoverableitemsdeletions":      {state: objectstore.DeletedStateRecoverable, archive: true},
+	"archiverecoverableitemspurges":         {state: objectstore.DeletedStatePurgedHeld, archive: true},
+	"archiverecoverableitemsversions":       {state: objectstore.DeletedStateVersion, archive: true},
+	"archiverecoverableitemsdiscoveryholds": {state: objectstore.DeletedStateDiscoveryHold, archive: true},
+}
+
 func resolveDistinguishedTarget(d refID) folderTarget {
 	id := strings.ToLower(d.ID)
-	switch id {
-	case "publicfoldersroot":
+	if id == "publicfoldersroot" {
 		return folderTarget{fid: int64(mapi.PublicFIDIPMSubtree), ok: true, mailbox: publicMailboxToken, public: true}
-	case "recoverableitemsdeletions":
-		return folderTarget{code: "ErrorFolderNotFound", recoverable: true, mailbox: refMailbox(d.Mailbox)}
-	case "archiverecoverableitemsdeletions":
-		return folderTarget{code: "ErrorFolderNotFound", recoverable: true, mailbox: archiveMailboxToken, archOwner: refMailbox(d.Mailbox)}
+	}
+	if rec, ok := recoverableDistinguishedFolders[id]; ok {
+		if rec.archive {
+			return folderTarget{code: "ErrorFolderNotFound", recoverable: true, recoverableState: rec.state, mailbox: archiveMailboxToken, archOwner: refMailbox(d.Mailbox)}
+		}
+		return folderTarget{code: "ErrorFolderNotFound", recoverable: true, recoverableState: rec.state, mailbox: refMailbox(d.Mailbox)}
 	}
 	if fid, ok := archiveDistinguishedFolders[id]; ok {
 		return folderTarget{fid: fid, ok: true, mailbox: archiveMailboxToken, archOwner: refMailbox(d.Mailbox)}

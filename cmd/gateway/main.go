@@ -216,5 +216,6 @@ func openCertStore(cfg *config.Config) (*sql.DB, *directory.SQLDirectory) {
 	if err := dir.EnsureSchema(); err != nil {
 		log.Fatalf("hermex-gateway: schema: %v", err)
 	}
+	directory.RegisterHoldResolver(dir)
 	return db, dir
 }

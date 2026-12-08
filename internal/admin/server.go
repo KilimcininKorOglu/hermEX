@@ -395,6 +395,43 @@ type Directory interface {
 	UpdateUserArchive(username, displayName string, quotaKB *int64) (bool, error)
 	PurgeUserArchive(username string) (bool, error)
 	GetUserArchiveStatus(username string) (directory.ArchiveStatus, bool, error)
+	ListEDiscoveryCases() ([]directory.EDiscoveryCase, error)
+	GetEDiscoveryCase(id int64) (directory.EDiscoveryCase, bool, error)
+	CreateEDiscoveryCase(c directory.EDiscoveryCase) (int64, error)
+	UpdateEDiscoveryCase(c directory.EDiscoveryCase) (bool, error)
+	SetEDiscoveryCaseStatus(id int64, status, actor string) (bool, error)
+	DeleteEDiscoveryCase(id int64) (bool, error)
+	ListEDiscoveryCustodians(caseID int64) ([]directory.EDiscoveryCustodian, error)
+	AddEDiscoveryCustodian(c directory.EDiscoveryCustodian) (int64, error)
+	RemoveEDiscoveryCustodian(caseID, custodianID int64) (bool, error)
+	ListEDiscoveryHolds(caseID int64) ([]directory.EDiscoveryHold, error)
+	GetEDiscoveryHold(id int64) (directory.EDiscoveryHold, bool, error)
+	GetEDiscoveryHoldByGUID(guid string) (directory.EDiscoveryHold, bool, error)
+	CreateEDiscoveryHold(h directory.EDiscoveryHold) (int64, error)
+	UpdateEDiscoveryHold(h directory.EDiscoveryHold) (bool, error)
+	DeleteEDiscoveryHold(id int64) (bool, error)
+	ListEDiscoverySearches(caseID int64) ([]directory.EDiscoverySearch, error)
+	GetEDiscoverySearch(id int64) (directory.EDiscoverySearch, bool, error)
+	CreateEDiscoverySearch(s directory.EDiscoverySearch) (int64, error)
+	RequeueEDiscoverySearch(id int64) (bool, error)
+	CancelEDiscoverySearch(id int64) (bool, error)
+	DeleteEDiscoverySearch(id int64) (bool, error)
+	SaveEDiscoverySearchResults(s directory.EDiscoverySearch) error
+	ClaimNextEDiscoverySearch(nodeID int) (directory.EDiscoverySearch, bool, error)
+	ListEDiscoveryExports(caseID int64) ([]directory.EDiscoveryExport, error)
+	GetEDiscoveryExport(id int64) (directory.EDiscoveryExport, bool, error)
+	CreateEDiscoveryExport(e directory.EDiscoveryExport) (int64, error)
+	DeleteEDiscoveryExport(id int64) (bool, error)
+	UpdateEDiscoveryExportProgress(id, total, exported, bytesWritten int64) error
+	SaveEDiscoveryExportResult(e directory.EDiscoveryExport) error
+	ClaimNextEDiscoveryExport(nodeID int) (directory.EDiscoveryExport, bool, error)
+	ListExpiredEDiscoveryExports(nodeID int, now time.Time) ([]directory.EDiscoveryExport, error)
+	MarkEDiscoveryExportExpired(id int64) error
+	ResetStaleRunningEDiscoveryJobs(nodeID int) (int64, error)
+	GetEDiscoverySettings() (directory.EDiscoverySettings, error)
+	SetEDiscoverySettings(s directory.EDiscoverySettings) error
+	ListSearchableMailboxes(filter string, includeGroups bool) ([]directory.SearchableMailbox, error)
+	TryLock(ctx context.Context, name string) (func(), bool, error)
 }
 
 // ModerationExecutor executes moderation approve/reject/preview operations
@@ -427,6 +464,7 @@ type Paths interface {
 	AntispamRulesPath() string
 	ModerationPath(id int64) string
 	OABDir() string
+	EDiscoveryDir() string
 	ServerHostname() string
 }
 
@@ -480,6 +518,14 @@ type Server struct {
 	ssoMgr         *sso.Manager
 	alertMail      observability.MailSendFunc
 	backupExec     BackupExecutor
+	ediscMgr       EDiscoveryController
+}
+
+// EDiscoveryController wakes or cancels background eDiscovery search/export workers.
+type EDiscoveryController interface {
+	Wake()
+	CancelSearch(id int64)
+	CancelExport(id int64)
 }
 
 // BackupExecutor runs scheduled backup policies on demand and verifies remote artifacts.
@@ -573,6 +619,9 @@ func (s *Server) SetModerationExecutor(m ModerationExecutor) { s.modExec = m }
 
 // SetMigrationWorker attaches the background IMAP migration worker manager.
 func (s *Server) SetMigrationWorker(m MigrationController) { s.migrationMgr = m }
+
+// SetEDiscoveryManager attaches the background eDiscovery search/export worker manager.
+func (s *Server) SetEDiscoveryManager(m EDiscoveryController) { s.ediscMgr = m }
 
 // Handler returns the admin HTTP handler.
 func (s *Server) Handler() http.Handler {
@@ -930,7 +979,6 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /admin/litigation-holds/{id}", s.protect(http.HandlerFunc(s.handleGetLitigationHold)))
 	mux.Handle("PUT /admin/litigation-holds/{id}", s.protect(http.HandlerFunc(s.handleUpdateLitigationHold)))
 	mux.Handle("DELETE /admin/litigation-holds/{id}", s.protect(http.HandlerFunc(s.handleDeleteLitigationHold)))
-	mux.Handle("GET /admin/ediscovery/{email}/items", s.protect(http.HandlerFunc(s.handleListHeldItems)))
 	mux.Handle("GET /admin/ediscovery/{email}/items/{mid}/export", s.protect(http.HandlerFunc(s.handleExportHeldItem)))
 	mux.HandleFunc("GET /admin/ui/litigation-holds", s.handleUILitigationHolds)
 	mux.HandleFunc("POST /admin/ui/litigation-holds", s.handleUICreateLitigationHold)
@@ -1074,6 +1122,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerObservabilityRoutes(mux)
 	s.registerBackupRoutes(mux)
 	s.registerMRMRoutes(mux)
+	s.registerEDiscoveryRoutes(mux)
 	mux.Handle("GET /admin/mcp-tokens", s.protect(http.HandlerFunc(s.handleListMCPTokens)))
 	mux.Handle("POST /admin/mcp-tokens", s.protect(http.HandlerFunc(s.handleCreateMCPToken)))
 	mux.Handle("DELETE /admin/mcp-tokens/{id}", s.protect(http.HandlerFunc(s.handleDeleteMCPToken)))

@@ -81,6 +81,7 @@ func main() {
 	pub.SetBridge(podbridge.NewPublicFolderBridge(bridge))
 	srv.Pub = pub // per-domain public folders rooted at HomedirFor
 	srv.SetBridge(bridge)
+	srv.Paths = cfg
 	srv.OAB = oab.New(cfg.OABDir(), dir, logger)
 	spool := openSpool(cfg)
 	srv.Spool = spool
@@ -151,6 +152,7 @@ func openDirectory(cfgPath string) (*config.Config, *sql.DB, *directory.SQLDirec
 	if err := dir.EnsureSchema(); err != nil {
 		log.Fatalf("hermex-ews: schema: %v", err)
 	}
+	directory.RegisterHoldResolver(dir)
 	dir.SetLDAPVerifier(ldapauth.New())
 	logger, logClose := logging.Build("hermex-ews", cfg.LogDSN(), cfg.LogSpillDir)
 	dir.SetOAuthVerifier(oauth2auth.NewVerifier(dir, cfg.Hostname, logger))

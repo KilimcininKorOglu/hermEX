@@ -57,7 +57,7 @@ func (s *Store) SoftDeleteObject(messageID int64) error {
 	if err != nil {
 		return err
 	}
-	if isDeleted == 1 {
+	if isDeleted != DeletedStateLive {
 		return nil
 	}
 	return s.softDeleteRow(messageID)

@@ -150,6 +150,7 @@ func openDirectory(cfgPath string) (*config.Config, *sql.DB, *directory.SQLDirec
 	if err := dir.EnsureSchema(); err != nil {
 		log.Fatalf("hermex-mapi: schema: %v", err)
 	}
+	directory.RegisterHoldResolver(dir)
 	dir.SetLDAPVerifier(ldapauth.New())
 	logger, logClose := logging.Build("hermex-mapihttp", cfg.LogDSN(), cfg.LogSpillDir)
 	dir.SetOAuthVerifier(oauth2auth.NewVerifier(dir, cfg.Hostname, logger))

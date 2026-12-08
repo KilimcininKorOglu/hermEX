@@ -142,14 +142,29 @@ func shouldAuditHTTP(r *http.Request) bool {
 }
 
 func isSensitiveExportPath(p string) bool {
+	if isEDiscoveryAuditGetPath(p) {
+		return true
+	}
 	return strings.HasSuffix(p, "/export-mbox") ||
 		strings.HasSuffix(p, "/export-pst") ||
 		strings.HasSuffix(p, "/export-contacts") ||
-		strings.HasSuffix(p, "/ediscovery/export") ||
-		strings.Contains(p, "/ediscovery/") && strings.HasSuffix(p, "/export") ||
 		p == "/admin/ui/migration/export" ||
 		p == "/admin/ui/migration/export-contacts" ||
 		p == "/admin/audit/export"
+}
+
+func isEDiscoveryAuditGetPath(p string) bool {
+	if strings.HasSuffix(p, "/ediscovery/export") {
+		return true
+	}
+	if strings.HasPrefix(p, "/admin/ediscovery/") {
+		return strings.HasSuffix(p, "/export") || strings.HasSuffix(p, "/download") ||
+			strings.HasSuffix(p, "/manifest") || strings.Contains(p, "/preview/")
+	}
+	if strings.HasPrefix(p, "/admin/ui/ediscovery/") {
+		return strings.HasSuffix(p, "/download") || strings.Contains(p, "/preview")
+	}
+	return false
 }
 
 // auditSettingChangeReq records a security-relevant setting change with full HTTP,
@@ -643,7 +658,9 @@ func categoryForAction(setting string) string {
 		return "domain"
 	case strings.HasPrefix(setting, "role."):
 		return "role"
-	case strings.HasPrefix(setting, "dlp"), strings.HasPrefix(setting, "journal"), strings.HasPrefix(setting, "litigation"), strings.HasPrefix(setting, "moderation"), strings.HasPrefix(setting, "transport"), strings.HasPrefix(setting, "ediscovery"):
+	case strings.HasPrefix(setting, "ediscovery"):
+		return "ediscovery"
+	case strings.HasPrefix(setting, "dlp"), strings.HasPrefix(setting, "journal"), strings.HasPrefix(setting, "litigation"), strings.HasPrefix(setting, "moderation"), strings.HasPrefix(setting, "transport"):
 		return "compliance"
 	case strings.HasPrefix(setting, "audit"):
 		return "audit"

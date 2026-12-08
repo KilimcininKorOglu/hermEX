@@ -261,7 +261,10 @@ func (d *SQLDirectory) IsMailboxUnderLitigationHold(addressOrUsername string, no
 	if err != nil {
 		return false, err
 	}
-	return d.hasMatchingHold(userID, domainID, orgID, now.Unix())
+	if held, err := d.hasMatchingHold(userID, domainID, orgID, now.Unix()); err != nil || held {
+		return held, err
+	}
+	return d.hasMatchingEDiscoveryHold(userID, domainID, orgID, false, now.Unix())
 }
 
 func (d *SQLDirectory) resolveAliasMainname(address string) (string, bool, error) {
@@ -289,13 +292,23 @@ func (d *SQLDirectory) IsMaildirUnderLitigationHold(maildir string, now time.Tim
 		   FROM users u
 		   JOIN domains d ON d.id = u.domain_id
 		  WHERE u.maildir = ? OR u.archive_maildir = ?`, md, md).Scan(&userID, &domainID, &orgID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+	if err == nil {
+		if held, hErr := d.hasMatchingHold(userID, domainID, orgID, now.Unix()); hErr != nil || held {
+			return held, hErr
+		}
+		return d.hasMatchingEDiscoveryHold(userID, domainID, orgID, false, now.Unix())
 	}
-	if err != nil {
+	if !errors.Is(err, sql.ErrNoRows) {
 		return false, err
 	}
-	return d.hasMatchingHold(userID, domainID, orgID, now.Unix())
+	dom, found, dErr := d.resolveDomainByPublicDir(md)
+	if dErr != nil || !found {
+		return false, dErr
+	}
+	if held, hErr := d.hasMatchingHold(0, dom.ID, dom.OrgID, now.Unix()); hErr != nil || held {
+		return held, hErr
+	}
+	return d.hasMatchingEDiscoveryHold(0, dom.ID, dom.OrgID, true, now.Unix())
 }
 
 // HeldMaildirs returns the set of maildir paths protected by any active user,
@@ -330,7 +343,10 @@ func (d *SQLDirectory) HeldMaildirs(now time.Time) (out map[string]bool, err err
 		}
 		out[md] = true
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return d.appendEDiscoveryHeldMaildirs(out, nowUnix)
 }
 
 // DomainHasActiveLitigationHold reports whether deleting domainID would affect
@@ -355,7 +371,10 @@ func (d *SQLDirectory) DomainHasActiveLitigationHold(domainID int64, now time.Ti
 	if err != nil {
 		return false, err
 	}
-	return count > 0, nil
+	if count > 0 {
+		return true, nil
+	}
+	return d.domainHasActiveEDiscoveryHold(domainID, now.Unix())
 }
 
 func (d *SQLDirectory) hasMatchingHold(userID, domainID, orgID, nowSec int64) (bool, error) {

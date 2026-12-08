@@ -153,6 +153,7 @@ func openDaemon(cfgPath string) *mtaDaemon {
 	if err := dir.EnsureSchema(); err != nil {
 		log.Fatalf("hermex-mta: schema: %v", err)
 	}
+	directory.RegisterHoldResolver(dir)
 	dir.SetLDAPVerifier(ldapauth.New())
 	logger, logClose := logging.Build(daemonName, cfg.LogDSN(), cfg.LogSpillDir)
 	dir.SetOAuthVerifier(oauth2auth.NewVerifier(dir, cfg.Hostname, logger))

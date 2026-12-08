@@ -136,6 +136,7 @@ func buildPodHandler(dir *directory.SQLDirectory, cfg *config.Config, router *cl
 		HealthProbe:       adminPodHealthProbe(dir, cfg),
 		MetricsScrape:     adminPodMetricsScrape(dir, cfg),
 		ExtraRoots:        cfg.DataPartitions,
+		DataDir:           cfg.DataDir,
 	})
 }
 

@@ -377,7 +377,7 @@ func (h *Handler) mutateAdminQuarantine(st *objectstore.Store, req AdminQuaranti
 		_, err := st.MoveMessage(int64(mapi.PrivateFIDJunk), req.UID, int64(mapi.PrivateFIDInbox))
 		return err
 	case "delete":
-		return st.DeleteMessage(int64(mapi.PrivateFIDJunk), req.UID)
+		return st.HoldSafeDeleteUID(int64(mapi.PrivateFIDJunk), req.UID)
 	default:
 		return errors.New("unknown quarantine op")
 	}

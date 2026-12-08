@@ -94,6 +94,7 @@ func (s *Server) registerJournalMCPTools(srv *mcp.Server, sess mcpSession) {
 func (s *Server) registerLitigationHoldMCPTools(srv *mcp.Server, sess mcpSession) {
 	s.registerLitigationHoldCRUDTools(srv, sess)
 	s.registerEDiscoveryMCPTools(srv, sess)
+	s.registerMultiMailboxEDiscoveryMCPTools(srv, sess)
 }
 
 func (s *Server) registerLitigationHoldCRUDTools(srv *mcp.Server, sess mcpSession) {

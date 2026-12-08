@@ -94,7 +94,7 @@ func (s *Server) mutateQuarantineItem(ctx context.Context, email, maildir, op st
 			_, err := st.MoveMessage(int64(mapi.PrivateFIDJunk), uid, int64(mapi.PrivateFIDInbox))
 			return err
 		}
-		return st.DeleteMessage(int64(mapi.PrivateFIDJunk), uid)
+		return st.HoldSafeDeleteUID(int64(mapi.PrivateFIDJunk), uid)
 	})
 }
 

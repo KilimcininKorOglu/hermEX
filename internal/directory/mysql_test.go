@@ -183,6 +183,8 @@ var cleanTableNames = []string{
 	"health_targets", "password_policy_settings", "calendar_sharing_settings",
 	"moderation_payloads", "moderation_queue", "transport_rules", "moderation_settings",
 	"journal_rules", "litigation_holds",
+	"ediscovery_exports", "ediscovery_searches", "ediscovery_hold_targets",
+	"ediscovery_holds", "ediscovery_case_custodians", "ediscovery_cases", "ediscovery_settings",
 	"dlp_incidents", "dlp_rules",
 	"oab_oals", "oab_tenants", "oab_settings",
 	"sieve_settings", "jmap_settings", "jmap_push_subscriptions",

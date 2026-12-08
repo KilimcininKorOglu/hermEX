@@ -20,6 +20,7 @@ import (
 // the reference advances that only on the message's own save, so an attachment
 // change is observed by ICS only once the message is saved.
 func (s *Store) CreateAttachment(messageID int64, initialProps mapi.PropertyValues) (attachmentID int64, attachNum uint32, err error) {
+	s.maybeSnapshotVersion(messageID, "attachment_add")
 	tx, err := s.objdb.Begin()
 	if err != nil {
 		return 0, 0, err
@@ -100,6 +101,7 @@ func (s *Store) AttachmentIDByNumber(messageID int64, attachNum uint32) (int64, 
 // MAPI_E_NOT_FOUND. Like CreateAttachment, it leaves the parent message's change
 // number untouched.
 func (s *Store) DeleteAttachment(messageID int64, attachNum uint32) (err error) {
+	s.maybeSnapshotVersion(messageID, "attachment_delete")
 	tx, err := s.objdb.Begin()
 	if err != nil {
 		return err

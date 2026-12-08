@@ -274,6 +274,20 @@ func (c *Client) CollectBayes(ctx context.Context, nodeID int) (BayesCollectResp
 	return resp, err
 }
 
+// AdminEDiscoverySearch runs a single-store KQL search on a remote backend pod.
+func (c *Client) AdminEDiscoverySearch(ctx context.Context, nodeID int, req EDiscoverySearchReq) (EDiscoverySearchResp, error) {
+	var resp EDiscoverySearchResp
+	err := c.postNodeJSON(ctx, nodeID, PathAdminEDiscoverySearch, req, &resp)
+	return resp, err
+}
+
+// AdminEDiscoveryItem fetches raw RFC 5322 bytes and state metadata for one item on a remote pod.
+func (c *Client) AdminEDiscoveryItem(ctx context.Context, nodeID int, req EDiscoveryItemReq) (EDiscoveryItemResp, error) {
+	var resp EDiscoveryItemResp
+	err := c.postNodeJSON(ctx, nodeID, PathAdminEDiscoveryItem, req, &resp)
+	return resp, err
+}
+
 // postNodeJSON sends a signed JSON POST to target nodeID's InternalHTTPURL and decodes out if non-nil.
 func (c *Client) postNodeJSON(ctx context.Context, nodeID int, path string, in, out any) error {
 	payload, err := json.Marshal(in)

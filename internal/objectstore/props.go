@@ -139,6 +139,7 @@ func (s *Store) GetMessageProperties(messageID int64, tags ...mapi.PropTag) (map
 // branch of GetContentSync. The message_size column is recomputed once the edit
 // has committed.
 func (s *Store) ModifyMessageProperties(messageID int64, props mapi.PropertyValues, deletes ...mapi.PropTag) (err error) {
+	s.maybeSnapshotBeforeEdit(messageID, props, deletes)
 	tx, err := s.objdb.Begin()
 	if err != nil {
 		return err

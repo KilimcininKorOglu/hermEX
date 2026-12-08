@@ -246,3 +246,52 @@ func verifyAuthorizedSubmissionDelivers(t *testing.T, srv *Server, acctID, bobMb
 		t.Fatalf("Bob Inbox msgs = %+v, want 1 authorized JMAP delivery", msgs)
 	}
 }
+
+func TestJMAPEmailDestroyMovesToRecoverableItems(t *testing.T) {
+	dir, aliceMbox, _ := newFakeJMAPDir(t)
+	srv := NewServer(dir, dir, dir, "mail.test.example")
+	st, err := objectstore.OpenExisting(aliceMbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := st.AppendMessage(int64(mapi.PrivateFIDInbox),
+		[]byte("From: a@ext.test\r\nTo: alice@test.example\r\nSubject: Hold Protected JMAP Email\r\n\r\nevidence\r\n"),
+		time.Now(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eid := formatEmailID(int64(mapi.PrivateFIDInbox), info.UID)
+	if cerr := st.Close(); cerr != nil {
+		t.Fatal(cerr)
+	}
+
+	acctID := AccountIDFor("alice@test.example")
+	res := jmapCall(t, srv, "alice@test.example", "pw-alice", [][]any{
+		{"Email/set", map[string]any{"accountId": acctID, "destroy": []string{eid}}, "d0"},
+	})
+	destroyed, ok := res.MethodResponses[0][1].(map[string]any)["destroyed"].([]any)
+	if !ok || len(destroyed) != 1 {
+		t.Fatalf("expected email destroyed in response, got %v", res.MethodResponses[0][1])
+	}
+	assertSoftDeletedInInbox(t, aliceMbox, info.ID)
+}
+
+func assertSoftDeletedInInbox(t *testing.T, maildir string, wantMsgID int64) {
+	t.Helper()
+	stAfter, err := objectstore.OpenExisting(maildir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if cerr := stAfter.Close(); cerr != nil {
+			t.Fatal(cerr)
+		}
+	}()
+	soft, err := stAfter.ListSoftDeleted(int64(mapi.PrivateFIDInbox))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(soft) != 1 || soft[0].MessageID != wantMsgID {
+		t.Fatalf("soft deleted = %+v, want message %d preserved in Recoverable Items", soft, wantMsgID)
+	}
+}

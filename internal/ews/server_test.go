@@ -217,12 +217,11 @@ func TestFirstElementName(t *testing.T) {
 	}
 }
 
-// TestUnsupportedOperation confirms an operation outside the v1 surface
-// (GetSearchableMailboxes is an eDiscovery operation the per-mailbox model does
-// not serve) returns a SOAP Fault carrying an EWS response code.
+// TestUnsupportedOperation confirms an operation outside the EWS surface
+// returns a SOAP Fault carrying ErrorInvalidRequest.
 func TestUnsupportedOperation(t *testing.T) {
 	ts := newTestServer(t)
-	resp, body := soapPost(t, ts, wrapRequest(`<GetSearchableMailboxes xmlns="`+nsMessages+`"/>`), true)
+	resp, body := soapPost(t, ts, wrapRequest(`<UnsupportedOperation xmlns="`+nsMessages+`"/>`), true)
 	if resp.StatusCode != http.StatusInternalServerError {
 		t.Errorf("status = %d, want 500", resp.StatusCode)
 	}
