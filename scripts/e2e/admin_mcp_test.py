@@ -1174,7 +1174,7 @@ def _verify_rbac_role_slice(
                     http_ok = False
             role_sid = mcp_init_session(cfg, tmp_mcp_tok, f"rbac_{role_name.replace(' ', '_')}")
             visible = _mcp_tool_names(cfg, tmp_mcp_tok, role_sid)
-            mcp_ok = bool(role_sid) and want_tools.issubset(visible) and hide_tools.isdisjoint(visible)
+            mcp_ok = bool(visible) and want_tools.issubset(visible) and hide_tools.isdisjoint(visible)
             record(
                 f"RBAC_builtin_{role_name.replace(' ', '_')}",
                 bool(http_ok and mcp_ok),
