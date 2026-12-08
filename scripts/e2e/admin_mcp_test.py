@@ -6,10 +6,14 @@ from __future__ import annotations
 import argparse
 import base64
 from dataclasses import dataclass
+from email import message_from_bytes
+from email.message import EmailMessage
 import hashlib
 import http.cookiejar
+import io
 import json
 import os
+import smtplib
 import socket
 import ssl
 import struct
@@ -1806,6 +1810,377 @@ def verify_ediscovery_full_lifecycle(
             mcp_tool_json(cfg, token, sid, 254, "delete_user", {"email": tmp_email, "delete_files": True})
 
 
+def _quar_web_login(cfg: AdminMCPConfig, email: str, password: str) -> tuple[bool, urllib.request.OpenerDirector, dict[str, str]]:
+    op, cj = build_opener(cfg.insecure)
+    st, _, _ = http_json(op, cfg.mail_url, "/api/v1/auth/login", "POST", payload={"email": email, "password": password})
+    if st != 200:
+        return False, op, {}
+    csrf = next((c.value for c in cj if "csrf" in c.name.lower()), "")
+    return True, op, ({"X-CSRF-Token": csrf} if csrf else {})
+
+
+def _quar_poll_inbox(op: urllib.request.OpenerDirector, mail_url: str, hdrs: dict[str, str], subject: str, attempts: int = 15) -> str:
+    for _ in range(attempts):
+        st, _, b = http_json(op, mail_url, "/api/v1/mail/inbox?limit=15", headers=hdrs)
+        if st == 200 and b:
+            for item in (json.loads(b) or {}).get("emails") or []:
+                if isinstance(item, dict) and item.get("subject") == subject and item.get("id"):
+                    return str(item["id"])
+        time.sleep(0.5)
+    return ""
+
+
+def _quar_submit_eicar(cfg: AdminMCPConfig, sender: str, password: str, subj: str, dom_name: str) -> bool:
+    host = urllib.parse.urlparse(cfg.mail_url).hostname or ""
+    if not host:
+        return False
+    eicar = "X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
+    msg = EmailMessage()
+    msg["From"] = sender
+    msg["To"] = sender
+    msg["Subject"] = subj
+    msg["Message-ID"] = f"<{uuid.uuid4().hex}@{dom_name}>"
+    msg.set_content("E2E ClamAV EICAR wrapper body")
+    msg.add_attachment(eicar.encode("ascii"), maintype="text", subtype="plain", filename="eicar-test.txt")
+    with smtplib.SMTP(host, 587, timeout=20) as srv:
+        srv.ehlo()
+        srv.starttls(context=tls_context(cfg.insecure))
+        srv.ehlo()
+        srv.login(sender, password)
+        srv.sendmail(sender, [sender], msg.as_bytes())
+    return True
+
+
+def _quar_wait_av_record(cfg: AdminMCPConfig, hdrs: dict[str, str], subj: str) -> dict | None:
+    for _ in range(20):
+        st, _, b = http_json(cfg.opener, cfg.admin_url, "/admin/av-quarantine?limit=50", headers=hdrs)
+        if st == 200 and b:
+            rows = json.loads(b) or []
+            for row in rows:
+                if isinstance(row, dict) and row.get("Subject", row.get("subject")) == subj:
+                    return row
+        time.sleep(0.5)
+    return None
+
+
+def _quar_verify_sod(
+    cfg: AdminMCPConfig,
+    q_id: int,
+    ro_op: urllib.request.OpenerDirector,
+    ro_hdrs: dict[str, str],
+    op_op: urllib.request.OpenerDirector,
+    op_hdrs: dict[str, str],
+) -> None:
+    st_ro_ls, _, _ = http_json(ro_op, cfg.admin_url, "/admin/av-quarantine")
+    st_ro_in, _, _ = http_json(ro_op, cfg.admin_url, f"/admin/av-quarantine/{q_id}")
+    st_ro_dl, _, _ = http_json(ro_op, cfg.admin_url, f"/admin/av-quarantine/{q_id}/download?format=eml")
+    st_ro_rel, _, _ = http_json(ro_op, cfg.admin_url, f"/admin/av-quarantine/{q_id}/release", "POST", payload={"reason": "no"}, headers=ro_hdrs)
+    ro_ok = st_ro_ls == 200 and st_ro_in == 403 and st_ro_dl == 403 and st_ro_rel == 403
+    record("AVQuarantine_SoD_SystemAdminRO_403", ro_ok, f"ls={st_ro_ls} in={st_ro_in} dl={st_ro_dl} rel={st_ro_rel}")
+
+    st_in, _, b_in = http_json(op_op, cfg.admin_url, f"/admin/av-quarantine/{q_id}")
+    prev = json.loads(b_in) if st_in == 200 and b_in else {}
+    rec_obj = prev.get("record") if isinstance(prev, dict) else {}
+    rec_id = int((rec_obj or {}).get("ID", (rec_obj or {}).get("id", 0)) or 0) if isinstance(rec_obj, dict) else 0
+    record(
+        "AVQuarantine_Operator_inspect",
+        st_in == 200 and rec_id == q_id and "eicar" in b_in.decode("utf-8", "replace").lower(),
+        f"st={st_in} id={rec_id}",
+    )
+
+    st_zip, h_zip, b_zip = http_json(op_op, cfg.admin_url, f"/admin/av-quarantine/{q_id}/download?format=zip&password=E2eZipPass1")
+    zip_ok = False
+    if st_zip == 200 and h_zip.get("x-content-type-options") == "nosniff" and "no-store" in h_zip.get("cache-control", "") and "application/zip" in h_zip.get("content-type", ""):
+        try:
+            with zipfile.ZipFile(io.BytesIO(b_zip), "r") as zf:
+                names = zf.namelist()
+                raw_inner = zf.read(names[0], pwd=b"E2eZipPass1") if names else b""
+                if b"EICAR-STANDARD-ANTIVIRUS-TEST-FILE" in raw_inner:
+                    zip_ok = True
+                elif raw_inner:
+                    parsed = message_from_bytes(raw_inner)
+                    for part in parsed.walk():
+                        payload = part.get_payload(decode=True) or b""
+                        if b"EICAR-STANDARD-ANTIVIRUS-TEST-FILE" in payload:
+                            zip_ok = True
+                            break
+        except (zipfile.BadZipFile, RuntimeError):
+            zip_ok = False
+    record("AVQuarantine_Operator_encrypted_zip_decrypt", zip_ok, f"st={st_zip} len={len(b_zip)}")
+
+    st_eml, h_eml, b_eml = http_json(op_op, cfg.admin_url, f"/admin/av-quarantine/{q_id}/download?format=eml")
+    eml_ok = st_eml == 200 and h_eml.get("x-content-type-options") == "nosniff" and b"eicar-test.txt" in b_eml
+    record("AVQuarantine_Operator_raw_eml_download", eml_ok, f"st={st_eml}")
+
+    st_set, _, _ = http_json(op_op, cfg.admin_url, "/admin/av-quarantine/settings", "PUT", payload={"retain_days": 30, "user_av_policy": "admin_only"}, headers=op_hdrs)
+    record("AVQuarantine_Operator_settings_403", st_set == 403, f"st={st_set}")
+
+
+def _quar_verify_portal_and_release(
+    cfg: AdminMCPConfig,
+    token: str,
+    sid: str,
+    q_id: int,
+    subj: str,
+    user_email: str,
+    user_pass: str,
+    op_op: urllib.request.OpenerDirector,
+    op_hdrs: dict[str, str],
+) -> None:
+    u_ok, u_op, u_hdrs = _quar_web_login(cfg, user_email, user_pass)
+    if not u_ok:
+        record("AVQuarantine_user_portal_and_release", False, "user webmail login failed")
+        return
+    st_sum, _, b_sum = http_json(u_op, cfg.mail_url, "/api/v1/quarantine/summary", headers=u_hdrs)
+    sum_obj = json.loads(b_sum) if st_sum == 200 and b_sum else {}
+    st_av, _, b_av = http_json(u_op, cfg.mail_url, "/api/v1/quarantine/av", headers=u_hdrs)
+    av_items = (json.loads(b_av) or {}).get("items") or [] if st_av == 200 and b_av else []
+    mine = next((it for it in av_items if isinstance(it, dict) and int(it.get("id") or 0) == q_id), None)
+    safe_meta = bool(mine and mine.get("infected_file") == "eicar-test.txt" and "raw" not in mine and "body" not in mine)
+    record("Webmail_AV_quarantine_portal_list", st_sum == 200 and int(sum_obj.get("av_count") or 0) >= 1 and safe_meta, f"sum={sum_obj} mine={mine}")
+
+    st_req1, _, b_req1 = http_json(u_op, cfg.mail_url, f"/api/v1/quarantine/av/{q_id}/request-release", "POST", payload={"reason": "Need attachment"}, headers=u_hdrs)
+    st_deny, _, _ = http_json(op_op, cfg.admin_url, f"/admin/av-quarantine/{q_id}/deny-request", "POST", payload={"reason": "Retry after scan"}, headers=op_hdrs)
+    st_req2, _, _ = http_json(u_op, cfg.mail_url, f"/api/v1/quarantine/av/{q_id}/request-release", "POST", payload={"reason": "Verified safe E2E"}, headers=u_hdrs)
+    ok_rel, _ = mcp_tool_json(cfg, token, sid, 271, "release_quarantine", {"id": q_id, "reason": "E2E approved release"})
+    inb_id = _quar_poll_inbox(u_op, cfg.mail_url, u_hdrs, subj, 16) if ok_rel else ""
+    st_raw, _, b_raw = http_json(u_op, cfg.mail_url, f"/api/v1/mail/export?id={urllib.parse.quote(inb_id)}", headers=u_hdrs) if inb_id else (0, {}, b"")
+    raw_txt = b_raw.decode("utf-8", errors="replace")
+    headers_ok = (
+        st_req1 == 200
+        and b"pending" in b_req1
+        and st_deny == 200
+        and st_req2 == 200
+        and ok_rel
+        and st_raw == 200
+        and f"X-Hermex-Quarantine-Released: id={q_id}" in raw_txt
+        and "X-Forefront-Antispam-Report: SFV:SKQ;" in raw_txt
+    )
+    record("AVQuarantine_request_deny_and_real_release_headers", headers_ok, f"req1={st_req1} deny={st_deny} req2={st_req2} rel={ok_rel} inb={bool(inb_id)}")
+
+
+def _quar_verify_phishing_arf_and_triage(
+    cfg: AdminMCPConfig,
+    hdrs: dict[str, str],
+    token: str,
+    sid: str,
+    user_email: str,
+    user_pass: str,
+    op_email: str,
+    op_pass: str,
+    op_op: urllib.request.OpenerDirector,
+    op_hdrs: dict[str, str],
+    created_phish_ids: list[int],
+) -> None:
+    u_ok, u_op, u_hdrs = _quar_web_login(cfg, user_email, user_pass)
+    op_ok, op_w_op, op_w_hdrs = _quar_web_login(cfg, op_email, op_pass)
+    if not u_ok or not op_ok:
+        record("ReportPhishing_ARF_and_triage", False, "webmail login failed")
+        return
+
+    tag = uuid.uuid4().hex[:8]
+    subj = f"E2E Phish Sample {tag}"
+    st_s, _, _ = http_json(op_w_op, cfg.mail_url, "/api/v1/mail/send", "POST", payload={"to": [user_email], "subject": subj, "body": "Verify your urgent bank account login."}, headers=op_w_hdrs)
+    msg_id = _quar_poll_inbox(u_op, cfg.mail_url, u_hdrs, subj, 16) if st_s == 200 else ""
+    st_rp, _, b_rp = http_json(
+        u_op, cfg.mail_url, "/api/v1/mail/report-phishing", "POST",
+        payload={"id": msg_id, "comment": "Looks spoofed", "block_sender": False}, headers=u_hdrs,
+    ) if msg_id else (0, {}, b"")
+    rp_obj = json.loads(b_rp) if st_rp == 200 and b_rp else {}
+    rep_id = int(rp_obj.get("report_id") or 0)
+    if rep_id > 0:
+        created_phish_ids.append(rep_id)
+    arf_id = ""
+    for _ in range(16):
+        st_ai, _, b_ai = http_json(op_w_op, cfg.mail_url, "/api/v1/mail/inbox?limit=15", headers=op_w_hdrs)
+        if st_ai == 200 and b_ai:
+            for item in (json.loads(b_ai) or {}).get("emails") or []:
+                if isinstance(item, dict) and subj in str(item.get("subject") or "") and item.get("id"):
+                    arf_id = str(item["id"])
+                    break
+        if arf_id:
+            break
+        time.sleep(0.5)
+    st_arf_raw, _, b_arf_raw = http_json(op_w_op, cfg.mail_url, f"/api/v1/mail/export?id={urllib.parse.quote(arf_id)}", headers=op_w_hdrs) if arf_id else (0, {}, b"")
+    arf_has_feedback = b"Feedback-Type: fraud" in b_arf_raw
+    if st_arf_raw == 200 and b_arf_raw and not arf_has_feedback:
+        parsed_arf = message_from_bytes(b_arf_raw)
+        for part in parsed_arf.walk():
+            payload = part.get_payload(decode=True) or b""
+            raw_part = part.as_bytes()
+            if b"Feedback-Type: fraud" in payload or b"Feedback-Type: fraud" in raw_part:
+                arf_has_feedback = True
+                break
+    arf_ok = (
+        st_rp == 200
+        and rep_id > 0
+        and rp_obj.get("arf_sent") is True
+        and st_arf_raw == 200
+        and b"multipart/" in b_arf_raw
+        and arf_has_feedback
+    )
+    record("ReportPhishing_ARF_delivery", arf_ok, f"rp={st_rp} id={rep_id} arf={bool(arf_id)} fb={arf_has_feedback}")
+
+    ok_ls, ls_obj = mcp_tool_json(cfg, token, sid, 272, "list_phishing_reports", {"limit": 20})
+    found_in_mcp = ok_ls and isinstance(ls_obj, list) and any(isinstance(x, dict) and int(x.get("id") or 0) == rep_id for x in ls_obj)
+    st_insp, _, b_insp = http_json(op_op, cfg.admin_url, f"/admin/phishing-reports/{rep_id}")
+    st_pzip, _, b_pzip = http_json(op_op, cfg.admin_url, f"/admin/phishing-reports/{rep_id}/download?format=zip&password=E2ePhishPass1")
+    st_dec, _, b_dec = http_json(
+        op_op, cfg.admin_url, f"/admin/phishing-reports/{rep_id}/decide", "POST",
+        payload={"status": "confirmed_phishing", "note": "Verified phishing", "block_sender": False, "retrain_bayes": False},
+        headers=op_hdrs,
+    )
+    triage_ok = (
+        found_in_mcp
+        and st_insp == 200
+        and b"Looks spoofed" in b_insp
+        and st_pzip == 200
+        and b_pzip.startswith(b"PK\x03\x04")
+        and st_dec == 200
+        and b"confirmed_phishing" in b_dec
+    )
+    record("Admin_phishing_triage_and_zip_download", triage_ok, f"mcp={found_in_mcp} insp={st_insp} zip={st_pzip} dec={st_dec}")
+
+    moved_id = _quar_poll_inbox(u_op, cfg.mail_url, u_hdrs, subj, 2)
+    ns_msg_id = moved_id
+    if not ns_msg_id:
+        _, _, b_tr = http_json(u_op, cfg.mail_url, "/api/v1/mail/trash?limit=10", headers=u_hdrs)
+        for item in (json.loads(b_tr) or {}).get("emails") or []:
+            if isinstance(item, dict) and item.get("subject") == subj and item.get("id"):
+                ns_msg_id = str(item["id"])
+                break
+    st_ns, _, b_ns = http_json(
+        u_op, cfg.mail_url, "/api/v1/mail/report-not-spam", "POST",
+        payload={"id": ns_msg_id, "allow_sender": False}, headers=u_hdrs,
+    ) if ns_msg_id else (0, {}, b"")
+    ns_id = int((json.loads(b_ns) or {}).get("report_id") or 0) if st_ns == 200 and b_ns else 0
+    if ns_id > 0:
+        created_phish_ids.append(ns_id)
+    record("Webmail_report_not_spam", st_ns == 200 and ns_id > 0, f"st={st_ns} id={ns_id}")
+
+
+def verify_av_quarantine_portal_and_phishing_e2e(
+    cfg: AdminMCPConfig,
+    hdrs: dict[str, str],
+    token: str,
+    sid: str,
+    dom_name: str,
+) -> None:
+    if not dom_name or not cfg.mail_url:
+        return
+    tag = uuid.uuid4().hex[:8]
+    tmp_user = f"e2equ-{tag}@{dom_name}"
+    tmp_op = f"e2eqop-{tag}@{dom_name}"
+    tmp_ro = f"e2eqro-{tag}@{dom_name}"
+    tmp_pass = "TempE2eQuar!2345"
+    created_users: list[str] = []
+    ro_role_id = 0
+    qop_role_id = 0
+    qop_orig_uids: list[int] = []
+    qop_orig_obj: dict = {}
+    orig_settings: dict | None = None
+    eicar_qid = 0
+    created_phish_ids: list[int] = []
+
+    try:
+        uids: dict[str, int] = {}
+        for em, dn in ((tmp_user, "E2E Quar User"), (tmp_op, "E2E Quar Op"), (tmp_ro, "E2E Quar RO")):
+            ok_u, _ = mcp_tool_json(cfg, token, sid, 270, "create_user", {"email": em, "password": tmp_pass, "displayname": dn})
+            ok_s, su = mcp_tool_json(cfg, token, sid, 270, "show_user", {"email": em})
+            uid = int((su or {}).get("ID", (su or {}).get("id", 0)) or 0) if ok_s and isinstance(su, dict) else 0
+            if ok_u and uid > 0:
+                created_users.append(em)
+                uids[em] = uid
+        if len(uids) != 3:
+            record("AVQuarantine_E2E_user_setup", False, f"created={len(uids)}")
+            return
+
+        ok_rls, rls_obj = mcp_tool_json(cfg, token, sid, 270, "list_roles")
+        role_map = {str(r.get("Name")): int(r.get("ID") or 0) for r in (rls_obj if isinstance(rls_obj, list) else []) if isinstance(r, dict)}
+        qop_role_id = role_map.get("Quarantine Operator", 0)
+        if qop_role_id > 0:
+            ok_sr, qop_raw = mcp_tool_json(cfg, token, sid, 270, "show_role", {"id": qop_role_id})
+            if ok_sr and isinstance(qop_raw, dict):
+                qop_orig_obj = qop_raw
+                qop_orig_uids = list(qop_raw.get("UserIDs") or [])
+                mcp_tool_json(cfg, token, sid, 270, "update_role", {
+                    "id": qop_role_id,
+                    "name": "Quarantine Operator",
+                    "description": str(qop_raw.get("Description") or ""),
+                    "permissions": [{"name": str(p.get("name")), "params": str(p.get("params") or "")} for p in (qop_raw.get("Permissions") or [])],
+                    "user_ids": qop_orig_uids + [uids[tmp_op]],
+                })
+
+        ok_ro, ro_obj = mcp_tool_json(cfg, token, sid, 270, "create_role", {
+            "name": f"E2E_QRO_{tag}", "description": "e2e temp RO",
+            "permissions": [{"name": "SystemAdminRO", "params": ""}],
+            "user_ids": [uids[tmp_ro]],
+        })
+        ro_role_id = int((ro_obj or {}).get("ID", (ro_obj or {}).get("id", 0)) or 0) if ok_ro and isinstance(ro_obj, dict) else 0
+
+        op_ro, cj_ro = build_opener(cfg.insecure)
+        http_json(op_ro, cfg.admin_url, "/admin/login", "POST", payload={"login": tmp_ro, "password": tmp_pass})
+        ro_hdrs = _admin_csrf_hdr(cj_ro)
+        op_op, cj_op = build_opener(cfg.insecure)
+        http_json(op_op, cfg.admin_url, "/admin/login", "POST", payload={"login": tmp_op, "password": tmp_pass})
+        op_hdrs = _admin_csrf_hdr(cj_op)
+
+        st_gs, _, b_gs = http_json(cfg.opener, cfg.admin_url, "/admin/av-quarantine/settings", headers=hdrs)
+        if st_gs == 200 and b_gs:
+            orig_settings = json.loads(b_gs)
+            http_json(
+                cfg.opener, cfg.admin_url, "/admin/av-quarantine/settings", "PUT",
+                payload={
+                    "retain_days": int(orig_settings.get("retain_days") or 30),
+                    "user_av_policy": str(orig_settings.get("user_av_policy") or "request_release"),
+                    "phishing_reporting_mailbox": tmp_op,
+                    "phishing_arf_enabled": True,
+                },
+                headers=hdrs,
+            )
+
+        eicar_subj = f"E2E EICAR {tag}"
+        sent_ok = _quar_submit_eicar(cfg, tmp_user, tmp_pass, eicar_subj, dom_name)
+        q_row = _quar_wait_av_record(cfg, hdrs, eicar_subj) if sent_ok else None
+        eicar_qid = int((q_row or {}).get("ID", (q_row or {}).get("id", 0)) or 0)
+        record("AVQuarantine_ClamAV_EICAR_trigger", bool(sent_ok and eicar_qid > 0), f"sent={sent_ok} qid={eicar_qid}")
+        if eicar_qid > 0:
+            _quar_verify_sod(cfg, eicar_qid, op_ro, ro_hdrs, op_op, op_hdrs)
+            _quar_verify_portal_and_release(cfg, token, sid, eicar_qid, eicar_subj, tmp_user, tmp_pass, op_op, op_hdrs)
+
+        _quar_verify_phishing_arf_and_triage(
+            cfg, hdrs, token, sid, tmp_user, tmp_pass, tmp_op, tmp_pass, op_op, op_hdrs, created_phish_ids,
+        )
+    finally:
+        for rep_id in created_phish_ids:
+            http_json(cfg.opener, cfg.admin_url, f"/admin/phishing-reports/{rep_id}", "DELETE", headers=hdrs)
+        if eicar_qid > 0:
+            http_json(cfg.opener, cfg.admin_url, f"/admin/av-quarantine/{eicar_qid}", "DELETE", headers=hdrs)
+        if orig_settings is not None:
+            http_json(
+                cfg.opener, cfg.admin_url, "/admin/av-quarantine/settings", "PUT",
+                payload={
+                    "retain_days": int(orig_settings.get("retain_days") or 30),
+                    "user_av_policy": str(orig_settings.get("user_av_policy") or "request_release"),
+                    "phishing_reporting_mailbox": str(orig_settings.get("phishing_reporting_mailbox") or ""),
+                    "phishing_arf_enabled": bool(orig_settings.get("phishing_arf_enabled")),
+                },
+                headers=hdrs,
+            )
+        if qop_role_id > 0 and qop_orig_obj:
+            mcp_tool_json(cfg, token, sid, 279, "update_role", {
+                "id": qop_role_id,
+                "name": "Quarantine Operator",
+                "description": str(qop_orig_obj.get("Description") or ""),
+                "permissions": [{"name": str(p.get("name")), "params": str(p.get("params") or "")} for p in (qop_orig_obj.get("Permissions") or [])],
+                "user_ids": qop_orig_uids,
+            })
+        if ro_role_id > 0:
+            mcp_tool_json(cfg, token, sid, 279, "delete_role", {"id": ro_role_id})
+        for em in created_users:
+            mcp_tool_json(cfg, token, sid, 279, "delete_user", {"email": em, "delete_files": True})
+
+
 def run_admin_mcp_lifecycle(cfg: AdminMCPConfig) -> None:
     hdrs = admin_login(cfg)
     if hdrs is None:
@@ -1827,6 +2202,7 @@ def run_admin_mcp_lifecycle(cfg: AdminMCPConfig) -> None:
                     verify_mcp_rbac_fine_grained(cfg, hdrs, raw_tok, sid, dom_name)
                     verify_mrm_and_online_archive_full(cfg, raw_tok, sid, dom_name)
                     verify_ediscovery_full_lifecycle(cfg, hdrs, raw_tok, sid, dom_name)
+                    verify_av_quarantine_portal_and_phishing_e2e(cfg, hdrs, raw_tok, sid, dom_name)
     finally:
         cleanup_tokens(cfg, hdrs, created)
         st_out, _, _ = http_json(cfg.opener, cfg.admin_url, "/admin/logout", "POST", payload={}, headers=hdrs)

@@ -16,6 +16,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -1433,6 +1434,91 @@ def test_mrm_and_online_archive(cfg: WebmailConfig, hdrs: dict[str, str]) -> Non
         record("Webmail_archive_disabled_404", st_dis == 404, f"st={st_dis}")
 
 
+def _poll_folder_msg_by_subject(
+    cfg: WebmailConfig,
+    hdrs: dict[str, str],
+    endpoint: str,
+    list_key: str,
+    subject: str,
+    attempts: int = 12,
+) -> str:
+    for _ in range(attempts):
+        _, _, b = web_req(cfg.opener, cfg.base_url, endpoint, headers=hdrs)
+        for item in (parse_json_obj(b) or {}).get(list_key) or []:
+            if isinstance(item, dict) and item.get("subject") == subject and item.get("id"):
+                return str(item["id"])
+        time.sleep(0.5)
+    return ""
+
+
+def test_quarantine_portal_and_spam_actions(cfg: WebmailConfig, hdrs: dict[str, str]) -> None:
+    st_sum, _, b_sum = web_req(cfg.opener, cfg.base_url, "/api/v1/quarantine/summary", headers=hdrs)
+    d_sum = parse_json_obj(b_sum) or {}
+    sum_ok = st_sum == 200 and "spam_count" in d_sum and "av_count" in d_sum and "av_policy" in d_sum
+    record("Webmail_quarantine_summary", sum_ok, f"st={st_sum} body={d_sum}")
+
+    st_av, _, b_av = web_req(cfg.opener, cfg.base_url, "/api/v1/quarantine/av", headers=hdrs)
+    d_av = parse_json_obj(b_av) or {}
+    av_ok = st_av == 200 and isinstance(d_av.get("items"), list) and d_av.get("policy") in ("request_release", "admin_only")
+    record("Webmail_quarantine_av_list", av_ok, f"st={st_av} policy={d_av.get('policy')}")
+
+    st_bad, _, _ = web_req(
+        cfg.opener, cfg.base_url, "/api/v1/quarantine/av/0/request-release", "POST",
+        json_body={"reason": "invalid"}, headers=hdrs,
+    )
+    st_miss, _, _ = web_req(
+        cfg.opener, cfg.base_url, "/api/v1/quarantine/av/999999999/request-release", "POST",
+        json_body={"reason": "missing"}, headers=hdrs,
+    )
+    record("Webmail_quarantine_av_request_negatives", st_bad == 400 and st_miss in (403, 404), f"bad={st_bad} miss={st_miss}")
+
+    tag = uuid.uuid4().hex[:8]
+    subj = f"E2E Spam Portal {tag}"
+    try:
+        st_s, _, _ = web_req(
+            cfg.opener, cfg.base_url, "/api/v1/mail/send", "POST",
+            json_body={"to": [cfg.user], "subject": subj, "body": "quarantine portal e2e seed"},
+            headers=hdrs,
+        )
+        inbox_id = _poll_folder_msg_by_subject(cfg, hdrs, "/api/v1/mail/inbox?limit=15", "emails", subj) if st_s == 200 else ""
+        st_mv, _, _ = (
+            web_req(cfg.opener, cfg.base_url, "/api/v1/mail/move", "POST", json_body={"id": inbox_id, "to": "spam"}, headers=hdrs)
+            if inbox_id else (0, {}, b"")
+        )
+        spam_id = _poll_folder_msg_by_subject(cfg, hdrs, "/api/v1/quarantine/spam", "items", subj, 6) if st_mv == 200 else ""
+        st_rel, _, b_rel = (
+            web_req(cfg.opener, cfg.base_url, "/api/v1/quarantine/spam/release", "POST", json_body={"ids": [spam_id], "allow_sender": False}, headers=hdrs)
+            if spam_id else (0, {}, b"")
+        )
+        rel_cnt = int((parse_json_obj(b_rel) or {}).get("released") or 0)
+        restored_id = _poll_folder_msg_by_subject(cfg, hdrs, "/api/v1/mail/inbox?limit=15", "emails", subj, 8) if rel_cnt == 1 else ""
+        rel_ok = bool(inbox_id and st_mv == 200 and spam_id and st_rel == 200 and rel_cnt == 1 and restored_id)
+        record("Webmail_quarantine_spam_release", rel_ok, f"inb={bool(inbox_id)} mv={st_mv} rel={st_rel} cnt={rel_cnt}")
+
+        del_ok = False
+        if restored_id:
+            st_mv2, _, _ = web_req(
+                cfg.opener, cfg.base_url, "/api/v1/mail/move", "POST",
+                json_body={"id": restored_id, "to": "spam"}, headers=hdrs,
+            )
+            spam_id2 = _poll_folder_msg_by_subject(cfg, hdrs, "/api/v1/quarantine/spam", "items", subj, 6) if st_mv2 == 200 else ""
+            if spam_id2:
+                st_del, _, b_del = web_req(
+                    cfg.opener, cfg.base_url, "/api/v1/quarantine/spam/delete", "POST",
+                    json_body={"ids": [spam_id2]}, headers=hdrs,
+                )
+                del_cnt = int((parse_json_obj(b_del) or {}).get("deleted") or 0)
+                gone = _poll_folder_msg_by_subject(cfg, hdrs, "/api/v1/quarantine/spam", "items", subj, 1) == ""
+                del_ok = st_del == 200 and del_cnt == 1 and gone
+        record("Webmail_quarantine_spam_delete", del_ok, f"ok={del_ok}")
+    finally:
+        for ep, key in (("/api/v1/mail/inbox?limit=25", "emails"), ("/api/v1/quarantine/spam", "items")):
+            _, _, b_cl = web_req(cfg.opener, cfg.base_url, ep, headers=hdrs)
+            for item in (parse_json_obj(b_cl) or {}).get(key) or []:
+                if isinstance(item, dict) and item.get("subject") == subj and item.get("id"):
+                    web_req(cfg.opener, cfg.base_url, f"/api/v1/mail/delete?id={urllib.parse.quote(str(item['id']))}", "DELETE", headers=hdrs)
+
+
 def run_tests(args: argparse.Namespace) -> int:
     opener, cj = build_opener(args.insecure)
     cfg = WebmailConfig(
@@ -1459,6 +1545,7 @@ def run_tests(args: argparse.Namespace) -> int:
     test_public_folder_write_and_acl(cfg, hdrs)
     test_calendar_scheduling_import_subs_public(cfg, hdrs, args.insecure)
     test_mrm_and_online_archive(cfg, hdrs)
+    test_quarantine_portal_and_spam_actions(cfg, hdrs)
 
     st, _, _ = web_req(cfg.opener, cfg.base_url, "/api/v1/auth/logout", "POST", json_body={}, headers=hdrs)
     record("Webmail_logout", st in (200, 204), f"status={st}")
