@@ -134,3 +134,19 @@ func TestBuildARFRFC5965(t *testing.T) {
 		t.Fatal("ARF failed to flatten header injection in OriginalFrom")
 	}
 }
+
+func TestInspectRawAndPrimaryAttachmentNameBareLF(t *testing.T) {
+	raw := []byte("From: a@b.c\nTo: a@b.c\nSubject: Bare LF test\nMIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=\"barelf123\"\n\n" +
+		"--barelf123\nContent-Type: text/plain; charset=\"utf-8\"\nContent-Transfer-Encoding: 7bit\n\nE2E benign text wrapper\n\n" +
+		"--barelf123\nContent-Type: text/plain\nContent-Transfer-Encoding: base64\nContent-Disposition: attachment; filename=\"eicar-test.txt\"\nMIME-Version: 1.0\n\nWDVPIVAlQEFQ\n\n--barelf123--\n")
+	if got := PrimaryAttachmentName(raw); got != "eicar-test.txt" {
+		t.Fatalf("PrimaryAttachmentName = %q, want %q", got, "eicar-test.txt")
+	}
+	p := InspectRaw(raw)
+	if p.SizeBytes != int64(len(raw)) {
+		t.Fatalf("SizeBytes = %d, want %d", p.SizeBytes, len(raw))
+	}
+	if p.BodyText != "E2E benign text wrapper" {
+		t.Fatalf("BodyText = %q, want %q", p.BodyText, "E2E benign text wrapper")
+	}
+}

@@ -1,6 +1,7 @@
 package quarantine
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
@@ -47,7 +48,7 @@ func InspectRaw(raw []byte) Preview {
 		SizeBytes: int64(len(raw)),
 		SHA256:    hex.EncodeToString(sum[:]),
 	}
-	root := hermexmime.ParseStructure(raw)
+	root := hermexmime.ParseStructure(normalizeCRLF(raw))
 	if root == nil {
 		return out
 	}
@@ -175,6 +176,18 @@ func trimPreviewText(s string, maxRunes int) (string, bool) {
 		return clean, false
 	}
 	return string(runes[:maxRunes]), true
+}
+
+func normalizeCRLF(raw []byte) []byte {
+	var out bytes.Buffer
+	out.Grow(len(raw) + bytes.Count(raw, []byte{'\n'}))
+	for i, b := range raw {
+		if b == '\n' && (i == 0 || raw[i-1] != '\r') {
+			out.WriteByte('\r')
+		}
+		out.WriteByte(b)
+	}
+	return out.Bytes()
 }
 
 // PrimaryAttachmentName returns the first sanitized attachment filename found in
