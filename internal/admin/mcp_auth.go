@@ -172,7 +172,7 @@ var tierChecks = map[accessTier]func([]directory.Permission) bool{
 		return hasPerm(perms, directory.PermSystemAdmin, "") || hasPerm(perms, directory.PermQueueOperator, "")
 	},
 	tierQuarantineRead: func(perms []directory.Permission) bool {
-		return hasAnyDomainRead(perms) || hasPerm(perms, directory.PermQuarantineOperator, "")
+		return hasAnyDomainRead(perms) || hasPermNamed(perms, directory.PermOrgAdmin) || hasPerm(perms, directory.PermQuarantineOperator, "")
 	},
 	tierQuarantineSystemRead: func(perms []directory.Permission) bool {
 		return hasSystemRead(perms) || hasPerm(perms, directory.PermQuarantineOperator, "")

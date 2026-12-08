@@ -2,7 +2,7 @@ package admin
 
 import (
 	"context"
-	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -139,29 +139,30 @@ func (s *Server) mcpSetGlobalGateway(in mcpMapIn) (*mcp.CallToolResult, error) {
 	return jsonResult(cur)
 }
 
+type mcpListAVQuarantineIn struct {
+	Status       string `json:"status,omitempty" jsonschema:"held or released"`
+	RequestsOnly bool   `json:"requests_only,omitempty"`
+	Limit        int    `json:"limit,omitempty"`
+}
+
+type mcpReleaseAVQuarantineIn struct {
+	ID         int64    `json:"id"`
+	Recipients []string `json:"recipients,omitempty"`
+	Reason     string   `json:"reason,omitempty"`
+}
+
 func (s *Server) registerQuarantineAndRelayConfigTools(srv *mcp.Server, sess mcpSession) {
-	addMCPTool(srv, sess, tierQuarantineRead, false, "list_av_quarantine", "List antivirus-quarantined messages",
-		func(_ context.Context, _ mcpEmptyIn) (*mcp.CallToolResult, error) {
-			var (
-				all bool
-				ids []int64
-				err error
-			)
-			if hasPerm(sess.perms, directory.PermQuarantineOperator, "") {
-				all = true
-			} else {
-				all, ids, err = s.scopedDomainFilter(sess)
-			}
-			if err != nil {
-				return errResult(err.Error()), nil
-			}
-			rows, err := s.dir.ListQuarantine(ids, all, 200)
-			if err != nil {
-				return errResult(err.Error()), nil
-			}
-			return jsonResult(rows)
+	apiCallTool(s, srv, sess, tierQuarantineRead, false, "list_av_quarantine", "List antivirus-quarantined messages",
+		func(in mcpListAVQuarantineIn) (string, string, any, error) {
+			path := "/admin/av-quarantine" + buildAVQuarantineQuery(in.Status, in.RequestsOnly, in.Limit)
+			return http.MethodGet, path, nil, nil
 		})
-	addMCPTool(srv, sess, tierQuarantineSystemWrite, true, "release_quarantine", "Release or remove an antivirus-quarantined message", s.mcpReleaseQuarantine)
+	apiCallTool(s, srv, sess, tierQuarantineSystemWrite, true, "release_quarantine", "Release and deliver an antivirus-quarantined message",
+		func(in mcpReleaseAVQuarantineIn) (string, string, any, error) {
+			return http.MethodPost, pathFmt("/admin/av-quarantine/%d/release", in.ID),
+				map[string]any{"recipients": in.Recipients, "reason": in.Reason}, nil
+		})
+	s.registerExtendedQuarantineTools(srv, sess)
 	addMCPTool(srv, sess, tierQuarantineSystemRead, false, "spam_history", "List recent antispam verdicts",
 		func(_ context.Context, _ mcpEmptyIn) (*mcp.CallToolResult, error) {
 			rows, err := s.dir.RecentSpamVerdicts(200)
@@ -173,24 +174,6 @@ func (s *Server) registerQuarantineAndRelayConfigTools(srv *mcp.Server, sess mcp
 	mergeSettingsTool(srv, sess, "set_autoreply_settings", "Configure out-of-office subject prefix", s.dir.GetAutoReplySettings, s.dir.SetAutoReplySettings)
 	mergeSettingsTool(srv, sess, "set_relay_settings", "Configure outbound relay retry backoff and max attempts", s.dir.GetRelaySettings, s.dir.SetRelaySettings)
 	mergeSettingsTool(srv, sess, "set_digest_settings", "Configure quarantine digest interval and base URL", s.dir.GetDigestSettings, s.dir.SetDigestSettings)
-}
-
-func (s *Server) mcpReleaseQuarantine(_ context.Context, in mcpIDIn) (*mcp.CallToolResult, error) {
-	qs, ok := s.dir.(avQuarantineStore)
-	if !ok {
-		return errResult("av quarantine unsupported by directory"), nil
-	}
-	rec, found, err := qs.GetQuarantine(in.ID)
-	if err != nil {
-		return errResult(err.Error()), nil
-	}
-	if !found {
-		return errResult(fmt.Sprintf("quarantine item %d not found", in.ID)), nil
-	}
-	if err := qs.DeleteQuarantine(in.ID); err != nil {
-		return errResult(err.Error()), nil
-	}
-	return jsonResult(map[string]any{"released_id": in.ID, "subject": rec.Subject})
 }
 
 func (s *Server) registerLimitsTools(srv *mcp.Server, sess mcpSession) {

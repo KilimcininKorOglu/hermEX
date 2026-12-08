@@ -55,33 +55,50 @@ func (s *Server) handleQuarantineRelease(w http.ResponseWriter, r *http.Request)
 		s.releaseRemoteQuarantine(w, nodeID, claims.Mailbox, claims.UID)
 		return
 	}
+	st, ok := s.openReleaseStore(w, maildir, claims.Mailbox)
+	if !ok {
+		return
+	}
+	defer closeStore(st)
+	if err := releaseFromJunk(st, claims.UID); err != nil {
+		writeReleaseFailure(w, claims.Mailbox, claims.UID, err)
+		return
+	}
+	if r.FormValue("allow_sender") == "1" {
+		if raw, rErr := st.GetMessageRaw(int64(mapi.PrivateFIDInbox), claims.UID); rErr == nil {
+			allowSenderFromRaw(s.auth, claims.Mailbox, raw)
+		}
+	}
+	writeQuarantinePage(w, http.StatusOK, "Released", "The message has been moved back to your inbox.", "")
+}
+
+func (s *Server) openReleaseStore(w http.ResponseWriter, maildir, mailbox string) (*objectstore.Store, bool) {
 	// A release link reaches the mailbox without a session, so it must never
 	// provision one: only an existing store can hold the quarantined message.
 	st, err := objectstore.OpenExisting(maildir)
 	if errors.Is(err, objectstore.ErrNotProvisioned) {
 		writeQuarantinePage(w, http.StatusNotFound, "Not found", "This mailbox could not be found.", "")
-		return
+		return nil, false
 	}
 	if err != nil {
-		logError("quarantine-release-open", err, logging.Fields{"mailbox": claims.Mailbox})
+		logError("quarantine-release-open", err, logging.Fields{"mailbox": mailbox})
 		writeQuarantinePage(w, http.StatusServiceUnavailable, "Unavailable",
 			"Your mailbox is temporarily unavailable. Please try again later.", "")
+		return nil, false
+	}
+	return st, true
+}
+
+func writeReleaseFailure(w http.ResponseWriter, mailbox string, uid uint32, err error) {
+	if errors.Is(err, objectstore.ErrNotFound) {
+		writeQuarantinePage(w, http.StatusOK, "Already handled",
+			"This message has already been handled, it is no longer in your Junk folder.", "")
 		return
 	}
-	defer closeStore(st)
-	if err := releaseFromJunk(st, claims.UID); err != nil {
-		if errors.Is(err, objectstore.ErrNotFound) {
-			writeQuarantinePage(w, http.StatusOK, "Already handled",
-				"This message has already been handled, it is no longer in your Junk folder.", "")
-			return
-		}
-		// The user is told to retry; the operator must see why it failed.
-		logError("quarantine-release-move", err, logging.Fields{"mailbox": claims.Mailbox, "uid": claims.UID})
-		writeQuarantinePage(w, http.StatusInternalServerError, "Could not release",
-			"This message could not be released right now. Please try again later.", "")
-		return
-	}
-	writeQuarantinePage(w, http.StatusOK, "Released", "The message has been moved back to your inbox.", "")
+	// The user is told to retry; the operator must see why it failed.
+	logError("quarantine-release-move", err, logging.Fields{"mailbox": mailbox, "uid": uid})
+	writeQuarantinePage(w, http.StatusInternalServerError, "Could not release",
+		"This message could not be released right now. Please try again later.", "")
 }
 
 func (s *Server) releaseRemoteQuarantine(w http.ResponseWriter, nodeID int, mailbox string, uid uint32) {
@@ -125,7 +142,9 @@ func writeQuarantinePage(w http.ResponseWriter, status int, heading, message, co
 	form := ""
 	if confirmToken != "" {
 		form = `<form method="post" action="/quarantine/release"><input type="hidden" name="t" value="` +
-			html.EscapeString(confirmToken) + `"><button type="submit">Release to inbox</button></form>`
+			html.EscapeString(confirmToken) + `"><label style="display:block;margin-top:.75rem;font-size:.9rem;color:#3f3f46">` +
+			`<input type="checkbox" name="allow_sender" value="1"> Always allow this sender</label>` +
+			`<button type="submit">Release to inbox</button></form>`
 	}
 	writeBody(w, fmt.Appendf(nil, `<!doctype html><html lang="en"><head><meta charset="utf-8">`+
 		`<meta name="viewport" content="width=device-width,initial-scale=1"><title>hermEX</title>`+

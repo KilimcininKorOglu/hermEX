@@ -145,12 +145,31 @@ func isSensitiveExportPath(p string) bool {
 	if isEDiscoveryAuditGetPath(p) {
 		return true
 	}
+	if isQuarantineInspectGetPath(p) {
+		return true
+	}
 	return strings.HasSuffix(p, "/export-mbox") ||
 		strings.HasSuffix(p, "/export-pst") ||
 		strings.HasSuffix(p, "/export-contacts") ||
 		p == "/admin/ui/migration/export" ||
 		p == "/admin/ui/migration/export-contacts" ||
 		p == "/admin/audit/export"
+}
+
+func isQuarantineInspectGetPath(p string) bool {
+	if strings.HasPrefix(p, "/admin/av-quarantine/") && p != "/admin/av-quarantine/settings" {
+		return true
+	}
+	if strings.HasPrefix(p, "/admin/phishing-reports/") {
+		return true
+	}
+	if strings.HasPrefix(p, "/admin/ui/avquarantine/") {
+		return strings.HasSuffix(p, "/inspect") || strings.HasSuffix(p, "/download")
+	}
+	if strings.HasPrefix(p, "/admin/ui/phishing-reports/") {
+		return true
+	}
+	return false
 }
 
 func isEDiscoveryAuditGetPath(p string) bool {

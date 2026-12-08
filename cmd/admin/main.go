@@ -613,6 +613,7 @@ func runServe(c *cmdContext) {
 	mta.EnableClusterDelivery(router, cfg.InternalPodSecretBytes(), logger)
 	notify.EnableProducer(cfg.NotifyURL, cfg.NotifySecret, logger)
 	srv.SetModerationExecutor(newModerationExecutor(dir, cfg, logger))
+	srv.SetAVQuarantineExecutor(newAVQuarantineExecutor(dir, cfg, logger))
 	// The panel reports the quarantine digest as unable to send without this,
 	// rather than rendering the stored toggle as if it were the whole story.
 	srv.SetDigestSigning(cfg.DigestSecret != "")

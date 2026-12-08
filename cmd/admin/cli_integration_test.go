@@ -531,10 +531,24 @@ func verifyOutboundAndGreylist(t *testing.T, env *cliTestEnv) {
 }
 
 func verifyQuarantineLogRetentionAndSystemSettings(t *testing.T, env *cliTestEnv, domID int64) {
+	t.Helper()
 	env.capture(runSetLogRetention, "set-log-retention", "30")
 	logOut := env.capture(runSetLogRetention, "set-log-retention")
 	assertContainsAll(t, "log retention read", logOut, "30 days")
 
+	verifyAVQuarantineCLI(t, env, domID)
+
+	env.capture(runSetAVQuarantineSettings, "set-av-quarantine-settings", "--retain-days=21", "--user-policy=admin_only", "--reporting-mailbox=secops@clitest.test", "--arf=on")
+	cfgOut := env.capture(runShowAVQuarantineSettings, "show-av-quarantine-settings")
+	assertContainsAll(t, "show-av-quarantine-settings", cfgOut, `"retain_days": 21`, `"admin_only"`)
+	env.capture(runSetDomainAVPolicy, "set-domain-av-policy", "clitest.test", "request_release")
+
+	env.capture(runSetGlobalGateway, "set-global-gateway", "relay.global.test:465", "--user=u", "--password=topsecret")
+	verifySystemSettingsCLI(t, env)
+}
+
+func verifyAVQuarantineCLI(t *testing.T, env *cliTestEnv, domID int64) {
+	t.Helper()
 	qID, err := env.dir.QuarantineMessage(directory.QuarantineEntry{
 		Direction: "inbound", MailFrom: "evil@bad.test", Recipients: []string{"a@clitest.test"},
 		Subject: "Infected", VirusName: "Eicar", DomainID: domID, CreatedAt: time.Now().Unix(),
@@ -546,19 +560,35 @@ func verifyQuarantineLogRetentionAndSystemSettings(t *testing.T, env *cliTestEnv
 	if mkErr := os.MkdirAll(filepath.Dir(qPath), 0o700); mkErr != nil {
 		t.Fatal(mkErr)
 	}
-	if wErr := os.WriteFile(qPath, []byte("eicar-bytes"), 0o600); wErr != nil {
+	if wErr := os.WriteFile(qPath, []byte("From: evil@bad.test\r\nSubject: Infected\r\n\r\neicar-bytes\r\n"), 0o600); wErr != nil {
 		t.Fatal(wErr)
 	}
-	env.capture(runReleaseQuarantine, "release-quarantine", strconv.FormatInt(qID, 10))
-	if _, found, gErr := env.dir.GetQuarantine(qID); gErr != nil || found {
-		t.Fatalf("GetQuarantine after release = found=%t err=%v", found, gErr)
+	zipOut := filepath.Join(t.TempDir(), "q.zip")
+	env.capture(runDownloadAVQuarantine, "download-av-quarantine", strconv.FormatInt(qID, 10), zipOut, "--format=zip", "--password=CliZipPass1")
+	if st, statErr := os.Stat(zipOut); statErr != nil || st.Size() == 0 {
+		t.Fatalf("download-av-quarantine missing zip: err=%v", statErr)
+	}
+	showOut := env.capture(runShowAVQuarantine, "show-av-quarantine", strconv.FormatInt(qID, 10))
+	assertContainsAll(t, "show-av-quarantine", showOut, "Infected", "eicar-bytes")
+
+	relOut := env.capture(runReleaseQuarantine, "release-quarantine", strconv.FormatInt(qID, 10), "--reason=fp-cli")
+	assertContainsAll(t, "release-quarantine", relOut, "released to a@clitest.test")
+	verifyAVQuarantineReleaseAndDeleteCLI(t, env, qID, qPath)
+}
+
+func verifyAVQuarantineReleaseAndDeleteCLI(t *testing.T, env *cliTestEnv, qID int64, qPath string) {
+	t.Helper()
+	relRec, found, gErr := env.dir.GetQuarantine(qID)
+	if gErr != nil || !found || relRec.Status != directory.AVStatusReleased {
+		t.Fatalf("GetQuarantine after release = (found=%t status=%q err=%v)", found, relRec.Status, gErr)
+	}
+	env.capture(runDeleteAVQuarantine, "delete-av-quarantine", strconv.FormatInt(qID, 10))
+	if _, stillFound, dErr := env.dir.GetQuarantine(qID); dErr != nil || stillFound {
+		t.Fatalf("GetQuarantine after delete = found=%t err=%v", stillFound, dErr)
 	}
 	if _, statErr := os.Stat(qPath); !os.IsNotExist(statErr) {
-		t.Fatalf("quarantine file still present after release: %v", statErr)
+		t.Fatalf("quarantine file still present after delete: %v", statErr)
 	}
-
-	env.capture(runSetGlobalGateway, "set-global-gateway", "relay.global.test:465", "--user=u", "--password=topsecret")
-	verifySystemSettingsCLI(t, env)
 }
 
 func verifySystemSettingsCLI(t *testing.T, env *cliTestEnv) {

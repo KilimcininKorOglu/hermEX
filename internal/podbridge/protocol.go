@@ -383,11 +383,13 @@ type AdminStoreResp struct {
 	Found          bool                                  `json:"found,omitempty"`
 }
 
-// AdminQuarantineReq inspects or mutates a user's Junk folder remotely.
+// AdminQuarantineReq inspects or mutates a user's Junk folder remotely (or
+// reads raw RFC 5322 bytes for security reporting).
 type AdminQuarantineReq struct {
-	Op      string `json:"op"` // "list" | "release" | "delete"
-	Maildir string `json:"maildir"`
-	UID     uint32 `json:"uid,omitempty"`
+	Op       string `json:"op"` // "list" | "release" | "delete" | "raw"
+	Maildir  string `json:"maildir"`
+	FolderID int64  `json:"folder_id,omitempty"`
+	UID      uint32 `json:"uid,omitempty"`
 }
 
 // QuarantineItem carries Junk message summary fields across pods.
@@ -399,9 +401,10 @@ type QuarantineItem struct {
 	Size         int64     `json:"size"`
 }
 
-// AdminQuarantineResp returns Junk quarantine messages.
+// AdminQuarantineResp returns Junk quarantine messages or raw message bytes.
 type AdminQuarantineResp struct {
-	Items []QuarantineItem `json:"items,omitempty"`
+	Items  []QuarantineItem `json:"items,omitempty"`
+	RawB64 string           `json:"raw_b64,omitempty"`
 }
 
 // ArchiveImportStats summarizes remote mbox or pst import execution.

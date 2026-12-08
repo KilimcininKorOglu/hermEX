@@ -33,7 +33,9 @@ import (
 	"hermex/internal/logging"
 	"hermex/internal/mailreport"
 	"hermex/internal/mapi"
+	"hermex/internal/mta"
 	"hermex/internal/objectstore"
+	"hermex/internal/quarantine"
 	"hermex/internal/relay"
 	"hermex/internal/sso"
 	"hermex/internal/tlsrpt"
@@ -146,10 +148,11 @@ func listContractTables(t *testing.T, db *sql.DB) []string {
 }
 
 var contractSeedSQL = map[string]string{
-	"servers":             `INSERT IGNORE INTO servers (id, name, hostname, enabled, is_default, weight, notes, updated_at) VALUES (0, 'primary', 'localhost', 1, 1, 100, 'Default local pod', UNIX_TIMESTAMP())`,
-	"moderation_settings": `INSERT IGNORE INTO moderation_settings (id, default_expire_hours, updated_at) VALUES (1, 48, 0)`,
-	"audit_settings":      `INSERT IGNORE INTO audit_settings (id) VALUES (1)`,
-	"mrm_settings":        `INSERT IGNORE INTO mrm_settings (id, enabled, interval_minutes, batch_size, dry_run, updated_at) VALUES (1, 1, 60, 500, 0, 0)`,
+	"servers":                `INSERT IGNORE INTO servers (id, name, hostname, enabled, is_default, weight, notes, updated_at) VALUES (0, 'primary', 'localhost', 1, 1, 100, 'Default local pod', UNIX_TIMESTAMP())`,
+	"moderation_settings":    `INSERT IGNORE INTO moderation_settings (id, default_expire_hours, updated_at) VALUES (1, 48, 0)`,
+	"audit_settings":         `INSERT IGNORE INTO audit_settings (id) VALUES (1)`,
+	"mrm_settings":           `INSERT IGNORE INTO mrm_settings (id, enabled, interval_minutes, batch_size, dry_run, updated_at) VALUES (1, 1, 60, 500, 0, 0)`,
+	"av_quarantine_settings": `INSERT IGNORE INTO av_quarantine_settings (id, retain_days, user_av_policy, phishing_reporting_mailbox, phishing_arf_enabled, updated_at) VALUES (1, 30, 'request_release', '', 1, 0)`,
 }
 
 var contractSchemaOnce sync.Once
@@ -300,6 +303,7 @@ func newContractEnvBase(t *testing.T, logs LogReader) *contractEnv {
 	srv.SetLogReader(logs)
 	srv.SetLDAPSyncer(contractLDAPSyncer{})
 	srv.SetModerationExecutor(contractModExecutor{dir: dir})
+	srv.SetAVQuarantineExecutor(&contractAVExecutor{dir: dir, root: paths.root})
 	hits := map[string]int{}
 	srv.SetOperatorHooks(buildContractHooks(hits))
 	srv.SetBackupExecutor(&contractBackupExec{dir: dir, db: db})
@@ -1024,13 +1028,43 @@ func (e *contractEnv) runSystemToolContracts() {
 
 	qID, err := e.dir.QuarantineMessage(directory.QuarantineEntry{
 		Direction: "inbound", MailFrom: "bad@evil.test", Recipients: []string{"alice@contract.test"},
-		Subject: "EICAR", VirusName: "Eicar-Test", DomainID: e.dom1ID, CreatedAt: time.Now().Unix(),
+		Subject: "EICAR", VirusName: "Eicar-Test", DomainID: e.dom1ID, CreatedAt: time.Now().Unix(), SizeBytes: 64,
 	})
-	if err != nil {
-		e.t.Fatalf("QuarantineMessage: %v", err)
-	}
+	mustNoErr(e.t, err, "QuarantineMessage 1")
+	mustNoErr(e.t, e.dir.SaveQuarantinePayload(qID, []byte("From: bad@evil.test\r\nSubject: EICAR\r\n\r\npayload"), time.Now().Unix()), "SaveQuarantinePayload 1")
+	_, reqErr := e.dir.RequestAVQuarantineRelease(qID, "alice@contract.test", "need invoice", time.Now().Unix())
+	mustNoErr(e.t, reqErr, "RequestAVQuarantineRelease")
+
+	qID2, err2 := e.dir.QuarantineMessage(directory.QuarantineEntry{
+		Direction: "inbound", MailFrom: "bad2@evil.test", Recipients: []string{"alice@contract.test"},
+		Subject: "EICAR-2", VirusName: "Eicar-Test", DomainID: e.dom1ID, CreatedAt: time.Now().Unix(), SizeBytes: 64,
+	})
+	mustNoErr(e.t, err2, "QuarantineMessage 2")
+	mustNoErr(e.t, e.dir.SaveQuarantinePayload(qID2, []byte("From: bad2@evil.test\r\nSubject: EICAR-2\r\n\r\npayload2"), time.Now().Unix()), "SaveQuarantinePayload 2")
+
 	e.callOK("list_av_quarantine", nil)
-	e.callOK("release_quarantine", map[string]any{"id": qID})
+	e.callOK("show_av_quarantine", map[string]any{"id": qID})
+	e.callOK("download_av_quarantine", map[string]any{"id": qID, "format": "zip", "password": "SafeZipPass1"})
+	e.callOK("deny_av_quarantine_request", map[string]any{"id": qID, "reason": "denied in contract"})
+	e.callOK("release_quarantine", map[string]any{"id": qID, "reason": "false positive"})
+	e.callOK("delete_av_quarantine", map[string]any{"id": qID2})
+	e.callOK("show_av_quarantine_settings", nil)
+	e.callOK("set_av_quarantine_settings", map[string]any{
+		"retain_days": 45, "user_av_policy": "request_release",
+		"phishing_reporting_mailbox": "secops@contract.test", "phishing_arf_enabled": true,
+	})
+	e.callOK("set_domain_av_policy", map[string]any{"domain": "contract.test", "av_user_policy": "request_release"})
+
+	prID, prErr := e.dir.CreatePhishingReport(directory.PhishingReport{
+		ReportType: directory.ReportTypePhishing, Reporter: "alice@contract.test", DomainID: e.dom1ID,
+		MailFrom: "phish@evil.test", Subject: "Urgent Login", SHA256: "deadbeef", CreatedAt: time.Now().Unix(),
+	}, []byte("From: phish@evil.test\r\nSubject: Urgent Login\r\n\r\nclick\r\n"))
+	mustNoErr(e.t, prErr, "CreatePhishingReport")
+	e.callOK("list_phishing_reports", nil)
+	e.callOK("show_phishing_report", map[string]any{"id": prID})
+	e.callOK("download_phishing_report", map[string]any{"id": prID, "format": "zip", "password": "SafeZipPass1"})
+	e.callOK("decide_phishing_report", map[string]any{"id": prID, "status": directory.PhishStatusConfirmedPhishing, "note": "verified"})
+	e.callOK("delete_phishing_report", map[string]any{"id": prID})
 	e.callOK("spam_history", nil)
 
 	e.runSystemLimitsTLSAndReportContracts()
@@ -2177,4 +2211,21 @@ func (e *contractEnv) runCalendarToolContracts() {
 		e.t.Fatalf("list_calendar_public_links token exposure mismatch: %s", linksRaw)
 	}
 	e.callOK("revoke_calendar_public_link", map[string]any{"id": link.ID})
+}
+
+type contractAVExecutor struct {
+	dir  *directory.SQLDirectory
+	root string
+}
+
+func (c *contractAVExecutor) Preview(id int64) (quarantine.Preview, error) {
+	return mta.PreviewAVQuarantine(c.dir, func(int64) string { return "" }, id)
+}
+
+func (c *contractAVExecutor) LoadRaw(id int64) ([]byte, error) {
+	return mta.ReadAVQuarantinePayload(c.dir, func(int64) string { return "" }, id)
+}
+
+func (c *contractAVExecutor) Release(id int64, recipients []string, actor, reason string) (directory.QuarantineRecord, []string, error) {
+	return mta.ReleaseAVQuarantine(c.dir, nil, nil, c.dir, func(int64) string { return "" }, id, recipients, actor, reason, time.Now())
 }

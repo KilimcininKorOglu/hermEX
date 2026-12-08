@@ -5,7 +5,9 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
+	"hermex/internal/directory"
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
@@ -43,7 +45,8 @@ func (s *Server) handleUIQuarantine(w http.ResponseWriter, r *http.Request) {
 // and re-renders the panel. A UID that has since moved (the user acted via webmail, or
 // new mail shifted the folder) yields a benign notice, not an error.
 func (s *Server) handleUIQuarantineRelease(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.uiRequireCapAction(s.canOperateQuarantine, w, r); !ok {
+	cl, ok := s.uiRequireCapAction(s.canOperateQuarantine, w, r)
+	if !ok {
 		return
 	}
 	maildir, ok := s.resolveMaildir(w, r)
@@ -57,6 +60,10 @@ func (s *Server) handleUIQuarantineRelease(w http.ResponseWriter, r *http.Reques
 		notice = warnNotice("userQuarantine.releaseFailed")
 	} else if err := s.mutateQuarantineItem(r.Context(), email, maildir, "release", uid); err != nil {
 		notice = warnNotice("userQuarantine.releaseFailed")
+	} else {
+		s.auditSettingChangeReq(r, cl.Login, "user_quarantine_release", logging.Fields{
+			"email": email, "uid": uid,
+		})
 	}
 	s.renderQuarantine(w, r, email, maildir, csrfCookieValue(r), notice)
 }
@@ -64,7 +71,8 @@ func (s *Server) handleUIQuarantineRelease(w http.ResponseWriter, r *http.Reques
 // handleUIQuarantineDelete permanently deletes a quarantined message and re-renders
 // the panel. As with release, a UID that is already gone yields a benign notice.
 func (s *Server) handleUIQuarantineDelete(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.uiRequireCapAction(s.canOperateQuarantine, w, r); !ok {
+	cl, ok := s.uiRequireCapAction(s.canOperateQuarantine, w, r)
+	if !ok {
 		return
 	}
 	maildir, ok := s.resolveMaildir(w, r)
@@ -78,6 +86,10 @@ func (s *Server) handleUIQuarantineDelete(w http.ResponseWriter, r *http.Request
 		notice = warnNotice("userQuarantine.deleteFailed")
 	} else if err := s.mutateQuarantineItem(r.Context(), email, maildir, "delete", uid); err != nil {
 		notice = warnNotice("userQuarantine.deleteFailed")
+	} else {
+		s.auditSettingChangeReq(r, cl.Login, "user_quarantine_delete", logging.Fields{
+			"email": email, "uid": uid,
+		})
 	}
 	s.renderQuarantine(w, r, email, maildir, csrfCookieValue(r), notice)
 }
@@ -171,4 +183,77 @@ func (s *Server) renderQuarantine(w http.ResponseWriter, r *http.Request, email,
 	}
 	data["Messages"] = views
 	s.render(w, r, "quarantine", data)
+}
+
+func (s *Server) authorizeUserQuarantineREST(w http.ResponseWriter, r *http.Request, write bool) (claims, directory.UserDetail, bool) {
+	cl := claimsOf(r)
+	email := strings.TrimSpace(r.PathValue("email"))
+	u, found, err := s.dir.GetUser(email)
+	if err != nil {
+		s.fail(w, "could not read user", err, http.StatusInternalServerError)
+		return claims{}, directory.UserDetail{}, false
+	}
+	if !found {
+		http.Error(w, "no such user", http.StatusNotFound)
+		return claims{}, directory.UserDetail{}, false
+	}
+	perms := s.adminPerms(cl.UserID)
+	allowed := s.canReadQuarantine(cl.UserID) || domainReadAllowed(perms, u.DomainID)
+	if write {
+		allowed = s.canOperateQuarantine(cl.UserID) || domainWriteAllowed(perms, u.DomainID)
+	}
+	if !allowed {
+		http.Error(w, "forbidden: insufficient privileges", http.StatusForbidden)
+		return claims{}, directory.UserDetail{}, false
+	}
+	return cl, u, true
+}
+
+func (s *Server) handleListUserQuarantineREST(w http.ResponseWriter, r *http.Request) {
+	_, u, ok := s.authorizeUserQuarantineREST(w, r, false)
+	if !ok {
+		return
+	}
+	items, provisioned, err := s.listQuarantineItems(r.Context(), u.Username, u.Maildir)
+	if err != nil {
+		s.fail(w, "could not list user quarantine", err, http.StatusInternalServerError)
+		return
+	}
+	if !provisioned || items == nil {
+		items = []podbridge.QuarantineItem{}
+	}
+	writeJSON(w, items)
+}
+
+func (s *Server) handleReleaseUserQuarantineREST(w http.ResponseWriter, r *http.Request) {
+	s.mutateUserQuarantineREST(w, r, "release", "user_quarantine_release")
+}
+
+func (s *Server) handleDeleteUserQuarantineREST(w http.ResponseWriter, r *http.Request) {
+	s.mutateUserQuarantineREST(w, r, "delete", "user_quarantine_delete")
+}
+
+func (s *Server) mutateUserQuarantineREST(w http.ResponseWriter, r *http.Request, op, auditAction string) {
+	cl, u, ok := s.authorizeUserQuarantineREST(w, r, true)
+	if !ok {
+		return
+	}
+	uidVal, err := strconv.ParseUint(r.PathValue("uid"), 10, 32)
+	if err != nil || uidVal == 0 {
+		http.Error(w, "invalid message uid", http.StatusBadRequest)
+		return
+	}
+	uid := uint32(uidVal)
+	if err := s.mutateQuarantineItem(r.Context(), u.Username, u.Maildir, op, uid); err != nil {
+		if errors.Is(err, objectstore.ErrNotProvisioned) || errors.Is(err, objectstore.ErrNotFound) {
+			http.Error(w, "quarantined message not found", http.StatusNotFound)
+			return
+		}
+		s.fail(w, "quarantine action failed", err, http.StatusInternalServerError)
+		return
+	}
+	s.auditSettingChangeReq(r, cl.Login, auditAction, logging.Fields{
+		"email": u.Username, "domain_id": u.DomainID, "uid": uid, "action": op,
+	})
+	writeJSON(w, map[string]any{"ok": true, "email": u.Username, "uid": uid, "action": op})
 }

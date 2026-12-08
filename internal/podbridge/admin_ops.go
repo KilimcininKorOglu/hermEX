@@ -357,6 +357,10 @@ func (h *Handler) handleAdminQuarantine(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	defer h.closeLogged(st, "podbridge.quarantine.close", clean)
+	if req.Op == "raw" {
+		serveAdminQuarantineRaw(w, st, req)
+		return
+	}
 	if err := h.mutateAdminQuarantine(st, req); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -367,6 +371,23 @@ func (h *Handler) handleAdminQuarantine(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSONResp(w, AdminQuarantineResp{Items: mapQuarantineItems(msgs)})
+}
+
+func serveAdminQuarantineRaw(w http.ResponseWriter, st *objectstore.Store, req AdminQuarantineReq) {
+	fid := req.FolderID
+	if fid == 0 {
+		fid = int64(mapi.PrivateFIDJunk)
+	}
+	raw, err := st.GetMessageRaw(fid, req.UID)
+	if err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, objectstore.ErrNotFound) {
+			status = http.StatusNotFound
+		}
+		http.Error(w, err.Error(), status)
+		return
+	}
+	writeJSONResp(w, AdminQuarantineResp{RawB64: base64.StdEncoding.EncodeToString(raw)})
 }
 
 func (h *Handler) mutateAdminQuarantine(st *objectstore.Store, req AdminQuarantineReq) error {

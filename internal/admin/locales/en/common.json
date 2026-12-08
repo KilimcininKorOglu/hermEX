@@ -59,6 +59,7 @@
     "mailq": "Mail queue",
     "taskq": "Task queue",
     "quarantine": "Quarantine",
+    "phishingReports": "Phishing reports",
     "spamHistory": "Spam History",
     "senderAccess": "Sender allow/block",
     "transportRules": "Transport rules",

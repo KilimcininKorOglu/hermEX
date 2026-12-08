@@ -114,16 +114,42 @@ func (s *Server) logTaskPanic(t directory.TaskInfo, err error) {
 		Err: err.Error(), Fields: fields})
 }
 
-const ldapScheduleCheckInterval = 30 * time.Second
+const (
+	ldapScheduleCheckInterval = 30 * time.Second
+	avQuarantinePruneInterval = 1 * time.Hour
+)
 
 // runScheduleTick enqueues due periodic LDAP sync tasks when an LDAP syncer
 // is attached to the admin server.
 func (s *Server) runScheduleTick(now int64) {
-	if s.syncer == nil {
+	if s.syncer != nil {
+		if _, err := s.dir.ScheduleDueLDAPSyncs(now); err != nil {
+			log.Printf("hermex-admin: ldap sync scheduler: %v", err)
+		}
+	}
+	s.maybePruneAVQuarantine(now)
+}
+
+func (s *Server) maybePruneAVQuarantine(now int64) {
+	if s.dir == nil {
 		return
 	}
-	if _, err := s.dir.ScheduleDueLDAPSyncs(now); err != nil {
-		log.Printf("hermex-admin: ldap sync scheduler: %v", err)
+	if s.lastAVPrune > 0 && now-s.lastAVPrune < int64(avQuarantinePruneInterval/time.Second) {
+		return
+	}
+	s.lastAVPrune = now
+	unlock, ok, err := s.dir.TryLock(context.Background(), "av_quarantine_prune")
+	if err != nil || !ok {
+		return
+	}
+	defer unlock()
+	pruned, pErr := s.dir.PruneExpiredAVQuarantine(now)
+	if pErr != nil {
+		log.Printf("hermex-admin: prune av quarantine: %v", pErr)
+		return
+	}
+	if pruned > 0 && s.logger != nil {
+		s.logger.Info(logging.Admin, "av_quarantine.pruned", logging.Fields{"count": pruned})
 	}
 }
 

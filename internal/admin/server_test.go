@@ -307,6 +307,11 @@ type fakeDir struct {
 	ediscSettings          directory.EDiscoverySettings
 	ediscSettingsSet       bool
 	ediscSeq               int64
+	avUserPolicies         map[string]string
+	avSettings             directory.AVQuarantineSettings
+	avSettingsSet          bool
+	phishReports           map[int64]directory.PhishingReport
+	phishPayloads          map[int64][]byte
 }
 
 func (f *fakeDir) Authenticate(_, password string) (string, bool) {

@@ -1,0 +1,73 @@
+{{define "phishing_reports.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "phishingReports.title"}}</h1><p class="page-desc">{{t "phishingReports.desc"}}</p></div></header>
+{{if .Error}}<p class="error">{{t .Error}}</p>{{end}}
+{{template "notice" .Notice}}
+<section class="card">
+<div class="filter-bar">
+<a href="/admin/ui/phishing-reports" class="badge{{if eq .StatusFilter ""}} active{{end}}">{{t "phishingReports.filterAll"}}</a>
+<a href="/admin/ui/phishing-reports?status=open" class="badge{{if eq .StatusFilter "open"}} active{{end}}">{{t "phishingReports.statusOpen"}}</a>
+<a href="/admin/ui/phishing-reports?status=confirmed_phishing" class="badge{{if eq .StatusFilter "confirmed_phishing"}} active{{end}}">{{t "phishingReports.statusConfirmedPhishing"}}</a>
+<a href="/admin/ui/phishing-reports?status=false_positive" class="badge{{if eq .StatusFilter "false_positive"}} active{{end}}">{{t "phishingReports.statusFalsePositive"}}</a>
+</div>
+<div id="phishing-inspect-box"></div>
+<table class="grid">
+<thead><tr><th>{{t "phishingReports.colReported"}}</th><th>{{t "phishingReports.colType"}}</th><th>{{t "phishingReports.colReporter"}}</th><th>{{t "phishingReports.colFrom"}}</th><th>{{t "phishingReports.colSubject"}}</th><th>{{t "phishingReports.colStatus"}}</th>{{if .CanOperate}}<th>{{t "phishingReports.colActions"}}</th>{{end}}</tr></thead>
+<tbody>
+{{range .Items}}<tr>
+<td class="nowrap">{{template "when" .When}}</td>
+<td><span class="badge">{{.ReportType}}</span>{{if .ARFSent}}<br><small>ARF -> {{.ARFTarget}}</small>{{end}}</td>
+<td>{{.Reporter}}</td>
+<td>{{.MailFrom}}</td>
+<td>{{.Subject}}{{if .Comment}}<br><small>{{.Comment}}</small>{{end}}</td>
+<td>{{.Status}}{{if .DecidedBy}}<br><small>{{.DecidedBy}}</small>{{end}}</td>
+{{if $.CanOperate}}<td>
+<div class="button-row">
+<button type="button" class="secondary" hx-get="/admin/ui/phishing-reports/{{.ID}}" hx-target="#phishing-inspect-box" hx-swap="innerHTML">{{t "phishingReports.inspect"}}</button>
+<form method="get" action="/admin/ui/phishing-reports/{{.ID}}/download" class="inline-form">
+<input type="hidden" name="format" value="zip">
+<input type="password" name="password" minlength="6" placeholder="{{t "avQuarantine.zipPassPlaceholder"}}" required>
+<button type="submit" class="secondary">{{t "avQuarantine.downloadZip"}}</button>
+</form>
+<form method="post" action="/admin/ui/phishing-reports/{{.ID}}/decide" class="inline-form">
+<input type="hidden" name="_csrf" value="{{$.CSRF}}">
+<select name="status">
+<option value="confirmed_phishing">{{t "phishingReports.statusConfirmedPhishing"}}</option>
+<option value="confirmed_spam">{{t "phishingReports.statusConfirmedSpam"}}</option>
+<option value="false_positive">{{t "phishingReports.statusFalsePositive"}}</option>
+<option value="dismissed">{{t "phishingReports.statusDismissed"}}</option>
+</select>
+<label class="check"><input type="checkbox" name="block_sender"> {{t "phishingReports.blockSender"}}</label>
+<button type="submit">{{t "phishingReports.decide"}}</button>
+</form>
+<form method="post" action="/admin/ui/phishing-reports/{{.ID}}/delete" class="inline-form">
+<input type="hidden" name="_csrf" value="{{$.CSRF}}">
+<button type="submit" class="danger">{{t "common.confirm"}}</button>
+</form>
+</div>
+</td>{{end}}
+</tr>
+{{else}}<tr><td colspan="{{if .CanOperate}}7{{else}}6{{end}}" class="empty">{{t "phishingReports.none"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "phishing-inspect"}}
+<section class="card">
+<h3>{{t "phishingReports.inspectTitle"}} #{{.Report.ID}} ({{.Report.Subject}})</h3>
+{{if .Error}}<p class="error">{{.Error}}</p>{{else if not .HasRaw}}<p class="hint">{{t "phishingReports.noRaw"}}</p>{{else}}
+<p><strong>SHA-256:</strong> <code>{{.Preview.SHA256}}</code> ({{.Preview.SizeBytes}} B)</p>
+<details><summary>{{t "avQuarantine.headers"}}</summary><pre>{{range .Preview.Headers}}{{.Name}}: {{.Value}}
+{{end}}</pre></details>
+{{if .Preview.BodyText}}
+<details open><summary>{{t "avQuarantine.plainPreview"}}</summary><pre>{{.Preview.BodyText}}</pre></details>
+{{end}}
+{{end}}
+</section>
+{{end}}

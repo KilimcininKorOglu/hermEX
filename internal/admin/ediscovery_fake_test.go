@@ -410,3 +410,185 @@ func (f *fakeDir) ListSearchableMailboxes(_ string, _ bool) ([]directory.Searcha
 func (f *fakeDir) TryLock(_ context.Context, _ string) (func(), bool, error) {
 	return func() {}, true, nil
 }
+
+func (f *fakeDir) ensureQuarantineState() {
+	if f.avUserPolicies == nil {
+		f.avUserPolicies = map[string]string{}
+	}
+	if !f.avSettingsSet {
+		f.avSettings = directory.AVQuarantineSettings{
+			RetainDays:         directory.AVDefaultRetainDays,
+			UserAVPolicy:       directory.AVUserPolicyRequestRelease,
+			PhishingARFEnabled: true,
+		}
+		f.avSettingsSet = true
+	}
+	if f.phishReports == nil {
+		f.phishReports = map[int64]directory.PhishingReport{}
+	}
+	if f.phishPayloads == nil {
+		f.phishPayloads = map[int64][]byte{}
+	}
+}
+
+func (f *fakeDir) GetDomainAVUserPolicy(domain string) (string, error) {
+	f.ensureQuarantineState()
+	return f.avUserPolicies[strings.ToLower(strings.TrimSpace(domain))], f.readErrs["GetDomainAVUserPolicy"]
+}
+
+func (f *fakeDir) SetDomainAVUserPolicy(domain, policy string) error {
+	if !directory.ValidAVUserPolicy(policy, true) {
+		return fmt.Errorf("invalid policy %q", policy)
+	}
+	f.ensureQuarantineState()
+	f.avUserPolicies[strings.ToLower(strings.TrimSpace(domain))] = policy
+	return nil
+}
+
+func (f *fakeDir) ListQuarantineFiltered(fl directory.AVQuarantineFilter) ([]directory.QuarantineRecord, error) {
+	f.quarantineIDs, f.quarantineAll = fl.DomainIDs, fl.All
+	var out []directory.QuarantineRecord
+	for _, r := range f.quarantine {
+		if !fl.All && !containsInt64(fl.DomainIDs, r.DomainID) {
+			continue
+		}
+		if fl.Status != "" && r.Status != fl.Status {
+			continue
+		}
+		if fl.RequestsOnly && r.ReleaseRequestStatus != directory.AVReqPending {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+func containsInt64(list []int64, target int64) bool {
+	for _, v := range list {
+		if v == target {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *fakeDir) GetQuarantine(id int64) (directory.QuarantineRecord, bool, error) {
+	for _, r := range f.quarantine {
+		if r.ID == id {
+			return r, true, nil
+		}
+	}
+	return directory.QuarantineRecord{}, false, nil
+}
+
+func (f *fakeDir) DeleteQuarantine(id int64) error {
+	var next []directory.QuarantineRecord
+	for _, r := range f.quarantine {
+		if r.ID != id {
+			next = append(next, r)
+		}
+	}
+	f.quarantine = next
+	return nil
+}
+
+func (f *fakeDir) DenyAVQuarantineReleaseRequest(id int64, actor, reason string, when int64) (bool, error) {
+	for i := range f.quarantine {
+		if f.quarantine[i].ID == id && f.quarantine[i].Status == directory.AVStatusHeld &&
+			f.quarantine[i].ReleaseRequestStatus == directory.AVReqPending {
+			f.quarantine[i].ReleaseRequestStatus = directory.AVReqDenied
+			f.quarantine[i].DecidedBy = actor
+			f.quarantine[i].DecidedAt = when
+			f.quarantine[i].DecisionReason = reason
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) PruneExpiredAVQuarantine(now int64) (int64, error) {
+	var next []directory.QuarantineRecord
+	var count int64
+	for _, r := range f.quarantine {
+		if r.ExpiresAt > 0 && r.ExpiresAt <= now {
+			count++
+			continue
+		}
+		next = append(next, r)
+	}
+	f.quarantine = next
+	return count, nil
+}
+
+func (f *fakeDir) GetAVQuarantineSettings() (directory.AVQuarantineSettings, error) {
+	f.ensureQuarantineState()
+	return f.avSettings, nil
+}
+
+func (f *fakeDir) SetAVQuarantineSettings(s directory.AVQuarantineSettings) error {
+	if s.RetainDays < directory.AVMinRetainDays || s.RetainDays > directory.AVMaxRetainDays {
+		return fmt.Errorf("invalid retain_days %d", s.RetainDays)
+	}
+	if !directory.ValidAVUserPolicy(s.UserAVPolicy, false) {
+		return fmt.Errorf("invalid user_av_policy %q", s.UserAVPolicy)
+	}
+	f.ensureQuarantineState()
+	s.UpdatedAt = time.Now().Unix()
+	f.avSettings = s
+	return nil
+}
+
+func (f *fakeDir) ListPhishingReports(fl directory.PhishingReportFilter) ([]directory.PhishingReport, error) {
+	f.ensureQuarantineState()
+	var out []directory.PhishingReport
+	for _, r := range f.phishReports {
+		if !fl.All && !containsInt64(fl.DomainIDs, r.DomainID) {
+			continue
+		}
+		if fl.Status != "" && r.Status != fl.Status {
+			continue
+		}
+		if fl.Type != "" && r.ReportType != fl.Type {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+func (f *fakeDir) GetPhishingReport(id int64) (directory.PhishingReport, bool, error) {
+	f.ensureQuarantineState()
+	r, ok := f.phishReports[id]
+	return r, ok, nil
+}
+
+func (f *fakeDir) GetPhishingReportRaw(id int64) ([]byte, bool, error) {
+	f.ensureQuarantineState()
+	b, ok := f.phishPayloads[id]
+	return b, ok, nil
+}
+
+func (f *fakeDir) DecidePhishingReport(id int64, status, actor, note string, when int64) (bool, error) {
+	if !directory.ValidPhishingDecisionStatus(status) {
+		return false, fmt.Errorf("invalid status %q", status)
+	}
+	f.ensureQuarantineState()
+	r, ok := f.phishReports[id]
+	if !ok {
+		return false, nil
+	}
+	r.Status = status
+	r.DecidedBy = actor
+	r.DecidedAt = when
+	r.DecisionNote = note
+	f.phishReports[id] = r
+	return true, nil
+}
+
+func (f *fakeDir) DeletePhishingReport(id int64) (bool, error) {
+	f.ensureQuarantineState()
+	_, ok := f.phishReports[id]
+	delete(f.phishReports, id)
+	delete(f.phishPayloads, id)
+	return ok, nil
+}

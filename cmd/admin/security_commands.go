@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log"
 	"math"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -92,15 +91,16 @@ var securityCommands = []command{
 	},
 	{
 		name:    "list-av-quarantine",
+		args:    "[--status=held|released] [--requests] [--limit=N]",
 		note:    "list antivirus quarantined messages",
-		minArgs: 0, maxArgs: 0,
+		minArgs: 1, maxArgs: 4,
 		run: runListAVQuarantine,
 	},
 	{
 		name:    "release-quarantine",
-		args:    "<id>",
-		note:    "release or remove an antivirus quarantined message",
-		minArgs: 2, maxArgs: 2,
+		args:    "<id> [--to=addr1,addr2] [--reason=TEXT]",
+		note:    "release and deliver an antivirus quarantined message",
+		minArgs: 2, maxArgs: 4,
 		run: runReleaseQuarantine,
 	},
 	{
@@ -536,7 +536,21 @@ func runDeleteSenderRule(c *cmdContext) {
 }
 
 func runListAVQuarantine(c *cmdContext) {
-	recs, err := c.dir.ListQuarantine(nil, true, 200)
+	f := directory.AVQuarantineFilter{All: true, Limit: 200}
+	for _, a := range c.args[1:] {
+		if v, ok := strings.CutPrefix(a, "--status="); ok {
+			f.Status = v
+		} else if a == "--requests" {
+			f.RequestsOnly = true
+		} else if v, ok := strings.CutPrefix(a, "--limit="); ok {
+			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				f.Limit = n
+			}
+		} else {
+			log.Fatalf("hermex-admin: list-av-quarantine: unknown option %q", a)
+		}
+	}
+	recs, err := c.dir.ListQuarantineFiltered(f)
 	if err != nil {
 		log.Fatalf("hermex-admin: list-av-quarantine: %v", err)
 	}
@@ -544,10 +558,10 @@ func runListAVQuarantine(c *cmdContext) {
 		outln("no messages in antivirus quarantine")
 		return
 	}
-	outf("%-8s %-20s %-25s %-25s %s\n", "ID", "VIRUS", "SENDER", "STATUS", "SUBJECT")
+	outf("%-8s %-20s %-25s %-12s %-12s %s\n", "ID", "VIRUS", "SENDER", "STATUS", "REQUEST", "SUBJECT")
 	for idx := range recs {
 		r := recs[idx]
-		outf("%-8d %-20s %-25s %-25s %s\n", r.ID, r.VirusName, r.MailFrom, r.Status, r.Subject)
+		outf("%-8d %-20s %-25s %-12s %-12s %s\n", r.ID, r.VirusName, r.MailFrom, r.Status, r.ReleaseRequestStatus, r.Subject)
 	}
 }
 
@@ -556,20 +570,27 @@ func runReleaseQuarantine(c *cmdContext) {
 	if err != nil || id <= 0 {
 		log.Fatalf("hermex-admin: release-quarantine: invalid ID %q", c.args[1])
 	}
-	rec, ok, err := c.dir.GetQuarantine(id)
+	var to []string
+	reason := ""
+	for _, a := range c.args[2:] {
+		if v, ok := strings.CutPrefix(a, "--to="); ok {
+			for addr := range strings.SplitSeq(v, ",") {
+				if trimmed := strings.TrimSpace(addr); trimmed != "" {
+					to = append(to, trimmed)
+				}
+			}
+		} else if v, ok := strings.CutPrefix(a, "--reason="); ok {
+			reason = v
+		} else {
+			log.Fatalf("hermex-admin: release-quarantine: unknown option %q", a)
+		}
+	}
+	exec := newAVQuarantineExecutor(c.dir, c.cfg, nil)
+	rec, deliveredTo, err := exec.Release(id, to, "cli", reason)
 	if err != nil {
 		log.Fatalf("hermex-admin: release-quarantine: %v", err)
 	}
-	if !ok {
-		log.Fatalf("hermex-admin: release-quarantine: item %d not found", id)
-	}
-	if err := c.dir.DeleteQuarantine(id); err != nil {
-		log.Fatalf("hermex-admin: release-quarantine: %v", err)
-	}
-	if rmErr := os.Remove(c.cfg.QuarantinePath(id)); rmErr != nil && !os.IsNotExist(rmErr) {
-		log.Fatalf("hermex-admin: release-quarantine remove file: %v", rmErr)
-	}
-	outf("quarantine item %d (%s) released/removed\n", id, rec.Subject)
+	outf("quarantine item %d (%s) released to %s\n", id, rec.Subject, strings.Join(deliveredTo, ", "))
 }
 
 func parseSpamHistoryLimit(args []string) (int, error) {

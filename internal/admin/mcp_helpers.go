@@ -60,11 +60,6 @@ type mcpWebmailSessionStore interface {
 	DeleteWebmailSessionsFor(email string) (int64, error)
 }
 
-type avQuarantineStore interface {
-	GetQuarantine(id int64) (directory.QuarantineRecord, bool, error)
-	DeleteQuarantine(id int64) error
-}
-
 // normalizeNilSlice replaces a typed nil slice (other than []byte) with an
 // empty slice so JSON encoding emits [] instead of null.
 func normalizeNilSlice(v any) any {

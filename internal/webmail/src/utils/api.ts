@@ -2888,6 +2888,55 @@ class API {
     return this.delete<{ status: string }>(`/openpgp/keyring?address=${encodeURIComponent(address)}`)
   }
 
+  async getQuarantineSummary(): Promise<QuarantineSummary> {
+    return this.get<QuarantineSummary>('/quarantine/summary')
+  }
+
+  async getSpamQuarantine(): Promise<{ items: PortalSpamItem[] }> {
+    return this.get<{ items: PortalSpamItem[] }>('/quarantine/spam')
+  }
+
+  async releaseSpamQuarantine(ids: string[], allowSender = false): Promise<{ released: number; allowed_senders: string[] }> {
+    return this.post<{ released: number; allowed_senders: string[] }>('/quarantine/spam/release', {
+      ids,
+      allow_sender: allowSender,
+    })
+  }
+
+  async deleteSpamQuarantine(ids: string[]): Promise<{ deleted: number }> {
+    return this.post<{ deleted: number }>('/quarantine/spam/delete', { ids })
+  }
+
+  async getAVQuarantine(): Promise<{ policy: string; items: PortalAVItem[] }> {
+    return this.get<{ policy: string; items: PortalAVItem[] }>('/quarantine/av')
+  }
+
+  async requestAVQuarantineRelease(id: number, reason: string): Promise<{ ok: boolean; release_request_status: string }> {
+    return this.post<{ ok: boolean; release_request_status: string }>(`/quarantine/av/${id}/request-release`, { reason })
+  }
+
+  async reportPhishing(id: string, comment = '', blockSender = false): Promise<MailReportResult> {
+    return this.post<MailReportResult>('/mail/report-phishing', {
+      id,
+      comment,
+      block_sender: blockSender,
+    })
+  }
+
+  async reportSpam(id: string, blockSender = true): Promise<MailReportResult> {
+    return this.post<MailReportResult>('/mail/report-spam', {
+      id,
+      block_sender: blockSender,
+    })
+  }
+
+  async reportNotSpam(id: string, allowSender = false): Promise<MailReportResult> {
+    return this.post<MailReportResult>('/mail/report-not-spam', {
+      id,
+      allow_sender: allowSender,
+    })
+  }
+
   // Generic methods
   get<T = ApiResponse>(endpoint: string): Promise<T> {
     return this.request<T>(endpoint, { method: 'GET' })
@@ -2917,6 +2966,49 @@ class API {
   delete<T = ApiResponse>(endpoint: string): Promise<T> {
     return this.request<T>(endpoint, { method: 'DELETE' })
   }
+}
+
+export interface QuarantineSummary {
+  spam_count: number
+  av_count: number
+  av_policy: 'admin_only' | 'request_release' | string
+}
+
+export interface PortalSpamItem {
+  id: string
+  uid: number
+  from: string
+  subject: string
+  preview: string
+  date: string
+  size: number
+  read: boolean
+}
+
+export interface PortalAVItem {
+  id: number
+  direction: string
+  from: string
+  recipients: string[]
+  subject: string
+  virus_name: string
+  infected_file: string
+  size_bytes: number
+  created_at: number
+  expires_at: number
+  status: string
+  release_request_status: string
+  release_request_reason: string
+  decision_reason: string
+}
+
+export interface MailReportResult {
+  ok: boolean
+  report_id: number
+  report_type: string
+  arf_sent: boolean
+  moved_to: string
+  rule_updated: string
 }
 
 export default new API()

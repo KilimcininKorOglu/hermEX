@@ -19,6 +19,7 @@ import (
 	"hermex/internal/observability"
 	"hermex/internal/podbridge"
 	"hermex/internal/publicfolder"
+	"hermex/internal/quarantine"
 	"hermex/internal/serve"
 	"hermex/internal/sso"
 )
@@ -51,9 +52,23 @@ type Directory interface {
 	SetDomainCatchAll(domain, address string) error
 	Resolve(address string) (mailboxPath string, ok bool)
 	SetDomainAVScan(domain string, inbound, outbound bool) error
+	GetDomainAVUserPolicy(domain string) (string, error)
+	SetDomainAVUserPolicy(domain, policy string) error
 	SplitRelayHost(domain string) (string, error)
 	SetSplitRelayHost(domain, host string) error
 	ListQuarantine(domainIDs []int64, all bool, limit int) ([]directory.QuarantineRecord, error)
+	ListQuarantineFiltered(f directory.AVQuarantineFilter) ([]directory.QuarantineRecord, error)
+	GetQuarantine(id int64) (directory.QuarantineRecord, bool, error)
+	DeleteQuarantine(id int64) error
+	DenyAVQuarantineReleaseRequest(id int64, actor, reason string, when int64) (bool, error)
+	PruneExpiredAVQuarantine(now int64) (int64, error)
+	GetAVQuarantineSettings() (directory.AVQuarantineSettings, error)
+	SetAVQuarantineSettings(s directory.AVQuarantineSettings) error
+	ListPhishingReports(f directory.PhishingReportFilter) ([]directory.PhishingReport, error)
+	GetPhishingReport(id int64) (directory.PhishingReport, bool, error)
+	GetPhishingReportRaw(id int64) ([]byte, bool, error)
+	DecidePhishingReport(id int64, status, actor, note string, when int64) (bool, error)
+	DeletePhishingReport(id int64) (bool, error)
 	ListDMARCReports(f directory.ReportFilter) ([]directory.ReportListing, error)
 	ListTLSReports(f directory.ReportFilter) ([]directory.ReportListing, error)
 	ListDMARCFailures(f directory.ReportFilter) ([]directory.DMARCFailure, error)
@@ -519,7 +534,20 @@ type Server struct {
 	alertMail      observability.MailSendFunc
 	backupExec     BackupExecutor
 	ediscMgr       EDiscoveryController
+	avExec         AVQuarantineExecutor
+	lastAVPrune    int64
 }
+
+// AVQuarantineExecutor inspects, loads raw MIME bytes, and releases held
+// antivirus quarantine messages across single or clustered pods.
+type AVQuarantineExecutor interface {
+	Preview(id int64) (quarantine.Preview, error)
+	LoadRaw(id int64) ([]byte, error)
+	Release(id int64, recipients []string, actor, reason string) (directory.QuarantineRecord, []string, error)
+}
+
+// SetAVQuarantineExecutor attaches the MTA-backed antivirus quarantine executor.
+func (s *Server) SetAVQuarantineExecutor(exec AVQuarantineExecutor) { s.avExec = exec }
 
 // EDiscoveryController wakes or cancels background eDiscovery search/export workers.
 type EDiscoveryController interface {
@@ -852,6 +880,34 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/ui/mailq/retry", s.handleUIMailqRetry)
 	mux.HandleFunc("POST /admin/ui/mailq/delete", s.handleUIMailqDelete)
 	mux.HandleFunc("GET /admin/ui/avquarantine", s.handleUIAVQuarantine)
+	mux.HandleFunc("POST /admin/ui/avquarantine/settings", s.handleUISaveAVQuarantineSettings)
+	mux.HandleFunc("GET /admin/ui/avquarantine/{id}/inspect", s.handleUIInspectAVQuarantine)
+	mux.HandleFunc("GET /admin/ui/avquarantine/{id}/download", s.handleUIDownloadAVQuarantine)
+	mux.HandleFunc("POST /admin/ui/avquarantine/{id}/release", s.handleUIReleaseAVQuarantine)
+	mux.HandleFunc("POST /admin/ui/avquarantine/{id}/deny-request", s.handleUIDenyAVQuarantineRequest)
+	mux.HandleFunc("POST /admin/ui/avquarantine/{id}/delete", s.handleUIDeleteAVQuarantine)
+	mux.HandleFunc("GET /admin/ui/phishing-reports", s.handleUIPhishingReports)
+	mux.HandleFunc("GET /admin/ui/phishing-reports/{id}", s.handleUIInspectPhishingReport)
+	mux.HandleFunc("GET /admin/ui/phishing-reports/{id}/download", s.handleUIDownloadPhishingReport)
+	mux.HandleFunc("POST /admin/ui/phishing-reports/{id}/decide", s.handleUIDecidePhishingReport)
+	mux.HandleFunc("POST /admin/ui/phishing-reports/{id}/delete", s.handleUIDeletePhishingReport)
+	mux.Handle("GET /admin/av-quarantine", s.protect(http.HandlerFunc(s.handleListAVQuarantineREST)))
+	mux.Handle("GET /admin/av-quarantine/settings", s.protect(s.requireMethodCap(s.canReadQuarantine, s.isSystemAdmin, s.handleGetAVQuarantineSettings)))
+	mux.Handle("PUT /admin/av-quarantine/settings", s.protect(s.requireSystem(s.handleSetAVQuarantineSettings)))
+	mux.Handle("GET /admin/av-quarantine/{id}", s.protect(s.requireMethodCap(s.canOperateQuarantine, s.canOperateQuarantine, s.handleInspectAVQuarantineREST)))
+	mux.Handle("GET /admin/av-quarantine/{id}/download", s.protect(s.requireMethodCap(s.canOperateQuarantine, s.canOperateQuarantine, s.handleDownloadAVQuarantineREST)))
+	mux.Handle("POST /admin/av-quarantine/{id}/release", s.protect(s.requireMethodCap(s.canOperateQuarantine, s.canOperateQuarantine, s.handleReleaseAVQuarantineREST)))
+	mux.Handle("POST /admin/av-quarantine/{id}/deny-request", s.protect(s.requireMethodCap(s.canOperateQuarantine, s.canOperateQuarantine, s.handleDenyAVQuarantineRequestREST)))
+	mux.Handle("DELETE /admin/av-quarantine/{id}", s.protect(s.requireMethodCap(s.canOperateQuarantine, s.canOperateQuarantine, s.handleDeleteAVQuarantineREST)))
+	mux.Handle("PUT /admin/domains/{domainID}/av-policy", s.protect(s.requireSystem(s.handleSetDomainAVPolicyREST)))
+	mux.Handle("GET /admin/phishing-reports", s.protect(http.HandlerFunc(s.handleListPhishingReportsREST)))
+	mux.Handle("GET /admin/phishing-reports/{id}", s.protect(s.requireMethodCap(s.canOperateQuarantine, s.canOperateQuarantine, s.handleInspectPhishingReportREST)))
+	mux.Handle("GET /admin/phishing-reports/{id}/download", s.protect(s.requireMethodCap(s.canOperateQuarantine, s.canOperateQuarantine, s.handleDownloadPhishingReportREST)))
+	mux.Handle("POST /admin/phishing-reports/{id}/decide", s.protect(s.requireMethodCap(s.canOperateQuarantine, s.canOperateQuarantine, s.handleDecidePhishingReportREST)))
+	mux.Handle("DELETE /admin/phishing-reports/{id}", s.protect(s.requireMethodCap(s.canOperateQuarantine, s.canOperateQuarantine, s.handleDeletePhishingReportREST)))
+	mux.Handle("GET /admin/users/{email}/quarantine", s.protect(http.HandlerFunc(s.handleListUserQuarantineREST)))
+	mux.Handle("POST /admin/users/{email}/quarantine/{uid}/release", s.protect(http.HandlerFunc(s.handleReleaseUserQuarantineREST)))
+	mux.Handle("POST /admin/users/{email}/quarantine/{uid}/delete", s.protect(http.HandlerFunc(s.handleDeleteUserQuarantineREST)))
 	mux.HandleFunc("GET /admin/ui/reports", s.handleUIReports)
 	mux.HandleFunc("GET /admin/ui/reports/dmarc/{id}", s.handleUIDMARCReport)
 	mux.HandleFunc("GET /admin/ui/reports/tlsrpt/{id}", s.handleUITLSReport)

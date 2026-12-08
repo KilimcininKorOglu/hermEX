@@ -194,6 +194,10 @@ func (s *Server) addDomainMailHandling(data map[string]any, failed readFailures,
 	if s.noteRead(failed, "avscan", "what.avScan", err) {
 		data["AVScanInbound"], data["AVScanOutbound"] = avIn, avOut
 	}
+	avPol, polErr := s.dir.GetDomainAVUserPolicy(domain)
+	if polErr == nil {
+		data["AVUserPolicy"] = avPol
+	}
 	host, err := s.dir.SplitRelayHost(domain)
 	if s.noteRead(failed, "split", "what.splitHost", err) {
 		data["SplitRelayHost"] = host

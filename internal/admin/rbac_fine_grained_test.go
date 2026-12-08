@@ -250,8 +250,8 @@ func TestMCPFineGrainedSeparationOfDuties(t *testing.T) {
 		{
 			name:        "SystemAdminRO",
 			perms:       []directory.Permission{{Name: directory.PermSystemAdminRO}},
-			wantVisible: []string{"list_litigation_holds", "list_roles", "list_audit_events", "verify_audit_chain", "mailq", "list_backup_targets"},
-			wantHidden:  []string{"list_held_items", "export_held_item", "list_ediscovery_cases", "create_role", "run_backup_policy"},
+			wantVisible: []string{"list_litigation_holds", "list_roles", "list_audit_events", "verify_audit_chain", "mailq", "list_backup_targets", "list_av_quarantine", "show_av_quarantine_settings", "list_phishing_reports"},
+			wantHidden:  []string{"list_held_items", "export_held_item", "list_ediscovery_cases", "create_role", "run_backup_policy", "show_av_quarantine", "download_av_quarantine", "release_quarantine", "delete_av_quarantine", "decide_phishing_report"},
 		},
 		{
 			name:        "DiscoveryManagement",
@@ -280,8 +280,8 @@ func TestMCPFineGrainedSeparationOfDuties(t *testing.T) {
 		{
 			name:        "QuarantineOperator",
 			perms:       []directory.Permission{{Name: directory.PermQuarantineOperator}},
-			wantVisible: []string{"list_av_quarantine", "release_quarantine", "list_user_quarantine", "user_quarantine_action", "spam_history"},
-			wantHidden:  []string{"set_antispam", "mailq", "list_audit_events", "list_backup_targets", "list_held_items"},
+			wantVisible: []string{"list_av_quarantine", "show_av_quarantine", "download_av_quarantine", "release_quarantine", "delete_av_quarantine", "deny_av_quarantine_request", "show_av_quarantine_settings", "list_phishing_reports", "show_phishing_report", "decide_phishing_report", "delete_phishing_report", "list_user_quarantine", "user_quarantine_action", "spam_history"},
+			wantHidden:  []string{"set_antispam", "set_av_quarantine_settings", "set_domain_av_policy", "mailq", "list_audit_events", "list_backup_targets", "list_held_items"},
 		},
 		{
 			name:        "BackupOperator",

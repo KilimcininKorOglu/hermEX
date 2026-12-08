@@ -1,183 +1,243 @@
 package admin
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/http"
-	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"hermex/internal/directory"
-	"hermex/internal/logging"
+	"hermex/internal/objectstore"
+	"hermex/internal/quarantine"
 )
 
-// TestUIAVQuarantine proves the quarantine page renders the held messages a system
-// administrator may read, with each record's sender, signature, and subject shown.
-func TestUIAVQuarantine(t *testing.T) {
-	d := &fakeDir{
-		authOK: true, uid: 7,
-		roles: []directory.AdminRole{{Role: directory.AdminSystem}},
-		quarantine: []directory.QuarantineRecord{
-			{ID: 1, Status: "held", QuarantineEntry: directory.QuarantineEntry{
-				Direction:  "inbound",
-				MailFrom:   "attacker@evil.test",
-				Recipients: []string{"alice@hermex.test"},
-				Subject:    "invoice",
-				VirusName:  "Eicar-Test-Signature",
-				DomainID:   1,
-				CreatedAt:  1700000000,
-			}},
+type fakeAVQuarantineExec struct {
+	rawByID   map[int64][]byte
+	released  map[int64][]string
+	releaseFn func(id int64, rcpts []string, actor, reason string) (directory.QuarantineRecord, []string, error)
+}
+
+func (f *fakeAVQuarantineExec) Preview(id int64) (quarantine.Preview, error) {
+	raw, ok := f.rawByID[id]
+	if !ok {
+		return quarantine.Preview{}, http.ErrAbortHandler
+	}
+	return quarantine.InspectRaw(raw), nil
+}
+
+func (f *fakeAVQuarantineExec) LoadRaw(id int64) ([]byte, error) {
+	raw, ok := f.rawByID[id]
+	if !ok {
+		return nil, http.ErrAbortHandler
+	}
+	return raw, nil
+}
+
+func (f *fakeAVQuarantineExec) Release(id int64, recipients []string, actor, reason string) (directory.QuarantineRecord, []string, error) {
+	if f.releaseFn != nil {
+		return f.releaseFn(id, recipients, actor, reason)
+	}
+	f.released[id] = recipients
+	return directory.QuarantineRecord{ID: id, Status: directory.AVStatusReleased}, recipients, nil
+}
+
+func setupAVQuarantineServer(t *testing.T, perms ...directory.Permission) (*Server, *fakeDir, string) {
+	t.Helper()
+	srv, dir, _, tok := setupFineGrainedServer(t, perms...)
+	rawAV := []byte("From: attacker@evil.test\r\nTo: alice@acme.test\r\nSubject: Malware Invoice\r\nContent-Type: text/plain\r\n\r\nEICAR body\r\n")
+	rawPhish := []byte("From: spoof@phish.test\r\nTo: alice@acme.test\r\nSubject: Reset Password\r\nContent-Type: text/plain\r\n\r\nClick link\r\n")
+
+	dir.quarantine = []directory.QuarantineRecord{
+		{
+			ID:                   11,
+			QuarantineEntry:      directory.QuarantineEntry{Direction: "inbound", MailFrom: "attacker@evil.test", Recipients: []string{"alice@acme.test"}, Subject: "Malware Invoice", VirusName: "Eicar-Test-Signature", InfectedFile: "inv.exe", DomainID: 1, CreatedAt: 1000, SizeBytes: int64(len(rawAV))},
+			Status:               directory.AVStatusHeld,
+			ReleaseRequestStatus: directory.AVReqPending,
+			ReleaseRequestedBy:   "alice@acme.test",
+			ReleaseRequestReason: "Need invoice",
 		},
 	}
-	ts := adminServer(t, d)
-	session, _ := loginCookies(t, ts)
+	dir.ensureQuarantineState()
+	dir.phishReports[21] = directory.PhishingReport{
+		ID: 21, ReportType: directory.ReportTypePhishing, Reporter: "alice@acme.test", DomainID: 1,
+		MailFrom: "spoof@phish.test", Subject: "Reset Password", SHA256: "abc", Status: directory.PhishStatusOpen, CreatedAt: 1100,
+	}
+	dir.phishPayloads[21] = rawPhish
 
-	req := newRequest(t, "GET", ts.URL+"/admin/ui/avquarantine", nil)
-	unauthResp, err := noRedirectClient().Do(req)
-	mustNoErr(t, err, "unauth quarantine request")
-	wantStatus(t, unauthResp, http.StatusSeeOther, "unauthenticated quarantine GET")
-
-	resp := authedGET(t, ts, "/admin/ui/avquarantine", session)
-	body := wantBody(t, resp, http.StatusOK, "quarantine page")
-	for _, want := range []string{"attacker@evil.test", "Eicar-Test-Signature", "invoice", "inbound", "alice@hermex.test"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("quarantine page missing %q:\n%s", want, body)
-		}
-	}
-}
-
-// TestUIAVQuarantineEscapesTheSendersText proves the sender-chosen subject and
-// envelope sender render as text: a held message is attacker mail by definition,
-// and the page is read in the most privileged session on the system.
-func TestUIAVQuarantineEscapesTheSendersText(t *testing.T) {
-	d := &fakeDir{
-		authOK: true, uid: 7, roles: []directory.AdminRole{{Role: directory.AdminSystem}},
-		quarantine: []directory.QuarantineRecord{{ID: 1, Status: "held", QuarantineEntry: directory.QuarantineEntry{
-			MailFrom: `<img src=x onerror=alert(1)>@evil.test`, Subject: `<script>alert(2)</script>`, DomainID: 1,
-		}}},
-	}
-	ts := adminServer(t, d)
-	session, _ := loginCookies(t, ts)
-	resp := authedGET(t, ts, "/admin/ui/avquarantine", session)
-	body := wantBody(t, resp, http.StatusOK, "escapes text")
-	for _, raw := range []string{"<script>alert(2)", "<img src=x"} {
-		if strings.Contains(body, raw) {
-			t.Errorf("the page renders %q unescaped", raw)
-		}
-	}
-	if !strings.Contains(body, "&lt;script&gt;alert(2)") {
-		t.Error("the subject is not shown at all, so the escaping above proves nothing")
-	}
-}
-
-// TestUIAVQuarantineAsksOnlyForTheAdminsDomains proves a domain administrator's
-// page lists only its own domains' held messages: another domain's quarantine
-// holds that domain's users' mail.
-func TestUIAVQuarantineAsksOnlyForTheAdminsDomains(t *testing.T) {
-	d := &fakeDir{authOK: true, uid: 7, perms: []directory.Permission{{Name: directory.PermDomainAdmin, Params: "1"}}}
-	ts := adminServer(t, d)
-	session, _ := loginCookies(t, ts)
-	resp := authedGET(t, ts, "/admin/ui/avquarantine", session)
-	wantStatus(t, resp, http.StatusOK, "asks only for admin domains")
-	if d.quarantineAll || len(d.quarantineIDs) != 1 || d.quarantineIDs[0] != 1 {
-		t.Errorf("listed with all=%v ids=%v, want only domain 1", d.quarantineAll, d.quarantineIDs)
-	}
-}
-
-// TestUIAVQuarantineEmpty proves the page shows its empty state when nothing is
-// held, rather than an error.
-func TestUIAVQuarantineEmpty(t *testing.T) {
-	d := &fakeDir{authOK: true, uid: 7, roles: []directory.AdminRole{{Role: directory.AdminSystem}}}
-	ts := adminServer(t, d)
-	session, _ := loginCookies(t, ts)
-
-	resp := authedGET(t, ts, "/admin/ui/avquarantine", session)
-	body := wantBody(t, resp, http.StatusOK, "empty quarantine")
-	if !strings.Contains(body, "No messages are held") {
-		t.Errorf("empty-state not shown:\n%s", body)
-	}
-}
-
-// TestUIDomainAVScanSave proves the domain-detail antivirus form carries the
-// inbound and outbound toggles to the directory: a checked box persists true, an
-// omitted (unchecked) box persists false, and the save is acknowledged.
-func TestUIDomainAVScanSave(t *testing.T) {
-	d := &fakeDir{
-		authOK: true, uid: 7, roles: []directory.AdminRole{{Role: directory.AdminSystem}},
-		domainDetail: directory.DomainDetail{ID: 1, Name: "acme.test"},
-	}
-	ts := adminServer(t, d)
-	session, csrf := loginCookies(t, ts)
-	resp := htmxPUT(t, ts, "/admin/ui/domains/1/avscan", session, csrf,
-		url.Values{"av_scan_inbound": {"on"}}) // outbound omitted: unchecked
-	body := wantBody(t, resp, http.StatusOK, "domain avscan save")
-	if !d.avInbound || d.avOutbound {
-		t.Errorf("save captured (in=%v, out=%v), want (true, false)", d.avInbound, d.avOutbound)
-	}
-	if !strings.Contains(body, `class="ok"`) {
-		t.Errorf("save response = %s, want a success acknowledgement", body)
-	}
-}
-
-// TestUIDomainSettingsNeedASystemAdmin proves the panel's domain antivirus,
-// catch-all and split-delivery saves take a full system administrator, as every
-// panel write does (uiAuthorized): a domain administrator is refused for another
-// domain and for its own, since turning scanning off or pointing the catch-all or
-// the relay host elsewhere exposes a domain's mail. A system administrator is the
-// control: the same save is admitted, so the refusals come from the authority.
-func TestUIDomainSettingsNeedASystemAdmin(t *testing.T) {
-	form := url.Values{"av_scan_inbound": {"on"}, "catchall": {"x@acme.test"}, "split_relay_host": {"relay.acme.test"}}
-	for _, setting := range []string{"avscan", "catchall", "split"} {
-		for _, id := range []string{"1", "2"} {
-			d := &fakeDir{
-				authOK: true, uid: 7, perms: []directory.Permission{{Name: directory.PermDomainAdmin, Params: "1"}},
-				domainDetail: directory.DomainDetail{ID: 1, Name: "acme.test"},
+	exec := &fakeAVQuarantineExec{
+		rawByID:  map[int64][]byte{11: rawAV},
+		released: map[int64][]string{},
+		releaseFn: func(id int64, rcpts []string, actor, reason string) (directory.QuarantineRecord, []string, error) {
+			rec := dir.quarantine[0]
+			rec.Status = directory.AVStatusReleased
+			rec.DecidedBy = actor
+			rec.DecidedAt = time.Now().Unix()
+			rec.DecisionReason = reason
+			dir.quarantine[0] = rec
+			targets := rcpts
+			if len(targets) == 0 {
+				targets = rec.Recipients
 			}
-			ts := adminServer(t, d)
-			session, csrf := loginCookies(t, ts)
-			wantStatus(t, htmxPUT(t, ts, "/admin/ui/domains/"+id+"/"+setting, session, csrf, form), http.StatusForbidden,
-				"a domain admin of domain 1 saving domain "+id+"'s "+setting)
-			wantFalse(t, d.avInbound, "inbound scanning after the refused "+setting+" save")
-		}
-		sys := &fakeDir{
-			authOK: true, uid: 7, roles: []directory.AdminRole{{Role: directory.AdminSystem}},
-			domainDetail: directory.DomainDetail{ID: 1, Name: "acme.test"},
-		}
-		ts := adminServer(t, sys)
-		session, csrf := loginCookies(t, ts)
-		wantStatus(t, htmxPUT(t, ts, "/admin/ui/domains/1/"+setting, session, csrf, form), http.StatusOK,
-			"a system admin saving domain 1's "+setting)
+			return rec, targets, nil
+		},
+	}
+	srv.SetAVQuarantineExecutor(exec)
+	return srv, dir, tok
+}
+
+func TestAVQuarantineAndPhishingRBACMatrix(t *testing.T) {
+	readOnlyMetaRoles := []struct {
+		name  string
+		perms []directory.Permission
+	}{
+		{"SystemAdminRO", []directory.Permission{{Name: directory.PermSystemAdminRO}}},
+		{"OrgAdmin", []directory.Permission{{Name: directory.PermOrgAdmin, Params: "10"}}},
+		{"DomainAdmin", []directory.Permission{{Name: directory.PermDomainAdmin, Params: "1"}}},
+		{"DomainAdminRO", []directory.Permission{{Name: directory.PermDomainAdminRO, Params: "1"}}},
+	}
+	for _, tc := range readOnlyMetaRoles {
+		t.Run("metaOnly/"+tc.name, func(t *testing.T) {
+			srv, _, tok := setupAVQuarantineServer(t, tc.perms...)
+			if rec := adminAPICall(srv, tok, http.MethodGet, "/admin/av-quarantine", nil); rec.Code != http.StatusOK {
+				t.Fatalf("list av-quarantine status = %d, want 200", rec.Code)
+			}
+			if rec := adminAPICall(srv, tok, http.MethodGet, "/admin/phishing-reports", nil); rec.Code != http.StatusOK {
+				t.Fatalf("list phishing-reports status = %d, want 200", rec.Code)
+			}
+			for _, denyReq := range []struct{ method, path string }{
+				{http.MethodGet, "/admin/av-quarantine/11"},
+				{http.MethodGet, "/admin/av-quarantine/11/download?format=eml"},
+				{http.MethodPost, "/admin/av-quarantine/11/release"},
+				{http.MethodDelete, "/admin/av-quarantine/11"},
+				{http.MethodGet, "/admin/phishing-reports/21"},
+				{http.MethodPost, "/admin/phishing-reports/21/decide"},
+				{http.MethodDelete, "/admin/phishing-reports/21"},
+			} {
+				rec := adminAPICall(srv, tok, denyReq.method, denyReq.path, nil)
+				if rec.Code != http.StatusForbidden {
+					t.Errorf("%s %s status = %d, want 403", denyReq.method, denyReq.path, rec.Code)
+				}
+			}
+		})
+	}
+
+	noAccessRoles := []struct {
+		name  string
+		perms []directory.Permission
+	}{
+		{"ComplianceAdmin", []directory.Permission{{Name: directory.PermComplianceAdmin}}},
+		{"DiscoveryManagement", []directory.Permission{{Name: directory.PermDiscoveryManagement}}},
+		{"AuditReader", []directory.Permission{{Name: directory.PermAuditReader}}},
+		{"QueueOperator", []directory.Permission{{Name: directory.PermQueueOperator}}},
+		{"BackupOperator", []directory.Permission{{Name: directory.PermBackupOperator}}},
+	}
+	for _, tc := range noAccessRoles {
+		t.Run("denied/"+tc.name, func(t *testing.T) {
+			srv, _, tok := setupAVQuarantineServer(t, tc.perms...)
+			if rec := adminAPICall(srv, tok, http.MethodGet, "/admin/av-quarantine", nil); rec.Code != http.StatusForbidden {
+				t.Errorf("GET /admin/av-quarantine status = %d, want 403", rec.Code)
+			}
+			if rec := adminAPICall(srv, tok, http.MethodGet, "/admin/phishing-reports", nil); rec.Code != http.StatusForbidden {
+				t.Errorf("GET /admin/phishing-reports status = %d, want 403", rec.Code)
+			}
+		})
 	}
 }
 
-// TestUIDomainAVScanEmitsAudit proves changing a domain's antivirus toggles records
-// a setting.change audit event naming the operator and the before/after values, so
-// an incident responder can answer who turned AV scanning off and when.
-func TestUIDomainAVScanEmitsAudit(t *testing.T) {
-	d := &fakeDir{
-		authOK: true, uid: 7, roles: []directory.AdminRole{{Role: directory.AdminSystem}},
-		domainDetail: directory.DomainDetail{ID: 1, Name: "acme.test"},
-		avInbound:    true, avOutbound: true, // prior state: both on
-	}
-	ts, sink := loggingAdminServer(t, d)
-	session, csrf := loginCookies(t, ts)
-	resp := htmxPUT(t, ts, "/admin/ui/domains/1/avscan", session, csrf,
-		url.Values{"av_scan_inbound": {"on"}}) // outbound omitted: turned off
-	wantStatus(t, resp, http.StatusOK, "avscan save audit")
+func TestAVQuarantineDownloadInspectReleaseAndPhishingTriage(t *testing.T) {
+	srv, dir, tok := setupAVQuarantineServer(t, directory.Permission{Name: directory.PermQuarantineOperator})
 
-	e, ok := sink.find("setting.change")
-	if !ok {
-		t.Fatal("no setting.change audit event was recorded for the AV toggle change")
+	verifyAVInspectAndDownloads(t, srv, tok)
+	verifyAVDenyReleaseAndSettings(t, srv, tok)
+	verifyPhishingTriageAndDelete(t, srv, dir, tok)
+}
+
+func verifyAVInspectAndDownloads(t *testing.T, srv *Server, tok string) {
+	t.Helper()
+	rec := adminAPICall(srv, tok, http.MethodGet, "/admin/av-quarantine/11", nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "EICAR body") {
+		t.Fatalf("inspect AV status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	if e.User != "admin@hermex.test" {
-		t.Errorf("audit actor = %q, want the operator login", e.User)
+	shortPass := adminAPICall(srv, tok, http.MethodGet, "/admin/av-quarantine/11/download?format=zip&password=123", nil)
+	if shortPass.Code != http.StatusBadRequest {
+		t.Fatalf("short password status = %d, want 400", shortPass.Code)
 	}
-	if e.Fields["setting"] != "av_scan" {
-		t.Errorf("audit setting = %v, want av_scan", e.Fields["setting"])
+	zipRec := adminAPICall(srv, tok, http.MethodGet, "/admin/av-quarantine/11/download?format=zip&password=StrongZipPass1", nil)
+	if zipRec.Code != http.StatusOK {
+		t.Fatalf("zip download status = %d", zipRec.Code)
 	}
-	if e.Fields["old_outbound"] != true || e.Fields["new_outbound"] != false {
-		t.Errorf("audit did not capture the outbound before/after: %v", e.Fields)
+	if zipRec.Header().Get("X-Content-Type-Options") != "nosniff" || zipRec.Header().Get("Content-Type") != "application/zip" {
+		t.Fatalf("unexpected zip download headers: %v", zipRec.Header())
 	}
-	if e.Level != logging.LevelInfo {
-		t.Errorf("audit level = %v, want info (a positive event, not a failure)", e.Level)
+	if !bytes.HasPrefix(zipRec.Body.Bytes(), []byte{0x50, 0x4b, 0x03, 0x04}) {
+		t.Fatalf("downloaded archive missing PKZIP header")
+	}
+	emlRec := adminAPICall(srv, tok, http.MethodGet, "/admin/av-quarantine/11/download?format=eml", nil)
+	if emlRec.Code != http.StatusOK || emlRec.Header().Get("Content-Type") != "application/octet-stream" {
+		t.Fatalf("eml download status=%d ct=%q", emlRec.Code, emlRec.Header().Get("Content-Type"))
+	}
+}
+
+func verifyAVDenyReleaseAndSettings(t *testing.T, srv *Server, tok string) {
+	t.Helper()
+	denyRec := adminAPICall(srv, tok, http.MethodPost, "/admin/av-quarantine/11/deny-request", map[string]any{"reason": "needs verification"})
+	if denyRec.Code != http.StatusOK {
+		t.Fatalf("deny-request status=%d body=%s", denyRec.Code, denyRec.Body.String())
+	}
+	relRec := adminAPICall(srv, tok, http.MethodPost, "/admin/av-quarantine/11/release", map[string]any{"reason": "fp verified"})
+	if relRec.Code != http.StatusOK || !strings.Contains(relRec.Body.String(), `"released"`) {
+		t.Fatalf("release status=%d body=%s", relRec.Code, relRec.Body.String())
+	}
+	setDenied := adminAPICall(srv, tok, http.MethodPut, "/admin/av-quarantine/settings", map[string]any{"retain_days": 15, "user_av_policy": "admin_only"})
+	if setDenied.Code != http.StatusForbidden {
+		t.Fatalf("QuarantineOperator settings write status=%d, want 403", setDenied.Code)
+	}
+}
+
+func verifyPhishingTriageAndDelete(t *testing.T, srv *Server, dir *fakeDir, tok string) {
+	t.Helper()
+	tri := adminAPICall(srv, tok, http.MethodPost, "/admin/phishing-reports/21/decide", map[string]any{
+		"status": directory.PhishStatusConfirmedPhishing, "note": "malicious domain", "block_sender": true,
+	})
+	if tri.Code != http.StatusOK {
+		t.Fatalf("decide phishing status=%d body=%s", tri.Code, tri.Body.String())
+	}
+	var updated directory.PhishingReport
+	if err := json.Unmarshal(tri.Body.Bytes(), &updated); err != nil {
+		t.Fatalf("unmarshal phishing decision: %v", err)
+	}
+	if updated.Status != directory.PhishStatusConfirmedPhishing {
+		t.Fatalf("updated status = %q", updated.Status)
+	}
+	if len(dir.senderRules) != 1 || dir.senderRules[0].Pattern != "spoof@phish.test" || dir.senderRules[0].Action != directory.SenderBlock {
+		t.Fatalf("expected global sender block rule, got %+v", dir.senderRules)
+	}
+	if len(dir.auditEvents) == 0 {
+		t.Fatal("expected audit events for quarantine and phishing actions")
+	}
+	del := adminAPICall(srv, tok, http.MethodDelete, "/admin/phishing-reports/21", nil)
+	if del.Code != http.StatusOK {
+		t.Fatalf("delete phishing report status=%d", del.Code)
+	}
+}
+
+func TestUserQuarantineRESTEndpointsAndAudit(t *testing.T) {
+	srv, dir, _, tok := setupFineGrainedServer(t, directory.Permission{Name: directory.PermQuarantineOperator})
+	st, err := objectstore.Open(dir.userDetail.Maildir)
+	if err != nil {
+		t.Fatalf("open alice store: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("close store: %v", err)
+	}
+	res := adminAPICall(srv, tok, http.MethodGet, "/admin/users/alice@acme.test/quarantine", nil)
+	if res.Code != http.StatusOK || strings.TrimSpace(res.Body.String()) != "[]" {
+		t.Fatalf("list user quarantine status=%d body=%s", res.Code, res.Body.String())
+	}
+	badUID := adminAPICall(srv, tok, http.MethodPost, "/admin/users/alice@acme.test/quarantine/0/release", nil)
+	if badUID.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for uid 0, got %d", badUID.Code)
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"hermex/internal/directory"
 	"hermex/internal/logging"
 	"hermex/internal/observability"
+	"hermex/internal/quarantine"
 )
 
 // virusBlocked is the error a submission returns when its message was quarantined.
@@ -79,6 +80,10 @@ type avDirectory interface {
 
 type avPayloadStore interface {
 	SaveQuarantinePayload(id int64, body []byte, createdAt int64) error
+}
+
+type avSettingsStore interface {
+	GetAVQuarantineSettings() (directory.AVQuarantineSettings, error)
 }
 
 type avConfig struct {
@@ -198,19 +203,7 @@ func scanMessageLabelled(accounts directory.Accounts, mode avMode, from string, 
 		return avProceed
 	}
 
-	subject := subjectOf(raw)
-	if label != "" {
-		subject = label
-	}
-	entry := directory.QuarantineEntry{
-		Direction:  direction,
-		MailFrom:   from,
-		Recipients: recipients,
-		Subject:    subject,
-		VirusName:  res.VirusName,
-		DomainID:   scope,
-		CreatedAt:  when.Unix(),
-	}
+	entry := av.buildAVQuarantineEntry(scope, direction, from, recipients, raw, res.VirusName, label, when)
 	id, qerr := av.dir.QuarantineMessage(entry)
 	if qerr != nil {
 		observability.RecordAVScan("error")
@@ -225,6 +218,39 @@ func scanMessageLabelled(accounts directory.Accounts, mode avMode, from string, 
 	observability.RecordAVScan("infected")
 	av.emit(logging.LevelWarn, "av.quarantined", from, logging.Fields{"id": id, "virus": res.VirusName, "direction": direction})
 	return avHandled
+}
+
+func (av *avConfig) buildAVQuarantineEntry(scope int64, direction, from string, recipients []string, raw []byte, virusName, label string, when time.Time) directory.QuarantineEntry {
+	subject := subjectOf(raw)
+	infectedFile := quarantine.PrimaryAttachmentName(raw)
+	if label != "" {
+		subject = label
+		infectedFile = quarantine.SanitizeZipEntryName(label)
+	}
+	return directory.QuarantineEntry{
+		Direction:    direction,
+		MailFrom:     from,
+		Recipients:   recipients,
+		Subject:      subject,
+		VirusName:    virusName,
+		InfectedFile: infectedFile,
+		DomainID:     scope,
+		CreatedAt:    when.Unix(),
+		SizeBytes:    int64(len(raw)),
+		ExpiresAt:    when.Add(time.Duration(av.retainDays()) * 24 * time.Hour).Unix(),
+	}
+}
+
+func (av *avConfig) retainDays() int {
+	ss, ok := av.dir.(avSettingsStore)
+	if !ok {
+		return directory.AVDefaultRetainDays
+	}
+	cfg, err := ss.GetAVQuarantineSettings()
+	if err != nil || cfg.RetainDays < directory.AVMinRetainDays {
+		return directory.AVDefaultRetainDays
+	}
+	return cfg.RetainDays
 }
 
 // scanRaw runs the scan and applies the fail policy to a scan with no verdict:

@@ -52,6 +52,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Badge } from "@/components/ui/badge"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Separator } from "@/components/ui/separator"
+import { Checkbox } from "@/components/ui/checkbox"
 import {
   Dialog,
   DialogContent,
@@ -922,11 +923,39 @@ function useMessageActions(email: EmailDetail | null, setEmail: (email: EmailDet
   const copyAddr = (addr: string) => copyToClipboard(t, addr, "emailDetail.emailCopied")
   const copyAddrs = (addrs: string[]) => copyToClipboard(t, addrs.join(", "), "emailDetail.recipientsCopied")
 
+  const handleReportPhishing = async (comment: string, blockSender: boolean): Promise<boolean> => {
+    if (!email) return false
+    try {
+      await api.reportPhishing(email.id, comment, blockSender)
+      removeFromInbox([email.id])
+      toast.success(t("emailDetail.reportPhishingSuccess"))
+      navigate("/inbox")
+      return true
+    } catch {
+      toast.error(t("emailDetail.reportPhishingFailed"))
+      return false
+    }
+  }
+
+  const handleReportSpam = () => run("emailDetail.reportSpamFailed", async (m) => {
+    await api.reportSpam(m.id, true)
+    removeFromInbox([m.id])
+    toast.success(t("emailDetail.reportSpamSuccess"))
+    navigate("/inbox")
+  })
+
+  const handleReportNotSpam = () => run("emailDetail.notSpamFailed", async (m) => {
+    await api.reportNotSpam(m.id, true)
+    removeFromInbox([m.id])
+    toast.success(t("emailDetail.notSpamSuccess"))
+    navigate("/inbox")
+  })
+
   return {
     handleDelete, handleRecall, handleRecover, handleSnooze, handleUnsnooze,
     handleReply, handleReplyAll, handleForward, handleMarkUnread,
     handleFollowup, addLabel, removeLabel, exportEML, exportICS, handleMove, handleCopy,
-    handleMoveToOnlineArchive, handleSetRetention, copyAddr, copyAddrs,
+    handleMoveToOnlineArchive, handleSetRetention, handleReportPhishing, handleReportSpam, handleReportNotSpam, copyAddr, copyAddrs,
   }
 }
 
@@ -1110,6 +1139,24 @@ function SecondaryActions({ email, actions, prefs, hasInvite, onItemData }: {
   // The kind outlives the closing, so the dialog keeps its title while it animates out.
   const [raw, setRaw] = useState<{ kind: RawTextKind; open: boolean }>({ kind: "source", open: false })
   const openRaw = (kind: RawTextKind) => setRaw({ kind, open: true })
+  const [phishOpen, setPhishOpen] = useState(false)
+  const [phishComment, setPhishComment] = useState("")
+  const [phishBlock, setPhishBlock] = useState(false)
+  const [phishBusy, setPhishBusy] = useState(false)
+  const inSpamFolder = ["spam", "junk", "junk email"].includes(email.folder.toLowerCase())
+  const submitPhishing = async () => {
+    setPhishBusy(true)
+    try {
+      const ok = await actions.handleReportPhishing(phishComment.trim(), phishBlock)
+      if (ok) {
+        setPhishOpen(false)
+        setPhishComment("")
+        setPhishBlock(false)
+      }
+    } finally {
+      setPhishBusy(false)
+    }
+  }
   return (
     <div className="flex items-center gap-1">
       <RawTextDialog
@@ -1152,9 +1199,54 @@ function SecondaryActions({ email, actions, prefs, hasInvite, onItemData }: {
       <IconAction title={t("emailDetail.viewHeaders")} onClick={() => openRaw("headers")}>
         <FileText className="h-5 w-5" />
       </IconAction>
+      {inSpamFolder ? (
+        <IconAction title={t("spam.notSpam")} onClick={actions.handleReportNotSpam}>
+          <ShieldCheck className="h-5 w-5" />
+        </IconAction>
+      ) : email.folder !== "sent" && email.folder !== "drafts" ? (
+        <>
+          <IconAction title={t("emailDetail.reportSpam")} onClick={actions.handleReportSpam}>
+            <Shield className="h-5 w-5" />
+          </IconAction>
+          <IconAction title={t("emailDetail.reportPhishing")} className="text-amber-600 dark:text-amber-400" onClick={() => setPhishOpen(true)}>
+            <ShieldAlert className="h-5 w-5" />
+          </IconAction>
+        </>
+      ) : null}
       <IconAction title={t("common.delete")} className="text-destructive" onClick={actions.handleDelete}>
         <Trash2 className="h-5 w-5" />
       </IconAction>
+      <Dialog open={phishOpen} onOpenChange={(open) => { if (!phishBusy) setPhishOpen(open) }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("emailDetail.reportPhishingTitle")}</DialogTitle>
+            <DialogDescription>{t("emailDetail.reportPhishingDesc")}</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <Label htmlFor="phish-comment">{t("emailDetail.reportPhishingComment")}</Label>
+              <Textarea
+                id="phish-comment"
+                rows={3}
+                value={phishComment}
+                onChange={(e) => setPhishComment(e.target.value)}
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id="phish-block"
+                checked={phishBlock}
+                onCheckedChange={(checked) => setPhishBlock(checked === true)}
+              />
+              <Label htmlFor="phish-block">{t("emailDetail.blockSender")}</Label>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPhishOpen(false)} disabled={phishBusy}>{t("common.cancel")}</Button>
+            <Button variant="destructive" onClick={submitPhishing} disabled={phishBusy}>{t("emailDetail.reportPhishingSubmit")}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

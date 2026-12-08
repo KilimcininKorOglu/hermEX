@@ -138,6 +138,12 @@
       hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <label class="check"><input type="checkbox" name="av_scan_inbound" {{if .AVScanInbound}}checked{{end}}> {{t "domainDetail.avInbound"}}</label>
 <label class="check"><input type="checkbox" name="av_scan_outbound" {{if .AVScanOutbound}}checked{{end}}> {{t "domainDetail.avOutbound"}}</label>
+<label>{{t "domainDetail.avUserPolicy"}}
+<select name="av_user_policy">
+<option value=""{{if eq .AVUserPolicy ""}} selected{{end}}>{{t "domainDetail.avPolicyInherit"}}</option>
+<option value="request_release"{{if eq .AVUserPolicy "request_release"}} selected{{end}}>{{t "domainDetail.avPolicyRequestRelease"}}</option>
+<option value="admin_only"{{if eq .AVUserPolicy "admin_only"}} selected{{end}}>{{t "domainDetail.avPolicyAdminOnly"}}</option>
+</select></label>
 <p class="hint">{{t "domainDetail.avHint"}}</p>
 <button type="submit">{{t "domainDetail.saveAV"}}</button>
 </form>

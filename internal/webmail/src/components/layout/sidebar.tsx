@@ -34,6 +34,7 @@ import {
   StarOff,
   HardDrive,
   Shield,
+  ShieldAlert,
 } from "lucide-react"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
@@ -131,6 +132,7 @@ const SEARCH_BUILTINS = [
 
 const folderItems: NavItem[] = [
   { icon: AlertCircle, label: "nav.spam", path: "/spam", color: "text-red-500" },
+  { icon: ShieldAlert, label: "nav.quarantine", path: "/quarantine", color: "text-amber-500" },
 ]
 
 // Shared mailbox item for display

@@ -4,22 +4,95 @@
 <main>
 <header class="page-head"><div><h1>{{t "avQuarantine.title"}}</h1><p class="page-desc">{{t "avQuarantine.desc"}}</p></div></header>
 {{if .Error}}<p class="error">{{t .Error}}</p>{{end}}
+{{template "notice" .Notice}}
+{{if .IsSysAdmin}}
+<section class="card">
+{{template "card-head" (dict "Icon" "sliders-horizontal" "Title" "avQuarantine.settingsTitle" "Desc" "avQuarantine.settingsDesc")}}
+<form class="form-grid" method="post" action="/admin/ui/avquarantine/settings">
+<input type="hidden" name="_csrf" value="{{.CSRF}}">
+<label>{{t "avQuarantine.retainDays"}} <input type="number" name="retain_days" min="1" max="365" value="{{.Settings.RetainDays}}" required></label>
+<label>{{t "avQuarantine.userAVPolicy"}}
+<select name="user_av_policy">
+<option value="request_release"{{if eq .Settings.UserAVPolicy "request_release"}} selected{{end}}>{{t "avQuarantine.policyRequestRelease"}}</option>
+<option value="admin_only"{{if eq .Settings.UserAVPolicy "admin_only"}} selected{{end}}>{{t "avQuarantine.policyAdminOnly"}}</option>
+</select></label>
+<label>{{t "avQuarantine.reportingMailbox"}} <input type="email" name="phishing_reporting_mailbox" value="{{.Settings.PhishingReportingMailbox}}" placeholder="secops@example.com"></label>
+<label class="check"><input type="checkbox" name="phishing_arf_enabled"{{if .Settings.PhishingARFEnabled}} checked{{end}}> {{t "avQuarantine.arfEnabled"}}</label>
+<button type="submit">{{t "avQuarantine.saveSettings"}}</button>
+</form>
+</section>
+{{end}}
+<section class="card">
+<div class="filter-bar">
+<a href="/admin/ui/avquarantine" class="badge{{if and (eq .StatusFilter "") (not .RequestsOnly)}} active{{end}}">{{t "avQuarantine.filterAll"}}</a>
+<a href="/admin/ui/avquarantine?status=held" class="badge{{if and (eq .StatusFilter "held") (not .RequestsOnly)}} active{{end}}">{{t "avQuarantine.filterHeld"}}</a>
+<a href="/admin/ui/avquarantine?status=released" class="badge{{if eq .StatusFilter "released"}} active{{end}}">{{t "avQuarantine.filterReleased"}}</a>
+<a href="/admin/ui/avquarantine?status=requests" class="badge{{if .RequestsOnly}} active{{end}}">{{t "avQuarantine.filterRequests"}}</a>
+</div>
+<div id="av-inspect-box"></div>
 <table class="grid">
-<thead><tr><th>{{t "avQuarantine.colHeld"}}</th><th>{{t "avQuarantine.colDirection"}}</th><th>{{t "avQuarantine.colFrom"}}</th><th>{{t "avQuarantine.colRecipients"}}</th><th>{{t "avQuarantine.colSubject"}}</th><th>{{t "avQuarantine.colSignature"}}</th><th>{{t "avQuarantine.colStatus"}}</th></tr></thead>
+<thead><tr><th>{{t "avQuarantine.colHeld"}}</th><th>{{t "avQuarantine.colDirection"}}</th><th>{{t "avQuarantine.colFrom"}}</th><th>{{t "avQuarantine.colRecipients"}}</th><th>{{t "avQuarantine.colSubject"}}</th><th>{{t "avQuarantine.colSignature"}}</th><th>{{t "avQuarantine.colStatus"}}</th>{{if .CanOperate}}<th>{{t "avQuarantine.colActions"}}</th>{{end}}</tr></thead>
 <tbody>
 {{range .Items}}<tr>
-<td class="nowrap">{{template "when" .When}}</td>
+<td class="nowrap">{{template "when" .When}}{{if .Size}}<br><small>{{.Size}}</small>{{end}}</td>
 <td><span class="badge">{{if eq .Direction "inbound"}}{{t "avQuarantine.inbound"}}{{else if eq .Direction "outbound"}}{{t "avQuarantine.outbound"}}{{else}}{{.Direction}}{{end}}</span></td>
 <td>{{.From}}</td>
 <td>{{.Recipients}}</td>
-<td>{{.Subject}}</td>
+<td>{{.Subject}}{{if .InfectedFile}}<br><small><code>{{.InfectedFile}}</code></small>{{end}}</td>
 <td><code>{{.Virus}}</code></td>
-<td>{{if eq .Status "held"}}{{t "avQuarantine.held"}}{{else}}{{.Status}}{{end}}</td>
+<td>{{if eq .Status "held"}}{{t "avQuarantine.held"}}{{else if eq .Status "released"}}{{t "avQuarantine.releasedStatus"}}{{else}}{{.Status}}{{end}}{{if eq .ReleaseRequestStatus "pending"}}<br><span class="badge">{{t "avQuarantine.reqPending"}}: {{.ReleaseRequestReason}}</span>{{else if eq .ReleaseRequestStatus "denied"}}<br><small>{{t "avQuarantine.reqDenied"}}</small>{{end}}</td>
+{{if $.CanOperate}}<td>
+<div class="button-row">
+<button type="button" class="secondary" hx-get="/admin/ui/avquarantine/{{.ID}}/inspect" hx-target="#av-inspect-box" hx-swap="innerHTML">{{t "avQuarantine.inspect"}}</button>
+<form method="get" action="/admin/ui/avquarantine/{{.ID}}/download" class="inline-form">
+<input type="hidden" name="format" value="zip">
+<input type="password" name="password" minlength="6" placeholder="{{t "avQuarantine.zipPassPlaceholder"}}" required>
+<button type="submit" class="secondary">{{t "avQuarantine.downloadZip"}}</button>
+</form>
+<a class="button secondary" href="/admin/ui/avquarantine/{{.ID}}/download?format=eml">{{t "avQuarantine.downloadEml"}}</a>
+{{if eq .Status "held"}}
+<form method="post" action="/admin/ui/avquarantine/{{.ID}}/release" class="inline-form">
+<input type="hidden" name="_csrf" value="{{$.CSRF}}">
+<input type="text" name="reason" placeholder="{{t "avQuarantine.reasonPlaceholder"}}">
+<button type="submit">{{t "avQuarantine.release"}}</button>
+</form>
+{{if eq .ReleaseRequestStatus "pending"}}
+<form method="post" action="/admin/ui/avquarantine/{{.ID}}/deny-request" class="inline-form">
+<input type="hidden" name="_csrf" value="{{$.CSRF}}">
+<input type="text" name="reason" placeholder="{{t "avQuarantine.denyReasonPlaceholder"}}">
+<button type="submit" class="secondary">{{t "avQuarantine.denyRequest"}}</button>
+</form>
+{{end}}
+{{end}}
+<form method="post" action="/admin/ui/avquarantine/{{.ID}}/delete" class="inline-form">
+<input type="hidden" name="_csrf" value="{{$.CSRF}}">
+<button type="submit" class="danger">{{t "avQuarantine.delete"}}</button>
+</form>
+</div>
+</td>{{end}}
 </tr>
-{{else}}<tr><td colspan="7" class="empty">{{t "avQuarantine.none"}}</td></tr>
+{{else}}<tr><td colspan="{{if .CanOperate}}8{{else}}7{{end}}" class="empty">{{t "avQuarantine.none"}}</td></tr>
 {{end}}
 </tbody>
 </table>
+</section>
 </main>
 </div>
 {{template "foot" .}}{{end}}
+
+{{define "avquarantine-inspect"}}
+<section class="card">
+<h3>{{t "avQuarantine.inspectTitle"}} #{{.Record.ID}} ({{.Record.VirusName}})</h3>
+{{if .Error}}<p class="error">{{.Error}}</p>{{else}}
+<p><strong>SHA-256:</strong> <code>{{.Preview.SHA256}}</code> ({{.Preview.SizeBytes}} B)</p>
+{{if .Preview.Attachments}}
+<p><strong>{{t "avQuarantine.attachments"}}:</strong> {{range .Preview.Attachments}}<code>{{.Filename}}</code> ({{.ContentType}}, {{.SizeBytes}} B) {{end}}</p>
+{{end}}
+<details><summary>{{t "avQuarantine.headers"}}</summary><pre>{{range .Preview.Headers}}{{.Name}}: {{.Value}}
+{{end}}</pre></details>
+{{if .Preview.BodyText}}
+<details open><summary>{{t "avQuarantine.plainPreview"}}</summary><pre>{{.Preview.BodyText}}</pre></details>
+{{end}}
+{{end}}
+</section>
+{{end}}

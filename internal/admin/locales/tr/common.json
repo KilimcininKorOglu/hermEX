@@ -59,6 +59,7 @@
     "mailq": "Posta kuyruğu",
     "taskq": "Görev kuyruğu",
     "quarantine": "Karantina",
+    "phishingReports": "Phishing bildirimleri",
     "spamHistory": "Spam geçmişi",
     "senderAccess": "Gönderen izin/engel",
     "transportRules": "Aktarım kuralları",

@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback } from "react"
 import { useNavigate } from "react-router-dom"
 import {
   AlertCircle,
+  MailCheck,
+  ShieldCheck,
   Trash2,
   Eraser,
   MoreHorizontal,
@@ -109,7 +111,25 @@ export function SpamPage() {
     }
   }
 
+  const releaseIds = async (ids: string[], allowSender: boolean) => {
+    if (ids.length === 0) return
+    try {
+      await api.releaseSpamQuarantine(ids, allowSender)
+      toast.success(
+        allowSender
+          ? t("quarantinePortal.releasedAllowed", { count: String(ids.length) })
+          : t("quarantinePortal.released", { count: String(ids.length) })
+      )
+      sel.clear()
+      await loadSpam()
+    } catch {
+      toast.error(t("quarantinePortal.releaseFailed"))
+    }
+  }
+
   const bulkActions: BulkAction[] = [
+    { key: "notSpam", label: t("spam.notSpam"), icon: MailCheck, onClick: () => releaseIds(sel.ids, false) },
+    { key: "allowAndMove", label: t("spam.allowAndMove"), icon: ShieldCheck, onClick: () => releaseIds(sel.ids, true) },
     { key: "delete", label: t("common.delete"), icon: Trash2, onClick: handleDelete, destructive: true },
   ]
 
@@ -208,6 +228,24 @@ export function SpamPage() {
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
+                  <DropdownMenuItem
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      releaseIds([email.id], false)
+                    }}
+                  >
+                    <MailCheck className="h-4 w-4 mr-2" />
+                    {t("spam.notSpam")}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      releaseIds([email.id], true)
+                    }}
+                  >
+                    <ShieldCheck className="h-4 w-4 mr-2" />
+                    {t("spam.allowAndMove")}
+                  </DropdownMenuItem>
                   <DropdownMenuItem
                     className="text-destructive"
                     onClick={(e) => {
