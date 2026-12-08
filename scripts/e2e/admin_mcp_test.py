@@ -1281,6 +1281,350 @@ def verify_mcp_rbac_fine_grained(cfg: AdminMCPConfig, hdrs: dict[str, str], toke
             mcp_tool_json(cfg, token, sid, 199, "delete_user", {"email": tmp_email, "delete_files": True})
 
 
+def _mrm_http_basic(
+    opener: urllib.request.OpenerDirector,
+    url: str,
+    user: str,
+    password: str,
+    body: bytes | None = None,
+    content_type: str = "text/xml; charset=utf-8",
+    extra_headers: dict[str, str] | None = None,
+) -> tuple[int, dict[str, str], bytes]:
+    req = urllib.request.Request(url, data=body, method="POST" if body is not None else "GET")
+    tok = base64.b64encode(f"{user}:{password}".encode("utf-8")).decode("ascii")
+    req.add_header("Authorization", f"Basic {tok}")
+    if body is not None:
+        req.add_header("Content-Type", content_type)
+    for k, v in (extra_headers or {}).items():
+        req.add_header(k, v)
+    try:
+        with opener.open(req, timeout=20) as resp:
+            return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read()
+    except urllib.error.HTTPError as e:
+        return e.code, {k.lower(): v for k, v in e.headers.items()}, e.read()
+
+
+def _verify_mrm_autodiscover_ews(
+    opener: urllib.request.OpenerDirector,
+    mail_url: str,
+    email: str,
+    password: str,
+    tag_name: str,
+) -> None:
+    pox = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<Autodiscover xmlns="http://schemas.microsoft.com/exchange/autodiscover/outlook/requestschema/2006">'
+        f'<Request><EMailAddress>{email}</EMailAddress>'
+        '<AcceptableResponseSchema>http://schemas.microsoft.com/exchange/autodiscover/outlook/responseschema/2006a</AcceptableResponseSchema>'
+        '</Request></Autodiscover>'
+    ).encode("utf-8")
+    st_pox, _, b_pox = _mrm_http_basic(opener, mail_url + "/autodiscover/autodiscover.xml", email, password, pox)
+    record("MRM_Autodiscover_POX_AlternateMailboxes", st_pox == 200 and b"<Type>Archive</Type>" in b_pox, f"st={st_pox}")
+
+    soap_ad = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" '
+        'xmlns:a="http://schemas.microsoft.com/exchange/2010/Autodiscover" '
+        'xmlns:wsa="http://www.w3.org/2005/08/addressing">'
+        '<soap:Header><a:RequestedServerVersion>Exchange2016</a:RequestedServerVersion></soap:Header>'
+        '<soap:Body><a:GetUserSettingsRequestMessage><a:Request>'
+        f'<a:Users><a:User><a:Mailbox>{email}</a:Mailbox></a:User></a:Users>'
+        '<a:RequestedSettings><a:Setting>AlternateMailboxes</a:Setting></a:RequestedSettings>'
+        '</a:Request></a:GetUserSettingsRequestMessage></soap:Body></soap:Envelope>'
+    ).encode("utf-8")
+    st_soap, _, b_soap = _mrm_http_basic(
+        opener,
+        mail_url + "/autodiscover/autodiscover.svc",
+        email,
+        password,
+        soap_ad,
+        extra_headers={"SOAPAction": '"http://schemas.microsoft.com/exchange/2010/Autodiscover/Autodiscover/GetUserSettings"'},
+    )
+    record("MRM_Autodiscover_SOAP_AlternateMailboxes", st_soap == 200 and b"AlternateMailboxes" in b_soap and b"<Type>Archive</Type>" in b_soap, f"st={st_soap}")
+
+    def ews_post(inner_xml: str) -> tuple[int, bytes]:
+        env = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" '
+            'xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types" '
+            'xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages">'
+            '<soap:Header><t:RequestServerVersion Version="Exchange2016"/></soap:Header>'
+            f'<soap:Body>{inner_xml}</soap:Body></soap:Envelope>'
+        ).encode("utf-8")
+        st, _, b = _mrm_http_basic(opener, mail_url + "/ews/exchange.asmx", email, password, env)
+        return st, b
+
+    st_urpt, b_urpt = ews_post("<m:GetUserRetentionPolicyTags/>")
+    record("MRM_EWS_GetUserRetentionPolicyTags", st_urpt == 200 and tag_name.encode("utf-8") in b_urpt, f"st={st_urpt}")
+
+    st_ar, b_ar = ews_post(
+        '<m:GetFolder><m:FolderShape><t:BaseShape>Default</t:BaseShape></m:FolderShape>'
+        '<m:FolderIds><t:DistinguishedFolderId Id="archivemsgfolderroot"/></m:FolderIds></m:GetFolder>'
+    )
+    record("MRM_EWS_ArchiveRoot_enabled", st_ar == 200 and b"NoError" in b_ar, f"st={st_ar}")
+
+    st_ci, b_ci = ews_post(
+        '<m:CreateItem MessageDisposition="SaveOnly">'
+        '<m:SavedItemFolderId><t:DistinguishedFolderId Id="inbox"/></m:SavedItemFolderId>'
+        '<m:Items><t:Message><t:Subject>E2E ArchiveItem Msg</t:Subject><t:Body BodyType="Text">Body</t:Body></t:Message></m:Items>'
+        '</m:CreateItem>'
+    )
+    item_id = ""
+    if st_ci == 200 and b'ItemId Id="' in b_ci:
+        part = b_ci.split(b'ItemId Id="', 1)[1]
+        item_id = part.split(b'"', 1)[0].decode("utf-8", errors="replace")
+    ok_arch = False
+    if item_id:
+        st_ai, b_ai = ews_post(
+            '<m:ArchiveItem><m:ArchiveSourceFolderId><t:DistinguishedFolderId Id="drafts"/></m:ArchiveSourceFolderId>'
+            f'<m:ItemIds><t:ItemId Id="{item_id}"/></m:ItemIds></m:ArchiveItem>'
+        )
+        ok_arch = st_ai == 200 and b"NoError" in b_ai and b"ItemId" in b_ai
+        detail = f"created={bool(item_id)} st={st_ai}"
+    else:
+        detail = f"created=False st_ci={st_ci}"
+    record("MRM_EWS_ArchiveItem", ok_arch, detail)
+
+
+def _verify_mrm_webmail_jmap_imap_mapi(
+    opener: urllib.request.OpenerDirector,
+    mail_url: str,
+    email: str,
+    password: str,
+    arch_guid: str,
+    del_tag_guid: str,
+    insecure: bool,
+) -> None:
+    st_wl, _, _ = http_json(opener, mail_url, "/api/v1/auth/login", "POST", payload={"email": email, "password": password})
+    st_as, _, b_as = http_json(opener, mail_url, "/api/v1/archive/status")
+    as_obj = json.loads(b_as) if st_as == 200 and b_as else {}
+    st_rt, _, b_rt = http_json(opener, mail_url, "/api/v1/retention/tags")
+    st_fret, _, _ = http_json(opener, mail_url, "/api/v1/folders/inbox/retention", "PUT", payload={"policyTag": del_tag_guid})
+    st_ai, _, b_ai = http_json(opener, mail_url, "/api/v1/mail/drafts?mailbox=archive")
+    ai_obj = json.loads(b_ai) if st_ai == 200 and b_ai else {}
+    arch_emails = ai_obj.get("emails") or []
+    ok_wm = (
+        st_wl == 200
+        and as_obj.get("enabled") is True
+        and st_rt == 200 and del_tag_guid.encode("utf-8") in b_rt
+        and st_fret == 200
+        and len(arch_emails) >= 1
+    )
+    record("MRM_Webmail_archive_and_folder_tag", ok_wm, f"login={st_wl} arch_msgs={len(arch_emails)}")
+    if arch_emails:
+        aid = str(arch_emails[0].get("id") or "")
+        st_res, _, _ = http_json(
+            opener, mail_url, "/api/v1/mail/restore-from-archive", "POST",
+            payload={"ids": [aid], "toFolder": "inbox"},
+        )
+        st_in, _, b_in = http_json(opener, mail_url, "/api/v1/mail/inbox")
+        in_emails = (json.loads(b_in).get("emails") or []) if st_in == 200 and b_in else []
+        prim_id = str(in_emails[0].get("id") or "") if in_emails else ""
+        st_mva, _, _ = (
+            http_json(opener, mail_url, "/api/v1/mail/move-to-archive", "POST", payload={"ids": [prim_id]})
+            if prim_id else (0, {}, b"")
+        )
+        record(
+            "MRM_Webmail_restore_and_move",
+            st_res == 200 and bool(prim_id) and st_mva == 200,
+            f"restore={st_res} prim={bool(prim_id)} move={st_mva}",
+        )
+
+    # JMAP secondary account + Quota/get + Email/copy.
+    st_js, _, b_js = _mrm_http_basic(opener, mail_url + "/jmap/session", email, password)
+    sess = json.loads(b_js) if st_js == 200 and b_js else {}
+    accts = sess.get("accounts") or {}
+    prim_acct = str((sess.get("primaryAccounts") or {}).get("urn:ietf:params:jmap:mail") or "")
+    arch_acct = next((aid for aid, a in accts.items() if aid != prim_acct and isinstance(a, dict)), "")
+    ok_jmap = False
+    if arch_acct and prim_acct:
+        jpayload = json.dumps({
+            "using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail", "urn:ietf:params:jmap:quota"],
+            "methodCalls": [
+                ["Quota/get", {"accountId": arch_acct}, "q0"],
+                ["Email/query", {"accountId": arch_acct, "limit": 1}, "e0"],
+            ],
+        }).encode("utf-8")
+        st_ja, _, b_ja = _mrm_http_basic(opener, mail_url + "/jmap/api", email, password, jpayload, "application/json")
+        mr = (json.loads(b_ja).get("methodResponses") or []) if st_ja == 200 else []
+        q_ok = len(mr) >= 1 and mr[0][0] == "Quota/get" and len(mr[0][1].get("list") or []) >= 1
+        eids = mr[1][1].get("ids") or [] if len(mr) >= 2 else []
+        if q_ok and eids:
+            inbox_res = _mrm_http_basic(
+                opener, mail_url + "/jmap/api", email, password,
+                json.dumps({"using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"], "methodCalls": [["Mailbox/get", {"accountId": prim_acct}, "m0"]]}).encode("utf-8"),
+                "application/json",
+            )
+            mbs = json.loads(inbox_res[2]).get("methodResponses")[0][1].get("list") or []
+            inbox_id = next((str(m["id"]) for m in mbs if m.get("role") == "inbox"), "")
+            copy_pay = json.dumps({
+                "using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
+                "methodCalls": [["Email/copy", {"fromAccountId": arch_acct, "accountId": prim_acct, "create": {"c1": {"id": eids[0], "mailboxIds": {inbox_id: True}}}}, "cp0"]],
+            }).encode("utf-8")
+            st_cp, _, b_cp = _mrm_http_basic(opener, mail_url + "/jmap/api", email, password, copy_pay, "application/json")
+            cp_mr = (json.loads(b_cp).get("methodResponses") or []) if st_cp == 200 else []
+            ok_jmap = bool(cp_mr and "c1" in (cp_mr[0][1].get("created") or {}))
+    record("MRM_JMAP_archive_account_and_copy", ok_jmap, f"archAcct={bool(arch_acct)} mr={mr[:2] if arch_acct else []}")
+
+    # IMAP NAMESPACE + Online Archive LIST & GETQUOTAROOT + COPY.
+    host = urllib.parse.urlparse(mail_url).hostname or ""
+    ok_imap = False
+    if host:
+        ctx = tls_context(insecure)
+        with ctx.wrap_socket(socket.create_connection((host, 993), timeout=12), server_hostname=host) as s:
+            s.settimeout(12)
+            def imap_cmd(tag: str, cmd: str) -> str:
+                s.sendall(f"{tag} {cmd}\r\n".encode("utf-8"))
+                out = ""
+                while f"{tag} " not in out:
+                    out += s.recv(8192).decode("utf-8", errors="replace")
+                return out
+            imap_cmd("A0", f'LOGIN "{email}" "{password}"')
+            ns_resp = imap_cmd("A1", "NAMESPACE")
+            ls_resp = imap_cmd("A2", 'LIST "" "Online Archive/%"')
+            q_resp = imap_cmd("A3", 'GETQUOTAROOT "Online Archive/INBOX"')
+            sel_resp = imap_cmd("A4", "SELECT INBOX")
+            cp_resp = imap_cmd("A5", 'COPY 1 "Online Archive/INBOX"')
+            imap_cmd("A6", "LOGOUT")
+            ok_imap = (
+                "A1 OK" in ns_resp and '"Online Archive/"' in ns_resp
+                and "A2 OK" in ls_resp and '"Online Archive/INBOX"' in ls_resp
+                and "A3 OK" in q_resp and "QUOTA" in q_resp
+                and "A4 OK" in sel_resp and "A5 OK" in cp_resp
+            )
+    record("MRM_IMAP_OnlineArchive_full", ok_imap, f"host={host}")
+
+    # MAPI/HTTP archive ESSDN RopLogon.
+    ok_mapi = False
+    if arch_guid:
+        user_dn = f"/o=hermEX/ou=Exchange Administrative Group/cn=Recipients/cn={email.split('@')[0]}\x00".encode("ascii")
+        conn_body = user_dn + struct.pack("<IIII", 0, 1252, 1033, 1033) + struct.pack("<I", 0)
+        st_mc, hdr_mc, _ = _mrm_http_basic(
+            opener, mail_url + "/mapi/emsmdb", email, password, conn_body,
+            "application/mapi-http",
+            {"X-RequestType": "Connect", "X-RequestId": str(uuid.uuid4()), "X-ClientInfo": "e2e-mrm"},
+        )
+        if st_mc == 200 and hdr_mc.get("x-responsecode") == "0":
+            essdn = f"/o=First Organization/ou=Exchange Administrative Group (FYDIBOHF23SPDLT)/cn=Recipients/cn=archive-{arch_guid.lower()}\x00".encode("ascii")
+            rop = struct.pack("<BBBBIIH", 0xFE, 0, 0, 0x01, 0, 0, len(essdn)) + essdn
+            rop_size = 2 + len(rop)
+            inner = struct.pack("<H", rop_size) + rop + struct.pack("<I", 0xFFFFFFFF)
+            rb = struct.pack("<HHHH", 0, 0x0004, len(inner), len(inner)) + inner
+            exec_body = struct.pack("<II", 0, len(rb)) + rb + struct.pack("<I", 0x8000)
+            st_me, hdr_me, b_me = _mrm_http_basic(
+                opener, mail_url + "/mapi/emsmdb", email, password, exec_body,
+                "application/mapi-http",
+                {"X-RequestType": "Execute", "X-RequestId": str(uuid.uuid4()), "X-ClientInfo": "e2e-mrm"},
+            )
+            _, _, pay = b_me.partition(b"\r\n\r\n")
+            if st_me == 200 and hdr_me.get("x-responsecode") == "0" and len(pay) >= 24:
+                out_buf = pay[16:]
+                hdr_sz = struct.unpack_from("<HHHH", out_buf, 0)[2]
+                resp_rop_sz = struct.unpack_from("<H", out_buf, 8)[0]
+                ec_arch = struct.unpack_from("<I", out_buf, 12)[0]
+                ok_mapi = hdr_sz > 0 and resp_rop_sz > 4 and ec_arch == 0
+            _mrm_http_basic(
+                opener, mail_url + "/mapi/emsmdb", email, password, struct.pack("<I", 0),
+                "application/mapi-http",
+                {"X-RequestType": "Disconnect", "X-RequestId": str(uuid.uuid4()), "X-ClientInfo": "e2e-mrm"},
+            )
+    record("MRM_MAPIHTTP_ArchiveESSDN_RopLogon", ok_mapi, f"guid={bool(arch_guid)}")
+
+
+def verify_mrm_and_online_archive_full(
+    cfg: AdminMCPConfig,
+    token: str,
+    sid: str,
+    dom_name: str,
+) -> None:
+    if not dom_name or not cfg.mail_url:
+        return
+    tmp_email = f"e2emrm-{uuid.uuid4().hex[:8]}@{dom_name}"
+    tmp_pass = "TempMrm!2345"
+    del_tag_id = 0
+    arch_tag_id = 0
+    pol_id = 0
+    hold_id = 0
+    created_user = False
+    try:
+        ok_cu, _ = mcp_tool_json(cfg, token, sid, 210, "create_user", {
+            "email": tmp_email, "password": tmp_pass, "displayname": "E2E MRM User",
+        })
+        created_user = ok_cu
+        if not ok_cu:
+            record("MRM_E2E_user_setup", False, "create_user failed")
+            return
+
+        ok_en, en_obj = mcp_tool_json(cfg, token, sid, 211, "enable_user_archive", {
+            "email": tmp_email, "display_name": "E2E Online Archive", "quota_kb": 51200,
+        })
+        ok_sh, sh_obj = mcp_tool_json(cfg, token, sid, 212, "show_user_archive", {"email": tmp_email})
+        ok_up, _ = mcp_tool_json(cfg, token, sid, 213, "update_user_archive", {"email": tmp_email, "quota_kb": 65536})
+        arch_guid = str((sh_obj or {}).get("guid") or (en_obj or {}).get("guid") or "") if isinstance(sh_obj, dict) else ""
+        record("MRM_MCP_enable_show_update_archive", bool(ok_en and ok_sh and ok_up and (sh_obj or {}).get("enabled") is True and arch_guid), f"guid={bool(arch_guid)}")
+
+        del_tag_name = f"E2EDel_{uuid.uuid4().hex[:6]}"
+        arch_tag_name = f"E2EArch_{uuid.uuid4().hex[:6]}"
+        ok_t1, t1_obj = mcp_tool_json(cfg, token, sid, 214, "create_retention_tag", {
+            "name": del_tag_name, "tag_type": "Personal", "retention_days": 365, "action": "DeleteAndAllowRecovery", "is_visible": True,
+        })
+        del_tag_id = int((t1_obj or {}).get("id") or 0) if isinstance(t1_obj, dict) else 0
+        del_tag_guid = str((t1_obj or {}).get("guid") or "") if isinstance(t1_obj, dict) else ""
+
+        ok_t2, t2_obj = mcp_tool_json(cfg, token, sid, 215, "create_retention_tag", {
+            "name": arch_tag_name, "tag_type": "Personal", "retention_days": 30, "action": "MoveToArchive", "is_visible": True,
+        })
+        arch_tag_id = int((t2_obj or {}).get("id") or 0) if isinstance(t2_obj, dict) else 0
+
+        ok_p, p_obj = mcp_tool_json(cfg, token, sid, 216, "create_retention_policy", {
+            "name": f"E2EPol_{uuid.uuid4().hex[:6]}", "tag_ids": [i for i in (del_tag_id, arch_tag_id) if i > 0],
+        })
+        pol_id = int((p_obj or {}).get("id") or 0) if isinstance(p_obj, dict) else 0
+
+        ok_su, _ = mcp_tool_json(cfg, token, sid, 217, "set_user_retention", {
+            "email": tmp_email, "retention_policy_id": pol_id, "retention_hold": False,
+        })
+        ok_ms, _ = mcp_tool_json(cfg, token, sid, 218, "show_mrm_settings")
+        ok_run, run_obj = mcp_tool_json(cfg, token, sid, 219, "run_mrm", {"dry_run": True})
+        ok_runs, runs_obj = mcp_tool_json(cfg, token, sid, 220, "list_mrm_runs", {"limit": 5})
+        record(
+            "MRM_MCP_tags_policy_settings_and_run",
+            bool(ok_t1 and ok_t2 and ok_p and ok_su and ok_ms and ok_run and isinstance(run_obj, dict) and ok_runs and isinstance(runs_obj, list)),
+            f"tag1={del_tag_id} pol={pol_id}",
+        )
+
+        user_op, _ = build_opener(cfg.insecure)
+        _verify_mrm_autodiscover_ews(user_op, cfg.mail_url, tmp_email, tmp_pass, del_tag_name)
+        _verify_mrm_webmail_jmap_imap_mapi(user_op, cfg.mail_url, tmp_email, tmp_pass, arch_guid, del_tag_guid, cfg.insecure)
+
+        ok_dis, _ = mcp_tool_json(cfg, token, sid, 221, "disable_user_archive", {"email": tmp_email})
+        ok_lh, lh_obj = mcp_tool_json(cfg, token, sid, 222, "create_litigation_hold", {
+            "target_type": "user", "target_label": tmp_email, "reason": "E2E Archive Purge Guard",
+        })
+        hold_id = int((lh_obj or {}).get("id") or 0) if isinstance(lh_obj, dict) else 0
+        ok_purge_blocked, _ = mcp_tool_json(cfg, token, sid, 223, "purge_user_archive", {"email": tmp_email})
+        if hold_id > 0:
+            mcp_tool_json(cfg, token, sid, 224, "delete_litigation_hold", {"id": hold_id})
+            hold_id = 0
+        ok_purge_after, _ = mcp_tool_json(cfg, token, sid, 225, "purge_user_archive", {"email": tmp_email})
+        record(
+            "MRM_MCP_LitHold_blocks_archive_purge",
+            bool(ok_dis and ok_lh and (not ok_purge_blocked) and ok_purge_after),
+            f"dis={ok_dis} blocked={not ok_purge_blocked} after={ok_purge_after}",
+        )
+    finally:
+        if hold_id > 0:
+            mcp_tool_json(cfg, token, sid, 226, "delete_litigation_hold", {"id": hold_id})
+        if pol_id > 0:
+            mcp_tool_json(cfg, token, sid, 227, "delete_retention_policy", {"id": pol_id})
+        if del_tag_id > 0:
+            mcp_tool_json(cfg, token, sid, 228, "delete_retention_tag", {"id": del_tag_id})
+        if arch_tag_id > 0:
+            mcp_tool_json(cfg, token, sid, 229, "delete_retention_tag", {"id": arch_tag_id})
+        if created_user:
+            mcp_tool_json(cfg, token, sid, 230, "delete_user", {"email": tmp_email, "delete_files": True})
+
+
 def run_admin_mcp_lifecycle(cfg: AdminMCPConfig) -> None:
     hdrs = admin_login(cfg)
     if hdrs is None:
@@ -1300,6 +1644,7 @@ def run_admin_mcp_lifecycle(cfg: AdminMCPConfig) -> None:
                     verify_mcp_calendar_sharing(cfg, hdrs, raw_tok, sid)
                     dom_name = first_domain_name(cfg, raw_tok, sid)
                     verify_mcp_rbac_fine_grained(cfg, hdrs, raw_tok, sid, dom_name)
+                    verify_mrm_and_online_archive_full(cfg, raw_tok, sid, dom_name)
     finally:
         cleanup_tokens(cfg, hdrs, created)
         st_out, _, _ = http_json(cfg.opener, cfg.admin_url, "/admin/logout", "POST", payload={}, headers=hdrs)

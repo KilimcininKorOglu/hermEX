@@ -1412,6 +1412,27 @@ def test_calendar_scheduling_import_subs_public(cfg: WebmailConfig, hdrs: dict[s
                 web_req(cfg.opener, cfg.base_url, f"/api/v1/calendar/events/{urllib.parse.quote(str(ev['uid']))}", "DELETE", headers=hdrs)
 
 
+def test_mrm_and_online_archive(cfg: WebmailConfig, hdrs: dict[str, str]) -> None:
+    st_a, _, body_a = web_req(cfg.opener, cfg.base_url, "/api/v1/archive/status", headers=hdrs)
+    arch_obj = parse_json_obj(body_a) or {}
+    record("Webmail_archive_status", st_a == 200 and isinstance(arch_obj.get("enabled"), bool), f"st={st_a} enabled={arch_obj.get('enabled')}")
+
+    st_t, _, body_t = web_req(cfg.opener, cfg.base_url, "/api/v1/retention/tags", headers=hdrs)
+    ret_obj = parse_json_obj(body_t) or {}
+    tags_ok = st_t == 200 and isinstance(ret_obj.get("tags"), list) and isinstance(ret_obj.get("folderRetention"), dict)
+    record("Webmail_retention_tags", tags_ok, f"st={st_t}")
+
+    st_idor, _, _ = web_req(cfg.opener, cfg.base_url, "/api/v1/archive/status?owner=other@invalid.test", headers=hdrs)
+    record("Webmail_archive_idor_403", st_idor == 403, f"st={st_idor}")
+
+    if arch_obj.get("enabled"):
+        st_inb, _, _ = web_req(cfg.opener, cfg.base_url, "/api/v1/mail/inbox?mailbox=archive", headers=hdrs)
+        record("Webmail_archive_inbox_read", st_inb == 200, f"st={st_inb}")
+    else:
+        st_dis, _, _ = web_req(cfg.opener, cfg.base_url, "/api/v1/mail/inbox?mailbox=archive", headers=hdrs)
+        record("Webmail_archive_disabled_404", st_dis == 404, f"st={st_dis}")
+
+
 def run_tests(args: argparse.Namespace) -> int:
     opener, cj = build_opener(args.insecure)
     cfg = WebmailConfig(
@@ -1437,6 +1458,7 @@ def run_tests(args: argparse.Namespace) -> int:
     test_search_fts5_kql(cfg, hdrs)
     test_public_folder_write_and_acl(cfg, hdrs)
     test_calendar_scheduling_import_subs_public(cfg, hdrs, args.insecure)
+    test_mrm_and_online_archive(cfg, hdrs)
 
     st, _, _ = web_req(cfg.opener, cfg.base_url, "/api/v1/auth/logout", "POST", json_body={}, headers=hdrs)
     record("Webmail_logout", st in (200, 204), f"status={st}")

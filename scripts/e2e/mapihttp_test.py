@@ -833,6 +833,24 @@ def test_mapihttp_categorized_sort_table(cfg: MAPIConfig) -> None:
         ews_hard_delete_items(cfg, created_item_ids)
 
 
+def test_mapihttp_archive_logon_gate(cfg: MAPIConfig) -> None:
+    mbox_path = "/mapi/emsmdb"
+    user_dn = f"/o=hermEX/ou=Exchange Administrative Group/cn=Recipients/cn={cfg.user.split('@')[0]}\x00".encode("ascii")
+    connect_body = user_dn + struct.pack("<IIII", 0, 1252, 1033, 1033) + struct.pack("<I", 0)
+    st, hdrs, _ = mapi_req(cfg.opener, cfg.base_url, mbox_path, "POST", cfg.user, cfg.password, "Connect", connect_body)
+    if st != 200 or hdrs.get("x-responsecode") != "0":
+        record("MAPIHTTP_ArchiveGate_Connect", False, f"status={st}")
+        return
+    try:
+        bogus_essdn = b"/o=First Organization/ou=Exchange Administrative Group (FYDIBOHF23SPDLT)/cn=Recipients/cn=archive-00000000-0000-0000-0000-000000000000\x00"
+        rop_logon = struct.pack("<BBBBIIH", 0xFE, 0, 0, 0x01, 0, 0, len(bogus_essdn)) + bogus_essdn
+        r_arch, _ = mapi_exec(cfg, rop_logon, [0xFFFFFFFF])
+        ec_arch = struct.unpack_from("<I", r_arch, 2)[0]
+        record("MAPIHTTP_BogusArchiveESSDN_rejected", ec_arch != 0, f"ec={ec_arch:#x}")
+    finally:
+        mapi_req(cfg.opener, cfg.base_url, mbox_path, "POST", cfg.user, cfg.password, "Disconnect", struct.pack("<I", 0))
+
+
 def run_tests(args: argparse.Namespace) -> int:
     cfg = MAPIConfig(
         base_url=args.base_url.rstrip("/"),
@@ -848,6 +866,7 @@ def run_tests(args: argparse.Namespace) -> int:
     test_mapihttp_nspi_mod_link_att(cfg, alice_mid)
     test_phonetic_sort_end_to_end(cfg, alice_mid, bob_mid)
     test_mapihttp_categorized_sort_table(cfg)
+    test_mapihttp_archive_logon_gate(cfg)
 
     failed = [r for r in RESULTS if not r[1]]
     print(f"\nSUMMARY: {len(RESULTS) - len(failed)}/{len(RESULTS)} passed, {len(failed)} failed")

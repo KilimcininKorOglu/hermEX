@@ -950,6 +950,25 @@ def test_public_folder_write_lifecycle(cfg: EWSConfig) -> None:
         record("EWS_public_folder_delete_cleanup", st_df == 200 and has_success(body_df), f"status={st_df}")
 
 
+def test_mrm_and_online_archive(cfg: EWSConfig) -> None:
+    st_r, body_r = ews_call(cfg, "<m:GetUserRetentionPolicyTags/>")
+    tags_ok = st_r == 200 and b"GetUserRetentionPolicyTagsResponse" in body_r and b'ResponseClass="Success"' in body_r
+    record("EWS_GetUserRetentionPolicyTags", tags_ok, f"status={st_r}")
+
+    gf_arch = (
+        '<m:GetFolder><m:FolderShape><t:BaseShape>Default</t:BaseShape></m:FolderShape>'
+        '<m:FolderIds><t:DistinguishedFolderId Id="archivemsgfolderroot"/></m:FolderIds></m:GetFolder>'
+    )
+    st_ga, body_ga = ews_call(cfg, gf_arch)
+    arch_enabled = st_ga == 200 and has_success(body_ga)
+    if arch_enabled:
+        arch_root_id = find_attr(body_ga, "FolderId", "Id")
+        record("EWS_ArchiveRoot_GetFolder", bool(arch_root_id), f"id={bool(arch_root_id)}")
+    else:
+        disabled_ok = st_ga == 200 and b"ErrorArchiveMailboxNotEnabled" in body_ga
+        record("EWS_ArchiveRoot_disabled_ErrorArchiveMailboxNotEnabled", disabled_ok, f"status={st_ga}")
+
+
 def run_tests(args: argparse.Namespace) -> int:
     cfg = EWSConfig(
         base_url=args.base_url.rstrip("/"),
@@ -965,6 +984,7 @@ def run_tests(args: argparse.Namespace) -> int:
     test_availability_working_hours_and_privacy(cfg)
     test_inbox_rules(cfg)
     test_public_folder_write_lifecycle(cfg)
+    test_mrm_and_online_archive(cfg)
     test_negative_cases(cfg)
 
     failed = [r for r in RESULTS if not r[1]]

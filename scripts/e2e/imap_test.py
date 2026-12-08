@@ -312,6 +312,21 @@ def test_qresync_and_quota(c: RawIMAP, copy_box: str) -> None:
     record("SETQUOTA_rejected_for_user", st in ("NO", "BAD"), f"{st} {txt}")
 
 
+def test_namespace_and_archive(c: RawIMAP) -> None:
+    st, txt, un = c.cmd("NAMESPACE")
+    ns_line = " ".join(un)
+    ns_ok = st == "OK" and '""' in ns_line and '"Public Folders/"' in ns_line
+    record("IMAP_NAMESPACE", ns_ok, ns_line[:140])
+    if '"Online Archive/"' in ns_line:
+        st_ls, _, un_ls = c.cmd('LIST "" "Online Archive/%"')
+        record("IMAP_OnlineArchive_LIST", st_ls == "OK" and len(un_ls) > 0, str(un_ls)[:120])
+        st_q, _, un_q = c.cmd('GETQUOTAROOT "Online Archive/INBOX"')
+        record("IMAP_OnlineArchive_GETQUOTAROOT", st_q == "OK" and any("QUOTA" in u for u in un_q), str(un_q)[:120])
+    else:
+        st_dis, txt_dis, _ = c.cmd('STATUS "Online Archive/INBOX" (MESSAGES)')
+        record("IMAP_OnlineArchive_disabled_rejected", st_dis == "NO", f"{st_dis} {txt_dis}")
+
+
 def test_copy_move_qresync_acl(c: RawIMAP, cfg: IMAPConfig, test_box2: str, copy_box: str) -> None:
     c.cmd(f'DELETE "{copy_box}"')
     c.cmd(f'CREATE "{copy_box}"')
@@ -417,6 +432,7 @@ def run_tests(args: argparse.Namespace) -> int:
     test_folders_and_append(c, test_box, test_box2, msg1, msg2)
     test_fetch_search_sort_thread(c, test_box2)
     test_copy_move_qresync_acl(c, cfg, test_box2, copy_box)
+    test_namespace_and_archive(c)
     test_idle_close_compress(c, cfg, test_box2, copy_box, msg1)
 
     st, txt, _ = c.cmd("LOGOUT")

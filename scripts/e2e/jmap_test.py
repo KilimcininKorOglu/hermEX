@@ -94,7 +94,7 @@ def jmap_call(cfg: JMAPConfig, calls: list[list[object]]) -> dict:
     return json.loads(raw.decode("utf-8"))
 
 
-def test_discovery_and_session(cfg: JMAPConfig) -> str:
+def test_discovery_and_session(cfg: JMAPConfig) -> tuple[str, dict]:
     st_wk, h_wk, _ = http_req(cfg.noredirect_opener, cfg.base_url, "/.well-known/jmap")
     loc = h_wk.get("location", "")
     record("JMAP_well_known_redirect", st_wk in (307, 308) and loc.endswith("/jmap/session"), f"st={st_wk} loc={loc}")
@@ -109,7 +109,7 @@ def test_discovery_and_session(cfg: JMAPConfig) -> str:
     caps_ok = set(ALL_USING).issubset(prim.keys())
     sess_ok = st_ok == 200 and sess.get("username") == cfg.user and sess.get("apiUrl") == "/jmap/api"
     record("JMAP_session_metadata", sess_ok and caps_ok and bool(acct_id), f"st={st_ok} accountId={acct_id}")
-    return acct_id
+    return acct_id, sess
 
 
 def test_core_and_blobs(cfg: JMAPConfig, acct_id: str) -> None:
@@ -333,6 +333,27 @@ def test_vacation_roundtrip(cfg: JMAPConfig, acct_id: str) -> None:
         jmap_call(cfg, [["VacationResponse/set", {"accountId": acct_id, "update": {"singleton": restore}}, "vs_restore"]])
 
 
+def test_quota_and_archive_account(cfg: JMAPConfig, acct_id: str, sess: dict) -> None:
+    res_q = jmap_call(cfg, [["Quota/get", {"accountId": acct_id}, "q0"]])
+    mr_q = res_q.get("methodResponses") or []
+    q_ok = len(mr_q) == 1 and mr_q[0][0] == "Quota/get" and isinstance(mr_q[0][1].get("list"), list)
+    record("JMAP_Quota_get_primary", q_ok, f"resp={mr_q[:1]}")
+
+    accounts = sess.get("accounts") or {}
+    arch_id = next((str(aid) for aid in accounts if aid != acct_id), "")
+    if arch_id:
+        res_a = jmap_call(
+            cfg,
+            [
+                ["Mailbox/get", {"accountId": arch_id}, "am0"],
+                ["Quota/get", {"accountId": arch_id}, "aq0"],
+            ],
+        )
+        mr_a = res_a.get("methodResponses") or []
+        arch_ok = len(mr_a) == 2 and mr_a[0][0] == "Mailbox/get" and mr_a[1][0] == "Quota/get"
+        record("JMAP_ArchiveAccount_Quota", arch_ok, f"archiveId={arch_id}")
+
+
 def test_push_ssrf_and_eventsource(cfg: JMAPConfig) -> None:
     res = jmap_call(
         cfg,
@@ -363,11 +384,12 @@ def run_tests(args: argparse.Namespace) -> int:
         opener=opener,
         noredirect_opener=noredirect,
     )
-    acct_id = test_discovery_and_session(cfg)
+    acct_id, sess = test_discovery_and_session(cfg)
     if acct_id:
         test_core_and_blobs(cfg, acct_id)
         test_mail_and_submission_guard(cfg, acct_id)
         test_sieve_and_vacation(cfg, acct_id)
+        test_quota_and_archive_account(cfg, acct_id, sess)
         test_push_ssrf_and_eventsource(cfg)
 
     failed = [r for r in RESULTS if not r[1]]
