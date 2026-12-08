@@ -969,6 +969,69 @@ def test_mrm_and_online_archive(cfg: EWSConfig) -> None:
         record("EWS_ArchiveRoot_disabled_ErrorArchiveMailboxNotEnabled", disabled_ok, f"status={st_ga}")
 
 
+def test_ediscovery_operations(cfg: EWSConfig, admin_cfg: EWSConfig | None) -> None:
+    st_deny, body_deny = ews_call(cfg, "<m:GetSearchableMailboxes/>")
+    record("EWS_eDiscovery_regular_user_denied", st_deny == 500 and b"ErrorAccessDenied" in body_deny, f"st={st_deny}")
+
+    st_hold_deny, body_hold_deny = ews_call(
+        cfg,
+        '<m:FindItem Traversal="Shallow"><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape></m:ItemShape>'
+        '<m:ParentFolderIds><t:DistinguishedFolderId Id="recoverableitemsdiscoveryholds"/></m:ParentFolderIds></m:FindItem>',
+    )
+    record("EWS_DiscoveryHolds_regular_user_denied", b"ErrorAccessDenied" in body_hold_deny, f"st={st_hold_deny}")
+
+    if not admin_cfg:
+        return
+
+    bad_hdr = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" '
+        'xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types" '
+        'xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages">'
+        "<soap:Header><t:ManagementRole><t:UserRoles><t:Role>BogusRole</t:Role></t:UserRoles></t:ManagementRole></soap:Header>"
+        "<soap:Body><m:GetSearchableMailboxes/></soap:Body></soap:Envelope>"
+    ).encode("utf-8")
+    st_bh, _, b_bh = http_req(
+        admin_cfg.base_url, "/ews/exchange.asmx", "POST", admin_cfg.user, admin_cfg.password,
+        body=bad_hdr, insecure=admin_cfg.insecure,
+    )
+    record("EWS_eDiscovery_invalid_ManagementRole_rejected", st_bh == 500 and b"ErrorInvalidManagementRoleHeader" in b_bh, f"st={st_bh}")
+
+    st_gsm, b_gsm = ews_call(admin_cfg, "<m:GetSearchableMailboxes/>")
+    record("EWS_GetSearchableMailboxes_admin", st_gsm == 200 and b"NoError" in b_gsm and cfg.user.encode("utf-8") in b_gsm, f"st={st_gsm}")
+
+    hold_guid = f"E2E-HOLD-{uuid.uuid4().hex[:8].upper()}"
+    try:
+        sh_create = (
+            f"<m:SetHoldOnMailboxes><m:ActionType>Create</m:ActionType><m:HoldId>{hold_guid}</m:HoldId>"
+            f"<m:Query>Helios</m:Query><m:Mailboxes><t:String>{cfg.user}</t:String></m:Mailboxes>"
+            "<m:ItemHoldPeriod>365</m:ItemHoldPeriod></m:SetHoldOnMailboxes>"
+        )
+        st_sh, b_sh = ews_call(admin_cfg, sh_create)
+        record("EWS_SetHoldOnMailboxes_Create", st_sh == 200 and b"NoError" in b_sh and hold_guid.encode("utf-8") in b_sh, f"st={st_sh}")
+
+        st_gh, b_gh = ews_call(admin_cfg, f"<m:GetHoldOnMailboxes><m:HoldId>{hold_guid}</m:HoldId></m:GetHoldOnMailboxes>")
+        record("EWS_GetHoldOnMailboxes", st_gh == 200 and b"NoError" in b_gh and hold_guid.encode("utf-8") in b_gh, f"st={st_gh}")
+
+        st_dc, b_dc = ews_call(admin_cfg, "<m:GetDiscoverySearchConfiguration><m:InPlaceHoldConfigurationOnly>true</m:InPlaceHoldConfigurationOnly></m:GetDiscoverySearchConfiguration>")
+        record("EWS_GetDiscoverySearchConfiguration", st_dc == 200 and b"NoError" in b_dc and hold_guid.encode("utf-8") in b_dc, f"st={st_dc}")
+
+        sm_req = (
+            "<m:SearchMailboxes><m:SearchQueries><t:MailboxQuery><t:Query>received&gt;=2020-01-01</t:Query>"
+            f"<t:MailboxSearchScopes><t:MailboxSearchScope><t:Mailbox>{cfg.user}</t:Mailbox>"
+            "<t:SearchScope>All</t:SearchScope></t:MailboxSearchScope></t:MailboxSearchScopes>"
+            "</t:MailboxQuery></m:SearchQueries><m:ResultType>StatisticsOnly</m:ResultType></m:SearchMailboxes>"
+        )
+        st_sm, b_sm = ews_call(admin_cfg, sm_req)
+        record("EWS_SearchMailboxes_StatisticsOnly", st_sm == 200 and b"NoError" in b_sm and b"SearchMailboxesResult" in b_sm, f"st={st_sm}")
+
+        st_gs, b_gs = ews_call(admin_cfg, f"<m:GetNonIndexableItemStatistics><m:Mailboxes><t:String>{cfg.user}</t:String></m:Mailboxes></m:GetNonIndexableItemStatistics>")
+        st_gd, b_gd = ews_call(admin_cfg, f"<m:GetNonIndexableItemDetails><m:Mailboxes><t:String>{cfg.user}</t:String></m:Mailboxes></m:GetNonIndexableItemDetails>")
+        record("EWS_NonIndexable_StatsAndDetails", st_gs == 200 and b"NoError" in b_gs and st_gd == 200 and b"NoError" in b_gd, f"stats={st_gs} det={st_gd}")
+    finally:
+        ews_call(admin_cfg, f"<m:SetHoldOnMailboxes><m:ActionType>Remove</m:ActionType><m:HoldId>{hold_guid}</m:HoldId></m:SetHoldOnMailboxes>")
+
+
 def run_tests(args: argparse.Namespace) -> int:
     cfg = EWSConfig(
         base_url=args.base_url.rstrip("/"),
@@ -976,6 +1039,9 @@ def run_tests(args: argparse.Namespace) -> int:
         password=args.password,
         insecure=args.insecure,
     )
+    admin_cfg = None
+    if args.admin_user and args.admin_password:
+        admin_cfg = EWSConfig(base_url=cfg.base_url, user=args.admin_user, password=args.admin_password, insecure=cfg.insecure)
     test_auth_and_autodiscover(cfg)
     test_folder_lifecycle(cfg)
     test_item_and_attachment_lifecycle(cfg)
@@ -985,6 +1051,7 @@ def run_tests(args: argparse.Namespace) -> int:
     test_inbox_rules(cfg)
     test_public_folder_write_lifecycle(cfg)
     test_mrm_and_online_archive(cfg)
+    test_ediscovery_operations(cfg, admin_cfg)
     test_negative_cases(cfg)
 
     failed = [r for r in RESULTS if not r[1]]
@@ -997,6 +1064,8 @@ def main() -> int:
     parser.add_argument("--base-url", required=True, help="Base HTTPS URL (e.g. https://mail.hermesdns.com)")
     parser.add_argument("--user", required=True, help="Test user email")
     parser.add_argument("--password", required=True, help="Test user password")
+    parser.add_argument("--admin-user", default="", help="Optional DiscoveryManagement/SystemAdmin user email for eDiscovery tests")
+    parser.add_argument("--admin-password", default="", help="Admin password")
     parser.add_argument("--insecure", action="store_true", help="Skip TLS certificate verification")
     args = parser.parse_args()
     return run_tests(args)

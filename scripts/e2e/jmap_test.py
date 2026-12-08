@@ -198,6 +198,7 @@ def test_mail_and_submission_guard(cfg: JMAPConfig, acct_id: str) -> None:
 def test_forged_submission_guard(cfg: JMAPConfig, acct_id: str) -> None:
     draft_mb = pick_draft_mailbox(cfg, acct_id)
     mb_map = {draft_mb: True} if draft_mb else {}
+    subj = f"E2E JMAP Hold Check {uuid.uuid4().hex[:8]}"
     spoof_res = jmap_call(
         cfg,
         [
@@ -210,7 +211,7 @@ def test_forged_submission_guard(cfg: JMAPConfig, acct_id: str) -> None:
                             "mailboxIds": mb_map,
                             "from": [{"email": f"spoofed-{uuid.uuid4().hex[:6]}@hermesdns.com"}],
                             "to": [{"email": cfg.user}],
-                            "subject": "E2E JMAP Forged Sender",
+                            "subject": subj,
                             "bodyValues": {"t1": {"value": "should not send"}},
                             "textBody": [{"partId": "t1"}],
                         }
@@ -230,7 +231,25 @@ def test_forged_submission_guard(cfg: JMAPConfig, acct_id: str) -> None:
     not_created = (smr[1][1].get("notCreated") or {}) if len(smr) >= 2 else {}
     record("JMAP_Submission_forged_sender_refused", "s1" in not_created, f"notCreated={list(not_created.keys())}")
     if draft_id:
-        jmap_call(cfg, [["Email/set", {"accountId": acct_id, "destroy": [draft_id]}, "e1"]])
+        del_res = jmap_call(cfg, [["Email/set", {"accountId": acct_id, "destroy": [draft_id]}, "e1"]])
+        umr = del_res.get("methodResponses") or []
+        destroyed_ok = len(umr) >= 1 and draft_id in (umr[0][1].get("destroyed") or [])
+        ews_env = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" '
+            'xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types" '
+            'xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages">'
+            "<soap:Body>"
+            '<m:FindItem Traversal="Shallow"><m:ItemShape><t:BaseShape>Default</t:BaseShape></m:ItemShape>'
+            '<m:ParentFolderIds><t:DistinguishedFolderId Id="recoverableitemsdeletions"/></m:ParentFolderIds>'
+            "</m:FindItem></soap:Body></soap:Envelope>"
+        ).encode("utf-8")
+        st_fi, _, b_fi = http_req(
+            cfg.opener, cfg.base_url, "/ews/exchange.asmx", "POST", body=ews_env,
+            headers={"Authorization": cfg.auth_header, "Content-Type": "text/xml; charset=utf-8"},
+        )
+        preserved_ok = bool(destroyed_ok and st_fi == 200 and subj.encode("utf-8") in b_fi)
+        record("JMAP_Email_destroy_preserves_recoverable", preserved_ok, f"destroyed={destroyed_ok} ews={st_fi}")
 
 
 def upload_sieve_blob(cfg: JMAPConfig, acct_id: str, script: str) -> str:

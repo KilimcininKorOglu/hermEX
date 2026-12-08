@@ -21,6 +21,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import zipfile
+import xml.etree.ElementTree as ET
 
 RESULTS: list[tuple[str, bool, str]] = []
 
@@ -1260,12 +1262,23 @@ def verify_mcp_rbac_fine_grained(cfg: AdminMCPConfig, hdrs: dict[str, str], toke
             st_rol, _, _ = http_json(op_ro, cfg.admin_url, "/admin/login", "POST", payload={"login": tmp_email, "password": tmp_pass})
             st_ed1, _, _ = http_json(op_ro, cfg.admin_url, f"/admin/ediscovery/{cfg.admin_user}/items")
             st_ed2, _, _ = http_json(op_ro, cfg.admin_url, f"/admin/ui/litigation-holds/ediscovery?email={cfg.admin_user}")
+            st_ed3, _, _ = http_json(op_ro, cfg.admin_url, "/admin/ediscovery/cases")
+            st_ed4, _, _ = http_json(op_ro, cfg.admin_url, "/admin/ui/ediscovery")
             ro_sid = mcp_init_session(cfg, tmp_mcp_tok, "rbac_sysro")
             ro_vis = _mcp_tool_names(cfg, tmp_mcp_tok, ro_sid)
             record(
                 "RBAC_SystemAdminRO_denied_eDiscovery",
-                bool(st_rol == 200 and st_ed1 == 403 and st_ed2 == 403 and "list_held_items" not in ro_vis and "export_held_item" not in ro_vis),
-                f"login={st_rol} api={st_ed1} ui={st_ed2} vis_held={'list_held_items' in ro_vis}",
+                bool(
+                    st_rol == 200
+                    and st_ed1 == 403
+                    and st_ed2 == 403
+                    and st_ed3 == 403
+                    and st_ed4 == 403
+                    and "list_held_items" not in ro_vis
+                    and "export_held_item" not in ro_vis
+                    and "list_ediscovery_cases" not in ro_vis
+                ),
+                f"login={st_rol} items={st_ed1} cases={st_ed3} ui={st_ed4}",
             )
             mcp_tool_json(cfg, token, sid, 185, "delete_role", {"id": ro_role_id})
             ro_role_id = 0
@@ -1625,6 +1638,174 @@ def verify_mrm_and_online_archive_full(
             mcp_tool_json(cfg, token, sid, 230, "delete_user", {"email": tmp_email, "delete_files": True})
 
 
+def _edisc_ews_post(
+    opener: urllib.request.OpenerDirector,
+    mail_url: str,
+    user: str,
+    password: str,
+    body_xml: str,
+) -> tuple[int, bytes]:
+    env = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" '
+        'xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types" '
+        'xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages">'
+        "<soap:Body>" + body_xml + "</soap:Body></soap:Envelope>"
+    ).encode("utf-8")
+    st, _, raw = _mrm_http_basic(opener, mail_url + "/ews/exchange.asmx", user, password, env)
+    return st, raw
+
+
+def _verify_zip_custody(name: str, zip_bytes: bytes, want_sha256: str) -> None:
+    got_pkg_sha = hashlib.sha256(zip_bytes).hexdigest()
+    pkg_ok = bool(want_sha256 and got_pkg_sha == want_sha256)
+    zf_ok = False
+    with tempfile.NamedTemporaryFile(suffix=".zip") as tf:
+        tf.write(zip_bytes)
+        tf.flush()
+        with zipfile.ZipFile(tf.name, "r") as zf:
+            names = set(zf.namelist())
+            has_core = {"manifest.json", "Manifest.xml", "Results.csv", "SHA256SUMS"}.issubset(names)
+            mj = json.loads(zf.read("manifest.json").decode("utf-8"))
+            mx = ET.fromstring(zf.read("Manifest.xml"))
+            sums_ok = True
+            for line in zf.read("SHA256SUMS").decode("utf-8").strip().splitlines():
+                parts = line.split("  ", 1)
+                if len(parts) != 2 or parts[1] not in names:
+                    sums_ok = False
+                    break
+                if hashlib.sha256(zf.read(parts[1])).hexdigest() != parts[0]:
+                    sums_ok = False
+                    break
+            zf_ok = bool(has_core and sums_ok and mj.get("schema_version") == "1.0" and mx.tag.endswith("ComplianceExportManifest"))
+    record(name, bool(pkg_ok and zf_ok), f"pkg_sha={pkg_ok} zip={zf_ok}")
+
+
+def verify_ediscovery_full_lifecycle(
+    cfg: AdminMCPConfig,
+    hdrs: dict[str, str],
+    token: str,
+    sid: str,
+    dom_name: str,
+) -> None:
+    if not dom_name or not cfg.mail_url:
+        return
+    tmp_email = f"e2eedisc-{uuid.uuid4().hex[:8]}@{dom_name}"
+    tmp_pass = "TempEdisc!2345"
+    matter_kw = f"HeliosE2E_{uuid.uuid4().hex[:8]}"
+    case_id = 0
+    hold_id = 0
+    search_id = 0
+    export_ids: list[int] = []
+    created_user = False
+    try:
+        ok_cu, _ = mcp_tool_json(cfg, token, sid, 240, "create_user", {
+            "email": tmp_email, "password": tmp_pass, "displayname": "E2E eDiscovery Custodian",
+        })
+        created_user = ok_cu
+        if not ok_cu:
+            record("EDiscovery_E2E_user_setup", False, "create_user failed")
+            return
+        mcp_tool_json(cfg, token, sid, 241, "enable_user_archive", {"email": tmp_email, "display_name": "E2E Archive"})
+
+        user_op, _ = build_opener(cfg.insecure)
+        ci_xml = (
+            '<m:CreateItem MessageDisposition="SaveOnly">'
+            '<m:SavedItemFolderId><t:DistinguishedFolderId Id="inbox"/></m:SavedItemFolderId>'
+            "<m:Items><t:Message>"
+            f"<t:Subject>{matter_kw} Agreement</t:Subject>"
+            f'<t:Body BodyType="Text">Original body containing {matter_kw}.</t:Body>'
+            "</t:Message></m:Items></m:CreateItem>"
+        )
+        st_ci, b_ci = _edisc_ews_post(user_op, cfg.mail_url, tmp_email, tmp_pass, ci_xml)
+        root_ci = ET.fromstring(b_ci) if st_ci == 200 else None
+        item_el = root_ci.find(".//{http://schemas.microsoft.com/exchange/services/2006/types}ItemId") if root_ci is not None else None
+        item_id = item_el.attrib.get("Id", "") if item_el is not None else ""
+        change_key = item_el.attrib.get("ChangeKey", "") if item_el is not None else ""
+
+        ok_c, c_obj = mcp_tool_json(cfg, token, sid, 242, "create_ediscovery_case", {
+            "name": f"E2E Case {matter_kw}", "case_number": matter_kw,
+        })
+        case_id = int((c_obj or {}).get("id") or 0) if isinstance(c_obj, dict) else 0
+        ok_cu2, _ = mcp_tool_json(cfg, token, sid, 243, "add_ediscovery_custodian", {
+            "case_id": case_id, "target_type": "user", "target_label": tmp_email,
+        })
+        ok_h, h_obj = mcp_tool_json(cfg, token, sid, 244, "create_ediscovery_hold", {
+            "case_id": case_id, "name": f"Hold {matter_kw}", "query": matter_kw,
+            "targets": [{"target_type": "user", "target_label": tmp_email}],
+        })
+        hold_id = int((h_obj or {}).get("id") or 0) if isinstance(h_obj, dict) else 0
+        ok_vk, vk_obj = mcp_tool_json(cfg, token, sid, 245, "validate_kql", {"query": f"subject:{matter_kw}"})
+        record(
+            "EDiscovery_case_custodian_hold_kql",
+            bool(ok_c and case_id > 0 and ok_cu2 and ok_h and hold_id > 0 and ok_vk and (vk_obj or {}).get("valid") is True),
+            f"case={case_id} hold={hold_id} item={bool(item_id)}",
+        )
+
+        # Trigger Copy-on-Write Versions snapshot on edit, then HardDelete into DiscoveryHolds.
+        if item_id:
+            ui_xml = (
+                '<m:UpdateItem ConflictResolution="AlwaysOverwrite" MessageDisposition="SaveOnly">'
+                "<m:ItemChanges><t:ItemChange>"
+                f'<t:ItemId Id="{item_id}" ChangeKey="{change_key}"/>'
+                "<t:Updates><t:SetItemField>"
+                '<t:FieldURI FieldURI="item:Subject"/>'
+                f"<t:Message><t:Subject>{matter_kw} Edited</t:Subject></t:Message>"
+                "</t:SetItemField></t:Updates>"
+                "</t:ItemChange></m:ItemChanges></m:UpdateItem>"
+            )
+            _edisc_ews_post(user_op, cfg.mail_url, tmp_email, tmp_pass, ui_xml)
+            di_xml = f'<m:DeleteItem DeleteType="HardDelete"><m:ItemIds><t:ItemId Id="{item_id}"/></m:ItemIds></m:DeleteItem>'
+            _edisc_ews_post(user_op, cfg.mail_url, tmp_email, tmp_pass, di_xml)
+
+        ok_sr, sr_obj = mcp_tool_json(cfg, token, sid, 246, "create_ediscovery_search", {
+            "case_id": case_id, "name": f"Sweep {matter_kw}", "query": matter_kw,
+            "scope_type": "custodians", "include_primary": True, "include_archive": True,
+            "include_recoverable": True, "include_versions": True, "deduplicate": False,
+        })
+        search_id = int((sr_obj or {}).get("id") or 0) if isinstance(sr_obj, dict) else 0
+        done_sr: dict = {}
+        for _ in range(30):
+            _, s_cur = mcp_tool_json(cfg, token, sid, 247, "show_ediscovery_search", {"id": search_id})
+            if isinstance(s_cur, dict) and s_cur.get("status") in ("done", "failed"):
+                done_sr = s_cur
+                break
+            time.sleep(0.5)
+        cnt = int(done_sr.get("item_count") or 0)
+        record("EDiscovery_search_preserves_hold_and_versions", bool(ok_sr and done_sr.get("status") == "done" and cnt >= 2), f"status={done_sr.get('status')} items={cnt}")
+
+        for fmt_name in ("zip_eml", "pst_per_mailbox"):
+            ok_ex, ex_obj = mcp_tool_json(cfg, token, sid, 248, "create_ediscovery_export", {
+                "case_id": case_id, "search_id": search_id, "name": f"Exp_{fmt_name}", "format": fmt_name,
+            })
+            eid = int((ex_obj or {}).get("id") or 0) if isinstance(ex_obj, dict) else 0
+            if eid > 0:
+                export_ids.append(eid)
+            done_ex: dict = {}
+            for _ in range(30):
+                _, e_cur = mcp_tool_json(cfg, token, sid, 249, "show_ediscovery_export", {"id": eid})
+                if isinstance(e_cur, dict) and e_cur.get("status") in ("done", "failed"):
+                    done_ex = e_cur
+                    break
+                time.sleep(0.5)
+            st_dl, _, b_dl = http_json(cfg.opener, cfg.admin_url, f"/admin/ediscovery/exports/{eid}/download", headers=hdrs)
+            if ok_ex and done_ex.get("status") == "done" and st_dl == 200:
+                _verify_zip_custody(f"EDiscovery_export_{fmt_name}_custody", b_dl, str(done_ex.get("package_sha256") or ""))
+            else:
+                record(f"EDiscovery_export_{fmt_name}_custody", False, f"status={done_ex.get('status')} dl={st_dl}")
+    finally:
+        for eid in export_ids:
+            mcp_tool_json(cfg, token, sid, 250, "delete_ediscovery_export", {"id": eid})
+        if search_id > 0:
+            mcp_tool_json(cfg, token, sid, 251, "delete_ediscovery_search", {"id": search_id})
+        if hold_id > 0:
+            mcp_tool_json(cfg, token, sid, 252, "delete_ediscovery_hold", {"id": hold_id})
+        if case_id > 0:
+            mcp_tool_json(cfg, token, sid, 253, "delete_ediscovery_case", {"id": case_id})
+        if created_user:
+            mcp_tool_json(cfg, token, sid, 254, "delete_user", {"email": tmp_email, "delete_files": True})
+
+
 def run_admin_mcp_lifecycle(cfg: AdminMCPConfig) -> None:
     hdrs = admin_login(cfg)
     if hdrs is None:
@@ -1645,6 +1826,7 @@ def run_admin_mcp_lifecycle(cfg: AdminMCPConfig) -> None:
                     dom_name = first_domain_name(cfg, raw_tok, sid)
                     verify_mcp_rbac_fine_grained(cfg, hdrs, raw_tok, sid, dom_name)
                     verify_mrm_and_online_archive_full(cfg, raw_tok, sid, dom_name)
+                    verify_ediscovery_full_lifecycle(cfg, hdrs, raw_tok, sid, dom_name)
     finally:
         cleanup_tokens(cfg, hdrs, created)
         st_out, _, _ = http_json(cfg.opener, cfg.admin_url, "/admin/logout", "POST", payload={}, headers=hdrs)
