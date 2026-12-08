@@ -98,3 +98,36 @@ func TestLDAPSyncIntervalAndHideMissingFlags(t *testing.T) {
 		t.Errorf("parseBindLDAPDomainOpts = (%+v, %+v, %v)", opts, bound, err)
 	}
 }
+
+func TestAssignableRolePermsIncludesFineGrained(t *testing.T) {
+	want := map[string]string{
+		directory.PermSystemAdmin:         "none",
+		directory.PermSystemAdminRO:       "none",
+		directory.PermOrgAdmin:            "org-id or *",
+		directory.PermDomainAdmin:         "domain-id or *",
+		directory.PermDomainAdminRO:       "domain-id or *",
+		directory.PermDomainPurge:         "none",
+		directory.PermResetPasswd:         "none",
+		directory.PermDiscoveryManagement: "none",
+		directory.PermComplianceAdmin:     "none",
+		directory.PermAuditReader:         "none",
+		directory.PermQueueOperator:       "none",
+		directory.PermQuarantineOperator:  "none",
+		directory.PermBackupOperator:      "none",
+		directory.PermImpersonation:       "domain-id or *",
+	}
+	if len(assignableRolePerms) != len(want) {
+		t.Fatalf("assignableRolePerms count = %d, want %d", len(assignableRolePerms), len(want))
+	}
+	for idx := range assignableRolePerms {
+		p := assignableRolePerms[idx]
+		expScope, ok := want[p.name]
+		if !ok {
+			t.Errorf("unexpected permission %q in assignableRolePerms", p.name)
+			continue
+		}
+		if p.scope != expScope {
+			t.Errorf("permission %q scope = %q, want %q", p.name, p.scope, expScope)
+		}
+	}
+}

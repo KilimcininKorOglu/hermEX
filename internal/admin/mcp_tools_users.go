@@ -825,9 +825,9 @@ func (s *Server) registerUserSecurityAndFetchTools(srv *mcp.Server, sess mcpSess
 		func(in mcpUserIn) (string, string, any, error) {
 			return http.MethodDelete, "/admin/users/" + pathEscape(in.Email) + "/2fa", nil, nil
 		})
-	addMCPTool(srv, sess, tierDomainRead, false, "list_user_quarantine", "List spam quarantine items for a user",
+	addMCPTool(srv, sess, tierQuarantineRead, false, "list_user_quarantine", "List spam quarantine items for a user",
 		func(_ context.Context, in mcpUserIn) (*mcp.CallToolResult, error) {
-			u, err := s.requireUserAccess(sess, in.Email, false)
+			u, err := s.requireQuarantineUserAccess(sess, in.Email, false)
 			if err != nil {
 				return errResult(err.Error()), nil
 			}
@@ -841,9 +841,9 @@ func (s *Server) registerUserSecurityAndFetchTools(srv *mcp.Server, sess mcpSess
 			}
 			return jsonResult(msgs)
 		})
-	addMCPTool(srv, sess, tierDomainWrite, true, "user_quarantine_action", "Release or delete a quarantined message for a user",
+	addMCPTool(srv, sess, tierQuarantineWrite, true, "user_quarantine_action", "Release or delete a quarantined message for a user",
 		func(_ context.Context, in mcpUserQuarantineIn) (*mcp.CallToolResult, error) {
-			u, err := s.requireUserAccess(sess, in.Email, true)
+			u, err := s.requireQuarantineUserAccess(sess, in.Email, true)
 			if err != nil {
 				return errResult(err.Error()), nil
 			}

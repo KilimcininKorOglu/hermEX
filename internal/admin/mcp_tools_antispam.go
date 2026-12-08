@@ -140,9 +140,18 @@ func (s *Server) mcpSetGlobalGateway(in mcpMapIn) (*mcp.CallToolResult, error) {
 }
 
 func (s *Server) registerQuarantineAndRelayConfigTools(srv *mcp.Server, sess mcpSession) {
-	addMCPTool(srv, sess, tierDomainRead, false, "list_av_quarantine", "List antivirus-quarantined messages",
+	addMCPTool(srv, sess, tierQuarantineRead, false, "list_av_quarantine", "List antivirus-quarantined messages",
 		func(_ context.Context, _ mcpEmptyIn) (*mcp.CallToolResult, error) {
-			all, ids, err := s.scopedDomainFilter(sess)
+			var (
+				all bool
+				ids []int64
+				err error
+			)
+			if hasPerm(sess.perms, directory.PermQuarantineOperator, "") {
+				all = true
+			} else {
+				all, ids, err = s.scopedDomainFilter(sess)
+			}
 			if err != nil {
 				return errResult(err.Error()), nil
 			}
@@ -152,8 +161,8 @@ func (s *Server) registerQuarantineAndRelayConfigTools(srv *mcp.Server, sess mcp
 			}
 			return jsonResult(rows)
 		})
-	addMCPTool(srv, sess, tierSystemWrite, true, "release_quarantine", "Release or remove an antivirus-quarantined message", s.mcpReleaseQuarantine)
-	addMCPTool(srv, sess, tierSystemRead, false, "spam_history", "List recent antispam verdicts",
+	addMCPTool(srv, sess, tierQuarantineSystemWrite, true, "release_quarantine", "Release or remove an antivirus-quarantined message", s.mcpReleaseQuarantine)
+	addMCPTool(srv, sess, tierQuarantineSystemRead, false, "spam_history", "List recent antispam verdicts",
 		func(_ context.Context, _ mcpEmptyIn) (*mcp.CallToolResult, error) {
 			rows, err := s.dir.RecentSpamVerdicts(200)
 			if err != nil {

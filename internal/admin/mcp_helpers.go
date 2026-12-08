@@ -198,6 +198,24 @@ func (s *Server) requireUserAccess(sess mcpSession, email string, write bool) (d
 	return u, nil
 }
 
+func (s *Server) requireQuarantineUserAccess(sess mcpSession, email string, write bool) (directory.UserDetail, error) {
+	if hasPerm(sess.perms, directory.PermQuarantineOperator, "") {
+		trimmed := strings.TrimSpace(email)
+		if trimmed == "" {
+			return directory.UserDetail{}, fmt.Errorf("email is required")
+		}
+		u, ok, err := s.dir.GetUser(trimmed)
+		if err != nil {
+			return directory.UserDetail{}, err
+		}
+		if !ok {
+			return directory.UserDetail{}, fmt.Errorf("user %q not found", trimmed)
+		}
+		return u, nil
+	}
+	return s.requireUserAccess(sess, email, write)
+}
+
 func (s *Server) scopedDomainFilter(sess mcpSession) (all bool, ids []int64, err error) {
 	if hasPerm(sess.perms, directory.PermSystemAdmin, "") || hasPerm(sess.perms, directory.PermSystemAdminRO, "") {
 		return true, nil, nil

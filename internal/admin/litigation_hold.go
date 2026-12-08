@@ -38,7 +38,7 @@ type heldItemView struct {
 }
 
 func (s *Server) handleListLitigationHolds(w http.ResponseWriter, r *http.Request) {
-	sc, err := s.callerRuleScopes(claimsOf(r).UserID)
+	sc, err := s.callerComplianceScopes(claimsOf(r).UserID, true)
 	if err != nil {
 		s.fail(w, "could not resolve hold scopes", err, http.StatusInternalServerError)
 		return
@@ -72,7 +72,7 @@ func (s *Server) handleGetLitigationHold(w http.ResponseWriter, r *http.Request)
 
 func (s *Server) handleCreateLitigationHold(w http.ResponseWriter, r *http.Request) {
 	cl := claimsOf(r)
-	sc, err := s.callerRuleScopes(cl.UserID)
+	sc, err := s.callerComplianceScopes(cl.UserID, true)
 	if err != nil {
 		s.fail(w, "could not resolve hold scopes", err, http.StatusInternalServerError)
 		return
@@ -212,7 +212,7 @@ func (s *Server) handleCheckLitigationHold(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "email query parameter is required", http.StatusBadRequest)
 		return
 	}
-	sc, err := s.callerRuleScopes(claimsOf(r).UserID)
+	sc, err := s.callerComplianceScopes(claimsOf(r).UserID, true)
 	if err != nil {
 		s.fail(w, "could not resolve scopes", err, http.StatusInternalServerError)
 		return
@@ -298,13 +298,8 @@ func (s *Server) handleExportHeldItem(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) authorizeEDiscoveryMailbox(w http.ResponseWriter, r *http.Request, email string) (directory.UserDetail, bool) {
-	sc, err := s.callerRuleScopes(claimsOf(r).UserID)
-	if err != nil {
-		s.fail(w, "could not resolve scopes", err, http.StatusInternalServerError)
-		return directory.UserDetail{}, false
-	}
-	if !sc.hasAnyRead() {
-		http.Error(w, "forbidden: requires administrator scope", http.StatusForbidden)
+	if !s.hasDiscoveryAccess(claimsOf(r).UserID) {
+		http.Error(w, "forbidden: requires discovery management authority", http.StatusForbidden)
 		return directory.UserDetail{}, false
 	}
 	u, found, err := s.dir.GetUser(email)
@@ -316,15 +311,11 @@ func (s *Server) authorizeEDiscoveryMailbox(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "mailbox not found", http.StatusNotFound)
 		return directory.UserDetail{}, false
 	}
-	if !sc.allRead && !slices.Contains(sc.domReadIDs, u.DomainID) {
-		http.Error(w, "forbidden: mailbox outside your read authority", http.StatusForbidden)
-		return directory.UserDetail{}, false
-	}
 	return u, true
 }
 
 func (s *Server) loadScopedHold(w http.ResponseWriter, userID, id int64, write bool) (directory.LitigationHold, bool) {
-	sc, err := s.callerRuleScopes(userID)
+	sc, err := s.callerComplianceScopes(userID, true)
 	if err != nil {
 		s.fail(w, "could not resolve hold scopes", err, http.StatusInternalServerError)
 		return directory.LitigationHold{}, false
@@ -414,7 +405,7 @@ func (s *Server) holdUserAllowed(domIDs []int64, h directory.LitigationHold) (bo
 }
 
 func (s *Server) handleUILitigationHolds(w http.ResponseWriter, r *http.Request) {
-	cl, sc, ok := s.uiScopedRulePage(w, r)
+	cl, sc, ok := s.uiComplianceRulePage(w, r, true)
 	if !ok {
 		return
 	}
@@ -422,7 +413,7 @@ func (s *Server) handleUILitigationHolds(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleUICreateLitigationHold(w http.ResponseWriter, r *http.Request) {
-	cl, sc, ok := s.uiScopedRuleAction(w, r)
+	cl, sc, ok := s.uiComplianceRuleAction(w, r, true)
 	if !ok {
 		return
 	}
@@ -452,7 +443,7 @@ func (s *Server) handleUICreateLitigationHold(w http.ResponseWriter, r *http.Req
 }
 
 func (s *Server) handleUIToggleLitigationHold(w http.ResponseWriter, r *http.Request) {
-	cl, sc, ok := s.uiScopedRuleAction(w, r)
+	cl, sc, ok := s.uiComplianceRuleAction(w, r, true)
 	if !ok {
 		return
 	}
@@ -480,7 +471,7 @@ func (s *Server) handleUIToggleLitigationHold(w http.ResponseWriter, r *http.Req
 }
 
 func (s *Server) handleUIDeleteLitigationHold(w http.ResponseWriter, r *http.Request) {
-	cl, sc, ok := s.uiScopedRuleAction(w, r)
+	cl, sc, ok := s.uiComplianceRuleAction(w, r, true)
 	if !ok {
 		return
 	}
@@ -507,8 +498,12 @@ func (s *Server) handleUIDeleteLitigationHold(w http.ResponseWriter, r *http.Req
 }
 
 func (s *Server) handleUIEDiscoveryItems(w http.ResponseWriter, r *http.Request) {
-	cl, sc, ok := s.uiScopedRulePage(w, r)
+	cl, sc, ok := s.uiComplianceRulePage(w, r, true)
 	if !ok {
+		return
+	}
+	if !s.hasDiscoveryAccess(cl.UserID) {
+		http.Error(w, "forbidden: requires discovery management authority", http.StatusForbidden)
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("email")))
@@ -517,7 +512,7 @@ func (s *Server) handleUIEDiscoveryItems(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	u, found, err := s.dir.GetUser(email)
-	if err != nil || !found || (!sc.allRead && !slices.Contains(sc.domReadIDs, u.DomainID)) {
+	if err != nil || !found {
 		s.render(w, r, "ediscovery-panel", s.litigationHoldsPageData(r, cl.UserID, sc, errorNotice("litigationHolds.mailboxNotFound"), email, nil))
 		return
 	}
@@ -530,8 +525,12 @@ func (s *Server) handleUIEDiscoveryItems(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleUIEDiscoveryExport(w http.ResponseWriter, r *http.Request) {
-	cl, sc, ok := s.uiScopedRulePage(w, r)
+	cl, _, ok := s.uiComplianceRulePage(w, r, true)
 	if !ok {
+		return
+	}
+	if !s.hasDiscoveryAccess(cl.UserID) {
+		http.Error(w, "forbidden: requires discovery management authority", http.StatusForbidden)
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("email")))
@@ -541,7 +540,7 @@ func (s *Server) handleUIEDiscoveryExport(w http.ResponseWriter, r *http.Request
 		return
 	}
 	u, found, gErr := s.dir.GetUser(email)
-	if gErr != nil || !found || (!sc.allRead && !slices.Contains(sc.domReadIDs, u.DomainID)) {
+	if gErr != nil || !found {
 		http.Error(w, "mailbox not found or forbidden", http.StatusNotFound)
 		return
 	}
@@ -603,6 +602,7 @@ func (s *Server) litigationHoldsPageData(r *http.Request, userID int64, sc ruleA
 	data["Holds"] = views
 	data["HeldItems"] = itemViews
 	data["CanCreate"] = userID != 0 && (sc.allWrite || len(sc.orgWriteIDs) > 0 || len(sc.domWriteIDs) > 0)
+	data["CanEDiscovery"] = userID != 0 && s.hasDiscoveryAccess(userID)
 	return data
 }
 

@@ -41,23 +41,23 @@ type mcpSetAuditRetentionIn struct {
 }
 
 func (s *Server) registerAuditMCPTools(srv *mcp.Server, sess mcpSession) {
-	apiCallTool(s, srv, sess, tierAnyAdmin, false, "list_audit_events",
+	apiCallTool(s, srv, sess, tierAuditRead, false, "list_audit_events",
 		"Search and filter correlated audit trail events within your RBAC scope",
 		func(in mcpListAuditIn) (string, string, any, error) {
 			return http.MethodGet, "/admin/audit" + buildAuditMCPQuery(in, ""), nil, nil
 		})
-	apiCallTool(s, srv, sess, tierAnyAdmin, false, "show_audit_event",
+	apiCallTool(s, srv, sess, tierAuditRead, false, "show_audit_event",
 		"Show one audit event by ID including details_json and SHA-256 chain hashes",
 		func(in mcpIDIn) (string, string, any, error) {
 			return http.MethodGet, fmt.Sprintf("/admin/audit/%d", in.ID), nil, nil
 		})
-	apiCallTool(s, srv, sess, tierAnyAdmin, false, "export_audit_events",
+	apiCallTool(s, srv, sess, tierAuditRead, false, "export_audit_events",
 		"Export scoped audit events as json, ndjson, or RFC 4180 CSV",
 		func(in mcpExportAuditIn) (string, string, any, error) {
 			fmtName := firstNonEmptyStr(strings.TrimSpace(in.Format), "json")
 			return http.MethodGet, "/admin/audit/export" + buildAuditMCPQuery(in.mcpListAuditIn, fmtName), nil, nil
 		})
-	apiCallTool(s, srv, sess, tierSystemRead, false, "verify_audit_chain",
+	apiCallTool(s, srv, sess, tierAuditVerify, false, "verify_audit_chain",
 		"Verify the SHA-256 hash chain integrity of the audit trail",
 		func(mcpEmptyIn) (string, string, any, error) {
 			return http.MethodGet, "/admin/audit/verify", nil, nil

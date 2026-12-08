@@ -1088,6 +1088,199 @@ def verify_mcp_calendar_sharing(cfg: AdminMCPConfig, hdrs: dict[str, str], token
             )
 
 
+def _mcp_tool_names(cfg: AdminMCPConfig, token: str, sid: str) -> set[str]:
+    st, _, data = mcp_call(cfg.opener, cfg.admin_url, token, {"jsonrpc": "2.0", "id": 190, "method": "tools/list"}, sid)
+    if st != 200:
+        return set()
+    tools = ((data or {}).get("result") or {}).get("tools", [])
+    return {str(t.get("name")) for t in tools if isinstance(t, dict) and t.get("name")}
+
+
+def _verify_rbac_role_slice(
+    cfg: AdminMCPConfig,
+    admin_hdrs: dict[str, str],
+    sys_tok: str,
+    sys_sid: str,
+    dom_name: str,
+    role_map: dict[str, int],
+    tmp_email: str,
+    tmp_pass: str,
+    tmp_uid: int,
+    tmp_mcp_tok: str,
+) -> None:
+    specs = [
+        (
+            "Discovery Management",
+            [(f"/admin/ediscovery/{cfg.admin_user}/items", "GET", None, 200), ("/admin/litigation-holds", "GET", None, 200), ("/admin/dlp-rules", "GET", None, 403), ("/admin/backups/targets", "GET", None, 403)],
+            {"list_held_items", "export_held_item", "list_litigation_holds"},
+            {"list_dlp_rules", "list_audit_events", "list_backup_targets"},
+        ),
+        (
+            "Compliance Admin",
+            [("/admin/dlp-rules", "GET", None, 200), ("/admin/moderation/settings", "GET", None, 200), ("/admin/litigation-holds", "GET", None, 200), (f"/admin/ediscovery/{cfg.admin_user}/items", "GET", None, 403), ("/admin/mailq", "GET", None, 403)],
+            {"list_dlp_rules", "set_moderation_settings", "list_litigation_holds"},
+            {"list_held_items", "export_held_item", "list_audit_events", "mailq"},
+        ),
+        (
+            "Audit Reader",
+            [("/admin/audit", "GET", None, 200), ("/admin/audit/verify", "GET", None, 200), ("/admin/audit/settings", "PUT", {"retention_days": 30}, 403), (f"/admin/ediscovery/{cfg.admin_user}/items", "GET", None, 403)],
+            {"list_audit_events", "verify_audit_chain"},
+            {"set_audit_retention", "list_held_items", "list_backup_targets"},
+        ),
+        (
+            "Queue Operator",
+            [("/admin/mailq", "GET", None, 200), ("/admin/tasq/status", "GET", None, 200), ("/admin/backups/targets", "GET", None, 403), ("/admin/audit", "GET", None, 403)],
+            {"mailq", "taskq_status"},
+            {"status", "list_backup_targets", "list_held_items"},
+        ),
+        (
+            "Quarantine Operator",
+            [("/admin/ui/avquarantine", "GET", None, 200), ("/admin/ui/spam-history", "GET", None, 200), ("/admin/mailq", "GET", None, 403), ("/admin/backups/targets", "GET", None, 403)],
+            {"list_av_quarantine", "release_quarantine", "list_user_quarantine", "spam_history"},
+            {"set_antispam", "mailq", "list_backup_targets"},
+        ),
+        (
+            "Backup Operator",
+            [("/admin/backups/targets", "GET", None, 200), ("/admin/backups/policies", "GET", None, 200), ("/admin/audit", "GET", None, 403), ("/admin/mailq", "GET", None, 403)],
+            {"list_backup_targets", "create_backup_policy", "backup_db"},
+            {"ensure_schema", "list_audit_events", "mailq"},
+        ),
+    ]
+    for role_name, http_checks, want_tools, hide_tools in specs:
+        rid = role_map.get(role_name, 0)
+        if rid <= 0:
+            record(f"RBAC_builtin_{role_name}", False, "role missing")
+            continue
+        ok_show, role_obj = mcp_tool_json(cfg, sys_tok, sys_sid, 191, "show_role", {"id": rid})
+        orig_uids = list(role_obj.get("UserIDs") or []) if ok_show and isinstance(role_obj, dict) else []
+        try:
+            new_uids = orig_uids if tmp_uid in orig_uids else orig_uids + [tmp_uid]
+            mcp_tool_json(cfg, sys_tok, sys_sid, 192, "update_role", {
+                "id": rid,
+                "name": role_name,
+                "description": str(role_obj.get("Description") or ""),
+                "permissions": [{"name": str(p.get("name")), "params": str(p.get("params") or "")} for p in (role_obj.get("Permissions") or [])],
+                "user_ids": new_uids,
+            })
+            op_r, cj_r = build_opener(cfg.insecure)
+            st_log, _, _ = http_json(op_r, cfg.admin_url, "/admin/login", "POST", payload={"login": tmp_email, "password": tmp_pass})
+            h_r = _admin_csrf_hdr(cj_r)
+            http_ok = st_log == 200
+            http_details: list[str] = [f"login={st_log}"]
+            for path, method, payload, want_st in http_checks:
+                got_st, _, _ = http_json(op_r, cfg.admin_url, path, method, payload=payload, headers=h_r if method != "GET" else None)
+                http_details.append(f"{method} {path}={got_st}(want {want_st})")
+                if got_st != want_st:
+                    http_ok = False
+            role_sid = mcp_init_session(cfg, tmp_mcp_tok, f"rbac_{role_name.replace(' ', '_')}")
+            visible = _mcp_tool_names(cfg, tmp_mcp_tok, role_sid)
+            mcp_ok = bool(role_sid) and want_tools.issubset(visible) and hide_tools.isdisjoint(visible)
+            record(
+                f"RBAC_builtin_{role_name.replace(' ', '_')}",
+                bool(http_ok and mcp_ok),
+                f"http=[{', '.join(http_details)}] missing={sorted(want_tools - visible)} leaked={sorted(hide_tools & visible)}",
+            )
+        finally:
+            mcp_tool_json(cfg, sys_tok, sys_sid, 193, "update_role", {
+                "id": rid,
+                "name": role_name,
+                "description": str(role_obj.get("Description") or "") if isinstance(role_obj, dict) else "",
+                "permissions": [{"name": str(p.get("name")), "params": str(p.get("params") or "")} for p in (role_obj.get("Permissions") or [])] if isinstance(role_obj, dict) else [],
+                "user_ids": orig_uids,
+            })
+
+
+def verify_mcp_rbac_fine_grained(cfg: AdminMCPConfig, hdrs: dict[str, str], token: str, sid: str, dom_name: str) -> None:
+    expected_perms = {
+        "SystemAdmin", "SystemAdminRO", "OrgAdmin", "DomainAdmin", "DomainAdminRO",
+        "DomainPurge", "ResetPasswd", "DiscoveryManagement", "ComplianceAdmin",
+        "AuditReader", "QueueOperator", "QuarantineOperator", "BackupOperator",
+        "ApplicationImpersonation",
+    }
+    ok_perms, perms_obj = mcp_tool_json(cfg, token, sid, 180, "list_role_permissions")
+    got_perms = {str(p.get("name")) for p in (perms_obj if isinstance(perms_obj, list) else []) if isinstance(p, dict)}
+    st_rp, _, b_rp = http_json(cfg.opener, cfg.admin_url, "/admin/roles/permissions", headers=hdrs)
+    rest_perms = {str(p.get("name")) for p in (json.loads(b_rp) if st_rp == 200 and b_rp else []) if isinstance(p, dict)}
+    record(
+        "RBAC_14_permissions_catalog",
+        bool(ok_perms and st_rp == 200 and expected_perms.issubset(got_perms) and expected_perms.issubset(rest_perms)),
+        f"mcp={len(got_perms)} rest={len(rest_perms)} missing={sorted(expected_perms - got_perms)}",
+    )
+
+    builtin_names = {
+        "Discovery Management", "Compliance Admin", "Audit Reader",
+        "Queue Operator", "Quarantine Operator", "Backup Operator",
+    }
+    ok_roles, roles_obj = mcp_tool_json(cfg, token, sid, 181, "list_roles")
+    role_map = {str(r.get("Name")): int(r.get("ID") or 0) for r in (roles_obj if isinstance(roles_obj, list) else []) if isinstance(r, dict)}
+    record(
+        "RBAC_builtin_roles_present",
+        bool(ok_roles and builtin_names.issubset(role_map.keys())),
+        f"missing={sorted(builtin_names - set(role_map.keys()))}",
+    )
+    if not dom_name:
+        return
+
+    tmp_email = f"e2erbac-{uuid.uuid4().hex[:8]}@{dom_name}"
+    tmp_pass = "TempRbac!2345"
+    created_user = False
+    ro_role_id = 0
+    tmp_tok_id = 0
+    try:
+        ok_cu, _ = mcp_tool_json(cfg, token, sid, 182, "create_user", {
+            "email": tmp_email, "password": tmp_pass, "displayname": "E2E RBAC Operator",
+        })
+        ok_su, su_obj = mcp_tool_json(cfg, token, sid, 183, "show_user", {"email": tmp_email})
+        tmp_uid = int(su_obj.get("ID", su_obj.get("id", 0)) or 0) if ok_su and isinstance(su_obj, dict) else 0
+        created_user = bool(ok_cu and tmp_uid > 0)
+        if not created_user:
+            record("RBAC_fine_grained_setup", False, f"ok_cu={ok_cu} uid={tmp_uid}")
+            return
+
+        ro_name = f"E2E_SysRO_{uuid.uuid4().hex[:6]}"
+        ok_ro, ro_obj = mcp_tool_json(cfg, token, sid, 184, "create_role", {
+            "name": ro_name,
+            "description": "e2e temp SystemAdminRO",
+            "permissions": [{"name": "SystemAdminRO"}],
+            "user_ids": [tmp_uid],
+        })
+        ro_role_id = int(ro_obj.get("id", 0) or 0) if ok_ro and isinstance(ro_obj, dict) else 0
+
+        st_mt, _, b_mt = http_json(
+            cfg.opener, cfg.admin_url, "/admin/mcp-tokens", "POST",
+            payload={"name": f"E2ERBAC_{uuid.uuid4().hex[:6]}", "scope": "read_write", "user": tmp_email, "expires_days": 1},
+            headers=hdrs,
+        )
+        mt_obj = json.loads(b_mt) if st_mt in (200, 201) and b_mt else {}
+        tmp_mcp_tok = str(mt_obj.get("token") or "")
+        tmp_tok_id = int((mt_obj.get("info") or {}).get("id") or 0)
+
+        if ro_role_id > 0 and tmp_mcp_tok:
+            op_ro, _ = build_opener(cfg.insecure)
+            st_rol, _, _ = http_json(op_ro, cfg.admin_url, "/admin/login", "POST", payload={"login": tmp_email, "password": tmp_pass})
+            st_ed1, _, _ = http_json(op_ro, cfg.admin_url, f"/admin/ediscovery/{cfg.admin_user}/items")
+            st_ed2, _, _ = http_json(op_ro, cfg.admin_url, f"/admin/ui/litigation-holds/ediscovery?email={cfg.admin_user}")
+            ro_sid = mcp_init_session(cfg, tmp_mcp_tok, "rbac_sysro")
+            ro_vis = _mcp_tool_names(cfg, tmp_mcp_tok, ro_sid)
+            record(
+                "RBAC_SystemAdminRO_denied_eDiscovery",
+                bool(st_rol == 200 and st_ed1 == 403 and st_ed2 == 403 and "list_held_items" not in ro_vis and "export_held_item" not in ro_vis),
+                f"login={st_rol} api={st_ed1} ui={st_ed2} vis_held={'list_held_items' in ro_vis}",
+            )
+            mcp_tool_json(cfg, token, sid, 185, "delete_role", {"id": ro_role_id})
+            ro_role_id = 0
+
+        if tmp_mcp_tok:
+            _verify_rbac_role_slice(cfg, hdrs, token, sid, dom_name, role_map, tmp_email, tmp_pass, tmp_uid, tmp_mcp_tok)
+    finally:
+        if ro_role_id > 0:
+            mcp_tool_json(cfg, token, sid, 198, "delete_role", {"id": ro_role_id})
+        if tmp_tok_id > 0:
+            http_json(cfg.opener, cfg.admin_url, f"/admin/mcp-tokens/{tmp_tok_id}", "DELETE", headers=hdrs)
+        if created_user:
+            mcp_tool_json(cfg, token, sid, 199, "delete_user", {"email": tmp_email, "delete_files": True})
+
+
 def run_admin_mcp_lifecycle(cfg: AdminMCPConfig) -> None:
     hdrs = admin_login(cfg)
     if hdrs is None:
@@ -1105,6 +1298,8 @@ def run_admin_mcp_lifecycle(cfg: AdminMCPConfig) -> None:
                     verify_mcp_contacts_export_import(cfg, raw_tok, sid)
                     verify_mcp_public_folders(cfg, raw_tok, sid)
                     verify_mcp_calendar_sharing(cfg, hdrs, raw_tok, sid)
+                    dom_name = first_domain_name(cfg, raw_tok, sid)
+                    verify_mcp_rbac_fine_grained(cfg, hdrs, raw_tok, sid, dom_name)
     finally:
         cleanup_tokens(cfg, hdrs, created)
         st_out, _, _ = http_json(cfg.opener, cfg.admin_url, "/admin/logout", "POST", payload={}, headers=hdrs)

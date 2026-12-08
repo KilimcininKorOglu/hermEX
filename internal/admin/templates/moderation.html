@@ -58,7 +58,7 @@
 </tbody>
 </table>
 
-{{if .IsSystemAdmin}}
+{{if .CanEditSettings}}
 <form class="create-form" hx-post="/admin/ui/moderation/settings" hx-target="#moderation-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <label>{{t "moderation.expireHoursLabel"}} <input type="number" min="0" max="8760" name="default_expire_hours" value="{{.ExpireHours}}"></label>
 <button type="submit">{{t "moderation.saveSettings"}}</button>

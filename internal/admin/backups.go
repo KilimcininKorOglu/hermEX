@@ -13,25 +13,29 @@ import (
 	"hermex/internal/directory"
 )
 
+func (s *Server) requireBackupCap(next http.HandlerFunc) http.HandlerFunc {
+	return s.requireMethodCap(s.canReadBackups, s.canOperateBackups, next)
+}
+
 func (s *Server) registerBackupRoutes(mux *http.ServeMux) {
-	mux.Handle("GET /admin/backups/targets", s.protect(s.requireSystem(s.handleListBackupTargets)))
-	mux.Handle("POST /admin/backups/targets", s.protect(s.requireSystem(s.handleCreateBackupTarget)))
-	mux.Handle("GET /admin/backups/targets/{id}", s.protect(s.requireSystem(s.handleGetBackupTarget)))
-	mux.Handle("PUT /admin/backups/targets/{id}", s.protect(s.requireSystem(s.handleUpdateBackupTarget)))
-	mux.Handle("DELETE /admin/backups/targets/{id}", s.protect(s.requireSystem(s.handleDeleteBackupTarget)))
-	mux.Handle("POST /admin/backups/targets/{id}/test", s.protect(s.requireSystem(s.handleTestBackupTarget)))
-	mux.Handle("GET /admin/backups/targets/{id}/objects", s.protect(s.requireSystem(s.handleListBackupObjects)))
-	mux.Handle("DELETE /admin/backups/targets/{id}/objects", s.protect(s.requireSystem(s.handleDeleteBackupObject)))
+	mux.Handle("GET /admin/backups/targets", s.protect(s.requireBackupCap(s.handleListBackupTargets)))
+	mux.Handle("POST /admin/backups/targets", s.protect(s.requireBackupCap(s.handleCreateBackupTarget)))
+	mux.Handle("GET /admin/backups/targets/{id}", s.protect(s.requireBackupCap(s.handleGetBackupTarget)))
+	mux.Handle("PUT /admin/backups/targets/{id}", s.protect(s.requireBackupCap(s.handleUpdateBackupTarget)))
+	mux.Handle("DELETE /admin/backups/targets/{id}", s.protect(s.requireBackupCap(s.handleDeleteBackupTarget)))
+	mux.Handle("POST /admin/backups/targets/{id}/test", s.protect(s.requireBackupCap(s.handleTestBackupTarget)))
+	mux.Handle("GET /admin/backups/targets/{id}/objects", s.protect(s.requireBackupCap(s.handleListBackupObjects)))
+	mux.Handle("DELETE /admin/backups/targets/{id}/objects", s.protect(s.requireBackupCap(s.handleDeleteBackupObject)))
 
-	mux.Handle("GET /admin/backups/policies", s.protect(s.requireSystem(s.handleListBackupPolicies)))
-	mux.Handle("POST /admin/backups/policies", s.protect(s.requireSystem(s.handleCreateBackupPolicy)))
-	mux.Handle("GET /admin/backups/policies/{id}", s.protect(s.requireSystem(s.handleGetBackupPolicy)))
-	mux.Handle("PUT /admin/backups/policies/{id}", s.protect(s.requireSystem(s.handleUpdateBackupPolicy)))
-	mux.Handle("DELETE /admin/backups/policies/{id}", s.protect(s.requireSystem(s.handleDeleteBackupPolicy)))
-	mux.Handle("POST /admin/backups/policies/{id}/run", s.protect(s.requireSystem(s.handleRunBackupPolicy)))
+	mux.Handle("GET /admin/backups/policies", s.protect(s.requireBackupCap(s.handleListBackupPolicies)))
+	mux.Handle("POST /admin/backups/policies", s.protect(s.requireBackupCap(s.handleCreateBackupPolicy)))
+	mux.Handle("GET /admin/backups/policies/{id}", s.protect(s.requireBackupCap(s.handleGetBackupPolicy)))
+	mux.Handle("PUT /admin/backups/policies/{id}", s.protect(s.requireBackupCap(s.handleUpdateBackupPolicy)))
+	mux.Handle("DELETE /admin/backups/policies/{id}", s.protect(s.requireBackupCap(s.handleDeleteBackupPolicy)))
+	mux.Handle("POST /admin/backups/policies/{id}/run", s.protect(s.requireBackupCap(s.handleRunBackupPolicy)))
 
-	mux.Handle("GET /admin/backups/runs", s.protect(s.requireSystem(s.handleListBackupRuns)))
-	mux.Handle("POST /admin/backups/runs/{id}/verify", s.protect(s.requireSystem(s.handleVerifyBackupRun)))
+	mux.Handle("GET /admin/backups/runs", s.protect(s.requireBackupCap(s.handleListBackupRuns)))
+	mux.Handle("POST /admin/backups/runs/{id}/verify", s.protect(s.requireBackupCap(s.handleVerifyBackupRun)))
 
 	s.registerBackupUIRoutes(mux)
 }

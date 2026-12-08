@@ -21,6 +21,13 @@ const (
 	PermDomainAdminRO = "DomainAdminRO"
 	PermDomainPurge   = "DomainPurge"
 	PermResetPasswd   = "ResetPasswd"
+	// Fine-grained separation-of-duties operator permissions (unscoped).
+	PermDiscoveryManagement = "DiscoveryManagement"
+	PermComplianceAdmin     = "ComplianceAdmin"
+	PermAuditReader         = "AuditReader"
+	PermQueueOperator       = "QueueOperator"
+	PermQuarantineOperator  = "QuarantineOperator"
+	PermBackupOperator      = "BackupOperator"
 	// PermImpersonation lets a service account act as any mailbox of the scoped
 	// domains over EWS ExchangeImpersonation, Exchange's ApplicationImpersonation
 	// role. It is no admin-panel authority.
@@ -60,7 +67,9 @@ type RoleDetail struct {
 // whether the name is known at all.
 func permScoped(name string) (scoped, known bool) {
 	switch name {
-	case PermSystemAdmin, PermSystemAdminRO, PermDomainPurge, PermResetPasswd:
+	case PermSystemAdmin, PermSystemAdminRO, PermDomainPurge, PermResetPasswd,
+		PermDiscoveryManagement, PermComplianceAdmin, PermAuditReader,
+		PermQueueOperator, PermQuarantineOperator, PermBackupOperator:
 		return false, true
 	case PermOrgAdmin, PermDomainAdmin, PermDomainAdminRO, PermImpersonation:
 		return true, true

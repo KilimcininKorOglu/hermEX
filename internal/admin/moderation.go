@@ -25,7 +25,7 @@ type moderationItemView struct {
 }
 
 func (s *Server) handleListModeration(w http.ResponseWriter, r *http.Request) {
-	sc, err := s.callerRuleScopes(claimsOf(r).UserID)
+	sc, err := s.callerComplianceScopes(claimsOf(r).UserID, false)
 	if err != nil {
 		s.fail(w, "could not resolve moderation scopes", err, http.StatusInternalServerError)
 		return
@@ -51,7 +51,7 @@ func (s *Server) handleGetModeration(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	sc, err := s.callerRuleScopes(claimsOf(r).UserID)
+	sc, err := s.callerComplianceScopes(claimsOf(r).UserID, false)
 	if err != nil {
 		s.fail(w, "could not resolve moderation scopes", err, http.StatusInternalServerError)
 		return
@@ -92,7 +92,7 @@ func (s *Server) handleDecideModerationAPI(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	cl := claimsOf(r)
-	sc, err := s.callerRuleScopes(cl.UserID)
+	sc, err := s.callerComplianceScopes(cl.UserID, false)
 	if err != nil {
 		s.fail(w, "could not resolve moderation scopes", err, http.StatusInternalServerError)
 		return
@@ -186,7 +186,7 @@ func (s *Server) handleSetModerationSettings(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handleUIModeration(w http.ResponseWriter, r *http.Request) {
-	cl, sc, ok := s.uiScopedRulePage(w, r)
+	cl, sc, ok := s.uiComplianceRulePage(w, r, false)
 	if !ok {
 		return
 	}
@@ -198,7 +198,7 @@ func (s *Server) handleUIModeration(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUIModerationDetail(w http.ResponseWriter, r *http.Request) {
-	cl, sc, ok := s.uiScopedRulePage(w, r)
+	cl, sc, ok := s.uiComplianceRulePage(w, r, false)
 	if !ok {
 		return
 	}
@@ -240,7 +240,7 @@ func (s *Server) handleUIRejectModeration(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleUIDecideModeration(w http.ResponseWriter, r *http.Request, approve bool) {
-	cl, sc, ok := s.uiScopedRuleAction(w, r)
+	cl, sc, ok := s.uiComplianceRuleAction(w, r, false)
 	if !ok {
 		return
 	}
@@ -277,12 +277,12 @@ func (s *Server) handleUIDecideModeration(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleUISaveModerationSettings(w http.ResponseWriter, r *http.Request) {
-	cl, ok := s.uiAuthorized(w, r)
+	cl, ok := s.uiRequireCapAction(s.canWriteComplianceSystem, w, r)
 	if !ok {
 		return
 	}
 	hours, err := strconv.Atoi(strings.TrimSpace(r.FormValue("default_expire_hours")))
-	sc, sErr := s.callerRuleScopes(cl.UserID)
+	sc, sErr := s.callerComplianceScopes(cl.UserID, false)
 	if sErr != nil {
 		s.fail(w, "server error", sErr, http.StatusInternalServerError)
 		return
@@ -303,6 +303,7 @@ func (s *Server) moderationPageData(r *http.Request, userID int64, sc ruleAccess
 	data := map[string]any{
 		"Nav": "moderation", "CSRF": csrfCookieValue(r), "Notice": notice,
 		"FilterStatus": status, "IsSystemAdmin": s.isSystemAdmin(userID),
+		"CanEditSettings": s.canWriteComplianceSystem(userID),
 	}
 	queryStatus := status
 	if status == "all" {

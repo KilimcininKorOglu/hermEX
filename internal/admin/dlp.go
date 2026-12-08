@@ -47,7 +47,7 @@ func (r adminDLPDomainResolver) ResolveDomain(domain string) (int64, int64, bool
 }
 
 func (s *Server) handleListDLPRules(w http.ResponseWriter, r *http.Request) {
-	sc, err := s.callerRuleScopes(claimsOf(r).UserID)
+	sc, err := s.callerComplianceScopes(claimsOf(r).UserID, false)
 	if err != nil {
 		s.fail(w, "could not resolve dlp scopes", err, http.StatusInternalServerError)
 		return
@@ -72,7 +72,7 @@ func (s *Server) handleGetDLPRule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	sc, err := s.callerRuleScopes(claimsOf(r).UserID)
+	sc, err := s.callerComplianceScopes(claimsOf(r).UserID, false)
 	if err != nil {
 		s.fail(w, "could not resolve dlp scopes", err, http.StatusInternalServerError)
 		return
@@ -95,7 +95,7 @@ func (s *Server) handleGetDLPRule(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCreateDLPRule(w http.ResponseWriter, r *http.Request) {
 	cl := claimsOf(r)
-	sc, err := s.callerRuleScopes(cl.UserID)
+	sc, err := s.callerComplianceScopes(cl.UserID, false)
 	if err != nil {
 		s.fail(w, "could not resolve dlp scopes", err, http.StatusInternalServerError)
 		return
@@ -194,7 +194,7 @@ func (s *Server) handleDeleteDLPRule(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) loadEditableDLPRule(w http.ResponseWriter, userID, id int64) (ruleAccessScopes, directory.DLPRule, bool) {
-	sc, err := s.callerRuleScopes(userID)
+	sc, err := s.callerComplianceScopes(userID, false)
 	if err != nil {
 		s.fail(w, "could not resolve dlp scopes", err, http.StatusInternalServerError)
 		return ruleAccessScopes{}, directory.DLPRule{}, false
@@ -216,7 +216,7 @@ func (s *Server) loadEditableDLPRule(w http.ResponseWriter, userID, id int64) (r
 }
 
 func (s *Server) handleTestDLPRules(w http.ResponseWriter, r *http.Request) {
-	sc, err := s.callerRuleScopes(claimsOf(r).UserID)
+	sc, err := s.callerComplianceScopes(claimsOf(r).UserID, false)
 	if err != nil {
 		s.fail(w, "could not resolve dlp scopes", err, http.StatusInternalServerError)
 		return
@@ -270,7 +270,7 @@ func filterEnabledDLPRules(rules []directory.DLPRule) []directory.DLPRule {
 }
 
 func (s *Server) handleListDLPIncidents(w http.ResponseWriter, r *http.Request) {
-	sc, err := s.callerRuleScopes(claimsOf(r).UserID)
+	sc, err := s.callerComplianceScopes(claimsOf(r).UserID, false)
 	if err != nil {
 		s.fail(w, "could not resolve dlp scopes", err, http.StatusInternalServerError)
 		return
@@ -308,7 +308,7 @@ func (s *Server) handleGetDLPIncident(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	sc, err := s.callerRuleScopes(claimsOf(r).UserID)
+	sc, err := s.callerComplianceScopes(claimsOf(r).UserID, false)
 	if err != nil {
 		s.fail(w, "could not resolve dlp scopes", err, http.StatusInternalServerError)
 		return
@@ -367,7 +367,7 @@ func (s *Server) handlePurgeDLPIncidents(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleUIDLP(w http.ResponseWriter, r *http.Request) {
-	cl, sc, ok := s.uiScopedRulePage(w, r)
+	cl, sc, ok := s.uiComplianceRulePage(w, r, false)
 	if !ok {
 		return
 	}
@@ -375,7 +375,7 @@ func (s *Server) handleUIDLP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUICreateDLPRule(w http.ResponseWriter, r *http.Request) {
-	cl, sc, ok := s.uiScopedRuleAction(w, r)
+	cl, sc, ok := s.uiComplianceRuleAction(w, r, false)
 	if !ok {
 		return
 	}
@@ -445,7 +445,7 @@ func splitNonEmptyLines(raw string) []string {
 }
 
 func (s *Server) handleUIToggleDLPRule(w http.ResponseWriter, r *http.Request) {
-	cl, sc, ok := s.uiScopedRuleAction(w, r)
+	cl, sc, ok := s.uiComplianceRuleAction(w, r, false)
 	if !ok {
 		return
 	}
@@ -472,7 +472,7 @@ func (s *Server) handleUIToggleDLPRule(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUIDeleteDLPRule(w http.ResponseWriter, r *http.Request) {
-	cl, sc, ok := s.uiScopedRuleAction(w, r)
+	cl, sc, ok := s.uiComplianceRuleAction(w, r, false)
 	if !ok {
 		return
 	}

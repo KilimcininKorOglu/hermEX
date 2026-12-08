@@ -162,3 +162,38 @@ func TestUIRolesReadOnlyViewButNotEdit(t *testing.T) {
 		t.Errorf("a read-only admin changed the roles: %+v", d.namedRoles)
 	}
 }
+
+// TestUIFineGrainedCapabilitiesRenderAndSave proves all six fine-grained
+// capabilities render in the role editor and round-trip cleanly on save.
+func TestUIFineGrainedCapabilitiesRenderAndSave(t *testing.T) {
+	caps := []string{
+		directory.PermDiscoveryManagement,
+		directory.PermComplianceAdmin,
+		directory.PermAuditReader,
+		directory.PermQueueOperator,
+		directory.PermQuarantineOperator,
+		directory.PermBackupOperator,
+	}
+	d := systemAdminDir()
+	d.namedRoles = map[int64]directory.RoleDetail{
+		1: roleDetail(1, "FineGrained", "", []directory.Permission{{Name: directory.PermAuditReader}}, nil),
+	}
+	ts := adminServer(t, d)
+	session, csrf := loginCookies(t, ts)
+
+	body := wantBody(t, authedGET(t, ts, "/admin/ui/roles/1", session), http.StatusOK, "fine-grained role editor")
+	for _, capName := range caps {
+		wantContains(t, body, `value="`+capName+`"`, "role editor checkbox "+capName)
+	}
+	wantContains(t, body, `value="AuditReader" checked`, "AuditReader pre-checked")
+
+	form := url.Values{"name": {"FineGrained"}, "cap": caps}
+	saveBody := wantBody(t, htmxPUT(t, ts, "/admin/ui/roles/1", session, csrf, form), http.StatusOK, "fine-grained role save")
+	wantContains(t, saveBody, "Saved", "save confirmation")
+	got := d.namedRoles[1]
+	for _, capName := range caps {
+		if !hasPerm(got.Permissions, capName, "") {
+			t.Errorf("missing saved capability %q in %+v", capName, got.Permissions)
+		}
+	}
+}

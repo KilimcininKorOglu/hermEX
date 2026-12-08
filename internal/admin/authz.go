@@ -46,6 +46,100 @@ func (s *Server) isSystemReadAdmin(userID int64) bool {
 		hasPerm(perms, directory.PermSystemAdminRO, "")
 }
 
+func (s *Server) hasNamedPerm(userID int64, name string) bool {
+	return hasPerm(s.adminPerms(userID), name, "")
+}
+
+// hasDiscoveryAccess reports whether a user may search or export preserved
+// eDiscovery mailbox items. Read-only roles, general domain/org admins, and
+// non-discovery ComplianceAdmin callers are excluded for separation of duties.
+func (s *Server) hasDiscoveryAccess(userID int64) bool {
+	perms := s.adminPerms(userID)
+	return hasPerm(perms, directory.PermSystemAdmin, "") ||
+		hasPerm(perms, directory.PermDiscoveryManagement, "")
+}
+
+func (s *Server) canReadComplianceSystem(userID int64) bool {
+	return s.isSystemReadAdmin(userID) || s.hasNamedPerm(userID, directory.PermComplianceAdmin)
+}
+
+func (s *Server) canWriteComplianceSystem(userID int64) bool {
+	return s.isSystemAdmin(userID) || s.hasNamedPerm(userID, directory.PermComplianceAdmin)
+}
+
+func (s *Server) canVerifyAudit(userID int64) bool {
+	return s.isSystemReadAdmin(userID) || s.hasNamedPerm(userID, directory.PermAuditReader)
+}
+
+func (s *Server) canReadQueue(userID int64) bool {
+	return s.isSystemReadAdmin(userID) || s.hasNamedPerm(userID, directory.PermQueueOperator)
+}
+
+func (s *Server) canOperateQueue(userID int64) bool {
+	return s.isSystemAdmin(userID) || s.hasNamedPerm(userID, directory.PermQueueOperator)
+}
+
+func (s *Server) canReadQuarantine(userID int64) bool {
+	return s.isSystemReadAdmin(userID) || s.hasNamedPerm(userID, directory.PermQuarantineOperator)
+}
+
+func (s *Server) canOperateQuarantine(userID int64) bool {
+	return s.isSystemAdmin(userID) || s.hasNamedPerm(userID, directory.PermQuarantineOperator)
+}
+
+func (s *Server) canReadBackups(userID int64) bool {
+	return s.isSystemReadAdmin(userID) || s.hasNamedPerm(userID, directory.PermBackupOperator)
+}
+
+func (s *Server) canOperateBackups(userID int64) bool {
+	return s.isSystemAdmin(userID) || s.hasNamedPerm(userID, directory.PermBackupOperator)
+}
+
+func (s *Server) requireMethodCap(readFn, writeFn func(int64) bool, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		uid := claimsOf(r).UserID
+		allowed := writeFn(uid)
+		if isReadMethod(r.Method) {
+			allowed = readFn(uid)
+		}
+		if !allowed {
+			http.Error(w, "forbidden: insufficient privileges", http.StatusForbidden)
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (s *Server) uiRequireCapPage(checkFn func(int64) bool, w http.ResponseWriter, r *http.Request) (claims, bool) {
+	cl, ok := s.uiClaims(r)
+	if !ok {
+		http.Redirect(w, r, "/admin/ui/login", http.StatusSeeOther)
+		return claims{}, false
+	}
+	if !checkFn(cl.UserID) {
+		http.Error(w, "forbidden: insufficient privileges", http.StatusForbidden)
+		return claims{}, false
+	}
+	return cl, true
+}
+
+func (s *Server) uiRequireCapAction(checkFn func(int64) bool, w http.ResponseWriter, r *http.Request) (claims, bool) {
+	cl, ok := s.uiClaims(r)
+	if !ok {
+		http.Error(w, "session expired", http.StatusUnauthorized)
+		return claims{}, false
+	}
+	if !validCSRF(r) {
+		http.Error(w, "missing or invalid CSRF token", http.StatusForbidden)
+		return claims{}, false
+	}
+	if !checkFn(cl.UserID) {
+		http.Error(w, "forbidden: insufficient privileges", http.StatusForbidden)
+		return claims{}, false
+	}
+	return cl, true
+}
+
 // isReadMethod reports whether an HTTP method only reads state, so a read-only
 // administrator may perform it.
 func isReadMethod(m string) bool {
@@ -305,6 +399,67 @@ func (s *Server) callerRuleScopes(userID int64) (ruleAccessScopes, error) {
 		return ruleAccessScopes{}, err
 	}
 	return sc, nil
+}
+
+func (s *Server) callerComplianceScopes(userID int64, includeDiscovery bool) (ruleAccessScopes, error) {
+	sc, err := s.callerRuleScopes(userID)
+	if err != nil {
+		return ruleAccessScopes{}, err
+	}
+	perms := s.adminPerms(userID)
+	if hasPerm(perms, directory.PermComplianceAdmin, "") ||
+		(includeDiscovery && hasPerm(perms, directory.PermDiscoveryManagement, "")) {
+		sc.allRead = true
+		sc.allWrite = true
+	}
+	return sc, nil
+}
+
+func (s *Server) callerAuditScopes(userID int64) (ruleAccessScopes, error) {
+	sc, err := s.callerRuleScopes(userID)
+	if err != nil {
+		return ruleAccessScopes{}, err
+	}
+	if s.hasNamedPerm(userID, directory.PermAuditReader) {
+		sc.allRead = true
+	}
+	return sc, nil
+}
+
+func (s *Server) uiComplianceRulePage(w http.ResponseWriter, r *http.Request, includeDiscovery bool) (claims, ruleAccessScopes, bool) {
+	cl, authed := s.uiClaims(r)
+	if !authed {
+		http.Redirect(w, r, "/admin/ui/login", http.StatusSeeOther)
+		return claims{}, ruleAccessScopes{}, false
+	}
+	sc, err := s.callerComplianceScopes(cl.UserID, includeDiscovery)
+	if err != nil {
+		s.fail(w, "server error", err, http.StatusInternalServerError)
+		return claims{}, ruleAccessScopes{}, false
+	}
+	if !sc.hasAnyRead() {
+		http.Error(w, "forbidden: requires a domain, organization, or compliance administrator", http.StatusForbidden)
+		return claims{}, ruleAccessScopes{}, false
+	}
+	return cl, sc, true
+}
+
+func (s *Server) uiComplianceRuleAction(w http.ResponseWriter, r *http.Request, includeDiscovery bool) (claims, ruleAccessScopes, bool) {
+	cl, authed := s.uiClaims(r)
+	if !authed {
+		http.Error(w, "session expired", http.StatusUnauthorized)
+		return claims{}, ruleAccessScopes{}, false
+	}
+	if !validCSRF(r) {
+		http.Error(w, "missing or invalid CSRF token", http.StatusForbidden)
+		return claims{}, ruleAccessScopes{}, false
+	}
+	sc, err := s.callerComplianceScopes(cl.UserID, includeDiscovery)
+	if err != nil {
+		s.fail(w, "server error", err, http.StatusInternalServerError)
+		return claims{}, ruleAccessScopes{}, false
+	}
+	return cl, sc, true
 }
 
 func (s *Server) collectOrgRuleScopes(perms []directory.Permission, sc *ruleAccessScopes) error {

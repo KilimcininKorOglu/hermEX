@@ -22,11 +22,13 @@
 <td class="nowrap">{{template "when" .Enqueued}}{{if .NextAttempt.ISO}}<small>{{t "mailq.nextRetry"}} {{template "when" .NextAttempt}}</small>{{end}}</td>
 <td><small>{{.LastError}}</small></td>
 <td class="actions">
+{{if $.CanOperate}}
 <form hx-post="/admin/ui/mailq/retry" hx-target="#mailq-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
 <input type="hidden" name="id" value="{{.ID}}"><button type="submit" class="secondary">{{t "mailq.flush"}}</button></form>
 <form hx-post="/admin/ui/mailq/delete" hx-target="#mailq-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'
       hx-confirm="{{t "mailq.confirmDelete" .Recipient}}">
 <input type="hidden" name="id" value="{{.ID}}"><button type="submit" class="danger">{{t "mailq.delete"}}</button></form>
+{{end}}
 </td>
 </tr>
 {{else}}<tr><td colspan="5" class="empty">{{t "mailq.empty"}}</td></tr>

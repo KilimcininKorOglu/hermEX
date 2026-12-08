@@ -9,10 +9,12 @@
 {{template "card-head" (dict "Icon" "lock" "Title" "litigationHolds.holdsTitle" "Desc" "litigationHolds.holdsDesc")}}
 {{template "litigation-holds-panel" .}}
 </section>
+{{if .CanEDiscovery}}
 <section class="card">
 {{template "card-head" (dict "Icon" "search" "Title" "litigationHolds.ediscoveryTitle" "Desc" "litigationHolds.ediscoveryDesc")}}
 {{template "ediscovery-panel" .}}
 </section>
+{{end}}
 </div>
 </main>
 </div>

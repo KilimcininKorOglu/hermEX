@@ -36,18 +36,18 @@ func (s *Server) registerBackupUIRoutes(mux *http.ServeMux) {
 }
 
 func (s *Server) handleUIBackups(w http.ResponseWriter, r *http.Request) {
-	if !s.uiRequireSystemPage(w, r) {
+	cl, ok := s.uiRequireCapPage(s.canReadBackups, w, r)
+	if !ok {
 		return
 	}
-	cl, _ := s.uiClaims(r)
 	s.render(w, r, "backups.html", s.backupsPageData(r, cl, panelNotice{}, ""))
 }
 
 func (s *Server) handleUIBackupsPanel(w http.ResponseWriter, r *http.Request) {
-	if !s.uiRequireSystemPage(w, r) {
+	cl, ok := s.uiRequireCapPage(s.canReadBackups, w, r)
+	if !ok {
 		return
 	}
-	cl, _ := s.uiClaims(r)
 	s.render(w, r, "backups-panel", s.backupsPageData(r, cl, panelNotice{}, ""))
 }
 
@@ -57,7 +57,7 @@ func (s *Server) backupsPageData(r *http.Request, cl claims, notice panelNotice,
 		"Nav":            "backups",
 		"CSRF":           csrfCookieValue(r),
 		"Clock":          clk,
-		"CanWrite":       s.isSystemAdmin(cl.UserID),
+		"CanWrite":       s.canOperateBackups(cl.UserID),
 		"Notice":         notice,
 		"ErrorDetail":    errDetail,
 		"TargetKinds":    []string{"s3", "sftp", "local"},
@@ -125,7 +125,7 @@ func (s *Server) renderBackupsNotice(w http.ResponseWriter, r *http.Request, cl 
 }
 
 func (s *Server) handleUICreateBackupTarget(w http.ResponseWriter, r *http.Request) {
-	cl, ok := s.uiObservabilityWrite(w, r)
+	cl, ok := s.uiRequireCapAction(s.canOperateBackups, w, r)
 	if !ok {
 		return
 	}
@@ -174,7 +174,7 @@ func buildBackupTargetFromForm(r *http.Request) directory.BackupTarget {
 }
 
 func (s *Server) handleUITestBackupTarget(w http.ResponseWriter, r *http.Request) {
-	cl, ok := s.uiObservabilityWrite(w, r)
+	cl, ok := s.uiRequireCapAction(s.canOperateBackups, w, r)
 	if !ok {
 		return
 	}
@@ -193,7 +193,7 @@ func (s *Server) handleUITestBackupTarget(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleUIDeleteBackupTarget(w http.ResponseWriter, r *http.Request) {
-	cl, ok := s.uiObservabilityWrite(w, r)
+	cl, ok := s.uiRequireCapAction(s.canOperateBackups, w, r)
 	if !ok {
 		return
 	}
@@ -215,7 +215,7 @@ func (s *Server) handleUIDeleteBackupTarget(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleUICreateBackupPolicy(w http.ResponseWriter, r *http.Request) {
-	cl, ok := s.uiObservabilityWrite(w, r)
+	cl, ok := s.uiRequireCapAction(s.canOperateBackups, w, r)
 	if !ok {
 		return
 	}
@@ -273,7 +273,7 @@ func parsePolicyIntFields(r *http.Request, pol *directory.BackupPolicy) {
 }
 
 func (s *Server) handleUIToggleBackupPolicy(w http.ResponseWriter, r *http.Request) {
-	cl, ok := s.uiObservabilityWrite(w, r)
+	cl, ok := s.uiRequireCapAction(s.canOperateBackups, w, r)
 	if !ok {
 		return
 	}
@@ -296,7 +296,7 @@ func (s *Server) handleUIToggleBackupPolicy(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleUIRunBackupPolicy(w http.ResponseWriter, r *http.Request) {
-	cl, ok := s.uiObservabilityWrite(w, r)
+	cl, ok := s.uiRequireCapAction(s.canOperateBackups, w, r)
 	if !ok {
 		return
 	}
@@ -317,7 +317,7 @@ func (s *Server) handleUIRunBackupPolicy(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleUIDeleteBackupPolicy(w http.ResponseWriter, r *http.Request) {
-	cl, ok := s.uiObservabilityWrite(w, r)
+	cl, ok := s.uiRequireCapAction(s.canOperateBackups, w, r)
 	if !ok {
 		return
 	}
@@ -335,7 +335,7 @@ func (s *Server) handleUIDeleteBackupPolicy(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleUIVerifyBackupRun(w http.ResponseWriter, r *http.Request) {
-	cl, ok := s.uiObservabilityWrite(w, r)
+	cl, ok := s.uiRequireCapAction(s.canOperateBackups, w, r)
 	if !ok {
 		return
 	}

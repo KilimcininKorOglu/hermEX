@@ -55,12 +55,12 @@ type mcpDLPPurgeIn struct {
 }
 
 func (s *Server) registerDLPMCPTools(srv *mcp.Server, sess mcpSession) {
-	apiCallTool(s, srv, sess, tierOrgOrDomainRead, false, "list_dlp_rules",
+	apiCallTool(s, srv, sess, tierComplianceRead, false, "list_dlp_rules",
 		"List Data Loss Prevention (DLP) rules visible in caller scope",
 		func(in mcpEmptyIn) (string, string, any, error) {
 			return http.MethodGet, "/admin/dlp-rules", nil, nil
 		})
-	apiCallTool(s, srv, sess, tierOrgOrDomainRead, false, "show_dlp_rule",
+	apiCallTool(s, srv, sess, tierComplianceRead, false, "show_dlp_rule",
 		"Show one DLP rule by ID",
 		func(in mcpIDIn) (string, string, any, error) {
 			if in.ID <= 0 {
@@ -68,11 +68,11 @@ func (s *Server) registerDLPMCPTools(srv *mcp.Server, sess mcpSession) {
 			}
 			return http.MethodGet, fmt.Sprintf("/admin/dlp-rules/%d", in.ID), nil, nil
 		})
-	addMCPTool(srv, sess, tierOrgOrDomainWrite, true, "create_dlp_rule",
+	addMCPTool(srv, sess, tierComplianceWrite, true, "create_dlp_rule",
 		"Create a scoped Data Loss Prevention rule", s.mcpCreateDLPRule(sess))
-	addMCPTool(srv, sess, tierOrgOrDomainWrite, true, "update_dlp_rule",
+	addMCPTool(srv, sess, tierComplianceWrite, true, "update_dlp_rule",
 		"Update an existing DLP rule by ID", s.mcpUpdateDLPRule(sess))
-	apiCallTool(s, srv, sess, tierOrgOrDomainWrite, true, "delete_dlp_rule",
+	apiCallTool(s, srv, sess, tierComplianceWrite, true, "delete_dlp_rule",
 		"Delete a DLP rule by ID",
 		func(in mcpIDIn) (string, string, any, error) {
 			if in.ID <= 0 {
@@ -80,7 +80,7 @@ func (s *Server) registerDLPMCPTools(srv *mcp.Server, sess mcpSession) {
 			}
 			return http.MethodDelete, fmt.Sprintf("/admin/dlp-rules/%d", in.ID), nil, nil
 		})
-	apiCallTool(s, srv, sess, tierOrgOrDomainRead, false, "test_dlp",
+	apiCallTool(s, srv, sess, tierComplianceRead, false, "test_dlp",
 		"Dry-run active DLP rules against sample sender, recipients, subject, body, or raw RFC 5322 MIME",
 		func(in mcpDLPTestIn) (string, string, any, error) {
 			if len(in.Recipients) == 0 {
@@ -88,12 +88,12 @@ func (s *Server) registerDLPMCPTools(srv *mcp.Server, sess mcpSession) {
 			}
 			return http.MethodPost, "/admin/dlp-rules/test", in, nil
 		})
-	apiCallTool(s, srv, sess, tierOrgOrDomainRead, false, "list_dlp_incidents",
+	apiCallTool(s, srv, sess, tierComplianceRead, false, "list_dlp_incidents",
 		"List masked DLP incident audit records visible in caller scope",
 		func(in mcpDLPIncidentsListIn) (string, string, any, error) {
 			return http.MethodGet, buildDLPIncidentsQueryPath(in), nil, nil
 		})
-	apiCallTool(s, srv, sess, tierOrgOrDomainRead, false, "show_dlp_incident",
+	apiCallTool(s, srv, sess, tierComplianceRead, false, "show_dlp_incident",
 		"Show one masked DLP incident record by ID",
 		func(in mcpIDIn) (string, string, any, error) {
 			if in.ID <= 0 {
@@ -101,7 +101,7 @@ func (s *Server) registerDLPMCPTools(srv *mcp.Server, sess mcpSession) {
 			}
 			return http.MethodGet, fmt.Sprintf("/admin/dlp-incidents/%d", in.ID), nil, nil
 		})
-	apiCallTool(s, srv, sess, tierSystemWrite, true, "purge_dlp_incidents",
+	apiCallTool(s, srv, sess, tierComplianceSystemWrite, true, "purge_dlp_incidents",
 		"Purge DLP incident audit records older than days (system admin)",
 		func(in mcpDLPPurgeIn) (string, string, any, error) {
 			if in.Days <= 0 {

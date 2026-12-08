@@ -49,12 +49,12 @@ func (s *Server) registerTransportMCPTools(srv *mcp.Server, sess mcpSession) {
 }
 
 func (s *Server) registerTransportRuleMCPTools(srv *mcp.Server, sess mcpSession) {
-	apiCallTool(s, srv, sess, tierOrgOrDomainRead, false, "list_transport_rules",
+	apiCallTool(s, srv, sess, tierComplianceRead, false, "list_transport_rules",
 		"List transport rules visible in caller scope",
 		func(in mcpEmptyIn) (string, string, any, error) {
 			return http.MethodGet, "/admin/transport-rules", nil, nil
 		})
-	apiCallTool(s, srv, sess, tierOrgOrDomainRead, false, "show_transport_rule",
+	apiCallTool(s, srv, sess, tierComplianceRead, false, "show_transport_rule",
 		"Show details of one transport rule by ID",
 		func(in mcpIDIn) (string, string, any, error) {
 			if in.ID <= 0 {
@@ -62,11 +62,11 @@ func (s *Server) registerTransportRuleMCPTools(srv *mcp.Server, sess mcpSession)
 			}
 			return http.MethodGet, fmt.Sprintf("/admin/transport-rules/%d", in.ID), nil, nil
 		})
-	addMCPTool(srv, sess, tierOrgOrDomainWrite, true, "create_transport_rule",
+	addMCPTool(srv, sess, tierComplianceWrite, true, "create_transport_rule",
 		"Create a new global, organization, or domain transport rule (supports block, drop, redirect, bcc, add_headers, disclaimer, and moderate actions)", s.mcpCreateTransportRule(sess))
-	addMCPTool(srv, sess, tierOrgOrDomainWrite, true, "update_transport_rule",
+	addMCPTool(srv, sess, tierComplianceWrite, true, "update_transport_rule",
 		"Update an existing transport rule by ID including actions.disclaimer (partial JSON fields supported)", s.mcpUpdateTransportRule(sess))
-	apiCallTool(s, srv, sess, tierOrgOrDomainWrite, true, "delete_transport_rule",
+	apiCallTool(s, srv, sess, tierComplianceWrite, true, "delete_transport_rule",
 		"Delete a transport rule by ID",
 		func(in mcpIDIn) (string, string, any, error) {
 			if in.ID <= 0 {
@@ -77,7 +77,7 @@ func (s *Server) registerTransportRuleMCPTools(srv *mcp.Server, sess mcpSession)
 }
 
 func (s *Server) registerModerationMCPTools(srv *mcp.Server, sess mcpSession) {
-	apiCallTool(s, srv, sess, tierOrgOrDomainRead, false, "list_moderation",
+	apiCallTool(s, srv, sess, tierComplianceRead, false, "list_moderation",
 		"List moderation queue entries scoped to caller",
 		func(in mcpModerationListIn) (string, string, any, error) {
 			path := "/admin/moderation"
@@ -86,7 +86,7 @@ func (s *Server) registerModerationMCPTools(srv *mcp.Server, sess mcpSession) {
 			}
 			return http.MethodGet, path, nil, nil
 		})
-	apiCallTool(s, srv, sess, tierOrgOrDomainRead, false, "show_moderation",
+	apiCallTool(s, srv, sess, tierComplianceRead, false, "show_moderation",
 		"Show metadata and raw preview of one moderated message",
 		func(in mcpIDIn) (string, string, any, error) {
 			if in.ID <= 0 {
@@ -94,7 +94,7 @@ func (s *Server) registerModerationMCPTools(srv *mcp.Server, sess mcpSession) {
 			}
 			return http.MethodGet, fmt.Sprintf("/admin/moderation/%d", in.ID), nil, nil
 		})
-	apiCallTool(s, srv, sess, tierOrgOrDomainWrite, true, "approve_moderation",
+	apiCallTool(s, srv, sess, tierComplianceWrite, true, "approve_moderation",
 		"Approve a pending moderated message and release it for delivery",
 		func(in mcpModerationDecisionIn) (string, string, any, error) {
 			if in.ID <= 0 {
@@ -102,7 +102,7 @@ func (s *Server) registerModerationMCPTools(srv *mcp.Server, sess mcpSession) {
 			}
 			return http.MethodPost, fmt.Sprintf("/admin/moderation/%d/approve", in.ID), map[string]string{"reason": in.Reason}, nil
 		})
-	apiCallTool(s, srv, sess, tierOrgOrDomainWrite, true, "reject_moderation",
+	apiCallTool(s, srv, sess, tierComplianceWrite, true, "reject_moderation",
 		"Reject a pending moderated message and notify sender with 5.7.1 DSN",
 		func(in mcpModerationDecisionIn) (string, string, any, error) {
 			if in.ID <= 0 {
@@ -110,12 +110,12 @@ func (s *Server) registerModerationMCPTools(srv *mcp.Server, sess mcpSession) {
 			}
 			return http.MethodPost, fmt.Sprintf("/admin/moderation/%d/reject", in.ID), map[string]string{"reason": in.Reason}, nil
 		})
-	apiCallTool(s, srv, sess, tierSystemRead, false, "show_moderation_settings",
+	apiCallTool(s, srv, sess, tierComplianceSystemRead, false, "show_moderation_settings",
 		"Show default moderation queue expiration timeout settings",
 		func(in mcpEmptyIn) (string, string, any, error) {
 			return http.MethodGet, "/admin/moderation/settings", nil, nil
 		})
-	apiCallTool(s, srv, sess, tierSystemWrite, true, "set_moderation_settings",
+	apiCallTool(s, srv, sess, tierComplianceSystemWrite, true, "set_moderation_settings",
 		"Update default moderation queue expiration hours (0 = unlimited)",
 		func(in mcpModerationSettingsIn) (string, string, any, error) {
 			return http.MethodPut, "/admin/moderation/settings", directory.ModerationSettings{DefaultExpireHours: in.DefaultExpireHours}, nil

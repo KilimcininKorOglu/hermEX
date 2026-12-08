@@ -146,7 +146,7 @@ func (s *Server) registerMailboxDataTools(srv *mcp.Server, sess mcpSession) {
 			}
 			return textResult(out), nil
 		})
-	addMCPTool(srv, sess, tierSystemWrite, true, "backup_mail", "Create a consistent mailbox content backup",
+	addMCPTool(srv, sess, tierBackupWrite, true, "backup_mail", "Create a consistent mailbox content backup",
 		func(_ context.Context, in mcpBackupMailIn) (*mcp.CallToolResult, error) {
 			if s.ops.BackupMail == nil {
 				return errResult("backup_mail hook unavailable"), nil
@@ -157,7 +157,7 @@ func (s *Server) registerMailboxDataTools(srv *mcp.Server, sess mcpSession) {
 			}
 			return textResult(out), nil
 		})
-	addMCPTool(srv, sess, tierSystemWrite, true, "backup_db", "Create a compressed MariaDB directory database backup",
+	addMCPTool(srv, sess, tierBackupWrite, true, "backup_db", "Create a compressed MariaDB directory database backup",
 		func(_ context.Context, in mcpBackupDBIn) (*mcp.CallToolResult, error) {
 			if s.ops.BackupDB == nil {
 				return errResult("backup_db hook unavailable"), nil

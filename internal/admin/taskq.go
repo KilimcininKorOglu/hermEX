@@ -33,10 +33,9 @@ func (s *Server) taskViews(c clock) ([]taskView, error) {
 	return out, nil
 }
 
-// handleUITaskq renders the Task queue page (system admins; read-only tier may
-// view).
+// handleUITaskq renders the Task queue page (system admins or QueueOperator).
 func (s *Server) handleUITaskq(w http.ResponseWriter, r *http.Request) {
-	if !s.uiRequireSystemPage(w, r) {
+	if _, ok := s.uiRequireCapPage(s.canReadQueue, w, r); !ok {
 		return
 	}
 	data := s.taskqPanelData(r)
@@ -46,7 +45,7 @@ func (s *Server) handleUITaskq(w http.ResponseWriter, r *http.Request) {
 
 // handleUITaskqPanel renders just the task table (the page polls it to refresh).
 func (s *Server) handleUITaskqPanel(w http.ResponseWriter, r *http.Request) {
-	if !s.uiRequireSystemPage(w, r) {
+	if _, ok := s.uiRequireCapPage(s.canReadQueue, w, r); !ok {
 		return
 	}
 	s.render(w, r, "taskq-panel", s.taskqPanelData(r))

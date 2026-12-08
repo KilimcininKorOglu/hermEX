@@ -15,7 +15,7 @@ import (
 
 func (s *Server) auditFilterForCaller(r *http.Request) (directory.AuditFilter, ruleAccessScopes, bool, error) {
 	cl := claimsOf(r)
-	sc, err := s.callerRuleScopes(cl.UserID)
+	sc, err := s.callerAuditScopes(cl.UserID)
 	if err != nil {
 		return directory.AuditFilter{}, ruleAccessScopes{}, false, err
 	}
@@ -32,7 +32,7 @@ func (s *Server) auditFilterForCaller(r *http.Request) (directory.AuditFilter, r
 }
 
 func (s *Server) auditFilterForUI(r *http.Request, userID int64) (directory.AuditFilter, ruleAccessScopes, bool, error) {
-	sc, err := s.callerRuleScopes(userID)
+	sc, err := s.callerAuditScopes(userID)
 	if err != nil {
 		return directory.AuditFilter{}, ruleAccessScopes{}, false, err
 	}
@@ -149,7 +149,7 @@ func (s *Server) handleGetAudit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid audit event id", http.StatusBadRequest)
 		return
 	}
-	sc, err := s.callerRuleScopes(claimsOf(r).UserID)
+	sc, err := s.callerAuditScopes(claimsOf(r).UserID)
 	if err != nil {
 		s.fail(w, "server error", err, http.StatusInternalServerError)
 		return

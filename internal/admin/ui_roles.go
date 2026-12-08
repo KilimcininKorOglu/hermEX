@@ -124,6 +124,12 @@ func addRoleChecks(data map[string]any, role directory.RoleDetail, orgs []direct
 		{directory.PermSystemAdminRO, "roleDetail.capSystemAdminRO", has(directory.PermSystemAdminRO, "")},
 		{directory.PermDomainPurge, "roleDetail.capPurge", has(directory.PermDomainPurge, "")},
 		{directory.PermResetPasswd, "roleDetail.capResetPasswd", has(directory.PermResetPasswd, "")},
+		{directory.PermDiscoveryManagement, "roleDetail.capDiscoveryManagement", has(directory.PermDiscoveryManagement, "")},
+		{directory.PermComplianceAdmin, "roleDetail.capComplianceAdmin", has(directory.PermComplianceAdmin, "")},
+		{directory.PermAuditReader, "roleDetail.capAuditReader", has(directory.PermAuditReader, "")},
+		{directory.PermQueueOperator, "roleDetail.capQueueOperator", has(directory.PermQueueOperator, "")},
+		{directory.PermQuarantineOperator, "roleDetail.capQuarantineOperator", has(directory.PermQuarantineOperator, "")},
+		{directory.PermBackupOperator, "roleDetail.capBackupOperator", has(directory.PermBackupOperator, "")},
 	}
 	orgScopes := []scopeItem{{ID: "*", Label: "roleDetail.allOrgs", Checked: has(directory.PermOrgAdmin, "*")}}
 	for _, o := range orgs {

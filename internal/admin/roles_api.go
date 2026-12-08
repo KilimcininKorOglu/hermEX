@@ -26,6 +26,12 @@ var permissionDefs = []permissionDef{
 	{directory.PermDomainAdminRO, "domain"},
 	{directory.PermDomainPurge, ""},
 	{directory.PermResetPasswd, ""},
+	{directory.PermDiscoveryManagement, ""},
+	{directory.PermComplianceAdmin, ""},
+	{directory.PermAuditReader, ""},
+	{directory.PermQueueOperator, ""},
+	{directory.PermQuarantineOperator, ""},
+	{directory.PermBackupOperator, ""},
 	{directory.PermImpersonation, "domain"},
 }
 

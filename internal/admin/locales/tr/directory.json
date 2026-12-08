@@ -453,6 +453,12 @@
     "capSystemAdminRO": "Sistem yöneticisi (salt okunur)",
     "capPurge": "Alan adı temizleme",
     "capResetPasswd": "Kullanıcı parolalarını sıfırlama",
+    "capDiscoveryManagement": "Discovery yönetimi ve eDiscovery dışa aktarım",
+    "capComplianceAdmin": "Uyumluluk kuralları, moderasyon, DLP ve yasal saklama",
+    "capAuditReader": "Denetim günlüğü okuma, dışa aktarım ve zincir doğrulama",
+    "capQueueOperator": "Posta ve görev kuyruğu operatörü",
+    "capQuarantineOperator": "AV ve spam karantina operatörü",
+    "capBackupOperator": "Yedekleme hedefleri, ilkeleri ve doğrulama",
     "allOrgs": "Tüm kuruluşlar",
     "allDomains": "Tüm alan adları",
     "saveFailed": "Rol kaydedilemedi."

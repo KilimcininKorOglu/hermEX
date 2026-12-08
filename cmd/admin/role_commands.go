@@ -67,6 +67,12 @@ var assignableRolePerms = []struct {
 	{directory.PermDomainAdminRO, "domain-id or *"},
 	{directory.PermDomainPurge, "none"},
 	{directory.PermResetPasswd, "none"},
+	{directory.PermDiscoveryManagement, "none"},
+	{directory.PermComplianceAdmin, "none"},
+	{directory.PermAuditReader, "none"},
+	{directory.PermQueueOperator, "none"},
+	{directory.PermQuarantineOperator, "none"},
+	{directory.PermBackupOperator, "none"},
 	{directory.PermImpersonation, "domain-id or *"},
 }
 
@@ -87,10 +93,10 @@ func runListRoles(c *cmdContext) {
 }
 
 func runListRolePermissions(*cmdContext) {
-	outf("%-22s %s\n", "PERMISSION", "SCOPE")
+	outf("%-26s %s\n", "PERMISSION", "SCOPE")
 	for idx := range assignableRolePerms {
 		p := assignableRolePerms[idx]
-		outf("%-22s %s\n", p.name, p.scope)
+		outf("%-26s %s\n", p.name, p.scope)
 	}
 }
 

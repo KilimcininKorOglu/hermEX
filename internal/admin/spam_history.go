@@ -25,7 +25,7 @@ type spamVerdictView struct {
 // messages the MTA scored, with the score and the reasons each one fired, so an
 // admin can review what was filed as spam and debug a false positive.
 func (s *Server) handleUISpamHistory(w http.ResponseWriter, r *http.Request) {
-	if !s.uiRequireSystemPage(w, r) {
+	if _, ok := s.uiRequireCapPage(s.canReadQuarantine, w, r); !ok {
 		return
 	}
 	s.render(w, r, "spam-history.html", s.spamHistoryPageData(r, panelNotice{}))

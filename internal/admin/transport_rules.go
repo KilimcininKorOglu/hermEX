@@ -28,7 +28,7 @@ type scopeOptionView struct {
 }
 
 func (s *Server) handleListTransportRules(w http.ResponseWriter, r *http.Request) {
-	sc, err := s.callerRuleScopes(claimsOf(r).UserID)
+	sc, err := s.callerComplianceScopes(claimsOf(r).UserID, false)
 	if err != nil {
 		s.fail(w, "could not resolve rule scopes", err, http.StatusInternalServerError)
 		return
@@ -53,7 +53,7 @@ func (s *Server) handleGetTransportRule(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	sc, err := s.callerRuleScopes(claimsOf(r).UserID)
+	sc, err := s.callerComplianceScopes(claimsOf(r).UserID, false)
 	if err != nil {
 		s.fail(w, "could not resolve rule scopes", err, http.StatusInternalServerError)
 		return
@@ -76,7 +76,7 @@ func (s *Server) handleGetTransportRule(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) handleCreateTransportRule(w http.ResponseWriter, r *http.Request) {
 	cl := claimsOf(r)
-	sc, err := s.callerRuleScopes(cl.UserID)
+	sc, err := s.callerComplianceScopes(cl.UserID, false)
 	if err != nil {
 		s.fail(w, "could not resolve rule scopes", err, http.StatusInternalServerError)
 		return
@@ -141,7 +141,7 @@ func (s *Server) handleUpdateTransportRule(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) loadEditableRule(w http.ResponseWriter, userID, id int64) (ruleAccessScopes, directory.TransportRule, bool) {
-	sc, err := s.callerRuleScopes(userID)
+	sc, err := s.callerComplianceScopes(userID, false)
 	if err != nil {
 		s.fail(w, "could not resolve rule scopes", err, http.StatusInternalServerError)
 		return ruleAccessScopes{}, directory.TransportRule{}, false
@@ -187,7 +187,7 @@ func (s *Server) handleDeleteTransportRule(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	cl := claimsOf(r)
-	sc, err := s.callerRuleScopes(cl.UserID)
+	sc, err := s.callerComplianceScopes(cl.UserID, false)
 	if err != nil {
 		s.fail(w, "could not resolve rule scopes", err, http.StatusInternalServerError)
 		return
@@ -219,7 +219,7 @@ func (s *Server) handleDeleteTransportRule(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleUITransportRules(w http.ResponseWriter, r *http.Request) {
-	cl, sc, ok := s.uiScopedRulePage(w, r)
+	cl, sc, ok := s.uiComplianceRulePage(w, r, false)
 	if !ok {
 		return
 	}
@@ -227,7 +227,7 @@ func (s *Server) handleUITransportRules(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleUICreateTransportRule(w http.ResponseWriter, r *http.Request) {
-	cl, sc, ok := s.uiScopedRuleAction(w, r)
+	cl, sc, ok := s.uiComplianceRuleAction(w, r, false)
 	if !ok {
 		return
 	}
@@ -250,7 +250,7 @@ func (s *Server) handleUICreateTransportRule(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handleUIToggleTransportRule(w http.ResponseWriter, r *http.Request) {
-	cl, sc, ok := s.uiScopedRuleAction(w, r)
+	cl, sc, ok := s.uiComplianceRuleAction(w, r, false)
 	if !ok {
 		return
 	}
@@ -282,7 +282,7 @@ func (s *Server) handleUIToggleTransportRule(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handleUIDeleteTransportRule(w http.ResponseWriter, r *http.Request) {
-	cl, sc, ok := s.uiScopedRuleAction(w, r)
+	cl, sc, ok := s.uiComplianceRuleAction(w, r, false)
 	if !ok {
 		return
 	}
@@ -325,24 +325,6 @@ func (s *Server) uiScopedRulePage(w http.ResponseWriter, r *http.Request) (claim
 	}
 	if !sc.hasAnyRead() {
 		http.Error(w, "forbidden: requires a domain, organization, or system administrator", http.StatusForbidden)
-		return claims{}, ruleAccessScopes{}, false
-	}
-	return cl, sc, true
-}
-
-func (s *Server) uiScopedRuleAction(w http.ResponseWriter, r *http.Request) (claims, ruleAccessScopes, bool) {
-	cl, authed := s.uiClaims(r)
-	if !authed {
-		http.Error(w, "session expired", http.StatusUnauthorized)
-		return claims{}, ruleAccessScopes{}, false
-	}
-	if !validCSRF(r) {
-		http.Error(w, "missing or invalid CSRF token", http.StatusForbidden)
-		return claims{}, ruleAccessScopes{}, false
-	}
-	sc, err := s.callerRuleScopes(cl.UserID)
-	if err != nil {
-		s.fail(w, "server error", err, http.StatusInternalServerError)
 		return claims{}, ruleAccessScopes{}, false
 	}
 	return cl, sc, true

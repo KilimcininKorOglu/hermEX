@@ -20,7 +20,7 @@ type journalRuleView struct {
 }
 
 func (s *Server) handleListJournalRules(w http.ResponseWriter, r *http.Request) {
-	sc, err := s.callerRuleScopes(claimsOf(r).UserID)
+	sc, err := s.callerComplianceScopes(claimsOf(r).UserID, false)
 	if err != nil {
 		s.fail(w, "could not resolve journal scopes", err, http.StatusInternalServerError)
 		return
@@ -45,7 +45,7 @@ func (s *Server) handleGetJournalRule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	sc, err := s.callerRuleScopes(claimsOf(r).UserID)
+	sc, err := s.callerComplianceScopes(claimsOf(r).UserID, false)
 	if err != nil {
 		s.fail(w, "could not resolve journal scopes", err, http.StatusInternalServerError)
 		return
@@ -68,7 +68,7 @@ func (s *Server) handleGetJournalRule(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCreateJournalRule(w http.ResponseWriter, r *http.Request) {
 	cl := claimsOf(r)
-	sc, err := s.callerRuleScopes(cl.UserID)
+	sc, err := s.callerComplianceScopes(cl.UserID, false)
 	if err != nil {
 		s.fail(w, "could not resolve journal scopes", err, http.StatusInternalServerError)
 		return
@@ -167,7 +167,7 @@ func (s *Server) handleDeleteJournalRule(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) loadEditableJournalRule(w http.ResponseWriter, userID, id int64) (ruleAccessScopes, directory.JournalRule, bool) {
-	sc, err := s.callerRuleScopes(userID)
+	sc, err := s.callerComplianceScopes(userID, false)
 	if err != nil {
 		s.fail(w, "could not resolve journal scopes", err, http.StatusInternalServerError)
 		return ruleAccessScopes{}, directory.JournalRule{}, false
@@ -189,7 +189,7 @@ func (s *Server) loadEditableJournalRule(w http.ResponseWriter, userID, id int64
 }
 
 func (s *Server) handleUIJournaling(w http.ResponseWriter, r *http.Request) {
-	cl, sc, ok := s.uiScopedRulePage(w, r)
+	cl, sc, ok := s.uiComplianceRulePage(w, r, false)
 	if !ok {
 		return
 	}
@@ -197,7 +197,7 @@ func (s *Server) handleUIJournaling(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUICreateJournalRule(w http.ResponseWriter, r *http.Request) {
-	cl, sc, ok := s.uiScopedRuleAction(w, r)
+	cl, sc, ok := s.uiComplianceRuleAction(w, r, false)
 	if !ok {
 		return
 	}
@@ -229,7 +229,7 @@ func (s *Server) handleUICreateJournalRule(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleUIToggleJournalRule(w http.ResponseWriter, r *http.Request) {
-	cl, sc, ok := s.uiScopedRuleAction(w, r)
+	cl, sc, ok := s.uiComplianceRuleAction(w, r, false)
 	if !ok {
 		return
 	}
@@ -256,7 +256,7 @@ func (s *Server) handleUIToggleJournalRule(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleUIDeleteJournalRule(w http.ResponseWriter, r *http.Request) {
-	cl, sc, ok := s.uiScopedRuleAction(w, r)
+	cl, sc, ok := s.uiComplianceRuleAction(w, r, false)
 	if !ok {
 		return
 	}

@@ -12,7 +12,7 @@
 </header>
 
 <div class="stack">
-{{if .IsSystemRead}}
+{{if .CanVerifyAudit}}
 <section class="card">
 {{template "card-head" (dict "Icon" "shield-check" "Title" "audit.integrityTitle" "Desc" "audit.integrityDesc")}}
 {{template "audit-verify-panel" .}}

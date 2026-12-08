@@ -876,7 +876,15 @@ func (e *contractEnv) runOrgRoleAndLDAPContracts() {
 	e.callOK("detach_org_domain", map[string]any{"id": orgID, "domain_id": e.dom1ID})
 	e.callOK("delete_org", map[string]any{"id": orgID})
 
-	e.callOK("list_role_permissions", nil)
+	permsRaw := e.callOK("list_role_permissions", nil)
+	for _, wantPerm := range []string{
+		directory.PermDiscoveryManagement, directory.PermComplianceAdmin, directory.PermAuditReader,
+		directory.PermQueueOperator, directory.PermQuarantineOperator, directory.PermBackupOperator,
+	} {
+		if !strings.Contains(permsRaw, wantPerm) {
+			e.t.Fatalf("list_role_permissions missing %q: %s", wantPerm, permsRaw)
+		}
+	}
 	roleID := unmarshalJSONID(e.t, e.callOK("create_role", map[string]any{
 		"name": "Helpdesk", "description": "hd",
 		"permissions": []map[string]any{{"name": directory.PermResetPasswd}},
@@ -1726,6 +1734,16 @@ func TestMCPEmptyListsReturnJSONArray(t *testing.T) {
 		t.Fatalf("objectstore.Open alice: %v", err)
 	}
 	closeCloser(t, "alice store", st)
+
+	existingRoles, err := env.dir.ListRoles()
+	if err != nil {
+		t.Fatalf("ListRoles: %v", err)
+	}
+	for _, r := range existingRoles {
+		if _, dErr := env.dir.DeleteRole(r.ID); dErr != nil {
+			t.Fatalf("DeleteRole(%d): %v", r.ID, dErr)
+		}
+	}
 
 	tok, meta, err := env.dir.CreateMCPToken(env.sysID, "EmptyLists", directory.MCPScopeReadWrite, 0)
 	if err != nil || meta.ID == 0 {

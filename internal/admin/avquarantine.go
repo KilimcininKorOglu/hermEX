@@ -37,11 +37,28 @@ func (s *Server) uiScopedDomainsPage(w http.ResponseWriter, r *http.Request) (al
 	return all, ids, true
 }
 
-// handleUIAVQuarantine renders the antivirus quarantine page. A system admin sees
-// every held message; a domain admin sees only their domains' (scopedReadDomains
-// drives the row filter).
+func (s *Server) uiQuarantineDomainsPage(w http.ResponseWriter, r *http.Request) (all bool, ids map[int64]bool, ok bool) {
+	cl, authed := s.uiClaims(r)
+	if !authed {
+		http.Redirect(w, r, "/admin/ui/login", http.StatusSeeOther)
+		return false, nil, false
+	}
+	if s.canReadQuarantine(cl.UserID) {
+		return true, nil, true
+	}
+	all, ids = s.scopedReadDomains(cl.UserID)
+	if !all && len(ids) == 0 {
+		http.Error(w, "forbidden: requires a quarantine or domain administrator", http.StatusForbidden)
+		return false, nil, false
+	}
+	return all, ids, true
+}
+
+// handleUIAVQuarantine renders the antivirus quarantine page. A system admin or
+// QuarantineOperator sees every held message; a domain admin sees only their
+// domains' (scopedReadDomains drives the row filter).
 func (s *Server) handleUIAVQuarantine(w http.ResponseWriter, r *http.Request) {
-	all, ids, ok := s.uiScopedDomainsPage(w, r)
+	all, ids, ok := s.uiQuarantineDomainsPage(w, r)
 	if !ok {
 		return
 	}

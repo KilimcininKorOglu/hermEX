@@ -64,7 +64,10 @@ func TestAdminRolePermissionsCatalog(t *testing.T) {
 	body := wantBody(t, authedGET(t, ts, "/admin/roles/permissions", session), http.StatusOK, "permissions catalog")
 	for _, want := range []string{
 		"SystemAdmin", "SystemAdminRO", "OrgAdmin", "DomainAdmin",
-		"DomainAdminRO", "DomainPurge", "ResetPasswd", `"org"`, `"domain"`,
+		"DomainAdminRO", "DomainPurge", "ResetPasswd",
+		"DiscoveryManagement", "ComplianceAdmin", "AuditReader",
+		"QueueOperator", "QuarantineOperator", "BackupOperator",
+		"ApplicationImpersonation", `"org"`, `"domain"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("permissions catalog missing %q: %s", want, body)

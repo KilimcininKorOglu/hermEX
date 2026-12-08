@@ -80,17 +80,17 @@ func (s *Server) registerBackupMCPTools(srv *mcp.Server, sess mcpSession) {
 }
 
 func (s *Server) registerBackupTargetMCPTools(srv *mcp.Server, sess mcpSession) {
-	apiCallTool(s, srv, sess, tierSystemRead, false, "list_backup_targets",
+	apiCallTool(s, srv, sess, tierBackupRead, false, "list_backup_targets",
 		"List configured S3, SFTP, and local backup storage targets with redacted secrets",
 		func(mcpEmptyIn) (string, string, any, error) {
 			return http.MethodGet, "/admin/backups/targets", nil, nil
 		})
-	apiCallTool(s, srv, sess, tierSystemWrite, true, "create_backup_target",
+	apiCallTool(s, srv, sess, tierBackupWrite, true, "create_backup_target",
 		"Create an S3, SFTP, or local backup storage target with encrypted credentials at rest",
 		func(in mcpBackupTargetIn) (string, string, any, error) {
 			return http.MethodPost, "/admin/backups/targets", in, nil
 		})
-	apiCallTool(s, srv, sess, tierSystemWrite, true, "update_backup_target",
+	apiCallTool(s, srv, sess, tierBackupWrite, true, "update_backup_target",
 		"Update an existing backup storage target while keeping empty secret fields unchanged",
 		func(in mcpBackupTargetIn) (string, string, any, error) {
 			if in.ID <= 0 {
@@ -98,7 +98,7 @@ func (s *Server) registerBackupTargetMCPTools(srv *mcp.Server, sess mcpSession) 
 			}
 			return http.MethodPut, fmt.Sprintf("/admin/backups/targets/%d", in.ID), in, nil
 		})
-	apiCallTool(s, srv, sess, tierSystemWrite, true, "delete_backup_target",
+	apiCallTool(s, srv, sess, tierBackupWrite, true, "delete_backup_target",
 		"Delete a backup storage target not referenced by any policy",
 		func(in mcpIDIn) (string, string, any, error) {
 			if in.ID <= 0 {
@@ -106,7 +106,7 @@ func (s *Server) registerBackupTargetMCPTools(srv *mcp.Server, sess mcpSession) 
 			}
 			return http.MethodDelete, fmt.Sprintf("/admin/backups/targets/%d", in.ID), nil, nil
 		})
-	apiCallTool(s, srv, sess, tierSystemWrite, true, "test_backup_target",
+	apiCallTool(s, srv, sess, tierBackupWrite, true, "test_backup_target",
 		"Test connectivity and write permissions against a configured backup storage target",
 		func(in mcpIDIn) (string, string, any, error) {
 			if in.ID <= 0 {
@@ -114,7 +114,7 @@ func (s *Server) registerBackupTargetMCPTools(srv *mcp.Server, sess mcpSession) 
 			}
 			return http.MethodPost, fmt.Sprintf("/admin/backups/targets/%d/test", in.ID), nil, nil
 		})
-	apiCallTool(s, srv, sess, tierSystemRead, false, "list_backup_objects",
+	apiCallTool(s, srv, sess, tierBackupRead, false, "list_backup_objects",
 		"List stored backup archive objects and manifests on a target",
 		func(in mcpListBackupObjectsIn) (string, string, any, error) {
 			if in.ID <= 0 {
@@ -130,7 +130,7 @@ func (s *Server) registerBackupTargetMCPTools(srv *mcp.Server, sess mcpSession) 
 			}
 			return http.MethodGet, path, nil, nil
 		})
-	apiCallTool(s, srv, sess, tierSystemWrite, true, "delete_backup_object",
+	apiCallTool(s, srv, sess, tierBackupWrite, true, "delete_backup_object",
 		"Delete one remote backup object key from a target",
 		func(in mcpDeleteBackupObjectIn) (string, string, any, error) {
 			if in.ID <= 0 || strings.TrimSpace(in.Key) == "" {
@@ -142,17 +142,17 @@ func (s *Server) registerBackupTargetMCPTools(srv *mcp.Server, sess mcpSession) 
 }
 
 func (s *Server) registerBackupPolicyMCPTools(srv *mcp.Server, sess mcpSession) {
-	apiCallTool(s, srv, sess, tierSystemRead, false, "list_backup_policies",
+	apiCallTool(s, srv, sess, tierBackupRead, false, "list_backup_policies",
 		"List scheduled backup policies with cron/timezone and retention settings",
 		func(mcpEmptyIn) (string, string, any, error) {
 			return http.MethodGet, "/admin/backups/policies", nil, nil
 		})
-	apiCallTool(s, srv, sess, tierSystemWrite, true, "create_backup_policy",
+	apiCallTool(s, srv, sess, tierBackupWrite, true, "create_backup_policy",
 		"Create a scheduled database, mailbox, or full backup policy",
 		func(in mcpBackupPolicyIn) (string, string, any, error) {
 			return http.MethodPost, "/admin/backups/policies", in, nil
 		})
-	apiCallTool(s, srv, sess, tierSystemWrite, true, "update_backup_policy",
+	apiCallTool(s, srv, sess, tierBackupWrite, true, "update_backup_policy",
 		"Update an existing scheduled backup policy",
 		func(in mcpBackupPolicyIn) (string, string, any, error) {
 			if in.ID <= 0 {
@@ -160,7 +160,7 @@ func (s *Server) registerBackupPolicyMCPTools(srv *mcp.Server, sess mcpSession) 
 			}
 			return http.MethodPut, fmt.Sprintf("/admin/backups/policies/%d", in.ID), in, nil
 		})
-	apiCallTool(s, srv, sess, tierSystemWrite, true, "delete_backup_policy",
+	apiCallTool(s, srv, sess, tierBackupWrite, true, "delete_backup_policy",
 		"Delete a scheduled backup policy",
 		func(in mcpIDIn) (string, string, any, error) {
 			if in.ID <= 0 {
@@ -168,7 +168,7 @@ func (s *Server) registerBackupPolicyMCPTools(srv *mcp.Server, sess mcpSession) 
 			}
 			return http.MethodDelete, fmt.Sprintf("/admin/backups/policies/%d", in.ID), nil, nil
 		})
-	apiCallTool(s, srv, sess, tierSystemWrite, true, "run_backup_policy",
+	apiCallTool(s, srv, sess, tierBackupWrite, true, "run_backup_policy",
 		"Execute a backup policy immediately and upload the archive to its target",
 		func(in mcpIDIn) (string, string, any, error) {
 			if in.ID <= 0 {
@@ -179,7 +179,7 @@ func (s *Server) registerBackupPolicyMCPTools(srv *mcp.Server, sess mcpSession) 
 }
 
 func (s *Server) registerBackupRunMCPTools(srv *mcp.Server, sess mcpSession) {
-	apiCallTool(s, srv, sess, tierSystemRead, false, "list_backup_runs",
+	apiCallTool(s, srv, sess, tierBackupRead, false, "list_backup_runs",
 		"List backup execution history and remote verification statuses",
 		func(in mcpListBackupRunsIn) (string, string, any, error) {
 			q := url.Values{}
@@ -198,7 +198,7 @@ func (s *Server) registerBackupRunMCPTools(srv *mcp.Server, sess mcpSession) {
 			}
 			return http.MethodGet, path, nil, nil
 		})
-	apiCallTool(s, srv, sess, tierSystemWrite, true, "verify_backup_run",
+	apiCallTool(s, srv, sess, tierBackupWrite, true, "verify_backup_run",
 		"Download a remote backup run artifact and verify its SHA-256 and stream/AEAD integrity",
 		func(in mcpIDIn) (string, string, any, error) {
 			if in.ID <= 0 {

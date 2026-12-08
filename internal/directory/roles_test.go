@@ -25,6 +25,12 @@ func TestRolePermissionValidation(t *testing.T) {
 		{Name: PermSystemAdminRO},
 		{Name: PermDomainPurge},
 		{Name: PermResetPasswd},
+		{Name: PermDiscoveryManagement},
+		{Name: PermComplianceAdmin},
+		{Name: PermAuditReader},
+		{Name: PermQueueOperator},
+		{Name: PermQuarantineOperator},
+		{Name: PermBackupOperator},
 		{Name: PermOrgAdmin, Params: "*"},
 		{Name: PermOrgAdmin, Params: "12"},
 		{Name: PermDomainAdmin, Params: "5"},
@@ -39,6 +45,12 @@ func TestRolePermissionValidation(t *testing.T) {
 		{Name: "Nonsense"},                           // unknown name
 		{Name: PermSystemAdmin, Params: "1"},         // unscoped name with a scope
 		{Name: PermDomainPurge, Params: "*"},         // unscoped name with a scope
+		{Name: PermDiscoveryManagement, Params: "1"}, // unscoped fine-grained capability
+		{Name: PermComplianceAdmin, Params: "*"},     // unscoped fine-grained capability
+		{Name: PermAuditReader, Params: "1"},         // unscoped fine-grained capability
+		{Name: PermQueueOperator, Params: "*"},       // unscoped fine-grained capability
+		{Name: PermQuarantineOperator, Params: "1"},  // unscoped fine-grained capability
+		{Name: PermBackupOperator, Params: "*"},      // unscoped fine-grained capability
 		{Name: PermOrgAdmin},                         // scoped name without a scope
 		{Name: PermDomainAdmin, Params: "not-an-id"}, // scope is neither * nor a number
 		{Name: PermDomainAdminRO, Params: ""},        // scoped name without a scope
@@ -304,4 +316,54 @@ func countPerm(perms []Permission, name, params string) int {
 		}
 	}
 	return n
+}
+
+func findRoleByName(roles []RoleInfo, name string) (RoleInfo, bool) {
+	for i := range roles {
+		if roles[i].Name == name {
+			return roles[i], true
+		}
+	}
+	return RoleInfo{}, false
+}
+
+// TestBuiltinRBACRolesMigrationAndIdempotency verifies migration 0094 seeds the
+// six fine-grained built-in roles and stays idempotent on replay.
+func TestBuiltinRBACRolesMigrationAndIdempotency(t *testing.T) {
+	d, db := freshDirectory(t)
+	expected := map[string]string{
+		"Discovery Management": PermDiscoveryManagement,
+		"Compliance Admin":     PermComplianceAdmin,
+		"Audit Reader":         PermAuditReader,
+		"Queue Operator":       PermQueueOperator,
+		"Quarantine Operator":  PermQuarantineOperator,
+		"Backup Operator":      PermBackupOperator,
+	}
+	for pass := range 2 {
+		res, err := db.Exec(`DELETE FROM schema_migrations WHERE version >= 94`)
+		mustNoErr(t, "unmark migration 94", err)
+		rows, err := res.RowsAffected()
+		mustNoErr(t, "count unmarked migration rows", err)
+		wantEq(t, "migration 94 unmarked", rows >= 1, true)
+		mustNoErr(t, "apply migration 94", d.EnsureSchema())
+		assertBuiltinRolesSeeded(t, d, expected, pass)
+	}
+}
+
+func assertBuiltinRolesSeeded(t *testing.T, d *SQLDirectory, expected map[string]string, pass int) {
+	t.Helper()
+	roles, err := d.ListRoles()
+	mustNoErr(t, "list seeded roles", err)
+	if len(roles) != len(expected) {
+		t.Fatalf("pass %d seeded role count = %d, want %d", pass, len(roles), len(expected))
+	}
+	for name, wantPerm := range expected {
+		info, ok := findRoleByName(roles, name)
+		if !ok {
+			t.Fatalf("pass %d missing seeded role %q in %+v", pass, name, roles)
+		}
+		detail := mustGetRole(t, d, info.ID)
+		wantEq(t, name+" perm count", detail.PermCount, 1)
+		wantPermissions(t, detail.Permissions, []Permission{{Name: wantPerm}})
+	}
 }

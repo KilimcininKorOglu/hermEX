@@ -28,7 +28,7 @@ type quarantineMsg struct {
 // system read authority only; the state-changing release and delete are gated
 // separately with CSRF.
 func (s *Server) handleUIQuarantine(w http.ResponseWriter, r *http.Request) {
-	if !s.uiRequireSystemPage(w, r) {
+	if _, ok := s.uiRequireCapPage(s.canReadQuarantine, w, r); !ok {
 		return
 	}
 	maildir, ok := s.resolveMaildir(w, r)
@@ -43,7 +43,7 @@ func (s *Server) handleUIQuarantine(w http.ResponseWriter, r *http.Request) {
 // and re-renders the panel. A UID that has since moved (the user acted via webmail, or
 // new mail shifted the folder) yields a benign notice, not an error.
 func (s *Server) handleUIQuarantineRelease(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.uiAuthorized(w, r); !ok {
+	if _, ok := s.uiRequireCapAction(s.canOperateQuarantine, w, r); !ok {
 		return
 	}
 	maildir, ok := s.resolveMaildir(w, r)
@@ -64,7 +64,7 @@ func (s *Server) handleUIQuarantineRelease(w http.ResponseWriter, r *http.Reques
 // handleUIQuarantineDelete permanently deletes a quarantined message and re-renders
 // the panel. As with release, a UID that is already gone yields a benign notice.
 func (s *Server) handleUIQuarantineDelete(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.uiAuthorized(w, r); !ok {
+	if _, ok := s.uiRequireCapAction(s.canOperateQuarantine, w, r); !ok {
 		return
 	}
 	maildir, ok := s.resolveMaildir(w, r)

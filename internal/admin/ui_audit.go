@@ -40,7 +40,7 @@ func (s *Server) uiRequireAuditRead(w http.ResponseWriter, r *http.Request) (cla
 		http.Redirect(w, r, "/admin/ui/login", http.StatusSeeOther)
 		return claims{}, ruleAccessScopes{}, false
 	}
-	sc, err := s.callerRuleScopes(cl.UserID)
+	sc, err := s.callerAuditScopes(cl.UserID)
 	if err != nil {
 		s.fail(w, "server error", err, http.StatusInternalServerError)
 		return claims{}, ruleAccessScopes{}, false
@@ -70,7 +70,7 @@ func (s *Server) auditPageData(r *http.Request, cl claims, sc ruleAccessScopes, 
 	data := map[string]any{
 		"Nav": "audit", "CSRF": csrfCookieValue(r), "Clock": requestClock(r),
 		"AllScopes": sc2.allRead, "IsSystemAdmin": s.isSystemAdmin(cl.UserID),
-		"IsSystemRead": s.isSystemReadAdmin(cl.UserID), "Notice": notice,
+		"IsSystemRead": s.isSystemReadAdmin(cl.UserID), "CanVerifyAudit": s.canVerifyAudit(cl.UserID), "Notice": notice,
 		"Filter": map[string]string{
 			"source":         q.Get("source"),
 			"category":       q.Get("category"),
@@ -168,8 +168,8 @@ func (s *Server) handleUIVerifyAudit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing or invalid CSRF token", http.StatusForbidden)
 		return
 	}
-	if !s.isSystemReadAdmin(cl.UserID) {
-		http.Error(w, "forbidden: requires a system administrator", http.StatusForbidden)
+	if !s.canVerifyAudit(cl.UserID) {
+		http.Error(w, "forbidden: requires audit verify authority", http.StatusForbidden)
 		return
 	}
 	res, err := s.dir.VerifyAuditChain()

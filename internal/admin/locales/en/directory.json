@@ -453,6 +453,12 @@
     "capSystemAdminRO": "System administrator (read-only)",
     "capPurge": "Purge domains",
     "capResetPasswd": "Reset user passwords",
+    "capDiscoveryManagement": "Discovery management & eDiscovery export",
+    "capComplianceAdmin": "Compliance rules, moderation, DLP & holds",
+    "capAuditReader": "Audit trail read, export & chain verify",
+    "capQueueOperator": "Mail & task queue operator",
+    "capQuarantineOperator": "AV & spam quarantine operator",
+    "capBackupOperator": "Backup targets, policies & verification",
     "allOrgs": "All organizations",
     "allDomains": "All domains",
     "saveFailed": "Could not save role."

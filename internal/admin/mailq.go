@@ -116,10 +116,10 @@ func (s *Server) mailqViews(c clock, lang string) ([]mailqView, error) {
 	return out, nil
 }
 
-// handleUIMailq renders the outbound mail-queue page (system admins; read-only
-// tier may view).
+// handleUIMailq renders the outbound mail-queue page (system admins or QueueOperator).
 func (s *Server) handleUIMailq(w http.ResponseWriter, r *http.Request) {
-	if !s.uiRequireSystemPage(w, r) {
+	cl, ok := s.uiRequireCapPage(s.canReadQueue, w, r)
+	if !ok {
 		return
 	}
 	views, err := s.mailqViews(requestClock(r), requestLang(r))
@@ -129,16 +129,17 @@ func (s *Server) handleUIMailq(w http.ResponseWriter, r *http.Request) {
 	}
 	s.render(w, r, "mailq.html", map[string]any{
 		"Nav": "mailq", "CSRF": csrfCookieValue(r), "Queue": views, "Error": errMsg,
+		"CanOperate": s.canOperateQueue(cl.UserID),
 	})
-
 }
 
 // handleUIMailqPanel renders just the queue table (refresh / post-action swap).
 func (s *Server) handleUIMailqPanel(w http.ResponseWriter, r *http.Request) {
-	if !s.uiRequireSystemPage(w, r) {
+	cl, ok := s.uiRequireCapPage(s.canReadQueue, w, r)
+	if !ok {
 		return
 	}
-	s.renderMailqPanel(w, r, "")
+	s.renderMailqPanel(w, r, s.canOperateQueue(cl.UserID), "")
 }
 
 // handleUIMailqRetry flushes a deferred entry to immediate retry, then re-renders
@@ -153,7 +154,8 @@ func (s *Server) handleUIMailqDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUIMailqEntryOp(w http.ResponseWriter, r *http.Request, failKey string, op func(int64) error) {
-	if _, ok := s.uiAuthorized(w, r); !ok {
+	cl, ok := s.uiRequireCapAction(s.canOperateQueue, w, r)
+	if !ok {
 		return
 	}
 	errMsg := ""
@@ -163,20 +165,19 @@ func (s *Server) handleUIMailqEntryOp(w http.ResponseWriter, r *http.Request, fa
 	} else if err := op(id); err != nil {
 		errMsg = s.notice(failKey, err)
 	}
-	s.renderMailqPanel(w, r, errMsg)
+	s.renderMailqPanel(w, r, s.canOperateQueue(cl.UserID), errMsg)
 }
 
 // renderMailqPanel renders the queue table partial with the current entries and an
 // optional error banner.
-func (s *Server) renderMailqPanel(w http.ResponseWriter, r *http.Request, errMsg string) {
+func (s *Server) renderMailqPanel(w http.ResponseWriter, r *http.Request, canOperate bool, errMsg string) {
 	views, err := s.mailqViews(requestClock(r), requestLang(r))
 	if err != nil && errMsg == "" {
 		errMsg = s.notice("mailq.unread", err)
 	}
 	s.render(w, r, "mailq-panel", map[string]any{
-		"CSRF": csrfCookieValue(r), "Queue": views, "Error": errMsg,
+		"CSRF": csrfCookieValue(r), "Queue": views, "Error": errMsg, "CanOperate": canOperate,
 	})
-
 }
 
 // handleGetMailq returns the queue as JSON (system admins).

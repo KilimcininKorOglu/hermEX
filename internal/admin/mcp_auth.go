@@ -70,6 +70,23 @@ const (
 	tierSystemWrite
 	tierPurge
 	tierResetPasswd
+	tierDiscovery
+	tierComplianceRead
+	tierComplianceWrite
+	tierComplianceSystemRead
+	tierComplianceSystemWrite
+	tierHoldRead
+	tierHoldWrite
+	tierAuditRead
+	tierAuditVerify
+	tierQueueRead
+	tierQueueWrite
+	tierQuarantineRead
+	tierQuarantineSystemRead
+	tierQuarantineWrite
+	tierQuarantineSystemWrite
+	tierBackupRead
+	tierBackupWrite
 )
 
 func hasAnyDomainWrite(perms []directory.Permission) bool {
@@ -118,6 +135,63 @@ var tierChecks = map[accessTier]func([]directory.Permission) bool{
 	tierResetPasswd: func(perms []directory.Permission) bool {
 		return hasPerm(perms, directory.PermSystemAdmin, "") || hasPerm(perms, directory.PermResetPasswd, "") || hasAnyDomainWrite(perms)
 	},
+	tierDiscovery: func(perms []directory.Permission) bool {
+		return hasPerm(perms, directory.PermSystemAdmin, "") || hasPerm(perms, directory.PermDiscoveryManagement, "")
+	},
+	tierComplianceRead: func(perms []directory.Permission) bool {
+		return hasAnyDomainRead(perms) || hasPermNamed(perms, directory.PermOrgAdmin) || hasPerm(perms, directory.PermComplianceAdmin, "")
+	},
+	tierComplianceWrite: func(perms []directory.Permission) bool {
+		return hasAnyDomainWrite(perms) || hasPermNamed(perms, directory.PermOrgAdmin) || hasPerm(perms, directory.PermComplianceAdmin, "")
+	},
+	tierComplianceSystemRead: func(perms []directory.Permission) bool {
+		return hasSystemRead(perms) || hasPerm(perms, directory.PermComplianceAdmin, "")
+	},
+	tierComplianceSystemWrite: func(perms []directory.Permission) bool {
+		return hasPerm(perms, directory.PermSystemAdmin, "") || hasPerm(perms, directory.PermComplianceAdmin, "")
+	},
+	tierHoldRead: func(perms []directory.Permission) bool {
+		return hasAnyDomainRead(perms) || hasPermNamed(perms, directory.PermOrgAdmin) ||
+			hasPerm(perms, directory.PermComplianceAdmin, "") || hasPerm(perms, directory.PermDiscoveryManagement, "")
+	},
+	tierHoldWrite: func(perms []directory.Permission) bool {
+		return hasAnyDomainWrite(perms) || hasPermNamed(perms, directory.PermOrgAdmin) ||
+			hasPerm(perms, directory.PermComplianceAdmin, "") || hasPerm(perms, directory.PermDiscoveryManagement, "")
+	},
+	tierAuditRead: func(perms []directory.Permission) bool {
+		return hasAnyDomainRead(perms) || hasPermNamed(perms, directory.PermOrgAdmin) || hasPerm(perms, directory.PermAuditReader, "")
+	},
+	tierAuditVerify: func(perms []directory.Permission) bool {
+		return hasSystemRead(perms) || hasPerm(perms, directory.PermAuditReader, "")
+	},
+	tierQueueRead: func(perms []directory.Permission) bool {
+		return hasSystemRead(perms) || hasPerm(perms, directory.PermQueueOperator, "")
+	},
+	tierQueueWrite: func(perms []directory.Permission) bool {
+		return hasPerm(perms, directory.PermSystemAdmin, "") || hasPerm(perms, directory.PermQueueOperator, "")
+	},
+	tierQuarantineRead: func(perms []directory.Permission) bool {
+		return hasAnyDomainRead(perms) || hasPerm(perms, directory.PermQuarantineOperator, "")
+	},
+	tierQuarantineSystemRead: func(perms []directory.Permission) bool {
+		return hasSystemRead(perms) || hasPerm(perms, directory.PermQuarantineOperator, "")
+	},
+	tierQuarantineWrite: func(perms []directory.Permission) bool {
+		return hasAnyDomainWrite(perms) || hasPerm(perms, directory.PermQuarantineOperator, "")
+	},
+	tierQuarantineSystemWrite: func(perms []directory.Permission) bool {
+		return hasPerm(perms, directory.PermSystemAdmin, "") || hasPerm(perms, directory.PermQuarantineOperator, "")
+	},
+	tierBackupRead: func(perms []directory.Permission) bool {
+		return hasSystemRead(perms) || hasPerm(perms, directory.PermBackupOperator, "")
+	},
+	tierBackupWrite: func(perms []directory.Permission) bool {
+		return hasPerm(perms, directory.PermSystemAdmin, "") || hasPerm(perms, directory.PermBackupOperator, "")
+	},
+}
+
+func hasSystemRead(perms []directory.Permission) bool {
+	return hasPerm(perms, directory.PermSystemAdmin, "") || hasPerm(perms, directory.PermSystemAdminRO, "")
 }
 
 func hasPermNamed(perms []directory.Permission, name string) bool {

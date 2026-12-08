@@ -196,15 +196,15 @@ func (s *Server) readRedactedGlobalGateway() (any, error) {
 }
 
 func (s *Server) registerQueueAndMonitoringTools(srv *mcp.Server, sess mcpSession) {
-	apiCallTool(s, srv, sess, tierSystemRead, false, "mailq", "List queued outbound messages",
+	apiCallTool(s, srv, sess, tierQueueRead, false, "mailq", "List queued outbound messages",
 		func(mcpEmptyIn) (string, string, any, error) {
 			return http.MethodGet, "/admin/mailq", nil, nil
 		})
-	apiCallTool(s, srv, sess, tierSystemWrite, true, "flush_queue", "Retry a queued message immediately",
+	apiCallTool(s, srv, sess, tierQueueWrite, true, "flush_queue", "Retry a queued message immediately",
 		func(in mcpQueueIDIn) (string, string, any, error) {
 			return http.MethodPost, "/admin/mailq/" + pathEscape(in.ID) + "/retry", nil, nil
 		})
-	apiCallTool(s, srv, sess, tierSystemWrite, true, "delete_queue_item", "Remove a message from the outbound queue",
+	apiCallTool(s, srv, sess, tierQueueWrite, true, "delete_queue_item", "Remove a message from the outbound queue",
 		func(in mcpQueueIDIn) (string, string, any, error) {
 			return http.MethodDelete, "/admin/mailq/" + pathEscape(in.ID), nil, nil
 		})
@@ -216,7 +216,7 @@ func (s *Server) registerQueueAndMonitoringTools(srv *mcp.Server, sess mcpSessio
 		func(mcpEmptyIn) (string, string, any, error) {
 			return http.MethodGet, "/admin/mobile-devices", nil, nil
 		})
-	apiCallTool(s, srv, sess, tierSystemRead, false, "taskq_status", "Show background admin task queue",
+	apiCallTool(s, srv, sess, tierQueueRead, false, "taskq_status", "Show background admin task queue",
 		func(mcpEmptyIn) (string, string, any, error) {
 			return http.MethodGet, "/admin/tasq/status", nil, nil
 		})
