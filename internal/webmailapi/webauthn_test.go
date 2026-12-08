@@ -529,3 +529,106 @@ func verifyPasswordlessPasskeyLogin(t *testing.T, auth *waAuth, dev *fakeAuthent
 		t.Fatalf("Web=false passkey login = %d, want 403", code)
 	}
 }
+
+func TestWebAuthnMultiRPIDScoping(t *testing.T) {
+	auth := newWAAuth(t)
+	if _, err := auth.CreateWebAuthnCredential("alice@hermex.test", directory.WebAuthnCredential{
+		CredentialID: []byte("admin-only-cred"),
+		PublicKey:    []byte("unused"),
+		Alg:          webauthn.AlgES256,
+		Name:         "Admin Portal Key",
+		RPID:         "other-admin.org",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	do := waClient(auth, "mail.hermex.test")
+	loginOut := sfLogin(t, do)
+	if loginOut["secondFactorRequired"] != true || loginOut["hasWebauthn"] != false || loginOut["otherRpWebauthn"] != true {
+		t.Fatalf("expected hasWebauthn=false, otherRpWebauthn=true on mail.hermex.test login; got %+v", loginOut)
+	}
+	meRec := do(http.MethodGet, "/api/v1/auth/me", "")
+	var meOut map[string]any
+	if err := json.Unmarshal(meRec.Body.Bytes(), &meOut); err != nil {
+		t.Fatal(err)
+	}
+	if meOut["has_webauthn"] != false || meOut["other_rp_webauthn"] != true {
+		t.Fatalf("unexpected /auth/me pending RP flags: %+v", meOut)
+	}
+	if rec := do(http.MethodPost, "/api/v1/auth/webauthn/2fa/begin", ""); rec.Code != http.StatusConflict {
+		t.Fatalf("2fa/begin without matching RP cred = %d, want 409", rec.Code)
+	}
+	verifyWebMailEnrollAlongsideForeignRP(t)
+}
+
+func verifyWebMailEnrollAlongsideForeignRP(t *testing.T) {
+	t.Helper()
+	auth := newWAAuth(t)
+	if _, err := auth.CreateWebAuthnCredential("alice@hermex.test", directory.WebAuthnCredential{
+		CredentialID: []byte("admin-only-cred"),
+		PublicKey:    []byte("unused"),
+		Alg:          webauthn.AlgES256,
+		Name:         "Admin Portal Key",
+		RPID:         "other-admin.org",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	codes, hashes, err := totp.NewRecoveryCodes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.ReplaceRecoveryCodes("alice@hermex.test", hashes); err != nil {
+		t.Fatal(err)
+	}
+	do := waClient(auth, "mail.hermex.test")
+	sfLogin(t, do)
+	if ver := do(http.MethodPost, "/api/v1/auth/2fa/verify", `{"code":"`+codes[0]+`"}`); ver.Code != http.StatusOK {
+		t.Fatalf("recovery code 2fa verify = %d %s", ver.Code, ver.Body.String())
+	}
+	begRec := do(http.MethodPost, "/api/v1/account/webauthn/register/begin", `{"password":"pw"}`)
+	if begRec.Code != http.StatusOK {
+		t.Fatalf("register/begin = %d %s", begRec.Code, begRec.Body.String())
+	}
+	foreignB64 := base64.RawURLEncoding.EncodeToString([]byte("admin-only-cred"))
+	if strings.Contains(begRec.Body.String(), foreignB64) {
+		t.Fatalf("excludeCredentials leaked foreign RP credential: %s", begRec.Body.String())
+	}
+	enrollMatchingRPCredAndVerify2FA(t, auth, do, begRec.Body.Bytes(), foreignB64)
+}
+
+func enrollMatchingRPCredAndVerify2FA(t *testing.T, auth *waAuth, do requestFunc, begBody []byte, foreignB64 string) {
+	t.Helper()
+	dev := newFakeDevice(t, "webmail-cred-1")
+	var beg struct {
+		ChallengeID string `json:"challengeId"`
+		PublicKey   struct {
+			Challenge string `json:"challenge"`
+			RP        struct {
+				ID string `json:"id"`
+			} `json:"rp"`
+			User struct {
+				ID string `json:"id"`
+			} `json:"user"`
+		} `json:"publicKey"`
+	}
+	if err := json.Unmarshal(begBody, &beg); err != nil {
+		t.Fatal(err)
+	}
+	att := dev.buildAttestation(t, beg.PublicKey.RP.ID, "https://mail.hermex.test", beg.PublicKey.Challenge, beg.PublicKey.User.ID)
+	finReq, err := json.Marshal(map[string]any{"challengeId": beg.ChallengeID, "name": "Mail Key", "credential": att})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if finRec := do(http.MethodPost, "/api/v1/account/webauthn/register/finish", string(finReq)); finRec.Code != http.StatusOK {
+		t.Fatalf("register/finish = %d %s", finRec.Code, finRec.Body.String())
+	}
+	p2 := waClient(auth, "mail.hermex.test")
+	p2Out := sfLogin(t, p2)
+	if p2Out["hasWebauthn"] != true {
+		t.Fatalf("expected hasWebauthn=true after matching RP enroll, got %+v", p2Out)
+	}
+	beg2FA := p2(http.MethodPost, "/api/v1/auth/webauthn/2fa/begin", "")
+	wantB64 := base64.RawURLEncoding.EncodeToString([]byte("webmail-cred-1"))
+	if beg2FA.Code != http.StatusOK || !strings.Contains(beg2FA.Body.String(), wantB64) || strings.Contains(beg2FA.Body.String(), foreignB64) {
+		t.Fatalf("2fa/begin after enroll = %d %s", beg2FA.Code, beg2FA.Body.String())
+	}
+}

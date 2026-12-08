@@ -481,7 +481,7 @@ var routeAuditPrefixRules = []struct {
 func isAuthRoutePath(p string) bool {
 	return strings.Contains(p, "/login") || strings.Contains(p, "/logout") ||
 		strings.Contains(p, "/2fa") || strings.Contains(p, "/second-factor") ||
-		strings.Contains(p, "/webauthn/login")
+		(!strings.Contains(p, "/users/") && strings.Contains(p, "/webauthn"))
 }
 
 func inferAuditRoute(r *http.Request) (category, action, targetType, target string) {
@@ -506,6 +506,12 @@ func inferAuthAction(p string) string {
 		return "auth.logout"
 	case strings.Contains(p, "/2fa") || strings.Contains(p, "/second-factor"):
 		return "auth.2fa"
+	case strings.Contains(p, "/webauthn/register"):
+		return "auth.passkey_register"
+	case strings.Contains(p, "/webauthn/credentials"):
+		return "auth.passkey_manage"
+	case strings.Contains(p, "/webauthn/recovery-codes"):
+		return "auth.recovery_codes"
 	case strings.Contains(p, "/webauthn"):
 		return "auth.passkey"
 	default:

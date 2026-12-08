@@ -674,7 +674,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if enrolled {
-		s.issuePendingSession(w, req.Email, mbox)
+		s.issuePendingSession(w, r, req.Email, mbox)
 		return
 	}
 	s.issueSession(w, r, req.Email, mbox)
@@ -696,16 +696,16 @@ func (s *Server) setSessionCookie(w http.ResponseWriter, tok string, exp time.Ti
 
 // issuePendingSession answers a password that was right for an account that also
 // carries a second factor. The cookie authenticates nothing but the code prompt.
-func (s *Server) issuePendingSession(w http.ResponseWriter, email, mbox string) {
+func (s *Server) issuePendingSession(w http.ResponseWriter, r *http.Request, email, mbox string) {
 	exp := time.Now().Add(pendingTTL)
 	tok, err := mintToken(s.secret, sessionClaims{Email: email, Mailbox: mbox, Pending: true, Exp: exp.Unix()})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
-	hasTOTP, hasWebAuthn, err := directory.SecondFactorKinds(s.auth, email)
+	hasTOTP, hasWebAuthn, otherRP, err := s.resolveWebAuthnFlags(r, email)
 	if err != nil {
-		hasTOTP, hasWebAuthn = true, false
+		hasTOTP, hasWebAuthn, otherRP = true, false, false
 	}
 	s.setSessionCookie(w, tok, exp)
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -713,6 +713,7 @@ func (s *Server) issuePendingSession(w http.ResponseWriter, email, mbox string) 
 		"expiresIn":            int(pendingTTL.Seconds()),
 		"hasTotp":              hasTOTP,
 		"hasWebauthn":          hasWebAuthn,
+		"otherRpWebauthn":      otherRP,
 	})
 }
 
@@ -767,9 +768,9 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	// else, because the mailbox it would describe is exactly what the second
 	// factor is still standing in front of.
 	if c.Pending {
-		hasTOTP, hasWebAuthn, sfErr := directory.SecondFactorKinds(s.auth, c.Email)
+		hasTOTP, hasWebAuthn, otherRP, sfErr := s.resolveWebAuthnFlags(r, c.Email)
 		if sfErr != nil {
-			hasTOTP, hasWebAuthn = true, false
+			hasTOTP, hasWebAuthn, otherRP = true, false, false
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"authenticated":          true,
@@ -777,6 +778,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 			"second_factor_required": true,
 			"has_totp":               hasTOTP,
 			"has_webauthn":           hasWebAuthn,
+			"other_rp_webauthn":      otherRP,
 		})
 		return
 	}

@@ -6,11 +6,16 @@ from __future__ import annotations
 import argparse
 import base64
 from dataclasses import dataclass
+import hashlib
 import http.cookiejar
 import json
+import os
 import socket
 import ssl
+import struct
+import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -28,6 +33,7 @@ class AdminMCPConfig:
     opener: urllib.request.OpenerDirector
     cj: http.cookiejar.CookieJar
     mail_url: str = ""
+    insecure: bool = False
 
 
 def record(name: str, ok: bool, detail: str = "") -> None:
@@ -541,6 +547,119 @@ def verify_mcp_syncpolicy_app_lists(cfg: AdminMCPConfig, hdrs: dict[str, str], t
         mcp_tool_json(cfg, token, sid, 48, "set_user_syncpolicy", {"email": target_user, "policy": orig_user_pol})
 
 
+def _adm_b64u(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def _adm_cbor_hdr(major: int, n: int) -> bytes:
+    prefix = major << 5
+    if n < 24:
+        return bytes([prefix | n])
+    if n < 256:
+        return bytes([prefix | 24, n])
+    if n < 65536:
+        return struct.pack(">BH", prefix | 25, n)
+    return struct.pack(">BI", prefix | 26, n)
+
+
+def _adm_cbor_enc(val: object) -> bytes:
+    if isinstance(val, bool):
+        return b"\xf5" if val else b"\xf4"
+    if isinstance(val, int):
+        if val >= 0:
+            return _adm_cbor_hdr(0, val)
+        return _adm_cbor_hdr(1, -1 - val)
+    if isinstance(val, bytes):
+        return _adm_cbor_hdr(2, len(val)) + val
+    if isinstance(val, str):
+        raw = val.encode("utf-8")
+        return _adm_cbor_hdr(3, len(raw)) + raw
+    if isinstance(val, dict):
+        items = sorted(val.items(), key=lambda kv: _adm_cbor_enc(kv[0]))
+        out = [_adm_cbor_hdr(5, len(items))]
+        for k, v in items:
+            out.append(_adm_cbor_enc(k))
+            out.append(_adm_cbor_enc(v))
+        return b"".join(out)
+    raise TypeError(f"unsupported CBOR type: {type(val)}")
+
+
+class _AdminE2EPasskeyDevice:
+    def __init__(self, workdir: str) -> None:
+        self.key_path = os.path.join(workdir, "adm_p256.pem")
+        subprocess.run(
+            ["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", self.key_path],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        spki = subprocess.check_output(
+            ["openssl", "ec", "-in", self.key_path, "-pubout", "-outform", "DER"],
+            stderr=subprocess.DEVNULL,
+        )
+        if len(spki) < 65 or spki[-65] != 0x04:
+            raise RuntimeError("unexpected SPKI DER layout for P-256")
+        self.x = spki[-64:-32]
+        self.y = spki[-32:]
+        self.cred_id = b"adm-e2e-" + os.urandom(8)
+        self.user_handle = b""
+        self.sign_count = 0
+
+    def attest(self, rp_id: str, origin: str, challenge: str, user_handle_b64: str) -> dict:
+        if user_handle_b64:
+            pad = "=" * ((4 - len(user_handle_b64) % 4) % 4)
+            self.user_handle = base64.urlsafe_b64decode(user_handle_b64 + pad)
+        cose = _adm_cbor_enc({1: 2, 3: -7, -1: 1, -2: self.x, -3: self.y})
+        rp_hash = hashlib.sha256(rp_id.encode("utf-8")).digest()
+        ad = (
+            rp_hash
+            + bytes([0x01 | 0x04 | 0x08 | 0x10 | 0x40])
+            + struct.pack(">I", self.sign_count)
+            + (b"\x00" * 16)
+            + struct.pack(">H", len(self.cred_id))
+            + self.cred_id
+            + cose
+        )
+        att_obj = _adm_cbor_enc({"fmt": "none", "attStmt": {}, "authData": ad})
+        cd = json.dumps({"type": "webauthn.create", "challenge": challenge, "origin": origin}).encode("utf-8")
+        cid = _adm_b64u(self.cred_id)
+        return {
+            "id": cid,
+            "rawId": cid,
+            "type": "public-key",
+            "transports": ["internal"],
+            "response": {"clientDataJSON": _adm_b64u(cd), "attestationObject": _adm_b64u(att_obj)},
+        }
+
+    def assertion(self, rp_id: str, origin: str, challenge: str, uv: bool, count: int) -> dict:
+        self.sign_count = count
+        rp_hash = hashlib.sha256(rp_id.encode("utf-8")).digest()
+        flags = 0x01 | (0x04 if uv else 0x00)
+        ad = rp_hash + bytes([flags]) + struct.pack(">I", count)
+        cd = json.dumps({"type": "webauthn.get", "challenge": challenge, "origin": origin}).encode("utf-8")
+        signed = ad + hashlib.sha256(cd).digest()
+        sig = subprocess.run(
+            ["openssl", "dgst", "-sha256", "-sign", self.key_path],
+            input=signed,
+            capture_output=True,
+            check=True,
+        ).stdout
+        cid = _adm_b64u(self.cred_id)
+        resp = {
+            "clientDataJSON": _adm_b64u(cd),
+            "authenticatorData": _adm_b64u(ad),
+            "signature": _adm_b64u(sig),
+        }
+        if self.user_handle:
+            resp["userHandle"] = _adm_b64u(self.user_handle)
+        return {"id": cid, "rawId": cid, "type": "public-key", "response": resp}
+
+
+def _admin_csrf_hdr(cj: http.cookiejar.CookieJar) -> dict[str, str]:
+    csrf = next((c.value for c in cj if "csrf" in c.name.lower()), "")
+    return {"X-CSRF-Token": csrf} if csrf else {}
+
+
 def verify_mcp_webauthn(cfg: AdminMCPConfig, hdrs: dict[str, str], token: str, sid: str, dom_name: str) -> None:
     st_beg, _, b_beg = http_json(cfg.opener, cfg.admin_url, "/admin/webauthn/login/begin", "POST", payload={})
     d_beg = json.loads(b_beg) if (st_beg == 200 and b_beg) else {}
@@ -550,25 +669,115 @@ def verify_mcp_webauthn(cfg: AdminMCPConfig, hdrs: dict[str, str], token: str, s
     record("Admin_webauthn_login_begin_rp", st_beg == 200 and rp_ok, f"st={st_beg} rpId={rp_id}")
 
     temp_user = f"e2ewa-{uuid.uuid4().hex[:8]}@{dom_name}"
+    temp_pass = "TempPass!2345"
     created = False
     try:
         ok_cu, _ = mcp_tool_json(
             cfg, token, sid, 49, "create_user",
-            {"email": temp_user, "password": "TempPass!2345", "displayname": "E2E Passkey User"},
+            {"email": temp_user, "password": temp_pass, "displayname": "E2E Passkey Admin"},
         )
         created = bool(ok_cu)
-        ok_list, wa_obj = mcp_tool_json(cfg, token, sid, 50, "list_user_webauthn", {"email": temp_user})
+        ok_grant, _ = mcp_tool_json(
+            cfg, token, sid, 50, "grant_admin",
+            {"email": temp_user, "role": "system"},
+        )
+        ok_list, wa_obj = mcp_tool_json(cfg, token, sid, 51, "list_user_webauthn", {"email": temp_user})
         st_rest, _, b_rest = http_json(cfg.opener, cfg.admin_url, f"/admin/users/{temp_user}/webauthn", headers=hdrs)
         rest_obj = json.loads(b_rest) if (st_rest == 200 and b_rest) else {}
-        ok_clr, _ = mcp_tool_json(cfg, token, sid, 51, "clear_user_2fa", {"email": temp_user})
+
+        if created and ok_grant:
+            _verify_admin_passkey_self_enrollment(cfg, temp_user, temp_pass)
+
+        ok_clr, _ = mcp_tool_json(cfg, token, sid, 52, "clear_user_2fa", {"email": temp_user})
         record(
             "MCP_and_Admin_user_webauthn_2fa",
-            bool(created and ok_list and isinstance(wa_obj, dict) and "credentials" in wa_obj and st_rest == 200 and "totpEnabled" in rest_obj and ok_clr),
+            bool(created and ok_grant and ok_list and isinstance(wa_obj, dict) and "credentials" in wa_obj and st_rest == 200 and "totpEnabled" in rest_obj and ok_clr),
             f"user={temp_user} rest={st_rest}",
         )
     finally:
         if created:
-            mcp_tool_json(cfg, token, sid, 52, "delete_user", {"email": temp_user, "delete_files": True})
+            mcp_tool_json(cfg, token, sid, 53, "delete_user", {"email": temp_user, "delete_files": True})
+
+
+def _verify_admin_passkey_self_enrollment(cfg: AdminMCPConfig, user: str, password: str) -> None:
+    op1, cj1 = build_opener(cfg.insecure)
+    st_l, _, _ = http_json(op1, cfg.admin_url, "/admin/login", "POST", payload={"login": user, "password": password})
+    h1 = _admin_csrf_hdr(cj1)
+    st_ui, _, b_ui = http_json(op1, cfg.admin_url, "/admin/ui/change-password")
+    ui_ok = st_ui == 200 and b"data-webauthn-account" in b_ui
+
+    st_nocsrf, _, _ = http_json(op1, cfg.admin_url, "/admin/webauthn/register/begin", "POST", payload={"password": password})
+    st_badpw, _, _ = http_json(op1, cfg.admin_url, "/admin/webauthn/register/begin", "POST", payload={"password": "Wrong!"}, headers=h1)
+    st_rbeg, _, b_rbeg = http_json(op1, cfg.admin_url, "/admin/webauthn/register/begin", "POST", payload={"password": password}, headers=h1)
+    rbeg = json.loads(b_rbeg) if (st_rbeg == 200 and b_rbeg) else {}
+    pk = rbeg.get("publicKey") or {}
+    reg_rp = str((pk.get("rp") or {}).get("id", ""))
+    record(
+        "Admin_self_enroll_begin_and_ui",
+        st_l == 200 and ui_ok and st_nocsrf == 403 and st_badpw == 401 and st_rbeg == 200 and bool(reg_rp),
+        f"ui={st_ui} nocsrf={st_nocsrf} badpw={st_badpw} beg={st_rbeg} rp={reg_rp}",
+    )
+    if st_rbeg != 200:
+        return
+
+    with tempfile.TemporaryDirectory() as td:
+        dev = _AdminE2EPasskeyDevice(td)
+        att = dev.attest(reg_rp, cfg.admin_url, str(pk.get("challenge", "")), str((pk.get("user") or {}).get("id", "")))
+        st_rfin, _, b_rfin = http_json(
+            op1, cfg.admin_url, "/admin/webauthn/register/finish", "POST",
+            payload={"challengeId": rbeg.get("challengeId"), "name": "Live E2E Key", "credential": att}, headers=h1,
+        )
+        rfin = json.loads(b_rfin) if (st_rfin == 200 and b_rfin) else {}
+        cred_id = int((rfin.get("credential") or {}).get("id") or 0)
+        codes = rfin.get("recoveryCodes") or []
+        st_ren, _, _ = http_json(op1, cfg.admin_url, f"/admin/webauthn/credentials/{cred_id}", "PATCH", payload={"name": "Live E2E Renamed"}, headers=h1)
+        st_lst, _, b_lst = http_json(op1, cfg.admin_url, "/admin/webauthn/credentials")
+        lst = json.loads(b_lst) if (st_lst == 200 and b_lst) else {}
+        record(
+            "Admin_self_enroll_finish_list_rename",
+            st_rfin == 200 and cred_id > 0 and len(codes) > 0 and st_ren == 200 and st_lst == 200 and b"Live E2E Renamed" in b_lst and lst.get("currentRpId") == reg_rp,
+            f"fin={st_rfin} id={cred_id} ren={st_ren} lst={st_lst}",
+        )
+
+        # Passwordless login (UV=0 rejected, UV=1 accepted, rollback rejected).
+        op2, _ = build_opener(cfg.insecure)
+        _, _, b_lb1 = http_json(op2, cfg.admin_url, "/admin/webauthn/login/begin", "POST", payload={})
+        dlb1 = json.loads(b_lb1) if b_lb1 else {}
+        ass_nouv = dev.assertion(str((dlb1.get("publicKey") or {}).get("rpId", "")), cfg.admin_url, str((dlb1.get("publicKey") or {}).get("challenge", "")), False, 1)
+        st_nouv, _, _ = http_json(op2, cfg.admin_url, "/admin/webauthn/login/finish", "POST", payload={"challengeId": dlb1.get("challengeId"), "credential": ass_nouv})
+
+        st_lb2, _, b_lb2 = http_json(op2, cfg.admin_url, "/admin/webauthn/login/begin", "POST", payload={})
+        dlb2 = json.loads(b_lb2) if b_lb2 else {}
+        ass_uv = dev.assertion(str((dlb2.get("publicKey") or {}).get("rpId", "")), cfg.admin_url, str((dlb2.get("publicKey") or {}).get("challenge", "")), True, 2)
+        st_uv, _, _ = http_json(op2, cfg.admin_url, "/admin/webauthn/login/finish", "POST", payload={"challengeId": dlb2.get("challengeId"), "credential": ass_uv})
+        st_who, _, _ = http_json(op2, cfg.admin_url, "/admin/whoami")
+
+        # Pending 2FA verification flow.
+        op3, cj3 = build_opener(cfg.insecure)
+        st_l3, _, b_l3 = http_json(op3, cfg.admin_url, "/admin/login", "POST", payload={"login": user, "password": password})
+        l3 = json.loads(b_l3) if (st_l3 == 200 and b_l3) else {}
+        h3 = _admin_csrf_hdr(cj3)
+        st_2beg, _, b_2beg = http_json(op3, cfg.admin_url, "/admin/webauthn/2fa/begin", "POST", payload={}, headers=h3)
+        d2 = json.loads(b_2beg) if (st_2beg == 200 and b_2beg) else {}
+        ass_2 = dev.assertion(str((d2.get("publicKey") or {}).get("rpId", "")), cfg.admin_url, str((d2.get("publicKey") or {}).get("challenge", "")), False, 3)
+        st_2fin, _, _ = http_json(op3, cfg.admin_url, "/admin/webauthn/2fa/finish", "POST", payload={"challengeId": d2.get("challengeId"), "credential": ass_2}, headers=h3)
+        st_who3, _, _ = http_json(op3, cfg.admin_url, "/admin/whoami")
+        record(
+            "Admin_passkey_login_and_2fa_after_self_enroll",
+            st_nouv == 401 and st_lb2 == 200 and st_uv == 200 and st_who == 200 and l3.get("secondFactorRequired") is True and st_2beg == 200 and st_2fin == 200 and st_who3 == 200,
+            f"nouv={st_nouv} uv={st_uv} who={st_who} 2fa={st_2fin}",
+        )
+
+        # Regenerate recovery codes + delete with wrong/right password.
+        st_reg, _, b_reg = http_json(op1, cfg.admin_url, "/admin/webauthn/recovery-codes", "POST", payload={"password": password}, headers=h1)
+        dreg = json.loads(b_reg) if (st_reg == 200 and b_reg) else {}
+        st_del_bad, _, _ = http_json(op1, cfg.admin_url, f"/admin/webauthn/credentials/{cred_id}", "DELETE", payload={"password": "Wrong!"}, headers=h1)
+        st_del_ok, _, _ = http_json(op1, cfg.admin_url, f"/admin/webauthn/credentials/{cred_id}", "DELETE", payload={"password": password}, headers=h1)
+        record(
+            "Admin_self_recovery_regen_and_delete",
+            st_reg == 200 and len(dreg.get("recoveryCodes") or []) > 0 and st_del_bad == 401 and st_del_ok == 200,
+            f"regen={st_reg} del_bad={st_del_bad} del_ok={st_del_ok}",
+        )
 
 
 def verify_mcp_audit_trail(cfg: AdminMCPConfig, hdrs: dict[str, str], token: str, sid: str) -> None:
@@ -1039,6 +1248,7 @@ def run_tests(args: argparse.Namespace) -> int:
         opener=opener,
         cj=cj,
         mail_url=derive_mail_url(args.admin_url, args.mail_url),
+        insecure=args.insecure,
     )
     test_mcp_auth_rejections(cfg)
     verify_cluster_internal_guards(cfg, args.insecure)

@@ -152,16 +152,40 @@ func (s *Server) renderCodeForm(w http.ResponseWriter, r *http.Request, status i
 	if status != http.StatusOK {
 		w.WriteHeader(status)
 	}
-	hasTOTP, hasWebAuthn := true, false
-	if cl, ok := s.pendingClaims(r); ok {
-		if tOn, wOn, err := directory.SecondFactorKinds(s.dir, cl.Login); err == nil {
-			hasTOTP, hasWebAuthn = tOn, wOn
-		}
-	}
+	hasTOTP, hasWebAuthn, otherRP, currentRP := s.resolveSecondFactorPromptState(r)
 	s.render(w, r, "second_factor.html", map[string]any{
-		"Error":       errMsg,
-		"CSRF":        csrfCookieValue(r),
-		"HasTOTP":     hasTOTP,
-		"HasWebAuthn": hasWebAuthn,
+		"Error":           errMsg,
+		"CSRF":            csrfCookieValue(r),
+		"HasTOTP":         hasTOTP,
+		"HasWebAuthn":     hasWebAuthn,
+		"OtherRPWebAuthn": otherRP,
+		"CurrentRPID":     currentRP,
 	})
+}
+
+func (s *Server) resolveSecondFactorPromptState(r *http.Request) (hasTOTP, hasWebAuthn, otherRP bool, currentRP string) {
+	hasTOTP = true
+	cl, ok := s.pendingClaims(r)
+	if !ok {
+		return hasTOTP, false, false, ""
+	}
+	tOn, wOn, err := directory.SecondFactorKinds(s.dir, cl.Login)
+	if err != nil {
+		return hasTOTP, false, false, ""
+	}
+	hasTOTP = tOn
+	if !wOn {
+		return hasTOTP, false, false, ""
+	}
+	rp, rpErr := s.adminRP(r)
+	if rpErr != nil {
+		return hasTOTP, true, false, ""
+	}
+	currentRP = rp.ID
+	creds, listErr := s.dir.ListWebAuthnCredentials(cl.Login)
+	if listErr != nil {
+		return hasTOTP, true, false, currentRP
+	}
+	matching, other := countCredentialsForRP(creds, rp.ID)
+	return hasTOTP, matching > 0, matching == 0 && other > 0, currentRP
 }

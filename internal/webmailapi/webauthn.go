@@ -254,7 +254,41 @@ func matchesUserHandle(b64 string, want []byte) bool {
 	return subtle.ConstantTimeCompare(got, want) == 1
 }
 
+func filterWebAuthnIDsForRP(creds []directory.WebAuthnCredential, rpID string) [][]byte {
+	ids := make([][]byte, 0, len(creds))
+	for _, cred := range creds {
+		if cred.RPID == "" || strings.EqualFold(cred.RPID, rpID) {
+			ids = append(ids, cred.CredentialID)
+		}
+	}
+	return ids
+}
+
+func (s *Server) resolveWebAuthnFlags(r *http.Request, email string) (hasTOTP, hasWebAuthn, otherRP bool, err error) {
+	tOn, wOn, err := directory.SecondFactorKinds(s.auth, email)
+	if err != nil || !wOn {
+		return tOn, false, false, err
+	}
+	ws, ok := s.webauthnStore()
+	if !ok {
+		return tOn, false, false, nil
+	}
+	rp, rpErr := s.webauthnRP(r)
+	if rpErr != nil {
+		return tOn, true, false, nil
+	}
+	creds, listErr := ws.ListWebAuthnCredentials(email)
+	if listErr != nil {
+		return tOn, true, false, nil
+	}
+	matching := len(filterWebAuthnIDsForRP(creds, rp.ID))
+	return tOn, matching > 0, matching == 0 && len(creds) > 0, nil
+}
+
 func (s *Server) verifyAndRecordUsage(ws directory.WebAuthnStore, cred directory.WebAuthnCredential, resp webauthn.AssertionResponse, ch directory.WebAuthnChallenge, requireUV bool) bool {
+	if cred.RPID != "" && !strings.EqualFold(cred.RPID, ch.RPID) {
+		return false
+	}
 	stored := webauthn.StoredCredential{
 		CredentialID: cred.CredentialID,
 		PublicKey:    cred.PublicKey,
@@ -280,24 +314,26 @@ func (s *Server) handleWebAuthn2FABegin(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "webauthn is unavailable"})
 		return
 	}
+	rp, err := s.webauthnRP(r)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid relying party host"})
+		return
+	}
 	creds, err := ws.ListWebAuthnCredentials(c.Email)
 	if err != nil {
 		logError("webauthn-2fa-list", err, logging.Fields{"user": c.Email})
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
-	if len(creds) == 0 {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "no security keys enrolled"})
+	ids := filterWebAuthnIDsForRP(creds, rp.ID)
+	if len(ids) == 0 {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "no security keys enrolled for this relying party"})
 		return
 	}
 	ch, created, err := s.newAndStoreChallenge(ws, r, s.userIDForWebAuthn(c.Email), "webmail_2fa")
 	if err != nil || !created {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
-	}
-	ids := make([][]byte, 0, len(creds))
-	for _, cred := range creds {
-		ids = append(ids, cred.CredentialID)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"challengeId": ch.ID,
@@ -350,6 +386,25 @@ func (s *Server) verify2FAAssertion(w http.ResponseWriter, ws directory.WebAuthn
 	return true
 }
 
+func (s *Server) webAuthnSecondFactorMeta(r *http.Request, email string) (hasTOTP bool, rem int, currentRP string) {
+	hasTOTP, hasWebAuthn, sfErr := directory.SecondFactorKinds(s.auth, email)
+	if sfErr != nil {
+		hasTOTP = false
+		hasWebAuthn = false
+	}
+	if hasTOTP || hasWebAuthn {
+		if sf, okSF := s.secondFactor(); okSF {
+			if n, rErr := sf.RecoveryCodesRemaining(email); rErr == nil {
+				rem = n
+			}
+		}
+	}
+	if rp, rpErr := s.webauthnRP(r); rpErr == nil {
+		currentRP = rp.ID
+	}
+	return hasTOTP, rem, currentRP
+}
+
 func (s *Server) handleWebAuthnList(w http.ResponseWriter, r *http.Request) {
 	c, ok := s.session(r)
 	if !ok {
@@ -371,24 +426,16 @@ func (s *Server) handleWebAuthnList(w http.ResponseWriter, r *http.Request) {
 	for _, cred := range list {
 		out = append(out, toWebAuthnCredJSON(cred))
 	}
-	hasTOTP, hasWebAuthn, sfErr := directory.SecondFactorKinds(s.auth, c.Email)
-	if sfErr != nil {
-		hasTOTP = false
-		hasWebAuthn = false
-	}
-	rem := 0
-	if hasTOTP || hasWebAuthn {
-		if sf, okSF := s.secondFactor(); okSF {
-			if n, rErr := sf.RecoveryCodesRemaining(c.Email); rErr == nil {
-				rem = n
-			}
-		}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	hasTOTP, rem, currentRP := s.webAuthnSecondFactorMeta(r, c.Email)
+	outMap := map[string]any{
 		"credentials":       out,
 		"totpEnabled":       hasTOTP,
 		"recoveryRemaining": rem,
-	})
+	}
+	if currentRP != "" {
+		outMap["currentRpId"] = currentRP
+	}
+	writeJSON(w, http.StatusOK, outMap)
 }
 
 func (s *Server) handleWebAuthnRegisterBegin(w http.ResponseWriter, r *http.Request) {
@@ -442,10 +489,7 @@ func (s *Server) respondRegistrationOptions(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
-	excludes := make([][]byte, 0, len(existing))
-	for _, cred := range existing {
-		excludes = append(excludes, cred.CredentialID)
-	}
+	excludes := filterWebAuthnIDsForRP(existing, ch.RPID)
 	opts := webauthn.BuildCreationOptions(rp, handle, email, s.displayNameFor(email), ch.Challenge, excludes)
 	writeJSON(w, http.StatusOK, map[string]any{"challengeId": ch.ID, "publicKey": opts})
 }

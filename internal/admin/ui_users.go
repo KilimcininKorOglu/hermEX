@@ -33,9 +33,19 @@ func (s *Server) uiAuthorized(w http.ResponseWriter, r *http.Request) (claims, b
 	return cl, true
 }
 
-// handleUIChangePassword renders the self-service account page (password and
-// time zone) for any logged-in administrator. It needs no system-admin scope
-// because it only ever affects the caller's own account.
+type accountWebAuthnRow struct {
+	ID               int64
+	Name             string
+	RPID             string
+	MatchesCurrentRP bool
+	Synced           bool
+	Created          stamp
+	LastUsed         stamp
+}
+
+// handleUIChangePassword renders the self-service account page (password,
+// passkeys, and time zone) for any logged-in administrator. It needs no
+// system-admin scope because it only ever affects the caller's own account.
 func (s *Server) handleUIChangePassword(w http.ResponseWriter, r *http.Request) {
 	cl, ok := s.uiClaims(r)
 	if !ok {
@@ -44,7 +54,63 @@ func (s *Server) handleUIChangePassword(w http.ResponseWriter, r *http.Request) 
 	}
 	data := map[string]any{"Nav": "changepassword", "CSRF": csrfCookieValue(r), "Login": cl.Login}
 	s.addStoredZone(data, cl.Login)
+	s.addAccountWebAuthn(data, r, cl)
 	s.render(w, r, "change_password.html", data)
+}
+
+// handleUIAccountWebAuthnPanel returns the refreshed self-service WebAuthn card
+// fragment for the logged-in administrator.
+func (s *Server) handleUIAccountWebAuthnPanel(w http.ResponseWriter, r *http.Request) {
+	cl, ok := s.uiClaims(r)
+	if !ok {
+		http.Error(w, "session expired", http.StatusUnauthorized)
+		return
+	}
+	data := map[string]any{"CSRF": csrfCookieValue(r), "Login": cl.Login}
+	s.addAccountWebAuthn(data, r, cl)
+	s.render(w, r, "account-webauthn-panel", data)
+}
+
+func formatSelfWebAuthnRows(creds []selfWebAuthnCredJSON, c clock) (rows []accountWebAuthnRow, matchCount, otherCount int) {
+	rows = make([]accountWebAuthnRow, 0, len(creds))
+	for _, cr := range creds {
+		var used stamp
+		if cr.LastUsedAt > 0 {
+			used = c.unix(cr.LastUsedAt)
+		}
+		if cr.MatchesCurrentRP {
+			matchCount++
+		} else if cr.RPID != "" {
+			otherCount++
+		}
+		rows = append(rows, accountWebAuthnRow{
+			ID:               cr.ID,
+			Name:             cr.Name,
+			RPID:             cr.RPID,
+			MatchesCurrentRP: cr.MatchesCurrentRP,
+			Synced:           cr.BackupEligible || cr.BackupState,
+			Created:          c.unix(cr.CreatedAt),
+			LastUsed:         used,
+		})
+	}
+	return rows, matchCount, otherCount
+}
+
+func (s *Server) addAccountWebAuthn(data map[string]any, r *http.Request, cl claims) {
+	_, waAvailable := s.webauthnStore()
+	data["WebAuthnAvailable"] = waAvailable
+	st, err := s.buildSelfWebAuthnStatus(r, cl)
+	if err != nil {
+		data["WebAuthnError"] = s.notice("accountWebAuthn.unread", err)
+		return
+	}
+	rows, matchCount, otherCount := formatSelfWebAuthnRows(st.Credentials, requestClock(r))
+	data["CurrentRPID"] = st.CurrentRPID
+	data["PasswordStepUpRequired"] = st.PasswordStepUpRequired
+	data["TOTPEnabled"] = st.TOTPEnabled
+	data["RecoveryRemaining"] = st.RecoveryRemaining
+	data["WebAuthnCreds"] = rows
+	data["HasOtherRPCredsOnly"] = matchCount == 0 && otherCount > 0
 }
 
 // addStoredZone adds the caller's stored time zone to the account page. A failed

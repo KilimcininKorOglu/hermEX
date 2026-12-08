@@ -13,8 +13,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"hermex/internal/directory"
+	"hermex/internal/totp"
 	"hermex/internal/webauthn"
 )
 
@@ -26,6 +28,8 @@ type waAdminDir struct {
 	challenges map[string]directory.WebAuthnChallenge
 	inactive   map[string]bool
 	userIDs    map[string]int64
+	totpOn     map[string]bool
+	recovery   map[string][]string
 }
 
 func newWAAdminDir() *waAdminDir {
@@ -40,6 +44,8 @@ func newWAAdminDir() *waAdminDir {
 		challenges: map[string]directory.WebAuthnChallenge{},
 		inactive:   map[string]bool{},
 		userIDs:    map[string]int64{"admin@hermex.test": 7, "user@hermex.test": 9},
+		totpOn:     map[string]bool{},
+		recovery:   map[string][]string{},
 	}
 }
 
@@ -175,13 +181,58 @@ func (d *waAdminDir) ResolveActiveUserForPasskey(user string) (string, bool, boo
 	return "/mail/" + u, false, true, nil
 }
 
-func (d *waAdminDir) EnsureRecoveryCodes(string, []string) (bool, error) { return false, nil }
-func (d *waAdminDir) ReplaceRecoveryCodes(string, []string) error        { return nil }
+func (d *waAdminDir) EnsureRecoveryCodes(user string, hashes []string) (bool, error) {
+	u := strings.ToLower(strings.TrimSpace(user))
+	if len(d.recovery[u]) > 0 {
+		return false, nil
+	}
+	d.recovery[u] = append([]string(nil), hashes...)
+	return true, nil
+}
+
+func (d *waAdminDir) ReplaceRecoveryCodes(user string, hashes []string) error {
+	u := strings.ToLower(strings.TrimSpace(user))
+	d.recovery[u] = append([]string(nil), hashes...)
+	return nil
+}
+
+func (d *waAdminDir) TOTPEnrollment(user string) (directory.TOTPEnrollment, bool, error) {
+	u := strings.ToLower(strings.TrimSpace(user))
+	if !d.totpOn[u] {
+		return directory.TOTPEnrollment{}, false, nil
+	}
+	return directory.TOTPEnrollment{Secret: "JBSWY3DPEHPK3PXP", Enabled: true}, true, nil
+}
+
+func (d *waAdminDir) BeginTOTPEnrollment(string, string) error   { return nil }
+func (d *waAdminDir) ActivateTOTP(string, int64, []string) error { return nil }
+func (d *waAdminDir) DisableTOTP(user string) error {
+	delete(d.totpOn, strings.ToLower(strings.TrimSpace(user)))
+	return nil
+}
+func (d *waAdminDir) ConsumeTOTPStep(string, int64) (bool, error) { return false, nil }
+func (d *waAdminDir) ConsumeRecoveryCode(user, code string) (bool, error) {
+	u := strings.ToLower(strings.TrimSpace(user))
+	hashes := d.recovery[u]
+	idx := totp.MatchRecoveryCode(hashes, code)
+	if idx < 0 {
+		return false, nil
+	}
+	d.recovery[u] = append(hashes[:idx], hashes[idx+1:]...)
+	return true, nil
+}
+func (d *waAdminDir) RecoveryCodesRemaining(user string) (int, error) {
+	return len(d.recovery[strings.ToLower(strings.TrimSpace(user))]), nil
+}
+
 func (d *waAdminDir) ClearUserSecondFactor(user string) error {
 	uid, ok, err := d.UserID(user)
 	if err != nil || !ok {
 		return err
 	}
+	u := strings.ToLower(strings.TrimSpace(user))
+	delete(d.totpOn, u)
+	delete(d.recovery, u)
 	var kept []directory.WebAuthnCredential
 	for _, c := range d.creds {
 		if c.UserID != uid {
@@ -411,4 +462,347 @@ func verifyAdminUserWebAuthnREST(t *testing.T, ts *httptest.Server, sess, csrf s
 	wantStatus(t, delResp, http.StatusNoContent, "delete user webauthn")
 	clrResp := authedReq(t, ts, http.MethodDelete, "/admin/users/admin@hermex.test/2fa", sess, csrf, "")
 	wantStatus(t, clrResp, http.StatusNoContent, "clear user 2fa")
+}
+
+func buildAdminAttestation(t *testing.T, credID, handle []byte, rpID, origin, challenge string) (*ecdsa.PrivateKey, map[string]any) {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	mustNoErr(t, err, "generate p256 key")
+	pubRaw, err := priv.PublicKey.Bytes()
+	mustNoErr(t, err, "public key bytes")
+	cose, err := webauthn.EncodeCBOR(map[int64]any{
+		1: 2, 3: webauthn.AlgES256, -1: 1, -2: pubRaw[1:33], -3: pubRaw[33:65],
+	})
+	mustNoErr(t, err, "encode cose")
+	rpHash := sha256.Sum256([]byte(rpID))
+	var ad []byte
+	ad = append(ad, rpHash[:]...)
+	ad = append(ad, 0x01|0x04|0x08|0x10|0x40)
+	ad = binary.BigEndian.AppendUint32(ad, 0)
+	ad = append(ad, make([]byte, 16)...)
+	ad = binary.BigEndian.AppendUint16(ad, uint16(len(credID)))
+	ad = append(ad, credID...)
+	ad = append(ad, cose...)
+	attObj, err := webauthn.EncodeCBOR(map[string]any{
+		"fmt": "none", "attStmt": map[string]any{}, "authData": ad,
+	})
+	mustNoErr(t, err, "encode attestation object")
+	cdJSON, err := json.Marshal(map[string]any{"type": "webauthn.create", "challenge": challenge, "origin": origin})
+	mustNoErr(t, err, "marshal clientDataJSON")
+	idB64 := base64.RawURLEncoding.EncodeToString(credID)
+	att := map[string]any{
+		"id":         idB64,
+		"rawId":      idB64,
+		"type":       "public-key",
+		"transports": []string{"internal"},
+		"response": map[string]any{
+			"clientDataJSON":    base64.RawURLEncoding.EncodeToString(cdJSON),
+			"attestationObject": base64.RawURLEncoding.EncodeToString(attObj),
+			"userHandle":        base64.RawURLEncoding.EncodeToString(handle),
+		},
+	}
+	return priv, att
+}
+
+func loginHostAdmin(t *testing.T, ts *httptest.Server, host string) (string, string) {
+	t.Helper()
+	resp := postAdminHostJSON(t, ts, ts.Client(), "/admin/login", host, "", "", "",
+		`{"login":"admin@hermex.test","password":"correct"}`)
+	sess, csrf := cookiesFromResp(resp)
+	wantBody(t, resp, http.StatusOK, "host admin login")
+	return sess, csrf
+}
+
+func doAdminHostReq(t *testing.T, ts *httptest.Server, method, path, host, sess, csrfVal, csrfHdr, body string) *http.Response {
+	t.Helper()
+	req, err := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
+	mustNoErr(t, err, "new request "+path)
+	req.Host = host
+	req.TLS = &tls.ConnectionState{}
+	req.Header.Set("Content-Type", "application/json")
+	if sess != "" {
+		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: sess})
+	}
+	if csrfVal != "" {
+		req.AddCookie(&http.Cookie{Name: csrfCookie, Value: csrfVal})
+	}
+	if csrfHdr != "" {
+		req.Header.Set(csrfHeader, csrfHdr)
+	}
+	resp, err := ts.Client().Do(req)
+	mustNoErr(t, err, "do "+path)
+	return resp
+}
+
+type regBeginPayload struct {
+	ChallengeID string `json:"challengeId"`
+	PublicKey   struct {
+		Challenge string `json:"challenge"`
+		RP        struct {
+			ID string `json:"id"`
+		} `json:"rp"`
+		User struct {
+			ID string `json:"id"`
+		} `json:"user"`
+		ExcludeCredentials []struct {
+			ID string `json:"id"`
+		} `json:"excludeCredentials"`
+	} `json:"publicKey"`
+}
+
+func beginSelfEnrollment(t *testing.T, ts *httptest.Server, host, sess, csrf string) regBeginPayload {
+	t.Helper()
+	resp := postAdminHostJSON(t, ts, ts.Client(), "/admin/webauthn/register/begin", host, sess, csrf, csrf, `{"password":"correct"}`)
+	raw := wantBody(t, resp, http.StatusOK, "self register begin")
+	var out regBeginPayload
+	mustNoErr(t, json.Unmarshal([]byte(raw), &out), "decode register begin")
+	return out
+}
+
+func finishSelfEnrollment(t *testing.T, ts *httptest.Server, host, sess, csrf, challengeID, name string, att map[string]any) (int64, []string) {
+	t.Helper()
+	payload, err := json.Marshal(map[string]any{
+		"challengeId": challengeID,
+		"name":        name,
+		"credential":  att,
+	})
+	mustNoErr(t, err, "marshal register finish")
+	resp := postAdminHostJSON(t, ts, ts.Client(), "/admin/webauthn/register/finish", host, sess, csrf, csrf, string(payload))
+	raw := wantBody(t, resp, http.StatusOK, "self register finish")
+	var out struct {
+		Credential struct {
+			ID   int64  `json:"id"`
+			RPID string `json:"rpId"`
+		} `json:"credential"`
+		RecoveryCodes []string `json:"recoveryCodes"`
+	}
+	mustNoErr(t, json.Unmarshal([]byte(raw), &out), "decode register finish")
+	return out.Credential.ID, out.RecoveryCodes
+}
+
+func verifySelfEnrollHostileGuards(t *testing.T, ts *httptest.Server, host, sess, csrf string) {
+	t.Helper()
+	unauth := postAdminHostJSON(t, ts, ts.Client(), "/admin/webauthn/register/begin", host, "", "", "", `{"password":"correct"}`)
+	wantStatus(t, unauth, http.StatusUnauthorized, "unauth register begin")
+	noCSRF := postAdminHostJSON(t, ts, ts.Client(), "/admin/webauthn/register/begin", host, sess, csrf, "", `{"password":"correct"}`)
+	wantStatus(t, noCSRF, http.StatusForbidden, "no csrf register begin")
+	badPW := postAdminHostJSON(t, ts, ts.Client(), "/admin/webauthn/register/begin", host, sess, csrf, csrf, `{"password":"wrong"}`)
+	wantStatus(t, badPW, http.StatusUnauthorized, "wrong pw register begin")
+}
+
+func verifyPendingSessionRejectedOnSelfRegister(t *testing.T, ts *httptest.Server, d *waAdminDir, host string) {
+	t.Helper()
+	d.totpOn["admin@hermex.test"] = true
+	pendingResp := postAdminHostJSON(t, ts, ts.Client(), "/admin/login", host, "", "", "", `{"login":"admin@hermex.test","password":"correct"}`)
+	pSess, pCSRF := cookiesFromResp(pendingResp)
+	closeBody(t, pendingResp.Body)
+	pBlock := postAdminHostJSON(t, ts, ts.Client(), "/admin/webauthn/register/begin", host, pSess, pCSRF, pCSRF, `{"password":"correct"}`)
+	wantStatus(t, pBlock, http.StatusForbidden, "pending 2fa cannot self-enroll")
+	delete(d.totpOn, "admin@hermex.test")
+}
+
+func TestAdminSelfEnrollmentFullLifecycle(t *testing.T) {
+	d := newWAAdminDir()
+	// Non-system admin (read-only tier) must be allowed to enroll its own passkey.
+	d.roles = nil
+	d.perms = []directory.Permission{{Name: directory.PermSystemAdminRO}}
+	ts := adminServer(t, d)
+	host := "admin.other-domain.org"
+
+	sess, csrf := loginHostAdmin(t, ts, host)
+	verifySelfEnrollHostileGuards(t, ts, host, sess, csrf)
+	verifyPendingSessionRejectedOnSelfRegister(t, ts, d, host)
+
+	beg := beginSelfEnrollment(t, ts, host, sess, csrf)
+	if beg.PublicKey.RP.ID != "other-domain.org" {
+		t.Fatalf("rp.id = %q, want other-domain.org", beg.PublicKey.RP.ID)
+	}
+	handle := d.handles["admin@hermex.test"]
+	priv, att := buildAdminAttestation(t, []byte("self-cred-1"), handle, beg.PublicKey.RP.ID, "https://"+host, beg.PublicKey.Challenge)
+	credID, codes := finishSelfEnrollment(t, ts, host, sess, csrf, beg.ChallengeID, "Admin MacBook", att)
+	if credID == 0 || len(codes) != totp.RecoveryCodeCount {
+		t.Fatalf("expected enrolled cred and %d recovery codes, got id=%d codes=%d", totp.RecoveryCodeCount, credID, len(codes))
+	}
+
+	// Challenge replay must fail and not store a second credential.
+	finPayload, err := json.Marshal(map[string]any{"challengeId": beg.ChallengeID, "name": "Replay", "credential": att})
+	mustNoErr(t, err, "marshal replay")
+	replayResp := postAdminHostJSON(t, ts, ts.Client(), "/admin/webauthn/register/finish", host, sess, csrf, csrf, string(finPayload))
+	wantStatus(t, replayResp, http.StatusUnauthorized, "replay challenge rejected")
+	if len(d.creds) != 1 {
+		t.Fatalf("cred count after replay = %d, want 1", len(d.creds))
+	}
+
+	verifySelfListRenameRecoveryAndDelete(t, ts, d, host, sess, csrf, priv, handle, credID, codes[0])
+}
+
+func verifySelfListRenameRecoveryAndDelete(t *testing.T, ts *httptest.Server, d *waAdminDir, host, sess, csrf string, priv *ecdsa.PrivateKey, handle []byte, credID int64, firstCode string) {
+	t.Helper()
+	listRaw := wantBody(t, doAdminHostReq(t, ts, http.MethodGet, "/admin/webauthn/credentials", host, sess, "", "", ""), http.StatusOK, "list self credentials")
+	if !strings.Contains(listRaw, `"currentRpId":"other-domain.org"`) || !strings.Contains(listRaw, `"matchesCurrentRp":true`) || !strings.Contains(listRaw, "Admin MacBook") {
+		t.Fatalf("unexpected self webauthn list: %s", listRaw)
+	}
+	renResp := doAdminHostReq(t, ts, http.MethodPatch, "/admin/webauthn/credentials/1", host, sess, csrf, csrf, `{"name":"Renamed Admin Key"}`)
+	wantStatus(t, renResp, http.StatusOK, "rename self credential")
+	if d.creds[0].Name != "Renamed Admin Key" {
+		t.Fatalf("cred name = %q, want Renamed Admin Key", d.creds[0].Name)
+	}
+	regenResp := postAdminHostJSON(t, ts, ts.Client(), "/admin/webauthn/recovery-codes", host, sess, csrf, csrf, `{"password":"correct"}`)
+	regenRaw := wantBody(t, regenResp, http.StatusOK, "regenerate recovery codes")
+	if strings.Contains(regenRaw, firstCode) || !strings.Contains(regenRaw, `"recoveryCodes"`) {
+		t.Fatalf("expected replaced recovery codes, got %s", regenRaw)
+	}
+	if code := attemptAdminPasskey(t, ts, ts.Client(), priv, []byte("self-cred-1"), handle, host, true, 1); code != http.StatusOK {
+		t.Fatalf("passwordless login after self-enroll = %d, want 200", code)
+	}
+	verifySelfDeleteWithStepUp(t, ts, d, host, sess, csrf, credID)
+}
+
+func verifySelfDeleteWithStepUp(t *testing.T, ts *httptest.Server, d *waAdminDir, host, sess, csrf string, credID int64) {
+	t.Helper()
+	badDel := doAdminHostReq(t, ts, http.MethodDelete, "/admin/webauthn/credentials/1", host, sess, csrf, csrf, `{"password":"wrong"}`)
+	wantStatus(t, badDel, http.StatusUnauthorized, "delete wrong password refused")
+	if len(d.creds) != 1 || credID == 0 {
+		t.Fatalf("refused delete mutated store")
+	}
+	okDel := doAdminHostReq(t, ts, http.MethodDelete, "/admin/webauthn/credentials/1", host, sess, csrf, csrf, `{"password":"correct"}`)
+	wantStatus(t, okDel, http.StatusOK, "delete self credential")
+	if len(d.creds) != 0 {
+		t.Fatalf("creds remaining after delete = %d, want 0", len(d.creds))
+	}
+}
+
+func TestAdminSelfEnrollmentSSOBypass(t *testing.T) {
+	d := newWAAdminDir()
+	ts := adminServer(t, d)
+	host := "admin.sso-domain.org"
+	sess, csrf := loginHostAdmin(t, ts, host)
+	emptyBlocked := postAdminHostJSON(t, ts, ts.Client(), "/admin/webauthn/register/begin", host, sess, csrf, csrf, `{}`)
+	wantStatus(t, emptyBlocked, http.StatusUnauthorized, "empty password blocked without SSO bypass")
+
+	// Enable SSO provider with DisablePasswordLogin and attach active admin SSO session.
+	provID, err := d.CreateSSOProvider(directory.SSOProvider{
+		Slug:                 "okta",
+		Name:                 "Okta",
+		ProviderType:         "oidc",
+		Issuer:               "https://idp.example.com",
+		Enabled:              true,
+		AdminEnabled:         true,
+		DisablePasswordLogin: true,
+	})
+	mustNoErr(t, err, "create sso provider")
+	clParsed, err := verifyToken([]byte("test-secret"), sess)
+	mustNoErr(t, err, "verify admin token")
+	// Expired SSO session must fall back to requiring password.
+	mustNoErr(t, d.SaveSSOSession(directory.SSOSession{
+		SessionJTI: clParsed.Jti,
+		ProviderID: provID,
+		Target:     directory.SSOTargetAdmin,
+		UserID:     7,
+		UserEmail:  "admin@hermex.test",
+		ExpiresAt:  time.Now().Add(-time.Minute).Unix(),
+	}), "save expired sso session")
+	expiredBlocked := postAdminHostJSON(t, ts, ts.Client(), "/admin/webauthn/register/begin", host, sess, csrf, csrf, `{}`)
+	wantStatus(t, expiredBlocked, http.StatusUnauthorized, "expired SSO session rejected on empty password")
+
+	// Webmail-target SSO session must not bypass Admin Panel step-up.
+	mustNoErr(t, d.SaveSSOSession(directory.SSOSession{
+		SessionJTI: clParsed.Jti,
+		ProviderID: provID,
+		Target:     directory.SSOTargetWebmail,
+		UserID:     7,
+		UserEmail:  "admin@hermex.test",
+		ExpiresAt:  time.Now().Add(time.Hour).Unix(),
+	}), "save webmail sso session")
+	webmailBlocked := postAdminHostJSON(t, ts, ts.Client(), "/admin/webauthn/register/begin", host, sess, csrf, csrf, `{}`)
+	wantStatus(t, webmailBlocked, http.StatusUnauthorized, "webmail SSO session rejected on admin step-up")
+
+	// Valid active Admin SSO session + DisablePasswordLogin bypasses password step-up.
+	mustNoErr(t, d.SaveSSOSession(directory.SSOSession{
+		SessionJTI: clParsed.Jti,
+		ProviderID: provID,
+		Target:     directory.SSOTargetAdmin,
+		UserID:     7,
+		UserEmail:  "admin@hermex.test",
+		ExpiresAt:  time.Now().Add(time.Hour).Unix(),
+	}), "save admin sso session")
+
+	begOK := postAdminHostJSON(t, ts, ts.Client(), "/admin/webauthn/register/begin", host, sess, csrf, csrf, `{}`)
+	wantStatus(t, begOK, http.StatusOK, "SSO password-disabled admin allowed empty password step-up")
+}
+
+func TestAdminMultiRPIDIsolationAnd2FAFallback(t *testing.T) {
+	d := newWAAdminDir()
+	d.totpOn["admin@hermex.test"] = true
+	_, err := d.CreateWebAuthnCredential("admin@hermex.test", directory.WebAuthnCredential{
+		CredentialID: []byte("mail-domain-cred"),
+		PublicKey:    []byte("unused"),
+		Alg:          webauthn.AlgES256,
+		Name:         "Mail Portal Passkey",
+		RPID:         "example-a.com",
+	})
+	mustNoErr(t, err, "seed foreign rp credential")
+	ts := adminServer(t, d)
+
+	adminHost := "admin.example-b.org"
+	pResp := postAdminHostJSON(t, ts, ts.Client(), "/admin/login", adminHost, "", "", "", `{"login":"admin@hermex.test","password":"correct"}`)
+	pSess, pCSRF := cookiesFromResp(pResp)
+	closeBody(t, pResp.Body)
+
+	// Second-factor UI page must hide Passkey button and render other RP hint.
+	sfHTML := wantBody(t, doAdminHostReq(t, ts, http.MethodGet, "/admin/ui/second-factor", adminHost, pSess, pCSRF, "", ""), http.StatusOK, "second factor page")
+	if strings.Contains(sfHTML, "data-webauthn-2fa") {
+		t.Fatalf("second-factor page exposed passkey button when no credential matches example-b.org")
+	}
+	if !strings.Contains(sfHTML, "example-b.org") {
+		t.Fatalf("expected second-factor fallback hint mentioning example-b.org, got: %s", sfHTML)
+	}
+
+	// 2FA begin on example-b.org must return 409 rather than leaking example-a.com credential ID.
+	twoFABeg := postAdminHostJSON(t, ts, ts.Client(), "/admin/webauthn/2fa/begin", adminHost, pSess, pCSRF, pCSRF, `{}`)
+	wantStatus(t, twoFABeg, http.StatusConflict, "2fa begin rejected when no cred matches current RP")
+
+	// Clear pending 2FA via recovery code, then verify register/begin omits foreign RP credential.
+	codes, hashes, err := totp.NewRecoveryCodes()
+	mustNoErr(t, err, "new recovery codes")
+	mustNoErr(t, d.ReplaceRecoveryCodes("admin@hermex.test", hashes), "seed recovery codes")
+	sfResp := postAdminHostJSON(t, ts, ts.Client(), "/admin/2fa/verify", adminHost, pSess, pCSRF, pCSRF, `{"code":"`+codes[0]+`"}`)
+	sess, csrf := cookiesFromResp(sfResp)
+	wantBody(t, sfResp, http.StatusOK, "upgrade session with recovery code")
+	regBeg := beginSelfEnrollment(t, ts, adminHost, sess, csrf)
+	if len(regBeg.PublicKey.ExcludeCredentials) != 0 {
+		t.Fatalf("excludeCredentials leaked foreign RP credential: %+v", regBeg.PublicKey.ExcludeCredentials)
+	}
+
+	// Enroll admin.example-b.org passkey; now 2fa/begin must include ONLY admin credential.
+	_, att := buildAdminAttestation(t, []byte("admin-b-cred"), d.handles["admin@hermex.test"], regBeg.PublicKey.RP.ID, "https://"+adminHost, regBeg.PublicKey.Challenge)
+	finishSelfEnrollment(t, ts, adminHost, sess, csrf, regBeg.ChallengeID, "Admin B Key", att)
+
+	pResp2 := postAdminHostJSON(t, ts, ts.Client(), "/admin/login", adminHost, "", "", "", `{"login":"admin@hermex.test","password":"correct"}`)
+	pSess2, pCSRF2 := cookiesFromResp(pResp2)
+	closeBody(t, pResp2.Body)
+	twoFABody := wantBody(t, postAdminHostJSON(t, ts, ts.Client(), "/admin/webauthn/2fa/begin", adminHost, pSess2, pCSRF2, pCSRF2, `{}`), http.StatusOK, "2fa begin after admin enrollment")
+	wantB64 := base64.RawURLEncoding.EncodeToString([]byte("admin-b-cred"))
+	foreignB64 := base64.RawURLEncoding.EncodeToString([]byte("mail-domain-cred"))
+	if !strings.Contains(twoFABody, wantB64) || strings.Contains(twoFABody, foreignB64) {
+		t.Fatalf("allowCredentials not scoped to example-b.org: %s", twoFABody)
+	}
+}
+
+func TestAdminAccountPageRendersWebAuthnPanel(t *testing.T) {
+	d := newWAAdminDir()
+	d.roles = nil
+	d.perms = []directory.Permission{{Name: directory.PermSystemAdminRO}}
+	ts := adminServer(t, d)
+	host := "admin.panel-test.org"
+	sess, _ := loginHostAdmin(t, ts, host)
+
+	pageHTML := wantBody(t, doAdminHostReq(t, ts, http.MethodGet, "/admin/ui/change-password", host, sess, "", "", ""), http.StatusOK, "account page")
+	if !strings.Contains(pageHTML, "data-webauthn-account") || !strings.Contains(pageHTML, "panel-test.org") || !strings.Contains(pageHTML, "webauthn.js") {
+		t.Fatalf("account page missing self-enrollment UI markers")
+	}
+	panelHTML := wantBody(t, doAdminHostReq(t, ts, http.MethodGet, "/admin/ui/account/webauthn/panel", host, sess, "", "", ""), http.StatusOK, "account webauthn panel")
+	if !strings.Contains(panelHTML, "panel-test.org") {
+		t.Fatalf("panel partial missing RP ID: %s", panelHTML)
+	}
 }
