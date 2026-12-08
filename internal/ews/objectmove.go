@@ -5,6 +5,7 @@ import (
 
 	"hermex/internal/objectstore"
 	"hermex/internal/oxews"
+	"hermex/internal/oxtask"
 )
 
 // moveCopyObject moves or copies an item the object store alone holds (a calendar
@@ -47,8 +48,22 @@ func placeObject(dest moveCopyDest, mid int64, remove bool) (int64, error) {
 
 // movedObject wraps the moved or copied item's id in the element of its kind.
 func movedObject(st *objectstore.Store, id int64, ref oxews.ItemIDElem) *itemsWrap {
-	if msg, err := st.OpenMessage(id); err == nil && isAppointment(itemClass(msg.Props)) {
+	msg, err := st.OpenMessage(id)
+	if err != nil {
+		return &itemsWrap{Messages: []oxews.Message{{ItemID: ref}}}
+	}
+	class := itemClass(msg.Props)
+	switch {
+	case isAppointment(class):
 		return &itemsWrap{CalendarItems: []oxews.CalendarItem{{ItemID: ref}}}
+	case isContactClass(class):
+		return &itemsWrap{Contacts: []oxews.Contact{{ItemID: ref}}}
+	case isDistListClass(class):
+		return &itemsWrap{DistributionLists: []oxews.DistributionList{{ItemID: ref}}}
+	case class == oxtask.MessageClass:
+		return &itemsWrap{Tasks: []oxews.Task{{ItemID: ref}}}
+	case isNoteClass(class):
+		return &itemsWrap{BaseItems: []oxews.Item{{ItemID: ref}}}
 	}
 	return &itemsWrap{Messages: []oxews.Message{{ItemID: ref}}}
 }

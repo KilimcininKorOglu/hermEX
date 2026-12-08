@@ -91,7 +91,7 @@ func moveCopyCrossStore(srcSt *objectstore.Store, dest moveCopyDest, id oxews.It
 	newID := oxews.EncodeItemID(oxews.ItemID{FolderID: dest.fid, MessageID: info.ID, UID: info.UID, Mailbox: dest.mailbox})
 	return itemResponseMessage{
 		ResponseClass: "Success", ResponseCode: "NoError",
-		Items: &itemsWrap{Messages: []oxews.Message{{ItemID: oxews.ItemIDElem{ID: newID, ChangeKey: changeKey(dest.st, info.ID)}}}},
+		Items: movedObject(dest.st, info.ID, oxews.ItemIDElem{ID: newID, ChangeKey: changeKey(dest.st, info.ID)}),
 	}
 }
 

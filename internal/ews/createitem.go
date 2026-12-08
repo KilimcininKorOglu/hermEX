@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/xml"
+	"errors"
 	"net/http"
 	"time"
 
@@ -27,6 +28,7 @@ type createItemRequest struct {
 	Items             struct {
 		Messages      []createMessage      `xml:"Message"`
 		CalendarItems []createCalendarItem `xml:"CalendarItem"`
+		Contacts      []createContact      `xml:"Contact"`
 		Tasks         []createTask         `xml:"Task"`
 		// Items are base items, which a client sends for a sticky note.
 		Items             []noteItem        `xml:"Item"`
@@ -48,11 +50,19 @@ type createItemRequest struct {
 }
 
 type createMessage struct {
-	Subject string `xml:"Subject"`
-	Body    struct {
+	MimeContent *oxews.MimeContent `xml:"MimeContent"`
+	ItemClass   string             `xml:"ItemClass"`
+	Subject     string             `xml:"Subject"`
+	Sensitivity string             `xml:"Sensitivity"`
+	Body        struct {
 		Type    string `xml:"BodyType,attr"`
 		Content string `xml:",chardata"`
 	} `xml:"Body"`
+	Categories struct {
+		String []string `xml:"String"`
+	} `xml:"Categories"`
+	Importance    string      `xml:"Importance"`
+	IsRead        *bool       `xml:"IsRead"`
 	ToRecipients  mailboxList `xml:"ToRecipients"`
 	CcRecipients  mailboxList `xml:"CcRecipients"`
 	BccRecipients mailboxList `xml:"BccRecipients"`
@@ -144,6 +154,7 @@ func (s *Server) handleCreateItem(w http.ResponseWriter, inner []byte, sess *ses
 
 	msgs := s.createMessages(st, sess, req, disp, send, save)
 	msgs = append(msgs, s.createCalendarItems(st, sess, req)...)
+	msgs = append(msgs, s.createContacts(st, req)...)
 	msgs = append(msgs, s.createTasks(st, req)...)
 	msgs = append(msgs, s.createNotes(st, req)...)
 	msgs = append(msgs, s.createMeetingResponses(st, sess, req, send, save)...)
@@ -173,7 +184,7 @@ func (s *Server) createMessages(st *objectstore.Store, sess *session, req create
 	disp string, send, save bool) []itemResponseMessage {
 	var msgs []itemResponseMessage
 	for _, m := range req.Items.Messages {
-		msgs = append(msgs, s.createOneItem(st, sess, m, disp, send, save))
+		msgs = append(msgs, s.createOneItemWithFolder(st, sess, m, req.SavedItemFolderID, disp, send, save))
 	}
 	return append(msgs, s.createSmartResponses(st, sess, req, disp, send, save)...)
 }
@@ -211,6 +222,14 @@ func (s *Server) createOneItem(st *objectstore.Store, sess *session, m createMes
 	return s.createItemWith(st, sess, m, disp, send, save, nil)
 }
 
+func (s *Server) createOneItemWithFolder(st *objectstore.Store, sess *session, m createMessage,
+	refs folderRefs, disp string, send, save bool) itemResponseMessage {
+	if m.MimeContent != nil {
+		return s.createMessageFromMime(st, sess, m, refs, disp, send, save)
+	}
+	return s.createItemWithFolder(st, sess, m, refs, disp, send, save, nil)
+}
+
 // renderCreated builds the IPM.Note a created message stands for, lets complete
 // finish it when given, and renders it with oxcmail.Export.
 func (s *Server) renderCreated(m createMessage, representing, sender string,
@@ -236,6 +255,13 @@ func (s *Server) renderCreated(m createMessage, representing, sender string,
 // before it is rendered (a smart response adds the original there); nil adds none.
 func (s *Server) createItemWith(st *objectstore.Store, sess *session, m createMessage,
 	disp string, send, save bool, complete func(*oxcmail.Message)) itemResponseMessage {
+	return s.createItemWithFolder(st, sess, m, folderRefs{}, disp, send, save, complete)
+}
+
+var errInvalidSaveFolder = errors.New("invalid save folder")
+
+func (s *Server) createItemWithFolder(st *objectstore.Store, sess *session, m createMessage,
+	refs folderRefs, disp string, send, save bool, complete func(*oxcmail.Message)) itemResponseMessage {
 	// A From the caller holds no send-as or send-on-behalf right to is refused with
 	// the code Exchange gives it, which tells the client the sending account is the
 	// problem rather than access to the folder.
@@ -267,16 +293,24 @@ func (s *Server) createItemWith(st *objectstore.Store, sess *session, m createMe
 	if !save {
 		return rm
 	}
-	if err := fileCreatedItem(st, raw, disp, ext, rm.Items); err != nil {
-		// A draft that was not stored is the whole outcome of SaveOnly, so it fails.
-		// The Sent copy of SendAndSaveCopy is filed after the message went out, and a
-		// failure there must not tell the client to send it again; it is recorded.
-		if !send {
-			return itemError("ErrorItemSave")
-		}
-		st.LogSwallowedError("ews.file_sent_copy", err)
+	if code := reportFileCreatedErr(st, fileCreatedItem(st, refs, raw, disp, m, ext, rm.Items), send); code != "" {
+		return itemError(code)
 	}
 	return rm
+}
+
+func reportFileCreatedErr(st *objectstore.Store, err error, send bool) string {
+	if err == nil {
+		return ""
+	}
+	if !send {
+		if errors.Is(err, errInvalidSaveFolder) {
+			return "ErrorFolderNotFound"
+		}
+		return "ErrorItemSave"
+	}
+	st.LogSwallowedError("ews.file_sent_copy", err)
+	return ""
 }
 
 // sendCreatedItem relays one built message to its recipients, reporting the
@@ -296,18 +330,27 @@ func (s *Server) sendCreatedItem(sess *session, m createMessage, raw []byte) (co
 
 // fileCreatedItem stores the copy the disposition asks for: a draft for SaveOnly,
 // a sent copy otherwise, and records its id in the response.
-func fileCreatedItem(st *objectstore.Store, raw []byte, disp string, ext mapi.PropertyValues, items *itemsWrap) error {
-	folder := int64(mapi.PrivateFIDSentItems)
+func fileCreatedItem(st *objectstore.Store, refs folderRefs, raw []byte, disp string,
+	m createMessage, ext mapi.PropertyValues, items *itemsWrap) error {
+	folder, explicit, code := resolveMessageSaveFolder(st, refs, disp)
+	if code != "" {
+		return errInvalidSaveFolder
+	}
 	flags := int64(objectstore.FlagSeen)
-	if disp == "SaveOnly" {
-		folder = int64(mapi.PrivateFIDDraft)
+	if disp == "SaveOnly" && (!explicit || folder == int64(mapi.PrivateFIDDraft)) {
 		flags = objectstore.FlagDraft
+		if m.IsRead != nil && *m.IsRead {
+			flags |= objectstore.FlagSeen
+		}
 	}
 	info, err := st.AppendMessage(folder, raw, time.Now(), flags)
 	if err != nil {
 		return err
 	}
-	if info, err = storeExtended(st, info, ext); err != nil {
+	if err := applyCreatedMessageOverlays(st, info.ID, m, ext); err != nil {
+		return err
+	}
+	if info, err = st.ReindexMessage(info.ID); err != nil {
 		return err
 	}
 	id := oxews.EncodeItemID(oxews.ItemID{FolderID: folder, MessageID: info.ID, UID: info.UID})

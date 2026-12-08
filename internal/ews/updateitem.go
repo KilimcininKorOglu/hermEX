@@ -44,6 +44,7 @@ type itemChangeReq struct {
 	} `xml:"OccurrenceItemId"`
 	Updates struct {
 		SetFields    []setItemField    `xml:"SetItemField"`
+		AppendFields []setItemField    `xml:"AppendToItemField"`
 		DeleteFields []deleteItemField `xml:"DeleteItemField"`
 	} `xml:"Updates"`
 }
@@ -52,12 +53,17 @@ type setItemField struct {
 	FieldURI struct {
 		URI string `xml:"FieldURI,attr"`
 	} `xml:"FieldURI"`
+	// Indexed names a dictionary field entry (PhoneNumber, EmailAddress,
+	// PhysicalAddress, ImAddress) on a contact.
+	Indexed *oxews.PathToField `xml:"IndexedFieldURI"`
 	// Extended names an extended property to set instead of a FieldURI; its value
 	// is the matching <t:ExtendedProperty> of the item element.
 	Extended *oxews.ExtendedFieldURI `xml:"ExtendedFieldURI"`
 	Message  updateMessageFields     `xml:"Message"`
 	// CalendarItem carries the value of a field set on a calendar item.
 	CalendarItem createCalendarItem `xml:"CalendarItem"`
+	// Contact carries the value of a field set on a contact.
+	Contact createContact `xml:"Contact"`
 	// Task carries the value of a field set on a task.
 	Task createTask `xml:"Task"`
 	// Item carries the value of a field set on a base item: a sticky note, or an
@@ -66,20 +72,21 @@ type setItemField struct {
 }
 
 // deleteItemField is a <t:DeleteItemField>. An extended property is removed this
-// way on any item; a field named by FieldURI only on a task, whose optional fields
-// a client clears so.
+// way on any item; a field named by FieldURI only on a task, note or contact.
 type deleteItemField struct {
 	FieldURI struct {
 		URI string `xml:"FieldURI,attr"`
 	} `xml:"FieldURI"`
+	Indexed  *oxews.PathToField      `xml:"IndexedFieldURI"`
 	Extended *oxews.ExtendedFieldURI `xml:"ExtendedFieldURI"`
 }
 
 // updateMessageFields is the <t:Message> a SetItemField carries. Every update
 // repeats the whole element, so only the field the FieldURI names is read.
 type updateMessageFields struct {
-	Subject string `xml:"Subject"`
-	Body    struct {
+	MimeContent *oxews.MimeContent `xml:"MimeContent"`
+	Subject     string             `xml:"Subject"`
+	Body        struct {
 		Type    string `xml:"BodyType,attr"`
 		Content string `xml:",chardata"`
 	} `xml:"Body"`
@@ -98,6 +105,7 @@ type updateMessageFields struct {
 const (
 	fieldSubject    = "item:Subject"
 	fieldBody       = "item:Body"
+	fieldMime       = "item:MimeContent"
 	fieldTo         = "message:ToRecipients"
 	fieldCc         = "message:CcRecipients"
 	fieldBcc        = "message:BccRecipients"
@@ -110,7 +118,7 @@ const (
 // opposed to the read flag, which is index state and needs no rewrite.
 func rewritesContent(uri string) bool {
 	switch uri {
-	case fieldSubject, fieldBody, fieldTo, fieldCc, fieldBcc:
+	case fieldSubject, fieldBody, fieldMime, fieldTo, fieldCc, fieldBcc:
 		return true
 	}
 	return false
@@ -229,16 +237,22 @@ func (s *Server) updateOne(cache *storeCache, sess *session, ch itemChangeReq, o
 	if code != "" {
 		return itemError(code)
 	}
-	if id.UID == 0 && isTaskItem(st, id.MessageID) {
-		return updateTask(st, id, ch)
-	}
-	if id.UID == 0 && isNoteItem(st, id.MessageID) {
-		return updateNote(st, id, ch)
-	}
 	if id.UID == 0 {
-		return s.updateCalendarItem(st, id, ch, o.send, sess.user)
+		return s.updateObjectItem(st, id, ch, o.send, sess.user)
 	}
 	return s.updateMessage(cache, sess, st, id, ch, o)
+}
+
+func (s *Server) updateObjectItem(st *objectstore.Store, id oxews.ItemID, ch itemChangeReq, send, user string) itemResponseMessage {
+	switch {
+	case isTaskItem(st, id.MessageID):
+		return updateTask(st, id, ch)
+	case isNoteItem(st, id.MessageID):
+		return updateNote(st, id, ch)
+	case isContactItem(st, id.MessageID), isDistListItem(st, id.MessageID):
+		return updateContact(st, id, ch)
+	}
+	return s.updateCalendarItem(st, id, ch, send, user)
 }
 
 // updateMessage applies one ItemChange to an indexed message.
@@ -250,14 +264,9 @@ func (s *Server) updateMessage(cache *storeCache, sess *session, st *objectstore
 	}
 	// The content rewrite runs first and yields a new uid, so the read flag is
 	// then set on the message that survives.
-	newID := ch.ItemID.ID
-	if hasContentUpdate(ch.Updates.SetFields) || !ext.empty() {
-		info, err := rewriteItem(st, id, ch.Updates.SetFields, ext)
-		if err != nil {
-			return itemError("ErrorItemNotFound")
-		}
-		id.MessageID, id.UID = info.ID, info.UID
-		newID = oxews.EncodeItemID(id)
+	id, newID, code := rewriteMessageOrMime(st, id, ch, ext)
+	if code != "" {
+		return itemError(code)
 	}
 	if err := s.updateReadFlag(st, sess, id, ch.Updates.SetFields, suppress); err != nil {
 		return itemError("ErrorItemNotFound")
@@ -282,11 +291,36 @@ func (s *Server) updateMessage(cache *storeCache, sess *session, st *objectstore
 	}
 }
 
+func rewriteMessageOrMime(st *objectstore.Store, id oxews.ItemID, ch itemChangeReq, ext extUpdate) (oxews.ItemID, string, string) {
+	if mc, hasMime := findMimeSetField(ch.Updates.SetFields); hasMime {
+		info, code := updateMessageFromMime(st, id, mc, ext)
+		if code != "" {
+			return id, "", code
+		}
+		id.MessageID, id.UID = info.ID, info.UID
+		return id, oxews.EncodeItemID(id), ""
+	}
+	if hasContentUpdate(ch.Updates.SetFields) || len(ch.Updates.AppendFields) > 0 || !ext.empty() {
+		info, err := rewriteItem(st, id, ch.Updates.SetFields, ch.Updates.AppendFields, ext)
+		if err != nil {
+			return id, "", "ErrorItemNotFound"
+		}
+		id.MessageID, id.UID = info.ID, info.UID
+		return id, oxews.EncodeItemID(id), ""
+	}
+	return id, ch.ItemID.ID, ""
+}
+
 // checkedChange refuses an ItemChange naming a field the handler does not write
 // and reads its extended-property updates.
 func checkedChange(st *objectstore.Store, ch itemChangeReq) (extUpdate, string) {
 	if !everyFieldIsWritten(ch.Updates.SetFields) {
 		return extUpdate{}, "ErrorInvalidPropertySet"
+	}
+	for _, af := range ch.Updates.AppendFields {
+		if af.FieldURI.URI != fieldBody {
+			return extUpdate{}, "ErrorInvalidPropertyAppend"
+		}
 	}
 	return extendedUpdate(st, ch)
 }
@@ -364,7 +398,7 @@ func applyReadFlag(st *objectstore.Store, id oxews.ItemID, fields []setItemField
 // class. The message is then indexed again under a new uid, because an IMAP
 // client treats a uid's content as immutable and would otherwise keep serving
 // the old subject and body; the new uid reaches the client in the response.
-func rewriteItem(st *objectstore.Store, id oxews.ItemID, fields []setItemField, ext extUpdate) (objectstore.MessageInfo, error) {
+func rewriteItem(st *objectstore.Store, id oxews.ItemID, fields, appends []setItemField, ext extUpdate) (objectstore.MessageInfo, error) {
 	msg, err := st.OpenMessage(id.MessageID)
 	if err != nil {
 		return objectstore.MessageInfo{}, err
@@ -372,6 +406,9 @@ func rewriteItem(st *objectstore.Store, id oxews.ItemID, fields []setItemField, 
 	stored := slices.Clone(msg.Props)
 	for _, sf := range fields {
 		applyField(msg, sf)
+	}
+	for _, af := range appends {
+		appendMessageBody(msg, af.Message.Body.Type, af.Message.Body.Content)
 	}
 	ext.apply(&msg.Props)
 	oxcmail.EnsureMessageID(&msg.Props)
@@ -441,6 +478,20 @@ func setBody(msg *oxcmail.Message, bodyType, content string) {
 	}
 	msg.Props.Set(mapi.PrBody, oxews.ToCRLF(content))
 	msg.Props.Remove(mapi.PrHTML)
+}
+
+func appendMessageBody(msg *oxcmail.Message, bodyType, content string) {
+	if strings.EqualFold(bodyType, "HTML") {
+		cur := strProp(msg.Props, mapi.PrBody)
+		if rawHTML, ok := msg.Props.Get(mapi.PrHTML); ok {
+			if b, bytesOK := rawHTML.([]byte); bytesOK {
+				cur = string(b)
+			}
+		}
+		setBody(msg, bodyType, cur+content)
+		return
+	}
+	setBody(msg, bodyType, strProp(msg.Props, mapi.PrBody)+content)
 }
 
 // setRecipients replaces every recipient of one class, leaving the other classes

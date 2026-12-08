@@ -21,12 +21,13 @@ type AttachmentList struct {
 // FileAttachment is the EWS <t:FileAttachment> element. Content is filled only
 // by GetAttachment; an item's attachment list carries metadata only.
 type FileAttachment struct {
-	AttachmentID AttachmentIDElem `xml:"AttachmentId"`
-	Name         string           `xml:"Name,omitempty"`
-	ContentType  string           `xml:"ContentType,omitempty"`
-	ContentID    string           `xml:"ContentId,omitempty"`
-	Size         int              `xml:"Size,omitempty"`
-	Content      string           `xml:"Content,omitempty"`
+	AttachmentID   AttachmentIDElem `xml:"AttachmentId"`
+	Name           string           `xml:"Name,omitempty"`
+	ContentType    string           `xml:"ContentType,omitempty"`
+	ContentID      string           `xml:"ContentId,omitempty"`
+	Size           int              `xml:"Size,omitempty"`
+	IsContactPhoto bool             `xml:"IsContactPhoto,omitempty"`
+	Content        string           `xml:"Content,omitempty"`
 }
 
 // ItemAttachment is the EWS <t:ItemAttachment> element, an attached item such as
@@ -127,6 +128,12 @@ func BuildAttachments(folderID, messageID int64, atts []oxcmail.Attachment, mail
 // and rendered as a nested <t:Message>. The nested item's own attachments are
 // listed as metadata only.
 func BuildItemAttachmentContent(folderID, messageID int64, index int, att oxcmail.Attachment, mailbox string) ItemAttachment {
+	return BuildItemAttachmentContentWithMime(folderID, messageID, index, att, mailbox, false)
+}
+
+// BuildItemAttachmentContentWithMime builds a full ItemAttachment and
+// optionally populates the nested Message's MimeContent with raw encapsulated bytes.
+func BuildItemAttachmentContentWithMime(folderID, messageID int64, index int, att oxcmail.Attachment, mailbox string, includeMime bool) ItemAttachment {
 	ia := itemAttachmentMeta(folderID, messageID, index, att, mailbox)
 	raw := binProp(att.Props, mapi.PrAttachDataBin)
 	emb, err := oxcmail.Import(raw, oxcmail.Options{})
@@ -144,6 +151,12 @@ func BuildItemAttachmentContent(folderID, messageID int64, index int, att oxcmai
 		Size:           len(raw),
 		HasAttachments: len(emb.Attachments) > 0,
 	})
+	if includeMime && len(raw) > 0 {
+		nested.MimeContent = &MimeContent{
+			CharacterSet: "UTF-8",
+			Content:      base64.StdEncoding.EncodeToString(raw),
+		}
+	}
 	ia.Message = &nested
 	return ia
 }
@@ -182,13 +195,21 @@ func BuildAttachmentContent(folderID, messageID int64, index int, att oxcmail.At
 
 // attachmentMeta builds the metadata-only FileAttachment (no Content).
 func attachmentMeta(folderID, messageID int64, index int, att oxcmail.Attachment, mailbox string) FileAttachment {
+	photo, ok := att.Props.Get(mapi.PrAttachmentContactPhoto)
+	isPhoto := ok && boolVal(photo)
 	return FileAttachment{
-		AttachmentID: AttachmentIDElem{ID: EncodeAttachmentID(folderID, messageID, index, mailbox)},
-		Name:         attachName(att.Props),
-		ContentType:  stringProp(att.Props, mapi.PrAttachMimeTag),
-		ContentID:    stringProp(att.Props, mapi.PrAttachContentID),
-		Size:         len(binProp(att.Props, mapi.PrAttachDataBin)),
+		AttachmentID:   AttachmentIDElem{ID: EncodeAttachmentID(folderID, messageID, index, mailbox)},
+		Name:           attachName(att.Props),
+		ContentType:    stringProp(att.Props, mapi.PrAttachMimeTag),
+		ContentID:      stringProp(att.Props, mapi.PrAttachContentID),
+		Size:           len(binProp(att.Props, mapi.PrAttachDataBin)),
+		IsContactPhoto: isPhoto,
 	}
+}
+
+func boolVal(v any) bool {
+	b, ok := v.(bool)
+	return ok && b
 }
 
 // attachName returns the attachment's filename, preferring the long form.

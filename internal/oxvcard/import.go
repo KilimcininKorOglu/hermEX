@@ -122,6 +122,9 @@ func importExtendedContactFields(p *mapi.PropertyValues, card *vcard, named map[
 	if l := card.get("X-MS-BILLING"); l != nil {
 		setNamed(p, named, mapi.NameBilling, l.text())
 	}
+	if l := card.get("X-MS-FILEAS"); l != nil {
+		setNamed(p, named, mapi.NameFileAs, l.text())
+	}
 }
 
 func importSpouse(card *vcard) string {

@@ -584,6 +584,12 @@ const (
 	PrHome2TelephoneNumber     = PropTag(0x3A2F001F) // PtUnicode
 	PrRadioTelephoneNumber     = PropTag(0x3A1D001F) // PtUnicode (PidTagRadioTelephoneNumber)
 	PrAssistantTelephoneNumber = PropTag(0x3A2E001F) // PtUnicode (PidTagAssistantTelephoneNumber)
+	PrCallbackTelephoneNumber  = PropTag(0x3A02001F) // PtUnicode (PidTagCallbackTelephoneNumber)
+	PrCompanyMainPhoneNumber   = PropTag(0x3A57001F) // PtUnicode (PidTagCompanyMainTelephoneNumber)
+	PrIsdnNumber               = PropTag(0x3A2D001F) // PtUnicode (PidTagIsdnNumber)
+	PrOtherFaxNumber           = PropTag(0x3A23001F) // PtUnicode (PidTagPrimaryFaxNumber)
+	PrTelexNumber              = PropTag(0x3A2C001F) // PtUnicode (PidTagTelexNumber)
+	PrTtyTddPhoneNumber        = PropTag(0x3A4B001F) // PtUnicode (PidTagTelecommunicationsDeviceForDeafTelephoneNumber)
 
 	// Personal/professional contact details.
 	PrAssistant          = PropTag(0x3A30001F) // PtUnicode (PidTagAssistant)

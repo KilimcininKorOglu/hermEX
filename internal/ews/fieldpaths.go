@@ -92,6 +92,14 @@ var fieldPaths = map[string]fieldPath{
 	"contacts:Birthday":                  tagField(mapi.PrBirthday),
 	"contacts:WeddingAnniversary":        tagField(mapi.PrWeddingAnniversary),
 	"contacts:BusinessHomePage":          tagField(mapi.PrBusinessHomePage),
+	"contacts:FileAsMapping":             namedField(mapi.NameFileAsID, mapi.PtLong),
+	"contacts:Mileage":                   namedField(mapi.NameMileage, mapi.PtUnicode),
+	"contacts:PostalAddressIndex":        namedField(mapi.NamePostalAddressID, mapi.PtLong),
+	"contacts:PhoneticFirstName":         namedField(mapi.NameYomiFirstName, mapi.PtUnicode),
+	"contacts:PhoneticLastName":          namedField(mapi.NameYomiLastName, mapi.PtUnicode),
+	"contacts:HasPicture":                namedField(mapi.NameHasPicture, mapi.PtBoolean),
+	"contacts:Children":                  tagField(mapi.PrChildrensNames),
+	"contacts:Notes":                     tagField(mapi.PrBody),
 	"folder:DisplayName":                 tagField(mapi.PrDisplayName),
 	"folder:FolderClass":                 tagField(mapi.PrContainerClass),
 	"folder:TotalCount":                  tagField(mapi.PrContentCount),
@@ -112,5 +120,8 @@ var enumFields = map[string]map[string]any{
 	},
 	"calendar:MyResponseType": {
 		"Unknown": int32(0), "Organizer": int32(1), "Tentative": int32(2), "Accept": int32(3), "Decline": int32(4), "NoResponseReceived": int32(5),
+	},
+	"contacts:PostalAddressIndex": {
+		"None": int32(0), "Home": int32(1), "Business": int32(2), "Other": int32(3),
 	},
 }

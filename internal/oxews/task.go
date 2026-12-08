@@ -10,6 +10,7 @@ import (
 // children in the Types.xsd sequence order.
 type Task struct {
 	XMLName            xml.Name           `xml:"http://schemas.microsoft.com/exchange/services/2006/types Task"`
+	MimeContent        *MimeContent       `xml:"MimeContent,omitempty"`
 	ItemID             ItemIDElem         `xml:"ItemId"`
 	Subject            string             `xml:"Subject,omitempty"`
 	Sensitivity        string             `xml:"Sensitivity,omitempty"`

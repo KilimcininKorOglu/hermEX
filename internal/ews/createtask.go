@@ -18,8 +18,9 @@ import (
 // is not known to be safe to leave out refuses the item, so nothing the client set
 // is dropped without a word.
 type createTask struct {
-	Subject string `xml:"Subject"`
-	Body    struct {
+	MimeContent *oxews.MimeContent `xml:"MimeContent"`
+	Subject     string             `xml:"Subject"`
+	Body        struct {
 		Type    string `xml:"BodyType,attr"`
 		Content string `xml:",chardata"`
 	} `xml:"Body"`
@@ -64,6 +65,10 @@ func (s *Server) createTasks(st *objectstore.Store, req createItemRequest) []ite
 	for _, item := range req.Items.Tasks {
 		if code != "" {
 			msgs = append(msgs, itemError(code))
+			continue
+		}
+		if item.MimeContent != nil {
+			msgs = append(msgs, itemError("ErrorUnsupportedMimeConversion"))
 			continue
 		}
 		msgs = append(msgs, createOneTask(st, fid, item))

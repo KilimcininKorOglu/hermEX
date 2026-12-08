@@ -81,6 +81,22 @@ func emptyOneFolder(st *objectstore.Store, tgt folderTarget, deleteType string, 
 
 // emptyFolderItems applies the DeleteType disposition to every item in the folder.
 func emptyFolderItems(st *objectstore.Store, fid int64, deleteType string) error {
+	kind, err := folderKind(st, fid)
+	if err != nil {
+		return err
+	}
+	if kind != kindMail {
+		objs, err := st.ListFolderObjects(fid)
+		if err != nil {
+			return err
+		}
+		for _, o := range objs {
+			if derr := removeObject(st, o.ID, deleteType); derr != nil {
+				return derr
+			}
+		}
+		return nil
+	}
 	items, err := st.ListMessages(fid)
 	if err != nil {
 		return err

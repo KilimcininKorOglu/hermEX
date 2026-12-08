@@ -1,0 +1,490 @@
+package ews
+
+import (
+	"strings"
+	"time"
+
+	"hermex/internal/mapi"
+	"hermex/internal/objectstore"
+	"hermex/internal/oxcmail"
+	"hermex/internal/oxews"
+	"hermex/internal/oxvcard"
+)
+
+func isContactItem(st *objectstore.Store, id int64) bool {
+	return isContactClass(storedClass(st, id))
+}
+
+func isDistListItem(st *objectstore.Store, id int64) bool {
+	return isDistListClass(storedClass(st, id))
+}
+
+type contactUpdater struct {
+	st          *objectstore.Store
+	id          oxews.ItemID
+	msg         *oxcmail.Message
+	set         mapi.PropertyValues
+	deletes     []mapi.PropTag
+	catsTouched bool
+	cats        []string
+	photoUpdate *[]byte
+}
+
+func updateContact(st *objectstore.Store, id oxews.ItemID, ch itemChangeReq) itemResponseMessage {
+	msg, err := st.OpenMessage(id.MessageID)
+	if err != nil {
+		return itemError("ErrorItemNotFound")
+	}
+	class := itemClass(msg.Props)
+	if isDistListClass(class) {
+		return updateDistList(st, id, ch)
+	}
+	if !isContactClass(class) {
+		return itemError("ErrorInvalidPropertySet")
+	}
+	u := &contactUpdater{st: st, id: id, msg: msg}
+	if code := u.collect(ch); code != "" {
+		return itemError(code)
+	}
+	if code := u.commit(); code != "" {
+		return itemError(code)
+	}
+	return itemFound(&itemsWrap{Contacts: []oxews.Contact{{
+		ItemID: oxews.ItemIDElem{ID: ch.ItemID.ID, ChangeKey: changeKey(st, id.MessageID)},
+	}}})
+}
+
+func updateDistList(st *objectstore.Store, id oxews.ItemID, ch itemChangeReq) itemResponseMessage {
+	if len(ch.Updates.AppendFields) > 0 {
+		return itemError("ErrorInvalidPropertyAppend")
+	}
+	set, code := distListPropertyUpdates(st, ch)
+	if code != "" {
+		return itemError(code)
+	}
+	set.Set(mapi.PrLastModificationTime, mapi.UnixToNTTime(time.Now()))
+	if err := st.ModifyMessageProperties(id.MessageID, set); err != nil {
+		return itemError("ErrorItemSave")
+	}
+	return itemFound(&itemsWrap{DistributionLists: []oxews.DistributionList{{
+		ItemID: oxews.ItemIDElem{ID: ch.ItemID.ID, ChangeKey: changeKey(st, id.MessageID)},
+	}}})
+}
+
+func distListPropertyUpdates(st *objectstore.Store, ch itemChangeReq) (mapi.PropertyValues, string) {
+	var set mapi.PropertyValues
+	for _, sf := range ch.Updates.SetFields {
+		if sf.Extended != nil {
+			continue
+		}
+		if sf.FieldURI.URI == "item:Subject" && sf.Contact.Subject != "" {
+			set.Set(mapi.PrSubject, sf.Contact.Subject)
+		} else if sf.FieldURI.URI == "contacts:DisplayName" && sf.Contact.DisplayName != "" {
+			set.Set(mapi.PrDisplayName, sf.Contact.DisplayName)
+		} else {
+			return nil, "ErrorInvalidPropertySet"
+		}
+	}
+	ext, code := contactExtended(st, ch)
+	if code != "" {
+		return nil, code
+	}
+	set = append(set, ext.set...)
+	return set, ""
+}
+
+func contactExtended(st *objectstore.Store, ch itemChangeReq) (extUpdate, string) {
+	var extDeletes []deleteItemField
+	for _, df := range ch.Updates.DeleteFields {
+		if df.Extended != nil {
+			extDeletes = append(extDeletes, df)
+		}
+	}
+	ch.Updates.DeleteFields = extDeletes
+	return extendedUpdate(st, ch)
+}
+
+func (u *contactUpdater) collect(ch itemChangeReq) string {
+	if code := u.collectSetsAndAppends(ch); code != "" {
+		return code
+	}
+	for _, df := range ch.Updates.DeleteFields {
+		if df.Extended != nil {
+			continue
+		}
+		if code := u.applyDelete(df); code != "" {
+			return code
+		}
+	}
+	ext, code := contactExtended(u.st, ch)
+	if code != "" {
+		return code
+	}
+	for _, pv := range ext.set {
+		u.set.Set(pv.Tag, pv.Value)
+	}
+	u.deletes = append(u.deletes, ext.remove...)
+	return ""
+}
+
+func (u *contactUpdater) collectSetsAndAppends(ch itemChangeReq) string {
+	for _, sf := range ch.Updates.SetFields {
+		if sf.Extended != nil {
+			continue
+		}
+		if code := u.applySet(sf); code != "" {
+			return code
+		}
+	}
+	for _, af := range ch.Updates.AppendFields {
+		if code := u.applyAppend(af); code != "" {
+			return code
+		}
+	}
+	return ""
+}
+
+func (u *contactUpdater) applySet(sf setItemField) string {
+	if sf.Indexed != nil {
+		return u.applyIndexedSet(*sf.Indexed, sf.Contact)
+	}
+	uri := sf.FieldURI.URI
+	if uri == "item:MimeContent" {
+		return u.applyMimeImport(sf.Contact.MimeContent)
+	}
+	if tag, ok := contactScalarTagMap[uri]; ok {
+		val := createScalarStrings(sf.Contact)[uri]
+		u.set.Set(tag, val)
+		return ""
+	}
+	if name, ok := contactNamedStrMap[uri]; ok {
+		val := createScalarStrings(sf.Contact)[uri]
+		if err := setNamedContactValue(u.st, &u.set, name, mapi.PtUnicode, val); err != nil {
+			return "ErrorInternalServerError"
+		}
+		return ""
+	}
+	return u.applySpecialSet(uri, sf.Contact)
+}
+
+func (u *contactUpdater) applyMimeImport(mc *oxews.MimeContent) string {
+	if mc == nil {
+		return "ErrorMimeContentInvalidBase64String"
+	}
+	raw, ok := decodeMimeBase64(mc.Content)
+	if !ok {
+		return "ErrorMimeContentInvalidBase64String"
+	}
+	opt := oxvcard.Options{Resolver: u.st.GetNamedPropIDs}
+	imported, err := oxvcard.Import(raw, opt)
+	if err != nil {
+		return "ErrorMimeContentConversionFailed"
+	}
+	managed, err := oxvcard.ManagedTags(opt)
+	if err != nil {
+		return "ErrorInternalServerError"
+	}
+	for _, tag := range managed {
+		if !imported.Props.Has(tag) {
+			u.deletes = append(u.deletes, tag)
+		}
+	}
+	for _, pv := range imported.Props {
+		u.set.Set(pv.Tag, pv.Value)
+	}
+	return ""
+}
+
+func (u *contactUpdater) applySpecialSet(uri string, c createContact) string {
+	switch uri {
+	case "item:Body", "contacts:Notes":
+		return u.setBodyField(uri, c)
+	case "item:Categories":
+		u.catsTouched = true
+		u.cats = c.Categories.String
+		return ""
+	case "item:Importance", "item:Sensitivity", "contacts:FileAsMapping", "contacts:PostalAddressIndex":
+		if err := applyCreateContactEnums(u.st, &u.set, c); err != nil {
+			return "ErrorInvalidPropertySet"
+		}
+		return ""
+	case "contacts:Birthday", "contacts:WeddingAnniversary", "contacts:Children":
+		return u.applyDateOrChildrenSet(uri, c)
+	case "contacts:Photo":
+		b, ok := decodeMimeBase64(c.Photo)
+		if !ok {
+			return "ErrorInvalidPropertySet"
+		}
+		u.photoUpdate = &b
+		return ""
+	}
+	return "ErrorInvalidPropertySet"
+}
+
+func (u *contactUpdater) setBodyField(uri string, c createContact) string {
+	if uri == "contacts:Notes" {
+		u.set.Set(mapi.PrBody, oxews.ToCRLF(c.Notes))
+		u.deletes = append(u.deletes, mapi.PrHTML)
+		return ""
+	}
+	if strings.EqualFold(c.Body.Type, "HTML") {
+		u.set.Set(mapi.PrHTML, []byte(oxews.ToCRLF(c.Body.Content)))
+		u.deletes = append(u.deletes, mapi.PrBody)
+		return ""
+	}
+	u.set.Set(mapi.PrBody, oxews.ToCRLF(c.Body.Content))
+	u.deletes = append(u.deletes, mapi.PrHTML)
+	return ""
+}
+
+func (u *contactUpdater) applyDateOrChildrenSet(uri string, c createContact) string {
+	switch uri {
+	case "contacts:Birthday":
+		t, ok := parseContactTime(c.Birthday)
+		if !ok {
+			return "ErrorInvalidPropertySet"
+		}
+		u.set.Set(mapi.PrBirthday, mapi.UnixToNTTime(t))
+		return ""
+	case "contacts:WeddingAnniversary":
+		t, ok := parseContactTime(c.WeddingAnniversary)
+		if !ok {
+			return "ErrorInvalidPropertySet"
+		}
+		u.set.Set(mapi.PrWeddingAnniversary, mapi.UnixToNTTime(t))
+		return ""
+	case "contacts:Children":
+		if c.Children != nil {
+			u.set.Set(mapi.PrChildrensNames, c.Children.String)
+		} else {
+			u.deletes = append(u.deletes, mapi.PrChildrensNames)
+		}
+		return ""
+	}
+	return "ErrorInvalidPropertySet"
+}
+
+func (u *contactUpdater) applyIndexedSet(idx oxews.PathToField, c createContact) string {
+	switch idx.URI {
+	case "contacts:PhoneNumber":
+		return u.setPhoneIndexed(idx.Index, c.PhoneNumbers)
+	case "contacts:EmailAddress":
+		return u.setEmailIndexed(idx.Index, c.EmailAddresses)
+	case "contacts:ImAddress":
+		return u.setIMIndexed(idx.Index, c.ImAddresses)
+	default:
+		return u.setAddressIndexed(idx, c.PhysicalAddresses)
+	}
+}
+
+func (u *contactUpdater) setPhoneIndexed(key string, dict *oxews.PhoneDictionary) string {
+	tag, ok := phoneKeyTag(key)
+	if !ok || dict == nil {
+		return "ErrorInvalidPropertySet"
+	}
+	for _, pe := range dict.Entries {
+		if pe.Key == key {
+			u.set.Set(tag, pe.Value)
+			return ""
+		}
+	}
+	return "ErrorInvalidPropertySet"
+}
+
+func (u *contactUpdater) setEmailIndexed(key string, dict *oxews.EmailDictionary) string {
+	if dict == nil {
+		return "ErrorInvalidPropertySet"
+	}
+	for _, ee := range dict.Entries {
+		if ee.Key == key {
+			if err := setEmailEntry(u.st, &u.set, ee); err != nil {
+				return "ErrorInvalidPropertySet"
+			}
+			return ""
+		}
+	}
+	return "ErrorInvalidPropertySet"
+}
+
+func (u *contactUpdater) setIMIndexed(key string, dict *oxews.ImDictionary) string {
+	if dict == nil {
+		return "ErrorInvalidPropertySet"
+	}
+	for _, ie := range dict.Entries {
+		if ie.Key == key {
+			if err := setIMEntry(u.st, &u.set, ie); err != nil {
+				return "ErrorInvalidPropertySet"
+			}
+			return ""
+		}
+	}
+	return "ErrorInvalidPropertySet"
+}
+
+func (u *contactUpdater) setAddressIndexed(idx oxews.PathToField, dict *oxews.AddressDictionary) string {
+	tag, named, ok := resolveIndexedField(idx)
+	if !ok || dict == nil {
+		return "ErrorInvalidPropertySet"
+	}
+	sub := strings.TrimPrefix(idx.URI, "contacts:PhysicalAddress:")
+	for _, ae := range dict.Entries {
+		if ae.Key != idx.Index {
+			continue
+		}
+		val, okVal := addressEntrySubfield(ae, sub)
+		if !okVal {
+			return "ErrorInvalidPropertySet"
+		}
+		if named != nil {
+			if err := setNamedContactValue(u.st, &u.set, *named, mapi.PtUnicode, val); err != nil {
+				return "ErrorInternalServerError"
+			}
+			return ""
+		}
+		u.set.Set(tag, val)
+		return ""
+	}
+	return "ErrorInvalidPropertySet"
+}
+
+func addressEntrySubfield(ae oxews.AddressEntry, sub string) (string, bool) {
+	switch sub {
+	case "Street":
+		return ae.Street, true
+	case "City":
+		return ae.City, true
+	case "State":
+		return ae.State, true
+	case "CountryOrRegion":
+		return ae.CountryOrRegion, true
+	case "PostalCode":
+		return ae.PostalCode, true
+	}
+	return "", false
+}
+
+func (u *contactUpdater) applyAppend(af setItemField) string {
+	if af.FieldURI.URI != fieldBody {
+		return "ErrorInvalidPropertyAppend"
+	}
+	if strings.EqualFold(af.Contact.Body.Type, "HTML") {
+		cur := strProp(u.msg.Props, mapi.PrBody)
+		if rawHTML, ok := u.msg.Props.Get(mapi.PrHTML); ok {
+			if b, bytesOK := rawHTML.([]byte); bytesOK {
+				cur = string(b)
+			}
+		}
+		u.set.Set(mapi.PrHTML, []byte(cur+oxews.ToCRLF(af.Contact.Body.Content)))
+		u.deletes = append(u.deletes, mapi.PrBody)
+		return ""
+	}
+	cur := strProp(u.msg.Props, mapi.PrBody)
+	u.set.Set(mapi.PrBody, cur+oxews.ToCRLF(af.Contact.Body.Content))
+	return ""
+}
+
+func (u *contactUpdater) applyDelete(df deleteItemField) string {
+	if df.Indexed != nil {
+		return u.applyIndexedDelete(*df.Indexed)
+	}
+	uri := df.FieldURI.URI
+	if tag, ok := contactScalarTagMap[uri]; ok {
+		u.deletes = append(u.deletes, tag)
+		return ""
+	}
+	if name, ok := contactNamedStrMap[uri]; ok {
+		u.queueNamedDelete(name, mapi.PtUnicode)
+		return ""
+	}
+	return u.applySpecialDelete(uri)
+}
+
+var contactClearTagMap = map[string][]mapi.PropTag{
+	"item:Body":                   {mapi.PrBody, mapi.PrHTML},
+	"contacts:Notes":              {mapi.PrBody, mapi.PrHTML},
+	"item:Importance":             {mapi.PrImportance},
+	"item:Sensitivity":            {mapi.PrSensitivity},
+	"contacts:Birthday":           {mapi.PrBirthday},
+	"contacts:WeddingAnniversary": {mapi.PrWeddingAnniversary},
+	"contacts:Children":           {mapi.PrChildrensNames},
+}
+
+func (u *contactUpdater) applySpecialDelete(uri string) string {
+	if tags, ok := contactClearTagMap[uri]; ok {
+		u.deletes = append(u.deletes, tags...)
+		return ""
+	}
+	switch uri {
+	case "item:Categories":
+		u.catsTouched = true
+		u.cats = nil
+		return ""
+	case "contacts:FileAsMapping":
+		u.queueNamedDelete(mapi.NameFileAsID, mapi.PtLong)
+		return ""
+	case "contacts:PostalAddressIndex":
+		u.queueNamedDelete(mapi.NamePostalAddressID, mapi.PtLong)
+		return ""
+	case "contacts:Photo":
+		var empty []byte
+		u.photoUpdate = &empty
+		return ""
+	}
+	return "ErrorInvalidPropertySet"
+}
+
+func (u *contactUpdater) applyIndexedDelete(idx oxews.PathToField) string {
+	if idx.URI == "contacts:EmailAddress" {
+		for _, slot := range emailSlotDefs {
+			if slot.key == idx.Index {
+				u.queueNamedDelete(slot.addr, mapi.PtUnicode)
+				u.queueNamedDelete(slot.name, mapi.PtUnicode)
+				u.queueNamedDelete(slot.typ, mapi.PtUnicode)
+				return ""
+			}
+		}
+		return "ErrorInvalidPropertySet"
+	}
+	tag, named, ok := resolveIndexedField(idx)
+	if !ok {
+		return "ErrorInvalidPropertySet"
+	}
+	if named != nil {
+		u.queueNamedDelete(*named, mapi.PtUnicode)
+		return ""
+	}
+	u.deletes = append(u.deletes, tag)
+	return ""
+}
+
+func (u *contactUpdater) queueNamedDelete(name mapi.PropertyName, typ mapi.PropType) {
+	ids, err := u.st.GetNamedPropIDs(false, []mapi.PropertyName{name})
+	if err != nil || len(ids) != 1 || ids[0] == 0 {
+		return
+	}
+	u.deletes = append(u.deletes, mapi.MakeTag(ids[0], typ))
+}
+
+func (u *contactUpdater) commit() string {
+	u.set.Set(mapi.PrLastModificationTime, mapi.UnixToNTTime(time.Now()))
+	var keptDeletes []mapi.PropTag
+	for _, tag := range u.deletes {
+		if !u.set.Has(tag) {
+			keptDeletes = append(keptDeletes, tag)
+		}
+	}
+	if err := u.st.ModifyMessageProperties(u.id.MessageID, u.set, keptDeletes...); err != nil {
+		return "ErrorItemSave"
+	}
+	if u.catsTouched {
+		if err := u.st.SetCategories(u.id.MessageID, u.cats); err != nil {
+			return "ErrorItemSave"
+		}
+	}
+	if u.photoUpdate != nil {
+		if err := replaceContactPhoto(u.st, u.id.MessageID, *u.photoUpdate); err != nil {
+			return "ErrorItemSave"
+		}
+	}
+	return ""
+}

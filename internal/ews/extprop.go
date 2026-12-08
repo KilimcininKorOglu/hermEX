@@ -11,11 +11,29 @@ import (
 // itemShape is the part of an <m:ItemShape> this server reads: the base shape, the
 // properties a client adds by field URI, and the extended properties it asks for.
 type itemShape struct {
-	BaseShape string `xml:"BaseShape"`
-	Fields    []struct {
+	BaseShape          string `xml:"BaseShape"`
+	IncludeMimeContent *bool  `xml:"IncludeMimeContent"`
+	Fields             []struct {
 		URI string `xml:"FieldURI,attr"`
 	} `xml:"AdditionalProperties>FieldURI"`
-	Extended []oxews.ExtendedFieldURI `xml:"AdditionalProperties>ExtendedFieldURI"`
+	IndexedFields []oxews.PathToField      `xml:"AdditionalProperties>IndexedFieldURI"`
+	Extended      []oxews.ExtendedFieldURI `xml:"AdditionalProperties>ExtendedFieldURI"`
+}
+
+func (s itemShape) wantsMimeContent() bool {
+	return s.IncludeMimeContent != nil && *s.IncludeMimeContent
+}
+
+func (s itemShape) wantsContactPhoto() bool {
+	if s.BaseShape == "AllProperties" {
+		return true
+	}
+	for _, f := range s.Fields {
+		if f.URI == "contacts:Photo" {
+			return true
+		}
+	}
+	return false
 }
 
 // wantsHeaders reports whether a shape asks for InternetMessageHeaders: by name, or
@@ -181,7 +199,13 @@ func extendedUpdate(st *objectstore.Store, ch itemChangeReq) (extUpdate, string)
 		if sf.Extended == nil {
 			continue
 		}
-		ep, ok := matchingValue(*sf.Extended, slices.Concat(sf.Message.Extended, sf.Item.Extended, sf.Task.Extended))
+		ep, ok := matchingValue(*sf.Extended, slices.Concat(
+			sf.Message.Extended,
+			sf.Item.Extended,
+			sf.Task.Extended,
+			sf.CalendarItem.Extended,
+			sf.Contact.Extended,
+		))
 		if !ok {
 			return extUpdate{}, "ErrorInvalidExtendedProperty"
 		}

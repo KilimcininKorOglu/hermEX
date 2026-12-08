@@ -13,6 +13,7 @@ const NoteClass = "IPM.StickyNote"
 // children in the Types.xsd sequence order.
 type Item struct {
 	XMLName            xml.Name           `xml:"http://schemas.microsoft.com/exchange/services/2006/types Item"`
+	MimeContent        *MimeContent       `xml:"MimeContent,omitempty"`
 	ItemID             ItemIDElem         `xml:"ItemId"`
 	ItemClass          string             `xml:"ItemClass,omitempty"`
 	Subject            string             `xml:"Subject,omitempty"`

@@ -1,6 +1,7 @@
 package ews
 
 import (
+	"encoding/base64"
 	"encoding/xml"
 	"errors"
 	"net/http"
@@ -32,14 +33,21 @@ type findItemRequest struct {
 	// CalendarView asks for a calendar's items as they appear in a window, each
 	// series expanded into its occurrences.
 	CalendarView *calendarView `xml:"CalendarView"`
+	// ContactsView filters and sorts a Contacts folder by FileAs.
+	ContactsView *contactsView `xml:"ContactsView"`
 	// IndexedPage asks for one page of the view ([MS-OXWSSRCH] 2.2.4.6).
 	IndexedPage *indexedPageView `xml:"IndexedPageItemView"`
 }
 
 type getAttachmentRequest struct {
+	Shape         *attachmentShape `xml:"AttachmentShape"`
 	AttachmentIDs struct {
 		IDs []refID `xml:"AttachmentId"`
 	} `xml:"AttachmentIds"`
+}
+
+type attachmentShape struct {
+	IncludeMimeContent bool `xml:"IncludeMimeContent"`
 }
 
 // --- response types ---
@@ -81,11 +89,13 @@ type getAttachmentResponseMessage struct {
 // element name, so a folder of tasks serializes as <t:Task> and a folder of mail as
 // <t:Message>.
 type itemsWrap struct {
-	Messages        []oxews.Message
-	MeetingRequests []oxews.MeetingRequest
-	Tasks           []oxews.Task
-	CalendarItems   []oxews.CalendarItem
-	BaseItems       []oxews.Item
+	Messages          []oxews.Message
+	MeetingRequests   []oxews.MeetingRequest
+	Tasks             []oxews.Task
+	CalendarItems     []oxews.CalendarItem
+	Contacts          []oxews.Contact
+	DistributionLists []oxews.DistributionList
+	BaseItems         []oxews.Item
 }
 
 type findItemRoot struct {
@@ -171,7 +181,16 @@ func findItemForTarget(cache *storeCache, sess *session, tgt folderTarget, field
 	if code != "" {
 		return findItemError(code)
 	}
-	return itemListing{st: st, idMailbox: delegatedMailbox(tgt, isOwn), fields: fields, filter: filter, view: req.CalendarView}.folder(tgt.fid)
+	return itemListing{
+		st:           st,
+		idMailbox:    delegatedMailbox(tgt, isOwn),
+		fields:       fields,
+		filter:       filter,
+		view:         req.CalendarView,
+		contactsView: req.ContactsView,
+		mime:         req.Shape.wantsMimeContent(),
+		photo:        req.Shape.wantsContactPhoto(),
+	}.folder(tgt.fid)
 }
 
 // recoverableItemsFor lists one of the Recoverable Items sub-containers
@@ -255,6 +274,8 @@ func (l itemListing) folder(fid int64) findItemResponseMessage {
 		return l.notes(fid)
 	case kindCalendar:
 		return l.calendar(fid)
+	case kindContact:
+		return l.contacts(fid)
 	}
 	if resp, ok := l.search(fid); ok {
 		return resp
@@ -272,7 +293,10 @@ type itemListing struct {
 	filter    *mapi.Restriction
 	// view is the request's CalendarView: a calendar is then listed as the single
 	// items and series occurrences in its window rather than as stored objects.
-	view *calendarView
+	view         *calendarView
+	contactsView *contactsView
+	mime         bool
+	photo        bool
 }
 
 // matching returns the ids of the given items the filter keeps, or nil when the
@@ -484,13 +508,13 @@ func (s *Server) handleGetItem(w http.ResponseWriter, inner []byte, sess *sessio
 			msgs = append(msgs, itemError(code))
 			continue
 		}
-		msgs = append(msgs, getOneItem(cache, sess, token, fields, req.Shape.wantsHeaders()))
+		msgs = append(msgs, getOneItem(cache, sess, token, fields, req.Shape))
 	}
 	writeResponse(w, getItemResponse{Messages: msgs})
 }
 
 // getOneItem renders one requested item in the shape its class calls for.
-func getOneItem(cache *storeCache, sess *session, itemID string, fields []extField, headers bool) itemResponseMessage {
+func getOneItem(cache *storeCache, sess *session, itemID string, fields []extField, shape itemShape) itemResponseMessage {
 	id, err := oxews.DecodeAnyItemID(itemID)
 	if err != nil {
 		return itemError("ErrorInvalidRequest")
@@ -518,21 +542,25 @@ func getOneItem(cache *storeCache, sess *session, itemID string, fields []extFie
 		st.LogSwallowedError("ews.has_attachments", err)
 	}
 	key := changeKey(st, id.MessageID)
-	if resp, ok := objectItem(st, id, itemID, key, msg, hasAttach, fields); ok {
+	if resp, ok := objectItem(st, id, itemID, key, msg, hasAttach, fields, shape); ok {
 		return resp
 	}
 	var hdrs *oxews.HeaderList
-	if headers {
+	if shape.wantsHeaders() {
 		hdrs = oxews.MessageHeaders(msg.Props)
 	}
-	return mailItem(st, id, itemID, key, msg, hasAttach, mailExtras{ext: readExtended(st, id.MessageID, fields), headers: hdrs})
+	return mailItem(st, id, itemID, key, msg, hasAttach, mailExtras{
+		ext:     readExtended(st, id.MessageID, fields),
+		headers: hdrs,
+		mime:    shape.wantsMimeContent(),
+	})
 }
 
 // objectItem renders an item that lives in the object store only, in the shape
 // its class calls for: a task, a sticky note or a calendar item. ok is false for
 // any other class, which is rendered from its mail form.
 func objectItem(st *objectstore.Store, id oxews.ItemID, itemID, key string,
-	msg *oxcmail.Message, hasAttach bool, fields []extField) (itemResponseMessage, bool) {
+	msg *oxcmail.Message, hasAttach bool, fields []extField, shape itemShape) (itemResponseMessage, bool) {
 	class := itemClass(msg.Props)
 	switch {
 	case class == oxtask.MessageClass:
@@ -544,6 +572,9 @@ func objectItem(st *objectstore.Store, id oxews.ItemID, itemID, key string,
 		}
 		elem := oxews.BuildTask(tk, oxews.ItemMeta{ItemID: itemID, ChangeKey: key, HasAttachments: hasAttach})
 		elem.ExtendedProperties = readExtended(st, id.MessageID, fields)
+		if shape.wantsMimeContent() {
+			elem.MimeContent = exportTaskMime(st, msg)
+		}
 		return itemFound(&itemsWrap{Tasks: []oxews.Task{elem}}), true
 	case class == oxews.NoteClass:
 		// A sticky note is rendered as a base <t:Item> (EWS has no Note type) from
@@ -552,16 +583,19 @@ func objectItem(st *objectstore.Store, id oxews.ItemID, itemID, key string,
 		elem.ExtendedProperties = readExtended(st, id.MessageID, fields)
 		return itemFound(&itemsWrap{BaseItems: []oxews.Item{elem}}), true
 	case isAppointment(class):
-		return calendarItemResponse(st, id, itemID, fields), true
+		return calendarItemResponse(st, id, itemID, fields, shape.wantsMimeContent()), true
+	case isContactClass(class), isDistListClass(class):
+		return contactItemResponse(st, id, itemID, fields, shape.wantsMimeContent(), shape.wantsContactPhoto()), true
 	}
 	return itemResponseMessage{}, false
 }
 
 // mailExtras are the shape-requested parts of a mail item: its extended
-// properties and, when asked for, its internet message headers.
+// properties and, when asked for, its internet message headers or MimeContent.
 type mailExtras struct {
 	ext     []oxews.ExtendedProperty
 	headers *oxews.HeaderList
+	mime    bool
 }
 
 // mailItem renders a stored mail item: an ordinary message as <t:Message>, and a
@@ -574,7 +608,9 @@ func mailItem(st *objectstore.Store, id oxews.ItemID, itemID, changeKey string,
 		st.LogSwallowedError("ews.message_by_uid", err)
 	}
 	body, bodyType := "", "Text"
-	if raw, err := st.GetMessageRaw(id.FolderID, id.UID); err == nil {
+	var raw []byte
+	if got, err := st.GetMessageRaw(id.FolderID, id.UID); err == nil {
+		raw = got
 		body, bodyType = bodyFromRaw(raw)
 	}
 	meta := oxews.ItemMeta{
@@ -592,15 +628,24 @@ func mailItem(st *objectstore.Store, id oxews.ItemID, itemID, changeKey string,
 		BodyType:       bodyType,
 	}
 	populateItemRetentionMeta(st, id.MessageID, &meta)
+	var mc *oxews.MimeContent
+	if extra.mime && len(raw) > 0 {
+		mc = &oxews.MimeContent{
+			CharacterSet: "UTF-8",
+			Content:      base64.StdEncoding.EncodeToString(raw),
+		}
+	}
 	if meta.ItemClass == oxews.MeetingRequestClass {
 		mr := oxews.BuildMeetingRequest(msg, meta, meetingMeta(st, msg))
 		mr.ExtendedProperties = extra.ext
 		mr.InternetMessageHeaders = extra.headers
+		mr.MimeContent = mc
 		return itemFound(&itemsWrap{MeetingRequests: []oxews.MeetingRequest{mr}})
 	}
 	m := oxews.BuildItem(msg, meta)
 	m.ExtendedProperties = extra.ext
 	m.InternetMessageHeaders = extra.headers
+	m.MimeContent = mc
 	return itemFound(&itemsWrap{Messages: []oxews.Message{m}})
 }
 
@@ -621,15 +666,16 @@ func (s *Server) handleGetAttachment(w http.ResponseWriter, inner []byte, sess *
 	cache := s.newStoreCache()
 	defer cache.closeAll()
 
+	includeMime := req.Shape != nil && req.Shape.IncludeMimeContent
 	var msgs []getAttachmentResponseMessage
 	for _, ref := range req.AttachmentIDs.IDs {
-		msgs = append(msgs, getOneAttachment(cache, sess, ref.ID))
+		msgs = append(msgs, getOneAttachment(cache, sess, ref.ID, includeMime))
 	}
 	writeResponse(w, getAttachmentResponse{Messages: msgs})
 }
 
 // getOneAttachment resolves one attachment id to its content.
-func getOneAttachment(cache *storeCache, sess *session, attachmentID string) getAttachmentResponseMessage {
+func getOneAttachment(cache *storeCache, sess *session, attachmentID string, includeMime bool) getAttachmentResponseMessage {
 	folderID, mid, idx, mailbox, err := oxews.DecodeAttachmentID(attachmentID)
 	if err != nil {
 		return getAttachmentError("ErrorInvalidRequest")
@@ -658,7 +704,7 @@ func getOneAttachment(cache *storeCache, sess *session, attachmentID string) get
 	if oxews.IsEmbeddedAttachment(att) {
 		// An embedded message is returned as an ItemAttachment carrying the nested
 		// message item, not a file blob.
-		ia := oxews.BuildItemAttachmentContent(folderID, mid, idx, att, mailbox)
+		ia := oxews.BuildItemAttachmentContentWithMime(folderID, mid, idx, att, mailbox, includeMime)
 		return getAttachmentFound(&attachmentsWrap{Items: []oxews.ItemAttachment{ia}})
 	}
 	fa := oxews.BuildAttachmentContent(folderID, mid, idx, att, mailbox)

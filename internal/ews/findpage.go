@@ -39,12 +39,15 @@ func (v *indexedPageView) window(total int) (from, to int) {
 // same window applies to whichever is set.
 func pageFindRoot(root *findItemRoot, view *indexedPageView) {
 	it := &root.Items
-	total := len(it.Messages) + len(it.MeetingRequests) + len(it.Tasks) + len(it.CalendarItems) + len(it.BaseItems)
+	total := len(it.Messages) + len(it.MeetingRequests) + len(it.Tasks) +
+		len(it.CalendarItems) + len(it.Contacts) + len(it.DistributionLists) + len(it.BaseItems)
 	from, to := view.window(total)
 	it.Messages = cut(it.Messages, from, to)
 	it.MeetingRequests = cut(it.MeetingRequests, from, to)
 	it.Tasks = cut(it.Tasks, from, to)
 	it.CalendarItems = cut(it.CalendarItems, from, to)
+	it.Contacts = cut(it.Contacts, from, to)
+	it.DistributionLists = cut(it.DistributionLists, from, to)
 	it.BaseItems = cut(it.BaseItems, from, to)
 	root.TotalItemsInView = total
 	root.IncludesLastItemInRange = to == total

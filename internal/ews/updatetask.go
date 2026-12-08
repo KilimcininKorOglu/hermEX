@@ -97,17 +97,9 @@ func updateTask(st *objectstore.Store, id oxews.ItemID, ch itemChangeReq) itemRe
 // editTask writes the fields an ItemChange sets and clears onto the task. html is
 // the HTML body a set item:Body carries, which the task model has no field for.
 func editTask(tk *oxtask.Task, ch itemChangeReq) (html []byte, code string) {
-	for _, sf := range ch.Updates.SetFields {
-		if sf.Extended != nil {
-			continue
-		}
-		set, ok := taskSetters[sf.FieldURI.URI]
-		if !ok || set(tk, sf.Task) != nil {
-			return nil, "ErrorInvalidPropertySet"
-		}
-		if sf.FieldURI.URI == "item:Body" && strings.EqualFold(sf.Task.Body.Type, "HTML") {
-			html = []byte(oxews.ToCRLF(sf.Task.Body.Content))
-		}
+	html, code = applyTaskSets(tk, ch.Updates.SetFields)
+	if code != "" {
+		return nil, code
 	}
 	for _, df := range ch.Updates.DeleteFields {
 		if df.Extended != nil {
@@ -118,6 +110,26 @@ func editTask(tk *oxtask.Task, ch itemChangeReq) (html []byte, code string) {
 			return nil, "ErrorInvalidPropertyDelete"
 		}
 		clear(tk)
+	}
+	return html, ""
+}
+
+func applyTaskSets(tk *oxtask.Task, fields []setItemField) ([]byte, string) {
+	var html []byte
+	for _, sf := range fields {
+		if sf.Extended != nil {
+			continue
+		}
+		if sf.FieldURI.URI == fieldMime {
+			return nil, "ErrorUnsupportedMimeConversion"
+		}
+		set, ok := taskSetters[sf.FieldURI.URI]
+		if !ok || set(tk, sf.Task) != nil {
+			return nil, "ErrorInvalidPropertySet"
+		}
+		if sf.FieldURI.URI == "item:Body" && strings.EqualFold(sf.Task.Body.Type, "HTML") {
+			html = []byte(oxews.ToCRLF(sf.Task.Body.Content))
+		}
 	}
 	return html, ""
 }

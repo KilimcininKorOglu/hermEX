@@ -25,6 +25,7 @@ const MeetingRequestClass = "IPM.Schedule.Meeting.Request"
 // sequence, mail fields first and the meeting fields after ReplyTo.
 type MeetingRequest struct {
 	XMLName                xml.Name           `xml:"http://schemas.microsoft.com/exchange/services/2006/types MeetingRequest"`
+	MimeContent            *MimeContent       `xml:"MimeContent,omitempty"`
 	ItemID                 ItemIDElem         `xml:"ItemId"`
 	ItemClass              string             `xml:"ItemClass,omitempty"`
 	Subject                string             `xml:"Subject,omitempty"`

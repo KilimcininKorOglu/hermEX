@@ -21,6 +21,7 @@ const (
 // XSD sequence, the ItemType fields first and the calendar fields after them.
 type CalendarItem struct {
 	XMLName                    xml.Name           `xml:"http://schemas.microsoft.com/exchange/services/2006/types CalendarItem"`
+	MimeContent                *MimeContent       `xml:"MimeContent,omitempty"`
 	ItemID                     ItemIDElem         `xml:"ItemId"`
 	ItemClass                  string             `xml:"ItemClass,omitempty"`
 	Subject                    string             `xml:"Subject,omitempty"`

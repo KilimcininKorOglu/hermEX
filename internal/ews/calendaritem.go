@@ -248,6 +248,7 @@ const (
 	kindCalendar                   // calendar items, in the object store only
 	kindTask                       // tasks, in the object store only
 	kindNote                       // sticky notes, in the object store only
+	kindContact                    // contacts and distribution lists, in the object store only
 )
 
 // folderKind reads the class of items a folder holds from its well-known id or
@@ -261,6 +262,11 @@ func folderKind(st *objectstore.Store, fid int64) (objectKind, error) {
 		return kindTask, nil
 	case int64(mapi.PrivateFIDNotes):
 		return kindNote, nil
+	case int64(mapi.PrivateFIDContacts),
+		int64(mapi.PrivateFIDQuickContacts),
+		int64(mapi.PrivateFIDIMContactList),
+		int64(mapi.PrivateFIDRecipientCache):
+		return kindContact, nil
 	}
 	props, err := st.GetFolderProperties(fid, mapi.PrContainerClass)
 	if errors.Is(err, objectstore.ErrNotFound) {
@@ -274,6 +280,7 @@ func folderKind(st *objectstore.Store, fid int64) (objectKind, error) {
 		mapi.ContainerClassAppointment: kindCalendar,
 		mapi.ContainerClassTask:        kindTask,
 		mapi.ContainerClassStickyNote:  kindNote,
+		mapi.ContainerClassContact:     kindContact,
 	} {
 		if class == container || strings.HasPrefix(class, container+".") {
 			return kind, nil
@@ -316,7 +323,7 @@ func (l itemListing) calendar(fid int64) findItemResponseMessage {
 }
 
 // calendarItemResponse answers GetItem for one stored appointment.
-func calendarItemResponse(st *objectstore.Store, id oxews.ItemID, itemID string, fields []extField) itemResponseMessage {
+func calendarItemResponse(st *objectstore.Store, id oxews.ItemID, itemID string, fields []extField, includeMime bool) itemResponseMessage {
 	reader, err := newCalendarReader(st)
 	if err != nil {
 		return itemError("ErrorInternalServerError")
@@ -330,6 +337,11 @@ func calendarItemResponse(st *objectstore.Store, id oxews.ItemID, itemID string,
 		return itemError("ErrorItemNotFound")
 	}
 	item.ExtendedProperties = readExtended(st, id.MessageID, fields)
+	if includeMime {
+		if msg, msgErr := st.OpenMessage(id.MessageID); msgErr == nil {
+			item.MimeContent = exportCalendarMime(st, msg)
+		}
+	}
 	return itemFound(&itemsWrap{CalendarItems: []oxews.CalendarItem{item}})
 }
 

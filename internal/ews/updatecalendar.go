@@ -25,7 +25,7 @@ const (
 
 // calendarFields is the set of fields a calendar item update writes.
 var calendarFields = map[string]bool{
-	fieldSubject: true, fieldBody: true, fieldReminderSet: true, fieldReminderMinutes: true,
+	fieldSubject: true, fieldBody: true, fieldMime: true, fieldReminderSet: true, fieldReminderMinutes: true,
 	fieldStart: true, fieldEnd: true, fieldLocation: true, fieldBusyStatus: true, fieldAllDay: true,
 }
 
@@ -90,6 +90,8 @@ func newCalendarEdit(st *objectstore.Store, id oxews.ItemID, msg *oxcmail.Messag
 // carries; every update repeats the element, so only that field is read.
 func (item *createCalendarItem) merge(uri string, from createCalendarItem) {
 	switch uri {
+	case fieldMime:
+		item.MimeContent = from.MimeContent
 	case fieldSubject:
 		item.Subject = from.Subject
 	case fieldBody:
@@ -98,6 +100,13 @@ func (item *createCalendarItem) merge(uri string, from createCalendarItem) {
 		item.ReminderIsSet = from.ReminderIsSet
 	case fieldReminderMinutes:
 		item.ReminderMinutes = from.ReminderMinutes
+	default:
+		item.mergeScheduleField(uri, from)
+	}
+}
+
+func (item *createCalendarItem) mergeScheduleField(uri string, from createCalendarItem) {
+	switch uri {
 	case fieldStart:
 		item.Start = from.Start
 	case fieldEnd:
@@ -109,6 +118,17 @@ func (item *createCalendarItem) merge(uri string, from createCalendarItem) {
 	case fieldAllDay:
 		item.IsAllDayEvent = from.IsAllDayEvent
 	}
+}
+
+func editMasterMime(e calendarEdit, opt oxcical.Options) string {
+	ical, code := decodeMimeContent(e.item.MimeContent)
+	if code != "" {
+		return code
+	}
+	if err := rewriteAppointment(e.st, e.id.MessageID, ical, opt); err != nil {
+		return "ErrorMimeContentConversionFailed"
+	}
+	return ""
 }
 
 // editOccurrence moves one occurrence of a series to a new span, the only change an
@@ -208,6 +228,9 @@ func (item createCalendarItem) newSpan(current oxcical.Span, loc *time.Location)
 // writes what the import cannot carry and resends the meeting when asked to.
 func (s *Server) editMaster(e calendarEdit) string {
 	opt := oxcical.Options{Resolver: e.st.GetNamedPropIDs}
+	if e.named[fieldMime] {
+		return editMasterMime(e, opt)
+	}
 	stored, err := oxcical.Export(e.msg, opt)
 	if err != nil {
 		return "ErrorItemSave"

@@ -50,10 +50,12 @@ type itemChanges struct {
 }
 
 type itemChange struct {
-	Message      *oxews.Message
-	CalendarItem *oxews.CalendarItem
-	Task         *oxews.Task
-	Item         *oxews.Item // a sticky note
+	Message          *oxews.Message
+	CalendarItem     *oxews.CalendarItem
+	Contact          *oxews.Contact
+	DistributionList *oxews.DistributionList
+	Task             *oxews.Task
+	Item             *oxews.Item // a sticky note
 }
 
 type deleteItemChange struct {
@@ -237,6 +239,8 @@ func (ctx itemSyncContext) changeItem(p pendingItem) (itemChange, error) {
 		note := noteSummary(ctx.st, ctx.fid, p.objID, ctx.idMailbox)
 		note.ExtendedProperties = readExtended(ctx.st, p.objID, ctx.fields)
 		return itemChange{Item: &note}, nil
+	case kindContact:
+		return contactSyncItem(ctx.st, ctx.fid, p.objID, ctx.idMailbox, ctx.fields)
 	}
 	item, err := ctx.calendar.item(oxews.ItemID{FolderID: ctx.fid, MessageID: p.objID, Mailbox: ctx.idMailbox}, p.id)
 	if err != nil {

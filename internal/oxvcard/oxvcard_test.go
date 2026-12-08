@@ -311,3 +311,18 @@ func TestExportPreservesUTF8AcrossFoldBoundary(t *testing.T) {
 	mustNoErr(t, err, "re-import utf8")
 	wantEq(t, str(back, mapi.PrBody), note, "NOTE round-trip")
 }
+
+func TestImportFileAsRoundTrip(t *testing.T) {
+	r := newResolver()
+	opt := Options{Resolver: r.resolve}
+	raw := []byte("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Ada Lovelace\r\nN:Lovelace;Ada;;;\r\nX-MS-FILEAS:Lovelace, Ada\r\nEND:VCARD\r\n")
+	msg, err := Import(raw, opt)
+	mustNoErr(t, err, "import x-ms-fileas")
+	out, err := Export(msg, opt)
+	mustNoErr(t, err, "export x-ms-fileas")
+	card, err := parseVCard(out)
+	mustNoErr(t, err, "parse exported vcard")
+	if card.get("X-MS-FILEAS") == nil || card.get("X-MS-FILEAS").text() != "Lovelace, Ada" {
+		t.Fatalf("expected X-MS-FILEAS preserved across Import->Export, got: %s", out)
+	}
+}

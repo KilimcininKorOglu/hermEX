@@ -1143,6 +1143,17 @@ func folderCounts(st *objectstore.Store, fid int64, search bool) (total, unread 
 	if search {
 		return st.SearchFolderCounts(fid)
 	}
+	kind, err := folderKind(st, fid)
+	if err != nil {
+		return 0, 0, err
+	}
+	if kind != kindMail {
+		objs, err := st.ListFolderObjects(fid)
+		if err != nil {
+			return 0, 0, err
+		}
+		return len(objs), 0, nil
+	}
 	return st.CountMessages(fid)
 }
 

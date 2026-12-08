@@ -82,8 +82,12 @@ func (s *Server) deleteOneAttachment(cache *storeCache, sess *session, attachID 
 	if !ok {
 		return deleteAttachmentErr("ErrorItemNotFound")
 	}
+	wasPhoto := boolProp(msg.Attachments[idx].Props, mapi.PrAttachmentContactPhoto)
 	if err := st.DeleteAttachment(mid, attNum); err != nil {
 		return deleteAttachmentErr("ErrorItemNotFound")
+	}
+	if wasPhoto {
+		syncHasPictureAfterDelete(st, mid)
 	}
 	// Advance the parent's modification time so content sync observes the change,
 	// matching CreateAttachment's re-save.
@@ -141,4 +145,24 @@ func messageUID(st *objectstore.Store, folderID, messageID int64) (uint32, bool)
 		}
 	}
 	return 0, false
+}
+
+func syncHasPictureAfterDelete(st *objectstore.Store, mid int64) {
+	msg, err := st.OpenMessage(mid)
+	if err != nil {
+		return
+	}
+	for _, att := range msg.Attachments {
+		if boolProp(att.Props, mapi.PrAttachmentContactPhoto) {
+			return
+		}
+	}
+	var set mapi.PropertyValues
+	if err := setNamedContactValue(st, &set, mapi.NameHasPicture, mapi.PtBoolean, false); err != nil {
+		st.LogSwallowedError("ews.contact_photo_clear", err)
+		return
+	}
+	if err := st.ModifyMessageProperties(mid, set); err != nil {
+		st.LogSwallowedError("ews.contact_photo_save", err)
+	}
 }

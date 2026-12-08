@@ -28,9 +28,10 @@ type SearchExpression struct {
 }
 
 // PathToField is a <FieldURI> or an <IndexedFieldURI>: a property named by its
-// EWS field URI.
+// EWS field URI and, for indexed dictionary fields, its FieldIndex key.
 type PathToField struct {
-	URI string `xml:"FieldURI,attr"`
+	URI   string `xml:"FieldURI,attr"`
+	Index string `xml:"FieldIndex,attr,omitempty"`
 }
 
 // ValueAttr is an element whose one attribute is its value: a <Constant> or a
@@ -42,6 +43,7 @@ type ValueAttr struct {
 // FieldOrConstant is the <FieldURIOrConstant> a comparison tests its path against.
 type FieldOrConstant struct {
 	FieldURI         *PathToField      `xml:"FieldURI"`
+	IndexedFieldURI  *PathToField      `xml:"IndexedFieldURI"`
 	ExtendedFieldURI *ExtendedFieldURI `xml:"ExtendedFieldURI"`
 	Constant         *ValueAttr        `xml:"Constant"`
 }

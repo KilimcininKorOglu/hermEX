@@ -27,11 +27,12 @@ type createAttachmentRequest struct {
 // ContentType and ContentId are set so a later GetAttachment round-trips them
 // (the store's GetAttachment reads Pr_AttachMimeTag/Pr_AttachContentId back).
 type reqFileAttachment struct {
-	Name        string `xml:"Name"`
-	ContentType string `xml:"ContentType"`
-	ContentID   string `xml:"ContentId"`
-	IsInline    bool   `xml:"IsInline"`
-	Content     string `xml:"Content"` // base64
+	Name           string `xml:"Name"`
+	ContentType    string `xml:"ContentType"`
+	ContentID      string `xml:"ContentId"`
+	IsInline       bool   `xml:"IsInline"`
+	IsContactPhoto bool   `xml:"IsContactPhoto"`
+	Content        string `xml:"Content"` // base64
 }
 
 type createAttachmentResponse struct {
@@ -155,6 +156,14 @@ func (s *Server) createOneAttachment(st *objectstore.Store, sess *session, paren
 	if _, _, err := st.CreateAttachment(parent.MessageID, attachmentProps(fa, content)); err != nil {
 		return attachmentError("ErrorItemSave"), false
 	}
+	if fa.IsContactPhoto {
+		var hasPic mapi.PropertyValues
+		if err := setNamedContactValue(st, &hasPic, mapi.NameHasPicture, mapi.PtBoolean, true); err != nil {
+			st.LogSwallowedError("ews.contact_photo_flag", err)
+		} else if err := st.ModifyMessageProperties(parent.MessageID, hasPic); err != nil {
+			st.LogSwallowedError("ews.contact_photo_save", err)
+		}
+	}
 	id := oxews.EncodeAttachmentID(parent.FolderID, parent.MessageID, index, parent.Mailbox)
 	return createAttachmentResponseMessage{
 		ResponseClass: "Success", ResponseCode: "NoError",
@@ -183,6 +192,9 @@ func attachmentProps(fa reqFileAttachment, content []byte) mapi.PropertyValues {
 	}
 	if fa.IsInline {
 		props.Set(mapi.PrAttachFlags, int32(mapi.AttMhtmlRef))
+	}
+	if fa.IsContactPhoto {
+		props.Set(mapi.PrAttachmentContactPhoto, true)
 	}
 	return props
 }

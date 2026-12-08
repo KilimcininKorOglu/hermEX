@@ -12,6 +12,7 @@ import (
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 	"hermex/internal/oxcical"
+	"hermex/internal/oxcmail"
 	"hermex/internal/oxews"
 )
 
@@ -24,8 +25,9 @@ const defaultReminderMinutes = 15
 // Other, and one that is not known to be safe to leave out refuses the item, so
 // nothing the client set is dropped without a word.
 type createCalendarItem struct {
-	Subject string `xml:"Subject"`
-	Body    struct {
+	MimeContent *oxews.MimeContent `xml:"MimeContent"`
+	Subject     string             `xml:"Subject"`
+	Body        struct {
 		Type    string `xml:"BodyType,attr"`
 		Content string `xml:",chardata"`
 	} `xml:"Body"`
@@ -150,6 +152,9 @@ func calendarSaveFolder(st *objectstore.Store, refs folderRefs) (int64, string) 
 // every protocol's appointments are stored with, then sends its invitations as
 // the request asks.
 func (s *Server) createOneCalendarItem(c calendarCreate) itemResponseMessage {
+	if c.item.MimeContent != nil {
+		return s.createCalendarFromMime(c)
+	}
 	ical, code := c.item.iCalendar(c.meetingOrganizer())
 	if code != "" {
 		return itemError(code)
@@ -162,6 +167,26 @@ func (s *Server) createOneCalendarItem(c calendarCreate) itemResponseMessage {
 	if err != nil {
 		return itemError("ErrorCalendarInvalidRecurrence")
 	}
+	return s.storeCreatedCalendarItem(c, msg, after)
+}
+
+func (s *Server) createCalendarFromMime(c calendarCreate) itemResponseMessage {
+	ical, code := decodeMimeContent(c.item.MimeContent)
+	if code != "" {
+		return itemError(code)
+	}
+	after, code := c.item.storedProps(c.st)
+	if code != "" {
+		return itemError(code)
+	}
+	msg, err := oxcical.Import(ical, oxcical.Options{Resolver: c.st.GetNamedPropIDs})
+	if err != nil {
+		return itemError("ErrorMimeContentConversionFailed")
+	}
+	return s.storeCreatedCalendarItem(c, msg, after)
+}
+
+func (s *Server) storeCreatedCalendarItem(c calendarCreate, msg *oxcmail.Message, after mapi.PropertyValues) itemResponseMessage {
 	id, err := c.st.CreateMessage(c.fid, msg)
 	if err != nil {
 		return itemError("ErrorItemSave")

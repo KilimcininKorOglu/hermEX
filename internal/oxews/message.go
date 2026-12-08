@@ -14,8 +14,9 @@ const ewsTime = "2006-01-02T15:04:05Z"
 // Message is the EWS <t:Message> element (the ItemType/MessageType subset v1
 // emits). It declares the types namespace once; children inherit it.
 type Message struct {
-	XMLName xml.Name   `xml:"http://schemas.microsoft.com/exchange/services/2006/types Message"`
-	ItemID  ItemIDElem `xml:"ItemId"`
+	XMLName     xml.Name     `xml:"http://schemas.microsoft.com/exchange/services/2006/types Message"`
+	MimeContent *MimeContent `xml:"MimeContent,omitempty"`
+	ItemID      ItemIDElem   `xml:"ItemId"`
 	// ItemClass is the stored PidTagMessageClass. It sits between ItemId and Subject
 	// because the ItemType schema is a sequence, and it is how a client tells an
 	// actionable message (a meeting request, a response, a cancellation) from ordinary

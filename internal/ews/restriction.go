@@ -249,12 +249,23 @@ func (rr restrictionReader) path(field, indexed *oxews.PathToField, ext *oxews.E
 		return rr.fieldTags(field.URI)
 	case ext != nil && field == nil && indexed == nil:
 		return rr.extendedTag(*ext)
-	case indexed != nil:
-		// An indexed field (a phone number or an e-mail slot of a contact) names
-		// one entry of a dictionary this server keeps as separate properties.
-		return nil, codeUnsupportedPath
+	case indexed != nil && field == nil && ext == nil:
+		return rr.indexedTag(*indexed)
 	}
 	return nil, codeInvalidRestriction
+}
+
+// indexedTag resolves an IndexedFieldURI ([MS-OXWSSRCH] PathToIndexedFieldType)
+// for a contact dictionary field to its MAPI property tag.
+func (rr restrictionReader) indexedTag(u oxews.PathToField) ([]mapi.PropTag, string) {
+	tag, name, ok := resolveIndexedField(u)
+	if !ok {
+		return nil, codeUnsupportedPath
+	}
+	if name == nil {
+		return []mapi.PropTag{tag}, ""
+	}
+	return rr.namedTag(*name, mapi.PtUnicode)
 }
 
 // fieldTags resolves a FieldURI.

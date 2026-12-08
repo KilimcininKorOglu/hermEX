@@ -21,7 +21,7 @@ func quotaCode(st *objectstore.Store) string {
 // per item of every kind the request carries.
 func (req createItemRequest) itemCount() int {
 	it := req.Items
-	return len(it.Messages) + len(it.CalendarItems) + len(it.Tasks) + len(it.Items) +
+	return len(it.Messages) + len(it.CalendarItems) + len(it.Contacts) + len(it.Tasks) + len(it.Items) +
 		len(it.Accept) + len(it.TentativelyAccept) + len(it.Decline) +
 		len(it.ReplyToItem) + len(it.ReplyAllToItem) + len(it.ForwardItem) +
 		len(it.SuppressReadReceipt)
@@ -32,7 +32,7 @@ func (req createItemRequest) itemCount() int {
 // stores nothing: its messages leave without a copy, under the send quota.
 func (req createItemRequest) storesItems(disp string) bool {
 	it := req.Items
-	return disp != "SendOnly" || len(it.CalendarItems)+len(it.Tasks)+len(it.Items) > 0
+	return disp != "SendOnly" || len(it.CalendarItems)+len(it.Contacts)+len(it.Tasks)+len(it.Items) > 0
 }
 
 // quotaRefusal answers every item of a CreateItem with the quota code.

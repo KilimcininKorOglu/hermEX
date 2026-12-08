@@ -65,6 +65,9 @@ var (
 	// NameBilling (PidLidBilling, PSETID_Common/0x8535, PtUnicode) carries the
 	// billing information associated with an item, a free-form Outlook field.
 	NameBilling = PropertyName{Kind: MnidID, GUID: PsetidCommon, LID: 0x8535}
+	// NameMileage (PidLidMileage, PSETID_Common/0x8534, PtUnicode) carries
+	// mileage information for an item or contact.
+	NameMileage = PropertyName{Kind: MnidID, GUID: PsetidCommon, LID: 0x8534}
 	// NameKeywords (PidNameKeywords, PS_PUBLIC_STRINGS/"Keywords", PtMvUnicode) is
 	// a message's category list.
 	NameKeywords = PropertyName{Kind: MnidString, GUID: PsPublicStrings, Name: "Keywords"}
@@ -100,10 +103,17 @@ var (
 	NameWorkAddressCountry       = PropertyName{Kind: MnidID, GUID: PsetidAddress, LID: 0x8049}
 	NameWorkAddressPostOfficeBox = PropertyName{Kind: MnidID, GUID: PsetidAddress, LID: 0x804A}
 
-	// Other contact named properties (PSETID_Address).
-	NameFileAs                  = PropertyName{Kind: MnidID, GUID: PsetidAddress, LID: 0x8005} // PtUnicode, file-as / sort name
-	NameInstantMessagingAddress = PropertyName{Kind: MnidID, GUID: PsetidAddress, LID: 0x8062} // PtUnicode
-	NameHasPicture              = PropertyName{Kind: MnidID, GUID: PsetidAddress, LID: 0x8015} // PtBoolean, contact photo present
+	// Other contact named properties (PSETID_Address and PS_PUBLIC_STRINGS).
+	NameFileAs                   = PropertyName{Kind: MnidID, GUID: PsetidAddress, LID: 0x8005} // PtUnicode, file-as / sort name
+	NameFileAsID                 = PropertyName{Kind: MnidID, GUID: PsetidAddress, LID: 0x8006} // PtLong, PidLidFileUnderId
+	NamePostalAddressID          = PropertyName{Kind: MnidID, GUID: PsetidAddress, LID: 0x8022} // PtLong, PidLidPostalAddressId
+	NameYomiFirstName            = PropertyName{Kind: MnidID, GUID: PsetidAddress, LID: 0x802C} // PtUnicode, PidLidYomiFirstName
+	NameYomiLastName             = PropertyName{Kind: MnidID, GUID: PsetidAddress, LID: 0x802D} // PtUnicode, PidLidYomiLastName
+	NameYomiCompanyName          = PropertyName{Kind: MnidID, GUID: PsetidAddress, LID: 0x802E} // PtUnicode, PidLidYomiCompanyName
+	NameInstantMessagingAddress  = PropertyName{Kind: MnidID, GUID: PsetidAddress, LID: 0x8062} // PtUnicode
+	NameInstantMessagingAddress2 = PropertyName{Kind: MnidString, GUID: PsPublicStrings, Name: "ImAddress2"}
+	NameInstantMessagingAddress3 = PropertyName{Kind: MnidString, GUID: PsPublicStrings, Name: "ImAddress3"}
+	NameHasPicture               = PropertyName{Kind: MnidID, GUID: PsetidAddress, LID: 0x8015} // PtBoolean, contact photo present
 
 	// Calendar (appointment) named properties (PSETID_Appointment). DTSTART/DTEND
 	// map to the "whole" start/end as a UTC PtSysTime; the time zone is carried
