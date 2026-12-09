@@ -30,18 +30,19 @@ type sendNotificationResponseMessage struct {
 // pushNotification is the SendNotification Notification: the subscription id, a
 // MoreEvents flag (always false, hermEX drains every poll), and the events.
 type pushNotification struct {
-	SubscriptionID string `xml:"http://schemas.microsoft.com/exchange/services/2006/types SubscriptionId"`
-	MoreEvents     bool   `xml:"http://schemas.microsoft.com/exchange/services/2006/types MoreEvents"`
-	Events         []notifEvent
+	SubscriptionID    string `xml:"http://schemas.microsoft.com/exchange/services/2006/types SubscriptionId"`
+	PreviousWatermark string `xml:"http://schemas.microsoft.com/exchange/services/2006/types PreviousWatermark,omitempty"`
+	MoreEvents        bool   `xml:"http://schemas.microsoft.com/exchange/services/2006/types MoreEvents"`
+	Events            []notifEvent
 }
 
 // sendNotificationEnvelope marshals the SendNotification body wrapped in the SOAP
 // envelope, ready to POST to the callback.
-func sendNotificationEnvelope(subID string, events []notifEvent) ([]byte, error) {
+func sendNotificationEnvelope(subID, prevWM string, more bool, events []notifEvent) ([]byte, error) {
 	body := sendNotification{Messages: []sendNotificationResponseMessage{{
 		ResponseClass: "Success",
 		ResponseCode:  "NoError",
-		Notification:  &pushNotification{SubscriptionID: subID, Events: events},
+		Notification:  &pushNotification{SubscriptionID: subID, PreviousWatermark: prevWM, MoreEvents: more, Events: events},
 	}}}
 	inner, err := xml.Marshal(body)
 	if err != nil {
@@ -61,55 +62,46 @@ func sendNotificationEnvelope(subID string, events []notifEvent) ([]byte, error)
 // the rest mirrors the pull/streaming path (resolve folders, snapshot baseline).
 func (s *Server) handlePushSubscribe(w http.ResponseWriter, req *pushSubscriptionReq, sess *session) {
 	if err := validateCallbackURL(req.URL, s.pushAllowInternal); err != nil {
-		// The rejection reason names the address the callback resolved to, so
-		// returning it would let a subscriber use this endpoint to map internal
-		// addresses, which is what the guard exists to prevent. Keep the detail in
-		// the log and tell the client only that the callback was refused.
 		s.soapFault(w, "ErrorInvalidSubscriptionRequest", "Subscribe: the callback address was refused", err)
 		return
 	}
-	all := req.SubscribeToAllFolders
-	targets := resolveTargets(req.FolderIDs)
-	if all && len(targets) > 0 {
-		writeSOAPFault(w, "ErrorInvalidSubscriptionRequest", "Subscribe: SubscribeToAllFolders with explicit FolderIds")
+	folderIDs, allFolders, reason := resolvePushFolders(req)
+	if reason != "" {
+		writeSOAPFault(w, "ErrorInvalidSubscriptionRequest", reason)
 		return
 	}
-	var folderIDs []int64
-	for _, t := range targets {
-		if !t.ok {
-			writeSOAPFault(w, "ErrorInvalidSubscriptionRequest", "Subscribe: unresolvable folder id")
-			return
-		}
-		folderIDs = append(folderIDs, t.fid)
-	}
-	allFolders := all || len(folderIDs) == 0
-
-	st, err := objectstore.OpenExisting(sess.mailbox)
-	if err != nil {
-		s.soapFault(w, "ErrorInternalServerError", "an internal error occurred", err)
+	startSeq, snap, ok := s.initSubscriptionState(w, sess.mailbox, req.Watermark, allFolders, folderIDs)
+	if !ok {
 		return
 	}
-	snap, err := snapshotFolders(st, allFolders, folderIDs)
-	closeStore(st)
-	if err != nil {
-		s.soapFault(w, "ErrorInternalServerError", "an internal error occurred", err)
-		return
-	}
-
-	statusMin := req.StatusFrequency
-	if statusMin <= 0 {
-		statusMin = 1 // the reference's minimum push heartbeat
-	}
-	id := s.registerPushSubscription(sess, allFolders, folderIDs, parseEventWants(req.EventTypes.Types), req.URL, statusMin, snap)
+	statusMin := max(req.StatusFrequency, 1)
+	id := s.registerPushSubscriptionWithSeq(sess, allFolders, folderIDs, parseEventWants(req.EventTypes.Types), req.URL, statusMin, startSeq, snap)
 
 	writeResponse(w, subscribeResponse{Messages: []subscribeResponseMessage{{
-		ResponseClass: "Success", ResponseCode: "NoError", SubscriptionID: id,
+		ResponseClass: "Success", ResponseCode: "NoError", SubscriptionID: id, Watermark: encodeWatermark(startSeq),
 	}}})
 }
 
-// registerPushSubscription stores a push subscription and starts its worker. It
-// uses a 30-minute idle timeout, like pull; the worker honors the same one.
+func resolvePushFolders(req *pushSubscriptionReq) ([]int64, bool, string) {
+	targets := resolveTargets(req.FolderIDs)
+	if req.SubscribeToAllFolders && len(targets) > 0 {
+		return nil, false, "Subscribe: SubscribeToAllFolders with explicit FolderIds"
+	}
+	var folderIDs []int64
+	for i := range targets {
+		if !targets[i].ok {
+			return nil, false, "Subscribe: unresolvable folder id"
+		}
+		folderIDs = append(folderIDs, targets[i].fid)
+	}
+	return folderIDs, req.SubscribeToAllFolders || len(folderIDs) == 0, ""
+}
+
 func (s *Server) registerPushSubscription(sess *session, allFolders bool, folderIDs []int64, want eventWants, callbackURL string, statusMin int, snap map[int64]map[int64]uint64) string {
+	return s.registerPushSubscriptionWithSeq(sess, allFolders, folderIDs, want, callbackURL, statusMin, 0, snap)
+}
+
+func (s *Server) registerPushSubscriptionWithSeq(sess *session, allFolders bool, folderIDs []int64, want eventWants, callbackURL string, statusMin int, startSeq int64, snap map[int64]map[int64]uint64) string {
 	const timeoutMin = 30
 	s.subMu.Lock()
 	s.subSeq++
@@ -124,6 +116,7 @@ func (s *Server) registerPushSubscription(sess *session, allFolders bool, folder
 		created:     now,
 		lastAccess:  now,
 		timeout:     timeoutMin * time.Minute,
+		lastSeq:     startSeq,
 		snap:        snap,
 		push:        true,
 		callbackURL: callbackURL,
@@ -234,10 +227,10 @@ func (s *Server) pushPollAndSend(id string, sub *ewsSubscription, heartbeat bool
 		if !heartbeat {
 			return true // a wake with nothing to report: no POST
 		}
-		events = []notifEvent{statusEvent()}
+		events = []notifEvent{statusEventWithWatermark(encodeWatermark(sub.lastLatest))}
 	}
 
-	body, err := sendNotificationEnvelope(id, events)
+	body, err := sendNotificationEnvelope(id, sub.lastPrevWM, sub.lastMore, events)
 	if err != nil {
 		return true
 	}

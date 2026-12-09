@@ -208,6 +208,48 @@ func (c *ClusterMailboxStore) SetDelegateAccess(maildir, grantee string, access 
 	return c.local.SetDelegateAccess(maildir, grantee, access)
 }
 
+// GetDelegateSettings reads delegate routing and per-delegate flags from the owning pod.
+func (c *ClusterMailboxStore) GetDelegateSettings(maildir string) (objectstore.DelegateSettings, error) {
+	if resp, remote, err := c.remoteCall(maildir, podbridge.AdminStoreReq{Op: "get_delegate_settings"}); remote {
+		if err != nil || resp.DelegateSettings == nil {
+			return objectstore.DelegateSettings{DeliverMeetingRequests: objectstore.DeliverDelegatesAndMe, Flags: map[string]objectstore.DelegateFlags{}}, err
+		}
+		return *resp.DelegateSettings, nil
+	}
+	return c.local.GetDelegateSettings(maildir)
+}
+
+// SetDelegateSettings persists delegate routing and per-delegate flags on the owning pod.
+func (c *ClusterMailboxStore) SetDelegateSettings(maildir string, cfg objectstore.DelegateSettings) error {
+	if remote, err := c.remoteMutate(maildir, podbridge.AdminStoreReq{Op: "set_delegate_settings", DelegateSettings: &cfg}); remote {
+		return err
+	}
+	return c.local.SetDelegateSettings(maildir, cfg)
+}
+
+// GetUserPhoto reads the portrait bytes from the owning pod.
+func (c *ClusterMailboxStore) GetUserPhoto(maildir string) ([]byte, error) {
+	if resp, remote, err := c.remoteCall(maildir, podbridge.AdminStoreReq{Op: "get_user_photo"}); remote {
+		if err != nil || resp.RawB64 == "" {
+			return nil, err
+		}
+		return base64.StdEncoding.DecodeString(resp.RawB64)
+	}
+	return c.local.GetUserPhoto(maildir)
+}
+
+// SetUserPhoto updates or clears the portrait bytes on the owning pod.
+func (c *ClusterMailboxStore) SetUserPhoto(maildir string, photo []byte) error {
+	var b64 string
+	if len(photo) > 0 {
+		b64 = base64.StdEncoding.EncodeToString(photo)
+	}
+	if remote, err := c.remoteMutate(maildir, podbridge.AdminStoreReq{Op: "set_user_photo", RawB64: b64}); remote {
+		return err
+	}
+	return c.local.SetUserPhoto(maildir, photo)
+}
+
 // GetSendAs reads send-as grants from the owning pod.
 func (c *ClusterMailboxStore) GetSendAs(maildir string) ([]string, error) {
 	if resp, remote, err := c.remoteCall(maildir, podbridge.AdminStoreReq{Op: "get_send_as"}); remote {

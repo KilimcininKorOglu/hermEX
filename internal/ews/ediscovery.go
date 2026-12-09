@@ -1,10 +1,14 @@
 package ews
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/xml"
 	"fmt"
 	"net/http"
+	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -12,6 +16,7 @@ import (
 	"hermex/internal/directory"
 	"hermex/internal/ediscovery"
 	"hermex/internal/kql"
+	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 	"hermex/internal/oxews"
 )
@@ -111,12 +116,20 @@ type getSearchableMailboxesReq struct {
 }
 
 type searchableMailboxXML struct {
-	ReferenceID       string `xml:"ReferenceId"`
-	DisplayName       string `xml:"DisplayName"`
+	GUID              string `xml:"Guid"`
 	PrimarySMTP       string `xml:"PrimarySmtpAddress"`
 	IsExternalMailbox bool   `xml:"IsExternalMailbox"`
 	ExternalEmailAddr string `xml:"ExternalEmailAddress"`
+	DisplayName       string `xml:"DisplayName"`
 	IsMembershipGroup bool   `xml:"IsMembershipGroup"`
+	ReferenceID       string `xml:"ReferenceId"`
+}
+
+func mailboxGUID(seed string) string {
+	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(seed))))
+	sum[6] = (sum[6] & 0x0f) | 0x50
+	sum[8] = (sum[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", sum[0:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16])
 }
 
 type getSearchableMailboxesResp struct {
@@ -143,13 +156,18 @@ func (s *Server) handleGetSearchableMailboxes(w http.ResponseWriter, inner []byt
 	}
 	out := make([]searchableMailboxXML, 0, len(boxes))
 	for _, b := range boxes {
+		guidSeed := b.LegacyDN
+		if guidSeed == "" {
+			guidSeed = b.Email
+		}
 		out = append(out, searchableMailboxXML{
-			ReferenceID:       b.LegacyDN,
-			DisplayName:       b.DisplayName,
+			GUID:              mailboxGUID(guidSeed),
 			PrimarySMTP:       b.Email,
 			IsExternalMailbox: b.IsExternal,
 			ExternalEmailAddr: b.Email,
+			DisplayName:       b.DisplayName,
 			IsMembershipGroup: b.IsGroup,
+			ReferenceID:       b.LegacyDN,
 		})
 	}
 	s.recordEWSAudit(nil, sess.realUser, directory.AuditActorAdmin, "ews.ediscovery.GetSearchableMailboxes", directory.AuditOutcomeSuccess, "", map[string]any{"count": len(out)})
@@ -264,8 +282,9 @@ func holdTargetsToSearchableXML(targets []directory.EDiscoveryHoldTarget) []sear
 	out := make([]searchableMailboxXML, 0, len(targets))
 	for _, tgt := range targets {
 		out = append(out, searchableMailboxXML{
-			DisplayName: tgt.TargetLabel,
+			GUID:        mailboxGUID(tgt.TargetLabel),
 			PrimarySMTP: tgt.TargetLabel,
+			DisplayName: tgt.TargetLabel,
 			ReferenceID: tgt.TargetLabel,
 		})
 	}
@@ -275,7 +294,12 @@ func holdTargetsToSearchableXML(targets []directory.EDiscoveryHoldTarget) []sear
 func stringsToSearchableXML(targets []string) []searchableMailboxXML {
 	out := make([]searchableMailboxXML, 0, len(targets))
 	for _, t := range targets {
-		out = append(out, searchableMailboxXML{DisplayName: t, PrimarySMTP: t, ReferenceID: t})
+		out = append(out, searchableMailboxXML{
+			GUID:        mailboxGUID(t),
+			PrimarySMTP: t,
+			DisplayName: t,
+			ReferenceID: t,
+		})
 	}
 	return out
 }
@@ -295,23 +319,36 @@ type mailboxQueryXML struct {
 type searchMailboxesReq struct {
 	SearchQueries     []mailboxQueryXML `xml:"SearchQueries>MailboxQuery"`
 	ResultType        string            `xml:"ResultType"`
+	SortBy            *fieldOrderSpec   `xml:"SortBy"`
+	Language          string            `xml:"Language"`
 	Deduplication     bool              `xml:"Deduplication"`
 	PerformDedup      bool              `xml:"PerformDeduplication"`
 	PageSize          int               `xml:"PageSize"`
 	PageItemReference string            `xml:"PageItemReference"`
+	PageDirection     string            `xml:"PageDirection"`
 }
 
 type searchPreviewItemXML struct {
-	Id            ediscItemIDAttr `xml:"http://schemas.microsoft.com/exchange/services/2006/types Id"`
-	Mailbox       string          `xml:"http://schemas.microsoft.com/exchange/services/2006/types Mailbox>MailboxId,omitempty"`
-	ItemClass     string          `xml:"http://schemas.microsoft.com/exchange/services/2006/types ItemClass,omitempty"`
-	Sender        string          `xml:"http://schemas.microsoft.com/exchange/services/2006/types Sender,omitempty"`
-	Subject       string          `xml:"http://schemas.microsoft.com/exchange/services/2006/types Subject,omitempty"`
-	SentTime      string          `xml:"http://schemas.microsoft.com/exchange/services/2006/types SentTime,omitempty"`
-	ReceivedTime  string          `xml:"http://schemas.microsoft.com/exchange/services/2006/types ReceivedTime,omitempty"`
-	Size          int64           `xml:"http://schemas.microsoft.com/exchange/services/2006/types Size"`
-	Preview       string          `xml:"http://schemas.microsoft.com/exchange/services/2006/types Preview,omitempty"`
-	HasAttachment bool            `xml:"http://schemas.microsoft.com/exchange/services/2006/types HasAttachment"`
+	Id            ediscItemIDAttr  `xml:"http://schemas.microsoft.com/exchange/services/2006/types Id"`
+	Mailbox       string           `xml:"http://schemas.microsoft.com/exchange/services/2006/types Mailbox>MailboxId,omitempty"`
+	ParentID      *ediscItemIDAttr `xml:"http://schemas.microsoft.com/exchange/services/2006/types ParentId,omitempty"`
+	ItemClass     string           `xml:"http://schemas.microsoft.com/exchange/services/2006/types ItemClass,omitempty"`
+	UniqueHash    string           `xml:"http://schemas.microsoft.com/exchange/services/2006/types UniqueHash,omitempty"`
+	SortValue     string           `xml:"http://schemas.microsoft.com/exchange/services/2006/types SortValue,omitempty"`
+	OwaLink       string           `xml:"http://schemas.microsoft.com/exchange/services/2006/types OwaLink,omitempty"`
+	Sender        string           `xml:"http://schemas.microsoft.com/exchange/services/2006/types Sender,omitempty"`
+	ToRecipients  []string         `xml:"http://schemas.microsoft.com/exchange/services/2006/types ToRecipients>SmtpAddress,omitempty"`
+	CcRecipients  []string         `xml:"http://schemas.microsoft.com/exchange/services/2006/types CcRecipients>SmtpAddress,omitempty"`
+	BccRecipients []string         `xml:"http://schemas.microsoft.com/exchange/services/2006/types BccRecipients>SmtpAddress,omitempty"`
+	CreatedTime   string           `xml:"http://schemas.microsoft.com/exchange/services/2006/types CreatedTime,omitempty"`
+	ReceivedTime  string           `xml:"http://schemas.microsoft.com/exchange/services/2006/types ReceivedTime,omitempty"`
+	SentTime      string           `xml:"http://schemas.microsoft.com/exchange/services/2006/types SentTime,omitempty"`
+	Subject       string           `xml:"http://schemas.microsoft.com/exchange/services/2006/types Subject,omitempty"`
+	Size          int64            `xml:"http://schemas.microsoft.com/exchange/services/2006/types Size"`
+	Preview       string           `xml:"http://schemas.microsoft.com/exchange/services/2006/types Preview,omitempty"`
+	Importance    string           `xml:"http://schemas.microsoft.com/exchange/services/2006/types Importance,omitempty"`
+	Read          *bool            `xml:"http://schemas.microsoft.com/exchange/services/2006/types Read,omitempty"`
+	HasAttachment bool             `xml:"http://schemas.microsoft.com/exchange/services/2006/types HasAttachment"`
 }
 
 type ediscItemIDAttr struct {
@@ -368,6 +405,10 @@ func (s *Server) handleSearchMailboxes(w http.ResponseWriter, inner []byte, sess
 		writeResponse(w, searchMailboxesError("ErrorInvalidArgument", "at least one MailboxQuery is required"))
 		return
 	}
+	if !validSearchPageDirection(req.PageDirection) {
+		writeResponse(w, searchMailboxesError("ErrorInvalidArgument", "invalid PageDirection"))
+		return
+	}
 	msgs := make([]searchMailboxesRespMsg, 0, len(req.SearchQueries))
 	for _, mq := range req.SearchQueries {
 		msgs = append(msgs, s.runSingleEWSMailboxQuery(d, sess, req, mq))
@@ -391,7 +432,7 @@ func (s *Server) runSingleEWSMailboxQuery(d ewsDiscoveryDir, sess *session, req 
 	if err != nil {
 		return searchMailboxesMsgErr("ErrorInternalServerError", err.Error())
 	}
-	res := buildEWSSearchResult(req, payload)
+	res := s.buildEWSSearchResult(req, payload)
 	s.recordEWSAudit(nil, sess.realUser, directory.AuditActorAdmin, "ews.ediscovery.SearchMailboxes", directory.AuditOutcomeSuccess, mq.Query, map[string]any{
 		"result_type": res.ResultType,
 		"item_count":  res.ItemCount,
@@ -470,7 +511,12 @@ func normalizeMailboxIdentifier(raw string) string {
 	return trimmed
 }
 
-func buildEWSSearchResult(req searchMailboxesReq, payload ediscovery.SearchResultsPayload) *searchMailboxesResultXML {
+func validSearchPageDirection(dir string) bool {
+	d := strings.TrimSpace(dir)
+	return d == "" || strings.EqualFold(d, "Next") || strings.EqualFold(d, "Previous")
+}
+
+func (s *Server) buildEWSSearchResult(req searchMailboxesReq, payload ediscovery.SearchResultsPayload) *searchMailboxesResultXML {
 	rtype := strings.TrimSpace(req.ResultType)
 	if rtype == "" {
 		rtype = "PreviewOnly"
@@ -485,30 +531,139 @@ func buildEWSSearchResult(req searchMailboxesReq, payload ediscovery.SearchResul
 	if strings.EqualFold(rtype, "StatisticsOnly") {
 		return out
 	}
-	page := paginatePreviewItems(payload.Items, req.PageSize, req.PageItemReference)
-	out.Items = mapEWSPreviewItems(page)
-	out.PageItemCount = len(page)
-	for _, it := range page {
-		out.PageItemSize += it.Size
+	entries := sortAndPaginatePreviewItems(payload.Items, req.SortBy, req.PageSize, req.PageItemReference, req.PageDirection)
+	out.Items = mapEWSPreviewItems(s.hostname, entries)
+	out.PageItemCount = len(entries)
+	for i := range entries {
+		out.PageItemSize += entries[i].item.Size
 	}
 	return out
 }
 
-func paginatePreviewItems(items []ediscovery.MatchedItem, pageSize int, pageRef string) []ediscovery.MatchedItem {
+type previewEntry struct {
+	item      ediscovery.MatchedItem
+	sortValue string
+}
+
+func sortAndPaginatePreviewItems(items []ediscovery.MatchedItem, sortBy *fieldOrderSpec, pageSize int, pageRef, pageDir string) []previewEntry {
+	sorted := slices.Clone(items)
+	fieldURI, desc := resolveEDiscSortSpec(sortBy)
+	slices.SortStableFunc(sorted, func(a, b ediscovery.MatchedItem) int {
+		c := compareEDiscItems(a, b, fieldURI)
+		if desc {
+			return -c
+		}
+		return c
+	})
+	entries := make([]previewEntry, len(sorted))
+	for i := range sorted {
+		entries[i] = previewEntry{
+			item:      sorted[i],
+			sortValue: ediscSortToken(sorted[i], fieldURI),
+		}
+	}
+	return slicePreviewPage(entries, pageSize, pageRef, pageDir)
+}
+
+func resolveEDiscSortSpec(sortBy *fieldOrderSpec) (string, bool) {
+	if sortBy == nil {
+		return "item:DateTimeReceived", true
+	}
+	uri := "item:DateTimeReceived"
+	if sortBy.FieldURI != nil && strings.TrimSpace(sortBy.FieldURI.URI) != "" {
+		uri = strings.TrimSpace(sortBy.FieldURI.URI)
+	}
+	desc := !strings.EqualFold(strings.TrimSpace(sortBy.Order), "Ascending")
+	return uri, desc
+}
+
+func compareEDiscItems(a, b ediscovery.MatchedItem, fieldURI string) int {
+	var c int
+	switch fieldURI {
+	case "item:Subject":
+		c = strings.Compare(strings.ToLower(a.Subject), strings.ToLower(b.Subject))
+	case "item:Size":
+		c = cmp.Compare(a.Size, b.Size)
+	case "message:Sender", "message:From":
+		c = strings.Compare(strings.ToLower(a.Sender), strings.ToLower(b.Sender))
+	case "item:ItemClass":
+		c = strings.Compare(strings.ToLower(a.ItemClass), strings.ToLower(b.ItemClass))
+	default:
+		c = cmp.Compare(a.DeliveryTime.UnixNano(), b.DeliveryTime.UnixNano())
+	}
+	if c != 0 {
+		return c
+	}
+	if mb := strings.Compare(a.Mailbox, b.Mailbox); mb != 0 {
+		return mb
+	}
+	return cmp.Compare(a.MessageID, b.MessageID)
+}
+
+func ediscSortToken(it ediscovery.MatchedItem, fieldURI string) string {
+	var key string
+	switch fieldURI {
+	case "item:Subject":
+		key = strings.ToLower(it.Subject)
+	case "item:Size":
+		key = strconv.FormatInt(it.Size, 10)
+	case "message:Sender", "message:From":
+		key = strings.ToLower(it.Sender)
+	case "item:ItemClass":
+		key = it.ItemClass
+	default:
+		key = strconv.FormatInt(it.DeliveryTime.UnixNano(), 10)
+	}
+	return fmt.Sprintf("%s|%s|%d|%d", key, strings.ToLower(it.Mailbox), it.FolderID, it.MessageID)
+}
+
+func slicePreviewPage(entries []previewEntry, pageSize int, pageRef, pageDir string) []previewEntry {
 	if pageSize <= 0 {
 		pageSize = 100
 	}
-	start := 0
-	if pageRef != "" {
-		if parsed, err := strconv.Atoi(pageRef); err == nil && parsed > 0 {
-			start = parsed
-		}
+	if strings.EqualFold(strings.TrimSpace(pageDir), "Previous") {
+		end := resolvePreviousCursor(entries, pageRef)
+		start := max(end-pageSize, 0)
+		return entries[start:end]
 	}
-	if start >= len(items) {
+	start := resolveNextCursor(entries, pageRef)
+	if start >= len(entries) {
 		return nil
 	}
-	end := min(start+pageSize, len(items))
-	return items[start:end]
+	end := min(start+pageSize, len(entries))
+	return entries[start:end]
+}
+
+func resolveNextCursor(entries []previewEntry, pageRef string) int {
+	ref := strings.TrimSpace(pageRef)
+	if ref == "" {
+		return 0
+	}
+	for i := range entries {
+		if entries[i].sortValue == ref {
+			return i + 1
+		}
+	}
+	if parsed, err := strconv.Atoi(ref); err == nil && parsed > 0 {
+		return parsed
+	}
+	return 0
+}
+
+func resolvePreviousCursor(entries []previewEntry, pageRef string) int {
+	ref := strings.TrimSpace(pageRef)
+	if ref == "" {
+		return len(entries)
+	}
+	for i := range entries {
+		if entries[i].sortValue == ref {
+			return i
+		}
+	}
+	if parsed, err := strconv.Atoi(ref); err == nil && parsed >= 0 && parsed <= len(entries) {
+		return parsed
+	}
+	return len(entries)
 }
 
 func mapEWSKeywordStats(in []objectstore.EDiscoveryKeywordHit) []keywordStatXML {
@@ -527,25 +682,156 @@ func mapEWSMailboxStats(in []ediscovery.MailboxStat) []mailboxStatXML {
 	return out
 }
 
-func mapEWSPreviewItems(in []ediscovery.MatchedItem) []searchPreviewItemXML {
+type previewItemMeta struct {
+	uid         uint32
+	to, cc, bcc []string
+	importance  string
+	read        *bool
+	createdTime string
+}
+
+func mapEWSPreviewItems(hostname string, in []previewEntry) []searchPreviewItemXML {
+	stores := make(map[string]*objectstore.Store)
+	defer closePreviewStores(stores)
+
 	out := make([]searchPreviewItemXML, 0, len(in))
-	for _, it := range in {
-		eid := oxews.EncodeItemID(oxews.ItemID{FolderID: it.FolderID, MessageID: it.MessageID, Mailbox: it.Mailbox})
+	for i := range in {
+		entry := in[i]
+		it := entry.item
+		meta := loadPreviewItemMeta(stores, it)
+		eid := oxews.EncodeItemID(oxews.ItemID{
+			FolderID:  it.FolderID,
+			MessageID: it.MessageID,
+			UID:       meta.uid,
+			Mailbox:   it.Mailbox,
+		})
 		ts := it.DeliveryTime.UTC().Format(time.RFC3339)
+		created := meta.createdTime
+		if created == "" {
+			created = ts
+		}
+		parentEID := oxews.EncodeFolderIDFor(it.FolderID, it.Mailbox)
 		out = append(out, searchPreviewItemXML{
 			Id:            ediscItemIDAttr{ID: eid},
 			Mailbox:       it.Mailbox,
+			ParentID:      &ediscItemIDAttr{ID: parentEID},
 			ItemClass:     it.ItemClass,
+			UniqueHash:    it.DedupKey,
+			SortValue:     entry.sortValue,
+			OwaLink:       buildPreviewOwaLink(hostname, eid),
 			Sender:        it.Sender,
-			Subject:       it.Subject,
-			SentTime:      ts,
+			ToRecipients:  meta.to,
+			CcRecipients:  meta.cc,
+			BccRecipients: meta.bcc,
+			CreatedTime:   created,
 			ReceivedTime:  ts,
+			SentTime:      ts,
+			Subject:       it.Subject,
 			Size:          it.Size,
 			Preview:       it.Preview,
+			Importance:    meta.importance,
+			Read:          meta.read,
 			HasAttachment: it.HasAttachment,
 		})
 	}
 	return out
+}
+
+func closePreviewStores(stores map[string]*objectstore.Store) {
+	for path, st := range stores {
+		if st != nil {
+			closeStore(st)
+		}
+		delete(stores, path)
+	}
+}
+
+func openPreviewStore(stores map[string]*objectstore.Store, path string) *objectstore.Store {
+	if path == "" {
+		return nil
+	}
+	if st, ok := stores[path]; ok {
+		return st
+	}
+	st, err := objectstore.OpenExisting(path)
+	if err != nil {
+		stores[path] = nil
+		return nil
+	}
+	stores[path] = st
+	return st
+}
+
+func loadPreviewItemMeta(stores map[string]*objectstore.Store, it ediscovery.MatchedItem) previewItemMeta {
+	meta := previewItemMeta{importance: "Normal"}
+	st := openPreviewStore(stores, it.StorePath)
+	if st == nil {
+		return meta
+	}
+	if uid, ok, err := st.MessageUIDByID(it.FolderID, it.MessageID); err == nil && ok {
+		meta.uid = uid
+	}
+	msg, err := st.OpenMessage(it.MessageID)
+	if err != nil {
+		return meta
+	}
+	meta.to, meta.cc, meta.bcc = collectPreviewRecipients(msg.Recipients)
+	if imp, ok := previewImportanceName(longProp(msg.Props, mapi.PrImportance)); ok {
+		meta.importance = imp
+	}
+	isRead := (longProp(msg.Props, mapi.PrMessageFlags) & mapi.MsgFlagRead) != 0
+	meta.read = &isRead
+	if ct := ntTime(msg.Props, mapi.PrCreationTime); !ct.IsZero() {
+		meta.createdTime = ct.UTC().Format(time.RFC3339)
+	}
+	return meta
+}
+
+func collectPreviewRecipients(bags []mapi.PropertyValues) (to, cc, bcc []string) {
+	for i := range bags {
+		addr := firstPreviewAddr(bags[i])
+		if addr == "" {
+			continue
+		}
+		switch longProp(bags[i], mapi.PrRecipientType) {
+		case 1:
+			to = append(to, addr)
+		case 2:
+			cc = append(cc, addr)
+		case 3:
+			bcc = append(bcc, addr)
+		}
+	}
+	return to, cc, bcc
+}
+
+func firstPreviewAddr(bag mapi.PropertyValues) string {
+	tags := []mapi.PropTag{mapi.PrSmtpAddress, mapi.PrEmailAddress}
+	for i := range tags {
+		if s := strProp(bag, tags[i]); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func previewImportanceName(v int32) (string, bool) {
+	switch v {
+	case 0:
+		return "Low", true
+	case 1:
+		return "Normal", true
+	case 2:
+		return "High", true
+	}
+	return "", false
+}
+
+func buildPreviewOwaLink(hostname, eid string) string {
+	if strings.TrimSpace(hostname) == "" || eid == "" {
+		return ""
+	}
+	return "https://" + hostname + "/?item=" + url.QueryEscape(eid)
 }
 
 func searchMailboxesMsgErr(code, msg string) searchMailboxesRespMsg {

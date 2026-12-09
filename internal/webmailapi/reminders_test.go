@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"hermex/internal/directory"
+	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 )
 
@@ -116,4 +117,51 @@ func wantReminderGone(t *testing.T, list []reminderJSON, id, what string) {
 			t.Errorf("%s still in the reminder list", what)
 		}
 	}
+}
+
+func TestFlaggedMailRemindersAndSignalTimeSync(t *testing.T) {
+	dir := t.TempDir()
+	st, err := objectstore.Open(dir)
+	mustNoErr(t, "open", err)
+	past := time.Now().UTC().Add(-time.Hour)
+	mi, err := st.AppendMessage(int64(mapi.PrivateFIDInbox),
+		[]byte("From: bob@hermex.test\r\nSubject: Followup Rem\r\n\r\nhello\r\n"), past, 0)
+	mustNoErr(t, "append", err)
+	ids, err := st.GetNamedPropIDs(true, []mapi.PropertyName{mapi.NameReminderSet, mapi.NameReminderTime, mapi.NameReminderSignalTime})
+	if err != nil || len(ids) < 3 {
+		t.Fatalf("GetNamedPropIDs: %v", err)
+	}
+	setTag, timeTag, sigTag := mapi.MakeTag(ids[0], mapi.PtBoolean), mapi.MakeTag(ids[1], mapi.PtSysTime), mapi.MakeTag(ids[2], mapi.PtSysTime)
+	nt := mapi.UnixToNTTime(past)
+	mustNoErr(t, "set flag props", st.ModifyMessageProperties(mi.ID, mapi.PropertyValues{
+		{Tag: mapi.PrFlagStatus, Value: int32(2)},
+		{Tag: setTag, Value: true},
+		{Tag: timeTag, Value: nt},
+		{Tag: sigTag, Value: nt},
+	}))
+	mustClose(t, st)
+
+	do := apiHarnessFor(t, dir)
+	type listing struct {
+		Reminders []reminderJSON `json:"reminders"`
+	}
+	listed := okBody[listing](t, "list flagged", do(http.MethodGet, "/api/v1/reminders", "")).Reminders
+	mailRemID := reminderIDOfType(t, listed, "mail")
+
+	wantStatus(t, "snooze flagged mail", do(http.MethodPost, "/api/v1/reminders/"+mailRemID+"/snooze", `{"minutes":15}`), http.StatusOK)
+	afterSnooze := okBody[listing](t, "after snooze", do(http.MethodGet, "/api/v1/reminders", "")).Reminders
+	wantReminderGone(t, afterSnooze, mailRemID, "snoozed flagged mail")
+
+	stCheck := openMailbox(t, dir)
+	msg, err := stCheck.OpenMessage(mi.ID)
+	mustNoErr(t, "reopen msg", err)
+	if !timeProp(msg.Props, sigTag).After(past.Add(5 * time.Minute)) {
+		t.Errorf("NameReminderSignalTime did not advance on snooze")
+	}
+	mustNoErr(t, "reset signal time", stCheck.ModifyMessageProperties(mi.ID, mapi.PropertyValues{{Tag: sigTag, Value: nt}}))
+	mustClose(t, stCheck)
+
+	wantStatus(t, "dismiss flagged mail", do(http.MethodPost, "/api/v1/reminders/"+mailRemID+"/dismiss", ""), http.StatusOK)
+	afterDismiss := okBody[listing](t, "after dismiss", do(http.MethodGet, "/api/v1/reminders", "")).Reminders
+	wantReminderGone(t, afterDismiss, mailRemID, "dismissed flagged mail")
 }

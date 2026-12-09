@@ -364,23 +364,24 @@ func addressEntrySubfield(ae oxews.AddressEntry, sub string) (string, bool) {
 }
 
 func (u *contactUpdater) applyAppend(af setItemField) string {
-	if af.FieldURI.URI != fieldBody {
+	switch af.FieldURI.URI {
+	case fieldBody:
+		appendBodyProps(u.msg.Props, af.Contact.Body.Type, af.Contact.Body.Content, &u.set, &u.deletes)
+		return ""
+	case fieldCategories:
+		cur := u.cats
+		if !u.catsTouched {
+			loaded, err := u.st.GetCategories(u.id.MessageID)
+			if err == nil {
+				cur = loaded
+			}
+			u.catsTouched = true
+		}
+		u.cats = appendUniqueStrings(cur, af.Contact.Categories.String)
+		return ""
+	default:
 		return "ErrorInvalidPropertyAppend"
 	}
-	if strings.EqualFold(af.Contact.Body.Type, "HTML") {
-		cur := strProp(u.msg.Props, mapi.PrBody)
-		if rawHTML, ok := u.msg.Props.Get(mapi.PrHTML); ok {
-			if b, bytesOK := rawHTML.([]byte); bytesOK {
-				cur = string(b)
-			}
-		}
-		u.set.Set(mapi.PrHTML, []byte(cur+oxews.ToCRLF(af.Contact.Body.Content)))
-		u.deletes = append(u.deletes, mapi.PrBody)
-		return ""
-	}
-	cur := strProp(u.msg.Props, mapi.PrBody)
-	u.set.Set(mapi.PrBody, cur+oxews.ToCRLF(af.Contact.Body.Content))
-	return ""
 }
 
 func (u *contactUpdater) applyDelete(df deleteItemField) string {

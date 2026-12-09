@@ -187,6 +187,16 @@ func (c *Client) GetPhoto(ctx context.Context, nodeID int, target string) ([]byt
 	return base64.StdEncoding.DecodeString(resp.PhotoB64)
 }
 
+// SetPhoto updates or clears PrUserPhoto bytes on a remote user's pod.
+func (c *Client) SetPhoto(ctx context.Context, nodeID int, target string, photo []byte) error {
+	var b64 string
+	if len(photo) > 0 {
+		b64 = base64.StdEncoding.EncodeToString(photo)
+	}
+	var ack struct{}
+	return c.postNodeJSON(ctx, nodeID, PathSetPhoto, SetPhotoReq{Target: target, PhotoB64: b64}, &ack)
+}
+
 // GetSmimeCert fetches a remote user's published S/MIME DER certificate bytes.
 func (c *Client) GetSmimeCert(ctx context.Context, nodeID int, target string) ([]byte, error) {
 	var resp CertResp

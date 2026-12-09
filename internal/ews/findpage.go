@@ -1,5 +1,13 @@
 package ews
 
+import (
+	"slices"
+	"strings"
+
+	"hermex/internal/objectstore"
+	"hermex/internal/oxews"
+)
+
 // maxFindItems is the most items one FindItem returns, Exchange's
 // EWSFindCountLimit default. A larger view is answered with its first page and
 // IncludesLastItemInRange false, so the client pages on.
@@ -12,6 +20,18 @@ type indexedPageView struct {
 	MaxEntries int    `xml:"MaxEntriesReturned,attr"`
 	Offset     int    `xml:"Offset,attr"`
 	BasePoint  string `xml:"BasePoint,attr"`
+}
+
+type fractionalPageView struct {
+	MaxEntries  int `xml:"MaxEntriesReturned,attr"`
+	Numerator   int `xml:"Numerator,attr"`
+	Denominator int `xml:"Denominator,attr"`
+}
+
+type seekToPageView struct {
+	MaxEntries int               `xml:"MaxEntriesReturned,attr"`
+	BasePoint  string            `xml:"BasePoint,attr"`
+	Condition  oxews.Restriction `xml:"Condition"`
 }
 
 // window returns the half-open range [from, to) of a total-item view that the
@@ -38,7 +58,10 @@ func (v *indexedPageView) window(total int) (from, to int) {
 // paging attributes. Each listing fills exactly one of the item slices, so the
 // same window applies to whichever is set.
 func pageFindRoot(root *findItemRoot, view *indexedPageView) {
-	it := &root.Items
+	if root.Items == nil {
+		root.Items = &itemsWrap{}
+	}
+	it := root.Items
 	total := len(it.Messages) + len(it.MeetingRequests) + len(it.Tasks) +
 		len(it.CalendarItems) + len(it.Contacts) + len(it.DistributionLists) + len(it.BaseItems)
 	from, to := view.window(total)
@@ -59,6 +82,93 @@ func pageFindRoot(root *findItemRoot, view *indexedPageView) {
 		next := min(max(view.Offset, 0), total) + to - from
 		root.IndexedPagingOffset = &next
 	}
+}
+
+func applyFractionalPaging(root *findItemRoot, items []flatFindItem, v *fractionalPageView) string {
+	if v.Denominator <= 0 || v.Numerator < 0 || v.Numerator > v.Denominator {
+		return "ErrorInvalidFractionalPagingParameters"
+	}
+	total := len(items)
+	size := clampedPageSize(v.MaxEntries)
+	offset := 0
+	if total > 0 && v.Denominator > 0 {
+		offset = min((total*v.Numerator)/v.Denominator, total)
+	}
+	to := min(offset+size, total)
+	wrapped := unflattenItemsWrap(items[offset:to])
+	root.Items = &wrapped
+	root.NumeratorOffset = &offset
+	root.AbsoluteDenominator = &total
+	root.TotalItemsInView = total
+	root.IncludesLastItemInRange = to == total
+	return ""
+}
+
+func applySeekPaging(st *objectstore.Store, root *findItemRoot, items []flatFindItem, v *seekToPageView) string {
+	filter, code := restrictionReader{st: st}.read(&v.Condition)
+	if code != "" {
+		return code
+	}
+	ids := make([]int64, 0, len(items))
+	idByToken := make(map[string]int64, len(items))
+	for i := range items {
+		tok := items[i].itemIDToken()
+		if dec, err := oxews.DecodeAnyItemID(tok); err == nil {
+			ids = append(ids, dec.MessageID)
+			idByToken[tok] = dec.MessageID
+		}
+	}
+	matched, err := st.MatchMessages(ids, *filter)
+	if err != nil {
+		return "ErrorInternalServerError"
+	}
+	from, to, last := seekSliceBounds(items, idByToken, matched, v)
+	wrapped := unflattenItemsWrap(items[from:to])
+	root.Items = &wrapped
+	root.TotalItemsInView = len(items)
+	root.IncludesLastItemInRange = last
+	next := to
+	root.IndexedPagingOffset = &next
+	return ""
+}
+
+func seekSliceBounds(items []flatFindItem, idByToken map[string]int64, matched map[int64]bool, v *seekToPageView) (from, to int, last bool) {
+	size := clampedPageSize(v.MaxEntries)
+	if strings.EqualFold(v.BasePoint, "End") {
+		lastIdx := -1
+		for i, it := range slices.Backward(items) {
+			if matched[idByToken[it.itemIDToken()]] {
+				lastIdx = i
+				break
+			}
+		}
+		if lastIdx < 0 {
+			return 0, 0, true
+		}
+		to = lastIdx + 1
+		from = max(to-size, 0)
+		return from, to, from == 0
+	}
+	firstIdx := -1
+	for i := range items {
+		if matched[idByToken[items[i].itemIDToken()]] {
+			firstIdx = i
+			break
+		}
+	}
+	if firstIdx < 0 {
+		return 0, 0, true
+	}
+	from = firstIdx
+	to = min(from+size, len(items))
+	return from, to, to == len(items)
+}
+
+func clampedPageSize(maxEntries int) int {
+	if maxEntries > 0 {
+		return min(maxEntries, maxFindItems)
+	}
+	return maxFindItems
 }
 
 // cut returns s[from:to], or s unchanged when it is empty.

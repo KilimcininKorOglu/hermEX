@@ -4,30 +4,50 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
 import { useI18n } from "@/hooks/useI18n"
-import api, { type Delegation, type SentCopySettings } from "@/utils/api"
+import api, { type DelegateSettingsUpdate, type Delegation, type SentCopySettings } from "@/utils/api"
 import { SettingRow, SettingSection } from "./setting-layout"
 
 const NO_SENT_COPY: SentCopySettings = { forSendAs: false, forSendOnBehalf: false, exclusive: false }
+const DELIVER_MEETING_MODES = [
+  "DelegatesAndMe",
+  "DelegatesAndSendInformationToMe",
+  "DelegatesOnly",
+  "NoForward",
+] as const
 
 interface Grant {
   write: boolean
   sendOnBehalf: boolean
   sendAs: boolean
+  receiveCopiesOfMeetingMessages: boolean
+  viewPrivateItems: boolean
 }
 
-const NO_GRANT: Grant = { write: false, sendOnBehalf: false, sendAs: false }
+const NO_GRANT: Grant = {
+  write: false,
+  sendOnBehalf: false,
+  sendAs: false,
+  receiveCopiesOfMeetingMessages: false,
+  viewPrivateItems: false,
+}
 
 // useDelegates manages the people the user grants access to their own mailbox.
 function useDelegates() {
   const { t } = useI18n()
   const [delegations, setDelegations] = useState<Delegation[]>([])
+  const [deliverMode, setDeliverMode] = useState<string>("DelegatesAndMe")
   const [busy, setBusy] = useState(false)
 
   const load = useCallback(async () => {
     try {
-      setDelegations((await api.getDelegations()).delegations ?? [])
+      const res = await api.getDelegations()
+      setDelegations(res.delegations ?? [])
+      if (res.deliverMeetingRequests) {
+        setDeliverMode(res.deliverMeetingRequests)
+      }
     } catch {
       setDelegations([])
     }
@@ -43,6 +63,8 @@ function useDelegates() {
         rights: grant.write ? ["read", "write"] : ["read"],
         canSendOnBehalf: grant.sendOnBehalf,
         canSendAs: grant.sendAs,
+        receiveCopiesOfMeetingMessages: grant.receiveCopiesOfMeetingMessages,
+        viewPrivateItems: grant.viewPrivateItems,
       })
       toast.success(t("settings.delegates.added"))
       await load()
@@ -68,7 +90,23 @@ function useDelegates() {
     }
   }
 
-  return { delegations, busy, add, remove }
+  const updateSettings = async (patch: DelegateSettingsUpdate) => {
+    setBusy(true)
+    try {
+      const res = await api.updateDelegateSettings(patch)
+      if (res.deliverMeetingRequests) {
+        setDeliverMode(res.deliverMeetingRequests)
+      }
+      await load()
+      toast.success(t("settings.delegates.settingsSaved"))
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t("settings.delegates.settingsSaveFailed"))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return { delegations, deliverMode, busy, add, remove, updateSettings }
 }
 
 // useSentCopy manages whether mail a delegate sends in this mailbox's name also
@@ -100,7 +138,17 @@ function useSentCopy() {
   return { sentCopy, toggle }
 }
 
-function DelegateRow({ d, busy, onRemove }: { d: Delegation; busy: boolean; onRemove: () => void }) {
+function DelegateRow({
+  d,
+  busy,
+  onToggleFlag,
+  onRemove,
+}: {
+  d: Delegation
+  busy: boolean
+  onToggleFlag: (key: "receiveCopiesOfMeetingMessages" | "viewPrivateItems") => void
+  onRemove: () => void
+}) {
   const { t } = useI18n()
   const tags = [
     d.rights || t("settings.delegates.noAccess"),
@@ -108,14 +156,36 @@ function DelegateRow({ d, busy, onRemove }: { d: Delegation; busy: boolean; onRe
     d.canSendAs ? t("settings.delegates.sendAsTag") : "",
   ].filter(Boolean)
   return (
-    <div className="flex items-center justify-between rounded-lg border p-3">
-      <div className="min-w-0">
-        <p className="font-medium truncate">{d.grantee}</p>
-        <p className="text-xs text-muted-foreground">{tags.join(" · ")}</p>
+    <div className="space-y-2 rounded-lg border p-3">
+      <div className="flex items-center justify-between">
+        <div className="min-w-0">
+          <p className="font-medium truncate">{d.grantee}</p>
+          <p className="text-xs text-muted-foreground">{tags.join(" · ")}</p>
+        </div>
+        <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={onRemove} disabled={busy}>
+          <Trash2 className="h-4 w-4" />
+        </Button>
       </div>
-      <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={onRemove} disabled={busy}>
-        <Trash2 className="h-4 w-4" />
-      </Button>
+      <div className="flex flex-wrap gap-4 border-t pt-2 text-xs">
+        <label className="flex items-center gap-1.5 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={Boolean(d.receiveCopiesOfMeetingMessages)}
+            disabled={busy}
+            onChange={() => onToggleFlag("receiveCopiesOfMeetingMessages")}
+          />
+          <span>{t("settings.delegates.receiveMeetingCopies")}</span>
+        </label>
+        <label className="flex items-center gap-1.5 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={Boolean(d.viewPrivateItems)}
+            disabled={busy}
+            onChange={() => onToggleFlag("viewPrivateItems")}
+          />
+          <span>{t("settings.delegates.viewPrivateItems")}</span>
+        </label>
+      </div>
     </div>
   )
 }
@@ -124,6 +194,8 @@ const GRANT_ROWS: { key: keyof Grant; name: string }[] = [
   { key: "write", name: "allowEditing" },
   { key: "sendOnBehalf", name: "sendOnBehalf" },
   { key: "sendAs", name: "sendAs" },
+  { key: "receiveCopiesOfMeetingMessages", name: "receiveMeetingCopies" },
+  { key: "viewPrivateItems", name: "viewPrivateItems" },
 ]
 
 function AddDelegateForm({ busy, onAdd }: { busy: boolean; onAdd: (grantee: string, grant: Grant) => Promise<boolean> }) {
@@ -172,6 +244,36 @@ function AddDelegateForm({ busy, onAdd }: { busy: boolean; onAdd: (grantee: stri
   )
 }
 
+function DeliverMeetingSelect({
+  value,
+  busy,
+  onChange,
+}: {
+  value: string
+  busy: boolean
+  onChange: (mode: string) => void
+}) {
+  const { t } = useI18n()
+  return (
+    <div className="space-y-2 rounded-lg border p-3">
+      <Label>{t("settings.delegates.deliverMeetingTitle")}</Label>
+      <p className="text-xs text-muted-foreground">{t("settings.delegates.deliverMeetingDescription")}</p>
+      <Select value={value} onValueChange={onChange} disabled={busy}>
+        <SelectTrigger>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {DELIVER_MEETING_MODES.map((m) => (
+            <SelectItem key={m} value={m}>
+              {t(`settings.delegates.deliverMode_${m}`)}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  )
+}
+
 function SentCopyOptions() {
   const { t } = useI18n()
   const { sentCopy, toggle } = useSentCopy()
@@ -211,10 +313,26 @@ export function DelegatesSection() {
         {delegates.delegations.length > 0 && (
           <div className="space-y-2">
             {delegates.delegations.map((d) => (
-              <DelegateRow key={d.id} d={d} busy={delegates.busy} onRemove={() => void delegates.remove(d.id)} />
+              <DelegateRow
+                key={d.id}
+                d={d}
+                busy={delegates.busy}
+                onToggleFlag={(key) =>
+                  void delegates.updateSettings({
+                    grantee: d.grantee,
+                    [key]: !d[key],
+                  })
+                }
+                onRemove={() => void delegates.remove(d.id)}
+              />
             ))}
           </div>
         )}
+        <DeliverMeetingSelect
+          value={delegates.deliverMode}
+          busy={delegates.busy}
+          onChange={(mode) => void delegates.updateSettings({ deliverMeetingRequests: mode })}
+        />
         <AddDelegateForm busy={delegates.busy} onAdd={delegates.add} />
         <SentCopyOptions />
       </div>

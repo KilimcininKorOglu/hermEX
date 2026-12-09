@@ -331,6 +331,9 @@ func showUserDelegationGrants(ms admin.MailboxStore, maildir string) {
 	if delegates, err := ms.GetDelegates(maildir); err == nil && len(delegates) > 0 {
 		outf("Delegates:        %s\n", strings.Join(delegates, ", "))
 	}
+	if ds, err := ms.GetDelegateSettings(maildir); err == nil {
+		outf("Deliver-Meeting:  %s\n", ds.DeliverMeetingRequests)
+	}
 }
 
 func showUserAutoBehavior(ms admin.MailboxStore, maildir string) {

@@ -33,6 +33,8 @@ const (
 	PathMailTips = "/_internal/cluster/pod/mailtips"
 	// PathPhoto fetches a remote user's PrUserPhoto bytes.
 	PathPhoto = "/_internal/cluster/pod/photo"
+	// PathSetPhoto writes or clears a remote user's PrUserPhoto bytes.
+	PathSetPhoto = "/_internal/cluster/pod/set-photo"
 	// PathSmimeCert fetches a remote user's published S/MIME certificate DER bytes.
 	PathSmimeCert = "/_internal/cluster/pod/smime-cert"
 	// PathOpenPGPKey fetches a remote user's published OpenPGP ASCII armor key.
@@ -206,6 +208,12 @@ type PhotoResp struct {
 	PhotoB64 string `json:"photo_b64,omitempty"`
 }
 
+// SetPhotoReq updates or clears a remote user's portrait bytes.
+type SetPhotoReq struct {
+	Target   string `json:"target"`
+	PhotoB64 string `json:"photo_b64,omitempty"`
+}
+
 // CertResp carries base64 DER S/MIME certificate bytes.
 type CertResp struct {
 	CertB64 string `json:"cert_b64,omitempty"`
@@ -342,45 +350,48 @@ type DeviceInfo struct {
 
 // AdminStoreReq invokes one MailboxStore method on a remote pod.
 type AdminStoreReq struct {
-	Op          string                      `json:"op"`
-	Maildir     string                      `json:"maildir"`
-	OOF         *objectstore.OOFSettings    `json:"oof,omitempty"`
-	DeviceID    string                      `json:"device_id,omitempty"`
-	AccountOnly bool                        `json:"account_only,omitempty"`
-	Quota       *objectstore.QuotaLimits    `json:"quota,omitempty"`
-	List        []string                    `json:"list,omitempty"`
-	Grantee     string                      `json:"grantee,omitempty"`
-	DelegateAcc objectstore.DelegateAccess  `json:"delegate_access,omitempty"`
-	SentCopy    *objectstore.SentCopyConfig `json:"sent_copy,omitempty"`
-	Meeting     *objectstore.MeetingConfig  `json:"meeting,omitempty"`
-	SyncPolicy  *easpolicy.Policy           `json:"sync_policy,omitempty"`
-	FolderID    int64                       `json:"folder_id,omitempty"`
-	Username    string                      `json:"username,omitempty"`
-	Rights      uint32                      `json:"rights,omitempty"`
-	MemberID    int64                       `json:"member_id,omitempty"`
-	Limit       int                         `json:"limit,omitempty"`
-	MessageID   int64                       `json:"message_id,omitempty"`
+	Op               string                        `json:"op"`
+	Maildir          string                        `json:"maildir"`
+	OOF              *objectstore.OOFSettings      `json:"oof,omitempty"`
+	DeviceID         string                        `json:"device_id,omitempty"`
+	AccountOnly      bool                          `json:"account_only,omitempty"`
+	Quota            *objectstore.QuotaLimits      `json:"quota,omitempty"`
+	List             []string                      `json:"list,omitempty"`
+	Grantee          string                        `json:"grantee,omitempty"`
+	DelegateAcc      objectstore.DelegateAccess    `json:"delegate_access,omitempty"`
+	DelegateSettings *objectstore.DelegateSettings `json:"delegate_settings,omitempty"`
+	SentCopy         *objectstore.SentCopyConfig   `json:"sent_copy,omitempty"`
+	Meeting          *objectstore.MeetingConfig    `json:"meeting,omitempty"`
+	SyncPolicy       *easpolicy.Policy             `json:"sync_policy,omitempty"`
+	FolderID         int64                         `json:"folder_id,omitempty"`
+	Username         string                        `json:"username,omitempty"`
+	Rights           uint32                        `json:"rights,omitempty"`
+	MemberID         int64                         `json:"member_id,omitempty"`
+	Limit            int                           `json:"limit,omitempty"`
+	MessageID        int64                         `json:"message_id,omitempty"`
+	RawB64           string                        `json:"raw_b64,omitempty"`
 }
 
 // AdminStoreResp returns typed outputs for any MailboxStore method.
 type AdminStoreResp struct {
-	OOF            *objectstore.OOFSettings              `json:"oof,omitempty"`
-	Devices        []DeviceInfo                          `json:"devices,omitempty"`
-	Quota          *objectstore.QuotaLimits              `json:"quota,omitempty"`
-	UsedBytes      int64                                 `json:"used_bytes,omitempty"`
-	List           []string                              `json:"list,omitempty"`
-	DelegateAccess map[string]objectstore.DelegateAccess `json:"delegate_access,omitempty"`
-	SentCopy       *objectstore.SentCopyConfig           `json:"sent_copy,omitempty"`
-	Meeting        *objectstore.MeetingConfig            `json:"meeting,omitempty"`
-	SyncPolicy     *easpolicy.Policy                     `json:"sync_policy,omitempty"`
-	Folders        []objectstore.FolderInfo              `json:"folders,omitempty"`
-	Perms          []objectstore.PermissionEntry         `json:"perms,omitempty"`
-	HeldItems      []objectstore.HeldItem                `json:"held_items,omitempty"`
-	RawB64         string                                `json:"raw_b64,omitempty"`
-	OpenPGP        *objectstore.OpenPGPIdentity          `json:"openpgp,omitempty"`
-	Rights         uint32                                `json:"rights,omitempty"`
-	SyncMax        uint64                                `json:"sync_max,omitempty"`
-	Found          bool                                  `json:"found,omitempty"`
+	OOF              *objectstore.OOFSettings              `json:"oof,omitempty"`
+	Devices          []DeviceInfo                          `json:"devices,omitempty"`
+	Quota            *objectstore.QuotaLimits              `json:"quota,omitempty"`
+	UsedBytes        int64                                 `json:"used_bytes,omitempty"`
+	List             []string                              `json:"list,omitempty"`
+	DelegateAccess   map[string]objectstore.DelegateAccess `json:"delegate_access,omitempty"`
+	DelegateSettings *objectstore.DelegateSettings         `json:"delegate_settings,omitempty"`
+	SentCopy         *objectstore.SentCopyConfig           `json:"sent_copy,omitempty"`
+	Meeting          *objectstore.MeetingConfig            `json:"meeting,omitempty"`
+	SyncPolicy       *easpolicy.Policy                     `json:"sync_policy,omitempty"`
+	Folders          []objectstore.FolderInfo              `json:"folders,omitempty"`
+	Perms            []objectstore.PermissionEntry         `json:"perms,omitempty"`
+	HeldItems        []objectstore.HeldItem                `json:"held_items,omitempty"`
+	RawB64           string                                `json:"raw_b64,omitempty"`
+	OpenPGP          *objectstore.OpenPGPIdentity          `json:"openpgp,omitempty"`
+	Rights           uint32                                `json:"rights,omitempty"`
+	SyncMax          uint64                                `json:"sync_max,omitempty"`
+	Found            bool                                  `json:"found,omitempty"`
 }
 
 // AdminQuarantineReq inspects or mutates a user's Junk folder remotely (or

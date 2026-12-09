@@ -11,7 +11,8 @@ import (
 func TestUserExtraCommandsRegistered(t *testing.T) {
 	expected := []string{
 		"list-user-folders", "list-folder-perms", "set-folder-perm", "remove-folder-perm",
-		"list-delegates", "set-delegates", "set-delegate-access",
+		"list-delegates", "set-delegates", "set-delegate-access", "set-delegate-settings",
+		"set-photo", "delete-photo",
 		"set-sent-copy", "set-meeting-config",
 		"show-user-contact", "set-user-contact",
 		"list-fetchmail", "add-fetchmail", "delete-fetchmail",

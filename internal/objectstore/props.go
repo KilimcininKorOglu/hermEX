@@ -38,6 +38,30 @@ func (s *Store) SetStoreProperties(props mapi.PropertyValues) (err error) {
 	return tx.Commit()
 }
 
+// DeleteStoreProperties removes store-root properties by proptag.
+func (s *Store) DeleteStoreProperties(tags ...mapi.PropTag) (err error) {
+	if len(tags) == 0 {
+		return nil
+	}
+	tx, err := s.objdb.Begin()
+	if err != nil {
+		return err
+	}
+	defer rollbackTx(tx, &err)
+	stmt, err := tx.Prepare(`DELETE FROM store_properties WHERE proptag = ?`)
+	if err != nil {
+		return err
+	}
+	defer closeInto(stmt, &err)
+	for i := range tags {
+		res, execErr := stmt.Exec(int64(uint32(tags[i])))
+		if execErr != nil || res == nil {
+			return execErr
+		}
+	}
+	return tx.Commit()
+}
+
 // GetStoreProperties returns the requested store-root properties; with no tags
 // it returns all of them.
 func (s *Store) GetStoreProperties(tags ...mapi.PropTag) (mapi.PropertyValues, error) {
@@ -156,15 +180,8 @@ func (s *Store) ModifyMessageProperties(messageID int64, props mapi.PropertyValu
 			return err
 		}
 	}
-	cn, err := allocateCN(tx)
+	cn, err := s.bumpMessagePropsTx(tx, messageID, props)
 	if err != nil {
-		return err
-	}
-	// #nosec G115 -- a store id crosses SQLite's signed 64-bit column; both widths hold the same bits and the value round-trips exactly
-	if _, err := tx.Exec(`UPDATE messages SET change_number=? WHERE message_id=?`, int64(cn), messageID); err != nil {
-		return err
-	}
-	if err := s.stampModified(tx, messageID, props); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -175,6 +192,21 @@ func (s *Store) ModifyMessageProperties(messageID int64, props mapi.PropertyValu
 	s.messageEdited(messageID)
 	s.publishChange("modify", cn, "")
 	return nil
+}
+
+func (s *Store) bumpMessagePropsTx(tx *sql.Tx, messageID int64, props mapi.PropertyValues) (uint64, error) {
+	cn, err := allocateCN(tx)
+	if err != nil {
+		return 0, err
+	}
+	// #nosec G115 -- a store id crosses SQLite's signed 64-bit column cleanly
+	if err := execTx(tx, `UPDATE messages SET change_number=? WHERE message_id=?`, int64(cn), messageID); err != nil {
+		return 0, err
+	}
+	if err := s.stampModified(tx, messageID, props); err != nil {
+		return 0, err
+	}
+	return cn, recordModifiedEWSEventTx(tx, messageID)
 }
 
 // SetRecipientProperties upserts properties on a recipient and, in the same
@@ -201,10 +233,13 @@ func (s *Store) SetRecipientProperties(recipientID int64, props mapi.PropertyVal
 		return err
 	}
 	// #nosec G115 -- a store id crosses SQLite's signed 64-bit column; both widths hold the same bits and the value round-trips exactly
-	if _, err := tx.Exec(`UPDATE messages SET change_number=? WHERE message_id=?`, int64(cn), messageID); err != nil {
+	if err := execTx(tx, `UPDATE messages SET change_number=? WHERE message_id=?`, int64(cn), messageID); err != nil {
 		return err
 	}
 	if err := s.stampModified(tx, messageID, nil); err != nil {
+		return err
+	}
+	if err := recordModifiedEWSEventTx(tx, messageID); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -231,6 +266,14 @@ func (s *Store) parentMessage(table, idCol string, id int64) (int64, bool) {
 		return 0, false
 	}
 	return messageID, true
+}
+
+func recordModifiedEWSEventTx(tx *sql.Tx, messageID int64) error {
+	var parentFID, isDeleted int64
+	if err := tx.QueryRow(`SELECT parent_fid, is_deleted FROM messages WHERE message_id=?`, messageID).Scan(&parentFID, &isDeleted); err != nil || isDeleted != 0 {
+		return nil
+	}
+	return insertEWSEventTx(tx, EWSEvent{EventType: EWSEventModified, FolderID: parentFID, ItemID: messageID})
 }
 
 // GetRecipientProperties returns the requested recipient properties; with no

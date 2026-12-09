@@ -23,7 +23,7 @@ func (s *Server) handlePropfind(w http.ResponseWriter, r *http.Request, user, ma
 	}
 	depth := r.Header.Get("Depth")
 
-	responses, missing, err := s.propfindResponses(r, kind, mailbox, pathUser, coll, depth)
+	responses, missing, err := s.propfindResponses(r, kind, mailbox, user, pathUser, coll, depth)
 	if err != nil {
 		s.davError(w, err, http.StatusInternalServerError)
 		return
@@ -56,7 +56,7 @@ func (s *Server) restrictShared(mailbox, user string, responses []msResponse) ([
 // propfindResponses builds the multistatus responses one PROPFIND target calls
 // for. A non-empty missing is the 404 text to answer with, for a collection the
 // path names but the mailbox does not hold.
-func (s *Server) propfindResponses(r *http.Request, kind resourceKind, mailbox, pathUser, coll, depth string) ([]msResponse, string, error) {
+func (s *Server) propfindResponses(r *http.Request, kind resourceKind, mailbox, caller, pathUser, coll, depth string) ([]msResponse, string, error) {
 	switch kind {
 	case kindRoot:
 		return []msResponse{principalLink(r.URL.Path, pathUser)}, "", nil
@@ -69,7 +69,7 @@ func (s *Server) propfindResponses(r *http.Request, kind resourceKind, mailbox, 
 			return s.allAddressbookCollections(mailbox, pathUser)
 		})
 	case kindAddressbook:
-		rs, err := s.addressbookResponses(mailbox, pathUser, coll, depth)
+		rs, err := s.addressbookResponses(mailbox, caller, pathUser, coll, depth)
 		return foundOrMissing(rs, err, "no such address book")
 	case kindCalHomeSet:
 		// At the home set, Depth 1 lists the calendars it contains (the well-known
@@ -78,7 +78,7 @@ func (s *Server) propfindResponses(r *http.Request, kind resourceKind, mailbox, 
 			return s.allCalendarCollections(mailbox, pathUser)
 		})
 	case kindCalendar:
-		rs, err := s.calendarResponses(mailbox, pathUser, coll, depth)
+		rs, err := s.calendarResponses(mailbox, caller, pathUser, coll, depth)
 		return foundOrMissing(rs, err, "no such calendar")
 	case kindScheduleInbox:
 		rs, err := s.scheduleInboxResponses(mailbox, pathUser, depth)
@@ -204,7 +204,7 @@ func cardCollectionResponse(st *objectstore.Store, user, coll, displayName strin
 // (when depth != "0") by one response per member vCard. It resolves the named
 // collection (the reserved "contacts" or a user-created one); a nil slice means no
 // such collection exists.
-func (s *Server) addressbookResponses(mailbox, user, coll, depth string) ([]msResponse, error) {
+func (s *Server) addressbookResponses(mailbox, caller, user, coll, depth string) ([]msResponse, error) {
 	st, err := objectstore.OpenExisting(mailbox)
 	if err != nil {
 		return nil, err
@@ -231,11 +231,12 @@ func (s *Server) addressbookResponses(mailbox, user, coll, depth string) ([]msRe
 		return responses, nil
 	}
 
-	objs, err := st.ListFolderObjects(fid)
+	objs, err := listVisibleFolderObjects(st, fid, user, caller)
 	if err != nil {
 		return nil, err
 	}
-	for _, o := range objs {
+	for i := range objs {
+		o := objs[i]
 		responses = append(responses, msResponse{
 			Href: objectPathColl(user, coll, objectName(st, o.ID, ".vcf")),
 			Propstat: []msPropstat{{
@@ -248,6 +249,20 @@ func (s *Server) addressbookResponses(mailbox, user, coll, depth string) ([]msRe
 		})
 	}
 	return responses, nil
+}
+
+func listVisibleFolderObjects(st *objectstore.Store, fid int64, user, caller string) ([]objectstore.FolderObject, error) {
+	objs, err := st.ListFolderObjects(fid)
+	if err != nil || canViewDAVPrivate(st, user, caller) {
+		return objs, err
+	}
+	out := make([]objectstore.FolderObject, 0, len(objs))
+	for i := range objs {
+		if !isDAVPrivateObject(st, objs[i].ID) {
+			out = append(out, objs[i])
+		}
+	}
+	return out, nil
 }
 
 // allAddressbookCollections lists every address book in the home set: the
@@ -347,7 +362,7 @@ func calCollectionResponse(st *objectstore.Store, user, coll, displayName string
 // depth != "0") by one response per member .ics object. It resolves the named
 // collection (the reserved "calendar" or a user-created one); a nil slice means no
 // such collection exists.
-func (s *Server) calendarResponses(mailbox, user, coll, depth string) ([]msResponse, error) {
+func (s *Server) calendarResponses(mailbox, caller, user, coll, depth string) ([]msResponse, error) {
 	st, err := objectstore.OpenExisting(mailbox)
 	if err != nil {
 		return nil, err
@@ -374,11 +389,12 @@ func (s *Server) calendarResponses(mailbox, user, coll, depth string) ([]msRespo
 		return responses, nil
 	}
 
-	objs, err := st.ListFolderObjects(fid)
+	objs, err := listVisibleFolderObjects(st, fid, user, caller)
 	if err != nil {
 		return nil, err
 	}
-	for _, o := range objs {
+	for i := range objs {
+		o := objs[i]
 		responses = append(responses, msResponse{
 			Href: calObjectPathColl(user, coll, objectName(st, o.ID, ".ics")),
 			Propstat: []msPropstat{{

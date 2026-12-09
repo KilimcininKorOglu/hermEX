@@ -36,7 +36,9 @@ type createCalendarItem struct {
 	} `xml:"Categories"`
 	Importance           string                   `xml:"Importance"`
 	Sensitivity          string                   `xml:"Sensitivity"`
+	ReminderDueBy        string                   `xml:"ReminderDueBy"`
 	ReminderIsSet        *bool                    `xml:"ReminderIsSet"`
+	ReminderNextTime     string                   `xml:"ReminderNextTime"`
 	ReminderMinutes      *int                     `xml:"ReminderMinutesBeforeStart"`
 	Extended             []oxews.ExtendedProperty `xml:"ExtendedProperty"`
 	UID                  string                   `xml:"UID"`
@@ -75,7 +77,7 @@ type attendeeRefs struct {
 // ignorableCalendarFields are the CalendarItem elements clients send that carry
 // nothing this server stores apart from what it derives itself.
 var ignorableCalendarFields = map[string]bool{
-	"ItemClass": true, "ReminderDueBy": true, "IsResponseRequested": true,
+	"ItemClass": true, "IsResponseRequested": true,
 	"AllowNewTimeProposal": true, "ConferenceType": true, "IsOnlineMeeting": true,
 	"Culture": true, "MeetingWorkspaceUrl": true, "NetShowUrl": true,
 }

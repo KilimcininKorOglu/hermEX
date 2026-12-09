@@ -4,9 +4,45 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"hermex/internal/mapi"
 )
+
+// DeliverMeetingRequests values per [MS-OXWSDLGM] DeliverMeetingRequestsType.
+const (
+	DeliverDelegatesOnly        = "DelegatesOnly"
+	DeliverDelegatesAndMe       = "DelegatesAndMe"
+	DeliverDelegatesAndSendInfo = "DelegatesAndSendInformationToMe"
+	DeliverNoForward            = "NoForward"
+)
+
+// DelegateFlags holds per-delegate routing and privacy flags ([MS-OXWSDLGM]).
+type DelegateFlags struct {
+	ReceiveCopiesOfMeetingMessages bool `json:"receive_copies_of_meeting_messages"`
+	ViewPrivateItems               bool `json:"view_private_items"`
+}
+
+// DelegateSettings holds mailbox-level DeliverMeetingRequests and per-delegate flags.
+type DelegateSettings struct {
+	DeliverMeetingRequests string                   `json:"deliver_meeting_requests"`
+	Flags                  map[string]DelegateFlags `json:"flags"`
+}
+
+var delegateSettingsName = mapi.PropertyName{
+	Kind: mapi.MnidString,
+	GUID: hermexStoreNamespace,
+	Name: "DelegateSettings",
+}
+
+// ValidDeliverMeetingRequests reports whether mode is a legal EWS DeliverMeetingRequestsType.
+func ValidDeliverMeetingRequests(mode string) bool {
+	switch mode {
+	case DeliverDelegatesOnly, DeliverDelegatesAndMe, DeliverDelegatesAndSendInfo, DeliverNoForward:
+		return true
+	}
+	return false
+}
 
 // GetDelegates returns the mailbox's public-delegate list, the SMTP addresses
 // permitted to act for this mailbox, or nil when none have been set. The list
@@ -139,4 +175,101 @@ func (s *Store) SetDelegates(list []string) error {
 	return s.SetStoreProperties(mapi.PropertyValues{
 		{Tag: mapi.PrAbDelegates, Value: string(raw)},
 	})
+}
+
+func defaultDelegateSettings() DelegateSettings {
+	return DelegateSettings{
+		DeliverMeetingRequests: DeliverDelegatesAndMe,
+		Flags:                  map[string]DelegateFlags{},
+	}
+}
+
+func normalizeDelegateSettings(ds DelegateSettings) DelegateSettings {
+	if !ValidDeliverMeetingRequests(ds.DeliverMeetingRequests) {
+		ds.DeliverMeetingRequests = DeliverDelegatesAndMe
+	}
+	out := DelegateSettings{
+		DeliverMeetingRequests: ds.DeliverMeetingRequests,
+		Flags:                  make(map[string]DelegateFlags, len(ds.Flags)),
+	}
+	for k, v := range ds.Flags {
+		lk := strings.ToLower(strings.TrimSpace(k))
+		if lk != "" {
+			out.Flags[lk] = v
+		}
+	}
+	return out
+}
+
+// GetDelegateSettings reads the mailbox's DeliverMeetingRequests mode and per-delegate flags.
+func (s *Store) GetDelegateSettings() (DelegateSettings, error) {
+	tag, ok, err := s.namedProptag(delegateSettingsName, mapi.PtUnicode, false)
+	if err != nil || !ok {
+		return defaultDelegateSettings(), err
+	}
+	props, err := s.GetStoreProperties(tag)
+	if err != nil {
+		return defaultDelegateSettings(), err
+	}
+	rawVal, has := props.Get(tag)
+	if !has {
+		return defaultDelegateSettings(), nil
+	}
+	rawStr, ok := rawVal.(string)
+	if !ok || rawStr == "" {
+		return defaultDelegateSettings(), nil
+	}
+	var ds DelegateSettings
+	if err := json.Unmarshal([]byte(rawStr), &ds); err != nil {
+		return defaultDelegateSettings(), err
+	}
+	return normalizeDelegateSettings(ds), nil
+}
+
+// SetDelegateSettings persists the mailbox's DeliverMeetingRequests and delegate flags.
+func (s *Store) SetDelegateSettings(ds DelegateSettings) error {
+	norm := normalizeDelegateSettings(ds)
+	tag, ok, err := s.namedProptag(delegateSettingsName, mapi.PtUnicode, true)
+	if err != nil || !ok {
+		return err
+	}
+	raw, err := json.Marshal(norm)
+	if err != nil {
+		return err
+	}
+	return s.SetStoreProperties(mapi.PropertyValues{{Tag: tag, Value: string(raw)}})
+}
+
+// UpdateDelegateSettings atomically reads, transforms, and persists DelegateSettings.
+func (s *Store) UpdateDelegateSettings(update func(*DelegateSettings)) error {
+	tag, ok, err := s.namedProptag(delegateSettingsName, mapi.PtUnicode, true)
+	if err != nil || !ok {
+		return err
+	}
+	return s.updateStoreString(tag, func(raw string) (string, bool, error) {
+		ds := defaultDelegateSettings()
+		if raw != "" {
+			if err := json.Unmarshal([]byte(raw), &ds); err != nil {
+				return "", false, err
+			}
+		}
+		ds = normalizeDelegateSettings(ds)
+		update(&ds)
+		ds = normalizeDelegateSettings(ds)
+		next, err := json.Marshal(ds)
+		if err != nil {
+			return "", false, err
+		}
+		return string(next), true, nil
+	})
+}
+
+// DelegateCanViewPrivate reports whether grantee holds ViewPrivateItems=true on this mailbox.
+func (s *Store) DelegateCanViewPrivate(grantee string) (bool, error) {
+	ds, err := s.GetDelegateSettings()
+	if err != nil {
+		return false, err
+	}
+	flags, ok := ds.Flags[strings.ToLower(strings.TrimSpace(grantee))]
+	return ok && flags.ViewPrivateItems, nil
 }

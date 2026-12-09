@@ -307,12 +307,12 @@ var collectionMethods = map[string]collectionMethod{
 }
 
 // routeObjectRead serves GET and HEAD, which share one handler per collection kind.
-func routeObjectRead(s *Server, w http.ResponseWriter, r *http.Request, _, mailbox string, calObject bool) {
+func routeObjectRead(s *Server, w http.ResponseWriter, r *http.Request, user, mailbox string, calObject bool) {
 	if calObject {
-		s.handleCalGet(w, r, mailbox)
+		s.handleCalGet(w, r, user, mailbox)
 		return
 	}
-	s.handleGet(w, r, mailbox)
+	s.handleGet(w, r, user, mailbox)
 }
 
 // allowMethods lists the DAV methods the server implements.

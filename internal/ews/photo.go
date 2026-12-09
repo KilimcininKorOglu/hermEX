@@ -132,3 +132,115 @@ func storePhoto(path string) []byte {
 	}
 	return p
 }
+
+const maxUserPhotoBytes = 5 << 20
+
+type setUserPhotoRequest struct {
+	Email   string `xml:"Email"`
+	Content string `xml:"Content"`
+}
+
+type setUserPhotoResponse struct {
+	XMLName       xml.Name `xml:"http://schemas.microsoft.com/exchange/services/2006/messages SetUserPhotoResponse"`
+	ResponseClass string   `xml:"ResponseClass,attr"`
+	ResponseCode  string   `xml:"ResponseCode"`
+	MessageText   string   `xml:"MessageText,omitempty"`
+}
+
+// handleSetUserPhoto writes or clears a user's portrait ([MS-OXWSCONT] 3.1.4.8)
+// inside the mailbox store property shared with GAL, webmail, and GetUserPhoto.
+func (s *Server) handleSetUserPhoto(w http.ResponseWriter, inner []byte, sess *session) {
+	var req setUserPhotoRequest
+	if err := xml.Unmarshal(inner, &req); err != nil {
+		s.soapFault(w, "ErrorInvalidRequest", "SetUserPhoto: invalid request", err)
+		return
+	}
+	email := strings.TrimSpace(req.Email)
+	if email == "" {
+		writeSetUserPhotoErr(w, "ErrorInvalidRequest", "Email is required")
+		return
+	}
+	if !strings.EqualFold(email, sess.user) {
+		writeSetUserPhotoErr(w, "ErrorAccessDenied", "access denied")
+		return
+	}
+	photo, errCode, errMsg := decodeUserPhotoContent(req.Content)
+	if errCode != "" {
+		writeSetUserPhotoErr(w, errCode, errMsg)
+		return
+	}
+	errCode, errMsg = s.storeAccountPhoto(email, photo)
+	if errCode != "" {
+		writeSetUserPhotoErr(w, errCode, errMsg)
+		return
+	}
+	writeResponse(w, setUserPhotoResponse{
+		ResponseClass: "Success",
+		ResponseCode:  "NoError",
+	})
+}
+
+func (s *Server) storeAccountPhoto(email string, photo []byte) (string, string) {
+	if nodeID, remote := s.remoteUserNode(email); remote {
+		if rErr := s.Bridge.SetPhoto(context.Background(), nodeID, email, photo); rErr != nil {
+			return "ErrorInternalServerError", "failed to save remote user photo"
+		}
+		return "", ""
+	}
+	path, ok := s.accounts.Resolve(email)
+	if !ok || path == "" {
+		return "ErrorNonExistentMailbox", "mailbox does not exist"
+	}
+	st, err := objectstore.OpenExisting(path)
+	if err != nil {
+		if errors.Is(err, objectstore.ErrNotFound) {
+			return "ErrorNonExistentMailbox", "mailbox does not exist"
+		}
+		return "ErrorMailboxStoreUnavailable", "mailbox store unavailable"
+	}
+	defer closeStore(st)
+	if err := st.SetUserPhoto(photo); err != nil {
+		return "ErrorInternalServerError", "failed to save user photo"
+	}
+	return "", ""
+}
+
+func writeSetUserPhotoErr(w http.ResponseWriter, code, msg string) {
+	writeResponse(w, setUserPhotoResponse{
+		ResponseClass: "Error",
+		ResponseCode:  code,
+		MessageText:   msg,
+	})
+}
+
+func decodeUserPhotoContent(raw string) ([]byte, string, string) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, "", ""
+	}
+	if base64.StdEncoding.DecodedLen(len(trimmed)) > maxUserPhotoBytes+4 {
+		return nil, "ErrorInvalidRequest", "photo exceeds 5 MiB limit"
+	}
+	data, err := base64.StdEncoding.DecodeString(trimmed)
+	if err != nil {
+		return nil, "ErrorInvalidRequest", "invalid base64 Content"
+	}
+	if len(data) == 0 {
+		return nil, "", ""
+	}
+	if len(data) > maxUserPhotoBytes {
+		return nil, "ErrorInvalidRequest", "photo exceeds 5 MiB limit"
+	}
+	if !allowedUserPhotoMIME(http.DetectContentType(data)) {
+		return nil, "ErrorInvalidRequest", "unsupported photo format"
+	}
+	return data, "", ""
+}
+
+func allowedUserPhotoMIME(ct string) bool {
+	switch ct {
+	case "image/jpeg", "image/png", "image/gif", "image/webp":
+		return true
+	}
+	return false
+}

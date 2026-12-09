@@ -84,6 +84,10 @@ func (s *Store) mailImportOptions(internalDate time.Time) oxcmail.Options {
 }
 
 func (s *Store) appendWithOverlay(folderID int64, raw []byte, internalDate time.Time, flags int64, overlay func(*oxcmail.Message)) (info MessageInfo, err error) {
+	return s.appendWithOverlayCore(folderID, raw, internalDate, flags, overlay, true)
+}
+
+func (s *Store) appendWithOverlayCore(folderID int64, raw []byte, internalDate time.Time, flags int64, overlay func(*oxcmail.Message), emitEvent bool) (info MessageInfo, err error) {
 	defer func() {
 		if err != nil {
 			s.logStoreError("append", err)
@@ -104,7 +108,7 @@ func (s *Store) appendWithOverlay(folderID int64, raw []byte, internalDate time.
 		overlay(msg)
 	}
 
-	eid, err := s.CreateMessage(folderID, msg)
+	eid, err := s.createMessageWithEvent(folderID, msg, emitEvent)
 	if err != nil {
 		return MessageInfo{}, err
 	}

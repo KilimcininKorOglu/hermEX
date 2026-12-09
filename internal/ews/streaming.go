@@ -311,9 +311,18 @@ func pollOneForStream(id string, sub *ewsSubscription) notification {
 	defer closeStore(st)
 	events, err := pollSubscription(st, sub)
 	if err != nil || len(events) == 0 {
-		return notification{SubscriptionID: id, Events: []notifEvent{statusEvent()}}
+		return notification{
+			SubscriptionID: id,
+			Events:         []notifEvent{statusEventWithWatermark(encodeWatermark(sub.lastLatest))},
+		}
 	}
-	return notification{SubscriptionID: id, Events: events}
+	more := sub.lastMore
+	return notification{
+		SubscriptionID:    id,
+		PreviousWatermark: sub.lastPrevWM,
+		MoreEvents:        &more,
+		Events:            events,
+	}
 }
 
 // streamEnvelope wraps a single response message in a streaming response.

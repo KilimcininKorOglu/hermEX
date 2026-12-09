@@ -34,42 +34,51 @@ type FollowupFlag struct {
 	Status   int32
 	Color    int32
 	Request  string
+	Start    time.Time
 	DueBy    time.Time
 	Complete time.Time
 }
 
-// namedProptag resolves a named property to its full store proptag of the given
-// type. With create=false a name never written before returns ok=false; with
-// create=true a fresh id is allocated. The id is stable across reopen.
-func (s *Store) namedProptag(name mapi.PropertyName, typ mapi.PropType, create bool) (mapi.PropTag, bool, error) {
-	ids, err := s.GetNamedPropIDs(create, []mapi.PropertyName{name})
-	if err != nil {
-		return 0, false, err
+type resolvedFollowupTags struct {
+	req, remDue, start, due          mapi.PropTag
+	hasReq, hasRem, hasStart, hasDue bool
+}
+
+func (s *Store) resolveFollowupReadTags() (resolvedFollowupTags, []mapi.PropTag, error) {
+	var r resolvedFollowupTags
+	tags := []mapi.PropTag{mapi.PrFlagStatus, mapi.PrFollowupIcon, mapi.PrFlagCompleteTime}
+	specs := []struct {
+		name mapi.PropertyName
+		typ  mapi.PropType
+		tag  *mapi.PropTag
+		has  *bool
+	}{
+		{mapi.NameFlagRequest, mapi.PtUnicode, &r.req, &r.hasReq},
+		{mapi.NameReminderSignalTime, mapi.PtSysTime, &r.remDue, &r.hasRem},
+		{mapi.NameTaskStartDate, mapi.PtSysTime, &r.start, &r.hasStart},
+		{mapi.NameTaskDueDate, mapi.PtSysTime, &r.due, &r.hasDue},
 	}
-	if ids[0] == 0 {
-		return 0, false, nil
+	for i := range specs {
+		sp := specs[i]
+		t, ok, err := s.namedProptag(sp.name, sp.typ, false)
+		if err != nil {
+			return r, nil, err
+		}
+		if ok {
+			*sp.tag, *sp.has = t, true
+			tags = append(tags, t)
+		}
 	}
-	return mapi.PropTag(uint32(ids[0])<<16 | uint32(typ)), true, nil
+	return r, tags, nil
 }
 
 // GetFollowupFlag reads a message's follow-up flag. A message with no flag
 // returns the zero FollowupFlag.
 func (s *Store) GetFollowupFlag(messageID int64) (FollowupFlag, error) {
 	var f FollowupFlag
-	tags := []mapi.PropTag{mapi.PrFlagStatus, mapi.PrFollowupIcon, mapi.PrFlagCompleteTime}
-	reqTag, hasReq, err := s.namedProptag(mapi.NameFlagRequest, mapi.PtUnicode, false)
+	r, tags, err := s.resolveFollowupReadTags()
 	if err != nil {
 		return f, err
-	}
-	if hasReq {
-		tags = append(tags, reqTag)
-	}
-	dueTag, hasDue, err := s.namedProptag(mapi.NameReminderSignalTime, mapi.PtSysTime, false)
-	if err != nil {
-		return f, err
-	}
-	if hasDue {
-		tags = append(tags, dueTag)
 	}
 	props, err := s.GetMessageProperties(messageID, tags...)
 	if err != nil {
@@ -78,11 +87,16 @@ func (s *Store) GetFollowupFlag(messageID int64) (FollowupFlag, error) {
 	f.Status = propOr[int32](props, mapi.PrFlagStatus, 0)
 	f.Color = propOr[int32](props, mapi.PrFollowupIcon, 0)
 	f.Complete = propTime(props, mapi.PrFlagCompleteTime)
-	if hasReq {
-		f.Request = propOr(props, reqTag, "")
+	if r.hasReq {
+		f.Request = propOr(props, r.req, "")
 	}
-	if hasDue {
-		f.DueBy = propTime(props, dueTag)
+	if r.hasStart {
+		f.Start = propTime(props, r.start)
+	}
+	if r.hasDue {
+		f.DueBy = propTime(props, r.due)
+	} else if r.hasRem {
+		f.DueBy = propTime(props, r.remDue)
 	}
 	return f, nil
 }
@@ -127,19 +141,8 @@ func (s *Store) SetFollowupFlag(messageID int64, f FollowupFlag) error {
 		}
 		pv.Set(mapi.PrFlagCompleteTime, mapi.UnixToNTTime(t))
 	}
-	if f.Request != "" {
-		reqTag, _, err := s.namedProptag(mapi.NameFlagRequest, mapi.PtUnicode, true)
-		if err != nil {
-			return err
-		}
-		pv.Set(reqTag, f.Request)
-	}
-	if !f.DueBy.IsZero() {
-		dueTag, _, err := s.namedProptag(mapi.NameReminderSignalTime, mapi.PtSysTime, true)
-		if err != nil {
-			return err
-		}
-		pv.Set(dueTag, mapi.UnixToNTTime(f.DueBy))
+	if err := s.appendFollowupNamedProps(&pv, f); err != nil {
+		return err
 	}
 	if err := s.SetMessageProperties(messageID, pv); err != nil {
 		return err
@@ -147,10 +150,76 @@ func (s *Store) SetFollowupFlag(messageID int64, f FollowupFlag) error {
 	return s.setIndexFlagged(messageID, f.Status == FlagStatusFlagged)
 }
 
+func (s *Store) appendFollowupNamedProps(pv *mapi.PropertyValues, f FollowupFlag) error {
+	if f.Request != "" {
+		reqTag, _, err := s.namedProptag(mapi.NameFlagRequest, mapi.PtUnicode, true)
+		if err != nil {
+			return err
+		}
+		pv.Set(reqTag, f.Request)
+	}
+	if !f.Start.IsZero() {
+		startTag, startFound, err := s.namedProptag(mapi.NameTaskStartDate, mapi.PtSysTime, true)
+		if err != nil {
+			return err
+		}
+		if startFound {
+			pv.Set(startTag, mapi.UnixToNTTime(f.Start))
+		}
+	}
+	if !f.DueBy.IsZero() {
+		names := []mapi.PropertyName{mapi.NameReminderSignalTime, mapi.NameTaskDueDate}
+		for i := range names {
+			tag, tagFound, err := s.namedProptag(names[i], mapi.PtSysTime, true)
+			if err != nil {
+				return err
+			}
+			if tagFound {
+				pv.Set(tag, mapi.UnixToNTTime(f.DueBy))
+			}
+		}
+	}
+	return nil
+}
+
 // ClearFollowupFlag removes a message's follow-up flag (status none, color
-// clear) and clears the IMAP \Flagged bit.
+// clear, deletes date/request properties) and clears the IMAP \Flagged bit.
 func (s *Store) ClearFollowupFlag(messageID int64) error {
-	return s.SetFollowupFlag(messageID, FollowupFlag{Status: FlagStatusNone, Color: FlagColorClear})
+	deletes := []mapi.PropTag{mapi.PrFlagCompleteTime}
+	specs := []struct {
+		name mapi.PropertyName
+		typ  mapi.PropType
+	}{
+		{mapi.NameFlagRequest, mapi.PtUnicode},
+		{mapi.NameReminderSignalTime, mapi.PtSysTime},
+		{mapi.NameTaskStartDate, mapi.PtSysTime},
+		{mapi.NameTaskDueDate, mapi.PtSysTime},
+	}
+	for i := range specs {
+		nr := specs[i]
+		if tag, ok, err := s.namedProptag(nr.name, nr.typ, false); err == nil && ok {
+			deletes = append(deletes, tag)
+		}
+	}
+	pv := mapi.PropertyValues{
+		{Tag: mapi.PrFlagStatus, Value: FlagStatusNone},
+		{Tag: mapi.PrFollowupIcon, Value: FlagColorClear},
+	}
+	if err := s.ModifyMessageProperties(messageID, pv, deletes...); err != nil {
+		return err
+	}
+	return s.setIndexFlagged(messageID, false)
+}
+
+func (s *Store) namedProptag(name mapi.PropertyName, typ mapi.PropType, create bool) (mapi.PropTag, bool, error) {
+	ids, err := s.GetNamedPropIDs(create, []mapi.PropertyName{name})
+	if err != nil {
+		return 0, false, err
+	}
+	if ids[0] == 0 {
+		return 0, false, nil
+	}
+	return mapi.PropTag(uint32(ids[0])<<16 | uint32(typ)), true, nil
 }
 
 // setIndexFlagged sets or clears the IMAP \Flagged bit in the index for a

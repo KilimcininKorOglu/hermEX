@@ -83,3 +83,74 @@ func (s *Server) saveDelegateAccess(r *http.Request) string {
 	}
 	return ""
 }
+
+func (s *Server) handleUIUserDelegateSettings(w http.ResponseWriter, r *http.Request) {
+	cl, ok := s.uiAuthorized(w, r)
+	if !ok || cl.UserID == 0 {
+		return
+	}
+	data := map[string]any{}
+	if errKey := s.saveDelegateSettings(r); errKey != "" {
+		data["Error"] = errKey
+	} else {
+		data["Saved"] = true
+	}
+	s.render(w, r, "user-status", data)
+}
+
+func (s *Server) saveDelegateSettings(r *http.Request) string {
+	u, ok, err := s.dir.GetUser(r.PathValue("email"))
+	switch {
+	case err != nil:
+		return s.notice(userUnread, err)
+	case !ok:
+		return "userDetail.noSuchUser"
+	}
+	scope := strings.TrimSpace(r.PostFormValue("deliver_meeting_requests"))
+	if scope != "" && !objectstore.ValidDeliverMeetingRequests(scope) {
+		return "userDetail.delegateSettingsInvalid"
+	}
+	grantee := strings.TrimSpace(r.PostFormValue("grantee"))
+	ds, err := s.store.GetDelegateSettings(u.Maildir)
+	if err != nil {
+		return s.notice("userDetail.saveDelegateSettingsFailed", err)
+	}
+	if scope != "" {
+		ds.DeliverMeetingRequests = scope
+	}
+	if grantee != "" {
+		if errKey := s.applyGranteeSettingsForm(u.Maildir, grantee, r, &ds); errKey != "" {
+			return errKey
+		}
+	}
+	if err := s.store.SetDelegateSettings(u.Maildir, ds); err != nil {
+		return s.notice("userDetail.saveDelegateSettingsFailed", err)
+	}
+	return ""
+}
+
+func (s *Server) applyGranteeSettingsForm(maildir, grantee string, r *http.Request, ds *objectstore.DelegateSettings) string {
+	list, err := s.store.GetDelegates(maildir)
+	if err != nil {
+		return s.notice("userDetail.saveDelegateSettingsFailed", err)
+	}
+	if !slices.ContainsFunc(list, func(d string) bool { return strings.EqualFold(d, grantee) }) {
+		return "userDetail.delegateAccessNotListed"
+	}
+	if ds.Flags == nil {
+		ds.Flags = map[string]objectstore.DelegateFlags{}
+	}
+	ds.Flags[strings.ToLower(grantee)] = objectstore.DelegateFlags{
+		ReceiveCopiesOfMeetingMessages: isFormTruthy(r.PostFormValue("receive_copies")),
+		ViewPrivateItems:               isFormTruthy(r.PostFormValue("view_private")),
+	}
+	return ""
+}
+
+func isFormTruthy(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "on", "true", "1", "yes":
+		return true
+	}
+	return false
+}

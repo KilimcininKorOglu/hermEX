@@ -154,6 +154,32 @@ func (h *Handler) handlePhoto(w http.ResponseWriter, r *http.Request) {
 	writeJSONResp(w, PhotoResp{PhotoB64: base64.StdEncoding.EncodeToString(raw)})
 }
 
+func (h *Handler) handleSetPhoto(w http.ResponseWriter, r *http.Request) {
+	var req SetPhotoReq
+	if !decodeJSONReq(w, r, &req) {
+		return
+	}
+	var photo []byte
+	if req.PhotoB64 != "" {
+		dec, err := base64.StdEncoding.DecodeString(req.PhotoB64)
+		if err != nil {
+			http.Error(w, "invalid photo_b64", http.StatusBadRequest)
+			return
+		}
+		photo = dec
+	}
+	st, ok := h.openExistingUserStore(w, req.Target)
+	if !ok {
+		return
+	}
+	defer h.closeLogged(st, "podbridge.set_photo.close", req.Target)
+	if err := st.SetUserPhoto(photo); err != nil {
+		http.Error(w, "photo write failed", http.StatusInternalServerError)
+		return
+	}
+	writeJSONResp(w, struct{}{})
+}
+
 func (h *Handler) handleSmimeCert(w http.ResponseWriter, r *http.Request) {
 	var req TargetEmailReq
 	if !decodeJSONReq(w, r, &req) {

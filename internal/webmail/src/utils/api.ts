@@ -371,7 +371,7 @@ type CalendarEventInput = Omit<CalendarEvent, "uid"> & { uid?: string }
 export interface Reminder {
   id: string
   subject: string
-  type: "appointment" | "task" // which editor to open
+  type: "appointment" | "task" | "mail" // which view to open
   dueTime: string // RFC3339, when the reminder fired
   start?: string // the appointment/task start
 }
@@ -589,6 +589,8 @@ export interface Delegation {
   rights: string
   canSendAs: boolean
   canSendOnBehalf: boolean
+  receiveCopiesOfMeetingMessages?: boolean
+  viewPrivateItems?: boolean
   createdAt: string
 }
 
@@ -597,6 +599,15 @@ interface DelegationInput {
   rights: string[]
   canSendAs?: boolean
   canSendOnBehalf?: boolean
+  receiveCopiesOfMeetingMessages?: boolean
+  viewPrivateItems?: boolean
+}
+
+export interface DelegateSettingsUpdate {
+  deliverMeetingRequests?: string
+  grantee?: string
+  receiveCopiesOfMeetingMessages?: boolean
+  viewPrivateItems?: boolean
 }
 
 export interface SentCopySettings {
@@ -1545,12 +1556,16 @@ class API {
   }
 
   // Self-service delegation (the authenticated user is always the owner)
-  async getDelegations(): Promise<{ delegations?: Delegation[] }> {
-    return this.get<{ delegations?: Delegation[] }>('/delegations')
+  async getDelegations(): Promise<{ delegations?: Delegation[]; deliverMeetingRequests?: string }> {
+    return this.get<{ delegations?: Delegation[]; deliverMeetingRequests?: string }>('/delegations')
   }
 
   async createDelegation(input: DelegationInput): Promise<Delegation> {
     return this.post<Delegation>('/delegations', input)
+  }
+
+  async updateDelegateSettings(input: DelegateSettingsUpdate): Promise<{ deliverMeetingRequests?: string }> {
+    return this.put<{ deliverMeetingRequests?: string }>('/delegations/settings', input)
   }
 
   async deleteDelegation(id: string): Promise<void> {

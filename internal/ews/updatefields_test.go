@@ -184,8 +184,8 @@ func TestUpdateItemRefusesAFieldItDoesNotWrite(t *testing.T) {
 	wantEq(t, "refusal FindItem HTTP status", fiResp.StatusCode, http.StatusOK)
 	id := firstInboxItemID(t, fi)
 
-	resp, out := soapPost(t, ts, updateReq(id, "item:Categories",
-		`<t:Categories><t:String>Red</t:String></t:Categories>`), true)
+	resp, out := soapPost(t, ts, updateReq(id, "item:Culture",
+		`<t:Culture>en-US</t:Culture>`), true)
 	wantEq(t, "refused field UpdateItem HTTP status", resp.StatusCode, http.StatusOK)
 	if !strings.Contains(out, "ErrorInvalidPropertySet") {
 		t.Fatalf("an unwritten field answered %s", out)

@@ -19,6 +19,7 @@ func InstallDeliveryHooks(logger *logging.Logger) {
 	mta.OnMeetingRequest = requestHook(AutoProcess, UpdateFromOrganizer, logger)
 	mta.OnMeetingReply = ProcessReply
 	mta.OnMeetingCancel = ProcessCancellation
+	mta.OnMeetingDelegateRoute = delegateRoutingHook(logger)
 }
 
 // autoProcessFunc is the meeting auto-processing pass, taken as a parameter so the

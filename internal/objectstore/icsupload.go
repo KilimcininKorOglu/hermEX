@@ -551,6 +551,15 @@ func (s *Store) MoveMessageImport(srcFolderID, srcMID, destFolderID, dstMID int6
 	if err := renameMovedMessage(tx, srcFolderID, srcMID, destFolderID, dstMID, cn); err != nil {
 		return false, err
 	}
+	if err := insertEWSEventTx(tx, EWSEvent{
+		EventType:   EWSEventMoved,
+		FolderID:    destFolderID,
+		ItemID:      dstMID,
+		OldFolderID: srcFolderID,
+		OldItemID:   srcMID,
+	}); err != nil {
+		return false, err
+	}
 	if err := tx.Commit(); err != nil {
 		return false, err
 	}

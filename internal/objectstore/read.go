@@ -162,13 +162,14 @@ func (s *Store) MessageFlags(folderID int64, uid uint32) (int64, error) {
 // UID, and mirrors the read state into the object store (the object's own
 // read_state, which non-IMAP readers consult). It reports ErrNotFound when no
 // such message exists.
-func (s *Store) SetMessageFlags(folderID int64, uid uint32, flags int64) error {
-	bit := func(f int64) int {
-		if flags&f != 0 {
-			return 1
-		}
-		return 0
+func flagBit(flags, mask int64) int {
+	if flags&mask != 0 {
+		return 1
 	}
+	return 0
+}
+
+func (s *Store) SetMessageFlags(folderID int64, uid uint32, flags int64) error {
 	var messageID int64
 	err := s.idxdb.QueryRow(
 		`SELECT message_id FROM messages WHERE folder_id=? AND uid=?`, folderID, int64(uid)).Scan(&messageID)
@@ -178,17 +179,22 @@ func (s *Store) SetMessageFlags(folderID int64, uid uint32, flags int64) error {
 	if err != nil {
 		return err
 	}
-	// The object store is authoritative for read_state and its read_cn, so mirror
-	// the read bit there first, allocating a read_cn when it actually flips, before
-	// rewriting the IMAP mask. Ordering it first keeps a failed mask update from
-	// leaving a read change without the read_cn the ICS download depends on.
-	if _, err := s.setObjReadState(messageID, bit(FlagSeen)); err != nil {
+	readChanged, err := s.setObjReadStateCore(messageID, flagBit(flags, FlagSeen), false)
+	if err != nil {
 		return err
 	}
-	// Rewrite the IMAP flag mask and advance the message's CONDSTORE modseq in one
-	// transaction: a flag change is a modification a CONDSTORE client must see,
-	// including for the flags (\Flagged/\Answered/\Deleted) the object store's
-	// change number does not track.
+	if !readChanged {
+		return ErrNotFound
+	}
+	if err := s.updateIndexFlagsTx(folderID, messageID, flags); err != nil {
+		return err
+	}
+	s.recordEWSEvent(EWSEvent{EventType: EWSEventModified, FolderID: folderID, ItemID: messageID})
+	s.publishChange("flags", 0, "")
+	return nil
+}
+
+func (s *Store) updateIndexFlagsTx(folderID, messageID, flags int64) (err error) {
 	tx, err := s.idxdb.Begin()
 	if err != nil {
 		return err
@@ -196,7 +202,7 @@ func (s *Store) SetMessageFlags(folderID int64, uid uint32, flags int64) error {
 	defer rollbackTx(tx, &err)
 	if _, err := tx.Exec(
 		`UPDATE messages SET read=?, replied=?, flagged=?, deleted=?, unsent=? WHERE message_id=?`,
-		bit(FlagSeen), bit(FlagAnswered), bit(FlagFlagged), bit(FlagDeleted), bit(FlagDraft), messageID); err != nil {
+		flagBit(flags, FlagSeen), flagBit(flags, FlagAnswered), flagBit(flags, FlagFlagged), flagBit(flags, FlagDeleted), flagBit(flags, FlagDraft), messageID); err != nil {
 		return err
 	}
 	modseq, err := nextModSeq(tx, folderID)
@@ -206,11 +212,7 @@ func (s *Store) SetMessageFlags(folderID int64, uid uint32, flags int64) error {
 	if _, err := tx.Exec(`UPDATE messages SET modseq=? WHERE message_id=?`, modseq, messageID); err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	s.publishChange("flags", 0, "")
-	return nil
+	return tx.Commit()
 }
 
 // SetMessageReadState sets or clears a single message's read flag by its object
@@ -270,33 +272,48 @@ func (s *Store) GetMessageReadState(messageID int64) (bool, error) {
 // the message exists in the object store, the store of record for every message
 // type, mail or not.
 func (s *Store) setObjReadState(messageID int64, want int) (found bool, err error) {
+	return s.setObjReadStateCore(messageID, want, true)
+}
+
+func (s *Store) setObjReadStateCore(messageID int64, want int, emit bool) (found bool, err error) {
 	tx, err := s.objdb.Begin()
 	if err != nil {
 		return false, err
 	}
 	defer rollbackTx(tx, &err)
-	var cur, assoc int
-	err = tx.QueryRow(`SELECT read_state, is_associated FROM messages WHERE message_id=?`, messageID).Scan(&cur, &assoc)
+	var cur, assoc, parentFID, isDeleted int64
+	err = tx.QueryRow(`SELECT read_state, is_associated, parent_fid, is_deleted FROM messages WHERE message_id=?`, messageID).Scan(&cur, &assoc, &parentFID, &isDeleted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	if assoc != 0 || cur == want {
-		return true, nil // associated (no read state) or already in state, no new read_cn
+	if assoc != 0 || cur == int64(want) {
+		return true, nil
 	}
-	rcn, err := allocateCN(tx)
-	if err != nil {
-		return true, err
-	}
-	if _, err := tx.Exec(
-		// #nosec G115 -- a store id crosses SQLite's signed 64-bit column; both widths hold the same bits and the value round-trips exactly
-		`UPDATE messages SET read_state=?, read_cn=? WHERE message_id=?`, want, int64(rcn), messageID); err != nil {
+	if err := s.applyObjReadStateTx(tx, messageID, parentFID, want, emit && isDeleted == 0); err != nil {
 		return true, err
 	}
 	if err := tx.Commit(); err != nil {
 		return true, err
 	}
 	return true, nil
+}
+
+func (s *Store) applyObjReadStateTx(tx *sql.Tx, messageID, parentFID int64, want int, emit bool) error {
+	rcn, err := allocateCN(tx)
+	if err != nil {
+		return err
+	}
+	// #nosec G115 -- a store id crosses SQLite's signed 64-bit column cleanly
+	if err := execTx(tx, `UPDATE messages SET read_state=?, read_cn=? WHERE message_id=?`, want, int64(rcn), messageID); err != nil {
+		return err
+	}
+	if emit {
+		if err := insertEWSEventTx(tx, EWSEvent{EventType: EWSEventModified, FolderID: parentFID, ItemID: messageID}); err != nil {
+			return err
+		}
+	}
+	return nil
 }

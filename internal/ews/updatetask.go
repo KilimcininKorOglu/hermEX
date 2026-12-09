@@ -69,7 +69,7 @@ func updateTask(st *objectstore.Store, id oxews.ItemID, ch itemChangeReq) itemRe
 	if err != nil {
 		return itemError("ErrorItemNotFound")
 	}
-	html, code := editTask(&tk, ch)
+	html, code := editTask(&tk, msg.Props, ch)
 	if code != "" {
 		return itemError(code)
 	}
@@ -83,7 +83,7 @@ func updateTask(st *objectstore.Store, id oxews.ItemID, ch itemChangeReq) itemRe
 	}
 	if html != nil {
 		set.Set(mapi.PrHTML, html)
-	} else if names(ch, "item:Body") {
+	} else if taskBodyTouched(ch) {
 		removed = append(removed, mapi.PrHTML)
 	}
 	ext.apply(&set)
@@ -96,20 +96,54 @@ func updateTask(st *objectstore.Store, id oxews.ItemID, ch itemChangeReq) itemRe
 
 // editTask writes the fields an ItemChange sets and clears onto the task. html is
 // the HTML body a set item:Body carries, which the task model has no field for.
-func editTask(tk *oxtask.Task, ch itemChangeReq) (html []byte, code string) {
+func editTask(tk *oxtask.Task, curProps mapi.PropertyValues, ch itemChangeReq) (html []byte, code string) {
 	html, code = applyTaskSets(tk, ch.Updates.SetFields)
 	if code != "" {
 		return nil, code
 	}
-	for _, df := range ch.Updates.DeleteFields {
+	appendHTML, code := applyTaskAppends(tk, curProps, ch.Updates.AppendFields)
+	if code != "" {
+		return nil, code
+	}
+	if appendHTML != nil {
+		html = appendHTML
+	}
+	for i := range ch.Updates.DeleteFields {
+		df := ch.Updates.DeleteFields[i]
 		if df.Extended != nil {
 			continue
 		}
-		clear, ok := taskClearers[df.FieldURI.URI]
+		clearFn, ok := taskClearers[df.FieldURI.URI]
 		if !ok {
 			return nil, "ErrorInvalidPropertyDelete"
 		}
-		clear(tk)
+		clearFn(tk)
+	}
+	return html, ""
+}
+
+func applyTaskAppends(tk *oxtask.Task, curProps mapi.PropertyValues, fields []setItemField) ([]byte, string) {
+	var html []byte
+	for i := range fields {
+		af := fields[i]
+		switch af.FieldURI.URI {
+		case fieldBody:
+			if strings.EqualFold(af.Task.Body.Type, "HTML") {
+				cur := tk.Body
+				if rawHTML, ok := curProps.Get(mapi.PrHTML); ok {
+					if b, isB := rawHTML.([]byte); isB {
+						cur = string(b)
+					}
+				}
+				html = []byte(cur + oxews.ToCRLF(af.Task.Body.Content))
+			} else {
+				tk.Body += oxews.ToCRLF(af.Task.Body.Content)
+			}
+		case fieldCategories:
+			tk.Categories = appendUniqueStrings(tk.Categories, af.Task.Categories.String)
+		default:
+			return nil, "ErrorInvalidPropertyAppend"
+		}
 	}
 	return html, ""
 }
@@ -132,6 +166,19 @@ func applyTaskSets(tk *oxtask.Task, fields []setItemField) ([]byte, string) {
 		}
 	}
 	return html, ""
+}
+
+func taskBodyTouched(ch itemChangeReq) bool {
+	return names(ch, fieldBody) || appendsField(ch, fieldBody)
+}
+
+func appendsField(ch itemChangeReq, uri string) bool {
+	for i := range ch.Updates.AppendFields {
+		if ch.Updates.AppendFields[i].FieldURI.URI == uri {
+			return true
+		}
+	}
+	return false
 }
 
 // taskExtended reads the extended-property sets and deletes of an ItemChange on a

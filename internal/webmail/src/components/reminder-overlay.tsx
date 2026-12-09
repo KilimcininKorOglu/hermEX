@@ -69,10 +69,10 @@ export function ReminderOverlay() {
     await refresh()
   }
 
-  // openItem navigates to the calendar or task list depending on the reminder type.
+  // openItem navigates to the calendar, task list, or inbox depending on reminder type.
   const openItem = (rem: Reminder) => {
     setOpen(false)
-    navigate(rem.type === "task" ? "/tasks" : "/calendar")
+    navigate(rem.type === "task" ? "/tasks" : rem.type === "mail" ? "/" : "/calendar")
   }
 
   return (

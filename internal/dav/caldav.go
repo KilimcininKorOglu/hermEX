@@ -27,7 +27,7 @@ func icalOptions(st *objectstore.Store) oxcical.Options {
 
 // handleCalGet serves a calendar object as an iCalendar text. HEAD returns the
 // same headers with no body. It mirrors handleGet for the Calendar folder.
-func (s *Server) handleCalGet(w http.ResponseWriter, r *http.Request, mailbox string) {
+func (s *Server) handleCalGet(w http.ResponseWriter, r *http.Request, caller, mailbox string) {
 	st, fid, name, ok := s.openObjectCollection(w, r, mailbox, calTarget, false)
 	if !ok {
 		return
@@ -41,6 +41,11 @@ func (s *Server) handleCalGet(w http.ResponseWriter, r *http.Request, mailbox st
 	}
 	if !found {
 		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	dp := classify(r.URL.Path)
+	if !canViewDAVObject(st, dp.user, caller, obj.ID) {
+		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 	msg, err := st.OpenMessage(obj.ID)

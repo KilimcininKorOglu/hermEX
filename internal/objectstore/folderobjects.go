@@ -300,3 +300,25 @@ func (s *Store) FindObjectByProperty(folderID int64, tag mapi.PropTag, value any
 	}
 	return id, true, nil
 }
+
+// ListFolderObjectsByState returns objects in folderID matching explicit
+// is_deleted (0 or 1) and is_associated (0 or 1) flags, ordered by message_id.
+func (s *Store) ListFolderObjectsByState(folderID int64, isDeleted, isAssociated int) (out []FolderObject, err error) {
+	rows, err := s.objdb.Query(
+		`SELECT message_id, change_number FROM messages
+		 WHERE parent_fid=? AND is_deleted=? AND is_associated=?
+		 ORDER BY message_id`, folderID, isDeleted, isAssociated)
+	if err != nil {
+		return nil, err
+	}
+	defer closeRows(rows, &err)
+	for rows.Next() {
+		var id, cn int64
+		if err := rows.Scan(&id, &cn); err != nil {
+			return nil, err
+		}
+		// #nosec G115 -- a store id crosses SQLite's signed 64-bit column cleanly
+		out = append(out, FolderObject{ID: id, ChangeNumber: uint64(cn)})
+	}
+	return out, rows.Err()
+}

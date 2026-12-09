@@ -69,6 +69,37 @@ func hasRights(st *objectstore.Store, fid int64, user string, need uint32) (bool
 	return rights&need == need, nil
 }
 
+func canViewDAVPrivate(st *objectstore.Store, targetUser, caller string) bool {
+	if targetUser == "" || strings.EqualFold(targetUser, caller) || st == nil {
+		return true
+	}
+	allowed, err := st.DelegateCanViewPrivate(caller)
+	return err == nil && allowed
+}
+
+func isDAVPrivateObject(st *objectstore.Store, msgID int64) bool {
+	if msgID <= 0 || st == nil {
+		return false
+	}
+	props, err := st.GetMessageProperties(msgID, mapi.PrSensitivity)
+	if err != nil {
+		return false
+	}
+	raw, ok := props.Get(mapi.PrSensitivity)
+	if !ok {
+		return false
+	}
+	n, ok := raw.(int32)
+	return ok && n >= 2
+}
+
+func canViewDAVObject(st *objectstore.Store, targetUser, caller string, msgID int64) bool {
+	if canViewDAVPrivate(st, targetUser, caller) {
+		return true
+	}
+	return !isDAVPrivateObject(st, msgID)
+}
+
 // sharedRequestAllowed decides one request on another account's mailbox before
 // any handler runs, so a refused write never reaches the import or scheduling side
 // effects of PUT and DELETE.

@@ -516,9 +516,47 @@ func applySnoozeThreadAwaken(st *objectstore.Store, info objectstore.MessageInfo
 }
 
 func runInboxDecorations(accounts directory.Accounts, st *objectstore.Store, from, rcptAddr string, raw []byte, received time.Time, info objectstore.MessageInfo, suppressOOF bool) {
+	if hasMessageHeader(raw, "X-Hermex-Delegate-Routed") {
+		return
+	}
 	if !autoProcessMeeting(accounts, st, from, rcptAddr, info) && !suppressOOF {
 		maybeAutoReply(accounts, st, rcptAddr, from, raw, received)
 	}
 	autoProcessReply(accounts, st, from, info)
 	autoProcessCancel(st, from, info)
+	routeMeetingToDelegates(accounts, st, from, rcptAddr, info, raw)
+}
+
+func routeMeetingToDelegates(accounts directory.Accounts, st *objectstore.Store, sender, recipient string, info objectstore.MessageInfo, raw []byte) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("mta: delegate meeting routing panicked for uid %d, skipped: %v", info.UID, r)
+			logPassFailure("meeting-delegate-route", recipient, logging.Fields{"uid": info.UID}, r)
+		}
+	}()
+	if OnMeetingDelegateRoute == nil {
+		return
+	}
+	if err := OnMeetingDelegateRoute(st, accounts, sender, recipient, info, raw); err != nil {
+		logPassFailure("meeting-delegate-route", recipient, logging.Fields{"uid": info.UID}, err)
+	}
+}
+
+func hasMessageHeader(raw []byte, headerName string) bool {
+	head := raw
+	if idx := bytes.Index(head, []byte("\r\n\r\n")); idx >= 0 {
+		head = head[:idx]
+	} else if idx := bytes.Index(head, []byte("\n\n")); idx >= 0 {
+		head = head[:idx]
+	}
+	lines := strings.Split(string(head), "\n")
+	for i := range lines {
+		trimmed := strings.TrimRight(lines[i], "\r")
+		if colon := strings.IndexByte(trimmed, ':'); colon > 0 {
+			if strings.EqualFold(strings.TrimSpace(trimmed[:colon]), headerName) {
+				return true
+			}
+		}
+	}
+	return false
 }

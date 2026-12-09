@@ -12,6 +12,10 @@ import (
 // shared with other messages, so reclaiming them is a separate sweep. It
 // reports ErrNotFound when no such message exists.
 func (s *Store) DeleteMessage(folderID int64, uid uint32) error {
+	return s.deleteMessageWithEvent(folderID, uid, true)
+}
+
+func (s *Store) deleteMessageWithEvent(folderID int64, uid uint32, emitEvent bool) error {
 	var messageID int64
 	var mid string
 	err := s.idxdb.QueryRow(
@@ -24,10 +28,7 @@ func (s *Store) DeleteMessage(folderID int64, uid uint32) error {
 		return err
 	}
 
-	// Remove the object first (its cascade drops everything it owns), then the
-	// index rows; an interruption between leaves an index row pointing at a
-	// gone object, which a folder reindex prunes.
-	if err := s.deleteMessageRow(messageID); err != nil {
+	if err := s.deleteMessageRow(messageID, emitEvent); err != nil {
 		return err
 	}
 	if _, err := s.idxdb.Exec(`DELETE FROM messages WHERE message_id=?`, messageID); err != nil {
@@ -64,7 +65,7 @@ func (s *Store) DeleteObject(messageID int64) error {
 	if err != nil {
 		return err
 	}
-	if err := s.deleteMessageRow(messageID); err != nil {
+	if err := s.deleteMessageRow(messageID, true); err != nil {
 		return err
 	}
 	if _, err := s.idxdb.Exec(`DELETE FROM messages WHERE message_id=?`, messageID); err != nil {
@@ -83,17 +84,28 @@ func (s *Store) DeleteObject(messageID int64) error {
 
 // deleteMessageRow removes a message's object row, counting the deletion in its
 // folder in the same transaction.
-func (s *Store) deleteMessageRow(messageID int64) (err error) {
+func (s *Store) deleteMessageRow(messageID int64, emitEvent bool) (err error) {
 	tx, err := s.objdb.Begin()
 	if err != nil {
 		return err
 	}
 	defer rollbackTx(tx, &err)
+	var parentFID, isDeleted int64
+	if emitEvent {
+		if scanErr := tx.QueryRow(`SELECT parent_fid, is_deleted FROM messages WHERE message_id=?`, messageID).Scan(&parentFID, &isDeleted); scanErr != nil {
+			emitEvent = false
+		}
+	}
 	if err := countMessageDeletion(tx, messageID); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM messages WHERE message_id=?`, messageID); err != nil {
 		return err
+	}
+	if emitEvent && isDeleted == 0 {
+		if err := insertEWSEventTx(tx, EWSEvent{EventType: EWSEventDeleted, FolderID: parentFID, ItemID: messageID}); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

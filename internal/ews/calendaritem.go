@@ -304,7 +304,7 @@ func (l itemListing) calendar(fid int64) findItemResponseMessage {
 	}
 	items := make([]oxews.CalendarItem, 0, len(objs))
 	for _, o := range objs {
-		if !kept(matched, o.ID) {
+		if !l.keepsItem(fid, o.ID, nil, matched) {
 			continue
 		}
 		id := oxews.ItemID{FolderID: fid, MessageID: o.ID, Mailbox: l.idMailbox}
@@ -318,7 +318,7 @@ func (l itemListing) calendar(fid int64) findItemResponseMessage {
 	return findItemFound(&findItemRoot{
 		TotalItemsInView:        len(items),
 		IncludesLastItemInRange: true,
-		Items:                   itemsWrap{CalendarItems: items},
+		Items:                   &itemsWrap{CalendarItems: items},
 	})
 }
 

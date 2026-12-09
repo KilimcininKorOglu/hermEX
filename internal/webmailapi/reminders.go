@@ -47,7 +47,90 @@ func (s *Server) handleGetReminders(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "reminders unavailable"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"reminders": append(appts, tasks...)})
+	mails := listMailReminders(st, now)
+	all := append(appts, tasks...)
+	all = append(all, mails...)
+	if len(all) > 99 {
+		all = all[:99]
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"reminders": all})
+}
+
+func listMailReminders(st *objectstore.Store, now time.Time) []reminderJSON {
+	ids, err := st.GetNamedPropIDs(false, []mapi.PropertyName{mapi.NameReminderSet, mapi.NameReminderTime, mapi.NameReminderSignalTime})
+	if err != nil || len(ids) < 3 {
+		return nil
+	}
+	setTag := mapi.MakeTag(ids[0], mapi.PtBoolean)
+	timeTag := mapi.MakeTag(ids[1], mapi.PtSysTime)
+	sigTag := mapi.MakeTag(ids[2], mapi.PtSysTime)
+	folders, err := st.ListFolders()
+	if err != nil {
+		return nil
+	}
+	var out []reminderJSON
+	for i := range folders {
+		fid := folders[i].ID
+		if fid == mapi.PrivateFIDCalendar || fid == mapi.PrivateFIDTasks || !inReminderFolder(st, fid) {
+			continue
+		}
+		out = appendMailFolderReminderRows(st, fid, setTag, timeTag, sigTag, now, out)
+		if len(out) >= 99 {
+			return out[:99]
+		}
+	}
+	return out
+}
+
+func appendMailFolderReminderRows(st *objectstore.Store, fid int64, setTag, timeTag, sigTag mapi.PropTag, now time.Time, out []reminderJSON) []reminderJSON {
+	msgs, err := st.ListMessages(fid)
+	if err != nil {
+		return out
+	}
+	for i := range msgs {
+		due, subject, ok := mailMessageReminder(st, msgs[i].ID, setTag, timeTag, sigTag)
+		if !ok || due.After(now) {
+			continue
+		}
+		ts := due.UTC().Format(time.RFC3339)
+		out = append(out, reminderJSON{
+			ID:      strconv.FormatInt(msgs[i].ID, 10),
+			Subject: subject,
+			Type:    "mail",
+			DueTime: ts,
+			Start:   ts,
+		})
+		if len(out) >= 99 {
+			break
+		}
+	}
+	return out
+}
+
+func mailMessageReminder(st *objectstore.Store, msgID int64, setTag, timeTag, sigTag mapi.PropTag) (time.Time, string, bool) {
+	props, err := st.GetMessageProperties(msgID, mapi.PrSubject, mapi.PrFlagStatus, setTag, timeTag, sigTag)
+	if err != nil {
+		return time.Time{}, "", false
+	}
+	rawSet, hasSet := props.Get(setTag)
+	remSet := asBool(rawSet)
+	if hasSet && !remSet {
+		return time.Time{}, "", false
+	}
+	flagRaw, flagHas := props.Get(mapi.PrFlagStatus)
+	flagVal, flagOK := flagRaw.(int32)
+	flagged := flagHas && flagOK && flagVal == objectstore.FlagStatusFlagged
+	if !remSet && !flagged {
+		return time.Time{}, "", false
+	}
+	due := timeProp(props, sigTag)
+	if due.IsZero() {
+		due = timeProp(props, timeTag)
+	}
+	if due.IsZero() {
+		return time.Time{}, "", false
+	}
+	return due, strProp(props, mapi.PrSubject), true
 }
 
 // listReminders enumerates one folder's objects and returns those with a fired
@@ -96,18 +179,22 @@ func listReminders(st *objectstore.Store, folderID int64, kind string, now time.
 // start minus PidLidReminderDelta (the VALARM lead time oxcical stores), the same
 // FlagDueBy fallback the reference reminderlistmodule applies.
 func appointmentReminder(st *objectstore.Store, msg *oxcmail.Message) (due time.Time, subject, start string) {
-	ids, err := st.GetNamedPropIDs(false, []mapi.PropertyName{mapi.NameReminderSet, mapi.NameReminderTime, mapi.NameReminderDelta, mapi.NameAppointmentStartWhole})
-	if err != nil || len(ids) < 4 {
+	ids, err := st.GetNamedPropIDs(false, []mapi.PropertyName{mapi.NameReminderSet, mapi.NameReminderTime, mapi.NameReminderDelta, mapi.NameAppointmentStartWhole, mapi.NameReminderSignalTime})
+	if err != nil || len(ids) < 5 {
 		return
 	}
 	setTag := mapi.MakeTag(ids[0], mapi.PtBoolean)
 	timeTag := mapi.MakeTag(ids[1], mapi.PtSysTime)
 	deltaTag := mapi.MakeTag(ids[2], mapi.PtLong)
 	startTag := mapi.MakeTag(ids[3], mapi.PtSysTime)
+	sigTag := mapi.MakeTag(ids[4], mapi.PtSysTime)
 	if b, ok := msg.Props.Get(setTag); !ok || !asBool(b) {
 		return
 	}
-	due = timeProp(msg.Props, timeTag)
+	due = timeProp(msg.Props, sigTag)
+	if due.IsZero() {
+		due = timeProp(msg.Props, timeTag)
+	}
 	startT := timeProp(msg.Props, startTag)
 	if due.IsZero() && !startT.IsZero() {
 		due = startT.Add(-reminderDelta(msg.Props, deltaTag))
@@ -141,7 +228,12 @@ func taskReminder(st *objectstore.Store, msg *oxcmail.Message) (due time.Time, s
 	if err != nil || !t.ReminderSet {
 		return
 	}
-	due = t.ReminderTime
+	if ids, nErr := st.GetNamedPropIDs(false, []mapi.PropertyName{mapi.NameReminderSignalTime}); nErr == nil && len(ids) == 1 && ids[0] != 0 {
+		due = timeProp(msg.Props, mapi.MakeTag(ids[0], mapi.PtSysTime))
+	}
+	if due.IsZero() {
+		due = t.ReminderTime
+	}
 	if due.IsZero() {
 		due = t.Due
 	}
@@ -216,11 +308,12 @@ func (s *Server) handleSnoozeReminder(w http.ResponseWriter, r *http.Request) {
 	}
 	delta := time.Duration(req.Minutes) * time.Minute
 	s.mutateReminder(w, r, func(due time.Time) (mapi.PropertyValues, []mapi.PropTag) {
-		if due.IsZero() {
-			due = time.Now().UTC()
+		base := time.Now().UTC()
+		if due.After(base) {
+			base = due
 		}
 		var p mapi.PropertyValues
-		p.Set(mapi.MakeTag(0, mapi.PtSysTime), mapi.UnixToNTTime(due.Add(delta)))
+		p.Set(mapi.MakeTag(0, mapi.PtSysTime), mapi.UnixToNTTime(base.Add(delta)))
 		return p, nil
 	}, true)
 }
@@ -249,15 +342,25 @@ func (s *Server) mutateReminder(w http.ResponseWriter, r *http.Request, build fu
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "reminder not found"})
 		return
 	}
-	setTag, timeTag, ok := reminderTags(st)
+	setTag, timeTag, sigTag, ok := reminderTags(st)
 	if !ok {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not resolve reminder props"})
 		return
 	}
-	props, deletes := build(timeProp(msg.Props, timeTag))
-	out := substituteReminderTags(props, setTag, timeTag)
+	if !isReminderTarget(st, id, msg.Props, setTag) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		return
+	}
+	curDue := timeProp(msg.Props, sigTag)
+	if curDue.IsZero() {
+		curDue = timeProp(msg.Props, timeTag)
+	}
+	props, deletes := build(curDue)
+	out := substituteReminderTags(props, setTag, timeTag, sigTag)
 	if !keepSet {
 		out.Set(setTag, false)
+	} else {
+		out.Set(setTag, true)
 	}
 	if err := st.ModifyMessageProperties(id, out, deletes...); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save reminder"})
@@ -266,27 +369,37 @@ func (s *Server) mutateReminder(w http.ResponseWriter, r *http.Request, build fu
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// reminderTags resolves the reminder named props in this store, allocating them
-// when the mailbox has not carried a reminder before.
-func reminderTags(st *objectstore.Store) (setTag, timeTag mapi.PropTag, ok bool) {
-	ids, err := st.GetNamedPropIDs(true, []mapi.PropertyName{mapi.NameReminderSet, mapi.NameReminderTime})
-	if err != nil || len(ids) < 2 || ids[0] == 0 || ids[1] == 0 {
-		return 0, 0, false
+func isReminderTarget(st *objectstore.Store, id int64, props mapi.PropertyValues, setTag mapi.PropTag) bool {
+	fid, err := st.MessageFolder(id)
+	if err != nil {
+		return false
 	}
-	return mapi.MakeTag(ids[0], mapi.PtBoolean), mapi.MakeTag(ids[1], mapi.PtSysTime), true
+	if inCalendar(st, fid) || fid == int64(mapi.PrivateFIDTasks) {
+		return true
+	}
+	v, ok := props.Get(setTag)
+	flag, isBool := v.(bool)
+	return ok && isBool && flag
 }
 
-// substituteReminderTags replaces the builder's placeholder tags with this
-// store's real ones: the builder writes a bare PtBoolean for ReminderSet and a
-// bare PtSysTime for ReminderTime, since it cannot know the allocated ids.
-func substituteReminderTags(props mapi.PropertyValues, setTag, timeTag mapi.PropTag) mapi.PropertyValues {
+func reminderTags(st *objectstore.Store) (setTag, timeTag, sigTag mapi.PropTag, ok bool) {
+	ids, err := st.GetNamedPropIDs(true, []mapi.PropertyName{mapi.NameReminderSet, mapi.NameReminderTime, mapi.NameReminderSignalTime})
+	if err != nil || len(ids) < 3 || ids[0] == 0 || ids[1] == 0 || ids[2] == 0 {
+		return 0, 0, 0, false
+	}
+	return mapi.MakeTag(ids[0], mapi.PtBoolean), mapi.MakeTag(ids[1], mapi.PtSysTime), mapi.MakeTag(ids[2], mapi.PtSysTime), true
+}
+
+func substituteReminderTags(props mapi.PropertyValues, setTag, timeTag, sigTag mapi.PropTag) mapi.PropertyValues {
 	var out mapi.PropertyValues
-	for _, tp := range props {
+	for i := range props {
+		tp := props[i]
 		switch tp.Tag.Type() {
 		case mapi.PtBoolean:
 			out.Set(setTag, tp.Value)
 		case mapi.PtSysTime:
 			out.Set(timeTag, tp.Value)
+			out.Set(sigTag, tp.Value)
 		default:
 			out.Set(tp.Tag, tp.Value)
 		}

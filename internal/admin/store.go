@@ -29,6 +29,10 @@ type MailboxStore interface {
 	SetDelegates(maildir string, list []string) error
 	GetDelegateAccess(maildir string, grantees []string) (map[string]objectstore.DelegateAccess, error)
 	SetDelegateAccess(maildir, grantee string, access objectstore.DelegateAccess) error
+	GetDelegateSettings(maildir string) (objectstore.DelegateSettings, error)
+	SetDelegateSettings(maildir string, cfg objectstore.DelegateSettings) error
+	GetUserPhoto(maildir string) ([]byte, error)
+	SetUserPhoto(maildir string, photo []byte) error
 	GetSendAs(maildir string) ([]string, error)
 	SetSendAs(maildir string, list []string) error
 	GetSendOnBehalf(maildir string) ([]string, error)
@@ -149,6 +153,33 @@ func (mailboxStore) SetDelegateAccess(maildir, grantee string, access objectstor
 	return withStore(maildir, func(st *objectstore.Store) error {
 		return st.SetDelegateFolderRights(grantee, access.Rights())
 	})
+}
+
+func (mailboxStore) GetDelegateSettings(maildir string) (ds objectstore.DelegateSettings, err error) {
+	err = readStore(maildir, func(st *objectstore.Store) (e error) {
+		ds, e = st.GetDelegateSettings()
+		return e
+	})
+	return ds, err
+}
+
+func (mailboxStore) SetDelegateSettings(maildir string, ds objectstore.DelegateSettings) error {
+	return withStore(maildir, func(st *objectstore.Store) error { return st.SetDelegateSettings(ds) })
+}
+
+func (mailboxStore) GetUserPhoto(maildir string) (photo []byte, err error) {
+	err = readStore(maildir, func(st *objectstore.Store) (e error) {
+		photo, e = st.UserPhoto()
+		if errors.Is(e, objectstore.ErrNotFound) {
+			return nil
+		}
+		return e
+	})
+	return photo, err
+}
+
+func (mailboxStore) SetUserPhoto(maildir string, photo []byte) error {
+	return withStore(maildir, func(st *objectstore.Store) error { return st.SetUserPhoto(photo) })
 }
 
 func (mailboxStore) GetSendAs(maildir string) (list []string, err error) {

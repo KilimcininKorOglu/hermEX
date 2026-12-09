@@ -105,6 +105,7 @@ func (h *Handler) buildMux() *http.ServeMux {
 	mux.HandleFunc(PathPublicCalendar, h.handlePublicCalendar)
 	mux.HandleFunc(PathMailTips, h.handleMailTips)
 	mux.HandleFunc(PathPhoto, h.handlePhoto)
+	mux.HandleFunc(PathSetPhoto, h.handleSetPhoto)
 	mux.HandleFunc(PathSmimeCert, h.handleSmimeCert)
 	mux.HandleFunc(PathOpenPGPKey, h.handleOpenPGPKey)
 	mux.HandleFunc(PathRecall, h.handleRecall)

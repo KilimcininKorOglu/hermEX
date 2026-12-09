@@ -999,3 +999,75 @@ func TestDelegateSearchFolderShowsOnlyReadableResults(t *testing.T) {
 		t.Errorf("search folder rows = %d, want 1 (only the Inbox result)", rows)
 	}
 }
+
+func TestDelegateViewPrivateItemsROP(t *testing.T) {
+	dir := provisionedDir(t)
+	const delegate = "delegate@hermex.test"
+	inbox := int64(mapi.PrivateFIDInbox)
+	pubID := seedFolderMessage(t, dir, inbox, "Public ROP")
+	privID := seedFolderMessage(t, dir, inbox, "Private ROP")
+	setROPPrivateSensitivityAndFlag(t, dir, privID, delegate, false)
+
+	assertROPPrivateAccess(t, dir, delegate, inbox, pubID, privID, false)
+
+	setROPPrivateSensitivityAndFlag(t, dir, privID, delegate, true)
+	assertROPPrivateAccess(t, dir, delegate, inbox, pubID, privID, true)
+}
+
+func setROPPrivateSensitivityAndFlag(t *testing.T, dir string, privID int64, delegate string, allow bool) {
+	t.Helper()
+	st, err := objectstore.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mustClose(t, st)
+	if err := st.ModifyMessageProperties(privID, mapi.PropertyValues{{Tag: mapi.PrSensitivity, Value: int32(2)}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetDelegates([]string{delegate}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ModifyPermissions(int64(mapi.PrivateFIDInbox), false, []objectstore.PermissionChange{
+		{Op: objectstore.PermAdd, Username: delegate, Rights: mapi.RightsReviewer},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetDelegateSettings(objectstore.DelegateSettings{
+		Flags: map[string]objectstore.DelegateFlags{delegate: {ViewPrivateItems: allow}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertROPPrivateAccess(t *testing.T, dir, delegate string, inbox, pubID, privID int64, allow bool) {
+	t.Helper()
+	sess, logonH := delegateLogon(t, dir, delegate)
+	defer sess.Close()
+	inboxEID := uint64(mapi.MakeEIDEx(1, uint64(inbox)))
+	inboxH := openInboxAs(t, sess, logonH)
+
+	resp := mustDispatch(sess, buildGetContentsTable(0, 1), inboxH, 0xFFFFFFFF)
+	p := ext.NewPull(resp, ext.FlagUTF16)
+	mustU8(t, p, "RopId")
+	mustU8(t, p, "OutputHandleIndex")
+	if ec := mustU32(t, p, "ec"); ec != ecSuccess {
+		t.Fatalf("GetContentsTable ec=%#x", ec)
+	}
+	wantRows := uint32(1)
+	if allow {
+		wantRows = 2
+	}
+	if rows := mustU32(t, p, "RowCount"); rows != wantRows {
+		t.Errorf("allow=%v RowCount=%d, want %d", allow, rows, wantRows)
+	}
+	if ec := ropResultEC(t, mustDispatch(sess, buildOpenMessage(0, 1, inboxEID, uint64(mapi.MakeEIDEx(1, uint64(pubID)))), logonH, 0xFFFFFFFF)); ec != ecSuccess {
+		t.Errorf("OpenMessage(pub) ec=%#x", ec)
+	}
+	wantPrivEC := uint32(ecAccessDenied)
+	if allow {
+		wantPrivEC = ecSuccess
+	}
+	if ec := ropResultEC(t, mustDispatch(sess, buildOpenMessage(0, 1, inboxEID, uint64(mapi.MakeEIDEx(1, uint64(privID)))), logonH, 0xFFFFFFFF)); ec != wantPrivEC {
+		t.Errorf("allow=%v OpenMessage(priv) ec=%#x, want %#x", allow, ec, wantPrivEC)
+	}
+}

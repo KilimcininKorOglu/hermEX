@@ -181,6 +181,8 @@
     "userPolicy": "Bu kullanıcının cihaz ilkesi",
     "delegates": "Temsilciler",
     "delegateAccess": "Temsilcilerin klasör erişimi",
+    "delegateSettings": "Temsilci ayarları",
+    "userPhoto": "Kullanıcı fotoğrafı",
     "storeOwners": "Depo sahipleri",
     "sendAs": "Olarak gönder izinleri",
     "sendOnBehalf": "Adına gönder izinleri",

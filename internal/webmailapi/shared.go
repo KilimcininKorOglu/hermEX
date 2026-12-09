@@ -207,3 +207,47 @@ func (mb *mailboxCtx) identity() string {
 	}
 	return mb.user
 }
+
+func (mb *mailboxCtx) canViewAllPrivate() bool {
+	if mb == nil || !mb.shared {
+		return true
+	}
+	allowed, err := mb.st.DelegateCanViewPrivate(mb.user)
+	return err == nil && allowed
+}
+
+func (mb *mailboxCtx) canViewPrivateItem(msgID int64) bool {
+	if mb.canViewAllPrivate() {
+		return true
+	}
+	return !isWebmailPrivateMessage(mb.st, msgID)
+}
+
+func (mb *mailboxCtx) filterPrivateMessages(msgs []objectstore.MessageInfo) []objectstore.MessageInfo {
+	if mb.canViewAllPrivate() {
+		return msgs
+	}
+	out := make([]objectstore.MessageInfo, 0, len(msgs))
+	for i := range msgs {
+		if !isWebmailPrivateMessage(mb.st, msgs[i].ID) {
+			out = append(out, msgs[i])
+		}
+	}
+	return out
+}
+
+func isWebmailPrivateMessage(st *objectstore.Store, msgID int64) bool {
+	if st == nil || msgID <= 0 {
+		return false
+	}
+	props, err := st.GetMessageProperties(msgID, mapi.PrSensitivity)
+	if err != nil {
+		return false
+	}
+	raw, ok := props.Get(mapi.PrSensitivity)
+	if !ok {
+		return false
+	}
+	n, ok := raw.(int32)
+	return ok && n >= 2
+}

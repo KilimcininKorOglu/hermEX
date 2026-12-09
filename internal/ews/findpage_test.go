@@ -107,7 +107,7 @@ func TestFindItemPagesTheView(t *testing.T) {
 // rendering a folder of any size into one response.
 func TestFindItemCapsAnUnboundedView(t *testing.T) {
 	full := func() *findItemRoot {
-		return &findItemRoot{TotalItemsInView: maxFindItems + 1, Items: itemsWrap{BaseItems: make([]oxews.Item, maxFindItems+1)}}
+		return &findItemRoot{TotalItemsInView: maxFindItems + 1, Items: &itemsWrap{BaseItems: make([]oxews.Item, maxFindItems+1)}}
 	}
 	root := full()
 	pageFindRoot(root, nil)

@@ -161,6 +161,19 @@ type mcpDelegateAccessIn struct {
 	Access  string `json:"access" jsonschema:"none, read, or write"`
 }
 
+type mcpDelegateSettingsIn struct {
+	Email                          string `json:"email"`
+	DeliverMeetingRequests         string `json:"deliver_meeting_requests,omitempty" jsonschema:"DelegatesAndMe, DelegatesAndSendInformationToMe, DelegatesOnly, or NoForward"`
+	Grantee                        string `json:"grantee,omitempty"`
+	ReceiveCopiesOfMeetingMessages *bool  `json:"receive_copies_of_meeting_messages,omitempty"`
+	ViewPrivateItems               *bool  `json:"view_private_items,omitempty"`
+}
+
+type mcpUserPhotoIn struct {
+	Email         string `json:"email"`
+	ContentBase64 string `json:"content_base64"`
+}
+
 type mcpSentCopyIn struct {
 	Email           string `json:"email"`
 	ForSendAs       bool   `json:"for_send_as"`
@@ -680,8 +693,11 @@ func (s *Server) registerUserDelegationTools(srv *mcp.Server, sess mcpSession) {
 		func(in mcpStringListIn) (string, string, any, error) {
 			return http.MethodPut, "/admin/users/" + pathEscape(in.Email) + "/storeowners", in.Values, nil
 		})
-	addMCPTool(srv, sess, tierDomainRead, false, "list_delegates", "List mailbox delegates and access levels",
-		func(_ context.Context, in mcpUserIn) (*mcp.CallToolResult, error) {
+	addMCPTool(srv, sess, tierDomainRead, false, "list_delegates", "List mailbox delegates, folder access levels, and delegate meeting/private settings",
+		func(ctx context.Context, in mcpUserIn) (*mcp.CallToolResult, error) {
+			if ctx.Err() != nil {
+				return errResult(ctx.Err().Error()), nil
+			}
 			u, err := s.requireUserAccess(sess, in.Email, false)
 			if err != nil {
 				return errResult(err.Error()), nil
@@ -690,7 +706,15 @@ func (s *Server) registerUserDelegationTools(srv *mcp.Server, sess mcpSession) {
 			if err != nil {
 				return errResult(err.Error()), nil
 			}
-			return jsonResult(list)
+			ds, err := s.store.GetDelegateSettings(u.Maildir)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			return jsonResult(map[string]any{
+				"delegates":                list,
+				"deliver_meeting_requests": ds.DeliverMeetingRequests,
+				"flags":                    ds.Flags,
+			})
 		})
 	addMCPTool(srv, sess, tierDomainWrite, true, "set_delegates", "Set mailbox public delegates",
 		func(_ context.Context, in mcpStringListIn) (*mcp.CallToolResult, error) {
@@ -699,6 +723,27 @@ func (s *Server) registerUserDelegationTools(srv *mcp.Server, sess mcpSession) {
 	addMCPTool(srv, sess, tierDomainWrite, true, "set_delegate_access", "Set delegate folder access level (none, read, write)",
 		func(_ context.Context, in mcpDelegateAccessIn) (*mcp.CallToolResult, error) {
 			return s.mcpSetDelegateAccess(sess, in)
+		})
+	addMCPTool(srv, sess, tierDomainWrite, true, "set_delegate_settings", "Set DeliverMeetingRequests and per-delegate ReceiveCopiesOfMeetingMessages/ViewPrivateItems flags",
+		func(ctx context.Context, in mcpDelegateSettingsIn) (*mcp.CallToolResult, error) {
+			if ctx.Err() != nil {
+				return errResult(ctx.Err().Error()), nil
+			}
+			return s.mcpSetDelegateSettings(sess, in)
+		})
+	addMCPTool(srv, sess, tierDomainWrite, true, "set_user_photo", "Set a user portrait photo from base64 JPEG/PNG/GIF/WebP (max 5 MiB)",
+		func(ctx context.Context, in mcpUserPhotoIn) (*mcp.CallToolResult, error) {
+			if ctx.Err() != nil {
+				return errResult(ctx.Err().Error()), nil
+			}
+			return s.mcpSetUserPhoto(sess, in)
+		})
+	addMCPTool(srv, sess, tierDomainWrite, true, "delete_user_photo", "Delete a user's stored portrait photo",
+		func(ctx context.Context, in mcpUserIn) (*mcp.CallToolResult, error) {
+			if ctx.Err() != nil {
+				return errResult(ctx.Err().Error()), nil
+			}
+			return s.mcpSetUserPhoto(sess, mcpUserPhotoIn{Email: in.Email})
 		})
 	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_sent_copy", "Configure sent-items copy for Send-As/Send-On-Behalf",
 		func(in mcpSentCopyIn) (string, string, any, error) {
@@ -1040,4 +1085,84 @@ func (s *Server) mcpSetDelegateAccess(sess mcpSession, in mcpDelegateAccessIn) (
 		return errResult(err.Error()), nil
 	}
 	return textResult("delegate access updated"), nil
+}
+
+func (s *Server) mcpSetDelegateSettings(sess mcpSession, in mcpDelegateSettingsIn) (*mcp.CallToolResult, error) {
+	u, err := s.requireUserAccess(sess, in.Email, true)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	scope, grantee, errMsg := validateMCPDelegateSettings(in)
+	if errMsg != "" {
+		return errResult(errMsg), nil
+	}
+	ds, err := s.store.GetDelegateSettings(u.Maildir)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	if scope != "" {
+		ds.DeliverMeetingRequests = scope
+	}
+	if grantee != "" {
+		if fErr := s.applyMCPDelegateFlags(u.Maildir, grantee, in, &ds); fErr != "" {
+			return errResult(fErr), nil
+		}
+	}
+	if err := s.store.SetDelegateSettings(u.Maildir, ds); err != nil {
+		return errResult(err.Error()), nil
+	}
+	return jsonResult(ds)
+}
+
+func validateMCPDelegateSettings(in mcpDelegateSettingsIn) (string, string, string) {
+	scope := strings.TrimSpace(in.DeliverMeetingRequests)
+	if scope != "" && !objectstore.ValidDeliverMeetingRequests(scope) {
+		return "", "", "invalid deliver_meeting_requests mode"
+	}
+	grantee := strings.TrimSpace(in.Grantee)
+	if scope == "" && grantee == "" {
+		return "", "", "deliver_meeting_requests or grantee is required"
+	}
+	return scope, grantee, ""
+}
+
+func (s *Server) applyMCPDelegateFlags(maildir, grantee string, in mcpDelegateSettingsIn, ds *objectstore.DelegateSettings) string {
+	list, err := s.store.GetDelegates(maildir)
+	if err != nil {
+		return err.Error()
+	}
+	if !slices.ContainsFunc(list, func(d string) bool { return strings.EqualFold(d, grantee) }) {
+		return "grantee is not on the user's delegate list"
+	}
+	if ds.Flags == nil {
+		ds.Flags = map[string]objectstore.DelegateFlags{}
+	}
+	key := strings.ToLower(grantee)
+	cur := ds.Flags[key]
+	if in.ReceiveCopiesOfMeetingMessages != nil {
+		cur.ReceiveCopiesOfMeetingMessages = *in.ReceiveCopiesOfMeetingMessages
+	}
+	if in.ViewPrivateItems != nil {
+		cur.ViewPrivateItems = *in.ViewPrivateItems
+	}
+	ds.Flags[key] = cur
+	return ""
+}
+
+func (s *Server) mcpSetUserPhoto(sess mcpSession, in mcpUserPhotoIn) (*mcp.CallToolResult, error) {
+	u, err := s.requireUserAccess(sess, in.Email, true)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	raw, err := validateAdminPhotoBase64(in.ContentBase64)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	if err := s.store.SetUserPhoto(u.Maildir, raw); err != nil {
+		return errResult(err.Error()), nil
+	}
+	if len(raw) == 0 {
+		return textResult("user photo cleared"), nil
+	}
+	return textResult("user photo updated"), nil
 }

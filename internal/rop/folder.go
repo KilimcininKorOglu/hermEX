@@ -305,9 +305,37 @@ func (s *Session) contentsTableIDs(folder *object, softDeleted bool) ([]int64, e
 		if err != nil {
 			return nil, err
 		}
-		return s.readableResults(folder.store, ids)
+		ids, err = s.readableResults(folder.store, ids)
+		if err != nil {
+			return nil, err
+		}
+		return s.filterDelegatePrivateIDs(folder.store, ids)
 	}
-	return folder.store.ListMessageIDs(folder.folderID)
+	ids, err := folder.store.ListMessageIDs(folder.folderID)
+	if err != nil {
+		return nil, err
+	}
+	return s.filterDelegatePrivateIDs(folder.store, ids)
+}
+
+func (s *Session) filterDelegatePrivateIDs(store *objectstore.Store, ids []int64) ([]int64, error) {
+	caller, delegate := s.delegateCallers[store]
+	if !delegate || len(ids) == 0 {
+		return ids, nil
+	}
+	allowPriv, err := store.DelegateCanViewPrivate(caller)
+	if err != nil || allowPriv {
+		return ids, err
+	}
+	out := make([]int64, 0, len(ids))
+	for i := range ids {
+		priv, pErr := ropIsPrivateMessage(store, ids[i])
+		if pErr == nil && priv {
+			continue
+		}
+		out = append(out, ids[i])
+	}
+	return out, nil
 }
 
 // readableResults keeps the search results a delegate may read: a search folder

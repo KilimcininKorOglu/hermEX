@@ -105,7 +105,7 @@ const objectCacheControl = "no-store"
 
 // handleGet serves a contact as a vCard. HEAD returns the same headers with no
 // body.
-func (s *Server) handleGet(w http.ResponseWriter, r *http.Request, mailbox string) {
+func (s *Server) handleGet(w http.ResponseWriter, r *http.Request, caller, mailbox string) {
 	st, fid, name, ok := s.openObjectCollection(w, r, mailbox, cardTarget, false)
 	if !ok {
 		return
@@ -119,6 +119,11 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request, mailbox strin
 	}
 	if !found {
 		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	dp := classify(r.URL.Path)
+	if !canViewDAVObject(st, dp.user, caller, obj.ID) {
+		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 	msg, err := st.OpenMessage(obj.ID)

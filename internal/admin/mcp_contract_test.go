@@ -770,7 +770,17 @@ func (e *contractEnv) runUserDelegationAndFolderContracts() {
 	e.callOK("set_store_owners", map[string]any{"email": "alice@contract.test", "values": []string{"sys@contract.test"}})
 	e.callOK("set_delegates", map[string]any{"email": "alice@contract.test", "values": []string{"sys@contract.test"}})
 	e.callOK("set_delegate_access", map[string]any{"email": "alice@contract.test", "grantee": "sys@contract.test", "access": "read"})
+	e.callOK("set_delegate_settings", map[string]any{
+		"email":                              "alice@contract.test",
+		"deliver_meeting_requests":           "DelegatesAndMe",
+		"grantee":                            "sys@contract.test",
+		"receive_copies_of_meeting_messages": true,
+		"view_private_items":                 true,
+	})
 	e.callOK("list_delegates", map[string]any{"email": "alice@contract.test"})
+	pngB64 := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+	e.callOK("set_user_photo", map[string]any{"email": "alice@contract.test", "content_base64": pngB64})
+	e.callOK("delete_user_photo", map[string]any{"email": "alice@contract.test"})
 	e.callOK("set_sent_copy", map[string]any{"email": "alice@contract.test", "for_send_as": true, "for_send_on_behalf": true, "exclusive": false})
 	e.callOK("set_meeting_config", map[string]any{
 		"email":                           "alice@contract.test",
@@ -1991,6 +2001,26 @@ func TestMCPDelegateAndMListComputedGuards(t *testing.T) {
 	}
 
 	callMustFail(t, sess, "set_delegate_access", map[string]any{"email": "alice@contract.test", "grantee": "ghost@contract.test", "access": "read"})
+	callMustFail(t, sess, "set_delegate_settings", map[string]any{"email": "alice@contract.test", "deliver_meeting_requests": "InvalidMode"})
+	callMustFail(t, sess, "set_delegate_settings", map[string]any{"email": "alice@contract.test", "grantee": "ghost@contract.test", "view_private_items": true})
+	dsRes := callSessOK(t, sess, "set_delegate_settings", map[string]any{
+		"email":                              "alice@contract.test",
+		"deliver_meeting_requests":           "DelegatesOnly",
+		"grantee":                            "sys@contract.test",
+		"receive_copies_of_meeting_messages": true,
+		"view_private_items":                 true,
+	})
+	if !strings.Contains(dsRes, "DelegatesOnly") {
+		t.Errorf("set_delegate_settings result = %s", dsRes)
+	}
+	gotDelsAfter := callSessOK(t, sess, "list_delegates", map[string]any{"email": "alice@contract.test"})
+	if !strings.Contains(gotDelsAfter, `"receive_copies_of_meeting_messages":true`) || !strings.Contains(gotDelsAfter, `"view_private_items":true`) {
+		t.Errorf("list_delegates missing flags: %s", gotDelsAfter)
+	}
+	callMustFail(t, sess, "set_user_photo", map[string]any{"email": "alice@contract.test", "content_base64": "PHN2Zz48L3N2Zz4="})
+	pngB64 := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+	callSessOK(t, sess, "set_user_photo", map[string]any{"email": "alice@contract.test", "content_base64": pngB64})
+	callSessOK(t, sess, "delete_user_photo", map[string]any{"email": "alice@contract.test"})
 	callMustFail(t, sess, "set_mlist_members", map[string]any{"listname": "all@contract.test", "members": []string{"alice@contract.test"}})
 }
 

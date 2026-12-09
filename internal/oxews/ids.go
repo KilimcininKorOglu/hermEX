@@ -155,3 +155,12 @@ func DecodeFolderID(s string) (folderID int64, mailbox string, err error) {
 func ChangeKey(changeNumber uint64) string {
 	return strconv.FormatUint(changeNumber, 10)
 }
+
+// ValidChangeKey reports whether s has the encoded ChangeKey format.
+func ValidChangeKey(s string) bool {
+	if s == "" {
+		return false
+	}
+	n, err := strconv.ParseUint(s, 10, 64)
+	return err == nil && (n > 0 || s == "0")
+}

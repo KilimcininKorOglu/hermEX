@@ -26,18 +26,17 @@ import (
 // need spelling out here.
 
 type getUserAvailabilityRequest struct {
-	// TimeZone presence is required: the reference rejects a request without it,
-	// reporting ErrorTimeZone per mailbox. v1 reads only its presence, the bias is
-	// not applied to the window (see freeBusyForTarget), a documented gap.
-	TimeZone         *serializableTimeZone `xml:"TimeZone"`
+	TimeZone         *ewsSerializableTZ `xml:"TimeZone"`
 	MailboxDataArray struct {
 		Items []mailboxData `xml:"MailboxData"`
 	} `xml:"MailboxDataArray"`
-	FreeBusyViewOptions *freeBusyViewOptions `xml:"FreeBusyViewOptions"`
+	FreeBusyViewOptions    *freeBusyViewOptions    `xml:"FreeBusyViewOptions"`
+	SuggestionsViewOptions *suggestionsViewOptions `xml:"SuggestionsViewOptions"`
 }
 
-type serializableTimeZone struct {
-	Bias int `xml:"Bias"`
+type timeWindow struct {
+	StartTime string `xml:"StartTime"`
+	EndTime   string `xml:"EndTime"`
 }
 
 type mailboxData struct {
@@ -47,11 +46,8 @@ type mailboxData struct {
 }
 
 type freeBusyViewOptions struct {
-	TimeWindow struct {
-		StartTime string `xml:"StartTime"`
-		EndTime   string `xml:"EndTime"`
-	} `xml:"TimeWindow"`
-	MergedFreeBusyIntervalInMinutes int `xml:"MergedFreeBusyIntervalInMinutes"`
+	TimeWindow                      timeWindow `xml:"TimeWindow"`
+	MergedFreeBusyIntervalInMinutes int        `xml:"MergedFreeBusyIntervalInMinutes"`
 	// RequestedView is parsed but ignored: the reference derives the detail level
 	// from the caller's calendar permission, never from the requested view.
 	RequestedView string `xml:"RequestedView"`
@@ -65,8 +61,9 @@ type freeBusyViewOptions struct {
 // types in turn.
 
 type getUserAvailabilityResponse struct {
-	XMLName   xml.Name           `xml:"http://schemas.microsoft.com/exchange/services/2006/messages GetUserAvailabilityResponse"`
-	Responses []freeBusyResponse `xml:"FreeBusyResponseArray>FreeBusyResponse"`
+	XMLName             xml.Name             `xml:"http://schemas.microsoft.com/exchange/services/2006/messages GetUserAvailabilityResponse"`
+	Responses           []freeBusyResponse   `xml:"FreeBusyResponseArray>FreeBusyResponse,omitempty"`
+	SuggestionsResponse *suggestionsResponse `xml:"SuggestionsResponse,omitempty"`
 }
 
 type freeBusyResponse struct {
@@ -161,48 +158,57 @@ func (s *Server) handleGetUserAvailability(w http.ResponseWriter, inner []byte, 
 		s.soapFault(w, "ErrorInvalidRequest", "GetUserAvailability: invalid request", err)
 		return
 	}
-	if req.FreeBusyViewOptions == nil {
-		// v1 serves free/busy only; a suggestions-only request is unsupported.
-		writeSOAPFault(w, "ErrorInvalidFreeBusyViewType", "GetUserAvailability: FreeBusyViewOptions is required")
+	if req.FreeBusyViewOptions == nil && req.SuggestionsViewOptions == nil {
+		writeSOAPFault(w, "ErrorInvalidFreeBusyViewType", "GetUserAvailability: FreeBusyViewOptions or SuggestionsViewOptions is required")
 		return
 	}
 
-	// Each target opens a store and scans a whole calendar, and the request body
-	// admits tens of thousands of list entries, so answer only the first N rather
-	// than letting one request drive unbounded disk work. Truncating keeps the
-	// response shape every client expects; refusing would break ordinary requests
-	// that merely sit near the cap. It is applied before the branches below so the
-	// response length is bounded on every path, not just the one that reads disk.
 	items := req.MailboxDataArray.Items
 	if max := maxFreeBusyTargets(); len(items) > max {
 		s.logTruncatedAvailability(sess, len(items), max)
 		items = items[:max]
 	}
 
-	// A missing time zone is not fatal: every mailbox reports ErrorTimeZone,
-	// matching the reference (which fills the whole array with the error).
 	if req.TimeZone == nil {
 		writeResponse(w, errorEveryMailbox(len(items), "ErrorTimeZone"))
 		return
 	}
 
-	windowStart, okS := parseAvailabilityTime(req.FreeBusyViewOptions.TimeWindow.StartTime)
-	windowEnd, okE := parseAvailabilityTime(req.FreeBusyViewOptions.TimeWindow.EndTime)
+	resp := getUserAvailabilityResponse{}
+	if req.FreeBusyViewOptions != nil {
+		fbList, ok := s.computeAvailabilityResponses(w, sess, items, req)
+		if !ok {
+			return
+		}
+		resp.Responses = fbList
+	}
+	if req.SuggestionsViewOptions != nil {
+		suggResp, ok := s.buildSuggestionsResponse(w, sess, items, req.TimeZone, req.SuggestionsViewOptions)
+		if !ok {
+			return
+		}
+		resp.SuggestionsResponse = suggResp
+	}
+	writeResponse(w, resp)
+}
+
+func (s *Server) computeAvailabilityResponses(w http.ResponseWriter, sess *session, items []mailboxData, req getUserAvailabilityRequest) ([]freeBusyResponse, bool) {
+	windowStart, okS := parseAvailabilityTimeWithTZ(req.FreeBusyViewOptions.TimeWindow.StartTime, req.TimeZone)
+	windowEnd, okE := parseAvailabilityTimeWithTZ(req.FreeBusyViewOptions.TimeWindow.EndTime, req.TimeZone)
 	if !okS || !okE {
 		writeSOAPFault(w, "ErrorInvalidRequest", "GetUserAvailability: malformed TimeWindow")
-		return
+		return nil, false
 	}
 	if code := timeWindowError(windowStart, windowEnd); code != "" {
 		writeResponse(w, errorEveryMailbox(len(items), code))
-		return
+		return nil, false
 	}
-
 	intervalMin := clampMergedInterval(req.FreeBusyViewOptions.MergedFreeBusyIntervalInMinutes)
-	resp := getUserAvailabilityResponse{}
+	out := make([]freeBusyResponse, 0, len(items))
 	for _, md := range items {
-		resp.Responses = append(resp.Responses, s.freeBusyForTarget(sess, md.Email.Address, windowStart, windowEnd, intervalMin))
+		out = append(out, s.freeBusyForTarget(sess, md.Email.Address, windowStart, windowEnd, intervalMin))
 	}
-	writeResponse(w, resp)
+	return out, true
 }
 
 func clampMergedInterval(raw int) int {
@@ -254,7 +260,8 @@ func localFreeBusyForTarget(accounts directory.Accounts, email, caller, targetPa
 	if err != nil {
 		return errorFreeBusy("ErrorFreeBusyGenerationFailed")
 	}
-	maskPrivateEvents(events, owner)
+	canPrivate := canViewPrivateAvailability(st, accounts, caller, owner)
+	maskPrivateEvents(events, canPrivate)
 	viewType := "FreeBusy"
 	if detailed || len(events) == 0 {
 		viewType = "Detailed"
@@ -290,7 +297,16 @@ func (s *Server) remoteFreeBusyForTarget(nodeID int, caller, email string, windo
 		return errorFreeBusy("ErrorFreeBusyGenerationFailed")
 	}
 	events := convertRemoteFreeBusyEvents(resp.Events)
-	maskPrivateEvents(events, owner)
+	canPrivate := owner
+	if !canPrivate {
+		if targetPath, ok := s.accounts.Resolve(email); ok {
+			if localSt, openErr := objectstore.OpenExisting(targetPath); openErr == nil {
+				canPrivate = canViewPrivateAvailability(localSt, s.accounts, caller, owner)
+				closeStore(localSt)
+			}
+		}
+	}
+	maskPrivateEvents(events, canPrivate)
 	viewType := "FreeBusy"
 	if owner || len(resp.Events) == 0 || hasRemoteEventDetails(resp.Events) {
 		viewType = "Detailed"
@@ -630,8 +646,8 @@ func (s *Server) logTruncatedAvailability(sess *session, asked, allowed int) {
 	})
 }
 
-func maskPrivateEvents(events []CalendarEvent, owner bool) {
-	if owner {
+func maskPrivateEvents(events []CalendarEvent, canViewPrivate bool) {
+	if canViewPrivate {
 		return
 	}
 	for i := range events {

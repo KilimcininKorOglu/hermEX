@@ -464,6 +464,10 @@ func (s *Server) addUserMailboxSettings(data map[string]any, failed readFailures
 	if s.noteRead(failed, "policy", "what.userPolicy", err) {
 		data["SyncPolicy"] = policyView(policy)
 	}
+	photo, pErr := s.store.GetUserPhoto(maildir)
+	if s.noteRead(failed, "userphoto", "what.userPhoto", pErr) {
+		data["HasUserPhoto"] = len(photo) > 0
+	}
 }
 
 // addUserGrants fills the user detail forms that give other people access to the
@@ -491,8 +495,10 @@ func (s *Server) addUserGrants(data map[string]any, failed readFailures, maildir
 
 // delegateAccessRow is one delegate with the folder access they hold.
 type delegateAccessRow struct {
-	Grantee string
-	Access  string
+	Grantee       string
+	Access        string
+	ReceiveCopies bool
+	ViewPrivate   bool
 }
 
 // addDelegateAccess fills the access level each listed delegate holds on the
@@ -503,9 +509,19 @@ func (s *Server) addDelegateAccess(data map[string]any, failed readFailures, mai
 	if !s.noteRead(failed, "delegateaccess", "what.delegateAccess", err) {
 		return
 	}
+	ds, dsErr := s.store.GetDelegateSettings(maildir)
+	if s.noteRead(failed, "delegatesettings", "what.delegateSettings", dsErr) {
+		data["DeliverMeetingRequests"] = ds.DeliverMeetingRequests
+	}
 	rows := make([]delegateAccessRow, 0, len(list))
 	for _, g := range list {
-		rows = append(rows, delegateAccessRow{Grantee: g, Access: string(access[g])})
+		fl := ds.Flags[strings.ToLower(strings.TrimSpace(g))]
+		rows = append(rows, delegateAccessRow{
+			Grantee:       g,
+			Access:        string(access[g]),
+			ReceiveCopies: fl.ReceiveCopiesOfMeetingMessages,
+			ViewPrivate:   fl.ViewPrivateItems,
+		})
 	}
 	data["DelegateAccess"] = rows
 }

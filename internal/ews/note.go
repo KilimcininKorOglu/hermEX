@@ -190,7 +190,11 @@ func isNoteItem(st *objectstore.Store, id int64) bool {
 // it names are written, the ones it deletes removed, and the note keeps its id and
 // every other property.
 func updateNote(st *objectstore.Store, id oxews.ItemID, ch itemChangeReq) itemResponseMessage {
-	set, removed, code := noteChange(st, ch)
+	curMsg, openErr := st.OpenMessage(id.MessageID)
+	if openErr != nil {
+		return itemError("ErrorItemNotFound")
+	}
+	set, removed, code := noteChange(st, id.MessageID, curMsg.Props, ch)
 	if code != "" {
 		return itemError(code)
 	}
@@ -206,16 +210,17 @@ func updateNote(st *objectstore.Store, id oxews.ItemID, ch itemChangeReq) itemRe
 	return itemFound(&itemsWrap{BaseItems: []oxews.Item{{ItemID: oxews.ItemIDElem{ID: ch.ItemID.ID, ChangeKey: changeKey(st, id.MessageID)}}}})
 }
 
-// noteChange reads the properties an ItemChange sets and removes on a note. A body
+// noteChange reads the properties an ItemChange sets, appends and removes on a note. A body
 // in one format removes the other, so the note never exports a stale half.
-func noteChange(st *objectstore.Store, ch itemChangeReq) (mapi.PropertyValues, []mapi.PropTag, string) {
+func noteChange(st *objectstore.Store, msgID int64, curProps mapi.PropertyValues, ch itemChangeReq) (mapi.PropertyValues, []mapi.PropTag, string) {
 	var set mapi.PropertyValues
 	var removed []mapi.PropTag
-	for _, sf := range ch.Updates.SetFields {
+	for i := range ch.Updates.SetFields {
+		sf := ch.Updates.SetFields[i]
 		if sf.Extended != nil {
 			continue
 		}
-		if sf.FieldURI.URI == "item:Categories" {
+		if sf.FieldURI.URI == fieldCategories {
 			tags, code := keywordsChange(st, sf.Item.Categories.String, &set)
 			if code != "" {
 				return nil, nil, code
@@ -226,12 +231,38 @@ func noteChange(st *objectstore.Store, ch itemChangeReq) (mapi.PropertyValues, [
 		if err := sf.Item.write(st, sf.FieldURI.URI, &set); err != nil {
 			return nil, nil, "ErrorInvalidPropertySet"
 		}
-		if sf.FieldURI.URI == "item:Body" {
+		if sf.FieldURI.URI == fieldBody {
 			removed = append(removed, otherBody(sf.Item.Body.Type))
 		}
 	}
+	if code := applyNoteAppends(st, msgID, curProps, ch.Updates.AppendFields, &set, &removed); code != "" {
+		return nil, nil, code
+	}
 	cleared, code := noteDeletes(st, ch.Updates.DeleteFields)
 	return set, append(removed, cleared...), code
+}
+
+func applyNoteAppends(st *objectstore.Store, msgID int64, curProps mapi.PropertyValues, fields []setItemField, set *mapi.PropertyValues, removed *[]mapi.PropTag) string {
+	for i := range fields {
+		af := fields[i]
+		switch af.FieldURI.URI {
+		case fieldBody:
+			appendBodyProps(curProps, af.Item.Body.Type, af.Item.Body.Content, set, removed)
+		case fieldCategories:
+			curCats, err := st.GetCategories(msgID)
+			if err != nil {
+				curCats = nil
+			}
+			tags, code := keywordsChange(st, appendUniqueStrings(curCats, af.Item.Categories.String), set)
+			if code != "" {
+				return code
+			}
+			*removed = append(*removed, tags...)
+		default:
+			return "ErrorInvalidPropertyAppend"
+		}
+	}
+	return ""
 }
 
 // noteDeletes lists the tags the DeleteItemFields of an ItemChange take off a note,

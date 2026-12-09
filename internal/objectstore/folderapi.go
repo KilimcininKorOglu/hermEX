@@ -66,6 +66,10 @@ func (s *Store) CreateFolder(parent *int64, displayName string) (_ int64, err er
 	if err := insertProps(tx, "folder_properties", "folder_id", int64(fid), props); err != nil {
 		return 0, err
 	}
+	// #nosec G115 -- a store id crosses SQLite's signed 64-bit column cleanly
+	if err := insertEWSEventTx(tx, EWSEvent{EventType: EWSEventCreated, FolderID: int64(fid), OldFolderID: parentFID, IsFolder: true}); err != nil {
+		return 0, err
+	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
@@ -415,6 +419,10 @@ func (s *Store) deleteFolderRow(folderID int64) (err error) {
 		if err := countSubfolderChange(tx, parent.Int64); err != nil {
 			return err
 		}
+	}
+	err = insertEWSEventTx(tx, EWSEvent{EventType: EWSEventDeleted, FolderID: folderID, OldFolderID: parent.Int64, IsFolder: true})
+	if err != nil {
+		return err
 	}
 	return tx.Commit()
 }

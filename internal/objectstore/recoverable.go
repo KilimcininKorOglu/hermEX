@@ -76,6 +76,10 @@ func (s *Store) softDeleteRow(messageID int64) (err error) {
 		return err
 	}
 	defer rollbackTx(tx, &err)
+	var parentFID int64
+	if scanErr := tx.QueryRow(`SELECT parent_fid FROM messages WHERE message_id=?`, messageID).Scan(&parentFID); scanErr != nil {
+		return scanErr
+	}
 	cn, err := allocateCN(tx)
 	if err != nil {
 		return err
@@ -87,6 +91,9 @@ func (s *Store) softDeleteRow(messageID int64) (err error) {
 		`UPDATE messages SET is_deleted=1, change_number=? WHERE message_id=?`,
 		// #nosec G115 -- a store id crosses SQLite's signed 64-bit column; both widths hold the same bits and the value round-trips exactly
 		int64(cn), messageID); err != nil {
+		return err
+	}
+	if err := insertEWSEventTx(tx, EWSEvent{EventType: EWSEventDeleted, FolderID: parentFID, ItemID: messageID}); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

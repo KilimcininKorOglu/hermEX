@@ -148,7 +148,8 @@ type itemSyncContext struct {
 	calendar *calendarReader
 	// kind is the class of object-store folder the items come from, kindMail for
 	// a folder of indexed mail.
-	kind objectKind
+	kind         objectKind
+	allowPrivate bool
 }
 
 // pending lists the changes the folder holds against the snapshot. A mail folder
@@ -187,6 +188,9 @@ func pendingObjectChanges(objs []objectstore.FolderObject, snap map[string]int64
 	liveSet := make(map[string]bool, len(objs))
 	var all []pendingItem
 	for _, o := range objs {
+		if !ctx.allowPrivate && isPrivateMessage(ctx.st, o.ID) {
+			continue
+		}
 		id := oxews.EncodeItemID(oxews.ItemID{FolderID: ctx.fid, MessageID: o.ID, Mailbox: ctx.idMailbox})
 		liveSet[id] = true
 		// #nosec G115 -- a change number is read from SQLite's signed 64-bit column
@@ -271,13 +275,14 @@ func (s *Server) prepareItemSync(cache *storeCache, sess *session, refs folderRe
 	if code != "" {
 		return itemSyncContext{}, code, nil
 	}
-	ctx := itemSyncContext{st: st, fid: fid, stateStore: st, stateKey: strconv.FormatInt(fid, 10)}
+	ctx := itemSyncContext{st: st, fid: fid, stateStore: st, stateKey: strconv.FormatInt(fid, 10), allowPrivate: true}
 	if isOwn {
 		return ctx, "", nil
 	}
 	if code, err := folderReadAccess(st, fid, sess.user); code != "" || err != nil {
 		return itemSyncContext{}, code, err
 	}
+	ctx.allowPrivate = canViewPrivateInMailbox(st, sess.user, targets[0].mailbox == publicMailboxToken)
 	ctx.idMailbox = targets[0].mailbox
 	ctx.stateKey = targets[0].mailbox + ":" + ctx.stateKey
 	own, _, _, oc := cache.open(sess, "")
@@ -341,6 +346,9 @@ func pendingItemChanges(live []objectstore.MessageInfo, snap map[string]int64, c
 	liveSet := make(map[string]bool, len(live))
 	var all []pendingItem
 	for _, info := range live {
+		if !ctx.allowPrivate && isPrivateMessage(ctx.st, info.ID) {
+			continue
+		}
 		id := oxews.EncodeItemID(oxews.ItemID{FolderID: ctx.fid, MessageID: info.ID, UID: info.UID, Mailbox: ctx.idMailbox})
 		liveSet[id] = true
 		if prev, ok := snap[id]; !ok {

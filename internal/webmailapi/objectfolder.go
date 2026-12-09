@@ -59,10 +59,34 @@ func eventEditTarget(w http.ResponseWriter, st *objectstore.Store, id int64, cal
 	return ok
 }
 
-// inReminderFolder accepts the Calendar and Tasks folders, the two the reminder
-// list reads.
-func inReminderFolder(_ *objectstore.Store, fid int64) bool {
-	return fid == mapi.PrivateFIDCalendar || fid == mapi.PrivateFIDTasks
+// inReminderFolder accepts Calendar, Tasks, and mail folders eligible for
+// follow-up/flagged reminders (excluding Deleted Items, Junk, Outbox, Contacts, Notes, Journal).
+func inReminderFolder(st *objectstore.Store, fid int64) bool {
+	if fid == mapi.PrivateFIDCalendar || fid == mapi.PrivateFIDTasks {
+		return true
+	}
+	if st == nil || fid < int64(mapi.PrivateFIDInbox) {
+		return false
+	}
+	switch fid {
+	case int64(mapi.PrivateFIDDeletedItems),
+		int64(mapi.PrivateFIDJunk),
+		int64(mapi.PrivateFIDOutbox),
+		int64(mapi.PrivateFIDContacts),
+		int64(mapi.PrivateFIDNotes),
+		int64(mapi.PrivateFIDJournal),
+		int64(mapi.PrivateFIDQuickContacts),
+		int64(mapi.PrivateFIDIMContactList),
+		int64(mapi.PrivateFIDGALContacts),
+		int64(mapi.PrivateFIDConversationActionSettings),
+		int64(mapi.PrivateFIDSyncIssues),
+		int64(mapi.PrivateFIDConflicts),
+		int64(mapi.PrivateFIDLocalFailures),
+		int64(mapi.PrivateFIDServerFailures),
+		int64(mapi.PrivateFIDRecipientCache):
+		return false
+	}
+	return true
 }
 
 // objectInKind answers 404 and returns false when the object a path names lives

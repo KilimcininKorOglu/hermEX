@@ -356,6 +356,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/sessions/{id}", s.handleSessionRevoke)
 	mux.HandleFunc("GET /api/v1/delegations", s.handleGetDelegations)
 	mux.HandleFunc("POST /api/v1/delegations", s.handlePostDelegation)
+	mux.HandleFunc("PUT /api/v1/delegations/settings", s.handlePutDelegateSettings)
 	mux.HandleFunc("DELETE /api/v1/delegations/{id}", s.handleDeleteDelegation)
 	mux.HandleFunc("GET /api/v1/account/sent-copy", s.handleGetSentCopy)
 	mux.HandleFunc("PUT /api/v1/account/sent-copy", s.handlePutSentCopy)
@@ -926,9 +927,11 @@ func (s *Server) handleMailFolder(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "list failed"})
 		return
 	}
+	visible := mb.filterPrivateMessages(page.Messages)
+	total := max(page.Total-(len(page.Messages)-len(visible)), 0)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"emails": labelledRows(mb.st, folder, page.Messages),
-		"total":  page.Total,
+		"emails": labelledRows(mb.st, folder, visible),
+		"total":  total,
 		"unread": page.Unread,
 	})
 }

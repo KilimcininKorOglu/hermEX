@@ -153,9 +153,15 @@ func (s *Server) handleArchiveItem(w http.ResponseWriter, inner []byte, sess *se
 		writeResponse(w, archiveItemResponse{Messages: []itemResponseMessage{itemError(errCode)}})
 		return
 	}
-	var msgs []itemResponseMessage
-	for _, ref := range req.ItemIDs.Items {
-		msgs = append(msgs, s.archiveOneItem(srcSt, srcTarget.fid, dest, ref.ID))
+	msgs := make([]itemResponseMessage, 0, len(req.ItemIDs.Items))
+	for i := range req.ItemIDs.Items {
+		ref := req.ItemIDs.Items[i]
+		token, refCode := resolveItemRef(cache, sess, ref)
+		if refCode != "" {
+			msgs = append(msgs, itemError(refCode))
+			continue
+		}
+		msgs = append(msgs, s.archiveOneItem(srcSt, srcTarget.fid, dest, token, ref.ChangeKey))
 	}
 	writeResponse(w, archiveItemResponse{Messages: msgs})
 }
@@ -178,7 +184,7 @@ func buildArchiveDest(s *Server, user string, srcSt, archSt *objectstore.Store, 
 	}, ""
 }
 
-func (s *Server) archiveOneItem(srcSt *objectstore.Store, srcFID int64, dest moveCopyDest, rawItemID string) itemResponseMessage {
+func (s *Server) archiveOneItem(srcSt *objectstore.Store, srcFID int64, dest moveCopyDest, rawItemID, reqChangeKey string) itemResponseMessage {
 	id, err := oxews.DecodeItemID(rawItemID)
 	if err != nil {
 		return itemError("ErrorInvalidRequest")
@@ -194,6 +200,11 @@ func (s *Server) archiveOneItem(srcSt *objectstore.Store, srcFID int64, dest mov
 	}
 	if id.FolderID != srcFID {
 		return itemError("ErrorItemNotFound")
+	}
+	if reqChangeKey != "" {
+		if ckCode := checkChangeKey(srcSt, id.MessageID, reqChangeKey, conflictNeverOverwrite); ckCode != "" {
+			return itemError(ckCode)
+		}
 	}
 	return moveCopyCrossStore(srcSt, dest, id, true)
 }

@@ -1466,6 +1466,11 @@ var OnMeetingReply func(st *objectstore.Store, accounts directory.Accounts, send
 // cycle.
 var OnMeetingCancel func(st *objectstore.Store, sender string, messageID int64) (bool, error)
 
+// OnMeetingDelegateRoute, when set, forwards inbound meeting requests and
+// cancellations to delegates with ReceiveCopiesOfMeetingMessages enabled and
+// applies DeliverMeetingRequests routing on the principal's copy.
+var OnMeetingDelegateRoute func(st *objectstore.Store, accounts directory.Accounts, sender, recipient string, info objectstore.MessageInfo, raw []byte) error
+
 // autoProcessMeeting runs the registered meeting-request processor (if any) on a
 // just-delivered message, swallowing any panic exactly like the other delivery-time
 // passes: a misbehaving processor must never fail delivery and make the sender retry.

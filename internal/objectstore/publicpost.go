@@ -298,6 +298,10 @@ func (s *Store) CopyPermissions(srcFolderID, dstFolderID int64) error {
 // CopyMessage copies a message from src folder to dst folder while preserving
 // its internal date, flags, categories, and MS-OXOPOST metadata.
 func (s *Store) CopyMessage(src int64, uid uint32, dst int64) (MessageInfo, error) {
+	return s.copyMessageWithEvent(src, uid, dst, true)
+}
+
+func (s *Store) copyMessageWithEvent(src int64, uid uint32, dst int64, emitEvent bool) (MessageInfo, error) {
 	m, err := s.MessageByUID(src, uid)
 	if err != nil {
 		return MessageInfo{}, err
@@ -306,29 +310,30 @@ func (s *Store) CopyMessage(src int64, uid uint32, dst int64) (MessageInfo, erro
 	if err != nil {
 		return MessageInfo{}, err
 	}
-	cats, catErr := s.GetCategories(m.ID)
-	if catErr != nil {
-		s.logStoreError("copy.getcategories", catErr)
+	info, err := s.appendCopiedItem(dst, m, raw)
+	if err != nil {
+		return MessageInfo{}, err
 	}
+	if cats, catErr := s.GetCategories(m.ID); catErr == nil && len(cats) > 0 {
+		if setErr := s.SetCategories(info.ID, cats); setErr != nil {
+			s.logStoreError("copy.setcategories", setErr)
+		}
+	}
+	if emitEvent {
+		s.recordEWSEvent(EWSEvent{EventType: EWSEventCopied, FolderID: dst, ItemID: info.ID, OldFolderID: src, OldItemID: m.ID})
+	}
+	return info, nil
+}
+
+func (s *Store) appendCopiedItem(dst int64, m MessageInfo, raw []byte) (MessageInfo, error) {
 	postMeta, metaErr := s.MessagePostMeta(m.ID)
-	var info MessageInfo
 	if metaErr == nil && strings.HasPrefix(postMeta.MessageClass, "IPM.Post") {
-		info, err = s.AppendPost(dst, raw, m.InternalDate, m.Flags, PostMeta{
+		return s.AppendPost(dst, raw, m.InternalDate, m.Flags, PostMeta{
 			CreatorEmail: postMeta.Creator,
 			ConvTopic:    postMeta.ConvTopic,
 			ConvIndex:    postMeta.ConvIndex,
 			MessageClass: postMeta.MessageClass,
 		})
-	} else {
-		info, err = s.AppendMessage(dst, raw, m.InternalDate, m.Flags)
 	}
-	if err != nil {
-		return MessageInfo{}, err
-	}
-	if catErr == nil && len(cats) > 0 {
-		if setErr := s.SetCategories(info.ID, cats); setErr != nil {
-			s.logStoreError("copy.setcategories", setErr)
-		}
-	}
-	return info, nil
+	return s.appendWithOverlayCore(dst, raw, m.InternalDate, m.Flags, nil, false)
 }

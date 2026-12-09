@@ -214,6 +214,7 @@ func (s *Server) handleGetDelegate(w http.ResponseWriter, inner []byte, sess *se
 		s.soapFault(w, "ErrorInternalServerError", "an internal error occurred", err)
 		return
 	}
+	ds := readDelegateSettingsSafe(st)
 
 	var grants folderGrants
 	if req.IncludePermissions {
@@ -223,14 +224,22 @@ func (s *Server) handleGetDelegate(w http.ResponseWriter, inner []byte, sess *se
 		}
 	}
 
-	msgs := delegateMessages(delegates, requestedDelegates(req), grants, req.IncludePermissions)
+	msgs := delegateMessages(delegates, requestedDelegates(req), grants, req.IncludePermissions, ds.Flags)
 
 	writeResponse(w, getDelegateResponse{
 		ResponseClass:          "Success",
 		ResponseCode:           "NoError",
 		Messages:               msgs,
-		DeliverMeetingRequests: "DelegatesAndMe", // v1 default; routing scope is not modelled
+		DeliverMeetingRequests: ds.DeliverMeetingRequests,
 	})
+}
+
+func readDelegateSettingsSafe(st *objectstore.Store) objectstore.DelegateSettings {
+	ds, err := st.GetDelegateSettings()
+	if err != nil {
+		return objectstore.DelegateSettings{DeliverMeetingRequests: objectstore.DeliverDelegatesAndMe, Flags: map[string]objectstore.DelegateFlags{}}
+	}
+	return ds
 }
 
 // requestedDelegates reads the optional UserIds filter that narrows the result to
@@ -248,14 +257,19 @@ func requestedDelegates(req getDelegateRequest) []string {
 // delegateMessages renders one response message per delegate. A requested
 // delegate that is not on the list is reported per id, mirroring the
 // per-delegate result model.
-func delegateMessages(delegates, requested []string, grants folderGrants, includePermissions bool) []delegateUserResponseMessage {
+func delegateMessages(delegates, requested []string, grants folderGrants, includePermissions bool, flagMap map[string]objectstore.DelegateFlags) []delegateUserResponseMessage {
 	msgs := make([]delegateUserResponseMessage, 0, len(delegates))
 	found := make([]string, 0, len(requested))
 	for _, d := range delegates {
 		if len(requested) > 0 && !containsFold(requested, d) {
 			continue
 		}
-		du := &delegateUser{UserId: delegateUserId{PrimarySmtpAddress: d}}
+		fl := flagMap[strings.ToLower(strings.TrimSpace(d))]
+		du := &delegateUser{
+			UserId:                         delegateUserId{PrimarySmtpAddress: d},
+			ReceiveCopiesOfMeetingMessages: fl.ReceiveCopiesOfMeetingMessages,
+			ViewPrivateItems:               fl.ViewPrivateItems,
+		}
 		if includePermissions {
 			lv := grants.levelsFor(d)
 			du.DelegatePermissions = &lv
@@ -284,15 +298,17 @@ func delegateMessages(delegates, requested []string, grants folderGrants, includ
 // addDelegateRequest and updateDelegateRequest carry the delegates to add or
 // re-permission; removeDelegateRequest carries bare UserIds.
 type addDelegateRequest struct {
-	XMLName       xml.Name          `xml:"AddDelegate"`
-	Mailbox       delegateMailbox   `xml:"Mailbox"`
-	DelegateUsers []reqDelegateUser `xml:"DelegateUsers>DelegateUser"`
+	XMLName                xml.Name          `xml:"AddDelegate"`
+	Mailbox                delegateMailbox   `xml:"Mailbox"`
+	DelegateUsers          []reqDelegateUser `xml:"DelegateUsers>DelegateUser"`
+	DeliverMeetingRequests string            `xml:"DeliverMeetingRequests"`
 }
 
 type updateDelegateRequest struct {
-	XMLName       xml.Name          `xml:"UpdateDelegate"`
-	Mailbox       delegateMailbox   `xml:"Mailbox"`
-	DelegateUsers []reqDelegateUser `xml:"DelegateUsers>DelegateUser"`
+	XMLName                xml.Name          `xml:"UpdateDelegate"`
+	Mailbox                delegateMailbox   `xml:"Mailbox"`
+	DelegateUsers          []reqDelegateUser `xml:"DelegateUsers>DelegateUser"`
+	DeliverMeetingRequests string            `xml:"DeliverMeetingRequests"`
 }
 
 type removeDelegateRequest struct {
@@ -306,8 +322,10 @@ type removeDelegateRequest struct {
 // present level (including None) is written. An entirely absent DelegatePermissions
 // block (nil) touches no folder.
 type reqDelegateUser struct {
-	UserId              delegateReqUserId    `xml:"UserId"`
-	DelegatePermissions *delegatePermissions `xml:"DelegatePermissions"`
+	UserId                         delegateReqUserId    `xml:"UserId"`
+	DelegatePermissions            *delegatePermissions `xml:"DelegatePermissions"`
+	ReceiveCopiesOfMeetingMessages *bool                `xml:"ReceiveCopiesOfMeetingMessages"`
+	ViewPrivateItems               *bool                `xml:"ViewPrivateItems"`
 }
 
 // --- mutation response (a per-delegate result list; no DeliverMeetingRequests) ---
@@ -446,6 +464,10 @@ func (s *Server) handleAddDelegate(w http.ResponseWriter, inner []byte, sess *se
 		s.soapFault(w, "ErrorInvalidRequest", "AddDelegate: invalid request", err)
 		return
 	}
+	if !validOptionalDeliverScope(req.DeliverMeetingRequests) {
+		s.soapFault(w, "ErrorInvalidRequest", "AddDelegate: invalid DeliverMeetingRequests", nil)
+		return
+	}
 	if !s.isOwnMailbox(sess, req.Mailbox.EmailAddress) {
 		writeSOAPFault(w, "ErrorAccessDenied", "AddDelegate: managing another mailbox's delegates is not supported")
 		return
@@ -474,6 +496,10 @@ func (s *Server) handleAddDelegate(w http.ResponseWriter, inner []byte, sess *se
 		return cur
 	})
 	if err != nil {
+		s.soapFault(w, "ErrorInternalServerError", "an internal error occurred", err)
+		return
+	}
+	if err := saveDelegateFlagsAndScope(st, req.DeliverMeetingRequests, req.DelegateUsers, added); err != nil {
 		s.soapFault(w, "ErrorInternalServerError", "an internal error occurred", err)
 		return
 	}
@@ -561,6 +587,12 @@ func (s *Server) handleRemoveDelegate(w http.ResponseWriter, inner []byte, sess 
 		s.soapFault(w, "ErrorInternalServerError", "an internal error occurred", err)
 		return
 	}
+	if len(removed) > 0 {
+		if dsErr := removeDelegateFlags(st, removed); dsErr != nil {
+			s.soapFault(w, "ErrorInternalServerError", "an internal error occurred", dsErr)
+			return
+		}
+	}
 	writeDelegateMutationResponse(w, "RemoveDelegateResponse", msgs)
 }
 
@@ -610,6 +642,10 @@ func (s *Server) handleUpdateDelegate(w http.ResponseWriter, inner []byte, sess 
 		s.soapFault(w, "ErrorInvalidRequest", "UpdateDelegate: invalid request", err)
 		return
 	}
+	if !validOptionalDeliverScope(req.DeliverMeetingRequests) {
+		s.soapFault(w, "ErrorInvalidRequest", "UpdateDelegate: invalid DeliverMeetingRequests", nil)
+		return
+	}
 	if !s.isOwnMailbox(sess, req.Mailbox.EmailAddress) {
 		writeSOAPFault(w, "ErrorAccessDenied", "UpdateDelegate: managing another mailbox's delegates is not supported")
 		return
@@ -626,8 +662,19 @@ func (s *Server) handleUpdateDelegate(w http.ResponseWriter, inner []byte, sess 
 		return
 	}
 
-	msgs := make([]delegateWriteMessage, 0, len(req.DelegateUsers))
-	for _, du := range req.DelegateUsers {
+	msgs, updatedAddrs := s.applyUpdateDelegateUsers(st, list, req.DelegateUsers)
+	if err := saveDelegateFlagsAndScope(st, req.DeliverMeetingRequests, req.DelegateUsers, updatedAddrs); err != nil {
+		s.soapFault(w, "ErrorInternalServerError", "an internal error occurred", err)
+		return
+	}
+	writeDelegateMutationResponse(w, "UpdateDelegateResponse", msgs)
+}
+
+func (s *Server) applyUpdateDelegateUsers(st *objectstore.Store, list []string, users []reqDelegateUser) ([]delegateWriteMessage, []string) {
+	msgs := make([]delegateWriteMessage, 0, len(users))
+	var updatedAddrs []string
+	for i := range users {
+		du := users[i]
 		addr := du.UserId.PrimarySmtpAddress
 		switch {
 		case addr == "":
@@ -641,7 +688,92 @@ func (s *Server) handleUpdateDelegate(w http.ResponseWriter, inner []byte, sess 
 			msgs = append(msgs, s.delegateWriteFailed(addr, err))
 			continue
 		}
+		updatedAddrs = append(updatedAddrs, addr)
 		msgs = append(msgs, delegateOK(addr))
 	}
-	writeDelegateMutationResponse(w, "UpdateDelegateResponse", msgs)
+	return msgs, updatedAddrs
+}
+
+func validOptionalDeliverScope(scope string) bool {
+	trimmed := strings.TrimSpace(scope)
+	return trimmed == "" || objectstore.ValidDeliverMeetingRequests(trimmed)
+}
+
+func saveDelegateFlagsAndScope(st *objectstore.Store, scope string, users []reqDelegateUser, allowedAddrs []string) error {
+	trimmedScope := strings.TrimSpace(scope)
+	if trimmedScope == "" && !hasDelegateFlagUpdate(users, allowedAddrs) {
+		return nil
+	}
+	return st.UpdateDelegateSettings(func(ds *objectstore.DelegateSettings) {
+		if trimmedScope != "" {
+			ds.DeliverMeetingRequests = trimmedScope
+		}
+		applyReqDelegateFlags(ds, users, allowedAddrs)
+	})
+}
+
+func hasDelegateFlagUpdate(users []reqDelegateUser, allowedAddrs []string) bool {
+	for i := range users {
+		u := users[i]
+		if !containsFold(allowedAddrs, u.UserId.PrimarySmtpAddress) {
+			continue
+		}
+		if u.ReceiveCopiesOfMeetingMessages != nil || u.ViewPrivateItems != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func applyReqDelegateFlags(ds *objectstore.DelegateSettings, users []reqDelegateUser, allowedAddrs []string) {
+	for i := range users {
+		u := users[i]
+		addr := strings.TrimSpace(u.UserId.PrimarySmtpAddress)
+		if !containsFold(allowedAddrs, addr) {
+			continue
+		}
+		key := strings.ToLower(addr)
+		cur := ds.Flags[key]
+		if u.ReceiveCopiesOfMeetingMessages != nil {
+			cur.ReceiveCopiesOfMeetingMessages = *u.ReceiveCopiesOfMeetingMessages
+		}
+		if u.ViewPrivateItems != nil {
+			cur.ViewPrivateItems = *u.ViewPrivateItems
+		}
+		ds.Flags[key] = cur
+	}
+}
+
+func removeDelegateFlags(st *objectstore.Store, removed []string) error {
+	return st.UpdateDelegateSettings(func(ds *objectstore.DelegateSettings) {
+		for i := range removed {
+			delete(ds.Flags, strings.ToLower(strings.TrimSpace(removed[i])))
+		}
+	})
+}
+
+func canViewPrivateInMailbox(st *objectstore.Store, user string, isOwn bool) bool {
+	if isOwn || st == nil {
+		return true
+	}
+	allowed, err := st.DelegateCanViewPrivate(user)
+	return err == nil && allowed
+}
+
+func isPrivateMessage(st *objectstore.Store, msgID int64) bool {
+	if msgID <= 0 || st == nil {
+		return false
+	}
+	props, err := st.GetMessageProperties(msgID, mapi.PrSensitivity)
+	return err == nil && longProp(props, mapi.PrSensitivity) >= 2
+}
+
+func checkPrivateItemAccess(st *objectstore.Store, mailbox, user string, msgID int64) string {
+	if mailbox == publicMailboxToken || canViewPrivateInMailbox(st, user, false) {
+		return ""
+	}
+	if isPrivateMessage(st, msgID) {
+		return "ErrorAccessDenied"
+	}
+	return ""
 }

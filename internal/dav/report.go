@@ -164,7 +164,7 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request, caller, ma
 		return
 	}
 	defer s.closeStore(target.st)
-	s.dispatchReport(w, target, req)
+	s.dispatchReport(w, caller, target, req)
 }
 
 // reportTarget is the collection a member-level REPORT runs against.
@@ -239,37 +239,38 @@ func (s *Server) openReportCollection(w http.ResponseWriter, r *http.Request, ma
 }
 
 // dispatchReport runs the member-level report the request body names.
-func (s *Server) dispatchReport(w http.ResponseWriter, t reportTarget, req reportReq) {
+func (s *Server) dispatchReport(w http.ResponseWriter, caller string, t reportTarget, req reportReq) {
+	allowPriv := canViewDAVPrivate(t.st, t.user, caller)
 	switch req.XMLName.Local {
 	case "addressbook-multiget":
-		s.reportMultiget(w, t.st, t.fid, req.Hrefs, req.AddrData)
+		s.reportMultiget(w, t.st, t.fid, req.Hrefs, req.AddrData, allowPriv)
 	case "addressbook-query":
-		s.reportQueryOrSync(w, t.st, t.user, t.coll, t.fid, 0, false, req.Filter, req.AddrData)
+		s.reportQueryOrSync(w, t.st, t.user, t.coll, t.fid, 0, false, req.Filter, req.AddrData, allowPriv)
 	case "calendar-multiget":
-		s.reportCalMultiget(w, t.st, t.fid, req.Hrefs, req.CalData)
+		s.reportCalMultiget(w, t.st, t.fid, req.Hrefs, req.CalData, allowPriv)
 	case "calendar-query":
-		s.reportCalQueryOrSync(w, t.st, t.user, t.coll, t.fid, 0, false, req.Filter, req.CalData)
+		s.reportCalQueryOrSync(w, t.st, t.user, t.coll, t.fid, 0, false, req.Filter, req.CalData, allowPriv)
 	case "free-busy-query":
 		s.handleFreeBusy(w, t.st, t.fid, req.TimeRange)
 	case "sync-collection":
-		s.reportSync(w, t, parseSyncToken(req.SyncToken))
+		s.reportSync(w, t, parseSyncToken(req.SyncToken), allowPriv)
 	default:
 		http.Error(w, "unsupported report", http.StatusForbidden)
 	}
 }
 
 // reportSync runs sync-collection against whichever collection kind the path named.
-func (s *Server) reportSync(w http.ResponseWriter, t reportTarget, since uint64) {
+func (s *Server) reportSync(w http.ResponseWriter, t reportTarget, since uint64, allowPriv bool) {
 	if t.isCal {
-		s.reportCalQueryOrSync(w, t.st, t.user, t.coll, t.fid, since, true, nil, nil)
+		s.reportCalQueryOrSync(w, t.st, t.user, t.coll, t.fid, since, true, nil, nil, allowPriv)
 		return
 	}
-	s.reportQueryOrSync(w, t.st, t.user, t.coll, t.fid, since, true, nil, nil)
+	s.reportQueryOrSync(w, t.st, t.user, t.coll, t.fid, since, true, nil, nil, allowPriv)
 }
 
 // reportMultiget returns address-data for each requested href, with a 404 status
 // for any href that no longer resolves.
-func (s *Server) reportMultiget(w http.ResponseWriter, st *objectstore.Store, fid int64, hrefs []string, ad *addrDataReq) {
+func (s *Server) reportMultiget(w http.ResponseWriter, st *objectstore.Store, fid int64, hrefs []string, ad *addrDataReq, allowPriv bool) {
 	ms := &multistatus{}
 	for _, h := range hrefs {
 		name := path.Base(strings.TrimRight(h, "/"))
@@ -285,7 +286,7 @@ func (s *Server) reportMultiget(w http.ResponseWriter, st *objectstore.Store, fi
 			s.davError(w, err, http.StatusInternalServerError)
 			return
 		}
-		if !found {
+		if !found || (!allowPriv && isDAVPrivateObject(st, obj.ID)) {
 			ms.Responses = append(ms.Responses, msResponse{Href: h, Status: statusNotFound})
 			continue
 		}
@@ -304,17 +305,16 @@ func (s *Server) reportMultiget(w http.ResponseWriter, st *objectstore.Store, fi
 // are returned, the response carries a fresh sync-token, and members removed
 // since the token are reported as 404 tombstones (RFC 6578). An addressbook-query
 // applies the request's prop-filter/text-match against each member (RFC 6352 §8.6).
-func (s *Server) reportQueryOrSync(w http.ResponseWriter, st *objectstore.Store, user, coll string, fid int64, sinceToken uint64, sync bool, filt *filter, ad *addrDataReq) {
+func (s *Server) reportQueryOrSync(w http.ResponseWriter, st *objectstore.Store, user, coll string, fid int64, sinceToken uint64, sync bool, filt *filter, ad *addrDataReq, allowPriv bool) {
 	objs, err := st.ListFolderObjects(fid)
 	if err != nil {
 		s.davError(w, err, http.StatusInternalServerError)
 		return
 	}
 	ms := &multistatus{}
-	for _, o := range objs {
-		if sync && o.ChangeNumber <= sinceToken {
-			continue
-		}
+	filtered := filterReportObjects(st, objs, sinceToken, sync, allowPriv)
+	for i := range filtered {
+		o := filtered[i]
 		data, err := addressData(st, o.ID)
 		if err != nil {
 			s.davError(w, err, http.StatusInternalServerError)
@@ -436,7 +436,7 @@ func addressDataResponse(href string, cn uint64, data string) msResponse {
 
 // reportCalMultiget returns calendar-data for each requested href, mirroring
 // reportMultiget for the Calendar folder.
-func (s *Server) reportCalMultiget(w http.ResponseWriter, st *objectstore.Store, fid int64, hrefs []string, cd *calDataReq) {
+func (s *Server) reportCalMultiget(w http.ResponseWriter, st *objectstore.Store, fid int64, hrefs []string, cd *calDataReq, allowPriv bool) {
 	ms := &multistatus{}
 	for _, h := range hrefs {
 		name := path.Base(strings.TrimRight(h, "/"))
@@ -452,7 +452,7 @@ func (s *Server) reportCalMultiget(w http.ResponseWriter, st *objectstore.Store,
 			s.davError(w, err, http.StatusInternalServerError)
 			return
 		}
-		if !found {
+		if !found || (!allowPriv && isDAVPrivateObject(st, obj.ID)) {
 			ms.Responses = append(ms.Responses, msResponse{Href: h, Status: statusNotFound})
 			continue
 		}
@@ -466,24 +466,16 @@ func (s *Server) reportCalMultiget(w http.ResponseWriter, st *objectstore.Store,
 	s.writeMultistatus(w, ms)
 }
 
-// reportCalQueryOrSync returns calendar-data for the Calendar folder's members,
-// mirroring reportQueryOrSync. A calendar-query applies the request's
-// comp-filter/prop-filter/time-range against each member (RFC 4791 §9.7); for
-// sync-collection, members removed since the client's token are reported as 404
-// tombstones (RFC 6578). The request's calendar-data directives (expand /
-// limit-recurrence-set / limit-freebusy-set, RFC 4791 §9.6) shape each member's
-// returned data; the filter still matches against the master span.
-func (s *Server) reportCalQueryOrSync(w http.ResponseWriter, st *objectstore.Store, user, coll string, fid int64, sinceToken uint64, sync bool, filt *filter, cd *calDataReq) {
+func (s *Server) reportCalQueryOrSync(w http.ResponseWriter, st *objectstore.Store, user, coll string, fid int64, sinceToken uint64, sync bool, filt *filter, cd *calDataReq, allowPriv bool) {
 	objs, err := calQueryObjects(st, fid, sync, filt)
 	if err != nil {
 		s.davError(w, err, http.StatusInternalServerError)
 		return
 	}
 	ms := &multistatus{}
-	for _, o := range objs {
-		if sync && o.ChangeNumber <= sinceToken {
-			continue
-		}
+	filtered := filterReportObjects(st, objs, sinceToken, sync, allowPriv)
+	for i := range filtered {
+		o := filtered[i]
 		name := objectName(st, o.ID, ".ics")
 		data, err := calendarObjectData(st, fid, o.ID, name)
 		if err != nil {
@@ -509,7 +501,20 @@ func (s *Server) reportCalQueryOrSync(w http.ResponseWriter, st *objectstore.Sto
 	s.writeMultistatus(w, ms)
 }
 
-// calendarData exports a stored appointment to its iCalendar text.
+func filterReportObjects(st *objectstore.Store, objs []objectstore.FolderObject, sinceToken uint64, sync, allowPriv bool) []objectstore.FolderObject {
+	out := make([]objectstore.FolderObject, 0, len(objs))
+	for i := range objs {
+		o := objs[i]
+		if sync && o.ChangeNumber <= sinceToken {
+			continue
+		}
+		if !allowPriv && isDAVPrivateObject(st, o.ID) {
+			continue
+		}
+		out = append(out, o)
+	}
+	return out
+}
 func calendarData(st *objectstore.Store, id int64) (string, error) {
 	msg, err := st.OpenMessage(id)
 	if err != nil {

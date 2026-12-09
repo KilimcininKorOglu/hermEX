@@ -567,7 +567,7 @@ func (l itemListing) contacts(fid int64) findItemResponseMessage {
 	opts := itemSummaryOpts{fields: l.fields, mime: l.mime, photo: l.photo}
 	var rows []contactRow
 	for _, o := range objs {
-		if !kept(keep, o.ID) {
+		if !l.keepsItem(fid, o.ID, nil, keep) {
 			continue
 		}
 		key, c, dl, ok := contactSummary(l.st, fid, o.ID, l.idMailbox, opts)
@@ -592,6 +592,6 @@ func (l itemListing) contacts(fid int64) findItemResponseMessage {
 	return findItemFound(&findItemRoot{
 		TotalItemsInView:        len(rows),
 		IncludesLastItemInRange: true,
-		Items:                   it,
+		Items:                   &it,
 	})
 }

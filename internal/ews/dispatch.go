@@ -120,4 +120,9 @@ var ewsOperations = map[string]func(*Server, http.ResponseWriter, []byte, *sessi
 	"GetHoldOnMailboxes":              (*Server).handleGetHoldOnMailboxes,
 	"GetNonIndexableItemStatistics":   (*Server).handleGetNonIndexableItemStatistics,
 	"GetNonIndexableItemDetails":      (*Server).handleGetNonIndexableItemDetails,
+	"ExportItems":                     (*Server).handleExportItems,
+	"UploadItems":                     (*Server).handleUploadItems,
+	"SetUserPhoto":                    (*Server).handleSetUserPhoto,
+	"GetReminders":                    (*Server).handleGetReminders,
+	"PerformReminderAction":           (*Server).handlePerformReminderAction,
 }

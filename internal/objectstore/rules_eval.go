@@ -759,13 +759,18 @@ func (s *Store) copyMessage(src int64, uid uint32, dst int64) error {
 // source. It returns the destination copy's info, whose UID is the new
 // per-folder server id.
 func (s *Store) MoveMessage(src int64, uid uint32, dst int64) (MessageInfo, error) {
-	info, err := s.CopyMessage(src, uid, dst)
+	srcInfo, err := s.MessageByUID(src, uid)
 	if err != nil {
 		return MessageInfo{}, err
 	}
-	if err := s.DeleteMessage(src, uid); err != nil {
+	info, err := s.copyMessageWithEvent(src, uid, dst, false)
+	if err != nil {
 		return MessageInfo{}, err
 	}
+	if err := s.deleteMessageWithEvent(src, uid, false); err != nil {
+		return MessageInfo{}, err
+	}
+	s.recordEWSEvent(EWSEvent{EventType: EWSEventMoved, FolderID: dst, ItemID: info.ID, OldFolderID: src, OldItemID: srcInfo.ID})
 	return info, nil
 }
 

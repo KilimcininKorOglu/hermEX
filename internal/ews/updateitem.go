@@ -23,6 +23,7 @@ type updateItemRequest struct {
 	// transmit it. A client that composes by creating a draft and then updating
 	// it sends through this attribute and never calls SendItem at all.
 	MessageDisposition string `xml:"MessageDisposition,attr"`
+	ConflictResolution string `xml:"ConflictResolution,attr"`
 	// SuppressReadReceipts stops the read receipt that marking a message read
 	// otherwise sends ([MS-OXWSCORE] 3.1.4.9.3.1).
 	SuppressReadReceipts bool `xml:"SuppressReadReceipts,attr"`
@@ -39,8 +40,9 @@ type itemChangeReq struct {
 	// Occurrence names the item as one occurrence of a series by its master and
 	// index, in place of an ItemId.
 	Occurrence *struct {
-		MasterID string `xml:"RecurringMasterId,attr"`
-		Index    int    `xml:"InstanceIndex,attr"`
+		MasterID  string `xml:"RecurringMasterId,attr"`
+		ChangeKey string `xml:"ChangeKey,attr"`
+		Index     int    `xml:"InstanceIndex,attr"`
 	} `xml:"OccurrenceItemId"`
 	Updates struct {
 		SetFields    []setItemField    `xml:"SetItemField"`
@@ -86,17 +88,29 @@ type deleteItemField struct {
 type updateMessageFields struct {
 	MimeContent *oxews.MimeContent `xml:"MimeContent"`
 	Subject     string             `xml:"Subject"`
+	Sensitivity string             `xml:"Sensitivity"`
 	Body        struct {
 		Type    string `xml:"BodyType,attr"`
 		Content string `xml:",chardata"`
 	} `xml:"Body"`
-	ToRecipients  mailboxList              `xml:"ToRecipients"`
-	CcRecipients  mailboxList              `xml:"CcRecipients"`
-	BccRecipients mailboxList              `xml:"BccRecipients"`
-	IsRead        string                   `xml:"IsRead"`
-	PolicyTag     *oxews.RetentionTagType  `xml:"PolicyTag"`
-	ArchiveTag    *oxews.RetentionTagType  `xml:"ArchiveTag"`
-	Extended      []oxews.ExtendedProperty `xml:"ExtendedProperty"`
+	Categories struct {
+		String []string `xml:"String"`
+	} `xml:"Categories"`
+	Importance                 string                   `xml:"Importance"`
+	ReminderDueBy              string                   `xml:"ReminderDueBy"`
+	ReminderIsSet              string                   `xml:"ReminderIsSet"`
+	ReminderNextTime           string                   `xml:"ReminderNextTime"`
+	ReminderMinutes            *int                     `xml:"ReminderMinutesBeforeStart"`
+	Flag                       *updateFlag              `xml:"Flag"`
+	ToRecipients               mailboxList              `xml:"ToRecipients"`
+	CcRecipients               mailboxList              `xml:"CcRecipients"`
+	BccRecipients              mailboxList              `xml:"BccRecipients"`
+	IsReadReceiptRequested     string                   `xml:"IsReadReceiptRequested"`
+	IsDeliveryReceiptRequested string                   `xml:"IsDeliveryReceiptRequested"`
+	IsRead                     string                   `xml:"IsRead"`
+	PolicyTag                  *oxews.RetentionTagType  `xml:"PolicyTag"`
+	ArchiveTag                 *oxews.RetentionTagType  `xml:"ArchiveTag"`
+	Extended                   []oxews.ExtendedProperty `xml:"ExtendedProperty"`
 }
 
 // The item fields UpdateItem writes. A field outside this set is refused rather
@@ -144,7 +158,8 @@ func (s *Server) handleUpdateItem(w http.ResponseWriter, inner []byte, sess *ses
 	if disp == "" {
 		disp = "SaveOnly"
 	}
-	if disp != "SaveOnly" && disp != "SendOnly" && disp != "SendAndSaveCopy" {
+	resolution, okRes := validConflictResolution(req.ConflictResolution)
+	if !okRes || (disp != "SaveOnly" && disp != "SendOnly" && disp != "SendAndSaveCopy") {
 		writeResponse(w, updateItemResponse{Messages: []itemResponseMessage{itemError("ErrorInvalidRequest")}})
 		return
 	}
@@ -160,19 +175,16 @@ func (s *Server) handleUpdateItem(w http.ResponseWriter, inner []byte, sess *ses
 				continue
 			}
 			ch.ItemID.ID = token
+			ch.ItemID.ChangeKey = ch.Occurrence.ChangeKey
 		}
-		msgs = append(msgs, s.updateOne(cache, sess, ch, updateOptions{disp: disp, suppress: req.SuppressReadReceipts, send: req.SendMeetingInvitationsOrCancellations}))
+		msgs = append(msgs, s.updateOne(cache, sess, ch, updateOptions{disp: disp, resolution: resolution, suppress: req.SuppressReadReceipts, send: req.SendMeetingInvitationsOrCancellations}))
 	}
 	writeResponse(w, updateItemResponse{Messages: msgs})
 }
 
-// updateOptions are the request attributes an ItemChange is applied under: disp is
-// the MessageDisposition, which decides whether the updated message is also
-// transmitted; suppress stops the read receipt marking it read would send; send
-// decides whether an edited meeting goes to its attendees.
 type updateOptions struct {
-	disp, send string
-	suppress   bool
+	disp, send, resolution string
+	suppress               bool
 }
 
 func openItemWithPublicPolicy(cache *storeCache, sess *session, id oxews.ItemID, isEdit bool) (*objectstore.Store, string) {
@@ -232,10 +244,12 @@ func (s *Server) updateOne(cache *storeCache, sess *session, ch itemChangeReq, o
 	if err != nil {
 		return itemError("ErrorInvalidRequest")
 	}
-	// The id self-encodes its mailbox; a delegated item is gated on edit access.
 	st, code := openItemWithPublicPolicy(cache, sess, id, true)
 	if code != "" {
 		return itemError(code)
+	}
+	if ckErr := checkChangeKey(st, id.MessageID, ch.ItemID.ChangeKey, o.resolution); ckErr != "" {
+		return itemError(ckErr)
 	}
 	if id.UID == 0 {
 		return s.updateObjectItem(st, id, ch, o.send, sess.user)
@@ -266,6 +280,9 @@ func (s *Server) updateMessage(cache *storeCache, sess *session, st *objectstore
 	// then set on the message that survives.
 	id, newID, code := rewriteMessageOrMime(st, id, ch, ext)
 	if code != "" {
+		return itemError(code)
+	}
+	if code := applyMessageMetadata(st, id.MessageID, ch); code != "" {
 		return itemError(code)
 	}
 	if err := s.updateReadFlag(st, sess, id, ch.Updates.SetFields, suppress); err != nil {
@@ -300,8 +317,8 @@ func rewriteMessageOrMime(st *objectstore.Store, id oxews.ItemID, ch itemChangeR
 		id.MessageID, id.UID = info.ID, info.UID
 		return id, oxews.EncodeItemID(id), ""
 	}
-	if hasContentUpdate(ch.Updates.SetFields) || len(ch.Updates.AppendFields) > 0 || !ext.empty() {
-		info, err := rewriteItem(st, id, ch.Updates.SetFields, ch.Updates.AppendFields, ext)
+	if hasContentUpdate(ch.Updates.SetFields) || isMessageContentAppend(ch.Updates.AppendFields) || isMessageContentDelete(ch.Updates.DeleteFields) || !ext.empty() {
+		info, err := rewriteItem(st, id, ch, ext)
 		if err != nil {
 			return id, "", "ErrorItemNotFound"
 		}
@@ -314,26 +331,17 @@ func rewriteMessageOrMime(st *objectstore.Store, id oxews.ItemID, ch itemChangeR
 // checkedChange refuses an ItemChange naming a field the handler does not write
 // and reads its extended-property updates.
 func checkedChange(st *objectstore.Store, ch itemChangeReq) (extUpdate, string) {
-	if !everyFieldIsWritten(ch.Updates.SetFields) {
-		return extUpdate{}, "ErrorInvalidPropertySet"
+	if code := validateMessageChange(ch); code != "" {
+		return extUpdate{}, code
 	}
-	for _, af := range ch.Updates.AppendFields {
-		if af.FieldURI.URI != fieldBody {
-			return extUpdate{}, "ErrorInvalidPropertyAppend"
+	var extCh itemChangeReq
+	extCh.Updates.SetFields = ch.Updates.SetFields
+	for i := range ch.Updates.DeleteFields {
+		if ch.Updates.DeleteFields[i].Extended != nil {
+			extCh.Updates.DeleteFields = append(extCh.Updates.DeleteFields, ch.Updates.DeleteFields[i])
 		}
 	}
-	return extendedUpdate(st, ch)
-}
-
-// everyFieldIsWritten reports whether the handler writes every field named.
-func everyFieldIsWritten(fields []setItemField) bool {
-	for _, sf := range fields {
-		if sf.Extended == nil && !rewritesContent(sf.FieldURI.URI) &&
-			sf.FieldURI.URI != fieldIsRead && sf.FieldURI.URI != fieldPolicyTag && sf.FieldURI.URI != fieldArchiveTag {
-			return false
-		}
-	}
-	return true
+	return extendedUpdate(st, extCh)
 }
 
 // sends reports whether a disposition transmits the message.
@@ -398,17 +406,20 @@ func applyReadFlag(st *objectstore.Store, id oxews.ItemID, fields []setItemField
 // class. The message is then indexed again under a new uid, because an IMAP
 // client treats a uid's content as immutable and would otherwise keep serving
 // the old subject and body; the new uid reaches the client in the response.
-func rewriteItem(st *objectstore.Store, id oxews.ItemID, fields, appends []setItemField, ext extUpdate) (objectstore.MessageInfo, error) {
+func rewriteItem(st *objectstore.Store, id oxews.ItemID, ch itemChangeReq, ext extUpdate) (objectstore.MessageInfo, error) {
 	msg, err := st.OpenMessage(id.MessageID)
 	if err != nil {
 		return objectstore.MessageInfo{}, err
 	}
 	stored := slices.Clone(msg.Props)
-	for _, sf := range fields {
-		applyField(msg, sf)
+	for i := range ch.Updates.SetFields {
+		applyField(msg, ch.Updates.SetFields[i])
 	}
-	for _, af := range appends {
-		appendMessageBody(msg, af.Message.Body.Type, af.Message.Body.Content)
+	for i := range ch.Updates.AppendFields {
+		applyAppendField(msg, ch.Updates.AppendFields[i])
+	}
+	for i := range ch.Updates.DeleteFields {
+		applyDeleteContentField(msg, ch.Updates.DeleteFields[i])
 	}
 	ext.apply(&msg.Props)
 	oxcmail.EnsureMessageID(&msg.Props)
@@ -416,12 +427,65 @@ func rewriteItem(st *objectstore.Store, id oxews.ItemID, fields, appends []setIt
 	if err := st.ModifyMessageProperties(id.MessageID, set, removed...); err != nil {
 		return objectstore.MessageInfo{}, err
 	}
-	if namesRecipients(fields) {
+	if namesAnyRecipients(ch) {
 		if err := st.ReplaceRecipients(id.MessageID, msg.Recipients); err != nil {
 			return objectstore.MessageInfo{}, err
 		}
 	}
 	return st.ReindexMessage(id.MessageID)
+}
+
+func namesAnyRecipients(ch itemChangeReq) bool {
+	for i := range ch.Updates.SetFields {
+		if isRecipientURI(ch.Updates.SetFields[i].FieldURI.URI) {
+			return true
+		}
+	}
+	for i := range ch.Updates.AppendFields {
+		if isRecipientURI(ch.Updates.AppendFields[i].FieldURI.URI) {
+			return true
+		}
+	}
+	for i := range ch.Updates.DeleteFields {
+		if ch.Updates.DeleteFields[i].Extended == nil && isRecipientURI(ch.Updates.DeleteFields[i].FieldURI.URI) {
+			return true
+		}
+	}
+	return false
+}
+
+func isRecipientURI(uri string) bool {
+	return uri == fieldTo || uri == fieldCc || uri == fieldBcc
+}
+
+func applyAppendField(msg *oxcmail.Message, af setItemField) {
+	switch af.FieldURI.URI {
+	case fieldBody:
+		appendMessageBody(msg, af.Message.Body.Type, af.Message.Body.Content)
+	case fieldTo:
+		appendRecipients(msg, mapi.RecipTo, af.Message.ToRecipients)
+	case fieldCc:
+		appendRecipients(msg, mapi.RecipCc, af.Message.CcRecipients)
+	case fieldBcc:
+		appendRecipients(msg, mapi.RecipBcc, af.Message.BccRecipients)
+	}
+}
+
+func applyDeleteContentField(msg *oxcmail.Message, df deleteItemField) {
+	if df.Extended != nil {
+		return
+	}
+	switch df.FieldURI.URI {
+	case fieldBody:
+		msg.Props.Remove(mapi.PrBody)
+		msg.Props.Remove(mapi.PrHTML)
+	case fieldTo:
+		deleteRecipients(msg, mapi.RecipTo)
+	case fieldCc:
+		deleteRecipients(msg, mapi.RecipCc)
+	case fieldBcc:
+		deleteRecipients(msg, mapi.RecipBcc)
+	}
 }
 
 // changedProps compares a message's properties before and after the updates:
@@ -439,17 +503,6 @@ func changedProps(before, after mapi.PropertyValues) (set mapi.PropertyValues, r
 		}
 	}
 	return set, removed
-}
-
-// namesRecipients reports whether an update replaces a recipient class.
-func namesRecipients(fields []setItemField) bool {
-	for _, sf := range fields {
-		switch sf.FieldURI.URI {
-		case fieldTo, fieldCc, fieldBcc:
-			return true
-		}
-	}
-	return false
 }
 
 // applyField writes one update onto the stored message.
@@ -735,6 +788,10 @@ func checkMoveCopySource(cache *storeCache, sess *session, dest moveCopyDest, id
 	if srcOwn {
 		return srcSt, checkItemFolder(srcSt, id)
 	}
+	return checkDelegatedMoveCopySource(cache, sess, srcSt, id, remove)
+}
+
+func checkDelegatedMoveCopySource(cache *storeCache, sess *session, srcSt *objectstore.Store, id oxews.ItemID, remove bool) (*objectstore.Store, string) {
 	if remove && id.Mailbox == publicMailboxToken {
 		_, code := openItemWithPublicPolicy(cache, sess, id, false)
 		return srcSt, code
@@ -743,7 +800,13 @@ func checkMoveCopySource(cache *storeCache, sess *session, dest moveCopyDest, id
 	if remove {
 		need = mapi.FrightsDeleteAny
 	}
-	return srcSt, checkItemAccess(srcSt, id, sess.user, need)
+	if code := checkItemAccess(srcSt, id, sess.user, need); code != "" {
+		return srcSt, code
+	}
+	if pCode := checkPrivateItemAccess(srcSt, id.Mailbox, sess.user, id.MessageID); pCode != "" {
+		return srcSt, pCode
+	}
+	return srcSt, ""
 }
 
 // applyMoveCopy performs the move or copy. A soft-deleted source item (recovered

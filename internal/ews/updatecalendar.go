@@ -1,6 +1,7 @@
 package ews
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
@@ -26,18 +27,33 @@ const (
 // calendarFields is the set of fields a calendar item update writes.
 var calendarFields = map[string]bool{
 	fieldSubject: true, fieldBody: true, fieldMime: true, fieldReminderSet: true, fieldReminderMinutes: true,
-	fieldStart: true, fieldEnd: true, fieldLocation: true, fieldBusyStatus: true, fieldAllDay: true,
+	fieldReminderDueBy: true, fieldReminderNextTime: true, fieldCategories: true, fieldImportance: true,
+	fieldSensitivity: true, fieldStart: true, fieldEnd: true, fieldLocation: true, fieldBusyStatus: true,
+	fieldAllDay: true,
+}
+
+var calendarAppendFields = map[string]bool{
+	fieldBody: true, fieldCategories: true, fieldCalRequiredAttendees: true, fieldCalOptionalAttendees: true,
+}
+
+var calendarDeleteFields = map[string]bool{
+	fieldBody: true, fieldLocation: true, fieldCategories: true, fieldReminderMinutes: true,
+	fieldReminderDueBy: true, fieldReminderNextTime: true, fieldImportance: true, fieldSensitivity: true,
 }
 
 // calendarEdit is one UpdateItem ItemChange on a stored appointment.
 type calendarEdit struct {
-	st     *objectstore.Store
-	id     oxews.ItemID
-	msg    *oxcmail.Message
-	item   createCalendarItem // the fields the change sets, merged
-	named  map[string]bool    // the FieldURIs the change sets
-	send   string             // SendMeetingInvitationsOrCancellations
-	caller string
+	st         *objectstore.Store
+	id         oxews.ItemID
+	msg        *oxcmail.Message
+	item       createCalendarItem // the fields the change sets, merged
+	named      map[string]bool    // the FieldURIs the change sets
+	appended   map[string]bool    // the FieldURIs appended to
+	appendItem createCalendarItem // appended field payloads
+	deleted    map[string]bool    // the FieldURIs deleted
+	ext        extUpdate
+	send       string // SendMeetingInvitationsOrCancellations
+	caller     string
 }
 
 // updateCalendarItem applies one ItemChange to a stored appointment or one
@@ -71,19 +87,118 @@ func (s *Server) updateCalendarItem(st *objectstore.Store, id oxews.ItemID, ch i
 // newCalendarEdit reads an ItemChange on a stored appointment, refusing a field it
 // does not write and an item that is not an appointment.
 func newCalendarEdit(st *objectstore.Store, id oxews.ItemID, msg *oxcmail.Message, ch itemChangeReq) (calendarEdit, string) {
-	if !isAppointment(itemClass(msg.Props)) || len(ch.Updates.DeleteFields) > 0 {
+	if !isAppointment(itemClass(msg.Props)) {
 		return calendarEdit{}, "ErrorInvalidPropertySet"
 	}
-	e := calendarEdit{st: st, id: id, msg: msg, named: map[string]bool{}}
-	for _, sf := range ch.Updates.SetFields {
+	e := calendarEdit{
+		st:       st,
+		id:       id,
+		msg:      msg,
+		named:    map[string]bool{},
+		appended: map[string]bool{},
+		deleted:  map[string]bool{},
+	}
+	if code := e.collectCalendarSetsAndAppends(ch); code != "" {
+		return calendarEdit{}, code
+	}
+	if code := e.collectCalendarDeletesAndExt(st, ch); code != "" {
+		return calendarEdit{}, code
+	}
+	return e, ""
+}
+
+func (e *calendarEdit) collectCalendarSetsAndAppends(ch itemChangeReq) string {
+	for i := range ch.Updates.SetFields {
+		sf := ch.Updates.SetFields[i]
+		if sf.Extended != nil {
+			continue
+		}
 		uri := sf.FieldURI.URI
-		if sf.Extended != nil || !calendarFields[uri] {
-			return calendarEdit{}, "ErrorInvalidPropertySet"
+		if !calendarFields[uri] || validateCalendarScalar(uri, sf.CalendarItem) != "" {
+			return "ErrorInvalidPropertySet"
 		}
 		e.named[uri] = true
 		e.item.merge(uri, sf.CalendarItem)
 	}
-	return e, ""
+	for i := range ch.Updates.AppendFields {
+		af := ch.Updates.AppendFields[i]
+		uri := af.FieldURI.URI
+		if !calendarAppendFields[uri] {
+			return "ErrorInvalidPropertyAppend"
+		}
+		e.appended[uri] = true
+		e.mergeCalendarAppend(uri, af.CalendarItem)
+	}
+	return ""
+}
+
+func validateCalendarScalar(uri string, item createCalendarItem) string {
+	switch uri {
+	case fieldImportance, fieldSensitivity:
+		return validateCalendarEnum(uri, item)
+	case fieldReminderDueBy:
+		return validateEWSTimeValue(item.ReminderDueBy)
+	case fieldReminderNextTime:
+		return validateEWSTimeValue(item.ReminderNextTime)
+	}
+	return ""
+}
+
+func validateCalendarEnum(uri string, item createCalendarItem) string {
+	if uri == fieldImportance {
+		if val, ok := importanceValues[item.Importance]; !ok || val < 0 {
+			return "ErrorInvalidPropertySet"
+		}
+		return ""
+	}
+	if val, ok := sensitivityValues[item.Sensitivity]; !ok || val < 0 {
+		return "ErrorInvalidPropertySet"
+	}
+	return ""
+}
+
+func validateEWSTimeValue(raw string) string {
+	t, ok := parseEWSTime(raw, time.UTC)
+	if !ok || t.IsZero() {
+		return "ErrorInvalidPropertySet"
+	}
+	return ""
+}
+
+func (e *calendarEdit) mergeCalendarAppend(uri string, from createCalendarItem) {
+	switch uri {
+	case fieldBody:
+		e.appendItem.Body = from.Body
+	case fieldCategories:
+		e.appendItem.Categories.String = append(e.appendItem.Categories.String, from.Categories.String...)
+	case fieldCalRequiredAttendees:
+		e.appendItem.RequiredAttendees.Attendee = append(e.appendItem.RequiredAttendees.Attendee, from.RequiredAttendees.Attendee...)
+	case fieldCalOptionalAttendees:
+		e.appendItem.OptionalAttendees.Attendee = append(e.appendItem.OptionalAttendees.Attendee, from.OptionalAttendees.Attendee...)
+	}
+}
+
+func (e *calendarEdit) collectCalendarDeletesAndExt(st *objectstore.Store, ch itemChangeReq) string {
+	var extDeletes []deleteItemField
+	for i := range ch.Updates.DeleteFields {
+		df := ch.Updates.DeleteFields[i]
+		if df.Extended != nil {
+			extDeletes = append(extDeletes, df)
+			continue
+		}
+		if !calendarDeleteFields[df.FieldURI.URI] {
+			return "ErrorInvalidPropertyDelete"
+		}
+		e.deleted[df.FieldURI.URI] = true
+	}
+	extCh := ch
+	extCh.Updates.DeleteFields = extDeletes
+	ext, code := extendedUpdate(st, extCh)
+	if code != "" {
+		return code
+	}
+	e.ext = ext
+	return ""
 }
 
 // merge copies the one field uri names from the CalendarItem a SetItemField
@@ -96,12 +211,29 @@ func (item *createCalendarItem) merge(uri string, from createCalendarItem) {
 		item.Subject = from.Subject
 	case fieldBody:
 		item.Body = from.Body
+	case fieldReminderSet, fieldReminderMinutes, fieldReminderDueBy, fieldReminderNextTime, fieldCategories, fieldImportance, fieldSensitivity:
+		item.mergeMetaField(uri, from)
+	default:
+		item.mergeScheduleField(uri, from)
+	}
+}
+
+func (item *createCalendarItem) mergeMetaField(uri string, from createCalendarItem) {
+	switch uri {
 	case fieldReminderSet:
 		item.ReminderIsSet = from.ReminderIsSet
 	case fieldReminderMinutes:
 		item.ReminderMinutes = from.ReminderMinutes
-	default:
-		item.mergeScheduleField(uri, from)
+	case fieldReminderDueBy:
+		item.ReminderDueBy = from.ReminderDueBy
+	case fieldReminderNextTime:
+		item.ReminderNextTime = from.ReminderNextTime
+	case fieldCategories:
+		item.Categories = from.Categories
+	case fieldImportance:
+		item.Importance = from.Importance
+	case fieldSensitivity:
+		item.Sensitivity = from.Sensitivity
 	}
 }
 
@@ -240,6 +372,7 @@ func (s *Server) editMaster(e calendarEdit) string {
 		return code
 	}
 	edited := oxcical.CarryExceptions(stored, patchMaster(stored, patch))
+	edited = e.applyAppendedAttendees(edited)
 	to := meetingAudience(e.st, e.msg, e.caller)
 	if len(to) > 0 && e.send != "SendToNone" {
 		if revised, ok := oxcical.SetSequence(edited, oxcical.Sequence(stored, nil)+1, nil); ok {
@@ -254,6 +387,63 @@ func (s *Server) editMaster(e calendarEdit) string {
 	}
 	s.resend(e, to)
 	return ""
+}
+
+func (e calendarEdit) applyAppendedAttendees(ical []byte) []byte {
+	if !e.appended[fieldCalRequiredAttendees] && !e.appended[fieldCalOptionalAttendees] {
+		return ical
+	}
+	extra := e.extraAttendeeLines()
+	if len(extra) == 0 {
+		return ical
+	}
+	return insertLinesBeforeMasterEnd(ical, extra)
+}
+
+func (e calendarEdit) extraAttendeeLines() []string {
+	existing := make(map[string]bool, len(e.msg.Recipients))
+	for i := range e.msg.Recipients {
+		addr := strings.ToLower(strings.TrimSpace(strProp(e.msg.Recipients[i], mapi.PrSmtpAddress)))
+		if addr != "" {
+			existing[addr] = true
+		}
+	}
+	var lines []string
+	groups := []struct {
+		refs  attendeeRefs
+		param string
+	}{
+		{e.appendItem.RequiredAttendees, "ROLE=REQ-PARTICIPANT;RSVP=TRUE"},
+		{e.appendItem.OptionalAttendees, "ROLE=OPT-PARTICIPANT;RSVP=TRUE"},
+	}
+	for i := range groups {
+		g := groups[i]
+		for j := range g.refs.Attendee {
+			att := g.refs.Attendee[j]
+			addr, ok := cleanAddress(att.Mailbox.EmailAddress)
+			if !ok || existing[addr] {
+				continue
+			}
+			existing[addr] = true
+			lines = append(lines, fmt.Sprintf("ATTENDEE;CN=\"%s\";%s:mailto:%s", paramText(att.Mailbox.Name, addr), g.param, addr))
+		}
+	}
+	return lines
+}
+
+func insertLinesBeforeMasterEnd(ical []byte, extra []string) []byte {
+	lines := oxcical.ContentLines(ical)
+	var out []string
+	inserted := false
+	for i := range lines {
+		line := lines[i]
+		if !inserted && strings.EqualFold(line, "END:VEVENT") {
+			out = append(out, extra...)
+			inserted = true
+		}
+		out = append(out, line)
+	}
+	return []byte(strings.Join(out, "\r\n") + "\r\n")
 }
 
 // resend sends the edited meeting to its attendees as the request asks.
@@ -276,22 +466,60 @@ func (e calendarEdit) icalPatch() (map[string]string, string) {
 	if e.named[fieldSubject] {
 		patch["SUMMARY"] = "SUMMARY:" + icalEscape(e.item.Subject)
 	}
-	if e.named[fieldLocation] {
-		patch["LOCATION"] = ""
-		if e.item.Location != "" {
-			patch["LOCATION"] = "LOCATION:" + icalEscape(e.item.Location)
-		}
-	}
-	if e.named[fieldBody] {
-		patch["DESCRIPTION"] = ""
-		if e.item.Body.Content != "" && !strings.EqualFold(e.item.Body.Type, "HTML") {
-			patch["DESCRIPTION"] = "DESCRIPTION:" + icalEscape(e.item.Body.Content)
-		}
-	}
+	e.patchLocationAndBody(patch)
 	if !e.named[fieldStart] && !e.named[fieldEnd] && !e.named[fieldAllDay] {
 		return patch, ""
 	}
 	return e.timePatch(patch)
+}
+
+func (e calendarEdit) patchLocationAndBody(patch map[string]string) {
+	e.patchLocation(patch)
+	e.patchBody(patch)
+}
+
+func (e calendarEdit) patchLocation(patch map[string]string) {
+	if e.deleted[fieldLocation] {
+		patch["LOCATION"] = ""
+		return
+	}
+	if !e.named[fieldLocation] {
+		return
+	}
+	patch["LOCATION"] = ""
+	if e.item.Location != "" {
+		patch["LOCATION"] = "LOCATION:" + icalEscape(e.item.Location)
+	}
+}
+
+func (e calendarEdit) patchBody(patch map[string]string) {
+	if e.deleted[fieldBody] {
+		patch["DESCRIPTION"] = ""
+		return
+	}
+	bodyType, content := e.item.Body.Type, e.item.Body.Content
+	if e.appended[fieldBody] {
+		bodyType, content = e.mergedAppendedBody()
+	} else if !e.named[fieldBody] {
+		return
+	}
+	patch["DESCRIPTION"] = ""
+	if content != "" && !strings.EqualFold(bodyType, "HTML") {
+		patch["DESCRIPTION"] = "DESCRIPTION:" + icalEscape(content)
+	}
+}
+
+func (e calendarEdit) mergedAppendedBody() (string, string) {
+	cur := strProp(e.msg.Props, mapi.PrBody)
+	if strings.EqualFold(e.appendItem.Body.Type, "HTML") {
+		if rawHTML, ok := e.msg.Props.Get(mapi.PrHTML); ok {
+			if b, isB := rawHTML.([]byte); isB {
+				cur = string(b)
+			}
+		}
+		return "HTML", cur + e.appendItem.Body.Content
+	}
+	return "Text", cur + e.appendItem.Body.Content
 }
 
 // timePatch adds the DTSTART and DTEND lines of an edit that moves the item or
@@ -319,49 +547,120 @@ func (e calendarEdit) timePatch(patch map[string]string) (map[string]string, str
 	return patch, ""
 }
 
-// writeProps writes what the iCalendar import cannot carry: the busy status, the
-// reminder and an HTML body.
 func (e calendarEdit) writeProps() error {
-	ids, err := e.st.GetNamedPropIDs(true, []mapi.PropertyName{mapi.NameBusyStatus, mapi.NameReminderSet, mapi.NameReminderDelta})
+	ids, err := e.st.GetNamedPropIDs(true, []mapi.PropertyName{
+		mapi.NameBusyStatus, mapi.NameReminderSet, mapi.NameReminderDelta,
+		mapi.NameReminderTime, mapi.NameReminderSignalTime,
+	})
 	if err != nil {
 		return err
 	}
-	set, err := e.namedValues(ids)
+	set, removed, err := e.namedValuesAndDeletes(ids)
 	if err != nil {
 		return err
 	}
-	var removed []mapi.PropTag
+	e.ext.apply(&set)
+	removed = append(removed, e.ext.remove...)
+	e.applyBodyPropUpdates(&set, &removed)
+	if len(set) > 0 || len(removed) > 0 {
+		if err := e.st.ModifyMessageProperties(e.id.MessageID, set, removed...); err != nil {
+			return err
+		}
+	}
+	return e.writeCategories()
+}
+
+func (e calendarEdit) applyBodyPropUpdates(set *mapi.PropertyValues, removed *[]mapi.PropTag) {
+	if e.deleted[fieldBody] {
+		*removed = append(*removed, mapi.PrBody, mapi.PrHTML)
+		return
+	}
+	if e.appended[fieldBody] {
+		bType, merged := e.mergedAppendedBody()
+		if strings.EqualFold(bType, "HTML") {
+			set.Set(mapi.PrHTML, []byte(oxews.ToCRLF(merged)))
+		} else {
+			*removed = append(*removed, mapi.PrHTML)
+		}
+		return
+	}
 	if e.named[fieldBody] {
 		if strings.EqualFold(e.item.Body.Type, "HTML") {
 			set.Set(mapi.PrHTML, []byte(oxews.ToCRLF(e.item.Body.Content)))
 		} else {
-			removed = append(removed, mapi.PrHTML)
+			*removed = append(*removed, mapi.PrHTML)
 		}
 	}
-	if len(set) == 0 && len(removed) == 0 {
-		return nil
-	}
-	return e.st.ModifyMessageProperties(e.id.MessageID, set, removed...)
 }
 
-// namedValues are the busy status and reminder values the edit sets, under the
-// busy status, reminder-set and reminder-delta ids.
-func (e calendarEdit) namedValues(ids []uint16) (mapi.PropertyValues, error) {
+func (e calendarEdit) writeCategories() error {
+	if e.deleted[fieldCategories] {
+		return e.st.SetCategories(e.id.MessageID, nil)
+	}
+	if e.appended[fieldCategories] {
+		if code := appendCategoriesToStore(e.st, e.id.MessageID, e.appendItem.Categories.String); code != "" {
+			return errCalendarField
+		}
+		return nil
+	}
+	if e.named[fieldCategories] {
+		return e.st.SetCategories(e.id.MessageID, e.item.Categories.String)
+	}
+	return nil
+}
+
+func (e calendarEdit) namedValuesAndDeletes(ids []uint16) (mapi.PropertyValues, []mapi.PropTag, error) {
 	var set mapi.PropertyValues
+	var removed []mapi.PropTag
 	if e.named[fieldBusyStatus] {
 		v, ok := busyStatusValues[e.item.LegacyFreeBusyStatus]
 		if !ok {
-			return nil, errCalendarField
+			return nil, nil, errCalendarField
 		}
 		set.Set(mapi.MakeTag(ids[0], mapi.PtLong), v)
 	}
+	e.collectReminderProps(ids, &set, &removed)
+	e.collectImportanceSensitivityProps(&set, &removed)
+	return set, removed, nil
+}
+
+func (e calendarEdit) collectReminderProps(ids []uint16, set *mapi.PropertyValues, removed *[]mapi.PropTag) {
 	if e.named[fieldReminderSet] && e.item.ReminderIsSet != nil {
 		set.Set(mapi.MakeTag(ids[1], mapi.PtBoolean), *e.item.ReminderIsSet)
 	}
-	if e.named[fieldReminderMinutes] && e.item.ReminderMinutes != nil {
+	if e.deleted[fieldReminderMinutes] {
+		*removed = append(*removed, mapi.MakeTag(ids[2], mapi.PtLong))
+	} else if e.named[fieldReminderMinutes] && e.item.ReminderMinutes != nil {
 		set.Set(mapi.MakeTag(ids[2], mapi.PtLong), int32(*e.item.ReminderMinutes)) // #nosec G115 -- an xs:int reminder fits a MAPI long
 	}
-	return set, nil
+	e.collectReminderTimeProp(fieldReminderDueBy, e.item.ReminderDueBy, ids[3], set, removed)
+	e.collectReminderTimeProp(fieldReminderNextTime, e.item.ReminderNextTime, ids[4], set, removed)
+}
+
+func (e calendarEdit) collectReminderTimeProp(uri, raw string, id uint16, set *mapi.PropertyValues, removed *[]mapi.PropTag) {
+	if e.deleted[uri] {
+		*removed = append(*removed, mapi.MakeTag(id, mapi.PtSysTime))
+		return
+	}
+	if !e.named[uri] {
+		return
+	}
+	if t, ok := parseEWSTime(raw, time.UTC); ok {
+		set.Set(mapi.MakeTag(id, mapi.PtSysTime), mapi.UnixToNTTime(t))
+	}
+}
+
+func (e calendarEdit) collectImportanceSensitivityProps(set *mapi.PropertyValues, removed *[]mapi.PropTag) {
+	if e.deleted[fieldImportance] {
+		*removed = append(*removed, mapi.PrImportance)
+	} else if e.named[fieldImportance] {
+		set.Set(mapi.PrImportance, importanceValues[e.item.Importance])
+	}
+	if e.deleted[fieldSensitivity] {
+		*removed = append(*removed, mapi.PrSensitivity)
+	} else if e.named[fieldSensitivity] {
+		set.Set(mapi.PrSensitivity, sensitivityValues[e.item.Sensitivity])
+	}
 }
 
 // rewriteAppointment imports ics and writes it over the stored appointment in

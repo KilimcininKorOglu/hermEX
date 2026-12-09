@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"hermex/internal/mapi"
+	"hermex/internal/objectstore"
 	"hermex/internal/oxcical"
 	"hermex/internal/oxcmail"
 	"hermex/internal/oxews"
@@ -64,22 +65,36 @@ func (l itemListing) calendarView(fid int64) findItemResponseMessage {
 		return findItemError("ErrorInternalServerError")
 	}
 	slices.SortStableFunc(items, func(a, b oxews.CalendarItem) int { return compareStart(a.Start, b.Start) })
+	visible, code := filterCalendarViewItems(l.st, l.allowPrivate, l.fields, items)
+	if code != "" {
+		return findItemError(code)
+	}
+	items = visible
 	last := true
 	if l.view.MaxEntries > 0 && len(items) > l.view.MaxEntries {
 		items, last = items[:l.view.MaxEntries], false
 	}
-	for i := range items {
-		id, err := oxews.DecodeAnyItemID(items[i].ItemID.ID)
-		if err != nil {
-			return findItemError("ErrorInternalServerError")
-		}
-		items[i].ExtendedProperties = readExtended(l.st, id.MessageID, l.fields)
-	}
 	return findItemFound(&findItemRoot{
 		TotalItemsInView:        len(items),
 		IncludesLastItemInRange: last,
-		Items:                   itemsWrap{CalendarItems: items},
+		Items:                   &itemsWrap{CalendarItems: items},
 	})
+}
+
+func filterCalendarViewItems(st *objectstore.Store, allowPrivate bool, fields []extField, items []oxews.CalendarItem) ([]oxews.CalendarItem, string) {
+	visible := items[:0]
+	for i := range items {
+		id, err := oxews.DecodeAnyItemID(items[i].ItemID.ID)
+		if err != nil {
+			return nil, "ErrorInternalServerError"
+		}
+		if !allowPrivate && isPrivateMessage(st, id.MessageID) {
+			continue
+		}
+		items[i].ExtendedProperties = readExtended(st, id.MessageID, fields)
+		visible = append(visible, items[i])
+	}
+	return visible, ""
 }
 
 // compareStart orders two xs:dateTime values, which this server always writes in

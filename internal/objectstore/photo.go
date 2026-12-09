@@ -40,11 +40,11 @@ func (s *Store) UserPhoto() ([]byte, error) {
 // slice clears it.
 func (s *Store) SetUserPhoto(photo []byte) error {
 	tag, ok, err := s.photoTag(len(photo) > 0)
-	if err != nil {
+	if err != nil || !ok {
 		return err
 	}
-	if !ok {
-		return nil // nothing stored and nothing to clear
+	if len(photo) == 0 {
+		return s.DeleteStoreProperties(tag)
 	}
 	return s.SetStoreProperties(mapi.PropertyValues{{Tag: tag, Value: photo}})
 }

@@ -6,8 +6,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"hermex/internal/directory"
+	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 )
 
@@ -197,5 +199,67 @@ func TestRemovingADelegationRemovesOnlyThatGrantee(t *testing.T) {
 	}
 	if _, ok := listDelegations(t, do)["carol@hermex.test"]; ok {
 		t.Error("carol is still listed")
+	}
+}
+
+func TestDelegateSettingsAndSharedPrivateIsolationWebmail(t *testing.T) {
+	do, dir := delegationHarness(t)
+	if bad := do(http.MethodPut, "/api/v1/delegations/settings", `{"deliverMeetingRequests":"InvalidMode"}`); bad.Code != http.StatusBadRequest {
+		t.Errorf("invalid DeliverMeetingRequests = %d, want 400", bad.Code)
+	}
+	rec := do(http.MethodPut, "/api/v1/delegations/settings",
+		`{"deliverMeetingRequests":"DelegatesOnly","grantee":"carol@hermex.test","receiveCopiesOfMeetingMessages":true,"viewPrivateItems":true}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT delegations/settings = %d: %s", rec.Code, rec.Body.String())
+	}
+	st := openMailbox(t, dir)
+	ds, err := st.GetDelegateSettings()
+	mustClose(t, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cf := ds.Flags["carol@hermex.test"]
+	if ds.DeliverMeetingRequests != objectstore.DeliverDelegatesOnly || !cf.ReceiveCopiesOfMeetingMessages || !cf.ViewPrivateItems {
+		t.Fatalf("persisted webmail delegate settings mismatch: %+v", ds)
+	}
+
+	verifySharedPrivateMailFiltering(t)
+}
+
+func verifySharedPrivateMailFiltering(t *testing.T) {
+	t.Helper()
+	f := newSharedMessageFixture(t, mapi.RightsReviewer, true)
+	st := openMailbox(t, f.shared)
+	priv, err := st.AppendMessage(int64(mapi.PrivateFIDInbox),
+		[]byte("From: s@hermex.test\r\nSubject: secret mail\r\n\r\nconfidential\r\n"),
+		time.Now().UTC(), 0)
+	mustNoErr(t, "append private", err)
+	mustNoErr(t, "sensitivity", st.ModifyMessageProperties(priv.ID, mapi.PropertyValues{{Tag: mapi.PrSensitivity, Value: int32(2)}}))
+	mustNoErr(t, "delegate flags", st.SetDelegateSettings(objectstore.DelegateSettings{
+		Flags: map[string]objectstore.DelegateFlags{"alice@hermex.test": {ViewPrivateItems: false}},
+	}))
+	mustClose(t, st)
+
+	listRec := f.do(http.MethodGet, "/api/v1/mail/inbox?owner=team@hermex.test", "")
+	if listRec.Code != http.StatusOK || strings.Contains(listRec.Body.String(), "secret mail") {
+		t.Fatalf("shared folder list leaked private mail: status=%d body=%s", listRec.Code, listRec.Body.String())
+	}
+	msgRec := f.do(http.MethodGet, "/api/v1/mail/message?id=inbox:2&owner=team@hermex.test", "")
+	if msgRec.Code != http.StatusForbidden {
+		t.Errorf("direct shared private read = %d, want 403", msgRec.Code)
+	}
+	searchRec := f.do(http.MethodGet, "/api/v1/mail/search?q=secret&owner=team@hermex.test", "")
+	if searchRec.Code != http.StatusOK || strings.Contains(searchRec.Body.String(), "secret mail") {
+		t.Errorf("shared search leaked private mail: status=%d body=%s", searchRec.Code, searchRec.Body.String())
+	}
+
+	stOn := openMailbox(t, f.shared)
+	mustNoErr(t, "enable private", stOn.SetDelegateSettings(objectstore.DelegateSettings{
+		Flags: map[string]objectstore.DelegateFlags{"alice@hermex.test": {ViewPrivateItems: true}},
+	}))
+	mustClose(t, stOn)
+	allowRec := f.do(http.MethodGet, "/api/v1/mail/message?id=inbox:2&owner=team@hermex.test", "")
+	if allowRec.Code != http.StatusOK || !strings.Contains(allowRec.Body.String(), "secret mail") {
+		t.Errorf("ViewPrivateItems=true shared read failed: status=%d body=%s", allowRec.Code, allowRec.Body.String())
 	}
 }

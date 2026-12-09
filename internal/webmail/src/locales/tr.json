@@ -774,7 +774,19 @@
       "copySendOnBehalfDescription": "Mesaj Gönderilenler klasörünüze de düşer, temsilci de kendi kopyasını tutar",
       "copyExclusive": "Tek kopyayı siz tutun",
       "copyExclusiveDescription": "Gönderilenler klasörünüze bir kopya düştüğünde temsilci kopya tutmaz. Kendi kopyasını kaydeden bir posta istemcisi yine kaydeder",
-      "copySaveFailed": "Kopya ayarları kaydedilemedi"
+      "copySaveFailed": "Kopya ayarları kaydedilemedi",
+      "receiveMeetingCopies": "Toplantı iletilerinin kopyalarını al",
+      "receiveMeetingCopiesDescription": "Toplantı davetlerini ve güncellemelerini bu temsilciye gönder",
+      "viewPrivateItems": "Temsilci özel öğelerimi görebilsin",
+      "viewPrivateItemsDescription": "Bu temsilcinin özel posta, randevu ve kişileri görüntülemesine izin ver",
+      "deliverMeetingTitle": "Toplantı istekleri ve yanıtları teslimi",
+      "deliverMeetingDescription": "Posta kutunuza gelen toplantı davetlerinin kime teslim edileceğini seçin",
+      "deliverMode_DelegatesAndMe": "Temsilcilerim ve ben",
+      "deliverMode_DelegatesAndSendInformationToMe": "Yalnızca temsilcilerim, bana da bilgi kopyası gönder",
+      "deliverMode_DelegatesOnly": "Yalnızca temsilcilerim",
+      "deliverMode_NoForward": "Temsilcilere iletme",
+      "settingsSaved": "Temsilci ayarları kaydedildi",
+      "settingsSaveFailed": "Temsilci ayarları kaydedilemedi"
     },
     "privacy": {
       "title": "Gizlilik ve Güvenlik",

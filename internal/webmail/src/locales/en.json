@@ -774,7 +774,19 @@
       "copySendOnBehalfDescription": "The message also lands in your Sent Items; the delegate keeps their own copy too",
       "copyExclusive": "Keep the only copy",
       "copyExclusiveDescription": "Once a copy lands in your Sent Items, the delegate keeps none. A mail client that saves its own copy still does",
-      "copySaveFailed": "Failed to save the sent-copy settings"
+      "copySaveFailed": "Failed to save the sent-copy settings",
+      "receiveMeetingCopies": "Receive copies of meeting messages",
+      "receiveMeetingCopiesDescription": "Send meeting invitations and updates to this delegate",
+      "viewPrivateItems": "Delegate can see my private items",
+      "viewPrivateItemsDescription": "Allow this delegate to view private messages, appointments, and contacts",
+      "deliverMeetingTitle": "Meeting requests and responses delivery",
+      "deliverMeetingDescription": "Choose who receives meeting invitations and responses for your mailbox",
+      "deliverMode_DelegatesAndMe": "My delegates and me",
+      "deliverMode_DelegatesAndSendInformationToMe": "My delegates only, but send a copy of meeting requests to me",
+      "deliverMode_DelegatesOnly": "My delegates only",
+      "deliverMode_NoForward": "Do not forward to delegates",
+      "settingsSaved": "Delegate settings saved",
+      "settingsSaveFailed": "Failed to save delegate settings"
     },
     "privacy": {
       "title": "Privacy & Security",

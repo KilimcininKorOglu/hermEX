@@ -269,7 +269,7 @@ func (s *Server) handleMailMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	folder = slugOf(fid)
-	if !mb.readAllowed(fid) {
+	if !allowMailMessageRead(mb, fid, uid) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 		return
 	}
@@ -297,6 +297,20 @@ func (s *Server) handleMailMessage(w http.ResponseWriter, r *http.Request) {
 	// where handleCreateMailNote accepts it.
 	d.Annotatable = mailLinkFor(st, fid, uid).status == 0
 	writeJSON(w, http.StatusOK, d)
+}
+
+func allowMailMessageRead(mb *mailboxCtx, fid int64, uid uint32) bool {
+	if !mb.readAllowed(fid) {
+		return false
+	}
+	if !mb.shared {
+		return true
+	}
+	m, err := mb.st.MessageByUID(fid, uid)
+	if err != nil {
+		return true
+	}
+	return mb.canViewPrivateItem(m.ID)
 }
 
 // applySmimeStatus fills the S/MIME fields, decrypting in place for a

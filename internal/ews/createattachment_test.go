@@ -197,5 +197,5 @@ func TestCreateAttachmentErrors(t *testing.T) {
 		`</CreateAttachment>`)
 	rItem, outItem := soapPost(t, ts, itemAtt, true)
 	wantEq(t, "ItemAttachment CreateAttachment status", rItem.StatusCode, http.StatusOK)
-	wantContains(t, "ItemAttachment error", outItem, "ErrorInvalidRequest")
+	wantContains(t, "ItemAttachment error", outItem, "ErrorMissingItemForCreateItemAttachment")
 }

@@ -79,6 +79,7 @@ func isExistingOnlyStoreOp(op string) bool {
 func isReadOnlyStoreOp(op string) bool {
 	switch op {
 	case "get_oof", "list_devices", "get_quota", "get_delegates", "get_delegate_access",
+		"get_delegate_settings", "get_user_photo",
 		"get_send_as", "get_send_on_behalf", "get_sent_copy", "get_meeting",
 		"get_store_owners", "get_sync_policy", "list_folders", "list_folder_perms",
 		"list_held", "get_openpgp", "resolve_perm":
@@ -89,40 +90,44 @@ func isReadOnlyStoreOp(op string) bool {
 
 func (h *Handler) buildStoreDispatch() map[string]func(*objectstore.Store, AdminStoreReq) (AdminStoreResp, error) {
 	return map[string]func(*objectstore.Store, AdminStoreReq) (AdminStoreResp, error){
-		"get_oof":             storeGetOOF,
-		"set_oof":             storeSetOOF,
-		"list_devices":        h.storeListDevices,
-		"resync_device":       h.storeResyncDevice,
-		"delete_device":       h.storeDeleteDevice,
-		"wipe_device":         h.storeWipeDevice,
-		"cancel_device_wipe":  h.storeCancelDeviceWipe,
-		"get_quota":           storeGetQuota,
-		"set_quota":           storeSetQuota,
-		"get_delegates":       storeGetDelegates,
-		"set_delegates":       storeSetDelegates,
-		"get_delegate_access": storeGetDelegateAccess,
-		"set_delegate_access": storeSetDelegateAccess,
-		"get_send_as":         storeGetSendAs,
-		"set_send_as":         storeSetSendAs,
-		"get_send_on_behalf":  storeGetSendOnBehalf,
-		"set_send_on_behalf":  storeSetSendOnBehalf,
-		"get_sent_copy":       storeGetSentCopy,
-		"set_sent_copy":       storeSetSentCopy,
-		"get_meeting":         storeGetMeeting,
-		"set_meeting":         storeSetMeeting,
-		"get_store_owners":    storeGetStoreOwners,
-		"set_store_owners":    storeSetStoreOwners,
-		"get_sync_policy":     storeGetSyncPolicy,
-		"set_sync_policy":     storeSetSyncPolicy,
-		"list_folders":        storeListFolders,
-		"list_folder_perms":   storeListFolderPerms,
-		"set_folder_perm":     storeSetFolderPerm,
-		"remove_folder_perm":  storeRemoveFolderPerm,
-		"list_held":           storeListHeld,
-		"export_held":         storeExportHeld,
-		"get_openpgp":         storeGetOpenPGP,
-		"clear_openpgp":       storeClearOpenPGP,
-		"resolve_perm":        storeResolvePerm,
+		"get_oof":               storeGetOOF,
+		"set_oof":               storeSetOOF,
+		"list_devices":          h.storeListDevices,
+		"resync_device":         h.storeResyncDevice,
+		"delete_device":         h.storeDeleteDevice,
+		"wipe_device":           h.storeWipeDevice,
+		"cancel_device_wipe":    h.storeCancelDeviceWipe,
+		"get_quota":             storeGetQuota,
+		"set_quota":             storeSetQuota,
+		"get_delegates":         storeGetDelegates,
+		"set_delegates":         storeSetDelegates,
+		"get_delegate_access":   storeGetDelegateAccess,
+		"set_delegate_access":   storeSetDelegateAccess,
+		"get_delegate_settings": storeGetDelegateSettings,
+		"set_delegate_settings": storeSetDelegateSettings,
+		"get_user_photo":        storeGetUserPhoto,
+		"set_user_photo":        storeSetUserPhoto,
+		"get_send_as":           storeGetSendAs,
+		"set_send_as":           storeSetSendAs,
+		"get_send_on_behalf":    storeGetSendOnBehalf,
+		"set_send_on_behalf":    storeSetSendOnBehalf,
+		"get_sent_copy":         storeGetSentCopy,
+		"set_sent_copy":         storeSetSentCopy,
+		"get_meeting":           storeGetMeeting,
+		"set_meeting":           storeSetMeeting,
+		"get_store_owners":      storeGetStoreOwners,
+		"set_store_owners":      storeSetStoreOwners,
+		"get_sync_policy":       storeGetSyncPolicy,
+		"set_sync_policy":       storeSetSyncPolicy,
+		"list_folders":          storeListFolders,
+		"list_folder_perms":     storeListFolderPerms,
+		"set_folder_perm":       storeSetFolderPerm,
+		"remove_folder_perm":    storeRemoveFolderPerm,
+		"list_held":             storeListHeld,
+		"export_held":           storeExportHeld,
+		"get_openpgp":           storeGetOpenPGP,
+		"clear_openpgp":         storeClearOpenPGP,
+		"resolve_perm":          storeResolvePerm,
 	}
 }
 
@@ -225,6 +230,47 @@ func storeGetDelegateAccess(st *objectstore.Store, req AdminStoreReq) (AdminStor
 
 func storeSetDelegateAccess(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
 	return AdminStoreResp{}, st.SetDelegateFolderRights(req.Grantee, req.DelegateAcc.Rights())
+}
+
+func storeGetDelegateSettings(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	if req.Op == "" {
+		return AdminStoreResp{}, errors.New("missing op")
+	}
+	ds, err := st.GetDelegateSettings()
+	return AdminStoreResp{DelegateSettings: &ds}, err
+}
+
+func storeSetDelegateSettings(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	if req.DelegateSettings == nil {
+		return AdminStoreResp{}, errors.New("missing delegate settings")
+	}
+	return AdminStoreResp{}, st.SetDelegateSettings(*req.DelegateSettings)
+}
+
+func storeGetUserPhoto(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	if req.Op == "" {
+		return AdminStoreResp{}, errors.New("missing op")
+	}
+	p, err := st.UserPhoto()
+	if errors.Is(err, objectstore.ErrNotFound) {
+		return AdminStoreResp{}, nil
+	}
+	if err != nil {
+		return AdminStoreResp{}, err
+	}
+	return AdminStoreResp{RawB64: base64.StdEncoding.EncodeToString(p)}, nil
+}
+
+func storeSetUserPhoto(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	var photo []byte
+	if req.RawB64 != "" {
+		dec, err := base64.StdEncoding.DecodeString(req.RawB64)
+		if err != nil {
+			return AdminStoreResp{}, err
+		}
+		photo = dec
+	}
+	return AdminStoreResp{}, st.SetUserPhoto(photo)
 }
 
 func storeGetSendAs(st *objectstore.Store, _ AdminStoreReq) (AdminStoreResp, error) {

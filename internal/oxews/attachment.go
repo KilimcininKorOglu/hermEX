@@ -40,7 +40,11 @@ type ItemAttachment struct {
 	Name         string           `xml:"Name,omitempty"`
 	ContentType  string           `xml:"ContentType,omitempty"`
 	Size         int              `xml:"Size,omitempty"`
+	Item         *Item            `xml:"Item,omitempty"`
 	Message      *Message         `xml:"Message,omitempty"`
+	CalendarItem *CalendarItem    `xml:"CalendarItem,omitempty"`
+	Contact      *Contact         `xml:"Contact,omitempty"`
+	Task         *Task            `xml:"Task,omitempty"`
 }
 
 // IsEmbeddedAttachment reports whether an attachment is an embedded message
@@ -52,7 +56,9 @@ func IsEmbeddedAttachment(att oxcmail.Attachment) bool {
 
 // AttachmentIDElem is the EWS <t:AttachmentId> element.
 type AttachmentIDElem struct {
-	ID string `xml:"Id,attr"`
+	ID                string `xml:"Id,attr"`
+	RootItemID        string `xml:"RootItemId,attr,omitempty"`
+	RootItemChangeKey string `xml:"RootItemChangeKey,attr,omitempty"`
 }
 
 // EncodeAttachmentID encodes (folder id, message id, attachment index) as an opaque
@@ -173,6 +179,11 @@ func embeddedBodyContent(emb *oxcmail.Message) (content, bodyType string) {
 		return s, "Text"
 	}
 	return "", "Text"
+}
+
+// ItemAttachmentMeta builds the metadata-only ItemAttachment (no nested item).
+func ItemAttachmentMeta(folderID, messageID int64, index int, att oxcmail.Attachment, mailbox string) ItemAttachment {
+	return itemAttachmentMeta(folderID, messageID, index, att, mailbox)
 }
 
 // itemAttachmentMeta builds the metadata-only ItemAttachment (no nested item).

@@ -347,9 +347,45 @@
 <option value="write"{{if eq .Access "write"}} selected{{end}}>{{t "userDetail.delegateAccessWrite"}}</option>
 </select>
 <button type="submit">{{t "userDetail.saveDelegateAccess"}}</button>
+</form>
+<form hx-put="/admin/ui/users/{{$.User.Username}}/delegate-settings" hx-target="#user-status" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}' class="inline">
+<input type="hidden" name="grantee" value="{{.Grantee}}">
+<label class="check"><input type="checkbox" name="receive_copies"{{if .ReceiveCopies}} checked{{end}}> {{t "userDetail.delegateReceiveCopies"}}</label>
+<label class="check"><input type="checkbox" name="view_private"{{if .ViewPrivate}} checked{{end}}> {{t "userDetail.delegateViewPrivate"}}</label>
+<button type="submit">{{t "userDetail.saveDelegateFlags"}}</button>
 </form></td></tr>{{end}}
 </tbody></table>
 {{end}}{{end}}
+{{with index $.ReadFailed "delegatesettings"}}<p class="error">{{t .}}</p>{{else}}
+<form hx-put="/admin/ui/users/{{$.User.Username}}/delegate-settings" hx-target="#user-status" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<label>{{t "userDetail.deliverMeetingRequests"}}
+<select name="deliver_meeting_requests">
+<option value="DelegatesAndMe"{{if eq $.DeliverMeetingRequests "DelegatesAndMe"}} selected{{end}}>DelegatesAndMe</option>
+<option value="DelegatesAndSendInformationToMe"{{if eq $.DeliverMeetingRequests "DelegatesAndSendInformationToMe"}} selected{{end}}>DelegatesAndSendInformationToMe</option>
+<option value="DelegatesOnly"{{if eq $.DeliverMeetingRequests "DelegatesOnly"}} selected{{end}}>DelegatesOnly</option>
+<option value="NoForward"{{if eq $.DeliverMeetingRequests "NoForward"}} selected{{end}}>NoForward</option>
+</select></label>
+<button type="submit">{{t "userDetail.saveDelegateSettings"}}</button>
+</form>
+{{end}}
+{{end}}
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "user" "Title" "userDetail.photoTitle" "Desc" "userDetail.photoDesc")}}
+{{with index .ReadFailed "userphoto"}}<p class="error">{{t .}}</p>{{else}}
+{{if .HasUserPhoto}}<p><img src="/admin/ui/users/{{.User.Username}}/photo" alt="{{.User.Username}}" style="max-width:96px;max-height:96px;border-radius:8px"></p>{{end}}
+<form hx-post="/admin/ui/users/{{.User.Username}}/photo" hx-encoding="multipart/form-data" hx-target="#user-status" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "userDetail.photoFile"}} <input type="file" name="photo" accept="image/jpeg,image/png,image/gif,image/webp"></label>
+<button type="submit">{{t "userDetail.uploadPhoto"}}</button>
+</form>
+{{if .HasUserPhoto}}
+<button type="button" class="danger" hx-delete="/admin/ui/users/{{.User.Username}}/photo" hx-target="#user-status" hx-swap="outerHTML"
+        hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>{{t "userDetail.deletePhoto"}}</button>
+{{end}}
 {{end}}
 </section>
 

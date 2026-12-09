@@ -18,7 +18,11 @@ import (
 // owns commit atomically. Content properties (bodies, attachment payloads) are
 // offloaded to content files by the property layer. It returns the new message
 // EID.
-func (s *Store) CreateMessage(folderID int64, msg *oxcmail.Message) (_ int64, err error) {
+func (s *Store) CreateMessage(folderID int64, msg *oxcmail.Message) (int64, error) {
+	return s.createMessageWithEvent(folderID, msg, true)
+}
+
+func (s *Store) createMessageWithEvent(folderID int64, msg *oxcmail.Message, emitEvent bool) (id int64, err error) {
 	if err := s.prepareNewMessage(folderID, msg); err != nil {
 		return 0, err
 	}
@@ -38,35 +42,53 @@ func (s *Store) CreateMessage(folderID int64, msg *oxcmail.Message) (_ int64, er
 	}
 	mid := midString(eid)
 	// #nosec G115 -- a store id crosses SQLite's signed 64-bit column; both widths hold the same bits and the value round-trips exactly
-	id := int64(eid)
+	id = int64(eid)
 
-	if _, err := tx.Exec(
-		`INSERT INTO messages
-		   (message_id, parent_fid, is_associated, change_number, read_state, message_size, mid_string)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		// #nosec G115 -- a store id crosses SQLite's signed 64-bit column; both widths hold the same bits and the value round-trips exactly
-		id, folderID, isAssociated(msg.Props), int64(cn), readState(msg.Props), messageSize(msg), mid); err != nil {
-		return 0, err
-	}
-
-	if err := s.insertMessageProps(tx, id, msg.Props); err != nil {
-		return 0, err
-	}
-	if err := s.insertMessageChildren(tx, id, msg); err != nil {
-		return 0, err
-	}
-	if err := insertMsgTime(tx, folderID, id, msg.Props); err != nil {
+	if err := s.insertCreatedMessageTx(tx, folderID, id, cn, msg, emitEvent); err != nil {
 		return 0, err
 	}
 
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
-	// Wake long-poll consumers that diff the object store (MAPI/EWS). A message
-	// reaches the IMAP index only via AppendMessage, which re-publishes after it
-	// indexes, so an IMAP consumer is woken once the row it can see exists.
 	s.publishChange("create", cn, mid)
 	return id, nil
+}
+
+func (s *Store) insertCreatedMessageTx(tx *sql.Tx, folderID, id int64, cn uint64, msg *oxcmail.Message, emitEvent bool) error {
+	// #nosec G115 -- a store id crosses SQLite's signed 64-bit column cleanly
+	if err := execTx(tx,
+		`INSERT INTO messages
+		   (message_id, parent_fid, is_associated, change_number, read_state, message_size, mid_string)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		id, folderID, isAssociated(msg.Props), int64(cn), readState(msg.Props), messageSize(msg), midString(uint64(id))); err != nil {
+		return err
+	}
+	if err := s.insertMessageProps(tx, id, msg.Props); err != nil {
+		return err
+	}
+	if err := s.insertMessageChildren(tx, id, msg); err != nil {
+		return err
+	}
+	if err := insertMsgTime(tx, folderID, id, msg.Props); err != nil {
+		return err
+	}
+	if emitEvent {
+		return recordCreatedMessageEventsTx(tx, folderID, id, msg.Props)
+	}
+	return nil
+}
+
+func recordCreatedMessageEventsTx(tx *sql.Tx, folderID, id int64, props mapi.PropertyValues) error {
+	if err := insertEWSEventTx(tx, EWSEvent{EventType: EWSEventCreated, FolderID: folderID, ItemID: id}); err != nil {
+		return err
+	}
+	if folderID == int64(mapi.PrivateFIDInbox) && isAssociated(props) == 0 {
+		if err := insertEWSEventTx(tx, EWSEvent{EventType: EWSEventNewMail, FolderID: folderID, ItemID: id}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // insertMessageProps writes the message's property bag, seeding

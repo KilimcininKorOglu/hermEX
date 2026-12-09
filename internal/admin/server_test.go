@@ -2011,10 +2011,12 @@ type fakeStore struct {
 	setQuotaDir string
 	setQuotaVal objectstore.QuotaLimits
 
-	delegates       map[string][]string
-	delegateAccess  map[string]objectstore.DelegateAccess
-	setDelegatesDir string
-	setDelegatesVal []string
+	delegates        map[string][]string
+	delegateAccess   map[string]objectstore.DelegateAccess
+	delegateSettings map[string]objectstore.DelegateSettings
+	photos           map[string][]byte
+	setDelegatesDir  string
+	setDelegatesVal  []string
 
 	sendAs       map[string][]string
 	setSendAsDir string
@@ -2166,6 +2168,45 @@ func (f *fakeStore) SetDelegateAccess(maildir, grantee string, access objectstor
 		f.delegateAccess = map[string]objectstore.DelegateAccess{}
 	}
 	f.delegateAccess[maildir+"|"+grantee] = access
+	return nil
+}
+
+func (f *fakeStore) GetDelegateSettings(maildir string) (objectstore.DelegateSettings, error) {
+	if err := f.readErrs["GetDelegateSettings"]; err != nil {
+		return objectstore.DelegateSettings{}, err
+	}
+	if ds, ok := f.delegateSettings[maildir]; ok {
+		return ds, nil
+	}
+	return objectstore.DelegateSettings{DeliverMeetingRequests: objectstore.DeliverDelegatesAndMe, Flags: map[string]objectstore.DelegateFlags{}}, nil
+}
+
+func (f *fakeStore) SetDelegateSettings(maildir string, cfg objectstore.DelegateSettings) error {
+	if f.setErr != nil {
+		return f.setErr
+	}
+	if f.delegateSettings == nil {
+		f.delegateSettings = map[string]objectstore.DelegateSettings{}
+	}
+	f.delegateSettings[maildir] = cfg
+	return nil
+}
+
+func (f *fakeStore) GetUserPhoto(maildir string) ([]byte, error) {
+	if err := f.readErrs["GetUserPhoto"]; err != nil {
+		return nil, err
+	}
+	return f.photos[maildir], nil
+}
+
+func (f *fakeStore) SetUserPhoto(maildir string, photo []byte) error {
+	if f.setErr != nil {
+		return f.setErr
+	}
+	if f.photos == nil {
+		f.photos = map[string][]byte{}
+	}
+	f.photos[maildir] = photo
 	return nil
 }
 
@@ -2766,8 +2807,8 @@ func (f *fakeDir) ListMigrationJobs(domainIDs []int64, all bool, limit int) ([]d
 		allow[did] = true
 	}
 	var out []directory.MigrationJob
-	for i := len(f.migrationJobs) - 1; i >= 0; i-- {
-		j := f.migrationJobs[i]
+	for idx := range slices.Backward(f.migrationJobs) {
+		j := f.migrationJobs[idx]
 		if all || allow[j.DomainID] {
 			out = append(out, j)
 			if limit > 0 && len(out) >= limit {

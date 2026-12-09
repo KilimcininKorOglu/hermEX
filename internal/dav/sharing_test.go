@@ -210,3 +210,80 @@ func TestSharedMailboxInHomeSet(t *testing.T) {
 		t.Errorf("non-delegate's home-set must not show the shared calendar\n%s", carolHome)
 	}
 }
+
+func TestSharedCalendarViewPrivateItemsDAV(t *testing.T) {
+	aliceDir := provisioned(t, "alice")
+	bobDir := provisioned(t, "bob")
+	grantWriteDelegate(t, aliceDir, "bob@hermex.test")
+	setDAVBobViewPrivate(t, aliceDir, false)
+
+	accs := directory.StaticAccounts{
+		testUser:          {Password: testPass, MailboxPath: aliceDir},
+		"bob@hermex.test": {Password: testPass, MailboxPath: bobDir},
+	}
+	ts := httptest.NewServer(NewServer(accs, accs, "hermex.test").Handler())
+	t.Cleanup(ts.Close)
+
+	pubURL := "/dav/calendars/" + testUser + "/calendar/pub-1.ics"
+	privURL := "/dav/calendars/" + testUser + "/calendar/priv-1.ics"
+	pubEv := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:pub-1\r\nSUMMARY:Public Ev\r\nDTSTART:20260701T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+	privEv := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:priv-1\r\nCLASS:PRIVATE\r\nSUMMARY:Private Ev\r\nDTSTART:20260701T120000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+	if c := authReq(t, ts, "PUT", pubURL, testUser, pubEv); c != http.StatusCreated {
+		t.Fatalf("PUT pub status=%d", c)
+	}
+	if c := authReq(t, ts, "PUT", privURL, testUser, privEv); c != http.StatusCreated {
+		t.Fatalf("PUT priv status=%d", c)
+	}
+
+	listBody := authBody(t, ts, "PROPFIND", "/dav/calendars/"+testUser+"/calendar/", "bob@hermex.test", "1")
+	if !strings.Contains(listBody, "pub-1.ics") || strings.Contains(listBody, "priv-1.ics") {
+		t.Fatalf("ViewPrivateItems=false PROPFIND leaked private item:\n%s", listBody)
+	}
+	repBody := reportDAVAsBob(t, ts, "/dav/calendars/"+testUser+"/calendar/",
+		`<C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:prop><D:getetag/><C:calendar-data/></D:prop><C:filter><C:comp-filter name="VCALENDAR"/></C:filter></C:calendar-query>`)
+	if !strings.Contains(repBody, "Public Ev") || strings.Contains(repBody, "Private Ev") {
+		t.Fatalf("ViewPrivateItems=false REPORT leaked private event:\n%s", repBody)
+	}
+	if code := authReq(t, ts, "GET", privURL, "bob@hermex.test", ""); code != http.StatusForbidden {
+		t.Errorf("ViewPrivateItems=false direct GET = %d, want 403", code)
+	}
+
+	setDAVBobViewPrivate(t, aliceDir, true)
+	if code := authReq(t, ts, "GET", privURL, "bob@hermex.test", ""); code != http.StatusOK {
+		t.Errorf("ViewPrivateItems=true direct GET = %d, want 200", code)
+	}
+	listAllow := authBody(t, ts, "PROPFIND", "/dav/calendars/"+testUser+"/calendar/", "bob@hermex.test", "1")
+	if !strings.Contains(listAllow, "priv-1.ics") {
+		t.Errorf("ViewPrivateItems=true PROPFIND missing priv-1.ics:\n%s", listAllow)
+	}
+}
+
+func setDAVBobViewPrivate(t *testing.T, dir string, allow bool) {
+	t.Helper()
+	st, err := objectstore.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mustClose(t, st)
+	if err := st.SetDelegateSettings(objectstore.DelegateSettings{
+		Flags: map[string]objectstore.DelegateFlags{"bob@hermex.test": {ViewPrivateItems: allow}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func reportDAVAsBob(t *testing.T, ts *httptest.Server, path, xmlBody string) string {
+	t.Helper()
+	req, err := http.NewRequest("REPORT", ts.URL+path, strings.NewReader(xmlBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.SetBasicAuth("bob@hermex.test", testPass)
+	req.Header.Set("Depth", "1")
+	req.Header.Set("Content-Type", "application/xml")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return readBody(t, resp)
+}

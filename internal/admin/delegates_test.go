@@ -1,7 +1,12 @@
 package admin
 
 import (
+	"bytes"
+	"encoding/base64"
+	"io"
+	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
@@ -113,4 +118,142 @@ func TestUIUserDetailShowsDelegates(t *testing.T) {
 			t.Errorf("detail page delegates section missing %q", want)
 		}
 	}
+}
+
+func TestUIUserDelegateSettingsAndAdversarial(t *testing.T) {
+	d := oofUserDir()
+	store := &fakeStore{delegates: map[string][]string{"/mb/alice": {"boss@hermex.test"}}}
+	ts := adminServerStore(t, d, store)
+	session, csrf := loginCookies(t, ts)
+
+	resp := htmxPUT(t, ts, "/admin/ui/users/alice@hermex.test/delegate-settings", session, csrf, url.Values{
+		"deliver_meeting_requests": {"DelegatesOnly"},
+		"grantee":                  {"boss@hermex.test"},
+		"receive_copies":           {"true"},
+		"view_private":             {"true"},
+	})
+	body := wantBody(t, resp, http.StatusOK, "delegate settings update")
+	if strings.Contains(body, "alert-error") {
+		t.Fatalf("unexpected error in delegate-settings response:\n%s", body)
+	}
+	ds, err := store.GetDelegateSettings("/mb/alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fl := ds.Flags["boss@hermex.test"]
+	if ds.DeliverMeetingRequests != objectstore.DeliverDelegatesOnly || !fl.ReceiveCopiesOfMeetingMessages || !fl.ViewPrivateItems {
+		t.Fatalf("persisted delegate settings mismatch: %+v", ds)
+	}
+
+	badResp := htmxPUT(t, ts, "/admin/ui/users/alice@hermex.test/delegate-settings", session, csrf, url.Values{
+		"deliver_meeting_requests": {"BogusMode"},
+	})
+	badBody := wantBody(t, badResp, http.StatusOK, "invalid delegate mode")
+	if !strings.Contains(badBody, "Invalid DeliverMeetingRequests mode.") {
+		t.Errorf("invalid DeliverMeetingRequests accepted silently:\n%s", badBody)
+	}
+}
+
+func TestUIUserPhotoUploadGetDeleteAndAdversarial(t *testing.T) {
+	d := oofUserDir()
+	store := &fakeStore{}
+	ts := adminServerStore(t, d, store)
+	session, csrf := loginCookies(t, ts)
+
+	pngBytes, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+	if err != nil {
+		t.Fatal(err)
+	}
+	uploadAndVerifyAdminPhoto(t, ts, session, csrf, pngBytes)
+	assertAdversarialAdminPhotoRejected(t, ts, session, csrf)
+	deleteAndVerifyAdminPhotoGone(t, ts, session, csrf)
+}
+
+func uploadAndVerifyAdminPhoto(t *testing.T, ts *httptest.Server, session, csrf string, pngBytes []byte) {
+	t.Helper()
+	upBody := postAdminPhotoMultipart(t, ts.URL+"/admin/ui/users/alice@hermex.test/photo", session, csrf, "portrait.png", pngBytes)
+	if strings.Contains(upBody, "alert-error") {
+		t.Fatalf("valid photo upload rejected:\n%s", upBody)
+	}
+	getResp := authedGET(t, ts, "/admin/ui/users/alice@hermex.test/photo", session)
+	if getResp.StatusCode != http.StatusOK || getResp.Header.Get("Content-Type") != "image/png" {
+		t.Fatalf("GET photo status=%d ct=%q", getResp.StatusCode, getResp.Header.Get("Content-Type"))
+	}
+	gotRaw, readErr := io.ReadAll(getResp.Body)
+	if closeErr := getResp.Body.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if readErr != nil || !bytes.Equal(gotRaw, pngBytes) {
+		t.Fatalf("downloaded photo mismatch: err=%v len=%d", readErr, len(gotRaw))
+	}
+}
+
+func assertAdversarialAdminPhotoRejected(t *testing.T, ts *httptest.Server, session, csrf string) {
+	t.Helper()
+	svgBody := postAdminPhotoMultipart(t, ts.URL+"/admin/ui/users/alice@hermex.test/photo", session, csrf, "bad.svg", []byte("<svg><script>alert(1)</script></svg>"))
+	if !strings.Contains(svgBody, "Choose a valid JPEG, PNG, GIF, or WebP image.") {
+		t.Errorf("SVG upload not refused:\n%s", svgBody)
+	}
+	big := append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte{'X'}, 5<<20+32)...)
+	bigBody := postAdminPhotoMultipart(t, ts.URL+"/admin/ui/users/alice@hermex.test/photo", session, csrf, "huge.png", big)
+	if !strings.Contains(bigBody, "The photo must be 5 MiB or smaller.") {
+		t.Errorf("oversized upload not refused:\n%s", bigBody)
+	}
+}
+
+func deleteAndVerifyAdminPhotoGone(t *testing.T, ts *httptest.Server, session, csrf string) {
+	t.Helper()
+	delReq, err := http.NewRequest(http.MethodDelete, ts.URL+"/admin/ui/users/alice@hermex.test/photo", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delReq.AddCookie(&http.Cookie{Name: "hermex_admin", Value: session})
+	delReq.AddCookie(&http.Cookie{Name: "hermex_admin_csrf", Value: csrf})
+	delReq.Header.Set("HX-Request", "true")
+	delReq.Header.Set("X-CSRF-Token", csrf)
+	delResp, err := http.DefaultClient.Do(delReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closeErr := delResp.Body.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	afterDel := authedGET(t, ts, "/admin/ui/users/alice@hermex.test/photo", session)
+	if closeErr := afterDel.Body.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if afterDel.StatusCode != http.StatusNotFound {
+		t.Errorf("GET deleted photo status=%d, want 404", afterDel.StatusCode)
+	}
+}
+
+func postAdminPhotoMultipart(t *testing.T, targetURL, session, csrf, filename string, raw []byte) string {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	fw, err := mw.CreateFormFile("photo", filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := fw.Write(raw)
+	if err != nil || n != len(raw) {
+		t.Fatalf("write multipart: err=%v n=%d", err, n)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, targetURL, &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("HX-Request", "true")
+	req.Header.Set("X-CSRF-Token", csrf)
+	req.AddCookie(&http.Cookie{Name: "hermex_admin", Value: session})
+	req.AddCookie(&http.Cookie{Name: "hermex_admin_csrf", Value: csrf})
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return wantBody(t, resp, http.StatusOK, "photo upload")
 }

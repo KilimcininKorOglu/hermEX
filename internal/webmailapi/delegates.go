@@ -21,12 +21,14 @@ import (
 // lists and permissions Outlook, EWS and the admin panel write. Rights is always
 // read back from those permissions.
 type delegationJSON struct {
-	ID              string   `json:"id"`
-	Grantee         string   `json:"grantee"`
-	Rights          []string `json:"rights"`
-	CanSendAs       bool     `json:"canSendAs"`
-	CanSendOnBehalf bool     `json:"canSendOnBehalf"`
-	CreatedAt       string   `json:"createdAt"`
+	ID                             string   `json:"id"`
+	Grantee                        string   `json:"grantee"`
+	Rights                         []string `json:"rights"`
+	CanSendAs                      bool     `json:"canSendAs"`
+	CanSendOnBehalf                bool     `json:"canSendOnBehalf"`
+	ReceiveCopiesOfMeetingMessages bool     `json:"receiveCopiesOfMeetingMessages"`
+	ViewPrivateItems               bool     `json:"viewPrivateItems"`
+	CreatedAt                      string   `json:"createdAt"`
 }
 
 // readDelegations decodes the stored delegation rows. A list that does not
@@ -41,14 +43,16 @@ func readDelegations(m map[string]json.RawMessage) ([]delegationJSON, error) {
 // authenticated user (self-service delegation is always over the own mailbox).
 func delegationOut(owner string, d delegationJSON) map[string]any {
 	return map[string]any{
-		"id":              d.ID,
-		"owner":           owner,
-		"grantee":         d.Grantee,
-		"mailbox":         owner,
-		"rights":          strings.Join(d.Rights, ","),
-		"canSendAs":       d.CanSendAs,
-		"canSendOnBehalf": d.CanSendOnBehalf,
-		"createdAt":       d.CreatedAt,
+		"id":                             d.ID,
+		"owner":                          owner,
+		"grantee":                        d.Grantee,
+		"mailbox":                        owner,
+		"rights":                         strings.Join(d.Rights, ","),
+		"canSendAs":                      d.CanSendAs,
+		"canSendOnBehalf":                d.CanSendOnBehalf,
+		"receiveCopiesOfMeetingMessages": d.ReceiveCopiesOfMeetingMessages,
+		"viewPrivateItems":               d.ViewPrivateItems,
+		"createdAt":                      d.CreatedAt,
 	}
 }
 
@@ -233,15 +237,26 @@ func (s *Server) handleGetDelegations(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return grantsUnavailable(err), false
 		}
+		ds, err := st.GetDelegateSettings()
+		if err != nil {
+			return grantsUnavailable(err), false
+		}
 		rows := delegationRows(g, saved)
 		if err := withFolderAccess(st, rows); err != nil {
 			return grantsUnavailable(err), false
 		}
 		out := make([]map[string]any, 0, len(rows))
-		for _, d := range rows {
+		for i := range rows {
+			d := rows[i]
+			fl := ds.Flags[strings.ToLower(strings.TrimSpace(d.Grantee))]
+			d.ReceiveCopiesOfMeetingMessages = fl.ReceiveCopiesOfMeetingMessages
+			d.ViewPrivateItems = fl.ViewPrivateItems
 			out = append(out, delegationOut(c.Email, d))
 		}
-		return map[string]any{"delegations": out}, false
+		return map[string]any{
+			"delegations":            out,
+			"deliverMeetingRequests": ds.DeliverMeetingRequests,
+		}, false
 	})
 }
 
@@ -252,10 +267,12 @@ func (s *Server) handlePostDelegation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Grantee         string   `json:"grantee"`
-		Rights          []string `json:"rights"`
-		CanSendAs       bool     `json:"canSendAs"`
-		CanSendOnBehalf bool     `json:"canSendOnBehalf"`
+		Grantee                        string   `json:"grantee"`
+		Rights                         []string `json:"rights"`
+		CanSendAs                      bool     `json:"canSendAs"`
+		CanSendOnBehalf                bool     `json:"canSendOnBehalf"`
+		ReceiveCopiesOfMeetingMessages bool     `json:"receiveCopiesOfMeetingMessages"`
+		ViewPrivateItems               bool     `json:"viewPrivateItems"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
@@ -274,22 +291,115 @@ func (s *Server) handlePostDelegation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := delegationJSON{
-		ID:              randomHex()[:8],
-		Grantee:         grantee,
-		Rights:          in.Rights,
-		CanSendAs:       in.CanSendAs,
-		CanSendOnBehalf: in.CanSendOnBehalf,
-		CreatedAt:       time.Now().UTC().Format(time.RFC3339),
+		ID:                             randomHex()[:8],
+		Grantee:                        grantee,
+		Rights:                         in.Rights,
+		CanSendAs:                      in.CanSendAs,
+		CanSendOnBehalf:                in.CanSendOnBehalf,
+		ReceiveCopiesOfMeetingMessages: in.ReceiveCopiesOfMeetingMessages,
+		ViewPrivateItems:               in.ViewPrivateItems,
+		CreatedAt:                      time.Now().UTC().Format(time.RFC3339),
 	}
 	s.withSettings(w, r, func(st *objectstore.Store, m map[string]json.RawMessage) (any, bool) {
 		if f, failed := saveDelegation(st, m, d); failed {
 			return f, false
+		}
+		err := st.UpdateDelegateSettings(func(ds *objectstore.DelegateSettings) {
+			ds.Flags[strings.ToLower(grantee)] = objectstore.DelegateFlags{
+				ReceiveCopiesOfMeetingMessages: d.ReceiveCopiesOfMeetingMessages,
+				ViewPrivateItems:               d.ViewPrivateItems,
+			}
+		})
+		if err != nil {
+			return grantsUnsaved(err), false
 		}
 		s.recordWebmailAudit(r, c.Jti, c.Email, directory.AuditActorOwner, "mailbox.delegate_grant", directory.AuditOutcomeSuccess, grantee, map[string]any{
 			"send_as": d.CanSendAs, "send_on_behalf": d.CanSendOnBehalf, "rights": d.Rights,
 		})
 		return delegationOut(c.Email, d), true
 	})
+}
+
+type delegateSettingsIn struct {
+	DeliverMeetingRequests         string `json:"deliverMeetingRequests"`
+	Grantee                        string `json:"grantee"`
+	ReceiveCopiesOfMeetingMessages *bool  `json:"receiveCopiesOfMeetingMessages"`
+	ViewPrivateItems               *bool  `json:"viewPrivateItems"`
+}
+
+func (s *Server) handlePutDelegateSettings(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.session(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	var in delegateSettingsIn
+	if err := decodeJSON(r, &in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
+		return
+	}
+	scope, grantee, errMsg := validateWebmailDelegateSettings(in)
+	if errMsg != "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": errMsg})
+		return
+	}
+	s.withSettings(w, r, func(st *objectstore.Store, m map[string]json.RawMessage) (any, bool) {
+		return s.applyWebmailDelegateSettings(r, c, st, scope, grantee, in)
+	})
+}
+
+func validateWebmailDelegateSettings(in delegateSettingsIn) (string, string, string) {
+	scope := strings.TrimSpace(in.DeliverMeetingRequests)
+	if scope != "" && !objectstore.ValidDeliverMeetingRequests(scope) {
+		return "", "", "invalid deliverMeetingRequests"
+	}
+	grantee := strings.ToLower(strings.TrimSpace(in.Grantee))
+	if scope == "" && grantee == "" {
+		return "", "", "settings update required"
+	}
+	return scope, grantee, ""
+}
+
+func (s *Server) applyWebmailDelegateSettings(r *http.Request, c sessionClaims, st *objectstore.Store, scope, grantee string, in delegateSettingsIn) (any, bool) {
+	if grantee != "" {
+		g, err := loadGrants(st)
+		if err != nil {
+			return grantsUnavailable(err), false
+		}
+		if !slices.ContainsFunc(g.grantees(), func(a string) bool { return strings.EqualFold(a, grantee) }) {
+			return settingsFailure{status: http.StatusNotFound, msg: "delegate not found"}, false
+		}
+	}
+	if err := st.UpdateDelegateSettings(func(ds *objectstore.DelegateSettings) {
+		mutateWebmailDelegateSettings(ds, scope, grantee, in)
+	}); err != nil {
+		return grantsUnsaved(err), false
+	}
+	ds, err := st.GetDelegateSettings()
+	if err != nil {
+		return grantsUnavailable(err), false
+	}
+	s.recordWebmailAudit(r, c.Jti, c.Email, directory.AuditActorOwner, "mailbox.delegate_settings", directory.AuditOutcomeSuccess, grantee, map[string]any{
+		"deliver_meeting_requests": ds.DeliverMeetingRequests,
+	})
+	return map[string]any{"deliverMeetingRequests": ds.DeliverMeetingRequests, "flags": ds.Flags}, false
+}
+
+func mutateWebmailDelegateSettings(ds *objectstore.DelegateSettings, scope, grantee string, in delegateSettingsIn) {
+	if scope != "" {
+		ds.DeliverMeetingRequests = scope
+	}
+	if grantee == "" {
+		return
+	}
+	cur := ds.Flags[grantee]
+	if in.ReceiveCopiesOfMeetingMessages != nil {
+		cur.ReceiveCopiesOfMeetingMessages = *in.ReceiveCopiesOfMeetingMessages
+	}
+	if in.ViewPrivateItems != nil {
+		cur.ViewPrivateItems = *in.ViewPrivateItems
+	}
+	ds.Flags[grantee] = cur
 }
 
 // saveDelegation grants d's rights in the store and records d in place of any
@@ -339,6 +449,11 @@ func (s *Server) handleDeleteDelegation(w http.ResponseWriter, r *http.Request) 
 			return grantsUnsaved(err), false
 		}
 		if err := st.SetDelegateFolderRights(grantee, 0); err != nil {
+			return grantsUnsaved(err), false
+		}
+		if err := st.UpdateDelegateSettings(func(ds *objectstore.DelegateSettings) {
+			delete(ds.Flags, strings.ToLower(strings.TrimSpace(grantee)))
+		}); err != nil {
 			return grantsUnsaved(err), false
 		}
 		if err := putSetting(m, "webmailDelegations", slices.DeleteFunc(saved, func(d delegationJSON) bool { return strings.EqualFold(d.Grantee, grantee) })); err != nil {

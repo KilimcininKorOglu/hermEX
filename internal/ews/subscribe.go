@@ -5,7 +5,11 @@ import (
 	"encoding/binary"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"net/http"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,7 +32,11 @@ type ewsSubscription struct {
 	folderIDs  []int64    // explicit subscribed folders (nil when allFolders)
 	want       eventWants // the producible event types the client subscribed to
 	created    time.Time
-	timeout    time.Duration              // from the SubscriptionId
+	timeout    time.Duration
+	lastSeq    int64
+	lastPrevWM string
+	lastMore   bool
+	lastLatest int64
 	snap       map[int64]map[int64]uint64 // folderID → (messageID → change number)
 
 	// lastAccess is when the subscription was last used, and the instant timeout is
@@ -58,19 +66,18 @@ type ewsSubscription struct {
 // or copy from a create/delete, and new-mail is delivery-triggered, a documented
 // gap shared with the ROP notification path.
 type eventWants struct {
-	created, deleted, modified bool
+	created, deleted, modified, moved, copied, newMail, freeBusy bool
 }
 
-// subError is an EWS per-message error code returned by GetEvents. It is distinct
-// from an internal error (which becomes a SOAP fault): the reference catches these
-// locally and reports them as a ResponseMessage with ResponseClass="Error".
 type subError string
 
 func (e subError) Error() string { return string(e) }
 
 const (
-	errSubInvalid subError = "ErrorInvalidSubscription"
-	errSubAccess  subError = "ErrorAccessDenied"
+	errSubInvalid          subError = "ErrorInvalidSubscription"
+	errSubAccess           subError = "ErrorAccessDenied"
+	errInvalidWatermark    subError = "ErrorInvalidWatermark"
+	ewsEventPollBatchLimit          = 100
 )
 
 // touch records that the subscription was just used, restarting its idle timeout.
@@ -110,7 +117,8 @@ type subscriptionReq struct {
 	EventTypes            struct {
 		Types []string `xml:"EventType"`
 	} `xml:"EventTypes"`
-	Timeout int `xml:"Timeout"` // pull only, minutes
+	Watermark string `xml:"Watermark"`
+	Timeout   int    `xml:"Timeout"` // pull only, minutes
 }
 
 // pushSubscriptionReq is a PushSubscriptionRequest (MS-OXWSNTIF): the common
@@ -122,6 +130,7 @@ type pushSubscriptionReq struct {
 	EventTypes            struct {
 		Types []string `xml:"EventType"`
 	} `xml:"EventTypes"`
+	Watermark       string `xml:"Watermark"`
 	StatusFrequency int    `xml:"StatusFrequency"` // minutes; heartbeat / fallback poll interval
 	URL             string `xml:"URL"`             // client callback web service location
 }
@@ -132,8 +141,7 @@ type unsubscribeRequest struct {
 
 type getEventsRequest struct {
 	SubscriptionID string `xml:"SubscriptionId"`
-	// Watermark is accepted on the wire but ignored (the reference does not
-	// implement watermarks; subscription identity rides in the SubscriptionId).
+	Watermark      string `xml:"Watermark"`
 }
 
 // --- response types ---
@@ -147,6 +155,7 @@ type subscribeResponseMessage struct {
 	ResponseClass  string `xml:"ResponseClass,attr"`
 	ResponseCode   string `xml:"ResponseCode"`
 	SubscriptionID string `xml:"SubscriptionId,omitempty"`
+	Watermark      string `xml:"Watermark,omitempty"`
 }
 
 type unsubscribeResponse struct {
@@ -168,19 +177,24 @@ type getEventsResponseMessage struct {
 // notification is the <m:Notification> payload. Its leaves switch to the types
 // namespace; each event element carries its own types-namespace name.
 type notification struct {
-	SubscriptionID string `xml:"http://schemas.microsoft.com/exchange/services/2006/types SubscriptionId"`
-	Events         []notifEvent
+	SubscriptionID    string `xml:"http://schemas.microsoft.com/exchange/services/2006/types SubscriptionId"`
+	PreviousWatermark string `xml:"http://schemas.microsoft.com/exchange/services/2006/types PreviousWatermark,omitempty"`
+	MoreEvents        *bool  `xml:"http://schemas.microsoft.com/exchange/services/2006/types MoreEvents,omitempty"`
+	Events            []notifEvent
 }
 
-// notifEvent is one change event. The element name (CreatedEvent/DeletedEvent/
-// ModifiedEvent/StatusEvent) is set per-instance via XMLName, carrying the types
-// namespace; the children inherit it. A StatusEvent has no children (the empty
-// heartbeat emitted when the queue is empty).
+// notifEvent is one change event.
 type notifEvent struct {
-	XMLName   xml.Name
-	TimeStamp string `xml:"TimeStamp,omitempty"`
-	ItemID    *refID `xml:"ItemId,omitempty"`
-	Parent    *refID `xml:"ParentFolderId,omitempty"`
+	XMLName     xml.Name
+	Watermark   string `xml:"Watermark,omitempty"`
+	TimeStamp   string `xml:"TimeStamp,omitempty"`
+	FolderID    *refID `xml:"FolderId,omitempty"`
+	ItemID      *refID `xml:"ItemId,omitempty"`
+	Parent      *refID `xml:"ParentFolderId,omitempty"`
+	OldFolderID *refID `xml:"OldFolderId,omitempty"`
+	OldItemID   *refID `xml:"OldItemId,omitempty"`
+	OldParent   *refID `xml:"OldParentFolderId,omitempty"`
+	UnreadCount *int   `xml:"UnreadCount,omitempty"`
 }
 
 // --- handlers ---
@@ -200,51 +214,64 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, inner []byte, sess *sess
 		s.handlePushSubscribe(w, req.Push, sess)
 		return
 	}
-	sub, streaming := req.Pull, false
-	if sub == nil {
-		sub, streaming = req.Streaming, true
-	}
+	sub, streaming := selectPullOrStreamSub(req)
 	if sub == nil {
 		writeSOAPFault(w, "ErrorInvalidSubscriptionRequest", "Subscribe: unsupported subscription type")
 		return
 	}
-
 	folderIDs, reason := subscriptionFolders(sub)
 	if reason != "" {
 		writeSOAPFault(w, "ErrorInvalidSubscriptionRequest", reason)
 		return
 	}
 	allFolders := sub.SubscribeToAllFolders || len(folderIDs) == 0
+	startSeq, snap, ok := s.initSubscriptionState(w, sess.mailbox, sub.Watermark, allFolders, folderIDs)
+	if !ok {
+		return
+	}
+	timeoutMin := subscriptionTimeout(streaming, sub.Timeout)
+	id := s.registerSubscription(sess, streaming, allFolders, folderIDs, parseEventWants(sub.EventTypes.Types), timeoutMin, startSeq, snap)
 
-	st, err := objectstore.OpenExisting(sess.mailbox)
+	writeResponse(w, subscribeResponse{Messages: []subscribeResponseMessage{{
+		ResponseClass: "Success", ResponseCode: "NoError", SubscriptionID: id, Watermark: encodeWatermark(startSeq),
+	}}})
+}
+
+func selectPullOrStreamSub(req subscribeRequest) (*subscriptionReq, bool) {
+	if req.Pull != nil {
+		return req.Pull, false
+	}
+	if req.Streaming != nil {
+		return req.Streaming, true
+	}
+	return nil, false
+}
+
+func (s *Server) initSubscriptionState(w http.ResponseWriter, mailbox, rawWM string, allFolders bool, folderIDs []int64) (int64, map[int64]map[int64]uint64, bool) {
+	st, err := objectstore.OpenExisting(mailbox)
 	if err != nil {
 		s.soapFault(w, "ErrorInternalServerError", "an internal error occurred", err)
-		return
+		return 0, nil, false
 	}
 	defer closeStore(st)
 
+	startSeq, wmCode, err := resolveInitialWatermarkSeq(st, rawWM)
+	if err != nil {
+		s.soapFault(w, "ErrorInternalServerError", "an internal error occurred", err)
+		return 0, nil, false
+	}
+	if wmCode != "" {
+		writeResponse(w, subscribeResponse{Messages: []subscribeResponseMessage{{
+			ResponseClass: "Error", ResponseCode: wmCode,
+		}}})
+		return 0, nil, false
+	}
 	snap, err := snapshotFolders(st, allFolders, folderIDs)
 	if err != nil {
 		s.soapFault(w, "ErrorInternalServerError", "an internal error occurred", err)
-		return
+		return 0, nil, false
 	}
-
-	// [MS-OXWSNTIF] 2.2.4.24 bounds a pull subscription's Timeout to 1..1440
-	// minutes. The value is the client's, and it decides how long the server holds
-	// the subscription: unbounded, it both outlives any session and overflows the
-	// 32-bit field the id carries, so a caller could pin state indefinitely.
-	//
-	// A StreamingSubscriptionRequest carries no Timeout element at all, so it never
-	// supplies one and always takes the operator's value. Reading the operator's
-	// value here rather than at sweep time is deliberate: the timeout rides in the
-	// SubscriptionId, so an edit governs new subscriptions and leaves existing ones
-	// on what they were created with.
-	timeoutMin := subscriptionTimeout(streaming, sub.Timeout)
-	id := s.registerSubscription(sess, streaming, allFolders, folderIDs, parseEventWants(sub.EventTypes.Types), timeoutMin, snap)
-
-	writeResponse(w, subscribeResponse{Messages: []subscribeResponseMessage{{
-		ResponseClass: "Success", ResponseCode: "NoError", SubscriptionID: id,
-	}}})
+	return startSeq, snap, true
 }
 
 // subscriptionTimeout decides a new subscription's idle timeout, in minutes.
@@ -306,7 +333,7 @@ func (s *Server) handleGetEvents(w http.ResponseWriter, inner []byte, sess *sess
 		s.soapFault(w, "ErrorInvalidRequest", "GetEvents: invalid request", err)
 		return
 	}
-	msg, err := s.getEvents(req.SubscriptionID, sess.user)
+	msg, err := s.getEvents(req.SubscriptionID, req.Watermark, sess.user)
 	if err != nil {
 		if se, ok := errors.AsType[subError](err); ok {
 			writeResponse(w, getEventsResponse{Messages: []getEventsResponseMessage{{
@@ -323,7 +350,7 @@ func (s *Server) handleGetEvents(w http.ResponseWriter, inner []byte, sess *sess
 // --- registry + poll-diff ---
 
 // registerSubscription stores a new subscription and returns its SubscriptionId.
-func (s *Server) registerSubscription(sess *session, streaming, allFolders bool, folderIDs []int64, want eventWants, timeoutMin int, snap map[int64]map[int64]uint64) string {
+func (s *Server) registerSubscription(sess *session, streaming, allFolders bool, folderIDs []int64, want eventWants, timeoutMin int, startSeq int64, snap map[int64]map[int64]uint64) string {
 	s.subMu.Lock()
 	defer s.subMu.Unlock()
 	s.subSeq++
@@ -340,6 +367,7 @@ func (s *Server) registerSubscription(sess *session, streaming, allFolders bool,
 		created:    now,
 		lastAccess: now,
 		timeout:    time.Duration(timeoutMin) * time.Minute,
+		lastSeq:    startSeq,
 		snap:       snap,
 	}
 	return id
@@ -365,7 +393,7 @@ func (s *Server) removeSubscription(id, user string) bool {
 
 // getEvents looks up a subscription, polls it, and builds the GetEvents response
 // message. An expired subscription is evicted and reported as invalid.
-func (s *Server) getEvents(id, user string) (getEventsResponseMessage, error) {
+func (s *Server) getEvents(id, watermark, user string) (getEventsResponseMessage, error) {
 	s.subMu.Lock()
 	sub, ok := s.subs[id]
 	if ok && sub.expired(time.Now()) {
@@ -379,12 +407,8 @@ func (s *Server) getEvents(id, user string) (getEventsResponseMessage, error) {
 	if sub.user != user {
 		return getEventsResponseMessage{}, errSubAccess
 	}
-	// The call succeeded for its owner, so the subscription is not idle. Restart the
-	// timeout before the poll, so a slow poll does not count against the client.
 	sub.touch()
 
-	// Hold the per-subscription lock across read-snapshot → diff → advance so two
-	// concurrent GetEvents cannot double-drain or race the snapshot advance.
 	sub.mu.Lock()
 	defer sub.mu.Unlock()
 
@@ -394,14 +418,25 @@ func (s *Server) getEvents(id, user string) (getEventsResponseMessage, error) {
 	}
 	defer closeStore(st)
 
+	if wmCode, wmErr := applyRequestedWatermark(st, sub, watermark); wmErr != nil {
+		return getEventsResponseMessage{}, wmErr
+	} else if wmCode != "" {
+		return getEventsResponseMessage{}, subError(wmCode)
+	}
+
 	events, err := pollSubscription(st, sub)
 	if err != nil {
 		return getEventsResponseMessage{}, err
 	}
-	notif := &notification{SubscriptionID: id, Events: events}
+	more := sub.lastMore
+	notif := &notification{
+		SubscriptionID:    id,
+		PreviousWatermark: sub.lastPrevWM,
+		MoreEvents:        &more,
+		Events:            events,
+	}
 	if len(events) == 0 {
-		// An empty queue still carries a single StatusEvent (the heartbeat).
-		notif.Events = []notifEvent{statusEvent()}
+		notif.Events = []notifEvent{statusEventWithWatermark(encodeWatermark(sub.lastLatest))}
 	}
 	return getEventsResponseMessage{ResponseClass: "Success", ResponseCode: "NoError", Notification: notif}, nil
 }
@@ -442,12 +477,31 @@ func scopeFolders(st *objectstore.Store, allFolders bool, folderIDs []int64) ([]
 	return out, nil
 }
 
-// pollSubscription diffs each in-scope folder's current message change numbers
-// against the subscription snapshot, emits the wanted events, and advances the
-// snapshot. A new message id is a create, a vanished id a delete, and a changed
-// change number a modify (FolderMessageChangeNumbers folds read_cn in, so a
-// \Seen flip surfaces as a modify).
 func pollSubscription(st *objectstore.Store, sub *ewsSubscription) ([]notifEvent, error) {
+	prevSeq := sub.lastSeq
+	sub.lastPrevWM = encodeWatermark(prevSeq)
+	events, latestSeq, lastScannedSeq, more, err := pollPersistedEWSEvents(st, sub)
+	if err != nil {
+		return nil, err
+	}
+	sub.lastLatest = latestSeq
+	sub.lastMore = more
+	if lastScannedSeq > sub.lastSeq {
+		sub.lastSeq = lastScannedSeq
+	} else if !more && latestSeq > sub.lastSeq {
+		sub.lastSeq = latestSeq
+	}
+	snapEvents, err := pollSnapshotFallback(st, sub)
+	if err != nil {
+		return nil, err
+	}
+	if len(events) > 0 {
+		return events, nil
+	}
+	return snapEvents, nil
+}
+
+func pollSnapshotFallback(st *objectstore.Store, sub *ewsSubscription) ([]notifEvent, error) {
 	folders, err := scopeFolders(st, sub.allFolders, sub.folderIDs)
 	if err != nil {
 		return nil, err
@@ -455,7 +509,8 @@ func pollSubscription(st *objectstore.Store, sub *ewsSubscription) ([]notifEvent
 	now := timeStampNow()
 	var events []notifEvent
 	present := make(map[int64]bool, len(folders))
-	for _, fid := range folders {
+	for i := range folders {
+		fid := folders[i]
 		present[fid] = true
 		cur, err := st.FolderMessageChangeNumbers(fid)
 		if err != nil {
@@ -464,9 +519,6 @@ func pollSubscription(st *objectstore.Store, sub *ewsSubscription) ([]notifEvent
 		events = append(events, folderEvents(st, sub, fid, cur, now)...)
 		sub.snap[fid] = cur
 	}
-	// Prune snapshot entries for folders no longer in scope (a deleted folder for a
-	// whole-store sub) so the map does not grow unbounded; folder-hierarchy events
-	// themselves are a deferred increment.
 	if sub.allFolders {
 		for fid := range sub.snap {
 			if !present[fid] {
@@ -475,6 +527,201 @@ func pollSubscription(st *objectstore.Store, sub *ewsSubscription) ([]notifEvent
 		}
 	}
 	return events, nil
+}
+
+func encodeWatermark(seq int64) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf("v1:%d", seq)))
+}
+
+func decodeWatermark(raw string) (int64, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, false
+	}
+	b, err := base64.RawURLEncoding.DecodeString(raw)
+	if err != nil {
+		return 0, false
+	}
+	s := string(b)
+	if !strings.HasPrefix(s, "v1:") {
+		return 0, false
+	}
+	seq, err := strconv.ParseInt(strings.TrimPrefix(s, "v1:"), 10, 64)
+	if err != nil || seq < 0 {
+		return 0, false
+	}
+	return seq, true
+}
+
+func resolveInitialWatermarkSeq(st *objectstore.Store, rawWM string) (int64, string, error) {
+	if strings.TrimSpace(rawWM) == "" {
+		seq, err := st.LatestEWSEventSeq()
+		return seq, "", err
+	}
+	seq, ok := decodeWatermark(rawWM)
+	if !ok {
+		return 0, string(errInvalidWatermark), nil
+	}
+	valid, err := st.ValidateEWSEventSeq(seq)
+	if err != nil {
+		return 0, "", err
+	}
+	if !valid {
+		return 0, string(errInvalidWatermark), nil
+	}
+	return seq, "", nil
+}
+
+func applyRequestedWatermark(st *objectstore.Store, sub *ewsSubscription, rawWM string) (string, error) {
+	if strings.TrimSpace(rawWM) == "" {
+		return "", nil
+	}
+	seq, ok := decodeWatermark(rawWM)
+	if !ok {
+		return string(errInvalidWatermark), nil
+	}
+	valid, err := st.ValidateEWSEventSeq(seq)
+	if err != nil {
+		return "", err
+	}
+	if !valid {
+		return string(errInvalidWatermark), nil
+	}
+	sub.lastSeq = seq
+	return "", nil
+}
+
+func pollPersistedEWSEvents(st *objectstore.Store, sub *ewsSubscription) (out []notifEvent, latestSeq, lastScanned int64, more bool, err error) {
+	cursor := sub.lastSeq
+	for len(out) < ewsEventPollBatchLimit {
+		batch, lSeq, listErr := st.ListEWSEventsSince(cursor, 500)
+		if listErr != nil {
+			return nil, 0, cursor, false, listErr
+		}
+		latestSeq = lSeq
+		if len(batch) == 0 {
+			return out, latestSeq, cursor, false, nil
+		}
+		more, cursor = collectMatchingBatchEvents(st, sub, batch, &out)
+		if more {
+			return out, latestSeq, cursor, true, nil
+		}
+		cursor = batch[len(batch)-1].Seq
+	}
+	return out, latestSeq, cursor, false, nil
+}
+
+func collectMatchingBatchEvents(st *objectstore.Store, sub *ewsSubscription, batch []objectstore.EWSEvent, out *[]notifEvent) (bool, int64) {
+	for i := range batch {
+		ev := batch[i]
+		if !eventMatchesSubScope(sub, ev) || !eventWanted(sub.want, ev.EventType) {
+			continue
+		}
+		if len(*out) >= ewsEventPollBatchLimit {
+			return true, batch[i-1].Seq
+		}
+		*out = append(*out, buildPersistedNotifEvent(st, ev))
+	}
+	return false, batch[len(batch)-1].Seq
+}
+
+func eventMatchesSubScope(sub *ewsSubscription, ev objectstore.EWSEvent) bool {
+	if sub.allFolders {
+		return true
+	}
+	if slices.Contains(sub.folderIDs, ev.FolderID) {
+		return true
+	}
+	if ev.OldFolderID != 0 && slices.Contains(sub.folderIDs, ev.OldFolderID) {
+		return true
+	}
+	return false
+}
+
+func eventWanted(want eventWants, typ string) bool {
+	switch typ {
+	case objectstore.EWSEventCreated:
+		return want.created
+	case objectstore.EWSEventDeleted:
+		return want.deleted
+	case objectstore.EWSEventModified:
+		return want.modified
+	case objectstore.EWSEventMoved:
+		return want.moved
+	case objectstore.EWSEventCopied:
+		return want.copied
+	case objectstore.EWSEventNewMail:
+		return want.newMail
+	case objectstore.EWSEventFreeBusyChanged:
+		return want.freeBusy
+	}
+	return false
+}
+
+func buildPersistedNotifEvent(st *objectstore.Store, ev objectstore.EWSEvent) notifEvent {
+	ts := ev.OccurredAt.UTC().Format(time.RFC3339)
+	if ev.OccurredAt.IsZero() {
+		ts = timeStampNow()
+	}
+	ne := notifEvent{
+		XMLName:   xml.Name{Space: nsTypes, Local: ev.EventType},
+		Watermark: encodeWatermark(ev.Seq),
+		TimeStamp: ts,
+		Parent:    &refID{ID: oxews.EncodeFolderID(ev.FolderID)},
+	}
+	attachEventIDs(st, &ne, ev)
+	attachModifiedUnread(st, &ne, ev)
+	return ne
+}
+
+func attachEventIDs(st *objectstore.Store, ne *notifEvent, ev objectstore.EWSEvent) {
+	if ev.IsFolder {
+		ne.FolderID = &refID{ID: oxews.EncodeFolderID(ev.FolderID)}
+		if ev.OldFolderID != 0 && (ev.EventType == objectstore.EWSEventMoved || ev.EventType == objectstore.EWSEventCopied) {
+			ne.OldFolderID = &refID{ID: oxews.EncodeFolderID(ev.OldFolderID)}
+		}
+		if ev.EventType == objectstore.EWSEventCreated || ev.EventType == objectstore.EWSEventDeleted {
+			ne.Parent = &refID{ID: oxews.EncodeFolderID(ev.OldFolderID)}
+		}
+		return
+	}
+	uid := lookupEventUID(st, ev.FolderID, ev.ItemID)
+	itemID := oxews.EncodeItemID(oxews.ItemID{FolderID: ev.FolderID, MessageID: ev.ItemID, UID: uid})
+	ne.ItemID = &refID{ID: itemID}
+	if ev.EventType == objectstore.EWSEventMoved || ev.EventType == objectstore.EWSEventCopied {
+		oldUID := lookupEventUID(st, ev.OldFolderID, ev.OldItemID)
+		oldID := oxews.EncodeItemID(oxews.ItemID{FolderID: ev.OldFolderID, MessageID: ev.OldItemID, UID: oldUID})
+		ne.OldItemID = &refID{ID: oldID}
+		ne.OldParent = &refID{ID: oxews.EncodeFolderID(ev.OldFolderID)}
+	}
+}
+
+func lookupEventUID(st *objectstore.Store, fid, mid int64) uint32 {
+	if fid == 0 || mid == 0 {
+		return 0
+	}
+	uid, found, err := st.MessageUIDByID(fid, mid)
+	if err == nil && found {
+		return uid
+	}
+	return 0
+}
+
+func attachModifiedUnread(st *objectstore.Store, ne *notifEvent, ev objectstore.EWSEvent) {
+	if ev.EventType != objectstore.EWSEventModified || ev.IsFolder {
+		return
+	}
+	total, unread, err := st.CountMessages(ev.FolderID)
+	if err == nil && total >= 0 {
+		u := unread
+		ne.UnreadCount = &u
+	}
+}
+
+func statusEventWithWatermark(wm string) notifEvent {
+	ev := statusEvent()
+	ev.Watermark = wm
+	return ev
 }
 
 // folderEvents diffs one folder's current message change numbers against the
@@ -520,18 +767,24 @@ func messageEvent(st *objectstore.Store, kind string, folderID, messageID int64,
 	}
 }
 
-// parseEventWants maps the requested EventType names to the producible set; the
-// non-producible types (Moved/Copied/NewMail/FreeBusy) are accepted but ignored.
 func parseEventWants(types []string) eventWants {
 	var w eventWants
-	for _, t := range types {
-		switch t {
-		case "CreatedEvent":
+	for i := range types {
+		switch types[i] {
+		case objectstore.EWSEventCreated:
 			w.created = true
-		case "DeletedEvent":
+		case objectstore.EWSEventDeleted:
 			w.deleted = true
-		case "ModifiedEvent":
+		case objectstore.EWSEventModified:
 			w.modified = true
+		case objectstore.EWSEventMoved:
+			w.moved = true
+		case objectstore.EWSEventCopied:
+			w.copied = true
+		case objectstore.EWSEventNewMail:
+			w.newMail = true
+		case objectstore.EWSEventFreeBusyChanged:
+			w.freeBusy = true
 		}
 	}
 	return w

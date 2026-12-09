@@ -23,7 +23,8 @@ type folderRefs struct {
 }
 
 type refID struct {
-	ID string `xml:"Id,attr"`
+	ID        string `xml:"Id,attr"`
+	ChangeKey string `xml:"ChangeKey,attr"`
 	// Mailbox names another mailbox to target the folder in (MS-OXWSCDATA
 	// DistinguishedFolderId/Mailbox). Absent for the caller's own mailbox.
 	Mailbox *delegateMailbox `xml:"Mailbox"`
@@ -981,6 +982,9 @@ func (c *storeCache) openForItem(sess *session, id oxews.ItemID, need uint32) (*
 		code = checkItemFolder(st, id)
 	} else {
 		code = checkItemAccess(st, id, sess.user, need)
+		if code == "" {
+			code = checkPrivateItemAccess(st, id.Mailbox, sess.user, id.MessageID)
+		}
 	}
 	if code != "" {
 		return nil, code

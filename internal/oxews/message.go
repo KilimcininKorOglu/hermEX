@@ -28,24 +28,40 @@ type Message struct {
 	Attachments      *AttachmentList `xml:"Attachments,omitempty"`
 	DateTimeReceived string          `xml:"DateTimeReceived,omitempty"`
 	Size             int             `xml:"Size,omitempty"`
+	Categories       *Categories     `xml:"Categories,omitempty"`
 	Importance       string          `xml:"Importance,omitempty"`
 	// InternetMessageHeaders is served only when the shape asks for it; ItemType
 	// places it after Importance and before DateTimeSent.
-	InternetMessageHeaders *HeaderList `xml:"InternetMessageHeaders,omitempty"`
-	DateTimeSent           string      `xml:"DateTimeSent,omitempty"`
-	HasAttachments         bool        `xml:"HasAttachments"`
+	InternetMessageHeaders     *HeaderList `xml:"InternetMessageHeaders,omitempty"`
+	DateTimeSent               string      `xml:"DateTimeSent,omitempty"`
+	ReminderDueBy              string      `xml:"ReminderDueBy,omitempty"`
+	ReminderIsSet              *bool       `xml:"ReminderIsSet,omitempty"`
+	ReminderNextTime           string      `xml:"ReminderNextTime,omitempty"`
+	ReminderMinutesBeforeStart *int32      `xml:"ReminderMinutesBeforeStart,omitempty"`
+	HasAttachments             bool        `xml:"HasAttachments"`
 	// ExtendedProperties are the MAPI properties the request's shape asked for by
 	// field URI. ItemType places them after HasAttachments and before the
 	// MessageType fields.
-	ExtendedProperties []ExtendedProperty `xml:"ExtendedProperty"`
-	Sender             *Recipient         `xml:"Sender,omitempty"`
-	From               *Recipient         `xml:"From,omitempty"`
-	ToRecipients       *RecipientList     `xml:"ToRecipients,omitempty"`
-	CcRecipients       *RecipientList     `xml:"CcRecipients,omitempty"`
-	IsRead             bool               `xml:"IsRead"`
-	PolicyTag          *RetentionTagType  `xml:"PolicyTag,omitempty"`
-	ArchiveTag         *RetentionTagType  `xml:"ArchiveTag,omitempty"`
-	RetentionDate      string             `xml:"RetentionDate,omitempty"`
+	ExtendedProperties         []ExtendedProperty `xml:"ExtendedProperty"`
+	Flag                       *Flag              `xml:"Flag,omitempty"`
+	Sender                     *Recipient         `xml:"Sender,omitempty"`
+	From                       *Recipient         `xml:"From,omitempty"`
+	ToRecipients               *RecipientList     `xml:"ToRecipients,omitempty"`
+	CcRecipients               *RecipientList     `xml:"CcRecipients,omitempty"`
+	IsReadReceiptRequested     *bool              `xml:"IsReadReceiptRequested,omitempty"`
+	IsDeliveryReceiptRequested *bool              `xml:"IsDeliveryReceiptRequested,omitempty"`
+	IsRead                     bool               `xml:"IsRead"`
+	PolicyTag                  *RetentionTagType  `xml:"PolicyTag,omitempty"`
+	ArchiveTag                 *RetentionTagType  `xml:"ArchiveTag,omitempty"`
+	RetentionDate              string             `xml:"RetentionDate,omitempty"`
+}
+
+// Flag is the EWS <t:Flag> element ([MS-OXWSCORE] 2.2.4.23 FlagType).
+type Flag struct {
+	FlagStatus   string `xml:"FlagStatus"`
+	StartDate    string `xml:"StartDate,omitempty"`
+	DueDate      string `xml:"DueDate,omitempty"`
+	CompleteDate string `xml:"CompleteDate,omitempty"`
 }
 
 // ItemIDElem is the EWS <t:ItemId> element.
@@ -81,21 +97,29 @@ type Mailbox struct {
 // body (the store keeps no HTML body property, so the body is read from the
 // message's RFC822 form).
 type ItemMeta struct {
-	ItemID         string
-	FolderID       int64 // parent folder, encoded into attachment ids for read enforcement
-	MessageID      int64
-	Mailbox        string // target mailbox SMTP when the item lives in another mailbox; empty for own
-	ChangeKey      string
-	ItemClass      string // stored PidTagMessageClass; omitted from the wire when empty
-	IsRead         bool
-	HasAttachments bool
-	Received       time.Time
-	Size           int
-	Body           string
-	BodyType       string // "Text" or "HTML"
-	PolicyTag      *RetentionTagType
-	ArchiveTag     *RetentionTagType
-	RetentionDate  string
+	ItemID                     string
+	FolderID                   int64 // parent folder, encoded into attachment ids for read enforcement
+	MessageID                  int64
+	Mailbox                    string // target mailbox SMTP when the item lives in another mailbox; empty for own
+	ChangeKey                  string
+	ItemClass                  string // stored PidTagMessageClass; omitted from the wire when empty
+	IsRead                     bool
+	HasAttachments             bool
+	Received                   time.Time
+	Size                       int
+	Body                       string
+	BodyType                   string // "Text" or "HTML"
+	Categories                 []string
+	Flag                       *Flag
+	ReminderIsSet              *bool
+	ReminderDueBy              time.Time
+	ReminderNextTime           time.Time
+	ReminderMinutesBeforeStart *int32
+	IsReadReceiptRequested     *bool
+	IsDeliveryReceiptRequested *bool
+	PolicyTag                  *RetentionTagType
+	ArchiveTag                 *RetentionTagType
+	RetentionDate              string
 }
 
 // BuildItem renders a full <t:Message> from an opened MAPI message plus the
@@ -138,7 +162,27 @@ func BuildItem(msg *oxcmail.Message, meta ItemMeta) Message {
 	if len(cc) > 0 {
 		m.CcRecipients = &RecipientList{Mailboxes: cc}
 	}
+	applyMessageMetaExtras(&m, meta)
 	return m
+}
+
+func applyMessageMetaExtras(m *Message, meta ItemMeta) {
+	if len(meta.Categories) > 0 {
+		m.Categories = &Categories{String: meta.Categories}
+	}
+	if meta.Flag != nil {
+		m.Flag = meta.Flag
+	}
+	m.ReminderIsSet = meta.ReminderIsSet
+	if !meta.ReminderDueBy.IsZero() {
+		m.ReminderDueBy = meta.ReminderDueBy.UTC().Format(ewsTime)
+	}
+	if !meta.ReminderNextTime.IsZero() {
+		m.ReminderNextTime = meta.ReminderNextTime.UTC().Format(ewsTime)
+	}
+	m.ReminderMinutesBeforeStart = meta.ReminderMinutesBeforeStart
+	m.IsReadReceiptRequested = meta.IsReadReceiptRequested
+	m.IsDeliveryReceiptRequested = meta.IsDeliveryReceiptRequested
 }
 
 // SummaryMeta carries the FindItem summary fields, projected from the folder

@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"log"
+	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -62,6 +64,27 @@ var userExtraCommands = []command{
 		note:    "set a delegate's access on delegate folders (none, read, or write)",
 		minArgs: 4, maxArgs: 4,
 		run: runSetDelegateAccess,
+	},
+	{
+		name:    "set-delegate-settings",
+		args:    "<email> [options]...",
+		note:    "configure DeliverMeetingRequests and per-delegate flags: --deliver-meeting-requests=<mode> --delegate=<addr> --receive-copies=on|off --view-private=on|off",
+		minArgs: 2, maxArgs: 0,
+		run: runSetDelegateSettings,
+	},
+	{
+		name:    "set-photo",
+		args:    "<email> <image-file>",
+		note:    "set user portrait photo from JPEG/PNG/GIF/WebP file (max 5 MiB)",
+		minArgs: 3, maxArgs: 3,
+		run: runSetPhoto,
+	},
+	{
+		name:    "delete-photo",
+		args:    "<email>",
+		note:    "clear stored portrait photo for user",
+		minArgs: 2, maxArgs: 2,
+		run: runDeletePhoto,
 	},
 	{
 		name:    "set-sent-copy",
@@ -278,6 +301,11 @@ func runListDelegates(c *cmdContext) {
 	if err != nil {
 		log.Fatalf("hermex-admin: list-delegates: %v", err)
 	}
+	ds, dsErr := ms.GetDelegateSettings(maildir)
+	if dsErr != nil {
+		log.Fatalf("hermex-admin: list-delegates: %v", dsErr)
+	}
+	outf("DeliverMeetingRequests: %s\n", ds.DeliverMeetingRequests)
 	if len(list) == 0 {
 		outln("no delegates configured")
 		return
@@ -286,10 +314,11 @@ func runListDelegates(c *cmdContext) {
 	if err != nil {
 		log.Fatalf("hermex-admin: list-delegates: %v", err)
 	}
-	outf("%-35s %s\n", "DELEGATE", "FOLDER-ACCESS")
+	outf("%-35s %-12s %-15s %s\n", "DELEGATE", "ACCESS", "MEETING-COPIES", "VIEW-PRIVATE")
 	for idx := range list {
 		d := list[idx]
-		outf("%-35s %s\n", d, string(access[d]))
+		fl := ds.Flags[strings.ToLower(strings.TrimSpace(d))]
+		outf("%-35s %-12s %-15t %t\n", d, string(access[d]), fl.ReceiveCopiesOfMeetingMessages, fl.ViewPrivateItems)
 	}
 }
 
@@ -329,6 +358,133 @@ func runSetDelegateAccess(c *cmdContext) {
 		log.Fatalf("hermex-admin: set-delegate-access: %v", err)
 	}
 	outf("delegate access for %s on %s set to %s\n", grantee, email, access)
+}
+
+type cliDelegateSettingsOpts struct {
+	scope         string
+	grantee       string
+	receiveCopies *bool
+	viewPrivate   *bool
+}
+
+func runSetDelegateSettings(c *cmdContext) {
+	email := c.args[1]
+	opts, err := parseDelegateSettingsFlags(c.args[2:])
+	if err != nil {
+		log.Fatalf("hermex-admin: set-delegate-settings: %v", err)
+	}
+	maildir := requireUserMaildir(c.dir, "set-delegate-settings", email)
+	ms := c.mailboxStore()
+	ds, err := ms.GetDelegateSettings(maildir)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-delegate-settings: %v", err)
+	}
+	if opts.scope != "" {
+		ds.DeliverMeetingRequests = opts.scope
+	}
+	if opts.grantee != "" {
+		list, err := ms.GetDelegates(maildir)
+		if err != nil {
+			log.Fatalf("hermex-admin: set-delegate-settings: %v", err)
+		}
+		if !slices.ContainsFunc(list, func(d string) bool { return strings.EqualFold(d, opts.grantee) }) {
+			log.Fatalf("hermex-admin: set-delegate-settings: %q is not in %s delegate list", opts.grantee, email)
+		}
+		applyCLIDelegateFlags(&ds, opts)
+	}
+	if err := ms.SetDelegateSettings(maildir, ds); err != nil {
+		log.Fatalf("hermex-admin: set-delegate-settings: %v", err)
+	}
+	outf("delegate settings for %s updated (DeliverMeetingRequests=%s)\n", email, ds.DeliverMeetingRequests)
+}
+
+func parseDelegateSettingsFlags(args []string) (cliDelegateSettingsOpts, error) {
+	var opts cliDelegateSettingsOpts
+	for i := range args {
+		if err := applyDelegateSettingsFlag(args[i], &opts); err != nil {
+			return opts, err
+		}
+	}
+	if opts.scope == "" && opts.grantee == "" {
+		return opts, fmt.Errorf("specify --deliver-meeting-requests or --delegate")
+	}
+	if opts.grantee == "" && (opts.receiveCopies != nil || opts.viewPrivate != nil) {
+		return opts, fmt.Errorf("--receive-copies and --view-private require --delegate=<email>")
+	}
+	return opts, nil
+}
+
+func applyDelegateSettingsFlag(arg string, opts *cliDelegateSettingsOpts) error {
+	switch {
+	case strings.HasPrefix(arg, "--deliver-meeting-requests="):
+		mode := strings.TrimPrefix(arg, "--deliver-meeting-requests=")
+		if !objectstore.ValidDeliverMeetingRequests(mode) {
+			return fmt.Errorf("invalid DeliverMeetingRequests %q", mode)
+		}
+		opts.scope = mode
+	case strings.HasPrefix(arg, "--delegate="):
+		opts.grantee = strings.TrimSpace(strings.TrimPrefix(arg, "--delegate="))
+	case strings.HasPrefix(arg, "--receive-copies="):
+		v, err := parseOnOffFlag(strings.TrimPrefix(arg, "--receive-copies="))
+		if err != nil {
+			return err
+		}
+		opts.receiveCopies = v
+	case strings.HasPrefix(arg, "--view-private="):
+		v, err := parseOnOffFlag(strings.TrimPrefix(arg, "--view-private="))
+		if err != nil {
+			return err
+		}
+		opts.viewPrivate = v
+	default:
+		return fmt.Errorf("unknown flag %q", arg)
+	}
+	return nil
+}
+
+func applyCLIDelegateFlags(ds *objectstore.DelegateSettings, opts cliDelegateSettingsOpts) {
+	if ds.Flags == nil {
+		ds.Flags = map[string]objectstore.DelegateFlags{}
+	}
+	key := strings.ToLower(opts.grantee)
+	cur := ds.Flags[key]
+	if opts.receiveCopies != nil {
+		cur.ReceiveCopiesOfMeetingMessages = *opts.receiveCopies
+	}
+	if opts.viewPrivate != nil {
+		cur.ViewPrivateItems = *opts.viewPrivate
+	}
+	ds.Flags[key] = cur
+}
+
+func runSetPhoto(c *cmdContext) {
+	email, filePath := c.args[1], c.args[2]
+	raw, err := os.ReadFile(filePath)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-photo: %v", err)
+	}
+	if len(raw) == 0 || len(raw) > 5<<20 {
+		log.Fatalf("hermex-admin: set-photo: photo must be 1 byte..5 MiB")
+	}
+	switch http.DetectContentType(raw) {
+	case "image/jpeg", "image/png", "image/gif", "image/webp":
+	default:
+		log.Fatalf("hermex-admin: set-photo: unsupported image type %s", http.DetectContentType(raw))
+	}
+	maildir := requireUserMaildir(c.dir, "set-photo", email)
+	if err := c.mailboxStore().SetUserPhoto(maildir, raw); err != nil {
+		log.Fatalf("hermex-admin: set-photo: %v", err)
+	}
+	outf("photo updated for %s (%d bytes)\n", email, len(raw))
+}
+
+func runDeletePhoto(c *cmdContext) {
+	email := c.args[1]
+	maildir := requireUserMaildir(c.dir, "delete-photo", email)
+	if err := c.mailboxStore().SetUserPhoto(maildir, nil); err != nil {
+		log.Fatalf("hermex-admin: delete-photo: %v", err)
+	}
+	outf("photo deleted for %s\n", email)
 }
 
 func runSetSentCopy(c *cmdContext) {

@@ -268,31 +268,42 @@ func (s *Server) handleExportBulk(w http.ResponseWriter, r *http.Request) {
 	defer closeZip(zw)
 	used := map[string]bool{}
 	for _, id := range ids {
-		folder, uid, ok := parseMessageID(id)
-		if !ok {
-			continue
-		}
-		fid, ok := gates.allowed(folder)
-		if !ok {
-			continue
-		}
-		raw, err := mb.st.GetMessageRaw(fid, uid)
-		if err != nil {
-			// The status is already sent, so the archive goes out without this
-			// message; the operator's log says which one is missing.
-			logError("export-zip-read", err, logging.Fields{"folder": fid, "uid": uid})
-			continue
-		}
-		f, err := zw.Create(uniqueEntryName(used, uid))
-		if err != nil {
-			logError("export-zip-write", err, logging.Fields{"uid": uid})
-			return
-		}
-		if _, err := f.Write(raw); err != nil {
-			logError("export-zip-write", err, logging.Fields{"uid": uid})
+		if !exportOneZipMessage(zw, mb, gates, used, id) {
 			return
 		}
 	}
+}
+
+func exportOneZipMessage(zw *zip.Writer, mb *mailboxCtx, gates *folderGates, used map[string]bool, id string) bool {
+	folder, uid, ok := parseMessageID(id)
+	if !ok {
+		return true
+	}
+	fid, ok := gates.allowed(folder)
+	if !ok {
+		return true
+	}
+	if mb.shared {
+		if m, mErr := mb.st.MessageByUID(fid, uid); mErr == nil && !mb.canViewPrivateItem(m.ID) {
+			return true
+		}
+	}
+	raw, err := mb.st.GetMessageRaw(fid, uid)
+	if err != nil {
+		logError("export-zip-read", err, logging.Fields{"folder": fid, "uid": uid})
+		return true
+	}
+	f, err := zw.Create(uniqueEntryName(used, uid))
+	if err != nil {
+		logError("export-zip-write", err, logging.Fields{"uid": uid})
+		return false
+	}
+	n, err := f.Write(raw)
+	if err != nil || n < 0 {
+		logError("export-zip-write", err, logging.Fields{"uid": uid})
+		return false
+	}
+	return true
 }
 
 // closeZip finishes an archive streamed after the status was sent. A failure
@@ -585,7 +596,11 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	emails := make([]mailJSON, 0, len(res.Hits))
-	for _, hit := range res.Hits {
+	for i := range res.Hits {
+		hit := res.Hits[i]
+		if mb.shared && !mb.canViewPrivateItem(hit.Message.ID) {
+			continue
+		}
 		emails = append(emails, searchHitJSON(hit))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -773,7 +788,7 @@ func matchFoldersByNameOrPath(folders []objectstore.FolderInfo, parent map[int64
 func folderRelPath(fid int64, parent map[int64]int64, byID map[int64]objectstore.FolderInfo) string {
 	var parts []string
 	cur := fid
-	for depth := 0; depth < 16; depth++ {
+	for range 16 {
 		f, ok := byID[cur]
 		if !ok || cur <= mapi.PrivateFIDIPMSubtree {
 			break
@@ -794,7 +809,7 @@ func hasAnyAncestor(fid int64, parent map[int64]int64, roots []int64) bool {
 		return true
 	}
 	cur := fid
-	for depth := 0; depth < 16; depth++ {
+	for range 16 {
 		p, ok := parent[cur]
 		if !ok || p == cur {
 			return false
@@ -1023,6 +1038,7 @@ func (s *Server) handleThreads(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "list failed"})
 		return
 	}
+	msgs = mb.filterPrivateMessages(msgs)
 	writeJSON(w, http.StatusOK, map[string]any{"threads": groupThreads("inbox", msgs)})
 }
 

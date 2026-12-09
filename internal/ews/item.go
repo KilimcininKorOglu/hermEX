@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"hermex/internal/kql"
 	"hermex/internal/mapi"
 	"hermex/internal/mime"
 	"hermex/internal/objectstore"
@@ -25,18 +26,19 @@ type getItemRequest struct {
 }
 
 type findItemRequest struct {
-	Traversal       string     `xml:"Traversal,attr"`
-	Shape           itemShape  `xml:"ItemShape"`
-	ParentFolderIDs folderRefs `xml:"ParentFolderIds"`
-	// Restriction filters the items listed; an item it does not match is left out.
-	Restriction *oxews.Restriction `xml:"Restriction"`
-	// CalendarView asks for a calendar's items as they appear in a window, each
-	// series expanded into its occurrences.
-	CalendarView *calendarView `xml:"CalendarView"`
-	// ContactsView filters and sorts a Contacts folder by FileAs.
-	ContactsView *contactsView `xml:"ContactsView"`
-	// IndexedPage asks for one page of the view ([MS-OXWSSRCH] 2.2.4.6).
-	IndexedPage *indexedPageView `xml:"IndexedPageItemView"`
+	Traversal            string              `xml:"Traversal,attr"`
+	Shape                itemShape           `xml:"ItemShape"`
+	IndexedPage          *indexedPageView    `xml:"IndexedPageItemView"`
+	FractionalPage       *fractionalPageView `xml:"FractionalPageItemView"`
+	SeekToConditionPage  *seekToPageView     `xml:"SeekToConditionPageItemView"`
+	CalendarView         *calendarView       `xml:"CalendarView"`
+	ContactsView         *contactsView       `xml:"ContactsView"`
+	GroupBy              *groupBySpec        `xml:"GroupBy"`
+	DistinguishedGroupBy *distGroupBySpec    `xml:"DistinguishedGroupBy"`
+	Restriction          *oxews.Restriction  `xml:"Restriction"`
+	SortOrder            *sortOrderSpec      `xml:"SortOrder"`
+	ParentFolderIDs      folderRefs          `xml:"ParentFolderIds"`
+	QueryString          *queryStringSpec    `xml:"QueryString"`
 }
 
 type getAttachmentRequest struct {
@@ -74,9 +76,10 @@ type itemResponseMessage struct {
 }
 
 type findItemResponseMessage struct {
-	ResponseClass string        `xml:"ResponseClass,attr"`
-	ResponseCode  string        `xml:"ResponseCode"`
-	RootFolder    *findItemRoot `xml:"RootFolder,omitempty"`
+	ResponseClass  string             `xml:"ResponseClass,attr"`
+	ResponseCode   string             `xml:"ResponseCode"`
+	RootFolder     *findItemRoot      `xml:"RootFolder,omitempty"`
+	HighlightTerms []highlightTermXML `xml:"HighlightTerms>Term,omitempty"`
 }
 
 type getAttachmentResponseMessage struct {
@@ -99,14 +102,15 @@ type itemsWrap struct {
 }
 
 type findItemRoot struct {
-	// IndexedPagingOffset is where the next page starts; written only for an
-	// IndexedPageItemView request.
 	IndexedPagingOffset     *int `xml:"IndexedPagingOffset,attr,omitempty"`
+	NumeratorOffset         *int `xml:"NumeratorOffset,attr,omitempty"`
+	AbsoluteDenominator     *int `xml:"AbsoluteDenominator,attr,omitempty"`
 	TotalItemsInView        int  `xml:"TotalItemsInView,attr"`
 	IncludesLastItemInRange bool `xml:"IncludesLastItemInRange,attr"`
 	// In Find* responses the collection under m:RootFolder is in the types
-	// namespace (t:Items), unlike the messages-namespace m:Items of GetItem.
-	Items itemsWrap `xml:"http://schemas.microsoft.com/exchange/services/2006/types Items"`
+	// namespace (t:Items) or (t:Groups).
+	Items  *itemsWrap      `xml:"http://schemas.microsoft.com/exchange/services/2006/types Items,omitempty"`
+	Groups *findGroupsWrap `xml:"http://schemas.microsoft.com/exchange/services/2006/types Groups,omitempty"`
 }
 
 // attachmentsWrap holds an <Attachments> list of types-namespace File and Item
@@ -126,9 +130,20 @@ func (s *Server) handleFindItem(w http.ResponseWriter, inner []byte, sess *sessi
 		s.soapFault(w, "ErrorInvalidRequest", "FindItem: invalid request", err)
 		return
 	}
+	traversal, okTrav := validFindTraversal(req.Traversal)
+	if !okTrav {
+		s.soapFault(w, "ErrorInvalidRequest", "FindItem: invalid Traversal", nil)
+		return
+	}
+	req.Traversal = traversal
 	fields, err := extendedFields(req.Shape)
 	if err != nil {
 		s.soapFault(w, "ErrorInvalidExtendedProperty", "FindItem: invalid extended property", err)
+		return
+	}
+	aqs, hlTerms, code := compileFindAQS(req.QueryString, req.Restriction != nil)
+	if code != "" {
+		writeResponse(w, findItemResponse{Messages: []findItemResponseMessage{findItemError(code)}})
 		return
 	}
 	cache := s.newStoreCache()
@@ -136,18 +151,34 @@ func (s *Server) handleFindItem(w http.ResponseWriter, inner []byte, sess *sessi
 
 	var msgs []findItemResponseMessage
 	for _, tgt := range resolveTargets(req.ParentFolderIDs) {
-		msg := findItemForTarget(cache, sess, tgt, fields, req)
-		if msg.RootFolder != nil && req.CalendarView == nil {
-			pageFindRoot(msg.RootFolder, req.IndexedPage)
-		}
-		msgs = append(msgs, msg)
+		msgs = append(msgs, finalizeFindTarget(cache, sess, tgt, fields, req, aqs, hlTerms))
 	}
 	writeResponse(w, findItemResponse{Messages: msgs})
 }
 
+func finalizeFindTarget(cache *storeCache, sess *session, tgt folderTarget, fields []extField, req findItemRequest, aqs *kql.Query, hlTerms []highlightTermXML) findItemResponseMessage {
+	msg := findItemForTarget(cache, sess, tgt, fields, req, aqs)
+	if msg.RootFolder == nil {
+		return msg
+	}
+	if len(hlTerms) > 0 {
+		msg.HighlightTerms = hlTerms
+	}
+	return msg
+}
+
+func finalizeFindResponse(st *objectstore.Store, msg findItemResponseMessage, req findItemRequest) findItemResponseMessage {
+	if msg.RootFolder != nil && req.CalendarView == nil {
+		if errCode := applyFindSortAndGroup(st, msg.RootFolder, req); errCode != "" {
+			return findItemError(errCode)
+		}
+	}
+	return msg
+}
+
 // findItemForTarget lists one requested folder, keeping the items the request's
-// restriction matches.
-func findItemForTarget(cache *storeCache, sess *session, tgt folderTarget, fields []extField, req findItemRequest) findItemResponseMessage {
+// restriction or AQS query matches.
+func findItemForTarget(cache *storeCache, sess *session, tgt folderTarget, fields []extField, req findItemRequest, aqs *kql.Query) findItemResponseMessage {
 	restr := req.Restriction
 	// A recoverable (Recoverable Items dumpster) target is intentionally ok=false so
 	// every other handler still reports ErrorFolderNotFound; FindItem serves it.
@@ -155,49 +186,51 @@ func findItemForTarget(cache *storeCache, sess *session, tgt folderTarget, field
 		return findItemError(tgt.code)
 	}
 	if tgt.public {
-		// The public folders root is a container holding no items of its own; its
-		// public child folders carry the items and are addressed by their own ids.
-		return findItemFound(&findItemRoot{IncludesLastItemInRange: true})
+		return findItemFound(&findItemRoot{IncludesLastItemInRange: true, Items: &itemsWrap{}})
 	}
 	if tgt.recoverable {
-		return recoverableItemsFor(cache, sess, tgt, fields, restr)
+		return recoverableItemsFor(cache, sess, tgt, fields, restr, aqs, req)
 	}
 	st, _, isOwn, code := cache.openTarget(sess, tgt)
 	if code == codePublicAbsent {
-		code = "ErrorFolderNotFound" // a public folder whose domain store is gone
+		code = "ErrorFolderNotFound"
 	}
 	if code != "" {
 		return findItemError(code)
 	}
-	// Listing another mailbox's folder requires only folder visibility; reading an
-	// item's content (GetItem) is separately gated on read access. This two-tier
-	// model matches the EWS enforcement contract.
 	if !isOwn {
-		if code := folderVisibleAccess(st, tgt.fid, sess.user); code != "" {
-			return findItemError(code)
+		if visCode := folderVisibleAccess(st, tgt.fid, sess.user); visCode != "" {
+			return findItemError(visCode)
 		}
 	}
+	return listFolderWithShape(st, sess.user, tgt, isOwn, fields, restr, req, aqs)
+}
+
+func listFolderWithShape(st *objectstore.Store, user string, tgt folderTarget, isOwn bool, fields []extField, restr *oxews.Restriction, req findItemRequest, aqs *kql.Query) findItemResponseMessage {
 	filter, code := restrictionReader{st: st}.read(restr)
 	if code != "" {
 		return findItemError(code)
 	}
-	return itemListing{
+	return finalizeFindResponse(st, itemListing{
 		st:           st,
 		idMailbox:    delegatedMailbox(tgt, isOwn),
 		fields:       fields,
 		filter:       filter,
+		aqs:          aqs,
+		traversal:    req.Traversal,
 		view:         req.CalendarView,
 		contactsView: req.ContactsView,
 		mime:         req.Shape.wantsMimeContent(),
 		photo:        req.Shape.wantsContactPhoto(),
-	}.folder(tgt.fid)
+		allowPrivate: canViewPrivateInMailbox(st, user, isOwn || tgt.mailbox == publicMailboxToken),
+	}.folder(tgt.fid), req)
 }
 
 // recoverableItemsFor lists one of the Recoverable Items sub-containers
 // (Deletions, Purges, Versions, DiscoveryHolds). Regular callers see only their
 // own Deletions; DiscoveryManagement callers may inspect all layers including
 // Purges, Versions, and DiscoveryHolds.
-func recoverableItemsFor(cache *storeCache, sess *session, tgt folderTarget, fields []extField, restr *oxews.Restriction) findItemResponseMessage {
+func recoverableItemsFor(cache *storeCache, sess *session, tgt folderTarget, fields []extField, restr *oxews.Restriction, aqs *kql.Query, req findItemRequest) findItemResponseMessage {
 	state := tgt.recoverableState
 	if state == 0 {
 		state = objectstore.DeletedStateRecoverable
@@ -221,7 +254,14 @@ func recoverableItemsFor(cache *storeCache, sess *session, tgt folderTarget, fie
 	if err != nil {
 		return findItemError("ErrorInternalServerError")
 	}
-	return itemListing{st: st, idMailbox: delegatedMailbox(tgt, isOwn), fields: fields, filter: filter}.foundMail(found)
+	return finalizeFindResponse(st, itemListing{
+		st:           st,
+		idMailbox:    delegatedMailbox(tgt, isOwn),
+		fields:       fields,
+		filter:       filter,
+		aqs:          aqs,
+		allowPrivate: true,
+	}.foundMail(found), req)
 }
 
 func loadRecoverableFoundInfos(st *objectstore.Store, state int) ([]foundInfo, error) {
@@ -260,6 +300,9 @@ func loadRecoverableFoundInfos(st *objectstore.Store, state int) ([]foundInfo, e
 // notes live in the object store (versioned by change number), not the IMAP
 // index, so they are listed as folder objects rather than messages.
 func (l itemListing) folder(fid int64) findItemResponseMessage {
+	if resp, ok := listTraversalFolder(l, fid); ok {
+		return resp
+	}
 	kind, err := folderKind(l.st, fid)
 	if err != nil {
 		return findItemError("ErrorInternalServerError")
@@ -283,20 +326,27 @@ func (l itemListing) folder(fid int64) findItemResponseMessage {
 	return l.mail(fid)
 }
 
-// itemListing is what FindItem lists a folder with: the mailbox, the mailbox to
-// stamp into the item ids, the extended properties asked for and the filter the
-// request's restriction names.
 type itemListing struct {
 	st        *objectstore.Store
 	idMailbox string
 	fields    []extField
 	filter    *mapi.Restriction
+	aqs       *kql.Query
+	traversal string
 	// view is the request's CalendarView: a calendar is then listed as the single
 	// items and series occurrences in its window rather than as stored objects.
 	view         *calendarView
 	contactsView *contactsView
 	mime         bool
 	photo        bool
+	allowPrivate bool
+}
+
+func (l itemListing) keepsItem(fid, msgID int64, info *objectstore.MessageInfo, matched map[int64]bool) bool {
+	if !l.allowPrivate && isPrivateMessage(l.st, msgID) {
+		return false
+	}
+	return kept(matched, msgID) && matchesAQSMessage(l.st, fid, msgID, info, l.aqs)
 }
 
 // matching returns the ids of the given items the filter keeps, or nil when the
@@ -321,7 +371,7 @@ func (l itemListing) tasks(fid int64) findItemResponseMessage {
 	}
 	tasks := make([]oxews.Task, 0, len(objs))
 	for _, o := range objs {
-		if kept(matched, o.ID) {
+		if l.keepsItem(fid, o.ID, nil, matched) {
 			tk := taskSummary(l.st, fid, o.ID, l.idMailbox)
 			tk.ExtendedProperties = readExtended(l.st, o.ID, l.fields)
 			tasks = append(tasks, tk)
@@ -330,7 +380,7 @@ func (l itemListing) tasks(fid int64) findItemResponseMessage {
 	return findItemFound(&findItemRoot{
 		TotalItemsInView:        len(tasks),
 		IncludesLastItemInRange: true,
-		Items:                   itemsWrap{Tasks: tasks},
+		Items:                   &itemsWrap{Tasks: tasks},
 	})
 }
 
@@ -342,7 +392,7 @@ func (l itemListing) notes(fid int64) findItemResponseMessage {
 	}
 	notes := make([]oxews.Item, 0, len(objs))
 	for _, o := range objs {
-		if kept(matched, o.ID) {
+		if l.keepsItem(fid, o.ID, nil, matched) {
 			note := noteSummary(l.st, fid, o.ID, l.idMailbox)
 			note.ExtendedProperties = readExtended(l.st, o.ID, l.fields)
 			notes = append(notes, note)
@@ -351,7 +401,7 @@ func (l itemListing) notes(fid int64) findItemResponseMessage {
 	return findItemFound(&findItemRoot{
 		TotalItemsInView:        len(notes),
 		IncludesLastItemInRange: true,
-		Items:                   itemsWrap{BaseItems: notes},
+		Items:                   &itemsWrap{BaseItems: notes},
 	})
 }
 
@@ -387,15 +437,16 @@ func (l itemListing) mail(fid int64) findItemResponseMessage {
 		return findItemError("ErrorInternalServerError")
 	}
 	elems := make([]oxews.Message, 0, len(items))
-	for _, info := range items {
-		if kept(matched, info.ID) {
+	for i := range items {
+		info := items[i]
+		if l.keepsItem(fid, info.ID, &info, matched) {
 			elems = append(elems, summaryWith(l.st, fid, info, l.idMailbox, l.fields))
 		}
 	}
 	return findItemFound(&findItemRoot{
 		TotalItemsInView:        len(elems),
 		IncludesLastItemInRange: true,
-		Items:                   itemsWrap{Messages: elems},
+		Items:                   &itemsWrap{Messages: elems},
 	})
 }
 
@@ -439,15 +490,16 @@ func (l itemListing) foundMail(found []foundInfo) findItemResponseMessage {
 		return findItemError("ErrorInternalServerError")
 	}
 	elems := make([]oxews.Message, 0, len(found))
-	for _, m := range found {
-		if kept(matched, m.info.ID) {
+	for i := range found {
+		m := found[i]
+		if l.keepsItem(m.folder, m.info.ID, &m.info, matched) {
 			elems = append(elems, summaryWith(l.st, m.folder, m.info, l.idMailbox, l.fields))
 		}
 	}
 	return findItemFound(&findItemRoot{
 		TotalItemsInView:        len(elems),
 		IncludesLastItemInRange: true,
-		Items:                   itemsWrap{Messages: elems},
+		Items:                   &itemsWrap{Messages: elems},
 	})
 }
 
@@ -529,8 +581,8 @@ func getOneItem(cache *storeCache, sess *session, itemID string, fields []extFie
 		return itemError(code)
 	}
 	if !isOwn {
-		if code := checkItemAccess(st, id, sess.user, mapi.FrightsReadAny); code != "" {
-			return itemError(code)
+		if aCode := authorizeGetItem(st, id, sess.user); aCode != "" {
+			return itemError(aCode)
 		}
 	}
 	msg, err := st.OpenMessage(id.MessageID)
@@ -554,6 +606,13 @@ func getOneItem(cache *storeCache, sess *session, itemID string, fields []extFie
 		headers: hdrs,
 		mime:    shape.wantsMimeContent(),
 	})
+}
+
+func authorizeGetItem(st *objectstore.Store, id oxews.ItemID, user string) string {
+	if code := checkItemAccess(st, id, user, mapi.FrightsReadAny); code != "" {
+		return code
+	}
+	return checkPrivateItemAccess(st, id.Mailbox, user, id.MessageID)
 }
 
 // objectItem renders an item that lives in the object store only, in the shape
@@ -627,6 +686,7 @@ func mailItem(st *objectstore.Store, id oxews.ItemID, itemID, changeKey string,
 		Body:           body,
 		BodyType:       bodyType,
 	}
+	populateMailItemMeta(st, id, msg, &meta)
 	populateItemRetentionMeta(st, id.MessageID, &meta)
 	var mc *oxews.MimeContent
 	if extra.mime && len(raw) > 0 {
@@ -702,9 +762,7 @@ func getOneAttachment(cache *storeCache, sess *session, attachmentID string, inc
 	}
 	att := msg.Attachments[idx]
 	if oxews.IsEmbeddedAttachment(att) {
-		// An embedded message is returned as an ItemAttachment carrying the nested
-		// message item, not a file blob.
-		ia := oxews.BuildItemAttachmentContentWithMime(folderID, mid, idx, att, mailbox, includeMime)
+		ia := buildEmbeddedItemAttachment(st, folderID, mid, idx, att, mailbox, includeMime)
 		return getAttachmentFound(&attachmentsWrap{Items: []oxews.ItemAttachment{ia}})
 	}
 	fa := oxews.BuildAttachmentContent(folderID, mid, idx, att, mailbox)

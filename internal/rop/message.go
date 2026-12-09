@@ -5,6 +5,7 @@ import (
 
 	"hermex/internal/ext"
 	"hermex/internal/mapi"
+	"hermex/internal/objectstore"
 )
 
 // TYPED_STRING string types ([MS-OXCDATA] 2.11.4 / p_typed_str).
@@ -78,7 +79,47 @@ func (s *Session) authorizeOpenMessage(out *ext.Push, parent *object, ohindex ui
 		writeErr(out, ropOpenMessage, ohindex, ecAccessDenied)
 		return 0, false
 	}
+	if denyCode := s.checkDelegatePrivateOpen(parent.store, msgID, parentFID); denyCode != 0 {
+		writeErr(out, ropOpenMessage, ohindex, denyCode)
+		return 0, false
+	}
 	return parentFID, true
+}
+
+func (s *Session) checkDelegatePrivateOpen(store *objectstore.Store, msgID, parentFID int64) uint32 {
+	caller, delegate := s.delegateCallers[store]
+	if !delegate {
+		return 0
+	}
+	priv, err := ropIsPrivateMessage(store, msgID)
+	if err != nil {
+		return ecError
+	}
+	if !priv {
+		return 0
+	}
+	allowed, err := store.DelegateCanViewPrivate(caller)
+	if err != nil {
+		return ecError
+	}
+	if !allowed {
+		s.logAuthzDeny(ropOpenMessage, store, parentFID, mapi.FrightsReadAny)
+		return ecAccessDenied
+	}
+	return 0
+}
+
+func ropIsPrivateMessage(store *objectstore.Store, msgID int64) (bool, error) {
+	props, err := store.GetMessageProperties(msgID, mapi.PrSensitivity)
+	if err != nil {
+		return false, err
+	}
+	raw, ok := props.Get(mapi.PrSensitivity)
+	if !ok {
+		return false, nil
+	}
+	n, ok := raw.(int32)
+	return ok && n >= 2, nil
 }
 
 func (s *Session) ropOpenMessage(p *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
