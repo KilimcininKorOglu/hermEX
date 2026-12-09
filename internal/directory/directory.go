@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"hermex/internal/ntlm"
 	"hermex/internal/subaddress"
 )
 
@@ -552,4 +553,13 @@ func (a StaticAccounts) Privileges(user string) (ServicePrivileges, bool) {
 		return ServicePrivileges{}, false
 	}
 	return ServicePrivileges{POP3IMAP: true, SMTP: true, ChgPasswd: true, Web: true, EAS: true, DAV: true, Sieve: true, JMAP: true}, true
+}
+
+// NTHashes implements NTHashProvider for static test accounts.
+func (a StaticAccounts) NTHashes(user string) ([][16]byte, error) {
+	acc, ok := a[strings.ToLower(strings.TrimSpace(user))]
+	if !ok || acc.Password == "" {
+		return nil, nil
+	}
+	return [][16]byte{ntlm.NTHash(acc.Password)}, nil
 }

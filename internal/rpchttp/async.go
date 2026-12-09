@@ -170,9 +170,7 @@ func (a *AsyncEMSMDB) parkAndReply(s *emsmdbSession, vc *vconn, callID uint32, c
 	if !ok {
 		return // the connection tore down; abandon the parked reply
 	}
-	for _, pdu := range fragmentResponse(callID, contextID, pushAsyncWaitExOut(flagsOut, ecSuccess), maxFrag) {
-		vc.send(pdu)
-	}
+	deliverSessionResponses(vc.sess, vc, callID, contextID, pushAsyncWaitExOut(flagsOut, ecSuccess), maxFrag)
 }
 
 // pollChange reports whether the session has a notification queued.

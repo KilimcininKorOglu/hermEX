@@ -31,6 +31,10 @@ type Session struct {
 	vc           *vconn
 	curCallID    uint32
 	curContextID uint16
+
+	rpcSec          *rpcSecState
+	secMu           sync.Mutex
+	ephemeralNTHash *[16]byte
 }
 
 // vconn is one RPC-over-HTTP virtual connection: the rendezvous between the
@@ -131,6 +135,16 @@ func (s *Server) getOrCreate(key, user, mailbox, remoteAddr string) *vconn {
 	vc := newVconn(key, user, mailbox, remoteAddr)
 	s.conns[key] = vc
 	return vc
+}
+
+func (sess *Session) setEphemeralNTHash(h *[16]byte) {
+	if sess == nil || h == nil {
+		return
+	}
+	sess.secMu.Lock()
+	cp := *h
+	sess.ephemeralNTHash = &cp
+	sess.secMu.Unlock()
 }
 
 // newVconn builds one virtual connection and its session.

@@ -23,6 +23,10 @@ import (
 // itself on failure, and returns the authenticated user and mailbox path.
 type Authenticator func(w http.ResponseWriter, r *http.Request) (user, mailbox string, ok bool)
 
+// HashAuthenticator authenticates an HTTP request and optionally yields the
+// caller's ephemeral 16-byte NT hash (e.g. from HTTP Basic) for NTLMv2 RPC auth.
+type HashAuthenticator func(w http.ResponseWriter, r *http.Request) (user, mailbox string, ntHash *[16]byte, ok bool)
+
 // Dispatch handles one connection-oriented PDU arriving on the IN channel and
 // returns the PDUs to stream back on the OUT channel. A nil Dispatch drops CO
 // PDUs (the transport-only configuration).
@@ -30,8 +34,9 @@ type Dispatch func(sess *Session, pdu []byte) [][]byte
 
 // Config wires the transport to its authentication and PDU dispatch.
 type Config struct {
-	Auth     Authenticator
-	Dispatch Dispatch
+	Auth         Authenticator
+	AuthWithHash HashAuthenticator
+	Dispatch     Dispatch
 }
 
 // Server serves the RPC-over-HTTP endpoint, holding the table of in-flight
@@ -50,18 +55,26 @@ func NewServer(cfg Config) *Server {
 // errMalformedPDU reports a truncated or inconsistent PDU off the wire.
 var errMalformedPDU = errors.New("rpchttp: malformed PDU")
 
+func (s *Server) authenticateRequest(w http.ResponseWriter, r *http.Request) (user, mailbox string, ntHash *[16]byte, ok bool) {
+	if s.cfg.AuthWithHash != nil {
+		return s.cfg.AuthWithHash(w, r)
+	}
+	u, m, good := s.cfg.Auth(w, r)
+	return u, m, nil, good
+}
+
 // ServeHTTP authenticates then routes by the RPC-over-HTTP method. It is mounted
 // at the rpcproxy paths; the query string carries the proxied "host:port".
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	user, mailbox, ok := s.cfg.Auth(w, r)
+	user, mailbox, ntHash, ok := s.authenticateRequest(w, r)
 	if !ok {
 		return
 	}
 	switch r.Method {
 	case "RPC_IN_DATA":
-		s.serveIn(w, r, user, mailbox)
+		s.serveIn(w, r, user, mailbox, ntHash)
 	case "RPC_OUT_DATA":
-		s.serveOut(w, r, user, mailbox)
+		s.serveOut(w, r, user, mailbox, ntHash)
 	default:
 		w.Header().Set("Allow", "RPC_IN_DATA, RPC_OUT_DATA")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -72,11 +85,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // CONN/A1, replies CONN/A3, joins (or starts) the virtual connection, and then
 // streams every queued PDU back as a chunked response until the connection tears
 // down.
-func (s *Server) serveOut(w http.ResponseWriter, r *http.Request, user, mailbox string) {
+func (s *Server) serveOut(w http.ResponseWriter, r *http.Request, user, mailbox string, ntHash *[16]byte) {
 	open, ok := s.openChannel(w, r, user, mailbox, "CONN/A1")
 	if !ok {
 		return
 	}
+	open.vc.sess.setEphemeralNTHash(ntHash)
 	open.vc.mu.Lock()
 	open.vc.windowSize = receiveWindowSize(open.cmds)
 	window := open.vc.windowSize
@@ -174,11 +188,12 @@ func (s *Server) openChannel(w http.ResponseWriter, r *http.Request, user, mailb
 // CONN/B1, joins the virtual connection (emitting CONN/C2 once both channels are
 // present), then reads PDUs from the request body, forwarding connection-
 // oriented PDUs to the dispatch and queueing any replies on the OUT channel.
-func (s *Server) serveIn(w http.ResponseWriter, r *http.Request, user, mailbox string) {
+func (s *Server) serveIn(w http.ResponseWriter, r *http.Request, user, mailbox string, ntHash *[16]byte) {
 	open, ok := s.openChannel(w, r, user, mailbox, "CONN/B1")
 	if !ok {
 		return
 	}
+	open.vc.sess.setEphemeralNTHash(ntHash)
 	if open.vc.markReady("in") {
 		open.vc.mu.Lock()
 		window := open.vc.windowSize

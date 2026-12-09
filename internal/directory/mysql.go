@@ -132,6 +132,7 @@ type loginRow struct {
 	orgID        int64  // the account's organization
 	homeserver   int    // the account's assigned backend pod ID
 	mustChange   bool   // true => an admin reset requires a forced password change
+	ntHash       string // key-secret-wrapped 16-byte NT hash (hex)
 }
 
 // eligibleDelivery reports whether a resolved row can receive mail: an active
@@ -159,16 +160,16 @@ func (r loginRow) eligible() bool {
 // rows (no such address) and more than one (ambiguous) are both a non-match.
 func (d *SQLDirectory) resolve(addr string) (row loginRow, ok bool, err error) {
 	const q = `
-SELECT u.id, u.password, u.maildir, u.address_status, u.display_type, d.domain_status, u.externid, u.domain_id, d.org_id, u.homeserver, u.must_change_password
+SELECT u.id, u.password, u.maildir, u.address_status, u.display_type, d.domain_status, u.externid, u.domain_id, d.org_id, u.homeserver, u.must_change_password, u.nt_hash
   FROM users u JOIN domains d ON u.domain_id = d.id
  WHERE u.username = ?
 UNION
-SELECT u.id, u.password, u.maildir, u.address_status, u.display_type, d.domain_status, u.externid, u.domain_id, d.org_id, u.homeserver, u.must_change_password
+SELECT u.id, u.password, u.maildir, u.address_status, u.display_type, d.domain_status, u.externid, u.domain_id, d.org_id, u.homeserver, u.must_change_password, u.nt_hash
   FROM users u JOIN domains d ON u.domain_id = d.id
   JOIN altnames a ON a.user_id = u.id
  WHERE a.altname = ?
 UNION
-SELECT u.id, u.password, u.maildir, u.address_status, u.display_type, d.domain_status, u.externid, u.domain_id, d.org_id, u.homeserver, u.must_change_password
+SELECT u.id, u.password, u.maildir, u.address_status, u.display_type, d.domain_status, u.externid, u.domain_id, d.org_id, u.homeserver, u.must_change_password, u.nt_hash
   FROM users u JOIN domains d ON u.domain_id = d.id
   JOIN aliases al ON al.mainname = u.username
  WHERE al.aliasname = ?
@@ -182,7 +183,7 @@ SELECT u.id, u.password, u.maildir, u.address_status, u.display_type, d.domain_s
 	for rows.Next() {
 		var r loginRow
 		var mustChange int
-		if err := rows.Scan(&r.id, &r.password, &r.maildir, &r.addrStatus, &r.displayType, &r.domainStatus, &r.externid, &r.domainID, &r.orgID, &r.homeserver, &mustChange); err != nil {
+		if err := rows.Scan(&r.id, &r.password, &r.maildir, &r.addrStatus, &r.displayType, &r.domainStatus, &r.externid, &r.domainID, &r.orgID, &r.homeserver, &mustChange, &r.ntHash); err != nil {
 			return loginRow{}, false, err
 		}
 		r.mustChange = mustChange != 0
@@ -269,6 +270,7 @@ func (d *SQLDirectory) verifyPassword(row loginRow, login, password string) bool
 			return false
 		}
 		d.upgradeHash(login, row.password, password)
+		d.backfillUserNTHash(row, password)
 		return true
 	}
 	// An empty simple bind is an unauthenticated bind that many servers accept
@@ -1013,7 +1015,7 @@ func (d *SQLDirectory) CreateUser(username, password, maildir string) (id int64,
 	if err := d.checkNewPassword(password); err != nil {
 		return 0, err
 	}
-	hash, err := sqlCryptNewHash(password)
+	hash, ntHash, err := d.hashUserCredentials(password)
 	if err != nil {
 		return 0, err
 	}
@@ -1027,9 +1029,9 @@ func (d *SQLDirectory) CreateUser(username, password, maildir string) (id int64,
 	}
 	res, err := tx.Exec(
 		`INSERT INTO users
-		   (username, password, domain_id, homeserver, maildir, lang, timezone, privilege_bits, address_status, display_type)
-		 VALUES (?, ?, ?, ?, ?, '', '', ?, 0, 0)`,
-		username, hash, domainID, domainHomeserver, maildir, privIMAPPOP3|privSMTP)
+		   (username, password, nt_hash, domain_id, homeserver, maildir, lang, timezone, privilege_bits, address_status, display_type)
+		 VALUES (?, ?, ?, ?, ?, ?, '', '', ?, 0, 0)`,
+		username, hash, ntHash, domainID, domainHomeserver, maildir, privIMAPPOP3|privSMTP)
 	if err != nil {
 		return 0, err
 	}
@@ -1135,8 +1137,12 @@ func (d *SQLDirectory) storePassword(username, password string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	res, err := d.db.Exec(`UPDATE users SET password = ? WHERE username = ?`,
-		hash, strings.ToLower(strings.TrimSpace(username)))
+	ntHash, err := d.wrapNTHash(wrapUserNTHash, password)
+	if err != nil {
+		return false, err
+	}
+	res, err := d.db.Exec(`UPDATE users SET password = ?, nt_hash = ? WHERE username = ?`,
+		hash, ntHash, strings.ToLower(strings.TrimSpace(username)))
 	if err != nil {
 		return false, err
 	}

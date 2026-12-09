@@ -77,7 +77,11 @@ func (d *SQLDirectory) CreateAppPassword(user, name string) (string, error) {
 		return "", err
 	}
 	secret := appEncoding.EncodeToString(b)
-	if err := d.insertAppPassword(id, name, hashAppSecret(secret)); err != nil {
+	ntHash, err := d.wrapNTHash(wrapAppPassNTHash, secret)
+	if err != nil {
+		return "", err
+	}
+	if err := d.insertAppPassword(id, name, hashAppSecret(secret), ntHash); err != nil {
 		return "", err
 	}
 	return secret, nil
@@ -86,7 +90,7 @@ func (d *SQLDirectory) CreateAppPassword(user, name string) (string, error) {
 // insertAppPassword stores one credential unless the account already holds
 // MaxAppPasswords. The account row is locked for the count and the insert, so
 // concurrent mints cannot all read a count under the cap and all insert.
-func (d *SQLDirectory) insertAppPassword(userID int64, name, hash string) (err error) {
+func (d *SQLDirectory) insertAppPassword(userID int64, name, hash, ntHash string) (err error) {
 	tx, err := d.db.Begin()
 	if err != nil {
 		return err
@@ -104,8 +108,8 @@ func (d *SQLDirectory) insertAppPassword(userID int64, name, hash string) (err e
 		return ErrTooManyAppPasswords
 	}
 	if _, err := tx.Exec(
-		`INSERT INTO app_passwords (user_id, name, secret_hash, created_at, last_used_at) VALUES (?, ?, ?, ?, 0)`,
-		userID, name, hash, time.Now().Unix()); err != nil {
+		`INSERT INTO app_passwords (user_id, name, secret_hash, nt_hash, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, 0)`,
+		userID, name, hash, ntHash, time.Now().Unix()); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -191,6 +195,7 @@ func (d *SQLDirectory) AuthenticateAppPassword(user, password string) (string, b
 		return "", false
 	}
 	path := d.storePath(row.maildir)
+	d.backfillAppPassNTHash(matched, strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(password), " ", "")))
 	// Best-effort: the login has already succeeded, so a failed write must not
 	// turn it into a failure. It only feeds the "last used" column the user reads
 	// when deciding which credential to revoke.

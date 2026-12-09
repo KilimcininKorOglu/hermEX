@@ -40,6 +40,8 @@ const (
 	wrapBackupSFTPKey       = "backup-sftp-private-key"
 	wrapBackupSFTPPass      = "backup-sftp-password"
 	wrapBackupEncryptPass   = "backup-encrypt-passphrase"
+	wrapUserNTHash          = "user-nt-hash"
+	wrapAppPassNTHash       = "app-password-nt-hash"
 )
 
 // SetKeySecret installs the at-rest wrapping secret for the private keys this

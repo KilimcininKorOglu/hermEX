@@ -25,6 +25,7 @@ import (
 	"hermex/internal/mapi"
 	"hermex/internal/notify"
 	"hermex/internal/nspi"
+	"hermex/internal/ntlm"
 	"hermex/internal/podbridge"
 	"hermex/internal/publicfolder"
 	"hermex/internal/relay"
@@ -181,6 +182,12 @@ func NewServer(auth directory.Authenticator, accounts directory.Accounts, hostna
 	ems.Spool = spool // external recipients of RPC/HTTP submissions are relayed
 	ems.Hostname = hostname
 	disp := rpchttp.NewDispatcher()
+	disp.SetServerName(hostname)
+	if hp, ok := accounts.(directory.NTHashProvider); ok {
+		disp.SetNTHashProvider(hp)
+	} else if hp, ok := auth.(directory.NTHashProvider); ok {
+		disp.SetNTHashProvider(hp)
+	}
 	disp.Register(rpchttp.EMSMDBUUID, rpchttp.EMSMDBVersion, ems.Handle)
 	// The AsyncEMSMDB interface carries the EcDoAsyncWaitEx notification long-poll;
 	// it shares the EMSMDB sessions, resolving its async handle to one by the GUID.
@@ -215,7 +222,7 @@ func NewServer(auth directory.Authenticator, accounts directory.Accounts, hostna
 	// directory server, so a desktop Outlook that queries it first finds the NSPI
 	// endpoint here.
 	disp.Register(rpchttp.RFRUUID, rpchttp.RFRVersion, rpchttp.NewRFR(hostname).Handle)
-	s.rpc = rpchttp.NewServer(rpchttp.Config{Auth: s.basicAuth, Dispatch: disp.Dispatch})
+	s.rpc = rpchttp.NewServer(rpchttp.Config{Auth: s.basicAuth, AuthWithHash: s.rpcBasicAuth, Dispatch: disp.Dispatch})
 	return s
 }
 
@@ -264,8 +271,17 @@ type session struct {
 // basicAuth validates HTTP Basic credentials against the directory and returns
 // the user and mailbox path. On failure it writes a 401 challenge.
 func (s *Server) basicAuth(w http.ResponseWriter, r *http.Request) (user, mailbox string, ok bool) {
+	u, m, hashPtr, good := s.rpcBasicAuth(w, r)
+	if hashPtr != nil {
+		*hashPtr = [16]byte{}
+	}
+	return u, m, good
+}
+
+func (s *Server) rpcBasicAuth(w http.ResponseWriter, r *http.Request) (user, mailbox string, ntHash *[16]byte, ok bool) {
 	if tok, hasBearer := directory.ExtractBearerToken(r); hasBearer {
-		return s.bearerAuth(w, r, tok)
+		u, m, good := s.bearerAuth(w, r, tok)
+		return u, m, nil, good
 	}
 	u, p, hasAuth := r.BasicAuth()
 	if hasAuth {
@@ -273,13 +289,14 @@ func (s *Server) basicAuth(w http.ResponseWriter, r *http.Request) (user, mailbo
 		if s.limiter != nil && !s.limiter.Allowed(addr, u) {
 			s.mapiEvent(r, logging.LevelWarn, logging.MAPI, "auth.throttled", u, nil)
 			http.Error(w, "too many failed attempts, try again later", http.StatusTooManyRequests)
-			return "", "", false
+			return "", "", nil, false
 		}
 		if path, good := directory.AuthenticateClient(s.auth, u, p); good {
 			if s.limiter != nil {
 				s.limiter.Succeed(addr, u)
 			}
-			return u, path, true
+			h := ntlm.NTHash(p)
+			return u, path, &h, true
 		}
 		if s.limiter != nil {
 			s.limiter.Fail(addr, u)
@@ -288,7 +305,7 @@ func (s *Server) basicAuth(w http.ResponseWriter, r *http.Request) (user, mailbo
 	}
 	directory.SetHTTPUnauthorizedChallenges(w, "hermEX", directory.OAuthAvailable(s.auth))
 	http.Error(w, "unauthorized", http.StatusUnauthorized)
-	return "", "", false
+	return "", "", nil, false
 }
 
 func (s *Server) bearerAuth(w http.ResponseWriter, r *http.Request, tok string) (string, string, bool) {

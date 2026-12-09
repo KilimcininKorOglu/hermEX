@@ -4,6 +4,7 @@ import (
 	"slices"
 	"sync/atomic"
 
+	"hermex/internal/directory"
 	"hermex/internal/mapi"
 	"hermex/internal/ndr"
 )
@@ -30,8 +31,22 @@ const ourMaxFrag = 0x16D0 // 5840, the classic DCE/RPC default
 // reassembling fragmented requests and fragmenting large responses. Its Dispatch
 // method is the transport's per-PDU callback.
 type Dispatcher struct {
-	ifaces   []registeredIface
-	assocSeq atomic.Uint32
+	ifaces     []registeredIface
+	assocSeq   atomic.Uint32
+	ntHashes   directory.NTHashProvider
+	serverName string
+}
+
+// SetNTHashProvider configures the directory provider supplying candidate NT
+// hashes for NTLMv2 RPC authentication.
+func (d *Dispatcher) SetNTHashProvider(p directory.NTHashProvider) {
+	d.ntHashes = p
+}
+
+// SetServerName configures the DNS/Target computer name advertised in NTLMSSP
+// Type 2 CHALLENGE_MESSAGE AvPairs.
+func (d *Dispatcher) SetServerName(name string) {
+	d.serverName = name
 }
 
 // NewDispatcher returns an empty Dispatcher; register interfaces before use.
@@ -67,10 +82,12 @@ func (d *Dispatcher) Dispatch(sess *Session, pdu []byte) [][]byte {
 	switch parsed.Header.Type {
 	case ndr.PktBind, ndr.PktAlter:
 		return d.handleBind(sess, parsed)
+	case ndr.PktAuth3:
+		return d.handleAuth3(sess, parsed)
 	case ndr.PktRequest:
-		return d.handleRequest(sess, parsed.Header, parsed.Request)
+		return d.handleRequest(sess, parsed)
 	default:
-		return nil // co_cancel, orphaned, auth3, etc.: no-op for v1
+		return nil // co_cancel, orphaned, etc.: no-op
 	}
 }
 
@@ -119,7 +136,11 @@ func (d *Dispatcher) handleBind(sess *Session, pdu *ndr.PDU) [][]byte {
 		SecondaryAddress: "6001", // the EMSMDB endpoint; vestigial over RPC/HTTP
 		Results:          results,
 	}
-	return [][]byte{ndr.FrameBindAck(pdu.Header.CallID, ba)}
+	ackType := ndr.PktBindAck
+	if pdu.Header.Type == ndr.PktAlter {
+		ackType = ndr.PktAlterAck
+	}
+	return d.finishBindAuth(sess, pdu, ackType, ba)
 }
 
 // Reassembly ceilings. A fragment is individually bounded (FragLen is 16 bits),
@@ -139,8 +160,14 @@ const (
 
 // handleRequest reassembles a (possibly fragmented) request, dispatches it to
 // the bound interface, and fragments the response to the negotiated frag size.
-func (d *Dispatcher) handleRequest(sess *Session, h ndr.Header, req *ndr.Request) [][]byte {
-	stub, replies, complete := reassembleStub(sess, h, req)
+func (d *Dispatcher) handleRequest(sess *Session, parsed *ndr.PDU) [][]byte {
+	h := parsed.Header
+	req := parsed.Request
+	stubIn, fault := d.unprotectRequest(sess, parsed)
+	if fault != 0 {
+		return [][]byte{ndr.FrameFault(h.CallID, req.ContextID, fault)}
+	}
+	stub, replies, complete := reassembleStub(sess, h, req, stubIn)
 	if !complete {
 		return replies
 	}
@@ -160,29 +187,49 @@ func (d *Dispatcher) handleRequest(sess *Session, h ndr.Header, req *ndr.Request
 	if fault != 0 {
 		return [][]byte{ndr.FrameFault(h.CallID, req.ContextID, fault)}
 	}
-	return fragmentResponse(h.CallID, req.ContextID, out, sess.maxFrag)
+	return deliverSessionResponses(sess, sess.vc, h.CallID, req.ContextID, out, sess.maxFrag)
+}
+
+func deliverSessionResponses(sess *Session, vc *vconn, callID uint32, contextID uint16, stub []byte, maxFrag int) [][]byte {
+	if vc == nil {
+		return frameSessionResponses(sess, callID, contextID, stub, maxFrag)
+	}
+	if sess == nil {
+		pdus := fragmentResponse(callID, contextID, stub, maxFrag)
+		for i := range pdus {
+			vc.send(pdus[i])
+		}
+		return nil
+	}
+	sess.secMu.Lock()
+	pdus := frameSessionResponses(sess, callID, contextID, stub, maxFrag)
+	for i := range pdus {
+		vc.send(pdus[i])
+	}
+	sess.secMu.Unlock()
+	return nil
 }
 
 // reassembleStub joins a fragmented request's stub. complete is false while more
 // fragments are awaited, or when the call was refused, in which case replies
 // carries what must go back now.
-func reassembleStub(sess *Session, h ndr.Header, req *ndr.Request) (stub []byte, replies [][]byte, complete bool) {
+func reassembleStub(sess *Session, h ndr.Header, req *ndr.Request, fragStub []byte) (stub []byte, replies [][]byte, complete bool) {
 	first := h.Flags&ndr.PfcFirstFrag != 0
 	last := h.Flags&ndr.PfcLastFrag != 0
 	if first && last {
-		return req.Stub, nil, true
+		return fragStub, nil, true
 	}
 	if sess.reasm == nil {
 		sess.reasm = make(map[uint32][]byte)
 	}
 	if !first {
-		sess.reasm[h.CallID] = append(sess.reasm[h.CallID], req.Stub...)
+		sess.reasm[h.CallID] = append(sess.reasm[h.CallID], fragStub...)
 	} else if len(sess.reasm) >= maxPendingCalls {
 		// Refusing the new call keeps the ones already in flight, which is the
 		// friendlier half to drop when a client is over the ceiling.
 		return nil, [][]byte{ndr.FrameFault(h.CallID, req.ContextID, ndr.FaultProtoError)}, false
 	} else {
-		sess.reasm[h.CallID] = append([]byte(nil), req.Stub...)
+		sess.reasm[h.CallID] = append([]byte(nil), fragStub...)
 	}
 	if len(sess.reasm[h.CallID]) > maxReassembledStub {
 		// Drop what has accumulated: the call is over, and holding it would keep

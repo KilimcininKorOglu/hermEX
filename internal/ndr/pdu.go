@@ -1,6 +1,8 @@
 package ndr
 
 import (
+	"bytes"
+	"encoding/binary"
 	"errors"
 
 	"hermex/internal/mapi"
@@ -24,12 +26,13 @@ const (
 
 // PFC (packet flag) bits ([MS-RPCE] 2.2.2.3).
 const (
-	PfcFirstFrag  uint8 = 0x01
-	PfcLastFrag   uint8 = 0x02
-	PfcConcMpx    uint8 = 0x10
-	PfcDidNotExec uint8 = 0x20
-	PfcMaybe      uint8 = 0x40
-	PfcObjectUUID uint8 = 0x80
+	PfcFirstFrag         uint8 = 0x01
+	PfcLastFrag          uint8 = 0x02
+	PfcSupportHeaderSign uint8 = 0x04
+	PfcConcMpx           uint8 = 0x10
+	PfcDidNotExec        uint8 = 0x20
+	PfcMaybe             uint8 = 0x40
+	PfcObjectUUID        uint8 = 0x80
 )
 
 // drepLE is the little-endian data-representation byte 0 (integer rep nibble
@@ -81,6 +84,19 @@ var TransferSyntaxNDR = SyntaxID{
 // ErrBigEndian reports a PDU whose data representation is big-endian; v1 only
 // supports little-endian peers (every Windows RPC client sends little-endian).
 var ErrBigEndian = errors.New("ndr: big-endian data representation not supported")
+
+// ErrBadAuthTrailer reports a malformed or out-of-bounds sec_trailer / auth token.
+var ErrBadAuthTrailer = errors.New("ndr: malformed auth verifier trailer")
+
+// AuthTrailer is a decoded 8-byte DCE/RPC sec_trailer and its auth token ([MS-RPCE] 2.2.2.11).
+type AuthTrailer struct {
+	Type      uint8
+	Level     uint8
+	PadLen    uint8
+	Reserved  uint8
+	ContextID uint32
+	Token     []byte
+}
 
 // Header is the 16-byte common NCACN PDU header. rpc_vers (5), rpc_vers_minor
 // (0), and the little-endian drep are fixed on the wire and not stored.
@@ -143,12 +159,16 @@ type Request struct {
 }
 
 // PDU is a parsed inbound PDU: the header plus the decoded body for the types
-// the v1 dispatch consumes (BIND/ALTER and REQUEST). Other types carry only the
-// header.
+// the v1 dispatch consumes (BIND/ALTER/AUTH3 and REQUEST). When AuthLen > 0,
+// Auth and raw header/body/sec_trailer slices are populated for RPC verification.
 type PDU struct {
-	Header  Header
-	Bind    *Bind
-	Request *Request
+	Header        Header
+	Bind          *Bind
+	Request       *Request
+	Auth          *AuthTrailer
+	HeaderRaw     []byte
+	BodyRaw       []byte
+	SecTrailerRaw []byte
 }
 
 // pushHeader writes the 16-byte NCACN header (rpc 5.0, little-endian drep).
@@ -263,8 +283,8 @@ func pullCtxList(p *Pull) (CtxList, error) {
 }
 
 // pullBind reads a BIND/ALTER body (the cursor is positioned just past the
-// 16-byte header).
-func pullBind(p *Pull) (*Bind, error) {
+// 16-byte header) within bodyLimit bytes of the overall PDU buffer.
+func pullBind(p *Pull, bodyLimit int) (*Bind, error) {
 	b := &Bind{}
 	var err error
 	if b.MaxXmitFrag, err = p.Uint16(); err != nil {
@@ -287,14 +307,51 @@ func pullBind(p *Pull) (*Bind, error) {
 		}
 		b.Contexts = append(b.Contexts, c)
 	}
-	b.AuthInfo = p.Rest()
+	if p.off < bodyLimit {
+		b.AuthInfo = p.buf[p.off:bodyLimit]
+	}
 	return b, nil
 }
 
-// pullRequest reads a REQUEST body. The object GUID is present only when the
-// header carries PfcObjectUUID; the stub runs to the PDU end (v1 = auth-none, so
-// there is no auth verifier to carve off).
-func pullRequest(p *Pull, h Header) (*Request, error) {
+func pduHeaderLen(h Header) int {
+	switch h.Type {
+	case PktRequest:
+		if h.Flags&PfcObjectUUID != 0 {
+			return 40
+		}
+		return 24
+	case PktResponse, PktFault:
+		return 24
+	default:
+		return 16
+	}
+}
+
+func parseAuthTrailer(buf []byte, h Header, minHdrLen int) (secOff int, tr *AuthTrailer, err error) {
+	fragLen := int(h.FragLen)
+	secOff = fragLen - int(h.AuthLen) - 8
+	if fragLen > len(buf) || secOff < minHdrLen {
+		return 0, nil, ErrBadAuthTrailer
+	}
+	st := buf[secOff : secOff+8]
+	padLen := st[2]
+	if int(padLen) > secOff-minHdrLen {
+		return 0, nil, ErrBadAuthTrailer
+	}
+	tr = &AuthTrailer{
+		Type:      st[0],
+		Level:     st[1],
+		PadLen:    padLen,
+		Reserved:  st[3],
+		ContextID: binary.LittleEndian.Uint32(st[4:8]),
+		Token:     buf[secOff+8 : fragLen],
+	}
+	return secOff, tr, nil
+}
+
+// pullRequest reads a REQUEST body up to bodyEnd. When AuthLen > 0, bodyEnd excludes
+// auth_pad_length + sec_trailer + auth_token (sealed bodies are handled after Unseal).
+func pullRequest(p *Pull, h Header, bodyEnd int) (*Request, error) {
 	r := &Request{}
 	var err error
 	if r.AllocHint, err = p.Uint32(); err != nil {
@@ -314,13 +371,15 @@ func pullRequest(p *Pull, h Header) (*Request, error) {
 		r.Object = &g
 	}
 	p.Align(8) // pad before the stub
-	r.Stub = p.Rest()
+	if p.off > bodyEnd || bodyEnd > len(p.buf) {
+		return nil, ErrBadAuthTrailer
+	}
+	r.Stub = p.buf[p.off:bodyEnd]
 	return r, nil
 }
 
-// ParsePDU decodes an inbound connection-oriented PDU: always the header, plus
-// the body for BIND/ALTER and REQUEST (the types the v1 dispatch consumes). RTS
-// PDUs are handled by the transport layer before this is called.
+// ParsePDU decodes an inbound connection-oriented PDU: header, auth verifier
+// (if present), and body for BIND, ALTER, AUTH3, and REQUEST.
 func ParsePDU(buf []byte) (*PDU, error) {
 	p := NewPull(buf)
 	h, err := pullHeader(p)
@@ -328,15 +387,45 @@ func ParsePDU(buf []byte) (*PDU, error) {
 		return nil, err
 	}
 	pdu := &PDU{Header: h}
+	if err := attachPDUAuth(buf, pdu); err != nil {
+		return nil, err
+	}
+	return parsePDUBody(buf, p, pdu)
+}
+
+func attachPDUAuth(buf []byte, pdu *PDU) error {
+	h := pdu.Header
+	if h.AuthLen == 0 {
+		return nil
+	}
+	hdrLen := pduHeaderLen(h)
+	secOff, tr, err := parseAuthTrailer(buf, h, hdrLen)
+	if err != nil {
+		return err
+	}
+	pdu.Auth = tr
+	pdu.HeaderRaw = buf[:hdrLen]
+	pdu.BodyRaw = buf[hdrLen:secOff]
+	pdu.SecTrailerRaw = buf[secOff : secOff+8]
+	return nil
+}
+
+func parsePDUBody(buf []byte, p *Pull, pdu *PDU) (*PDU, error) {
+	h := pdu.Header
+	bodyEnd := len(buf)
+	if pdu.Auth != nil {
+		secOff := int(h.FragLen) - int(h.AuthLen) - 8
+		bodyEnd = secOff - int(pdu.Auth.PadLen)
+	}
+	var err error
 	switch h.Type {
 	case PktBind, PktAlter:
-		if pdu.Bind, err = pullBind(p); err != nil {
-			return nil, err
-		}
+		pdu.Bind, err = pullBind(p, bodyEnd)
 	case PktRequest:
-		if pdu.Request, err = pullRequest(p, h); err != nil {
-			return nil, err
-		}
+		pdu.Request, err = pullRequest(p, h, bodyEnd)
+	}
+	if err != nil {
+		return nil, err
 	}
 	return pdu, nil
 }
@@ -434,4 +523,131 @@ func buildFaultBody(allocHint uint32, contextID uint16, status uint32) []byte {
 // FrameFault builds a complete FAULT PDU.
 func FrameFault(callID uint32, contextID uint16, status uint32) []byte {
 	return Frame(PktFault, PfcFirstFrag|PfcLastFrag, callID, buildFaultBody(0, contextID, status))
+}
+
+var verificationTrailerSig = [8]byte{0x8A, 0xE3, 0x13, 0x71, 0x02, 0xF4, 0x36, 0x71}
+
+// StripVerificationTrailer removes a [MS-RPCE] 2.2.2.13 verification trailer from
+// the end of a request stub. Unknown commands carrying SEC_VT_MUST_PROCESS_COMMAND
+// fail with FaultAccessDenied.
+func StripVerificationTrailer(stub []byte) ([]byte, uint32) {
+	for i := 0; i+8 <= len(stub); i += 4 {
+		if !bytes.Equal(stub[i:i+8], verificationTrailerSig[:]) {
+			continue
+		}
+		valid, status := validateVTCommands(stub[i+8:])
+		if !valid {
+			continue
+		}
+		if status != 0 {
+			return nil, status
+		}
+		return stub[:i], 0
+	}
+	return stub, 0
+}
+
+func validateVTCommands(tail []byte) (bool, uint32) {
+	for len(tail) >= 4 {
+		cmd := binary.LittleEndian.Uint16(tail[0:2])
+		ln := int(binary.LittleEndian.Uint16(tail[2:4]))
+		tail = tail[4:]
+		if ln%4 != 0 || ln > len(tail) {
+			return false, 0
+		}
+		cmdType := cmd & 0x3FFF
+		if (cmdType < 1 || cmdType > 3) && cmd&0x8000 != 0 {
+			return true, FaultAccessDenied
+		}
+		tail = tail[ln:]
+		if cmd&0x4000 != 0 {
+			return true, 0
+		}
+	}
+	return false, 0
+}
+
+// FrameBindAckWithAuth builds a BIND_ACK or ALTER_ACK PDU carrying a 16-byte-aligned sec_trailer.
+func FrameBindAckWithAuth(pktType uint8, callID uint32, pfcFlags uint8, ba *BindAck, auth *AuthTrailer) []byte {
+	body := buildBindAckBody(ba)
+	if auth == nil || len(auth.Token) == 0 {
+		return Frame(pktType, PfcFirstFrag|PfcLastFrag|pfcFlags, callID, body)
+	}
+	padLen := (16 - len(body)%16) % 16
+	// #nosec G115 -- auth token and bind_ack body sizes are bounded to fragment limits (< 5840 bytes)
+	fragLen := uint16(16 + len(body) + padLen + 8 + len(auth.Token))
+	p := NewPush()
+	// #nosec G115 -- auth.Token bounded below fragment size
+	pushHeader(p, Header{
+		Type:    pktType,
+		Flags:   PfcFirstFrag | PfcLastFrag | pfcFlags,
+		FragLen: fragLen,
+		AuthLen: uint16(len(auth.Token)),
+		CallID:  callID,
+	})
+	p.Raw(body)
+	if padLen > 0 {
+		p.Raw(make([]byte, padLen))
+	}
+	// #nosec G115 -- padLen is in 0..15
+	p.Raw([]byte{auth.Type, auth.Level, uint8(padLen), 0})
+	p.Uint32(auth.ContextID)
+	p.Raw(auth.Token)
+	return p.Bytes()
+}
+
+// FrameResponseWithAuth frames a signed or sealed RESPONSE PDU per [MS-RPCE] 3.3.1.5.2.2.
+func FrameResponseWithAuth(
+	callID uint32,
+	flags uint8,
+	contextID uint16,
+	allocHint uint32,
+	stub []byte,
+	authType uint8,
+	authLevel uint8,
+	authCtxID uint32,
+	supportsHdrSign bool,
+	sealFn func(plainBody []byte, signChunks [][]byte, seal bool) ([]byte, []byte, error),
+) ([]byte, error) {
+	padLen := (16 - len(stub)%16) % 16
+	plainBody := make([]byte, len(stub)+padLen)
+	copy(plainBody, stub)
+
+	hdrPush := NewPush()
+	// #nosec G115 -- fragment size is bounded by negotiated maxFrag (<= 5840 bytes)
+	pushHeader(hdrPush, Header{
+		Type:    PktResponse,
+		Flags:   flags,
+		FragLen: uint16(24 + len(plainBody) + 8 + 16),
+		AuthLen: 16,
+		CallID:  callID,
+	})
+	hdrPush.Uint32(allocHint)
+	hdrPush.Uint16(contextID)
+	hdrPush.Uint8(0)
+	hdrPush.Align(8)
+	hdr24 := hdrPush.Bytes()
+
+	var sec8 [8]byte
+	// #nosec G115 -- padLen is in 0..15
+	sec8[0], sec8[1], sec8[2], sec8[3] = authType, authLevel, uint8(padLen), 0
+	binary.LittleEndian.PutUint32(sec8[4:8], authCtxID)
+
+	signChunks := [][]byte{plainBody}
+	if supportsHdrSign {
+		signChunks = [][]byte{hdr24, plainBody, sec8[:]}
+	}
+	wireBody, sig, err := sealFn(plainBody, signChunks, authLevel == AuthLevelPktPrivacy)
+	if err != nil {
+		return nil, err
+	}
+	if len(wireBody) != len(plainBody) || len(sig) != 16 {
+		return nil, ErrBadAuthTrailer
+	}
+	out := make([]byte, 0, len(hdr24)+len(wireBody)+len(sec8)+len(sig))
+	out = append(out, hdr24...)
+	out = append(out, wireBody...)
+	out = append(out, sec8[:]...)
+	out = append(out, sig...)
+	return out, nil
 }
