@@ -719,3 +719,144 @@ func pullBinaryPayloadsNDR(p *ndr.Pull, slots []ndrBinarySlot) ([][]byte, error)
 	}
 	return out, nil
 }
+
+type ndrRowSlot struct {
+	tag    mapi.PropTag
+	count  uint32
+	ref    uint32
+	scalar any
+}
+
+func pullPropertyRowNDR(p *ndr.Pull) (mapi.PropertyValues, error) {
+	cValues, hasPtr, err := pullPropertyRowHeaderNDR(p)
+	if err != nil || !hasPtr {
+		return nil, err
+	}
+	slots := make([]ndrRowSlot, cValues)
+	for i := range slots {
+		if slots[i], err = pullRowPropHeaderNDR(p); err != nil {
+			return nil, err
+		}
+	}
+	out := make(mapi.PropertyValues, 0, len(slots))
+	for i := range slots {
+		v, err := pullRowPropContentNDR(p, slots[i])
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, mapi.TaggedPropVal{Tag: slots[i].tag, Value: v})
+	}
+	return out, nil
+}
+
+func pullPropertyRowHeaderNDR(p *ndr.Pull) (uint32, bool, error) {
+	if err := p.SkipAligned(4); err != nil { // Reserved
+		return 0, false, err
+	}
+	cValues, err := p.Uint32()
+	if err != nil {
+		return 0, false, err
+	}
+	if cValues > 1000 {
+		return 0, false, fmt.Errorf("%w: PropertyRow_r cValues=%d exceeds limit", ndr.ErrFormat, cValues)
+	}
+	ref, err := p.Uint32()
+	if err != nil || ref == 0 {
+		return 0, false, err
+	}
+	maxCount, err := p.Uint32()
+	if err != nil {
+		return 0, false, err
+	}
+	if maxCount != cValues {
+		return 0, false, fmt.Errorf("%w: PropertyRow_r cValues=%d max_count=%d", ndr.ErrFormat, cValues, maxCount)
+	}
+	return cValues, true, nil
+}
+
+func pullRowPropHeaderNDR(p *ndr.Pull) (ndrRowSlot, error) {
+	var s ndrRowSlot
+	tag, err := p.Uint32()
+	if err != nil {
+		return s, err
+	}
+	if err := p.SkipAligned(4); err != nil { // dwAlignPad
+		return s, err
+	}
+	ulType, err := p.Uint32()
+	if err != nil {
+		return s, err
+	}
+	s.tag = mapi.PropTag(tag)
+	if ulType != uint32(s.tag.Type()) {
+		return s, fmt.Errorf("%w: PropertyValue_r type %#x != tag %#x", ndr.ErrFormat, ulType, uint32(s.tag.Type()))
+	}
+	return pullRowPropHeaderValueNDR(p, s)
+}
+
+func pullRowPropHeaderValueNDR(p *ndr.Pull, s ndrRowSlot) (ndrRowSlot, error) {
+	var err error
+	switch s.tag.Type() {
+	case mapi.PtUnicode, mapi.PtString8:
+		s.ref, err = p.Uint32()
+	case mapi.PtBinary:
+		if s.count, err = p.Uint32(); err != nil || s.count > maxNDRBinaryLen {
+			return s, ndr.ErrFormat
+		}
+		s.ref, err = p.Uint32()
+	case mapi.PtMvBinary:
+		if s.count, err = p.Uint32(); err != nil || s.count > maxNDRBinaryArray {
+			return s, ndr.ErrFormat
+		}
+		s.ref, err = p.Uint32()
+	default:
+		s.scalar, err = pullScalarPropNDR(p, s.tag.Type())
+	}
+	return s, err
+}
+
+func emptyRefPropValue(pt mapi.PropType) (any, bool) {
+	switch pt {
+	case mapi.PtUnicode, mapi.PtString8:
+		return "", true
+	case mapi.PtBinary:
+		return []byte(nil), true
+	case mapi.PtMvBinary:
+		return [][]byte(nil), true
+	default:
+		return nil, false
+	}
+}
+
+func pullRowPropContentNDR(p *ndr.Pull, s ndrRowSlot) (any, error) {
+	pt := s.tag.Type()
+	if s.ref == 0 {
+		if zeroVal, isPtr := emptyRefPropValue(pt); isPtr {
+			return zeroVal, nil
+		}
+		return s.scalar, nil
+	}
+	switch pt {
+	case mapi.PtUnicode:
+		return pullVaryingStringNDR(p, true)
+	case mapi.PtString8:
+		return pullVaryingStringNDR(p, false)
+	case mapi.PtBinary:
+		return pullRowBinaryContentNDR(p, s.count)
+	case mapi.PtMvBinary:
+		return pullBinaryArrayBodyNDR(p, s.count)
+	default:
+		return s.scalar, nil
+	}
+}
+
+func pullRowBinaryContentNDR(p *ndr.Pull, cb uint32) ([]byte, error) {
+	maxCount, err := p.Uint32()
+	if err != nil {
+		return nil, err
+	}
+	if maxCount != cb {
+		return nil, ndr.ErrFormat
+	}
+	return p.Raw(int(cb))
+}

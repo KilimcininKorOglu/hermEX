@@ -46,6 +46,7 @@ func (s *Server) serveNspi(w http.ResponseWriter, r *http.Request) {
 var nspiPublicOps = map[string]func(*nspi.Server, []byte) []byte{
 	"GetSpecialTable": (*nspi.Server).GetSpecialTable,
 	"QueryColumns":    (*nspi.Server).QueryColumns,
+	"GetTemplateInfo": (*nspi.Server).GetTemplateInfo,
 }
 
 // nspiAuthedOps are the address-book ops scoped to the caller: the entries they
@@ -62,6 +63,7 @@ var nspiAuthedOps = map[string]func(*nspi.Server, []byte, string) []byte{
 	"SeekEntries":       (*nspi.Server).SeekEntries,
 	"CompareMIds":       (*nspi.Server).CompareMids,
 	"ResortRestriction": (*nspi.Server).ResortRestriction,
+	"ModProps":          (*nspi.Server).ModProps,
 	"ModLinkAtt":        (*nspi.Server).ModLinkAtt,
 }
 

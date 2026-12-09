@@ -401,43 +401,104 @@ func (s *Server) rpcGetSpecialTable(stub []byte) ([]byte, uint32) {
 // per stub, so the request body past what a handler reads is left unconsumed safely:
 // there is no successor op to misalign. ---
 
-// rpcModProps handles NspiModProps (opnum 11): nothing in the GAL is writable, so it
-// returns ecNotSupported unconditionally, the exact reference behavior. The body past
-// the handle (STAT, the delete-proptag array, the value row) is not decoded. OUT: the
-// bare result.
-func (s *Server) rpcModProps(stub []byte) ([]byte, uint32) {
+// rpcModProps handles NspiModProps (opnum 11) ([MS-OXNSPI] 3.1.4.1.14):
+// hRpc, Reserved, pStat, [unique] pPropTags, [ref] pRow. OUT: the bare result.
+func (s *Server) rpcModProps(stub []byte, caller string) ([]byte, uint32) {
 	p := ndr.NewPull(stub)
 	if err := pullHandle(p); err != nil {
 		return nil, ndr.FaultNdr
 	}
-	out := ndr.NewPush()
-	out.Uint32(ecNotSupported)
-	return out.Bytes(), 0
-}
-
-// rpcGetTemplateInfo handles NspiGetTemplateInfo (opnum 13). hermEX ships no
-// display-table (.abkt) archive, so a well-formed template request is permanently "no
-// template for this locale" → ecUnknownLcid; a request that is not TI_TEMPLATE alone
-// (e.g. one carrying TI_SCRIPT) is ecNotSupported, mirroring the reference's flags
-// rung. The handle and Flags are read; Type/DN/CodePage/LocaleID are not, the answer
-// never depends on them. OUT: a null pData unique-ptr then the result.
-func (s *Server) rpcGetTemplateInfo(stub []byte) ([]byte, uint32) {
-	p := ndr.NewPull(stub)
-	if err := pullHandle(p); err != nil {
+	if err := p.SkipAligned(4); err != nil { // Reserved
 		return nil, ndr.FaultNdr
 	}
-	flags, err := p.Uint32()
+	st, err := pullStatNDR(p)
 	if err != nil {
 		return nil, ndr.FaultNdr
 	}
-	result := ecUnknownLcid
-	if flags&(tiTemplate|tiScript) != tiTemplate {
-		result = ecNotSupported
+	hasTags, tags, err := pullPtrProptagsPresence(p)
+	if err != nil {
+		return nil, ndr.FaultNdr
 	}
+	row, err := pullPropertyRowNDR(p)
+	if err != nil {
+		return nil, ndr.FaultNdr
+	}
+	result := s.modPropsCore(modPropsRequest{
+		stat:        st,
+		hasPropTags: hasTags,
+		propTags:    tags,
+		hasRow:      true,
+		row:         row,
+	}, caller)
 	out := ndr.NewPush()
-	out.UniquePtr(false) // pData: no template row
 	out.Uint32(result)
 	return out.Bytes(), 0
+}
+
+func pullPtrProptagsPresence(p *ndr.Pull) (bool, []mapi.PropTag, error) {
+	ref, err := p.Uint32()
+	if err != nil || ref == 0 {
+		return false, nil, err
+	}
+	vals, err := pullU32ArrayNDR(p)
+	if err != nil {
+		return false, nil, err
+	}
+	tags := make([]mapi.PropTag, len(vals))
+	for i := range vals {
+		tags[i] = mapi.PropTag(vals[i])
+	}
+	return true, tags, nil
+}
+
+// rpcGetTemplateInfo handles NspiGetTemplateInfo (opnum 13) ([MS-OXNSPI] 3.1.4.1.18):
+// hRpc, dwFlags, ulType, [unique] pDN, dwCodePage, dwLocaleID. OUT: ppData + result.
+func (s *Server) rpcGetTemplateInfo(stub []byte) ([]byte, uint32) {
+	req, err := pullRPCGetTemplateInfo(stub)
+	if err != nil {
+		return nil, ndr.FaultNdr
+	}
+	r := s.getTemplateInfoCore(req)
+	out := ndr.NewPush()
+	ok := r.result == ecSuccess && r.hasRow
+	out.UniquePtr(ok)
+	if ok {
+		if err := pushPropertyRowNDR(out, rowTags(r.row), r.row); err != nil {
+			return nil, ndr.FaultNdr
+		}
+	}
+	out.Uint32(r.result)
+	return out.Bytes(), 0
+}
+
+func pullRPCGetTemplateInfo(stub []byte) (getTemplateInfoRequest, error) {
+	p := ndr.NewPull(stub)
+	var req getTemplateInfoRequest
+	if err := pullHandle(p); err != nil {
+		return req, err
+	}
+	var err error
+	if req.flags, err = p.Uint32(); err != nil {
+		return req, err
+	}
+	if req.dispType, err = p.Uint32(); err != nil {
+		return req, err
+	}
+	dnRef, err := p.Uint32()
+	if err != nil {
+		return req, err
+	}
+	if dnRef != 0 {
+		req.hasDN = true
+		if req.dn, err = pullVaryingStringNDR(p, false); err != nil {
+			return req, err
+		}
+	}
+	if req.codePage, err = p.Uint32(); err != nil {
+		return req, err
+	}
+	req.localeID, err = p.Uint32()
+	return req, err
 }
 
 // rpcModLinkAtt handles NspiModLinkAtt (opnum 14) over RPC/HTTP

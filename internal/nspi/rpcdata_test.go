@@ -363,19 +363,25 @@ func TestRPCGetSpecialTable(t *testing.T) {
 // load-bearing assertion in every case is fault==0 AND the expected result: a
 // result-only check would still pass while the op silently faulted. ---
 
-// TestRPCModPropsNotSupported: the GAL is read-only, so ModProps answers
-// ecNotSupported (the bare result, no echoed row) instead of an op-range fault.
-func TestRPCModPropsNotSupported(t *testing.T) {
+// TestRPCModProps validates NspiModProps (opnum 11) parameter framing and null pPropTags refusal.
+func TestRPCModProps(t *testing.T) {
 	s := testGAL("alice@hermex.test")
+	// Truncated stub missing Reserved/STAT/pPropTags/pRow faults NDR.
 	out, fault := s.DispatchRPC(opNspiModProps, inHandle().Bytes(), testCaller)
-	if fault != 0 {
-		t.Fatalf("ModProps faulted %#x; the write-range opnums must answer, not fault", fault)
+	if fault != ndr.FaultNdr || out != nil {
+		t.Fatalf("truncated ModProps = (out=%x, fault=%#x), want FaultNdr", out, fault)
 	}
-	if len(out) != 4 {
-		t.Fatalf("OUT = %d bytes, want 4 (bare result)", len(out))
-	}
-	if tailResult(out) != ecNotSupported {
-		t.Errorf("result %#x, want ecNotSupported", tailResult(out))
+	// Well-formed request with NULL pPropTags returns ecInvalidParam ([MS-OXNSPI] 3.1.4.1.14).
+	p := inHandle()
+	p.Uint32(0) // Reserved
+	pushStatNDR(p, stat{curRec: midBase, codePage: 1252})
+	p.UniquePtr(false) // pPropTags = NULL
+	p.Uint32(0)        // pRow.Reserved
+	p.Uint32(0)        // pRow.cValues
+	p.UniquePtr(false) // pRow.lpProps = NULL
+	out2, fault2 := s.DispatchRPC(opNspiModProps, p.Bytes(), testCaller)
+	if fault2 != 0 || len(out2) != 4 || tailResult(out2) != ecInvalidParam {
+		t.Fatalf("null pPropTags ModProps = (fault=%#x, len=%d, res=%#x), want (0, 4, ecInvalidParam)", fault2, len(out2), tailResult(out2))
 	}
 }
 
@@ -516,12 +522,15 @@ func TestRPCModLinkAttMalformedNDRFaults(t *testing.T) {
 	}
 }
 
-// TestRPCGetTemplateInfoNoTemplate: a well-formed TI_TEMPLATE request finds no
-// display-table archive, so the OUT is a null pData pointer then ecUnknownLcid.
-func TestRPCGetTemplateInfoNoTemplate(t *testing.T) {
+// TestRPCGetTemplateInfoUnknownType returns ecUnknownLcid for an unknown display type.
+func TestRPCGetTemplateInfoUnknownType(t *testing.T) {
 	s := testGAL("alice@hermex.test")
 	p := inHandle()
-	p.Uint32(tiTemplate) // Flags
+	p.Uint32(tiTemplate) // dwFlags
+	p.Uint32(99)         // unknown ulType
+	p.UniquePtr(false)   // pDN = NULL
+	p.Uint32(1252)       // dwCodePage
+	p.Uint32(1033)       // dwLocaleID
 	out, fault := s.DispatchRPC(opNspiGetTemplateInfo, p.Bytes(), testCaller)
 	if fault != 0 {
 		t.Fatalf("GetTemplateInfo faulted %#x; it must answer, not fault", fault)
@@ -534,22 +543,24 @@ func TestRPCGetTemplateInfoNoTemplate(t *testing.T) {
 	}
 }
 
-// TestRPCGetTemplateInfoScriptNotSupported: a request that is not TI_TEMPLATE alone
-// (here it also carries TI_SCRIPT) is rejected with ecNotSupported, mirroring the
-// reference flags rung, the branch the no-template case does not exercise.
-func TestRPCGetTemplateInfoScriptNotSupported(t *testing.T) {
+// TestRPCGetTemplateInfoTemplateAndScript verifies TI_TEMPLATE | TI_SCRIPT over RPC/HTTP.
+func TestRPCGetTemplateInfoTemplateAndScript(t *testing.T) {
 	s := testGAL("alice@hermex.test")
 	p := inHandle()
-	p.Uint32(tiTemplate | tiScript) // Flags carry TI_SCRIPT
+	p.Uint32(tiTemplate | tiScript) // Flags carry both
+	p.Uint32(dtMailuser)
+	p.UniquePtr(false)
+	p.Uint32(1252)
+	p.Uint32(1033)
 	out, fault := s.DispatchRPC(opNspiGetTemplateInfo, p.Bytes(), testCaller)
 	if fault != 0 {
 		t.Fatalf("GetTemplateInfo faulted %#x", fault)
 	}
-	if ref := ndrU32(t, ndr.NewPull(out), "pData referent"); ref != 0 {
-		t.Errorf("pData referent = %#x, want 0", ref)
+	if ref := ndrU32(t, ndr.NewPull(out), "pData referent"); ref == 0 {
+		t.Errorf("pData referent = 0, want non-null template row")
 	}
-	if tailResult(out) != ecNotSupported {
-		t.Errorf("result %#x, want ecNotSupported", tailResult(out))
+	if tailResult(out) != ecSuccess {
+		t.Errorf("result %#x, want ecSuccess", tailResult(out))
 	}
 }
 

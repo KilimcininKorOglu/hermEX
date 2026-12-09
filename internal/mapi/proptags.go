@@ -467,6 +467,15 @@ const (
 	// delegates: GetMatches reads the delegate list of the entry at cur_rec, and
 	// ModLinkAtt edits the caller's own list (PidTagAddressBookPublicDelegates).
 	PrEmsAbPublicDelegates = PropTag(0x8015000D) // PtObject
+	// PrUserX509Certificate (PidTagUserX509Certificate) holds a user's
+	// published X.509 certificate(s) (same backing store as PrEmsAbX509Cert).
+	PrUserX509Certificate = PropTag(0x3A701102) // PtMvBinary
+	// PrTemplateData (PidTagTemplateData) carries an [MS-OXOABKT] TRowSet UI
+	// display template from NspiGetTemplateInfo.
+	PrTemplateData = PropTag(0x00010102) // PtBinary
+	// PrScriptData (PidTagScriptData) carries an [MS-OXOABKT] address
+	// creation script from NspiGetTemplateInfo.
+	PrScriptData = PropTag(0x00040102) // PtBinary
 )
 
 // Ambiguous-name-resolution proptags (NSPI GetMatches restrictions, [MS-OXNSPI]

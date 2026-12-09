@@ -92,7 +92,7 @@ var rpcOperations = map[uint16]func(s *Server, stub []byte, caller string) ([]by
 	opNspiGetPropList:       (*Server).rpcGetPropList,
 	opNspiGetProps:          (*Server).rpcGetProps,
 	opNspiCompareMIds:       (*Server).rpcCompareMids,
-	opNspiModProps:          func(s *Server, stub []byte, _ string) ([]byte, uint32) { return s.rpcModProps(stub) },
+	opNspiModProps:          (*Server).rpcModProps,
 	opNspiGetSpecialTable:   func(s *Server, stub []byte, _ string) ([]byte, uint32) { return s.rpcGetSpecialTable(stub) },
 	opNspiGetTemplateInfo:   func(s *Server, stub []byte, _ string) ([]byte, uint32) { return s.rpcGetTemplateInfo(stub) },
 	opNspiModLinkAtt:        (*Server).rpcModLinkAtt,

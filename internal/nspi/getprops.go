@@ -120,16 +120,29 @@ func (s *Server) lazyProps(u galUser, requested []mapi.PropTag) []mapi.TaggedPro
 			extra = append(extra, mapi.TaggedPropVal{Tag: mapi.PrEmsAbThumbnailPhoto, Value: photo})
 		}
 	}
-	// The published S/MIME certificate lets Outlook encrypt to a GAL recipient.
-	// The value is a multi-value binary carrying the one cert DER.
-	if u.storePath != "" && slices.Contains(requested, mapi.PrEmsAbX509Cert) {
-		cert, err := s.fetchUserCert(u)
-		s.logMailboxReadFail("cert", u, err)
-		if err == nil && len(cert) > 0 {
-			extra = append(extra, mapi.TaggedPropVal{Tag: mapi.PrEmsAbX509Cert, Value: [][]byte{cert}})
-		}
-	}
+	extra = append(extra, s.lazyCertProps(u, requested)...)
 	return append(extra, s.profileProps(u, requested)...)
+}
+
+func (s *Server) lazyCertProps(u galUser, requested []mapi.PropTag) []mapi.TaggedPropVal {
+	wantAB := slices.Contains(requested, mapi.PrEmsAbX509Cert)
+	wantUser := slices.Contains(requested, mapi.PrUserX509Certificate)
+	if u.storePath == "" || (!wantAB && !wantUser) {
+		return nil
+	}
+	cert, err := s.fetchUserCert(u)
+	s.logMailboxReadFail("cert", u, err)
+	if err != nil || len(cert) == 0 {
+		return nil
+	}
+	var out []mapi.TaggedPropVal
+	if wantAB {
+		out = append(out, mapi.TaggedPropVal{Tag: mapi.PrEmsAbX509Cert, Value: [][]byte{cert}})
+	}
+	if wantUser {
+		out = append(out, mapi.TaggedPropVal{Tag: mapi.PrUserX509Certificate, Value: [][]byte{cert}})
+	}
+	return out
 }
 
 func (s *Server) fetchUserPhoto(u galUser) ([]byte, error) {
