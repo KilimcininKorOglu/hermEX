@@ -430,7 +430,6 @@ Ek bir 3. hakem sunucu olmadan **yalnız iki sunucuda** otomatik devralma yapıl
    expire_logs_days = 7
    gtid_strict_mode = ON
    read_only = ON
-   super_read_only = ON
    relay-log = /var/lib/mysql/relay-bin
    ```
 3. `Pod 0`'dan `mariadb-dump --single-transaction --master-data=2 --gtid --routines --triggers email` ile `Pod 1`'e aktarın, `CHANGE MASTER TO MASTER_HOST='10.77.0.1', MASTER_PORT=3306, MASTER_USER='repl', MASTER_PASSWORD='...', MASTER_USE_GTID=slave_pos; START SLAVE;` çalıştırıp `SHOW SLAVE STATUS\G` çıktısında `Slave_IO_Running: Yes`, `Slave_SQL_Running: Yes` ve `Seconds_Behind_Master: 0` değerlerini doğrulayın.
@@ -438,7 +437,6 @@ Ek bir 3. hakem sunucu olmadan **yalnız iki sunucuda** otomatik devralma yapıl
    ```sql
    STOP SLAVE;
    RESET SLAVE ALL;
-   SET GLOBAL super_read_only = OFF;
    SET GLOBAL read_only = OFF;
    ```
    `/etc/my.cnf.d/99-hermex-replica.cnf` içinde `read_only = OFF` yapın, `Pod 1` `/etc/hermex/config.json` içindeki `database_dsn` adresini `127.0.0.1:3306` olarak güncelleyin ve `systemctl restart hermex.target` çalıştırın.

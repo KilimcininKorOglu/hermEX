@@ -89,8 +89,8 @@ Sunucular arasında özel VLAN yoksa yalnızca iki sunucu arasında şifreli Wir
 Elinizde yalnızca iki sunucu varsa ve 3. bir quorum hakem düğümü (`garbd`) eklemiyorsanız otomatik veritabanı promote etmeyin. Yalnız iki düğümlü sistemde geçici bir ağ kopması `Pod 0` çökmesinden ayırt edilemez; otomatik devralma **split-brain** (iki aktif yazıcının veri tabanını ikiye bölmesi) riskine yol açar. Bunun yerine:
 
 1. Her iki pod'u da `Pod 0` MariaDB (`10.77.0.1:3306`) üzerinden aktif çalıştırın; DNS Round-Robin, çapraz pod proxy ve canlı `pod_move` tam çalışır.
-2. `Pod 1` üzerindeki yerel MariaDB (`127.0.0.1:3306`) örneğini asenkron **GTID salt-okunur replica** (`server-id = 2`, `read_only = ON`, `super_read_only = ON`, `MASTER_USE_GTID=slave_pos`) olarak çalıştırın. Ayrıntılı kurulum ve manuel promote adımları için **[Paylaşımlı MariaDB 11.8 Kümesi](./cluster/shared-mariadb-cluster.md)** rehberine bakın.
-3. `Pod 0` gerçekten erişilmez duruma düşerse `Pod 1` üzerinde manuel promote adımlarını (`STOP SLAVE; RESET SLAVE ALL; SET GLOBAL super_read_only = OFF; SET GLOBAL read_only = OFF;`) uygulayın, `Pod 1` `/etc/hermex/config.json` içindeki `database_dsn` adresini `127.0.0.1:3306` yapın ve `hermex.target` servisini yeniden başlatın.
+2. `Pod 1` üzerindeki yerel MariaDB (`127.0.0.1:3306`) örneğini asenkron **GTID salt-okunur replica** (`server-id = 2`, `read_only = ON`, `MASTER_USE_GTID=slave_pos`) olarak çalıştırın. Ayrıntılı kurulum ve manuel promote adımları için **[Paylaşımlı MariaDB 11.8 Kümesi](./cluster/shared-mariadb-cluster.md)** rehberine bakın.
+3. `Pod 0` gerçekten erişilmez duruma düşerse `Pod 1` üzerinde manuel promote adımlarını (`STOP SLAVE; RESET SLAVE ALL; SET GLOBAL read_only = OFF;`) uygulayın, `Pod 1` `/etc/hermex/config.json` içindeki `database_dsn` adresini `127.0.0.1:3306` yapın ve `hermex.target` servisini yeniden başlatın.
 
 :::danger MariaDB TCP `3306` portunu asla genel internete açmayın
 `firewalld`, `ufw` veya bulut güvenlik gruplarında `3306` portunu yalnızca hermEX kümesindeki pod IP adresleri veya WireGuard tüneli ile sınırlandırın.

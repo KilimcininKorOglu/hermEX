@@ -433,7 +433,6 @@ When **only two servers** exist and adding any third witness host is not desired
    expire_logs_days = 7
    gtid_strict_mode = ON
    read_only = ON
-   super_read_only = ON
    relay-log = /var/lib/mysql/relay-bin
    ```
 3. Seed `Pod 1` with `mariadb-dump --single-transaction --master-data=2 --gtid --routines --triggers email` from `Pod 0`, run `CHANGE MASTER TO MASTER_HOST='10.77.0.1', MASTER_PORT=3306, MASTER_USER='repl', MASTER_PASSWORD='...', MASTER_USE_GTID=slave_pos; START SLAVE;`, and verify `SHOW SLAVE STATUS\G` shows `Slave_IO_Running: Yes`, `Slave_SQL_Running: Yes`, and `Seconds_Behind_Master: 0`.
@@ -441,7 +440,6 @@ When **only two servers** exist and adding any third witness host is not desired
    ```sql
    STOP SLAVE;
    RESET SLAVE ALL;
-   SET GLOBAL super_read_only = OFF;
    SET GLOBAL read_only = OFF;
    ```
    Update `read_only = OFF` in `/etc/my.cnf.d/99-hermex-replica.cnf`, switch `database_dsn` in `/etc/hermex/config.json` on `Pod 1` to `127.0.0.1:3306`, and run `systemctl restart hermex.target`.

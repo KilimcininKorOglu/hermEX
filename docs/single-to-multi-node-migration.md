@@ -89,8 +89,8 @@ If your servers have only public IPs with no private LAN, create an encrypted Wi
 When you have only two servers and cannot run a third quorum node (`garbd`), do not configure automatic primary promotion. With only two servers, a brief network drop between `Pod 0` and `Pod 1` cannot distinguish a crashed primary from an isolated link, so automatic failover causes **split-brain** (two active writers producing conflicting rows). Instead:
 
 1. Run both pods active against `Pod 0` MariaDB (`10.77.0.1:3306`) for horizontal mail/client traffic, DNS Round-Robin, cross-pod proxy, and live `pod_move`.
-2. Configure `Pod 1` local MariaDB (`127.0.0.1:3306`) as an asynchronous **GTID read-only replica** (`server-id = 2`, `read_only = ON`, `super_read_only = ON`, `MASTER_USE_GTID=slave_pos`). See **[Shared MariaDB 11.8 Cluster](./cluster/shared-mariadb-cluster.md)** for the complete replica and manual promote runbook.
-3. If `Pod 0` suffers a real hardware failure, promote `Pod 1`'s local replica manually (`STOP SLAVE; RESET SLAVE ALL; SET GLOBAL super_read_only = OFF; SET GLOBAL read_only = OFF;`), switch `/etc/hermex/config.json` `database_dsn` on `Pod 1` to `127.0.0.1:3306`, and restart `hermex.target`.
+2. Configure `Pod 1` local MariaDB (`127.0.0.1:3306`) as an asynchronous **GTID read-only replica** (`server-id = 2`, `read_only = ON`, `MASTER_USE_GTID=slave_pos`). See **[Shared MariaDB 11.8 Cluster](./cluster/shared-mariadb-cluster.md)** for the complete replica and manual promote runbook.
+3. If `Pod 0` suffers a real hardware failure, promote `Pod 1`'s local replica manually (`STOP SLAVE; RESET SLAVE ALL; SET GLOBAL read_only = OFF;`), switch `/etc/hermex/config.json` `database_dsn` on `Pod 1` to `127.0.0.1:3306`, and restart `hermex.target`.
 
 :::danger Never expose MariaDB TCP `3306` to the public Internet
 Restrict `3306` in `firewalld`, `ufw`, or cloud security groups to the private IP addresses or WireGuard tunnel of your hermEX nodes only.
