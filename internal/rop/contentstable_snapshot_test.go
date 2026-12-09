@@ -3,6 +3,7 @@ package rop
 import (
 	"testing"
 
+	"hermex/internal/ext"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 	"hermex/internal/oxcmail"
@@ -89,39 +90,83 @@ func TestContentsTableRowReadsTheStore(t *testing.T) {
 	}
 	mustClose(t, st)
 
-	// The edit moved the folder, so the next Execute carries a TABLE_CHANGED for
-	// the open table. Drain it here, both to assert it and to leave the QueryRows
-	// response below carrying nothing but its own rows.
-	wantTableChanged(t, dispatchOn(sess, nil), tableH)
+	// The edit moved the folder and columns were already configured, so the next
+	// Execute carries TABLE_ROW_MODIFIED for the open table.
+	wantRowNotify(t, dispatchOn(sess, nil), tableH, tableRowModified, mid, cols, "After")
 
 	row := queryOneRow(t, sess, tableH, cols, originEnd)
 	wantProp(t, row, mapi.PrMid, midEID(mid), "edited row id")
 	wantProp(t, row, mapi.PrSubject, "After", "edited row subject")
 }
 
-// TestContentsTableSnapshotIsFrozen proves the row set is fixed when the table is
-// built. A message delivered afterwards is neither counted nor returned, so the
-// row indices a client already holds keep naming the same rows.
+// TestContentsTableSnapshotIsFrozen proves NoNotifications (0x10) freezes the
+// row set at open time, while a notifying flat table with columns emits
+// TABLE_ROW_ADDED and updates its view dynamically.
 func TestContentsTableSnapshotIsFrozen(t *testing.T) {
 	dir := provisionedDir(t)
 	oneMID := seedInboxMessage(t, dir, "One")
 
 	sess := NewSession(dir, nil, "")
 	defer sess.Close()
-	tableH := openInboxContentsTable(t, sess)
-	cols := []mapi.PropTag{mapi.PrSubject, mapi.PrMid}
-	setContentsColumns(t, sess, tableH, cols)
 
-	// Delivered after the table was built.
-	if twoMID := seedInboxMessage(t, dir, "Two"); twoMID == oneMID {
+	// 1. NoNotifications table remains frozen across later deliveries.
+	stFrozen, frozenH := openInboxTable(t, sess, ropGetContentsTable, tableFlagNoNotifications)
+	if stFrozen == nil {
+		t.Fatal("nil store from openInboxTable")
+	}
+	cols := []mapi.PropTag{mapi.PrSubject, mapi.PrMid}
+	setContentsColumns(t, sess, frozenH, cols)
+
+	// 2. Normal notifying table receives TABLE_ROW_ADDED and reflects new rows.
+	notifyH := openInboxContentsTable(t, sess)
+	setContentsColumns(t, sess, notifyH, cols)
+
+	// Delivered after both tables were built.
+	twoMID := seedInboxMessage(t, dir, "Two")
+	if twoMID == oneMID {
 		t.Fatalf("the later delivery reused message id %d", oneMID)
 	}
 
-	assertTablePosition(t, sess, tableH, "after a later delivery", 0, 1)
+	wantRowNotify(t, dispatchOn(sess, nil), notifyH, tableRowAdded, twoMID, cols, "Two")
+	assertTablePosition(t, sess, notifyH, "notifying table after TABLE_ROW_ADDED", 0, 2)
 
-	row := queryOneRow(t, sess, tableH, cols, originEnd)
+	assertTablePosition(t, sess, frozenH, "frozen table after a later delivery", 0, 1)
+	row := queryOneRow(t, sess, frozenH, cols, originEnd)
 	wantProp(t, row, mapi.PrMid, midEID(oneMID), "snapshot row id")
 	wantProp(t, row, mapi.PrSubject, "One", "snapshot row subject")
+}
+
+func wantRowNotify(t *testing.T, resp []byte, tableH uint32, wantEv uint16, wantMID int64, cols []mapi.PropTag, wantSubj string) {
+	t.Helper()
+	p := ext.NewPull(resp, ext.FlagUTF16)
+	if id := mustU8(t, p, "RopId"); id != ropNotify {
+		t.Fatalf("RopId = %#x, want RopNotify %#x", id, ropNotify)
+	}
+	if got := mustU32(t, p, "NotificationHandle"); got != tableH {
+		t.Fatalf("NotificationHandle = %d, want %d", got, tableH)
+	}
+	mustU8(t, p, "LogonId")
+	if nflags := mustU16(t, p, "nflags"); nflags != fnevTableModified|nfByMessage {
+		t.Fatalf("nflags = %#x, want %#x", nflags, fnevTableModified|nfByMessage)
+	}
+	if ev := mustU16(t, p, "TableEvent"); ev != wantEv {
+		t.Fatalf("TableEvent = %#x, want %#x", ev, wantEv)
+	}
+	mustU64(t, p, "RowFolderID")
+	gotMID := mustU64(t, p, "RowMessageID")
+	if gotMID != uint64(midEID(wantMID)) {
+		t.Fatalf("RowMessageID = %#x, want %#x", gotMID, uint64(midEID(wantMID)))
+	}
+	mustU32(t, p, "RowInstance")
+	mustU64(t, p, "InsertAfterFolderID")
+	mustU64(t, p, "InsertAfterRowID")
+	mustU32(t, p, "InsertAfterInstance")
+	rowBytes, err := p.BinShort()
+	if err != nil {
+		t.Fatalf("RowData: %v", err)
+	}
+	row := decodeRow(t, ext.NewPull(rowBytes, ext.FlagUTF16), cols)
+	wantProp(t, row, mapi.PrSubject, wantSubj, "row notify subject")
 }
 
 // TestContentsTableQueryRowsRefusesATableNeverIssued sends RopQueryRows on a

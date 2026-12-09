@@ -47,6 +47,9 @@ func pullSearchCriteriaRequest(p *ext.Pull) (req searchCriteriaRequest, ec uint3
 	if err != nil {
 		return req, ecError, true
 	}
+	if !restrictionSupported(r) {
+		return req, ecNotSupported, true
+	}
 	req.restriction = &r
 	return req, ecSuccess, true
 }

@@ -29,53 +29,88 @@ const (
 // echoed ResponseHandleIndex. A private-mailbox logon carries no ClientData on
 // the wire, so the response collapses to a single zero byte (ReadStatusChanged
 // is only meaningful for public folders).
-func (s *Session) ropSetMessageReadFlag(p *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
+type setReadFlagReq struct {
+	ihindex2   uint8
+	flags      uint8
+	clientData []byte
+}
+
+func pullSetMessageReadFlagReq(p *ext.Pull, isPublic bool) (setReadFlagReq, bool) {
 	ihindex2, e1 := p.Uint8() // InputHandleIndex (the message)
 	flags, e2 := p.Uint8()    // ReadFlags
 	if e1 != nil || e2 != nil {
+		return setReadFlagReq{}, false
+	}
+	var clientData []byte
+	if isPublic {
+		cd, e3 := p.Raw(24) // ClientData ([MS-OXCROPS] 2.2.6.11.1)
+		if e3 != nil {
+			return setReadFlagReq{}, false
+		}
+		clientData = cd
+	}
+	return setReadFlagReq{ihindex2: ihindex2, flags: flags, clientData: clientData}, true
+}
+
+func (s *Session) ropSetMessageReadFlag(p *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
+	isPublicLogon := s.publicLogonIDs[s.logonID]
+	req, ok := pullSetMessageReadFlagReq(p, isPublicLogon)
+	if !ok {
 		return false
 	}
-	obj, ok := s.openMessage(out, ropSetMessageReadFlag, handles, ihindex2, hindex)
+	obj, ok := s.openMessage(out, ropSetMessageReadFlag, handles, req.ihindex2, hindex)
 	if !ok {
 		return true
 	}
-	// Changing a message's read state modifies it: a delegate needs EditAny on the
-	// folder (a read-only Reviewer may not flip read state in a shared mailbox).
-	if s.denyWrite(out, ropSetMessageReadFlag, hindex, obj.store, obj.folderID, mapi.FrightsEditAny) {
+	if !s.allowReadFlagWrite(out, ropSetMessageReadFlag, hindex, obj.store, obj.folderID) {
 		return true
 	}
-	// The read-receipt trigger gates on the unread→read transition, so read the
-	// prior state before the write: a message already read through another
-	// protocol (an IMAP \Seen) leaves PR_READ_RECEIPT_REQUESTED set, and a
-	// flag-only gate would fire a spurious receipt when an Outlook client later
-	// opens it. (IMAP \Seen itself generates no receipt, read receipts are a
-	// ROP-surface feature in v1.)
-	wasRead, err := obj.store.GetMessageReadState(obj.messageID)
-	if err != nil {
+	changed, emitReceipt, ok := s.applySingleMessageReadFlag(obj, decodeReadFlags(req.flags))
+	if !ok {
 		writeErr(out, ropSetMessageReadFlag, hindex, ecError)
 		return true
 	}
-	// [MS-OXCMSG] 2.2.3.10: dispatch on the whole flag byte (reserved bits
-	// masked), not a per-bit test, which decodeReadFlags does. Only the default
-	// action owes a receipt here, and only on the unread-to-read transition.
-	action := decodeReadFlags(flags)
-	if action.change {
-		// Only the unread-to-read transition owes a receipt. The receipt-only
-		// action does not change state and sends unconditionally.
-		action.receipt = action.receipt && !wasRead
-		if err := obj.store.SetMessageReadState(obj.messageID, action.read); err != nil {
-			writeErr(out, ropSetMessageReadFlag, hindex, ecError)
-			return true
-		}
-	}
-	if action.receipt {
+	if emitReceipt {
 		s.maybeReadReceipt(obj.store, obj.messageID)
 	}
+	writeSetMessageReadFlagOK(out, hindex, isPublicLogon && changed, s.logonID, req.clientData)
+	return true
+}
+
+func (s *Session) applySingleMessageReadFlag(obj *object, action readFlagAction) (changed, emitReceipt, ok bool) {
+	wasRead, err := s.readPublicMessageState(obj.store, obj.messageID)
+	if err != nil {
+		return false, false, false
+	}
+	if !action.change {
+		return false, action.receipt && !wasRead && !obj.store.IsPublic(), true
+	}
+	if err := s.setPublicMessageReadState(obj.store, obj.messageID, action.read); err != nil {
+		return false, false, false
+	}
+	changed = action.read != wasRead
+	return changed, action.receipt && !wasRead && !obj.store.IsPublic(), true
+}
+
+func writeSetMessageReadFlagOK(out *ext.Push, hindex uint8, emitClientData bool, logonID uint8, clientData []byte) {
 	out.Uint8(ropSetMessageReadFlag)
 	out.Uint8(hindex)
 	out.Uint32(ecSuccess)
-	out.Uint8(0) // ReadStatusChanged: always 0 for a private-mailbox logon
-	return true
+	if emitClientData {
+		out.Uint8(1)
+		out.Uint8(logonID)
+		out.Raw(clientData)
+		return
+	}
+	out.Uint8(0)
+}
+
+func (s *Session) allowReadFlagWrite(out *ext.Push, ropID, hindex uint8, store *objectstore.Store, folderID int64) bool {
+	need := uint32(mapi.FrightsEditAny)
+	if store.IsPublic() {
+		need = mapi.FrightsReadAny
+	}
+	return !s.denyWrite(out, ropID, hindex, store, folderID, need)
 }
 
 // ropDeleteMessages handles RopDeleteMessages ([MS-OXCFOLD] 2.2.1.11 /
@@ -101,9 +136,7 @@ func (s *Session) ropSetReadFlags(p *ext.Pull, out *ext.Push, handles []uint32, 
 	if !ok {
 		return true
 	}
-	// Changing read state modifies the messages: a delegate needs EditAny on the
-	// folder, matching the single-message RopSetMessageReadFlag gate.
-	if s.denyWrite(out, ropSetReadFlags, hindex, folder.store, folder.folderID, mapi.FrightsEditAny) {
+	if !s.allowReadFlagWrite(out, ropSetReadFlags, hindex, folder.store, folder.folderID) {
 		return true
 	}
 
@@ -188,31 +221,101 @@ func inHandleFolder(folder *object, mid int64) bool {
 // It reports false when the write failed, which makes the whole ROP report
 // partial completion.
 func (s *Session) applyReadFlag(folder *object, mid int64, action readFlagAction) bool {
+	privateReceipt := action.receipt && !folder.store.IsPublic()
 	if !action.change {
-		if action.receipt {
+		if privateReceipt {
 			s.maybeReadReceipt(folder.store, mid)
 		}
 		return true
 	}
-	// A read receipt is owed only on the unread-to-read transition, so read the
-	// prior state before writing. A state that cannot be read fails the message, as
-	// the single-message ROP does, rather than reading as unread and sending a
-	// receipt for a message the reader had already read.
-	var wasRead bool
-	if action.receipt {
-		w, err := folder.store.GetMessageReadState(mid)
-		if err != nil {
-			return false
-		}
-		wasRead = w
-	}
-	if err := folder.store.SetMessageReadState(mid, action.read); err != nil {
+	wasRead, ok := readStateBeforeUpdate(folder.store, mid, privateReceipt)
+	if !ok || s.setPublicMessageReadState(folder.store, mid, action.read) != nil {
 		return false
 	}
-	if action.receipt && action.read && !wasRead {
+	if privateReceipt && action.read && !wasRead {
 		s.maybeReadReceipt(folder.store, mid)
 	}
 	return true
+}
+
+func readStateBeforeUpdate(store *objectstore.Store, mid int64, needed bool) (bool, bool) {
+	if !needed {
+		return false, true
+	}
+	w, err := store.GetMessageReadState(mid)
+	return w, err == nil
+}
+
+func (s *Session) readPublicMessageState(store *objectstore.Store, mid int64) (bool, error) {
+	if s.mailbox == "" || !store.IsPublic() {
+		return store.GetMessageReadState(mid)
+	}
+	domain := s.publicStores[store]
+	own, err := objectstore.OpenExisting(s.mailbox)
+	if err != nil {
+		return false, err
+	}
+	defer s.closeStore(own)
+	set, err := own.PublicReadSet(domain)
+	if err != nil {
+		return false, err
+	}
+	return set[mid], nil
+}
+
+func (s *Session) setPublicMessageReadState(store *objectstore.Store, mid int64, read bool) error {
+	if s.mailbox == "" || !store.IsPublic() {
+		return store.SetMessageReadState(mid, read)
+	}
+	domain := s.publicStores[store]
+	own, err := objectstore.OpenExisting(s.mailbox)
+	if err != nil {
+		return err
+	}
+	defer s.closeStore(own)
+	if read {
+		return own.MarkPublicMessageRead(domain, mid)
+	}
+	return own.UnmarkPublicMessageRead(domain, mid)
+}
+
+func (s *Session) publicReadFlagSet(store *objectstore.Store) map[int64]bool {
+	if s.mailbox == "" || store == nil || !store.IsPublic() {
+		return nil
+	}
+	domain := s.publicStores[store]
+	own, err := objectstore.OpenExisting(s.mailbox)
+	if err != nil {
+		return nil
+	}
+	defer s.closeStore(own)
+	set, err := own.PublicReadSet(domain)
+	if err != nil {
+		return nil
+	}
+	return set
+}
+
+func (s *Session) denyFolderDelete(out *ext.Push, ropID, hindex uint8, store *objectstore.Store, folderID int64) bool {
+	if !store.IsPublic() {
+		return s.denyWrite(out, ropID, hindex, store, folderID, mapi.FrightsDeleteAny)
+	}
+	rights, unrestricted, err := s.effectiveRights(store, folderID)
+	if err != nil {
+		writeErr(out, ropID, hindex, ecError)
+		return true
+	}
+	if !unrestricted && rights&(mapi.FrightsDeleteAny|mapi.FrightsDeleteOwned) == 0 {
+		s.logAuthzDeny(ropID, store, folderID, mapi.FrightsDeleteAny)
+		writeErr(out, ropID, hindex, ecAccessDenied)
+		return true
+	}
+	return false
+}
+
+func (s *Session) canDeleteMessage(store *objectstore.Store, folderID, mid int64) bool {
+	ok, err := s.authorizeMessageOp(store, folderID, mid, mapi.FrightsDeleteAny, mapi.FrightsDeleteOwned)
+	return err == nil && ok
 }
 
 func (s *Session) ropDeleteMessages(p *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
@@ -226,15 +329,14 @@ func (s *Session) ropDeleteMessages(p *ext.Pull, out *ext.Push, handles []uint32
 	if !ok {
 		return true
 	}
-	// Deleting messages from the folder requires DeleteAny.
-	if s.denyWrite(out, ropDeleteMessages, hindex, folder.store, folder.folderID, mapi.FrightsDeleteAny) {
+	if s.denyFolderDelete(out, ropDeleteMessages, hindex, folder.store, folder.folderID) {
 		return true
 	}
 	var partial uint8
 	for _, eid := range ids {
 		// #nosec G115 -- a store id crosses SQLite's signed 64-bit column; both widths hold the same bits and the value round-trips exactly
 		mid := int64(mapi.EID(eid).GCValue())
-		if !inHandleFolder(folder, mid) || folder.store.SoftDeleteObject(mid) != nil {
+		if !inHandleFolder(folder, mid) || !s.canDeleteMessage(folder.store, folder.folderID, mid) || folder.store.SoftDeleteObject(mid) != nil {
 			partial = 1
 		}
 	}

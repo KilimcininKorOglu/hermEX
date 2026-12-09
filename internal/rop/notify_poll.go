@@ -36,7 +36,7 @@ func folderMetaSnapshot(st *objectstore.Store, folders []objectstore.FolderInfo)
 		if err != nil {
 			return nil, err
 		}
-		parent := int64(mapi.PrivateFIDIPMSubtree)
+		parent := st.IPMSubtreeID()
 		if f.ParentID != nil {
 			parent = *f.ParentID
 		}
@@ -119,11 +119,12 @@ func detectFolderChanges(prev, cur map[int64]folderMeta) []notification {
 // only the shared store makes this multi-process safe: it sees a change any daemon
 // made, which is how hermEX delivers notifications without a central store daemon to
 // push from.
-func detectContentChanges(st *objectstore.Store, folderID int64, prev folderSnapshot) ([]notification, folderSnapshot, error) {
-	cur, err := st.FolderMessageChangeNumbers(folderID)
+func detectContentChanges(st *objectstore.Store, folderID int64, prev folderSnapshot, keep func(int64) bool) ([]notification, folderSnapshot, error) {
+	raw, err := st.FolderMessageChangeNumbers(folderID)
 	if err != nil {
 		return nil, nil, err
 	}
+	cur := filterSnapshot(raw, keep)
 	// #nosec G115 -- a store id crosses SQLite's signed 64-bit column; both widths hold the same bits and the value round-trips exactly
 	fid := uint64(mapi.MakeEIDEx(1, uint64(folderID)))
 

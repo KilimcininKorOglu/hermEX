@@ -19,18 +19,20 @@ var errNoStreamProp = errors.New("rop: stream property not present")
 // property or attachment stream.
 const maxStreamSize = 1 << 30 // 1 GiB
 
-// streamState is an open property stream: the property's bytes held in memory and
-// a read/write cursor. A read-only stream is a snapshot of the property's bytes. A
-// writable stream (opened with a write open-mode over a writable parent) buffers
-// edits in data and, on CommitStream, stages them back into the parent object's
-// write buffer for tag, which the parent's SaveChanges then persists.
+// streamBuffer holds the shared byte storage for a stream and its clones.
+type streamBuffer struct {
+	data   []byte
+	dirty  bool
+	parent *object
+	tag    mapi.PropTag
+}
+
+// streamState is an open property stream handle referencing a shared buffer and
+// maintaining its own seek cursor.
 type streamState struct {
-	data     []byte
+	buf      *streamBuffer
 	pos      int
 	writable bool
-	dirty    bool
-	parent   *object      // the object a writable stream commits back to
-	tag      mapi.PropTag // the property the stream is bound to
 }
 
 // stream open-mode write intent: any bit of MAPI_BEST_ACCESS (0x03), ReadWrite
@@ -150,22 +152,25 @@ func (s *Session) ropOpenStream(p *ext.Pull, out *ext.Push, handles []uint32, hi
 	tag := mapi.PropTag(proptag)
 
 	var st *streamState
+	var initLen int
 	if mode&streamWriteMode != 0 && isStreamWritable(parent) {
-		// A writable stream over an existing message edits it: gate EditAny here (the
-		// write chokepoint) since the stream object carries no folder of its own. The
-		// other writable parents (a created attachment, a compose/embedded message)
-		// were gated at their own create/open.
-		if parent.kind == kindMessage && s.denyWrite(out, ropOpenStream, ohindex, parent.store, parent.folderID, mapi.FrightsEditAny) {
+		if parent.kind == kindMessage && s.denyMessageWrite(out, ropOpenStream, ohindex, parent.store, parent.folderID, parent.messageID, mapi.FrightsEditAny, mapi.FrightsEditOwned) {
 			return true
 		}
-		st = &streamState{data: s.writeStreamInitial(parent, tag), writable: true, parent: parent, tag: tag}
+		initData := s.writeStreamInitial(parent, tag)
+		initLen = len(initData)
+		st = &streamState{
+			buf:      &streamBuffer{data: initData, parent: parent, tag: tag},
+			writable: true,
+		}
 	} else {
 		data, err := s.streamData(parent, tag)
 		if err != nil {
 			writeErr(out, ropOpenStream, ohindex, ecNotFound)
 			return true
 		}
-		st = &streamState{data: data}
+		initLen = len(data)
+		st = &streamState{buf: &streamBuffer{data: data}}
 	}
 	h := s.alloc(&object{kind: kindStream, stream: st})
 	setHandle(handles, ohindex, h)
@@ -173,8 +178,8 @@ func (s *Session) ropOpenStream(p *ext.Pull, out *ext.Push, handles []uint32, hi
 	out.Uint8(ropOpenStream)
 	out.Uint8(ohindex)
 	out.Uint32(ecSuccess)
-	// #nosec G115 -- a Go slice length; the buffer it measures is orders of magnitude below the field
-	out.Uint32(uint32(len(st.data))) // StreamSize
+	// #nosec G115 -- a Go slice length; the buffer it measures is bounded by maxStreamSize
+	out.Uint32(uint32(initLen)) // StreamSize
 	return true
 }
 
@@ -238,70 +243,94 @@ func (s *Session) ropReadStream(p *ext.Pull, out *ext.Push, handles []uint32, hi
 		want = int(mbc)
 	}
 	obj := s.get(handleAt(handles, hindex))
-	if obj == nil || obj.kind != kindStream || obj.stream == nil {
+	if obj == nil || obj.kind != kindStream || obj.stream == nil || obj.stream.buf == nil {
 		writeErr(out, ropReadStream, hindex, ecError)
 		return true
 	}
 	st := obj.stream
-	// remaining and want are both non-negative, so n is in [0, 0xFFFF].
-	n := min(want, len(st.data)-st.pos, 0xFFFF)
-	chunk := st.data[st.pos : st.pos+n]
+	data := st.buf.data
+	if st.pos >= len(data) {
+		writeBody(out, ropReadStream, hindex, func(b *ext.Push) error { return b.BinShort(nil) })
+		return true
+	}
+	n := min(want, len(data)-st.pos, 0xFFFF)
+	chunk := data[st.pos : st.pos+n]
 	st.pos += n
 
 	writeBody(out, ropReadStream, hindex, func(b *ext.Push) error { return b.BinShort(chunk) }) // p_bin_s: u16 cb + data
 	return true
 }
 
-// ropWriteStream handles RopWriteStream ([MS-OXCPRPT] 2.2.2.17): it overwrites the
-// stream's bytes at the cursor with the request data, growing (zero-extending) the
-// buffer when the write runs past the end, then advances the cursor. The data is a
-// 16-bit-length-prefixed binary, so a single write carries at most 0xFFFF bytes.
-// The bytes are not yet staged to the parent, that happens at CommitStream.
-//
-// v1 reallocates the whole buffer on each past-end write, so streaming a large
-// property in 0xFFFF-byte chunks is O(n^2); acceptable for v1's small streams, but
-// a chunked-append/preallocate would be the fix if large stream writes appear.
 func (s *Session) ropWriteStream(p *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
+	return s.handleWriteStream(p, out, handles, hindex, ropWriteStream, false)
+}
+
+func (s *Session) ropWriteStreamExtended(p *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
+	return s.handleWriteStream(p, out, handles, hindex, ropWriteStreamExtended, true)
+}
+
+func (s *Session) handleWriteStream(p *ext.Pull, out *ext.Push, handles []uint32, hindex, ropID uint8, extended bool) bool {
 	data, e1 := p.BinShort()
 	if e1 != nil {
 		return false
 	}
 	obj := s.get(handleAt(handles, hindex))
-	if obj == nil || obj.kind != kindStream || obj.stream == nil {
-		writeErr(out, ropWriteStream, hindex, ecError)
+	if obj == nil || obj.kind != kindStream || obj.stream == nil || obj.stream.buf == nil {
+		writeErr(out, ropID, hindex, ecError)
 		return true
 	}
 	st := obj.stream
 	if !st.writable {
-		writeErr(out, ropWriteStream, hindex, ecAccessDenied)
+		writeErr(out, ropID, hindex, ecAccessDenied)
 		return true
 	}
-	if end := st.pos + len(data); end > len(st.data) {
-		grown := make([]byte, end)
-		copy(grown, st.data)
-		st.data = grown
+	if errCode := writeStreamAt(st, data); errCode != ecSuccess {
+		writeErr(out, ropID, hindex, errCode)
+		return true
 	}
-	copy(st.data[st.pos:], data)
-	st.pos += len(data)
-	st.dirty = true
-
-	out.Uint8(ropWriteStream)
+	out.Uint8(ropID)
 	out.Uint8(hindex)
 	out.Uint32(ecSuccess)
-	// #nosec G115 -- the length is bounded before it reaches the field, by the range check above it or by the 16-bit prefix the bytes were read with
-	out.Uint16(uint16(len(data))) // WrittenSize
+	if extended {
+		// #nosec G115 -- read with BinShort 16-bit prefix
+		out.Uint32(uint32(len(data)))
+	} else {
+		// #nosec G115 -- read with BinShort 16-bit prefix
+		out.Uint16(uint16(len(data)))
+	}
 	return true
 }
 
-// ropCommitStream handles RopCommitStream ([MS-OXCPRPT] 2.2.2.19): it stages a
-// writable stream's bytes back into the parent object's write buffer for the
-// stream's property, where the parent's SaveChanges then persists it. (hermEX has
-// no instance-staging layer, so unlike the reference, where this is a no-op for
-// message/attachment streams and the flush happens at save, the commit is the
-// point the bytes reach the parent.) A read-only stream commits nothing.
+func writeStreamAt(st *streamState, data []byte) uint32 {
+	if uint64(st.pos)+uint64(len(data)) > uint64(maxStreamSize) {
+		return ecTooBig
+	}
+	end := st.pos + len(data)
+	if end > len(st.buf.data) {
+		growStreamBuffer(st.buf, end)
+	}
+	copy(st.buf.data[st.pos:], data)
+	st.pos += len(data)
+	st.buf.dirty = true
+	return ecSuccess
+}
+
+func growStreamBuffer(buf *streamBuffer, need int) {
+	if need <= cap(buf.data) {
+		prevLen := len(buf.data)
+		buf.data = buf.data[:need]
+		clear(buf.data[prevLen:need])
+		return
+	}
+	newCap := min(max(need, len(buf.data)*2), maxStreamSize)
+	grown := make([]byte, need, newCap)
+	copy(grown, buf.data)
+	buf.data = grown
+}
+
 func (s *Session) ropCommitStream(_ *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
 	obj := s.get(handleAt(handles, hindex))
-	if obj == nil || obj.kind != kindStream || obj.stream == nil {
+	if obj == nil || obj.kind != kindStream || obj.stream == nil || obj.stream.buf == nil {
 		writeErr(out, ropCommitStream, hindex, ecError)
 		return true
 	}
@@ -317,26 +346,23 @@ func (s *Session) ropCommitStream(_ *ext.Pull, out *ext.Push, handles []uint32, 
 	return true
 }
 
-// commitStream stages a writable stream's bytes into the parent's write buffer for
-// the stream's property, converting the bytes back to the property's value form.
-// An opened message is also marked touched so SaveChangesMessage advances its
-// change number. It reports false if the parent is not a writable kind.
 func (s *Session) commitStream(st *streamState) bool {
-	val := streamValue(st.tag.Type(), st.data)
-	switch st.parent.kind {
+	buf := st.buf
+	val := streamValue(buf.tag.Type(), buf.data)
+	switch buf.parent.kind {
 	case kindAttachWrite:
-		st.parent.attachW.pending.Set(st.tag, val)
+		buf.parent.attachW.pending.Set(buf.tag, val)
 	case kindMessage:
-		st.parent.pendingProps.Set(st.tag, val)
-		st.parent.touched = true
+		buf.parent.pendingProps.Set(buf.tag, val)
+		buf.parent.touched = true
 	case kindNewMessage:
-		st.parent.newMsg.props.Set(st.tag, val)
+		buf.parent.newMsg.props.Set(buf.tag, val)
 	case kindEmbedded:
-		st.parent.embedded.msg.Props.Set(st.tag, val)
+		buf.parent.embedded.msg.Props.Set(buf.tag, val)
 	default:
 		return false
 	}
-	st.dirty = false
+	buf.dirty = false
 	return true
 }
 
@@ -371,7 +397,7 @@ func (st *streamState) seekBase(origin uint8) (int64, bool) {
 	case streamSeekCur:
 		return int64(st.pos), true
 	case streamSeekEnd:
-		return int64(len(st.data)), true
+		return int64(len(st.buf.data)), true
 	}
 	return 0, false
 }
@@ -380,13 +406,11 @@ func (st *streamState) seekBase(origin uint8) (int64, bool) {
 // to reach a position past its end (the bytes in between read as zero); a
 // read-only one clamps to the end instead.
 func (st *streamState) seekTo(newpos int64) int64 {
-	if newpos > int64(len(st.data)) {
+	if newpos > int64(len(st.buf.data)) {
 		if st.writable {
-			grown := make([]byte, newpos)
-			copy(grown, st.data)
-			st.data = grown
+			growStreamBuffer(st.buf, int(newpos))
 		} else {
-			newpos = int64(len(st.data))
+			newpos = int64(len(st.buf.data))
 		}
 	}
 	st.pos = int(newpos)
@@ -400,7 +424,7 @@ func (s *Session) ropSeekStream(p *ext.Pull, out *ext.Push, handles []uint32, hi
 		return false
 	}
 	obj := s.get(handleAt(handles, hindex))
-	if obj == nil || obj.kind != kindStream || obj.stream == nil {
+	if obj == nil || obj.kind != kindStream || obj.stream == nil || obj.stream.buf == nil {
 		writeErr(out, ropSeekStream, hindex, ecError)
 		return true
 	}
@@ -410,7 +434,7 @@ func (s *Session) ropSeekStream(p *ext.Pull, out *ext.Push, handles []uint32, hi
 		writeErr(out, ropSeekStream, hindex, ecInvalidParam)
 		return true
 	}
-	// #nosec G115 -- a store id crosses SQLite's signed 64-bit column; both widths hold the same bits and the value round-trips exactly
+	// #nosec G115 -- signed/unsigned 64-bit view of offset per MS-OXCPRPT
 	newpos := base + int64(offRaw)
 	if newpos < 0 || newpos > maxStreamSize {
 		writeErr(out, ropSeekStream, hindex, ecInvalidParam)
@@ -421,21 +445,20 @@ func (s *Session) ropSeekStream(p *ext.Pull, out *ext.Push, handles []uint32, hi
 	out.Uint8(ropSeekStream)
 	out.Uint8(hindex)
 	out.Uint32(ecSuccess)
-	// #nosec G115 -- newpos was range-checked into [0, maxStreamSize] above, and seekTo only ever lowers it
+	// #nosec G115 -- range checked into [0, maxStreamSize]
 	out.Uint64(uint64(newpos)) // NewPosition
 	return true
 }
 
 // ropSetStreamSize handles RopSetStreamSize ([MS-OXCPRPT] 2.2.2.20): it sets the
-// stream length, zero-filling on growth and truncating (clamping the cursor) on
-// shrink. Only a writable stream may be resized.
+// stream length, zero-filling on growth and truncating on shrink.
 func (s *Session) ropSetStreamSize(p *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
 	size, e1 := p.Uint64()
 	if e1 != nil {
 		return false
 	}
 	obj := s.get(handleAt(handles, hindex))
-	if obj == nil || obj.kind != kindStream || obj.stream == nil {
+	if obj == nil || obj.kind != kindStream || obj.stream == nil || obj.stream.buf == nil {
 		writeErr(out, ropSetStreamSize, hindex, ecError)
 		return true
 	}
@@ -449,17 +472,15 @@ func (s *Session) ropSetStreamSize(p *ext.Pull, out *ext.Push, handles []uint32,
 		return true
 	}
 	n := int(size)
-	if n > len(st.data) {
-		grown := make([]byte, n)
-		copy(grown, st.data)
-		st.data = grown
+	if n > len(st.buf.data) {
+		growStreamBuffer(st.buf, n)
 	} else {
-		st.data = st.data[:n]
+		st.buf.data = st.buf.data[:n]
 	}
 	if st.pos > n {
 		st.pos = n
 	}
-	st.dirty = true
+	st.buf.dirty = true
 
 	out.Uint8(ropSetStreamSize)
 	out.Uint8(hindex)
@@ -471,14 +492,107 @@ func (s *Session) ropSetStreamSize(p *ext.Pull, out *ext.Push, handles []uint32,
 // stream's current length.
 func (s *Session) ropGetStreamSize(_ *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
 	obj := s.get(handleAt(handles, hindex))
-	if obj == nil || obj.kind != kindStream || obj.stream == nil {
+	if obj == nil || obj.kind != kindStream || obj.stream == nil || obj.stream.buf == nil {
 		writeErr(out, ropGetStreamSize, hindex, ecError)
 		return true
 	}
 	out.Uint8(ropGetStreamSize)
 	out.Uint8(hindex)
 	out.Uint32(ecSuccess)
-	// #nosec G115 -- a Go slice length; the buffer it measures is orders of magnitude below the field
-	out.Uint32(uint32(len(obj.stream.data)))
+	// #nosec G115 -- bounded by maxStreamSize
+	out.Uint32(uint32(len(obj.stream.buf.data)))
+	return true
+}
+
+// ropCopyToStream handles RopCopyToStream ([MS-OXCROPS] 2.2.9.9 / [MS-OXCPRPT] 3.2.5.19).
+func (s *Session) ropCopyToStream(p *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
+	dhindex, e1 := p.Uint8()
+	byteCount, e2 := p.Uint64()
+	if e1 != nil || e2 != nil {
+		return false
+	}
+	dstHandle := handleAt(handles, dhindex)
+	dst := s.get(dstHandle)
+	if dstHandle == 0xFFFFFFFF || dst == nil {
+		writeCopyToStreamNullDst(out, hindex, dhindex)
+		return true
+	}
+	src := s.get(handleAt(handles, hindex))
+	if !isStreamObj(src) || !isStreamObj(dst) {
+		writeCopyToStreamResult(out, hindex, ecError, 0, 0)
+		return true
+	}
+	if !dst.stream.writable {
+		writeCopyToStreamResult(out, hindex, ecAccessDenied, 0, 0)
+		return true
+	}
+	readCount, writeCount, ec := copyStreamBytes(src.stream, dst.stream, byteCount)
+	writeCopyToStreamResult(out, hindex, ec, readCount, writeCount)
+	return true
+}
+
+func isStreamObj(o *object) bool {
+	return o != nil && o.kind == kindStream && o.stream != nil && o.stream.buf != nil
+}
+
+func copyStreamBytes(src, dst *streamState, byteCount uint64) (uint64, uint64, uint32) {
+	avail := uint64(0)
+	if src.pos < len(src.buf.data) {
+		// #nosec G115 -- src.pos < len(src.buf.data) guarantees non-negative diff
+		avail = uint64(len(src.buf.data) - src.pos)
+	}
+	n := min(byteCount, avail)
+	if uint64(dst.pos)+n > uint64(maxStreamSize) {
+		return 0, 0, ecTooBig
+	}
+	if n == 0 {
+		return 0, 0, ecSuccess
+	}
+	chunk := append([]byte(nil), src.buf.data[src.pos:src.pos+int(n)]...) // #nosec G115 -- n <= avail <= maxStreamSize
+	if ec := writeStreamAt(dst, chunk); ec != ecSuccess {
+		return 0, 0, ec
+	}
+	src.pos += int(n) // #nosec G115 -- n <= avail <= maxStreamSize
+	return n, n, ecSuccess
+}
+
+func writeCopyToStreamResult(out *ext.Push, hindex uint8, ec uint32, readCount, writtenCount uint64) {
+	out.Uint8(ropCopyToStream)
+	out.Uint8(hindex)
+	out.Uint32(ec)
+	out.Uint64(readCount)
+	out.Uint64(writtenCount)
+}
+
+func writeCopyToStreamNullDst(out *ext.Push, hindex, dhindex uint8) {
+	out.Uint8(ropCopyToStream)
+	out.Uint8(hindex)
+	out.Uint32(ecDstNullObject)
+	out.Uint32(uint32(dhindex))
+	out.Uint64(0)
+	out.Uint64(0)
+}
+
+// ropCloneStream handles RopCloneStream ([MS-OXCROPS] 2.2.9.13 / [MS-OXCPRPT] 3.2.5.24).
+func (s *Session) ropCloneStream(p *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
+	ohindex, err := p.Uint8()
+	if err != nil {
+		return false
+	}
+	src := s.get(handleAt(handles, hindex))
+	if !isStreamObj(src) {
+		writeErr(out, ropCloneStream, ohindex, ecError)
+		return true
+	}
+	clone := &streamState{
+		buf:      src.stream.buf,
+		pos:      src.stream.pos,
+		writable: src.stream.writable,
+	}
+	h := s.alloc(&object{kind: kindStream, stream: clone})
+	setHandle(handles, ohindex, h)
+	out.Uint8(ropCloneStream)
+	out.Uint8(ohindex)
+	out.Uint32(ecSuccess)
 	return true
 }

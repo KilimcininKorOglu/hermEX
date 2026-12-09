@@ -313,6 +313,12 @@ type DiscoveryAuthorizer interface {
 	HasDiscoveryAccessByEmail(email string) (bool, error)
 }
 
+// MListMemberBrowser optionally lists the member addresses of a mailing list
+// for RELOP_MEMBER_OF_DL evaluation.
+type MListMemberBrowser interface {
+	BrowseMListMembers(listAddr string) ([]string, bool, error)
+}
+
 // StaticAccounts is a fixed map of lowercase address/username to Account. It
 // implements both Accounts and Authenticator and suits tests and small
 // deployments.

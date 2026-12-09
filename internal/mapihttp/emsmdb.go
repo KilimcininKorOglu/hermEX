@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"hermex/internal/logging"
+	"hermex/internal/notify"
 	"hermex/internal/oxmapihttp"
 	"hermex/internal/rop"
 )
@@ -250,15 +251,15 @@ func (s *Server) emsNotificationWait(w http.ResponseWriter, r *http.Request, ses
 // immediately if the client drops the connection.
 func (s *Server) waitForNotification(reqCtx context.Context, sess *rop.Session) bool {
 	deadline := time.Now().Add(s.notifyWait)
-	// Register the session's mailbox for a push wake before the first poll, so a
-	// change landing during the wait wakes it at once. A nil waker (push disabled)
-	// leaves wake nil, and the loop runs on its cadence exactly as before.
 	var wake <-chan struct{}
-	if s.waker != nil {
-		ch, cancel := s.waker.Register(sess.MailboxDir())
-		defer cancel()
-		wake = ch
+	cancel := func() {}
+	defer func() { cancel() }()
+	rebind := func() <-chan struct{} {
+		cancel()
+		wake, cancel = notify.RegisterMany(s.waker, sess.WatchedDirs())
+		return sess.WatchChanged()
 	}
+	changed := rebind()
 	for {
 		if sess.PollForChange() {
 			return true
@@ -270,6 +271,8 @@ func (s *Server) waitForNotification(reqCtx context.Context, sess *rop.Session) 
 		select {
 		case <-reqCtx.Done():
 			return false
+		case <-changed:
+			changed = rebind()
 		case <-wake:
 			// a push wake, loop and PollForChange observes the change
 		case <-time.After(min(s.notifyCadence, remaining)):

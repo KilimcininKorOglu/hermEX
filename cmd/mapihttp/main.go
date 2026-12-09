@@ -33,6 +33,7 @@ import (
 	"hermex/internal/objectstore"
 	"hermex/internal/observability"
 	"hermex/internal/podbridge"
+	"hermex/internal/publicfolder"
 	"hermex/internal/relay"
 	"hermex/internal/sendas"
 	"hermex/internal/serve"
@@ -65,6 +66,9 @@ func main() {
 	spool := openSpool(cfg)
 	srv := mapihttp.NewServer(dir, dir, cfg.Hostname, spool)
 	srv.SetCluster(router, bridge)
+	pub := publicfolder.New(cfg)
+	pub.SetBridge(podbridge.NewPublicFolderBridge(bridge))
+	srv.SetPublicFolders(pub)
 	// Failed-login throttle: an account that piles up failed logins is locked
 	// out for the window the operator configured, so a client cannot guess
 	// passwords unbounded (nor keep the daemon busy hashing them).

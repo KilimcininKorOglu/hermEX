@@ -52,10 +52,17 @@ const (
 	ropOpenStream                  uint8 = 0x2B
 	ropReadStream                  uint8 = 0x2C
 	ropWriteStream                 uint8 = 0x2D
+	ropWriteStreamExtended         uint8 = 0xA3
 	ropSeekStream                  uint8 = 0x2E
 	ropSetStreamSize               uint8 = 0x2F
 	ropCommitStream                uint8 = 0x5D
 	ropGetStreamSize               uint8 = 0x5E
+	ropCopyToStream                uint8 = 0x3A
+	ropCloneStream                 uint8 = 0x3B
+	ropAbortSubmit                 uint8 = 0x34
+	ropGetOwningServers            uint8 = 0x42
+	ropPublicFolderIsGhosted       uint8 = 0x45
+	ropBackoff                     uint8 = 0xF9
 	ropLogon                       uint8 = 0xFE
 	ropCreateFolder                uint8 = 0x1C
 	ropDeleteFolder                uint8 = 0x1D
@@ -116,6 +123,11 @@ const (
 	ecNotExpanded                uint32 = 0x000004F7 // RopCollapseRow on an already collapsed category ([MS-OXCTABL] 3.2.5.18)
 	ecNotCollapsed               uint32 = 0x000004F8 // RopExpandRow on an already expanded category ([MS-OXCTABL] 3.2.5.17)
 	ecNotInitialized             uint32 = 0x80040605 // MAPI_E_NOT_INITIALIZED (a search folder without criteria)
+	ecLoginFailure               uint32 = 0x80040111 // MAPI_E_LOGON_FAILED ([MS-OXCSTOR] 3.2.5.1.3)
+	ecNoReplicaAvailable         uint32 = 0x00000469 // ecNoReplicaAvailable ([MS-OXCSTOR] 2.2.1.6)
+	ecTooBig                     uint32 = 0x80040305 // MAPI_E_TOO_BIG / ecTooBig ([MS-OXCPRPT] 3.2.5.14)
+	ecStreamAccessDenied         uint32 = 0x80030005 // STG_E_ACCESSDENIED ([MS-OXCPRPT] 3.2.5.14)
+	ecNotInQueue                 uint32 = 0x80040601 // ecNotInQueue ([MS-OXOMSG] 3.3.5.2)
 )
 
 // ropHandler processes one ROP: it reads the request body from p, appends the
@@ -128,114 +140,121 @@ type ropHandler func(s *Session, p *ext.Pull, out *ext.Push, handles []uint32, h
 // answered by its handler, and one absent falls through to the generic error.
 // Adding a ROP is one entry plus its handler.
 var ropTable = map[uint8]ropHandler{
-	ropRelease:                          releaseHandler,
-	ropLogon:                            (*Session).ropLogon,
-	ropOpenFolder:                       (*Session).ropOpenFolder,
-	ropOpenMessage:                      (*Session).ropOpenMessage,
-	ropGetPropertiesSpecific:            (*Session).ropGetPropertiesSpecific,
-	ropGetPropertiesAll:                 (*Session).ropGetPropertiesAll,
-	ropGetPropertiesList:                (*Session).ropGetPropertiesList,
-	ropCreateMessage:                    (*Session).ropCreateMessage,
-	ropSetProperties:                    (*Session).ropSetProperties,
-	ropDeleteProperties:                 (*Session).ropDeleteProperties,
-	ropDeletePropertiesNoReplicate:      (*Session).ropDeletePropertiesNoReplicate,
-	ropGetPropertyIdsFromNames:          (*Session).ropGetPropertyIdsFromNames,
-	ropGetNamesFromPropertyIds:          (*Session).ropGetNamesFromPropertyIds,
-	ropCopyProperties:                   (*Session).ropCopyProperties,
-	ropCopyTo:                           (*Session).ropCopyTo,
-	ropGetReceiveFolder:                 (*Session).ropGetReceiveFolder,
-	ropLongTermIdFromId:                 (*Session).ropLongTermIdFromId,
-	ropIdFromLongTermId:                 (*Session).ropIdFromLongTermId,
-	ropSetReceiveFolder:                 (*Session).ropSetReceiveFolder,
-	ropGetReceiveFolderTable:            (*Session).ropGetReceiveFolderTable,
-	ropGetStoreState:                    (*Session).ropGetStoreState,
-	ropRegisterNotification:             (*Session).ropRegisterNotification,
-	ropModifyRecipients:                 (*Session).ropModifyRecipients,
-	ropReloadCachedInfo:                 (*Session).ropReloadCachedInformation,
-	ropReadRecipients:                   (*Session).ropReadRecipients,
-	ropGetMessageStatus:                 (*Session).ropGetMessageStatus,
-	ropSetMessageStatus:                 (*Session).ropSetMessageStatus,
-	ropSubmitMessage:                    (*Session).ropSubmitMessage,
-	ropSetMessageReadFlag:               (*Session).ropSetMessageReadFlag,
-	ropSetReadFlags:                     (*Session).ropSetReadFlags,
-	ropDeleteMessages:                   (*Session).ropDeleteMessages,
-	ropMoveCopyMessages:                 (*Session).ropMoveCopyMessages,
-	ropCreateFolder:                     (*Session).ropCreateFolder,
-	ropDeleteFolder:                     (*Session).ropDeleteFolder,
-	ropMoveFolder:                       (*Session).ropMoveFolder,
-	ropCopyFolder:                       (*Session).ropCopyFolder,
-	ropEmptyFolder:                      (*Session).ropEmptyFolder,
-	ropHardDeleteMessages:               (*Session).ropHardDeleteMessages,
-	ropHardDelMsgsAndSubfolders:         (*Session).ropHardDeleteMessagesAndSubfolders,
-	ropSetSearchCriteria:                (*Session).ropSetSearchCriteria,
-	ropGetSearchCriteria:                (*Session).ropGetSearchCriteria,
-	ropSaveChangesMessage:               (*Session).ropSaveChangesMessage,
-	ropGetAttachmentTable:               (*Session).ropGetAttachmentTable,
-	ropOpenAttachment:                   (*Session).ropOpenAttachment,
-	ropOpenEmbeddedMessage:              (*Session).ropOpenEmbeddedMessage,
-	ropCreateAttachment:                 (*Session).ropCreateAttachment,
-	ropSaveChangesAttachment:            (*Session).ropSaveChangesAttachment,
-	ropDeleteAttachment:                 (*Session).ropDeleteAttachment,
-	ropGetContentsTable:                 (*Session).ropGetContentsTable,
-	ropGetPermissionsTable:              (*Session).ropGetPermissionsTable,
-	ropModifyPermissions:                (*Session).ropModifyPermissions,
-	ropGetRulesTable:                    (*Session).ropGetRulesTable,
-	ropModifyRules:                      (*Session).ropModifyRules,
-	ropSetSpooler:                       (*Session).ropSetSpooler,
-	ropGetTransportFolder:               (*Session).ropGetTransportFolder,
-	ropTransportSend:                    (*Session).ropTransportSend,
-	ropSetColumns:                       (*Session).ropSetColumns,
-	ropGetHierarchyTable:                (*Session).ropGetHierarchyTable,
-	ropSortTable:                        (*Session).ropSortTable,
-	ropRestrict:                         (*Session).ropRestrict,
-	ropQueryRows:                        (*Session).ropQueryRows,
-	ropSeekRow:                          (*Session).ropSeekRow,
-	ropGetStatus:                        (*Session).ropGetStatus,
-	ropQueryPosition:                    (*Session).ropQueryPosition,
-	ropSeekRowFractional:                (*Session).ropSeekRowFractional,
-	ropQueryColumnsAll:                  (*Session).ropQueryColumnsAll,
-	ropAbort:                            (*Session).ropAbort,
-	ropGetCollapseState:                 (*Session).ropGetCollapseState,
-	ropFreeBookmark:                     (*Session).ropFreeBookmark,
-	ropSeekRowBookmark:                  (*Session).ropSeekRowBookmark,
-	ropCreateBookmark:                   (*Session).ropCreateBookmark,
-	ropFindRow:                          (*Session).ropFindRow,
-	ropExpandRow:                        (*Session).ropExpandRow,
-	ropCollapseRow:                      (*Session).ropCollapseRow,
-	ropSetCollapseState:                 (*Session).ropSetCollapseState,
-	ropResetTable:                       (*Session).ropResetTable,
-	ropOpenStream:                       (*Session).ropOpenStream,
-	ropReadStream:                       (*Session).ropReadStream,
-	ropWriteStream:                      (*Session).ropWriteStream,
-	ropCommitStream:                     (*Session).ropCommitStream,
-	ropSeekStream:                       (*Session).ropSeekStream,
-	ropSetStreamSize:                    (*Session).ropSetStreamSize,
-	ropGetStreamSize:                    (*Session).ropGetStreamSize,
-	ropSynchronizationConfigure:         (*Session).ropSynchronizationConfigure,
-	ropSyncUploadStateStreamBegin:       (*Session).ropSyncUploadStateStreamBegin,
-	ropSyncUploadStateStreamContinue:    (*Session).ropSyncUploadStateStreamContinue,
-	ropSyncUploadStateStreamEnd:         (*Session).ropSyncUploadStateStreamEnd,
-	ropFastTransferSourceGetBuffer:      (*Session).ropFastTransferSourceGetBuffer,
-	ropSyncOpenCollector:                (*Session).ropSyncOpenCollector,
-	ropSyncImportMessageChange:          (*Session).ropSyncImportMessageChange,
-	ropFastTransferDestConfigure:        (*Session).ropFastTransferDestConfigure,
-	ropFastTransferDestPutBuffer:        (*Session).ropFastTransferDestPutBuffer,
-	ropSyncImportHierarchyChange:        (*Session).ropSyncImportHierarchyChange,
-	ropSyncImportDeletes:                (*Session).ropSyncImportDeletes,
-	ropSyncImportReadStateChanges:       (*Session).ropSyncImportReadStateChanges,
-	ropSyncGetTransferState:             (*Session).ropSyncGetTransferState,
-	ropGetLocalReplicaIds:               (*Session).ropGetLocalReplicaIds,
-	ropSetLocalReplicaMidsetDeleted:     (*Session).ropSetLocalReplicaMidsetDeleted,
-	ropSynchronizationImportMessageMove: (*Session).ropSyncImportMessageMove,
-	ropGetPerUserLongTermIds:            (*Session).ropGetPerUserLongTermIds,
-	ropGetPerUserGuid:                   (*Session).ropGetPerUserGuid,
-	ropReadPerUserInformation:           (*Session).ropReadPerUserInformation,
-	ropWritePerUserInformation:          (*Session).ropWritePerUserInformation,
-	ropFastTransferSourceCopyMessages:   (*Session).ropFastTransferSourceCopyMessages,
-	ropFastTransferSourceCopyFolder:     (*Session).ropFastTransferSourceCopyFolder,
-	ropFastTransferSourceCopyTo:         (*Session).ropFastTransferSourceCopyTo,
-	ropFastTransferSourceCopyProperties: (*Session).ropFastTransferSourceCopyProperties,
-	ropProgress:                         (*Session).ropProgress,
+	ropRelease:                           releaseHandler,
+	ropLogon:                             (*Session).ropLogon,
+	ropOpenFolder:                        (*Session).ropOpenFolder,
+	ropOpenMessage:                       (*Session).ropOpenMessage,
+	ropGetPropertiesSpecific:             (*Session).ropGetPropertiesSpecific,
+	ropGetPropertiesAll:                  (*Session).ropGetPropertiesAll,
+	ropGetPropertiesList:                 (*Session).ropGetPropertiesList,
+	ropCreateMessage:                     (*Session).ropCreateMessage,
+	ropSetProperties:                     (*Session).ropSetProperties,
+	ropDeleteProperties:                  (*Session).ropDeleteProperties,
+	ropDeletePropertiesNoReplicate:       (*Session).ropDeletePropertiesNoReplicate,
+	ropGetPropertyIdsFromNames:           (*Session).ropGetPropertyIdsFromNames,
+	ropGetNamesFromPropertyIds:           (*Session).ropGetNamesFromPropertyIds,
+	ropCopyProperties:                    (*Session).ropCopyProperties,
+	ropCopyTo:                            (*Session).ropCopyTo,
+	ropGetReceiveFolder:                  (*Session).ropGetReceiveFolder,
+	ropLongTermIdFromId:                  (*Session).ropLongTermIdFromId,
+	ropIdFromLongTermId:                  (*Session).ropIdFromLongTermId,
+	ropSetReceiveFolder:                  (*Session).ropSetReceiveFolder,
+	ropGetReceiveFolderTable:             (*Session).ropGetReceiveFolderTable,
+	ropGetStoreState:                     (*Session).ropGetStoreState,
+	ropRegisterNotification:              (*Session).ropRegisterNotification,
+	ropModifyRecipients:                  (*Session).ropModifyRecipients,
+	ropReloadCachedInfo:                  (*Session).ropReloadCachedInformation,
+	ropReadRecipients:                    (*Session).ropReadRecipients,
+	ropGetMessageStatus:                  (*Session).ropGetMessageStatus,
+	ropSetMessageStatus:                  (*Session).ropSetMessageStatus,
+	ropSubmitMessage:                     (*Session).ropSubmitMessage,
+	ropAbortSubmit:                       (*Session).ropAbortSubmit,
+	ropSetMessageReadFlag:                (*Session).ropSetMessageReadFlag,
+	ropSetReadFlags:                      (*Session).ropSetReadFlags,
+	ropDeleteMessages:                    (*Session).ropDeleteMessages,
+	ropMoveCopyMessages:                  (*Session).ropMoveCopyMessages,
+	ropCreateFolder:                      (*Session).ropCreateFolder,
+	ropDeleteFolder:                      (*Session).ropDeleteFolder,
+	ropMoveFolder:                        (*Session).ropMoveFolder,
+	ropCopyFolder:                        (*Session).ropCopyFolder,
+	ropEmptyFolder:                       (*Session).ropEmptyFolder,
+	ropHardDeleteMessages:                (*Session).ropHardDeleteMessages,
+	ropHardDelMsgsAndSubfolders:          (*Session).ropHardDeleteMessagesAndSubfolders,
+	ropSetSearchCriteria:                 (*Session).ropSetSearchCriteria,
+	ropGetSearchCriteria:                 (*Session).ropGetSearchCriteria,
+	ropSaveChangesMessage:                (*Session).ropSaveChangesMessage,
+	ropGetAttachmentTable:                (*Session).ropGetAttachmentTable,
+	ropOpenAttachment:                    (*Session).ropOpenAttachment,
+	ropOpenEmbeddedMessage:               (*Session).ropOpenEmbeddedMessage,
+	ropCreateAttachment:                  (*Session).ropCreateAttachment,
+	ropSaveChangesAttachment:             (*Session).ropSaveChangesAttachment,
+	ropDeleteAttachment:                  (*Session).ropDeleteAttachment,
+	ropGetContentsTable:                  (*Session).ropGetContentsTable,
+	ropGetPermissionsTable:               (*Session).ropGetPermissionsTable,
+	ropModifyPermissions:                 (*Session).ropModifyPermissions,
+	ropGetRulesTable:                     (*Session).ropGetRulesTable,
+	ropModifyRules:                       (*Session).ropModifyRules,
+	ropSetSpooler:                        (*Session).ropSetSpooler,
+	ropGetTransportFolder:                (*Session).ropGetTransportFolder,
+	ropTransportSend:                     (*Session).ropTransportSend,
+	ropSetColumns:                        (*Session).ropSetColumns,
+	ropGetHierarchyTable:                 (*Session).ropGetHierarchyTable,
+	ropSortTable:                         (*Session).ropSortTable,
+	ropRestrict:                          (*Session).ropRestrict,
+	ropQueryRows:                         (*Session).ropQueryRows,
+	ropSeekRow:                           (*Session).ropSeekRow,
+	ropGetStatus:                         (*Session).ropGetStatus,
+	ropQueryPosition:                     (*Session).ropQueryPosition,
+	ropSeekRowFractional:                 (*Session).ropSeekRowFractional,
+	ropQueryColumnsAll:                   (*Session).ropQueryColumnsAll,
+	ropAbort:                             (*Session).ropAbort,
+	ropGetCollapseState:                  (*Session).ropGetCollapseState,
+	ropFreeBookmark:                      (*Session).ropFreeBookmark,
+	ropSeekRowBookmark:                   (*Session).ropSeekRowBookmark,
+	ropCreateBookmark:                    (*Session).ropCreateBookmark,
+	ropFindRow:                           (*Session).ropFindRow,
+	ropExpandRow:                         (*Session).ropExpandRow,
+	ropCollapseRow:                       (*Session).ropCollapseRow,
+	ropSetCollapseState:                  (*Session).ropSetCollapseState,
+	ropResetTable:                        (*Session).ropResetTable,
+	ropOpenStream:                        (*Session).ropOpenStream,
+	ropReadStream:                        (*Session).ropReadStream,
+	ropWriteStream:                       (*Session).ropWriteStream,
+	ropWriteStreamExtended:               (*Session).ropWriteStreamExtended,
+	ropCopyToStream:                      (*Session).ropCopyToStream,
+	ropCloneStream:                       (*Session).ropCloneStream,
+	ropCommitStream:                      (*Session).ropCommitStream,
+	ropSeekStream:                        (*Session).ropSeekStream,
+	ropSetStreamSize:                     (*Session).ropSetStreamSize,
+	ropGetStreamSize:                     (*Session).ropGetStreamSize,
+	ropSynchronizationConfigure:          (*Session).ropSynchronizationConfigure,
+	ropSyncUploadStateStreamBegin:        (*Session).ropSyncUploadStateStreamBegin,
+	ropSyncUploadStateStreamContinue:     (*Session).ropSyncUploadStateStreamContinue,
+	ropSyncUploadStateStreamEnd:          (*Session).ropSyncUploadStateStreamEnd,
+	ropFastTransferSourceGetBuffer:       (*Session).ropFastTransferSourceGetBuffer,
+	ropSyncOpenCollector:                 (*Session).ropSyncOpenCollector,
+	ropSyncImportMessageChange:           (*Session).ropSyncImportMessageChange,
+	ropFastTransferDestConfigure:         (*Session).ropFastTransferDestConfigure,
+	ropFastTransferDestPutBuffer:         (*Session).ropFastTransferDestPutBuffer,
+	ropFastTransferDestPutBufferExtended: (*Session).ropFastTransferDestPutBufferExtended,
+	ropSyncImportHierarchyChange:         (*Session).ropSyncImportHierarchyChange,
+	ropSyncImportDeletes:                 (*Session).ropSyncImportDeletes,
+	ropSyncImportReadStateChanges:        (*Session).ropSyncImportReadStateChanges,
+	ropSyncGetTransferState:              (*Session).ropSyncGetTransferState,
+	ropGetLocalReplicaIds:                (*Session).ropGetLocalReplicaIds,
+	ropSetLocalReplicaMidsetDeleted:      (*Session).ropSetLocalReplicaMidsetDeleted,
+	ropSynchronizationImportMessageMove:  (*Session).ropSyncImportMessageMove,
+	ropGetPerUserLongTermIds:             (*Session).ropGetPerUserLongTermIds,
+	ropGetPerUserGuid:                    (*Session).ropGetPerUserGuid,
+	ropReadPerUserInformation:            (*Session).ropReadPerUserInformation,
+	ropWritePerUserInformation:           (*Session).ropWritePerUserInformation,
+	ropFastTransferSourceCopyMessages:    (*Session).ropFastTransferSourceCopyMessages,
+	ropFastTransferSourceCopyFolder:      (*Session).ropFastTransferSourceCopyFolder,
+	ropFastTransferSourceCopyTo:          (*Session).ropFastTransferSourceCopyTo,
+	ropFastTransferSourceCopyProperties:  (*Session).ropFastTransferSourceCopyProperties,
+	ropProgress:                          (*Session).ropProgress,
+	ropGetOwningServers:                  (*Session).ropGetOwningServers,
+	ropPublicFolderIsGhosted:             (*Session).ropPublicFolderIsGhosted,
 }
 
 // releaseHandler adapts RopRelease to the table's signature. It is the one ROP
@@ -261,18 +280,29 @@ func (s *Session) Dispatch(ropList []byte, reqHandles []uint32) (respRops []byte
 	handles := append([]uint32(nil), reqHandles...)
 	p := ext.NewPull(ropList, ext.FlagUTF16)
 	out := ext.NewPush(ext.FlagUTF16)
+	s.busyBackoff = nil
 	for p.Remaining() > 0 {
 		ropID, logonID, hindex, ok := pullRopHeader(p)
 		if !ok {
 			break
 		}
 		s.logonID = logonID
+		if s.backoffPolicy != nil {
+			if adv, throttled := s.backoffPolicy.ShouldBackoff(ropID); throttled {
+				pushBackoff(out, s.logonID, adv)
+				break
+			}
+		}
 		run, known := ropTable[ropID]
 		if !known {
 			writeErr(out, ropID, hindex, ecError)
 			break
 		}
 		if !run(s, p, out, handles, hindex) {
+			break
+		}
+		if s.busyBackoff != nil {
+			s.busyBackoff = nil
 			break
 		}
 	}

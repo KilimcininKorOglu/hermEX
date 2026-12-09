@@ -213,8 +213,9 @@ func (s *Store) folderKind(fid int64) (folderType, flags int32, parent sql.NullI
 // underIPMSubtree reports whether a folder is the IPM subtree or lies below it.
 func (s *Store) underIPMSubtree(fid int64) (bool, error) {
 	id := fid
+	subtree := s.ipmSubtree()
 	for range maxFolderDepth {
-		if id == int64(mapi.PrivateFIDIPMSubtree) {
+		if id == subtree {
 			return true, nil
 		}
 		var parent sql.NullInt64

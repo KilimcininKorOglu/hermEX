@@ -351,6 +351,7 @@ const (
 	SensitivityConfidential = 3
 
 	MsgFlagRead       = 0x00000001 // mfRead
+	MsgFlagSubmitted  = 0x00000004 // mfSubmitted
 	MsgFlagUnsent     = 0x00000008 // mfUnsent
 	MsgFlagHasAttach  = 0x00000010 // mfHasAttach
 	MsgFlagAssociated = 0x00000040 // mfFAI

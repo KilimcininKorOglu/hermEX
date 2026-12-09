@@ -4,10 +4,11 @@ import (
 	"bytes"
 	"cmp"
 	"errors"
-	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 
+	"hermex/internal/directory"
 	"hermex/internal/ext"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
@@ -238,15 +239,22 @@ func (s *Session) ropGetHierarchyTable(p *ext.Pull, out *ext.Push, handles []uin
 		writeErr(out, ropGetHierarchyTable, ohindex, ecError)
 		return true
 	}
+	children, err = s.visibleChildFolders(folder.store, children)
+	if err != nil {
+		writeErr(out, ropGetHierarchyTable, ohindex, ecError)
+		return true
+	}
 	h := s.alloc(&object{
 		kind:  kindTable,
 		store: folder.store,
 		table: &tableState{
-			kind:     tableHierarchy,
-			folderID: folder.folderID,
-			notify:   tableFlags&tableFlagNoNotifications == 0,
-			folders:  children,
-			rights:   s.rightsFor(folder.store),
+			kind:       tableHierarchy,
+			folderID:   folder.folderID,
+			notify:     tableFlags&tableFlagNoNotifications == 0,
+			folders:    children,
+			rights:     s.rightsFor(folder.store),
+			memberOfDL: s.memberOfDLFunc(),
+			logonID:    s.logonID,
 		},
 	})
 	setHandle(handles, ohindex, h)
@@ -419,8 +427,11 @@ func (t *tableState) rebuildView(store *objectstore.Store) error {
 	if err != nil {
 		return err
 	}
-	leaves := filterLeaves(t.restriction, t.expandBaseLeaves(bags))
+	leaves := t.filterLeaves(store, t.restriction, t.expandBaseLeaves(bags))
 	t.buildCategorizedView(leaves)
+	if t.rowCN != nil {
+		t.viewIDs = t.visibleEntityIDs()
+	}
 	return nil
 }
 
@@ -583,72 +594,139 @@ func (s *Session) ropRestrict(p *ext.Pull, out *ext.Push, handles []uint32, hind
 	return true
 }
 
-// Content-restriction fuzzy level ([MS-OXCDATA] 2.12.3.1): the low 16 bits select
-// the match kind, the high bits carry flags. v1 evaluates the three match kinds
-// plus IGNORECASE.
+// Content-restriction fuzzy level ([MS-OXCDATA] 2.12.3.1).
 const (
-	fuzzyFullString uint32 = 0x0000
-	fuzzySubString  uint32 = 0x0001
-	fuzzyPrefix     uint32 = 0x0002
-	fuzzyIgnoreCase uint32 = 0x00010000
+	fuzzyFullString      uint32 = 0x0000
+	fuzzySubString       uint32 = 0x0001
+	fuzzyPrefix          uint32 = 0x0002
+	fuzzyPrefixOnAnyWord uint32 = 0x0010
+	fuzzyPhraseMatch     uint32 = 0x0020
+	fuzzyIgnoreCase      uint32 = 0x00010000
+	fuzzyIgnoreNonSpace  uint32 = 0x00020000
+	fuzzyLoose           uint32 = 0x00040000
 )
 
-// restrictionSupported reports whether the whole restriction tree is one this
-// server evaluates. Anything outside the v1 subset (compare-properties, size,
-// subobject, count, an unsupported relop, non-text content, or a content flag
-// beyond IGNORECASE) makes RopRestrict fail loud rather than apply a partial
-// filter.
+// restrictionSupported reports whether the whole restriction tree is supported.
 func restrictionSupported(r mapi.Restriction) bool {
-	switch r.Type {
-	case mapi.ResAnd, mapi.ResOr:
-		kids, _ := r.Value.([]mapi.Restriction)
-		return allRestrictionsSupported(kids)
-	case mapi.ResNot:
-		inner, _ := r.Value.(mapi.Restriction)
-		return restrictionSupported(inner)
-	case mapi.ResComment:
-		c, _ := r.Value.(mapi.CommentRestriction)
-		return c.Res == nil || restrictionSupported(*c.Res)
-	case mapi.ResExist:
-		return true
-	case mapi.ResProperty:
-		pr, _ := r.Value.(mapi.PropertyRestriction)
-		return propertyRestrictionSupported(pr)
-	case mapi.ResContent:
-		c, _ := r.Value.(mapi.ContentRestriction)
-		return contentRestrictionSupported(c)
-	case mapi.ResBitmask:
-		b, _ := r.Value.(mapi.BitmaskRestriction)
-		return b.PropTag.Type() == mapi.PtLong
+	if compound, ok := compoundRestrictionOK(r); compound {
+		return ok
 	}
-	return false // compare-props, size, subobject, count, annotation, null
+	return leafRestrictionSupported(r)
 }
 
-// allRestrictionsSupported reports whether every child of an AND or OR is one
-// this server evaluates; one unsupported child makes the whole node unsupported.
+func compoundRestrictionOK(r mapi.Restriction) (matched, valid bool) {
+	switch r.Type {
+	case mapi.ResAnd, mapi.ResOr:
+		kids, ok := r.Value.([]mapi.Restriction)
+		return true, ok && allRestrictionsSupported(kids)
+	case mapi.ResNot:
+		inner, ok := r.Value.(mapi.Restriction)
+		return true, ok && restrictionSupported(inner)
+	default:
+		return wrappedRestrictionOK(r)
+	}
+}
+
+func wrappedRestrictionOK(r mapi.Restriction) (matched, valid bool) {
+	switch r.Type {
+	case mapi.ResComment, mapi.ResAnnotation:
+		c, ok := r.Value.(mapi.CommentRestriction)
+		return true, ok && (c.Res == nil || restrictionSupported(*c.Res))
+	case mapi.ResCount:
+		cr, ok := r.Value.(mapi.CountRestriction)
+		return true, ok && restrictionSupported(cr.SubRes)
+	case mapi.ResSub:
+		sr, ok := r.Value.(mapi.SubRestriction)
+		return true, ok && subRestrictionSupported(sr)
+	}
+	return false, false
+}
+
+var leafRestrictionChecks = map[mapi.RestrictionType]func(any) bool{
+	mapi.ResExist: func(any) bool { return true },
+	mapi.ResNull:  func(any) bool { return true },
+	mapi.ResProperty: func(v any) bool {
+		pr, ok := v.(mapi.PropertyRestriction)
+		return ok && propertyRestrictionSupported(pr)
+	},
+	mapi.ResPropCompare: func(v any) bool {
+		cp, ok := v.(mapi.ComparePropsRestriction)
+		return ok && comparePropsSupported(cp)
+	},
+	mapi.ResContent: func(v any) bool {
+		c, ok := v.(mapi.ContentRestriction)
+		return ok && contentRestrictionSupported(c)
+	},
+	mapi.ResBitmask: func(v any) bool {
+		b, ok := v.(mapi.BitmaskRestriction)
+		return ok && bitmaskRestrictionSupported(b)
+	},
+	mapi.ResSize: func(v any) bool {
+		sz, ok := v.(mapi.SizeRestriction)
+		return ok && basicRelopSupported(sz.Relop)
+	},
+}
+
+func leafRestrictionSupported(r mapi.Restriction) bool {
+	check, ok := leafRestrictionChecks[r.Type]
+	return ok && check(r.Value)
+}
+
 func allRestrictionsSupported(kids []mapi.Restriction) bool {
-	for _, k := range kids {
-		if !restrictionSupported(k) {
+	for i := range kids {
+		if !restrictionSupported(kids[i]) {
 			return false
 		}
 	}
 	return true
 }
 
-// propertyRestrictionSupported reports whether a property restriction is one this
-// server evaluates. A multivalued property takes EQ and NE only, because an
-// ordering has no meaning against a list of values.
+func subRestrictionSupported(sr mapi.SubRestriction) bool {
+	tag := mapi.PropTag(sr.SubObject)
+	if tag != mapi.PrMessageRecipients && tag != mapi.PrMessageAttachments {
+		return false
+	}
+	return restrictionSupported(sr.Res)
+}
+
 func propertyRestrictionSupported(pr mapi.PropertyRestriction) bool {
+	if pr.Relop == mapi.RelopRE {
+		return regexPropertySupported(pr.PropTag, pr.PropVal.Value)
+	}
 	if pr.PropTag.Type().IsMultivalue() {
-		return pr.Relop == mapi.RelopEQ || pr.Relop == mapi.RelopNE
+		return pr.Relop == mapi.RelopEQ || pr.Relop == mapi.RelopNE || pr.Relop == mapi.RelopMemberOfDL
 	}
 	return relopSupported(pr.Relop)
 }
 
-// relopSupported reports whether a property restriction's relational operator is
-// one this server evaluates. RelopRE (regular expression) and member-of-DL are
-// not.
-func relopSupported(relop mapi.Relop) bool {
+func regexPropertySupported(tag mapi.PropTag, val any) bool {
+	t := tag.Type()
+	if t != mapi.PtUnicode && t != mapi.PtString8 {
+		return false
+	}
+	pat, ok := val.(string)
+	if !ok || len(pat) > 1024 {
+		return false
+	}
+	re, err := regexp.Compile(pat)
+	return err == nil && re != nil
+}
+
+func comparePropsSupported(cp mapi.ComparePropsRestriction) bool {
+	if cp.PropTag1.Type().IsMultivalue() || cp.PropTag2.Type().IsMultivalue() {
+		return false
+	}
+	if cp.Relop == mapi.RelopRE {
+		return isStringPropType(cp.PropTag1.Type()) && isStringPropType(cp.PropTag2.Type())
+	}
+	return relopSupported(cp.Relop)
+}
+
+func isStringPropType(t mapi.PropType) bool {
+	return t == mapi.PtUnicode || t == mapi.PtString8
+}
+
+func basicRelopSupported(relop mapi.Relop) bool {
 	switch relop {
 	case mapi.RelopLT, mapi.RelopLE, mapi.RelopGT, mapi.RelopGE, mapi.RelopEQ, mapi.RelopNE:
 		return true
@@ -656,21 +734,33 @@ func relopSupported(relop mapi.Relop) bool {
 	return false
 }
 
-// contentRestrictionSupported reports whether a content restriction is one this
-// server evaluates: text-only (a single string or a list of strings), and a
-// fuzzy level no stronger than IGNORECASE over full-string, substring or prefix
-// matching.
+func relopSupported(relop mapi.Relop) bool {
+	return basicRelopSupported(relop) || relop == mapi.RelopRE || relop == mapi.RelopMemberOfDL
+}
+
+func bitmaskRestrictionSupported(b mapi.BitmaskRestriction) bool {
+	if b.Relop != mapi.BmrEqz && b.Relop != mapi.BmrNez {
+		return false
+	}
+	switch b.PropTag.Type() {
+	case mapi.PtLong, mapi.PtShort, mapi.PtI8:
+		return true
+	}
+	return false
+}
+
 func contentRestrictionSupported(c mapi.ContentRestriction) bool {
 	switch c.PropTag.Type() {
-	case mapi.PtUnicode, mapi.PtString8, mapi.PtMvUnicode, mapi.PtMvString8:
+	case mapi.PtUnicode, mapi.PtString8, mapi.PtMvUnicode, mapi.PtMvString8, mapi.PtBinary, mapi.PtMvBinary:
 	default:
-		return false // content matching is text-only
+		return false
 	}
-	if c.FuzzyLevel&^(0xFFFF|fuzzyIgnoreCase) != 0 {
-		return false // a fuzzy flag beyond IGNORECASE (IGNORENONSPACE / LOOSE)
+	allowedFlags := fuzzyIgnoreCase | fuzzyIgnoreNonSpace | fuzzyLoose
+	if c.FuzzyLevel&^(uint32(0xFFFF)|allowedFlags) != 0 {
+		return false
 	}
 	switch c.FuzzyLevel & 0xFFFF {
-	case fuzzyFullString, fuzzySubString, fuzzyPrefix:
+	case fuzzyFullString, fuzzySubString, fuzzyPrefix, fuzzyPrefixOnAnyWord, fuzzyPhraseMatch:
 		return true
 	}
 	return false
@@ -681,207 +771,167 @@ func contentRestrictionSupported(c mapi.ContentRestriction) bool {
 func restrictionTags(r mapi.Restriction) []mapi.PropTag {
 	switch r.Type {
 	case mapi.ResAnd, mapi.ResOr:
-		kids, _ := r.Value.([]mapi.Restriction)
-		var tags []mapi.PropTag
-		for _, k := range kids {
-			tags = append(tags, restrictionTags(k)...)
-		}
-		return tags
+		return collectKidRestrictionTags(r.Value)
 	case mapi.ResNot:
-		inner, _ := r.Value.(mapi.Restriction)
-		return restrictionTags(inner)
-	case mapi.ResComment:
-		c, _ := r.Value.(mapi.CommentRestriction)
-		if c.Res == nil {
-			return nil
+		if inner, ok := r.Value.(mapi.Restriction); ok {
+			return restrictionTags(inner)
 		}
-		return restrictionTags(*c.Res)
-	case mapi.ResExist:
-		e, _ := r.Value.(mapi.ExistRestriction)
-		return []mapi.PropTag{e.PropTag}
-	case mapi.ResProperty:
-		pr, _ := r.Value.(mapi.PropertyRestriction)
-		return []mapi.PropTag{pr.PropTag}
-	case mapi.ResContent:
-		c, _ := r.Value.(mapi.ContentRestriction)
-		return []mapi.PropTag{c.PropTag}
-	case mapi.ResBitmask:
-		b, _ := r.Value.(mapi.BitmaskRestriction)
-		return []mapi.PropTag{b.PropTag}
+	case mapi.ResComment, mapi.ResAnnotation:
+		if c, ok := r.Value.(mapi.CommentRestriction); ok && c.Res != nil {
+			return restrictionTags(*c.Res)
+		}
+	case mapi.ResCount:
+		if cr, ok := r.Value.(mapi.CountRestriction); ok {
+			return restrictionTags(cr.SubRes)
+		}
+	default:
+		return leafRestrictionTags(r)
 	}
 	return nil
 }
 
-// evalRestriction reports whether a row's properties satisfy the restriction. It
-// assumes restrictionSupported(r) held, so every node type here is one it handles.
-func evalRestriction(r mapi.Restriction, props mapi.PropertyValues) bool {
-	switch r.Type {
-	case mapi.ResAnd:
-		kids, _ := r.Value.([]mapi.Restriction)
-		return evalAll(kids, props)
-	case mapi.ResOr:
-		kids, _ := r.Value.([]mapi.Restriction)
-		return evalAny(kids, props)
-	case mapi.ResNot:
-		inner, _ := r.Value.(mapi.Restriction)
-		return !evalRestriction(inner, props)
-	case mapi.ResComment:
-		c, _ := r.Value.(mapi.CommentRestriction)
-		return c.Res == nil || evalRestriction(*c.Res, props)
-	case mapi.ResExist:
-		e, _ := r.Value.(mapi.ExistRestriction)
-		_, present := props.GetAnyCharset(e.PropTag)
-		return present
-	case mapi.ResProperty:
-		return evalProperty(r.Value.(mapi.PropertyRestriction), props)
-	case mapi.ResContent:
-		return evalContent(r.Value.(mapi.ContentRestriction), props)
-	case mapi.ResBitmask:
-		return evalBitmask(r.Value.(mapi.BitmaskRestriction), props)
+func collectKidRestrictionTags(v any) []mapi.PropTag {
+	kids, ok := v.([]mapi.Restriction)
+	if !ok {
+		return nil
 	}
-	return false
+	var tags []mapi.PropTag
+	for i := range kids {
+		tags = append(tags, restrictionTags(kids[i])...)
+	}
+	return tags
 }
 
-// evalAll is the AND node: every child must match. An empty AND matches.
-func evalAll(kids []mapi.Restriction, props mapi.PropertyValues) bool {
-	for _, k := range kids {
-		if !evalRestriction(k, props) {
-			return false
+var leafRestrictionTagExtractors = map[mapi.RestrictionType]func(any) []mapi.PropTag{
+	mapi.ResExist: func(v any) []mapi.PropTag {
+		if e, ok := v.(mapi.ExistRestriction); ok {
+			return []mapi.PropTag{e.PropTag}
 		}
-	}
-	return true
+		return nil
+	},
+	mapi.ResProperty: func(v any) []mapi.PropTag {
+		if pr, ok := v.(mapi.PropertyRestriction); ok {
+			return []mapi.PropTag{pr.PropTag}
+		}
+		return nil
+	},
+	mapi.ResPropCompare: func(v any) []mapi.PropTag {
+		if cp, ok := v.(mapi.ComparePropsRestriction); ok {
+			return []mapi.PropTag{cp.PropTag1, cp.PropTag2}
+		}
+		return nil
+	},
+	mapi.ResContent: func(v any) []mapi.PropTag {
+		if c, ok := v.(mapi.ContentRestriction); ok {
+			return []mapi.PropTag{c.PropTag}
+		}
+		return nil
+	},
+	mapi.ResBitmask: func(v any) []mapi.PropTag {
+		if b, ok := v.(mapi.BitmaskRestriction); ok {
+			return []mapi.PropTag{b.PropTag}
+		}
+		return nil
+	},
+	mapi.ResSize: func(v any) []mapi.PropTag {
+		if sz, ok := v.(mapi.SizeRestriction); ok {
+			return []mapi.PropTag{sz.PropTag}
+		}
+		return nil
+	},
 }
 
-// evalAny is the OR node: one matching child is enough. An empty OR matches
-// nothing.
-func evalAny(kids []mapi.Restriction, props mapi.PropertyValues) bool {
-	for _, k := range kids {
-		if evalRestriction(k, props) {
+func leafRestrictionTags(r mapi.Restriction) []mapi.PropTag {
+	extract, ok := leafRestrictionTagExtractors[r.Type]
+	if !ok {
+		return nil
+	}
+	return extract(r.Value)
+}
+
+func evalRestriction(r mapi.Restriction, props mapi.PropertyValues) bool {
+	return objectstore.EvalRestriction(r, props)
+}
+
+func (t *tableState) evalRowRestriction(store *objectstore.Store, baseIdx int, r mapi.Restriction, props mapi.PropertyValues, counts *objectstore.CountState) bool {
+	if t.kind == tableContents && store != nil && baseIdx >= 0 && baseIdx < len(t.messageIDs) {
+		ctx := store.MessageEvalContext(t.messageIDs[baseIdx], counts, t.memberOfDL)
+		return objectstore.EvalRestrictionWith(r, props, ctx)
+	}
+	return objectstore.EvalRestrictionWith(r, props, &objectstore.RestrictionEvalContext{
+		Counts:     counts,
+		MemberOfDL: t.memberOfDL,
+	})
+}
+
+func (s *Session) memberOfDLFunc() func(memberVal, dlVal any) bool {
+	browser, ok := s.accounts.(directory.MListMemberBrowser)
+	if !ok {
+		return nil
+	}
+	return func(memberVal, dlVal any) bool {
+		return s.matchMemberOfDL(browser, memberVal, dlVal)
+	}
+}
+
+func (s *Session) matchMemberOfDL(browser directory.MListMemberBrowser, memberVal, dlVal any) bool {
+	memberAddr := extractRestrictionSMTP(memberVal)
+	dlAddr := extractRestrictionSMTP(dlVal)
+	if memberAddr == "" || dlAddr == "" {
+		return false
+	}
+	if !s.dlReachable(dlAddr) {
+		return false
+	}
+	members, found, err := browser.BrowseMListMembers(dlAddr)
+	if err != nil || !found {
+		return false
+	}
+	for i := range members {
+		if strings.EqualFold(members[i], memberAddr) {
 			return true
 		}
 	}
 	return false
 }
 
-// evalProperty applies a relational comparison between a row property and the
-// restriction value. An absent property satisfies no comparison.
-func evalProperty(pr mapi.PropertyRestriction, props mapi.PropertyValues) bool {
-	v, ok := props.GetAnyCharset(pr.PropTag)
-	if !ok {
-		return false
+func (s *Session) dlReachable(dlAddr string) bool {
+	if s.owner == "" {
+		return true
 	}
-	if pr.PropTag.Type().IsMultivalue() {
-		return evalMultivalueProperty(pr, v)
-	}
-	c := compareValues(v, pr.PropVal.Value)
-	switch pr.Relop {
-	case mapi.RelopLT:
-		return c < 0
-	case mapi.RelopLE:
-		return c <= 0
-	case mapi.RelopGT:
-		return c > 0
-	case mapi.RelopGE:
-		return c >= 0
-	case mapi.RelopEQ:
-		return c == 0
-	case mapi.RelopNE:
-		return c != 0
-	}
-	return false
+	reach, err := directory.MayReach(s.accounts, s.owner, dlAddr)
+	return err == nil && reach
 }
 
-// evalMultivalueProperty compares a multivalued property against a single value:
-// EQ matches when one of the values equals it, NE when none does. An ordering
-// operator has no meaning against a list and matches nothing, and a value of
-// another type never counts as equal.
-func evalMultivalueProperty(pr mapi.PropertyRestriction, v any) bool {
-	if pr.Relop != mapi.RelopEQ && pr.Relop != mapi.RelopNE {
-		return false
-	}
-	list := reflect.ValueOf(v)
-	if list.Kind() != reflect.Slice {
-		return false
-	}
-	found := false
-	for i := range list.Len() {
-		if c, ok := compareSameKind(list.Index(i).Interface(), pr.PropVal.Value); ok && c == 0 {
-			found = true
-			break
-		}
-	}
-	return found == (pr.Relop == mapi.RelopEQ)
-}
-
-// compareSameKind orders two values that compare as numbers or as text, and
-// reports false for a pair that does not.
-func compareSameKind(a, b any) (int, bool) {
-	if r, ok := compareNumbers(a, b); ok {
-		return r, true
-	}
-	return compareTextual(a, b)
-}
-
-// evalContent applies a text content match (full-string, substring, or prefix,
-// optionally case-insensitive). A multivalued string property matches when any
-// one of its values does, which is how a category filter tests the Keywords
-// property. An absent or non-text value matches nothing.
-func evalContent(c mapi.ContentRestriction, props mapi.PropertyValues) bool {
-	v, ok := props.GetAnyCharset(c.PropTag)
-	if !ok {
-		return false
-	}
-	want, ok := c.PropVal.Value.(string)
-	if !ok {
-		return false
-	}
-	switch row := v.(type) {
+func extractRestrictionSMTP(v any) string {
+	switch x := v.(type) {
 	case string:
-		return contentMatches(row, want, c.FuzzyLevel)
-	case []string:
-		for _, one := range row {
-			if contentMatches(one, want, c.FuzzyLevel) {
-				return true
-			}
+		return normalizeRestrictionSMTP(x)
+	case []byte:
+		return extractEntryIDSMTP(x)
+	}
+	return ""
+}
+
+func normalizeRestrictionSMTP(s string) string {
+	if smtp, ok := essdnToSMTP(s); ok {
+		return strings.ToLower(strings.TrimSpace(smtp))
+	}
+	trimmed := strings.ToLower(strings.TrimSpace(strings.TrimRight(s, "\x00")))
+	if strings.Contains(trimmed, "@") && !strings.ContainsAny(trimmed, " \t\r\n") {
+		return trimmed
+	}
+	return ""
+}
+
+func extractEntryIDSMTP(raw []byte) string {
+	parts := bytes.Split(raw, []byte{0})
+	for i := range parts {
+		if smtp := normalizeRestrictionSMTP(string(parts[i])); smtp != "" {
+			return smtp
 		}
 	}
-	return false
-}
-
-// contentMatches applies one fuzzy level to one string value.
-func contentMatches(row, want string, fuzzyLevel uint32) bool {
-	if fuzzyLevel&fuzzyIgnoreCase != 0 {
-		row, want = strings.ToLower(row), strings.ToLower(want)
-	}
-	switch fuzzyLevel & 0xFFFF {
-	case fuzzySubString:
-		return strings.Contains(row, want)
-	case fuzzyPrefix:
-		return strings.HasPrefix(row, want)
-	default: // fuzzyFullString
-		return row == want
-	}
-}
-
-// evalBitmask tests masked bits of a PT_LONG property.
-func evalBitmask(b mapi.BitmaskRestriction, props mapi.PropertyValues) bool {
-	v, ok := props.Get(b.PropTag)
-	if !ok {
-		return false
-	}
-	n, ok := v.(int32)
-	if !ok {
-		return false
-	}
-	// #nosec G115 -- the signed and unsigned views of the same 32 bits
-	masked := uint32(n) & b.Mask
-	switch b.Relop {
-	case mapi.BmrEqz:
-		return masked == 0
-	case mapi.BmrNez:
-		return masked != 0
-	}
-	return false
+	return ""
 }
 
 // ropSeekRow handles RopSeekRow ([MS-OXCTABL] 2.2.2.6): it moves the cursor by a
@@ -938,7 +988,8 @@ func (t *tableState) matchRow(store *objectstore.Store, viewIdx int, r *mapi.Res
 		return evalRestriction(*r, t.categoryRow(t.rows[viewIdx].cat)), nil
 	}
 	tags := stripMviTags(restrictionTags(*r))
-	props, err := t.rowKeyProps(store, t.baseIndex(viewIdx), tags)
+	baseIdx := t.baseIndex(viewIdx)
+	props, err := t.rowKeyProps(store, baseIdx, tags)
 	if err != nil {
 		return false, err
 	}
@@ -946,7 +997,7 @@ func (t *tableState) matchRow(store *objectstore.Store, viewIdx int, r *mapi.Res
 		vr := t.rows[viewIdx]
 		props = effectiveLeafBag(tableLeaf{hasMVIVal: true, mviTag: vr.mviTag, mviVal: vr.mviVal, bag: props})
 	}
-	return evalRestriction(*r, props), nil
+	return t.evalRowRestriction(store, baseIdx, *r, props, nil), nil
 }
 
 // ropFindRow handles RopFindRow ([MS-OXCTABL] 2.2.2.13): it scans the view from an
@@ -1375,30 +1426,75 @@ func (s *Session) ropSeekRowBookmark(p *ext.Pull, out *ext.Push, handles []uint3
 	return true
 }
 
-// childFolders returns a folder's direct children from the user-visible tree.
-// ListFolders reports the IPM subtree's own children with a nil ParentID, so a
-// hierarchy table opened on the IPM subtree enumerates exactly those.
+// childFolders returns a folder's direct children from the store hierarchy.
 func childFolders(store *objectstore.Store, parentID int64) ([]objectstore.FolderInfo, error) {
+	if store.IsPublic() {
+		if list, handled, err := publicStructuralChildren(store, parentID); handled || err != nil {
+			return list, err
+		}
+	}
 	all, err := store.ListFolders()
 	if err != nil {
 		return nil, err
 	}
+	ipmID := store.IPMSubtreeID()
 	var out []objectstore.FolderInfo
 	for _, f := range all {
-		var isChild bool
+		isChild := f.ParentID != nil && *f.ParentID == parentID
 		if f.ParentID == nil {
-			isChild = parentID == int64(mapi.PrivateFIDIPMSubtree)
-		} else {
-			isChild = *f.ParentID == parentID
+			isChild = parentID == ipmID
 		}
 		if isChild {
 			out = append(out, f)
 		}
 	}
-	// The user folder tree leaves search folders out; they are children too.
 	searches, err := store.SearchFolderChildren(parentID)
 	if err != nil {
 		return nil, err
 	}
 	return append(out, searches...), nil
+}
+
+func publicStructuralChildren(store *objectstore.Store, parentID int64) ([]objectstore.FolderInfo, bool, error) {
+	var ids []int64
+	switch parentID {
+	case int64(mapi.PublicFIDRoot):
+		ids = []int64{int64(mapi.PublicFIDIPMSubtree), int64(mapi.PublicFIDNonIPMSubtree)}
+	case int64(mapi.PublicFIDNonIPMSubtree):
+		ids = []int64{int64(mapi.PublicFIDEFormsRegistry)}
+	default:
+		return nil, false, nil
+	}
+	out := make([]objectstore.FolderInfo, 0, len(ids))
+	for i := range ids {
+		id := ids[i]
+		info, ok, err := store.FolderInfoByID(id)
+		if err != nil {
+			return nil, true, err
+		}
+		if ok {
+			out = append(out, info)
+		}
+	}
+	return out, true, nil
+}
+
+func (s *Session) visibleChildFolders(store *objectstore.Store, folders []objectstore.FolderInfo) ([]objectstore.FolderInfo, error) {
+	if !store.IsPublic() {
+		if caller, delegate := s.delegateCallers[store]; !delegate || caller == "" {
+			return folders, nil
+		}
+	}
+	out := make([]objectstore.FolderInfo, 0, len(folders))
+	for i := range folders {
+		f := folders[i]
+		ok, err := s.authorize(store, f.ID, mapi.FrightsVisible)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			out = append(out, f)
+		}
+	}
+	return out, nil
 }

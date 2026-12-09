@@ -30,10 +30,14 @@ func folderEntryID(store *objectstore.Store, fid int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	eidType := mapi.EitLTPrivateFolder
+	if store.IsPublic() {
+		eidType = mapi.EitLTPublicFolder
+	}
 	p := ext.NewPush(0)
 	p.FolderEntryID(mapi.FolderEntryID{
 		ProviderUID:  guid.Flat(),
-		EIDType:      mapi.EitLTPrivateFolder,
+		EIDType:      eidType,
 		FolderDBGUID: guid,
 		FolderGC:     mapi.ValueToGC(uint64(fid)), // #nosec G115 -- a folder id is a non-negative global counter
 	})
@@ -116,14 +120,13 @@ func folderAccess(r uint32) int32 {
 	return a
 }
 
-// rightsFor returns the resolver of the caller's rights on a store's folders: the
-// full set for the owner, the resolved grant for a delegate.
+// rightsFor returns the resolver of the caller's rights on a store's folders.
 func (s *Session) rightsFor(store *objectstore.Store) rightsResolver {
 	return func(fid int64) (uint32, error) {
-		caller, delegate := s.delegateCallers[store]
-		if !delegate {
-			return mapi.RightsAll, nil
+		rights, unrestricted, err := s.effectiveRights(store, fid)
+		if unrestricted {
+			return mapi.RightsAll, err
 		}
-		return store.ResolvePermission(fid, caller)
+		return rights, err
 	}
 }

@@ -105,7 +105,7 @@ func TestDetectContentChangesIsolatesFolders(t *testing.T) {
 // pollChanges runs one detection pass and fails the test when it errors.
 func pollChanges(t *testing.T, st *objectstore.Store, folderID int64, snap folderSnapshot, what string) ([]notification, folderSnapshot) {
 	t.Helper()
-	events, next, err := detectContentChanges(st, folderID, snap)
+	events, next, err := detectContentChanges(st, folderID, snap, nil)
 	if err != nil {
 		t.Fatalf("detect %s: %v", what, err)
 	}

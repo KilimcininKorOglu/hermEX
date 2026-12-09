@@ -678,11 +678,11 @@ func TestRestrictRejectsUnsupported(t *testing.T) {
 	mustDispatchOK(t, sess, buildSetColumns(0, cols), []uint32{tableH}, ropSetColumns)
 	mustDispatchOK(t, sess, buildRestrict(0, propEq(mapi.PrSubject, "Banana")), []uint32{tableH}, ropRestrict)
 
-	re := &mapi.Restriction{Type: mapi.ResProperty, Value: mapi.PropertyRestriction{
-		Relop: mapi.RelopRE, PropTag: mapi.PrSubject,
+	bad := &mapi.Restriction{Type: mapi.ResProperty, Value: mapi.PropertyRestriction{
+		Relop: mapi.Relop(0x55), PropTag: mapi.PrSubject,
 		PropVal: mapi.TaggedPropVal{Tag: mapi.PrSubject, Value: "x"},
 	}}
-	resp := dispatchOn(sess, buildRestrict(0, re), tableH)
+	resp := dispatchOn(sess, buildRestrict(0, bad), tableH)
 	p := ext.NewPull(resp, ext.FlagUTF16)
 	if id := mustU8(t, p, "RopId"); id != ropRestrict {
 		t.Fatalf("RopId = %#x", id)

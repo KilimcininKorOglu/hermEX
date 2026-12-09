@@ -164,6 +164,20 @@ func (s *Store) ipmSubtree() int64 {
 	return int64(mapi.PrivateFIDIPMSubtree)
 }
 
+// IsPublic reports whether this store is a per-domain public-folder store.
+func (s *Store) IsPublic() bool { return s.kind == storePublic }
+
+// IPMSubtreeID returns the folder id of this store's IPM subtree.
+func (s *Store) IPMSubtreeID() int64 { return s.ipmSubtree() }
+
+// RootFolderID returns the root container folder id for this store.
+func (s *Store) RootFolderID() int64 {
+	if s.kind == storePublic {
+		return int64(mapi.PublicFIDRoot)
+	}
+	return int64(mapi.PrivateFIDRoot)
+}
+
 // Dir returns the mailbox directory this store is rooted at, its stable
 // physical identity. Two stores opened over the same mailbox report the same
 // Dir even though they are distinct handles, so a caller can tell whether two

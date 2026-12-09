@@ -160,10 +160,8 @@ func (s *Session) applySetProperties(out *ext.Push, obj *object, hindex uint8, p
 	case kindNewMessage:
 		setAll(&obj.newMsg.props, propvals)
 	case kindMessage:
-		// Editing an existing message requires EditAny on its folder (the read-mode
-		// open only proved ReadAny). Compose (kindNewMessage) and attachment writes
-		// are gated at their own create chokepoints.
-		if s.denyWrite(out, ropSetProperties, hindex, obj.store, obj.folderID, mapi.FrightsEditAny) {
+		// Editing an existing message requires EditAny (or EditOwned on a public store).
+		if s.denyMessageWrite(out, ropSetProperties, hindex, obj.store, obj.folderID, obj.messageID, mapi.FrightsEditAny, mapi.FrightsEditOwned) {
 			return false
 		}
 		obj.pendingDeletes = setAllOverridingDeletes(&obj.pendingProps, obj.pendingDeletes, propvals)
@@ -325,8 +323,8 @@ func (s *Session) saveUploadedMessage(out *ext.Push, obj *object, hindex, ihinde
 // ModifyMessageProperties runs with an empty bag and advances only the change
 // number.
 func (s *Session) saveOpenedMessage(out *ext.Push, obj *object, hindex, ihindex uint8) {
-	// Persisting an edit to an existing message requires EditAny on its folder.
-	if s.denyWrite(out, ropSaveChangesMessage, hindex, obj.store, obj.folderID, mapi.FrightsEditAny) {
+	// Persisting an edit to an existing message requires EditAny (or EditOwned on public stores).
+	if s.denyMessageWrite(out, ropSaveChangesMessage, hindex, obj.store, obj.folderID, obj.messageID, mapi.FrightsEditAny, mapi.FrightsEditOwned) {
 		return
 	}
 	if obj.hasBufferedChanges() {
@@ -838,6 +836,61 @@ func (s *Session) ropSubmitMessage(p *ext.Pull, out *ext.Push, handles []uint32,
 	out.Uint8(hindex)
 	out.Uint32(ecSuccess)
 	return true
+}
+
+// ropAbortSubmit handles RopAbortSubmit ([MS-OXCROPS] 2.2.7.2 / [MS-OXOMSG] 3.3.5.2).
+// If the targeted message is marked mfSubmitted, it restores mfUnsent; otherwise it returns ecNotInQueue.
+func (s *Session) ropAbortSubmit(p *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
+	folderEID, e1 := p.Uint64()
+	messageEID, e2 := p.Uint64()
+	if e1 != nil || e2 != nil {
+		return false
+	}
+	logon := s.get(handleAt(handles, hindex))
+	if logon == nil || logon.kind != kindLogon || logon.store == nil || logon.store.IsPublic() {
+		writeErr(out, ropAbortSubmit, hindex, ecNotSupported)
+		return true
+	}
+	// #nosec G115 -- SQLite folder/message id column stores the lower 64-bit EID counter
+	fid := int64(mapi.EID(folderEID).GCValue())
+	// #nosec G115 -- SQLite message_id column stores the lower 64-bit EID counter
+	mid := int64(mapi.EID(messageEID).GCValue())
+	if !abortSubmitExists(logon.store, fid, mid) {
+		writeErr(out, ropAbortSubmit, hindex, ecNotFound)
+		return true
+	}
+	if s.denyWrite(out, ropAbortSubmit, hindex, logon.store, fid, mapi.FrightsEditAny) {
+		return true
+	}
+	ec := clearSubmittedFlag(logon.store, mid)
+	writeErr(out, ropAbortSubmit, hindex, ec)
+	return true
+}
+
+func abortSubmitExists(st *objectstore.Store, fid, mid int64) bool {
+	exists, err := st.FolderExists(fid)
+	if err != nil || !exists {
+		return false
+	}
+	actualFID, err := st.MessageFolder(mid)
+	return err == nil && actualFID == fid
+}
+
+func clearSubmittedFlag(st *objectstore.Store, mid int64) uint32 {
+	props, err := st.GetMessageProperties(mid, mapi.PrMessageFlags)
+	if err != nil {
+		return ecError
+	}
+	v, ok := props.Get(mapi.PrMessageFlags)
+	flags, isInt := v.(int32)
+	if !ok || !isInt || flags&mapi.MsgFlagSubmitted == 0 {
+		return ecNotInQueue
+	}
+	next := (flags &^ mapi.MsgFlagSubmitted) | mapi.MsgFlagUnsent
+	if err := st.ModifyMessageProperties(mid, mapi.PropertyValues{{Tag: mapi.PrMessageFlags, Value: next}}); err != nil {
+		return ecError
+	}
+	return ecSuccess
 }
 
 // authorizeSubmit resolves the identities the outgoing copy is stamped with and

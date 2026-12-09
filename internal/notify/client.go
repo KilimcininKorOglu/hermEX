@@ -181,6 +181,77 @@ func (c *Consumer) Register(mailboxDir string) (<-chan struct{}, func()) {
 	return ch, func() { c.unregister(mailboxDir, ch) }
 }
 
+// RegisterMany subscribes to wake signals across all given mailbox directories,
+// fanning every directory's wake channel into one coalesced channel.
+func RegisterMany(r Registrar, dirs []string) (<-chan struct{}, func()) {
+	unique := uniqueNonEmpty(dirs)
+	if r == nil || len(unique) == 0 {
+		return nil, func() {}
+	}
+	if len(unique) == 1 {
+		return r.Register(unique[0])
+	}
+	return fanInRegistrations(r, unique)
+}
+
+func uniqueNonEmpty(dirs []string) []string {
+	seen := make(map[string]bool, len(dirs))
+	out := make([]string, 0, len(dirs))
+	for i := range dirs {
+		d := dirs[i]
+		if d == "" {
+			continue
+		}
+		if seen[d] {
+			continue
+		}
+		seen[d] = true
+		out = append(out, d)
+	}
+	return out
+}
+
+func fanInRegistrations(r Registrar, dirs []string) (<-chan struct{}, func()) {
+	out := make(chan struct{}, 1)
+	done := make(chan struct{})
+	cancels := make([]func(), 0, len(dirs))
+	var wg sync.WaitGroup
+	for i := range dirs {
+		ch, cancel := r.Register(dirs[i])
+		cancels = append(cancels, cancel)
+		if ch == nil {
+			continue
+		}
+		wg.Add(1)
+		go forwardWake(ch, out, done, &wg)
+	}
+	var once sync.Once
+	return out, func() {
+		once.Do(func() {
+			close(done)
+			for i := range cancels {
+				cancels[i]()
+			}
+			wg.Wait()
+		})
+	}
+}
+
+func forwardWake(src <-chan struct{}, dst chan<- struct{}, done <-chan struct{}, wg *sync.WaitGroup) {
+	defer wg.Done()
+	for {
+		select {
+		case <-done:
+			return
+		case <-src:
+			select {
+			case dst <- struct{}{}:
+			default:
+			}
+		}
+	}
+}
+
 func (c *Consumer) unregister(mailboxDir string, ch chan struct{}) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

@@ -31,16 +31,23 @@ var logonFolderFIDs = [13]uint64{
 // id 1 (the store's own replica), per the EID encoding below.
 const privateReplID uint16 = 5
 
-// LOGON_PMB_RESPONSE ResponseFlags bits ([MS-OXCSTOR] 2.2.1.1.3).
+// RopLogon LogonFlags & OpenFlags ([MS-OXCSTOR] 2.2.1.1.1).
 const (
-	responseFlagReserved    = 0x01
-	responseFlagOwnerRight  = 0x02
-	responseFlagSendAsRight = 0x04
+	logonFlagPrivate        uint8  = 0x01
+	logonFlagEchoMask       uint8  = 0x07 // Private | Undercover | Ghosted
+	openFlagAlternateServer uint32 = 0x00000100
 )
 
-// ownerResponseFlags is what a single-owner mailbox logon reports: the
-// authenticated user owns the mailbox, so it carries owner and send-as rights.
-// (OOF state is not folded in here; v1 keeps it in the webmail settings.)
+// LOGON_PMB_RESPONSE ResponseFlags bits ([MS-OXCSTOR] 2.2.1.1.3).
+const (
+	responseFlagReserved    uint8 = 0x01
+	responseFlagOwnerRight  uint8 = 0x02
+	responseFlagSendAsRight uint8 = 0x04
+	responseFlagOOF         uint8 = 0x10
+)
+
+// ownerResponseFlags is what a single-owner mailbox logon reports when OOF is
+// inactive: reserved + owner + send-as rights.
 const ownerResponseFlags = responseFlagReserved | responseFlagOwnerRight | responseFlagSendAsRight
 
 // openLogonStore opens the mailbox a logon targets and returns the RopLogon
@@ -93,9 +100,12 @@ const (
 )
 
 func (s *Session) ropLogon(p *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
-	logonFlags, essdn, framed := pullLogonRequest(p)
+	logonFlags, openFlags, essdn, framed := pullLogonRequest(p)
 	if !framed {
 		return false
+	}
+	if logonFlags&logonFlagPrivate == 0 {
+		return s.ropPublicLogon(out, handles, hindex, logonFlags, openFlags)
 	}
 	if s.writeWrongServerIfRemote(out, hindex, logonFlags, essdn) {
 		return true
@@ -104,10 +114,6 @@ func (s *Session) ropLogon(p *ext.Pull, out *ext.Push, handles []uint32, hindex 
 	if !ok {
 		return true
 	}
-	// Mirror the reference logon's identity: MailboxGuid is the store record key
-	// (the mailbox GUID) and ReplGuid is the mapping signature, both persisted at
-	// mailbox creation, so the entry ids the store later hands out resolve
-	// against the same GUIDs this logon advertises.
 	mailboxGUID, errM := st.StoreGUID()
 	replGUID, errR := st.MappingSignature()
 	if errM != nil || errR != nil {
@@ -116,68 +122,72 @@ func (s *Session) ropLogon(p *ext.Pull, out *ext.Push, handles []uint32, hindex 
 		return true
 	}
 	if delegate {
-		// Register the caller as this store's delegate so every folder/message op
-		// authorizes against the caller's permissions (the owner short-circuit in
-		// authorize covers an owner logon, which is never registered here), and record
-		// the mailbox owner as the From identity a send-on-behalf submit goes out under.
 		s.delegateCallers[st] = s.owner
 		s.delegateOwners[st] = ownerSMTP
 		s.recordROPAudit("mailbox.delegate_open", directory.AuditOutcomeSuccess, ownerSMTP, "logon")
 	}
-	h := s.alloc(&object{kind: kindLogon, store: st, logon: s.logonIdentityFor(ownerSMTP)})
+	h := s.alloc(&object{kind: kindLogon, store: st, logon: s.logonIdentityFor(ownerSMTP), logonSlot: s.logonID})
 	setHandle(handles, hindex, h)
+	s.publicLogonIDs[s.logonID] = false
+	s.notifyWatchChanged()
 
-	// Response header: RopId, OutputHandleIndex (echoed), ReturnValue.
+	respFlags := logonResponseFlags(delegate, sendsOnBehalf, isStoreOOFActive(st, time.Now().Unix()))
 	out.Uint8(ropLogon)
 	out.Uint8(hindex)
 	out.Uint32(ecSuccess)
-	// LOGON_PMB_RESPONSE body.
-	out.Uint8(logonFlags)
+	// LOGON_PMB_RESPONSE body ([MS-OXCROPS] 2.2.3.1.2).
+	out.Uint8(logonFlags & logonFlagEchoMask)
 	for _, fid := range logonFolderFIDs {
 		out.Uint64(uint64(mapi.MakeEIDEx(1, fid)))
 	}
-	out.Uint8(logonResponseFlags(delegate, sendsOnBehalf)) // ResponseFlags
-	out.GUID(mailboxGUID)                                  // MailboxGuid (PR_STORE_RECORD_KEY)
-	out.Uint16(privateReplID)                              // ReplId
-	out.GUID(replGUID)                                     // ReplGuid (PR_MAPPING_SIGNATURE)
-	pushLogonTime(out, time.Now().UTC())                   // LogonTime (8 bytes)
-	out.Uint64(0)                                          // GwartTime
-	out.Uint32(0)                                          // StoreState
+	out.Uint8(respFlags)                 // ResponseFlags
+	out.GUID(mailboxGUID)                // MailboxGuid (PR_STORE_RECORD_KEY)
+	out.Uint16(privateReplID)            // ReplId
+	out.GUID(replGUID)                   // ReplGuid (PR_MAPPING_SIGNATURE)
+	pushLogonTime(out, time.Now().UTC()) // LogonTime (8 bytes)
+	out.Uint64(0)                        // GwartTime
+	out.Uint32(0)                        // StoreState
 	return true
 }
 
-// logonResponseFlags is a logon's ResponseFlags. An owner logon carries owner +
-// send-as rights. A delegate logon carries the reserved bit, plus the send-as
-// right when the caller is on the mailbox's delegate list and so may send on its
-// behalf; a folder-grant-only delegate carries the reserved bit alone. (hermEX
-// advertises send-on-behalf capability through this bit; it models no separate
-// send-as list.)
-func logonResponseFlags(delegate, sendsOnBehalf bool) uint8 {
-	switch {
-	case !delegate:
-		return ownerResponseFlags
-	case sendsOnBehalf:
-		return responseFlagReserved | responseFlagSendAsRight
+func isStoreOOFActive(st *objectstore.Store, nowUnix int64) bool {
+	cfg, err := st.GetOOFSettings()
+	if err != nil {
+		return false
 	}
-	return responseFlagReserved
+	return cfg.OOFActive(nowUnix)
 }
 
-// pullLogonRequest reads a RopLogon request. OpenFlags and StoreState are
-// discarded: this server has one store mode and reports its own state in the
-// response.
-func pullLogonRequest(p *ext.Pull) (logonFlags uint8, essdn []byte, ok bool) {
+func logonResponseFlags(delegate, sendsOnBehalf, oofActive bool) uint8 {
+	var flags uint8
+	switch {
+	case !delegate:
+		flags = ownerResponseFlags
+	case sendsOnBehalf:
+		flags = responseFlagReserved | responseFlagSendAsRight
+	default:
+		flags = responseFlagReserved
+	}
+	if oofActive {
+		flags |= responseFlagOOF
+	}
+	return flags
+}
+
+// pullLogonRequest reads a RopLogon request ([MS-OXCROPS] 2.2.3.1.1).
+func pullLogonRequest(p *ext.Pull) (logonFlags uint8, openFlags uint32, essdn []byte, ok bool) {
 	logonFlags, e1 := p.Uint8()
-	e2 := p.Skip(4) // OpenFlags
-	e3 := p.Skip(4) // StoreState
+	openFlags, e2 := p.Uint32() // OpenFlags
+	e3 := p.Skip(4)             // StoreState
 	essdnSize, e4 := p.Uint16()
 	if e1 != nil || e2 != nil || e3 != nil || e4 != nil {
-		return 0, nil, false
+		return 0, 0, nil, false
 	}
 	essdn, err := p.Raw(int(essdnSize))
 	if err != nil {
-		return 0, nil, false
+		return 0, 0, nil, false
 	}
-	return logonFlags, essdn, true
+	return logonFlags, openFlags, essdn, true
 }
 
 // logonTarget resolves which mailbox this logon opens. The Essdn names the

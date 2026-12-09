@@ -4,15 +4,18 @@ import (
 	"bytes"
 	"cmp"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 
 	"golang.org/x/text/runes"
 	"golang.org/x/text/transform"
 	"golang.org/x/text/unicode/norm"
 
 	"hermex/internal/mapi"
+	"hermex/internal/oxcmail"
 )
 
 // Fuzzy-level bits for a ContentRestriction (MS-OXCDATA §2.12.3.1). The low word
@@ -32,41 +35,124 @@ const (
 // a case-insensitive substring match.
 const ruleFuzzyContains = flSubstring | flIgnoreCase
 
-// evalRestriction reports whether a restriction matches a message's property
-// bag. It is a pure recursive walk over the restriction tree; an absent property
-// fails a leaf rather than erroring, so a rule simply does not match a message
-// that lacks the tested property. Node kinds the rule editor does not produce
-// (recipient sub-objects, property-to-property compares, counts) evaluate to
-// false, they are never silently treated as a match.
-func evalRestriction(r mapi.Restriction, props mapi.PropertyValues) bool {
-	switch r.Type {
-	case mapi.ResAnd, mapi.ResOr, mapi.ResNot, mapi.ResComment:
-		return evalLogical(r, props)
-	case mapi.ResNull:
-		// A null restriction is the absence of a constraint: it matches every
-		// message (MS-OXCDATA). The rule editor never emits this.
-		return true
-	}
-	return evalPropertyTest(r, props)
+const maxRestrictionRegexLen = 1024
+
+// CountState tracks per-node match counts for CountRestriction across a scan.
+type CountState struct {
+	used map[uint64]uint32
 }
 
-// evalPropertyTest evaluates the restriction types that test one property. A
-// restriction whose value does not carry the shape its type promises fails,
-// rather than matching by accident.
-func evalPropertyTest(r mapi.Restriction, props mapi.PropertyValues) bool {
+// NewCountState allocates a fresh match counter for scanning a sequence of rows.
+func NewCountState() *CountState {
+	return &CountState{used: make(map[uint64]uint32)}
+}
+
+// reached reports whether path has already hit limit matches.
+func (cs *CountState) reached(path uint64, limit uint32) bool {
+	if cs == nil {
+		return limit == 0
+	}
+	return cs.used[path] >= limit
+}
+
+// record increments path after a matching row.
+func (cs *CountState) record(path uint64) {
+	if cs != nil {
+		cs.used[path]++
+	}
+}
+
+// RestrictionEvalContext supplies optional callbacks needed by ResSub,
+// ResCount, and RelopMemberOfDL when evaluating a restriction against an object.
+type RestrictionEvalContext struct {
+	SubObjects func(subTag mapi.PropTag) ([]mapi.PropertyValues, error)
+	MemberOfDL func(memberVal, dlVal any) bool
+	Counts     *CountState
+}
+
+// MessageEvalContext builds a RestrictionEvalContext that lazily loads a stored
+// message's recipients and attachments when a SubObjectRestriction requests them.
+func (s *Store) MessageEvalContext(mid int64, counts *CountState, memberOfDL func(memberVal, dlVal any) bool) *RestrictionEvalContext {
+	var cached *oxcmail.Message
+	var loaded bool
+	return &RestrictionEvalContext{
+		Counts:     counts,
+		MemberOfDL: memberOfDL,
+		SubObjects: func(subTag mapi.PropTag) ([]mapi.PropertyValues, error) {
+			if !loaded {
+				m, err := s.OpenMessage(mid)
+				if err != nil {
+					return nil, err
+				}
+				cached = m
+				loaded = true
+			}
+			if subTag == mapi.PrMessageRecipients {
+				return cached.Recipients, nil
+			}
+			out := make([]mapi.PropertyValues, len(cached.Attachments))
+			for i, a := range cached.Attachments {
+				out[i] = a.Props
+			}
+			return out, nil
+		},
+	}
+}
+
+// EvalRestriction evaluates r against props without external subobject/DL context.
+func EvalRestriction(r mapi.Restriction, props mapi.PropertyValues) bool {
+	return EvalRestrictionWith(r, props, nil)
+}
+
+// EvalRestrictionWith evaluates r against props using optional callbacks for
+// subobject tables, distribution-list membership, and count limits.
+func EvalRestrictionWith(r mapi.Restriction, props mapi.PropertyValues, ctx *RestrictionEvalContext) bool {
+	return evalWith(r, props, ctx, 1)
+}
+
+// evalRestriction reports whether a restriction matches a message's property
+// bag.
+func evalRestriction(r mapi.Restriction, props mapi.PropertyValues) bool {
+	return EvalRestrictionWith(r, props, nil)
+}
+
+func evalWith(r mapi.Restriction, props mapi.PropertyValues, ctx *RestrictionEvalContext, path uint64) bool {
+	switch r.Type {
+	case mapi.ResAnd, mapi.ResOr, mapi.ResNot, mapi.ResComment, mapi.ResAnnotation, mapi.ResCount:
+		return evalLogicalWith(r, props, ctx, path)
+	case mapi.ResNull:
+		return true
+	}
+	return evalPropertyTestWith(r, props, ctx, path)
+}
+
+func evalPropertyTestWith(r mapi.Restriction, props mapi.PropertyValues, ctx *RestrictionEvalContext, path uint64) bool {
 	switch r.Type {
 	case mapi.ResContent:
 		return evalTyped(r.Value, props, evalContent)
 	case mapi.ResProperty:
-		return evalTyped(r.Value, props, evalProperty)
+		pr, ok := r.Value.(mapi.PropertyRestriction)
+		return ok && evalPropertyWith(pr, props, ctx)
+	case mapi.ResPropCompare:
+		cp, ok := r.Value.(mapi.ComparePropsRestriction)
+		return ok && evalComparePropsWith(cp, props, ctx)
+	default:
+		return evalScalarOrSubWith(r, props, ctx, path)
+	}
+}
+
+func evalScalarOrSubWith(r mapi.Restriction, props mapi.PropertyValues, ctx *RestrictionEvalContext, path uint64) bool {
+	switch r.Type {
 	case mapi.ResBitmask:
 		return evalTyped(r.Value, props, evalBitmask)
 	case mapi.ResSize:
 		return evalTyped(r.Value, props, evalSize)
 	case mapi.ResExist:
 		return evalTyped(r.Value, props, evalExist)
+	case mapi.ResSub:
+		sr, ok := r.Value.(mapi.SubRestriction)
+		return ok && evalSubWith(sr, ctx, path)
 	}
-	// ResSub, ResPropCompare, ResCount, ResAnnotation, unknown: unsupported.
 	return false
 }
 
@@ -84,77 +170,146 @@ func evalExist(e mapi.ExistRestriction, props mapi.PropertyValues) bool {
 	return ok
 }
 
-// evalLogical evaluates the restriction types that combine other restrictions
-// rather than testing a property.
-func evalLogical(r mapi.Restriction, props mapi.PropertyValues) bool {
+func evalLogicalWith(r mapi.Restriction, props mapi.PropertyValues, ctx *RestrictionEvalContext, path uint64) bool {
 	switch r.Type {
 	case mapi.ResAnd:
-		kids, _ := r.Value.([]mapi.Restriction)
-		return evalAll(kids, props)
+		kids, ok := r.Value.([]mapi.Restriction)
+		return ok && evalAllWith(kids, props, ctx, path)
 	case mapi.ResOr:
-		kids, _ := r.Value.([]mapi.Restriction)
-		return evalAny(kids, props)
+		kids, ok := r.Value.([]mapi.Restriction)
+		return ok && evalAnyWith(kids, props, ctx, path)
 	case mapi.ResNot:
 		inner, ok := r.Value.(mapi.Restriction)
-		return ok && !evalRestriction(inner, props)
-	case mapi.ResComment:
-		// A comment annotates an optional child restriction; the annotation itself
-		// imposes no constraint, so an absent child matches.
+		return ok && !evalWith(inner, props, ctx, childPath(path, 0))
+	default:
+		return evalWrappedLogicalWith(r, props, ctx, path)
+	}
+}
+
+func evalWrappedLogicalWith(r mapi.Restriction, props mapi.PropertyValues, ctx *RestrictionEvalContext, path uint64) bool {
+	if r.Type == mapi.ResCount {
+		cr, ok := r.Value.(mapi.CountRestriction)
+		return ok && evalCountWith(cr, props, ctx, path)
+	}
+	if r.Type == mapi.ResComment || r.Type == mapi.ResAnnotation {
 		c, ok := r.Value.(mapi.CommentRestriction)
-		if !ok {
-			return false
-		}
-		return c.Res == nil || evalRestriction(*c.Res, props)
+		return ok && (c.Res == nil || evalWith(*c.Res, props, ctx, childPath(path, 0)))
 	}
 	return false
 }
 
-// evalAll is the AND node: every child must match. An empty AND matches.
-func evalAll(kids []mapi.Restriction, props mapi.PropertyValues) bool {
-	for _, k := range kids {
-		if !evalRestriction(k, props) {
+func childPath(parent uint64, idx int) uint64 {
+	// #nosec G115 -- idx is a small non-negative child index
+	return parent*131 + uint64(idx+1)
+}
+
+func evalAllWith(kids []mapi.Restriction, props mapi.PropertyValues, ctx *RestrictionEvalContext, path uint64) bool {
+	for i, k := range kids {
+		if !evalWith(k, props, ctx, childPath(path, i)) {
 			return false
 		}
 	}
 	return true
 }
 
-// evalAny is the OR node: one matching child is enough. An empty OR matches
-// nothing.
-func evalAny(kids []mapi.Restriction, props mapi.PropertyValues) bool {
-	for _, k := range kids {
-		if evalRestriction(k, props) {
+func evalAnyWith(kids []mapi.Restriction, props mapi.PropertyValues, ctx *RestrictionEvalContext, path uint64) bool {
+	for i, k := range kids {
+		if evalWith(k, props, ctx, childPath(path, i)) {
 			return true
 		}
 	}
 	return false
 }
 
-// evalContent matches a string property against the search value with the
-// fuzzy level's match kind and case sensitivity. Only string-valued properties
-// participate; a non-string property or value fails the match. A multivalued
-// string property matches when any one of its values does, so a condition on
-// the Keywords property matches a message filed under that category.
+func evalCountWith(cr mapi.CountRestriction, props mapi.PropertyValues, ctx *RestrictionEvalContext, path uint64) bool {
+	var cs *CountState
+	if ctx != nil {
+		cs = ctx.Counts
+	}
+	if cs.reached(path, cr.Count) {
+		return false
+	}
+	if !evalWith(cr.SubRes, props, ctx, childPath(path, 0)) {
+		return false
+	}
+	cs.record(path)
+	return true
+}
+
+func evalSubWith(sr mapi.SubRestriction, ctx *RestrictionEvalContext, path uint64) bool {
+	if ctx == nil || ctx.SubObjects == nil {
+		return false
+	}
+	subTag := mapi.PropTag(sr.SubObject)
+	if subTag != mapi.PrMessageRecipients && subTag != mapi.PrMessageAttachments {
+		return false
+	}
+	rows, err := ctx.SubObjects(subTag)
+	if err != nil {
+		return false
+	}
+	subPath := childPath(path, 0)
+	for i := range rows {
+		if evalWith(sr.Res, rows[i], ctx, subPath) {
+			return true
+		}
+	}
+	return false
+}
+
+// evalContent matches a string or binary property against the search value.
 func evalContent(c mapi.ContentRestriction, props mapi.PropertyValues) bool {
 	v, ok := props.GetAnyCharset(c.PropTag)
 	if !ok {
 		return false
 	}
+	if wantBytes, ok := c.PropVal.Value.([]byte); ok {
+		return evalBinaryContent(v, wantBytes, c.FuzzyLevel)
+	}
 	needle, ok := c.PropVal.Value.(string)
 	if !ok {
 		return false
 	}
+	return evalStringContent(v, needle, c.FuzzyLevel)
+}
+
+func evalStringContent(v any, needle string, fuzzyLevel uint32) bool {
 	switch hay := v.(type) {
 	case string:
-		return contentMatches(hay, needle, c.FuzzyLevel)
+		return contentMatches(hay, needle, fuzzyLevel)
 	case []string:
-		for _, one := range hay {
-			if contentMatches(one, needle, c.FuzzyLevel) {
+		for i := range hay {
+			if contentMatches(hay[i], needle, fuzzyLevel) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func evalBinaryContent(v any, want []byte, fuzzyLevel uint32) bool {
+	switch hay := v.(type) {
+	case []byte:
+		return binaryContentMatches(hay, want, fuzzyLevel)
+	case [][]byte:
+		for i := range hay {
+			if binaryContentMatches(hay[i], want, fuzzyLevel) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func binaryContentMatches(hay, want []byte, fuzzyLevel uint32) bool {
+	switch fuzzyLevel & 0x0000FFFF {
+	case flFullString:
+		return bytes.Equal(hay, want)
+	case flPrefix:
+		return bytes.HasPrefix(hay, want)
+	default:
+		return bytes.Contains(hay, want)
+	}
 }
 
 // contentMatches applies one fuzzy level to one string value. A loose match
@@ -200,36 +355,40 @@ func withoutMarks(s string) string {
 	return out
 }
 
-// evalProperty compares a property against a value with a relational operator.
-// Integer-typed values (importance, message size, delivery time) compare
-// numerically; string values compare lexically. A type mismatch fails.
-func evalProperty(pr mapi.PropertyRestriction, props mapi.PropertyValues) bool {
+func evalPropertyWith(pr mapi.PropertyRestriction, props mapi.PropertyValues, ctx *RestrictionEvalContext) bool {
 	have, ok := props.GetAnyCharset(pr.PropTag)
 	if !ok {
 		return false
 	}
 	if pr.PropTag.Type().IsMultivalue() {
-		return evalMultivalueProperty(pr, have)
+		return evalMultivaluePropertyWith(pr, have, ctx)
 	}
-	return compareProperty(have, pr)
+	return compareValuesWithRelop(have, pr.PropVal.Value, pr.Relop, ctx)
 }
 
-// evalMultivalueProperty compares a multivalued property against a single value:
-// EQ matches when one of the values equals it, NE when none does. An ordering
-// operator has no meaning against a list and matches nothing.
-func evalMultivalueProperty(pr mapi.PropertyRestriction, have any) bool {
-	if pr.Relop != mapi.RelopEQ && pr.Relop != mapi.RelopNE {
+func evalComparePropsWith(cp mapi.ComparePropsRestriction, props mapi.PropertyValues, ctx *RestrictionEvalContext) bool {
+	v1, ok1 := props.GetAnyCharset(cp.PropTag1)
+	v2, ok2 := props.GetAnyCharset(cp.PropTag2)
+	if !ok1 || !ok2 {
+		return false
+	}
+	return compareValuesWithRelop(v1, v2, cp.Relop, ctx)
+}
+
+func evalMultivaluePropertyWith(pr mapi.PropertyRestriction, have any, ctx *RestrictionEvalContext) bool {
+	if pr.Relop != mapi.RelopEQ && pr.Relop != mapi.RelopNE && pr.Relop != mapi.RelopMemberOfDL {
 		return false
 	}
 	list := reflect.ValueOf(have)
 	if list.Kind() != reflect.Slice {
 		return false
 	}
-	eq := pr
-	eq.Relop = mapi.RelopEQ
+	if pr.Relop == mapi.RelopMemberOfDL {
+		return evalMultivalueMemberOfDL(list, pr.PropVal.Value, ctx)
+	}
 	found := false
 	for i := range list.Len() {
-		if compareProperty(list.Index(i).Interface(), eq) {
+		if compareValuesWithRelop(list.Index(i).Interface(), pr.PropVal.Value, mapi.RelopEQ, ctx) {
 			found = true
 			break
 		}
@@ -237,12 +396,37 @@ func evalMultivalueProperty(pr mapi.PropertyRestriction, have any) bool {
 	return found == (pr.Relop == mapi.RelopEQ)
 }
 
-// compareProperty applies the relational operator to one value. Integer and
-// floating values compare numerically, strings and binaries by their bytes, and a
-// boolean orders false before true; a type mismatch fails.
-func compareProperty(have any, pr mapi.PropertyRestriction) bool {
-	sign, ok := compareValues(have, pr.PropVal.Value)
-	return ok && applyRelop(sign, pr.Relop)
+func evalMultivalueMemberOfDL(list reflect.Value, dlVal any, ctx *RestrictionEvalContext) bool {
+	for i := range list.Len() {
+		if compareValuesWithRelop(list.Index(i).Interface(), dlVal, mapi.RelopMemberOfDL, ctx) {
+			return true
+		}
+	}
+	return false
+}
+
+func compareValuesWithRelop(have, want any, relop mapi.Relop, ctx *RestrictionEvalContext) bool {
+	if relop == mapi.RelopRE {
+		return evalRegexRelop(have, want)
+	}
+	if relop == mapi.RelopMemberOfDL {
+		return ctx != nil && ctx.MemberOfDL != nil && ctx.MemberOfDL(have, want)
+	}
+	sign, ok := compareValues(have, want)
+	return ok && applyRelop(sign, relop)
+}
+
+func evalRegexRelop(have, want any) bool {
+	hay, ok1 := have.(string)
+	pat, ok2 := want.(string)
+	if !ok1 || !ok2 || len(pat) > maxRestrictionRegexLen {
+		return false
+	}
+	re, err := regexp.Compile(pat)
+	if err != nil {
+		return false
+	}
+	return re.MatchString(hay)
 }
 
 // compareValues returns the sign of have compared with want, and false when the
@@ -300,11 +484,30 @@ func evalBitmask(b mapi.BitmaskRestriction, props mapi.PropertyValues) bool {
 
 // evalSize compares the byte size of a property's value against a threshold.
 func evalSize(sz mapi.SizeRestriction, props mapi.PropertyValues) bool {
-	v, ok := props.Get(sz.PropTag)
+	v, ok := props.GetAnyCharset(sz.PropTag)
 	if !ok {
 		return false
 	}
-	return applyRelop(cmpInt64(int64(valueByteSize(v)), int64(sz.Size)), sz.Relop)
+	baseType := sz.PropTag.Type() &^ mapi.MviFlag
+	if sz.PropTag.Type().IsMultivalue() {
+		return evalMultivalueSize(v, baseType, sz.Size, sz.Relop)
+	}
+	n := scalarByteSize(v, baseType)
+	return applyRelop(cmpInt64(int64(n), int64(sz.Size)), sz.Relop)
+}
+
+func evalMultivalueSize(v any, baseType mapi.PropType, limit uint32, relop mapi.Relop) bool {
+	list := reflect.ValueOf(v)
+	if list.Kind() != reflect.Slice {
+		return false
+	}
+	for i := range list.Len() {
+		n := scalarByteSize(list.Index(i).Interface(), baseType)
+		if applyRelop(cmpInt64(int64(n), int64(limit)), relop) {
+			return true
+		}
+	}
+	return false
 }
 
 // toInt64 coerces an integer-typed property value to int64, reporting ok=false
@@ -330,19 +533,20 @@ func toInt64(v any) (int64, bool) {
 	}
 }
 
-// valueByteSize returns the byte length of a property value for a size
-// restriction: the length of a string or binary, or the fixed width of a scalar.
-func valueByteSize(v any) int {
+func scalarByteSize(v any, baseType mapi.PropType) int {
 	switch x := v.(type) {
 	case string:
+		if baseType == mapi.PtUnicode {
+			return len(utf16.Encode([]rune(x))) * 2
+		}
 		return len(x)
 	case []byte:
 		return len(x)
-	case int16:
+	case int16, uint16, bool:
 		return 2
-	case int32, uint32:
+	case int32, uint32, float32:
 		return 4
-	case int64, uint64:
+	case int64, uint64, float64:
 		return 8
 	default:
 		return 0
@@ -361,8 +565,7 @@ func cmpInt64(a, b int64) int {
 	}
 }
 
-// applyRelop maps a comparison sign (-1/0/1) through a relational operator. The
-// regex operator is not supported here and never matches.
+// applyRelop maps a comparison sign (-1/0/1) through a relational operator.
 func applyRelop(cmp int, op mapi.Relop) bool {
 	switch op {
 	case mapi.RelopLT:

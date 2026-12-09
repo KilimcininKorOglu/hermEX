@@ -75,7 +75,7 @@ func (s *Session) enqueueSubscriptionChanges() {
 // subscription matches, and returns the refreshed snapshot. On a store error it keeps
 // the old baseline so the next poll retries the same diff rather than dropping a change.
 func (s *Session) pollFolder(o *object, folderID int64, prev folderSnapshot) folderSnapshot {
-	events, snap, err := detectContentChanges(o.store, folderID, prev)
+	events, snap, err := detectContentChanges(o.store, folderID, prev, s.delegatePrivateFilter(o.store))
 	if err != nil {
 		return prev
 	}

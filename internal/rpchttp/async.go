@@ -158,15 +158,12 @@ func (a *AsyncEMSMDB) asyncWaitEx(sess *Session, stub []byte) ([]byte, uint32) {
 // connection that carries no Execute traffic, so that window does not arise in practice.
 func (a *AsyncEMSMDB) parkAndReply(s *emsmdbSession, vc *vconn, callID uint32, contextID uint16, maxFrag int) {
 	defer s.waiting.Store(false)
-	wake, cancel := a.registerWake(s)
-	defer cancel()
-
 	// The poll reads the mailbox on a goroutine with nothing above it, so a panic
 	// there would end the gateway for every Outlook client. It is answered as a
 	// timeout instead, which the client renews.
 	var flagsOut uint32
 	ok := true
-	if err := lifecycle.Contain(func() error { flagsOut, ok = a.waitForChange(s, vc, wake); return nil }); err != nil {
+	if err := lifecycle.Contain(func() error { flagsOut, ok = a.waitForChange(s, vc, nil); return nil }); err != nil {
 		a.logParkPanic(s, err)
 		flagsOut, ok = 0, true
 	}
@@ -208,7 +205,7 @@ func (a *AsyncEMSMDB) registerWake(s *emsmdbSession) (<-chan struct{}, func()) {
 	if a.waker == nil || s.rop == nil {
 		return nil, func() {}
 	}
-	return a.waker.Register(s.rop.MailboxDir())
+	return notify.RegisterMany(a.waker, s.rop.WatchedDirs())
 }
 
 // waitForChange polls (and waits on the push wake) until the mailbox changes or
@@ -216,6 +213,20 @@ func (a *AsyncEMSMDB) registerWake(s *emsmdbSession) (<-chan struct{}, func()) {
 // when the connection tore down, which abandons the reply.
 func (a *AsyncEMSMDB) waitForChange(s *emsmdbSession, vc *vconn, wake <-chan struct{}) (uint32, bool) {
 	deadline := time.Now().Add(a.waitInterval)
+	cancel := func() {}
+	defer func() { cancel() }()
+	rebind := func() <-chan struct{} {
+		cancel()
+		wake, cancel = a.registerWake(s)
+		if s.rop == nil {
+			return nil
+		}
+		return s.rop.WatchChanged()
+	}
+	var changed <-chan struct{}
+	if wake == nil {
+		changed = rebind()
+	}
 	for {
 		if a.pollChange(s) {
 			return flagNotificationPending, true
@@ -227,6 +238,8 @@ func (a *AsyncEMSMDB) waitForChange(s *emsmdbSession, vc *vconn, wake <-chan str
 		select {
 		case <-vc.closed:
 			return 0, false
+		case <-changed:
+			changed = rebind()
 		case <-wake:
 			// a push wake, loop and PollForChange observes the change
 		case <-time.After(min(a.cadence, remaining)):

@@ -6,6 +6,7 @@
 package rop
 
 import (
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 	"hermex/internal/oxcmail"
+	"hermex/internal/publicfolder"
 	"hermex/internal/relay"
 )
 
@@ -111,7 +113,9 @@ type object struct {
 	store          *objectstore.Store            // kindLogon, and inherited by every child object
 	folderID       int64                         // kindFolder
 	rights         rightsResolver                // kindFolder: the caller's rights, for PidTagRights and PidTagAccess
+	readOverlay    func(*mapi.PropertyValues)    // kindMessage: optional per-user read-flag overlay on public stores
 	logon          *logonIdentity                // kindLogon: who the store was opened as
+	logonSlot      uint8                         // kindLogon: wire LogonId slot used at RopLogon
 	table          *tableState                   // kindTable
 	messageID      int64                         // kindMessage
 	pendingProps   mapi.PropertyValues           // kindMessage: in-place edits buffered until SaveChangesMessage
@@ -202,6 +206,13 @@ type Session struct {
 	wrongServerAt   map[string][]time.Time
 	archiveResolver directory.ArchiveResolver
 	archiveStores   map[*objectstore.Store]int64
+	publicFolderSvc *publicfolder.Service
+	publicStores    map[*objectstore.Store]string
+	publicLogonIDs  map[uint8]bool
+	hostname        string
+	backoffPolicy   BackoffPolicy
+	busyBackoff     *BackoffAdvice
+	watchCh         chan struct{}
 
 	// locale is the language and code page the client connected with.
 	locale Locale
@@ -253,6 +264,23 @@ func WithArchiveResolver(r directory.ArchiveResolver) SessionOption {
 	return func(s *Session) { s.archiveResolver = r }
 }
 
+// WithPublicFolders supplies the tenant-isolated public-folder service used by
+// public RopLogon sessions.
+func WithPublicFolders(svc *publicfolder.Service) SessionOption {
+	return func(s *Session) { s.publicFolderSvc = svc }
+}
+
+// WithHostname configures the local server FQDN advertised in RopGetOwningServers
+// and RopPublicFolderIsGhosted responses.
+func WithHostname(hostname string) SessionOption {
+	return func(s *Session) { s.hostname = strings.TrimSpace(hostname) }
+}
+
+// WithBackoffPolicy attaches a server-side RopBackoff policy to the session.
+func WithBackoffPolicy(p BackoffPolicy) SessionOption {
+	return func(s *Session) { s.backoffPolicy = p }
+}
+
 // SetRouter wires or replaces the cluster router on an active session.
 func (s *Session) SetRouter(r *cluster.Router) {
 	if s == nil {
@@ -275,6 +303,9 @@ func NewSession(mailbox string, accounts directory.Accounts, owner string, opts 
 		delegateOwners:  make(map[*objectstore.Store]string),
 		wrongServerAt:   make(map[string][]time.Time),
 		archiveStores:   make(map[*objectstore.Store]int64),
+		publicStores:    make(map[*objectstore.Store]string),
+		publicLogonIDs:  make(map[uint8]bool),
+		watchCh:         make(chan struct{}),
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -282,13 +313,52 @@ func NewSession(mailbox string, accounts directory.Accounts, owner string, opts 
 	return s
 }
 
-// MailboxDir reports the session's mailbox directory, the key the push relay
-// stamps on a change event for this mailbox, so a notification long-poll registers
-// it to be woken the instant the mailbox changes. For an owner logon this is the
-// opened logon store's directory (logon.go opens the store at s.mailbox); a delegate
-// session, which opens another's store, registers its own mailbox here and falls
-// back to the poll cadence for the delegated store.
+// MailboxDir reports the session's mailbox directory.
 func (s *Session) MailboxDir() string { return s.mailbox }
+
+// WatchedDirs returns all mailbox directories this session currently holds open
+// (primary, delegate, archive, and public stores) in deterministic sorted order.
+func (s *Session) WatchedDirs() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	seen := make(map[string]struct{})
+	addDir := func(d string) {
+		if d != "" {
+			seen[d] = struct{}{}
+		}
+	}
+	addDir(s.mailbox)
+	for st := range s.delegateCallers {
+		addDir(st.Dir())
+	}
+	for st := range s.archiveStores {
+		addDir(st.Dir())
+	}
+	for st := range s.publicStores {
+		addDir(st.Dir())
+	}
+	dirs := make([]string, 0, len(seen))
+	for d := range seen {
+		dirs = append(dirs, d)
+	}
+	slices.Sort(dirs)
+	return dirs
+}
+
+// WatchChanged returns a channel closed whenever the session opens or closes a store,
+// allowing long-polls to dynamically add/drop push registrations.
+func (s *Session) WatchChanged() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.watchCh
+}
+
+func (s *Session) notifyWatchChanged() {
+	if s.watchCh != nil {
+		close(s.watchCh)
+	}
+	s.watchCh = make(chan struct{})
+}
 
 // alloc registers an object under a fresh handle and returns the handle. Handles
 // start at 1 so that 0 and the 0xFFFFFFFF null-handle sentinel are never minted.
@@ -369,7 +439,10 @@ func (s *Session) release(h uint32) {
 		delete(s.delegateCallers, o.store)
 		delete(s.delegateOwners, o.store)
 		delete(s.archiveStores, o.store)
+		delete(s.publicStores, o.store)
+		delete(s.publicLogonIDs, o.logonSlot)
 		s.closeStore(o.store)
+		s.notifyWatchChanged()
 	}
 	delete(s.handles, h)
 }
@@ -399,15 +472,111 @@ func (s *Session) closeStore(st *objectstore.Store) {
 // rights and checks that they include every requested bit. need is one or a union
 // of mapi.Frights* bits.
 func (s *Session) authorize(store *objectstore.Store, folderID int64, need uint32) (bool, error) {
-	caller, delegate := s.delegateCallers[store]
-	if !delegate {
-		return true, nil
-	}
-	rights, err := store.ResolvePermission(folderID, caller)
+	rights, unrestricted, err := s.effectiveRights(store, folderID)
 	if err != nil {
 		return false, err
 	}
+	if unrestricted {
+		return true, nil
+	}
 	return rights&need == need, nil
+}
+
+func (s *Session) effectiveRights(store *objectstore.Store, folderID int64) (rights uint32, unrestricted bool, err error) {
+	if dom, isPublic := s.publicStores[store]; isPublic && dom != "" {
+		return s.publicFolderRights(store, folderID)
+	}
+	caller, delegate := s.delegateCallers[store]
+	if !delegate {
+		return mapi.RightsAll, true, nil
+	}
+	r, err := store.ResolvePermission(folderID, caller)
+	return r, false, err
+}
+
+func (s *Session) publicFolderRights(store *objectstore.Store, folderID int64) (uint32, bool, error) {
+	caller := strings.ToLower(strings.TrimSpace(s.owner))
+	r, err := store.ResolvePermission(folderID, caller)
+	if err != nil {
+		return 0, false, err
+	}
+	if folderID < int64(mapi.PublicFIDUnassignedStart) {
+		// Structural skeleton containers are browsable by authenticated domain users.
+		r |= mapi.FrightsVisible
+	}
+	return r, false, nil
+}
+
+func (s *Session) authorizeMessageOp(store *objectstore.Store, folderID, msgID int64, needAny, needOwned uint32) (bool, error) {
+	rights, unrestricted, err := s.effectiveRights(store, folderID)
+	if err != nil {
+		return false, err
+	}
+	if unrestricted || rights&needAny == needAny {
+		return true, nil
+	}
+	if dom, isPublic := s.publicStores[store]; !isPublic || dom == "" || needOwned == 0 {
+		return false, nil
+	}
+	meta, err := store.MessagePostMeta(msgID)
+	if err != nil {
+		return false, err
+	}
+	if needOwned == mapi.FrightsDeleteOwned {
+		return objectstore.CanDeleteMessage(rights, meta.Creator, s.owner), nil
+	}
+	return objectstore.CanEditMessage(rights, meta.Creator, s.owner), nil
+}
+
+// denyMessageWrite gates a per-message mutation against folder Any/Owned rights.
+func (s *Session) denyMessageWrite(out *ext.Push, ropID, hindex uint8, store *objectstore.Store, folderID, msgID int64, needAny, needOwned uint32) bool {
+	ok, err := s.authorizeMessageOp(store, folderID, msgID, needAny, needOwned)
+	if err != nil {
+		writeErr(out, ropID, hindex, ecError)
+		return true
+	}
+	if !ok {
+		s.logAuthzDeny(ropID, store, folderID, needAny)
+		writeErr(out, ropID, hindex, ecAccessDenied)
+		return true
+	}
+	return false
+}
+
+// writeStoreErr handles a store error, emitting RopBackoff (0xF9) and stopping
+// the batch on SQLITE_BUSY/database-locked instead of a generic ecError.
+func (s *Session) writeStoreErr(out *ext.Push, ropID, hindex uint8, err error) {
+	if isSQLiteBusy(err) {
+		adv := BackoffAdvice{
+			Duration: 5000,
+			Rops:     []BackoffRop{{RopID: ropID, Duration: 5000}},
+		}
+		s.busyBackoff = &adv
+		pushBackoff(out, s.logonID, adv)
+		return
+	}
+	writeErr(out, ropID, hindex, ecError)
+}
+
+// delegatePrivateFilter returns a per-message predicate excluding private
+// messages (PrSensitivity >= 2) when the caller is a delegate without
+// ViewPrivateItems. Returns nil when no filtering applies.
+func (s *Session) delegatePrivateFilter(store *objectstore.Store) func(int64) bool {
+	caller, delegate := s.delegateCallers[store]
+	if !delegate {
+		return nil
+	}
+	allowPriv, err := store.DelegateCanViewPrivate(caller)
+	if err != nil {
+		return func(int64) bool { return false }
+	}
+	if allowPriv {
+		return nil
+	}
+	return func(msgID int64) bool {
+		priv, pErr := ropIsPrivateMessage(store, msgID)
+		return pErr == nil && !priv
+	}
 }
 
 // denyWrite writes an access-denied (or error) response and reports true when the

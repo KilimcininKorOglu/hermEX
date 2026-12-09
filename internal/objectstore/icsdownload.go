@@ -155,11 +155,20 @@ func (dc *DownloadContext) Progress() (done, total uint64) {
 // proptags is the SyncConfigure property filter (an inclusion list when
 // SYNC_ONLY_SPECIFIED_PROPS is set, else an exclusion list).
 func (s *Store) NewContentDownload(folderID int64, state *ics.State, syncFlags uint16, extraFlags uint32, proptags []mapi.PropTag) (*DownloadContext, error) {
+	return s.NewContentDownloadRestricted(folderID, state, syncFlags, extraFlags, proptags, nil, nil)
+}
+
+// NewContentDownloadRestricted computes the contents delta with an optional
+// ICS restriction and message visibility filter.
+func (s *Store) NewContentDownloadRestricted(folderID int64, state *ics.State, syncFlags uint16, extraFlags uint32, proptags []mapi.PropTag, restriction *mapi.Restriction, filter func(mid int64) bool) (*DownloadContext, error) {
 	replica, err := s.replicaGUID()
 	if err != nil {
 		return nil, err
 	}
-	res, err := s.GetContentSync(contentSyncRequestFor(folderID, state, syncFlags))
+	req := contentSyncRequestFor(folderID, state, syncFlags)
+	req.Restriction = restriction
+	req.MessageFilter = filter
+	res, err := s.GetContentSync(req)
 	if err != nil {
 		return nil, err
 	}

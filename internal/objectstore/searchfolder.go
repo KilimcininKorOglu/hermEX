@@ -598,6 +598,7 @@ func (s *Store) matchCandidates(cands []searchCandidate, r mapi.Restriction) ([]
 	if err != nil {
 		return nil, err
 	}
+	counts := NewCountState()
 	var out []int64
 	for _, c := range cands {
 		props, err := s.GetMessageProperties(c.id)
@@ -608,7 +609,8 @@ func (s *Store) matchCandidates(cands []searchCandidate, r mapi.Restriction) ([]
 		for _, tv := range computed[c.id] {
 			props.Set(tv.Tag, tv.Value)
 		}
-		if evalRestriction(r, props) {
+		ctx := s.MessageEvalContext(c.id, counts, nil)
+		if EvalRestrictionWith(r, props, ctx) {
 			out = append(out, c.id)
 		}
 	}

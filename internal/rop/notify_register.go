@@ -42,15 +42,15 @@ func (s *Session) ropRegisterNotification(p *ext.Pull, out *ext.Push, handles []
 		kind:  kindSubscription,
 		store: parent.store,
 		sub: subscription{
-			logonID:    0, // a single logon in v1 (the dispatch discards the per-ROP LogonId)
+			logonID:    s.logonID,
 			types:      req.types,
 			wholeStore: req.wholeStore,
 			folderID:   req.folderID,
 			messageID:  req.messageID,
 		},
 	}
-	if err := baselineSubscription(obj, parent.store, req); err != nil {
-		writeErr(out, ropRegisterNotification, ohindex, ecError)
+	if err := s.baselineSubscription(obj, parent.store, req); err != nil {
+		s.writeStoreErr(out, ropRegisterNotification, ohindex, err)
 		return true
 	}
 
@@ -106,13 +106,14 @@ func pullRegisterNotificationRequest(p *ext.Pull) (registerNotificationRequest, 
 // classifier narrows to the message. A whole-store subscription baselines every
 // content folder and the folder hierarchy, so its first poll reports no spurious
 // create, delete or modify for the tree present at subscribe time.
-func baselineSubscription(obj *object, store *objectstore.Store, req registerNotificationRequest) error {
+func (s *Session) baselineSubscription(obj *object, store *objectstore.Store, req registerNotificationRequest) error {
+	keep := s.delegatePrivateFilter(store)
 	if !req.wholeStore {
 		snap, err := store.FolderMessageChangeNumbers(req.folderID)
 		if err != nil {
 			return err
 		}
-		obj.subSnapshot = snap
+		obj.subSnapshot = filterSnapshot(snap, keep)
 		return nil
 	}
 	folders, err := store.ListFolders()
@@ -125,7 +126,7 @@ func baselineSubscription(obj *object, store *objectstore.Store, req registerNot
 		if err != nil {
 			return err
 		}
-		obj.subFolders[f.ID] = snap
+		obj.subFolders[f.ID] = filterSnapshot(snap, keep)
 	}
 	meta, err := folderMetaSnapshot(store, folders)
 	if err != nil {
@@ -133,4 +134,17 @@ func baselineSubscription(obj *object, store *objectstore.Store, req registerNot
 	}
 	obj.subFolderMeta = meta
 	return nil
+}
+
+func filterSnapshot(snap folderSnapshot, keep func(int64) bool) folderSnapshot {
+	if keep == nil || len(snap) == 0 {
+		return snap
+	}
+	out := make(folderSnapshot, len(snap))
+	for id, cn := range snap {
+		if keep(id) {
+			out[id] = cn
+		}
+	}
+	return out
 }

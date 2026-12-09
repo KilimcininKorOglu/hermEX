@@ -26,6 +26,7 @@ import (
 	"hermex/internal/notify"
 	"hermex/internal/nspi"
 	"hermex/internal/podbridge"
+	"hermex/internal/publicfolder"
 	"hermex/internal/relay"
 	"hermex/internal/rpchttp"
 	"hermex/internal/serve"
@@ -124,7 +125,18 @@ func (s *Server) SetCluster(r *cluster.Router, b *podbridge.Client) {
 	}
 }
 
-// mapiEvent logs a MAPI/HTTP operation tagged with the client address (and, when
+// SetPublicFolders wires the tenant-isolated public-folder service across
+// both MAPI/HTTP and RPC/HTTP sessions.
+func (s *Server) SetPublicFolders(pub *publicfolder.Service) {
+	if s.sessions != nil {
+		s.sessions.pub = pub
+	}
+	if s.ems != nil {
+		s.ems.PublicFolders = pub
+	}
+}
+
+// SetCluster wires the cluster router and pod bridge across EMSMDB and NSPI.
 // known, the user). A nil logger is a no-op.
 func (s *Server) mapiEvent(r *http.Request, level logging.Level, sub logging.Subsystem, name, user string, f logging.Fields) {
 	s.logger.Emit(logging.Event{Level: level, Subsystem: sub, Name: name, User: user, RemoteAddr: serve.ClientAddr(r), Fields: f})
@@ -157,6 +169,7 @@ func NewServer(auth directory.Authenticator, accounts directory.Accounts, hostna
 		notifyWait:    notifyWaitInterval,
 		notifyCadence: notifyPollCadence,
 	}
+	s.sessions.hostname = hostname
 	// RPC/HTTP (Outlook Anywhere) shares the directory and HTTP Basic auth; the
 	// EMSMDB store interface and the NSPI address-book interface are registered on
 	// its DCE/RPC dispatcher. NSPI reuses the same GAL-backed server the MAPI/HTTP
@@ -166,6 +179,7 @@ func NewServer(auth directory.Authenticator, accounts directory.Accounts, hostna
 	ems := rpchttp.NewEMSMDB(accounts)
 	s.ems = ems
 	ems.Spool = spool // external recipients of RPC/HTTP submissions are relayed
+	ems.Hostname = hostname
 	disp := rpchttp.NewDispatcher()
 	disp.Register(rpchttp.EMSMDBUUID, rpchttp.EMSMDBVersion, ems.Handle)
 	// The AsyncEMSMDB interface carries the EcDoAsyncWaitEx notification long-poll;

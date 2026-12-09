@@ -34,11 +34,13 @@ type IDRange struct{ Lo, Hi uint64 }
 // but should be non-nil. Every idset must be in a loose, queryable form (post
 // Convert) keyed by the home replica id.
 type ContentSyncRequest struct {
-	FolderID int64
-	Given    *ics.IDSet
-	Seen     *ics.IDSet
-	SeenFAI  *ics.IDSet
-	Read     *ics.IDSet
+	FolderID      int64
+	Given         *ics.IDSet
+	Seen          *ics.IDSet
+	SeenFAI       *ics.IDSet
+	Read          *ics.IDSet
+	Restriction   *mapi.Restriction
+	MessageFilter func(mid int64) bool
 }
 
 // ContentSyncResult is the computed contents delta. Every id is a bare
@@ -92,6 +94,8 @@ func (s *Store) GetContentSync(req ContentSyncRequest) (ContentSyncResult, error
 	defer closeRows(rows, &err)
 
 	scan := contentScan{
+		store:     s,
+		counts:    NewCountState(),
 		allMIDs:   make(map[uint64]struct{}),
 		existence: make(map[uint64]struct{}),
 	}
@@ -170,6 +174,8 @@ func scanContentRow(rows *sql.Rows) (contentRow, error) {
 // remember: every message id seen, the subset in scope for the client's request,
 // and the read-state-only changes found along the way.
 type contentScan struct {
+	store       *Store
+	counts      *CountState
 	allMIDs     map[uint64]struct{}
 	existence   map[uint64]struct{}
 	readChanges []readChange
@@ -191,8 +197,8 @@ func (sc *contentScan) classify(row contentRow, req ContentSyncRequest, res *Con
 	if row.isFAI {
 		seen = req.SeenFAI
 	}
-	if seen == nil {
-		return // this class is out of scope for the request
+	if seen == nil || !sc.inSyncScope(row, req) {
+		return // this class or item is out of scope for the request
 	}
 	sc.existence[row.mid] = struct{}{}
 	res.LastCN = max(res.LastCN, row.cn)
@@ -212,6 +218,37 @@ func (sc *contentScan) classify(row contentRow, req ContentSyncRequest, res *Con
 		res.UpdatedMIDs = append(res.UpdatedMIDs, row.mid)
 	}
 	res.countChange(row)
+}
+
+func (sc *contentScan) inSyncScope(row contentRow, req ContentSyncRequest) bool {
+	if row.isFAI {
+		return true
+	}
+	// #nosec G115 -- a store id crosses SQLite's signed 64-bit column; both widths hold the same bits
+	mid := int64(row.mid)
+	if req.MessageFilter != nil && !req.MessageFilter(mid) {
+		return false
+	}
+	if req.Restriction == nil || sc.store == nil {
+		return true
+	}
+	return sc.store.messageMatchesSyncRestriction(mid, row.size, *req.Restriction, sc.counts)
+}
+
+func (s *Store) messageMatchesSyncRestriction(mid int64, size uint64, r mapi.Restriction, counts *CountState) bool {
+	props, err := s.GetMessageProperties(mid)
+	if err != nil {
+		return false
+	}
+	// #nosec G115 -- bounded by maxInt64 in clampLong
+	props.Set(mapi.PrMessageSize, clampLong(int64(size)))
+	computed, err := s.MessageComputedProps(mid)
+	if err == nil {
+		for i := range computed {
+			props.Set(computed[i].Tag, computed[i].Value)
+		}
+	}
+	return EvalRestrictionWith(r, props, s.MessageEvalContext(mid, counts, nil))
 }
 
 // countChange adds one changed message to the progress totals of its class.

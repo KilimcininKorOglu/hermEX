@@ -19,16 +19,28 @@ import (
 // time so the whole prior state (uploaded between configure and the first buffer
 // fetch) is in hand before the delta is computed.
 type DownloadCollector struct {
-	store      *Store
-	folderID   int64
-	syncType   uint8
-	syncFlags  uint16
-	extraFlags uint32
-	propTags   []mapi.PropTag
-	state      *ics.State
-	streamTag  uint32
-	streamBuf  []byte
-	dc         *DownloadContext // nil until the first GetBuffer
+	store       *Store
+	folderID    int64
+	syncType    uint8
+	syncFlags   uint16
+	extraFlags  uint32
+	propTags    []mapi.PropTag
+	restriction *mapi.Restriction
+	msgFilter   func(mid int64) bool
+	state       *ics.State
+	streamTag   uint32
+	streamBuf   []byte
+	dc          *DownloadContext // nil until the first GetBuffer
+}
+
+// SetRestriction attaches an ICS content restriction to evaluate during delta computation.
+func (c *DownloadCollector) SetRestriction(r *mapi.Restriction) {
+	c.restriction = r
+}
+
+// SetMessageFilter attaches an optional per-message visibility filter to the download.
+func (c *DownloadCollector) SetMessageFilter(fn func(mid int64) bool) {
+	c.msgFilter = fn
 }
 
 // NewContentDownloadCollector opens a contents-side download context for folderID
@@ -125,7 +137,7 @@ func (c *DownloadCollector) GetBuffer(maxLen int) (chunk []byte, last bool, err 
 		if c.syncType == SyncTypeHierarchy {
 			c.dc, err = c.store.NewHierarchyDownload(c.folderID, c.state, c.syncFlags, c.propTags)
 		} else {
-			c.dc, err = c.store.NewContentDownload(c.folderID, c.state, c.syncFlags, c.extraFlags, c.propTags)
+			c.dc, err = c.store.NewContentDownloadRestricted(c.folderID, c.state, c.syncFlags, c.extraFlags, c.propTags, c.restriction, c.msgFilter)
 		}
 		if err != nil {
 			return nil, false, err

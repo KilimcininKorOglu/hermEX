@@ -11,21 +11,22 @@ import (
 // ICS / FastTransfer ROP opcodes ([MS-OXCROPS] 2.2.3). v1 wires the download path
 // plus the pure-ROP upload collector imports (hierarchy / deletes / read-state).
 const (
-	ropFastTransferDestConfigure        uint8 = 0x53
-	ropFastTransferDestPutBuffer        uint8 = 0x54
-	ropFastTransferSourceGetBuffer      uint8 = 0x4E
-	ropSynchronizationConfigure         uint8 = 0x70
-	ropSyncImportMessageChange          uint8 = 0x72
-	ropSyncImportHierarchyChange        uint8 = 0x73
-	ropSyncImportDeletes                uint8 = 0x74
-	ropSyncUploadStateStreamBegin       uint8 = 0x75
-	ropSyncUploadStateStreamContinue    uint8 = 0x76
-	ropSyncUploadStateStreamEnd         uint8 = 0x77
-	ropSyncOpenCollector                uint8 = 0x7E
-	ropGetLocalReplicaIds               uint8 = 0x7F
-	ropSyncImportReadStateChanges       uint8 = 0x80
-	ropSyncGetTransferState             uint8 = 0x82
-	ropSynchronizationImportMessageMove uint8 = 0x78
+	ropFastTransferDestConfigure         uint8 = 0x53
+	ropFastTransferDestPutBuffer         uint8 = 0x54
+	ropFastTransferDestPutBufferExtended uint8 = 0x9D
+	ropFastTransferSourceGetBuffer       uint8 = 0x4E
+	ropSynchronizationConfigure          uint8 = 0x70
+	ropSyncImportMessageChange           uint8 = 0x72
+	ropSyncImportHierarchyChange         uint8 = 0x73
+	ropSyncImportDeletes                 uint8 = 0x74
+	ropSyncUploadStateStreamBegin        uint8 = 0x75
+	ropSyncUploadStateStreamContinue     uint8 = 0x76
+	ropSyncUploadStateStreamEnd          uint8 = 0x77
+	ropSyncOpenCollector                 uint8 = 0x7E
+	ropGetLocalReplicaIds                uint8 = 0x7F
+	ropSyncImportReadStateChanges        uint8 = 0x80
+	ropSyncGetTransferState              uint8 = 0x82
+	ropSynchronizationImportMessageMove  uint8 = 0x78
 )
 
 // fastCopyTo is the FastTransfer destination source-operation for a message-content
@@ -71,8 +72,10 @@ type stateStreamSink interface {
 // ropSynchronizationConfigure handles RopSynchronizationConfigure ([MS-OXCFXICS]
 // 2.2.3.2.1.1): it opens a download sync context on a folder handle for the
 // requested sync type, flags, and property filter. The restriction is parsed but
-// not applied in v1 (a documented limitation, as with RopRestrict). The response
-// places the new sync-context handle in the output slot.
+// ropSynchronizationConfigure handles RopSynchronizationConfigure ([MS-OXCFXICS]
+// 2.2.3.2.1.1). For Contents sync it supports Restriction filtering; for Hierarchy
+// sync a non-empty Restriction fails with ecInvalidParam. The response places
+// the new sync-context handle in the output slot.
 func (s *Session) ropSynchronizationConfigure(p *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
 	req, framed := pullSyncConfigureRequest(p)
 	if !framed {
@@ -85,7 +88,12 @@ func (s *Session) ropSynchronizationConfigure(p *ext.Pull, out *ext.Push, handle
 	if !s.authorizeSyncDownload(out, folder, req) {
 		return true
 	}
-	col, err := newDownloadCollector(folder, req)
+	restriction, errCode := parseSyncRestriction(req)
+	if errCode != ecSuccess {
+		writeErr(out, ropSynchronizationConfigure, req.ohindex, errCode)
+		return true
+	}
+	col, err := s.newDownloadCollector(folder, req, restriction)
 	if err != nil {
 		writeErr(out, ropSynchronizationConfigure, req.ohindex, ecError)
 		return true
@@ -100,14 +108,14 @@ func (s *Session) ropSynchronizationConfigure(p *ext.Pull, out *ext.Push, handle
 }
 
 // syncConfigureRequest is a decoded RopSynchronizationConfigure request. The
-// send options are discarded because the stream codec always emits UTF-16, and
-// the restriction is skipped rather than applied: v1 downloads the whole folder.
+// send options are discarded because the stream codec always emits UTF-16.
 type syncConfigureRequest struct {
-	ohindex    uint8
-	syncType   uint8
-	syncFlags  uint16
-	extraFlags uint32
-	propTags   []mapi.PropTag
+	ohindex        uint8
+	syncType       uint8
+	syncFlags      uint16
+	restrictionRaw []byte
+	extraFlags     uint32
+	propTags       []mapi.PropTag
 }
 
 func pullSyncConfigureRequest(p *ext.Pull) (syncConfigureRequest, bool) {
@@ -120,10 +128,13 @@ func pullSyncConfigureRequest(p *ext.Pull) (syncConfigureRequest, bool) {
 	if e1 != nil || e2 != nil || e3 != nil || e4 != nil || e5 != nil {
 		return req, false
 	}
+	var restrictionRaw []byte
 	if restrictionSize != 0 {
-		if err := p.Skip(int(restrictionSize)); err != nil {
+		raw, rErr := p.Raw(int(restrictionSize))
+		if rErr != nil {
 			return req, false
 		}
+		restrictionRaw = raw
 	}
 	extraFlags, e6 := p.Uint32()
 	propTags, e7 := p.PropTags()
@@ -131,12 +142,30 @@ func pullSyncConfigureRequest(p *ext.Pull) (syncConfigureRequest, bool) {
 		return req, false
 	}
 	return syncConfigureRequest{
-		ohindex:    ohindex,
-		syncType:   syncType,
-		syncFlags:  syncFlags,
-		extraFlags: extraFlags,
-		propTags:   propTags,
+		ohindex:        ohindex,
+		syncType:       syncType,
+		syncFlags:      syncFlags,
+		restrictionRaw: restrictionRaw,
+		extraFlags:     extraFlags,
+		propTags:       propTags,
 	}, true
+}
+
+func parseSyncRestriction(req syncConfigureRequest) (*mapi.Restriction, uint32) {
+	if len(req.restrictionRaw) == 0 {
+		return nil, ecSuccess
+	}
+	if req.syncType == objectstore.SyncTypeHierarchy {
+		return nil, ecInvalidParam
+	}
+	r, err := ext.NewPull(req.restrictionRaw, ext.FlagUTF16).Restriction()
+	if err != nil {
+		return nil, ecError
+	}
+	if !restrictionSupported(r) {
+		return nil, ecNotSupported
+	}
+	return &r, ecSuccess
 }
 
 // authorizeSyncDownload gates the download. A contents download bulk-reads the
@@ -152,10 +181,20 @@ func (s *Session) authorizeSyncDownload(out *ext.Push, folder *object, req syncC
 }
 
 // newDownloadCollector opens the collector the requested sync type needs.
-func newDownloadCollector(folder *object, req syncConfigureRequest) (*objectstore.DownloadCollector, error) {
+func (s *Session) newDownloadCollector(folder *object, req syncConfigureRequest, restriction *mapi.Restriction) (*objectstore.DownloadCollector, error) {
 	switch req.syncType {
 	case objectstore.SyncTypeContents:
-		return folder.store.NewContentDownloadCollector(folder.folderID, req.syncFlags, req.extraFlags, req.propTags)
+		col, err := folder.store.NewContentDownloadCollector(folder.folderID, req.syncFlags, req.extraFlags, req.propTags)
+		if err != nil {
+			return nil, err
+		}
+		if restriction != nil {
+			col.SetRestriction(restriction)
+		}
+		if fn := s.delegatePrivateFilter(folder.store); fn != nil {
+			col.SetMessageFilter(fn)
+		}
+		return col, nil
 	case objectstore.SyncTypeHierarchy:
 		return folder.store.NewHierarchyDownloadCollector(folder.folderID, req.syncFlags, req.propTags)
 	}
@@ -555,32 +594,49 @@ func (s *Session) ropFastTransferDestConfigure(p *ext.Pull, out *ext.Push, handl
 }
 
 // ropFastTransferDestPutBuffer handles RopFastTransferDestinationPutBuffer
-// ([MS-OXCFXICS] 2.2.3.1.2.2): it feeds one chunk of the FastTransfer body into the
-// message collector. The destination's transfer status is always zero (it consumes
-// the whole chunk); used size echoes the bytes accepted.
+// ([MS-OXCFXICS] 2.2.3.1.2.2).
 func (s *Session) ropFastTransferDestPutBuffer(p *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
+	return s.handleFastTransferDestPutBuffer(p, out, handles, hindex, ropFastTransferDestPutBuffer, false)
+}
+
+// ropFastTransferDestPutBufferExtended handles RopFastTransferDestinationPutBufferExtended
+// ([MS-OXCROPS] 2.2.12.3), widening progress counts to 32 bits.
+func (s *Session) ropFastTransferDestPutBufferExtended(p *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
+	return s.handleFastTransferDestPutBuffer(p, out, handles, hindex, ropFastTransferDestPutBufferExtended, true)
+}
+
+func (s *Session) handleFastTransferDestPutBuffer(p *ext.Pull, out *ext.Push, handles []uint32, hindex, ropID uint8, extended bool) bool {
 	data, e1 := p.BinShort()
 	if e1 != nil {
 		return false
 	}
 	o := s.get(handleAt(handles, hindex))
 	if o == nil || o.msgCollector == nil {
-		writeErr(out, ropFastTransferDestPutBuffer, hindex, ecError)
+		writeErr(out, ropID, hindex, ecError)
+		return true
+	}
+	if len(data) == 0 {
+		writeErr(out, ropID, hindex, ecInvalidParam)
 		return true
 	}
 	if err := o.msgCollector.PutBuffer(data); err != nil {
-		writeErr(out, ropFastTransferDestPutBuffer, hindex, ecError)
+		writeErr(out, ropID, hindex, ecError)
 		return true
 	}
-	out.Uint8(ropFastTransferDestPutBuffer)
+	out.Uint8(ropID)
 	out.Uint8(hindex)
 	out.Uint32(ecSuccess)
-	out.Uint16(0) // TransferStatus (0 = ready for a destination)
-	out.Uint16(0) // InProgressCount
-	out.Uint16(1) // TotalStepCount
-	out.Uint8(0)  // Reserved
-	// #nosec G115 -- the length is bounded before it reaches the field, by the range check above it or by the 16-bit prefix the bytes were read with
-	out.Uint16(uint16(len(data))) // UsedSize
+	out.Uint16(0) // TransferStatus
+	if extended {
+		out.Uint32(0) // InProgressCount
+		out.Uint32(1) // TotalStepCount
+	} else {
+		out.Uint16(0) // InProgressCount
+		out.Uint16(1) // TotalStepCount
+	}
+	out.Uint8(0) // Reserved
+	// #nosec G115 -- read with BinShort 16-bit prefix
+	out.Uint16(uint16(len(data))) // BufferUsedSize
 	return true
 }
 

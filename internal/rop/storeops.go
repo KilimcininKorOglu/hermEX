@@ -28,6 +28,10 @@ func (s *Session) ropGetReceiveFolder(p *ext.Pull, out *ext.Push, handles []uint
 		writeErr(out, ropGetReceiveFolder, hindex, ecError)
 		return true
 	}
+	if logon.store.IsPublic() {
+		writeErr(out, ropGetReceiveFolder, hindex, ecNotSupported)
+		return true
+	}
 	fid, explicit, err := logon.store.GetReceiveFolder(class)
 	if err != nil {
 		writeErr(out, ropGetReceiveFolder, hindex, ecError)
@@ -54,6 +58,10 @@ func (s *Session) ropSetReceiveFolder(p *ext.Pull, out *ext.Push, handles []uint
 	}
 	logon, ok := s.openLogon(out, ropSetReceiveFolder, handles, hindex, hindex)
 	if !ok {
+		return true
+	}
+	if logon.store.IsPublic() {
+		writeErr(out, ropSetReceiveFolder, hindex, ecNotSupported)
 		return true
 	}
 	// Re-targeting a receive folder is a store-level configuration change reserved to
@@ -98,6 +106,10 @@ func (s *Session) ropGetReceiveFolderTable(_ *ext.Pull, out *ext.Push, handles [
 	logon := s.get(handleAt(handles, hindex))
 	if logon == nil || logon.kind != kindLogon || logon.store == nil {
 		writeErr(out, ropGetReceiveFolderTable, hindex, ecError)
+		return true
+	}
+	if logon.store.IsPublic() {
+		writeErr(out, ropGetReceiveFolderTable, hindex, ecNotSupported)
 		return true
 	}
 	entries, err := logon.store.ReceiveFolderTable()

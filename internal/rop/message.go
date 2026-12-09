@@ -157,7 +157,13 @@ func (s *Session) ropOpenMessage(p *ext.Pull, out *ext.Push, handles []uint32, h
 		writeErr(out, ropOpenMessage, ohindex, ecError)
 		return true
 	}
-	h := s.alloc(&object{kind: kindMessage, store: parent.store, messageID: msgID, folderID: parentFID})
+	h := s.alloc(&object{
+		kind:        kindMessage,
+		store:       parent.store,
+		messageID:   msgID,
+		folderID:    parentFID,
+		readOverlay: s.messageReadOverlay(parent.store, msgID),
+	})
 	setHandle(handles, ohindex, h)
 
 	out.Uint8(ropOpenMessage)
@@ -186,6 +192,9 @@ func (o *object) readMessageProps(tags ...mapi.PropTag) (mapi.PropertyValues, bo
 		props, err := messageProps(o.store, o.messageID, tags)
 		if err != nil {
 			return nil, true, err
+		}
+		if o.readOverlay != nil {
+			o.readOverlay(&props)
 		}
 		return o.applyPending(props, tags), true, nil
 	case kindEmbedded, kindNewMessage, kindAttachment:
@@ -414,4 +423,34 @@ func (s *Session) ropGetPropertiesList(_ *ext.Pull, out *ext.Push, handles []uin
 	out.Uint32(ecSuccess)
 	out.Raw(body.Bytes())
 	return true
+}
+
+func (s *Session) messageReadOverlay(store *objectstore.Store, msgID int64) func(*mapi.PropertyValues) {
+	if store == nil || !store.IsPublic() || s.mailbox == "" {
+		return nil
+	}
+	return func(props *mapi.PropertyValues) {
+		read, err := s.readPublicMessageState(store, msgID)
+		if err != nil {
+			return
+		}
+		applyPublicReadOverlay(props, read)
+	}
+}
+
+func applyPublicReadOverlay(props *mapi.PropertyValues, read bool) {
+	raw, ok := props.Get(mapi.PrMessageFlags)
+	if !ok {
+		return
+	}
+	flags, isInt := raw.(int32)
+	if !isInt {
+		return
+	}
+	if read {
+		flags |= mapi.MsgFlagRead
+	} else {
+		flags &^= mapi.MsgFlagRead
+	}
+	props.Set(mapi.PrMessageFlags, flags)
 }

@@ -12,8 +12,12 @@ import (
 // reference's MAPI_E_NO_SUPPORT-for-a-public-logon branch cannot arise here.
 func (s *Session) ropSetSpooler(_ *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
 	logon := s.get(handleAt(handles, hindex))
-	if logon == nil || logon.kind != kindLogon {
+	if logon == nil || logon.kind != kindLogon || logon.store == nil {
 		writeErr(out, ropSetSpooler, hindex, ecError)
+		return true
+	}
+	if logon.store.IsPublic() {
+		writeErr(out, ropSetSpooler, hindex, ecNotSupported)
 		return true
 	}
 	out.Uint8(ropSetSpooler)
@@ -22,16 +26,14 @@ func (s *Session) ropSetSpooler(_ *ext.Pull, out *ext.Push, handles []uint32, hi
 	return true
 }
 
-// ropGetTransportFolder handles RopGetTransportFolder ([MS-OXOMSG] 2.2.1.9 /
-// [MS-OXCROPS] 2.2.7.4): it returns the id of the folder a client deposits
-// outgoing messages into, the Outbox. On success the FolderId (as an EID, like
-// RopLogon) follows the common head; on error the response is the bare head only.
-// The request carries no fields beyond the common header. Private-mailbox only,
-// so the reference's public-logon ecNotSupported branch cannot arise here.
 func (s *Session) ropGetTransportFolder(_ *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
 	logon := s.get(handleAt(handles, hindex))
-	if logon == nil || logon.kind != kindLogon {
+	if logon == nil || logon.kind != kindLogon || logon.store == nil {
 		writeErr(out, ropGetTransportFolder, hindex, ecError)
+		return true
+	}
+	if logon.store.IsPublic() {
+		writeErr(out, ropGetTransportFolder, hindex, ecNotSupported)
 		return true
 	}
 	out.Uint8(ropGetTransportFolder)

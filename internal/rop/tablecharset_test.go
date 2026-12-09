@@ -105,13 +105,13 @@ func TestTableCharsetRefusesUnsupportedRestrictionAndKeepsView(t *testing.T) {
 	mustDispatchOK(t, sess, buildSetColumns(0, cols), []uint32{tableH}, ropSetColumns)
 	mustDispatchOK(t, sess, buildRestrict(0, propEq(mapi.PrSubject, "Banana")), []uint32{tableH}, ropRestrict)
 
-	re := &mapi.Restriction{Type: mapi.ResProperty, Value: mapi.PropertyRestriction{
-		Relop: mapi.RelopRE, PropTag: mapi.PrSubject,
+	bad := &mapi.Restriction{Type: mapi.ResProperty, Value: mapi.PropertyRestriction{
+		Relop: mapi.Relop(0x55), PropTag: mapi.PrSubject,
 		PropVal: mapi.TaggedPropVal{Tag: mapi.PrSubject, Value: "Ban.*"},
 	}}
-	resp := dispatchOn(sess, buildRestrict(0, re), tableH)
+	resp := dispatchOn(sess, buildRestrict(0, bad), tableH)
 	if ec := readEC(t, resp, ropRestrict); ec != ecNotSupported {
-		t.Errorf("RelopRE Restrict ec = %#x, want ecNotSupported (%#x)", ec, ecNotSupported)
+		t.Errorf("unsupported relop Restrict ec = %#x, want ecNotSupported (%#x)", ec, ecNotSupported)
 	}
 
 	origin, rows := queryRowsResponse(t, dispatchOn(sess, buildQueryRows(0, 0, 1, 32), tableH), cols)

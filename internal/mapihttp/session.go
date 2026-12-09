@@ -9,6 +9,7 @@ import (
 	"hermex/internal/cluster"
 	"hermex/internal/directory"
 	"hermex/internal/logging"
+	"hermex/internal/publicfolder"
 	"hermex/internal/relay"
 	"hermex/internal/rop"
 )
@@ -40,10 +41,12 @@ type sessionContext struct {
 // re-Connect signal [MS-OXCMAPIHTTP] already defines, so a live client rebuilds
 // its session rather than failing. A maxAge of zero disables the cap.
 type sessionStore struct {
-	mu     sync.Mutex
-	m      map[string]*sessionContext
-	maxAge time.Duration
-	router *cluster.Router
+	mu       sync.Mutex
+	m        map[string]*sessionContext
+	maxAge   time.Duration
+	router   *cluster.Router
+	pub      *publicfolder.Service
+	hostname string
 }
 
 func newSessionStore(maxAge time.Duration) *sessionStore {
@@ -64,12 +67,23 @@ func (s *sessionStore) tooOld(c *sessionContext, now time.Time) bool {
 func (s *sessionStore) create(user, mailbox string, accounts directory.Accounts, spool *relay.Spool, logger *logging.Logger, locale rop.Locale) (sid, sequence string) {
 	sid, sequence = newSessionToken(), newSessionToken()
 	now := time.Now()
+	opts := []rop.SessionOption{
+		rop.WithSpool(spool),
+		rop.WithLogger(logger),
+		rop.WithClusterRouter(s.router),
+		rop.WithLocale(locale),
+		rop.WithPublicFolders(s.pub),
+		rop.WithHostname(s.hostname),
+	}
+	if ar, ok := accounts.(directory.ArchiveResolver); ok {
+		opts = append(opts, rop.WithArchiveResolver(ar))
+	}
 	s.mu.Lock()
 	s.m[sid] = &sessionContext{
 		user:     user,
 		mailbox:  mailbox,
 		sequence: sequence,
-		ropSess:  rop.NewSession(mailbox, accounts, user, rop.WithSpool(spool), rop.WithLogger(logger), rop.WithClusterRouter(s.router), rop.WithLocale(locale)),
+		ropSess:  rop.NewSession(mailbox, accounts, user, opts...),
 		lastSeen: now,
 		created:  now,
 	}

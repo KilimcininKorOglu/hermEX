@@ -51,9 +51,8 @@ func (s *Session) deleteProperties(ropID uint8, p *ext.Pull, out *ext.Push, hand
 func (s *Session) applyDeleteProperties(out *ext.Push, obj *object, ropID, hindex uint8, tags []mapi.PropTag) bool {
 	switch obj.kind {
 	case kindMessage:
-		// Editing an existing message requires EditAny on its folder; compose and
-		// attachment writes are gated at their own create chokepoints.
-		if s.denyWrite(out, ropID, hindex, obj.store, obj.folderID, mapi.FrightsEditAny) {
+		// Editing an existing message requires EditAny (or EditOwned in a public store).
+		if s.denyMessageWrite(out, ropID, hindex, obj.store, obj.folderID, obj.messageID, mapi.FrightsEditAny, mapi.FrightsEditOwned) {
 			return false
 		}
 		obj.pendingDeletes = append(obj.pendingDeletes, tags...)

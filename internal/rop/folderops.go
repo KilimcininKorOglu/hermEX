@@ -2,6 +2,7 @@ package rop
 
 import (
 	"errors"
+	"strings"
 
 	"hermex/internal/ext"
 	"hermex/internal/mapi"
@@ -74,11 +75,8 @@ func (s *Session) ropCreateFolder(p *ext.Pull, out *ext.Push, handles []uint32, 
 	if s.denyWrite(out, ropCreateFolder, req.ohindex, folder.store, folder.folderID, mapi.FrightsCreateSubfolder) {
 		return true
 	}
-	caller, delegate := s.delegateCallers[folder.store]
-	if !delegate {
-		caller = ""
-	}
-	folderID, ec := createOrOpenFolder(folder, req, caller)
+	grantUser := s.folderCreatorGrantUser(folder.store)
+	folderID, ec := createOrOpenFolder(folder, req, grantUser)
 	if ec != ecSuccess {
 		writeErr(out, ropCreateFolder, req.ohindex, ec)
 		return true
@@ -130,10 +128,20 @@ func createOrOpenFolder(parent *object, req createFolderRequest, delegate string
 	if err != nil {
 		return 0, ecError
 	}
-	if err := initNewFolder(parent.store, folderID, req, delegate); err != nil {
+	if err := initNewFolder(parent.store, parent.folderID, folderID, req, delegate); err != nil {
 		return 0, ecError
 	}
 	return folderID, ecSuccess
+}
+
+func (s *Session) folderCreatorGrantUser(store *objectstore.Store) string {
+	if store.IsPublic() {
+		return strings.ToLower(strings.TrimSpace(s.owner))
+	}
+	if caller, delegate := s.delegateCallers[store]; delegate {
+		return caller
+	}
+	return ""
 }
 
 // openExistingFolder answers a create whose name is taken: the existing folder is
@@ -162,9 +170,14 @@ var creatorRights = mapi.NormalizeRights(mapi.RightsAll, false)
 // created it, grants that delegate owner rights on it. Without the grant a
 // delegate whose rights came from the parent could not open the folder they had
 // just made.
-func initNewFolder(store *objectstore.Store, fid int64, req createFolderRequest, delegate string) error {
+func initNewFolder(store *objectstore.Store, parentFID, fid int64, req createFolderRequest, delegate string) error {
 	if req.comment != "" {
 		if err := store.SetFolderProperties(fid, mapi.PropertyValues{{Tag: mapi.PrComment, Value: req.comment}}); err != nil {
+			return err
+		}
+	}
+	if store.IsPublic() {
+		if err := store.CopyPermissions(parentFID, fid); err != nil {
 			return err
 		}
 	}
@@ -179,8 +192,8 @@ func initNewFolder(store *objectstore.Store, fid int64, req createFolderRequest,
 // ropDeleteFolder handles RopDeleteFolder ([MS-OXCFOLD] 2.2.1.2): it deletes the
 // folder identified by fid. v1 does only synchronous, single-folder delete.
 func (s *Session) ropDeleteFolder(p *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
-	_ /* flags */, e1 := p.Uint8() // DeleteFlags (e.g. DEL_MESSAGES, DEL_FOLDERS)
-	fid, e2 := p.Uint64()          // FolderId
+	e1 := p.Skip(1)       // DeleteFlags (e.g. DEL_MESSAGES, DEL_FOLDERS)
+	fid, e2 := p.Uint64() // FolderId
 	if e1 != nil || e2 != nil {
 		return false
 	}
@@ -188,13 +201,17 @@ func (s *Session) ropDeleteFolder(p *ext.Pull, out *ext.Push, handles []uint32, 
 	if !ok {
 		return true
 	}
-	// Deleting a folder requires owner rights on the folder being removed.
 	// #nosec G115 -- a store id crosses SQLite's signed 64-bit column; both widths hold the same bits and the value round-trips exactly
-	if s.denyWrite(out, ropDeleteFolder, hindex, folder.store, int64(mapi.EID(fid).GCValue()), mapi.FrightsOwner) {
+	targetFID := int64(mapi.EID(fid).GCValue())
+	if folder.store.IsPublic() && targetFID < int64(mapi.PublicFIDUnassignedStart) {
+		writeErr(out, ropDeleteFolder, hindex, ecAccessDenied)
 		return true
 	}
-	// #nosec G115 -- a store id crosses SQLite's signed 64-bit column; both widths hold the same bits and the value round-trips exactly
-	if err := folder.store.DeleteFolder(int64(mapi.EID(fid).GCValue())); err != nil {
+	// Deleting a folder requires owner rights on the folder being removed.
+	if s.denyWrite(out, ropDeleteFolder, hindex, folder.store, targetFID, mapi.FrightsOwner) {
+		return true
+	}
+	if err := folder.store.DeleteFolder(targetFID); err != nil {
 		writeErr(out, ropDeleteFolder, hindex, ecError)
 		return true
 	}
@@ -205,38 +222,52 @@ func (s *Session) ropDeleteFolder(p *ext.Pull, out *ext.Push, handles []uint32, 
 	return true
 }
 
-// ropMoveFolder handles RopMoveFolder ([MS-OXCFOLD] 2.2.1.3): it moves/renames a
-// folder by changing its parent and/or display name. v1 always synchronous.
-func (s *Session) ropMoveFolder(p *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
+type moveFolderReq struct {
+	dhindex uint8
+	fid     uint64
+	newName string
+}
+
+func pullMoveFolderRequest(p *ext.Pull) (moveFolderReq, bool) {
 	dhindex, e1 := p.Uint8() // DestHandleIndex (handle to the new parent folder)
-	_ /* wantAsync */, e2 := p.Uint8()
-	uv, e3 := p.Uint8() // UseUnicode
+	e2 := p.Skip(1)          // WantAsynchronous
+	uv, e3 := p.Uint8()      // UseUnicode
 	fid, e4 := p.Uint64()
 	if e1 != nil || e2 != nil || e3 != nil || e4 != nil {
-		return false
+		return moveFolderReq{}, false
 	}
 	newName, e5 := pullFolderString(p, uv)
 	if e5 != nil {
+		return moveFolderReq{}, false
+	}
+	return moveFolderReq{dhindex: dhindex, fid: fid, newName: newName}, true
+}
+
+// ropMoveFolder handles RopMoveFolder ([MS-OXCFOLD] 2.2.1.3): it moves/renames a
+// folder by changing its parent and/or display name. v1 always synchronous.
+func (s *Session) ropMoveFolder(p *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
+	req, framed := pullMoveFolderRequest(p)
+	if !framed {
 		return false
 	}
-
 	folder, ok := s.openFolder(out, ropMoveFolder, handles, hindex, hindex)
 	if !ok {
 		return true
 	}
 	// #nosec G115 -- a store id crosses SQLite's signed 64-bit column; both widths hold the same bits and the value round-trips exactly
-	movedFID := int64(mapi.EID(fid).GCValue())
-	// Moving (or renaming) a folder modifies the folder itself: it requires owner
-	// rights on the folder being moved, the same right RopDeleteFolder requires to
-	// remove one. For an owner this short-circuits.
+	movedFID := int64(mapi.EID(req.fid).GCValue())
+	if folder.store.IsPublic() && movedFID < int64(mapi.PublicFIDUnassignedStart) {
+		writeErr(out, ropMoveFolder, hindex, ecAccessDenied)
+		return true
+	}
 	if s.denyWrite(out, ropMoveFolder, hindex, folder.store, movedFID, mapi.FrightsOwner) {
 		return true
 	}
-	newParent, ok := s.moveFolderParent(out, folder, handles, hindex, dhindex)
+	newParent, ok := s.moveFolderParent(out, folder, handles, hindex, req.dhindex)
 	if !ok {
 		return true
 	}
-	if err := moveOrRename(folder.store, movedFID, newParent, newName); err != nil {
+	if err := moveOrRename(folder.store, movedFID, newParent, req.newName); err != nil {
 		writeErr(out, ropMoveFolder, hindex, folderMoveErrorCode(err))
 		return true
 	}
@@ -503,8 +534,7 @@ func (s *Session) ropHardDeleteMessages(p *ext.Pull, out *ext.Push, handles []ui
 	if !ok {
 		return true
 	}
-	// Deleting messages from the folder requires DeleteAny.
-	if s.denyWrite(out, ropHardDeleteMessages, hindex, folder.store, folder.folderID, mapi.FrightsDeleteAny) {
+	if s.denyFolderDelete(out, ropHardDeleteMessages, hindex, folder.store, folder.folderID) {
 		return true
 	}
 	// The store row is the EID's global-counter value (the same extraction
@@ -513,8 +543,8 @@ func (s *Session) ropHardDeleteMessages(p *ext.Pull, out *ext.Push, handles []ui
 	for _, eid := range mids {
 		// #nosec G115 -- a store id crosses SQLite's signed 64-bit column; both widths hold the same bits and the value round-trips exactly
 		mid := int64(mapi.EID(eid).GCValue())
-		if !inHandleFolder(folder, mid) {
-			partial = 1 // a message of another folder is left alone
+		if !inHandleFolder(folder, mid) || !s.canDeleteMessage(folder.store, folder.folderID, mid) {
+			partial = 1 // a message of another folder or lacking DeleteOwned is left alone
 			continue
 		}
 		if err := folder.store.SoftDeleteObject(mid); err != nil {

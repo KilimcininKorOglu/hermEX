@@ -91,7 +91,7 @@ func (s *Session) ropWritePerUserInformation(p *ext.Pull, out *ext.Push, handles
 	if e1 != nil || e2 != nil || e3 != nil || e4 != nil {
 		return false
 	}
-	if offset == 0 {
+	if offset == 0 && !s.publicLogonIDs[s.logonID] {
 		if err := p.Skip(16); err != nil { // ReplGuid, present only on a private logon's first chunk
 			return false
 		}

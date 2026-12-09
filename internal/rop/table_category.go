@@ -291,13 +291,14 @@ func getAnyMVCharset(bag mapi.PropertyValues, mvTag mapi.PropTag) (any, bool) {
 	return nil, false
 }
 
-func filterLeaves(r *mapi.Restriction, leaves []tableLeaf) []tableLeaf {
+func (t *tableState) filterLeaves(store *objectstore.Store, r *mapi.Restriction, leaves []tableLeaf) []tableLeaf {
 	if r == nil {
 		return leaves
 	}
+	counts := objectstore.NewCountState()
 	kept := make([]tableLeaf, 0, len(leaves))
 	for _, lf := range leaves {
-		if evalRestriction(*r, effectiveLeafBag(lf)) {
+		if t.evalRowRestriction(store, lf.base, *r, effectiveLeafBag(lf), counts) {
 			kept = append(kept, lf)
 		}
 	}
@@ -670,6 +671,9 @@ func (t *tableState) messageLeafRow(store *objectstore.Store, vr visibleRow, col
 	if err != nil {
 		return nil, err
 	}
+	if t.publicReadSet != nil {
+		applyPublicReadOverlay(&props, t.publicReadSet[mid])
+	}
 	t.applyLeafMetadata(&props, vr, mid, cols)
 	return props, nil
 }
@@ -986,10 +990,7 @@ func (s *Session) ropSetCollapseState(p *ext.Pull, out *ext.Push, handles []uint
 		}
 	}
 	ts.refreshVisibleRows()
-	target := ts.findVisibleRowByIdentity(decoded.rowID, decoded.instNum)
-	if target < 0 {
-		target = 0
-	}
+	target := max(ts.findVisibleRowByIdentity(decoded.rowID, decoded.instNum), 0)
 	ts.cursor = target
 	bkBytes := ts.storeBookmarkAt(target)
 	writeBody(out, ropSetCollapseState, hindex, func(b *ext.Push) error { return b.BinShort(bkBytes) })

@@ -16,6 +16,7 @@ type logonIdentity struct {
 	owner, user string
 	ownerName   func() string
 	locale      Locale
+	public      bool
 }
 
 // computedStoreTags are the store properties the store computes; a read that asks
@@ -115,30 +116,41 @@ func addLocale(props *mapi.PropertyValues, tags []mapi.PropTag, id *logonIdentit
 // addLogonIdentity sets the owner's and the logged-on user's address-book entry
 // ids and the owner's display name, when the logon knows them.
 func addLogonIdentity(props *mapi.PropertyValues, tags []mapi.PropTag, id *logonIdentity) {
-	if id == nil || id.owner == "" {
+	if id == nil {
 		return
 	}
 	want := func(t mapi.PropTag) bool { return len(tags) == 0 || slices.Contains(tags, t) }
-	if want(mapi.PrMailboxOwnerEntryID) {
-		props.Set(mapi.PrMailboxOwnerEntryID, nspi.MailUserEntryID(id.owner))
-	}
 	if want(mapi.PrUserEntryID) && id.user != "" {
 		props.Set(mapi.PrUserEntryID, nspi.MailUserEntryID(id.user))
 	}
-	if want(mapi.PrMailboxOwnerName) && id.ownerName != nil {
-		if name := id.ownerName(); name != "" {
-			props.Set(mapi.PrMailboxOwnerName, name)
-		}
+	if id.public || id.owner == "" {
+		return
+	}
+	addMailboxOwnerIdentity(props, want, id)
+}
+
+func addMailboxOwnerIdentity(props *mapi.PropertyValues, want func(mapi.PropTag) bool, id *logonIdentity) {
+	if want(mapi.PrMailboxOwnerEntryID) {
+		props.Set(mapi.PrMailboxOwnerEntryID, nspi.MailUserEntryID(id.owner))
+	}
+	if !want(mapi.PrMailboxOwnerName) || id.ownerName == nil {
+		return
+	}
+	if name := id.ownerName(); name != "" {
+		props.Set(mapi.PrMailboxOwnerName, name)
 	}
 }
 
-// logonIdentityFor records who a logon opened a store as. owner is the delegated
-// mailbox's address for a delegate logon and the caller's own otherwise.
+// logonIdentityFor records who a logon opened a store as.
 func (s *Session) logonIdentityFor(owner string) *logonIdentity {
 	if owner == "" {
 		owner = s.owner
 	}
 	return &logonIdentity{owner: owner, user: s.owner, ownerName: func() string { return s.displayName(owner) }, locale: s.locale}
+}
+
+func (s *Session) publicLogonIdentity() *logonIdentity {
+	return &logonIdentity{user: s.owner, locale: s.locale, public: true}
 }
 
 // displayName looks an address up in the directory's address book, as seen by

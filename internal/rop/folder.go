@@ -55,6 +55,11 @@ type tableState struct {
 	bookmarks     map[uint16]tableBookmark // named cursor positions keyed by bookmark index
 	nextBookmark  uint16
 	rights        rightsResolver // tableHierarchy: the caller's rights, for PidTagRights and PidTagAccess
+	publicReadSet map[int64]bool // tableContents on public store: per-user read MIDs
+	memberOfDL    func(memberVal, dlVal any) bool
+	logonID       uint8            // wire LogonId owning this table
+	rowCN         map[int64]uint64 // last polled change numbers for row-level diffing
+	viewIDs       []int64          // previous visible row entity IDs (MID or FID) for row-level diffing
 }
 
 // baseCount reports the immutable base row count for the table kind.
@@ -251,7 +256,7 @@ func (s *Session) ropOpenFolder(p *ext.Pull, out *ext.Push, handles []uint32, hi
 	fid := int64(mapi.EID(folderEID).GCValue())
 	exists, err := parent.store.FolderExists(fid)
 	if err != nil {
-		writeErr(out, ropOpenFolder, ohindex, ecError)
+		s.writeStoreErr(out, ropOpenFolder, ohindex, err)
 		return true
 	}
 	if !exists {
@@ -396,15 +401,18 @@ func (s *Session) ropGetContentsTable(p *ext.Pull, out *ext.Push, handles []uint
 	softDeleted := tableFlags&tableFlagSoftDeletes != 0
 	ids, err := s.contentsTableIDs(folder, softDeleted)
 	if err != nil {
-		writeErr(out, ropGetContentsTable, ohindex, ecError)
+		s.writeStoreErr(out, ropGetContentsTable, ohindex, err)
 		return true
 	}
 	t := &tableState{
-		kind:        tableContents,
-		folderID:    folder.folderID,
-		softDeleted: softDeleted,
-		notify:      tableFlags&tableFlagNoNotifications == 0,
-		messageIDs:  ids,
+		kind:          tableContents,
+		folderID:      folder.folderID,
+		softDeleted:   softDeleted,
+		notify:        tableFlags&tableFlagNoNotifications == 0,
+		messageIDs:    ids,
+		publicReadSet: s.publicReadFlagSet(folder.store),
+		memberOfDL:    s.memberOfDLFunc(),
+		logonID:       s.logonID,
 	}
 	h := s.alloc(&object{kind: kindTable, store: folder.store, table: t})
 	setHandle(handles, ohindex, h)

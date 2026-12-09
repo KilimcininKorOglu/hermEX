@@ -12,6 +12,7 @@ import (
 	"hermex/internal/mapi"
 	"hermex/internal/ndr"
 	"hermex/internal/oxmapihttp"
+	"hermex/internal/publicfolder"
 	"hermex/internal/relay"
 	"hermex/internal/rop"
 )
@@ -82,10 +83,12 @@ type emsmdbSession struct {
 // the context handle and routes the connect/disconnect opnums. Its Handle method
 // is registered on a Dispatcher.
 type EMSMDB struct {
-	accounts directory.Accounts
-	Spool    *relay.Spool    // outbound relay queue for submitted mail; nil sends local-only
-	Logger   *logging.Logger // central activity log handed to each session's ROP layer; nil disables logging
-	Router   *cluster.Router // cluster router used by RopLogon to emit ecWrongServer redirects
+	accounts      directory.Accounts
+	Spool         *relay.Spool          // outbound relay queue for submitted mail; nil sends local-only
+	Logger        *logging.Logger       // central activity log handed to each session's ROP layer; nil disables logging
+	Router        *cluster.Router       // cluster router used by RopLogon to emit ecWrongServer redirects
+	PublicFolders *publicfolder.Service // tenant-isolated public-folder service for public logons
+	Hostname      string                // server FQDN advertised in RopGetOwningServers
 
 	mu       sync.Mutex
 	sessions map[mapi.GUID]*emsmdbSession
@@ -186,16 +189,29 @@ func (e *EMSMDB) connectEx(sess *Session, stub []byte) ([]byte, uint32) {
 	cxh := e.mintHandle()
 	e.mu.Lock()
 	e.sessions[cxh.GUID] = &emsmdbSession{
-		user:    sess.User,
-		mailbox: sess.Mailbox,
-		cpid:    in.cpid,
-		rop: rop.NewSession(sess.Mailbox, e.accounts, sess.User, rop.WithSpool(e.Spool), rop.WithLogger(e.Logger),
-			rop.WithClusterRouter(e.Router),
-			rop.WithLocale(rop.Locale{CodePage: in.cpid, LCIDString: in.lcidString, LCIDSort: in.lcidSort})),
+		user:     sess.User,
+		mailbox:  sess.Mailbox,
+		cpid:     in.cpid,
+		rop:      rop.NewSession(sess.Mailbox, e.accounts, sess.User, e.sessionOptions(in)...),
 		lastSeen: time.Now(),
 	}
 	e.mu.Unlock()
 	return pushConnectExOut(cxh, sess.User, ecSuccess), 0
+}
+
+func (e *EMSMDB) sessionOptions(in *connectExIn) []rop.SessionOption {
+	opts := []rop.SessionOption{
+		rop.WithSpool(e.Spool),
+		rop.WithLogger(e.Logger),
+		rop.WithClusterRouter(e.Router),
+		rop.WithLocale(rop.Locale{CodePage: in.cpid, LCIDString: in.lcidString, LCIDSort: in.lcidSort}),
+		rop.WithPublicFolders(e.PublicFolders),
+		rop.WithHostname(e.Hostname),
+	}
+	if ar, ok := e.accounts.(directory.ArchiveResolver); ok {
+		opts = append(opts, rop.WithArchiveResolver(ar))
+	}
+	return opts
 }
 
 // disconnect handles EcDoDisconnect (opnum 1): it frees the session and returns
