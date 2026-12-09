@@ -56,3 +56,38 @@ func TestAutodiscoverJSONRefusesUnknownProtocol(t *testing.T) {
 	wantEq(t, "POST method status", resp.StatusCode, http.StatusMethodNotAllowed)
 	wantEq(t, "Allow header", resp.Header.Get("Allow"), "GET")
 }
+
+func TestAutodiscoverJSONMapiHTTP(t *testing.T) {
+	ts := newTestServer(t)
+	cases := []struct {
+		target string
+		want   string
+	}{
+		{
+			"/autodiscover/autodiscover.json/v1.0/someone@hermex.test?Protocol=MapiHttp",
+			"https://mail.hermex.test/mapi/emsmdb/?MailboxId=someone%40hermex.test",
+		},
+		{
+			"/autodiscover/autodiscover.json/v1.0/unknown-user@hermex.test?Protocol=mapihttp",
+			"https://mail.hermex.test/mapi/emsmdb/?MailboxId=unknown-user%40hermex.test",
+		},
+		{
+			"/autodiscover/autodiscover.json?Email=Someone@hermex.test&Protocol=MAPIHTTP",
+			"https://mail.hermex.test/mapi/emsmdb/?MailboxId=Someone%40hermex.test",
+		},
+		{
+			"/autodiscover/autodiscover.json?Protocol=MapiHttp",
+			"https://mail.hermex.test/mapi/emsmdb/",
+		},
+		{
+			"/autodiscover/autodiscover.json?Email=not-an-email&Protocol=MapiHttp",
+			"https://mail.hermex.test/mapi/emsmdb/",
+		},
+	}
+	for _, c := range cases {
+		status, body := adJSONGet(t, ts.URL+c.target)
+		if status != http.StatusOK || body["Protocol"] != "MapiHttp" || body["Url"] != c.want {
+			t.Fatalf("%s: status=%d body=%v want=%q", c.target, status, body, c.want)
+		}
+	}
+}

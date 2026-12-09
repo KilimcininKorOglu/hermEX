@@ -280,3 +280,31 @@ func TestAutodiscoverSOAPRequiresAuth(t *testing.T) {
 	wantEq(t, "unauth domain settings status", domResp.StatusCode, http.StatusUnauthorized)
 	wantNotContains(t, "unauth domain settings body", domOut, "Exchange.asmx")
 }
+
+func TestAutodiscoverSOAPMapiHTTPSettings(t *testing.T) {
+	ts := newTestServer(t)
+	body := userSettingsEnvelope(
+		testUser,
+		"MapiHttpEnabled",
+		"ExternalMapiHttpMailStoreUrl",
+		"InternalMapiHttpMailStoreUrl",
+		"ExternalMapiHttpAddressBookUrl",
+		"InternalMapiHttpAddressBookUrl",
+	)
+	resp, out := adSoapPost(t, ts, body, true)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", resp.StatusCode, out)
+	}
+	var env adReplyEnvelope
+	if err := xml.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatalf("parse response: %v\n%s", err, out)
+	}
+	reply := env.Body.Reply
+	wantEq(t, "MapiHttpEnabled", reply.settingValue("MapiHttpEnabled"), "true")
+	wantStore := "https://mail.hermex.test/mapi/emsmdb/?MailboxId=alice%40hermex.test"
+	wantAB := "https://mail.hermex.test/mapi/nspi/?MailboxId=alice%40hermex.test"
+	wantEq(t, "ExternalMapiHttpMailStoreUrl", reply.settingValue("ExternalMapiHttpMailStoreUrl"), wantStore)
+	wantEq(t, "InternalMapiHttpMailStoreUrl", reply.settingValue("InternalMapiHttpMailStoreUrl"), wantStore)
+	wantEq(t, "ExternalMapiHttpAddressBookUrl", reply.settingValue("ExternalMapiHttpAddressBookUrl"), wantAB)
+	wantEq(t, "InternalMapiHttpAddressBookUrl", reply.settingValue("InternalMapiHttpAddressBookUrl"), wantAB)
+}

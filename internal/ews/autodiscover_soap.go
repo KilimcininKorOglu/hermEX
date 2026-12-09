@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/xml"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"hermex/internal/logging"
@@ -202,6 +203,12 @@ func userSettingValue(name, host, user, oabURL string) (string, bool) {
 		if oabURL != "" {
 			return oabURL, true
 		}
+	case "MapiHttpEnabled":
+		return "true", true
+	case "ExternalMapiHttpMailStoreUrl", "InternalMapiHttpMailStoreUrl":
+		return "https://" + host + "/mapi/emsmdb/?MailboxId=" + url.QueryEscape(user), true
+	case "ExternalMapiHttpAddressBookUrl", "InternalMapiHttpAddressBookUrl":
+		return "https://" + host + "/mapi/nspi/?MailboxId=" + url.QueryEscape(user), true
 	case "AutoDiscoverSMTPAddress", "UserDisplayName":
 		return user, true
 	case "EwsSupportedSchemas":
