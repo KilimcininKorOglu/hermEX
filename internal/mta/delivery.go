@@ -30,6 +30,7 @@ import (
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 	"hermex/internal/observability"
+	"hermex/internal/oxcfg"
 	"hermex/internal/relay"
 	"hermex/internal/sendas"
 	"hermex/internal/smtp"
@@ -1179,7 +1180,62 @@ func sendAndRelayDLP(accounts directory.Accounts, spool *relay.Spool, from strin
 	// last, and reports rather than returns a failure, because the mail has already
 	// left and nothing here can take it back.
 	only := fileRepresentedCopy(accounts, from, res.localRaw, received)
+	recordSenderAutocomplete(accounts, from, recipients, raw)
 	return sendResult{unresolved: res.unresolved, keepOwnCopy: !only}, nil
+}
+
+func recordSenderAutocomplete(accounts directory.Accounts, from string, recipients []string, raw []byte) {
+	if accounts == nil || len(recipients) == 0 {
+		return
+	}
+	mbox, ok := accounts.Resolve(from)
+	if !ok || mbox == "" {
+		return
+	}
+	entries := buildAutocompleteFromSend(recipients, raw)
+	if len(entries) == 0 {
+		return
+	}
+	st, err := objectstore.OpenExisting(mbox)
+	if err != nil {
+		return
+	}
+	defer func() {
+		if cErr := closeMailbox(st); cErr != nil {
+			logSentCopy(from, "autocomplete-close", cErr)
+		}
+	}()
+	if err := st.RecordAutocompleteRecipients(entries); err != nil {
+		logSentCopy(from, "autocomplete-record", err)
+	}
+}
+
+func buildAutocompleteFromSend(recipients []string, raw []byte) []oxcfg.AutocompleteEntry {
+	displayByAddr := map[string]string{}
+	if msg, err := mail.ReadMessage(bytes.NewReader(raw)); err == nil {
+		hdrs := []string{"To", "Cc"}
+		for i := range hdrs {
+			if list, lErr := msg.Header.AddressList(hdrs[i]); lErr == nil {
+				for j := range list {
+					if list[j].Name != "" {
+						displayByAddr[strings.ToLower(list[j].Address)] = list[j].Name
+					}
+				}
+			}
+		}
+	}
+	out := make([]oxcfg.AutocompleteEntry, 0, len(recipients))
+	for i := range recipients {
+		addr := strings.TrimSpace(recipients[i])
+		if addr == "" {
+			continue
+		}
+		out = append(out, oxcfg.AutocompleteEntry{
+			DisplayName: displayByAddr[strings.ToLower(addr)],
+			Email:       addr,
+		})
+	}
+	return out
 }
 
 // SendRenderings is SendAndRelay for a message sent in two renderings: plain MIME

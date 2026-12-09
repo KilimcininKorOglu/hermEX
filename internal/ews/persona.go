@@ -7,6 +7,7 @@ import (
 
 	"hermex/internal/directory"
 	"hermex/internal/objectstore"
+	"hermex/internal/oxcfg"
 )
 
 // People and personas (MS-OXWSCOS) expose the address book as aggregated contact
@@ -173,7 +174,27 @@ func (s *Server) searchPeople(sess *session, query string) ([]personaOut, error)
 	for i := range ownContacts {
 		add(ownContacts[i].DisplayName, ownContacts[i].Address, ownContacts[i].OfficeLocation)
 	}
+	cached := s.searchAutocompleteContacts(sess, query, personaSearchLimit-len(personas))
+	for i := range cached {
+		add(cached[i].DisplayName, cached[i].Email, "")
+	}
 	return personas, nil
+}
+
+func (s *Server) searchAutocompleteContacts(sess *session, query string, limit int) []oxcfg.AutocompleteEntry {
+	if limit <= 0 {
+		return nil
+	}
+	st, err := objectstore.OpenExisting(sess.mailbox)
+	if err != nil {
+		return nil
+	}
+	defer closeStore(st)
+	entries, err := st.GetAutocomplete()
+	if err != nil {
+		return nil
+	}
+	return oxcfg.SearchAutocomplete(entries, query, limit)
 }
 
 // searchOwnContacts matches the query against the caller's own Contacts folder.

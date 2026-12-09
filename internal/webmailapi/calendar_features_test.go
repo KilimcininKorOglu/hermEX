@@ -14,6 +14,7 @@ import (
 	"hermex/internal/directory"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
+	"hermex/internal/oxcfg"
 	"hermex/internal/oxcmail"
 )
 
@@ -290,25 +291,86 @@ func newTestCalServer(t *testing.T, tz string) (*Server, *fakeCalSharingDir, str
 	return srv, dir, mbox, doReq
 }
 
+func assertCalendarSettingsRange(t *testing.T, doReq func(string, string, string) *httptest.ResponseRecorder, wantStart, wantEnd, wantDays int) {
+	t.Helper()
+	rec := doReq(http.MethodGet, "/api/v1/calendar/settings", "")
+	wantStatus(t, "get settings", rec, http.StatusOK)
+	var cs calendarSettingsJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &cs); err != nil {
+		t.Fatal(err)
+	}
+	if cs.WorkDayStart != wantStart || cs.WorkDayEnd != wantEnd || (wantDays > 0 && len(cs.WorkDays) != wantDays) {
+		t.Fatalf("calendar settings = %+v, want %d..%d days=%d", cs, wantStart, wantEnd, wantDays)
+	}
+}
+
 func TestCalendarSettingsSyncsWorkHoursFAIAndHydrates(t *testing.T) {
 	srv, dir, mbox, doReq := newTestCalServer(t, "Europe/Istanbul")
 	if srv == nil || dir == nil {
 		t.Fatal("nil test server")
 	}
-
 	rec := doReq(http.MethodPut, "/api/v1/calendar/settings", `{"workDayStart":8,"workDayEnd":17,"workDays":[1,2,3,4]}`)
 	wantStatus(t, "put calendar settings", rec, http.StatusOK)
 	assertFAIStoredWorkHours(t, mbox)
 	clearStoredWebmailSettings(t, mbox)
+	assertCalendarSettingsRange(t, doReq, 8, 17, 4)
+}
 
-	getRec := doReq(http.MethodGet, "/api/v1/calendar/settings", "")
-	wantStatus(t, "get hydrated settings", getRec, http.StatusOK)
-	var cs calendarSettingsJSON
-	if err := json.Unmarshal(getRec.Body.Bytes(), &cs); err != nil {
+func TestCalendarWorkHoursFAIPrecedence(t *testing.T) {
+	srv, dir, mbox, doReq := newTestCalServer(t, "Europe/Istanbul")
+	if srv == nil || dir == nil {
+		t.Fatal("nil test server")
+	}
+	wantStatus(t, "put settings", doReq(http.MethodPut, "/api/v1/calendar/settings", `{"workDayStart":8,"workDayEnd":17,"workDays":[1,2,3,4,5]}`), http.StatusOK)
+	st, err := objectstore.OpenExisting(mbox)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if cs.WorkDayStart != 8 || cs.WorkDayEnd != 17 || len(cs.WorkDays) != 4 {
-		t.Fatalf("expected hydrated settings 8..17 Mon-Thu, got %+v", cs)
+	wh := oxcfg.DefaultWorkHours()
+	wh.StartMinute, wh.EndMinute = 600, 1140
+	if err := st.SetWorkHours(wh); err != nil {
+		t.Fatal(err)
+	}
+	mustClose(t, st)
+	assertCalendarSettingsRange(t, doReq, 10, 19, 0)
+}
+
+func TestSignatureOWASyncAndAutocompleteDirectory(t *testing.T) {
+	srv, dir, mbox, doReq := newTestCalServer(t, "Europe/Istanbul")
+	if srv == nil || dir == nil {
+		t.Fatal("nil test server")
+	}
+	wantStatus(t, "post sig", doReq(http.MethodPost, "/api/v1/signatures", `{"name":"Default","body":"<p>Webmail</p>","is_html":true}`), http.StatusOK)
+	st, err := objectstore.OpenExisting(mbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetOWASignature(oxcfg.OWASignature{HTML: "<p>Updated OWA</p>", AutoAddOnNew: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordAutocompleteRecipients([]oxcfg.AutocompleteEntry{{DisplayName: "Ext Contact", Email: "ext@partner.example"}}); err != nil {
+		t.Fatal(err)
+	}
+	mustClose(t, st)
+
+	assertWebmailSigAndDir(t, doReq)
+}
+
+func assertWebmailSigAndDir(t *testing.T, doReq func(string, string, string) *httptest.ResponseRecorder) {
+	t.Helper()
+	sigRec := doReq(http.MethodGet, "/api/v1/signature", "")
+	wantStatus(t, "get signature", sigRec, http.StatusOK)
+	var sigPayload map[string]string
+	if err := json.Unmarshal(sigRec.Body.Bytes(), &sigPayload); err != nil {
+		t.Fatal(err)
+	}
+	if sigPayload["signature"] != "<p>Updated OWA</p>" {
+		t.Fatalf("expected OWA FAI signature in response, got %+v", sigPayload)
+	}
+	dirRec := doReq(http.MethodGet, "/api/v1/directory?q=ext", "")
+	wantStatus(t, "get directory", dirRec, http.StatusOK)
+	if !strings.Contains(dirRec.Body.String(), "ext@partner.example") {
+		t.Fatalf("expected Autocomplete entry in /api/v1/directory, got %s", dirRec.Body.String())
 	}
 }
 

@@ -1,11 +1,17 @@
 package ews
 
 import (
+	"encoding/base64"
 	"encoding/xml"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"hermex/internal/objectstore"
+	"hermex/internal/oxcfg"
 )
 
 // --- parse helpers for the GetUserConfiguration response ---
@@ -247,5 +253,81 @@ func TestUserConfigForeignMailboxDenied(t *testing.T) {
 	wantEq(t, "foreign GetUserConfiguration status", resp.StatusCode, http.StatusOK)
 	if !strings.Contains(gresp, "ErrorAccessDenied") {
 		t.Fatalf("foreign-mailbox config: want ErrorAccessDenied, got %s", gresp)
+	}
+}
+
+func TestUserConfigUnifiesWorkHoursAndOWAFai(t *testing.T) {
+	ts, dir := seededEWS(t)
+	wh := oxcfg.DefaultWorkHours()
+	wh.StartMinute, wh.EndMinute = 600, 1140
+	wh.WorkDays = []time.Weekday{time.Monday, time.Tuesday}
+	whXML, err := wh.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	createWH := createUCBody("CreateUserConfiguration", "WorkHours", "calendar", "", base64.StdEncoding.EncodeToString(whXML), "")
+	mustCreateConfigSuccess(t, ts, "WorkHours", createWH)
+
+	createOWA := createUCBody("CreateUserConfiguration", "OWA.UserOptions", "root",
+		dictEntryXML("String", "autoaddsignature", "Boolean", "True")+
+			dictEntryXML("String", "signaturehtml", "String", "&lt;p&gt;From EWS&lt;/p&gt;"),
+		"", "")
+	mustCreateConfigSuccess(t, ts, "OWA.UserOptions", createOWA)
+	assertUnifiedFAIFromStore(t, dir)
+}
+
+func mustCreateConfigSuccess(t *testing.T, ts *httptest.Server, label, req string) {
+	t.Helper()
+	resp, body := soapPost(t, ts, wrapRequest(req), true)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `ResponseClass="Success"`) {
+		t.Fatalf("EWS CreateUserConfiguration %s failed: %s", label, body)
+	}
+}
+
+func assertUnifiedFAIFromStore(t *testing.T, dir string) {
+	t.Helper()
+	st, err := objectstore.OpenExisting(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertStoreWorkHours(t, st, 600, 1140)
+	assertStoreOWASig(t, st, "<p>From EWS</p>")
+	if cErr := st.Close(); cErr != nil {
+		t.Fatal(cErr)
+	}
+}
+
+func assertStoreWorkHours(t *testing.T, st *objectstore.Store, wantStart, wantEnd int) {
+	t.Helper()
+	gotWH, okWH, err := st.GetWorkHours()
+	if err != nil || !okWH || gotWH.StartMinute != wantStart || gotWH.EndMinute != wantEnd {
+		t.Fatalf("GetWorkHours after EWS write = (%+v, %v, %v)", gotWH, okWH, err)
+	}
+}
+
+func assertStoreOWASig(t *testing.T, st *objectstore.Store, wantHTML string) {
+	t.Helper()
+	owaSig, okOWA, owaErr := st.GetOWASignature()
+	if owaErr != nil || !okOWA || owaSig.HTML != wantHTML || !owaSig.AutoAddOnNew {
+		t.Fatalf("GetOWASignature = (%+v, %v, %v)", owaSig, okOWA, owaErr)
+	}
+}
+
+func TestFindPeopleIncludesAutocompleteFAI(t *testing.T) {
+	ts, dir := seededEWS(t)
+	st, err := objectstore.OpenExisting(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordAutocompleteRecipients([]oxcfg.AutocompleteEntry{{DisplayName: "Cached Peer", Email: "peer@external.example"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := `<FindPeople xmlns="` + nsMessages + `" xmlns:t="` + nsTypes + `"><QueryString>peer</QueryString></FindPeople>`
+	resp, body := soapPost(t, ts, wrapRequest(req), true)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "peer@external.example") || !strings.Contains(body, "Cached Peer") {
+		t.Fatalf("FindPeople missing Autocomplete FAI entry (%d): %s", resp.StatusCode, body)
 	}
 }

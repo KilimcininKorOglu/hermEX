@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"hermex/internal/directory"
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
+	"hermex/internal/oxcfg"
 )
 
 // handleDirectory backs the GAL address-book autocomplete: it searches the
@@ -26,10 +28,8 @@ func (s *Server) handleDirectory(w http.ResponseWriter, r *http.Request) {
 		limit = n
 	}
 	entries := []map[string]any{}
-	// An empty query lists the whole directory (SearchGAL("") matches every
-	// address), so the contacts page can show the GAL, not only a live search.
+	seen := map[string]bool{}
 	if gal, ok := s.auth.(directory.GAL); ok {
-		// Withhold the addresses the operator hid from the address book.
 		res, err := gal.SearchGAL(c.Email, q, limit, directory.HideFromGAL)
 		if err != nil {
 			logError("gal-search", err, logging.Fields{"user": c.Email})
@@ -41,11 +41,57 @@ func (s *Server) handleDirectory(w http.ResponseWriter, r *http.Request) {
 			if e.OfficeLocation != "" {
 				row["office"] = e.OfficeLocation
 			}
+			seen[strings.ToLower(strings.TrimSpace(e.Address))] = true
 			entries = append(entries, row)
 		}
 	}
+	entries = s.appendAutocompleteEntries(c.Email, q, limit, seen, entries)
 	// Return under several keys so the SPA's expected field matches regardless.
 	writeJSON(w, http.StatusOK, map[string]any{"entries": entries, "contacts": entries, "results": entries})
+}
+
+func (s *Server) appendAutocompleteEntries(email, query string, limit int, seen map[string]bool, entries []map[string]any) []map[string]any {
+	if len(entries) >= limit || s.accounts == nil {
+		return entries
+	}
+	mbox, ok := s.accounts.Resolve(email)
+	if !ok || mbox == "" {
+		return entries
+	}
+	st, err := objectstore.OpenExisting(mbox)
+	if err != nil {
+		return entries
+	}
+	defer closeStore(st)
+	ac, err := st.GetAutocomplete()
+	if err != nil {
+		return entries
+	}
+	matches := oxcfg.SearchAutocomplete(ac, query, limit)
+	for i := range matches {
+		row, emailKey, ok := autocompleteDirectoryRow(matches[i], seen)
+		if !ok {
+			continue
+		}
+		seen[emailKey] = true
+		entries = append(entries, row)
+		if len(entries) >= limit {
+			break
+		}
+	}
+	return entries
+}
+
+func autocompleteDirectoryRow(m oxcfg.AutocompleteEntry, seen map[string]bool) (map[string]any, string, bool) {
+	key := strings.ToLower(strings.TrimSpace(m.Email))
+	if key == "" || seen[key] {
+		return nil, "", false
+	}
+	name := m.DisplayName
+	if name == "" {
+		name = m.Email
+	}
+	return map[string]any{"name": name, "email": m.Email, "display_name": name}, key, true
 }
 
 // handleCreateFolder makes a new top-level user folder.

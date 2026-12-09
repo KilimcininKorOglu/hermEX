@@ -482,9 +482,7 @@ func validResolution(n int) bool {
 func (s *Server) handleGetCalendarSettings(w http.ResponseWriter, r *http.Request) {
 	s.withSettings(w, r, func(st *objectstore.Store, m map[string]json.RawMessage) (any, bool) {
 		cs := readCalendarSettings(m)
-		if _, hasExplicit := m["webmailCalendarSettings"]; !hasExplicit {
-			hydrateCalendarSettingsFromFAI(st, &cs)
-		}
+		hydrateCalendarSettingsFromFAI(st, &cs)
 		return cs, false
 	})
 }
@@ -743,12 +741,51 @@ func readSigs(m map[string]json.RawMessage) ([]webmailSig, error) {
 	return sigs, err
 }
 
+func hydrateSigsFromOWAFAI(st *objectstore.Store, sigs []webmailSig) []webmailSig {
+	if st == nil {
+		return sigs
+	}
+	owaSig, ok, err := st.GetOWASignature()
+	if err != nil || !ok || (owaSig.HTML == "" && owaSig.Text == "") {
+		return sigs
+	}
+	body, isHTML := owaSig.HTML, owaSig.HTML != ""
+	if body == "" {
+		body = owaSig.Text
+	}
+	if len(sigs) == 0 {
+		return []webmailSig{{ID: "owa-default", Name: "Default", HTML: body, IsHTML: isHTML}}
+	}
+	out := append([]webmailSig(nil), sigs...)
+	out[0].HTML, out[0].IsHTML = body, isHTML
+	return out
+}
+
+func syncOWASignatureFAI(st *objectstore.Store, sigs []webmailSig) {
+	if st == nil {
+		return
+	}
+	var next oxcfg.OWASignature
+	if len(sigs) > 0 {
+		if sigs[0].IsHTML {
+			next.HTML = sigs[0].HTML
+		} else {
+			next.Text = sigs[0].HTML
+		}
+		next.AutoAddOnNew = sigs[0].HTML != ""
+	}
+	if err := st.SetOWASignature(next); err != nil {
+		logError("owa-signature-fai-write", err, nil)
+	}
+}
+
 func (s *Server) handleGetSignatures(w http.ResponseWriter, r *http.Request) {
-	s.withSettings(w, r, func(_ *objectstore.Store, m map[string]json.RawMessage) (any, bool) {
+	s.withSettings(w, r, func(st *objectstore.Store, m map[string]json.RawMessage) (any, bool) {
 		sigs, err := readSigs(m)
 		if err != nil {
 			return settingsUnreadable(err), false
 		}
+		sigs = hydrateSigsFromOWAFAI(st, sigs)
 		out := make([]signatureJSON, 0, len(sigs))
 		for i, sig := range sigs {
 			out = append(out, signatureJSON{Name: sig.Name, Body: sig.HTML, IsHTML: sig.IsHTML, Ord: i})
@@ -758,11 +795,12 @@ func (s *Server) handleGetSignatures(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetSignature(w http.ResponseWriter, r *http.Request) {
-	s.withSettings(w, r, func(_ *objectstore.Store, m map[string]json.RawMessage) (any, bool) {
+	s.withSettings(w, r, func(st *objectstore.Store, m map[string]json.RawMessage) (any, bool) {
 		sigs, err := readSigs(m)
 		if err != nil {
 			return settingsUnreadable(err), false
 		}
+		sigs = hydrateSigsFromOWAFAI(st, sigs)
 		body := ""
 		if len(sigs) > 0 {
 			body = sigs[0].HTML
@@ -777,7 +815,7 @@ func (s *Server) handlePostSignature(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
 		return
 	}
-	s.withSettings(w, r, func(_ *objectstore.Store, m map[string]json.RawMessage) (any, bool) {
+	s.withSettings(w, r, func(st *objectstore.Store, m map[string]json.RawMessage) (any, bool) {
 		sigs, err := readSigs(m)
 		if err != nil {
 			return settingsUnreadable(err), false
@@ -796,13 +834,14 @@ func (s *Server) handlePostSignature(w http.ResponseWriter, r *http.Request) {
 		if err := putSetting(m, "signatures", sigs); err != nil {
 			return settingsUnsaved(err), false
 		}
+		syncOWASignatureFAI(st, sigs)
 		return map[string]any{"signature": in}, true
 	})
 }
 
 func (s *Server) handleDeleteSignature(w http.ResponseWriter, r *http.Request) {
 	name := r.URL.Query().Get("name")
-	s.withSettings(w, r, func(_ *objectstore.Store, m map[string]json.RawMessage) (any, bool) {
+	s.withSettings(w, r, func(st *objectstore.Store, m map[string]json.RawMessage) (any, bool) {
 		sigs, err := readSigs(m)
 		if err != nil {
 			return settingsUnreadable(err), false
@@ -816,6 +855,7 @@ func (s *Server) handleDeleteSignature(w http.ResponseWriter, r *http.Request) {
 		if err := putSetting(m, "signatures", kept); err != nil {
 			return settingsUnsaved(err), false
 		}
+		syncOWASignatureFAI(st, kept)
 		return map[string]bool{"ok": true}, true
 	})
 }

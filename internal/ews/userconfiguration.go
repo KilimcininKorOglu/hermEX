@@ -3,13 +3,16 @@ package ews
 import (
 	// #nosec G501 -- MD5 derives an opaque wire id for a config with no backing message; it authenticates nothing
 	"crypto/md5"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/xml"
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"hermex/internal/objectstore"
+	"hermex/internal/oxcfg"
 	"hermex/internal/oxews"
 )
 
@@ -160,23 +163,21 @@ func (s *Server) handleGetUserConfiguration(w http.ResponseWriter, inner []byte,
 		return
 	}
 	defer closeStore(st)
-	recs, err := st.GetUserConfigs()
+	rec, found, err := loadUnifiedUserConfig(st, fid, req.Name.Name)
 	if err != nil {
 		s.soapFault(w, "ErrorInternalServerError", "an internal error occurred", err)
 		return
 	}
-	idx := indexUserConfig(recs, fid, req.Name.Name)
-	if idx < 0 {
+	if !found {
 		writeResponse(w, getUserConfigResponse{Messages: []getUserConfigMessage{{ResponseClass: "Error", ResponseCode: "ErrorItemNotFound"}}})
 		return
 	}
-	cfg := buildConfigOut(recs[idx], req.Name, req.Properties)
+	cfg := buildConfigOut(rec, req.Name, req.Properties)
 	writeResponse(w, getUserConfigResponse{Messages: []getUserConfigMessage{{ResponseClass: "Success", ResponseCode: "NoError", Config: cfg}}})
 }
 
 // handleCreateUserConfiguration answers CreateUserConfiguration: it stores the new
-// config, replacing any existing config of the same name in the folder (Exchange
-// errors on a duplicate; hermEX accepts the re-create as an upsert).
+// config as a mailbox FAI message, removing any legacy PrUserConfigurations copy.
 func (s *Server) handleCreateUserConfiguration(w http.ResponseWriter, inner []byte, sess *session) {
 	var req createUserConfigRequest
 	if err := xml.Unmarshal(inner, &req); err != nil {
@@ -188,32 +189,27 @@ func (s *Server) handleCreateUserConfiguration(w http.ResponseWriter, inner []by
 		writeResponse(w, createUserConfigResponse{Messages: []ucActionMessage{{ResponseClass: "Error", ResponseCode: code}}})
 		return
 	}
+	faiCfg, err := faiConfigFromRequest(req.Config)
+	if err != nil {
+		s.soapFault(w, "ErrorInvalidRequest", "CreateUserConfiguration: invalid encoding", err)
+		return
+	}
 	st, err := objectstore.OpenExisting(sess.mailbox)
 	if err != nil {
 		s.soapFault(w, "ErrorInternalServerError", "an internal error occurred", err)
 		return
 	}
 	defer closeStore(st)
-	rec := configFromRequest(fid, req.Config)
-	err = st.UpdateUserConfigs(func(recs []objectstore.UserConfig) ([]objectstore.UserConfig, bool, error) {
-		if idx := indexUserConfig(recs, fid, rec.Name); idx >= 0 {
-			recs[idx] = rec
-		} else {
-			recs = append(recs, rec)
-		}
-		return recs, true, nil
-	})
-	if err != nil {
+	if err := st.PutFAIConfig(fid, faiClassName(req.Config.Name.Name), faiCfg); err != nil {
 		s.soapFault(w, "ErrorInternalServerError", "an internal error occurred", err)
 		return
 	}
+	dropLegacyUserConfig(st, fid, req.Config.Name.Name)
 	writeResponse(w, createUserConfigResponse{Messages: []ucActionMessage{{ResponseClass: "Success", ResponseCode: "NoError"}}})
 }
 
 // handleUpdateUserConfiguration answers UpdateUserConfiguration: it replaces an
-// existing config's content with the request's. A config that does not exist is
-// ErrorItemNotFound. The EWS Managed API round-trips the whole object, so the
-// provided sections replace the stored ones wholesale.
+// existing config's content in FAI storage, reporting ErrorItemNotFound when absent.
 func (s *Server) handleUpdateUserConfiguration(w http.ResponseWriter, inner []byte, sess *session) {
 	var req updateUserConfigRequest
 	if err := xml.Unmarshal(inner, &req); err != nil {
@@ -225,33 +221,29 @@ func (s *Server) handleUpdateUserConfiguration(w http.ResponseWriter, inner []by
 		writeResponse(w, updateUserConfigResponse{Messages: []ucActionMessage{{ResponseClass: "Error", ResponseCode: code}}})
 		return
 	}
+	faiCfg, err := faiConfigFromRequest(req.Config)
+	if err != nil {
+		s.soapFault(w, "ErrorInvalidRequest", "UpdateUserConfiguration: invalid encoding", err)
+		return
+	}
 	st, err := objectstore.OpenExisting(sess.mailbox)
 	if err != nil {
 		s.soapFault(w, "ErrorInternalServerError", "an internal error occurred", err)
 		return
 	}
 	defer closeStore(st)
-	err = st.UpdateUserConfigs(func(recs []objectstore.UserConfig) ([]objectstore.UserConfig, bool, error) {
-		idx := indexUserConfig(recs, fid, req.Config.Name.Name)
-		if idx < 0 {
-			return nil, false, errUserConfigMissing
-		}
-		recs[idx] = configFromRequest(fid, req.Config)
-		return recs, true, nil
-	})
-	if errors.Is(err, errUserConfigMissing) {
-		writeResponse(w, updateUserConfigResponse{Messages: []ucActionMessage{{ResponseClass: "Error", ResponseCode: "ErrorItemNotFound"}}})
+	if ok, uErr := updateUnifiedUserConfig(st, fid, req.Config.Name.Name, faiCfg); uErr != nil {
+		s.soapFault(w, "ErrorInternalServerError", "an internal error occurred", uErr)
 		return
-	}
-	if err != nil {
-		s.soapFault(w, "ErrorInternalServerError", "an internal error occurred", err)
+	} else if !ok {
+		writeResponse(w, updateUserConfigResponse{Messages: []ucActionMessage{{ResponseClass: "Error", ResponseCode: "ErrorItemNotFound"}}})
 		return
 	}
 	writeResponse(w, updateUserConfigResponse{Messages: []ucActionMessage{{ResponseClass: "Success", ResponseCode: "NoError"}}})
 }
 
 // handleDeleteUserConfiguration answers DeleteUserConfiguration: it removes the
-// named config. A config that does not exist is ErrorItemNotFound.
+// named config from both FAI and legacy storage, reporting ErrorItemNotFound if missing.
 func (s *Server) handleDeleteUserConfiguration(w http.ResponseWriter, inner []byte, sess *session) {
 	var req deleteUserConfigRequest
 	if err := xml.Unmarshal(inner, &req); err != nil {
@@ -269,22 +261,145 @@ func (s *Server) handleDeleteUserConfiguration(w http.ResponseWriter, inner []by
 		return
 	}
 	defer closeStore(st)
-	err = st.UpdateUserConfigs(func(recs []objectstore.UserConfig) ([]objectstore.UserConfig, bool, error) {
-		idx := indexUserConfig(recs, fid, req.Name.Name)
-		if idx < 0 {
-			return nil, false, errUserConfigMissing
-		}
-		return append(recs[:idx], recs[idx+1:]...), true, nil
-	})
-	if errors.Is(err, errUserConfigMissing) {
-		writeResponse(w, deleteUserConfigResponse{Messages: []ucActionMessage{{ResponseClass: "Error", ResponseCode: "ErrorItemNotFound"}}})
-		return
-	}
+	deleted, err := deleteUnifiedUserConfig(st, fid, req.Name.Name)
 	if err != nil {
 		s.soapFault(w, "ErrorInternalServerError", "an internal error occurred", err)
 		return
 	}
+	if !deleted {
+		writeResponse(w, deleteUserConfigResponse{Messages: []ucActionMessage{{ResponseClass: "Error", ResponseCode: "ErrorItemNotFound"}}})
+		return
+	}
 	writeResponse(w, deleteUserConfigResponse{Messages: []ucActionMessage{{ResponseClass: "Success", ResponseCode: "NoError"}}})
+}
+
+func faiClassName(name string) string {
+	if strings.HasPrefix(name, "IPM.Configuration.") {
+		return name
+	}
+	return "IPM.Configuration." + name
+}
+
+func faiConfigFromRequest(in ucConfigIn) (objectstore.FAIConfig, error) {
+	var cfg objectstore.FAIConfig
+	if len(in.Dictionary) > 0 {
+		rawDict, err := oxcfg.EncodeRoamingDictionary(toRoamingDict(in.Dictionary))
+		if err != nil {
+			return objectstore.FAIConfig{}, err
+		}
+		cfg.HasDict, cfg.DictRaw = true, rawDict
+	}
+	if in.XMLData != "" {
+		b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(in.XMLData))
+		if err != nil {
+			return objectstore.FAIConfig{}, err
+		}
+		cfg.HasXML, cfg.XMLRaw = true, b
+	}
+	if in.BinaryData != "" {
+		b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(in.BinaryData))
+		if err != nil {
+			return objectstore.FAIConfig{}, err
+		}
+		cfg.HasBinary, cfg.BinaryRaw = true, b
+	}
+	return cfg, nil
+}
+
+func loadUnifiedUserConfig(st *objectstore.Store, fid int64, name string) (objectstore.UserConfig, bool, error) {
+	faiCfg, found, err := st.GetFAIConfig(fid, faiClassName(name))
+	if err != nil {
+		return objectstore.UserConfig{}, false, err
+	}
+	if found {
+		rec := objectstore.UserConfig{FID: fid, Name: name}
+		if faiCfg.HasDict && len(faiCfg.DictRaw) > 0 {
+			dict, dErr := oxcfg.DecodeRoamingDictionary(faiCfg.DictRaw)
+			if dErr != nil {
+				return objectstore.UserConfig{}, false, dErr
+			}
+			rec.Dict = roamingDictToStorage(dict)
+		}
+		if len(faiCfg.XMLRaw) > 0 {
+			rec.XMLData = base64.StdEncoding.EncodeToString(faiCfg.XMLRaw)
+		}
+		if len(faiCfg.BinaryRaw) > 0 {
+			rec.BinData = base64.StdEncoding.EncodeToString(faiCfg.BinaryRaw)
+		}
+		return rec, true, nil
+	}
+	recs, err := st.GetUserConfigs()
+	if err != nil {
+		return objectstore.UserConfig{}, false, err
+	}
+	if idx := indexUserConfig(recs, fid, name); idx >= 0 {
+		return recs[idx], true, nil
+	}
+	return objectstore.UserConfig{}, false, nil
+}
+
+func updateUnifiedUserConfig(st *objectstore.Store, fid int64, name string, faiCfg objectstore.FAIConfig) (bool, error) {
+	class := faiClassName(name)
+	existingFAI, foundFAI, err := st.GetFAIConfig(fid, class)
+	if err != nil {
+		return false, err
+	}
+	foundLegacy := dropLegacyUserConfig(st, fid, name)
+	if !foundFAI && !foundLegacy && len(existingFAI.DictRaw) == 0 {
+		return false, nil
+	}
+	if err := st.PutFAIConfig(fid, class, faiCfg); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func deleteUnifiedUserConfig(st *objectstore.Store, fid int64, name string) (bool, error) {
+	faiDeleted, err := st.DeleteFAIConfig(fid, faiClassName(name))
+	if err != nil {
+		return false, err
+	}
+	legacyDeleted := dropLegacyUserConfig(st, fid, name)
+	return faiDeleted || legacyDeleted, nil
+}
+
+func dropLegacyUserConfig(st *objectstore.Store, fid int64, name string) bool {
+	removed := false
+	err := st.UpdateUserConfigs(func(recs []objectstore.UserConfig) ([]objectstore.UserConfig, bool, error) {
+		idx := indexUserConfig(recs, fid, name)
+		if idx < 0 {
+			return nil, false, errUserConfigMissing
+		}
+		removed = true
+		return append(recs[:idx], recs[idx+1:]...), true, nil
+	})
+	return removed && err == nil
+}
+
+func toRoamingDict(entries []ucDictEntry) []oxcfg.RoamingDictEntry {
+	out := make([]oxcfg.RoamingDictEntry, len(entries))
+	for i := range entries {
+		out[i] = oxcfg.RoamingDictEntry{
+			KeyType:   entries[i].Key.Type,
+			KeyValues: entries[i].Key.Values,
+			ValType:   entries[i].Value.Type,
+			ValValues: entries[i].Value.Values,
+		}
+	}
+	return out
+}
+
+func roamingDictToStorage(entries []oxcfg.RoamingDictEntry) []objectstore.UserConfigEntry {
+	out := make([]objectstore.UserConfigEntry, len(entries))
+	for i := range entries {
+		out[i] = objectstore.UserConfigEntry{
+			KeyType:   entries[i].KeyType,
+			KeyValues: entries[i].KeyValues,
+			ValType:   entries[i].ValType,
+			ValValues: entries[i].ValValues,
+		}
+	}
+	return out
 }
 
 // resolveConfigFolder resolves the folder a UserConfigurationName points at to a
@@ -318,35 +433,6 @@ func indexUserConfig(recs []objectstore.UserConfig, fid int64, name string) int 
 		}
 	}
 	return -1
-}
-
-// configFromRequest maps a parsed UserConfiguration request body to its stored
-// form, keeping the XML/binary base64 text verbatim.
-func configFromRequest(fid int64, in ucConfigIn) objectstore.UserConfig {
-	return objectstore.UserConfig{
-		FID:     fid,
-		Name:    in.Name.Name,
-		Dict:    toStorageDict(in.Dictionary),
-		XMLData: in.XMLData,
-		BinData: in.BinaryData,
-	}
-}
-
-// toStorageDict maps wire dictionary entries to their stored form.
-func toStorageDict(entries []ucDictEntry) []objectstore.UserConfigEntry {
-	if len(entries) == 0 {
-		return nil
-	}
-	out := make([]objectstore.UserConfigEntry, len(entries))
-	for i, e := range entries {
-		out[i] = objectstore.UserConfigEntry{
-			KeyType:   e.Key.Type,
-			KeyValues: e.Key.Values,
-			ValType:   e.Value.Type,
-			ValValues: e.Value.Values,
-		}
-	}
-	return out
 }
 
 // toWireDict maps stored dictionary entries back to their wire form.
