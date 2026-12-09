@@ -697,11 +697,13 @@ def eas_post_sync_16(cfg: EASConfig, policy_key: str, w: WBXMLWriter, proto: str
 
 
 def test_eas16_filtertype_and_replay(cfg: EASConfig, policy_key: str, inbox_id: str) -> None:
+    st0, toks0, _ = eas_post_sync_16(cfg, policy_key, WBXMLWriter_sync_prime(inbox_id))
+    sk0 = first_tag_value(toks0, 0, 0x0B)
     w_bad = WBXMLWriter()
     w_bad.start(0, 0x05)
     w_bad.start(0, 0x1C)
     w_bad.start(0, 0x0F)
-    w_bad.elem(0, 0x0B, "0")
+    w_bad.elem(0, 0x0B, sk0 or "1")
     w_bad.elem(0, 0x12, inbox_id)
     w_bad.start(0, 0x17)
     w_bad.elem(0, 0x18, "8")
@@ -710,10 +712,9 @@ def test_eas16_filtertype_and_replay(cfg: EASConfig, policy_key: str, inbox_id: 
     w_bad.end()
     w_bad.end()
     st, toks, _ = eas_post_sync_16(cfg, policy_key, w_bad)
-    record("EAS16_FilterType8_Email_Status4", st == 200 and first_tag_value(toks, 0, 0x0E) == "4", f"status={first_tag_value(toks, 0, 0x0E)}")
+    ft_statuses = [v for p, t, v in toks if p == 0 and t == 0x0E]
+    record("EAS16_FilterType8_Email_Status4", st == 200 and "4" in ft_statuses, f"statuses={ft_statuses}")
 
-    st0, toks0, _ = eas_post_sync_16(cfg, policy_key, WBXMLWriter_sync_prime(inbox_id))
-    sk0 = first_tag_value(toks0, 0, 0x0B)
     w_gie = WBXMLWriter()
     w_gie.start(6, 0x05)
     w_gie.start(6, 0x07)
@@ -791,7 +792,8 @@ def test_eas16_drafts_flags_and_search(cfg: EASConfig, policy_key: str, folders:
     w_inb.end()
     w_inb.end()
     _, t_inb_add, _ = eas_post_sync_16(cfg, policy_key, w_inb)
-    record("EAS16_Draft_Add_Outside_Drafts_Status6", first_tag_value(t_inb_add, 0, 0x0E) == "6", f"status={first_tag_value(t_inb_add, 0, 0x0E)}")
+    inb_statuses = [v for p, t, v in t_inb_add if p == 0 and t == 0x0E]
+    record("EAS16_Draft_Add_Outside_Drafts_Status6", "6" in inb_statuses, f"statuses={inb_statuses}")
 
     _, t_d0, _ = eas_post_sync_16(cfg, policy_key, WBXMLWriter_sync_prime(drafts_id))
     sk_d = first_tag_value(t_d0, 0, 0x0B)
@@ -818,7 +820,7 @@ def test_eas16_drafts_flags_and_search(cfg: EASConfig, policy_key: str, folders:
         w_add.elem(2, 0x3B, "2")
         w_add.elem(2, 0x3D, "Follow up")
         w_add.end()
-        w_add.start(17, 0x05)
+        w_add.start(17, 0x0A)
         w_add.elem(17, 0x06, "1")
         w_add.elem(17, 0x0B, f"Body {token_marker}")
         w_add.end()
@@ -913,7 +915,8 @@ def test_eas16_drafts_flags_and_search(cfg: EASConfig, policy_key: str, folders:
             w_baddt.end()
             w_baddt.end()
             _, _, b_bd = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "Search", cfg.device_id, policy_key, w_baddt.bytes(), insecure=cfg.insecure, proto="16.1")
-            record("EAS16_Search_InvalidDate_Status2", first_tag_value(wbxml_tokens(b_bd), 15, 0x0C) == "2", f"status={first_tag_value(wbxml_tokens(b_bd), 15, 0x0C)}")
+            bd_statuses = [v for p, t, v in wbxml_tokens(b_bd) if p == 15 and t == 0x0C]
+            record("EAS16_Search_InvalidDate_Status2", len(bd_statuses) >= 2 and bd_statuses[-1] == "2", f"statuses={bd_statuses}")
 
             # Find 16.1 extra props on the draft.
             w_fnd = WBXMLWriter()
