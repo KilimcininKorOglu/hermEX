@@ -1382,7 +1382,7 @@ def _verify_mrm_autodiscover_ews(
 
     st_ci, b_ci = ews_post(
         '<m:CreateItem MessageDisposition="SaveOnly">'
-        '<m:SavedItemFolderId><t:DistinguishedFolderId Id="inbox"/></m:SavedItemFolderId>'
+        '<m:SavedItemFolderId><t:DistinguishedFolderId Id="drafts"/></m:SavedItemFolderId>'
         '<m:Items><t:Message><t:Subject>E2E ArchiveItem Msg</t:Subject><t:Body BodyType="Text">Body</t:Body></t:Message></m:Items>'
         '</m:CreateItem>'
     )
@@ -2181,6 +2181,88 @@ def verify_av_quarantine_portal_and_phishing_e2e(
             mcp_tool_json(cfg, token, sid, 279, "delete_user", {"email": em, "delete_files": True})
 
 
+def verify_mcp_delegate_settings_and_photo(
+    cfg: AdminMCPConfig, hdrs: dict[str, str], token: str, sid: str, dom_name: str,
+) -> None:
+    if not dom_name:
+        return
+    tag = uuid.uuid4().hex[:8]
+    owner_em = f"e2e_del_own_{tag}@{dom_name}"
+    grantee_em = f"e2e_del_gr_{tag}@{dom_name}"
+    temp_pass = f"Del#Pass!{tag}1"
+    created: list[str] = []
+    png_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    try:
+        for em, disp in ((owner_em, "E2E Del Owner"), (grantee_em, "E2E Del Grantee")):
+            ok_u, _ = mcp_tool_json(
+                cfg, token, sid, 281, "create_user",
+                {"email": em, "password": temp_pass, "displayname": disp, "status": 0},
+            )
+            if ok_u:
+                created.append(em)
+        if len(created) < 2:
+            record("MCP_DelegateSettings_UserProvision", False, f"created={created}")
+            return
+
+        ok_sd, _ = mcp_tool_json(cfg, token, sid, 282, "set_delegates", {"email": owner_em, "values": [grantee_em]})
+        ok_sa, _ = mcp_tool_json(
+            cfg, token, sid, 283, "set_delegate_access",
+            {"email": owner_em, "grantee": grantee_em, "access": "read"},
+        )
+        ok_ds, _ = mcp_tool_json(
+            cfg, token, sid, 284, "set_delegate_settings",
+            {
+                "email": owner_em,
+                "deliver_meeting_requests": "DelegatesOnly",
+                "grantee": grantee_em,
+                "receive_copies_of_meeting_messages": True,
+                "view_private_items": True,
+            },
+        )
+        ok_ld, ld_obj = mcp_tool_json(cfg, token, sid, 285, "list_delegates", {"email": owner_em})
+        dels = list((ld_obj or {}).get("delegates") or []) if isinstance(ld_obj, dict) else []
+        flags_map = dict((ld_obj or {}).get("flags") or {}) if isinstance(ld_obj, dict) else {}
+        match_row = dict(flags_map.get(grantee_em.lower()) or flags_map.get(grantee_em) or {})
+        has_delegate = any(
+            (str(d.get("grantee", "")) if isinstance(d, dict) else str(d)).lower() == grantee_em.lower()
+            for d in dels
+        )
+        ok_flags = (
+            ok_sd
+            and ok_sa
+            and ok_ds
+            and ok_ld
+            and has_delegate
+            and isinstance(ld_obj, dict)
+            and ld_obj.get("deliver_meeting_requests") == "DelegatesOnly"
+            and bool(match_row.get("receive_copies_of_meeting_messages"))
+            and bool(match_row.get("view_private_items"))
+        )
+        record("MCP_DelegateSettings_Flags_And_List", ok_flags, f"scope={isinstance(ld_obj, dict) and ld_obj.get('deliver_meeting_requests')}")
+
+        ok_sp, _ = mcp_tool_json(cfg, token, sid, 286, "set_user_photo", {"email": owner_em, "content_base64": png_b64})
+        svg_b64 = base64.b64encode(b"<svg><script>alert(1)</script></svg>").decode("ascii")
+        ok_bad, _ = mcp_tool_json(cfg, token, sid, 287, "set_user_photo", {"email": owner_em, "content_base64": svg_b64})
+        photo_url = f"{cfg.admin_url}/admin/ui/users/{urllib.parse.quote(owner_em)}/photo"
+        req_get = urllib.request.Request(photo_url)
+        try:
+            with cfg.opener.open(req_get, timeout=15) as resp_get:
+                st_get, got_ct, got_raw = resp_get.status, resp_get.headers.get("Content-Type", ""), resp_get.read()
+        except urllib.error.HTTPError as exc:
+            st_get, got_ct, got_raw = exc.code, "", b""
+        ok_dp, _ = mcp_tool_json(cfg, token, sid, 288, "delete_user_photo", {"email": owner_em})
+        try:
+            with cfg.opener.open(req_get, timeout=15) as resp_gone:
+                st_gone = resp_gone.status
+        except urllib.error.HTTPError as exc:
+            st_gone = exc.code
+        ok_photo = ok_sp and (not ok_bad) and st_get == 200 and got_ct == "image/png" and got_raw == base64.b64decode(png_b64) and ok_dp and st_gone == 404
+        record("MCP_Admin_UserPhoto_Set_Get_SVGReject_Delete", ok_photo, f"get={st_get} gone={st_gone}")
+    finally:
+        for em in created:
+            mcp_tool_json(cfg, token, sid, 289, "delete_user", {"email": em, "delete_files": True})
+
+
 def run_admin_mcp_lifecycle(cfg: AdminMCPConfig) -> None:
     hdrs = admin_login(cfg)
     if hdrs is None:
@@ -2199,10 +2281,14 @@ def run_admin_mcp_lifecycle(cfg: AdminMCPConfig) -> None:
                     verify_mcp_public_folders(cfg, raw_tok, sid)
                     verify_mcp_calendar_sharing(cfg, hdrs, raw_tok, sid)
                     dom_name = first_domain_name(cfg, raw_tok, sid)
+                    time.sleep(25)
                     verify_mcp_rbac_fine_grained(cfg, hdrs, raw_tok, sid, dom_name)
                     verify_mrm_and_online_archive_full(cfg, raw_tok, sid, dom_name)
+                    time.sleep(25)
                     verify_ediscovery_full_lifecycle(cfg, hdrs, raw_tok, sid, dom_name)
+                    time.sleep(15)
                     verify_av_quarantine_portal_and_phishing_e2e(cfg, hdrs, raw_tok, sid, dom_name)
+                    verify_mcp_delegate_settings_and_photo(cfg, hdrs, raw_tok, sid, dom_name)
     finally:
         cleanup_tokens(cfg, hdrs, created)
         st_out, _, _ = http_json(cfg.opener, cfg.admin_url, "/admin/logout", "POST", payload={}, headers=hdrs)

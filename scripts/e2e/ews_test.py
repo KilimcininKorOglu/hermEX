@@ -1246,6 +1246,310 @@ def test_contact_crud_sync_and_mimecontent(cfg: EWSConfig) -> None:
             ews_call(cfg, f'<m:DeleteItem DeleteType="HardDelete"><m:ItemIds>{refs}</m:ItemIds></m:DeleteItem>')
 
 
+def _ews_item_pair(body: bytes) -> tuple[str, str]:
+    root = parse_xml(body)
+    if root is None:
+        return "", ""
+    for el in root.iter():
+        if el.tag.endswith("ItemId") and el.attrib.get("Id"):
+            return el.attrib.get("Id", ""), el.attrib.get("ChangeKey", "")
+    return "", ""
+
+
+def _test_ews_update_find_item_attachment(cfg: EWSConfig, tag: str, cleanup_ids: list[str]) -> str:
+    cr1 = (
+        '<m:CreateItem MessageDisposition="SaveOnly">'
+        '<m:SavedItemFolderId><t:DistinguishedFolderId Id="drafts"/></m:SavedItemFolderId>'
+        "<m:Items><t:Message>"
+        f"<t:Subject>E2EGap {tag} Alpha</t:Subject>"
+        '<t:Body BodyType="Text">PartOne</t:Body>'
+        "</t:Message></m:Items></m:CreateItem>"
+    )
+    st1, b1 = ews_call(cfg, cr1)
+    id1, ck1 = _ews_item_pair(b1)
+    if id1:
+        cleanup_ids.append(id1)
+    cr2 = (
+        '<m:CreateItem MessageDisposition="SaveOnly">'
+        '<m:SavedItemFolderId><t:DistinguishedFolderId Id="drafts"/></m:SavedItemFolderId>'
+        "<m:Items><t:Message>"
+        f"<t:Subject>E2EGap {tag} Beta</t:Subject>"
+        '<t:Body BodyType="Text">SecondItem</t:Body>'
+        "</t:Message></m:Items></m:CreateItem>"
+    )
+    _, b2 = ews_call(cfg, cr2)
+    id2, _ = _ews_item_pair(b2)
+    if id2:
+        cleanup_ids.append(id2)
+
+    upd_req = (
+        '<m:UpdateItem ConflictResolution="NeverOverwrite" MessageDisposition="SaveOnly"><m:ItemChanges>'
+        "<t:ItemChange>"
+        f'<t:ItemId Id="{id1}" ChangeKey="{ck1}"/>'
+        "<t:Updates>"
+        '<t:AppendToItemField><t:FieldURI FieldURI="item:Body"/><t:Message><t:Body BodyType="Text"> PartTwo</t:Body></t:Message></t:AppendToItemField>'
+        '<t:SetItemField><t:FieldURI FieldURI="item:Categories"/><t:Message><t:Categories><t:String>E2EGapCat</t:String></t:Categories></t:Message></t:SetItemField>'
+        '<t:SetItemField><t:FieldURI FieldURI="item:Importance"/><t:Message><t:Importance>High</t:Importance></t:Message></t:SetItemField>'
+        '<t:SetItemField><t:FieldURI FieldURI="item:Sensitivity"/><t:Message><t:Sensitivity>Private</t:Sensitivity></t:Message></t:SetItemField>'
+        '<t:SetItemField><t:FieldURI FieldURI="item:Flag"/><t:Message><t:Flag><t:FlagStatus>Flagged</t:FlagStatus></t:Flag></t:Message></t:SetItemField>'
+        "</t:Updates>"
+        "</t:ItemChange></m:ItemChanges></m:UpdateItem>"
+    )
+    st_upd, b_upd = ews_call(cfg, upd_req)
+    id1_after, ck2 = _ews_item_pair(b_upd)
+    stale_req = (
+        '<m:UpdateItem ConflictResolution="NeverOverwrite" MessageDisposition="SaveOnly"><m:ItemChanges>'
+        "<t:ItemChange>"
+        f'<t:ItemId Id="{id1}" ChangeKey="{ck1}"/>'
+        '<t:Updates><t:SetItemField><t:FieldURI FieldURI="item:Importance"/><t:Message><t:Importance>Low</t:Importance></t:Message></t:SetItemField></t:Updates>'
+        "</t:ItemChange></m:ItemChanges></m:UpdateItem>"
+    )
+    _, b_stale = ews_call(cfg, stale_req)
+    del_cat = (
+        '<m:UpdateItem ConflictResolution="AlwaysOverwrite" MessageDisposition="SaveOnly"><m:ItemChanges>'
+        f'<t:ItemChange><t:ItemId Id="{id1_after or id1}"/>'
+        '<t:Updates><t:DeleteItemField><t:FieldURI FieldURI="item:Categories"/></t:DeleteItemField></t:Updates>'
+        "</t:ItemChange></m:ItemChanges></m:UpdateItem>"
+    )
+    _, b_dcat = ews_call(cfg, del_cat)
+    id1_after2, ck_after2 = _ews_item_pair(b_dcat)
+    if id1_after2 and id1_after2 not in cleanup_ids:
+        cleanup_ids.append(id1_after2)
+    cur_id1 = id1_after2 or id1_after or id1
+    _, b_get1 = ews_call(
+        cfg,
+        f'<m:GetItem><m:ItemShape><t:BaseShape>AllProperties</t:BaseShape></m:ItemShape><m:ItemIds><t:ItemId Id="{cur_id1}"/></m:ItemIds></m:GetItem>',
+    )
+    id1_latest, ck_latest = _ews_item_pair(b_get1)
+    if not id1_latest:
+        id1_latest, ck_latest = cur_id1, ck_after2 or ck2
+    checks_upd = {
+        "st1": st1 == 200,
+        "st_upd": st_upd == 200,
+        "upd_ok": has_success(b_upd),
+        "dcat_ok": has_success(b_dcat),
+        "id1_after": bool(id1_after),
+        "ck_adv": ck2 != ck1,
+        "stale": b"ErrorIrresolvableConflict" in b_stale,
+        "part1": b"PartOne" in b_get1,
+        "part2": b"PartTwo" in b_get1,
+        "cat_del": b"E2EGapCat" not in b_get1,
+        "imp": find_text(b_get1, "Importance") == "High",
+        "sens": find_text(b_get1, "Sensitivity") == "Private",
+    }
+    ok_upd = all(checks_upd.values())
+    bad_upd = [k for k, v in checks_upd.items() if not v]
+    record("EWS_UpdateItem_AppendDeleteFields_ChangeKey", ok_upd, f"ck={ck1}->{ck_latest}" + (f" bad={bad_upd}" if bad_upd else ""))
+
+    find_aqs = (
+        '<m:FindItem Traversal="Shallow">'
+        "<m:ItemShape><t:BaseShape>Default</t:BaseShape></m:ItemShape>"
+        '<m:FractionalPageItemView MaxEntriesReturned="5" Numerator="0" Denominator="1"/>'
+        '<m:GroupBy Order="Ascending"><t:FieldURI FieldURI="item:Subject"/><t:AggregateOn Aggregate="Maximum"><t:FieldURI FieldURI="item:DateTimeReceived"/></t:AggregateOn></m:GroupBy>'
+        '<m:SortOrder><t:FieldOrder Order="Descending"><t:FieldURI FieldURI="item:Subject"/></t:FieldOrder></m:SortOrder>'
+        '<m:ParentFolderIds><t:DistinguishedFolderId Id="drafts"/></m:ParentFolderIds>'
+        f"<m:QueryString ReturnHighlightTerms=\"true\">Subject:E2EGap {tag}</m:QueryString>"
+        "</m:FindItem>"
+    )
+    st_f, b_f = ews_call(cfg, find_aqs)
+    seek_req = (
+        '<m:FindItem Traversal="Shallow">'
+        "<m:ItemShape><t:BaseShape>IdOnly</t:BaseShape></m:ItemShape>"
+        '<m:SeekToConditionPageItemView MaxEntriesReturned="1" BasePoint="Beginning">'
+        '<t:Condition><t:Contains ContainmentMode="Substring" ContainmentComparison="IgnoreCase">'
+        f'<t:FieldURI FieldURI="item:Subject"/><t:Constant Value="E2EGap {tag}"/>'
+        "</t:Contains></t:Condition></m:SeekToConditionPageItemView>"
+        '<m:ParentFolderIds><t:DistinguishedFolderId Id="drafts"/></m:ParentFolderIds></m:FindItem>'
+    )
+    st_sk, b_sk = ews_call(cfg, seek_req)
+    ok_find = (
+        st_f == 200
+        and has_success(b_f)
+        and b"GroupedItems" in b_f
+        and b"HighlightTerms" in b_f
+        and st_sk == 200
+        and has_success(b_sk)
+    )
+    record("EWS_FindItem_AQS_Sort_Group_Paging", ok_find, f"aqs={st_f} seek={st_sk}")
+
+    ca_req = (
+        f'<m:CreateAttachment><m:ParentItemId Id="{id1_latest or id1}" ChangeKey="{ck_latest or ck2}"/>'
+        "<m:Attachments><t:ItemAttachment><t:Name>Embedded E2E Item</t:Name>"
+        "<t:Message><t:Subject>Inner Attached Mail</t:Subject><t:Body BodyType=\"Text\">Inner Body</t:Body></t:Message>"
+        "</t:ItemAttachment></m:Attachments></m:CreateAttachment>"
+    )
+    st_ca, b_ca = ews_call(cfg, ca_req)
+    att_id = find_attr(b_ca, "AttachmentId", "Id")
+    ga_req = f'<m:GetAttachment><m:AttachmentIds><t:AttachmentId Id="{att_id}"/></m:AttachmentIds></m:GetAttachment>'
+    st_ga, b_ga = ews_call(cfg, ga_req) if att_id else (0, b"")
+    ok_att = st_ca == 200 and has_success(b_ca) and bool(att_id) and st_ga == 200 and has_success(b_ga) and b"Inner Attached Mail" in b_ga
+    record("EWS_ItemAttachment_CreateAndGet", ok_att, f"ca={st_ca} ga={st_ga}")
+    return id1_latest or id1
+
+
+def _test_ews_export_upload_events_avail(cfg: EWSConfig, item_id: str, tag: str, cleanup_ids: list[str]) -> None:
+    st_ex, b_ex = ews_call(cfg, f'<m:ExportItems><m:ItemIds><t:ItemId Id="{item_id}"/></m:ItemIds></m:ExportItems>')
+    fx_b64 = find_text(b_ex, "Data")
+    up_req = (
+        '<m:UploadItems><m:Items><t:Item CreateAction="CreateNew" IsAssociated="false">'
+        '<t:ParentFolderId><t:DistinguishedFolderId Id="drafts"/></t:ParentFolderId>'
+        f"<t:Data>{fx_b64}</t:Data></t:Item></m:Items></m:UploadItems>"
+    )
+    st_up, b_up = ews_call(cfg, up_req) if fx_b64 else (0, b"")
+    up_id, _ = _ews_item_pair(b_up)
+    if up_id:
+        cleanup_ids.append(up_id)
+    record("EWS_ExportItems_UploadItems", st_ex == 200 and bool(fx_b64) and st_up == 200 and has_success(b_up) and bool(up_id), f"ex={st_ex} up={st_up}")
+
+    day = (datetime.now(timezone.utc) + timedelta(days=7)).strftime("%Y-%m-%d")
+    avail_sug = (
+        "<m:GetUserAvailabilityRequest>"
+        "<t:TimeZone><t:Bias>-180</t:Bias></t:TimeZone>"
+        f"<m:MailboxDataArray><t:MailboxData><t:Email><t:Address>{cfg.user}</t:Address></t:Email><t:AttendeeType>Required</t:AttendeeType></t:MailboxData></m:MailboxDataArray>"
+        f"<t:FreeBusyViewOptions><t:TimeWindow><t:StartTime>{day}T00:00:00</t:StartTime><t:EndTime>{day}T23:59:59</t:EndTime></t:TimeWindow><t:MergedFreeBusyIntervalInMinutes>30</t:MergedFreeBusyIntervalInMinutes><t:RequestedView>DetailedMerged</t:RequestedView></t:FreeBusyViewOptions>"
+        f"<t:SuggestionsViewOptions><t:GoodThreshold>25</t:GoodThreshold><t:MaximumResultsByDay>2</t:MaximumResultsByDay><t:MeetingDurationInMinutes>30</t:MeetingDurationInMinutes><t:DetailedSuggestionsWindow><t:StartTime>{day}T00:00:00</t:StartTime><t:EndTime>{day}T23:59:59</t:EndTime></t:DetailedSuggestionsWindow></t:SuggestionsViewOptions>"
+        "</m:GetUserAvailabilityRequest>"
+    )
+    st_av, b_av = ews_call(cfg, avail_sug)
+    record("EWS_GetUserAvailability_TZ_And_Suggestions", st_av == 200 and b"SuggestionsResponse" in b_av and b"SuggestionDayResultArray" in b_av, f"st={st_av}")
+
+    sub_req = (
+        "<m:Subscribe><m:PullSubscriptionRequest>"
+        '<t:FolderIds><t:DistinguishedFolderId Id="drafts"/></t:FolderIds>'
+        "<t:EventTypes><t:EventType>CreatedEvent</t:EventType><t:EventType>ModifiedEvent</t:EventType><t:EventType>NewMailEvent</t:EventType></t:EventTypes>"
+        "<t:Timeout>10</t:Timeout></m:PullSubscriptionRequest></m:Subscribe>"
+    )
+    st_sub, b_sub = ews_call(cfg, sub_req)
+    sub_id = find_text(b_sub, "SubscriptionId")
+    wm = find_text(b_sub, "Watermark")
+    try:
+        st_ev, b_ev = ews_call(cfg, f"<m:GetEvents><m:SubscriptionId>{sub_id}</m:SubscriptionId><m:Watermark>{wm}</m:Watermark></m:GetEvents>") if sub_id and wm else (0, b"")
+        _, b_badwm = ews_call(cfg, f"<m:GetEvents><m:SubscriptionId>{sub_id}</m:SubscriptionId><m:Watermark>bad-wm-999</m:Watermark></m:GetEvents>") if sub_id else (0, b"")
+        record("EWS_Subscribe_GetEvents_Watermark", st_sub == 200 and bool(sub_id) and st_ev == 200 and has_success(b_ev) and b"ErrorInvalidWatermark" in b_badwm, f"sub={st_sub} ev={st_ev}")
+    finally:
+        if sub_id:
+            ews_call(cfg, f"<m:Unsubscribe><m:SubscriptionId>{sub_id}</m:SubscriptionId></m:Unsubscribe>")
+
+    past_start = (datetime.now(timezone.utc) - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    past_end = (datetime.now(timezone.utc) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rem_cal = (
+        '<m:CreateItem SendMeetingInvitations="SendToNone">'
+        '<m:SavedItemFolderId><t:DistinguishedFolderId Id="calendar"/></m:SavedItemFolderId>'
+        f"<m:Items><t:CalendarItem><t:Subject>E2E Rem {tag}</t:Subject><t:ReminderIsSet>true</t:ReminderIsSet>"
+        f"<t:ReminderMinutesBeforeStart>15</t:ReminderMinutesBeforeStart><t:Start>{past_start}</t:Start><t:End>{past_end}</t:End>"
+        "</t:CalendarItem></m:Items></m:CreateItem>"
+    )
+    _, b_rc = ews_call(cfg, rem_cal)
+    rc_id, rc_ck = _ews_item_pair(b_rc)
+    if rc_id:
+        cleanup_ids.append(rc_id)
+    st_gr, b_gr = ews_call(cfg, "<m:GetReminders><m:MaxItems>50</m:MaxItems><m:ReminderType>All</m:ReminderType></m:GetReminders>")
+    snz_at = (datetime.now(timezone.utc) + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    st_pa, b_pa = ews_call(
+        cfg,
+        "<m:PerformReminderAction><m:ReminderItemActions><t:ReminderItemAction>"
+        f'<t:ActionType>Snooze</t:ActionType><t:ItemId Id="{rc_id}" ChangeKey="{rc_ck}"/>'
+        f"<t:NewReminderTime>{snz_at}</t:NewReminderTime>"
+        "</t:ReminderItemAction></m:ReminderItemActions></m:PerformReminderAction>",
+    ) if rc_id else (0, b"")
+    record("EWS_Reminders_GetAndPerformAction", st_gr == 200 and f"E2E Rem {tag}".encode("utf-8") in b_gr and st_pa == 200 and has_success(b_pa), f"gr={st_gr} pa={st_pa}")
+
+
+def _test_ews_photo_delegates_and_search(cfg: EWSConfig, admin_cfg: EWSConfig | None) -> None:
+    _, orig_photo_resp = ews_call(cfg, f"<m:GetUserPhoto><m:Email>{cfg.user}</m:Email><m:SizeRequested>HR96x96</m:SizeRequested></m:GetUserPhoto>")
+    orig_photo_b64 = find_text(orig_photo_resp, "PictureData") if has_success(orig_photo_resp) else ""
+    png_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    try:
+        st_sp, b_sp = ews_call(cfg, f"<m:SetUserPhoto><m:Email>{cfg.user}</m:Email><m:Content>{png_b64}</m:Content></m:SetUserPhoto>")
+        st_gp, b_gp = ews_call(cfg, f"<m:GetUserPhoto><m:Email>{cfg.user}</m:Email><m:SizeRequested>HR96x96</m:SizeRequested></m:GetUserPhoto>")
+        svg_b64 = base64.b64encode(b"<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>").decode("ascii")
+        _, b_bad = ews_call(cfg, f"<m:SetUserPhoto><m:Email>{cfg.user}</m:Email><m:Content>{svg_b64}</m:Content></m:SetUserPhoto>")
+        record("EWS_SetUserPhoto_RoundTrip_And_SVG_Reject", st_sp == 200 and has_success(b_sp) and st_gp == 200 and png_b64.encode("ascii") in b_gp and has_error(b_bad), f"sp={st_sp} gp={st_gp}")
+    finally:
+        ews_call(cfg, f"<m:SetUserPhoto><m:Email>{cfg.user}</m:Email><m:Content>{orig_photo_b64}</m:Content></m:SetUserPhoto>")
+
+    domain = cfg.user.split("@", 1)[1] if "@" in cfg.user else ""
+    if domain and cfg.user.lower() == f"alice@{domain}".lower():
+        temp_del = f"charlie@{domain}"
+        _, b_gd0 = ews_call(cfg, f'<m:GetDelegate IncludePermissions="true"><m:Mailbox><t:EmailAddress>{cfg.user}</t:EmailAddress></m:Mailbox></m:GetDelegate>')
+        orig_scope = find_text(b_gd0, "DeliverMeetingRequests") or "DelegatesAndMe"
+        try:
+            add_req = (
+                f"<m:AddDelegate><m:Mailbox><t:EmailAddress>{cfg.user}</t:EmailAddress></m:Mailbox>"
+                "<m:DelegateUsers><t:DelegateUser>"
+                f"<t:UserId><t:PrimarySmtpAddress>{temp_del}</t:PrimarySmtpAddress></t:UserId>"
+                "<t:DelegatePermissions><t:InboxFolderPermissionLevel>Reviewer</t:InboxFolderPermissionLevel></t:DelegatePermissions>"
+                "<t:ReceiveCopiesOfMeetingMessages>true</t:ReceiveCopiesOfMeetingMessages>"
+                "<t:ViewPrivateItems>false</t:ViewPrivateItems>"
+                "</t:DelegateUser></m:DelegateUsers>"
+                "<m:DeliverMeetingRequests>DelegatesAndMe</m:DeliverMeetingRequests></m:AddDelegate>"
+            )
+            st_ad, b_ad = ews_call(cfg, add_req)
+            upd_req = (
+                f"<m:UpdateDelegate><m:Mailbox><t:EmailAddress>{cfg.user}</t:EmailAddress></m:Mailbox>"
+                "<m:DelegateUsers><t:DelegateUser>"
+                f"<t:UserId><t:PrimarySmtpAddress>{temp_del}</t:PrimarySmtpAddress></t:UserId>"
+                "<t:ReceiveCopiesOfMeetingMessages>false</t:ReceiveCopiesOfMeetingMessages>"
+                "<t:ViewPrivateItems>true</t:ViewPrivateItems>"
+                "</t:DelegateUser></m:DelegateUsers>"
+                "<m:DeliverMeetingRequests>DelegatesAndSendInformationToMe</m:DeliverMeetingRequests></m:UpdateDelegate>"
+            )
+            st_ud, b_ud = ews_call(cfg, upd_req)
+            _, b_gd1 = ews_call(cfg, f'<m:GetDelegate IncludePermissions="true"><m:Mailbox><t:EmailAddress>{cfg.user}</t:EmailAddress></m:Mailbox></m:GetDelegate>')
+            ok_df = (
+                st_ad == 200
+                and has_success(b_ad)
+                and st_ud == 200
+                and has_success(b_ud)
+                and b"<ViewPrivateItems>true</ViewPrivateItems>" in b_gd1
+                and b"<DeliverMeetingRequests>DelegatesAndSendInformationToMe</DeliverMeetingRequests>" in b_gd1
+            )
+            record("EWS_DelegateFlags_And_Scope_RoundTrip", ok_df, f"ad={st_ad} ud={st_ud}")
+        finally:
+            ews_call(
+                cfg,
+                f"<m:RemoveDelegate><m:Mailbox><t:EmailAddress>{cfg.user}</t:EmailAddress></m:Mailbox>"
+                f"<m:UserIds><t:UserId><t:PrimarySmtpAddress>{temp_del}</t:PrimarySmtpAddress></t:UserId></m:UserIds></m:RemoveDelegate>",
+            )
+            ews_call(
+                cfg,
+                f"<m:UpdateDelegate><m:Mailbox><t:EmailAddress>{cfg.user}</t:EmailAddress></m:Mailbox>"
+                f"<m:DelegateUsers/><m:DeliverMeetingRequests>{orig_scope}</m:DeliverMeetingRequests></m:UpdateDelegate>",
+            )
+
+    if admin_cfg is not None:
+        st_gsm, b_gsm = ews_call(admin_cfg, "<m:GetSearchableMailboxes/>")
+        guid_idx = b_gsm.find(b"<Guid>")
+        smtp_idx = b_gsm.find(b"<PrimarySmtpAddress>")
+        sm_prev = (
+            "<m:SearchMailboxes><m:SearchQueries><t:MailboxQuery><t:Query>received&gt;=2020-01-01</t:Query>"
+            f"<t:MailboxSearchScopes><t:MailboxSearchScope><t:Mailbox>{cfg.user}</t:Mailbox><t:SearchScope>All</t:SearchScope></t:MailboxSearchScope></t:MailboxSearchScopes>"
+            "</t:MailboxQuery></m:SearchQueries><m:ResultType>PreviewOnly</m:ResultType>"
+            '<m:SortBy Order="Descending"><t:FieldURI FieldURI="item:DateTimeReceived"/></m:SortBy>'
+            "<m:Language>en-US</m:Language><m:PageSize>1</m:PageSize><m:PageDirection>Next</m:PageDirection></m:SearchMailboxes>"
+        )
+        st_spv, b_spv = ews_call(admin_cfg, sm_prev)
+        ok_ed = st_gsm == 200 and guid_idx >= 0 and smtp_idx > guid_idx and st_spv == 200 and has_success(b_spv) and b"<SortValue" in b_spv and b"<OwaLink" in b_spv
+        record("EWS_eDiscovery_GuidOrder_And_SearchPreview", ok_ed, f"gsm={st_gsm} spv={st_spv}")
+
+
+def test_ews_gaps_lifecycle(cfg: EWSConfig, admin_cfg: EWSConfig | None) -> None:
+    tag = uuid.uuid4().hex[:8]
+    cleanup_ids: list[str] = []
+    try:
+        main_id = _test_ews_update_find_item_attachment(cfg, tag, cleanup_ids)
+        _test_ews_export_upload_events_avail(cfg, main_id, tag, cleanup_ids)
+        _test_ews_photo_delegates_and_search(cfg, admin_cfg)
+    finally:
+        if cleanup_ids:
+            refs = "".join(f'<t:ItemId Id="{item_id}"/>' for item_id in cleanup_ids)
+            ews_call(
+                cfg,
+                '<m:DeleteItem DeleteType="HardDelete" SendMeetingCancellations="SendToNone">'
+                f"<m:ItemIds>{refs}</m:ItemIds></m:DeleteItem>",
+            )
+
+
 def run_tests(args: argparse.Namespace) -> int:
     cfg = EWSConfig(
         base_url=args.base_url.rstrip("/"),
@@ -1267,6 +1571,7 @@ def run_tests(args: argparse.Namespace) -> int:
     test_mrm_and_online_archive(cfg)
     test_ediscovery_operations(cfg, admin_cfg)
     test_contact_crud_sync_and_mimecontent(cfg)
+    test_ews_gaps_lifecycle(cfg, admin_cfg)
     test_negative_cases(cfg)
 
     failed = [r for r in RESULTS if not r[1]]
