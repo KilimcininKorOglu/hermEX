@@ -150,9 +150,9 @@ describe("Calendar dialogs (Import, Subscriptions, Public Share)", () => {
         </I18nProvider>,
       )
     })
-    expect(document.body.textContent).toContain("calendar.import.policySkip")
-    expect(document.body.textContent).toContain("calendar.import.policyUpdate")
-    expect(document.body.textContent).toContain("calendar.import.policyDuplicate")
+    expect(document.body.textContent).toContain("Skip existing events")
+    expect(document.body.textContent).toContain("Update if newer (SEQUENCE / DTSTAMP)")
+    expect(document.body.textContent).toContain("Duplicate as new events")
     act(() => root.unmount())
   })
 })

@@ -3,12 +3,14 @@ import { toast } from 'sonner'
 import { deleteCookie, getCookie, setCookie } from '../utils/cookies'
 import api from '../utils/api'
 import { SUPPORTED_LOCALES, resolveLocale } from '../utils/locale'
+import enMessages from '../locales/en.json'
 
 type TranslationMessages = Record<string, unknown>
 
-// Load translations, one catalogue per SUPPORTED_LOCALES entry.
+// Load non-default translations dynamically; en is bundled synchronously so
+// initial render and isolated tests never flash raw translation keys.
 const translations: Record<string, () => Promise<{ default: TranslationMessages }>> = {
-  en: () => import('../locales/en.json') as Promise<{ default: TranslationMessages }>,
+  en: async () => ({ default: enMessages as TranslationMessages }),
   tr: () => import('../locales/tr.json') as Promise<{ default: TranslationMessages }>,
 }
 
@@ -50,9 +52,16 @@ function usePreference() {
 
 // useMessages loads the message catalogue of locale.
 function useMessages(locale: string) {
-  const [messages, setMessages] = useState<TranslationMessages | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [messages, setMessages] = useState<TranslationMessages | null>(() =>
+    locale === 'en' ? (enMessages as TranslationMessages) : null,
+  )
+  const [loading, setLoading] = useState(locale !== 'en')
   useEffect(() => {
+    if (locale === 'en') {
+      setMessages(enMessages as TranslationMessages)
+      setLoading(false)
+      return
+    }
     const loadTranslations = async () => {
       setLoading(true)
       try {
@@ -60,8 +69,7 @@ function useMessages(locale: string) {
         setMessages((msgs.default || msgs) as TranslationMessages)
       } catch (err) {
         console.error('Failed to load translations:', err)
-        const fallback = await translations.en()
-        setMessages((fallback.default || fallback) as TranslationMessages)
+        setMessages(enMessages as TranslationMessages)
       }
       setLoading(false)
     }
