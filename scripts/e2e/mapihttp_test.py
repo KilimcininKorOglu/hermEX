@@ -12,6 +12,8 @@ import json
 import ssl
 import struct
 import sys
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -29,6 +31,8 @@ class MAPIConfig:
     password: str
     opener: urllib.request.OpenerDirector
     insecure: bool = False
+    delegate_user: str = ""
+    delegate_password: str = ""
 
 
 def record(name: str, ok: bool, detail: str = "") -> None:
@@ -622,6 +626,17 @@ def mapi_exec(cfg: MAPIConfig, rop_ops: bytes, handles: list[int]) -> tuple[byte
     return resp_rops, out_handles
 
 
+def mapi_mailbox_connect(cfg: MAPIConfig) -> tuple[int, dict[str, str]]:
+    user_dn = f"/o=hermEX/ou=Exchange Administrative Group/cn=Recipients/cn={cfg.user.split('@')[0]}\x00".encode("ascii")
+    connect_body = user_dn + struct.pack("<IIII", 0, 1252, 1033, 1033) + struct.pack("<I", 0)
+    st, hdrs, _ = mapi_req(cfg.opener, cfg.base_url, "/mapi/emsmdb", "POST", cfg.user, cfg.password, "Connect", connect_body)
+    return st, hdrs
+
+
+def mapi_mailbox_disconnect(cfg: MAPIConfig) -> None:
+    mapi_req(cfg.opener, cfg.base_url, "/mapi/emsmdb", "POST", cfg.user, cfg.password, "Disconnect", struct.pack("<I", 0))
+
+
 def encode_unicode(text: str) -> bytes:
     return text.encode("utf-16-le") + b"\x00\x00"
 
@@ -833,6 +848,370 @@ def test_mapihttp_categorized_sort_table(cfg: MAPIConfig) -> None:
         ews_hard_delete_items(cfg, created_item_ids)
 
 
+def ews_get_oof(cfg: MAPIConfig) -> tuple[str, str, str]:
+    req_xml = (
+        "<m:GetUserOofSettingsRequest>"
+        f"<t:Mailbox><t:Address>{xml_escape(cfg.user)}</t:Address></t:Mailbox>"
+        "</m:GetUserOofSettingsRequest>"
+    )
+    st, body = ews_soap_call(cfg, req_xml)
+    if st != 200:
+        raise RuntimeError(f"GetUserOofSettings status={st}")
+    root = ET.fromstring(body)
+    state, internal, external = "Disabled", "", ""
+    for elem in root.iter():
+        local = elem.tag.split("}")[-1]
+        if local == "OofState" and elem.text:
+            state = elem.text.strip()
+        elif local == "InternalReply":
+            for sub in elem.iter():
+                if sub.tag.split("}")[-1] == "Message" and sub.text:
+                    internal = sub.text
+        elif local == "ExternalReply":
+            for sub in elem.iter():
+                if sub.tag.split("}")[-1] == "Message" and sub.text:
+                    external = sub.text
+    return state, internal, external
+
+
+def ews_set_oof(cfg: MAPIConfig, state: str, internal: str, external: str) -> None:
+    req_xml = (
+        "<m:SetUserOofSettingsRequest>"
+        f"<t:Mailbox><t:Address>{xml_escape(cfg.user)}</t:Address></t:Mailbox>"
+        "<t:UserOofSettings>"
+        f"<t:OofState>{xml_escape(state)}</t:OofState>"
+        "<t:ExternalAudience>All</t:ExternalAudience>"
+        f"<t:InternalReply><t:Message>{xml_escape(internal)}</t:Message></t:InternalReply>"
+        f"<t:ExternalReply><t:Message>{xml_escape(external)}</t:Message></t:ExternalReply>"
+        "</t:UserOofSettings>"
+        "</m:SetUserOofSettingsRequest>"
+    )
+    st, _ = ews_soap_call(cfg, req_xml)
+    if st != 200:
+        raise RuntimeError(f"SetUserOofSettings({state}) status={st}")
+
+
+def ft_message_content_bytes(subject: str) -> bytes:
+    buf = bytearray()
+    cls_raw = b"IPM.Note\x00"
+    buf += struct.pack("<II", 0x001A001E, len(cls_raw)) + cls_raw
+    subj_raw = subject.encode("utf-16-le") + b"\x00\x00"
+    buf += struct.pack("<II", 0x0037001F, len(subj_raw)) + subj_raw
+    return bytes(buf)
+
+
+def re_escape_literal(s: str) -> str:
+    return "".join(("\\" + ch if ch in ".^$*+?{}[]\\|()" else ch) for ch in s)
+
+
+def test_mapihttp_public_folders(cfg: MAPIConfig) -> None:
+    st, hdrs = mapi_mailbox_connect(cfg)
+    if st != 200 or hdrs.get("x-responsecode") != "0":
+        record("MAPIHTTP_PubFolder_Connect", False, f"status={st}")
+        return
+    pub_h = ipm_h = ht_h = 0xFFFFFFFF
+    try:
+        pub_logon = struct.pack("<BBBBIIH", 0xFE, 0, 0, 0x00, 0x00000002, 0, 0)
+        r_pub, h_pub = mapi_exec(cfg, pub_logon, [0xFFFFFFFF])
+        pub_h = h_pub[0]
+        ec_pub = struct.unpack_from("<I", r_pub, 2)[0]
+        root_eid, ipm_eid = struct.unpack_from("<QQ", r_pub, 7)
+        ok_logon = (
+            ec_pub == 0 and len(r_pub) == 145 and pub_h != 0xFFFFFFFF
+            and root_eid == mapi_make_eid(1, 1) and ipm_eid == mapi_make_eid(1, 2)
+        )
+        record("MAPIHTTP_PublicFolder_Logon_145B", ok_logon, f"ec={ec_pub:#x} len={len(r_pub)}")
+        if not ok_logon:
+            return
+
+        r_gh, _ = mapi_exec(cfg, struct.pack("<BBBQ", 0x45, 0, 0, ipm_eid), [pub_h])
+        ec_gh, is_ghosted = struct.unpack_from("<IB", r_gh, 2)
+        record("MAPIHTTP_PublicFolder_IsGhosted", ec_gh == 0 and len(r_gh) == 7 and is_ghosted == 0, f"ec={ec_gh:#x} len={len(r_gh)} g={is_ghosted}")
+
+        r_srv, _ = mapi_exec(cfg, struct.pack("<BBBQ", 0x42, 0, 0, ipm_eid), [pub_h])
+        ec_srv, cnt_srv = struct.unpack_from("<IH", r_srv, 2)
+        record("MAPIHTTP_PublicFolder_OwningServers", ec_srv == 0 and cnt_srv >= 1 and b"/cn=" in r_srv[10:], f"ec={ec_srv:#x} cnt={cnt_srv}")
+
+        ops_tree = struct.pack("<BBBBQB", 0x02, 0, 0, 1, ipm_eid, 0) + struct.pack("<BBBBB", 0x04, 0, 1, 2, 0)
+        r_tree, h_tree = mapi_exec(cfg, ops_tree, [pub_h, 0xFFFFFFFF, 0xFFFFFFFF])
+        ipm_h, ht_h = h_tree[1], h_tree[2]
+        ec_open = struct.unpack_from("<I", r_tree, 2)[0]
+        ec_ht = struct.unpack_from("<I", r_tree, 10)[0]
+        record("MAPIHTTP_PublicFolder_OpenTree", ec_open == 0 and ec_ht == 0, f"open={ec_open:#x} ht={ec_ht:#x}")
+
+        r_abort, _ = mapi_exec(cfg, struct.pack("<BBBQQ", 0x34, 0, 0, ipm_eid, 1), [pub_h])
+        ec_abort = struct.unpack_from("<I", r_abort, 2)[0]
+        record("MAPIHTTP_AbortSubmit_PublicRefused", ec_abort == EC_NOT_SUPPORTED, f"ec={ec_abort:#x}")
+    finally:
+        for hnd in (ht_h, ipm_h, pub_h):
+            if hnd != 0xFFFFFFFF:
+                mapi_exec(cfg, struct.pack("<BBB", 0x01, 0, 0), [hnd])
+        mapi_mailbox_disconnect(cfg)
+
+
+def test_mapihttp_extended_rops(cfg: MAPIConfig) -> None:
+    st, hdrs = mapi_mailbox_connect(cfg)
+    if st != 200 or hdrs.get("x-responsecode") != "0":
+        record("MAPIHTTP_ExtROPs_Connect", False, f"status={st}")
+        return
+    handles: list[int] = [0xFFFFFFFF] * 8
+    col_h = imp_msg_h = ft_h = clone_h = 0xFFFFFFFF
+    try:
+        drafts_eid = mapi_make_eid(1, 0x0E)
+        inbox_eid = mapi_make_eid(1, 0x0D)
+        ops_init = bytearray(struct.pack("<BBBBIIH", 0xFE, 0, 0, 0x01, 0, 0, 0))
+        ops_init += struct.pack("<BBBBQB", 0x02, 0, 0, 1, drafts_eid, 0)
+        ops_init += struct.pack("<BBBBHQB", 0x06, 0, 0, 2, 0, drafts_eid, 0)
+        ops_init += struct.pack("<BBBBIB", 0x2B, 0, 2, 3, 0x1000001E, 0x03)
+        ops_init += struct.pack("<BBBBIB", 0x2B, 0, 2, 4, 0x0037001E, 0x03)
+        _, handles = mapi_exec(cfg, bytes(ops_init), [0xFFFFFFFF] * 8)
+        logon_h, drafts_h, msg_h, src_h, dst_h = handles[0], handles[1], handles[2], handles[3], handles[4]
+
+        payload = b"hermex-ext-stream"
+        r_wse, _ = mapi_exec(cfg, struct.pack("<BBBH", 0xA3, 0, 0, len(payload)) + payload, [src_h])
+        ec_wse, written_sz = struct.unpack_from("<II", r_wse, 2)
+        record("MAPIHTTP_WriteStreamExtended", ec_wse == 0 and len(r_wse) == 10 and written_sz == len(payload), f"ec={ec_wse:#x} sz={written_sz}")
+
+        r_clone, h_clone = mapi_exec(cfg, struct.pack("<BBBB", 0x3B, 0, 0, 1), [src_h, 0xFFFFFFFF])
+        clone_h = h_clone[1]
+        ec_clone = struct.unpack_from("<I", r_clone, 2)[0]
+        r_seek, _ = mapi_exec(cfg, struct.pack("<BBBBQ", 0x2E, 0, 0, 0, 7) + struct.pack("<BBBH", 0x2C, 0, 0, 10), [clone_h])
+        ec_sk = struct.unpack_from("<I", r_seek, 2)[0]
+        read_len = struct.unpack_from("<H", r_seek, 20)[0]
+        read_bytes = r_seek[22 : 22 + read_len]
+        record("MAPIHTTP_CloneStream", ec_clone == 0 and ec_sk == 0 and read_bytes == b"ext-stream", f"clone={ec_clone:#x} read={read_bytes!r}")
+
+        ops_cpy = struct.pack("<BBBBQ", 0x2E, 0, 0, 0, 0) + struct.pack("<BBBBQ", 0x3A, 0, 0, 1, len(payload))
+        r_cpy, _ = mapi_exec(cfg, ops_cpy, [src_h, dst_h])
+        ec_cpy, rd_cnt, wr_cnt = struct.unpack_from("<IQQ", r_cpy, 16)
+        r_null, _ = mapi_exec(cfg, struct.pack("<BBBBQ", 0x3A, 0, 0, 1, 5), [src_h, 0xFFFFFFFF])
+        ec_null = struct.unpack_from("<I", r_null, 2)[0]
+        record("MAPIHTTP_CopyToStream", ec_cpy == 0 and rd_cnt == len(payload) and wr_cnt == len(payload) and ec_null == 0x00000503 and len(r_null) == 26, f"cpy={ec_cpy:#x} null={ec_null:#x}")
+
+        r_abt, _ = mapi_exec(cfg, struct.pack("<BBBQQ", 0x34, 0, 0, inbox_eid, 0xDEAD1234), [logon_h])
+        ec_abt = struct.unpack_from("<I", r_abt, 2)[0]
+        record("MAPIHTTP_AbortSubmit_NotFound", ec_abt == EC_NOT_FOUND, f"ec={ec_abt:#x}")
+
+        r_rep, _ = mapi_exec(cfg, struct.pack("<BBBI", 0x7F, 0, 0, 1), [logon_h])
+        ec_rep = struct.unpack_from("<I", r_rep, 2)[0]
+        src_key = r_rep[6:22] + r_rep[22:28] if ec_rep == 0 and len(r_rep) >= 28 else b"\x00" * 22
+        r_col, h_col = mapi_exec(cfg, struct.pack("<BBBBB", 0x7E, 0, 0, 1, 0x01), [drafts_h, 0xFFFFFFFF])
+        col_h = h_col[1]
+        ec_col = struct.unpack_from("<I", r_col, 2)[0]
+        hdr_props = bytearray(struct.pack("<H", 4))
+        hdr_props += struct.pack("<IH", 0x65E00102, len(src_key)) + src_key
+        hdr_props += struct.pack("<IQ", 0x30080040, 133000000000000000)
+        hdr_props += struct.pack("<IH", 0x65E20102, len(src_key)) + src_key
+        hdr_props += struct.pack("<IH", 0x65E30102, 0)
+        ops_imp = struct.pack("<BBBBB", 0x72, 0, 0, 1, 0) + hdr_props + struct.pack("<BBBBBB", 0x53, 0, 1, 2, 1, 0)
+        r_imp, h_imp = mapi_exec(cfg, ops_imp, [col_h, 0xFFFFFFFF, 0xFFFFFFFF])
+        imp_msg_h, ft_h = h_imp[1], h_imp[2]
+        ec_imp = struct.unpack_from("<I", r_imp, 2)[0]
+        ft_body = ft_message_content_bytes("PutBufferExt-Temp")
+        r_pbe0, _ = mapi_exec(cfg, struct.pack("<BBBH", 0x9D, 0, 0, 0), [ft_h])
+        ec_pbe0 = struct.unpack_from("<I", r_pbe0, 2)[0]
+        r_pbe1, _ = mapi_exec(cfg, struct.pack("<BBBH", 0x9D, 0, 0, len(ft_body)) + ft_body, [ft_h])
+        if len(r_pbe1) < 19:
+            record("MAPIHTTP_PutBufferExtended_0x9D", False, f"imp={ec_imp:#x} pbe0={ec_pbe0:#x} pbe1={r_pbe1.hex()}")
+        else:
+            ec_pbe1, _, _, total_steps, _, used_sz = struct.unpack_from("<IHIIBH", r_pbe1, 2)
+            ok_pbe = ec_col == 0 and ec_imp == 0 and ec_pbe0 == EC_INVALID_PARAM and ec_pbe1 == 0 and len(r_pbe1) == 19 and total_steps == 1 and used_sz == len(ft_body)
+            record("MAPIHTTP_PutBufferExtended_0x9D", ok_pbe, f"ec0={ec_pbe0:#x} ec1={ec_pbe1:#x} used={used_sz}")
+    finally:
+        for hnd in (ft_h, imp_msg_h, col_h, clone_h, handles[4], handles[3], handles[2], handles[1], handles[0]):
+            if hnd != 0xFFFFFFFF:
+                mapi_exec(cfg, struct.pack("<BBB", 0x01, 0, 0), [hnd])
+        mapi_mailbox_disconnect(cfg)
+
+
+def test_mapihttp_restrictions_ics_and_row_notify(cfg: MAPIConfig) -> None:
+    st, hdrs = mapi_mailbox_connect(cfg)
+    if st != 200 or hdrs.get("x-responsecode") != "0":
+        record("MAPIHTTP_ResICS_Connect", False, f"status={st}")
+        return
+    tag = f"ResICSE2E-{uuid.uuid4().hex[:6]}"
+    created_ids: list[str] = []
+    logon_h = drafts_h = table_h = sync_h = 0xFFFFFFFF
+    try:
+        subj_a = f"{tag} Alpha-42"
+        subj_b = f"{tag} Beta-99-ExtraLong"
+        created_ids.append(ews_seed_cat_message(cfg, "res@hermesdns.com", subj_a, "2025-01-02T00:00:01Z"))
+        created_ids.append(ews_seed_cat_message(cfg, "res@hermesdns.com", subj_b, "2025-01-02T00:00:02Z"))
+
+        drafts_eid = mapi_make_eid(1, 0x0E)
+        ops_init = bytearray(struct.pack("<BBBBIIH", 0xFE, 0, 0, 0x01, 0, 0, 0))
+        ops_init += struct.pack("<BBBBQB", 0x02, 0, 0, 1, drafts_eid, 0)
+        ops_init += struct.pack("<BBBBB", 0x05, 0, 1, 2, 0)
+        cols = [0x0037001F, 0x674A0014]
+        ops_init += struct.pack("<BBBBH", 0x12, 0, 2, 0, len(cols)) + struct.pack(f"<{len(cols)}I", *cols)
+        _, h_init = mapi_exec(cfg, bytes(ops_init), [0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF])
+        logon_h, drafts_h, table_h = h_init[0], h_init[1], h_init[2]
+
+        pat = f"^{re_escape_literal(tag)} Alpha-42$"
+        res_re = struct.pack("<BBII", 0x04, 0x06, 0x0037001F, 0x0037001F) + encode_unicode(pat)
+        ops_re = struct.pack("<BBBBH", 0x14, 0, 0, 0, len(res_re)) + res_re + struct.pack("<BBBBBH", 0x15, 0, 0, 0, 1, 10)
+        r_re, _ = mapi_exec(cfg, ops_re, [table_h])
+        ec_res = struct.unpack_from("<I", r_re, 2)[0]
+        if len(r_re) >= 16:
+            ec_qr, _, ret_cnt = struct.unpack_from("<IBH", r_re, 9)
+            rows, _ = decode_prop_rows(r_re, 16, ret_cnt, cols)
+        else:
+            ec_qr, ret_cnt, rows = ec_res, 0, []
+        record(
+            "MAPIHTTP_Restrict_RelopRE",
+            ec_res == 0 and ec_qr == 0 and ret_cnt == 1 and len(rows) == 1 and rows[0].get(0x0037001F) == subj_a,
+            f"ec={ec_res:#x} qr={ec_qr:#x} cnt={ret_cnt}",
+        )
+
+        res_sz = struct.pack("<BBII", 0x07, 0x03, 0x0037001F, len(subj_b) * 2)
+        ops_sz = struct.pack("<BBBBH", 0x14, 0, 0, 0, len(res_sz)) + res_sz + struct.pack("<BBBBBH", 0x15, 0, 0, 0, 1, 10)
+        r_sz, _ = mapi_exec(cfg, ops_sz, [table_h])
+        ec_sz = struct.unpack_from("<I", r_sz, 2)[0]
+        if len(r_sz) >= 16:
+            _, _, sz_cnt = struct.unpack_from("<IBH", r_sz, 9)
+            sz_rows, _ = decode_prop_rows(r_sz, 16, sz_cnt, cols)
+        else:
+            sz_cnt, sz_rows = 0, []
+        record("MAPIHTTP_Restrict_ResSize", ec_sz == 0 and any(r.get(0x0037001F) == subj_b for r in sz_rows), f"ec={ec_sz:#x} cnt={sz_cnt}")
+
+        mapi_exec(cfg, struct.pack("<BBBBH", 0x14, 0, 0, 0, 0), [table_h])
+        if rows and 0x674A0014 in rows[0]:
+            alpha_mid = int(rows[0][0x674A0014]) & 0xFFFFFFFFFFFFFFFF  # type: ignore[arg-type]
+            new_subj = f"{tag} Alpha-Edited"
+            prop_blob = struct.pack("<HI", 1, 0x0037001F) + encode_unicode(new_subj)
+            ops_edit = bytearray(struct.pack("<BBBBHQBQ", 0x03, 0, 1, 3, 0, drafts_eid, 0, alpha_mid))
+            ops_edit += struct.pack("<BBBH", 0x0A, 0, 3, len(prop_blob)) + prop_blob
+            ops_edit += struct.pack("<BBBBB", 0x0C, 0, 0, 3, 0x02)
+            ops_edit += struct.pack("<BBB", 0x01, 0, 3)
+            r_ed, _ = mapi_exec(cfg, bytes(ops_edit), [logon_h, drafts_h, table_h, 0xFFFFFFFF])
+            r_poll, _ = mapi_exec(cfg, b"", [])
+            combined = r_ed + r_poll
+            has_row_mod = False
+            nflags = tev = 0
+            pos = 0
+            pat_notify = b"\x2A" + struct.pack("<I", table_h)
+            while True:
+                idx = combined.find(pat_notify, pos)
+                if idx < 0 or idx + 10 > len(combined):
+                    break
+                nflags, tev = struct.unpack_from("<HH", combined, idx + 6)
+                if nflags == 0x8100 and tev == 0x0005:
+                    has_row_mod = True
+                    break
+                pos = idx + 1
+            record("MAPIHTTP_TableRowModified_Notify", has_row_mod, f"idx={idx} nf={nflags:#x} tev={tev:#x}")
+        else:
+            new_subj = f"{tag} Alpha-Edited"
+            record("MAPIHTTP_TableRowModified_Notify", False, "no initial alpha row")
+
+        res_eq = struct.pack("<BBII", 0x04, 0x04, 0x0037001F, 0x0037001F) + encode_unicode(subj_b)
+        ops_hier = struct.pack("<BBBBBBHH", 0x70, 0, 0, 1, 0x02, 0x00, 0x0000, len(res_eq)) + res_eq + struct.pack("<IH", 0, 0)
+        r_hier, _ = mapi_exec(cfg, ops_hier, [drafts_h, 0xFFFFFFFF])
+        ec_hier = struct.unpack_from("<I", r_hier, 2)[0]
+        record("MAPIHTTP_ICS_HierarchyRestriction_ecInvalidParam", ec_hier == EC_INVALID_PARAM, f"ec={ec_hier:#x}")
+
+        ops_cfg = struct.pack("<BBBBBBHH", 0x70, 0, 0, 1, 0x01, 0x00, 0x00AD, len(res_eq)) + res_eq + struct.pack("<IHI", 0, 1, 0x0037001F)
+        _, h_cfg = mapi_exec(cfg, ops_cfg, [drafts_h, 0xFFFFFFFF])
+        sync_h = h_cfg[1]
+        stream_bytes = bytearray()
+        while True:
+            r_gb, _ = mapi_exec(cfg, struct.pack("<BBBH", 0x4E, 0, 0, 0x4000), [sync_h])
+            ec_gb, status_gb = struct.unpack_from("<IH", r_gb, 2)
+            blen = struct.unpack_from("<H", r_gb, 13)[0]
+            stream_bytes.extend(r_gb[15 : 15 + blen])
+            if ec_gb != 0 or status_gb in (0x0000, 0x0003):
+                break
+        ok_ics = subj_b.encode("utf-16-le") in stream_bytes and new_subj.encode("utf-16-le") not in stream_bytes
+        record("MAPIHTTP_ICS_ContentsRestriction", ok_ics, f"stream={len(stream_bytes)}B")
+    finally:
+        for hnd in (sync_h, table_h, drafts_h, logon_h):
+            if hnd != 0xFFFFFFFF:
+                mapi_exec(cfg, struct.pack("<BBB", 0x01, 0, 0), [hnd])
+        mapi_mailbox_disconnect(cfg)
+        ews_hard_delete_items(cfg, created_ids)
+
+
+def read_logon_response_flags(cfg: MAPIConfig) -> int:
+    mapi_mailbox_connect(cfg)
+    try:
+        r, _ = mapi_exec(cfg, struct.pack("<BBBBIIH", 0xFE, 0, 0, 0x01, 0, 0, 0), [0xFFFFFFFF])
+        return r[7 + 13 * 8]
+    finally:
+        mapi_mailbox_disconnect(cfg)
+
+
+def test_mapihttp_oof_logon_bit(cfg: MAPIConfig) -> None:
+    orig_state, orig_int, orig_ext = ews_get_oof(cfg)
+    try:
+        ews_set_oof(cfg, "Enabled", "E2E Internal OOF", "E2E External OOF")
+        flags_on = read_logon_response_flags(cfg)
+        ews_set_oof(cfg, "Disabled", orig_int, orig_ext)
+        flags_off = read_logon_response_flags(cfg)
+        record("MAPIHTTP_Logon_OOF_ResponseBit", (flags_on & 0x10) != 0 and (flags_off & 0x10) == 0, f"on={flags_on:#x} off={flags_off:#x}")
+    finally:
+        ews_set_oof(cfg, orig_state, orig_int, orig_ext)
+
+
+def test_mapihttp_delegate_notification_wait(cfg: MAPIConfig) -> None:
+    if not cfg.delegate_user or not cfg.delegate_password:
+        return
+    del_opener = build_opener(cfg.insecure)
+    del_cfg = MAPIConfig(base_url=cfg.base_url, user=cfg.delegate_user, password=cfg.delegate_password, opener=del_opener, insecure=cfg.insecure)
+    st, hdrs = mapi_mailbox_connect(del_cfg)
+    if st != 200 or hdrs.get("x-responsecode") != "0":
+        record("MAPIHTTP_DelegateWait_Connect", False, f"status={st}")
+        return
+    created_ids: list[str] = []
+    del_h = sub_h = 0xFFFFFFFF
+    try:
+        owner_essdn = f"/o=hermex/ou=hermex/cn=Recipients/cn={cfg.user}\x00".encode("ascii")
+        ops = bytearray(struct.pack("<BBBBIIH", 0xFE, 0, 0, 0x01, 0, 0, len(owner_essdn)) + owner_essdn)
+        inbox_eid = mapi_make_eid(1, 0x0D)
+        ops += struct.pack("<BBBBBBBQQ", 0x29, 0, 0, 1, 0x04, 0, 0, inbox_eid, 0)
+        r_sub, h_sub = mapi_exec(del_cfg, bytes(ops), [0xFFFFFFFF, 0xFFFFFFFF])
+        del_h, sub_h = h_sub[0], h_sub[1]
+        ec_del = struct.unpack_from("<I", r_sub, 2)[0]
+        if ec_del != 0:
+            record("MAPIHTTP_DelegateWait_Logon", False, f"ec={ec_del:#x}")
+            return
+
+        wait_res: dict[str, int] = {}
+
+        def wait_worker() -> None:
+            w_st, _, w_body = mapi_req(del_cfg.opener, del_cfg.base_url, "/mapi/emsmdb", "POST", del_cfg.user, del_cfg.password, "NotificationWait", struct.pack("<II", 0, 0))
+            _, _, w_pay = w_body.partition(b"\r\n\r\n")
+            wait_res["st"] = w_st
+            if w_st == 200 and len(w_pay) >= 12:
+                wait_res["flags"] = struct.unpack_from("<I", w_pay, 8)[0]
+
+        t0 = time.monotonic()
+        th = threading.Thread(target=wait_worker, daemon=True)
+        th.start()
+        time.sleep(0.5)
+
+        req_xml = (
+            '<m:CreateItem MessageDisposition="SaveOnly">'
+            '<m:SavedItemFolderId><t:DistinguishedFolderId Id="inbox"/></m:SavedItemFolderId>'
+            f'<m:Items><t:Message><t:Subject>DelegateWake-{uuid.uuid4().hex[:6]}</t:Subject><t:Body BodyType="Text">wake</t:Body></t:Message></m:Items>'
+            "</m:CreateItem>"
+        )
+        ws, wb = ews_soap_call(cfg, req_xml)
+        if ws == 200:
+            for elem in ET.fromstring(wb).iter():
+                if elem.tag.split("}")[-1] == "ItemId" and elem.attrib.get("Id"):
+                    created_ids.append(elem.attrib["Id"])
+        th.join(timeout=15)
+        elapsed = time.monotonic() - t0
+        ok_wake = wait_res.get("flags", 0) == 1 and elapsed < 10.0
+        record("MAPIHTTP_Delegate_NotificationWait_Wake", ok_wake, f"flags={wait_res.get('flags')} elapsed={elapsed:.2f}s")
+    finally:
+        for hnd in (sub_h, del_h):
+            if hnd != 0xFFFFFFFF:
+                mapi_exec(del_cfg, struct.pack("<BBB", 0x01, 0, 0), [hnd])
+        mapi_mailbox_disconnect(del_cfg)
+        ews_hard_delete_items(cfg, created_ids)
+
+
 def test_mapihttp_archive_logon_gate(cfg: MAPIConfig) -> None:
     mbox_path = "/mapi/emsmdb"
     user_dn = f"/o=hermEX/ou=Exchange Administrative Group/cn=Recipients/cn={cfg.user.split('@')[0]}\x00".encode("ascii")
@@ -858,6 +1237,8 @@ def run_tests(args: argparse.Namespace) -> int:
         password=args.password,
         opener=build_opener(args.insecure),
         insecure=args.insecure,
+        delegate_user=args.delegate_user,
+        delegate_password=args.delegate_password,
     )
     test_auth_checks(cfg)
     test_emsmdb(cfg)
@@ -867,6 +1248,11 @@ def run_tests(args: argparse.Namespace) -> int:
     test_phonetic_sort_end_to_end(cfg, alice_mid, bob_mid)
     test_mapihttp_categorized_sort_table(cfg)
     test_mapihttp_archive_logon_gate(cfg)
+    test_mapihttp_public_folders(cfg)
+    test_mapihttp_extended_rops(cfg)
+    test_mapihttp_restrictions_ics_and_row_notify(cfg)
+    test_mapihttp_oof_logon_bit(cfg)
+    test_mapihttp_delegate_notification_wait(cfg)
 
     failed = [r for r in RESULTS if not r[1]]
     print(f"\nSUMMARY: {len(RESULTS) - len(failed)}/{len(RESULTS)} passed, {len(failed)} failed")
@@ -878,6 +1264,8 @@ def main() -> int:
     parser.add_argument("--base-url", required=True, help="Base HTTPS URL (e.g. https://mail.hermesdns.com)")
     parser.add_argument("--user", required=True, help="Test user email")
     parser.add_argument("--password", required=True, help="Test user password")
+    parser.add_argument("--delegate-user", default="", help="Optional delegate user email")
+    parser.add_argument("--delegate-password", default="", help="Optional delegate password")
     parser.add_argument("--insecure", action="store_true", help="Skip TLS certificate verification")
     args = parser.parse_args()
     return run_tests(args)
