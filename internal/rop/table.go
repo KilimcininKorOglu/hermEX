@@ -420,6 +420,7 @@ func (t *tableState) rebuildView(store *objectstore.Store) error {
 		t.catRoots = nil
 		t.catByID = nil
 		t.rows = nil // identity (store order)
+		t.syncViewIDs()
 		return nil
 	}
 	n := t.baseCount()
@@ -429,10 +430,16 @@ func (t *tableState) rebuildView(store *objectstore.Store) error {
 	}
 	leaves := t.filterLeaves(store, t.restriction, t.expandBaseLeaves(bags))
 	t.buildCategorizedView(leaves)
+	t.syncViewIDs()
+	return nil
+}
+
+// syncViewIDs keeps row-diffing entity IDs aligned with the active view whenever a
+// baseline is active, including identity returns after clearing filters or sorting.
+func (t *tableState) syncViewIDs() {
 	if t.rowCN != nil {
 		t.viewIDs = t.visibleEntityIDs()
 	}
-	return nil
 }
 
 // keyProps reads, for every base row, the properties the active filter and sort

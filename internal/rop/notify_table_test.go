@@ -326,3 +326,50 @@ func TestDelegateNotifySuppressesPrivateItems(t *testing.T) {
 		t.Fatalf("delegate without ViewPrivateItems received %d notify bytes for private message", len(resp))
 	}
 }
+
+func runTableRowModifiedAfterFilterClear(t *testing.T, useReset bool) {
+	t.Helper()
+	dir := provisionedDir(t)
+	sess := NewSession(dir, nil, "")
+	defer sess.Close()
+
+	st, err := objectstore.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alphaInfo, err := st.AppendMessage(int64(mapi.PrivateFIDInbox), []byte("From: a@test\r\nSubject: Alpha\r\n\r\nhi\r\n"), time.Unix(1700000001, 0), 0)
+	if err != nil {
+		mustClose(t, st)
+		t.Fatal(err)
+	}
+	if _, err := st.AppendMessage(int64(mapi.PrivateFIDInbox), []byte("From: a@test\r\nSubject: Beta\r\n\r\nhi\r\n"), time.Unix(1700000002, 0), 0); err != nil {
+		mustClose(t, st)
+		t.Fatal(err)
+	}
+	mustClose(t, st)
+
+	stOpen, tableH := openInboxTable(t, sess, ropGetContentsTable, 0)
+	cols := []mapi.PropTag{mapi.PrSubject, mapi.PrMid}
+	setContentsColumns(t, sess, tableH, cols)
+
+	mustDispatchOK(t, sess, buildRestrict(0, propEq(mapi.PrSubject, "Beta")), []uint32{tableH}, ropRestrict)
+	if useReset {
+		mustDispatchOK(t, sess, buildResetTable(0), []uint32{tableH}, ropResetTable)
+		setContentsColumns(t, sess, tableH, cols)
+	} else {
+		mustDispatchOK(t, sess, buildRestrict(0, nil), []uint32{tableH}, ropRestrict)
+	}
+
+	if err := stOpen.ModifyMessageProperties(alphaInfo.ID, mapi.PropertyValues{{Tag: mapi.PrSubject, Value: "Alpha-Edited"}}); err != nil {
+		t.Fatal(err)
+	}
+	wantRowNotify(t, dispatchOn(sess, nil), tableH, tableRowModified, alphaInfo.ID, cols, "Alpha-Edited")
+}
+
+func TestTableRowModifiedAfterClearingRestriction(t *testing.T) {
+	runTableRowModifiedAfterFilterClear(t, false)
+}
+
+func TestTableRowModifiedAfterResetTable(t *testing.T) {
+	runTableRowModifiedAfterFilterClear(t, true)
+}

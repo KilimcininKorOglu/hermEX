@@ -1064,4 +1064,5 @@ func (t *tableState) resetState() {
 	t.rows = nil
 	t.bookmarks = nil
 	t.cursor = 0
+	t.syncViewIDs()
 }
