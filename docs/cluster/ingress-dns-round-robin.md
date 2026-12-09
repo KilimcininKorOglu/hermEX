@@ -50,8 +50,8 @@ Publish **all** records below at your DNS provider (keep TTL low, `60` to `300` 
 
 | Type | Name | Value | TTL | Purpose |
 |---|---|---|---|---|
-| `A` | `mx0` | `203.0.113.10` | `300` | Dedicated SMTP hostname for `Pod 0` (must match `mx0.example.com` PTR) |
-| `A` | `mx1` | `203.0.113.11` | `300` | Dedicated SMTP hostname for `Pod 1` (must match `mx1.example.com` PTR) |
+| `A` | `mx0` | `203.0.113.10` | `300` | Dedicated SMTP hostname for `Pod 0` (align PTR per the models below) |
+| `A` | `mx1` | `203.0.113.11` | `300` | Dedicated SMTP hostname for `Pod 1` (align PTR per the models below) |
 | `A` | `mail` | `203.0.113.10` | `120` | DNS round-robin target for Webmail, IMAP, POP3, Exchange, DAV |
 | `A` | `mail` | `203.0.113.11` | `120` | DNS round-robin target 2 for `mail.example.com` |
 | `A` | `admin` | `203.0.113.10` | `300` | Admin Panel endpoint (`Pod 0` runs `hermex-admin serve`) |
@@ -71,19 +71,24 @@ If you use Cloudflare DNS, disable proxying (orange cloud off, **DNS only**) on 
 | `MX` | `@` | `mx1.example.com` | `10` | Equal-weight inbound SMTP to `Pod 1` (MTAs automatically fail over to the live pod) |
 | `TXT` | `@` | `v=spf1 mx ip4:203.0.113.10 ip4:203.0.113.11 -all` | `n/a` | Authorizes **every** pod that runs outbound `hermex-mta` |
 | `TXT` | `hermex._domainkey` | *(copy from `hermex-admin dns-records example.com`)* | `n/a` | DKIM public key (shared across all pods via MariaDB + `key_secret`) |
-| `TXT` | `_dmarc` | `v=DMARC1; p=quarantine; rua=mailto:dmarc@example.com` | `n/a` | DMARC enforcement and aggregate reporting |
+| `TXT` | `_dmarc` | `v=DMARC1; p=quarantine; rua=mailto:postmaster@example.com` | `n/a` | DMARC enforcement and aggregate reporting |
 | `TXT` | `_mta-sts` | `v=STSv1; id=2026120601` | `n/a` | MTA-STS version token |
-| `TXT` | `_smtp._tls` | `v=TLSRPTv1; rua=https://mail.example.com/tlsrpt` | `n/a` | TLS-RPT reporting destination |
+| `TXT` | `_smtp._tls` | `v=TLSRPTv1; rua=mailto:postmaster@example.com,https://mail.example.com/tlsrpt` | `n/a` | TLS-RPT reporting destinations (email + HTTPS `/tlsrpt`) |
 | `SRV` | `_imaps._tcp` | `0 1 993 mail.example.com` | `0` | Implicit-TLS IMAP discovery |
+| `SRV` | `_pop3s._tcp` | `0 1 995 mail.example.com` | `0` | Implicit-TLS POP3 discovery |
 | `SRV` | `_submission._tcp` | `0 1 587 mail.example.com` | `0` | SMTP submission discovery |
+| `SRV` | `_sieve._tcp` | `0 1 4190 mail.example.com` | `0` | ManageSieve script discovery |
+| `SRV` | `_jmap._tcp` | `0 1 443 mail.example.com` | `0` | JMAP service discovery |
 | `SRV` | `_autodiscover._tcp` | `0 1 443 mail.example.com` | `0` | Exchange Autodiscover SRV |
 | `SRV` | `_caldavs._tcp` / `_carddavs._tcp` | `0 1 443 mail.example.com` | `0` | CalDAV and CardDAV SSL service discovery |
+| `TXT` | `_caldavs._tcp` / `_carddavs._tcp` | `path=/dav` | `n/a` | CalDAV and CardDAV discovery path |
 
 ### Pre-Flight Network Checks on Each New VPS
 
-Before publishing new DNS records for `Pod 1`, verify host-level network capabilities:
+Before publishing new DNS records for `Pod 1`, verify host-level and external provider prerequisites:
 
 - **Outbound TCP port `25`**: Many VPS providers block outbound SMTP (`25`) by default on new instances. Verify from `Pod 1` (`python3 -c 'import socket; s=socket.create_connection(("gmail-smtp-in.l.google.com", 25), 5); print(s.recv(80))'`) and request provider unblocking before routing outbound mail or placing accounts on `Pod 1`.
+- **External DNS & ISP PTR readiness**: Confirm you have access to edit public DNS (`A`, `MX`, `TXT` SPF) at your DNS provider and reverse DNS (`PTR`) in each server provider's network panel.
 - **WireGuard UDP port `51820`**: If using a WireGuard overlay instead of a private VLAN, verify peer UDP `51820` handshakes succeed through any upstream provider firewall.
 - **IPv6 (`AAAA`) parity**: Publish `AAAA` records only when **every** pod has working public IPv6, matching IPv6 `PTR`, and IPv6 firewall rules. If any pod is IPv4-only, omit `AAAA` records on mail hostnames.
 
@@ -140,15 +145,20 @@ autoconfig   300 IN CNAME mail.example.com.
 mta-sts      300 IN CNAME mail.example.com.
 
 @            300 IN TXT "v=spf1 mx ip4:203.0.113.10 ip4:203.0.113.11 -all"
-_dmarc       300 IN TXT "v=DMARC1; p=quarantine; rua=mailto:dmarc@example.com"
+_dmarc       300 IN TXT "v=DMARC1; p=quarantine; rua=mailto:postmaster@example.com"
 _mta-sts     300 IN TXT "v=STSv1; id=2026120601"
-_smtp._tls   300 IN TXT "v=TLSRPTv1; rua=https://mail.example.com/tlsrpt"
+_smtp._tls   300 IN TXT "v=TLSRPTv1; rua=mailto:postmaster@example.com,https://mail.example.com/tlsrpt"
 
 _imaps._tcp        300 IN SRV 0 1 993 mail.example.com.
+_pop3s._tcp        300 IN SRV 0 1 995 mail.example.com.
 _submission._tcp   300 IN SRV 0 1 587 mail.example.com.
+_sieve._tcp        300 IN SRV 0 1 4190 mail.example.com.
+_jmap._tcp         300 IN SRV 0 1 443 mail.example.com.
 _autodiscover._tcp 300 IN SRV 0 1 443 mail.example.com.
 _caldavs._tcp      300 IN SRV 0 1 443 mail.example.com.
 _carddavs._tcp     300 IN SRV 0 1 443 mail.example.com.
+_caldavs._tcp      300 IN TXT "path=/dav"
+_carddavs._tcp     300 IN TXT "path=/dav"
 ```
 
 ---

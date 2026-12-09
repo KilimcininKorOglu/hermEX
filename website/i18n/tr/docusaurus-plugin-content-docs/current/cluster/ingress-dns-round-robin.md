@@ -50,8 +50,8 @@ DNS sağlayıcınızda aşağıdaki kayıtların **tamamını** yayınlayın (ac
 
 | Tür | Ad | Değer | TTL | Amaç |
 |---|---|---|---|---|
-| `A` | `mx0` | `203.0.113.10` | `300` | `Pod 0` için SMTP host adı (`mx0.example.com` PTR kaydıyla eşleşmeli) |
-| `A` | `mx1` | `203.0.113.11` | `300` | `Pod 1` için SMTP host adı (`mx1.example.com` PTR kaydıyla eşleşmeli) |
+| `A` | `mx0` | `203.0.113.10` | `300` | `Pod 0` SMTP host adı (PTR kaydını aşağıdaki modellere göre eşleyin) |
+| `A` | `mx1` | `203.0.113.11` | `300` | `Pod 1` SMTP host adı (PTR kaydını aşağıdaki modellere göre eşleyin) |
 | `A` | `mail` | `203.0.113.10` | `120` | Webmail, IMAP, POP3, Exchange, DAV için DNS round-robin hedefi 1 |
 | `A` | `mail` | `203.0.113.11` | `120` | `mail.example.com` için DNS round-robin hedefi 2 |
 | `A` | `admin` | `203.0.113.10` | `300` | Admin Panel adresi (`hermex-admin serve` çalıştıran pod) |
@@ -71,19 +71,24 @@ Cloudflare kullanıyorsanız `mx0`, `mx1`, `mail`, `admin`, `autodiscover`, `aut
 | `MX` | `@` | `mx1.example.com` | `10` | `Pod 1` için eşit ağırlıklı gelen SMTP hedefi (dış sunucular otomatik yedekler) |
 | `TXT` | `@` | `v=spf1 mx ip4:203.0.113.10 ip4:203.0.113.11 -all` | `n/a` | Giden `hermex-mta` çalıştıran **tüm** pod IP adreslerini yetkilendirir |
 | `TXT` | `hermex._domainkey` | *(`hermex-admin dns-records example.com` çıktısından alın)* | `n/a` | DKIM public key (MariaDB + `key_secret` üzerinden tüm pod'larda ortak) |
-| `TXT` | `_dmarc` | `v=DMARC1; p=quarantine; rua=mailto:dmarc@example.com` | `n/a` | DMARC politikası ve özet rapor adresi |
+| `TXT` | `_dmarc` | `v=DMARC1; p=quarantine; rua=mailto:postmaster@example.com` | `n/a` | DMARC politikası ve özet rapor adresi |
 | `TXT` | `_mta-sts` | `v=STSv1; id=2026120601` | `n/a` | MTA-STS sürüm kimliği |
-| `TXT` | `_smtp._tls` | `v=TLSRPTv1; rua=https://mail.example.com/tlsrpt` | `n/a` | TLS-RPT rapor hedefi |
+| `TXT` | `_smtp._tls` | `v=TLSRPTv1; rua=mailto:postmaster@example.com,https://mail.example.com/tlsrpt` | `n/a` | TLS-RPT rapor hedefleri (e-posta + HTTPS `/tlsrpt`) |
 | `SRV` | `_imaps._tcp` | `0 1 993 mail.example.com` | `0` | Implicit-TLS IMAP keşfi |
+| `SRV` | `_pop3s._tcp` | `0 1 995 mail.example.com` | `0` | Implicit-TLS POP3 keşfi |
 | `SRV` | `_submission._tcp` | `0 1 587 mail.example.com` | `0` | SMTP submission keşfi |
+| `SRV` | `_sieve._tcp` | `0 1 4190 mail.example.com` | `0` | ManageSieve keşfi |
+| `SRV` | `_jmap._tcp` | `0 1 443 mail.example.com` | `0` | JMAP servis keşfi |
 | `SRV` | `_autodiscover._tcp` | `0 1 443 mail.example.com` | `0` | Exchange Autodiscover SRV |
 | `SRV` | `_caldavs._tcp` / `_carddavs._tcp` | `0 1 443 mail.example.com` | `0` | CalDAV ve CardDAV SSL servis keşfi |
+| `TXT` | `_caldavs._tcp` / `_carddavs._tcp` | `path=/dav` | `n/a` | CalDAV ve CardDAV keşif yolu |
 
 ### Yeni VPS Üzerinde Kurulum Öncesi Ağ Kontrolleri
 
-`Pod 1` için yeni DNS kayıtlarını yayınlamadan önce sunucu düzeyinde şu kontrolleri yapın:
+`Pod 1` için yeni DNS kayıtlarını yayınlamadan önce sunucu ve dış sağlayıcı düzeyinde şu ön kontrolleri yapın:
 
 - **Giden TCP `25` portu**: Birçok VPS sağlayıcısı yeni sunucularda giden SMTP (`25`) portunu varsayılan olarak kapatır. `Pod 1` üzerinden doğrudan bağlantıyı (`python3 -c 'import socket; s=socket.create_connection(("gmail-smtp-in.l.google.com", 25), 5); print(s.recv(80))'`) doğrulayın; kapalıysa kullanıcı taşımadan önce sağlayıcıdan açtırın.
+- **Dış DNS ve ISP PTR erişimi**: DNS sağlayıcınızda `A`, `MX` ve `TXT` (SPF) kayıtlarını, her VPS sağlayıcınızın ağ panelinde ise reverse DNS (`PTR`) kaydını düzenleyebildiğinizi doğrulayın.
 - **WireGuard UDP `51820` portu**: Özel VLAN yerine WireGuard tüneli kullanıyorsanız üst sağlayıcı firewall'unun eşler arası UDP `51820` paketlerini geçirip geçirmediğini kontrol edin.
 - **IPv6 (`AAAA`) tutarlılığı**: Yalnızca **tüm** pod'larda çalışan genel IPv6, IPv6 `PTR` ve IPv6 firewall varsa `AAAA` kaydı açın; bir pod bile yalnız IPv4 ise posta host adlarında `AAAA` yayınlamayın.
 
@@ -140,15 +145,20 @@ autoconfig   300 IN CNAME mail.example.com.
 mta-sts      300 IN CNAME mail.example.com.
 
 @            300 IN TXT "v=spf1 mx ip4:203.0.113.10 ip4:203.0.113.11 -all"
-_dmarc       300 IN TXT "v=DMARC1; p=quarantine; rua=mailto:dmarc@example.com"
+_dmarc       300 IN TXT "v=DMARC1; p=quarantine; rua=mailto:postmaster@example.com"
 _mta-sts     300 IN TXT "v=STSv1; id=2026120601"
-_smtp._tls   300 IN TXT "v=TLSRPTv1; rua=https://mail.example.com/tlsrpt"
+_smtp._tls   300 IN TXT "v=TLSRPTv1; rua=mailto:postmaster@example.com,https://mail.example.com/tlsrpt"
 
 _imaps._tcp        300 IN SRV 0 1 993 mail.example.com.
+_pop3s._tcp        300 IN SRV 0 1 995 mail.example.com.
 _submission._tcp   300 IN SRV 0 1 587 mail.example.com.
+_sieve._tcp        300 IN SRV 0 1 4190 mail.example.com.
+_jmap._tcp         300 IN SRV 0 1 443 mail.example.com.
 _autodiscover._tcp 300 IN SRV 0 1 443 mail.example.com.
 _caldavs._tcp      300 IN SRV 0 1 443 mail.example.com.
 _carddavs._tcp     300 IN SRV 0 1 443 mail.example.com.
+_caldavs._tcp      300 IN TXT "path=/dav"
+_carddavs._tcp     300 IN TXT "path=/dav"
 ```
 
 ---

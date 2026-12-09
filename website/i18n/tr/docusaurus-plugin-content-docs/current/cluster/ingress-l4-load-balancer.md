@@ -35,7 +35,11 @@ Saniyeler içinde otomatik sağlık kesintisi ve kesintisiz yüksek erişilebili
 :::danger Her zaman ham TCP passthrough kullanın (`PROXY protocol` KAPALI)
 - **`443`, `993`, `995` ve `465` portlarında HAProxy veya Envoy üzerinde TLS sonlandırmayın**: **TLS-ALPN-01 Let's Encrypt ACME**, alan adı bazlı SNI sertifika seçimi ve `STARTTLS` akışlarının çalışması için TLS bağlantısını doğrudan `hermex-gateway`, `hermex-imap`, `hermex-pop3`, `hermex-mta` ve `hermex-sieve` sonlandırır.
 - **`send-proxy` veya `PROXY protocol` açmayın**: hermEX TCP dinleyicileri doğrudan ham istemci TCP akışı bekler ve HAProxy `PROXY v1/v2` ön ekini ayrıştırmaz.
-- Yalnızca L7 HTTPS sonlandırmasını özel olarak başka bir proxy üzerinde yapmak zorundaysanız `X-Forwarded-For` başlığını koruyun; ancak Exchange RPC/HTTP, MAPI/HTTP, TLS-ALPN-01 ve ikili posta protokolleri için **ham L4 TCP passthrough kesinlikle önerilen yöntemdir**.
+- **Üst katmanda L7 HTTPS sonlandırmayın**: `hermex-gateway` en dış `FrontDoor` olarak çalışır; güvenilmeyen dış `X-Forwarded-For` başlıklarını siler (yalnızca HMAC imzalı pod'lar arası hop'lara güvenir) ve `X-Forwarded-Host` başlığını yok sayar. Her zaman ham L4 TCP passthrough kullanın.
+:::
+
+:::warning L4 SNAT ve gerçek istemci IP adresinin korunması
+DSR veya TPROXY olmadan çalışan standart bir HAProxy ya da Envoy L4 TCP proxy'si, paketleri backend pod'lara iletirken kaynak IP adresini load balancer'ın dahili IP'sine (`10.0.0.6` / `10.0.0.7`) çevirir (`SNAT`). Tüm bağlantılar `10.0.0.6` üzerinden gelince hız sınırları (`connlimit`, `httplimit`), `authlimit` kilitlemeleri, gelen SMTP `SPF`/DNSBL kontrolleri ve `audit_events.remote_ip` gerçek istemci yerine load balancer IP'sini görür. Gerçek istemci IP'sini korumak için **AWS NLB** (hedeflere kaynak IP'yi L4 düzeyinde doğrudan iletir) kullanın, Linux **TPROXY / Direct Server Return (DSR)** yapılandırın ya da **[Durumsuz Edge Proxy Düğümü](./ingress-edge-proxy.md)** veya **[DNS Round-Robin](./ingress-dns-round-robin.md)** seçin.
 :::
 
 ---
@@ -219,7 +223,7 @@ backend be_sieve
     server pod-1 10.0.0.11:4190 check
 ```
 
-Doğrulayıp başlatın:
+Doğrulayıp başlatın (`stats` portunu asla genel VIP üzerinden yayınlamayın ve `lb-2` üzerinde `10.0.0.7:8404` yapın):
 
 ```bash
 sudo haproxy -c -f /etc/haproxy/haproxy.cfg
@@ -250,7 +254,7 @@ static_resources:
             - name: envoy.filters.network.tcp_proxy
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
-                stat_prefix: hermes_https
+                stat_prefix: hermex_https
                 cluster: cluster_443
                 idle_timeout: 600s
     - name: listener_http
@@ -261,7 +265,7 @@ static_resources:
             - name: envoy.filters.network.tcp_proxy
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
-                stat_prefix: hermes_http
+                stat_prefix: hermex_http
                 cluster: cluster_80
                 idle_timeout: 120s
     - name: listener_smtp
@@ -272,7 +276,7 @@ static_resources:
             - name: envoy.filters.network.tcp_proxy
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
-                stat_prefix: hermes_smtp
+                stat_prefix: hermex_smtp
                 cluster: cluster_25
                 idle_timeout: 300s
     - name: listener_smtps
@@ -283,7 +287,7 @@ static_resources:
             - name: envoy.filters.network.tcp_proxy
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
-                stat_prefix: hermes_smtps
+                stat_prefix: hermex_smtps
                 cluster: cluster_465
                 idle_timeout: 300s
     - name: listener_submission
@@ -294,7 +298,7 @@ static_resources:
             - name: envoy.filters.network.tcp_proxy
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
-                stat_prefix: hermes_submission
+                stat_prefix: hermex_submission
                 cluster: cluster_587
                 idle_timeout: 300s
     - name: listener_imap
@@ -305,7 +309,7 @@ static_resources:
             - name: envoy.filters.network.tcp_proxy
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
-                stat_prefix: hermes_imap
+                stat_prefix: hermex_imap
                 cluster: cluster_143
                 idle_timeout: 2100s
     - name: listener_imaps
@@ -316,7 +320,7 @@ static_resources:
             - name: envoy.filters.network.tcp_proxy
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
-                stat_prefix: hermes_imaps
+                stat_prefix: hermex_imaps
                 cluster: cluster_993
                 idle_timeout: 2100s
     - name: listener_pop3
@@ -327,7 +331,7 @@ static_resources:
             - name: envoy.filters.network.tcp_proxy
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
-                stat_prefix: hermes_pop3
+                stat_prefix: hermex_pop3
                 cluster: cluster_110
                 idle_timeout: 600s
     - name: listener_pop3s
@@ -338,7 +342,7 @@ static_resources:
             - name: envoy.filters.network.tcp_proxy
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
-                stat_prefix: hermes_pop3s
+                stat_prefix: hermex_pop3s
                 cluster: cluster_995
                 idle_timeout: 600s
     - name: listener_sieve
@@ -349,7 +353,7 @@ static_resources:
             - name: envoy.filters.network.tcp_proxy
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
-                stat_prefix: hermes_sieve
+                stat_prefix: hermex_sieve
                 cluster: cluster_4190
                 idle_timeout: 600s
 
@@ -424,7 +428,7 @@ LB sunucularından biri kapanırsa genel VIP `203.0.113.50` adresini otomatik de
        }
        authentication {
            auth_type PASS
-           auth_pass REPLACE_PUBLIC_VRRP_SECRET
+           auth_pass L4bK8wP2
        }
        virtual_ipaddress {
            203.0.113.50/24 dev eth0
@@ -434,6 +438,8 @@ LB sunucularından biri kapanırsa genel VIP `203.0.113.50` adresini otomatik de
        }
    }
    ```
+   `auth_pass` parolasını en fazla 8 karakter tutun (Keepalived `PASS` doğrulaması daha uzun parolaları sessizce keser), ardından Keepalived'i başlatın:
+
    ```bash
    sudo systemctl enable --now keepalived
    ```
@@ -457,12 +463,12 @@ HAProxy veya Envoy yerine yönetilen bulut L4 load balancer kullanıyorsanız he
 1. `mail.example.com`, `autodiscover.example.com`, `autoconfig.example.com`, `mta-sts.example.com` ve `MX` kayıtlarını VIP (`203.0.113.50`) adresine yönlendirin.
 2. `Pod 1` servislerini geçici durdurarak VIP üzerinden bağlantıyı test edin:
    ```bash
-   # Pod 1 üzerinde
-   sudo systemctl stop hermex-gateway.service hermex-imap.service
+   # Pod 1 üzerinde (tüm 14 servisi durdurur; tek protokol testi için ilgili üniteyi durdurabilirsiniz)
+   sudo systemctl stop hermex.target
    ```
 3. HAProxy veya Envoy'un yaklaşık 6 saniye içinde `pod-1` hedefini `DOWN` işaretlediğini ve `203.0.113.50` üzerinden gelen HTTPS (`443`), IMAP (`993`), POP3 (`995`) ve SMTP (`25`, `587`) isteklerinin kesintisiz `Pod 0` üzerinden çalıştığını doğrulayın:
    ```bash
    curl -sf https://mail.example.com/api/v1/branding
    openssl s_client -connect mail.example.com:993 -servername mail.example.com -quiet </dev/null
    ```
-4. `Pod 1` servislerini yeniden başlatın (`sudo systemctl start hermex-gateway.service hermex-imap.service`) ve sağlığın `UP` durumuna döndüğünü görün.
+4. `Pod 1` servislerini yeniden başlatın (`sudo systemctl start hermex.target`) ve sağlığın `UP` durumuna döndüğünü görün.

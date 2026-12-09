@@ -140,10 +140,10 @@ Her hermEX veritabanı, dört bağımsız schema üzerinde iki sayılı uyumlulu
 Her release arşivi (`hermex-linux-amd64.tar.gz` ve `hermex-linux-arm64.tar.gz`) içinde `<database> <target_version> <min_compatible>` biçiminde `hermex/SCHEMA` dosyası taşır:
 
 ```text
-directory 84 71
+directory 98 71
 relay 1 1
-objects 29 25
-index 8 5
+objects 31 25
+index 9 5
 ```
 
 `install.sh` aracı `update` ve `rollback` sırasında güvenli Expand yükseltmeleri ile Contract sınırlarını bu manifest dosyasından otomatik ayırt eder.
@@ -152,38 +152,58 @@ index 8 5
 
 ## 5. Adım Adım Rolling Update Kılavuzu
 
-Çok pod'lu bir yapıyı ve her Aktif-Pasif pod'u uzun kesinti olmadan güncellemek için aşağıdaki sırayı uygulayın.
+Pod'ların bağımsız yerel disklerde çalıştığına veya Aktif-Pasif DRBD/Pacemaker çifti kullandığına göre aşağıdaki iki Expand uyumlu yoldan uygun olanını uygulayın.
 
 ### Senaryo A: Expand Sürümü (Düşük/Sıfıra Yakın Kesintili Rolling Update)
 
-1. **Cluster genelinde güncelleme öncesi güvenlik yedeğini alın**:
+1. **Cluster genelinde güncelleme öncesi güvenlik yedeğini alın** (`backup-db` komut çalıştırırken yetkiyi `hermex` kullanıcısına düşürür ve varsayılan olarak `/var/lib/hermex/backup/email-<UTC>.sql.gz` dosyasına yazar):
    ```bash
    sudo hermex-admin backup-db
    sudo cp /etc/hermex/config.json /root/config.json.pre-update
    ```
-2. **Düğüm A canlı trafiği sunarken yeni sürümü önce Pasif düğümde (Düğüm B) hazırlayın**. `hermex-linux-<arch>.tar.gz`, `SHA256SUMS` ve `install.sh` dosyalarını indirin ve checksum doğrulamasını yapın. Arşiv içindeki `SCHEMA` dosyasını inceleyip sürümün yalnızca Expand olduğunu doğrulayın (`min_compatible <= önceki_sürüm`):
+2. **Yeni arşiv içindeki `hermex/SCHEMA` dosyasını inceleyin** (`SHA256SUMS` doğrulaması sonrası `min_compatible <= önceki_sürüm` olduğunu görün):
    ```bash
    tar -xOzf hermex-linux-amd64.tar.gz hermex/SCHEMA
    ```
-3. **Düğüm B üzerindeki `hermex-*` üniteleri kapalıyken yeni binary'leri açın** (`/opt/hermex/releases/<build-id>` ve `/opt/hermex/current` symlink'i güncellenir). Sürüm Expand ise Düğüm A çalışırken Pasif düğümden MariaDB Expand migration çalıştırmak güvenlidir.
-4. **Expand MariaDB migration adımlarını uygulayın ve planlı Pacemaker switchover işlemini başlatın**:
+
+#### Topoloji 1: Standart Paylaşımsız Çok Pod'lu Küme (`Pod 0`, `Pod 1`, ...)
+
+Her pod kendi yerel `/var/lib/hermex/mail` diskine sahipse ve ön uçta DNS Round-Robin, edge proxy veya L4 load balancer varsa:
+
+1. Gerekirse `Pod 1` trafiğini düşürün (veya L4 sağlık kontrolünün yeniden başlatma sırasında trafiği otomatik kaydırmasına izin verin).
+2. `Pod 1` üzerinde standart güncelleyiciyi çalıştırın:
    ```bash
-   # Sahipliği almadan önce Düğüm B üzerinde Expand DDL uygulayın
+   sudo /root/install.sh update --from /root/hermex-linux-amd64.tar.gz
+   sudo hermex-admin status
+   sudo hermex-admin audit-verify
+   ```
+3. `Pod 1` üzerindeki tüm hedefler yeni sürümde `Up` olduktan sonra sırayla `Pod 2`, ... ve son olarak `Pod 0` (ve varsa edge proxy düğümlerini) güncelleyin.
+
+#### Topoloji 2: Aktif-Pasif DRBD / Pacemaker Failover Çifti (`Düğüm A` + `Düğüm B`)
+
+:::caution Durdurulmuş Pasif Pacemaker düğümünde `install.sh update` çalıştırmayın
+`install.sh update` komutu `stop_all`, `backup_database`, `ensure-schema`, `start_all` ve `wait_healthy` adımlarını yürütür (`/var/lib/hermex/mail` dizininin mount edilmesini bekler ve 14 ünitenin tamamını başlatır). Diskin mount edilmediği ve `hermex-*` servislerinin mutlaka kapalı kalması gereken **Pasif** DRBD/Pacemaker düğümünde servisleri başlatmadan yalnızca doğrulanmış arşivi `/opt/hermex/releases/<build-id>` altına açın ve `/opt/hermex/current` symlink'ini güncelleyin.
+:::
+
+1. **Düğüm A canlı trafiği sunarken yeni sürümü önce Pasif Düğüm B üzerinde hazırlayın** (önce `SHA256SUMS` doğrulayın, `/opt/hermex/releases/<build-id>` altına açın, gerekiyorsa systemd ünite dosyalarını eşitleyin ve `hermex.target` kapalı kalacak şekilde `/opt/hermex/current` + `/usr/local/bin/hermex-admin` symlink'lerini atomik olarak güncelleyin).
+2. **Expand MariaDB migration adımlarını uygulayın ve planlı Pacemaker switchover işlemini başlatın**:
+   ```bash
+   # Sahipliği almadan önce Düğüm B üzerinde Expand DDL uygulayın (Düğüm A çalışırken güvenlidir)
    sudo /opt/hermex/current/bin/hermex-admin ensure-schema
 
    # Pod kaynak grubunu Düğüm A -> Düğüm B üzerine taşıyın
    sudo pcs resource move pod0-group node-b
    ```
-   Düğüm A üzerindeki 14 `hermex-*` ünitesi düzenli biçimde durur, depolama demote/detach edilir; Düğüm B `/var/lib/hermex/mail` dizinini mount eder, `VIP_0` adresini alır ve güncel 14 daemon'ı saniyeler içinde başlatır.
-5. **Yeni aktif olan Düğüm B'yi doğrulayın**:
+   Düğüm A üzerindeki 14 `hermex-*` ünitesi düzenli biçimde durur ve depolama demote/detach edilir; Düğüm B `/var/lib/hermex/mail` dizinini mount eder, `VIP_0` adresini alır ve güncel 14 daemon'ı saniyeler içinde başlatır.
+3. **Yeni aktif olan Düğüm B'yi doğrulayın**:
    ```bash
    sudo hermex-admin status
    sudo hermex-admin mailq
    sudo hermex-admin audit-verify
    ```
-   Tüm hedefler yeni sürüm ile `Up` görünmelidir.
-6. **Artık pasif konuma geçmiş olan Düğüm A'yı güncelleyin** (`/root/install.sh update --from /path/to/hermex-linux-amd64.tar.gz` ile güncelleyip ardından `sudo pcs resource clear pod0-group` komutunu çalıştırın).
-7. **Diğer pod'ları (`Pod 1`, `Pod 2`, ... `Pod N`) tek tek güncelleyin** ve son adımda durumsuz Edge Load Balancer / Proxy katmanını güncelleyin.
+   14 hedefin tamamı yeni sürüm ile `Up` görünmelidir.
+4. **Artık pasif konuma geçmiş olan Düğüm A üzerine de aynı `/opt/hermex/releases/<build-id>` + `/opt/hermex/current` symlink güncellemesini yapın** (pasifken `hermex.target` kapalı tutulur; bu aşamada `install.sh update` çalıştırmayın) ve geçici Pacemaker taşıma kısıtını kaldırın (`sudo pcs resource clear pod0-group`).
+5. **Diğer pod'ları (`Pod 1`, `Pod 2`, ... `Pod N`) tek tek güncelleyin** ve son adımda durumsuz Edge Load Balancer / Proxy katmanını güncelleyin.
 
 ### Senaryo B: Contract Sürümü (İki Aşamalı Geçiş)
 
@@ -237,7 +257,7 @@ Varsayılan durumda `relay_database_dsn` boş (`""`) bırakılır ve birincil `d
 
 ```json
 {
-  "database_dsn": "hermex:SECRET@tcp(db-vip.internal:3306)/email?parseTime=true&multiStatements=true",
+  "database_dsn": "hermex:SECRET@tcp(db-vip.internal:3306)/email?charset=utf8mb4&parseTime=true",
   "relay_database_dsn": ""
 }
 ```
@@ -246,8 +266,8 @@ Dizin durumunu `database_dsn` üzerinde paylaşıp yüksek hacimli giden relay k
 
 ```json
 {
-  "database_dsn": "hermex:SECRET@tcp(dir-db.internal:3306)/email?parseTime=true&multiStatements=true",
-  "relay_database_dsn": "hermex:SECRET@tcp(relay-db.internal:3306)/email_relay?parseTime=true&multiStatements=true"
+  "database_dsn": "hermex:SECRET@tcp(dir-db.internal:3306)/email?charset=utf8mb4&parseTime=true",
+  "relay_database_dsn": "hermex:SECRET@tcp(relay-db.internal:3306)/email_relay?charset=utf8mb4&parseTime=true"
 }
 ```
 

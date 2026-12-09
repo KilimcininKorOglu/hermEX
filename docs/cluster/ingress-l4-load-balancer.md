@@ -35,7 +35,11 @@ For production high availability with fast sub-second health eviction, place a *
 :::danger Always use raw TCP passthrough (`PROXY protocol` OFF)
 - **Do NOT terminate TLS at HAProxy/Envoy** on port `443`, `993`, `995`, or `465`: hermEX terminates TLS natively inside `hermex-gateway`, `hermex-imap`, `hermex-pop3`, `hermex-mta`, and `hermex-sieve` so **TLS-ALPN-01 Let's Encrypt ACME**, per-domain SNI certificates, and `STARTTLS` banners work correctly.
 - **Do NOT enable `send-proxy` / `PROXY protocol`**: hermEX listeners expect raw client TCP streams and do not parse HAProxy `PROXY v1/v2` preambles.
-- **Exception for HTTP if using external L7 SSL offload**: Only if you explicitly terminate HTTPS upstream, configure `X-Forwarded-For` cleanly; however, **raw L4 TCP passthrough is strongly recommended** because Exchange RPC/HTTP, MAPI/HTTP, TLS-ALPN-01, and binary mail protocols all depend on direct TLS sessions.
+- **Do NOT terminate TLS upstream at L7**: `hermex-gateway` runs as the outermost `FrontDoor`, unconditionally strips untrusted external `X-Forwarded-For` headers (trusting only HMAC-signed inter-pod hops), and ignores `X-Forwarded-Host`. Always use raw L4 TCP passthrough.
+:::
+
+:::warning L4 SNAT vs. preserving real client IP addresses
+A standard HAProxy or Envoy L4 TCP proxy replaces the client's source IP (`SNAT`) with the load balancer's private IP (`10.0.0.6` / `10.0.0.7`) before forwarding packets to backend pods. When all connections arrive from `10.0.0.6`, per-IP rate limits (`connlimit`, `httplimit`), `authlimit` login lockouts, inbound SMTP `SPF`/DNSBL checks, and `audit_events.remote_ip` see the load balancer IP rather than the real client. To preserve true client IPs, use **AWS NLB** (instance targets preserve source IP natively), configure Linux **TPROXY / Direct Server Return (DSR)**, or deploy **[Stateless Edge Proxy Nodes](./ingress-edge-proxy.md)** or **[DNS Round-Robin](./ingress-dns-round-robin.md)**.
 :::
 
 ---
@@ -219,7 +223,7 @@ backend be_sieve
     server pod-1 10.0.0.11:4190 check
 ```
 
-Validate and start HAProxy (change `stats` bind IP on `lb-2` to `10.0.0.7:8404`):
+Validate and start HAProxy (keep `stats` bound strictly on the private network, never on the public VIP, and change its bind IP on `lb-2` to `10.0.0.7:8404`):
 
 ```bash
 sudo haproxy -c -f /etc/haproxy/haproxy.cfg
@@ -250,7 +254,7 @@ static_resources:
             - name: envoy.filters.network.tcp_proxy
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
-                stat_prefix: hermes_https
+                stat_prefix: hermex_https
                 cluster: cluster_443
                 idle_timeout: 600s
     - name: listener_http
@@ -261,7 +265,7 @@ static_resources:
             - name: envoy.filters.network.tcp_proxy
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
-                stat_prefix: hermes_http
+                stat_prefix: hermex_http
                 cluster: cluster_80
                 idle_timeout: 120s
     - name: listener_smtp
@@ -272,7 +276,7 @@ static_resources:
             - name: envoy.filters.network.tcp_proxy
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
-                stat_prefix: hermes_smtp
+                stat_prefix: hermex_smtp
                 cluster: cluster_25
                 idle_timeout: 300s
     - name: listener_smtps
@@ -283,7 +287,7 @@ static_resources:
             - name: envoy.filters.network.tcp_proxy
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
-                stat_prefix: hermes_smtps
+                stat_prefix: hermex_smtps
                 cluster: cluster_465
                 idle_timeout: 300s
     - name: listener_submission
@@ -294,7 +298,7 @@ static_resources:
             - name: envoy.filters.network.tcp_proxy
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
-                stat_prefix: hermes_submission
+                stat_prefix: hermex_submission
                 cluster: cluster_587
                 idle_timeout: 300s
     - name: listener_imap
@@ -305,7 +309,7 @@ static_resources:
             - name: envoy.filters.network.tcp_proxy
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
-                stat_prefix: hermes_imap
+                stat_prefix: hermex_imap
                 cluster: cluster_143
                 idle_timeout: 2100s
     - name: listener_imaps
@@ -316,7 +320,7 @@ static_resources:
             - name: envoy.filters.network.tcp_proxy
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
-                stat_prefix: hermes_imaps
+                stat_prefix: hermex_imaps
                 cluster: cluster_993
                 idle_timeout: 2100s
     - name: listener_pop3
@@ -327,7 +331,7 @@ static_resources:
             - name: envoy.filters.network.tcp_proxy
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
-                stat_prefix: hermes_pop3
+                stat_prefix: hermex_pop3
                 cluster: cluster_110
                 idle_timeout: 600s
     - name: listener_pop3s
@@ -338,7 +342,7 @@ static_resources:
             - name: envoy.filters.network.tcp_proxy
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
-                stat_prefix: hermes_pop3s
+                stat_prefix: hermex_pop3s
                 cluster: cluster_995
                 idle_timeout: 600s
     - name: listener_sieve
@@ -349,7 +353,7 @@ static_resources:
             - name: envoy.filters.network.tcp_proxy
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
-                stat_prefix: hermes_sieve
+                stat_prefix: hermex_sieve
                 cluster: cluster_4190
                 idle_timeout: 600s
 
@@ -425,7 +429,7 @@ Run Keepalived across `lb-1` (`203.0.113.51`) and `lb-2` (`203.0.113.52`) so the
        }
        authentication {
            auth_type PASS
-           auth_pass REPLACE_PUBLIC_VRRP_SECRET
+           auth_pass L4bK8wP2
        }
        virtual_ipaddress {
            203.0.113.50/24 dev eth0
@@ -435,6 +439,8 @@ Run Keepalived across `lb-1` (`203.0.113.51`) and `lb-2` (`203.0.113.52`) so the
        }
    }
    ```
+   Keep `auth_pass` at most 8 characters (Keepalived `PASS` authentication silently truncates longer strings), then start Keepalived:
+
    ```bash
    sudo systemctl enable --now keepalived
    ```
@@ -458,12 +464,12 @@ If you use a managed cloud L4 load balancer instead of HAProxy/Envoy, configure 
 1. Point `mail.example.com`, `autodiscover.example.com`, `autoconfig.example.com`, `mta-sts.example.com`, and `MX` to the VIP (`203.0.113.50`).
 2. Test external connections through the VIP while **Pod 1 is stopped briefly**:
    ```bash
-   # On Pod 1
-   sudo systemctl stop hermex-gateway.service hermex-imap.service
+   # On Pod 1 (stops all 14 units; use individual services to test a single protocol)
+   sudo systemctl stop hermex.target
    ```
 3. Confirm HAProxy/Envoy marks `pod-1` `DOWN` within ~6 seconds and that new HTTPS (`443`), IMAP (`993`), POP3 (`995`), and SMTP (`25`, `587`) sessions through `203.0.113.50` succeed on `Pod 0` without connection stalls:
    ```bash
    curl -sf https://mail.example.com/api/v1/branding
    openssl s_client -connect mail.example.com:993 -servername mail.example.com -quiet </dev/null
    ```
-4. Bring `Pod 1` services back up (`sudo systemctl start hermex-gateway.service hermex-imap.service`) and confirm health status returns to `UP`.
+4. Bring `Pod 1` services back up (`sudo systemctl start hermex.target`) and confirm health status returns to `UP`.

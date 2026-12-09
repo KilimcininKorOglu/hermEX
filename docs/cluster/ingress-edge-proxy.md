@@ -50,7 +50,7 @@ Instead of managing third-party proxy software in a DMZ, you can run dedicated *
 
 - In `cluster.Router.IsLocal()`, when `cluster_edge_only` is `true`, **no node ID is treated as local** (including `node_id: 0`).
 - Every protocol daemon (`gateway`, `imap`, `pop3`, `sieve`, `mta`) resolves the target user's `homeserver` from MariaDB `users`/`domains` and forwards the session using signed internal hops (`X-Hermex-Internal-Auth` for HTTP, `X-HERMEX-PROXY` SASL for IMAP/POP3/ManageSieve, and remote pod bridge / SMTP for mail delivery).
-- `hermex-admin` enforces at startup that `cluster_edge_only: true` requires a non-empty `internal_pod_secret` matching the backend pods.
+- `config.Load` enforces at startup on every daemon that `cluster_edge_only: true` requires a non-empty `internal_pod_secret` matching the backend pods. Use an unused `node_id` (`250`, `251`, ...) that owns no mailboxes so `hermex-fetchmail` does not contend with `Pod 0`'s fetchmail lock.
 - Because `cluster_edge_only` nodes store no mailboxes, **do not** register edge nodes as mailbox backend targets in the MariaDB `servers` table. Only backend storage pods (`0..255`) belong in `servers`.
 
 ---
@@ -64,6 +64,8 @@ Instead of managing third-party proxy software in a DMZ, you can run dedicated *
 | Edge -> Every Backend Pod | `443` (`internal_http_url`), `143` (`internal_imap_addr`), `110` (`internal_pop3_addr`), `4190` (`internal_sieve_addr`), `25` (`internal_smtp_addr`) | Edge Private IP -> Pod Private IPs (`10.0.0.10`, `10.0.0.11`, ...) |
 | `Edge <-> Edge` (optional VIP) | `protocol 112` (VRRP) | `edge-1` (`10.0.0.15`) and `edge-2` (`10.0.0.16`) |
 
+(When edge and pod nodes span cloud VPS providers without a private VLAN, run these private links over an encrypted WireGuard mesh such as `10.77.0.0/24`.)
+
 :::danger Keep Admin Panel (`admin_hostname`) private or IP-restricted on Edge nodes
 Only run `hermex-admin serve` on your administrative pod or protect `admin.example.com` with strict IP allowlists / VPN access. Backend pods should only accept internal cluster ports from trusted Edge and cluster IPs.
 :::
@@ -74,24 +76,25 @@ Only run `hermex-admin serve` on your administrative pod or protect `admin.examp
 
 Run these steps on `edge-1` (`10.0.0.15`, public `203.0.113.20`) and optionally `edge-2` (`10.0.0.16`, public `203.0.113.21`):
 
-1. Install hermEX binaries without bootstrapping a duplicate database domain:
+1. Install hermEX binaries using a temporary placeholder domain (`--domain` must be non-empty; local placeholder data is deleted in the next step):
    ```bash
    curl -fsSLO https://raw.githubusercontent.com/KilimcininKorOglu/hermEX/main/install.sh
    chmod +x install.sh
-   sudo ./install.sh install --hostname mail.example.com --domain "" --admin-hostname admin.example.com
+   sudo ./install.sh install --hostname mail.example.com --domain edge1.local --admin-hostname admin.example.com
    ```
-2. Stop the services and disable the unused local MariaDB instance on the edge node:
+2. Stop the services, disable the unused local MariaDB instance, and delete the local placeholder domain artifacts:
    ```bash
    sudo systemctl stop hermex.target
    sudo systemctl disable --now mariadb.service
+   sudo rm -rf /var/lib/hermex/mail/user/edge1.local /var/lib/hermex/mail/domain/edge1.local /root/hermex-dns-edge1.local.txt
    ```
 3. Ensure an empty local directory exists for runtime lock/spill paths (`data_dir`) and synchronize system clocks (`chrony` or `systemd-timesyncd`).
-4. Replace `/etc/hermex/config.json` on `edge-1` with a configuration pointing to the shared MariaDB cluster and sharing **all six identical secrets** from `Pod 0`:
+4. Replace `/etc/hermex/config.json` on `edge-1` with a configuration pointing to the shared MariaDB cluster, an unused `node_id` (`250` on `edge-1`, `251` on `edge-2`), and **all six identical secrets** from `Pod 0`:
    ```json
    {
-     "node_id": 0,
+     "node_id": 250,
      "cluster_edge_only": true,
-     "database_dsn": "hermex:REPLACE_STRONG_DB_PASSWORD@tcp(10.0.0.5:3306)/email?parseTime=true&multiStatements=true",
+     "database_dsn": "hermex:REPLACE_STRONG_DB_PASSWORD@tcp(10.0.0.5:3306)/email?charset=utf8mb4&parseTime=true",
      "relay_database_dsn": "",
      "log_database_dsn": "",
      "data_dir": "/var/lib/hermex/mail",
@@ -155,7 +158,7 @@ Run these steps on `edge-1` (`10.0.0.15`, public `203.0.113.20`) and optionally 
      "internal_pod_secret": "SAME_HEX_SECRET_6"
    }
    ```
-   (On Debian/Ubuntu, verify `"clamd_addr"` matches `unix:///run/clamav/clamd.ctl`.)
+   (On Debian/Ubuntu, verify `"clamd_addr"` matches `unix:///var/run/clamav/clamd.ctl`.)
 5. Lock permissions and start the edge services:
    ```bash
    sudo chmod 0640 /etc/hermex/config.json
@@ -201,7 +204,7 @@ vrrp_instance VI_HERMEX_EDGE {
     }
     authentication {
         auth_type PASS
-        auth_pass REPLACE_EDGE_VRRP_SECRET
+        auth_pass E7vR3nT8
     }
     virtual_ipaddress {
         203.0.113.50/24 dev eth0
@@ -212,10 +215,10 @@ vrrp_instance VI_HERMEX_EDGE {
 }
 ```
 
-Enable `net.ipv4.ip_nonlocal_bind = 1` in `/etc/sysctl.d/90-vip-bind.conf` (`sudo sysctl -p`) and start Keepalived (`sudo systemctl enable --now keepalived`).
+Keep `auth_pass` at most 8 characters (Keepalived `PASS` authentication silently truncates longer strings), enable `net.ipv4.ip_nonlocal_bind = 1` in `/etc/sysctl.d/90-vip-bind.conf` (`sudo sysctl -p`), and start Keepalived (`sudo systemctl enable --now keepalived`).
 
 :::warning Outbound mail SPF & PTR for Edge nodes
-If edge `hermex-mta` workers claim outbound messages from the shared MariaDB `relay_messages` spool and send directly to external MX servers, add the edge public IPv4 addresses to your `SPF` record and configure matching `PTR` records (`mail.example.com`) for every edge public IP. Alternatively, disable `smtp_addr` outbound relay or route outbound mail through a dedicated smarthost if only backend pods hold outbound PTR records.
+Because edge `hermex-mta` workers share the cluster MariaDB `relay_messages` spool, they also claim outbound messages and deliver directly to external MX servers unless a centralized global smarthost is configured (`hermex-admin set-global-gateway`). Either add every edge node's public IPv4 address to your `SPF` record and configure matching `PTR` records (`mail.example.com`), or route all outbound mail through a dedicated relay smarthost via `hermex-admin set-global-gateway`.
 :::
 
 ---
@@ -223,7 +226,7 @@ If edge `hermex-mta` workers claim outbound messages from the shared MariaDB `re
 ## 5. Verification
 
 ```bash
-# 1. Confirm all 15 edge daemons are Up
+# 1. Confirm all 14 edge daemons are Up
 sudo hermex-admin status
 
 # 2. Confirm zero local mailbox directories exist on the edge node

@@ -40,8 +40,8 @@ sudo hermex-admin backup-db --output=/var/lib/hermex/backup/precluster-db.sql.gz
 sudo cp /etc/hermex/config.json /root/config.json.precluster
 sudo chmod 600 /root/config.json.precluster
 
-# 3. Optional full mailbox snapshot before topology changes
-sudo hermex-admin backup-mail all /var/backups/hermex-precluster-mail
+# 3. Optional full mailbox snapshot before topology changes (written as the hermex user under /var/lib/hermex/backup/)
+sudo hermex-admin backup-mail all /var/lib/hermex/backup/precluster-mail
 ```
 
 Verify that all 14 `hermex-*` units and targets report `Up` before starting:
@@ -60,11 +60,11 @@ Choose one of two MariaDB topologies depending on whether you keep the database 
 
 1. Provision a 3-node MariaDB 11.8 Galera cluster (or managed HA MariaDB) behind a private VIP (for example `10.0.0.5:3306`) using the complete step-by-step guide in **[Shared MariaDB 11.8 Cluster](./cluster/shared-mariadb-cluster.md)**.
 2. Create the `email` database and grant privileges to your cluster database user over the private subnet (`10.0.0.0/24`).
-3. Restore the database backup taken in Step 1 into the shared MariaDB cluster, or stop all `hermex-*` services on `Pod 0` briefly to take a final consistent `mariadb-dump` and import it cleanly:
+3. Restore the database backup taken in Step 1 into the shared MariaDB cluster, or stop all `hermex-*` services on `Pod 0` briefly to take a final consistent dump with `mariadb-dump` (symlinked as `mysqldump`) and import it with `mariadb`:
    ```bash
-   sudo systemctl stop 'hermex-*'
-   mysqldump --single-transaction --routines --triggers email > /root/final-email.sql
-   mysql -h 10.0.0.5 -u hermex -p email < /root/final-email.sql
+   sudo systemctl stop hermex.target
+   mariadb-dump --single-transaction --routines --triggers email > /root/final-email.sql
+   mariadb -h 10.0.0.5 -u hermex -p email < /root/final-email.sql
    ```
 4. Update `database_dsn` (and `relay_database_dsn` if separated) in `Pod 0` `/etc/hermex/config.json` to point to `10.0.0.5:3306`.
 
@@ -90,7 +90,7 @@ When you have only two servers and cannot run a third quorum node (`garbd`), do 
 
 1. Run both pods active against `Pod 0` MariaDB (`10.77.0.1:3306`) for horizontal mail/client traffic, DNS Round-Robin, cross-pod proxy, and live `pod_move`.
 2. Configure `Pod 1` local MariaDB (`127.0.0.1:3306`) as an asynchronous **GTID read-only replica** (`server-id = 2`, `read_only = ON`, `MASTER_USE_GTID=slave_pos`). See **[Shared MariaDB 11.8 Cluster](./cluster/shared-mariadb-cluster.md)** for the complete replica and manual promote runbook.
-3. If `Pod 0` suffers a real hardware failure, promote `Pod 1`'s local replica manually (`STOP SLAVE; RESET SLAVE ALL; SET GLOBAL read_only = OFF;`), switch `/etc/hermex/config.json` `database_dsn` on `Pod 1` to `127.0.0.1:3306`, and restart `hermex.target`.
+3. If `Pod 0` suffers a real hardware failure, run the scripted failover runbook `scripts/promote-mariadb.sh` (deployed at `/root/promote-mariadb.sh`, dry-run by default; pass `--apply`, or `--force` if testing while Pod 0 is still reachable). It runs `STOP SLAVE; RESET SLAVE ALL; SET GLOBAL read_only = OFF;`, updates `read_only = OFF` in `/etc/my.cnf.d/99-hermex-replica.cnf`, rewrites `database_dsn` on `Pod 1` to `127.0.0.1:3306`, and restarts `hermex.target`.
 
 :::danger Never expose MariaDB TCP `3306` to the public Internet
 Restrict `3306` in `firewalld`, `ufw`, or cloud security groups to the private IP addresses or WireGuard tunnel of your hermEX nodes only.
@@ -106,12 +106,12 @@ Edit `/etc/hermex/config.json` on the original server so it acts explicitly as `
    ```bash
    openssl rand -hex 32
    ```
-2. Set `node_id`, `internal_pod_secret`, and optionally `internal_pod_addr` in `/etc/hermex/config.json`:
+2. Set `node_id`, `internal_pod_secret`, and optionally `internal_pod_addr` (omit `internal_pod_addr` if you route `/_internal/cluster/pod/` through Gateway `:443`) in `/etc/hermex/config.json`:
    ```json
    {
      "node_id": 0,
      "cluster_edge_only": false,
-     "database_dsn": "hermex:DB_PASS@tcp(10.0.0.5:3306)/email?parseTime=true&multiStatements=true",
+     "database_dsn": "hermex:DB_PASS@tcp(10.0.0.5:3306)/email?charset=utf8mb4&parseTime=true",
      "relay_database_dsn": "",
      "internal_pod_secret": "REPLACE_WITH_64_HEX_CHARS",
      "internal_pod_addr": ":8443"
@@ -121,7 +121,7 @@ Edit `/etc/hermex/config.json` on the original server so it acts explicitly as `
 3. Verify schema readiness and restart the daemons on `Pod 0`:
    ```bash
    sudo hermex-admin -config /etc/hermex/config.json ensure-schema
-   sudo systemctl restart 'hermex-*'
+   sudo systemctl restart hermex.target
    sudo hermex-admin -config /etc/hermex/config.json status
    ```
 
@@ -134,7 +134,7 @@ If `internal_pod_addr` is set (for example `10.0.0.10:8443`), inter-pod admin an
 ## 5. Step 4: Provision Pod 1 (`node_id: 1`) and Register Both Pods
 
 1. Synchronize clocks (`chrony` or `systemd-timesyncd`) on all nodes.
-2. Install the identical hermEX release binaries on `Pod 1` (`10.0.0.11`) following **[Multi-Node Installation](./multi-node-install.md)**.
+2. Install the identical hermEX release binaries on `Pod 1` (`10.0.0.11`) following **[Multi-Node Installation](./multi-node-install.md)** (and delete the temporary `pod1.local` domain directory and `/root/hermex-dns-pod1.local.txt` created by `install.sh` once you disable `Pod 1`'s local MariaDB).
 3. Copy the six shared secrets (`webmail_secret`, `admin_secret`, `key_secret`, `digest_secret`, `notify_secret`, and `internal_pod_secret`) from `Pod 0` `/etc/hermex/config.json` into `Pod 1` `/etc/hermex/config.json`, set `"node_id": 1`, point `database_dsn` to the same MariaDB cluster, and run `ensure-schema` + start services.
 4. Ensure private firewall rules allow TCP `3306`, `443` (or your `internal_pod_addr`), `143`, `110`, `4190`, and `25` between `Pod 0` and `Pod 1`.
 5. Register both pods in the `servers` directory table (using CLI, Admin Panel **System -> Servers**, or MCP `create_server`):
@@ -166,7 +166,7 @@ If `internal_pod_addr` is set (for example `10.0.0.10:8443`), inter-pod admin an
 
 ## 6. Step 5: Verify Multi-Pod Live Status Across Pods
 
-Once two or more enabled pods exist in `servers`, **Live status** automatically probes every enabled remote pod through the signed internal pod bridge (`/_internal/cluster/pod/admin/health`). You do **not** need to expose each pod's loopback `:8701..:8712` health ports over the network.
+Once two or more enabled pods exist in `servers`, **Live status** automatically probes every enabled remote pod through the signed internal pod bridge (`/_internal/cluster/pod/admin/health`). You do **not** need to expose each pod's loopback `:8701..:8714` health ports over the network.
 
 Check cluster-wide health from any surface:
 

@@ -140,10 +140,10 @@ Every hermEX database enforces forward and backward version checks through a two
 Every release tarball (`hermex-linux-amd64.tar.gz` and `hermex-linux-arm64.tar.gz`) ships a `hermex/SCHEMA` file listing `<database> <target_version> <min_compatible>`:
 
 ```text
-directory 84 71
+directory 98 71
 relay 1 1
-objects 29 25
-index 8 5
+objects 31 25
+index 9 5
 ```
 
 `install.sh` reads this manifest during `update` and `rollback` to distinguish safe Expand upgrades from Contract boundaries automatically.
@@ -152,38 +152,58 @@ index 8 5
 
 ## 5. Step-by-Step Rolling Update Runbook
 
-Use this sequence to upgrade a multi-pod cluster and each Active-Passive pod without extended downtime.
+Use one of the two Expand-compatible procedures below depending on whether each pod runs standalone local disks or Active-Passive DRBD/Pacemaker pairs.
 
 ### Case A: Expand Release (Safe Zero/Low-Downtime Rolling Update)
 
-1. **Create a pre-upgrade safety backup once per cluster**:
+1. **Create a pre-upgrade safety backup once per cluster** (`backup-db` drops privileges to the `hermex` user and writes `/var/lib/hermex/backup/email-<UTC>.sql.gz` by default):
    ```bash
    sudo hermex-admin backup-db
    sudo cp /etc/hermex/config.json /root/config.json.pre-update
    ```
-2. **Stage the new release on the Passive node first (Node B)** while the Active node (Node A) serves live traffic. Download and verify `hermex-linux-<arch>.tar.gz`, `SHA256SUMS`, and `install.sh`. Inspect the `SCHEMA` file inside the archive to verify whether the release is Expand-only (`min_compatible <= previous_version`):
+2. **Inspect `hermex/SCHEMA` inside the new archive** (`hermex-linux-<arch>.tar.gz`, verified against `SHA256SUMS`) to confirm the release is Expand-only (`min_compatible <= previous_version`):
    ```bash
    tar -xOzf hermex-linux-amd64.tar.gz hermex/SCHEMA
    ```
-3. **Unpack the new binaries on Node B** while `hermex-*` units remain stopped on Node B (only `/opt/hermex/releases/<build-id>` and the `/opt/hermex/current` symlink update). Do not start MariaDB migrations manually on a passive node without stopping or coordinating writers unless the migration is Expand-only; running `hermex-admin ensure-schema` on an Expand release is safe while Node A runs.
-4. **Apply Expand MariaDB migrations and trigger a planned Pacemaker switchover** from Node A to Node B:
+
+#### Topology 1: Standard Shared-Nothing Multi-Pod Cluster (`Pod 0`, `Pod 1`, ...)
+
+Each pod has its own mounted local `/var/lib/hermex/mail` directory and runs independently behind DNS Round-Robin, edge proxies, or an L4 load balancer:
+
+1. Disable or drain traffic from `Pod 1` if needed (or let L4 health checks drain automatically during the restart).
+2. Run the standard updater directly on `Pod 1`:
    ```bash
-   # On Node B before taking ownership (applies Expand DDL safely)
+   sudo /root/install.sh update --from /root/hermex-linux-amd64.tar.gz
+   sudo hermex-admin status
+   sudo hermex-admin audit-verify
+   ```
+3. Confirm every target on `Pod 1` is `Up` on the new version, then repeat on `Pod 2`, ... and finish on `Pod 0` (and any edge proxy nodes).
+
+#### Topology 2: Active-Passive DRBD / Pacemaker Failover Pair (`Node A` + `Node B`)
+
+:::caution Do not run `install.sh update` on a stopped Passive Pacemaker node
+`install.sh update` calls `stop_all`, `backup_database`, `ensure-schema`, `start_all`, and `wait_healthy` (`install.sh` expects `/var/lib/hermex/mail` to be mounted and starts all 14 units). On a **Passive** DRBD/Pacemaker standby node where storage is unmounted and `hermex-*` MUST stay stopped, extract the verified archive into `/opt/hermex/releases/<build-id>` and update `/opt/hermex/current` without starting services.
+:::
+
+1. **Stage the new release on Passive Node B** (verify `SHA256SUMS` first, unpack into `/opt/hermex/releases/<build-id>`, copy systemd unit changes if any, and atomically update `/opt/hermex/current` + `/usr/local/bin/hermex-admin` symlinks while `hermex.target` remains stopped on Node B).
+2. **Apply Expand MariaDB migrations and trigger a planned Pacemaker switchover** from Node A to Node B:
+   ```bash
+   # On Node B before taking ownership (applies Expand DDL safely while Node A runs)
    sudo /opt/hermex/current/bin/hermex-admin ensure-schema
 
    # Move the pod resource group from Node A -> Node B
    sudo pcs resource move pod0-group node-b
    ```
-   Node A cleanly stops its 14 `hermex-*` units, demotes/detaches storage, Node B mounts `/var/lib/hermex/mail`, claims `VIP_0`, and starts the upgraded 14 daemons within seconds.
-5. **Verify the newly active Node B**:
+   Node A cleanly stops its 14 `hermex-*` units and demotes/detaches storage; Node B mounts `/var/lib/hermex/mail`, claims `VIP_0`, and starts all 14 upgraded daemons within seconds.
+3. **Verify the newly active Node B**:
    ```bash
    sudo hermex-admin status
    sudo hermex-admin mailq
    sudo hermex-admin audit-verify
    ```
-   All targets must report `Up` on the new version.
-6. **Upgrade the now-passive Node A** via `/root/install.sh update --from /path/to/hermex-linux-amd64.tar.gz` (or extract + switch symlink and clear any Pacemaker move constraints with `sudo pcs resource clear pod0-group`).
-7. **Repeat pod by pod** (`Pod 1`, `Pod 2`, ... `Pod N`) and finish with stateless Edge Load Balancers / Proxies.
+   All 14 targets must report `Up` on the new version.
+4. **Stage the same `/opt/hermex/releases/<build-id>` + `/opt/hermex/current` symlink onto now-passive Node A** (keeping `hermex.target` stopped while passive), then clear any temporary Pacemaker move constraint (`sudo pcs resource clear pod0-group`).
+5. **Repeat pod by pod** (`Pod 1`, `Pod 2`, ... `Pod N`) and finish with stateless Edge Load Balancers / Proxies.
 
 ### Case B: Contract Release (Two-Phase Upgrade)
 
@@ -237,7 +257,7 @@ By default, leaving `relay_database_dsn` empty (`""`) shares the primary `databa
 
 ```json
 {
-  "database_dsn": "hermex:SECRET@tcp(db-vip.internal:3306)/email?parseTime=true&multiStatements=true",
+  "database_dsn": "hermex:SECRET@tcp(db-vip.internal:3306)/email?charset=utf8mb4&parseTime=true",
   "relay_database_dsn": ""
 }
 ```
@@ -246,8 +266,8 @@ If you want to isolate high-volume outbound relay queue I/O onto a dedicated Mar
 
 ```json
 {
-  "database_dsn": "hermex:SECRET@tcp(dir-db.internal:3306)/email?parseTime=true&multiStatements=true",
-  "relay_database_dsn": "hermex:SECRET@tcp(relay-db.internal:3306)/email_relay?parseTime=true&multiStatements=true"
+  "database_dsn": "hermex:SECRET@tcp(dir-db.internal:3306)/email?charset=utf8mb4&parseTime=true",
+  "relay_database_dsn": "hermex:SECRET@tcp(relay-db.internal:3306)/email_relay?charset=utf8mb4&parseTime=true"
 }
 ```
 

@@ -50,7 +50,7 @@ keywords: [cluster_edge_only, durumsuz mail proxy, DMZ edge düğümü, Keepaliv
 
 - `cluster.Router.IsLocal()` içinde `cluster_edge_only: true` iken **hiçbir `node_id` (`0` dahil) yerel sayılmaz**.
 - Her protokol daemon'u (`gateway`, `imap`, `pop3`, `sieve`, `mta`) kullanıcının `homeserver` bilgisini MariaDB `users`/`domains` tablolarından okuyup oturumu imzalı dahili mekanizmalarla (HTTP için `X-Hermex-Internal-Auth`, IMAP/POP3/ManageSieve için `X-HERMEX-PROXY` SASL, posta teslimatı için uzak pod köprüsü / SMTP) sahip pod'a aktarır.
-- Başlangıçta `cluster_edge_only: true` ayarı için backend pod'larla eşleşen boş olmayan bir `internal_pod_secret` zorunludur.
+- Başlangıçta tüm daemon'lar (`config.Load`), `cluster_edge_only: true` için backend pod'larla eşleşen boş olmayan bir `internal_pod_secret` zorunlu kılar. `hermex-fetchmail` aracının `Pod 0` kilidiyle yarışmaması için üzerinde posta kutusu bulunmayan bir `node_id` (`250`, `251`, ...) kullanın.
 - Edge düğümleri posta kutusu barındırmadığı için onları MariaDB `servers` tablosuna **eklemeyin**. `servers` tablosuna yalnızca veri tutan backend pod'lar (`0..255`) eklenir.
 
 ---
@@ -64,6 +64,8 @@ keywords: [cluster_edge_only, durumsuz mail proxy, DMZ edge düğümü, Keepaliv
 | Edge -> Her Backend Pod | `443` (`internal_http_url`), `143` (`internal_imap_addr`), `110` (`internal_pop3_addr`), `4190` (`internal_sieve_addr`), `25` (`internal_smtp_addr`) | Edge Özel IP -> Pod Özel IP'leri (`10.0.0.10`, `10.0.0.11`, ...) |
 | `Edge <-> Edge` (isteğe bağlı VIP) | `protocol 112` (VRRP) | `edge-1` (`10.0.0.15`) ile `edge-2` (`10.0.0.16`) arası |
 
+(Edge ve backend pod sunucuları arasında özel VLAN yoksa bu özel trafiği `10.77.0.0/24` gibi şifreli bir WireGuard tüneli üzerinden geçirin.)
+
 :::danger Edge düğümlerinde Admin Panel (`admin_hostname`) erişimini sınırlandırın
 `hermex-admin serve` hizmetini yalnızca yönetim pod'unuzda açın veya `admin.example.com` için sıkı IP izin listesi / VPN kullanın. Backend pod'ları dahili küme portlarını yalnızca güvenilir Edge ve küme IP adreslerinden kabul etmelidir.
 :::
@@ -74,24 +76,25 @@ keywords: [cluster_edge_only, durumsuz mail proxy, DMZ edge düğümü, Keepaliv
 
 Aşağıdaki adımları `edge-1` (`10.0.0.15`, genel `203.0.113.20`) ve isteğe bağlı `edge-2` (`10.0.0.16`, genel `203.0.113.21`) üzerinde çalıştırın:
 
-1. Yeni bir alan adı oluşturmadan hermEX binary paketini kurun:
+1. Geçici yer tutucu bir alan adı vererek hermEX binary paketini kurun (`--domain` boş bırakılamaz; geçici veriler bir sonraki adımda silinir):
    ```bash
    curl -fsSLO https://raw.githubusercontent.com/KilimcininKorOglu/hermEX/main/install.sh
    chmod +x install.sh
-   sudo ./install.sh install --hostname mail.example.com --domain "" --admin-hostname admin.example.com
+   sudo ./install.sh install --hostname mail.example.com --domain edge1.local --admin-hostname admin.example.com
    ```
-2. Edge sunucusundaki servisleri durdurun ve kullanılmayan yerel MariaDB servisini kapatın:
+2. Edge sunucusundaki servisleri durdurun, kullanılmayan yerel MariaDB servisini kapatın ve oluşan geçici yer tutucu dosyalarını temizleyin:
    ```bash
    sudo systemctl stop hermex.target
    sudo systemctl disable --now mariadb.service
+   sudo rm -rf /var/lib/hermex/mail/user/edge1.local /var/lib/hermex/mail/domain/edge1.local /root/hermex-dns-edge1.local.txt
    ```
 3. Çalışma zamanı lock/spill yolları için boş `data_dir` dizininin var olduğundan ve saat senkronizasyonunun (`chrony` veya `systemd-timesyncd`) çalıştığından emin olun.
-4. `edge-1` üzerindeki `/etc/hermex/config.json` dosyasını, paylaşımlı MariaDB VIP adresini ve `Pod 0` üzerindeki **altı ortak secret değerinin tamamını** içerecek şekilde güncelleyin:
+4. `edge-1` üzerindeki `/etc/hermex/config.json` dosyasını, paylaşımlı MariaDB VIP adresini, atanmamış bir `node_id` değerini (`edge-1` için `250`, `edge-2` için `251`) ve `Pod 0` üzerindeki **altı ortak secret değerinin tamamını** içerecek şekilde güncelleyin:
    ```json
    {
-     "node_id": 0,
+     "node_id": 250,
      "cluster_edge_only": true,
-     "database_dsn": "hermex:REPLACE_STRONG_DB_PASSWORD@tcp(10.0.0.5:3306)/email?parseTime=true&multiStatements=true",
+     "database_dsn": "hermex:REPLACE_STRONG_DB_PASSWORD@tcp(10.0.0.5:3306)/email?charset=utf8mb4&parseTime=true",
      "relay_database_dsn": "",
      "log_database_dsn": "",
      "data_dir": "/var/lib/hermex/mail",
@@ -155,7 +158,7 @@ Aşağıdaki adımları `edge-1` (`10.0.0.15`, genel `203.0.113.20`) ve isteğe 
      "internal_pod_secret": "SAME_HEX_SECRET_6"
    }
    ```
-   (Debian/Ubuntu üzerinde `"clamd_addr"` değerinin `unix:///run/clamav/clamd.ctl` olduğunu doğrulayın.)
+   (Debian/Ubuntu üzerinde `"clamd_addr"` değerinin `unix:///var/run/clamav/clamd.ctl` olduğunu doğrulayın.)
 5. Dosya izinlerini düzeltip edge servislerini başlatın:
    ```bash
    sudo chmod 0640 /etc/hermex/config.json
@@ -201,7 +204,7 @@ vrrp_instance VI_HERMEX_EDGE {
     }
     authentication {
         auth_type PASS
-        auth_pass REPLACE_EDGE_VRRP_SECRET
+        auth_pass E7vR3nT8
     }
     virtual_ipaddress {
         203.0.113.50/24 dev eth0
@@ -212,10 +215,10 @@ vrrp_instance VI_HERMEX_EDGE {
 }
 ```
 
-`/etc/sysctl.d/90-vip-bind.conf` içinde `net.ipv4.ip_nonlocal_bind = 1` açın (`sudo sysctl -p`) ve `sudo systemctl enable --now keepalived` çalıştırın.
+`auth_pass` parolasını en fazla 8 karakter tutun (Keepalived `PASS` doğrulaması daha uzun parolaları sessizce keser), `/etc/sysctl.d/90-vip-bind.conf` içinde `net.ipv4.ip_nonlocal_bind = 1` açın (`sudo sysctl -p`) ve `sudo systemctl enable --now keepalived` çalıştırın.
 
 :::warning Edge düğümleri için giden posta SPF ve PTR uyumu
-Edge üzerindeki `hermex-mta` worker'ları da paylaşımlı MariaDB `relay_messages` kuyruğundan giden posta alıp dış sunuculara teslim ediyorsa, tüm edge genel IPv4 adreslerini alan adınızın `SPF` kaydına ekleyin ve her edge IP'si için PTR kaydı tanımlayın.
+Edge üzerindeki `hermex-mta` worker'ları da paylaşımlı MariaDB `relay_messages` kuyruğundan giden posta alıp dış MX sunucularına teslim eder. Merkezi bir giden smarthost kullanmıyorsanız (`hermex-admin set-global-gateway`), tüm edge genel IPv4 adreslerini alan adınızın `SPF` kaydına ekleyin ve her edge IP'si için `mail.example.com` `PTR` kaydı tanımlayın; yalnızca backend pod'ları veya ayrı bir smarthost üzerinden çıkış yapacaksanız `hermex-admin set-global-gateway` yapılandırın.
 :::
 
 ---
@@ -223,7 +226,7 @@ Edge üzerindeki `hermex-mta` worker'ları da paylaşımlı MariaDB `relay_messa
 ## 5. Doğrulama
 
 ```bash
-# 1. 15 edge hedefinin tamamının Up olduğunu kontrol edin
+# 1. 14 edge hedefinin tamamının Up olduğunu kontrol edin
 sudo hermex-admin status
 
 # 2. Edge diskinde hiçbir yerel posta kutusu oluşmadığını doğrulayın

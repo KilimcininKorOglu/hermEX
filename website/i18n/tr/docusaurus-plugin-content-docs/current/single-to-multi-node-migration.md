@@ -40,8 +40,8 @@ sudo hermex-admin backup-db --output=/var/lib/hermex/backup/precluster-db.sql.gz
 sudo cp /etc/hermex/config.json /root/config.json.precluster
 sudo chmod 600 /root/config.json.precluster
 
-# 3. İsteğe bağlı tam posta kutusu yedeği alın
-sudo hermex-admin backup-mail all /var/backups/hermex-precluster-mail
+# 3. İsteğe bağlı tam posta kutusu yedeği alın (hermex kullanıcısı tarafından /var/lib/hermex/backup/ altına yazılır)
+sudo hermex-admin backup-mail all /var/lib/hermex/backup/precluster-mail
 ```
 
 Başlamadan önce 14 `hermex-*` servisinin ve hedeflerin `Up` durumda olduğunu doğrulayın:
@@ -60,11 +60,11 @@ Veritabanını geçici olarak `Pod 0` üzerinde tutmak ya da doğrudan harici bi
 
 1. **[Paylaşımlı MariaDB 11.8 Kümesi](./cluster/shared-mariadb-cluster.md)** rehberindeki adımları izleyerek özel bir VIP arkasında (örneğin `10.0.0.5:3306`) 3 düğümlü bir MariaDB 11.8 Galera kümesi veya yönetilen HA MariaDB kurun.
 2. `email` veritabanını oluşturun ve küme veritabanı kullanıcısına yalnızca özel alt ağdan (`10.0.0.0/24`) erişim yetkisi verin.
-3. Tüm değişimleri eksiksiz aktarmak için `Pod 0` üzerindeki `hermex-*` servislerini kısa süre durdurun, son dump dosyasını alın ve yeni kümeye aktarın:
+3. Tüm değişimleri eksiksiz aktarmak için `Pod 0` üzerindeki `hermex-*` servislerini kısa süre durdurun, `mariadb-dump` (eski `mysqldump` adıyla symlink'lidir) ile son dump dosyasını alın ve `mariadb` komutuyla yeni kümeye aktarın:
    ```bash
-   sudo systemctl stop 'hermex-*'
-   mysqldump --single-transaction --routines --triggers email > /root/final-email.sql
-   mysql -h 10.0.0.5 -u hermex -p email < /root/final-email.sql
+   sudo systemctl stop hermex.target
+   mariadb-dump --single-transaction --routines --triggers email > /root/final-email.sql
+   mariadb -h 10.0.0.5 -u hermex -p email < /root/final-email.sql
    ```
 4. `Pod 0` `/etc/hermex/config.json` içindeki `database_dsn` değerini (ve ayrıldıysa `relay_database_dsn` değerini) `10.0.0.5:3306` gösterecek şekilde güncelleyin.
 
@@ -90,7 +90,7 @@ Elinizde yalnızca iki sunucu varsa ve 3. bir quorum hakem düğümü (`garbd`) 
 
 1. Her iki pod'u da `Pod 0` MariaDB (`10.77.0.1:3306`) üzerinden aktif çalıştırın; DNS Round-Robin, çapraz pod proxy ve canlı `pod_move` tam çalışır.
 2. `Pod 1` üzerindeki yerel MariaDB (`127.0.0.1:3306`) örneğini asenkron **GTID salt-okunur replica** (`server-id = 2`, `read_only = ON`, `MASTER_USE_GTID=slave_pos`) olarak çalıştırın. Ayrıntılı kurulum ve manuel promote adımları için **[Paylaşımlı MariaDB 11.8 Kümesi](./cluster/shared-mariadb-cluster.md)** rehberine bakın.
-3. `Pod 0` gerçekten erişilmez duruma düşerse `Pod 1` üzerinde manuel promote adımlarını (`STOP SLAVE; RESET SLAVE ALL; SET GLOBAL read_only = OFF;`) uygulayın, `Pod 1` `/etc/hermex/config.json` içindeki `database_dsn` adresini `127.0.0.1:3306` yapın ve `hermex.target` servisini yeniden başlatın.
+3. `Pod 0` gerçekten donanımsal olarak erişilmez duruma düşerse depodaki `scripts/promote-mariadb.sh` (`/root/promote-mariadb.sh`) betiğini çalıştırın (varsayılan modu dry-run'dır; uygulamak için `--apply`, `Pod 0` hâlâ erişilebilirken test etmek için `--force` verin). Betik `STOP SLAVE; RESET SLAVE ALL; SET GLOBAL read_only = OFF;` çalıştırır, `/etc/my.cnf.d/99-hermex-replica.cnf` içinde `read_only = OFF` yapar, `Pod 1` `database_dsn` adresini `127.0.0.1:3306` olarak günceller ve `hermex.target` servisini yeniden başlatır.
 
 :::danger MariaDB TCP `3306` portunu asla genel internete açmayın
 `firewalld`, `ufw` veya bulut güvenlik gruplarında `3306` portunu yalnızca hermEX kümesindeki pod IP adresleri veya WireGuard tüneli ile sınırlandırın.
@@ -106,12 +106,12 @@ Mevcut sunucudaki `/etc/hermex/config.json` dosyasını düzenleyerek açıkça 
    ```bash
    openssl rand -hex 32
    ```
-2. `/etc/hermex/config.json` içine `node_id`, `internal_pod_secret` ve isteğe bağlı `internal_pod_addr` ekleyin:
+2. `/etc/hermex/config.json` içine `node_id`, `internal_pod_secret` ve isteğe bağlı `internal_pod_addr` ekleyin (`/_internal/cluster/pod/` çağrılarını Gateway `:443` üzerinden geçirecekseniz `internal_pod_addr` alanını boş bırakın veya silin):
    ```json
    {
      "node_id": 0,
      "cluster_edge_only": false,
-     "database_dsn": "hermex:DB_PASS@tcp(10.0.0.5:3306)/email?parseTime=true&multiStatements=true",
+     "database_dsn": "hermex:DB_PASS@tcp(10.0.0.5:3306)/email?charset=utf8mb4&parseTime=true",
      "relay_database_dsn": "",
      "internal_pod_secret": "BURAYA_64_HEX_KARAKTER_YAZIN",
      "internal_pod_addr": ":8443"
@@ -121,7 +121,7 @@ Mevcut sunucudaki `/etc/hermex/config.json` dosyasını düzenleyerek açıkça 
 3. Şema uyumluluğunu doğrulayıp `Pod 0` servislerini yeniden başlatın:
    ```bash
    sudo hermex-admin -config /etc/hermex/config.json ensure-schema
-   sudo systemctl restart 'hermex-*'
+   sudo systemctl restart hermex.target
    sudo hermex-admin -config /etc/hermex/config.json status
    ```
 
@@ -134,7 +134,7 @@ Mevcut sunucudaki `/etc/hermex/config.json` dosyasını düzenleyerek açıkça 
 ## 5. Adım 4: Pod 1 (`node_id: 1`) Kurulumunu Yapın ve Pod'ları Kaydedin
 
 1. Tüm düğümlerde saat senkronizasyonunu (`chrony` veya `systemd-timesyncd`) aktif tutun.
-2. İkinci sunucuya (`10.0.0.11`) **[Çoklu Sunucu Kurulumu](./multi-node-install.md)** adımlarını izleyerek aynı hermEX sürümünü kurun.
+2. İkinci sunucuya (`10.0.0.11`) **[Çoklu Sunucu Kurulumu](./multi-node-install.md)** adımlarını izleyerek aynı hermEX sürümünü kurun (yerel MariaDB kapatıldıktan sonra `install.sh` tarafından oluşturulan geçici `pod1.local` dizinini ve `/root/hermex-dns-pod1.local.txt` dosyasını silin).
 3. `Pod 0` `/etc/hermex/config.json` dosyasındaki altı ortak secret değerini (`webmail_secret`, `admin_secret`, `key_secret`, `digest_secret`, `notify_secret` ve `internal_pod_secret`) birebir `Pod 1` yapılandırmasına kopyalayın, `"node_id": 1` yazın, `database_dsn` değerini ortak MariaDB kümesine yönlendirin, `ensure-schema` çalıştırın ve servisleri başlatın.
 4. Özel ağ güvenlik duvarında `Pod 0` ile `Pod 1` arasında `3306`, `443` (veya `internal_pod_addr`), `143`, `110`, `4190` ve `25` TCP portlarının açık olduğunu kontrol edin.
 5. Her iki pod'u `servers` tablosuna kaydedin (CLI, Admin Panel **Sistem -> Sunucular** veya MCP `create_server` üzerinden):
@@ -166,7 +166,7 @@ Mevcut sunucudaki `/etc/hermex/config.json` dosyasını düzenleyerek açıkça 
 
 ## 6. Adım 5: Çoklu Pod Canlı Durumunu Doğrulayın (`Live status`)
 
-`servers` tablosunda birden fazla etkin pod tanımlandığında **Canlı durum** (**Live status**) ekranı, her etkin uzak pod'u imzalı dahili pod köprüsü (`/_internal/cluster/pod/admin/health`) üzerinden otomatik yoklar. Her pod'un loopback `:8701..:8712` sağlık portlarını ağa açmanız gerekmez.
+`servers` tablosunda birden fazla etkin pod tanımlandığında **Canlı durum** (**Live status**) ekranı, her etkin uzak pod'u imzalı dahili pod köprüsü (`/_internal/cluster/pod/admin/health`) üzerinden otomatik yoklar. Her pod'un loopback `:8701..:8714` sağlık portlarını ağa açmanız gerekmez.
 
 Küme sağlığını tüm arayüzlerden doğrulayabilirsiniz:
 

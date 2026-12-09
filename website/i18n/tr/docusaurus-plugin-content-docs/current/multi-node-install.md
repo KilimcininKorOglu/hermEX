@@ -53,7 +53,7 @@ Tek sunucuda kurulum için **[Tek Sunucu Kurulumu](./install.md)** rehberini kul
 |---|---|---|---|---|
 | **Pod 0 (Varsayılan Ana Pod)** | `0` | `false` | Evet (yerel `data_dir`) | Varsayılan posta kutularını, `node_id: 0` domain depolarını tutar ve `hermex-admin serve` çalıştırır. |
 | **Backend Pod `1..255`** | `1..255` | `false` | Evet (yerel `data_dir`) | Kendi `node_id` değerine atanmış (`users.homeserver` / `domains.homeserver`) posta kutularını saklar. |
-| **Durumsuz Edge Düğümü (İsteğe Bağlı)** | `0` (veya kullanılmaz) | `true` | Hayır | Tüm kullanıcı oturumlarını, HTTPS isteklerini ve posta teslimatlarını ilgili backend pod'a iletir. |
+| **Durumsuz Edge Düğümü (İsteğe Bağlı)** | `250` (atanmamış ID) | `true` | Hayır | Tüm kullanıcı oturumlarını, HTTPS isteklerini ve posta teslimatlarını ilgili backend pod'a iletir. `hermex-fetchmail` aracının Pod 0 kilidiyle yarışmaması için üzerinde posta kutusu olmayan bir `node_id` (`250`..`255`) verin. |
 
 :::tip Başlangıçta ayrı edge düğümü kurmanız şart değildir
 Her backend pod (`Pod 0`, `Pod 1` ve sonraki pod'lar), istemci ve SMTP trafiğini doğrudan kabul eder ve kendi üzerinde olmayan kullanıcıları sahip pod'a şeffaf biçimde iletir. Yalnızca yerel posta kutusu verisi taşımayan ayrı DMZ ön uçları istediğinizde `cluster_edge_only: true` düğümleri ekleyin.
@@ -67,7 +67,7 @@ Komutlara başlamadan önce şu altyapıyı hazırlayın:
 
 - **Paylaşımlı MariaDB 11.8 kümesi**: Tüm düğümlerin erişebileceği bir VIP veya proxy adresi (örneğin `10.0.0.5:3306`); örneğin 3 düğümlü MariaDB Galera veya yönetilen HA MariaDB.
 - **İki veya daha fazla Linux sunucu**: Temiz RHEL 9 / AlmaLinux 9 / Rocky Linux 9, Debian 12 veya Ubuntu 22.04 / 24.04 (`amd64` veya `arm64`); her backend pod için en az 4 GB RAM (ClamAV imzaları ve 14 daemon için).
-- **Özel küme ağı veya VLAN**: MariaDB, backend pod'lar ve varsa edge düğümleri arasında özel IP bağlantısı (aşağıdaki örneklerde MariaDB `10.0.0.5`, Pod 0 `10.0.0.10`, Pod 1 `10.0.0.11` kullanılmıştır).
+- **Özel küme ağı veya VLAN**: MariaDB, backend pod'lar ve varsa edge düğümleri arasında özel IP bağlantısı (aşağıdaki örneklerde MariaDB `10.0.0.5`, Pod 0 `10.0.0.10`, Pod 1 `10.0.0.11` kullanılmıştır). Özel VLAN sağlamayan bulut sunucularında düğümleri WireGuard tüneli üzerinden (`10.77.0.1` ve `10.77.0.2` gibi) bağlayın.
 - **NTP saat eşitlemesi**: İmzalı pod köprüsü istekleri sıkı bir zaman penceresi doğrulaması yaptığı için tüm düğümlerde `chrony` veya `systemd-timesyncd` saatini eşit tutun.
 
 ### Genel Portlar (Edge Load Balancer / Ön Düğümler)
@@ -172,7 +172,7 @@ Pod 0 harici paylaşımlı MariaDB kümesine bağlanacağı için yerel MariaDB 
 {
   "node_id": 0,
   "cluster_edge_only": false,
-  "database_dsn": "hermex:GUCLU_DB_PAROLASI_YAZIN@tcp(10.0.0.5:3306)/email?charset=utf8mb4",
+  "database_dsn": "hermex:GUCLU_DB_PAROLASI_YAZIN@tcp(10.0.0.5:3306)/email?charset=utf8mb4&parseTime=true",
   "relay_database_dsn": "",
   "log_database_dsn": "",
   "data_dir": "/var/lib/hermex/mail",
@@ -248,6 +248,7 @@ RHEL, AlmaLinux ve Rocky 9 sistemlerinde ClamAV `unix:///run/clamd.scan/clamd.so
    sudo hermex-admin ensure-schema
    sudo hermex-admin create-domain example.com
    sudo hermex-admin create-user postmaster@example.com 'GUCLU_POSTMASTER_PAROLASI' --name="Postmaster"
+   sudo hermex-admin grant-admin postmaster@example.com system
    sudo hermex-admin provision-mailboxes
    sudo systemctl start hermex.target
    sudo hermex-admin status
@@ -267,10 +268,11 @@ Pod 1 kurulumuna geçmeden önce tüm hedeflerin `Up` durumda olduğunu doğrula
    chmod +x install.sh
    sudo ./install.sh install --hostname mail.example.com --domain pod1.local --admin-hostname admin.example.com
    ```
-2. Pod 1 üzerinde hermEX servislerini durdurun ve kullanılmayan yerel MariaDB servisini kapatın:
+2. Pod 1 üzerinde hermEX servislerini durdurun, kullanılmayan yerel MariaDB servisini kapatın ve kurulum sırasında oluşan geçici yer tutucu alan adı dosyalarını silin:
    ```bash
    sudo systemctl stop hermex.target
    sudo systemctl disable --now mariadb.service
+   sudo rm -rf /var/lib/hermex/mail/user/pod1.local /var/lib/hermex/mail/domain/pod1.local /root/hermex-dns-pod1.local.txt
    ```
 3. Pod 0 üzerindeki `/etc/hermex/config.json` dosyasını Pod 1 sunucusuna kopyalayın (`0640 root:hermex` izinlerini koruyarak) ve **yalnızca** şu alanları değiştirin:
    - `"node_id": 1` (her backend pod için `0` ile `255` arasında benzersiz bir tamsayı verilmelidir).
@@ -296,14 +298,14 @@ Pod 1 kurulumuna geçmeden önce tüm hedeflerin `Up` durumda olduğunu doğrula
 2. Edge düğümünün `/etc/hermex/config.json` dosyasında şu alanları ayarlayın:
    ```json
    {
-     "node_id": 0,
+     "node_id": 250,
      "cluster_edge_only": true,
-     "database_dsn": "hermex:GUCLU_DB_PAROLASI_YAZIN@tcp(10.0.0.5:3306)/email?charset=utf8mb4",
+     "database_dsn": "hermex:GUCLU_DB_PAROLASI_YAZIN@tcp(10.0.0.5:3306)/email?charset=utf8mb4&parseTime=true",
      "data_dir": "/var/lib/hermex/mail",
      "internal_pod_secret": "ORTAK_HEX_SECRET_6"
    }
    ```
-   Altı secret değerinin tamamını Pod 0 ile birebir aynı bırakın ve `data_dir` dizininin yerel olarak var olduğundan emin olun.
+   `hermex-fetchmail` sürecinin Pod 0 kilidiyle çakışmaması için posta kutusu atanmamış bir `node_id` (`250`..`255`) verin, altı secret değerinin tamamını Pod 0 ile birebir aynı bırakın ve `data_dir` dizininin yerel olarak var olduğundan emin olun.
 3. Firewall üzerinde edge düğümünün IP adresinden her backend pod'un `internal_http_url` (`443`), `internal_imap_addr` (`143`), `internal_pop3_addr` (`110`), `internal_sieve_addr` (`4190`) ve `internal_smtp_addr` (`25`) portlarına izin verin.
 
 ---
@@ -423,18 +425,19 @@ Genel DNS kayıtlarını (`mail.example.com`, `admin.example.com`, `autodiscover
 
 `servers` kayıtları ve `internal_pod_secret` tanımlandığında küme genelindeki bakım komutları otomatik yönlenir:
 
-- **Tek kullanıcı CLI ve Admin Panel işlemleri**: `check-mailbox alice@example.com`, `move-mail`, karantina listeleme/serbest bırakma/silme, posta kutusu deposu sekmeleri, `backup-mail alice@example.com /backup` ve MBOX/PST export ve import işlemleri `/_internal/cluster/pod/` üzerinden ilgili pod'a iletilir.
+- **Tek kullanıcı CLI ve Admin Panel işlemleri**: `check-mailbox alice@example.com`, `move-mail`, karantina listeleme/serbest bırakma/silme, posta kutusu deposu sekmeleri, `backup-mail alice@example.com /var/lib/hermex/backup/alice` ve MBOX/PST export ve import işlemleri `/_internal/cluster/pod/` üzerinden ilgili pod'a iletilir.
 - **Tüm pod'lara yayılan komutlar**:
   ```bash
   # Etkin tüm pod'lardaki bütün posta kutularını denetle
   sudo hermex-admin check-mailbox all
 
   # Tüm pod'ların posta kutusu yedeğini stream olarak al (pod-0.tar.gz, pod-1.tar.gz, ...)
-  sudo hermex-admin backup-mail all /var/backups/hermex-mail
+  sudo hermex-admin backup-mail all /var/lib/hermex/backup/cluster-mail
 
   # Tüm pod'lardan Bayes token'larını toplayıp ortak modeli eğit
   sudo hermex-admin retrain-bayes
   ```
+- **Dosya sistemi izni notu (`hermex` privilege drop)**: `hermex-admin` `root` olarak çalıştırılsa bile komutları `hermex` servis kullanıcısına düşerek yürütür. Bu nedenle yerel `backup-mail` ve `backup-db` çıktılarını `/root/` veya yetkisiz `/var/backups/` yerine `hermex:hermex` sahipliğindeki `/var/lib/hermex/backup/` altına yazın.
 - **Küme başına tek veritabanı yedeği**: Bir yönetici düğümden `sudo hermex-admin backup-db` çalıştırın ve `/etc/hermex/config.json` dosyasını sunucu dışında güvenli biçimde yedekleyin.
 
 ---
@@ -443,7 +446,7 @@ Genel DNS kayıtlarını (`mail.example.com`, `admin.example.com`, `autodiscover
 
 Üretim alan adlarını taşımadan önce aşağıdaki kontrolleri sırayla tamamlayın:
 
-1. **Her düğümde daemon sağlığı**: Pod 0, Pod 1 ve varsa edge düğümlerinde `sudo hermex-admin status` çalıştırıp 15 hedefin de aynı sürümle `Up` olduğunu doğrulayın.
+1. **Her düğümde daemon sağlığı**: Pod 0, Pod 1 ve varsa edge düğümlerinde `sudo hermex-admin status` çalıştırıp 14 hedefin tamamının aynı sürümle `Up` olduğunu doğrulayın.
 2. **Sunucu kayıt defteri kontrolü**: `sudo hermex-admin list-servers` çıktısında her pod'un `enabled=true` ve doğru dahili adreslere (`--http-url`, `--imap`, `--pop3`, `--sieve`, `--smtp`) sahip olduğunu görün.
 3. **İmzalı pod köprüsü güvenlik kontrolü (`403` beklenir)**: Yetkisiz veya imzasız isteklerin `403 Forbidden` ile reddedildiğini test edin:
    ```bash

@@ -53,7 +53,7 @@ A multi-node cluster separates **shared database state** from **local SQLite WAL
 |---|---|---|---|---|
 | **Pod 0 (Primary Default)** | `0` | `false` | Yes (local `data_dir`) | Holds default mailboxes, `node_id: 0` domain stores, and runs `hermex-admin serve`. |
 | **Backend Pod `1..255`** | `1..255` | `false` | Yes (local `data_dir`) | Stores mailboxes assigned to its `node_id` (`users.homeserver` / `domains.homeserver`). |
-| **Stateless Edge Node (Optional)** | `0` (or unused) | `true` | No | Proxies every user session, HTTPS call, and delivery to the owning backend pod. |
+| **Stateless Edge Node (Optional)** | `250` (unused ID) | `true` | No | Proxies every user session, HTTPS call, and delivery to the owning backend pod. Use an unassigned `node_id` (`250`..`255`) so `hermex-fetchmail` stays idle without competing for Pod 0's lock. |
 
 :::tip You do not have to deploy separate edge nodes first
 Every backend pod (`Pod 0`, `Pod 1`, and later pods) already accepts client and SMTP traffic and proxies non-local users to the owning pod transparently. Add dedicated `cluster_edge_only: true` nodes only when you want stateless DMZ front ends with no local mailbox storage.
@@ -67,7 +67,7 @@ Prepare the following infrastructure before running commands:
 
 - **Shared MariaDB 11.8 cluster**: A reachable VIP or proxy endpoint (for example `10.0.0.5:3306`), such as a 3-node MariaDB Galera cluster or Managed HA MariaDB.
 - **Two or more Linux servers**: Clean RHEL 9 / AlmaLinux 9 / Rocky Linux 9, Debian 12, or Ubuntu 22.04 / 24.04 (`amd64` or `arm64`), minimum 4 GB RAM per backend pod (for ClamAV signatures + 14 daemons).
-- **Private cluster network or VLAN**: Dedicated private IP connectivity between MariaDB, every backend pod, and optional edge nodes (examples below use `10.0.0.5` for MariaDB, `10.0.0.10` for Pod 0, and `10.0.0.11` for Pod 1).
+- **Private cluster network or VLAN**: Dedicated private IP connectivity between MariaDB, every backend pod, and optional edge nodes (examples below use `10.0.0.5` for MariaDB, `10.0.0.10` for Pod 0, and `10.0.0.11` for Pod 1). On cloud VPS providers without a private VLAN, connect nodes over a WireGuard mesh (for example `10.77.0.1` and `10.77.0.2`).
 - **NTP time synchronization**: Keep `chrony` or `systemd-timesyncd` synchronized across all nodes because signed inter-pod requests validate timestamps within a strict window.
 
 ### Public Ports (Edge Load Balancer / Front Nodes)
@@ -172,7 +172,7 @@ Because you are connecting Pod 0 to an **external shared MariaDB cluster**, swit
 {
   "node_id": 0,
   "cluster_edge_only": false,
-  "database_dsn": "hermex:REPLACE_WITH_STRONG_DB_PASSWORD@tcp(10.0.0.5:3306)/email?charset=utf8mb4",
+  "database_dsn": "hermex:REPLACE_WITH_STRONG_DB_PASSWORD@tcp(10.0.0.5:3306)/email?charset=utf8mb4&parseTime=true",
   "relay_database_dsn": "",
   "log_database_dsn": "",
   "data_dir": "/var/lib/hermex/mail",
@@ -248,6 +248,7 @@ On RHEL/AlmaLinux/Rocky 9, ClamAV listens at `unix:///run/clamd.scan/clamd.sock`
    sudo hermex-admin ensure-schema
    sudo hermex-admin create-domain example.com
    sudo hermex-admin create-user postmaster@example.com 'CHANGE_TO_STRONG_PASSWORD' --name="Postmaster"
+   sudo hermex-admin grant-admin postmaster@example.com system
    sudo hermex-admin provision-mailboxes
    sudo systemctl start hermex.target
    sudo hermex-admin status
@@ -267,10 +268,11 @@ Connect to **Pod 1** (`10.0.0.11`) as `root`.
    chmod +x install.sh
    sudo ./install.sh install --hostname mail.example.com --domain pod1.local --admin-hostname admin.example.com
    ```
-2. Stop hermEX daemons on Pod 1 and disable its unused local MariaDB server:
+2. Stop hermEX daemons on Pod 1, disable its unused local MariaDB server, and delete the local placeholder domain artifacts created during install:
    ```bash
    sudo systemctl stop hermex.target
    sudo systemctl disable --now mariadb.service
+   sudo rm -rf /var/lib/hermex/mail/user/pod1.local /var/lib/hermex/mail/domain/pod1.local /root/hermex-dns-pod1.local.txt
    ```
 3. Copy `/etc/hermex/config.json` from Pod 0 to Pod 1, preserving `0640 root:hermex` permissions, and change **only**:
    - `"node_id": 1` (each backend pod must have a unique integer ID from `0` to `255`).
@@ -296,14 +298,14 @@ If you want dedicated stateless DMZ front-end nodes that store **zero local mail
 2. Set these fields in the edge node's `/etc/hermex/config.json`:
    ```json
    {
-     "node_id": 0,
+     "node_id": 250,
      "cluster_edge_only": true,
-     "database_dsn": "hermex:REPLACE_WITH_STRONG_DB_PASSWORD@tcp(10.0.0.5:3306)/email?charset=utf8mb4",
+     "database_dsn": "hermex:REPLACE_WITH_STRONG_DB_PASSWORD@tcp(10.0.0.5:3306)/email?charset=utf8mb4&parseTime=true",
      "data_dir": "/var/lib/hermex/mail",
      "internal_pod_secret": "SAME_HEX_SECRET_6"
    }
    ```
-   Keep `"data_dir"` pointing to an existing local directory for runtime control/cache paths and leave all six secrets identical to Pod 0.
+   Assign an unused `node_id` (`250`..`255`) with no mailboxes so `hermex-fetchmail` stays idle without contending for Pod 0's lock, keep `"data_dir"` pointing to an existing local directory for runtime control/cache paths, and leave all six secrets identical to Pod 0.
 3. Open private firewall ports from the edge node's IP to every backend pod's `internal_http_url` (`443`), `internal_imap_addr` (`143`), `internal_pop3_addr` (`110`), `internal_sieve_addr` (`4190`), and `internal_smtp_addr` (`25`).
 
 ---
@@ -423,18 +425,19 @@ Point public DNS (`mail.example.com`, `admin.example.com`, `autodiscover.example
 
 Once `servers` and `internal_pod_secret` are configured across pods:
 
-- **Single-user CLI and Admin Panel actions route transparently**: `check-mailbox alice@example.com`, `move-mail`, quarantine list/release/delete, mailbox store tabs, `backup-mail alice@example.com /backup`, and MBOX/PST export and import forward automatically to the owning pod over `/_internal/cluster/pod/`.
+- **Single-user CLI and Admin Panel actions route transparently**: `check-mailbox alice@example.com`, `move-mail`, quarantine list/release/delete, mailbox store tabs, `backup-mail alice@example.com /var/lib/hermex/backup/alice`, and MBOX/PST export and import forward automatically to the owning pod over `/_internal/cluster/pod/`.
 - **Cluster-wide maintenance fans out across enabled pods**:
   ```bash
   # Check every mailbox on every enabled pod
   sudo hermex-admin check-mailbox all
 
   # Back up all pods (writes per-pod streaming tar archives: pod-0.tar.gz, pod-1.tar.gz, ...)
-  sudo hermex-admin backup-mail all /var/backups/hermex-mail
+  sudo hermex-admin backup-mail all /var/lib/hermex/backup/cluster-mail
 
   # Retrain global Bayes spam model across all pods and merge tokens
   sudo hermex-admin retrain-bayes
   ```
+- **Filesystem permission note (`hermex` privilege drop)**: When invoked as `root`, `hermex-admin` drops privileges to the `hermex` service user before running commands. Store local `backup-mail` and `backup-db` outputs inside `/var/lib/hermex/backup/` (owned by `hermex:hermex`) rather than `/root/` or unprivileged `/var/backups/`.
 - **Single database backup per cluster**: Run `sudo hermex-admin backup-db` on one administrative node (and snapshot `/etc/hermex/config.json` securely offline).
 
 ---
@@ -443,7 +446,7 @@ Once `servers` and `internal_pod_secret` are configured across pods:
 
 Verify every layer before putting production domains onto the cluster:
 
-1. **Daemon health on every node**: Run `sudo hermex-admin status` on Pod 0, Pod 1, and any edge nodes and confirm all 15 targets report `Up` on the exact same build version.
+1. **Daemon health on every node**: Run `sudo hermex-admin status` on Pod 0, Pod 1, and any edge nodes and confirm all 14 targets report `Up` on the exact same build version.
 2. **Server registry check**: Run `sudo hermex-admin list-servers` and confirm every pod shows `enabled=true` and accurate internal endpoints (`--http-url`, `--imap`, `--pop3`, `--sieve`, `--smtp`).
 3. **Signed pod-bridge security check (expect HTTP `403`)**: From an external client or pod without valid HMAC headers, confirm internal cluster endpoints reject unauthenticated requests with `403 Forbidden`:
    ```bash

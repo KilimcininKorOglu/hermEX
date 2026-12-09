@@ -67,7 +67,7 @@ done
 
 ### MariaDB 11.8 Server ve `mariabackup` Paketlerini Kurun
 
-RHEL 9 / AlmaLinux 9 / Rocky 9 üzerinde:
+RHEL 9 / AlmaLinux 9 / Rocky 9 üzerinde (resmi MariaDB 11.8 deposuyla veya AppStream kullanıyorsanız `dnf -y module enable mariadb:11.8 && dnf -y install mariadb-server mariadb-server-galera mariadb-backup rsync socat` paketleriyle):
 
 ```bash
 curl -LsS https://r.mariadb.com/downloads/mariadb_repo_setup | sudo bash -s -- --mariadb-server-version="mariadb-11.8"
@@ -105,8 +105,8 @@ Her sunucuda `THIS_NODE_IP` ve `THIS_NODE_NAME` alanlarını (`10.0.0.21` / `db-
 
 ```ini
 [mysqld]
-# Ağ ve karakter seti
-bind-address                    = 0.0.0.0
+# Ağ ve karakter seti (yalnızca özel küme IP adresi + loopback dinleyin)
+bind-address                    = THIS_NODE_IP,127.0.0.1
 character-set-server            = utf8mb4
 collation-server                = utf8mb4_unicode_ci
 skip-name-resolve               = ON
@@ -354,7 +354,7 @@ vrrp_instance VI_HERMEX_DB {
     }
     authentication {
         auth_type PASS
-        auth_pass REPLACE_VRRP_SECRET
+        auth_pass K9mP4xQ2
     }
     virtual_ipaddress {
         10.0.0.5/24 dev eth0
@@ -365,7 +365,7 @@ vrrp_instance VI_HERMEX_DB {
 }
 ```
 
-**Yedek Proxy (`lb-2`)** üzerinde `state BACKUP`, `priority 100`, `unicast_src_ip 10.0.0.7` ve `unicast_peer { 10.0.0.6 }` ayarlayın, `eth0` yerine gerçek özel ağ arayüz adını (`ip -br link`) yazın ve iki sunucuda Keepalived'i başlatın:
+**Yedek Proxy (`lb-2`)** üzerinde `state BACKUP`, `priority 100`, `unicast_src_ip 10.0.0.7` ve `unicast_peer { 10.0.0.6 }` ayarlayın, `auth_pass` parolasını en fazla 8 karakter tutun (Keepalived `PASS` doğrulaması daha uzun parolaları sessizce keser), `eth0` yerine gerçek özel ağ arayüz adını (`ip -br link`) yazın ve iki sunucuda Keepalived'i başlatın:
 
 ```bash
 sudo systemctl enable --now keepalived
@@ -379,7 +379,7 @@ Tüm hermEX pod ve edge düğümlerinin `/etc/hermex/config.json` dosyasında `d
 
 ```json
 {
-  "database_dsn": "hermex:REPLACE_STRONG_DB_PASSWORD@tcp(10.0.0.5:3306)/email?parseTime=true&multiStatements=true",
+  "database_dsn": "hermex:REPLACE_STRONG_DB_PASSWORD@tcp(10.0.0.5:3306)/email?charset=utf8mb4&parseTime=true",
   "relay_database_dsn": ""
 }
 ```
@@ -400,10 +400,15 @@ sudo hermex-admin -config /etc/hermex/config.json backup-db --output=/var/lib/he
 
 ### Model 1: 2-Node Galera + Hafif `garbd` Hakemi (Otomatik Failover)
 
-`Pod 0` ve `Pod 1` üzerine Galera düğümlerini yerleştirip, ~20 MB RAM tüketen ve veri dosyası tutmayan `garbd` hakem servisini küçük 3. bir sunucuda (WireGuard veya özel ağ üzerinden) çalıştırın:
+`Pod 0` ve `Pod 1` üzerine Galera düğümlerini yerleştirip, ~20 MB RAM tüketen ve veri dosyası tutmayan `garbd` hakem servisini küçük 3. bir sunucuda (`quorum-host`, örneğin `10.77.0.3`, WireGuard veya özel ağ üzerinden) çalıştırın:
 
-- `wsrep_cluster_address = "gcomm://10.77.0.1,10.77.0.2,10.77.0.3"`
-- Üçüncü oyu `garbd` verdiği için iki posta sunucusundan biri kapandığında diğeri `2/3` çoğunluk (`Primary`) ile otomatik devam eder.
+- `db-1` ve `db-2` üzerinde `wsrep_cluster_address = "gcomm://10.77.0.1,10.77.0.2,10.77.0.3"` ayarlayın.
+- `quorum-host` üzerine `galera-arbitrator-4` / `galera-4` kurun, özel/WireGuard arayüzünde TCP/UDP `4567` portunu açın ve `/etc/sysconfig/garb` (RHEL) veya `/etc/default/garb` (Debian/Ubuntu) dosyasını yapılandırın:
+  ```bash
+  GALERA_NODES="10.77.0.1:4567 10.77.0.2:4567"
+  GALERA_GROUP="hermex_galera"
+  ```
+  Servisi `sudo systemctl enable --now garb` ile başlatın. Üçüncü oyu `garbd` verdiği için iki posta sunucusundan biri kapandığında diğeri `2/3` çoğunluk (`Primary`) ile otomatik devam eder.
 
 ### Model 2: `Pod 0` Primary + `Pod 1` GTID Salt-Okunur Replica (Yalnız 2 Sunucu, Manuel Promote)
 
@@ -420,7 +425,7 @@ Ek bir 3. hakem sunucu olmadan **yalnız iki sunucuda** otomatik devralma yapıl
    gtid_strict_mode = ON
    ```
    `'hermex'@'10.77.0.2'` (`ALL PRIVILEGES ON email.*`) ve `'repl'@'10.77.0.2'` (`REPLICATION SLAVE`) yetkilerini verin.
-2. `Pod 1` (`/etc/my.cnf.d/99-hermex-replica.cnf`):
+2. `Pod 1` (`/etc/my.cnf.d/99-hermex-replica.cnf`; MariaDB 11.8 `super_read_only` yerine `read_only = ON` kullanır):
    ```ini
    [mariadb]
    bind-address = 127.0.0.1
@@ -443,13 +448,13 @@ Ek bir 3. hakem sunucu olmadan **yalnız iki sunucuda** otomatik devralma yapıl
    CHANGE MASTER TO MASTER_HOST='10.77.0.1', MASTER_PORT=3306, MASTER_USER='repl', MASTER_PASSWORD='...';
    ```
    Ardından `Pod 0`'dan `mariadb-dump --single-transaction --master-data=1 --gtid --routines --triggers email` çıktısının başına `SET sql_log_bin = 0;` ekleyerek `Pod 1`'e aktarın, `SET GLOBAL read_only = ON; START SLAVE;` çalıştırın ve `SHOW SLAVE STATUS\G` çıktısında `Slave_IO_Running: Yes`, `Slave_SQL_Running: Yes` ve `Seconds_Behind_Master: 0` değerlerini doğrulayın.
-4. `Pod 1` üzerinde `'hermex'@'127.0.0.1'` parolasını `Pod 0` ile aynı tutun. `Pod 0` gerçekten çökerse `Pod 1`'i manuel olarak promote edin:
+4. `Pod 1` üzerinde `'hermex'@'127.0.0.1'` parolasını `Pod 0` ile aynı tutun. `Pod 0` kalıcı olarak çökerse `Pod 1`'i depodaki `scripts/promote-mariadb.sh` (`/root/promote-mariadb.sh`) betiğiyle (varsayılan dry-run; uygulamak için `--apply`, split-brain korumasını aşmak için `--force`; ortam değişkenleri `HERMEX_PRIMARY_DB_HOST`, `HERMEX_REPLICA_CNF`, `HERMEX_CONFIG_PATH`) veya manuel olarak promote edin:
    ```sql
    STOP SLAVE;
    RESET SLAVE ALL;
    SET GLOBAL read_only = OFF;
    ```
-   `/etc/my.cnf.d/99-hermex-replica.cnf` içinde `read_only = OFF` yapın, `Pod 1` `/etc/hermex/config.json` içindeki `database_dsn` adresini `127.0.0.1:3306` olarak güncelleyin ve `systemctl restart hermex.target` çalıştırın.
+   `/etc/my.cnf.d/99-hermex-replica.cnf` içinde `read_only = OFF` yapın, `Pod 1` `/etc/hermex/config.json` içindeki `database_dsn` (ve boş değilse `relay_database_dsn` / `log_database_dsn`) adresini `127.0.0.1:3306` olarak güncelleyin ve `systemctl restart hermex.target` çalıştırın.
 
 :::tip Tüm düğümler aynı anda kapandığında küme kurtarma
 Üç Galera düğümü birden enerji kaybıyla kapanırsa her düğümde `/var/lib/mysql/grastate.dat` dosyasını kontrol edin. `safe_to_bootstrap: 1` yazan düğümde `galera_new_cluster` başlatın (üçünde de `0` yazıyorsa `sudo mariadbd --wsrep-recover` ile en yüksek `seqno` değerine sahip tek düğümde `safe_to_bootstrap: 1` yapıp o düğümden bootstrap edin), ardından diğer iki düğümde `systemctl start mariadb` çalıştırın.
