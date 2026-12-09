@@ -392,8 +392,59 @@ Verify connectivity, schema initialization, and backups from `Pod 0`:
 ```bash
 mariadb -h 10.0.0.5 -u hermex -p -e "SELECT VERSION(), @@wsrep_node_name;" email
 sudo hermex-admin -config /etc/hermex/config.json ensure-schema
-sudo hermex-admin -config /etc/hermex/config.json backup-db --output /tmp/cluster-db-test.sql.gz
+sudo hermex-admin -config /etc/hermex/config.json backup-db --output=/var/lib/hermex/backup/cluster-db-test.sql.gz
 ```
+
+---
+
+## 7. Two-Server Topologies (When Three Dedicated DB Nodes Are Not Available)
+
+If you have only two mail servers and no three-node database cluster, choose one of two safe patterns:
+
+### Pattern 1: 2-Node Galera + Lightweight `garbd` Arbitrator (Automatic Failover)
+
+Colocate `db-1` on `Pod 0` and `db-2` on `Pod 1`, then run Galera Arbitrator (`garbd`, ~20 MB RAM, stores no database files) on a third small VPS (`quorum-host`) over WireGuard or private network:
+
+- `wsrep_cluster_address = "gcomm://10.77.0.1,10.77.0.2,10.77.0.3"`
+- Because `garbd` supplies the third quorum vote, losing either mail server keeps the surviving node at `2/3` quorum (`Primary`) with automatic failover.
+
+### Pattern 2: `Pod 0` Primary + `Pod 1` GTID Read-Only Replica (2 Servers Only, Manual Promote)
+
+When **only two servers** exist and adding any third witness host is not desired, never automate failover because a network partition between two equal nodes causes split-brain. Instead, combine active multi-pod hermEX (`Pod 0` and `Pod 1` both write to `Pod 0` `10.77.0.1:3306`) with an asynchronous **GTID read-only replica** on `Pod 1`:
+
+1. Configure `Pod 0` (`/etc/my.cnf.d/99-hermex-cluster.cnf`):
+   ```ini
+   [mariadb]
+   bind-address = 10.77.0.1,127.0.0.1
+   server-id = 1
+   log-bin = /var/lib/mysql/mariadb-bin
+   binlog_format = ROW
+   expire_logs_days = 7
+   gtid_strict_mode = ON
+   ```
+   Grant `'hermex'@'10.77.0.2'` (`ALL PRIVILEGES ON email.*`) and `'repl'@'10.77.0.2'` (`REPLICATION SLAVE`).
+2. Configure `Pod 1` (`/etc/my.cnf.d/99-hermex-replica.cnf`):
+   ```ini
+   [mariadb]
+   bind-address = 127.0.0.1
+   server-id = 2
+   log-bin = /var/lib/mysql/mariadb-bin
+   binlog_format = ROW
+   expire_logs_days = 7
+   gtid_strict_mode = ON
+   read_only = ON
+   super_read_only = ON
+   relay-log = /var/lib/mysql/relay-bin
+   ```
+3. Seed `Pod 1` with `mariadb-dump --single-transaction --master-data=2 --gtid --routines --triggers email` from `Pod 0`, run `CHANGE MASTER TO MASTER_HOST='10.77.0.1', MASTER_PORT=3306, MASTER_USER='repl', MASTER_PASSWORD='...', MASTER_USE_GTID=slave_pos; START SLAVE;`, and verify `SHOW SLAVE STATUS\G` shows `Slave_IO_Running: Yes`, `Slave_SQL_Running: Yes`, and `Seconds_Behind_Master: 0`.
+4. Ensure `'hermex'@'127.0.0.1'` on `Pod 1` carries the exact same password as `'hermex'@'10.77.0.1'`. If `Pod 0` goes down permanently, promote `Pod 1` manually:
+   ```sql
+   STOP SLAVE;
+   RESET SLAVE ALL;
+   SET GLOBAL super_read_only = OFF;
+   SET GLOBAL read_only = OFF;
+   ```
+   Update `read_only = OFF` in `/etc/my.cnf.d/99-hermex-replica.cnf`, switch `database_dsn` in `/etc/hermex/config.json` on `Pod 1` to `127.0.0.1:3306`, and run `systemctl restart hermex.target`.
 
 :::tip Cluster recovery after a total power loss
 If all three Galera nodes stop simultaneously, inspect `/var/lib/mysql/grastate.dat` on each node. Start `galera_new_cluster` on the node showing `safe_to_bootstrap: 1` (or the highest `seqno` reported by `sudo mariadbd --wsrep-recover` if all three show `0`, after setting `safe_to_bootstrap: 1` on that one node only), then run `systemctl start mariadb` on the remaining two nodes.

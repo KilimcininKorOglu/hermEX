@@ -34,7 +34,7 @@ Before changing database bindings or network settings, capture a complete backup
 
 ```bash
 # 1. Back up the MariaDB directory, relay spool, and audit chain
-sudo hermex-admin backup-db --output /root/hermex-precluster-db.sql.gz
+sudo hermex-admin backup-db --output=/var/lib/hermex/backup/precluster-db.sql.gz
 
 # 2. Copy /etc/hermex/config.json (holds key_secret and all cluster secrets) to safe offline storage
 sudo cp /etc/hermex/config.json /root/config.json.precluster
@@ -47,7 +47,6 @@ sudo hermex-admin backup-mail all /var/backups/hermex-precluster-mail
 Verify that all 14 `hermex-*` units and targets report `Up` before starting:
 
 ```bash
-sudo /root/install.sh status
 sudo hermex-admin -config /etc/hermex/config.json status
 ```
 
@@ -73,12 +72,28 @@ Choose one of two MariaDB topologies depending on whether you keep the database 
 
 If you are adding a second application pod immediately and plan to externalize MariaDB later:
 
-1. Bind MariaDB on `Pod 0` to its private VLAN IP (`10.0.0.10`) in `/etc/my.cnf.d/hermex.cnf` or `/etc/mysql/mariadb.conf.d/99-hermex.cnf` (`bind-address = 10.0.0.10`).
+1. Bind MariaDB on `Pod 0` to its private cluster IP (`10.0.0.10`) and loopback (`127.0.0.1`) in `/etc/my.cnf.d/99-hermex-cluster.cnf` or `/etc/mysql/mariadb.conf.d/99-hermex.cnf` (`bind-address = 10.0.0.10,127.0.0.1`).
 2. Grant the database user access only from your private cluster subnet (`10.0.0.0/24`) and restrict TCP `3306` in the firewall to cluster pod IPs only.
 3. Point `database_dsn` on `Pod 0` and later pods to `10.0.0.10:3306`.
 
+#### No Private VLAN? Create a WireGuard Overlay (`wg0`)
+
+If your servers have only public IPs with no private LAN, create an encrypted WireGuard tunnel (`10.77.0.1/24` on `Pod 0`, `10.77.0.2/24` on `Pod 1`):
+
+1. Install `epel-release` and `wireguard-tools` (RHEL/AlmaLinux/Rocky 9) or `wireguard` (Debian/Ubuntu) on both hosts and generate keypairs with `umask 077`.
+2. Configure `/etc/wireguard/wg0.conf` (`0600`) with `ListenPort = 51820`, `AllowedIPs = 10.77.0.2/32` (on `Pod 0`) and `AllowedIPs = 10.77.0.1/32` (on `Pod 1`), and `PersistentKeepalive = 25`.
+3. Open UDP `51820` on the `public` firewall zone strictly for the peer server's public IPv4 address, assign `wg0` to the `trusted` zone, reload `firewalld`, enable `wg-quick@wg0`, and bind MariaDB to `10.77.0.1,127.0.0.1` instead of `0.0.0.0`.
+
+### Option C: 2-Server Combined Model (`Pod 0` Primary + `Pod 1` GTID Read-Only Replica)
+
+When you have only two servers and cannot run a third quorum node (`garbd`), do not configure automatic primary promotion. With only two servers, a brief network drop between `Pod 0` and `Pod 1` cannot distinguish a crashed primary from an isolated link, so automatic failover causes **split-brain** (two active writers producing conflicting rows). Instead:
+
+1. Run both pods active against `Pod 0` MariaDB (`10.77.0.1:3306`) for horizontal mail/client traffic, DNS Round-Robin, cross-pod proxy, and live `pod_move`.
+2. Configure `Pod 1` local MariaDB (`127.0.0.1:3306`) as an asynchronous **GTID read-only replica** (`server-id = 2`, `read_only = ON`, `super_read_only = ON`, `MASTER_USE_GTID=slave_pos`). See **[Shared MariaDB 11.8 Cluster](./cluster/shared-mariadb-cluster.md)** for the complete replica and manual promote runbook.
+3. If `Pod 0` suffers a real hardware failure, promote `Pod 1`'s local replica manually (`STOP SLAVE; RESET SLAVE ALL; SET GLOBAL super_read_only = OFF; SET GLOBAL read_only = OFF;`), switch `/etc/hermex/config.json` `database_dsn` on `Pod 1` to `127.0.0.1:3306`, and restart `hermex.target`.
+
 :::danger Never expose MariaDB TCP `3306` to the public Internet
-Restrict `3306` in `firewalld`, `ufw`, or cloud security groups to the private IP addresses of your hermEX nodes only.
+Restrict `3306` in `firewalld`, `ufw`, or cloud security groups to the private IP addresses or WireGuard tunnel of your hermEX nodes only.
 :::
 
 ---

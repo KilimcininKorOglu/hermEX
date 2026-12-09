@@ -34,7 +34,7 @@ Veritabanı veya ağ ayarlarını değiştirmeden önce mevcut sunucudan eksiksi
 
 ```bash
 # 1. MariaDB dizin, relay kuyruğu ve audit zincirini yedekleyin
-sudo hermex-admin backup-db --output /root/hermex-precluster-db.sql.gz
+sudo hermex-admin backup-db --output=/var/lib/hermex/backup/precluster-db.sql.gz
 
 # 2. /etc/hermex/config.json dosyasını (key_secret ve tüm secret değerlerini taşır) sunucu dışına kopyalayın
 sudo cp /etc/hermex/config.json /root/config.json.precluster
@@ -47,7 +47,6 @@ sudo hermex-admin backup-mail all /var/backups/hermex-precluster-mail
 Başlamadan önce 14 `hermex-*` servisinin ve hedeflerin `Up` durumda olduğunu doğrulayın:
 
 ```bash
-sudo /root/install.sh status
 sudo hermex-admin -config /etc/hermex/config.json status
 ```
 
@@ -73,12 +72,28 @@ Veritabanını geçici olarak `Pod 0` üzerinde tutmak ya da doğrudan harici bi
 
 İkinci uygulama pod'unu hemen ekleyip veritabanı ayrımını daha sonra yapacaksanız:
 
-1. `Pod 0` üzerindeki MariaDB yapılandırmasında (`/etc/my.cnf.d/hermex.cnf` veya `/etc/mysql/mariadb.conf.d/99-hermex.cnf`) `bind-address = 10.0.0.10` tanımlayarak veritabanını özel VLAN IP adresine bağlayın.
+1. `Pod 0` üzerindeki MariaDB yapılandırmasında (`/etc/my.cnf.d/99-hermex-cluster.cnf` veya `/etc/mysql/mariadb.conf.d/99-hermex.cnf`) `bind-address = 10.0.0.10,127.0.0.1` tanımlayarak veritabanını özel küme IP adresine bağlayın.
 2. Veritabanı kullanıcısına yalnızca özel küme alt ağından (`10.0.0.0/24`) izin verin ve TCP `3306` portunu firewall üzerinden yalnız küme pod IP adreslerine açın.
 3. `Pod 0` ve sonraki pod'larda `database_dsn` adresini `10.0.0.10:3306` olarak ayarlayın.
 
+#### Özel VLAN Yoksa: WireGuard Tüneli (`wg0`) Kurun
+
+Sunucular arasında özel VLAN yoksa yalnızca iki sunucu arasında şifreli WireGuard ağı (`Pod 0` `10.77.0.1/24`, `Pod 1` `10.77.0.2/24`) oluşturun:
+
+1. İki sunucuya `epel-release` ve `wireguard-tools` (RHEL/AlmaLinux/Rocky 9) veya `wireguard` (Debian/Ubuntu) kurup `umask 077` ile anahtar çifti üretin.
+2. `/etc/wireguard/wg0.conf` (`0600`) içine `ListenPort = 51820`, karşı düğüm için `AllowedIPs = 10.77.0.2/32` (`Pod 0`) ve `10.77.0.1/32` (`Pod 1`) ile `PersistentKeepalive = 25` ekleyin.
+3. `firewalld` `public` zone üzerinde UDP `51820` portunu yalnızca karşı sunucunun genel IP adresiyle sınırlandırın, `wg0` arayüzünü `trusted` zone'a ekleyin ve MariaDB `bind-address` değerini `10.77.0.1,127.0.0.1` yapın.
+
+### Seçenek C: 2 Sunuculu Birleşik Model (`Pod 0` Primary + `Pod 1` GTID Salt-Okunur Replica)
+
+Elinizde yalnızca iki sunucu varsa ve 3. bir quorum hakem düğümü (`garbd`) eklemiyorsanız otomatik veritabanı promote etmeyin. Yalnız iki düğümlü sistemde geçici bir ağ kopması `Pod 0` çökmesinden ayırt edilemez; otomatik devralma **split-brain** (iki aktif yazıcının veri tabanını ikiye bölmesi) riskine yol açar. Bunun yerine:
+
+1. Her iki pod'u da `Pod 0` MariaDB (`10.77.0.1:3306`) üzerinden aktif çalıştırın; DNS Round-Robin, çapraz pod proxy ve canlı `pod_move` tam çalışır.
+2. `Pod 1` üzerindeki yerel MariaDB (`127.0.0.1:3306`) örneğini asenkron **GTID salt-okunur replica** (`server-id = 2`, `read_only = ON`, `super_read_only = ON`, `MASTER_USE_GTID=slave_pos`) olarak çalıştırın. Ayrıntılı kurulum ve manuel promote adımları için **[Paylaşımlı MariaDB 11.8 Kümesi](./cluster/shared-mariadb-cluster.md)** rehberine bakın.
+3. `Pod 0` gerçekten erişilmez duruma düşerse `Pod 1` üzerinde manuel promote adımlarını (`STOP SLAVE; RESET SLAVE ALL; SET GLOBAL super_read_only = OFF; SET GLOBAL read_only = OFF;`) uygulayın, `Pod 1` `/etc/hermex/config.json` içindeki `database_dsn` adresini `127.0.0.1:3306` yapın ve `hermex.target` servisini yeniden başlatın.
+
 :::danger MariaDB TCP `3306` portunu asla genel internete açmayın
-`firewalld`, `ufw` veya bulut güvenlik gruplarında `3306` portunu yalnızca hermEX kümesindeki pod IP adresleriyle sınırlandırın.
+`firewalld`, `ufw` veya bulut güvenlik gruplarında `3306` portunu yalnızca hermEX kümesindeki pod IP adresleri veya WireGuard tüneli ile sınırlandırın.
 :::
 
 ---

@@ -79,15 +79,27 @@ Cloudflare kullanıyorsanız `mx0`, `mx1`, `mail`, `admin`, `autodiscover`, `aut
 | `SRV` | `_autodiscover._tcp` | `0 1 443 mail.example.com` | `0` | Exchange Autodiscover SRV |
 | `SRV` | `_caldavs._tcp` / `_carddavs._tcp` | `0 1 443 mail.example.com` | `0` | CalDAV ve CardDAV SSL servis keşfi |
 
+### Yeni VPS Üzerinde Kurulum Öncesi Ağ Kontrolleri
+
+`Pod 1` için yeni DNS kayıtlarını yayınlamadan önce sunucu düzeyinde şu kontrolleri yapın:
+
+- **Giden TCP `25` portu**: Birçok VPS sağlayıcısı yeni sunucularda giden SMTP (`25`) portunu varsayılan olarak kapatır. `Pod 1` üzerinden doğrudan bağlantıyı (`python3 -c 'import socket; s=socket.create_connection(("gmail-smtp-in.l.google.com", 25), 5); print(s.recv(80))'`) doğrulayın; kapalıysa kullanıcı taşımadan önce sağlayıcıdan açtırın.
+- **WireGuard UDP `51820` portu**: Özel VLAN yerine WireGuard tüneli kullanıyorsanız üst sağlayıcı firewall'unun eşler arası UDP `51820` paketlerini geçirip geçirmediğini kontrol edin.
+- **IPv6 (`AAAA`) tutarlılığı**: Yalnızca **tüm** pod'larda çalışan genel IPv6, IPv6 `PTR` ve IPv6 firewall varsa `AAAA` kaydı açın; bir pod bile yalnız IPv4 ise posta host adlarında `AAAA` yayınlamayın.
+
 ### Reverse DNS (PTR) Kayıtları (VPS / Bulut Sağlayıcı Paneli)
 
-Her pod'un genel IPv4 adresi için eşleşen `MX` adıyla bir PTR kaydı tanımlayın:
+Her pod'un giden IPv4 adresi `FCrDNS` (`PTR -> A -> aynı IP`) kontrolünden geçmeli ve o pod'un `/etc/hermex/config.json` dosyasındaki `hostname` değeri `PTR` kaydıyla eşleşmelidir:
 
-- `203.0.113.10` -> `mx0.example.com` (`Pod 0` `/etc/hermex/config.json` `"hostname"` alanını `PTR` adıyla uyumlu tutun)
-- `203.0.113.11` -> `mx1.example.com`
+- **Ayrı `mx0` / `mx1` PTR modeli (Sağlayıcıda IP başına ayrı PTR düzenlenebildiğinde önerilen)**:
+  - `203.0.113.10` `PTR` -> `mx0.example.com` (`Pod 0` `config.json` `"hostname": "mx0.example.com"`)
+  - `203.0.113.11` `PTR` -> `mx1.example.com` (`Pod 1` `config.json` `"hostname": "mx1.example.com"`)
+- **Ortak `mail.example.com` PTR modeli (İki IP'nin `PTR` kaydı zaten `mail.example.com` ise)**:
+  - `203.0.113.10` `PTR` -> `mail.example.com` ve `203.0.113.11` `PTR` -> `mail.example.com`
+  - Her iki pod `/etc/hermex/config.json` dosyasında `"hostname": "mail.example.com"` değerini koruyun; böylece SMTP `EHLO` banner'ı, çift `A mail.example.com` kaydı ve mevcut `PTR` kayıtları panel değişikliği olmadan birebir eşleşir.
 
-:::warning Her pod'un genel IP adresini SPF ve PTR içine ekleyin
-Giden posta kuyruğundan (`relay_messages`) teslimat yapan her pod'un `hermex-mta` servisi kendi sunucu IP adresiyle çıkış yapar. Alıcı sunucular bağlanan IP için `PTR` (`rDNS`), `EHLO` adı ve `SPF` kontrolü yapar. `Pod 1` IP adresinin SPF veya PTR eksikliği e-postaların reddedilmesine ya da spam'e düşmesine yol açar.
+:::warning Her pod'un genel IP adresini SPF içine ekleyin ve PTR uyumunu doğrulayın
+Giden posta kuyruğundan (`relay_messages`) teslimat yapan her pod'un `hermex-mta` servisi kendi sunucu IP adresiyle çıkış yapar. Alıcı sunucular bağlanan IP için `PTR` (`rDNS`), `EHLO` adı ve `SPF` kontrolü yapar. `Pod 1` IP adresinin SPF eksikliği veya `config.json` `"hostname"` alanının gerçek `PTR` kaydıyla uyuşmaması e-postaların reddedilmesine yol açar.
 :::
 
 ---

@@ -389,8 +389,59 @@ Tüm hermEX pod ve edge düğümlerinin `/etc/hermex/config.json` dosyasında `d
 ```bash
 mariadb -h 10.0.0.5 -u hermex -p -e "SELECT VERSION(), @@wsrep_node_name;" email
 sudo hermex-admin -config /etc/hermex/config.json ensure-schema
-sudo hermex-admin -config /etc/hermex/config.json backup-db --output /tmp/cluster-db-test.sql.gz
+sudo hermex-admin -config /etc/hermex/config.json backup-db --output=/var/lib/hermex/backup/cluster-db-test.sql.gz
 ```
+
+---
+
+## 7. İki Sunuculu Senaryolar (3 Ayrı Veritabanı Sunucusu Olmadığında)
+
+Üç ayrı veritabanı sunucunuz yoksa ve iki posta sunucusu ile çalışıyorsanız iki güvenli mimariden birini seçin:
+
+### Model 1: 2-Node Galera + Hafif `garbd` Hakemi (Otomatik Failover)
+
+`Pod 0` ve `Pod 1` üzerine Galera düğümlerini yerleştirip, ~20 MB RAM tüketen ve veri dosyası tutmayan `garbd` hakem servisini küçük 3. bir sunucuda (WireGuard veya özel ağ üzerinden) çalıştırın:
+
+- `wsrep_cluster_address = "gcomm://10.77.0.1,10.77.0.2,10.77.0.3"`
+- Üçüncü oyu `garbd` verdiği için iki posta sunucusundan biri kapandığında diğeri `2/3` çoğunluk (`Primary`) ile otomatik devam eder.
+
+### Model 2: `Pod 0` Primary + `Pod 1` GTID Salt-Okunur Replica (Yalnız 2 Sunucu, Manuel Promote)
+
+Ek bir 3. hakem sunucu olmadan **yalnız iki sunucuda** otomatik devralma yapılandırılmaz; çünkü ağ dalgalanmasında her iki sunucu kendini yazıcı ilan ederek split-brain oluşturabilir. Bunun yerine hem `Pod 0` hem `Pod 1` uygulamasını `Pod 0` MariaDB (`10.77.0.1:3306`) üzerinde aktif çalıştırıp `Pod 1` içinde canlı bir **GTID salt-okunur replica** tutun:
+
+1. `Pod 0` (`/etc/my.cnf.d/99-hermex-cluster.cnf`):
+   ```ini
+   [mariadb]
+   bind-address = 10.77.0.1,127.0.0.1
+   server-id = 1
+   log-bin = /var/lib/mysql/mariadb-bin
+   binlog_format = ROW
+   expire_logs_days = 7
+   gtid_strict_mode = ON
+   ```
+   `'hermex'@'10.77.0.2'` (`ALL PRIVILEGES ON email.*`) ve `'repl'@'10.77.0.2'` (`REPLICATION SLAVE`) yetkilerini verin.
+2. `Pod 1` (`/etc/my.cnf.d/99-hermex-replica.cnf`):
+   ```ini
+   [mariadb]
+   bind-address = 127.0.0.1
+   server-id = 2
+   log-bin = /var/lib/mysql/mariadb-bin
+   binlog_format = ROW
+   expire_logs_days = 7
+   gtid_strict_mode = ON
+   read_only = ON
+   super_read_only = ON
+   relay-log = /var/lib/mysql/relay-bin
+   ```
+3. `Pod 0`'dan `mariadb-dump --single-transaction --master-data=2 --gtid --routines --triggers email` ile `Pod 1`'e aktarın, `CHANGE MASTER TO MASTER_HOST='10.77.0.1', MASTER_PORT=3306, MASTER_USER='repl', MASTER_PASSWORD='...', MASTER_USE_GTID=slave_pos; START SLAVE;` çalıştırıp `SHOW SLAVE STATUS\G` çıktısında `Slave_IO_Running: Yes`, `Slave_SQL_Running: Yes` ve `Seconds_Behind_Master: 0` değerlerini doğrulayın.
+4. `Pod 1` üzerinde `'hermex'@'127.0.0.1'` parolasını `Pod 0` ile aynı tutun. `Pod 0` gerçekten çökerse `Pod 1`'i manuel olarak promote edin:
+   ```sql
+   STOP SLAVE;
+   RESET SLAVE ALL;
+   SET GLOBAL super_read_only = OFF;
+   SET GLOBAL read_only = OFF;
+   ```
+   `/etc/my.cnf.d/99-hermex-replica.cnf` içinde `read_only = OFF` yapın, `Pod 1` `/etc/hermex/config.json` içindeki `database_dsn` adresini `127.0.0.1:3306` olarak güncelleyin ve `systemctl restart hermex.target` çalıştırın.
 
 :::tip Tüm düğümler aynı anda kapandığında küme kurtarma
 Üç Galera düğümü birden enerji kaybıyla kapanırsa her düğümde `/var/lib/mysql/grastate.dat` dosyasını kontrol edin. `safe_to_bootstrap: 1` yazan düğümde `galera_new_cluster` başlatın (üçünde de `0` yazıyorsa `sudo mariadbd --wsrep-recover` ile en yüksek `seqno` değerine sahip tek düğümde `safe_to_bootstrap: 1` yapıp o düğümden bootstrap edin), ardından diğer iki düğümde `systemctl start mariadb` çalıştırın.

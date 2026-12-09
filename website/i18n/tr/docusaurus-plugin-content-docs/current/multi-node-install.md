@@ -261,11 +261,11 @@ Pod 1 kurulumuna geçmeden önce tüm hedeflerin `Up` durumda olduğunu doğrula
 
 **Pod 1** (`10.0.0.11`) sunucusuna `root` olarak bağlanın.
 
-1. Yinelenen alan adı oluşturmadan `install.sh` yükleyicisini çalıştırın:
+1. Geçici bir yer tutucu alan adıyla `install.sh` yükleyicisini çalıştırın (`--domain` boş bırakılamaz; ortak MariaDB kümesine bağlandıktan sonra bu yerel kayıt kullanılmaz):
    ```bash
    curl -fsSLO https://raw.githubusercontent.com/KilimcininKorOglu/hermEX/main/install.sh
    chmod +x install.sh
-   sudo ./install.sh install --hostname mail.example.com --domain "" --admin-hostname admin.example.com
+   sudo ./install.sh install --hostname mail.example.com --domain pod1.local --admin-hostname admin.example.com
    ```
 2. Pod 1 üzerinde hermEX servislerini durdurun ve kullanılmayan yerel MariaDB servisini kapatın:
    ```bash

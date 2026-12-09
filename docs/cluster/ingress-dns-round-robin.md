@@ -79,15 +79,27 @@ If you use Cloudflare DNS, disable proxying (orange cloud off, **DNS only**) on 
 | `SRV` | `_autodiscover._tcp` | `0 1 443 mail.example.com` | `0` | Exchange Autodiscover SRV |
 | `SRV` | `_caldavs._tcp` / `_carddavs._tcp` | `0 1 443 mail.example.com` | `0` | CalDAV and CardDAV SSL service discovery |
 
+### Pre-Flight Network Checks on Each New VPS
+
+Before publishing new DNS records for `Pod 1`, verify host-level network capabilities:
+
+- **Outbound TCP port `25`**: Many VPS providers block outbound SMTP (`25`) by default on new instances. Verify from `Pod 1` (`python3 -c 'import socket; s=socket.create_connection(("gmail-smtp-in.l.google.com", 25), 5); print(s.recv(80))'`) and request provider unblocking before routing outbound mail or placing accounts on `Pod 1`.
+- **WireGuard UDP port `51820`**: If using a WireGuard overlay instead of a private VLAN, verify peer UDP `51820` handshakes succeed through any upstream provider firewall.
+- **IPv6 (`AAAA`) parity**: Publish `AAAA` records only when **every** pod has working public IPv6, matching IPv6 `PTR`, and IPv6 firewall rules. If any pod is IPv4-only, omit `AAAA` records on mail hostnames.
+
 ### Reverse DNS (PTR) at Your VPS / Cloud Provider
 
-Configure one PTR record per pod public IP matching its `MX` / `A` identity:
+Every pod's outbound IPv4 address must pass Forward-Confirmed Reverse DNS (`FCrDNS`), where `PTR -> A -> same IP` matches the `hostname` in that pod's `/etc/hermex/config.json`:
 
-- `203.0.113.10` -> `mx0.example.com` (and set `Pod 0` `/etc/hermex/config.json` `"hostname": "mx0.example.com"` or `"mail.example.com"` matching PTR)
-- `203.0.113.11` -> `mx1.example.com`
+- **Dedicated `mx0` / `mx1` PTR model (Recommended when provider supports per-IP PTR edits)**:
+  - `203.0.113.10` `PTR` -> `mx0.example.com`, with `Pod 0` `/etc/hermex/config.json` `"hostname": "mx0.example.com"`
+  - `203.0.113.11` `PTR` -> `mx1.example.com`, with `Pod 1` `/etc/hermex/config.json` `"hostname": "mx1.example.com"`
+- **Shared `mail.example.com` PTR model (When existing/provider PTR records already point both IPs to `mail.example.com`)**:
+  - `203.0.113.10` `PTR` -> `mail.example.com` and `203.0.113.11` `PTR` -> `mail.example.com`
+  - Keep `"hostname": "mail.example.com"` in `/etc/hermex/config.json` on **both** pods so each pod's SMTP `EHLO` banner, `A mail.example.com` round-robin records, and `PTR` record resolve consistently without provider PTR changes.
 
-:::warning Include every pod's public IP in SPF and PTR
-Outbound mail from any pod's `hermex-mta` worker connects using that pod's public IPv4 address. Remote receivers immediately check `PTR` (`rDNS`), `EHLO` banner hostname, and `SPF`. Missing `ip4:` entries or missing PTR records on `Pod 1` will cause outbound mail from `Pod 1` to fail SPF or land in spam.
+:::warning Include every pod's public IP in SPF and verify PTR alignment
+Outbound mail from any pod's `hermex-mta` worker connects using that pod's public IPv4 address. Remote receivers immediately check `PTR` (`rDNS`), `EHLO` banner hostname, and `SPF`. Missing `ip4:` entries or a mismatch between `config.json` `"hostname"` and the IP's actual `PTR` record will cause outbound mail from `Pod 1` to fail checks or land in spam.
 :::
 
 ---

@@ -261,11 +261,11 @@ Confirm all targets report `Up` before adding Pod 1.
 
 Connect to **Pod 1** (`10.0.0.11`) as `root`.
 
-1. Run `install.sh` without creating a duplicate domain:
+1. Run `install.sh` with a temporary placeholder domain (discarded once `Pod 1` connects to the shared MariaDB cluster; `--domain` requires a non-empty value):
    ```bash
    curl -fsSLO https://raw.githubusercontent.com/KilimcininKorOglu/hermEX/main/install.sh
    chmod +x install.sh
-   sudo ./install.sh install --hostname mail.example.com --domain "" --admin-hostname admin.example.com
+   sudo ./install.sh install --hostname mail.example.com --domain pod1.local --admin-hostname admin.example.com
    ```
 2. Stop hermEX daemons on Pod 1 and disable its unused local MariaDB server:
    ```bash
