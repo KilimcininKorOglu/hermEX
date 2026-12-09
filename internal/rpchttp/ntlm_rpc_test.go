@@ -3,8 +3,8 @@ package rpchttp
 import (
 	"bytes"
 	"crypto/hmac"
-	"crypto/md5"  // #nosec G501 -- NTLMv2 test client computes [MS-NLMP] HMAC-MD5
-	"crypto/rc4"  // #nosec G402 -- NTLMv2 test client uses RC4 per [MS-NLMP]
+	"crypto/md5" // #nosec G501 -- NTLMv2 test client computes [MS-NLMP] HMAC-MD5
+	"crypto/rc4" // #nosec G402 -- NTLMv2 test client uses RC4 per [MS-NLMP]
 	"encoding/asn1"
 	"encoding/binary"
 	"strings"
@@ -16,13 +16,13 @@ import (
 )
 
 type testNTLMClient struct {
-	flags   uint32
-	cSign   [16]byte
-	sSign   [16]byte
-	cSeal   *rc4.Cipher
-	sSeal   *rc4.Cipher
-	cSeq    uint32
-	sSeq    uint32
+	flags uint32
+	cSign [16]byte
+	sSign [16]byte
+	cSeal *rc4.Cipher
+	sSeal *rc4.Cipher
+	cSeq  uint32
+	sSeq  uint32
 }
 
 func testNTLMType1(flags uint32) []byte {

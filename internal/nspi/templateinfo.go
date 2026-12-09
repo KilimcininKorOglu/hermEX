@@ -10,8 +10,8 @@ import (
 )
 
 const (
-	tiEMT              uint32 = 0x00000010
-	ecInvalidCodePage  uint32 = 0x8004011E
+	tiEMT             uint32 = 0x00000010
+	ecInvalidCodePage uint32 = 0x8004011E
 
 	abktCtrlLabel     uint32 = 0x00000000
 	abktCtrlEdit      uint32 = 0x00000001

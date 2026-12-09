@@ -8,14 +8,14 @@ import (
 )
 
 type rpcSecState struct {
-	authType          uint8
-	level             uint8
-	ctxID             uint32
-	isSPNEGO          bool
-	supportsHdrSign   bool
-	authenticated     bool
-	failed            bool
-	ctx               *ntlm.ServerContext
+	authType        uint8
+	level           uint8
+	ctxID           uint32
+	isSPNEGO        bool
+	supportsHdrSign bool
+	authenticated   bool
+	failed          bool
+	ctx             *ntlm.ServerContext
 }
 
 func supportedRPCAuth(authType, level uint8) bool {
