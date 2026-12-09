@@ -435,7 +435,17 @@ When **only two servers** exist and adding any third witness host is not desired
    read_only = ON
    relay-log = /var/lib/mysql/relay-bin
    ```
-3. Seed `Pod 1` with `mariadb-dump --single-transaction --master-data=2 --gtid --routines --triggers email` from `Pod 0`, run `CHANGE MASTER TO MASTER_HOST='10.77.0.1', MASTER_PORT=3306, MASTER_USER='repl', MASTER_PASSWORD='...', MASTER_USE_GTID=slave_pos; START SLAVE;`, and verify `SHOW SLAVE STATUS\G` shows `Slave_IO_Running: Yes`, `Slave_SQL_Running: Yes`, and `Seconds_Behind_Master: 0`.
+3. Reset temporary bootstrap binlogs on `Pod 1`, configure `CHANGE MASTER TO`, and import the snapshot with binlog disabled during seed (`--master-data=1 --gtid` writes `SET GLOBAL gtid_slave_pos` cleanly without `ERROR 1947`):
+   ```sql
+   STOP SLAVE;
+   RESET SLAVE ALL;
+   SET GLOBAL read_only = OFF;
+   DROP DATABASE IF EXISTS email;
+   CREATE DATABASE email CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+   RESET MASTER;
+   CHANGE MASTER TO MASTER_HOST='10.77.0.1', MASTER_PORT=3306, MASTER_USER='repl', MASTER_PASSWORD='...';
+   ```
+   Then stream from `Pod 0` with `SET sql_log_bin = 0;` prepended on `Pod 1`, re-enable `SET GLOBAL read_only = ON; START SLAVE;`, and verify `SHOW SLAVE STATUS\G` shows `Slave_IO_Running: Yes`, `Slave_SQL_Running: Yes`, and `Seconds_Behind_Master: 0`.
 4. Ensure `'hermex'@'127.0.0.1'` on `Pod 1` carries the exact same password as `'hermex'@'10.77.0.1'`. If `Pod 0` goes down permanently, promote `Pod 1` manually:
    ```sql
    STOP SLAVE;

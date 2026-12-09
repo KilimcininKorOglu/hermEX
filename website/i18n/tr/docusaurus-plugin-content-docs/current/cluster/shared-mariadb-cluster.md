@@ -432,7 +432,17 @@ Ek bir 3. hakem sunucu olmadan **yalnız iki sunucuda** otomatik devralma yapıl
    read_only = ON
    relay-log = /var/lib/mysql/relay-bin
    ```
-3. `Pod 0`'dan `mariadb-dump --single-transaction --master-data=2 --gtid --routines --triggers email` ile `Pod 1`'e aktarın, `CHANGE MASTER TO MASTER_HOST='10.77.0.1', MASTER_PORT=3306, MASTER_USER='repl', MASTER_PASSWORD='...', MASTER_USE_GTID=slave_pos; START SLAVE;` çalıştırıp `SHOW SLAVE STATUS\G` çıktısında `Slave_IO_Running: Yes`, `Slave_SQL_Running: Yes` ve `Seconds_Behind_Master: 0` değerlerini doğrulayın.
+3. `Pod 1` üzerindeki geçici kurulum binlog geçmişini sıfırlayıp bağlantı bilgilerini tanımlayın (`RESET MASTER` ve aktarım sırasında `SET sql_log_bin = 0;` kullanılmazsa `SET GLOBAL gtid_slave_pos` `ERROR 1947` verebilir):
+   ```sql
+   STOP SLAVE;
+   RESET SLAVE ALL;
+   SET GLOBAL read_only = OFF;
+   DROP DATABASE IF EXISTS email;
+   CREATE DATABASE email CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+   RESET MASTER;
+   CHANGE MASTER TO MASTER_HOST='10.77.0.1', MASTER_PORT=3306, MASTER_USER='repl', MASTER_PASSWORD='...';
+   ```
+   Ardından `Pod 0`'dan `mariadb-dump --single-transaction --master-data=1 --gtid --routines --triggers email` çıktısının başına `SET sql_log_bin = 0;` ekleyerek `Pod 1`'e aktarın, `SET GLOBAL read_only = ON; START SLAVE;` çalıştırın ve `SHOW SLAVE STATUS\G` çıktısında `Slave_IO_Running: Yes`, `Slave_SQL_Running: Yes` ve `Seconds_Behind_Master: 0` değerlerini doğrulayın.
 4. `Pod 1` üzerinde `'hermex'@'127.0.0.1'` parolasını `Pod 0` ile aynı tutun. `Pod 0` gerçekten çökerse `Pod 1`'i manuel olarak promote edin:
    ```sql
    STOP SLAVE;
