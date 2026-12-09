@@ -6,6 +6,8 @@ from __future__ import annotations
 import argparse
 import base64
 from dataclasses import dataclass
+import hashlib
+import hmac
 import http.client
 import http.cookiejar
 import json
@@ -1230,6 +1232,308 @@ def test_mapihttp_archive_logon_gate(cfg: MAPIConfig) -> None:
         mapi_req(cfg.opener, cfg.base_url, mbox_path, "POST", cfg.user, cfg.password, "Disconnect", struct.pack("<I", 0))
 
 
+def _rotl32(x: int, n: int) -> int:
+    return ((x << n) | (x >> (32 - n))) & 0xFFFFFFFF
+
+
+def _md4(data: bytes) -> bytes:
+    msg = bytearray(data)
+    bit_len = len(msg) * 8
+    msg.append(0x80)
+    while len(msg) % 64 != 56:
+        msg.append(0)
+    msg += struct.pack("<Q", bit_len)
+    h = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476]
+    s1, s2, s3 = (3, 7, 11, 19), (3, 5, 9, 13), (3, 9, 11, 15)
+    for off in range(0, len(msg), 64):
+        x = list(struct.unpack_from("<16I", msg, off))
+        a, b, c, d = h
+        for i in range(16):
+            k = i
+            f = (b & c) | ((~b & 0xFFFFFFFF) & d)
+            t = _rotl32((a + f + x[k]) & 0xFFFFFFFF, s1[i % 4])
+            a, b, c, d = d, t, b, c
+        for i in range(16):
+            k = (i % 4) * 4 + (i // 4)
+            f = (b & c) | (b & d) | (c & d)
+            t = _rotl32((a + f + x[k] + 0x5A827999) & 0xFFFFFFFF, s2[i % 4])
+            a, b, c, d = d, t, b, c
+        order = (0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15)
+        for i in range(16):
+            f = b ^ c ^ d
+            t = _rotl32((a + f + x[order[i]] + 0x6ED9EBA1) & 0xFFFFFFFF, s3[i % 4])
+            a, b, c, d = d, t, b, c
+        h = [(h[0] + a) & 0xFFFFFFFF, (h[1] + b) & 0xFFFFFFFF, (h[2] + c) & 0xFFFFFFFF, (h[3] + d) & 0xFFFFFFFF]
+    return struct.pack("<4I", *h)
+
+
+class _RC4Stream:
+    def __init__(self, key: bytes) -> None:
+        self.s = list(range(256))
+        j = 0
+        for i in range(256):
+            j = (j + self.s[i] + key[i % len(key)]) & 0xFF
+            self.s[i], self.s[j] = self.s[j], self.s[i]
+        self.i = 0
+        self.j = 0
+
+    def crypt(self, data: bytes) -> bytes:
+        out = bytearray(len(data))
+        for pos, val in enumerate(data):
+            self.i = (self.i + 1) & 0xFF
+            self.j = (self.j + self.s[self.i]) & 0xFF
+            self.s[self.i], self.s[self.j] = self.s[self.j], self.s[self.i]
+            k = self.s[(self.s[self.i] + self.s[self.j]) & 0xFF]
+            out[pos] = val ^ k
+        return bytes(out)
+
+
+def _ntlm_type1(flags: int) -> bytes:
+    return b"NTLMSSP\x00" + struct.pack("<II", 1, flags) + b"\x00" * 16 + bytes([6, 1, 0xB1, 0x1D, 0, 0, 0, 0x0F])
+
+
+def _ntlmv2_temp(t2: bytes) -> bytes:
+    ti_len = struct.unpack_from("<H", t2, 40)[0]
+    ti_off = struct.unpack_from("<I", t2, 44)[0]
+    ti = t2[ti_off : ti_off + ti_len]
+    av = bytearray()
+    pos = 0
+    while pos + 4 <= len(ti):
+        av_id, av_len = struct.unpack_from("<HH", ti, pos)
+        if av_id == 0:
+            av += struct.pack("<HHIHH", 6, 4, 2, 0, 0)
+            break
+        av += ti[pos : pos + 4 + av_len]
+        pos += 4 + av_len
+    return bytes([1, 1]) + b"\x00" * 14 + bytes(range(1, 9)) + b"\x00\x00\x00\x00" + bytes(av) + b"\x00\x00\x00\x00"
+
+
+def _ntlm_type3_and_keys(
+    t1: bytes, t2: bytes, user: str, domain: str, password: str, flags: int
+) -> tuple[bytes, bytes, bytes, _RC4Stream, _RC4Stream]:
+    nt_hash = _md4(password.encode("utf-16-le"))
+    target = (user.upper() + domain).encode("utf-16-le")
+    resp_key = hmac.new(nt_hash, target, hashlib.md5).digest()
+    temp = _ntlmv2_temp(t2)
+    proof = hmac.new(resp_key, t2[24:32] + temp, hashlib.md5).digest()
+    nt_resp = proof + temp
+    base_key = hmac.new(resp_key, proof, hashlib.md5).digest()
+    export_key = bytes(range(1, 17))
+    enc_sess = _RC4Stream(base_key).crypt(export_key)
+    dom_b, usr_b = domain.encode("utf-16-le"), user.encode("utf-16-le")
+    off = 88
+    msg = bytearray(b"NTLMSSP\x00" + struct.pack("<I", 3))
+    msg += struct.pack("<HHI", 0, 0, off)
+    msg += struct.pack("<HHI", len(nt_resp), len(nt_resp), off)
+    off += len(nt_resp)
+    msg += struct.pack("<HHI", len(dom_b), len(dom_b), off)
+    off += len(dom_b)
+    msg += struct.pack("<HHI", len(usr_b), len(usr_b), off)
+    off += len(usr_b)
+    msg += struct.pack("<HHI", 0, 0, off)
+    msg += struct.pack("<HHI", len(enc_sess), len(enc_sess), off)
+    msg += struct.pack("<I", flags) + bytes([6, 1, 0xB1, 0x1D, 0, 0, 0, 0x0F]) + b"\x00" * 16
+    msg += nt_resp + dom_b + usr_b + enc_sess
+    mic = hmac.new(export_key, t1 + t2 + bytes(msg), hashlib.md5).digest()
+    msg[72:88] = mic
+    c_sign = hashlib.md5(export_key + b"session key to client-to-server signing key magic constant\x00").digest()
+    s_sign = hashlib.md5(export_key + b"session key to server-to-client signing key magic constant\x00").digest()
+    c_seal = hashlib.md5(export_key + b"session key to client-to-server sealing key magic constant\x00").digest()
+    s_seal = hashlib.md5(export_key + b"session key to server-to-client sealing key magic constant\x00").digest()
+    return bytes(msg), c_sign, s_sign, _RC4Stream(c_seal), _RC4Stream(s_seal)
+
+
+def _rpc_ntlm_sign(key: bytes, seal: _RC4Stream, seq: int, hdr: bytes, body: bytes, sec: bytes, hdr_sign: bool) -> bytes:
+    seq_b = struct.pack("<I", seq)
+    mac = hmac.new(key, seq_b + (hdr + body + sec if hdr_sign else body), hashlib.md5).digest()[:8]
+    return struct.pack("<I", 1) + seal.crypt(mac) + seq_b
+
+
+def _rpc_auth_bind_pdu(call_id: int, pfc_flags: int, level: int, tok: bytes) -> bytes:
+    bind_body = struct.pack("<HHIBBBB", 0x16D0, 0x16D0, 0, 1, 0, 0, 0) + struct.pack("<HBB", 0, 1, 0) + NSPI_UUID + struct.pack("<I", 56) + NDR_UUID + struct.pack("<I", 2)
+    pad = (16 - len(bind_body) % 16) % 16
+    padded = bind_body + b"\x00" * pad
+    sec = bytes([0x0A, level, pad, 0, 1, 0, 0, 0])
+    hdr = struct.pack("<BBBBBBBBHHI", 5, 0, 11, 0x03 | pfc_flags, 0x10, 0, 0, 0, 16 + len(padded) + 8 + len(tok), len(tok), call_id)
+    return hdr + padded + sec + tok
+
+
+def _rpc_auth3_pdu(call_id: int, level: int, tok: bytes) -> bytes:
+    sec = bytes([0x0A, level, 0, 0, 1, 0, 0, 0])
+    hdr = struct.pack("<BBBBBBBBHHI", 5, 0, 16, 0x03, 0x10, 0, 0, 0, 20 + 8 + len(tok), len(tok), call_id) + struct.pack("<HH", 0x16D0, 0x16D0)
+    return hdr + sec + tok
+
+
+def _open_rpc_vc(cfg: MAPIConfig) -> tuple[http.client.HTTPConnection, http.client.HTTPConnection, http.client.HTTPResponse]:
+    path = "/rpc/rpcproxy.dll?localhost:6004"
+    c_cookie, ch_cookie = uuid.uuid4().bytes_le, uuid.uuid4().bytes_le
+    a1 = rts_pdu(0x10, [(6, struct.pack("<I", 1)), (3, c_cookie), (3, ch_cookie), (0, struct.pack("<I", 0x10000))])
+    conn_out = open_rpc_conn(cfg, "RPC_OUT_DATA", path, {"Content-Length": str(len(a1))})
+    conn_out.send(a1)
+    out_resp = conn_out.getresponse()
+    ptype_a3, pdu_a3 = read_pdu_resp(out_resp)
+    if out_resp.status != 200 or ptype_a3 != 20 or len(pdu_a3) < 16:
+        raise RuntimeError(f"CONN/A3 failed: {out_resp.status} {ptype_a3}")
+    b1 = rts_pdu(0x20, [(6, struct.pack("<I", 1)), (3, c_cookie), (3, ch_cookie), (4, struct.pack("<I", 0x40000000)), (5, struct.pack("<I", 0)), (12, c_cookie)])
+    conn_in = open_rpc_conn(cfg, "RPC_IN_DATA", path, {"Transfer-Encoding": "chunked"})
+    send_chunk(conn_in, b1)
+    ptype_c2, _pdu_c2 = read_pdu_resp(out_resp)
+    if ptype_c2 != 20:
+        raise RuntimeError(f"CONN/C2 failed: {ptype_c2}")
+    return conn_out, conn_in, out_resp
+
+
+def _seal_rpc_req(call_id: int, opnum: int, stub: bytes, level: int, c_sign: bytes, c_seal: _RC4Stream, seq: int) -> bytes:
+    pad = (16 - len(stub) % 16) % 16
+    plain = stub + b"\x00" * pad
+    hdr = struct.pack("<BBBBBBBBHHI", 5, 0, 0, 0x03, 0x10, 0, 0, 0, 24 + len(plain) + 8 + 16, 16, call_id) + struct.pack("<IHH", len(stub), 0, opnum)
+    sec = bytes([0x0A, level, pad, 0, 1, 0, 0, 0])
+    wire = c_seal.crypt(plain) if level == 6 else plain
+    sig = _rpc_ntlm_sign(c_sign, c_seal, seq, hdr, plain, sec, True)
+    return hdr + wire + sec + sig
+
+
+def _verify_rpc_resp(pdu: bytes, level: int, s_sign: bytes, s_seal: _RC4Stream, seq: int) -> bytes:
+    auth_len = struct.unpack_from("<H", pdu, 10)[0]
+    frag_len = struct.unpack_from("<H", pdu, 8)[0]
+    if auth_len != 16 or frag_len < 24 + 8 + auth_len:
+        raise RuntimeError(f"unexpected resp auth_len={auth_len} frag_len={frag_len}")
+    sec_off = frag_len - 8 - auth_len
+    hdr, wire, sec, tok = pdu[:24], pdu[24:sec_off], pdu[sec_off : sec_off + 8], pdu[sec_off + 8 :]
+    plain = s_seal.crypt(wire) if level == 6 else wire
+    want = _rpc_ntlm_sign(s_sign, s_seal, seq, hdr, plain, sec, True)
+    if tok != want:
+        raise RuntimeError("server RPC signature mismatch")
+    pad = sec[2]
+    return plain[: len(plain) - pad] if pad else plain
+
+
+def _run_rpc_ntlm_session(cfg: MAPIConfig, level: int, password: str) -> tuple[bool, int]:
+    flags = 0xE20882B7
+    t1 = _ntlm_type1(flags)
+    dom = cfg.user.split("@", 1)[1] if "@" in cfg.user else "hermesdns.com"
+    conn_out, conn_in, out_resp = _open_rpc_vc(cfg)
+    try:
+        send_chunk(conn_in, _rpc_auth_bind_pdu(0x41, 0x04 if level >= 5 else 0, level, t1))
+        ptype_ba, pdu_ba = read_pdu_resp(out_resp)
+        if ptype_ba != 12:
+            return False, ptype_ba
+        ba_auth = struct.unpack_from("<H", pdu_ba, 10)[0]
+        ba_frag = struct.unpack_from("<H", pdu_ba, 8)[0]
+        t2 = pdu_ba[ba_frag - ba_auth : ba_frag]
+        t3, c_sign, s_sign, c_seal, s_seal = _ntlm_type3_and_keys(t1, t2, cfg.user, dom, password, flags)
+        send_chunk(conn_in, _rpc_auth3_pdu(0x41, level, t3))
+        bind_stub = struct.pack("<I", 0) + nspi_stat() + struct.pack("<I", 0)
+        if level == 2:
+            send_chunk(conn_in, rpc_pdu(0, 3, 0x42, struct.pack("<IHH", len(bind_stub), 0, 0) + bind_stub))
+            pt, rsp = read_pdu_resp(out_resp)
+            if pt != 2:
+                return False, pt
+            ec = struct.unpack_from("<I", rsp[24:], 24)[0]
+            return ec == EC_SUCCESS, ec
+        send_chunk(conn_in, _seal_rpc_req(0x42, 0, bind_stub, level, c_sign, c_seal, 0))
+        pt, rsp = read_pdu_resp(out_resp)
+        if pt != 2:
+            return False, pt
+        plain = _verify_rpc_resp(rsp, level, s_sign, s_seal, 0)
+        ec = struct.unpack_from("<I", plain, 24)[0]
+        return ec == EC_SUCCESS, ec
+    except EOFError:
+        return False, -1
+    finally:
+        send_chunk(conn_in, b"")
+        conn_in.close()
+        conn_out.close()
+
+
+def test_rpchttp_ntlmssp_auth(cfg: MAPIConfig) -> None:
+    for lvl_name, lvl in (("Connect", 2), ("PktIntg", 5), ("PktPrivacy", 6)):
+        ok, code = _run_rpc_ntlm_session(cfg, lvl, cfg.password)
+        record(f"RPCHTTP_NTLMSSP_{lvl_name}", ok, f"code={code:#x}")
+    bad_ok, bad_code = _run_rpc_ntlm_session(cfg, 6, "WrongNtlmPassword!99")
+    record("RPCHTTP_NTLMSSP_bad_password_rejected", not bad_ok, f"code={bad_code}")
+
+
+def _rpc_get_pr_title(sess: RPCSession, mid: int) -> str:
+    pr_title = 0x3A17001F
+    stub = sess.handle + struct.pack("<I", 0) + nspi_stat(0, mid) + struct.pack("<IIIIII", 0x20000, 2, 1, 0, 1, pr_title)
+    out = sess.call(9, stub)
+    rc = struct.unpack_from("<I", out, len(out) - 4)[0]
+    if rc not in (EC_SUCCESS, 0x00040380):
+        return ""
+    ref = struct.unpack_from("<I", out, 0)[0]
+    if ref == 0 or len(out) < 40:
+        return ""
+    ul_type = struct.unpack_from("<I", out, 28)[0]
+    str_ref = struct.unpack_from("<I", out, 32)[0]
+    if ul_type != 0x001F or str_ref == 0 or len(out) < 52:
+        return ""
+    cnt = struct.unpack_from("<I", out, 36)[0]
+    if cnt <= 1:
+        return ""
+    raw = out[48 : 48 + (cnt - 1) * 2]
+    return raw.decode("utf-16-le", errors="replace")
+
+
+def _rpc_mod_pr_title(sess: RPCSession, mid: int, title: str | None) -> int:
+    pr_title = 0x3A17001F
+    # Non-null pPropTags array (cValues=0 => max_count=1, cValues=0, off=0, len=0) so ecInvalidParam is not triggered.
+    stub = bytearray(sess.handle + struct.pack("<I", 0) + nspi_stat(0, mid) + struct.pack("<IIIII", 0x20000, 1, 0, 0, 0))
+    if title is None:
+        stub += struct.pack("<III", 0, 0, 0)
+        out = sess.call(11, bytes(stub))
+        return struct.unpack_from("<I", out, 0)[0]
+    raw = encode_unicode(title)
+    units = len(raw) // 2
+    stub += struct.pack("<IIII", 0, 1, 0x20004, 1)
+    stub += struct.pack("<IIII", pr_title, 0, 0x001F, 0x20008)
+    stub += struct.pack("<III", units, 0, units) + raw
+    while len(stub) % 4 != 0:
+        stub.append(0)
+    out = sess.call(11, bytes(stub))
+    return struct.unpack_from("<I", out, 0)[0]
+
+
+def test_nspi_modprops_and_templateinfo(cfg: MAPIConfig, alice_mid: int, bob_mid: int) -> None:
+    bind_body = struct.pack("<IBI", 0, 0, 0)
+    mapi_req(cfg.opener, cfg.base_url, "/mapi/nspi", "POST", cfg.user, cfg.password, "Bind", bind_body)
+    try:
+        for dt_name, dt_val in (("DT_MAILUSER", 0), ("DT_DISTLIST", 1)):
+            tmpl_req = struct.pack("<IIBIII", 1, dt_val, 0, 1252, 1033, 0)
+            st_t, h_t, b_t = mapi_req(cfg.opener, cfg.base_url, "/mapi/nspi", "POST", cfg.user, cfg.password, "GetTemplateInfo", tmpl_req)
+            _, _, p_t = b_t.partition(b"\r\n\r\n")
+            rc_t = struct.unpack_from("<I", p_t, 4)[0] if len(p_t) >= 8 else 0xFFFFFFFF
+            record(f"MAPIHTTP_GetTemplateInfo_{dt_name}", st_t == 200 and h_t.get("x-responsecode") == "0" and rc_t == EC_SUCCESS and len(p_t) > 32, f"rc={rc_t:#x}")
+        mod_req = struct.pack("<IB", 0, 1) + nspi_stat(0, alice_mid) + struct.pack("<BBI", 0, 0, 0)
+        st_m, h_m, b_m = mapi_req(cfg.opener, cfg.base_url, "/mapi/nspi", "POST", cfg.user, cfg.password, "ModProps", mod_req)
+        _, _, p_m = b_m.partition(b"\r\n\r\n")
+        rc_m = struct.unpack_from("<I", p_m, 4)[0] if len(p_m) >= 8 else 0xFFFFFFFF
+        record("MAPIHTTP_ModProps_null_tags_invalid_param", st_m == 200 and h_m.get("x-responsecode") == "0" and rc_m == EC_INVALID_PARAM, f"rc={rc_m:#x}")
+    finally:
+        mapi_req(cfg.opener, cfg.base_url, "/mapi/nspi", "POST", cfg.user, cfg.password, "Unbind", struct.pack("<II", 0, 0))
+
+    with RPCSession(cfg) as sess:
+        ti_stub = sess.handle + struct.pack("<IIIII", 0x05, 0, 0, 1252, 1033)
+        ti_out = sess.call(13, ti_stub)
+        ti_ref = struct.unpack_from("<I", ti_out, 0)[0]
+        ti_rc = struct.unpack_from("<I", ti_out, len(ti_out) - 4)[0]
+        record("RPCHTTP_NspiGetTemplateInfo_ScriptAndTemplate", ti_ref != 0 and ti_rc == EC_SUCCESS and b"Display Name" in ti_out, f"rc={ti_rc:#x} bytes={len(ti_out)}")
+
+        orig_title = _rpc_get_pr_title(sess, alice_mid)
+        temp_title = f"E2E Title {uuid.uuid4().hex[:6]}"
+        try:
+            rc_set = _rpc_mod_pr_title(sess, alice_mid, temp_title)
+            got_temp = _rpc_get_pr_title(sess, alice_mid)
+            record("RPCHTTP_NspiModProps_self_PrTitle", rc_set == EC_SUCCESS and got_temp == temp_title, f"rc={rc_set:#x} got={got_temp!r}")
+        finally:
+            if orig_title:
+                rc_rst = _rpc_mod_pr_title(sess, alice_mid, orig_title)
+                restored = _rpc_get_pr_title(sess, alice_mid)
+                record("RPCHTTP_NspiModProps_restore", rc_rst == EC_SUCCESS and restored == orig_title, f"rc={rc_rst:#x}")
+        rc_cross = _rpc_mod_pr_title(sess, bob_mid, "Unauthorized Edit")
+        record("RPCHTTP_NspiModProps_cross_user_denied", rc_cross == EC_ACCESS_DENIED, f"rc={rc_cross:#x}")
+
+
 def run_tests(args: argparse.Namespace) -> int:
     cfg = MAPIConfig(
         base_url=args.base_url.rstrip("/"),
@@ -1243,8 +1547,10 @@ def run_tests(args: argparse.Namespace) -> int:
     test_auth_checks(cfg)
     test_emsmdb(cfg)
     test_nspi(cfg)
+    test_rpchttp_ntlmssp_auth(cfg)
     alice_mid, bob_mid = test_rpchttp_nspi_mod_link_att(cfg)
     test_mapihttp_nspi_mod_link_att(cfg, alice_mid)
+    test_nspi_modprops_and_templateinfo(cfg, alice_mid, bob_mid)
     test_phonetic_sort_end_to_end(cfg, alice_mid, bob_mid)
     test_mapihttp_categorized_sort_table(cfg)
     test_mapihttp_archive_logon_gate(cfg)

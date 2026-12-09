@@ -7,9 +7,12 @@ import argparse
 import base64
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import http.cookiejar
+import json
 import ssl
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 import xml.etree.ElementTree as ET
@@ -40,6 +43,7 @@ def http_req(
     body: bytes | None = None,
     content_type: str = "text/xml; charset=utf-8",
     insecure: bool = False,
+    extra_headers: dict[str, str] | None = None,
 ) -> tuple[int, dict[str, str], bytes]:
     url = base_url.rstrip("/") + path
     req = urllib.request.Request(url, data=body, method=method)
@@ -48,6 +52,8 @@ def http_req(
         req.add_header("Authorization", f"Basic {token}")
     if body is not None:
         req.add_header("Content-Type", content_type)
+    for k, v in (extra_headers or {}).items():
+        req.add_header(k, v)
     ctx = ssl.create_default_context()
     if insecure:
         ctx.check_hostname = False
@@ -142,6 +148,27 @@ def test_auth_and_autodiscover(cfg: EWSConfig) -> None:
     )
     record("Autodiscover_JSON_v2", st == 200 and b"Url" in body, f"status={st}")
 
+    st_mh, hdrs_mh, body_mh = http_req(
+        cfg.base_url,
+        f"/autodiscover/autodiscover.json/v1.0/{cfg.user}?Protocol=MapiHttp",
+        "GET",
+        insecure=cfg.insecure,
+    )
+    mh_obj = json.loads(body_mh.decode("utf-8", errors="replace")) if st_mh == 200 and body_mh else {}
+    want_qs = "MailboxId=" + urllib.parse.quote(cfg.user, safe="")
+    ok_mh = st_mh == 200 and mh_obj.get("Protocol") == "MapiHttp" and f"/mapi/emsmdb/?{want_qs}" in str(mh_obj.get("Url", ""))
+    record("Autodiscover_JSON_v2_MapiHttp", ok_mh, f"status={st_mh} hdrs={len(hdrs_mh)} body={mh_obj}")
+
+    st_mh_anon, hdrs_mh_anon, body_mh_anon = http_req(
+        cfg.base_url,
+        "/autodiscover/autodiscover.json?Email=not-an-email&Protocol=MapiHttp",
+        "GET",
+        insecure=cfg.insecure,
+    )
+    mh_anon = json.loads(body_mh_anon.decode("utf-8", errors="replace")) if st_mh_anon == 200 and body_mh_anon else {}
+    ok_anon = st_mh_anon == 200 and mh_anon.get("Protocol") == "MapiHttp" and str(mh_anon.get("Url", "")).endswith("/mapi/emsmdb/") and "MailboxId" not in str(mh_anon.get("Url", ""))
+    record("Autodiscover_JSON_v2_MapiHttp_invalid_no_mailboxid", ok_anon, f"status={st_mh_anon} hdrs={len(hdrs_mh_anon)} body={mh_anon}")
+
     pox_xml = (
         '<?xml version="1.0" encoding="utf-8"?>'
         '<Autodiscover xmlns="http://schemas.microsoft.com/exchange/autodiscover/outlook/requestschema/2006">'
@@ -158,8 +185,25 @@ def test_auth_and_autodiscover(cfg: EWSConfig) -> None:
         cfg.password,
         body=pox_xml,
         insecure=cfg.insecure,
+        extra_headers={"X-MapiHttpCapability": "1"},
     )
-    record("Autodiscover_POX", st == 200 and b"EwsUrl" in body, f"status={st}")
+    record("Autodiscover_POX_MapiHttp", st == 200 and b"EwsUrl" in body and b"/mapi/emsmdb/?MailboxId=" in body, f"status={st}")
+
+    ad_soap = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<soap:Envelope xmlns:a="http://schemas.microsoft.com/exchange/2010/Autodiscover" '
+        'xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">'
+        "<soap:Body><a:GetUserSettingsRequestMessage><a:Request>"
+        f"<a:Users><a:User><a:Mailbox>{cfg.user}</a:Mailbox></a:User></a:Users>"
+        "<a:RequestedSettings>"
+        "<a:Setting>MapiHttpEnabled</a:Setting>"
+        "<a:Setting>ExternalMapiHttpMailStoreUrl</a:Setting>"
+        "<a:Setting>ExternalMapiHttpAddressBookUrl</a:Setting>"
+        "</a:RequestedSettings></a:Request></a:GetUserSettingsRequestMessage></soap:Body></soap:Envelope>"
+    ).encode("utf-8")
+    st_ad_soap, hdrs_ad_soap, b_ad_soap = http_req(cfg.base_url, "/autodiscover/autodiscover.svc", "POST", cfg.user, cfg.password, body=ad_soap, insecure=cfg.insecure)
+    ok_ad_soap = st_ad_soap == 200 and b"true" in b_ad_soap and b"/mapi/emsmdb/?MailboxId=" in b_ad_soap and b"/mapi/nspi/?MailboxId=" in b_ad_soap
+    record("Autodiscover_SOAP_MapiHttp", ok_ad_soap, f"status={st_ad_soap} hdrs={len(hdrs_ad_soap)}")
 
 
 def test_folder_lifecycle(cfg: EWSConfig) -> None:
@@ -1550,6 +1594,118 @@ def test_ews_gaps_lifecycle(cfg: EWSConfig, admin_cfg: EWSConfig | None) -> None
             )
 
 
+def _webmail_call(
+    opener: urllib.request.OpenerDirector,
+    base_url: str,
+    path: str,
+    method: str = "GET",
+    obj: dict[str, object] | None = None,
+    headers: dict[str, str] | None = None,
+) -> tuple[int, dict[str, object]]:
+    data = json.dumps(obj).encode("utf-8") if obj is not None else None
+    req = urllib.request.Request(base_url.rstrip("/") + path, data=data, method=method)
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
+    for k, v in (headers or {}).items():
+        req.add_header(k, v)
+    try:
+        with opener.open(req, timeout=20) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            return resp.status, json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode("utf-8", errors="replace")
+        return e.code, json.loads(raw) if raw else {}
+
+
+def _get_uc_exists(cfg: EWSConfig, name: str, folder: str) -> tuple[bool, bytes]:
+    req = (
+        "<m:GetUserConfiguration>"
+        f'<m:UserConfigurationName Name="{name}"><t:DistinguishedFolderId Id="{folder}"/></m:UserConfigurationName>'
+        "<m:UserConfigurationProperties>All</m:UserConfigurationProperties>"
+        "</m:GetUserConfiguration>"
+    )
+    st, body = ews_call(cfg, req)
+    return st == 200 and has_success(body), body
+
+
+def _write_uc(cfg: EWSConfig, existed: bool, name: str, folder: str, dict_xml: str, xml_b64: str) -> tuple[int, bytes]:
+    op = "UpdateUserConfiguration" if existed else "CreateUserConfiguration"
+    req = (
+        f"<m:{op}><m:UserConfiguration>"
+        f'<t:UserConfigurationName Name="{name}"><t:DistinguishedFolderId Id="{folder}"/></t:UserConfigurationName>'
+        f"<t:Dictionary>{dict_xml}</t:Dictionary>"
+        f"<t:XmlData>{xml_b64}</t:XmlData>"
+        "<t:BinaryData/>"
+        f"</m:UserConfiguration></m:{op}>"
+    )
+    return ews_call(cfg, req)
+
+
+def _restore_uc(cfg: EWSConfig, existed: bool, orig_body: bytes, name: str, folder: str) -> None:
+    if not existed:
+        ews_call(
+            cfg,
+            "<m:DeleteUserConfiguration>"
+            f'<m:UserConfigurationName Name="{name}"><t:DistinguishedFolderId Id="{folder}"/></t:UserConfigurationName>'
+            "</m:DeleteUserConfiguration>",
+        )
+        return
+    orig_xml_b64 = find_text(orig_body, "XmlData")
+    root = parse_xml(orig_body)
+    entries_xml: list[str] = []
+    if root is not None:
+        for entry in root.iter():
+            if entry.tag.endswith("DictionaryEntry"):
+                entries_xml.append(ET.tostring(entry, encoding="unicode"))
+    _write_uc(cfg, True, name, folder, "".join(entries_xml), orig_xml_b64)
+
+
+def test_fai_unification_cross_protocol(cfg: EWSConfig) -> None:
+    cj = http.cookiejar.CookieJar()
+    ctx = ssl.create_default_context()
+    if cfg.insecure:
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    web_op = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx), urllib.request.HTTPCookieProcessor(cj))
+    st_in, login_body = _webmail_call(web_op, cfg.base_url, "/api/v1/auth/login", "POST", {"email": cfg.user, "password": cfg.password})
+    csrf = next((c.value for c in cj if "csrf" in c.name.lower()), "")
+    hdrs = {"X-CSRF-Token": csrf} if csrf else {}
+    st_cal0, orig_cal = _webmail_call(web_op, cfg.base_url, "/api/v1/calendar/settings", "GET", None, hdrs)
+    wh_existed, wh_orig = _get_uc_exists(cfg, "WorkHours", "calendar")
+    owa_existed, owa_orig = _get_uc_exists(cfg, "OWA.UserOptions", "root")
+    if st_in != 200 or st_cal0 != 200:
+        record("E2E_FAI_Webmail_Setup", False, f"login={st_in} body={login_body} cal={st_cal0}")
+        return
+    wh_xml = (
+        '<?xml version="1.0"?><Root xmlns="WorkingHours.xsd"><WorkHoursVersion1>'
+        "<TimeSlot><Start>10:00:00</Start><End>18:00:00</End></TimeSlot>"
+        "<WorkDays>Monday Tuesday Wednesday</WorkDays>"
+        "</WorkHoursVersion1></Root>"
+    ).encode("utf-8")
+    wh_b64 = base64.b64encode(wh_xml).decode("ascii")
+    owa_dict = (
+        "<t:DictionaryEntry><t:DictionaryKey><t:Type>String</t:Type><t:Value>autoaddsignature</t:Value></t:DictionaryKey>"
+        "<t:DictionaryValue><t:Type>Boolean</t:Type><t:Value>True</t:Value></t:DictionaryValue></t:DictionaryEntry>"
+        "<t:DictionaryEntry><t:DictionaryKey><t:Type>String</t:Type><t:Value>signaturehtml</t:Value></t:DictionaryKey>"
+        "<t:DictionaryValue><t:Type>String</t:Type><t:Value>&lt;p&gt;E2E-FAI-Sig&lt;/p&gt;</t:Value></t:DictionaryValue></t:DictionaryEntry>"
+    )
+    try:
+        st_w, b_w = _write_uc(cfg, wh_existed, "WorkHours", "calendar", "", wh_b64)
+        st_o, b_o = _write_uc(cfg, owa_existed, "OWA.UserOptions", "root", owa_dict, "")
+        st_cal1, cal1 = _webmail_call(web_op, cfg.base_url, "/api/v1/calendar/settings", "GET", None, hdrs)
+        st_sig1, sig1 = _webmail_call(web_op, cfg.base_url, "/api/v1/signatures", "GET", None, hdrs)
+        ok_wh = st_w == 200 and has_success(b_w) and st_cal1 == 200 and cal1.get("workDayStart") == 10 and cal1.get("workDayEnd") == 18
+        sig_list = sig1.get("signatures", []) if isinstance(sig1.get("signatures"), list) else []
+        ok_sig = st_o == 200 and has_success(b_o) and st_sig1 == 200 and any("E2E-FAI-Sig" in str(item.get("body", "")) for item in sig_list if isinstance(item, dict))
+        record("E2E_FAI_WorkHours_EWS_to_Webmail", ok_wh, f"cal={cal1}")
+        record("E2E_FAI_OWASignature_EWS_to_Webmail", ok_sig, f"sigs={sig_list}")
+    finally:
+        _restore_uc(cfg, wh_existed, wh_orig, "WorkHours", "calendar")
+        _restore_uc(cfg, owa_existed, owa_orig, "OWA.UserOptions", "root")
+        _webmail_call(web_op, cfg.base_url, "/api/v1/calendar/settings", "PUT", orig_cal, hdrs)
+        _webmail_call(web_op, cfg.base_url, "/api/v1/auth/logout", "POST", {}, hdrs)
+
+
 def run_tests(args: argparse.Namespace) -> int:
     cfg = EWSConfig(
         base_url=args.base_url.rstrip("/"),
@@ -1564,6 +1720,7 @@ def run_tests(args: argparse.Namespace) -> int:
     test_folder_lifecycle(cfg)
     test_item_and_attachment_lifecycle(cfg)
     test_user_config_and_subscriptions(cfg)
+    test_fai_unification_cross_protocol(cfg)
     test_sync_and_directory_ops(cfg)
     test_availability_working_hours_and_privacy(cfg)
     test_inbox_rules(cfg)
