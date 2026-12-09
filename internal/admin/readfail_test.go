@@ -89,6 +89,8 @@ func TestAFailedReadHidesTheFormItFeeds(t *testing.T) {
 		{"GetSizeLimits", "/admin/ui/settings", `hx-post="/admin/ui/limits"`, "the size limits"},
 		{"GetSieveSettings", "/admin/ui/settings", `/limits/sieve"`, "the Sieve settings"},
 		{"GetJMAPSettings", "/admin/ui/settings", `/limits/jmap"`, "the JMAP limits"},
+		{"GetIRMSettings", "/admin/ui/settings", `/admin/ui/irm/settings"`, "the IRM settings"},
+		{"ListIRMTemplates", "/admin/ui/settings", `/admin/ui/irm/settings"`, "the IRM settings"},
 		{"GetLoginLockoutSettings", "/admin/ui/settings", `/limits/loginlockout"`, "the login-lockout settings"},
 		{"GetLogRetentionDays", "/admin/ui/settings", `hx-post="/admin/ui/log-retention"`, "the log retention"},
 		{"GetLogSpillLimitMB", "/admin/ui/settings", `hx-post="/admin/ui/log-spill"`, "the log spill limit"},

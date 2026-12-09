@@ -577,7 +577,7 @@
 <thead><tr><th>{{t "userDevices.device"}}</th><th>{{t "userDevices.user"}}</th><th>{{t "userDevices.lastConnection"}}</th><th>{{t "userDevices.asVersion"}}</th><th>{{t "userDevices.folders"}}</th><th>{{t "userDevices.status"}}</th><th></th></tr></thead>
 <tbody>
 {{range .Devices}}<tr>
-<td>{{.DeviceID}}<small>{{.DeviceType}}{{if .UserAgent}} / {{.UserAgent}}{{end}}</small></td>
+<td>{{.DeviceID}}{{if .FriendlyName}} ({{.FriendlyName}}){{end}}<small>{{.DeviceType}}{{if .Model}} / {{.Model}}{{end}}{{if .OS}} / {{.OS}}{{if .OSLanguage}} ({{.OSLanguage}}){{end}}{{end}}{{if .UserAgent}} / {{.UserAgent}}{{end}}{{if .PhoneNumber}} / {{.PhoneNumber}}{{end}}{{if .MobileOperator}} / {{.MobileOperator}}{{end}}{{if .IMEI}} / IMEI: {{.IMEI}}{{end}}</small></td>
 <td>{{.DeviceUser}}</td>
 <td class="nowrap">{{template "when" .LastSync}}{{if .FirstSync.ISO}}<small>{{t "userDevices.firstSync"}} {{template "when" .FirstSync}}</small>{{end}}</td>
 <td>{{.ASVersion}}</td>

@@ -41,7 +41,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request, sess *se
 
 	var getNodes, setNodes []*wbxml.Node
 	for _, sub := range root.Children {
-		get, set, err := settingsSubRequest(st, sess, sub)
+		get, set, err := s.settingsSubRequest(st, sess, sub)
 		if err != nil {
 			s.failRequest(w, r, "settings.fail", err, http.StatusInternalServerError, "an internal error occurred")
 			return
@@ -64,7 +64,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request, sess *se
 // settingsSubRequest serves one sub-request of a Settings document and returns
 // its Get response, its Set response, or neither. A sub-request this server does
 // not serve is ignored, which is what the protocol expects of an unknown one.
-func settingsSubRequest(st *objectstore.Store, sess *session, sub *wbxml.Node) (get, set *wbxml.Node, err error) {
+func (s *Server) settingsSubRequest(st *objectstore.Store, sess *session, sub *wbxml.Node) (get, set *wbxml.Node, err error) {
 	switch sub.Tag {
 	case wbxml.STOof:
 		return oofSubRequest(st, sub)
@@ -73,16 +73,79 @@ func settingsSubRequest(st *objectstore.Store, sess *session, sub *wbxml.Node) (
 			return userInformationResponse(sess), nil, nil
 		}
 	case wbxml.STDeviceInformation:
-		if sub.Child(wbxml.STSet) != nil {
-			return nil, wbxml.Elem(wbxml.STDeviceInformation, wbxml.Str(wbxml.STStatus, "1")), nil
+		if setNode := sub.Child(wbxml.STSet); setNode != nil {
+			res, rerr := s.deviceInfoSetResponse(st, sess, setNode)
+			return nil, res, rerr
 		}
 	case wbxml.STDevicePassword:
-		if sub.Child(wbxml.STSet) != nil {
-			return nil, wbxml.Elem(wbxml.STDevicePassword,
-				wbxml.Elem(wbxml.STSet, wbxml.Str(wbxml.STStatus, "1"))), nil
+		if setNode := sub.Child(wbxml.STSet); setNode != nil {
+			res, rerr := s.devicePasswordSetResponse(st, sess, setNode)
+			return nil, res, rerr
+		}
+	case wbxml.STRightsManagementInformation:
+		if sub.Child(wbxml.STGet) != nil {
+			return s.rightsManagementGetResponse()
 		}
 	}
 	return nil, nil, nil
+}
+
+func (s *Server) deviceInfoSetResponse(st *objectstore.Store, sess *session, set *wbxml.Node) (*wbxml.Node, error) {
+	info := parseDeviceInformation(set)
+	if err := recordDeviceInformation(st, sess.req.deviceID, info); err != nil {
+		return nil, err
+	}
+	return wbxml.Elem(wbxml.STDeviceInformation, wbxml.Str(wbxml.STStatus, "1")), nil
+}
+
+func (s *Server) devicePasswordSetResponse(st *objectstore.Store, sess *session, set *wbxml.Node) (*wbxml.Node, error) {
+	pol := s.devicePolicy(sess)
+	if rec, hasRec := pol.Int("PasswordRecoveryEnabled"); hasRec && rec == 0 {
+		return wbxml.Elem(wbxml.STDevicePassword,
+			wbxml.Elem(wbxml.STSet, wbxml.Str(wbxml.STStatus, "7"))), nil
+	}
+	rawPass := set.ChildText(wbxml.STPassword)
+	if err := recordDevicePassword(st, sess.req.deviceID, rawPass, s.KeySecret); err != nil {
+		return nil, err
+	}
+	return wbxml.Elem(wbxml.STDevicePassword,
+		wbxml.Elem(wbxml.STSet, wbxml.Str(wbxml.STStatus, "1"))), nil
+}
+
+func (s *Server) rightsManagementGetResponse() (*wbxml.Node, *wbxml.Node, error) {
+	if s.IRM == nil {
+		return irmDisabledGetResponse(), nil, nil
+	}
+	cfg, found, err := s.IRM.GetIRMSettings()
+	if err != nil {
+		return nil, nil, err
+	}
+	if !found || !cfg.Enabled {
+		return irmDisabledGetResponse(), nil, nil
+	}
+	tpls, err := s.IRM.ListEnabledIRMTemplates()
+	if err != nil {
+		return nil, nil, err
+	}
+	nodes := make([]*wbxml.Node, 0, len(tpls))
+	for _, t := range tpls {
+		nodes = append(nodes, wbxml.Elem(wbxml.RMRightsManagementTemplate,
+			wbxml.Str(wbxml.RMTemplateID, t.TemplateUUID),
+			wbxml.Str(wbxml.RMTemplateName, t.Name),
+			wbxml.Str(wbxml.RMTemplateDescription, t.Description),
+		))
+	}
+	return wbxml.Elem(wbxml.STRightsManagementInformation,
+		wbxml.Str(wbxml.STStatus, "1"),
+		wbxml.Elem(wbxml.STGet, wbxml.Elem(wbxml.RMRightsManagementTemplates, nodes...)),
+	), nil, nil
+}
+
+func irmDisabledGetResponse() *wbxml.Node {
+	return wbxml.Elem(wbxml.STRightsManagementInformation,
+		wbxml.Str(wbxml.STStatus, "168"),
+		wbxml.Elem(wbxml.STGet, wbxml.Empty(wbxml.RMRightsManagementTemplates)),
+	)
 }
 
 // oofSubRequest serves the Oof sub-request, which carries either a Get or a Set.

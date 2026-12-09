@@ -1,14 +1,21 @@
 package activesync
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
 
 	"hermex/internal/objectstore"
+	"hermex/internal/wbxml"
 )
 
 // ActiveSync device-status codes, mirroring the remote-wipe lifecycle a
@@ -54,13 +61,23 @@ func wipeOutstanding(status int) bool {
 // apart from the sync-state blob (see PrActiveSyncDevices) so a metadata write
 // never collides with a concurrent sync-key update.
 type deviceMeta struct {
-	DeviceUser string `json:"deviceUser,omitempty"`
-	DeviceType string `json:"deviceType,omitempty"`
-	UserAgent  string `json:"userAgent,omitempty"`
-	ASVersion  string `json:"asVersion,omitempty"`
-	FirstSync  int64  `json:"firstSync,omitempty"`
-	LastSync   int64  `json:"lastSync,omitempty"`
-	WipeStatus int    `json:"wipeStatus,omitempty"`
+	DeviceUser        string `json:"deviceUser,omitempty"`
+	DeviceType        string `json:"deviceType,omitempty"`
+	UserAgent         string `json:"userAgent,omitempty"`
+	ASVersion         string `json:"asVersion,omitempty"`
+	Model             string `json:"model,omitempty"`
+	IMEI              string `json:"imei,omitempty"`
+	FriendlyName      string `json:"friendlyName,omitempty"`
+	OS                string `json:"os,omitempty"`
+	OSLanguage        string `json:"osLanguage,omitempty"`
+	PhoneNumber       string `json:"phoneNumber,omitempty"`
+	ExplicitUserAgent string `json:"explicitUserAgent,omitempty"`
+	EnableOutboundSMS string `json:"enableOutboundSMS,omitempty"`
+	MobileOperator    string `json:"mobileOperator,omitempty"`
+	PasswordEnc       string `json:"passwordEnc,omitempty"`
+	FirstSync         int64  `json:"firstSync,omitempty"`
+	LastSync          int64  `json:"lastSync,omitempty"`
+	WipeStatus        int    `json:"wipeStatus,omitempty"`
 	// PendingKey is the temporary policy key phase one of Provision handed the
 	// device and PendingFor the policy key it was issued under; AckedKey is the
 	// final key the device earned by acknowledging that policy. [MS-ASPROV] lets
@@ -69,6 +86,118 @@ type deviceMeta struct {
 	PendingKey string `json:"pendingKey,omitempty"`
 	PendingFor string `json:"pendingFor,omitempty"`
 	AckedKey   string `json:"ackedKey,omitempty"`
+}
+
+// deviceInformationFields captures the 9 Settings:DeviceInformation:Set child elements.
+type deviceInformationFields struct {
+	Model             string
+	IMEI              string
+	FriendlyName      string
+	OS                string
+	OSLanguage        string
+	PhoneNumber       string
+	UserAgent         string
+	EnableOutboundSMS string
+	MobileOperator    string
+}
+
+func parseDeviceInformation(set *wbxml.Node) deviceInformationFields {
+	if set == nil {
+		return deviceInformationFields{}
+	}
+	return deviceInformationFields{
+		Model:             strings.TrimSpace(set.ChildText(wbxml.STModel)),
+		IMEI:              strings.TrimSpace(set.ChildText(wbxml.STIMEI)),
+		FriendlyName:      strings.TrimSpace(set.ChildText(wbxml.STFriendlyName)),
+		OS:                strings.TrimSpace(set.ChildText(wbxml.STOS)),
+		OSLanguage:        strings.TrimSpace(set.ChildText(wbxml.STOSLanguage)),
+		PhoneNumber:       strings.TrimSpace(set.ChildText(wbxml.STPhoneNumber)),
+		UserAgent:         strings.TrimSpace(set.ChildText(wbxml.STUserAgent)),
+		EnableOutboundSMS: strings.TrimSpace(set.ChildText(wbxml.STEnableOutboundSMS)),
+		MobileOperator:    strings.TrimSpace(set.ChildText(wbxml.STMobileOperator)),
+	}
+}
+
+func (f deviceInformationFields) applyTo(d *deviceMeta) bool {
+	changed := false
+	assignIfNonEmpty(&d.Model, f.Model, &changed)
+	assignIfNonEmpty(&d.IMEI, f.IMEI, &changed)
+	assignIfNonEmpty(&d.FriendlyName, f.FriendlyName, &changed)
+	assignIfNonEmpty(&d.OS, f.OS, &changed)
+	assignIfNonEmpty(&d.OSLanguage, f.OSLanguage, &changed)
+	assignIfNonEmpty(&d.PhoneNumber, f.PhoneNumber, &changed)
+	assignIfNonEmpty(&d.ExplicitUserAgent, f.UserAgent, &changed)
+	assignIfNonEmpty(&d.EnableOutboundSMS, f.EnableOutboundSMS, &changed)
+	assignIfNonEmpty(&d.MobileOperator, f.MobileOperator, &changed)
+	return changed
+}
+
+func assignIfNonEmpty(dst *string, val string, changed *bool) {
+	if val != "" && *dst != val {
+		*dst = val
+		*changed = true
+	}
+}
+
+// recordDeviceInformation persists the Settings/Provision DeviceInformation Set
+// attributes into the device's stored metadata record.
+func recordDeviceInformation(st *objectstore.Store, deviceID string, info deviceInformationFields) error {
+	if deviceID == "" {
+		return nil
+	}
+	return updateDevices(st, func(m *devicesMeta) bool {
+		return info.applyTo(m.device(deviceID))
+	})
+}
+
+// recordDevicePassword wraps and stores (or clears when empty) the device's
+// recovery password inside PrActiveSyncDevices without exposing plaintext.
+func recordDevicePassword(st *objectstore.Store, deviceID, rawPass string, keySecret []byte) error {
+	if deviceID == "" {
+		return nil
+	}
+	trimmed := strings.TrimSpace(rawPass)
+	var wrapped string
+	if trimmed != "" {
+		w, err := wrapRecoveryPassword(deviceID, trimmed, keySecret)
+		if err != nil {
+			return err
+		}
+		wrapped = w
+	}
+	return updateDevices(st, func(m *devicesMeta) bool {
+		d := m.device(deviceID)
+		if d.PasswordEnc == wrapped {
+			return false
+		}
+		d.PasswordEnc = wrapped
+		return true
+	})
+}
+
+func wrapRecoveryPassword(deviceID, password string, keySecret []byte) (string, error) {
+	if len(keySecret) == 0 {
+		sum := sha256.Sum256([]byte(deviceID + "\x00" + password))
+		return "sha256:" + hex.EncodeToString(sum[:]), nil
+	}
+	derived := sha256.Sum256(append([]byte("hermex.eas.devicepassword.v1\x00"), keySecret...))
+	block, err := aes.NewCipher(derived[:])
+	if err != nil {
+		return "", err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", err
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if n, err := rand.Read(nonce); err != nil || n != len(nonce) {
+		if err != nil {
+			return "", err
+		}
+		return "", errors.New("activesync: short random read")
+	}
+	ct := gcm.Seal(nonce, nonce, []byte(password), []byte("device-password:"+deviceID))
+	return "enc:v1:" + base64.StdEncoding.EncodeToString(ct), nil
 }
 
 // devicesMeta is the whole mailbox's ActiveSync device metadata, persisted as
@@ -336,15 +465,24 @@ func setDeviceWipeStatus(st *objectstore.Store, deviceID string, status int) err
 // console: the recorded metadata merged with the live count of synced
 // collections from the sync state.
 type DeviceInfo struct {
-	DeviceID      string `json:"deviceId"`
-	DeviceUser    string `json:"deviceUser"`
-	DeviceType    string `json:"deviceType"`
-	UserAgent     string `json:"userAgent"`
-	ASVersion     string `json:"asVersion"`
-	FirstSync     int64  `json:"firstSync"`
-	LastSync      int64  `json:"lastSync"`
-	FoldersSynced int    `json:"foldersSynced"`
-	WipeStatus    int    `json:"wipeStatus"`
+	DeviceID            string `json:"deviceId"`
+	DeviceUser          string `json:"deviceUser"`
+	DeviceType          string `json:"deviceType"`
+	UserAgent           string `json:"userAgent"`
+	ASVersion           string `json:"asVersion"`
+	Model               string `json:"model,omitempty"`
+	IMEI                string `json:"imei,omitempty"`
+	FriendlyName        string `json:"friendlyName,omitempty"`
+	OS                  string `json:"os,omitempty"`
+	OSLanguage          string `json:"osLanguage,omitempty"`
+	PhoneNumber         string `json:"phoneNumber,omitempty"`
+	EnableOutboundSMS   string `json:"enableOutboundSMS,omitempty"`
+	MobileOperator      string `json:"mobileOperator,omitempty"`
+	HasRecoveryPassword bool   `json:"hasRecoveryPassword,omitempty"`
+	FirstSync           int64  `json:"firstSync"`
+	LastSync            int64  `json:"lastSync"`
+	FoldersSynced       int    `json:"foldersSynced"`
+	WipeStatus          int    `json:"wipeStatus"`
 }
 
 // Devices returns the mailbox's ActiveSync devices, sorted by id, merging the
@@ -374,7 +512,19 @@ func Devices(st *objectstore.Store) ([]DeviceInfo, error) {
 			info.DeviceUser = d.DeviceUser
 			info.DeviceType = d.DeviceType
 			info.UserAgent = d.UserAgent
+			if d.ExplicitUserAgent != "" {
+				info.UserAgent = d.ExplicitUserAgent
+			}
 			info.ASVersion = d.ASVersion
+			info.Model = d.Model
+			info.IMEI = d.IMEI
+			info.FriendlyName = d.FriendlyName
+			info.OS = d.OS
+			info.OSLanguage = d.OSLanguage
+			info.PhoneNumber = d.PhoneNumber
+			info.EnableOutboundSMS = d.EnableOutboundSMS
+			info.MobileOperator = d.MobileOperator
+			info.HasRecoveryPassword = d.PasswordEnc != ""
 			info.FirstSync = d.FirstSync
 			info.LastSync = d.LastSync
 			info.WipeStatus = d.WipeStatus

@@ -15,26 +15,29 @@ func (t Tag) Token() byte { return byte(t) }
 
 // ActiveSync code pages (MS-ASWBXML). The page byte follows a SWITCH_PAGE.
 const (
-	PageAirSync         = 0x00
-	PageContacts        = 0x01
-	PageEmail           = 0x02
-	PageCalendar        = 0x04
-	PageMove            = 0x05
-	PageGetItemEstimate = 0x06
-	PageFolderHierarchy = 0x07
-	PageMeetingResponse = 0x08
-	PageTasks           = 0x09
-	PageResolveRecips   = 0x0A
-	PageValidateCert    = 0x0B
-	PagePing            = 0x0D
-	PageProvision       = 0x0E
-	PageSearch          = 0x0F
-	PageGAL             = 0x10
-	PageAirSyncBase     = 0x11
-	PageSettings        = 0x12
-	PageItemOperations  = 0x14
-	PageComposeMail     = 0x15
-	PageNotes           = 0x17
+	PageAirSync          = 0x00
+	PageContacts         = 0x01
+	PageEmail            = 0x02
+	PageCalendar         = 0x04
+	PageMove             = 0x05
+	PageGetItemEstimate  = 0x06
+	PageFolderHierarchy  = 0x07
+	PageMeetingResponse  = 0x08
+	PageTasks            = 0x09
+	PageResolveRecips    = 0x0A
+	PageValidateCert     = 0x0B
+	PagePing             = 0x0D
+	PageProvision        = 0x0E
+	PageSearch           = 0x0F
+	PageGAL              = 0x10
+	PageAirSyncBase      = 0x11
+	PageSettings         = 0x12
+	PageItemOperations   = 0x14
+	PageComposeMail      = 0x15
+	PageEmail2           = 0x16
+	PageNotes            = 0x17
+	PageRightsManagement = 0x18
+	PageFind             = 0x19
 )
 
 // AirSync (code page 0x00).
@@ -58,13 +61,17 @@ const (
 	ASCommands         Tag = 0x0016
 	ASOptions          Tag = 0x0017
 	ASFilterType       Tag = 0x0018
+	ASConflict         Tag = 0x001B
 	ASCollections      Tag = 0x001C
 	ASData             Tag = 0x001D
+	ASDeletesAsMoves   Tag = 0x001E
 	ASSupported        Tag = 0x0020
 	ASSoftDelete       Tag = 0x0021
 	ASMIMESupport      Tag = 0x0022
 	ASMIMETruncation   Tag = 0x0023
+	ASWait             Tag = 0x0024
 	ASLimit            Tag = 0x0025 // Sync hanging-Sync Status 14 limit (Since 12.1)
+	ASPartial          Tag = 0x0026
 	ASConversationMode Tag = 0x0027
 	ASMaxItems         Tag = 0x0028
 	ASHeartbeatInt     Tag = 0x0029
@@ -194,6 +201,8 @@ const (
 	// a delivered invitation so the device can answer it with MeetingResponse. Location
 	// rides the code page 2 tag through 14.1; 16.x carries it under AirSyncBase.
 	EMAllDayEvent       Tag = 0x021A
+	EMCategories        Tag = 0x021B
+	EMCategory          Tag = 0x021C
 	EMDtStamp           Tag = 0x021D
 	EMEndTime           Tag = 0x021E
 	EMInstanceType      Tag = 0x021F
@@ -207,11 +216,14 @@ const (
 	EMTimeZone          Tag = 0x0233
 	EMGlobalObjId       Tag = 0x0234
 
-	EMThreadTopic  Tag = 0x0235
-	EMInternetCPID Tag = 0x0239
-	EMFlag         Tag = 0x023A
-	EMFlagStatus   Tag = 0x023B
-	EMContentClass Tag = 0x023C
+	EMThreadTopic             Tag = 0x0235
+	EMInternetCPID            Tag = 0x0239
+	EMFlag                    Tag = 0x023A
+	EMFlagStatus              Tag = 0x023B
+	EMContentClass            Tag = 0x023C
+	EMFlagType                Tag = 0x023D
+	EMCompleteTime            Tag = 0x023E
+	EMDisallowNewTimeProposal Tag = 0x023F
 )
 
 // Calendar (code page 0x04, MS-ASCAL). The deprecated 2.5 RTF/Body/inline-
@@ -422,21 +434,33 @@ const (
 // operators (Or/GreaterThan/LessThan/…) are not modeled; And/FreeText carry the
 // mailbox query, LongId identifies a mailbox hit, DeepTraversal widens the scan.
 const (
-	SRSearch        Tag = 0x0F05
-	SRStore         Tag = 0x0F07
-	SRName          Tag = 0x0F08
-	SRQuery         Tag = 0x0F09
-	SROptions       Tag = 0x0F0A
-	SRRange         Tag = 0x0F0B
-	SRStatus        Tag = 0x0F0C
-	SRResponse      Tag = 0x0F0D
-	SRResult        Tag = 0x0F0E
-	SRProperties    Tag = 0x0F0F
-	SRTotal         Tag = 0x0F10
-	SRAnd           Tag = 0x0F13
-	SRFreeText      Tag = 0x0F15
-	SRDeepTraversal Tag = 0x0F17
-	SRLongId        Tag = 0x0F18
+	SRSearch         Tag = 0x0F05
+	SRStore          Tag = 0x0F07
+	SRName           Tag = 0x0F08
+	SRQuery          Tag = 0x0F09
+	SROptions        Tag = 0x0F0A
+	SRRange          Tag = 0x0F0B
+	SRStatus         Tag = 0x0F0C
+	SRResponse       Tag = 0x0F0D
+	SRResult         Tag = 0x0F0E
+	SRProperties     Tag = 0x0F0F
+	SRTotal          Tag = 0x0F10
+	SREqualTo        Tag = 0x0F11
+	SRValue          Tag = 0x0F12
+	SRAnd            Tag = 0x0F13
+	SROr             Tag = 0x0F14
+	SRFreeText       Tag = 0x0F15
+	SRDeepTraversal  Tag = 0x0F17
+	SRLongId         Tag = 0x0F18
+	SRRebuildResults Tag = 0x0F19
+	SRLessThan       Tag = 0x0F1A
+	SRGreaterThan    Tag = 0x0F1B
+	SRUserName       Tag = 0x0F1E
+	SRPassword       Tag = 0x0F1F
+	SRConversationId Tag = 0x0F20
+	SRPicture        Tag = 0x0F21
+	SRMaxSize        Tag = 0x0F22
+	SRMaxPictures    Tag = 0x0F23
 )
 
 // GAL (code page 0x10), the address-book properties a Search/Find result carries.
@@ -455,50 +479,74 @@ const (
 
 // AirSyncBase (code page 0x11).
 const (
-	ABBodyPreference    Tag = 0x1105
-	ABType              Tag = 0x1106
-	ABTruncationSize    Tag = 0x1107
-	ABAllOrNone         Tag = 0x1108
-	ABBody              Tag = 0x110A
-	ABData              Tag = 0x110B
-	ABEstimatedDataSize Tag = 0x110C
-	ABTruncated         Tag = 0x110D
-	ABAttachments       Tag = 0x110E
-	ABAttachment        Tag = 0x110F
-	ABAttDisplayName    Tag = 0x1110
-	ABFileReference     Tag = 0x1111
-	ABMethod            Tag = 0x1112
-	ABNativeBodyType    Tag = 0x1116
-	ABContentType       Tag = 0x1117
-	ABPreview           Tag = 0x1118
+	ABBodyPreference     Tag = 0x1105
+	ABType               Tag = 0x1106
+	ABTruncationSize     Tag = 0x1107
+	ABAllOrNone          Tag = 0x1108
+	ABBody               Tag = 0x110A
+	ABData               Tag = 0x110B
+	ABEstimatedDataSize  Tag = 0x110C
+	ABTruncated          Tag = 0x110D
+	ABAttachments        Tag = 0x110E
+	ABAttachment         Tag = 0x110F
+	ABAttDisplayName     Tag = 0x1110
+	ABFileReference      Tag = 0x1111
+	ABMethod             Tag = 0x1112
+	ABContentId          Tag = 0x1113
+	ABContentLocation    Tag = 0x1114
+	ABIsInline           Tag = 0x1115
+	ABNativeBodyType     Tag = 0x1116
+	ABContentType        Tag = 0x1117
+	ABPreview            Tag = 0x1118
+	ABBodyPartPreference Tag = 0x1119
+	ABBodyPart           Tag = 0x111A
+	ABStatus             Tag = 0x111B
+	ABAdd                Tag = 0x111C
+	ABDelete             Tag = 0x111D
+	ABClientId           Tag = 0x111E
+	ABContent            Tag = 0x111F
 )
 
 // Settings (code page 0x12).
 const (
-	STSettings                 Tag = 0x1205
-	STStatus                   Tag = 0x1206
-	STGet                      Tag = 0x1207
-	STSet                      Tag = 0x1208
-	STOof                      Tag = 0x1209
-	STOofState                 Tag = 0x120A
-	STStartTime                Tag = 0x120B
-	STEndTime                  Tag = 0x120C
-	STOofMessage               Tag = 0x120D
-	STAppliesToInternal        Tag = 0x120E
-	STAppliesToExternalKnown   Tag = 0x120F
-	STAppliesToExternalUnknown Tag = 0x1210
-	STEnabled                  Tag = 0x1211
-	STReplyMessage             Tag = 0x1212
-	STBodyType                 Tag = 0x1213
-	STDevicePassword           Tag = 0x1214
-	STDeviceInformation        Tag = 0x1216
-	STModel                    Tag = 0x1217
-	STUserInformation          Tag = 0x121D
-	STEmailAddresses           Tag = 0x121E
-	STSmtpAddress              Tag = 0x121F
-	STPrimarySmtpAddr          Tag = 0x1223
-	STAccounts                 Tag = 0x1224
-	STAccount                  Tag = 0x1225
+	STSettings                    Tag = 0x1205
+	STStatus                      Tag = 0x1206
+	STGet                         Tag = 0x1207
+	STSet                         Tag = 0x1208
+	STOof                         Tag = 0x1209
+	STOofState                    Tag = 0x120A
+	STStartTime                   Tag = 0x120B
+	STEndTime                     Tag = 0x120C
+	STOofMessage                  Tag = 0x120D
+	STAppliesToInternal           Tag = 0x120E
+	STAppliesToExternalKnown      Tag = 0x120F
+	STAppliesToExternalUnknown    Tag = 0x1210
+	STEnabled                     Tag = 0x1211
+	STReplyMessage                Tag = 0x1212
+	STBodyType                    Tag = 0x1213
+	STDevicePassword              Tag = 0x1214
+	STPassword                    Tag = 0x1215
+	STDeviceInformation           Tag = 0x1216
+	STModel                       Tag = 0x1217
+	STIMEI                        Tag = 0x1218
+	STFriendlyName                Tag = 0x1219
+	STOS                          Tag = 0x121A
+	STOSLanguage                  Tag = 0x121B
+	STPhoneNumber                 Tag = 0x121C
+	STUserInformation             Tag = 0x121D
+	STEmailAddresses              Tag = 0x121E
+	STSmtpAddress                 Tag = 0x121F
+	STUserAgent                   Tag = 0x1220
+	STEnableOutboundSMS           Tag = 0x1221
+	STMobileOperator              Tag = 0x1222
+	STPrimarySmtpAddr             Tag = 0x1223
+	STAccounts                    Tag = 0x1224
+	STAccount                     Tag = 0x1225
+	STAccountId                   Tag = 0x1226
+	STAccountName                 Tag = 0x1227
+	STUserDisplayName             Tag = 0x1228
+	STSendDisabled                Tag = 0x1229
+	STRightsManagementInformation Tag = 0x122B
 )
 
 // ComposeMail (code page 0x15, ActiveSync 14.0+).
@@ -536,12 +584,19 @@ const (
 	IOFetch               Tag = 0x1406
 	IOStore               Tag = 0x1407
 	IOOptions             Tag = 0x1408
+	IORange               Tag = 0x1409
+	IOTotal               Tag = 0x140A
 	IOProperties          Tag = 0x140B
 	IOData                Tag = 0x140C
 	IOStatus              Tag = 0x140D
 	IOResponse            Tag = 0x140E
+	IOVersion             Tag = 0x140F
+	IOSchema              Tag = 0x1410
+	IOPart                Tag = 0x1411
 	IOEmptyFolderContents Tag = 0x1412
 	IODeleteSubFolders    Tag = 0x1413
+	IOUserName            Tag = 0x1414
+	IOPassword            Tag = 0x1415
 	IOMove                Tag = 0x1416
 	IODstFldId            Tag = 0x1417
 	IOConversationId      Tag = 0x1418
@@ -549,15 +604,47 @@ const (
 )
 
 // Email2 codepage (0x16), MS-ASEMAIL/MS-ASWBXML (Since 14.0): the conversation
-// grouping a thread-aware client renders. ConversationId groups a thread;
-// ConversationIndex orders within it.
+// grouping a thread-aware client renders, plus draft sending and last-verb
+// tracking.
 const (
-	EM2ConversationId    Tag = 0x1609
-	EM2ConversationIndex Tag = 0x160A
+	EM2ConversationId        Tag = 0x1609
+	EM2ConversationIndex     Tag = 0x160A
+	EM2LastVerbExecuted      Tag = 0x160B
+	EM2LastVerbExecutionTime Tag = 0x160C
+	EM2ReceivedAsBcc         Tag = 0x160D
+	EM2Sender                Tag = 0x160E
+	EM2AccountId             Tag = 0x1611
 	// MeetingMessageType (Since 14.1) names what a meeting message is: an initial
 	// request, an update, or an outdated one. It is a required child of the Email
 	// MeetingRequest container from 14.1 onward.
 	EM2MeetingMessageType Tag = 0x1613
+	EM2IsDraft            Tag = 0x1615
+	EM2Bcc                Tag = 0x1616
+	EM2Send               Tag = 0x1617
+)
+
+// RightsManagement codepage (0x18), MS-ASRM/MS-ASWBXML (Since 14.1).
+const (
+	RMRightsManagementSupport          Tag = 0x1805
+	RMRightsManagementTemplates        Tag = 0x1806
+	RMRightsManagementTemplate         Tag = 0x1807
+	RMRightsManagementLicense          Tag = 0x1808
+	RMEditAllowed                      Tag = 0x1809
+	RMReplyAllowed                     Tag = 0x180A
+	RMReplyAllAllowed                  Tag = 0x180B
+	RMForwardAllowed                   Tag = 0x180C
+	RMModifyRecipientsAllowed          Tag = 0x180D
+	RMExtractAllowed                   Tag = 0x180E
+	RMPrintAllowed                     Tag = 0x180F
+	RMExportAllowed                    Tag = 0x1810
+	RMProgrammaticAccessAllowed        Tag = 0x1811
+	RMOwner                            Tag = 0x1812
+	RMContentExpiryDate                Tag = 0x1813
+	RMTemplateID                       Tag = 0x1814
+	RMTemplateName                     Tag = 0x1815
+	RMTemplateDescription              Tag = 0x1816
+	RMContentOwner                     Tag = 0x1817
+	RMRemoveRightsManagementProtection Tag = 0x1818
 )
 
 // Find command codepage (0x19), MS-ASCMD/MS-ASWBXML (Since 16.1): the unified
@@ -578,7 +665,11 @@ const (
 	FNDResponse               Tag = 0x1911
 	FNDResult                 Tag = 0x1912
 	FNDProperties             Tag = 0x1913
+	FNDPreview                Tag = 0x1914
+	FNDHasAttachments         Tag = 0x1915
 	FNDTotal                  Tag = 0x1916
+	FNDDisplayCc              Tag = 0x1917
+	FNDDisplayBcc             Tag = 0x1918
 	FNDGalSearchCriterion     Tag = 0x1919
 	FNDMaxPictures            Tag = 0x1920
 	FNDMaxSize                Tag = 0x1921

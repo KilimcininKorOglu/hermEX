@@ -598,8 +598,11 @@ func verifySystemSettingsCLI(t *testing.T, env *cliTestEnv) {
 	if err := json.Unmarshal([]byte(sysRaw), &sysMap); err != nil {
 		t.Fatalf("unmarshal show-system-settings: %v\n%s", err, sysRaw)
 	}
-	if len(sysMap) != 32 || strings.Contains(sysRaw, "topsecret") {
+	if len(sysMap) != 33 || strings.Contains(sysRaw, "topsecret") {
 		t.Fatalf("show-system-settings keys=%d leaked=%t", len(sysMap), strings.Contains(sysRaw, "topsecret"))
+	}
+	if rawIRM, hasIRM := sysMap["irm_settings"]; !hasIRM || len(rawIRM) == 0 {
+		t.Fatalf("show-system-settings missing irm_settings: %v", sysMap)
 	}
 	if rawCal, hasCal := sysMap["calendar_sharing"]; !hasCal || len(rawCal) == 0 {
 		t.Fatalf("show-system-settings missing calendar_sharing: %v", sysMap)
@@ -667,9 +670,45 @@ func verifyCLISieveJMAPCmdsRegistered(t *testing.T, env *cliTestEnv, sysMap map[
 	t.Helper()
 	assertMapHasKey(t, sysMap, "sieve_settings")
 	assertMapHasKey(t, sysMap, "jmap_settings")
+	assertMapHasKey(t, sysMap, "irm_settings")
 	assertMapHasKey(t, sysMap, "migration_settings")
 	verifyCLISetSieveSettings(t, env)
 	verifyCLISetJMAPSettings(t, env)
+	verifyCLIIRMCommands(t, env)
+}
+
+func requireCLICmd(t *testing.T, name string) command {
+	t.Helper()
+	cmd, ok := lookup(name)
+	if !ok {
+		t.Fatalf("CLI command %s not registered", name)
+	}
+	return cmd
+}
+
+func verifyCLIIRMCommands(t *testing.T, env *cliTestEnv) {
+	t.Helper()
+	env.capture(requireCLICmd(t, "set-irm-settings").run, "set-irm-settings", "--enabled=true")
+	cfg, found, err := env.dir.GetIRMSettings()
+	if err != nil || !found || !cfg.Enabled {
+		t.Fatalf("set-irm-settings = (%+v, %t, %v)", cfg, found, err)
+	}
+
+	out := env.capture(requireCLICmd(t, "create-irm-template").run, "create-irm-template", "--name=CLIIRM", "--description=CLI desc", "--print=false")
+	assertContainsAll(t, "create-irm-template", out, "CLIIRM")
+
+	listOut := env.capture(requireCLICmd(t, "list-irm-templates").run, "list-irm-templates")
+	assertContainsAll(t, "list-irm-templates", listOut, "CLIIRM")
+
+	tpls, err := env.dir.ListIRMTemplates()
+	if err != nil || len(tpls) == 0 {
+		t.Fatalf("ListIRMTemplates = (%d, %v)", len(tpls), err)
+	}
+	idStr := strconv.FormatInt(tpls[0].ID, 10)
+	updOut := env.capture(requireCLICmd(t, "update-irm-template").run, "update-irm-template", idStr, "--print=true")
+	assertContainsAll(t, "update-irm-template", updOut, `"print_allowed": true`)
+
+	env.capture(requireCLICmd(t, "delete-irm-template").run, "delete-irm-template", idStr)
 }
 
 func assertMapHasKey(t *testing.T, m map[string]json.RawMessage, key string) {

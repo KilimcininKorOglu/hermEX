@@ -1,0 +1,25 @@
+CREATE TABLE IF NOT EXISTS irm_settings (
+	id TINYINT NOT NULL PRIMARY KEY,
+	enabled TINYINT(1) NOT NULL DEFAULT 0,
+	updated_at BIGINT NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS irm_templates (
+	id BIGINT AUTO_INCREMENT PRIMARY KEY,
+	template_uuid VARCHAR(64) NOT NULL UNIQUE,
+	name VARCHAR(255) NOT NULL,
+	description TEXT NOT NULL,
+	edit_allowed TINYINT(1) NOT NULL DEFAULT 0,
+	reply_allowed TINYINT(1) NOT NULL DEFAULT 1,
+	reply_all_allowed TINYINT(1) NOT NULL DEFAULT 1,
+	forward_allowed TINYINT(1) NOT NULL DEFAULT 0,
+	modify_recipients_allowed TINYINT(1) NOT NULL DEFAULT 0,
+	extract_allowed TINYINT(1) NOT NULL DEFAULT 0,
+	print_allowed TINYINT(1) NOT NULL DEFAULT 0,
+	export_allowed TINYINT(1) NOT NULL DEFAULT 0,
+	programmatic_access_allowed TINYINT(1) NOT NULL DEFAULT 0,
+	content_expiry_days INT NOT NULL DEFAULT 0,
+	enabled TINYINT(1) NOT NULL DEFAULT 1,
+	created_at BIGINT NOT NULL DEFAULT 0,
+	updated_at BIGINT NOT NULL DEFAULT 0
+);

@@ -116,7 +116,7 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request, sess *sessio
 		return
 	}
 
-	out, becameRead, err := syncCollections(st, dev, collections, sess.protocol)
+	out, becameRead, err := s.syncCollections(r, sess, st, dev, collections)
 	if err != nil {
 		s.failRequest(w, r, "sync.fail", err, http.StatusInternalServerError, "an internal error occurred")
 		return
@@ -153,15 +153,13 @@ func (s *Server) waitForSyncChanges(w http.ResponseWriter, r *http.Request, sess
 }
 
 // syncCollections runs every collection in the request through syncCollection and
-// collects their responses in request order. protocol is the negotiated version,
-// carried down because a mail item's rendering depends on it. becameRead lists the
-// messages the device's changes took from unread to read.
-func syncCollections(st *objectstore.Store, dev *deviceState, collections *wbxml.Node, protocol string) (out []*wbxml.Node, becameRead []int64, err error) {
+// collects their responses in request order.
+func (s *Server) syncCollections(r *http.Request, sess *session, st *objectstore.Store, dev *deviceState, collections *wbxml.Node) (out []*wbxml.Node, becameRead []int64, err error) {
 	for _, c := range collections.Children {
 		if c.Tag != wbxml.ASCollection {
 			continue
 		}
-		resp, err := syncCollection(st, dev, c, protocol, &becameRead)
+		resp, err := s.syncCollection(r, sess, st, dev, c, &becameRead)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -229,65 +227,27 @@ func collectionHasChanges(st *objectstore.Store, dev *deviceState, c *wbxml.Node
 // its objects and a mail folder by its index, the way Sync serves each. A folder
 // that cannot be read reports no change.
 func folderDiffers(st *objectstore.Store, folderID int64, cstate *collectionState) bool {
-	_, isObject, err := objectClassFor(st, folderID)
+	cls, isObject, err := objectClassFor(st, folderID)
 	if err != nil {
 		return false
 	}
 	if isObject {
+		className := classNameForObject(cls.base)
 		objs, err := st.ListFolderObjects(folderID)
 		if err != nil {
 			return false
 		}
-		return objectsDiffer(cstate.Items, objs)
+		return len(pendingObjectChangesFiltered(st, className, cstate.FilterType, time.Now().UTC(), objs, cstate)) > 0
 	}
 	live, err := st.ListMessages(folderID)
 	if err != nil {
 		return false
 	}
-	return len(diffSnapshot(cstate.Items, live)) > 0
-}
-
-// objectsDiffer reports whether an object folder's items differ from the device
-// snapshot (an add, a change-number bump, or a delete), the read-only counterpart
-// of objectChanges' diff.
-func objectsDiffer(snap map[string]int64, objs []objectstore.FolderObject) bool {
-	live := make(map[string]bool, len(objs))
-	for _, o := range objs {
-		sid := strconv.FormatInt(o.ID, 10)
-		live[sid] = true
-		// #nosec G115 -- a store id crosses SQLite's signed 64-bit column; both widths hold the same bits and the value round-trips exactly
-		if prev, ok := snap[sid]; !ok || prev != int64(o.ChangeNumber) {
-			return true
-		}
+	cns, cnErr := st.FolderMessageChangeNumbers(folderID)
+	if cnErr != nil {
+		cns = nil
 	}
-	for sid := range snap {
-		if !live[sid] {
-			return true
-		}
-	}
-	return false
-}
-
-// objectChangeCount counts how many of an object folder's items differ from the
-// device snapshot, adds, change-number bumps, and deletes, the GetItemEstimate
-// counterpart of objectChanges' diff.
-func objectChangeCount(snap map[string]int64, objs []objectstore.FolderObject) int {
-	count := 0
-	live := make(map[string]bool, len(objs))
-	for _, o := range objs {
-		sid := strconv.FormatInt(o.ID, 10)
-		live[sid] = true
-		// #nosec G115 -- a store id crosses SQLite's signed 64-bit column; both widths hold the same bits and the value round-trips exactly
-		if prev, ok := snap[sid]; !ok || prev != int64(o.ChangeNumber) {
-			count++
-		}
-	}
-	for sid := range snap {
-		if !live[sid] {
-			count++
-		}
-	}
-	return count
+	return len(diffMailSnapshot(cstate, live, cns, cstate.FilterType, time.Now().UTC())) > 0
 }
 
 // holdForSync blocks a hanging Sync until a watched collection changes (a push wake,
@@ -336,9 +296,11 @@ func (s *Server) syncCheck(mailbox string, dev *deviceState, collections *wbxml.
 
 // pendingChange is one server-to-client change awaiting windowing.
 type pendingChange struct {
-	kind int // 0 add, 1 change, 2 delete
-	sid  string
-	m    objectstore.MessageInfo
+	kind       int // 0 add, 1 change, 2 delete, 3 soft-delete
+	sid        string
+	m          objectstore.MessageInfo
+	cn         uint64
+	verChanged bool
 }
 
 const (
@@ -347,10 +309,11 @@ const (
 	changeDelete
 )
 
-// syncCollection processes one <Collection>: it primes on sync key 0, rejects a
+// syncCollection processes one <Collection>: it primes on sync key 0, replays the
+// cached previous response on SyncKey mismatch matching PrevSyncKey, rejects a
 // stale key with Status 3, otherwise applies the client's commands and streams
 // the snapshot-diff changes (capped at the window).
-func syncCollection(st *objectstore.Store, dev *deviceState, c *wbxml.Node, protocol string, becameRead *[]int64) (*wbxml.Node, error) {
+func (s *Server) syncCollection(r *http.Request, sess *session, st *objectstore.Store, dev *deviceState, c *wbxml.Node, becameRead *[]int64) (*wbxml.Node, error) {
 	collID := c.ChildText(wbxml.ASCollectionID)
 	clientKey := c.ChildText(wbxml.ASSyncKey)
 	window := parseWindow(c.ChildText(wbxml.ASWindowSize))
@@ -364,35 +327,56 @@ func syncCollection(st *objectstore.Store, dev *deviceState, c *wbxml.Node, prot
 		return resp, nil
 	}
 
-	// Object collections (calendar, contacts) take a separate path: their items are
-	// read from the object store (never the IMAP index) and versioned by change
-	// number, not IMAP flags. The device's Add/Change/Delete edits are applied first
-	// (folded into the snapshot so they are not echoed back), then server-side changes
-	// are streamed through the folder's data-class renderer.
 	cls, isObject, err := objectClassFor(st, folderID)
 	if err != nil {
 		return nil, err
 	}
+	className := "Email"
 	if isObject {
-		responses := applyObjectClientCommands(st, cls, cstate, c)
-		cmds, more, err := objectChanges(st, folderID, cstate, window, cls.appData)
-		if err != nil {
-			return nil, err
-		}
-		cstate.SyncKey = nextSyncKey(clientKey)
-		return syncResponse(collID, cstate.SyncKey, cmds, responses, more), nil
+		className = classNameForObject(cls.base)
 	}
+	ft, pref, validFT := resolveCollectionOptions(c, cstate, className)
+	if !validFT {
+		return syncStatus(collID, "0", syncStatusBadRequest), nil
+	}
+	if isObject {
+		return syncObjectCollection(st, cls, className, collID, clientKey, cstate, c, window, ft)
+	}
+	return s.syncMailCollection(r, sess, st, folderID, collID, clientKey, cstate, c, window, ft, pref, becameRead)
+}
 
-	// Apply the client's commands first, folding each into the snapshot so the
-	// diff below does not echo the client's own change back to it.
-	read, responses := applyClientCommands(st, folderID, cstate, c)
+func syncObjectCollection(st *objectstore.Store, cls objectClass, className, collID, clientKey string, cstate *collectionState, c *wbxml.Node, window, ft int) (*wbxml.Node, error) {
+	responses := applyObjectClientCommands(st, cls, cstate, c)
+	cmds, more, err := objectChangesFiltered(st, cls.folderID, cstate, window, cls.appData, className, ft, time.Now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	return finalizeSyncCollectionResp(collID, clientKey, cstate, cmds, responses, more), nil
+}
+
+func (s *Server) syncMailCollection(r *http.Request, sess *session, st *objectstore.Store, folderID int64, collID, clientKey string, cstate *collectionState, c *wbxml.Node, window, ft int, pref bodyPref, becameRead *[]int64) (*wbxml.Node, error) {
+	dctx := draftContext{
+		srv:      s,
+		r:        r,
+		sessUser: sess.user,
+		st:       st,
+		folderID: folderID,
+		collID:   collID,
+		cstate:   cstate,
+		protocol: sess.protocol,
+	}
+	read, responses := applyClientCommandsWithDrafts(dctx, c)
 	*becameRead = append(*becameRead, read...)
 
 	live, err := st.ListMessages(folderID)
 	if err != nil {
 		return nil, err
 	}
-	pending := diffSnapshot(cstate.Items, live)
+	cns, cnErr := st.FolderMessageChangeNumbers(folderID)
+	if cnErr != nil {
+		cns = nil
+	}
+	pending := diffMailSnapshot(cstate, live, cns, ft, time.Now().UTC())
 
 	more := false
 	if len(pending) > window {
@@ -400,13 +384,28 @@ func syncCollection(st *objectstore.Store, dev *deviceState, c *wbxml.Node, prot
 		more = true
 	}
 
-	rc := mailRender{st: st, pref: parseBodyPref(c), protocol: protocol}
+	rc := mailRender{
+		st:       st,
+		pref:     pref,
+		protocol: sess.protocol,
+		folderID: folderID,
+		irm:      s.IRM,
+		user:     sess.user,
+	}
 	cmds, err := mailChangeCommands(rc, folderID, collID, cstate, pending)
 	if err != nil {
 		return nil, err
 	}
+	return finalizeSyncCollectionResp(collID, clientKey, cstate, cmds, responses, more), nil
+}
+
+func finalizeSyncCollectionResp(collID, clientKey string, cstate *collectionState, cmds, responses []*wbxml.Node, more bool) *wbxml.Node {
+	prevKey := cstate.SyncKey
 	cstate.SyncKey = nextSyncKey(clientKey)
-	return syncResponse(collID, cstate.SyncKey, cmds, responses, more), nil
+	resp := syncResponse(collID, cstate.SyncKey, cmds, responses, more)
+	cstate.PrevSyncKey = prevKey
+	cstate.ReplayCollection = wbxml.Marshal(resp)
+	return resp
 }
 
 // mailChangeCommands renders a mail folder's pending changes as Sync commands and
@@ -416,64 +415,140 @@ func mailChangeCommands(rc mailRender, folderID int64, collID string, cstate *co
 	st := rc.st
 	var cmds []*wbxml.Node
 	for _, ch := range pending {
-		switch ch.kind {
-		case changeAdd:
-			raw, err := st.GetMessageRaw(folderID, ch.m.UID)
-			if err != nil {
-				return nil, err
-			}
-			cmds = append(cmds, wbxml.Elem(wbxml.ASAdd,
-				wbxml.Str(wbxml.ASServerID, ch.sid), emailAppData(rc, raw, ch.m, collID, ch.sid)))
-			cstate.Items[ch.sid] = ch.m.Flags
-		case changeChange:
-			cmds = append(cmds, wbxml.Elem(wbxml.ASChange,
-				wbxml.Str(wbxml.ASServerID, ch.sid), readAppData(ch.m)))
-			cstate.Items[ch.sid] = ch.m.Flags
-		case changeDelete:
-			cmds = append(cmds, wbxml.Elem(wbxml.ASDelete, wbxml.Str(wbxml.ASServerID, ch.sid)))
-			delete(cstate.Items, ch.sid)
+		cmd, err := renderMailPendingChange(rc, folderID, collID, cstate, ch, st)
+		if err != nil {
+			return nil, err
+		}
+		if cmd != nil {
+			cmds = append(cmds, cmd)
 		}
 	}
 	return cmds, nil
 }
 
-// syncKeyGate handles the two sync-key cases that answer without collecting any
-// change: a prime (key 0) resets the snapshot and issues the first key, and a key
-// that is not the one last issued forces a re-prime with Status 3. v1 does not
-// replay a dropped response; the client recovers by re-priming. done is false when
-// the key is current, and the snapshot is then ready for the diff.
+func renderMailPendingChange(rc mailRender, folderID int64, collID string, cstate *collectionState, ch pendingChange, st *objectstore.Store) (*wbxml.Node, error) {
+	switch ch.kind {
+	case changeAdd:
+		raw, err := st.GetMessageRaw(folderID, ch.m.UID)
+		if err != nil {
+			return nil, err
+		}
+		cstate.Items[ch.sid] = ch.m.Flags
+		cstate.ItemVersions[ch.sid] = ch.cn
+		return wbxml.Elem(wbxml.ASAdd,
+			wbxml.Str(wbxml.ASServerID, ch.sid), emailAppData(rc, raw, ch.m, collID, ch.sid)), nil
+	case changeChange:
+		return renderMailItemChange(rc, folderID, collID, cstate, ch, st)
+	case changeDelete:
+		delete(cstate.Items, ch.sid)
+		delete(cstate.ItemVersions, ch.sid)
+		return wbxml.Elem(wbxml.ASDelete, wbxml.Str(wbxml.ASServerID, ch.sid)), nil
+	case changeSoftDelete:
+		delete(cstate.Items, ch.sid)
+		delete(cstate.ItemVersions, ch.sid)
+		return wbxml.Elem(wbxml.ASSoftDelete, wbxml.Str(wbxml.ASServerID, ch.sid)), nil
+	}
+	return nil, nil
+}
+
+func renderMailItemChange(rc mailRender, folderID int64, collID string, cstate *collectionState, ch pendingChange, st *objectstore.Store) (*wbxml.Node, error) {
+	cstate.Items[ch.sid] = ch.m.Flags
+	cstate.ItemVersions[ch.sid] = ch.cn
+	if folderID == int64(mapi.PrivateFIDDraft) || ch.m.Flags&objectstore.FlagDraft != 0 {
+		raw, err := st.GetMessageRaw(folderID, ch.m.UID)
+		if err != nil {
+			return nil, err
+		}
+		return wbxml.Elem(wbxml.ASChange,
+			wbxml.Str(wbxml.ASServerID, ch.sid), emailAppData(rc, raw, ch.m, collID, ch.sid)), nil
+	}
+	return wbxml.Elem(wbxml.ASChange,
+		wbxml.Str(wbxml.ASServerID, ch.sid), buildDeltaEmailChange(st, ch.m, ch.verChanged)), nil
+}
+
+func replayedCollectionNode(cstate *collectionState, clientKey string) (*wbxml.Node, bool) {
+	if clientKey == "" || clientKey != cstate.PrevSyncKey || len(cstate.ReplayCollection) == 0 {
+		return nil, false
+	}
+	replayed, err := wbxml.Unmarshal(cstate.ReplayCollection)
+	return replayed, err == nil
+}
+
+func resetCollectionForPriming(collID string, cstate *collectionState) *wbxml.Node {
+	cstate.SyncKey = nextSyncKey("0")
+	cstate.Items = map[string]int64{}
+	cstate.ItemVersions = map[string]uint64{}
+	cstate.PrevSyncKey = ""
+	cstate.ReplayCollection = nil
+	return syncResponse(collID, cstate.SyncKey, nil, nil, false)
+}
+
+// syncKeyGate handles the sync-key cases before collecting changes: priming (0),
+// replay recovery matching PrevSyncKey per MS-ASCMD 3.1.5.9, or invalid key (Status 3).
 func syncKeyGate(collID, clientKey string, cstate *collectionState) (*wbxml.Node, bool) {
 	if clientKey == "0" {
-		cstate.SyncKey = nextSyncKey("0")
-		cstate.Items = map[string]int64{}
-		return syncResponse(collID, cstate.SyncKey, nil, nil, false), true
+		return resetCollectionForPriming(collID, cstate), true
+	}
+	if replayed, ok := replayedCollectionNode(cstate, clientKey); ok {
+		return replayed, true
 	}
 	if clientKey == "" || clientKey != cstate.SyncKey {
 		return syncStatus(collID, "0", syncStatusInvalidKey), true
 	}
-	if cstate.Items == nil {
-		cstate.Items = map[string]int64{}
-	}
+	ensureSnapshotMaps(cstate)
 	return nil, false
 }
 
-// diffSnapshot compares the device's last-synced snapshot to the live folder and
-// returns the changes in a deterministic order: adds and flag changes in UID
-// order, then deletes in UID order.
-func diffSnapshot(snapshot map[string]int64, live []objectstore.MessageInfo) []pendingChange {
+func ensureSnapshotMaps(cstate *collectionState) {
+	if cstate.Items == nil {
+		cstate.Items = map[string]int64{}
+	}
+	if cstate.ItemVersions == nil {
+		cstate.ItemVersions = map[string]uint64{}
+	}
+}
+
+func diffSyncedMessage(cstate *collectionState, sid string, m objectstore.MessageInfo, curCN uint64, prevFlags int64) (pendingChange, bool) {
+	prevCN, hasVer := cstate.ItemVersions[sid]
+	if !hasVer && curCN > 0 {
+		cstate.ItemVersions[sid] = curCN
+		prevCN = curCN
+	}
+	verChanged := hasVer && curCN > 0 && prevCN != curCN
+	if prevFlags != m.Flags || verChanged {
+		return pendingChange{kind: changeChange, sid: sid, m: m, cn: curCN, verChanged: verChanged}, true
+	}
+	return pendingChange{}, false
+}
+
+// diffMailSnapshot compares the device's snapshot against live mail messages,
+// tracking both IMAP flags and object-store change numbers, and emitting SoftDelete
+// for items that aged out of FilterType.
+func diffMailSnapshot(cstate *collectionState, live []objectstore.MessageInfo, cns map[int64]uint64, ft int, now time.Time) []pendingChange {
 	var out []pendingChange
 	liveSeen := make(map[string]bool, len(live))
 	for _, m := range live {
 		sid := strconv.FormatUint(uint64(m.UID), 10)
+		prevFlags, synced := cstate.Items[sid]
+		if !mailMatchesFilter(m, ft, now) {
+			if synced {
+				liveSeen[sid] = true
+				out = append(out, pendingChange{kind: changeSoftDelete, sid: sid, m: m})
+			}
+			continue
+		}
 		liveSeen[sid] = true
-		prev, ok := snapshot[sid]
-		switch {
-		case !ok:
-			out = append(out, pendingChange{kind: changeAdd, sid: sid, m: m})
-		case prev != m.Flags:
-			out = append(out, pendingChange{kind: changeChange, sid: sid, m: m})
+		curCN := cns[m.ID]
+		if !synced {
+			out = append(out, pendingChange{kind: changeAdd, sid: sid, m: m, cn: curCN})
+		} else if ch, changed := diffSyncedMessage(cstate, sid, m, curCN, prevFlags); changed {
+			out = append(out, ch)
 		}
 	}
+	return appendSnapshotDeletes(out, cstate.Items, liveSeen)
+}
+
+func appendSnapshotDeletes(out []pendingChange, snapshot map[string]int64, liveSeen map[string]bool) []pendingChange {
 	var deletes []string
 	for sid := range snapshot {
 		if !liveSeen[sid] {
@@ -487,99 +562,112 @@ func diffSnapshot(snapshot map[string]int64, live []objectstore.MessageInfo) []p
 	return out
 }
 
-// applyClientCommands applies the device's Change (read flag) and Delete
-// commands to the store, updating the snapshot so the server does not echo them.
-// It returns the messages a Change took from unread to read, which owe the read
-// receipt they ask for.
-//
-// A Change or Delete naming no message of the folder is answered in responses with
-// Status 8, "Object not found": MS-ASCMD 2.2.3.154 has the server report failed
-// changes and deletions, and a device given no response counts the edit as done.
-func applyClientCommands(st *objectstore.Store, folderID int64, cstate *collectionState,
-	c *wbxml.Node) (becameRead []int64, responses []*wbxml.Node) {
+// applyClientCommandsWithDrafts applies Mail Add/Change/Delete commands including
+// EAS 16.0/16.1 Drafts Add/Change/Send and Flag/Categories/Importance edits.
+func applyClientCommandsWithDrafts(ctx draftContext, c *wbxml.Node) (becameRead []int64, responses []*wbxml.Node) {
 	cmds := c.Child(wbxml.ASCommands)
 	if cmds == nil {
 		return nil, nil
 	}
 	for _, cmd := range cmds.Children {
-		if cmd.Tag != wbxml.ASChange && cmd.Tag != wbxml.ASDelete {
-			continue
-		}
-		sid := cmd.ChildText(wbxml.ASServerID)
-		id, ok := applyMailCommand(st, folderID, sid, cstate, cmd)
-		if !ok {
-			responses = append(responses, wbxml.Elem(cmd.Tag,
-				wbxml.Str(wbxml.ASServerID, sid),
-				wbxml.Str(wbxml.ASStatus, strconv.Itoa(syncStatusObjectNotFound))))
-		} else if id != 0 {
-			becameRead = append(becameRead, id)
+		switch cmd.Tag {
+		case wbxml.ASAdd:
+			responses = append(responses, applyMailAddCommand(ctx, cmd))
+		case wbxml.ASChange:
+			resp, id := applyMailChangeCommand(ctx, cmd)
+			if resp != nil {
+				responses = append(responses, resp)
+			}
+			if id != 0 {
+				becameRead = append(becameRead, id)
+			}
+		case wbxml.ASDelete:
+			if resp := applyMailDeleteCommand(ctx, cmd); resp != nil {
+				responses = append(responses, resp)
+			}
 		}
 	}
 	return becameRead, responses
 }
 
-// applyMailCommand applies one Change or Delete to the message the ServerId (its
-// uid) names. ok is false when no such message exists; id is the message a Change
-// took from unread to read, else 0.
-func applyMailCommand(st *objectstore.Store, folderID int64, sid string, cstate *collectionState,
-	cmd *wbxml.Node) (id int64, ok bool) {
+func applyMailDeleteCommand(ctx draftContext, cmd *wbxml.Node) *wbxml.Node {
+	sid := cmd.ChildText(wbxml.ASServerID)
 	uid64, err := strconv.ParseUint(sid, 10, 32)
 	if err != nil {
-		return 0, false
+		return draftErrorResp(wbxml.ASDelete, wbxml.ASServerID, sid, syncStatusObjectNotFound)
+	}
+	if ctx.st.SoftDeleteMessage(ctx.folderID, uint32(uid64)) != nil {
+		return draftErrorResp(wbxml.ASDelete, wbxml.ASServerID, sid, syncStatusObjectNotFound)
+	}
+	delete(ctx.cstate.Items, sid)
+	delete(ctx.cstate.ItemVersions, sid)
+	return nil
+}
+
+func applyMailChangeCommand(ctx draftContext, cmd *wbxml.Node) (resp *wbxml.Node, becameRead int64) {
+	sid := cmd.ChildText(wbxml.ASServerID)
+	uid64, err := strconv.ParseUint(sid, 10, 32)
+	if err != nil {
+		return draftErrorResp(wbxml.ASChange, wbxml.ASServerID, sid, syncStatusObjectNotFound), 0
 	}
 	uid := uint32(uid64)
-	if cmd.Tag == wbxml.ASDelete {
-		if st.SoftDeleteMessage(folderID, uid) != nil {
-			return 0, false
+	if ctx.folderID == int64(mapi.PrivateFIDDraft) && ctx.protocol >= "16.0" {
+		r, id, changed := applyMailDraftChange(ctx, sid, uid, cmd)
+		if !changed {
+			return r, 0
 		}
-		delete(cstate.Items, sid)
-		return 0, true
+		return r, id
 	}
-	if _, err := st.MessageByUID(folderID, uid); err != nil {
-		return 0, false
+	m, err := ctx.st.MessageByUID(ctx.folderID, uid)
+	if err != nil {
+		return draftErrorResp(wbxml.ASChange, wbxml.ASServerID, sid, syncStatusObjectNotFound), 0
 	}
-	id, read := applyReadFlag(st, folderID, uid, sid, cstate, cmd)
-	if !read {
-		id = 0
-	}
-	return id, true
-}
-
-// applyReadFlag applies one device Change command, which for a mail item carries
-// only the read flag, and records the resulting flags in the snapshot. It returns
-// the message's id and true when the change took it from unread to read.
-func applyReadFlag(st *objectstore.Store, folderID int64, uid uint32, sid string,
-	cstate *collectionState, cmd *wbxml.Node) (int64, bool) {
 	data := cmd.Child(wbxml.ASData)
 	if data == nil {
-		return 0, false
+		return nil, 0
 	}
-	m, err := st.MessageByUID(folderID, uid)
-	if err != nil {
-		return 0, false
+	valid, merr := applyMailMetadataEdit(ctx.st, m.ID, data)
+	if !valid {
+		return draftErrorResp(wbxml.ASChange, wbxml.ASServerID, sid, syncStatusProtocolError), 0
 	}
-	cur := m.Flags
-	switch data.ChildText(wbxml.EMRead) {
-	case "1":
-		cur |= objectstore.FlagSeen
-	case "0":
-		cur &^= objectstore.FlagSeen
+	if merr != nil {
+		return draftErrorResp(wbxml.ASChange, wbxml.ASServerID, sid, syncStatusCannotComplete), 0
 	}
-	if st.SetMessageFlags(folderID, uid, cur) != nil {
-		return 0, false
+	readID := applyNonDraftReadBit(ctx.st, ctx.folderID, uid, sid, ctx.cstate, m, data)
+	if refreshed, rerr := ctx.st.MessageByUID(ctx.folderID, uid); rerr == nil {
+		recordMailSnapshot(ctx.st, ctx.folderID, ctx.cstate, sid, refreshed.ID, refreshed.Flags)
+	} else {
+		recordMailSnapshot(ctx.st, ctx.folderID, ctx.cstate, sid, m.ID, m.Flags)
 	}
-	cstate.Items[sid] = cur
-	return m.ID, m.Flags&objectstore.FlagSeen == 0 && cur&objectstore.FlagSeen != 0
+	return nil, readID
 }
 
-// bodyPref is the body representation a Sync request asked for: the chosen
-// AirSyncBase body Type (0 = no preference → full MIME), the truncation size the
-// device set for it (0 = untruncated), and the device's MIMESupport level (the
-// gate that decides whether an S/MIME message may be served as verbatim MIME).
+func applyNonDraftReadBit(st *objectstore.Store, folderID int64, uid uint32, sid string, cstate *collectionState, m objectstore.MessageInfo, data *wbxml.Node) int64 {
+	rawRead := data.ChildText(wbxml.EMRead)
+	if rawRead != "0" && rawRead != "1" {
+		return 0
+	}
+	cur := applyReadBit(m.Flags, rawRead)
+	if cur == m.Flags {
+		return 0
+	}
+	if st.SetMessageFlags(folderID, uid, cur) != nil {
+		return 0
+	}
+	cstate.Items[sid] = cur
+	if m.Flags&objectstore.FlagSeen == 0 && cur&objectstore.FlagSeen != 0 {
+		return m.ID
+	}
+	return 0
+}
+
 type bodyPref struct {
-	typ         int
-	truncation  int
-	mimeSupport int
+	typ                     int
+	truncation              int
+	allOrNone               bool
+	preview                 int
+	mimeSupport             int
+	rightsManagementSupport bool
 }
 
 // EAS AirSyncBase body types (MS-ASAIRS §2.2.2.22.4).
@@ -589,46 +677,52 @@ const (
 	bodyTypeMIME  = 4
 )
 
-// parseBodyPref reads a Sync collection's Options/BodyPreference list and selects
-// the body type to serve. A device may offer several types; the best match is HTML,
-// then MIME, then plain (matching the reference: HTML and plain cost less bandwidth
-// than a full MIME message). Only unsupported types (e.g. RTF) or no Options leaves
-// typ 0, so the server serves the full MIME as before.
 func parseBodyPref(c *wbxml.Node) bodyPref {
-	opts := c.Child(wbxml.ASOptions)
+	return parseBodyPrefFromOptions(c.Child(wbxml.ASOptions))
+}
+
+func parseBodyPrefFromOptions(opts *wbxml.Node) bodyPref {
 	if opts == nil {
 		return bodyPref{}
 	}
 	var pref bodyPref
-	trunc := map[int]int{}
+	prefs := map[int]bodyPref{}
 	for _, ch := range opts.Children {
 		switch ch.Tag {
 		case wbxml.ABBodyPreference:
 			if t, err := strconv.Atoi(ch.ChildText(wbxml.ABType)); err == nil {
-				trunc[t] = optionalCount(ch.ChildText(wbxml.ABTruncationSize))
+				prefs[t] = bodyPref{
+					typ:        t,
+					truncation: optionalCount(ch.ChildText(wbxml.ABTruncationSize)),
+					allOrNone:  ch.ChildText(wbxml.ABAllOrNone) == "1",
+					preview:    optionalCount(ch.ChildText(wbxml.ABPreview)),
+				}
 			}
 		case wbxml.ASMIMESupport:
 			pref.mimeSupport = optionalCount(ch.Text)
+		case wbxml.RMRightsManagementSupport:
+			pref.rightsManagementSupport = ch.Text == "1"
 		}
 	}
 	for _, t := range []int{bodyTypeHTML, bodyTypeMIME, bodyTypePlain} {
-		if n, ok := trunc[t]; ok {
-			pref.typ = t
-			pref.truncation = n
+		if chosen, ok := prefs[t]; ok {
+			pref.typ = chosen.typ
+			pref.truncation = chosen.truncation
+			pref.allOrNone = chosen.allOrNone
+			pref.preview = chosen.preview
 			break
 		}
 	}
 	return pref
 }
 
-// mailRender carries the per-request context an email ApplicationData needs beyond
-// the message itself: the store its scheduling properties are read from, the client's
-// body preference, and the negotiated protocol version, which decides which
-// identifier a meeting request carries.
 type mailRender struct {
 	st       *objectstore.Store
 	pref     bodyPref
 	protocol string
+	folderID int64
+	irm      IRMProvider
+	user     string
 }
 
 // emailAppData builds the ApplicationData for an Email-class item: the listing
@@ -670,6 +764,7 @@ func emailAppData(rc mailRender, raw []byte, m objectstore.MessageInfo, collID, 
 			data.Children = append(data.Children, atts)
 		}
 	}
+	appendEmailExtendedFields(rc, data, raw, m, rc.folderID)
 	if class == meetingRequestClass {
 		if mr := meetingRequestNode(rc.st, m.ID, rc.protocol); mr != nil {
 			data.Children = append(data.Children, mr)
@@ -699,35 +794,65 @@ func storedMessageClass(st *objectstore.Store, messageID int64) string {
 // HTML part, or a conversion failure) falls back to the full MIME. forceMIME serves
 // the verbatim MIME regardless of the requested type, so an S/MIME message's
 // cryptographic envelope is never destroyed by body extraction.
-func emailBody(raw []byte, pref bodyPref, forceMIME bool) *wbxml.Node {
-	mime := func() *wbxml.Node {
-		return wbxml.Elem(wbxml.ABBody,
-			wbxml.Str(wbxml.ABType, strconv.Itoa(bodyTypeMIME)),
-			wbxml.Str(wbxml.ABEstimatedDataSize, strconv.Itoa(len(raw))),
-			wbxml.Opaque(wbxml.ABData, raw))
-	}
-	if forceMIME || pref.typ == 0 || pref.typ == bodyTypeMIME {
-		return mime()
-	}
-	msg, err := oxcmail.Import(raw, oxcmail.Options{})
-	if err != nil {
-		return mime()
-	}
-	content, typ := extractedBody(msg, pref.typ)
-	if content == nil {
-		return mime()
-	}
+func rawMIMEBody(raw []byte) *wbxml.Node {
+	return wbxml.Elem(wbxml.ABBody,
+		wbxml.Str(wbxml.ABType, strconv.Itoa(bodyTypeMIME)),
+		wbxml.Str(wbxml.ABEstimatedDataSize, strconv.Itoa(len(raw))),
+		wbxml.Opaque(wbxml.ABData, raw))
+}
+
+func buildExtractedBody(msg *oxcmail.Message, content []byte, typ int, pref bodyPref) *wbxml.Node {
 	full := len(content)
 	fields := []*wbxml.Node{
 		wbxml.Str(wbxml.ABType, strconv.Itoa(typ)),
 		wbxml.Str(wbxml.ABEstimatedDataSize, strconv.Itoa(full)),
 	}
+	omitData := false
 	if pref.truncation > 0 && full > pref.truncation {
-		content = content[:pref.truncation]
 		fields = append(fields, wbxml.Str(wbxml.ABTruncated, "1"))
+		if pref.allOrNone {
+			omitData = true
+		} else {
+			content = content[:pref.truncation]
+		}
 	}
-	fields = append(fields, wbxml.Opaque(wbxml.ABData, content))
+	if pref.preview > 0 {
+		fields = appendPreviewField(fields, msg, pref.preview)
+	}
+	if !omitData {
+		fields = append(fields, wbxml.Opaque(wbxml.ABData, content))
+	}
 	return wbxml.Elem(wbxml.ABBody, fields...)
+}
+
+func emailBody(raw []byte, pref bodyPref, forceMIME bool) *wbxml.Node {
+	if forceMIME || pref.typ == 0 || pref.typ == bodyTypeMIME {
+		return rawMIMEBody(raw)
+	}
+	msg, err := oxcmail.Import(raw, oxcmail.Options{})
+	if err != nil {
+		return rawMIMEBody(raw)
+	}
+	content, typ := extractedBody(msg, pref.typ)
+	if content == nil {
+		return rawMIMEBody(raw)
+	}
+	return buildExtractedBody(msg, content, typ, pref)
+}
+
+func appendPreviewField(fields []*wbxml.Node, msg *oxcmail.Message, limit int) []*wbxml.Node {
+	plain := plainBody(msg)
+	if len(plain) == 0 {
+		return fields
+	}
+	r := []rune(string(plain))
+	if len(r) > limit {
+		r = r[:limit]
+	}
+	if len(r) == 0 {
+		return fields
+	}
+	return append(fields, wbxml.Str(wbxml.ABPreview, string(r)))
 }
 
 // extractedBody returns the message body in the requested representation and the
@@ -761,12 +886,6 @@ func plainBody(msg *oxcmail.Message) []byte {
 		}
 	}
 	return nil
-}
-
-// readAppData builds the minimal ApplicationData for a flag change: just the
-// read state, the only flag v1 tracks.
-func readAppData(m objectstore.MessageInfo) *wbxml.Node {
-	return wbxml.Elem(wbxml.ASData, wbxml.Str(wbxml.EMRead, readFlag(m.Flags)))
 }
 
 func readFlag(flags int64) string {

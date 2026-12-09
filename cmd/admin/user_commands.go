@@ -1274,14 +1274,14 @@ func runListDevices(c *cmdContext) {
 		outln("no mobile devices found")
 		return
 	}
-	outf("%-20s %-15s %-20s %-20s\n", "DEVICE ID", "TYPE", "USER AGENT", "LAST SYNC")
+	outf("%-20s %-15s %-18s %-18s %-20s %-20s\n", "DEVICE ID", "TYPE", "MODEL", "OS", "USER AGENT", "LAST SYNC")
 	for idx := range devs {
 		d := devs[idx]
 		syncTime := "never"
 		if d.LastSync > 0 {
 			syncTime = time.Unix(d.LastSync, 0).Format(time.RFC3339)
 		}
-		outf("%-20s %-15s %-20s %-20s\n", d.DeviceID, d.DeviceType, d.UserAgent, syncTime)
+		outf("%-20s %-15s %-18s %-18s %-20s %-20s\n", d.DeviceID, d.DeviceType, d.Model, d.OS, d.UserAgent, syncTime)
 	}
 }
 

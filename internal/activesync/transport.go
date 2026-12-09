@@ -116,6 +116,7 @@ var commandNames = map[byte]string{
 	20: "Provision",
 	21: "ResolveRecipients",
 	22: "ValidateCert",
+	23: "Find",
 }
 
 // protocolVersion reports the negotiated protocol version from the request header.

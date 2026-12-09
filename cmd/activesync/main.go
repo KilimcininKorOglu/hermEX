@@ -69,6 +69,8 @@ func main() {
 
 	srv := activesync.NewServer(dir, dir, cfg.Hostname)
 	srv.Logger = logger
+	srv.IRM = dir
+	srv.KeySecret = cfg.KeyWrapSecret()
 	srv.SetBridge(bridge)
 	// Failed-login throttle: an account that piles up failed logins is locked
 	// out for the window the operator configured, so a client cannot guess

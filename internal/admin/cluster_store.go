@@ -101,8 +101,11 @@ func mapPodDevices(in []podbridge.DeviceInfo) []activesync.DeviceInfo {
 	for i, d := range in {
 		out[i] = activesync.DeviceInfo{
 			DeviceID: d.DeviceID, DeviceUser: d.DeviceUser, DeviceType: d.DeviceType,
-			UserAgent: d.UserAgent, ASVersion: d.ASVersion, FirstSync: d.FirstSync,
-			LastSync: d.LastSync, FoldersSynced: d.FoldersSynced, WipeStatus: d.WipeStatus,
+			UserAgent: d.UserAgent, ASVersion: d.ASVersion, Model: d.Model, IMEI: d.IMEI,
+			FriendlyName: d.FriendlyName, OS: d.OS, OSLanguage: d.OSLanguage,
+			PhoneNumber: d.PhoneNumber, EnableOutboundSMS: d.EnableOutboundSMS,
+			MobileOperator: d.MobileOperator, HasRecoveryPassword: d.HasRecoveryPassword,
+			FirstSync: d.FirstSync, LastSync: d.LastSync, FoldersSynced: d.FoldersSynced, WipeStatus: d.WipeStatus,
 		}
 	}
 	return out

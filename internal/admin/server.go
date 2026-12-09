@@ -446,6 +446,13 @@ type Directory interface {
 	GetEDiscoverySettings() (directory.EDiscoverySettings, error)
 	SetEDiscoverySettings(s directory.EDiscoverySettings) error
 	ListSearchableMailboxes(filter string, includeGroups bool) ([]directory.SearchableMailbox, error)
+	GetIRMSettings() (directory.IRMSettings, bool, error)
+	SetIRMSettings(s directory.IRMSettings) error
+	ListIRMTemplates() ([]directory.IRMTemplate, error)
+	GetIRMTemplate(id int64) (directory.IRMTemplate, bool, error)
+	CreateIRMTemplate(t directory.IRMTemplate) (int64, error)
+	UpdateIRMTemplate(t directory.IRMTemplate) (bool, error)
+	DeleteIRMTemplate(id int64) (bool, error)
 	TryLock(ctx context.Context, name string) (func(), bool, error)
 }
 
@@ -995,6 +1002,18 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PUT /admin/sieve-settings", s.protect(s.requireSystem(s.handleSetSieveSettings)))
 	mux.Handle("GET /admin/jmap-settings", s.protect(s.requireSystem(s.handleGetJMAPSettings)))
 	mux.Handle("PUT /admin/jmap-settings", s.protect(s.requireSystem(s.handleSetJMAPSettings)))
+	mux.Handle("GET /admin/irm-settings", s.protect(s.requireSystem(s.handleGetIRMSettings)))
+	mux.Handle("PUT /admin/irm-settings", s.protect(s.requireSystem(s.handleSetIRMSettings)))
+	mux.Handle("GET /admin/irm-templates", s.protect(s.requireSystem(s.handleListIRMTemplates)))
+	mux.Handle("POST /admin/irm-templates", s.protect(s.requireSystem(s.handleCreateIRMTemplate)))
+	mux.Handle("GET /admin/irm-templates/{id}", s.protect(s.requireSystem(s.handleGetIRMTemplate)))
+	mux.Handle("PUT /admin/irm-templates/{id}", s.protect(s.requireSystem(s.handleUpdateIRMTemplate)))
+	mux.Handle("DELETE /admin/irm-templates/{id}", s.protect(s.requireSystem(s.handleDeleteIRMTemplate)))
+	mux.HandleFunc("POST /admin/ui/irm/settings", s.handleUISaveIRMSettings)
+	mux.HandleFunc("POST /admin/ui/irm/templates", s.handleUICreateIRMTemplate)
+	mux.HandleFunc("POST /admin/ui/irm/templates/{id}", s.handleUIUpdateIRMTemplate)
+	mux.HandleFunc("POST /admin/ui/irm/templates/{id}/delete", s.handleUIDeleteIRMTemplate)
+	mux.HandleFunc("DELETE /admin/ui/irm/templates/{id}", s.handleUIDeleteIRMTemplate)
 	mux.HandleFunc("GET /admin/ui/settings", s.handleUISettings)
 	mux.HandleFunc("GET /admin/ui/tls", s.handleUITLSCerts)
 	mux.HandleFunc("POST /admin/ui/tls/upload", s.handleUITLSCertUpload)

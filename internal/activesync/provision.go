@@ -144,6 +144,7 @@ func (s *Server) handleProvision(w http.ResponseWriter, r *http.Request, sess *s
 		s.failRequest(w, r, "wbxml.parse.fail", err, http.StatusBadRequest, "invalid WBXML")
 		return
 	}
+	s.persistProvisionDeviceInfo(sess, root)
 	wipe := s.provisionWipe(sess, requestWipeAck(root))
 	if t := requestPolicyType(root); t != "" && t != provisionPolicyType {
 		writeWBXML(w, provisionRefused(policyStatusUnknownType, wipe))
@@ -168,7 +169,31 @@ func (s *Server) handleProvision(w http.ResponseWriter, r *http.Request, sess *s
 	if phaseOne(root) {
 		policy = merged // the document rides only on phase one
 	}
-	writeWBXML(w, provisionResponse(key, phaseOne(root), wipe, policy))
+	resp := provisionResponse(key, phaseOne(root), wipe, policy)
+	if hasDeviceInfoSet(root) {
+		resp.Children = append(resp.Children, wbxml.Elem(wbxml.STDeviceInformation, wbxml.Str(wbxml.STStatus, "1")))
+	}
+	writeWBXML(w, resp)
+}
+
+func hasDeviceInfoSet(root *wbxml.Node) bool {
+	di := root.Child(wbxml.STDeviceInformation)
+	return di != nil && di.Child(wbxml.STSet) != nil
+}
+
+func (s *Server) persistProvisionDeviceInfo(sess *session, root *wbxml.Node) {
+	if !hasDeviceInfoSet(root) || sess.req.deviceID == "" || sess.mailbox == "" {
+		return
+	}
+	st, err := objectstore.OpenExisting(sess.mailbox)
+	if err != nil {
+		return
+	}
+	defer s.closeStore(sess.user, st)
+	info := parseDeviceInformation(root.Child(wbxml.STDeviceInformation).Child(wbxml.STSet))
+	if err := recordDeviceInformation(st, sess.req.deviceID, info); err != nil {
+		s.recordSwallowed(sess, "provision.deviceinfo.fail", err)
+	}
 }
 
 // The Provision Status values a device that cannot comply with the policy is

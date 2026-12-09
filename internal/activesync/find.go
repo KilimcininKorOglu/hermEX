@@ -1,8 +1,10 @@
 package activesync
 
 import (
+	"bytes"
 	"context"
 	"net/http"
+	"net/mail"
 	"strconv"
 	"strings"
 
@@ -98,12 +100,12 @@ func (s *Server) mailboxFindResults(st *objectstore.Store, sess *session, page [
 		sid := strconv.FormatUint(uint64(h.m.UID), 10)
 		raw, err := st.GetMessageRaw(h.fid, h.m.UID)
 		if err != nil {
-			// A hit whose bytes will not read cannot be described; answering it
-			// with an empty body would show the device a message that is not there.
 			s.recordSwallowed(sess, "find.read.fail", err)
 			return nil, false
 		}
-		appdata := emailAppData(mailRender{st: st, pref: findPreviewPref, protocol: sess.protocol}, raw, h.m, collID, sid)
+		rc := mailRender{st: st, pref: findPreviewPref, protocol: sess.protocol, folderID: h.fid, irm: s.IRM, user: sess.user}
+		appdata := emailAppData(rc, raw, h.m, collID, sid)
+		appendFindExtraProps(appdata, h.m, raw)
 		results = append(results, wbxml.Elem(wbxml.FNDResult,
 			wbxml.Str(wbxml.ASClass, "Email"),
 			wbxml.Str(wbxml.ASServerID, sid),
@@ -111,6 +113,39 @@ func (s *Server) mailboxFindResults(st *objectstore.Store, sess *session, page [
 			&wbxml.Node{Tag: wbxml.FNDProperties, Children: appdata.Children}))
 	}
 	return results, true
+}
+
+func appendFindExtraProps(appdata *wbxml.Node, m objectstore.MessageInfo, raw []byte) {
+	appdata.Children = append(appdata.Children,
+		wbxml.Str(wbxml.FNDPreview, m.Preview),
+		wbxml.Str(wbxml.FNDHasAttachments, boolStr(m.HasAttachments)),
+	)
+	msg, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		return
+	}
+	if cc := formatDisplayHeaderAddresses(msg.Header, "Cc"); cc != "" {
+		appdata.Children = append(appdata.Children, wbxml.Str(wbxml.FNDDisplayCc, cc))
+	}
+	if bcc := formatDisplayHeaderAddresses(msg.Header, "Bcc"); bcc != "" {
+		appdata.Children = append(appdata.Children, wbxml.Str(wbxml.FNDDisplayBcc, bcc))
+	}
+}
+
+func formatDisplayHeaderAddresses(h mail.Header, field string) string {
+	list, err := h.AddressList(field)
+	if err != nil || len(list) == 0 {
+		return strings.TrimSpace(h.Get(field))
+	}
+	out := make([]string, 0, len(list))
+	for _, a := range list {
+		if a.Name != "" {
+			out = append(out, a.Name)
+		} else {
+			out = append(out, a.Address)
+		}
+	}
+	return strings.Join(out, "; ")
 }
 
 func (s *Server) handleGALFind(w http.ResponseWriter, crit *wbxml.Node, sess *session) {

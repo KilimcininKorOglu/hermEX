@@ -1,0 +1,55 @@
+{{define "irm-card"}}<section class="card">
+{{template "card-head" (dict "Icon" "shield-check" "Title" "irm.title" "Desc" "irm.desc")}}
+{{template "irm-panel" .}}
+</section>{{end}}
+
+{{define "irm-panel"}}<div id="irm-panel">
+{{template "notice" .Notice}}
+{{with index .ReadFailed "irm"}}<p class="error">{{t .}}</p>{{else}}
+<form class="form-grid" hx-post="/admin/ui/irm/settings" hx-target="#irm-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="checkbox-row"><input type="checkbox" name="irm_enabled" value="1"{{if .IRMEnabled}} checked{{end}}> {{t "irm.enabled"}}</label>
+<button type="submit">{{t "irm.saveSettings"}}</button>
+</form>
+
+<hr class="sep">
+<h3>{{t "irm.templatesTitle"}}</h3>
+<table class="grid">
+<thead><tr><th>{{t "irm.colName"}}</th><th>{{t "irm.colUUID"}}</th><th>{{t "irm.colExpiry"}}</th><th>{{t "irm.colRights"}}</th><th>{{t "irm.colStatus"}}</th><th></th></tr></thead>
+<tbody>
+{{range .IRMTemplates}}<tr>
+<td><strong>{{.Name}}</strong>{{if .Description}}<br><small>{{.Description}}</small>{{end}}</td>
+<td><code>{{.TemplateUUID}}</code></td>
+<td>{{.ContentExpiryDays}}</td>
+<td><small>{{if .ReplyAllowed}}Reply {{end}}{{if .ReplyAllAllowed}}ReplyAll {{end}}{{if .ForwardAllowed}}Forward {{end}}{{if .PrintAllowed}}Print {{end}}{{if .ExtractAllowed}}Extract {{end}}{{if .ExportAllowed}}Export {{end}}{{if .EditAllowed}}Edit{{end}}</small></td>
+<td>{{if .Enabled}}{{t "irm.active"}}{{else}}{{t "irm.disabled"}}{{end}}</td>
+<td class="actions">
+<form class="inline" hx-post="/admin/ui/irm/templates/{{.ID}}/delete" hx-target="#irm-panel" hx-swap="outerHTML" hx-confirm="{{t "irm.confirmDelete" .Name}}" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="danger">{{t "irm.delete"}}</button>
+</form>
+</td>
+</tr>
+{{else}}<tr><td colspan="6" class="empty">{{t "irm.none"}}</td></tr>{{end}}
+</tbody>
+</table>
+
+<h4>{{t "irm.addTitle"}}</h4>
+<form class="form-grid" hx-post="/admin/ui/irm/templates" hx-target="#irm-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "irm.colName"}} <input type="text" name="name" required></label>
+<label>{{t "irm.colDesc"}} <input type="text" name="description"></label>
+<label>{{t "irm.colUUIDOptional"}} <input type="text" name="template_uuid" placeholder="UUID"></label>
+<label>{{t "irm.colExpiry"}} <input type="number" name="content_expiry_days" value="0" min="0"></label>
+<div class="checkbox-row full">
+<label><input type="checkbox" name="reply_allowed" value="1" checked> {{t "irm.replyAllowed"}}</label>
+<label><input type="checkbox" name="reply_all_allowed" value="1" checked> {{t "irm.replyAllAllowed"}}</label>
+<label><input type="checkbox" name="forward_allowed" value="1"> {{t "irm.forwardAllowed"}}</label>
+<label><input type="checkbox" name="edit_allowed" value="1"> {{t "irm.editAllowed"}}</label>
+<label><input type="checkbox" name="modify_recipients_allowed" value="1"> {{t "irm.modifyRecipientsAllowed"}}</label>
+<label><input type="checkbox" name="extract_allowed" value="1"> {{t "irm.extractAllowed"}}</label>
+<label><input type="checkbox" name="print_allowed" value="1"> {{t "irm.printAllowed"}}</label>
+<label><input type="checkbox" name="export_allowed" value="1"> {{t "irm.exportAllowed"}}</label>
+<label><input type="checkbox" name="programmatic_access_allowed" value="1"> {{t "irm.programmaticAllowed"}}</label>
+</div>
+<button type="submit">{{t "irm.create"}}</button>
+</form>
+{{end}}
+</div>{{end}}

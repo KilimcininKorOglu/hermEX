@@ -2,6 +2,7 @@ package admin
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -89,6 +90,10 @@ type fakeDir struct {
 	sieveFound        bool
 	jmapSettings      directory.JMAPSettings
 	jmapFound         bool
+	irmSettings       directory.IRMSettings
+	irmSettingsFound  bool
+	irmTemplates      []directory.IRMTemplate
+	nextIRMID         int64
 	logRetention      int
 	logRetentionFound bool
 	logSpillMB        int
@@ -3191,6 +3196,74 @@ func (f *fakeDir) DeleteCalendarPublicLink(id int64, userEmail string) (bool, er
 		l := f.calendarPublicLinks[i]
 		if l.ID == id && (userEmail == "" || strings.EqualFold(l.UserEmail, userEmail)) {
 			f.calendarPublicLinks = append(f.calendarPublicLinks[:i], f.calendarPublicLinks[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) GetIRMSettings() (directory.IRMSettings, bool, error) {
+	if err := f.readErrs["GetIRMSettings"]; err != nil {
+		return directory.IRMSettings{}, false, err
+	}
+	return f.irmSettings, f.irmSettingsFound, nil
+}
+
+func (f *fakeDir) SetIRMSettings(s directory.IRMSettings) error {
+	f.irmSettings = s
+	f.irmSettingsFound = true
+	return nil
+}
+
+func (f *fakeDir) ListIRMTemplates() ([]directory.IRMTemplate, error) {
+	if err := f.readErrs["ListIRMTemplates"]; err != nil {
+		return nil, err
+	}
+	return append([]directory.IRMTemplate(nil), f.irmTemplates...), nil
+}
+
+func (f *fakeDir) GetIRMTemplate(id int64) (directory.IRMTemplate, bool, error) {
+	for _, tpl := range f.irmTemplates {
+		if tpl.ID == id {
+			return tpl, true, nil
+		}
+	}
+	return directory.IRMTemplate{}, false, nil
+}
+
+func (f *fakeDir) CreateIRMTemplate(t directory.IRMTemplate) (int64, error) {
+	if strings.TrimSpace(t.Name) == "" {
+		return 0, errors.New("directory: irm template name cannot be empty")
+	}
+	f.nextIRMID++
+	t.ID = f.nextIRMID
+	if t.TemplateUUID == "" {
+		t.TemplateUUID = fmt.Sprintf("00000000-0000-4000-8000-%012d", t.ID)
+	}
+	f.irmTemplates = append(f.irmTemplates, t)
+	return t.ID, nil
+}
+
+func (f *fakeDir) UpdateIRMTemplate(t directory.IRMTemplate) (bool, error) {
+	if strings.TrimSpace(t.Name) == "" {
+		return false, errors.New("directory: irm template name cannot be empty")
+	}
+	for i := range f.irmTemplates {
+		if f.irmTemplates[i].ID == t.ID {
+			if t.TemplateUUID == "" {
+				t.TemplateUUID = f.irmTemplates[i].TemplateUUID
+			}
+			f.irmTemplates[i] = t
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) DeleteIRMTemplate(id int64) (bool, error) {
+	for i := range f.irmTemplates {
+		if f.irmTemplates[i].ID == id {
+			f.irmTemplates = append(f.irmTemplates[:i], f.irmTemplates[i+1:]...)
 			return true, nil
 		}
 	}

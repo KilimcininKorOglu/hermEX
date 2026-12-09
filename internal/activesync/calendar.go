@@ -308,12 +308,13 @@ func boolStr(b bool) string {
 // Delete; the snapshot records the change number of every item it sends, so a
 // capped-out item is re-detected on the next sync. appData renders one item's
 // ApplicationData for the folder's data class.
-func objectChanges(st *objectstore.Store, folderID int64, cstate *collectionState, window int, appData func(*objectstore.Store, int64) (*wbxml.Node, error)) ([]*wbxml.Node, bool, error) {
+func objectChangesFiltered(st *objectstore.Store, folderID int64, cstate *collectionState, window int,
+	appData func(*objectstore.Store, int64) (*wbxml.Node, error), className string, ft int, now time.Time) ([]*wbxml.Node, bool, error) {
 	objs, err := st.ListFolderObjects(folderID)
 	if err != nil {
 		return nil, false, err
 	}
-	pending := pendingObjectChanges(objs, cstate)
+	pending := pendingObjectChangesFiltered(st, className, ft, now, objs, cstate)
 	more := false
 	if len(pending) > window {
 		pending = pending[:window]
@@ -333,7 +334,7 @@ func objectChanges(st *objectstore.Store, folderID int64, cstate *collectionStat
 	return cmds, more, nil
 }
 
-// objectChange is one pending Add, Change or Delete for an object folder's item.
+// objectChange is one pending Add, Change, Delete, or SoftDelete for an object folder's item.
 type objectChange struct {
 	kind int
 	sid  string
@@ -341,19 +342,25 @@ type objectChange struct {
 	cn   int64
 }
 
-// pendingObjectChanges diffs the folder's stored items against the device
-// snapshot: a new id is an Add, a bumped change number a Change, and an id the
-// snapshot holds but the folder no longer does a Delete.
-func pendingObjectChanges(objs []objectstore.FolderObject, cstate *collectionState) []objectChange {
+func pendingObjectChangesFiltered(st *objectstore.Store, className string, ft int, now time.Time,
+	objs []objectstore.FolderObject, cstate *collectionState) []objectChange {
 	var pending []objectChange
 	live := make(map[string]bool, len(objs))
 	for _, o := range objs {
 		sid := strconv.FormatInt(o.ID, 10)
+		prev, synced := cstate.Items[sid]
+		if ft != filterTypeAll && !objectMatchesFilter(st, className, o.ID, ft, now) {
+			if synced {
+				live[sid] = true
+				pending = append(pending, objectChange{kind: changeSoftDelete, sid: sid, id: o.ID})
+			}
+			continue
+		}
 		live[sid] = true
 		// #nosec G115 -- a store id crosses SQLite's signed 64-bit column; both widths hold the same bits and the value round-trips exactly
 		cn := int64(o.ChangeNumber)
-		switch prev, ok := cstate.Items[sid]; {
-		case !ok:
+		switch {
+		case !synced:
 			pending = append(pending, objectChange{changeAdd, sid, o.ID, cn})
 		case prev != cn:
 			pending = append(pending, objectChange{changeChange, sid, o.ID, cn})
@@ -377,9 +384,13 @@ func pendingObjectChanges(objs []objectstore.FolderObject, cstate *collectionSta
 // nothing to stream.
 func renderObjectChange(st *objectstore.Store, cstate *collectionState, ch objectChange,
 	appData func(*objectstore.Store, int64) (*wbxml.Node, error)) (*wbxml.Node, error) {
-	if ch.kind == changeDelete {
+	switch ch.kind {
+	case changeDelete:
 		delete(cstate.Items, ch.sid)
 		return wbxml.Elem(wbxml.ASDelete, wbxml.Str(wbxml.ASServerID, ch.sid)), nil
+	case changeSoftDelete:
+		delete(cstate.Items, ch.sid)
+		return wbxml.Elem(wbxml.ASSoftDelete, wbxml.Str(wbxml.ASServerID, ch.sid)), nil
 	}
 	data, err := appData(st, ch.id)
 	if err != nil {

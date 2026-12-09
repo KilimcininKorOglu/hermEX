@@ -129,6 +129,7 @@
     "sizeLimits": "Boyut sınırları",
     "sieveSettings": "Sieve ayarları",
     "jmapSettings": "JMAP sınırları",
+    "irmSettings": "IRM ayarları",
     "fetchPolicy": "Posta çekme ilkesi",
     "migrationSettings": "Migrasyon ayarları",
     "calendarSharing": "Takvim paylaşım ayarları",

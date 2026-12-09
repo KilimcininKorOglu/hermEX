@@ -173,3 +173,56 @@ func messageFlagged(t *testing.T, s *Store, folderID, messageID int64) bool {
 	t.Fatalf("message %d not found in folder %d", messageID, folderID)
 	return false
 }
+
+func TestFollowupFlagReminderAndCompletedDates(t *testing.T) {
+	s := openSeededStore(t)
+	inbox := int64(mapi.PrivateFIDInbox)
+	info := mustAppendMessage(t, s, inbox, []byte("From: a@b.test\r\nSubject: orig\r\n\r\nbody"), time.Unix(1700000000, 0), 0)
+
+	beforeMS, err := s.FolderHighestModSeq(inbox)
+	mustNoErr(t, "before modseq", err)
+
+	start := time.Unix(1800000000, 0).UTC()
+	due := time.Unix(1800086400, 0).UTC()
+	rem := time.Unix(1800043200, 0).UTC()
+	done := time.Unix(1800050000, 0).UTC()
+	mustNoErr(t, "SetFollowupFlag full", s.SetFollowupFlag(info.ID, FollowupFlag{
+		Status:       FlagStatusFlagged,
+		Color:        FlagColorRed,
+		Request:      "Call back",
+		Subject:      "Follow up call",
+		Start:        start,
+		DueBy:        due,
+		ReminderSet:  true,
+		ReminderTime: rem,
+	}))
+
+	got := mustFollowupFlag(t, s, info.ID)
+	wantEq(t, "Subject", got.Subject, "Follow up call")
+	wantEq(t, "ReminderSet", got.ReminderSet, true)
+	if !got.ReminderTime.Equal(rem) || !got.Start.Equal(start) || !got.DueBy.Equal(due) {
+		t.Fatalf("dates mismatch: got=%+v", got)
+	}
+
+	afterMS, err := s.FolderHighestModSeq(inbox)
+	mustNoErr(t, "after modseq", err)
+	if afterMS <= beforeMS {
+		t.Fatalf("modseq did not advance: before=%d after=%d", beforeMS, afterMS)
+	}
+
+	mustNoErr(t, "SetFollowupFlag complete", s.SetFollowupFlag(info.ID, FollowupFlag{
+		Status:        FlagStatusComplete,
+		Complete:      done,
+		DateCompleted: done,
+	}))
+	gotDone := mustFollowupFlag(t, s, info.ID)
+	wantEq(t, "Status", gotDone.Status, FlagStatusComplete)
+	if !gotDone.DateCompleted.Equal(done) {
+		t.Fatalf("DateCompleted = %v, want %v", gotDone.DateCompleted, done)
+	}
+
+	mustNoErr(t, "ClearFollowupFlag", s.ClearFollowupFlag(info.ID))
+	cleared := mustFollowupFlag(t, s, info.ID)
+	wantEq(t, "cleared ReminderSet", cleared.ReminderSet, false)
+	wantEq(t, "cleared Subject", cleared.Subject, "")
+}

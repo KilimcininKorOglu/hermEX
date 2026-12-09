@@ -24,7 +24,7 @@ func deviceUserDir() *fakeDir {
 func TestAdminGetUserDevices(t *testing.T) {
 	d := deviceUserDir()
 	store := &fakeStore{devices: map[string][]activesync.DeviceInfo{
-		"/mb/alice": {{DeviceID: "dev1", DeviceType: "iPhone", FoldersSynced: 3, WipeStatus: activesync.WipeStatusOK}},
+		"/mb/alice": {{DeviceID: "dev1", DeviceType: "iPhone", Model: "iPhone16,1", OS: "iOS 18", FriendlyName: "Alice Phone", FoldersSynced: 3, WipeStatus: activesync.WipeStatusOK}},
 	}}
 	ts := adminServerStore(t, d, store)
 	session, _ := loginCookies(t, ts)
@@ -34,8 +34,8 @@ func TestAdminGetUserDevices(t *testing.T) {
 
 	resp := authedGET(t, ts, "/admin/users/alice@hermex.test/devices", session)
 	body := wantBody(t, resp, http.StatusOK, "get devices")
-	if !strings.Contains(body, `"deviceId":"dev1"`) || !strings.Contains(body, `"foldersSynced":3`) {
-		t.Errorf("devices body = %s, want dev1 listed", body)
+	if !strings.Contains(body, `"deviceId":"dev1"`) || !strings.Contains(body, `"foldersSynced":3`) || !strings.Contains(body, `"model":"iPhone16,1"`) || !strings.Contains(body, `"os":"iOS 18"`) {
+		t.Errorf("devices body = %s, want dev1 listed with persistent DeviceInformation", body)
 	}
 }
 
@@ -116,14 +116,14 @@ func TestAdminUserDevicesRequiresSystem(t *testing.T) {
 func TestUIUserDetailShowsDevices(t *testing.T) {
 	d := deviceUserDir()
 	store := &fakeStore{devices: map[string][]activesync.DeviceInfo{
-		"/mb/alice": {{DeviceID: "phone-1", DeviceType: "iPhone", WipeStatus: activesync.WipeStatusPending}},
+		"/mb/alice": {{DeviceID: "phone-1", DeviceType: "iPhone", Model: "iPhone16,1", OS: "iOS 18", FriendlyName: "Alice Phone", MobileOperator: "Turkcell", WipeStatus: activesync.WipeStatusPending}},
 	}}
 	ts := adminServerStore(t, d, store)
 	session, _ := loginCookies(t, ts)
 
 	resp := authedGET(t, ts, "/admin/ui/users/alice@hermex.test", session)
 	body := wantBody(t, resp, http.StatusOK, "detail devices")
-	for _, want := range []string{"Mobile devices", "phone-1", "Wipe pending", `value="cancel"`} {
+	for _, want := range []string{"Mobile devices", "phone-1", "Alice Phone", "iPhone16,1", "iOS 18", "Turkcell", "Wipe pending", `value="cancel"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("detail page devices section missing %q", want)
 		}

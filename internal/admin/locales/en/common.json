@@ -129,6 +129,7 @@
     "sizeLimits": "the size limits",
     "sieveSettings": "the Sieve settings",
     "jmapSettings": "the JMAP limits",
+    "irmSettings": "the IRM settings",
     "fetchPolicy": "the fetch policy",
     "migrationSettings": "the migration settings",
     "calendarSharing": "the calendar sharing settings",

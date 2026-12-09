@@ -1149,7 +1149,8 @@ func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {
 	e.callOK("set_mtasts", map[string]any{"enabled": true, "mode": "testing", "max_age": 86400})
 
 	sysRaw := e.callOK("show_system_settings", nil)
-	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "create_defaults", "sieve_settings", "jmap_settings", "migration_settings", "calendar_sharing")
+	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "create_defaults", "sieve_settings", "jmap_settings", "irm_settings", "migration_settings", "calendar_sharing")
+	e.runIRMToolContracts()
 
 	e.assertMailReportKind("dmarc")
 	e.assertMailReportKind("tlsrpt")
@@ -2241,6 +2242,34 @@ func (e *contractEnv) runCalendarToolContracts() {
 		e.t.Fatalf("list_calendar_public_links token exposure mismatch: %s", linksRaw)
 	}
 	e.callOK("revoke_calendar_public_link", map[string]any{"id": link.ID})
+}
+
+func (e *contractEnv) runIRMToolContracts() {
+	e.t.Helper()
+	e.callOK("show_irm_settings", nil)
+	e.callOK("set_irm_settings", map[string]any{"enabled": true})
+	tplRaw := e.callOK("create_irm_template", map[string]any{
+		"name":              "ContractIRM",
+		"description":       "Contract test",
+		"reply_allowed":     true,
+		"reply_all_allowed": true,
+		"enabled":           true,
+	})
+	var tpl directory.IRMTemplate
+	if err := json.Unmarshal([]byte(tplRaw), &tpl); err != nil {
+		e.t.Fatalf("decode create_irm_template: %v", err)
+	}
+	listRaw := e.callOK("list_irm_templates", nil)
+	if !strings.Contains(listRaw, "ContractIRM") {
+		e.t.Fatalf("list_irm_templates missing created entry: %s", listRaw)
+	}
+	e.callOK("update_irm_template", map[string]any{
+		"id":            tpl.ID,
+		"name":          "ContractIRM",
+		"print_allowed": true,
+		"enabled":       true,
+	})
+	e.callOK("delete_irm_template", map[string]any{"id": tpl.ID})
 }
 
 type contractAVExecutor struct {

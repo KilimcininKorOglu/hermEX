@@ -402,3 +402,74 @@ func TestUnterminatedString(t *testing.T) {
 		t.Errorf("err = %v, want ErrUnderflow", err)
 	}
 }
+
+// TestRoundTripEAS16Pages verifies round-trip encoding and decoding of Email2,
+// RightsManagement, Find, Settings, AirSyncBase, and ItemOperations 16.0/16.1 tags.
+func TestRoundTripEAS16Pages(t *testing.T) {
+	tree := Elem(ASSync,
+		Elem(ASCollections,
+			Elem(ASCollection,
+				Str(ASCollectionID, "3"),
+				Str(ASSyncKey, "2"),
+				Elem(ASCommands,
+					Elem(ASAdd,
+						Str(ASClientID, "draft-1"),
+						Elem(ASData,
+							Str(EMSubject, "Draft Subject"),
+							Str(EM2Bcc, "bcc@test.local"),
+							Str(EM2IsDraft, "1"),
+							Elem(EMCategories, Str(EMCategory, "Urgent")),
+							Elem(ABAttachments,
+								Elem(ABAdd,
+									Str(ABClientId, "att-1"),
+									Str(ABAttDisplayName, "doc.txt"),
+									Str(ABContent, "aGVsbG8="),
+									Str(ABContentId, "cid-1"),
+									Str(ABIsInline, "0"),
+								),
+							),
+							Str(RMTemplateID, "11111111-1111-4111-8111-111111111111"),
+						),
+						Empty(EM2Send),
+					),
+				),
+				Elem(ASResponses,
+					Elem(ASAdd,
+						Str(ASClientID, "draft-1"),
+						Str(ASServerID, "3:10"),
+						Str(ASStatus, "1"),
+					),
+				),
+			),
+		),
+	)
+	got, err := Unmarshal(Marshal(tree))
+	if err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if !reflect.DeepEqual(got, tree) {
+		t.Fatalf("EAS16 round-trip mismatch:\n got %#v\nwant %#v", got, tree)
+	}
+
+	rmTree := Elem(STSettings,
+		Elem(STRightsManagementInformation,
+			Str(STStatus, "1"),
+			Elem(STGet,
+				Elem(RMRightsManagementTemplates,
+					Elem(RMRightsManagementTemplate,
+						Str(RMTemplateID, "t1"),
+						Str(RMTemplateName, "Conf"),
+						Str(RMTemplateDescription, "Desc"),
+					),
+				),
+			),
+		),
+	)
+	gotRM, err := Unmarshal(Marshal(rmTree))
+	if err != nil {
+		t.Fatalf("Unmarshal RM: %v", err)
+	}
+	if !reflect.DeepEqual(gotRM, rmTree) {
+		t.Fatalf("RM round-trip mismatch:\n got %#v\nwant %#v", gotRM, rmTree)
+	}
+}

@@ -1,6 +1,7 @@
 package objectstore
 
 import (
+	"database/sql"
 	"fmt"
 	"strings"
 	"time"
@@ -27,21 +28,28 @@ const (
 )
 
 // FollowupFlag is a message's follow-up flag (MS-OXOFLAG): the status, its
-// color, the optional follow-up text, and the due / complete times. The zero
-// value is "no flag" (Status FlagStatusNone, no color); the times are zero when
-// unset.
+// color, the optional follow-up text, reminder fields, and the due / complete
+// times. The zero value is "no flag" (Status FlagStatusNone, no color); the times
+// are zero when unset.
 type FollowupFlag struct {
-	Status   int32
-	Color    int32
-	Request  string
-	Start    time.Time
-	DueBy    time.Time
-	Complete time.Time
+	Status        int32
+	Color         int32
+	Request       string
+	Subject       string
+	Start         time.Time
+	DueBy         time.Time
+	Complete      time.Time
+	DateCompleted time.Time
+	ReminderSet   bool
+	ReminderTime  time.Time
 }
 
+var nameFollowupSubject = mapi.PropertyName{Kind: mapi.MnidString, GUID: mapi.PsPublicStrings, Name: "FollowupSubject"}
+
 type resolvedFollowupTags struct {
-	req, remDue, start, due          mapi.PropTag
-	hasReq, hasRem, hasStart, hasDue bool
+	req, remDue, start, due, remSet, remTime, dateDone, subj         mapi.PropTag
+	hasReq, hasRem, hasStart, hasDue, hasRemSet, hasRemTime, hasDone bool
+	hasSubj                                                          bool
 }
 
 func (s *Store) resolveFollowupReadTags() (resolvedFollowupTags, []mapi.PropTag, error) {
@@ -57,6 +65,10 @@ func (s *Store) resolveFollowupReadTags() (resolvedFollowupTags, []mapi.PropTag,
 		{mapi.NameReminderSignalTime, mapi.PtSysTime, &r.remDue, &r.hasRem},
 		{mapi.NameTaskStartDate, mapi.PtSysTime, &r.start, &r.hasStart},
 		{mapi.NameTaskDueDate, mapi.PtSysTime, &r.due, &r.hasDue},
+		{mapi.NameReminderSet, mapi.PtBoolean, &r.remSet, &r.hasRemSet},
+		{mapi.NameReminderTime, mapi.PtSysTime, &r.remTime, &r.hasRemTime},
+		{mapi.NameTaskDateCompleted, mapi.PtSysTime, &r.dateDone, &r.hasDone},
+		{nameFollowupSubject, mapi.PtUnicode, &r.subj, &r.hasSubj},
 	}
 	for i := range specs {
 		sp := specs[i]
@@ -84,21 +96,43 @@ func (s *Store) GetFollowupFlag(messageID int64) (FollowupFlag, error) {
 	if err != nil {
 		return f, err
 	}
+	applyFollowupProps(&f, r, props)
+	return f, nil
+}
+
+func applyFollowupProps(f *FollowupFlag, r resolvedFollowupTags, props mapi.PropertyValues) {
 	f.Status = propOr[int32](props, mapi.PrFlagStatus, 0)
 	f.Color = propOr[int32](props, mapi.PrFollowupIcon, 0)
 	f.Complete = propTime(props, mapi.PrFlagCompleteTime)
 	if r.hasReq {
 		f.Request = propOr(props, r.req, "")
 	}
+	if r.hasSubj {
+		f.Subject = propOr(props, r.subj, "")
+	}
 	if r.hasStart {
 		f.Start = propTime(props, r.start)
 	}
-	if r.hasDue {
-		f.DueBy = propTime(props, r.due)
-	} else if r.hasRem {
-		f.DueBy = propTime(props, r.remDue)
+	f.DueBy = resolveFollowupDue(r, props)
+	if r.hasRemSet {
+		f.ReminderSet = propOr[bool](props, r.remSet, false)
 	}
-	return f, nil
+	if r.hasRemTime {
+		f.ReminderTime = propTime(props, r.remTime)
+	}
+	if r.hasDone {
+		f.DateCompleted = propTime(props, r.dateDone)
+	}
+}
+
+func resolveFollowupDue(r resolvedFollowupTags, props mapi.PropertyValues) time.Time {
+	if r.hasDue {
+		return propTime(props, r.due)
+	}
+	if r.hasRem {
+		return propTime(props, r.remDue)
+	}
+	return time.Time{}
 }
 
 // propOr reads a property as the type the caller expects, falling back to a
@@ -151,33 +185,71 @@ func (s *Store) SetFollowupFlag(messageID int64, f FollowupFlag) error {
 }
 
 func (s *Store) appendFollowupNamedProps(pv *mapi.PropertyValues, f FollowupFlag) error {
-	if f.Request != "" {
-		reqTag, _, err := s.namedProptag(mapi.NameFlagRequest, mapi.PtUnicode, true)
-		if err != nil {
-			return err
-		}
-		pv.Set(reqTag, f.Request)
+	if err := s.appendFollowupStrings(pv, f); err != nil {
+		return err
 	}
-	if !f.Start.IsZero() {
-		startTag, startFound, err := s.namedProptag(mapi.NameTaskStartDate, mapi.PtSysTime, true)
-		if err != nil {
+	if err := s.appendFollowupDates(pv, f); err != nil {
+		return err
+	}
+	return s.appendFollowupReminderProps(pv, f)
+}
+
+func (s *Store) appendFollowupStrings(pv *mapi.PropertyValues, f FollowupFlag) error {
+	if f.Request != "" {
+		if err := s.setNamedPropVal(pv, mapi.NameFlagRequest, mapi.PtUnicode, f.Request); err != nil {
 			return err
 		}
-		if startFound {
-			pv.Set(startTag, mapi.UnixToNTTime(f.Start))
+	}
+	if f.Subject != "" {
+		if err := s.setNamedPropVal(pv, nameFollowupSubject, mapi.PtUnicode, f.Subject); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) appendFollowupDates(pv *mapi.PropertyValues, f FollowupFlag) error {
+	if !f.Start.IsZero() {
+		if err := s.setNamedPropVal(pv, mapi.NameTaskStartDate, mapi.PtSysTime, mapi.UnixToNTTime(f.Start)); err != nil {
+			return err
 		}
 	}
 	if !f.DueBy.IsZero() {
-		names := []mapi.PropertyName{mapi.NameReminderSignalTime, mapi.NameTaskDueDate}
-		for i := range names {
-			tag, tagFound, err := s.namedProptag(names[i], mapi.PtSysTime, true)
-			if err != nil {
+		for _, n := range []mapi.PropertyName{mapi.NameReminderSignalTime, mapi.NameTaskDueDate} {
+			if err := s.setNamedPropVal(pv, n, mapi.PtSysTime, mapi.UnixToNTTime(f.DueBy)); err != nil {
 				return err
 			}
-			if tagFound {
-				pv.Set(tag, mapi.UnixToNTTime(f.DueBy))
-			}
 		}
+	}
+	if !f.DateCompleted.IsZero() {
+		if err := s.setNamedPropVal(pv, mapi.NameTaskDateCompleted, mapi.PtSysTime, mapi.UnixToNTTime(f.DateCompleted)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) appendFollowupReminderProps(pv *mapi.PropertyValues, f FollowupFlag) error {
+	if f.ReminderSet {
+		if err := s.setNamedPropVal(pv, mapi.NameReminderSet, mapi.PtBoolean, true); err != nil {
+			return err
+		}
+	}
+	if !f.ReminderTime.IsZero() {
+		if err := s.setNamedPropVal(pv, mapi.NameReminderTime, mapi.PtSysTime, mapi.UnixToNTTime(f.ReminderTime)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) setNamedPropVal(pv *mapi.PropertyValues, name mapi.PropertyName, typ mapi.PropType, val any) error {
+	tag, found, err := s.namedProptag(name, typ, true)
+	if err != nil {
+		return err
+	}
+	if found {
+		pv.Set(tag, val)
 	}
 	return nil
 }
@@ -194,6 +266,10 @@ func (s *Store) ClearFollowupFlag(messageID int64) error {
 		{mapi.NameReminderSignalTime, mapi.PtSysTime},
 		{mapi.NameTaskStartDate, mapi.PtSysTime},
 		{mapi.NameTaskDueDate, mapi.PtSysTime},
+		{mapi.NameReminderSet, mapi.PtBoolean},
+		{mapi.NameReminderTime, mapi.PtSysTime},
+		{mapi.NameTaskDateCompleted, mapi.PtSysTime},
+		{nameFollowupSubject, mapi.PtUnicode},
 	}
 	for i := range specs {
 		nr := specs[i]
@@ -222,15 +298,30 @@ func (s *Store) namedProptag(name mapi.PropertyName, typ mapi.PropType, create b
 	return mapi.PropTag(uint32(ids[0])<<16 | uint32(typ)), true, nil
 }
 
-// setIndexFlagged sets or clears the IMAP \Flagged bit in the index for a
-// message id, so the follow-up flag and the IMAP flag stay consistent.
-func (s *Store) setIndexFlagged(messageID int64, flagged bool) error {
-	v := 0
-	if flagged {
-		v = 1
+// setIndexFlagged sets or clears the IMAP \Flagged bit and advances modseq in
+// the index for a message id, so follow-up flag edits stay CONDSTORE-visible.
+func (s *Store) setIndexFlagged(messageID int64, flagged bool) (err error) {
+	tx, err := s.idxdb.Begin()
+	if err != nil {
+		return err
 	}
-	_, err := s.idxdb.Exec(`UPDATE messages SET flagged=? WHERE message_id=?`, v, messageID)
-	return err
+	defer rollbackTx(tx, &err)
+	var fid int64
+	qErr := tx.QueryRow(`SELECT folder_id FROM messages WHERE message_id=?`, messageID).Scan(&fid)
+	if qErr != nil {
+		if qErr == sql.ErrNoRows {
+			return nil
+		}
+		return qErr
+	}
+	ms, err := nextModSeq(tx, fid)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE messages SET flagged=?, modseq=? WHERE message_id=?`, boolToInt(flagged), ms, messageID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // GetCategories reads a message's category list (PidNameKeywords). A message

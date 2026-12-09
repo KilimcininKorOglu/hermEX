@@ -3,16 +3,18 @@ package activesync
 import (
 	"net/http"
 	"strconv"
+	"time"
 
 	"hermex/internal/objectstore"
 	"hermex/internal/wbxml"
 )
 
-// GetItemEstimate status codes (MS-ASCMD): 1 success, 2 the collection's sync
-// key is not primed or does not match (the client must Sync first).
+// GetItemEstimate status codes (MS-ASCMD 2.2.3.177.8): 1 success, 2 not
+// primed, 110 invalid FilterType.
 const (
-	estimateStatusOK        = 1
-	estimateStatusNotPrimed = 2
+	estimateStatusOK         = 1
+	estimateStatusNotPrimed  = 2
+	estimateStatusInvalidOpt = 110
 )
 
 // handleGetItemEstimate answers GetItemEstimate: per collection it reports how
@@ -63,36 +65,74 @@ func (s *Server) handleGetItemEstimate(w http.ResponseWriter, r *http.Request, s
 // tells the device to Sync it first. On failure it also names the log event the
 // caller reports the failure under.
 func estimateCollection(st *objectstore.Store, dev *deviceState, c *wbxml.Node) (*wbxml.Node, string, error) {
-	// The collection id and sync key may arrive on either the GetItemEstimate
-	// or the AirSync code page depending on the client; accept both.
-	collID := c.ChildText(wbxml.ASCollectionID)
-	if collID == "" {
-		collID = c.ChildText(wbxml.GIECollectionID)
-	}
+	collID := estimateCollectionID(c)
 	cstate := dev.collection(collID)
 	folderID, perr := strconv.ParseInt(collID, 10, 64)
 	if collID == "" || cstate.SyncKey == "" || c.ChildText(wbxml.ASSyncKey) != cstate.SyncKey || perr != nil {
 		return estimateResponse(collID, estimateStatusNotPrimed, 0), "", nil
 	}
-	// Object collections (calendar, contacts) are versioned by object change
-	// number, not the IMAP index, so their estimate must read the same object list
-	// Sync does.
-	_, isObject, err := objectClassFor(st, folderID)
+	cls, isObject, err := objectClassFor(st, folderID)
 	if err != nil {
 		return nil, "objects.list.fail", err
 	}
+	className := "Email"
 	if isObject {
-		objs, err := st.ListFolderObjects(folderID)
-		if err != nil {
-			return nil, "objects.list.fail", err
-		}
-		return estimateResponse(collID, estimateStatusOK, objectChangeCount(cstate.Items, objs)), "", nil
+		className = classNameForObject(cls.base)
 	}
+	ft, ok := resolveEstimateFilterType(c, className, cstate.FilterType)
+	if !ok {
+		return estimateResponse(collID, estimateStatusInvalidOpt, 0), "", nil
+	}
+	if isObject {
+		return estimateObjectCount(st, collID, folderID, className, ft, cstate)
+	}
+	return estimateMailCount(st, collID, folderID, ft, cstate)
+}
+
+func estimateCollectionID(c *wbxml.Node) string {
+	// The collection id may arrive on either GetItemEstimate or AirSync code page.
+	if collID := c.ChildText(wbxml.ASCollectionID); collID != "" {
+		return collID
+	}
+	return c.ChildText(wbxml.GIECollectionID)
+}
+
+func resolveEstimateFilterType(c *wbxml.Node, className string, fallback int) (int, bool) {
+	opts := c.Child(wbxml.ASOptions)
+	if opts == nil {
+		return fallback, true
+	}
+	rawFT := opts.ChildText(wbxml.ASFilterType)
+	if rawFT == "" {
+		return fallback, true
+	}
+	parsed, err := strconv.Atoi(rawFT)
+	if err != nil || !validateFilterType(className, parsed) {
+		return 0, false
+	}
+	return parsed, true
+}
+
+func estimateObjectCount(st *objectstore.Store, collID string, folderID int64, className string, ft int, cstate *collectionState) (*wbxml.Node, string, error) {
+	objs, err := st.ListFolderObjects(folderID)
+	if err != nil {
+		return nil, "objects.list.fail", err
+	}
+	changes := pendingObjectChangesFiltered(st, className, ft, time.Now().UTC(), objs, cstate)
+	return estimateResponse(collID, estimateStatusOK, len(changes)), "", nil
+}
+
+func estimateMailCount(st *objectstore.Store, collID string, folderID int64, ft int, cstate *collectionState) (*wbxml.Node, string, error) {
 	live, err := st.ListMessages(folderID)
 	if err != nil {
 		return nil, "messages.list.fail", err
 	}
-	return estimateResponse(collID, estimateStatusOK, len(diffSnapshot(cstate.Items, live))), "", nil
+	cns, cnErr := st.FolderMessageChangeNumbers(folderID)
+	if cnErr != nil {
+		cns = nil
+	}
+	changes := diffMailSnapshot(cstate, live, cns, ft, time.Now().UTC())
+	return estimateResponse(collID, estimateStatusOK, len(changes)), "", nil
 }
 
 // estimateResponse builds one GetItemEstimate Response element.

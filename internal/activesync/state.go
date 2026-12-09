@@ -26,12 +26,31 @@ type deviceState struct {
 	PingFolders   []string                    `json:"pingFolders,omitempty"`
 }
 
+// savedBodyPref persists the collection's Options/BodyPreference and MIME/IRM
+// settings across Sync requests when the client omits <Options> (sticky
+// options per MS-ASCMD 2.2.3.125.6).
+type savedBodyPref struct {
+	Type                    int  `json:"type,omitempty"`
+	Truncation              int  `json:"truncation,omitempty"`
+	AllOrNone               bool `json:"allOrNone,omitempty"`
+	Preview                 int  `json:"preview,omitempty"`
+	MIMESupport             int  `json:"mimeSupport,omitempty"`
+	RightsManagementSupport bool `json:"rightsManagementSupport,omitempty"`
+}
+
 // collectionState is one collection's content sync state for a device: the
-// current sync key and the item snapshot (ServerId -> flag/read bits) that the
-// snapshot-diff Sync compares the live folder against.
+// current sync key, the item snapshots (ServerId -> flag/read bits and object
+// change numbers), sticky collection options, and the previous response cached
+// for SyncKey replay recovery (MS-ASCMD 3.1.5.9).
 type collectionState struct {
-	SyncKey string           `json:"syncKey,omitempty"`
-	Items   map[string]int64 `json:"items,omitempty"`
+	SyncKey          string            `json:"syncKey,omitempty"`
+	Items            map[string]int64  `json:"items,omitempty"`
+	ItemVersions     map[string]uint64 `json:"itemVersions,omitempty"`
+	FilterType       int               `json:"filterType,omitempty"`
+	HasFilterType    bool              `json:"hasFilterType,omitempty"`
+	BodyPref         *savedBodyPref    `json:"bodyPref,omitempty"`
+	PrevSyncKey      string            `json:"prevSyncKey,omitempty"`
+	ReplayCollection []byte            `json:"replayCollection,omitempty"`
 }
 
 // device returns the device's state, creating it if absent.

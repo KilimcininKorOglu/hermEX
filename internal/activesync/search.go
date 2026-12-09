@@ -81,22 +81,19 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, sess *sess
 // in the requested representation, the same render the Sync command uses, so the
 // device can show and open a result without a second fetch.
 func (s *Server) handleMailboxSearch(w http.ResponseWriter, store *wbxml.Node, sess *session) {
-	freetext := strings.ToLower(strings.TrimSpace(descendantText(store.Child(wbxml.SRQuery), wbxml.SRFreeText)))
-	folderFilter := descendantText(store.Child(wbxml.SRQuery), wbxml.ASCollectionID)
+	opts := store.Child(wbxml.SROptions)
+	pref := parseBodyPrefFromOptions(opts)
+	deep := opts != nil && opts.Child(wbxml.SRDeepTraversal) != nil
+	rebuild := opts != nil && opts.Child(wbxml.SRRebuildResults) != nil
 
-	pref := bodyPref{}
-	deep := false
-	if opts := store.Child(wbxml.SROptions); opts != nil {
-		pref = parseBodyPref(opts)
-		deep = opts.Child(wbxml.SRDeepTraversal) != nil
-	}
 	lo, hi, status := searchRange(store)
 	if status != srStoreOK {
 		writeWBXML(w, mailboxSearchReply(status, nil, 0, 0, 0))
 		return
 	}
 
-	if freetext == "" {
+	query := store.Child(wbxml.SRQuery)
+	if query == nil || len(query.Children) == 0 {
 		writeWBXML(w, mailboxSearchReply(srStoreOK, nil, 0, 0, 0))
 		return
 	}
@@ -108,8 +105,21 @@ func (s *Server) handleMailboxSearch(w http.ResponseWriter, store *wbxml.Node, s
 	}
 	defer s.closeStore(sess.user, st)
 
-	hits := mailboxSearchHits(st, freetext, folderFilter, deep)
+	if rebuild {
+		if _, rerr := st.RebuildSearchIndex(context.Background()); rerr != nil {
+			s.recordSwallowed(sess, "search.rebuild.fail", rerr)
+		}
+	}
+	hits, qStatus := runStructuredMailboxSearch(st, query, deep)
+	if qStatus != srStoreOK {
+		writeWBXML(w, mailboxSearchReply(qStatus, nil, 0, 0, 0))
+		return
+	}
 
+	s.renderMailboxSearchPage(w, st, sess, pref, hits, lo, hi)
+}
+
+func (s *Server) renderMailboxSearchPage(w http.ResponseWriter, st *objectstore.Store, sess *session, pref bodyPref, hits []searchHit, lo, hi int) {
 	total := len(hits)
 	lo = min(max(lo, 0), total)
 	end := max(min(hi+1, total), lo)
@@ -121,13 +131,12 @@ func (s *Server) handleMailboxSearch(w http.ResponseWriter, store *wbxml.Node, s
 		sid := strconv.FormatUint(uint64(h.m.UID), 10)
 		raw, err := st.GetMessageRaw(h.fid, h.m.UID)
 		if err != nil {
-			// A hit whose bytes will not read cannot be described; answering it
-			// with an empty body would show the device a message that is not there.
 			s.recordSwallowed(sess, "search.read.fail", err)
 			writeWBXML(w, mailboxSearchReply(srStatusServerError, nil, 0, 0, 0))
 			return
 		}
-		appdata := emailAppData(mailRender{st: st, pref: pref, protocol: sess.protocol}, raw, h.m, collID, sid)
+		rc := mailRender{st: st, pref: pref, protocol: sess.protocol, folderID: h.fid, irm: s.IRM, user: sess.user}
+		appdata := emailAppData(rc, raw, h.m, collID, sid)
 		results = append(results, wbxml.Elem(wbxml.SRResult,
 			wbxml.Str(wbxml.ASClass, "Email"),
 			wbxml.Str(wbxml.SRLongId, collID+":"+sid),

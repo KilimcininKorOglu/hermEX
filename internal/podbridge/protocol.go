@@ -337,15 +337,24 @@ type PublicFolderResp struct {
 
 // DeviceInfo mirrors activesync.DeviceInfo without creating a package cycle.
 type DeviceInfo struct {
-	DeviceID      string `json:"deviceId"`
-	DeviceUser    string `json:"deviceUser"`
-	DeviceType    string `json:"deviceType"`
-	UserAgent     string `json:"userAgent"`
-	ASVersion     string `json:"asVersion"`
-	FirstSync     int64  `json:"firstSync"`
-	LastSync      int64  `json:"lastSync"`
-	FoldersSynced int    `json:"foldersSynced"`
-	WipeStatus    int    `json:"wipeStatus"`
+	DeviceID            string `json:"deviceId"`
+	DeviceUser          string `json:"deviceUser"`
+	DeviceType          string `json:"deviceType"`
+	UserAgent           string `json:"userAgent"`
+	ASVersion           string `json:"asVersion"`
+	Model               string `json:"model,omitempty"`
+	IMEI                string `json:"imei,omitempty"`
+	FriendlyName        string `json:"friendlyName,omitempty"`
+	OS                  string `json:"os,omitempty"`
+	OSLanguage          string `json:"osLanguage,omitempty"`
+	PhoneNumber         string `json:"phoneNumber,omitempty"`
+	EnableOutboundSMS   string `json:"enableOutboundSMS,omitempty"`
+	MobileOperator      string `json:"mobileOperator,omitempty"`
+	HasRecoveryPassword bool   `json:"hasRecoveryPassword,omitempty"`
+	FirstSync           int64  `json:"firstSync"`
+	LastSync            int64  `json:"lastSync"`
+	FoldersSynced       int    `json:"foldersSynced"`
+	WipeStatus          int    `json:"wipeStatus"`
 }
 
 // AdminStoreReq invokes one MailboxStore method on a remote pod.

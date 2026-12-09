@@ -78,17 +78,24 @@ func (s *Server) handleUserDeviceAction(w http.ResponseWriter, r *http.Request) 
 // info with times formatted for display, a status label, and the actions the
 // current wipe state permits.
 type deviceView struct {
-	DeviceID      string
-	DeviceUser    string
-	DeviceType    string
-	UserAgent     string
-	ASVersion     string
-	FirstSync     stamp
-	LastSync      stamp
-	FoldersSynced int
-	Status        string
-	CanWipe       bool // no wipe outstanding -> a wipe can be queued
-	CanCancel     bool // a wipe is queued but not yet acknowledged -> it can be cancelled
+	DeviceID       string
+	DeviceUser     string
+	DeviceType     string
+	UserAgent      string
+	ASVersion      string
+	Model          string
+	IMEI           string
+	FriendlyName   string
+	OS             string
+	OSLanguage     string
+	PhoneNumber    string
+	MobileOperator string
+	FirstSync      stamp
+	LastSync       stamp
+	FoldersSynced  int
+	Status         string
+	CanWipe        bool // no wipe outstanding -> a wipe can be queued
+	CanCancel      bool // a wipe is queued but not yet acknowledged -> it can be cancelled
 }
 
 // wipeStatusLabel renders a device's remote-wipe status for display.
@@ -119,17 +126,24 @@ func deviceViewsOf(devs []activesync.DeviceInfo, c clock) []deviceView {
 	for _, d := range devs {
 		wiped := d.WipeStatus == activesync.WipeStatusWiped || d.WipeStatus == activesync.WipeStatusAccountWiped
 		out = append(out, deviceView{
-			DeviceID:      d.DeviceID,
-			DeviceUser:    d.DeviceUser,
-			DeviceType:    d.DeviceType,
-			UserAgent:     d.UserAgent,
-			ASVersion:     d.ASVersion,
-			FirstSync:     c.unix(d.FirstSync),
-			LastSync:      c.unix(d.LastSync),
-			FoldersSynced: d.FoldersSynced,
-			Status:        wipeStatusLabel(d.WipeStatus),
-			CanWipe:       d.WipeStatus < activesync.WipeStatusPending,
-			CanCancel:     d.WipeStatus >= activesync.WipeStatusPending && !wiped,
+			DeviceID:       d.DeviceID,
+			DeviceUser:     d.DeviceUser,
+			DeviceType:     d.DeviceType,
+			UserAgent:      d.UserAgent,
+			ASVersion:      d.ASVersion,
+			Model:          d.Model,
+			IMEI:           d.IMEI,
+			FriendlyName:   d.FriendlyName,
+			OS:             d.OS,
+			OSLanguage:     d.OSLanguage,
+			PhoneNumber:    d.PhoneNumber,
+			MobileOperator: d.MobileOperator,
+			FirstSync:      c.unix(d.FirstSync),
+			LastSync:       c.unix(d.LastSync),
+			FoldersSynced:  d.FoldersSynced,
+			Status:         wipeStatusLabel(d.WipeStatus),
+			CanWipe:        d.WipeStatus < activesync.WipeStatusPending,
+			CanCancel:      d.WipeStatus >= activesync.WipeStatusPending && !wiped,
 		})
 	}
 	return out

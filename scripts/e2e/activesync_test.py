@@ -215,6 +215,8 @@ def eas_req(
     content_type: str = "application/vnd.ms-sync.wbxml",
     insecure: bool = False,
     extra_params: dict[str, str] | None = None,
+    proto: str = "14.1",
+    extra_headers: dict[str, str] | None = None,
 ) -> tuple[int, dict[str, str], bytes]:
     url = base_url.rstrip("/") + "/Microsoft-Server-ActiveSync"
     if cmd:
@@ -225,8 +227,10 @@ def eas_req(
     if user is not None and password is not None:
         token = base64.b64encode(f"{user}:{password}".encode("utf-8")).decode("ascii")
         req.add_header("Authorization", f"Basic {token}")
-    req.add_header("MS-ASProtocolVersion", "14.1")
+    req.add_header("MS-ASProtocolVersion", proto)
     req.add_header("X-MS-PolicyKey", policy_key)
+    for k, v in (extra_headers or {}).items():
+        req.add_header(k, v)
     if body is not None:
         req.add_header("Content-Type", content_type)
 
@@ -251,7 +255,7 @@ def test_auth_and_options(cfg: EASConfig) -> None:
     vers_hdr = hdrs.get("ms-asprotocolversions", "")
     record(
         "OPTIONS_EAS",
-        st == 200 and "FolderSync" in cmds_hdr and "14.1" in vers_hdr,
+        st == 200 and "FolderSync" in cmds_hdr and "Find" in cmds_hdr and "14.1" in vers_hdr and "16.0" in vers_hdr and "16.1" in vers_hdr,
         f"versions={vers_hdr}",
     )
 
@@ -287,17 +291,21 @@ def test_provision(cfg: EASConfig) -> str:
     return policy_key
 
 
-def find_inbox_id(tokens: list[tuple[int, int, str]]) -> str:
+def find_folder_id_by_type(tokens: list[tuple[int, int, str]], want_type: str, fallback: str = "") -> str:
     cur_server_id = ""
     for p, t, val in tokens:
         if p == 7 and t == 0x08:
             cur_server_id = val
-        elif p == 7 and t == 0x0A and val == "2" and cur_server_id:
+        elif p == 7 and t == 0x0A and val == want_type and cur_server_id:
             return cur_server_id
-    return "1"
+    return fallback
 
 
-def test_folder_lifecycle(cfg: EASConfig, policy_key: str) -> str:
+def find_inbox_id(tokens: list[tuple[int, int, str]]) -> str:
+    return find_folder_id_by_type(tokens, "2", "1")
+
+
+def test_folder_lifecycle(cfg: EASConfig, policy_key: str) -> dict[str, str]:
     w = WBXMLWriter()
     w.start(7, 0x16)
     w.elem(7, 0x12, "0")
@@ -307,7 +315,9 @@ def test_folder_lifecycle(cfg: EASConfig, policy_key: str) -> str:
     strs = wbxml_find_strings(body)
     folder_sync_key = first_tag_value(tokens, 7, 0x12)
     inbox_id = find_inbox_id(tokens)
-    record("FolderSync", st == 200 and "Inbox" in strs and bool(folder_sync_key), f"sync_key={folder_sync_key} inbox={inbox_id}")
+    drafts_id = find_folder_id_by_type(tokens, "3", "")
+    tasks_id = find_folder_id_by_type(tokens, "7", "")
+    record("FolderSync", st == 200 and "Inbox" in strs and bool(folder_sync_key), f"sync_key={folder_sync_key} inbox={inbox_id} drafts={drafts_id}")
 
     test_folder_name = f"E2E_EAS_{uuid.uuid4().hex[:6]}"
     w = WBXMLWriter()
@@ -327,7 +337,7 @@ def test_folder_lifecycle(cfg: EASConfig, policy_key: str) -> str:
     if new_folder_id:
         upd_key = test_folder_update(cfg, policy_key, new_sync_key or folder_sync_key, new_folder_id, test_folder_name)
         test_folder_delete(cfg, policy_key, upd_key, new_folder_id)
-    return inbox_id
+    return {"inbox": inbox_id, "drafts": drafts_id, "tasks": tasks_id}
 
 
 def test_folder_update(cfg: EASConfig, policy_key: str, sync_key: str, folder_id: str, name: str) -> str:
@@ -681,6 +691,314 @@ def run_attachment_and_move_checks(cfg: EASConfig, policy_key: str, inbox_id: st
             eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "FolderDelete", cfg.device_id, policy_key, wd.bytes(), insecure=cfg.insecure)
 
 
+def eas_post_sync_16(cfg: EASConfig, policy_key: str, w: WBXMLWriter, proto: str = "16.1") -> tuple[int, list[tuple[int, int, str]], list[tuple[int, int, str | bytes]]]:
+    st, _, body = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "Sync", cfg.device_id, policy_key, w.bytes(), insecure=cfg.insecure, proto=proto)
+    return st, wbxml_tokens(body), wbxml_tokens_raw(body)
+
+
+def test_eas16_filtertype_and_replay(cfg: EASConfig, policy_key: str, inbox_id: str) -> None:
+    w_bad = WBXMLWriter()
+    w_bad.start(0, 0x05)
+    w_bad.start(0, 0x1C)
+    w_bad.start(0, 0x0F)
+    w_bad.elem(0, 0x0B, "0")
+    w_bad.elem(0, 0x12, inbox_id)
+    w_bad.start(0, 0x17)
+    w_bad.elem(0, 0x18, "8")
+    w_bad.end()
+    w_bad.end()
+    w_bad.end()
+    w_bad.end()
+    st, toks, _ = eas_post_sync_16(cfg, policy_key, w_bad)
+    record("EAS16_FilterType8_Email_Status4", st == 200 and first_tag_value(toks, 0, 0x0E) == "4", f"status={first_tag_value(toks, 0, 0x0E)}")
+
+    st0, toks0, _ = eas_post_sync_16(cfg, policy_key, WBXMLWriter_sync_prime(inbox_id))
+    sk0 = first_tag_value(toks0, 0, 0x0B)
+    w_gie = WBXMLWriter()
+    w_gie.start(6, 0x05)
+    w_gie.start(6, 0x07)
+    w_gie.start(6, 0x08)
+    w_gie.elem(0, 0x0B, sk0 or "1")
+    w_gie.elem(6, 0x0A, inbox_id)
+    w_gie.start(0, 0x17)
+    w_gie.elem(0, 0x18, "8")
+    w_gie.end()
+    w_gie.end()
+    w_gie.end()
+    w_gie.end()
+    st_gie, _, b_gie = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "GetItemEstimate", cfg.device_id, policy_key, w_gie.bytes(), insecure=cfg.insecure, proto="16.1")
+    gie_st = first_tag_value(wbxml_tokens(b_gie), 6, 0x0E)
+    record("EAS16_GIE_FilterType8_Status110", st_gie == 200 and gie_st == "110", f"status={gie_st}")
+
+    w_win = WBXMLWriter()
+    w_win.start(0, 0x05)
+    w_win.start(0, 0x1C)
+    w_win.start(0, 0x0F)
+    w_win.elem(0, 0x0B, sk0)
+    w_win.elem(0, 0x12, inbox_id)
+    w_win.elem(0, 0x15, "5")
+    w_win.start(0, 0x17)
+    w_win.elem(0, 0x18, "3")
+    w_win.end()
+    w_win.end()
+    w_win.end()
+    w_win.end()
+    st1, toks1, _ = eas_post_sync_16(cfg, policy_key, w_win)
+    sk1 = first_tag_value(toks1, 0, 0x0B)
+    st2, toks2, _ = eas_post_sync_16(cfg, policy_key, w_win)
+    sk2 = first_tag_value(toks2, 0, 0x0B)
+    record("EAS16_SyncKey_ReplayRecovery", st0 == 200 and st1 == 200 and st2 == 200 and bool(sk1) and sk1 == sk2 and first_tag_value(toks2, 0, 0x0E) == "1", f"sk1={sk1} sk2={sk2}")
+
+
+def WBXMLWriter_sync_prime(folder_id: str) -> WBXMLWriter:
+    w = WBXMLWriter()
+    w.start(0, 0x05)
+    w.start(0, 0x1C)
+    w.start(0, 0x0F)
+    w.elem(0, 0x0B, "0")
+    w.elem(0, 0x12, folder_id)
+    w.end()
+    w.end()
+    w.end()
+    return w
+
+
+def test_eas16_drafts_flags_and_search(cfg: EASConfig, policy_key: str, folders: dict[str, str]) -> None:
+    drafts_id = folders.get("drafts", "")
+    inbox_id = folders["inbox"]
+    if not drafts_id:
+        record("EAS16_Drafts_Suite", False, "Drafts folder not present in FolderSync")
+        return
+
+    # Inbox Add must fail with Status 6.
+    _, toks_inb, _ = eas_post_sync_16(cfg, policy_key, WBXMLWriter_sync_prime(inbox_id))
+    sk_inb = first_tag_value(toks_inb, 0, 0x0B)
+    w_inb = WBXMLWriter()
+    w_inb.start(0, 0x05)
+    w_inb.start(0, 0x1C)
+    w_inb.start(0, 0x0F)
+    w_inb.elem(0, 0x0B, sk_inb)
+    w_inb.elem(0, 0x12, inbox_id)
+    w_inb.start(0, 0x16)
+    w_inb.start(0, 0x07)
+    w_inb.elem(0, 0x0C, "badinbox1")
+    w_inb.start(0, 0x1D)
+    w_inb.elem(2, 0x14, "Disallowed")
+    w_inb.end()
+    w_inb.end()
+    w_inb.end()
+    w_inb.end()
+    w_inb.end()
+    w_inb.end()
+    _, t_inb_add, _ = eas_post_sync_16(cfg, policy_key, w_inb)
+    record("EAS16_Draft_Add_Outside_Drafts_Status6", first_tag_value(t_inb_add, 0, 0x0E) == "6", f"status={first_tag_value(t_inb_add, 0, 0x0E)}")
+
+    _, t_d0, _ = eas_post_sync_16(cfg, policy_key, WBXMLWriter_sync_prime(drafts_id))
+    sk_d = first_tag_value(t_d0, 0, 0x0B)
+    token_marker = f"E2EEAS16Draft_{uuid.uuid4().hex[:8]}"
+    draft_sid = ""
+    try:
+        # 1) Add draft with body, categories, flag, importance and attachment.
+        w_add = WBXMLWriter()
+        w_add.start(0, 0x05)
+        w_add.start(0, 0x1C)
+        w_add.start(0, 0x0F)
+        w_add.elem(0, 0x0B, sk_d)
+        w_add.elem(0, 0x12, drafts_id)
+        w_add.start(0, 0x16)
+        w_add.start(0, 0x07)
+        w_add.elem(0, 0x0C, "dr1")
+        w_add.start(0, 0x1D)
+        w_add.elem(2, 0x14, token_marker)
+        w_add.elem(2, 0x12, "2")
+        w_add.start(2, 0x1B)
+        w_add.elem(2, 0x1C, "Urgent")
+        w_add.end()
+        w_add.start(2, 0x3A)
+        w_add.elem(2, 0x3B, "2")
+        w_add.elem(2, 0x3D, "Follow up")
+        w_add.end()
+        w_add.start(17, 0x05)
+        w_add.elem(17, 0x06, "1")
+        w_add.elem(17, 0x0B, f"Body {token_marker}")
+        w_add.end()
+        w_add.start(17, 0x0E)
+        w_add.start(17, 0x1C)
+        w_add.elem(17, 0x1E, "attc1")
+        w_add.elem(17, 0x10, "note.txt")
+        w_add.opaque_elem(17, 0x1F, b"hermex-eas16-draft-att")
+        w_add.end()
+        w_add.end()
+        w_add.end()
+        w_add.end()
+        w_add.end()
+        w_add.end()
+        w_add.end()
+        w_add.end()
+        st_add, t_add, _ = eas_post_sync_16(cfg, policy_key, w_add)
+        sk_d = first_tag_value(t_add, 0, 0x0B)
+        draft_sid = first_tag_value(t_add, 0, 0x0D)
+        att_ref = first_tag_value(t_add, 17, 0x11)
+        record("EAS16_Draft_Add", st_add == 200 and bool(draft_sid) and bool(att_ref), f"sid={draft_sid} ref={att_ref}")
+
+        if draft_sid:
+            # 2) Change draft in place: update subject + trigger <email2:Send/> without To -> Status 183.
+            w_chg = WBXMLWriter()
+            w_chg.start(0, 0x05)
+            w_chg.start(0, 0x1C)
+            w_chg.start(0, 0x0F)
+            w_chg.elem(0, 0x0B, sk_d)
+            w_chg.elem(0, 0x12, drafts_id)
+            w_chg.start(0, 0x16)
+            w_chg.start(0, 0x08)
+            w_chg.elem(0, 0x0D, draft_sid)
+            w_chg.elem(22, 0x17)
+            w_chg.start(0, 0x1D)
+            w_chg.elem(2, 0x14, f"{token_marker}_Upd")
+            w_chg.end()
+            w_chg.end()
+            w_chg.end()
+            w_chg.end()
+            w_chg.end()
+            w_chg.end()
+            st_chg, t_chg, _ = eas_post_sync_16(cfg, policy_key, w_chg)
+            sk_d = first_tag_value(t_chg, 0, 0x0B)
+            resp_statuses = [v for p, t, v in t_chg if p == 0 and t == 0x0E]
+            record("EAS16_Draft_Send_NoRecip_Status183", st_chg == 200 and "183" in resp_statuses, f"statuses={resp_statuses}")
+
+            # 3) Search with RebuildResults + Or + DeepTraversal across Mailbox & invalid date Status 2.
+            w_sr = WBXMLWriter()
+            w_sr.start(15, 0x05)
+            w_sr.start(15, 0x07)
+            w_sr.elem(15, 0x08, "Mailbox")
+            w_sr.start(15, 0x09)
+            w_sr.start(15, 0x13)
+            w_sr.elem(0, 0x12, drafts_id)
+            w_sr.start(15, 0x14)
+            w_sr.elem(15, 0x15, token_marker)
+            w_sr.elem(15, 0x15, "nonexistent_term_xyz")
+            w_sr.end()
+            w_sr.end()
+            w_sr.end()
+            w_sr.start(15, 0x0A)
+            w_sr.elem(15, 0x17)
+            w_sr.elem(15, 0x19)
+            w_sr.start(17, 0x05)
+            w_sr.elem(17, 0x06, "1")
+            w_sr.elem(17, 0x07, "50")
+            w_sr.elem(17, 0x18, "12")
+            w_sr.end()
+            w_sr.end()
+            w_sr.end()
+            w_sr.end()
+            st_sr, _, b_sr = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "Search", cfg.device_id, policy_key, w_sr.bytes(), insecure=cfg.insecure, proto="16.1")
+            t_sr = wbxml_tokens(b_sr)
+            long_id = first_tag_value(t_sr, 15, 0x18)
+            sr_total = first_tag_value(t_sr, 15, 0x10)
+            record("EAS16_Search_Or_Deep_Preview", st_sr == 200 and sr_total == "1" and bool(long_id), f"total={sr_total} long_id={long_id}")
+
+            # Invalid Search date format -> Status 2.
+            w_baddt = WBXMLWriter()
+            w_baddt.start(15, 0x05)
+            w_baddt.start(15, 0x07)
+            w_baddt.elem(15, 0x08, "Mailbox")
+            w_baddt.start(15, 0x09)
+            w_baddt.start(15, 0x13)
+            w_baddt.start(15, 0x1B)
+            w_baddt.elem(2, 0x0F)
+            w_baddt.elem(15, 0x12, "invalid-eas-date")
+            w_baddt.end()
+            w_baddt.end()
+            w_baddt.end()
+            w_baddt.end()
+            w_baddt.end()
+            _, _, b_bd = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "Search", cfg.device_id, policy_key, w_baddt.bytes(), insecure=cfg.insecure, proto="16.1")
+            record("EAS16_Search_InvalidDate_Status2", first_tag_value(wbxml_tokens(b_bd), 15, 0x0C) == "2", f"status={first_tag_value(wbxml_tokens(b_bd), 15, 0x0C)}")
+
+            # Find 16.1 extra props on the draft.
+            w_fnd = WBXMLWriter()
+            w_fnd.start(25, 0x05)
+            w_fnd.elem(25, 0x06, "1")
+            w_fnd.start(25, 0x07)
+            w_fnd.start(25, 0x08)
+            w_fnd.start(25, 0x09)
+            w_fnd.elem(25, 0x0B, token_marker)
+            w_fnd.end()
+            w_fnd.end()
+            w_fnd.end()
+            w_fnd.end()
+            st_fnd, _, b_fnd = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "Find", cfg.device_id, policy_key, w_fnd.bytes(), insecure=cfg.insecure, proto="16.1")
+            t_fnd = wbxml_tokens(b_fnd)
+            has_att_val = first_tag_value(t_fnd, 25, 0x15)
+            prev_val = first_tag_value(t_fnd, 25, 0x14)
+            record("EAS16_Find_Preview_HasAtt", st_fnd == 200 and has_att_val == "1" and bool(prev_val), f"has_att={has_att_val} preview={prev_val!r}")
+
+            if long_id:
+                # ItemOperations Fetch by LongId + BodyPreference + Range + MultiPart header.
+                w_io = WBXMLWriter()
+                w_io.start(20, 0x05)
+                w_io.start(20, 0x06)
+                w_io.elem(20, 0x07, "Mailbox")
+                w_io.elem(15, 0x18, long_id)
+                w_io.start(20, 0x08)
+                w_io.elem(20, 0x09, "0-7")
+                w_io.start(17, 0x05)
+                w_io.elem(17, 0x06, "1")
+                w_io.end()
+                w_io.end()
+                w_io.end()
+                w_io.end()
+                st_io, h_io, b_io = eas_req(
+                    cfg.base_url, "POST", cfg.user, cfg.password, "ItemOperations",
+                    cfg.device_id, policy_key, w_io.bytes(), insecure=cfg.insecure,
+                    proto="16.1", extra_headers={"MS-ASAcceptMultiPart": "T"},
+                )
+                is_mp = h_io.get("content-type", "").startswith("application/vnd.ms-sync.multipart")
+                part_count = int.from_bytes(b_io[:4], "little") if len(b_io) >= 4 else 0
+                record("EAS16_ItemOps_Fetch_LongId_Range_MultiPart", st_io == 200 and is_mp and part_count >= 2, f"ct={h_io.get('content-type')} parts={part_count}")
+    finally:
+        if draft_sid and sk_d:
+            w_del = WBXMLWriter()
+            w_del.start(0, 0x05)
+            w_del.start(0, 0x1C)
+            w_del.start(0, 0x0F)
+            w_del.elem(0, 0x0B, sk_d)
+            w_del.elem(0, 0x12, drafts_id)
+            w_del.elem(0, 0x1E, "0")
+            w_del.start(0, 0x16)
+            w_del.start(0, 0x09)
+            w_del.elem(0, 0x0D, draft_sid)
+            w_del.end()
+            w_del.end()
+            w_del.end()
+            w_del.end()
+            w_del.end()
+            eas_post_sync_16(cfg, policy_key, w_del)
+
+
+def test_eas16_settings_device_and_irm(cfg: EASConfig, policy_key: str) -> None:
+    w = WBXMLWriter()
+    w.start(18, 0x05)
+    w.start(18, 0x16)
+    w.start(18, 0x08)
+    w.elem(18, 0x17, "E2E-Pixel-9")
+    w.elem(18, 0x19, "Kerem Test Phone")
+    w.elem(18, 0x1A, "Android 15")
+    w.elem(18, 0x20, "hermex-e2e-ua/16.1")
+    w.elem(18, 0x21, "1")
+    w.elem(18, 0x22, "Turkcell")
+    w.end()
+    w.end()
+    w.start(18, 0x2B)
+    w.elem(18, 0x07)
+    w.end()
+    w.end()
+    st, _, body = eas_req(cfg.base_url, "POST", cfg.user, cfg.password, "Settings", cfg.device_id, policy_key, w.bytes(), insecure=cfg.insecure, proto="16.1")
+    toks = wbxml_tokens(body)
+    rm_statuses = [v for p, t, v in toks if p == 18 and t == 0x06]
+    record("EAS16_Settings_DeviceInfo_And_IRM", st == 200 and any(s in ("1", "169") for s in rm_statuses), f"statuses={rm_statuses}")
+
+
 def run_tests(args: argparse.Namespace) -> int:
     cfg = EASConfig(
         base_url=args.base_url.rstrip("/"),
@@ -691,10 +1009,14 @@ def run_tests(args: argparse.Namespace) -> int:
     )
     test_auth_and_options(cfg)
     policy_key = test_provision(cfg)
-    inbox_id = test_folder_lifecycle(cfg, policy_key)
+    folders = test_folder_lifecycle(cfg, policy_key)
+    inbox_id = folders["inbox"]
     test_sync_and_ping(cfg, policy_key, inbox_id)
     test_directory_and_settings(cfg, policy_key)
     test_compose_and_items(cfg, policy_key, inbox_id, args.skip_send)
+    test_eas16_filtertype_and_replay(cfg, policy_key, inbox_id)
+    test_eas16_drafts_flags_and_search(cfg, policy_key, folders)
+    test_eas16_settings_device_and_irm(cfg, policy_key)
 
     failed = [r for r in RESULTS if not r[1]]
     print(f"\nSUMMARY: {len(RESULTS) - len(failed)}/{len(RESULTS)} passed, {len(failed)} failed")
