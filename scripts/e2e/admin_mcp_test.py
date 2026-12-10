@@ -2433,15 +2433,17 @@ def verify_egress_ip_pools_and_warmup(
 
 def verify_cloud_migration_orchestration_e2e(cfg: AdminMCPConfig, hdrs: dict, token: str, sid: str, dom_name: str) -> None:
     if not dom_name:
+        record("Cloud_Migration_Endpoints", False, "empty dom_name")
         return
     ok_ld, ld_obj = mcp_tool_json(cfg, token, sid, 350, "list_domains")
     dom_id = 0
     if ok_ld and isinstance(ld_obj, list):
         for d in ld_obj:
-            if isinstance(d, dict) and d.get("name") == dom_name:
-                dom_id = int(d.get("id") or 0)
+            if isinstance(d, dict) and str(d.get("Name", d.get("name", ""))) == dom_name:
+                dom_id = int(d.get("ID") or d.get("id") or 0)
                 break
     if dom_id <= 0:
+        record("Cloud_Migration_Endpoints", False, f"domain_id not found for {dom_name}")
         return
     ts = int(time.time())
     ep_name = f"E2E-M365-{ts}"
@@ -2527,13 +2529,15 @@ def verify_cloud_migration_orchestration_e2e(cfg: AdminMCPConfig, hdrs: dict, to
             "sync_interval_minutes": 15,
             "dry_run": True,
         })
-        xo_job_id = int((good_obj or {}).get("id") or 0) if isinstance(good_obj, dict) else 0
+        xo_job_id = int((good_obj or {}).get("ID") or (good_obj or {}).get("id") or 0) if isinstance(good_obj, dict) else 0
         tok_redacted = ok_good and "e2e-oauth-secret" not in json.dumps(good_obj)
         ok_canj, _ = mcp_tool_json(cfg, token, sid, 365, "cancel_migration", {"id": xo_job_id}) if xo_job_id > 0 else (False, {})
+        ok_showj, showj_obj = mcp_tool_json(cfg, token, sid, 365, "show_migration", {"id": xo_job_id}) if xo_job_id > 0 else (False, {})
+        j_status = str((showj_obj or {}).get("Status") or "") if isinstance(showj_obj, dict) else ""
         record(
             "IMAP_XOAUTH2_Plaintext_Rejected_TLS_OK",
-            bool((not ok_bad) and ok_good and xo_job_id > 0 and tok_redacted and ok_canj),
-            f"bad_rejected={not ok_bad} xo_job={xo_job_id} redacted={tok_redacted}",
+            bool((not ok_bad) and ok_good and xo_job_id > 0 and tok_redacted and ok_showj and (ok_canj or j_status in ("cancelled", "failed"))),
+            f"bad_rejected={not ok_bad} xo_job={xo_job_id} redacted={tok_redacted} status={j_status}",
         )
     finally:
         if batch_id > 0:
