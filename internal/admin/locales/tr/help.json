@@ -12,7 +12,7 @@
       "zones": "İstemcinin IP adresinin arandığı DNS engel listesi bölgeleri. Listede bulunmak DNSBL ağırlığını ekler. Denetimi kapatmak için boş bırakın."
     },
     "limits": {
-      "imapLiteral": "Bir IMAP istemcisinin tek komutta gönderebileceği en büyük literal, örneğin APPEND ile yüklediği ileti.",
+      "imapLiteral": "Bir IMAP istemcisinin tek komutta gönderebileceği en büyük literal, örneğin APPEND ile yüklediği ileti. Aynı zamanda IMAP APPENDLIMIT (RFC 7889) limiti olarak ilan edilir.",
       "webmailPreview": "Bir ileti açılınca webmail'in kendiliğinden önizlediği en büyük ek. Daha büyüğü yalnızca okuyucu isteyince önizlenir.",
       "freebusy": "Tek bir uygunluk isteğinin sorgulayabileceği posta kutusu sayısı. Her posta kutusu tam bir takvim taraması gerektirir. Bu yüzden bu değer tek isteğin işini sınırlar."
     },

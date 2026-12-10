@@ -31,6 +31,23 @@ var errProtocol = errors.New("imap: protocol error")
 // already been discarded, so the caller answers BAD and keeps serving.
 var errLineTooLong = fmt.Errorf("%w: command line too long", errProtocol)
 
+// errLiteralTooBig marks a non-synchronizing or pre-auth literal exceeding the cap.
+var errLiteralTooBig = fmt.Errorf("%w: literal exceeds limit", errProtocol)
+
+// syncLiteralTooBigError reports an authenticated synchronizing literal exceeding
+// APPENDLIMIT before continuation, so the server sends NO [TOOBIG] without closing.
+type syncLiteralTooBigError struct {
+	tag string
+}
+
+func (e syncLiteralTooBigError) Error() string {
+	return "imap: synchronizing literal exceeds limit"
+}
+
+func (e syncLiteralTooBigError) Unwrap() error {
+	return errProtocol
+}
+
 // tokenKind classifies a lexed command token.
 type tokenKind uint8
 
@@ -46,9 +63,10 @@ const (
 // token is one lexed element of a command line. literal records whether a
 // tString arrived as a literal (and so may carry 8-bit/binary octets).
 type token struct {
-	kind    tokenKind
-	val     string
-	literal bool
+	kind     tokenKind
+	val      string
+	literal  bool
+	literal8 bool
 }
 
 // isAtom reports whether t is an atom equal to want, case-insensitively (IMAP
@@ -122,6 +140,7 @@ type commandReader struct {
 	// password are all a client sends then, and an anonymous client must not make
 	// the server allocate a mail-sized buffer.
 	authed func() bool
+	cmdTag string
 }
 
 // readByte reads one byte of the command line and counts it against the line cap.
@@ -169,7 +188,7 @@ func discardLine(br *bufio.Reader) error {
 // terminating CRLF is consumed and not emitted. An empty line yields no tokens.
 func (r *commandReader) readCommand() ([]token, error) {
 	var toks []token
-	r.lineBytes, r.literalBytes = 0, 0
+	r.lineBytes, r.literalBytes, r.cmdTag = 0, 0, ""
 	for {
 		b, err := r.readByte()
 		if err != nil {
@@ -191,6 +210,11 @@ func (r *commandReader) readCommand() ([]token, error) {
 			if err != nil {
 				return nil, err
 			}
+			if len(toks) == 0 {
+				if tag, ok := t.str(); ok {
+					r.cmdTag = tag
+				}
+			}
 			toks = append(toks, t)
 		}
 	}
@@ -209,19 +233,8 @@ func (r *commandReader) readToken(b byte) (token, error) {
 	if kind, ok := punctuationTokens[b]; ok {
 		return token{kind: kind}, nil
 	}
-	switch b {
-	case '"':
-		s, err := r.readQuoted()
-		if err != nil {
-			return token{}, err
-		}
-		return token{kind: tString, val: s}, nil
-	case '{':
-		s, err := r.readLiteral()
-		if err != nil {
-			return token{}, err
-		}
-		return token{kind: tString, val: s, literal: true}, nil
+	if tok, handled, err := r.readSpecialToken(b); handled || err != nil {
+		return tok, err
 	}
 	if err := r.br.UnreadByte(); err != nil {
 		return token{}, err
@@ -232,6 +245,20 @@ func (r *commandReader) readToken(b byte) (token, error) {
 		return token{}, err
 	}
 	return token{kind: tAtom, val: atom}, nil
+}
+
+func (r *commandReader) readSpecialToken(b byte) (token, bool, error) {
+	switch b {
+	case '"':
+		s, err := r.readQuoted()
+		return token{kind: tString, val: s}, true, err
+	case '{':
+		s, err := r.readLiteral()
+		return token{kind: tString, val: s, literal: true}, true, err
+	case '~':
+		return r.tryReadLiteral8()
+	}
+	return token{}, false, nil
 }
 
 // readLine reads one raw CRLF-terminated line and returns it without the
@@ -321,23 +348,35 @@ func (r *commandReader) readQuoted() (string, error) {
 // optional '+' (non-synchronizing, RFC 7888/2088), the closing brace and CRLF,
 // then exactly count octets. For a synchronizing literal it first writes a
 // command-continuation request so the client knows to send the data.
+func (r *commandReader) tryReadLiteral8() (token, bool, error) {
+	peeked, peekErr := r.br.Peek(1)
+	if peekErr != nil || len(peeked) == 0 || peeked[0] != '{' {
+		return token{}, false, nil
+	}
+	if brace, err := r.readByte(); err != nil || brace != '{' {
+		return token{}, true, err
+	}
+	s, err := r.readLiteral()
+	if err != nil {
+		return token{}, true, err
+	}
+	return token{kind: tString, val: s, literal: true, literal8: true}, true, nil
+}
+
 func (r *commandReader) readLiteral() (string, error) {
 	n, nonSync, err := r.readLiteralHeader()
 	if err != nil {
 		return "", err
 	}
-	if r.literalBytes+int64(n) > r.literalLimit() {
-		return "", fmt.Errorf("%w: literal of %d bytes exceeds limit", errProtocol, n)
-	}
-	r.literalBytes += int64(n)
 	if err := r.expectCRLF(); err != nil {
 		return "", err
 	}
-	if !nonSync && r.bw != nil {
-		if _, err := r.bw.WriteString("+ Ready for literal data\r\n"); err != nil {
-			return "", err
-		}
-		if err := r.bw.Flush(); err != nil {
+	if err := r.checkLiteralCap(n, nonSync); err != nil {
+		return "", err
+	}
+	r.literalBytes += int64(n)
+	if !nonSync {
+		if err := r.sendLiteralReady(); err != nil {
 			return "", err
 		}
 	}
@@ -346,6 +385,27 @@ func (r *commandReader) readLiteral() (string, error) {
 		return "", err
 	}
 	return string(buf), nil
+}
+
+func (r *commandReader) checkLiteralCap(n int, nonSync bool) error {
+	if r.literalBytes+int64(n) <= r.literalLimit() {
+		return nil
+	}
+	authed := r.authed == nil || r.authed()
+	if !nonSync && authed && r.cmdTag != "" {
+		return syncLiteralTooBigError{tag: r.cmdTag}
+	}
+	return fmt.Errorf("%w: literal of %d bytes", errLiteralTooBig, n)
+}
+
+func (r *commandReader) sendLiteralReady() error {
+	if r.bw == nil {
+		return nil
+	}
+	if _, err := r.bw.WriteString("+ Ready for literal data\r\n"); err != nil {
+		return err
+	}
+	return r.bw.Flush()
 }
 
 // readLiteralHeader reads the byte count up to the closing brace and reports

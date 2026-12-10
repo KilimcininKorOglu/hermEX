@@ -28,9 +28,8 @@ func (c *conn) cmdStore(tag string, args []token, byUID bool) {
 		c.bad(tag, "STORE requires a sequence set and flags")
 		return
 	}
-	set, err := parseSeqArg(args[0])
-	if err != nil {
-		c.bad(tag, "invalid sequence set")
+	set, ok := c.parseTaggedSeqArg(tag, args[0], byUID)
+	if !ok {
 		return
 	}
 	req, problem := c.parseStoreRequest(args[1:])
@@ -291,9 +290,8 @@ func (c *conn) cmdUIDExpunge(tag string, args []token) {
 		c.bad(tag, "UID EXPUNGE requires a sequence set")
 		return
 	}
-	set, err := parseSeqArg(args[0])
-	if err != nil {
-		c.bad(tag, "invalid sequence set")
+	set, ok := c.parseTaggedSeqArg(tag, args[0], true)
+	if !ok {
 		return
 	}
 	max := c.sel.maxUID()
@@ -362,10 +360,7 @@ func (c *conn) cmdClose(tag string) {
 	if !c.readOnly {
 		c.doExpunge(false)
 	}
-	c.sel = nil
-	c.selPublic = false
-	c.selRemotePub = false
-	c.selPubRights = 0
+	c.resetSelection()
 	c.state = stateAuth
 	c.ok(tag, "CLOSE completed")
 }
@@ -377,10 +372,7 @@ func (c *conn) cmdUnselect(tag string) {
 		c.no(tag, "no mailbox selected")
 		return
 	}
-	c.sel = nil
-	c.selPublic = false
-	c.selRemotePub = false
-	c.selPubRights = 0
+	c.resetSelection()
 	c.state = stateAuth
 	c.ok(tag, "UNSELECT completed")
 }
@@ -435,29 +427,13 @@ func (c *conn) cmdCopy(tag string, args []token, byUID bool) {
 		c.no(tag, "no mailbox selected")
 		return
 	}
-	if len(args) < 2 {
-		c.bad(tag, "COPY requires a sequence set and a mailbox")
-		return
-	}
-	set, err := parseSeqArg(args[0])
-	if err != nil {
-		c.bad(tag, "invalid sequence set")
-		return
-	}
-	dest, ok := args[1].str()
+	set, tgt, ok := c.copyMoveDest(tag, "COPY", args, byUID)
 	if !ok {
-		c.bad(tag, "COPY requires a mailbox name")
-		return
-	}
-	tgt, ok, errText := c.resolveAppendDestTarget(dest)
-	if !ok {
-		c.no(tag, errText)
 		return
 	}
 	if !tgt.remote && c.refuseOverQuota(tag, tgt.st) {
 		return
 	}
-
 	srcUIDs, dstUIDs, err := c.copyToTargetWithErr(set, byUID, tgt)
 	if err != nil {
 		c.no(tag, copyTargetErrText(err, "copy failed"))
@@ -468,6 +444,33 @@ func (c *conn) cmdCopy(tag string, args []token, byUID bool) {
 		verb = "UID COPY"
 	}
 	c.replyCopyOK(tag, verb, tgt, srcUIDs, dstUIDs)
+}
+
+func (c *conn) copyMoveDest(tag, verb string, args []token, byUID bool) (seqSet, appendTarget, bool) {
+	if len(args) < 2 {
+		c.bad(tag, verb+" requires a sequence set and a mailbox")
+		return seqSet{}, appendTarget{}, false
+	}
+	set, ok := c.parseTaggedSeqArg(tag, args[0], byUID)
+	if !ok {
+		return seqSet{}, appendTarget{}, false
+	}
+	rawDest, ok := args[1].str()
+	if !ok {
+		c.bad(tag, verb+" requires a mailbox name")
+		return seqSet{}, appendTarget{}, false
+	}
+	dest, ok := c.decodeMailboxName(rawDest)
+	if !ok {
+		c.no(tag, "invalid mailbox name")
+		return seqSet{}, appendTarget{}, false
+	}
+	tgt, ok, errText := c.resolveAppendDestTarget(dest)
+	if !ok {
+		c.no(tag, errText)
+		return seqSet{}, appendTarget{}, false
+	}
+	return set, tgt, true
 }
 
 // cmdMove handles MOVE and (byUID) UID MOVE (RFC 6851): it copies the addressed
@@ -484,7 +487,7 @@ func (c *conn) cmdMove(tag string, args []token, byUID bool) {
 		c.no(tag, "mailbox is read-only")
 		return
 	}
-	set, tgt, ok := c.moveTargetDest(tag, args)
+	set, tgt, ok := c.moveTargetDest(tag, args, byUID)
 	if !ok {
 		return
 	}
@@ -512,24 +515,9 @@ func (c *conn) cmdMove(tag string, args []token, byUID bool) {
 	c.answerExpunge(tag, verb, failed)
 }
 
-func (c *conn) moveTargetDest(tag string, args []token) (seqSet, appendTarget, bool) {
-	if len(args) < 2 {
-		c.bad(tag, "MOVE requires a sequence set and a mailbox")
-		return seqSet{}, appendTarget{}, false
-	}
-	set, err := parseSeqArg(args[0])
-	if err != nil {
-		c.bad(tag, "invalid sequence set")
-		return seqSet{}, appendTarget{}, false
-	}
-	dest, ok := args[1].str()
+func (c *conn) moveTargetDest(tag string, args []token, byUID bool) (seqSet, appendTarget, bool) {
+	set, tgt, ok := c.copyMoveDest(tag, "MOVE", args, byUID)
 	if !ok {
-		c.bad(tag, "MOVE requires a mailbox name")
-		return seqSet{}, appendTarget{}, false
-	}
-	tgt, ok, errText := c.resolveAppendDestTarget(dest)
-	if !ok {
-		c.no(tag, errText)
 		return seqSet{}, appendTarget{}, false
 	}
 	if !tgt.remote && tgt.st != c.curStore() && c.refuseOverQuota(tag, tgt.st) {
@@ -576,6 +564,14 @@ func (c *conn) copyToTargetWithErr(set seqSet, byUID bool, tgt appendTarget) (sr
 func (c *conn) copyOneToTarget(tgt appendTarget, msg objectstore.MessageInfo, crossOwnStore bool) (objectstore.MessageInfo, error) {
 	if crossOwnStore {
 		return c.copyCrossStoreMessage(tgt, msg)
+	}
+	if !tgt.remote && !c.selRemotePub && c.curStore() == tgt.st {
+		if tgt.isArchive {
+			if err := c.checkStoreQuotaForSize(tgt, msg.Size); err != nil {
+				return objectstore.MessageInfo{}, err
+			}
+		}
+		return tgt.st.CopyMessage(c.sel.id, msg.UID, tgt.fid)
 	}
 	raw, err := c.selGetMessageRaw(msg.UID)
 	if err != nil {
@@ -640,9 +636,14 @@ func (c *conn) cmdAppend(tag string, args []token) {
 }
 
 func (c *conn) resolveAppendTargetDest(tag string, mailboxTok token) (appendTarget, bool) {
-	mailbox, ok := mailboxTok.str()
+	rawMailbox, ok := mailboxTok.str()
 	if !ok {
 		c.bad(tag, "APPEND requires a mailbox name")
+		return appendTarget{}, false
+	}
+	mailbox, ok := c.decodeMailboxName(rawMailbox)
+	if !ok {
+		c.no(tag, "invalid mailbox name")
 		return appendTarget{}, false
 	}
 	tgt, ok, errText := c.resolveAppendDestTarget(mailbox)
@@ -660,26 +661,44 @@ func (c *conn) appendTargetGroups(rest []token, tgt appendTarget) (uids []uint32
 	for len(rest) > 0 {
 		flags, r2 := appendFlags(rest)
 		date, r3 := appendDate(r2)
-		if len(r3) < 1 || !r3[0].literal {
+		payload, nextRest, failMsg, bad := c.consumeAppendLiteral(r3)
+		if failMsg != "" {
 			c.rollbackTarget(tgt, uids)
-			return nil, "APPEND requires a message literal", true
+			return nil, failMsg, bad
 		}
-		if mta.ScanStored(c.srv.Accounts, c.user, "", []byte(r3[0].val), time.Now()) {
+		if int64(len(payload)) > c.srv.EffectiveLiteralLimit() {
+			c.rollbackTarget(tgt, uids)
+			return nil, "[TOOBIG] Message exceeds APPENDLIMIT", false
+		}
+		if mta.ScanStored(c.srv.Accounts, c.user, "", []byte(payload), time.Now()) {
 			c.rollbackTarget(tgt, uids)
 			return nil, "APPEND rejected: a virus was detected", false
 		}
-		info, err := c.appendToTarget(tgt, []byte(r3[0].val), date, flags)
+		info, err := c.appendToTarget(tgt, []byte(payload), date, flags)
 		if err != nil {
 			c.rollbackTarget(tgt, uids)
 			return nil, copyTargetErrText(err, "APPEND failed"), false
 		}
 		uids = append(uids, info.UID)
-		rest = r3[1:]
+		rest = nextRest
 	}
 	if len(uids) == 0 {
 		return nil, "APPEND requires a message literal", true
 	}
 	return uids, "", false
+}
+
+func (c *conn) consumeAppendLiteral(args []token) (payload string, rest []token, failMsg string, malformed bool) {
+	if len(args) >= 4 && args[0].isAtom("UTF8") && args[1].kind == tLParen && args[2].literal && args[3].kind == tRParen {
+		if !c.utf8Mode() {
+			return "", nil, "[CANNOT] UTF8 APPEND requires ENABLE UTF8=ACCEPT or IMAP4rev2", false
+		}
+		return args[2].val, args[4:], "", false
+	}
+	if len(args) < 1 || !args[0].literal {
+		return "", nil, "APPEND requires a message literal", true
+	}
+	return args[0].val, args[1:], "", false
 }
 
 // appendFlags consumes an optional leading parenthesized flag list, returning

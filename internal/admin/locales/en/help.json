@@ -12,7 +12,7 @@
       "zones": "The DNS blocklist zones the client IP address is looked up in. A listing adds the DNSBL weight. Leave it empty to turn the check off."
     },
     "limits": {
-      "imapLiteral": "The largest literal an IMAP client may send in one command, such as the message it uploads with APPEND.",
+      "imapLiteral": "The largest literal an IMAP client may send in one command, such as the message it uploads with APPEND. Also advertised as the IMAP APPENDLIMIT (RFC 7889).",
       "webmailPreview": "The largest attachment webmail previews on its own when a message opens. A larger one is previewed only after the reader asks for it.",
       "freebusy": "How many mailboxes one availability request may look up. Each mailbox costs a full calendar scan, so this limits the work of one request."
     },

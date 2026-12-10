@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 	"time"
@@ -47,6 +48,9 @@ func isPublicName(name string) (sub string, ok bool) {
 // are not unique across the two stores, so the selection's store and id only mean
 // something together.
 func (c *conn) curStore() *objectstore.Store {
+	if c.selShared {
+		return c.selSharedStore
+	}
 	if c.selArchive {
 		return c.archStore
 	}
@@ -215,42 +219,47 @@ func splitPublicPath(sub string) (parentSub, leaf string) {
 }
 
 func (c *conn) cmdCreatePublic(tag, sub string) {
-	if errText := c.runPublicCreate(sub); errText != "" {
+	fid, errText := c.runPublicCreate(sub)
+	if errText != "" {
 		c.no(tag, errText)
+		return
+	}
+	if fid > 0 && c.pubStore != nil {
+		c.ok(tag, fmt.Sprintf("[MAILBOXID (%s)] CREATE completed", storeMailboxID(c.pubStore, fid)))
 		return
 	}
 	c.ok(tag, "CREATE completed")
 }
 
-func (c *conn) runPublicCreate(sub string) string {
+func (c *conn) runPublicCreate(sub string) (int64, string) {
 	if c.srv == nil || c.srv.Pub == nil {
-		return "[NOPERM] public folders unavailable"
+		return 0, "[NOPERM] public folders unavailable"
 	}
 	parentSub, leaf := splitPublicPath(sub)
 	if sub == "" || parentSub == "" || leaf == "" {
-		return "[NOPERM] top-level public folders require an administrator"
+		return 0, "[NOPERM] top-level public folders require an administrator"
 	}
 	parent := c.lookupPublicFolder(parentSub)
 	if parent == nil {
-		return "[TRYCREATE] parent public folder does not exist"
+		return 0, "[TRYCREATE] parent public folder does not exist"
 	}
 	if c.lookupPublicFolder(sub) != nil {
-		return "mailbox already exists"
+		return 0, "mailbox already exists"
 	}
 	return c.createPublicSubfolder(parent.info.ID, leaf)
 }
 
-func (c *conn) createPublicSubfolder(parentFID int64, leaf string) string {
+func (c *conn) createPublicSubfolder(parentFID int64, leaf string) (int64, string) {
 	fid, err := c.srv.Pub.CreateSubfolderForCaller(c.user, parentFID, leaf)
 	switch {
 	case errors.Is(err, publicfolder.ErrAccessDenied):
-		return "[NOPERM] permission denied"
+		return 0, "[NOPERM] permission denied"
 	case errors.Is(err, objectstore.ErrFolderExists):
-		return "mailbox already exists"
+		return 0, "mailbox already exists"
 	case err != nil || fid == 0:
-		return "cannot create public folder"
+		return 0, "cannot create public folder"
 	default:
-		return ""
+		return fid, ""
 	}
 }
 
@@ -372,7 +381,14 @@ func (c *conn) reloadSelected() (*selectedMailbox, error) {
 	if c.selRemotePub {
 		return c.loadRemotePublicMailbox(c.remotePubNode, c.remotePubDom, c.sel.id, c.sel.path)
 	}
-	return loadMailbox(c.curStore(), c.sel.id, c.sel.path)
+	sel, err := loadMailbox(c.curStore(), c.sel.id, c.sel.path)
+	if err != nil {
+		return nil, err
+	}
+	if c.selShared && c.selSharedHidePrivate {
+		sel.msgs = filterOtherUserMessages(c.selSharedStore, sel.msgs, true)
+	}
+	return sel, nil
 }
 
 func (c *conn) selGetMessageRaw(uid uint32) ([]byte, error) {
@@ -441,6 +457,7 @@ type appendTarget struct {
 	fid       int64
 	isPublic  bool
 	isArchive bool
+	isShared  bool
 	remote    bool
 	nodeID    int
 	domain    string
@@ -454,8 +471,9 @@ func (c *conn) resolveAppendDestTarget(name string) (appendTarget, bool, string)
 	}
 	_, isPub := isPublicName(name)
 	_, isArch := isArchiveName(name)
+	_, _, isShared := parseOtherUsersName(name)
 	st, fid, ok, errText := c.resolveAppendDest(name)
-	return appendTarget{st: st, fid: fid, isPublic: isPub, isArchive: isArch}, ok, errText
+	return appendTarget{st: st, fid: fid, isPublic: isPub, isArchive: isArch, isShared: isShared}, ok, errText
 }
 
 func (c *conn) resolveRemotePublicAppend(nodeID int, domain, sub string) (appendTarget, bool, string) {
@@ -558,6 +576,9 @@ func (c *conn) resolveAppendDest(name string) (st *objectstore.Store, fid int64,
 	if sub, isArch := isArchiveName(name); isArch {
 		return c.resolveArchiveDest(sub)
 	}
+	if owner, sub, isOther := parseOtherUsersName(name); isOther {
+		return c.resolveOtherUserDest(owner, sub)
+	}
 	tree, err := loadFolderTree(c.st)
 	if err != nil {
 		return nil, 0, false, "cannot read mailbox list"
@@ -595,10 +616,10 @@ func (c *conn) selectPublic(tag, name, sub string, examine bool) {
 		c.failSelect(tag, "cannot open mailbox")
 		return
 	}
+	c.emitClosedIfRev2()
+	c.resetSelection()
 	c.sel = sel
-	c.selArchive = false
 	c.selPublic = true
-	c.selRemotePub = false
 	c.selPubRights = m.rights
 	c.state = stateSelected
 	c.readOnly = examine || m.rights&(mapi.FrightsEditAny|mapi.FrightsEditOwned|mapi.FrightsDeleteAny|mapi.FrightsDeleteOwned) == 0
@@ -620,8 +641,9 @@ func (c *conn) selectRemotePublic(tag, name, sub string, examine bool, nodeID in
 		c.failSelect(tag, "cannot open mailbox")
 		return
 	}
+	c.emitClosedIfRev2()
+	c.resetSelection()
 	c.sel = sel
-	c.selPublic = false
 	c.selRemotePub = true
 	c.selPubRights = m.rights
 	c.remotePubNode = nodeID
@@ -636,11 +658,9 @@ func (c *conn) selectRemotePublic(tag, name, sub string, examine bool, nodeID in
 // client that believes nothing is selected must not have its next command land on
 // the old mailbox.
 func (c *conn) failSelect(tag, text string) {
+	c.emitClosedIfRev2()
 	c.state = stateAuth
-	c.sel = nil
-	c.selPublic = false
-	c.selRemotePub = false
-	c.selPubRights = 0
+	c.resetSelection()
 	c.no(tag, text)
 }
 
@@ -651,12 +671,12 @@ func (c *conn) selectedMsgCreator(m objectstore.MessageInfo) (string, bool) {
 		})
 		return resp.Creator, err == nil && resp.Exists
 	}
-	creator, err := c.pubStore.MessageCreator(m.ID)
+	creator, err := c.curStore().MessageCreator(m.ID)
 	return creator, err == nil
 }
 
 func (c *conn) canEditSelected(m objectstore.MessageInfo) bool {
-	if !c.selPublic && !c.selRemotePub {
+	if !c.selPublic && !c.selRemotePub && !c.selShared {
 		return true
 	}
 	if c.selPubRights&mapi.FrightsEditAny != 0 {
@@ -670,7 +690,7 @@ func (c *conn) canEditSelected(m objectstore.MessageInfo) bool {
 }
 
 func (c *conn) canDeleteSelected(m objectstore.MessageInfo) bool {
-	if !c.selPublic && !c.selRemotePub {
+	if !c.selPublic && !c.selRemotePub && !c.selShared {
 		return true
 	}
 	if c.selPubRights&mapi.FrightsDeleteAny != 0 {
@@ -739,7 +759,12 @@ func (c *conn) statusPublic(tag, name, sub string, items []string) {
 		c.no(tag, "cannot read mailbox")
 		return
 	}
-	c.untagged("STATUS %s (%s)", safeQuoted(name), statusParts(items, msgs, meta.uidValidity, meta.uidNext, meta.highModSeq))
+	d := statusData{
+		msgs: msgs, uidValidity: meta.uidValidity, uidNext: meta.uidNext,
+		highModSeq: meta.highModSeq, mailboxID: storeMailboxID(st, m.info.ID),
+		appendLimit: c.srv.EffectiveLiteralLimit(),
+	}
+	c.untagged("STATUS %s (%s)", c.wireMailbox(name), statusParts(items, d))
 	c.ok(tag, "STATUS completed")
 }
 
@@ -764,7 +789,13 @@ func (c *conn) statusRemotePublic(tag, name, sub string, items []string, nodeID 
 		return
 	}
 	msgs := mapPublicFolderMsgs(msgsResp.Messages)
-	c.untagged("STATUS %s (%s)", safeQuoted(name), statusParts(items, msgs, statResp.UIDValidity, statResp.UIDNext, statResp.HighestMod))
+	d := statusData{
+		msgs: msgs, uidValidity: statResp.UIDValidity, uidNext: statResp.UIDNext,
+		highModSeq:  statResp.HighestMod,
+		mailboxID:   fmt.Sprintf("Fpub_%s_%d", shortScopeHash(domain), m.info.ID),
+		appendLimit: c.srv.EffectiveLiteralLimit(),
+	}
+	c.untagged("STATUS %s (%s)", c.wireMailbox(name), statusParts(items, d))
 	c.ok(tag, "STATUS completed")
 }
 
@@ -782,30 +813,48 @@ func (c *conn) emitHighestModSeq() {
 // keying the read-only status on c.readOnly (a SELECT of a public folder the
 // caller cannot post to is downgraded to read-only).
 func (c *conn) emitSelected(tag string, sel *selectedMailbox, examine bool) {
+	c.emitSelectedHeaders(sel)
+	c.emitSelectedBodyMeta(sel)
+	if c.condstore {
+		c.emitHighestModSeq()
+	}
+	if c.qrActive {
+		c.emitQResync(sel)
+		c.qrActive = false
+	}
+	c.emitSelectedDone(tag, examine)
+}
+
+func (c *conn) emitSelectedHeaders(sel *selectedMailbox) {
+	if c.imap4rev2 {
+		c.emitSelectedList(sel)
+	}
 	c.untagged("%d EXISTS", sel.maxSeq())
-	c.untagged("0 RECENT")
+	if !c.imap4rev2 {
+		c.untagged("0 RECENT")
+	}
 	c.untagged(`FLAGS (%s)`, supportedFlagNames())
 	if c.readOnly {
 		c.untagged(`OK [PERMANENTFLAGS ()] read-only, no permanent flags`)
 	} else {
 		c.untagged(`OK [PERMANENTFLAGS (%s)] limited`, supportedFlagNames())
 	}
+}
+
+func (c *conn) emitSelectedBodyMeta(sel *selectedMailbox) {
 	c.untagged("OK [UIDVALIDITY %d] validity", sel.uidValidity)
 	c.untagged("OK [UIDNEXT %d] next uid", sel.uidNext)
-	if u := sel.firstUnseen(); u != 0 {
-		c.untagged("OK [UNSEEN %d] first unseen", u)
+	if mid := c.selectedMailboxID(); mid != "" {
+		c.untagged("OK [MAILBOXID (%s)] Ok", mid)
 	}
-	// CONDSTORE (RFC 7162): report the mailbox HIGHESTMODSEQ once the session has
-	// enabled CONDSTORE, so the client has a sync baseline.
-	if c.condstore {
-		c.emitHighestModSeq()
+	if !c.imap4rev2 {
+		if u := sel.firstUnseen(); u != 0 {
+			c.untagged("OK [UNSEEN %d] first unseen", u)
+		}
 	}
-	// QRESYNC SELECT (RFC 7162): emit VANISHED (EARLIER) and the changed-message
-	// FETCH before the tagged OK, then clear the pending request.
-	if c.qrActive {
-		c.emitQResync(sel)
-		c.qrActive = false
-	}
+}
+
+func (c *conn) emitSelectedDone(tag string, examine bool) {
 	verb := "SELECT"
 	if examine {
 		verb = "EXAMINE"
@@ -817,69 +866,14 @@ func (c *conn) emitSelected(tag string, sel *selectedMailbox, examine bool) {
 	c.ok(tag, status+" "+verb+" completed")
 }
 
-// listPublicFolders appends the caller's ACL-visible public folders to a LIST/LSUB
-// response.
-func (c *conn) listPublicFolders(verb, full string) {
-	if nodeID, domain, remote := c.remotePubNodeID(); remote {
-		c.listRemotePublicFolders(verb, full, nodeID, domain)
-		return
-	}
-	st, ok := c.openPub()
-	if !ok {
-		return
-	}
-	all, err := st.ListFolders()
-	if err != nil {
-		return
-	}
-	paths := publicFolderPaths(all)
-	visible := c.visiblePublicFolders(st, all)
-	c.emitPublicList(verb, full, visible, paths)
-}
-
-func (c *conn) listRemotePublicFolders(verb, full string, nodeID int, domain string) {
-	resp, err := c.remotePublicCall(nodeID, podbridge.PublicFolderReq{
-		Op: "visible", Domain: domain, Caller: c.user,
-	})
-	if err != nil || len(resp.Folders) == 0 {
-		return
-	}
-	paths := remotePublicFolderPaths(resp.Folders)
-	infos := make([]objectstore.FolderInfo, len(resp.Folders))
-	for i, f := range resp.Folders {
-		infos[i] = objectstore.FolderInfo{ID: f.ID, ParentID: f.ParentID, DisplayName: f.DisplayName}
-	}
-	c.emitPublicList(verb, full, infos, paths)
-}
-
-func (c *conn) emitPublicList(verb, full string, visible []objectstore.FolderInfo, paths map[int64]string) {
-	if len(visible) == 0 {
-		return
-	}
-	hasChild := make(map[int64]bool, len(visible))
-	for _, f := range visible {
-		if f.ParentID != nil {
-			hasChild[*f.ParentID] = true
+func (c *conn) emitSelectedList(sel *selectedMailbox) {
+	attrs := `\HasNoChildren`
+	if !c.selArchive && !c.selPublic && !c.selRemotePub && !c.selShared {
+		if su := specialUse(sel.id); su != "" {
+			attrs += " " + su
 		}
 	}
-	if imapMatch(full, publicNamespaceRoot) {
-		c.untagged(`%s (\HasChildren \Noselect) "%s" %s`, verb, hierarchySep, safeQuoted(publicNamespaceRoot))
-	}
-	for _, f := range visible {
-		rel := paths[f.ID]
-		if rel == "" {
-			continue
-		}
-		path := publicNamespacePrefix + rel
-		if !imapMatch(full, path) {
-			continue
-		}
-		attr := `\HasNoChildren`
-		if hasChild[f.ID] {
-			attr = `\HasChildren`
-		}
-		c.untagged(`%s (%s) "%s" %s`, verb, attr, hierarchySep, safeQuoted(path))
-	}
+	c.untagged(`LIST (%s) "%s" %s`, attrs, hierarchySep, c.wireMailbox(sel.path))
 }
 
 // visiblePublicFolders narrows a public store's folders to all ones the caller
@@ -905,10 +899,15 @@ func (c *conn) cmdNamespace(tag string) {
 		c.no(tag, "must authenticate first")
 		return
 	}
+	personal := fmt.Sprintf(`(("" "%s"))`, hierarchySep)
 	if _, _, hasArchive := c.openArchive(); hasArchive {
-		c.untagged(`NAMESPACE (("" "%s")("%s" "%s")) NIL (("%s" "%s"))`, hierarchySep, archiveNamespacePrefix, hierarchySep, publicNamespacePrefix, hierarchySep)
-	} else {
-		c.untagged(`NAMESPACE (("" "%s")) NIL (("%s" "%s"))`, hierarchySep, publicNamespacePrefix, hierarchySep)
+		personal = fmt.Sprintf(`(("" "%s")("%s" "%s"))`, hierarchySep, c.encodeMailboxName(archiveNamespacePrefix), hierarchySep)
 	}
+	other := "NIL"
+	if len(c.accessibleOtherUsers()) > 0 {
+		other = fmt.Sprintf(`(("%s" "%s"))`, c.encodeMailboxName(otherUsersPrefix), hierarchySep)
+	}
+	shared := fmt.Sprintf(`(("%s" "%s"))`, c.encodeMailboxName(publicNamespacePrefix), hierarchySep)
+	c.untagged("NAMESPACE %s %s %s", personal, other, shared)
 	c.ok(tag, "NAMESPACE completed")
 }

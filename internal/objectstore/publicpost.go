@@ -326,14 +326,18 @@ func (s *Store) copyMessageWithEvent(src int64, uid uint32, dst int64, emitEvent
 }
 
 func (s *Store) appendCopiedItem(dst int64, m MessageInfo, raw []byte) (MessageInfo, error) {
+	srcEmailID := s.EffectiveEmailID(m)
 	postMeta, metaErr := s.MessagePostMeta(m.ID)
 	if metaErr == nil && strings.HasPrefix(postMeta.MessageClass, "IPM.Post") {
-		return s.AppendPost(dst, raw, m.InternalDate, m.Flags, PostMeta{
+		pm := PostMeta{
 			CreatorEmail: postMeta.Creator,
 			ConvTopic:    postMeta.ConvTopic,
 			ConvIndex:    postMeta.ConvIndex,
 			MessageClass: postMeta.MessageClass,
-		})
+		}
+		return s.appendWithOverlayEmailID(dst, raw, m.InternalDate, m.Flags, func(msg *oxcmail.Message) {
+			applyPostMeta(msg, raw, m.InternalDate, pm)
+		}, true, srcEmailID)
 	}
-	return s.appendWithOverlayCore(dst, raw, m.InternalDate, m.Flags, nil, false)
+	return s.appendWithOverlayEmailID(dst, raw, m.InternalDate, m.Flags, nil, false, srcEmailID)
 }

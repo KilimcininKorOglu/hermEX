@@ -2,8 +2,10 @@ package objectstore
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"time"
 
@@ -305,4 +307,47 @@ func (s *Store) MappingSignature() (mapi.GUID, error) {
 		return mapi.GUID{}, fmt.Errorf("objectstore: read mapping signature: %w", err)
 	}
 	return mapi.ParseGUID(str)
+}
+
+// StoreScopeID returns a stable 16-character lowercase hex identifier for this
+// store, derived from its persistent mailbox GUID (falling back to the store
+// directory path when unreadable). It scopes cross-store RFC 8474 ObjectIDs.
+func (s *Store) StoreScopeID() string {
+	src := ""
+	if s != nil {
+		if g, err := s.storeGUID(); err == nil && g != "" {
+			src = g
+		} else {
+			src = s.dir
+		}
+	}
+	sum := sha256.Sum256([]byte(src))
+	return hex.EncodeToString(sum[:8])
+}
+
+// MailboxObjectID returns an RFC 8474-compliant MAILBOXID for folderID that is
+// stable across renames and globally distinct across personal, archive, shared,
+// and public folder stores.
+func (s *Store) MailboxObjectID(folderID int64) string {
+	return fmt.Sprintf("F%s_%d", s.StoreScopeID(), folderID)
+}
+
+// EffectiveEmailID returns the RFC 8474 EMAILID for m, using the persisted
+// email_id when present or a store-scoped fallback for pre-migration rows.
+func (s *Store) EffectiveEmailID(m MessageInfo) string {
+	if m.EmailID != "" {
+		return m.EmailID
+	}
+	return fmt.Sprintf("M%s_%d", s.StoreScopeID(), m.ID)
+}
+
+// generateEmailID mints a fresh RFC 8474-compliant EMAILID ("M" + 32 hex chars).
+func generateEmailID() string {
+	var b [16]byte
+	n, err := rand.Read(b[:])
+	if err != nil || n != len(b) {
+		binary.BigEndian.PutUint64(b[:8], uint64(time.Now().UnixNano()))
+		return "M" + hex.EncodeToString(b[:8])
+	}
+	return "M" + hex.EncodeToString(b[:])
 }

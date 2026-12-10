@@ -21,20 +21,34 @@ func (c *conn) cmdEnable(tag string, args []token) {
 	}
 	var enabled []string
 	for _, a := range args {
-		switch strings.ToUpper(a.val) {
-		case "CONDSTORE":
-			c.condstore = true
-			enabled = append(enabled, "CONDSTORE")
-		case "QRESYNC":
-			c.condstore = true
-			c.qresync = true
-			enabled = append(enabled, "QRESYNC")
+		if tok := c.enableOneCap(strings.ToUpper(a.val)); tok != "" {
+			enabled = append(enabled, tok)
 		}
 	}
 	if len(enabled) > 0 {
 		c.untagged("ENABLED %s", strings.Join(enabled, " "))
 	}
 	c.ok(tag, "ENABLE completed")
+}
+
+func (c *conn) enableOneCap(name string) string {
+	switch name {
+	case "CONDSTORE":
+		c.condstore = true
+		return "CONDSTORE"
+	case "QRESYNC":
+		c.condstore = true
+		c.qresync = true
+		return "QRESYNC"
+	case "UTF8=ACCEPT":
+		c.utf8Accept = true
+		return "UTF8=ACCEPT"
+	case "IMAP4REV2":
+		c.imap4rev2 = true
+		c.utf8Accept = true
+		return "IMAP4rev2"
+	}
+	return ""
 }
 
 // modseqMap reads the selected folder's per-UID modification sequences fresh, so a
@@ -123,26 +137,85 @@ func (c *conn) emitQResync(sel *selectedMailbox) {
 	}
 }
 
-// splitFetchModifiers strips a trailing (CHANGEDSINCE n [VANISHED]) modifier group
-// (RFC 7162) from the FETCH item tokens, returning the remaining item tokens and
-// the CHANGEDSINCE value (0 = none). ok=false marks a malformed modifier.
-func splitFetchModifiers(args []token) (items []token, changedSince uint64, ok bool) {
+type fetchModifiers struct {
+	changedSince uint64
+	hasPartial   bool
+	partial      partialRange
+}
+
+func parseFetchModifiers(args []token, byUID bool) ([]token, fetchModifiers, bool) {
 	lastOpen := lastTopLevelParen(args)
 	if lastOpen < 0 {
-		return args, 0, true
+		return args, fetchModifiers{}, true
 	}
-	inner := args[lastOpen+1:]
-	if len(inner) == 0 || inner[0].kind != tAtom || !strings.EqualFold(inner[0].val, "CHANGEDSINCE") {
-		return args, 0, true
+	inner := modifierInnerTokens(args[lastOpen+1:])
+	if len(inner) == 0 || !isFetchModifierHead(inner[0]) {
+		return args, fetchModifiers{}, true
 	}
-	if len(inner) < 3 {
-		return nil, 0, false
+	mods, ok := parseModifierTokens(inner, byUID)
+	if !ok {
+		return nil, fetchModifiers{}, false
 	}
-	n, err := strconv.ParseUint(inner[1].val, 10, 64)
-	if err != nil {
-		return nil, 0, false
+	return args[:lastOpen], mods, true
+}
+
+func modifierInnerTokens(toks []token) []token {
+	for i, t := range toks {
+		if t.kind == tRParen {
+			return toks[:i]
+		}
 	}
-	return args[:lastOpen], n, true
+	return toks
+}
+
+func isFetchModifierHead(t token) bool {
+	return t.kind == tAtom && (strings.EqualFold(t.val, "CHANGEDSINCE") || strings.EqualFold(t.val, "PARTIAL"))
+}
+
+func parseModifierTokens(inner []token, byUID bool) (fetchModifiers, bool) {
+	var mods fetchModifiers
+	for i := 0; i < len(inner); {
+		key := strings.ToUpper(inner[i].val)
+		if inner[i].kind != tAtom {
+			return fetchModifiers{}, false
+		}
+		step, ok := applyOneFetchModifier(inner[i:], key, byUID, &mods)
+		if !ok {
+			return fetchModifiers{}, false
+		}
+		i += step
+	}
+	return mods, true
+}
+
+func applyOneFetchModifier(rest []token, key string, byUID bool, mods *fetchModifiers) (int, bool) {
+	switch key {
+	case "CHANGEDSINCE":
+		if len(rest) < 2 {
+			return 0, false
+		}
+		n, err := strconv.ParseUint(rest[1].val, 10, 64)
+		if err != nil {
+			return 0, false
+		}
+		mods.changedSince = n
+		return 2, true
+	case "VANISHED":
+		return 1, mods.changedSince > 0
+	case "PARTIAL":
+		if !byUID || mods.hasPartial || len(rest) < 2 {
+			return 0, false
+		}
+		pr, err := parsePartialRange(rest[1].val)
+		if err != nil {
+			return 0, false
+		}
+		mods.hasPartial = true
+		mods.partial = pr
+		return 2, true
+	default:
+		return 0, false
+	}
 }
 
 // lastTopLevelParen returns the index of the last '(' at nesting depth zero, or

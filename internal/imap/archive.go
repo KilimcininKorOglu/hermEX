@@ -2,6 +2,7 @@ package imap
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 
 	"hermex/internal/directory"
@@ -97,49 +98,13 @@ func (c *conn) selectArchive(tag, name, sub string, examine bool) {
 		c.failSelect(tag, "cannot open archive mailbox")
 		return
 	}
+	c.emitClosedIfRev2()
+	c.resetSelection()
 	c.sel = sel
 	c.selArchive = true
-	c.selPublic = false
-	c.selRemotePub = false
-	c.selPubRights = 0
 	c.state = stateSelected
 	c.readOnly = examine
 	c.emitSelected(tag, sel, examine)
-}
-
-func (c *conn) listArchiveFolders(verb, full string, lsub, onlySpecialUse bool) {
-	if onlySpecialUse {
-		return
-	}
-	st, _, ok := c.openArchive()
-	if !ok {
-		return
-	}
-	tree, err := loadFolderTree(st)
-	if err != nil {
-		return
-	}
-	if !lsub && imapMatch(full, archiveNamespaceRoot) {
-		c.untagged(`%s (\HasChildren \Noselect) "%s" %s`, verb, hierarchySep, safeQuoted(archiveNamespaceRoot))
-	}
-	c.emitArchiveTreeEntries(verb, full, lsub, tree)
-}
-
-func (c *conn) emitArchiveTreeEntries(verb, full string, lsub bool, tree *folderTree) {
-	for _, n := range tree.nodes {
-		if lsub && !n.info.Subscribed {
-			continue
-		}
-		path := archiveNamespacePrefix + n.path
-		if !imapMatch(full, path) {
-			continue
-		}
-		attr := `\HasNoChildren`
-		if n.hasChildren {
-			attr = `\HasChildren`
-		}
-		c.untagged(`%s (%s) "%s" %s`, verb, attr, hierarchySep, safeQuoted(path))
-	}
 }
 
 func (c *conn) statusArchive(tag, name, sub string, items []string) {
@@ -172,7 +137,12 @@ func (c *conn) statusArchive(tag, name, sub string, items []string) {
 		c.no(tag, "cannot read archive mailbox")
 		return
 	}
-	c.untagged("STATUS %s (%s)", safeQuoted(name), statusParts(items, msgs, meta.uidValidity, meta.uidNext, meta.highModSeq))
+	d := statusData{
+		msgs: msgs, uidValidity: meta.uidValidity, uidNext: meta.uidNext,
+		highModSeq: meta.highModSeq, mailboxID: storeMailboxID(st, node.info.ID),
+		appendLimit: c.srv.EffectiveLiteralLimit(),
+	}
+	c.untagged("STATUS %s (%s)", c.wireMailbox(name), statusParts(items, d))
 	c.ok(tag, "STATUS completed")
 }
 
@@ -199,11 +169,12 @@ func (c *conn) cmdCreateArchive(tag, sub string) {
 		c.no(tag, "mailbox already exists")
 		return
 	}
-	if err := c.createMailboxInStore(st, tree, sub); err != nil {
+	fid, err := c.createMailboxInStore(st, tree, sub)
+	if err != nil {
 		c.no(tag, "cannot create archive mailbox")
 		return
 	}
-	c.ok(tag, "CREATE completed")
+	c.ok(tag, fmt.Sprintf("[MAILBOXID (%s)] CREATE completed", storeMailboxID(st, fid)))
 }
 
 func (c *conn) cmdDeleteArchive(tag, sub string) {

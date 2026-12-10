@@ -45,6 +45,8 @@ type MessageInfo struct {
 	// Subject and Sender. See projectPreview/projectHasAttachments.
 	Preview        string
 	HasAttachments bool
+	EmailID        string
+	SaveDate       time.Time
 }
 
 // AppendMessage stores a raw RFC822 message in a folder as a MAPI object: it
@@ -88,6 +90,10 @@ func (s *Store) appendWithOverlay(folderID int64, raw []byte, internalDate time.
 }
 
 func (s *Store) appendWithOverlayCore(folderID int64, raw []byte, internalDate time.Time, flags int64, overlay func(*oxcmail.Message), emitEvent bool) (info MessageInfo, err error) {
+	return s.appendWithOverlayEmailID(folderID, raw, internalDate, flags, overlay, emitEvent, "")
+}
+
+func (s *Store) appendWithOverlayEmailID(folderID int64, raw []byte, internalDate time.Time, flags int64, overlay func(*oxcmail.Message), emitEvent bool, preserveEmailID string) (info MessageInfo, err error) {
 	defer func() {
 		if err != nil {
 			s.logStoreError("append", err)
@@ -123,7 +129,7 @@ func (s *Store) appendWithOverlayCore(folderID int64, raw []byte, internalDate t
 		return MessageInfo{}, err
 	}
 
-	uid, err := s.indexMessage(folderID, eid, mid, msg, int64(len(eml)), internalDate, flags)
+	uid, assignedEmailID, savedAt, err := s.indexMessageWithEmailID(folderID, eid, mid, msg, int64(len(eml)), internalDate, flags, preserveEmailID)
 	if err != nil {
 		return MessageInfo{}, err
 	}
@@ -139,6 +145,8 @@ func (s *Store) appendWithOverlayCore(folderID int64, raw []byte, internalDate t
 		Sender:         projectSender(msg.Props),
 		Preview:        projectPreview(msg.Props),
 		HasAttachments: projectHasAttachments(msg),
+		EmailID:        assignedEmailID,
+		SaveDate:       savedAt,
 	}, nil
 }
 

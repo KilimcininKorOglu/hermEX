@@ -12,6 +12,7 @@ import re
 import socket
 import ssl
 import sys
+import uuid
 import zlib
 
 RESULTS: list[tuple[str, bool, str]] = []
@@ -25,6 +26,8 @@ class IMAPConfig:
     user: str
     password: str
     peer_user: str
+    delegate_user: str
+    delegate_password: str
     sni: str
     insecure: bool
 
@@ -402,6 +405,142 @@ def test_idle_close_compress(c: RawIMAP, cfg: IMAPConfig, test_box2: str, copy_b
     record("CLEANUP_folders", st_d1 == "OK" and st_d2 == "OK", f"d1={st_d1} d2={st_d2}")
 
 
+def test_modern_rfc_extensions(cfg: IMAPConfig) -> None:
+    c = RawIMAP(cfg.host, cfg.port_imaps, use_tls=True, tls_server_name=cfg.sni, insecure=cfg.insecure)
+    st, _, un = c.cmd("CAPABILITY")
+    caps = " ".join(un)
+    want_caps = (
+        "IMAP4rev2", "UTF8=ACCEPT", "OBJECTID", "SAVEDATE", "PREVIEW",
+        "STATUS=SIZE", "LIST-EXTENDED", "LIST-STATUS", "APPENDLIMIT=", "PARTIAL", "SEARCHRES",
+    )
+    record("CAPABILITY_modern_extensions", st == "OK" and all(w in caps for w in want_caps), caps[:140])
+
+    c.cmd(f'LOGIN "{cfg.user}" "{cfg.password}"')
+    st_su, _, un_su = c.cmd('LIST (SPECIAL-USE) "" "*"')
+    su_joined = " ".join(un_su)
+    record("SPECIAL_USE_Archive", st_su == "OK" and "\\Archive" in su_joined, su_joined[:140])
+
+    suffix = uuid.uuid4().hex[:6]
+    utf8_box = f"E2E_Arşiv_{suffix}"
+    mutf7_box = f"E2E_Ar&AV8-iv_{suffix}"
+    ext_box1 = f"E2E_Obj_{suffix}"
+    ext_box2 = f"E2E_ObjCopy_{suffix}"
+    try:
+        st_cr, txt_cr, _ = c.cmd(f'CREATE "{mutf7_box}"')
+        record("CREATE_MAILBOXID", st_cr == "OK" and "[MAILBOXID (F" in txt_cr, txt_cr)
+        _, _, un_l1 = c.cmd(f'LIST "" "{mutf7_box}"')
+        record("mUTF7_before_ENABLE", any(mutf7_box in u for u in un_l1), str(un_l1)[:120])
+
+        st_en, _, un_en = c.cmd("ENABLE IMAP4rev2")
+        record("ENABLE_IMAP4rev2", st_en == "OK" and any("IMAP4rev2" in u for u in un_en), str(un_en)[:100])
+
+        _, _, un_l2 = c.cmd(f'LIST "" "{utf8_box}"')
+        record("UTF8_LIST_after_rev2", any(utf8_box in u for u in un_l2), str(un_l2)[:120])
+
+        _, _, un_sel = c.cmd("SELECT INBOX")
+        sel_txt = " ".join(un_sel)
+        record(
+            "rev2_SELECT_LIST_MAILBOXID_no_RECENT",
+            "* LIST (" in sel_txt and "[MAILBOXID (F" in sel_txt and "RECENT" not in sel_txt,
+            sel_txt[:140],
+        )
+
+        st_es, _, un_es = c.cmd("SEARCH ALL")
+        record("rev2_SEARCH_returns_ESEARCH", st_es == "OK" and any("ESEARCH" in u for u in un_es), str(un_es)[:120])
+
+        c.cmd(f'CREATE "{ext_box1}"')
+        c.cmd(f'CREATE "{ext_box2}"')
+        sample = (
+            f"From: {cfg.user}\r\nTo: {cfg.user}\r\n"
+            f"Subject: E2E Ext {suffix}\r\nMessage-ID: <e2e-{suffix}@hermesdns.com>\r\n\r\n"
+            f"E2E modern preview body {suffix}\r\n"
+        ).encode("utf-8")
+        tag = c.next_tag()
+        c.send_raw(f'{tag} APPEND "{ext_box1}" (\\Seen) {{{len(sample)}+}}\r\n'.encode() + sample + b"\r\n")
+        c.read_until_tag(tag)
+
+        c.cmd(f'SELECT "{ext_box1}"')
+        st_f, _, un_f = c.cmd("UID FETCH 1 (EMAILID THREADID SAVEDATE PREVIEW)")
+        f_txt = " ".join(un_f)
+        m_eid = re.search(r"EMAILID \(([A-Za-z0-9_-]+)\)", f_txt)
+        eid = m_eid.group(1) if m_eid else ""
+        record(
+            "FETCH_OBJECTID_SAVEDATE_PREVIEW",
+            st_f == "OK" and bool(eid) and "SAVEDATE \"" in f_txt and f"E2E modern preview body {suffix}" in f_txt,
+            f_txt[:140],
+        )
+
+        c.cmd(f'UID COPY 1 "{ext_box2}"')
+        c.cmd(f'SELECT "{ext_box2}"')
+        st_c, _, un_c = c.cmd("UID FETCH 1 (EMAILID)")
+        c_txt = " ".join(un_c)
+        record("COPY_preserves_EMAILID", st_c == "OK" and eid != "" and f"EMAILID ({eid})" in c_txt, c_txt[:120])
+
+        st_se, _, un_se = c.cmd(f"UID SEARCH EMAILID {eid}")
+        st_sd, _, un_sd = c.cmd("UID SEARCH SAVEDATESUPPORTED")
+        record(
+            "SEARCH_EMAILID_SAVEDATESUPPORTED",
+            st_se == "OK" and any("ESEARCH" in u and "1" in u for u in un_se) and st_sd == "OK" and any("1" in u for u in un_sd),
+            f"{un_se} / {un_sd}",
+        )
+
+        st_st, _, un_st = c.cmd(f'STATUS "{ext_box2}" (MESSAGES SIZE DELETED MAILBOXID APPENDLIMIT)')
+        st_txt = " ".join(un_st)
+        record(
+            "STATUS_SIZE_DELETED_MAILBOXID_APPENDLIMIT",
+            st_st == "OK" and all(k in st_txt for k in ("SIZE ", "DELETED ", "MAILBOXID (F", "APPENDLIMIT ")),
+            st_txt[:140],
+        )
+
+        st_le, _, un_le = c.cmd('LIST "" ("INBOX" "Archive") RETURN (STATUS (MESSAGES SIZE))')
+        le_txt = " ".join(un_le)
+        record(
+            "LIST_EXTENDED_LIST_STATUS",
+            st_le == "OK" and '"Archive"' in le_txt and '* STATUS "INBOX"' in le_txt,
+            le_txt[:140],
+        )
+
+        st_ps, _, un_ps = c.cmd("UID SEARCH RETURN (PARTIAL -1:-1 SAVE) ALL")
+        st_pf, _, un_pf = c.cmd("UID FETCH $ (UID) (PARTIAL -1:-1)")
+        record(
+            "PARTIAL_and_SEARCHRES",
+            st_ps == "OK" and any("PARTIAL (-1:-1 1)" in u for u in un_ps) and st_pf == "OK" and any("UID 1" in u for u in un_pf),
+            f"{un_ps} / {un_pf}",
+        )
+    finally:
+        for b in (utf8_box, ext_box1, ext_box2):
+            c.cmd(f'DELETE "{b}"')
+        c.cmd("LOGOUT")
+        c.close()
+
+
+def test_other_users_namespace(cfg: IMAPConfig) -> None:
+    if not cfg.delegate_user or not cfg.delegate_password:
+        return
+    c = RawIMAP(cfg.host, cfg.port_imaps, use_tls=True, tls_server_name=cfg.sni, insecure=cfg.insecure)
+    try:
+        st_l, txt_l, _ = c.cmd(f'LOGIN "{cfg.delegate_user}" "{cfg.delegate_password}"')
+        if st_l != "OK":
+            record("OtherUsers_delegate_login", False, txt_l)
+            return
+        st_ns, _, un_ns = c.cmd("NAMESPACE")
+        ns_txt = " ".join(un_ns)
+        record("OtherUsers_NAMESPACE", st_ns == "OK" and '"Other Users/"' in ns_txt, ns_txt[:140])
+
+        st_ls, _, un_ls = c.cmd('LIST "" "Other Users/*"')
+        ls_txt = " ".join(un_ls)
+        record("OtherUsers_LIST", st_ls == "OK" and "Other Users/" in ls_txt, ls_txt[:140])
+
+        for cand in (f"Other Users/{cfg.user}/INBOX", "Other Users/team@hermesdns.com/INBOX"):
+            if cand in ls_txt:
+                st_ex, txt_ex, _ = c.cmd(f'EXAMINE "{cand}"')
+                st_mr, _, un_mr = c.cmd(f'MYRIGHTS "{cand}"')
+                record(f"OtherUsers_EXAMINE_{cand.split('/')[1]}", st_ex == "OK" and st_mr == "OK", f"{txt_ex} / {un_mr}")
+    finally:
+        c.cmd("LOGOUT")
+        c.close()
+
+
 def run_tests(args: argparse.Namespace) -> int:
     cfg = IMAPConfig(
         host=args.host,
@@ -410,6 +549,8 @@ def run_tests(args: argparse.Namespace) -> int:
         user=args.user,
         password=args.password,
         peer_user=args.peer_user,
+        delegate_user=args.delegate_user,
+        delegate_password=args.delegate_password,
         sni=args.tls_server_name or args.host,
         insecure=args.insecure,
     )
@@ -439,6 +580,9 @@ def run_tests(args: argparse.Namespace) -> int:
     record("LOGOUT", st == "OK", txt)
     c.close()
 
+    test_modern_rfc_extensions(cfg)
+    test_other_users_namespace(cfg)
+
     failed = [r for r in RESULTS if not r[1]]
     print(f"\nSUMMARY: {len(RESULTS) - len(failed)}/{len(RESULTS)} passed, {len(failed)} failed")
     return 1 if failed else 0
@@ -452,6 +596,8 @@ def main() -> int:
     parser.add_argument("--user", required=True, help="Primary test user email")
     parser.add_argument("--password", required=True, help="Primary test user password")
     parser.add_argument("--peer-user", default="", help="Optional peer user email for ACL tests")
+    parser.add_argument("--delegate-user", default="", help="Optional delegate user email for Other Users tests")
+    parser.add_argument("--delegate-password", default="", help="Optional delegate user password")
     parser.add_argument("--tls-server-name", default="", help="Optional TLS SNI / hostname override")
     parser.add_argument("--insecure", action="store_true", help="Skip TLS certificate verification")
     args = parser.parse_args()

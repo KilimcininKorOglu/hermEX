@@ -25,13 +25,35 @@ type matcher func(*searchCtx) bool
 // searchCtx evaluates search keys against one message, loading and parsing the
 // raw message lazily (only header/body keys need it).
 type searchCtx struct {
-	seq    uint32
-	msg    objectstore.MessageInfo
-	c      *conn
-	raw    []byte
-	hdr    textproto.MIMEHeader
-	body   []byte
-	loaded bool
+	seq             uint32
+	msg             objectstore.MessageInfo
+	c               *conn
+	raw             []byte
+	hdr             textproto.MIMEHeader
+	body            []byte
+	loaded          bool
+	threadIDs       *map[int64]string
+	threadIDsLoaded *bool
+}
+
+func (s *searchCtx) ensureThreadIDs() map[int64]string {
+	if s.threadIDsLoaded != nil && *s.threadIDsLoaded {
+		if s.threadIDs != nil {
+			return *s.threadIDs
+		}
+		return nil
+	}
+	if s.threadIDsLoaded != nil {
+		*s.threadIDsLoaded = true
+	}
+	if s.c.selRemotePub || s.c.sel == nil {
+		return nil
+	}
+	loaded := loadThreadIDs(s.c.curStore(), s.c.sel.msgs)
+	if s.threadIDs != nil {
+		*s.threadIDs = loaded
+	}
+	return loaded
 }
 
 func (s *searchCtx) load() {
@@ -86,12 +108,18 @@ func (c *conn) cmdSearch(tag string, args []token, byUID bool) {
 		return
 	}
 	cur := &tokenCursor{toks: args}
-	// An optional RETURN (...) clause (RFC 4731 ESEARCH) precedes any CHARSET.
-	returnOpts, hasReturn := parseReturnOpts(cur)
-	// An optional CHARSET specifier precedes the keys; we accept and ignore it.
-	if t, ok := cur.peek(); ok && t.isAtom("CHARSET") {
-		cur.next()
-		cur.next()
+	ro, err := parseReturnOpts(cur)
+	if err != nil {
+		c.bad(tag, err.Error())
+		return
+	}
+	if csStatus, csMsg := c.consumeSearchCharset(cur); csMsg != "" {
+		if csStatus == "NO" {
+			c.no(tag, csMsg)
+		} else {
+			c.bad(tag, csMsg)
+		}
+		return
 	}
 	rawKeys := cur.toks[cur.i:]
 	m, err := parseSearchKeys(cur)
@@ -104,8 +132,46 @@ func (c *conn) cmdSearch(tag string, args []token, byUID bool) {
 		candIDs = c.searchFTSCandidateIDs(rawKeys)
 	}
 	results := c.searchMatches(m, byUID, candIDs)
-	if hasReturn {
-		c.writeESearch(tag, byUID, returnOpts, results)
+	c.emitSearchReply(tag, byUID, ro, results)
+}
+
+func (c *conn) consumeSearchCharset(cur *tokenCursor) (status, msg string) {
+	t, ok := cur.peek()
+	if !ok || !t.isAtom("CHARSET") {
+		return "", ""
+	}
+	cur.next()
+	csTok, ok := cur.next()
+	if !ok {
+		return "BAD", "CHARSET requires a value"
+	}
+	cs, isStr := csTok.str()
+	if !isStr || cs == "" {
+		return "BAD", "invalid CHARSET"
+	}
+	return c.validateSearchCharsetValue(cs)
+}
+
+func (c *conn) validateSearchCharsetValue(cs string) (string, string) {
+	if c.utf8Accept && !c.imap4rev2 {
+		return "BAD", "CHARSET is not allowed with UTF8=ACCEPT"
+	}
+	if c.imap4rev2 && !strings.EqualFold(cs, "UTF-8") && !strings.EqualFold(cs, "US-ASCII") {
+		return "NO", "[BADCHARSET (UTF-8 US-ASCII)] unsupported charset"
+	}
+	return "", ""
+}
+
+func (c *conn) emitSearchReply(tag string, byUID bool, ro searchReturnOpts, results []uint32) {
+	if ro.save {
+		c.saveSearchResults(results, byUID, ro)
+	}
+	if ro.present {
+		if ro.hasOutput() {
+			c.writeESearch(tag, byUID, ro, results)
+		}
+	} else if c.imap4rev2 {
+		c.writeESearch(tag, byUID, searchReturnOpts{all: true}, results)
 	} else if len(results) == 0 {
 		c.untagged("SEARCH")
 	} else {
@@ -122,12 +188,17 @@ func (c *conn) cmdSearch(tag string, args []token, byUID bool) {
 // matching UIDs (byUID) or message numbers.
 func (c *conn) searchMatches(m matcher, byUID bool, candIDs map[int64]bool) []uint32 {
 	var results []uint32
+	var cachedThreads map[int64]string
+	var threadsLoaded bool
 	for i := range c.sel.msgs {
 		if candIDs != nil && !candIDs[c.sel.msgs[i].ID] {
 			continue
 		}
 		// #nosec G115 -- an IMAP sequence number, an index into the selected mailbox's in-memory message list
-		sc := &searchCtx{seq: uint32(i + 1), msg: c.sel.msgs[i], c: c}
+		sc := &searchCtx{
+			seq: uint32(i + 1), msg: c.sel.msgs[i], c: c,
+			threadIDs: &cachedThreads, threadIDsLoaded: &threadsLoaded,
+		}
 		if !m(sc) {
 			continue
 		}
@@ -203,7 +274,8 @@ func stepIMAPFTSToken(cur *tokenCursor, key string, q *objectstore.SearchQuery) 
 
 func isIMAPFTSOneArgSkipKey(key string) bool {
 	switch key {
-	case "KEYWORD", "UNKEYWORD", "UID", "LARGER", "SMALLER", "SINCE", "BEFORE", "ON", "SENTSINCE", "SENTBEFORE":
+	case "KEYWORD", "UNKEYWORD", "UID", "LARGER", "SMALLER", "SINCE", "BEFORE", "ON",
+		"SENTSINCE", "SENTBEFORE", "SENTON", "EMAILID", "THREADID", "SAVEDBEFORE", "SAVEDON", "SAVEDSINCE":
 		return true
 	}
 	return false
@@ -291,54 +363,186 @@ func isIMAPFTSAllowedSep(r rune, allowAddr bool) bool {
 	return allowAddr && (r == '@' || r == '.' || r == '_' || r == '+')
 }
 
-// parseReturnOpts consumes an RFC 4731 "RETURN (opt ...)" clause if present,
-// returning the uppercased option names. An empty list defaults to ALL.
-func parseReturnOpts(cur *tokenCursor) (opts []string, present bool) {
+type searchReturnOpts struct {
+	present    bool
+	min        bool
+	max        bool
+	all        bool
+	count      bool
+	save       bool
+	hasPartial bool
+	partial    partialRange
+}
+
+func (ro searchReturnOpts) hasOutput() bool {
+	return ro.min || ro.max || ro.all || ro.count || ro.hasPartial
+}
+
+// parseReturnOpts consumes an RFC 4731 / 5182 / 9394 "RETURN (...)" clause if present.
+func parseReturnOpts(cur *tokenCursor) (searchReturnOpts, error) {
 	t, ok := cur.peek()
 	if !ok || !t.isAtom("RETURN") {
-		return nil, false
+		return searchReturnOpts{}, nil
 	}
 	cur.next() // RETURN
 	open, ok := cur.next()
 	if !ok || open.kind != tLParen {
-		return nil, true // malformed; treated as ESEARCH with default options
+		return searchReturnOpts{}, fmt.Errorf("%w: RETURN requires a list", errProtocol)
 	}
-	for {
-		t, ok := cur.next()
-		if !ok || t.kind == tRParen {
-			break
-		}
-		opts = append(opts, strings.ToUpper(t.val))
+	ro := searchReturnOpts{present: true}
+	if err := readReturnOptTokens(cur, &ro); err != nil {
+		return searchReturnOpts{}, err
 	}
-	if len(opts) == 0 {
-		opts = []string{"ALL"}
-	}
-	return opts, true
+	return finishReturnOpts(ro)
 }
 
-// writeESearch emits the RFC 4731 ESEARCH response, including only the requested
-// result options. MIN/MAX/ALL are omitted when there are no matches; COUNT is
-// always reportable.
-func (c *conn) writeESearch(tag string, byUID bool, opts []string, results []uint32) {
-	want := func(o string) bool {
-		return slices.Contains(opts, o)
+func readReturnOptTokens(cur *tokenCursor, ro *searchReturnOpts) error {
+	for {
+		tok, ok := cur.next()
+		if !ok {
+			return fmt.Errorf("%w: unterminated RETURN list", errProtocol)
+		}
+		if tok.kind == tRParen {
+			return nil
+		}
+		if err := applyReturnOptToken(cur, tok, ro); err != nil {
+			return err
+		}
 	}
+}
+
+func finishReturnOpts(ro searchReturnOpts) (searchReturnOpts, error) {
+	if !ro.hasOutput() && !ro.save {
+		ro.all = true
+	}
+	if ro.hasPartial && ro.all {
+		return searchReturnOpts{}, fmt.Errorf("%w: PARTIAL cannot be combined with ALL", errProtocol)
+	}
+	return ro, nil
+}
+
+func applyReturnOptToken(cur *tokenCursor, tok token, ro *searchReturnOpts) error {
+	switch strings.ToUpper(tok.val) {
+	case "MIN":
+		ro.min = true
+	case "MAX":
+		ro.max = true
+	case "ALL":
+		ro.all = true
+	case "COUNT":
+		ro.count = true
+	case "SAVE":
+		ro.save = true
+	case "PARTIAL":
+		return applyPartialReturnOpt(cur, ro)
+	default:
+		return fmt.Errorf("%w: unknown RETURN option %q", errProtocol, tok.val)
+	}
+	return nil
+}
+
+func applyPartialReturnOpt(cur *tokenCursor, ro *searchReturnOpts) error {
+	if ro.hasPartial {
+		return fmt.Errorf("%w: duplicate PARTIAL option", errProtocol)
+	}
+	rtok, ok := cur.next()
+	if !ok {
+		return fmt.Errorf("%w: PARTIAL requires a range", errProtocol)
+	}
+	rstr, ok := rtok.str()
+	if !ok {
+		return fmt.Errorf("%w: PARTIAL requires a range", errProtocol)
+	}
+	pr, err := parsePartialRange(rstr)
+	if err != nil {
+		return err
+	}
+	ro.hasPartial = true
+	ro.partial = pr
+	return nil
+}
+
+func (c *conn) saveSearchResults(results []uint32, byUID bool, ro searchReturnOpts) {
+	selected := resultsForSave(results, ro)
+	c.savedSearch = convertResultsToUIDs(selected, byUID, c.sel.msgs)
+	c.savedSearchValid = true
+}
+
+func resultsForSave(results []uint32, ro searchReturnOpts) []uint32 {
+	if ro.all || ro.count || (!ro.hasPartial && !ro.min && !ro.max) {
+		return results
+	}
+	if ro.hasPartial {
+		return savedPartialUnion(results, ro)
+	}
+	return edgeResults(results, ro.min, ro.max)
+}
+
+func edgeResults(results []uint32, wantMin, wantMax bool) []uint32 {
+	if len(results) == 0 {
+		return nil
+	}
+	var edge []uint32
+	if wantMin {
+		edge = append(edge, results[0])
+	}
+	if wantMax && (!wantMin || len(results) > 1) {
+		edge = append(edge, results[len(results)-1])
+	}
+	return edge
+}
+
+func savedPartialUnion(results []uint32, ro searchReturnOpts) []uint32 {
+	out := slices.Clone(slicePartial(results, ro.partial))
+	if ro.min && len(results) > 0 && !slices.Contains(out, results[0]) {
+		out = append(out, results[0])
+	}
+	if ro.max && len(results) > 0 && !slices.Contains(out, results[len(results)-1]) {
+		out = append(out, results[len(results)-1])
+	}
+	slices.Sort(out)
+	return out
+}
+
+func convertResultsToUIDs(vals []uint32, byUID bool, msgs []objectstore.MessageInfo) []uint32 {
+	if byUID {
+		return slices.Clone(vals)
+	}
+	out := make([]uint32, 0, len(vals))
+	for _, seq := range vals {
+		if seq >= 1 && int(seq) <= len(msgs) {
+			out = append(out, msgs[seq-1].UID)
+		}
+	}
+	return out
+}
+
+// writeESearch emits the RFC 4731 / 9394 ESEARCH response.
+func (c *conn) writeESearch(tag string, byUID bool, ro searchReturnOpts, results []uint32) {
 	b := fmt.Appendf(nil, "ESEARCH (TAG %s)", safeQuoted(tag))
 	if byUID {
 		b = append(b, " UID"...)
 	}
-	if want("COUNT") {
+	if ro.count {
 		b = fmt.Appendf(b, " COUNT %d", len(results))
 	}
 	if len(results) > 0 {
-		if want("MIN") {
+		if ro.min {
 			b = fmt.Appendf(b, " MIN %d", results[0])
 		}
-		if want("MAX") {
+		if ro.max {
 			b = fmt.Appendf(b, " MAX %d", results[len(results)-1])
 		}
-		if want("ALL") {
+		if ro.all {
 			b = fmt.Appendf(b, " ALL %s", esearchSet(results))
+		}
+	}
+	if ro.hasPartial {
+		part := slicePartial(results, ro.partial)
+		if len(part) == 0 {
+			b = fmt.Appendf(b, " PARTIAL (%s NIL)", ro.partial.raw)
+		} else {
+			b = fmt.Appendf(b, " PARTIAL (%s %s)", ro.partial.raw, esearchSet(part))
 		}
 	}
 	c.untagged("%s", b)
@@ -399,16 +603,8 @@ func parseSearchKey(cur *tokenCursor) (matcher, error) {
 		return nil, errProtocol
 	}
 	if t.kind == tLParen {
-		inner, err := parseSearchKeys(cur)
-		if err != nil {
-			return nil, err
-		}
-		if end, ok := cur.next(); !ok || end.kind != tRParen {
-			return nil, errProtocol
-		}
-		return inner, nil
+		return parseParenSearchKey(cur)
 	}
-
 	key := strings.ToUpper(t.val)
 	if m, ok := constantSearchKeys[key]; ok {
 		return m, nil
@@ -416,8 +612,27 @@ func parseSearchKey(cur *tokenCursor) (matcher, error) {
 	if parse, ok := searchKeyParsers[key]; ok {
 		return parse(cur, key)
 	}
-	// A bare token is a sequence set (message numbers).
-	set, err := parseSeqSet(t.val)
+	return parseBareSeqSearchKey(t.val)
+}
+
+func parseParenSearchKey(cur *tokenCursor) (matcher, error) {
+	inner, err := parseSearchKeys(cur)
+	if err != nil {
+		return nil, err
+	}
+	if end, ok := cur.next(); !ok || end.kind != tRParen {
+		return nil, errProtocol
+	}
+	return inner, nil
+}
+
+func parseBareSeqSearchKey(raw string) (matcher, error) {
+	if raw == "$" {
+		return func(s *searchCtx) bool {
+			return s.c.savedSearchValid && slices.Contains(s.c.savedSearch, s.msg.UID)
+		}, nil
+	}
+	set, err := parseSeqSet(raw)
 	if err != nil {
 		return nil, errProtocol
 	}
@@ -431,45 +646,55 @@ func matchNone(*searchCtx) bool { return false }
 // constantSearchKeys are the keys that take no argument and resolve to a fixed
 // matcher. \Recent is never set, so NEW and RECENT never match and OLD always does.
 var constantSearchKeys = map[string]matcher{
-	"ALL":        matchAll,
-	"ANSWERED":   flagSet(objectstore.FlagAnswered, true),
-	"UNANSWERED": flagSet(objectstore.FlagAnswered, false),
-	"DELETED":    flagSet(objectstore.FlagDeleted, true),
-	"UNDELETED":  flagSet(objectstore.FlagDeleted, false),
-	"DRAFT":      flagSet(objectstore.FlagDraft, true),
-	"UNDRAFT":    flagSet(objectstore.FlagDraft, false),
-	"FLAGGED":    flagSet(objectstore.FlagFlagged, true),
-	"UNFLAGGED":  flagSet(objectstore.FlagFlagged, false),
-	"SEEN":       flagSet(objectstore.FlagSeen, true),
-	"UNSEEN":     flagSet(objectstore.FlagSeen, false),
-	"NEW":        matchNone,
-	"RECENT":     matchNone,
-	"OLD":        matchAll,
+	"ALL":               matchAll,
+	"ANSWERED":          flagSet(objectstore.FlagAnswered, true),
+	"UNANSWERED":        flagSet(objectstore.FlagAnswered, false),
+	"DELETED":           flagSet(objectstore.FlagDeleted, true),
+	"UNDELETED":         flagSet(objectstore.FlagDeleted, false),
+	"DRAFT":             flagSet(objectstore.FlagDraft, true),
+	"UNDRAFT":           flagSet(objectstore.FlagDraft, false),
+	"FLAGGED":           flagSet(objectstore.FlagFlagged, true),
+	"UNFLAGGED":         flagSet(objectstore.FlagFlagged, false),
+	"SEEN":              flagSet(objectstore.FlagSeen, true),
+	"UNSEEN":            flagSet(objectstore.FlagSeen, false),
+	"NEW":               matchNone,
+	"RECENT":            matchNone,
+	"OLD":               matchAll,
+	"SAVEDATESUPPORTED": matchSaveDateSupported,
+}
+
+func matchSaveDateSupported(s *searchCtx) bool {
+	return s.c != nil && !s.c.selRemotePub
 }
 
 // searchKeyParsers are the keys that read further tokens. Each is handed the
 // cursor and the upper-cased key, since several keys share one parser and differ
 // only by it.
 var searchKeyParsers = map[string]func(*tokenCursor, string) (matcher, error){
-	"KEYWORD":    parseKeywordKey,
-	"UNKEYWORD":  parseKeywordKey,
-	"UID":        func(cur *tokenCursor, _ string) (matcher, error) { return seqMatch(cur, true) },
-	"FROM":       headerMatch,
-	"TO":         headerMatch,
-	"CC":         headerMatch,
-	"BCC":        headerMatch,
-	"SUBJECT":    headerMatch,
-	"HEADER":     parseHeaderKey,
-	"BODY":       parseTextKey,
-	"TEXT":       parseTextKey,
-	"LARGER":     parseSizeKey,
-	"SMALLER":    parseSizeKey,
-	"SINCE":      func(cur *tokenCursor, key string) (matcher, error) { return dateMatch(cur, key, false) },
-	"BEFORE":     func(cur *tokenCursor, key string) (matcher, error) { return dateMatch(cur, key, false) },
-	"ON":         func(cur *tokenCursor, key string) (matcher, error) { return dateMatch(cur, key, false) },
-	"SENTSINCE":  func(cur *tokenCursor, key string) (matcher, error) { return dateMatch(cur, key, true) },
-	"SENTBEFORE": func(cur *tokenCursor, key string) (matcher, error) { return dateMatch(cur, key, true) },
-	"SENTON":     func(cur *tokenCursor, key string) (matcher, error) { return dateMatch(cur, key, true) },
+	"KEYWORD":     parseKeywordKey,
+	"UNKEYWORD":   parseKeywordKey,
+	"UID":         func(cur *tokenCursor, _ string) (matcher, error) { return seqMatch(cur, true) },
+	"FROM":        headerMatch,
+	"TO":          headerMatch,
+	"CC":          headerMatch,
+	"BCC":         headerMatch,
+	"SUBJECT":     headerMatch,
+	"HEADER":      parseHeaderKey,
+	"BODY":        parseTextKey,
+	"TEXT":        parseTextKey,
+	"LARGER":      parseSizeKey,
+	"SMALLER":     parseSizeKey,
+	"SINCE":       func(cur *tokenCursor, key string) (matcher, error) { return dateMatch(cur, key, false) },
+	"BEFORE":      func(cur *tokenCursor, key string) (matcher, error) { return dateMatch(cur, key, false) },
+	"ON":          func(cur *tokenCursor, key string) (matcher, error) { return dateMatch(cur, key, false) },
+	"SENTSINCE":   func(cur *tokenCursor, key string) (matcher, error) { return dateMatch(cur, key, true) },
+	"SENTBEFORE":  func(cur *tokenCursor, key string) (matcher, error) { return dateMatch(cur, key, true) },
+	"SENTON":      func(cur *tokenCursor, key string) (matcher, error) { return dateMatch(cur, key, true) },
+	"SAVEDSINCE":  saveDateMatch,
+	"SAVEDBEFORE": saveDateMatch,
+	"SAVEDON":     saveDateMatch,
+	"EMAILID":     emailIDMatch,
+	"THREADID":    threadIDMatch,
 }
 
 // NOT and OR recurse back into parseSearchKey, which reads this same table, so
@@ -570,6 +795,11 @@ func seqMatch(cur *tokenCursor, uid bool) (matcher, error) {
 	if !ok {
 		return nil, errProtocol
 	}
+	if t.val == "$" {
+		return func(s *searchCtx) bool {
+			return s.c.savedSearchValid && slices.Contains(s.c.savedSearch, s.msg.UID)
+		}, nil
+	}
 	set, err := parseSeqSet(t.val)
 	if err != nil {
 		return nil, err
@@ -637,5 +867,67 @@ func dateMatch(cur *tokenCursor, key string, sent bool) (matcher, error) {
 		default: // ON / SENTON
 			return day.Equal(d)
 		}
+	}, nil
+}
+
+func saveDateMatch(cur *tokenCursor, key string) (matcher, error) {
+	v, ok := cur.next()
+	if !ok {
+		return nil, errProtocol
+	}
+	d, err := time.Parse("2-Jan-2006", v.val)
+	if err != nil {
+		return nil, errProtocol
+	}
+	return func(s *searchCtx) bool {
+		t := s.msg.SaveDate
+		if t.IsZero() {
+			// RFC 8514 §4.3: fall back to INTERNALDATE when save date is unavailable.
+			t = s.msg.InternalDate
+		}
+		day := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
+		switch key {
+		case "SAVEDSINCE":
+			return !day.Before(d)
+		case "SAVEDBEFORE":
+			return day.Before(d)
+		default: // SAVEDON
+			return day.Equal(d)
+		}
+	}, nil
+}
+
+func emailIDMatch(cur *tokenCursor, _ string) (matcher, error) {
+	v, ok := cur.next()
+	if !ok {
+		return nil, errProtocol
+	}
+	target, ok := v.str()
+	if !ok || target == "" {
+		return nil, errProtocol
+	}
+	return func(s *searchCtx) bool {
+		if s.c.selRemotePub {
+			return fmt.Sprintf("Mrem_%d", s.msg.ID) == target
+		}
+		return emailIDOf(s.c.curStore(), s.msg) == target
+	}, nil
+}
+
+func threadIDMatch(cur *tokenCursor, _ string) (matcher, error) {
+	v, ok := cur.next()
+	if !ok {
+		return nil, errProtocol
+	}
+	target, ok := v.str()
+	if !ok || target == "" {
+		return nil, errProtocol
+	}
+	return func(s *searchCtx) bool {
+		tmap := s.ensureThreadIDs()
+		if len(tmap) == 0 {
+			return false
+		}
+		return tmap[s.msg.ID] == target
 	}, nil
 }

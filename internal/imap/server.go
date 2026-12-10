@@ -20,7 +20,6 @@ import (
 	"hermex/internal/directory"
 	"hermex/internal/lifecycle"
 	"hermex/internal/logging"
-	"hermex/internal/mapi"
 	"hermex/internal/notify"
 	"hermex/internal/objectstore"
 	"hermex/internal/observability"
@@ -33,7 +32,7 @@ import (
 // the lexer accepts non-synchronizing literals; AUTH=PLAIN because the server
 // implements the SASL PLAIN mechanism; IDLE (RFC 2177) because the server pushes
 // real-time mailbox updates while a client idles.
-const capabilities = "IMAP4rev1 LITERAL+ SASL-IR NAMESPACE AUTH=PLAIN AUTH=LOGIN IDLE CHILDREN ID UNSELECT UIDPLUS MOVE SPECIAL-USE QUOTA ESEARCH MULTIAPPEND SORT THREAD=ORDEREDSUBJECT THREAD=REFERENCES BINARY ENABLE CONDSTORE QRESYNC ACL"
+const capabilities = "IMAP4rev1 IMAP4rev2 LITERAL+ SASL-IR NAMESPACE AUTH=PLAIN AUTH=LOGIN IDLE CHILDREN ID UNSELECT UIDPLUS MOVE SPECIAL-USE QUOTA ESEARCH SEARCHRES MULTIAPPEND SORT THREAD=ORDEREDSUBJECT THREAD=REFERENCES BINARY ENABLE CONDSTORE QRESYNC ACL RIGHTS=texk UTF8=ACCEPT OBJECTID SAVEDATE PREVIEW STATUS=SIZE LIST-EXTENDED LIST-STATUS PARTIAL"
 
 // idlePollCadence is the fallback poll interval during IDLE when the push relay is
 // absent or a wake is missed, the degradation floor that keeps IDLE emitting
@@ -93,6 +92,16 @@ func (s *Server) SetNotify(c *notify.Consumer) {
 		return
 	}
 	s.waker = c
+}
+
+// EffectiveLiteralLimit returns the live maximum literal size in bytes.
+func (s *Server) EffectiveLiteralLimit() int64 {
+	if s != nil {
+		if n := s.maxLiteral.Load(); n > 0 {
+			return n
+		}
+	}
+	return DefaultMaxLiteralSize
 }
 
 // SetMaxLiteralSize sets the maximum accepted IMAP literal in bytes (0 restores the
@@ -235,6 +244,7 @@ func (s *Server) handle(nc net.Conn) {
 		c.closeStore("mailbox.close.fail", c.st)
 		c.closeStore("publicfolder.close.fail", c.pubStore)
 		c.closeStore("archive.close.fail", c.archStore)
+		c.closeSharedStores()
 	}()
 
 	c.event(logging.LevelInfo, "conn.accept", logging.Fields{"tls": c.isTLS})
@@ -243,12 +253,7 @@ func (s *Server) handle(nc net.Conn) {
 
 	for c.state != stateLogout {
 		toks, err := c.rd.readCommand()
-		if errors.Is(err, errLineTooLong) {
-			// The rest of the line is already discarded, so the connection is at a
-			// command boundary: tell the client and keep serving.
-			c.event(logging.LevelWarn, "command.too-long", logging.Fields{"limit": c.rd.lineLimit()})
-			c.untagged("BAD Command line too long")
-			c.flush()
+		if handled := c.handleReadError(err); handled {
 			if c.werr != nil {
 				return
 			}
@@ -265,32 +270,56 @@ func (s *Server) handle(nc net.Conn) {
 	}
 }
 
+func (c *conn) handleReadError(err error) bool {
+	if errors.Is(err, errLineTooLong) {
+		c.event(logging.LevelWarn, "command.too-long", logging.Fields{"limit": c.rd.lineLimit()})
+		c.untagged("BAD Command line too long")
+		c.flush()
+		return true
+	}
+	if tooBig, ok := errors.AsType[syncLiteralTooBigError](err); ok {
+		c.event(logging.LevelWarn, "command.appendlimit", logging.Fields{"limit": c.srv.EffectiveLiteralLimit()})
+		c.no(tooBig.tag, "[TOOBIG] Message exceeds APPENDLIMIT")
+		return true
+	}
+	return false
+}
+
 // conn is one IMAP client connection.
 type conn struct {
-	srv           *Server
-	nc            net.Conn // underlying connection, swapped for the TLS conn on STARTTLS
-	rd            *commandReader
-	bw            *bufio.Writer
-	werr          error // first response-write error; a set value ends the session
-	state         connState
-	user          string
-	st            *objectstore.Store
-	pubStore      *objectstore.Store // caller's own-domain public store, opened lazily; nil until first public access
-	archStore     *objectstore.Store // caller's Online Archive store, opened lazily; nil until first archive access
-	archQuotaKB   int64
-	sel           *selectedMailbox
-	selPublic     bool // the current selection lives in pubStore, not st
-	selArchive    bool // the current selection lives in archStore, not st
-	selRemotePub  bool // the current selection lives on a remote domain public-folder pod
-	selPubRights  uint32
-	remotePubNode int
-	remotePubDom  string
-	readOnly      bool
-	isTLS         bool
-	compressed    bool          // COMPRESS DEFLATE is active on the link
-	fw            *flate.Writer // DEFLATE writer wrapping nc when compressed; nil otherwise
-	condstore     bool          // CONDSTORE/QRESYNC enabled: FETCH/STORE carry MODSEQ
-	qresync       bool          // QRESYNC enabled: EXPUNGE is reported as VANISHED
+	srv                  *Server
+	nc                   net.Conn // underlying connection, swapped for the TLS conn on STARTTLS
+	rd                   *commandReader
+	bw                   *bufio.Writer
+	werr                 error // first response-write error; a set value ends the session
+	state                connState
+	user                 string
+	st                   *objectstore.Store
+	pubStore             *objectstore.Store // caller's own-domain public store, opened lazily; nil until first public access
+	archStore            *objectstore.Store // caller's Online Archive store, opened lazily; nil until first archive access
+	archQuotaKB          int64
+	sel                  *selectedMailbox
+	selPublic            bool // the current selection lives in pubStore, not st
+	selArchive           bool // the current selection lives in archStore, not st
+	selRemotePub         bool // the current selection lives on a remote domain public-folder pod
+	selPubRights         uint32
+	remotePubNode        int
+	remotePubDom         string
+	readOnly             bool
+	isTLS                bool
+	compressed           bool          // COMPRESS DEFLATE is active on the link
+	fw                   *flate.Writer // DEFLATE writer wrapping nc when compressed; nil otherwise
+	condstore            bool          // CONDSTORE/QRESYNC enabled: FETCH/STORE carry MODSEQ
+	qresync              bool          // QRESYNC enabled: EXPUNGE is reported as VANISHED
+	utf8Accept           bool          // RFC 6855 UTF8=ACCEPT (or rev2) enabled
+	imap4rev2            bool          // RFC 9051 IMAP4rev2 enabled
+	savedSearch          []uint32      // RFC 5182 SEARCHRES saved sequence numbers or UIDs
+	savedSearchValid     bool
+	sharedStores         map[string]*objectstore.Store
+	selShared            bool
+	selSharedOwner       string
+	selSharedStore       *objectstore.Store
+	selSharedHidePrivate bool
 
 	// qr* hold a pending SELECT (QRESYNC ...) request, consumed by emitSelected to
 	// emit VANISHED (EARLIER) and the changed-message FETCH before the tagged OK.
@@ -317,6 +346,7 @@ func (c *conn) caps() string {
 	if !c.compressed {
 		caps += " COMPRESS=DEFLATE"
 	}
+	caps += fmt.Sprintf(" APPENDLIMIT=%d", c.srv.EffectiveLiteralLimit())
 	return caps
 }
 
@@ -363,6 +393,12 @@ func (c *conn) cmdCompress(tag string, args []token) {
 // allows rather than in silence. An I/O error has no client left to tell.
 func (c *conn) refuseMalformed(err error) {
 	if !errors.Is(err, errProtocol) {
+		return
+	}
+	if errors.Is(err, errLiteralTooBig) {
+		c.event(logging.LevelWarn, "command.literal.too-big", logging.Fields{"reason": err.Error()})
+		c.untagged("BYE [TOOBIG] Literal exceeds APPENDLIMIT")
+		c.flush()
 		return
 	}
 	c.event(logging.LevelWarn, "command.malformed", logging.Fields{"reason": err.Error()})
@@ -762,31 +798,36 @@ func (c *conn) cmdStartTLS(tag string) {
 
 // --- mailbox selection ---
 
+func (c *conn) resetSelection() {
+	c.sel = nil
+	c.selPublic = false
+	c.selArchive = false
+	c.selRemotePub = false
+	c.selShared = false
+	c.selSharedOwner = ""
+	c.selSharedStore = nil
+	c.selSharedHidePrivate = false
+	c.selPubRights = 0
+	c.savedSearch = nil
+	c.savedSearchValid = false
+}
+
+func (c *conn) emitClosedIfRev2() {
+	if c.state == stateSelected && c.imap4rev2 {
+		c.untagged("OK [CLOSED] Previous mailbox closed")
+	}
+}
+
 func (c *conn) cmdSelect(tag string, args []token, examine bool) {
 	if c.state == stateNotAuth {
 		c.no(tag, "must authenticate first")
 		return
 	}
-	name, ok := arg0(args)
+	name, ok := c.parseSelectTarget(tag, args)
 	if !ok {
-		c.bad(tag, "SELECT requires a mailbox name")
 		return
 	}
-	// A (CONDSTORE) / (QRESYNC ...) parameter switches the session into CONDSTORE
-	// mode for this and every later command (RFC 7162).
-	if selectEnablesCondstore(args) {
-		c.condstore = true
-	}
-	if uv, ms, ok := parseQResync(args); ok {
-		c.qresync = true
-		c.qrActive, c.qrUIDValidity, c.qrModSeq = true, uv, ms
-	}
-	if sub, isPub := isPublicName(name); isPub {
-		c.selectPublic(tag, name, sub, examine)
-		return
-	}
-	if sub, isArch := isArchiveName(name); isArch {
-		c.selectArchive(tag, name, sub, examine)
+	if c.dispatchSelectSpecial(tag, name, examine) {
 		return
 	}
 	tree, err := loadFolderTree(c.st)
@@ -804,124 +845,62 @@ func (c *conn) cmdSelect(tag string, args []token, examine bool) {
 		c.failSelect(tag, "cannot open mailbox")
 		return
 	}
+	c.emitClosedIfRev2()
+	c.resetSelection()
 	c.sel = sel
-	c.selArchive = false
-	c.selPublic = false
-	c.selRemotePub = false
-	c.selPubRights = 0
 	c.state = stateSelected
 	c.readOnly = examine
 	c.emitSelected(tag, sel, examine)
 }
 
+func (c *conn) parseSelectTarget(tag string, args []token) (string, bool) {
+	rawName, ok := arg0(args)
+	if !ok {
+		c.bad(tag, "SELECT requires a mailbox name")
+		return "", false
+	}
+	name, decOK := c.decodeMailboxName(rawName)
+	if !decOK {
+		c.failSelect(tag, "invalid mailbox name")
+		return "", false
+	}
+	if selectEnablesCondstore(args) {
+		c.condstore = true
+	}
+	if uv, ms, ok := parseQResync(args); ok {
+		c.qresync = true
+		c.qrActive, c.qrUIDValidity, c.qrModSeq = true, uv, ms
+	}
+	return name, true
+}
+
+func (c *conn) dispatchSelectSpecial(tag, name string, examine bool) bool {
+	if sub, isPub := isPublicName(name); isPub {
+		c.selectPublic(tag, name, sub, examine)
+		return true
+	}
+	if sub, isArch := isArchiveName(name); isArch {
+		c.selectArchive(tag, name, sub, examine)
+		return true
+	}
+	if owner, sub, isOther := parseOtherUsersName(name); isOther {
+		c.selectOtherUser(tag, name, owner, sub, examine)
+		return true
+	}
+	return false
+}
+
 // --- listing ---
 
-func parseListArgs(args []token, lsub bool) (ref, pat string, onlySpecialUse, ok bool) {
-	idx := 0
-	if !lsub && len(args) > 0 && args[0].kind == tLParen {
-		idx = 1
-		for idx < len(args) && args[idx].kind != tRParen {
-			if args[idx].isAtom("SPECIAL-USE") {
-				onlySpecialUse = true
-			}
-			idx++
-		}
-		if idx >= len(args) {
-			return "", "", false, false
-		}
-		idx++
-	}
-	var ok1, ok2 bool
-	ref, ok1 = argN(args, idx)
-	pat, ok2 = argN(args, idx+1)
-	if !ok1 || !ok2 {
-		return "", "", false, false
-	}
-	return ref, pat, onlySpecialUse, true
-}
-
 func (c *conn) cmdList(tag string, args []token, lsub bool) {
-	verb := "LIST"
-	if lsub {
-		verb = "LSUB"
-	}
-	if c.state == stateNotAuth {
-		c.no(tag, "must authenticate first")
-		return
-	}
-	ref, pat, onlySpecialUse, ok := parseListArgs(args, lsub)
-	if !ok {
-		c.bad(tag, verb+" requires a reference and a pattern")
-		return
-	}
-	// An empty pattern is a request for the hierarchy delimiter and root name.
-	if pat == "" {
-		c.untagged(`%s (\Noselect) "%s" ""`, verb, hierarchySep)
-		c.ok(tag, verb+" completed")
-		return
-	}
-	tree, err := loadFolderTree(c.st)
-	if err != nil {
-		c.no(tag, "cannot read mailbox list")
-		return
-	}
-	full := ref + pat
-	c.listOwnFolders(verb, full, tree, lsub, onlySpecialUse)
-	c.listArchiveFolders(verb, full, lsub, onlySpecialUse)
-	if !onlySpecialUse {
-		c.listPublicFolders(verb, full)
-	}
-	c.ok(tag, verb+" completed")
-}
-
-// listOwnFolders emits one LIST (or LSUB) line per matching folder of the
-// caller's own mailbox.
-func (c *conn) listOwnFolders(verb, pattern string, tree *folderTree, lsub, onlySpecialUse bool) {
-	for _, n := range tree.nodes {
-		if lsub && !n.info.Subscribed {
-			continue
-		}
-		if onlySpecialUse && specialUse(n.info.ID) == "" {
-			continue
-		}
-		if !imapMatch(pattern, n.path) {
-			continue
-		}
-		c.untagged(`%s (%s) "%s" %s`, verb, listAttributes(n), hierarchySep, safeQuoted(n.path))
-	}
-}
-
-// listAttributes renders one folder's LIST attributes: whether it has children,
-// plus its SPECIAL-USE attribute when it is a well-known folder.
-func listAttributes(n *folderNode) string {
-	attr := `\HasNoChildren`
-	if n.hasChildren {
-		attr = `\HasChildren`
-	}
-	if su := specialUse(n.info.ID); su != "" {
-		attr += " " + su
-	}
-	return attr
+	c.handleListCommand(tag, args, lsub)
 }
 
 // specialUse returns the RFC 6154 SPECIAL-USE attribute for a well-known folder,
-// or "" for an ordinary one. The well-known folders are addressed by their fixed
-// PrivateFID, so the mapping is a constant lookup that lets clients auto-discover
-// Sent/Drafts/Junk/Trash without name guessing.
+// or "" for an ordinary one, delegated to objectstore.FolderSpecialUse so IMAP,
+// Sieve, and JMAP share the exact same mapping including \Archive.
 func specialUse(folderID int64) string {
-	switch folderID {
-	case int64(mapi.PrivateFIDSentItems):
-		return `\Sent`
-	case int64(mapi.PrivateFIDDeletedItems):
-		return `\Trash`
-	case int64(mapi.PrivateFIDDraft):
-		return `\Drafts`
-	case int64(mapi.PrivateFIDJunk):
-		return `\Junk`
-	case int64(mapi.PrivateFIDSnoozed):
-		return `\Snoozed`
-	}
-	return ""
+	return objectstore.FolderSpecialUse(folderID)
 }
 
 // --- status ---
@@ -935,6 +914,10 @@ func (c *conn) dispatchStatusSpecial(tag, name string, items []string) bool {
 		c.statusArchive(tag, name, sub, items)
 		return true
 	}
+	if owner, sub, isOther := parseOtherUsersName(name); isOther {
+		c.statusOtherUser(tag, name, owner, sub, items)
+		return true
+	}
 	return false
 }
 
@@ -943,12 +926,10 @@ func (c *conn) cmdStatus(tag string, args []token) {
 		c.no(tag, "must authenticate first")
 		return
 	}
-	name, ok := arg0(args)
-	if !ok || len(args) < 2 || args[1].kind != tLParen {
-		c.bad(tag, "STATUS requires a mailbox and item list")
+	name, items, ok := c.parseStatusArgs(tag, args)
+	if !ok {
 		return
 	}
-	items := parenAtoms(args[1:])
 	if c.dispatchStatusSpecial(tag, name, items) {
 		return
 	}
@@ -962,6 +943,24 @@ func (c *conn) cmdStatus(tag string, args []token) {
 		c.no(tag, "no such mailbox")
 		return
 	}
+	c.emitLocalStatus(tag, node, items)
+}
+
+func (c *conn) parseStatusArgs(tag string, args []token) (string, []string, bool) {
+	rawName, ok := arg0(args)
+	if !ok || len(args) < 2 || args[1].kind != tLParen {
+		c.bad(tag, "STATUS requires a mailbox and item list")
+		return "", nil, false
+	}
+	name, decOK := c.decodeMailboxName(rawName)
+	if !decOK {
+		c.no(tag, "invalid mailbox name")
+		return "", nil, false
+	}
+	return name, parenAtoms(args[1:]), true
+}
+
+func (c *conn) emitLocalStatus(tag string, node *folderNode, items []string) {
 	msgs, err := c.st.ListMessages(node.info.ID)
 	if err != nil {
 		c.no(tag, "cannot read mailbox")
@@ -972,33 +971,63 @@ func (c *conn) cmdStatus(tag string, args []token) {
 		c.no(tag, "cannot read mailbox")
 		return
 	}
-	c.untagged("STATUS %s (%s)", safeQuoted(node.path), statusParts(items, msgs, meta.uidValidity, meta.uidNext, meta.highModSeq))
+	d := statusData{
+		msgs: msgs, uidValidity: meta.uidValidity, uidNext: meta.uidNext,
+		highModSeq: meta.highModSeq, mailboxID: storeMailboxID(c.st, node.info.ID),
+		appendLimit: c.srv.EffectiveLiteralLimit(),
+	}
+	c.untagged("STATUS %s (%s)", c.wireMailbox(node.path), statusParts(items, d))
 	c.ok(tag, "STATUS completed")
 }
 
-// statusParts builds the parenthesized STATUS item list for the requested items.
-func statusParts(items []string, msgs []objectstore.MessageInfo, uidv, uidn uint32, highmodseq uint64) string {
-	unseen := 0
+type statusData struct {
+	msgs        []objectstore.MessageInfo
+	uidValidity uint32
+	uidNext     uint32
+	highModSeq  uint64
+	mailboxID   string
+	appendLimit int64
+}
+
+func statusCounts(msgs []objectstore.MessageInfo) (unseen, deleted int, totalSize int64) {
 	for i := range msgs {
+		totalSize += msgs[i].Size
 		if msgs[i].Flags&objectstore.FlagSeen == 0 {
 			unseen++
 		}
+		if msgs[i].Flags&objectstore.FlagDeleted != 0 {
+			deleted++
+		}
 	}
+	return unseen, deleted, totalSize
+}
+
+var statusItemHandlers = map[string]func(statusData, int, int, int64) string{
+	"MESSAGES":      func(d statusData, _ int, _ int, _ int64) string { return fmt.Sprintf("MESSAGES %d", len(d.msgs)) },
+	"RECENT":        func(_ statusData, _ int, _ int, _ int64) string { return "RECENT 0" },
+	"UIDNEXT":       func(d statusData, _ int, _ int, _ int64) string { return fmt.Sprintf("UIDNEXT %d", d.uidNext) },
+	"UIDVALIDITY":   func(d statusData, _ int, _ int, _ int64) string { return fmt.Sprintf("UIDVALIDITY %d", d.uidValidity) },
+	"UNSEEN":        func(_ statusData, unseen int, _ int, _ int64) string { return fmt.Sprintf("UNSEEN %d", unseen) },
+	"HIGHESTMODSEQ": func(d statusData, _ int, _ int, _ int64) string { return fmt.Sprintf("HIGHESTMODSEQ %d", d.highModSeq) },
+	"SIZE":          func(_ statusData, _ int, _ int, size int64) string { return fmt.Sprintf("SIZE %d", size) },
+	"DELETED":       func(_ statusData, _ int, del int, _ int64) string { return fmt.Sprintf("DELETED %d", del) },
+	"MAILBOXID":     func(d statusData, _ int, _ int, _ int64) string { return fmt.Sprintf("MAILBOXID (%s)", d.mailboxID) },
+	"APPENDLIMIT":   func(d statusData, _ int, _ int, _ int64) string { return fmt.Sprintf("APPENDLIMIT %d", d.appendLimit) },
+}
+
+func isValidStatusItem(name string) bool {
+	_, ok := statusItemHandlers[strings.ToUpper(name)]
+	return ok
+}
+
+// statusParts builds the parenthesized STATUS item list for the requested items.
+func statusParts(items []string, d statusData) string {
+	unseen, deleted, totalSize := statusCounts(d.msgs)
 	var parts []string
 	for _, it := range items {
-		switch strings.ToUpper(it) {
-		case "MESSAGES":
-			parts = append(parts, fmt.Sprintf("MESSAGES %d", len(msgs)))
-		case "RECENT":
-			parts = append(parts, "RECENT 0")
-		case "UIDNEXT":
-			parts = append(parts, fmt.Sprintf("UIDNEXT %d", uidn))
-		case "UIDVALIDITY":
-			parts = append(parts, fmt.Sprintf("UIDVALIDITY %d", uidv))
-		case "UNSEEN":
-			parts = append(parts, fmt.Sprintf("UNSEEN %d", unseen))
-		case "HIGHESTMODSEQ":
-			parts = append(parts, fmt.Sprintf("HIGHESTMODSEQ %d", highmodseq))
+		fn, ok := statusItemHandlers[strings.ToUpper(it)]
+		if ok {
+			parts = append(parts, fn(d, unseen, deleted, totalSize))
 		}
 	}
 	return strings.Join(parts, " ")
@@ -1015,6 +1044,10 @@ func (c *conn) dispatchCreateSpecial(tag, name string) bool {
 		c.cmdCreateArchive(tag, sub)
 		return true
 	}
+	if owner, sub, isOther := parseOtherUsersName(name); isOther {
+		c.cmdCreateOtherUser(tag, owner, sub)
+		return true
+	}
 	return false
 }
 
@@ -1023,18 +1056,10 @@ func (c *conn) cmdCreate(tag string, args []token) {
 		c.no(tag, "must authenticate first")
 		return
 	}
-	name, ok := arg0(args)
-	if !ok || name == "" {
-		c.bad(tag, "CREATE requires a mailbox name")
+	name, ok := c.parseCreateName(tag, args)
+	if !ok {
 		return
 	}
-	if !mailboxSafe(name) {
-		c.no(tag, "mailbox name contains an illegal character")
-		return
-	}
-	// A trailing hierarchy separator (declaring intent to hold children) is
-	// stripped; the folder itself is what gets created.
-	name = strings.TrimSuffix(name, hierarchySep)
 	if c.dispatchCreateSpecial(tag, name) {
 		return
 	}
@@ -1051,22 +1076,37 @@ func (c *conn) cmdCreate(tag string, args []token) {
 		c.no(tag, "mailbox already exists")
 		return
 	}
-	if err := c.createMailboxInStore(c.st, tree, name); err != nil {
+	fid, err := c.createMailboxInStore(c.st, tree, name)
+	if err != nil {
 		c.no(tag, "cannot create mailbox")
 		return
 	}
-	c.ok(tag, "CREATE completed")
+	c.ok(tag, fmt.Sprintf("[MAILBOXID (%s)] CREATE completed", storeMailboxID(c.st, fid)))
 }
 
-func (c *conn) createMailboxInStore(st *objectstore.Store, tree *folderTree, path string) error {
+func (c *conn) parseCreateName(tag string, args []token) (string, bool) {
+	rawName, ok := arg0(args)
+	if !ok || rawName == "" {
+		c.bad(tag, "CREATE requires a mailbox name")
+		return "", false
+	}
+	name, decOK := c.decodeMailboxName(rawName)
+	if !decOK || name == "" {
+		c.no(tag, "mailbox name contains an illegal character")
+		return "", false
+	}
+	return strings.TrimSuffix(name, hierarchySep), true
+}
+
+func (c *conn) createMailboxInStore(st *objectstore.Store, tree *folderTree, path string) (int64, error) {
 	id, err := c.createPathInStore(st, tree, path)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if id == 0 {
-		return fmt.Errorf("imap: created folder has zero id")
+		return 0, fmt.Errorf("imap: created folder has zero id")
 	}
-	return nil
+	return id, nil
 }
 
 func (c *conn) createPathInStore(st *objectstore.Store, tree *folderTree, path string) (int64, error) {
@@ -1104,17 +1144,17 @@ func (c *conn) cmdDelete(tag string, args []token) {
 		c.no(tag, "must authenticate first")
 		return
 	}
-	name, ok := arg0(args)
+	rawName, ok := arg0(args)
 	if !ok {
 		c.bad(tag, "DELETE requires a mailbox name")
 		return
 	}
-	if sub, isPub := isPublicName(strings.TrimSuffix(name, hierarchySep)); isPub {
-		c.cmdDeletePublic(tag, sub)
+	name, decOK := c.decodeMailboxName(rawName)
+	if !decOK {
+		c.no(tag, "invalid mailbox name")
 		return
 	}
-	if sub, isArch := isArchiveName(strings.TrimSuffix(name, hierarchySep)); isArch {
-		c.cmdDeleteArchive(tag, sub)
+	if c.dispatchDeleteSpecial(tag, name) {
 		return
 	}
 	if strings.EqualFold(name, inboxName) {
@@ -1138,13 +1178,36 @@ func (c *conn) cmdDelete(tag string, args []token) {
 	c.ok(tag, "DELETE completed")
 }
 
-func (c *conn) dispatchRenameSpecial(tag, from, to string) bool {
-	if _, fromPub := isPublicName(strings.TrimSuffix(from, hierarchySep)); fromPub || isPublicRenameTarget(to) {
-		c.cmdRenamePublic(tag, strings.TrimSuffix(from, hierarchySep), strings.TrimSuffix(to, hierarchySep))
+func (c *conn) dispatchDeleteSpecial(tag, name string) bool {
+	trimmed := strings.TrimSuffix(name, hierarchySep)
+	if sub, isPub := isPublicName(trimmed); isPub {
+		c.cmdDeletePublic(tag, sub)
 		return true
 	}
-	if _, fromArch := isArchiveName(strings.TrimSuffix(from, hierarchySep)); fromArch || isArchiveRenameTarget(to) {
-		c.cmdRenameArchive(tag, strings.TrimSuffix(from, hierarchySep), strings.TrimSuffix(to, hierarchySep))
+	if sub, isArch := isArchiveName(trimmed); isArch {
+		c.cmdDeleteArchive(tag, sub)
+		return true
+	}
+	if owner, sub, isOther := parseOtherUsersName(trimmed); isOther {
+		c.cmdDeleteOtherUser(tag, owner, sub)
+		return true
+	}
+	return false
+}
+
+func (c *conn) dispatchRenameSpecial(tag, from, to string) bool {
+	tf := strings.TrimSuffix(from, hierarchySep)
+	tt := strings.TrimSuffix(to, hierarchySep)
+	if _, fromPub := isPublicName(tf); fromPub || isPublicRenameTarget(to) {
+		c.cmdRenamePublic(tag, tf, tt)
+		return true
+	}
+	if _, fromArch := isArchiveName(tf); fromArch || isArchiveRenameTarget(to) {
+		c.cmdRenameArchive(tag, tf, tt)
+		return true
+	}
+	if _, _, fromOther := parseOtherUsersName(tf); fromOther || isOtherUserRenameTarget(to) {
+		c.cmdRenameOtherUser(tag, tf, tt)
 		return true
 	}
 	return false
@@ -1155,10 +1218,8 @@ func (c *conn) cmdRename(tag string, args []token) {
 		c.no(tag, "must authenticate first")
 		return
 	}
-	from, ok1 := arg0(args)
-	to, ok2 := argN(args, 1)
-	if !ok1 || !ok2 || to == "" {
-		c.bad(tag, "RENAME requires source and destination names")
+	from, to, ok := c.parseRenameTargets(tag, args)
+	if !ok {
 		return
 	}
 	if refusal := renameRefusal(from, to); refusal != "" {
@@ -1178,6 +1239,22 @@ func (c *conn) cmdRename(tag string, args []token) {
 		return
 	}
 	c.ok(tag, "RENAME completed")
+}
+
+func (c *conn) parseRenameTargets(tag string, args []token) (string, string, bool) {
+	rawFrom, ok1 := arg0(args)
+	rawTo, ok2 := argN(args, 1)
+	if !ok1 || !ok2 || rawTo == "" {
+		c.bad(tag, "RENAME requires source and destination names")
+		return "", "", false
+	}
+	from, okFrom := c.decodeMailboxName(rawFrom)
+	to, okTo := c.decodeMailboxName(rawTo)
+	if !okFrom || !okTo || to == "" {
+		c.no(tag, "mailbox name contains an illegal character")
+		return "", "", false
+	}
+	return from, to, true
 }
 
 func (c *conn) renameFolderInStore(st *objectstore.Store, tree *folderTree, from, to string) string {
@@ -1229,9 +1306,14 @@ func (c *conn) cmdSubscribe(tag string, args []token, subscribe bool) {
 		c.no(tag, "must authenticate first")
 		return
 	}
-	name, ok := arg0(args)
+	rawName, ok := arg0(args)
 	if !ok {
 		c.bad(tag, "SUBSCRIBE requires a mailbox name")
+		return
+	}
+	name, decOK := c.decodeMailboxName(rawName)
+	if !decOK {
+		c.no(tag, "invalid mailbox name")
 		return
 	}
 	tree, err := loadFolderTree(c.st)
@@ -1282,7 +1364,9 @@ func (c *conn) poll() {
 	}
 	if len(fresh.msgs) != len(view) {
 		c.untagged("%d EXISTS", fresh.maxSeq())
-		c.untagged("0 RECENT")
+		if !c.imap4rev2 {
+			c.untagged("0 RECENT")
+		}
 	}
 	c.sel = fresh
 }

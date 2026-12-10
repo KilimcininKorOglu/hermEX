@@ -290,12 +290,15 @@ func stripIdentityAndRemapProps(pv mapi.PropertyValues, idMap map[uint16]uint16,
 }
 
 func indexClonedMessageIfMail(src, dst *Store, srcMsgID, dstFID, newID int64, cloned *oxcmail.Message) (MessageInfo, error) {
-	flags, received, indexed, err := src.readIndexMeta(srcMsgID)
+	flags, received, srcEmailID, indexed, err := src.readIndexMeta(srcMsgID)
 	if err != nil {
 		return MessageInfo{}, err
 	}
 	if !indexed {
 		return MessageInfo{ID: newID, InternalDate: propTime(cloned.Props, mapi.PrMessageDeliveryTime)}, nil
+	}
+	if srcEmailID == "" {
+		srcEmailID = src.EffectiveEmailID(MessageInfo{ID: srcMsgID})
 	}
 	// #nosec G115 -- store id crosses SQLite signed 64-bit column
 	mid := midString(uint64(newID))
@@ -311,7 +314,7 @@ func indexClonedMessageIfMail(src, dst *Store, srcMsgID, dstFID, newID int64, cl
 	if err := dst.writeEML(mid, eml); err != nil {
 		return MessageInfo{}, err
 	}
-	uid, err := dst.indexMessage(dstFID, newID, mid, cloned, int64(len(eml)), received, flags)
+	uid, assignedEmailID, savedAt, err := dst.indexMessageWithEmailID(dstFID, newID, mid, cloned, int64(len(eml)), received, flags, srcEmailID)
 	if err != nil {
 		return MessageInfo{}, err
 	}
@@ -326,20 +329,22 @@ func indexClonedMessageIfMail(src, dst *Store, srcMsgID, dstFID, newID int64, cl
 		Sender:         projectSender(cloned.Props),
 		Preview:        projectPreview(cloned.Props),
 		HasAttachments: projectHasAttachments(cloned),
+		EmailID:        assignedEmailID,
+		SaveDate:       savedAt,
 	}, nil
 }
 
-func (s *Store) readIndexMeta(messageID int64) (flags int64, received time.Time, indexed bool, err error) {
+func (s *Store) readIndexMeta(messageID int64) (flags int64, received time.Time, emailID string, indexed bool, err error) {
 	var unsent, read, flagged, replied, deleted int
 	var rcvUnix int64
 	err = s.idxdb.QueryRow(
-		`SELECT unsent, read, flagged, replied, deleted, received FROM messages WHERE message_id=? LIMIT 1`,
-		messageID).Scan(&unsent, &read, &flagged, &replied, &deleted, &rcvUnix)
+		`SELECT unsent, read, flagged, replied, deleted, received, email_id FROM messages WHERE message_id=? LIMIT 1`,
+		messageID).Scan(&unsent, &read, &flagged, &replied, &deleted, &rcvUnix, &emailID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, time.Time{}, false, nil
+		return 0, time.Time{}, "", false, nil
 	}
 	if err != nil {
-		return 0, time.Time{}, false, err
+		return 0, time.Time{}, "", false, err
 	}
 	if read != 0 {
 		flags |= FlagSeen
@@ -356,5 +361,5 @@ func (s *Store) readIndexMeta(messageID int64) (flags int64, received time.Time,
 	if unsent != 0 {
 		flags |= FlagDraft
 	}
-	return flags, time.Unix(rcvUnix, 0).UTC(), true, nil
+	return flags, time.Unix(rcvUnix, 0).UTC(), emailID, true, nil
 }

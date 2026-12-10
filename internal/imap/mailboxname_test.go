@@ -115,3 +115,33 @@ func TestAStoredControlCharacterNameGoesOutAsALiteral(t *testing.T) {
 		}
 	}
 }
+
+func TestModifiedUTF7AndSafeUTF8RoundTrip(t *testing.T) {
+	samples := []struct {
+		utf8  string
+		mutf7 string
+	}{
+		{"INBOX", "INBOX"},
+		{"Arşiv", "Ar&AV8-iv"},
+		{"Önemli/Şirket", "&ANY-nemli/&AV4-irket"},
+		{"R&D", "R&-D"},
+	}
+	for _, s := range samples {
+		enc := encodeMUTF7(s.utf8)
+		if enc != s.mutf7 {
+			t.Errorf("encodeMUTF7(%q) = %q, want %q", s.utf8, enc, s.mutf7)
+		}
+		dec, err := decodeMUTF7(enc)
+		if err != nil || dec != s.utf8 {
+			t.Errorf("decodeMUTF7(%q) = (%q, %v), want %q", enc, dec, err, s.utf8)
+		}
+	}
+	if dec, err := decodeMUTF7("&broken"); err == nil {
+		t.Errorf("decodeMUTF7 unterminated = (%q, nil), want error", dec)
+	}
+	for _, bad := range []string{"\xc3\x28", "a\x80b", "a\u2028b", "a\u2029b", "a\nb"} {
+		if mailboxSafeUTF8(bad) {
+			t.Errorf("mailboxSafeUTF8(%q) = true, want false", bad)
+		}
+	}
+}

@@ -147,7 +147,11 @@ func (c *conn) resolveStoreACLFolder(st *objectstore.Store, name string, ownPriv
 	return &aclFolder{st: st, fid: node.info.ID, ownPrivate: ownPrivate}
 }
 
-func (c *conn) resolveACLFolder(name string) *aclFolder {
+func (c *conn) resolveACLFolder(rawName string) *aclFolder {
+	name, decOK := c.decodeMailboxName(rawName)
+	if !decOK {
+		return nil
+	}
 	if sub, isPub := isPublicName(name); isPub {
 		if nodeID, domain, remote := c.remotePubNodeID(); remote {
 			m := c.findRemotePublicFolder(nodeID, domain, sub)
@@ -168,6 +172,9 @@ func (c *conn) resolveACLFolder(name string) *aclFolder {
 			return nil
 		}
 		return c.resolveStoreACLFolder(st, sub, true)
+	}
+	if owner, sub, isOther := parseOtherUsersName(name); isOther {
+		return c.resolveOtherUserACLFolder(owner, sub)
 	}
 	return c.resolveStoreACLFolder(c.st, name, true)
 }
@@ -198,7 +205,7 @@ func (c *conn) cmdMyRights(tag string, args []token) {
 			return
 		}
 	}
-	c.untagged("MYRIGHTS %s %s", safeQuoted(name), rightsToACL(rights))
+	c.untagged("MYRIGHTS %s %s", c.wireMailbox(name), rightsToACL(rights))
 	c.ok(tag, "MYRIGHTS completed")
 }
 
@@ -247,7 +254,7 @@ func (c *conn) cmdGetACL(tag string, args []token) {
 	if owner && !listed {
 		parts = append([]string{safeQuoted(c.user) + " " + rightsToACL(mapi.RightsAll)}, parts...)
 	}
-	c.untagged("ACL %s %s", safeQuoted(target.name), strings.Join(parts, " "))
+	c.untagged("ACL %s %s", c.wireMailbox(target.name), strings.Join(parts, " "))
 	c.ok(tag, "GETACL completed")
 }
 
@@ -355,7 +362,7 @@ func (c *conn) cmdListRights(tag string, args []token) {
 	if target == nil {
 		return
 	}
-	c.untagged("LISTRIGHTS %s %s l r s w i p k x t e a c d", safeQuoted(target.name), safeQuoted(id))
+	c.untagged("LISTRIGHTS %s %s l r s w i p k x t e a c d", c.wireMailbox(target.name), safeQuoted(id))
 	c.ok(tag, "LISTRIGHTS completed")
 }
 
@@ -367,9 +374,14 @@ func (c *conn) aclAdminTarget(tag string, args []token) *aclTarget {
 		c.no(tag, "must authenticate first")
 		return nil
 	}
-	name, has := arg0(args)
+	rawName, has := arg0(args)
 	if !has {
 		c.bad(tag, "ACL command requires a mailbox")
+		return nil
+	}
+	name, decOK := c.decodeMailboxName(rawName)
+	if !decOK {
+		c.no(tag, "invalid mailbox name")
 		return nil
 	}
 	af := c.resolveACLFolder(name)

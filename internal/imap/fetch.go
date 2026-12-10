@@ -3,6 +3,7 @@ package imap
 import (
 	"bytes"
 	"fmt"
+	"html"
 	"strconv"
 	"strings"
 
@@ -13,22 +14,16 @@ import (
 
 // fetchItem is one parsed FETCH data item to produce for each message.
 type fetchItem struct {
-	kind    string       // FLAGS, UID, ENVELOPE, INTERNALDATE, RFC822.SIZE, BODY, BODYSTRUCTURE, SECTION
+	kind    string       // FLAGS, UID, ENVELOPE, INTERNALDATE, RFC822.SIZE, BODY, BODYSTRUCTURE, SECTION, EMAILID, THREADID, SAVEDATE, PREVIEW
 	peek    bool         // SECTION: BODY.PEEK (does not set \Seen)
+	lazy    bool         // PREVIEW (LAZY)
 	section mime.Section // SECTION: which part to extract
 	name    string       // SECTION: echoed item name, e.g. BODY[HEADER] or RFC822.TEXT
 	partial *[2]int      // SECTION: optional <start.count>
 }
 
-// parseSeqArg parses a sequence-set argument token, returning errProtocol when
-// the token is a structural delimiter or fails sequence-set syntax.
-func parseSeqArg(t token) (seqSet, error) {
-	s, ok := t.str()
-	if !ok {
-		return nil, errProtocol
-	}
-	return parseSeqSet(s)
-}
+// parseTaggedSeqArg parses a sequence-set token, resolving RFC 5182 '$'
+// against the saved search result or answering tag BAD / tag NO [NOTSAVED].
 
 // cmdFetch handles FETCH and (when byUID) UID FETCH.
 func (c *conn) cmdFetch(tag string, args []token, byUID bool) {
@@ -40,12 +35,11 @@ func (c *conn) cmdFetch(tag string, args []token, byUID bool) {
 		c.bad(tag, "FETCH requires a sequence set and items")
 		return
 	}
-	set, err := parseSeqArg(args[0])
-	if err != nil {
-		c.bad(tag, "invalid sequence set")
+	set, handled := c.parseTaggedSeqArg(tag, args[0], byUID)
+	if !handled {
 		return
 	}
-	itemArgs, changedSince, ok := splitFetchModifiers(args[1:])
+	itemArgs, mods, ok := parseFetchModifiers(args[1:], byUID)
 	if !ok {
 		c.bad(tag, "invalid FETCH modifier")
 		return
@@ -55,19 +49,74 @@ func (c *conn) cmdFetch(tag string, args []token, byUID bool) {
 		c.bad(tag, "invalid FETCH items")
 		return
 	}
-	items = c.completeFetchItems(items, byUID, changedSince)
-	modseqs, err := c.loadFetchModSeqs(items, changedSince)
+	items = c.completeFetchItems(items, byUID, mods.changedSince)
+	modseqs, err := c.loadFetchModSeqs(items, mods.changedSince)
 	if err != nil {
 		c.no(tag, "cannot read message modseqs")
 		return
 	}
-	c.writeFetches(set, byUID, items, modseqs, changedSince)
+	threadIDs := c.loadFetchThreadIDs(items)
+	c.writeFetches(set, byUID, items, modseqs, threadIDs, mods)
 
 	verb := "FETCH"
 	if byUID {
 		verb = "UID FETCH"
 	}
 	c.ok(tag, verb+" completed")
+}
+
+func (c *conn) parseTaggedSeqArg(tag string, t token, byUID bool) (seqSet, bool) {
+	s, ok := t.str()
+	if !ok {
+		c.bad(tag, "invalid sequence set")
+		return nil, false
+	}
+	if s == "$" {
+		ss, savedOK := c.savedSeqSet(byUID)
+		if !savedOK {
+			c.no(tag, "[NOTSAVED] no saved search result")
+			return nil, false
+		}
+		return ss, true
+	}
+	set, err := parseSeqSet(s)
+	if err != nil {
+		c.bad(tag, "invalid sequence set")
+		return nil, false
+	}
+	return set, true
+}
+
+func (c *conn) savedSeqSet(byUID bool) (seqSet, bool) {
+	if !c.savedSearchValid {
+		return nil, false
+	}
+	if byUID || c.sel == nil {
+		ss := make(seqSet, 0, len(c.savedSearch))
+		for _, uid := range c.savedSearch {
+			ss = append(ss, seqRange{lo: uint64(uid), hi: uint64(uid)})
+		}
+		return ss, true
+	}
+	want := make(map[uint32]bool, len(c.savedSearch))
+	for _, uid := range c.savedSearch {
+		want[uid] = true
+	}
+	var ss seqSet
+	for i := range c.sel.msgs {
+		if want[c.sel.msgs[i].UID] {
+			seq := uint64(i + 1)
+			ss = append(ss, seqRange{lo: seq, hi: seq})
+		}
+	}
+	return ss, true
+}
+
+func (c *conn) loadFetchThreadIDs(items []fetchItem) map[int64]string {
+	if !hasKind(items, "THREADID") || c.selRemotePub {
+		return nil
+	}
+	return loadThreadIDs(c.curStore(), c.sel.msgs)
 }
 
 // loadFetchModSeqs reads per-UID modseqs only when a FETCH item or modifier
@@ -95,27 +144,34 @@ func (c *conn) completeFetchItems(items []fetchItem, byUID bool, changedSince ui
 	return items
 }
 
-// writeFetches emits one FETCH response per message in the set, skipping the ones
-// a CHANGEDSINCE guard says the client already has.
-func (c *conn) writeFetches(set seqSet, byUID bool, items []fetchItem, modseqs map[uint32]uint64, changedSince uint64) {
-	max := c.sel.maxSeq()
+// writeFetches emits one FETCH response per message in the set, applying PARTIAL
+// first (RFC 9394 §3.4) and CHANGEDSINCE afterward.
+func (c *conn) writeFetches(set seqSet, byUID bool, items []fetchItem, modseqs map[uint32]uint64, threadIDs map[int64]string, mods fetchModifiers) {
+	maxVal := c.sel.maxSeq()
 	if byUID {
-		max = c.sel.maxUID()
+		maxVal = c.sel.maxUID()
 	}
+	var idxs []int
 	for i := range c.sel.msgs {
 		// #nosec G115 -- an IMAP sequence number, an index into the selected mailbox's in-memory message list
-		seq := uint32(i + 1)
-		key := seq
+		key := uint32(i + 1)
 		if byUID {
 			key = c.sel.msgs[i].UID
 		}
-		if !set.contains(key, max) {
-			continue
+		if set.contains(key, maxVal) {
+			idxs = append(idxs, i)
 		}
-		if changedSince > 0 && modseqs[c.sel.msgs[i].UID] <= changedSince {
+	}
+	if mods.hasPartial {
+		idxs = slicePartial(idxs, mods.partial)
+	}
+	for _, i := range idxs {
+		// #nosec G115 -- an IMAP sequence number, an index into the selected mailbox's in-memory message list
+		seq := uint32(i + 1)
+		if mods.changedSince > 0 && modseqs[c.sel.msgs[i].UID] <= mods.changedSince {
 			continue // unchanged since the client's modseq
 		}
-		c.writeFetch(seq, i, items, modseqs)
+		c.writeFetch(seq, i, items, modseqs, threadIDs)
 	}
 }
 
@@ -165,9 +221,9 @@ func hasKind(items []fetchItem, kind string) bool {
 // writeFetch renders and writes one message's FETCH response. It loads and
 // parses the message only when an item actually needs the body or structure,
 // and applies the \Seen side effect of a non-peek body fetch.
-func (c *conn) writeFetch(seq uint32, idx int, items []fetchItem, modseqs map[uint32]uint64) {
+func (c *conn) writeFetch(seq uint32, idx int, items []fetchItem, modseqs map[uint32]uint64, threadIDs map[int64]string) {
 	msg := c.sel.msgs[idx]
-	r := &fetchRenderer{c: c, msg: msg}
+	r := &fetchRenderer{c: c, msg: msg, threadIDs: threadIDs}
 
 	var fields []string
 	setSeen := false
@@ -200,6 +256,7 @@ func (c *conn) writeFetch(seq uint32, idx int, items []fetchItem, modseqs map[ui
 type fetchRenderer struct {
 	c         *conn
 	msg       objectstore.MessageInfo
+	threadIDs map[int64]string
 	raw       []byte
 	rawLoaded bool
 	structure *mime.Part
@@ -278,8 +335,47 @@ func (r *fetchRenderer) metaField(it fetchItem, modseqs map[uint32]uint64) (stri
 		return "BODY " + renderBodyStructure(r.need(), false), true
 	case "BODYSTRUCTURE":
 		return "BODYSTRUCTURE " + renderBodyStructure(r.need(), true), true
+	default:
+		return r.extMetaField(it)
+	}
+}
+
+func (r *fetchRenderer) extMetaField(it fetchItem) (string, bool) {
+	switch it.kind {
+	case "EMAILID":
+		if r.c.selRemotePub {
+			return fmt.Sprintf("EMAILID (Mrem_%d)", r.msg.ID), true
+		}
+		return fmt.Sprintf("EMAILID (%s)", emailIDOf(r.c.curStore(), r.msg)), true
+	case "THREADID":
+		tid := r.threadIDs[r.msg.ID]
+		if tid == "" {
+			return "THREADID NIL", true
+		}
+		return fmt.Sprintf("THREADID (%s)", tid), true
+	case "SAVEDATE":
+		if r.msg.SaveDate.IsZero() {
+			return "SAVEDATE NIL", true
+		}
+		return "SAVEDATE " + quoteString(r.msg.SaveDate.Format("02-Jan-2006 15:04:05 -0700")), true
+	case "PREVIEW":
+		return r.renderPreviewField(it.lazy), true
 	}
 	return "", false
+}
+
+func (r *fetchRenderer) renderPreviewField(lazy bool) string {
+	if r.msg.Preview != "" {
+		return "PREVIEW " + r.c.wireString(r.msg.Preview)
+	}
+	if lazy {
+		return "PREVIEW NIL"
+	}
+	p := computePreviewFromPart(r.need())
+	if p == "" {
+		return `PREVIEW ""`
+	}
+	return "PREVIEW " + r.c.wireString(p)
 }
 
 // renderEnvelopeField parses and renders the message ENVELOPE, recording any
@@ -451,10 +547,36 @@ func parseOneItem(cur *tokenCursor) ([]fetchItem, error) {
 	if item, ok := plainFetchItems[upper]; ok {
 		return []fetchItem{item}, nil
 	}
+	if upper == "PREVIEW" {
+		return parsePreviewItem(cur)
+	}
 	if items, handled, err := parseSectionItem(cur, upper); handled {
 		return items, err
 	}
 	return nil, fmt.Errorf("%w: unknown FETCH item %q", errProtocol, name)
+}
+
+func parsePreviewItem(cur *tokenCursor) ([]fetchItem, error) {
+	next, ok := cur.peek()
+	if !ok || next.kind != tLParen {
+		return []fetchItem{{kind: "PREVIEW"}}, nil
+	}
+	cur.next()
+	lazy := false
+	for {
+		tok, ok := cur.next()
+		if !ok {
+			return nil, fmt.Errorf("%w: unterminated PREVIEW modifiers", errProtocol)
+		}
+		if tok.kind == tRParen {
+			return []fetchItem{{kind: "PREVIEW", lazy: lazy}}, nil
+		}
+		if tok.isAtom("LAZY") {
+			lazy = true
+			continue
+		}
+		return nil, fmt.Errorf("%w: unknown PREVIEW modifier %q", errProtocol, tok.val)
+	}
 }
 
 // parseSectionItem parses BODY/BODY.PEEK/BINARY/BINARY.PEEK/BINARY.SIZE items.
@@ -504,6 +626,9 @@ var plainFetchItems = map[string]fetchItem{
 	"BODYSTRUCTURE": {kind: "BODYSTRUCTURE"},
 	"UID":           {kind: "UID"},
 	"MODSEQ":        {kind: "MODSEQ"},
+	"EMAILID":       {kind: "EMAILID"},
+	"THREADID":      {kind: "THREADID"},
+	"SAVEDATE":      {kind: "SAVEDATE"},
 	"RFC822":        {kind: "SECTION", name: "RFC822", section: mime.Section{}},
 	"RFC822.HEADER": {kind: "SECTION", peek: true, name: "RFC822.HEADER", section: mime.Section{Specifier: "HEADER"}},
 	"RFC822.TEXT":   {kind: "SECTION", name: "RFC822.TEXT", section: mime.Section{Specifier: "TEXT"}},
@@ -685,4 +810,64 @@ func sectionString(s mime.Section) string {
 		}
 	}
 	return string(b)
+}
+
+func computePreviewFromPart(root *mime.Part) string {
+	if root == nil {
+		return ""
+	}
+	if plain := findBodyPreviewText(root, "plain"); plain != "" {
+		return collapsePreviewRunes(plain, 200)
+	}
+	if htmlRaw := findBodyPreviewText(root, "html"); htmlRaw != "" {
+		return collapsePreviewRunes(stripPreviewHTML(htmlRaw), 200)
+	}
+	return ""
+}
+
+func findBodyPreviewText(p *mime.Part, subtype string) string {
+	if p == nil || p.Disposition == "attachment" {
+		return ""
+	}
+	if p.Type == "text" && p.Subtype == subtype {
+		b, err := p.DecodedContent()
+		if err != nil {
+			return ""
+		}
+		return string(b)
+	}
+	if p.Type == "multipart" {
+		for _, ch := range p.Children {
+			if txt := findBodyPreviewText(ch, subtype); strings.TrimSpace(txt) != "" {
+				return txt
+			}
+		}
+	}
+	return ""
+}
+
+func stripPreviewHTML(s string) string {
+	var b strings.Builder
+	inTag := false
+	for i := 0; i < len(s); i++ {
+		switch {
+		case s[i] == '<':
+			inTag = true
+		case s[i] == '>':
+			inTag = false
+			b.WriteByte(' ')
+		case !inTag:
+			b.WriteByte(s[i])
+		}
+	}
+	return html.UnescapeString(b.String())
+}
+
+func collapsePreviewRunes(s string, maxRunes int) string {
+	norm := strings.Join(strings.Fields(s), " ")
+	runes := []rune(norm)
+	if len(runes) <= maxRunes {
+		return norm
+	}
+	return string(runes[:maxRunes])
 }

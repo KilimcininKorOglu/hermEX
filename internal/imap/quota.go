@@ -55,9 +55,14 @@ func (c *conn) cmdGetQuotaRoot(tag string, args []token) {
 		c.no(tag, "must authenticate first")
 		return
 	}
-	mailbox, ok := arg0(args)
+	rawMailbox, ok := arg0(args)
 	if !ok {
 		c.bad(tag, "GETQUOTAROOT requires a mailbox")
+		return
+	}
+	mailbox, ok := c.decodeMailboxName(rawMailbox)
+	if !ok {
+		c.no(tag, "invalid mailbox name")
 		return
 	}
 	// RFC 9208 4.3: a mailbox that does not exist is answered NO.
@@ -66,7 +71,7 @@ func (c *conn) cmdGetQuotaRoot(tag string, args []token) {
 		return
 	}
 	if _, isArch := isArchiveName(mailbox); isArch {
-		c.untagged(`QUOTAROOT %s %s`, safeQuoted(mailbox), safeQuoted(archiveNamespaceRoot))
+		c.untagged(`QUOTAROOT %s %s`, c.wireMailbox(mailbox), safeQuoted(archiveNamespaceRoot))
 		if !c.writeArchiveQuota(archiveNamespaceRoot) {
 			c.no(tag, "cannot read the archive quota")
 			return
@@ -74,7 +79,11 @@ func (c *conn) cmdGetQuotaRoot(tag string, args []token) {
 		c.ok(tag, "GETQUOTAROOT completed")
 		return
 	}
-	c.untagged(`QUOTAROOT %s ""`, safeQuoted(mailbox))
+	if owner, sub, isOther := parseOtherUsersName(mailbox); isOther {
+		c.writeOtherUserQuotaRoot(tag, mailbox, owner, sub)
+		return
+	}
+	c.untagged(`QUOTAROOT %s ""`, c.wireMailbox(mailbox))
 	if !c.writeQuota("") {
 		c.no(tag, "cannot read the mailbox quota")
 		return
