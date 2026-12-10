@@ -2348,6 +2348,89 @@ def verify_transport_security_dane_uribl_bimi(
         record("MCP_BIMIRootCA_Lifecycle", ok_ba and ba_id > 0 and ok_bl and found_ba and ok_bd, f"id={ba_id}")
 
 
+def verify_egress_ip_pools_and_warmup(
+    cfg: AdminMCPConfig, hdrs: dict[str, str], token: str, sid: str, dom_name: str,
+) -> None:
+    tag = uuid.uuid4().hex[:8]
+    pool_name = f"e2e-egress-{tag}"
+    tmp_dom = f"e2e-egress-{tag}.test"
+    tmp_org = f"E2EEgressOrg_{tag}"
+    pool_id = 0
+    ip_id = 0
+    org_id = 0
+    dom_created = False
+    try:
+        ok_cp, cp_obj = mcp_tool_json(cfg, token, sid, 320, "create_egress_pool", {
+            "name": pool_name,
+            "description": "E2E Outbound IP Pool",
+            "is_default": False,
+            "strict_local": False,
+            "enabled": True,
+        })
+        pool_id = int((cp_obj or {}).get("id") or 0) if isinstance(cp_obj, dict) else 0
+        ok_lp, lp_obj = mcp_tool_json(cfg, token, sid, 321, "list_egress_pools")
+        found_pool = isinstance(lp_obj, list) and any(isinstance(x, dict) and x.get("name") == pool_name for x in lp_obj)
+        ok_up, _ = mcp_tool_json(cfg, token, sid, 322, "update_egress_pool", {
+            "id": pool_id,
+            "description": "E2E Updated Pool",
+        }) if pool_id > 0 else (False, None)
+        record("Egress_Pool_CRUD", bool(ok_cp and pool_id > 0 and ok_lp and found_pool and ok_up), f"pool_id={pool_id}")
+
+        ok_ai, ai_obj = mcp_tool_json(cfg, token, sid, 323, "add_egress_ip", {
+            "pool_id": pool_id,
+            "ip": "198.51.100.244",
+            "helo_name": f"mta-e2e.{dom_name}" if dom_name else "mta-e2e.hermesdns.com",
+            "weight": 150,
+            "enabled": True,
+            "warmup_enabled": True,
+            "warmup_profile": "standard",
+        }) if pool_id > 0 else (False, None)
+        ip_id = int((ai_obj or {}).get("id") or 0) if isinstance(ai_obj, dict) else 0
+        ok_sp, sp_obj = mcp_tool_json(cfg, token, sid, 324, "show_egress_pool", {"id": pool_id}) if pool_id > 0 else (False, None)
+        ips_list = (sp_obj or {}).get("ips") or [] if isinstance(sp_obj, dict) else []
+        ip_row = next((x for x in ips_list if isinstance(x, dict) and int(x.get("id") or 0) == ip_id), None)
+        warmup_ok = bool(ip_row and ip_row.get("warmup_active") is True and int(ip_row.get("daily_cap") or 0) > 0)
+        ok_ui, _ = mcp_tool_json(cfg, token, sid, 325, "update_egress_ip", {"id": ip_id, "weight": 200}) if ip_id > 0 else (False, None)
+        ok_pi, _ = mcp_tool_json(cfg, token, sid, 326, "pause_egress_ip", {"id": ip_id, "reason": "e2e pause"}) if ip_id > 0 else (False, None)
+        ok_ri, _ = mcp_tool_json(cfg, token, sid, 327, "resume_egress_ip", {"id": ip_id}) if ip_id > 0 else (False, None)
+        ok_rw, _ = mcp_tool_json(cfg, token, sid, 328, "reset_egress_warmup", {"id": ip_id}) if ip_id > 0 else (False, None)
+        ok_fc, fc_obj = mcp_tool_json(cfg, token, sid, 329, "check_egress_fcrdns", {"id": ip_id}) if ip_id > 0 else (False, None)
+        fcr_ok = ok_fc and isinstance(fc_obj, dict) and fc_obj.get("ip") == "198.51.100.244"
+        record(
+            "Egress_IP_Warmup_Pause_FCrDNS",
+            bool(ok_ai and ip_id > 0 and ok_sp and warmup_ok and ok_ui and ok_pi and ok_ri and ok_rw and fcr_ok),
+            f"ip_id={ip_id} warmup={warmup_ok} fcr={fcr_ok}",
+        )
+
+        ok_co, co_obj = mcp_tool_json(cfg, token, sid, 330, "create_org", {"name": tmp_org, "description": "E2E Egress"})
+        org_id = int((co_obj or {}).get("id") or 0) if isinstance(co_obj, dict) else 0
+        ok_so, _ = mcp_tool_json(cfg, token, sid, 331, "set_org_egress_pool", {"org_id": org_id, "pool_id": pool_id}) if org_id > 0 and pool_id > 0 else (False, None)
+        ok_cd, _ = mcp_tool_json(cfg, token, sid, 332, "create_domain", {"domain": tmp_dom})
+        dom_created = ok_cd
+        ok_sd, _ = mcp_tool_json(cfg, token, sid, 333, "set_domain_egress_pool", {"domain": tmp_dom, "pool_id": pool_id}) if dom_created and pool_id > 0 else (False, None)
+        ok_dr, dr_obj = mcp_tool_json(cfg, token, sid, 334, "dns_records", {"domain": tmp_dom}) if dom_created else (False, None)
+        dr_txt = json.dumps(dr_obj or [])
+        spf_ptr_ok = ok_dr and ("ip4:198.51.100.244" in dr_txt) and ("100.51.198.in-addr.arpa" in dr_txt)
+        st_ui, _, b_ui = http_json(cfg.opener, cfg.admin_url, "/admin/ui/egress-pools", headers=hdrs)
+        ui_ok = st_ui == 200 and pool_name.encode("utf-8") in b_ui
+        record(
+            "Egress_Assignments_SPF_PTR_UI",
+            bool(ok_so and ok_sd and spf_ptr_ok and ui_ok),
+            f"org={org_id} spf_ptr={spf_ptr_ok} ui={st_ui}",
+        )
+    finally:
+        if dom_created:
+            mcp_tool_json(cfg, token, sid, 335, "set_domain_egress_pool", {"domain": tmp_dom, "pool_id": 0})
+            mcp_tool_json(cfg, token, sid, 336, "delete_domain", {"domain": tmp_dom})
+        if org_id > 0:
+            mcp_tool_json(cfg, token, sid, 337, "set_org_egress_pool", {"org_id": org_id, "pool_id": 0})
+            mcp_tool_json(cfg, token, sid, 338, "delete_org", {"id": org_id})
+        if ip_id > 0:
+            mcp_tool_json(cfg, token, sid, 339, "delete_egress_ip", {"id": ip_id})
+        if pool_id > 0:
+            mcp_tool_json(cfg, token, sid, 340, "delete_egress_pool", {"id": pool_id})
+
+
 def run_admin_mcp_lifecycle(cfg: AdminMCPConfig) -> None:
     hdrs = admin_login(cfg)
     if hdrs is None:
@@ -2375,6 +2458,7 @@ def run_admin_mcp_lifecycle(cfg: AdminMCPConfig) -> None:
                     verify_av_quarantine_portal_and_phishing_e2e(cfg, hdrs, raw_tok, sid, dom_name)
                     verify_mcp_delegate_settings_and_photo(cfg, hdrs, raw_tok, sid, dom_name)
                     verify_transport_security_dane_uribl_bimi(cfg, raw_tok, sid, dom_name)
+                    verify_egress_ip_pools_and_warmup(cfg, hdrs, raw_tok, sid, dom_name)
     finally:
         cleanup_tokens(cfg, hdrs, created)
         st_out, _, _ = http_json(cfg.opener, cfg.admin_url, "/admin/logout", "POST", payload={}, headers=hdrs)

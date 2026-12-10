@@ -57,6 +57,7 @@
     "oab": "Offline Address Book",
     "mailFlow": "Mail flow",
     "mailq": "Mail queue",
+    "egressPools": "Egress IP pools",
     "taskq": "Task queue",
     "quarantine": "Quarantine",
     "phishingReports": "Phishing reports",
@@ -204,7 +205,8 @@
     "mrmSettings": "the MRM settings",
     "mrmRuns": "the MRM run history",
     "archive": "the Online Archive status",
-    "userRetention": "the user retention settings"
+    "userRetention": "the user retention settings",
+    "egressPools": "the egress IP pools"
   },
   "time": {
     "justNow": "just now",

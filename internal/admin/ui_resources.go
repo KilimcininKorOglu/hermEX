@@ -152,6 +152,7 @@ func (s *Server) handleUIDomainDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	maps.Copy(data, s.dkimData(dd.Name))
 	s.addDomainGateway(data, failed, dd.Name)
+	s.addDomainEgress(data, failed, dd)
 	s.addDomainDNSRecords(data, dd.Name, dd.MTASTSEnabled, dd.WKDEnabled, dd.DANEEnabled)
 	s.render(w, r, "domain_detail.html", data)
 }
@@ -258,6 +259,7 @@ func (s *Server) addDomainDNSRecords(data map[string]any, domain string, domainS
 			WKDEnabled:    domainWKDEnabled,
 			DANEEnabled:   domainDANEEnabled,
 			TLSAValue:     ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
+			EgressIPs:     s.domainEgressIPs(domain),
 		}
 		data["DNSRecords"] = PrescribeDomainDNSWithOptions(domain, s.paths.ServerHostname(), dkimName, dkimValue, sts, opts)
 	}

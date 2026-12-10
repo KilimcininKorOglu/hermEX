@@ -4,6 +4,8 @@ import (
 	"log"
 	"strconv"
 	"strings"
+
+	"hermex/internal/directory"
 )
 
 var orgCommands = []command{
@@ -63,11 +65,20 @@ func runListOrgs(c *cmdContext) {
 		outln("no organizations defined")
 		return
 	}
-	outf("%-8s %-25s %-10s %s\n", "ID", "NAME", "DOMAINS", "DESCRIPTION")
+	outf("%-8s %-25s %-10s %-12s %s\n", "ID", "NAME", "DOMAINS", "EGRESS-POOL", "DESCRIPTION")
 	for idx := range orgs {
 		org := orgs[idx]
-		outf("%-8d %-25s %-10d %s\n", org.ID, org.Name, org.DomainCount, org.Description)
+		egress := orgEgressLabel(c.dir, org.ID)
+		outf("%-8d %-25s %-10d %-12s %s\n", org.ID, org.Name, org.DomainCount, egress, org.Description)
 	}
+}
+
+func orgEgressLabel(dir *directory.SQLDirectory, orgID int64) string {
+	poolID, assigned, err := dir.GetEgressPoolAssignment(directory.EgressScopeOrg, orgID)
+	if err != nil || !assigned || poolID <= 0 {
+		return "-"
+	}
+	return strconv.FormatInt(poolID, 10)
 }
 
 func runCreateOrg(c *cmdContext) {

@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"net/netip"
 	"os"
 	"strings"
 
@@ -15,6 +16,7 @@ type DomainDNSOptions struct {
 	WKDEnabled    bool
 	DANEEnabled   bool
 	TLSAValue     string
+	EgressIPs     []directory.EgressIP
 }
 
 type publicTLSCertReader interface {
@@ -74,8 +76,8 @@ func PrescribeDomainDNSWithOptions(domain, hostname, dkimName, dkimValue string,
 	recs := []PrescribedRecord{
 		{Label: "MX", Name: domain, Type: "MX", Value: "10 " + hostname,
 			Note: "Routes inbound mail for this domain to the server."},
-		{Label: "SPF", Name: domain, Type: "TXT", Value: "v=spf1 mx ~all",
-			Note: "Authorizes the server (this domain's MX host) to send mail for it."},
+		{Label: "SPF", Name: domain, Type: "TXT", Value: buildSPFValue(opts.EgressIPs),
+			Note: "Authorizes the server (this domain's MX host and any dedicated egress IPs) to send mail for it."},
 	}
 	// The DKIM value is whatever the domain's signing key produced; without a key
 	// there is nothing valid to publish yet, so the row carries a generate-first
@@ -165,7 +167,71 @@ func PrescribeDomainDNSWithOptions(domain, hostname, dkimName, dkimValue string,
 	if opts.DANEEnabled {
 		recs = append(recs, prescribeDANERecords(hostname, opts.TLSAValue)...)
 	}
+	if len(opts.EgressIPs) > 0 {
+		recs = append(recs, prescribeEgressRecords(opts.EgressIPs)...)
+	}
 	return recs
+}
+
+func buildSPFValue(ips []directory.EgressIP) string {
+	tokens := []string{"v=spf1", "mx"}
+	seen := map[string]bool{}
+	for i := range ips {
+		if !ips[i].Enabled {
+			continue
+		}
+		mech := spfIPMechanism(ips[i].IP)
+		if mech != "" && !seen[mech] {
+			seen[mech] = true
+			tokens = append(tokens, mech)
+		}
+	}
+	tokens = append(tokens, "~all")
+	return strings.Join(tokens, " ")
+}
+
+func spfIPMechanism(raw string) string {
+	addr, err := netip.ParseAddr(strings.TrimSpace(raw))
+	if err != nil {
+		return ""
+	}
+	addr = addr.Unmap()
+	if addr.Is6() {
+		return "ip6:" + addr.String()
+	}
+	return "ip4:" + addr.String()
+}
+
+func prescribeEgressRecords(ips []directory.EgressIP) []PrescribedRecord {
+	var out []PrescribedRecord
+	for i := range ips {
+		ip := ips[i]
+		if !ip.Enabled {
+			continue
+		}
+		host := canonicalDNSHost(ip.PTRHost)
+		if host == "" {
+			host = canonicalDNSHost(ip.HeloName)
+		}
+		if host == "" {
+			continue
+		}
+		recType := "A"
+		if addr, err := netip.ParseAddr(ip.IP); err == nil && addr.Unmap().Is6() {
+			recType = "AAAA"
+		}
+		out = append(out,
+			PrescribedRecord{
+				Label: "Egress FCrDNS", Name: host, Type: recType, Value: normalizeIPString(ip.IP),
+				Note: "Forward DNS mapping matching the dedicated outbound IP's HELO/PTR identity.",
+			},
+			PrescribedRecord{
+				Label: "Egress PTR", Name: ReverseArpaName(ip.IP), Type: "PTR", Value: host,
+				Note: "Reverse DNS PTR record required by RFC 1912 §2.1 and RFC 5321 deliverability checks.",
+			},
+		)
+	}
+	return out
 }
 
 func prescribeDANERecords(hostname, tlsaValue string) []PrescribedRecord {

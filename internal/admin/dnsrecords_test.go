@@ -302,3 +302,34 @@ func TestPrescribeDomainDNSWithDANE(t *testing.T) {
 	})
 	wantRecordPrefix(t, byLabel(placeholder), "DANE TLSA", "TLSA", "3 1 1 ")
 }
+
+func TestPrescribeDomainDNSWithEgressIPs(t *testing.T) {
+	sts := directory.MTASTSSettings{Enabled: false}
+	recs := PrescribeDomainDNSWithOptions("tenant.com", "mail.hermex.test", "", "", sts, DomainDNSOptions{
+		EgressIPs: []directory.EgressIP{
+			{IP: "198.51.100.10", HeloName: "mta1.tenant.com", Enabled: true},
+			{IP: "2001:db8::10", HeloName: "mta1.tenant.com", PTRHost: "ptr1.tenant.com", Enabled: true},
+			{IP: "198.51.100.99", HeloName: "disabled.tenant.com", Enabled: false},
+		},
+	})
+	m := byLabel(recs)
+	wantRecord(t, m, "SPF", "TXT", "tenant.com", "v=spf1 mx ip4:198.51.100.10 ip6:2001:db8::10 ~all")
+
+	foundA := countDNSRec(recs, "Egress FCrDNS", "A", "mta1.tenant.com", "198.51.100.10")
+	foundAAAA := countDNSRec(recs, "Egress FCrDNS", "AAAA", "ptr1.tenant.com", "2001:db8::10")
+	foundPTR := countDNSRec(recs, "Egress PTR", "PTR", "10.100.51.198.in-addr.arpa", "mta1.tenant.com")
+	if foundA != 1 || foundAAAA != 1 || foundPTR != 1 {
+		t.Fatalf("egress DNS records counts (A=%d AAAA=%d PTR=%d), want (1,1,1); recs=%+v", foundA, foundAAAA, foundPTR, recs)
+	}
+}
+
+func countDNSRec(recs []PrescribedRecord, label, recType, name, val string) int {
+	n := 0
+	for i := range recs {
+		r := recs[i]
+		if r.Label == label && r.Type == recType && r.Name == name && r.Value == val {
+			n++
+		}
+	}
+	return n
+}

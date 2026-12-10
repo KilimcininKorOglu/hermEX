@@ -1,0 +1,160 @@
+{{define "egress_pools.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "egressPools.title"}}</h1><p class="page-desc">{{t "egressPools.desc"}}</p></div></header>
+<div class="stack">
+{{if .IsSystemAdmin}}
+<section class="card">
+{{template "card-head" (dict "Icon" "globe" "Title" "egressPools.createTitle" "Desc" "egressPools.createDesc")}}
+<form class="form-grid" data-reset hx-post="/admin/ui/egress-pools" hx-target="#egress-pools-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "egressPools.name"}} <input type="text" name="name" maxlength="64" required placeholder="dedicated-marketing"></label>
+<label>{{t "egressPools.description"}} <input type="text" name="description" maxlength="255" placeholder="Outbound sender pool"></label>
+<label>{{t "egressPools.overflowPool"}}
+<select name="overflow_pool_id">
+<option value="">{{t "egressPools.noneOption"}}</option>
+{{range .Pools}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+</select></label>
+<label class="check"><input type="checkbox" name="is_default" value="1"> {{t "egressPools.isDefault"}}</label>
+<label class="check"><input type="checkbox" name="strict_local" value="1"> {{t "egressPools.strictLocal"}}</label>
+<label class="check"><input type="checkbox" name="enabled" value="1" checked> {{t "egressPools.enabled"}}</label>
+<button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "plus"}}"/></svg>{{t "egressPools.createPool"}}</button>
+</form>
+</section>
+{{end}}
+{{template "egress-pools-panel" .}}
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "egress-pools-panel"}}<div id="egress-pools-panel" class="stack">
+{{template "notice" .Notice}}
+{{if .PoolsError}}<p class="error">{{t .PoolsError}}</p>{{end}}
+{{range .PoolViews}}
+{{$pv := .}}
+{{$pool := .Pool}}
+<section class="card">
+{{template "card-head" (dict "Icon" "server" "Title" $pool.Name "Desc" $pool.Description)}}
+<div class="actions">
+{{if $pool.IsDefault}}<span class="badge">{{t "egressPools.defaultBadge"}}</span>{{end}}
+{{if $pool.StrictLocal}}<span class="badge">{{t "egressPools.strictBadge"}}</span>{{end}}
+{{if $pool.Enabled}}<span class="status status-ok">{{t "domains.active"}}</span>{{else}}<span class="status status-off">{{t "domains.suspended"}}</span>{{end}}
+</div>
+{{if $.IsSystemAdmin}}
+<form class="form-grid" hx-post="/admin/ui/egress-pools/{{$pool.ID}}" hx-target="#egress-pools-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<label>{{t "egressPools.name"}} <input type="text" name="name" value="{{$pool.Name}}" maxlength="64" required></label>
+<label>{{t "egressPools.description"}} <input type="text" name="description" value="{{$pool.Description}}" maxlength="255"></label>
+<label>{{t "egressPools.overflowPool"}}
+<select name="overflow_pool_id">
+<option value="">{{t "egressPools.noneOption"}}</option>
+{{range $.Pools}}{{if ne .ID $pool.ID}}<option value="{{.ID}}"{{if eq .ID $pv.OverflowPoolIDVal}} selected{{end}}>{{.Name}}</option>{{end}}{{end}}
+</select></label>
+<label class="check"><input type="checkbox" name="is_default" value="1"{{if $pool.IsDefault}} checked{{end}}> {{t "egressPools.isDefault"}}</label>
+<label class="check"><input type="checkbox" name="strict_local" value="1"{{if $pool.StrictLocal}} checked{{end}}> {{t "egressPools.strictLocal"}}</label>
+<label class="check"><input type="checkbox" name="enabled" value="1"{{if $pool.Enabled}} checked{{end}}> {{t "egressPools.enabled"}}</label>
+<div class="form-actions">
+<button type="submit">{{t "egressPools.savePool"}}</button>
+<button type="button" class="danger" hx-post="/admin/ui/egress-pools/{{$pool.ID}}/delete" hx-target="#egress-pools-panel" hx-swap="outerHTML"
+        hx-confirm="{{t "egressPools.confirmDeletePool" $pool.Name}}" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>{{t "egressPools.deletePool"}}</button>
+</div>
+</form>
+{{end}}
+
+<h3>{{t "egressPools.ipsTitle"}}</h3>
+<table class="grid">
+<thead><tr>
+<th>{{t "egressPools.colIP"}}</th>
+<th>{{t "egressPools.colIdentity"}}</th>
+<th>{{t "egressPools.colPod"}}</th>
+<th>{{t "egressPools.colWeight"}}</th>
+<th>{{t "egressPools.colWarmup"}}</th>
+<th>{{t "egressPools.colUsage"}}</th>
+<th>{{t "egressPools.colStatus"}}</th>
+<th></th>
+</tr></thead>
+<tbody>
+{{range .IPs}}<tr>
+<td><code>{{.IP}}</code><div id="fcrdns-{{.ID}}"></div></td>
+<td><small>HELO: <code>{{or .HeloName "-"}}</code><br>PTR: <code>{{or .PTRHost "-"}}</code></small></td>
+<td>{{if .HasServerID}}<code>{{.ServerIDVal}}</code>{{else}}{{t "egressPools.allPods"}}{{end}}</td>
+<td>{{.Weight}}</td>
+<td>
+{{if .WarmupEnabled}}
+<span>{{.WarmupProfile}}</span>
+<small>{{if .WarmupActive}}{{t "egressPools.warmupDayProgress" .WarmupDay .DailyCap .HourlyCap}}{{else}}{{t "egressPools.warmupComplete"}}{{end}}</small>
+{{else}}<small>{{t "egressPools.warmupOff"}}</small>{{end}}
+</td>
+<td><small>{{t "egressPools.usageSummary" .Usage.SentToday .Usage.SentHour .Usage.TempFailToday .Usage.PermFailToday}}</small></td>
+<td>
+{{if .Paused}}<span class="status status-off">{{t "egressPools.statusPaused"}}</span>{{if .PauseReason}}<small>{{.PauseReason}}</small>{{end}}
+{{else if .Enabled}}<span class="status status-ok">{{t "domains.active"}}</span>
+{{else}}<span class="status status-off">{{t "domains.suspended"}}</span>{{end}}
+</td>
+<td class="actions">
+<button type="button" class="secondary" hx-get="/admin/ui/egress-ips/{{.ID}}/check-fcrdns" hx-target="#fcrdns-{{.ID}}" hx-swap="innerHTML">{{t "egressPools.checkFCrDNS"}}</button>
+{{if $.CanOperate}}
+{{if .Paused}}
+<form hx-post="/admin/ui/egress-ips/{{.ID}}/resume" hx-target="#egress-pools-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="secondary">{{t "egressPools.resumeIP"}}</button></form>
+{{else}}
+<form hx-post="/admin/ui/egress-ips/{{.ID}}/pause" hx-target="#egress-pools-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="reason" value="operator paused">
+<button type="submit" class="secondary">{{t "egressPools.pauseIP"}}</button></form>
+{{end}}
+{{end}}
+{{if $.IsSystemAdmin}}
+{{if .WarmupEnabled}}
+<form hx-post="/admin/ui/egress-ips/{{.ID}}/warmup/reset" hx-target="#egress-pools-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="secondary">{{t "egressPools.resetWarmup"}}</button></form>
+{{end}}
+<form hx-post="/admin/ui/egress-ips/{{.ID}}/delete" hx-target="#egress-pools-panel" hx-swap="outerHTML"
+      hx-confirm="{{t "egressPools.confirmDeleteIP" .IP}}" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="danger">{{t "egressPools.deleteIP"}}</button></form>
+{{end}}
+</td>
+</tr>
+{{else}}<tr><td colspan="8" class="empty">{{t "egressPools.noIPs"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+
+{{if $.IsSystemAdmin}}
+<form class="form-grid" data-reset hx-post="/admin/ui/egress-pools/{{$pool.ID}}/ips" hx-target="#egress-pools-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<label>{{t "egressPools.colIP"}} <input type="text" name="ip" required placeholder="198.51.100.10"></label>
+<label>{{t "egressPools.heloName"}} <input type="text" name="helo_name" placeholder="mta1.example.com"></label>
+<label>{{t "egressPools.ptrHost"}} <input type="text" name="ptr_host" placeholder="mta1.example.com"></label>
+<label>{{t "egressPools.colPod"}}
+<select name="server_id">
+<option value="">{{t "egressPools.allPods"}}</option>
+{{range $.Servers}}<option value="{{.ID}}">{{.ID}} ({{.Name}})</option>{{end}}
+</select></label>
+<label>{{t "egressPools.colWeight"}} <input type="number" name="weight" min="1" max="10000" value="100"></label>
+<label>{{t "egressPools.warmupProfile"}}
+<select name="warmup_profile">
+<option value="standard">{{t "egressPools.profileStandard"}}</option>
+<option value="conservative">{{t "egressPools.profileConservative"}}</option>
+<option value="aggressive">{{t "egressPools.profileAggressive"}}</option>
+<option value="custom">{{t "egressPools.profileCustom"}}</option>
+</select></label>
+<label>{{t "egressPools.customSchedule"}} <input type="text" name="warmup_schedule_json" placeholder="[50,100,250,500]"></label>
+<label>{{t "egressPools.errorThreshold"}} <input type="number" name="warmup_error_threshold_pct" min="1" max="100" value="25"></label>
+<label class="check"><input type="checkbox" name="enabled" value="1" checked> {{t "egressPools.enabled"}}</label>
+<label class="check"><input type="checkbox" name="warmup_enabled" value="1"> {{t "egressPools.warmupEnabled"}}</label>
+<label class="check"><input type="checkbox" name="warmup_hourly_pacing" value="1" checked> {{t "egressPools.hourlyPacing"}}</label>
+<label class="check"><input type="checkbox" name="warmup_auto_pause" value="1"> {{t "egressPools.autoPause"}}</label>
+<button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "plus"}}"/></svg>{{t "egressPools.addIP"}}</button>
+</form>
+{{end}}
+</section>
+{{else}}
+<section class="card"><p class="empty">{{t "egressPools.none"}}</p></section>
+{{end}}
+</div>{{end}}
+
+{{define "egress-fcrdns-result"}}<small class="{{if .Result.OK}}ok{{else}}error{{end}}">
+{{if .Result.OK}}{{t "egressPools.fcrdnsOK" .Result.Detail}}{{else}}{{t "egressPools.fcrdnsFail" .Result.Detail}}{{end}}
+</small>{{end}}

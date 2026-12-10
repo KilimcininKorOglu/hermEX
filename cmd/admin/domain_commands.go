@@ -285,6 +285,9 @@ func showDomainSecurityRouting(dir *directory.SQLDirectory, name string) {
 	if dkim, ok, err := dir.GetDKIMKeyInfo(name); err == nil && ok {
 		outf("DKIM:             selector=%s enabled=%t active=%t\n", dkim.Selector, dkim.Enabled, dkim.Active)
 	}
+	if poolName, ips, err := dir.ResolveDomainEgressIPs(name); err == nil && poolName != "" {
+		outf("Egress Pool:      %s (%d active IPs)\n", poolName, len(ips))
+	}
 }
 
 func showDomainCustomization(dir *directory.SQLDirectory, name string, domID int64) {
@@ -842,6 +845,7 @@ func runCheckDNS(c *cmdContext) {
 		WKDEnabled:    wkdEnabled,
 		DANEEnabled:   daneEnabled,
 		ExpectedTLSA:  admin.ComputeServerTLSA(c.dir, c.cfg.Hostname, c.cfg.TLSCert),
+		EgressIPs:     resolveCLIDomainEgressIPs(c.dir, domain),
 	}
 	rep := admin.CheckDomainDNSWithOptions(ctx, net.DefaultResolver, domain, c.cfg.Hostname, selector, opts)
 	outf("DNS check for %s:\n", domain)

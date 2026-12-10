@@ -57,6 +57,7 @@
     "oab": "Çevrimdışı adres defteri",
     "mailFlow": "Posta akışı",
     "mailq": "Posta kuyruğu",
+    "egressPools": "Giden IP havuzları",
     "taskq": "Görev kuyruğu",
     "quarantine": "Karantina",
     "phishingReports": "Phishing bildirimleri",
@@ -204,7 +205,8 @@
     "mrmSettings": "MRM ayarları",
     "mrmRuns": "MRM çalışma geçmişi",
     "archive": "Online Archive durumu",
-    "userRetention": "Kullanıcı saklama ayarları"
+    "userRetention": "Kullanıcı saklama ayarları",
+    "egressPools": "Giden IP havuzları"
   },
   "time": {
     "justNow": "az önce",

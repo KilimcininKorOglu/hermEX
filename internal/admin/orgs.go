@@ -258,6 +258,9 @@ func (s *Server) handleUIOrgDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := s.orgDomainsData(id, csrfCookieValue(r), "")
+	failed := readFailures{}
+	s.addOrgEgress(data, failed, id)
+	data["ReadFailed"] = failed
 	data["Nav"] = "orgs"
 	data["Org"] = org
 	s.render(w, r, "org_detail.html", data)

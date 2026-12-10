@@ -27,6 +27,11 @@
 {{template "org-domains-panel" .}}
 </section>
 
+<section class="card">
+{{template "card-head" (dict "Icon" "server" "Title" "orgDetail.egressTitle" "Desc" "orgDetail.egressDesc")}}
+{{template "org-egress-panel" .}}
+</section>
+
 <section class="card danger-zone">
 {{template "card-head" (dict "Icon" "trash-2" "Title" "orgDetail.deleteTitle" "Desc" "orgDetail.deleteDesc")}}
 <form class="delete-form" hx-post="/admin/ui/orgs/{{.Org.ID}}/delete" hx-confirm="{{t "orgDetail.confirmDelete" .Org.Name}}"
@@ -60,6 +65,21 @@
 {{end}}
 </select></label>
 <button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "plus"}}"/></svg>{{t "orgDetail.addDomain"}}</button>
+</form>
+{{end}}
+</div>{{end}}
+
+{{define "org-egress-panel"}}<div id="org-egress-panel">
+{{template "notice" .EgressNotice}}
+{{with index .ReadFailed "egress"}}<p class="error">{{t .}}</p>{{else}}
+<form class="form-grid" hx-post="/admin/ui/orgs/{{.Org.ID}}/egress-pool" hx-target="#org-egress-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "orgDetail.egressPool"}}
+<select name="pool_id">
+<option value="0"{{if eq .OrgEgressPoolID 0}} selected{{end}}>{{t "orgDetail.egressInherit"}}</option>
+{{range .EgressPools}}<option value="{{.ID}}"{{if eq .ID $.OrgEgressPoolID}} selected{{end}}>{{.Name}}</option>{{end}}
+</select></label>
+<button type="submit">{{t "orgDetail.saveEgress"}}</button>
 </form>
 {{end}}
 </div>{{end}}

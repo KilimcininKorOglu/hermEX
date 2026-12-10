@@ -171,6 +171,29 @@ type Worker struct {
 	// RootCAs optionally provides root certificates for outbound TLS verification;
 	// nil uses the host's system cert pool. Injected for offline tests.
 	RootCAs *x509.CertPool
+
+	// EgressQuota tracks atomic warmup quotas, delivery outcomes, and auto-pauses.
+	EgressQuota EgressQuotaStore
+
+	// DialerWithLocal optionally dials host from a specific local IP in tests.
+	DialerWithLocal func(host, localIP string) (net.Conn, error)
+
+	// Now overrides wall-clock time in tests; nil uses time.Now.
+	Now func() time.Time
+
+	egress atomic.Pointer[egressState]
+}
+
+// SetEgressConfig installs the polled outbound egress IP pool snapshot on Worker.
+func (w *Worker) SetEgressConfig(cfg EgressConfig) {
+	w.egress.Store(newEgressState(cfg))
+}
+
+func (w *Worker) currentTime() time.Time {
+	if w.Now != nil {
+		return w.Now()
+	}
+	return time.Now()
 }
 
 // Gateway is an outbound SMTP gateway (smart-host): the server outgoing mail is handed to
@@ -479,7 +502,20 @@ func (w *Worker) attempt(it Item, now time.Time) (bool, error) {
 	if errors.Is(e, lifecycle.ErrPanicked) {
 		return false, w.settleHeld(it, e)
 	}
+	if defErr, ok := isEgressDefer(e); ok {
+		return false, w.settleEgressDefer(it, defErr)
+	}
 	return false, w.settleFailure(it, now, e)
+}
+
+func (w *Worker) settleEgressDefer(it Item, defErr *EgressDeferError) error {
+	if de := w.Spool.Defer(it.RecipientID, defErr.Until, defErr.Reason); de != nil {
+		return de
+	}
+	observability.RecordRelayDelivery("deferred", rcptDomain(it.Recipient))
+	observability.RecordEgressDelivery("", "", "warmup_deferred")
+	w.log(logging.LevelInfo, "relay.egress.deferred", it, defErr)
+	return nil
 }
 
 // settleHeld parks a recipient whose delivery panicked. The fault is in this
@@ -839,32 +875,143 @@ func (w *Worker) send(host string, it Item, pol *mtasts.Policy) error {
 }
 
 func (w *Worker) sendWithOutcome(host string, it Item, pol *mtasts.Policy) (remoteDSN bool, err error) {
-	dial := w.Dialer
-	if dial == nil {
-		dial = dialPort25
-	}
-	raw, err := dial(host)
+	sel, err := w.selectEgressForItem(host, it)
 	if err != nil {
+		return false, err
+	}
+	if sel.FallbackWarn != "" {
+		w.log(logging.LevelWarn, "relay.egress.fallback", it, errors.New(sel.FallbackWarn))
+	}
+	raw, err := w.dialHostForEgress(host, sel.IPSpec.IP)
+	if err != nil {
+		w.recordEgressOutcome(it, sel, err)
 		return false, err
 	}
 	// A session without its deadline could hang on a stalled exchanger forever.
 	if err := raw.SetDeadline(time.Now().Add(sessionTimeout)); err != nil {
-		return false, errors.Join(err, raw.Close())
+		err = errors.Join(err, raw.Close())
+		w.recordEgressOutcome(it, sel, err)
+		return false, err
 	}
 	conn := &turnCapConn{Conn: raw}
 	c, err := smtp.NewClient(conn, host)
 	if err != nil {
-		return false, errors.Join(err, conn.Close())
+		err = errors.Join(err, conn.Close())
+		w.recordEgressOutcome(it, sel, err)
+		return false, err
 	}
-	defer closeSession(c, &err)
+	defer func() {
+		closeSession(c, &err)
+		w.recordEgressOutcome(it, sel, err)
+	}()
 
-	if err := c.Hello(w.heloName(conn.LocalAddr())); err != nil {
+	if err := c.Hello(w.heloFor(conn.LocalAddr(), sel.IPSpec.HeloName)); err != nil {
 		return false, err
 	}
 	if err := w.negotiateTLS(c, host, it, pol); err != nil {
 		return false, err
 	}
 	return sendMessage(c, it, host)
+}
+
+func (w *Worker) selectEgressForItem(host string, it Item) (EgressSelection, error) {
+	st := w.egress.Load()
+	if st == nil {
+		return EgressSelection{}, nil
+	}
+	senderDomain := domainPart(it.From)
+	family := ""
+	poolID := st.resolvePoolID(senderDomain)
+	if hasV4, hasV6 := st.hasDualStack(poolID); hasV4 && hasV6 && w.Dialer == nil && w.DialerWithLocal == nil {
+		family = probeTargetFamily(host)
+	}
+	return st.selectEgress(senderDomain, w.currentTime(), w.EgressQuota, family)
+}
+
+func (w *Worker) dialHostForEgress(host, localIP string) (net.Conn, error) {
+	if localIP != "" {
+		if w.DialerWithLocal != nil {
+			return w.DialerWithLocal(host, localIP)
+		}
+		if w.Dialer == nil {
+			return dialPort25WithLocal(host, localIP)
+		}
+	}
+	if w.Dialer != nil {
+		return w.Dialer(host)
+	}
+	return dialPort25(host)
+}
+
+func (w *Worker) heloFor(local net.Addr, egressHelo string) string {
+	if egressHelo != "" {
+		return egressHelo
+	}
+	return w.heloName(local)
+}
+
+func (w *Worker) recordEgressOutcome(it Item, sel EgressSelection, err error) {
+	if sel.PoolName == "" && sel.IPSpec.IP == "" {
+		return
+	}
+	result := "delivered"
+	if err != nil {
+		if isPermanent(err) {
+			result = "perm_fail"
+		} else {
+			result = "temp_fail"
+		}
+	}
+	observability.RecordEgressDelivery(sel.PoolName, sel.IPSpec.IP, result)
+	if sel.IPSpec.IP == "" || w.EgressQuota == nil {
+		return
+	}
+	w.updateEgressQuotaOutcome(it, sel, err)
+}
+
+func (w *Worker) updateEgressQuotaOutcome(it Item, sel EgressSelection, err error) {
+	sentDelta, tempFail, permFail := outcomeDeltas(sel.QuotaConsumed, err)
+	daySent, dayTemp, dayPerm, rErr := w.EgressQuota.RecordOutcome(sel.IPSpec.IP, w.currentTime(), sentDelta, tempFail, permFail)
+	if rErr != nil {
+		w.log(logging.LevelWarn, "relay.egress.outcome_fail", it, rErr)
+		return
+	}
+	w.maybeAutoPauseEgress(it, sel.IPSpec, daySent, dayTemp, dayPerm, err)
+}
+
+func outcomeDeltas(quotaConsumed bool, err error) (sentDelta int, tempFail, permFail bool) {
+	if err == nil {
+		if !quotaConsumed {
+			return 1, false, false
+		}
+		return 0, false, false
+	}
+	permFail = isPermanent(err)
+	tempFail = !permFail
+	if quotaConsumed {
+		return -1, tempFail, permFail
+	}
+	return 0, tempFail, permFail
+}
+
+func (w *Worker) maybeAutoPauseEgress(it Item, spec EgressIPSpec, daySent, dayTemp, dayPerm int, err error) {
+	if err == nil || !spec.WarmupAutoPause || w.EgressQuota == nil {
+		return
+	}
+	total := daySent + dayTemp + dayPerm
+	errCount := dayTemp + dayPerm
+	threshold := max(spec.WarmupErrorThresholdPct, 1)
+	if total < 20 || errCount*100 < total*threshold {
+		return
+	}
+	reason := fmt.Sprintf("auto-paused: %d/%d (%d%%) errors reached threshold %d%%", errCount, total, errCount*100/total, threshold)
+	if pErr := w.EgressQuota.AutoPauseIP(spec.ID, reason); pErr != nil {
+		w.log(logging.LevelWarn, "relay.egress.autopause_fail", it, pErr)
+		return
+	}
+	w.egress.Load().markPaused(spec.ID)
+	observability.RecordEgressDelivery("", spec.IP, "auto_paused")
+	w.log(logging.LevelWarn, "relay.egress.auto_paused", it, errors.New(reason))
 }
 
 func (w *Worker) sendVia(gw Gateway, it Item) (remoteDSN bool, err error) {

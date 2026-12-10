@@ -197,6 +197,7 @@ var cleanTableNames = []string{
 	"mrm_settings", "mrm_runs", "retention_policy_tags", "retention_policies", "retention_tags",
 	"irm_templates", "irm_settings",
 	"bimi_root_cas",
+	"egress_ip_usage", "egress_pool_assignments", "egress_ips", "egress_ip_pools",
 	"servers",
 }
 

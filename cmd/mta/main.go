@@ -693,12 +693,14 @@ func (d *mtaDaemon) relayLoop() lifecycle.Component {
 		OnGiveUp:    d.onRelayGiveUp,
 		OnDelivered: d.onRelayDelivered,
 		OnDelayed:   d.onRelayDelayed,
+		EgressQuota: directoryEgressQuota{dir: dir},
 	}
 	// Outbound delivery retry policy (base backoff and max attempts): read at startup
 	// and re-read every minute so an admin's change applies without a restart.
 	applyRelaySettings(dir, logger, relayWorker)
 	applyGatewaySettings(dir, logger, relayWorker)
-	go runRelayMaintenance(dir, logger, relayWorker)
+	applyEgressSettings(dir, cfg.NodeIDValue(), logger, relayWorker)
+	go runRelayMaintenance(dir, cfg.NodeIDValue(), logger, relayWorker)
 	// Joined on shutdown for the same reason as the send-later sweep: an in-flight
 	// pass that settles a delivered recipient must finish before spool.Close runs,
 	// or the settle fails and the next start re-delivers an already-sent message.
@@ -1198,14 +1200,84 @@ func relayGateway(g directory.SMTPGateway) relay.Gateway {
 	}
 }
 
-// runRelayMaintenance re-applies the outbound retry policy and gateway configuration every
-// minute so an admin change takes effect without a restart. It runs until the process exits.
-func runRelayMaintenance(dir *directory.SQLDirectory, logger *logging.Logger, w *relay.Worker) {
+// runRelayMaintenance re-applies the outbound retry policy, gateway configuration,
+// and egress IP pool snapshot every minute so an admin change takes effect without a restart.
+func runRelayMaintenance(dir *directory.SQLDirectory, nodeID int, logger *logging.Logger, w *relay.Worker) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
+	lastPruneDay := ""
 	for range tick.C {
 		applyRelaySettings(dir, logger, w)
 		applyGatewaySettings(dir, logger, w)
+		applyEgressSettings(dir, nodeID, logger, w)
+		today := time.Now().UTC().Format("2006-01-02")
+		if lastPruneDay != today {
+			lastPruneDay = today
+			cutoff := time.Now().UTC().AddDate(0, 0, -35).Format("2006-01-02")
+			if pErr := dir.PruneEgressUsage(cutoff); pErr != nil {
+				logging.SettingsReadFailed(logger, daemonName, "egress usage prune", "keeping previous egress usage rows", pErr)
+			}
+		}
+	}
+}
+
+type directoryEgressQuota struct {
+	dir *directory.SQLDirectory
+}
+
+func (q directoryEgressQuota) TryConsume(ip string, now time.Time, dailyCap, hourlyCap int) (bool, time.Time, error) {
+	return q.dir.TryConsumeEgressQuota(ip, now, dailyCap, hourlyCap)
+}
+
+func (q directoryEgressQuota) RecordOutcome(ip string, now time.Time, sentDelta int, tempFail, permFail bool) (int, int, int, error) {
+	return q.dir.RecordEgressOutcome(ip, now, sentDelta, tempFail, permFail)
+}
+
+func (q directoryEgressQuota) AutoPauseIP(ipID int64, reason string) error {
+	found, err := q.dir.SetEgressIPPaused(ipID, true, reason)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("egress IP %d not found", ipID)
+	}
+	return nil
+}
+
+func applyEgressSettings(dir *directory.SQLDirectory, nodeID int, logger *logging.Logger, w *relay.Worker) {
+	snap, err := dir.LoadEgressRuntimeSnapshot()
+	if err != nil {
+		logging.SettingsReadFailed(logger, daemonName, "egress pools", "leaving egress IP pool routing unchanged", err)
+		return
+	}
+	w.SetEgressConfig(buildRelayEgressConfig(snap, nodeID))
+}
+
+func buildRelayEgressConfig(snap directory.EgressRuntimeSnapshot, nodeID int) relay.EgressConfig {
+	pools := make([]relay.EgressPoolSpec, len(snap.Pools))
+	for i := range snap.Pools {
+		p := snap.Pools[i]
+		pools[i] = relay.EgressPoolSpec{
+			ID: p.ID, Name: p.Name, IsDefault: p.IsDefault,
+			OverflowPoolID: p.OverflowPoolID, StrictLocal: p.StrictLocal, Enabled: p.Enabled,
+		}
+	}
+	ips := make([]relay.EgressIPSpec, len(snap.IPs))
+	for i := range snap.IPs {
+		ip := snap.IPs[i]
+		ips[i] = relay.EgressIPSpec{
+			ID: ip.ID, PoolID: ip.PoolID, IP: ip.IP, HeloName: ip.HeloName, PTRHost: ip.PTRHost,
+			ServerID: ip.ServerID, Weight: ip.Weight, Enabled: ip.Enabled, Paused: ip.Paused,
+			WarmupEnabled: ip.WarmupEnabled, WarmupProfile: ip.WarmupProfile,
+			WarmupScheduleJSON: ip.WarmupScheduleJSON, WarmupStartedAt: ip.WarmupStartedAt,
+			WarmupHourlyPacing: ip.WarmupHourlyPacing, WarmupAutoPause: ip.WarmupAutoPause,
+			WarmupErrorThresholdPct: ip.WarmupErrorThresholdPct,
+		}
+	}
+	return relay.EgressConfig{
+		Pools: pools, IPs: ips,
+		DomainPool: snap.DomainPool, OrgPool: snap.OrgPool, DomainOrg: snap.DomainOrg,
+		NodeID: nodeID,
 	}
 }
 

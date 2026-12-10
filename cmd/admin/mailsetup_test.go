@@ -18,6 +18,7 @@ type fakeSetupDir struct {
 	av        map[string]bool
 	tls       *directory.TLSSettings
 	sts       *directory.MTASTSSettings
+	egress    map[string][]directory.EgressIP
 }
 
 func newFakeSetupDir(domains ...string) *fakeSetupDir {
@@ -116,6 +117,17 @@ func (f *fakeSetupDir) ListDomains() ([]directory.DomainInfo, error) {
 		out = append(out, directory.DomainInfo{Name: d, Status: 0, MTASTSEnabled: true})
 	}
 	return out, nil
+}
+
+func (f *fakeSetupDir) ResolveDomainEgressIPs(domain string) (string, []directory.EgressIP, error) {
+	if f.egress == nil {
+		return "", nil, nil
+	}
+	ips := f.egress[domain]
+	if len(ips) == 0 {
+		return "", nil, nil
+	}
+	return "dedicated", ips, nil
 }
 
 func fakeKey(string) ([]byte, string, error) { return []byte("key"), "v=DKIM1; k=rsa; p=AAAA", nil }
@@ -306,6 +318,26 @@ func TestParseSetTLSACMEArgs(t *testing.T) {
 	for _, bad := range [][]string{{"--emial=ops@example.com"}, {"positional"}} {
 		if u, ag, bErr := parseSetTLSACMEArgs(bad); bErr == nil {
 			t.Errorf("parseSetTLSACMEArgs(%v) = (%q, %t), want error", bad, u, ag)
+		}
+	}
+}
+
+func TestWriteDNSRecordsIncludesEgressIPs(t *testing.T) {
+	d := newFakeSetupDir("example.com")
+	d.egress = map[string][]directory.EgressIP{
+		"example.com": {
+			{IP: "198.51.100.88", HeloName: "mta88.example.com", Enabled: true},
+			{IP: "2001:db8::88", HeloName: "mta88.example.com", Enabled: true},
+		},
+	}
+	var out strings.Builder
+	if err := writeDNSRecords(&out, d, "example.com", "mail.example.com"); err != nil {
+		t.Fatalf("writeDNSRecords: %v", err)
+	}
+	got := out.String()
+	for _, want := range []string{"ip4:198.51.100.88", "ip6:2001:db8::88", "A\tmta88.example.com\t198.51.100.88", "PTR\t88.100.51.198.in-addr.arpa\tmta88.example.com"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("writeDNSRecords output missing %q:\n%s", want, got)
 		}
 	}
 }

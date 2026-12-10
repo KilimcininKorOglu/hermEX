@@ -186,6 +186,11 @@
 </section>
 
 <section class="card">
+{{template "card-head" (dict "Icon" "globe" "Title" "domainDetail.egressTitle" "Desc" "domainDetail.egressDesc")}}
+{{template "domain-egress-panel" .}}
+</section>
+
+<section class="card">
 {{template "card-head" (dict "Icon" "user-cog" "Title" "domainDetail.senderNameTitle" "Desc" "domainDetail.senderNameDesc")}}
 {{with index .ReadFailed "sendername"}}<p class="error">{{t .}}</p>{{else}}
 <form class="form-grid" hx-put="/admin/ui/domains/{{.Domain.ID}}/sendername" hx-target="#user-status" hx-swap="outerHTML"
@@ -356,6 +361,22 @@
 <form id="domain-gateway-delete" hidden hx-post="/admin/ui/domains/{{.Domain.ID}}/gateway/delete" hx-target="#domain-gateway-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'
       hx-confirm="{{t "domainDetail.confirmRemoveOverride"}}"></form>
 {{end}}
+{{end}}
+</div>{{end}}
+
+{{define "domain-egress-panel"}}<div id="domain-egress-panel">
+{{template "notice" .EgressNotice}}
+{{with index .ReadFailed "egress"}}<p class="error">{{t .}}</p>{{else}}
+<p>{{if .EffectiveEgressPoolName}}{{t "domainDetail.egressEffective" .EffectiveEgressPoolName}}{{else}}{{t "domainDetail.egressDefaultOS"}}{{end}}</p>
+<form class="form-grid" hx-post="/admin/ui/domains/{{.Domain.ID}}/egress-pool" hx-target="#domain-egress-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "domainDetail.egressPool"}}
+<select name="pool_id">
+<option value="0"{{if eq .DomainEgressPoolID 0}} selected{{end}}>{{t "domainDetail.egressInherit"}}</option>
+{{range .EgressPools}}<option value="{{.ID}}"{{if eq .ID $.DomainEgressPoolID}} selected{{end}}>{{.Name}}</option>{{end}}
+</select></label>
+<button type="submit">{{t "domainDetail.saveEgress"}}</button>
+</form>
 {{end}}
 </div>{{end}}
 

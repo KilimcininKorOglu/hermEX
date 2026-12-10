@@ -39,6 +39,7 @@ type metricSet struct {
 	smtpMessages        *prometheus.CounterVec
 	mtaDeliveries       *prometheus.CounterVec
 	relayDeliveries     *prometheus.CounterVec
+	relayEgressDelivery *prometheus.CounterVec
 	antispamVerdicts    *prometheus.CounterVec
 	avScans             *prometheus.CounterVec
 	mailboxFailures     prometheus.Counter
@@ -113,6 +114,10 @@ func newMetricSet(r *prometheus.Registry) *metricSet {
 			Name: "hermex_relay_deliveries_total",
 			Help: "Total outbound relay delivery outcomes.",
 		}, []string{"result"}),
+		relayEgressDelivery: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_relay_egress_deliveries_total",
+			Help: "Total outbound relay delivery attempts grouped by egress pool, IP, and outcome.",
+		}, []string{"pool", "ip", "result"}),
 		antispamVerdicts: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "hermex_antispam_verdicts_total",
 			Help: "Total antispam scoring outcomes with SPF, DKIM and DMARC results.",
@@ -142,7 +147,7 @@ func registerMetricSet(r *prometheus.Registry, ms *metricSet) {
 	r.MustRegister(
 		ms.buildInfo, ms.httpRequests, ms.httpDuration, ms.httpInFlight, ms.httpRateLimited,
 		ms.gatewayUpstreamErr, ms.tcpActive, ms.tcpConnectionsTotal, ms.authFailures,
-		ms.authLockouts, ms.smtpMessages, ms.mtaDeliveries, ms.relayDeliveries,
+		ms.authLockouts, ms.smtpMessages, ms.mtaDeliveries, ms.relayDeliveries, ms.relayEgressDelivery,
 		ms.antispamVerdicts, ms.avScans, ms.mailboxFailures, ms.logDropped, ms.domainMail,
 	)
 }
@@ -289,6 +294,16 @@ func RecordRelayDelivery(result, domain string) {
 	_, ms := initRegistry()
 	ms.relayDeliveries.WithLabelValues(result).Inc()
 	recordDomainMetric(ms, domain, "outbound", result)
+}
+
+// RecordEgressDelivery increments per-pool/per-IP outbound relay egress counters.
+func RecordEgressDelivery(pool, ip, result string) {
+	_, ms := initRegistry()
+	ms.relayEgressDelivery.WithLabelValues(
+		nonEmptyLabel(pool),
+		nonEmptyLabel(ip),
+		nonEmptyLabel(result),
+	).Inc()
 }
 
 func recordDomainMetric(ms *metricSet, domain, direction, result string) {

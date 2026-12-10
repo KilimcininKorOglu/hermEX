@@ -420,6 +420,15 @@ func (s *Spool) Retry(recipientID int64, nextAttempt time.Time, lastErr string) 
 		nextAttempt.Unix(), lastErr, recipientID)
 }
 
+// Defer reschedules a recipient to nextAttempt without incrementing attempts,
+// used when egress warmup quota or strict-local constraints defer delivery.
+func (s *Spool) Defer(recipientID int64, nextAttempt time.Time, lastErr string) error {
+	// #nosec G202 -- s.table returns fixed literal table name
+	return execRelayStmt(s.db,
+		`UPDATE `+s.table("recipients")+` SET next_attempt = ?, last_error = ? WHERE id = ?`,
+		nextAttempt.Unix(), lastErr, recipientID)
+}
+
 // Hold parks a recipient whose delivery failed inside this server.
 func (s *Spool) Hold(recipientID int64, lastErr string) error {
 	// #nosec G202 -- s.table returns fixed literal table name

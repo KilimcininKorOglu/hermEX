@@ -27,6 +27,7 @@ type mailSetupDir interface {
 	SetMTASTSSettings(s directory.MTASTSSettings) error
 	SetTLSSettings(s directory.TLSSettings) error
 	ListDomains() ([]directory.DomainInfo, error)
+	ResolveDomainEgressIPs(domain string) (string, []directory.EgressIP, error)
 }
 
 // setMTASTS publishes the server's MTA-STS policy in the given mode (RFC 8461
@@ -259,6 +260,7 @@ func writeDNSRecordsWithCert(w io.Writer, d mailSetupDir, domain, hostname, tlsC
 		WKDEnabled:    domainWKDEnabled,
 		DANEEnabled:   domainDANEEnabled(d, domain),
 		TLSAValue:     admin.ComputeServerTLSA(d, hostname, tlsCertFile),
+		EgressIPs:     resolveCLIDomainEgressIPs(d, domain),
 	}
 	recs := admin.PrescribeDomainDNSWithOptions(domain, hostname, name, value, sts, opts)
 	for idx := range recs {
@@ -268,6 +270,14 @@ func writeDNSRecordsWithCert(w io.Writer, d mailSetupDir, domain, hostname, tlsC
 		}
 	}
 	return nil
+}
+
+func resolveCLIDomainEgressIPs(d mailSetupDir, domain string) []directory.EgressIP {
+	poolName, ips, err := d.ResolveDomainEgressIPs(domain)
+	if err != nil || poolName == "" {
+		return nil
+	}
+	return ips
 }
 
 func parseGenerateDKIMArgs(args []string) (string, string, error) {

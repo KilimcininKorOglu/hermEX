@@ -250,8 +250,8 @@ func TestMCPFineGrainedSeparationOfDuties(t *testing.T) {
 		{
 			name:        "SystemAdminRO",
 			perms:       []directory.Permission{{Name: directory.PermSystemAdminRO}},
-			wantVisible: []string{"list_litigation_holds", "list_roles", "list_audit_events", "verify_audit_chain", "mailq", "list_backup_targets", "list_av_quarantine", "show_av_quarantine_settings", "list_phishing_reports"},
-			wantHidden:  []string{"list_held_items", "export_held_item", "list_ediscovery_cases", "create_role", "run_backup_policy", "show_av_quarantine", "download_av_quarantine", "release_quarantine", "delete_av_quarantine", "decide_phishing_report"},
+			wantVisible: []string{"list_litigation_holds", "list_roles", "list_audit_events", "verify_audit_chain", "mailq", "list_backup_targets", "list_av_quarantine", "show_av_quarantine_settings", "list_phishing_reports", "list_egress_pools", "show_egress_pool", "check_egress_fcrdns"},
+			wantHidden:  []string{"list_held_items", "export_held_item", "list_ediscovery_cases", "create_role", "run_backup_policy", "show_av_quarantine", "download_av_quarantine", "release_quarantine", "delete_av_quarantine", "decide_phishing_report", "create_egress_pool", "pause_egress_ip", "set_domain_egress_pool"},
 		},
 		{
 			name:        "DiscoveryManagement",
@@ -274,8 +274,8 @@ func TestMCPFineGrainedSeparationOfDuties(t *testing.T) {
 		{
 			name:        "QueueOperator",
 			perms:       []directory.Permission{{Name: directory.PermQueueOperator}},
-			wantVisible: []string{"mailq", "flush_queue", "delete_queue_item", "taskq_status"},
-			wantHidden:  []string{"status", "list_audit_events", "list_held_items", "list_backup_targets"},
+			wantVisible: []string{"mailq", "flush_queue", "delete_queue_item", "taskq_status", "list_egress_pools", "show_egress_pool", "check_egress_fcrdns", "pause_egress_ip", "resume_egress_ip"},
+			wantHidden:  []string{"status", "list_audit_events", "list_held_items", "list_backup_targets", "create_egress_pool", "update_egress_pool", "delete_egress_pool", "add_egress_ip", "reset_egress_warmup", "set_domain_egress_pool"},
 		},
 		{
 			name:        "QuarantineOperator",

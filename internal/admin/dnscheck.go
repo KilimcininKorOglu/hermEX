@@ -5,11 +5,13 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
 
 	"hermex/internal/dane"
+	"hermex/internal/directory"
 )
 
 // TLSALookup optionally resolves TLSA records with DNSSEC Authenticated Data state.
@@ -23,6 +25,7 @@ type DomainCheckOptions struct {
 	WKDEnabled    bool
 	DANEEnabled   bool
 	ExpectedTLSA  string
+	EgressIPs     []directory.EgressIP
 }
 
 // DNSResolver is the lookup surface the DNS health check needs; *net.Resolver
@@ -89,6 +92,7 @@ func checkDomainDNSWithOptions(ctx context.Context, r dnsResolver, domain, hostn
 	c.checkMTASTS(opts.MTASTSEnabled)
 	c.checkWKD(opts.WKDEnabled)
 	c.checkDANE(hostname, opts.ExpectedTLSA, opts.DANEEnabled)
+	c.checkEgress(opts.EgressIPs)
 	c.checkAutodiscovery()
 	c.checkServices()
 	return c.rep
@@ -292,6 +296,86 @@ func containsMatchingTLSA(records []string, expected string) bool {
 	return false
 }
 
+func (c *dnsChecker) checkEgress(ips []directory.EgressIP) {
+	if len(ips) == 0 {
+		return
+	}
+	c.checkEgressSPF(ips)
+	for i := range ips {
+		ip := ips[i]
+		if !ip.Enabled {
+			continue
+		}
+		res := CheckEgressIPFCrDNS(c.ctx, c.r, ip.IP, ip.HeloName, ip.PTRHost)
+		c.rep.Items = append(c.rep.Items, dnsCheckItem{
+			Label:  "Egress FCrDNS (" + res.IP + ")",
+			OK:     res.OK,
+			Failed: res.Failed,
+			Detail: res.Detail,
+		})
+	}
+}
+
+func (c *dnsChecker) checkEgressSPF(ips []directory.EgressIP) {
+	recs, err := c.r.LookupTXT(c.ctx, c.domain)
+	spf := findTXT(recs, "v=spf1")
+	if spf == "" {
+		if lookupFailed(err) {
+			c.failed("Egress SPF", c.domain, err)
+			return
+		}
+		c.add("Egress SPF", false, "no v=spf1 TXT record authorizing egress IPs")
+		return
+	}
+	missing := missingEgressSPFMechanisms(spf, ips)
+	if len(missing) == 0 {
+		c.add("Egress SPF", true, "all active egress IPs authorized in SPF")
+		return
+	}
+	c.add("Egress SPF", false, "SPF missing egress IP(s): "+strings.Join(missing, ", "))
+}
+
+func missingEgressSPFMechanisms(spf string, ips []directory.EgressIP) []string {
+	tokens := strings.Fields(strings.ToLower(spf))
+	var missing []string
+	for i := range ips {
+		if !ips[i].Enabled {
+			continue
+		}
+		addr, err := netip.ParseAddr(strings.TrimSpace(ips[i].IP))
+		if err != nil {
+			continue
+		}
+		addr = addr.Unmap()
+		if !spfTokensAuthorizeAddr(tokens, addr) {
+			missing = append(missing, spfIPMechanism(addr.String()))
+		}
+	}
+	return missing
+}
+
+func spfTokensAuthorizeAddr(tokens []string, addr netip.Addr) bool {
+	for i := range tokens {
+		tok := strings.TrimPrefix(tokens[i], "+")
+		if raw, ok := strings.CutPrefix(tok, "ip4:"); ok && matchSPFIPToken(raw, addr) {
+			return true
+		}
+		if raw, ok := strings.CutPrefix(tok, "ip6:"); ok && matchSPFIPToken(raw, addr) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchSPFIPToken(raw string, target netip.Addr) bool {
+	if strings.Contains(raw, "/") {
+		pfx, err := netip.ParsePrefix(raw)
+		return err == nil && pfx.Contains(target)
+	}
+	a, err := netip.ParseAddr(raw)
+	return err == nil && a.Unmap() == target
+}
+
 // checkAutodiscovery reports the Outlook/Thunderbird client-discovery records.
 func (c *dnsChecker) checkAutodiscovery() {
 	c.host("Autodiscover", "autodiscover."+c.domain)
@@ -428,6 +512,7 @@ func (s *Server) handleGetDomainDNS(w http.ResponseWriter, r *http.Request) {
 		WKDEnabled:    wkdEnabled,
 		DANEEnabled:   daneEnabled,
 		ExpectedTLSA:  ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
+		EgressIPs:     s.domainEgressIPs(name),
 	}
 	writeJSON(w, checkDomainDNSWithOptions(ctx, s.resolver, name, s.paths.ServerHostname(), selector, opts))
 }
@@ -454,6 +539,7 @@ func (s *Server) handleUIDomainDNS(w http.ResponseWriter, r *http.Request) {
 		WKDEnabled:    wkdEnabled,
 		DANEEnabled:   daneEnabled,
 		ExpectedTLSA:  ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
+		EgressIPs:     s.domainEgressIPs(name),
 	}
 	s.render(w, r, "dns-report", checkDomainDNSWithOptions(ctx, s.resolver, name, s.paths.ServerHostname(), selector, opts))
 }

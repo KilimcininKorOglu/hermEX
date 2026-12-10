@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -232,6 +233,12 @@ type fakeDir struct {
 	setAltnames     []string
 	setAltnamesUser string
 	altnamesMissing bool
+
+	egressPools       []directory.EgressIPPool
+	egressIPs         []directory.EgressIP
+	egressAssignments map[string]int64
+	egressPoolSeq     int64
+	egressIPSeq       int64
 
 	userAliases    []string
 	setAliases     []string
@@ -3397,4 +3404,258 @@ func (f *fakeDir) DeleteBIMIRootCA(id int64) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+func (f *fakeDir) ListEgressIPPools() ([]directory.EgressIPPool, error) {
+	if err := f.readErrs["ListEgressIPPools"]; err != nil {
+		return nil, err
+	}
+	return append([]directory.EgressIPPool(nil), f.egressPools...), nil
+}
+
+func (f *fakeDir) GetEgressIPPool(poolID int64) (directory.EgressIPPoolDetail, bool, error) {
+	if err := f.readErrs["GetEgressIPPool"]; err != nil {
+		return directory.EgressIPPoolDetail{}, false, err
+	}
+	now := time.Now().UTC()
+	for i := range f.egressPools {
+		if f.egressPools[i].ID == poolID {
+			var ips []directory.EgressIPWithUsage
+			for j := range f.egressIPs {
+				if f.egressIPs[j].PoolID == poolID {
+					day, dCap, hCap, active := directory.EvaluateWarmupCap(f.egressIPs[j], now)
+					ips = append(ips, directory.EgressIPWithUsage{
+						EgressIP: f.egressIPs[j], WarmupDay: day, DailyCap: dCap, HourlyCap: hCap, WarmupActive: active,
+					})
+				}
+			}
+			return directory.EgressIPPoolDetail{Pool: f.egressPools[i], IPs: ips}, true, nil
+		}
+	}
+	return directory.EgressIPPoolDetail{}, false, nil
+}
+
+func (f *fakeDir) CreateEgressIPPool(p directory.EgressIPPool) (int64, error) {
+	p.Name = strings.TrimSpace(p.Name)
+	if p.Name == "" {
+		return 0, errors.New("directory: pool name is required")
+	}
+	if p.OverflowPoolID != nil && !f.hasEgressPoolID(*p.OverflowPoolID) {
+		return 0, errors.New("directory: overflow pool not found")
+	}
+	if p.IsDefault {
+		for i := range f.egressPools {
+			f.egressPools[i].IsDefault = false
+		}
+	}
+	f.egressPoolSeq++
+	p.ID = f.egressPoolSeq
+	now := time.Now().Unix()
+	p.CreatedAt = now
+	p.UpdatedAt = now
+	f.egressPools = append(f.egressPools, p)
+	return p.ID, nil
+}
+
+func (f *fakeDir) UpdateEgressIPPool(p directory.EgressIPPool) (bool, error) {
+	p.Name = strings.TrimSpace(p.Name)
+	if p.Name == "" {
+		return false, errors.New("directory: pool name is required")
+	}
+	if p.OverflowPoolID != nil && (*p.OverflowPoolID == p.ID || !f.hasEgressPoolID(*p.OverflowPoolID)) {
+		return false, errors.New("directory: invalid overflow pool")
+	}
+	for i := range f.egressPools {
+		if f.egressPools[i].ID == p.ID {
+			if p.IsDefault {
+				for j := range f.egressPools {
+					f.egressPools[j].IsDefault = false
+				}
+			}
+			p.CreatedAt = f.egressPools[i].CreatedAt
+			p.UpdatedAt = time.Now().Unix()
+			f.egressPools[i] = p
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) DeleteEgressIPPool(poolID int64) (bool, error) {
+	for i := range f.egressPools {
+		if f.egressPools[i].OverflowPoolID != nil && *f.egressPools[i].OverflowPoolID == poolID {
+			f.egressPools[i].OverflowPoolID = nil
+		}
+	}
+	for i := range f.egressPools {
+		if f.egressPools[i].ID == poolID {
+			f.egressPools = append(f.egressPools[:i], f.egressPools[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) hasEgressPoolID(id int64) bool {
+	for i := range f.egressPools {
+		if f.egressPools[i].ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *fakeDir) AddEgressIP(ip directory.EgressIP) (int64, error) {
+	if !f.hasEgressPoolID(ip.PoolID) {
+		return 0, errors.New("directory: egress pool not found")
+	}
+	addr, err := netip.ParseAddr(strings.TrimSpace(ip.IP))
+	if err != nil || addr.Unmap().IsUnspecified() {
+		return 0, errors.New("directory: invalid egress IP")
+	}
+	ip.IP = addr.Unmap().String()
+	if ip.Weight < 1 || ip.Weight > 10000 {
+		return 0, errors.New("directory: invalid weight")
+	}
+	f.egressIPSeq++
+	ip.ID = f.egressIPSeq
+	now := time.Now().Unix()
+	if ip.WarmupEnabled && ip.WarmupStartedAt <= 0 {
+		ip.WarmupStartedAt = now
+	}
+	ip.CreatedAt = now
+	ip.UpdatedAt = now
+	f.egressIPs = append(f.egressIPs, ip)
+	return ip.ID, nil
+}
+
+func (f *fakeDir) GetEgressIP(ipID int64) (directory.EgressIP, bool, error) {
+	for i := range f.egressIPs {
+		if f.egressIPs[i].ID == ipID {
+			return f.egressIPs[i], true, nil
+		}
+	}
+	return directory.EgressIP{}, false, nil
+}
+
+func (f *fakeDir) UpdateEgressIP(ip directory.EgressIP) (bool, error) {
+	addr, err := netip.ParseAddr(strings.TrimSpace(ip.IP))
+	if err != nil || addr.Unmap().IsUnspecified() {
+		return false, errors.New("directory: invalid egress IP")
+	}
+	ip.IP = addr.Unmap().String()
+	for i := range f.egressIPs {
+		if f.egressIPs[i].ID == ip.ID {
+			ip.CreatedAt = f.egressIPs[i].CreatedAt
+			ip.UpdatedAt = time.Now().Unix()
+			f.egressIPs[i] = ip
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) DeleteEgressIP(ipID int64) (bool, error) {
+	for i := range f.egressIPs {
+		if f.egressIPs[i].ID == ipID {
+			f.egressIPs = append(f.egressIPs[:i], f.egressIPs[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) SetEgressIPPaused(ipID int64, paused bool, reason string) (bool, error) {
+	for i := range f.egressIPs {
+		if f.egressIPs[i].ID == ipID {
+			f.egressIPs[i].Paused = paused
+			if paused {
+				f.egressIPs[i].PauseReason = reason
+			} else {
+				f.egressIPs[i].PauseReason = ""
+			}
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) ResetEgressIPWarmup(ipID int64) (bool, error) {
+	for i := range f.egressIPs {
+		if f.egressIPs[i].ID == ipID {
+			f.egressIPs[i].WarmupStartedAt = time.Now().Unix()
+			f.egressIPs[i].Paused = false
+			f.egressIPs[i].PauseReason = ""
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) GetEgressPoolAssignment(scopeType string, scopeID int64) (int64, bool, error) {
+	if err := f.readErrs["GetEgressPoolAssignment"]; err != nil {
+		return 0, false, err
+	}
+	if f.egressAssignments == nil {
+		return 0, false, nil
+	}
+	pid, ok := f.egressAssignments[fmt.Sprintf("%s:%d", scopeType, scopeID)]
+	return pid, ok, nil
+}
+
+func (f *fakeDir) SetEgressPoolAssignment(scopeType string, scopeID, poolID int64) error {
+	if f.egressAssignments == nil {
+		f.egressAssignments = map[string]int64{}
+	}
+	key := fmt.Sprintf("%s:%d", scopeType, scopeID)
+	if poolID == 0 {
+		delete(f.egressAssignments, key)
+		return nil
+	}
+	if !f.hasEgressPoolID(poolID) {
+		return errors.New("directory: egress pool not found")
+	}
+	f.egressAssignments[key] = poolID
+	return nil
+}
+
+func (f *fakeDir) ResolveDomainEgressIPs(domain string) (string, []directory.EgressIP, error) {
+	poolID := f.resolveFakeDomainPoolID(domain)
+	pool, found := f.findFakeEffectivePool(poolID)
+	if !found {
+		return "", nil, nil
+	}
+	var ips []directory.EgressIP
+	for i := range f.egressIPs {
+		if f.egressIPs[i].PoolID == pool.ID && f.egressIPs[i].Enabled {
+			ips = append(ips, f.egressIPs[i])
+		}
+	}
+	return pool.Name, ips, nil
+}
+
+func (f *fakeDir) resolveFakeDomainPoolID(domain string) int64 {
+	if f.domainDetail.ID <= 0 || !strings.EqualFold(f.domainDetail.Name, domain) || f.egressAssignments == nil {
+		return 0
+	}
+	if pid := f.egressAssignments[fmt.Sprintf("domain:%d", f.domainDetail.ID)]; pid > 0 {
+		return pid
+	}
+	if f.domainDetail.OrgID > 0 {
+		return f.egressAssignments[fmt.Sprintf("org:%d", f.domainDetail.OrgID)]
+	}
+	return 0
+}
+
+func (f *fakeDir) findFakeEffectivePool(poolID int64) (directory.EgressIPPool, bool) {
+	for i := range f.egressPools {
+		p := f.egressPools[i]
+		if !p.Enabled {
+			continue
+		}
+		if (poolID > 0 && p.ID == poolID) || (poolID == 0 && p.IsDefault) {
+			return p, true
+		}
+	}
+	return directory.EgressIPPool{}, false
 }

@@ -529,6 +529,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runMRMAndArchiveToolContracts()
 	env.runSystemToolContracts()
 	env.runServerToolContracts()
+	env.runEgressToolContracts()
 	env.runAuditToolContracts()
 	env.runOpsToolContracts()
 	env.runMigrationToolContracts()
@@ -1105,6 +1106,57 @@ func (e *contractEnv) runServerToolContracts() {
 	if _, found, err := e.dir.GetServer(5); err != nil || found {
 		e.t.Fatalf("server 5 should be deleted: found=%v err=%v", found, err)
 	}
+}
+
+func (e *contractEnv) runEgressToolContracts() {
+	e.t.Helper()
+	poolID := unmarshalJSONID(e.t, e.callOK("create_egress_pool", map[string]any{
+		"name":         "dedicated-mcp",
+		"description":  "Dedicated contract pool",
+		"is_default":   true,
+		"strict_local": false,
+	}), "create_egress_pool")
+	listRaw := e.callOK("list_egress_pools", nil)
+	if !strings.Contains(listRaw, "dedicated-mcp") {
+		e.t.Fatalf("list_egress_pools missing pool: %s", listRaw)
+	}
+	e.callOK("update_egress_pool", map[string]any{"id": poolID, "description": "Updated contract pool"})
+	ipID := unmarshalJSONID(e.t, e.callOK("add_egress_ip", map[string]any{
+		"pool_id":        poolID,
+		"ip":             "198.51.100.77",
+		"helo_name":      "mta77.contract.test",
+		"warmup_enabled": true,
+		"warmup_profile": "standard",
+	}), "add_egress_ip")
+	showRaw := e.callOK("show_egress_pool", map[string]any{"id": poolID})
+	if !strings.Contains(showRaw, "198.51.100.77") {
+		e.t.Fatalf("show_egress_pool missing ip: %s", showRaw)
+	}
+	e.callOK("update_egress_ip", map[string]any{"id": ipID, "weight": 200, "ptr_host": "mta77.contract.test"})
+	e.callOK("pause_egress_ip", map[string]any{"id": ipID, "reason": "contract check"})
+	e.callOK("resume_egress_ip", map[string]any{"id": ipID})
+	e.callOK("reset_egress_warmup", map[string]any{"id": ipID})
+	fcrRaw := e.callOK("check_egress_fcrdns", map[string]any{"id": ipID})
+	if !strings.Contains(fcrRaw, "198.51.100.77") {
+		e.t.Fatalf("check_egress_fcrdns unexpected output: %s", fcrRaw)
+	}
+	e.exerciseEgressAssignmentsAndSPF(poolID, ipID)
+}
+
+func (e *contractEnv) exerciseEgressAssignmentsAndSPF(poolID, ipID int64) {
+	e.t.Helper()
+	orgID := unmarshalJSONID(e.t, e.callOK("create_org", map[string]any{"name": "EgressContractOrg"}), "create_org for egress")
+	e.callOK("set_org_egress_pool", map[string]any{"org_id": orgID, "pool_id": poolID})
+	e.callOK("set_domain_egress_pool", map[string]any{"domain": "contract.test", "pool_id": poolID})
+	dnsRaw := e.callOK("dns_records", map[string]any{"domain": "contract.test"})
+	if !strings.Contains(dnsRaw, "ip4:198.51.100.77") {
+		e.t.Fatalf("dns_records missing assigned egress SPF ip4: %s", dnsRaw)
+	}
+	e.callOK("set_domain_egress_pool", map[string]any{"domain": "contract.test", "pool_id": 0})
+	e.callOK("set_org_egress_pool", map[string]any{"org_id": orgID, "pool_id": 0})
+	e.callOK("delete_org", map[string]any{"id": orgID})
+	e.callOK("delete_egress_ip", map[string]any{"id": ipID})
+	e.callOK("delete_egress_pool", map[string]any{"id": poolID})
 }
 
 func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {

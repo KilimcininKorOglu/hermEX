@@ -21,6 +21,7 @@ type fakeResolver struct {
 	srv      map[string][]*net.SRV
 	tlsa     map[string][]string
 	tlsaAD   map[string]bool
+	ptr      map[string][]string
 	servfail map[string]bool
 	failAll  bool
 }
@@ -68,6 +69,12 @@ func (f fakeResolver) LookupTLSA(_ context.Context, name string) ([]string, bool
 		return nil, false, serverFailure()
 	}
 	return f.tlsa[name], f.tlsaAD[name], nil
+}
+func (f fakeResolver) LookupAddr(_ context.Context, addr string) ([]string, error) {
+	if v, ok := f.ptr[addr]; ok {
+		return v, nil
+	}
+	return nil, f.miss(addr)
 }
 
 // acmeResolver scripts every record for acme.test except autoconfig, so a report
@@ -410,5 +417,49 @@ func assertDANECheckState(t *testing.T, rep dnsReport, wantOK, wantFailed bool, 
 	}
 	if it.OK != wantOK || it.Failed != wantFailed || !strings.Contains(it.Detail, wantSub) {
 		t.Fatalf("DANE TLSA item = %+v, want ok=%v failed=%v detail~%q", it, wantOK, wantFailed, wantSub)
+	}
+}
+
+func TestCheckDomainDNSWithEgressFCrDNSAndSPF(t *testing.T) {
+	r := acmeResolver()
+	r.txt["acme.test"] = []string{"v=spf1 mx ip4:198.51.100.10 -all"}
+	r.ptr = map[string][]string{
+		"198.51.100.10": {"mta1.acme.test."},
+		"198.51.100.11": {"wrong.other.test."},
+	}
+	r.host["mta1.acme.test"] = []string{"198.51.100.10"}
+	r.host["wrong.other.test"] = []string{"198.51.100.99"}
+
+	assertEgressCheckPass(t, r)
+	assertEgressCheckFail(t, r)
+}
+
+func assertEgressCheckPass(t *testing.T, r fakeResolver) {
+	t.Helper()
+	repOK := checkDomainDNSWithOptions(context.Background(), r, "acme.test", "mail.acme.test", dkimSelector, DomainCheckOptions{
+		EgressIPs: []directory.EgressIP{{IP: "198.51.100.10", HeloName: "mta1.acme.test", Enabled: true}},
+	})
+	spfItem, hasSPF := reportItem(repOK, "Egress SPF")
+	fcrItem, hasFCR := reportItem(repOK, "Egress FCrDNS (198.51.100.10)")
+	if !hasSPF || !spfItem.OK || !hasFCR || !fcrItem.OK {
+		t.Fatalf("egress OK check = (spf=%+v fcr=%+v), want both OK", spfItem, fcrItem)
+	}
+}
+
+func assertEgressCheckFail(t *testing.T, r fakeResolver) {
+	t.Helper()
+	repFail := checkDomainDNSWithOptions(context.Background(), r, "acme.test", "mail.acme.test", dkimSelector, DomainCheckOptions{
+		EgressIPs: []directory.EgressIP{
+			{IP: "198.51.100.10", HeloName: "mta1.acme.test", Enabled: true},
+			{IP: "198.51.100.11", HeloName: "mta2.acme.test", Enabled: true},
+		},
+	})
+	spfFail, hasSPFFail := reportItem(repFail, "Egress SPF")
+	fcrFail, hasFCRFail := reportItem(repFail, "Egress FCrDNS (198.51.100.11)")
+	if !hasSPFFail || spfFail.OK || !strings.Contains(spfFail.Detail, "198.51.100.11") {
+		t.Fatalf("egress SPF missing check = %+v, want failure naming 198.51.100.11", spfFail)
+	}
+	if !hasFCRFail || fcrFail.OK || !strings.Contains(fcrFail.Detail, "PTR") {
+		t.Fatalf("egress FCrDNS mismatch check = %+v, want PTR failure", fcrFail)
 	}
 }

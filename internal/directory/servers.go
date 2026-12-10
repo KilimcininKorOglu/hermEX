@@ -300,7 +300,7 @@ func (d *SQLDirectory) DeleteServer(id int) (bool, error) {
 
 func (d *SQLDirectory) serverReferenced(id int) (bool, error) {
 	var cnt int64
-	if err := d.db.QueryRow(`SELECT (SELECT COUNT(*) FROM domains WHERE homeserver = ?) + (SELECT COUNT(*) FROM users WHERE homeserver = ?)`, id, id).Scan(&cnt); err != nil {
+	if err := d.db.QueryRow(`SELECT (SELECT COUNT(*) FROM domains WHERE homeserver = ?) + (SELECT COUNT(*) FROM users WHERE homeserver = ?) + (SELECT COUNT(*) FROM egress_ips WHERE server_id = ?)`, id, id, id).Scan(&cnt); err != nil {
 		return false, err
 	}
 	return cnt > 0, nil
