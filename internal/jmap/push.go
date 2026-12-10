@@ -85,15 +85,22 @@ func handlePushSubscriptionSet(ctx *methodCtx, args map[string]any) (string, any
 	if ctx.srv.dir == nil {
 		return "", nil, &SetError{Type: "serverFail"}
 	}
+	jcfg := ctx.srv.liveJMAPSettings()
+	if _, hasCreate := args["create"]; hasCreate && !jcfg.PushEnabled {
+		return "", nil, &SetError{Type: "forbidden", Description: "JMAP push subscriptions are disabled"}
+	}
 	created := map[string]any{}
 	notCreated := map[string]SetError{}
 	updated := map[string]any{}
 	notUpdated := map[string]SetError{}
 	notDestroyed := map[string]SetError{}
 
-	createPushSubs(ctx, args, created, notCreated)
+	createPushSubs(ctx, args, jcfg.MaxPushSubscriptions, created, notCreated)
 	updatePushSubs(ctx, args, updated, notUpdated)
 	destroyed := destroyPushSubs(ctx, args, notDestroyed)
+	if len(updated) > 0 {
+		ctx.srv.notifyWatchers()
+	}
 
 	return "PushSubscription/set", map[string]any{
 		"created":      created,
@@ -105,15 +112,23 @@ func handlePushSubscriptionSet(ctx *methodCtx, args map[string]any) (string, any
 	}, nil
 }
 
-func createPushSubs(ctx *methodCtx, args map[string]any, created map[string]any, notCreated map[string]SetError) {
+func createPushSubs(ctx *methodCtx, args map[string]any, maxSubs int, created map[string]any, notCreated map[string]SetError) {
 	reqs, ok := args["create"].(map[string]any)
 	if !ok {
 		return
+	}
+	existingCount := 0
+	if list, err := ctx.srv.dir.ListJMAPPushSubscriptions(ctx.caller.email); err == nil {
+		existingCount = len(list)
 	}
 	for cid, rawObj := range reqs {
 		obj, ok := rawObj.(map[string]any)
 		if !ok {
 			notCreated[cid] = SetError{Type: "invalidArguments"}
+			continue
+		}
+		if maxSubs > 0 && existingCount >= maxSubs {
+			notCreated[cid] = SetError{Type: "overQuota", Description: "maxPushSubscriptions exceeded"}
 			continue
 		}
 		rawURL := strings.TrimSpace(asString(obj["url"]))
@@ -127,6 +142,7 @@ func createPushSubs(ctx *methodCtx, args map[string]any, created map[string]any,
 			notCreated[cid] = SetError{Type: "serverFail", Description: err.Error()}
 			continue
 		}
+		existingCount++
 		ctx.created[cid] = sub.ID
 		ctx.srv.dispatchPushVerification(sub)
 		created[cid] = serializePushSub(sub)
@@ -168,21 +184,57 @@ func (s *Server) dispatchPushVerification(sub directory.JMAPPushSubscription) {
 		return
 	}
 	go func() {
-		cli := ssrfguard.Client(s.allowInternalPush)
-		cli.Timeout = 5 * time.Second
-		req, err := http.NewRequest(http.MethodPost, sub.URL, bytes.NewReader(payload))
+		status, err := s.deliverWebPush(sub, payload)
 		if err != nil {
+			s.logErr("push.verify.deliver", err)
 			return
 		}
-		req.Header.Set("Content-Type", "application/json")
-		resp, err := cli.Do(req)
-		if err != nil {
-			return
-		}
-		if cerr := resp.Body.Close(); cerr != nil {
-			s.logErr("push.verify.close", cerr)
+		if status == http.StatusNotFound || status == http.StatusGone {
+			if ok, derr := s.dir.DeleteJMAPPushSubscription(sub.Username, sub.ID); derr != nil || !ok {
+				s.logErr("push.verify.cleanup", derr)
+			}
 		}
 	}()
+}
+
+func (s *Server) deliverWebPush(sub directory.JMAPPushSubscription, plainPayload []byte) (int, error) {
+	body := plainPayload
+	contentType := "application/json"
+	contentEnc := ""
+	if sub.KeysP256dh != "" && sub.KeysAuth != "" {
+		enc, err := encryptWebPush(sub.KeysP256dh, sub.KeysAuth, plainPayload)
+		if err != nil {
+			return 0, err
+		}
+		body = enc
+		contentType = "application/octet-stream"
+		contentEnc = "aes128gcm"
+	}
+	cli := s.testPushClient
+	if cli == nil {
+		cli = ssrfguard.Client(s.allowInternalPush)
+		cli.Timeout = 5 * time.Second
+	}
+	req, err := http.NewRequest(http.MethodPost, sub.URL, bytes.NewReader(body))
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Content-Type", contentType)
+	req.Header.Set("TTL", "86400")
+	if contentEnc != "" {
+		req.Header.Set("Content-Encoding", contentEnc)
+	}
+	if vapid := s.buildVAPIDAuthHeader(sub.URL); vapid != "" {
+		req.Header.Set("Authorization", vapid)
+	}
+	resp, err := cli.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	if cerr := resp.Body.Close(); cerr != nil {
+		s.logErr("push.close", cerr)
+	}
+	return resp.StatusCode, nil
 }
 
 func updatePushSubs(ctx *methodCtx, args map[string]any, updated map[string]any, notUpdated map[string]SetError) {

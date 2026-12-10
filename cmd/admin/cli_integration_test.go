@@ -737,9 +737,13 @@ func verifyCLISetJMAPSettings(t *testing.T, env *cliTestEnv) {
 	if !ok {
 		t.Fatalf("CLI command set-jmap-settings not registered")
 	}
-	env.capture(cmd.run, "set-jmap-settings", "--max-request-bytes=20971520", "--max-concurrent=8")
+	env.capture(cmd.run, "set-jmap-settings",
+		"--max-request-bytes=20971520", "--max-concurrent=8",
+		"--push-enabled=off", "--websocket-enabled=on",
+		"--max-size-blob-set=67108864", "--max-push-subscriptions=24")
 	jc, found, err := env.dir.GetJMAPSettings()
-	if err != nil || !found || jc.MaxRequestBytes != 20971520 || jc.MaxConcurrentRequests != 8 {
+	if err != nil || !found || jc.MaxRequestBytes != 20971520 || jc.MaxConcurrentRequests != 8 ||
+		jc.PushEnabled || !jc.WebSocketEnabled || jc.MaxSizeBlobSet != 67108864 || jc.MaxPushSubscriptions != 24 {
 		t.Fatalf("set-jmap-settings = (%+v, %t, %v)", jc, found, err)
 	}
 }

@@ -205,7 +205,7 @@ func (s *Server) registerNetworkLimitTools(srv *mcp.Server, sess mcpSession) {
 			cfg, err := resolvedSieveSettings(s.dir)
 			return cfg, err == nil, err
 		}, s.dir.SetSieveSettings)
-	mergeSettingsTool(srv, sess, "set_jmap_settings", "Configure JMAP request, upload, concurrency, and object limits",
+	mergeSettingsTool(srv, sess, "set_jmap_settings", "Configure JMAP limits, PushEnabled, WebSocketEnabled, MaxSizeBlobSet, and MaxPushSubscriptions",
 		func() (directory.JMAPSettings, bool, error) {
 			cfg, err := resolvedJMAPSettings(s.dir)
 			return cfg, err == nil, err

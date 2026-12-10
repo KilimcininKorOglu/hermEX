@@ -66,6 +66,7 @@ func main() {
 	authlimit.Apply("hermex-jmap", logger, srv.Limiter, dir.GetLoginLockoutSettings)
 	go authlimit.RunMaintenance("hermex-jmap", logger, srv.Limiter, dir.GetLoginLockoutSettings)
 	srv.SetSpool(spool)
+	srv.SetPushSecret(cfg.DigestSecret)
 	srv.SetNotify(notify.EnableConsumer(cfg.NotifyURL, cfg.NotifySecret, logger))
 
 	mta.StartOutboundLimiter("hermex-jmap", logger, dir.GetOutboundSettings)
@@ -89,7 +90,7 @@ func main() {
 
 	logger.Info(logging.System, "daemon.startup", logging.Fields{"daemon": "jmap", "addr": addr})
 	log.Printf("hermex-jmap listening on %s", addr)
-	runUntilSignal(cfg, db, dir, logger, provider, router, hs, spool.Close, logClose)
+	runUntilSignal(cfg, db, dir, logger, provider, router, srv, hs, spool.Close, logClose)
 }
 
 func openDirectory(cfgPath string) (*config.Config, *sql.DB, *directory.SQLDirectory, *logging.Logger, func() error) {
@@ -138,7 +139,7 @@ func startTLS(cfg *config.Config, dir *directory.SQLDirectory, logger *logging.L
 	return provider
 }
 
-func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory, logger *logging.Logger, provider *tlscert.Provider, router *cluster.Router, hs lifecycle.Component, cleanups ...func() error) {
+func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory, logger *logging.Logger, provider *tlscert.Provider, router *cluster.Router, srv *jmap.Server, hs lifecycle.Component, cleanups ...func() error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	obsClose := observability.StartDaemon(ctx, "jmap", dir, logger)
@@ -146,7 +147,7 @@ func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory,
 	if provider.TLSEnabled() {
 		checks = append(checks, tlscert.ExpiryCheck(provider))
 	}
-	comps := append([]lifecycle.Component{hs, lifecycle.Loop(router.RunMaintenance)},
+	comps := append([]lifecycle.Component{hs, lifecycle.Loop(router.RunMaintenance), lifecycle.Loop(srv.StartPushWorker)},
 		health.Components(cfg.HealthAddrFor("jmap"), "jmap", checks...)...)
 	cleanups = append(cleanups, db.Close, func() error { obsClose(); return nil })
 	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, cleanups...); err != nil {

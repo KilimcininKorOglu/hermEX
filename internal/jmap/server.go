@@ -1,6 +1,7 @@
 package jmap
 
 import (
+	"crypto/ecdsa"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -24,9 +25,11 @@ type JMAPDirectory interface {
 	CreateJMAPPushSubscription(sub directory.JMAPPushSubscription) error
 	GetJMAPPushSubscription(username, id string) (directory.JMAPPushSubscription, bool, error)
 	ListJMAPPushSubscriptions(username string) ([]directory.JMAPPushSubscription, error)
+	ListActiveJMAPPushSubscriptions(nowUnix int64) ([]directory.JMAPPushSubscription, error)
 	VerifyJMAPPushSubscription(username, id, code string) (bool, error)
 	UpdateJMAPPushSubscription(username, id string, expiresAt int64, types []string) (bool, error)
 	DeleteJMAPPushSubscription(username, id string) (bool, error)
+	DeleteExpiredJMAPPushSubscriptions(nowUnix int64) (int64, error)
 }
 
 // Server serves JMAP Core, Mail, Submission, Vacation, Sieve, and Quota over HTTP.
@@ -40,14 +43,27 @@ type Server struct {
 	Logger            *logging.Logger
 	Limiter           *authlimit.Limiter
 	allowInternalPush bool
+	testPushClient    *http.Client
+	vapidKey          *ecdsa.PrivateKey
+	vapidPubB64       string
 
-	mu     sync.Mutex
-	active int
+	mu        sync.Mutex
+	active    int
+	watchers  map[uint64]chan struct{}
+	nextWatch uint64
 }
 
 // NewServer constructs a JMAP protocol handler backed by auth, accounts, and dir.
 func NewServer(auth directory.Authenticator, accounts directory.Accounts, dir JMAPDirectory, hostname string) *Server {
-	return &Server{auth: auth, accounts: accounts, dir: dir, hostname: hostname}
+	s := &Server{
+		auth:     auth,
+		accounts: accounts,
+		dir:      dir,
+		hostname: hostname,
+		watchers: map[uint64]chan struct{}{},
+	}
+	s.SetPushSecret("")
+	return s
 }
 
 // SetSpool wires the outbound relay spool for EmailSubmission/set.
@@ -55,6 +71,45 @@ func (s *Server) SetSpool(sp *relay.Spool) { s.spool = sp }
 
 // SetNotify wires the shared wake bus for real-time EventSource push updates.
 func (s *Server) SetNotify(c *notify.Consumer) { s.notifier = c }
+
+// SetPushSecret configures the server's deterministic VAPID P-256 signing key.
+func (s *Server) SetPushSecret(secret string) {
+	key, pub := initVAPIDKey(secret)
+	s.mu.Lock()
+	s.vapidKey = key
+	s.vapidPubB64 = pub
+	s.mu.Unlock()
+}
+
+func (s *Server) addWatcher() (uint64, <-chan struct{}) {
+	ch := make(chan struct{}, 1)
+	s.mu.Lock()
+	if s.watchers == nil {
+		s.watchers = map[uint64]chan struct{}{}
+	}
+	s.nextWatch++
+	id := s.nextWatch
+	s.watchers[id] = ch
+	s.mu.Unlock()
+	return id, ch
+}
+
+func (s *Server) removeWatcher(id uint64) {
+	s.mu.Lock()
+	delete(s.watchers, id)
+	s.mu.Unlock()
+}
+
+func (s *Server) notifyWatchers() {
+	s.mu.Lock()
+	for _, ch := range s.watchers {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+	s.mu.Unlock()
+}
 
 // AccountIDFor derives an opaque, URL-safe, deterministic JMAP accountId from email.
 func AccountIDFor(email string) string {
@@ -76,18 +131,27 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/jmap/upload/", s.handleUpload)
 	mux.HandleFunc("/jmap/download/", s.handleDownload)
 	mux.HandleFunc("/jmap/eventsource", s.handleEventSource)
+	mux.HandleFunc("/jmap/ws", s.handleWebSocket)
 	return mux
 }
 
-func (s *Server) liveJMAPSettings() directory.JMAPSettings {
-	def := directory.JMAPSettings{
+func defaultJMAPSettings() directory.JMAPSettings {
+	return directory.JMAPSettings{
 		MaxRequestBytes:       directory.DefaultJMAPMaxRequestBytes,
 		MaxUploadBytes:        directory.DefaultJMAPMaxUploadBytes,
 		MaxConcurrentRequests: directory.DefaultJMAPMaxConcurrentReq,
 		MaxCallsInRequest:     directory.DefaultJMAPMaxCallsInRequest,
 		MaxObjectsInGet:       directory.DefaultJMAPMaxObjectsInGet,
 		MaxObjectsInSet:       directory.DefaultJMAPMaxObjectsInSet,
+		PushEnabled:           directory.DefaultJMAPPushEnabled,
+		WebSocketEnabled:      directory.DefaultJMAPWebSocketEnabled,
+		MaxSizeBlobSet:        directory.DefaultJMAPMaxSizeBlobSet,
+		MaxPushSubscriptions:  directory.DefaultJMAPMaxPushSubscriptions,
 	}
+}
+
+func (s *Server) liveJMAPSettings() directory.JMAPSettings {
+	def := defaultJMAPSettings()
 	if s.dir == nil {
 		return def
 	}
@@ -116,6 +180,12 @@ func fillJMAPDefaults(cur, def directory.JMAPSettings) directory.JMAPSettings {
 	}
 	if cur.MaxObjectsInSet <= 0 {
 		cur.MaxObjectsInSet = def.MaxObjectsInSet
+	}
+	if cur.MaxSizeBlobSet <= 0 {
+		cur.MaxSizeBlobSet = def.MaxSizeBlobSet
+	}
+	if cur.MaxPushSubscriptions <= 0 {
+		cur.MaxPushSubscriptions = def.MaxPushSubscriptions
 	}
 	return cur
 }

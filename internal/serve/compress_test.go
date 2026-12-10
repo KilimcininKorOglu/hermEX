@@ -326,3 +326,24 @@ func TestServedDaemonCompresses(t *testing.T) {
 		t.Error("the served body does not decompress to what the handler wrote")
 	}
 }
+
+func TestCompressMiddlewareSkipsUpgrade(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/jmap/ws", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "websocket")
+	called := false
+	rec := serveCompressed(func(w http.ResponseWriter, _ *http.Request) {
+		called = true
+		if _, isCW := w.(*compressWriter); isCW {
+			t.Error("websocket upgrade request must not be wrapped in compressWriter")
+		}
+		w.WriteHeader(http.StatusSwitchingProtocols)
+	}, req)
+	if !called {
+		t.Fatal("handler not called")
+	}
+	if rec.Header().Get("Vary") != "" {
+		t.Errorf("Vary = %q, want empty on upgrade bypass", rec.Header().Get("Vary"))
+	}
+}

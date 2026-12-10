@@ -12,6 +12,9 @@ import (
 
 func handleEmailSet(ctx *methodCtx, args map[string]any) (string, any, *SetError) {
 	reqAcct := asString(args["accountId"])
+	if serr := requireWritableAccount(ctx.caller, reqAcct); serr != nil {
+		return "", nil, serr
+	}
 	st, serr := ctx.srv.openStoreForAccount(ctx.caller, reqAcct)
 	if serr != nil {
 		return "", nil, serr
@@ -25,9 +28,9 @@ func handleEmailSet(ctx *methodCtx, args map[string]any) (string, any, *SetError
 	notUpdated := map[string]SetError{}
 	notDestroyed := map[string]SetError{}
 
-	createEmails(ctx, st, args, createdMap, notCreated)
-	updateEmails(st, args, updatedMap, notUpdated)
-	destroyed := destroyEmails(st, args, notDestroyed)
+	createEmails(ctx, st, reqAcct, args, createdMap, notCreated)
+	updateEmails(ctx, st, reqAcct, args, updatedMap, notUpdated)
+	destroyed := destroyEmails(ctx, st, reqAcct, args, notDestroyed)
 
 	return "Email/set", map[string]any{
 		"accountId":    resolvedAccountID(ctx.caller, reqAcct),
@@ -42,7 +45,7 @@ func handleEmailSet(ctx *methodCtx, args map[string]any) (string, any, *SetError
 	}, nil
 }
 
-func createEmails(ctx *methodCtx, st *objectstore.Store, args map[string]any, created map[string]any, notCreated map[string]SetError) {
+func createEmails(ctx *methodCtx, st *objectstore.Store, reqAcct string, args map[string]any, created map[string]any, notCreated map[string]SetError) {
 	reqs, ok := args["create"].(map[string]any)
 	if !ok {
 		return
@@ -58,16 +61,25 @@ func createEmails(ctx *methodCtx, st *objectstore.Store, args map[string]any, cr
 			notCreated[clientID] = *serr
 			continue
 		}
+		if !requireFolderRight(st, ctx.caller, reqAcct, targetFID, mapi.FrightsCreate) {
+			notCreated[clientID] = SetError{Type: "forbidden"}
+			continue
+		}
 		rawBytes, err := assembleJMAPEmail(ctx, st, obj)
 		if err != nil {
 			notCreated[clientID] = SetError{Type: "invalidProperties", Description: err.Error()}
 			continue
 		}
-		flags := mapKeywords(obj["keywords"])
+		flags, customKWs := splitKeywords(extractKeywordSet(obj["keywords"]))
 		info, err := st.AppendMessage(targetFID, rawBytes, time.Now(), flags)
 		if err != nil {
 			notCreated[clientID] = SetError{Type: "serverFail", Description: err.Error()}
 			continue
+		}
+		if len(customKWs) > 0 {
+			if kerr := st.SetJMAPKeywords(info.ID, customKWs); kerr != nil {
+				ctx.srv.logErr("jmap.set_keywords", kerr)
+			}
 		}
 		id := formatEmailID(targetFID, info.UID)
 		ctx.created[clientID] = id
@@ -253,57 +265,92 @@ func collectJMAPAttachments(st *objectstore.Store, rawAtts any) ([]oxcmail.Attac
 	return out, nil
 }
 
-func updateEmails(st *objectstore.Store, args map[string]any, updated map[string]any, notUpdated map[string]SetError) {
+func updateEmails(ctx *methodCtx, st *objectstore.Store, reqAcct string, args map[string]any, updated map[string]any, notUpdated map[string]SetError) {
 	reqs, ok := args["update"].(map[string]any)
 	if !ok {
 		return
 	}
 	for id, rawPatch := range reqs {
-		fid, uid, valid := parseEmailID(id)
-		if !valid {
-			notUpdated[id] = SetError{Type: "notFound"}
-			continue
-		}
-		patch, ok := rawPatch.(map[string]any)
-		if !ok {
-			notUpdated[id] = SetError{Type: "invalidArguments"}
-			continue
-		}
-		info, err := st.MessageByUID(fid, uid)
-		if err != nil {
-			notUpdated[id] = SetError{Type: "notFound"}
-			continue
-		}
-		newFlags := applyKeywordPatch(flagsToKeywords(info.Flags), patch)
-		if newFlags != info.Flags {
-			if err := st.SetMessageFlags(fid, uid, newFlags); err != nil {
-				notUpdated[id] = SetError{Type: "serverFail"}
-				continue
-			}
-		}
-		newID := id
-		if dstFID, wantMove := extractPatchMailbox(patch, fid); wantMove {
-			moved, err := st.MoveMessage(fid, uid, dstFID)
-			if err != nil {
-				notUpdated[id] = SetError{Type: "invalidProperties", Description: err.Error()}
-				continue
-			}
-			newID = formatEmailID(dstFID, moved.UID)
-		}
-		recordChange(st, "Email", newID, "update")
-		updated[id] = nil
+		updateOneEmail(ctx, st, reqAcct, id, rawPatch, updated, notUpdated)
 	}
 }
 
-func applyKeywordPatch(cur map[string]bool, patch map[string]any) int64 {
-	if fullKW, hasFull := patch["keywords"].(map[string]any); hasFull {
-		replaced := map[string]bool{}
-		for k, v := range fullKW {
-			if b, ok := v.(bool); ok && b {
-				replaced[k] = true
-			}
+func updateOneEmail(ctx *methodCtx, st *objectstore.Store, reqAcct, id string, rawPatch any, updated map[string]any, notUpdated map[string]SetError) {
+	fid, uid, valid := parseEmailID(id)
+	if !valid {
+		notUpdated[id] = SetError{Type: "notFound"}
+		return
+	}
+	if !requireFolderRight(st, ctx.caller, reqAcct, fid, mapi.FrightsEditOwned|mapi.FrightsEditAny) {
+		notUpdated[id] = SetError{Type: "forbidden"}
+		return
+	}
+	patch, ok := rawPatch.(map[string]any)
+	if !ok {
+		notUpdated[id] = SetError{Type: "invalidArguments"}
+		return
+	}
+	info, err := st.MessageByUID(fid, uid)
+	if err != nil {
+		notUpdated[id] = SetError{Type: "notFound"}
+		return
+	}
+	if serr := persistUpdatedEmailKeywords(st, fid, uid, info, patch); serr != nil {
+		notUpdated[id] = *serr
+		return
+	}
+	newID, serr := movePatchedEmail(ctx, st, reqAcct, id, fid, uid, patch)
+	if serr != nil {
+		notUpdated[id] = *serr
+		return
+	}
+	recordChange(st, "Email", newID, "update")
+	updated[id] = nil
+}
+
+func persistUpdatedEmailKeywords(st *objectstore.Store, fid int64, uid uint32, info objectstore.MessageInfo, patch map[string]any) *SetError {
+	curKW := loadMergedKeywords(st, info)
+	newFlags, customKWs := applyKeywordPatch(curKW, patch)
+	if newFlags != info.Flags {
+		if err := st.SetMessageFlags(fid, uid, newFlags); err != nil {
+			return &SetError{Type: "serverFail"}
 		}
-		return keywordsToFlags(replaced)
+	}
+	if err := st.SetJMAPKeywords(info.ID, customKWs); err != nil {
+		return &SetError{Type: "serverFail"}
+	}
+	return nil
+}
+
+func movePatchedEmail(ctx *methodCtx, st *objectstore.Store, reqAcct, id string, fid int64, uid uint32, patch map[string]any) (string, *SetError) {
+	dstFID, wantMove := extractPatchMailbox(patch, fid)
+	if !wantMove {
+		return id, nil
+	}
+	if !requireFolderRight(st, ctx.caller, reqAcct, dstFID, mapi.FrightsCreate) ||
+		!requireFolderRight(st, ctx.caller, reqAcct, fid, mapi.FrightsDeleteOwned|mapi.FrightsDeleteAny) {
+		return "", &SetError{Type: "forbidden"}
+	}
+	moved, err := st.MoveMessage(fid, uid, dstFID)
+	if err != nil {
+		return "", &SetError{Type: "invalidProperties", Description: err.Error()}
+	}
+	return formatEmailID(dstFID, moved.UID), nil
+}
+
+func loadMergedKeywords(st *objectstore.Store, info objectstore.MessageInfo) map[string]bool {
+	cur := flagsToKeywords(info.Flags)
+	if extra, err := st.GetJMAPKeywords(info.ID); err == nil {
+		for i := range extra {
+			cur[extra[i]] = true
+		}
+	}
+	return cur
+}
+
+func applyKeywordPatch(cur map[string]bool, patch map[string]any) (int64, []string) {
+	if fullKW, hasFull := patch["keywords"].(map[string]any); hasFull {
+		return splitKeywords(extractKeywordSet(fullKW))
 	}
 	for k, v := range patch {
 		if !strings.HasPrefix(k, "keywords/") {
@@ -316,29 +363,79 @@ func applyKeywordPatch(cur map[string]bool, patch map[string]any) int64 {
 			delete(cur, kwName)
 		}
 	}
-	return keywordsToFlags(cur)
+	return splitKeywords(cur)
+}
+
+func extractKeywordSet(v any) map[string]bool {
+	out := map[string]bool{}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return out
+	}
+	for k, rawB := range m {
+		if b, isB := rawB.(bool); isB && b {
+			out[k] = true
+		}
+	}
+	return out
+}
+
+func splitKeywords(kw map[string]bool) (int64, []string) {
+	flags := keywordsToFlags(kw)
+	var custom []string
+	for k, on := range kw {
+		if !on {
+			continue
+		}
+		if k == "$seen" || k == "$answered" || k == "$flagged" || k == "$draft" {
+			continue
+		}
+		custom = append(custom, k)
+	}
+	return flags, custom
 }
 
 func extractPatchMailbox(patch map[string]any, curFID int64) (int64, bool) {
 	if mbMap, ok := patch["mailboxIds"].(map[string]any); ok {
-		for k, v := range mbMap {
-			if b, isB := v.(bool); isB && b {
-				if fid, valid := parseMailboxID(k); valid && fid != curFID {
-					return fid, true
-				}
+		if fid, ok2 := firstActiveDiffMailbox(mbMap, curFID); ok2 {
+			return fid, true
+		}
+	}
+	for k, v := range patch {
+		if !strings.HasPrefix(k, "mailboxIds/") {
+			continue
+		}
+		if b, isB := v.(bool); isB && b {
+			if fid, valid := parseMailboxID(strings.TrimPrefix(k, "mailboxIds/")); valid && fid != curFID {
+				return fid, true
 			}
 		}
 	}
 	return 0, false
 }
 
-func destroyEmails(st *objectstore.Store, args map[string]any, notDestroyed map[string]SetError) []string {
+func firstActiveDiffMailbox(mbMap map[string]any, curFID int64) (int64, bool) {
+	for k, v := range mbMap {
+		if b, isB := v.(bool); isB && b {
+			if fid, valid := parseMailboxID(k); valid && fid != curFID {
+				return fid, true
+			}
+		}
+	}
+	return 0, false
+}
+
+func destroyEmails(ctx *methodCtx, st *objectstore.Store, reqAcct string, args map[string]any, notDestroyed map[string]SetError) []string {
 	ids := stringSlice(args["destroy"])
 	var destroyed []string
 	for i := range ids {
 		fid, uid, ok := parseEmailID(ids[i])
 		if !ok {
 			notDestroyed[ids[i]] = SetError{Type: "notFound"}
+			continue
+		}
+		if !requireFolderRight(st, ctx.caller, reqAcct, fid, mapi.FrightsDeleteOwned|mapi.FrightsDeleteAny) {
+			notDestroyed[ids[i]] = SetError{Type: "forbidden"}
 			continue
 		}
 		if err := st.SoftDeleteMessage(fid, uid); err != nil {
@@ -357,6 +454,9 @@ func handleEmailCopy(ctx *methodCtx, args map[string]any) (string, any, *SetErro
 	if asString(args["fromAccountId"]) != fromAcct || asString(args["accountId"]) != toAcct {
 		return "", nil, &SetError{Type: "accountNotFound", Description: "unknown or unauthorized accountId"}
 	}
+	if serr := requireWritableAccount(ctx.caller, toAcct); serr != nil {
+		return "", nil, serr
+	}
 	if fromAcct != toAcct {
 		return copyCrossAccountEmails(ctx, fromAcct, toAcct, args)
 	}
@@ -369,6 +469,9 @@ func handleEmailCopy(ctx *methodCtx, args map[string]any) (string, any, *SetErro
 
 func handleEmailImport(ctx *methodCtx, args map[string]any) (string, any, *SetError) {
 	reqAcct := asString(args["accountId"])
+	if serr := requireWritableAccount(ctx.caller, reqAcct); serr != nil {
+		return "", nil, serr
+	}
 	st, serr := ctx.srv.openStoreForAccount(ctx.caller, reqAcct)
 	if serr != nil {
 		return "", nil, serr
@@ -388,7 +491,7 @@ func handleEmailImport(ctx *methodCtx, args map[string]any) (string, any, *SetEr
 			notCreated[cid] = SetError{Type: "invalidArguments"}
 			continue
 		}
-		importOneEmail(ctx, st, cid, obj, created, notCreated)
+		importOneEmail(ctx, st, reqAcct, cid, obj, created, notCreated)
 	}
 	return "Email/import", map[string]any{
 		"accountId":  resolvedAccountID(ctx.caller, reqAcct),
@@ -399,10 +502,14 @@ func handleEmailImport(ctx *methodCtx, args map[string]any) (string, any, *SetEr
 	}, nil
 }
 
-func importOneEmail(ctx *methodCtx, st *objectstore.Store, cid string, obj map[string]any, created map[string]any, notCreated map[string]SetError) {
+func importOneEmail(ctx *methodCtx, st *objectstore.Store, reqAcct, cid string, obj map[string]any, created map[string]any, notCreated map[string]SetError) {
 	dstFID, serr := firstTargetMailbox(obj["mailboxIds"])
 	if serr != nil {
 		notCreated[cid] = *serr
+		return
+	}
+	if !requireFolderRight(st, ctx.caller, reqAcct, dstFID, mapi.FrightsCreate) {
+		notCreated[cid] = SetError{Type: "forbidden"}
 		return
 	}
 	raw, _, err := loadBlobContent(st, asString(obj["blobId"]))
@@ -410,11 +517,16 @@ func importOneEmail(ctx *methodCtx, st *objectstore.Store, cid string, obj map[s
 		notCreated[cid] = SetError{Type: "blobNotFound"}
 		return
 	}
-	flags := mapKeywords(obj["keywords"])
+	flags, customKWs := splitKeywords(extractKeywordSet(obj["keywords"]))
 	info, err := st.AppendMessage(dstFID, raw, time.Now(), flags)
 	if err != nil {
 		notCreated[cid] = SetError{Type: "serverFail"}
 		return
+	}
+	if len(customKWs) > 0 {
+		if kerr := st.SetJMAPKeywords(info.ID, customKWs); kerr != nil {
+			ctx.srv.logErr("jmap.set_keywords", kerr)
+		}
 	}
 	id := formatEmailID(dstFID, info.UID)
 	ctx.created[cid] = id
@@ -424,18 +536,4 @@ func importOneEmail(ctx *methodCtx, st *objectstore.Store, cid string, obj map[s
 		"blobId": "e:" + formatInt(dstFID) + ":" + formatInt(int64(info.UID)),
 		"size":   len(raw),
 	}
-}
-
-func mapKeywords(v any) int64 {
-	m, ok := v.(map[string]any)
-	if !ok {
-		return 0
-	}
-	kw := map[string]bool{}
-	for k, rawB := range m {
-		if b, isB := rawB.(bool); isB && b {
-			kw[k] = true
-		}
-	}
-	return keywordsToFlags(kw)
 }

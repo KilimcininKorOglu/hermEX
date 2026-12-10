@@ -558,20 +558,41 @@ SELECT u.username, u.maildir
 // has been granted access to. The username column is the mailbox's e-mail
 // address.
 func (d *SQLDirectory) SharedMailboxes(caller string) (out []SharedMailbox, err error) {
+	return d.scopedMailboxesQuery(caller, false)
+}
+
+// ScopedMailboxes implements ScopedMailboxLister: all active mailbox users in
+// caller's GAL scope (virtual shared mailboxes and other users' personal
+// mailboxes that may carry delegate or folder grants), excluding caller.
+func (d *SQLDirectory) ScopedMailboxes(caller string) (out []SharedMailbox, err error) {
+	return d.scopedMailboxesQuery(caller, true)
+}
+
+func (d *SQLDirectory) scopedMailboxesQuery(caller string, includeNormal bool) (out []SharedMailbox, err error) {
 	scope, ok, err := d.galScope(caller)
 	if err != nil || !ok {
 		return nil, err
 	}
-	const q = `
+	statusCond := `(u.address_status & ?) = ?`
+	args := []any{dtMailuser, afUserMask, afUserSharedMbox, afDomainMask}
+	if includeNormal {
+		statusCond = `(u.address_status & ?) IN (?, ?)`
+		args = []any{dtMailuser, afUserMask, afUserNormal, afUserSharedMbox, afDomainMask}
+	}
+	canonCaller := strings.ToLower(strings.TrimSpace(caller))
+	args = append(args, canonCaller)
+	args = append(args, scope...)
+	const prefix = `
 SELECT u.username, u.maildir
   FROM users u JOIN domains d ON u.domain_id = d.id
  WHERE u.maildir <> ''
    AND u.display_type = ?
-   AND (u.address_status & ?) = ?
+   AND `
+	q := prefix + statusCond + `
    AND (u.address_status & ?) = 0
-   AND d.domain_status = 0` + galScopePredicate + `
+   AND d.domain_status = 0
+   AND LOWER(u.username) <> ?` + galScopePredicate + `
  ORDER BY u.username`
-	args := append([]any{dtMailuser, afUserMask, afUserSharedMbox, afDomainMask}, scope...)
 	rows, err := d.db.Query(q, args...)
 	if err != nil {
 		return nil, err

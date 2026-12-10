@@ -20,7 +20,12 @@ CAP_SUB = "urn:ietf:params:jmap:submission"
 CAP_VAC = "urn:ietf:params:jmap:vacationresponse"
 CAP_SIEVE = "urn:ietf:params:jmap:sieve"
 CAP_QUOTA = "urn:ietf:params:jmap:quota"
-ALL_USING = [CAP_CORE, CAP_MAIL, CAP_SUB, CAP_VAC, CAP_SIEVE, CAP_QUOTA]
+CAP_MDN = "urn:ietf:params:jmap:mdn"
+CAP_BLOB = "urn:ietf:params:jmap:blob"
+CAP_CONTACTS = "urn:ietf:params:jmap:contacts"
+CAP_CALENDARS = "urn:ietf:params:jmap:calendars"
+CAP_WS = "urn:ietf:params:jmap:websocket"
+ALL_USING = [CAP_CORE, CAP_MAIL, CAP_SUB, CAP_VAC, CAP_SIEVE, CAP_QUOTA, CAP_MDN, CAP_BLOB, CAP_CONTACTS, CAP_CALENDARS]
 
 
 @dataclass(frozen=True)
@@ -106,9 +111,10 @@ def test_discovery_and_session(cfg: JMAPConfig) -> tuple[str, dict]:
     sess = json.loads(raw.decode("utf-8")) if st_ok == 200 else {}
     prim = sess.get("primaryAccounts") or {}
     acct_id = str(prim.get(CAP_MAIL) or "")
-    caps_ok = set(ALL_USING).issubset(prim.keys())
+    sess_caps = sess.get("capabilities") or {}
+    caps_ok = set(ALL_USING).issubset(prim.keys()) and CAP_WS in sess_caps
     sess_ok = st_ok == 200 and sess.get("username") == cfg.user and sess.get("apiUrl") == "/jmap/api"
-    record("JMAP_session_metadata", sess_ok and caps_ok and bool(acct_id), f"st={st_ok} accountId={acct_id}")
+    record("JMAP_session_metadata", sess_ok and caps_ok and bool(acct_id), f"st={st_ok} accountId={acct_id} ws={CAP_WS in sess_caps}")
     return acct_id, sess
 
 
@@ -190,6 +196,7 @@ def test_mail_and_submission_guard(cfg: JMAPConfig, acct_id: str) -> None:
     ok, created_mb, id_count = verify_mail_list_results(mr)
     record("JMAP_Mailbox_Email_Identity_Quota", ok, f"mb={created_mb} ids={id_count}")
     record("JMAP_Mailbox_role_snoozed", has_mailbox_role(mr, "snoozed"), "role=snoozed")
+    record("JMAP_Mailbox_role_archive", has_mailbox_role(mr, "archive"), "role=archive")
     if created_mb:
         jmap_call(cfg, [["Mailbox/set", {"accountId": acct_id, "destroy": [created_mb]}, "mb2"]])
     test_forged_submission_guard(cfg, acct_id)
@@ -392,6 +399,161 @@ def test_push_ssrf_and_eventsource(cfg: JMAPConfig) -> None:
     record("JMAP_EventSource_state", st_sse == 200 and "event: state" in txt, f"st={st_sse}")
 
 
+def test_blob_ext_querychanges_and_mdn_parse(cfg: JMAPConfig, acct_id: str) -> None:
+    res = jmap_call(
+        cfg,
+        [
+            ["Blob/upload", {"accountId": acct_id, "create": {"b1": {"type": "text/plain", "data": [{"data:asText": "E2EBlob"}]}}}, "bu0"],
+            ["Blob/get", {"accountId": acct_id, "ids": ["#b1"], "properties": ["id", "size", "data:asText", "digest:sha-256"]}, "bg0"],
+            ["Mailbox/query", {"accountId": acct_id}, "mq0"],
+            ["Email/query", {"accountId": acct_id, "sort": [{"property": "from", "isAscending": True}]}, "eq0"],
+            ["Quota/query", {"accountId": acct_id}, "qq0"],
+            ["MDN/parse", {"accountId": acct_id, "blobIds": ["#b1"]}, "mp0"],
+        ],
+    )
+    mr = res.get("methodResponses") or []
+    blob_list = mr[1][1].get("list") or [] if len(mr) > 1 else []
+    mqs = str(mr[2][1].get("queryState") or "") if len(mr) > 2 else ""
+    eqs = str(mr[3][1].get("queryState") or "") if len(mr) > 3 else ""
+    qqs = str(mr[4][1].get("queryState") or "") if len(mr) > 4 else ""
+    mdn_np = (mr[5][1].get("notParsable") or []) if len(mr) > 5 else []
+    qc_res = jmap_call(
+        cfg,
+        [
+            ["Mailbox/queryChanges", {"accountId": acct_id, "sinceQueryState": mqs}, "mqc"],
+            ["Email/queryChanges", {"accountId": acct_id, "sinceQueryState": eqs}, "eqc"],
+            ["Quota/queryChanges", {"accountId": acct_id, "sinceQueryState": qqs}, "qqc"],
+        ],
+    )
+    qmr = qc_res.get("methodResponses") or []
+    blob_ok = len(blob_list) == 1 and blob_list[0].get("data:asText") == "E2EBlob"
+    qc_ok = len(qmr) == 3 and all(item[0].endswith("/queryChanges") for item in qmr)
+    record("JMAP_Blob_Upload_Get_MDNParse_QueryChanges", blob_ok and qc_ok and len(mdn_np) == 1, f"qc={len(qmr)}")
+
+
+def test_contacts_and_calendars(cfg: JMAPConfig, acct_id: str) -> None:
+    cc_id = ""
+    ce_id = ""
+    uid = f"e2e-{uuid.uuid4().hex[:8]}"
+    try:
+        res = jmap_call(
+            cfg,
+            [
+                ["AddressBook/get", {"accountId": acct_id}, "ab0"],
+                ["ContactCard/set", {"accountId": acct_id, "create": {"c1": {"uid": uid, "name": {"full": f"E2E {uid}"}}}}, "cs0"],
+                ["Calendar/get", {"accountId": acct_id}, "cl0"],
+                [
+                    "CalendarEvent/set",
+                    {
+                        "accountId": acct_id,
+                        "create": {
+                            "e1": {
+                                "uid": uid,
+                                "title": f"E2E Event {uid}",
+                                "start": "2026-07-01T10:00:00",
+                                "timeZone": "Etc/UTC",
+                                "duration": "PT1H",
+                                "recurrenceRules": [{"@type": "RecurrenceRule", "frequency": "daily", "count": 2}],
+                            }
+                        },
+                    },
+                    "es0",
+                ],
+                [
+                    "CalendarEvent/query",
+                    {
+                        "accountId": acct_id,
+                        "expandRecurrences": True,
+                        "filter": {"uid": uid, "after": "2026-07-01T00:00:00Z", "before": "2026-07-05T00:00:00Z"},
+                    },
+                    "eq0",
+                ],
+                ["ParticipantIdentity/get", {"accountId": acct_id}, "pi0"],
+            ],
+        )
+        mr = res.get("methodResponses") or []
+        cc_id = str((mr[1][1].get("created") or {}).get("c1", {}).get("id") or "") if len(mr) > 1 else ""
+        ce_id = str((mr[3][1].get("created") or {}).get("e1", {}).get("id") or "") if len(mr) > 3 else ""
+        occ_ids = (mr[4][1].get("ids") or []) if len(mr) > 4 else []
+        ok = bool(cc_id and ce_id and len(occ_ids) == 2)
+        record("JMAP_Contacts_Calendars_Recurrence", ok, f"cc={cc_id} ce={ce_id} occ={len(occ_ids)}")
+    finally:
+        cleanup = []
+        if cc_id:
+            cleanup.append(["ContactCard/set", {"accountId": acct_id, "destroy": [cc_id]}, "cd"])
+        if ce_id:
+            cleanup.append(["CalendarEvent/set", {"accountId": acct_id, "destroy": [ce_id]}, "ed"])
+        if cleanup:
+            jmap_call(cfg, cleanup)
+
+
+def test_websocket_jmap(cfg: JMAPConfig, insecure: bool) -> None:
+    import os
+    import socket
+    import struct
+    import urllib.parse
+
+    parsed = urllib.parse.urlparse(cfg.base_url)
+    host = parsed.hostname or "localhost"
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    raw_sock = socket.create_connection((host, port), timeout=10)
+    sock = raw_sock
+    if parsed.scheme == "https":
+        ctx = ssl.create_default_context()
+        if insecure:
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+        sock = ctx.wrap_socket(raw_sock, server_hostname=host)
+    try:
+        key = base64.b64encode(os.urandom(16)).decode("ascii")
+        req = (
+            f"GET /jmap/ws HTTP/1.1\r\n"
+            f"Host: {parsed.netloc}\r\n"
+            f"Authorization: {cfg.auth_header}\r\n"
+            f"Upgrade: websocket\r\n"
+            f"Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {key}\r\n"
+            f"Sec-WebSocket-Version: 13\r\n"
+            f"Sec-WebSocket-Protocol: jmap\r\n\r\n"
+        ).encode("ascii")
+        sock.sendall(req)
+        hdr = b""
+        while b"\r\n\r\n" not in hdr:
+            chunk = sock.recv(4096)
+            if not chunk:
+                break
+            hdr += chunk
+        if b"101 Switching Protocols" not in hdr:
+            record("JMAP_WebSocket_RFC8887", False, hdr[:120].decode("utf-8", errors="replace"))
+            return
+        payload = json.dumps({"@type": "Request", "id": "e2ews", "using": [CAP_CORE], "methodCalls": [["Core/echo", {"ping": 1}, "c0"]]}).encode("utf-8")
+        mask = os.urandom(4)
+        masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+        frame_hdr = bytearray([0x81])
+        if len(payload) < 126:
+            frame_hdr.append(0x80 | len(payload))
+        else:
+            frame_hdr.append(0x80 | 126)
+            frame_hdr.extend(struct.pack("!H", len(payload)))
+        sock.sendall(bytes(frame_hdr) + mask + masked)
+        buf = bytearray()
+        while len(buf) < 2:
+            buf.extend(sock.recv(4096))
+        plen = buf[1] & 0x7F
+        off = 2
+        if plen == 126:
+            while len(buf) < 4:
+                buf.extend(sock.recv(4096))
+            plen = struct.unpack("!H", bytes(buf[2:4]))[0]
+            off = 4
+        while len(buf) < off + plen:
+            buf.extend(sock.recv(4096))
+        data = json.loads(bytes(buf[off : off + plen]).decode("utf-8"))
+        record("JMAP_WebSocket_RFC8887", data.get("@type") == "Response" and data.get("requestId") == "e2ews", f"type={data.get('@type')}")
+    finally:
+        sock.close()
+
+
 def run_tests(args: argparse.Namespace) -> int:
     opener, noredirect = build_openers(args.insecure)
     raw_cred = f"{args.user}:{args.password}".encode("utf-8")
@@ -410,6 +572,9 @@ def run_tests(args: argparse.Namespace) -> int:
         test_sieve_and_vacation(cfg, acct_id)
         test_quota_and_archive_account(cfg, acct_id, sess)
         test_push_ssrf_and_eventsource(cfg)
+        test_blob_ext_querychanges_and_mdn_parse(cfg, acct_id)
+        test_contacts_and_calendars(cfg, acct_id)
+        test_websocket_jmap(cfg, args.insecure)
 
     failed = [r for r in RESULTS if not r[1]]
     print(f"\nSUMMARY: {len(RESULTS) - len(failed)}/{len(RESULTS)} passed, {len(failed)} failed")

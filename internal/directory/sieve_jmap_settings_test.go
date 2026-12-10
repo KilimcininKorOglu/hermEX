@@ -45,6 +45,8 @@ func TestSieveAndJMAPSettingsRoundTripAndValidation(t *testing.T) {
 		{MaxCallsInRequest: -1},
 		{MaxObjectsInGet: -1},
 		{MaxObjectsInSet: -1},
+		{MaxSizeBlobSet: -1},
+		{MaxPushSubscriptions: -1},
 	} {
 		if err := d.SetJMAPSettings(bad); err == nil {
 			t.Errorf("SetJMAPSettings accepted negative %+v", bad)
@@ -58,6 +60,10 @@ func TestSieveAndJMAPSettingsRoundTripAndValidation(t *testing.T) {
 		MaxCallsInRequest:     12,
 		MaxObjectsInGet:       250,
 		MaxObjectsInSet:       100,
+		PushEnabled:           true,
+		WebSocketEnabled:      true,
+		MaxSizeBlobSet:        32 << 20,
+		MaxPushSubscriptions:  8,
 	}
 	mustNoErr(t, "SetJMAPSettings", d.SetJMAPSettings(wantJMAP))
 	gotJMAP, found, err := d.GetJMAPSettings()
@@ -162,6 +168,22 @@ func TestJMAPPushSubscriptionLifecycleAndIsolation(t *testing.T) {
 	wantEq(t, "list len", len(list), 1)
 	wantEq(t, "updated expires", list[0].ExpiresAt, int64(2100000000))
 
+	active, err := d.ListActiveJMAPPushSubscriptions(1800000000)
+	mustNoErr(t, "ListActiveJMAPPushSubscriptions", err)
+	wantEq(t, "active count", len(active), 1)
+	wantEq(t, "active id", active[0].ID, "sub-1")
+
+	byNode, err := d.ListActiveJMAPPushSubscriptionsByHomeserver(0, 1800000000)
+	mustNoErr(t, "ListActiveJMAPPushSubscriptionsByHomeserver", err)
+	wantEq(t, "homeserver count", len(byNode), 1)
+
+	removed, err := d.DeleteExpiredJMAPPushSubscriptions(2200000000)
+	mustNoErr(t, "DeleteExpiredJMAPPushSubscriptions", err)
+	wantEq(t, "expired rows removed", removed, int64(1))
+
+	mustNoErr(t, "CreateJMAPPushSubscription sub-2", d.CreateJMAPPushSubscription(JMAPPushSubscription{
+		ID: "sub-2", Username: "alice@push.test", DeviceClientID: "d2", URL: "https://push.example.com/2",
+	}))
 	deletedUser, err := d.DeleteUser("alice@push.test", false)
 	mustNoErr(t, "DeleteUser", err)
 	wantEq(t, "DeleteUser", deletedUser, true)

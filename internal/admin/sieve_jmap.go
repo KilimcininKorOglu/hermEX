@@ -26,6 +26,10 @@ func defaultJMAPSettings() directory.JMAPSettings {
 		MaxCallsInRequest:     directory.DefaultJMAPMaxCallsInRequest,
 		MaxObjectsInGet:       directory.DefaultJMAPMaxObjectsInGet,
 		MaxObjectsInSet:       directory.DefaultJMAPMaxObjectsInSet,
+		PushEnabled:           directory.DefaultJMAPPushEnabled,
+		WebSocketEnabled:      directory.DefaultJMAPWebSocketEnabled,
+		MaxSizeBlobSet:        directory.DefaultJMAPMaxSizeBlobSet,
+		MaxPushSubscriptions:  directory.DefaultJMAPMaxPushSubscriptions,
 	}
 }
 
@@ -65,6 +69,8 @@ func resolvedJMAPSettings(d Directory) (directory.JMAPSettings, error) {
 	fillPositive(&s.MaxCallsInRequest, def.MaxCallsInRequest)
 	fillPositive(&s.MaxObjectsInGet, def.MaxObjectsInGet)
 	fillPositive(&s.MaxObjectsInSet, def.MaxObjectsInSet)
+	fillPositive(&s.MaxSizeBlobSet, def.MaxSizeBlobSet)
+	fillPositive(&s.MaxPushSubscriptions, def.MaxPushSubscriptions)
 	return s, nil
 }
 
@@ -88,7 +94,9 @@ func validateJMAPSettings(s directory.JMAPSettings) bool {
 		s.MaxConcurrentRequests > 0 &&
 		s.MaxCallsInRequest > 0 &&
 		s.MaxObjectsInGet > 0 &&
-		s.MaxObjectsInSet > 0
+		s.MaxObjectsInSet > 0 &&
+		s.MaxSizeBlobSet > 0 &&
+		s.MaxPushSubscriptions > 0
 }
 
 func (s *Server) handleGetSieveSettings(w http.ResponseWriter, r *http.Request) {
@@ -155,6 +163,10 @@ func (s *Server) handleSetJMAPSettings(w http.ResponseWriter, r *http.Request) {
 		MaxCallsInRequest     *int   `json:"MaxCallsInRequest"`
 		MaxObjectsInGet       *int   `json:"MaxObjectsInGet"`
 		MaxObjectsInSet       *int   `json:"MaxObjectsInSet"`
+		PushEnabled           *bool  `json:"PushEnabled"`
+		WebSocketEnabled      *bool  `json:"WebSocketEnabled"`
+		MaxSizeBlobSet        *int64 `json:"MaxSizeBlobSet"`
+		MaxPushSubscriptions  *int   `json:"MaxPushSubscriptions"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid request", http.StatusBadRequest)
@@ -166,6 +178,10 @@ func (s *Server) handleSetJMAPSettings(w http.ResponseWriter, r *http.Request) {
 	setIf(&cur.MaxCallsInRequest, req.MaxCallsInRequest)
 	setIf(&cur.MaxObjectsInGet, req.MaxObjectsInGet)
 	setIf(&cur.MaxObjectsInSet, req.MaxObjectsInSet)
+	setIf(&cur.PushEnabled, req.PushEnabled)
+	setIf(&cur.WebSocketEnabled, req.WebSocketEnabled)
+	setIf(&cur.MaxSizeBlobSet, req.MaxSizeBlobSet)
+	setIf(&cur.MaxPushSubscriptions, req.MaxPushSubscriptions)
 	if !validateJMAPSettings(cur) {
 		http.Error(w, "invalid JMAP settings", http.StatusBadRequest)
 		return
@@ -200,6 +216,10 @@ func (s *Server) fillJMAPSettings(data map[string]any, failed readFailures) {
 	data["JMAPMaxCalls"] = cfg.MaxCallsInRequest
 	data["JMAPMaxObjectsGet"] = cfg.MaxObjectsInGet
 	data["JMAPMaxObjectsSet"] = cfg.MaxObjectsInSet
+	data["JMAPPushEnabled"] = cfg.PushEnabled
+	data["JMAPWebSocketEnabled"] = cfg.WebSocketEnabled
+	data["JMAPMaxBlobSetMB"] = max(1, cfg.MaxSizeBlobSet>>20)
+	data["JMAPMaxPushSubs"] = cfg.MaxPushSubscriptions
 }
 
 func (s *Server) handleUISaveSieveSettings(w http.ResponseWriter, r *http.Request) {
@@ -225,12 +245,17 @@ func (s *Server) handleUISaveSieveSettings(w http.ResponseWriter, r *http.Reques
 	s.render(w, r, "sieve-panel", s.limitsPageData(r, okNotice("limits.sieveSaved")))
 }
 
-func (s *Server) handleUISaveJMAPSettings(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.uiAuthorized(w, r); !ok {
-		return
-	}
+func parseJMAPSettingsForm(r *http.Request) (directory.JMAPSettings, int64, int64, int64) {
 	reqMB := int64(formInt(r, "jmap_max_request_mb"))
 	upMB := int64(formInt(r, "jmap_max_upload_mb"))
+	blobMB := int64(formInt(r, "jmap_max_blob_set_mb"))
+	if r.PostFormValue("jmap_max_blob_set_mb") == "" {
+		blobMB = directory.DefaultJMAPMaxSizeBlobSet >> 20
+	}
+	maxSubs := formInt(r, "jmap_max_push_subs")
+	if r.PostFormValue("jmap_max_push_subs") == "" {
+		maxSubs = directory.DefaultJMAPMaxPushSubscriptions
+	}
 	cfg := directory.JMAPSettings{
 		MaxRequestBytes:       reqMB << 20,
 		MaxUploadBytes:        upMB << 20,
@@ -238,8 +263,25 @@ func (s *Server) handleUISaveJMAPSettings(w http.ResponseWriter, r *http.Request
 		MaxCallsInRequest:     formInt(r, "jmap_max_calls"),
 		MaxObjectsInGet:       formInt(r, "jmap_max_get"),
 		MaxObjectsInSet:       formInt(r, "jmap_max_set"),
+		PushEnabled:           r.PostFormValue("jmap_push_enabled") != "",
+		WebSocketEnabled:      r.PostFormValue("jmap_websocket_enabled") != "",
+		MaxSizeBlobSet:        blobMB << 20,
+		MaxPushSubscriptions:  maxSubs,
 	}
-	if reqMB < 1 || upMB < 1 || !fitsInBytes(reqMB, 20) || !fitsInBytes(upMB, 20) || !validateJMAPSettings(cfg) {
+	return cfg, reqMB, upMB, blobMB
+}
+
+func validJMAPFormMB(reqMB, upMB, blobMB int64) bool {
+	return reqMB >= 1 && upMB >= 1 && blobMB >= 1 &&
+		fitsInBytes(reqMB, 20) && fitsInBytes(upMB, 20) && fitsInBytes(blobMB, 20)
+}
+
+func (s *Server) handleUISaveJMAPSettings(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.uiAuthorized(w, r); !ok {
+		return
+	}
+	cfg, reqMB, upMB, blobMB := parseJMAPSettingsForm(r)
+	if !validJMAPFormMB(reqMB, upMB, blobMB) || !validateJMAPSettings(cfg) {
 		s.render(w, r, "jmap-panel", s.limitsPageData(r, errorNotice("limits.jmapInvalid")))
 		return
 	}

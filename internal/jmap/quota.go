@@ -1,6 +1,12 @@
 package jmap
 
-import "hermex/internal/objectstore"
+import (
+	"slices"
+	"sort"
+	"strings"
+
+	"hermex/internal/objectstore"
+)
 
 func buildQuotas(ctx *methodCtx, st *objectstore.Store, acctID string) []map[string]any {
 	usedBytes, err := st.MailboxSize()
@@ -27,7 +33,7 @@ func buildQuotas(ctx *methodCtx, st *objectstore.Store, acctID string) []map[str
 		"used":         usedBytes,
 		"scope":        "account",
 		"name":         "Mailbox Storage",
-		"types":        []string{"Email"},
+		"types":        []string{"Email", "ContactCard", "CalendarEvent"},
 	}
 	if hardBytes > 0 {
 		mailQuota["hardLimit"] = hardBytes
@@ -97,6 +103,98 @@ func handleQuotaChanges(ctx *methodCtx, args map[string]any) (string, any, *SetE
 	return handleChangesBase(ctx, args, "Quota")
 }
 
+func queryQuotaIDs(ctx *methodCtx, st *objectstore.Store, reqAcct string, args map[string]any) []string {
+	acctID := resolvedAccountID(ctx.caller, reqAcct)
+	all := buildQuotas(ctx, st, acctID)
+	flt, _ := args["filter"].(map[string]any)
+	var matched []map[string]any
+	for i := range all {
+		if matchQuotaFilter(all[i], flt) {
+			matched = append(matched, all[i])
+		}
+	}
+	sortQuotas(matched, args["sort"])
+	ids := make([]string, len(matched))
+	for i := range matched {
+		ids[i] = asString(matched[i]["id"])
+	}
+	return ids
+}
+
+func matchQuotaFilter(q, flt map[string]any) bool {
+	if len(flt) == 0 {
+		return true
+	}
+	if !matchQuotaScalarFields(q, flt) {
+		return false
+	}
+	return matchQuotaTypes(q, flt)
+}
+
+func matchQuotaScalarFields(q, flt map[string]any) bool {
+	if name := asString(flt["name"]); name != "" && !strings.Contains(strings.ToLower(asString(q["name"])), strings.ToLower(name)) {
+		return false
+	}
+	if sc := asString(flt["scope"]); sc != "" && asString(q["scope"]) != sc {
+		return false
+	}
+	if rt := asString(flt["resourceType"]); rt != "" && asString(q["resourceType"]) != rt {
+		return false
+	}
+	return true
+}
+
+func matchQuotaTypes(q, flt map[string]any) bool {
+	qTypes := stringSlice(q["types"])
+	if wantTypes := stringSlice(flt["types"]); len(wantTypes) > 0 {
+		if !slices.ContainsFunc(wantTypes, func(t string) bool { return slices.Contains(qTypes, t) }) {
+			return false
+		}
+	}
+	if singleType := asString(flt["type"]); singleType != "" && !slices.Contains(qTypes, singleType) {
+		return false
+	}
+	return true
+}
+
+func sortQuotas(list []map[string]any, rawSort any) {
+	arr, ok := rawSort.([]any)
+	if !ok || len(arr) == 0 {
+		return
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		for k := range arr {
+			cmp, ok := arr[k].(map[string]any)
+			if !ok {
+				continue
+			}
+			d := compareQuotaProp(list[i], list[j], asString(cmp["property"]))
+			if d == 0 {
+				continue
+			}
+			asc, ok := cmp["isAscending"].(bool)
+			if !ok || asc {
+				return d < 0
+			}
+			return d > 0
+		}
+		return false
+	})
+}
+
+func compareQuotaProp(a, b map[string]any, prop string) int {
+	switch prop {
+	case "name", "scope", "resourceType", "id":
+		return strings.Compare(asString(a[prop]), asString(b[prop]))
+	case "used", "hardLimit":
+		va, _ := a[prop].(int64)
+		vb, _ := b[prop].(int64)
+		return cmpInt64(va, vb)
+	default:
+		return 0
+	}
+}
+
 func handleQuotaQuery(ctx *methodCtx, args map[string]any) (string, any, *SetError) {
 	reqAcct := asString(args["accountId"])
 	st, serr := ctx.srv.openStoreForAccount(ctx.caller, reqAcct)
@@ -106,16 +204,14 @@ func handleQuotaQuery(ctx *methodCtx, args map[string]any) (string, any, *SetErr
 	defer closeStoreLogged(ctx.srv, st)
 
 	acctID := resolvedAccountID(ctx.caller, reqAcct)
-	all := buildQuotas(ctx, st, acctID)
-	ids := make([]string, len(all))
-	for i := range all {
-		ids[i] = asString(all[i]["id"])
-	}
+	ids := queryQuotaIDs(ctx, st, reqAcct, args)
+	qState := stateToken(st, "Quota")
+	saveQuerySnapshot(st, "Quota", args, qState, ids)
 	pos := max(asInt(args["position"], 0), 0)
 	limit := asInt(args["limit"], len(ids))
 	return "Quota/query", map[string]any{
 		"accountId":           acctID,
-		"queryState":          stateToken(st, "Quota"),
+		"queryState":          qState,
 		"canCalculateChanges": true,
 		"position":            pos,
 		"ids":                 slicePage(ids, pos, limit),
@@ -131,12 +227,6 @@ func handleQuotaQueryChanges(ctx *methodCtx, args map[string]any) (string, any, 
 	}
 	defer closeStoreLogged(ctx.srv, st)
 
-	return "Quota/queryChanges", map[string]any{
-		"accountId":     resolvedAccountID(ctx.caller, reqAcct),
-		"oldQueryState": asString(args["sinceQueryState"]),
-		"newQueryState": stateToken(st, "Quota"),
-		"removed":       []string{},
-		"added":         []any{},
-		"total":         0,
-	}, nil
+	ids := queryQuotaIDs(ctx, st, reqAcct, args)
+	return runQueryChanges(ctx, st, reqAcct, "Quota", args, ids)
 }

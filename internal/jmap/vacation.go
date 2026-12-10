@@ -1,13 +1,15 @@
 package jmap
 
 import (
+	"slices"
 	"time"
 
 	"hermex/internal/objectstore"
 )
 
 func handleVacationGet(ctx *methodCtx, args map[string]any) (string, any, *SetError) {
-	st, serr := ctx.srv.openStoreForAccount(ctx.caller, asString(args["accountId"]))
+	reqAcct := asString(args["accountId"])
+	st, serr := ctx.srv.openStoreForAccount(ctx.caller, reqAcct)
 	if serr != nil {
 		return "", nil, serr
 	}
@@ -32,7 +34,7 @@ func handleVacationGet(ctx *methodCtx, args map[string]any) (string, any, *SetEr
 		list = []map[string]any{}
 	}
 	return "VacationResponse/get", map[string]any{
-		"accountId": ctx.caller.accountID,
+		"accountId": resolvedAccountID(ctx.caller, reqAcct),
 		"state":     stateToken(st, "VacationResponse"),
 		"list":      list,
 		"notFound":  nonNilStrings(nf),
@@ -63,7 +65,11 @@ func serializeVacation(oof objectstore.OOFSettings) map[string]any {
 }
 
 func handleVacationSet(ctx *methodCtx, args map[string]any) (string, any, *SetError) {
-	st, serr := ctx.srv.openStoreForAccount(ctx.caller, asString(args["accountId"]))
+	reqAcct := asString(args["accountId"])
+	if serr := requireWritableAccount(ctx.caller, reqAcct); serr != nil {
+		return "", nil, serr
+	}
+	st, serr := ctx.srv.openStoreForAccount(ctx.caller, reqAcct)
 	if serr != nil {
 		return "", nil, serr
 	}
@@ -92,7 +98,7 @@ func handleVacationSet(ctx *methodCtx, args map[string]any) (string, any, *SetEr
 		}
 	}
 	return "VacationResponse/set", map[string]any{
-		"accountId":    ctx.caller.accountID,
+		"accountId":    resolvedAccountID(ctx.caller, reqAcct),
 		"oldState":     oldState,
 		"newState":     stateToken(st, "VacationResponse"),
 		"created":      map[string]any{},
@@ -145,10 +151,5 @@ func applyOptionalDateBound(patch map[string]any, key string, cur int64) int64 {
 }
 
 func containsString(list []string, target string) bool {
-	for i := range list {
-		if list[i] == target {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, target)
 }

@@ -147,7 +147,7 @@ var systemExtraCommands = []command{
 	{
 		name:    "set-jmap-settings",
 		args:    "[options]...",
-		note:    "get or set global JMAP limits (--max-request-bytes=, --max-upload-bytes=, --max-concurrent=, --max-calls=, --max-objects-get=, --max-objects-set=)",
+		note:    "get or set global JMAP limits (--max-request-bytes=, --max-upload-bytes=, --max-concurrent=, --max-calls=, --max-objects-get=, --max-objects-set=, --max-size-blob-set=, --max-push-subscriptions=, --push-enabled=on|off, --websocket-enabled=on|off)",
 		minArgs: 1, maxArgs: 0,
 		run: runSetJMAPSettings,
 	},
@@ -472,18 +472,40 @@ func applyDefaultJMAPSettingsCLI(st directory.JMAPSettings, found bool) director
 			MaxCallsInRequest:     directory.DefaultJMAPMaxCallsInRequest,
 			MaxObjectsInGet:       directory.DefaultJMAPMaxObjectsInGet,
 			MaxObjectsInSet:       directory.DefaultJMAPMaxObjectsInSet,
+			PushEnabled:           directory.DefaultJMAPPushEnabled,
+			WebSocketEnabled:      directory.DefaultJMAPWebSocketEnabled,
+			MaxSizeBlobSet:        directory.DefaultJMAPMaxSizeBlobSet,
+			MaxPushSubscriptions:  directory.DefaultJMAPMaxPushSubscriptions,
 		}
 	}
 	return st
 }
 
 func parseJMAPFlagCLI(arg string, st *directory.JMAPSettings) error {
+	boolFlags := []struct {
+		prefix string
+		target *bool
+	}{
+		{"--push-enabled=", &st.PushEnabled},
+		{"--websocket-enabled=", &st.WebSocketEnabled},
+	}
+	for idx := range boolFlags {
+		if val, ok := strings.CutPrefix(arg, boolFlags[idx].prefix); ok {
+			b, err := parseOnOffFlag(val)
+			if err != nil {
+				return err
+			}
+			*boolFlags[idx].target = *b
+			return nil
+		}
+	}
 	int64Flags := []struct {
 		prefix string
 		target *int64
 	}{
 		{"--max-request-bytes=", &st.MaxRequestBytes},
 		{"--max-upload-bytes=", &st.MaxUploadBytes},
+		{"--max-size-blob-set=", &st.MaxSizeBlobSet},
 	}
 	for idx := range int64Flags {
 		if val, ok := strings.CutPrefix(arg, int64Flags[idx].prefix); ok {
@@ -503,6 +525,7 @@ func parseJMAPFlagCLI(arg string, st *directory.JMAPSettings) error {
 		{"--max-calls=", &st.MaxCallsInRequest},
 		{"--max-objects-get=", &st.MaxObjectsInGet},
 		{"--max-objects-set=", &st.MaxObjectsInSet},
+		{"--max-push-subscriptions=", &st.MaxPushSubscriptions},
 	}
 	return applyPositiveIntFlagCLI(arg, flags)
 }

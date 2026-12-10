@@ -2,14 +2,49 @@ package jmap
 
 import (
 	"context"
+	"net/textproto"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
 	"time"
 	"unicode"
 
+	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 )
+
+var htmlTagStripRE = regexp.MustCompile(`<[^>]+>`)
+
+func queryEmailIDs(ctx *methodCtx, st *objectstore.Store, reqAcct string, args map[string]any) ([]string, error) {
+	all, err := loadCandidateEmailSummaries(st, ctx.caller, reqAcct, args["filter"])
+	if err != nil {
+		return nil, err
+	}
+	filtered := filterEmailSummaries(all, args["filter"])
+	sortEmails(filtered, args["sort"])
+	if collapse, _ := asBool(args["collapseThreads"]); collapse {
+		filtered = collapseByThread(filtered)
+	}
+	ids := make([]string, len(filtered))
+	for i := range filtered {
+		ids[i] = filtered[i].id
+	}
+	return ids, nil
+}
+
+func collapseByThread(list []emailSummary) []emailSummary {
+	seen := make(map[string]bool, len(list))
+	out := make([]emailSummary, 0, len(list))
+	for i := range list {
+		if list[i].threadID != "" && seen[list[i].threadID] {
+			continue
+		}
+		seen[list[i].threadID] = true
+		out = append(out, list[i])
+	}
+	return out
+}
 
 func handleEmailQuery(ctx *methodCtx, args map[string]any) (string, any, *SetError) {
 	reqAcct := asString(args["accountId"])
@@ -19,27 +54,37 @@ func handleEmailQuery(ctx *methodCtx, args map[string]any) (string, any, *SetErr
 	}
 	defer closeStoreLogged(ctx.srv, st)
 
-	all, err := loadCandidateEmailSummaries(st, args["filter"])
+	ids, err := queryEmailIDs(ctx, st, reqAcct, args)
 	if err != nil {
 		return "", nil, &SetError{Type: "serverFail"}
 	}
-	filtered := filterEmailSummaries(all, args["filter"])
-	sortEmails(filtered, args["sort"])
-
-	ids := make([]string, len(filtered))
-	for i := range filtered {
-		ids[i] = filtered[i].id
+	pos, perr := resolveQueryPosition(ids, args)
+	if perr != nil {
+		return "", nil, perr
 	}
-	pos := max(asInt(args["position"], 0), 0)
+	qState := stateToken(st, "Email")
+	saveQuerySnapshot(st, "Email", args, qState, ids)
 	limit := asInt(args["limit"], len(ids))
 	return "Email/query", map[string]any{
 		"accountId":           resolvedAccountID(ctx.caller, reqAcct),
-		"queryState":          stateToken(st, "Email"),
+		"queryState":          qState,
 		"canCalculateChanges": true,
 		"position":            pos,
 		"ids":                 slicePage(ids, pos, limit),
 		"total":               len(ids),
 	}, nil
+}
+
+func resolveQueryPosition(ids []string, args map[string]any) (int, *SetError) {
+	anchor := asString(args["anchor"])
+	if anchor == "" {
+		return max(asInt(args["position"], 0), 0), nil
+	}
+	idx := slices.Index(ids, anchor)
+	if idx < 0 {
+		return 0, &SetError{Type: "anchorNotFound", Description: "anchor id not in query results"}
+	}
+	return max(idx+asInt(args["anchorOffset"], 0), 0), nil
 }
 
 func handleEmailQueryChanges(ctx *methodCtx, args map[string]any) (string, any, *SetError) {
@@ -50,14 +95,11 @@ func handleEmailQueryChanges(ctx *methodCtx, args map[string]any) (string, any, 
 	}
 	defer closeStoreLogged(ctx.srv, st)
 
-	return "Email/queryChanges", map[string]any{
-		"accountId":     resolvedAccountID(ctx.caller, reqAcct),
-		"oldQueryState": asString(args["sinceQueryState"]),
-		"newQueryState": stateToken(st, "Email"),
-		"removed":       []string{},
-		"added":         []any{},
-		"total":         0,
-	}, nil
+	ids, err := queryEmailIDs(ctx, st, reqAcct, args)
+	if err != nil {
+		return "", nil, &SetError{Type: "serverFail"}
+	}
+	return runQueryChanges(ctx, st, reqAcct, "Email", args, ids)
 }
 
 func handleSearchSnippetGet(ctx *methodCtx, args map[string]any) (string, any, *SetError) {
@@ -70,7 +112,7 @@ func handleSearchSnippetGet(ctx *methodCtx, args map[string]any) (string, any, *
 
 	term := extractSnippetTerm(args["filter"])
 	emailIDs := stringSlice(args["emailIds"])
-	emails, notFound, err := collectEmailsByID(st, emailIDs, ctx.jcfg)
+	emails, notFound, err := collectEmailsByID(st, ctx.caller, reqAcct, emailIDs, ctx.jcfg)
 	if err != nil {
 		return "", nil, &SetError{Type: "serverFail"}
 	}
@@ -94,67 +136,92 @@ func filterEmailSummaries(all []emailSummary, rawFlt any) []emailSummary {
 	if !ok || len(flt) == 0 {
 		return append([]emailSummary(nil), all...)
 	}
+	thKW := buildThreadKeywordIndex(all)
 	var out []emailSummary
 	for i := range all {
-		if evalEmailFilter(all[i], flt) {
+		if evalEmailFilterWithThreads(all[i], flt, thKW) {
 			out = append(out, all[i])
 		}
 	}
 	return out
 }
 
-func evalEmailFilter(em emailSummary, flt map[string]any) bool {
-	if op := asString(flt["operator"]); op != "" {
-		return evalFilterOp(em, strings.ToUpper(op), flt["conditions"])
-	}
-	return evalFilterFields(em, flt)
+type threadKWStats struct {
+	count  int
+	kwHits map[string]int
 }
 
-func evalFilterOp(em emailSummary, op string, rawConds any) bool {
+func buildThreadKeywordIndex(all []emailSummary) map[string]*threadKWStats {
+	idx := make(map[string]*threadKWStats, len(all))
+	for i := range all {
+		th := all[i].threadID
+		st := idx[th]
+		if st == nil {
+			st = &threadKWStats{kwHits: map[string]int{}}
+			idx[th] = st
+		}
+		st.count++
+		for kw, on := range all[i].keywords {
+			if on {
+				st.kwHits[kw]++
+			}
+		}
+	}
+	return idx
+}
+
+func evalEmailFilterWithThreads(em emailSummary, flt map[string]any, thKW map[string]*threadKWStats) bool {
+	if op := asString(flt["operator"]); op != "" {
+		return evalFilterOpThreads(em, strings.ToUpper(op), flt["conditions"], thKW)
+	}
+	return evalFilterFields(em, flt, thKW)
+}
+
+func evalFilterOpThreads(em emailSummary, op string, rawConds any, thKW map[string]*threadKWStats) bool {
 	arr, ok := rawConds.([]any)
 	if !ok {
 		return true
 	}
 	switch op {
 	case "AND":
-		return evalAllConds(em, arr)
+		return evalAllConds(em, arr, thKW)
 	case "OR":
-		return evalAnyConds(em, arr)
+		return evalAnyConds(em, arr, thKW)
 	case "NOT":
-		return !evalAnyConds(em, arr)
+		return !evalAnyConds(em, arr, thKW)
 	default:
 		return true
 	}
 }
 
-func evalAllConds(em emailSummary, arr []any) bool {
+func evalAllConds(em emailSummary, arr []any, thKW map[string]*threadKWStats) bool {
 	for i := range arr {
 		m, ok := arr[i].(map[string]any)
-		if ok && !evalEmailFilter(em, m) {
+		if ok && !evalEmailFilterWithThreads(em, m, thKW) {
 			return false
 		}
 	}
 	return true
 }
 
-func evalAnyConds(em emailSummary, arr []any) bool {
+func evalAnyConds(em emailSummary, arr []any, thKW map[string]*threadKWStats) bool {
 	for i := range arr {
 		m, ok := arr[i].(map[string]any)
-		if ok && evalEmailFilter(em, m) {
+		if ok && evalEmailFilterWithThreads(em, m, thKW) {
 			return true
 		}
 	}
 	return false
 }
 
-func evalFilterFields(em emailSummary, flt map[string]any) bool {
-	if !matchFilterFoldersAndFlags(em, flt) || !matchFilterDatesAndSize(em, flt) {
+func evalFilterFields(em emailSummary, flt map[string]any, thKW map[string]*threadKWStats) bool {
+	if !matchFilterFoldersAndFlags(em, flt, thKW) || !matchFilterDatesAndSize(em, flt) {
 		return false
 	}
 	return matchFilterTextFields(em, flt)
 }
 
-func matchFilterFoldersAndFlags(em emailSummary, flt map[string]any) bool {
+func matchFilterFoldersAndFlags(em emailSummary, flt map[string]any, thKW map[string]*threadKWStats) bool {
 	mbID := MailboxID(em.folderID)
 	if want := asString(flt["inMailbox"]); want != "" && mbID != want {
 		return false
@@ -162,7 +229,28 @@ func matchFilterFoldersAndFlags(em emailSummary, flt map[string]any) bool {
 	if slices.Contains(stringSlice(flt["inMailboxOtherThan"]), mbID) {
 		return false
 	}
+	if !matchThreadKeywords(em.threadID, flt, thKW) {
+		return false
+	}
 	return matchFilterKeywordsAndAtt(em, flt)
+}
+
+func matchThreadKeywords(thID string, flt map[string]any, thKW map[string]*threadKWStats) bool {
+	stats := thKW[thID]
+	if kw := asString(flt["allInThreadHaveKeyword"]); kw != "" && !allThreadHave(stats, kw) {
+		return false
+	}
+	if kw := asString(flt["someInThreadHaveKeyword"]); kw != "" && (stats == nil || stats.kwHits[kw] == 0) {
+		return false
+	}
+	if kw := asString(flt["noneInThreadHaveKeyword"]); kw != "" && stats != nil && stats.kwHits[kw] > 0 {
+		return false
+	}
+	return true
+}
+
+func allThreadHave(stats *threadKWStats, kw string) bool {
+	return stats != nil && stats.count > 0 && stats.kwHits[kw] == stats.count
 }
 
 func matchFilterKeywordsAndAtt(em emailSummary, flt map[string]any) bool {
@@ -204,9 +292,7 @@ func matchTimeBound(received time.Time, raw any, wantAfter bool) bool {
 }
 
 func matchFilterTextFields(em emailSummary, flt map[string]any) bool {
-	if !matchAddrFilter(em.parsed.from, flt["from"]) ||
-		!matchAddrFilter(em.parsed.to, flt["to"]) ||
-		!matchAddrFilter(em.parsed.cc, flt["cc"]) {
+	if !matchAllEmailAddrFilters(em.parsed, flt) || !matchHeaderFilter(em.parsed, flt["header"]) {
 		return false
 	}
 	if s := asString(flt["subject"]); s != "" && !strings.Contains(strings.ToLower(em.parsed.subject), strings.ToLower(s)) {
@@ -221,6 +307,37 @@ func matchFilterTextFields(em emailSummary, flt map[string]any) bool {
 	return true
 }
 
+func matchAllEmailAddrFilters(pm parsedMessage, flt map[string]any) bool {
+	return matchAddrFilter(pm.from, flt["from"]) &&
+		matchAddrFilter(pm.to, flt["to"]) &&
+		matchAddrFilter(pm.cc, flt["cc"]) &&
+		matchAddrFilter(pm.bcc, flt["bcc"])
+}
+
+func matchHeaderFilter(pm parsedMessage, raw any) bool {
+	if raw == nil {
+		return true
+	}
+	arr := stringSlice(raw)
+	if len(arr) == 0 {
+		return true
+	}
+	vals := pm.headers[textproto.CanonicalMIMEHeaderKey(arr[0])]
+	if len(vals) == 0 {
+		return false
+	}
+	if len(arr) == 1 || arr[1] == "" {
+		return true
+	}
+	needle := strings.ToLower(arr[1])
+	for i := range vals {
+		if strings.Contains(strings.ToLower(vals[i]), needle) {
+			return true
+		}
+	}
+	return false
+}
+
 func matchEmailBodyText(em emailSummary, needle string) bool {
 	low := strings.ToLower(needle)
 	if strings.Contains(strings.ToLower(em.parsed.preview), low) {
@@ -231,13 +348,27 @@ func matchEmailBodyText(em emailSummary, needle string) bool {
 			return true
 		}
 	}
+	return matchHTMLParts(em.parsed.htmlParts, low)
+}
+
+func matchHTMLParts(parts []parsedPart, lowNeedle string) bool {
+	for i := range parts {
+		raw := parts[i].textContent
+		if strings.Contains(strings.ToLower(raw), lowNeedle) {
+			return true
+		}
+		plain := strings.Join(strings.Fields(htmlTagStripRE.ReplaceAllString(raw, " ")), " ")
+		if strings.Contains(strings.ToLower(plain), lowNeedle) {
+			return true
+		}
+	}
 	return false
 }
 
-func loadCandidateEmailSummaries(st *objectstore.Store, rawFlt any) ([]emailSummary, error) {
+func loadCandidateEmailSummaries(st *objectstore.Store, c caller, reqAcct string, rawFlt any) ([]emailSummary, error) {
 	sq, ok := buildJMAPSearchQuery(rawFlt)
 	if !ok {
-		return loadAllEmailSummaries(st)
+		return loadVisibleEmailSummaries(st, c, reqAcct)
 	}
 	res, err := st.SearchMessages(context.Background(), sq)
 	if err != nil {
@@ -245,6 +376,9 @@ func loadCandidateEmailSummaries(st *objectstore.Store, rawFlt any) ([]emailSumm
 	}
 	out := make([]emailSummary, 0, len(res.Hits))
 	for _, h := range res.Hits {
+		if c.email != "" && !requireFolderRight(st, c, reqAcct, h.FolderID, mapi.FrightsReadAny) {
+			continue
+		}
 		em, found, lerr := loadOneEmailSummary(st, h.FolderID, h.Message.UID)
 		if lerr != nil {
 			return nil, lerr
@@ -344,6 +478,7 @@ func applyJMAPDatesAndText(flt map[string]any, sq *objectstore.SearchQuery, hasC
 		{"from", &sq.From},
 		{"to", &sq.ToOnly},
 		{"cc", &sq.Cc},
+		{"bcc", &sq.Bcc},
 		{"subject", &sq.Subject},
 		{"body", &sq.Body},
 		{"text", &sq.General},
@@ -411,39 +546,109 @@ func matchAnyEmailText(em emailSummary, needle string) bool {
 			return true
 		}
 	}
+	if matchHTMLParts(em.parsed.htmlParts, low) {
+		return true
+	}
 	return emailAddressesContain(em.parsed.from, needle) || emailAddressesContain(em.parsed.to, needle)
 }
 
-func sortEmails(list []emailSummary, rawSort any) {
-	prop, asc := "receivedAt", false
-	if arr, ok := rawSort.([]any); ok && len(arr) > 0 {
-		if first, ok2 := arr[0].(map[string]any); ok2 {
-			if p := asString(first["property"]); p != "" {
-				prop = p
-			}
-			if a, ok3 := first["isAscending"].(bool); ok3 {
-				asc = a
-			}
-		}
+type emailSortSpec struct {
+	prop string
+	kw   string
+	asc  bool
+}
+
+func parseEmailSorts(rawSort any) []emailSortSpec {
+	arr, ok := rawSort.([]any)
+	if !ok || len(arr) == 0 {
+		return []emailSortSpec{{prop: "receivedAt", asc: false}}
 	}
-	sort.Slice(list, func(i, j int) bool {
-		less := compareEmailProp(list[i], list[j], prop)
-		if asc {
-			return less
+	out := make([]emailSortSpec, 0, len(arr))
+	for i := range arr {
+		m, ok2 := arr[i].(map[string]any)
+		if !ok2 {
+			continue
 		}
-		return !less
+		p := asString(m["property"])
+		if p == "" {
+			p = "receivedAt"
+		}
+		asc := true
+		if a, ok3 := m["isAscending"].(bool); ok3 {
+			asc = a
+		}
+		out = append(out, emailSortSpec{prop: p, kw: asString(m["keyword"]), asc: asc})
+	}
+	if len(out) == 0 {
+		return []emailSortSpec{{prop: "receivedAt", asc: false}}
+	}
+	return out
+}
+
+func sortEmails(list []emailSummary, rawSort any) {
+	specs := parseEmailSorts(rawSort)
+	sort.SliceStable(list, func(i, j int) bool {
+		for k := range specs {
+			d := compareEmailProp3Way(list[i], list[j], specs[k])
+			if d == 0 {
+				continue
+			}
+			if specs[k].asc {
+				return d < 0
+			}
+			return d > 0
+		}
+		return list[i].id < list[j].id
 	})
 }
 
-func compareEmailProp(a, b emailSummary, prop string) bool {
-	switch prop {
+func compareEmailProp3Way(a, b emailSummary, spec emailSortSpec) int {
+	switch spec.prop {
 	case "size":
-		return a.size < b.size
+		return cmpInt64(a.size, b.size)
 	case "subject":
-		return a.parsed.subject < b.parsed.subject
+		return strings.Compare(strings.ToLower(a.parsed.subject), strings.ToLower(b.parsed.subject))
+	case "from":
+		return strings.Compare(firstAddrSortKey(a.parsed.from), firstAddrSortKey(b.parsed.from))
+	case "to":
+		return strings.Compare(firstAddrSortKey(a.parsed.to), firstAddrSortKey(b.parsed.to))
+	case "sentAt":
+		return strings.Compare(a.parsed.sentAt, b.parsed.sentAt)
+	case "hasKeyword":
+		return cmpBool(a.keywords[spec.kw], b.keywords[spec.kw])
 	default:
-		return a.received.Before(b.received)
+		return a.received.Compare(b.received)
 	}
+}
+
+func cmpInt64(a, b int64) int {
+	if a < b {
+		return -1
+	}
+	if a > b {
+		return 1
+	}
+	return 0
+}
+
+func cmpBool(a, b bool) int {
+	if a == b {
+		return 0
+	}
+	if !a && b {
+		return -1
+	}
+	return 1
+}
+
+func firstAddrSortKey(addrs []emailAddress) string {
+	if len(addrs) == 0 {
+		return ""
+	}
+	if addrs[0].Name != nil && *addrs[0].Name != "" {
+		return strings.ToLower(*addrs[0].Name) + " " + strings.ToLower(addrs[0].Email)
+	}
+	return strings.ToLower(addrs[0].Email)
 }
 
 func extractSnippetTerm(rawFlt any) string {

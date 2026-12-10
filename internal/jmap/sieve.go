@@ -21,7 +21,8 @@ func handleSieveScriptGet(ctx *methodCtx, args map[string]any) (string, any, *Se
 	if serr := requireSievePriv(ctx); serr != nil {
 		return "", nil, serr
 	}
-	st, serr := ctx.srv.openStoreForAccount(ctx.caller, asString(args["accountId"]))
+	reqAcct := asString(args["accountId"])
+	st, serr := ctx.srv.openStoreForAccount(ctx.caller, reqAcct)
 	if serr != nil {
 		return "", nil, serr
 	}
@@ -34,7 +35,7 @@ func handleSieveScriptGet(ctx *methodCtx, args map[string]any) (string, any, *Se
 	reqIDs := stringSlice(args["ids"])
 	list, nf := filterSieveScripts(st, all, reqIDs)
 	return "SieveScript/get", map[string]any{
-		"accountId": ctx.caller.accountID,
+		"accountId": resolvedAccountID(ctx.caller, reqAcct),
 		"state":     stateToken(st, "SieveScript"),
 		"list":      list,
 		"notFound":  nonNilStrings(nf),
@@ -93,7 +94,8 @@ func handleSieveScriptQuery(ctx *methodCtx, args map[string]any) (string, any, *
 	if serr := requireSievePriv(ctx); serr != nil {
 		return "", nil, serr
 	}
-	st, serr := ctx.srv.openStoreForAccount(ctx.caller, asString(args["accountId"]))
+	reqAcct := asString(args["accountId"])
+	st, serr := ctx.srv.openStoreForAccount(ctx.caller, reqAcct)
 	if serr != nil {
 		return "", nil, serr
 	}
@@ -110,7 +112,7 @@ func handleSieveScriptQuery(ctx *methodCtx, args map[string]any) (string, any, *
 	pos := max(asInt(args["position"], 0), 0)
 	limit := asInt(args["limit"], len(ids))
 	return "SieveScript/query", map[string]any{
-		"accountId":           ctx.caller.accountID,
+		"accountId":           resolvedAccountID(ctx.caller, reqAcct),
 		"queryState":          stateToken(st, "SieveScript"),
 		"canCalculateChanges": true,
 		"position":            pos,
@@ -123,7 +125,8 @@ func handleSieveScriptValidate(ctx *methodCtx, args map[string]any) (string, any
 	if serr := requireSievePriv(ctx); serr != nil {
 		return "", nil, serr
 	}
-	st, serr := ctx.srv.openStoreForAccount(ctx.caller, asString(args["accountId"]))
+	reqAcct := asString(args["accountId"])
+	st, serr := ctx.srv.openStoreForAccount(ctx.caller, reqAcct)
 	if serr != nil {
 		return "", nil, serr
 	}
@@ -136,12 +139,12 @@ func handleSieveScriptValidate(ctx *methodCtx, args map[string]any) (string, any
 	_, perr := sieve.Parse(string(raw))
 	if perr != nil {
 		return "SieveScript/validate", map[string]any{
-			"accountId": ctx.caller.accountID,
+			"accountId": resolvedAccountID(ctx.caller, reqAcct),
 			"error":     map[string]any{"type": "invalidSieve", "description": perr.Error()},
 		}, nil
 	}
 	return "SieveScript/validate", map[string]any{
-		"accountId": ctx.caller.accountID,
+		"accountId": resolvedAccountID(ctx.caller, reqAcct),
 		"error":     nil,
 	}, nil
 }
@@ -150,7 +153,11 @@ func handleSieveScriptSet(ctx *methodCtx, args map[string]any) (string, any, *Se
 	if serr := requireSievePriv(ctx); serr != nil {
 		return "", nil, serr
 	}
-	st, serr := ctx.srv.openStoreForAccount(ctx.caller, asString(args["accountId"]))
+	reqAcct := asString(args["accountId"])
+	if serr := requireWritableAccount(ctx.caller, reqAcct); serr != nil {
+		return "", nil, serr
+	}
+	st, serr := ctx.srv.openStoreForAccount(ctx.caller, reqAcct)
 	if serr != nil {
 		return "", nil, serr
 	}
@@ -170,7 +177,7 @@ func handleSieveScriptSet(ctx *methodCtx, args map[string]any) (string, any, *Se
 	destroyed := destroySieveScripts(ctx, st, args, notDestroyed)
 
 	return "SieveScript/set", map[string]any{
-		"accountId":    ctx.caller.accountID,
+		"accountId":    resolvedAccountID(ctx.caller, reqAcct),
 		"oldState":     oldState,
 		"newState":     stateToken(st, "SieveScript"),
 		"created":      created,
@@ -286,8 +293,8 @@ func applySieveActivation(ctx *methodCtx, st *objectstore.Store, args map[string
 	}
 	if act := asString(args["onSuccessActivateScript"]); act != "" {
 		resolved := act
-		if strings.HasPrefix(act, "#") {
-			resolved = ctx.created[strings.TrimPrefix(act, "#")]
+		if stripped, ok := strings.CutPrefix(act, "#"); ok {
+			resolved = ctx.created[stripped]
 		}
 		if sc, ok := lookupSieveByIDOrName(st, resolved); ok {
 			if err := st.SetActiveSieveScript(sc.Name); err != nil {

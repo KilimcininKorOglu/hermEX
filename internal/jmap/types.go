@@ -12,6 +12,13 @@ const (
 	CapVacationResponse = "urn:ietf:params:jmap:vacationresponse"
 	CapSieve            = "urn:ietf:params:jmap:sieve"
 	CapQuota            = "urn:ietf:params:jmap:quota"
+	CapWebSocket        = "urn:ietf:params:jmap:websocket"
+	CapMDN              = "urn:ietf:params:jmap:mdn"
+	CapBlob             = "urn:ietf:params:jmap:blob"
+	CapContacts         = "urn:ietf:params:jmap:contacts"
+	CapCalendars        = "urn:ietf:params:jmap:calendars"
+	CapPrincipals       = "urn:ietf:params:jmap:principals"
+	CapPrincipalsOwner  = "urn:ietf:params:jmap:principals:owner"
 )
 
 // Request represents an RFC 8620 §3.3 JMAP method request envelope.

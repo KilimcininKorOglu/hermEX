@@ -3,6 +3,7 @@ package jmap
 import (
 	"net/http"
 
+	"hermex/internal/directory"
 	"hermex/internal/sieve"
 )
 
@@ -44,33 +45,7 @@ func (s *Server) buildSession(c caller) Session {
 			"i;octet",
 		},
 	}
-	acctCaps := map[string]any{
-		CapCore: map[string]any{},
-		CapMail: map[string]any{
-			"maxMailboxesPerEmail":       nil,
-			"maxMailboxDepth":            nil,
-			"maxSizeMailboxName":         255,
-			"maxSizeAttachmentsPerEmail": jcfg.MaxUploadBytes,
-			"emailQuerySortOptions":      []string{"receivedAt", "size", "from", "to", "subject"},
-			"mayCreateTopLevelMailbox":   true,
-		},
-		CapSubmission: map[string]any{
-			"maxDelayedSend":       0,
-			"submissionExtensions": map[string][]string{},
-		},
-		CapVacationResponse: map[string]any{},
-		CapQuota:            map[string]any{},
-	}
-	if c.privs.Sieve {
-		acctCaps[CapSieve] = map[string]any{
-			"implementation":     "hermEX Sieve",
-			"maxSizeScript":      scfg.MaxScriptBytes,
-			"maxNumberScripts":   scfg.MaxScripts,
-			"maxNumberActions":   scfg.MaxActions,
-			"maxNumberRedirects": scfg.MaxRedirects,
-			"sieveExtensions":    sieve.Capabilities,
-		}
-	}
+	acctCaps := buildPrimaryAccountCaps(c, jcfg, scfg)
 	accounts := map[string]Account{
 		c.accountID: {
 			Name:                c.email,
@@ -87,16 +62,40 @@ func (s *Server) buildSession(c caller) Session {
 			AccountCapabilities: archiveAccountCapabilities(acctCaps),
 		}
 	}
-	return Session{
-		Capabilities: map[string]any{
-			CapCore:             coreCap,
-			CapMail:             map[string]any{},
-			CapSubmission:       map[string]any{},
-			CapVacationResponse: map[string]any{},
-			CapSieve:            map[string]any{},
-			CapQuota:            map[string]any{},
+	for id, sh := range c.shared {
+		accounts[id] = Account{
+			Name:                sh.name,
+			IsPersonal:          sh.isPersonal,
+			IsReadOnly:          sh.isReadOnly,
+			AccountCapabilities: sharedAccountCapabilities(sh, acctCaps),
+		}
+	}
+	serverCaps := map[string]any{
+		CapCore:             coreCap,
+		CapMail:             map[string]any{},
+		CapSubmission:       map[string]any{},
+		CapVacationResponse: map[string]any{},
+		CapSieve:            map[string]any{},
+		CapQuota:            map[string]any{},
+		CapMDN:              map[string]any{},
+		CapBlob: map[string]any{
+			"maxSizeBlobSet":            jcfg.MaxSizeBlobSet,
+			"maxDataSources":            16,
+			"supportedTypeNames":        []string{"Email", "ContactCard", "CalendarEvent"},
+			"supportedDigestAlgorithms": []string{"sha", "sha-256"},
 		},
-		Accounts: accounts,
+		CapContacts:  map[string]any{},
+		CapCalendars: map[string]any{},
+	}
+	if jcfg.WebSocketEnabled {
+		serverCaps[CapWebSocket] = map[string]any{
+			"url":          "/jmap/ws",
+			"supportsPush": jcfg.PushEnabled,
+		}
+	}
+	return Session{
+		Capabilities: serverCaps,
+		Accounts:     accounts,
 		PrimaryAccounts: map[string]string{
 			CapCore:             c.accountID,
 			CapMail:             c.accountID,
@@ -104,6 +103,10 @@ func (s *Server) buildSession(c caller) Session {
 			CapVacationResponse: c.accountID,
 			CapSieve:            c.accountID,
 			CapQuota:            c.accountID,
+			CapMDN:              c.accountID,
+			CapBlob:             c.accountID,
+			CapContacts:         c.accountID,
+			CapCalendars:        c.accountID,
 		},
 		Username:       c.email,
 		APIURL:         "/jmap/api",
@@ -112,4 +115,52 @@ func (s *Server) buildSession(c caller) Session {
 		EventSourceURL: "/jmap/eventsource?types={types}&closeafter={closeafter}&ping={ping}",
 		State:          s.sessionStateFor(c),
 	}
+}
+
+func buildPrimaryAccountCaps(c caller, jcfg directory.JMAPSettings, scfg directory.SieveSettings) map[string]any {
+	acctCaps := map[string]any{
+		CapCore: map[string]any{},
+		CapMail: map[string]any{
+			"maxMailboxesPerEmail":       nil,
+			"maxMailboxDepth":            nil,
+			"maxSizeMailboxName":         255,
+			"maxSizeAttachmentsPerEmail": jcfg.MaxUploadBytes,
+			"emailQuerySortOptions":      []string{"receivedAt", "sentAt", "size", "from", "to", "subject", "hasKeyword"},
+			"mayCreateTopLevelMailbox":   true,
+		},
+		CapSubmission: map[string]any{
+			"maxDelayedSend":       0,
+			"submissionExtensions": map[string][]string{},
+		},
+		CapVacationResponse: map[string]any{},
+		CapQuota:            map[string]any{},
+		CapMDN:              map[string]any{},
+		CapBlob: map[string]any{
+			"maxSizeBlobSet":            jcfg.MaxSizeBlobSet,
+			"maxDataSources":            16,
+			"supportedTypeNames":        []string{"Email", "ContactCard", "CalendarEvent"},
+			"supportedDigestAlgorithms": []string{"sha", "sha-256"},
+		},
+		CapContacts: map[string]any{
+			"maxAddressBooksPerCard": nil,
+			"mayCreateAddressBook":   true,
+		},
+		CapCalendars: map[string]any{
+			"maxCalendarsPerEvent":    1,
+			"mayCreateCalendar":       true,
+			"maxParticipantsPerEvent": 200,
+			"maxSizeEventDescription": 65536,
+		},
+	}
+	if c.privs.Sieve {
+		acctCaps[CapSieve] = map[string]any{
+			"implementation":     "hermEX Sieve",
+			"maxSizeScript":      scfg.MaxScriptBytes,
+			"maxNumberScripts":   scfg.MaxScripts,
+			"maxNumberActions":   scfg.MaxActions,
+			"maxNumberRedirects": scfg.MaxRedirects,
+			"sieveExtensions":    sieve.Capabilities,
+		}
+	}
+	return acctCaps
 }

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"hermex/internal/objectstore"
+	"hermex/internal/oxcical"
+	"hermex/internal/oxvcard"
 )
 
 const blobTTL = 24 * time.Hour
@@ -125,54 +127,116 @@ func sanitizeFilename(name string) string {
 }
 
 func loadBlobContent(st *objectstore.Store, blobID string) ([]byte, string, error) {
-	if strings.HasPrefix(blobID, "e:") {
-		fid, uid, ok := parseFolderUIDBlob(blobID)
-		if !ok {
-			return nil, "", objectstore.ErrNotFound
-		}
-		raw, err := st.GetMessageRaw(fid, uid)
-		return raw, "message/rfc822", err
-	}
-	if strings.HasPrefix(blobID, "p:") {
+	switch {
+	case strings.HasPrefix(blobID, "e:"):
+		return loadEmailBlobContent(st, blobID)
+	case strings.HasPrefix(blobID, "p:"):
 		return loadPartBlobContent(st, blobID)
+	case strings.HasPrefix(blobID, "vc:"):
+		return loadVCardBlobContent(st, blobID)
+	case strings.HasPrefix(blobID, "ic:"):
+		return loadICalBlobContent(st, blobID)
+	default:
+		rec, err := st.GetJMAPBlob(blobID, time.Now().Unix())
+		if err != nil {
+			return nil, "", err
+		}
+		return rec.Data, rec.MediaType, nil
 	}
-	rec, err := st.GetJMAPBlob(blobID, time.Now().Unix())
+}
+
+func loadEmailBlobContent(st *objectstore.Store, blobID string) ([]byte, string, error) {
+	fid, uid, ok := parseFolderUIDBlob(blobID)
+	if !ok {
+		return nil, "", objectstore.ErrNotFound
+	}
+	raw, err := st.GetMessageRaw(fid, uid)
+	return raw, "message/rfc822", err
+}
+
+func loadVCardBlobContent(st *objectstore.Store, blobID string) ([]byte, string, error) {
+	_, msgID, ok := parseCollectionObjID("vc", strings.Replace(blobID, ":", "_", 2))
+	if !ok {
+		return nil, "", objectstore.ErrNotFound
+	}
+	msg, err := st.OpenMessage(msgID)
 	if err != nil {
 		return nil, "", err
 	}
-	return rec.Data, rec.MediaType, nil
+	raw, err := oxvcard.Export(msg, oxvcard.Options{Resolver: st.GetNamedPropIDs})
+	return raw, "text/vcard; charset=utf-8", err
+}
+
+func loadICalBlobContent(st *objectstore.Store, blobID string) ([]byte, string, error) {
+	_, msgID, ok := parseCollectionObjID("ic", strings.Replace(blobID, ":", "_", 2))
+	if !ok {
+		return nil, "", objectstore.ErrNotFound
+	}
+	msg, err := st.OpenMessage(msgID)
+	if err != nil {
+		return nil, "", err
+	}
+	raw, err := oxcical.Export(msg, oxcical.Options{Resolver: st.GetNamedPropIDs})
+	return raw, "text/calendar; charset=utf-8", err
 }
 
 func handleBlobCopy(ctx *methodCtx, args map[string]any) (string, any, *SetError) {
-	fromAcct := asString(args["fromAccountId"])
-	toAcct := asString(args["accountId"])
-	if fromAcct != ctx.caller.accountID || toAcct != ctx.caller.accountID {
-		return "", nil, &SetError{Type: "accountNotFound", Description: "cross-account copy not permitted"}
+	rawFrom := asString(args["fromAccountId"])
+	rawTo := asString(args["accountId"])
+	if _, ok := storePathForAccount(ctx.caller, rawFrom); !ok {
+		return "", nil, &SetError{Type: "accountNotFound", Description: "unknown fromAccountId"}
 	}
-	st, serr := ctx.srv.openStoreForAccount(ctx.caller, toAcct)
+	if _, ok := storePathForAccount(ctx.caller, rawTo); !ok {
+		return "", nil, &SetError{Type: "accountNotFound", Description: "unknown accountId"}
+	}
+	fromAcct := resolvedAccountID(ctx.caller, rawFrom)
+	toAcct := resolvedAccountID(ctx.caller, rawTo)
+	if serr := requireWritableAccount(ctx.caller, toAcct); serr != nil {
+		return "", nil, serr
+	}
+	srcSt, serr := ctx.srv.openStoreForAccount(ctx.caller, fromAcct)
 	if serr != nil {
 		return "", nil, serr
 	}
-	defer closeStoreLogged(ctx.srv, st)
+	defer closeStoreLogged(ctx.srv, srcSt)
 
-	ids := stringSlice(args["blobIds"])
-	copied := map[string]string{}
-	notCopied := map[string]SetError{}
-	exp := time.Now().Add(blobTTL).Unix()
-	for i := range ids {
-		newID := newBlobID()
-		if _, err := st.CopyJMAPBlob(ids[i], newID, exp); err != nil {
-			notCopied[ids[i]] = SetError{Type: "blobNotFound"}
-			continue
+	dstSt := srcSt
+	if toAcct != fromAcct {
+		var derr *SetError
+		dstSt, derr = ctx.srv.openStoreForAccount(ctx.caller, toAcct)
+		if derr != nil {
+			return "", nil, derr
 		}
-		copied[ids[i]] = newID
+		defer closeStoreLogged(ctx.srv, dstSt)
 	}
+	ids := stringSlice(args["blobIds"])
+	copied, notCopied := copyBlobIDs(srcSt, dstSt, ids)
 	return "Blob/copy", map[string]any{
 		"fromAccountId": fromAcct,
 		"accountId":     toAcct,
 		"copied":        copied,
 		"notCopied":     notCopied,
 	}, nil
+}
+
+func copyBlobIDs(srcSt, dstSt *objectstore.Store, ids []string) (map[string]string, map[string]SetError) {
+	copied := map[string]string{}
+	notCopied := map[string]SetError{}
+	exp := time.Now().Add(blobTTL).Unix()
+	for i := range ids {
+		newID := newBlobID()
+		data, ctype, err := loadBlobContent(srcSt, ids[i])
+		if err != nil {
+			notCopied[ids[i]] = SetError{Type: "blobNotFound"}
+			continue
+		}
+		if _, err := dstSt.SaveJMAPBlob(newID, ctype, data, exp); err != nil {
+			notCopied[ids[i]] = SetError{Type: "serverFail"}
+			continue
+		}
+		copied[ids[i]] = newID
+	}
+	return copied, notCopied
 }
 
 func formatInt(n int64) string { return strconv.FormatInt(n, 10) }

@@ -275,3 +275,37 @@ func verifySlackDiscordAndEmailPayloads(t *testing.T) {
 		t.Fatalf("email dispatch failed: to=%q subj=%q err=%v", sentTo, sentSubj, err)
 	}
 }
+
+func TestHTTPMiddlewarePreservesHijacker(t *testing.T) {
+	ts := httptest.NewServer(HTTPMiddleware("jmap", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conn, rw, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		defer func() {
+			if cErr := conn.Close(); cErr != nil {
+				t.Logf("close conn: %v", cErr)
+			}
+		}()
+		if _, wErr := rw.WriteString("HTTP/1.1 101 Switching Protocols\r\n\r\n"); wErr == nil {
+			if fErr := rw.Flush(); fErr != nil {
+				t.Logf("flush: %v", fErr)
+			}
+		}
+	})))
+	defer ts.Close()
+
+	resp, err := http.Get(ts.URL + "/jmap/ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if cErr := resp.Body.Close(); cErr != nil {
+			t.Logf("close body: %v", cErr)
+		}
+	}()
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("status = %d, want 101", resp.StatusCode)
+	}
+}

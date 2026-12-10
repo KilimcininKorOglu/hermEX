@@ -99,6 +99,9 @@ func (s *Store) deleteMessageRow(messageID int64, emitEvent bool) (err error) {
 	if err := countMessageDeletion(tx, messageID); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(`DELETE FROM jmap_email_keywords WHERE message_id=?`, messageID); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`DELETE FROM messages WHERE message_id=?`, messageID); err != nil {
 		return err
 	}

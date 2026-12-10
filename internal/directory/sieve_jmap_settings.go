@@ -21,13 +21,17 @@ const (
 	DefaultSieveMaxActions     = 32
 	DefaultSieveMaxRedirects   = 4
 
-	DefaultJMAPMaxRequestBytes     = int64(10 << 20)
-	DefaultJMAPMaxUploadBytes      = int64(50 << 20)
-	DefaultJMAPMaxConcurrentReq    = 4
-	DefaultJMAPMaxCallsInRequest   = 16
-	DefaultJMAPMaxObjectsInGet     = 500
-	DefaultJMAPMaxObjectsInSet     = 500
-	DefaultJMAPPushRetentionMillis = int64(24 * 60 * 60 * 1000)
+	DefaultJMAPMaxRequestBytes      = int64(10 << 20)
+	DefaultJMAPMaxUploadBytes       = int64(50 << 20)
+	DefaultJMAPMaxConcurrentReq     = 4
+	DefaultJMAPMaxCallsInRequest    = 16
+	DefaultJMAPMaxObjectsInGet      = 500
+	DefaultJMAPMaxObjectsInSet      = 500
+	DefaultJMAPPushRetentionMillis  = int64(24 * 60 * 60 * 1000)
+	DefaultJMAPPushEnabled          = true
+	DefaultJMAPWebSocketEnabled     = true
+	DefaultJMAPMaxSizeBlobSet       = int64(50 << 20)
+	DefaultJMAPMaxPushSubscriptions = 16
 )
 
 // SieveSettings holds operator-configurable ManageSieve/Sieve quotas and the
@@ -49,6 +53,10 @@ type JMAPSettings struct {
 	MaxCallsInRequest     int
 	MaxObjectsInGet       int
 	MaxObjectsInSet       int
+	PushEnabled           bool
+	WebSocketEnabled      bool
+	MaxSizeBlobSet        int64
+	MaxPushSubscriptions  int
 }
 
 // JMAPPushSubscription stores one RFC 8620 §7.2 webhook subscription per account.
@@ -155,13 +163,16 @@ func (d *SQLDirectory) EffectiveSieveRuleMode(domain string) (string, error) {
 // GetJMAPSettings reads the stored global JMAP limits row (id = 1).
 func (d *SQLDirectory) GetJMAPSettings() (JMAPSettings, bool, error) {
 	var s JMAPSettings
+	var pushInt, wsInt int
 	err := d.db.QueryRow(
 		`SELECT max_request_bytes, max_upload_bytes, max_concurrent_requests,
-		        max_calls_in_request, max_objects_in_get, max_objects_in_set
+		        max_calls_in_request, max_objects_in_get, max_objects_in_set,
+		        push_enabled, websocket_enabled, max_size_blob_set, max_push_subscriptions
 		   FROM jmap_settings WHERE id = 1`,
 	).Scan(
 		&s.MaxRequestBytes, &s.MaxUploadBytes, &s.MaxConcurrentRequests,
 		&s.MaxCallsInRequest, &s.MaxObjectsInGet, &s.MaxObjectsInSet,
+		&pushInt, &wsInt, &s.MaxSizeBlobSet, &s.MaxPushSubscriptions,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return JMAPSettings{}, false, nil
@@ -169,6 +180,8 @@ func (d *SQLDirectory) GetJMAPSettings() (JMAPSettings, bool, error) {
 	if err != nil {
 		return JMAPSettings{}, false, err
 	}
+	s.PushEnabled = pushInt != 0
+	s.WebSocketEnabled = wsInt != 0
 	return s, true, nil
 }
 
@@ -178,14 +191,16 @@ func (d *SQLDirectory) SetJMAPSettings(s JMAPSettings) error {
 		s.MaxRequestBytes, s.MaxUploadBytes,
 		int64(s.MaxConcurrentRequests), int64(s.MaxCallsInRequest),
 		int64(s.MaxObjectsInGet), int64(s.MaxObjectsInSet),
+		s.MaxSizeBlobSet, int64(s.MaxPushSubscriptions),
 	); err != nil {
 		return err
 	}
 	_, err := d.db.Exec(
 		`INSERT INTO jmap_settings
 		   (id, max_request_bytes, max_upload_bytes, max_concurrent_requests,
-		    max_calls_in_request, max_objects_in_get, max_objects_in_set, updated_at)
-		 VALUES (1, ?, ?, ?, ?, ?, ?, ?)
+		    max_calls_in_request, max_objects_in_get, max_objects_in_set,
+		    push_enabled, websocket_enabled, max_size_blob_set, max_push_subscriptions, updated_at)
+		 VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON DUPLICATE KEY UPDATE
 		   max_request_bytes = VALUES(max_request_bytes),
 		   max_upload_bytes = VALUES(max_upload_bytes),
@@ -193,9 +208,15 @@ func (d *SQLDirectory) SetJMAPSettings(s JMAPSettings) error {
 		   max_calls_in_request = VALUES(max_calls_in_request),
 		   max_objects_in_get = VALUES(max_objects_in_get),
 		   max_objects_in_set = VALUES(max_objects_in_set),
+		   push_enabled = VALUES(push_enabled),
+		   websocket_enabled = VALUES(websocket_enabled),
+		   max_size_blob_set = VALUES(max_size_blob_set),
+		   max_push_subscriptions = VALUES(max_push_subscriptions),
 		   updated_at = VALUES(updated_at)`,
 		s.MaxRequestBytes, s.MaxUploadBytes, s.MaxConcurrentRequests,
-		s.MaxCallsInRequest, s.MaxObjectsInGet, s.MaxObjectsInSet, time.Now().UnixMilli(),
+		s.MaxCallsInRequest, s.MaxObjectsInGet, s.MaxObjectsInSet,
+		boolToInt(s.PushEnabled), boolToInt(s.WebSocketEnabled),
+		s.MaxSizeBlobSet, s.MaxPushSubscriptions, time.Now().UnixMilli(),
 	)
 	return err
 }
@@ -360,4 +381,62 @@ func (d *SQLDirectory) DeleteJMAPPushSubscription(username, id string) (bool, er
 	}
 	n, err := res.RowsAffected()
 	return n > 0, err
+}
+
+// ListActiveJMAPPushSubscriptions returns all verified, unexpired subscriptions.
+func (d *SQLDirectory) ListActiveJMAPPushSubscriptions(nowUnix int64) (out []JMAPPushSubscription, err error) {
+	rows, err := d.db.Query(
+		`SELECT id, username, device_client_id, url, keys_p256dh, keys_auth,
+		        verification_code, verified, expires_at, types_json, created_at
+		   FROM jmap_push_subscriptions
+		  WHERE verified = 1 AND (expires_at = 0 OR expires_at > ?)
+		  ORDER BY created_at, id`,
+		nowUnix,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer closeRows(rows, &err)
+	return collectPushSubscriptions(rows)
+}
+
+// ListActiveJMAPPushSubscriptionsByHomeserver returns verified, unexpired
+// subscriptions whose owning user resides on nodeID (or all if nodeID == 0).
+func (d *SQLDirectory) ListActiveJMAPPushSubscriptionsByHomeserver(nodeID int, nowUnix int64) (out []JMAPPushSubscription, err error) {
+	rows, err := d.db.Query(
+		`SELECT s.id, s.username, s.device_client_id, s.url, s.keys_p256dh, s.keys_auth,
+		        s.verification_code, s.verified, s.expires_at, s.types_json, s.created_at
+		   FROM jmap_push_subscriptions s
+		   JOIN users u ON u.username = s.username
+		  WHERE s.verified = 1 AND (s.expires_at = 0 OR s.expires_at > ?)
+		    AND (u.homeserver = ? OR ? = 0)
+		  ORDER BY s.created_at, s.id`,
+		nowUnix, nodeID, nodeID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer closeRows(rows, &err)
+	return collectPushSubscriptions(rows)
+}
+
+func collectPushSubscriptions(rows *sql.Rows) ([]JMAPPushSubscription, error) {
+	var out []JMAPPushSubscription
+	for rows.Next() {
+		sub, scanErr := scanPushSubscription(rows)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		out = append(out, sub)
+	}
+	return out, rows.Err()
+}
+
+// DeleteExpiredJMAPPushSubscriptions removes expired JMAP push subscriptions.
+func (d *SQLDirectory) DeleteExpiredJMAPPushSubscriptions(nowUnix int64) (int64, error) {
+	res, err := d.db.Exec(`DELETE FROM jmap_push_subscriptions WHERE expires_at > 0 AND expires_at <= ?`, nowUnix)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }

@@ -1,9 +1,11 @@
 package serve
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -129,6 +131,23 @@ func (r *statusRecorder) WriteHeader(code int) {
 		r.wrote = true
 	}
 	r.ResponseWriter.WriteHeader(code)
+}
+
+// Unwrap returns the wrapped ResponseWriter so net/http.ResponseController
+// exposes optional interfaces such as Flusher and Hijacker.
+func (r *statusRecorder) Unwrap() http.ResponseWriter {
+	return r.ResponseWriter
+}
+
+// Hijack forwards connection hijacking for WebSocket upgrades and records 101
+// Switching Protocols when no explicit status header was written first.
+func (r *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	conn, rw, err := http.NewResponseController(r.ResponseWriter).Hijack()
+	if err == nil && !r.wrote {
+		r.status = http.StatusSwitchingProtocols
+		r.wrote = true
+	}
+	return conn, rw, err
 }
 
 // Flush forwards to the underlying writer when it supports flushing, so a wrapped

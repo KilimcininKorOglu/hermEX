@@ -39,9 +39,23 @@ func compressibleType(contentType string) bool {
 // A failure to send the held bytes or finish the gzip stream reaches the client
 // as a truncated body, so it is recorded as http.compress.fail; a nil logger
 // disables that record as it disables request logging.
+func isUpgradeRequest(r *http.Request) bool {
+	if strings.TrimSpace(r.Header.Get("Upgrade")) != "" {
+		return true
+	}
+	for _, conn := range r.Header.Values("Connection") {
+		for tok := range strings.SplitSeq(conn, ",") {
+			if strings.EqualFold(strings.TrimSpace(tok), "upgrade") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func compressMiddleware(h http.Handler, logger *logging.Logger, subsystem logging.Subsystem) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !acceptsGzip(r.Header.Get("Accept-Encoding")) {
+		if isUpgradeRequest(r) || !acceptsGzip(r.Header.Get("Accept-Encoding")) {
 			h.ServeHTTP(w, r)
 			return
 		}

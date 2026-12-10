@@ -23,8 +23,8 @@ func (s *Server) resolveArchiveForUser(user string) (directory.ArchiveInfo, bool
 }
 
 func archiveAccountCapabilities(base map[string]any) map[string]any {
-	out := make(map[string]any, 3)
-	for _, k := range []string{CapCore, CapMail, CapQuota} {
+	out := make(map[string]any, 4)
+	for _, k := range []string{CapCore, CapMail, CapQuota, CapBlob} {
 		if v, ok := base[k]; ok {
 			out[k] = v
 		}

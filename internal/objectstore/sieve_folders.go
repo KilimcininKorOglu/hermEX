@@ -33,6 +33,8 @@ func SpecialUseFolderID(attr string) (int64, bool) {
 		return int64(mapi.PrivateFIDJunk), true
 	case `\snoozed`:
 		return int64(mapi.PrivateFIDSnoozed), true
+	case `\archive`:
+		return int64(mapi.PrivateFIDArchive), true
 	default:
 		return 0, false
 	}
@@ -52,6 +54,8 @@ func FolderSpecialUse(folderID int64) string {
 		return `\Junk`
 	case int64(mapi.PrivateFIDSnoozed):
 		return `\Snoozed`
+	case int64(mapi.PrivateFIDArchive):
+		return `\Archive`
 	default:
 		return ""
 	}

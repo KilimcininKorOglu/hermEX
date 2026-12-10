@@ -102,6 +102,10 @@
 <label>{{t "limits.jmapMaxCalls"}} <input type="number" name="jmap_max_calls" value="{{.JMAPMaxCalls}}" min="1"></label>
 <label>{{t "limits.jmapMaxGet"}} <input type="number" name="jmap_max_get" value="{{.JMAPMaxObjectsGet}}" min="1"></label>
 <label>{{t "limits.jmapMaxSet"}} <input type="number" name="jmap_max_set" value="{{.JMAPMaxObjectsSet}}" min="1"></label>
+<label>{{t "limits.jmapMaxBlobSetMB"}} <input type="number" name="jmap_max_blob_set_mb" value="{{.JMAPMaxBlobSetMB}}" min="1"></label>
+<label>{{t "limits.jmapMaxPushSubs"}} <input type="number" name="jmap_max_push_subs" value="{{.JMAPMaxPushSubs}}" min="1"></label>
+<label class="check"><input type="checkbox" name="jmap_push_enabled" value="1"{{if .JMAPPushEnabled}} checked{{end}}> {{t "limits.jmapPushEnabled"}}</label>
+<label class="check"><input type="checkbox" name="jmap_websocket_enabled" value="1"{{if .JMAPWebSocketEnabled}} checked{{end}}> {{t "limits.jmapWebSocketEnabled"}}</label>
 <button type="submit">{{t "limits.jmapSave"}}</button>
 </form>
 {{end}}

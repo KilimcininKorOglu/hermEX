@@ -2,7 +2,9 @@ package objectstore
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -327,4 +329,294 @@ func (s *Store) scanJMAPChanges(entityType string, sinceSeq int64, maxChanges in
 		recordChangeOp(id, op, op == "destroy", created, updated, destroyed)
 	}
 	return created, updated, destroyed, more, rows.Err()
+}
+
+// JMAPQuerySnapshot captures one query result list at a given queryState so
+// subsequent */queryChanges calls can calculate RFC 8620 §5.6 deltas.
+type JMAPQuerySnapshot struct {
+	EntityType string
+	QueryHash  string
+	QueryState string
+	IDs        []string
+	Total      int
+	CreatedAt  int64
+}
+
+const maxJMAPQuerySnapshotsPerStore = 256
+
+// SaveJMAPQuerySnapshot stores or replaces a query snapshot and caps total stored
+// snapshots per mailbox store to avoid unbounded growth.
+func (s *Store) SaveJMAPQuerySnapshot(snap JMAPQuerySnapshot) error {
+	if snap.EntityType == "" || snap.QueryHash == "" || snap.QueryState == "" {
+		return errors.New("objectstore: incomplete query snapshot key")
+	}
+	idsJSON, err := json.Marshal(snap.IDs)
+	if err != nil {
+		return err
+	}
+	now := snap.CreatedAt
+	if now == 0 {
+		now = time.Now().UnixMilli()
+	}
+	if _, err := s.objdb.Exec(
+		`INSERT OR REPLACE INTO jmap_query_snapshots
+		   (entity_type, query_hash, query_state, ids_json, total, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?)`,
+		snap.EntityType, snap.QueryHash, snap.QueryState, string(idsJSON), snap.Total, now,
+	); err != nil {
+		return err
+	}
+	_, err = s.objdb.Exec(
+		`DELETE FROM jmap_query_snapshots
+		  WHERE rowid NOT IN (
+		    SELECT rowid FROM jmap_query_snapshots ORDER BY created_at DESC LIMIT ?
+		  )`, maxJMAPQuerySnapshotsPerStore,
+	)
+	return err
+}
+
+// GetJMAPQuerySnapshot retrieves the snapshot for (entityType, queryHash, queryState).
+func (s *Store) GetJMAPQuerySnapshot(entityType, queryHash, queryState string) (JMAPQuerySnapshot, bool, error) {
+	var rawIDs string
+	snap := JMAPQuerySnapshot{EntityType: entityType, QueryHash: queryHash, QueryState: queryState}
+	err := s.objdb.QueryRow(
+		`SELECT ids_json, total, created_at
+		   FROM jmap_query_snapshots
+		  WHERE entity_type = ? AND query_hash = ? AND query_state = ?`,
+		entityType, queryHash, queryState,
+	).Scan(&rawIDs, &snap.Total, &snap.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return JMAPQuerySnapshot{}, false, nil
+	}
+	if err != nil {
+		return JMAPQuerySnapshot{}, false, err
+	}
+	if err := json.Unmarshal([]byte(rawIDs), &snap.IDs); err != nil {
+		return JMAPQuerySnapshot{}, false, err
+	}
+	return snap, true, nil
+}
+
+// GetJMAPKeywords returns persistent non-IMAP JMAP keywords (such as $mdnsent)
+// attached to messageID, sorted ascending.
+func (s *Store) GetJMAPKeywords(messageID int64) (out []string, err error) {
+	rows, err := s.objdb.Query(
+		`SELECT keyword FROM jmap_email_keywords WHERE message_id = ? ORDER BY keyword ASC`, messageID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer closeRows(rows, &err)
+	for rows.Next() {
+		var kw string
+		if scanErr := rows.Scan(&kw); scanErr != nil {
+			return nil, scanErr
+		}
+		out = append(out, kw)
+	}
+	return out, rows.Err()
+}
+
+// HasJMAPKeyword reports whether keyword is stored on messageID.
+func (s *Store) HasJMAPKeyword(messageID int64, keyword string) (bool, error) {
+	var one int
+	err := s.objdb.QueryRow(
+		`SELECT 1 FROM jmap_email_keywords WHERE message_id = ? AND keyword = ?`,
+		messageID, strings.ToLower(strings.TrimSpace(keyword)),
+	).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// SetJMAPKeywords replaces the persistent JMAP keyword set on messageID, bumps
+// change numbers, and publishes the change.
+func (s *Store) SetJMAPKeywords(messageID int64, keywords []string) (err error) {
+	tx, err := s.objdb.Begin()
+	if err != nil {
+		return err
+	}
+	defer rollbackTx(tx, &err)
+	if _, err := tx.Exec(`DELETE FROM jmap_email_keywords WHERE message_id = ?`, messageID); err != nil {
+		return err
+	}
+	for _, kw := range keywords {
+		norm := strings.ToLower(strings.TrimSpace(kw))
+		if norm == "" {
+			continue
+		}
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO jmap_email_keywords (message_id, keyword) VALUES (?, ?)`, messageID, norm); err != nil {
+			return err
+		}
+	}
+	cn, err := s.bumpMessagePropsTx(tx, messageID, nil)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.publishChange("modify", cn, "")
+	return nil
+}
+
+// AddJMAPKeyword adds keyword to messageID idempotently, bumps change numbers,
+// and publishes the change.
+func (s *Store) AddJMAPKeyword(messageID int64, keyword string) (err error) {
+	norm := strings.ToLower(strings.TrimSpace(keyword))
+	if norm == "" {
+		return errors.New("objectstore: empty jmap keyword")
+	}
+	tx, err := s.objdb.Begin()
+	if err != nil {
+		return err
+	}
+	defer rollbackTx(tx, &err)
+	if _, err := tx.Exec(`INSERT OR IGNORE INTO jmap_email_keywords (message_id, keyword) VALUES (?, ?)`, messageID, norm); err != nil {
+		return err
+	}
+	cn, err := s.bumpMessagePropsTx(tx, messageID, nil)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.publishChange("modify", cn, "")
+	return nil
+}
+
+// JMAPCalendarNotification holds one JMAP CalendarEventNotification record.
+type JMAPCalendarNotification struct {
+	ID               string
+	CreatedAt        int64
+	ChangedByName    string
+	ChangedByEmail   string
+	NotificationType string
+	CalendarEventID  string
+	IsDraft          bool
+	EventJSON        string
+	EventDiffJSON    string
+	ChangeSeq        int64
+}
+
+// CreateJMAPCalendarNotification inserts a calendar event change notification
+// and advances the CalendarEventNotification JMAP state log.
+func (s *Store) CreateJMAPCalendarNotification(n JMAPCalendarNotification) (resNotif JMAPCalendarNotification, err error) {
+	if n.ID == "" || n.CalendarEventID == "" {
+		return JMAPCalendarNotification{}, errors.New("objectstore: notification requires id and calendarEventId")
+	}
+	if n.CreatedAt == 0 {
+		n.CreatedAt = time.Now().Unix()
+	}
+	tx, err := s.objdb.Begin()
+	if err != nil {
+		return JMAPCalendarNotification{}, err
+	}
+	defer rollbackTx(tx, &err)
+	seq, err := appendJMAPStateTx(tx, "CalendarEventNotification", n.ID, "create")
+	if err != nil {
+		return JMAPCalendarNotification{}, err
+	}
+	n.ChangeSeq = seq
+	if _, err := tx.Exec(
+		`INSERT INTO jmap_calendar_notifications
+		   (id, created_at, changed_by_name, changed_by_email, notification_type,
+		    calendar_event_id, is_draft, event_json, event_diff_json, change_seq)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		n.ID, n.CreatedAt, n.ChangedByName, n.ChangedByEmail, n.NotificationType,
+		n.CalendarEventID, boolToInt(n.IsDraft), nonEmptyJSON(n.EventJSON), nonEmptyJSON(n.EventDiffJSON), seq,
+	); err != nil {
+		return JMAPCalendarNotification{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return JMAPCalendarNotification{}, err
+	}
+	s.publishChange("jmap", uint64(max(seq, 0)), "CalendarEventNotification")
+	return n, nil
+}
+
+func nonEmptyJSON(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return "{}"
+	}
+	return s
+}
+
+// ListJMAPCalendarNotifications returns all stored calendar notifications ordered newest first.
+func (s *Store) ListJMAPCalendarNotifications() (out []JMAPCalendarNotification, err error) {
+	rows, err := s.objdb.Query(
+		`SELECT id, created_at, changed_by_name, changed_by_email, notification_type,
+		        calendar_event_id, is_draft, event_json, event_diff_json, change_seq
+		   FROM jmap_calendar_notifications ORDER BY created_at DESC, id ASC`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer closeRows(rows, &err)
+	for rows.Next() {
+		item, scanErr := scanCalendarNotifRow(rows)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+// GetJMAPCalendarNotification returns a single calendar notification by id.
+func (s *Store) GetJMAPCalendarNotification(id string) (JMAPCalendarNotification, error) {
+	row := s.objdb.QueryRow(
+		`SELECT id, created_at, changed_by_name, changed_by_email, notification_type,
+		        calendar_event_id, is_draft, event_json, event_diff_json, change_seq
+		   FROM jmap_calendar_notifications WHERE id = ?`, id,
+	)
+	item, err := scanCalendarNotifRow(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return JMAPCalendarNotification{}, ErrNotFound
+	}
+	return item, err
+}
+
+// DeleteJMAPCalendarNotification destroys a calendar notification and records the state change.
+func (s *Store) DeleteJMAPCalendarNotification(id string) (err error) {
+	tx, err := s.objdb.Begin()
+	if err != nil {
+		return err
+	}
+	defer rollbackTx(tx, &err)
+	var one int
+	if err := tx.QueryRow(`SELECT 1 FROM jmap_calendar_notifications WHERE id = ?`, id).Scan(&one); errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	} else if err != nil {
+		return err
+	}
+	seq, err := appendJMAPStateTx(tx, "CalendarEventNotification", id, "destroy")
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM jmap_calendar_notifications WHERE id = ?`, id); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.publishChange("jmap", uint64(max(seq, 0)), "CalendarEventNotification")
+	return nil
+}
+
+func scanCalendarNotifRow(s interface {
+	Scan(dest ...any) error
+}) (JMAPCalendarNotification, error) {
+	var item JMAPCalendarNotification
+	var draftInt int
+	if err := s.Scan(
+		&item.ID, &item.CreatedAt, &item.ChangedByName, &item.ChangedByEmail, &item.NotificationType,
+		&item.CalendarEventID, &draftInt, &item.EventJSON, &item.EventDiffJSON, &item.ChangeSeq,
+	); err != nil {
+		return JMAPCalendarNotification{}, err
+	}
+	item.IsDraft = draftInt != 0
+	return item, nil
 }

@@ -29,6 +29,7 @@ type jmapFakeDir struct {
 	mu       sync.Mutex
 	users    map[string]jmapFakeUser
 	aliases  map[string][]string
+	shared   map[string][]directory.SharedMailbox
 	jmapCfg  directory.JMAPSettings
 	sieveCfg directory.SieveSettings
 	subs     map[string]directory.JMAPPushSubscription
@@ -65,6 +66,10 @@ func newFakeJMAPDir(t *testing.T) (*jmapFakeDir, string, string) {
 			MaxCallsInRequest:     8,
 			MaxObjectsInGet:       200,
 			MaxObjectsInSet:       200,
+			PushEnabled:           true,
+			WebSocketEnabled:      true,
+			MaxSizeBlobSet:        50 << 20,
+			MaxPushSubscriptions:  20,
 		},
 		sieveCfg: directory.SieveSettings{
 			RuleMode:       directory.SieveRuleModeSieveFirst,
@@ -206,6 +211,37 @@ func (d *jmapFakeDir) DeleteJMAPPushSubscription(user, id string) (bool, error) 
 	_, ok := d.subs[k]
 	delete(d.subs, k)
 	return ok, nil
+}
+
+func (d *jmapFakeDir) ListActiveJMAPPushSubscriptions(nowUnix int64) ([]directory.JMAPPushSubscription, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var out []directory.JMAPPushSubscription
+	for _, s := range d.subs {
+		if s.Verified && (s.ExpiresAt == 0 || s.ExpiresAt > nowUnix) {
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
+
+func (d *jmapFakeDir) DeleteExpiredJMAPPushSubscriptions(nowUnix int64) (int64, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var count int64
+	for k, s := range d.subs {
+		if s.ExpiresAt > 0 && s.ExpiresAt <= nowUnix {
+			delete(d.subs, k)
+			count++
+		}
+	}
+	return count, nil
+}
+
+func (d *jmapFakeDir) ScopedMailboxes(caller string) ([]directory.SharedMailbox, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]directory.SharedMailbox(nil), d.shared[strings.ToLower(caller)]...), nil
 }
 
 func jmapDo(t *testing.T, srv *Server, method, target, user, pass string, body []byte, contentType string) *httptest.ResponseRecorder {

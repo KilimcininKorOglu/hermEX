@@ -20,6 +20,7 @@ type caller struct {
 	archiveMaildir    string
 	archiveName       string
 	archiveQuotaBytes int64
+	shared            map[string]sharedAccount
 }
 
 func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (caller, bool) {
@@ -98,12 +99,19 @@ func (s *Server) buildCaller(user, mbox string, privs directory.ServicePrivilege
 		c.archiveName = info.DisplayName
 		c.archiveQuotaBytes = info.QuotaKB * 1024
 	}
+	c.shared = s.discoverSharedAccounts(canon)
 	return c
 }
 
 func resolvedAccountID(c caller, reqAccountID string) string {
+	if reqAccountID == "" || reqAccountID == c.accountID {
+		return c.accountID
+	}
 	if c.archiveAccountID != "" && reqAccountID == c.archiveAccountID {
 		return c.archiveAccountID
+	}
+	if _, ok := c.shared[reqAccountID]; ok {
+		return reqAccountID
 	}
 	return c.accountID
 }
@@ -133,6 +141,9 @@ func storePathForAccount(c caller, reqAccountID string) (string, bool) {
 	}
 	if c.archiveAccountID != "" && reqAccountID == c.archiveAccountID {
 		return c.archiveMaildir, true
+	}
+	if sh, ok := c.shared[reqAccountID]; ok {
+		return sh.maildir, true
 	}
 	return "", false
 }

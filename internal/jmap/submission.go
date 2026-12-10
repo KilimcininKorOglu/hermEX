@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/mail"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -23,7 +25,8 @@ func newSubmissionID() string {
 }
 
 func handleSubmissionGet(ctx *methodCtx, args map[string]any) (string, any, *SetError) {
-	st, serr := ctx.srv.openStoreForAccount(ctx.caller, asString(args["accountId"]))
+	reqAcct := asString(args["accountId"])
+	st, serr := ctx.srv.openStoreForAccount(ctx.caller, reqAcct)
 	if serr != nil {
 		return "", nil, serr
 	}
@@ -36,7 +39,7 @@ func handleSubmissionGet(ctx *methodCtx, args map[string]any) (string, any, *Set
 	reqIDs := stringSlice(args["ids"])
 	list, nf := filterSubmissions(all, reqIDs)
 	return "EmailSubmission/get", map[string]any{
-		"accountId": ctx.caller.accountID,
+		"accountId": resolvedAccountID(ctx.caller, reqAcct),
 		"state":     stateToken(st, "EmailSubmission"),
 		"list":      list,
 		"notFound":  nonNilStrings(nf),
@@ -105,26 +108,116 @@ func handleSubmissionChanges(ctx *methodCtx, args map[string]any) (string, any, 
 	return handleChangesBase(ctx, args, "EmailSubmission")
 }
 
+func querySubmissionIDs(st *objectstore.Store, args map[string]any) ([]string, error) {
+	all, err := st.ListJMAPSubmissions()
+	if err != nil {
+		return nil, err
+	}
+	flt, _ := args["filter"].(map[string]any)
+	var matched []objectstore.JMAPSubmission
+	for i := range all {
+		if matchSubmissionFilter(all[i], flt) {
+			matched = append(matched, all[i])
+		}
+	}
+	sortSubmissions(matched, args["sort"])
+	ids := make([]string, len(matched))
+	for i := range matched {
+		ids[i] = matched[i].ID
+	}
+	return ids, nil
+}
+
+func matchSubmissionFilter(sub objectstore.JMAPSubmission, flt map[string]any) bool {
+	if len(flt) == 0 {
+		return true
+	}
+	if !matchSubmissionIDs(sub, flt) {
+		return false
+	}
+	if us := asString(flt["undoStatus"]); us != "" && sub.UndoStatus != us {
+		return false
+	}
+	sendTime := time.Unix(sub.SendAt, 0).UTC()
+	return matchTimeBound(sendTime, flt["after"], true) && matchTimeBound(sendTime, flt["before"], false)
+}
+
+func matchSubmissionIDs(sub objectstore.JMAPSubmission, flt map[string]any) bool {
+	checks := []struct {
+		key string
+		val string
+	}{
+		{"identityIds", sub.IdentityID},
+		{"emailIds", sub.EmailID},
+		{"threadIds", sub.ThreadID},
+	}
+	for _, c := range checks {
+		if ids := stringSlice(flt[c.key]); len(ids) > 0 && !slices.Contains(ids, c.val) {
+			return false
+		}
+	}
+	return true
+}
+
+func sortSubmissions(list []objectstore.JMAPSubmission, rawSort any) {
+	arr, ok := rawSort.([]any)
+	if !ok || len(arr) == 0 {
+		return
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		for k := range arr {
+			cmp, ok := arr[k].(map[string]any)
+			if !ok {
+				continue
+			}
+			d := compareSubmissionProp(list[i], list[j], asString(cmp["property"]))
+			if d == 0 {
+				continue
+			}
+			asc, ok := cmp["isAscending"].(bool)
+			if !ok || asc {
+				return d < 0
+			}
+			return d > 0
+		}
+		return false
+	})
+}
+
+func compareSubmissionProp(a, b objectstore.JMAPSubmission, prop string) int {
+	switch prop {
+	case "emailId":
+		return strings.Compare(a.EmailID, b.EmailID)
+	case "identityId":
+		return strings.Compare(a.IdentityID, b.IdentityID)
+	case "id":
+		return strings.Compare(a.ID, b.ID)
+	case "sendAt":
+		return cmpInt64(a.SendAt, b.SendAt)
+	default:
+		return 0
+	}
+}
+
 func handleSubmissionQuery(ctx *methodCtx, args map[string]any) (string, any, *SetError) {
-	st, serr := ctx.srv.openStoreForAccount(ctx.caller, asString(args["accountId"]))
+	reqAcct := asString(args["accountId"])
+	st, serr := ctx.srv.openStoreForAccount(ctx.caller, reqAcct)
 	if serr != nil {
 		return "", nil, serr
 	}
 	defer closeStoreLogged(ctx.srv, st)
 
-	all, err := st.ListJMAPSubmissions()
+	ids, err := querySubmissionIDs(st, args)
 	if err != nil {
 		return "", nil, &SetError{Type: "serverFail"}
 	}
-	ids := make([]string, len(all))
-	for i := range all {
-		ids[i] = all[i].ID
-	}
+	qState := stateToken(st, "EmailSubmission")
+	saveQuerySnapshot(st, "EmailSubmission", args, qState, ids)
 	pos := max(asInt(args["position"], 0), 0)
 	limit := asInt(args["limit"], len(ids))
 	return "EmailSubmission/query", map[string]any{
-		"accountId":           ctx.caller.accountID,
-		"queryState":          stateToken(st, "EmailSubmission"),
+		"accountId":           resolvedAccountID(ctx.caller, reqAcct),
+		"queryState":          qState,
 		"canCalculateChanges": true,
 		"position":            pos,
 		"ids":                 slicePage(ids, pos, limit),
@@ -133,24 +226,26 @@ func handleSubmissionQuery(ctx *methodCtx, args map[string]any) (string, any, *S
 }
 
 func handleSubmissionQueryChanges(ctx *methodCtx, args map[string]any) (string, any, *SetError) {
-	st, serr := ctx.srv.openStoreForAccount(ctx.caller, asString(args["accountId"]))
+	reqAcct := asString(args["accountId"])
+	st, serr := ctx.srv.openStoreForAccount(ctx.caller, reqAcct)
 	if serr != nil {
 		return "", nil, serr
 	}
 	defer closeStoreLogged(ctx.srv, st)
 
-	return "EmailSubmission/queryChanges", map[string]any{
-		"accountId":     ctx.caller.accountID,
-		"oldQueryState": asString(args["sinceQueryState"]),
-		"newQueryState": stateToken(st, "EmailSubmission"),
-		"removed":       []string{},
-		"added":         []any{},
-		"total":         0,
-	}, nil
+	ids, err := querySubmissionIDs(st, args)
+	if err != nil {
+		return "", nil, &SetError{Type: "serverFail"}
+	}
+	return runQueryChanges(ctx, st, reqAcct, "EmailSubmission", args, ids)
 }
 
 func handleSubmissionSet(ctx *methodCtx, args map[string]any) (string, any, *SetError) {
-	st, serr := ctx.srv.openStoreForAccount(ctx.caller, asString(args["accountId"]))
+	reqAcct := asString(args["accountId"])
+	if serr := requireWritableAccount(ctx.caller, reqAcct); serr != nil {
+		return "", nil, serr
+	}
+	st, serr := ctx.srv.openStoreForAccount(ctx.caller, reqAcct)
 	if serr != nil {
 		return "", nil, serr
 	}
@@ -169,18 +264,68 @@ func handleSubmissionSet(ctx *methodCtx, args map[string]any) (string, any, *Set
 			createOneSubmission(ctx, st, cid, obj, createdMap, notCreated)
 		}
 	}
-	applySubmissionPostEffects(ctx, st, args, len(createdMap) > 0)
+	updatedMap := map[string]any{}
+	notUpdated := map[string]SetError{}
+	updateSubmissions(st, args, updatedMap, notUpdated)
+	notDestroyed := map[string]SetError{}
+	destroyed := destroySubmissions(st, args, notDestroyed)
+	applySubmissionPostEffects(ctx, st, reqAcct, args, len(createdMap) > 0)
 	return "EmailSubmission/set", map[string]any{
-		"accountId":    ctx.caller.accountID,
+		"accountId":    resolvedAccountID(ctx.caller, reqAcct),
 		"oldState":     oldState,
 		"newState":     stateToken(st, "EmailSubmission"),
 		"created":      createdMap,
 		"notCreated":   notCreated,
-		"updated":      map[string]any{},
-		"notUpdated":   map[string]SetError{},
-		"destroyed":    []string{},
-		"notDestroyed": map[string]SetError{},
+		"updated":      updatedMap,
+		"notUpdated":   notUpdated,
+		"destroyed":    nonNilStrings(destroyed),
+		"notDestroyed": notDestroyed,
 	}, nil
+}
+
+func updateSubmissions(st *objectstore.Store, args map[string]any, updated map[string]any, notUpdated map[string]SetError) {
+	reqs, ok := args["update"].(map[string]any)
+	if !ok {
+		return
+	}
+	for id, rawPatch := range reqs {
+		patch, ok := rawPatch.(map[string]any)
+		if !ok {
+			notUpdated[id] = SetError{Type: "invalidArguments"}
+			continue
+		}
+		cur, err := st.GetJMAPSubmission(id)
+		if err != nil {
+			notUpdated[id] = SetError{Type: "notFound"}
+			continue
+		}
+		newUndo := cur.UndoStatus
+		if u := asString(patch["undoStatus"]); u != "" {
+			if cur.UndoStatus == "final" && u == "canceled" {
+				notUpdated[id] = SetError{Type: "cannotCancel", Description: "submission already final"}
+				continue
+			}
+			newUndo = u
+		}
+		if err := st.UpdateJMAPSubmission(id, newUndo, cur.DeliveryStatusJSON); err != nil {
+			notUpdated[id] = SetError{Type: "serverFail"}
+			continue
+		}
+		updated[id] = nil
+	}
+}
+
+func destroySubmissions(st *objectstore.Store, args map[string]any, notDestroyed map[string]SetError) []string {
+	ids := stringSlice(args["destroy"])
+	var destroyed []string
+	for i := range ids {
+		if err := st.DeleteJMAPSubmission(ids[i]); err != nil {
+			notDestroyed[ids[i]] = SetError{Type: "notFound"}
+			continue
+		}
+		destroyed = append(destroyed, ids[i])
+	}
+	return destroyed
 }
 
 func createOneSubmission(ctx *methodCtx, st *objectstore.Store, cid string, obj map[string]any, created map[string]any, notCreated map[string]SetError) {
@@ -324,7 +469,7 @@ func persistCreatedSubmission(ctx *methodCtx, st *objectstore.Store, cid string,
 	}
 }
 
-func applySubmissionPostEffects(ctx *methodCtx, st *objectstore.Store, args map[string]any, anyCreated bool) {
+func applySubmissionPostEffects(ctx *methodCtx, st *objectstore.Store, reqAcct string, args map[string]any, anyCreated bool) {
 	if !anyCreated {
 		return
 	}
@@ -332,14 +477,14 @@ func applySubmissionPostEffects(ctx *methodCtx, st *objectstore.Store, args map[
 		for k, patchRaw := range upd {
 			resolvedID := strings.TrimPrefix(k, "#")
 			if target, mapped := ctx.created[resolvedID]; mapped {
-				updateEmails(st, map[string]any{"update": map[string]any{target: patchRaw}}, map[string]any{}, map[string]SetError{})
+				updateEmails(ctx, st, reqAcct, map[string]any{"update": map[string]any{target: patchRaw}}, map[string]any{}, map[string]SetError{})
 			}
 		}
 	}
 	for _, id := range stringSlice(args["onSuccessDestroyEmail"]) {
 		resolvedID := id
-		if strings.HasPrefix(id, "#") {
-			resolvedID = ctx.created[strings.TrimPrefix(id, "#")]
+		if stripped, ok := strings.CutPrefix(id, "#"); ok {
+			resolvedID = ctx.created[stripped]
 		}
 		if fid, uid, ok := parseEmailID(resolvedID); ok {
 			if err := st.SoftDeleteMessage(fid, uid); err != nil {

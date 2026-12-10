@@ -1,10 +1,18 @@
 package main
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"hermex/internal/config"
+	"hermex/internal/logging"
+	"hermex/internal/serve"
 )
 
 // TestRouteHandlerReachesEachBackend pins the front door's route table against
@@ -116,3 +124,86 @@ func TestAdminPanelOnlyUnderItsHostName(t *testing.T) {
 		t.Errorf("with no admin host name the panel was reached (%q)", got)
 	}
 }
+
+func startServeTestServer(t *testing.T, handler http.Handler, sub logging.Subsystem) *serve.Server {
+	t.Helper()
+	srv, err := serve.New("127.0.0.1:0", handler, &config.Config{}, logging.New(&noOpLogSink{}), sub, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		if sErr := srv.Start(); sErr != nil {
+			t.Logf("%s exit: %v", sub, sErr)
+		}
+	}()
+	t.Cleanup(func() {
+		if sErr := srv.Shutdown(context.Background()); sErr != nil {
+			t.Logf("%s shutdown: %v", sub, sErr)
+		}
+	})
+	return srv
+}
+
+func jmapWSEchoHandler(t *testing.T) http.Handler {
+	t.Helper()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"jmap"}})
+		if err != nil {
+			return
+		}
+		defer func() {
+			if cErr := c.CloseNow(); cErr != nil {
+				t.Logf("ws server close: %v", cErr)
+			}
+		}()
+		typ, msg, err := c.Read(r.Context())
+		if err != nil {
+			return
+		}
+		if wErr := c.Write(r.Context(), typ, append([]byte("echo:"), msg...)); wErr != nil {
+			return
+		}
+		if cErr := c.Close(websocket.StatusNormalClosure, "bye"); cErr != nil {
+			t.Logf("ws close: %v", cErr)
+		}
+	})
+}
+
+func TestGatewayProxiesJMAPWebSocketThroughServeChain(t *testing.T) {
+	backendSrv := startServeTestServer(t, jmapWSEchoHandler(t), logging.JMAP)
+	h := routeHandler(gatewaySettings{
+		backendMapi: "http://127.0.0.1:1", backendEws: "http://127.0.0.1:1",
+		backendActiveSync: "http://127.0.0.1:1", backendDav: "http://127.0.0.1:1",
+		backendJmap:    "http://" + backendSrv.Addr().String(),
+		backendWebmail: "http://127.0.0.1:1", backendMta: "http://127.0.0.1:1", backendAdmin: "http://127.0.0.1:1",
+	})
+	gwSrv := startServeTestServer(t, h, logging.Gateway)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, resp, err := websocket.Dial(ctx, "ws://"+gwSrv.Addr().String()+"/jmap/ws", &websocket.DialOptions{
+		Subprotocols: []string{"jmap"},
+	})
+	if err != nil {
+		t.Fatalf("websocket.Dial failed: %v", err)
+	}
+	defer func() {
+		if cErr := conn.CloseNow(); cErr != nil {
+			t.Logf("client close: %v", cErr)
+		}
+	}()
+	if resp.Header.Get("Sec-WebSocket-Protocol") != "jmap" {
+		t.Fatalf("subprotocol = %q, want jmap", resp.Header.Get("Sec-WebSocket-Protocol"))
+	}
+	if wErr := conn.Write(ctx, websocket.MessageText, []byte(`{"@type":"Request"}`)); wErr != nil {
+		t.Fatal(wErr)
+	}
+	typ, got, err := conn.Read(ctx)
+	if err != nil || typ != websocket.MessageText || string(got) != `echo:{"@type":"Request"}` {
+		t.Fatalf("ws read = (%v, %q, %v)", typ, string(got), err)
+	}
+}
+
+type noOpLogSink struct{}
+
+func (*noOpLogSink) Write(logging.Event) {}

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"hermex/internal/config"
 	"hermex/internal/logging"
 )
 
@@ -167,5 +168,46 @@ func TestRequestIDEchoesTheClientsOwn(t *testing.T) {
 	}
 	if e, ok := sink.last(); !ok || e.RequestID != "caller-supplied-id" {
 		t.Errorf("logged id = %q, want the caller's own", e.RequestID)
+	}
+}
+
+func TestLogMiddlewarePreservesHijacker(t *testing.T) {
+	hs, err := New("127.0.0.1:0", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conn, rw, hErr := http.NewResponseController(w).Hijack()
+		if hErr != nil {
+			http.Error(w, hErr.Error(), http.StatusInternalServerError)
+			return
+		}
+		defer func() {
+			if cErr := conn.Close(); cErr != nil {
+				t.Logf("close conn: %v", cErr)
+			}
+		}()
+		if _, wErr := rw.WriteString("HTTP/1.1 101 Switching Protocols\r\n\r\n"); wErr == nil {
+			if fErr := rw.Flush(); fErr != nil {
+				t.Logf("flush: %v", fErr)
+			}
+		}
+	}), &config.Config{}, logging.New(&recordSink{}), logging.JMAP, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runServer(t, hs)
+
+	req, err := http.NewRequest(http.MethodGet, "http://"+hs.Addr().String()+"/jmap/ws", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultTransport.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if cErr := resp.Body.Close(); cErr != nil {
+			t.Logf("close resp: %v", cErr)
+		}
+	}()
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("status = %d, want 101", resp.StatusCode)
 	}
 }

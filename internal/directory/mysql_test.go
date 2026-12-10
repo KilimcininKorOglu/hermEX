@@ -620,6 +620,20 @@ func TestSQLDirectorySharedMailboxes(t *testing.T) {
 		t.Fatalf("SharedMailboxes = %v, want only the active-domain shared mailbox (the normal user and the disabled domain's are excluded)", got)
 	}
 	wantEq(t, "the shared mailbox", got[0], SharedMailbox{Address: "support@hermex.test", StorePath: supportDir})
+
+	bobDir := filepath.Join(root, "users", "bob")
+	if uid, cErr := d.CreateUser("bob@hermex.test", "secret-pw1", bobDir); cErr != nil || uid == 0 {
+		t.Fatalf("create bob: uid=%d err=%v", uid, cErr)
+	}
+	scoped, sErr := d.ScopedMailboxes("alice@hermex.test")
+	mustNoErr(t, "ScopedMailboxes", sErr)
+	wantScoped := []SharedMailbox{
+		{Address: "bob@hermex.test", StorePath: bobDir},
+		{Address: "support@hermex.test", StorePath: supportDir},
+	}
+	if !slices.Equal(scoped, wantScoped) {
+		t.Fatalf("ScopedMailboxes = %+v, want %+v", scoped, wantScoped)
+	}
 }
 
 // TestSQLDirectorySearchGAL checks GAL recipient search over the SQL directory:

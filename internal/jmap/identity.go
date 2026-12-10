@@ -94,7 +94,8 @@ func buildIdentities(ctx *methodCtx, st *objectstore.Store) []identityRecord {
 }
 
 func handleIdentityGet(ctx *methodCtx, args map[string]any) (string, any, *SetError) {
-	st, serr := ctx.srv.openStoreForAccount(ctx.caller, asString(args["accountId"]))
+	reqAcct := asString(args["accountId"])
+	st, serr := ctx.srv.openStoreForAccount(ctx.caller, reqAcct)
 	if serr != nil {
 		return "", nil, serr
 	}
@@ -104,7 +105,7 @@ func handleIdentityGet(ctx *methodCtx, args map[string]any) (string, any, *SetEr
 	reqIDs := stringSlice(args["ids"])
 	list, nf := filterIdentities(all, reqIDs)
 	return "Identity/get", map[string]any{
-		"accountId": ctx.caller.accountID,
+		"accountId": resolvedAccountID(ctx.caller, reqAcct),
 		"state":     stateToken(st, "Identity"),
 		"list":      list,
 		"notFound":  nonNilStrings(nf),
@@ -139,7 +140,11 @@ func handleIdentityChanges(ctx *methodCtx, args map[string]any) (string, any, *S
 }
 
 func handleIdentitySet(ctx *methodCtx, args map[string]any) (string, any, *SetError) {
-	st, serr := ctx.srv.openStoreForAccount(ctx.caller, asString(args["accountId"]))
+	reqAcct := asString(args["accountId"])
+	if serr := requireWritableAccount(ctx.caller, reqAcct); serr != nil {
+		return "", nil, serr
+	}
+	st, serr := ctx.srv.openStoreForAccount(ctx.caller, reqAcct)
 	if serr != nil {
 		return "", nil, serr
 	}
@@ -177,7 +182,7 @@ func handleIdentitySet(ctx *methodCtx, args map[string]any) (string, any, *SetEr
 		}
 	}
 	return "Identity/set", map[string]any{
-		"accountId":    ctx.caller.accountID,
+		"accountId":    resolvedAccountID(ctx.caller, reqAcct),
 		"oldState":     oldState,
 		"newState":     stateToken(st, "Identity"),
 		"created":      map[string]any{},

@@ -1123,7 +1123,14 @@ func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {
 	e.callOK("set_fetch_policy", map[string]any{"settings": map[string]any{"allow_internal_sources": false}})
 	e.callOK("set_size_limits", map[string]any{"settings": map[string]any{"imap_command_line_bytes": 8192}})
 	e.callOK("set_sieve_settings", map[string]any{"settings": map[string]any{"rule_mode": "rules_first", "max_scripts": 30}})
-	e.callOK("set_jmap_settings", map[string]any{"settings": map[string]any{"max_request_bytes": 20971520, "max_concurrent_requests": 8}})
+	e.callOK("set_jmap_settings", map[string]any{"settings": map[string]any{
+		"max_request_bytes":       20971520,
+		"max_concurrent_requests": 8,
+		"push_enabled":            false,
+		"websocket_enabled":       true,
+		"max_size_blob_set":       67108864,
+		"max_push_subscriptions":  24,
+	}})
 	e.callOK("set_log_retention", map[string]any{"settings": map[string]any{"days": 14}})
 	e.callOK("set_log_spill", map[string]any{"settings": map[string]any{"limit_mb": 64}})
 	e.callOK("set_dumpster_retention", map[string]any{"settings": map[string]any{"retention_days": 30}})

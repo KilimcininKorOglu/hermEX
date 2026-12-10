@@ -157,6 +157,13 @@ type SharedMailboxLister interface {
 	SharedMailboxes(caller string) ([]SharedMailbox, error)
 }
 
+// ScopedMailboxLister enumerates every active mailbox visible to caller in the
+// caller's GAL scope (both virtual shared mailboxes and other user mailboxes
+// whose delegate/folder grants caller may hold), excluding caller's own.
+type ScopedMailboxLister interface {
+	ScopedMailboxes(caller string) ([]SharedMailbox, error)
+}
+
 // LocalDomains optionally reports whether a domain is one this server is
 // authoritative for. Outbound relay routing consults it after a recipient fails
 // to resolve to a mailbox: an unresolved address in a local domain is a genuine
@@ -458,6 +465,24 @@ func (a StaticAccounts) SharedMailboxes(caller string) ([]SharedMailbox, error) 
 		if acc.Shared && acc.MailboxPath != "" && staticVisible(a, caller, addr) {
 			out = append(out, SharedMailbox{Address: addr, StorePath: acc.MailboxPath})
 		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Address < out[j].Address })
+	return out, nil
+}
+
+// ScopedMailboxes implements ScopedMailboxLister for StaticAccounts: every
+// active mailbox in caller's scope other than caller's own address.
+func (a StaticAccounts) ScopedMailboxes(caller string) ([]SharedMailbox, error) {
+	canonCaller := strings.ToLower(strings.TrimSpace(caller))
+	out := make([]SharedMailbox, 0)
+	for addr, acc := range a {
+		if acc.MailboxPath == "" || !staticVisible(a, caller, addr) {
+			continue
+		}
+		if strings.ToLower(strings.TrimSpace(addr)) == canonCaller {
+			continue
+		}
+		out = append(out, SharedMailbox{Address: addr, StorePath: acc.MailboxPath})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Address < out[j].Address })
 	return out, nil

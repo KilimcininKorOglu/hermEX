@@ -60,7 +60,7 @@ func verifyJMAPSettingsAPI(t *testing.T, ts *httptest.Server, session, csrf stri
 	wantStatus(t, authedPUT(t, ts, "/admin/jmap-settings", session, csrf, `{"MaxConcurrentRequests":-1}`),
 		http.StatusBadRequest, "negative jmap concurrent")
 
-	putBody := `{"MaxRequestBytes":20971520,"MaxConcurrentRequests":8,"MaxObjectsInGet":250}`
+	putBody := `{"MaxRequestBytes":20971520,"MaxConcurrentRequests":8,"MaxObjectsInGet":250,"PushEnabled":false,"WebSocketEnabled":true,"MaxSizeBlobSet":67108864,"MaxPushSubscriptions":32}`
 	wantStatus(t, authedPUT(t, ts, "/admin/jmap-settings", session, csrf, putBody), http.StatusNoContent, "put jmap")
 
 	gotBody := wantBody(t, authedGET(t, ts, "/admin/jmap-settings", session), http.StatusOK, "updated jmap GET")
@@ -70,6 +70,10 @@ func verifyJMAPSettingsAPI(t *testing.T, ts *httptest.Server, session, csrf stri
 	wantEq(t, got.MaxConcurrentRequests, 8, "updated max_concurrent")
 	wantEq(t, got.MaxObjectsInGet, 250, "updated max_objects_in_get")
 	wantEq(t, got.MaxUploadBytes, directory.DefaultJMAPMaxUploadBytes, "preserved default max_upload_bytes")
+	wantEq(t, got.PushEnabled, false, "updated push_enabled")
+	wantEq(t, got.WebSocketEnabled, true, "updated websocket_enabled")
+	wantEq(t, got.MaxSizeBlobSet, int64(67108864), "updated max_size_blob_set")
+	wantEq(t, got.MaxPushSubscriptions, 32, "updated max_push_subscriptions")
 }
 
 func TestUISieveAndJMAPSettings(t *testing.T) {
@@ -98,8 +102,12 @@ func TestUISieveAndJMAPSettings(t *testing.T) {
 
 	okJMAP := wantBody(t, htmxPOST(t, ts, "/admin/ui/limits/jmap", session, csrf, url.Values{
 		"jmap_max_request_mb": {"16"}, "jmap_max_upload_mb": {"64"}, "jmap_max_concurrent": {"6"}, "jmap_max_calls": {"24"}, "jmap_max_get": {"400"}, "jmap_max_set": {"300"},
+		"jmap_max_blob_set_mb": {"48"}, "jmap_max_push_subs": {"12"}, "jmap_push_enabled": {"1"}, "jmap_websocket_enabled": {"1"},
 	}), http.StatusOK, "save jmap UI form")
 	wantContains(t, okJMAP, `class="ok"`, "save jmap UI form acknowledged")
+	wantEq(t, d.jmapSettings.MaxPushSubscriptions, 12, "UI jmap max_push_subs")
+	wantEq(t, d.jmapSettings.PushEnabled, true, "UI jmap push_enabled")
+	wantEq(t, d.jmapSettings.WebSocketEnabled, true, "UI jmap websocket_enabled")
 }
 
 func TestAdminUserSieveAndJMAPPrivilegesAPI(t *testing.T) {

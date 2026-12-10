@@ -429,3 +429,35 @@ func TestPublisherOmitsAuthWithoutSecretAndSurvivesHostileInputs(t *testing.T) {
 	badPub := NewPublisher("http://\x7f.invalid", "s")
 	badPub.post(notifyd.Event{Mailbox: "/m/alice", Op: "create"})
 }
+
+func TestConsumerRegisterAllReceivesEventsAndReconnect(t *testing.T) {
+	srv, st := newSSEStub()
+	defer srv.Close()
+	c := NewConsumer(srv.URL, "", nil)
+	defer c.Close()
+	<-st.connect
+
+	allCh, cancel := c.RegisterAll()
+	defer cancel()
+
+	st.feed <- notifyd.Event{Mailbox: "/mbox/alice", Op: "create", CN: 42}
+	select {
+	case ev := <-allCh:
+		if ev.Mailbox != "/mbox/alice" || ev.Op != "create" || ev.CN != 42 {
+			t.Fatalf("unexpected event: %+v", ev)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected wildcard event within 2s")
+	}
+
+	st.drop <- struct{}{}
+	<-st.connect
+	select {
+	case ev := <-allCh:
+		if ev.Op != "reconnect" {
+			t.Fatalf("expected reconnect event, got %+v", ev)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("expected reconnect event within 3s")
+	}
+}

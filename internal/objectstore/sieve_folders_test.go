@@ -18,6 +18,7 @@ func TestSpecialUseMappingAndPaths(t *testing.T) {
 		{`\Drafts`, int64(mapi.PrivateFIDDraft)},
 		{`\Junk`, int64(mapi.PrivateFIDJunk)},
 		{`\Snoozed`, int64(mapi.PrivateFIDSnoozed)},
+		{`\Archive`, int64(mapi.PrivateFIDArchive)},
 	} {
 		fid, ok := SpecialUseFolderID(tc.attr)
 		wantEq(t, "SpecialUseFolderID "+tc.attr, ok, true)

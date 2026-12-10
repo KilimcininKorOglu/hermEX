@@ -1,12 +1,14 @@
 package observability
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -384,6 +386,19 @@ func (w *statusCaptureWriter) WriteHeader(code int) {
 		w.wrote = true
 	}
 	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusCaptureWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
+func (w *statusCaptureWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	conn, rw, err := http.NewResponseController(w.ResponseWriter).Hijack()
+	if err == nil && !w.wrote {
+		w.status = http.StatusSwitchingProtocols
+		w.wrote = true
+	}
+	return conn, rw, err
 }
 
 func (w *statusCaptureWriter) Flush() {

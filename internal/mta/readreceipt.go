@@ -2,10 +2,12 @@ package mta
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"mime"
 	"mime/multipart"
 	"net/mail"
+	"sort"
 	"strings"
 	"time"
 
@@ -319,4 +321,136 @@ func dispositionNotification(info ReadReceiptInfo) string {
 		b = fmt.Appendf(b, "Original-Message-ID: %s\r\n", info.OrigMsgID)
 	}
 	return string(b)
+}
+
+// CustomMDNParams holds fields for sending an explicit RFC 8098 / RFC 9007 MDN.
+type CustomMDNParams struct {
+	From              string
+	To                string
+	Subject           string
+	TextBody          string
+	ReportingUA       string
+	FinalRecipient    string
+	OriginalRecipient string
+	OriginalMessageID string
+	ActionMode        string
+	SendingMode       string
+	DispositionType   string
+	ExtensionFields   map[string]string
+	OriginalMessage   []byte
+}
+
+// BuildCustomMDN constructs a multipart/report MDN message per RFC 8098 / RFC 9007.
+func BuildCustomMDN(p CustomMDNParams, when time.Time) ([]byte, error) {
+	if strings.TrimSpace(p.From) == "" || strings.TrimSpace(p.To) == "" {
+		return nil, errors.New("mta: MDN requires non-empty From and To")
+	}
+	partsBytes, boundary, err := buildCustomMDNBody(p)
+	if err != nil {
+		return nil, err
+	}
+	subj := strings.TrimSpace(p.Subject)
+	if subj == "" {
+		subj = "Read Notification"
+	}
+	var msg []byte
+	msg = appendReplyField(msg, "From", stripMDNCRLF(p.From))
+	msg = appendReplyField(msg, "To", stripMDNCRLF(p.To))
+	msg = appendReplyField(msg, "Subject", mime.QEncoding.Encode("utf-8", stripMDNCRLF(subj)))
+	msg = appendReplyField(msg, "Date", when.UTC().Format(dateLayout))
+	msg = appendReplyField(msg, "Message-ID", "<"+newToken()+"@"+domainOf(p.From)+">")
+	msg = appendReplyField(msg, "X-Auto-Response-Suppress", "All")
+	msg = appendReplyField(msg, "MIME-Version", "1.0")
+	msg = appendReplyField(msg, "Content-Type",
+		`multipart/report; report-type="disposition-notification"; boundary="`+boundary+`"`)
+	msg = append(msg, "\r\n"...)
+	return append(msg, partsBytes...), nil
+}
+
+func buildCustomMDNBody(p CustomMDNParams) ([]byte, string, error) {
+	var parts bytes.Buffer
+	mw := multipart.NewWriter(&parts)
+	text := p.TextBody
+	if text == "" {
+		text = fmt.Sprintf("Your message was displayed to %s.", p.From)
+	}
+	if err := writeReportPart(mw, "text/plain; charset=utf-8", []byte(text)); err != nil {
+		return nil, "", err
+	}
+	if err := writeReportPart(mw, "message/disposition-notification", []byte(formatCustomMDNFields(p))); err != nil {
+		return nil, "", err
+	}
+	if len(p.OriginalMessage) > 0 {
+		if err := writeReportPart(mw, "message/rfc822", p.OriginalMessage); err != nil {
+			return nil, "", err
+		}
+	}
+	if err := mw.Close(); err != nil {
+		return nil, "", err
+	}
+	return parts.Bytes(), mw.Boundary(), nil
+}
+
+func formatCustomMDNFields(p CustomMDNParams) string {
+	var b bytes.Buffer
+	if p.ReportingUA != "" {
+		fmt.Fprintf(&b, "Reporting-UA: %s\r\n", stripMDNCRLF(p.ReportingUA))
+	}
+	if p.OriginalRecipient != "" {
+		fmt.Fprintf(&b, "Original-Recipient: rfc822;%s\r\n", stripMDNCRLF(p.OriginalRecipient))
+	}
+	finalRcpt := p.FinalRecipient
+	if finalRcpt == "" {
+		finalRcpt = p.From
+	}
+	fmt.Fprintf(&b, "Final-Recipient: rfc822;%s\r\n", stripMDNCRLF(finalRcpt))
+	if p.OriginalMessageID != "" {
+		fmt.Fprintf(&b, "Original-Message-ID: %s\r\n", stripMDNCRLF(p.OriginalMessageID))
+	}
+	fmt.Fprintf(&b, "Disposition: %s/%s; %s\r\n",
+		orDefaultMDN(p.ActionMode, "manual-action"),
+		orDefaultMDN(p.SendingMode, "MDN-sent-manually"),
+		orDefaultMDN(p.DispositionType, "displayed"),
+	)
+	appendMDNExtensions(&b, p.ExtensionFields)
+	return b.String()
+}
+
+func appendMDNExtensions(b *bytes.Buffer, ext map[string]string) {
+	if len(ext) == 0 {
+		return
+	}
+	keys := make([]string, 0, len(ext))
+	for k := range ext {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		ck := stripMDNCRLF(k)
+		if ck != "" {
+			fmt.Fprintf(b, "%s: %s\r\n", ck, stripMDNCRLF(ext[k]))
+		}
+	}
+}
+
+func orDefaultMDN(val, def string) string {
+	s := stripMDNCRLF(strings.TrimSpace(val))
+	if s == "" {
+		return def
+	}
+	return s
+}
+
+func stripMDNCRLF(s string) string {
+	return strings.NewReplacer("\r", "", "\n", "").Replace(strings.TrimSpace(s))
+}
+
+// SendCustomMDN builds and delivers an explicit RFC 9007 / RFC 8098 MDN message.
+func SendCustomMDN(accounts directory.Accounts, spool *relay.Spool, p CustomMDNParams, when time.Time) error {
+	raw, err := BuildCustomMDN(p, when)
+	if err != nil {
+		return err
+	}
+	_, err = SendReport(accounts, spool, p.From, []string{p.To}, raw, when)
+	return err
 }

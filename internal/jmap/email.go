@@ -7,19 +7,21 @@ import (
 	"strings"
 	"time"
 
+	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 )
 
 type emailSummary struct {
-	id       string
-	folderID int64
-	uid      uint32
-	blobID   string
-	threadID string
-	keywords map[string]bool
-	size     int64
-	received time.Time
-	parsed   parsedMessage
+	id        string
+	messageID int64
+	folderID  int64
+	uid       uint32
+	blobID    string
+	threadID  string
+	keywords  map[string]bool
+	size      int64
+	received  time.Time
+	parsed    parsedMessage
 }
 
 func formatEmailID(fid int64, uid uint32) string {
@@ -74,6 +76,10 @@ func keywordsToFlags(kw map[string]bool) int64 {
 }
 
 func loadAllEmailSummaries(st *objectstore.Store) ([]emailSummary, error) {
+	return loadVisibleEmailSummaries(st, caller{}, "")
+}
+
+func loadVisibleEmailSummaries(st *objectstore.Store, c caller, reqAcct string) ([]emailSummary, error) {
 	paths, err := st.FolderPaths()
 	if err != nil {
 		return nil, err
@@ -81,9 +87,16 @@ func loadAllEmailSummaries(st *objectstore.Store) ([]emailSummary, error) {
 	var out []emailSummary
 	for i := range paths {
 		fid := paths[i].ID
-		msgs, merr := st.ListMessages(fid)
-		if merr != nil {
-			return nil, merr
+		isMail, merr := st.IsMailFolder(fid)
+		if merr == nil && !isMail {
+			continue
+		}
+		if c.email != "" && !requireFolderRight(st, c, reqAcct, fid, mapi.FrightsReadAny) {
+			continue
+		}
+		msgs, err := st.ListMessages(fid)
+		if err != nil {
+			return nil, err
 		}
 		for j := range msgs {
 			m := msgs[j]
@@ -91,41 +104,14 @@ func loadAllEmailSummaries(st *objectstore.Store) ([]emailSummary, error) {
 			if rerr != nil {
 				raw = nil
 			}
-			pm := parseRawEmail(fid, m.UID, raw)
-			msgID := ""
-			if len(pm.messageIDs) > 0 {
-				msgID = pm.messageIDs[0]
-			}
-			inReply := ""
-			if len(pm.inReplyTo) > 0 {
-				inReply = pm.inReplyTo[0]
-			}
-			out = append(out, emailSummary{
-				id:       formatEmailID(fid, m.UID),
-				folderID: fid,
-				uid:      m.UID,
-				blobID:   "e:" + strconv.FormatInt(fid, 10) + ":" + strconv.FormatUint(uint64(m.UID), 10),
-				threadID: threadKeyForSubject(pm.subject, msgID, inReply),
-				keywords: flagsToKeywords(m.Flags),
-				size:     int64(len(raw)),
-				received: m.InternalDate,
-				parsed:   pm,
-			})
+			out = append(out, buildEmailSummary(st, fid, m, raw))
 		}
 	}
 	return out, nil
 }
 
-func loadOneEmailSummary(st *objectstore.Store, fid int64, uid uint32) (emailSummary, bool, error) {
-	m, err := st.MessageByUID(fid, uid)
-	if err != nil {
-		return emailSummary{}, false, nil
-	}
-	raw, rerr := st.GetMessageRaw(fid, uid)
-	if rerr != nil {
-		return emailSummary{}, false, rerr
-	}
-	pm := parseRawEmail(fid, uid, raw)
+func buildEmailSummary(st *objectstore.Store, fid int64, m objectstore.MessageInfo, raw []byte) emailSummary {
+	pm := parseRawEmail(fid, m.UID, raw)
 	msgID := ""
 	if len(pm.messageIDs) > 0 {
 		msgID = pm.messageIDs[0]
@@ -134,17 +120,40 @@ func loadOneEmailSummary(st *objectstore.Store, fid int64, uid uint32) (emailSum
 	if len(pm.inReplyTo) > 0 {
 		inReply = pm.inReplyTo[0]
 	}
+	kw := flagsToKeywords(m.Flags)
+	if extra, kerr := st.GetJMAPKeywords(m.ID); kerr == nil {
+		for i := range extra {
+			kw[extra[i]] = true
+		}
+	}
 	return emailSummary{
-		id:       formatEmailID(fid, uid),
-		folderID: fid,
-		uid:      uid,
-		blobID:   "e:" + strconv.FormatInt(fid, 10) + ":" + strconv.FormatUint(uint64(uid), 10),
-		threadID: threadKeyForSubject(pm.subject, msgID, inReply),
-		keywords: flagsToKeywords(m.Flags),
-		size:     int64(len(raw)),
-		received: m.InternalDate,
-		parsed:   pm,
-	}, true, nil
+		id:        formatEmailID(fid, m.UID),
+		messageID: m.ID,
+		folderID:  fid,
+		uid:       m.UID,
+		blobID:    "e:" + strconv.FormatInt(fid, 10) + ":" + strconv.FormatUint(uint64(m.UID), 10),
+		threadID:  threadKeyForSubject(pm.subject, msgID, inReply),
+		keywords:  kw,
+		size:      int64(len(raw)),
+		received:  m.InternalDate,
+		parsed:    pm,
+	}
+}
+
+func loadOneEmailSummary(st *objectstore.Store, fid int64, uid uint32) (emailSummary, bool, error) {
+	isMail, merr := st.IsMailFolder(fid)
+	if merr == nil && !isMail {
+		return emailSummary{}, false, nil
+	}
+	m, err := st.MessageByUID(fid, uid)
+	if err != nil {
+		return emailSummary{}, false, nil
+	}
+	raw, rerr := st.GetMessageRaw(fid, uid)
+	if rerr != nil {
+		return emailSummary{}, false, rerr
+	}
+	return buildEmailSummary(st, fid, m, raw), true, nil
 }
 
 func handleEmailGet(ctx *methodCtx, args map[string]any) (string, any, *SetError) {
@@ -161,7 +170,7 @@ func handleEmailGet(ctx *methodCtx, args map[string]any) (string, any, *SetError
 	fetchAll, _ := asBool(args["fetchAllBodyValues"])
 	reqIDs := stringSlice(args["ids"])
 
-	summaries, notFound, err := collectEmailsByID(st, reqIDs, ctx.jcfg)
+	summaries, notFound, err := collectEmailsByID(st, ctx.caller, reqAcct, reqIDs, ctx.jcfg)
 	if err != nil {
 		return "", nil, &SetError{Type: "serverFail"}
 	}
@@ -177,9 +186,9 @@ func handleEmailGet(ctx *methodCtx, args map[string]any) (string, any, *SetError
 	}, nil
 }
 
-func collectEmailsByID(st *objectstore.Store, reqIDs []string, maxGet int) ([]emailSummary, []string, error) {
+func collectEmailsByID(st *objectstore.Store, c caller, reqAcct string, reqIDs []string, maxGet int) ([]emailSummary, []string, error) {
 	if len(reqIDs) == 0 {
-		all, err := loadAllEmailSummaries(st)
+		all, err := loadVisibleEmailSummaries(st, c, reqAcct)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -188,11 +197,15 @@ func collectEmailsByID(st *objectstore.Store, reqIDs []string, maxGet int) ([]em
 		}
 		return all, nil, nil
 	}
+	return collectExplicitEmailsByID(st, c, reqAcct, reqIDs)
+}
+
+func collectExplicitEmailsByID(st *objectstore.Store, c caller, reqAcct string, reqIDs []string) ([]emailSummary, []string, error) {
 	var out []emailSummary
 	var nf []string
 	for i := range reqIDs {
 		fid, uid, ok := parseEmailID(reqIDs[i])
-		if !ok {
+		if !ok || (c.email != "" && !requireFolderRight(st, c, reqAcct, fid, mapi.FrightsReadAny)) {
 			nf = append(nf, reqIDs[i])
 			continue
 		}

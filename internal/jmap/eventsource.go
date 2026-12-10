@@ -37,11 +37,17 @@ func (s *Server) handleEventSource(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) emitSSEState(w http.ResponseWriter, flusher http.Flusher, c caller, state string) bool {
+	changed := map[string]map[string]string{
+		c.accountID: s.snapshotStoreStates(c.mailbox, nil),
+	}
+	if len(changed[c.accountID]) == 0 {
+		changed[c.accountID] = map[string]string{"Session": state, "Email": state, "Mailbox": state}
+	} else {
+		changed[c.accountID]["Session"] = state
+	}
 	payload, err := json.Marshal(map[string]any{
-		"@type": "StateChange",
-		"changed": map[string]map[string]string{
-			c.accountID: {"Session": state, "Email": state, "Mailbox": state},
-		},
+		"@type":   "StateChange",
+		"changed": changed,
 	})
 	if err != nil {
 		return false

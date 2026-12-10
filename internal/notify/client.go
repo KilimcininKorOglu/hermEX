@@ -139,8 +139,9 @@ type Consumer struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	mu      sync.Mutex
-	waiters map[string][]chan struct{} // mailbox dir → wake channels (one mailbox may have several long-polls)
+	mu         sync.Mutex
+	waiters    map[string][]chan struct{} // mailbox dir → wake channels (one mailbox may have several long-polls)
+	allWaiters []chan notifyd.Event       // wildcard listeners receiving every relayed event
 }
 
 // NewConsumer starts a Consumer streaming from baseURL (the notify_url). An empty
@@ -291,9 +292,45 @@ func (c *Consumer) wake(mailboxDir string) {
 // wakeAll signals every registered waiter once. It runs after each successful
 // (re)connect so any change that landed while the stream was down is observed now
 // (the events were missed, but each long-poll's diff catches up).
-func (c *Consumer) wakeAll() {
+// RegisterAll subscribes to a copy of every event received from the notify
+// relay, plus a synthetic Op="reconnect" event whenever the SSE stream recovers
+// from a drop. Callers must drain promptly; slow readers drop intermediate events
+// rather than stalling the relay loop.
+func (c *Consumer) RegisterAll() (<-chan notifyd.Event, func()) {
+	if c == nil {
+		return nil, func() {}
+	}
+	ch := make(chan notifyd.Event, 128)
+	c.mu.Lock()
+	c.allWaiters = append(c.allWaiters, ch)
+	c.mu.Unlock()
+	return ch, func() { c.unregisterAll(ch) }
+}
+
+func (c *Consumer) unregisterAll(ch chan notifyd.Event) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	for i, x := range c.allWaiters {
+		if x == ch {
+			c.allWaiters = append(c.allWaiters[:i], c.allWaiters[i+1:]...)
+			break
+		}
+	}
+}
+
+func (c *Consumer) dispatchAll(ev notifyd.Event) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, ch := range c.allWaiters {
+		select {
+		case ch <- ev:
+		default:
+		}
+	}
+}
+
+func (c *Consumer) wakeAll() {
+	c.mu.Lock()
 	for _, waiters := range c.waiters {
 		for _, ch := range waiters {
 			select {
@@ -302,6 +339,8 @@ func (c *Consumer) wakeAll() {
 			}
 		}
 	}
+	c.mu.Unlock()
+	c.dispatchAll(notifyd.Event{Op: "reconnect"})
 }
 
 // run holds the stream open, reconnecting with capped exponential backoff. Backoff
@@ -407,6 +446,7 @@ func (c *Consumer) dispatchLine(line string) {
 		c.logger.Debug(logging.Notify, "consumer.event", logging.Fields{"mailbox": ev.Mailbox, "op": ev.Op})
 	}
 	c.wake(ev.Mailbox)
+	c.dispatchAll(ev)
 }
 
 // --- Daemon wiring helpers ---
