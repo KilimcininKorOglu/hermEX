@@ -210,6 +210,19 @@ func domainRecordFlags(d mailSetupDir, domain string) (stsEnabled, wkdEnabled bo
 	return false, false
 }
 
+func domainDANEEnabled(d mailSetupDir, domain string) bool {
+	domains, listErr := d.ListDomains()
+	if listErr != nil {
+		return false
+	}
+	for idx := range domains {
+		if strings.EqualFold(domains[idx].Name, domain) {
+			return domains[idx].DANEEnabled
+		}
+	}
+	return false
+}
+
 func dkimRecordPair(d mailSetupDir, domain string) (string, string, error) {
 	info, found, err := d.GetDKIMKeyInfo(domain)
 	if err != nil {
@@ -222,6 +235,10 @@ func dkimRecordPair(d mailSetupDir, domain string) (string, string, error) {
 }
 
 func writeDNSRecords(w io.Writer, d mailSetupDir, domain, hostname string) error {
+	return writeDNSRecordsWithCert(w, d, domain, hostname, "")
+}
+
+func writeDNSRecordsWithCert(w io.Writer, d mailSetupDir, domain, hostname, tlsCertFile string) error {
 	if err := requireDomain(d, domain); err != nil {
 		return err
 	}
@@ -237,7 +254,13 @@ func writeDNSRecords(w io.Writer, d mailSetupDir, domain, hostname string) error
 		sts = directory.MTASTSSettings{}
 	}
 	domainSTSEnabled, domainWKDEnabled := domainRecordFlags(d, domain)
-	recs := admin.PrescribeDomainDNS(domain, hostname, name, value, sts, domainSTSEnabled, domainWKDEnabled)
+	opts := admin.DomainDNSOptions{
+		MTASTSEnabled: domainSTSEnabled,
+		WKDEnabled:    domainWKDEnabled,
+		DANEEnabled:   domainDANEEnabled(d, domain),
+		TLSAValue:     admin.ComputeServerTLSA(d, hostname, tlsCertFile),
+	}
+	recs := admin.PrescribeDomainDNSWithOptions(domain, hostname, name, value, sts, opts)
 	for idx := range recs {
 		r := recs[idx]
 		if bytesWritten, writeErr := fmt.Fprintf(w, "%s\t%s\t%s\n", r.Type, r.Name, r.Value); writeErr != nil || bytesWritten < 0 {
@@ -368,7 +391,7 @@ func runSetTLSACME(c *cmdContext) {
 }
 
 func runDNSRecords(c *cmdContext) {
-	if err := writeDNSRecords(os.Stdout, c.dir, c.args[1], c.cfg.Hostname); err != nil {
+	if err := writeDNSRecordsWithCert(os.Stdout, c.dir, c.args[1], c.cfg.Hostname, c.cfg.TLSCert); err != nil {
 		log.Fatalf("hermex-admin: dns-records: %v", err)
 	}
 }

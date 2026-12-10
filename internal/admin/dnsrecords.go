@@ -1,11 +1,47 @@
 package admin
 
 import (
+	"os"
 	"strings"
 
+	"hermex/internal/dane"
 	"hermex/internal/directory"
 	"hermex/internal/mtasts"
 )
+
+// DomainDNSOptions selects optional DNS prescriptions enabled for a domain.
+type DomainDNSOptions struct {
+	MTASTSEnabled bool
+	WKDEnabled    bool
+	DANEEnabled   bool
+	TLSAValue     string
+}
+
+type publicTLSCertReader interface {
+	FindServingTLSCertPEM(hostname string) (string, bool, error)
+}
+
+// ComputeServerTLSA computes the RFC 7672 "3 1 1 <sha256>" TLSA record value
+// for the active serving certificate in directory or tlsCertFile fallback.
+func ComputeServerTLSA(dir any, hostname, tlsCertFile string) string {
+	if r, ok := dir.(publicTLSCertReader); ok {
+		pemStr, found, err := r.FindServingTLSCertPEM(hostname)
+		if err == nil && found {
+			if tlsa, compErr := dane.ComputeTLSA311FromPEM([]byte(pemStr)); compErr == nil {
+				return tlsa
+			}
+		}
+	}
+	if strings.TrimSpace(tlsCertFile) != "" {
+		raw, err := os.ReadFile(tlsCertFile)
+		if err == nil {
+			if tlsa, compErr := dane.ComputeTLSA311FromPEM(raw); compErr == nil {
+				return tlsa
+			}
+		}
+	}
+	return ""
+}
 
 // PrescribedRecord is one DNS record a domain owner must publish for mail to
 // route and authenticate through this server. Unlike dnsCheckItem (dnscheck.go),
@@ -26,6 +62,15 @@ type PrescribedRecord struct {
 // mta-sts/TLSRPT records, and when domainWKDEnabled is true it prescribes the
 // openpgpkey.<domain> WKD host CNAME.
 func PrescribeDomainDNS(domain, hostname, dkimName, dkimValue string, sts directory.MTASTSSettings, domainSTSEnabled, domainWKDEnabled bool) []PrescribedRecord {
+	return PrescribeDomainDNSWithOptions(domain, hostname, dkimName, dkimValue, sts, DomainDNSOptions{
+		MTASTSEnabled: domainSTSEnabled,
+		WKDEnabled:    domainWKDEnabled,
+	})
+}
+
+// PrescribeDomainDNSWithOptions returns DNS records tailored to the domain's
+// enabled features including MTA-STS, OpenPGP WKD, and inbound DANE TLSA.
+func PrescribeDomainDNSWithOptions(domain, hostname, dkimName, dkimValue string, sts directory.MTASTSSettings, opts DomainDNSOptions) []PrescribedRecord {
 	recs := []PrescribedRecord{
 		{Label: "MX", Name: domain, Type: "MX", Value: "10 " + hostname,
 			Note: "Routes inbound mail for this domain to the server."},
@@ -93,7 +138,7 @@ func PrescribeDomainDNS(domain, hostname, dkimName, dkimValue string, sts direct
 		PrescribedRecord{Label: "JMAP SRV", Name: "_jmap._tcp." + domain, Type: "SRV", Value: "0 0 443 " + hostname,
 			Note: "Lets JMAP clients discover the JMAP service endpoint for this domain."},
 	)
-	if sts.Enabled && domainSTSEnabled {
+	if sts.Enabled && opts.MTASTSEnabled {
 		// The policy id is derived from the served policy bytes (mode + max_age + this
 		// MX), so the published _mta-sts id matches exactly what the gateway serves and
 		// changes whenever the policy does.
@@ -108,7 +153,7 @@ func PrescribeDomainDNS(domain, hostname, dkimName, dkimValue string, sts direct
 				Note:  "Asks senders to report TLS problems delivering to this domain (RFC 8460), by mail to the postmaster address or posted over HTTPS; this server stores both. A sender reports to each address, and the second copy of a report is recognised and dropped."},
 		)
 	}
-	if domainWKDEnabled {
+	if opts.WKDEnabled {
 		recs = append(recs, PrescribedRecord{
 			Label: "OpenPGP WKD host",
 			Name:  "openpgpkey." + domain,
@@ -117,5 +162,28 @@ func PrescribeDomainDNS(domain, hostname, dkimName, dkimValue string, sts direct
 			Note:  "Points openpgpkey." + domain + " at the server to serve OpenPGP Web Key Directory (WKD) lookups over HTTPS; lets the server obtain a TLS certificate for this host automatically in ACME mode.",
 		})
 	}
+	if opts.DANEEnabled {
+		recs = append(recs, prescribeDANERecords(hostname, opts.TLSAValue)...)
+	}
 	return recs
+}
+
+func prescribeDANERecords(hostname, tlsaValue string) []PrescribedRecord {
+	targetHost := strings.TrimSuffix(strings.TrimSpace(hostname), ".")
+	if targetHost == "" {
+		return nil
+	}
+	val := strings.TrimSpace(tlsaValue)
+	note := "Publishes the active SMTP server SPKI SHA-256 hash (DANE-EE SPKI SHA-256, RFC 7672) on port 25; requires a DNSSEC-signed zone."
+	if val == "" {
+		val = "3 1 1 <sha256-spki-of-mail-cert>"
+		note = "Replace the placeholder with the server certificate's SPKI SHA-256 hash once a TLS certificate is stored; requires DNSSEC."
+	}
+	return []PrescribedRecord{{
+		Label: "DANE TLSA",
+		Name:  "_25._tcp." + targetHost,
+		Type:  "TLSA",
+		Value: val,
+		Note:  note,
+	}}
 }

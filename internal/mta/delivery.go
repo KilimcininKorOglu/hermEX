@@ -7,6 +7,8 @@ package mta
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"log"
@@ -14,6 +16,7 @@ import (
 	stdmime "mime"
 	"mime/multipart"
 	"net"
+	"net/http"
 	"net/mail"
 	"net/textproto"
 	"strings"
@@ -87,11 +90,14 @@ type Backend struct {
 	DMARC           DMARCRecorder           // counts for the DMARC aggregate reports this server sends; nil counts nothing
 	AuthServID      string                  // authserv-id of the Authentication-Results this server writes (its mail hostname); empty writes none
 	Forwarding      *Forwarding             // ARC and SRS for relayed mail; nil sends it unsealed with the original envelope sender
+	BIMIRootCAs     func() []*x509.Certificate
+	BIMIResolver    bimi.Resolver
+	BIMIHTTPClient  *http.Client
 }
 
 // NewSession implements smtp.Backend.
 func (b *Backend) NewSession(remoteAddr string) (smtp.Session, error) {
-	return &session{accounts: b.Accounts, spool: b.Spool, logger: b.Logger, remoteAddr: remoteAddr, scorer: b.Scorer, history: b.History, greylist: b.Greylist, rateLimit: b.RateLimit, thresholds: b.Thresholds, recipAccess: b.RecipientAccess, outbound: b.Outbound, limiter: b.Limiter, reports: b.Reports, dmarc: b.DMARC, authservID: b.AuthServID, forwarding: b.Forwarding}, nil
+	return &session{accounts: b.Accounts, spool: b.Spool, logger: b.Logger, remoteAddr: remoteAddr, scorer: b.Scorer, history: b.History, greylist: b.Greylist, rateLimit: b.RateLimit, thresholds: b.Thresholds, recipAccess: b.RecipientAccess, outbound: b.Outbound, limiter: b.Limiter, reports: b.Reports, dmarc: b.DMARC, authservID: b.AuthServID, forwarding: b.Forwarding, bimiRoots: b.BIMIRootCAs, bimiResolver: b.BIMIResolver, bimiClient: b.BIMIHTTPClient}, nil
 }
 
 // forwardGroup is the external recipients one local domain forwards a message
@@ -122,12 +128,16 @@ type session struct {
 	relayTargets   []relay.DSNRecipient // external recipients (with DSN params), spooled for outbound relay
 	ret            string               // RFC 3461 RET (FULL/HDRS) from MAIL FROM; "" when absent
 	envid          string               // RFC 3461 ENVID from MAIL FROM; "" when absent
+	requireTLS     bool                 // RFC 8689 REQUIRETLS flag carried into relay spool
 	authUser       string               // set on a successful AUTH; empty for unauthenticated intake
 	authMailbox    string               // the authenticated user's mailbox store path
 	authservID     string               // authserv-id of this server's Authentication-Results
 	forwarding     *Forwarding
 	forwards       []forwardGroup // external recipients of unauthenticated mail a local domain relays
 	journalLineage map[string]journal.JournalRecipient
+	bimiRoots      func() []*x509.Certificate
+	bimiResolver   bimi.Resolver
+	bimiClient     *http.Client
 }
 
 // addForward adds an external recipient a local domain relays this message to.
@@ -253,6 +263,8 @@ type target struct {
 	// mailbox. The delivered message records the address, because that address need
 	// not appear in any header of the message itself.
 	catchAll bool
+	notify   string
+	orcpt    string
 }
 
 // Mail records the envelope sender. On an authenticated submission it first
@@ -285,6 +297,7 @@ func (s *session) Mail(from string, params smtp.MailParams) error {
 	// later non-delivery report can shape and correlate itself. They are validated
 	// at the protocol layer; here they are recorded verbatim.
 	s.ret, s.envid = params.RET, params.ENVID
+	s.requireTLS = params.RequireTLS
 	return nil
 }
 
@@ -443,12 +456,14 @@ func (s *session) tempRouteFailure(to string, err error) error {
 // authenticated submission relaying to an external domain.
 func (s *session) routeRecipient(to, notify, orcpt string) error {
 	if t, ok := resolveDeliveryTarget(s.accounts, to); ok {
+		t.notify, t.orcpt = notify, orcpt
 		return s.routeResolvedTarget(t, notify)
 	}
 	// A domain may collect the local parts it does not have in one mailbox. This is
 	// the only place that fallback applies: every other address lookup, authentication
 	// above all, stays exact.
 	if t, ok := resolveCatchAllTarget(s.accounts, to); ok {
+		t.notify, t.orcpt = notify, orcpt
 		return s.routeResolvedCatchAll(t)
 	}
 	if handled, err := s.srsBounce(to); handled {
@@ -518,6 +533,7 @@ func (s *session) routeResolvedCatchAll(t target) error {
 func (s *session) routeListMember(m, notify, listDomain string) {
 	if t, ok := resolveDeliveryTarget(s.accounts, m); ok {
 		if overReceiveQuotaFor(t) == nil {
+			t.notify = notify
 			s.targets = append(s.targets, t)
 		}
 		return
@@ -743,7 +759,7 @@ func (s *session) scoreInbound(raw []byte, received time.Time) scoring {
 	// Results a sender wrote under this server's name are removed from every
 	// inbound copy, scored or not (RFC 8601 section 5). The scorer still reads
 	// the message as it arrived, so a signature covering such a field verifies.
-	stripped := antispam.StripOwnAuthResults(raw, s.authservID)
+	stripped := antispam.StripBIMIHeaders(antispam.StripOwnAuthResults(raw, s.authservID))
 	sc.raw, sc.original = stripped, stripped
 	// A message only relayed onward is scored too: the seal records these results.
 	sc.scored = s.scorer != nil && (len(s.targets) > 0 || len(s.forwards) > 0)
@@ -756,7 +772,7 @@ func (s *session) scoreInbound(raw []byte, received time.Time) scoring {
 		Raw: raw, ClientIP: ip, MailFrom: s.from, FromDomain: sc.fromDom,
 	})
 	if s.authservID != "" {
-		sc.original = s.prependAuthAndBIMI(sc.verdict, sc.fromDom, stripped)
+		sc.original = s.prependAuthAndBIMI(raw, sc.verdict, sc.fromDom, stripped)
 	}
 	sc.raw = antispam.Tag(sc.original, sc.verdict)
 	if sc.verdict.Spam {
@@ -778,18 +794,54 @@ func (s *session) scoreInbound(raw []byte, received time.Time) scoring {
 	return sc
 }
 
-func (s *session) prependAuthAndBIMI(verdict antispam.Verdict, fromDom string, stripped []byte) []byte {
-	ar := antispam.AuthResultsField(s.authservID, verdict, s.from, fromDom)
+func (s *session) prependAuthAndBIMI(raw []byte, verdict antispam.Verdict, fromDom string, stripped []byte) []byte {
+	var bimiAR *antispam.BIMIRecord
+	var bimiHdr string
 	if verdict.DMARC == antispam.AuthPass && fromDom != "" {
-		if br := bimi.Evaluate(context.Background(), net.DefaultResolver, fromDom, true, verdict.DMARCPolicy); br.Location != "" {
-			bimiHdr := "BIMI-Location: " + br.Location + "\r\n"
-			if br.Verified {
-				bimiHdr += "BIMI-Verified: true\r\n"
-			}
-			ar = bimiHdr + ar
+		sel := bimi.ParseSelectorHeader(raw)
+		res := s.bimiLookupResolver()
+		var roots []*x509.Certificate
+		if s.bimiRoots != nil {
+			roots = s.bimiRoots()
 		}
+		br := bimi.EvaluateWithOptions(context.Background(), res, fromDom, true, verdict.DMARCPolicy, bimi.EvaluateOptions{
+			Selector:   sel,
+			HTTPClient: s.bimiClient,
+			ExtraRoots: roots,
+		})
+		if br.Status != "" && br.Status != "none" {
+			bimiAR = &antispam.BIMIRecord{Status: br.Status, Domain: fromDom, Selector: br.Selector}
+		} else if br.Status == "none" {
+			bimiAR = &antispam.BIMIRecord{Status: "none", Domain: fromDom, Selector: sel}
+		}
+		bimiHdr = formatBIMIHeaders(br)
 	}
-	return append([]byte(ar), stripped...)
+	ar := antispam.AuthResultsFieldWithBIMI(s.authservID, verdict, s.from, fromDom, bimiAR)
+	return append([]byte(bimiHdr+ar), stripped...)
+}
+
+func (s *session) bimiLookupResolver() bimi.Resolver {
+	if s.bimiResolver != nil {
+		return s.bimiResolver
+	}
+	return net.DefaultResolver
+}
+
+func formatBIMIHeaders(br bimi.Result) string {
+	if br.Location == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("BIMI-Location: " + br.Location + "\r\n")
+	if br.Verified {
+		b.WriteString("BIMI-Verified: true\r\n")
+		if len(br.IndicatorSVG) > 0 {
+			b.WriteString("BIMI-Indicator: " + base64.StdEncoding.EncodeToString(br.IndicatorSVG) + "\r\n")
+		}
+	} else {
+		b.WriteString("BIMI-Verified: false\r\n")
+	}
+	return b.String()
 }
 
 // recordVerdict persists the verdict for the admin Spam History view. It is
@@ -841,7 +893,27 @@ func (s *session) deliverTargets(sc scoring, avInfo sieve.VirusInfo, received ti
 			s.logger.Emit(logging.Event{Level: logging.LevelInfo, Subsystem: logging.MTA, Name: "delivery.ok", User: items[idx].Address, RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from}})
 		}
 	}
+	s.emitLocalSuccessDSNs(received)
 	return nil
+}
+
+func (s *session) emitLocalSuccessDSNs(when time.Time) {
+	if s.from == "" {
+		return
+	}
+	for _, t := range s.targets {
+		if !NotifySuccessWanted(t.notify) {
+			continue
+		}
+		report, err := SuccessDSN(s.authservID, s.from, t.addr, "recipient accepted and delivered locally", s.envid, t.orcpt, when)
+		if err != nil {
+			logPassFailure("success-dsn", s.from, logging.Fields{"recipient": t.addr}, err)
+			continue
+		}
+		if err := EmitDSNReport(s.accounts, s.spool, s.from, report, when); err != nil {
+			logPassFailure("success-dsn-deliver", s.from, logging.Fields{"recipient": t.addr}, err)
+		}
+	}
 }
 
 // logDeliveryFailure records a delivery that did not file the message. A
@@ -999,11 +1071,11 @@ func (s *session) queueRelay(raw []byte, received time.Time) error {
 	// it carries the author's DKIM signature. An unauthenticated session relays
 	// only a bounce to a rewritten (SRS) sender, whose From is whatever the
 	// reporting server wrote.
-	enqueue := s.spool.EnqueueDSN
+	enqueue := s.spool.EnqueueDSNWithOptions
 	if s.authUser == "" {
-		enqueue = s.spool.EnqueueForward
+		enqueue = s.spool.EnqueueForwardWithOptions
 	}
-	if err := enqueue(s.from, s.ret, s.envid, s.relayTargets, raw, received); err != nil {
+	if err := enqueue(s.from, s.ret, s.envid, s.relayTargets, raw, received, relay.EnqueueOptions{RequireTLS: s.requireTLS}); err != nil {
 		s.logger.Emit(logging.Event{Level: logging.LevelError, Subsystem: logging.MTA, Name: "relay.fail", User: s.authUser, RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from, "recipients": len(s.relayTargets)}, Err: err.Error()})
 		// The spool is a local database; a write failure is transient, so defer.
 		return &smtp.TempError{Message: "4.3.0 could not queue the message, please retry later"}
@@ -1020,7 +1092,7 @@ func (s *session) queueForwards(body []byte, received time.Time) error {
 	for _, g := range s.forwards {
 		from := s.forwarding.ReversePath(s.from, g.domain, received)
 		sealed := s.forwarding.Seal(body, g.domain, received)
-		if err := s.spool.EnqueueForward(from, s.ret, s.envid, g.rcpts, sealed, received); err != nil {
+		if err := s.spool.EnqueueForwardWithOptions(from, s.ret, s.envid, g.rcpts, sealed, received, relay.EnqueueOptions{RequireTLS: s.requireTLS}); err != nil {
 			s.logger.Emit(logging.Event{Level: logging.LevelError, Subsystem: logging.MTA, Name: "forward.fail", RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from, "domain": g.domain, "recipients": len(g.rcpts)}, Err: err.Error()})
 			return &smtp.TempError{Message: "4.3.0 could not queue the message, please retry later"}
 		}
@@ -1036,6 +1108,7 @@ func (s *session) Reset() {
 	s.forwards = nil
 	s.ret = ""
 	s.envid = ""
+	s.requireTLS = false
 }
 func (s *session) Logout() error { return nil }
 

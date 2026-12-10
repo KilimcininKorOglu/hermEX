@@ -25,6 +25,7 @@ func TestTLSSettingsDefaultsToManual(t *testing.T) {
 	mustNoErr(t, "read the TLS settings", err)
 	wantEq(t, "found on an empty table", found, false)
 	wantEq(t, "default mode", s.Mode, "manual")
+	wantEq(t, "default smime cipher", s.SMIMECipher, SMIMECipherAES256GCM)
 }
 
 // TestTLSSettingsRoundTripAndUpsert proves the ACME configuration round-trips,
@@ -32,7 +33,7 @@ func TestTLSSettingsDefaultsToManual(t *testing.T) {
 // than adding one, so the gateway always reads exactly one current mode.
 func TestTLSSettingsRoundTripAndUpsert(t *testing.T) {
 	d := setupTLSSettings(t)
-	want := TLSSettings{Mode: "acme", ACMEEmail: "ops@example.com", ACMECAURL: "https://acme-staging.example/dir", ACMEAgreed: true}
+	want := TLSSettings{Mode: "acme", ACMEEmail: "ops@example.com", ACMECAURL: "https://acme-staging.example/dir", ACMEAgreed: true, SMIMECipher: SMIMECipherAES256CBC}
 	mustNoErr(t, "save the ACME settings", d.SetTLSSettings(want))
 	got, found, err := d.GetTLSSettings()
 	mustNoErr(t, "read the TLS settings", err)
@@ -46,6 +47,7 @@ func TestTLSSettingsRoundTripAndUpsert(t *testing.T) {
 	wantEq(t, "saved row still found", found, true)
 	wantEq(t, "mode after re-save", got.Mode, "manual")
 	wantEq(t, "agreed after re-save", got.ACMEAgreed, false)
+	wantEq(t, "cipher defaults after re-save", got.SMIMECipher, SMIMECipherAES256GCM)
 	var n int
 	mustNoErr(t, "count the rows", d.db.QueryRow("SELECT COUNT(*) FROM tls_settings").Scan(&n))
 	wantEq(t, "rows after two saves", n, 1)
@@ -56,12 +58,13 @@ func TestTLSSettingsRoundTripAndUpsert(t *testing.T) {
 // requires (RFC 8555 section 7.3), are refused and leave the stored row as it was.
 func TestTLSSettingsRefusalKeepsTheStoredOne(t *testing.T) {
 	d := setupTLSSettings(t)
-	keep := TLSSettings{Mode: "acme", ACMEEmail: "ops@example.com", ACMEAgreed: true}
+	keep := TLSSettings{Mode: "acme", ACMEEmail: "ops@example.com", ACMEAgreed: true, SMIMECipher: SMIMECipherAES256GCM}
 	mustNoErr(t, "save the ACME settings", d.SetTLSSettings(keep))
 	for name, bad := range map[string]TLSSettings{
 		"unknown mode":      {Mode: "selfsigned"},
 		"empty mode":        {Mode: ""},
 		"mode with newline": {Mode: "manual\n"},
+		"unknown cipher":    {Mode: "manual", SMIMECipher: "3des"},
 		"acme without mail": {Mode: "acme", ACMEAgreed: true},
 		"acme not agreed":   {Mode: "acme", ACMEEmail: "ops@example.com"},
 		// RFC 8555 section 6.1: every ACME request is HTTPS, so a directory URL

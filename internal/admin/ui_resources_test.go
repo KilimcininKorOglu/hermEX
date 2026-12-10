@@ -210,12 +210,13 @@ func TestUIDomainAdminCanManagePlusAddressingAndMTASTS(t *testing.T) {
 		"plusAddressing": {"1"},
 		"mtaSTSEnabled":  {"1"},
 		"wkdEnabled":     {"1"},
+		"daneEnabled":    {"1"},
 		"sieveRuleMode":  {directory.SieveRuleModeSieveOnly},
 	}
 	put := htmxPUT(t, ts, "/admin/ui/domains/1", session, csrf, vals)
 	wantStatus(t, put, http.StatusOK, "save domain by domain admin")
-	if !d.updateDomainArg.PlusAddressing || !d.updateDomainArg.MTASTSEnabled || !d.updateDomainArg.WKDEnabled || d.updateDomainArg.SieveRuleMode != directory.SieveRuleModeSieveOnly {
-		t.Errorf("updateDomainArg = %+v, want PlusAddressing=true, MTASTSEnabled=true, WKDEnabled=true, SieveRuleMode=sieve_only", d.updateDomainArg)
+	if !d.updateDomainArg.PlusAddressing || !d.updateDomainArg.MTASTSEnabled || !d.updateDomainArg.WKDEnabled || !d.updateDomainArg.DANEEnabled || d.updateDomainArg.SieveRuleMode != directory.SieveRuleModeSieveOnly {
+		t.Errorf("updateDomainArg = %+v, want PlusAddressing=true, MTASTSEnabled=true, WKDEnabled=true, DANEEnabled=true, SieveRuleMode=sieve_only", d.updateDomainArg)
 	}
 
 	valsOff := url.Values{
@@ -225,8 +226,8 @@ func TestUIDomainAdminCanManagePlusAddressingAndMTASTS(t *testing.T) {
 	}
 	putOff := htmxPUT(t, ts, "/admin/ui/domains/1", session, csrf, valsOff)
 	wantStatus(t, putOff, http.StatusOK, "save domain off by domain admin")
-	if d.updateDomainArg.PlusAddressing || d.updateDomainArg.MTASTSEnabled || d.updateDomainArg.WKDEnabled {
-		t.Errorf("updateDomainArg off = %+v, want PlusAddressing=false, MTASTSEnabled=false, WKDEnabled=false", d.updateDomainArg)
+	if d.updateDomainArg.PlusAddressing || d.updateDomainArg.MTASTSEnabled || d.updateDomainArg.WKDEnabled || d.updateDomainArg.DANEEnabled {
+		t.Errorf("updateDomainArg off = %+v, want PlusAddressing=false, MTASTSEnabled=false, WKDEnabled=false, DANEEnabled=false", d.updateDomainArg)
 	}
 }
 

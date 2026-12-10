@@ -284,3 +284,21 @@ func TestDomainDetailShowsDNSRecords(t *testing.T) {
 		}
 	}
 }
+
+func TestPrescribeDomainDNSWithDANE(t *testing.T) {
+	sts := directory.MTASTSSettings{Enabled: false}
+	off := PrescribeDomainDNSWithOptions("tenant.com", "mail.hermex.test", "", "", sts, DomainDNSOptions{DANEEnabled: false})
+	wantNoRecord(t, byLabel(off), "DANE TLSA")
+
+	const sampleTLSA = "3 1 1 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	withVal := PrescribeDomainDNSWithOptions("tenant.com", "mail.hermex.test.", "", "", sts, DomainDNSOptions{
+		DANEEnabled: true,
+		TLSAValue:   sampleTLSA,
+	})
+	wantRecord(t, byLabel(withVal), "DANE TLSA", "TLSA", "_25._tcp.mail.hermex.test", sampleTLSA)
+
+	placeholder := PrescribeDomainDNSWithOptions("tenant.com", "mail.hermex.test", "", "", sts, DomainDNSOptions{
+		DANEEnabled: true,
+	})
+	wantRecordPrefix(t, byLabel(placeholder), "DANE TLSA", "TLSA", "3 1 1 ")
+}

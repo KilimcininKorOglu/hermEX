@@ -31,7 +31,7 @@ func TestAntispamSettingsRoundTrip(t *testing.T) {
 		t.Fatalf("Get on empty = %+v found %v err %v, want zero/not found", empty, found, err)
 	}
 
-	want := AntispamSettings{SPFFail: 5, SPFSoftFail: 2, DKIMFail: 3, DMARCFail: 6, DNSBLHit: 6, BayesSpam: 4, SARulesHit: 4, Threshold: 8, Zones: "zen.example,bl.example", BayesProb: 0.9, SAThreshold: 4.5, DMARCSMTPReject: true}
+	want := AntispamSettings{SPFFail: 5, SPFSoftFail: 2, DKIMFail: 3, DMARCFail: 6, DNSBLHit: 6, BayesSpam: 4, SARulesHit: 4, Threshold: 8, Zones: "zen.example,bl.example", BayesProb: 0.9, SAThreshold: 4.5, DMARCSMTPReject: true, URIBLHit: 7, URIBLZones: "multi.surbl.org,dbl.spamhaus.org"}
 	before := time.Now().UnixMilli()
 	if err := d.SetAntispamSettings(want); err != nil {
 		t.Fatal(err)

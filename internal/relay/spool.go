@@ -72,10 +72,28 @@ type Item struct {
 	// (e.g. "NEVER" or "SUCCESS,FAILURE"), empty when the sender supplied none.
 	// The give-up path consults it to decide whether a failure DSN is wanted.
 	Notify string
+	// ORCPT is the recipient's RFC 3461 original-recipient value.
+	ORCPT string
+	// RET is the message-level RFC 3461 RET value ("FULL" or "HDRS").
+	RET string
+	// ENVID is the message-level RFC 3461 envelope identifier.
+	ENVID string
+	// RequireTLS preserves RFC 8689 REQUIRETLS across outbound delivery hops.
+	RequireTLS bool
+	// EnqueuedAt records when the spool first accepted this message.
+	EnqueuedAt time.Time
+	// DelayNotified records whether a RFC 3461/3464 delayed DSN has already
+	// been emitted for this queued recipient so at most one is sent.
+	DelayNotified bool
 	// Delivered is set on an item read back by Unsettled: true when the mail
 	// exchanger already accepted the message and only the bookkeeping is missing,
 	// false when the attempt was started and its outcome is unknown.
 	Delivered bool
+}
+
+// EnqueueOptions carries transport security flags attached at submission time.
+type EnqueueOptions struct {
+	RequireTLS bool
 }
 
 // DSNRecipient is one external recipient together with its RFC 3461 per-recipient
@@ -213,6 +231,12 @@ func (s *Spool) Enqueue(from string, recipients []string, body []byte, now time.
 // bounce) and a future failure report can echo ENVID/ORCPT/RET. Empty strings
 // mean the sender supplied no preference, which preserves the pre-DSN behavior.
 func (s *Spool) EnqueueDSN(from, ret, envid string, recipients []DSNRecipient, body []byte, now time.Time) error {
+	return s.EnqueueDSNWithOptions(from, ret, envid, recipients, body, now, EnqueueOptions{})
+}
+
+// EnqueueDSNWithOptions is EnqueueDSN with transport security options such as
+// RFC 8689 REQUIRETLS.
+func (s *Spool) EnqueueDSNWithOptions(from, ret, envid string, recipients []DSNRecipient, body []byte, now time.Time, opts EnqueueOptions) error {
 	if len(recipients) == 0 {
 		return nil
 	}
@@ -221,7 +245,7 @@ func (s *Spool) EnqueueDSN(from, ret, envid string, recipients []DSNRecipient, b
 	if s.Signer != nil {
 		body = s.Signer.Sign(body)
 	}
-	return s.insert(from, ret, envid, recipients, body, now)
+	return s.insert(from, ret, envid, recipients, body, now, opts)
 }
 
 // EnqueueForward is EnqueueDSN without the author signature, for content this
@@ -230,22 +254,32 @@ func (s *Spool) EnqueueDSN(from, ret, envid string, recipients []DSNRecipient, b
 // a message would give a forged From in a hosted domain that domain's valid DKIM
 // signature. The forwarder vouches for it with an ARC seal instead.
 func (s *Spool) EnqueueForward(from, ret, envid string, recipients []DSNRecipient, body []byte, now time.Time) error {
+	return s.EnqueueForwardWithOptions(from, ret, envid, recipients, body, now, EnqueueOptions{})
+}
+
+// EnqueueForwardWithOptions is EnqueueForward with transport security options
+// such as RFC 8689 REQUIRETLS.
+func (s *Spool) EnqueueForwardWithOptions(from, ret, envid string, recipients []DSNRecipient, body []byte, now time.Time, opts EnqueueOptions) error {
 	if len(recipients) == 0 {
 		return nil
 	}
-	return s.insert(from, ret, envid, recipients, body, now)
+	return s.insert(from, ret, envid, recipients, body, now, opts)
 }
 
 // insert stores one message and its recipients in a single transaction.
-func (s *Spool) insert(from, ret, envid string, recipients []DSNRecipient, body []byte, now time.Time) (err error) {
+func (s *Spool) insert(from, ret, envid string, recipients []DSNRecipient, body []byte, now time.Time, opts EnqueueOptions) (err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer rollbackTx(tx, &err)
+	reqTLS := 0
+	if opts.RequireTLS {
+		reqTLS = 1
+	}
 	// #nosec G202 -- s.table returns fixed literal table name
-	res, err := tx.Exec(`INSERT INTO `+s.table("messages")+` (envelope_from, body, enqueued_at, ret, envid) VALUES (?, ?, ?, ?, ?)`,
-		from, body, now.Unix(), ret, envid)
+	res, err := tx.Exec(`INSERT INTO `+s.table("messages")+` (envelope_from, body, enqueued_at, ret, envid, require_tls) VALUES (?, ?, ?, ?, ?, ?)`,
+		from, body, now.Unix(), ret, envid, reqTLS)
 	if err != nil {
 		return err
 	}
@@ -273,7 +307,8 @@ func (s *Spool) Claim(now time.Time, limit int) (got []Item, err error) {
 		return s.claimMariaDB(now, limit)
 	}
 	rows, err := s.db.Query(`
-SELECT r.id, m.envelope_from, r.recipient, m.body, r.attempts, r.notify
+SELECT r.id, m.envelope_from, r.recipient, m.body, r.attempts, r.notify,
+       r.orcpt, m.ret, m.envid, m.require_tls, m.enqueued_at, r.delay_notified
   FROM recipients r JOIN messages m ON m.id = r.message_id
  WHERE r.next_attempt <= ? AND r.delivery_started = 0 AND r.delivered = 0 AND r.held = 0
  ORDER BY r.next_attempt, r.id
@@ -330,12 +365,20 @@ func (s *Spool) MarkDelivered(recipientID int64) error {
 	return execRelayStmt(s.db, `UPDATE `+s.table("recipients")+` SET delivered = 1 WHERE id = ?`, recipientID)
 }
 
+// MarkDelayNotified records that a delayed delivery status notification was sent
+// for this queued recipient so later retries do not repeat the delay notice.
+func (s *Spool) MarkDelayNotified(recipientID int64) error {
+	// #nosec G202 -- s.table returns fixed literal table name
+	return execRelayStmt(s.db, `UPDATE `+s.table("recipients")+` SET delay_notified = 1 WHERE id = ?`, recipientID)
+}
+
 // Unsettled returns every recipient whose delivery was started or completed but
 // whose row was never removed, oldest first.
 func (s *Spool) Unsettled() (got []Item, err error) {
 	// #nosec G202 -- s.table returns fixed literal table name
 	rows, err := s.db.Query(`
-SELECT r.id, m.envelope_from, r.recipient, m.body, r.attempts, r.notify, r.delivered
+SELECT r.id, m.envelope_from, r.recipient, m.body, r.attempts, r.notify,
+       r.orcpt, m.ret, m.envid, m.require_tls, m.enqueued_at, r.delay_notified, r.delivered
   FROM ` + s.table("recipients") + ` r JOIN ` + s.table("messages") + ` m ON m.id = r.message_id
  WHERE r.delivery_started > 0 OR r.delivered > 0
  ORDER BY r.id`)
@@ -346,10 +389,15 @@ SELECT r.id, m.envelope_from, r.recipient, m.body, r.attempts, r.notify, r.deliv
 	var items []Item
 	for rows.Next() {
 		var it Item
-		var delivered int
-		if err := rows.Scan(&it.RecipientID, &it.From, &it.Recipient, &it.Body, &it.Attempts, &it.Notify, &delivered); err != nil {
+		var reqTLS, delayNotif, delivered int
+		var enqUnix int64
+		if err := rows.Scan(&it.RecipientID, &it.From, &it.Recipient, &it.Body, &it.Attempts, &it.Notify,
+			&it.ORCPT, &it.RET, &it.ENVID, &reqTLS, &enqUnix, &delayNotif, &delivered); err != nil {
 			return nil, err
 		}
+		it.RequireTLS = reqTLS != 0
+		it.EnqueuedAt = time.Unix(enqUnix, 0).UTC()
+		it.DelayNotified = delayNotif != 0
 		it.Delivered = delivered != 0
 		items = append(items, it)
 	}

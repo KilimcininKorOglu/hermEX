@@ -16,6 +16,7 @@ import (
 	"hermex/internal/httplimit"
 	"hermex/internal/logging"
 	"hermex/internal/observability"
+	"hermex/internal/proxyproto"
 )
 
 // TLSSource supplies the TLS decision and configuration to a listener: whether to
@@ -43,6 +44,7 @@ type Option func(*options)
 type options struct {
 	frontDoor      bool
 	trustForwarded func(*http.Request) bool
+	proxyProto     proxyproto.Config
 }
 
 // FrontDoor marks this server as the outermost hop, the one clients connect to
@@ -56,6 +58,12 @@ func FrontDoor() Option { return func(o *options) { o.frontDoor = true } }
 // (for example, when an authenticated peer pod signed the hop).
 func TrustForwardedIf(fn func(*http.Request) bool) Option {
 	return func(o *options) { o.trustForwarded = fn }
+}
+
+// WithProxyProtocol configures HAProxy PROXY protocol v1/v2 parsing on the
+// accepted TCP connections before TLS handshakes begin.
+func WithProxyProtocol(cfg proxyproto.Config) Option {
+	return func(o *options) { o.proxyProto = cfg }
 }
 
 // New binds addr and returns a Server ready to Start, terminating TLS when tls
@@ -74,6 +82,7 @@ func New(addr string, h http.Handler, tlsSrc TLSSource, logger *logging.Logger, 
 	if err != nil {
 		return nil, err
 	}
+	ln = proxyproto.WrapListener(ln, o.proxyProto)
 	if tlsSrc.TLSEnabled() {
 		tc, err := tlsSrc.TLSConfig()
 		if err != nil {
@@ -157,6 +166,13 @@ func (s *Server) Shutdown(ctx context.Context) error { return s.httpSrv.Shutdown
 // daemons (IMAPS/POP3S/SMTPS), whose protocol servers accept the returned
 // net.Listener directly. It errors if tlsSrc has no certificate.
 func TLSListener(addr string, tlsSrc TLSSource) (net.Listener, error) {
+	return TLSListenerWithProxy(addr, tlsSrc, proxyproto.Config{})
+}
+
+// TLSListenerWithProxy binds addr, wraps accepted connections with PROXY
+// protocol v1/v2 when enabled, and terminates TLS with the hardened tls.Config
+// from tlsSrc.
+func TLSListenerWithProxy(addr string, tlsSrc TLSSource, pp proxyproto.Config) (net.Listener, error) {
 	tc, err := tlsSrc.TLSConfig()
 	if err != nil {
 		return nil, err
@@ -165,5 +181,6 @@ func TLSListener(addr string, tlsSrc TLSSource) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
+	ln = proxyproto.WrapListener(ln, pp)
 	return tls.NewListener(ln, tc), nil
 }

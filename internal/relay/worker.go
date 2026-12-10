@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -72,6 +73,13 @@ type Worker struct {
 	// after a failed bounce is none of the three. Returning nil when no notice was
 	// wanted (an RFC 3461 NOTIFY that excludes FAILURE) settles the row normally.
 	OnGiveUp func(it Item, cause error) error
+	// OnDelivered, if set, is called immediately after an external recipient accepts
+	// the message. remoteDSN reports whether the receiving MTA advertised RFC 3461
+	// DSN (and therefore received any NOTIFY= parameters onward).
+	OnDelivered func(it Item, remoteHost string, remoteDSN bool) error
+	// OnDelayed, if set, is called at most once per queued recipient when a transient
+	// deferral crosses DSNDelay so the sender can be sent an RFC 3464 delayed DSN.
+	OnDelayed func(it Item, cause error) error
 	// Guard, if set, is asked for permission before each pass and must report
 	// whether this process may drain the spool right now; the returned function
 	// releases the permission at the end of the pass. It is how a deployment
@@ -139,6 +147,8 @@ type Worker struct {
 	// restart; 0 means "fall back to the Backoff/MaxAttempts fields, then the default".
 	backoffOverride     atomic.Int64
 	maxAttemptsOverride atomic.Int64
+	dsnDelayOverride    atomic.Int64
+	dsnDelaySet         atomic.Bool
 
 	// GatewayDialer opens a connection to a gateway's "host:port"; nil dials TCP with
 	// the worker's dial timeout. Injected so tests can redirect a gateway to a local
@@ -222,6 +232,38 @@ func (w *Worker) SetRetryPolicy(backoff time.Duration, maxAttempts int) {
 	if maxAttempts > 0 {
 		w.maxAttemptsOverride.Store(int64(maxAttempts))
 	}
+}
+
+const defaultDSNDelay = 4 * time.Hour
+
+// SetDSNDelay sets how long a transiently deferred recipient waits before
+// OnDelayed is triggered (0 disables delayed DSN generation).
+func (w *Worker) SetDSNDelay(delay time.Duration) {
+	if delay < 0 {
+		delay = 0
+	}
+	w.dsnDelayOverride.Store(int64(delay))
+	w.dsnDelaySet.Store(true)
+}
+
+func (w *Worker) dsnDelay() time.Duration {
+	if w.dsnDelaySet.Load() {
+		return time.Duration(w.dsnDelayOverride.Load())
+	}
+	return defaultDSNDelay
+}
+
+// RequireTLSError records a permanent failure to satisfy RFC 8689 REQUIRETLS
+// on an outbound hop so the relay worker bounces immediately without downgrade.
+type RequireTLSError struct {
+	Reason string
+}
+
+func (e *RequireTLSError) Error() string { return e.Reason }
+
+type deliverOutcome struct {
+	host      string
+	remoteDSN bool
 }
 
 const (
@@ -414,9 +456,15 @@ func (w *Worker) attempt(it Item, now time.Time) (bool, error) {
 	)
 	// A panic while delivering this recipient is its failed attempt, not the end of
 	// the daemon: the row is still queued, so a crash would repeat on every start.
-	e := lifecycle.Contain(func() error { return w.deliver(it) })
+	var out deliverOutcome
+	e := lifecycle.Contain(func() error {
+		var derr error
+		out, derr = w.deliverWithOutcome(it)
+		return derr
+	})
 	observability.EndSpan(span, e)
 	if e == nil {
+		w.notifyDelivered(it, out)
 		if se := w.settleDelivered(it); se != nil {
 			return false, se
 		}
@@ -478,9 +526,36 @@ func (w *Worker) settleFailure(it Item, now time.Time, e error) error {
 	if re := w.Spool.Retry(it.RecipientID, now.Add(w.retryDelay(it.Attempts)), e.Error()); re != nil {
 		return re
 	}
+	w.maybeNotifyDelay(it, now, e)
 	observability.RecordRelayDelivery("deferred", rcptDomain(it.Recipient))
 	w.log(logging.LevelWarn, "relay.defer", it, e)
 	return nil
+}
+
+func (w *Worker) notifyDelivered(it Item, out deliverOutcome) {
+	if w.OnDelivered == nil || it.From == "" {
+		return
+	}
+	if err := w.OnDelivered(it, out.host, out.remoteDSN); err != nil {
+		w.log(logging.LevelWarn, "relay.delivered_dsn.fail", it, err)
+	}
+}
+
+func (w *Worker) maybeNotifyDelay(it Item, now time.Time, cause error) {
+	delay := w.dsnDelay()
+	if delay <= 0 || it.DelayNotified || it.EnqueuedAt.IsZero() || w.OnDelayed == nil || it.From == "" {
+		return
+	}
+	if now.Sub(it.EnqueuedAt) < delay {
+		return
+	}
+	if err := w.OnDelayed(it, cause); err != nil {
+		w.log(logging.LevelWarn, "relay.delay_dsn.fail", it, err)
+		return
+	}
+	if err := w.Spool.MarkDelayNotified(it.RecipientID); err != nil {
+		w.log(logging.LevelWarn, "relay.delay_dsn.mark_fail", it, err)
+	}
 }
 
 // settleGiveUp tells the sender (OnGiveUp) and settles the recipient. When the
@@ -611,15 +686,6 @@ func (w *Worker) retryDelay(attempts int) time.Duration {
 // net/smtp attaches the SMTPUTF8 keyword whenever the server advertises it, but
 // it never inspects the address, so without this check a UTF-8 envelope goes out
 // raw on a session that never negotiated the extension.
-func mailFrom(c *smtp.Client, it Item, host string) error {
-	if !isASCII(it.From) || !isASCII(it.Recipient) {
-		if ok, _ := c.Extension("SMTPUTF8"); !ok {
-			return fmt.Errorf("smtputf8: %s carries a non-ASCII envelope address but %s does not offer SMTPUTF8", it.Recipient, host)
-		}
-	}
-	return c.Mail(it.From)
-}
-
 // isASCII reports whether every byte of s is in the ASCII range.
 func isASCII(s string) bool {
 	for i := range len(s) {
@@ -630,9 +696,12 @@ func isASCII(s string) bool {
 	return true
 }
 
-// isPermanent reports whether err is a permanent SMTP rejection (a 5xx reply),
-// which must not be retried. Network and 4xx errors are transient.
+// isPermanent reports whether err is a permanent SMTP rejection (a 5xx reply)
+// or a permanent RFC 8689 REQUIRETLS policy failure, neither of which may be retried.
 func isPermanent(err error) bool {
+	if reqErr, ok := errors.AsType[*RequireTLSError](err); ok && reqErr != nil {
+		return true
+	}
 	if terr, ok := errors.AsType[*textproto.Error](err); ok {
 		return terr.Code >= 500 && terr.Code < 600
 	}
@@ -643,63 +712,83 @@ func isPermanent(err error) bool {
 // in priority order until one accepts the message. It returns the last error
 // when every host fails.
 func (w *Worker) deliver(it Item) error {
+	if outcome, err := w.deliverWithOutcome(it); err != nil {
+		return err
+	} else if outcome.host == "" {
+		return nil
+	}
+	return nil
+}
+
+func (w *Worker) deliverWithOutcome(it Item) (deliverOutcome, error) {
 	domain := domainPart(it.Recipient)
 	if domain == "" {
-		return fmt.Errorf("recipient %q has no domain", it.Recipient)
+		return deliverOutcome{}, fmt.Errorf("recipient %q has no domain", it.Recipient)
 	}
 	// A split domain's address belongs to the other mail system that shares the
 	// domain, so it goes straight to that host: the domain's MX names this server,
 	// and an outbound gateway would carry the mail outside the organization.
-	if handled, err := w.deliverSplit(domain, it); handled {
-		return err
+	if handled, out, err := w.deliverSplitWithOutcome(domain, it); handled {
+		return out, err
 	}
 	// An outbound gateway replaces the whole mail-exchanger path: the operator has
 	// decided every message leaves through this one server, so there is no MX to
 	// resolve and no recipient-domain TLS policy that could describe it.
 	if gw, ok := w.gatewayFor(domainPart(it.From)); ok {
-		return w.sendVia(gw, it)
+		remoteDSN, err := w.sendVia(gw, it)
+		return deliverOutcome{host: gw.Host, remoteDSN: remoteDSN}, err
 	}
 	hosts, err := w.mailExchangers(domain)
 	if err != nil {
-		return err
+		return deliverOutcome{}, err
 	}
 	pol := w.stsPolicy(domain, it)
 	return w.deliverToHosts(hosts, domain, it, pol)
 }
 
 // deliverToHosts tries each mail exchanger in priority order. In enforce mode,
-// only hosts matching the MTA-STS policy are tried.
-func (w *Worker) deliverToHosts(hosts []string, domain string, it Item, pol *mtasts.Policy) error {
-	enforce := pol != nil && pol.Mode == mtasts.ModeEnforce
+// only hosts matching the MTA-STS policy are tried unless TLS-Required: No applies.
+func (w *Worker) deliverToHosts(hosts []string, domain string, it Item, pol *mtasts.Policy) (deliverOutcome, error) {
+	enforce := (it.RequireTLS || !hasTLSRequiredNo(it.Body)) && pol != nil && pol.Mode == mtasts.ModeEnforce
 	var lastErr error
+	var reqErr *RequireTLSError
 	for idx := range hosts {
 		host := hosts[idx]
-		if enforce && !pol.MatchesMX(host) {
-			lastErr = fmt.Errorf("mtasts: %s is not listed in the enforce policy for %s", host, domain)
-			continue
+		remoteDSN, err := w.deliverToSingleHost(host, domain, it, pol, enforce)
+		if err == nil {
+			return deliverOutcome{host: host, remoteDSN: remoteDSN}, nil
 		}
-		if lastErr = w.send(host, it, pol); lastErr == nil {
-			return nil
+		lastErr = err
+		if rErr, ok := errors.AsType[*RequireTLSError](err); ok {
+			reqErr = rErr
 		}
 	}
-	return lastErr
+	if it.RequireTLS && reqErr != nil {
+		return deliverOutcome{}, reqErr
+	}
+	return deliverOutcome{}, lastErr
 }
 
-// deliverSplit sends a split domain's recipient to the domain's configured host.
-// handled is false when the domain is not split; a lookup error is handled and
-// defers the delivery.
-func (w *Worker) deliverSplit(domain string, it Item) (handled bool, err error) {
+func (w *Worker) deliverToSingleHost(host, domain string, it Item, pol *mtasts.Policy, enforce bool) (bool, error) {
+	if enforce && !pol.MatchesMX(host) {
+		return false, fmt.Errorf("mtasts: %s is not listed in the enforce policy for %s", host, domain)
+	}
+	return w.sendWithOutcome(host, it, pol)
+}
+
+func (w *Worker) deliverSplitWithOutcome(domain string, it Item) (handled bool, out deliverOutcome, err error) {
 	if w.SplitHost == nil {
-		return false, nil
+		return false, deliverOutcome{}, nil
 	}
 	host, err := w.SplitHost(domain)
 	if err != nil {
-		return true, fmt.Errorf("split domain %s: %w", domain, err)
+		return true, deliverOutcome{}, fmt.Errorf("split domain %s: %w", domain, err)
 	}
 	if host == "" {
-		return false, nil
+		return false, deliverOutcome{}, nil
 	}
-	return true, w.send(host, it, nil)
+	remoteDSN, err := w.sendWithOutcome(host, it, nil)
+	return true, deliverOutcome{host: host, remoteDSN: remoteDSN}, err
 }
 
 // mailExchangers resolves a domain to the hosts to try, in priority order.
@@ -740,68 +829,71 @@ func (w *Worker) stsPolicy(domain string, it Item) *mtasts.Policy {
 // STARTTLS is mandatory and the certificate is validated; in testing mode,
 // validation is checked and recorded for TLS-RPT without failing delivery;
 // otherwise TLS is opportunistic.
-func (w *Worker) send(host string, it Item, pol *mtasts.Policy) (err error) {
+func (w *Worker) send(host string, it Item, pol *mtasts.Policy) error {
+	if remoteDSN, err := w.sendWithOutcome(host, it, pol); err != nil {
+		return err
+	} else if !remoteDSN {
+		return nil
+	}
+	return nil
+}
+
+func (w *Worker) sendWithOutcome(host string, it Item, pol *mtasts.Policy) (remoteDSN bool, err error) {
 	dial := w.Dialer
 	if dial == nil {
 		dial = dialPort25
 	}
 	raw, err := dial(host)
 	if err != nil {
-		return err
+		return false, err
 	}
 	// A session without its deadline could hang on a stalled exchanger forever.
 	if err := raw.SetDeadline(time.Now().Add(sessionTimeout)); err != nil {
-		return errors.Join(err, raw.Close())
+		return false, errors.Join(err, raw.Close())
 	}
 	conn := &turnCapConn{Conn: raw}
 	c, err := smtp.NewClient(conn, host)
 	if err != nil {
-		return errors.Join(err, conn.Close())
+		return false, errors.Join(err, conn.Close())
 	}
 	defer closeSession(c, &err)
 
 	if err := c.Hello(w.heloName(conn.LocalAddr())); err != nil {
-		return err
+		return false, err
 	}
 	if err := w.negotiateTLS(c, host, it, pol); err != nil {
-		return err
+		return false, err
 	}
 	return sendMessage(c, it, host)
 }
 
-// sendVia delivers one item through the configured outbound gateway. The recipient
-// domain's MTA-STS policy, its TLSA records and TLS-RPT reporting are all deliberately not
-// consulted here: they describe that domain's own mail exchangers, and this connection goes
-// to the operator's relay instead. Transport security comes from the gateway's own setting,
-// and starttls is both mandatory and certificate-validated, so a gateway that stops
-// offering it fails the delivery rather than sending the mail in the clear.
-func (w *Worker) sendVia(gw Gateway, it Item) (err error) {
+func (w *Worker) sendVia(gw Gateway, it Item) (remoteDSN bool, err error) {
 	addr := net.JoinHostPort(gw.Host, strconv.Itoa(gw.Port))
 	conn, err := w.dialGateway(addr)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := conn.SetDeadline(time.Now().Add(sessionTimeout)); err != nil {
-		return errors.Join(err, conn.Close())
+		return false, errors.Join(err, conn.Close())
 	}
 	conn = &turnCapConn{Conn: conn}
 	if gw.ImplicitTLS {
-		conn = tls.Client(conn, &tls.Config{ServerName: gw.Host, MinVersion: tls.VersionTLS12})
+		conn = tls.Client(conn, &tls.Config{ServerName: gw.Host, MinVersion: tls.VersionTLS12, RootCAs: w.RootCAs})
 	}
 	c, err := smtp.NewClient(conn, gw.Host)
 	if err != nil {
-		return errors.Join(err, conn.Close())
+		return false, errors.Join(err, conn.Close())
 	}
 	defer closeSession(c, &err)
 
 	if err := c.Hello(w.heloName(conn.LocalAddr())); err != nil {
-		return err
+		return false, err
 	}
-	if err := gatewayTLS(c, gw); err != nil {
-		return err
+	if err := w.ensureGatewayTLS(c, gw, it); err != nil {
+		return false, err
 	}
 	if err := gatewayAuth(c, gw); err != nil {
-		return err
+		return false, err
 	}
 	return sendMessage(c, it, gw.Host)
 }
@@ -815,17 +907,30 @@ func (w *Worker) dialGateway(addr string) (net.Conn, error) {
 	return net.DialTimeout("tcp", addr, dialTimeout)
 }
 
-// gatewayTLS upgrades a starttls gateway connection, requiring the upgrade and validating
-// the certificate. An implicit-TLS connection is already encrypted and a none gateway is a
-// deliberate cleartext choice, so both are left alone.
-func gatewayTLS(c *smtp.Client, gw Gateway) error {
-	if !gw.RequireSTARTTLS {
-		return nil
+func (w *Worker) ensureGatewayTLS(c *smtp.Client, gw Gateway, it Item) error {
+	if gw.RequireSTARTTLS || (it.RequireTLS && !gw.ImplicitTLS) {
+		if err := w.startGatewayTLS(c, gw, it.RequireTLS); err != nil {
+			return err
+		}
 	}
-	if ok, _ := c.Extension("STARTTLS"); !ok {
+	if it.RequireTLS && !hasExt(c, "REQUIRETLS") {
+		return &RequireTLSError{Reason: fmt.Sprintf("requiretls: gateway %s does not advertise REQUIRETLS", gw.Host)}
+	}
+	return nil
+}
+
+func (w *Worker) startGatewayTLS(c *smtp.Client, gw Gateway, reqTLS bool) error {
+	if !hasExt(c, "STARTTLS") {
+		if reqTLS {
+			return &RequireTLSError{Reason: fmt.Sprintf("requiretls: gateway %s does not offer STARTTLS", gw.Host)}
+		}
 		return fmt.Errorf("gateway %s does not offer STARTTLS", gw.Host)
 	}
-	return c.StartTLS(&tls.Config{ServerName: gw.Host, MinVersion: tls.VersionTLS12})
+	err := c.StartTLS(&tls.Config{ServerName: gw.Host, MinVersion: tls.VersionTLS12, RootCAs: w.RootCAs})
+	if err != nil && reqTLS {
+		return &RequireTLSError{Reason: fmt.Sprintf("requiretls: gateway %s TLS failed: %v", gw.Host, err)}
+	}
+	return err
 }
 
 // gatewayAuth authenticates to the gateway when a username is configured. PLAIN is refused
@@ -846,17 +951,26 @@ func gatewayAuth(c *smtp.Client, gw Gateway) error {
 // opportunistically. Otherwise STARTTLS is opportunistic (RFC 7435): encrypt
 // when advertised, accepting any certificate.
 func (w *Worker) negotiateTLS(c *smtp.Client, host string, it Item, pol *mtasts.Policy) error {
-	daneRecs, daneTLS, err := w.lookupTLSA(host, it)
-	if err != nil {
-		return err
+	relaxed := !it.RequireTLS && hasTLSRequiredNo(it.Body)
+	var daneRecs []dane.Record
+	var daneTLS bool
+	if !relaxed {
+		var err error
+		daneRecs, daneTLS, err = w.lookupTLSA(host, it)
+		if err != nil {
+			return err
+		}
 	}
-	stsEnforce := pol != nil && pol.Mode == mtasts.ModeEnforce
-	stsTesting := pol != nil && pol.Mode == mtasts.ModeTesting
+	stsEnforce := !relaxed && pol != nil && pol.Mode == mtasts.ModeEnforce
+	stsTesting := !relaxed && pol != nil && pol.Mode == mtasts.ModeTesting
 	policyType := tlsPolicyType(daneTLS, stsEnforce, stsTesting)
 
-	hasTLS, extParams := c.Extension("STARTTLS")
-	if hasTLS && len(extParams) >= 0 {
+	if hasExt(c, "STARTTLS") {
 		return w.startTLS(c, host, it, daneRecs, pol, policyType, stsEnforce, stsTesting)
+	}
+	if it.RequireTLS {
+		w.recordTLS(it, host, policyType, tlsrpt.ResultStartTLSNotSupported)
+		return &RequireTLSError{Reason: fmt.Sprintf("requiretls: %s does not offer STARTTLS", host)}
 	}
 	return w.handleNoSTARTTLS(host, it, policyType, stsEnforce, stsTesting, daneTLS)
 }
@@ -879,12 +993,19 @@ func (w *Worker) handleNoSTARTTLS(host string, it Item, policyType string, stsEn
 
 func (w *Worker) startTLS(c *smtp.Client, host string, it Item, daneRecs []dane.Record, pol *mtasts.Policy, policyType string, stsEnforce, stsTesting bool) error {
 	var testCertErr error
-	cfg := tlsConfigFor(host, daneRecs, stsEnforce, stsTesting, &testCertErr, w.RootCAs)
+	strict := stsEnforce || it.RequireTLS
+	cfg := tlsConfigFor(host, daneRecs, strict, stsTesting && !it.RequireTLS, &testCertErr, w.RootCAs)
 	if err := c.StartTLS(cfg); err != nil {
 		w.recordTLS(it, host, policyType, tlsrpt.Classify(err))
+		if it.RequireTLS {
+			return &RequireTLSError{Reason: fmt.Sprintf("requiretls: TLS handshake/verification failed for %s: %v", host, err)}
+		}
 		return err
 	}
-	result := evaluateTLSResult(pol, host, stsTesting, testCertErr)
+	if it.RequireTLS && !hasExt(c, "REQUIRETLS") {
+		return &RequireTLSError{Reason: fmt.Sprintf("requiretls: %s does not advertise REQUIRETLS", host)}
+	}
+	result := evaluateTLSResult(pol, host, stsTesting && !it.RequireTLS, testCertErr)
 	w.recordTLS(it, host, policyType, result)
 	return nil
 }
@@ -986,39 +1107,282 @@ func tlsConfigFor(host string, daneRecs []dane.Record, stsEnforce, stsTesting bo
 	return &tls.Config{ServerName: host, RootCAs: roots, InsecureSkipVerify: !stsEnforce} // #nosec G402 -- opportunistic STARTTLS, verification is on when stsEnforce and off only for best-effort delivery
 }
 
-// sendMessage runs the SMTP transaction: envelope, data, and a polite QUIT.
-func sendMessage(c *smtp.Client, it Item, host string) error {
-	// RFC 6531 §3.5: an internationalized message MUST NOT be sent to a mail
-	// exchanger that does not offer SMTPUTF8. net/smtp adds the keyword whenever
-	// the server advertises it, but it never checks the address, so without this
-	// guard a UTF-8 envelope goes out raw on a session that never negotiated it.
-	// The host is refused rather than tried, so delivery falls through to the next
-	// mail exchanger, the way a required STARTTLS that is not offered does.
-	if err := mailFrom(c, it, host); err != nil {
+// sendMessage runs the SMTP transaction using ESMTP DSN, REQUIRETLS,
+// PIPELINING (RFC 2920), and CHUNKING/BDAT (RFC 3030) when advertised.
+func sendMessage(c *smtp.Client, it Item, host string) (bool, error) {
+	if err := checkSMTPUTF8(c, it, host); err != nil {
+		return false, err
+	}
+	remoteDSN := hasExt(c, "DSN")
+	mailCmd := buildMailFromCmd(c, it, remoteDSN)
+	rcptCmd := buildRcptToCmd(it, remoteDSN)
+
+	if hasExt(c, "CHUNKING") {
+		if err := sendChunked(c, mailCmd, rcptCmd, it.Body); err != nil {
+			return remoteDSN, err
+		}
+	} else {
+		if err := sendData(c, mailCmd, rcptCmd, it.Body); err != nil {
+			return remoteDSN, err
+		}
+	}
+	if err := c.Quit(); err != nil {
+		slog.Info("relay: QUIT after accepted message failed", "host", host, "err", err)
+	}
+	return remoteDSN, nil
+}
+
+func hasExt(c *smtp.Client, name string) bool {
+	ok, val := c.Extension(name)
+	return ok && len(val) >= 0
+}
+
+func checkSMTPUTF8(c *smtp.Client, it Item, host string) error {
+	if isASCII(it.From) && isASCII(it.Recipient) {
+		return nil
+	}
+	if !hasExt(c, "SMTPUTF8") {
+		return fmt.Errorf("smtputf8: %s carries a non-ASCII envelope address but %s does not offer SMTPUTF8", it.Recipient, host)
+	}
+	return nil
+}
+
+func buildMailFromCmd(c *smtp.Client, it Item, remoteDSN bool) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "MAIL FROM:<%s>", it.From)
+	if hasExt(c, "8BITMIME") {
+		b.WriteString(" BODY=8BITMIME")
+	}
+	if hasExt(c, "SMTPUTF8") {
+		b.WriteString(" SMTPUTF8")
+	}
+	if it.RequireTLS {
+		b.WriteString(" REQUIRETLS")
+	}
+	if remoteDSN {
+		if it.RET != "" {
+			fmt.Fprintf(&b, " RET=%s", it.RET)
+		}
+		if it.ENVID != "" {
+			fmt.Fprintf(&b, " ENVID=%s", it.ENVID)
+		}
+	}
+	return b.String()
+}
+
+func buildRcptToCmd(it Item, remoteDSN bool) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "RCPT TO:<%s>", it.Recipient)
+	if remoteDSN {
+		if it.Notify != "" {
+			fmt.Fprintf(&b, " NOTIFY=%s", it.Notify)
+		}
+		if it.ORCPT != "" {
+			fmt.Fprintf(&b, " ORCPT=%s", it.ORCPT)
+		}
+	}
+	return b.String()
+}
+
+func sendChunked(c *smtp.Client, mailCmd, rcptCmd string, body []byte) error {
+	if err := writeEnvelope(c, mailCmd, rcptCmd, ""); err != nil {
 		return err
 	}
-	if err := c.Rcpt(it.Recipient); err != nil {
+	if err := writeFormatted(c.Text.W, "BDAT %d LAST\r\n", len(body)); err != nil {
 		return err
 	}
-	wc, err := c.Data()
-	if err != nil {
+	if err := writeBytes(c.Text.W, body); err != nil {
 		return err
 	}
-	if _, err := wc.Write(it.Body); err != nil {
+	if err := c.Text.W.Flush(); err != nil {
+		return err
+	}
+	return readExpect(c.Text, 250)
+}
+
+func sendData(c *smtp.Client, mailCmd, rcptCmd string, body []byte) error {
+	if hasExt(c, "PIPELINING") {
+		if err := writeEnvelope(c, mailCmd, rcptCmd, "DATA"); err != nil {
+			return err
+		}
+	} else {
+		if err := writeEnvelope(c, mailCmd, rcptCmd, ""); err != nil {
+			return err
+		}
+		if err := sendLineExpect(c.Text, "DATA", 354); err != nil {
+			return err
+		}
+	}
+	wc := c.Text.DotWriter()
+	if err := writeBytes(wc, body); err != nil {
 		return err
 	}
 	if err := wc.Close(); err != nil {
 		return err
 	}
-	// The 250 the mail exchanger returns to the end-of-data dot is the acceptance,
-	// so the message is delivered from here on. QUIT only closes the session
-	// politely, and many servers hang up as soon as they have accepted, so a QUIT
-	// error must not undo the acceptance: reporting it as a failure would send the
-	// same message again to the next host and again on the next pass.
-	if err := c.Quit(); err != nil {
-		slog.Info("relay: QUIT after accepted message failed", "host", host, "err", err)
+	return readExpect(c.Text, 250)
+}
+
+type byteWriter interface {
+	Write([]byte) (int, error)
+}
+
+type stringFlushWriter interface {
+	WriteString(string) (int, error)
+	Flush() error
+}
+
+func writeBytes(w byteWriter, data []byte) error {
+	n, err := w.Write(data)
+	if err == nil && n != len(data) {
+		return errors.New("relay: short SMTP write")
+	}
+	return err
+}
+
+func writeFormatted(w interface {
+	Write([]byte) (int, error)
+}, format string, args ...any) error {
+	n, err := fmt.Fprintf(w, format, args...)
+	if err == nil && n < 0 {
+		return errors.New("relay: negative write count")
+	}
+	return err
+}
+
+func readExpect(tp *textproto.Conn, expectCode int) error {
+	code, msg, err := tp.ReadResponse(expectCode)
+	if err != nil {
+		return err
+	}
+	if code != expectCode {
+		return &textproto.Error{Code: code, Msg: msg}
 	}
 	return nil
+}
+
+func writeEnvelope(c *smtp.Client, mailCmd, rcptCmd, thirdCmd string) error {
+	if hasExt(c, "PIPELINING") {
+		return writePipelinedEnvelope(c.Text, mailCmd, rcptCmd, thirdCmd)
+	}
+	if err := sendLineExpect(c.Text, mailCmd, 250); err != nil {
+		return err
+	}
+	if err := sendLineExpect(c.Text, rcptCmd, 250); err != nil {
+		return err
+	}
+	if thirdCmd != "" {
+		return sendLineExpect(c.Text, thirdCmd, 354)
+	}
+	return nil
+}
+
+func writePipelinedEnvelope(tp *textproto.Conn, mailCmd, rcptCmd, thirdCmd string) error {
+	if err := writeBatch(tp.W, mailCmd, rcptCmd, thirdCmd); err != nil {
+		return err
+	}
+	mailErr := readExpect(tp, 250)
+	rcptErr := readExpect(tp, 250)
+	var thirdErr error
+	if thirdCmd != "" {
+		thirdErr = readExpect(tp, 354)
+	}
+	if mailErr != nil {
+		return mailErr
+	}
+	if rcptErr != nil {
+		return rcptErr
+	}
+	return thirdErr
+}
+
+func writeBatch(w stringFlushWriter, mailCmd, rcptCmd, thirdCmd string) error {
+	if err := writeStr(w, mailCmd+"\r\n"+rcptCmd+"\r\n"); err != nil {
+		return err
+	}
+	if thirdCmd != "" {
+		if err := writeStr(w, thirdCmd+"\r\n"); err != nil {
+			return err
+		}
+	}
+	return w.Flush()
+}
+
+func writeStr(w interface {
+	WriteString(string) (int, error)
+}, s string) error {
+	n, err := w.WriteString(s)
+	if err == nil && n != len(s) {
+		return errors.New("relay: short SMTP string write")
+	}
+	return err
+}
+
+func sendLineExpect(tp *textproto.Conn, cmd string, expectCode int) error {
+	if err := writeStr(tp.W, cmd+"\r\n"); err != nil {
+		return err
+	}
+	if err := tp.W.Flush(); err != nil {
+		return err
+	}
+	return readExpect(tp, expectCode)
+}
+
+func hasTLSRequiredNo(body []byte) bool {
+	hdrBytes := headerBlock(body)
+	if len(hdrBytes) == 0 {
+		return false
+	}
+	for _, val := range unfoldHeaderValues(hdrBytes, "TLS-Required") {
+		if strings.EqualFold(strings.TrimSpace(val), "no") {
+			return true
+		}
+	}
+	return false
+}
+
+func unfoldHeaderValues(hdrBytes []byte, wantName string) []string {
+	normalized := bytes.ReplaceAll(hdrBytes, []byte("\r\n"), []byte("\n"))
+	lines := strings.Split(string(normalized), "\n")
+	var out []string
+	var curName, curVal string
+	flush := func() {
+		if strings.EqualFold(curName, wantName) {
+			out = append(out, curVal)
+		}
+	}
+	for _, line := range lines {
+		if isContinuation(line) && curName != "" {
+			curVal += " " + strings.TrimSpace(line)
+			continue
+		}
+		flush()
+		curName, curVal = splitHeaderLine(line)
+	}
+	flush()
+	return out
+}
+
+func isContinuation(line string) bool {
+	return len(line) > 0 && (line[0] == ' ' || line[0] == '\t')
+}
+
+func splitHeaderLine(line string) (string, string) {
+	name, val, ok := strings.Cut(line, ":")
+	if !ok {
+		return "", ""
+	}
+	return strings.TrimSpace(name), strings.TrimSpace(val)
+}
+
+func headerBlock(body []byte) []byte {
+	if hdr, rest, ok := bytes.Cut(body, []byte("\r\n\r\n")); ok && rest != nil {
+		return hdr
+	}
+	if hdr, rest, ok := bytes.Cut(body, []byte("\n\n")); ok && rest != nil {
+		return hdr
+	}
+	return body
 }
 
 // closeSession closes an SMTP client and joins a close failure into *err. A

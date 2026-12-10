@@ -37,8 +37,9 @@ type Backend interface {
 // upper-cased, or empty; ENVID is the sender's envelope identifier as received,
 // still xtext-encoded). Empty means the sender supplied none.
 type MailParams struct {
-	RET   string
-	ENVID string
+	RET        string
+	ENVID      string
+	RequireTLS bool
 }
 
 // RcptParams carries the validated ESMTP RCPT TO parameters the backend acts on.
@@ -509,6 +510,11 @@ func (c *smtpConn) checkMailParams(arg string, params map[string]string) (MailPa
 	if !ok {
 		return MailParams{}, 501, "5.5.4 syntax error in DSN parameter", false
 	}
+	reqTLS, code, msg, ok := parseRequireTLSParam(arg, c.tls)
+	if !ok {
+		return MailParams{}, code, msg, false
+	}
+	mailDSN.RequireTLS = reqTLS
 	return mailDSN, 0, "", true
 }
 
@@ -937,6 +943,9 @@ func (s *Server) greetEHLO(w *ew, arg string, isTLS, authAvailable, oauthAvailab
 	if s.TLSConfig != nil && !isTLS {
 		lines = append(lines, "STARTTLS")
 	}
+	if isTLS {
+		lines = append(lines, "REQUIRETLS")
+	}
 	if authAvailable {
 		authLine := "AUTH PLAIN LOGIN"
 		if oauthAvailable {
@@ -1225,6 +1234,36 @@ func validRET(up string) bool { return up == "FULL" || up == "HDRS" }
 // validEnvID reports whether an ENVID value is a well-formed envelope id
 // (RFC 3461 §4.4: xtext, at most 100 characters).
 func validEnvID(v string) bool { return len(v) <= 100 && validXtext(v) }
+
+// parseRequireTLSParam enforces RFC 8689 §3 on MAIL FROM: REQUIRETLS takes no
+// value and is only accepted on a TLS-encrypted session.
+func parseRequireTLSParam(arg string, isTLS bool) (bool, int, string, bool) {
+	before, after, found := strings.Cut(arg, ">")
+	if !found || before == "" {
+		return false, 0, "", true
+	}
+	seen := 0
+	for f := range strings.FieldsSeq(after) {
+		k, val, hasEq := strings.Cut(f, "=")
+		if !strings.EqualFold(k, "REQUIRETLS") {
+			continue
+		}
+		if hasEq || val != "" {
+			return false, 555, "5.5.4 REQUIRETLS takes no value", false
+		}
+		seen++
+	}
+	if seen == 0 {
+		return false, 0, "", true
+	}
+	if seen > 1 {
+		return false, 501, "5.5.4 duplicate REQUIRETLS parameter", false
+	}
+	if !isTLS {
+		return false, 530, "5.7.0 Must issue a STARTTLS command first", false
+	}
+	return true, 0, "", true
+}
 
 // dsnRcptParams parses and validates the RFC 3461 NOTIFY and ORCPT parameters of a
 // RCPT TO argument. ok is false when a value is malformed or either parameter

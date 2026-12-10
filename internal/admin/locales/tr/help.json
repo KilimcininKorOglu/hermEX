@@ -9,7 +9,9 @@
       "threshold": "Toplam puanı bu değere ulaşan ileti Gereksiz klasörüne gider. Alan adı veya kullanıcı eşiği bu değerin yerine geçer.",
       "bayesProb": "Bayes modelinin spam olasılığı bu değere ulaştığında Bayes spam ağırlığı puana eklenir.",
       "saThreshold": "SpamAssassin kurallarının toplam puanı bu değere ulaştığında SpamAssassin kuralları ağırlığı puana eklenir.",
-      "zones": "İstemcinin IP adresinin arandığı DNS engel listesi bölgeleri. Listede bulunmak DNSBL ağırlığını ekler. Denetimi kapatmak için boş bırakın."
+      "zones": "İstemcinin IP adresinin arandığı DNS engel listesi bölgeleri. Listede bulunmak DNSBL ağırlığını ekler. Denetimi kapatmak için boş bırakın.",
+      "uriblZones": "İleti gövdesindeki URL alan adlarının sorgulandığı URIBL/SURBL bölgeleri. Her eşleşen bölge URIBL ağırlığını ekler. Kapatmak için boş bırakın.",
+      "dsnDelay": "NOTIFY=DELAY isteyen gönderenlere gecikme DSN bildirimi gönderilmeden önce beklenecek süre (saniye). Kapatmak için 0 girin."
     },
     "limits": {
       "imapLiteral": "Bir IMAP istemcisinin tek komutta gönderebileceği en büyük literal, örneğin APPEND ile yüklediği ileti. Aynı zamanda IMAP APPENDLIMIT (RFC 7889) limiti olarak ilan edilir.",

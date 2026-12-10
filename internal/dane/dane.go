@@ -16,13 +16,17 @@ package dane
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"crypto/sha512"
 	"crypto/x509"
 	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/miekg/dns"
@@ -152,20 +156,136 @@ func usableRecords(answer []dns.RR) (usable []Record, present bool) {
 // over TCP when the UDP answer is truncated (TLSA RRsets with DNSSEC signatures
 // often exceed the UDP payload).
 func (r *Resolver) query(name string) (*dns.Msg, error) {
+	return queryTLSAContext(context.Background(), r.addr(), name, r.timeout())
+}
+
+// ComputeTLSA311 returns a RFC 7672 DANE-EE(3) SPKI(1) SHA-256(1) association
+// string formatted as "3 1 1 <64-hex>" for cert.
+func ComputeTLSA311(cert *x509.Certificate) (string, error) {
+	if cert == nil || len(cert.RawSubjectPublicKeyInfo) == 0 {
+		return "", errors.New("dane: certificate has empty SubjectPublicKeyInfo")
+	}
+	sum := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
+	return "3 1 1 " + hex.EncodeToString(sum[:]), nil
+}
+
+// ComputeTLSA311FromPEM parses the first X.509 CERTIFICATE block from pemBytes
+// and returns its "3 1 1 <sha256>" TLSA record text.
+func ComputeTLSA311FromPEM(pemBytes []byte) (string, error) {
+	rest := pemBytes
+	for len(rest) > 0 {
+		var block *pem.Block
+		block, rest = pem.Decode(rest)
+		if block == nil {
+			break
+		}
+		if block.Type != "CERTIFICATE" {
+			continue
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return "", fmt.Errorf("dane: parse certificate: %w", err)
+		}
+		return ComputeTLSA311(cert)
+	}
+	return "", errors.New("dane: no CERTIFICATE PEM block found")
+}
+
+// ParseTLSARecordText parses a whitespace-separated TLSA presentation string
+// ("<usage> <selector> <matching> <hex>") and reports whether it is SMTP-usable.
+func ParseTLSARecordText(line string) (Record, bool) {
+	fields := strings.Fields(strings.TrimSpace(line))
+	if len(fields) != 4 {
+		return Record{}, false
+	}
+	usage, errU := strconv.ParseUint(fields[0], 10, 8)
+	sel, errS := strconv.ParseUint(fields[1], 10, 8)
+	match, errM := strconv.ParseUint(fields[2], 10, 8)
+	if errU != nil || errS != nil || errM != nil {
+		return Record{}, false
+	}
+	data, err := hex.DecodeString(fields[3])
+	if err != nil {
+		return Record{}, false
+	}
+	rec := Record{
+		Usage:        uint8(usage),
+		Selector:     uint8(sel),
+		MatchingType: uint8(match),
+		Data:         data,
+	}
+	return rec, rec.usable()
+}
+
+// LookupTLSAStatus queries DNS TLSA records for qname (or "_25._tcp.<host>" if
+// qname does not start with "_") using serverAddr or /etc/resolv.conf when empty.
+// It returns formatted association strings ("<usage> <selector> <matching> <hex>")
+// and whether the resolver returned the DNSSEC AuthenticatedData (AD) bit.
+func LookupTLSAStatus(ctx context.Context, serverAddr, qname string) (records []string, dnssecAD bool, err error) {
+	addr := resolveServerAddr(serverAddr)
+	if addr == "" {
+		return nil, false, errors.New("dane: no DNS resolver configured")
+	}
+	target := normalizeTLSAQueryName(qname)
+	resp, err := queryTLSAContext(ctx, addr, target, 5*time.Second)
+	if err != nil {
+		return nil, false, err
+	}
+	if resp.Rcode == dns.RcodeServerFailure {
+		return nil, false, fmt.Errorf("%w resolving %s", ErrBogus, target)
+	}
+	if resp.Rcode != dns.RcodeSuccess && resp.Rcode != dns.RcodeNameError {
+		return nil, false, fmt.Errorf("dane: TLSA query for %s returned rcode %d", target, resp.Rcode)
+	}
+	for idx := range resp.Answer {
+		t, ok := resp.Answer[idx].(*dns.TLSA)
+		if !ok {
+			continue
+		}
+		rec := fmt.Sprintf("%d %d %d %s", t.Usage, t.Selector, t.MatchingType, strings.ToLower(t.Certificate))
+		records = append(records, rec)
+	}
+	return records, resp.AuthenticatedData, nil
+}
+
+func normalizeTLSAQueryName(qname string) string {
+	trimmed := strings.TrimSpace(qname)
+	if !strings.HasPrefix(trimmed, "_") {
+		trimmed = "_25._tcp." + trimmed
+	}
+	return dns.Fqdn(trimmed)
+}
+
+func resolveServerAddr(serverAddr string) string {
+	if strings.TrimSpace(serverAddr) != "" {
+		return (&Resolver{Addr: strings.TrimSpace(serverAddr)}).addr()
+	}
+	cfg, err := dns.ClientConfigFromFile("/etc/resolv.conf")
+	if err != nil || len(cfg.Servers) == 0 {
+		return ""
+	}
+	port := cfg.Port
+	if port == "" {
+		port = "53"
+	}
+	return net.JoinHostPort(cfg.Servers[0], port)
+}
+
+func queryTLSAContext(ctx context.Context, addr, name string, timeout time.Duration) (*dns.Msg, error) {
 	m := new(dns.Msg)
 	m.SetQuestion(name, dns.TypeTLSA)
 	m.SetEdns0(4096, true)
 	m.RecursionDesired = true
 
-	c := &dns.Client{Net: "udp", Timeout: r.timeout()}
-	resp, _, err := c.Exchange(m, r.addr())
-	if err != nil {
+	c := &dns.Client{Net: "udp", Timeout: timeout}
+	resp, rtt, err := c.ExchangeContext(ctx, m, addr)
+	if err != nil || rtt < 0 {
 		return nil, err
 	}
 	if resp.Truncated {
 		c.Net = "tcp"
-		resp, _, err = c.Exchange(m, r.addr())
-		if err != nil {
+		resp, rtt, err = c.ExchangeContext(ctx, m, addr)
+		if err != nil || rtt < 0 {
 			return nil, err
 		}
 	}

@@ -152,3 +152,41 @@ func certPool(t *testing.T, certPath string) *x509.CertPool {
 	}
 	return pool
 }
+
+func TestRequireTLSRequiresEncryptedSession(t *testing.T) {
+	sess := &fakeSession{}
+	srv := startSTARTTLSServer(t, sess)
+	conn, err := net.Dial("tcp", srv.addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mustClose(t, conn)
+	r := textproto.NewReader(bufio.NewReader(conn))
+	readCodedReply(t, r, 220, "greeting")
+	send(t, conn, "EHLO client.test\r\n")
+	plainEHLO := readCodedReply(t, r, 250, "EHLO plaintext")
+	if strings.Contains(plainEHLO, "REQUIRETLS") {
+		t.Fatalf("plaintext EHLO must not advertise REQUIRETLS:\n%s", plainEHLO)
+	}
+	send(t, conn, "MAIL FROM:<alice@test> REQUIRETLS\r\n")
+	readCodedReply(t, r, 530, "MAIL REQUIRETLS before TLS")
+
+	send(t, conn, "STARTTLS\r\n")
+	readCodedReply(t, r, 220, "STARTTLS")
+	tc := tls.Client(conn, &tls.Config{RootCAs: certPool(t, srv.certPath), ServerName: "127.0.0.1"})
+	if err := tc.Handshake(); err != nil {
+		t.Fatalf("TLS handshake: %v", err)
+	}
+	tr := textproto.NewReader(bufio.NewReader(tc))
+	send(t, tc, "EHLO client.test\r\n")
+	tlsEHLO := readCodedReply(t, tr, 250, "EHLO TLS")
+	if !strings.Contains(tlsEHLO, "REQUIRETLS") {
+		t.Fatalf("TLS EHLO must advertise REQUIRETLS:\n%s", tlsEHLO)
+	}
+	send(t, tc, "MAIL FROM:<alice@test> REQUIRETLS=yes\r\n")
+	readCodedReply(t, tr, 555, "REQUIRETLS with value")
+
+	send(t, tc, "MAIL FROM:<alice@test> REQUIRETLS\r\n")
+	readCodedReply(t, tr, 250, "MAIL REQUIRETLS over TLS")
+	wantEq(t, sess.lastMail.RequireTLS, true, "MailParams.RequireTLS")
+}

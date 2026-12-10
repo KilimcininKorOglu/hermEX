@@ -74,3 +74,22 @@ func TestStripOwnAuthResultsHostileShapes(t *testing.T) {
 	want := "Authentication-Results: mx.hermex.test.evil.example; spf=pass\nSubject: hi\n\nbody\n"
 	wantEq(t, got, want, "stripped hostile Authentication-Results")
 }
+
+func TestAuthResultsFieldWithBIMIAndStrip(t *testing.T) {
+	v := Verdict{SPF: AuthPass, DKIM: AuthPass, DMARC: AuthPass}
+	f := AuthResultsFieldWithBIMI("mx.hermex.test", v, "a@brand.example", "brand.example", &BIMIRecord{
+		Status:   "pass",
+		Domain:   "brand.example",
+		Selector: "default",
+	})
+	for _, want := range []string{"bimi=pass", "header.d=brand.example", "header.selector=default"} {
+		if !strings.Contains(f, want) {
+			t.Errorf("field missing %q: %s", want, f)
+		}
+	}
+	raw := []byte("BIMI-Verified: true\r\nBIMI-Location: https://evil.test/x.svg\r\nSubject: hi\r\n\r\nbody\r\n")
+	stripped := string(StripBIMIHeaders(raw))
+	if strings.Contains(stripped, "BIMI-Verified") || strings.Contains(stripped, "BIMI-Location") {
+		t.Fatalf("forged BIMI headers survived strip: %q", stripped)
+	}
+}

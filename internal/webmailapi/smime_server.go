@@ -144,11 +144,20 @@ func (s *Server) applySmime(mailbox string, raw []byte, recipients []string, sig
 	if _, ownCert, ok := unlockSmimeIdentity(st, s.secret); ok {
 		certs = append(certs, ownCert)
 	}
-	env, err := smime.Encrypt(inner, certs)
+	env, err := smime.EncryptWithCipher(inner, certs, s.outboundSMIMECipher())
 	if err != nil {
 		return nil, fmt.Errorf("could not encrypt the message: %w", err)
 	}
 	return append(identity, env...), nil
+}
+
+func (s *Server) outboundSMIMECipher() string {
+	if s != nil && s.SMIMECipher != nil {
+		if c := strings.TrimSpace(s.SMIMECipher()); c != "" {
+			return c
+		}
+	}
+	return smime.CipherAES256GCM
 }
 
 // smimeOpen decrypts (with the server-mode reader's key) then verifies a received
@@ -168,6 +177,11 @@ func (s *Server) smimeOpen(st *objectstore.Store, raw []byte, from string) ([]by
 	if smime.IsSigned(content) {
 		status.Signed = true
 		status.Verified, status.SignedBy = s.smimeStatusFor(content, from)
+		if smime.IsOpaqueSigned(content) {
+			if sig, err := smime.Verify(content); err == nil && len(sig.Content) > 0 {
+				content = sig.Content
+			}
+		}
 	}
 	return content, status
 }

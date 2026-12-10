@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/smallstep/pkcs7"
 )
@@ -52,6 +53,28 @@ func Sign(content []byte, cert *x509.Certificate, key crypto.PrivateKey) ([]byte
 	return append(out, tail...), nil
 }
 
+// SignOpaque wraps content as an attached S/MIME application/pkcs7-mime
+// signed-data entity (opaque signature, RFC 5751 §3.4.2).
+func SignOpaque(content []byte, cert *x509.Certificate, key crypto.PrivateKey) ([]byte, error) {
+	sd, err := pkcs7.NewSignedData(content)
+	if err != nil {
+		return nil, fmt.Errorf("smime: new signed data: %w", err)
+	}
+	sd.SetDigestAlgorithm(pkcs7.OIDDigestAlgorithmSHA256)
+	if err := sd.AddSigner(cert, key, pkcs7.SignerInfoConfig{}); err != nil {
+		return nil, fmt.Errorf("smime: add signer: %w", err)
+	}
+	der, err := sd.Finish()
+	if err != nil {
+		return nil, fmt.Errorf("smime: finish opaque signature: %w", err)
+	}
+	return []byte("Content-Type: application/pkcs7-mime; smime-type=signed-data; name=\"smime.p7m\"\r\n" +
+		"Content-Transfer-Encoding: base64\r\n" +
+		"Content-Disposition: attachment; filename=\"smime.p7m\"\r\n" +
+		"MIME-Version: 1.0\r\n\r\n" +
+		base64Wrap(der) + "\r\n"), nil
+}
+
 // Signature is a checked S/MIME signature: the leaf certificate that produced it,
 // every certificate the message carried (the signer's own plus any intermediates,
 // for chain building), and the content the signature covers.
@@ -75,6 +98,9 @@ func Verify(raw []byte) (Signature, error) {
 	if err != nil {
 		return Signature{}, err
 	}
+	if isPKCS7MimeType(mt) {
+		return verifyOpaque(raw, params)
+	}
 	if mt != "multipart/signed" {
 		return Signature{}, ErrNotSigned
 	}
@@ -95,6 +121,43 @@ func Verify(raw []byte) (Signature, error) {
 		return Signature{}, fmt.Errorf("smime: signature verification failed: %w", err)
 	}
 	return Signature{Signer: p7.GetOnlySigner(), Certs: p7.Certificates, Content: content}, nil
+}
+
+func verifyOpaque(raw []byte, params map[string]string) (Signature, error) {
+	if stype := strings.ToLower(strings.TrimSpace(params["smime-type"])); stype != "" && stype != "signed-data" {
+		return Signature{}, ErrNotSigned
+	}
+	der, err := extractOpaqueSignedDER(raw)
+	if err != nil {
+		return Signature{}, err
+	}
+	p7, err := pkcs7.Parse(der)
+	if err != nil {
+		return Signature{}, fmt.Errorf("smime: parse opaque signed data: %w", err)
+	}
+	if len(p7.Signers) == 0 || len(p7.Content) == 0 {
+		return Signature{}, errors.New("smime: opaque signed data missing signer or content")
+	}
+	if err := p7.Verify(); err != nil {
+		return Signature{}, fmt.Errorf("smime: opaque signature verification failed: %w", err)
+	}
+	return Signature{Signer: p7.GetOnlySigner(), Certs: p7.Certificates, Content: p7.Content}, nil
+}
+
+func extractOpaqueSignedDER(raw []byte) ([]byte, error) {
+	before, body, ok := bytes.Cut(raw, []byte("\r\n\r\n"))
+	if !ok && len(before) == 0 {
+		return nil, errors.New("smime: opaque signed message has no body")
+	}
+	der, err := decodeBase64Body(body)
+	if err != nil {
+		return nil, fmt.Errorf("smime: decode opaque signed body: %w", err)
+	}
+	oid, okOID := inspectCMSContentType(der)
+	if !okOID || !oid.Equal(oidCMSSignedData) {
+		return nil, ErrNotSigned
+	}
+	return der, nil
 }
 
 // splitSigned extracts the signed content (the first multipart part, verbatim)

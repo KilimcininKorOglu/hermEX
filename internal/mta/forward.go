@@ -167,6 +167,7 @@ func (s *session) routeForwardDest(owner, dest, notify string) (routed bool, err
 		if overReceiveQuotaFor(t) != nil {
 			return false, nil
 		}
+		t.notify = notify
 		s.targets = append(s.targets, t)
 		s.recordForwardedLineage(owner, dest)
 		return true, nil

@@ -177,6 +177,7 @@ func (s *Server) antispamPageData(r *http.Request, notice panelNotice) map[strin
 		data["Weights"] = sc.weights
 		data["Threshold"] = sc.threshold
 		data["Zones"] = sc.zones
+		data["URIBLZones"] = sc.uriblZones
 		data["BayesProb"] = sc.bayesProb
 		data["DMARCSMTPReject"] = sc.dmarcSMTPReject
 	}
@@ -199,6 +200,7 @@ type antispamScoring struct {
 	weights         antispam.Weights
 	threshold       int
 	zones           string
+	uriblZones      string
 	bayesProb       float64
 	saThreshold     float64
 	dmarcSMTPReject bool
@@ -218,7 +220,7 @@ func (s *Server) scoringSettings() (antispamScoring, error) {
 		return sc, err
 	}
 	sc.weights = weightsFromSettings(st)
-	sc.threshold, sc.zones = st.Threshold, st.Zones
+	sc.threshold, sc.zones, sc.uriblZones = st.Threshold, st.Zones, st.URIBLZones
 	if st.BayesProb > 0 {
 		sc.bayesProb = st.BayesProb
 	}
@@ -362,6 +364,7 @@ func (s *Server) addRelaySettings(data map[string]any, failed readFailures) {
 	}
 	data["RelayBackoff"] = rs.BackoffSeconds
 	data["RelayMaxAttempts"] = rs.MaxAttempts
+	data["RelayDSNDelay"] = rs.DSNDelaySeconds
 }
 
 // addDigestSettings reports the quarantine digest: the stored settings, or the
@@ -537,11 +540,16 @@ func (s *Server) handleUISaveRelay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	backoff, attempts := formInt(r, "backoff"), formInt(r, "attempts")
-	if backoff < 1 || attempts < 1 {
+	dsnDelay := formInt(r, "dsn_delay_seconds")
+	if backoff < 1 || attempts < 1 || dsnDelay < 0 {
 		s.render(w, r, "relay-panel", s.antispamPageData(r, errorNotice("antispam.relayInvalid")))
 		return
 	}
-	if err := s.dir.SetRelaySettings(directory.RelaySettings{BackoffSeconds: backoff, MaxAttempts: attempts}); err != nil {
+	if err := s.dir.SetRelaySettings(directory.RelaySettings{
+		BackoffSeconds:  backoff,
+		MaxAttempts:     attempts,
+		DSNDelaySeconds: dsnDelay,
+	}); err != nil {
 		s.render(w, r, "relay-panel", s.antispamPageData(r, s.failNotice("antispam.relayFailed", err)))
 		return
 	}
@@ -593,7 +601,7 @@ func validBaseURL(s string) bool {
 func weightsFromSettings(st directory.AntispamSettings) antispam.Weights {
 	return antispam.Weights{
 		SPFFail: st.SPFFail, SPFSoftFail: st.SPFSoftFail, DKIMFail: st.DKIMFail, DMARCFail: st.DMARCFail,
-		DNSBLHit: st.DNSBLHit, BayesSpam: st.BayesSpam, SARulesHit: st.SARulesHit,
+		DNSBLHit: st.DNSBLHit, URIBLHit: st.URIBLHit, BayesSpam: st.BayesSpam, SARulesHit: st.SARulesHit,
 	}
 }
 
@@ -622,15 +630,17 @@ func (s *Server) handleUISaveAntispamSettings(w http.ResponseWriter, r *http.Req
 		DKIMFail:        formInt(r, "dkim_fail"),
 		DMARCFail:       formInt(r, "dmarc_fail"),
 		DNSBLHit:        formInt(r, "dnsbl_hit"),
+		URIBLHit:        formInt(r, "uribl_hit"),
 		BayesSpam:       formInt(r, "bayes_spam"),
 		SARulesHit:      formInt(r, "sa_rules_hit"),
 		Threshold:       formInt(r, "threshold"),
 		Zones:           strings.TrimSpace(r.FormValue("zones")),
+		URIBLZones:      strings.TrimSpace(r.FormValue("uribl_zones")),
 		BayesProb:       bayesProb,
 		SAThreshold:     saThreshold,
 		DMARCSMTPReject: r.FormValue("dmarc_smtp_reject") == "1" || r.FormValue("dmarc_smtp_reject") == "on",
 	}
-	if min(st.SPFFail, st.SPFSoftFail, st.DKIMFail, st.DMARCFail, st.DNSBLHit, st.BayesSpam, st.SARulesHit) < 0 {
+	if min(st.SPFFail, st.SPFSoftFail, st.DKIMFail, st.DMARCFail, st.DNSBLHit, st.URIBLHit, st.BayesSpam, st.SARulesHit) < 0 {
 		s.render(w, r, "scoring-panel", s.antispamPageData(r, errorNotice("antispam.weightInvalid")))
 		return
 	}

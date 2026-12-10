@@ -9,7 +9,9 @@
       "threshold": "A message whose summed score reaches this value is filed to Junk. A domain or user threshold overrides it.",
       "bayesProb": "The Bayesian model's spam probability at or above which the Bayesian spam weight is added to the score.",
       "saThreshold": "The summed score of the SpamAssassin rules at or above which the SpamAssassin rules weight is added to the score.",
-      "zones": "The DNS blocklist zones the client IP address is looked up in. A listing adds the DNSBL weight. Leave it empty to turn the check off."
+      "zones": "The DNS blocklist zones the client IP address is looked up in. A listing adds the DNSBL weight. Leave it empty to turn the check off.",
+      "uriblZones": "The URI DNSBL/SURBL zones that body link domains are looked up in. Each hit zone adds the URIBL weight. Leave empty to turn the check off.",
+      "dsnDelay": "Seconds after enqueue before sending a Delay DSN to senders requesting NOTIFY=DELAY. Set to 0 to disable delay notifications."
     },
     "limits": {
       "imapLiteral": "The largest literal an IMAP client may send in one command, such as the message it uploads with APPEND. Also advertised as the IMAP APPENDLIMIT (RFC 7889).",

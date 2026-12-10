@@ -152,7 +152,7 @@ func (s *Server) handleUIDomainDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	maps.Copy(data, s.dkimData(dd.Name))
 	s.addDomainGateway(data, failed, dd.Name)
-	s.addDomainDNSRecords(data, dd.Name, dd.MTASTSEnabled, dd.WKDEnabled)
+	s.addDomainDNSRecords(data, dd.Name, dd.MTASTSEnabled, dd.WKDEnabled, dd.DANEEnabled)
 	s.render(w, r, "domain_detail.html", data)
 }
 
@@ -234,7 +234,7 @@ func (s *Server) addDomainPolicies(data map[string]any, failed readFailures, dd 
 // the MTA-STS/TLSRPT records when publishing is enabled globally and for this domain.
 // When either input could not be read no list is built, because it would tell the
 // owner to generate a key that may exist, or leave out the MTA-STS records the domain needs.
-func (s *Server) addDomainDNSRecords(data map[string]any, domain string, domainSTSEnabled, domainWKDEnabled bool) {
+func (s *Server) addDomainDNSRecords(data map[string]any, domain string, domainSTSEnabled, domainWKDEnabled, domainDANEEnabled bool) {
 	sts, stsFound, err := s.dir.GetMTASTSSettings()
 	if !stsFound {
 		sts = directory.MTASTSSettings{}
@@ -253,7 +253,13 @@ func (s *Server) addDomainDNSRecords(data map[string]any, domain string, domainS
 		if txtVal, ok := data["DKIMPublicTXT"].(string); ok {
 			dkimValue = txtVal
 		}
-		data["DNSRecords"] = PrescribeDomainDNS(domain, s.paths.ServerHostname(), dkimName, dkimValue, sts, domainSTSEnabled, domainWKDEnabled)
+		opts := DomainDNSOptions{
+			MTASTSEnabled: domainSTSEnabled,
+			WKDEnabled:    domainWKDEnabled,
+			DANEEnabled:   domainDANEEnabled,
+			TLSAValue:     ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
+		}
+		data["DNSRecords"] = PrescribeDomainDNSWithOptions(domain, s.paths.ServerHostname(), dkimName, dkimValue, sts, opts)
 	}
 }
 
@@ -333,6 +339,7 @@ func buildUIDomainUpdate(r *http.Request, hs int, sieveMode string) directory.Do
 		PlusAddressing: formChecked(r, "plusAddressing"),
 		MTASTSEnabled:  formChecked(r, "mtaSTSEnabled"),
 		WKDEnabled:     formChecked(r, "wkdEnabled"),
+		DANEEnabled:    formChecked(r, "daneEnabled"),
 		SieveRuleMode:  sieveMode,
 	}
 }

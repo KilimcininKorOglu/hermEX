@@ -27,6 +27,7 @@ import (
 	"hermex/internal/oauth2auth"
 	"hermex/internal/objectstore"
 	"hermex/internal/observability"
+	"hermex/internal/proxyproto"
 	"hermex/internal/tlscert"
 )
 
@@ -93,6 +94,10 @@ func openDirectory(cfgPath string) (*config.Config, *sql.DB, *directory.SQLDirec
 }
 
 func listenSieve(cfg *config.Config) (string, net.Listener) {
+	pp, err := cfg.ProxyProtocolConfig()
+	if err != nil {
+		log.Fatalf("hermex-sieve: proxy protocol: %v", err)
+	}
 	addr := cfg.SieveAddr
 	if addr == "" {
 		addr = ":4190"
@@ -101,7 +106,7 @@ func listenSieve(cfg *config.Config) (string, net.Listener) {
 	if err != nil {
 		log.Fatalf("hermex-sieve: listen %s: %v", addr, err)
 	}
-	return addr, ln
+	return addr, proxyproto.WrapListener(ln, pp)
 }
 
 func startTLS(cfg *config.Config, dir *directory.SQLDirectory, logger *logging.Logger, srv *managesieve.Server) *tlscert.Provider {

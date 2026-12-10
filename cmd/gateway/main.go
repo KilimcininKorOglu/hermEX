@@ -91,7 +91,12 @@ func main() {
 		_, _, ok := cluster.InboundHop(r, podSecret, time.Now())
 		return ok
 	})
-	hs, err := serve.New(addr, h, tlsSrc, logger, logging.Gateway, httpLimiter, serve.FrontDoor(), trustHop)
+	ppCfg, err := cfg.ProxyProtocolConfig()
+	if err != nil {
+		log.Fatalf("hermex-gateway: proxy protocol: %v", err)
+	}
+	ppOpt := serve.WithProxyProtocol(ppCfg)
+	hs, err := serve.New(addr, h, tlsSrc, logger, logging.Gateway, httpLimiter, serve.FrontDoor(), trustHop, ppOpt)
 	if err != nil {
 		log.Fatalf("hermex-gateway: %v", err)
 	}
@@ -102,10 +107,21 @@ func main() {
 	defer stop()
 	obsClose := observability.StartDaemon(ctx, "gateway", dir, logger)
 	log.Printf("hermex-gateway listening on %s", addr)
-	// Report the front door certificate's remaining validity, so a renewal that
-	// failed shows as degraded before clients start failing handshakes. Only the
-	// store-backed provider is covered: in acme mode CertMagic owns the renewal
-	// cycle and reports through its own logging.
+	comps := buildGatewayComponents(cfg, logger, tlsSrc, hs, router, httpLimiter, ppOpt)
+	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, logClose, db.Close, func() error { obsClose(); return nil }); err != nil {
+		log.Fatalf("hermex-gateway: %v", err)
+	}
+}
+
+func buildGatewayComponents(
+	cfg *config.Config,
+	logger *logging.Logger,
+	tlsSrc serve.TLSSource,
+	hs lifecycle.Component,
+	router *cluster.Router,
+	httpLimiter *httplimit.Limiter,
+	ppOpt serve.Option,
+) []lifecycle.Component {
 	var checks []health.Check
 	if p, ok := tlsSrc.(*tlscert.Provider); ok && p.TLSEnabled() {
 		checks = append(checks, tlscert.ExpiryCheck(p))
@@ -115,15 +131,13 @@ func main() {
 	if cfg.GatewayHTTPAddr != "" {
 		// Plain-HTTP listener that only redirects to https, so a bare name or an
 		// http:// link reaches the TLS front door.
-		rs, err := serve.New(cfg.GatewayHTTPAddr, httpsRedirect(), plainHTTP{}, logger, logging.Gateway, httpLimiter, serve.FrontDoor())
+		rs, err := serve.New(cfg.GatewayHTTPAddr, httpsRedirect(), plainHTTP{}, logger, logging.Gateway, httpLimiter, serve.FrontDoor(), ppOpt)
 		if err != nil {
 			log.Fatalf("hermex-gateway: http redirect: %v", err)
 		}
 		comps = append(comps, rs)
 	}
-	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, logClose, db.Close, func() error { obsClose(); return nil }); err != nil {
-		log.Fatalf("hermex-gateway: %v", err)
-	}
+	return comps
 }
 
 // routeHandler builds the longest-prefix proxy handler for every protocol the

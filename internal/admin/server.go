@@ -457,6 +457,9 @@ type Directory interface {
 	CreateIRMTemplate(t directory.IRMTemplate) (int64, error)
 	UpdateIRMTemplate(t directory.IRMTemplate) (bool, error)
 	DeleteIRMTemplate(id int64) (bool, error)
+	AddBIMIRootCA(label, certPEM string) (directory.BIMIRootCA, error)
+	ListBIMIRootCAs() ([]directory.BIMIRootCA, error)
+	DeleteBIMIRootCA(id int64) (bool, error)
 	TryLock(ctx context.Context, name string) (func(), bool, error)
 }
 
@@ -1028,6 +1031,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/ui/tls/upload", s.handleUITLSCertUpload)
 	mux.HandleFunc("POST /admin/ui/tls/delete", s.handleUITLSCertDelete)
 	mux.HandleFunc("POST /admin/ui/tls/mode", s.handleUITLSSettings)
+	mux.HandleFunc("POST /admin/ui/tls/bimi-roots", s.handleUIAddBIMIRootCA)
+	mux.HandleFunc("POST /admin/ui/tls/bimi-roots/{id}/delete", s.handleUIDeleteBIMIRootCA)
+	mux.Handle("GET /admin/bimi-roots", s.protect(s.requireSystem(s.handleListBIMIRootCAs)))
+	mux.Handle("POST /admin/bimi-roots", s.protect(s.requireSystem(s.handleAddBIMIRootCA)))
+	mux.Handle("DELETE /admin/bimi-roots/{id}", s.protect(s.requireSystem(s.handleDeleteBIMIRootCA)))
 	mux.HandleFunc("POST /admin/ui/mtasts", s.handleUIMTASTSSettings)
 	mux.HandleFunc("GET /admin/ui/sender-access", s.handleUISenderAccess)
 	mux.HandleFunc("POST /admin/ui/sender-access", s.handleUISaveSenderRule)

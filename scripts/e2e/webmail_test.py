@@ -1519,6 +1519,17 @@ def test_quarantine_portal_and_spam_actions(cfg: WebmailConfig, hdrs: dict[str, 
                     web_req(cfg.opener, cfg.base_url, f"/api/v1/mail/delete?id={urllib.parse.quote(str(item['id']))}", "DELETE", headers=hdrs)
 
 
+def test_bimi_and_smime_endpoints(cfg: WebmailConfig, hdrs: dict[str, str]) -> None:
+    # SSRF / plain-HTTP / missing-url rejection on BIMI SVG proxy.
+    st_missing, _, _ = web_req(cfg.opener, cfg.base_url, "/api/v1/bimi/logo", headers=hdrs)
+    st_http, _, _ = web_req(
+        cfg.opener, cfg.base_url,
+        "/api/v1/bimi/logo?url=" + urllib.parse.quote("http://127.0.0.1/logo.svg", safe=""),
+        headers=hdrs,
+    )
+    record("Webmail_bimi_logo_guards", st_missing == 400 and st_http in (400, 502), f"missing={st_missing} http={st_http}")
+
+
 def run_tests(args: argparse.Namespace) -> int:
     opener, cj = build_opener(args.insecure)
     cfg = WebmailConfig(
@@ -1546,6 +1557,7 @@ def run_tests(args: argparse.Namespace) -> int:
     test_calendar_scheduling_import_subs_public(cfg, hdrs, args.insecure)
     test_mrm_and_online_archive(cfg, hdrs)
     test_quarantine_portal_and_spam_actions(cfg, hdrs)
+    test_bimi_and_smime_endpoints(cfg, hdrs)
 
     st, _, _ = web_req(cfg.opener, cfg.base_url, "/api/v1/auth/logout", "POST", json_body={}, headers=hdrs)
     record("Webmail_logout", st in (200, 204), f"status={st}")

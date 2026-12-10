@@ -2263,6 +2263,91 @@ def verify_mcp_delegate_settings_and_photo(
             mcp_tool_json(cfg, token, sid, 289, "delete_user", {"email": em, "delete_files": True})
 
 
+def _generate_e2e_ca_pem() -> str:
+    proc = subprocess.run(
+        [
+            "openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+            "-nodes", "-keyout", "/dev/null", "-subj", "/CN=E2E-BIMI-Root",
+            "-addext", "basicConstraints=critical,CA:TRUE", "-days", "7",
+        ],
+        capture_output=True, text=True, check=False,
+    )
+    if proc.returncode != 0:
+        return ""
+    return proc.stdout
+
+
+def verify_transport_security_dane_uribl_bimi(
+    cfg: AdminMCPConfig, token: str, sid: str, dom_name: str,
+) -> None:
+    if not dom_name:
+        return
+    # 1. Domain DANE toggle + DNS TLSA prescription + check_dns DANE item, then restore.
+    ok_d_on, _ = mcp_tool_json(cfg, token, sid, 301, "update_domain", {"domain": dom_name, "dane_enabled": True})
+    ok_rec, recs = mcp_tool_json(cfg, token, sid, 302, "dns_records", {"domain": dom_name})
+    has_tlsa_rec = isinstance(recs, list) and any(
+        isinstance(r, dict) and r.get("Type") == "TLSA" and str(r.get("Name", "")).startswith("_25._tcp.")
+        for r in recs
+    )
+    ok_chk, chk_obj = mcp_tool_json(cfg, token, sid, 303, "check_dns", {"domain": dom_name})
+    chk_items = (chk_obj or {}).get("items") or [] if isinstance(chk_obj, dict) else []
+    has_tlsa_chk = any(isinstance(it, dict) and it.get("label") == "DANE TLSA" for it in chk_items)
+    mcp_tool_json(cfg, token, sid, 304, "update_domain", {"domain": dom_name, "dane_enabled": False})
+    record(
+        "MCP_DANE_Enable_Prescribe_Check_Restore",
+        ok_d_on and ok_rec and has_tlsa_rec and ok_chk and has_tlsa_chk,
+        f"tlsa_rec={has_tlsa_rec} tlsa_chk={has_tlsa_chk}",
+    )
+
+    # 2. Relay dsn_delay_seconds & Antispam uribl_hit/uribl_zones round-trip + restore.
+    ok_sys, sys_obj = mcp_tool_json(cfg, token, sid, 305, "show_system_settings", {})
+    orig_relay = dict((sys_obj or {}).get("relay") or {}) if isinstance(sys_obj, dict) else {}
+    orig_as = dict((sys_obj or {}).get("antispam") or {}) if isinstance(sys_obj, dict) else {}
+    try:
+        ok_rel, rel_res = mcp_tool_json(
+            cfg, token, sid, 306, "set_relay_settings",
+            {"settings": {"dsn_delay_seconds": 1800}},
+        )
+        ok_as, as_res = mcp_tool_json(
+            cfg, token, sid, 307, "set_antispam",
+            {"settings": {"uribl_hit": 7, "uribl_zones": "multi.uribl.com"}},
+        )
+        rel_ok = ok_rel and isinstance(rel_res, dict) and int(rel_res.get("DSNDelaySeconds") or 0) == 1800
+        as_ok = ok_as and isinstance(as_res, dict) and int(as_res.get("URIBLHit") or 0) == 7 and as_res.get("URIBLZones") == "multi.uribl.com"
+        record("MCP_RelayDSNDelay_And_URIBL_Settings", ok_sys and rel_ok and as_ok, f"rel={rel_ok} as={as_ok}")
+    finally:
+        if orig_relay:
+            mcp_tool_json(cfg, token, sid, 308, "set_relay_settings", {"settings": {"dsn_delay_seconds": int(orig_relay.get("DSNDelaySeconds") or 0)}})
+        if orig_as:
+            mcp_tool_json(
+                cfg, token, sid, 309, "set_antispam",
+                {"settings": {"uribl_hit": int(orig_as.get("URIBLHit") or 0), "uribl_zones": str(orig_as.get("URIBLZones") or "")}},
+            )
+
+    # 3. TLS S/MIME cipher toggle + restore, and BIMI Root CA CRUD + cleanup.
+    orig_tls = dict((sys_obj or {}).get("tls_settings") or {}) if isinstance(sys_obj, dict) else {}
+    orig_mode = str(orig_tls.get("Mode") or "manual")
+    orig_cipher = str(orig_tls.get("SMIMECipher") or "aes-256-gcm")
+    try:
+        ok_c1, t1 = mcp_tool_json(cfg, token, sid, 310, "set_tls_mode", {"mode": orig_mode, "smime_cipher": "aes-256-cbc"})
+        record(
+            "MCP_SMIMECipher_Toggle",
+            ok_c1 and isinstance(t1, dict) and t1.get("SMIMECipher") == "aes-256-cbc",
+            f"cipher={isinstance(t1, dict) and t1.get('SMIMECipher')}",
+        )
+    finally:
+        mcp_tool_json(cfg, token, sid, 311, "set_tls_mode", {"mode": orig_mode, "smime_cipher": orig_cipher})
+
+    ca_pem = _generate_e2e_ca_pem()
+    if ca_pem:
+        ok_ba, ba_obj = mcp_tool_json(cfg, token, sid, 312, "add_bimi_root", {"label": "E2E Temp BIMI CA", "cert_pem": ca_pem})
+        ba_id = int((ba_obj or {}).get("id") or 0) if isinstance(ba_obj, dict) else 0
+        ok_bl, bl_list = mcp_tool_json(cfg, token, sid, 313, "list_bimi_roots", {})
+        found_ba = isinstance(bl_list, list) and any(isinstance(x, dict) and int(x.get("id") or 0) == ba_id for x in bl_list)
+        ok_bd, _ = mcp_tool_json(cfg, token, sid, 314, "delete_bimi_root", {"id": ba_id}) if ba_id > 0 else (False, None)
+        record("MCP_BIMIRootCA_Lifecycle", ok_ba and ba_id > 0 and ok_bl and found_ba and ok_bd, f"id={ba_id}")
+
+
 def run_admin_mcp_lifecycle(cfg: AdminMCPConfig) -> None:
     hdrs = admin_login(cfg)
     if hdrs is None:
@@ -2289,6 +2374,7 @@ def run_admin_mcp_lifecycle(cfg: AdminMCPConfig) -> None:
                     time.sleep(15)
                     verify_av_quarantine_portal_and_phishing_e2e(cfg, hdrs, raw_tok, sid, dom_name)
                     verify_mcp_delegate_settings_and_photo(cfg, hdrs, raw_tok, sid, dom_name)
+                    verify_transport_security_dane_uribl_bimi(cfg, raw_tok, sid, dom_name)
     finally:
         cleanup_tokens(cfg, hdrs, created)
         st_out, _, _ = http_json(cfg.opener, cfg.admin_url, "/admin/logout", "POST", payload={}, headers=hdrs)

@@ -380,3 +380,34 @@ func assertImportedMTASTS(t *testing.T, mariaSpool *Spool, t0 time.Time) {
 		t.Fatalf("imported MTA-STS = (%q, %v, %v, %v)", body, exp, found, err)
 	}
 }
+
+func TestMariaDBRequireTLSAndDelayNotified(t *testing.T) {
+	sp, dsn := openMariaDBTestSpool(t)
+	if dsn == "" {
+		t.Fatal("empty test DSN")
+	}
+	t0 := time.Unix(1_700_000_500, 0).UTC()
+	body := []byte("From: a@example.test\r\nSubject: tls\r\n\r\nhi\r\n")
+	mustNoErr(t, sp.EnqueueDSNWithOptions("a@example.test", "HDRS", "env-tls", []DSNRecipient{
+		{Addr: "z@remote.test", Notify: "SUCCESS,DELAY", ORCPT: "rfc822;z@remote.test"},
+	}, body, t0, EnqueueOptions{RequireTLS: true}), "enqueue requiretls")
+
+	items := mustClaim(t, sp, t0, 10)
+	if len(items) != 1 {
+		t.Fatalf("claimed %d, want 1", len(items))
+	}
+	it := items[0]
+	wantEq(t, it.RequireTLS, true, "RequireTLS")
+	wantEq(t, it.RET, "HDRS", "RET")
+	wantEq(t, it.ENVID, "env-tls", "ENVID")
+	wantEq(t, it.ORCPT, "rfc822;z@remote.test", "ORCPT")
+	wantEq(t, it.EnqueuedAt.Unix(), t0.Unix(), "EnqueuedAt")
+	wantEq(t, it.DelayNotified, false, "DelayNotified")
+	mustNoErr(t, sp.MarkDelayNotified(it.RecipientID), "mark delay notified")
+	mustNoErr(t, sp.MarkStarted(it.RecipientID, t0), "mark started")
+	unsettled, err := sp.Unsettled()
+	mustNoErr(t, err, "unsettled")
+	if len(unsettled) != 1 || !unsettled[0].DelayNotified || !unsettled[0].RequireTLS {
+		t.Fatalf("unsettled = %+v, want DelayNotified=true RequireTLS=true", unsettled)
+	}
+}

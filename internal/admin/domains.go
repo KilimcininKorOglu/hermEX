@@ -130,6 +130,7 @@ func (s *Server) handleUpdateDomain(w http.ResponseWriter, r *http.Request) {
 		PlusAddressing           *bool   `json:"plusAddressing"`
 		MTASTSEnabled            *bool   `json:"mtaSTSEnabled"`
 		WKDEnabled               *bool   `json:"wkdEnabled"`
+		DANEEnabled              *bool   `json:"daneEnabled"`
 		SieveRuleMode            *string `json:"sieveRuleMode"`
 		DefaultRetentionPolicyID *int64  `json:"defaultRetentionPolicyId"`
 	}
@@ -158,6 +159,7 @@ func (s *Server) handleUpdateDomain(w http.ResponseWriter, r *http.Request) {
 		PlusAddressing: orKeep(req.PlusAddressing, cur.PlusAddressing),
 		MTASTSEnabled:  orKeep(req.MTASTSEnabled, cur.MTASTSEnabled),
 		WKDEnabled:     orKeep(req.WKDEnabled, cur.WKDEnabled),
+		DANEEnabled:    orKeep(req.DANEEnabled, cur.DANEEnabled),
 		SieveRuleMode:  sieveMode,
 	}
 	if res, err := s.dir.UpdateDomain(id, upd); err != nil || !res {
@@ -170,7 +172,7 @@ func (s *Server) handleUpdateDomain(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordAudit(r, directory.AuditEvent{
 		Category: "domain", Action: "domain.update", TargetType: "domain", Target: cur.Name, DomainID: id,
-		DetailsJSON: encodeSanitizedDetails(map[string]any{"status": upd.Status, "max_user": upd.MaxUser, "mtasts": upd.MTASTSEnabled}),
+		DetailsJSON: encodeSanitizedDetails(map[string]any{"status": upd.Status, "max_user": upd.MaxUser, "mtasts": upd.MTASTSEnabled, "dane": upd.DANEEnabled}),
 	})
 	w.WriteHeader(http.StatusNoContent)
 }

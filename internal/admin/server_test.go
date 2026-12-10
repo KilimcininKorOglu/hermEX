@@ -1,6 +1,10 @@
 package admin
 
 import (
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -123,7 +127,10 @@ type fakeDir struct {
 	dkimFound     bool
 
 	tlsCerts       []directory.TLSCertInfo
+	tlsCertPEMs    map[string]string
 	tlsSettings    *directory.TLSSettings
+	bimiRoots      []directory.BIMIRootCA
+	bimiRootSeq    int64
 	mtastsSettings *directory.MTASTSSettings
 	servers        []directory.Server
 
@@ -1046,6 +1053,10 @@ func (f *fakeDir) DeleteDKIMKeySelector(domain, selector string) error {
 	return nil
 }
 func (f *fakeDir) SetTLSCert(name, certPEM, keyPEM string, notAfter int64) error {
+	if f.tlsCertPEMs == nil {
+		f.tlsCertPEMs = make(map[string]string)
+	}
+	f.tlsCertPEMs[strings.ToLower(name)] = certPEM
 	for i := range f.tlsCerts {
 		if f.tlsCerts[i].Name == name {
 			f.tlsCerts[i].NotAfter = notAfter
@@ -1066,7 +1077,23 @@ func (f *fakeDir) DeleteTLSCert(name string) error {
 		}
 	}
 	f.tlsCerts = out
+	if f.tlsCertPEMs != nil {
+		delete(f.tlsCertPEMs, strings.ToLower(name))
+	}
 	return nil
+}
+func (f *fakeDir) FindServingTLSCertPEM(hostname string) (string, bool, error) {
+	if f.tlsCertPEMs == nil {
+		return "", false, nil
+	}
+	host := strings.ToLower(strings.TrimSpace(hostname))
+	if pemStr, ok := f.tlsCertPEMs[host]; ok && pemStr != "" {
+		return pemStr, true, nil
+	}
+	if pemStr, ok := f.tlsCertPEMs[""]; ok && pemStr != "" {
+		return pemStr, true, nil
+	}
+	return "", false, nil
 }
 func (f *fakeDir) GetTLSSettings() (directory.TLSSettings, bool, error) {
 	if err := f.readErrs["GetTLSSettings"]; err != nil {
@@ -3317,6 +3344,55 @@ func (f *fakeDir) DeleteIRMTemplate(id int64) (bool, error) {
 	for i := range f.irmTemplates {
 		if f.irmTemplates[i].ID == id {
 			f.irmTemplates = append(f.irmTemplates[:i], f.irmTemplates[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) AddBIMIRootCA(label, certPEM string) (directory.BIMIRootCA, error) {
+	label = strings.TrimSpace(label)
+	if label == "" {
+		return directory.BIMIRootCA{}, errors.New("directory: BIMI root CA label is required")
+	}
+	block, extra := pem.Decode([]byte(strings.TrimSpace(certPEM)))
+	if block == nil || block.Type != "CERTIFICATE" || len(strings.TrimSpace(string(extra))) > 0 {
+		return directory.BIMIRootCA{}, errors.New("directory: invalid BIMI root CA PEM")
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil || !cert.IsCA {
+		return directory.BIMIRootCA{}, errors.New("directory: BIMI root CA certificate must have IsCA=true")
+	}
+	sum := sha256.Sum256(cert.Raw)
+	fp := hex.EncodeToString(sum[:])
+	for idx := range f.bimiRoots {
+		if f.bimiRoots[idx].FingerprintSHA256 == fp {
+			return directory.BIMIRootCA{}, errors.New("directory: duplicate BIMI root CA")
+		}
+	}
+	f.bimiRootSeq++
+	rec := directory.BIMIRootCA{
+		ID:                f.bimiRootSeq,
+		Label:             label,
+		CertPEM:           string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})),
+		FingerprintSHA256: fp,
+		CreatedAt:         time.Now().UnixMilli(),
+	}
+	f.bimiRoots = append(f.bimiRoots, rec)
+	return rec, nil
+}
+
+func (f *fakeDir) ListBIMIRootCAs() ([]directory.BIMIRootCA, error) {
+	if err := f.readErrs["ListBIMIRootCAs"]; err != nil {
+		return nil, err
+	}
+	return append([]directory.BIMIRootCA(nil), f.bimiRoots...), nil
+}
+
+func (f *fakeDir) DeleteBIMIRootCA(id int64) (bool, error) {
+	for idx := range f.bimiRoots {
+		if f.bimiRoots[idx].ID == id {
+			f.bimiRoots = append(f.bimiRoots[:idx], f.bimiRoots[idx+1:]...)
 			return true, nil
 		}
 	}

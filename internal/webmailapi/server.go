@@ -19,6 +19,7 @@ import (
 	"hermex/internal/publicfolder"
 	"hermex/internal/relay"
 	"hermex/internal/serve"
+	"hermex/internal/smime"
 	"hermex/internal/sso"
 )
 
@@ -75,6 +76,8 @@ type Server struct {
 	oauthVerifier *oauth2auth.Verifier
 	ssoMgr        *sso.Manager
 	ssoDir        ssoDirectory
+	Revocation    *smime.RevocationChecker
+	SMIMECipher   func() string
 }
 
 // SetOAuthServer wires the built-in OAuth2 Authorization Server and Bearer verifier.

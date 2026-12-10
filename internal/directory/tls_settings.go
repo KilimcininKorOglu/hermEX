@@ -16,11 +16,19 @@ import (
 // account contact, ACMECAURL overrides the CA directory (empty = the CertMagic
 // default; a staging or pebble URL in non-production), and ACMEAgreed records that
 // the operator accepted the CA's terms of service.
+const (
+	// SMIMECipherAES256GCM selects RFC 8551 / RFC 5083 AuthEnvelopedData for outbound S/MIME encryption.
+	SMIMECipherAES256GCM = "aes-256-gcm"
+	// SMIMECipherAES256CBC selects RFC 5652 EnvelopedData AES-256-CBC for legacy S/MIME compatibility.
+	SMIMECipherAES256CBC = "aes-256-cbc"
+)
+
 type TLSSettings struct {
-	Mode       string
-	ACMEEmail  string
-	ACMECAURL  string
-	ACMEAgreed bool
+	Mode        string
+	ACMEEmail   string
+	ACMECAURL   string
+	ACMEAgreed  bool
+	SMIMECipher string
 }
 
 // GetTLSSettings returns the stored TLS-mode settings and whether a row exists. When
@@ -31,15 +39,18 @@ func (d *SQLDirectory) GetTLSSettings() (TLSSettings, bool, error) {
 	var s TLSSettings
 	var agreed int
 	err := d.db.QueryRow(
-		`SELECT mode, acme_email, acme_ca_url, acme_agreed FROM tls_settings WHERE id = 1`).
-		Scan(&s.Mode, &s.ACMEEmail, &s.ACMECAURL, &agreed)
+		`SELECT mode, acme_email, acme_ca_url, acme_agreed, smime_cipher FROM tls_settings WHERE id = 1`).
+		Scan(&s.Mode, &s.ACMEEmail, &s.ACMECAURL, &agreed, &s.SMIMECipher)
 	if errors.Is(err, sql.ErrNoRows) {
-		return TLSSettings{Mode: "manual"}, false, nil
+		return TLSSettings{Mode: "manual", SMIMECipher: SMIMECipherAES256GCM}, false, nil
 	}
 	if err != nil {
 		return TLSSettings{}, false, err
 	}
 	s.ACMEAgreed = agreed != 0
+	if s.SMIMECipher == "" {
+		s.SMIMECipher = SMIMECipherAES256GCM
+	}
 	return s, true, nil
 }
 
@@ -47,6 +58,9 @@ func (d *SQLDirectory) GetTLSSettings() (TLSSettings, bool, error) {
 // gateway reads them at startup to choose its certificate source; switching mode is
 // structural and takes effect on the next gateway start.
 func (d *SQLDirectory) SetTLSSettings(s TLSSettings) error {
+	if s.SMIMECipher == "" {
+		s.SMIMECipher = SMIMECipherAES256GCM
+	}
 	if err := validTLSSettings(s); err != nil {
 		return err
 	}
@@ -55,18 +69,22 @@ func (d *SQLDirectory) SetTLSSettings(s TLSSettings) error {
 		agreed = 1
 	}
 	_, err := d.db.Exec(
-		`INSERT INTO tls_settings (id, mode, acme_email, acme_ca_url, acme_agreed, updated_at)
-		 VALUES (1, ?, ?, ?, ?, ?)
+		`INSERT INTO tls_settings (id, mode, acme_email, acme_ca_url, acme_agreed, smime_cipher, updated_at)
+		 VALUES (1, ?, ?, ?, ?, ?, ?)
 		 ON DUPLICATE KEY UPDATE mode = VALUES(mode), acme_email = VALUES(acme_email),
 		   acme_ca_url = VALUES(acme_ca_url), acme_agreed = VALUES(acme_agreed),
-		   updated_at = VALUES(updated_at)`,
-		s.Mode, s.ACMEEmail, s.ACMECAURL, agreed, time.Now().UnixMilli())
+		   smime_cipher = VALUES(smime_cipher), updated_at = VALUES(updated_at)`,
+		s.Mode, s.ACMEEmail, s.ACMECAURL, agreed, s.SMIMECipher, time.Now().UnixMilli())
 	return err
 }
 
-// validTLSSettings refuses a mode the gateway does not know, and an ACME mode
-// without the contact address and accepted terms a CA account needs.
+// validTLSSettings refuses a mode the gateway does not know, an unsupported S/MIME
+// cipher, and an ACME mode without the contact address and accepted terms a CA
+// account needs.
 func validTLSSettings(s TLSSettings) error {
+	if err := ValidSMIMECipher(s.SMIMECipher); err != nil {
+		return err
+	}
 	switch s.Mode {
 	case "manual":
 		return nil
@@ -77,6 +95,15 @@ func validTLSSettings(s TLSSettings) error {
 		return validACMEAccount(s)
 	}
 	return errors.New("directory: the TLS mode must be manual or acme")
+}
+
+// ValidSMIMECipher validates the configured outbound S/MIME content encryption cipher.
+func ValidSMIMECipher(cipher string) error {
+	switch cipher {
+	case "", SMIMECipherAES256GCM, SMIMECipherAES256CBC:
+		return nil
+	}
+	return fmt.Errorf("directory: unsupported S/MIME cipher %q", cipher)
 }
 
 // validACMEAccount refuses a contact that is not one bare addr-spec (RFC 8555

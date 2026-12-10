@@ -233,6 +233,7 @@ func runShowDomain(c *cmdContext) {
 	outf("Plus Addressing:  %t\n", detail.PlusAddressing)
 	outf("MTA-STS Enabled:  %t\n", detail.MTASTSEnabled)
 	outf("WKD Enabled:      %t\n", detail.WKDEnabled)
+	outf("DANE Enabled:     %t\n", detail.DANEEnabled)
 	outf("Sieve Rule Mode:  %s\n", domainSieveRuleLabel(detail.SieveRuleMode))
 	showDomainMeta(detail)
 	showDomainExtended(c.dir, detail.Name, detail.ID)
@@ -341,6 +342,7 @@ type domainUpdateOpts struct {
 	plusAddressing *bool
 	mtaSTS         *bool
 	wkd            *bool
+	dane           *bool
 	orgID          *int64
 	title          *string
 	address        *string
@@ -393,6 +395,7 @@ func parseDomainUpdateBoolFlag(arg string, opts *domainUpdateOpts) error {
 		{"--plus-addressing=", &opts.plusAddressing},
 		{"--mta-sts=", &opts.mtaSTS},
 		{"--wkd=", &opts.wkd},
+		{"--dane=", &opts.dane},
 	} {
 		if val, ok := strings.CutPrefix(arg, bf.prefix); ok {
 			b, err := parseOnOffFlag(val)
@@ -497,6 +500,9 @@ func applyDomainBoolOpts(upd *directory.DomainUpdate, opts domainUpdateOpts) {
 	if opts.wkd != nil {
 		upd.WKDEnabled = *opts.wkd
 	}
+	if opts.dane != nil {
+		upd.DANEEnabled = *opts.dane
+	}
 }
 
 func applyDomainTextOpts(upd *directory.DomainUpdate, opts domainUpdateOpts) {
@@ -547,6 +553,7 @@ func runUpdateDomain(c *cmdContext) {
 		PlusAddressing: cur.PlusAddressing,
 		MTASTSEnabled:  cur.MTASTSEnabled,
 		WKDEnabled:     cur.WKDEnabled,
+		DANEEnabled:    cur.DANEEnabled,
 		SieveRuleMode:  cur.SieveRuleMode,
 	}
 	applyDomainUpdateOpts(&upd, opts)
@@ -581,7 +588,7 @@ func runSetDomainHomeserver(c *cmdContext) {
 		Status: cur.Status, Homeserver: nodeID, MaxUser: cur.MaxUser,
 		Title: cur.Title, Address: cur.Address, AdminName: cur.AdminName, Tel: cur.Tel,
 		PlusAddressing: cur.PlusAddressing, MTASTSEnabled: cur.MTASTSEnabled,
-		WKDEnabled: cur.WKDEnabled, SieveRuleMode: cur.SieveRuleMode,
+		WKDEnabled: cur.WKDEnabled, DANEEnabled: cur.DANEEnabled, SieveRuleMode: cur.SieveRuleMode,
 	}
 	if updated, uErr := c.dir.UpdateDomain(id, upd); uErr != nil || !updated {
 		log.Fatalf("hermex-admin: set-domain-homeserver: updated=%v err=%v", updated, uErr)
@@ -799,21 +806,22 @@ func applyGatewayUpdateArgs(stored directory.SMTPGateway, found bool, args []str
 	return gw, remove, err
 }
 
-func domainMTATSEnabled(dir *directory.SQLDirectory, domain string) (stsOn, wkdOn bool) {
+func domainDNSCheckFlags(dir *directory.SQLDirectory, domain string) (stsOn, wkdOn, daneOn bool) {
 	id, err := resolveDomainID(dir, domain)
 	if err != nil {
-		return false, false
+		return false, false, false
 	}
 	det, ok, err := dir.GetDomain(id)
 	if err != nil || !ok {
-		return false, false
+		return false, false, false
 	}
 	wkdOn = det.WKDEnabled
+	daneOn = det.DANEEnabled
 	if det.MTASTSEnabled {
 		sts, found, err := dir.GetMTASTSSettings()
 		stsOn = err == nil && found && sts.Enabled
 	}
-	return stsOn, wkdOn
+	return stsOn, wkdOn, daneOn
 }
 
 func runCheckDNS(c *cmdContext) {
@@ -826,10 +834,16 @@ func runCheckDNS(c *cmdContext) {
 	if err == nil && ok {
 		selector = keyInfo.Selector
 	}
-	stsEnabled, wkdEnabled := domainMTATSEnabled(c.dir, domain)
+	stsEnabled, wkdEnabled, daneEnabled := domainDNSCheckFlags(c.dir, domain)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	rep := admin.CheckDomainDNS(ctx, net.DefaultResolver, domain, c.cfg.Hostname, selector, stsEnabled, wkdEnabled)
+	opts := admin.DomainCheckOptions{
+		MTASTSEnabled: stsEnabled,
+		WKDEnabled:    wkdEnabled,
+		DANEEnabled:   daneEnabled,
+		ExpectedTLSA:  admin.ComputeServerTLSA(c.dir, c.cfg.Hostname, c.cfg.TLSCert),
+	}
+	rep := admin.CheckDomainDNSWithOptions(ctx, net.DefaultResolver, domain, c.cfg.Hostname, selector, opts)
 	outf("DNS check for %s:\n", domain)
 	for idx := range rep.Items {
 		item := rep.Items[idx]

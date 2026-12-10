@@ -2,6 +2,7 @@ package antispam
 
 import (
 	"bufio"
+	"context"
 	"html"
 	"net/textproto"
 	"regexp"
@@ -34,17 +35,20 @@ const (
 	saBodyRule
 	saRawbodyRule
 	saURIRule
+	saURIDNSBLRule
 )
 
-// saRule is one regex test.
+// saRule is one regex or URIBL rule test.
 type saRule struct {
-	name   string
-	kind   saKind
-	header string         // header rules: the header to match ("ALL" = whole header block)
-	negate bool           // header rules: "!~", matches when the regex does NOT match
-	exists bool           // header rules: "exists:", matches when the header is present
-	re     *regexp.Regexp // nil only for an exists test
-	score  float64
+	name      string
+	kind      saKind
+	header    string         // header rules: the header to match ("ALL" = whole header block)
+	negate    bool           // header rules: "!~", matches when the regex does NOT match
+	exists    bool           // header rules: "exists:", matches when the header is present
+	re        *regexp.Regexp // nil for exists or URIBL tests
+	uriblZone string
+	uriblMask byte
+	score     float64
 }
 
 // saMeta is a boolean/arithmetic combination of other rules, stored as the RPN
@@ -128,7 +132,7 @@ func (src *saSource) readDirective(kw, rest string) {
 		return
 	}
 	switch kw {
-	case "header", "body", "rawbody", "uri", "meta":
+	case "header", "body", "rawbody", "uri", "meta", "uridnsbl", "urirhssub":
 		src.defs = append(src.defs, saDef{kw, name, body})
 	case "score":
 		if f, ok := firstScore(body); ok {
@@ -146,7 +150,8 @@ func (src *saSource) readDirective(kw, rest string) {
 // parse are both dropped rather than failing the whole file.
 func (rs *SARuleSet) compileDef(d saDef, src saSource) {
 	isMeta := d.kind == "meta"
-	if src.netFlag[d.name] {
+	isURIBL := d.kind == "uridnsbl" || d.kind == "urirhssub"
+	if src.netFlag[d.name] && !isURIBL {
 		if isMeta {
 			rs.DroppedMetas++
 			return
@@ -230,7 +235,17 @@ func allAvailable(refs []string, available map[string]bool) bool {
 // total is possible: SpamAssassin "nice" rules carry negative scores (ham
 // signals). The caller maps this score onto the spam verdict.
 func (rs *SARuleSet) Evaluate(raw []byte) (score float64, fired []string) {
+	return rs.EvaluateWithResolver(raw, defaultURIResolver)
+}
+
+// EvaluateWithResolver matches the ruleset against raw using lookup for any
+// uridnsbl/urirhssub rules.
+func (rs *SARuleSet) EvaluateWithResolver(raw []byte, lookup URIResolver) (score float64, fired []string) {
 	msg := newSAMessage(raw)
+	if rs.hasURIDNSBLRule() {
+		msg.uriDomains = ExtractURIDomains(raw)
+	}
+	msg.lookup = lookup
 	hits := make(map[string]bool, len(rs.rules)+len(rs.metas))
 
 	for _, r := range rs.rules {
@@ -254,6 +269,15 @@ func (rs *SARuleSet) Evaluate(raw []byte) (score float64, fired []string) {
 		}
 	}
 	return score, fired
+}
+
+func (rs *SARuleSet) hasURIDNSBLRule() bool {
+	for _, r := range rs.rules {
+		if r.kind == saURIDNSBLRule {
+			return true
+		}
+	}
+	return false
 }
 
 // metaEvaluator builds the recursive meta evaluator for one message: a name
@@ -294,11 +318,13 @@ func boolScore(fired bool) float64 {
 
 // saMessage holds the text surfaces a ruleset matches against, parsed once.
 type saMessage struct {
-	header    textproto.MIMEHeader
-	rawHeader string
-	body      string // decoded text, HTML stripped and whitespace collapsed
-	rawbody   string // decoded text, markup intact
-	uris      []string
+	header     textproto.MIMEHeader
+	rawHeader  string
+	body       string // decoded text, HTML stripped and whitespace collapsed
+	rawbody    string // decoded text, markup intact
+	uris       []string
+	uriDomains []string
+	lookup     URIResolver
 }
 
 func newSAMessage(raw []byte) *saMessage {
@@ -332,6 +358,25 @@ func (rs *SARuleSet) matchRule(r *saRule, msg *saMessage) bool {
 		return r.re.MatchString(msg.rawbody)
 	case saURIRule:
 		return slices.ContainsFunc(msg.uris, r.re.MatchString)
+	case saURIDNSBLRule:
+		return matchSAURIDNSBL(r, msg)
+	}
+	return false
+}
+
+func matchSAURIDNSBL(r *saRule, msg *saMessage) bool {
+	if len(msg.uriDomains) == 0 || r.uriblZone == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), dnsTimeout)
+	defer cancel()
+	for _, dom := range msg.uriDomains {
+		if ctx.Err() != nil {
+			return false
+		}
+		if isDomainListedOnURIBL(ctx, dom, r.uriblZone, r.uriblMask, msg.lookup) {
+			return true
+		}
 	}
 	return false
 }
@@ -377,6 +422,9 @@ func collapseWS(s string) string { return strings.TrimSpace(wsRun.ReplaceAllStri
 // an eval:/plugin rule, an unsupported header form, or a regex RE2 cannot compile.
 func compileRule(kind, name, rest string, score float64) (*saRule, bool) {
 	rest = strings.TrimSpace(rest)
+	if kind == "uridnsbl" || kind == "urirhssub" {
+		return compileURIDNSBLRule(kind, name, rest, score)
+	}
 	if strings.HasPrefix(rest, "eval:") {
 		return nil, false
 	}
@@ -395,6 +443,35 @@ func compileRule(kind, name, rest string, score float64) (*saRule, bool) {
 		k = saURIRule
 	}
 	return &saRule{name: name, kind: k, re: re, score: score}, true
+}
+
+func compileURIDNSBLRule(kind, name, rest string, score float64) (*saRule, bool) {
+	fields := strings.Fields(rest)
+	if len(fields) < 2 {
+		return nil, false
+	}
+	zone := strings.TrimSuffix(strings.TrimSpace(fields[0]), ".")
+	if zone == "" {
+		return nil, false
+	}
+	var mask byte
+	if kind == "urirhssub" {
+		if len(fields) < 3 {
+			return nil, false
+		}
+		parsed, err := strconv.ParseUint(fields[2], 0, 8)
+		if err != nil || parsed == 0 {
+			return nil, false
+		}
+		mask = byte(parsed)
+	}
+	return &saRule{
+		name:      name,
+		kind:      saURIDNSBLRule,
+		uriblZone: zone,
+		uriblMask: mask,
+		score:     score,
+	}, true
 }
 
 func compileHeaderRule(name, rest string, score float64) (*saRule, bool) {

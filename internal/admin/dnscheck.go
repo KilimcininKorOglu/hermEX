@@ -8,7 +8,22 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"hermex/internal/dane"
 )
+
+// TLSALookup optionally resolves TLSA records with DNSSEC Authenticated Data state.
+type TLSALookup interface {
+	LookupTLSA(ctx context.Context, name string) (records []string, dnssecAD bool, err error)
+}
+
+// DomainCheckOptions selects optional DNS health checks for a domain.
+type DomainCheckOptions struct {
+	MTASTSEnabled bool
+	WKDEnabled    bool
+	DANEEnabled   bool
+	ExpectedTLSA  string
+}
 
 // DNSResolver is the lookup surface the DNS health check needs; *net.Resolver
 // satisfies it, and tests inject a scripted resolver. Each method takes a context
@@ -53,13 +68,27 @@ func CheckDomainDNS(ctx context.Context, r DNSResolver, domain, hostname, select
 	return checkDomainDNS(ctx, r, domain, hostname, selector, stsEnabled, wkdEnabled)
 }
 
+// CheckDomainDNSWithOptions resolves mail-relevant DNS records including optional
+// MTA-STS, WKD, and DANE TLSA + DNSSEC AD bit checks.
+func CheckDomainDNSWithOptions(ctx context.Context, r DNSResolver, domain, hostname, selector string, opts DomainCheckOptions) DNSReport {
+	return checkDomainDNSWithOptions(ctx, r, domain, hostname, selector, opts)
+}
+
 func checkDomainDNS(ctx context.Context, r dnsResolver, domain, hostname, selector string, stsEnabled, wkdEnabled bool) dnsReport {
+	return checkDomainDNSWithOptions(ctx, r, domain, hostname, selector, DomainCheckOptions{
+		MTASTSEnabled: stsEnabled,
+		WKDEnabled:    wkdEnabled,
+	})
+}
+
+func checkDomainDNSWithOptions(ctx context.Context, r dnsResolver, domain, hostname, selector string, opts DomainCheckOptions) dnsReport {
 	c := &dnsChecker{ctx: ctx, r: r, domain: domain, selector: selector, rep: dnsReport{Domain: domain}}
 	c.checkReachability(hostname)
 	c.checkMX()
 	c.checkAuth()
-	c.checkMTASTS(stsEnabled)
-	c.checkWKD(wkdEnabled)
+	c.checkMTASTS(opts.MTASTSEnabled)
+	c.checkWKD(opts.WKDEnabled)
+	c.checkDANE(hostname, opts.ExpectedTLSA, opts.DANEEnabled)
 	c.checkAutodiscovery()
 	c.checkServices()
 	return c.rep
@@ -202,6 +231,67 @@ func (c *dnsChecker) checkWKD(enabled bool) {
 	c.host("OpenPGP WKD host", "openpgpkey."+c.domain)
 }
 
+func (c *dnsChecker) checkDANE(hostname, expectedTLSA string, enabled bool) {
+	if !enabled {
+		return
+	}
+	targetHost := strings.TrimSuffix(strings.TrimSpace(hostname), ".")
+	if targetHost == "" {
+		targetHost = c.domain
+	}
+	qname := "_25._tcp." + targetHost
+	records, ad, err := c.lookupTLSA(qname)
+	c.evalDANE(qname, expectedTLSA, records, ad, err)
+}
+
+func (c *dnsChecker) lookupTLSA(qname string) ([]string, bool, error) {
+	if tl, ok := c.r.(TLSALookup); ok {
+		return tl.LookupTLSA(c.ctx, qname)
+	}
+	if c.r == net.DefaultResolver {
+		return dane.LookupTLSAStatus(c.ctx, "", qname)
+	}
+	return nil, false, nil
+}
+
+func (c *dnsChecker) evalDANE(qname, expectedTLSA string, records []string, ad bool, err error) {
+	if err != nil {
+		c.failed("DANE TLSA", qname, err)
+		return
+	}
+	if len(records) == 0 {
+		c.add("DANE TLSA", false, "no TLSA record at "+qname)
+		return
+	}
+	if !ad {
+		c.rep.Items = append(c.rep.Items, dnsCheckItem{
+			Label:  "DANE TLSA",
+			Failed: true,
+			Detail: "DNSSEC AD bit missing (DANE requires DNSSEC): " + strings.Join(records, ", "),
+		})
+		return
+	}
+	expected := strings.ToLower(strings.TrimSpace(expectedTLSA))
+	if expected == "" {
+		c.add("DANE TLSA", true, "DNSSEC AD verified: "+strings.Join(records, ", "))
+		return
+	}
+	if containsMatchingTLSA(records, expected) {
+		c.add("DANE TLSA", true, "DNSSEC AD verified; matches active cert: "+expected)
+		return
+	}
+	c.add("DANE TLSA", false, "TLSA mismatch (expected "+expected+", found "+strings.Join(records, ", ")+")")
+}
+
+func containsMatchingTLSA(records []string, expected string) bool {
+	for idx := range records {
+		if strings.EqualFold(strings.TrimSpace(records[idx]), expected) {
+			return true
+		}
+	}
+	return false
+}
+
 // checkAutodiscovery reports the Outlook/Thunderbird client-discovery records.
 func (c *dnsChecker) checkAutodiscovery() {
 	c.host("Autodiscover", "autodiscover."+c.domain)
@@ -301,28 +391,28 @@ func findTXT(records []string, prefix string) string {
 
 // resolveDomainName maps the route's domain id to its name, writing the matching
 // error response and returning ok=false when the id is bad or unknown.
-func (s *Server) resolveDomainDetail(w http.ResponseWriter, r *http.Request) (domainName string, wkdEnabled bool, ok bool) {
+func (s *Server) resolveDomainDetail(w http.ResponseWriter, r *http.Request) (domainName string, wkdEnabled, daneEnabled bool, ok bool) {
 	id, err := strconv.ParseInt(r.PathValue("domainID"), 10, 64)
 	if err != nil {
 		http.Error(w, "invalid domain id", http.StatusBadRequest)
-		return "", false, false
+		return "", false, false, false
 	}
 	dd, found, err := s.dir.GetDomain(id)
 	if err != nil {
 		s.fail(w, "server error", err, http.StatusInternalServerError)
-		return "", false, false
+		return "", false, false, false
 	}
 	if !found {
 		http.Error(w, "no such domain", http.StatusNotFound)
-		return "", false, false
+		return "", false, false, false
 	}
-	return dd.Name, dd.WKDEnabled, true
+	return dd.Name, dd.WKDEnabled, dd.DANEEnabled, true
 }
 
 // handleGetDomainDNS runs the DNS health check for a domain and returns the report
 // as JSON (system administrators only).
 func (s *Server) handleGetDomainDNS(w http.ResponseWriter, r *http.Request) {
-	name, wkdEnabled, ok := s.resolveDomainDetail(w, r)
+	name, wkdEnabled, daneEnabled, ok := s.resolveDomainDetail(w, r)
 	if !ok {
 		return
 	}
@@ -333,7 +423,13 @@ func (s *Server) handleGetDomainDNS(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	writeJSON(w, checkDomainDNS(ctx, s.resolver, name, s.paths.ServerHostname(), selector, s.mtaSTSEnabled(), wkdEnabled))
+	opts := DomainCheckOptions{
+		MTASTSEnabled: s.mtaSTSEnabled(),
+		WKDEnabled:    wkdEnabled,
+		DANEEnabled:   daneEnabled,
+		ExpectedTLSA:  ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
+	}
+	writeJSON(w, checkDomainDNSWithOptions(ctx, s.resolver, name, s.paths.ServerHostname(), selector, opts))
 }
 
 // handleUIDomainDNS runs the DNS health check and returns the report partial for
@@ -342,7 +438,7 @@ func (s *Server) handleUIDomainDNS(w http.ResponseWriter, r *http.Request) {
 	if !s.uiRequireSystemPage(w, r) {
 		return
 	}
-	name, wkdEnabled, ok := s.resolveDomainDetail(w, r)
+	name, wkdEnabled, daneEnabled, ok := s.resolveDomainDetail(w, r)
 	if !ok {
 		return
 	}
@@ -353,7 +449,13 @@ func (s *Server) handleUIDomainDNS(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	s.render(w, r, "dns-report", checkDomainDNS(ctx, s.resolver, name, s.paths.ServerHostname(), selector, s.mtaSTSEnabled(), wkdEnabled))
+	opts := DomainCheckOptions{
+		MTASTSEnabled: s.mtaSTSEnabled(),
+		WKDEnabled:    wkdEnabled,
+		DANEEnabled:   daneEnabled,
+		ExpectedTLSA:  ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
+	}
+	s.render(w, r, "dns-report", checkDomainDNSWithOptions(ctx, s.resolver, name, s.paths.ServerHostname(), selector, opts))
 }
 
 func (s *Server) mtaSTSEnabled() bool {

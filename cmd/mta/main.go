@@ -7,7 +7,9 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/x509"
 	"database/sql"
+	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
@@ -18,6 +20,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -43,6 +46,7 @@ import (
 	"hermex/internal/objectstore"
 	"hermex/internal/observability"
 	"hermex/internal/podbridge"
+	"hermex/internal/proxyproto"
 	"hermex/internal/relay"
 	"hermex/internal/sendas"
 	"hermex/internal/serve"
@@ -228,6 +232,14 @@ func (d *mtaDaemon) wireDelivery() {
 	mta.EnablePodBridge(bridge)
 }
 
+func mustProxyConfig(cfg *config.Config) proxyproto.Config {
+	pp, err := cfg.ProxyProtocolConfig()
+	if err != nil {
+		log.Fatalf("hermex-mta: proxy protocol: %v", err)
+	}
+	return pp
+}
+
 // listen opens the plaintext SMTP listener on the configured address.
 func (d *mtaDaemon) listen() (string, net.Listener) {
 	addr := d.cfg.SMTPAddr
@@ -238,7 +250,7 @@ func (d *mtaDaemon) listen() (string, net.Listener) {
 	if err != nil {
 		log.Fatalf("hermex-mta: listen %s: %v", addr, err)
 	}
-	return addr, ln
+	return addr, proxyproto.WrapListener(ln, mustProxyConfig(d.cfg))
 }
 
 // startScoring builds the spam scorer from the stored settings, model and rules,
@@ -442,7 +454,8 @@ func (d *mtaDaemon) startServer(scorer *antispam.Scorer, lim limiters, addr stri
 	// report otherwise. It now starts, sees the same toggle, and says on every run
 	// that it cannot send.
 	go runDigest(dir, cfg.NodeIDValue(), []byte(cfg.DigestSecret), cfg.Hostname, d.lockPass(directory.NodeLockName(directory.LockDigest, cfg.NodeIDValue())), logger)
-	srv := &smtp.Server{Backend: &mta.Backend{Accounts: dir, Spool: d.spool, Logger: logger, Scorer: scorer, History: dir, Greylist: lim.greylist, RateLimit: lim.rate, Thresholds: dir, RecipientAccess: dir, Outbound: lim.outbound, Limiter: lim.login, Reports: dir, DMARC: gatedDMARC{sw: d.dmarc, rec: d.spool}, AuthServID: cfg.Hostname, Forwarding: d.forward}, Hostname: cfg.Hostname, Logger: logger}
+	bimiLoader := newBIMIRootCache(dir, logger)
+	srv := &smtp.Server{Backend: &mta.Backend{Accounts: dir, Spool: d.spool, Logger: logger, Scorer: scorer, History: dir, Greylist: lim.greylist, RateLimit: lim.rate, Thresholds: dir, RecipientAccess: dir, Outbound: lim.outbound, Limiter: lim.login, Reports: dir, DMARC: gatedDMARC{sw: d.dmarc, rec: d.spool}, AuthServID: cfg.Hostname, Forwarding: d.forward, BIMIRootCAs: bimiLoader.Roots}, Hostname: cfg.Hostname, Logger: logger}
 	// The built-in ceiling holds from the first accepted connection, so a settings
 	// read that fails at startup still leaves inbound DATA bounded.
 	srv.SetMaxSize(directory.DefaultMaxInboundBytes)
@@ -501,7 +514,7 @@ func (d *mtaDaemon) addSubmission(srv *smtp.Server, provider *tlscert.Provider) 
 	if err != nil {
 		log.Fatalf("hermex-mta: submission on %s: %v", d.cfg.SubmissionAddr, err)
 	}
-	srv.AddSubmissionListener(ln)
+	srv.AddSubmissionListener(proxyproto.WrapListener(ln, mustProxyConfig(d.cfg)))
 	log.Printf("hermex-mta listening on %s (submission)", d.cfg.SubmissionAddr)
 }
 
@@ -511,7 +524,7 @@ func (d *mtaDaemon) addImplicitTLS(srv *smtp.Server, provider *tlscert.Provider)
 	if !provider.TLSEnabled() || d.cfg.SMTPSAddr == "" {
 		return
 	}
-	tln, err := serve.TLSListener(d.cfg.SMTPSAddr, provider)
+	tln, err := serve.TLSListenerWithProxy(d.cfg.SMTPSAddr, provider, mustProxyConfig(d.cfg))
 	if err != nil {
 		log.Fatalf("hermex-mta: implicit TLS on %s: %v", d.cfg.SMTPSAddr, err)
 	}
@@ -677,30 +690,9 @@ func (d *mtaDaemon) relayLoop() lifecycle.Component {
 		// When the worker abandons an external recipient, return a non-delivery
 		// report to the (local, authenticated) sender through the local delivery
 		// path, so a failed send is reported rather than lost silently.
-		OnGiveUp: func(it relay.Item, cause error) error {
-			// RFC 3461: honor the recipient's NOTIFY. NEVER (or any value not
-			// requesting FAILURE) means the sender wants no failure notice, so
-			// suppress the bounce rather than emit backscatter. Reported as success:
-			// nothing was lost, the sender asked not to be told.
-			// A null reverse-path (a read receipt, a bounce) has nobody to tell, and a
-			// notice about it must never be sent (RFC 5321 section 4.5.5).
-			if !mta.NotifyFailureWanted(it.Notify) || it.From == "" {
-				return nil
-			}
-			report, err := mta.Bounce(cfg.Hostname, it.From, it.Recipient, cause.Error(), time.Now())
-			if err != nil {
-				return err
-			}
-			unresolved, err := mta.Deliver(dir, "", []string{it.From}, report, time.Now())
-			if err == nil && len(unresolved) == 0 {
-				return nil
-			}
-			logger.Emit(logging.Event{Level: logging.LevelError, Subsystem: logging.MTA, Name: "relay.bounce.undelivered", User: it.From, Fields: logging.Fields{"recipient": it.Recipient}})
-			if err != nil {
-				return err
-			}
-			return fmt.Errorf("bounce sender %q does not resolve", it.From)
-		},
+		OnGiveUp:    d.onRelayGiveUp,
+		OnDelivered: d.onRelayDelivered,
+		OnDelayed:   d.onRelayDelayed,
 	}
 	// Outbound delivery retry policy (base backoff and max attempts): read at startup
 	// and re-read every minute so an admin's change applies without a restart.
@@ -711,6 +703,54 @@ func (d *mtaDaemon) relayLoop() lifecycle.Component {
 	// pass that settles a delivered recipient must finish before spool.Close runs,
 	// or the settle fails and the next start re-delivers an already-sent message.
 	return lifecycle.Loop(func(ctx context.Context) { relayWorker.Run(ctx, relayInterval) })
+}
+
+func (d *mtaDaemon) onRelayGiveUp(it relay.Item, cause error) error {
+	if !mta.NotifyFailureWanted(it.Notify) || it.From == "" {
+		return nil
+	}
+	report, err := buildRelayGiveUpDSN(d.cfg.Hostname, it, cause)
+	if err != nil {
+		return err
+	}
+	unresolved, err := mta.Deliver(d.dir, "", []string{it.From}, report, time.Now())
+	if err == nil && len(unresolved) == 0 {
+		return nil
+	}
+	d.logger.Emit(logging.Event{Level: logging.LevelError, Subsystem: logging.MTA, Name: "relay.bounce.undelivered", User: it.From, Fields: logging.Fields{"recipient": it.Recipient}})
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("bounce sender %q does not resolve", it.From)
+}
+
+func buildRelayGiveUpDSN(hostname string, it relay.Item, cause error) ([]byte, error) {
+	if reqErr, isReq := errors.AsType[*relay.RequireTLSError](cause); isReq && reqErr != nil {
+		return mta.BounceRequireTLS(hostname, it.From, it.Recipient, reqErr.Error(), time.Now())
+	}
+	return mta.Bounce(hostname, it.From, it.Recipient, cause.Error(), time.Now())
+}
+
+func (d *mtaDaemon) onRelayDelivered(it relay.Item, remoteHost string, remoteDSN bool) error {
+	if remoteDSN || !mta.NotifySuccessWanted(it.Notify) || it.From == "" {
+		return nil
+	}
+	report, err := mta.SuccessDSN(d.cfg.Hostname, it.From, it.Recipient, "relayed to "+remoteHost+" without downstream DSN support", it.ENVID, it.ORCPT, time.Now())
+	if err != nil {
+		return err
+	}
+	return mta.EmitDSNReport(d.dir, d.spool, it.From, report, time.Now())
+}
+
+func (d *mtaDaemon) onRelayDelayed(it relay.Item, cause error) error {
+	if !mta.NotifyDelayWanted(it.Notify) || it.From == "" {
+		return nil
+	}
+	report, err := mta.DelayDSN(d.cfg.Hostname, it.From, it.Recipient, cause.Error(), it.ENVID, it.ORCPT, time.Now())
+	if err != nil {
+		return err
+	}
+	return mta.EmitDSNReport(d.dir, d.spool, it.From, report, time.Now())
 }
 
 // moderationExpireLoop expires timed-out pending moderation queue entries under
@@ -774,10 +814,12 @@ func antispamConfig(s directory.AntispamSettings) *antispam.Config {
 	return &antispam.Config{
 		Weights: antispam.Weights{
 			SPFFail: s.SPFFail, SPFSoftFail: s.SPFSoftFail, DKIMFail: s.DKIMFail,
-			DMARCFail: s.DMARCFail, DNSBLHit: s.DNSBLHit, BayesSpam: s.BayesSpam, SARulesHit: s.SARulesHit,
+			DMARCFail: s.DMARCFail, DNSBLHit: s.DNSBLHit, URIBLHit: s.URIBLHit,
+			BayesSpam: s.BayesSpam, SARulesHit: s.SARulesHit,
 		},
 		Threshold:       s.Threshold,
 		Zones:           antispam.ParseZones(s.Zones),
+		URIBLZones:      antispam.ParseZones(s.URIBLZones),
 		BayesProb:       s.BayesProb,
 		SAThreshold:     s.SAThreshold,
 		DMARCSMTPReject: s.DMARCSMTPReject,
@@ -798,7 +840,7 @@ func loadAntispamSettings(dir *directory.SQLDirectory) (directory.AntispamSettin
 	w := antispam.DefaultWeights
 	seed := directory.AntispamSettings{
 		SPFFail: w.SPFFail, SPFSoftFail: w.SPFSoftFail, DKIMFail: w.DKIMFail, DMARCFail: w.DMARCFail,
-		DNSBLHit: w.DNSBLHit, BayesSpam: w.BayesSpam, SARulesHit: w.SARulesHit,
+		DNSBLHit: w.DNSBLHit, URIBLHit: w.URIBLHit, BayesSpam: w.BayesSpam, SARulesHit: w.SARulesHit,
 		Threshold: antispam.DefaultThreshold, Zones: os.Getenv("HERMEX_DNSBL_ZONES"),
 		BayesProb: antispam.DefaultBayesProb, SAThreshold: antispam.DefaultSAThreshold,
 	}
@@ -1068,6 +1110,55 @@ func applyRelaySettings(dir *directory.SQLDirectory, logger *logging.Logger, w *
 		return
 	}
 	w.SetRetryPolicy(time.Duration(s.BackoffSeconds)*time.Second, s.MaxAttempts)
+	w.SetDSNDelay(time.Duration(s.DSNDelaySeconds) * time.Second)
+}
+
+type bimiRootCache struct {
+	pool atomic.Pointer[[]*x509.Certificate]
+}
+
+func newBIMIRootCache(dir *directory.SQLDirectory, logger *logging.Logger) *bimiRootCache {
+	c := &bimiRootCache{}
+	refresh := func() {
+		rows, err := dir.ListBIMIRootCAs()
+		if err != nil {
+			logging.SettingsReadFailed(logger, daemonName, "bimi_root_cas", "keeping previous BIMI roots", err)
+			return
+		}
+		certs := decodeBIMIRoots(rows)
+		c.pool.Store(&certs)
+	}
+	refresh()
+	go func() {
+		tick := time.NewTicker(time.Minute)
+		defer tick.Stop()
+		for range tick.C {
+			refresh()
+		}
+	}()
+	return c
+}
+
+func (c *bimiRootCache) Roots() []*x509.Certificate {
+	if p := c.pool.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+func decodeBIMIRoots(rows []directory.BIMIRootCA) []*x509.Certificate {
+	var out []*x509.Certificate
+	for _, r := range rows {
+		blk, extra := pem.Decode([]byte(r.CertPEM))
+		if blk == nil || len(extra) > 0 {
+			continue
+		}
+		cert, err := x509.ParseCertificate(blk.Bytes)
+		if err == nil {
+			out = append(out, cert)
+		}
+	}
+	return out
 }
 
 // applyGatewaySettings reads the stored outbound gateway (smart-host) configuration and

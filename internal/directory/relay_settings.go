@@ -11,8 +11,9 @@ import (
 // recipient is abandoned. It is stored as a single row; the MTA polls it and applies a
 // change without a restart.
 type RelaySettings struct {
-	BackoffSeconds int
-	MaxAttempts    int
+	BackoffSeconds  int
+	MaxAttempts     int
+	DSNDelaySeconds int
 }
 
 // GetRelaySettings returns the stored relay settings and whether a row has been saved.
@@ -21,8 +22,8 @@ type RelaySettings struct {
 func (d *SQLDirectory) GetRelaySettings() (RelaySettings, bool, error) {
 	var s RelaySettings
 	err := d.db.QueryRow(
-		`SELECT backoff_seconds, max_attempts FROM relay_settings WHERE id = 1`).
-		Scan(&s.BackoffSeconds, &s.MaxAttempts)
+		`SELECT backoff_seconds, max_attempts, dsn_delay_seconds FROM relay_settings WHERE id = 1`).
+		Scan(&s.BackoffSeconds, &s.MaxAttempts, &s.DSNDelaySeconds)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RelaySettings{}, false, nil
 	}
@@ -38,11 +39,15 @@ func (d *SQLDirectory) SetRelaySettings(s RelaySettings) error {
 	if s.BackoffSeconds < 1 || s.MaxAttempts < 1 {
 		return errors.New("directory: the relay backoff and attempt count must be at least 1")
 	}
+	if s.DSNDelaySeconds < 0 {
+		return errors.New("directory: the DSN delay interval cannot be negative")
+	}
 	_, err := d.db.Exec(
-		`INSERT INTO relay_settings (id, backoff_seconds, max_attempts, updated_at)
-		 VALUES (1, ?, ?, ?)
+		`INSERT INTO relay_settings (id, backoff_seconds, max_attempts, dsn_delay_seconds, updated_at)
+		 VALUES (1, ?, ?, ?, ?)
 		 ON DUPLICATE KEY UPDATE backoff_seconds = VALUES(backoff_seconds),
-		   max_attempts = VALUES(max_attempts), updated_at = VALUES(updated_at)`,
-		s.BackoffSeconds, s.MaxAttempts, time.Now().UnixMilli())
+		   max_attempts = VALUES(max_attempts), dsn_delay_seconds = VALUES(dsn_delay_seconds),
+		   updated_at = VALUES(updated_at)`,
+		s.BackoffSeconds, s.MaxAttempts, s.DSNDelaySeconds, time.Now().UnixMilli())
 	return err
 }

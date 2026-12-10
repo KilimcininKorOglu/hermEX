@@ -32,25 +32,42 @@ func TestEvaluate(t *testing.T) {
 	r := fakeResolver{
 		txts: map[string][]string{
 			"default._bimi.example.com": {"v=BIMI1; l=https://example.com/logo.svg"},
+			"default._bimi.optout.test": {"v=BIMI1; l=; a="},
 		},
 	}
-	if res := Evaluate(context.Background(), r, "example.com", false, "reject"); res.Location != "" {
-		t.Fatalf("expected empty result when DMARC fails, got %+v", res)
+	cases := []struct {
+		name    string
+		domain  string
+		dmarcOK bool
+		policy  string
+		wantSt  string
+		wantLoc string
+		wantVMC bool
+	}{
+		{"dmarc fail", "example.com", false, "reject", "none", "", false},
+		{"self asserted", "example.com", true, "quarantine", "pass", "https://example.com/logo.svg", false},
+		{"p=none", "example.com", true, "none", "none", "", false},
+		{"declined", "optout.test", true, "reject", "declined", "", false},
 	}
-	res := Evaluate(context.Background(), r, "example.com", true, "quarantine")
-	if res.Location != "https://example.com/logo.svg" || !res.Verified {
-		t.Fatalf("expected verified BIMI result, got %+v", res)
-	}
-	resNone := Evaluate(context.Background(), r, "example.com", true, "none")
-	if resNone.Location != "https://example.com/logo.svg" || resNone.Verified {
-		t.Fatalf("expected unverified BIMI result for p=none without VMC, got %+v", resNone)
+	for idx := range cases {
+		tc := cases[idx]
+		res := Evaluate(context.Background(), r, tc.domain, tc.dmarcOK, tc.policy)
+		if res.Status != tc.wantSt || res.Location != tc.wantLoc || res.Verified != tc.wantVMC {
+			t.Fatalf("%s: got %+v, want status=%q loc=%q verified=%t", tc.name, res, tc.wantSt, tc.wantLoc, tc.wantVMC)
+		}
 	}
 }
 
 func TestFetchSVG(t *testing.T) {
-	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
 		w.Header().Set("Content-Type", "image/svg+xml")
-		_, _ = w.Write([]byte(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`))
+		if n, err := w.Write([]byte(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`)); err != nil || n == 0 {
+			t.Errorf("write svg response: (%d, %v)", n, err)
+		}
 	}))
 	defer ts.Close()
 
@@ -60,5 +77,8 @@ func TestFetchSVG(t *testing.T) {
 	}
 	if len(data) == 0 {
 		t.Fatal("expected non-empty SVG")
+	}
+	if err := ValidateSVGTinyPS(data); err != nil {
+		t.Fatalf("ValidateSVGTinyPS on clean SVG: %v", err)
 	}
 }

@@ -43,9 +43,16 @@ func TestExtractMailAuth(t *testing.T) {
 			headers: "Authentication-Results: mail.hermex.test; dkim=fail header.d=bad.example; dkim=pass header.d=good.example; dmarc=pass\r\n",
 			want:    &mailAuthJSON{DKIM: "pass", DKIMDomain: "good.example", DMARC: "pass"},
 		},
+		{
+			name:    "bimi verdict included",
+			servID:  "mail.hermex.test",
+			headers: "Authentication-Results: mail.hermex.test; spf=pass; dkim=pass header.d=brand.example; dmarc=pass; bimi=pass header.d=brand.example\r\n",
+			want:    &mailAuthJSON{SPF: "pass", DKIM: "pass", DKIMDomain: "brand.example", DMARC: "pass", BIMI: "pass"},
+		},
 	}
 
-	for _, tc := range cases {
+	for idx := range cases {
+		tc := cases[idx]
 		raw := []byte(tc.headers + "From: s@example.com\r\nSubject: x\r\n\r\nhi\r\n")
 		got := extractMailAuth(raw, tc.servID)
 		if !reflect.DeepEqual(got, tc.want) {

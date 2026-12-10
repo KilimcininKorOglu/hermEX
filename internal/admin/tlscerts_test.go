@@ -302,3 +302,37 @@ func TestMTASTSSettingsForm(t *testing.T) {
 		}
 	}
 }
+
+func TestTLSSettingsSMIMECipherPreservedAndValidated(t *testing.T) {
+	d := systemAdminDir()
+	ts := adminServer(t, d)
+	session, csrf := loginCookies(t, ts)
+
+	resp := htmxPOST(t, ts, "/admin/ui/tls/mode", session, csrf, url.Values{
+		"mode":         {"manual"},
+		"smime_cipher": {directory.SMIMECipherAES256CBC},
+	})
+	wantStatus(t, resp, http.StatusOK, "save smime_cipher")
+	if d.tlsSettings == nil || d.tlsSettings.SMIMECipher != directory.SMIMECipherAES256CBC {
+		t.Fatalf("SMIMECipher = %+v, want %s", d.tlsSettings, directory.SMIMECipherAES256CBC)
+	}
+
+	// Omitting smime_cipher when updating TLS mode keeps the existing cipher.
+	keepResp := htmxPOST(t, ts, "/admin/ui/tls/mode", session, csrf, url.Values{
+		"mode": {"manual"},
+	})
+	wantStatus(t, keepResp, http.StatusOK, "preserve smime_cipher")
+	if d.tlsSettings.SMIMECipher != directory.SMIMECipherAES256CBC {
+		t.Fatalf("omitting smime_cipher overwrote stored value: %+v", d.tlsSettings)
+	}
+
+	// Unsupported cipher must be rejected without modifying stored settings.
+	badBody := wantBody(t, htmxPOST(t, ts, "/admin/ui/tls/mode", session, csrf, url.Values{
+		"mode":         {"manual"},
+		"smime_cipher": {"des-ede3-cbc"},
+	}), http.StatusOK, "reject invalid smime_cipher")
+	wantContains(t, badBody, "Unsupported outbound S/MIME cipher", "invalid cipher rejection")
+	if d.tlsSettings.SMIMECipher != directory.SMIMECipherAES256CBC {
+		t.Fatalf("invalid cipher mutated settings: %+v", d.tlsSettings)
+	}
+}

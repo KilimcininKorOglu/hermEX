@@ -552,7 +552,7 @@ func assertDomainUpdated(t *testing.T, dir *directory.SQLDirectory, domID, wantO
 	if err != nil || !ok {
 		t.Fatalf("GetDomain(%d): ok=%v err=%v", domID, ok, err)
 	}
-	if dd.MaxUser != 25 || !dd.PlusAddressing || !dd.MTASTSEnabled || !dd.WKDEnabled || dd.OrgID != wantOrgID || dd.SieveRuleMode != directory.SieveRuleModeSieveOnly {
+	if dd.MaxUser != 25 || !dd.PlusAddressing || !dd.MTASTSEnabled || !dd.WKDEnabled || !dd.DANEEnabled || dd.OrgID != wantOrgID || dd.SieveRuleMode != directory.SieveRuleModeSieveOnly {
 		t.Fatalf("update_domain persistence mismatch: %+v wantOrg=%d", dd, wantOrgID)
 	}
 }
@@ -589,7 +589,7 @@ func (e *contractEnv) runDomainToolContracts() {
 	tempDomID := unmarshalJSONID(e.t, createRaw, "create_domain")
 	e.callOK("update_domain", map[string]any{
 		"domain": "temp.contract.test", "max_users": 25,
-		"plus_addressing": true, "mta_sts_enabled": true, "wkd_enabled": true, "sieve_rule_mode": "sieve_only", "org_id": orgID,
+		"plus_addressing": true, "mta_sts_enabled": true, "wkd_enabled": true, "dane_enabled": true, "sieve_rule_mode": "sieve_only", "org_id": orgID,
 	})
 	assertDomainUpdated(e.t, e.dir, tempDomID, orgID)
 	e.callOK("show_user_openpgp", map[string]any{"email": "alice@contract.test"})
@@ -1023,7 +1023,7 @@ func (e *contractEnv) runSSOToolContracts() {
 func (e *contractEnv) runSystemToolContracts() {
 	e.t.Helper()
 	e.callOK("show_antispam", nil)
-	e.callOK("set_antispam", map[string]any{"settings": map[string]any{"threshold": 12}})
+	e.callOK("set_antispam", map[string]any{"settings": map[string]any{"threshold": 12, "uribl_hit": 7, "uribl_zones": "multi.uribl.com"}})
 	callMustFail(e.t, e.sess, "set_antispam", map[string]any{"settings": map[string]any{"unknown_field": 1}})
 	e.callOK("retrain_bayes", nil)
 	e.callOK("set_greylist", map[string]any{"settings": map[string]any{"enabled": true, "min_delay": 60, "unconfirmed_ttl": 3600, "confirmed_ttl": 86400}})
@@ -1110,9 +1110,9 @@ func (e *contractEnv) runServerToolContracts() {
 func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {
 	e.t.Helper()
 	e.callOK("set_autoreply_settings", map[string]any{"settings": map[string]any{"subject_prefix": "Auto:"}})
-	e.callOK("set_relay_settings", map[string]any{"settings": map[string]any{"backoff_seconds": 300, "max_attempts": 10}})
+	e.callOK("set_relay_settings", map[string]any{"settings": map[string]any{"backoff_seconds": 300, "max_attempts": 10, "dsn_delay_seconds": 3600}})
 	rs, found, err := e.dir.GetRelaySettings()
-	if err != nil || !found || rs.BackoffSeconds != 300 || rs.MaxAttempts != 10 {
+	if err != nil || !found || rs.BackoffSeconds != 300 || rs.MaxAttempts != 10 || rs.DSNDelaySeconds != 3600 {
 		e.t.Fatalf("set_relay_settings snake_case mismatch: found=%v err=%v rs=%+v", found, err, rs)
 	}
 	e.callOK("set_digest_settings", map[string]any{"settings": map[string]any{"enabled": true, "interval_hours": 24, "base_url": "https://mail.contract.test"}})
@@ -1165,8 +1165,7 @@ func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {
 	e.callOK("upload_tls_cert", map[string]any{"name": "contract-cert", "cert": certPEM, "key": keyPEM})
 	e.callOK("list_tls_certs", nil)
 	e.callOK("delete_tls_cert", map[string]any{"name": "contract-cert"})
-	e.callOK("set_tls_mode", map[string]any{"mode": "manual"})
-	e.callOK("set_tls_acme", map[string]any{"mode": "acme", "acme_email": "ops@contract.test", "acme_agreed": true})
+	e.runTLSModeAndBIMIRootContracts()
 	callMustFail(e.t, e.sess, "set_mtasts", map[string]any{"enabled": true, "mode": "enforce", "max_age": 86400})
 	e.callOK("set_mtasts", map[string]any{"enabled": true, "mode": "enforce", "max_age": 86400, "confirm_enforce": true})
 	e.callOK("set_mtasts", map[string]any{"enabled": true, "mode": "testing", "max_age": 86400})
@@ -1178,6 +1177,23 @@ func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {
 	e.assertMailReportKind("dmarc")
 	e.assertMailReportKind("tlsrpt")
 	e.assertMailFailureReport()
+}
+
+func (e *contractEnv) runTLSModeAndBIMIRootContracts() {
+	e.t.Helper()
+	e.callOK("set_tls_mode", map[string]any{"mode": "manual", "smime_cipher": "aes-256-cbc"})
+	tlsSt, tlsFound, tlsErr := e.dir.GetTLSSettings()
+	if tlsErr != nil || !tlsFound || tlsSt.SMIMECipher != directory.SMIMECipherAES256CBC {
+		e.t.Fatalf("set_tls_mode smime_cipher mismatch: (%+v, found=%v, err=%v)", tlsSt, tlsFound, tlsErr)
+	}
+	bimiRaw := e.callOK("add_bimi_root", map[string]any{"label": "Contract BIMI CA", "cert_pem": testBIMIRootPEM(e.t, "Contract BIMI CA", true)})
+	bimiID := unmarshalJSONID(e.t, bimiRaw, "add_bimi_root")
+	bimiList := e.callOK("list_bimi_roots", nil)
+	if !strings.Contains(bimiList, "Contract BIMI CA") {
+		e.t.Fatalf("list_bimi_roots missing entry: %s", bimiList)
+	}
+	e.callOK("delete_bimi_root", map[string]any{"id": bimiID})
+	e.callOK("set_tls_acme", map[string]any{"mode": "acme", "acme_email": "ops@contract.test", "acme_agreed": true})
 }
 
 type contractModExecutor struct {

@@ -529,3 +529,31 @@ func assertBadClusterConfigs(t *testing.T) {
 		}
 	}
 }
+
+func TestProxyProtocolConfigValidation(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "pp.json")
+	doc := `{"database_dsn":"d","data_dir":"/x","proxy_protocol_mode":"required","proxy_protocol_trusted_proxies":["127.0.0.1","10.0.0.0/8"]}`
+	if err := os.WriteFile(p, []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(p)
+	if err != nil {
+		t.Fatalf("Load proxy protocol config: %v", err)
+	}
+	pp, err := c.ProxyProtocolConfig()
+	if err != nil || pp.Mode != "required" || len(pp.TrustedProxies) != 2 {
+		t.Fatalf("ProxyProtocolConfig = (%+v, %v)", pp, err)
+	}
+	for _, bad := range []string{
+		`{"database_dsn":"d","data_dir":"/x","proxy_protocol_mode":"bogus"}`,
+		`{"database_dsn":"d","data_dir":"/x","proxy_protocol_mode":"optional","proxy_protocol_trusted_proxies":["not-cidr"]}`,
+	} {
+		bp := filepath.Join(t.TempDir(), "bad-pp.json")
+		if err := os.WriteFile(bp, []byte(bad), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(bp); err == nil {
+			t.Errorf("expected Load(%s) error, got nil", bad)
+		}
+	}
+}

@@ -39,10 +39,20 @@ type mcpNameIn struct {
 }
 
 type mcpTLSModeIn struct {
-	Mode       string `json:"mode" jsonschema:"manual or acme"`
-	ACMEEmail  string `json:"acme_email,omitempty"`
-	ACMECAURL  string `json:"acme_ca_url,omitempty"`
-	ACMEAgreed bool   `json:"acme_agreed,omitempty"`
+	Mode        string `json:"mode" jsonschema:"manual or acme"`
+	ACMEEmail   string `json:"acme_email,omitempty"`
+	ACMECAURL   string `json:"acme_ca_url,omitempty"`
+	ACMEAgreed  bool   `json:"acme_agreed,omitempty"`
+	SMIMECipher string `json:"smime_cipher,omitempty" jsonschema:"aes-256-gcm or aes-256-cbc"`
+}
+
+type mcpAddBIMIRootIn struct {
+	Label   string `json:"label"`
+	CertPEM string `json:"cert_pem"`
+}
+
+type mcpBIMIRootIDIn struct {
+	ID int64 `json:"id"`
 }
 
 type mcpMTASTSIn struct {

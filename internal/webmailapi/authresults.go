@@ -13,6 +13,7 @@ type mailAuthJSON struct {
 	DKIMDomain string `json:"dkimDomain,omitempty"`
 	SPF        string `json:"spf,omitempty"`
 	DMARC      string `json:"dmarc,omitempty"`
+	BIMI       string `json:"bimi,omitempty"`
 }
 
 // extractMailAuth reads Authentication-Results headers authored by this server
@@ -28,7 +29,8 @@ func extractMailAuth(raw []byte, authServID string) *mailAuthJSON {
 	if err != nil {
 		return nil
 	}
-	for _, val := range msg.Header["Authentication-Results"] {
+	for idx := range msg.Header["Authentication-Results"] {
+		val := msg.Header["Authentication-Results"][idx]
 		servID, results, pErr := authres.Parse(val)
 		if pErr != nil || !strings.EqualFold(strings.TrimSpace(servID), target) {
 			continue
@@ -42,8 +44,8 @@ func extractMailAuth(raw []byte, authServID string) *mailAuthJSON {
 
 func collectMailAuth(results []authres.Result) *mailAuthJSON {
 	var out mailAuthJSON
-	for _, res := range results {
-		applyAuthResult(&out, res)
+	for idx := range results {
+		applyAuthResult(&out, results[idx])
 	}
 	if out == (mailAuthJSON{}) {
 		return nil
@@ -62,6 +64,10 @@ func applyAuthResult(out *mailAuthJSON, res authres.Result) {
 	case *authres.DMARCResult:
 		if out.DMARC == "" {
 			out.DMARC = string(r.Value)
+		}
+	case *authres.GenericResult:
+		if strings.EqualFold(strings.TrimSpace(r.Method), "bimi") && out.BIMI == "" {
+			out.BIMI = string(r.Value)
 		}
 	}
 }

@@ -86,7 +86,7 @@ var serverWideWrites = []string{
 	"/admin/ui/limits/loginlockout", "/admin/ui/limits/passwordpolicy", "/admin/ui/limits/requestrate", "/admin/ui/log-retention", "/admin/ui/log-spill",
 	"/admin/ui/mailq/delete", "/admin/ui/mailq/retry", "/admin/ui/migration/pod-move", "/admin/ui/mtasts", "/admin/ui/recoverable-retention",
 	"/admin/ui/reports/dmarc-sending", "/admin/ui/reports/retention", "/admin/ui/spam-history/retention",
-	"/admin/ui/status/targets", "/admin/ui/tls/delete", "/admin/ui/tls/mode", "/admin/ui/tls/upload",
+	"/admin/ui/status/targets", "/admin/ui/tls/bimi-roots", "/admin/ui/tls/delete", "/admin/ui/tls/mode", "/admin/ui/tls/upload",
 }
 
 // TestServerWideWritesNeedASystemAdmin sends every server-wide write as a

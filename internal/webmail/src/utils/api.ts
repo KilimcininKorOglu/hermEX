@@ -187,6 +187,7 @@ export interface MailAuth {
   dkimDomain?: string
   spf?: string
   dmarc?: string
+  bimi?: string
 }
 
 /** RecoverableItem is one message in a folder's Recoverable Items dumpster. */

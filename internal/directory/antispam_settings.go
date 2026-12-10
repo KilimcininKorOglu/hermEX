@@ -28,6 +28,8 @@ type AntispamSettings struct {
 	BayesProb       float64
 	SAThreshold     float64
 	DMARCSMTPReject bool
+	URIBLHit        int
+	URIBLZones      string
 	UpdatedAt       int64
 }
 
@@ -36,9 +38,9 @@ type AntispamSettings struct {
 func (d *SQLDirectory) GetAntispamSettings() (AntispamSettings, bool, error) {
 	var s AntispamSettings
 	err := d.db.QueryRow(
-		`SELECT spf_fail, spf_softfail, dkim_fail, dmarc_fail, dnsbl_hit, bayes_spam, sa_rules_hit, threshold, zones, bayes_prob, sa_threshold, dmarc_smtp_reject, updated_at
+		`SELECT spf_fail, spf_softfail, dkim_fail, dmarc_fail, dnsbl_hit, bayes_spam, sa_rules_hit, threshold, zones, bayes_prob, sa_threshold, dmarc_smtp_reject, uribl_hit, uribl_zones, updated_at
 		   FROM antispam_settings WHERE id = 1`).Scan(
-		&s.SPFFail, &s.SPFSoftFail, &s.DKIMFail, &s.DMARCFail, &s.DNSBLHit, &s.BayesSpam, &s.SARulesHit, &s.Threshold, &s.Zones, &s.BayesProb, &s.SAThreshold, &s.DMARCSMTPReject, &s.UpdatedAt)
+		&s.SPFFail, &s.SPFSoftFail, &s.DKIMFail, &s.DMARCFail, &s.DNSBLHit, &s.BayesSpam, &s.SARulesHit, &s.Threshold, &s.Zones, &s.BayesProb, &s.SAThreshold, &s.DMARCSMTPReject, &s.URIBLHit, &s.URIBLZones, &s.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return AntispamSettings{}, false, nil
 	}
@@ -53,14 +55,14 @@ func (d *SQLDirectory) GetAntispamSettings() (AntispamSettings, bool, error) {
 func (d *SQLDirectory) SetAntispamSettings(s AntispamSettings) error {
 	_, err := d.db.Exec(
 		`INSERT INTO antispam_settings
-		   (id, spf_fail, spf_softfail, dkim_fail, dmarc_fail, dnsbl_hit, bayes_spam, sa_rules_hit, threshold, zones, bayes_prob, sa_threshold, dmarc_smtp_reject, updated_at)
-		 VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		   (id, spf_fail, spf_softfail, dkim_fail, dmarc_fail, dnsbl_hit, bayes_spam, sa_rules_hit, threshold, zones, bayes_prob, sa_threshold, dmarc_smtp_reject, uribl_hit, uribl_zones, updated_at)
+		 VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON DUPLICATE KEY UPDATE
 		   spf_fail=VALUES(spf_fail), spf_softfail=VALUES(spf_softfail), dkim_fail=VALUES(dkim_fail),
 		   dmarc_fail=VALUES(dmarc_fail), dnsbl_hit=VALUES(dnsbl_hit), bayes_spam=VALUES(bayes_spam),
 		   sa_rules_hit=VALUES(sa_rules_hit), threshold=VALUES(threshold), zones=VALUES(zones),
 		   bayes_prob=VALUES(bayes_prob), sa_threshold=VALUES(sa_threshold), dmarc_smtp_reject=VALUES(dmarc_smtp_reject),
-		   updated_at=VALUES(updated_at)`,
-		s.SPFFail, s.SPFSoftFail, s.DKIMFail, s.DMARCFail, s.DNSBLHit, s.BayesSpam, s.SARulesHit, s.Threshold, s.Zones, s.BayesProb, s.SAThreshold, s.DMARCSMTPReject, time.Now().UnixMilli())
+		   uribl_hit=VALUES(uribl_hit), uribl_zones=VALUES(uribl_zones), updated_at=VALUES(updated_at)`,
+		s.SPFFail, s.SPFSoftFail, s.DKIMFail, s.DMARCFail, s.DNSBLHit, s.BayesSpam, s.SARulesHit, s.Threshold, s.Zones, s.BayesProb, s.SAThreshold, s.DMARCSMTPReject, s.URIBLHit, s.URIBLZones, time.Now().UnixMilli())
 	return err
 }

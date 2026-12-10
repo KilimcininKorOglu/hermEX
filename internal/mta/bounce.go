@@ -33,12 +33,82 @@ func BounceWithStatus(reportingMTA, sender, failed, reason, status string, when 
 	if status == "" {
 		status = "5.0.0"
 	}
+	return buildReport(reportParams{
+		ReportingMTA: reportingMTA,
+		Sender:       sender,
+		Recipient:    failed,
+		Reason:       reason,
+		Subject:      "Undelivered Mail Returned to Sender",
+		HumanText:    bounceText(failed, reason),
+		Action:       "failed",
+		Status:       status,
+		When:         when,
+	})
+}
+
+// BounceRequireTLS builds an RFC 8689 §5 non-delivery report using enhanced status
+// code 5.7.30 when a REQUIRETLS-marked message cannot traverse an authorized TLS path.
+func BounceRequireTLS(reportingMTA, sender, failed, reason string, when time.Time) ([]byte, error) {
+	return BounceWithStatus(reportingMTA, sender, failed, reason, "5.7.30", when)
+}
+
+// SuccessDSN builds an RFC 3464 positive delivery status notification for
+// recipients requesting NOTIFY=SUCCESS.
+func SuccessDSN(reportingMTA, sender, recipient, reason, envid, orcpt string, when time.Time) ([]byte, error) {
+	return buildReport(reportParams{
+		ReportingMTA: reportingMTA,
+		Sender:       sender,
+		Recipient:    recipient,
+		Reason:       reason,
+		Subject:      "Successful Mail Delivery Report",
+		HumanText:    successText(recipient, reason),
+		Action:       "delivered",
+		Status:       "2.1.5",
+		ENVID:        envid,
+		ORCPT:        orcpt,
+		When:         when,
+	})
+}
+
+// DelayDSN builds an RFC 3464 delayed delivery status notification for recipients
+// requesting NOTIFY=DELAY after crossing the operator's delay threshold.
+func DelayDSN(reportingMTA, sender, recipient, reason, envid, orcpt string, when time.Time) ([]byte, error) {
+	return buildReport(reportParams{
+		ReportingMTA: reportingMTA,
+		Sender:       sender,
+		Recipient:    recipient,
+		Reason:       reason,
+		Subject:      "Delayed Mail (still being retried)",
+		HumanText:    delayText(recipient, reason),
+		Action:       "delayed",
+		Status:       "4.0.0",
+		ENVID:        envid,
+		ORCPT:        orcpt,
+		When:         when,
+	})
+}
+
+type reportParams struct {
+	ReportingMTA string
+	Sender       string
+	Recipient    string
+	Reason       string
+	Subject      string
+	HumanText    string
+	Action       string
+	Status       string
+	ENVID        string
+	ORCPT        string
+	When         time.Time
+}
+
+func buildReport(p reportParams) ([]byte, error) {
 	var parts bytes.Buffer
 	mw := multipart.NewWriter(&parts)
-	if err := writeReportPart(mw, "text/plain; charset=utf-8", []byte(bounceText(failed, reason))); err != nil {
+	if err := writeReportPart(mw, "text/plain; charset=utf-8", []byte(p.HumanText)); err != nil {
 		return nil, err
 	}
-	if err := writeReportPart(mw, "message/delivery-status", []byte(deliveryStatusWithCode(reportingMTA, failed, reason, status, when))); err != nil {
+	if err := writeReportPart(mw, "message/delivery-status", []byte(formatDeliveryStatus(p))); err != nil {
 		return nil, err
 	}
 	if err := mw.Close(); err != nil {
@@ -46,13 +116,13 @@ func BounceWithStatus(reportingMTA, sender, failed, reason, status string, when 
 	}
 
 	var b []byte
-	daemon := "mailer-daemon@" + domainOf(sender)
+	daemon := "mailer-daemon@" + domainOf(p.Sender)
 	b = appendReplyField(b, "From", "Mail Delivery System <"+daemon+">")
-	b = appendReplyField(b, "To", sender)
-	b = appendReplyField(b, "Subject", mime.QEncoding.Encode("utf-8", "Undelivered Mail Returned to Sender"))
-	b = appendReplyField(b, "Date", when.UTC().Format(dateLayout))
-	b = appendReplyField(b, "Message-ID", "<"+newToken()+"@"+domainOf(sender)+">")
-	// RFC 3834 §5: a bounce is auto-generated; the marker stops downstream
+	b = appendReplyField(b, "To", p.Sender)
+	b = appendReplyField(b, "Subject", mime.QEncoding.Encode("utf-8", p.Subject))
+	b = appendReplyField(b, "Date", p.When.UTC().Format(dateLayout))
+	b = appendReplyField(b, "Message-ID", "<"+newToken()+"@"+domainOf(p.Sender)+">")
+	// RFC 3834 §5: a DSN is auto-generated; the marker stops downstream
 	// responders (including our own auto-reply) from answering it.
 	b = appendReplyField(b, "Auto-Submitted", "auto-generated")
 	b = appendReplyField(b, "MIME-Version", "1.0")
@@ -84,31 +154,49 @@ func bounceText(failed, reason string) string {
 	)
 }
 
-// deliveryStatus is the machine-readable message/delivery-status part (RFC 3464):
-// a per-message block (the reporting MTA, "dns;<host>", and the arrival date) then
-// a per-recipient block naming the failed address, the permanent-failure action
-// and status, and the SMTP diagnostic. The Reporting-MTA/Arrival-Date/
-// Final-Recipient "rfc822;"/Action:failed/Status 5.0.0 fields match the reference
-// MDA bounce; Diagnostic-Code (the remote response) and Last-Attempt-Date are
-// added, both RFC 3464 standard. Remote-MTA is omitted: the reference reports its
-// own host there for a local-delivery bounce, which would misattribute a relay
-// failure to this server, and the failed exchanger's name is not threaded here.
-func deliveryStatusWithCode(reportingMTA, failed, reason, status string, when time.Time) string {
+func successText(recipient, reason string) string {
+	return fmt.Sprintf(
+		"Your message was successfully delivered to the recipient below.\r\n\r\n"+
+			"    %s\r\n\r\n"+
+			"Delivery status:\r\n\r\n"+
+			"    %s\r\n",
+		recipient, reason,
+	)
+}
+
+func delayText(recipient, reason string) string {
+	return fmt.Sprintf(
+		"Delivery of your message has been delayed and will continue to be retried.\r\n\r\n"+
+			"    %s\r\n\r\n"+
+			"Latest status:\r\n\r\n"+
+			"    %s\r\n",
+		recipient, reason,
+	)
+}
+
+func formatDeliveryStatus(p reportParams) string {
+	reportingMTA := p.ReportingMTA
 	if reportingMTA == "" {
 		reportingMTA = "localhost"
 	}
-	date := when.UTC().Format(dateLayout)
-	return fmt.Sprintf(
-		"Reporting-MTA: dns;%s\r\n"+
-			"Arrival-Date: %s\r\n"+
-			"\r\n"+ // blank line separates the per-message and per-recipient blocks
-			"Final-Recipient: rfc822;%s\r\n"+
-			"Action: failed\r\n"+
-			"Status: %s\r\n"+
-			"Diagnostic-Code: smtp; %s\r\n"+
-			"Last-Attempt-Date: %s\r\n",
-		reportingMTA, date, failed, oneLine(status), oneLine(reason), date,
-	)
+	date := p.When.UTC().Format(dateLayout)
+	var b strings.Builder
+	if p.ENVID != "" {
+		fmt.Fprintf(&b, "Original-Envelope-Id: %s\r\n", oneLine(p.ENVID))
+	}
+	fmt.Fprintf(&b, "Reporting-MTA: dns;%s\r\n", oneLine(reportingMTA))
+	fmt.Fprintf(&b, "Arrival-Date: %s\r\n\r\n", date)
+	if p.ORCPT != "" {
+		fmt.Fprintf(&b, "Original-Recipient: %s\r\n", oneLine(p.ORCPT))
+	}
+	fmt.Fprintf(&b, "Final-Recipient: rfc822;%s\r\n", oneLine(p.Recipient))
+	fmt.Fprintf(&b, "Action: %s\r\n", oneLine(p.Action))
+	fmt.Fprintf(&b, "Status: %s\r\n", oneLine(p.Status))
+	if p.Reason != "" {
+		fmt.Fprintf(&b, "Diagnostic-Code: smtp; %s\r\n", oneLine(p.Reason))
+	}
+	fmt.Fprintf(&b, "Last-Attempt-Date: %s\r\n", date)
+	return b.String()
 }
 
 // oneLine flattens whitespace runs (including CR/LF) to single spaces so an

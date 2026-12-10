@@ -1,6 +1,7 @@
 package dane
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -8,6 +9,7 @@ import (
 	"crypto/sha512"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
 	"math/big"
 	"net"
@@ -313,5 +315,49 @@ func TestLookupTLSABogus(t *testing.T) {
 	}
 	if len(recs) != 0 || applies {
 		t.Errorf("a bogus answer returned %d records, applies %v; want none and false", len(recs), applies)
+	}
+}
+
+func TestComputeTLSA311AndParse(t *testing.T) {
+	cert, key := issue(t, "mail.example.test", "mail.example.test", false, nil, nil)
+	if cert == nil || key == nil {
+		t.Fatal("issue returned nil cert or key")
+	}
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})
+	gotCert, err := ComputeTLSA311(cert)
+	if err != nil {
+		t.Fatalf("ComputeTLSA311 error = %v", err)
+	}
+	gotPEM, err := ComputeTLSA311FromPEM(pemBytes)
+	if err != nil {
+		t.Fatalf("ComputeTLSA311FromPEM error = %v", err)
+	}
+	if gotCert != gotPEM {
+		t.Fatalf("cert %q != PEM %q", gotCert, gotPEM)
+	}
+	rec, usable := ParseTLSARecordText(gotCert)
+	if !usable {
+		t.Fatalf("ParseTLSARecordText(%q) usable = false", gotCert)
+	}
+	if err := Match([]Record{rec}, []*x509.Certificate{cert}, "mail.example.test"); err != nil {
+		t.Fatalf("Match failed against computed TLSA: %v", err)
+	}
+}
+
+func TestLookupTLSAStatusWithAD(t *testing.T) {
+	secResolver := tlsaResolver(t, true)
+	recs, ad, err := LookupTLSAStatus(context.Background(), secResolver.Addr, "_25._tcp.mail.example")
+	if err != nil || !ad || len(recs) != 1 {
+		t.Fatalf("secure LookupTLSAStatus = recs=%v ad=%v err=%v", recs, ad, err)
+	}
+	insecResolver := tlsaResolver(t, false)
+	recs, ad, err = LookupTLSAStatus(context.Background(), insecResolver.Addr, "mail.example")
+	if err != nil || ad || len(recs) != 1 {
+		t.Fatalf("insecure LookupTLSAStatus = recs=%v ad=%v err=%v", recs, ad, err)
+	}
+	bogus := servfailResolver(t)
+	bogusRecs, bogusAD, err := LookupTLSAStatus(context.Background(), bogus.Addr, "mail.example")
+	if !errors.Is(err, ErrBogus) || len(bogusRecs) != 0 || bogusAD {
+		t.Fatalf("bogus LookupTLSAStatus = recs=%v ad=%v err=%v, want empty, false, ErrBogus", bogusRecs, bogusAD, err)
 	}
 }

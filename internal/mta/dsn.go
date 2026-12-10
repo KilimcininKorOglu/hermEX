@@ -1,6 +1,12 @@
 package mta
 
-import "strings"
+import (
+	"strings"
+	"time"
+
+	"hermex/internal/directory"
+	"hermex/internal/relay"
+)
 
 // NotifyFailureWanted reports whether a failure delivery-status notification
 // should be generated for a recipient, given its RFC 3461 NOTIFY value as
@@ -14,10 +20,42 @@ func NotifyFailureWanted(notify string) bool {
 	if strings.TrimSpace(notify) == "" {
 		return true
 	}
+	return notifyHasToken(notify, "FAILURE")
+}
+
+// NotifySuccessWanted reports whether RFC 3461 NOTIFY explicitly asks for a
+// positive delivery status notification (SUCCESS and not NEVER).
+func NotifySuccessWanted(notify string) bool {
+	return notifyHasToken(notify, "SUCCESS") && !notifyHasToken(notify, "NEVER")
+}
+
+// NotifyDelayWanted reports whether RFC 3461 NOTIFY explicitly asks for a
+// delayed delivery status notification (DELAY and not NEVER).
+func NotifyDelayWanted(notify string) bool {
+	return notifyHasToken(notify, "DELAY") && !notifyHasToken(notify, "NEVER")
+}
+
+func notifyHasToken(notify, want string) bool {
 	for elem := range strings.SplitSeq(notify, ",") {
-		if strings.EqualFold(strings.TrimSpace(elem), "FAILURE") {
+		if strings.EqualFold(strings.TrimSpace(elem), want) {
 			return true
 		}
 	}
 	return false
+}
+
+// EmitDSNReport delivers a built RFC 3464 DSN to sender locally when possible
+// and falls back to the outbound relay spool when sender is remote.
+func EmitDSNReport(accounts directory.Accounts, spool *relay.Spool, sender string, report []byte, when time.Time) error {
+	if sender == "" {
+		return nil
+	}
+	unresolved, err := Deliver(accounts, "", []string{sender}, report, when)
+	if err != nil {
+		return err
+	}
+	if len(unresolved) > 0 && spool != nil {
+		return spool.Enqueue("", unresolved, report, when)
+	}
+	return nil
 }

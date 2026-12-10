@@ -196,6 +196,7 @@ var cleanTableNames = []string{
 	"backup_runs", "backup_policies", "backup_targets",
 	"mrm_settings", "mrm_runs", "retention_policy_tags", "retention_policies", "retention_tags",
 	"irm_templates", "irm_settings",
+	"bimi_root_cas",
 	"servers",
 }
 

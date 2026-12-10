@@ -20,6 +20,11 @@
 <option value="manual" {{if ne .Mode "acme"}}selected{{end}}>{{t "tls.modeManual"}}</option>
 <option value="acme" {{if eq .Mode "acme"}}selected{{end}}>{{t "tls.modeACME"}}</option>
 </select></label>
+<label>{{t "tls.smimeCipher"}}
+<select name="smime_cipher">
+<option value="aes-256-gcm" {{if ne .SMIMECipher "aes-256-cbc"}}selected{{end}}>{{t "tls.smimeCipherGCM"}}</option>
+<option value="aes-256-cbc" {{if eq .SMIMECipher "aes-256-cbc"}}selected{{end}}>{{t "tls.smimeCipherCBC"}}</option>
+</select></label>
 <label>{{t "tls.acmeEmail"}} <input type="email" name="acme_email" value="{{.ACMEEmail}}" placeholder="ops@example.com"></label>
 <label class="full">{{t "tls.acmeURL"}} <input type="text" name="acme_ca_url" value="{{.ACMECAURL}}" placeholder="https://acme-v02.api.letsencrypt.org/directory"><small>{{t "tls.acmeURLHint"}}</small></label>
 <label class="check"><input type="checkbox" name="acme_agreed" {{if .ACMEAgreed}}checked{{end}}> {{t "tls.acmeAgree"}}</label>
@@ -73,5 +78,28 @@
 <button type="submit">{{t "tls.saveMTASTS"}}</button>
 </form>
 {{end}}
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "shield-check" "Title" "tls.bimiRootsTitle" "Desc" "tls.bimiRootsDesc")}}
+<table class="grid">
+<thead><tr><th>{{t "tls.bimiRootLabel"}}</th><th>{{t "tls.bimiRootFingerprint"}}</th><th></th></tr></thead>
+<tbody>
+{{range .BIMIRootCAs}}<tr>
+<td>{{.Label}}</td>
+<td><code>{{.FingerprintSHA256}}</code></td>
+<td class="actions"><form hx-post="/admin/ui/tls/bimi-roots/{{.ID}}/delete" hx-target="#tls-certs-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}' hx-confirm="{{t "tls.confirmDeleteBIMIRoot"}}">
+<button type="submit" class="danger">{{t "tls.delete"}}</button>
+</form></td>
+</tr>
+{{else}}<tr><td colspan="3" class="empty{{if .BIMIRootCAsError}} failed{{end}}">{{if .BIMIRootCAsError}}{{t .BIMIRootCAsError}}{{else}}{{t "tls.bimiRootNone"}}{{end}}</td></tr>
+{{end}}
+</tbody>
+</table>
+<form class="form-grid" hx-post="/admin/ui/tls/bimi-roots" hx-target="#tls-certs-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "tls.bimiRootLabel"}} <input type="text" name="label" required placeholder="DigiCert VMC Root"></label>
+<label class="full">{{t "tls.bimiRootCert"}} <textarea name="cert_pem" rows="6" required placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
+<button type="submit">{{t "tls.bimiRootAdd"}}</button>
+</form>
 </section>
 </div>{{end}}

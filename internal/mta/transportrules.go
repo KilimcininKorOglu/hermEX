@@ -338,9 +338,24 @@ func (s *session) deliverOneSessionRuleItem(sc scoring, meta map[string]sessionR
 			s.logDeliveryFailure(t, err)
 			return &smtp.TempError{Message: "4.3.0 could not deliver the message, please retry later"}
 		}
+		s.emitSingleRuleSuccessDSN(item, m, received)
 		return nil
 	}
 	return s.spoolSessionExternalRuleItem(m, item, baseRendered, received)
+}
+
+func (s *session) emitSingleRuleSuccessDSN(item transportrule.DeliveryItem, m sessionRcptMeta, when time.Time) {
+	if s.from == "" || item.IsRedirect || item.IsBCC || !NotifySuccessWanted(m.notify) {
+		return
+	}
+	report, err := SuccessDSN(s.authservID, s.from, item.OrigRecipient, "recipient accepted and delivered locally", s.envid, m.orcpt, when)
+	if err != nil {
+		logPassFailure("rule-success-dsn", s.from, logging.Fields{"recipient": item.OrigRecipient}, err)
+		return
+	}
+	if err := EmitDSNReport(s.accounts, s.spool, s.from, report, when); err != nil {
+		logPassFailure("rule-success-dsn-deliver", s.from, logging.Fields{"recipient": item.OrigRecipient}, err)
+	}
 }
 
 func (s *session) sessionLocalCopy(item transportrule.DeliveryItem, m sessionRcptMeta, path string, sc scoring) ([]byte, int64) {
@@ -356,8 +371,9 @@ func (s *session) spoolSessionExternalRuleItem(m sessionRcptMeta, item transport
 	}
 	itemRaw := prepareDeliveryRaw(baseRaw, item)
 	rcpt := relay.DSNRecipient{Addr: item.Target, Notify: m.notify, ORCPT: m.orcpt}
+	opts := relay.EnqueueOptions{RequireTLS: s.requireTLS}
 	if s.authUser != "" {
-		return s.spool.EnqueueDSN(s.from, s.ret, s.envid, []relay.DSNRecipient{rcpt}, itemRaw, received)
+		return s.spool.EnqueueDSNWithOptions(s.from, s.ret, s.envid, []relay.DSNRecipient{rcpt}, itemRaw, received, opts)
 	}
 	fwdDom := m.fwdDomain
 	if fwdDom == "" {
@@ -365,7 +381,7 @@ func (s *session) spoolSessionExternalRuleItem(m sessionRcptMeta, item transport
 	}
 	from := s.forwarding.ReversePath(s.from, fwdDom, received)
 	sealed := s.forwarding.Seal(itemRaw, fwdDom, received)
-	return s.spool.EnqueueForward(from, s.ret, s.envid, []relay.DSNRecipient{rcpt}, sealed, received)
+	return s.spool.EnqueueForwardWithOptions(from, s.ret, s.envid, []relay.DSNRecipient{rcpt}, sealed, received, opts)
 }
 
 func applySubmissionTransportRules(accounts directory.Accounts, spool *relay.Spool, from, envelope string, leaves, refused []string, expanded, forwarded map[string]string, raw []byte, received time.Time) (handled bool, res deliverResult, err error) {

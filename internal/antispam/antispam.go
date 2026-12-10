@@ -48,12 +48,13 @@ type Weights struct {
 	DKIMFail    int // no valid DKIM signature on the message
 	DMARCFail   int // DMARC published an enforcing policy and the message did not align
 	DNSBLHit    int // the client IP is listed on a DNS blocklist (added per listing zone)
+	URIBLHit    int // a body URI domain is listed on a URIBL/SURBL zone (added per hit zone)
 	BayesSpam   int // the Bayesian content model is confident the message is spam
 	SARulesHit  int // the SpamAssassin rule subset accumulated enough score (one bounded signal)
 }
 
 // DefaultWeights is a conservative starting point; the admin can tune them later.
-var DefaultWeights = Weights{SPFFail: 5, SPFSoftFail: 2, DKIMFail: 3, DMARCFail: 6, DNSBLHit: 6, BayesSpam: 4, SARulesHit: 4}
+var DefaultWeights = Weights{SPFFail: 5, SPFSoftFail: 2, DKIMFail: 3, DMARCFail: 6, DNSBLHit: 6, URIBLHit: 5, BayesSpam: 4, SARulesHit: 4}
 
 // DefaultThreshold is the score at or above which a message is flagged spam. It
 // is deliberately above any single check so one failure alone never condemns a
@@ -113,6 +114,7 @@ type Verdict struct {
 	// (it names at least one rua= address).
 	DMARCReports bool
 	DNSBL        []string // the blocklist zones that listed the client IP
+	URIBLMatches []string // body domains that matched a URIBL/SURBL zone
 	BayesProb    float64  // the Bayesian model's spam probability (0..1); 0 when not run
 	SAScore      float64  // the summed score of the SpamAssassin rules that fired; 0 when not run
 	SAHits       []string // the names of the SpamAssassin rules that fired
@@ -141,9 +143,10 @@ type DMARCPolicy struct {
 // swapped as one unit so Score always observes a coherent snapshot (never new
 // weights with an old threshold).
 type Config struct {
-	Weights   Weights
-	Threshold int
-	Zones     []string // DNS blocklist zones to query the client IP against; empty disables DNSBL
+	Weights    Weights
+	Threshold  int
+	Zones      []string // DNS blocklist zones to query the client IP against; empty disables DNSBL
+	URIBLZones []string // URIBL/SURBL zones to query body URI domains against; empty disables URIBL
 	// BayesProb is the spam-probability cutoff at or above which the Bayes weight is
 	// applied; SAThreshold is the summed SpamAssassin-rule score at or above which the
 	// SA-rules weight is applied. A value <= 0 falls back to the built-in default
@@ -169,6 +172,7 @@ type Scorer struct {
 	checkDKIM   func(raw []byte) []DKIMResult
 	lookupDMARC func(domain string) (DMARCPolicy, bool)
 	checkDNSBL  func(ip net.IP, zone string) bool
+	checkURIBL  func(raw []byte, zones []string) []string
 	extractText func(raw []byte) string
 }
 
@@ -206,7 +210,7 @@ func (s *Scorer) Allowlisted(mailFrom, fromDomain string) bool {
 // is called, and SpamAssassin rules until SetRules is called.
 func New(w Weights, threshold int) *Scorer {
 	s := &Scorer{
-		checkSPF: realSPF, checkDKIM: realDKIM, lookupDMARC: realDMARC, checkDNSBL: realDNSBL,
+		checkSPF: realSPF, checkDKIM: realDKIM, lookupDMARC: realDMARC, checkDNSBL: realDNSBL, checkURIBL: realURIBL,
 		extractText: MessageText,
 	}
 	s.cfg.Store(&Config{Weights: w, Threshold: threshold})
@@ -224,6 +228,7 @@ func (s *Scorer) Score(in Input) Verdict {
 	validDKIM := s.scoreDKIM(&v, in, cfg)
 	s.scoreDMARC(&v, in, cfg, validDKIM)
 	s.scoreDNSBL(&v, in, cfg)
+	s.scoreURIBL(&v, in, cfg)
 	s.scoreContent(&v, in, cfg)
 
 	v.Spam = v.Score >= cfg.Threshold
@@ -386,6 +391,18 @@ func (s *Scorer) scoreDNSBL(v *Verdict, in Input, cfg *Config) {
 			v.Score += cfg.Weights.DNSBLHit
 			v.Reasons = append(v.Reasons, "listed on DNSBL "+zone)
 		}
+	}
+}
+
+func (s *Scorer) scoreURIBL(v *Verdict, in Input, cfg *Config) {
+	if s.checkURIBL == nil || len(in.Raw) == 0 || len(cfg.URIBLZones) == 0 {
+		return
+	}
+	matches := s.checkURIBL(in.Raw, cfg.URIBLZones)
+	for _, m := range matches {
+		v.URIBLMatches = append(v.URIBLMatches, m)
+		v.Score += cfg.Weights.URIBLHit
+		v.Reasons = append(v.Reasons, "listed on URIBL "+m)
 	}
 }
 

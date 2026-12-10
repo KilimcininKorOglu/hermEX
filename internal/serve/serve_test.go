@@ -22,6 +22,7 @@ import (
 
 	"hermex/internal/config"
 	"hermex/internal/logging"
+	"hermex/internal/proxyproto"
 )
 
 // okHandler answers every request with the body "ok".
@@ -396,4 +397,62 @@ func writeSelfSignedCert(t *testing.T, dir string) (certPath, keyPath string) {
 		t.Fatalf("write key: %v", err)
 	}
 	return certPath, keyPath
+}
+
+func TestServerWithProxyProtocolPreservesClientIP(t *testing.T) {
+	nets, err := proxyproto.ParseTrustedProxies([]string{"127.0.0.1/32"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := make(chan string, 1)
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- ClientAddr(r)
+		writeBody(t, w, "ok")
+	})
+	srv := mustStartProxyTestServer(t, h, nets)
+	req := "PROXY TCP4 198.51.100.88 127.0.0.1 45000 8080\r\nGET / HTTP/1.1\r\nHost: localhost\r\nX-Forwarded-For: 1.2.3.4\r\nConnection: close\r\n\r\n"
+	sendProxyHTTPAndDrain(t, srv.Addr().String(), req)
+	if gotIP := <-seen; gotIP != "198.51.100.88:45000" {
+		t.Fatalf("ClientAddr = %q, want 198.51.100.88:45000", gotIP)
+	}
+}
+
+func mustStartProxyTestServer(t *testing.T, h http.Handler, nets []*net.IPNet) *Server {
+	t.Helper()
+	logger := logging.New(&captureSink{})
+	srv, err := New("127.0.0.1:0", h, &config.Config{}, logger, logging.Gateway, nil,
+		FrontDoor(), WithProxyProtocol(proxyproto.Config{Mode: proxyproto.ModeRequired, TrustedProxies: nets}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- srv.Start() }()
+	t.Cleanup(func() {
+		if derr := srv.Shutdown(context.Background()); derr != nil {
+			t.Logf("shutdown: %v", derr)
+		}
+		if err := <-done; err != nil && !errors.Is(err, http.ErrServerClosed) {
+			t.Logf("serve err: %v", err)
+		}
+	})
+	return srv
+}
+
+func sendProxyHTTPAndDrain(t *testing.T, addr, req string) {
+	t.Helper()
+	c, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if cerr := c.Close(); cerr != nil {
+			t.Logf("close conn: %v", cerr)
+		}
+	}()
+	if n, err := c.Write([]byte(req)); err != nil || n == 0 {
+		t.Fatalf("write (%d, %v)", n, err)
+	}
+	if respBytes, err := io.ReadAll(c); err != nil || len(respBytes) == 0 {
+		t.Fatalf("read response (%d, %v)", len(respBytes), err)
+	}
 }

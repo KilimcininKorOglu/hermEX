@@ -144,6 +144,7 @@
 <form class="form-grid" hx-post="/admin/ui/antispam/relay" hx-target="#relay-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <label>{{t "antispam.backoff"}} <input type="number" name="backoff" value="{{.RelayBackoff}}" min="1" data-duration></label>
 <label>{{t "antispam.attempts"}} <input type="number" name="attempts" value="{{.RelayMaxAttempts}}" min="1"></label>
+<label>{{t "antispam.dsnDelay"}}{{template "help" "help.antispam.dsnDelay"}} <input type="number" name="dsn_delay_seconds" value="{{.RelayDSNDelay}}" min="0" data-duration></label>
 <button type="submit">{{t "antispam.saveSettings"}}</button>
 </form>
 {{end}}
@@ -255,6 +256,7 @@
 <tr><td>{{t "antispam.wDKIMFail"}}</td><td><input type="number" name="dkim_fail" value="{{.Weights.DKIMFail}}" min="0"></td></tr>
 <tr><td>{{t "antispam.wDMARCFail"}}</td><td><input type="number" name="dmarc_fail" value="{{.Weights.DMARCFail}}" min="0"></td></tr>
 <tr><td>{{t "antispam.wDNSBL"}}</td><td><input type="number" name="dnsbl_hit" value="{{.Weights.DNSBLHit}}" min="0"></td></tr>
+<tr><td>{{t "antispam.wURIBL"}}</td><td><input type="number" name="uribl_hit" value="{{.Weights.URIBLHit}}" min="0"></td></tr>
 <tr><td>{{t "antispam.wBayes"}}</td><td><input type="number" name="bayes_spam" value="{{.Weights.BayesSpam}}" min="0"></td></tr>
 <tr><td>{{t "antispam.wSARules"}}</td><td><input type="number" name="sa_rules_hit" value="{{.Weights.SARulesHit}}" min="0"></td></tr>
 </tbody>
@@ -264,6 +266,7 @@
 <label>{{t "antispam.bayesProb"}}{{template "help" "help.antispam.bayesProb"}} <input type="number" name="bayes_prob" value="{{.BayesProb}}" min="0" max="1" step="0.01"></label>
 <label>{{t "antispam.saThreshold"}}{{template "help" "help.antispam.saThreshold"}} <input type="number" name="sa_threshold" value="{{.SAThreshold}}" min="0" step="0.1"></label>
 <label class="full">{{t "antispam.zones"}}{{template "help" "help.antispam.zones"}} <input type="text" name="zones" value="{{.Zones}}"></label>
+<label class="full">{{t "antispam.uriblZones"}}{{template "help" "help.antispam.uriblZones"}} <input type="text" name="uribl_zones" value="{{.URIBLZones}}"></label>
 <label class="full"><input type="checkbox" name="dmarc_smtp_reject" value="1"{{if .DMARCSMTPReject}} checked{{end}}> {{t "antispam.dmarcSMTPReject"}}</label>
 <p class="hint">{{t "antispam.scoringHint"}}</p>
 <button type="submit">{{t "antispam.saveSettings"}}</button>

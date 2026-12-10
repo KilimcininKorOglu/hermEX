@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -36,7 +37,9 @@ import (
 	"hermex/internal/relay"
 	"hermex/internal/sendas"
 	"hermex/internal/serve"
+	"hermex/internal/smime"
 	"hermex/internal/sso"
+	"hermex/internal/ssrfguard"
 	"hermex/internal/tlscert"
 	"hermex/internal/webmailapi"
 )
@@ -77,6 +80,8 @@ func main() {
 	api.SetOAuthServer(oauthSrv, oauthVerifier)
 	api.SetSSOManager(sso.NewManager(dir), dir)
 	api.SetNodeID(cfg.NodeIDValue())
+	api.Revocation = smime.NewRevocationChecker(ssrfguard.Client(false))
+	api.SMIMECipher = newSMIMECipherReader(dir, logger)
 	// Failed-login lockout: read the stored tuning at startup and re-read it every
 	// minute, so an operator can tighten it during a credential-stuffing wave, or
 	// loosen it when legitimate users are being locked out, without a restart.
@@ -316,5 +321,34 @@ func runWebmailOAuthPrune(ctx context.Context, dir *directory.SQLDirectory, logg
 				logger.Info(logging.Webmail, "sso.prune.fail", logging.Fields{"error": err.Error()})
 			}
 		}
+	}
+}
+
+func newSMIMECipherReader(dir *directory.SQLDirectory, logger *logging.Logger) func() string {
+	var cur atomic.Pointer[string]
+	refresh := func() {
+		st, found, err := dir.GetTLSSettings()
+		if err != nil {
+			logging.SettingsReadFailed(logger, "hermex-webmail", "tls_settings", "keeping previous S/MIME cipher", err)
+			return
+		}
+		if found && st.SMIMECipher != "" {
+			v := st.SMIMECipher
+			cur.Store(&v)
+		}
+	}
+	refresh()
+	go func() {
+		tick := time.NewTicker(time.Minute)
+		defer tick.Stop()
+		for range tick.C {
+			refresh()
+		}
+	}()
+	return func() string {
+		if p := cur.Load(); p != nil {
+			return *p
+		}
+		return smime.CipherAES256GCM
 	}
 }

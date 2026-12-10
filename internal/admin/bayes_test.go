@@ -581,3 +581,35 @@ func TestRetrainBoundsOneMailboxsShare(t *testing.T) {
 		t.Errorf("spam messages trained = %d, want %d (one mailbox capped)", model.SpamMsgs, want)
 	}
 }
+
+func TestSaveAntispamURIBLAndRelayDSNDelay(t *testing.T) {
+	d := &fakeDir{authOK: true, uid: 7, roles: []directory.AdminRole{{Role: directory.AdminSystem}}}
+	ts := adminServer(t, d)
+	session, csrf := loginCookies(t, ts)
+
+	scoringForm := url.Values{
+		"spf_fail": {"5"}, "spf_softfail": {"2"}, "dkim_fail": {"3"}, "dmarc_fail": {"6"},
+		"dnsbl_hit": {"6"}, "uribl_hit": {"7"}, "bayes_spam": {"4"}, "sa_rules_hit": {"4"},
+		"threshold": {"10"}, "zones": {"zen.example"}, "uribl_zones": {"multi.uribl.com,dbl.spamhaus.org"},
+		"bayes_prob": {"0.9"}, "sa_threshold": {"4.5"},
+	}
+	wantStatus(t, htmxPOST(t, ts, "/admin/ui/antispam/settings", session, csrf, scoringForm), http.StatusOK, "save uribl")
+	if d.settings.URIBLHit != 7 || d.settings.URIBLZones != "multi.uribl.com,dbl.spamhaus.org" {
+		t.Fatalf("URIBL settings not saved: %+v", d.settings)
+	}
+
+	relayForm := url.Values{"backoff": {"120"}, "attempts": {"6"}, "dsn_delay_seconds": {"14400"}}
+	wantStatus(t, htmxPOST(t, ts, "/admin/ui/antispam/relay", session, csrf, relayForm), http.StatusOK, "save dsn delay")
+	if d.relay.DSNDelaySeconds != 14400 {
+		t.Fatalf("Relay.DSNDelaySeconds = %d, want 14400", d.relay.DSNDelaySeconds)
+	}
+
+	d.relayFound = false
+	badRelay := wantBody(t, htmxPOST(t, ts, "/admin/ui/antispam/relay", session, csrf, url.Values{
+		"backoff": {"120"}, "attempts": {"6"}, "dsn_delay_seconds": {"-10"},
+	}), http.StatusOK, "negative dsn delay")
+	wantContains(t, badRelay, "at least 1", "negative dsn delay rejected")
+	if d.relayFound {
+		t.Fatal("negative dsn_delay_seconds must not be persisted")
+	}
+}

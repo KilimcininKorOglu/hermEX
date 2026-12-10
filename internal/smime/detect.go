@@ -1,6 +1,9 @@
 package smime
 
-import "strings"
+import (
+	"bytes"
+	"strings"
+)
 
 // mediaType returns the top-level media type of a MIME message, canonicalizing
 // line endings first so a message framed with bare LF (as some agents emit) is
@@ -13,15 +16,46 @@ func mediaType(raw []byte) string {
 	return mt
 }
 
-// IsSigned reports whether raw is an RFC 5751 S/MIME multipart/signed message
-// (explicitly excluding OpenPGP multipart/signed messages).
-func IsSigned(raw []byte) bool {
-	mt, params, err := topMediaType(canonicalizeCRLF(raw))
-	if err != nil || mt != "multipart/signed" {
+func isPKCS7MimeType(mt string) bool {
+	return mt == "application/pkcs7-mime" || mt == "application/x-pkcs7-mime"
+}
+
+// IsOpaqueSigned reports whether raw is an application/pkcs7-mime message whose
+// CMS payload is SignedData (RFC 5751 / 8551 opaque signature).
+func IsOpaqueSigned(raw []byte) bool {
+	canon := canonicalizeCRLF(raw)
+	mt, params, err := topMediaType(canon)
+	if err != nil || !isPKCS7MimeType(mt) {
 		return false
 	}
-	proto := strings.ToLower(strings.TrimSpace(params["protocol"]))
-	return proto == "" || proto == "application/pkcs7-signature" || proto == "application/x-pkcs7-signature"
+	stype := strings.ToLower(strings.TrimSpace(params["smime-type"]))
+	if stype != "" {
+		return stype == "signed-data"
+	}
+	before, body, ok := bytes.Cut(canon, []byte("\r\n\r\n"))
+	if !ok && len(before) == 0 {
+		return false
+	}
+	der, derr := decodeBase64Body(body)
+	if derr != nil {
+		return false
+	}
+	oid, oidOK := inspectCMSContentType(der)
+	return oidOK && oid.Equal(oidCMSSignedData)
+}
+
+// IsSigned reports whether raw is an RFC 5751 S/MIME multipart/signed message or
+// an opaque application/pkcs7-mime signed-data message (excluding OpenPGP).
+func IsSigned(raw []byte) bool {
+	mt, params, err := topMediaType(canonicalizeCRLF(raw))
+	if err != nil {
+		return false
+	}
+	if mt == "multipart/signed" {
+		proto := strings.ToLower(strings.TrimSpace(params["protocol"]))
+		return proto == "" || proto == "application/pkcs7-signature" || proto == "application/x-pkcs7-signature"
+	}
+	return IsOpaqueSigned(raw)
 }
 
 // IsOpenPGPSigned reports whether raw is an RFC 3156 OpenPGP/MIME signed
@@ -32,12 +66,11 @@ func IsOpenPGPSigned(raw []byte) bool {
 		strings.EqualFold(strings.TrimSpace(params["protocol"]), "application/pgp-signature")
 }
 
-// IsEncrypted reports whether raw is an RFC 5751 application/pkcs7-mime message
-// (typically enveloped-data; the legacy application/x-pkcs7-mime spelling is
-// included).
+// IsEncrypted reports whether raw is an RFC 5751/8551 application/pkcs7-mime
+// enveloped-data or authEnveloped-data message (excluding opaque signed-data).
 func IsEncrypted(raw []byte) bool {
 	mt := mediaType(raw)
-	return mt == "application/pkcs7-mime" || mt == "application/x-pkcs7-mime"
+	return isPKCS7MimeType(mt) && !IsOpaqueSigned(raw)
 }
 
 // IsOpenPGPEncrypted reports whether raw is an OpenPGP/MIME encrypted message

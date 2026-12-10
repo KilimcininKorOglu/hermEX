@@ -96,18 +96,38 @@ func (s *Server) certTrustedFor(signer *x509.Certificate, carried []*x509.Certif
 	if der, ok := s.publishedCert(from); ok && bytes.Equal(der, signer.Raw) {
 		return !now.Before(signer.NotBefore) && !now.After(signer.NotAfter)
 	}
-	intermediates := x509.NewCertPool()
-	for _, c := range carried {
-		if c != nil && !c.Equal(signer) {
-			intermediates.AddCert(c)
-		}
-	}
-	_, err := signer.Verify(x509.VerifyOptions{
-		Intermediates: intermediates,
+	chains, err := signer.Verify(x509.VerifyOptions{
+		Intermediates: intermediatePoolExcluding(carried, signer),
 		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageEmailProtection},
 		CurrentTime:   now,
 	})
-	return err == nil
+	if err != nil || len(chains) == 0 {
+		return false
+	}
+	return s.checkSignerRevocation(signer, chains[0])
+}
+
+func intermediatePoolExcluding(carried []*x509.Certificate, signer *x509.Certificate) *x509.CertPool {
+	pool := x509.NewCertPool()
+	for idx := range carried {
+		c := carried[idx]
+		if c != nil && !c.Equal(signer) {
+			pool.AddCert(c)
+		}
+	}
+	return pool
+}
+
+func (s *Server) checkSignerRevocation(signer *x509.Certificate, chain []*x509.Certificate) bool {
+	if s.Revocation == nil {
+		return true
+	}
+	var issuer *x509.Certificate
+	if len(chain) > 1 {
+		issuer = chain[1]
+	}
+	status, err := s.Revocation.Check(context.Background(), signer, issuer)
+	return err == nil && status != smime.StatusRevoked
 }
 
 // smimeStatusFor verifies a signed message and reports what the reader may be

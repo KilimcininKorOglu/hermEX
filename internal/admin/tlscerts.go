@@ -82,14 +82,29 @@ func (s *Server) tlsCertsPageData(r *http.Request, notice panelNotice) map[strin
 	s.addTLSCertViews(data, requestClock(r))
 	settings, _, err := s.dir.GetTLSSettings()
 	if s.noteRead(failed, "mode", "what.certMode", err) {
+		cipher := settings.SMIMECipher
+		if cipher == "" {
+			cipher = directory.SMIMECipherAES256GCM
+		}
 		data["Mode"], data["ACMEEmail"] = settings.Mode, settings.ACMEEmail
 		data["ACMECAURL"], data["ACMEAgreed"] = settings.ACMECAURL, settings.ACMEAgreed
+		data["SMIMECipher"] = cipher
 	}
 	sts, _, err := s.dir.GetMTASTSSettings()
 	if s.noteRead(failed, "mtasts", "what.mtasts", err) {
 		data["MTASTSEnabled"], data["MTASTSMode"], data["MTASTSMaxAge"] = sts.Enabled, sts.Mode, sts.MaxAge
 	}
+	s.addBIMIRootCAViews(data)
 	return data
+}
+
+func (s *Server) addBIMIRootCAViews(data map[string]any) {
+	roots, err := s.dir.ListBIMIRootCAs()
+	if err != nil {
+		data["BIMIRootCAsError"] = s.notice("tls.bimiRootsUnread", err)
+		return
+	}
+	data["BIMIRootCAs"] = roots
 }
 
 // addTLSCertViews lists the stored certificates on a page-data map, or reports
@@ -122,36 +137,59 @@ func (s *Server) handleUITLSSettings(w http.ResponseWriter, r *http.Request) {
 	if mode != "acme" {
 		mode = "manual"
 	}
-	settings := directory.TLSSettings{
-		Mode:       mode,
-		ACMEEmail:  strings.TrimSpace(r.FormValue("acme_email")),
-		ACMECAURL:  strings.TrimSpace(r.FormValue("acme_ca_url")),
-		ACMEAgreed: r.FormValue("acme_agreed") == "on",
+	cipher, cipherOK := resolveFormSMIMECipher(r.FormValue("smime_cipher"), oldSettings.SMIMECipher)
+	if !cipherOK {
+		s.render(w, r, "tls-certs-panel", s.tlsCertsPageData(r, errorNotice("tls.smimeCipherInvalid")))
+		return
 	}
-	if mode == "acme" {
-		if settings.ACMEEmail == "" {
-			s.render(w, r, "tls-certs-panel", s.tlsCertsPageData(r, errorNotice("tls.acmeNoEmail")))
-			return
-		}
-		if !settings.ACMEAgreed {
-			s.render(w, r, "tls-certs-panel", s.tlsCertsPageData(r, errorNotice("tls.acmeNoAgree")))
-			return
-		}
-		// A blank CA URL silently defaults to Let's Encrypt production, so a
-		// misconfigured switch would burn the real rate limit across every tenant
-		// name. Require an explicit directory URL so the choice of production vs.
-		// staging is deliberate.
-		if settings.ACMECAURL == "" {
-			s.render(w, r, "tls-certs-panel", s.tlsCertsPageData(r, errorNotice("tls.acmeNoURL")))
-			return
-		}
+	settings := directory.TLSSettings{
+		Mode:        mode,
+		ACMEEmail:   strings.TrimSpace(r.FormValue("acme_email")),
+		ACMECAURL:   strings.TrimSpace(r.FormValue("acme_ca_url")),
+		ACMEAgreed:  r.FormValue("acme_agreed") == "on",
+		SMIMECipher: cipher,
+	}
+	if refusal := validateACMEFormFields(settings); refusal != "" {
+		s.render(w, r, "tls-certs-panel", s.tlsCertsPageData(r, errorNotice(refusal)))
+		return
 	}
 	if err := s.dir.SetTLSSettings(settings); err != nil {
 		s.render(w, r, "tls-certs-panel", s.tlsCertsPageData(r, s.failNotice("tls.modeFailed", err)))
 		return
 	}
-	s.auditSettingChangeReq(r, cl.Login, "tls_mode", logging.Fields{"old_mode": auditOld(oldSettings.Mode, oldErr), "new_mode": settings.Mode})
+	s.auditSettingChangeReq(r, cl.Login, "tls_mode", logging.Fields{
+		"old_mode":         auditOld(oldSettings.Mode, oldErr),
+		"new_mode":         settings.Mode,
+		"new_smime_cipher": settings.SMIMECipher,
+	})
 	s.render(w, r, "tls-certs-panel", s.tlsCertsPageData(r, okNotice("tls.modeSaved")))
+}
+
+func resolveFormSMIMECipher(raw, current string) (string, bool) {
+	cipher := strings.ToLower(strings.TrimSpace(raw))
+	if cipher == "" {
+		cipher = strings.ToLower(strings.TrimSpace(current))
+	}
+	if cipher == "" {
+		cipher = directory.SMIMECipherAES256GCM
+	}
+	return cipher, directory.ValidSMIMECipher(cipher) == nil
+}
+
+func validateACMEFormFields(settings directory.TLSSettings) string {
+	if settings.Mode != "acme" {
+		return ""
+	}
+	if settings.ACMEEmail == "" {
+		return "tls.acmeNoEmail"
+	}
+	if !settings.ACMEAgreed {
+		return "tls.acmeNoAgree"
+	}
+	if settings.ACMECAURL == "" {
+		return "tls.acmeNoURL"
+	}
+	return ""
 }
 
 // handleUIMTASTSSettings saves the MTA-STS publishing settings. When enabled, the

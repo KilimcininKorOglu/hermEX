@@ -33,3 +33,27 @@ func TestNotifyFailureWanted(t *testing.T) {
 		}
 	}
 }
+
+func TestNotifySuccessAndDelayWanted(t *testing.T) {
+	cases := []struct {
+		notify  string
+		success bool
+		delay   bool
+	}{
+		{"", false, false},
+		{"NEVER", false, false},
+		{"FAILURE", false, false},
+		{"SUCCESS", true, false},
+		{"DELAY", false, true},
+		{"SUCCESS,DELAY,FAILURE", true, true},
+		{"success, never", false, false},
+	}
+	for _, c := range cases {
+		if got := NotifySuccessWanted(c.notify); got != c.success {
+			t.Errorf("NotifySuccessWanted(%q) = %v, want %v", c.notify, got, c.success)
+		}
+		if got := NotifyDelayWanted(c.notify); got != c.delay {
+			t.Errorf("NotifyDelayWanted(%q) = %v, want %v", c.notify, got, c.delay)
+		}
+	}
+}

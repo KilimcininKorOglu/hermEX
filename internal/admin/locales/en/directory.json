@@ -93,6 +93,7 @@
     "plusAddressing": "Enable plus addressing (user+tag@domain)",
     "mtaSTS": "Enable MTA-STS policy for this domain",
     "wkdEnabled": "Enable OpenPGP Web Key Directory (WKD) publishing",
+    "daneEnabled": "Enable inbound DANE TLSA DNS record prescription and checks",
     "sieveRuleMode": "Sieve and inbox rules evaluation order",
     "sieveModeInherit": "Inherit system default",
     "sieveModeSieveFirst": "Sieve first, then inbox rules",

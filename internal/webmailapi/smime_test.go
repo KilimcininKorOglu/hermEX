@@ -200,3 +200,44 @@ func TestSmimeRejectPrivateKey(t *testing.T) {
 		t.Error("a refused request stored an identity")
 	}
 }
+
+func TestSmimeServerModeEncryptsGCMAndOpensOpaqueSigned(t *testing.T) {
+	dir := t.TempDir()
+	st0, err := objectstore.Open(dir)
+	mustNoErr(t, "open mailbox", err)
+	mustClose(t, st0)
+
+	secret := []byte("smime-4-secret")
+	srv := NewServer(directory.StaticAccounts{}, directory.StaticAccounts{}, nil, "mail.test", secret, "", false)
+	rec := smimePost(t, srv, secret, dir, map[string]string{
+		"mode": "server", "p12": base64.StdEncoding.EncodeToString(testP12(t)), "passphrase": "userpass",
+	})
+	wantStatus(t, "upload", rec, http.StatusOK)
+
+	enc, err := srv.applySmime(dir, []byte("From: a@b.test\r\nSubject: s\r\n\r\nsecret payload\r\n"), nil, false, true)
+	mustNoErr(t, "server-mode gcm encrypt", err)
+	wantEq(t, "encrypted flag", smime.IsEncrypted(enc), true)
+
+	st, err := objectstore.Open(dir)
+	mustNoErr(t, "reopen", err)
+	defer mustClose(t, st)
+	out, sm := srv.smimeOpen(st, enc, "alice@hermex.test")
+	wantEq(t, "decrypted flag", sm.Encrypted, true)
+	if !bytes.Contains(out, []byte("secret payload")) {
+		t.Fatalf("decrypted body missing payload: %q", out)
+	}
+
+	key, cert, ok := unlockSmimeIdentity(st, secret)
+	if !ok {
+		t.Fatal("unlock identity failed")
+	}
+	opaque, err := smime.SignOpaque([]byte("Content-Type: text/plain\r\n\r\nopaque body\r\n"), cert, key)
+	mustNoErr(t, "SignOpaque", err)
+	var d mailDetailJSON
+	srv.applySmimeStatus(&d, st, opaque)
+	wantEq(t, "opaque signed", d.SmimeSigned, true)
+	wantEq(t, "opaque not encrypted", d.SmimeEncrypted, false)
+	if d.Body != "opaque body\r\n" && d.Body != "opaque body" {
+		t.Fatalf("opaque unwrapped body = %q", d.Body)
+	}
+}

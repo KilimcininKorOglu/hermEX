@@ -375,3 +375,30 @@ func TestSpoolQueueStats(t *testing.T) {
 	wantEq(t, sum.Held, 1, "held queued")
 	wantEq(t, sum.OldestEnqueuedUnix, t0.Unix(), "oldest enqueued")
 }
+
+func TestSpoolRequireTLSAndDelayNotifiedRoundTrip(t *testing.T) {
+	sp := openSpool(t)
+	t0 := time.Unix(3_500_000, 0).UTC()
+	body := []byte("From: a@local\r\nSubject: req\r\n\r\nhi\r\n")
+	mustNoErr(t, sp.EnqueueDSNWithOptions("a@local", "FULL", "env-req", []DSNRecipient{
+		{Addr: "rcpt@remote", Notify: "SUCCESS,DELAY", ORCPT: "rfc822;rcpt@remote"},
+	}, body, t0, EnqueueOptions{RequireTLS: true}), "enqueue requiretls")
+
+	items := mustClaim(t, sp, t0, 5)
+	wantEq(t, len(items), 1, "claimed count")
+	it := items[0]
+	wantEq(t, it.RequireTLS, true, "RequireTLS")
+	wantEq(t, it.RET, "FULL", "RET")
+	wantEq(t, it.ENVID, "env-req", "ENVID")
+	wantEq(t, it.ORCPT, "rfc822;rcpt@remote", "ORCPT")
+	wantEq(t, it.EnqueuedAt.Unix(), t0.Unix(), "EnqueuedAt")
+	wantEq(t, it.DelayNotified, false, "DelayNotified before mark")
+
+	mustNoErr(t, sp.MarkDelayNotified(it.RecipientID), "mark delay notified")
+	mustNoErr(t, sp.MarkStarted(it.RecipientID, t0), "mark started")
+	unsettled, err := sp.Unsettled()
+	mustNoErr(t, err, "unsettled")
+	wantEq(t, len(unsettled), 1, "unsettled count")
+	wantEq(t, unsettled[0].DelayNotified, true, "DelayNotified after mark")
+	wantEq(t, unsettled[0].RequireTLS, true, "RequireTLS in unsettled")
+}

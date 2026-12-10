@@ -50,6 +50,10 @@ func (s *Server) handleBIMILogo(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "bimi fetch failed"})
 		return
 	}
+	if err := bimi.ValidateSVGTinyPS(data); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "invalid bimi svg"})
+		return
+	}
 	w.Header().Set("Content-Type", "image/svg+xml")
 	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
 	w.Header().Set("X-Content-Type-Options", "nosniff")

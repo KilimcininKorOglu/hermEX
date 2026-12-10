@@ -924,6 +924,12 @@ func parseRelaySettingFlag(arg string, st *directory.RelaySettings) error {
 			return fmt.Errorf("invalid attempts %q", arg)
 		}
 		st.MaxAttempts = n
+	case strings.HasPrefix(arg, "--dsn-delay="):
+		n, err := strconv.Atoi(strings.TrimPrefix(arg, "--dsn-delay="))
+		if err != nil || n < 0 {
+			return fmt.Errorf("invalid dsn-delay %q", arg)
+		}
+		st.DSNDelaySeconds = n
 	default:
 		return fmt.Errorf("unknown option %q", arg)
 	}
@@ -939,7 +945,7 @@ func runSetRelaySettings(c *cmdContext) {
 		st = directory.RelaySettings{BackoffSeconds: 300, MaxAttempts: 10}
 	}
 	if len(c.args) == 1 {
-		outf("relay settings: backoff=%ds max_attempts=%d (configured=%t)\n", st.BackoffSeconds, st.MaxAttempts, found)
+		outf("relay settings: backoff=%ds max_attempts=%d dsn_delay=%ds (configured=%t)\n", st.BackoffSeconds, st.MaxAttempts, st.DSNDelaySeconds, found)
 		return
 	}
 	for idx := range c.args[1:] {
@@ -950,7 +956,7 @@ func runSetRelaySettings(c *cmdContext) {
 	if err := c.dir.SetRelaySettings(st); err != nil {
 		log.Fatalf("hermex-admin: set-relay-settings: %v", err)
 	}
-	outf("relay settings updated: backoff=%ds max_attempts=%d\n", st.BackoffSeconds, st.MaxAttempts)
+	outf("relay settings updated: backoff=%ds max_attempts=%d dsn_delay=%ds\n", st.BackoffSeconds, st.MaxAttempts, st.DSNDelaySeconds)
 }
 
 func validateDigestSettings(st directory.DigestSettings) error {

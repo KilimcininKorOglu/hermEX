@@ -142,3 +142,37 @@ func TestBounceDeliversToSenderInbox(t *testing.T) {
 		t.Errorf("delivered bounce subject = %q", env.Subject)
 	}
 }
+
+func TestSuccessDelayAndRequireTLSReports(t *testing.T) {
+	when := time.Unix(1_700_000_000, 0).UTC()
+	reqRaw, err := BounceRequireTLS("mail.hermex.test", "alice@local", "bob@remote", "remote lacks REQUIRETLS", when)
+	mustNoErr(t, "build requiretls bounce", err)
+	assertReportFields(t, reqRaw, "failed", "5.7.30", "", "")
+
+	succRaw, err := SuccessDSN("mail.hermex.test", "alice@local", "bob@remote", "delivered via TLS", "env-1", "rfc822;bob@remote", when)
+	mustNoErr(t, "build success dsn", err)
+	assertReportFields(t, succRaw, "delivered", "2.1.5", "env-1", "rfc822;bob@remote")
+
+	delRaw, err := DelayDSN("mail.hermex.test", "alice@local", "bob@remote", "451 temporary error", "env-2", "rfc822;bob@remote", when)
+	mustNoErr(t, "build delay dsn", err)
+	assertReportFields(t, delRaw, "delayed", "4.0.0", "env-2", "rfc822;bob@remote")
+}
+
+func assertReportFields(t *testing.T, raw []byte, action, status, envid, orcpt string) {
+	t.Helper()
+	msg, err := mail.ReadMessage(bytes.NewReader(raw))
+	mustNoErr(t, "parse DSN report", err)
+	mediaType, params, err := mime.ParseMediaType(msg.Header.Get("Content-Type"))
+	mustNoErr(t, "parse DSN Content-Type", err)
+	wantEq(t, "media type", mediaType, "multipart/report")
+	parts := reportParts(t, msg.Body, params["boundary"])
+	ds := parts["message/delivery-status"]
+	wantContains(t, "Action", ds, "Action: "+action)
+	wantContains(t, "Status", ds, "Status: "+status)
+	if envid != "" {
+		wantContains(t, "Original-Envelope-Id", ds, "Original-Envelope-Id: "+envid)
+	}
+	if orcpt != "" {
+		wantContains(t, "Original-Recipient", ds, "Original-Recipient: "+orcpt)
+	}
+}

@@ -3,11 +3,14 @@
 package bimi
 
 import (
+	"bytes"
 	"context"
+	"crypto/x509"
 	"errors"
 	"io"
 	"net"
 	"net/http"
+	"net/mail"
 	"net/url"
 	"strings"
 	"time"
@@ -25,42 +28,79 @@ type Record struct {
 	Version   string
 	Location  string
 	Authority string
+	Declined  bool
 }
 
 // Result holds the evaluated BIMI state for an inbound message.
 type Result struct {
-	Location  string
-	Authority string
-	Verified  bool
+	Status       string
+	Location     string
+	Authority    string
+	Selector     string
+	Verified     bool
+	IndicatorSVG []byte
+}
+
+// EvaluateOptions customizes BIMI lookup and VMC verification.
+type EvaluateOptions struct {
+	Selector   string
+	HTTPClient *http.Client
+	ExtraRoots []*x509.Certificate
+	Now        time.Time
+}
+
+type parseRecordState struct {
+	rec       Record
+	emptyLoc  bool
+	emptyAuth bool
+	badURL    bool
 }
 
 // ParseRecord parses a BIMI TXT record (e.g. "v=BIMI1; l=https://...; a=https://...").
 func ParseRecord(txt string) (Record, bool) {
-	var rec Record
+	var st parseRecordState
 	for part := range strings.SplitSeq(txt, ";") {
-		k, v, ok := strings.Cut(strings.TrimSpace(part), "=")
-		if !ok {
-			continue
-		}
-		key := strings.ToLower(strings.TrimSpace(k))
-		val := strings.TrimSpace(v)
-		switch key {
-		case "v":
-			rec.Version = val
-		case "l":
-			if isHTTPSURL(val) {
-				rec.Location = val
-			}
-		case "a":
-			if isHTTPSURL(val) {
-				rec.Authority = val
-			}
-		}
+		applyBIMITagPart(&st, part)
 	}
-	if !strings.EqualFold(rec.Version, "BIMI1") || rec.Location == "" {
+	if !strings.EqualFold(st.rec.Version, "BIMI1") || st.badURL {
 		return Record{}, false
 	}
-	return rec, true
+	if st.rec.Location == "" && st.rec.Authority == "" && (st.emptyLoc || st.emptyAuth) {
+		st.rec.Declined = true
+		return st.rec, true
+	}
+	if st.rec.Location == "" {
+		return Record{}, false
+	}
+	return st.rec, true
+}
+
+func applyBIMITagPart(st *parseRecordState, part string) {
+	k, v, ok := strings.Cut(strings.TrimSpace(part), "=")
+	if !ok {
+		return
+	}
+	key := strings.ToLower(strings.TrimSpace(k))
+	val := strings.TrimSpace(v)
+	switch key {
+	case "v":
+		st.rec.Version = val
+	case "l":
+		st.emptyLoc, st.badURL = parseBIMITagURL(val, &st.rec.Location, st.emptyLoc, st.badURL)
+	case "a":
+		st.emptyAuth, st.badURL = parseBIMITagURL(val, &st.rec.Authority, st.emptyAuth, st.badURL)
+	}
+}
+
+func parseBIMITagURL(val string, dst *string, wasEmpty, wasBad bool) (bool, bool) {
+	if val == "" {
+		return true, wasBad
+	}
+	if isHTTPSURL(val) {
+		*dst = val
+		return wasEmpty, wasBad
+	}
+	return wasEmpty, true
 }
 
 func isHTTPSURL(raw string) bool {
@@ -71,30 +111,100 @@ func isHTTPSURL(raw string) bool {
 	return strings.EqualFold(u.Scheme, "https") && u.Host != ""
 }
 
-// Evaluate looks up default._bimi.<domain> when dmarcPass is true and returns
-// the BIMI location and whether the indicator is considered verified.
-func Evaluate(ctx context.Context, r Resolver, domain string, dmarcPass bool, dmarcPolicy string) Result {
-	if !dmarcPass || r == nil || domain == "" {
-		return Result{}
-	}
-	txts, err := r.LookupTXT(ctx, "default._bimi."+strings.TrimSuffix(domain, "."))
+// ParseSelectorHeader extracts the BIMI selector from an inbound BIMI-Selector
+// header, defaulting to "default" when absent or malformed.
+func ParseSelectorHeader(raw []byte) string {
+	msg, err := mail.ReadMessage(bytes.NewReader(raw))
 	if err != nil {
-		return Result{}
+		return "default"
+	}
+	hdr := strings.TrimSpace(msg.Header.Get("BIMI-Selector"))
+	if hdr == "" {
+		return "default"
+	}
+	var sel string
+	for part := range strings.SplitSeq(hdr, ";") {
+		k, v, ok := strings.Cut(strings.TrimSpace(part), "=")
+		if !ok {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(k), "s") {
+			sel = strings.TrimSpace(v)
+		}
+	}
+	if sel == "" || strings.ContainsAny(sel, " \t\r\n/\\;") {
+		return "default"
+	}
+	return sel
+}
+
+// Evaluate looks up default._bimi.<domain> when dmarcPass is true and returns
+// the BIMI location and verification state.
+func Evaluate(ctx context.Context, r Resolver, domain string, dmarcPass bool, dmarcPolicy string) Result {
+	return EvaluateWithOptions(ctx, r, domain, dmarcPass, dmarcPolicy, EvaluateOptions{})
+}
+
+// EvaluateWithOptions looks up <selector>._bimi.<domain> and verifies any
+// published VMC against system roots and opts.ExtraRoots.
+func EvaluateWithOptions(ctx context.Context, r Resolver, domain string, dmarcPass bool, dmarcPolicy string, opts EvaluateOptions) Result {
+	pol := strings.ToLower(strings.TrimSpace(dmarcPolicy))
+	if !dmarcPass || (pol != "quarantine" && pol != "reject") || r == nil || domain == "" {
+		return Result{Status: "none"}
+	}
+	sel := strings.TrimSpace(opts.Selector)
+	if sel == "" {
+		sel = "default"
+	}
+	txts, err := r.LookupTXT(ctx, sel+"._bimi."+strings.TrimSuffix(domain, "."))
+	if err != nil {
+		return Result{Status: "none", Selector: sel}
 	}
 	for _, txt := range txts {
 		rec, ok := ParseRecord(txt)
 		if !ok {
 			continue
 		}
-		pol := strings.ToLower(strings.TrimSpace(dmarcPolicy))
-		verified := rec.Authority != "" || pol == "quarantine" || pol == "reject"
+		return evalMatchedRecord(ctx, rec, domain, sel, opts)
+	}
+	return Result{Status: "none", Selector: sel}
+}
+
+func evalMatchedRecord(ctx context.Context, rec Record, domain, sel string, opts EvaluateOptions) Result {
+	if rec.Declined {
+		return Result{Status: "declined", Selector: sel}
+	}
+	if rec.Authority == "" {
 		return Result{
-			Location:  rec.Location,
-			Authority: rec.Authority,
-			Verified:  verified,
+			Status:   "pass",
+			Location: rec.Location,
+			Selector: sel,
+			Verified: false,
 		}
 	}
-	return Result{}
+	vmcRes, err := VerifyVMC(ctx, VerifyOptions{
+		Client:       opts.HTTPClient,
+		AuthorityURL: rec.Authority,
+		Domain:       domain,
+		ExtraRoots:   opts.ExtraRoots,
+		Now:          opts.Now,
+	})
+	if err != nil {
+		return Result{
+			Status:    "fail",
+			Location:  rec.Location,
+			Authority: rec.Authority,
+			Selector:  sel,
+			Verified:  false,
+		}
+	}
+	return Result{
+		Status:       "pass",
+		Location:     rec.Location,
+		Authority:    rec.Authority,
+		Selector:     sel,
+		Verified:     true,
+		IndicatorSVG: vmcRes.SVG,
+	}
 }
 
 // SafeClient returns an HTTP client configured for fetching BIMI SVG logos

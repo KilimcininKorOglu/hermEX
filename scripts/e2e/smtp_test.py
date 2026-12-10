@@ -111,12 +111,17 @@ def test_port_25(cfg: SMTPConfig) -> None:
     code, lines = c25.cmd("EHLO e2e-client.example")
     ehlo_text = " ".join(lines)
     record("25_EHLO", code == 250 and "STARTTLS" in ehlo_text and "PIPELINING" in ehlo_text, ehlo_text[:100])
+    record("25_EHLO_no_REQUIRETLS_plaintext", "REQUIRETLS" not in ehlo_text.upper(), ehlo_text[:100])
+
+    code, lines = c25.cmd("MAIL FROM:<external-sender@example.org> REQUIRETLS")
+    record("25_plaintext_REQUIRETLS_rejected", code >= 500, lines[0])
 
     code, lines = c25.starttls()
     record("25_STARTTLS", code == 220, lines[0])
 
     code, lines = c25.cmd("EHLO e2e-client.example")
-    record("25_EHLO_after_TLS", code == 250, lines[0])
+    ehlo_tls = " ".join(lines)
+    record("25_EHLO_after_TLS", code == 250 and "REQUIRETLS" in ehlo_tls.upper(), ehlo_tls[:120])
 
     code, lines = c25.cmd("NOOP")
     record("25_NOOP", code == 250, lines[0])
@@ -154,13 +159,18 @@ def test_port_587(cfg: SMTPConfig) -> None:
     code, lines = c587.starttls()
     record("587_STARTTLS", code == 220, lines[0])
     code, lines = c587.cmd("EHLO e2e-sub.example")
-    record("587_EHLO_AUTH_advertised", code == 250 and "AUTH" in " ".join(lines), " ".join(lines)[:100])
+    ehlo587 = " ".join(lines)
+    record("587_EHLO_AUTH_advertised", code == 250 and "AUTH" in ehlo587 and "REQUIRETLS" in ehlo587 and "DSN" in ehlo587, ehlo587[:120])
 
     code, lines = c587.cmd(f"MAIL FROM:<{cfg.user}>")
     record("587_MAIL_without_AUTH_rejected", code == 530, lines[0])
 
     code, lines = c587.cmd(f"AUTH PLAIN {ir}")
     record("587_AUTH_PLAIN", code == 235, lines[0])
+
+    code, lines = c587.cmd(f"MAIL FROM:<{cfg.user}> REQUIRETLS RET=HDRS")
+    record("587_MAIL_REQUIRETLS_accepted", code == 250, lines[0])
+    c587.cmd("RSET")
     c587.cmd("QUIT")
     c587.close()
 

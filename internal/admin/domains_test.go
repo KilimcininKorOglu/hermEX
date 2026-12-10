@@ -145,10 +145,10 @@ func TestAdminUpdateDomainPlusAddressingAndMTASTS(t *testing.T) {
 	session, csrf := loginCookies(t, ts)
 	wantStatus(t, authedReq(t, ts, "PUT", "/admin/domains/1", session, csrf, `{"sieveRuleMode":"invalid"}`),
 		http.StatusBadRequest, "reject bogus sieveRuleMode")
-	resp := authedReq(t, ts, "PUT", "/admin/domains/1", session, csrf, `{"plusAddressing":false,"mtaSTSEnabled":true,"wkdEnabled":true,"sieveRuleMode":"rules_first"}`)
-	wantStatus(t, resp, http.StatusNoContent, "update domain plus/mta-sts/wkd/sieve")
-	if d.updatedDomain != 1 || d.updateDomainArg.PlusAddressing || !d.updateDomainArg.MTASTSEnabled || !d.updateDomainArg.WKDEnabled || d.updateDomainArg.SieveRuleMode != directory.SieveRuleModeRulesFirst {
-		t.Errorf("update arg = %+v, want PlusAddressing=false, MTASTSEnabled=true, WKDEnabled=true, SieveRuleMode=rules_first", d.updateDomainArg)
+	resp := authedReq(t, ts, "PUT", "/admin/domains/1", session, csrf, `{"plusAddressing":false,"mtaSTSEnabled":true,"wkdEnabled":true,"daneEnabled":true,"sieveRuleMode":"rules_first"}`)
+	wantStatus(t, resp, http.StatusNoContent, "update domain plus/mta-sts/wkd/dane/sieve")
+	if d.updatedDomain != 1 || d.updateDomainArg.PlusAddressing || !d.updateDomainArg.MTASTSEnabled || !d.updateDomainArg.WKDEnabled || !d.updateDomainArg.DANEEnabled || d.updateDomainArg.SieveRuleMode != directory.SieveRuleModeRulesFirst {
+		t.Errorf("update arg = %+v, want PlusAddressing=false, MTASTSEnabled=true, WKDEnabled=true, DANEEnabled=true, SieveRuleMode=rules_first", d.updateDomainArg)
 	}
 	if d.updateDomainArg.Title != "Keep Me" {
 		t.Errorf("read-merge zeroed title: %+v", d.updateDomainArg)

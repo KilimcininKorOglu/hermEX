@@ -129,6 +129,7 @@ func runShowAntispam(c *cmdContext) {
 	outf("DKIM Fail Score:     %d\n", st.DKIMFail)
 	outf("DMARC Fail Score:    %d (Reject at SMTP: %t)\n", st.DMARCFail, st.DMARCSMTPReject)
 	outf("DNSBL Hit Score:     %d (Zones: %q)\n", st.DNSBLHit, st.Zones)
+	outf("URIBL Hit Score:     %d (Zones: %q)\n", st.URIBLHit, st.URIBLZones)
 	outf("Bayes Weight:        %d (Probability: %.2f)\n", st.BayesSpam, st.BayesProb)
 	outf("SpamAssassin Weight: %d (Threshold: %.2f)\n", st.SARulesHit, st.SAThreshold)
 	glOn, glErr := c.dir.GetGreylistEnabled()
@@ -159,6 +160,7 @@ func parseAntispamScoreFlag(arg string, st *directory.AntispamSettings) (bool, e
 		{"--dkim-fail=", &st.DKIMFail},
 		{"--dmarc-fail=", &st.DMARCFail},
 		{"--dnsbl-hit=", &st.DNSBLHit},
+		{"--uribl-hit=", &st.URIBLHit},
 		{"--bayes-weight=", &st.BayesSpam},
 		{"--sa-weight=", &st.SARulesHit},
 	}
@@ -168,6 +170,9 @@ func parseAntispamScoreFlag(arg string, st *directory.AntispamSettings) (bool, e
 			n, err := strconv.Atoi(val)
 			if err != nil {
 				return true, err
+			}
+			if n < 0 {
+				return true, fmt.Errorf("score weight cannot be negative: %q", arg)
 			}
 			*p.target = n
 			return true, nil
@@ -192,6 +197,8 @@ func parseAntispamFeatureFlag(arg string, st *directory.AntispamSettings) error 
 		st.SAThreshold = f
 	case strings.HasPrefix(arg, "--zones="):
 		st.Zones = strings.TrimPrefix(arg, "--zones=")
+	case strings.HasPrefix(arg, "--uribl-zones="):
+		st.URIBLZones = strings.TrimSpace(strings.TrimPrefix(arg, "--uribl-zones="))
 	case strings.HasPrefix(arg, "--dmarc-smtp-reject="):
 		b, err := parseOnOffFlag(strings.TrimPrefix(arg, "--dmarc-smtp-reject="))
 		if err != nil {
@@ -212,6 +219,7 @@ func defaultAntispamSettings() directory.AntispamSettings {
 		DKIMFail:    antispam.DefaultWeights.DKIMFail,
 		DMARCFail:   antispam.DefaultWeights.DMARCFail,
 		DNSBLHit:    antispam.DefaultWeights.DNSBLHit,
+		URIBLHit:    antispam.DefaultWeights.URIBLHit,
 		BayesSpam:   antispam.DefaultWeights.BayesSpam,
 		BayesProb:   antispam.DefaultBayesProb,
 		SARulesHit:  antispam.DefaultWeights.SARulesHit,

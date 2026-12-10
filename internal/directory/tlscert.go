@@ -1,6 +1,8 @@
 package directory
 
 import (
+	"database/sql"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -125,4 +127,23 @@ func (d *SQLDirectory) ListTLSCerts() (out []TLSCertInfo, err error) {
 func (d *SQLDirectory) DeleteTLSCert(name string) error {
 	_, err := d.db.Exec(`DELETE FROM tls_certs WHERE name = ?`, strings.ToLower(name))
 	return err
+}
+
+// FindServingTLSCertPEM returns the stored public certificate PEM for hostname,
+// falling back to the default ("") certificate when no host-specific entry exists.
+// Private keys are never selected or unwrapped.
+func (d *SQLDirectory) FindServingTLSCertPEM(hostname string) (string, bool, error) {
+	host := strings.ToLower(strings.TrimSpace(hostname))
+	var certPEM string
+	err := d.db.QueryRow(
+		`SELECT cert_pem FROM tls_certs WHERE name IN (?, '') ORDER BY (name = ?) DESC LIMIT 1`,
+		host, host,
+	).Scan(&certPEM)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	return certPEM, certPEM != "", nil
 }

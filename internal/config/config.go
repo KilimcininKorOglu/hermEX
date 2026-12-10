@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"hermex/internal/proxyproto"
 )
 
 // Config is the JSON configuration shared by the mail daemons and the admin CLI.
@@ -104,6 +106,11 @@ type Config struct {
 	// in the directory database and are managed on the admin Live status page. The admin server imports this list
 	// once, into an empty table, so an existing deployment keeps its monitor.
 	LegacyHealthTargets []HealthTarget `json:"health_targets"`
+
+	// ProxyProtocolMode ("off", "optional", "required") and TrustedProxies (CIDRs or IPs)
+	// enable HAProxy PROXY protocol v1/v2 parsing before TLS termination on external listeners.
+	ProxyProtocolMode           string   `json:"proxy_protocol_mode,omitempty"`
+	ProxyProtocolTrustedProxies []string `json:"proxy_protocol_trusted_proxies,omitempty"`
 }
 
 // HealthTarget is one entry of the legacy health_targets list.
@@ -164,6 +171,9 @@ func Load(path string) (*Config, error) {
 	if err := c.checkCluster(); err != nil {
 		return nil, err
 	}
+	if err := c.checkProxyProtocol(); err != nil {
+		return nil, err
+	}
 	return &c, nil
 }
 
@@ -191,6 +201,34 @@ func (c *Config) checkCluster() error {
 		return fmt.Errorf("config: cluster_edge_only requires internal_pod_secret")
 	}
 	return nil
+}
+
+func (c *Config) checkProxyProtocol() error {
+	if !proxyproto.ValidMode(c.ProxyProtocolMode) {
+		return fmt.Errorf("config: invalid proxy_protocol_mode %q", c.ProxyProtocolMode)
+	}
+	if _, err := proxyproto.ParseTrustedProxies(c.ProxyProtocolTrustedProxies); err != nil {
+		return fmt.Errorf("config: proxy_protocol_trusted_proxies: %w", err)
+	}
+	return nil
+}
+
+// ProxyProtocolConfig parses the configured PROXY protocol mode and trusted CIDRs.
+func (c *Config) ProxyProtocolConfig() (proxyproto.Config, error) {
+	if c == nil {
+		return proxyproto.Config{Mode: proxyproto.ModeOff}, nil
+	}
+	if !proxyproto.ValidMode(c.ProxyProtocolMode) {
+		return proxyproto.Config{}, fmt.Errorf("config: invalid proxy_protocol_mode %q", c.ProxyProtocolMode)
+	}
+	nets, err := proxyproto.ParseTrustedProxies(c.ProxyProtocolTrustedProxies)
+	if err != nil {
+		return proxyproto.Config{}, err
+	}
+	return proxyproto.Config{
+		Mode:           c.ProxyProtocolMode,
+		TrustedProxies: nets,
+	}, nil
 }
 
 // TLSConfig builds a hardened server TLS configuration from the configured

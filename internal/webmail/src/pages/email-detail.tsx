@@ -1370,7 +1370,7 @@ function MessageHeader({ email, categoryColors, retentionPolicy, actions }: {
           {email.bimi?.verified && (
             <span
               className="absolute -top-0.5 -right-0.5 rounded-full bg-background p-0.5 shadow-sm"
-              title="BIMI Verified"
+              title={t("emailDetail.bimiVerified")}
             >
               <BadgeCheck className="h-4 w-4 text-blue-500" />
             </span>
@@ -1453,6 +1453,7 @@ const AUTH_STATUS_KEYS: Record<string, string> = {
   neutral: "emailDetail.authStatusNeutral",
   temperror: "emailDetail.authStatusTempError",
   permerror: "emailDetail.authStatusPermError",
+  declined: "emailDetail.authStatusDeclined",
 }
 
 const AUTH_BADGE_META: Record<MailAuthLevel, { icon: LucideIcon; labelKey: string; badgeClass: string }> = {
@@ -1485,6 +1486,7 @@ function MailAuthBadge({ auth }: { auth?: MailAuth }) {
     { key: "DKIM", val: auth.dkim, extra: auth.dkimDomain ? t("emailDetail.authSignedBy", { domain: auth.dkimDomain }) : "" },
     { key: "SPF", val: auth.spf, extra: "" },
     { key: "DMARC", val: auth.dmarc, extra: "" },
+    { key: "BIMI", val: auth.bimi, extra: "" },
   ].filter((row) => !!row.val)
 
   return (

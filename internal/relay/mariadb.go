@@ -111,7 +111,8 @@ func (s *Spool) claimMariaDB(now time.Time, limit int) (got []Item, err error) {
 	defer rollbackTx(tx, &err)
 
 	rows, err := tx.Query(`
-SELECT r.id, m.envelope_from, r.recipient, m.body, r.attempts, r.notify
+SELECT r.id, m.envelope_from, r.recipient, m.body, r.attempts, r.notify,
+       r.orcpt, m.ret, m.envid, m.require_tls, m.enqueued_at, r.delay_notified
   FROM relay_recipients r JOIN relay_messages m ON m.id = r.message_id
  WHERE r.next_attempt <= ? AND r.delivery_started = 0 AND r.delivered = 0 AND r.held = 0
  ORDER BY r.next_attempt, r.id
@@ -136,9 +137,15 @@ func scanClaimRows(rows *sql.Rows) ([]Item, error) {
 	var items []Item
 	for rows.Next() {
 		var it Item
-		if err := rows.Scan(&it.RecipientID, &it.From, &it.Recipient, &it.Body, &it.Attempts, &it.Notify); err != nil {
+		var reqTLS, delayNotif int
+		var enqUnix int64
+		if err := rows.Scan(&it.RecipientID, &it.From, &it.Recipient, &it.Body, &it.Attempts, &it.Notify,
+			&it.ORCPT, &it.RET, &it.ENVID, &reqTLS, &enqUnix, &delayNotif); err != nil {
 			return nil, err
 		}
+		it.RequireTLS = reqTLS != 0
+		it.EnqueuedAt = time.Unix(enqUnix, 0).UTC()
+		it.DelayNotified = delayNotif != 0
 		items = append(items, it)
 	}
 	return items, rows.Err()

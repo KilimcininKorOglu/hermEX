@@ -145,3 +145,32 @@ func wantOnly(t *testing.T, what string, got []string, want string) {
 	}
 	wantEq(t, what, got[0], want)
 }
+
+func TestLocalNotifySuccessAndRequireTLSSpool(t *testing.T) {
+	aliceBox := filepath.Join(t.TempDir(), "alice")
+	bobBox := filepath.Join(t.TempDir(), "bob")
+	accounts := directory.StaticAccounts{
+		"alice@local": {Password: "pw", MailboxPath: aliceBox},
+		"bob@local":   {MailboxPath: bobBox},
+	}
+	sp, err := relay.Open(filepath.Join(t.TempDir(), "relay.sqlite3"))
+	mustNoErr(t, "open relay spool", err)
+	defer mustClose(t, sp)
+
+	s := &session{accounts: accounts, spool: sp, authUser: "alice@local", authservID: "mail.local"}
+	mustNoErr(t, "MAIL FROM", s.Mail("alice@local", smtp.MailParams{ENVID: "env-42", RequireTLS: true}))
+	mustNoErr(t, "RCPT local NOTIFY=SUCCESS", s.Rcpt("bob@local", smtp.RcptParams{Notify: "SUCCESS", ORCPT: "rfc822;bob@local"}))
+	mustNoErr(t, "RCPT external", s.Rcpt("ext@remote", smtp.RcptParams{Notify: "DELAY"}))
+	mustNoErr(t, "DATA", s.Data(bytes.NewReader([]byte("Subject: test\r\n\r\nhi\r\n"))))
+
+	// Local recipient received original message; sender inbox received Action: delivered DSN.
+	wantEq(t, "bob inbox count", len(inboxMessages(t, bobBox)), 1)
+	aliceMsgs := inboxMessages(t, aliceBox)
+	wantEq(t, "alice inbox count (success DSN)", len(aliceMsgs), 1)
+
+	due, err := sp.Claim(time.Now(), 10)
+	mustNoErr(t, "claim spool", err)
+	if len(due) != 1 || !due[0].RequireTLS || due[0].ENVID != "env-42" || due[0].Notify != "DELAY" {
+		t.Fatalf("unexpected claimed item: %+v", due)
+	}
+}

@@ -230,6 +230,8 @@
     "authStatusNeutral": "nötr",
     "authStatusTempError": "geçici hata",
     "authStatusPermError": "kalıcı hata",
+    "authStatusDeclined": "reddedildi",
+    "bimiVerified": "BIMI doğrulamalı marka logosu",
     "exportFailed": "İleti dışa aktarılamadı",
     "movedTo": "{{folder}} klasörüne taşındı",
     "failedToMove": "İleti taşınamadı",

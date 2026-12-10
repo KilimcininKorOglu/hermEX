@@ -32,6 +32,7 @@ import (
 	"hermex/internal/objectstore"
 	"hermex/internal/observability"
 	"hermex/internal/podbridge"
+	"hermex/internal/proxyproto"
 	"hermex/internal/publicfolder"
 	"hermex/internal/relay"
 	"hermex/internal/serve"
@@ -138,6 +139,14 @@ func openDirectory(cfgPath string) (*config.Config, *sql.DB, *directory.SQLDirec
 	return cfg, db, dir, logger, logClose
 }
 
+func mustProxyConfig(cfg *config.Config) proxyproto.Config {
+	pp, err := cfg.ProxyProtocolConfig()
+	if err != nil {
+		log.Fatalf("hermex-imap: proxy protocol: %v", err)
+	}
+	return pp
+}
+
 // listenIMAP opens the plaintext listener on the configured address.
 func listenIMAP(cfg *config.Config) (string, net.Listener) {
 	addr := cfg.IMAPAddr
@@ -148,7 +157,7 @@ func listenIMAP(cfg *config.Config) (string, net.Listener) {
 	if err != nil {
 		log.Fatalf("hermex-imap: listen %s: %v", addr, err)
 	}
-	return addr, ln
+	return addr, proxyproto.WrapListener(ln, mustProxyConfig(cfg))
 }
 
 // startTLS resolves the serving certificate: the config-file cert as a fallback,
@@ -176,7 +185,7 @@ func addImplicitTLS(cfg *config.Config, provider *tlscert.Provider, srv *imap.Se
 	if !provider.TLSEnabled() || cfg.IMAPSAddr == "" {
 		return
 	}
-	tln, err := serve.TLSListener(cfg.IMAPSAddr, provider)
+	tln, err := serve.TLSListenerWithProxy(cfg.IMAPSAddr, provider, mustProxyConfig(cfg))
 	if err != nil {
 		log.Fatalf("hermex-imap: implicit TLS on %s: %v", cfg.IMAPSAddr, err)
 	}

@@ -83,6 +83,37 @@ func (s *Server) registerTLSSettingsTools(srv *mcp.Server, sess mcpSession) {
 		func(_ context.Context, in mcpMTASTSIn) (*mcp.CallToolResult, error) {
 			return s.mcpSetMTASTS(in)
 		})
+	s.registerBIMIRootMCPTools(srv, sess)
+}
+
+func (s *Server) registerBIMIRootMCPTools(srv *mcp.Server, sess mcpSession) {
+	addMCPTool(srv, sess, tierSystemRead, false, "list_bimi_roots", "List operator-configured BIMI VMC root CAs",
+		func(_ context.Context, _ mcpEmptyIn) (*mcp.CallToolResult, error) {
+			roots, err := s.dir.ListBIMIRootCAs()
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			return jsonResult(roots)
+		})
+	addMCPTool(srv, sess, tierSystemWrite, true, "add_bimi_root", "Add a trusted PEM CA certificate for BIMI VMC verification",
+		func(_ context.Context, in mcpAddBIMIRootIn) (*mcp.CallToolResult, error) {
+			created, err := s.dir.AddBIMIRootCA(in.Label, in.CertPEM)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			return jsonResult(created)
+		})
+	addMCPTool(srv, sess, tierSystemWrite, true, "delete_bimi_root", "Delete a BIMI VMC root CA by ID",
+		func(_ context.Context, in mcpBIMIRootIDIn) (*mcp.CallToolResult, error) {
+			deleted, err := s.dir.DeleteBIMIRootCA(in.ID)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			if !deleted {
+				return errResult("bimi root CA not found"), nil
+			}
+			return textResult("bimi root CA deleted"), nil
+		})
 }
 
 func (s *Server) mcpSetMTASTS(in mcpMTASTSIn) (*mcp.CallToolResult, error) {
@@ -121,6 +152,9 @@ func applyTLSModeInput(cur *directory.TLSSettings, in mcpTLSModeIn) {
 	}
 	if in.ACMEAgreed {
 		cur.ACMEAgreed = true
+	}
+	if strings.TrimSpace(in.SMIMECipher) != "" {
+		cur.SMIMECipher = strings.ToLower(strings.TrimSpace(in.SMIMECipher))
 	}
 }
 

@@ -7,15 +7,46 @@ import (
 	"github.com/emersion/go-msgauth/authres"
 )
 
+// BIMIRecord carries the BIMI verification outcome reported in Authentication-Results.
+type BIMIRecord struct {
+	Status   string
+	Domain   string
+	Selector string
+}
+
 // AuthResultsField returns an Authentication-Results field (RFC 8601) carrying
 // this server's SPF, DKIM and DMARC results for a message, terminated by CRLF.
 // authservID names this server (its mail hostname); mailFrom is the envelope
 // sender SPF checked and fromDomain the From domain DMARC aligned against.
 func AuthResultsField(authservID string, v Verdict, mailFrom, fromDomain string) string {
+	return AuthResultsFieldWithBIMI(authservID, v, mailFrom, fromDomain, nil)
+}
+
+// AuthResultsFieldWithBIMI extends AuthResultsField with an optional BIMI
+// authentication result method (RFC 8601 / BIMI WG).
+func AuthResultsFieldWithBIMI(authservID string, v Verdict, mailFrom, fromDomain string, bimiRec *BIMIRecord) string {
 	results := []authres.Result{&authres.SPFResult{Value: resultValue(v.SPF), From: mailFrom}}
 	results = append(results, dkimResults(v)...)
 	results = append(results, &authres.DMARCResult{Value: resultValue(v.DMARC), From: fromDomain})
+	if bimiRec != nil && bimiRec.Status != "" {
+		results = append(results, buildBIMIAuthResult(bimiRec))
+	}
 	return "Authentication-Results: " + authres.Format(authservID, results) + "\r\n"
+}
+
+func buildBIMIAuthResult(rec *BIMIRecord) *authres.GenericResult {
+	params := map[string]string{}
+	if rec.Domain != "" {
+		params["header.d"] = rec.Domain
+	}
+	if rec.Selector != "" {
+		params["header.selector"] = rec.Selector
+	}
+	return &authres.GenericResult{
+		Method: "bimi",
+		Value:  authres.ResultValue(rec.Status),
+		Params: params,
+	}
 }
 
 // dkimResults reports one pass per verified signing domain, or the overall
@@ -68,4 +99,22 @@ func isOwnAuthResults(line []byte, authservID string) bool {
 	}
 	fields := strings.Fields(v)
 	return len(fields) > 0 && strings.EqualFold(fields[0], authservID)
+}
+
+// StripBIMIHeaders removes untrusted inbound BIMI-Location, BIMI-Verified, and
+// BIMI-Indicator headers before prepending this border MTA's evaluated BIMI state.
+func StripBIMIHeaders(raw []byte) []byte {
+	out := make([]byte, 0, len(raw))
+	return appendWithoutFields(out, raw, isBIMIResultHeader)
+}
+
+func isBIMIResultHeader(line []byte) bool {
+	name, value, ok := bytes.Cut(line, []byte(":"))
+	if !ok && len(value) == 0 {
+		return false
+	}
+	n := strings.TrimSpace(string(name))
+	return strings.EqualFold(n, "BIMI-Location") ||
+		strings.EqualFold(n, "BIMI-Verified") ||
+		strings.EqualFold(n, "BIMI-Indicator")
 }

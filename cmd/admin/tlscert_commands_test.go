@@ -16,6 +16,7 @@ import (
 func TestTLSCertCommandsRegistered(t *testing.T) {
 	expected := []string{
 		"list-tls-certs", "upload-tls-cert", "delete-tls-cert", "set-tls-mode",
+		"list-bimi-roots", "add-bimi-root", "delete-bimi-root",
 	}
 	for idx := range expected {
 		name := expected[idx]
@@ -28,15 +29,18 @@ func TestTLSCertCommandsRegistered(t *testing.T) {
 
 func TestParseTLSModeFlags(t *testing.T) {
 	var s directory.TLSSettings
-	flags := []string{"--email=admin@example.com", "--ca-url=https://acme.example.com", "--agree-tos"}
+	flags := []string{"--email=admin@example.com", "--ca-url=https://acme.example.com", "--agree-tos", "--smime-cipher=aes-256-cbc"}
 	if err := parseTLSModeFlags(flags, &s); err != nil {
 		t.Fatalf("parseTLSModeFlags failed: %v", err)
 	}
-	if s.ACMEEmail != "admin@example.com" || s.ACMECAURL != "https://acme.example.com" || !s.ACMEAgreed {
+	if s.ACMEEmail != "admin@example.com" || s.ACMECAURL != "https://acme.example.com" || !s.ACMEAgreed || s.SMIMECipher != directory.SMIMECipherAES256CBC {
 		t.Errorf("parseTLSModeFlags failed: %+v", s)
 	}
 	if err := parseTLSModeFlags([]string{"--emial=typo@example.com"}, &s); err == nil {
 		t.Error("parseTLSModeFlags should fail on unknown option")
+	}
+	if err := parseTLSModeFlags([]string{"--smime-cipher=des-cbc"}, &s); err == nil {
+		t.Error("parseTLSModeFlags should fail on invalid smime cipher")
 	}
 }
 

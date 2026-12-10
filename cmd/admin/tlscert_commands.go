@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -36,9 +37,29 @@ var tlsCertCommands = []command{
 	{
 		name:    "set-tls-mode",
 		args:    "<mode> [options]...",
-		note:    "set TLS certificate mode: manual or acme (--email, --ca-url, --agree-tos)",
+		note:    "set TLS mode (manual or acme) and S/MIME cipher (--email, --ca-url, --agree-tos, --smime-cipher)",
 		minArgs: 2, maxArgs: 0,
 		run: runSetTLSMode,
+	},
+	{
+		name:    "list-bimi-roots",
+		note:    "list operator-configured BIMI VMC root CAs",
+		minArgs: 0, maxArgs: 0,
+		run: runListBIMIRoots,
+	},
+	{
+		name:    "add-bimi-root",
+		args:    "<label> <cert-path>",
+		note:    "add a trusted PEM CA certificate for BIMI VMC verification",
+		minArgs: 3, maxArgs: 3,
+		run: runAddBIMIRoot,
+	},
+	{
+		name:    "delete-bimi-root",
+		args:    "<id>",
+		note:    "remove a BIMI VMC root CA by numeric ID",
+		minArgs: 2, maxArgs: 2,
+		run: runDeleteBIMIRoot,
 	},
 }
 
@@ -153,6 +174,12 @@ func parseTLSModeFlags(args []string, s *directory.TLSSettings) error {
 			s.ACMECAURL = strings.TrimSpace(strings.TrimPrefix(a, "--ca-url="))
 		case a == "--agree-tos":
 			s.ACMEAgreed = true
+		case strings.HasPrefix(a, "--smime-cipher="):
+			cipher := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(a, "--smime-cipher=")))
+			if err := directory.ValidSMIMECipher(cipher); err != nil {
+				return err
+			}
+			s.SMIMECipher = cipher
 		default:
 			return fmt.Errorf("unknown option %q", a)
 		}
@@ -196,5 +223,48 @@ func runSetTLSMode(c *cmdContext) {
 	if err := c.dir.SetTLSSettings(settings); err != nil {
 		log.Fatalf("hermex-admin: set-tls-mode: set: %v", err)
 	}
-	outf("TLS mode set to %s\n", mode)
+	outf("TLS mode set to %s (smime_cipher=%s)\n", mode, settings.SMIMECipher)
+}
+
+func runListBIMIRoots(c *cmdContext) {
+	roots, err := c.dir.ListBIMIRootCAs()
+	if err != nil {
+		log.Fatalf("hermex-admin: list-bimi-roots: %v", err)
+	}
+	if len(roots) == 0 {
+		outln("no custom BIMI root CAs configured")
+		return
+	}
+	for idx := range roots {
+		r := roots[idx]
+		outf("%d\t%s\t%s\n", r.ID, r.Label, r.FingerprintSHA256)
+	}
+}
+
+func runAddBIMIRoot(c *cmdContext) {
+	label := strings.TrimSpace(c.args[1])
+	rawPEM, err := os.ReadFile(c.args[2])
+	if err != nil {
+		log.Fatalf("hermex-admin: add-bimi-root: read cert: %v", err)
+	}
+	added, err := c.dir.AddBIMIRootCA(label, string(rawPEM))
+	if err != nil {
+		log.Fatalf("hermex-admin: add-bimi-root: %v", err)
+	}
+	outf("BIMI root CA %d (%s) added: sha256=%s\n", added.ID, added.Label, added.FingerprintSHA256)
+}
+
+func runDeleteBIMIRoot(c *cmdContext) {
+	id, err := strconv.ParseInt(strings.TrimSpace(c.args[1]), 10, 64)
+	if err != nil || id <= 0 {
+		log.Fatalf("hermex-admin: delete-bimi-root: invalid id %q", c.args[1])
+	}
+	deleted, err := c.dir.DeleteBIMIRootCA(id)
+	if err != nil {
+		log.Fatalf("hermex-admin: delete-bimi-root: %v", err)
+	}
+	if !deleted {
+		log.Fatalf("hermex-admin: delete-bimi-root: root CA %d not found", id)
+	}
+	outf("BIMI root CA %d deleted\n", id)
 }

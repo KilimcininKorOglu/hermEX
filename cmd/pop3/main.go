@@ -29,6 +29,7 @@ import (
 	"hermex/internal/objectstore"
 	"hermex/internal/observability"
 	"hermex/internal/pop3"
+	"hermex/internal/proxyproto"
 	"hermex/internal/serve"
 	"hermex/internal/tlscert"
 )
@@ -108,6 +109,14 @@ func openDirectory(cfgPath string) (*config.Config, *sql.DB, *directory.SQLDirec
 	return cfg, db, dir, logger, logClose
 }
 
+func mustProxyConfig(cfg *config.Config) proxyproto.Config {
+	pp, err := cfg.ProxyProtocolConfig()
+	if err != nil {
+		log.Fatalf("hermex-pop3: proxy protocol: %v", err)
+	}
+	return pp
+}
+
 // listenPOP3 opens the plaintext listener on the configured address.
 func listenPOP3(cfg *config.Config) (string, net.Listener) {
 	addr := cfg.POP3Addr
@@ -118,7 +127,7 @@ func listenPOP3(cfg *config.Config) (string, net.Listener) {
 	if err != nil {
 		log.Fatalf("hermex-pop3: listen %s: %v", addr, err)
 	}
-	return addr, ln
+	return addr, proxyproto.WrapListener(ln, mustProxyConfig(cfg))
 }
 
 // startTLS resolves the serving certificate: the config-file cert as a fallback,
@@ -146,7 +155,7 @@ func addImplicitTLS(cfg *config.Config, provider *tlscert.Provider, srv *pop3.Se
 	if !provider.TLSEnabled() || cfg.POP3SAddr == "" {
 		return
 	}
-	tln, err := serve.TLSListener(cfg.POP3SAddr, provider)
+	tln, err := serve.TLSListenerWithProxy(cfg.POP3SAddr, provider, mustProxyConfig(cfg))
 	if err != nil {
 		log.Fatalf("hermex-pop3: implicit TLS on %s: %v", cfg.POP3SAddr, err)
 	}

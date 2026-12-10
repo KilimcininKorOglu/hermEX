@@ -19,6 +19,8 @@ type fakeResolver struct {
 	txt      map[string][]string
 	host     map[string][]string
 	srv      map[string][]*net.SRV
+	tlsa     map[string][]string
+	tlsaAD   map[string]bool
 	servfail map[string]bool
 	failAll  bool
 }
@@ -60,6 +62,12 @@ func (f fakeResolver) LookupSRV(_ context.Context, service, proto, name string) 
 		return "", v, nil
 	}
 	return "", nil, f.miss(key)
+}
+func (f fakeResolver) LookupTLSA(_ context.Context, name string) ([]string, bool, error) {
+	if f.failAll || f.servfail[name] {
+		return nil, false, serverFailure()
+	}
+	return f.tlsa[name], f.tlsaAD[name], nil
 }
 
 // acmeResolver scripts every record for acme.test except autoconfig, so a report
@@ -359,5 +367,48 @@ func TestCheckDomainDNSWithMTASTS(t *testing.T) {
 		if !strings.Contains(it.Detail, want) {
 			t.Errorf("%s detail = %q, want it to contain %q", label, it.Detail, want)
 		}
+	}
+}
+
+func TestCheckDomainDNSWithDANE(t *testing.T) {
+	const expected = "3 1 1 aaaa0000aaaa0000aaaa0000aaaa0000aaaa0000aaaa0000aaaa0000aaaa0000"
+	const qname = "_25._tcp.mail.acme.test"
+
+	missingRep := checkDomainDNSWithOptions(context.Background(), acmeResolver(), "acme.test", "mail.acme.test", dkimSelector, DomainCheckOptions{
+		DANEEnabled:  true,
+		ExpectedTLSA: expected,
+	})
+	assertDANECheckState(t, missingRep, false, false, "no TLSA record")
+
+	r := acmeResolver()
+	r.tlsa = map[string][]string{qname: {expected}}
+	noADRep := checkDomainDNSWithOptions(context.Background(), r, "acme.test", "mail.acme.test", dkimSelector, DomainCheckOptions{
+		DANEEnabled:  true,
+		ExpectedTLSA: expected,
+	})
+	assertDANECheckState(t, noADRep, false, true, "DNSSEC AD bit missing")
+
+	r.tlsaAD = map[string]bool{qname: true}
+	okRep := checkDomainDNSWithOptions(context.Background(), r, "acme.test", "mail.acme.test", dkimSelector, DomainCheckOptions{
+		DANEEnabled:  true,
+		ExpectedTLSA: expected,
+	})
+	assertDANECheckState(t, okRep, true, false, "DNSSEC AD verified")
+
+	mismatchRep := checkDomainDNSWithOptions(context.Background(), r, "acme.test", "mail.acme.test", dkimSelector, DomainCheckOptions{
+		DANEEnabled:  true,
+		ExpectedTLSA: "3 1 1 bbbb0000bbbb0000bbbb0000bbbb0000bbbb0000bbbb0000bbbb0000bbbb0000",
+	})
+	assertDANECheckState(t, mismatchRep, false, false, "TLSA mismatch")
+}
+
+func assertDANECheckState(t *testing.T, rep dnsReport, wantOK, wantFailed bool, wantSub string) {
+	t.Helper()
+	it, ok := reportItem(rep, "DANE TLSA")
+	if !ok {
+		t.Fatalf("report missing DANE TLSA item")
+	}
+	if it.OK != wantOK || it.Failed != wantFailed || !strings.Contains(it.Detail, wantSub) {
+		t.Fatalf("DANE TLSA item = %+v, want ok=%v failed=%v detail~%q", it, wantOK, wantFailed, wantSub)
 	}
 }

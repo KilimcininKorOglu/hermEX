@@ -230,6 +230,8 @@
     "authStatusNeutral": "neutral",
     "authStatusTempError": "temporary error",
     "authStatusPermError": "permanent error",
+    "authStatusDeclined": "declined",
+    "bimiVerified": "BIMI verified brand logo",
     "exportFailed": "Failed to export message",
     "movedTo": "Moved to {{folder}}",
     "failedToMove": "Failed to move message",

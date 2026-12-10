@@ -2,8 +2,15 @@ package main
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"database/sql"
 	"encoding/json"
+	"encoding/pem"
+	"math/big"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -257,14 +264,22 @@ func verifyDomainUpdateAndBranding(t *testing.T, env *cliTestEnv, domID int64) {
 }
 
 func verifyDomainPartialUpdate(t *testing.T, env *cliTestEnv, domID int64) {
-	env.capture(runUpdateDomain, "update-domain", "clitest.test", "--title=Acme", "--plus-addressing=true", "--mta-sts=on", "--wkd=on", "--sieve-rule-mode=sieve_only")
+	env.capture(runUpdateDomain, "update-domain", "clitest.test", "--title=Acme", "--plus-addressing=true", "--mta-sts=on", "--wkd=on", "--dane=on", "--sieve-rule-mode=sieve_only")
 	env.capture(runUpdateDomain, "update-domain", "clitest.test", "--tel=+90123")
 	dd, ok, err := env.dir.GetDomain(domID)
 	if err != nil || !ok {
 		t.Fatalf("GetDomain: ok=%t err=%v", ok, err)
 	}
-	if dd.Title != "Acme" || dd.Tel != "+90123" || dd.MaxUser != 25 || !dd.PlusAddressing || !dd.MTASTSEnabled || !dd.WKDEnabled || dd.SieveRuleMode != directory.SieveRuleModeSieveOnly {
-		t.Fatalf("GetDomain after partial updates = %+v", dd)
+	assertCLIDomainPartialFields(t, dd)
+}
+
+func assertCLIDomainPartialFields(t *testing.T, dd directory.DomainDetail) {
+	t.Helper()
+	if dd.Title != "Acme" || dd.Tel != "+90123" || dd.MaxUser != 25 || dd.SieveRuleMode != directory.SieveRuleModeSieveOnly {
+		t.Fatalf("GetDomain text/cap after partial updates = %+v", dd)
+	}
+	if !dd.PlusAddressing || !dd.MTASTSEnabled || !dd.WKDEnabled || !dd.DANEEnabled {
+		t.Fatalf("GetDomain flags after partial updates = %+v", dd)
 	}
 }
 
@@ -305,7 +320,7 @@ func verifyDomainDefaultsMerge(t *testing.T, env *cliTestEnv, domID int64) {
 	assertContainsAll(t, "defaults read", defRead, "102400", `"lang": "tr"`)
 
 	showOut := env.capture(runShowDomain, "show-domain", "clitest.test")
-	assertContainsAll(t, "show-domain", showOut, "storage_kb=102400", "web=true", `footer="Foot"`, "Sieve Rule Mode:")
+	assertContainsAll(t, "show-domain", showOut, "storage_kb=102400", "web=true", `footer="Foot"`, "DANE Enabled:", "Sieve Rule Mode:")
 }
 
 func verifyDomainSyncPolicyClear(t *testing.T, env *cliTestEnv) {
@@ -502,11 +517,14 @@ func TestCLIIntegrationSystemSecurityAndExtras(t *testing.T) {
 }
 
 func verifyRelayAndSizeLimits(t *testing.T, env *cliTestEnv) {
-	env.capture(runSetRelaySettings, "set-relay-settings", "--backoff=60")
+	env.capture(runSetRelaySettings, "set-relay-settings", "--backoff=60", "--dsn-delay=1800")
 	rs, rOK, rErr := env.dir.GetRelaySettings()
-	if rErr != nil || !rOK || rs.BackoffSeconds != 60 || rs.MaxAttempts != 10 {
+	if rErr != nil || !rOK || rs.BackoffSeconds != 60 || rs.MaxAttempts != 10 || rs.DSNDelaySeconds != 1800 {
 		t.Fatalf("relay settings = (%+v, ok=%t, err=%v)", rs, rOK, rErr)
 	}
+	env.capture(runSetAntispam, "set-antispam", "--uribl-hit=8", "--uribl-zones=multi.uribl.com,dbl.spamhaus.org")
+	asOut := env.capture(runShowAntispam, "show-antispam")
+	assertContainsAll(t, "show-antispam", asOut, "URIBL Hit Score:     8", "multi.uribl.com,dbl.spamhaus.org")
 	env.capture(runSetSizeLimits, "set-size-limits", "--imap-literal-mb=25")
 	env.capture(runSetSizeLimits, "set-size-limits", "--imap-literal-mb=0")
 	sl, slOK, slErr := env.dir.GetSizeLimits()
@@ -675,6 +693,7 @@ func verifyCLISieveJMAPCmdsRegistered(t *testing.T, env *cliTestEnv, sysMap map[
 	verifyCLISetSieveSettings(t, env)
 	verifyCLISetJMAPSettings(t, env)
 	verifyCLIIRMCommands(t, env)
+	verifyCLITLSAndBIMIRootCommands(t, env)
 }
 
 func requireCLICmd(t *testing.T, name string) command {
@@ -709,6 +728,55 @@ func verifyCLIIRMCommands(t *testing.T, env *cliTestEnv) {
 	assertContainsAll(t, "update-irm-template", updOut, `"print_allowed": true`)
 
 	env.capture(requireCLICmd(t, "delete-irm-template").run, "delete-irm-template", idStr)
+}
+
+func verifyCLITLSAndBIMIRootCommands(t *testing.T, env *cliTestEnv) {
+	t.Helper()
+	verifyCLISMIMECipherMode(t, env)
+	verifyCLIBIMIRoots(t, env)
+}
+
+func verifyCLISMIMECipherMode(t *testing.T, env *cliTestEnv) {
+	t.Helper()
+	env.capture(requireCLICmd(t, "set-tls-mode").run, "set-tls-mode", "manual", "--smime-cipher=aes-256-cbc")
+	tlsSt, found, err := env.dir.GetTLSSettings()
+	if err != nil || !found || tlsSt.SMIMECipher != directory.SMIMECipherAES256CBC {
+		t.Fatalf("set-tls-mode smime_cipher = (%+v, %t, %v)", tlsSt, found, err)
+	}
+	env.capture(requireCLICmd(t, "set-tls-mode").run, "set-tls-mode", "manual")
+	tlsKeep, found, err := env.dir.GetTLSSettings()
+	if err != nil || !found || tlsKeep.SMIMECipher != directory.SMIMECipherAES256CBC {
+		t.Fatalf("set-tls-mode without cipher overwrote stored cipher: %+v", tlsKeep)
+	}
+}
+
+func verifyCLIBIMIRoots(t *testing.T, env *cliTestEnv) {
+	t.Helper()
+	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "CLI BIMI Root"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
+		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature, BasicConstraintsValid: true, IsCA: true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &caKey.PublicKey, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certFile := filepath.Join(t.TempDir(), "bimi-root.pem")
+	if wErr := os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); wErr != nil {
+		t.Fatal(wErr)
+	}
+	env.capture(requireCLICmd(t, "add-bimi-root").run, "add-bimi-root", "CLI BIMI Root", certFile)
+	listOut := env.capture(requireCLICmd(t, "list-bimi-roots").run, "list-bimi-roots")
+	assertContainsAll(t, "list-bimi-roots", listOut, "CLI BIMI Root")
+	roots, rErr := env.dir.ListBIMIRootCAs()
+	if rErr != nil || len(roots) != 1 {
+		t.Fatalf("ListBIMIRootCAs = (%d, %v)", len(roots), rErr)
+	}
+	env.capture(requireCLICmd(t, "delete-bimi-root").run, "delete-bimi-root", strconv.FormatInt(roots[0].ID, 10))
 }
 
 func assertMapHasKey(t *testing.T, m map[string]json.RawMessage, key string) {

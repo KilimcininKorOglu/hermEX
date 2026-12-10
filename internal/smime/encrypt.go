@@ -6,29 +6,43 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"strings"
+	"sync"
 
 	"github.com/smallstep/pkcs7"
 )
 
-// init selects AES-256-CBC as the EnvelopedData content-encryption algorithm,
-// the S/MIME default cipher (RFC 5751). The pkcs7 setting is a package global and
-// hermex always encrypts with AES-256-CBC, so it is set once at load.
-func init() {
-	pkcs7.ContentEncryptionAlgorithm = pkcs7.EncryptionAlgorithmAES256CBC
-}
+const (
+	// CipherAES256GCM selects RFC 8551 / RFC 5083 AuthEnvelopedData AES-256-GCM (default S/MIME 4.0).
+	CipherAES256GCM = "aes-256-gcm"
+	// CipherAES256CBC selects RFC 5751 EnvelopedData AES-256-CBC for legacy interoperability.
+	CipherAES256CBC = "aes-256-cbc"
+)
+
+var cbcEncryptMu sync.Mutex
 
 // Encrypt enciphers inner, a complete MIME entity, to the recipient
-// certificates as an RFC 5751 application/pkcs7-mime enveloped-data entity
-// (smime.p7m): AES-256-CBC content encryption under a fresh key, that key
-// RSA-wrapped to each recipient. The returned bytes start with the
-// application/pkcs7-mime Content-Type header, so the caller splices the message
-// identity headers (From/To/Subject/...) above them. Only a holder of a
-// recipient private key can recover inner.
+// certificates using the S/MIME 4.0 default cipher (AES-256-GCM AuthEnvelopedData).
 func Encrypt(inner []byte, recipients []*x509.Certificate) ([]byte, error) {
+	return EncryptWithCipher(inner, recipients, CipherAES256GCM)
+}
+
+// EncryptWithCipher enciphers inner using cipherName ("aes-256-gcm" or
+// "aes-256-cbc"). Empty cipherName selects "aes-256-gcm".
+func EncryptWithCipher(inner []byte, recipients []*x509.Certificate, cipherName string) ([]byte, error) {
 	if len(recipients) == 0 {
 		return nil, errors.New("smime: no recipient certificates")
 	}
-	der, err := pkcs7.Encrypt(inner, recipients)
+	var der []byte
+	var err error
+	switch strings.ToLower(strings.TrimSpace(cipherName)) {
+	case "", CipherAES256GCM:
+		der, err = encryptAuthEnvelopedGCM(inner, recipients)
+	case CipherAES256CBC:
+		der, err = encryptCBC(inner, recipients)
+	default:
+		return nil, fmt.Errorf("smime: unsupported content cipher %q", cipherName)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("smime: encrypt: %w", err)
 	}
@@ -39,26 +53,53 @@ func Encrypt(inner []byte, recipients []*x509.Certificate) ([]byte, error) {
 		base64Wrap(der) + "\r\n"), nil
 }
 
-// Decrypt recovers the inner MIME entity from an RFC 5751 application/pkcs7-mime
-// enveloped-data message using a recipient's certificate and private key. The
-// legacy application/x-pkcs7-mime media type is also accepted.
+func encryptCBC(inner []byte, recipients []*x509.Certificate) ([]byte, error) {
+	cbcEncryptMu.Lock()
+	defer cbcEncryptMu.Unlock()
+	prev := pkcs7.ContentEncryptionAlgorithm
+	pkcs7.ContentEncryptionAlgorithm = pkcs7.EncryptionAlgorithmAES256CBC
+	defer func() { pkcs7.ContentEncryptionAlgorithm = prev }()
+	return pkcs7.Encrypt(inner, recipients)
+}
+
+// Decrypt recovers the inner MIME entity from an S/MIME 3.x/4.0
+// application/pkcs7-mime enveloped-data or authEnveloped-data message.
 func Decrypt(raw []byte, cert *x509.Certificate, key crypto.PrivateKey) ([]byte, error) {
+	der, err := extractEncryptedPKCS7DER(raw)
+	if err != nil {
+		return nil, err
+	}
+	oid, oidOK := inspectCMSContentType(der)
+	if oidOK && oid.Equal(oidCMSAuthEnvelopedData) {
+		return decryptAuthEnvelopedDER(der, cert, key)
+	}
+	if oidOK && oid.Equal(oidCMSSignedData) {
+		return nil, ErrNotEncrypted
+	}
+	return decryptStandardPKCS7(der, cert, key)
+}
+
+func extractEncryptedPKCS7DER(raw []byte) ([]byte, error) {
 	raw = canonicalizeCRLF(raw)
 	mt, _, err := topMediaType(raw)
 	if err != nil {
 		return nil, err
 	}
-	if mt != "application/pkcs7-mime" && mt != "application/x-pkcs7-mime" {
+	if !isPKCS7MimeType(mt) {
 		return nil, ErrNotEncrypted
 	}
-	_, body, ok := bytes.Cut(raw, []byte("\r\n\r\n"))
-	if !ok {
+	before, body, ok := bytes.Cut(raw, []byte("\r\n\r\n"))
+	if !ok && len(before) == 0 {
 		return nil, ErrUndecryptable
 	}
 	der, err := decodeBase64Body(body)
 	if err != nil {
 		return nil, ErrUndecryptable
 	}
+	return der, nil
+}
+
+func decryptStandardPKCS7(der []byte, cert *x509.Certificate, key crypto.PrivateKey) ([]byte, error) {
 	p7, err := pkcs7.Parse(der)
 	if err != nil {
 		return nil, ErrUndecryptable

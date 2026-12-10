@@ -326,17 +326,31 @@ func (s *Server) applySmimeStatus(d *mailDetailJSON, st *objectstore.Store, raw 
 	switch {
 	case d.SmimeEncrypted && isServerMode(st):
 		content, sm := s.smimeOpen(st, raw, d.From)
-		inner := mime.ParseStructure(content)
-		innerBody, isHTML := bestBody(inner)
-		body, inlined := inlineCIDImages(innerBody, inner)
-		d.Body = body
-		d.BodyType = bodyTypeName(isHTML)
-		d.Attachments = collectAttachments(inner, inlined)
-		d.HasAttachments = len(d.Attachments) > 0
+		applyDecryptedMIME(d, content)
 		d.SmimeVerified, d.SmimeSignedBy = sm.Verified, sm.SignedBy
 	case d.SmimeSigned && !d.SmimeEncrypted:
+		if smime.IsOpaqueSigned(raw) {
+			if sig, err := smime.Verify(raw); err == nil {
+				d.SmimeVerified = s.signerTrusted(sig, d.From)
+				d.SmimeSignedBy = certEmail(sig.Signer)
+				if len(sig.Content) > 0 {
+					applyDecryptedMIME(d, sig.Content)
+				}
+				return
+			}
+		}
 		d.SmimeVerified, d.SmimeSignedBy = s.smimeStatusFor(raw, d.From)
 	}
+}
+
+func applyDecryptedMIME(d *mailDetailJSON, content []byte) {
+	inner := mime.ParseStructure(content)
+	innerBody, isHTML := bestBody(inner)
+	body, inlined := inlineCIDImages(innerBody, inner)
+	d.Body = body
+	d.BodyType = bodyTypeName(isHTML)
+	d.Attachments = collectAttachments(inner, inlined)
+	d.HasAttachments = len(d.Attachments) > 0
 }
 
 func (s *Server) applyOpenPGPStatus(d *mailDetailJSON, st *objectstore.Store, raw []byte) {

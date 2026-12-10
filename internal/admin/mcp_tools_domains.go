@@ -38,6 +38,7 @@ type mcpUpdateDomainIn struct {
 	PlusAddressing *bool   `json:"plus_addressing,omitempty"`
 	MTASTSEnabled  *bool   `json:"mta_sts_enabled,omitempty"`
 	WKDEnabled     *bool   `json:"wkd_enabled,omitempty"`
+	DANEEnabled    *bool   `json:"dane_enabled,omitempty"`
 	SieveRuleMode  *string `json:"sieve_rule_mode,omitempty" jsonschema:"domain sieve order: empty to inherit, sieve_first, sieve_only, or rules_first"`
 }
 
@@ -344,7 +345,13 @@ func (s *Server) mcpDNSRecords(sess mcpSession, in mcpDomainIn) (*mcp.CallToolRe
 	if !found {
 		sts = directory.MTASTSSettings{}
 	}
-	recs := PrescribeDomainDNS(dd.Name, s.paths.ServerHostname(), dkimName, dkimVal, sts, dd.MTASTSEnabled, dd.WKDEnabled)
+	opts := DomainDNSOptions{
+		MTASTSEnabled: dd.MTASTSEnabled,
+		WKDEnabled:    dd.WKDEnabled,
+		DANEEnabled:   dd.DANEEnabled,
+		TLSAValue:     ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
+	}
+	recs := PrescribeDomainDNSWithOptions(dd.Name, s.paths.ServerHostname(), dkimName, dkimVal, sts, opts)
 	return jsonResult(recs)
 }
 
@@ -359,7 +366,13 @@ func (s *Server) mcpCheckDNS(ctx context.Context, sess mcpSession, in mcpDomainI
 	}
 	qctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	return jsonResult(checkDomainDNS(qctx, s.resolver, dd.Name, s.paths.ServerHostname(), selector, s.mtaSTSEnabled(), dd.WKDEnabled))
+	opts := DomainCheckOptions{
+		MTASTSEnabled: s.mtaSTSEnabled(),
+		WKDEnabled:    dd.WKDEnabled,
+		DANEEnabled:   dd.DANEEnabled,
+		ExpectedTLSA:  ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
+	}
+	return jsonResult(checkDomainDNSWithOptions(qctx, s.resolver, dd.Name, s.paths.ServerHostname(), selector, opts))
 }
 
 func (s *Server) mcpUpdateDomain(sess mcpSession, in mcpUpdateDomainIn) (*mcp.CallToolResult, error) {
@@ -382,6 +395,7 @@ func (s *Server) mcpUpdateDomain(sess mcpSession, in mcpUpdateDomainIn) (*mcp.Ca
 		PlusAddressing: orKeep(in.PlusAddressing, dd.PlusAddressing),
 		MTASTSEnabled:  orKeep(in.MTASTSEnabled, dd.MTASTSEnabled),
 		WKDEnabled:     orKeep(in.WKDEnabled, dd.WKDEnabled),
+		DANEEnabled:    orKeep(in.DANEEnabled, dd.DANEEnabled),
 		SieveRuleMode:  sieveMode,
 	}
 	updated, err := s.dir.UpdateDomain(dd.ID, upd)
