@@ -263,6 +263,12 @@ func (p *parser) registerRequires(cmd Command) error {
 			return &CompileError{Line: cmd.Line, Message: fmt.Sprintf("unsupported capability %q", capName)}
 		}
 		p.requires[low] = true
+		if low == "vacation-seconds" {
+			p.requires["vacation"] = true
+		}
+		if low == "spamtestplus" {
+			p.requires["spamtest"] = true
+		}
 	}
 	return nil
 }

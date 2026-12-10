@@ -49,6 +49,10 @@ type SizeLimits struct {
 	// whole stream until the message is committed, so the per-request cap above
 	// does not bound it.
 	MapiUploadMessageBytes int64
+	// DAVMaxAttachmentBytes and DAVMaxAttachmentsPerResource bound RFC 8607
+	// CalDAV managed attachments per binary upload and per calendar object.
+	DAVMaxAttachmentBytes        int64
+	DAVMaxAttachmentsPerResource int64
 }
 
 // DefaultTLSReportBytes is the MTA's built-in TLS report body cap, in force until
@@ -63,12 +67,14 @@ func (d *SQLDirectory) GetSizeLimits() (SizeLimits, bool, error) {
 		`SELECT imap_literal_bytes, ews_request_bytes, activesync_request_bytes, dav_ical_bytes, dav_vcard_bytes,
 		        webmail_request_bytes, mapi_request_bytes, freebusy_max_targets, webmail_preview_max_bytes,
 		        imap_command_line_bytes, pop3_command_line_bytes, smtp_command_line_bytes,
-		        ews_subscription_timeout_minutes, tlsrpt_report_bytes, mapi_upload_message_bytes
+		        ews_subscription_timeout_minutes, tlsrpt_report_bytes, mapi_upload_message_bytes,
+		        dav_max_attachment_bytes, dav_max_attachments_per_resource
 		   FROM size_limits WHERE id = 1`).
 		Scan(&s.IMAPLiteralBytes, &s.EWSRequestBytes, &s.ActiveSyncRequestBytes, &s.DAVICalBytes, &s.DAVVCardBytes,
 			&s.WebmailRequestBytes, &s.MapiRequestBytes, &s.FreeBusyMaxTargets, &s.WebmailPreviewMaxBytes,
 			&s.IMAPCommandLineBytes, &s.POP3CommandLineBytes, &s.SMTPCommandLineBytes,
-			&s.EWSSubscriptionTimeoutMinutes, &s.TLSReportBytes, &s.MapiUploadMessageBytes)
+			&s.EWSSubscriptionTimeoutMinutes, &s.TLSReportBytes, &s.MapiUploadMessageBytes,
+			&s.DAVMaxAttachmentBytes, &s.DAVMaxAttachmentsPerResource)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SizeLimits{}, false, nil
 	}
@@ -84,7 +90,7 @@ func (d *SQLDirectory) SetSizeLimits(s SizeLimits) error {
 	for _, v := range []int64{s.IMAPLiteralBytes, s.EWSRequestBytes, s.ActiveSyncRequestBytes, s.DAVICalBytes,
 		s.DAVVCardBytes, s.WebmailRequestBytes, s.MapiRequestBytes, s.FreeBusyMaxTargets, s.WebmailPreviewMaxBytes,
 		s.IMAPCommandLineBytes, s.POP3CommandLineBytes, s.SMTPCommandLineBytes, s.EWSSubscriptionTimeoutMinutes,
-		s.TLSReportBytes, s.MapiUploadMessageBytes} {
+		s.TLSReportBytes, s.MapiUploadMessageBytes, s.DAVMaxAttachmentBytes, s.DAVMaxAttachmentsPerResource} {
 		if v < 0 {
 			return errors.New("directory: a size limit cannot be negative; 0 keeps the protocol default")
 		}
@@ -94,8 +100,9 @@ func (d *SQLDirectory) SetSizeLimits(s SizeLimits) error {
 		   (id, imap_literal_bytes, ews_request_bytes, activesync_request_bytes, dav_ical_bytes, dav_vcard_bytes,
 		    webmail_request_bytes, mapi_request_bytes, freebusy_max_targets, webmail_preview_max_bytes,
 		    imap_command_line_bytes, pop3_command_line_bytes, smtp_command_line_bytes,
-		    ews_subscription_timeout_minutes, tlsrpt_report_bytes, mapi_upload_message_bytes, updated_at)
-		 VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		    ews_subscription_timeout_minutes, tlsrpt_report_bytes, mapi_upload_message_bytes,
+		    dav_max_attachment_bytes, dav_max_attachments_per_resource, updated_at)
+		 VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON DUPLICATE KEY UPDATE imap_literal_bytes = VALUES(imap_literal_bytes),
 		   ews_request_bytes = VALUES(ews_request_bytes),
 		   activesync_request_bytes = VALUES(activesync_request_bytes),
@@ -110,11 +117,14 @@ func (d *SQLDirectory) SetSizeLimits(s SizeLimits) error {
 		   ews_subscription_timeout_minutes = VALUES(ews_subscription_timeout_minutes),
 		   tlsrpt_report_bytes = VALUES(tlsrpt_report_bytes),
 		   mapi_upload_message_bytes = VALUES(mapi_upload_message_bytes),
+		   dav_max_attachment_bytes = VALUES(dav_max_attachment_bytes),
+		   dav_max_attachments_per_resource = VALUES(dav_max_attachments_per_resource),
 		   updated_at = VALUES(updated_at)`,
 		s.IMAPLiteralBytes, s.EWSRequestBytes, s.ActiveSyncRequestBytes, s.DAVICalBytes, s.DAVVCardBytes,
 		s.WebmailRequestBytes, s.MapiRequestBytes, s.FreeBusyMaxTargets, s.WebmailPreviewMaxBytes,
 		s.IMAPCommandLineBytes, s.POP3CommandLineBytes, s.SMTPCommandLineBytes,
 		s.EWSSubscriptionTimeoutMinutes, s.TLSReportBytes, s.MapiUploadMessageBytes,
+		s.DAVMaxAttachmentBytes, s.DAVMaxAttachmentsPerResource,
 		time.Now().UnixMilli())
 	return err
 }

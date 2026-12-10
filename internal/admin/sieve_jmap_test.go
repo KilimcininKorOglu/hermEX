@@ -36,7 +36,7 @@ func verifySieveSettingsAPI(t *testing.T, ts *httptest.Server, session, csrf str
 	wantStatus(t, authedPUT(t, ts, "/admin/sieve-settings", session, csrf, `{"MaxScriptBytes":0}`),
 		http.StatusBadRequest, "zero max_script_bytes")
 
-	putBody := `{"RuleMode":"rules_first","MaxScriptBytes":131072,"MaxScripts":30}`
+	putBody := `{"RuleMode":"rules_first","MaxScriptBytes":131072,"MaxScripts":30,"MinVacationSeconds":30,"MaxVacationSeconds":86400,"DefaultIMAPSieveScript":"common"}`
 	wantStatus(t, authedPUT(t, ts, "/admin/sieve-settings", session, csrf, putBody), http.StatusNoContent, "put sieve")
 
 	gotBody := wantBody(t, authedGET(t, ts, "/admin/sieve-settings", session), http.StatusOK, "updated sieve GET")
@@ -46,6 +46,9 @@ func verifySieveSettingsAPI(t *testing.T, ts *httptest.Server, session, csrf str
 	wantEq(t, got.MaxScriptBytes, int64(131072), "updated max_script_bytes")
 	wantEq(t, got.MaxScripts, 30, "updated max_scripts")
 	wantEq(t, got.MaxActions, directory.DefaultSieveMaxActions, "preserved default max_actions")
+	wantEq(t, got.MinVacationSeconds, 30, "updated min_vacation_seconds")
+	wantEq(t, got.MaxVacationSeconds, 86400, "updated max_vacation_seconds")
+	wantEq(t, got.DefaultIMAPSieveScript, "common", "updated default_imapsieve_script")
 }
 
 func verifyJMAPSettingsAPI(t *testing.T, ts *httptest.Server, session, csrf string) {

@@ -16,29 +16,31 @@ type headerField struct {
 type parsedMessage struct {
 	headers     []headerField
 	body        []byte
+	hasBody     bool
 	headerDirty bool
 	hasCRLF     bool
 }
 
 func parseRawMessage(raw []byte) parsedMessage {
-	hdrBytes, bodyBytes, hasCRLF := splitHeaderAndBody(raw)
+	hdrBytes, bodyBytes, hasBody, hasCRLF := splitHeaderAndBody(raw)
 	fields := parseHeaderFields(string(hdrBytes))
 	return parsedMessage{
 		headers: fields,
 		body:    bodyBytes,
+		hasBody: hasBody,
 		hasCRLF: hasCRLF,
 	}
 }
 
-func splitHeaderAndBody(raw []byte) (hdr, body []byte, hasCRLF bool) {
+func splitHeaderAndBody(raw []byte) (hdr, body []byte, hasBody, hasCRLF bool) {
 	hasCRLF = bytes.Contains(raw, []byte("\r\n"))
-	if idx := bytes.Index(raw, []byte("\r\n\r\n")); idx >= 0 {
-		return raw[:idx], raw[idx+4:], true
+	if before, after, ok := bytes.Cut(raw, []byte("\r\n\r\n")); ok {
+		return before, after, true, true
 	}
-	if idx := bytes.Index(raw, []byte("\n\n")); idx >= 0 {
-		return raw[:idx], raw[idx+2:], hasCRLF
+	if before, after, ok := bytes.Cut(raw, []byte("\n\n")); ok {
+		return before, after, true, hasCRLF
 	}
-	return raw, nil, hasCRLF
+	return raw, nil, false, hasCRLF
 }
 
 func parseHeaderFields(rawHdr string) []headerField {
@@ -198,8 +200,8 @@ func selectAddressPart(full, local, domain, part string, plusEnabled bool) (stri
 		return domain, true
 	case "user":
 		if plusEnabled {
-			if plus := strings.IndexByte(local, '+'); plus >= 0 {
-				return local[:plus], true
+			if before, _, ok := strings.Cut(local, "+"); ok {
+				return before, true
 			}
 		}
 		return local, true

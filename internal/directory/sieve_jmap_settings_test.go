@@ -19,6 +19,9 @@ func TestSieveAndJMAPSettingsRoundTripAndValidation(t *testing.T) {
 		{RuleMode: SieveRuleModeSieveFirst, MaxScriptBytes: 1024, MaxScripts: -1, MaxActions: 10, MaxRedirects: 2},
 		{RuleMode: SieveRuleModeSieveFirst, MaxScriptBytes: 1024, MaxScripts: 5, MaxActions: -1, MaxRedirects: 2},
 		{RuleMode: SieveRuleModeSieveFirst, MaxScriptBytes: 1024, MaxScripts: 5, MaxActions: 10, MaxRedirects: -1},
+		{RuleMode: SieveRuleModeSieveFirst, MaxScriptBytes: 1024, MaxScripts: 5, MaxActions: 10, MaxRedirects: 2, MinVacationSeconds: -1},
+		{RuleMode: SieveRuleModeSieveFirst, MaxScriptBytes: 1024, MaxScripts: 5, MaxActions: 10, MaxRedirects: 2, MaxVacationSeconds: 3600},
+		{RuleMode: SieveRuleModeSieveFirst, MaxScriptBytes: 1024, MaxScripts: 5, MaxActions: 10, MaxRedirects: 2, MinVacationSeconds: 90000, MaxVacationSeconds: 86400},
 	} {
 		if err := d.SetSieveSettings(bad); err == nil {
 			t.Errorf("SetSieveSettings accepted invalid %+v", bad)
@@ -26,11 +29,14 @@ func TestSieveAndJMAPSettingsRoundTripAndValidation(t *testing.T) {
 	}
 
 	wantSieve := SieveSettings{
-		RuleMode:       SieveRuleModeRulesFirst,
-		MaxScriptBytes: 131072,
-		MaxScripts:     15,
-		MaxActions:     24,
-		MaxRedirects:   3,
+		RuleMode:               SieveRuleModeRulesFirst,
+		MaxScriptBytes:         131072,
+		MaxScripts:             15,
+		MaxActions:             24,
+		MaxRedirects:           3,
+		MinVacationSeconds:     30,
+		MaxVacationSeconds:     604800,
+		DefaultIMAPSieveScript: "imapsieve-spam",
 	}
 	mustNoErr(t, "SetSieveSettings", d.SetSieveSettings(wantSieve))
 	gotSieve, found, err := d.GetSieveSettings()

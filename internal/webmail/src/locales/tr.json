@@ -1187,6 +1187,16 @@
     "deleteThisOccurrence": "Yalnız bu tekrar",
     "deleteWholeSeries": "Tüm seri",
     "calendars": "Takvimler",
+    "attachments": "Ekler",
+    "addAttachment": "Ek ekle",
+    "attachmentUploaded": "Ek yüklendi",
+    "attachmentUploadFailed": "Ek yüklenemedi",
+    "attachmentDeleted": "Ek kaldırıldı",
+    "attachmentDeleteFailed": "Ek kaldırılamadı",
+    "attachmentDownload": "Eki indir",
+    "attachmentRemove": "Eki kaldır",
+    "attachmentsLoadFailed": "Ekler yüklenemedi",
+    "noAttachments": "Ek yok.",
     "calendar": "Takvim",
     "addCalendar": "Takvim ekle",
     "newCalendar": "Yeni Takvim",
@@ -1467,7 +1477,9 @@
       "saveFailed": "Sieve scripti kaydedilemedi.",
       "activateFailed": "Sieve scripti etkinleştirilemedi.",
       "deactivateFailed": "Sieve scripti kapatılamadı.",
-      "deleteFailed": "Sieve scripti silinemedi."
+      "deleteFailed": "Sieve scripti silinemedi.",
+      "globalScriptsTitle": "Genel scriptler (:global)",
+      "globalScriptsHint": "include yönergesi eklemek için bir genel scripte tıklayın."
     }
   },
   "contacts": {

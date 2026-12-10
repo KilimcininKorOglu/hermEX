@@ -1,12 +1,14 @@
 package dav
 
 import (
+	"encoding/xml"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
+	"hermex/internal/serve"
 )
 
 // handlePropfind answers a PROPFIND. It walks the discovery chain a CardDAV
@@ -22,6 +24,7 @@ func (s *Server) handlePropfind(w http.ResponseWriter, r *http.Request, user, ma
 		pathUser = user
 	}
 	depth := r.Header.Get("Depth")
+	wantProps := s.parsePropfindProps(r)
 
 	responses, missing, err := s.propfindResponses(r, kind, mailbox, user, pathUser, coll, depth)
 	if err != nil {
@@ -32,6 +35,7 @@ func (s *Server) handlePropfind(w http.ResponseWriter, r *http.Request, user, ma
 		http.Error(w, missing, http.StatusNotFound)
 		return
 	}
+	applyRequestedACLProps(responses, wantProps)
 	if !strings.EqualFold(pathUser, user) {
 		if responses, err = s.restrictShared(mailbox, user, responses); err != nil {
 			s.davError(w, err, http.StatusInternalServerError)
@@ -40,6 +44,43 @@ func (s *Server) handlePropfind(w http.ResponseWriter, r *http.Request, user, ma
 	}
 
 	s.writeMultistatus(w, &multistatus{Responses: responses})
+}
+
+func (s *Server) parsePropfindProps(r *http.Request) map[string]bool {
+	if r.Body == nil || r.ContentLength == 0 {
+		return nil
+	}
+	body, err := serve.ReadBody(r.Body, s.vcardLimit())
+	if err != nil || len(body) == 0 {
+		return nil
+	}
+	var pf struct {
+		Prop *struct {
+			Nodes []rawProp `xml:",any"`
+		} `xml:"DAV: prop"`
+	}
+	if err := xml.Unmarshal(body, &pf); err != nil || pf.Prop == nil {
+		return nil
+	}
+	want := make(map[string]bool, len(pf.Prop.Nodes))
+	for _, n := range pf.Prop.Nodes {
+		want[n.XMLName.Local] = true
+	}
+	return want
+}
+
+func applyRequestedACLProps(rs []msResponse, want map[string]bool) {
+	if !want["supported-privilege-set"] {
+		return
+	}
+	tree := supportedPrivilegeTree()
+	for i := range rs {
+		for j := range rs[i].Propstat {
+			if rs[i].Propstat[j].Prop.ACLRestrictions != nil {
+				rs[i].Propstat[j].Prop.SupportedPrivilegeSet = tree
+			}
+		}
+	}
 }
 
 // restrictShared applies the caller's folder rights to a PROPFIND answer about
@@ -63,33 +104,39 @@ func (s *Server) propfindResponses(r *http.Request, kind resourceKind, mailbox, 
 	case kindPrincipal:
 		return []msResponse{principalResponse(pathUser)}, "", nil
 	case kindHomeSet:
-		// At the home set, Depth 1 lists the address books it contains (the
-		// well-known Contacts plus any user-created ones), not their members.
 		return s.homeSetChildren(homeSetResponse(pathUser), depth, func() ([]msResponse, error) {
 			return s.allAddressbookCollections(mailbox, pathUser)
 		})
 	case kindAddressbook:
 		rs, err := s.addressbookResponses(mailbox, caller, pathUser, coll, depth)
 		return foundOrMissing(rs, err, "no such address book")
-	case kindCalHomeSet:
-		// At the home set, Depth 1 lists the calendars it contains (the well-known
-		// Calendar plus any user-created ones), not their members.
-		return s.homeSetChildren(calHomeSetResponse(pathUser), depth, func() ([]msResponse, error) {
-			return s.allCalendarCollections(mailbox, pathUser)
-		})
-	case kindCalendar:
-		rs, err := s.calendarResponses(mailbox, caller, pathUser, coll, depth)
-		return foundOrMissing(rs, err, "no such calendar")
+	case kindCalHomeSet, kindCalendar:
+		return s.calendarPropfindResponses(kind, mailbox, caller, pathUser, coll, depth)
 	case kindScheduleInbox:
 		rs, err := s.scheduleInboxResponses(mailbox, pathUser, depth)
-		if err != nil {
-			return nil, "", err
-		}
-		return rs, "", nil
+		return rs, "", err
 	case kindScheduleOutbox:
 		return []msResponse{scheduleOutboxResponse(pathUser)}, "", nil
 	}
 	return nil, "not found", nil
+}
+
+func (s *Server) calendarPropfindResponses(kind resourceKind, mailbox, caller, pathUser, coll, depth string) ([]msResponse, string, error) {
+	var rs []msResponse
+	var msg string
+	var err error
+	if kind == kindCalHomeSet {
+		rs, msg, err = s.homeSetChildren(s.calHomeSetPropsResponse(mailbox, pathUser), depth, func() ([]msResponse, error) {
+			return s.allCalendarCollections(mailbox, pathUser)
+		})
+	} else {
+		rs, err = s.calendarResponses(mailbox, caller, pathUser, coll, depth)
+		rs, msg, err = foundOrMissing(rs, err, "no such calendar")
+	}
+	if err == nil {
+		s.applyCalAttachLimits(rs)
+	}
+	return rs, msg, err
 }
 
 // homeSetChildren answers a home-set PROPFIND: the home set itself, plus the
@@ -182,15 +229,20 @@ func cardCollectionResponse(st *objectstore.Store, user, coll, displayName strin
 		return msResponse{}, err
 	}
 	prop := msProp{
-		ResourceType:       collectionResourceType(),
-		DisplayName:        displayName,
-		GetCTag:            ctag(max),
-		PushKey:            addressbookPathColl(user, coll),
-		PushTransports:     pushTransportSet(),
-		SyncToken:          syncToken(max),
-		Owner:              &href{Href: principalPath(user)},
-		CurrentUserPrivSet: ownerPrivilegeSet(),
-		SupportedReportSet: addressbookReportSet(),
+		ResourceType:           collectionResourceType(),
+		DisplayName:            displayName,
+		GetCTag:                ctag(max),
+		PushKey:                addressbookPathColl(user, coll),
+		PushTransports:         pushTransportSet(),
+		SyncToken:              syncToken(max),
+		Owner:                  &href{Href: principalPath(user)},
+		CurrentUserPrivSet:     ownerPrivilegeSet(),
+		ACLRestrictions:        defaultACLRestrictions(),
+		PrincipalCollectionSet: principalCollectionHref(),
+		SupportedReportSet:     addressbookReportSet(),
+	}
+	if acl, err := buildCollectionACL(st, fid, user); err == nil {
+		prop.ACL = acl
 	}
 	prop.QuotaUsed, prop.QuotaAvailable = mailboxQuota(st)
 	applyDeadProps(&prop, dead)
@@ -314,6 +366,35 @@ func calHomeSetResponse(user string) msResponse {
 	}
 }
 
+func (s *Server) calHomeSetPropsResponse(mailbox, user string) msResponse {
+	resp := calHomeSetResponse(user)
+	p := &resp.Propstat[0].Prop
+	p.Owner = &href{Href: principalPath(user)}
+	p.CurrentUserPrivSet = ownerPrivilegeSet()
+	p.MaxAttachmentSize = s.attachmentByteLimit()
+	p.MaxAttachmentsPerResource = s.attachmentCountLimit()
+	p.ManagedAttachmentsServerURL = &href{Href: "/dav/attachments/" + user + "/"}
+	if st, err := objectstore.OpenExisting(mailbox); err == nil {
+		p.CalendarAvailability = effectiveCalendarAvailability(st)
+		s.closeStore(st)
+	}
+	return resp
+}
+
+func (s *Server) applyCalAttachLimits(rs []msResponse) {
+	maxBytes := s.attachmentByteLimit()
+	maxCount := s.attachmentCountLimit()
+	for i := range rs {
+		for j := range rs[i].Propstat {
+			p := &rs[i].Propstat[j].Prop
+			if p.ManagedAttachmentsServerURL != nil {
+				p.MaxAttachmentSize = maxBytes
+				p.MaxAttachmentsPerResource = maxCount
+			}
+		}
+	}
+}
+
 // calCollectionResponse builds the collection-level PROPFIND response for one
 // calendar (no members).
 // componentSetFor reports the supported-calendar-component-set for a collection: the
@@ -339,16 +420,26 @@ func calCollectionResponse(st *objectstore.Store, user, coll, displayName string
 		return msResponse{}, err
 	}
 	prop := msProp{
-		ResourceType:       calendarResourceType(),
-		DisplayName:        displayName,
-		GetCTag:            ctag(max),
-		PushKey:            calendarPathColl(user, coll),
-		PushTransports:     pushTransportSet(),
-		SyncToken:          syncToken(max),
-		SupportedCalComp:   componentSetFor(fid),
-		SupportedReportSet: calendarReportSet(),
-		Owner:              &href{Href: principalPath(user)},
-		CurrentUserPrivSet: ownerPrivilegeSet(),
+		ResourceType:           calendarResourceType(),
+		DisplayName:            displayName,
+		GetCTag:                ctag(max),
+		PushKey:                calendarPathColl(user, coll),
+		PushTransports:         pushTransportSet(),
+		SyncToken:              syncToken(max),
+		SupportedCalComp:       componentSetFor(fid),
+		SupportedReportSet:     calendarReportSet(),
+		Owner:                  &href{Href: principalPath(user)},
+		CurrentUserPrivSet:     ownerPrivilegeSet(),
+		ACLRestrictions:        defaultACLRestrictions(),
+		PrincipalCollectionSet: principalCollectionHref(),
+	}
+	if acl, err := buildCollectionACL(st, fid, user); err == nil {
+		prop.ACL = acl
+	}
+	if eventsCollection(fid) {
+		prop.MaxAttachmentSize = DefaultMaxAttachmentBytes
+		prop.MaxAttachmentsPerResource = DefaultMaxAttachmentsPerResource
+		prop.ManagedAttachmentsServerURL = &href{Href: "/dav/attachments/" + user + "/"}
 	}
 	prop.QuotaUsed, prop.QuotaAvailable = mailboxQuota(st)
 	applyDeadProps(&prop, dead)
@@ -484,14 +575,15 @@ func scheduleInboxCollectionResponse(st *objectstore.Store, user string) (msResp
 		Href: scheduleInboxPath(user),
 		Propstat: []msPropstat{{
 			Prop: msProp{
-				ResourceType:       scheduleInboxResourceType(),
-				DisplayName:        "Inbox",
-				GetCTag:            ctag(max),
-				SyncToken:          syncToken(max),
-				SupportedCalComp:   eventComponentSet(),
-				SupportedReportSet: calendarReportSet(),
-				Owner:              &href{Href: principalPath(user)},
-				CurrentUserPrivSet: ownerPrivilegeSet(),
+				ResourceType:         scheduleInboxResourceType(),
+				DisplayName:          "Inbox",
+				GetCTag:              ctag(max),
+				SyncToken:            syncToken(max),
+				SupportedCalComp:     eventComponentSet(),
+				SupportedReportSet:   calendarReportSet(),
+				CalendarAvailability: effectiveCalendarAvailability(st),
+				Owner:                &href{Href: principalPath(user)},
+				CurrentUserPrivSet:   ownerPrivilegeSet(),
 			},
 			Status: statusOK,
 		}},

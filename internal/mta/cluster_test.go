@@ -235,8 +235,7 @@ func TestMTAClusterDefersWithTempErrorWhenTargetPodDown(t *testing.T) {
 	mustNoErr(t, "MAIL FROM", sess.Mail("ext@example.net", smtp.MailParams{}))
 	mustNoErr(t, "RCPT bob", sess.Rcpt("bob@hermex.test", smtp.RcptParams{}))
 	dataErr := sess.Data(strings.NewReader("Subject: DownPod\r\n\r\nbody\r\n"))
-	var tmp *smtp.TempError
-	if !errors.As(dataErr, &tmp) {
+	if _, ok := errors.AsType[*smtp.TempError](dataErr); !ok {
 		t.Fatalf("down pod DATA error = %v, want *smtp.TempError", dataErr)
 	}
 }

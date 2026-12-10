@@ -32,6 +32,7 @@ export function SieveScriptsPanel() {
   const [loading, setLoading] = useState(true)
   const [loadFailed, setLoadFailed] = useState<string | null>(null)
   const [meta, setMeta] = useState<SieveScriptsResponse | null>(null)
+  const [globalScripts, setGlobalScripts] = useState<string[]>([])
   const [selectedName, setSelectedName] = useState("")
   const [draftName, setDraftName] = useState("main")
   const [draftScript, setDraftScript] = useState(DEFAULT_SCRIPT)
@@ -56,6 +57,9 @@ export function SieveScriptsPanel() {
     try {
       const res = await api.getSieveScripts()
       setMeta(res)
+      api.getSieveGlobalScripts()
+        .then((g) => setGlobalScripts(g.scripts ?? []))
+        .catch(() => setGlobalScripts([]))
       const pick = preferredName || res.active || res.scripts[0]?.name || ""
       if (pick) {
         const detail = await api.getSieveScript(pick)
@@ -205,11 +209,17 @@ export function SieveScriptsPanel() {
         <ScriptEditorCard
           draftName={draftName}
           draftScript={draftScript}
+          globalScripts={globalScripts}
           validationMsg={validationMsg}
           busy={busy}
           onChangeName={setDraftName}
           onChangeScript={(v) => {
             setDraftScript(v)
+            setValidationMsg(null)
+          }}
+          onInsertGlobal={(name) => {
+            const line = `include :global "${name}";`
+            setDraftScript((prev) => (prev.includes(line) ? prev : `require ["include"];\n${line}\n${prev}`))
             setValidationMsg(null)
           }}
           onValidate={() => void handleValidate()}
@@ -313,20 +323,24 @@ function ScriptListCard({
 function ScriptEditorCard({
   draftName,
   draftScript,
+  globalScripts,
   validationMsg,
   busy,
   onChangeName,
   onChangeScript,
+  onInsertGlobal,
   onValidate,
   onSave,
   onSaveActivate,
 }: {
   draftName: string
   draftScript: string
+  globalScripts: string[]
   validationMsg: { ok: boolean; text: string } | null
   busy: boolean
   onChangeName: (v: string) => void
   onChangeScript: (v: string) => void
+  onInsertGlobal: (name: string) => void
   onValidate: () => void
   onSave: () => void
   onSaveActivate: () => void
@@ -334,6 +348,27 @@ function ScriptEditorCard({
   const { t } = useI18n()
   return (
     <div className="md:col-span-2 rounded-lg border p-3 space-y-3">
+      {globalScripts.length > 0 && (
+        <div className="rounded-md border bg-muted/20 px-3 py-2 space-y-1.5" data-testid="sieve-global-scripts">
+          <div className="text-xs font-medium">{t("filters.sieve.globalScriptsTitle")}</div>
+          <p className="text-[11px] text-muted-foreground">{t("filters.sieve.globalScriptsHint")}</p>
+          <div className="flex flex-wrap gap-1.5">
+            {globalScripts.map((name) => (
+              <Button
+                key={name}
+                type="button"
+                variant="secondary"
+                size="sm"
+                className="h-6 px-2 text-xs font-mono"
+                onClick={() => onInsertGlobal(name)}
+                disabled={busy}
+              >
+                :global/{name}
+              </Button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="space-y-1.5">
         <Label htmlFor="sieve-script-name">{t("filters.sieve.scriptName")}</Label>
         <Input

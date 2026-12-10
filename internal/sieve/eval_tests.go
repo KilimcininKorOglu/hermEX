@@ -8,19 +8,28 @@ import (
 )
 
 var testEvaluators = map[string]func(*evalState, Test) (bool, error){
-	"true":              func(*evalState, Test) (bool, error) { return true, nil },
-	"false":             func(*evalState, Test) (bool, error) { return false, nil },
-	"size":              func(st *evalState, t Test) (bool, error) { return evalSize(len(st.in.Raw), t.Args), nil },
-	"exists":            func(st *evalState, t Test) (bool, error) { return st.evalExists(t.Args) },
-	"header":            func(st *evalState, t Test) (bool, error) { return st.evalHeader(t.Args) },
-	"address":           (*evalState).evalAddrOrEnv,
-	"envelope":          (*evalState).evalAddrOrEnv,
-	"string":            func(st *evalState, t Test) (bool, error) { return st.evalStringTest(t.Args) },
-	"hasflag":           func(st *evalState, t Test) (bool, error) { return st.evalHasFlag(t.Args) },
-	"date":              (*evalState).evalDateTest,
-	"currentdate":       (*evalState).evalDateTest,
-	"mailboxexists":     func(st *evalState, t Test) (bool, error) { return st.evalMailboxExists(t.Args) },
-	"specialuse_exists": func(st *evalState, t Test) (bool, error) { return st.evalSpecialUseExists(t.Args) },
+	"true":                 func(*evalState, Test) (bool, error) { return true, nil },
+	"false":                func(*evalState, Test) (bool, error) { return false, nil },
+	"size":                 func(st *evalState, t Test) (bool, error) { return evalSize(len(st.in.Raw), t.Args), nil },
+	"exists":               func(st *evalState, t Test) (bool, error) { return st.evalExists(t.Args) },
+	"header":               func(st *evalState, t Test) (bool, error) { return st.evalHeader(t.Args) },
+	"address":              (*evalState).evalAddrOrEnv,
+	"envelope":             (*evalState).evalAddrOrEnv,
+	"string":               func(st *evalState, t Test) (bool, error) { return st.evalStringTest(t.Args) },
+	"hasflag":              func(st *evalState, t Test) (bool, error) { return st.evalHasFlag(t.Args) },
+	"date":                 (*evalState).evalDateTest,
+	"currentdate":          (*evalState).evalDateTest,
+	"mailboxexists":        func(st *evalState, t Test) (bool, error) { return st.evalMailboxExists(t.Args) },
+	"specialuse_exists":    func(st *evalState, t Test) (bool, error) { return st.evalSpecialUseExists(t.Args) },
+	"body":                 func(st *evalState, t Test) (bool, error) { return st.evalBody(t.Args) },
+	"duplicate":            func(st *evalState, t Test) (bool, error) { return st.evalDuplicateTest(t.Args) },
+	"spamtest":             func(st *evalState, t Test) (bool, error) { return st.evalSpamTest(t.Args) },
+	"virustest":            func(st *evalState, t Test) (bool, error) { return st.evalVirusTest(t.Args) },
+	"environment":          func(st *evalState, t Test) (bool, error) { return st.evalEnvironmentTest(t.Args) },
+	"metadata":             func(st *evalState, t Test) (bool, error) { return st.evalMetadataTest(t.Args) },
+	"metadataexists":       func(st *evalState, t Test) (bool, error) { return st.evalMetadataExistsTest(t.Args) },
+	"servermetadata":       func(st *evalState, t Test) (bool, error) { return st.evalServerMetadataTest(t.Args) },
+	"servermetadataexists": func(st *evalState, t Test) (bool, error) { return st.evalServerMetadataExistsTest(t.Args) },
 }
 
 func (st *evalState) evalTest(t Test) (bool, error) {
@@ -83,7 +92,7 @@ func (st *evalState) evalExists(args []Arg) (bool, error) {
 
 func (st *evalState) applyMatchTag(spec *matchSpec, args []Arg, i int) (int, error) {
 	switch args[i].Text {
-	case "is", "contains", "matches":
+	case "is", "contains", "matches", "regex":
 		spec.matchType = args[i].Text
 		return 1, nil
 	case "value", "count":
@@ -124,6 +133,9 @@ func (st *evalState) evalHeader(args []Arg) (bool, error) {
 }
 
 func (st *evalState) evalAddrOrEnv(t Test) (bool, error) {
+	if t.Name == "envelope" && st.in.IMAPSieve {
+		return false, fmt.Errorf("envelope test is not allowed in imapsieve")
+	}
 	spec := matchSpec{comparator: "i;ascii-casemap", matchType: "is"}
 	idx, fromLast, addrPart := 0, false, "all"
 	i := 0
@@ -237,7 +249,11 @@ func (st *evalState) evalHasFlag(args []Arg) (bool, error) {
 		}
 		flagLists = make([]string, 0, len(varNames))
 		for _, vn := range varNames {
-			flagLists = append(flagLists, st.vars[strings.ToLower(vn)])
+			v, verr := st.readNamedVar(vn)
+			if verr != nil {
+				return false, verr
+			}
+			flagLists = append(flagLists, v)
 		}
 		keyArg = args[i+1]
 	}
@@ -273,7 +289,7 @@ func (st *evalState) matchOneFlagList(spec matchSpec, flags, keys []string) (boo
 				return false, err
 			}
 			if ok {
-				if spec.matchType == "matches" && st.requires["variables"] {
+				if (spec.matchType == "matches" || spec.matchType == "regex") && st.requires["variables"] {
 					st.matchVars = caps
 				}
 				return true, nil
@@ -446,7 +462,7 @@ func (st *evalState) matchValues(spec matchSpec, vals, keys []string) (bool, err
 				return false, err
 			}
 			if ok {
-				if spec.matchType == "matches" && st.requires["variables"] {
+				if (spec.matchType == "matches" || spec.matchType == "regex") && st.requires["variables"] {
 					st.matchVars = caps
 				}
 				return true, nil

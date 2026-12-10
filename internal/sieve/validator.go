@@ -54,6 +54,9 @@ var actionValidators = map[string]func(*Script, Command) error{
 	"vacation":     (*Script).validateVacation,
 	"addheader":    (*Script).validateAddHeader,
 	"deleteheader": (*Script).validateDeleteHeader,
+	"include":      (*Script).validateInclude,
+	"return":       (*Script).validateReturn,
+	"global":       (*Script).validateGlobal,
 }
 
 func (sc *Script) validateActionCommand(cmd Command) error {
@@ -196,15 +199,20 @@ func (sc *Script) validateSet(cmd Command) error {
 	if err := sc.requireCap(cmd.Line, "variables"); err != nil {
 		return err
 	}
-	i, _, err := parseSetModsFromArgs(cmd)
+	i, m, err := parseSetModsFromArgs(cmd)
 	if err != nil {
 		return err
+	}
+	if m.quoteRegex {
+		if err := sc.requireCap(cmd.Line, "regex"); err != nil {
+			return err
+		}
 	}
 	if i+2 != len(cmd.Args) || cmd.Args[i].Kind != ArgString || cmd.Args[i+1].Kind != ArgString {
 		return &CompileError{Line: cmd.Line, Message: "set requires <name> and <value> strings"}
 	}
 	nameArg := cmd.Args[i]
-	if !nameArg.IsConst || !isValidIdent(nameArg.Text) {
+	if !nameArg.IsConst || !isValidSetTarget(nameArg.Text, sc.Requires["include"]) {
 		return &CompileError{Line: cmd.Line, Message: fmt.Sprintf("invalid set variable name %q", nameArg.Text)}
 	}
 	return nil
@@ -224,28 +232,44 @@ func parseSetModsFromArgs(cmd Command) (int, setModifiers, error) {
 
 func applyModTag(m *setModifiers, tag string, line int) error {
 	switch tag {
-	case "lower", "upper":
-		if m.caseAll != "" {
-			return &CompileError{Line: line, Message: "conflicting :lower/:upper modifiers"}
-		}
-		m.caseAll = tag
-	case "lowerfirst", "upperfirst":
-		if m.caseFirst != "" {
-			return &CompileError{Line: line, Message: "conflicting :lowerfirst/:upperfirst modifiers"}
-		}
-		m.caseFirst = tag
-	case "quotewildcard":
-		if m.quote {
-			return &CompileError{Line: line, Message: "duplicate :quotewildcard modifier"}
-		}
-		m.quote = true
+	case "lower", "upper", "lowerfirst", "upperfirst":
+		return applyCaseModTag(m, tag, line)
+	case "quotewildcard", "quoteregex":
+		return applyQuoteModTag(m, tag, line)
 	case "length":
 		if m.length {
 			return &CompileError{Line: line, Message: "duplicate :length modifier"}
 		}
 		m.length = true
+		return nil
 	default:
 		return &CompileError{Line: line, Message: fmt.Sprintf("set: unknown modifier :%s", tag)}
+	}
+}
+
+func applyCaseModTag(m *setModifiers, tag string, line int) error {
+	if tag == "lower" || tag == "upper" {
+		if m.caseAll != "" {
+			return &CompileError{Line: line, Message: "conflicting :lower/:upper modifiers"}
+		}
+		m.caseAll = tag
+		return nil
+	}
+	if m.caseFirst != "" {
+		return &CompileError{Line: line, Message: "conflicting :lowerfirst/:upperfirst modifiers"}
+	}
+	m.caseFirst = tag
+	return nil
+}
+
+func applyQuoteModTag(m *setModifiers, tag string, line int) error {
+	if m.quote || m.quoteRegex {
+		return &CompileError{Line: line, Message: "conflicting or duplicate :quotewildcard/:quoteregex modifier"}
+	}
+	if tag == "quotewildcard" {
+		m.quote = true
+	} else {
+		m.quoteRegex = true
 	}
 	return nil
 }
@@ -261,7 +285,7 @@ func (sc *Script) validateFlagAction(cmd Command) error {
 		if err := sc.requireCap(cmd.Line, "variables"); err != nil {
 			return &CompileError{Line: cmd.Line, Message: "explicit flag variable requires variables extension"}
 		}
-		if !cmd.Args[0].IsConst || !isValidIdent(cmd.Args[0].Text) {
+		if !cmd.Args[0].IsConst || !isValidSetTarget(cmd.Args[0].Text, sc.Requires["include"]) {
 			return &CompileError{Line: cmd.Line, Message: "invalid flag variable name"}
 		}
 		return nil
@@ -273,7 +297,7 @@ func (sc *Script) validateVacation(cmd Command) error {
 	if err := sc.requireCap(cmd.Line, "vacation"); err != nil {
 		return err
 	}
-	i, err := scanVacationArgs(cmd)
+	i, err := sc.scanVacationArgs(cmd)
 	if err != nil {
 		return err
 	}
@@ -283,7 +307,7 @@ func (sc *Script) validateVacation(cmd Command) error {
 	return nil
 }
 
-func scanVacationArgs(cmd Command) (int, error) {
+func (sc *Script) scanVacationArgs(cmd Command) (int, error) {
 	seen := map[string]bool{}
 	i := 0
 	for i < len(cmd.Args) && cmd.Args[i].Kind == ArgTag {
@@ -291,8 +315,11 @@ func scanVacationArgs(cmd Command) (int, error) {
 		if seen[tag] {
 			return 0, &CompileError{Line: cmd.Line, Message: fmt.Sprintf("vacation: duplicate :%s tag", tag)}
 		}
+		if (tag == "days" && seen["seconds"]) || (tag == "seconds" && seen["days"]) {
+			return 0, &CompileError{Line: cmd.Line, Message: "vacation: :days and :seconds are mutually exclusive"}
+		}
 		seen[tag] = true
-		step, err := checkVacationTag(cmd, i, tag)
+		step, err := sc.checkVacationTag(cmd, i, tag)
 		if err != nil {
 			return 0, err
 		}
@@ -301,17 +328,29 @@ func scanVacationArgs(cmd Command) (int, error) {
 	return i, nil
 }
 
-func checkVacationTag(cmd Command, i int, tag string) (int, error) {
-	if tag == "mime" {
+func (sc *Script) checkVacationTag(cmd Command, i int, tag string) (int, error) {
+	switch tag {
+	case "mime":
 		return 1, nil
-	}
-	if tag == "days" || tag == "addresses" {
+	case "seconds":
+		return sc.checkVacationSecondsTag(cmd, i)
+	case "days", "addresses":
 		return checkVacationSpecialTag(cmd, i, tag)
-	}
-	if tag == "subject" || tag == "handle" || tag == "from" {
+	case "subject", "handle", "from":
 		return checkVacationStringTag(cmd, i, tag)
+	default:
+		return 0, &CompileError{Line: cmd.Line, Message: fmt.Sprintf("vacation: unknown tag :%s", tag)}
 	}
-	return 0, &CompileError{Line: cmd.Line, Message: fmt.Sprintf("vacation: unknown tag :%s", tag)}
+}
+
+func (sc *Script) checkVacationSecondsTag(cmd Command, i int) (int, error) {
+	if err := sc.requireCap(cmd.Line, "vacation-seconds"); err != nil {
+		return 0, err
+	}
+	if i+1 >= len(cmd.Args) || cmd.Args[i+1].Kind != ArgNumber || cmd.Args[i+1].Num < 0 || cmd.Args[i+1].Num > MaxAllowedVacationSeconds {
+		return 0, &CompileError{Line: cmd.Line, Message: "vacation :seconds requires number in [0, 2^31-1]"}
+	}
+	return 2, nil
 }
 
 func checkVacationSpecialTag(cmd Command, i int, tag string) (int, error) {
@@ -365,14 +404,25 @@ func (sc *Script) validateDeleteHeader(cmd Command) error {
 	if err != nil {
 		return err
 	}
-	rem := len(cmd.Args) - i
-	if (rem != 1 && rem != 2) || cmd.Args[i].Kind != ArgString || (rem == 2 && !isStrOrList(cmd.Args[i+1])) {
-		return &CompileError{Line: cmd.Line, Message: "deleteheader expects <field-name> [<value-patterns>]"}
+	rem, err := checkDeleteHeaderTailArgs(cmd, i)
+	if err != nil {
+		return err
 	}
-	if cmd.Args[i].IsConst && !validHeaderFieldName(cmd.Args[i].Text) {
-		return &CompileError{Line: cmd.Line, Message: "deleteheader: invalid header field name"}
+	if rem == 2 {
+		return validateCompileTimeRegexArgs(cmd.Line, cmd.Args, cmd.Args[i+1])
 	}
 	return nil
+}
+
+func checkDeleteHeaderTailArgs(cmd Command, i int) (int, error) {
+	rem := len(cmd.Args) - i
+	if (rem != 1 && rem != 2) || cmd.Args[i].Kind != ArgString || (rem == 2 && !isStrOrList(cmd.Args[i+1])) {
+		return 0, &CompileError{Line: cmd.Line, Message: "deleteheader expects <field-name> [<value-patterns>]"}
+	}
+	if cmd.Args[i].IsConst && !validHeaderFieldName(cmd.Args[i].Text) {
+		return 0, &CompileError{Line: cmd.Line, Message: "deleteheader: invalid header field name"}
+	}
+	return rem, nil
 }
 
 func (sc *Script) scanDeleteHeaderTags(cmd Command) (int, error) {
@@ -414,6 +464,9 @@ func checkDeleteIndexTag(cmd Command, i int, hasIndex *bool) (int, error) {
 func (sc *Script) checkMatchOrCompTag(args []Arg, i int, tag string, line int) (int, error) {
 	if tag == "is" || tag == "contains" || tag == "matches" {
 		return 1, nil
+	}
+	if tag == "regex" {
+		return 1, sc.requireCap(line, "regex")
 	}
 	if tag == "value" || tag == "count" {
 		return sc.checkRelationalTag(args, i, line)

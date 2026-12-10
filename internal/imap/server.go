@@ -25,6 +25,7 @@ import (
 	"hermex/internal/observability"
 	"hermex/internal/podbridge"
 	"hermex/internal/publicfolder"
+	"hermex/internal/relay"
 	"hermex/internal/sasl"
 )
 
@@ -32,7 +33,7 @@ import (
 // the lexer accepts non-synchronizing literals; AUTH=PLAIN because the server
 // implements the SASL PLAIN mechanism; IDLE (RFC 2177) because the server pushes
 // real-time mailbox updates while a client idles.
-const capabilities = "IMAP4rev1 IMAP4rev2 LITERAL+ SASL-IR NAMESPACE AUTH=PLAIN AUTH=LOGIN IDLE CHILDREN ID UNSELECT UIDPLUS MOVE SPECIAL-USE QUOTA ESEARCH SEARCHRES MULTIAPPEND SORT THREAD=ORDEREDSUBJECT THREAD=REFERENCES BINARY ENABLE CONDSTORE QRESYNC ACL RIGHTS=texk UTF8=ACCEPT OBJECTID SAVEDATE PREVIEW STATUS=SIZE LIST-EXTENDED LIST-STATUS PARTIAL"
+const capabilities = "IMAP4rev1 IMAP4rev2 LITERAL+ SASL-IR NAMESPACE AUTH=PLAIN AUTH=LOGIN IDLE CHILDREN ID UNSELECT UIDPLUS MOVE SPECIAL-USE QUOTA ESEARCH SEARCHRES MULTIAPPEND SORT THREAD=ORDEREDSUBJECT THREAD=REFERENCES BINARY ENABLE CONDSTORE QRESYNC ACL RIGHTS=texk UTF8=ACCEPT OBJECTID SAVEDATE PREVIEW STATUS=SIZE LIST-EXTENDED LIST-STATUS PARTIAL METADATA"
 
 // idlePollCadence is the fallback poll interval during IDLE when the push relay is
 // absent or a wake is missed, the degradation floor that keeps IDLE emitting
@@ -64,6 +65,8 @@ type Server struct {
 	Cluster        *cluster.Router   // optional cluster router for transparent inter-pod TCP proxying
 	Bridge         *podbridge.Client // optional cross-pod RPC client for remote public folders
 	InternalSecret []byte            // HMAC secret authenticating X-HERMEX-PROXY upstream handshakes
+	Spool          *relay.Spool      // optional outbound relay spool for IMAPSieve redirect (RFC 6785)
+	SieveDir       any               // optional global Sieve settings/scripts and server metadata directory
 
 	// maxLiteral is the cap on a single IMAP literal in bytes (0 = the built-in
 	// DefaultMaxLiteralSize), held atomically so the IMAP daemon's poll can apply an
@@ -313,6 +316,8 @@ type conn struct {
 	qresync              bool          // QRESYNC enabled: EXPUNGE is reported as VANISHED
 	utf8Accept           bool          // RFC 6855 UTF8=ACCEPT (or rev2) enabled
 	imap4rev2            bool          // RFC 9051 IMAP4rev2 enabled
+	metadataEnabled      bool          // RFC 5464 ENABLE METADATA unsolicited updates
+	inIMAPSieve          bool          // re-entrancy guard preventing RFC 6785 loops
 	savedSearch          []uint32      // RFC 5182 SEARCHRES saved sequence numbers or UIDs
 	savedSearchValid     bool
 	sharedStores         map[string]*objectstore.Store
@@ -346,8 +351,16 @@ func (c *conn) caps() string {
 	if !c.compressed {
 		caps += " COMPRESS=DEFLATE"
 	}
-	caps += fmt.Sprintf(" APPENDLIMIT=%d", c.srv.EffectiveLiteralLimit())
+	caps += fmt.Sprintf(" APPENDLIMIT=%d IMAPSIEVE=sieve://%s", c.srv.EffectiveLiteralLimit(), c.srv.sieveAuthority())
 	return caps
+}
+
+func (s *Server) sieveAuthority() string {
+	host := strings.TrimSpace(s.Hostname)
+	if host == "" {
+		host = "localhost"
+	}
+	return host + ":4190"
 }
 
 // cmdID handles ID (RFC 2971): the server identifies itself. Any client parameter
@@ -480,6 +493,8 @@ var imapCommands = map[string]func(c *conn, tag string, args []token){
 	"GETQUOTA":     (*conn).cmdGetQuota,
 	"GETQUOTAROOT": (*conn).cmdGetQuotaRoot,
 	"SETQUOTA":     func(c *conn, tag string, _ []token) { c.cmdSetQuota(tag) },
+	"GETMETADATA":  (*conn).cmdGetMetadata,
+	"SETMETADATA":  (*conn).cmdSetMetadata,
 	"CREATE":       (*conn).cmdCreate,
 	"DELETE":       (*conn).cmdDelete,
 	"RENAME":       (*conn).cmdRename,

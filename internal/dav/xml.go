@@ -59,11 +59,20 @@ type msProp struct {
 	CalendarUserAddressSet *hrefSet `xml:"urn:ietf:params:xml:ns:caldav calendar-user-address-set,omitempty"`
 	ScheduleInboxURL       *href    `xml:"urn:ietf:params:xml:ns:caldav schedule-inbox-URL,omitempty"`
 	ScheduleOutboxURL      *href    `xml:"urn:ietf:params:xml:ns:caldav schedule-outbox-URL,omitempty"`
+	// CalDAV availability (RFC 7953) and managed attachments (RFC 8607).
+	CalendarAvailability        string `xml:"urn:ietf:params:xml:ns:caldav calendar-availability,omitempty"`
+	MaxAttachmentSize           int64  `xml:"urn:ietf:params:xml:ns:caldav max-attachment-size,omitempty"`
+	MaxAttachmentsPerResource   int64  `xml:"urn:ietf:params:xml:ns:caldav max-attachments-per-resource,omitempty"`
+	ManagedAttachmentsServerURL *href  `xml:"urn:ietf:params:xml:ns:caldav managed-attachments-server-URL,omitempty"`
 	// WebDAV ACL (RFC 3744): the owner principal and the privileges the current user
 	// holds on the resource, the property a client reads to decide read-only vs
 	// read-write.
-	Owner              *href         `xml:"DAV: owner,omitempty"`
-	CurrentUserPrivSet *privilegeSet `xml:"DAV: current-user-privilege-set,omitempty"`
+	Owner                  *href                  `xml:"DAV: owner,omitempty"`
+	CurrentUserPrivSet     *privilegeSet          `xml:"DAV: current-user-privilege-set,omitempty"`
+	ACL                    *davACL                `xml:"DAV: acl,omitempty"`
+	SupportedPrivilegeSet  *supportedPrivilegeSet `xml:"DAV: supported-privilege-set,omitempty"`
+	ACLRestrictions        *davACLRestrictions    `xml:"DAV: acl-restrictions,omitempty"`
+	PrincipalCollectionSet *href                  `xml:"DAV: principal-collection-set,omitempty"`
 	// WebDAV quota (RFC 4331): the mailbox's used bytes and, when a storage limit is
 	// set, the bytes still available. Both are omitted when unknown; available is also
 	// omitted for an unlimited mailbox.
@@ -131,15 +140,18 @@ type privilegeSet struct {
 
 // privilege wraps a single granted privilege element inside a <D:privilege>.
 type privilege struct {
-	Read                        *struct{} `xml:"DAV: read,omitempty"`
-	Write                       *struct{} `xml:"DAV: write,omitempty"`
-	WriteProperties             *struct{} `xml:"DAV: write-properties,omitempty"`
-	WriteContent                *struct{} `xml:"DAV: write-content,omitempty"`
-	Bind                        *struct{} `xml:"DAV: bind,omitempty"`
-	Unbind                      *struct{} `xml:"DAV: unbind,omitempty"`
-	ReadACL                     *struct{} `xml:"DAV: read-acl,omitempty"`
-	ReadCurrentUserPrivilegeSet *struct{} `xml:"DAV: read-current-user-privilege-set,omitempty"`
-	ReadFreeBusy                *struct{} `xml:"urn:ietf:params:xml:ns:caldav read-free-busy,omitempty"`
+	All                         *struct{}  `xml:"DAV: all,omitempty"`
+	Read                        *struct{}  `xml:"DAV: read,omitempty"`
+	Write                       *struct{}  `xml:"DAV: write,omitempty"`
+	WriteProperties             *struct{}  `xml:"DAV: write-properties,omitempty"`
+	WriteContent                *struct{}  `xml:"DAV: write-content,omitempty"`
+	Bind                        *struct{}  `xml:"DAV: bind,omitempty"`
+	Unbind                      *struct{}  `xml:"DAV: unbind,omitempty"`
+	ReadACL                     *struct{}  `xml:"DAV: read-acl,omitempty"`
+	WriteACL                    *struct{}  `xml:"DAV: write-acl,omitempty"`
+	ReadCurrentUserPrivilegeSet *struct{}  `xml:"DAV: read-current-user-privilege-set,omitempty"`
+	ReadFreeBusy                *struct{}  `xml:"urn:ietf:params:xml:ns:caldav read-free-busy,omitempty"`
+	Unknown                     []xml.Name `xml:",any,omitempty"`
 }
 
 // ownerPrivilegeSet is the full privilege set the mailbox owner holds on their own
@@ -148,8 +160,10 @@ type privilege struct {
 // from RFC 4791 §6.1 is aggregated under DAV:read).
 func ownerPrivilegeSet() *privilegeSet {
 	return &privilegeSet{Privileges: []privilege{
+		{All: empty},
 		{Read: empty},
 		{ReadACL: empty},
+		{WriteACL: empty},
 		{ReadCurrentUserPrivilegeSet: empty},
 		{ReadFreeBusy: empty},
 		{Write: empty},
@@ -158,6 +172,63 @@ func ownerPrivilegeSet() *privilegeSet {
 		{Bind: empty},
 		{Unbind: empty},
 	}}
+}
+
+// davACL represents DAV:acl containing one or more DAV:ace elements (RFC 3744 §5.5).
+type davACL struct {
+	XMLName xml.Name `xml:"DAV: acl"`
+	ACEs    []davACE `xml:"DAV: ace"`
+}
+
+// davACE represents a single RFC 3744 access control entry.
+type davACE struct {
+	Principal *davPrincipal `xml:"DAV: principal"`
+	Invert    *davInvert    `xml:"DAV: invert,omitempty"`
+	Grant     *davGrantDeny `xml:"DAV: grant,omitempty"`
+	Deny      *davGrantDeny `xml:"DAV: deny,omitempty"`
+	Protected *struct{}     `xml:"DAV: protected,omitempty"`
+}
+
+type davPrincipal struct {
+	Href            string    `xml:"DAV: href,omitempty"`
+	All             *struct{} `xml:"DAV: all,omitempty"`
+	Authenticated   *struct{} `xml:"DAV: authenticated,omitempty"`
+	Unauthenticated *struct{} `xml:"DAV: unauthenticated,omitempty"`
+	Self            *struct{} `xml:"DAV: self,omitempty"`
+	Property        *rawXML   `xml:"DAV: property,omitempty"`
+}
+
+type davInvert struct {
+	Principal *davPrincipal `xml:"DAV: principal"`
+}
+
+type davGrantDeny struct {
+	Privileges []privilege `xml:"DAV: privilege"`
+}
+
+type rawXML struct {
+	Inner string `xml:",innerxml"`
+}
+
+// supportedPrivilegeSet advertises DAV:supported-privilege-set (RFC 3744 §5.3).
+type supportedPrivilegeSet struct {
+	Privileges []supportedPrivilege `xml:"DAV: supported-privilege"`
+}
+
+type supportedPrivilege struct {
+	Privilege   privilege            `xml:"DAV: privilege"`
+	Description privilegeDesc        `xml:"DAV: description"`
+	Sub         []supportedPrivilege `xml:"DAV: supported-privilege,omitempty"`
+}
+
+type privilegeDesc struct {
+	Lang string `xml:"http://www.w3.org/XML/1998/namespace lang,attr"`
+	Text string `xml:",chardata"`
+}
+
+type davACLRestrictions struct {
+	GrantOnly *struct{} `xml:"DAV: grant-only"`
+	NoInvert  *struct{} `xml:"DAV: no-invert"`
 }
 
 const (
@@ -257,6 +328,8 @@ type reportName struct {
 	ExpandProperty         *struct{} `xml:"DAV: expand-property,omitempty"`
 	PrincipalPropSearch    *struct{} `xml:"DAV: principal-property-search,omitempty"`
 	PrincipalSearchPropSet *struct{} `xml:"DAV: principal-search-property-set,omitempty"`
+	ACLPrincipalPropSet    *struct{} `xml:"DAV: acl-principal-prop-set,omitempty"`
+	PrincipalMatch         *struct{} `xml:"DAV: principal-match,omitempty"`
 }
 
 // calendarReportSet lists the REPORTs a calendar collection supports.
@@ -267,6 +340,8 @@ func calendarReportSet() *supportedReportSet {
 		{Report: reportName{FreeBusyQuery: &struct{}{}}},
 		{Report: reportName{SyncCollection: &struct{}{}}},
 		{Report: reportName{ExpandProperty: &struct{}{}}},
+		{Report: reportName{ACLPrincipalPropSet: &struct{}{}}},
+		{Report: reportName{PrincipalMatch: &struct{}{}}},
 	}}
 }
 
@@ -277,6 +352,8 @@ func addressbookReportSet() *supportedReportSet {
 		{Report: reportName{AddressbookMultiget: &struct{}{}}},
 		{Report: reportName{SyncCollection: &struct{}{}}},
 		{Report: reportName{ExpandProperty: &struct{}{}}},
+		{Report: reportName{ACLPrincipalPropSet: &struct{}{}}},
+		{Report: reportName{PrincipalMatch: &struct{}{}}},
 	}}
 }
 
@@ -286,6 +363,7 @@ func principalReportSet() *supportedReportSet {
 		{Report: reportName{PrincipalPropSearch: &struct{}{}}},
 		{Report: reportName{PrincipalSearchPropSet: &struct{}{}}},
 		{Report: reportName{ExpandProperty: &struct{}{}}},
+		{Report: reportName{PrincipalMatch: &struct{}{}}},
 	}}
 }
 

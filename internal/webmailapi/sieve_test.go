@@ -14,10 +14,11 @@ import (
 
 type sieveTestDir struct {
 	directory.StaticAccounts
-	privs      map[string]directory.ServicePrivileges
-	sieveCfg   directory.SieveSettings
-	sieveFound bool
-	ruleMode   string
+	privs         map[string]directory.ServicePrivileges
+	sieveCfg      directory.SieveSettings
+	sieveFound    bool
+	ruleMode      string
+	globalScripts []string
 }
 
 func (d *sieveTestDir) Privileges(user string) (directory.ServicePrivileges, bool) {
@@ -36,6 +37,10 @@ func (d *sieveTestDir) EffectiveSieveRuleMode(_ string) (string, error) {
 	return directory.DefaultSieveRuleMode, nil
 }
 
+func (d *sieveTestDir) ListEffectiveGlobalScriptNames(_ string) ([]string, error) {
+	return d.globalScripts, nil
+}
+
 func newSieveTestEnv(t *testing.T, privs directory.ServicePrivileges, cfg directory.SieveSettings, mode string) (*Server, string) {
 	t.Helper()
 	mbox := t.TempDir()
@@ -49,6 +54,7 @@ func newSieveTestEnv(t *testing.T, privs directory.ServicePrivileges, cfg direct
 		sieveCfg:       cfg,
 		sieveFound:     cfg.MaxScripts > 0 || cfg.MaxScriptBytes > 0,
 		ruleMode:       mode,
+		globalScripts:  []string{"common", "spam-filter"},
 	}
 	secret := []byte("webmail-sieve-test-secret")
 	srv := NewServer(dir, dir, nil, "mail.hermex.test", secret, "", false)
@@ -103,15 +109,25 @@ func assertInitialSieveList(t *testing.T, srv *Server, tok string) {
 		t.Fatalf("GET /api/v1/sieve/scripts = %d, want 200", rec.Code)
 	}
 	var out struct {
-		Scripts        []any  `json:"scripts"`
-		Active         string `json:"active"`
-		RuleMode       string `json:"ruleMode"`
-		MaxScripts     int    `json:"maxScripts"`
-		MaxScriptBytes int64  `json:"maxScriptBytes"`
+		Scripts                []any  `json:"scripts"`
+		Active                 string `json:"active"`
+		RuleMode               string `json:"ruleMode"`
+		MaxScripts             int    `json:"maxScripts"`
+		MaxScriptBytes         int64  `json:"maxScriptBytes"`
+		MinVacationSeconds     int    `json:"minVacationSeconds"`
+		MaxVacationSeconds     int    `json:"maxVacationSeconds"`
+		DefaultIMAPSieveScript string `json:"defaultImapsieveScript"`
 	}
 	mustNoErr(t, "decode list", json.Unmarshal(rec.Body.Bytes(), &out))
 	if out.RuleMode != directory.SieveRuleModeSieveOnly || out.MaxScripts != 2 || out.MaxScriptBytes != 256 {
 		t.Fatalf("list metadata = %+v, want sieve_only/2/256", out)
+	}
+	if out.MinVacationSeconds <= 0 || out.MaxVacationSeconds <= 0 {
+		t.Fatalf("expected positive vacation seconds bounds, got %+v", out)
+	}
+	globRec := doSieveReq(t, srv, http.MethodGet, "/api/v1/sieve/global-scripts", tok, "")
+	if globRec.Code != http.StatusOK || !strings.Contains(globRec.Body.String(), "common") {
+		t.Fatalf("GET /api/v1/sieve/global-scripts = %d %s", globRec.Code, globRec.Body.String())
 	}
 }
 

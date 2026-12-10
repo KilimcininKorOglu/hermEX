@@ -724,11 +724,17 @@ func verifyCLISetSieveSettings(t *testing.T, env *cliTestEnv) {
 	if !ok {
 		t.Fatalf("CLI command set-sieve-settings not registered")
 	}
-	env.capture(cmd.run, "set-sieve-settings", "--rule-mode=rules_first", "--max-scripts=25")
+	env.capture(cmd.run, "set-sieve-settings", "--rule-mode=rules_first", "--max-scripts=25", "--min-vacation-seconds=30", "--max-vacation-seconds=86400", "--default-imapsieve-script=common")
 	sc, found, err := env.dir.GetSieveSettings()
-	if err != nil || !found || sc.RuleMode != directory.SieveRuleModeRulesFirst || sc.MaxScripts != 25 {
+	if err != nil || !found || sc.RuleMode != directory.SieveRuleModeRulesFirst || sc.MaxScripts != 25 || sc.MinVacationSeconds != 30 || sc.MaxVacationSeconds != 86400 || sc.DefaultIMAPSieveScript != "common" {
 		t.Fatalf("set-sieve-settings = (%+v, %t, %v)", sc, found, err)
 	}
+	env.capture(requireCLICmd(t, "set-sieve-global-script").run, "set-sieve-global-script", "--name=common", `--script=require ["fileinto"]; fileinto "Archive";`)
+	listOut := env.capture(requireCLICmd(t, "list-sieve-global-scripts").run, "list-sieve-global-scripts")
+	if !strings.Contains(listOut, "common") {
+		t.Fatalf("list-sieve-global-scripts output missing common: %s", listOut)
+	}
+	env.capture(requireCLICmd(t, "delete-sieve-global-script").run, "delete-sieve-global-script", "--name=common")
 }
 
 func verifyCLISetJMAPSettings(t *testing.T, env *cliTestEnv) {

@@ -178,6 +178,10 @@ type Directory interface {
 	SetSizeLimits(directory.SizeLimits) error
 	GetSieveSettings() (directory.SieveSettings, bool, error)
 	SetSieveSettings(directory.SieveSettings) error
+	ListSieveGlobalScripts(domainID *int64) ([]directory.SieveGlobalScript, error)
+	GetSieveGlobalScript(domainID int64, name string) (directory.SieveGlobalScript, bool, error)
+	UpsertSieveGlobalScript(domainID int64, name, script string) error
+	DeleteSieveGlobalScript(domainID int64, name string) (bool, error)
 	GetJMAPSettings() (directory.JMAPSettings, bool, error)
 	SetJMAPSettings(directory.JMAPSettings) error
 	GetHTTPRateLimitSettings() (directory.HTTPRateLimitSettings, bool, error)
@@ -1000,6 +1004,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/ui/migration/bulk-aliases", s.handleUIBulkAliases)
 	mux.Handle("GET /admin/sieve-settings", s.protect(s.requireSystem(s.handleGetSieveSettings)))
 	mux.Handle("PUT /admin/sieve-settings", s.protect(s.requireSystem(s.handleSetSieveSettings)))
+	mux.Handle("GET /admin/sieve-global-scripts", s.protect(http.HandlerFunc(s.handleListSieveGlobalScripts)))
+	mux.Handle("PUT /admin/sieve-global-scripts", s.protect(http.HandlerFunc(s.handlePutSieveGlobalScript)))
+	mux.Handle("DELETE /admin/sieve-global-scripts", s.protect(http.HandlerFunc(s.handleDeleteSieveGlobalScript)))
+	mux.HandleFunc("POST /admin/ui/limits/sieve-global", s.handleUISaveSieveGlobalScript)
+	mux.HandleFunc("POST /admin/ui/limits/sieve-global/delete", s.handleUIDeleteSieveGlobalScript)
 	mux.Handle("GET /admin/jmap-settings", s.protect(s.requireSystem(s.handleGetJMAPSettings)))
 	mux.Handle("PUT /admin/jmap-settings", s.protect(s.requireSystem(s.handleSetJMAPSettings)))
 	mux.Handle("GET /admin/irm-settings", s.protect(s.requireSystem(s.handleGetIRMSettings)))

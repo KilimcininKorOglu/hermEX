@@ -514,6 +514,48 @@ def test_modern_rfc_extensions(cfg: IMAPConfig) -> None:
         c.close()
 
 
+def test_metadata_and_imapsieve(cfg: IMAPConfig) -> None:
+    c = RawIMAP(cfg.host, cfg.port_imaps, use_tls=True, tls_server_name=cfg.sni, insecure=cfg.insecure)
+    meta_box = f"E2E_Meta_{uuid.uuid4().hex[:6]}"
+    try:
+        st_l, txt_l, _ = c.cmd(f'LOGIN "{cfg.user}" "{cfg.password}"')
+        if st_l != "OK":
+            record("METADATA_login", False, txt_l)
+            return
+        st_cap, _, un_cap = c.cmd("CAPABILITY")
+        cap_txt = " ".join(un_cap)
+        record(
+            "CAPABILITY_METADATA_IMAPSIEVE",
+            st_cap == "OK" and "METADATA" in cap_txt and "IMAPSIEVE=sieve:" in cap_txt,
+            cap_txt[:140],
+        )
+
+        st_srv, _, _ = c.cmd('GETMETADATA "" ("/shared")')
+        record("GETMETADATA_server", st_srv == "OK", f"status={st_srv}")
+
+        c.cmd(f'CREATE "{meta_box}"')
+        st_set, _, _ = c.cmd(f'SETMETADATA "{meta_box}" ("/private/comment" "e2e-meta-value")')
+        st_get, _, un_get = c.cmd(f'GETMETADATA (DEPTH infinity) "{meta_box}" ("/private")')
+        get_txt = " ".join(un_get)
+        record(
+            "METADATA_mailbox_SET_GET",
+            st_set == "OK" and st_get == "OK" and "e2e-meta-value" in get_txt,
+            get_txt[:120],
+        )
+
+        st_clr, _, _ = c.cmd(f'SETMETADATA "{meta_box}" ("/private/comment" NIL)')
+        _, _, un_after = c.cmd(f'GETMETADATA "{meta_box}" ("/private/comment")')
+        record(
+            "METADATA_mailbox_NIL_delete",
+            st_clr == "OK" and all("e2e-meta-value" not in line for line in un_after),
+            str(un_after)[:120],
+        )
+    finally:
+        c.cmd(f'DELETE "{meta_box}"')
+        c.cmd("LOGOUT")
+        c.close()
+
+
 def test_other_users_namespace(cfg: IMAPConfig) -> None:
     if not cfg.delegate_user or not cfg.delegate_password:
         return
@@ -581,6 +623,7 @@ def run_tests(args: argparse.Namespace) -> int:
     c.close()
 
     test_modern_rfc_extensions(cfg)
+    test_metadata_and_imapsieve(cfg)
     test_other_users_namespace(cfg)
 
     failed = [r for r in RESULTS if not r[1]]

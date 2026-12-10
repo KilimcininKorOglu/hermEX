@@ -20,6 +20,9 @@ const (
 	DefaultSieveMaxScripts     = 20
 	DefaultSieveMaxActions     = 32
 	DefaultSieveMaxRedirects   = 4
+	DefaultSieveMinVacationSec = 60
+	DefaultSieveMaxVacationSec = 7776000 // 90 days (RFC 6131)
+	MinAllowedMaxVacationSec   = 86400   // RFC 6131 §2 site max must be >= 1 day
 
 	DefaultJMAPMaxRequestBytes      = int64(10 << 20)
 	DefaultJMAPMaxUploadBytes       = int64(50 << 20)
@@ -37,11 +40,14 @@ const (
 // SieveSettings holds operator-configurable ManageSieve/Sieve quotas and the
 // system-wide evaluation order against Exchange inbox rules.
 type SieveSettings struct {
-	RuleMode       string
-	MaxScriptBytes int64
-	MaxScripts     int
-	MaxActions     int
-	MaxRedirects   int
+	RuleMode               string
+	MaxScriptBytes         int64
+	MaxScripts             int
+	MaxActions             int
+	MaxRedirects           int
+	MinVacationSeconds     int
+	MaxVacationSeconds     int
+	DefaultIMAPSieveScript string
 }
 
 // JMAPSettings holds operator-configurable JMAP protocol caps announced in the
@@ -97,9 +103,11 @@ func ValidDomainSieveRuleMode(mode string) bool {
 func (d *SQLDirectory) GetSieveSettings() (SieveSettings, bool, error) {
 	var s SieveSettings
 	err := d.db.QueryRow(
-		`SELECT rule_mode, max_script_bytes, max_scripts, max_actions, max_redirects
+		`SELECT rule_mode, max_script_bytes, max_scripts, max_actions, max_redirects,
+		        min_vacation_seconds, max_vacation_seconds, default_imapsieve_script
 		   FROM sieve_settings WHERE id = 1`,
-	).Scan(&s.RuleMode, &s.MaxScriptBytes, &s.MaxScripts, &s.MaxActions, &s.MaxRedirects)
+	).Scan(&s.RuleMode, &s.MaxScriptBytes, &s.MaxScripts, &s.MaxActions, &s.MaxRedirects,
+		&s.MinVacationSeconds, &s.MaxVacationSeconds, &s.DefaultIMAPSieveScript)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SieveSettings{}, false, nil
 	}
@@ -118,20 +126,36 @@ func (d *SQLDirectory) SetSieveSettings(s SieveSettings) error {
 	if !ValidSieveRuleMode(mode) {
 		return fmt.Errorf("directory: invalid sieve rule mode %q", s.RuleMode)
 	}
-	if err := checkNonNegativeInts(s.MaxScriptBytes, int64(s.MaxScripts), int64(s.MaxActions), int64(s.MaxRedirects)); err != nil {
+	if err := checkNonNegativeInts(
+		s.MaxScriptBytes, int64(s.MaxScripts), int64(s.MaxActions), int64(s.MaxRedirects),
+		int64(s.MinVacationSeconds), int64(s.MaxVacationSeconds),
+	); err != nil {
 		return err
 	}
+	if s.MaxVacationSeconds > 0 && s.MaxVacationSeconds < MinAllowedMaxVacationSec {
+		return fmt.Errorf("directory: max_vacation_seconds must be at least %d seconds", MinAllowedMaxVacationSec)
+	}
+	if s.MaxVacationSeconds > 0 && s.MinVacationSeconds > s.MaxVacationSeconds {
+		return errors.New("directory: min_vacation_seconds cannot exceed max_vacation_seconds")
+	}
+	defIMAP := strings.TrimSpace(s.DefaultIMAPSieveScript)
 	_, err := d.db.Exec(
-		`INSERT INTO sieve_settings (id, rule_mode, max_script_bytes, max_scripts, max_actions, max_redirects, updated_at)
-		 VALUES (1, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO sieve_settings
+		   (id, rule_mode, max_script_bytes, max_scripts, max_actions, max_redirects,
+		    min_vacation_seconds, max_vacation_seconds, default_imapsieve_script, updated_at)
+		 VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON DUPLICATE KEY UPDATE
 		   rule_mode = VALUES(rule_mode),
 		   max_script_bytes = VALUES(max_script_bytes),
 		   max_scripts = VALUES(max_scripts),
 		   max_actions = VALUES(max_actions),
 		   max_redirects = VALUES(max_redirects),
+		   min_vacation_seconds = VALUES(min_vacation_seconds),
+		   max_vacation_seconds = VALUES(max_vacation_seconds),
+		   default_imapsieve_script = VALUES(default_imapsieve_script),
 		   updated_at = VALUES(updated_at)`,
-		mode, s.MaxScriptBytes, s.MaxScripts, s.MaxActions, s.MaxRedirects, time.Now().UnixMilli(),
+		mode, s.MaxScriptBytes, s.MaxScripts, s.MaxActions, s.MaxRedirects,
+		s.MinVacationSeconds, s.MaxVacationSeconds, defIMAP, time.Now().UnixMilli(),
 	)
 	return err
 }

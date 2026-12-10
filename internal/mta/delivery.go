@@ -33,6 +33,7 @@ import (
 	"hermex/internal/oxcfg"
 	"hermex/internal/relay"
 	"hermex/internal/sendas"
+	"hermex/internal/sieve"
 	"hermex/internal/smtp"
 	"hermex/internal/subaddress"
 )
@@ -661,7 +662,8 @@ func (s *session) Data(r io.Reader) error {
 		return err
 	}
 	received := time.Now()
-	switch s.avVerdict(raw, received) {
+	avDec, avInfo := s.avVerdictWithStatus(raw, received)
+	switch avDec {
 	case avTempFail:
 		return &smtp.TempError{Message: "4.7.1 virus scanner temporarily unavailable, retry later"}
 	case avHandled:
@@ -685,11 +687,11 @@ func (s *session) Data(r io.Reader) error {
 		}
 		return err
 	}
-	return s.deliverAcceptedSession(raw, sc, received)
+	return s.deliverAcceptedSession(raw, sc, avInfo, received)
 }
 
-func (s *session) deliverAcceptedSession(raw []byte, sc scoring, received time.Time) error {
-	if err := s.deliverTargets(sc, received); err != nil {
+func (s *session) deliverAcceptedSession(raw []byte, sc scoring, avInfo sieve.VirusInfo, received time.Time) error {
+	if err := s.deliverTargets(sc, avInfo, received); err != nil {
 		return err
 	}
 	if err := s.queueRelay(raw, received); err != nil {
@@ -705,12 +707,7 @@ func (s *session) deliverAcceptedSession(raw []byte, sc scoring, received time.T
 	return nil
 }
 
-// avVerdict runs the antivirus gate, which precedes spam scoring and filing. A
-// hit is quarantined (not delivered) and the affected parties notified. An
-// unreachable clamd temp-fails unauthenticated inbound (the sender retries) and
-// fails open on an authenticated submission. With no scanner configured this is a
-// no-op.
-func (s *session) avVerdict(raw []byte, received time.Time) avDecision {
+func (s *session) avVerdictWithStatus(raw []byte, received time.Time) (avDecision, sieve.VirusInfo) {
 	mode := avSubmission
 	if s.authUser == "" {
 		mode = avInboundSMTP
@@ -719,7 +716,7 @@ func (s *session) avVerdict(raw []byte, received time.Time) avDecision {
 	for _, g := range s.forwards {
 		external = append(external, relayAddrs(g.rcpts)...)
 	}
-	return scanMessage(s.accounts, mode, s.from, avRecipients(s.targets, external), raw, received)
+	return scanMessageLabelledWithStatus(s.accounts, mode, s.from, avRecipients(s.targets, external), raw, received, "")
 }
 
 // scoring is one message's spam verdict plus the message-level filing it implies.
@@ -812,7 +809,7 @@ func (s *session) recordVerdict(v antispam.Verdict, ip net.IP, reasons string, r
 }
 
 // deliverTargets files the message into every local and remote recipient's mailbox.
-func (s *session) deliverTargets(sc scoring, received time.Time) error {
+func (s *session) deliverTargets(sc scoring, avInfo sieve.VirusInfo, received time.Time) error {
 	batches := map[int][]DeliverItem{}
 	for _, t := range s.targets {
 		if isMailboxMoveLocked(s.accounts, t.addr) {
@@ -820,11 +817,12 @@ func (s *session) deliverTargets(sc scoring, received time.Time) error {
 		}
 		tRaw, tFolder := s.recipientFiling(t, sc)
 		tRaw = markDeliveryHeaders(t, tRaw)
+		meta := buildSessionDeliveryMeta(s, t, sc, avInfo, tFolder)
 		if t.remote {
-			appendRemoteBatch(batches, t, tRaw, nil, tFolder)
+			appendRemoteBatchWithMeta(batches, t, tRaw, nil, tFolder, meta)
 			continue
 		}
-		if err := deliver(s.accounts, s.from, t.addr, t.path, tRaw, received, tFolder); err != nil {
+		if err := deliverWithMeta(s.accounts, s.from, t.addr, t.path, tRaw, received, tFolder, meta); err != nil {
 			observability.RecordMTADelivery("deferred", addrDomain(t.addr))
 			s.logDeliveryFailure(t, err)
 			return &smtp.TempError{Message: "4.3.0 could not deliver the message, please retry later"}
@@ -1453,47 +1451,36 @@ func recordForwardMap(forwardedFrom map[string]string, owner, dest string) {
 // the address this mailbox was reached at; both feed the out-of-office pass. The
 // filed copy carries from as its Return-Path.
 func deliver(accounts directory.Accounts, from, rcptAddr, path string, raw []byte, received time.Time, folder int64) error {
-	return fileDelivery(accounts, from, rcptAddr, path, raw, withReturnPath(raw, from), received, folder)
+	return deliverWithMeta(accounts, from, rcptAddr, path, raw, received, folder, deliveryMeta{})
+}
+
+func deliverWithMeta(accounts directory.Accounts, from, rcptAddr, path string, raw []byte, received time.Time, folder int64, meta deliveryMeta) error {
+	return fileDeliveryWithMeta(accounts, from, rcptAddr, path, raw, withReturnPath(raw, from), received, folder, meta)
 }
 
 // fileDelivery is deliver with the filed bytes given apart from the delivered ones:
 // the store keeps stored, while the rule and auto-reply passes read raw, so a
 // forward never carries a header this server wrote for its own copy.
 func fileDelivery(accounts directory.Accounts, from, rcptAddr, path string, raw, stored []byte, received time.Time, folder int64) error {
+	return fileDeliveryWithMeta(accounts, from, rcptAddr, path, raw, stored, received, folder, deliveryMeta{})
+}
+
+func fileDeliveryWithMeta(accounts directory.Accounts, from, rcptAddr, path string, raw, stored []byte, received time.Time, folder int64, meta deliveryMeta) error {
 	st, err := objectstore.Open(path)
 	if err != nil {
 		return err
 	}
-	// The message is committed before the store closes, so a close fault is
-	// recorded rather than reported as a failed delivery the sender would retry
-	// into a duplicate.
 	defer func() {
 		if cerr := closeMailbox(st); cerr != nil {
 			logStoreCloseFailure("file-delivery", path, cerr)
 		}
 	}()
-	// A meeting invitation can carry a floating time, which means the reader's own
-	// wall clock; without the owner's zone it would be stored as UTC and land at
-	// the wrong hour for anyone not at UTC.
 	st.SetDefaultZone(directory.UserZone(accounts, rcptAddr))
 
-	// Spam filed to Junk is delivered silently: no inbox rules, no meeting
-	// auto-processing, and, crucially, no out-of-office auto-reply, so the server
-	// never backscatters to a spammer. Those passes run only for normal Inbox
-	// delivery, and there as best-effort decoration: any error or panic is logged
-	// and swallowed, never returned, so a misbehaving rule or a failed auto-reply
-	// cannot fail delivery and make the sender retry (which would duplicate it).
 	if folder != int64(mapi.PrivateFIDInbox) {
-		info, err := st.AppendMessage(folder, stored, received, 0)
-		if err != nil {
-			return err
-		}
-		if info.ID == 0 {
-			return nil
-		}
-		return nil
+		return deliverNonInbox(accounts, st, from, rcptAddr, raw, stored, received, folder, meta)
 	}
-	return deliverToInbox(accounts, st, from, rcptAddr, raw, stored, received, folder)
+	return deliverToInboxWithMeta(accounts, st, from, rcptAddr, raw, stored, received, folder, meta)
 }
 
 // OnMeetingRequest, when set, applies the recipient mailbox's automatic

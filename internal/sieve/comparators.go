@@ -23,6 +23,8 @@ func comparePair(spec matchSpec, left, right string) (bool, []string, error) {
 	case "matches":
 		matched, caps := wildcardMatch(left, right, spec.comparator == "i;octet")
 		return matched, caps, nil
+	case "regex":
+		return matchRegex(left, right, spec.comparator)
 	case "value":
 		return evalRelational(spec.comparator, spec.relOp, left, right)
 	default:

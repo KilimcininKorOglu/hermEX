@@ -216,15 +216,24 @@ def count_folder_messages(imap: imaplib.IMAP4_SSL, folder: str) -> int:
     return int(m.group(1)) if m else 0
 
 
-def send_submission_probe(cfg: SieveConfig, token: str) -> None:
+def send_submission_probe(
+    cfg: SieveConfig,
+    token: str,
+    msg_id: str | None = None,
+    subject: str | None = None,
+    body_text: str = "Sieve live routing probe.",
+) -> None:
     ctx = build_ssl_context(cfg.insecure)
+    domain = cfg.user.split("@", 1)[1]
+    mid = msg_id or f"<sieve-{token}@{domain}>"
+    subj = subject or f"E2E Sieve Delivery {token}"
     msg = (
         f"From: {cfg.user}\r\nTo: {cfg.user}\r\n"
-        f"Subject: E2E Sieve Delivery {token}\r\n"
+        f"Subject: {subj}\r\n"
         f"X-E2E-Sieve: {token}\r\n"
-        f"Message-ID: <sieve-{token}@{cfg.user.split('@', 1)[1]}>\r\n"
+        f"Message-ID: {mid}\r\n"
         "Content-Type: text/plain; charset=utf-8\r\n\r\n"
-        "Sieve live routing probe.\r\n"
+        f"{body_text}\r\n"
     )
     with smtplib.SMTP(cfg.host, cfg.port_submission, timeout=15) as smtp:
         smtp.ehlo("e2e-sieve.local")
@@ -286,6 +295,55 @@ def test_live_delivery_routing(cfg: SieveConfig, ms: RawManageSieve) -> None:
         cleanup_imap_folder(imap, folder)
 
 
+def test_sieve_extensions(cfg: SieveConfig, ms: RawManageSieve) -> None:
+    caps_joined = " ".join(ms.greeting_lines).lower()
+    req_caps = ("body", "regex", "vacation-seconds", "duplicate", "include", "imapsieve", "spamtestplus", "virustest")
+    missing = [c for c in req_caps if c not in caps_joined]
+    record("ManageSieve_extension_capabilities", len(missing) == 0, f"missing={missing}" if missing else "all-present")
+
+    ext_check = (
+        'require ["fileinto", "body", "regex", "duplicate", "vacation-seconds"];\r\n'
+        'if duplicate { discard; stop; }\r\n'
+        'if header :regex "Subject" "^Alert [0-9]+$" { vacation :seconds 120 "Away"; }\r\n'
+        'if body :text :contains "hermex" { keep; }\r\n'
+    )
+    st_chk, ln_chk = ms.send_script_cmd("CHECKSCRIPT", ext_check)
+    record("ManageSieve_CHECKSCRIPT_extensions", st_chk == "OK", ln_chk[-1] if ln_chk else st_chk)
+
+    token = uuid.uuid4().hex[:10]
+    folder = f"E2E_SieveExt_{token}"
+    script_name = f"e2e_ext_{token}"
+    script_src = (
+        'require ["fileinto", "body", "regex", "duplicate"];\n'
+        "if duplicate {\n  discard;\n  stop;\n}\n"
+        f'if allof(body :text :contains "hermex-body-{token}", header :regex "Subject" "^E2E Regex {token}$") {{\n'
+        f'  fileinto "{folder}";\n'
+        "  stop;\n"
+        "}\n"
+    )
+    imap: imaplib.IMAP4_SSL | None = None
+    try:
+        imap = open_imaps(cfg)
+        imap.create(f'"{folder}"')
+        st_put, _ = ms.send_script_cmd(f"PUTSCRIPT {quote_ms(script_name)}", script_src)
+        st_act, _ = ms.send_cmd(f"SETACTIVE {quote_ms(script_name)}")
+        record("Sieve_activate_ext_script", st_put == "OK" and st_act == "OK", f"put={st_put} act={st_act}")
+
+        dup_mid = f"<sieve-dup-{token}@{cfg.user.split('@', 1)[1]}>"
+        subj = f"E2E Regex {token}"
+        body = f"Probe text hermex-body-{token} end."
+        send_submission_probe(cfg, token, msg_id=dup_mid, subject=subj, body_text=body)
+        arrived = poll_folder_arrival(imap, folder)
+        send_submission_probe(cfg, token, msg_id=dup_mid, subject=subj, body_text=body)
+        time.sleep(2.0)
+        count = count_folder_messages(imap, folder)
+        record("Sieve_live_body_regex_duplicate", arrived and count == 1, f"arrived={arrived} count={count}")
+    finally:
+        ms.send_cmd('SETACTIVE ""')
+        ms.send_cmd(f"DELETESCRIPT {quote_ms(script_name)}")
+        cleanup_imap_folder(imap, folder)
+
+
 def restore_active_script(ms: RawManageSieve, prev_active: str) -> None:
     if prev_active:
         st_r, _ = ms.send_cmd(f"SETACTIVE {quote_ms(prev_active)}")
@@ -313,6 +371,7 @@ def run_tests(args: argparse.Namespace) -> int:
         prev_active = next((k for k, active in listed.items() if active), "")
         test_script_crud(ms)
         test_live_delivery_routing(cfg, ms)
+        test_sieve_extensions(cfg, ms)
     finally:
         restore_active_script(ms, prev_active)
         st_out, _ = ms.send_cmd("LOGOUT")

@@ -47,6 +47,9 @@ func (c *conn) enableOneCap(name string) string {
 		c.imap4rev2 = true
 		c.utf8Accept = true
 		return "IMAP4rev2"
+	case "METADATA":
+		c.metadataEnabled = true
+		return "METADATA"
 	}
 	return ""
 }

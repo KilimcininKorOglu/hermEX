@@ -128,6 +128,7 @@
     "connLimit": "Bağlantı sınırları",
     "sizeLimits": "Boyut sınırları",
     "sieveSettings": "Sieve ayarları",
+    "sieveGlobal": "Global Sieve scriptleri",
     "jmapSettings": "JMAP sınırları",
     "irmSettings": "IRM ayarları",
     "fetchPolicy": "Posta çekme ilkesi",

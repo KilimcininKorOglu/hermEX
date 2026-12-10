@@ -955,6 +955,17 @@ export interface SieveScriptsResponse {
   maxScripts: number
   maxScriptBytes: number
   capabilities: string[]
+  minVacationSeconds?: number
+  maxVacationSeconds?: number
+  defaultImapsieveScript?: string
+}
+
+export interface CalendarAttachment {
+  managedId: string
+  filename: string
+  mimeType: string
+  size: number
+  recurrenceId?: string
 }
 
 export interface SieveValidationResult {
@@ -2244,6 +2255,10 @@ class API {
     return this.post<SieveValidationResult>('/sieve/validate', { script })
   }
 
+  async getSieveGlobalScripts(): Promise<{ scripts: string[] }> {
+    return this.get<{ scripts: string[] }>('/sieve/global-scripts')
+  }
+
   // Vacation/Auto-reply
   async getVacation(): Promise<VacationAutoReply> {
     return this.get<VacationAutoReply>('/vacation')
@@ -2535,6 +2550,40 @@ class API {
 
   async deleteCalendarEvent(uid: string): Promise<void> {
     await this.delete(`/calendar/events/${encodeURIComponent(uid)}`)
+  }
+
+  async listCalendarAttachments(uid: string): Promise<CalendarAttachment[]> {
+    const res = await this.get<{ attachments?: CalendarAttachment[] }>(
+      `/calendar/events/${encodeURIComponent(uid)}/attachments`,
+    )
+    return res.attachments ?? []
+  }
+
+  async uploadCalendarAttachment(uid: string, file: File, recurrenceId?: string): Promise<CalendarAttachment> {
+    const form = new FormData()
+    form.append('file', file)
+    if (recurrenceId) form.append('recurrenceId', recurrenceId)
+    const headers: Record<string, string> = {}
+    if (this.token) headers['Authorization'] = `Bearer ${this.token}`
+    const res = await fetch(`${API_URL}/calendar/events/${encodeURIComponent(uid)}/attachments`, {
+      method: 'POST',
+      headers,
+      body: form,
+      credentials: 'include',
+    })
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}))
+      throw new Error(data.error || `HTTP ${res.status}`)
+    }
+    return res.json() as Promise<CalendarAttachment>
+  }
+
+  calendarAttachmentDownloadUrl(uid: string, managedId: string): string {
+    return `${API_URL}/calendar/events/${encodeURIComponent(uid)}/attachments/${encodeURIComponent(managedId)}`
+  }
+
+  async deleteCalendarAttachment(uid: string, managedId: string): Promise<void> {
+    await this.delete(`/calendar/events/${encodeURIComponent(uid)}/attachments/${encodeURIComponent(managedId)}`)
   }
 
   // moveCalendarOccurrence moves one instance of a series, named by the instant a

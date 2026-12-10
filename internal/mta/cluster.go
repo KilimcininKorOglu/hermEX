@@ -18,6 +18,7 @@ import (
 	"hermex/internal/logging"
 	"hermex/internal/objectstore"
 	"hermex/internal/podbridge"
+	"hermex/internal/sieve"
 	"hermex/internal/smtp"
 )
 
@@ -86,12 +87,18 @@ func DisableClusterDelivery() {
 
 // DeliverItem describes one resolved recipient payload sent to its target pod.
 type DeliverItem struct {
-	Address    string `json:"address"`
-	RawB64     string `json:"raw_b64"`
-	StoredB64  string `json:"stored_b64,omitempty"`
-	Folder     int64  `json:"folder"`
-	CatchAll   bool   `json:"catch_all,omitempty"`
-	TargetNode int    `json:"target_node"`
+	Address       string `json:"address"`
+	RawB64        string `json:"raw_b64"`
+	StoredB64     string `json:"stored_b64,omitempty"`
+	Folder        int64  `json:"folder"`
+	CatchAll      bool   `json:"catch_all,omitempty"`
+	TargetNode    int    `json:"target_node"`
+	SpamTested    bool   `json:"spam_tested,omitempty"`
+	SpamScore     int    `json:"spam_score,omitempty"`
+	SpamThreshold int    `json:"spam_threshold,omitempty"`
+	SpamFlag      bool   `json:"spam_flag,omitempty"`
+	VirusTested   bool   `json:"virus_tested,omitempty"`
+	VirusLevel    int    `json:"virus_level,omitempty"`
 }
 
 // DeliverRequest batches deliveries bound for a single remote backend pod.
@@ -160,12 +167,22 @@ func resolveCatchAllTarget(accounts directory.Accounts, addr string) (target, bo
 }
 
 func appendRemoteBatch(batches map[int][]DeliverItem, t target, raw, stored []byte, folder int64) {
+	appendRemoteBatchWithMeta(batches, t, raw, stored, folder, deliveryMeta{})
+}
+
+func appendRemoteBatchWithMeta(batches map[int][]DeliverItem, t target, raw, stored []byte, folder int64, meta deliveryMeta) {
 	item := DeliverItem{
-		Address:    t.addr,
-		RawB64:     base64.StdEncoding.EncodeToString(raw),
-		Folder:     folder,
-		CatchAll:   t.catchAll,
-		TargetNode: t.homeserver,
+		Address:       t.addr,
+		RawB64:        base64.StdEncoding.EncodeToString(raw),
+		Folder:        folder,
+		CatchAll:      t.catchAll,
+		TargetNode:    t.homeserver,
+		SpamTested:    meta.spam.Tested,
+		SpamScore:     meta.spam.Score,
+		SpamThreshold: meta.spam.Threshold,
+		SpamFlag:      meta.spam.Spam,
+		VirusTested:   meta.virus.Tested,
+		VirusLevel:    meta.virus.Level,
 	}
 	if len(stored) > 0 {
 		item.StoredB64 = base64.StdEncoding.EncodeToString(stored)
@@ -372,7 +389,19 @@ func (h *clusterHandler) deliverOne(from string, received time.Time, item Delive
 			return http.StatusBadRequest, fmt.Errorf("invalid stored_b64: %w", err)
 		}
 	}
-	if err := fileDelivery(h.accounts, from, item.Address, path, raw, stored, received, item.Folder); err != nil {
+	meta := deliveryMeta{
+		spam: sieve.SpamInfo{
+			Tested:    item.SpamTested,
+			Score:     item.SpamScore,
+			Threshold: item.SpamThreshold,
+			Spam:      item.SpamFlag,
+		},
+		virus: sieve.VirusInfo{
+			Tested: item.VirusTested,
+			Level:  item.VirusLevel,
+		},
+	}
+	if err := fileDeliveryWithMeta(h.accounts, from, item.Address, path, raw, stored, received, item.Folder, meta); err != nil {
 		return http.StatusServiceUnavailable, err
 	}
 	return http.StatusOK, nil

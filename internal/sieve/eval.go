@@ -2,41 +2,55 @@ package sieve
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 )
 
 type evalState struct {
-	requires      map[string]bool
-	vars          map[string]string
-	matchVars     []string
-	flags         string
-	msg           parsedMessage
-	in            Input
-	out           Outcome
-	stopped       bool
-	actions       int
-	redirects     int
-	maxActions    int
-	maxRedirects  int
-	vacated       bool
-	hasActionFile bool
-	hasKeepOrDisc bool
-	hasReject     bool
-	zone          *time.Location
-	now           time.Time
+	requires       map[string]bool
+	vars           map[string]string
+	globalVars     map[string]string
+	globalDeclared map[string]bool
+	includedOnce   map[string]bool
+	includeStack   []string
+	includeDepth   int
+	dupChecked     map[string]bool
+	pendingDups    map[string]DuplicateRecord
+	matchVars      []string
+	flags          string
+	flagsDirty     bool
+	msg            parsedMessage
+	in             Input
+	out            Outcome
+	stopped        bool
+	returning      bool
+	actions        int
+	redirects      int
+	maxActions     int
+	maxRedirects   int
+	vacated        bool
+	hasActionFile  bool
+	hasKeepOrDisc  bool
+	hasReject      bool
+	zone           *time.Location
+	now            time.Time
 }
 
 // Evaluate executes a compiled Sieve script against in, falling back to an
 // unmodified implicit keep whenever any runtime error occurs (RFC 5228 §2.10.6).
 func Evaluate(sc *Script, in Input) Outcome {
+	if err := checkScriptAllowedForContext(sc, in.IMAPSieve); err != nil {
+		return Outcome{ImplicitKeep: true, RuntimeErr: err}
+	}
 	st := newEvalState(sc, in)
 	if err := st.execBlock(sc.Commands); err != nil {
-		return Outcome{
-			ImplicitKeep: true,
-			RuntimeErr:   err,
-		}
+		return Outcome{ImplicitKeep: true, RuntimeErr: err}
 	}
+	return finalizeOutcome(st)
+}
+
+func finalizeOutcome(st *evalState) Outcome {
 	if st.hasReject && (st.hasActionFile || st.hasKeepOrDisc || st.redirects > 0 || st.vacated) {
 		return Outcome{
 			ImplicitKeep: true,
@@ -46,10 +60,31 @@ func Evaluate(sc *Script, in Input) Outcome {
 	if st.out.ImplicitKeep || st.out.ExplicitKeep {
 		st.out.KeepFlags = parseFlagList(st.flags)
 	}
+	if st.flagsDirty {
+		st.out.FlagsModified = true
+		st.out.FinalFlags = parseFlagList(st.flags)
+	}
 	if st.msg.headerDirty {
 		st.out.ModifiedRaw = st.msg.serialize()
 	}
+	st.out.DuplicateRecords = collectSortedDups(st.pendingDups)
 	return st.out
+}
+
+func collectSortedDups(m map[string]DuplicateRecord) []DuplicateRecord {
+	if len(m) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]DuplicateRecord, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, m[k])
+	}
+	return out
 }
 
 func newEvalState(sc *Script, in Input) *evalState {
@@ -74,22 +109,27 @@ func newEvalState(sc *Script, in Input) *evalState {
 		reqs = sc.Requires
 	}
 	return &evalState{
-		requires:     reqs,
-		vars:         map[string]string{},
-		msg:          parseRawMessage(in.Raw),
-		in:           in,
-		out:          Outcome{ImplicitKeep: true},
-		maxActions:   maxAct,
-		maxRedirects: maxRedir,
-		zone:         zone,
-		now:          now.In(zone),
+		requires:       reqs,
+		vars:           map[string]string{},
+		globalVars:     map[string]string{},
+		globalDeclared: map[string]bool{},
+		includedOnce:   map[string]bool{},
+		dupChecked:     map[string]bool{},
+		pendingDups:    map[string]DuplicateRecord{},
+		msg:            parseRawMessage(in.Raw),
+		in:             in,
+		out:            Outcome{ImplicitKeep: true},
+		maxActions:     maxAct,
+		maxRedirects:   maxRedir,
+		zone:           zone,
+		now:            now.In(zone),
 	}
 }
 
 func (st *evalState) execBlock(cmds []Command) error {
 	taken := false
 	for _, cmd := range cmds {
-		if st.stopped {
+		if st.stopped || st.returning {
 			return nil
 		}
 		didTake, err := st.execConditional(cmd, taken)
@@ -165,9 +205,14 @@ var commandExecutors = map[string]func(*evalState, Command) error{
 	"vacation":     (*evalState).execVacation,
 	"addheader":    (*evalState).execAddHeader,
 	"deleteheader": (*evalState).execDeleteHeader,
+	"return":       (*evalState).execReturn,
+	"global":       (*evalState).execGlobal,
 }
 
 func (st *evalState) execCommand(cmd Command) error {
+	if cmd.Name == "include" {
+		return st.execInclude(cmd)
+	}
 	fn, ok := commandExecutors[cmd.Name]
 	if !ok {
 		return fmt.Errorf("unknown command %q", cmd.Name)

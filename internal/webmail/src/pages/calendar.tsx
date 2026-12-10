@@ -32,6 +32,7 @@ import { AttendeePicker } from "@/components/attendee-picker"
 import { CategoryChips, toggledCategories, type CategoryOption } from "@/components/category-chips"
 import { EventTitle, eventTitleText } from "@/components/event-title"
 import { SchedulingAssistant } from "@/components/scheduling-assistant"
+import { CalendarAttachments } from "@/components/calendar-attachments"
 import { CalendarImportDialog } from "@/components/calendar-import-dialog"
 import { CalendarSubscriptionDialog } from "@/components/calendar-subscription-dialog"
 import { CalendarPublicShareDialog } from "@/components/calendar-public-share-dialog"
@@ -1318,6 +1319,7 @@ function EventDialog({ editor, calendars, rooms, categories, userEmail }: {
           <EventTimeFields form={form} update={update} />
           <AttendeeFields form={form} update={update} rooms={rooms} />
           {rooms.length > 0 && <RoomPicker form={form} setForm={setForm} rooms={rooms} />}
+          {editor.editingUID && <CalendarAttachments eventUid={editor.editingUID} disabled={editor.busy} />}
         </div>
         )}
         <DialogFooter>

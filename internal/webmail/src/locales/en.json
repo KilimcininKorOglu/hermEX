@@ -1187,6 +1187,16 @@
     "deleteThisOccurrence": "This occurrence only",
     "deleteWholeSeries": "Whole series",
     "calendars": "Calendars",
+    "attachments": "Attachments",
+    "addAttachment": "Add attachment",
+    "attachmentUploaded": "Attachment added",
+    "attachmentUploadFailed": "Failed to upload attachment",
+    "attachmentDeleted": "Attachment removed",
+    "attachmentDeleteFailed": "Failed to remove attachment",
+    "attachmentDownload": "Download attachment",
+    "attachmentRemove": "Remove attachment",
+    "attachmentsLoadFailed": "Could not load attachments",
+    "noAttachments": "No attachments.",
     "calendar": "Calendar",
     "addCalendar": "Add calendar",
     "newCalendar": "New Calendar",
@@ -1467,7 +1477,9 @@
       "saveFailed": "Could not save Sieve script.",
       "activateFailed": "Could not activate Sieve script.",
       "deactivateFailed": "Could not deactivate Sieve script.",
-      "deleteFailed": "Could not delete Sieve script."
+      "deleteFailed": "Could not delete Sieve script.",
+      "globalScriptsTitle": "Global scripts (:global)",
+      "globalScriptsHint": "Click a global script to insert an include directive."
     }
   },
   "contacts": {

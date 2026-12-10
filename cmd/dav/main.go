@@ -63,8 +63,9 @@ func main() {
 	srv.SetNotify(notify.EnableConsumer(cfg.NotifyURL, cfg.NotifySecret, logger))
 	// CalDAV/CardDAV PUT body caps: read at startup and re-read every minute so an
 	// admin's change applies without a restart; 0 keeps the built-in defaults.
-	applyDAVSizeLimits(logger, dir.GetSizeLimits, srv.SetMaxICal, srv.SetMaxVCard, dav.SetMaxFreeBusyTargets)
-	go runDAVSizeMaintenance(logger, dir.GetSizeLimits, srv.SetMaxICal, srv.SetMaxVCard, dav.SetMaxFreeBusyTargets)
+	applyDAVSizeLimits(logger, dir.GetSizeLimits, srv.SetMaxICal, srv.SetMaxVCard, dav.SetMaxFreeBusyTargets, srv.SetMaxAttachmentBytes, srv.SetMaxAttachmentsPerResource)
+	go runDAVSizeMaintenance(logger, dir.GetSizeLimits, srv.SetMaxICal, srv.SetMaxVCard, dav.SetMaxFreeBusyTargets, srv.SetMaxAttachmentBytes, srv.SetMaxAttachmentsPerResource)
+	mta.EnableScanning(cfg.ClamdAddr, dir, cfg.QuarantinePath, cfg.Hostname, logger)
 	addr := orDefault(cfg.DAVAddr, ":8080")
 	// Outbound abuse limiting: this daemon queues external mail through
 	// DeliverAndRelay, so a compromised account must meet the same per-account
@@ -198,7 +199,7 @@ func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory,
 // applyDAVSizeLimits reads the stored CalDAV/CardDAV PUT body caps and applies them to
 // the server. A missing row or a read error leaves the caps unchanged, so a settings
 // failure never shrinks them unexpectedly.
-func applyDAVSizeLimits(logger *logging.Logger, read func() (directory.SizeLimits, bool, error), setICal, setVCard, setFreeBusyTargets func(int64)) {
+func applyDAVSizeLimits(logger *logging.Logger, read func() (directory.SizeLimits, bool, error), setICal, setVCard, setFreeBusyTargets, setMaxAttachBytes, setMaxAttachCount func(int64)) {
 	s, found, err := read()
 	if err != nil {
 		logging.SettingsReadFailed(logger, "hermex-dav", "size-limits", "leaving the body caps unchanged", err)
@@ -210,14 +211,16 @@ func applyDAVSizeLimits(logger *logging.Logger, read func() (directory.SizeLimit
 	setICal(s.DAVICalBytes)
 	setVCard(s.DAVVCardBytes)
 	setFreeBusyTargets(s.FreeBusyMaxTargets)
+	setMaxAttachBytes(s.DAVMaxAttachmentBytes)
+	setMaxAttachCount(s.DAVMaxAttachmentsPerResource)
 }
 
 // runDAVSizeMaintenance re-applies the DAV PUT body caps every minute so an admin
 // change takes effect without a restart. It runs until the process exits.
-func runDAVSizeMaintenance(logger *logging.Logger, read func() (directory.SizeLimits, bool, error), setICal, setVCard, setFreeBusyTargets func(int64)) {
+func runDAVSizeMaintenance(logger *logging.Logger, read func() (directory.SizeLimits, bool, error), setICal, setVCard, setFreeBusyTargets, setMaxAttachBytes, setMaxAttachCount func(int64)) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
 	for range tick.C {
-		applyDAVSizeLimits(logger, read, setICal, setVCard, setFreeBusyTargets)
+		applyDAVSizeLimits(logger, read, setICal, setVCard, setFreeBusyTargets, setMaxAttachBytes, setMaxAttachCount)
 	}
 }

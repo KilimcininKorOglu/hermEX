@@ -1,11 +1,13 @@
 package dav
 
 import (
+	"bytes"
 	"encoding/xml"
 	"net/http"
 	"strings"
 
 	"hermex/internal/objectstore"
+	"hermex/internal/oxcical"
 	"hermex/internal/serve"
 )
 
@@ -49,10 +51,17 @@ var protectedProps = map[string]bool{
 	nsDAV + " principal-URL":                       true,
 	nsDAV + " current-user-privilege-set":          true,
 	nsDAV + " owner":                               true,
+	nsDAV + " acl":                                 true,
+	nsDAV + " supported-privilege-set":             true,
+	nsDAV + " acl-restrictions":                    true,
+	nsDAV + " principal-collection-set":            true,
 	nsDAV + " quota-used-bytes":                    true,
 	nsDAV + " quota-available-bytes":               true,
 	nsCS + " getctag":                              true,
 	nsCalDAV + " supported-calendar-component-set": true,
+	nsCalDAV + " max-attachment-size":              true,
+	nsCalDAV + " max-attachments-per-resource":     true,
+	nsCalDAV + " managed-attachments-server-URL":   true,
 }
 
 // displayNameKey is the one computed property a client may also set; storing it as a
@@ -67,7 +76,12 @@ func (s *Server) handleProppatch(w http.ResponseWriter, r *http.Request, mailbox
 	dp := classify(r.URL.Path)
 	coll := dp.collection
 	isCal := strings.HasPrefix(r.URL.Path, "/dav/calendars/")
-	if !proppatchableCollection(dp.kind, isCal, strings.HasPrefix(r.URL.Path, "/dav/addressbooks/")) {
+	isCard := strings.HasPrefix(r.URL.Path, "/dav/addressbooks/")
+	if dp.kind == kindCalHomeSet || dp.kind == kindScheduleInbox {
+		s.handleAvailabilityProppatch(w, r, mailbox)
+		return
+	}
+	if !proppatchableCollection(dp.kind, isCal, isCard) {
 		http.Error(w, "PROPPATCH is supported only on collections", http.StatusForbidden)
 		return
 	}
@@ -113,6 +127,102 @@ func (s *Server) handleProppatch(w http.ResponseWriter, r *http.Request, mailbox
 			Status: statusOK,
 		}},
 	}}})
+}
+
+func (s *Server) handleAvailabilityProppatch(w http.ResponseWriter, r *http.Request, mailbox string) {
+	pu, ok := s.parsePropUpdate(w, r)
+	if !ok {
+		return
+	}
+	instrs := proppatchInstructions(pu)
+	if !allAvailabilityProps(instrs) {
+		s.writeMultistatus(w, allForbiddenRefusal(r.URL.Path, instrs))
+		return
+	}
+	st, err := objectstore.OpenExisting(mailbox)
+	if err != nil {
+		s.davError(w, err, http.StatusInternalServerError)
+		return
+	}
+	defer s.closeStore(st)
+
+	okNames, failed := s.applyAvailabilityInstrs(w, st, instrs)
+	if failed {
+		return
+	}
+	s.writeMultistatus(w, &multistatus{Responses: []msResponse{{
+		Href: r.URL.Path,
+		Propstat: []msPropstat{{
+			Prop:   msProp{Extra: []byte(strings.Join(okNames, ""))},
+			Status: statusOK,
+		}},
+	}}})
+}
+
+func allAvailabilityProps(instrs []proppatchInstruction) bool {
+	if len(instrs) == 0 {
+		return false
+	}
+	for _, in := range instrs {
+		if in.key != objectstore.CalAvailabilityPropKey {
+			return false
+		}
+	}
+	return true
+}
+
+func allForbiddenRefusal(href string, instrs []proppatchInstruction) *multistatus {
+	var bad []string
+	for _, in := range instrs {
+		bad = append(bad, propNameElement(in.node.XMLName))
+	}
+	return &multistatus{Responses: []msResponse{{
+		Href: href,
+		Propstat: []msPropstat{{
+			Prop:   msProp{Extra: []byte(strings.Join(bad, ""))},
+			Status: statusForbidden,
+		}},
+	}}}
+}
+
+func (s *Server) applyAvailabilityInstrs(w http.ResponseWriter, st *objectstore.Store, instrs []proppatchInstruction) ([]string, bool) {
+	var okNames []string
+	for _, in := range instrs {
+		if in.remove {
+			if err := st.RemoveCalendarAvailability(); err != nil {
+				s.davError(w, err, http.StatusInternalServerError)
+				return nil, true
+			}
+			okNames = append(okNames, propNameElement(in.node.XMLName))
+			continue
+		}
+		raw := decodeXMLText(in.node.InnerXML)
+		if err := oxcical.ValidateAvailability(raw); err != nil {
+			s.writeDAVError(w, http.StatusForbidden, nsCalDAV, "valid-calendar-data")
+			return nil, true
+		}
+		if wh, okWH := oxcical.VAvailabilityToWorkHours(raw); okWH {
+			if err := st.SetWorkHours(wh); err != nil {
+				s.davError(w, err, http.StatusInternalServerError)
+				return nil, true
+			}
+		}
+		if err := st.SetCalendarAvailability(raw); err != nil {
+			s.davError(w, err, http.StatusInternalServerError)
+			return nil, true
+		}
+		okNames = append(okNames, propNameElement(in.node.XMLName))
+	}
+	return okNames, false
+}
+
+func decodeXMLText(inner string) string {
+	dec := xml.NewDecoder(bytes.NewReader([]byte("<x>" + inner + "</x>")))
+	var out string
+	if err := dec.Decode(&out); err == nil {
+		return out
+	}
+	return inner
 }
 
 // proppatchableCollection reports whether the path names a collection PROPPATCH may
@@ -226,6 +336,9 @@ func applyDeadProps(prop *msProp, dead []objectstore.DeadProp) {
 	}
 	var b []byte
 	for _, d := range dead {
+		if d.Name == objectstore.CalAvailabilityPropKey {
+			continue
+		}
 		if d.Name == displayNameKey {
 			prop.DisplayName = ""
 		}

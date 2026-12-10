@@ -202,6 +202,8 @@ func (s *Server) directoryReport(w http.ResponseWriter, r *http.Request, caller,
 		s.reportPrincipalSearchPropSet(w)
 	case "expand-property":
 		s.reportExpandProperty(w, r, user, body)
+	case "principal-match":
+		s.reportPrincipalMatch(w, r, caller)
 	default:
 		return false
 	}
@@ -247,13 +249,15 @@ func (s *Server) dispatchReport(w http.ResponseWriter, caller string, t reportTa
 	case "addressbook-query":
 		s.reportQueryOrSync(w, t.st, t.user, t.coll, t.fid, 0, false, req.Filter, req.AddrData, allowPriv)
 	case "calendar-multiget":
-		s.reportCalMultiget(w, t.st, t.fid, req.Hrefs, req.CalData, allowPriv)
+		s.reportCalMultiget(w, t.st, t.user, t.fid, req.Hrefs, req.CalData, allowPriv)
 	case "calendar-query":
 		s.reportCalQueryOrSync(w, t.st, t.user, t.coll, t.fid, 0, false, req.Filter, req.CalData, allowPriv)
 	case "free-busy-query":
 		s.handleFreeBusy(w, t.st, t.fid, req.TimeRange)
 	case "sync-collection":
 		s.reportSync(w, t, parseSyncToken(req.SyncToken), allowPriv)
+	case "acl-principal-prop-set":
+		s.reportACLPrincipalPropSet(w, t)
 	default:
 		http.Error(w, "unsupported report", http.StatusForbidden)
 	}
@@ -372,6 +376,7 @@ func (s *Server) handleFreeBusy(w http.ResponseWriter, st *objectstore.Store, fi
 		s.davError(w, err, http.StatusInternalServerError)
 		return
 	}
+	avail := availabilityFBPeriods(st, freeBusyWindow{start: rangeStart, end: rangeEnd, okS: okS, okE: okE})
 
 	b := []byte("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//hermEX//CalDAV//EN\r\nBEGIN:VFREEBUSY\r\n")
 	if okS {
@@ -381,6 +386,9 @@ func (s *Server) handleFreeBusy(w http.ResponseWriter, st *objectstore.Store, fi
 		b = fmt.Appendf(b, "DTEND:%s\r\n", formatICalUTCZ(rangeEnd))
 	}
 	b = fmt.Appendf(b, "DTSTAMP:%s\r\n", formatICalUTCZ(time.Now()))
+	for _, a := range avail {
+		b = fmt.Appendf(b, "FREEBUSY;FBTYPE=%s:%s\r\n", a.fbType, a.span)
+	}
 	for _, p := range periods {
 		b = fmt.Appendf(b, "FREEBUSY;FBTYPE=BUSY:%s\r\n", p)
 	}
@@ -436,7 +444,7 @@ func addressDataResponse(href string, cn uint64, data string) msResponse {
 
 // reportCalMultiget returns calendar-data for each requested href, mirroring
 // reportMultiget for the Calendar folder.
-func (s *Server) reportCalMultiget(w http.ResponseWriter, st *objectstore.Store, fid int64, hrefs []string, cd *calDataReq, allowPriv bool) {
+func (s *Server) reportCalMultiget(w http.ResponseWriter, st *objectstore.Store, user string, fid int64, hrefs []string, cd *calDataReq, allowPriv bool) {
 	ms := &multistatus{}
 	for _, h := range hrefs {
 		name := path.Base(strings.TrimRight(h, "/"))
@@ -456,7 +464,7 @@ func (s *Server) reportCalMultiget(w http.ResponseWriter, st *objectstore.Store,
 			ms.Responses = append(ms.Responses, msResponse{Href: h, Status: statusNotFound})
 			continue
 		}
-		data, err := calendarObjectData(st, fid, obj.ID, name)
+		data, err := calendarObjectDataForUser(st, fid, obj.ID, name, user)
 		if err != nil {
 			s.davError(w, err, http.StatusInternalServerError)
 			return
@@ -477,7 +485,7 @@ func (s *Server) reportCalQueryOrSync(w http.ResponseWriter, st *objectstore.Sto
 	for i := range filtered {
 		o := filtered[i]
 		name := objectName(st, o.ID, ".ics")
-		data, err := calendarObjectData(st, fid, o.ID, name)
+		data, err := calendarObjectDataForUser(st, fid, o.ID, name, user)
 		if err != nil {
 			s.davError(w, err, http.StatusInternalServerError)
 			return
@@ -520,17 +528,14 @@ func calendarData(st *objectstore.Store, id int64) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	ics, err := oxcical.Export(msg, icalOptions(st))
-	if err != nil {
-		return "", err
-	}
-	return string(ics), nil
+	return exportCalWithAttachments(st, int64(mapi.PrivateFIDCalendar), id, msg, "", "")
 }
 
-// calendarObjectData exports a stored object to its iCalendar text: a VTODO for the
-// Tasks folder, a VJOURNAL for the Journal folder (uid is the resource name in both),
-// and a VEVENT for any calendar.
 func calendarObjectData(st *objectstore.Store, fid, id int64, uid string) (string, error) {
+	return calendarObjectDataForUser(st, fid, id, uid, "")
+}
+
+func calendarObjectDataForUser(st *objectstore.Store, fid, id int64, uid, user string) (string, error) {
 	switch fid {
 	case int64(mapi.PrivateFIDTasks):
 		msg, err := st.OpenMessage(id)
@@ -553,7 +558,11 @@ func calendarObjectData(st *objectstore.Store, fid, id int64, uid string) (strin
 		}
 		return string(oxcical.ExportVJournal(msg, uid)), nil
 	default:
-		return calendarData(st, id)
+		msg, err := st.OpenMessage(id)
+		if err != nil {
+			return "", err
+		}
+		return exportCalWithAttachments(st, fid, id, msg, uid, user)
 	}
 }
 

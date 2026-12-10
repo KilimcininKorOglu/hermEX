@@ -122,6 +122,18 @@ def test_discovery(cfg: DAVConfig) -> None:
     record("PROPFIND_addressbook_home", st == 207, f"status={st} len={len(body)}")
 
 
+    st_opt, hdrs_opt, _ = dav_req(
+        cfg.base_url, f"/dav/calendars/{cfg.user}/", "OPTIONS", cfg.user, cfg.password, insecure=cfg.insecure
+    )
+    dav_hdr = hdrs_opt.get("dav", "")
+    record(
+        "OPTIONS_ACL_Availability_ManagedAttach",
+        st_opt == 200
+        and all(t in dav_hdr for t in ("access-control", "calendar-availability", "calendar-managed-attachments")),
+        f"status={st_opt} dav={dav_hdr}",
+    )
+
+
 def test_caldav_reports(cfg: DAVConfig, cal_path: str, ev_path: str, ev_uid: str, day_start: str, day_end: str) -> None:
     cal_query = (
         f'<?xml version="1.0" encoding="utf-8"?>'
@@ -250,6 +262,93 @@ def test_caldav(cfg: DAVConfig) -> None:
         headers={"Destination": cfg.base_url + ev_copy_path, "Overwrite": "T"}, insecure=cfg.insecure,
     )
     record("CalDAV_COPY", st in (201, 204), f"status={st}")
+
+    # RFC 3744 WebDAV ACL grant and cleanup
+    acl_grant = (
+        b'<?xml version="1.0" encoding="utf-8"?>'
+        b'<D:acl xmlns:D="DAV:"><D:ace><D:principal><D:authenticated/></D:principal>'
+        b"<D:grant><D:privilege><D:read/></D:privilege></D:grant></D:ace></D:acl>"
+    )
+    st_acl, _, _ = dav_req(
+        cfg.base_url, cal_path, "ACL", cfg.user, cfg.password, body=acl_grant,
+        headers={"Content-Type": "application/xml"}, insecure=cfg.insecure,
+    )
+    pf_acl = (
+        b'<?xml version="1.0" encoding="utf-8"?>'
+        b'<D:propfind xmlns:D="DAV:"><D:prop><D:acl/></D:prop></D:propfind>'
+    )
+    st_pf, _, acl_body = dav_req(
+        cfg.base_url, cal_path, "PROPFIND", cfg.user, cfg.password, body=pf_acl,
+        headers={"Depth": "0", "Content-Type": "application/xml"}, insecure=cfg.insecure,
+    )
+    record("WebDAV_ACL_write_and_read", st_acl == 200 and st_pf == 207 and b"authenticated" in acl_body, f"acl={st_acl} pf={st_pf}")
+    dav_req(
+        cfg.base_url, cal_path, "ACL", cfg.user, cfg.password,
+        body=b'<?xml version="1.0" encoding="utf-8"?><D:acl xmlns:D="DAV:"/>',
+        headers={"Content-Type": "application/xml"}, insecure=cfg.insecure,
+    )
+
+    # RFC 8607 Managed Attachments add / get / update / remove
+    st_add, add_hdrs, _ = dav_req(
+        cfg.base_url, ev_path + "?action=attachment-add&filename=e2e-agenda.pdf", "POST",
+        cfg.user, cfg.password, body=b"%PDF-1.4\n%e2e\n",
+        headers={"Content-Type": "application/pdf"}, insecure=cfg.insecure,
+    )
+    mid = add_hdrs.get("cal-managed-id", "")
+    loc = add_hdrs.get("content-location", "")
+    st_dl, dl_hdrs, dl_body = (0, {}, b"")
+    if loc:
+        st_dl, dl_hdrs, dl_body = dav_req(cfg.base_url, loc, "GET", cfg.user, cfg.password, insecure=cfg.insecure)
+    record(
+        "ManagedAttach_add_and_get",
+        st_add == 201 and bool(mid) and st_dl == 200 and dl_hdrs.get("x-content-type-options") == "nosniff" and b"%e2e" in dl_body,
+        f"add={st_add} mid={mid} dl={st_dl}",
+    )
+    if mid:
+        st_upd, _, _ = dav_req(
+            cfg.base_url, f"{ev_path}?action=attachment-update&managed-id={mid}&filename=e2e-v2.pdf", "POST",
+            cfg.user, cfg.password, body=b"%PDF-1.4\n%v2\n",
+            headers={"Content-Type": "application/pdf"}, insecure=cfg.insecure,
+        )
+        st_rm, _, _ = dav_req(
+            cfg.base_url, f"{ev_path}?action=attachment-remove&managed-id={mid}", "POST",
+            cfg.user, cfg.password, insecure=cfg.insecure,
+        )
+        st_gone, _, _ = dav_req(cfg.base_url, loc, "GET", cfg.user, cfg.password, insecure=cfg.insecure)
+        record("ManagedAttach_update_remove", st_upd in (200, 204) and st_rm in (200, 204) and st_gone == 404, f"upd={st_upd} rm={st_rm} gone={st_gone}")
+
+    # RFC 7953 calendar-availability PROPPATCH / PROPFIND on home set, then restore
+    home_path = f"/dav/calendars/{cfg.user}/"
+    avail_pf = (
+        b'<?xml version="1.0" encoding="utf-8"?>'
+        b'<D:propfind xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:prop><C:calendar-availability/></D:prop></D:propfind>'
+    )
+    avail_ics = (
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//hermEX//E2E//EN\r\n"
+        "BEGIN:VAVAILABILITY\r\nUID:e2e-avail\r\nDTSTAMP:20260101T000000Z\r\n"
+        "BEGIN:AVAILABLE\r\nUID:e2e-avail-1\r\nDTSTAMP:20260101T000000Z\r\nDTSTART:20260101T090000\r\nDTEND:20260101T170000\r\nEND:AVAILABLE\r\n"
+        "END:VAVAILABILITY\r\nEND:VCALENDAR"
+    )
+    avail_patch = (
+        f'<?xml version="1.0" encoding="utf-8"?>'
+        f'<D:propertyupdate xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:set><D:prop>'
+        f"<C:calendar-availability>{avail_ics}</C:calendar-availability>"
+        f"</D:prop></D:set></D:propertyupdate>"
+    ).encode("utf-8")
+    st_ap, _, _ = dav_req(
+        cfg.base_url, home_path, "PROPPATCH", cfg.user, cfg.password, body=avail_patch,
+        headers={"Content-Type": "application/xml"}, insecure=cfg.insecure,
+    )
+    st_af, _, abody = dav_req(
+        cfg.base_url, home_path, "PROPFIND", cfg.user, cfg.password, body=avail_pf,
+        headers={"Depth": "0", "Content-Type": "application/xml"}, insecure=cfg.insecure,
+    )
+    record("CalDAV_calendar_availability", st_ap == 207 and st_af == 207 and b"VAVAILABILITY" in abody, f"patch={st_ap} pf={st_af}")
+    dav_req(
+        cfg.base_url, home_path, "PROPPATCH", cfg.user, cfg.password,
+        body=b'<?xml version="1.0" encoding="utf-8"?><D:propertyupdate xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:remove><D:prop><C:calendar-availability/></D:prop></D:remove></D:propertyupdate>',
+        headers={"Content-Type": "application/xml"}, insecure=cfg.insecure,
+    )
 
     st, _, _ = dav_req(
         cfg.base_url, ev_copy_path, "MOVE", cfg.user, cfg.password,

@@ -46,7 +46,9 @@ const (
 	// it.
 	defaultEWSSubscriptionTimeoutMin = ews.DefaultSubscriptionTimeoutMin
 	// defaultTLSReportMB mirrors the MTA's built-in cap on an HTTPS TLS report body.
-	defaultTLSReportMB = directory.DefaultTLSReportBytes >> 20
+	defaultTLSReportMB     = directory.DefaultTLSReportBytes >> 20
+	defaultDAVAttachMB     = dav.DefaultMaxAttachmentBytes >> 20
+	defaultDAVAttachPerRes = dav.DefaultMaxAttachmentsPerResource
 )
 
 // minSubscriptionTimeoutMin and maxSubscriptionTimeoutMin bound the subscription
@@ -82,6 +84,7 @@ func (s *Server) limitsPageData(r *http.Request, notice panelNotice) map[string]
 func (s *Server) addLimitSettings(data map[string]any, failed readFailures) {
 	s.fillSizeLimits(data, failed)
 	s.fillSieveSettings(data, failed)
+	s.fillSieveGlobalScripts(data, failed)
 	s.fillJMAPSettings(data, failed)
 	s.fillHTTPRateLimit(data, failed)
 	s.fillConnLimit(data, failed)
@@ -315,6 +318,19 @@ func (s *Server) fillSizeLimits(data map[string]any, failed readFailures) {
 	data["WebmailPreviewMB"] = previewMB
 	data["TLSReportMB"] = tlsReportMB
 	fillSubscriptionTimeout(data, sl, found)
+	fillDAVAttachLimits(data, sl, found)
+}
+
+func fillDAVAttachLimits(data map[string]any, sl directory.SizeLimits, found bool) {
+	mb, cnt := int64(defaultDAVAttachMB), int64(defaultDAVAttachPerRes)
+	if found && sl.DAVMaxAttachmentBytes > 0 {
+		mb = max(1, sl.DAVMaxAttachmentBytes>>20)
+	}
+	if found && sl.DAVMaxAttachmentsPerResource > 0 {
+		cnt = sl.DAVMaxAttachmentsPerResource
+	}
+	data["DAVMaxAttachmentMB"] = mb
+	data["DAVMaxAttachmentsPerResource"] = cnt
 }
 
 // fillMapiUpload sets the cap on one uploaded MAPI message on a page-data map. It
@@ -372,51 +388,54 @@ func (s *Server) handleUISaveLimits(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, "limits-panel", s.limitsPageData(r, errorNotice("limits.sizeInvalid")))
 		return
 	}
-	// A count of mailboxes, not a size, so it is validated on its own and never
-	// scaled by the megabyte factor the fields above use.
-	fbTargets := formInt(r, "freebusy_max_targets")
-	if fbTargets < 1 {
-		s.render(w, r, "limits-panel", s.limitsPageData(r, errorNotice("limits.freebusyInvalid")))
+	limits, errKey, ok := buildScalarSizeLimits(r, s.dir, mb)
+	if !ok {
+		s.render(w, r, "limits-panel", s.limitsPageData(r, errorNotice(errKey)))
 		return
-	}
-	// The command-line caps are in bytes, so they are read and validated on their
-	// own too. A line shorter than one command is unusable, so the floor is 64.
-	imapLine, pop3Line, smtpLine := formInt(r, "imap_line_bytes"), formInt(r, "pop3_line_bytes"), formInt(r, "smtp_line_bytes")
-	if imapLine < minCommandLineBytes || pop3Line < minCommandLineBytes || smtpLine < minCommandLineBytes {
-		s.render(w, r, "limits-panel", s.limitsPageData(r, errorNotice("limits.lineInvalid")))
-		return
-	}
-	// A duration in minutes, so it is read and validated on its own too. The
-	// ceiling is the spec's; below the floor a subscription would be dropped
-	// between one client poll and the next.
-	subTimeout := formInt(r, "ews_subscription_timeout_min")
-	if subTimeout < minSubscriptionTimeoutMin || subTimeout > maxSubscriptionTimeoutMin {
-		s.render(w, r, "limits-panel", s.limitsPageData(r, errorNotice("limits.subsInvalid")))
-		return
-	}
-	limits := directory.SizeLimits{
-		IMAPLiteralBytes:       megabytes(mb["imap_literal_mb"]),
-		EWSRequestBytes:        megabytes(mb["ews_request_mb"]),
-		ActiveSyncRequestBytes: megabytes(mb["activesync_request_mb"]),
-		DAVICalBytes:           megabytes(mb["dav_ical_mb"]),
-		DAVVCardBytes:          megabytes(mb["dav_vcard_mb"]),
-		WebmailRequestBytes:    megabytes(mb["webmail_request_mb"]),
-		MapiRequestBytes:       megabytes(mb["mapi_request_mb"]),
-		FreeBusyMaxTargets:     int64(fbTargets),
-		WebmailPreviewMaxBytes: megabytes(mb["webmail_preview_mb"]),
-		TLSReportBytes:         megabytes(mb["tlsrpt_mb"]),
-		MapiUploadMessageBytes: megabytes(mb["mapi_upload_mb"]),
-		IMAPCommandLineBytes:   int64(imapLine),
-		POP3CommandLineBytes:   int64(pop3Line),
-		SMTPCommandLineBytes:   int64(smtpLine),
-
-		EWSSubscriptionTimeoutMinutes: int64(subTimeout),
 	}
 	if err := s.dir.SetSizeLimits(limits); err != nil {
 		s.render(w, r, "limits-panel", s.limitsPageData(r, s.failNotice("limits.sizeFailed", err)))
 		return
 	}
 	s.render(w, r, "limits-panel", s.limitsPageData(r, okNotice("limits.sizeSaved")))
+}
+
+func buildScalarSizeLimits(r *http.Request, dir Directory, mb map[string]int) (directory.SizeLimits, string, bool) {
+	fbTargets := formInt(r, "freebusy_max_targets")
+	if fbTargets < 1 {
+		return directory.SizeLimits{}, "limits.freebusyInvalid", false
+	}
+	imapLine, pop3Line, smtpLine := formInt(r, "imap_line_bytes"), formInt(r, "pop3_line_bytes"), formInt(r, "smtp_line_bytes")
+	if min(imapLine, pop3Line, smtpLine) < minCommandLineBytes {
+		return directory.SizeLimits{}, "limits.lineInvalid", false
+	}
+	subTimeout := formInt(r, "ews_subscription_timeout_min")
+	if subTimeout < minSubscriptionTimeoutMin || subTimeout > maxSubscriptionTimeoutMin {
+		return directory.SizeLimits{}, "limits.subsInvalid", false
+	}
+	davAttachMB, davAttachCnt, okDAV := parseDAVAttachLimits(r, dir)
+	if !okDAV {
+		return directory.SizeLimits{}, "limits.sizeInvalid", false
+	}
+	return directory.SizeLimits{
+		IMAPLiteralBytes:              megabytes(mb["imap_literal_mb"]),
+		EWSRequestBytes:               megabytes(mb["ews_request_mb"]),
+		ActiveSyncRequestBytes:        megabytes(mb["activesync_request_mb"]),
+		DAVICalBytes:                  megabytes(mb["dav_ical_mb"]),
+		DAVVCardBytes:                 megabytes(mb["dav_vcard_mb"]),
+		WebmailRequestBytes:           megabytes(mb["webmail_request_mb"]),
+		MapiRequestBytes:              megabytes(mb["mapi_request_mb"]),
+		FreeBusyMaxTargets:            int64(fbTargets),
+		WebmailPreviewMaxBytes:        megabytes(mb["webmail_preview_mb"]),
+		TLSReportBytes:                megabytes(mb["tlsrpt_mb"]),
+		MapiUploadMessageBytes:        megabytes(mb["mapi_upload_mb"]),
+		IMAPCommandLineBytes:          int64(imapLine),
+		POP3CommandLineBytes:          int64(pop3Line),
+		SMTPCommandLineBytes:          int64(smtpLine),
+		EWSSubscriptionTimeoutMinutes: int64(subTimeout),
+		DAVMaxAttachmentBytes:         megabytes(davAttachMB),
+		DAVMaxAttachmentsPerResource:  int64(davAttachCnt),
+	}, "", true
 }
 
 // minCommandLineBytes is the smallest command-line cap an operator may save: below
@@ -451,6 +470,30 @@ func fitsInBytes(n int64, shift uint) bool {
 
 // megabytes converts a limit entered in whole MB to the bytes it is stored as.
 func megabytes(mb int) int64 { return int64(mb) * 1024 * 1024 }
+
+func parseDAVAttachLimits(r *http.Request, dir Directory) (mb, cnt int, ok bool) {
+	curMB, curCnt := defaultDAVAttachMB, defaultDAVAttachPerRes
+	if sl, found, err := dir.GetSizeLimits(); err == nil && found {
+		if sl.DAVMaxAttachmentBytes > 0 {
+			curMB = max(1, int(sl.DAVMaxAttachmentBytes>>20))
+		}
+		if sl.DAVMaxAttachmentsPerResource > 0 {
+			curCnt = int(sl.DAVMaxAttachmentsPerResource)
+		}
+	}
+	mb = curMB
+	if _, present := r.PostForm["dav_attachment_mb"]; present {
+		mb = formInt(r, "dav_attachment_mb")
+	}
+	cnt = curCnt
+	if _, present := r.PostForm["dav_attachments_per_resource"]; present {
+		cnt = formInt(r, "dav_attachments_per_resource")
+	}
+	if mb < 1 || !fitsInBytes(int64(mb), 20) || cnt < 1 {
+		return 0, 0, false
+	}
+	return mb, cnt, true
+}
 
 // fillFetchPolicy sets the fetch worker's source policy on a page-data map. The
 // default is the worker's own: internal source addresses refused.

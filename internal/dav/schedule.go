@@ -293,7 +293,12 @@ func (s *Server) attendeeFreeBusy(mailboxPath, organizer, recipient string, rang
 	if err != nil {
 		return "", err
 	}
-	return renderVFreeBusy(organizer, recipient, rangeStart, rangeEnd, okS, okE, periods), nil
+	win := freeBusyWindow{start: rangeStart, end: rangeEnd, okS: okS, okE: okE}
+	fb := availabilityFBPeriods(st, win)
+	for _, p := range periods {
+		fb = append(fb, fbLine{fbType: "BUSY", span: p})
+	}
+	return renderVFreeBusyLines(organizer, recipient, rangeStart, rangeEnd, okS, okE, fb), nil
 }
 
 func (s *Server) remoteAttendeeFreeBusy(nodeID int, organizer, recipient string, rangeStart, rangeEnd time.Time, okS, okE bool) (string, error) {
@@ -338,6 +343,19 @@ func remoteBusyPeriods(events []podbridge.FreeBusyEvent, win freeBusyWindow) []s
 }
 
 func renderVFreeBusy(organizer, recipient string, rangeStart, rangeEnd time.Time, okS, okE bool, periods []string) string {
+	lines := make([]fbLine, 0, len(periods))
+	for _, p := range periods {
+		lines = append(lines, fbLine{fbType: "BUSY", span: p})
+	}
+	return renderVFreeBusyLines(organizer, recipient, rangeStart, rangeEnd, okS, okE, lines)
+}
+
+type fbLine struct {
+	fbType string
+	span   string
+}
+
+func renderVFreeBusyLines(organizer, recipient string, rangeStart, rangeEnd time.Time, okS, okE bool, lines []fbLine) string {
 	b := []byte("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//hermEX//CalDAV//EN\r\nMETHOD:REPLY\r\nBEGIN:VFREEBUSY\r\n")
 	if okS {
 		b = fmt.Appendf(b, "DTSTART:%s\r\n", formatICalUTCZ(rangeStart))
@@ -348,11 +366,60 @@ func renderVFreeBusy(organizer, recipient string, rangeStart, rangeEnd time.Time
 	b = fmt.Appendf(b, "ORGANIZER:mailto:%s\r\n", organizer)
 	b = fmt.Appendf(b, "ATTENDEE:%s\r\n", recipient)
 	b = fmt.Appendf(b, "DTSTAMP:%s\r\n", formatICalUTCZ(time.Now()))
-	for _, p := range periods {
-		b = fmt.Appendf(b, "FREEBUSY;FBTYPE=BUSY:%s\r\n", p)
+	for _, l := range lines {
+		b = fmt.Appendf(b, "FREEBUSY;FBTYPE=%s:%s\r\n", l.fbType, l.span)
 	}
 	b = append(b, "END:VFREEBUSY\r\nEND:VCALENDAR\r\n"...)
 	return string(b)
+}
+
+func effectiveCalendarAvailability(st *objectstore.Store) string {
+	if st == nil {
+		return ""
+	}
+	if raw, ok, err := st.GetCalendarAvailability(); err == nil && ok {
+		return raw
+	}
+	if wh, found, err := st.GetWorkHours(); err == nil && found {
+		return oxcical.WorkHoursToVAvailability(wh)
+	}
+	return ""
+}
+
+func availabilityFBPeriods(st *objectstore.Store, win freeBusyWindow) []fbLine {
+	avail := effectiveCalendarAvailability(st)
+	if avail == "" {
+		return nil
+	}
+	lo, hi := boundedAvailWindow(win)
+	spans, err := oxcical.ExpandAvailability(avail, lo, hi, nil)
+	if err != nil {
+		return nil
+	}
+	out := make([]fbLine, 0, len(spans))
+	for _, sp := range spans {
+		if !win.overlaps(sp.Start, sp.End) {
+			continue
+		}
+		cs, ce := win.clamp(sp.Start, sp.End)
+		out = append(out, fbLine{fbType: sp.FBType, span: formatICalUTCZ(cs) + "/" + formatICalUTCZ(ce)})
+	}
+	return out
+}
+
+func boundedAvailWindow(win freeBusyWindow) (time.Time, time.Time) {
+	const fallbackSpan = 90 * 24 * time.Hour
+	switch {
+	case win.okS && win.okE:
+		return win.start, win.end
+	case win.okS:
+		return win.start, win.start.Add(fallbackSpan)
+	case win.okE:
+		return win.end.Add(-fallbackSpan), win.end
+	default:
+		now := time.Now().UTC()
+		return now, now.Add(fallbackSpan)
+	}
 }
 
 // busyPeriods aggregates the BUSY (non-transparent) VEVENT spans in a calendar

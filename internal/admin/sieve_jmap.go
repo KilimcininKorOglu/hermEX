@@ -6,15 +6,18 @@ import (
 	"strings"
 
 	"hermex/internal/directory"
+	"hermex/internal/sieve"
 )
 
 func defaultSieveSettings() directory.SieveSettings {
 	return directory.SieveSettings{
-		RuleMode:       directory.DefaultSieveRuleMode,
-		MaxScriptBytes: directory.DefaultSieveMaxScriptBytes,
-		MaxScripts:     directory.DefaultSieveMaxScripts,
-		MaxActions:     directory.DefaultSieveMaxActions,
-		MaxRedirects:   directory.DefaultSieveMaxRedirects,
+		RuleMode:           directory.DefaultSieveRuleMode,
+		MaxScriptBytes:     directory.DefaultSieveMaxScriptBytes,
+		MaxScripts:         directory.DefaultSieveMaxScripts,
+		MaxActions:         directory.DefaultSieveMaxActions,
+		MaxRedirects:       directory.DefaultSieveMaxRedirects,
+		MinVacationSeconds: sieve.DefaultMinVacationSeconds,
+		MaxVacationSeconds: sieve.DefaultMaxVacationSeconds,
 	}
 }
 
@@ -54,6 +57,10 @@ func resolvedSieveSettings(d Directory) (directory.SieveSettings, error) {
 	if s.MaxRedirects <= 0 {
 		s.MaxRedirects = def.MaxRedirects
 	}
+	if s.MaxVacationSeconds <= 0 {
+		s.MinVacationSeconds = def.MinVacationSeconds
+		s.MaxVacationSeconds = def.MaxVacationSeconds
+	}
 	return s, nil
 }
 
@@ -81,11 +88,19 @@ func fillPositive[T ~int | ~int64](dst *T, fallback T) {
 }
 
 func validateSieveSettings(s directory.SieveSettings) bool {
+	if s.DefaultIMAPSieveScript != "" {
+		if err := directory.ValidateGlobalSieveScriptName(s.DefaultIMAPSieveScript); err != nil {
+			return false
+		}
+	}
 	return directory.ValidSieveRuleMode(s.RuleMode) &&
 		s.MaxScriptBytes > 0 &&
 		s.MaxScripts > 0 &&
 		s.MaxActions > 0 &&
-		s.MaxRedirects > 0
+		s.MaxRedirects > 0 &&
+		s.MinVacationSeconds >= 0 &&
+		s.MaxVacationSeconds >= s.MinVacationSeconds &&
+		s.MaxVacationSeconds <= sieve.MaxAllowedVacationSeconds
 }
 
 func validateJMAPSettings(s directory.JMAPSettings) bool {
@@ -115,11 +130,14 @@ func (s *Server) handleSetSieveSettings(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var req struct {
-		RuleMode       *string `json:"RuleMode"`
-		MaxScriptBytes *int64  `json:"MaxScriptBytes"`
-		MaxScripts     *int    `json:"MaxScripts"`
-		MaxActions     *int    `json:"MaxActions"`
-		MaxRedirects   *int    `json:"MaxRedirects"`
+		RuleMode               *string `json:"RuleMode"`
+		MaxScriptBytes         *int64  `json:"MaxScriptBytes"`
+		MaxScripts             *int    `json:"MaxScripts"`
+		MaxActions             *int    `json:"MaxActions"`
+		MaxRedirects           *int    `json:"MaxRedirects"`
+		MinVacationSeconds     *int    `json:"MinVacationSeconds"`
+		MaxVacationSeconds     *int    `json:"MaxVacationSeconds"`
+		DefaultIMAPSieveScript *string `json:"DefaultIMAPSieveScript"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid request", http.StatusBadRequest)
@@ -130,6 +148,10 @@ func (s *Server) handleSetSieveSettings(w http.ResponseWriter, r *http.Request) 
 	setIf(&cur.MaxScripts, req.MaxScripts)
 	setIf(&cur.MaxActions, req.MaxActions)
 	setIf(&cur.MaxRedirects, req.MaxRedirects)
+	setIf(&cur.MinVacationSeconds, req.MinVacationSeconds)
+	setIf(&cur.MaxVacationSeconds, req.MaxVacationSeconds)
+	setIf(&cur.DefaultIMAPSieveScript, req.DefaultIMAPSieveScript)
+	cur.DefaultIMAPSieveScript = strings.TrimSpace(cur.DefaultIMAPSieveScript)
 	if !validateSieveSettings(cur) {
 		http.Error(w, "invalid Sieve settings", http.StatusBadRequest)
 		return
@@ -203,6 +225,9 @@ func (s *Server) fillSieveSettings(data map[string]any, failed readFailures) {
 	data["SieveMaxScripts"] = cfg.MaxScripts
 	data["SieveMaxActions"] = cfg.MaxActions
 	data["SieveMaxRedirects"] = cfg.MaxRedirects
+	data["SieveMinVacationSeconds"] = cfg.MinVacationSeconds
+	data["SieveMaxVacationSeconds"] = cfg.MaxVacationSeconds
+	data["SieveDefaultIMAPSieveScript"] = cfg.DefaultIMAPSieveScript
 }
 
 func (s *Server) fillJMAPSettings(data map[string]any, failed readFailures) {
@@ -226,13 +251,20 @@ func (s *Server) handleUISaveSieveSettings(w http.ResponseWriter, r *http.Reques
 	if _, ok := s.uiAuthorized(w, r); !ok {
 		return
 	}
+	cur, err := resolvedSieveSettings(s.dir)
+	if err != nil {
+		cur = defaultSieveSettings()
+	}
 	kb := int64(formInt(r, "sieve_max_script_kb"))
 	cfg := directory.SieveSettings{
-		RuleMode:       strings.TrimSpace(r.PostFormValue("sieve_rule_mode")),
-		MaxScriptBytes: kb << 10,
-		MaxScripts:     formInt(r, "sieve_max_scripts"),
-		MaxActions:     formInt(r, "sieve_max_actions"),
-		MaxRedirects:   formInt(r, "sieve_max_redirects"),
+		RuleMode:               strings.TrimSpace(r.PostFormValue("sieve_rule_mode")),
+		MaxScriptBytes:         kb << 10,
+		MaxScripts:             formInt(r, "sieve_max_scripts"),
+		MaxActions:             formInt(r, "sieve_max_actions"),
+		MaxRedirects:           formInt(r, "sieve_max_redirects"),
+		MinVacationSeconds:     formIntDefault(r, "sieve_min_vacation_seconds", cur.MinVacationSeconds),
+		MaxVacationSeconds:     formIntDefault(r, "sieve_max_vacation_seconds", cur.MaxVacationSeconds),
+		DefaultIMAPSieveScript: formStrDefault(r, "sieve_default_imapsieve_script", cur.DefaultIMAPSieveScript),
 	}
 	if kb < 1 || !fitsInBytes(kb, 10) || !validateSieveSettings(cfg) {
 		s.render(w, r, "sieve-panel", s.limitsPageData(r, errorNotice("limits.sieveInvalid")))
@@ -243,6 +275,20 @@ func (s *Server) handleUISaveSieveSettings(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	s.render(w, r, "sieve-panel", s.limitsPageData(r, okNotice("limits.sieveSaved")))
+}
+
+func formIntDefault(r *http.Request, key string, fallback int) int {
+	if _, present := r.PostForm[key]; !present && strings.TrimSpace(r.FormValue(key)) == "" {
+		return fallback
+	}
+	return formInt(r, key)
+}
+
+func formStrDefault(r *http.Request, key, fallback string) string {
+	if _, present := r.PostForm[key]; !present {
+		return fallback
+	}
+	return strings.TrimSpace(r.PostFormValue(key))
 }
 
 func parseJMAPSettingsForm(r *http.Request) (directory.JMAPSettings, int64, int64, int64) {

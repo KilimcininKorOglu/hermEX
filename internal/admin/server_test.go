@@ -76,38 +76,39 @@ type fakeDir struct {
 	loginLockoutFound     bool
 	// minPwLen, when set, is the stored minimum password length the fake enforces
 	// on CreateUser and SetPassword the way the directory does.
-	minPwLen          int
-	messageSize       directory.MessageSizeSettings
-	messageSizeFound  bool
-	oabSettings       directory.OABSettings
-	oabSettingsSet    bool
-	oabTenants        map[string]directory.OABTenantState
-	oabOALs           map[string]map[string]directory.OABOALState
-	oabRecords        map[string][]directory.OABRecord
-	sizeLimits        directory.SizeLimits
-	sizeLimitsFound   bool
-	sieveSettings     directory.SieveSettings
-	sieveFound        bool
-	jmapSettings      directory.JMAPSettings
-	jmapFound         bool
-	irmSettings       directory.IRMSettings
-	irmSettingsFound  bool
-	irmTemplates      []directory.IRMTemplate
-	nextIRMID         int64
-	logRetention      int
-	logRetentionFound bool
-	logSpillMB        int
-	logSpillSet       bool
-	recoverable       directory.RecoverableSettings
-	recoverableFound  bool
-	outbound          directory.OutboundSettings
-	outboundFound     bool
-	autoReply         directory.AutoReplySettings
-	autoReplyFound    bool
-	relay             directory.RelaySettings
-	relayFound        bool
-	gateways          map[string]directory.SMTPGateway
-	gatewayErr        error
+	minPwLen           int
+	messageSize        directory.MessageSizeSettings
+	messageSizeFound   bool
+	oabSettings        directory.OABSettings
+	oabSettingsSet     bool
+	oabTenants         map[string]directory.OABTenantState
+	oabOALs            map[string]map[string]directory.OABOALState
+	oabRecords         map[string][]directory.OABRecord
+	sizeLimits         directory.SizeLimits
+	sizeLimitsFound    bool
+	sieveSettings      directory.SieveSettings
+	sieveFound         bool
+	sieveGlobalScripts []directory.SieveGlobalScript
+	jmapSettings       directory.JMAPSettings
+	jmapFound          bool
+	irmSettings        directory.IRMSettings
+	irmSettingsFound   bool
+	irmTemplates       []directory.IRMTemplate
+	nextIRMID          int64
+	logRetention       int
+	logRetentionFound  bool
+	logSpillMB         int
+	logSpillSet        bool
+	recoverable        directory.RecoverableSettings
+	recoverableFound   bool
+	outbound           directory.OutboundSettings
+	outboundFound      bool
+	autoReply          directory.AutoReplySettings
+	autoReplyFound     bool
+	relay              directory.RelaySettings
+	relayFound         bool
+	gateways           map[string]directory.SMTPGateway
+	gatewayErr         error
 	// readErrs makes the named read method fail, so a test can prove a page
 	// does not render a form from a read that failed.
 	readErrs      map[string]error
@@ -872,6 +873,58 @@ func (f *fakeDir) GetSieveSettings() (directory.SieveSettings, bool, error) {
 func (f *fakeDir) SetSieveSettings(s directory.SieveSettings) error {
 	f.sieveSettings, f.sieveFound = s, true
 	return nil
+}
+func (f *fakeDir) ListSieveGlobalScripts(domainID *int64) ([]directory.SieveGlobalScript, error) {
+	if err := f.readErrs["ListSieveGlobalScripts"]; err != nil {
+		return nil, err
+	}
+	var out []directory.SieveGlobalScript
+	for _, sc := range f.sieveGlobalScripts {
+		if domainID == nil || sc.DomainID == *domainID {
+			out = append(out, sc)
+		}
+	}
+	return out, nil
+}
+func (f *fakeDir) GetSieveGlobalScript(domainID int64, name string) (directory.SieveGlobalScript, bool, error) {
+	if err := f.readErrs["GetSieveGlobalScript"]; err != nil {
+		return directory.SieveGlobalScript{}, false, err
+	}
+	for _, sc := range f.sieveGlobalScripts {
+		if sc.DomainID == domainID && sc.Name == name {
+			return sc, true, nil
+		}
+	}
+	return directory.SieveGlobalScript{}, false, nil
+}
+func (f *fakeDir) UpsertSieveGlobalScript(domainID int64, name, script string) error {
+	if err := directory.ValidateGlobalSieveScriptName(name); err != nil {
+		return err
+	}
+	for i := range f.sieveGlobalScripts {
+		if f.sieveGlobalScripts[i].DomainID == domainID && f.sieveGlobalScripts[i].Name == name {
+			f.sieveGlobalScripts[i].Script = script
+			f.sieveGlobalScripts[i].UpdatedAt = time.Now().UnixMilli()
+			return nil
+		}
+	}
+	f.sieveGlobalScripts = append(f.sieveGlobalScripts, directory.SieveGlobalScript{
+		ID:        int64(len(f.sieveGlobalScripts) + 1),
+		DomainID:  domainID,
+		Name:      name,
+		Script:    script,
+		UpdatedAt: time.Now().UnixMilli(),
+	})
+	return nil
+}
+func (f *fakeDir) DeleteSieveGlobalScript(domainID int64, name string) (bool, error) {
+	for i := range f.sieveGlobalScripts {
+		if f.sieveGlobalScripts[i].DomainID == domainID && f.sieveGlobalScripts[i].Name == name {
+			f.sieveGlobalScripts = append(f.sieveGlobalScripts[:i], f.sieveGlobalScripts[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
 }
 func (f *fakeDir) GetJMAPSettings() (directory.JMAPSettings, bool, error) {
 	return f.jmapSettings, f.jmapFound, f.readErrs["GetJMAPSettings"]

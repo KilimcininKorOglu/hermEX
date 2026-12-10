@@ -222,3 +222,41 @@ func referencedDisplayName(href string) string {
 func xmlEscape(s string) string {
 	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
 }
+
+// reportPrincipalMatch answers DAV:principal-match (RFC 3744 §9.3) by returning
+// the caller's own principal resource when targeted within the caller's hierarchy.
+func (s *Server) reportPrincipalMatch(w http.ResponseWriter, r *http.Request, caller string) {
+	dp := classify(r.URL.Path)
+	ms := &multistatus{}
+	if dp.user == "" || strings.EqualFold(dp.user, caller) {
+		ms.Responses = append(ms.Responses, principalEntryResponse(directory.GALEntry{
+			Address:     caller,
+			DisplayName: caller,
+		}))
+	}
+	s.writeMultistatus(w, ms)
+}
+
+// reportACLPrincipalPropSet answers DAV:acl-principal-prop-set (RFC 3744 §9.2)
+// by listing properties for each distinct principal present on the target ACL.
+func (s *Server) reportACLPrincipalPropSet(w http.ResponseWriter, t reportTarget) {
+	acl, err := buildCollectionACL(t.st, t.fid, t.user)
+	if err != nil {
+		s.davError(w, err, http.StatusInternalServerError)
+		return
+	}
+	ms := &multistatus{}
+	seen := map[string]bool{}
+	for _, ace := range acl.ACEs {
+		if ace.Principal == nil || ace.Principal.Href == "" || seen[ace.Principal.Href] {
+			continue
+		}
+		seen[ace.Principal.Href] = true
+		user := strings.TrimSuffix(strings.TrimPrefix(ace.Principal.Href, "/dav/principals/"), "/")
+		ms.Responses = append(ms.Responses, principalEntryResponse(directory.GALEntry{
+			Address:     user,
+			DisplayName: user,
+		}))
+	}
+	s.writeMultistatus(w, ms)
+}

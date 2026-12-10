@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"hermex/internal/directory"
 	"hermex/internal/easpolicy"
 	"hermex/internal/logging"
+	"hermex/internal/sieve"
 )
 
 var systemExtraCommands = []command{
@@ -140,9 +142,30 @@ var systemExtraCommands = []command{
 	{
 		name:    "set-sieve-settings",
 		args:    "[options]...",
-		note:    "get or set global Sieve rule mode and script limits (--rule-mode=, --max-script-bytes=, --max-scripts=, --max-actions=, --max-redirects=)",
+		note:    "get or set global Sieve rule mode and script limits (--rule-mode=, --min-vacation-seconds=, --max-vacation-seconds=, --default-imapsieve-script=, etc.)",
 		minArgs: 1, maxArgs: 0,
 		run: runSetSieveSettings,
+	},
+	{
+		name:    "list-sieve-global-scripts",
+		args:    "[--domain=DOMAIN]",
+		note:    "list system-wide or per-domain global Sieve scripts",
+		minArgs: 1, maxArgs: 2,
+		run: runListSieveGlobalScripts,
+	},
+	{
+		name:    "set-sieve-global-script",
+		args:    "--name=NAME [options]...",
+		note:    "create or replace a system-wide or per-domain global Sieve script (--domain=, --script= | --file=)",
+		minArgs: 2, maxArgs: 0,
+		run: runSetSieveGlobalScript,
+	},
+	{
+		name:    "delete-sieve-global-script",
+		args:    "--name=NAME [--domain=DOMAIN]",
+		note:    "delete a system-wide or per-domain global Sieve script",
+		minArgs: 2, maxArgs: 3,
+		run: runDeleteSieveGlobalScript,
 	},
 	{
 		name:    "set-jmap-settings",
@@ -392,42 +415,95 @@ func runSetSieveSettings(c *cmdContext) {
 			log.Fatalf("hermex-admin: set-sieve-settings: %v", err)
 		}
 	}
+	if err := validateSieveSettingsCLI(st); err != nil {
+		log.Fatalf("hermex-admin: set-sieve-settings: %v", err)
+	}
 	if err := c.dir.SetSieveSettings(st); err != nil {
 		log.Fatalf("hermex-admin: set-sieve-settings: %v", err)
 	}
 	outln("Sieve settings updated")
 }
 
+func validateSieveSettingsCLI(st directory.SieveSettings) error {
+	if st.DefaultIMAPSieveScript != "" {
+		if err := directory.ValidateGlobalSieveScriptName(st.DefaultIMAPSieveScript); err != nil {
+			return err
+		}
+	}
+	if st.MinVacationSeconds < 0 || st.MaxVacationSeconds < st.MinVacationSeconds || st.MaxVacationSeconds > sieve.MaxAllowedVacationSeconds {
+		return fmt.Errorf("invalid vacation seconds bounds %d..%d", st.MinVacationSeconds, st.MaxVacationSeconds)
+	}
+	return nil
+}
+
 func applyDefaultSieveSettingsCLI(st directory.SieveSettings, found bool) directory.SieveSettings {
 	if !found {
 		return directory.SieveSettings{
-			RuleMode:       directory.DefaultSieveRuleMode,
-			MaxScriptBytes: directory.DefaultSieveMaxScriptBytes,
-			MaxScripts:     directory.DefaultSieveMaxScripts,
-			MaxActions:     directory.DefaultSieveMaxActions,
-			MaxRedirects:   directory.DefaultSieveMaxRedirects,
+			RuleMode:           directory.DefaultSieveRuleMode,
+			MaxScriptBytes:     directory.DefaultSieveMaxScriptBytes,
+			MaxScripts:         directory.DefaultSieveMaxScripts,
+			MaxActions:         directory.DefaultSieveMaxActions,
+			MaxRedirects:       directory.DefaultSieveMaxRedirects,
+			MinVacationSeconds: sieve.DefaultMinVacationSeconds,
+			MaxVacationSeconds: sieve.DefaultMaxVacationSeconds,
 		}
+	}
+	if st.MaxVacationSeconds <= 0 {
+		st.MinVacationSeconds = sieve.DefaultMinVacationSeconds
+		st.MaxVacationSeconds = sieve.DefaultMaxVacationSeconds
 	}
 	return st
 }
 
 func parseSieveFlagCLI(arg string, st *directory.SieveSettings) error {
-	if val, ok := strings.CutPrefix(arg, "--rule-mode="); ok {
-		if !directory.ValidSieveRuleMode(val) {
-			return fmt.Errorf("invalid rule mode %q", val)
-		}
-		st.RuleMode = strings.TrimSpace(val)
-		return nil
+	if handled, err := parseSieveStringAndBytesFlagCLI(arg, st); handled {
+		return err
 	}
-	if val, ok := strings.CutPrefix(arg, "--max-script-bytes="); ok {
-		n, err := parsePositiveInt64CLI(val)
+	if val, ok := strings.CutPrefix(arg, "--min-vacation-seconds="); ok {
+		n, err := parseNonNegIntCLI(val, "min-vacation-seconds")
 		if err != nil {
 			return err
 		}
-		st.MaxScriptBytes = n
+		st.MinVacationSeconds = n
 		return nil
 	}
 	return parseSieveCountFlagCLI(arg, st)
+}
+
+func parseSieveStringAndBytesFlagCLI(arg string, st *directory.SieveSettings) (bool, error) {
+	if val, ok := strings.CutPrefix(arg, "--rule-mode="); ok {
+		if !directory.ValidSieveRuleMode(val) {
+			return true, fmt.Errorf("invalid rule mode %q", val)
+		}
+		st.RuleMode = strings.TrimSpace(val)
+		return true, nil
+	}
+	if val, ok := strings.CutPrefix(arg, "--max-script-bytes="); ok {
+		n, err := parsePositiveInt64CLI(val)
+		if err == nil {
+			st.MaxScriptBytes = n
+		}
+		return true, err
+	}
+	if val, ok := strings.CutPrefix(arg, "--default-imapsieve-script="); ok {
+		trimmed := strings.TrimSpace(val)
+		if trimmed != "" {
+			if err := directory.ValidateGlobalSieveScriptName(trimmed); err != nil {
+				return true, err
+			}
+		}
+		st.DefaultIMAPSieveScript = trimmed
+		return true, nil
+	}
+	return false, nil
+}
+
+func parseNonNegIntCLI(raw, label string) (int, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("invalid %s %q", label, raw)
+	}
+	return n, nil
 }
 
 func parseSieveCountFlagCLI(arg string, st *directory.SieveSettings) error {
@@ -438,6 +514,7 @@ func parseSieveCountFlagCLI(arg string, st *directory.SieveSettings) error {
 		{"--max-scripts=", &st.MaxScripts},
 		{"--max-actions=", &st.MaxActions},
 		{"--max-redirects=", &st.MaxRedirects},
+		{"--max-vacation-seconds=", &st.MaxVacationSeconds},
 	}
 	return applyPositiveIntFlagCLI(arg, flags)
 }
@@ -988,6 +1065,7 @@ func parseSizeLimitMBFlag(arg string, sl *directory.SizeLimits) (bool, error) {
 		{"--mapi-upload-mb=", &sl.MapiUploadMessageBytes},
 		{"--webmail-preview-mb=", &sl.WebmailPreviewMaxBytes},
 		{"--tlsrpt-mb=", &sl.TLSReportBytes},
+		{"--dav-attachment-mb=", &sl.DAVMaxAttachmentBytes},
 	}
 	for idx := range mbFlags {
 		if val, ok := strings.CutPrefix(arg, mbFlags[idx].prefix); ok {
@@ -1012,6 +1090,7 @@ func parseSizeLimitCountFlag(arg string, sl *directory.SizeLimits) error {
 		{"--pop3-line-bytes=", &sl.POP3CommandLineBytes},
 		{"--smtp-line-bytes=", &sl.SMTPCommandLineBytes},
 		{"--ews-sub-timeout=", &sl.EWSSubscriptionTimeoutMinutes},
+		{"--dav-attachments-per-resource=", &sl.DAVMaxAttachmentsPerResource},
 	}
 	for idx := range countFlags {
 		if val, ok := strings.CutPrefix(arg, countFlags[idx].prefix); ok {
@@ -1024,4 +1103,114 @@ func parseSizeLimitCountFlag(arg string, sl *directory.SizeLimits) error {
 		}
 	}
 	return fmt.Errorf("unknown option %q", arg)
+}
+
+func resolveOptionalGlobalDomainCLI(c *cmdContext, domain string) *int64 {
+	domain = strings.TrimSpace(domain)
+	if domain == "" {
+		return nil
+	}
+	id, err := resolveDomainID(c.dir, domain)
+	if err != nil {
+		log.Fatalf("hermex-admin: %s: %v", c.args[0], err)
+	}
+	return &id
+}
+
+func runListSieveGlobalScripts(c *cmdContext) {
+	var domain string
+	for _, arg := range c.args[1:] {
+		val, ok := strings.CutPrefix(arg, "--domain=")
+		if !ok {
+			log.Fatalf("hermex-admin: list-sieve-global-scripts: unknown option %q", arg)
+		}
+		domain = val
+	}
+	items, err := c.dir.ListSieveGlobalScripts(resolveOptionalGlobalDomainCLI(c, domain))
+	if err != nil {
+		log.Fatalf("hermex-admin: list-sieve-global-scripts: %v", err)
+	}
+	printJSONCLI("list-sieve-global-scripts", items)
+}
+
+func runSetSieveGlobalScript(c *cmdContext) {
+	name, domain, script, err := parseSetSieveGlobalFlags(c.args[1:])
+	if err != nil {
+		log.Fatalf("hermex-admin: set-sieve-global-script: %v", err)
+	}
+	if _, perr := sieve.Parse(script); perr != nil {
+		log.Fatalf("hermex-admin: set-sieve-global-script: invalid sieve script: %v", perr)
+	}
+	var domID int64
+	if ptr := resolveOptionalGlobalDomainCLI(c, domain); ptr != nil {
+		domID = *ptr
+	}
+	if err := c.dir.UpsertSieveGlobalScript(domID, name, script); err != nil {
+		log.Fatalf("hermex-admin: set-sieve-global-script: %v", err)
+	}
+	outln("global Sieve script saved")
+}
+
+func parseSetSieveGlobalFlags(args []string) (name, domain, script string, err error) {
+	for _, arg := range args {
+		if handled, herr := applyGlobalScriptFlag(arg, &name, &domain, &script); handled {
+			if herr != nil {
+				return "", "", "", herr
+			}
+			continue
+		}
+		return "", "", "", fmt.Errorf("unknown option %q", arg)
+	}
+	if name == "" || strings.TrimSpace(script) == "" {
+		return "", "", "", fmt.Errorf("--name and --script or --file are required")
+	}
+	return name, domain, script, nil
+}
+
+func applyGlobalScriptFlag(arg string, name, domain, script *string) (bool, error) {
+	switch {
+	case strings.HasPrefix(arg, "--name="):
+		*name = strings.TrimSpace(strings.TrimPrefix(arg, "--name="))
+	case strings.HasPrefix(arg, "--domain="):
+		*domain = strings.TrimSpace(strings.TrimPrefix(arg, "--domain="))
+	case strings.HasPrefix(arg, "--script="):
+		*script = strings.TrimPrefix(arg, "--script=")
+	case strings.HasPrefix(arg, "--file="):
+		raw, err := os.ReadFile(strings.TrimPrefix(arg, "--file=")) // #nosec G304 -- operator-supplied local script file
+		if err != nil {
+			return true, err
+		}
+		*script = string(raw)
+	default:
+		return false, nil
+	}
+	return true, nil
+}
+
+func runDeleteSieveGlobalScript(c *cmdContext) {
+	var name, domain string
+	for _, arg := range c.args[1:] {
+		if v, ok := strings.CutPrefix(arg, "--name="); ok {
+			name = strings.TrimSpace(v)
+		} else if v, ok := strings.CutPrefix(arg, "--domain="); ok {
+			domain = strings.TrimSpace(v)
+		} else {
+			log.Fatalf("hermex-admin: delete-sieve-global-script: unknown option %q", arg)
+		}
+	}
+	if name == "" {
+		log.Fatalf("hermex-admin: delete-sieve-global-script: --name is required")
+	}
+	var domID int64
+	if ptr := resolveOptionalGlobalDomainCLI(c, domain); ptr != nil {
+		domID = *ptr
+	}
+	deleted, err := c.dir.DeleteSieveGlobalScript(domID, name)
+	if err != nil {
+		log.Fatalf("hermex-admin: delete-sieve-global-script: %v", err)
+	}
+	if !deleted {
+		log.Fatalf("hermex-admin: delete-sieve-global-script: script not found")
+	}
+	outln("global Sieve script deleted")
 }

@@ -531,6 +531,11 @@ const (
 	// attachment's special handling; AttachmentFlagException is a recurring
 	// appointment's exception.
 	PrAttachmentFlags = PropTag(0x7FFD0003) // PtLong
+	// PrAttachmentHidden (PidTagAttachmentHidden, [MS-OXCMSG] 2.2.2.24) hides an
+	// internal attachment (such as a recurrence exception) from user listings.
+	PrAttachmentHidden = PropTag(0x7FFE000B) // PtBoolean
+	// PrAttachSize (PidTagAttachSize, [MS-OXCMSG] 2.2.2.5) holds attachment size.
+	PrAttachSize = PropTag(0x0E200003) // PtLong
 	// PrExceptionReplaceTime (PidTagExceptionReplaceTime, [MS-OXOCAL] 2.2.10.1.6)
 	// is the UTC start the occurrence an exception attachment replaces would have had.
 	PrExceptionReplaceTime = PropTag(0x7FF90040) // PtSysTime

@@ -36,6 +36,7 @@ func TestSizeLimitsRoundTrip(t *testing.T) {
 		MapiRequestBytes: 33554432, FreeBusyMaxTargets: 42, WebmailPreviewMaxBytes: 5242880,
 		IMAPCommandLineBytes: 32768, POP3CommandLineBytes: 4096, SMTPCommandLineBytes: 1024,
 		EWSSubscriptionTimeoutMinutes: 720, TLSReportBytes: 6291456, MapiUploadMessageBytes: 73400320,
+		DAVMaxAttachmentBytes: 26214400, DAVMaxAttachmentsPerResource: 15,
 	}
 	if err := d.SetSizeLimits(want); err != nil {
 		t.Fatal(err)
@@ -73,6 +74,8 @@ func TestSizeLimitsRefuseANegativeValue(t *testing.T) {
 		{EWSSubscriptionTimeoutMinutes: -5},
 		{TLSReportBytes: -1},
 		{MapiUploadMessageBytes: -1048576},
+		{DAVMaxAttachmentBytes: -1},
+		{DAVMaxAttachmentsPerResource: -1},
 	} {
 		wantErr(t, "SetSizeLimits accepted a negative limit", d.SetSizeLimits(bad))
 		got, found, err := d.GetSizeLimits()

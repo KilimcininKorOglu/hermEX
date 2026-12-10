@@ -63,7 +63,10 @@ func (s *Store) SetWorkHours(wh oxcfg.WorkHours) error {
 	props.Set(mapi.PrRoamingDatatypes, int32(2))
 	props.Set(mapi.PrRoamingXmlStream, raw)
 	if found && id != 0 {
-		return s.SetMessageProperties(id, props)
+		if err := s.SetMessageProperties(id, props); err != nil {
+			return err
+		}
+		return s.RemoveCalendarAvailability()
 	}
 	props.Set(mapi.PrMessageClass, oxcfg.WorkHoursClass)
 	props.Set(mapi.PrAssociated, true)
@@ -74,5 +77,5 @@ func (s *Store) SetWorkHours(wh oxcfg.WorkHours) error {
 	if createdID <= 0 {
 		return fmt.Errorf("objectstore: failed creating work hours FAI message")
 	}
-	return nil
+	return s.RemoveCalendarAvailability()
 }

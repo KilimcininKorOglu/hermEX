@@ -50,9 +50,17 @@ type Server struct {
 	// built-in defaults), held atomically so the DAV daemon's poll can apply an
 	// operator's edit while requests run, with no restart. Set them via SetMaxICal /
 	// SetMaxVCard; the PUT handlers read them live.
-	maxICal  atomic.Int64
-	maxVCard atomic.Int64
+	maxICal              atomic.Int64
+	maxVCard             atomic.Int64
+	maxAttachBytes       atomic.Int64
+	maxAttachPerResource atomic.Int64
 }
+
+// Default managed attachment limits (RFC 8607).
+const (
+	DefaultMaxAttachmentBytes        = 25 << 20
+	DefaultMaxAttachmentsPerResource = 20
+)
 
 // NewServer builds a DAV server backed by the directory for authentication and
 // account resolution.
@@ -142,6 +150,36 @@ func (s *Server) vcardLimit() int64 {
 	return DefaultMaxVCard
 }
 
+// SetMaxAttachmentBytes sets the per-attachment upload cap in bytes (0 restores default).
+func (s *Server) SetMaxAttachmentBytes(n int64) {
+	if n < 0 {
+		n = 0
+	}
+	s.maxAttachBytes.Store(n)
+}
+
+// SetMaxAttachmentsPerResource sets the max managed attachments per event (0 restores default).
+func (s *Server) SetMaxAttachmentsPerResource(n int64) {
+	if n < 0 {
+		n = 0
+	}
+	s.maxAttachPerResource.Store(n)
+}
+
+func (s *Server) attachmentByteLimit() int64 {
+	if v := s.maxAttachBytes.Load(); v > 0 {
+		return v
+	}
+	return DefaultMaxAttachmentBytes
+}
+
+func (s *Server) attachmentCountLimit() int64 {
+	if v := s.maxAttachPerResource.Load(); v > 0 {
+		return v
+	}
+	return DefaultMaxAttachmentsPerResource
+}
+
 // Handler returns the HTTP handler for the DAV server. Every path is routed
 // through one handler that authenticates first, then dispatches by method,
 // a single DAV URL serves many methods (PROPFIND/REPORT/GET/PUT/DELETE), so
@@ -155,11 +193,7 @@ func (s *Server) Handler() http.Handler {
 // route handles well-known autodiscovery, then authenticates and dispatches on
 // the HTTP method.
 func (s *Server) route(w http.ResponseWriter, r *http.Request) {
-	// RFC 6764 autodiscovery: a client bootstraps from /.well-known/{carddav,caldav}
-	// and follows the redirect to the DAV root, where a PROPFIND for
-	// current-user-principal continues the chain. The redirect itself is
-	// unauthenticated so a client can find the root before sending credentials.
-	if r.URL.Path == "/.well-known/carddav" || r.URL.Path == "/.well-known/caldav" {
+	if isWellKnownDAVPath(r.URL.Path) {
 		http.Redirect(w, r, "/dav/", http.StatusMovedPermanently)
 		return
 	}
@@ -167,23 +201,16 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// The push subscription transport (calendarserver-push, #118): a long-poll on the
-	// caller's own mailbox, held until a wake-bus change or the cadence. Routed here so
-	// it bypasses the collection dispatch below.
 	if r.URL.Path == "/dav/push" || strings.HasPrefix(r.URL.Path, "/dav/push/") {
 		s.handlePushPoll(w, r, mailbox)
 		return
 	}
-	// Object methods dispatch by collection: a calendar .ics object is served by
-	// the CalDAV handlers, everything else by the CardDAV handlers.
 	dp := classify(r.URL.Path)
-	kind, pathUser, coll := dp.kind, dp.user, dp.collection
-	// The URL principal segment is authoritative: a request for another local user's
-	// principal is served from THAT owner's mailbox, but only within the folder
-	// rights the owner granted the caller (collection sharing, #117). Anyone else is
-	// forbidden, so the principal segment can never reach a mailbox or a folder the
-	// caller was not granted.
-	target, authorized, err := s.resolveTarget(r, user, mailbox, pathUser, kind, coll)
+	if dp.kind == kindCalAttachment {
+		s.handleAttachmentDownload(w, r, user, dp.user, dp.object)
+		return
+	}
+	target, authorized, err := s.resolveTarget(r, user, mailbox, dp.user, dp.kind, dp.collection)
 	if err != nil {
 		s.davError(w, err, http.StatusInternalServerError)
 		return
@@ -192,21 +219,22 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	mailbox = target
-	// The scheduling Inbox/Outbox are routed on their own: the Outbox answers POST
-	// (free-busy / iTIP, RFC 6638 §5) plus discovery, the Inbox answers discovery.
-	// They are dispatched here rather than through the method switch below so an
-	// object or mutating method returns 405 instead of misrouting to the CardDAV
-	// handlers, which key off the Contacts folder.
+	s.dispatchAuthorizedRoute(w, r, user, target, dp.kind)
+}
+
+func isWellKnownDAVPath(p string) bool {
+	return p == "/.well-known/carddav" || p == "/.well-known/caldav"
+}
+
+func (s *Server) dispatchAuthorizedRoute(w http.ResponseWriter, r *http.Request, user, mailbox string, kind resourceKind) {
 	switch kind {
 	case kindScheduleOutbox:
 		s.routeOutbox(w, r, user, mailbox)
-		return
 	case kindScheduleInbox, kindScheduleInboxObject:
 		s.routeScheduleInbox(w, r, user, mailbox, kind)
-		return
+	default:
+		s.routeCollection(w, r, user, mailbox, kind == kindCalObject)
 	}
-	s.routeCollection(w, r, user, mailbox, kind == kindCalObject)
 }
 
 // routeOutbox serves the scheduling Outbox, which answers POST (free-busy and
@@ -234,12 +262,14 @@ func (s *Server) routeScheduleInbox(w http.ResponseWriter, r *http.Request, user
 		s.handleOptions(w, r)
 	case r.Method == "PROPFIND":
 		s.handlePropfind(w, r, user, mailbox)
+	case !object && r.Method == "PROPPATCH":
+		s.handleProppatch(w, r, mailbox)
 	case object && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 		s.handleScheduleInboxGet(w, r, mailbox)
 	case object && r.Method == http.MethodDelete:
 		s.handleScheduleInboxDelete(w, r, mailbox)
 	default:
-		w.Header().Set("Allow", "OPTIONS, PROPFIND, GET, DELETE")
+		w.Header().Set("Allow", "OPTIONS, PROPFIND, PROPPATCH, GET, DELETE")
 		http.Error(w, "method not allowed on the scheduling Inbox", http.StatusMethodNotAllowed)
 	}
 }
@@ -298,6 +328,17 @@ var collectionMethods = map[string]collectionMethod{
 	"PROPPATCH": func(s *Server, w http.ResponseWriter, r *http.Request, _, mailbox string, _ bool) {
 		s.handleProppatch(w, r, mailbox)
 	},
+	"ACL": func(s *Server, w http.ResponseWriter, r *http.Request, user, mailbox string, _ bool) {
+		s.handleACL(w, r, user, mailbox)
+	},
+	http.MethodPost: func(s *Server, w http.ResponseWriter, r *http.Request, user, mailbox string, calObject bool) {
+		if !calObject {
+			w.Header().Set("Allow", allowMethods)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		s.handleAttachmentPost(w, r, user, mailbox)
+	},
 	"COPY": func(s *Server, w http.ResponseWriter, r *http.Request, _, mailbox string, _ bool) {
 		s.handleCopyMove(w, r, mailbox, false)
 	},
@@ -316,7 +357,7 @@ func routeObjectRead(s *Server, w http.ResponseWriter, r *http.Request, user, ma
 }
 
 // allowMethods lists the DAV methods the server implements.
-const allowMethods = "OPTIONS, PROPFIND, PROPPATCH, REPORT, GET, HEAD, PUT, DELETE, MKCALENDAR, MKCOL, COPY, MOVE"
+const allowMethods = "OPTIONS, PROPFIND, PROPPATCH, REPORT, GET, HEAD, PUT, POST, DELETE, MKCALENDAR, MKCOL, COPY, MOVE, ACL"
 
 // basicAuth validates HTTP Basic credentials against the directory and returns
 // the user and mailbox path. On failure it writes a 401 challenge and returns
@@ -529,7 +570,7 @@ func (s *Server) ownerAllows(r *http.Request, ownerMaildir, authUser string, kin
 // so a client PUTs an event and lets the server deliver the iTIP rather than POSTing
 // it to the Outbox itself; levels 1 and 3 cover core WebDAV and PROPFIND/REPORT.
 func (s *Server) handleOptions(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("DAV", "1, 3, addressbook, calendar-access, calendar-auto-schedule, extended-mkcol")
+	w.Header().Set("DAV", "1, 3, addressbook, calendar-access, calendar-auto-schedule, extended-mkcol, access-control, calendar-availability, calendar-managed-attachments")
 	w.Header().Set("Allow", allowMethods)
 	w.Header().Set("Content-Length", "0")
 	w.WriteHeader(http.StatusOK)
@@ -551,6 +592,7 @@ const (
 	kindScheduleInbox                    // /dav/calendars/{user}/inbox/
 	kindScheduleInboxObject              // /dav/calendars/{user}/inbox/{name}
 	kindScheduleOutbox                   // /dav/calendars/{user}/outbox/
+	kindCalAttachment                    // /dav/attachments/{user}/{managedID}
 )
 
 // addressbookName is the single address book each mailbox exposes (its Contacts
@@ -616,21 +658,33 @@ func classify(p string) davPath {
 	case "", "/", "/dav", "/dav/":
 		return davPath{kind: kindRoot}
 	}
-	trimmed := strings.Trim(p, "/")
-	parts := strings.Split(trimmed, "/")
-	// parts[0] == "dav"
+	parts := strings.Split(strings.Trim(p, "/"), "/")
 	if len(parts) < 2 || parts[0] != "dav" {
 		return davPath{kind: kindUnknown}
 	}
 	switch parts[1] {
 	case "principals":
-		if len(parts) >= 3 {
-			return davPath{kind: kindPrincipal, user: parts[2]}
-		}
+		return classifySinglePart(parts, kindPrincipal)
 	case "addressbooks":
 		return classifyAddressbook(parts)
 	case "calendars":
 		return classifyCalendar(parts)
+	case "attachments":
+		return classifyAttachment(parts)
+	}
+	return davPath{kind: kindUnknown}
+}
+
+func classifySinglePart(parts []string, kind resourceKind) davPath {
+	if len(parts) >= 3 {
+		return davPath{kind: kind, user: parts[2]}
+	}
+	return davPath{kind: kindUnknown}
+}
+
+func classifyAttachment(parts []string) davPath {
+	if len(parts) == 4 && parts[2] != "" && parts[3] != "" {
+		return davPath{kind: kindCalAttachment, user: parts[2], object: parts[3]}
 	}
 	return davPath{kind: kindUnknown}
 }

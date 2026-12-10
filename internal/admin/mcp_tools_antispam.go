@@ -179,6 +179,7 @@ func (s *Server) registerQuarantineAndRelayConfigTools(srv *mcp.Server, sess mcp
 func (s *Server) registerLimitsTools(srv *mcp.Server, sess mcpSession) {
 	s.registerNetworkLimitTools(srv, sess)
 	s.registerRetentionTools(srv, sess)
+	s.registerSieveGlobalTools(srv, sess)
 }
 
 func (s *Server) registerNetworkLimitTools(srv *mcp.Server, sess mcpSession) {
@@ -204,7 +205,13 @@ func (s *Server) registerNetworkLimitTools(srv *mcp.Server, sess mcpSession) {
 		func() (directory.SieveSettings, bool, error) {
 			cfg, err := resolvedSieveSettings(s.dir)
 			return cfg, err == nil, err
-		}, s.dir.SetSieveSettings)
+		},
+		func(cfg directory.SieveSettings) error {
+			if !validateSieveSettings(cfg) {
+				return errSentinel("invalid Sieve settings")
+			}
+			return s.dir.SetSieveSettings(cfg)
+		})
 	mergeSettingsTool(srv, sess, "set_jmap_settings", "Configure JMAP limits, PushEnabled, WebSocketEnabled, MaxSizeBlobSet, and MaxPushSubscriptions",
 		func() (directory.JMAPSettings, bool, error) {
 			cfg, err := resolvedJMAPSettings(s.dir)

@@ -37,11 +37,11 @@ func methodRights(method string) (uint32, bool) {
 	switch method {
 	case "PROPFIND", "REPORT", http.MethodGet, http.MethodHead:
 		return mapi.FrightsReadAny, true
-	case http.MethodPut:
+	case http.MethodPut, http.MethodPost:
 		return mapi.FrightsCreate | mapi.FrightsEditAny, true
 	case http.MethodDelete:
 		return mapi.FrightsDeleteAny, true
-	case "PROPPATCH":
+	case "PROPPATCH", "ACL":
 		return mapi.FrightsOwner, true
 	}
 	return 0, false
@@ -199,8 +199,10 @@ func privilegeSetFor(rights uint32) *privilegeSet {
 		add(privilege{Unbind: empty})
 	}
 	if rights&mapi.FrightsOwner != 0 {
+		add(privilege{All: empty})
 		add(privilege{WriteProperties: empty})
 		add(privilege{ReadACL: empty})
+		add(privilege{WriteACL: empty})
 	}
 	return ps
 }
@@ -228,6 +230,9 @@ func restrictSharedResponses(st *objectstore.Store, user string, in []msResponse
 			continue
 		}
 		setPrivileges(&resp, rights)
+		if rights&mapi.FrightsOwner == 0 {
+			clearACLProps(&resp)
+		}
 		out = append(out, resp)
 	}
 	return out, nil
@@ -239,6 +244,12 @@ func setPrivileges(resp *msResponse, rights uint32) {
 		if resp.Propstat[i].Prop.CurrentUserPrivSet != nil {
 			resp.Propstat[i].Prop.CurrentUserPrivSet = privilegeSetFor(rights)
 		}
+	}
+}
+
+func clearACLProps(resp *msResponse) {
+	for i := range resp.Propstat {
+		resp.Propstat[i].Prop.ACL = nil
 	}
 }
 

@@ -6,19 +6,28 @@ import (
 )
 
 var testValidators = map[string]func(*Script, Test) error{
-	"true":              func(_ *Script, t Test) error { return expectNoTestArgs(t) },
-	"false":             func(_ *Script, t Test) error { return expectNoTestArgs(t) },
-	"size":              func(_ *Script, t Test) error { return validateSizeTest(t) },
-	"exists":            func(_ *Script, t Test) error { return validateExistsTest(t) },
-	"header":            (*Script).validateHeaderTest,
-	"address":           (*Script).validateAddrOrEnvTest,
-	"envelope":          (*Script).validateAddrOrEnvTest,
-	"string":            (*Script).validateStringTest,
-	"hasflag":           (*Script).validateHasFlagTest,
-	"date":              func(sc *Script, t Test) error { return sc.validateDateTest(t, false) },
-	"currentdate":       func(sc *Script, t Test) error { return sc.validateDateTest(t, true) },
-	"mailboxexists":     func(sc *Script, t Test) error { return sc.validateSingleListTest(t, "mailbox") },
-	"specialuse_exists": (*Script).validateSpecialUseExistsTest,
+	"true":                 func(_ *Script, t Test) error { return expectNoTestArgs(t) },
+	"false":                func(_ *Script, t Test) error { return expectNoTestArgs(t) },
+	"size":                 func(_ *Script, t Test) error { return validateSizeTest(t) },
+	"exists":               func(_ *Script, t Test) error { return validateExistsTest(t) },
+	"header":               (*Script).validateHeaderTest,
+	"address":              (*Script).validateAddrOrEnvTest,
+	"envelope":             (*Script).validateAddrOrEnvTest,
+	"string":               (*Script).validateStringTest,
+	"hasflag":              (*Script).validateHasFlagTest,
+	"date":                 func(sc *Script, t Test) error { return sc.validateDateTest(t, false) },
+	"currentdate":          func(sc *Script, t Test) error { return sc.validateDateTest(t, true) },
+	"mailboxexists":        func(sc *Script, t Test) error { return sc.validateSingleListTest(t, "mailbox") },
+	"specialuse_exists":    (*Script).validateSpecialUseExistsTest,
+	"body":                 (*Script).validateBodyTest,
+	"duplicate":            (*Script).validateDuplicateTest,
+	"spamtest":             (*Script).validateSpamTest,
+	"virustest":            (*Script).validateVirusTest,
+	"environment":          (*Script).validateEnvironmentTest,
+	"metadata":             (*Script).validateMetadataTest,
+	"metadataexists":       (*Script).validateMetadataExistsTest,
+	"servermetadata":       (*Script).validateServerMetadataTest,
+	"servermetadataexists": (*Script).validateServerMetadataExistsTest,
 }
 
 func (sc *Script) validateTest(t Test) error {
@@ -32,7 +41,13 @@ func (sc *Script) validateTest(t Test) error {
 	if !ok {
 		return &CompileError{Line: t.Line, Message: fmt.Sprintf("unknown or unsupported test %q", t.Name)}
 	}
-	return fn(sc, t)
+	if err := fn(sc, t); err != nil {
+		return err
+	}
+	if len(t.Args) > 0 {
+		return validateCompileTimeRegexArgs(t.Line, t.Args, t.Args[len(t.Args)-1])
+	}
+	return nil
 }
 
 func (sc *Script) validateNotTest(t Test) error {

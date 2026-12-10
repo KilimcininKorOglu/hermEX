@@ -37,10 +37,13 @@ func (c *conn) cmdStore(tag string, args []token, byUID bool) {
 		c.bad(tag, problem)
 		return
 	}
-	modified, reported, denied, err := c.applyStore(set, byUID, req)
+	modified, reported, storeChanges, denied, err := c.applyStore(set, byUID, req)
 	if err != nil {
 		c.no(tag, "cannot read message modseqs")
 		return
+	}
+	if len(storeChanges) > 0 && !denied {
+		c.triggerIMAPSieveFlags(storeChanges)
 	}
 	if err := c.emitStoreFetches(reported, byUID); err != nil {
 		c.no(tag, "cannot read message modseqs")
@@ -127,10 +130,15 @@ type storeRequest struct {
 // applyStore writes the requested flag change to every message in the set. It
 // returns the UIDs UNCHANGEDSINCE rejected (their modseq had moved on) and the
 // message indices to report back via FETCH.
-func (c *conn) applyStore(set seqSet, byUID bool, req storeRequest) (modified []uint32, reported []int, denied bool, err error) {
+type flagChangeItem struct {
+	uid         uint32
+	changedMask int64
+}
+
+func (c *conn) applyStore(set seqSet, byUID bool, req storeRequest) (modified []uint32, reported []int, changes []flagChangeItem, denied bool, err error) {
 	preModseqs, err := c.loadPreModseqs(req.condUsed)
 	if err != nil {
-		return nil, nil, false, err
+		return nil, nil, nil, false, err
 	}
 	max := c.storeMaxID(byUID)
 	for i := range c.sel.msgs {
@@ -145,14 +153,14 @@ func (c *conn) applyStore(set seqSet, byUID bool, req storeRequest) (modified []
 			denied = true
 			continue
 		}
-		c.storeFlags(i, req)
-		// .SILENT suppresses the FETCH, except a conditional STORE still reports the
-		// new MODSEQ so the client can track it (RFC 7162).
+		if diff := c.storeFlags(i, req); diff != 0 {
+			changes = append(changes, flagChangeItem{uid: c.sel.msgs[i].UID, changedMask: diff})
+		}
 		if !req.silent || req.condUsed {
 			reported = append(reported, i)
 		}
 	}
-	return modified, reported, denied, nil
+	return modified, reported, changes, denied, nil
 }
 
 func (c *conn) loadPreModseqs(condUsed bool) (map[uint32]uint64, error) {
@@ -179,15 +187,17 @@ func (c *conn) storeMsgKey(i int, byUID bool) uint32 {
 
 // storeFlags applies the flag change to one message, updating the session copy
 // only once the store took the write.
-func (c *conn) storeFlags(i int, req storeRequest) {
-	newFlags := applyFlagNames(c.sel.msgs[i].Flags, req.mode, req.names)
-	if newFlags == c.sel.msgs[i].Flags {
-		return
+func (c *conn) storeFlags(i int, req storeRequest) int64 {
+	oldFlags := c.sel.msgs[i].Flags
+	newFlags := applyFlagNames(oldFlags, req.mode, req.names)
+	if newFlags == oldFlags {
+		return 0
 	}
 	if err := c.selSetMessageFlags(c.sel.msgs[i].UID, newFlags); err != nil {
-		return
+		return 0
 	}
 	c.sel.msgs[i].Flags = newFlags
+	return oldFlags ^ newFlags
 }
 
 // storeFetchFields builds the FETCH data for a STORE reply: FLAGS, the UID for a
@@ -439,6 +449,7 @@ func (c *conn) cmdCopy(tag string, args []token, byUID bool) {
 		c.no(tag, copyTargetErrText(err, "copy failed"))
 		return
 	}
+	c.triggerIMAPSieveTarget("COPY", tgt, dstUIDs)
 	verb := "COPY"
 	if byUID {
 		verb = "UID COPY"
@@ -506,6 +517,7 @@ func (c *conn) cmdMove(tag string, args []token, byUID bool) {
 		c.ok(tag, verb+" completed")
 		return
 	}
+	c.triggerIMAPSieveTarget("COPY", tgt, dstUIDs)
 
 	if uidv, ok := c.targetUIDValidity(tgt); ok {
 		c.untagged("OK [COPYUID %d %s %s]", uidv, uidList(srcUIDs), uidList(dstUIDs))
@@ -622,6 +634,7 @@ func (c *conn) cmdAppend(tag string, args []token) {
 		c.no(tag, failure)
 		return
 	}
+	c.triggerIMAPSieveTarget("APPEND", tgt, uids)
 
 	if c.sameSelectedTarget(tgt) {
 		c.poll()

@@ -1,6 +1,8 @@
 package sieve
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 )
@@ -183,6 +185,9 @@ func (st *evalState) execRedirect(cmd Command) error {
 }
 
 func (st *evalState) execReject(cmd Command) error {
+	if st.in.IMAPSieve {
+		return fmt.Errorf("reject/ereject is not allowed in imapsieve")
+	}
 	if err := st.countAction(); err != nil {
 		return err
 	}
@@ -205,12 +210,29 @@ func (st *evalState) execSet(cmd Command) error {
 	if err != nil {
 		return err
 	}
-	name := strings.ToLower(cmd.Args[i].Text)
+	rawName := cmd.Args[i].Text
 	val, err := st.expand(cmd.Args[i+1].Text)
 	if err != nil {
 		return err
 	}
-	st.vars[name] = applySetModifiers(val, mods)
+	applied := applySetModifiers(val, mods)
+	return st.writeNamedVar(rawName, applied)
+}
+
+func (st *evalState) writeNamedVar(rawName, val string) error {
+	if ident, isGlobal := parseGlobalVarName(rawName); isGlobal {
+		if !st.requires["include"] {
+			return fmt.Errorf("global namespace requires include extension")
+		}
+		st.globalVars[ident] = val
+		return nil
+	}
+	low := strings.ToLower(rawName)
+	if st.globalDeclared[low] {
+		st.globalVars[low] = val
+		return nil
+	}
+	st.vars[low] = val
 	return nil
 }
 
@@ -227,15 +249,19 @@ func (st *evalState) execFlagCmd(cmd Command) error {
 	}
 	cur := st.flags
 	if varName != "" {
-		cur = st.vars[varName]
+		v, verr := st.readNamedVar(varName)
+		if verr != nil {
+			return verr
+		}
+		cur = v
 	}
 	updated := updateFlagsString(cmd.Name, parseFlagList(cur), splitTagValues(exp))
 	joined := strings.Join(updated, " ")
 	if varName != "" {
-		st.vars[varName] = joined
-		return nil
+		return st.writeNamedVar(varName, joined)
 	}
 	st.flags = joined
+	st.flagsDirty = true
 	return nil
 }
 
@@ -265,6 +291,9 @@ func updateFlagsString(op string, cur, incoming []string) []string {
 }
 
 func (st *evalState) execVacation(cmd Command) error {
+	if st.in.IMAPSieve {
+		return fmt.Errorf("vacation is not allowed in imapsieve")
+	}
 	if err := st.countAction(); err != nil {
 		return err
 	}
@@ -281,7 +310,7 @@ func (st *evalState) execVacation(cmd Command) error {
 }
 
 func (st *evalState) buildVacationAction(args []Arg) (VacationAction, error) {
-	va := VacationAction{Days: DefaultVacationDays}
+	va := VacationAction{Days: DefaultVacationDays, Seconds: DefaultVacationDays * 86400}
 	rawSigParts := []string{}
 	i := 0
 	for i < len(args) && args[i].Kind == ArgTag {
@@ -305,6 +334,11 @@ func (st *evalState) buildVacationAction(args []Arg) (VacationAction, error) {
 	if va.TemplateID == "" {
 		va.TemplateID = strings.Join(rawSigParts, "\x00")
 	}
+	sum := sha256.Sum256([]byte(va.TemplateID))
+	va.HandleKey = hex.EncodeToString(sum[:16])
+	if va.Handle != "" {
+		va.HandleKey = "h:" + hex.EncodeToString(sum[:16])
+	}
 	return va, nil
 }
 
@@ -316,6 +350,13 @@ func (st *evalState) applyVacationTag(va *VacationAction, args []Arg, i int) (in
 	case "days":
 		d := clampVacationDays(int(args[i+1].Num))
 		va.Days = d
+		va.Seconds = d * 86400
+		va.HasSeconds = false
+		return 2, "", nil
+	case "seconds":
+		sec := clampVacationSeconds(int(args[i+1].Num), st.in.Options)
+		va.Seconds = sec
+		va.HasSeconds = true
 		return 2, "", nil
 	case "subject":
 		v, err := st.expand(args[i+1].Text)
@@ -336,6 +377,24 @@ func (st *evalState) applyVacationTag(va *VacationAction, args []Arg, i int) (in
 	default:
 		return 1, "", nil
 	}
+}
+
+func clampVacationSeconds(sec int, opts Options) int {
+	minSec := opts.MinVacationSeconds
+	if minSec <= 0 && !opts.AllowZeroVacationSec {
+		minSec = DefaultMinVacationSeconds
+	}
+	maxSec := opts.MaxVacationSeconds
+	if maxSec <= 0 {
+		maxSec = DefaultMaxVacationSeconds
+	}
+	if sec < minSec {
+		return minSec
+	}
+	if sec > maxSec {
+		return maxSec
+	}
+	return sec
 }
 
 func clampVacationDays(d int) int {

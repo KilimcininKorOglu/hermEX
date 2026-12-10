@@ -11,6 +11,7 @@ import (
 
 	"hermex/internal/directory"
 	"hermex/internal/logging"
+	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 	"hermex/internal/sieve"
 )
@@ -41,10 +42,11 @@ func EnableSieve(dir SieveDirectory, logger *logging.Logger) {
 }
 
 type sievePolicy struct {
-	mode     string
-	cfg      directory.SieveSettings
-	plusAddr bool
-	enabled  bool
+	mode               string
+	cfg                directory.SieveSettings
+	plusAddr           bool
+	enabled            bool
+	hasExplicitMinZero bool
 }
 
 func resolveSievePolicy(accounts directory.Accounts, rcptAddr string) sievePolicy {
@@ -103,6 +105,7 @@ func sieveUserAllowed(dir SieveDirectory, accounts directory.Accounts, rcptAddr 
 func applyDirSieveSettings(dir SieveDirectory, rcptAddr string, pol *sievePolicy) {
 	if s, ok, err := dir.GetSieveSettings(); err == nil && ok {
 		pol.cfg = s
+		pol.hasExplicitMinZero = s.MinVacationSeconds == 0
 		if directory.ValidSieveRuleMode(s.RuleMode) {
 			pol.mode = s.RuleMode
 		}
@@ -112,6 +115,97 @@ func applyDirSieveSettings(dir SieveDirectory, rcptAddr string, pol *sievePolicy
 		pol.mode = m
 	}
 	pol.plusAddr = dir.PlusAddressingEnabled(domain)
+}
+
+type globalScriptResolver interface {
+	ResolveSieveGlobalScript(domain, name string) (directory.SieveGlobalScript, bool, error)
+}
+
+type serverMetadataReader interface {
+	GetIMAPServerMetadata(entry string) (string, bool, error)
+}
+
+type deliveryMeta struct {
+	spam  sieve.SpamInfo
+	virus sieve.VirusInfo
+	env   map[string]string
+}
+
+func buildSessionDeliveryMeta(s *session, t target, sc scoring, avInfo sieve.VirusInfo, folder int64) deliveryMeta {
+	thresh := 8
+	if sc.scored && s.thresholds != nil {
+		if ov, ok, err := s.thresholds.SpamThresholdForMaildir(t.path); err == nil && ok && ov > 0 {
+			thresh = ov
+		}
+	}
+	return deliveryMeta{
+		spam: sieve.SpamInfo{
+			Tested:    sc.scored,
+			Score:     sc.verdict.Score,
+			Threshold: thresh,
+			Spam:      folder == int64(mapi.PrivateFIDJunk) || sc.verdict.Spam,
+		},
+		virus: avInfo,
+		env: map[string]string{
+			"domain":    domainPart(t.addr),
+			"host":      s.authservID,
+			"remote-ip": remoteIPString(s.remoteAddr),
+			"location":  "MDA",
+			"phase":     "during",
+		},
+	}
+}
+
+type combinedScriptLookup struct {
+	st     *objectstore.Store
+	global globalScriptResolver
+	domain string
+}
+
+func (l combinedScriptLookup) GetScript(isGlobal bool, name string) (string, bool, error) {
+	if isGlobal {
+		if l.global == nil {
+			return "", false, nil
+		}
+		rec, ok, err := l.global.ResolveSieveGlobalScript(l.domain, name)
+		return rec.Script, ok, err
+	}
+	rec, err := l.st.GetSieveScript(name)
+	if err == objectstore.ErrNotFound {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return rec.Script, true, nil
+}
+
+type storeDuplicateLookup struct {
+	st *objectstore.Store
+}
+
+func (l storeDuplicateLookup) IsDuplicate(handle, uniqueID string, now time.Time) (bool, error) {
+	return l.st.IsSieveDuplicate(handle, uniqueID, now)
+}
+
+type storeMetadataLookup struct {
+	st     *objectstore.Store
+	server serverMetadataReader
+}
+
+func (l storeMetadataLookup) GetMailboxMetadata(mailbox, entry string) (string, bool, error) {
+	fid, ok, err := l.st.ResolveFolderPath(mailbox)
+	if err != nil || !ok {
+		return "", false, err
+	}
+	return l.st.GetIMAPMetadata(fid, entry)
+}
+
+func (l storeMetadataLookup) GetServerMetadata(entry string) (string, bool, error) {
+	if l.server == nil {
+		return "", false, nil
+	}
+	return l.server.GetIMAPServerMetadata(entry)
 }
 
 type storeMailboxLookup struct {
@@ -155,7 +249,7 @@ func (l storeMailboxLookup) HasSpecialUse(mailbox, attr string) (bool, error) {
 	return gotFID == wantFID, nil
 }
 
-func loadAndEvalSieve(accounts directory.Accounts, st *objectstore.Store, pol sievePolicy, from, rcptAddr string, raw []byte, received time.Time) (sieve.Outcome, string, bool) {
+func loadAndEvalSieveWithMeta(accounts directory.Accounts, st *objectstore.Store, pol sievePolicy, from, rcptAddr string, raw []byte, received time.Time, meta deliveryMeta) (sieve.Outcome, string, bool) {
 	rec, hasActive, err := st.GetActiveSieveScript()
 	if err != nil {
 		logPassFailure("sieve.load", rcptAddr, nil, err)
@@ -169,7 +263,19 @@ func loadAndEvalSieve(accounts directory.Accounts, st *objectstore.Store, pol si
 		logPassFailure("sieve.parse", rcptAddr, logging.Fields{"script": rec.Name}, err)
 		return sieve.Outcome{}, "", false
 	}
-	in := sieve.Input{
+	in := buildSieveInput(accounts, st, pol, from, rcptAddr, raw, received, meta)
+	out := sieve.Evaluate(sc, in)
+	if out.RuntimeErr != nil {
+		logPassFailure("sieve.eval", rcptAddr, logging.Fields{"script": rec.Name}, out.RuntimeErr)
+		return sieve.Outcome{}, "", false
+	}
+	commitSieveDuplicates(st, rcptAddr, out.DuplicateRecords, received)
+	return out, rec.Name, true
+}
+
+func buildSieveInput(accounts directory.Accounts, st *objectstore.Store, pol sievePolicy, from, rcptAddr string, raw []byte, received time.Time, meta deliveryMeta) sieve.Input {
+	globalRes, srvMeta := resolveSieveDirs(accounts)
+	return sieve.Input{
 		Raw:          raw,
 		EnvelopeFrom: bareAddress(from),
 		EnvelopeTo:   bareAddress(rcptAddr),
@@ -177,68 +283,121 @@ func loadAndEvalSieve(accounts directory.Accounts, st *objectstore.Store, pol si
 		Now:          received,
 		Zone:         directory.UserZone(accounts, rcptAddr),
 		Mailboxes:    storeMailboxLookup{st: st},
+		Scripts:      combinedScriptLookup{st: st, global: globalRes, domain: domainPart(rcptAddr)},
+		Duplicates:   storeDuplicateLookup{st: st},
+		Metadata:     storeMetadataLookup{st: st, server: srvMeta},
+		Spam:         meta.spam,
+		Virus:        meta.virus,
+		Env:          meta.env,
 		Options: sieve.Options{
-			MaxActions:     pol.cfg.MaxActions,
-			MaxRedirects:   pol.cfg.MaxRedirects,
-			PlusAddressing: pol.plusAddr,
+			MaxActions:           pol.cfg.MaxActions,
+			MaxRedirects:         pol.cfg.MaxRedirects,
+			PlusAddressing:       pol.plusAddr,
+			MinVacationSeconds:   pol.cfg.MinVacationSeconds,
+			MaxVacationSeconds:   pol.cfg.MaxVacationSeconds,
+			AllowZeroVacationSec: pol.hasExplicitMinZero,
 		},
 	}
-	out := sieve.Evaluate(sc, in)
-	if out.RuntimeErr != nil {
-		logPassFailure("sieve.eval", rcptAddr, logging.Fields{"script": rec.Name}, out.RuntimeErr)
-		return sieve.Outcome{}, "", false
-	}
-	return out, rec.Name, true
 }
 
-func deliverPreFilingSieve(accounts directory.Accounts, st *objectstore.Store, pol sievePolicy, from, rcptAddr string, raw, stored []byte, received time.Time, inboxFID int64) (handled, kept bool, info objectstore.MessageInfo, vacSent bool) {
+func resolveSieveDirs(accounts directory.Accounts) (globalScriptResolver, serverMetadataReader) {
+	dir := activeSieveDir(accounts)
+	var globalRes globalScriptResolver
+	if gr, ok := dir.(globalScriptResolver); ok {
+		globalRes = gr
+	} else if gr, ok := accounts.(globalScriptResolver); ok {
+		globalRes = gr
+	}
+	var srvMeta serverMetadataReader
+	if sr, ok := dir.(serverMetadataReader); ok {
+		srvMeta = sr
+	} else if sr, ok := accounts.(serverMetadataReader); ok {
+		srvMeta = sr
+	}
+	return globalRes, srvMeta
+}
+
+func commitSieveDuplicates(st *objectstore.Store, rcptAddr string, recs []sieve.DuplicateRecord, now time.Time) {
+	if len(recs) == 0 {
+		return
+	}
+	objRecs := make([]objectstore.SieveDuplicateRecord, len(recs))
+	for i, r := range recs {
+		objRecs[i] = objectstore.SieveDuplicateRecord{
+			Handle:       r.Handle,
+			UniqueID:     r.UniqueID,
+			ExpiresAt:    r.ExpiresAt,
+			RefreshOnHit: r.RefreshOnHit,
+		}
+	}
+	if err := st.RecordSieveDuplicates(objRecs, now); err != nil {
+		logPassFailure("sieve.duplicates", rcptAddr, nil, err)
+	}
+}
+
+func deliverPreFilingSieveWithMeta(accounts directory.Accounts, st *objectstore.Store, pol sievePolicy, from, rcptAddr string, raw, stored []byte, received time.Time, targetFID int64, meta deliveryMeta) (handled, kept bool, info objectstore.MessageInfo, vacSent bool) {
 	defer recoverSievePanic(rcptAddr, &handled)
-	out, scriptName, ok := loadAndEvalSieve(accounts, st, pol, from, rcptAddr, raw, received)
+	out, scriptName, ok := loadAndEvalSieveWithMeta(accounts, st, pol, from, rcptAddr, raw, received, meta)
 	if !ok {
 		return false, false, objectstore.MessageInfo{}, false
 	}
 	handled = true
+	suppressAutoReply := targetFID != int64(mapi.PrivateFIDInbox) || meta.spam.Spam
 	bytesToStore := selectStoredBytes(out, from, stored)
 	if out.Reject != "" {
-		if pErr := st.PreservePreFilingDiscard(inboxFID, bytesToStore, received); pErr != nil {
-			logPassFailure("sieve.preserve_reject", rcptAddr, nil, pErr)
-		}
-		emitSieveReject(rcptAddr, from, out.Reject, raw, received)
+		preserveRejectedPreFiling(st, targetFID, rcptAddr, from, out.Reject, raw, bytesToStore, received, suppressAutoReply)
 		return true, false, objectstore.MessageInfo{}, false
 	}
 	keepFallback := fileIntoTargets(st, out.FileInto, bytesToStore, received)
-	vacSent = runSieveSideEffects(accounts, st, out, scriptName, rcptAddr, from, raw, received)
+	vacSent = runSieveSideEffectsWithGuard(accounts, st, out, scriptName, rcptAddr, from, raw, received, suppressAutoReply)
 	if out.ImplicitKeep || out.ExplicitKeep || keepFallback {
 		var err error
-		info, err = st.AppendMessage(inboxFID, bytesToStore, received, sieveFlagsToMask(out.KeepFlags))
+		info, err = st.AppendMessage(targetFID, bytesToStore, received, sieveFlagsToMask(out.KeepFlags))
 		if err != nil {
 			logPassFailure("sieve.keep", rcptAddr, nil, err)
 			return false, false, objectstore.MessageInfo{}, false
 		}
-		kept = true
-	} else if len(out.FileInto) == 0 {
-		if pErr := st.PreservePreFilingDiscard(inboxFID, bytesToStore, received); pErr != nil {
-			logPassFailure("sieve.preserve_discard", rcptAddr, nil, pErr)
-		}
+		return true, true, info, vacSent
 	}
-	return handled, kept, info, vacSent
+	if len(out.FileInto) == 0 {
+		preserveDiscardedPreFiling(st, targetFID, rcptAddr, bytesToStore, received)
+	}
+	return handled, false, info, vacSent
 }
 
-func deliverPostRulesSieve(accounts directory.Accounts, st *objectstore.Store, pol sievePolicy, info *objectstore.MessageInfo, folder int64, from, rcptAddr string, raw, stored []byte, received time.Time) (stillInInbox, vacSent bool) {
+func preserveRejectedPreFiling(st *objectstore.Store, targetFID int64, rcptAddr, from, reason string, raw, bytesToStore []byte, received time.Time, suppressAutoReply bool) {
+	if pErr := st.PreservePreFilingDiscard(targetFID, bytesToStore, received); pErr != nil {
+		logPassFailure("sieve.preserve_reject", rcptAddr, nil, pErr)
+	}
+	if !suppressAutoReply {
+		emitSieveReject(rcptAddr, from, reason, raw, received)
+	}
+}
+
+func preserveDiscardedPreFiling(st *objectstore.Store, targetFID int64, rcptAddr string, bytesToStore []byte, received time.Time) {
+	if pErr := st.PreservePreFilingDiscard(targetFID, bytesToStore, received); pErr != nil {
+		logPassFailure("sieve.preserve_discard", rcptAddr, nil, pErr)
+	}
+}
+
+func deliverPostRulesSieveWithMeta(accounts directory.Accounts, st *objectstore.Store, pol sievePolicy, info *objectstore.MessageInfo, folder int64, from, rcptAddr string, raw, stored []byte, received time.Time, meta deliveryMeta) (stillInInbox, vacSent bool) {
 	stillInInbox = true
 	defer recoverSievePostPanic(rcptAddr)
-	out, scriptName, ok := loadAndEvalSieve(accounts, st, pol, from, rcptAddr, raw, received)
+	out, scriptName, ok := loadAndEvalSieveWithMeta(accounts, st, pol, from, rcptAddr, raw, received, meta)
 	if !ok {
 		return true, false
 	}
+	suppressAutoReply := folder != int64(mapi.PrivateFIDInbox) || meta.spam.Spam
 	bytesToStore := selectStoredBytes(out, from, stored)
 	if out.Reject != "" {
 		discardRespectingHold(st, folder, info.UID, rcptAddr)
-		emitSieveReject(rcptAddr, from, out.Reject, raw, received)
+		if !suppressAutoReply {
+			emitSieveReject(rcptAddr, from, out.Reject, raw, received)
+		}
 		return false, false
 	}
 	keepFallback := fileIntoTargets(st, out.FileInto, bytesToStore, received)
-	vacSent = runSieveSideEffects(accounts, st, out, scriptName, rcptAddr, from, raw, received)
+	vacSent = runSieveSideEffectsWithGuard(accounts, st, out, scriptName, rcptAddr, from, raw, received, suppressAutoReply)
 	keepInbox := out.ImplicitKeep || out.ExplicitKeep || keepFallback
 	if !keepInbox {
 		discardRespectingHold(st, folder, info.UID, rcptAddr)
@@ -367,13 +526,13 @@ func sieveFlagsToMask(flags []string) int64 {
 	return mask
 }
 
-func runSieveSideEffects(accounts directory.Accounts, st *objectstore.Store, out sieve.Outcome, scriptName, rcptAddr, from string, raw []byte, received time.Time) bool {
+func runSieveSideEffectsWithGuard(accounts directory.Accounts, st *objectstore.Store, out sieve.Outcome, scriptName, rcptAddr, from string, raw []byte, received time.Time, suppressVacation bool) bool {
 	msg, perr := mail.ReadMessage(bytes.NewReader(raw))
 	if perr != nil || autoReplySuppressed(msg.Header, from, rcptAddr) {
 		return false
 	}
 	runSieveRedirects(out.Redirects, msg, rcptAddr, raw)
-	if out.Vacation == nil {
+	if suppressVacation || out.Vacation == nil {
 		return false
 	}
 	return runSieveVacation(accounts, st, out.Vacation, scriptName, msg, rcptAddr, from, received)
@@ -411,30 +570,17 @@ func emitSieveReject(owner, envelopeFrom, reason string, raw []byte, received ti
 
 func runSieveVacation(accounts directory.Accounts, st *objectstore.Store, v *sieve.VacationAction, scriptName string, msg *mail.Message, rcptAddr, from string, received time.Time) bool {
 	to := bareAddress(from)
-	if to == "" {
+	if to == "" || OnRuleSend == nil {
 		return false
 	}
-	replyFrom := rcptAddr
-	if strings.TrimSpace(v.From) != "" {
-		replyFrom = v.From
-	}
+	replyFrom := vacationReplyFrom(rcptAddr, v.From)
 	subj := composeAutoReplySubject(v.Subject, msg.Header.Get("Subject"))
 	reply, err := buildAutoReply(replyFrom, to, subj, v.Reason, msg.Header.Get("Message-ID"), received)
 	if err != nil {
 		logPassFailure("sieve.vacation.build", rcptAddr, nil, err)
 		return false
 	}
-	key := "sieve:" + scriptName + ":" + v.HandleKey
-	win := time.Duration(v.Days) * 24 * time.Hour
-	first, err := st.ClaimAutoReplyWithin(key, to, win, received)
-	if err != nil {
-		logPassFailure("sieve.vacation.claim", rcptAddr, nil, err)
-		return false
-	}
-	if !first {
-		return false
-	}
-	if OnRuleSend == nil {
+	if !claimSieveVacationWindow(st, v, scriptName, rcptAddr, to, received) {
 		return false
 	}
 	unresolved, err := Deliver(accounts, replyFrom, []string{to}, reply, received)
@@ -448,12 +594,56 @@ func runSieveVacation(accounts directory.Accounts, st *objectstore.Store, v *sie
 	return true
 }
 
-// deliverToInbox executes Inbox filing according to the domain's configured
+func vacationReplyFrom(rcptAddr, override string) string {
+	if strings.TrimSpace(override) != "" {
+		return override
+	}
+	return rcptAddr
+}
+
+func claimSieveVacationWindow(st *objectstore.Store, v *sieve.VacationAction, scriptName, rcptAddr, to string, received time.Time) bool {
+	if v.HasSeconds && v.Seconds == 0 {
+		return true
+	}
+	win := time.Duration(v.Days) * 24 * time.Hour
+	if v.HasSeconds {
+		win = time.Duration(v.Seconds) * time.Second
+	}
+	key := "sieve:" + scriptName + ":" + v.HandleKey
+	first, err := st.ClaimAutoReplyWithin(key, to, win, received)
+	if err != nil {
+		logPassFailure("sieve.vacation.claim", rcptAddr, nil, err)
+		return false
+	}
+	return first
+}
+
+func deliverNonInbox(accounts directory.Accounts, st *objectstore.Store, from, rcptAddr string, raw, stored []byte, received time.Time, folder int64, meta deliveryMeta) error {
+	if folder == int64(mapi.PrivateFIDJunk) {
+		pol := resolveSievePolicy(accounts, rcptAddr)
+		if pol.enabled && pol.mode != directory.SieveRuleModeRulesFirst {
+			handled, _, _, _ := deliverPreFilingSieveWithMeta(accounts, st, pol, from, rcptAddr, raw, stored, received, folder, meta)
+			if handled {
+				return nil
+			}
+		}
+	}
+	info, err := st.AppendMessage(folder, stored, received, 0)
+	if err != nil {
+		return err
+	}
+	if info.ID == 0 {
+		return nil
+	}
+	return nil
+}
+
+// deliverToInboxWithMeta executes Inbox filing according to the domain's configured
 // sieve_rule_mode (sieve_first, sieve_only, or rules_first) plus OOF/meeting hooks.
-func deliverToInbox(accounts directory.Accounts, st *objectstore.Store, from, rcptAddr string, raw, stored []byte, received time.Time, folder int64) error {
+func deliverToInboxWithMeta(accounts directory.Accounts, st *objectstore.Store, from, rcptAddr string, raw, stored []byte, received time.Time, folder int64, meta deliveryMeta) error {
 	pol := resolveSievePolicy(accounts, rcptAddr)
 	if pol.enabled && pol.mode != directory.SieveRuleModeRulesFirst {
-		handled, kept, info, vacSent := deliverPreFilingSieve(accounts, st, pol, from, rcptAddr, raw, stored, received, folder)
+		handled, kept, info, vacSent := deliverPreFilingSieveWithMeta(accounts, st, pol, from, rcptAddr, raw, stored, received, folder, meta)
 		if handled {
 			if kept {
 				applyPostInboxFiling(accounts, st, pol, info, rcptAddr, from, raw, received, vacSent)
@@ -461,10 +651,10 @@ func deliverToInbox(accounts directory.Accounts, st *objectstore.Store, from, rc
 			return nil
 		}
 	}
-	return deliverAppendFirst(accounts, st, pol, from, rcptAddr, raw, stored, received, folder)
+	return deliverAppendFirstWithMeta(accounts, st, pol, from, rcptAddr, raw, stored, received, folder, meta)
 }
 
-func deliverAppendFirst(accounts directory.Accounts, st *objectstore.Store, pol sievePolicy, from, rcptAddr string, raw, stored []byte, received time.Time, folder int64) error {
+func deliverAppendFirstWithMeta(accounts directory.Accounts, st *objectstore.Store, pol sievePolicy, from, rcptAddr string, raw, stored []byte, received time.Time, folder int64, meta deliveryMeta) error {
 	info, err := st.AppendMessage(folder, stored, received, 0)
 	if err != nil {
 		return err
@@ -472,7 +662,7 @@ func deliverAppendFirst(accounts directory.Accounts, st *objectstore.Store, pol 
 	if !applyConversationAlwaysMove(st, info) && shouldRunInboxRulesAfterAppend(pol) {
 		applyInboxRules(accounts, st, info, rcptAddr, from, raw, received)
 	}
-	stillInInbox, vacSent := runPostRulesSieveIfNeeded(accounts, st, pol, &info, folder, from, rcptAddr, raw, stored, received)
+	stillInInbox, vacSent := runPostRulesSieveIfNeeded(accounts, st, pol, &info, folder, from, rcptAddr, raw, stored, received, meta)
 	if !stillInInbox {
 		return nil
 	}
@@ -485,7 +675,7 @@ func shouldRunInboxRulesAfterAppend(pol sievePolicy) bool {
 	return !pol.enabled || pol.mode != directory.SieveRuleModeSieveOnly
 }
 
-func runPostRulesSieveIfNeeded(accounts directory.Accounts, st *objectstore.Store, pol sievePolicy, info *objectstore.MessageInfo, folder int64, from, rcptAddr string, raw, stored []byte, received time.Time) (bool, bool) {
+func runPostRulesSieveIfNeeded(accounts directory.Accounts, st *objectstore.Store, pol sievePolicy, info *objectstore.MessageInfo, folder int64, from, rcptAddr string, raw, stored []byte, received time.Time, meta deliveryMeta) (bool, bool) {
 	if !pol.enabled || pol.mode != directory.SieveRuleModeRulesFirst {
 		return true, false
 	}
@@ -493,7 +683,7 @@ func runPostRulesSieveIfNeeded(accounts directory.Accounts, st *objectstore.Stor
 	if err != nil || existing.UID != info.UID {
 		return true, false
 	}
-	return deliverPostRulesSieve(accounts, st, pol, info, folder, from, rcptAddr, raw, stored, received)
+	return deliverPostRulesSieveWithMeta(accounts, st, pol, info, folder, from, rcptAddr, raw, stored, received, meta)
 }
 
 func applyPostInboxFiling(accounts directory.Accounts, st *objectstore.Store, pol sievePolicy, info objectstore.MessageInfo, rcptAddr, from string, raw []byte, received time.Time, vacSent bool) {

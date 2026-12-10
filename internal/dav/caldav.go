@@ -53,7 +53,7 @@ func (s *Server) handleCalGet(w http.ResponseWriter, r *http.Request, caller, ma
 		s.davError(w, err, http.StatusInternalServerError)
 		return
 	}
-	ics, err := exportCalObject(st, fid, msg, name)
+	ics, err := exportCalObjectForUser(st, fid, obj.ID, msg, name, dp.user)
 	if err != nil {
 		s.davError(w, err, http.StatusInternalServerError)
 		return
@@ -115,37 +115,58 @@ func (s *Server) handleCalPut(w http.ResponseWriter, r *http.Request, user, mail
 		http.Error(w, failure, status)
 		return
 	}
+	s.storeCalPut(w, r, st, fid, user, name, existing, found)
+}
 
-	body, err := serve.ReadBody(r.Body, s.icalLimit())
-	if err != nil {
-		s.davError(w, err, http.StatusBadRequest)
+func (s *Server) storeCalPut(w http.ResponseWriter, r *http.Request, st *objectstore.Store, fid int64, user, name string, existing objectstore.FolderObject, found bool) {
+	body, incomingIDs, existingIDs, ok := s.prepareCalPutBody(w, r, st, fid, existing, found)
+	if !ok {
 		return
 	}
-	msg, status, err := s.importCalendarBody(st, fid, user, body)
-	if err != nil {
-		s.davError(w, err, status)
+	msg, oldBody, ok := s.buildCalPutMessage(w, st, fid, user, name, body, existing, found)
+	if !ok {
 		return
 	}
-	tag, err := allocStringTag(st, davResourceName)
-	if err != nil {
-		s.davError(w, err, http.StatusInternalServerError)
-		return
-	}
-	msg.Props.Set(tag, name)
-
-	// Capture the prior iCalendar before replacing it so implicit scheduling can diff
-	// old against new to decide which attendees to (re-)invite or cancel (RFC 6638 §3).
-	oldBody := priorCalendarBody(st, fid, existing, found)
-
 	if err := replaceCalObject(st, fid, msg, existing, found); err != nil {
 		s.davError(w, err, http.StatusInternalServerError)
 		return
 	}
-
+	if found && eventsCollection(fid) && len(existingIDs) > 0 {
+		reconcileRemovedManagedAttachments(st, existing.ID, existingIDs, incomingIDs)
+	}
 	if created, stored := s.storedObject(st, fid, ".ics", name); stored {
 		s.stampCalPutTags(w, st, created, fid, body, user, oldBody)
 	}
 	putDone(w, found)
+}
+
+func (s *Server) prepareCalPutBody(w http.ResponseWriter, r *http.Request, st *objectstore.Store, fid int64, existing objectstore.FolderObject, found bool) ([]byte, []string, map[string]bool, bool) {
+	body, err := serve.ReadBody(r.Body, s.icalLimit())
+	if err != nil {
+		s.davError(w, err, http.StatusBadRequest)
+		return nil, nil, nil, false
+	}
+	incomingIDs := oxcical.ExtractManagedAttachIDs(body)
+	if !eventsCollection(fid) {
+		return body, incomingIDs, nil, true
+	}
+	existingIDs, okAttach := s.validateIncomingManagedIDs(w, st, existing, found, incomingIDs)
+	return body, incomingIDs, existingIDs, okAttach
+}
+
+func (s *Server) buildCalPutMessage(w http.ResponseWriter, st *objectstore.Store, fid int64, user, name string, body []byte, existing objectstore.FolderObject, found bool) (*oxcmail.Message, string, bool) {
+	msg, status, err := s.importCalendarBody(st, fid, user, body)
+	if err != nil {
+		s.davError(w, err, status)
+		return nil, "", false
+	}
+	tag, err := allocStringTag(st, davResourceName)
+	if err != nil {
+		s.davError(w, err, http.StatusInternalServerError)
+		return nil, "", false
+	}
+	msg.Props.Set(tag, name)
+	return msg, priorCalendarBody(st, fid, existing, found), true
 }
 
 // replaceCalObject stores a calendar PUT in place, managing the properties the

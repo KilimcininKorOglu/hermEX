@@ -58,4 +58,33 @@ describe('SieveScriptsPanel', () => {
     expect((container.querySelector('#sieve-script-source') as HTMLTextAreaElement).value).toContain('fileinto "Work"')
     cleanup()
   })
+
+  it('lists global scripts and inserts an include directive when clicked', async () => {
+    const resp: SieveScriptsResponse = {
+      scripts: [{ name: 'main', isActive: true, sizeBytes: 34, updatedAt: 1700000000 }],
+      active: 'main',
+      ruleMode: 'sieve_only',
+      maxScripts: 20,
+      maxScriptBytes: 65536,
+      capabilities: ['fileinto', 'include'],
+    }
+    vi.spyOn(api, 'getSieveScripts').mockResolvedValue(resp)
+    vi.spyOn(api, 'getSieveGlobalScripts').mockResolvedValue({ scripts: ['corp-spam'] })
+    vi.spyOn(api, 'getSieveScript').mockResolvedValue({
+      name: 'main',
+      isActive: true,
+      sizeBytes: 34,
+      updatedAt: 1700000000,
+      script: 'keep;',
+    })
+    const { container, cleanup } = await mount()
+    const chip = container.querySelector('[data-testid="sieve-global-scripts"] button') as HTMLButtonElement | null
+    expect(chip?.textContent).toContain(':global/corp-spam')
+    await act(async () => {
+      chip?.click()
+    })
+    const src = container.querySelector('#sieve-script-source') as HTMLTextAreaElement
+    expect(src.value).toContain('include :global "corp-spam";')
+    cleanup()
+  })
 })

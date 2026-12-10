@@ -20,6 +20,7 @@ import (
 	"hermex/internal/config"
 	"hermex/internal/connlimit"
 	"hermex/internal/directory"
+	"hermex/internal/dkimsign"
 	"hermex/internal/health"
 	"hermex/internal/imap"
 	"hermex/internal/ldapauth"
@@ -32,6 +33,7 @@ import (
 	"hermex/internal/observability"
 	"hermex/internal/podbridge"
 	"hermex/internal/publicfolder"
+	"hermex/internal/relay"
 	"hermex/internal/serve"
 	"hermex/internal/tlscert"
 )
@@ -59,6 +61,8 @@ func main() {
 	dir.SetClusterHooks(bridge)
 	pub := publicfolder.New(cfg)
 	pub.SetBridge(podbridge.NewPublicFolderBridge(bridge))
+	spool := openSpool(cfg, dir, logger)
+	mta.EnableSieve(dir, logger)
 	srv := &imap.Server{
 		Auth:           dir,
 		Accounts:       dir,
@@ -68,6 +72,8 @@ func main() {
 		Hostname:       cfg.Hostname,
 		Logger:         logger,
 		Pub:            pub,
+		Spool:          spool,
+		SieveDir:       dir,
 		Limiter:        authlimit.New(0, 0, 0),
 	}
 	// Failed-login lockout: read the stored tuning at startup and re-read it every
@@ -97,7 +103,7 @@ func main() {
 	addImplicitTLS(cfg, provider, srv)
 
 	logger.Info(logging.System, "daemon.startup", logging.Fields{"daemon": "imap", "addr": addr})
-	runUntilSignal(cfg, db, dir, logger, provider, srv, router, logClose)
+	runUntilSignal(cfg, db, dir, logger, provider, srv, router, spool.Close, logClose)
 }
 
 // openDirectory loads the config, opens the directory database and builds the
@@ -178,9 +184,18 @@ func addImplicitTLS(cfg *config.Config, provider *tlscert.Provider, srv *imap.Se
 	log.Printf("hermex-imap listening on %s (implicit TLS)", cfg.IMAPSAddr)
 }
 
+func openSpool(cfg *config.Config, dir *directory.SQLDirectory, logger *logging.Logger) *relay.Spool {
+	spool, err := relay.OpenMariaDB(cfg.RelayDSN())
+	if err != nil {
+		log.Fatalf("hermex-imap: open relay spool: %v", err)
+	}
+	spool.Signer = &dkimsign.Signer{Keys: dir, Logger: logger}
+	return spool
+}
+
 // runUntilSignal serves until a shutdown signal arrives, then drains the server and
 // closes the log sink and the directory database.
-func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory, logger *logging.Logger, provider *tlscert.Provider, srv *imap.Server, router *cluster.Router, logClose func() error) {
+func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory, logger *logging.Logger, provider *tlscert.Provider, srv *imap.Server, router *cluster.Router, cleanups ...func() error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	obsClose := observability.StartDaemon(ctx, "imap", dir, logger)
@@ -192,7 +207,8 @@ func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory,
 	}
 	comps := append([]lifecycle.Component{srv, lifecycle.Loop(router.RunMaintenance)},
 		health.Components(cfg.HealthAddrFor("imap"), "imap", checks...)...)
-	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, logClose, db.Close, func() error { obsClose(); return nil }); err != nil {
+	cleanups = append(cleanups, db.Close, func() error { obsClose(); return nil })
+	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, cleanups...); err != nil {
 		log.Fatalf("hermex-imap: %v", err)
 	}
 }

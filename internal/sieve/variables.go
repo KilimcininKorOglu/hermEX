@@ -51,17 +51,60 @@ func (st *evalState) lookupVarRef(rest string) (rep string, adv int, ok bool, er
 	if !validVarRefSyntax(name) {
 		return "", 0, false, nil
 	}
-	if strings.Contains(name, ".") {
-		return "", 0, false, fmt.Errorf("unknown variable namespace %q", name)
-	}
 	if allDigits(name) {
-		idx, perr := strconv.Atoi(name)
-		if perr != nil || idx < 0 || idx >= len(st.matchVars) {
-			return "", 2 + end + 1, true, nil
-		}
-		return st.matchVars[idx], 2 + end + 1, true, nil
+		return st.lookupMatchVar(name, 2+end+1), 2 + end + 1, true, nil
 	}
-	return st.vars[strings.ToLower(name)], 2 + end + 1, true, nil
+	val, err := st.readNamedVar(name)
+	if err != nil {
+		return "", 0, false, err
+	}
+	return val, 2 + end + 1, true, nil
+}
+
+func (st *evalState) lookupMatchVar(name string, adv int) string {
+	idx, perr := strconv.Atoi(name)
+	if perr != nil || idx < 0 || idx >= len(st.matchVars) {
+		return ""
+	}
+	return st.matchVars[idx]
+}
+
+func (st *evalState) readNamedVar(name string) (string, error) {
+	low := strings.ToLower(name)
+	if strings.Contains(low, ".") {
+		ident, isGlobal := parseGlobalVarName(low)
+		if !isGlobal || !st.requires["include"] {
+			return "", fmt.Errorf("unknown variable namespace %q", name)
+		}
+		return st.globalVars[ident], nil
+	}
+	if st.globalDeclared[low] {
+		return st.globalVars[low], nil
+	}
+	return st.vars[low], nil
+}
+
+func parseGlobalVarName(name string) (string, bool) {
+	low := strings.ToLower(name)
+	if !strings.HasPrefix(low, "global.") {
+		return "", false
+	}
+	ident := low[len("global."):]
+	if ident == "" || strings.Contains(ident, ".") || !isValidIdent(ident) {
+		return "", false
+	}
+	return ident, true
+}
+
+func isValidSetTarget(name string, allowGlobal bool) bool {
+	if isValidIdent(name) {
+		return true
+	}
+	if !allowGlobal {
+		return false
+	}
+	_, ok := parseGlobalVarName(name)
+	return ok
 }
 
 func validVarRefSyntax(name string) bool {
@@ -111,10 +154,11 @@ func allDigits(s string) bool {
 }
 
 type setModifiers struct {
-	caseAll   string // lower | upper
-	caseFirst string // lowerfirst | upperfirst
-	quote     bool
-	length    bool
+	caseAll    string // lower | upper
+	caseFirst  string // lowerfirst | upperfirst
+	quote      bool
+	quoteRegex bool
+	length     bool
 }
 
 func applySetModifiers(val string, m setModifiers) string {
@@ -132,6 +176,9 @@ func applySetModifiers(val string, m setModifiers) string {
 	}
 	if m.quote {
 		val = quoteWildcard(val)
+	}
+	if m.quoteRegex {
+		val = quoteRegex(val)
 	}
 	if m.length {
 		val = strconv.Itoa(utf8.RuneCountInString(val))

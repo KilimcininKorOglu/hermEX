@@ -14,6 +14,7 @@ func TestSystemExtraCommandsRegistered(t *testing.T) {
 		"show-mail-report", "list-health-targets", "delete-health-target",
 		"list-all-devices", "taskq-status", "list-mailbox-failures",
 		"set-autoreply-settings", "set-relay-settings", "set-digest-settings", "set-size-limits",
+		"list-sieve-global-scripts", "set-sieve-global-script", "delete-sieve-global-script",
 		"set-domain-spam-threshold", "activate-dkim", "delete-dkim",
 		"update-org", "set-mlist-owner",
 	}

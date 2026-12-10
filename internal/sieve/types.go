@@ -15,6 +15,7 @@ var Capabilities = []string{
 	"relational",
 	"variables",
 	"vacation",
+	"vacation-seconds",
 	"imap4flags",
 	"reject",
 	"ereject",
@@ -25,6 +26,17 @@ var Capabilities = []string{
 	"mailbox",
 	"special-use",
 	"editheader",
+	"body",
+	"regex",
+	"duplicate",
+	"include",
+	"spamtest",
+	"spamtestplus",
+	"virustest",
+	"environment",
+	"mboxmetadata",
+	"servermetadata",
+	"imapsieve",
 }
 
 // Comparators enumerates the built-in collations supported by header/address/envelope/string/date tests.
@@ -35,12 +47,19 @@ var Comparators = []string{
 }
 
 const (
-	DefaultMaxActions   = 32
-	DefaultMaxRedirects = 4
-	DefaultMaxDepth     = 32
-	DefaultVacationDays = 7
-	MinVacationDays     = 1
-	MaxVacationDays     = 90
+	DefaultMaxActions         = 32
+	DefaultMaxRedirects       = 4
+	DefaultMaxDepth           = 32
+	DefaultVacationDays       = 7
+	MinVacationDays           = 1
+	MaxVacationDays           = 90
+	DefaultMinVacationSeconds = 60
+	DefaultMaxVacationSeconds = 7776000 // 90 days
+	MaxAllowedVacationSeconds = (1 << 31) - 1
+	DefaultMaxIncludeDepth    = 8
+	DefaultDuplicateSeconds   = 604800  // 7 days
+	MaxDuplicateSeconds       = 2592000 // 30 days
+	DefaultBodyScanLimit      = 4 << 20 // 4 MiB
 )
 
 // CompileError describes a static syntax or semantic failure on a specific script line.
@@ -109,11 +128,55 @@ type MailboxLookup interface {
 	HasSpecialUse(mailbox, attr string) (bool, error)
 }
 
-// Options caps runtime script complexity and redirects.
+// ScriptLookup resolves included scripts for RFC 6609 (:personal or :global).
+type ScriptLookup interface {
+	GetScript(global bool, name string) (string, bool, error)
+}
+
+// DuplicateStore checks previously seen RFC 7352 duplicate keys.
+type DuplicateStore interface {
+	IsDuplicate(handle, uniqueID string, now time.Time) (bool, error)
+}
+
+// MetadataLookup reads RFC 5490 mailbox and server annotations during evaluation.
+type MetadataLookup interface {
+	GetMailboxMetadata(mailbox, entry string) (string, bool, error)
+	GetServerMetadata(entry string) (string, bool, error)
+}
+
+// SpamInfo supplies trusted server-side antispam evaluation for RFC 5235 spamtest.
+type SpamInfo struct {
+	Tested    bool
+	Score     int
+	Threshold int
+	Spam      bool
+}
+
+// VirusInfo supplies trusted server-side antivirus verdict for RFC 5235 virustest.
+type VirusInfo struct {
+	Tested bool
+	Level  int // 0=not tested, 1=clean, 2=replaced, 3=cured, 4=possibly, 5=definite
+}
+
+// DuplicateRecord records one RFC 7352 duplicate entry to commit on script success.
+type DuplicateRecord struct {
+	Handle       string
+	UniqueID     string
+	ExpiresAt    time.Time
+	RefreshOnHit bool
+}
+
+// Options caps runtime script complexity, vacation bounds, includes, and duplicates.
 type Options struct {
-	MaxActions     int
-	MaxRedirects   int
-	PlusAddressing bool
+	MaxActions              int
+	MaxRedirects            int
+	PlusAddressing          bool
+	MinVacationSeconds      int
+	MaxVacationSeconds      int
+	AllowZeroVacationSec    bool
+	MaxIncludeDepth         int
+	DefaultDuplicateSeconds int
+	MaxDuplicateSeconds     int
 }
 
 // Input provides message content, SMTP envelope, and evaluation context.
@@ -125,6 +188,13 @@ type Input struct {
 	Now          time.Time
 	Zone         *time.Location
 	Mailboxes    MailboxLookup
+	Scripts      ScriptLookup
+	Duplicates   DuplicateStore
+	Metadata     MetadataLookup
+	Spam         SpamInfo
+	Virus        VirusInfo
+	Env          map[string]string
+	IMAPSieve    bool
 	Options      Options
 }
 
@@ -143,9 +213,11 @@ type RedirectAction struct {
 	IsCopy  bool
 }
 
-// VacationAction records an RFC 5230 auto-response to emit.
+// VacationAction records an RFC 5230 / RFC 6131 auto-response to emit.
 type VacationAction struct {
 	Days       int
+	Seconds    int
+	HasSeconds bool
 	Subject    string
 	From       string
 	MIME       bool
@@ -158,17 +230,20 @@ type VacationAction struct {
 
 // Outcome captures every side effect produced by evaluating a Sieve script.
 type Outcome struct {
-	ImplicitKeep bool
-	ExplicitKeep bool
-	KeepFlags    []string
-	Discard      bool
-	FileInto     []FileAction
-	Redirects    []RedirectAction
-	Vacation     *VacationAction
-	Reject       string
-	IsEreject    bool
-	ModifiedRaw  []byte
-	RuntimeErr   error
+	ImplicitKeep     bool
+	ExplicitKeep     bool
+	KeepFlags        []string
+	FlagsModified    bool
+	FinalFlags       []string
+	Discard          bool
+	FileInto         []FileAction
+	Redirects        []RedirectAction
+	Vacation         *VacationAction
+	Reject           string
+	IsEreject        bool
+	ModifiedRaw      []byte
+	DuplicateRecords []DuplicateRecord
+	RuntimeErr       error
 }
 
 // HasCapability reports whether cap is supported by this engine.

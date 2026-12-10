@@ -60,11 +60,13 @@ func (s *Server) openSieveStore(w http.ResponseWriter, r *http.Request) (*object
 
 func (s *Server) sieveSettingsFor(email string) directory.SieveSettings {
 	cfg := directory.SieveSettings{
-		RuleMode:       directory.DefaultSieveRuleMode,
-		MaxScriptBytes: directory.DefaultSieveMaxScriptBytes,
-		MaxScripts:     directory.DefaultSieveMaxScripts,
-		MaxActions:     directory.DefaultSieveMaxActions,
-		MaxRedirects:   directory.DefaultSieveMaxRedirects,
+		RuleMode:           directory.DefaultSieveRuleMode,
+		MaxScriptBytes:     directory.DefaultSieveMaxScriptBytes,
+		MaxScripts:         directory.DefaultSieveMaxScripts,
+		MaxActions:         directory.DefaultSieveMaxActions,
+		MaxRedirects:       directory.DefaultSieveMaxRedirects,
+		MinVacationSeconds: sieve.DefaultMinVacationSeconds,
+		MaxVacationSeconds: sieve.DefaultMaxVacationSeconds,
 	}
 	provider := s.lookupSieveProvider()
 	if provider == nil {
@@ -113,7 +115,53 @@ func mergeWebmailSieveDefaults(base, stored directory.SieveSettings) directory.S
 	if stored.MaxRedirects > 0 {
 		base.MaxRedirects = stored.MaxRedirects
 	}
+	if stored.MaxVacationSeconds > 0 {
+		base.MinVacationSeconds = stored.MinVacationSeconds
+		base.MaxVacationSeconds = stored.MaxVacationSeconds
+	}
+	if stored.DefaultIMAPSieveScript != "" {
+		base.DefaultIMAPSieveScript = stored.DefaultIMAPSieveScript
+	}
 	return base
+}
+
+type sieveGlobalProvider interface {
+	ListEffectiveGlobalScriptNames(domain string) ([]string, error)
+}
+
+func (s *Server) lookupSieveGlobalProvider() sieveGlobalProvider {
+	if sp, ok := s.accounts.(sieveGlobalProvider); ok {
+		return sp
+	}
+	if sp, ok := s.auth.(sieveGlobalProvider); ok {
+		return sp
+	}
+	return nil
+}
+
+func (s *Server) handleListGlobalSieveScripts(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.session(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	if !s.sieveAccessAllowed(c.Email) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "sieve access is disabled for this account"})
+		return
+	}
+	names := []string{}
+	if gp := s.lookupSieveGlobalProvider(); gp != nil {
+		loaded, err := gp.ListEffectiveGlobalScriptNames(directory.AddressDomain(c.Email))
+		if err != nil {
+			logError("sieve-global-list", err, logging.Fields{"user": c.Email})
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not list global sieve scripts"})
+			return
+		}
+		if len(loaded) > 0 {
+			names = loaded
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"scripts": names})
 }
 
 func (s *Server) handleListSieveScripts(w http.ResponseWriter, r *http.Request) {
@@ -140,12 +188,15 @@ func (s *Server) handleListSieveScripts(w http.ResponseWriter, r *http.Request) 
 		summaries = append(summaries, toSieveSummary(items[i]))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"scripts":        summaries,
-		"active":         active,
-		"ruleMode":       mode,
-		"maxScripts":     cfg.MaxScripts,
-		"maxScriptBytes": cfg.MaxScriptBytes,
-		"capabilities":   sieve.Capabilities,
+		"scripts":                summaries,
+		"active":                 active,
+		"ruleMode":               mode,
+		"maxScripts":             cfg.MaxScripts,
+		"maxScriptBytes":         cfg.MaxScriptBytes,
+		"minVacationSeconds":     cfg.MinVacationSeconds,
+		"maxVacationSeconds":     cfg.MaxVacationSeconds,
+		"defaultImapsieveScript": cfg.DefaultIMAPSieveScript,
+		"capabilities":           sieve.Capabilities,
 	})
 }
 

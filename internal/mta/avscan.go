@@ -17,6 +17,7 @@ import (
 	"hermex/internal/logging"
 	"hermex/internal/observability"
 	"hermex/internal/quarantine"
+	"hermex/internal/sieve"
 )
 
 // virusBlocked is the error a submission returns when its message was quarantined.
@@ -178,29 +179,34 @@ func scanMessage(accounts directory.Accounts, mode avMode, from string, recipien
 // scanMessageLabelled is scanMessage with an explicit subject label, which the
 // stored-content path supplies (an attachment has no Subject header of its own).
 func scanMessageLabelled(accounts directory.Accounts, mode avMode, from string, recipients []string, raw []byte, when time.Time, label string) avDecision {
+	dec, _ := scanMessageLabelledWithStatus(accounts, mode, from, recipients, raw, when, label)
+	return dec
+}
+
+func scanMessageLabelledWithStatus(accounts directory.Accounts, mode avMode, from string, recipients []string, raw []byte, when time.Time, label string) (avDecision, sieve.VirusInfo) {
 	av := avCtx.Load()
 	if av == nil {
-		return avProceed
+		return avProceed, sieve.VirusInfo{}
 	}
 
 	scope, direction, scanOn := av.gate(mode, from, recipients)
 	if !scanOn {
-		return avProceed
+		return avProceed, sieve.VirusInfo{}
 	}
 
 	if len(raw) > av.maxScan {
 		observability.RecordAVScan("skipped")
 		av.emit(logging.LevelWarn, "av.skip.toolarge", from, logging.Fields{"bytes": len(raw)})
-		return avProceed
+		return avProceed, sieve.VirusInfo{}
 	}
 
 	res, failed, decision := av.scanRaw(mode, from, raw)
 	if failed {
-		return decision
+		return decision, sieve.VirusInfo{}
 	}
 	if res.Clean {
 		observability.RecordAVScan("clean")
-		return avProceed
+		return avProceed, sieve.VirusInfo{Tested: true, Level: 1}
 	}
 
 	entry := av.buildAVQuarantineEntry(scope, direction, from, recipients, raw, res.VirusName, label, when)
@@ -208,16 +214,15 @@ func scanMessageLabelled(accounts directory.Accounts, mode avMode, from string, 
 	if qerr != nil {
 		observability.RecordAVScan("error")
 		av.emit(logging.LevelError, "av.quarantine.fail", from, logging.Fields{"virus": res.VirusName, "err": qerr.Error()})
-		// Never deliver a known virus: defer inbound (retry), drop authenticated.
 		if mode == avInboundSMTP {
-			return avTempFail
+			return avTempFail, sieve.VirusInfo{Tested: true, Level: 5}
 		}
-		return avHandled
+		return avHandled, sieve.VirusInfo{Tested: true, Level: 5}
 	}
 	av.fileQuarantine(accounts, id, entry, raw, when)
 	observability.RecordAVScan("infected")
 	av.emit(logging.LevelWarn, "av.quarantined", from, logging.Fields{"id": id, "virus": res.VirusName, "direction": direction})
-	return avHandled
+	return avHandled, sieve.VirusInfo{Tested: true, Level: 5}
 }
 
 func (av *avConfig) buildAVQuarantineEntry(scope int64, direction, from string, recipients []string, raw []byte, virusName, label string, when time.Time) directory.QuarantineEntry {

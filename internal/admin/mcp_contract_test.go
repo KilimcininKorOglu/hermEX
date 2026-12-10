@@ -1121,8 +1121,24 @@ func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {
 	e.callOK("set_login_lockout", map[string]any{"settings": map[string]any{"max_fails": 5, "window_seconds": 300, "lockout_seconds": 900}})
 	e.callOK("set_password_policy", map[string]any{"settings": map[string]any{"min_length": 10}})
 	e.callOK("set_fetch_policy", map[string]any{"settings": map[string]any{"allow_internal_sources": false}})
-	e.callOK("set_size_limits", map[string]any{"settings": map[string]any{"imap_command_line_bytes": 8192}})
-	e.callOK("set_sieve_settings", map[string]any{"settings": map[string]any{"rule_mode": "rules_first", "max_scripts": 30}})
+	e.callOK("set_size_limits", map[string]any{"settings": map[string]any{
+		"imap_command_line_bytes":          8192,
+		"dav_max_attachment_bytes":         10485760,
+		"dav_max_attachments_per_resource": 12,
+	}})
+	e.callOK("set_sieve_settings", map[string]any{"settings": map[string]any{
+		"rule_mode":                "rules_first",
+		"max_scripts":              30,
+		"min_vacation_seconds":     30,
+		"max_vacation_seconds":     86400,
+		"default_imapsieve_script": "common",
+	}})
+	e.callOK("set_sieve_global_script", map[string]any{"domain_id": 0, "name": "common", "script": `require ["fileinto"]; fileinto "Archive";`})
+	listGlobal := e.callOK("list_sieve_global_scripts", nil)
+	if !strings.Contains(listGlobal, "common") {
+		e.t.Fatalf("list_sieve_global_scripts missing common: %s", listGlobal)
+	}
+	e.callOK("delete_sieve_global_script", map[string]any{"domain_id": 0, "name": "common"})
 	e.callOK("set_jmap_settings", map[string]any{"settings": map[string]any{
 		"max_request_bytes":       20971520,
 		"max_concurrent_requests": 8,

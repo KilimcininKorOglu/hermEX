@@ -387,6 +387,9 @@ func (s *Store) DeleteFolder(folderID int64) error {
 		return err
 	}
 	for _, fid := range subtree {
+		if _, err := s.objdb.Exec(`DELETE FROM imap_metadata WHERE folder_id=?`, fid); err != nil {
+			return err
+		}
 		if err := s.dropIndexFolder(fid); err != nil {
 			return err
 		}
