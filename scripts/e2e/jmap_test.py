@@ -400,13 +400,14 @@ def test_push_ssrf_and_eventsource(cfg: JMAPConfig) -> None:
 
 
 def test_blob_ext_querychanges_and_mdn_parse(cfg: JMAPConfig, acct_id: str) -> None:
+    email_sort = [{"property": "from", "isAscending": True}]
     res = jmap_call(
         cfg,
         [
             ["Blob/upload", {"accountId": acct_id, "create": {"b1": {"type": "text/plain", "data": [{"data:asText": "E2EBlob"}]}}}, "bu0"],
             ["Blob/get", {"accountId": acct_id, "ids": ["#b1"], "properties": ["id", "size", "data:asText", "digest:sha-256"]}, "bg0"],
             ["Mailbox/query", {"accountId": acct_id}, "mq0"],
-            ["Email/query", {"accountId": acct_id, "sort": [{"property": "from", "isAscending": True}]}, "eq0"],
+            ["Email/query", {"accountId": acct_id, "sort": email_sort}, "eq0"],
             ["Quota/query", {"accountId": acct_id}, "qq0"],
             ["MDN/parse", {"accountId": acct_id, "blobIds": ["#b1"]}, "mp0"],
         ],
@@ -421,7 +422,7 @@ def test_blob_ext_querychanges_and_mdn_parse(cfg: JMAPConfig, acct_id: str) -> N
         cfg,
         [
             ["Mailbox/queryChanges", {"accountId": acct_id, "sinceQueryState": mqs}, "mqc"],
-            ["Email/queryChanges", {"accountId": acct_id, "sinceQueryState": eqs}, "eqc"],
+            ["Email/queryChanges", {"accountId": acct_id, "sort": email_sort, "sinceQueryState": eqs}, "eqc"],
             ["Quota/queryChanges", {"accountId": acct_id, "sinceQueryState": qqs}, "qqc"],
         ],
     )
