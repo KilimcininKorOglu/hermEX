@@ -19,17 +19,27 @@ type mcpListMigrationsIn struct {
 }
 
 type mcpStartIMAPMigrationIn struct {
-	Email        string   `json:"email"`
-	Host         string   `json:"host"`
-	Port         int      `json:"port,omitempty"`
-	TLS          string   `json:"tls,omitempty" jsonschema:"ssl, starttls, or none"`
-	Verify       *bool    `json:"verify,omitempty"`
-	Username     string   `json:"username"`
-	Password     string   `json:"password"`
-	FolderPrefix string   `json:"folder_prefix,omitempty"`
-	DryRun       bool     `json:"dry_run,omitempty"`
-	SkipDedup    bool     `json:"skip_dedup,omitempty"`
-	Exclude      []string `json:"exclude,omitempty"`
+	Email               string   `json:"email"`
+	EndpointID          int64    `json:"endpoint_id,omitempty"`
+	Host                string   `json:"host,omitempty"`
+	Port                int      `json:"port,omitempty"`
+	TLS                 string   `json:"tls,omitempty" jsonschema:"ssl, starttls, or none"`
+	Verify              *bool    `json:"verify,omitempty"`
+	Username            string   `json:"username,omitempty"`
+	Password            string   `json:"password,omitempty"`
+	AuthMode            string   `json:"auth_mode,omitempty" jsonschema:"password, xoauth2, or oauthbearer"`
+	AccessToken         string   `json:"access_token,omitempty"`
+	RefreshToken        string   `json:"refresh_token,omitempty"`
+	TokenURL            string   `json:"token_url,omitempty"`
+	ClientID            string   `json:"client_id,omitempty"`
+	ClientSecret        string   `json:"client_secret,omitempty"`
+	Scopes              string   `json:"scopes,omitempty"`
+	SyncIntervalMinutes int      `json:"sync_interval_minutes,omitempty"`
+	CutoverAt           int64    `json:"cutover_at,omitempty"`
+	FolderPrefix        string   `json:"folder_prefix,omitempty"`
+	DryRun              bool     `json:"dry_run,omitempty"`
+	SkipDedup           bool     `json:"skip_dedup,omitempty"`
+	Exclude             []string `json:"exclude,omitempty"`
 }
 
 type mcpResumeMigrationIn struct {
@@ -82,6 +92,7 @@ type mcpBulkCSVIn struct {
 
 func (s *Server) registerMigrationMCPTools(srv *mcp.Server, sess mcpSession) {
 	s.registerIMAPMigrationMCPTools(srv, sess)
+	s.registerCloudMigrationMCPTools(srv, sess)
 	s.registerArchiveAndBulkMCPTools(srv, sess)
 	apiCallTool(s, srv, sess, tierSystemWrite, true, "set_migration_settings",
 		"Configure global migration upload limit, concurrency, and IMAP batch size",

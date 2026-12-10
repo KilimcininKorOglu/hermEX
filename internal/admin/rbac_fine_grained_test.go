@@ -341,3 +341,16 @@ func assertMCPToolRejected(t *testing.T, sess *mcp.ClientSession, toolName strin
 		t.Errorf("CallTool(%q) succeeded unexpectedly for unauthorized role", toolName)
 	}
 }
+
+func TestCloudMigrationRBACParityMCP(t *testing.T) {
+	assertMCPToolVisibilityForPerms(t,
+		[]directory.Permission{{Name: directory.PermDomainAdmin, Params: "1"}},
+		[]string{"list_migration_endpoints", "create_migration_endpoint", "list_migration_batches", "create_migration_batch", "trigger_migration_delta"},
+		[]string{"ensure_schema", "set_migration_settings"},
+	)
+	assertMCPToolVisibilityForPerms(t,
+		[]directory.Permission{{Name: directory.PermSystemAdminRO}},
+		[]string{"list_migration_endpoints", "list_migration_batches", "list_migrations"},
+		[]string{"create_migration_endpoint", "create_migration_batch", "delete_migration_endpoint", "trigger_migration_batch_cutover"},
+	)
+}

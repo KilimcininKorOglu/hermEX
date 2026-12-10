@@ -12,22 +12,52 @@ import (
 )
 
 type migrationJobView struct {
-	ID            int64
-	Kind          string
-	Status        string
-	TargetEmail   string
-	SourceHost    string
-	CopiedItems   int64
-	TotalItems    int64
-	SkippedItems  int64
-	FailedItems   int64
-	FoldersDone   int
-	FoldersTotal  int
-	CurrentFolder string
-	ErrorSummary  string
-	CanCancel     bool
-	CanResume     bool
-	Created       stamp
+	ID                  int64
+	Kind                string
+	Status              string
+	Phase               string
+	AuthMode            string
+	SyncIntervalMinutes int
+	TargetEmail         string
+	SourceHost          string
+	CopiedItems         int64
+	TotalItems          int64
+	SkippedItems        int64
+	FailedItems         int64
+	FoldersDone         int
+	FoldersTotal        int
+	CurrentFolder       string
+	ErrorSummary        string
+	CanCancel           bool
+	CanResume           bool
+	CanDelta            bool
+	CanCutover          bool
+	Created             stamp
+}
+
+type migrationEndpointView struct {
+	ID          int64
+	Name        string
+	Provider    string
+	DomainID    int64
+	Host        string
+	EndpointURL string
+	AuthMode    string
+	SecretReady bool
+	Enabled     bool
+}
+
+type migrationBatchView struct {
+	ID                  int64
+	Name                string
+	Status              string
+	SyncIntervalMinutes int
+	CanDelta            bool
+	CanCutover          bool
+	CanPause            bool
+	CanResume           bool
+	CanCancel           bool
+	Created             stamp
 }
 
 func (s *Server) uiScopedWriteAuth(w http.ResponseWriter, r *http.Request) (claims, bool) {
@@ -65,22 +95,97 @@ func (s *Server) migrationPageData(r *http.Request, userID int64, notice panelNo
 func (s *Server) migrationPageDataForScope(r *http.Request, userID int64, all bool, ids map[int64]bool, notice panelNotice) map[string]any {
 	users := s.scopedUserList(all, ids)
 	servers := enabledServerList(s.dir)
+	domains := s.scopedDomainList(all, ids)
+	endpoints, epErr := s.dir.ListMigrationEndpoints(domainIDList(ids), all)
+	batches, bErr := s.dir.ListMigrationBatches(domainIDList(ids), all)
 	jobs, err := s.dir.ListMigrationJobs(domainIDList(ids), all, 100)
 	c := requestClock(r)
 	views := make([]migrationJobView, 0, len(jobs))
 	for i := range jobs {
 		views = append(views, toMigrationJobView(jobs[i], c))
 	}
+	epViews := toMigrationEndpointViews(endpoints)
+	batchViews := toMigrationBatchViews(batches, c)
 	return map[string]any{
-		"Nav":         "migration",
-		"CSRF":        csrfCookieValue(r),
-		"Notice":      notice,
-		"Users":       users,
-		"Servers":     servers,
-		"Jobs":        views,
-		"JobsError":   s.listFailure("what.migrations", err),
-		"MaxUploadMB": s.effectiveMigrationSettings().MaxUploadBytes >> 20,
+		"Nav":           "migration",
+		"CSRF":          csrfCookieValue(r),
+		"Notice":        notice,
+		"IsSystemAdmin": isSystemAdminPerms(s.adminPerms(userID)),
+		"Domains":       domains,
+		"Users":         users,
+		"Servers":       servers,
+		"Endpoints":     epViews,
+		"EndpointsErr":  s.listFailure("what.migrations", epErr),
+		"Batches":       batchViews,
+		"BatchesErr":    s.listFailure("what.migrations", bErr),
+		"Jobs":          views,
+		"JobsError":     s.listFailure("what.migrations", err),
+		"MaxUploadMB":   s.effectiveMigrationSettings().MaxUploadBytes >> 20,
 	}
+}
+
+func (s *Server) scopedDomainList(all bool, ids map[int64]bool) []directory.DomainInfo {
+	doms, err := s.dir.ListDomains()
+	if err != nil {
+		return nil
+	}
+	if all {
+		return doms
+	}
+	var out []directory.DomainInfo
+	for _, d := range doms {
+		if ids[d.ID] {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func toMigrationEndpointViews(in []directory.MigrationEndpoint) []migrationEndpointView {
+	out := make([]migrationEndpointView, 0, len(in))
+	for i := range in {
+		ep := in[i]
+		out = append(out, migrationEndpointView{
+			ID:          ep.ID,
+			Name:        ep.Name,
+			Provider:    ep.Provider,
+			DomainID:    ep.DomainID,
+			Host:        ep.Host,
+			EndpointURL: ep.EndpointURL,
+			AuthMode:    ep.AuthMode,
+			SecretReady: ep.ClientSecretSet || ep.ServiceAccountSet || ep.PasswordSet,
+			Enabled:     ep.Enabled,
+		})
+	}
+	return out
+}
+
+func toMigrationBatchViews(in []directory.MigrationBatch, c clock) []migrationBatchView {
+	out := make([]migrationBatchView, 0, len(in))
+	for i := range in {
+		out = append(out, newMigrationBatchView(in[i], c))
+	}
+	return out
+}
+
+func newMigrationBatchView(b directory.MigrationBatch, c clock) migrationBatchView {
+	terminal := isTerminalMigrationStatus(b.Status)
+	return migrationBatchView{
+		ID:                  b.ID,
+		Name:                b.Name,
+		Status:              b.Status,
+		SyncIntervalMinutes: b.SyncIntervalMinutes,
+		CanDelta:            b.Status == directory.MigrationStatusSynced || b.Status == directory.MigrationStatusPaused || b.Status == directory.MigrationStatusFailed,
+		CanCutover:          !terminal,
+		CanPause:            b.Status == directory.MigrationStatusPending || b.Status == directory.MigrationStatusSynced || b.Status == directory.MigrationStatusCutoverPending,
+		CanResume:           b.Status == directory.MigrationStatusPaused || b.Status == directory.MigrationStatusFailed,
+		CanCancel:           !terminal,
+		Created:             c.unix(b.CreatedAt),
+	}
+}
+
+func isTerminalMigrationStatus(s string) bool {
+	return s == directory.MigrationStatusCompleted || s == directory.MigrationStatusCancelled || s == directory.MigrationStatusDone
 }
 
 func enabledServerList(dir Directory) []directory.Server {
@@ -98,23 +203,42 @@ func enabledServerList(dir Directory) []directory.Server {
 }
 
 func toMigrationJobView(j directory.MigrationJob, c clock) migrationJobView {
+	phase := j.Phase
+	if phase == "" {
+		phase = directory.MigrationPhaseInitial
+	}
 	return migrationJobView{
-		ID:            j.ID,
-		Kind:          j.Kind,
-		Status:        j.Status,
-		TargetEmail:   j.TargetEmail,
-		SourceHost:    j.SourceHost,
-		CopiedItems:   j.Progress.CopiedItems,
-		TotalItems:    j.Progress.TotalItems,
-		SkippedItems:  j.Progress.SkippedItems,
-		FailedItems:   j.Progress.FailedItems,
-		FoldersDone:   j.Progress.FoldersDone,
-		FoldersTotal:  j.Progress.FoldersTotal,
-		CurrentFolder: j.Progress.CurrentFolder,
-		ErrorSummary:  j.ErrorSummary,
-		CanCancel:     j.Status == directory.MigrationStatusPending || j.Status == directory.MigrationStatusRunning || j.Status == directory.MigrationStatusPaused,
-		CanResume:     j.Status == directory.MigrationStatusPaused || j.Status == directory.MigrationStatusFailed || j.Status == directory.MigrationStatusCancelled,
-		Created:       c.unix(j.CreatedAt),
+		ID:                  j.ID,
+		Kind:                j.Kind,
+		Status:              j.Status,
+		Phase:               phase,
+		AuthMode:            j.AuthMode,
+		SyncIntervalMinutes: j.SyncIntervalMinutes,
+		TargetEmail:         j.TargetEmail,
+		SourceHost:          j.SourceHost,
+		CopiedItems:         j.Progress.CopiedItems,
+		TotalItems:          j.Progress.TotalItems,
+		SkippedItems:        j.Progress.SkippedItems,
+		FailedItems:         j.Progress.FailedItems,
+		FoldersDone:         j.Progress.FoldersDone,
+		FoldersTotal:        j.Progress.FoldersTotal,
+		CurrentFolder:       j.Progress.CurrentFolder,
+		ErrorSummary:        j.ErrorSummary,
+		CanCancel:           canCancelJobStatus(j.Status),
+		CanResume:           j.Status == directory.MigrationStatusPaused || j.Status == directory.MigrationStatusFailed || j.Status == directory.MigrationStatusCancelled,
+		CanDelta:            j.Status == directory.MigrationStatusSynced || j.Status == directory.MigrationStatusPaused || j.Status == directory.MigrationStatusFailed,
+		CanCutover:          j.Status == directory.MigrationStatusSynced || j.Status == directory.MigrationStatusCutoverPending || j.Status == directory.MigrationStatusPaused,
+		Created:             c.unix(j.CreatedAt),
+	}
+}
+
+func canCancelJobStatus(s string) bool {
+	switch s {
+	case directory.MigrationStatusPending, directory.MigrationStatusRunning, directory.MigrationStatusPaused,
+		directory.MigrationStatusSynced, directory.MigrationStatusCutoverPending:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -184,15 +308,19 @@ func (s *Server) handleUIStartIMAPMigration(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	in := imapMigrationReq{
-		Email:        u.Username,
-		Host:         r.PostFormValue("host"),
-		Port:         formIntNonNeg(r, "port"),
-		TLS:          r.PostFormValue("tls"),
-		Username:     r.PostFormValue("username"),
-		Password:     r.PostFormValue("password"),
-		FolderPrefix: r.PostFormValue("folder_prefix"),
-		DryRun:       r.PostFormValue("dry_run") != "",
-		SkipDedup:    r.PostFormValue("skip_dedup") != "",
+		Email:               u.Username,
+		EndpointID:          int64(max(0, formIntNonNeg(r, "endpoint_id"))),
+		Host:                r.PostFormValue("host"),
+		Port:                formIntNonNeg(r, "port"),
+		TLS:                 r.PostFormValue("tls"),
+		Username:            r.PostFormValue("username"),
+		Password:            r.PostFormValue("password"),
+		AuthMode:            r.PostFormValue("auth_mode"),
+		AccessToken:         r.PostFormValue("access_token"),
+		SyncIntervalMinutes: max(0, formIntNonNeg(r, "sync_interval_minutes")),
+		FolderPrefix:        r.PostFormValue("folder_prefix"),
+		DryRun:              r.PostFormValue("dry_run") != "",
+		SkipDedup:           r.PostFormValue("skip_dedup") != "",
 	}
 	job, err := buildIMAPMigrationJob(u, in, cl.Login)
 	if err != nil {

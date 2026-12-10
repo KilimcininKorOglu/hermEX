@@ -288,6 +288,10 @@ type fakeDir struct {
 	migrationSettingsFound bool
 	migrationJobs          []directory.MigrationJob
 	nextMigrationJobID     int64
+	migrationEndpoints     map[int64]directory.MigrationEndpoint
+	nextMigrationEPID      int64
+	migrationBatches       map[int64]directory.MigrationBatch
+	nextMigrationBatchID   int64
 	webauthnCreds          map[string][]directory.WebAuthnCredential
 	webauthnCleared        []string
 	oauthProviders         map[int64]directory.OAuthProvider
@@ -2870,8 +2874,13 @@ func (f *fakeDir) CreateMigrationJob(j directory.MigrationJob) (int64, error) {
 	f.nextMigrationJobID++
 	j.ID = f.nextMigrationJobID
 	j.Status = directory.MigrationStatusPending
+	if j.Phase == "" {
+		j.Phase = directory.MigrationPhaseInitial
+	}
 	j.SourcePassSet = j.SourcePass != ""
+	j.OAuthTokenSet = j.OAuthToken != ""
 	j.SourcePass = ""
+	j.OAuthToken = ""
 	j.CreatedAt = time.Now().Unix()
 	j.UpdatedAt = j.CreatedAt
 	f.migrationJobs = append(f.migrationJobs, j)
@@ -2952,6 +2961,261 @@ func (f *fakeDir) HasActivePodMove(email string) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+func (f *fakeDir) CreateMigrationEndpoint(ep directory.MigrationEndpoint) (int64, error) {
+	if !directory.ValidMigrationProvider(ep.Provider) {
+		return 0, fmt.Errorf("invalid provider %q", ep.Provider)
+	}
+	if strings.TrimSpace(ep.Name) == "" {
+		return 0, errors.New("endpoint name required")
+	}
+	if f.migrationEndpoints == nil {
+		f.migrationEndpoints = map[int64]directory.MigrationEndpoint{}
+	}
+	f.nextMigrationEPID++
+	ep.ID = f.nextMigrationEPID
+	ep.ClientSecretSet = ep.ClientSecret != ""
+	ep.ServiceAccountSet = ep.ServiceAccountJSON != ""
+	ep.PasswordSet = ep.Password != ""
+	ep.CreatedAt = time.Now().Unix()
+	ep.UpdatedAt = ep.CreatedAt
+	f.migrationEndpoints[ep.ID] = ep
+	return ep.ID, nil
+}
+
+func (f *fakeDir) UpdateMigrationEndpoint(ep directory.MigrationEndpoint) (bool, error) {
+	cur, ok := f.migrationEndpoints[ep.ID]
+	if !ok {
+		return false, nil
+	}
+	if ep.Provider == "" {
+		ep.Provider = cur.Provider
+	}
+	if ep.ClientSecret == "" {
+		ep.ClientSecret = cur.ClientSecret
+	}
+	if ep.ServiceAccountJSON == "" {
+		ep.ServiceAccountJSON = cur.ServiceAccountJSON
+	}
+	if ep.Password == "" {
+		ep.Password = cur.Password
+	}
+	ep.ClientSecretSet = ep.ClientSecret != ""
+	ep.ServiceAccountSet = ep.ServiceAccountJSON != ""
+	ep.PasswordSet = ep.Password != ""
+	ep.UpdatedAt = time.Now().Unix()
+	f.migrationEndpoints[ep.ID] = ep
+	return true, nil
+}
+
+func (f *fakeDir) GetMigrationEndpoint(id int64) (directory.MigrationEndpoint, bool, error) {
+	ep, ok := f.migrationEndpoints[id]
+	if !ok {
+		return directory.MigrationEndpoint{}, false, nil
+	}
+	ep.ClientSecret = ""
+	ep.ServiceAccountJSON = ""
+	ep.Password = ""
+	return ep, true, nil
+}
+
+func (f *fakeDir) GetMigrationEndpointWithSecrets(id int64) (directory.MigrationEndpoint, bool, error) {
+	ep, ok := f.migrationEndpoints[id]
+	return ep, ok, nil
+}
+
+func (f *fakeDir) ListMigrationEndpoints(domainIDs []int64, all bool) ([]directory.MigrationEndpoint, error) {
+	allow := map[int64]bool{}
+	for _, did := range domainIDs {
+		allow[did] = true
+	}
+	var out []directory.MigrationEndpoint
+	for id := range f.migrationEndpoints {
+		ep := f.migrationEndpoints[id]
+		if !all && !allow[ep.DomainID] {
+			continue
+		}
+		ep.ClientSecret = ""
+		ep.ServiceAccountJSON = ""
+		ep.Password = ""
+		out = append(out, ep)
+	}
+	return out, nil
+}
+
+func (f *fakeDir) DeleteMigrationEndpoint(id int64) (bool, error) {
+	if _, ok := f.migrationEndpoints[id]; !ok {
+		return false, nil
+	}
+	delete(f.migrationEndpoints, id)
+	return true, nil
+}
+
+func (f *fakeDir) CreateMigrationBatch(b directory.MigrationBatch, mappings []directory.MigrationBatchMapping) (int64, error) {
+	ep, ok := f.migrationEndpoints[b.EndpointID]
+	if !ok {
+		return 0, errors.New("endpoint not found")
+	}
+	if f.migrationBatches == nil {
+		f.migrationBatches = map[int64]directory.MigrationBatch{}
+	}
+	f.nextMigrationBatchID++
+	b.ID = f.nextMigrationBatchID
+	b.Status = directory.MigrationStatusPending
+	b.CreatedAt = time.Now().Unix()
+	b.UpdatedAt = b.CreatedAt
+	f.migrationBatches[b.ID] = b
+	kind := directory.MigrationProviderJobKind(ep.Provider)
+	for _, m := range mappings {
+		f.nextMigrationJobID++
+		f.migrationJobs = append(f.migrationJobs, directory.MigrationJob{
+			ID:                  f.nextMigrationJobID,
+			Kind:                kind,
+			Status:              directory.MigrationStatusPending,
+			Phase:               directory.MigrationPhaseInitial,
+			DomainID:            b.DomainID,
+			EndpointID:          b.EndpointID,
+			BatchID:             b.ID,
+			TargetEmail:         m.TargetEmail,
+			SourceUser:          m.SourceUser,
+			SourceHost:          ep.EndpointURL,
+			AuthMode:            ep.AuthMode,
+			SyncIntervalMinutes: b.SyncIntervalMinutes,
+			CutoverAt:           b.CutoverAt,
+			CreatedAt:           b.CreatedAt,
+		})
+	}
+	return b.ID, nil
+}
+
+func (f *fakeDir) GetMigrationBatch(id int64) (directory.MigrationBatchDetail, bool, error) {
+	b, ok := f.migrationBatches[id]
+	if !ok {
+		return directory.MigrationBatchDetail{}, false, nil
+	}
+	jobs, err := f.ListMigrationJobsByBatch(id)
+	return directory.MigrationBatchDetail{Batch: b, Jobs: jobs}, true, err
+}
+
+func (f *fakeDir) ListMigrationBatches(domainIDs []int64, all bool) ([]directory.MigrationBatch, error) {
+	allow := map[int64]bool{}
+	for _, did := range domainIDs {
+		allow[did] = true
+	}
+	var out []directory.MigrationBatch
+	for id := range f.migrationBatches {
+		b := f.migrationBatches[id]
+		if all || allow[b.DomainID] {
+			out = append(out, b)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) ListMigrationJobsByBatch(batchID int64) ([]directory.MigrationJob, error) {
+	var out []directory.MigrationJob
+	for i := range f.migrationJobs {
+		if f.migrationJobs[i].BatchID == batchID {
+			out = append(out, f.migrationJobs[i])
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) TriggerMigrationDelta(id int64) (bool, error) {
+	for i := range f.migrationJobs {
+		j := &f.migrationJobs[i]
+		if j.ID == id && (j.Status == directory.MigrationStatusSynced || j.Status == directory.MigrationStatusPaused || j.Status == directory.MigrationStatusFailed) {
+			j.Status = directory.MigrationStatusPending
+			j.Phase = directory.MigrationPhaseDelta
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) TriggerMigrationCutover(id int64, cutoverAt int64) (bool, error) {
+	for i := range f.migrationJobs {
+		j := &f.migrationJobs[i]
+		if j.ID == id && j.Status != directory.MigrationStatusCompleted && j.Status != directory.MigrationStatusCancelled && j.Status != directory.MigrationStatusDone {
+			j.Status = directory.MigrationStatusPending
+			j.Phase = directory.MigrationPhaseCutover
+			j.CutoverAt = cutoverAt
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) TriggerMigrationBatchDelta(batchID int64) (int64, error) {
+	var n int64
+	for i := range f.migrationJobs {
+		j := &f.migrationJobs[i]
+		if j.BatchID == batchID && (j.Status == directory.MigrationStatusSynced || j.Status == directory.MigrationStatusPaused || j.Status == directory.MigrationStatusFailed) {
+			j.Status = directory.MigrationStatusPending
+			j.Phase = directory.MigrationPhaseDelta
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (f *fakeDir) TriggerMigrationBatchCutover(batchID int64, cutoverAt int64) (int64, error) {
+	var n int64
+	for i := range f.migrationJobs {
+		j := &f.migrationJobs[i]
+		if j.BatchID == batchID && j.Status != directory.MigrationStatusCompleted && j.Status != directory.MigrationStatusCancelled {
+			j.Status = directory.MigrationStatusPending
+			j.Phase = directory.MigrationPhaseCutover
+			j.CutoverAt = cutoverAt
+			n++
+		}
+	}
+	if b, ok := f.migrationBatches[batchID]; ok {
+		b.Status = directory.MigrationStatusPending
+		f.migrationBatches[batchID] = b
+	}
+	return n, nil
+}
+
+func (f *fakeDir) PauseMigrationBatch(batchID int64) (bool, error) {
+	if b, ok := f.migrationBatches[batchID]; ok {
+		b.Status = directory.MigrationStatusPaused
+		f.migrationBatches[batchID] = b
+		return true, nil
+	}
+	return false, nil
+}
+
+func (f *fakeDir) ResumeMigrationBatch(batchID int64) (bool, error) {
+	if b, ok := f.migrationBatches[batchID]; ok {
+		b.Status = directory.MigrationStatusPending
+		f.migrationBatches[batchID] = b
+		return true, nil
+	}
+	return false, nil
+}
+
+func (f *fakeDir) CancelMigrationBatch(batchID int64) (bool, error) {
+	if b, ok := f.migrationBatches[batchID]; ok {
+		b.Status = directory.MigrationStatusCancelled
+		f.migrationBatches[batchID] = b
+		return true, nil
+	}
+	return false, nil
+}
+
+func (f *fakeDir) DeleteMigrationBatch(batchID int64) (bool, error) {
+	if _, ok := f.migrationBatches[batchID]; !ok {
+		return false, nil
+	}
+	delete(f.migrationBatches, batchID)
+	return true, nil
+}
+
+func (f *fakeDir) RecomputeMigrationBatchStatus(int64) error {
+	return nil
 }
 
 func (f *fakeDir) ListDomainCannedResponses(domainID int64) ([]directory.CannedResponse, error) {

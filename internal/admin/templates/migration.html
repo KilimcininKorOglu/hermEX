@@ -6,13 +6,86 @@
 
 <div class="stack">
 <section class="card">
+{{template "card-head" (dict "Icon" "folder-sync" "Title" "migration.endpointsTitle" "Desc" "migration.endpointsDesc")}}
+<form class="form-grid cols-2" hx-post="/admin/ui/migration/endpoints" hx-target="#migration-endpoints-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "migration.endpointName"}} <input type="text" name="name" placeholder="M365 Tenant" required></label>
+<label>{{t "migration.endpointProvider"}}
+<select name="provider">
+<option value="m365_graph">Microsoft 365 Graph</option>
+<option value="exchange_ews">Exchange EWS</option>
+<option value="google_workspace">Google Workspace</option>
+<option value="imap_xoauth2">IMAP XOAUTH2 / OAUTHBEARER</option>
+</select></label>
+<label>{{t "migration.endpointDomain"}}
+<select name="domain_id">
+{{if .IsSystemAdmin}}<option value="0">{{t "migration.endpointGlobal"}}</option>{{end}}
+{{range .Domains}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+</select></label>
+<label>{{t "migration.endpointAuthMode"}}
+<select name="auth_mode">
+<option value="client_credentials">OAuth2 Client Credentials</option>
+<option value="refresh_token">OAuth2 Refresh Token</option>
+<option value="service_account">Google Service Account (JWT)</option>
+<option value="xoauth2">IMAP XOAUTH2</option>
+<option value="oauthbearer">IMAP OAUTHBEARER</option>
+<option value="password">Password / Basic</option>
+</select></label>
+<label>{{t "migration.sourceHost"}} <input type="text" name="host" placeholder="outlook.office365.com"></label>
+<label>{{t "migration.sourcePort"}} <input type="number" name="port" value="993" min="0" max="65535"></label>
+<label>{{t "migration.endpointURL"}} <input type="text" name="endpoint_url" placeholder="https://graph.microsoft.com/v1.0"></label>
+<label>{{t "migration.endpointTenantID"}} <input type="text" name="tenant_id"></label>
+<label>{{t "migration.endpointClientID"}} <input type="text" name="client_id"></label>
+<label>{{t "migration.endpointClientSecret"}} <input type="password" name="client_secret"></label>
+<label>{{t "migration.endpointTokenURL"}} <input type="text" name="token_url" placeholder="https://login.microsoftonline.com/.../token"></label>
+<label>{{t "migration.endpointScopes"}} <input type="text" name="scopes"></label>
+<label>{{t "migration.sourceUser"}} <input type="text" name="username"></label>
+<label>{{t "migration.sourcePass"}} <input type="password" name="password"></label>
+<label class="span-2">{{t "migration.endpointServiceAccount"}} <textarea name="service_account_json" rows="2" placeholder='{"type":"service_account",...}'></textarea></label>
+<button type="submit">{{t "migration.endpointSave"}}</button>
+</form>
+<div id="migration-endpoints-panel">{{template "migration-endpoints-panel" .}}</div>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "layers" "Title" "migration.batchesTitle" "Desc" "migration.batchesDesc")}}
+<form class="form-grid cols-2" hx-post="/admin/ui/migration/batches" hx-target="#migration-batches-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "migration.batchName"}} <input type="text" name="name" placeholder="Wave 1" required></label>
+<label>{{t "migration.batchEndpoint"}}
+<select name="endpoint_id" required>
+{{range .Endpoints}}<option value="{{.ID}}">{{.Name}} ({{.Provider}})</option>{{end}}
+</select></label>
+<label class="span-2">{{t "migration.batchMappings"}} <textarea name="mappings" rows="3" placeholder="{{t "migration.batchMappingsHint"}}" required></textarea></label>
+<label>{{t "migration.batchInterval"}} <input type="number" name="sync_interval_minutes" value="0" min="0" max="10080"></label>
+<div class="checks span-2">
+<label class="check"><input type="checkbox" name="sync_mail" value="1" checked> {{t "migration.scopeMail"}}</label>
+<label class="check"><input type="checkbox" name="sync_calendar" value="1" checked> {{t "migration.scopeCalendar"}}</label>
+<label class="check"><input type="checkbox" name="sync_contacts" value="1" checked> {{t "migration.scopeContacts"}}</label>
+<label class="check"><input type="checkbox" name="sync_tasks" value="1" checked> {{t "migration.scopeTasks"}}</label>
+<label class="check"><input type="checkbox" name="sync_rules" value="1" checked> {{t "migration.scopeRules"}}</label>
+<label class="check"><input type="checkbox" name="sync_permissions" value="1" checked> {{t "migration.scopePermissions"}}</label>
+<label class="check"><input type="checkbox" name="sync_public_folders" value="1" checked> {{t "migration.scopePublicFolders"}}</label>
+<label class="check"><input type="checkbox" name="update_existing" value="1" checked> {{t "migration.updateExisting"}}</label>
+<label class="check"><input type="checkbox" name="mirror_deletes" value="1"> {{t "migration.mirrorDeletes"}}</label>
+<label class="check"><input type="checkbox" name="dry_run" value="1"> {{t "migration.dryRun"}}</label>
+</div>
+<button type="submit">{{t "migration.startBatch"}}</button>
+</form>
+<div id="migration-batches-panel">{{template "migration-batches-panel" .}}</div>
+</section>
+
+<section class="card">
 {{template "card-head" (dict "Icon" "folder-sync" "Title" "migration.imapTitle" "Desc" "migration.imapDesc")}}
 <form class="form-grid cols-2" hx-post="/admin/ui/migration/imap" hx-target="#migration-jobs-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <label>{{t "migration.targetUser"}}
 <select name="email" required>
 {{range .Users}}<option value="{{.Username}}">{{.Username}}</option>{{end}}
 </select></label>
-<label>{{t "migration.sourceHost"}} <input type="text" name="host" placeholder="imap.example.com" required></label>
+<label>{{t "migration.endpointOptional"}}
+<select name="endpoint_id">
+<option value="0">-</option>
+{{range .Endpoints}}<option value="{{.ID}}">{{.Name}} ({{.Provider}})</option>{{end}}
+</select></label>
+<label>{{t "migration.sourceHost"}} <input type="text" name="host" placeholder="imap.example.com"></label>
 <label>{{t "migration.sourcePort"}} <input type="number" name="port" value="993" min="1" max="65535"></label>
 <label>{{t "migration.security"}}
 <select name="tls">
@@ -20,8 +93,16 @@
 <option value="starttls">STARTTLS (143)</option>
 <option value="none">{{t "migration.tlsNone"}}</option>
 </select></label>
-<label>{{t "migration.sourceUser"}} <input type="text" name="username" required></label>
-<label>{{t "migration.sourcePass"}} <input type="password" name="password" required></label>
+<label>{{t "migration.authMode"}}
+<select name="auth_mode">
+<option value="password">Password</option>
+<option value="xoauth2">XOAUTH2 (TLS)</option>
+<option value="oauthbearer">OAUTHBEARER (TLS)</option>
+</select></label>
+<label>{{t "migration.sourceUser"}} <input type="text" name="username"></label>
+<label>{{t "migration.sourcePass"}} <input type="password" name="password"></label>
+<label>{{t "migration.oauthToken"}} <input type="password" name="access_token"></label>
+<label>{{t "migration.syncInterval"}} <input type="number" name="sync_interval_minutes" value="0" min="0" max="10080"></label>
 <label>{{t "migration.folderPrefix"}} <input type="text" name="folder_prefix" placeholder="Archive"></label>
 <div class="checks">
 <label class="check"><input type="checkbox" name="dry_run" value="1"> {{t "migration.dryRun"}}</label>
@@ -153,20 +234,67 @@
 {{define "migration-jobs-panel"}}
 {{template "notice" .Notice}}
 <table class="grid">
-<thead><tr><th>ID</th><th>{{t "migration.colTarget"}}</th><th>{{t "migration.colSource"}}</th><th>{{t "migration.colStatus"}}</th><th>{{t "migration.colProgress"}}</th><th>{{t "migration.colActions"}}</th></tr></thead>
+<thead><tr><th>ID</th><th>{{t "migration.colTarget"}}</th><th>{{t "migration.colSource"}}</th><th>{{t "migration.colPhase"}}</th><th>{{t "migration.colStatus"}}</th><th>{{t "migration.colProgress"}}</th><th>{{t "migration.colActions"}}</th></tr></thead>
 <tbody>
 {{range .Jobs}}<tr>
 <td>#{{.ID}}</td>
 <td>{{.TargetEmail}}</td>
 <td>{{.SourceHost}}</td>
+<td><span class="badge">{{.Phase}}</span></td>
 <td><span class="badge">{{.Status}}</span></td>
 <td>{{.CopiedItems}} / {{.TotalItems}} ({{.FoldersDone}}/{{.FoldersTotal}}) {{.CurrentFolder}}{{if .ErrorSummary}} <small class="error">{{.ErrorSummary}}</small>{{end}}</td>
 <td class="nowrap">
+{{if .CanDelta}}<button type="button" class="secondary" hx-post="/admin/ui/migration/{{.ID}}/delta" hx-target="#migration-jobs-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>{{t "migration.delta"}}</button>{{end}}
+{{if .CanCutover}}<button type="button" class="secondary" hx-post="/admin/ui/migration/{{.ID}}/cutover" hx-target="#migration-jobs-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>{{t "migration.cutover"}}</button>{{end}}
 {{if .CanCancel}}<button type="button" class="secondary" hx-post="/admin/ui/migration/{{.ID}}/cancel" hx-target="#migration-jobs-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>{{t "migration.cancel"}}</button>{{end}}
 {{if .CanResume}}<button type="button" class="secondary" hx-post="/admin/ui/migration/{{.ID}}/resume" hx-target="#migration-jobs-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>{{t "migration.resume"}}</button>{{end}}
 </td>
 </tr>
-{{else}}<tr><td colspan="6" class="empty{{if .JobsError}} failed{{end}}">{{t (or .JobsError "migration.none")}}</td></tr>{{end}}
+{{else}}<tr><td colspan="7" class="empty{{if .JobsError}} failed{{end}}">{{t (or .JobsError "migration.none")}}</td></tr>{{end}}
+</tbody>
+</table>
+{{end}}
+
+{{define "migration-endpoints-panel"}}
+{{template "notice" .Notice}}
+<table class="grid">
+<thead><tr><th>ID</th><th>{{t "migration.endpointName"}}</th><th>{{t "migration.colProvider"}}</th><th>{{t "migration.endpointAuthMode"}}</th><th>{{t "migration.colActions"}}</th></tr></thead>
+<tbody>
+{{range .Endpoints}}<tr>
+<td>#{{.ID}}</td>
+<td>{{.Name}}</td>
+<td>{{.Provider}}</td>
+<td>{{.AuthMode}}</td>
+<td class="nowrap">
+<button type="button" class="secondary" hx-post="/admin/ui/migration/endpoints/{{.ID}}/test" hx-target="#migration-endpoints-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>{{t "migration.endpointTest"}}</button>
+<button type="button" class="secondary" hx-post="/admin/ui/migration/endpoints/{{.ID}}/delete" hx-target="#migration-endpoints-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>{{t "migration.delete"}}</button>
+</td>
+</tr>
+{{else}}<tr><td colspan="5" class="empty">{{t "migration.endpointsNone"}}</td></tr>{{end}}
+</tbody>
+</table>
+{{end}}
+
+{{define "migration-batches-panel"}}
+{{template "notice" .Notice}}
+<table class="grid">
+<thead><tr><th>ID</th><th>{{t "migration.batchName"}}</th><th>{{t "migration.colStatus"}}</th><th>{{t "migration.colInterval"}}</th><th>{{t "migration.colActions"}}</th></tr></thead>
+<tbody>
+{{range .Batches}}<tr>
+<td>#{{.ID}}</td>
+<td>{{.Name}}</td>
+<td><span class="badge">{{.Status}}</span></td>
+<td>{{.SyncIntervalMinutes}}m</td>
+<td class="nowrap">
+{{if .CanDelta}}<button type="button" class="secondary" hx-post="/admin/ui/migration/batches/{{.ID}}/delta" hx-target="#migration-batches-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>{{t "migration.delta"}}</button>{{end}}
+{{if .CanCutover}}<button type="button" class="secondary" hx-post="/admin/ui/migration/batches/{{.ID}}/cutover" hx-target="#migration-batches-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>{{t "migration.cutover"}}</button>{{end}}
+{{if .CanPause}}<button type="button" class="secondary" hx-post="/admin/ui/migration/batches/{{.ID}}/pause" hx-target="#migration-batches-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>{{t "migration.pause"}}</button>{{end}}
+{{if .CanResume}}<button type="button" class="secondary" hx-post="/admin/ui/migration/batches/{{.ID}}/resume" hx-target="#migration-batches-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>{{t "migration.resume"}}</button>{{end}}
+{{if .CanCancel}}<button type="button" class="secondary" hx-post="/admin/ui/migration/batches/{{.ID}}/cancel" hx-target="#migration-batches-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>{{t "migration.cancel"}}</button>{{end}}
+<button type="button" class="secondary" hx-post="/admin/ui/migration/batches/{{.ID}}/delete" hx-target="#migration-batches-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>{{t "migration.delete"}}</button>
+</td>
+</tr>
+{{else}}<tr><td colspan="5" class="empty">{{t "migration.batchesNone"}}</td></tr>{{end}}
 </tbody>
 </table>
 {{end}}

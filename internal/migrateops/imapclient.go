@@ -47,6 +47,8 @@ type imapClient struct {
 	w    *bufio.Writer
 	tagN int
 	host string
+	port int
+	tls  bool
 }
 
 func dialIMAP(ctx context.Context, host string, port int, tlsMode string, verifyTLS, allowInternal bool) (*imapClient, error) {
@@ -59,7 +61,8 @@ func dialIMAP(ctx context.Context, host string, port int, tlsMode string, verify
 		return nil, fmt.Errorf("imap dial: %w", err)
 	}
 	mode := strings.ToLower(strings.TrimSpace(tlsMode))
-	if mode == "imaps" || mode == "ssl" || mode == "tls" {
+	isTLS := mode == "imaps" || mode == "ssl" || mode == "tls"
+	if isTLS {
 		tlsCfg := makeIMAPTLSConfig(host, verifyTLS)
 		tc := tls.Client(conn, tlsCfg)
 		if err := tc.HandshakeContext(dialCtx); err != nil {
@@ -72,6 +75,8 @@ func dialIMAP(ctx context.Context, host string, port int, tlsMode string, verify
 		r:    bufio.NewReaderSize(conn, 32<<10),
 		w:    bufio.NewWriterSize(conn, 8<<10),
 		host: host,
+		port: port,
+		tls:  isTLS,
 	}
 	if err := c.expectGreeting(); err != nil {
 		return nil, errors.Join(err, c.close())
@@ -149,6 +154,7 @@ func (c *imapClient) upgradeSTARTTLS(ctx context.Context, verifyTLS bool) error 
 	c.conn = tc
 	c.r = bufio.NewReaderSize(tc, 32<<10)
 	c.w = bufio.NewWriterSize(tc, 8<<10)
+	c.tls = true
 	return nil
 }
 
@@ -243,6 +249,101 @@ func (c *imapClient) login(user, pass string) error {
 	return nil
 }
 
+func (c *imapClient) capability() (map[string]bool, error) {
+	lines, err := c.roundTrip("CAPABILITY")
+	if err != nil {
+		return nil, err
+	}
+	caps := map[string]bool{}
+	for _, line := range lines {
+		upper := strings.ToUpper(line)
+		if !strings.HasPrefix(upper, "* CAPABILITY ") {
+			continue
+		}
+		for tok := range strings.FieldsSeq(upper[13:]) {
+			caps[tok] = true
+		}
+	}
+	return caps, nil
+}
+
+func (c *imapClient) authenticateXOAUTH2(user, accessToken string) error {
+	if !c.tls {
+		return errors.New("imap: XOAUTH2 requires TLS (ssl or starttls)")
+	}
+	if strings.TrimSpace(user) == "" || strings.TrimSpace(accessToken) == "" {
+		return errors.New("imap: user and access token are required for XOAUTH2")
+	}
+	raw := "user=" + strings.TrimSpace(user) + "\x01auth=Bearer " + strings.TrimSpace(accessToken) + "\x01\x01"
+	b64 := base64.StdEncoding.EncodeToString([]byte(raw))
+	return c.saslAuthenticate("XOAUTH2", b64, "")
+}
+
+func (c *imapClient) authenticateOAuthBearer(user, accessToken string) error {
+	if !c.tls {
+		return errors.New("imap: OAUTHBEARER requires TLS (ssl or starttls)")
+	}
+	if strings.TrimSpace(user) == "" || strings.TrimSpace(accessToken) == "" {
+		return errors.New("imap: user and access token are required for OAUTHBEARER")
+	}
+	raw := fmt.Sprintf("n,a=%s,\x01host=%s\x01port=%d\x01auth=Bearer %s\x01\x01",
+		strings.TrimSpace(user), c.host, c.port, strings.TrimSpace(accessToken))
+	b64 := base64.StdEncoding.EncodeToString([]byte(raw))
+	return c.saslAuthenticate("OAUTHBEARER", b64, "AQ==")
+}
+
+func (c *imapClient) saslAuthenticate(mech, initRespB64, errAck string) error {
+	if err := c.setDeadline(); err != nil {
+		return err
+	}
+	tag := c.nextTag()
+	if err := c.writeRawLine(tag + " AUTHENTICATE " + mech + " " + initRespB64); err != nil {
+		return err
+	}
+	return c.finishSASLChallenge(tag, mech, errAck)
+}
+
+func (c *imapClient) writeRawLine(line string) error {
+	if _, err := c.w.WriteString(line + "\r\n"); err != nil {
+		return err
+	}
+	return c.w.Flush()
+}
+
+func (c *imapClient) finishSASLChallenge(tag, mech, errAck string) error {
+	prefix := tag + " "
+	var challengeMsg string
+	for {
+		line, err := c.readLine()
+		if err != nil {
+			return err
+		}
+		if strings.HasPrefix(line, "+") {
+			challengeMsg = strings.TrimSpace(strings.TrimPrefix(line, "+"))
+			if err := c.writeRawLine(errAck); err != nil {
+				return err
+			}
+			continue
+		}
+		if strings.HasPrefix(line, prefix) {
+			rest := strings.TrimSpace(line[len(prefix):])
+			if strings.HasPrefix(strings.ToUpper(rest), "OK") {
+				return nil
+			}
+			return formatSASLFailure(mech, rest, challengeMsg)
+		}
+	}
+}
+
+func formatSASLFailure(mech, rest, challengeB64 string) error {
+	if challengeB64 != "" {
+		if decoded, err := base64.StdEncoding.DecodeString(challengeB64); err == nil && len(decoded) > 0 {
+			return fmt.Errorf("imap %s failed: %s (%s)", mech, rest, strings.TrimSpace(string(decoded)))
+		}
+	}
+	return fmt.Errorf("imap %s failed: %s", mech, rest)
+}
+
 func (c *imapClient) listFolders() ([]imapFolderInfo, error) {
 	lines, err := c.roundTrip(`LIST "" "*"`)
 	if err != nil {
@@ -310,15 +411,54 @@ func parseDelimAndMailbox(rest string) (delim, name string, ok bool) {
 	return delim, name, name != ""
 }
 
-func (c *imapClient) examineAndSearchAll(rawName string) ([]uint32, error) {
-	if _, err := c.roundTrip("EXAMINE " + imapQuote(rawName)); err != nil {
-		return nil, err
-	}
-	lines, err := c.roundTrip("UID SEARCH ALL")
+func (c *imapClient) examineAndSearchAfter(rawName string, lastUID, prevValidity uint32) ([]uint32, uint32, error) {
+	lines, err := c.roundTrip("EXAMINE " + imapQuote(rawName))
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return parseSearchUIDs(lines), nil
+	curValidity := parseUIDValidity(lines)
+	query := "UID SEARCH ALL"
+	if prevValidity > 0 && curValidity == prevValidity && lastUID > 0 {
+		query = fmt.Sprintf("UID SEARCH UID %d:*", lastUID+1)
+	}
+	sLines, err := c.roundTrip(query)
+	if err != nil {
+		return nil, 0, err
+	}
+	uids := parseSearchUIDs(sLines)
+	if prevValidity > 0 && curValidity == prevValidity && lastUID > 0 {
+		uids = filterUIDsStrictlyAbove(uids, lastUID)
+	}
+	return uids, curValidity, nil
+}
+
+func parseUIDValidity(lines []string) uint32 {
+	for _, line := range lines {
+		upper := strings.ToUpper(line)
+		idx := strings.Index(upper, "[UIDVALIDITY ")
+		if idx < 0 {
+			continue
+		}
+		rest := upper[idx+13:]
+		end := strings.IndexByte(rest, ']')
+		if end <= 0 {
+			continue
+		}
+		if v, err := strconv.ParseUint(strings.TrimSpace(rest[:end]), 10, 32); err == nil {
+			return uint32(v)
+		}
+	}
+	return 0
+}
+
+func filterUIDsStrictlyAbove(uids []uint32, minExclusive uint32) []uint32 {
+	var out []uint32
+	for _, u := range uids {
+		if u > minExclusive {
+			out = append(out, u)
+		}
+	}
+	return out
 }
 
 func parseSearchUIDs(lines []string) []uint32 {
@@ -360,7 +500,10 @@ func formatUIDSet(uids []uint32) string {
 }
 
 func parseFetchMetaBlock(block string) (imapMsgMeta, bool) {
-	hdr, body, _ := strings.Cut(block, "\r\n")
+	hdr, body, hasBody := strings.Cut(block, "\r\n")
+	if !hasBody {
+		body = ""
+	}
 	if !strings.Contains(strings.ToUpper(hdr), "FETCH (") {
 		return imapMsgMeta{}, false
 	}

@@ -154,6 +154,10 @@ func purgeDomainRows(tx *sql.Tx, domainID int64, domainname string) error {
 		{`DELETE FROM dlp_incidents WHERE scope_type = 'domain' AND scope_id = ?`, []any{domainID}},
 		{`DELETE FROM dlp_rules WHERE scope_type = 'domain' AND scope_id = ?`, []any{domainID}},
 		{`DELETE FROM egress_pool_assignments WHERE scope_type = 'domain' AND scope_id = ?`, []any{domainID}},
+		{`DELETE FROM migration_item_map WHERE job_id IN (SELECT id FROM migration_jobs WHERE domain_id = ?)`, []any{domainID}},
+		{`DELETE FROM migration_jobs WHERE domain_id = ?`, []any{domainID}},
+		{`DELETE FROM migration_batches WHERE domain_id = ?`, []any{domainID}},
+		{`DELETE FROM migration_endpoints WHERE domain_id = ?`, []any{domainID}},
 		{`DELETE FROM oab_oals WHERE oab_guid IN (SELECT oab_guid FROM oab_tenants WHERE scope_type = 'domain' AND scope_id = ?)`, []any{domainID}},
 		{`DELETE FROM oab_tenants WHERE scope_type = 'domain' AND scope_id = ?`, []any{domainID}},
 		// Last: the domain row itself, whose foreign keys carry away the users and

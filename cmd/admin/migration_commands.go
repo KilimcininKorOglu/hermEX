@@ -195,15 +195,38 @@ func (b cliBulkDir) SetQuota(maildir string, q objectstore.QuotaLimits) error {
 	return sErr
 }
 
+type cliIMAPJobInput struct {
+	email, host, tlsMode, user, pass, authMode string
+	endpointID                                 int64
+	port                                       int
+	verify                                     bool
+	accessTok, refreshTok, tokenURL            string
+	clientID, clientSec, scopes                string
+	syncInterval                               int
+	cutoverAt                                  int64
+	folder, excludeRaw                         string
+	dryRun, skipDedup                          bool
+}
+
 func runStartIMAPMigration(c *cmdContext) {
 	fs := newCLIFlagSet("start-imap-migration")
 	email := fs.String("email", "", "target email")
+	endpointID := fs.Int64("endpoint-id", 0, "optional migration endpoint ID")
 	host := fs.String("host", "", "source IMAP host")
 	port := fs.Int("port", 0, "source IMAP port")
 	tlsMode := fs.String("tls", "ssl", "ssl|starttls|none")
 	noVerify := fs.Bool("no-verify", false, "skip TLS cert verify")
 	user := fs.String("user", "", "source username")
 	pass := fs.String("password", "", "source password")
+	authMode := fs.String("auth-mode", "password", "password|xoauth2|oauthbearer")
+	accessToken := fs.String("access-token", "", "OAuth2 access token for XOAUTH2/OAUTHBEARER")
+	refreshToken := fs.String("refresh-token", "", "OAuth2 refresh token")
+	tokenURL := fs.String("token-url", "", "OAuth2 token endpoint URL")
+	clientID := fs.String("client-id", "", "OAuth2 client ID")
+	clientSecret := fs.String("client-secret", "", "OAuth2 client secret")
+	scopes := fs.String("scopes", "", "OAuth2 scopes")
+	syncInterval := fs.Int("sync-interval", 0, "delta sync interval in minutes (0 = one-shot)")
+	cutoverAt := fs.Int64("cutover-at", 0, "scheduled cutover unix timestamp")
 	folder := fs.String("folder", "", "folder prefix")
 	dryRun := fs.Bool("dry-run", false, "dry run")
 	skipDedup := fs.Bool("skip-dedup", false, "skip dedup")
@@ -211,56 +234,104 @@ func runStartIMAPMigration(c *cmdContext) {
 	if err := fs.Parse(c.args[1:]); err != nil {
 		log.Fatalf("hermex-admin: start-imap-migration: %v", err)
 	}
-	job := buildCLIIMAPJob(c, *email, *host, *port, *tlsMode, !*noVerify, *user, *pass, *folder, *dryRun, *skipDedup, *exclude)
+	job := buildCLIIMAPJob(c, cliIMAPJobInput{
+		email: *email, endpointID: *endpointID, host: *host, port: *port, tlsMode: *tlsMode, verify: !*noVerify,
+		user: *user, pass: *pass, authMode: *authMode, accessTok: *accessToken, refreshTok: *refreshToken,
+		tokenURL: *tokenURL, clientID: *clientID, clientSec: *clientSecret, scopes: *scopes,
+		syncInterval: *syncInterval, cutoverAt: *cutoverAt, folder: *folder, dryRun: *dryRun, skipDedup: *skipDedup, excludeRaw: *exclude,
+	})
 	id, err := c.dir.CreateMigrationJob(job)
 	if err != nil {
 		log.Fatalf("hermex-admin: start-imap-migration: %v", err)
 	}
-	outf("job=%d status=pending target=%s\n", id, job.TargetEmail)
+	outf("job=%d status=pending phase=%s target=%s\n", id, job.Phase, job.TargetEmail)
 }
 
-func buildCLIIMAPJob(c *cmdContext, email, host string, port int, tlsMode string, verify bool, user, pass, folder string, dryRun, skipDedup bool, excludeRaw string) directory.MigrationJob {
-	if strings.TrimSpace(email) == "" || strings.TrimSpace(host) == "" || strings.TrimSpace(user) == "" || pass == "" {
-		log.Fatalf("hermex-admin: start-imap-migration: --email, --host, --user, and --password are required")
+func buildCLIIMAPJob(c *cmdContext, in cliIMAPJobInput) directory.MigrationJob {
+	normAuth := normalizeCLIIMAPAuthMode(in.authMode)
+	u := resolveCLIIMAPUser(c, in.email, in.endpointID, in.host, in.user)
+	normTLS, normPort := resolveCLIIMAPPort(in.tlsMode, in.port)
+	if isOAuthIMAPMode(normAuth) && normTLS == "none" {
+		log.Fatalf("hermex-admin: start-imap-migration: %s requires TLS (--tls=ssl or starttls)", normAuth)
+	}
+	sourcePass, oauthTok, tokIsRefresh := resolveCLIIMAPCreds(normAuth, in.pass, in.accessTok, in.refreshTok, in.clientSec)
+	opts := marshalCLIIMAPOpts(in, tokIsRefresh)
+	var nextSync int64
+	if in.syncInterval > 0 {
+		nextSync = time.Now().Unix()
+	}
+	return directory.MigrationJob{
+		Kind: directory.MigrationKindIMAPSync, Phase: directory.MigrationPhaseInitial, DomainID: u.DomainID,
+		EndpointID: in.endpointID, TargetEmail: u.Username, SourceHost: strings.TrimSpace(in.host),
+		SourcePort: normPort, SourceTLS: normTLS, SourceVerify: in.verify, SourceUser: strings.TrimSpace(in.user),
+		SourcePass: sourcePass, AuthMode: normAuth, OAuthToken: oauthTok,
+		SyncIntervalMinutes: max(0, in.syncInterval), NextSyncAt: nextSync, CutoverAt: max(0, in.cutoverAt),
+		OptionsJSON: opts, CreatedBy: "cli",
+	}
+}
+
+func normalizeCLIIMAPAuthMode(raw string) string {
+	m := strings.ToLower(strings.TrimSpace(raw))
+	if m == "" {
+		return directory.MigrationAuthPassword
+	}
+	return m
+}
+
+func isOAuthIMAPMode(m string) bool {
+	return m == directory.MigrationAuthXOAUTH2 || m == directory.MigrationAuthOAuthBearer
+}
+
+func resolveCLIIMAPUser(c *cmdContext, email string, epID int64, host, user string) directory.UserDetail {
+	if strings.TrimSpace(email) == "" || (epID <= 0 && (strings.TrimSpace(host) == "" || strings.TrimSpace(user) == "")) {
+		log.Fatalf("hermex-admin: start-imap-migration: --email and (--host/--user or --endpoint-id) are required")
 	}
 	u, found, err := c.dir.GetUser(strings.TrimSpace(email))
 	if err != nil || !found {
 		log.Fatalf("hermex-admin: start-imap-migration: user %q not found (%v)", email, err)
 	}
-	normTLS, normPort := resolveCLIIMAPPort(tlsMode, port)
+	return u
+}
+
+func resolveCLIIMAPCreds(normAuth, pass, accessTok, refreshTok, clientSec string) (string, string, bool) {
+	sourcePass := pass
+	if normAuth != directory.MigrationAuthPassword && strings.TrimSpace(clientSec) != "" {
+		sourcePass = strings.TrimSpace(clientSec)
+	}
+	oauthTok := strings.TrimSpace(accessTok)
+	tokIsRefresh := false
+	if oauthTok == "" && strings.TrimSpace(refreshTok) != "" {
+		oauthTok = strings.TrimSpace(refreshTok)
+		tokIsRefresh = true
+	}
+	return sourcePass, oauthTok, tokIsRefresh
+}
+
+func marshalCLIIMAPOpts(in cliIMAPJobInput, tokIsRefresh bool) string {
 	var excl []string
-	for _, p := range strings.Split(excludeRaw, ",") {
+	for _, p := range strings.Split(in.excludeRaw, ",") {
 		if t := strings.TrimSpace(p); t != "" {
 			excl = append(excl, t)
 		}
 	}
 	opts, err := json.Marshal(struct {
-		FolderPrefix string   `json:"folder_prefix,omitempty"`
-		DryRun       bool     `json:"dry_run,omitempty"`
-		SkipDedup    bool     `json:"skip_dedup,omitempty"`
-		Exclude      []string `json:"exclude,omitempty"`
+		FolderPrefix        string   `json:"folder_prefix,omitempty"`
+		DryRun              bool     `json:"dry_run,omitempty"`
+		SkipDedup           bool     `json:"skip_dedup,omitempty"`
+		Exclude             []string `json:"exclude,omitempty"`
+		TokenURL            string   `json:"token_url,omitempty"`
+		ClientID            string   `json:"client_id,omitempty"`
+		Scopes              string   `json:"scopes,omitempty"`
+		OAuthTokenIsRefresh bool     `json:"oauth_token_is_refresh,omitempty"`
 	}{
-		FolderPrefix: strings.TrimSpace(folder),
-		DryRun:       dryRun,
-		SkipDedup:    skipDedup,
-		Exclude:      excl,
+		FolderPrefix: strings.TrimSpace(in.folder), DryRun: in.dryRun, SkipDedup: in.skipDedup, Exclude: excl,
+		TokenURL: strings.TrimSpace(in.tokenURL), ClientID: strings.TrimSpace(in.clientID),
+		Scopes: strings.TrimSpace(in.scopes), OAuthTokenIsRefresh: tokIsRefresh,
 	})
 	if err != nil {
 		log.Fatalf("hermex-admin: start-imap-migration: %v", err)
 	}
-	return directory.MigrationJob{
-		Kind:         directory.MigrationKindIMAPSync,
-		DomainID:     u.DomainID,
-		TargetEmail:  u.Username,
-		SourceHost:   strings.TrimSpace(host),
-		SourcePort:   normPort,
-		SourceTLS:    normTLS,
-		SourceVerify: verify,
-		SourceUser:   strings.TrimSpace(user),
-		SourcePass:   pass,
-		OptionsJSON:  string(opts),
-		CreatedBy:    "cli",
-	}
+	return string(opts)
 }
 
 func resolveCLIIMAPPort(tlsMode string, port int) (string, int) {

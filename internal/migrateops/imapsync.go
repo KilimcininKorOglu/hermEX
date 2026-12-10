@@ -2,6 +2,8 @@ package migrateops
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -9,8 +11,19 @@ import (
 	"hermex/internal/objectstore"
 )
 
-// IMAPSyncConfig configures a one-shot imapsync-style copy from a remote IMAP
-// mailbox into a hermEX objectstore.
+// IMAPFolderWatermark stores the last synchronized UIDVALIDITY and UID for one folder.
+type IMAPFolderWatermark struct {
+	UIDValidity uint32 `json:"uid_validity"`
+	LastUID     uint32 `json:"last_uid"`
+}
+
+// IMAPWatermark tracks incremental delta state across folders for a recurring IMAP sync job.
+type IMAPWatermark struct {
+	Folders map[string]IMAPFolderWatermark `json:"folders,omitempty"`
+}
+
+// IMAPSyncConfig configures a one-shot or incremental imapsync-style copy from
+// a remote IMAP mailbox into a hermEX objectstore (password, XOAUTH2, or OAUTHBEARER).
 type IMAPSyncConfig struct {
 	Host          string
 	Port          int
@@ -18,17 +31,33 @@ type IMAPSyncConfig struct {
 	VerifyTLS     bool
 	User          string
 	Pass          string
+	AuthMode      string
+	AccessToken   string
+	TokenSource   *TokenProvider
+	FolderPrefix  string
+	Exclude       []string
 	BatchSize     int
 	DryRun        bool
+	SkipDedup     bool
 	AllowInternal bool
+	Watermark     *IMAPWatermark
 }
 
 // SyncIMAP connects to the remote IMAP server described by cfg and synchronizes
 // folders, messages, flags, and dates into dst with Message-ID deduplication.
 func SyncIMAP(ctx context.Context, dst *objectstore.Store, cfg IMAPSyncConfig, onProgress func(directory.MigrationProgress)) (directory.MigrationProgress, error) {
+	prog, nextWM, err := SyncIMAPWithState(ctx, dst, cfg, onProgress)
+	if nextWM != nil && cfg.Watermark == nil {
+		cfg.Watermark = nextWM
+	}
+	return prog, err
+}
+
+// SyncIMAPWithState executes SyncIMAP and returns updated UIDVALIDITY/LastUID folder watermarks.
+func SyncIMAPWithState(ctx context.Context, dst *objectstore.Store, cfg IMAPSyncConfig, onProgress func(directory.MigrationProgress)) (directory.MigrationProgress, *IMAPWatermark, error) {
 	var progress directory.MigrationProgress
 	if err := ctx.Err(); err != nil {
-		return progress, err
+		return progress, cfg.Watermark, err
 	}
 	batch := cfg.BatchSize
 	if batch <= 0 {
@@ -36,7 +65,7 @@ func SyncIMAP(ctx context.Context, dst *objectstore.Store, cfg IMAPSyncConfig, o
 	}
 	client, err := dialIMAP(ctx, cfg.Host, cfg.Port, cfg.TLSMode, cfg.VerifyTLS, cfg.AllowInternal)
 	if err != nil {
-		return progress, err
+		return progress, cfg.Watermark, err
 	}
 	defer func() {
 		client.logout()
@@ -44,60 +73,146 @@ func SyncIMAP(ctx context.Context, dst *objectstore.Store, cfg IMAPSyncConfig, o
 			return
 		}
 	}()
-	if err := client.login(cfg.User, cfg.Pass); err != nil {
-		return progress, err
+	if err := authenticateIMAPClient(ctx, client, cfg); err != nil {
+		return progress, cfg.Watermark, err
 	}
 	folders, err := client.listFolders()
 	if err != nil {
-		return progress, err
+		return progress, cfg.Watermark, err
 	}
-	selectable := filterSelectableFolders(folders)
+	selectable := filterSelectableIMAPFolders(folders, cfg.Exclude)
+	wm := cloneIMAPWatermark(cfg.Watermark)
 	progress.FoldersTotal = len(selectable)
 	emitSyncProgress(&progress, onProgress)
 	for _, f := range selectable {
-		if err := syncSingleIMAPFolder(ctx, client, dst, f, batch, cfg.DryRun, &progress, onProgress); err != nil {
-			return progress, err
+		if err := syncSingleIMAPFolder(ctx, client, dst, f, cfg, batch, wm, &progress, onProgress); err != nil {
+			return progress, wm, err
 		}
 	}
-	return progress, nil
+	return progress, wm, nil
 }
 
-func filterSelectableFolders(in []imapFolderInfo) []imapFolderInfo {
-	var out []imapFolderInfo
-	for _, f := range in {
-		if !f.NoSelect {
-			out = append(out, f)
+func authenticateIMAPClient(ctx context.Context, client *imapClient, cfg IMAPSyncConfig) error {
+	mode := strings.ToLower(strings.TrimSpace(cfg.AuthMode))
+	switch mode {
+	case "", directory.MigrationAuthPassword:
+		return client.login(cfg.User, cfg.Pass)
+	case directory.MigrationAuthXOAUTH2, directory.MigrationAuthOAuthBearer:
+		tok, err := resolveIMAPAccessToken(ctx, cfg)
+		if err != nil {
+			return err
+		}
+		if mode == directory.MigrationAuthOAuthBearer {
+			return client.authenticateOAuthBearer(cfg.User, tok)
+		}
+		return client.authenticateXOAUTH2(cfg.User, tok)
+	default:
+		return fmt.Errorf("imap: unsupported auth_mode %q", cfg.AuthMode)
+	}
+}
+
+func resolveIMAPAccessToken(ctx context.Context, cfg IMAPSyncConfig) (string, error) {
+	if cfg.TokenSource != nil {
+		return cfg.TokenSource.AccessToken(ctx, cfg.User)
+	}
+	if strings.TrimSpace(cfg.AccessToken) != "" {
+		return strings.TrimSpace(cfg.AccessToken), nil
+	}
+	if strings.TrimSpace(cfg.Pass) != "" {
+		return strings.TrimSpace(cfg.Pass), nil
+	}
+	return "", errors.New("imap: oauth access token or token provider is required")
+}
+
+func cloneIMAPWatermark(in *IMAPWatermark) *IMAPWatermark {
+	out := &IMAPWatermark{Folders: map[string]IMAPFolderWatermark{}}
+	if in != nil {
+		for k, v := range in.Folders {
+			out.Folders[k] = v
 		}
 	}
 	return out
 }
 
-func syncSingleIMAPFolder(ctx context.Context, client *imapClient, dst *objectstore.Store, f imapFolderInfo, batch int, dryRun bool, prog *directory.MigrationProgress, onProgress func(directory.MigrationProgress)) error {
+func filterSelectableIMAPFolders(in []imapFolderInfo, exclude []string) []imapFolderInfo {
+	var out []imapFolderInfo
+	for _, f := range in {
+		if f.NoSelect || isExcludedFolder(f.RawName, exclude) {
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+func isExcludedFolder(rawName string, exclude []string) bool {
+	lower := strings.ToLower(strings.TrimSpace(rawName))
+	for _, ex := range exclude {
+		p := strings.ToLower(strings.TrimSpace(ex))
+		if p != "" && strings.HasPrefix(lower, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func syncSingleIMAPFolder(ctx context.Context, client *imapClient, dst *objectstore.Store, f imapFolderInfo, cfg IMAPSyncConfig, batch int, wm *IMAPWatermark, prog *directory.MigrationProgress, onProgress func(directory.MigrationProgress)) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	segs := splitDecodedFolderPath(f)
+	segs := applyFolderPrefix(splitDecodedFolderPath(f), cfg.FolderPrefix)
 	if len(segs) == 0 {
 		prog.FoldersDone++
 		return nil
 	}
 	prog.CurrentFolder = strings.Join(segs, "/")
 	emitSyncProgress(prog, onProgress)
-	dstFID, dedup, err := prepareDestFolder(dst, segs, f.SpecialUse, dryRun)
+	dstFID, dedup, err := prepareDestFolder(dst, segs, f.SpecialUse, cfg.DryRun, cfg.SkipDedup)
 	if err != nil {
 		return err
 	}
-	uids, err := client.examineAndSearchAll(f.RawName)
+	prev := wm.Folders[f.RawName]
+	uids, curValidity, err := client.examineAndSearchAfter(f.RawName, prev.LastUID, prev.UIDValidity)
 	if err != nil {
 		return err
 	}
 	prog.TotalItems += int64(len(uids))
-	if err := syncFolderUIDs(ctx, client, dst, dstFID, uids, dedup, batch, dryRun, prog, onProgress); err != nil {
+	if err := syncFolderUIDs(ctx, client, dst, dstFID, uids, dedup, batch, cfg.DryRun, prog, onProgress); err != nil {
 		return err
 	}
+	prevLast := prev.LastUID
+	if curValidity != prev.UIDValidity {
+		prevLast = 0
+	}
+	updateFolderWatermark(wm, f.RawName, curValidity, prevLast, uids, cfg.DryRun)
 	prog.FoldersDone++
 	emitSyncProgress(prog, onProgress)
 	return nil
+}
+
+func applyFolderPrefix(segs []string, prefix string) []string {
+	trimmed := strings.Trim(strings.TrimSpace(prefix), "/")
+	if trimmed == "" {
+		return segs
+	}
+	prefSegs := strings.Split(trimmed, "/")
+	out := make([]string, 0, len(prefSegs)+len(segs))
+	out = append(out, prefSegs...)
+	out = append(out, segs...)
+	return out
+}
+
+func updateFolderWatermark(wm *IMAPWatermark, rawName string, curValidity, prevLast uint32, uids []uint32, dryRun bool) {
+	if wm == nil || dryRun || curValidity == 0 {
+		return
+	}
+	maxUID := prevLast
+	for _, u := range uids {
+		if u > maxUID {
+			maxUID = u
+		}
+	}
+	wm.Folders[rawName] = IMAPFolderWatermark{UIDValidity: curValidity, LastUID: maxUID}
 }
 
 func splitDecodedFolderPath(f imapFolderInfo) []string {
@@ -116,18 +231,18 @@ func splitDecodedFolderPath(f imapFolderInfo) []string {
 	return out
 }
 
-func prepareDestFolder(dst *objectstore.Store, segs []string, specialUse string, dryRun bool) (int64, map[string]bool, error) {
+func prepareDestFolder(dst *objectstore.Store, segs []string, specialUse string, dryRun, skipDedup bool) (int64, map[string]bool, error) {
 	if dryRun {
 		fid, found, err := dst.ResolveFolderPath(strings.Join(segs, "/"))
-		if err != nil || !found {
-			return 0, map[string]bool{}, nil
+		if err != nil || !found || skipDedup {
+			return fid, map[string]bool{}, nil
 		}
 		keys, kErr := dst.FolderDedupKeys(fid)
 		return fid, keys, kErr
 	}
 	fid, err := dst.EnsureMigrationFolder(segs, specialUse, "")
-	if err != nil {
-		return 0, nil, err
+	if err != nil || skipDedup {
+		return fid, map[string]bool{}, err
 	}
 	keys, err := dst.FolderDedupKeys(fid)
 	return fid, keys, err

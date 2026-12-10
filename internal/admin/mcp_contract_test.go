@@ -1738,6 +1738,119 @@ func (e *contractEnv) runMigrationToolContracts() {
 
 	e.callOK("bulk_create_users", map[string]any{"csv": "email,password,display_name\nbulkc@contract.test,StrongPass123!,Bulk User\n", "dry_run": true})
 	e.callOK("bulk_create_aliases", map[string]any{"csv": "alias,main\nbulka@contract.test,alice@contract.test\n", "dry_run": true})
+
+	e.runCloudMigrationMCPContracts()
+}
+
+func (e *contractEnv) runCloudMigrationMCPContracts() {
+	e.t.Helper()
+	tokSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if _, err := w.Write([]byte(`{"access_token":"contract-oauth-tok","expires_in":3600}`)); err != nil {
+			return
+		}
+	}))
+	defer tokSrv.Close()
+	e.withAllowInternalSources(func() {
+		epID := e.contractMigrationEndpointLifecycle(tokSrv.URL)
+		e.contractXOAUTH2AndSingleCloudJob(epID)
+		e.contractCloudBatchMCP(epID)
+		e.callOK("delete_migration_endpoint", map[string]any{"id": epID})
+	})
+}
+
+func (e *contractEnv) withAllowInternalSources(fn func()) {
+	origFetch, hadFetch, fErr := e.dir.GetFetchSettings()
+	if sErr := e.dir.SetFetchSettings(directory.FetchSettings{AllowInternalSources: true}); sErr != nil {
+		e.t.Fatalf("SetFetchSettings: %v", sErr)
+	}
+	defer func() {
+		if fErr == nil && hadFetch {
+			if rErr := e.dir.SetFetchSettings(origFetch); rErr != nil {
+				e.t.Logf("restore FetchSettings: %v", rErr)
+			}
+		}
+	}()
+	fn()
+}
+
+func (e *contractEnv) contractMigrationEndpointLifecycle(tokURL string) int64 {
+	epRaw := e.callOK("create_migration_endpoint", map[string]any{
+		"name": "MCP-M365", "provider": "m365_graph", "domain_id": e.dom1ID, "endpoint_url": tokURL,
+		"tenant_id": "tenant-1", "client_id": "cid-1", "client_secret": "mcp-top-secret",
+		"token_url": tokURL, "auth_mode": "client_credentials", "verify_tls": false,
+	})
+	if strings.Contains(epRaw, "mcp-top-secret") {
+		e.t.Fatalf("create_migration_endpoint leaked secret: %s", epRaw)
+	}
+	var ep struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(epRaw), &ep); err != nil || ep.ID <= 0 {
+		e.t.Fatalf("create_migration_endpoint parse: err=%v body=%s", err, epRaw)
+	}
+	e.callOK("list_migration_endpoints", nil)
+	e.callOK("show_migration_endpoint", map[string]any{"id": ep.ID})
+	e.callOK("update_migration_endpoint", map[string]any{"id": ep.ID, "name": "MCP-M365-Updated", "domain_id": e.dom1ID})
+	e.callOK("test_migration_endpoint", map[string]any{"id": ep.ID})
+	return ep.ID
+}
+
+func (e *contractEnv) contractXOAUTH2AndSingleCloudJob(epID int64) {
+	xoRaw := e.callOK("start_imap_migration", map[string]any{
+		"email": "alice@contract.test", "host": "imap.contract.test", "port": 993, "tls": "ssl",
+		"username": "alice", "auth_mode": "xoauth2", "access_token": "tok-mcp-secret", "sync_interval_minutes": 30, "dry_run": true,
+	})
+	if strings.Contains(xoRaw, "tok-mcp-secret") {
+		e.t.Fatalf("start_imap_migration leaked access_token: %s", xoRaw)
+	}
+	var xoJob struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(xoRaw), &xoJob); err != nil || xoJob.ID <= 0 {
+		e.t.Fatalf("xoauth2 job parse: err=%v body=%s", err, xoRaw)
+	}
+	e.callOK("trigger_migration_cutover", map[string]any{"id": xoJob.ID, "cutover_at": 1999999999})
+	e.callOK("cancel_migration", map[string]any{"id": xoJob.ID})
+
+	cloudRaw := e.callOK("start_cloud_migration", map[string]any{
+		"endpoint_id": epID, "source_user": "alice@old.test", "target_email": "alice@contract.test",
+		"sync_interval_minutes": 15, "dry_run": true,
+	})
+	var cloudJob struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(cloudRaw), &cloudJob); err != nil || cloudJob.ID <= 0 {
+		e.t.Fatalf("start_cloud_migration parse: err=%v body=%s", err, cloudRaw)
+	}
+	e.callOK("cancel_migration", map[string]any{"id": cloudJob.ID})
+}
+
+func (e *contractEnv) contractCloudBatchMCP(epID int64) {
+	batchRaw := e.callOK("create_migration_batch", map[string]any{
+		"name": "MCP-Wave-1", "endpoint_id": epID, "sync_interval_minutes": 30, "dry_run": true,
+		"mappings": []map[string]string{{"source_user": "alice@old.test", "target_email": "alice@contract.test"}},
+	})
+	var batchDet struct {
+		Batch struct {
+			ID int64 `json:"id"`
+		} `json:"batch"`
+		Jobs []struct {
+			ID int64 `json:"id"`
+		} `json:"jobs"`
+	}
+	if err := json.Unmarshal([]byte(batchRaw), &batchDet); err != nil || batchDet.Batch.ID <= 0 || len(batchDet.Jobs) == 0 {
+		e.t.Fatalf("create_migration_batch parse: err=%v body=%s", err, batchRaw)
+	}
+	e.callOK("list_migration_batches", nil)
+	e.callOK("show_migration_batch", map[string]any{"id": batchDet.Batch.ID})
+	e.callOK("pause_migration_batch", map[string]any{"id": batchDet.Batch.ID})
+	e.callOK("trigger_migration_delta", map[string]any{"id": batchDet.Jobs[0].ID})
+	e.callOK("resume_migration_batch", map[string]any{"id": batchDet.Batch.ID})
+	e.callOK("trigger_migration_batch_delta", map[string]any{"id": batchDet.Batch.ID})
+	e.callOK("trigger_migration_batch_cutover", map[string]any{"id": batchDet.Batch.ID, "cutover_at": 1999999999})
+	e.callOK("cancel_migration_batch", map[string]any{"id": batchDet.Batch.ID})
+	e.callOK("delete_migration_batch", map[string]any{"id": batchDet.Batch.ID})
 }
 
 func (e *contractEnv) assertTokenLifecycle() {
@@ -1961,6 +2074,8 @@ func assertMCPDomainAdminScope(t *testing.T, env *contractEnv) {
 		"data_base64": base64.StdEncoding.EncodeToString([]byte("Display Name,E-mail Address\nX,x@other.test\n")),
 	})
 	callMustFail(t, domSess, "start_imap_migration", map[string]any{"email": "bob@other.test", "host": "imap.other.test", "username": "bob", "password": "pw"})
+	callMustFail(t, domSess, "create_migration_endpoint", map[string]any{"name": "Global-Hijack", "provider": "m365_graph", "domain_id": 0})
+	callMustFail(t, domSess, "create_migration_batch", map[string]any{"name": "Other-Dom", "endpoint_id": 1, "mappings": []map[string]string{{"source_user": "bob@old.test", "target_email": "bob@other.test"}}})
 	callMustFail(t, domSess, "show_user", map[string]any{"email": "bob@other.test"})
 	callMustFail(t, domSess, "create_user", map[string]any{"email": "x@other.test", "password": "StrongPass!1"})
 	callMustFail(t, domSess, "set_domain_defaults", map[string]any{"domain": "other.test", "lang": "tr"})
@@ -2037,6 +2152,8 @@ func TestMCPEmptyListsReturnJSONArray(t *testing.T) {
 		{"list_mail_reports", map[string]any{"kind": "tlsrpt"}},
 		{"list_canned_responses", map[string]any{"domain": "contract.test"}},
 		{"list_migrations", nil},
+		{"list_migration_endpoints", nil},
+		{"list_migration_batches", nil},
 		{"list_alert_targets", nil},
 		{"list_alert_rules", nil},
 		{"list_alert_events", nil},

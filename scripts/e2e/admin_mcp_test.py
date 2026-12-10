@@ -2431,6 +2431,119 @@ def verify_egress_ip_pools_and_warmup(
             mcp_tool_json(cfg, token, sid, 340, "delete_egress_pool", {"id": pool_id})
 
 
+def verify_cloud_migration_orchestration_e2e(cfg: AdminMCPConfig, hdrs: dict, token: str, sid: str, dom_name: str) -> None:
+    if not dom_name:
+        return
+    ok_ld, ld_obj = mcp_tool_json(cfg, token, sid, 350, "list_domains")
+    dom_id = 0
+    if ok_ld and isinstance(ld_obj, list):
+        for d in ld_obj:
+            if isinstance(d, dict) and d.get("name") == dom_name:
+                dom_id = int(d.get("id") or 0)
+                break
+    if dom_id <= 0:
+        return
+    ts = int(time.time())
+    ep_name = f"E2E-M365-{ts}"
+    imap_ep_name = f"E2E-IMAP-XO-{ts}"
+    batch_name = f"E2E-Wave-{ts}"
+    ep_id = 0
+    imap_ep_id = 0
+    batch_id = 0
+    xo_job_id = 0
+    try:
+        ok_ep, ep_obj = mcp_tool_json(cfg, token, sid, 351, "create_migration_endpoint", {
+            "name": ep_name,
+            "provider": "m365_graph",
+            "domain_id": dom_id,
+            "tenant_id": "e2e-tenant",
+            "client_id": "e2e-cid",
+            "client_secret": "e2e-cloud-secret-val",
+            "auth_mode": "client_credentials",
+        })
+        ep_id = int((ep_obj or {}).get("id") or 0) if isinstance(ep_obj, dict) else 0
+        ok_iep, iep_obj = mcp_tool_json(cfg, token, sid, 352, "create_migration_endpoint", {
+            "name": imap_ep_name,
+            "provider": "imap_xoauth2",
+            "domain_id": dom_id,
+            "host": "imap.example.test",
+            "port": 993,
+            "tls_mode": "ssl",
+            "auth_mode": "xoauth2",
+            "username": f"alice@{dom_name}",
+            "password": "e2e-refresh-secret",
+        })
+        imap_ep_id = int((iep_obj or {}).get("id") or 0) if isinstance(iep_obj, dict) else 0
+        ok_le, le_obj = mcp_tool_json(cfg, token, sid, 353, "list_migration_endpoints")
+        ok_se, se_obj = mcp_tool_json(cfg, token, sid, 354, "show_migration_endpoint", {"id": ep_id}) if ep_id > 0 else (False, {})
+        redacted = ok_se and isinstance(se_obj, dict) and se_obj.get("client_secret_set") is True and "e2e-cloud-secret-val" not in json.dumps(se_obj)
+        ok_ue, _ = mcp_tool_json(cfg, token, sid, 355, "update_migration_endpoint", {"id": ep_id, "name": ep_name + "-V2", "domain_id": dom_id}) if ep_id > 0 else (False, {})
+        listed = ok_le and isinstance(le_obj, list) and any(isinstance(x, dict) and int(x.get("id") or 0) == ep_id for x in le_obj)
+        record(
+            "Cloud_Migration_Endpoints",
+            bool(ok_ep and ep_id > 0 and ok_iep and imap_ep_id > 0 and listed and redacted and ok_ue),
+            f"ep={ep_id} imap_ep={imap_ep_id} redacted={redacted}",
+        )
+
+        ok_cb, cb_obj = mcp_tool_json(cfg, token, sid, 356, "create_migration_batch", {
+            "name": batch_name,
+            "endpoint_id": ep_id,
+            "sync_interval_minutes": 30,
+            "dry_run": True,
+            "mappings": [{"source_user": f"alice@{dom_name}", "target_email": f"alice@{dom_name}"}],
+        }) if ep_id > 0 else (False, {})
+        batch_id = int(((cb_obj or {}).get("batch") or {}).get("id") or 0) if isinstance(cb_obj, dict) else 0
+        ok_lb, _ = mcp_tool_json(cfg, token, sid, 357, "list_migration_batches")
+        ok_sb, _ = mcp_tool_json(cfg, token, sid, 358, "show_migration_batch", {"id": batch_id}) if batch_id > 0 else (False, {})
+        ok_pb, _ = mcp_tool_json(cfg, token, sid, 359, "pause_migration_batch", {"id": batch_id}) if batch_id > 0 else (False, {})
+        ok_rb, _ = mcp_tool_json(cfg, token, sid, 360, "resume_migration_batch", {"id": batch_id}) if batch_id > 0 else (False, {})
+        ok_cut, _ = mcp_tool_json(cfg, token, sid, 361, "trigger_migration_batch_cutover", {"id": batch_id, "cutover_at": 1999999999}) if batch_id > 0 else (False, {})
+        ok_canb, _ = mcp_tool_json(cfg, token, sid, 362, "cancel_migration_batch", {"id": batch_id}) if batch_id > 0 else (False, {})
+        st_ui, _, b_ui = http_json(cfg.opener, cfg.admin_url, "/admin/ui/migration", headers=hdrs)
+        ui_ok = st_ui == 200 and batch_name.encode("utf-8") in b_ui and ep_name.encode("utf-8") in b_ui
+        record(
+            "Cloud_Migration_Batch_And_UI",
+            bool(ok_cb and batch_id > 0 and ok_lb and ok_sb and ok_pb and ok_rb and ok_cut and ok_canb and ui_ok),
+            f"batch={batch_id} ui={st_ui}",
+        )
+
+        ok_bad, _ = mcp_tool_json(cfg, token, sid, 363, "start_imap_migration", {
+            "email": f"alice@{dom_name}",
+            "host": "imap.example.test",
+            "tls": "none",
+            "username": "alice",
+            "auth_mode": "xoauth2",
+            "access_token": "e2e-oauth-tok",
+            "dry_run": True,
+        })
+        ok_good, good_obj = mcp_tool_json(cfg, token, sid, 364, "start_imap_migration", {
+            "email": f"alice@{dom_name}",
+            "host": "imap.example.test",
+            "port": 993,
+            "tls": "ssl",
+            "username": "alice",
+            "auth_mode": "oauthbearer",
+            "access_token": "e2e-oauth-secret",
+            "sync_interval_minutes": 15,
+            "dry_run": True,
+        })
+        xo_job_id = int((good_obj or {}).get("id") or 0) if isinstance(good_obj, dict) else 0
+        tok_redacted = ok_good and "e2e-oauth-secret" not in json.dumps(good_obj)
+        ok_canj, _ = mcp_tool_json(cfg, token, sid, 365, "cancel_migration", {"id": xo_job_id}) if xo_job_id > 0 else (False, {})
+        record(
+            "IMAP_XOAUTH2_Plaintext_Rejected_TLS_OK",
+            bool((not ok_bad) and ok_good and xo_job_id > 0 and tok_redacted and ok_canj),
+            f"bad_rejected={not ok_bad} xo_job={xo_job_id} redacted={tok_redacted}",
+        )
+    finally:
+        if batch_id > 0:
+            mcp_tool_json(cfg, token, sid, 366, "delete_migration_batch", {"id": batch_id})
+        if imap_ep_id > 0:
+            mcp_tool_json(cfg, token, sid, 367, "delete_migration_endpoint", {"id": imap_ep_id})
+        if ep_id > 0:
+            mcp_tool_json(cfg, token, sid, 368, "delete_migration_endpoint", {"id": ep_id})
+
+
 def run_admin_mcp_lifecycle(cfg: AdminMCPConfig) -> None:
     hdrs = admin_login(cfg)
     if hdrs is None:
@@ -2459,6 +2572,7 @@ def run_admin_mcp_lifecycle(cfg: AdminMCPConfig) -> None:
                     verify_mcp_delegate_settings_and_photo(cfg, hdrs, raw_tok, sid, dom_name)
                     verify_transport_security_dane_uribl_bimi(cfg, raw_tok, sid, dom_name)
                     verify_egress_ip_pools_and_warmup(cfg, hdrs, raw_tok, sid, dom_name)
+                    verify_cloud_migration_orchestration_e2e(cfg, hdrs, raw_tok, sid, dom_name)
     finally:
         cleanup_tokens(cfg, hdrs, created)
         st_out, _, _ = http_json(cfg.opener, cfg.admin_url, "/admin/logout", "POST", payload={}, headers=hdrs)

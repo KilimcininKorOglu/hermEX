@@ -19,19 +19,38 @@ const (
 	DefaultMigrationIMAPBatchSize  int   = 50
 	MaxMigrationIMAPBatchSize      int   = 500
 
-	MigrationKindIMAPSync   = "imap_sync"
-	MigrationKindMBOXImport = "mbox_import"
-	MigrationKindPSTImport  = "pst_import"
-	MigrationKindCSVUsers   = "csv_users"
-	MigrationKindCSVAliases = "csv_aliases"
-	MigrationKindPodMove    = "pod_move"
+	MigrationKindIMAPSync        = "imap_sync"
+	MigrationKindM365Graph       = "m365_graph"
+	MigrationKindExchangeEWS     = "exchange_ews"
+	MigrationKindGoogleWorkspace = "google_workspace"
+	MigrationKindMBOXImport      = "mbox_import"
+	MigrationKindPSTImport       = "pst_import"
+	MigrationKindCSVUsers        = "csv_users"
+	MigrationKindCSVAliases      = "csv_aliases"
+	MigrationKindPodMove         = "pod_move"
 
-	MigrationStatusPending   = "pending"
-	MigrationStatusRunning   = "running"
-	MigrationStatusPaused    = "paused"
-	MigrationStatusDone      = "done"
-	MigrationStatusFailed    = "failed"
-	MigrationStatusCancelled = "cancelled"
+	MigrationStatusPending        = "pending"
+	MigrationStatusRunning        = "running"
+	MigrationStatusPaused         = "paused"
+	MigrationStatusSynced         = "synced"
+	MigrationStatusCutoverPending = "cutover_pending"
+	MigrationStatusCompleted      = "completed"
+	MigrationStatusDone           = "done"
+	MigrationStatusFailed         = "failed"
+	MigrationStatusCancelled      = "cancelled"
+
+	MigrationPhaseInitial   = "initial"
+	MigrationPhaseDelta     = "delta"
+	MigrationPhaseCutover   = "cutover"
+	MigrationPhaseCompleted = "completed"
+
+	MigrationAuthPassword       = "password"
+	MigrationAuthXOAUTH2        = "xoauth2"
+	MigrationAuthOAuthBearer    = "oauthbearer"
+	MigrationAuthClientCreds    = "client_credentials"
+	MigrationAuthRefreshToken   = "refresh_token"
+	MigrationAuthServiceAccount = "service_account"
+	MigrationAuthEndpoint       = "endpoint"
 )
 
 // MigrationSettings stores global operator limits for migration uploads and jobs.
@@ -52,36 +71,49 @@ type MigrationProgress struct {
 	CurrentFolder string
 }
 
-// MigrationJob represents one bulk migration or archive import task.
-// SourcePass is excluded from JSON serialization and only decoded for worker claim.
+// MigrationJob represents one bulk migration, cloud sync, or archive import task.
+// SourcePass and OAuthToken are excluded from JSON serialization and only decoded for worker claim.
 type MigrationJob struct {
-	ID            int64
-	Kind          string
-	Status        string
-	DomainID      int64
-	TargetEmail   string
-	SourceHost    string
-	SourcePort    int
-	SourceTLS     string
-	SourceVerify  bool
-	SourceUser    string
-	SourcePass    string `json:"-"`
-	SourcePassSet bool
-	SourcePath    string
-	OptionsJSON   string
-	Progress      MigrationProgress
-	ErrorSummary  string
-	CreatedBy     string
-	CreatedAt     int64
-	UpdatedAt     int64
-	StartedAt     int64
-	FinishedAt    int64
+	ID                  int64
+	Kind                string
+	Status              string
+	Phase               string
+	DomainID            int64
+	EndpointID          int64
+	BatchID             int64
+	TargetEmail         string
+	SourceHost          string
+	SourcePort          int
+	SourceTLS           string
+	SourceVerify        bool
+	SourceUser          string
+	SourcePass          string `json:"-"`
+	SourcePassSet       bool
+	AuthMode            string
+	OAuthToken          string `json:"-"`
+	OAuthTokenSet       bool
+	SourcePath          string
+	OptionsJSON         string
+	SyncIntervalMinutes int
+	NextSyncAt          int64
+	LastSyncAt          int64
+	CutoverAt           int64
+	WatermarkJSON       string
+	ReportJSON          string
+	Progress            MigrationProgress
+	ErrorSummary        string
+	CreatedBy           string
+	CreatedAt           int64
+	UpdatedAt           int64
+	StartedAt           int64
+	FinishedAt          int64
 }
 
 // ValidMigrationKind reports whether kind is a supported migration job kind.
 func ValidMigrationKind(kind string) bool {
 	switch kind {
-	case MigrationKindIMAPSync, MigrationKindMBOXImport, MigrationKindPSTImport, MigrationKindCSVUsers, MigrationKindCSVAliases, MigrationKindPodMove:
+	case MigrationKindIMAPSync, MigrationKindM365Graph, MigrationKindExchangeEWS, MigrationKindGoogleWorkspace,
+		MigrationKindMBOXImport, MigrationKindPSTImport, MigrationKindCSVUsers, MigrationKindCSVAliases, MigrationKindPodMove:
 		return true
 	default:
 		return false
@@ -136,27 +168,36 @@ func (d *SQLDirectory) SetMigrationSettings(s MigrationSettings) error {
 	return err
 }
 
-// CreateMigrationJob inserts a pending migration job, wrapping SourcePass under key_secret.
+// CreateMigrationJob inserts a pending migration job, wrapping SourcePass and OAuthToken under key_secret.
 func (d *SQLDirectory) CreateMigrationJob(j MigrationJob) (int64, error) {
 	if !ValidMigrationKind(j.Kind) {
 		return 0, fmt.Errorf("directory: invalid migration kind %q", j.Kind)
 	}
-	sealed, err := d.wrapKey(wrapMigration, j.SourcePass)
+	sealedPass, err := d.wrapKey(wrapMigration, j.SourcePass)
 	if err != nil {
 		return 0, err
 	}
+	sealedTok, err := d.wrapKey(wrapMigrationOAuthToken, j.OAuthToken)
+	if err != nil {
+		return 0, err
+	}
+	authMode := normalizeJobAuthMode(j.AuthMode)
+	phase := normalizeJobPhase(j.Phase)
+	status := normalizeInitialJobStatus(j.Status)
 	now := time.Now().Unix()
 	res, err := d.db.Exec(
 		`INSERT INTO migration_jobs
-		  (kind, status, domain_id, target_email, source_host, source_port, source_tls,
-		   source_verify, source_user, source_pass_enc, source_path, options_json,
+		  (kind, status, phase, domain_id, endpoint_id, batch_id, target_email, source_host, source_port, source_tls,
+		   source_verify, source_user, source_pass_enc, auth_mode, oauth_token_enc, source_path, options_json,
+		   sync_interval_minutes, next_sync_at, last_sync_at, cutover_at, watermark_json, report_json,
 		   total_items, copied_items, skipped_items, failed_items, folders_total, folders_done,
 		   current_folder, error_summary, created_by, created_at, updated_at, started_at, finished_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)`,
-		j.Kind, MigrationStatusPending, j.DomainID, strings.TrimSpace(j.TargetEmail),
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)`,
+		j.Kind, status, phase, j.DomainID, j.EndpointID, j.BatchID, strings.TrimSpace(j.TargetEmail),
 		strings.TrimSpace(j.SourceHost), j.SourcePort, strings.TrimSpace(j.SourceTLS),
-		j.SourceVerify, strings.TrimSpace(j.SourceUser), sealed, strings.TrimSpace(j.SourcePath),
-		j.OptionsJSON, j.Progress.TotalItems, j.Progress.CopiedItems, j.Progress.SkippedItems,
+		j.SourceVerify, strings.TrimSpace(j.SourceUser), sealedPass, authMode, sealedTok, strings.TrimSpace(j.SourcePath),
+		j.OptionsJSON, j.SyncIntervalMinutes, j.NextSyncAt, j.CutoverAt, j.WatermarkJSON, j.ReportJSON,
+		j.Progress.TotalItems, j.Progress.CopiedItems, j.Progress.SkippedItems,
 		j.Progress.FailedItems, j.Progress.FoldersTotal, j.Progress.FoldersDone,
 		capString(j.Progress.CurrentFolder, 255), capString(j.ErrorSummary, 1024),
 		strings.TrimSpace(j.CreatedBy), now, now,
@@ -167,39 +208,74 @@ func (d *SQLDirectory) CreateMigrationJob(j MigrationJob) (int64, error) {
 	return res.LastInsertId()
 }
 
-const migrationJobCols = `id, kind, status, domain_id, target_email, source_host, source_port,
-	source_tls, source_verify, source_user, source_pass_enc, source_path, options_json,
+func normalizeJobAuthMode(raw string) string {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	if v == "" {
+		return MigrationAuthPassword
+	}
+	return v
+}
+
+func normalizeJobPhase(raw string) string {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	if v == "" {
+		return MigrationPhaseInitial
+	}
+	return v
+}
+
+func normalizeInitialJobStatus(raw string) string {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	if v == MigrationStatusCutoverPending || v == MigrationStatusPaused {
+		return v
+	}
+	return MigrationStatusPending
+}
+
+const migrationJobCols = `id, kind, status, phase, domain_id, endpoint_id, batch_id, target_email, source_host, source_port,
+	source_tls, source_verify, source_user, source_pass_enc, auth_mode, oauth_token_enc, source_path, options_json,
+	sync_interval_minutes, next_sync_at, last_sync_at, cutover_at, watermark_json, report_json,
 	total_items, copied_items, skipped_items, failed_items, folders_total, folders_done,
 	current_folder, error_summary, created_by, created_at, updated_at, started_at, finished_at`
 
-func scanMigrationJobRow(sc interface{ Scan(...any) error }) (MigrationJob, string, error) {
+type scannedJobSecrets struct {
+	pass  string
+	token string
+}
+
+func scanMigrationJobRow(sc interface{ Scan(...any) error }) (MigrationJob, scannedJobSecrets, error) {
 	var j MigrationJob
-	var sealed string
-	var opts sql.NullString
+	var sec scannedJobSecrets
+	var tokNull, opts, wm, rep sql.NullString
 	err := sc.Scan(
-		&j.ID, &j.Kind, &j.Status, &j.DomainID, &j.TargetEmail, &j.SourceHost, &j.SourcePort,
-		&j.SourceTLS, &j.SourceVerify, &j.SourceUser, &sealed, &j.SourcePath, &opts,
+		&j.ID, &j.Kind, &j.Status, &j.Phase, &j.DomainID, &j.EndpointID, &j.BatchID, &j.TargetEmail, &j.SourceHost, &j.SourcePort,
+		&j.SourceTLS, &j.SourceVerify, &j.SourceUser, &sec.pass, &j.AuthMode, &tokNull, &j.SourcePath, &opts,
+		&j.SyncIntervalMinutes, &j.NextSyncAt, &j.LastSyncAt, &j.CutoverAt, &wm, &rep,
 		&j.Progress.TotalItems, &j.Progress.CopiedItems, &j.Progress.SkippedItems,
 		&j.Progress.FailedItems, &j.Progress.FoldersTotal, &j.Progress.FoldersDone,
 		&j.Progress.CurrentFolder, &j.ErrorSummary, &j.CreatedBy, &j.CreatedAt, &j.UpdatedAt,
 		&j.StartedAt, &j.FinishedAt,
 	)
 	if err != nil {
-		return MigrationJob{}, "", err
+		return MigrationJob{}, scannedJobSecrets{}, err
 	}
+	sec.token = tokNull.String
 	j.OptionsJSON = opts.String
-	j.SourcePassSet = sealed != ""
-	return j, sealed, nil
+	j.WatermarkJSON = wm.String
+	j.ReportJSON = rep.String
+	j.SourcePassSet = sec.pass != ""
+	j.OAuthTokenSet = sec.token != ""
+	return j, sec, nil
 }
 
-// GetMigrationJob reads one migration job with SourcePass redacted.
+// GetMigrationJob reads one migration job with credentials redacted.
 func (d *SQLDirectory) GetMigrationJob(id int64) (MigrationJob, bool, error) {
 	row := d.db.QueryRow(`SELECT `+migrationJobCols+` FROM migration_jobs WHERE id = ?`, id)
-	j, _, err := scanMigrationJobRow(row)
+	j, sec, err := scanMigrationJobRow(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return MigrationJob{}, false, nil
 	}
-	if err != nil {
+	if err != nil || sec.pass == "" && sec.token == "" && j.ID == 0 {
 		return MigrationJob{}, false, err
 	}
 	return j, true, nil
@@ -220,9 +296,12 @@ func (d *SQLDirectory) ListMigrationJobs(domainIDs []int64, all bool, limit int)
 	}
 	defer closeRows(rows, &err)
 	for rows.Next() {
-		j, _, sErr := scanMigrationJobRow(rows)
+		j, sec, sErr := scanMigrationJobRow(rows)
 		if sErr != nil {
 			return nil, sErr
+		}
+		if sec.pass != "" {
+			j.SourcePassSet = true
 		}
 		out = append(out, j)
 	}
@@ -244,20 +323,43 @@ func buildMigrationListQuery(domainIDs []int64, all bool, limit int) (string, []
 	return base + ` WHERE domain_id IN (` + strings.Join(ph, ",") + `) ORDER BY id DESC LIMIT ?`, args
 }
 
-// ClaimNextMigrationJob atomically claims the oldest pending job and unwraps SourcePass for the worker.
+// ClaimNextMigrationJob atomically claims the next pending or due delta/cutover job.
 func (d *SQLDirectory) ClaimNextMigrationJob() (j MigrationJob, ok bool, err error) {
-	return d.claimMigrationJob(`SELECT `+migrationJobCols+` FROM migration_jobs WHERE status = ? ORDER BY id LIMIT 1 FOR UPDATE`, MigrationStatusPending)
+	now := time.Now().Unix()
+	q := `SELECT ` + migrationJobCols + ` FROM migration_jobs
+		WHERE status = ?
+		   OR (status = ? AND next_sync_at > 0 AND next_sync_at <= ?)
+		   OR (status IN (?, ?) AND cutover_at > 0 AND cutover_at <= ?)
+		ORDER BY (status = ?) DESC, id
+		LIMIT 1 FOR UPDATE`
+	return d.claimMigrationJob(q,
+		MigrationStatusPending,
+		MigrationStatusSynced, now,
+		MigrationStatusSynced, MigrationStatusCutoverPending, now,
+		MigrationStatusCutoverPending,
+	)
 }
 
-// ClaimNextMigrationJobForHomeserver atomically claims the oldest pending job whose
+// ClaimNextMigrationJobForHomeserver atomically claims the next due job whose
 // target account resides on nodeID.
 func (d *SQLDirectory) ClaimNextMigrationJobForHomeserver(nodeID int) (j MigrationJob, ok bool, err error) {
+	now := time.Now().Unix()
 	q := `SELECT m.` + strings.ReplaceAll(migrationJobCols, ", ", ", m.") + `
 		FROM migration_jobs m
 		LEFT JOIN users u ON u.username = LOWER(m.target_email)
-		WHERE m.status = ? AND COALESCE(u.homeserver, 0) = ?
-		ORDER BY m.id LIMIT 1 FOR UPDATE`
-	return d.claimMigrationJob(q, MigrationStatusPending, nodeID)
+		WHERE COALESCE(u.homeserver, 0) = ?
+		  AND (m.status = ?
+		   OR (m.status = ? AND m.next_sync_at > 0 AND m.next_sync_at <= ?)
+		   OR (m.status IN (?, ?) AND m.cutover_at > 0 AND m.cutover_at <= ?))
+		ORDER BY (m.status = ?) DESC, m.id
+		LIMIT 1 FOR UPDATE`
+	return d.claimMigrationJob(q,
+		nodeID,
+		MigrationStatusPending,
+		MigrationStatusSynced, now,
+		MigrationStatusSynced, MigrationStatusCutoverPending, now,
+		MigrationStatusCutoverPending,
+	)
 }
 
 func (d *SQLDirectory) claimMigrationJob(query string, args ...any) (j MigrationJob, ok bool, err error) {
@@ -268,15 +370,15 @@ func (d *SQLDirectory) claimMigrationJob(query string, args ...any) (j Migration
 	defer rollbackTx(tx, &err)
 
 	row := tx.QueryRow(query, args...)
-	var sealed string
-	j, sealed, err = scanMigrationJobRow(row)
+	var sec scannedJobSecrets
+	j, sec, err = scanMigrationJobRow(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return MigrationJob{}, false, nil
 	}
 	if err != nil {
 		return MigrationJob{}, false, err
 	}
-	if err = d.markMigrationClaimed(tx, &j, sealed); err != nil {
+	if err = d.markMigrationClaimed(tx, &j, sec); err != nil {
 		return MigrationJob{}, false, err
 	}
 	if err = tx.Commit(); err != nil {
@@ -285,33 +387,58 @@ func (d *SQLDirectory) claimMigrationJob(query string, args ...any) (j Migration
 	return j, true, nil
 }
 
-func (d *SQLDirectory) markMigrationClaimed(tx *sql.Tx, j *MigrationJob, sealed string) error {
+func resolveClaimPhase(j MigrationJob, now int64) string {
+	if j.Status == MigrationStatusCutoverPending || (j.CutoverAt > 0 && j.CutoverAt <= now) {
+		return MigrationPhaseCutover
+	}
+	if j.Status == MigrationStatusSynced {
+		return MigrationPhaseDelta
+	}
+	if j.Phase != "" {
+		return j.Phase
+	}
+	return MigrationPhaseInitial
+}
+
+func (d *SQLDirectory) markMigrationClaimed(tx *sql.Tx, j *MigrationJob, sec scannedJobSecrets) error {
 	now := time.Now().Unix()
-	if _, err := tx.Exec(
-		`UPDATE migration_jobs SET status = ?, started_at = IF(started_at=0, ?, started_at), updated_at = ? WHERE id = ?`,
-		MigrationStatusRunning, now, now, j.ID,
+	nextPhase := resolveClaimPhase(*j, now)
+	if err := execTxNoResult(tx,
+		`UPDATE migration_jobs SET status = ?, phase = ?, started_at = IF(started_at=0, ?, started_at), updated_at = ? WHERE id = ?`,
+		MigrationStatusRunning, nextPhase, now, now, j.ID,
 	); err != nil {
 		return err
 	}
 	j.Status = MigrationStatusRunning
+	j.Phase = nextPhase
 	j.UpdatedAt = now
 	if j.StartedAt == 0 {
 		j.StartedAt = now
 	}
-	if sealed == "" {
-		return nil
+	return d.unwrapClaimedJobSecrets(j, sec)
+}
+
+func (d *SQLDirectory) unwrapClaimedJobSecrets(j *MigrationJob, sec scannedJobSecrets) error {
+	if sec.pass != "" {
+		plain, err := d.unwrapKey(wrapMigration, sec.pass)
+		if err != nil {
+			return err
+		}
+		j.SourcePass = plain.plain
 	}
-	plain, err := d.unwrapKey(wrapMigration, sealed)
-	if err != nil {
-		return err
+	if sec.token != "" {
+		plain, err := d.unwrapKey(wrapMigrationOAuthToken, sec.token)
+		if err != nil {
+			return err
+		}
+		j.OAuthToken = plain.plain
 	}
-	j.SourcePass = plain.plain
 	return nil
 }
 
 // UpdateMigrationProgress saves incremental counters and folder status for a running job.
 func (d *SQLDirectory) UpdateMigrationProgress(id int64, p MigrationProgress) error {
-	_, err := d.db.Exec(
+	return execDBNoResult(d.db,
 		`UPDATE migration_jobs
 		    SET total_items = ?, copied_items = ?, skipped_items = ?, failed_items = ?,
 		        folders_total = ?, folders_done = ?, current_folder = ?, updated_at = ?
@@ -319,15 +446,14 @@ func (d *SQLDirectory) UpdateMigrationProgress(id int64, p MigrationProgress) er
 		p.TotalItems, p.CopiedItems, p.SkippedItems, p.FailedItems,
 		p.FoldersTotal, p.FoldersDone, capString(p.CurrentFolder, 255), time.Now().Unix(), id,
 	)
-	return err
 }
 
 // FinishMigrationJob marks a job terminal and wipes stored source credentials.
 func (d *SQLDirectory) FinishMigrationJob(id int64, status string, p MigrationProgress, errSummary string) error {
 	now := time.Now().Unix()
-	_, err := d.db.Exec(
+	return execDBNoResult(d.db,
 		`UPDATE migration_jobs
-		    SET status = ?, source_pass_enc = '',
+		    SET status = ?, source_pass_enc = '', oauth_token_enc = '',
 		        total_items = ?, copied_items = ?, skipped_items = ?, failed_items = ?,
 		        folders_total = ?, folders_done = ?, current_folder = ?,
 		        error_summary = ?, updated_at = ?, finished_at = ?
@@ -336,10 +462,9 @@ func (d *SQLDirectory) FinishMigrationJob(id int64, status string, p MigrationPr
 		p.FoldersTotal, p.FoldersDone, capString(p.CurrentFolder, 255),
 		capString(errSummary, 1024), now, now, id,
 	)
-	return err
 }
 
-// CancelMigrationJob cancels a pending/paused job immediately (wiping secrets) or reports wasRunning.
+// CancelMigrationJob cancels a pending/paused/synced job immediately (wiping secrets) or reports wasRunning.
 func (d *SQLDirectory) CancelMigrationJob(id int64) (wasRunning bool, found bool, err error) {
 	tx, err := d.db.Begin()
 	if err != nil {
@@ -356,12 +481,12 @@ func (d *SQLDirectory) CancelMigrationJob(id int64) (wasRunning bool, found bool
 	if status == MigrationStatusRunning {
 		return true, true, nil
 	}
-	if status == MigrationStatusDone || status == MigrationStatusCancelled {
+	if status == MigrationStatusDone || status == MigrationStatusCompleted || status == MigrationStatusCancelled {
 		return false, true, nil
 	}
 	now := time.Now().Unix()
-	if _, err = tx.Exec(
-		`UPDATE migration_jobs SET status = ?, source_pass_enc = '', updated_at = ?, finished_at = ? WHERE id = ?`,
+	if err = execTxNoResult(tx,
+		`UPDATE migration_jobs SET status = ?, source_pass_enc = '', oauth_token_enc = '', updated_at = ?, finished_at = ? WHERE id = ?`,
 		MigrationStatusCancelled, now, now, id,
 	); err != nil {
 		return false, false, err
@@ -399,10 +524,21 @@ func validateResumableJob(j MigrationJob, newPass string) error {
 	default:
 		return fmt.Errorf("directory: job %d in status %q cannot be resumed", j.ID, j.Status)
 	}
-	if j.Kind == MigrationKindIMAPSync && newPass == "" && !j.SourcePassSet {
+	if needsPasswordToResume(j, newPass) {
 		return errors.New("directory: source password is required to resume finished/cancelled IMAP migration")
 	}
 	return nil
+}
+
+func needsPasswordToResume(j MigrationJob, newPass string) bool {
+	if j.Kind != MigrationKindIMAPSync || j.EndpointID > 0 {
+		return false
+	}
+	auth := normalizeJobAuthMode(j.AuthMode)
+	if auth != MigrationAuthPassword {
+		return newPass == "" && !j.OAuthTokenSet
+	}
+	return newPass == "" && !j.SourcePassSet
 }
 
 func (d *SQLDirectory) requeueJobWithSecret(id int64, newPass string, now int64) (bool, error) {

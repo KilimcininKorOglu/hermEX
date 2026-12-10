@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"hermex/internal/contactio"
 	"hermex/internal/directory"
@@ -25,17 +26,27 @@ import (
 )
 
 type imapMigrationReq struct {
-	Email        string   `json:"email"`
-	Host         string   `json:"host"`
-	Port         int      `json:"port"`
-	TLS          string   `json:"tls"`
-	Verify       *bool    `json:"verify"`
-	Username     string   `json:"username"`
-	Password     string   `json:"password"`
-	FolderPrefix string   `json:"folder_prefix"`
-	DryRun       bool     `json:"dry_run"`
-	SkipDedup    bool     `json:"skip_dedup"`
-	Exclude      []string `json:"exclude"`
+	Email               string   `json:"email"`
+	EndpointID          int64    `json:"endpoint_id"`
+	Host                string   `json:"host"`
+	Port                int      `json:"port"`
+	TLS                 string   `json:"tls"`
+	Verify              *bool    `json:"verify"`
+	Username            string   `json:"username"`
+	Password            string   `json:"password"`
+	AuthMode            string   `json:"auth_mode"`
+	AccessToken         string   `json:"access_token"`
+	RefreshToken        string   `json:"refresh_token"`
+	TokenURL            string   `json:"token_url"`
+	ClientID            string   `json:"client_id"`
+	ClientSecret        string   `json:"client_secret"`
+	Scopes              string   `json:"scopes"`
+	SyncIntervalMinutes int      `json:"sync_interval_minutes"`
+	CutoverAt           int64    `json:"cutover_at"`
+	FolderPrefix        string   `json:"folder_prefix"`
+	DryRun              bool     `json:"dry_run"`
+	SkipDedup           bool     `json:"skip_dedup"`
+	Exclude             []string `json:"exclude"`
 }
 
 type podMoveReq struct {
@@ -119,43 +130,115 @@ func (s *Server) handleListMigrations(w http.ResponseWriter, r *http.Request) {
 func buildIMAPMigrationJob(u directory.UserDetail, in imapMigrationReq, createdBy string) (directory.MigrationJob, error) {
 	host := strings.TrimSpace(in.Host)
 	user := strings.TrimSpace(in.Username)
-	if host == "" || user == "" || in.Password == "" {
-		return directory.MigrationJob{}, errors.New("host, username, and password are required")
+	authMode := normalizeIMAPAuthMode(in.AuthMode, in.AccessToken, in.RefreshToken)
+	if authMode == "" {
+		return directory.MigrationJob{}, errors.New("auth_mode must be password, xoauth2, or oauthbearer")
+	}
+	if in.EndpointID <= 0 && (host == "" || user == "") {
+		return directory.MigrationJob{}, errors.New("host and username (or endpoint_id) are required")
+	}
+	if err := validateIMAPCreds(authMode, in); err != nil {
+		return directory.MigrationJob{}, err
 	}
 	tlsMode, port, err := normalizeIMAPEndpoint(in.TLS, in.Port)
 	if err != nil {
 		return directory.MigrationJob{}, err
 	}
+	if (authMode == directory.MigrationAuthXOAUTH2 || authMode == directory.MigrationAuthOAuthBearer) && tlsMode == "none" {
+		return directory.MigrationJob{}, errors.New("XOAUTH2 and OAUTHBEARER require TLS (ssl or starttls)")
+	}
+	return assembleIMAPMigrationJob(u, in, host, user, authMode, tlsMode, port, createdBy)
+}
+
+func normalizeIMAPAuthMode(raw, accessTok, refreshTok string) string {
+	mode := strings.ToLower(strings.TrimSpace(raw))
+	if mode == "" {
+		if strings.TrimSpace(accessTok) != "" || strings.TrimSpace(refreshTok) != "" {
+			return directory.MigrationAuthXOAUTH2
+		}
+		return directory.MigrationAuthPassword
+	}
+	switch mode {
+	case directory.MigrationAuthPassword, directory.MigrationAuthXOAUTH2, directory.MigrationAuthOAuthBearer:
+		return mode
+	default:
+		return ""
+	}
+}
+
+func validateIMAPCreds(authMode string, in imapMigrationReq) error {
+	if authMode == directory.MigrationAuthPassword {
+		if in.Password == "" && in.EndpointID <= 0 {
+			return errors.New("password or endpoint_id is required")
+		}
+		return nil
+	}
+	if in.EndpointID <= 0 && strings.TrimSpace(in.AccessToken) == "" && strings.TrimSpace(in.RefreshToken) == "" {
+		return errors.New("access_token, refresh_token, or endpoint_id is required for OAuth authentication")
+	}
+	return nil
+}
+
+func assembleIMAPMigrationJob(u directory.UserDetail, in imapMigrationReq, host, user, authMode, tlsMode string, port int, createdBy string) (directory.MigrationJob, error) {
 	verify := true
 	if in.Verify != nil {
 		verify = *in.Verify
 	}
+	tokenIsRefresh := strings.TrimSpace(in.AccessToken) == "" && strings.TrimSpace(in.RefreshToken) != ""
 	opts, err := json.Marshal(struct {
-		FolderPrefix string   `json:"folder_prefix,omitempty"`
-		DryRun       bool     `json:"dry_run,omitempty"`
-		SkipDedup    bool     `json:"skip_dedup,omitempty"`
-		Exclude      []string `json:"exclude,omitempty"`
+		FolderPrefix        string   `json:"folder_prefix,omitempty"`
+		DryRun              bool     `json:"dry_run,omitempty"`
+		SkipDedup           bool     `json:"skip_dedup,omitempty"`
+		Exclude             []string `json:"exclude,omitempty"`
+		ClientID            string   `json:"client_id,omitempty"`
+		TokenURL            string   `json:"token_url,omitempty"`
+		Scopes              string   `json:"scopes,omitempty"`
+		OAuthTokenIsRefresh bool     `json:"oauth_token_is_refresh,omitempty"`
 	}{
-		FolderPrefix: strings.TrimSpace(in.FolderPrefix),
-		DryRun:       in.DryRun,
-		SkipDedup:    in.SkipDedup,
-		Exclude:      in.Exclude,
+		FolderPrefix:        strings.TrimSpace(in.FolderPrefix),
+		DryRun:              in.DryRun,
+		SkipDedup:           in.SkipDedup,
+		Exclude:             in.Exclude,
+		ClientID:            strings.TrimSpace(in.ClientID),
+		TokenURL:            strings.TrimSpace(in.TokenURL),
+		Scopes:              strings.TrimSpace(in.Scopes),
+		OAuthTokenIsRefresh: tokenIsRefresh,
 	})
 	if err != nil {
 		return directory.MigrationJob{}, err
 	}
+	sourcePass := in.Password
+	if authMode != directory.MigrationAuthPassword && strings.TrimSpace(in.ClientSecret) != "" {
+		sourcePass = strings.TrimSpace(in.ClientSecret)
+	}
+	oauthTok := strings.TrimSpace(in.AccessToken)
+	if oauthTok == "" {
+		oauthTok = strings.TrimSpace(in.RefreshToken)
+	}
+	phase := directory.MigrationPhaseInitial
+	var nextSync int64
+	if in.SyncIntervalMinutes > 0 {
+		nextSync = time.Now().Unix()
+	}
 	return directory.MigrationJob{
-		Kind:         directory.MigrationKindIMAPSync,
-		DomainID:     u.DomainID,
-		TargetEmail:  u.Username,
-		SourceHost:   host,
-		SourcePort:   port,
-		SourceTLS:    tlsMode,
-		SourceVerify: verify,
-		SourceUser:   user,
-		SourcePass:   in.Password,
-		OptionsJSON:  string(opts),
-		CreatedBy:    createdBy,
+		Kind:                directory.MigrationKindIMAPSync,
+		Phase:               phase,
+		DomainID:            u.DomainID,
+		EndpointID:          in.EndpointID,
+		TargetEmail:         u.Username,
+		SourceHost:          host,
+		SourcePort:          port,
+		SourceTLS:           tlsMode,
+		SourceVerify:        verify,
+		SourceUser:          user,
+		SourcePass:          sourcePass,
+		AuthMode:            authMode,
+		OAuthToken:          oauthTok,
+		SyncIntervalMinutes: max(0, in.SyncIntervalMinutes),
+		NextSyncAt:          nextSync,
+		CutoverAt:           max(0, in.CutoverAt),
+		OptionsJSON:         string(opts),
+		CreatedBy:           createdBy,
 	}, nil
 }
 

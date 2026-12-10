@@ -41,6 +41,7 @@ import (
 	"hermex/internal/objectstore"
 	"hermex/internal/observability"
 	"hermex/internal/podbridge"
+	"hermex/internal/publicfolder"
 	"hermex/internal/serve"
 	"hermex/internal/tlscert"
 )
@@ -659,7 +660,7 @@ func runServe(c *cmdContext) {
 	obsClose := observability.StartDaemon(ctx, "admin", dir, logger)
 	cleanups = append(cleanups, db.Close, func() error { obsClose(); return nil })
 	go srv.RunTaskWorker(ctx, 5*time.Second) // drains the async admin task queue
-	startMigrationWorker(ctx, dir, cfg.NodeIDValue(), srv, bridge, logger)
+	startMigrationWorker(ctx, dir, cfg, cfg.NodeIDValue(), srv, bridge, logger)
 	startEDiscoveryWorker(ctx, dir, cfg, srv, bridge, logger)
 	if logReader != nil {
 		// Enforce the operator's log-retention window by pruning the store.
@@ -717,7 +718,7 @@ func appendPodAndHealthComponents(
 
 // startMigrationWorker resets node-scoped stale running jobs after restart and launches
 // the background IMAP migration worker loop for nodeID.
-func startMigrationWorker(ctx context.Context, dir *directory.SQLDirectory, nodeID int, srv *admin.Server, bridge *podbridge.Client, logger *logging.Logger) {
+func startMigrationWorker(ctx context.Context, dir *directory.SQLDirectory, cfg *config.Config, nodeID int, srv *admin.Server, bridge *podbridge.Client, logger *logging.Logger) {
 	if cleaned, cErr := dir.CleanExpiredMailboxMoveLocks(); cErr != nil {
 		logger.Warn(logging.Admin, "migration.clean_move_locks", logging.Fields{"node_id": nodeID, "err": cErr.Error()})
 	} else if cleaned > 0 {
@@ -731,6 +732,9 @@ func startMigrationWorker(ctx context.Context, dir *directory.SQLDirectory, node
 	migMgr := migrateops.NewManager(dir)
 	migMgr.SetNodeID(nodeID)
 	migMgr.SetPodMoveDeps(bridge, dir)
+	if cfg != nil {
+		migMgr.SetPublicFolderService(publicfolder.New(cfg))
+	}
 	srv.SetMigrationWorker(migMgr)
 	go migMgr.Run(ctx)
 }

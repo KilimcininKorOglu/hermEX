@@ -248,3 +248,178 @@ func TestRunPodMoveStagesRollbackAndCleanup(t *testing.T) {
 	assertPodMoveRollback(t, maildir, job)
 	assertPodMoveSuccessAndCleanup(t, maildir, job)
 }
+
+type cloudFakeJobStore struct {
+	mu           sync.Mutex
+	maildir      string
+	endpoints    map[int64]directory.MigrationEndpoint
+	jobs         []directory.MigrationJob
+	itemMap      map[string]struct{ fid, oid int64 }
+	recomputes   []int64
+	cycleUpdates []string
+}
+
+func (c *cloudFakeJobStore) GetMigrationSettings() (directory.MigrationSettings, bool, error) {
+	return directory.MigrationSettings{MaxUploadBytes: 1 << 20, MaxConcurrentJobs: 2, IMAPBatchSize: 20}, true, nil
+}
+func (c *cloudFakeJobStore) GetFetchSettings() (directory.FetchSettings, bool, error) {
+	return directory.FetchSettings{AllowInternalSources: true}, true, nil
+}
+func (c *cloudFakeJobStore) GetUser(email string) (directory.UserDetail, bool, error) {
+	return directory.UserDetail{Username: email, DomainID: 1, Maildir: c.maildir}, true, nil
+}
+func (c *cloudFakeJobStore) GetDomain(id int64) (directory.DomainDetail, bool, error) {
+	return directory.DomainDetail{ID: id, Name: "hermex.test"}, true, nil
+}
+func (c *cloudFakeJobStore) ClaimNextMigrationJob() (directory.MigrationJob, bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := time.Now().Unix()
+	for i := range c.jobs {
+		j := &c.jobs[i]
+		if j.Status == directory.MigrationStatusPending && (j.NextSyncAt == 0 || j.NextSyncAt <= now) {
+			j.Status = directory.MigrationStatusRunning
+			return *j, true, nil
+		}
+	}
+	return directory.MigrationJob{}, false, nil
+}
+func (c *cloudFakeJobStore) UpdateMigrationProgress(id int64, p directory.MigrationProgress) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i := range c.jobs {
+		if c.jobs[i].ID == id {
+			c.jobs[i].Progress = p
+		}
+	}
+	return nil
+}
+func (c *cloudFakeJobStore) FinishMigrationJob(id int64, status string, p directory.MigrationProgress, errSummary string) error {
+	return c.FinishMigrationCycle(id, status, directory.MigrationPhaseCompleted, p, "", "", 0, errSummary)
+}
+func (c *cloudFakeJobStore) GetMigrationEndpointWithSecrets(id int64) (directory.MigrationEndpoint, bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ep, ok := c.endpoints[id]
+	return ep, ok, nil
+}
+func (c *cloudFakeJobStore) FinishMigrationCycle(id int64, status, phase string, p directory.MigrationProgress, wm, rep string, nextSync int64, errSum string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i := range c.jobs {
+		if c.jobs[i].ID == id {
+			c.jobs[i].Status = status
+			c.jobs[i].Phase = phase
+			c.jobs[i].Progress = p
+			c.jobs[i].WatermarkJSON = wm
+			c.jobs[i].ReportJSON = rep
+			c.jobs[i].NextSyncAt = nextSync
+			c.jobs[i].ErrorSummary = errSum
+			if status == directory.MigrationStatusCompleted {
+				c.jobs[i].OAuthToken = ""
+			}
+		}
+	}
+	c.cycleUpdates = append(c.cycleUpdates, status+":"+phase)
+	return nil
+}
+func (c *cloudFakeJobStore) RecomputeMigrationBatchStatus(batchID int64) error {
+	c.mu.Lock()
+	c.recomputes = append(c.recomputes, batchID)
+	c.mu.Unlock()
+	return nil
+}
+func (c *cloudFakeJobStore) LookupMigrationItem(_ int64, kind, sourceID string) (int64, int64, bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v, ok := c.itemMap[kind+":"+sourceID]
+	return v.fid, v.oid, ok, nil
+}
+func (c *cloudFakeJobStore) UpsertMigrationItem(_ int64, kind, sourceID string, fid, oid int64) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.itemMap[kind+":"+sourceID] = struct{ fid, oid int64 }{fid: fid, oid: oid}
+	return nil
+}
+func (c *cloudFakeJobStore) DeleteMigrationItem(_ int64, kind, sourceID string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.itemMap, kind+":"+sourceID)
+	return nil
+}
+
+func TestManagerDeltaSyncAndCutoverOrchestration(t *testing.T) {
+	_, port := startMockTLSIMAPServer(t, "orch-tok", 3001)
+	maildir := seedMoveTestMailbox(t)
+	ep := directory.MigrationEndpoint{
+		ID: 5, Name: "IMAP OAuth", Provider: directory.MigrationProviderIMAPXOAUTH2,
+		DomainID: 1, Host: "127.0.0.1", Port: port, TLSMode: "ssl", VerifyTLS: false,
+		AuthMode: directory.MigrationAuthXOAUTH2, Enabled: true,
+	}
+	cs := &cloudFakeJobStore{
+		maildir:   maildir,
+		endpoints: map[int64]directory.MigrationEndpoint{5: ep},
+		itemMap:   map[string]struct{ fid, oid int64 }{},
+		jobs: []directory.MigrationJob{
+			{
+				ID: 101, Kind: directory.MigrationKindIMAPSync, Status: directory.MigrationStatusPending,
+				Phase: directory.MigrationPhaseInitial, DomainID: 1, EndpointID: 5, BatchID: 44,
+				TargetEmail: "alice@hermex.test", SourceHost: "127.0.0.1", SourcePort: port,
+				SourceTLS: "ssl", SourceUser: "oauth@src.test", AuthMode: directory.MigrationAuthXOAUTH2,
+				OAuthToken: "orch-tok", SyncIntervalMinutes: 15,
+			},
+		},
+	}
+	mgr := NewManager(cs)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	go mgr.Run(ctx)
+
+	deadline := time.Now().Add(4 * time.Second)
+	synced := waitForJobPhaseState(cs, 101, directory.MigrationStatusSynced, deadline)
+	if !synced {
+		t.Fatalf("expected initial run to settle to synced, jobs=%+v", cs.jobs)
+	}
+	cs.mu.Lock()
+	jobAfterDelta := cs.jobs[0]
+	cs.mu.Unlock()
+	if jobAfterDelta.Phase != directory.MigrationPhaseDelta || jobAfterDelta.NextSyncAt <= 0 || jobAfterDelta.WatermarkJSON == "" || jobAfterDelta.OAuthToken == "" {
+		t.Fatalf("unexpected delta state: %+v", jobAfterDelta)
+	}
+
+	cs.mu.Lock()
+	cs.jobs[0].Status = directory.MigrationStatusPending
+	cs.jobs[0].Phase = directory.MigrationPhaseCutover
+	cs.jobs[0].NextSyncAt = 0
+	cs.mu.Unlock()
+	mgr.Wake()
+
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel2()
+	go mgr.Run(ctx2)
+	if !waitForJobPhaseState(cs, 101, directory.MigrationStatusCompleted, time.Now().Add(4*time.Second)) {
+		t.Fatalf("expected cutover to settle to completed, jobs=%+v", cs.jobs)
+	}
+	cs.mu.Lock()
+	finalJob := cs.jobs[0]
+	recomps := append([]int64{}, cs.recomputes...)
+	cs.mu.Unlock()
+	if finalJob.Phase != directory.MigrationPhaseCompleted || finalJob.OAuthToken != "" || len(recomps) < 2 {
+		t.Fatalf("unexpected cutover final state=%+v recomputes=%v", finalJob, recomps)
+	}
+}
+
+func waitForJobPhaseState(cs *cloudFakeJobStore, id int64, wantStatus string, deadline time.Time) bool {
+	for time.Now().Before(deadline) {
+		cs.mu.Lock()
+		for _, j := range cs.jobs {
+			if j.ID == id && j.Status == wantStatus {
+				cs.mu.Unlock()
+				return true
+			}
+		}
+		cs.mu.Unlock()
+		time.Sleep(15 * time.Millisecond)
+	}
+	return false
+}
