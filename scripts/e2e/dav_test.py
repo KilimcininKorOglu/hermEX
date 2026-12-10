@@ -305,17 +305,24 @@ def test_caldav(cfg: DAVConfig) -> None:
         f"add={st_add} mid={mid} dl={st_dl}",
     )
     if mid:
-        st_upd, _, _ = dav_req(
+        st_upd, upd_hdrs, _ = dav_req(
             cfg.base_url, f"{ev_path}?action=attachment-update&managed-id={mid}&filename=e2e-v2.pdf", "POST",
             cfg.user, cfg.password, body=b"%PDF-1.4\n%v2\n",
             headers={"Content-Type": "application/pdf"}, insecure=cfg.insecure,
         )
+        new_mid = upd_hdrs.get("cal-managed-id", "")
+        rm_mid = new_mid or mid
         st_rm, _, _ = dav_req(
-            cfg.base_url, f"{ev_path}?action=attachment-remove&managed-id={mid}", "POST",
+            cfg.base_url, f"{ev_path}?action=attachment-remove&managed-id={rm_mid}", "POST",
             cfg.user, cfg.password, insecure=cfg.insecure,
         )
-        st_gone, _, _ = dav_req(cfg.base_url, loc, "GET", cfg.user, cfg.password, insecure=cfg.insecure)
-        record("ManagedAttach_update_remove", st_upd in (200, 204) and st_rm in (200, 204) and st_gone == 404, f"upd={st_upd} rm={st_rm} gone={st_gone}")
+        new_loc = upd_hdrs.get("content-location", loc)
+        st_gone, _, _ = dav_req(cfg.base_url, new_loc, "GET", cfg.user, cfg.password, insecure=cfg.insecure)
+        record(
+            "ManagedAttach_update_remove",
+            st_upd in (200, 204) and bool(new_mid) and new_mid != mid and st_rm in (200, 204) and st_gone == 404,
+            f"upd={st_upd} rotated={bool(new_mid and new_mid != mid)} rm={st_rm} gone={st_gone}",
+        )
 
     # RFC 7953 calendar-availability PROPPATCH / PROPFIND on home set, then restore
     home_path = f"/dav/calendars/{cfg.user}/"
