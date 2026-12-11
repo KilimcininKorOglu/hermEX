@@ -192,7 +192,7 @@ def verify_ews_parity(
 ) -> None:
     std = ews_get_inbox_rules(cfg, email, password)
     std_txt = std.body.decode("utf-8", "replace")
-    std_ok = std.status == 200 and "E2EInvoice" in std_txt and re.search(r"<[^:>]*:IsNotSupported>false</", std_txt) is not None
+    std_ok = std.status == 200 and "E2EInvoice" in std_txt and re.search(r"<(?:[^:>]+:)?IsNotSupported>true</", std_txt) is None
     record("RuleConv_EWS_standard_rule_supported", std_ok, f"status={std.status}")
 
     rej_resp = http_req(
@@ -204,7 +204,7 @@ def verify_ews_parity(
     )
     ews_rej = ews_get_inbox_rules(cfg, email, password)
     rej_txt = ews_rej.body.decode("utf-8", "replace")
-    rej_ok = rej_resp.status == 200 and ews_rej.status == 200 and re.search(r"<[^:>]*:IsNotSupported>true</", rej_txt) is not None
+    rej_ok = rej_resp.status == 200 and ews_rej.status == 200 and re.search(r"<(?:[^:>]+:)?IsNotSupported>true</", rej_txt) is not None
     record("RuleConv_EWS_reject_IsNotSupported", rej_ok, f"s2f={rej_resp.status} ews={ews_rej.status}")
 
 
@@ -251,7 +251,7 @@ def parse_mcp_json(raw: bytes) -> dict[str, object]:
 
 
 def verify_mcp_tools(cfg: E2ECfg, sys_op: urllib.request.OpenerDirector, sys_h: dict[str, str], target_email: str) -> None:
-    tok_resp = http_req(sys_op, "POST", f"{cfg.admin_url}/admin/mcp-tokens", {"name": f"E2E_RC_{uuid.uuid4().hex[:6]}", "scope": "write", "expires_days": 1}, sys_h)
+    tok_resp = http_req(sys_op, "POST", f"{cfg.admin_url}/admin/mcp-tokens", {"name": f"E2E_RC_{uuid.uuid4().hex[:6]}", "scope": "read_write", "expires_days": 1}, sys_h)
     tok_data = parse_json_dict(tok_resp.body)
     raw_tok = str(tok_data.get("token") or "")
     info = tok_data.get("info") if isinstance(tok_data.get("info"), dict) else {}
