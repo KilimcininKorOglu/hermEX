@@ -27,7 +27,37 @@ ALL_SUITES = (
     "observability",
     "backup",
     "cluster_ha",
+    "ldap_sync",
+    "compliance",
+    "cluster_podbridge",
+    "av_quarantine",
+    "webauthn",
 )
+
+ADMIN_REQUIRED_SUITES = frozenset({
+    "admin_mcp",
+    "sso",
+    "observability",
+    "backup",
+    "cluster_ha",
+    "ldap_sync",
+    "compliance",
+    "cluster_podbridge",
+    "av_quarantine",
+    "webauthn",
+})
+
+HOST_SUITES = {"smtp": "smtp_test.py", "imap": "imap_test.py", "pop3": "pop3_test.py", "sieve": "sieve_test.py"}
+
+BASE_USER_SUITES = {
+    "dav": "dav_test.py",
+    "ews": "ews_test.py",
+    "activesync": "activesync_test.py",
+    "mapihttp": "mapihttp_test.py",
+    "oab": "oab_test.py",
+    "jmap": "jmap_test.py",
+    "webmail": "webmail_test.py",
+}
 
 
 def admin_auth_args(args: argparse.Namespace) -> list[str]:
@@ -36,42 +66,51 @@ def admin_auth_args(args: argparse.Namespace) -> list[str]:
     return ["--admin-user", args.admin_user, "--admin-password", args.admin_password]
 
 
+def ldap_extra_args(args: argparse.Namespace) -> list[str]:
+    if not args.ldap_url:
+        return []
+    return [
+        "--ldap-url", args.ldap_url,
+        "--ldap-bind-dn", args.ldap_bind_dn,
+        "--ldap-bind-password", args.ldap_bind_password,
+        "--ldap-base-dn", args.ldap_base_dn,
+    ]
+
+
+def build_admin_suite_cmd(suite: str, args: argparse.Namespace, e2e_dir: Path) -> list[str]:
+    base = [sys.executable]
+    ins = ["--insecure"] if args.insecure else []
+    sni = ["--tls-server-name", args.tls_server_name] if args.tls_server_name else []
+    adm = admin_auth_args(args)
+    url_args = ["--admin-url", args.admin_url] if args.admin_url else []
+    specs = {
+        "admin_mcp": (["admin_mcp_test.py", "--admin-url", args.admin_url], []),
+        "migration": (["migration_test.py", "--base-url", args.base_url, "--user", args.user, "--password", args.password], url_args),
+        "oauth2": (["oauth2_test.py", "--host", args.host, "--base-url", args.base_url, "--user", args.user, "--password", args.password], url_args + sni),
+        "sso": (["sso_test.py", "--base-url", args.base_url, "--admin-url", args.admin_url, "--user", args.user, "--password", args.password], []),
+        "observability": (["observability_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url], []),
+        "backup": (["backup_test.py", "--admin-url", args.admin_url], []),
+        "cluster_ha": (["cluster_ha_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
+        "ldap_sync": (["ldap_sync_test.py", "--admin-url", args.admin_url], ldap_extra_args(args)),
+        "compliance": (["compliance_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url], []),
+        "cluster_podbridge": (["cluster_podbridge_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--host", args.host], sni),
+        "av_quarantine": (["av_quarantine_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--host", args.host], sni),
+        "webauthn": (["webauthn_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url], []),
+    }
+    head, tail = specs[suite]
+    return base + [str(e2e_dir / head[0])] + head[1:] + tail + adm + ins
+
+
 def build_suite_cmd(suite: str, args: argparse.Namespace, e2e_dir: Path) -> list[str]:
     base = [sys.executable]
     ins = ["--insecure"] if args.insecure else []
     sni = ["--tls-server-name", args.tls_server_name] if args.tls_server_name else []
-
-    host_scripts = {"smtp": "smtp_test.py", "imap": "imap_test.py", "pop3": "pop3_test.py", "sieve": "sieve_test.py"}
-    if suite in host_scripts:
+    if suite in HOST_SUITES:
         extra = ["--peer-user", args.peer_user] if suite == "imap" and args.peer_user else []
-        return base + [str(e2e_dir / host_scripts[suite]), "--host", args.host, "--user", args.user, "--password", args.password] + extra + sni + ins
-    if suite == "admin_mcp":
-        return base + [str(e2e_dir / "admin_mcp_test.py"), "--admin-url", args.admin_url] + admin_auth_args(args) + ins
-    if suite == "migration":
-        url_args = ["--admin-url", args.admin_url] if args.admin_url else []
-        return base + [str(e2e_dir / "migration_test.py"), "--base-url", args.base_url, "--user", args.user, "--password", args.password] + url_args + admin_auth_args(args) + ins
-    if suite == "oauth2":
-        url_args = ["--admin-url", args.admin_url] if args.admin_url else []
-        return base + [str(e2e_dir / "oauth2_test.py"), "--host", args.host, "--base-url", args.base_url, "--user", args.user, "--password", args.password] + url_args + admin_auth_args(args) + sni + ins
-    if suite == "sso":
-        return base + [str(e2e_dir / "sso_test.py"), "--base-url", args.base_url, "--admin-url", args.admin_url, "--user", args.user, "--password", args.password] + admin_auth_args(args) + ins
-    if suite == "observability":
-        return base + [str(e2e_dir / "observability_test.py"), "--admin-url", args.admin_url, "--base-url", args.base_url] + admin_auth_args(args) + ins
-    if suite == "backup":
-        return base + [str(e2e_dir / "backup_test.py"), "--admin-url", args.admin_url] + admin_auth_args(args) + ins
-    if suite == "cluster_ha":
-        return base + [str(e2e_dir / "cluster_ha_test.py"), "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password] + admin_auth_args(args) + ins
-
-    script_map = {
-        "dav": "dav_test.py",
-        "ews": "ews_test.py",
-        "activesync": "activesync_test.py",
-        "mapihttp": "mapihttp_test.py",
-        "oab": "oab_test.py",
-        "jmap": "jmap_test.py",
-        "webmail": "webmail_test.py",
-    }
-    return base + [str(e2e_dir / script_map[suite]), "--base-url", args.base_url, "--user", args.user, "--password", args.password] + ins
+        return base + [str(e2e_dir / HOST_SUITES[suite]), "--host", args.host, "--user", args.user, "--password", args.password] + extra + sni + ins
+    if suite in BASE_USER_SUITES:
+        return base + [str(e2e_dir / BASE_USER_SUITES[suite]), "--base-url", args.base_url, "--user", args.user, "--password", args.password] + ins
+    return build_admin_suite_cmd(suite, args, e2e_dir)
 
 
 def run_suite(suite: str, cmd: list[str]) -> bool:
@@ -82,7 +121,7 @@ def run_suite(suite: str, cmd: list[str]) -> bool:
     return ok
 
 
-def main() -> int:
+def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run all hermEX live E2E test suites")
     parser.add_argument("--host", required=True, help="Mail host/IP for SMTP/IMAP/POP3")
     parser.add_argument("--base-url", required=True, help="HTTPS base URL for DAV/EWS/EAS/MAPI/Webmail")
@@ -93,10 +132,17 @@ def main() -> int:
     parser.add_argument("--admin-user", default="", help="Optional admin login for Admin/MCP tests")
     parser.add_argument("--admin-password", default="", help="Optional admin password")
     parser.add_argument("--tls-server-name", default="", help="Optional TLS SNI override")
+    parser.add_argument("--ldap-url", default="", help="Optional live LDAP/LDAPS URL for ldap_sync")
+    parser.add_argument("--ldap-bind-dn", default="", help="Optional LDAP bind DN")
+    parser.add_argument("--ldap-bind-password", default="", help="Optional LDAP bind password")
+    parser.add_argument("--ldap-base-dn", default="", help="Optional LDAP search base DN")
     parser.add_argument("--insecure", action="store_true", help="Skip TLS certificate verification")
     parser.add_argument("--suites", default=",".join(ALL_SUITES), help="Comma-separated suite list")
-    args = parser.parse_args()
+    return parser.parse_args()
 
+
+def main() -> int:
+    args = parse_args()
     e2e_dir = Path(__file__).resolve().parent
     selected = [s.strip() for s in args.suites.split(",") if s.strip()]
     results: list[tuple[str, bool]] = []
@@ -104,10 +150,9 @@ def main() -> int:
         if suite not in ALL_SUITES:
             print(f"Unknown suite: {suite}", file=sys.stderr)
             return 2
-        if suite in ("admin_mcp", "sso", "observability", "backup", "cluster_ha") and not args.admin_url:
+        if suite in ADMIN_REQUIRED_SUITES and not args.admin_url:
             continue
-        cmd = build_suite_cmd(suite, args, e2e_dir)
-        results.append((suite, run_suite(suite, cmd)))
+        results.append((suite, run_suite(suite, build_suite_cmd(suite, args, e2e_dir))))
 
     failed = [s for s, ok in results if not ok]
     print(f"\nALL SUITES SUMMARY: {len(results) - len(failed)}/{len(results)} passed, {len(failed)} failed")

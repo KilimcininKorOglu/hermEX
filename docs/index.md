@@ -26,6 +26,11 @@ hermEX is a modular, native Microsoft Exchange Server replacement written in Go.
 - **[Web SSO (OIDC, OAuth2 & SAML 2.0)](./sso-oidc-saml.md)**: Enable enterprise browser Single Sign-On for Webmail and Admin Panel with Keycloak, Microsoft Entra ID, and Authentik, including SP/IdP SAML metadata, Single Logout, per-domain enforcement, and `?local=1` break-glass recovery.
 - **[Observability (Prometheus, OTel & Alerts)](./observability-metrics-tracing-alerts.md)**: Scrape `/metrics` and federated `/admin/metrics`, export W3C-correlated OTLP/HTTP traces, and fire signed webhook or email threshold alerts.
 - **[Scheduled & Off-Site Backups](./scheduled-offsite-backups.md)**: Schedule live-safe MariaDB and mailbox backups to S3, SFTP, or local storage with optional AES-256-GCM encryption, GFS pruning, remote verification, and `REPLGUID`-safe restore.
+- **[Compliance, DLP, Journaling, eDiscovery & MRM](./compliance-dlp-ediscovery-audit.md)**: Configure Transport Rules, moderation queues, DLP detectors, `[MS-XJRNL]` journaling, Litigation Hold, multi-mailbox KQL eDiscovery, MRM retention with Online Archive, and SHA-256 hash-chained audit logs.
+- **[Mailbox & Cloud Migration Guide](./migration-guide.md)**: Migrate mailboxes and PIM data from Microsoft 365 Graph, Exchange EWS, Google Workspace, IMAP `XOAUTH2`, PST/MBOX/vCard archives, bulk CSV, and live cross-pod `pod_move`.
+- **[Antispam, Antivirus, DKIM, BIMI, DANE & Outbound Egress](./antispam-av-dkim-bimi.md)**: Configure SPF, RSA/Ed25519 DKIM, DMARC, ARC, SRS0, BIMI VMC, DANE TLSA, MTA-STS, `REQUIRETLS`, SpamAssassin/URIBL/Bayes rules, ClamAV quarantine portals, ARF phishing reports, and dedicated egress IP warmup.
+- **[End-to-End Encryption & Strong Auth](./smime-openpgp-webauthn.md)**: Deploy S/MIME 4.0 with CRL/OCSP checking, OpenPGP RFC 9580 + WKD, TOTP 2FA with protocol app passwords, and FIDO2 WebAuthn passkeys on both Webmail and Admin Panel.
+- **[RBAC & MCP Server Guide](./rbac-and-mcp.md)**: Apply Separation-of-Duties roles across all 14 RBAC permissions and connect automation clients safely to `/admin/mcp` with scoped Bearer tokens.
 
 ## Supported Protocols
 
