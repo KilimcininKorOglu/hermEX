@@ -83,6 +83,7 @@
     "logs": "Günlükler",
     "mailboxFailures": "Posta kutusu hataları",
     "observability": "Gözlemlenebilirlik ve Alarmlar",
+    "webhooks": "Webhook'lar",
     "backups": "Yedeklemeler",
     "mcpTokens": "MCP token'ları",
     "changePassword": "Hesabım"

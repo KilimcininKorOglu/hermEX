@@ -57,6 +57,13 @@ func (d *SQLDirectory) PurgeDomain(domainID int64, deleteFiles bool) (bool, erro
 	if err := d.purgeDomainTx(domainID, domainname); err != nil {
 		return false, err
 	}
+	d.EmitWebhookEvent(WebhookEvent{
+		EventType:  WebhookEventDirectoryDomainDeleted,
+		DomainID:   domainID,
+		DomainName: domainname,
+		Actor:      "directory",
+		Data:       map[string]any{"domain_id": domainID, "domain": domainname, "delete_files": deleteFiles},
+	})
 	if deleteFiles {
 		if err := d.removePurgedDomainFiles(targets, domainHS, homedir); err != nil {
 			return true, fmt.Errorf("%w: %w", ErrPurgeFilesRemain, err)

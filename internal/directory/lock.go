@@ -62,6 +62,10 @@ const (
 	LockDAGReplication = "hermex_dag_replication"
 	// LockUndoSendPrune guards periodic pruning of finished Undo Send queue rows.
 	LockUndoSendPrune = "hermex_undo_send_prune"
+	// LockWebhookDispatch guards the webhook delivery outbox sweeper across admin instances.
+	LockWebhookDispatch = "hermex_webhook_dispatch"
+	// LockWebhookPrune guards periodic pruning of completed webhook delivery records.
+	LockWebhookPrune = "hermex_webhook_prune"
 )
 
 // NodeLockName scopes an advisory lock base name by backend node ID while keeping

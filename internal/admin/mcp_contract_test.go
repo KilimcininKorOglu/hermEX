@@ -547,6 +547,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runOAuthToolContracts()
 	env.runSSOToolContracts()
 	env.runObservabilityToolContracts()
+	env.runWebhookToolContracts()
 	env.runBackupToolContracts()
 	env.runCalendarToolContracts()
 	env.runClusterHAToolContracts()
@@ -2325,6 +2326,63 @@ func (e *contractEnv) runAlertRuleToolContracts(targetID int64) {
 		e.t.Fatalf("list_alert_events missing evaluated firing event: %s", evRaw)
 	}
 	e.callOK("delete_alert_rule", map[string]any{"id": rID})
+}
+
+func (e *contractEnv) runWebhookToolContracts() {
+	e.t.Helper()
+	var return404 bool
+	hookSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if return404 {
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer hookSrv.Close()
+
+	e.callOK("list_webhook_events", nil)
+	callMustFail(e.t, e.sess, "create_webhook", map[string]any{
+		"name": "SSRF Webhook", "scope_type": "global", "url": hookSrv.URL,
+		"events": []string{"mail.*"}, "allow_internal": false,
+	})
+	wRaw := e.callOK("create_webhook", map[string]any{
+		"name": "Contract Webhook", "scope_type": "domain", "domain_id": e.dom1ID,
+		"url": hookSrv.URL + "/hook", "events": []string{"directory.user.*"},
+		"allow_internal": true, "enabled": true,
+	})
+	wID := unmarshalJSONID(e.t, wRaw, "create_webhook")
+	e.callOK("list_webhooks", nil)
+	e.callOK("show_webhook", map[string]any{"id": wID})
+	e.callOK("update_webhook", map[string]any{"id": wID, "include_subject": true})
+	e.callOK("rotate_webhook_secret", map[string]any{"id": wID, "grace_hours": 12})
+	e.callOK("test_webhook", map[string]any{"id": wID})
+	e.callOK("pause_webhook", map[string]any{"id": wID, "reason": "contract pause"})
+	e.callOK("resume_webhook", map[string]any{"id": wID})
+
+	return404 = true
+	e.dir.EmitWebhookEvent(directory.WebhookEvent{
+		EventType: directory.WebhookEventDirectoryUserCreated, DomainID: e.dom1ID, Actor: "contract",
+	})
+	e.callOK("dispatch_webhooks", map[string]any{"limit": 10})
+	delivsRaw := e.callOK("list_webhook_deliveries", map[string]any{"subscription_id": wID, "status": "dead_letter"})
+	delivID := firstContractWebhookDeliveryID(e.t, delivsRaw)
+
+	return404 = false
+	e.callOK("replay_webhook_delivery", map[string]any{"id": delivID})
+	e.callOK("replay_webhook_dead_letters", map[string]any{"id": wID})
+	e.callOK("dispatch_webhooks", map[string]any{"limit": 10})
+	e.callOK("delete_webhook", map[string]any{"id": wID})
+}
+
+func firstContractWebhookDeliveryID(t *testing.T, raw string) int64 {
+	t.Helper()
+	var list []struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(raw), &list); err != nil || len(list) == 0 || list[0].ID <= 0 {
+		t.Fatalf("expected dead-letter webhook delivery in %s: err=%v", raw, err)
+	}
+	return list[0].ID
 }
 
 func newObservabilityContractHTTPServer(t *testing.T) *httptest.Server {

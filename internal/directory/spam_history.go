@@ -44,6 +44,19 @@ func (d *SQLDirectory) RecordSpamVerdict(v SpamVerdict) error {
 	if err != nil {
 		return err
 	}
+	if v.Spam {
+		d.EmitWebhookEvent(WebhookEvent{
+			EventType:  WebhookEventQuarantineSpamHeld,
+			Actor:      v.MailFrom,
+			OccurredAt: v.Time,
+			Data: map[string]any{
+				"mail_from":   v.MailFrom,
+				"remote_addr": v.RemoteAddr,
+				"score":       v.Score,
+				"reasons":     v.Reasons,
+			},
+		})
+	}
 	id, err := res.LastInsertId()
 	if err != nil {
 		d.warn("directory.spam_history_prune.fail", err, nil)

@@ -83,6 +83,7 @@
     "logs": "Logs",
     "mailboxFailures": "Mailbox failures",
     "observability": "Observability & Alerts",
+    "webhooks": "Webhooks",
     "backups": "Backups",
     "mcpTokens": "MCP tokens",
     "changePassword": "My account"

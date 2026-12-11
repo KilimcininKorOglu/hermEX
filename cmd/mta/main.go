@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"log"
+	"maps"
 	"net"
 	"net/mail"
 	"os"
@@ -710,7 +711,30 @@ func (d *mtaDaemon) relayLoop() lifecycle.Component {
 	return lifecycle.Loop(func(ctx context.Context) { relayWorker.Run(ctx, relayInterval) })
 }
 
+func (d *mtaDaemon) emitRelayWebhook(eventType string, it relay.Item, extra map[string]any) {
+	dom := ""
+	if at := strings.LastIndexByte(it.From, '@'); at >= 0 && at+1 < len(it.From) {
+		dom = strings.ToLower(strings.TrimSpace(it.From[at+1:]))
+	}
+	data := map[string]any{
+		"mail_from":    it.From,
+		"recipient":    it.Recipient,
+		"attempts":     it.Attempts,
+		"recipient_id": it.RecipientID,
+	}
+	maps.Copy(data, extra)
+	mta.EmitWebhookEvent(d.dir, directory.WebhookEvent{
+		EventType:  eventType,
+		DomainName: dom,
+		Actor:      it.From,
+		Data:       data,
+	})
+}
+
 func (d *mtaDaemon) onRelayGiveUp(it relay.Item, cause error) error {
+	d.emitRelayWebhook(directory.WebhookEventMailBounced, it, map[string]any{
+		"reason": cause.Error(),
+	})
 	if !mta.NotifyFailureWanted(it.Notify) || it.From == "" {
 		return nil
 	}
@@ -737,6 +761,10 @@ func buildRelayGiveUpDSN(hostname string, it relay.Item, cause error) ([]byte, e
 }
 
 func (d *mtaDaemon) onRelayDelivered(it relay.Item, remoteHost string, remoteDSN bool) error {
+	d.emitRelayWebhook(directory.WebhookEventMailDeliveredOutbound, it, map[string]any{
+		"remote_host": remoteHost,
+		"remote_dsn":  remoteDSN,
+	})
 	if remoteDSN || !mta.NotifySuccessWanted(it.Notify) || it.From == "" {
 		return nil
 	}
@@ -748,6 +776,9 @@ func (d *mtaDaemon) onRelayDelivered(it relay.Item, remoteHost string, remoteDSN
 }
 
 func (d *mtaDaemon) onRelayDelayed(it relay.Item, cause error) error {
+	d.emitRelayWebhook(directory.WebhookEventMailDeferred, it, map[string]any{
+		"reason": cause.Error(),
+	})
 	if !mta.NotifyDelayWanted(it.Notify) || it.From == "" {
 		return nil
 	}

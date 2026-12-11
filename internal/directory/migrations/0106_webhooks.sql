@@ -1,0 +1,56 @@
+-- Event-driven webhook subscriptions and persistent delivery outbox.
+
+CREATE TABLE IF NOT EXISTS webhook_subscriptions (
+    id                 BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    name               VARCHAR(128) NOT NULL,
+    scope_type         VARCHAR(16) NOT NULL DEFAULT 'global',
+    domain_id          BIGINT NOT NULL DEFAULT 0,
+    domain_name        VARCHAR(255) NOT NULL DEFAULT '',
+    url                VARCHAR(1024) NOT NULL,
+    secret_enc         TEXT NOT NULL,
+    prev_secret_enc    TEXT NOT NULL,
+    prev_expires_at    BIGINT NOT NULL DEFAULT 0,
+    events_json        TEXT NOT NULL,
+    custom_headers_enc TEXT NOT NULL,
+    enabled            TINYINT(1) NOT NULL DEFAULT 1,
+    paused             TINYINT(1) NOT NULL DEFAULT 0,
+    paused_reason      VARCHAR(255) NOT NULL DEFAULT '',
+    allow_internal     TINYINT(1) NOT NULL DEFAULT 0,
+    include_subject    TINYINT(1) NOT NULL DEFAULT 0,
+    max_attempts       INT NOT NULL DEFAULT 5,
+    consecutive_fails  INT NOT NULL DEFAULT 0,
+    last_delivery_at   BIGINT NOT NULL DEFAULT 0,
+    last_status_code   INT NOT NULL DEFAULT 0,
+    last_error         VARCHAR(512) NOT NULL DEFAULT '',
+    created_at         BIGINT NOT NULL DEFAULT 0,
+    updated_at         BIGINT NOT NULL DEFAULT 0,
+    UNIQUE KEY uq_webhook_subscriptions_scope_name (scope_type, domain_id, name),
+    KEY idx_webhook_subs_active (enabled, paused, scope_type, domain_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
+    id                BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    subscription_id   BIGINT NOT NULL,
+    delivery_uid      VARCHAR(64) NOT NULL,
+    event_type        VARCHAR(64) NOT NULL,
+    domain_id         BIGINT NOT NULL DEFAULT 0,
+    domain_name       VARCHAR(255) NOT NULL DEFAULT '',
+    payload_json      MEDIUMTEXT NOT NULL,
+    status            VARCHAR(16) NOT NULL DEFAULT 'pending',
+    attempts          INT NOT NULL DEFAULT 0,
+    max_attempts      INT NOT NULL DEFAULT 5,
+    next_attempt_at   BIGINT NOT NULL DEFAULT 0,
+    last_status_code  INT NOT NULL DEFAULT 0,
+    last_error        VARCHAR(512) NOT NULL DEFAULT '',
+    response_preview  VARCHAR(512) NOT NULL DEFAULT '',
+    occurred_at       BIGINT NOT NULL DEFAULT 0,
+    delivered_at      BIGINT NOT NULL DEFAULT 0,
+    created_at        BIGINT NOT NULL DEFAULT 0,
+    updated_at        BIGINT NOT NULL DEFAULT 0,
+    UNIQUE KEY uq_webhook_delivery_uid (delivery_uid),
+    KEY idx_webhook_deliveries_due (status, next_attempt_at, id),
+    KEY idx_webhook_deliveries_sub (subscription_id, id),
+    KEY idx_webhook_deliveries_event (event_type, occurred_at),
+    CONSTRAINT fk_webhook_deliveries_sub
+        FOREIGN KEY (subscription_id) REFERENCES webhook_subscriptions(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

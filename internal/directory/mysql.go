@@ -884,7 +884,19 @@ func (d *SQLDirectory) CreateDomain(domainname, homedir string) (int64, error) {
 			return 0, err
 		}
 	}
-	return res.LastInsertId()
+	domID, lerr := res.LastInsertId()
+	if lerr != nil {
+		return 0, lerr
+	}
+	lowDom := strings.ToLower(domainname)
+	d.EmitWebhookEvent(WebhookEvent{
+		EventType:  WebhookEventDirectoryDomainCreated,
+		DomainID:   domID,
+		DomainName: lowDom,
+		Actor:      "directory",
+		Data:       map[string]any{"domain_id": domID, "domain": lowDom},
+	})
+	return domID, nil
 }
 
 // DomainDetail is a domain's full administrative record for the detail/edit view.
@@ -1005,8 +1017,8 @@ func (d *SQLDirectory) UpdateDomain(id int64, u DomainUpdate) (bool, error) {
 	if err := validateDomainUpdate(u); err != nil {
 		return false, err
 	}
-	var exists int64
-	err := d.db.QueryRow(`SELECT id FROM domains WHERE id = ?`, id).Scan(&exists)
+	var domName string
+	err := d.db.QueryRow(`SELECT domainname FROM domains WHERE id = ?`, id).Scan(&domName)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -1024,9 +1036,16 @@ func (d *SQLDirectory) UpdateDomain(id int64, u DomainUpdate) (bool, error) {
 	if execErr != nil {
 		return false, execErr
 	}
-	if res != nil {
+	if res == nil {
 		return true, nil
 	}
+	d.EmitWebhookEvent(WebhookEvent{
+		EventType:  WebhookEventDirectoryDomainUpdated,
+		DomainID:   id,
+		DomainName: strings.ToLower(strings.TrimSpace(domName)),
+		Actor:      "directory",
+		Data:       map[string]any{"domain_id": id, "domain": domName, "status": u.Status, "homeserver": u.Homeserver, "max_user": u.MaxUser},
+	})
 	return true, nil
 }
 
@@ -1072,7 +1091,21 @@ func (d *SQLDirectory) CreateUser(username, password, maildir string) (id int64,
 	if err := d.provisionForNode(domainHomeserver, maildir); err != nil {
 		return 0, err
 	}
-	return id, tx.Commit()
+	return id, d.finishCreateUser(tx, id, username, domainID, domainHomeserver)
+}
+
+func (d *SQLDirectory) finishCreateUser(tx *sql.Tx, userID int64, username string, domainID int64, domainHomeserver int) error {
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	d.EmitWebhookEvent(WebhookEvent{
+		EventType:  WebhookEventDirectoryUserCreated,
+		DomainID:   domainID,
+		DomainName: domainFromEmail(username),
+		Actor:      "directory",
+		Data:       map[string]any{"user_id": userID, "user": username, "homeserver": domainHomeserver},
+	})
+	return nil
 }
 
 func writeInitialDomainCompany(tx *sql.Tx, id int64, domainTitle string) error {
@@ -1153,7 +1186,34 @@ func (d *SQLDirectory) SetPassword(username, password string) (bool, error) {
 	if err := d.checkNewPassword(password); err != nil {
 		return false, err
 	}
-	return d.storePassword(username, password)
+	changed, err := d.storePassword(username, password)
+	if err == nil && changed {
+		d.emitUserPasswordWebhook(username)
+	}
+	return changed, err
+}
+
+func (d *SQLDirectory) emitUserPasswordWebhook(username string) {
+	low := strings.ToLower(strings.TrimSpace(username))
+	var domID int64
+	if err := d.db.QueryRow(`SELECT domain_id FROM users WHERE username = ?`, low).Scan(&domID); err != nil {
+		domID = 0
+	}
+	d.EmitWebhookEvent(WebhookEvent{
+		EventType:  WebhookEventDirectoryUserPasswordChange,
+		DomainID:   domID,
+		DomainName: domainFromEmail(low),
+		Actor:      "directory",
+		Data:       map[string]any{"user": low},
+	})
+}
+
+func domainFromEmail(email string) string {
+	_, dom, ok := strings.Cut(strings.ToLower(strings.TrimSpace(email)), "@")
+	if !ok {
+		return ""
+	}
+	return dom
 }
 
 // storePassword writes a password hash with no policy check. Only the sign-in
@@ -1402,8 +1462,8 @@ func (d *SQLDirectory) UpdateUser(username string, u UserUpdate) (bool, error) {
 	if u.Homeserver < 0 || u.Homeserver > 255 { // users.homeserver is TINYINT UNSIGNED
 		return false, fmt.Errorf("directory: home server %d is outside 0..255", u.Homeserver)
 	}
-	var id int64
-	err := d.db.QueryRow(`SELECT id FROM users WHERE username = ?`, username).Scan(&id)
+	var id, domID int64
+	err := d.db.QueryRow(`SELECT id, domain_id FROM users WHERE username = ?`, username).Scan(&id, &domID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -1418,6 +1478,15 @@ func (d *SQLDirectory) UpdateUser(username string, u UserUpdate) (bool, error) {
 		 WHERE username = ?`,
 		u.Status&0x0F, u.Lang, u.Timezone, u.DisplayType, u.Homeserver,
 		^uint64(managedPrivileges), privilegeBitsFor(u), username)
+	if err == nil {
+		d.EmitWebhookEvent(WebhookEvent{
+			EventType:  WebhookEventDirectoryUserUpdated,
+			DomainID:   domID,
+			DomainName: domainFromEmail(username),
+			Actor:      "directory",
+			Data:       map[string]any{"user_id": id, "user": username, "status": u.Status, "homeserver": u.Homeserver},
+		})
+	}
 	return err == nil, err
 }
 
@@ -1487,7 +1556,8 @@ func (d *SQLDirectory) DeleteUser(username string, deleteFiles bool) (bool, erro
 	username = strings.ToLower(strings.TrimSpace(username))
 	var maildir, archiveMaildir string
 	var homeserver int
-	err := d.db.QueryRow(`SELECT maildir, archive_maildir, homeserver FROM users WHERE username = ?`, username).Scan(&maildir, &archiveMaildir, &homeserver)
+	var domID int64
+	err := d.db.QueryRow(`SELECT maildir, archive_maildir, homeserver, domain_id FROM users WHERE username = ?`, username).Scan(&maildir, &archiveMaildir, &homeserver, &domID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -1504,17 +1574,29 @@ func (d *SQLDirectory) DeleteUser(username string, deleteFiles bool) (bool, erro
 	if err := d.deleteUserRows(username); err != nil {
 		return false, err
 	}
-	if deleteFiles {
-		for _, md := range []string{maildir, archiveMaildir} {
-			if md == "" {
-				continue
-			}
-			if err := d.removeMaildirForNode(homeserver, md); err != nil {
-				d.warn("directory.maildir_remove.fail", err, logging.Fields{"user": username, "node_id": homeserver, "dir": md})
-			}
+	d.cleanupDeletedUserFiles(username, homeserver, deleteFiles, maildir, archiveMaildir)
+	d.EmitWebhookEvent(WebhookEvent{
+		EventType:  WebhookEventDirectoryUserDeleted,
+		DomainID:   domID,
+		DomainName: domainFromEmail(username),
+		Actor:      "directory",
+		Data:       map[string]any{"user": username, "delete_files": deleteFiles},
+	})
+	return true, nil
+}
+
+func (d *SQLDirectory) cleanupDeletedUserFiles(username string, homeserver int, deleteFiles bool, maildir, archiveMaildir string) {
+	if !deleteFiles {
+		return
+	}
+	for _, md := range []string{maildir, archiveMaildir} {
+		if md == "" {
+			continue
+		}
+		if err := d.removeMaildirForNode(homeserver, md); err != nil {
+			d.warn("directory.maildir_remove.fail", err, logging.Fields{"user": username, "node_id": homeserver, "dir": md})
 		}
 	}
-	return true, nil
 }
 
 // deleteUserRows removes, in one transaction, the user row and every row keyed

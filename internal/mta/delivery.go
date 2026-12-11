@@ -1551,9 +1551,15 @@ func fileDeliveryWithMeta(accounts directory.Accounts, from, rcptAddr, path stri
 	st.SetDefaultZone(directory.UserZone(accounts, rcptAddr))
 
 	if folder != int64(mapi.PrivateFIDInbox) {
-		return deliverNonInbox(accounts, st, from, rcptAddr, raw, stored, received, folder, meta)
+		err = deliverNonInbox(accounts, st, from, rcptAddr, raw, stored, received, folder, meta)
+	} else {
+		err = deliverToInboxWithMeta(accounts, st, from, rcptAddr, raw, stored, received, folder, meta)
 	}
-	return deliverToInboxWithMeta(accounts, st, from, rcptAddr, raw, stored, received, folder, meta)
+	if err != nil {
+		return err
+	}
+	emitInboundDeliveryWebhook(accounts, from, rcptAddr, raw, folder, received)
+	return nil
 }
 
 // OnMeetingRequest, when set, applies the recipient mailbox's automatic
@@ -1713,7 +1719,7 @@ func applyInboxRules(accounts directory.Accounts, st *objectstore.Store, m objec
 	if OnRuleSend == nil || envelopeFrom == "" {
 		return
 	}
-	runRuleBounces(acts.Bounces, owner, envelopeFrom, received)
+	runRuleBounces(accounts, acts.Bounces, owner, envelopeFrom, received)
 	runRuleAutoReplies(st, acts.AutoReplies, msg, owner, envelopeFrom, received)
 }
 
@@ -1811,7 +1817,7 @@ func writeForwardPart(w io.Writer, data []byte) error {
 }
 
 // runRuleBounces sends one reject report per bounce action back to the sender.
-func runRuleBounces(bounces []objectstore.BounceRequest, owner, envelopeFrom string, received time.Time) {
+func runRuleBounces(accounts directory.Accounts, bounces []objectstore.BounceRequest, owner, envelopeFrom string, received time.Time) {
 	for _, b := range bounces {
 		report, err := Bounce(domainPart(owner), envelopeFrom, owner, b.Reason, received)
 		if err != nil {
@@ -1819,6 +1825,7 @@ func runRuleBounces(bounces []objectstore.BounceRequest, owner, envelopeFrom str
 			continue
 		}
 		OnRuleSend(owner, []string{envelopeFrom}, report)
+		emitRuleBounceWebhook(accounts, owner, envelopeFrom, b.Reason, received)
 	}
 }
 

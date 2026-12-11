@@ -4,16 +4,19 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -35,6 +38,12 @@ type fakeDir struct {
 	uid                   int64
 	uiPrefs               map[string]directory.UserPrefs // interface preferences by login
 	healthTargets         []directory.HealthTarget       // the Live status page's stored targets
+	webhookMu             sync.Mutex
+	webhookNextSubID      int64
+	webhookNextDelivID    int64
+	webhookSubs           []directory.WebhookSubscription
+	webhookDeliveries     []directory.WebhookDelivery
+	webhookErr            error
 	roles                 []directory.AdminRole
 	perms                 []directory.Permission
 	domains               []directory.DomainInfo
@@ -4223,4 +4232,432 @@ func (f *fakeDir) ListDAGFailoverEvents(storeKey string, limit int) ([]directory
 		}
 	}
 	return out, nil
+}
+
+func (f *fakeDir) ListWebhookSubscriptions(all bool, domainIDs []int64) ([]directory.WebhookSubscription, error) {
+	f.webhookMu.Lock()
+	defer f.webhookMu.Unlock()
+	if f.webhookErr != nil {
+		return nil, f.webhookErr
+	}
+	var out []directory.WebhookSubscription
+	for i := range f.webhookSubs {
+		sub := f.webhookSubs[i]
+		if fakeWebhookScopeAllowed(all, domainIDs, sub.ScopeType, sub.DomainID) {
+			sub.Events = slices.Clone(sub.Events)
+			out = append(out, sub)
+		}
+	}
+	return out, nil
+}
+
+func fakeWebhookScopeAllowed(all bool, domainIDs []int64, scopeType string, domainID int64) bool {
+	if all {
+		return true
+	}
+	return scopeType == directory.WebhookScopeDomain && slices.Contains(domainIDs, domainID)
+}
+
+func (f *fakeDir) GetWebhookSubscription(id int64) (directory.WebhookSubscription, bool, error) {
+	f.webhookMu.Lock()
+	defer f.webhookMu.Unlock()
+	if f.webhookErr != nil {
+		return directory.WebhookSubscription{}, false, f.webhookErr
+	}
+	for i := range f.webhookSubs {
+		if f.webhookSubs[i].ID == id {
+			sub := f.webhookSubs[i]
+			sub.Events = slices.Clone(sub.Events)
+			return sub, true, nil
+		}
+	}
+	return directory.WebhookSubscription{}, false, nil
+}
+
+func (f *fakeDir) CreateWebhookSubscription(s directory.WebhookSubscription) (int64, error) {
+	f.webhookMu.Lock()
+	defer f.webhookMu.Unlock()
+	if f.webhookErr != nil {
+		return 0, f.webhookErr
+	}
+	f.webhookNextSubID++
+	s.ID = f.webhookNextSubID
+	now := time.Now().Unix()
+	s.CreatedAt = now
+	s.UpdatedAt = now
+	s.SecretSet = s.Secret != ""
+	s.CustomHeadersSet = strings.TrimSpace(s.CustomHeaders) != ""
+	s.Events = slices.Clone(s.Events)
+	f.webhookSubs = append(f.webhookSubs, s)
+	return s.ID, nil
+}
+
+func (f *fakeDir) UpdateWebhookSubscription(s directory.WebhookSubscription) (bool, error) {
+	f.webhookMu.Lock()
+	defer f.webhookMu.Unlock()
+	if f.webhookErr != nil {
+		return false, f.webhookErr
+	}
+	for i := range f.webhookSubs {
+		if f.webhookSubs[i].ID != s.ID {
+			continue
+		}
+		cur := f.webhookSubs[i]
+		s.Secret = cur.Secret
+		s.SecretSet = cur.Secret != ""
+		s.PrevSecret = cur.PrevSecret
+		s.PrevExpiresAt = cur.PrevExpiresAt
+		s.PrevSecretActive = cur.PrevSecretActive
+		if !s.CustomHeadersSet && cur.CustomHeaders != "" {
+			s.CustomHeaders = cur.CustomHeaders
+		}
+		s.CustomHeadersSet = strings.TrimSpace(s.CustomHeaders) != ""
+		s.Events = slices.Clone(s.Events)
+		s.UpdatedAt = time.Now().Unix()
+		f.webhookSubs[i] = s
+		return true, nil
+	}
+	return false, nil
+}
+
+func (f *fakeDir) DeleteWebhookSubscription(id int64) (bool, error) {
+	f.webhookMu.Lock()
+	defer f.webhookMu.Unlock()
+	if f.webhookErr != nil {
+		return false, f.webhookErr
+	}
+	for i := range f.webhookSubs {
+		if f.webhookSubs[i].ID == id {
+			f.webhookSubs = slices.Delete(f.webhookSubs, i, i+1)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) RotateWebhookSecret(id int64, newSecret string, prevExpiresAt int64) (bool, error) {
+	f.webhookMu.Lock()
+	defer f.webhookMu.Unlock()
+	if f.webhookErr != nil {
+		return false, f.webhookErr
+	}
+	for i := range f.webhookSubs {
+		if f.webhookSubs[i].ID != id {
+			continue
+		}
+		f.webhookSubs[i].PrevSecret = f.webhookSubs[i].Secret
+		f.webhookSubs[i].PrevExpiresAt = prevExpiresAt
+		f.webhookSubs[i].PrevSecretActive = prevExpiresAt > time.Now().Unix()
+		f.webhookSubs[i].Secret = newSecret
+		f.webhookSubs[i].SecretSet = newSecret != ""
+		return true, nil
+	}
+	return false, nil
+}
+
+func (f *fakeDir) SetWebhookPaused(id int64, paused bool, reason string) (bool, error) {
+	f.webhookMu.Lock()
+	defer f.webhookMu.Unlock()
+	if f.webhookErr != nil {
+		return false, f.webhookErr
+	}
+	for i := range f.webhookSubs {
+		if f.webhookSubs[i].ID != id {
+			continue
+		}
+		f.webhookSubs[i].Paused = paused
+		f.webhookSubs[i].PausedReason = reason
+		if !paused {
+			f.webhookSubs[i].ConsecutiveFailures = 0
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
+func (f *fakeDir) EnqueueWebhookEvent(ev directory.WebhookEvent) (int, error) {
+	f.webhookMu.Lock()
+	defer f.webhookMu.Unlock()
+	if f.webhookErr != nil {
+		return 0, f.webhookErr
+	}
+	now := ev.OccurredAt
+	if now <= 0 {
+		now = time.Now().Unix()
+	}
+	count := 0
+	for i := range f.webhookSubs {
+		sub := f.webhookSubs[i]
+		if !fakeWebhookMatchesSub(sub, ev) {
+			continue
+		}
+		f.webhookNextDelivID++
+		uid := fmt.Sprintf("msg_fake_%d", f.webhookNextDelivID)
+		f.webhookDeliveries = append(f.webhookDeliveries, directory.WebhookDelivery{
+			ID:               f.webhookNextDelivID,
+			SubscriptionID:   sub.ID,
+			SubscriptionName: sub.Name,
+			DeliveryUID:      uid,
+			EventType:        ev.EventType,
+			DomainID:         ev.DomainID,
+			DomainName:       ev.DomainName,
+			PayloadJSON:      fakeWebhookPayloadJSON(uid, sub.IncludeSubject, ev, now),
+			Status:           directory.WebhookDeliveryPending,
+			MaxAttempts:      sub.MaxAttempts,
+			NextAttemptAt:    now,
+			OccurredAt:       now,
+			CreatedAt:        now,
+			UpdatedAt:        now,
+		})
+		count++
+	}
+	return count, nil
+}
+
+func fakeWebhookMatchesSub(sub directory.WebhookSubscription, ev directory.WebhookEvent) bool {
+	if !sub.Enabled || sub.Paused || !directory.WebhookEventMatches(sub.Events, ev.EventType) {
+		return false
+	}
+	return sub.ScopeType == directory.WebhookScopeGlobal || sub.DomainID == ev.DomainID
+}
+
+func fakeWebhookPayloadJSON(uid string, includeSubject bool, ev directory.WebhookEvent, now int64) string {
+	data := map[string]any{}
+	maps.Copy(data, ev.Data)
+	if includeSubject && strings.TrimSpace(ev.Subject) != "" {
+		data["subject"] = ev.Subject
+	}
+	raw, err := json.Marshal(map[string]any{
+		"id":          uid,
+		"event":       ev.EventType,
+		"occurred_at": now,
+		"domain_id":   ev.DomainID,
+		"domain":      ev.DomainName,
+		"actor":       ev.Actor,
+		"data":        data,
+	})
+	if err != nil {
+		return "{}"
+	}
+	return string(raw)
+}
+
+func (f *fakeDir) ListDueWebhookDeliveries(now int64, limit int) ([]directory.WebhookDelivery, error) {
+	f.webhookMu.Lock()
+	defer f.webhookMu.Unlock()
+	if f.webhookErr != nil {
+		return nil, f.webhookErr
+	}
+	var out []directory.WebhookDelivery
+	for i := range f.webhookDeliveries {
+		d := f.webhookDeliveries[i]
+		if (d.Status == directory.WebhookDeliveryPending || d.Status == directory.WebhookDeliveryRetry) && d.NextAttemptAt <= now {
+			out = append(out, d)
+			if limit > 0 && len(out) >= limit {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) MarkWebhookDeliverySuccess(deliveryID, subID int64, statusCode int, preview string, now int64) error {
+	f.webhookMu.Lock()
+	defer f.webhookMu.Unlock()
+	if f.webhookErr != nil {
+		return f.webhookErr
+	}
+	for i := range f.webhookDeliveries {
+		if f.webhookDeliveries[i].ID == deliveryID {
+			f.webhookDeliveries[i].Status = directory.WebhookDeliveryDelivered
+			f.webhookDeliveries[i].Attempts++
+			f.webhookDeliveries[i].LastStatusCode = statusCode
+			f.webhookDeliveries[i].ResponsePreview = preview
+			f.webhookDeliveries[i].DeliveredAt = now
+		}
+	}
+	for i := range f.webhookSubs {
+		if f.webhookSubs[i].ID == subID {
+			f.webhookSubs[i].ConsecutiveFailures = 0
+			f.webhookSubs[i].LastDeliveryAt = now
+			f.webhookSubs[i].LastStatusCode = statusCode
+			f.webhookSubs[i].LastError = ""
+		}
+	}
+	return nil
+}
+
+func (f *fakeDir) MarkWebhookDeliveryRetry(deliveryID, subID int64, attempts, statusCode int, nextAttemptAt int64, errMsg, preview string, now int64) error {
+	f.webhookMu.Lock()
+	defer f.webhookMu.Unlock()
+	if f.webhookErr != nil {
+		return f.webhookErr
+	}
+	for i := range f.webhookDeliveries {
+		if f.webhookDeliveries[i].ID == deliveryID {
+			f.webhookDeliveries[i].Status = directory.WebhookDeliveryRetry
+			f.webhookDeliveries[i].Attempts = attempts
+			f.webhookDeliveries[i].LastStatusCode = statusCode
+			f.webhookDeliveries[i].NextAttemptAt = nextAttemptAt
+			f.webhookDeliveries[i].LastError = errMsg
+			f.webhookDeliveries[i].ResponsePreview = preview
+		}
+	}
+	for i := range f.webhookSubs {
+		if f.webhookSubs[i].ID == subID {
+			f.webhookSubs[i].LastDeliveryAt = now
+			f.webhookSubs[i].LastStatusCode = statusCode
+			f.webhookSubs[i].LastError = errMsg
+		}
+	}
+	return nil
+}
+
+func (f *fakeDir) MarkWebhookDeliveryDeadLetter(deliveryID, subID int64, attempts, statusCode int, errMsg, preview string, autoPauseThreshold int, forcePauseReason string, now int64) error {
+	f.webhookMu.Lock()
+	defer f.webhookMu.Unlock()
+	if f.webhookErr != nil {
+		return f.webhookErr
+	}
+	for i := range f.webhookDeliveries {
+		if f.webhookDeliveries[i].ID == deliveryID {
+			f.webhookDeliveries[i].Status = directory.WebhookDeliveryDeadLetter
+			f.webhookDeliveries[i].Attempts = attempts
+			f.webhookDeliveries[i].LastStatusCode = statusCode
+			f.webhookDeliveries[i].LastError = errMsg
+			f.webhookDeliveries[i].ResponsePreview = preview
+		}
+	}
+	f.updateFakeSubFailure(subID, statusCode, errMsg, autoPauseThreshold, forcePauseReason, now)
+	return nil
+}
+
+func (f *fakeDir) updateFakeSubFailure(subID int64, statusCode int, errMsg string, autoPauseThreshold int, forcePauseReason string, now int64) {
+	for i := range f.webhookSubs {
+		if f.webhookSubs[i].ID != subID {
+			continue
+		}
+		f.webhookSubs[i].ConsecutiveFailures++
+		f.webhookSubs[i].LastDeliveryAt = now
+		f.webhookSubs[i].LastStatusCode = statusCode
+		f.webhookSubs[i].LastError = errMsg
+		if forcePauseReason != "" {
+			f.webhookSubs[i].Paused = true
+			f.webhookSubs[i].PausedReason = forcePauseReason
+		} else if autoPauseThreshold > 0 && f.webhookSubs[i].ConsecutiveFailures >= autoPauseThreshold {
+			f.webhookSubs[i].Paused = true
+			f.webhookSubs[i].PausedReason = "auto-paused after repeated failures"
+		}
+	}
+}
+
+func (f *fakeDir) ListWebhookDeliveries(flt directory.WebhookDeliveryFilter) ([]directory.WebhookDelivery, error) {
+	f.webhookMu.Lock()
+	defer f.webhookMu.Unlock()
+	if f.webhookErr != nil {
+		return nil, f.webhookErr
+	}
+	var out []directory.WebhookDelivery
+	for _, d := range slices.Backward(f.webhookDeliveries) {
+		if fakeWebhookDeliveryMatchesFilter(d, flt, f.fakeSubIsGlobal(d.SubscriptionID)) {
+			out = append(out, d)
+			if flt.Limit > 0 && len(out) >= flt.Limit {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) fakeSubIsGlobal(subID int64) bool {
+	for i := range f.webhookSubs {
+		if f.webhookSubs[i].ID == subID {
+			return f.webhookSubs[i].ScopeType == directory.WebhookScopeGlobal
+		}
+	}
+	return false
+}
+
+func fakeWebhookDeliveryMatchesFilter(d directory.WebhookDelivery, flt directory.WebhookDeliveryFilter, isGlobal bool) bool {
+	if flt.SubscriptionID > 0 && d.SubscriptionID != flt.SubscriptionID {
+		return false
+	}
+	if flt.Status != "" && d.Status != flt.Status {
+		return false
+	}
+	if flt.EventType != "" && d.EventType != flt.EventType {
+		return false
+	}
+	if !flt.All && (isGlobal || !slices.Contains(flt.DomainIDs, d.DomainID)) {
+		return false
+	}
+	return true
+}
+
+func (f *fakeDir) GetWebhookDelivery(id int64) (directory.WebhookDelivery, bool, error) {
+	f.webhookMu.Lock()
+	defer f.webhookMu.Unlock()
+	if f.webhookErr != nil {
+		return directory.WebhookDelivery{}, false, f.webhookErr
+	}
+	for i := range f.webhookDeliveries {
+		if f.webhookDeliveries[i].ID == id {
+			return f.webhookDeliveries[i], true, nil
+		}
+	}
+	return directory.WebhookDelivery{}, false, nil
+}
+
+func (f *fakeDir) ReplayWebhookDelivery(id, now int64) (bool, error) {
+	f.webhookMu.Lock()
+	defer f.webhookMu.Unlock()
+	if f.webhookErr != nil {
+		return false, f.webhookErr
+	}
+	for i := range f.webhookDeliveries {
+		if f.webhookDeliveries[i].ID == id {
+			f.webhookDeliveries[i].Status = directory.WebhookDeliveryPending
+			f.webhookDeliveries[i].Attempts = 0
+			f.webhookDeliveries[i].NextAttemptAt = now
+			f.webhookDeliveries[i].LastError = ""
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) ReplaySubscriptionDeadLetters(subID, now int64) (int64, error) {
+	f.webhookMu.Lock()
+	defer f.webhookMu.Unlock()
+	if f.webhookErr != nil {
+		return 0, f.webhookErr
+	}
+	var count int64
+	for i := range f.webhookDeliveries {
+		if f.webhookDeliveries[i].SubscriptionID == subID && f.webhookDeliveries[i].Status == directory.WebhookDeliveryDeadLetter {
+			f.webhookDeliveries[i].Status = directory.WebhookDeliveryPending
+			f.webhookDeliveries[i].Attempts = 0
+			f.webhookDeliveries[i].NextAttemptAt = now
+			f.webhookDeliveries[i].LastError = ""
+			count++
+		}
+	}
+	return count, nil
+}
+
+func (f *fakeDir) PruneWebhookDeliveriesBefore(cutoff int64) (int64, error) {
+	f.webhookMu.Lock()
+	defer f.webhookMu.Unlock()
+	var kept []directory.WebhookDelivery
+	var removed int64
+	for i := range f.webhookDeliveries {
+		d := f.webhookDeliveries[i]
+		if (d.Status == directory.WebhookDeliveryDelivered || d.Status == directory.WebhookDeliveryDeadLetter) && d.UpdatedAt < cutoff {
+			removed++
+			continue
+		}
+		kept = append(kept, d)
+	}
+	f.webhookDeliveries = kept
+	return removed, nil
 }

@@ -99,7 +99,27 @@ func (d *SQLDirectory) QuarantineMessage(e QuarantineEntry) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return res.LastInsertId()
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	d.EmitWebhookEvent(WebhookEvent{
+		EventType:  WebhookEventQuarantineAVHeld,
+		DomainID:   e.DomainID,
+		Actor:      e.MailFrom,
+		Subject:    e.Subject,
+		OccurredAt: e.CreatedAt,
+		Data: map[string]any{
+			"quarantine_id":   id,
+			"direction":       e.Direction,
+			"mail_from":       e.MailFrom,
+			"recipient_count": len(e.Recipients),
+			"virus_name":      e.VirusName,
+			"infected_file":   e.InfectedFile,
+			"size_bytes":      e.SizeBytes,
+		},
+	})
+	return id, nil
 }
 
 // ListQuarantine returns quarantine records newest first. With all=true every
@@ -249,6 +269,9 @@ func (d *SQLDirectory) DecideAVQuarantine(id int64, expectedStatus, newStatus, a
 		return false, err
 	}
 	n, err := res.RowsAffected()
+	if err == nil && n > 0 && newStatus == AVStatusReleased {
+		d.emitAVLifecycleWebhook(id, WebhookEventQuarantineAVReleased, actor, reason)
+	}
 	return n > 0, err
 }
 
@@ -267,6 +290,9 @@ func (d *SQLDirectory) RequestAVQuarantineRelease(id int64, requester, reason st
 		return false, err
 	}
 	n, err := res.RowsAffected()
+	if err == nil && n > 0 {
+		d.emitAVLifecycleWebhook(id, WebhookEventQuarantineAVReleaseReq, requester, reason)
+	}
 	return n > 0, err
 }
 
@@ -285,14 +311,47 @@ func (d *SQLDirectory) DenyAVQuarantineReleaseRequest(id int64, actor, reason st
 		return false, err
 	}
 	n, err := res.RowsAffected()
+	if err == nil && n > 0 {
+		d.emitAVLifecycleWebhook(id, WebhookEventQuarantineAVReleaseDenied, actor, reason)
+	}
 	return n > 0, err
 }
 
 // DeleteQuarantine removes a record by id; ON DELETE CASCADE drops any stored
 // payload in av_quarantine_payloads as well.
 func (d *SQLDirectory) DeleteQuarantine(id int64) error {
-	_, err := d.db.Exec(`DELETE FROM av_quarantine WHERE id = ?`, id)
-	return err
+	rec, found, gerr := d.GetQuarantine(id)
+	if _, err := d.db.Exec(`DELETE FROM av_quarantine WHERE id = ?`, id); err != nil {
+		return err
+	}
+	if gerr == nil && found {
+		d.EmitWebhookEvent(WebhookEvent{
+			EventType: WebhookEventQuarantineAVDeleted,
+			DomainID:  rec.DomainID,
+			Actor:     "admin",
+			Subject:   rec.Subject,
+			Data:      map[string]any{"quarantine_id": id, "virus_name": rec.VirusName},
+		})
+	}
+	return nil
+}
+
+func (d *SQLDirectory) emitAVLifecycleWebhook(id int64, eventType, actor, reason string) {
+	rec, found, err := d.GetQuarantine(id)
+	var domID int64
+	var subj, virus string
+	if err == nil && found {
+		domID = rec.DomainID
+		subj = rec.Subject
+		virus = rec.VirusName
+	}
+	d.EmitWebhookEvent(WebhookEvent{
+		EventType: eventType,
+		DomainID:  domID,
+		Actor:     actor,
+		Subject:   subj,
+		Data:      map[string]any{"quarantine_id": id, "virus_name": virus, "reason": reason},
+	})
 }
 
 // PruneExpiredAVQuarantine removes AV quarantine rows whose retention window has

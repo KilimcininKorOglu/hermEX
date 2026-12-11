@@ -681,6 +681,8 @@ func runServe(c *cmdContext) {
 	go runAdminSessionPrune(ctx, dir)
 	go runAlertEvaluator(ctx, srv, dir, logger)
 	go runAlertRetention(ctx, dir)
+	go runWebhookDispatcher(ctx, dir, logger)
+	go runWebhookRetention(ctx, dir)
 	go runBackupScheduler(ctx, dir, backupExec, logger)
 	log.Printf("hermex-admin serving the admin API on %s", addr)
 	// The same liveness and readiness contract every other daemon serves. This

@@ -511,6 +511,23 @@ type Directory interface {
 	DeleteDAGCopy(storeKey string, nodeID int) (bool, error)
 	PromoteDAGCopy(storeKey string, targetNode int, expectedGen uint64, action, reason, actor string) (directory.DAGFailoverEvent, error)
 	ListDAGFailoverEvents(storeKey string, limit int) ([]directory.DAGFailoverEvent, error)
+	ListWebhookSubscriptions(all bool, domainIDs []int64) ([]directory.WebhookSubscription, error)
+	GetWebhookSubscription(id int64) (directory.WebhookSubscription, bool, error)
+	CreateWebhookSubscription(s directory.WebhookSubscription) (int64, error)
+	UpdateWebhookSubscription(s directory.WebhookSubscription) (bool, error)
+	DeleteWebhookSubscription(id int64) (bool, error)
+	RotateWebhookSecret(id int64, newSecret string, prevExpiresAt int64) (bool, error)
+	SetWebhookPaused(id int64, paused bool, reason string) (bool, error)
+	EnqueueWebhookEvent(ev directory.WebhookEvent) (int, error)
+	ListDueWebhookDeliveries(now int64, limit int) ([]directory.WebhookDelivery, error)
+	MarkWebhookDeliverySuccess(deliveryID, subID int64, statusCode int, preview string, now int64) error
+	MarkWebhookDeliveryRetry(deliveryID, subID int64, attempts, statusCode int, nextAttemptAt int64, errMsg, preview string, now int64) error
+	MarkWebhookDeliveryDeadLetter(deliveryID, subID int64, attempts, statusCode int, errMsg, preview string, autoPauseThreshold int, forcePauseReason string, now int64) error
+	ListWebhookDeliveries(f directory.WebhookDeliveryFilter) ([]directory.WebhookDelivery, error)
+	GetWebhookDelivery(id int64) (directory.WebhookDelivery, bool, error)
+	ReplayWebhookDelivery(id, now int64) (bool, error)
+	ReplaySubscriptionDeadLetters(subID, now int64) (int64, error)
+	PruneWebhookDeliveriesBefore(cutoff int64) (int64, error)
 	TryLock(ctx context.Context, name string) (func(), bool, error)
 }
 
@@ -1371,6 +1388,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /admin/ui/sso/bindings/{id}", s.handleUISaveSSOBinding)
 	mux.HandleFunc("POST /admin/ui/sso/bindings/{id}/delete", s.handleUIDeleteSSOBinding)
 	s.registerObservabilityRoutes(mux)
+	s.registerWebhookRoutes(mux)
 	s.registerBackupRoutes(mux)
 	s.registerMRMRoutes(mux)
 	s.registerEDiscoveryRoutes(mux)

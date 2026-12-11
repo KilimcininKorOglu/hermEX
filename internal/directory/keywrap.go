@@ -48,6 +48,9 @@ const (
 	wrapAppPassNTHash         = "app-password-nt-hash"
 	wrapUndoSendRaw           = "undo-send-raw"
 	wrapUndoSendDraft         = "undo-send-draft"
+	wrapWebhookSecret         = "webhook-signing-secret"
+	wrapWebhookPrevSecret     = "webhook-prev-signing-secret"
+	wrapWebhookHeaders        = "webhook-custom-headers"
 )
 
 // SetKeySecret installs the at-rest wrapping secret for the private keys this

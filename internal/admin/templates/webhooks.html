@@ -1,0 +1,131 @@
+{{define "webhooks.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "webhooks.title"}}</h1><p class="page-desc">{{t "webhooks.desc"}}</p></div></header>
+{{template "webhooks-panel" .}}
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "webhooks-panel"}}<div id="webhooks-panel" class="stack">
+{{template "notice" .Notice}}
+{{if .ErrorDetail}}<p class="error">{{.ErrorDetail}}</p>{{end}}
+{{if .NewWebhookSecret}}
+<section class="card">
+<p class="ok"><strong>{{t "webhooks.secretOnce"}}</strong></p>
+<pre class="dns-record">{{.NewWebhookSecret}}</pre>
+</section>
+{{end}}
+
+{{if .CanWrite}}
+<section class="card">
+{{template "card-head" (dict "Icon" "send" "Title" "webhooks.createTitle" "Desc" "webhooks.createDesc")}}
+<form class="form-grid" hx-post="/admin/ui/webhooks/subscriptions" hx-target="#webhooks-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "webhooks.name"}} <input type="text" name="name" required placeholder="SOC Events"></label>
+<label>{{t "webhooks.scopeType"}}
+<select name="scope_type">
+<option value="domain">{{t "webhooks.scopeDomain"}}</option>
+{{if .CanGlobal}}<option value="global">{{t "webhooks.scopeGlobal"}}</option>{{end}}
+</select></label>
+<label>{{t "webhooks.domain"}}
+<select name="domain_id">
+<option value="0">-</option>
+{{range .Domains}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+</select></label>
+<label>{{t "webhooks.url"}} <input type="url" name="url" required placeholder="https://hooks.example.com/hermex"></label>
+<label class="full">{{t "webhooks.events"}}
+<select name="events" multiple size="6">
+{{range .Patterns}}<option value="{{.}}">{{.}}</option>{{end}}
+</select></label>
+<label>{{t "webhooks.customHeaders"}} <input type="text" name="custom_headers" placeholder="X-Env: prod"></label>
+<label>{{t "webhooks.maxAttempts"}} <input type="number" min="1" max="10" name="max_attempts" value="5"></label>
+<label class="check"><input type="checkbox" name="include_subject"> {{t "webhooks.includeSubject"}}</label>
+{{if .CanGlobal}}<label class="check"><input type="checkbox" name="allow_internal"> {{t "webhooks.allowInternal"}}</label>{{end}}
+<label class="check"><input type="checkbox" name="enabled" checked> {{t "webhooks.enabled"}}</label>
+<div class="actions full">
+<button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "plus"}}"/></svg>{{t "webhooks.addSub"}}</button>
+{{if .CanGlobal}}
+<button type="button" class="secondary" hx-post="/admin/ui/webhooks/dispatch" hx-target="#webhooks-panel" hx-swap="outerHTML"
+        hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>{{t "webhooks.dispatchNow"}}</button>
+{{end}}
+</div>
+</form>
+</section>
+{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "activity" "Title" "webhooks.subsTitle" "Desc" "webhooks.subsDesc")}}
+<table class="grid">
+<thead><tr><th>{{t "webhooks.colName"}}</th><th>{{t "webhooks.colScope"}}</th><th>{{t "webhooks.colURL"}}</th><th>{{t "webhooks.colEvents"}}</th><th>{{t "webhooks.colStatus"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Subscriptions}}<tr>
+<td>{{.Name}}</td>
+<td>{{if eq .ScopeType "global"}}{{t "webhooks.scopeGlobal"}}{{else}}<code>{{.DomainName}}</code>{{end}}</td>
+<td><code>{{.URL}}</code></td>
+<td><code>{{.EventsSummary}}</code></td>
+<td>
+{{if .Paused}}<span class="badge">{{t "webhooks.statusPaused"}}</span>{{else if .Enabled}}<span class="badge">{{t "webhooks.statusActive"}}</span>{{else}}<span class="badge">{{t "webhooks.statusDisabled"}}</span>{{end}}
+{{if .LastStatusCode}} <span class="muted">HTTP {{.LastStatusCode}}</span>{{end}}
+{{if .PausedReason}}<div class="hint">{{.PausedReason}}</div>{{end}}
+</td>
+<td class="actions">
+{{if .CanWrite}}
+<form hx-post="/admin/ui/webhooks/subscriptions/test" hx-target="#webhooks-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="id" value="{{.ID}}">
+<button type="submit" class="secondary">{{t "webhooks.test"}}</button>
+</form>
+<form hx-post="/admin/ui/webhooks/subscriptions/rotate" hx-target="#webhooks-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="id" value="{{.ID}}">
+<button type="submit" class="secondary">{{t "webhooks.rotate"}}</button>
+</form>
+<form hx-post="/admin/ui/webhooks/subscriptions/toggle-pause" hx-target="#webhooks-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="id" value="{{.ID}}">
+<button type="submit" class="secondary">{{if .Paused}}{{t "webhooks.resume"}}{{else}}{{t "webhooks.pause"}}{{end}}</button>
+</form>
+<form hx-post="/admin/ui/webhooks/subscriptions/replay-dlq" hx-target="#webhooks-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="id" value="{{.ID}}">
+<button type="submit" class="secondary">{{t "webhooks.replayDLQ"}}</button>
+</form>
+<form hx-post="/admin/ui/webhooks/subscriptions/delete" hx-target="#webhooks-panel" hx-swap="outerHTML"
+      hx-confirm="{{t "webhooks.confirmDelete"}}" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="id" value="{{.ID}}">
+<button type="submit" class="danger">{{t "webhooks.delete"}}</button>
+</form>
+{{end}}
+</td></tr>
+{{else}}<tr><td colspan="6" class="empty{{if .SubsError}} failed{{end}}">{{t (or .SubsError "webhooks.noSubs")}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "shield-check" "Title" "webhooks.deliveriesTitle" "Desc" "webhooks.deliveriesDesc")}}
+<table class="grid">
+<thead><tr><th>{{t "webhooks.colTime"}}</th><th>{{t "webhooks.colEvent"}}</th><th>{{t "webhooks.colSub"}}</th><th>{{t "webhooks.colUID"}}</th><th>{{t "webhooks.colStatus"}}</th><th>{{t "webhooks.colAttempts"}}</th><th>{{t "webhooks.colHTTP"}}</th><th>{{t "webhooks.colError"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Deliveries}}<tr>
+<td class="nowrap">{{template "when" .When}}</td>
+<td><code>{{.EventType}}</code></td>
+<td>{{.SubscriptionName}}</td>
+<td><code>{{.DeliveryUID}}</code></td>
+<td><span class="badge">{{.Status}}</span></td>
+<td>{{.Attempts}}/{{.MaxAttempts}}</td>
+<td>{{if .LastStatusCode}}{{.LastStatusCode}}{{else}}-{{end}}</td>
+<td>{{if .LastError}}{{.LastError}}{{else}}{{.ResponsePreview}}{{end}}</td>
+<td class="actions">
+{{if .CanReplay}}
+<form hx-post="/admin/ui/webhooks/deliveries/replay" hx-target="#webhooks-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="id" value="{{.ID}}">
+<button type="submit" class="secondary">{{t "webhooks.replay"}}</button>
+</form>
+{{end}}
+</td></tr>
+{{else}}<tr><td colspan="9" class="empty{{if .DeliveriesError}} failed{{end}}">{{t (or .DeliveriesError "webhooks.noDeliveries")}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+</div>{{end}}

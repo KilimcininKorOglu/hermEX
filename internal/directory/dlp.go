@@ -591,7 +591,29 @@ func (d *SQLDirectory) RecordDLPIncident(inc DLPIncident) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return res.LastInsertId()
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	d.EmitWebhookEvent(WebhookEvent{
+		EventType:  WebhookEventDLPViolation,
+		DomainID:   inc.DomainID,
+		Actor:      inc.Sender,
+		Subject:    inc.Subject,
+		OccurredAt: createdAt,
+		Data: map[string]any{
+			"incident_id":     id,
+			"rule_id":         inc.RuleID,
+			"rule_name":       inc.RuleName,
+			"direction":       inc.Direction,
+			"action":          inc.Action,
+			"sender":          inc.Sender,
+			"recipient_count": len(inc.Recipients),
+			"total_matches":   inc.TotalMatches,
+			"matches":         inc.Matches,
+		},
+	})
+	return id, nil
 }
 
 // GetDLPIncident fetches one DLP incident record by ID.

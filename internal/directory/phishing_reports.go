@@ -105,6 +105,20 @@ func (d *SQLDirectory) CreatePhishingReport(r PhishingReport, raw []byte) (int64
 			return 0, pErr
 		}
 	}
+	d.EmitWebhookEvent(WebhookEvent{
+		EventType:  WebhookEventQuarantinePhishingReported,
+		DomainID:   r.DomainID,
+		Actor:      reporter,
+		Subject:    r.Subject,
+		OccurredAt: r.CreatedAt,
+		Data: map[string]any{
+			"report_id":   id,
+			"report_type": r.ReportType,
+			"reporter":    reporter,
+			"mail_from":   r.MailFrom,
+			"sha256":      r.SHA256,
+		},
+	})
 	return id, nil
 }
 
@@ -214,7 +228,27 @@ func (d *SQLDirectory) DecidePhishingReport(id int64, status, actor, note string
 		return false, err
 	}
 	n, err := res.RowsAffected()
+	if err == nil && n > 0 {
+		d.emitPhishingDecisionWebhook(id, status, actor, note)
+	}
 	return n > 0, err
+}
+
+func (d *SQLDirectory) emitPhishingDecisionWebhook(id int64, status, actor, note string) {
+	rep, found, err := d.GetPhishingReport(id)
+	var domID int64
+	var subj string
+	if err == nil && found {
+		domID = rep.DomainID
+		subj = rep.Subject
+	}
+	d.EmitWebhookEvent(WebhookEvent{
+		EventType: WebhookEventQuarantinePhishingDecided,
+		DomainID:  domID,
+		Actor:     actor,
+		Subject:   subj,
+		Data:      map[string]any{"report_id": id, "status": status, "note": note},
+	})
 }
 
 // DeletePhishingReport deletes a report row (CASCADE removes any stored payload).
