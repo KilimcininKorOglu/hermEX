@@ -135,8 +135,8 @@ def find_domain_id(opener: urllib.request.OpenerDirector, admin_url: str, csrf: 
     if not isinstance(items, list):
         raise RuntimeError(f"unexpected GET /admin/domains: HTTP {resp.status}")
     for entry in items:
-        if isinstance(entry, dict) and str(entry.get("name", "")).lower() == domain.lower():
-            return int(entry["id"])
+        if isinstance(entry, dict) and str(entry.get("Name") or entry.get("name") or "").lower() == domain.lower():
+            return int(entry.get("ID") or entry.get("id") or 0)
     raise RuntimeError(f"domain {domain!r} not found")
 
 
@@ -301,7 +301,7 @@ def test_dispatch_dlq_and_replay(
     sub1: int,
     tmp: CleanupState,
 ) -> None:
-    neg_url = base_url.rstrip("/") + "/nonexistent-e2e-webhook-404"
+    neg_url = admin_url.rstrip("/") + "/admin/nonexistent-e2e-webhook-404"
     sub2, sec2 = create_sub_for_e2e(opener, admin_url, csrf, tmp, {
         "name": f"E2E Live 404 {secrets.token_hex(3)}",
         "scope_type": "domain",
