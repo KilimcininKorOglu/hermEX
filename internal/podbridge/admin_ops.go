@@ -19,6 +19,7 @@ import (
 	"hermex/internal/mbox"
 	"hermex/internal/objectstore"
 	"hermex/internal/pst"
+	"hermex/internal/ruleconv"
 )
 
 func (h *Handler) handleAdminStore(w http.ResponseWriter, r *http.Request) {
@@ -70,7 +71,7 @@ func openAdminTargetStore(op, maildir string) (*objectstore.Store, error) {
 
 func isExistingOnlyStoreOp(op string) bool {
 	switch op {
-	case "resync_device", "delete_device", "wipe_device", "cancel_device_wipe", "export_held", "clear_openpgp":
+	case "resync_device", "delete_device", "wipe_device", "cancel_device_wipe", "export_held", "clear_openpgp", "convert_rules_to_sieve", "convert_sieve_to_rules":
 		return true
 	}
 	return false
@@ -90,44 +91,46 @@ func isReadOnlyStoreOp(op string) bool {
 
 func (h *Handler) buildStoreDispatch() map[string]func(*objectstore.Store, AdminStoreReq) (AdminStoreResp, error) {
 	return map[string]func(*objectstore.Store, AdminStoreReq) (AdminStoreResp, error){
-		"get_oof":               storeGetOOF,
-		"set_oof":               storeSetOOF,
-		"list_devices":          h.storeListDevices,
-		"resync_device":         h.storeResyncDevice,
-		"delete_device":         h.storeDeleteDevice,
-		"wipe_device":           h.storeWipeDevice,
-		"cancel_device_wipe":    h.storeCancelDeviceWipe,
-		"get_quota":             storeGetQuota,
-		"set_quota":             storeSetQuota,
-		"get_delegates":         storeGetDelegates,
-		"set_delegates":         storeSetDelegates,
-		"get_delegate_access":   storeGetDelegateAccess,
-		"set_delegate_access":   storeSetDelegateAccess,
-		"get_delegate_settings": storeGetDelegateSettings,
-		"set_delegate_settings": storeSetDelegateSettings,
-		"get_user_photo":        storeGetUserPhoto,
-		"set_user_photo":        storeSetUserPhoto,
-		"get_send_as":           storeGetSendAs,
-		"set_send_as":           storeSetSendAs,
-		"get_send_on_behalf":    storeGetSendOnBehalf,
-		"set_send_on_behalf":    storeSetSendOnBehalf,
-		"get_sent_copy":         storeGetSentCopy,
-		"set_sent_copy":         storeSetSentCopy,
-		"get_meeting":           storeGetMeeting,
-		"set_meeting":           storeSetMeeting,
-		"get_store_owners":      storeGetStoreOwners,
-		"set_store_owners":      storeSetStoreOwners,
-		"get_sync_policy":       storeGetSyncPolicy,
-		"set_sync_policy":       storeSetSyncPolicy,
-		"list_folders":          storeListFolders,
-		"list_folder_perms":     storeListFolderPerms,
-		"set_folder_perm":       storeSetFolderPerm,
-		"remove_folder_perm":    storeRemoveFolderPerm,
-		"list_held":             storeListHeld,
-		"export_held":           storeExportHeld,
-		"get_openpgp":           storeGetOpenPGP,
-		"clear_openpgp":         storeClearOpenPGP,
-		"resolve_perm":          storeResolvePerm,
+		"get_oof":                storeGetOOF,
+		"set_oof":                storeSetOOF,
+		"list_devices":           h.storeListDevices,
+		"resync_device":          h.storeResyncDevice,
+		"delete_device":          h.storeDeleteDevice,
+		"wipe_device":            h.storeWipeDevice,
+		"cancel_device_wipe":     h.storeCancelDeviceWipe,
+		"get_quota":              storeGetQuota,
+		"set_quota":              storeSetQuota,
+		"get_delegates":          storeGetDelegates,
+		"set_delegates":          storeSetDelegates,
+		"get_delegate_access":    storeGetDelegateAccess,
+		"set_delegate_access":    storeSetDelegateAccess,
+		"get_delegate_settings":  storeGetDelegateSettings,
+		"set_delegate_settings":  storeSetDelegateSettings,
+		"get_user_photo":         storeGetUserPhoto,
+		"set_user_photo":         storeSetUserPhoto,
+		"get_send_as":            storeGetSendAs,
+		"set_send_as":            storeSetSendAs,
+		"get_send_on_behalf":     storeGetSendOnBehalf,
+		"set_send_on_behalf":     storeSetSendOnBehalf,
+		"get_sent_copy":          storeGetSentCopy,
+		"set_sent_copy":          storeSetSentCopy,
+		"get_meeting":            storeGetMeeting,
+		"set_meeting":            storeSetMeeting,
+		"get_store_owners":       storeGetStoreOwners,
+		"set_store_owners":       storeSetStoreOwners,
+		"get_sync_policy":        storeGetSyncPolicy,
+		"set_sync_policy":        storeSetSyncPolicy,
+		"list_folders":           storeListFolders,
+		"list_folder_perms":      storeListFolderPerms,
+		"set_folder_perm":        storeSetFolderPerm,
+		"remove_folder_perm":     storeRemoveFolderPerm,
+		"list_held":              storeListHeld,
+		"export_held":            storeExportHeld,
+		"get_openpgp":            storeGetOpenPGP,
+		"clear_openpgp":          storeClearOpenPGP,
+		"resolve_perm":           storeResolvePerm,
+		"convert_rules_to_sieve": storeConvertRulesToSieve,
+		"convert_sieve_to_rules": storeConvertSieveToRules,
 	}
 }
 
@@ -381,6 +384,40 @@ func storeGetOpenPGP(st *objectstore.Store, _ AdminStoreReq) (AdminStoreResp, er
 
 func storeClearOpenPGP(st *objectstore.Store, _ AdminStoreReq) (AdminStoreResp, error) {
 	return AdminStoreResp{}, st.ClearOpenPGPIdentity()
+}
+
+func storeConvertRulesToSieve(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	if req.RulesToSieveReq == nil {
+		return AdminStoreResp{}, errors.New("missing rules_to_sieve_req")
+	}
+	res, err := ruleconv.ConvertMailboxRulesToSieve(st, *req.RulesToSieveReq)
+	resp := AdminStoreResp{RulesToSieveResp: &res}
+	if err != nil {
+		if code := ruleconv.ClassifyConvError(err); code != "" {
+			resp.ConvErrCode = code
+			resp.ConvErrMsg = err.Error()
+			return resp, nil
+		}
+		return AdminStoreResp{}, err
+	}
+	return resp, nil
+}
+
+func storeConvertSieveToRules(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	if req.SieveToRulesReq == nil {
+		return AdminStoreResp{}, errors.New("missing sieve_to_rules_req")
+	}
+	res, err := ruleconv.ConvertMailboxSieveToRules(st, *req.SieveToRulesReq)
+	resp := AdminStoreResp{SieveToRulesResp: &res}
+	if err != nil {
+		if code := ruleconv.ClassifyConvError(err); code != "" {
+			resp.ConvErrCode = code
+			resp.ConvErrMsg = err.Error()
+			return resp, nil
+		}
+		return AdminStoreResp{}, err
+	}
+	return resp, nil
 }
 
 func (h *Handler) handleAdminQuarantine(w http.ResponseWriter, r *http.Request) {

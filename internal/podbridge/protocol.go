@@ -9,6 +9,7 @@ import (
 	"hermex/internal/easpolicy"
 	"hermex/internal/objectstore"
 	"hermex/internal/publicfolder"
+	"hermex/internal/ruleconv"
 )
 
 const (
@@ -367,26 +368,28 @@ type DeviceInfo struct {
 
 // AdminStoreReq invokes one MailboxStore method on a remote pod.
 type AdminStoreReq struct {
-	Op               string                        `json:"op"`
-	Maildir          string                        `json:"maildir"`
-	OOF              *objectstore.OOFSettings      `json:"oof,omitempty"`
-	DeviceID         string                        `json:"device_id,omitempty"`
-	AccountOnly      bool                          `json:"account_only,omitempty"`
-	Quota            *objectstore.QuotaLimits      `json:"quota,omitempty"`
-	List             []string                      `json:"list,omitempty"`
-	Grantee          string                        `json:"grantee,omitempty"`
-	DelegateAcc      objectstore.DelegateAccess    `json:"delegate_access,omitempty"`
-	DelegateSettings *objectstore.DelegateSettings `json:"delegate_settings,omitempty"`
-	SentCopy         *objectstore.SentCopyConfig   `json:"sent_copy,omitempty"`
-	Meeting          *objectstore.MeetingConfig    `json:"meeting,omitempty"`
-	SyncPolicy       *easpolicy.Policy             `json:"sync_policy,omitempty"`
-	FolderID         int64                         `json:"folder_id,omitempty"`
-	Username         string                        `json:"username,omitempty"`
-	Rights           uint32                        `json:"rights,omitempty"`
-	MemberID         int64                         `json:"member_id,omitempty"`
-	Limit            int                           `json:"limit,omitempty"`
-	MessageID        int64                         `json:"message_id,omitempty"`
-	RawB64           string                        `json:"raw_b64,omitempty"`
+	Op               string                           `json:"op"`
+	Maildir          string                           `json:"maildir"`
+	OOF              *objectstore.OOFSettings         `json:"oof,omitempty"`
+	DeviceID         string                           `json:"device_id,omitempty"`
+	AccountOnly      bool                             `json:"account_only,omitempty"`
+	Quota            *objectstore.QuotaLimits         `json:"quota,omitempty"`
+	List             []string                         `json:"list,omitempty"`
+	Grantee          string                           `json:"grantee,omitempty"`
+	DelegateAcc      objectstore.DelegateAccess       `json:"delegate_access,omitempty"`
+	DelegateSettings *objectstore.DelegateSettings    `json:"delegate_settings,omitempty"`
+	SentCopy         *objectstore.SentCopyConfig      `json:"sent_copy,omitempty"`
+	Meeting          *objectstore.MeetingConfig       `json:"meeting,omitempty"`
+	SyncPolicy       *easpolicy.Policy                `json:"sync_policy,omitempty"`
+	FolderID         int64                            `json:"folder_id,omitempty"`
+	Username         string                           `json:"username,omitempty"`
+	Rights           uint32                           `json:"rights,omitempty"`
+	MemberID         int64                            `json:"member_id,omitempty"`
+	Limit            int                              `json:"limit,omitempty"`
+	MessageID        int64                            `json:"message_id,omitempty"`
+	RawB64           string                           `json:"raw_b64,omitempty"`
+	RulesToSieveReq  *ruleconv.MailboxRulesToSieveReq `json:"rules_to_sieve_req,omitempty"`
+	SieveToRulesReq  *ruleconv.MailboxSieveToRulesReq `json:"sieve_to_rules_req,omitempty"`
 }
 
 // AdminStoreResp returns typed outputs for any MailboxStore method.
@@ -409,6 +412,10 @@ type AdminStoreResp struct {
 	Rights           uint32                                `json:"rights,omitempty"`
 	SyncMax          uint64                                `json:"sync_max,omitempty"`
 	Found            bool                                  `json:"found,omitempty"`
+	RulesToSieveResp *ruleconv.MailboxRulesToSieveResp     `json:"rules_to_sieve_resp,omitempty"`
+	SieveToRulesResp *ruleconv.MailboxSieveToRulesResp     `json:"sieve_to_rules_resp,omitempty"`
+	ConvErrCode      string                                `json:"conv_err_code,omitempty"`
+	ConvErrMsg       string                                `json:"conv_err_msg,omitempty"`
 }
 
 // AdminQuarantineReq inspects or mutates a user's Junk folder remotely (or

@@ -398,5 +398,30 @@
     "unread": "İki adımlı doğrulama durumu okunamadı.",
     "deleteFailed": "Passkey kaldırılamadı.",
     "clearFailed": "İki adımlı doğrulama sıfırlanamadı."
+  },
+  "userRuleConv": {
+    "title": "Inbox Rules / Sieve Dönüştürücü",
+    "desc": "Exchange Inbox Rules ile Sieve script kayıtları arasında önizlemeli çift yönlü dönüşüm yapın.",
+    "scriptName": "Hedef Sieve script adı",
+    "sourceScriptName": "Kaynak Sieve script adı (opsiyonel)",
+    "scriptBody": "Satır içi Sieve script (boşsa kayıtlı script okunur)",
+    "saveScript": "Script olarak kaydet (işaretsizse yalnızca önizleme)",
+    "activateScript": "Kaydedilen Sieve script'i aktif et",
+    "includeDisabled": "Pasif kuralları yorum olarak koru",
+    "applyRules": "Kuralları Inbox'a uygula (işaretsizse yalnızca önizleme)",
+    "createFolders": "Eksik hedef klasörleri oluştur",
+    "strict": "Strict mod (uyarı varsa durdur)",
+    "mode": "Mod",
+    "modeReplace": "Mevcut Inbox Rules kurallarını değiştir (replace)",
+    "modeAppend": "Mevcut kuralların sonuna ekle (append)",
+    "toSieveBtn": "Rules -> Sieve Dönüştür",
+    "toRulesBtn": "Sieve -> Rules Dönüştür",
+    "applied": "Dönüşüm uygulandı",
+    "previewDone": "Önizleme oluşturuldu",
+    "ruleName": "Kural adı",
+    "ruleActions": "Aksiyonlar",
+    "strictFailed": "Strict mod desteklenmeyen veya kayıplı öğe nedeniyle dönüşümü durdurdu.",
+    "noSource": "Kayıtlı kaynak Sieve script bulunamadı.",
+    "failed": "Kural dönüşümü başarısız oldu."
   }
 }

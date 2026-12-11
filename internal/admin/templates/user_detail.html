@@ -322,6 +322,41 @@
 {{template "card-head" (dict "Icon" "shield-alert" "Title" "userDetail.quarantineTitle" "Desc" "userDetail.quarantineDesc")}}
 <div id="quarantine"><button type="button" class="secondary" hx-get="/admin/ui/users/{{.User.Username}}/quarantine" hx-target="#quarantine" hx-swap="innerHTML">{{t "userDetail.reviewQuarantine"}}</button></div>
 </section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "sliders-horizontal" "Title" "userRuleConv.title" "Desc" "userRuleConv.desc")}}
+<div class="card-grid two">
+<form class="form-grid" hx-post="/admin/ui/users/{{.User.Username}}/rules/to-sieve" hx-target="#user-rule-conv-result" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "userRuleConv.scriptName"}} <input type="text" name="script_name" value="converted" maxlength="128"></label>
+<div class="checks">
+<label class="check"><input type="checkbox" name="apply"> {{t "userRuleConv.saveScript"}}</label>
+<label class="check"><input type="checkbox" name="activate"> {{t "userRuleConv.activateScript"}}</label>
+<label class="check"><input type="checkbox" name="include_disabled" checked> {{t "userRuleConv.includeDisabled"}}</label>
+<label class="check"><input type="checkbox" name="strict"> {{t "userRuleConv.strict"}}</label>
+</div>
+<button type="submit">{{t "userRuleConv.toSieveBtn"}}</button>
+</form>
+
+<form class="form-grid" hx-post="/admin/ui/users/{{.User.Username}}/sieve/to-rules" hx-target="#user-rule-conv-result" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "userRuleConv.sourceScriptName"}} <input type="text" name="script_name" placeholder="main" maxlength="128"></label>
+<label>{{t "userRuleConv.mode"}}
+<select name="mode">
+<option value="replace" selected>{{t "userRuleConv.modeReplace"}}</option>
+<option value="append">{{t "userRuleConv.modeAppend"}}</option>
+</select></label>
+<label class="full">{{t "userRuleConv.scriptBody"}} <textarea name="script" rows="4" placeholder="require [&quot;fileinto&quot;]; if header :contains &quot;Subject&quot; &quot;VIP&quot; { fileinto &quot;Archive&quot;; }"></textarea></label>
+<div class="checks">
+<label class="check"><input type="checkbox" name="apply"> {{t "userRuleConv.applyRules"}}</label>
+<label class="check"><input type="checkbox" name="create_missing_folders"> {{t "userRuleConv.createFolders"}}</label>
+<label class="check"><input type="checkbox" name="strict"> {{t "userRuleConv.strict"}}</label>
+</div>
+<button type="submit">{{t "userRuleConv.toRulesBtn"}}</button>
+</form>
+</div>
+{{template "user-rule-conv-result" .}}
+</section>
 </section>
 
 <section class="tabpanel">
@@ -692,4 +727,12 @@
 </form>
 {{end}}
 {{end}}
+</div>{{end}}
+
+{{define "user-rule-conv-result"}}<div id="user-rule-conv-result">
+{{if .Error}}<p class="error">{{t .Error}}{{if .ErrorText}} ({{.ErrorText}}){{end}}</p>{{end}}
+{{if .Applied}}<p class="ok">{{t "userRuleConv.applied"}} ({{.Count}})</p>{{else if .Direction}}<p class="hint">{{t "userRuleConv.previewDone"}} ({{.Count}})</p>{{end}}
+{{if .Warnings}}<ul class="warnings">{{range .Warnings}}<li><strong>[{{.Severity}}]</strong> {{if .RuleName}}{{.RuleName}}: {{end}}{{.Message}}</li>{{end}}</ul>{{end}}
+{{if .Script}}<pre><code>{{.Script}}</code></pre>{{end}}
+{{if .Rules}}<table class="dense"><thead><tr><th>#</th><th>{{t "userRuleConv.ruleName"}}</th><th>{{t "userRuleConv.ruleActions"}}</th></tr></thead><tbody>{{range .Rules}}<tr><td>{{.Sequence}}</td><td>{{.Name}}</td><td>{{range $i, $a := .Actions}}{{if $i}}, {{end}}{{$a}}{{end}}</td></tr>{{end}}</tbody></table>{{end}}
 </div>{{end}}

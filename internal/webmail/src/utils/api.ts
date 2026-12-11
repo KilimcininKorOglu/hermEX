@@ -974,6 +974,68 @@ export interface SieveValidationResult {
   error?: string
 }
 
+export interface RuleConversionWarning {
+  code: string
+  severity: 'info' | 'warning' | 'unsupported'
+  line?: number
+  ruleName?: string
+  construct?: string
+  message: string
+}
+
+export interface ConvertedRuleSummary {
+  name: string
+  enabled: boolean
+  stopProcessing?: boolean
+  conditionCount: number
+  actionCount: number
+}
+
+export interface RulesToSieveRequest {
+  scriptName?: string
+  dryRun?: boolean
+  activate?: boolean
+  includeDisabled?: boolean
+  strict?: boolean
+}
+
+export interface RulesToSieveResponse {
+  script: string
+  requires?: string[] | null
+  scriptName: string
+  ruleCount: number
+  skippedCount: number
+  applied: boolean
+  activated: boolean
+  warnings?: RuleConversionWarning[] | null
+}
+
+export interface SieveToRulesRequest {
+  script?: string
+  scriptName?: string
+  mode?: 'replace' | 'append'
+  dryRun?: boolean
+  strict?: boolean
+  createMissingFolders?: boolean
+  syncWebmailFilters?: boolean
+  ruleNamePrefix?: string
+}
+
+export interface SieveToRulesResponse {
+  sourceScript?: string
+  mode: string
+  rules?: ConvertedRuleSummary[] | null
+  ruleCount: number
+  applied: boolean
+  webmailSynced: boolean
+  warnings?: RuleConversionWarning[] | null
+}
+
+export interface RuleConversionOutcome<T> {
+  data: T
+  strictBlocked: boolean
+}
+
 // MeetingSettings mirrors /api/v1/settings/meeting: whether answering a request
 // files it away, and whether a delivered cancellation marks the meeting cancelled.
 export interface MeetingSettings {
@@ -2275,6 +2337,45 @@ class API {
 
   async getSieveGlobalScripts(): Promise<{ scripts: string[] }> {
     return this.get<{ scripts: string[] }>('/sieve/global-scripts')
+  }
+
+  private async postRuleConversion<T>(endpoint: string, body: unknown): Promise<RuleConversionOutcome<T>> {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+    if (this.token) {
+      headers['Authorization'] = `Bearer ${this.token}`
+    }
+    const response = await fetch(API_URL + endpoint, {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      body: JSON.stringify(body),
+    })
+    if (response.status === 422) {
+      const data = await response.json() as T
+      return { data, strictBlocked: true }
+    }
+    if (!response.ok) {
+      let msg = `HTTP ${response.status}`
+      try {
+        const errBody = await response.json() as { error?: string }
+        if (errBody && errBody.error) {
+          msg = errBody.error
+        }
+      } catch {
+        // Ignore non-JSON error bodies and keep HTTP status fallback.
+      }
+      throw new Error(msg)
+    }
+    const data = await response.json() as T
+    return { data, strictBlocked: false }
+  }
+
+  async convertFiltersToSieve(req: RulesToSieveRequest): Promise<RuleConversionOutcome<RulesToSieveResponse>> {
+    return this.postRuleConversion<RulesToSieveResponse>('/filters/to-sieve', req)
+  }
+
+  async convertSieveToFilters(req: SieveToRulesRequest): Promise<RuleConversionOutcome<SieveToRulesResponse>> {
+    return this.postRuleConversion<SieveToRulesResponse>('/sieve/to-filters', req)
   }
 
   // Vacation/Auto-reply

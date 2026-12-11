@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react"
-import { Filter as FilterIcon, Plus, Pencil, Trash2, X, ArrowUp, ArrowDown, Download, Upload, Play } from "lucide-react"
+import { Filter as FilterIcon, Plus, Pencil, Trash2, X, ArrowUp, ArrowDown, Download, Upload, Play, ArrowLeftRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { PageHeader } from "@/components/page-header"
 import { Input } from "@/components/ui/input"
@@ -28,6 +28,7 @@ import api, { folderLabel } from "@/utils/api"
 import type { Filter, FilterCondition, FilterAction, FilterInput, UserFolder } from "@/utils/api"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { SieveScriptsPanel } from "@/components/sieve-scripts-panel"
+import { RuleConverterDialog } from "@/components/rule-converter-dialog"
 import { useBusyGate } from "@/hooks/useBusyGate"
 import { LEVEL_FIELDS, VALUELESS_FIELDS, draftOf, emptyAction, emptyCondition, emptyDraft, toggledInput, validateDraft } from "@/utils/filterDraft"
 
@@ -636,6 +637,7 @@ export function FiltersPage() {
   const [filters, setFilters] = useState<Filter[]>([])
   const [loading, setLoading] = useState(true)
   const [dialogOpen, setDialogOpen] = useState(false)
+  const [converterOpen, setConverterOpen] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [draft, setDraft] = useState<FilterInput>(emptyDraft())
   // One mutation at a time: a button's disabled attribute is not the guard,
@@ -874,6 +876,14 @@ export function FiltersPage() {
             <Play className="h-4 w-4 mr-1" />
             {t("filters.runNow")}
           </Button>
+          <Button
+            variant="outline"
+            data-testid="filters-open-converter"
+            onClick={() => setConverterOpen(true)}
+          >
+            <ArrowLeftRight className="h-4 w-4 mr-1" />
+            {t("filters.converter.openButton")}
+          </Button>
           <Button onClick={openCreate}>
             <Plus className="h-4 w-4 mr-1" />
             {t("filters.newFilter")}
@@ -900,6 +910,17 @@ export function FiltersPage() {
       ) : (
         <SieveScriptsPanel />
       )}
+
+      <RuleConverterDialog
+        open={converterOpen}
+        onOpenChange={setConverterOpen}
+        initialDirection="rulesToSieve"
+        onApplied={(dir) => {
+          if (dir === "sieveToRules") {
+            void loadFilters()
+          }
+        }}
+      />
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">

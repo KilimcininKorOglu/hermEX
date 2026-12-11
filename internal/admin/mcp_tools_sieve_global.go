@@ -46,4 +46,60 @@ func (s *Server) registerSieveGlobalTools(srv *mcp.Server, sess mcpSession) {
 			q.Set("domain_id", strconv.FormatInt(in.DomainID, 10))
 			return http.MethodDelete, "/admin/sieve-global-scripts?" + q.Encode(), nil, nil
 		})
+	s.registerSieveConverterTools(srv, sess)
+}
+
+type mcpConvertRulesToSieveIn struct {
+	Email           string   `json:"email"`
+	ScriptName      string   `json:"script_name,omitempty"`
+	DryRun          bool     `json:"dry_run"`
+	Activate        bool     `json:"activate,omitempty"`
+	IncludeDisabled bool     `json:"include_disabled,omitempty"`
+	Strict          bool     `json:"strict,omitempty"`
+	OwnerAddrs      []string `json:"owner_addrs,omitempty"`
+}
+
+type mcpConvertSieveToRulesIn struct {
+	Email                string `json:"email"`
+	Script               string `json:"script,omitempty"`
+	ScriptName           string `json:"script_name,omitempty"`
+	Mode                 string `json:"mode,omitempty"`
+	DryRun               bool   `json:"dry_run"`
+	Strict               bool   `json:"strict,omitempty"`
+	CreateMissingFolders bool   `json:"create_missing_folders,omitempty"`
+	SyncWebmailFilters   *bool  `json:"sync_webmail_filters,omitempty"`
+	RuleNamePrefix       string `json:"rule_name_prefix,omitempty"`
+}
+
+func (s *Server) registerSieveConverterTools(srv *mcp.Server, sess mcpSession) {
+	apiCallTool(s, srv, sess, tierDomainWrite, true, "convert_rules_to_sieve",
+		"Convert a mailbox's Exchange Inbox Rules to a Sieve script (preview or save/activate)",
+		func(in mcpConvertRulesToSieveIn) (string, string, any, error) {
+			body := map[string]any{
+				"scriptName":      strings.TrimSpace(in.ScriptName),
+				"dryRun":          in.DryRun,
+				"activate":        in.Activate,
+				"includeDisabled": in.IncludeDisabled,
+				"strict":          in.Strict,
+				"ownerAddrs":      in.OwnerAddrs,
+			}
+			return http.MethodPost, "/admin/users/" + pathEscape(in.Email) + "/rules/to-sieve", body, nil
+		})
+	apiCallTool(s, srv, sess, tierDomainWrite, true, "convert_sieve_to_rules",
+		"Convert a Sieve script (inline or stored) to Exchange Inbox Rules (preview or replace/append)",
+		func(in mcpConvertSieveToRulesIn) (string, string, any, error) {
+			body := map[string]any{
+				"script":               in.Script,
+				"scriptName":           strings.TrimSpace(in.ScriptName),
+				"mode":                 strings.TrimSpace(in.Mode),
+				"dryRun":               in.DryRun,
+				"strict":               in.Strict,
+				"createMissingFolders": in.CreateMissingFolders,
+				"ruleNamePrefix":       strings.TrimSpace(in.RuleNamePrefix),
+			}
+			if in.SyncWebmailFilters != nil {
+				body["syncWebmailFilters"] = *in.SyncWebmailFilters
+			}
+			return http.MethodPost, "/admin/users/" + pathEscape(in.Email) + "/sieve/to-rules", body, nil
+		})
 }

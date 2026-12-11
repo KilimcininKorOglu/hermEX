@@ -32,6 +32,7 @@ ALL_SUITES = (
     "cluster_podbridge",
     "av_quarantine",
     "webauthn",
+    "rule_converter",
 )
 
 ADMIN_REQUIRED_SUITES = frozenset({
@@ -45,6 +46,7 @@ ADMIN_REQUIRED_SUITES = frozenset({
     "cluster_podbridge",
     "av_quarantine",
     "webauthn",
+    "rule_converter",
 })
 
 HOST_SUITES = {"smtp": "smtp_test.py", "imap": "imap_test.py", "pop3": "pop3_test.py", "sieve": "sieve_test.py"}
@@ -96,6 +98,7 @@ def build_admin_suite_cmd(suite: str, args: argparse.Namespace, e2e_dir: Path) -
         "cluster_podbridge": (["cluster_podbridge_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--host", args.host], sni),
         "av_quarantine": (["av_quarantine_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--host", args.host], sni),
         "webauthn": (["webauthn_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url], []),
+        "rule_converter": (["rule_converter_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url], []),
     }
     head, tail = specs[suite]
     return base + [str(e2e_dir / head[0])] + head[1:] + tail + adm + ins

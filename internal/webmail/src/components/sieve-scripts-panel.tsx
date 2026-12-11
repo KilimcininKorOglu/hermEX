@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
-import { CheckCircle2, FileCode2, Play, Plus, PowerOff, Save, Trash2 } from "lucide-react"
+import { ArrowLeftRight, CheckCircle2, FileCode2, Play, Plus, PowerOff, Save, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -9,6 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useI18n } from "@/hooks/useI18n"
 import api from "@/utils/api"
 import type { SieveScriptsResponse, SieveScriptSummary } from "@/utils/api"
+import { RuleConverterDialog } from "@/components/rule-converter-dialog"
 
 const DEFAULT_SCRIPT = 'require ["fileinto"];\n# Move tagged messages to Archive\nif header :contains "Subject" "[archive]" {\n  fileinto "Archive";\n  stop;\n}\n'
 
@@ -38,6 +39,7 @@ export function SieveScriptsPanel() {
   const [draftScript, setDraftScript] = useState(DEFAULT_SCRIPT)
   const [validationMsg, setValidationMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [busy, setBusy] = useState(false)
+  const [converterOpen, setConverterOpen] = useState(false)
 
   const selectScript = useCallback(async (name: string) => {
     try {
@@ -225,8 +227,21 @@ export function SieveScriptsPanel() {
           onValidate={() => void handleValidate()}
           onSave={() => void handleSave(false)}
           onSaveActivate={() => void handleSave(true)}
+          onOpenConverter={() => setConverterOpen(true)}
         />
       </div>
+      <RuleConverterDialog
+        open={converterOpen}
+        onOpenChange={setConverterOpen}
+        initialDirection="sieveToRules"
+        defaultScriptName={draftName}
+        defaultScriptSource={draftScript}
+        onApplied={(dir) => {
+          if (dir === "rulesToSieve") {
+            void loadList(draftName)
+          }
+        }}
+      />
     </div>
   )
 }
@@ -332,6 +347,7 @@ function ScriptEditorCard({
   onValidate,
   onSave,
   onSaveActivate,
+  onOpenConverter,
 }: {
   draftName: string
   draftScript: string
@@ -344,6 +360,7 @@ function ScriptEditorCard({
   onValidate: () => void
   onSave: () => void
   onSaveActivate: () => void
+  onOpenConverter: () => void
 }) {
   const { t } = useI18n()
   return (
@@ -412,6 +429,10 @@ function ScriptEditorCard({
         <Button type="button" onClick={onSaveActivate} disabled={busy}>
           <Play className="h-4 w-4 mr-1" />
           {t("filters.sieve.saveAndActivate")}
+        </Button>
+        <Button type="button" variant="outline" data-testid="sieve-open-converter" onClick={onOpenConverter} disabled={busy}>
+          <ArrowLeftRight className="h-4 w-4 mr-1" />
+          {t("filters.converter.toRulesButton")}
         </Button>
       </div>
     </div>

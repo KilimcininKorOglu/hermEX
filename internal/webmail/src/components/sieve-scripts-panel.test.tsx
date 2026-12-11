@@ -87,4 +87,84 @@ describe('SieveScriptsPanel', () => {
     expect(src.value).toContain('include :global "corp-spam";')
     cleanup()
   })
+
+  it('opens converter dialog, renders strict 422 warnings, and applies non-strict rules', async () => {
+    const resp: SieveScriptsResponse = {
+      scripts: [{ name: 'main', isActive: true, sizeBytes: 34, updatedAt: 1700000000 }],
+      active: 'main',
+      ruleMode: 'sieve_first',
+      maxScripts: 20,
+      maxScriptBytes: 65536,
+      capabilities: ['fileinto'],
+    }
+    vi.spyOn(api, 'getSieveScripts').mockResolvedValue(resp)
+    vi.spyOn(api, 'getSieveGlobalScripts').mockResolvedValue({ scripts: [] })
+    vi.spyOn(api, 'getSieveScript').mockResolvedValue({
+      name: 'main',
+      isActive: true,
+      sizeBytes: 34,
+      updatedAt: 1700000000,
+      script: 'require "fileinto";\nfileinto "Archive";',
+    })
+    const convSpy = vi.spyOn(api, 'convertSieveToFilters')
+      .mockResolvedValueOnce({
+        strictBlocked: true,
+        data: {
+          mode: 'replace',
+          ruleCount: 0,
+          applied: false,
+          webmailSynced: false,
+          warnings: [{ code: 'unsupported', severity: 'unsupported', message: 'reject skipped' }],
+        },
+      })
+      .mockResolvedValueOnce({
+        strictBlocked: false,
+        data: {
+          mode: 'replace',
+          ruleCount: 1,
+          applied: false,
+          webmailSynced: false,
+          rules: [{ name: 'Rule 1', enabled: true, conditionCount: 1, actionCount: 1 }],
+          warnings: [],
+        },
+      })
+      .mockResolvedValueOnce({
+        strictBlocked: false,
+        data: {
+          mode: 'replace',
+          ruleCount: 1,
+          applied: true,
+          webmailSynced: true,
+          rules: [{ name: 'Rule 1', enabled: true, conditionCount: 1, actionCount: 1 }],
+          warnings: [],
+        },
+      })
+
+    const { container, cleanup } = await mount()
+    const openBtn = container.querySelector('[data-testid="sieve-open-converter"]') as HTMLButtonElement | null
+    expect(openBtn).not.toBeNull()
+    await act(async () => {
+      openBtn?.click()
+    })
+
+    const previewBtn = document.body.querySelector('[data-testid="rule-conv-preview-btn"]') as HTMLButtonElement | null
+    expect(previewBtn).not.toBeNull()
+    await act(async () => {
+      previewBtn?.click()
+    })
+    expect(document.body.querySelector('[data-testid="rule-conv-warnings"]')?.textContent).toContain('reject skipped')
+    const applyBtn = document.body.querySelector('[data-testid="rule-conv-apply-btn"]') as HTMLButtonElement | null
+    expect(applyBtn?.disabled).toBe(true)
+
+    await act(async () => {
+      previewBtn?.click()
+    })
+    expect(applyBtn?.disabled).toBe(false)
+    await act(async () => {
+      applyBtn?.click()
+    })
+    expect(convSpy).toHaveBeenCalledTimes(3)
+    expect(convSpy.mock.calls[2][0].dryRun).toBe(false)
+    cleanup()
+  })
 })

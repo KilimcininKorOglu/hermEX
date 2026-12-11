@@ -1440,6 +1440,27 @@ func (e *contractEnv) runComplianceToolContracts() {
 	disabled := false
 	e.callOK("update_litigation_hold", map[string]any{"id": hID, "enabled": disabled, "reason": "Closed"})
 	e.callOK("delete_litigation_hold", map[string]any{"id": hID})
+	e.runRuleConverterToolContracts()
+}
+
+func (e *contractEnv) runRuleConverterToolContracts() {
+	e.t.Helper()
+	sieveConvOut := e.callOK("convert_sieve_to_rules", map[string]any{
+		"email":   "alice@contract.test",
+		"script":  `require ["fileinto"]; if header :contains "Subject" "MCPConv" { fileinto "Archive"; stop; }`,
+		"mode":    "replace",
+		"dry_run": false,
+	})
+	if !strings.Contains(sieveConvOut, "MCPConv") && !strings.Contains(sieveConvOut, `"ruleCount":1`) {
+		e.t.Errorf("unexpected convert_sieve_to_rules output: %s", sieveConvOut)
+	}
+	rulesConvOut := e.callOK("convert_rules_to_sieve", map[string]any{
+		"email":   "alice@contract.test",
+		"dry_run": true,
+	})
+	if !strings.Contains(rulesConvOut, "fileinto") {
+		e.t.Errorf("unexpected convert_rules_to_sieve output: %s", rulesConvOut)
+	}
 }
 
 func (e *contractEnv) runEDiscoveryToolContracts() {

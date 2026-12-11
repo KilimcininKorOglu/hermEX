@@ -398,5 +398,30 @@
     "unread": "Could not read two-factor status.",
     "deleteFailed": "Could not remove passkey.",
     "clearFailed": "Could not reset two-factor authentication."
+  },
+  "userRuleConv": {
+    "title": "Inbox Rules / Sieve Converter",
+    "desc": "Preview or apply bidirectional conversion between Exchange Inbox Rules and Sieve scripts.",
+    "scriptName": "Target Sieve script name",
+    "sourceScriptName": "Source Sieve script (optional)",
+    "scriptBody": "Inline Sieve script (leave empty to read stored script)",
+    "saveScript": "Save script (otherwise preview only)",
+    "activateScript": "Activate saved Sieve script",
+    "includeDisabled": "Include disabled rules as comments",
+    "applyRules": "Apply rules to Inbox (otherwise preview only)",
+    "createFolders": "Create missing target folders",
+    "strict": "Strict mode (abort on warnings)",
+    "mode": "Mode",
+    "modeReplace": "Replace existing Inbox Rules",
+    "modeAppend": "Append after existing rules",
+    "toSieveBtn": "Convert Rules -> Sieve",
+    "toRulesBtn": "Convert Sieve -> Rules",
+    "applied": "Conversion applied",
+    "previewDone": "Preview generated",
+    "ruleName": "Rule name",
+    "ruleActions": "Actions",
+    "strictFailed": "Strict mode blocked conversion due to unsupported or lossy items.",
+    "noSource": "No stored Sieve script found.",
+    "failed": "Rule conversion failed."
   }
 }

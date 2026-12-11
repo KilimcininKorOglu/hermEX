@@ -22,6 +22,7 @@ import (
 	"hermex/internal/directory"
 	"hermex/internal/easpolicy"
 	"hermex/internal/objectstore"
+	"hermex/internal/ruleconv"
 )
 
 // fakeDir is a scripted Directory for the admin server tests.
@@ -2161,8 +2162,13 @@ type fakeStore struct {
 	heldItems  map[string][]objectstore.HeldItem
 	heldExport map[string]map[int64][]byte
 
-	openpgpIdentities map[string]objectstore.OpenPGPIdentity
-	clearedOpenPGPDir string
+	openpgpIdentities   map[string]objectstore.OpenPGPIdentity
+	clearedOpenPGPDir   string
+	rulesToSieveResp    map[string]ruleconv.MailboxRulesToSieveResp
+	sieveToRulesResp    map[string]ruleconv.MailboxSieveToRulesResp
+	lastRulesToSieveReq ruleconv.MailboxRulesToSieveReq
+	lastSieveToRulesReq ruleconv.MailboxSieveToRulesReq
+	convErr             error
 }
 
 func (f *fakeStore) GetOOFSettings(maildir string) (objectstore.OOFSettings, error) {
@@ -2497,6 +2503,28 @@ func (f *fakeStore) ClearOpenPGPIdentity(maildir string) error {
 	delete(f.openpgpIdentities, maildir)
 	f.clearedOpenPGPDir = maildir
 	return nil
+}
+
+func (f *fakeStore) ConvertRulesToSieve(maildir string, req ruleconv.MailboxRulesToSieveReq) (ruleconv.MailboxRulesToSieveResp, error) {
+	f.lastRulesToSieveReq = req
+	if f.convErr != nil {
+		return f.rulesToSieveResp[maildir], f.convErr
+	}
+	if f.setErr != nil && !req.DryRun {
+		return ruleconv.MailboxRulesToSieveResp{}, f.setErr
+	}
+	return f.rulesToSieveResp[maildir], nil
+}
+
+func (f *fakeStore) ConvertSieveToRules(maildir string, req ruleconv.MailboxSieveToRulesReq) (ruleconv.MailboxSieveToRulesResp, error) {
+	f.lastSieveToRulesReq = req
+	if f.convErr != nil {
+		return f.sieveToRulesResp[maildir], f.convErr
+	}
+	if f.setErr != nil && !req.DryRun {
+		return ruleconv.MailboxSieveToRulesResp{}, f.setErr
+	}
+	return f.sieveToRulesResp[maildir], nil
 }
 
 // adminServer builds a test server with an empty fake mailbox store, so no test

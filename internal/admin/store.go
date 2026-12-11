@@ -6,6 +6,7 @@ import (
 	"hermex/internal/activesync"
 	"hermex/internal/easpolicy"
 	"hermex/internal/objectstore"
+	"hermex/internal/ruleconv"
 )
 
 // MailboxStore reads and writes a mailbox's store-root settings addressed by
@@ -53,6 +54,8 @@ type MailboxStore interface {
 	ExportHeldItem(maildir string, messageID int64) ([]byte, error)
 	GetOpenPGPIdentity(maildir string) (objectstore.OpenPGPIdentity, bool, error)
 	ClearOpenPGPIdentity(maildir string) error
+	ConvertRulesToSieve(maildir string, req ruleconv.MailboxRulesToSieveReq) (ruleconv.MailboxRulesToSieveResp, error)
+	ConvertSieveToRules(maildir string, req ruleconv.MailboxSieveToRulesReq) (ruleconv.MailboxSieveToRulesResp, error)
 }
 
 // mailboxStore is the production MailboxStore: it opens the object store at the
@@ -320,6 +323,24 @@ func (mailboxStore) ClearOpenPGPIdentity(maildir string) error {
 	return withExistingStore(maildir, func(st *objectstore.Store) error {
 		return st.ClearOpenPGPIdentity()
 	})
+}
+
+func (mailboxStore) ConvertRulesToSieve(maildir string, req ruleconv.MailboxRulesToSieveReq) (res ruleconv.MailboxRulesToSieveResp, err error) {
+	err = withExistingStore(maildir, func(st *objectstore.Store) error {
+		r, cerr := ruleconv.ConvertMailboxRulesToSieve(st, req)
+		res = r
+		return cerr
+	})
+	return res, err
+}
+
+func (mailboxStore) ConvertSieveToRules(maildir string, req ruleconv.MailboxSieveToRulesReq) (res ruleconv.MailboxSieveToRulesResp, err error) {
+	err = withExistingStore(maildir, func(st *objectstore.Store) error {
+		r, cerr := ruleconv.ConvertMailboxSieveToRules(st, req)
+		res = r
+		return cerr
+	})
+	return res, err
 }
 
 // readStore runs fn against the existing store at maildir. A mailbox that was

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 	"hermex/internal/objectstore"
 	"hermex/internal/podbridge"
 	"hermex/internal/publicfolder"
+	"hermex/internal/ruleconv"
 )
 
 type adminClusterDir struct {
@@ -247,6 +249,35 @@ func assertRemoteStoreRoundTrip(t *testing.T, srv *Server, remoteDir string) {
 	q, _, qErr := srv.store.GetQuota(remoteDir)
 	if qErr != nil || q.StorageKB != 2048 {
 		t.Fatalf("GetQuota remote = (%+v, %v), want 2048KB", q, qErr)
+	}
+	assertRemoteRuleConvRoundTrip(t, srv, remoteDir)
+}
+
+func assertRemoteRuleConvRoundTrip(t *testing.T, srv *Server, remoteDir string) {
+	t.Helper()
+	s2r, err := srv.store.ConvertSieveToRules(remoteDir, ruleconv.MailboxSieveToRulesReq{
+		Script:             `require ["fileinto"]; if header :contains "Subject" "Urgent" { fileinto "Inbox"; stop; }`,
+		Mode:               ruleconv.ApplyModeReplace,
+		SyncWebmailFilters: true,
+	})
+	if err != nil || !s2r.Applied || s2r.RuleCount != 1 {
+		t.Fatalf("remote ConvertSieveToRules = (%+v, %v)", s2r, err)
+	}
+	r2s, err := srv.store.ConvertRulesToSieve(remoteDir, ruleconv.MailboxRulesToSieveReq{
+		ScriptName: "podconv",
+		DryRun:     true,
+		OwnerAddrs: []string{"bob@hermex.test"},
+	})
+	if err != nil || !strings.Contains(r2s.Script, "Urgent") {
+		t.Fatalf("remote ConvertRulesToSieve = (%+v, %v)", r2s, err)
+	}
+	_, strictErr := srv.store.ConvertSieveToRules(remoteDir, ruleconv.MailboxSieveToRulesReq{
+		Script: `require ["reject"]; reject "No thanks";`,
+		DryRun: true,
+		Strict: true,
+	})
+	if !errors.Is(strictErr, ruleconv.ErrStrictConversion) {
+		t.Fatalf("remote strict error = %v, want ErrStrictConversion", strictErr)
 	}
 }
 

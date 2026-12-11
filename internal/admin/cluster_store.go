@@ -9,6 +9,7 @@ import (
 	"hermex/internal/easpolicy"
 	"hermex/internal/objectstore"
 	"hermex/internal/podbridge"
+	"hermex/internal/ruleconv"
 )
 
 type homeserverByMaildirLister interface {
@@ -426,4 +427,40 @@ func (c *ClusterMailboxStore) ClearOpenPGPIdentity(maildir string) error {
 		return err
 	}
 	return c.local.ClearOpenPGPIdentity(maildir)
+}
+
+// ConvertRulesToSieve converts the owning pod's Inbox Rules to a Sieve script.
+func (c *ClusterMailboxStore) ConvertRulesToSieve(maildir string, req ruleconv.MailboxRulesToSieveReq) (ruleconv.MailboxRulesToSieveResp, error) {
+	if resp, remote, err := c.remoteCall(maildir, podbridge.AdminStoreReq{Op: "convert_rules_to_sieve", RulesToSieveReq: &req}); remote {
+		if err != nil {
+			return ruleconv.MailboxRulesToSieveResp{}, err
+		}
+		var out ruleconv.MailboxRulesToSieveResp
+		if resp.RulesToSieveResp != nil {
+			out = *resp.RulesToSieveResp
+		}
+		if resp.ConvErrCode != "" {
+			return out, ruleconv.ErrorFromCode(resp.ConvErrCode, resp.ConvErrMsg)
+		}
+		return out, nil
+	}
+	return c.local.ConvertRulesToSieve(maildir, req)
+}
+
+// ConvertSieveToRules converts a Sieve script to Exchange Inbox Rules on the owning pod.
+func (c *ClusterMailboxStore) ConvertSieveToRules(maildir string, req ruleconv.MailboxSieveToRulesReq) (ruleconv.MailboxSieveToRulesResp, error) {
+	if resp, remote, err := c.remoteCall(maildir, podbridge.AdminStoreReq{Op: "convert_sieve_to_rules", SieveToRulesReq: &req}); remote {
+		if err != nil {
+			return ruleconv.MailboxSieveToRulesResp{}, err
+		}
+		var out ruleconv.MailboxSieveToRulesResp
+		if resp.SieveToRulesResp != nil {
+			out = *resp.SieveToRulesResp
+		}
+		if resp.ConvErrCode != "" {
+			return out, ruleconv.ErrorFromCode(resp.ConvErrCode, resp.ConvErrMsg)
+		}
+		return out, nil
+	}
+	return c.local.ConvertSieveToRules(maildir, req)
 }
