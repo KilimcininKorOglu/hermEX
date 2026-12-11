@@ -15,6 +15,7 @@ import (
 	dto "github.com/prometheus/client_model/go"
 	"github.com/prometheus/common/expfmt"
 
+	"hermex/internal/cluster"
 	"hermex/internal/directory"
 	"hermex/internal/logging"
 	"hermex/internal/observability"
@@ -296,6 +297,92 @@ func (s *Server) collectClusterGauges(ctx context.Context) []*dto.MetricFamily {
 	if bStats, err := s.dir.GetBackupStats(); err == nil {
 		fams = append(fams, backupGaugeFamilies(bStats)...)
 	}
+	fams = append(fams, s.clusterHAMetricFamilies()...)
+	fams = append(fams, s.dagMetricFamilies()...)
+	return fams
+}
+
+func (s *Server) clusterHAMetricFamilies() []*dto.MetricFamily {
+	var fams []*dto.MetricFamily
+	if pending, err := s.dir.CountPendingUndoSends(); err == nil {
+		fams = append(fams, observability.BuildGaugeFamily(
+			"hermex_undo_send_pending",
+			"Current number of queued delayed Undo Send messages in MariaDB.",
+			[]observability.GaugeSample{{Labels: map[string]string{"scope": "cluster"}, Value: float64(pending)}},
+		))
+	}
+	views, _, err := s.buildClusterHealthViews()
+	if err != nil || len(views) == 0 {
+		return fams
+	}
+	stateSamples := make([]observability.GaugeSample, 0, len(views))
+	latSamples := make([]observability.GaugeSample, 0, len(views))
+	for i := range views {
+		v := views[i]
+		nid := strconv.Itoa(v.NodeID)
+		stateSamples = append(stateSamples, observability.GaugeSample{
+			Labels: map[string]string{"node_id": nid, "state": v.State},
+			Value:  circuitStateNumeric(v.State),
+		})
+		latSamples = append(latSamples, observability.GaugeSample{
+			Labels: map[string]string{"node_id": nid},
+			Value:  float64(v.LastLatencyMS),
+		})
+	}
+	fams = append(fams,
+		observability.BuildGaugeFamily("hermex_cluster_node_circuit_state", "Backend pod circuit state (0=healthy, 1=degraded, 2=half_open, 3=open).", stateSamples),
+		observability.BuildGaugeFamily("hermex_cluster_node_probe_latency_ms", "Most recent inter-pod health probe latency in milliseconds.", latSamples),
+	)
+	return fams
+}
+
+func circuitStateNumeric(state string) float64 {
+	switch state {
+	case cluster.HealthDegraded:
+		return 1
+	case cluster.HealthHalfOpen:
+		return 2
+	case cluster.HealthOpen:
+		return 3
+	default:
+		return 0
+	}
+}
+
+func (s *Server) dagMetricFamilies() []*dto.MetricFamily {
+	copies, err := s.dir.ListDAGCopies(directory.DAGCopyFilter{})
+	if err != nil {
+		return nil
+	}
+	type bucket struct {
+		role   string
+		status string
+	}
+	counts := make(map[bucket]int)
+	maxLag := 0
+	for i := range copies {
+		c := copies[i]
+		counts[bucket{role: c.Role, status: c.CopyStatus}]++
+		if c.Role == directory.DAGRolePassive && c.LagSeconds > maxLag {
+			maxLag = c.LagSeconds
+		}
+	}
+	samples := make([]observability.GaugeSample, 0, len(counts))
+	for k, v := range counts {
+		samples = append(samples, observability.GaugeSample{
+			Labels: map[string]string{"role": k.role, "status": k.status},
+			Value:  float64(v),
+		})
+	}
+	var fams []*dto.MetricFamily
+	if len(samples) > 0 {
+		fams = append(fams, observability.BuildGaugeFamily("hermex_dag_copies_total", "Count of DAG replicated store copies grouped by role and status.", samples))
+	}
+	fams = append(fams, observability.BuildGaugeFamily(
+		"hermex_dag_max_lag_seconds",
+		"Maximum replication lag in seconds across all passive DAG store copies.",
+		[]observability.GaugeSample{{Labels: map[string]string{"scope": "cluster"}, Value: float64(maxLag)}},
+	))
 	return fams
 }
 

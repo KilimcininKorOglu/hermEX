@@ -35,6 +35,7 @@ import (
 	"hermex/internal/podbridge"
 	"hermex/internal/publicfolder"
 	"hermex/internal/relay"
+	"hermex/internal/replication"
 	"hermex/internal/sendas"
 	"hermex/internal/serve"
 	"hermex/internal/tlscert"
@@ -57,8 +58,10 @@ func main() {
 	mta.EnableSieve(dir, logger)
 	router := cluster.NewRouter(cfg.NodeIDValue(), cfg.ClusterEdgeOnly, dir, dir, logger)
 	router.SetDomainLookup(dir)
+	router.SetHealthProber(cfg.InternalPodSecretBytes(), dir)
 	mta.EnableClusterDelivery(router, cfg.InternalPodSecretBytes(), logger)
 	bridge := podbridge.NewClient(router, cfg.InternalPodSecretBytes(), logger)
+	router.SetFailoverHandler(replication.NewEngine(dir, router, bridge, cfg, cfg.NodeIDValue(), logger).TryAutoFailover)
 	dir.SetClusterHooks(bridge)
 	sendas.EnableClusterBridge(bridge)
 	mta.EnablePodBridge(bridge)

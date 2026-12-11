@@ -101,6 +101,7 @@ func (s *Server) registerSystemMCPTools(srv *mcp.Server, sess mcpSession) {
 	s.registerQueueAndMonitoringTools(srv, sess)
 	s.registerServerTools(srv, sess)
 	s.registerEgressTools(srv, sess)
+	s.registerClusterHATools(srv, sess)
 }
 
 func (s *Server) registerPolicyAPITools(srv *mcp.Server, sess mcpSession) {

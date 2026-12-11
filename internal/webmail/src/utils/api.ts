@@ -1001,6 +1001,14 @@ export interface UndoSendResult {
   draftId?: string
 }
 
+export interface PendingUndoSendItem {
+  id: string
+  kind: string
+  recipients: string[]
+  deliverAfter: string
+  remainingSeconds: number
+}
+
 // ReadReceiptSettings mirrors /api/v1/settings/read-receipts: how webmail answers a
 // message that asks for a read receipt, and whether a read on an ActiveSync device
 // sends none.
@@ -1989,6 +1997,15 @@ class API {
 
   async undoSend(id: string): Promise<UndoSendResult> {
     return this.post<UndoSendResult>('/mail/undo-send', { id })
+  }
+
+  async listPendingUndoSends(): Promise<PendingUndoSendItem[]> {
+    const res = await this.get<{ pending?: PendingUndoSendItem[] }>('/mail/undo-send/pending')
+    return res.pending ?? []
+  }
+
+  async sendNowUndo(id: string): Promise<{ ok: boolean }> {
+    return this.post<{ ok: boolean }>('/mail/undo-send/send-now', { id })
   }
 
   async checkDLP(mail: SendMailRequest): Promise<DLPCheckResult> {

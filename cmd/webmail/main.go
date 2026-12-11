@@ -35,6 +35,7 @@ import (
 	"hermex/internal/podbridge"
 	"hermex/internal/publicfolder"
 	"hermex/internal/relay"
+	"hermex/internal/replication"
 	"hermex/internal/sendas"
 	"hermex/internal/serve"
 	"hermex/internal/smime"
@@ -63,8 +64,10 @@ func main() {
 	mta.EnableSieve(dir, logger)
 	router := cluster.NewRouter(cfg.NodeIDValue(), cfg.ClusterEdgeOnly, dir, dir, logger)
 	router.SetDomainLookup(dir)
+	router.SetHealthProber(cfg.InternalPodSecretBytes(), dir)
 	mta.EnableClusterDelivery(router, cfg.InternalPodSecretBytes(), logger)
 	bridge := podbridge.NewClient(router, cfg.InternalPodSecretBytes(), logger)
+	router.SetFailoverHandler(replication.NewEngine(dir, router, bridge, cfg, cfg.NodeIDValue(), logger).TryAutoFailover)
 	dir.SetClusterHooks(bridge)
 	sendas.EnableClusterBridge(bridge)
 	mta.EnablePodBridge(bridge)
@@ -77,6 +80,7 @@ func main() {
 	dir.SetOAuthVerifier(oauthVerifier)
 	oauthSrv := oauth2auth.NewServer(dir, oauthVerifier)
 	api := webmailapi.NewServer(dir, dir, spool, cfg.Hostname, []byte(cfg.WebmailSecret), cfg.WebmailDist, cfg.TLSCert != "")
+	api.SetUndoStore(dir)
 	api.SetOAuthServer(oauthSrv, oauthVerifier)
 	api.SetSSOManager(sso.NewManager(dir), dir)
 	api.SetNodeID(cfg.NodeIDValue())
@@ -217,7 +221,7 @@ func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory,
 		// failed shows as degraded before clients start failing handshakes.
 		checks = append(checks, tlscert.ExpiryCheck(provider))
 	}
-	comps := append([]lifecycle.Component{hs, lifecycle.Loop(router.RunMaintenance), lifecycle.Loop(api.RunCalendarSubscriptionSync)},
+	comps := append([]lifecycle.Component{hs, lifecycle.Loop(router.RunMaintenance), lifecycle.Loop(api.RunCalendarSubscriptionSync), lifecycle.Loop(api.StartUndoSendWorker)},
 		health.Components(cfg.HealthAddrFor("webmail"), "webmail", checks...)...)
 	cleanups = append([]func() error{api.FlushPendingUndo}, cleanups...)
 	cleanups = append(cleanups, db.Close, func() error { obsClose(); return nil })

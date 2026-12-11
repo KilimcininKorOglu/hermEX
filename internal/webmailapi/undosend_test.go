@@ -1,13 +1,19 @@
 package webmailapi
 
 import (
+	"context"
+	"database/sql"
 	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	mysqldriver "github.com/go-sql-driver/mysql"
 
 	"hermex/internal/directory"
 	"hermex/internal/mapi"
@@ -257,4 +263,136 @@ func TestUndoSendPendingCapAndDLPPrecheck(t *testing.T) {
 	dlpRec := env.aliceDo(http.MethodPost, "/api/v1/mail/send", `{"to":["bob@hermex.test"],"subject":"DLP","body":"contains SECRET-TOKEN inside"}`)
 	wantStatus(t, "dlp block before undo queue", dlpRec, http.StatusForbidden)
 	wantContains(t, "dlp code", dlpRec.Body.String(), "dlp_blocked")
+}
+
+func TestUndoSendPendingListAndSendNow(t *testing.T) {
+	env := newUndoSendEnv(t, 30*time.Second)
+	okBody[undoSendSettingsJSON](t, "enable undo", env.aliceDo(http.MethodPut, "/api/v1/settings/undo-send", `{"delaySeconds":30}`))
+
+	sendRes := okBody[struct {
+		UndoID string `json:"undoId"`
+	}](t, "send queued", env.aliceDo(http.MethodPost, "/api/v1/mail/send", `{"to":["bob@hermex.test"],"subject":"ImmediateTrigger","body":"hello"}`))
+
+	listRes := okBody[struct {
+		Pending []pendingUndoItemResp `json:"pending"`
+	}](t, "list pending", env.aliceDo(http.MethodGet, "/api/v1/mail/undo-send/pending", ""))
+	wantEq(t, "pending len", len(listRes.Pending), 1)
+	wantEq(t, "pending id", listRes.Pending[0].ID, sendRes.UndoID)
+
+	// Cross-user send-now rejected.
+	wantStatus(t, "bob cannot force alice send", env.bobDo(http.MethodPost, "/api/v1/mail/undo-send/send-now", `{"id":"`+sendRes.UndoID+`"}`), http.StatusNotFound)
+
+	okBody[struct {
+		OK bool `json:"ok"`
+	}](t, "alice sends now", env.aliceDo(http.MethodPost, "/api/v1/mail/undo-send/send-now", `{"id":"`+sendRes.UndoID+`"}`))
+	wantEq(t, "bob inbox after send-now", folderMessageCount(t, env.bobDir, mapi.PrivateFIDInbox), 1)
+	wantEq(t, "alice sent after send-now", folderMessageCount(t, env.aliceDir, mapi.PrivateFIDSentItems), 1)
+}
+
+func TestUndoSendDurableDBAcrossPods(t *testing.T) {
+	dsn := os.Getenv("HERMEX_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("HERMEX_TEST_MYSQL_DSN not set; skipping MariaDB durable undo-send test")
+	}
+	dir := openUndoTestDirectory(t, dsn)
+	root := t.TempDir()
+	if domID, err := dir.CreateDomain("undodb.test", filepath.Join(root, "dom")); err != nil || domID <= 0 {
+		t.Fatalf("create domain: %v", err)
+	}
+	aliceDir := filepath.Join(root, "alice")
+	bobDir := filepath.Join(root, "bob")
+	mustNoErr(t, "create alice", createProvisionedUserForUndoTest(dir, "alice@undodb.test", aliceDir))
+	mustNoErr(t, "create bob", createProvisionedUserForUndoTest(dir, "bob@undodb.test", bobDir))
+
+	secret := []byte("durable-undo-test-secret-key-32b")
+	pod0 := NewServer(dir, dir, nil, "mail.undodb.test", secret, "", false)
+	pod1 := NewServer(dir, dir, nil, "mail.undodb.test", secret, "", false)
+	pod0.undoQueue.delayOverride = 50 * time.Millisecond
+	pod1.undoQueue.delayOverride = 5 * time.Second
+
+	alicePod0 := sessionRequestFunc(t, pod0, secret, "alice@undodb.test", aliceDir)
+	alicePod1 := sessionRequestFunc(t, pod1, secret, "alice@undodb.test", aliceDir)
+	okBody[undoSendSettingsJSON](t, "enable undo", alicePod0(http.MethodPut, "/api/v1/settings/undo-send", `{"delaySeconds":5}`))
+
+	// Queue on Pod 0, list & cancel on Pod 1!
+	q1 := okBody[struct {
+		UndoID string `json:"undoId"`
+	}](t, "queue on pod0", alicePod0(http.MethodPost, "/api/v1/mail/send", `{"to":["bob@undodb.test"],"subject":"CrossPodCancel","body":"cross"}`))
+
+	listOnPod1 := okBody[struct {
+		Pending []pendingUndoItemResp `json:"pending"`
+	}](t, "list pending on pod1", alicePod1(http.MethodGet, "/api/v1/mail/undo-send/pending", ""))
+	wantEq(t, "cross-pod pending count", len(listOnPod1.Pending), 1)
+	wantEq(t, "cross-pod pending id", listOnPod1.Pending[0].ID, q1.UndoID)
+
+	okBody[struct {
+		OK bool `json:"ok"`
+	}](t, "cancel on pod1", alicePod1(http.MethodPost, "/api/v1/mail/undo-send", `{"id":"`+q1.UndoID+`"}`))
+	wantEq(t, "alice drafts after cross-pod cancel", folderMessageCount(t, aliceDir, mapi.PrivateFIDDraft), 1)
+
+	// Queue second message on Pod 0, run worker on Pod 1 to deliver after 50ms expiry!
+	q2 := okBody[struct {
+		UndoID string `json:"undoId"`
+	}](t, "queue second on pod0", alicePod0(http.MethodPost, "/api/v1/mail/send", `{"to":["bob@undodb.test"],"subject":"CrossPodWorker","body":"deliver"}`))
+	if q2.UndoID == "" {
+		t.Fatal("expected non-empty q2 UndoID")
+	}
+
+	// FlushPendingUndo on pod0 preserves future DB rows; worker on pod1 delivers expired row.
+	mustNoErr(t, "flush pod0 preserves db queue", pod0.FlushPendingUndo())
+	workerCtx, workerCancel := context.WithCancel(context.Background())
+	defer workerCancel()
+	go pod1.StartUndoSendWorker(workerCtx)
+
+	waitForFolderCount(t, bobDir, mapi.PrivateFIDInbox, 1)
+	waitForFolderCount(t, aliceDir, mapi.PrivateFIDSentItems, 1)
+}
+
+func openUndoTestDirectory(t *testing.T, dsn string) *directory.SQLDirectory {
+	t.Helper()
+	cfg, err := mysqldriver.ParseDSN(dsn)
+	mustNoErr(t, "parse dsn", err)
+	dbName := cfg.DBName + "_undo"
+	cfg.DBName = ""
+	boot, err := sql.Open("mysql", cfg.FormatDSN())
+	mustNoErr(t, "open boot", err)
+	if res, execErr := boot.Exec("CREATE DATABASE IF NOT EXISTS `" + dbName + "`"); execErr != nil || res == nil {
+		t.Fatalf("create db %s: err=%v res=%v", dbName, execErr, res)
+	}
+	mustClose(t, boot)
+	cfg.DBName = dbName
+	db, err := sql.Open("mysql", cfg.FormatDSN())
+	mustNoErr(t, "open undo db", err)
+	dir := directory.NewSQL(db)
+	dir.SetKeySecret([]byte("test-undo-keywrap-secret-32bytes"))
+	mustNoErr(t, "ensure schema", dir.EnsureSchema())
+	cleanUndoTestDB(t, db)
+	t.Cleanup(func() {
+		cleanUndoTestDB(t, db)
+		mustClose(t, db)
+	})
+	return dir
+}
+
+func cleanUndoTestDB(t *testing.T, db *sql.DB) {
+	t.Helper()
+	tbls := []string{"undo_send_queue", "users", "domains"}
+	for idx := range tbls {
+		tbl := tbls[idx]
+		if res, err := db.Exec("DELETE FROM " + tbl); err != nil || res == nil {
+			t.Fatalf("clean %s: err=%v res=%v", tbl, err, res)
+		}
+	}
+}
+
+func createProvisionedUserForUndoTest(dir *directory.SQLDirectory, email, maildir string) error {
+	uid, err := dir.CreateUser(email, "StrongPass!123", maildir)
+	if err != nil || uid <= 0 {
+		return err
+	}
+	st, err := objectstore.Open(maildir)
+	if err != nil {
+		return err
+	}
+	return st.Close()
 }

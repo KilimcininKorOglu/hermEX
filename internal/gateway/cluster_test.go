@@ -405,3 +405,38 @@ func TestGatewayRejectsLockedMailboxWith503(t *testing.T) {
 		t.Fatal("missing Retry-After header on locked mailbox 503 response")
 	}
 }
+
+func TestGatewayReturns503WhenCircuitBreakerOpen(t *testing.T) {
+	podSecret := []byte("gw-cb-secret")
+	webSecret := []byte("gw-cb-web-secret")
+	store := &fakeClusterStore{
+		servers: []directory.Server{{ID: 1, Name: "pod1", InternalHTTPURL: "http://127.0.0.1:1", Enabled: true}},
+		routes:  map[string]int{"bob@hermex.test": 1},
+	}
+	router := cluster.NewRouter(0, false, store, store, nil)
+	for i := 0; i < 3; i++ {
+		router.RecordNodeFailure(1, "down")
+	}
+	h := WithClusterProxy(ClusterProxyConfig{
+		Router: router, InternalSecret: podSecret, WebmailSecret: webSecret,
+	}, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	ts := httptest.NewServer(h)
+	defer ts.Close()
+
+	ck := mintTestWebmailCookie(t, webSecret, "bob@hermex.test", time.Now().Add(time.Hour))
+	req, err := http.NewRequest(http.MethodGet, ts.URL+"/api/v1/messages", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(ck)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeBody(t, resp)
+	if resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get("Retry-After") == "" {
+		t.Fatalf("status=%d retry-after=%q, want 503 with Retry-After", resp.StatusCode, resp.Header.Get("Retry-After"))
+	}
+}

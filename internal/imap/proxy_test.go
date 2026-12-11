@@ -239,3 +239,35 @@ func TestIMAPRejectsLockedMailboxMove(t *testing.T) {
 		t.Fatalf("locked mailbox = %+v, want NO [UNAVAILABLE] move in progress", resp)
 	}
 }
+
+func TestIMAPFailsFastWhenCircuitOpen(t *testing.T) {
+	store := &imapClusterStore{
+		servers: []directory.Server{{ID: 1, Name: "pod1", InternalIMAPAddr: "127.0.0.1:1", Enabled: true}},
+		routes: map[string]struct {
+			dir string
+			hs  int
+		}{"bob@hermex.test": {dir: "/nonexistent/bob", hs: 1}},
+	}
+	router := cluster.NewRouter(0, false, store, store, nil)
+	for i := 0; i < 3; i++ {
+		router.RecordNodeFailure(1, "down")
+	}
+	auth := directory.StaticAccounts{"bob@hermex.test": {Password: "secret", MailboxPath: "/nonexistent/bob"}}
+	pod0 := &Server{
+		Auth:           auth,
+		Accounts:       auth,
+		Cluster:        router,
+		InternalSecret: []byte("imap-cb-secret"),
+		Hostname:       "mail.test",
+	}
+	ln := serveOn(t, pod0)
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	mustNoErr(t, "dial", err)
+	defer mustClose(t, conn)
+	c := &testClient{t: t, conn: conn, br: bufio.NewReader(conn)}
+	c.expectUntagged("OK", "greeting")
+	resp := c.do("a1", "LOGIN bob@hermex.test secret")
+	if resp.status != "NO" || !strings.Contains(resp.tagged, "UNAVAILABLE") {
+		t.Fatalf("circuit open LOGIN = %+v, want NO [UNAVAILABLE]", resp)
+	}
+}

@@ -298,3 +298,27 @@ func TestMTATempFailsLockedMailboxMove(t *testing.T) {
 		t.Fatalf("locked DATA err = %v, want *smtp.TempError 4.3.2", dataErr)
 	}
 }
+
+func TestMTAClusterFailsFastWithTempErrorWhenCircuitOpen(t *testing.T) {
+	t.Cleanup(DisableClusterDelivery)
+	pod0Dir := &mtaClusterDir{
+		servers: []directory.Server{{ID: 1, Name: "pod1", InternalHTTPURL: "http://127.0.0.1:1", Enabled: true}},
+		accts:   map[string]mtaClusterAcct{"bob@hermex.test": {pass: "pw", dir: "/nonexistent/bob", hs: 1}},
+	}
+	r := cluster.NewRouter(0, false, pod0Dir, pod0Dir, nil)
+	for i := 0; i < 3; i++ {
+		r.RecordNodeFailure(1, "down")
+	}
+	EnableClusterDelivery(r, []byte("mta-cb-secret"), nil)
+
+	b := &Backend{Accounts: pod0Dir}
+	sess, err := b.NewSession("203.0.113.10:2525")
+	mustNoErr(t, "new session", err)
+	mustNoErr(t, "MAIL", sess.Mail("ext@example.net", smtp.MailParams{}))
+	mustNoErr(t, "RCPT", sess.Rcpt("bob@hermex.test", smtp.RcptParams{}))
+	dataErr := sess.Data(strings.NewReader("Subject: CircuitOpen\r\n\r\nbody\r\n"))
+	var te *smtp.TempError
+	if !errors.As(dataErr, &te) {
+		t.Fatalf("circuit-open DATA err = %v, want *smtp.TempError", dataErr)
+	}
+}

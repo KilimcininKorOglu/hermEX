@@ -44,7 +44,7 @@ func newProxyPool() *proxyPool {
 	}
 }
 
-func (p *proxyPool) get(target string) (*httputil.ReverseProxy, error) {
+func (p *proxyPool) get(router *cluster.Router, nodeID int, target string) (*httputil.ReverseProxy, error) {
 	if cached, ok := p.cache.Load(target); ok {
 		if rp, valid := cached.(*httputil.ReverseProxy); valid {
 			return rp, nil
@@ -54,7 +54,18 @@ func (p *proxyPool) get(target string) (*httputil.ReverseProxy, error) {
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return nil, err
 	}
-	rp := &httputil.ReverseProxy{
+	rp := buildReverseProxy(u, p.transport, router, nodeID)
+	actual, loaded := p.cache.LoadOrStore(target, rp)
+	if loaded {
+		if out, valid := actual.(*httputil.ReverseProxy); valid {
+			return out, nil
+		}
+	}
+	return rp, nil
+}
+
+func buildReverseProxy(u *url.URL, transport http.RoundTripper, router *cluster.Router, nodeID int) *httputil.ReverseProxy {
+	return &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(u)
 			pr.Out.Host = pr.In.Host
@@ -62,26 +73,34 @@ func (p *proxyPool) get(target string) (*httputil.ReverseProxy, error) {
 				pr.Out.Header.Set("X-Forwarded-For", xff)
 			}
 		},
-		Transport:     p.transport,
+		Transport:     transport,
 		FlushInterval: -1,
 		ModifyResponse: func(res *http.Response) error {
 			serve.StripSecurityHeaders(res.Header)
+			recordGatewayUpstreamHealth(router, nodeID, res.StatusCode, res.Status)
 			return nil
 		},
-		ErrorHandler: func(w http.ResponseWriter, r *http.Request, _ error) {
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, pErr error) {
+			if router != nil && nodeID >= 0 && pErr != nil {
+				router.RecordNodeFailure(nodeID, pErr.Error())
+			}
+			w.Header().Set("Retry-After", "10")
 			writeGatewayError(w, r, http.StatusServiceUnavailable,
 				"Service unavailable",
 				"The target mailbox node is temporarily unreachable. Please try again in a moment.")
 		},
 	}
-	actual, loaded := p.cache.LoadOrStore(target, rp)
-	if !loaded {
-		return rp, nil
+}
+
+func recordGatewayUpstreamHealth(router *cluster.Router, nodeID, statusCode int, statusText string) {
+	if router == nil || nodeID < 0 {
+		return
 	}
-	if out, valid := actual.(*httputil.ReverseProxy); valid {
-		return out, nil
+	if statusCode >= http.StatusInternalServerError {
+		router.RecordNodeFailure(nodeID, "gateway upstream "+statusText)
+		return
 	}
-	return rp, nil
+	router.RecordNodeSuccess(nodeID, 0, false)
 }
 
 // WithClusterProxy routes authenticated HTTP requests to the user's assigned
@@ -112,8 +131,11 @@ func WithClusterProxy(cfg ClusterProxyConfig, next http.Handler) http.Handler {
 			writeGatewayError(w, r, http.StatusServiceUnavailable, http.StatusText(http.StatusServiceUnavailable), "Mailbox move in progress. Please retry shortly.")
 			return
 		}
-		targetURL, directLocal, failStatus := decideClusterTarget(r, lowerPath, cfg)
+		targetURL, targetNodeID, directLocal, failStatus := decideClusterTarget(r, lowerPath, cfg)
 		if failStatus != 0 {
+			if failStatus == http.StatusServiceUnavailable {
+				w.Header().Set("Retry-After", "10")
+			}
 			writeGatewayError(w, r, failStatus, http.StatusText(failStatus), "Mailbox backend node unavailable.")
 			return
 		}
@@ -121,7 +143,7 @@ func WithClusterProxy(cfg ClusterProxyConfig, next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		forwardToPod(w, r, targetURL, inHop, clientAddr, cfg, pool)
+		forwardToPod(w, r, targetNodeID, targetURL, inHop, clientAddr, cfg, pool)
 	})
 }
 
@@ -132,64 +154,62 @@ func resolveOriginAddr(r *http.Request, trustedAddr string) string {
 	return serve.ClientAddr(r)
 }
 
-func decideClusterTarget(r *http.Request, lowerPath string, cfg ClusterProxyConfig) (targetURL string, local bool, status int) {
+func decideClusterTarget(r *http.Request, lowerPath string, cfg ClusterProxyConfig) (targetURL string, targetNodeID int, local bool, status int) {
 	if !cfg.Router.EdgeOnly() && isSymmetricGlobalPath(lowerPath) {
-		return "", true, 0
+		return "", -1, true, 0
 	}
 	if strings.HasPrefix(lowerPath, "/api/v1/public-folders") {
-		if targetURL, handled, local, st := resolvePublicFolderTarget(r, cfg); handled {
-			return targetURL, local, st
+		if targetURL, nid, handled, local, st := resolvePublicFolderTarget(r, cfg); handled {
+			return targetURL, nid, local, st
 		}
 	}
 	if user := extractRequestUser(r, lowerPath, cfg.WebmailSecret); user != "" {
-		if targetURL, handled, local, status := resolveNamedUserTarget(cfg.Router, user); handled {
-			return targetURL, local, status
+		if targetURL, nid, handled, local, status := resolveNamedUserTarget(cfg.Router, user); handled {
+			return targetURL, nid, local, status
 		}
 	}
 	if !cfg.Router.EdgeOnly() {
-		return "", true, 0
+		return "", -1, true, 0
 	}
 	srv, ok := cfg.Router.DefaultServer()
 	if !ok || strings.TrimSpace(srv.InternalHTTPURL) == "" {
-		return "", false, http.StatusServiceUnavailable
+		return "", -1, false, http.StatusServiceUnavailable
 	}
-	return srv.InternalHTTPURL, false, 0
+	return srv.InternalHTTPURL, srv.ID, false, 0
 }
 
-func resolvePublicFolderTarget(r *http.Request, cfg ClusterProxyConfig) (targetURL string, handled, local bool, status int) {
+func resolvePublicFolderTarget(r *http.Request, cfg ClusterProxyConfig) (targetURL string, nodeID int, handled, local bool, status int) {
 	user := extractAuthUser(r, cfg.WebmailSecret)
 	at := strings.LastIndexByte(user, '@')
 	if at <= 0 {
-		return "", false, false, 0
+		return "", -1, false, false, 0
 	}
 	dec, ok := cfg.Router.ResolveDomain(user[at+1:])
 	if !ok {
-		return "", false, false, 0
+		return "", -1, false, false, 0
 	}
-	if dec.Local {
-		return "", true, true, 0
-	}
-	if !dec.HasServer || strings.TrimSpace(dec.Server.InternalHTTPURL) == "" {
-		return "", true, false, http.StatusServiceUnavailable
-	}
-	return dec.Server.InternalHTTPURL, true, false, 0
+	return routeDecisionHTTP(dec)
 }
 
-func resolveNamedUserTarget(router *cluster.Router, user string) (targetURL string, handled, local bool, status int) {
+func resolveNamedUserTarget(router *cluster.Router, user string) (targetURL string, nodeID int, handled, local bool, status int) {
 	dec, ok := router.ResolveUser(user)
 	if !ok {
-		return "", false, false, 0
+		return "", -1, false, false, 0
 	}
-	if dec.Local {
-		return "", true, true, 0
-	}
-	if !dec.HasServer || strings.TrimSpace(dec.Server.InternalHTTPURL) == "" {
-		return "", true, false, http.StatusServiceUnavailable
-	}
-	return dec.Server.InternalHTTPURL, true, false, 0
+	return routeDecisionHTTP(dec)
 }
 
-func forwardToPod(w http.ResponseWriter, r *http.Request, targetURL string, inHop int, clientAddr string, cfg ClusterProxyConfig, pool *proxyPool) {
+func routeDecisionHTTP(dec cluster.RouteDecision) (targetURL string, nodeID int, handled, local bool, status int) {
+	if dec.Local {
+		return "", dec.NodeID, true, true, 0
+	}
+	if dec.NodeUnhealthy || !dec.HasServer || strings.TrimSpace(dec.Server.InternalHTTPURL) == "" {
+		return "", dec.NodeID, true, false, http.StatusServiceUnavailable
+	}
+	return dec.Server.InternalHTTPURL, dec.NodeID, true, false, 0
+}
+
+func forwardToPod(w http.ResponseWriter, r *http.Request, targetNodeID int, targetURL string, inHop int, clientAddr string, cfg ClusterProxyConfig, pool *proxyPool) {
 	if len(cfg.InternalSecret) == 0 {
 		writeGatewayError(w, r, http.StatusServiceUnavailable, "Service unavailable", "Inter-pod cluster secret is not configured.")
 		return
@@ -198,7 +218,7 @@ func forwardToPod(w http.ResponseWriter, r *http.Request, targetURL string, inHo
 		writeGatewayError(w, r, http.StatusLoopDetected, "Loop detected", "Inter-pod proxy hop limit exceeded.")
 		return
 	}
-	rp, err := pool.get(targetURL)
+	rp, err := pool.get(cfg.Router, targetNodeID, targetURL)
 	if err != nil || rp == nil {
 		writeGatewayError(w, r, http.StatusServiceUnavailable, "Service unavailable", "Invalid target cluster node endpoint.")
 		return

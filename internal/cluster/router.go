@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"context"
+	"net/http"
 	"sync"
 	"time"
 
@@ -26,11 +27,13 @@ type RouteResolver interface {
 
 // RouteDecision describes where an account's mailbox lives relative to the local node.
 type RouteDecision struct {
-	Maildir   string
-	NodeID    int
-	Local     bool
-	Server    directory.Server
-	HasServer bool
+	Maildir         string
+	NodeID          int
+	Local           bool
+	Server          directory.Server
+	HasServer       bool
+	NodeUnhealthy   bool
+	FailoverApplied bool
 }
 
 // DomainHomeserverLookup resolves a domain name to its assigned homeserver node ID.
@@ -56,6 +59,15 @@ type Router struct {
 	servers     map[int]directory.Server
 	defaultID   *int
 	lastRefresh time.Time
+
+	nowFn       func() time.Time
+	secret      []byte
+	healthStore HealthStore
+	probeClient *http.Client
+	probeFn     ProbeFunc
+	failoverFn  FailoverFunc
+	haSettings  directory.ClusterHASettings
+	health      map[int]NodeHealthSnapshot
 }
 
 // NewRouter builds a live-refreshed cluster router for the local node identity.
@@ -67,6 +79,9 @@ func NewRouter(localNodeID int, edgeOnly bool, lister ServerLister, resolver Rou
 		resolver:    resolver,
 		logger:      logger,
 		servers:     make(map[int]directory.Server),
+		nowFn:       time.Now,
+		haSettings:  directory.DefaultClusterHASettings(),
+		health:      make(map[int]NodeHealthSnapshot),
 	}
 	if dl, ok := lister.(DomainHomeserverLookup); ok {
 		r.domains = dl
@@ -139,28 +154,55 @@ func (r *Router) Refresh() error {
 	r.mu.Lock()
 	r.servers = next
 	r.defaultID = defID
-	r.lastRefresh = time.Now()
+	r.lastRefresh = r.nowFn()
 	r.mu.Unlock()
 	return nil
 }
 
-// RunMaintenance periodically refreshes the server registry until ctx is cancelled.
+// RunMaintenance periodically refreshes the server registry, HA config, and probes
+// remote pods until ctx is cancelled.
 func (r *Router) RunMaintenance(ctx context.Context) {
 	if r == nil || r.lister == nil {
 		return
 	}
-	t := time.NewTicker(refreshInterval)
+	t := time.NewTicker(time.Second)
 	defer t.Stop()
+	lastSrvSync := r.nowFn()
+	lastProbe := time.Time{}
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
-			if err := r.Refresh(); err != nil && r.logger != nil {
-				r.logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.System, Name: "cluster.servers.refresh_fail", Err: err.Error()})
-			}
+		case now := <-t.C:
+			r.maintenanceTick(ctx, now, &lastSrvSync, &lastProbe)
 		}
 	}
+}
+
+func (r *Router) maintenanceTick(ctx context.Context, now time.Time, lastSrvSync, lastProbe *time.Time) {
+	if now.Sub(*lastSrvSync) >= refreshInterval {
+		*lastSrvSync = now
+		if err := r.Refresh(); err != nil && r.logger != nil {
+			r.logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.System, Name: "cluster.servers.refresh_fail", Err: err.Error()})
+		}
+		if err := r.RefreshHASettings(); err != nil && r.logger != nil {
+			r.logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.System, Name: "cluster.ha.refresh_fail", Err: err.Error()})
+		}
+	}
+	if r.hasProbeConfigured() {
+		interval := time.Duration(max(2, r.HASettings().ProbeIntervalSeconds)) * time.Second
+		if lastProbe.IsZero() || now.Sub(*lastProbe) >= interval {
+			*lastProbe = now
+			r.ProbeAll(ctx)
+		}
+	}
+}
+
+func (r *Router) hasProbeConfigured() bool {
+	r.mu.RLock()
+	ok := r.healthStore != nil || r.probeFn != nil
+	r.mu.RUnlock()
+	return ok
 }
 
 // Server returns an enabled backend server record for nodeID, performing a single
@@ -192,32 +234,37 @@ func (r *Router) cachedServer(nodeID int) (directory.Server, bool) {
 
 func (r *Router) shouldCooldownRefresh() bool {
 	r.mu.RLock()
-	due := time.Since(r.lastRefresh) >= cacheMissMinCooldown
+	due := r.nowFn().Sub(r.lastRefresh) >= cacheMissMinCooldown
 	r.mu.RUnlock()
 	return due && r.lister != nil
 }
 
-// DefaultServer returns the active default backend server for edge fallback routing.
+// DefaultServer returns the active default backend server (or a healthy enabled
+// fallback when the primary default server's circuit breaker is open).
 func (r *Router) DefaultServer() (directory.Server, bool) {
 	if r == nil {
 		return directory.Server{}, false
 	}
-	r.mu.RLock()
-	defID := r.defaultID
-	var srv directory.Server
-	var ok bool
-	if defID != nil {
-		srv, ok = r.servers[*defID]
-	}
-	r.mu.RUnlock()
-	if ok && srv.Enabled {
-		return srv, true
-	}
-	if r.shouldCooldownRefresh() {
+	srv, ok := r.cachedDefault()
+	if !ok && r.shouldCooldownRefresh() {
 		if err := r.Refresh(); err != nil && r.logger != nil {
 			r.logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.System, Name: "cluster.servers.refresh_fail", Err: err.Error()})
 		}
-		return r.cachedDefault()
+		srv, ok = r.cachedDefault()
+	}
+	if ok && r.IsNodeRoutable(srv.ID) {
+		return srv, true
+	}
+	return r.firstRoutableServer()
+}
+
+func (r *Router) firstRoutableServer() (directory.Server, bool) {
+	servers := r.EnabledServers()
+	for idx := range servers {
+		s := servers[idx]
+		if r.IsNodeRoutable(s.ID) {
+			return s, true
+		}
 	}
 	return directory.Server{}, false
 }
@@ -232,7 +279,8 @@ func (r *Router) cachedDefault() (directory.Server, bool) {
 	return srv, ok && srv.Enabled
 }
 
-// ResolveUser resolves email to its mailbox path, node_id, locality, and target Server.
+// ResolveUser resolves email to its mailbox path, node_id, locality, and target Server,
+// applying circuit-breaker checks and hybrid DAG auto-failover if enabled.
 func (r *Router) ResolveUser(email string) (RouteDecision, bool) {
 	if r == nil || r.resolver == nil {
 		return RouteDecision{}, false
@@ -244,14 +292,7 @@ func (r *Router) ResolveUser(email string) (RouteDecision, bool) {
 	if r.IsLocal(nodeID) {
 		return RouteDecision{Maildir: maildir, NodeID: nodeID, Local: true}, true
 	}
-	srv, hasSrv := r.Server(nodeID)
-	return RouteDecision{
-		Maildir:   maildir,
-		NodeID:    nodeID,
-		Local:     false,
-		Server:    srv,
-		HasServer: hasSrv,
-	}, true
+	return r.resolveRemoteOrFailover(directory.DAGStorePrimary, email, maildir, nodeID), true
 }
 
 // ResolveDomain resolves a domain name to its assigned homeserver node, locality, and target Server.
@@ -266,13 +307,48 @@ func (r *Router) ResolveDomain(domain string) (RouteDecision, bool) {
 	if r.IsLocal(nodeID) {
 		return RouteDecision{NodeID: nodeID, Local: true}, true
 	}
+	return r.resolveRemoteOrFailover(directory.DAGStorePublic, domain, "", nodeID), true
+}
+
+func (r *Router) resolveRemoteOrFailover(kind, ref, maildir string, nodeID int) RouteDecision {
+	if !r.IsNodeRoutable(nodeID) {
+		if promotedNode, ok := r.tryHybridFailover(kind, ref, maildir, nodeID); ok {
+			if r.IsLocal(promotedNode) {
+				return RouteDecision{Maildir: maildir, NodeID: promotedNode, Local: true, FailoverApplied: true}
+			}
+			srv, hasSrv := r.Server(promotedNode)
+			return RouteDecision{
+				Maildir: maildir, NodeID: promotedNode, Local: false,
+				Server: srv, HasServer: hasSrv, FailoverApplied: true,
+			}
+		}
+		return RouteDecision{Maildir: maildir, NodeID: nodeID, Local: false, NodeUnhealthy: true}
+	}
 	srv, hasSrv := r.Server(nodeID)
 	return RouteDecision{
+		Maildir:   maildir,
 		NodeID:    nodeID,
 		Local:     false,
 		Server:    srv,
 		HasServer: hasSrv,
-	}, true
+	}
+}
+
+func (r *Router) tryHybridFailover(kind, ref, maildir string, deadNodeID int) (int, bool) {
+	r.mu.RLock()
+	fn := r.failoverFn
+	autoEnabled := r.haSettings.AutoFailoverEnabled
+	r.mu.RUnlock()
+	if !autoEnabled || fn == nil {
+		return 0, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	newNode, ok := fn(ctx, kind, ref, maildir, deadNodeID)
+	if !ok || newNode == deadNodeID || !r.IsNodeRoutable(newNode) {
+		return 0, false
+	}
+	return newNode, true
 }
 
 // EnabledServers returns a snapshot of enabled cluster server entries sorted by node ID.
@@ -282,7 +358,8 @@ func (r *Router) EnabledServers() []directory.Server {
 	}
 	r.mu.RLock()
 	out := make([]directory.Server, 0, len(r.servers))
-	for _, s := range r.servers {
+	for id := range r.servers {
+		s := r.servers[id]
 		if s.Enabled {
 			out = append(out, s)
 		}

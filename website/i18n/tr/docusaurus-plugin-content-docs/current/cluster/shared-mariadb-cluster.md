@@ -11,7 +11,7 @@ keywords: [MariaDB 11.8 Galera, Keepalived VIP, HAProxy MariaDB, MaxScale, çokl
 
 Çoklu pod mimarisindeki tüm backend pod'ları ve durumsuz edge düğümleri; ortak dizin verilerini, sunucu kayıt tablosunu, ACME TLS sertifikalarını, merkezi sistem kayıtlarını ve giden relay kuyruğunu (`SELECT ... FOR UPDATE SKIP LOCKED`) **MariaDB 11.8** üzerinde tutar. Bu rehber, **HAProxy + Keepalived** veya **MariaDB MaxScale + Keepalived** kullanarak tek bir sanal IP (`10.0.0.5:3306`) arkasında hataya dayanıklı 3 düğümlü bir **MariaDB 11.8 Galera Cluster** kurulumunu adım adım açıklar.
 
-hermEX pod'larının bu veritabanına nasıl bağlanacağını görmek için **[Çoklu Sunucu Kurulumu](../multi-node-install.md)** veya **[Tek Sunucudan Çokluya Geçiş](../single-to-multi-node-migration.md)** rehberini inceleyin.
+hermEX pod'larının bu veritabanına nasıl bağlanacağını görmek için **[Çoklu Sunucu Kurulumu](../multi-node-install.md)** veya **[Tek Sunucudan Çokluya Geçiş](../single-to-multi-node-migration.md)** rehberini inceleyin. Aktif pod circuit-breaker yönlendirmesi, ağırlıklı pod dengeleme, kalıcı Undo Send ve uygulama seviyesi DAG replikasyonu için **[DAG Replikasyonu ve HA Yönlendirme](./dag-replication-and-ha-routing.md)** rehberine bakın.
 
 ---
 

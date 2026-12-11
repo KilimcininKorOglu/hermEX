@@ -22,25 +22,43 @@ async function cancelPendingSend(id: string, { t, navigate }: UndoSendToastOptio
   }
 }
 
+async function forceSendPending(id: string, t: TranslateFn): Promise<void> {
+  try {
+    await api.sendNowUndo(id)
+    window.dispatchEvent(new Event("hermex:mail-changed"))
+    toast.success(t("compose.emailSent"))
+  } catch (err) {
+    const status = (err as { status?: number } | null)?.status
+    toast.error(status === 404 ? t("compose.undoExpired") : t("compose.sendFailed"))
+  }
+}
+
 // showUndoSendToast renders an actionable countdown toast when a send entered
-// the server's Undo Send delay window, canceling into Drafts and reopening the
-// composer when the user clicks Undo.
+// the server's Undo Send delay window, offering both Cancel into Drafts and
+// immediate Send Now delivery.
 export function showUndoSendToast(res: SendMailResponse, opts: UndoSendToastOptions): boolean {
   if (!res.undoPending || !res.undoId) return false
   const id = res.undoId
   const sec = res.undoSeconds && res.undoSeconds > 0 ? res.undoSeconds : 5
-  let canceled = false
+  let handled = false
   toast.success(opts.t("compose.sendingWithUndo", { seconds: String(sec) }), {
     duration: sec * 1000,
     action: {
       label: opts.t("compose.undo"),
       onClick: () => {
-        canceled = true
+        handled = true
         void cancelPendingSend(id, opts)
       },
     },
+    cancel: {
+      label: opts.t("compose.sendNow"),
+      onClick: () => {
+        handled = true
+        void forceSendPending(id, opts.t)
+      },
+    },
     onAutoClose: () => {
-      if (!canceled) window.dispatchEvent(new Event("hermex:mail-changed"))
+      if (!handled) window.dispatchEvent(new Event("hermex:mail-changed"))
     },
   })
   return true

@@ -361,6 +361,7 @@
     "emailSent": "Email sent successfully",
     "sendingWithUndo": "Sending in {{seconds}} seconds...",
     "undo": "Undo",
+    "sendNow": "Send now",
     "sendUndone": "Send canceled. Message moved to Drafts.",
     "undoExpired": "Too late to undo, message already sent.",
     "undoFailed": "Could not cancel send.",

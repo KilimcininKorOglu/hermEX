@@ -361,6 +361,7 @@
     "emailSent": "E-posta başarıyla gönderildi",
     "sendingWithUndo": "E-posta {{seconds}} saniye içinde gönderilecek...",
     "undo": "Geri Al",
+    "sendNow": "Hemen Gönder",
     "sendUndone": "Gönderim iptal edildi. İleti Taslaklar'a taşındı.",
     "undoExpired": "Geri alma süresi doldu, e-posta gönderildi.",
     "undoFailed": "Gönderim iptal edilemedi.",

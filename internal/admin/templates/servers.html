@@ -55,4 +55,137 @@
 </tbody>
 </table>
 </section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "server" "Title" "servers.haTitle" "Desc" "servers.haDesc")}}
+<div class="actions">
+<form hx-post="/admin/ui/cluster/probe" hx-target="#servers-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<button type="submit">{{t "servers.haProbeNow"}}</button></form>
+<span class="badge">{{t "servers.undoPendingLabel"}}: {{.PendingUndoSends}}</span>
+</div>
+<table class="grid">
+<thead><tr><th>{{t "servers.id"}}</th><th>{{t "servers.name"}}</th><th>{{t "servers.haState"}}</th><th>{{t "servers.haLatency"}}</th><th>{{t "servers.haFailures"}}</th><th>{{t "servers.haLastError"}}</th><th></th></tr></thead>
+<tbody>
+{{range .NodeHealth}}<tr>
+<td><code>{{.NodeID}}</code></td>
+<td>{{.Name}}</td>
+<td><span class="status {{if eq .State "healthy"}}status-ok{{else}}status-off{{end}}">{{.State}}</span></td>
+<td>{{.LastLatencyMS}} ms</td>
+<td>{{.ConsecutiveFailures}}</td>
+<td><code>{{.LastError}}</code></td>
+<td class="actions">
+{{if ne .State "healthy"}}<form hx-post="/admin/ui/cluster/nodes/{{.NodeID}}/reset-circuit" hx-target="#servers-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit">{{t "servers.haResetCircuit"}}</button></form>{{end}}
+</td>
+</tr>
+{{else}}<tr><td colspan="7" class="empty">{{t "servers.none"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+<form class="form-grid" hx-post="/admin/ui/cluster/ha-settings" hx-target="#servers-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "servers.haProbeInterval"}} <input type="number" name="probe_interval_seconds" min="2" max="300" value="{{.HASettings.ProbeIntervalSeconds}}"></label>
+<label>{{t "servers.haProbeTimeout"}} <input type="number" name="probe_timeout_ms" min="200" max="30000" value="{{.HASettings.ProbeTimeoutMS}}"></label>
+<label>{{t "servers.haFailThreshold"}} <input type="number" name="failure_threshold" min="1" max="20" value="{{.HASettings.FailureThreshold}}"></label>
+<label>{{t "servers.haRecoveryCooldown"}} <input type="number" name="recovery_cooldown_seconds" min="5" max="3600" value="{{.HASettings.RecoveryCooldownSeconds}}"></label>
+<label>{{t "servers.haHalfOpenProbes"}} <input type="number" name="half_open_max_probes" min="1" max="10" value="{{.HASettings.HalfOpenMaxProbes}}"></label>
+<label>{{t "servers.haMaxFailoverLag"}} <input type="number" name="max_failover_lag_seconds" min="0" max="86400" value="{{.HASettings.MaxFailoverLagSeconds}}"></label>
+<label>{{t "servers.rebalanceThreshold"}} <input type="number" name="rebalance_threshold_pct" min="5" max="100" value="{{.HASettings.RebalanceThresholdPct}}"></label>
+<label>{{t "servers.rebalanceCooldown"}} <input type="number" name="rebalance_cooldown_seconds" min="60" max="604800" value="{{.HASettings.RebalanceCooldownSeconds}}"></label>
+<label>{{t "servers.rebalanceMaxMoves"}} <input type="number" name="rebalance_max_concurrent" min="1" max="10" value="{{.HASettings.RebalanceMaxConcurrent}}"></label>
+<label class="check"><input type="checkbox" name="auto_failover_enabled" value="1"{{if .HASettings.AutoFailoverEnabled}} checked{{end}}> {{t "servers.haAutoFailover"}}</label>
+<label class="check"><input type="checkbox" name="auto_rebalance_enabled" value="1"{{if .HASettings.AutoRebalanceEnabled}} checked{{end}}> {{t "servers.haAutoRebalance"}}</label>
+<button type="submit">{{t "servers.haSave"}}</button>
+</form>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "server" "Title" "servers.rebalanceTitle" "Desc" "servers.rebalanceDesc")}}
+<div class="actions">
+<span class="badge">{{t "servers.rebalanceSkew"}}: {{.RebalancePlan.ImbalancePct}}%</span>
+<form hx-post="/admin/ui/cluster/rebalance/execute" hx-target="#servers-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<button type="submit">{{t "servers.rebalanceExecute"}}</button></form>
+</div>
+{{if .RebalancePlan.Reason}}<p class="page-desc">{{.RebalancePlan.Reason}}</p>{{end}}
+<table class="grid">
+<thead><tr><th>{{t "servers.id"}}</th><th>{{t "servers.name"}}</th><th>{{t "servers.weight"}}</th><th>{{t "servers.rebalanceCurrent"}}</th><th>{{t "servers.rebalanceTarget"}}</th><th>{{t "servers.rebalanceDelta"}}</th></tr></thead>
+<tbody>
+{{range .RebalancePlan.NodeStats}}<tr>
+<td><code>{{.NodeID}}</code></td><td>{{.Name}}</td><td>{{.Weight}}</td><td>{{.CurrentCount}}</td><td>{{.TargetCount}}</td><td>{{.Delta}}</td>
+</tr>
+{{else}}<tr><td colspan="6" class="empty">{{t "servers.rebalanceEmpty"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "server" "Title" "servers.dagTitle" "Desc" "servers.dagDesc")}}
+<form class="form-grid" hx-post="/admin/ui/dag/policies" hx-target="#servers-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "servers.name"}} <input type="text" name="name" maxlength="128" required placeholder="default-dag"></label>
+<label>{{t "servers.dagScope"}}
+<select name="scope_type">
+<option value="global">global</option>
+<option value="domain">domain</option>
+</select></label>
+<label>{{t "servers.dagDomain"}}
+<select name="domain_id">
+<option value="0">global</option>
+{{range .Domains}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+</select></label>
+<label>{{t "servers.dagTargetNodes"}} <input type="text" name="target_nodes" placeholder="0,1"></label>
+<label>{{t "servers.dagCopyCount"}} <input type="number" name="copy_count" min="2" max="16" value="2"></label>
+<label>{{t "servers.dagInterval"}} <input type="number" name="sync_interval_seconds" min="5" max="86400" value="30"></label>
+<label class="check"><input type="checkbox" name="include_primary" value="1" checked> {{t "servers.dagPrimary"}}</label>
+<label class="check"><input type="checkbox" name="include_archive" value="1" checked> {{t "servers.dagArchive"}}</label>
+<label class="check"><input type="checkbox" name="include_public_folders" value="1" checked> {{t "servers.dagPublic"}}</label>
+<label class="check"><input type="checkbox" name="enabled" value="1" checked> {{t "servers.enabled"}}</label>
+<button type="submit">{{t "servers.dagSavePolicy"}}</button>
+</form>
+
+<table class="grid">
+<thead><tr><th>{{t "servers.name"}}</th><th>{{t "servers.dagScope"}}</th><th>{{t "servers.dagCopyCount"}}</th><th>{{t "servers.dagTargetNodes"}}</th><th>{{t "servers.dagInterval"}}</th><th>{{t "servers.status"}}</th><th></th></tr></thead>
+<tbody>
+{{range .DAGPolicies}}<tr>
+<td>{{.Name}}</td><td>{{.ScopeLabel}}</td><td>{{.CopyCount}}</td><td><code>{{.TargetNodesCSV}}</code></td><td>{{.SyncIntervalSeconds}}s</td>
+<td>{{if .Enabled}}<span class="status status-ok">{{t "domains.active"}}</span>{{else}}<span class="status status-off">{{t "domains.suspended"}}</span>{{end}}</td>
+<td class="actions">
+<form hx-post="/admin/ui/dag/policies/{{.ID}}/delete" hx-target="#servers-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="danger">{{t "servers.delete"}}</button></form>
+</td>
+</tr>
+{{else}}<tr><td colspan="7" class="empty">{{t "servers.dagPoliciesNone"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+
+<table class="grid">
+<thead><tr><th>{{t "servers.dagStoreKey"}}</th><th>{{t "servers.id"}}</th><th>{{t "servers.dagRole"}}</th><th>{{t "servers.status"}}</th><th>CN / Gen</th><th>{{t "servers.dagLag"}}</th><th></th></tr></thead>
+<tbody>
+{{range .DAGCopies}}<tr>
+<td><code>{{.StoreKey}}</code></td><td><code>{{.NodeID}}</code></td><td>{{.Role}}</td><td>{{.CopyStatus}}</td><td>{{.LastSyncedCN}}/{{.ActiveCN}} (g{{.Generation}})</td><td>{{.LagSeconds}}s</td>
+<td class="actions">
+{{if eq .Role "passive"}}
+<form hx-post="/admin/ui/dag/copies/sync" hx-target="#servers-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'><input type="hidden" name="store_key" value="{{.StoreKey}}"><input type="hidden" name="node_id" value="{{.NodeID}}"><button type="submit">{{t "servers.dagSync"}}</button></form>
+<form hx-post="/admin/ui/dag/copies/switchover" hx-target="#servers-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'><input type="hidden" name="store_key" value="{{.StoreKey}}"><input type="hidden" name="node_id" value="{{.NodeID}}"><button type="submit">{{t "servers.dagSwitchover"}}</button></form>
+<form hx-post="/admin/ui/dag/copies/failover" hx-target="#servers-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'><input type="hidden" name="store_key" value="{{.StoreKey}}"><input type="hidden" name="node_id" value="{{.NodeID}}"><button type="submit" class="danger">{{t "servers.dagFailover"}}</button></form>
+<form hx-post="/admin/ui/dag/copies/reseed" hx-target="#servers-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'><input type="hidden" name="store_key" value="{{.StoreKey}}"><input type="hidden" name="node_id" value="{{.NodeID}}"><button type="submit">{{t "servers.dagReseed"}}</button></form>
+{{end}}
+</td>
+</tr>
+{{else}}<tr><td colspan="7" class="empty">{{t "servers.dagCopiesNone"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+
+<table class="grid">
+<thead><tr><th>{{t "servers.dagStoreKey"}}</th><th>{{t "servers.dagAction"}}</th><th>Pod</th><th>Gen</th><th>{{t "servers.dagReason"}}</th></tr></thead>
+<tbody>
+{{range .DAGEvents}}<tr>
+<td><code>{{.StoreKey}}</code></td><td>{{.Action}}</td><td>{{.FromNode}} -> {{.ToNode}}</td><td>{{.OldGeneration}} -> {{.NewGeneration}}</td><td>{{.Reason}}</td>
+</tr>
+{{else}}<tr><td colspan="5" class="empty">{{t "servers.dagEventsNone"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
 </div>{{end}}

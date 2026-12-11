@@ -84,6 +84,9 @@ func (c *conn) maybeProxyIMAP(tag, user string) (bool, error) {
 	if dec.Local {
 		return false, nil
 	}
+	if dec.NodeUnhealthy {
+		return true, errors.New("target mailbox node circuit open")
+	}
 	return true, c.proxyToUpstream(tag, user, dec)
 }
 
@@ -97,8 +100,10 @@ func (c *conn) proxyToUpstream(tag, user string, dec cluster.RouteDecision) erro
 	}
 	upConn, okLine, err := openUpstreamIMAP(dec, tok)
 	if err != nil {
+		c.srv.Cluster.RecordNodeFailure(dec.NodeID, err.Error())
 		return err
 	}
+	c.srv.Cluster.RecordNodeSuccess(dec.NodeID, 0, false)
 	c.completeProxiedLogin(tag, user, okLine, dec.NodeID, upConn)
 	return nil
 }

@@ -110,7 +110,7 @@ services:
       - ./docker-data/db:/src/docker-data/db:ro
       - ./docker-data/config.json:/src/docker-data/config.json:ro
     tmpfs:
-      - /tmp:size=2G,mode=1777,exec
+      - /tmp:size=4G,mode=1777,exec
     environment:
       - HERMEX_TEST_MYSQL_DSN=root:hermexstack@tcp(db:3306)/hermex_test?charset=utf8mb4
     depends_on:

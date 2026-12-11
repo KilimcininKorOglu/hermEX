@@ -336,6 +336,15 @@ type fakeDir struct {
 	avSettingsSet          bool
 	phishReports           map[int64]directory.PhishingReport
 	phishPayloads          map[int64][]byte
+	clusterHA              *directory.ClusterHASettings
+	nodeHealth             map[int]directory.ClusterNodeHealth
+	nodeAssignments        []directory.NodeMailboxUser
+	pendingUndoCount       int
+	dagPolicies            []directory.DAGPolicy
+	nextDAGPolicyID        int64
+	dagCopies              []directory.DAGStoreCopy
+	dagEvents              []directory.DAGFailoverEvent
+	nextDAGEventID         int64
 }
 
 func (f *fakeDir) Authenticate(_, password string) (string, bool) {
@@ -3922,4 +3931,268 @@ func (f *fakeDir) findFakeEffectivePool(poolID int64) (directory.EgressIPPool, b
 		}
 	}
 	return directory.EgressIPPool{}, false
+}
+
+func (f *fakeDir) GetClusterHASettings() (directory.ClusterHASettings, error) {
+	if f.clusterHA != nil {
+		return *f.clusterHA, nil
+	}
+	return directory.DefaultClusterHASettings(), nil
+}
+
+func (f *fakeDir) SetClusterHASettings(s directory.ClusterHASettings) error {
+	if err := directory.ValidateClusterHASettings(s); err != nil {
+		return err
+	}
+	s.UpdatedAt = time.Now().Unix()
+	cp := s
+	f.clusterHA = &cp
+	return nil
+}
+
+func (f *fakeDir) RecordLastRebalanceAt(ts int64) error {
+	cur, err := f.GetClusterHASettings()
+	if err != nil {
+		return err
+	}
+	cur.LastRebalanceAt = ts
+	cur.UpdatedAt = time.Now().Unix()
+	f.clusterHA = &cur
+	return nil
+}
+
+func (f *fakeDir) UpsertClusterNodeHealth(h directory.ClusterNodeHealth) error {
+	if f.nodeHealth == nil {
+		f.nodeHealth = make(map[int]directory.ClusterNodeHealth)
+	}
+	h.UpdatedAt = time.Now().Unix()
+	f.nodeHealth[h.NodeID] = h
+	return nil
+}
+
+func (f *fakeDir) ListClusterNodeHealth() ([]directory.ClusterNodeHealth, error) {
+	out := make([]directory.ClusterNodeHealth, 0, len(f.nodeHealth))
+	for id := 0; id <= 255; id++ {
+		if row, ok := f.nodeHealth[id]; ok {
+			out = append(out, row)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) ListNodeMailboxAssignments() ([]directory.NodeMailboxUser, error) {
+	if f.nodeAssignments != nil {
+		return append([]directory.NodeMailboxUser(nil), f.nodeAssignments...), nil
+	}
+	var out []directory.NodeMailboxUser
+	for i := range f.users {
+		u := f.users[i]
+		out = append(out, directory.NodeMailboxUser{
+			Username:   strings.ToLower(u.Username),
+			Homeserver: u.Homeserver,
+			Maildir:    "/data/" + strings.ToLower(u.Username),
+		})
+	}
+	return out, nil
+}
+
+func (f *fakeDir) CountPendingUndoSends() (int, error) {
+	return f.pendingUndoCount, nil
+}
+
+func (f *fakeDir) ListDAGPolicies() ([]directory.DAGPolicy, error) {
+	return append([]directory.DAGPolicy(nil), f.dagPolicies...), nil
+}
+
+func (f *fakeDir) GetDAGPolicy(id int64) (directory.DAGPolicy, bool, error) {
+	for i := range f.dagPolicies {
+		if f.dagPolicies[i].ID == id {
+			return f.dagPolicies[i], true, nil
+		}
+	}
+	return directory.DAGPolicy{}, false, nil
+}
+
+func (f *fakeDir) UpsertDAGPolicy(p directory.DAGPolicy) (int64, error) {
+	p.Name = strings.TrimSpace(p.Name)
+	p.ScopeType = strings.ToLower(strings.TrimSpace(p.ScopeType))
+	if err := directory.ValidateDAGPolicy(p); err != nil {
+		return 0, err
+	}
+	p.UpdatedAt = time.Now().Unix()
+	if p.ID > 0 {
+		for i := range f.dagPolicies {
+			if f.dagPolicies[i].ID == p.ID {
+				f.dagPolicies[i] = p
+				return p.ID, nil
+			}
+		}
+	}
+	f.nextDAGPolicyID++
+	p.ID = f.nextDAGPolicyID
+	f.dagPolicies = append(f.dagPolicies, p)
+	return p.ID, nil
+}
+
+func (f *fakeDir) DeleteDAGPolicy(id int64) (bool, error) {
+	for i := range f.dagPolicies {
+		if f.dagPolicies[i].ID == id {
+			f.dagPolicies = append(f.dagPolicies[:i], f.dagPolicies[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) ListDAGCopies(flt directory.DAGCopyFilter) ([]directory.DAGStoreCopy, error) {
+	var out []directory.DAGStoreCopy
+	for i := range f.dagCopies {
+		c := f.dagCopies[i]
+		if fakeDAGCopyMatches(c, flt) {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
+func fakeDAGCopyMatches(c directory.DAGStoreCopy, flt directory.DAGCopyFilter) bool {
+	return fakeDAGCopyKeyMatch(c, flt) && fakeDAGCopyStateMatch(c, flt)
+}
+
+func fakeDAGCopyKeyMatch(c directory.DAGStoreCopy, flt directory.DAGCopyFilter) bool {
+	if flt.StoreKey != "" && c.StoreKey != flt.StoreKey {
+		return false
+	}
+	if flt.StoreKind != "" && c.StoreKind != flt.StoreKind {
+		return false
+	}
+	return flt.NodeID == nil || c.NodeID == *flt.NodeID
+}
+
+func fakeDAGCopyStateMatch(c directory.DAGStoreCopy, flt directory.DAGCopyFilter) bool {
+	if flt.Role != "" && c.Role != flt.Role {
+		return false
+	}
+	return flt.Status == "" || c.CopyStatus == flt.Status
+}
+
+func (f *fakeDir) GetDAGCopiesForStore(storeKey string) ([]directory.DAGStoreCopy, error) {
+	return f.ListDAGCopies(directory.DAGCopyFilter{StoreKey: storeKey})
+}
+
+func (f *fakeDir) UpsertDAGCopy(c directory.DAGStoreCopy) error {
+	c.UpdatedAt = time.Now().Unix()
+	for i := range f.dagCopies {
+		if f.dagCopies[i].StoreKey == c.StoreKey && f.dagCopies[i].NodeID == c.NodeID {
+			f.dagCopies[i] = c
+			return nil
+		}
+	}
+	f.dagCopies = append(f.dagCopies, c)
+	return nil
+}
+
+func (f *fakeDir) DeleteDAGCopy(storeKey string, nodeID int) (bool, error) {
+	for i := range f.dagCopies {
+		if f.dagCopies[i].StoreKey == storeKey && f.dagCopies[i].NodeID == nodeID {
+			f.dagCopies = append(f.dagCopies[:i], f.dagCopies[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) PromoteDAGCopy(
+	storeKey string,
+	targetNode int,
+	expectedGen uint64,
+	action, reason, actor string,
+) (directory.DAGFailoverEvent, error) {
+	oldAct, tgtIdx, err := f.findFakePromoteTargets(storeKey, targetNode, expectedGen)
+	if err != nil {
+		return directory.DAGFailoverEvent{}, err
+	}
+	newGen := oldAct.Generation + 1
+	for i := range f.dagCopies {
+		if f.dagCopies[i].StoreKey != storeKey {
+			continue
+		}
+		if f.dagCopies[i].NodeID == oldAct.NodeID {
+			f.dagCopies[i].Role = directory.DAGRolePassive
+			f.dagCopies[i].Generation = newGen
+		}
+	}
+	f.dagCopies[tgtIdx].Role = directory.DAGRoleActive
+	f.dagCopies[tgtIdx].CopyStatus = directory.DAGCopyHealthy
+	f.dagCopies[tgtIdx].Generation = newGen
+	ev := f.appendFakeDAGEvent(oldAct, f.dagCopies[tgtIdx], action, reason, actor, newGen)
+	return ev, nil
+}
+
+func (f *fakeDir) findFakePromoteTargets(storeKey string, targetNode int, expectedGen uint64) (directory.DAGStoreCopy, int, error) {
+	var oldAct directory.DAGStoreCopy
+	hasAct := false
+	tgtIdx := -1
+	for i := range f.dagCopies {
+		c := f.dagCopies[i]
+		if c.StoreKey != storeKey {
+			continue
+		}
+		if c.Role == directory.DAGRoleActive {
+			oldAct = c
+			hasAct = true
+		}
+		if c.NodeID == targetNode {
+			tgtIdx = i
+		}
+	}
+	if !hasAct || tgtIdx < 0 {
+		return directory.DAGStoreCopy{}, -1, errors.New("directory: dag copy not found")
+	}
+	if oldAct.Generation != expectedGen {
+		return directory.DAGStoreCopy{}, -1, directory.ErrDAGGenerationConflict
+	}
+	return oldAct, tgtIdx, nil
+}
+
+func (f *fakeDir) appendFakeDAGEvent(
+	oldAct, target directory.DAGStoreCopy,
+	action, reason, actor string,
+	newGen uint64,
+) directory.DAGFailoverEvent {
+	f.nextDAGEventID++
+	ev := directory.DAGFailoverEvent{
+		ID:            f.nextDAGEventID,
+		StoreKey:      oldAct.StoreKey,
+		StoreKind:     oldAct.StoreKind,
+		OwnerRef:      oldAct.OwnerRef,
+		Action:        action,
+		FromNode:      oldAct.NodeID,
+		ToNode:        target.NodeID,
+		OldGeneration: oldAct.Generation,
+		NewGeneration: newGen,
+		LagSeconds:    target.LagSeconds,
+		Reason:        reason,
+		Actor:         actor,
+		CreatedAt:     time.Now().Unix(),
+	}
+	f.dagEvents = append([]directory.DAGFailoverEvent{ev}, f.dagEvents...)
+	return ev
+}
+
+func (f *fakeDir) ListDAGFailoverEvents(storeKey string, limit int) ([]directory.DAGFailoverEvent, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	var out []directory.DAGFailoverEvent
+	for i := range f.dagEvents {
+		if storeKey != "" && f.dagEvents[i].StoreKey != storeKey {
+			continue
+		}
+		out = append(out, f.dagEvents[i])
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
 }

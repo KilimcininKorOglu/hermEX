@@ -48,6 +48,7 @@ import (
 	"hermex/internal/podbridge"
 	"hermex/internal/proxyproto"
 	"hermex/internal/relay"
+	"hermex/internal/replication"
 	"hermex/internal/sendas"
 	"hermex/internal/serve"
 	"hermex/internal/smtp"
@@ -225,8 +226,10 @@ func (d *mtaDaemon) wireDelivery() {
 	meeting.InstallDeliveryHooks(d.logger)
 	d.router = cluster.NewRouter(d.cfg.NodeIDValue(), d.cfg.ClusterEdgeOnly, d.dir, d.dir, d.logger)
 	d.router.SetDomainLookup(d.dir)
+	d.router.SetHealthProber(d.cfg.InternalPodSecretBytes(), d.dir)
 	mta.EnableClusterDelivery(d.router, d.cfg.InternalPodSecretBytes(), d.logger)
 	bridge := podbridge.NewClient(d.router, d.cfg.InternalPodSecretBytes(), d.logger)
+	d.router.SetFailoverHandler(replication.NewEngine(d.dir, d.router, bridge, d.cfg, d.cfg.NodeIDValue(), d.logger).TryAutoFailover)
 	d.dir.SetClusterHooks(bridge)
 	sendas.EnableClusterBridge(bridge)
 	mta.EnablePodBridge(bridge)

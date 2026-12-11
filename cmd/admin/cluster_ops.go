@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -25,10 +26,12 @@ import (
 	"hermex/internal/lifecycle"
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
+	"hermex/internal/migrateops"
 	"hermex/internal/mta"
 	"hermex/internal/objectstore"
 	"hermex/internal/podbridge"
 	"hermex/internal/publicfolder"
+	"hermex/internal/replication"
 	"hermex/internal/sendas"
 	"hermex/internal/serve"
 	"hermex/internal/tlscert"
@@ -116,7 +119,10 @@ func initClusterContext(c *cmdContext, logger *logging.Logger) {
 	}
 	c.router = cluster.NewRouter(c.cfg.NodeIDValue(), c.cfg.ClusterEdgeOnly, c.dir, c.dir, logger)
 	c.router.SetDomainLookup(c.dir)
+	c.router.SetHealthProber(c.cfg.InternalPodSecretBytes(), c.dir)
 	c.bridge = podbridge.NewClient(c.router, c.cfg.InternalPodSecretBytes(), logger)
+	c.repl = replication.NewEngine(c.dir, c.router, c.bridge, c.cfg, c.cfg.NodeIDValue(), logger)
+	c.router.SetFailoverHandler(c.repl.TryAutoFailover)
 	c.dir.SetClusterHooks(c.bridge)
 	sendas.EnableClusterBridge(c.bridge)
 	mta.EnablePodBridge(c.bridge)
@@ -124,6 +130,8 @@ func initClusterContext(c *cmdContext, logger *logging.Logger) {
 
 func buildPodHandler(dir *directory.SQLDirectory, cfg *config.Config, router *cluster.Router, logger *logging.Logger) http.Handler {
 	pub := publicfolder.New(cfg)
+	bridge := podbridge.NewClient(router, cfg.InternalPodSecretBytes(), logger)
+	repl := replication.NewEngine(dir, router, bridge, cfg, cfg.NodeIDValue(), logger)
 	return podbridge.NewHandler(podbridge.HandlerConfig{
 		Accounts:          dir,
 		Dir:               dir,
@@ -138,9 +146,145 @@ func buildPodHandler(dir *directory.SQLDirectory, cfg *config.Config, router *cl
 		ModerationDeliver: adminPodModerationDeliver(dir),
 		HealthProbe:       adminPodHealthProbe(dir, cfg),
 		MetricsScrape:     adminPodMetricsScrape(dir, cfg),
+		DAGSyncHook:       repl.SyncLocalStoreHook,
 		ExtraRoots:        cfg.DataPartitions,
 		DataDir:           cfg.DataDir,
 	})
+}
+
+func runAutoRebalanceLoop(
+	ctx context.Context,
+	dir *directory.SQLDirectory,
+	router *cluster.Router,
+	logger *logging.Logger,
+	wakeFn func(),
+) {
+	if dir == nil || router == nil {
+		return
+	}
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			runAutoRebalanceTick(ctx, dir, router, logger, wakeFn)
+		}
+	}
+}
+
+func runAutoRebalanceTick(
+	ctx context.Context,
+	dir *directory.SQLDirectory,
+	router *cluster.Router,
+	logger *logging.Logger,
+	wakeFn func(),
+) {
+	cfg, err := dir.GetClusterHASettings()
+	if err != nil || !cfg.AutoRebalanceEnabled {
+		return
+	}
+	now := time.Now().Unix()
+	if cfg.LastRebalanceAt > 0 && now-cfg.LastRebalanceAt < int64(cfg.RebalanceCooldownSeconds) {
+		return
+	}
+	unlock, locked, lErr := dir.TryLock(ctx, directory.LockClusterRebalance)
+	if lErr != nil || !locked {
+		return
+	}
+	defer unlock()
+	queued := queueDueRebalanceJobs(dir, router, cfg, logger)
+	if queued > 0 && wakeFn != nil {
+		wakeFn()
+	}
+}
+
+func queueDueRebalanceJobs(
+	dir *directory.SQLDirectory,
+	router *cluster.Router,
+	cfg directory.ClusterHASettings,
+	logger *logging.Logger,
+) int {
+	servers, err := dir.ListServers()
+	if err != nil {
+		return 0
+	}
+	assigns, err := dir.ListNodeMailboxAssignments()
+	if err != nil {
+		return 0
+	}
+	healthMap := routerHealthSnapshotMap(router)
+	plan := cluster.ComputeRebalancePlan(servers, assigns, healthMap, cfg.RebalanceThresholdPct)
+	if !plan.NeedsRebalance || len(plan.Moves) == 0 {
+		return 0
+	}
+	limit := cfg.RebalanceMaxConcurrent
+	if limit <= 0 {
+		limit = 2
+	}
+	queued := queueAutoMovesFromPlan(dir, plan.Moves, limit, logger)
+	if queued > 0 {
+		if rErr := dir.RecordLastRebalanceAt(time.Now().Unix()); rErr != nil && logger != nil {
+			logger.Warn(logging.Admin, "cluster.rebalance.stamp", logging.Fields{"err": rErr.Error()})
+		}
+	}
+	return queued
+}
+
+func routerHealthSnapshotMap(router *cluster.Router) map[int]cluster.NodeHealthSnapshot {
+	snaps := router.NodeHealthSnapshots()
+	out := make(map[int]cluster.NodeHealthSnapshot, len(snaps))
+	for i := range snaps {
+		out[snaps[i].NodeID] = snaps[i]
+	}
+	return out
+}
+
+func queueAutoMovesFromPlan(
+	dir *directory.SQLDirectory,
+	moves []cluster.RebalanceMove,
+	limit int,
+	logger *logging.Logger,
+) int {
+	queued := 0
+	for i := range moves {
+		if queued >= limit {
+			break
+		}
+		mv := moves[i]
+		active, aErr := dir.HasActivePodMove(mv.Email)
+		if aErr != nil || active {
+			continue
+		}
+		u, found, uErr := dir.GetUser(mv.Email)
+		if uErr != nil || !found {
+			continue
+		}
+		opts, mErr := json.Marshal(migrateops.PodMoveOptions{
+			SourceNode: mv.SourceNode,
+			TargetNode: mv.TargetNode,
+			KeepSource: false,
+		})
+		if mErr != nil {
+			continue
+		}
+		if _, cErr := dir.CreateMigrationJob(directory.MigrationJob{
+			Kind:        directory.MigrationKindPodMove,
+			DomainID:    u.DomainID,
+			TargetEmail: u.Username,
+			SourceHost:  fmt.Sprintf("node-%d -> node-%d", mv.SourceNode, mv.TargetNode),
+			OptionsJSON: string(opts),
+			CreatedBy:   "auto-rebalance",
+		}); cErr != nil {
+			if logger != nil {
+				logger.Warn(logging.Admin, "cluster.rebalance.queue", logging.Fields{"user": u.Username, "err": cErr.Error()})
+			}
+			continue
+		}
+		queued++
+	}
+	return queued
 }
 
 func adminPodHealthProbe(dir *directory.SQLDirectory, cfg *config.Config) podbridge.HealthProbeFunc {

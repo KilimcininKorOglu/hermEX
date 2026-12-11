@@ -56,6 +56,12 @@ const (
 	LockMRMSweep = "hermex_mrm_sweep"
 	// LockEDiscoveryCleanup guards expired legal export artifact pruning.
 	LockEDiscoveryCleanup = "hermex_ediscovery_cleanup"
+	// LockClusterRebalance guards automated pod weight rebalancing passes.
+	LockClusterRebalance = "hermex_cluster_rebalance"
+	// LockDAGReplication guards per-pod continuous DAG replication cycles.
+	LockDAGReplication = "hermex_dag_replication"
+	// LockUndoSendPrune guards periodic pruning of finished Undo Send queue rows.
+	LockUndoSendPrune = "hermex_undo_send_prune"
 )
 
 // NodeLockName scopes an advisory lock base name by backend node ID while keeping

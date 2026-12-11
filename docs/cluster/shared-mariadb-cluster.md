@@ -11,7 +11,7 @@ keywords: [MariaDB 11.8 Galera, Keepalived VIP, HAProxy MariaDB, MaxScale, multi
 
 All backend pods and edge proxy nodes in a multi-node hermEX deployment read and write shared directory metadata, server registries, ACME TLS certificates, centralized logs, and the outbound relay spool (`SELECT ... FOR UPDATE SKIP LOCKED`) in **MariaDB 11.8**. This guide configures a fault-tolerant 3-node **MariaDB 11.8 Galera Cluster** behind a virtual IP (`10.0.0.5:3306`) using either **HAProxy + Keepalived** or **MariaDB MaxScale + Keepalived**.
 
-For how hermEX pods connect to this cluster, see **[Multi-Node Cluster Installation](../multi-node-install.md)** or **[Single-to-Multi Migration](../single-to-multi-node-migration.md)**.
+For how hermEX pods connect to this cluster, see **[Multi-Node Cluster Installation](../multi-node-install.md)** or **[Single-to-Multi Migration](../single-to-multi-node-migration.md)**. For active pod circuit breakers, weighted pod rebalancing, durable MariaDB Undo Send, and native mail store DAG replication, see **[Health-Aware Routing & DAG Replication](./dag-replication-and-ha-routing.md)**.
 
 ---
 

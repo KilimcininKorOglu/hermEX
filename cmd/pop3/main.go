@@ -30,6 +30,7 @@ import (
 	"hermex/internal/observability"
 	"hermex/internal/pop3"
 	"hermex/internal/proxyproto"
+	"hermex/internal/replication"
 	"hermex/internal/serve"
 	"hermex/internal/tlscert"
 )
@@ -44,6 +45,9 @@ func main() {
 
 	addr, ln := listenPOP3(cfg)
 	router := cluster.NewRouter(cfg.NodeIDValue(), cfg.ClusterEdgeOnly, dir, dir, logger)
+	router.SetDomainLookup(dir)
+	router.SetHealthProber(cfg.InternalPodSecretBytes(), dir)
+	router.SetFailoverHandler(replication.NewEngine(dir, router, nil, cfg, cfg.NodeIDValue(), logger).TryAutoFailover)
 	srv := &pop3.Server{
 		Auth:           dir,
 		Cluster:        router,

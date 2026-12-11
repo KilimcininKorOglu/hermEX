@@ -72,6 +72,8 @@ type Server struct {
 
 	nodeID        int
 	undoQueue     *undoSendQueue
+	undoStore     UndoSendStore
+	undoWorkerID  string
 	oauthSrv      *oauth2auth.Server
 	oauthVerifier *oauth2auth.Verifier
 	ssoMgr        *sso.Manager
@@ -96,6 +98,11 @@ func (s *Server) SetBridge(b *podbridge.Client) {
 	s.Bridge = b
 }
 
+// SetUndoStore installs the shared MariaDB-backed UndoSendStore for durable multi-pod execution.
+func (s *Server) SetUndoStore(store UndoSendStore) {
+	s.undoStore = store
+}
+
 func (s *Server) remoteUserNode(email string) (int, bool) {
 	if s == nil || s.Bridge == nil {
 		return 0, false
@@ -116,14 +123,20 @@ func (s *Server) remoteDomainNode(domain string) (int, bool) {
 // Secure (set when the front door is HTTPS).
 func NewServer(auth Authenticator, accounts directory.Accounts, spool *relay.Spool, hostname string, secret []byte, distDir string, secure bool) *Server {
 	s := &Server{
-		auth:      auth,
-		accounts:  accounts,
-		spool:     spool,
-		hostname:  hostname,
-		secret:    secret,
-		secure:    secure,
-		limiter:   authlimit.New(0, 0, 0),
-		undoQueue: newUndoSendQueue(),
+		auth:         auth,
+		accounts:     accounts,
+		spool:        spool,
+		hostname:     hostname,
+		secret:       secret,
+		secure:       secure,
+		limiter:      authlimit.New(0, 0, 0),
+		undoQueue:    newUndoSendQueue(),
+		undoWorkerID: newUndoWorkerID(),
+	}
+	if us, ok := accounts.(UndoSendStore); ok {
+		s.undoStore = us
+	} else if us, ok := auth.(UndoSendStore); ok {
+		s.undoStore = us
 	}
 	if distDir != "" {
 		s.dist = spaHandler(distDir)
@@ -176,6 +189,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/mail/send", s.handleMailSend)
 	mux.HandleFunc("POST /api/v1/mail/send-raw", s.handleMailSendRaw)
 	mux.HandleFunc("POST /api/v1/mail/undo-send", s.handleMailUndoSend)
+	mux.HandleFunc("GET /api/v1/mail/undo-send/pending", s.handleListPendingUndoSend)
+	mux.HandleFunc("POST /api/v1/mail/undo-send/send-now", s.handleMailUndoSendNow)
 	mux.HandleFunc("POST /api/v1/mail/dlp-check", s.handleMailDLPCheck)
 	mux.HandleFunc("POST /api/v1/mail/build", s.handleMailBuild)
 	mux.HandleFunc("POST /api/v1/mail/draft", s.handleMailDraft)

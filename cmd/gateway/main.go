@@ -37,6 +37,7 @@ import (
 	"hermex/internal/logging"
 	"hermex/internal/oauth2auth"
 	"hermex/internal/observability"
+	"hermex/internal/replication"
 	"hermex/internal/serve"
 	"hermex/internal/tlscert"
 )
@@ -60,6 +61,8 @@ func main() {
 	podSecret := cfg.InternalPodSecretBytes()
 	router := cluster.NewRouter(cfg.NodeIDValue(), cfg.ClusterEdgeOnly, dir, dir, logger)
 	router.SetDomainLookup(dir)
+	router.SetHealthProber(podSecret, dir)
+	router.SetFailoverHandler(replication.NewEngine(dir, router, nil, cfg, cfg.NodeIDValue(), logger).TryAutoFailover)
 	h := routeHandlerWithCluster(gw, gateway.ClusterProxyConfig{
 		Router:         router,
 		InternalSecret: podSecret,

@@ -35,6 +35,7 @@ import (
 	"hermex/internal/proxyproto"
 	"hermex/internal/publicfolder"
 	"hermex/internal/relay"
+	"hermex/internal/replication"
 	"hermex/internal/serve"
 	"hermex/internal/tlscert"
 )
@@ -58,7 +59,9 @@ func main() {
 	mta.EnableScanning(cfg.ClamdAddr, dir, cfg.QuarantinePath, cfg.Hostname, logger)
 	router := cluster.NewRouter(cfg.NodeIDValue(), cfg.ClusterEdgeOnly, dir, dir, logger)
 	router.SetDomainLookup(dir)
+	router.SetHealthProber(cfg.InternalPodSecretBytes(), dir)
 	bridge := podbridge.NewClient(router, cfg.InternalPodSecretBytes(), logger)
+	router.SetFailoverHandler(replication.NewEngine(dir, router, bridge, cfg, cfg.NodeIDValue(), logger).TryAutoFailover)
 	dir.SetClusterHooks(bridge)
 	pub := publicfolder.New(cfg)
 	pub.SetBridge(podbridge.NewPublicFolderBridge(bridge))

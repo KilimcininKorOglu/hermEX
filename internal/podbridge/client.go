@@ -304,29 +304,62 @@ func (c *Client) postNodeJSON(ctx context.Context, nodeID int, path string, in, 
 	if err != nil {
 		return err
 	}
+	start := time.Now()
 	resp, err := c.doNodeRequest(ctx, c.httpClient, nodeID, path, bytes.NewReader(payload), "application/json")
 	if err != nil {
+		c.recordBridgeFailure(nodeID, path, err)
 		return err
 	}
 	defer c.closeBody(resp.Body, path, nodeID)
 	if resp.StatusCode != http.StatusOK {
-		return readRemoteHTTPError(nodeID, resp.StatusCode, resp.Body)
+		rErr := readRemoteHTTPError(nodeID, resp.StatusCode, resp.Body)
+		if resp.StatusCode >= 500 {
+			c.recordBridgeFailure(nodeID, path, rErr)
+		}
+		return rErr
 	}
+	c.recordBridgeSuccess(nodeID, path, start)
 	if out == nil {
 		return nil
 	}
 	return json.NewDecoder(io.LimitReader(resp.Body, maxRPCRespBytes)).Decode(out)
 }
 
-func (c *Client) doNodeRequest(ctx context.Context, hc *http.Client, nodeID int, path string, body io.Reader, ctype string) (*http.Response, error) {
+func (c *Client) recordBridgeFailure(nodeID int, path string, err error) {
+	if path == PathAdminHealth || c == nil || c.router == nil || errors.Is(err, errCircuitOpen) {
+		return
+	}
+	c.router.RecordNodeFailure(nodeID, err.Error())
+}
+
+func (c *Client) recordBridgeSuccess(nodeID int, path string, start time.Time) {
+	if path == PathAdminHealth || c == nil || c.router == nil {
+		return
+	}
+	c.router.RecordNodeSuccess(nodeID, int(time.Since(start).Milliseconds()), false)
+}
+
+var errCircuitOpen = errors.New("podbridge: circuit breaker open")
+
+func (c *Client) resolveBridgeEndpoint(nodeID int, path string) (string, error) {
 	if c == nil || c.router == nil || len(c.secret) == 0 {
-		return nil, cluster.ErrNoInternalSecret
+		return "", cluster.ErrNoInternalSecret
+	}
+	if path != PathAdminHealth && !c.router.IsNodeRoutable(nodeID) {
+		return "", fmt.Errorf("%w for node %d", errCircuitOpen, nodeID)
 	}
 	srv, ok := c.router.Server(nodeID)
 	if !ok || strings.TrimSpace(srv.InternalHTTPURL) == "" {
-		return nil, fmt.Errorf("podbridge: server %d unavailable", nodeID)
+		return "", fmt.Errorf("podbridge: server %d unavailable", nodeID)
 	}
-	endpoint := strings.TrimRight(srv.InternalHTTPURL, "/") + path
+	return strings.TrimRight(srv.InternalHTTPURL, "/") + path, nil
+}
+
+func (c *Client) doNodeRequest(ctx context.Context, hc *http.Client, nodeID int, path string, body io.Reader, ctype string) (*http.Response, error) {
+	endpoint, err := c.resolveBridgeEndpoint(nodeID, path)
+	if err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, body)
 	if err != nil {
 		return nil, err

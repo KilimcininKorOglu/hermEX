@@ -26,6 +26,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"hermex/internal/backup"
+	"hermex/internal/cluster"
 	"hermex/internal/directory"
 	"hermex/internal/easpolicy"
 	"hermex/internal/ediscovery"
@@ -307,6 +308,16 @@ func newContractEnvBase(t *testing.T, logs LogReader) *contractEnv {
 	hits := map[string]int{}
 	srv.SetOperatorHooks(buildContractHooks(hits))
 	srv.SetBackupExecutor(&contractBackupExec{dir: dir, db: db})
+	router := cluster.NewRouter(0, false, dir, dir, nil)
+	router.SetProbeFunc(func(ctx context.Context, srv directory.Server, secret []byte) cluster.ProbeResult {
+		if ctx.Err() != nil || srv.ID < 0 || len(secret) == 0 {
+			return cluster.ProbeResult{OK: true, LatencyMS: 2}
+		}
+		return cluster.ProbeResult{OK: true, LatencyMS: 2}
+	})
+	router.SetHealthProber([]byte("0123456789abcdef0123456789abcdef"), dir)
+	srv.SetClusterRouter(router)
+	srv.SetReplicationEngine(&fakeReplController{})
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
@@ -538,6 +549,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runObservabilityToolContracts()
 	env.runBackupToolContracts()
 	env.runCalendarToolContracts()
+	env.runClusterHAToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -2495,4 +2507,36 @@ func (c *contractAVExecutor) LoadRaw(id int64) ([]byte, error) {
 
 func (c *contractAVExecutor) Release(id int64, recipients []string, actor, reason string) (directory.QuarantineRecord, []string, error) {
 	return mta.ReleaseAVQuarantine(c.dir, nil, nil, c.dir, func(int64) string { return "" }, id, recipients, actor, reason, time.Now())
+}
+
+func (e *contractEnv) runClusterHAToolContracts() {
+	e.t.Helper()
+	e.callOK("show_cluster_ha_settings", nil)
+	callMustFail(e.t, e.sess, "set_cluster_ha_settings", map[string]any{"probe_interval_seconds": 9999})
+	e.callOK("set_cluster_ha_settings", map[string]any{"probe_interval_seconds": 15, "auto_failover_enabled": true})
+	e.callOK("list_cluster_health", nil)
+	e.callOK("probe_cluster_health", nil)
+	callMustFail(e.t, e.sess, "reset_node_circuit", map[string]any{"node_id": 99})
+	e.callOK("reset_node_circuit", map[string]any{"node_id": 0})
+	e.callOK("plan_cluster_rebalance", nil)
+	e.callOK("execute_cluster_rebalance", map[string]any{"max_moves": 1})
+
+	callMustFail(e.t, e.sess, "set_dag_policy", map[string]any{"name": "", "scope_type": "global", "copy_count": 2, "sync_interval_seconds": 30})
+	polRaw := e.callOK("set_dag_policy", map[string]any{
+		"name":                  "mcp-contract-dag",
+		"scope_type":            "global",
+		"copy_count":            2,
+		"sync_interval_seconds": 30,
+		"target_nodes":          []int{0, 1},
+	})
+	polID := unmarshalJSONID(e.t, polRaw, "set_dag_policy")
+	e.callOK("list_dag_policies", nil)
+	e.callOK("list_dag_copies", map[string]any{"store_kind": "primary"})
+	callMustFail(e.t, e.sess, "sync_dag_copy", map[string]any{"store_key": "bad-key"})
+	e.callOK("sync_dag_copy", map[string]any{"store_key": "user:alice@contract.test", "target_node": 1})
+	e.callOK("switchover_dag_copy", map[string]any{"store_key": "user:alice@contract.test", "target_node": 1})
+	e.callOK("failover_dag_copy", map[string]any{"store_key": "user:alice@contract.test", "target_node": 1, "force": true})
+	e.callOK("reseed_dag_copy", map[string]any{"store_key": "user:alice@contract.test", "target_node": 1})
+	e.callOK("list_dag_events", map[string]any{"limit": 10})
+	e.callOK("delete_dag_policy", map[string]any{"id": polID})
 }

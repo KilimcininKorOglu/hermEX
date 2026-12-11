@@ -91,6 +91,10 @@ func (c *conn) maybeProxySieve(user string) bool {
 	if dec.Local {
 		return false
 	}
+	if dec.NodeUnhealthy {
+		c.fail("TRYLATER", "Mailbox server temporarily unavailable")
+		return true
+	}
 	if err := c.proxyToUpstream(user, dec); err != nil {
 		c.event(logging.LevelWarn, "proxy.fail", logging.Fields{"error": err.Error()})
 		c.fail("TRYLATER", "Mailbox server temporarily unavailable")
@@ -108,8 +112,10 @@ func (c *conn) proxyToUpstream(user string, dec cluster.RouteDecision) error {
 	}
 	upConn, err := openUpstreamSieve(dec, tok)
 	if err != nil {
+		c.srv.Cluster.RecordNodeFailure(dec.NodeID, err.Error())
 		return err
 	}
+	c.srv.Cluster.RecordNodeSuccess(dec.NodeID, 0, false)
 	c.recordAuthSuccess(user)
 	c.user = user
 	c.event(logging.LevelInfo, "auth.proxy.forwarded", logging.Fields{"target_node": dec.NodeID})

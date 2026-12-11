@@ -198,6 +198,8 @@ var cleanTableNames = []string{
 	"irm_templates", "irm_settings",
 	"bimi_root_cas",
 	"egress_ip_usage", "egress_pool_assignments", "egress_ips", "egress_ip_pools",
+	"dag_failover_events", "dag_store_copies", "dag_replication_policies",
+	"undo_send_queue", "cluster_node_health", "cluster_ha_settings",
 	"servers",
 }
 

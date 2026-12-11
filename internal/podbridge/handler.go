@@ -49,6 +49,9 @@ type MetricsScrapeFunc func(ctx context.Context) ([]NamedMetricStream, error)
 // ModerationDeliverFunc delivers an approved moderation payload locally.
 type ModerationDeliverFunc func(from, rcptAddr string, raw []byte) error
 
+// DAGSyncHookFunc synchronizes StoreKey from the local active store to targetNode.
+type DAGSyncHookFunc func(ctx context.Context, storeKey string, targetNode int, forceSeed bool) (syncedCN uint64, bytesTransferred uint64, err error)
+
 // PathRoots configures valid base directories under which store operations may act.
 type PathRoots interface {
 	MailboxRoots() []string
@@ -71,8 +74,10 @@ type HandlerConfig struct {
 	ModerationDeliver ModerationDeliverFunc
 	HealthProbe       HealthProbeFunc
 	MetricsScrape     MetricsScrapeFunc
+	DAGSyncHook       DAGSyncHookFunc
 	ExtraRoots        []string
 	DataDir           string
+	StorePathRewrite  func(string) string
 	// SentCopyMaxBytes bounds base64 raw mail stored remotely via sentcopy.
 	SentCopyMaxBytes int64
 }
@@ -128,6 +133,10 @@ func (h *Handler) buildMux() *http.ServeMux {
 	mux.HandleFunc(PathAdminEDiscoverySearch, h.handleAdminEDiscoverySearch)
 	mux.HandleFunc(PathAdminEDiscoveryItem, h.handleAdminEDiscoveryItem)
 	mux.HandleFunc(PathAdminEDiscoveryArtifact, h.handleAdminEDiscoveryArtifact)
+	mux.HandleFunc(PathDAGManifest, h.handleDAGManifest)
+	mux.HandleFunc(PathDAGSyncStream, h.handleDAGSyncStream)
+	mux.HandleFunc(PathDAGFence, h.handleDAGFence)
+	mux.HandleFunc(PathDAGPull, h.handleDAGPull)
 	return mux
 }
 
@@ -204,15 +213,22 @@ func (h *Handler) validStorePath(raw string) (string, bool) {
 	clean := filepath.Clean(trimmed)
 	roots := h.allowedRoots()
 	if len(roots) == 0 {
-		return clean, true
+		return h.rewriteStorePath(clean), true
 	}
 	for _, root := range roots {
 		rel, err := filepath.Rel(root, clean)
 		if err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return clean, true
+			return h.rewriteStorePath(clean), true
 		}
 	}
 	return "", false
+}
+
+func (h *Handler) rewriteStorePath(clean string) string {
+	if h.cfg.StorePathRewrite != nil {
+		return h.cfg.StorePathRewrite(clean)
+	}
+	return clean
 }
 
 func (h *Handler) resolveLocalUserPath(addr string) (string, int, error) {

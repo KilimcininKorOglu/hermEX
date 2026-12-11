@@ -31,6 +31,14 @@ const openTimeout = 3 * time.Second
 // excluded. It retries briefly rather than failing the instant a pass holds the
 // mailbox, since a pass finishes on its own.
 func lockShared(dir string) (*os.File, error) {
+	return lockFileMode(dir, syscall.LOCK_SH|syscall.LOCK_NB, false)
+}
+
+func lockExclusiveDir(dir string) (*os.File, error) {
+	return lockFileMode(dir, syscall.LOCK_EX|syscall.LOCK_NB, true)
+}
+
+func lockFileMode(dir string, how int, reportBusy bool) (*os.File, error) {
 	// #nosec G304 -- the lock file is a fixed name inside the mailbox directory the store was opened on
 	f, err := os.OpenFile(filepath.Join(dir, lockName), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
@@ -38,12 +46,15 @@ func lockShared(dir string) (*os.File, error) {
 	}
 	deadline := time.Now().Add(openTimeout)
 	for {
-		err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
+		err = syscall.Flock(int(f.Fd()), how)
 		if err == nil {
 			return f, nil
 		}
 		if !errors.Is(err, syscall.EWOULDBLOCK) || time.Now().After(deadline) {
 			cerr := f.Close()
+			if reportBusy && errors.Is(err, syscall.EWOULDBLOCK) {
+				return nil, errors.Join(fmt.Errorf("%w: %s", ErrMailboxBusy, dir), cerr)
+			}
 			if errors.Is(err, syscall.EWOULDBLOCK) {
 				return nil, errors.Join(fmt.Errorf("objectstore: %s is being maintained: %w", dir, err), cerr)
 			}
@@ -86,4 +97,15 @@ func (s *Store) withExclusiveLock(fn func() error) (err error) {
 		}
 	}()
 	return fn()
+}
+
+func unlockDirFile(f *os.File, errp *error) {
+	if f == nil {
+		return
+	}
+	uErr := syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	cErr := f.Close()
+	if jErr := errors.Join(uErr, cErr); jErr != nil && errp != nil && *errp == nil {
+		*errp = jErr
+	}
 }

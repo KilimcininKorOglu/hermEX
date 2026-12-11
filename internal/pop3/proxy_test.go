@@ -219,3 +219,32 @@ func TestPOP3RejectsLockedMailboxMove(t *testing.T) {
 	wantContains(t, reply, "[SYS/TEMP]", "locked mailbox code")
 	wantContains(t, reply, "move in progress", "locked mailbox detail")
 }
+
+func TestPOP3FailsFastWhenCircuitOpen(t *testing.T) {
+	store := &pop3ClusterStore{
+		servers: []directory.Server{{ID: 1, Name: "pod1", InternalPOP3Addr: "127.0.0.1:1", Enabled: true}},
+		routes: map[string]struct {
+			dir string
+			hs  int
+		}{"bob@hermex.test": {dir: "/nonexistent/bob", hs: 1}},
+	}
+	router := cluster.NewRouter(0, false, store, store, nil)
+	for i := 0; i < 3; i++ {
+		router.RecordNodeFailure(1, "down")
+	}
+	auth := directory.StaticAccounts{"bob@hermex.test": {Password: "secret", MailboxPath: "/nonexistent/bob"}}
+	pod0 := &Server{
+		Auth:           auth,
+		Cluster:        router,
+		InternalSecret: []byte("pop3-cb-secret"),
+		Hostname:       "mail.test",
+	}
+	ln := serveOn(t, pod0)
+	conn, tp := dialTestPOP3(t, ln.Addr().String())
+	defer mustClose(t, conn)
+	sendPOP3(t, conn, "USER bob@hermex.test")
+	wantReply(t, tp, "+OK")
+	sendPOP3(t, conn, "PASS secret")
+	reply := wantReply(t, tp, "-ERR")
+	wantContains(t, reply, "[SYS/TEMP]", "circuit open code")
+}

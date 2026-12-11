@@ -240,15 +240,108 @@ func (s *Server) handleUIDeleteServer(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, "servers-panel", s.serversPageData(r, errMsg, ""))
 }
 
+type dagPolicyView struct {
+	directory.DAGPolicy
+	TargetNodesCSV string
+	ScopeLabel     string
+}
+
 func (s *Server) serversPageData(r *http.Request, errMsg, savedMsg string) map[string]any {
 	list, err := s.dir.ListServers()
+	haCfg, nodeHealth, rebal, pendingUndo := s.loadClusterHAPageData()
+	policies, copies, events, domains := s.loadDAGPageData()
 	return map[string]any{
-		"CSRF":         csrfCookieValue(r),
-		"Servers":      list,
-		"ServersError": s.listFailure("what.servers", err),
-		"Error":        errMsg,
-		"SavedKey":     savedMsg,
+		"CSRF":             csrfCookieValue(r),
+		"Servers":          list,
+		"ServersError":     s.listFailure("what.servers", err),
+		"HASettings":       haCfg,
+		"NodeHealth":       nodeHealth,
+		"RebalancePlan":    rebal.Plan,
+		"PendingUndoSends": pendingUndo,
+		"Domains":          domains,
+		"DAGPolicies":      policies,
+		"DAGCopies":        copies,
+		"DAGEvents":        events,
+		"Error":            errMsg,
+		"SavedKey":         savedMsg,
 	}
+}
+
+func (s *Server) loadClusterHAPageData() (
+	directory.ClusterHASettings,
+	[]clusterNodeHealthView,
+	clusterRebalancePlanResp,
+	int,
+) {
+	cfg, err := s.dir.GetClusterHASettings()
+	if err != nil {
+		cfg = directory.DefaultClusterHASettings()
+	}
+	views, pending, vErr := s.buildClusterHealthViews()
+	if vErr != nil {
+		views = nil
+		pending = 0
+	}
+	rebal, rErr := s.computeCurrentRebalanceResp()
+	if rErr != nil {
+		rebal = clusterRebalancePlanResp{}
+	}
+	return cfg, views, rebal, pending
+}
+
+func (s *Server) loadDAGPageData() (
+	[]dagPolicyView,
+	[]directory.DAGStoreCopy,
+	[]directory.DAGFailoverEvent,
+	[]directory.DomainInfo,
+) {
+	rawPols, err := s.dir.ListDAGPolicies()
+	if err != nil {
+		rawPols = nil
+	}
+	views := make([]dagPolicyView, 0, len(rawPols))
+	for i := range rawPols {
+		p := rawPols[i]
+		views = append(views, dagPolicyView{
+			DAGPolicy:      p,
+			TargetNodesCSV: formatIntCSV(p.TargetNodes),
+			ScopeLabel:     formatDAGScopeLabel(p),
+		})
+	}
+	copies, cErr := s.dir.ListDAGCopies(directory.DAGCopyFilter{})
+	if cErr != nil {
+		copies = nil
+	}
+	events, eErr := s.dir.ListDAGFailoverEvents("", 25)
+	if eErr != nil {
+		events = nil
+	}
+	domains, dErr := s.dir.ListDomains()
+	if dErr != nil {
+		domains = nil
+	}
+	return views, copies, events, domains
+}
+
+func formatIntCSV(vals []int) string {
+	if len(vals) == 0 {
+		return "auto"
+	}
+	parts := make([]string, 0, len(vals))
+	for i := range vals {
+		parts = append(parts, strconv.Itoa(vals[i]))
+	}
+	return strings.Join(parts, ",")
+}
+
+func formatDAGScopeLabel(p directory.DAGPolicy) string {
+	if p.ScopeType == directory.RuleScopeDomain && p.DomainName != "" {
+		return "domain: " + p.DomainName
+	}
+	if p.ScopeType == directory.RuleScopeDomain {
+		return "domain #" + strconv.FormatInt(p.DomainID, 10)
+	}
+	return "global"
 }
 
 func serverFromForm(r *http.Request, fixedID *int) (directory.Server, string) {

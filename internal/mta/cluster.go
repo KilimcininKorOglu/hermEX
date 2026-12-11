@@ -211,9 +211,23 @@ func overReceiveQuotaFor(t target) error {
 }
 
 func postClusterJSON(nodeID int, path string, body any) (*http.Response, *clusterRuntime, error) {
+	rt, req, err := buildClusterPostReq(nodeID, path, body)
+	if err != nil {
+		return nil, rt, err
+	}
+	start := time.Now()
+	resp, err := rt.client.Do(req)
+	recordClusterPostHealth(rt, nodeID, start, resp, err)
+	return resp, rt, err
+}
+
+func buildClusterPostReq(nodeID int, path string, body any) (*clusterRuntime, *http.Request, error) {
 	rt := clusterHook.Load()
 	if rt == nil || rt.router == nil || len(rt.secret) == 0 {
 		return nil, nil, errors.New("cluster delivery runtime or secret unavailable")
+	}
+	if !rt.router.IsNodeRoutable(nodeID) {
+		return rt, nil, &smtp.TempError{Message: fmt.Sprintf("4.3.0 target node %d circuit breaker open", nodeID)}
 	}
 	srv, ok := rt.router.Server(nodeID)
 	if !ok || strings.TrimSpace(srv.InternalHTTPURL) == "" {
@@ -232,11 +246,21 @@ func postClusterJSON(nodeID int, path string, body any) (*http.Response, *cluste
 	if err := cluster.StampOutboundHTTP(req, rt.secret, 0, "", time.Now()); err != nil {
 		return nil, nil, err
 	}
-	resp, err := rt.client.Do(req)
+	return rt, req, nil
+}
+
+func recordClusterPostHealth(rt *clusterRuntime, nodeID int, start time.Time, resp *http.Response, err error) {
 	if err != nil {
-		return nil, rt, err
+		rt.router.RecordNodeFailure(nodeID, err.Error())
+		return
 	}
-	return resp, rt, nil
+	if resp.StatusCode >= http.StatusInternalServerError {
+		rt.router.RecordNodeFailure(nodeID, fmt.Sprintf("cluster HTTP %d", resp.StatusCode))
+		return
+	}
+	if resp.StatusCode == http.StatusOK {
+		rt.router.RecordNodeSuccess(nodeID, int(time.Since(start).Milliseconds()), false)
+	}
 }
 
 func closeClusterResp(rt *clusterRuntime, name, user string, nodeID int, body io.Closer) {

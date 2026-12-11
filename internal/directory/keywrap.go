@@ -46,6 +46,8 @@ const (
 	wrapBackupEncryptPass     = "backup-encrypt-passphrase"
 	wrapUserNTHash            = "user-nt-hash"
 	wrapAppPassNTHash         = "app-password-nt-hash"
+	wrapUndoSendRaw           = "undo-send-raw"
+	wrapUndoSendDraft         = "undo-send-draft"
 )
 
 // SetKeySecret installs the at-rest wrapping secret for the private keys this

@@ -237,3 +237,35 @@ func TestManageSieveRejectsLockedMailboxMove(t *testing.T) {
 		t.Fatalf("locked AUTHENTICATE = %q, want NO move in progress", resp)
 	}
 }
+
+func TestManageSieveFailsFastWhenCircuitOpen(t *testing.T) {
+	store := &sieveClusterStore{
+		servers: []directory.Server{{ID: 1, Name: "pod1", InternalSieveAddr: "127.0.0.1:1", Enabled: true}},
+		routes: map[string]struct {
+			dir string
+			hs  int
+		}{"bob@hermex.test": {dir: "/nonexistent/bob", hs: 1}},
+	}
+	router := cluster.NewRouter(0, false, store, store, nil)
+	for i := 0; i < 3; i++ {
+		router.RecordNodeFailure(1, "down")
+	}
+	pod0Auth := directory.StaticAccounts{"bob@hermex.test": {Password: "secret", MailboxPath: "/nonexistent/bob"}}
+	pod0 := &Server{
+		Auth:              pod0Auth,
+		Cluster:           router,
+		InternalSecret:    []byte("sieve-cb-secret"),
+		Hostname:          "mail.test",
+		AllowInsecureAuth: true,
+	}
+	c, banner := dialManageSieve(t, pod0)
+	if banner == "" {
+		t.Fatal("empty banner")
+	}
+	b64 := base64.StdEncoding.EncodeToString([]byte("\x00bob@hermex.test\x00secret"))
+	c.send(`AUTHENTICATE "PLAIN" "` + b64 + `"`)
+	resp := c.readUntilResponse()
+	if !strings.HasPrefix(resp, "NO") || !strings.Contains(resp, "TRYLATER") {
+		t.Fatalf("circuit open AUTHENTICATE = %q, want NO (TRYLATER)", resp)
+	}
+}

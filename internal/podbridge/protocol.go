@@ -79,6 +79,14 @@ const (
 	PathAdminEDiscoveryItem = "/_internal/cluster/pod/admin/ediscovery-item"
 	// PathAdminEDiscoveryArtifact streams a finished eDiscovery export ZIP bundle from a worker pod.
 	PathAdminEDiscoveryArtifact = "/_internal/cluster/pod/admin/ediscovery-artifact"
+	// PathDAGManifest inspects a remote replica store's watermark and cid/ inventory.
+	PathDAGManifest = "/_internal/cluster/pod/dag/manifest"
+	// PathDAGSyncStream streams incremental db snapshots and missing cid/ files to a replica pod.
+	PathDAGSyncStream = "/_internal/cluster/pod/dag/sync-stream"
+	// PathDAGFence marks a recovered stale primary copy as fenced on its host pod.
+	PathDAGFence = "/_internal/cluster/pod/dag/fence"
+	// PathDAGPull instructs a healthy remote active pod to flush a final sync to TargetNode before switchover.
+	PathDAGPull = "/_internal/cluster/pod/dag/pull"
 )
 
 // PathReq targets a filesystem directory under configured data roots.
@@ -571,4 +579,45 @@ type EDiscoveryItemResp struct {
 // EDiscoveryArtifactReq identifies a finished eDiscovery export ZIP by GUID.
 type EDiscoveryArtifactReq struct {
 	ExportGUID string `json:"export_guid"`
+}
+
+// DAGManifestReq asks a pod for the replication watermark and cid/ sizes of StorePath.
+type DAGManifestReq struct {
+	StorePath string `json:"store_path"`
+	StoreKey  string `json:"store_key"`
+}
+
+// DAGManifestResp describes an existing or absent passive replica directory on a pod.
+type DAGManifestResp struct {
+	Exists    bool                             `json:"exists"`
+	Watermark objectstore.ReplicationWatermark `json:"watermark"`
+	CIDFiles  map[string]int64                 `json:"cid_files,omitempty"`
+}
+
+// DAGSyncResp reports the committed replica state after applying a streamed snapshot/delta.
+type DAGSyncResp struct {
+	OK        bool                             `json:"ok"`
+	CIDAdded  int                              `json:"cid_added"`
+	Watermark objectstore.ReplicationWatermark `json:"watermark"`
+}
+
+// DAGFenceReq notifies an old active pod that StoreKey was promoted at Generation elsewhere.
+type DAGFenceReq struct {
+	StoreKey   string `json:"store_key"`
+	StorePath  string `json:"store_path"`
+	Generation uint64 `json:"generation"`
+	NewActive  int    `json:"new_active"`
+}
+
+// DAGPullReq requests an active pod to immediately push a sync pass to TargetNode.
+type DAGPullReq struct {
+	StoreKey   string `json:"store_key"`
+	TargetNode int    `json:"target_node"`
+	ForceSeed  bool   `json:"force_seed,omitempty"`
+}
+
+// DAGPullResp reports the final synced change number and byte volume transferred.
+type DAGPullResp struct {
+	SyncedCN         uint64 `json:"synced_cn"`
+	BytesTransferred uint64 `json:"bytes_transferred"`
 }

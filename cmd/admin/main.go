@@ -42,6 +42,7 @@ import (
 	"hermex/internal/observability"
 	"hermex/internal/podbridge"
 	"hermex/internal/publicfolder"
+	"hermex/internal/replication"
 	"hermex/internal/serve"
 	"hermex/internal/tlscert"
 )
@@ -58,6 +59,7 @@ type cmdContext struct {
 	db     *sql.DB
 	router *cluster.Router
 	bridge *podbridge.Client
+	repl   *replication.Engine
 	args   []string
 }
 
@@ -607,6 +609,8 @@ func runServe(c *cmdContext) {
 	srv.SetLDAPSyncer(ldapVerifier) // enables the Directory Sync trigger
 	initClusterContext(c, logger)
 	router, bridge := c.router, c.bridge
+	srv.SetClusterRouter(router)
+	srv.SetReplicationEngine(c.repl)
 	srv.SetOperatorHooks(newOperatorHooks(dir, db, cfg, router, bridge))
 	mta.EnableTransportRules(dir, cfg.ModerationPath, cfg.Hostname, logger)
 	mta.EnableJournaling(dir, cfg.Hostname, logger)
@@ -660,7 +664,7 @@ func runServe(c *cmdContext) {
 	obsClose := observability.StartDaemon(ctx, "admin", dir, logger)
 	cleanups = append(cleanups, db.Close, func() error { obsClose(); return nil })
 	go srv.RunTaskWorker(ctx, 5*time.Second) // drains the async admin task queue
-	startMigrationWorker(ctx, dir, cfg, cfg.NodeIDValue(), srv, bridge, logger)
+	migMgr := startMigrationWorker(ctx, dir, cfg, cfg.NodeIDValue(), srv, bridge, logger)
 	startEDiscoveryWorker(ctx, dir, cfg, srv, bridge, logger)
 	if logReader != nil {
 		// Enforce the operator's log-retention window by pruning the store.
@@ -688,7 +692,7 @@ func runServe(c *cmdContext) {
 	// The log store is deliberately not probed. It self-heals by spilling to disk
 	// and reconnecting, and no daemon depends on it at startup, so reporting the
 	// panel degraded when it is down would contradict that.
-	comps := appendPodAndHealthComponents(hs, router, cfg, db, provider, podHandler, logger, httpLimiter)
+	comps := appendPodAndHealthComponents(hs, c, migMgr, db, provider, podHandler, logger, httpLimiter)
 	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, cleanups...); err != nil {
 		log.Fatalf("hermex-admin: %v", err)
 	}
@@ -696,17 +700,24 @@ func runServe(c *cmdContext) {
 
 func appendPodAndHealthComponents(
 	hs lifecycle.Component,
-	router *cluster.Router,
-	cfg *config.Config,
+	c *cmdContext,
+	migMgr *migrateops.Manager,
 	db pinger,
 	provider *tlscert.Provider,
 	podHandler http.Handler,
 	logger *logging.Logger,
 	limiter *httplimit.Limiter,
 ) []lifecycle.Component {
-	comps := append([]lifecycle.Component{hs, lifecycle.Loop(router.RunMaintenance)},
-		health.Components(cfg.HealthAddrFor("admin"), "admin", adminHealthChecks(db, provider)...)...)
-	podComp, pErr := optionalInternalPodComponent(cfg, podHandler, provider, logger, limiter)
+	comps := []lifecycle.Component{hs, lifecycle.Loop(c.router.RunMaintenance)}
+	if c.repl != nil {
+		comps = append(comps, lifecycle.Loop(c.repl.Run))
+	}
+	comps = append(comps, lifecycle.Loop(func(ctx context.Context) {
+		runAutoRebalanceLoop(ctx, c.dir, c.router, logger, migMgr.Wake)
+	}))
+	comps = append(comps,
+		health.Components(c.cfg.HealthAddrFor("admin"), "admin", adminHealthChecks(db, provider)...)...)
+	podComp, pErr := optionalInternalPodComponent(c.cfg, podHandler, provider, logger, limiter)
 	if pErr != nil {
 		log.Fatalf("hermex-admin: internal pod listener: %v", pErr)
 	}
@@ -718,7 +729,7 @@ func appendPodAndHealthComponents(
 
 // startMigrationWorker resets node-scoped stale running jobs after restart and launches
 // the background IMAP migration worker loop for nodeID.
-func startMigrationWorker(ctx context.Context, dir *directory.SQLDirectory, cfg *config.Config, nodeID int, srv *admin.Server, bridge *podbridge.Client, logger *logging.Logger) {
+func startMigrationWorker(ctx context.Context, dir *directory.SQLDirectory, cfg *config.Config, nodeID int, srv *admin.Server, bridge *podbridge.Client, logger *logging.Logger) *migrateops.Manager {
 	if cleaned, cErr := dir.CleanExpiredMailboxMoveLocks(); cErr != nil {
 		logger.Warn(logging.Admin, "migration.clean_move_locks", logging.Fields{"node_id": nodeID, "err": cErr.Error()})
 	} else if cleaned > 0 {
@@ -737,6 +748,7 @@ func startMigrationWorker(ctx context.Context, dir *directory.SQLDirectory, cfg 
 	}
 	srv.SetMigrationWorker(migMgr)
 	go migMgr.Run(ctx)
+	return migMgr
 }
 
 func startEDiscoveryWorker(ctx context.Context, dir *directory.SQLDirectory, cfg *config.Config, srv *admin.Server, bridge *podbridge.Client, logger *logging.Logger) {

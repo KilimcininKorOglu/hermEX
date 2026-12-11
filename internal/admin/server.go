@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"hermex/internal/authlimit"
+	"hermex/internal/cluster"
 	"hermex/internal/directory"
 	"hermex/internal/easpolicy"
 	"hermex/internal/ldapauth"
@@ -493,6 +494,23 @@ type Directory interface {
 	GetEgressPoolAssignment(scopeType string, scopeID int64) (int64, bool, error)
 	SetEgressPoolAssignment(scopeType string, scopeID, poolID int64) error
 	ResolveDomainEgressIPs(domain string) (string, []directory.EgressIP, error)
+	GetClusterHASettings() (directory.ClusterHASettings, error)
+	SetClusterHASettings(s directory.ClusterHASettings) error
+	RecordLastRebalanceAt(ts int64) error
+	UpsertClusterNodeHealth(h directory.ClusterNodeHealth) error
+	ListClusterNodeHealth() ([]directory.ClusterNodeHealth, error)
+	ListNodeMailboxAssignments() ([]directory.NodeMailboxUser, error)
+	CountPendingUndoSends() (int, error)
+	ListDAGPolicies() ([]directory.DAGPolicy, error)
+	GetDAGPolicy(id int64) (directory.DAGPolicy, bool, error)
+	UpsertDAGPolicy(p directory.DAGPolicy) (int64, error)
+	DeleteDAGPolicy(id int64) (bool, error)
+	ListDAGCopies(f directory.DAGCopyFilter) ([]directory.DAGStoreCopy, error)
+	GetDAGCopiesForStore(storeKey string) ([]directory.DAGStoreCopy, error)
+	UpsertDAGCopy(c directory.DAGStoreCopy) error
+	DeleteDAGCopy(storeKey string, nodeID int) (bool, error)
+	PromoteDAGCopy(storeKey string, targetNode int, expectedGen uint64, action, reason, actor string) (directory.DAGFailoverEvent, error)
+	ListDAGFailoverEvents(storeKey string, limit int) ([]directory.DAGFailoverEvent, error)
 	TryLock(ctx context.Context, name string) (func(), bool, error)
 }
 
@@ -583,7 +601,24 @@ type Server struct {
 	ediscMgr       EDiscoveryController
 	avExec         AVQuarantineExecutor
 	lastAVPrune    int64
+	clusterRouter  *cluster.Router
+	replEngine     ReplicationController
 }
+
+// ReplicationController manages DAG replication reconciliation, manual sync, switchover, failover, and reseed.
+type ReplicationController interface {
+	ReconcileCopies(ctx context.Context) error
+	SyncStoreCopies(ctx context.Context, storeKey string, targetNode int, forceSeed bool) (uint64, uint64, error)
+	Switchover(ctx context.Context, storeKey string, targetNode int, actor string) (directory.DAGFailoverEvent, error)
+	Failover(ctx context.Context, storeKey string, targetNode int, force bool, reason, actor string) (directory.DAGFailoverEvent, error)
+	Reseed(ctx context.Context, storeKey string, targetNode int, actor string) (uint64, error)
+}
+
+// SetClusterRouter attaches the active cluster router used for live pod health probes and circuit resets.
+func (s *Server) SetClusterRouter(r *cluster.Router) { s.clusterRouter = r }
+
+// SetReplicationEngine attaches the application-level DAG replication engine.
+func (s *Server) SetReplicationEngine(r ReplicationController) { s.replEngine = r }
 
 // AVQuarantineExecutor inspects, loads raw MIME bytes, and releases held
 // antivirus quarantine messages across single or clustered pods.
@@ -1180,11 +1215,37 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /admin/servers/{serverID}", s.protect(s.requireSystem(s.handleGetServer)))
 	mux.Handle("PUT /admin/servers/{serverID}", s.protect(s.requireSystem(s.handleUpdateServer)))
 	mux.Handle("DELETE /admin/servers/{serverID}", s.protect(s.requireSystem(s.handleDeleteServer)))
+	mux.Handle("GET /admin/cluster/ha-settings", s.protect(s.requireSystem(s.handleGetClusterHASettings)))
+	mux.Handle("PUT /admin/cluster/ha-settings", s.protect(s.requireSystem(s.handleSetClusterHASettings)))
+	mux.Handle("GET /admin/cluster/health", s.protect(s.requireSystem(s.handleListClusterHealth)))
+	mux.Handle("POST /admin/cluster/health/probe", s.protect(s.requireSystem(s.handleProbeClusterHealth)))
+	mux.Handle("POST /admin/cluster/nodes/{id}/reset-circuit", s.protect(s.requireSystem(s.handleResetNodeCircuit)))
+	mux.Handle("GET /admin/cluster/rebalance/plan", s.protect(s.requireSystem(s.handlePlanClusterRebalance)))
+	mux.Handle("POST /admin/cluster/rebalance/execute", s.protect(s.requireSystem(s.handleExecuteClusterRebalance)))
+	mux.Handle("GET /admin/dag/policies", s.protect(s.requireSystem(s.handleListDAGPolicies)))
+	mux.Handle("POST /admin/dag/policies", s.protect(s.requireSystem(s.handleUpsertDAGPolicy)))
+	mux.Handle("DELETE /admin/dag/policies/{id}", s.protect(s.requireSystem(s.handleDeleteDAGPolicy)))
+	mux.Handle("GET /admin/dag/copies", s.protect(s.requireSystem(s.handleListDAGCopies)))
+	mux.Handle("POST /admin/dag/copies/sync", s.protect(s.requireSystem(s.handleSyncDAGCopy)))
+	mux.Handle("POST /admin/dag/copies/switchover", s.protect(s.requireSystem(s.handleSwitchoverDAGCopy)))
+	mux.Handle("POST /admin/dag/copies/failover", s.protect(s.requireSystem(s.handleFailoverDAGCopy)))
+	mux.Handle("POST /admin/dag/copies/reseed", s.protect(s.requireSystem(s.handleReseedDAGCopy)))
+	mux.Handle("GET /admin/dag/events", s.protect(s.requireSystem(s.handleListDAGEvents)))
 	mux.HandleFunc("GET /admin/ui/servers", s.handleUIServers)
 	mux.HandleFunc("POST /admin/ui/servers", s.handleUICreateServer)
 	mux.HandleFunc("PUT /admin/ui/servers/{serverID}", s.handleUIUpdateServer)
 	mux.HandleFunc("POST /admin/ui/servers/{serverID}/delete", s.handleUIDeleteServer)
 	mux.HandleFunc("DELETE /admin/ui/servers/{serverID}", s.handleUIDeleteServer)
+	mux.HandleFunc("POST /admin/ui/cluster/ha-settings", s.handleUISaveClusterHASettings)
+	mux.HandleFunc("POST /admin/ui/cluster/probe", s.handleUIProbeClusterHealth)
+	mux.HandleFunc("POST /admin/ui/cluster/nodes/{id}/reset-circuit", s.handleUIResetNodeCircuit)
+	mux.HandleFunc("POST /admin/ui/cluster/rebalance/execute", s.handleUIExecuteClusterRebalance)
+	mux.HandleFunc("POST /admin/ui/dag/policies", s.handleUIUpsertDAGPolicy)
+	mux.HandleFunc("POST /admin/ui/dag/policies/{id}/delete", s.handleUIDeleteDAGPolicy)
+	mux.HandleFunc("POST /admin/ui/dag/copies/sync", s.handleUISyncDAGCopy)
+	mux.HandleFunc("POST /admin/ui/dag/copies/switchover", s.handleUISwitchoverDAGCopy)
+	mux.HandleFunc("POST /admin/ui/dag/copies/failover", s.handleUIFailoverDAGCopy)
+	mux.HandleFunc("POST /admin/ui/dag/copies/reseed", s.handleUIReseedDAGCopy)
 	mux.Handle("GET /admin/dlp-rules/{id}", s.protect(http.HandlerFunc(s.handleGetDLPRule)))
 	mux.Handle("PUT /admin/dlp-rules/{id}", s.protect(http.HandlerFunc(s.handleUpdateDLPRule)))
 	mux.Handle("DELETE /admin/dlp-rules/{id}", s.protect(http.HandlerFunc(s.handleDeleteDLPRule)))

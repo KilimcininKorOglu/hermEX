@@ -97,6 +97,9 @@ func (c *Client) resolveNodeBaseURL(nodeID int) (string, error) {
 	if c == nil || c.router == nil || len(c.secret) == 0 {
 		return "", cluster.ErrNoInternalSecret
 	}
+	if !c.router.IsNodeRoutable(nodeID) {
+		return "", fmt.Errorf("%w for node %d", errCircuitOpen, nodeID)
+	}
 	srv, ok := c.router.Server(nodeID)
 	if !ok || strings.TrimSpace(srv.InternalHTTPURL) == "" {
 		return "", fmt.Errorf("podbridge: server %d unavailable", nodeID)

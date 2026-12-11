@@ -124,6 +124,10 @@ func (c *pop3Session) tryClusterLogin(user string) (m *mailbox, proxied, done, h
 	if dec.Local {
 		return nil, false, false, false
 	}
+	if dec.NodeUnhealthy {
+		errLine(c.w, "[SYS/TEMP] mailbox server temporarily unavailable")
+		return nil, true, false, true
+	}
 	if err := c.proxyToUpstream(user, dec); err != nil {
 		c.event(logging.LevelWarn, "proxy.fail", logging.Fields{"error": err.Error()})
 		errLine(c.w, "[SYS/TEMP] mailbox server temporarily unavailable")
@@ -186,8 +190,10 @@ func (c *pop3Session) proxyToUpstream(user string, dec cluster.RouteDecision) er
 	}
 	upConn, okLine, err := openUpstreamPOP3(dec, c.utf8, tok)
 	if err != nil {
+		c.s.Cluster.RecordNodeFailure(dec.NodeID, err.Error())
 		return err
 	}
+	c.s.Cluster.RecordNodeSuccess(dec.NodeID, 0, false)
 	c.user = user
 	c.event(logging.LevelInfo, "auth.proxy.forwarded", logging.Fields{"target_node": dec.NodeID})
 	c.w.str(okLine + "\r\n")

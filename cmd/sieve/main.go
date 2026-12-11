@@ -28,6 +28,7 @@ import (
 	"hermex/internal/objectstore"
 	"hermex/internal/observability"
 	"hermex/internal/proxyproto"
+	"hermex/internal/replication"
 	"hermex/internal/tlscert"
 )
 
@@ -41,6 +42,9 @@ func main() {
 	addr, ln := listenSieve(cfg)
 	notify.EnableProducer(cfg.NotifyURL, cfg.NotifySecret, logger)
 	router := cluster.NewRouter(cfg.NodeIDValue(), cfg.ClusterEdgeOnly, dir, dir, logger)
+	router.SetDomainLookup(dir)
+	router.SetHealthProber(cfg.InternalPodSecretBytes(), dir)
+	router.SetFailoverHandler(replication.NewEngine(dir, router, nil, cfg, cfg.NodeIDValue(), logger).TryAutoFailover)
 
 	srv := &managesieve.Server{
 		Auth:           dir,
