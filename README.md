@@ -15,7 +15,7 @@ Why not?
 
 ## Status
 
-Active development. Not yet production-hardened.
+Active development. Testing in production.
 
 ## Architecture
 
