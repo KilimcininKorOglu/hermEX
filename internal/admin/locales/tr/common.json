@@ -80,6 +80,7 @@
     "servers": "Küme sunucuları",
     "tls": "TLS sertifikaları",
     "audit": "Audit izi",
+    "siem": "SIEM Akışı",
     "logs": "Günlükler",
     "mailboxFailures": "Posta kutusu hataları",
     "observability": "Gözlemlenebilirlik ve Alarmlar",

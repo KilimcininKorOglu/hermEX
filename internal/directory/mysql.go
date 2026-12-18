@@ -10,6 +10,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -62,6 +63,8 @@ type SQLDirectory struct {
 	// removal) that do not fail the caller's operation. Nil-safe via Emit.
 	logger       atomic.Pointer[logging.Logger]
 	clusterHooks atomic.Pointer[ClusterHooks]
+	auditMu      sync.Mutex
+	auditQueues  map[int]*auditShardQueue
 }
 
 // NewSQL wraps an open database handle. A user's mailbox store is the object

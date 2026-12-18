@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"hermex/internal/directory"
+	"hermex/internal/siem"
 )
 
 func (s *Server) auditFilterForCaller(r *http.Request) (directory.AuditFilter, ruleAccessScopes, bool, error) {
@@ -233,20 +234,27 @@ func writeAuditExportResponse(w http.ResponseWriter, format string, items []dire
 			return
 		}
 	case "ndjson":
-		data := RenderAuditNDJSON(items)
-		w.Header().Set("Content-Type", "application/x-ndjson; charset=utf-8")
-		w.Header().Set("Content-Disposition", `attachment; filename="hermex-audit.ndjson"`)
-		w.WriteHeader(http.StatusOK)
-		n, wErr := w.Write(data)
-		if wErr != nil || n < 0 {
-			return
-		}
+		writeAuditBinaryExport(w, "application/x-ndjson; charset=utf-8", "hermex-audit.ndjson", RenderAuditNDJSON(items))
+	case "cef":
+		writeAuditBinaryExport(w, "text/plain; charset=utf-8", "hermex-audit.cef", siem.RenderAuditCEF(items))
+	case "leef":
+		writeAuditBinaryExport(w, "text/plain; charset=utf-8", "hermex-audit.leef", siem.RenderAuditLEEF(items))
 	case "json":
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Content-Disposition", `attachment; filename="hermex-audit.json"`)
 		writeJSON(w, map[string]any{"events": normalizeNilSlice(items), "total": total})
 	default:
-		http.Error(w, "format must be json, ndjson, or csv", http.StatusBadRequest)
+		http.Error(w, "format must be json, ndjson, csv, cef, or leef", http.StatusBadRequest)
+	}
+}
+
+func writeAuditBinaryExport(w http.ResponseWriter, contentType, filename string, data []byte) {
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	w.WriteHeader(http.StatusOK)
+	n, wErr := w.Write(data)
+	if wErr != nil || n < 0 {
+		return
 	}
 }
 

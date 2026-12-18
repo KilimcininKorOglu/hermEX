@@ -17,6 +17,7 @@ import (
 	"hermex/internal/admin"
 	"hermex/internal/atomicfile"
 	"hermex/internal/directory"
+	"hermex/internal/siem"
 )
 
 var auditCommands = []command{
@@ -30,7 +31,7 @@ var auditCommands = []command{
 	{
 		name:    "audit-export",
 		args:    "[options]...",
-		note:    "export audit events as json, ndjson, or csv (--format=json|ndjson|csv, --output=PATH, plus audit-list filters)",
+		note:    "export audit events as json, ndjson, csv, cef, or leef (--format=json|ndjson|csv|cef|leef, --output=PATH, plus audit-list filters)",
 		minArgs: 1, maxArgs: 0,
 		run: runAuditExport,
 	},
@@ -222,6 +223,10 @@ func buildAuditExportPayload(format string, items []directory.AuditEvent, total 
 		return admin.RenderAuditCSV(items)
 	case "ndjson":
 		return admin.RenderAuditNDJSON(items), nil
+	case "cef":
+		return siem.RenderAuditCEF(items), nil
+	case "leef":
+		return siem.RenderAuditLEEF(items), nil
 	case "json":
 		raw, err := json.MarshalIndent(map[string]any{"events": items, "total": total}, "", "  ")
 		if err != nil {
@@ -229,7 +234,7 @@ func buildAuditExportPayload(format string, items []directory.AuditEvent, total 
 		}
 		return append(raw, '\n'), nil
 	default:
-		return nil, fmt.Errorf("format must be json, ndjson, or csv (got %q)", format)
+		return nil, fmt.Errorf("format must be json, ndjson, csv, cef, or leef (got %q)", format)
 	}
 }
 

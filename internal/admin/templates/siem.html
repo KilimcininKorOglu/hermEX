@@ -1,0 +1,106 @@
+{{define "siem.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "siem.title"}}</h1><p class="page-desc">{{t "siem.desc"}}</p></div></header>
+{{template "siem-panel" .}}
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "siem-panel"}}<div id="siem-panel" class="stack">
+{{template "notice" .Notice}}
+{{if .ErrorDetail}}<p class="error">{{.ErrorDetail}}</p>{{end}}
+
+{{if .CanWrite}}
+<section class="card">
+{{template "card-head" (dict "Icon" "send" "Title" "siem.createTitle" "Desc" "siem.createDesc")}}
+<form class="form-grid" hx-post="/admin/ui/siem/sinks" hx-target="#siem-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "siem.name"}} <input type="text" name="name" required placeholder="SOC Syslog"></label>
+<label>{{t "siem.kind"}}
+<select name="kind">
+<option value="syslog_tls">syslog_tls (RFC 5425)</option>
+<option value="splunk_hec">splunk_hec</option>
+</select></label>
+<label>{{t "siem.format"}}
+<select name="format">
+<option value="rfc5424">rfc5424</option>
+<option value="cef">cef</option>
+<option value="leef">leef</option>
+<option value="splunk_json">splunk_json</option>
+</select></label>
+<label>{{t "siem.endpoint"}} <input type="text" name="endpoint" required placeholder="siem.example.com:6514"></label>
+<label>{{t "siem.framing"}}
+<select name="framing">
+<option value="octet_counting">octet_counting (RFC 5425)</option>
+<option value="newline">newline (RFC 6587)</option>
+</select></label>
+<label>{{t "siem.facility"}} <input type="number" min="0" max="23" name="facility" value="13"></label>
+<label>{{t "siem.appName"}} <input type="text" name="app_name" value="hermEX"></label>
+<label>{{t "siem.batchSize"}} <input type="number" min="1" max="1000" name="batch_size" value="100"></label>
+<label>{{t "siem.hecToken"}} <input type="password" name="hec_token" autocomplete="new-password"></label>
+<label>{{t "siem.hecIndex"}} <input type="text" name="hec_index" placeholder="mail_audit"></label>
+<label>{{t "siem.hecSource"}} <input type="text" name="hec_source" value="hermex:audit"></label>
+<label>{{t "siem.hecSourcetype"}} <input type="text" name="hec_sourcetype" value="hermex:audit"></label>
+<label>{{t "siem.sources"}} <input type="text" name="sources" placeholder="admin_api,mcp,webmail"></label>
+<label>{{t "siem.categories"}} <input type="text" name="categories" placeholder="auth,role,compliance"></label>
+<label>{{t "siem.outcomes"}} <input type="text" name="outcomes" placeholder="denied,failure"></label>
+<label>{{t "siem.startFrom"}}
+<select name="start_from">
+<option value="now">{{t "siem.startNow"}}</option>
+<option value="beginning">{{t "siem.startBeginning"}}</option>
+</select></label>
+<label class="full">{{t "siem.caCert"}} <textarea name="ca_cert_pem" rows="2" placeholder="PEM certificate"></textarea></label>
+<label>{{t "siem.clientCert"}} <textarea name="client_cert_pem" rows="2" placeholder="PEM certificate"></textarea></label>
+<label>{{t "siem.clientKey"}} <textarea name="client_key_pem" rows="2" placeholder="PEM private key"></textarea></label>
+<label class="check"><input type="checkbox" name="insecure_skip_verify"> {{t "siem.insecureSkipVerify"}}</label>
+<label class="check"><input type="checkbox" name="allow_internal"> {{t "siem.allowInternal"}}</label>
+<label class="check"><input type="checkbox" name="enabled" checked> {{t "siem.enabled"}}</label>
+<div class="actions full">
+<button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "plus"}}"/></svg>{{t "siem.addSink"}}</button>
+<button type="button" class="secondary" hx-post="/admin/ui/siem/flush" hx-target="#siem-panel" hx-swap="outerHTML"
+        hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>{{t "siem.flushNow"}}</button>
+</div>
+</form>
+</section>
+{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "activity" "Title" "siem.sinksTitle" "Desc" "siem.sinksDesc")}}
+<table class="grid">
+<thead><tr><th>{{t "siem.colName"}}</th><th>{{t "siem.colTransport"}}</th><th>{{t "siem.colEndpoint"}}</th><th>{{t "siem.colCursor"}}</th><th>{{t "siem.colStatus"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Sinks}}<tr>
+<td>{{.Name}}</td>
+<td><code>{{.Kind}}</code> / <code>{{.Format}}</code></td>
+<td><code>{{.Endpoint}}</code></td>
+<td>#{{.LastSentAuditID}} ({{.EventsSent}})</td>
+<td>
+{{if .Paused}}<span class="badge">{{t "siem.statusPaused"}}</span>{{else if .Enabled}}<span class="badge">{{t "siem.statusActive"}}</span>{{else}}<span class="badge">{{t "siem.statusDisabled"}}</span>{{end}}
+{{if .LastError}}<div class="hint">{{.LastError}}</div>{{end}}
+{{if .PausedReason}}<div class="hint">{{.PausedReason}}</div>{{end}}
+</td>
+<td class="actions">
+{{if $.CanWrite}}
+<form hx-post="/admin/ui/siem/sinks/test" hx-target="#siem-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="id" value="{{.ID}}">
+<button type="submit" class="secondary">{{t "siem.test"}}</button>
+</form>
+<form hx-post="/admin/ui/siem/sinks/toggle-pause" hx-target="#siem-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="id" value="{{.ID}}">
+<button type="submit" class="secondary">{{if .Paused}}{{t "siem.resume"}}{{else}}{{t "siem.pause"}}{{end}}</button>
+</form>
+<form hx-post="/admin/ui/siem/sinks/delete" hx-target="#siem-panel" hx-swap="outerHTML"
+      hx-confirm="{{t "siem.confirmDelete"}}" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="id" value="{{.ID}}">
+<button type="submit" class="danger">{{t "siem.delete"}}</button>
+</form>
+{{end}}
+</td></tr>
+{{else}}<tr><td colspan="6" class="empty{{if .SinksError}} failed{{end}}">{{t (or .SinksError "siem.noSinks")}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+</div>{{end}}

@@ -6,12 +6,20 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash/fnv"
+	"strconv"
 	"strings"
 	"time"
 )
 
 // AuditGenesisHash is the initial prev_hash for the very first unpruned audit event.
 const AuditGenesisHash = "0000000000000000000000000000000000000000000000000000000000000000"
+
+// AuditChainShardCount is the number of independent active hash-chain shards (1..16).
+// Legacy rows created before sharding stay on chain_id 0 and are verified alongside active shards.
+const AuditChainShardCount = 16
+
+const auditBatchMaxSize = 64
 
 // DefaultAuditRetentionDays is the initial retention window when no operator setting exists.
 const DefaultAuditRetentionDays = 365
@@ -71,6 +79,7 @@ type AuditEvent struct {
 	DetailsJSON   string `json:"details_json"`
 	PrevHash      string `json:"prev_hash"`
 	EventHash     string `json:"event_hash"`
+	ChainID       int    `json:"chain_id"`
 }
 
 // AuditFilter constrains AuditEvent queries with optional correlation and scope bounds.
@@ -112,6 +121,7 @@ type AuditVerifyResult struct {
 	FirstID         int64  `json:"first_id"`
 	LastID          int64  `json:"last_id"`
 	PrunedThroughID int64  `json:"pruned_through_id"`
+	ShardCount      int    `json:"shard_count,omitempty"`
 	BrokenID        int64  `json:"broken_id,omitempty"`
 	Reason          string `json:"reason,omitempty"`
 }
@@ -195,104 +205,219 @@ func normalizeAuditEvent(ev AuditEvent) AuditEvent {
 	return ev
 }
 
-func lockAuditChainTx(tx *sql.Tx) (int64, string, error) {
-	var prunedID int64
-	var anchorHash string
-	if err := tx.QueryRow(`SELECT pruned_through_id, pruned_anchor_hash FROM audit_settings WHERE id = 1 FOR UPDATE`).
-		Scan(&prunedID, &anchorHash); errors.Is(err, sql.ErrNoRows) {
-		insRes, iErr := tx.Exec(`INSERT IGNORE INTO audit_settings (id) VALUES (1)`)
-		if iErr != nil || insRes == nil {
-			return 0, "", iErr
-		}
-		if qErr := tx.QueryRow(`SELECT pruned_through_id, pruned_anchor_hash FROM audit_settings WHERE id = 1 FOR UPDATE`).
-			Scan(&prunedID, &anchorHash); qErr != nil {
-			return 0, "", qErr
-		}
-	} else if err != nil {
-		return 0, "", err
+type auditChainHead struct {
+	ChainID          int
+	TailID           int64
+	TailHash         string
+	PrunedThroughID  int64
+	PrunedAnchorHash string
+}
+
+type auditWriteResult struct {
+	id  int64
+	err error
+}
+
+type auditWriteReq struct {
+	ev   AuditEvent
+	done chan auditWriteResult
+}
+
+type auditShardQueue struct {
+	flushing bool
+	pending  []*auditWriteReq
+}
+
+func auditShardForEvent(ev AuditEvent) int {
+	h := fnv.New32a()
+	key := ev.Source + "|" + strconv.FormatInt(ev.DomainID, 10)
+	if n, err := h.Write([]byte(key)); err != nil || n != len(key) {
+		return 1
 	}
-	return prunedID, anchorHash, nil
+	return int(h.Sum32()%AuditChainShardCount) + 1
+}
+
+func lockAuditShardTx(tx *sql.Tx, chainID int) (auditChainHead, error) {
+	var head auditChainHead
+	head.ChainID = chainID
+	const sel = `SELECT tail_id, tail_hash, pruned_through_id, pruned_anchor_hash FROM audit_chain_heads WHERE chain_id = ? FOR UPDATE`
+	err := tx.QueryRow(sel, chainID).Scan(&head.TailID, &head.TailHash, &head.PrunedThroughID, &head.PrunedAnchorHash)
+	if errors.Is(err, sql.ErrNoRows) {
+		insRes, iErr := tx.Exec(`INSERT IGNORE INTO audit_chain_heads (chain_id) VALUES (?)`, chainID)
+		if iErr != nil || insRes == nil {
+			return auditChainHead{}, iErr
+		}
+		if qErr := tx.QueryRow(sel, chainID).Scan(&head.TailID, &head.TailHash, &head.PrunedThroughID, &head.PrunedAnchorHash); qErr != nil {
+			return auditChainHead{}, qErr
+		}
+		return head, nil
+	}
+	return head, err
+}
+
+func initialShardPrevHash(head auditChainHead) string {
+	if head.TailHash != "" {
+		return head.TailHash
+	}
+	if head.PrunedAnchorHash != "" {
+		return head.PrunedAnchorHash
+	}
+	return AuditGenesisHash
 }
 
 func isDeadlockErr(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "1213")
+	return err != nil && (strings.Contains(err.Error(), "1213") || strings.Contains(err.Error(), "1205"))
 }
 
-// RecordAuditEvent appends an audit event to the SHA-256 hash chain under a chain lock.
+// RecordAuditEvent appends an audit event to its sharded SHA-256 hash chain using
+// per-shard row locks and in-process group-commit batching.
 func (d *SQLDirectory) RecordAuditEvent(ev AuditEvent) (int64, error) {
 	ev = normalizeAuditEvent(ev)
+	ev.ChainID = auditShardForEvent(ev)
+	req := &auditWriteReq{ev: ev, done: make(chan auditWriteResult, 1)}
+
+	d.auditMu.Lock()
+	if d.auditQueues == nil {
+		d.auditQueues = make(map[int]*auditShardQueue)
+	}
+	q := d.auditQueues[ev.ChainID]
+	if q == nil {
+		q = &auditShardQueue{}
+		d.auditQueues[ev.ChainID] = q
+	}
+	q.pending = append(q.pending, req)
+	isLeader := !q.flushing
+	if isLeader {
+		q.flushing = true
+	}
+	d.auditMu.Unlock()
+
+	if isLeader {
+		d.drainAuditShardQueue(ev.ChainID, q)
+	}
+	res := <-req.done
+	return res.id, res.err
+}
+
+func (d *SQLDirectory) drainAuditShardQueue(chainID int, q *auditShardQueue) {
+	for {
+		batch := d.popAuditShardBatch(q)
+		if len(batch) == 0 {
+			return
+		}
+		ids, err := d.flushAuditBatchWithRetry(chainID, batch)
+		for i := range batch {
+			var id int64
+			if err == nil && i < len(ids) {
+				id = ids[i]
+			}
+			batch[i].done <- auditWriteResult{id: id, err: err}
+		}
+	}
+}
+
+func (d *SQLDirectory) popAuditShardBatch(q *auditShardQueue) []*auditWriteReq {
+	d.auditMu.Lock()
+	defer d.auditMu.Unlock()
+	if len(q.pending) == 0 {
+		q.flushing = false
+		return nil
+	}
+	n := min(len(q.pending), auditBatchMaxSize)
+	batch := make([]*auditWriteReq, n)
+	copy(batch, q.pending[:n])
+	q.pending = q.pending[n:]
+	return batch
+}
+
+func (d *SQLDirectory) flushAuditBatchWithRetry(chainID int, batch []*auditWriteReq) ([]int64, error) {
 	for attempt := range 6 {
-		id, err := d.recordAuditEventOnce(ev)
+		ids, err := d.flushAuditBatchOnce(chainID, batch)
 		if err == nil || !isDeadlockErr(err) || attempt == 5 {
-			return id, err
+			return ids, err
 		}
 		time.Sleep(time.Duration(attempt+1) * 5 * time.Millisecond)
 	}
-	return 0, errors.New("directory: audit chain lock retry exhausted")
+	return nil, errors.New("directory: audit chain lock retry exhausted")
 }
 
-func (d *SQLDirectory) recordAuditEventOnce(ev AuditEvent) (id int64, err error) {
+func (d *SQLDirectory) flushAuditBatchOnce(chainID int, batch []*auditWriteReq) (ids []int64, err error) {
 	tx, err := d.db.Begin()
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	defer rollbackTx(tx, &err)
 
-	prunedID, anchorHash, err := lockAuditChainTx(tx)
+	head, err := lockAuditShardTx(tx, chainID)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	if prunedID < 0 {
-		return 0, errors.New("directory: invalid audit anchor id")
+	prevHash := initialShardPrevHash(head)
+	events := make([]AuditEvent, len(batch))
+	for i := range batch {
+		ev := batch[i].ev
+		ev.PrevHash = prevHash
+		ev.EventHash = ComputeAuditHash(prevHash, ev)
+		prevHash = ev.EventHash
+		events[i] = ev
 	}
-	prevHash, err := readChainTailHash(tx, anchorHash)
+	ids, err = insertAuditBatchTx(tx, events)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	ev.PrevHash = prevHash
-	ev.EventHash = ComputeAuditHash(prevHash, ev)
-	id, err = insertAuditEventTx(tx, ev)
-	if err != nil {
-		return 0, err
+	lastID := ids[len(ids)-1]
+	updRes, err := tx.Exec(
+		`UPDATE audit_chain_heads SET tail_id = ?, tail_hash = ?, updated_at = ? WHERE chain_id = ?`,
+		lastID, prevHash, time.Now().Unix(), chainID,
+	)
+	if err != nil || updRes == nil {
+		return nil, err
 	}
 	if err = tx.Commit(); err != nil {
-		return 0, err
+		return nil, err
 	}
-	return id, nil
+	return ids, nil
 }
 
-func readChainTailHash(tx *sql.Tx, anchorHash string) (string, error) {
-	var tailHash string
-	err := tx.QueryRow(`SELECT event_hash FROM audit_events ORDER BY id DESC LIMIT 1`).Scan(&tailHash)
-	if err == nil {
-		return tailHash, nil
+func insertAuditBatchTx(tx *sql.Tx, events []AuditEvent) (ids []int64, err error) {
+	placeholders := make([]string, len(events))
+	args := make([]any, 0, len(events)*22)
+	for i := range events {
+		ev := events[i]
+		placeholders[i] = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+		args = append(args,
+			ev.OccurredAt, ev.Source, ev.Category, ev.Action, ev.Outcome,
+			ev.Actor, ev.ActorUserID, ev.ActorType, ev.AuthMethod, ev.AuthTokenID, ev.AuthTokenName,
+			ev.SessionID, ev.CorrelationID, ev.RemoteIP, ev.TargetType, ev.Target, ev.OrgID, ev.DomainID,
+			ev.DetailsJSON, ev.PrevHash, ev.EventHash, ev.ChainID,
+		)
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return "", err
-	}
-	if anchorHash != "" {
-		return anchorHash, nil
-	}
-	return AuditGenesisHash, nil
-}
-
-func insertAuditEventTx(tx *sql.Tx, ev AuditEvent) (int64, error) {
-	res, err := tx.Exec(
-		`INSERT INTO audit_events (
-			occurred_at, source, category, action, outcome,
-			actor, actor_user_id, actor_type, auth_method, auth_token_id, auth_token_name,
-			session_id, correlation_id, remote_ip, target_type, target, org_id, domain_id,
-			details_json, prev_hash, event_hash
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		ev.OccurredAt, ev.Source, ev.Category, ev.Action, ev.Outcome,
-		ev.Actor, ev.ActorUserID, ev.ActorType, ev.AuthMethod, ev.AuthTokenID, ev.AuthTokenName,
-		ev.SessionID, ev.CorrelationID, ev.RemoteIP, ev.TargetType, ev.Target, ev.OrgID, ev.DomainID,
-		ev.DetailsJSON, ev.PrevHash, ev.EventHash,
-	)
+	query := `INSERT INTO audit_events (
+		occurred_at, source, category, action, outcome,
+		actor, actor_user_id, actor_type, auth_method, auth_token_id, auth_token_name,
+		session_id, correlation_id, remote_ip, target_type, target, org_id, domain_id,
+		details_json, prev_hash, event_hash, chain_id
+	) VALUES ` + strings.Join(placeholders, ",") + ` RETURNING id`
+	rows, err := tx.Query(query, args...)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return res.LastInsertId()
+	defer closeRows(rows, &err)
+	ids = make([]int64, 0, len(events))
+	for rows.Next() {
+		var id int64
+		if sErr := rows.Scan(&id); sErr != nil {
+			return nil, sErr
+		}
+		ids = append(ids, id)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(ids) != len(events) {
+		return nil, fmt.Errorf("directory: audit batch insert returned %d ids for %d events", len(ids), len(events))
+	}
+	return ids, nil
 }
 
 func hasAuditScope(f AuditFilter) bool {
@@ -381,7 +506,7 @@ func appendAuditTimeAndSearch(f AuditFilter, parts *[]string, args *[]any) {
 const auditSelectCols = `id, occurred_at, source, category, action, outcome,
 	actor, actor_user_id, actor_type, auth_method, auth_token_id, auth_token_name,
 	session_id, correlation_id, remote_ip, target_type, target, org_id, domain_id,
-	details_json, prev_hash, event_hash`
+	details_json, prev_hash, event_hash, chain_id`
 
 func scanAuditEvent(rows interface{ Scan(...any) error }) (AuditEvent, error) {
 	var ev AuditEvent
@@ -389,7 +514,7 @@ func scanAuditEvent(rows interface{ Scan(...any) error }) (AuditEvent, error) {
 		&ev.ID, &ev.OccurredAt, &ev.Source, &ev.Category, &ev.Action, &ev.Outcome,
 		&ev.Actor, &ev.ActorUserID, &ev.ActorType, &ev.AuthMethod, &ev.AuthTokenID, &ev.AuthTokenName,
 		&ev.SessionID, &ev.CorrelationID, &ev.RemoteIP, &ev.TargetType, &ev.Target, &ev.OrgID, &ev.DomainID,
-		&ev.DetailsJSON, &ev.PrevHash, &ev.EventHash,
+		&ev.DetailsJSON, &ev.PrevHash, &ev.EventHash, &ev.ChainID,
 	)
 	return ev, err
 }
@@ -438,54 +563,164 @@ func (d *SQLDirectory) GetAuditEvent(id int64) (AuditEvent, bool, error) {
 	return ev, true, nil
 }
 
-// VerifyAuditChain validates the SHA-256 hash chain from the prune anchor through the tail.
+// VerifyAuditChain validates the SHA-256 hash chain across all legacy and active shards,
+// including per-shard prune anchors and tail hashes.
 func (d *SQLDirectory) VerifyAuditChain() (res AuditVerifyResult, err error) {
-	st, found, err := d.GetAuditSettings()
+	st, _, err := d.GetAuditSettings()
 	if err != nil {
 		return AuditVerifyResult{}, err
 	}
-	expectedPrev := AuditGenesisHash
-	if found && st.PrunedAnchorHash != "" {
-		expectedPrev = st.PrunedAnchorHash
+	heads, err := d.loadAuditVerificationShards(st)
+	if err != nil {
+		return AuditVerifyResult{}, err
 	}
 	res = AuditVerifyResult{Valid: true, PrunedThroughID: st.PrunedThroughID}
-	rows, err := d.db.Query(`SELECT ` + auditSelectCols + ` FROM audit_events ORDER BY id ASC`)
-	if err != nil {
-		return AuditVerifyResult{}, err
+	for i := range heads {
+		if heads[i].PrunedThroughID > res.PrunedThroughID {
+			res.PrunedThroughID = heads[i].PrunedThroughID
+		}
+		if err = d.verifySingleAuditShard(heads[i], &res); err != nil {
+			return AuditVerifyResult{}, err
+		}
+		if !res.Valid {
+			return res, nil
+		}
 	}
-	defer closeRows(rows, &err)
-	return scanAndVerifyAuditRows(rows, res, expectedPrev)
+	return res, nil
 }
 
-func scanAndVerifyAuditRows(rows *sql.Rows, res AuditVerifyResult, expectedPrev string) (AuditVerifyResult, error) {
+func (d *SQLDirectory) loadAuditVerificationShards(st AuditSettings) (out []auditChainHead, err error) {
+	byID := map[int]auditChainHead{}
+	if err = d.scanAuditChainHeadRows(byID); err != nil {
+		return nil, err
+	}
+	if err = d.scanDistinctAuditEventShards(byID, st); err != nil {
+		return nil, err
+	}
+	for cid := 0; cid <= AuditChainShardCount; cid++ {
+		if h, ok := byID[cid]; ok {
+			out = append(out, h)
+		}
+	}
+	return out, nil
+}
+
+func (d *SQLDirectory) scanAuditChainHeadRows(byID map[int]auditChainHead) (err error) {
+	rows, err := d.db.Query(`SELECT chain_id, tail_id, tail_hash, pruned_through_id, pruned_anchor_hash FROM audit_chain_heads ORDER BY chain_id ASC`)
+	if err != nil {
+		return err
+	}
+	defer closeRows(rows, &err)
+	for rows.Next() {
+		var h auditChainHead
+		if sErr := rows.Scan(&h.ChainID, &h.TailID, &h.TailHash, &h.PrunedThroughID, &h.PrunedAnchorHash); sErr != nil {
+			return sErr
+		}
+		byID[h.ChainID] = h
+	}
+	return rows.Err()
+}
+
+func (d *SQLDirectory) scanDistinctAuditEventShards(byID map[int]auditChainHead, st AuditSettings) (err error) {
+	rows, err := d.db.Query(`SELECT DISTINCT chain_id FROM audit_events ORDER BY chain_id ASC`)
+	if err != nil {
+		return err
+	}
+	defer closeRows(rows, &err)
+	for rows.Next() {
+		var cid int
+		if sErr := rows.Scan(&cid); sErr != nil {
+			return sErr
+		}
+		if _, exists := byID[cid]; !exists {
+			h := auditChainHead{ChainID: cid}
+			if cid == 0 {
+				h.PrunedThroughID = st.PrunedThroughID
+				h.PrunedAnchorHash = st.PrunedAnchorHash
+			}
+			byID[cid] = h
+		}
+	}
+	return rows.Err()
+}
+
+func (d *SQLDirectory) verifySingleAuditShard(head auditChainHead, res *AuditVerifyResult) (err error) {
+	expectedPrev := AuditGenesisHash
+	if head.PrunedAnchorHash != "" {
+		expectedPrev = head.PrunedAnchorHash
+	}
+	rows, err := d.db.Query(`SELECT `+auditSelectCols+` FROM audit_events WHERE chain_id = ? ORDER BY id ASC`, head.ChainID)
+	if err != nil {
+		return err
+	}
+	defer closeRows(rows, &err)
+
+	shardChecked, shardLastID, shardLastHash, vErr := scanAndVerifyShardRows(rows, res, expectedPrev)
+	if vErr != nil || !res.Valid {
+		return vErr
+	}
+	if shardChecked > 0 {
+		res.ShardCount++
+	}
+	checkShardTailIntegrity(head, shardChecked, shardLastID, shardLastHash, res)
+	return nil
+}
+
+func scanAndVerifyShardRows(rows *sql.Rows, res *AuditVerifyResult, expectedPrev string) (int, int64, string, error) {
+	var shardChecked int
+	var shardLastID int64
+	var shardLastHash string
 	for rows.Next() {
 		ev, err := scanAuditEvent(rows)
 		if err != nil {
-			return AuditVerifyResult{}, err
+			return 0, 0, "", err
 		}
-		if res.Checked == 0 {
-			res.FirstID = ev.ID
-		}
-		res.LastID = ev.ID
+		updateAuditRangeBounds(res, ev.ID)
 		res.Checked++
+		shardChecked++
+		shardLastID = ev.ID
+		shardLastHash = ev.EventHash
 		if ev.PrevHash != expectedPrev {
-			res.Valid = false
-			res.BrokenID = ev.ID
-			res.Reason = "prev_hash mismatch"
-			return res, nil
+			markAuditBroken(res, ev.ID, "prev_hash mismatch")
+			return shardChecked, shardLastID, shardLastHash, nil
 		}
 		if ComputeAuditHash(ev.PrevHash, ev) != ev.EventHash {
-			res.Valid = false
-			res.BrokenID = ev.ID
-			res.Reason = "event_hash mismatch"
-			return res, nil
+			markAuditBroken(res, ev.ID, "event_hash mismatch")
+			return shardChecked, shardLastID, shardLastHash, nil
 		}
 		expectedPrev = ev.EventHash
 	}
-	if err := rows.Err(); err != nil {
-		return AuditVerifyResult{}, err
+	return shardChecked, shardLastID, shardLastHash, rows.Err()
+}
+
+func updateAuditRangeBounds(res *AuditVerifyResult, id int64) {
+	if res.FirstID == 0 || id < res.FirstID {
+		res.FirstID = id
 	}
-	return res, nil
+	if id > res.LastID {
+		res.LastID = id
+	}
+}
+
+func markAuditBroken(res *AuditVerifyResult, id int64, reason string) {
+	res.Valid = false
+	res.BrokenID = id
+	res.Reason = reason
+}
+
+func checkShardTailIntegrity(head auditChainHead, shardChecked int, lastID int64, lastHash string, res *AuditVerifyResult) {
+	if head.TailID <= 0 {
+		return
+	}
+	if shardChecked == 0 {
+		if head.PrunedThroughID < head.TailID {
+			markAuditBroken(res, head.TailID, "tail rows deleted")
+		}
+		return
+	}
+	if lastID != head.TailID || lastHash != head.TailHash {
+		markAuditBroken(res, head.TailID, "tail_hash mismatch")
+	}
 }
 
 // GetAuditSettings reads the global audit retention and prune anchor settings.
@@ -520,10 +755,10 @@ func (d *SQLDirectory) SetAuditRetentionDays(days int) error {
 	return err
 }
 
-func pruneAnchorTargetTx(tx *sql.Tx, beforeUnix int64) (maxID int64, anchorHash string, found bool, err error) {
+func pruneShardAnchorTargetTx(tx *sql.Tx, chainID int, beforeUnix int64) (maxID int64, anchorHash string, found bool, err error) {
 	err = tx.QueryRow(
-		`SELECT id, event_hash FROM audit_events WHERE occurred_at < ? ORDER BY id DESC LIMIT 1`,
-		beforeUnix,
+		`SELECT id, event_hash FROM audit_events WHERE chain_id = ? AND occurred_at < ? ORDER BY id DESC LIMIT 1`,
+		chainID, beforeUnix,
 	).Scan(&maxID, &anchorHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, "", false, nil
@@ -534,43 +769,88 @@ func pruneAnchorTargetTx(tx *sql.Tx, beforeUnix int64) (maxID int64, anchorHash 
 	return maxID, anchorHash, true, nil
 }
 
-func deletePrunedAuditTx(tx *sql.Tx, maxID int64, nextAnchor string) (int64, error) {
+func deletePrunedShardAuditTx(tx *sql.Tx, chainID int, maxID int64, nextAnchor string) (int64, error) {
 	updRes, err := tx.Exec(
-		`UPDATE audit_settings SET pruned_through_id = ?, pruned_anchor_hash = ?, updated_at = ? WHERE id = 1`,
-		maxID, nextAnchor, time.Now().Unix(),
+		`UPDATE audit_chain_heads SET pruned_through_id = ?, pruned_anchor_hash = ?, updated_at = ? WHERE chain_id = ?`,
+		maxID, nextAnchor, time.Now().Unix(), chainID,
 	)
 	if err != nil || updRes == nil {
 		return 0, err
 	}
-	res, err := tx.Exec(`DELETE FROM audit_events WHERE id <= ?`, maxID)
+	res, err := tx.Exec(`DELETE FROM audit_events WHERE chain_id = ? AND id <= ?`, chainID, maxID)
 	if err != nil {
 		return 0, err
 	}
 	return res.RowsAffected()
 }
 
-// PruneAuditEvents deletes events older than beforeUnix while advancing the chain anchor.
-func (d *SQLDirectory) PruneAuditEvents(beforeUnix int64) (deleted int64, err error) {
+func (d *SQLDirectory) pruneSingleAuditShard(chainID int, beforeUnix int64) (deleted, maxID int64, err error) {
 	tx, err := d.db.Begin()
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	defer rollbackTx(tx, &err)
 
-	prunedID, anchorHash, err := lockAuditChainTx(tx)
-	if err != nil || prunedID < 0 {
-		return 0, err
+	head, err := lockAuditShardTx(tx, chainID)
+	if err != nil || head.PrunedThroughID < 0 {
+		return 0, 0, err
 	}
-	maxID, nextAnchor, found, err := pruneAnchorTargetTx(tx, beforeUnix)
-	if err != nil || !found || (anchorHash == "" && nextAnchor == "") {
-		return 0, err
+	maxID, nextAnchor, found, err := pruneShardAnchorTargetTx(tx, chainID, beforeUnix)
+	if err != nil || !found || nextAnchor == "" {
+		return 0, 0, err
 	}
-	deleted, err = deletePrunedAuditTx(tx, maxID, nextAnchor)
+	deleted, err = deletePrunedShardAuditTx(tx, chainID, maxID, nextAnchor)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	if err = tx.Commit(); err != nil {
+		return 0, 0, err
+	}
+	return deleted, maxID, nil
+}
+
+func (d *SQLDirectory) listPrunableAuditShards(beforeUnix int64) (shards []int, err error) {
+	rows, err := d.db.Query(`SELECT DISTINCT chain_id FROM audit_events WHERE occurred_at < ? ORDER BY chain_id ASC`, beforeUnix)
+	if err != nil {
+		return nil, err
+	}
+	defer closeRows(rows, &err)
+	for rows.Next() {
+		var cid int
+		if sErr := rows.Scan(&cid); sErr != nil {
+			return nil, sErr
+		}
+		shards = append(shards, cid)
+	}
+	return shards, rows.Err()
+}
+
+// PruneAuditEvents deletes events older than beforeUnix across all shards while advancing each shard's chain anchor.
+func (d *SQLDirectory) PruneAuditEvents(beforeUnix int64) (deleted int64, err error) {
+	shards, err := d.listPrunableAuditShards(beforeUnix)
+	if err != nil || len(shards) == 0 {
 		return 0, err
+	}
+	var maxPrunedID int64
+	for i := range shards {
+		n, mID, pErr := d.pruneSingleAuditShard(shards[i], beforeUnix)
+		if pErr != nil {
+			return deleted, pErr
+		}
+		deleted += n
+		if mID > maxPrunedID {
+			maxPrunedID = mID
+		}
+	}
+	if maxPrunedID > 0 {
+		res, uErr := d.db.Exec(
+			`INSERT INTO audit_settings (id, pruned_through_id, updated_at) VALUES (1, ?, ?)
+			 ON DUPLICATE KEY UPDATE pruned_through_id = GREATEST(pruned_through_id, VALUES(pruned_through_id)), updated_at = VALUES(updated_at)`,
+			maxPrunedID, time.Now().Unix(),
+		)
+		if uErr != nil || res == nil {
+			return deleted, uErr
+		}
 	}
 	return deleted, nil
 }

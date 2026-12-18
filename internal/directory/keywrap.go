@@ -51,6 +51,8 @@ const (
 	wrapWebhookSecret         = "webhook-signing-secret"
 	wrapWebhookPrevSecret     = "webhook-prev-signing-secret"
 	wrapWebhookHeaders        = "webhook-custom-headers"
+	wrapSIEMHECToken          = "siem-splunk-hec-token"
+	wrapSIEMClientKey         = "siem-tls-client-key"
 )
 
 // SetKeySecret installs the at-rest wrapping secret for the private keys this

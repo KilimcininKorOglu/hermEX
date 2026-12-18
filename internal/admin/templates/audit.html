@@ -8,6 +8,9 @@
 <a class="button secondary" href="/admin/audit/export?format=csv{{.ExportQuery}}"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "download"}}"/></svg>{{t "auditTrail.exportCSV"}}</a>
 <a class="button secondary" href="/admin/audit/export?format=json{{.ExportQuery}}"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "download"}}"/></svg>{{t "auditTrail.exportJSON"}}</a>
 <a class="button secondary" href="/admin/audit/export?format=ndjson{{.ExportQuery}}"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "download"}}"/></svg>{{t "auditTrail.exportNDJSON"}}</a>
+<a class="button secondary" href="/admin/audit/export?format=cef{{.ExportQuery}}"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "download"}}"/></svg>{{t "auditTrail.exportCEF"}}</a>
+<a class="button secondary" href="/admin/audit/export?format=leef{{.ExportQuery}}"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "download"}}"/></svg>{{t "auditTrail.exportLEEF"}}</a>
+{{if .CanVerifyAudit}}<a class="button secondary" href="/admin/ui/siem"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "send"}}"/></svg>{{t "nav.siem"}}</a>{{end}}
 </div>
 </header>
 

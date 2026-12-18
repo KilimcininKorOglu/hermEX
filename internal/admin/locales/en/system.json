@@ -642,6 +642,8 @@
     "exportCSV": "Export CSV",
     "exportJSON": "Export JSON",
     "exportNDJSON": "Export NDJSON",
+    "exportCEF": "Export CEF",
+    "exportLEEF": "Export LEEF",
     "integrityTitle": "Chain integrity",
     "integrityDesc": "Verify the SHA-256 hash chain from the prune anchor to the latest event.",
     "verifyBtn": "Verify hash chain",

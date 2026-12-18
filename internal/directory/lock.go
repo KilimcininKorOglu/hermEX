@@ -66,6 +66,8 @@ const (
 	LockWebhookDispatch = "hermex_webhook_dispatch"
 	// LockWebhookPrune guards periodic pruning of completed webhook delivery records.
 	LockWebhookPrune = "hermex_webhook_prune"
+	// LockSIEMStream guards real-time SIEM audit streaming across admin instances.
+	LockSIEMStream = "hermex_siem_stream"
 )
 
 // NodeLockName scopes an advisory lock base name by backend node ID while keeping

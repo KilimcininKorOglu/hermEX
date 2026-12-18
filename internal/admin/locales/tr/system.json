@@ -642,6 +642,8 @@
     "exportCSV": "CSV indir",
     "exportJSON": "JSON indir",
     "exportNDJSON": "NDJSON indir",
+    "exportCEF": "CEF indir",
+    "exportLEEF": "LEEF indir",
     "integrityTitle": "Zincir bütünlüğü",
     "integrityDesc": "SHA-256 hash zincirini başlangıç ankrajından son kayda kadar doğrulayın.",
     "verifyBtn": "Hash zincirini doğrula",

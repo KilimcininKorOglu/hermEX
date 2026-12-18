@@ -548,6 +548,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runSSOToolContracts()
 	env.runObservabilityToolContracts()
 	env.runWebhookToolContracts()
+	env.runSIEMToolContracts()
 	env.runBackupToolContracts()
 	env.runCalendarToolContracts()
 	env.runClusterHAToolContracts()
@@ -2383,6 +2384,36 @@ func firstContractWebhookDeliveryID(t *testing.T, raw string) int64 {
 		t.Fatalf("expected dead-letter webhook delivery in %s: err=%v", raw, err)
 	}
 	return list[0].ID
+}
+
+func (e *contractEnv) runSIEMToolContracts() {
+	e.t.Helper()
+	hecSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if _, err := w.Write([]byte(`{"text":"Success","code":0}`)); err != nil {
+			return
+		}
+	}))
+	defer hecSrv.Close()
+
+	callMustFail(e.t, e.sess, "create_siem_sink", map[string]any{
+		"name": "SSRF SIEM", "kind": "splunk_hec", "endpoint": hecSrv.URL,
+		"hec_token": "tok", "allow_internal": false,
+	})
+	sRaw := e.callOK("create_siem_sink", map[string]any{
+		"name": "Contract Splunk", "kind": "splunk_hec", "format": "splunk_json",
+		"endpoint": hecSrv.URL + "/services/collector/event", "hec_token": "contract-hec-secret",
+		"allow_internal": true, "enabled": true, "start_from": "beginning",
+	})
+	sID := unmarshalJSONID(e.t, sRaw, "create_siem_sink")
+	e.callOK("list_siem_sinks", nil)
+	e.callOK("show_siem_sink", map[string]any{"id": sID})
+	e.callOK("update_siem_sink", map[string]any{"id": sID, "hec_index": "audit_contract"})
+	e.callOK("test_siem_sink", map[string]any{"id": sID})
+	e.callOK("pause_siem_sink", map[string]any{"id": sID, "reason": "contract pause"})
+	e.callOK("resume_siem_sink", map[string]any{"id": sID})
+	e.callOK("flush_siem", nil)
+	e.callOK("delete_siem_sink", map[string]any{"id": sID})
 }
 
 func newObservabilityContractHTTPServer(t *testing.T) *httptest.Server {

@@ -44,6 +44,9 @@ type fakeDir struct {
 	webhookSubs           []directory.WebhookSubscription
 	webhookDeliveries     []directory.WebhookDelivery
 	webhookErr            error
+	siemNextID            int64
+	siemSinks             []directory.SIEMSink
+	siemErr               error
 	roles                 []directory.AdminRole
 	perms                 []directory.Permission
 	domains               []directory.DomainInfo
@@ -4660,4 +4663,203 @@ func (f *fakeDir) PruneWebhookDeliveriesBefore(cutoff int64) (int64, error) {
 	}
 	f.webhookDeliveries = kept
 	return removed, nil
+}
+
+func (f *fakeDir) MaxAuditEventID() (int64, error) {
+	var maxID int64
+	for i := range f.auditEvents {
+		if f.auditEvents[i].ID > maxID {
+			maxID = f.auditEvents[i].ID
+		}
+	}
+	return maxID, nil
+}
+
+func (f *fakeDir) ListSIEMSinks() ([]directory.SIEMSink, error) {
+	f.webhookMu.Lock()
+	defer f.webhookMu.Unlock()
+	if f.siemErr != nil {
+		return nil, f.siemErr
+	}
+	out := make([]directory.SIEMSink, len(f.siemSinks))
+	copy(out, f.siemSinks)
+	return out, nil
+}
+
+func (f *fakeDir) ListDueSIEMSinks(now int64) ([]directory.SIEMSink, error) {
+	f.webhookMu.Lock()
+	defer f.webhookMu.Unlock()
+	if f.siemErr != nil {
+		return nil, f.siemErr
+	}
+	var out []directory.SIEMSink
+	for i := range f.siemSinks {
+		s := f.siemSinks[i]
+		if s.Enabled && !s.Paused && s.NextAttemptAt <= now {
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) GetSIEMSink(id int64) (directory.SIEMSink, bool, error) {
+	f.webhookMu.Lock()
+	defer f.webhookMu.Unlock()
+	if f.siemErr != nil {
+		return directory.SIEMSink{}, false, f.siemErr
+	}
+	for i := range f.siemSinks {
+		if f.siemSinks[i].ID == id {
+			return f.siemSinks[i], true, nil
+		}
+	}
+	return directory.SIEMSink{}, false, nil
+}
+
+func (f *fakeDir) CreateSIEMSink(s directory.SIEMSink) (int64, error) {
+	f.webhookMu.Lock()
+	defer f.webhookMu.Unlock()
+	if f.siemErr != nil {
+		return 0, f.siemErr
+	}
+	f.siemNextID++
+	s.ID = f.siemNextID
+	s.HECTokenSet = s.HECToken != ""
+	s.CACertSet = strings.TrimSpace(s.CACertPEM) != ""
+	s.ClientCertSet = strings.TrimSpace(s.ClientCertPEM) != "" && s.ClientKeyPEM != ""
+	if s.BatchSize <= 0 {
+		s.BatchSize = directory.DefaultSIEMBatchSize
+	}
+	if s.AppName == "" {
+		s.AppName = directory.DefaultSIEMAppName
+	}
+	if s.Framing == "" {
+		s.Framing = directory.SIEMFramingOctetCounting
+	}
+	if s.Format == "" {
+		if s.Kind == directory.SIEMKindSplunkHEC {
+			s.Format = directory.SIEMFormatSplunkJSON
+		} else {
+			s.Format = directory.SIEMFormatRFC5424
+		}
+	}
+	now := time.Now().Unix()
+	s.CreatedAt = now
+	s.UpdatedAt = now
+	f.siemSinks = append(f.siemSinks, s)
+	return s.ID, nil
+}
+
+func (f *fakeDir) UpdateSIEMSink(s directory.SIEMSink) (bool, error) {
+	f.webhookMu.Lock()
+	defer f.webhookMu.Unlock()
+	if f.siemErr != nil {
+		return false, f.siemErr
+	}
+	for i := range f.siemSinks {
+		if f.siemSinks[i].ID != s.ID {
+			continue
+		}
+		if s.HECToken == "" && s.HECTokenSet {
+			s.HECToken = f.siemSinks[i].HECToken
+		}
+		if s.ClientKeyPEM == "" && s.ClientCertSet {
+			s.ClientKeyPEM = f.siemSinks[i].ClientKeyPEM
+		}
+		s.HECTokenSet = s.HECToken != ""
+		s.CACertSet = strings.TrimSpace(s.CACertPEM) != ""
+		s.ClientCertSet = strings.TrimSpace(s.ClientCertPEM) != "" && s.ClientKeyPEM != ""
+		s.UpdatedAt = time.Now().Unix()
+		f.siemSinks[i] = s
+		return true, nil
+	}
+	return false, nil
+}
+
+func (f *fakeDir) DeleteSIEMSink(id int64) (bool, error) {
+	f.webhookMu.Lock()
+	defer f.webhookMu.Unlock()
+	if f.siemErr != nil {
+		return false, f.siemErr
+	}
+	for i := range f.siemSinks {
+		if f.siemSinks[i].ID == id {
+			f.siemSinks = slices.Delete(f.siemSinks, i, i+1)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) SetSIEMSinkPaused(id int64, paused bool, reason string) (bool, error) {
+	f.webhookMu.Lock()
+	defer f.webhookMu.Unlock()
+	if f.siemErr != nil {
+		return false, f.siemErr
+	}
+	for i := range f.siemSinks {
+		if f.siemSinks[i].ID != id {
+			continue
+		}
+		f.siemSinks[i].Paused = paused
+		f.siemSinks[i].PausedReason = reason
+		if !paused {
+			f.siemSinks[i].ConsecutiveFails = 0
+			f.siemSinks[i].NextAttemptAt = 0
+			f.siemSinks[i].LastError = ""
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
+func (f *fakeDir) ListAuditEventsForSIEM(afterID int64, gapIDs []int64, limit int) ([]directory.AuditEvent, error) {
+	var out []directory.AuditEvent
+	for i := range f.auditEvents {
+		ev := f.auditEvents[i]
+		if ev.ID > afterID || slices.Contains(gapIDs, ev.ID) {
+			out = append(out, ev)
+			if limit > 0 && len(out) >= limit {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) UpdateSIEMSinkSuccess(id, lastAuditID int64, pendingGaps map[int64]int64, sentDelta int64, now int64) error {
+	f.webhookMu.Lock()
+	defer f.webhookMu.Unlock()
+	for i := range f.siemSinks {
+		if f.siemSinks[i].ID == id {
+			f.siemSinks[i].LastSentAuditID = lastAuditID
+			f.siemSinks[i].PendingGaps = maps.Clone(pendingGaps)
+			f.siemSinks[i].ConsecutiveFails = 0
+			f.siemSinks[i].NextAttemptAt = 0
+			f.siemSinks[i].LastError = ""
+			f.siemSinks[i].EventsSent += sentDelta
+			f.siemSinks[i].LastSentAt = now
+		}
+	}
+	return nil
+}
+
+func (f *fakeDir) UpdateSIEMSinkFailure(id int64, errMsg string, nextAttemptAt int64, autoPauseThreshold int, now int64) (bool, error) {
+	f.webhookMu.Lock()
+	defer f.webhookMu.Unlock()
+	for i := range f.siemSinks {
+		if f.siemSinks[i].ID != id {
+			continue
+		}
+		f.siemSinks[i].ConsecutiveFails++
+		f.siemSinks[i].NextAttemptAt = nextAttemptAt
+		f.siemSinks[i].LastError = errMsg
+		f.siemSinks[i].UpdatedAt = now
+		if autoPauseThreshold > 0 && f.siemSinks[i].ConsecutiveFails >= autoPauseThreshold {
+			f.siemSinks[i].Paused = true
+			f.siemSinks[i].PausedReason = "auto-paused after repeated failures"
+			return true, nil
+		}
+	}
+	return false, nil
 }

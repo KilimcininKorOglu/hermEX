@@ -268,8 +268,8 @@ func TestMCPFineGrainedSeparationOfDuties(t *testing.T) {
 		{
 			name:        "AuditReader",
 			perms:       []directory.Permission{{Name: directory.PermAuditReader}},
-			wantVisible: []string{"list_audit_events", "show_audit_event", "export_audit_events", "verify_audit_chain"},
-			wantHidden:  []string{"set_audit_retention", "list_held_items", "list_dlp_rules", "mailq", "list_backup_targets"},
+			wantVisible: []string{"list_audit_events", "show_audit_event", "export_audit_events", "verify_audit_chain", "list_siem_sinks", "show_siem_sink"},
+			wantHidden:  []string{"set_audit_retention", "create_siem_sink", "delete_siem_sink", "flush_siem", "list_held_items", "list_dlp_rules", "mailq", "list_backup_targets"},
 		},
 		{
 			name:        "QueueOperator",

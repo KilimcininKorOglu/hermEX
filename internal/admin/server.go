@@ -528,6 +528,17 @@ type Directory interface {
 	ReplayWebhookDelivery(id, now int64) (bool, error)
 	ReplaySubscriptionDeadLetters(subID, now int64) (int64, error)
 	PruneWebhookDeliveriesBefore(cutoff int64) (int64, error)
+	MaxAuditEventID() (int64, error)
+	ListSIEMSinks() ([]directory.SIEMSink, error)
+	ListDueSIEMSinks(now int64) ([]directory.SIEMSink, error)
+	GetSIEMSink(id int64) (directory.SIEMSink, bool, error)
+	CreateSIEMSink(s directory.SIEMSink) (int64, error)
+	UpdateSIEMSink(s directory.SIEMSink) (bool, error)
+	DeleteSIEMSink(id int64) (bool, error)
+	SetSIEMSinkPaused(id int64, paused bool, reason string) (bool, error)
+	ListAuditEventsForSIEM(afterID int64, gapIDs []int64, limit int) ([]directory.AuditEvent, error)
+	UpdateSIEMSinkSuccess(id, lastAuditID int64, pendingGaps map[int64]int64, sentDelta int64, now int64) error
+	UpdateSIEMSinkFailure(id int64, errMsg string, nextAttemptAt int64, autoPauseThreshold int, now int64) (bool, error)
 	TryLock(ctx context.Context, name string) (func(), bool, error)
 }
 
@@ -1389,6 +1400,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/ui/sso/bindings/{id}/delete", s.handleUIDeleteSSOBinding)
 	s.registerObservabilityRoutes(mux)
 	s.registerWebhookRoutes(mux)
+	s.registerSIEMRoutes(mux)
 	s.registerBackupRoutes(mux)
 	s.registerMRMRoutes(mux)
 	s.registerEDiscoveryRoutes(mux)

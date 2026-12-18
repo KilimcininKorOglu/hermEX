@@ -217,3 +217,46 @@ func TestAuditConcurrentWritersAndRetentionSettings(t *testing.T) {
 	wantEq(t, "concurrent chain valid", ver.Valid, true)
 	wantEq(t, "concurrent checked count", ver.Checked, workers*perWorker)
 }
+
+func TestAuditShardedChainDetectsTailDeletionAndMultiSourceParallelism(t *testing.T) {
+	d, _, dom1ID, dom2ID := seedAuditDirectory(t)
+	sources := []string{AuditSourceAdminAPI, AuditSourceWebmail, AuditSourceIMAP, AuditSourceMTA, AuditSourceMCP}
+	var wg sync.WaitGroup
+	errs := make(chan error, len(sources)*6)
+	for sIdx, src := range sources {
+		domID := dom1ID
+		if sIdx%2 == 1 {
+			domID = dom2ID
+		}
+		wg.Go(func() {
+			for i := range 6 {
+				id, err := d.RecordAuditEvent(AuditEvent{
+					Source: src, Category: "auth", Action: "auth.login",
+					Actor: fmt.Sprintf("u%d@acme.test", i), DomainID: domID,
+				})
+				if err != nil {
+					errs <- err
+				} else if id <= 0 {
+					errs <- fmt.Errorf("invalid id %d", id)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("parallel multi-shard write failed: %v", err)
+	}
+
+	ver, err := d.VerifyAuditChain()
+	mustNoErr(t, "VerifyAuditChain multi-shard", err)
+	wantEq(t, "multi-shard valid", ver.Valid, true)
+	wantEq(t, "multi-shard checked", ver.Checked, len(sources)*6)
+	if ver.ShardCount < 2 {
+		t.Fatalf("expected multiple active shards, got ShardCount=%d", ver.ShardCount)
+	}
+
+	// Deleting the very last event of a shard must be caught via audit_chain_heads.tail_hash!
+	mustExecAuditSQL(t, d, `DELETE FROM audit_events WHERE id = ?`, ver.LastID)
+	mustVerifyBrokenAt(t, d, ver.LastID)
+}

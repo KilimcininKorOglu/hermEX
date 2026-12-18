@@ -33,7 +33,7 @@ type mcpListAuditIn struct {
 
 type mcpExportAuditIn struct {
 	mcpListAuditIn
-	Format string `json:"format,omitempty" jsonschema:"json, ndjson, or csv (default json)"`
+	Format string `json:"format,omitempty" jsonschema:"json, ndjson, csv, cef, or leef (default json)"`
 }
 
 type mcpSetAuditRetentionIn struct {
@@ -52,7 +52,7 @@ func (s *Server) registerAuditMCPTools(srv *mcp.Server, sess mcpSession) {
 			return http.MethodGet, fmt.Sprintf("/admin/audit/%d", in.ID), nil, nil
 		})
 	apiCallTool(s, srv, sess, tierAuditRead, false, "export_audit_events",
-		"Export scoped audit events as json, ndjson, or RFC 4180 CSV",
+		"Export scoped audit events as json, ndjson, RFC 4180 csv, cef, or leef",
 		func(in mcpExportAuditIn) (string, string, any, error) {
 			fmtName := firstNonEmptyStr(strings.TrimSpace(in.Format), "json")
 			return http.MethodGet, "/admin/audit/export" + buildAuditMCPQuery(in.mcpListAuditIn, fmtName), nil, nil

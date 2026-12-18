@@ -80,6 +80,7 @@
     "servers": "Cluster servers",
     "tls": "TLS certificates",
     "audit": "Audit trail",
+    "siem": "SIEM Streaming",
     "logs": "Logs",
     "mailboxFailures": "Mailbox failures",
     "observability": "Observability & Alerts",
