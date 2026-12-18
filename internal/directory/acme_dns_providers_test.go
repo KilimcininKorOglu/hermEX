@@ -176,3 +176,32 @@ func TestACMEDNSResolutionPrecedence(t *testing.T) {
 	assertResolved("*.pattern.test", patID)
 	assertResolved("*.fallback.test", defID)
 }
+
+func TestACMEDNSOverrideDomainValidation(t *testing.T) {
+	valid := []string{
+		"_acme-auth.e2e.hermesdns.com",
+		"_acme-challenge.delegate.example",
+		"sub._acme-challenge.example.com",
+		"auth.example.com",
+	}
+	for _, dom := range valid {
+		if !validACMEOverrideDomain(dom) {
+			t.Errorf("validACMEOverrideDomain(%q) = false, want true", dom)
+		}
+	}
+	invalid := []string{
+		"",
+		"_bad",
+		"foo._tld",
+		"-bad.example.com",
+		"bad-.example.com",
+		"a..b.example.com",
+		"_.example.com",
+		"bad host.example.com",
+	}
+	for _, dom := range invalid {
+		if validACMEOverrideDomain(dom) {
+			t.Errorf("validACMEOverrideDomain(%q) = true, want false", dom)
+		}
+	}
+}

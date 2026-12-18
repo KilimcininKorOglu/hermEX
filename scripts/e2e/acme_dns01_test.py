@@ -91,11 +91,10 @@ def admin_login(admin_url: str, user: str, password: str, insecure: bool) -> tup
     resp = http_req(opener, "POST", admin_url + "/admin/login", {"login": user, "password": password})
     if resp.status != 200:
         raise RuntimeError(f"admin login failed for {user}: status={resp.status}")
-    csrf = ""
     for cookie in cj:
-        if cookie.name == "hermex_csrf":
-            csrf = cookie.value
-    return opener, csrf
+        if cookie.name == "hermex_admin_csrf":
+            return opener, cookie.value
+    raise RuntimeError("missing hermex_admin_csrf cookie")
 
 
 def admin_call(
@@ -108,23 +107,26 @@ def admin_call(
     return http_req(opener, method, url, data_obj=data_obj, headers={"X-CSRF-Token": csrf})
 
 
-def mcp_call(opener: urllib.request.OpenerDirector, base_url: str, token: str, tool: str, args: dict[str, object]) -> dict[str, object]:
+def mcp_call(opener: urllib.request.OpenerDirector, base_url: str, hdrs: dict[str, str], tool: str, args: dict[str, object]) -> dict[str, object]:
     payload = {
         "jsonrpc": "2.0",
         "id": 1,
         "method": "tools/call",
         "params": {"name": tool, "arguments": args},
     }
-    resp = http_req(
-        opener,
-        "POST",
-        base_url,
-        data_obj=payload,
-        headers={"Authorization": f"Bearer {token}", "Accept": "application/json, text/event-stream"},
-    )
+    resp = http_req(opener, "POST", base_url, data_obj=payload, headers=hdrs)
     if resp.status != 200:
         raise RuntimeError(f"MCP {tool} HTTP {resp.status}: {resp.body[:200]!r}")
     return parse_mcp_body(resp.body)
+
+
+def mcp_ok(res: dict[str, object]) -> bool:
+    if "error" in res:
+        return False
+    inner = res.get("result")
+    if isinstance(inner, dict) and inner.get("isError"):
+        return False
+    return isinstance(inner, dict)
 
 
 def parse_mcp_body(raw: bytes) -> dict[str, object]:
@@ -266,21 +268,35 @@ def verify_rbac(admin_url: str, insecure: bool) -> None:
     record("rbac_auditor_ro", ch_get.status == 200 and ch_post.status == 403, f"get={ch_get.status} post={ch_post.status}")
 
 
-def verify_mcp_parity(opener: urllib.request.OpenerDirector, csrf: str, admin_url: str, dom_name: str, cleanup: CleanupState) -> None:
+def verify_mcp_parity(opener: urllib.request.OpenerDirector, csrf: str, admin_url: str, dom_name: str, insecure: bool, cleanup: CleanupState) -> None:
     tok_resp = admin_call(opener, csrf, "POST", admin_url + "/admin/mcp-tokens", {"name": f"e2e-acme-{secrets.token_hex(4)}", "scope": "read_write"})
-    if tok_resp.status not in (200, 201):
+    tok_data = json.loads(tok_resp.body) if tok_resp.body else {}
+    info = tok_data.get("info", {}) if isinstance(tok_data, dict) else {}
+    if isinstance(info, dict) and info.get("id"):
+        cleanup.mcp_token_id = int(info["id"])
+    token = str(tok_data.get("token", "")) if isinstance(tok_data, dict) else ""
+    if tok_resp.status != 201 or not token.startswith("hxmcp_"):
         record("create_mcp_token", False, f"status={tok_resp.status}")
         return
-    tok_data = json.loads(tok_resp.body)
-    cleanup.mcp_token_id = int(tok_data["id"])
-    token = str(tok_data["token"])
-    mcp_url = admin_url + "/admin/mcp"
 
-    st_res = mcp_call(opener, mcp_url, token, "show_tls_settings", {})
-    list_res = mcp_call(opener, mcp_url, token, "list_acme_dns_providers", {})
-    dns_res = mcp_call(opener, mcp_url, token, "dns_records", {"domain": dom_name}) if dom_name else {}
-    dns_ok = (not dom_name) or ("error" not in dns_res and "_acme-auth.e2e.hermesdns.com" in json.dumps(dns_res))
-    ok = "error" not in st_res and "error" not in list_res and dns_ok
+    mcp_op, _unused_cj = build_opener(insecure)
+    mcp_url = admin_url + "/admin/mcp"
+    hdrs = {"Authorization": f"Bearer {token}", "Accept": "application/json, text/event-stream"}
+    init_r = http_req(
+        mcp_op,
+        "POST",
+        mcp_url,
+        data_obj={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "e2e-acme", "version": "1.0"}}},
+        headers=hdrs,
+    )
+    if sid := init_r.headers.get("mcp-session-id", ""):
+        hdrs["Mcp-Session-Id"] = sid
+
+    st_res = mcp_call(mcp_op, mcp_url, hdrs, "show_tls_settings", {})
+    list_res = mcp_call(mcp_op, mcp_url, hdrs, "list_acme_dns_providers", {})
+    dns_res = mcp_call(mcp_op, mcp_url, hdrs, "dns_records", {"domain": dom_name}) if dom_name else {}
+    dns_ok = (not dom_name) or (mcp_ok(dns_res) and "_acme-auth.e2e.hermesdns.com" in json.dumps(dns_res))
+    ok = init_r.status == 200 and mcp_ok(st_res) and mcp_ok(list_res) and dns_ok
     record("mcp_acme_dns_tools", ok, "show_tls_settings + list_acme_dns_providers + dns_records")
 
 
@@ -317,7 +333,7 @@ def main() -> int:
         pid = verify_provider_crud_and_ssrf(opener, csrf, admin_url, base_url, cleanup)
         dom_name = verify_domain_binding_and_cname(opener, csrf, admin_url, pid, cleanup)
         verify_rbac(admin_url, args.insecure)
-        verify_mcp_parity(opener, csrf, admin_url, dom_name, cleanup)
+        verify_mcp_parity(opener, csrf, admin_url, dom_name, args.insecure, cleanup)
     finally:
         run_cleanup(opener, csrf, admin_url, cleanup)
 

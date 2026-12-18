@@ -587,10 +587,45 @@ func validateACMEDNSTimings(out *ACMEDNSProvider) error {
 }
 
 func validACMEOverrideDomain(domain string) bool {
-	if ValidateDomain(domain) == nil {
+	if domain == "" || len(domain) > 253 {
+		return false
+	}
+	labels := strings.Split(domain, ".")
+	if len(labels) < 2 {
+		return false
+	}
+	last := len(labels) - 1
+	for i, lbl := range labels {
+		if !validACMEOverrideLabel(lbl, i == last) {
+			return false
+		}
+	}
+	return true
+}
+
+func validACMEOverrideLabel(lbl string, isTLD bool) bool {
+	if lbl == "" || len(lbl) > 63 || lbl[0] == '-' || lbl[len(lbl)-1] == '-' {
+		return false
+	}
+	hasAlnum := false
+	for _, r := range lbl {
+		if !isACMEOverrideRune(r, isTLD) {
+			return false
+		}
+		hasAlnum = hasAlnum || isASCIIAlnum(r)
+	}
+	return hasAlnum
+}
+
+func isACMEOverrideRune(r rune, isTLD bool) bool {
+	if isASCIIAlnum(r) || r == '-' {
 		return true
 	}
-	return ValidateDomain(strings.TrimPrefix(domain, "_acme-challenge.")) == nil
+	return !isTLD && r == '_'
+}
+
+func isASCIIAlnum(r rune) bool {
+	return (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')
 }
 
 func validateACMEDNSResolversAndPatterns(resolvers, patterns []string) error {
