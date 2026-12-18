@@ -49,6 +49,7 @@ func main() {
 	mta.EnableTransportRules(dir, cfg.ModerationPath, cfg.Hostname, logger)
 	mta.EnableJournaling(dir, cfg.Hostname, logger)
 	mta.EnableDLP(dir, cfg.ModerationPath, cfg.Hostname, logger)
+	mta.EnableMessageTrace(dir, cfg.NodeIDValue(), "jmap", logger)
 	mta.EnableSieve(dir, logger)
 	router := cluster.NewRouter(cfg.NodeIDValue(), cfg.ClusterEdgeOnly, dir, dir, logger)
 	router.SetDomainLookup(dir)

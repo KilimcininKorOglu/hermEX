@@ -87,6 +87,43 @@ func (s *Server) canOperateQuarantine(userID int64) bool {
 	return s.isSystemAdmin(userID) || s.hasNamedPerm(userID, directory.PermQuarantineOperator)
 }
 
+func (s *Server) canReadAllMessageTraces(userID int64) bool {
+	return s.isSystemReadAdmin(userID) ||
+		s.hasNamedPerm(userID, directory.PermQueueOperator) ||
+		s.hasNamedPerm(userID, directory.PermComplianceAdmin) ||
+		s.hasNamedPerm(userID, directory.PermAuditReader)
+}
+
+// callerMessageTraceScope resolves whether a caller sees all message traces or
+// only traces involving specific domain IDs (OrgAdmin/DomainAdmin/RO).
+func (s *Server) callerMessageTraceScope(userID int64) (all bool, ids []int64, allowed bool, err error) {
+	if s.canReadAllMessageTraces(userID) {
+		return true, nil, true, nil
+	}
+	sc, err := s.callerRuleScopes(userID)
+	if err != nil {
+		return false, nil, false, err
+	}
+	if sc.allRead {
+		return true, nil, true, nil
+	}
+	domains, err := s.dir.ListDomains()
+	if err != nil {
+		return false, nil, false, err
+	}
+	seen := map[int64]bool{}
+	for idx := range domains {
+		d := domains[idx]
+		if slices.Contains(sc.domReadIDs, d.ID) || (d.OrgID > 0 && slices.Contains(sc.orgReadIDs, d.OrgID)) {
+			if !seen[d.ID] {
+				seen[d.ID] = true
+				ids = append(ids, d.ID)
+			}
+		}
+	}
+	return false, ids, sc.hasAnyRead(), nil
+}
+
 // callerQuarantineReadScope returns whether a caller may list quarantine or
 // phishing metadata and which domain IDs apply (OrgAdmin and DomainAdmin/RO are
 // restricted to their domains; SystemAdmin/RO and QuarantineOperator see all).

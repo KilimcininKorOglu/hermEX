@@ -64,6 +64,12 @@ type Session interface {
 	Logout() error
 }
 
+// TLSObserver is optionally implemented by a Session that wants to observe the
+// negotiated TLS version and cipher suite on implicit TLS or STARTTLS links.
+type TLSObserver interface {
+	SetTLSState(state tls.ConnectionState)
+}
+
 // Server accepts SMTP connections and drives them against its Backend.
 type Server struct {
 	Backend   Backend
@@ -291,7 +297,10 @@ func (s *Server) handle(conn net.Conn) {
 	// A session that can validate credentials enables AUTH, but only over TLS,
 	// so the EHLO advertisement is also gated on the link being secured.
 	_, canAuth := sess.(Authenticator)
-	_, isTLS := conn.(*tls.Conn)
+	tc, isTLS := conn.(*tls.Conn)
+	if isTLS {
+		notifyTLSObserver(sess, tc)
+	}
 	_, submission := conn.(submissionConn)
 	c := &smtpConn{
 		srv:        s,
@@ -425,8 +434,26 @@ func (c *smtpConn) cmdSTARTTLS(string) bool {
 	// EHLO over the secured link.
 	c.resetTxn()
 	c.greeted, c.helo = false, ""
+	if obs, ok := c.sess.(TLSObserver); ok {
+		obs.SetTLSState(tc.ConnectionState())
+	}
 	c.event(logging.LevelInfo, "starttls", nil)
 	return true
+}
+
+func notifyTLSObserver(sess Session, tc *tls.Conn) {
+	obs, ok := sess.(TLSObserver)
+	if !ok {
+		return
+	}
+	st := tc.ConnectionState()
+	if !st.HandshakeComplete {
+		if err := tc.Handshake(); err != nil {
+			return
+		}
+		st = tc.ConnectionState()
+	}
+	obs.SetTLSState(st)
 }
 
 func (c *smtpConn) cmdMAIL(arg string) bool {

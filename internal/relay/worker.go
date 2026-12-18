@@ -181,7 +181,26 @@ type Worker struct {
 	// Now overrides wall-clock time in tests; nil uses time.Now.
 	Now func() time.Time
 
+	// OnAttempt, when set, receives a trace snapshot for every outbound relay attempt and outcome.
+	OnAttempt func(AttemptTrace)
+
 	egress atomic.Pointer[egressState]
+}
+
+// AttemptTrace describes one outbound relay delivery attempt or lifecycle transition.
+type AttemptTrace struct {
+	Item       Item
+	Status     string
+	Stage      string
+	RemoteHost string
+	RemoteIP   string
+	EgressIP   string
+	TLSVersion string
+	TLSCipher  string
+	TLSPolicy  string
+	SMTPCode   int
+	Summary    string
+	OccurredAt time.Time
 }
 
 // SetEgressConfig installs the polled outbound egress IP pool snapshot on Worker.
@@ -285,8 +304,14 @@ type RequireTLSError struct {
 func (e *RequireTLSError) Error() string { return e.Reason }
 
 type deliverOutcome struct {
-	host      string
-	remoteDSN bool
+	host       string
+	remoteIP   string
+	egressIP   string
+	tlsVersion string
+	tlsCipher  string
+	tlsPolicy  string
+	smtpCode   int
+	remoteDSN  bool
 }
 
 const (
@@ -487,6 +512,7 @@ func (w *Worker) attempt(it Item, now time.Time) (bool, error) {
 	})
 	observability.EndSpan(span, e)
 	if e == nil {
+		w.emitAttempt(it, out, "relay_delivered", "delivered", 250, "accepted by remote server", now)
 		w.notifyDelivered(it, out)
 		if se := w.settleDelivered(it); se != nil {
 			return false, se
@@ -500,12 +526,40 @@ func (w *Worker) attempt(it Item, now time.Time) (bool, error) {
 		return false, ce
 	}
 	if errors.Is(e, lifecycle.ErrPanicked) {
+		w.emitAttempt(it, out, "relay_held", "held", 0, e.Error(), now)
 		return false, w.settleHeld(it, e)
 	}
 	if defErr, ok := isEgressDefer(e); ok {
+		w.emitAttempt(it, out, "relay_deferred", "deferred", 0, defErr.Reason, now)
 		return false, w.settleEgressDefer(it, defErr)
 	}
-	return false, w.settleFailure(it, now, e)
+	return false, w.settleFailure(it, now, e, out)
+}
+
+func (w *Worker) emitAttempt(it Item, out deliverOutcome, stage, status string, code int, summary string, when time.Time) {
+	if w.OnAttempt == nil {
+		return
+	}
+	if code == 0 {
+		code = out.smtpCode
+	}
+	if when.IsZero() {
+		when = w.currentTime()
+	}
+	w.OnAttempt(AttemptTrace{
+		Item:       it,
+		Stage:      stage,
+		Status:     status,
+		RemoteHost: out.host,
+		RemoteIP:   out.remoteIP,
+		EgressIP:   out.egressIP,
+		TLSVersion: out.tlsVersion,
+		TLSCipher:  out.tlsCipher,
+		TLSPolicy:  out.tlsPolicy,
+		SMTPCode:   code,
+		Summary:    summary,
+		OccurredAt: when,
+	})
 }
 
 func (w *Worker) settleEgressDefer(it Item, defErr *EgressDeferError) error {
@@ -555,10 +609,13 @@ func (w *Worker) settleDelivered(it Item) error {
 // settleFailure settles a recipient delivery answered with an error: give up on a
 // permanent rejection or once attempts are exhausted, otherwise defer with an
 // exponential backoff so a transient outage is retried, not lost.
-func (w *Worker) settleFailure(it Item, now time.Time, e error) error {
+func (w *Worker) settleFailure(it Item, now time.Time, e error, out deliverOutcome) error {
+	code := smtpCodeOf(e)
 	if isPermanent(e) || it.Attempts+1 >= w.maxAttempts() {
+		w.emitAttempt(it, out, "bounce", "bounced", code, e.Error(), now)
 		return w.settleGiveUp(it, now, e)
 	}
+	w.emitAttempt(it, out, "relay_deferred", "deferred", code, e.Error(), now)
 	if re := w.Spool.Retry(it.RecipientID, now.Add(w.retryDelay(it.Attempts)), e.Error()); re != nil {
 		return re
 	}
@@ -566,6 +623,13 @@ func (w *Worker) settleFailure(it Item, now time.Time, e error) error {
 	observability.RecordRelayDelivery("deferred", rcptDomain(it.Recipient))
 	w.log(logging.LevelWarn, "relay.defer", it, e)
 	return nil
+}
+
+func smtpCodeOf(err error) int {
+	if terr, ok := errors.AsType[*textproto.Error](err); ok && terr != nil {
+		return terr.Code
+	}
+	return 0
 }
 
 func (w *Worker) notifyDelivered(it Item, out deliverOutcome) {
@@ -771,8 +835,7 @@ func (w *Worker) deliverWithOutcome(it Item) (deliverOutcome, error) {
 	// decided every message leaves through this one server, so there is no MX to
 	// resolve and no recipient-domain TLS policy that could describe it.
 	if gw, ok := w.gatewayFor(domainPart(it.From)); ok {
-		remoteDSN, err := w.sendVia(gw, it)
-		return deliverOutcome{host: gw.Host, remoteDSN: remoteDSN}, err
+		return w.sendVia(gw, it)
 	}
 	hosts, err := w.mailExchangers(domain)
 	if err != nil {
@@ -787,27 +850,29 @@ func (w *Worker) deliverWithOutcome(it Item) (deliverOutcome, error) {
 func (w *Worker) deliverToHosts(hosts []string, domain string, it Item, pol *mtasts.Policy) (deliverOutcome, error) {
 	enforce := (it.RequireTLS || !hasTLSRequiredNo(it.Body)) && pol != nil && pol.Mode == mtasts.ModeEnforce
 	var lastErr error
+	var lastOut deliverOutcome
 	var reqErr *RequireTLSError
 	for idx := range hosts {
 		host := hosts[idx]
-		remoteDSN, err := w.deliverToSingleHost(host, domain, it, pol, enforce)
+		out, err := w.deliverToSingleHost(host, domain, it, pol, enforce)
 		if err == nil {
-			return deliverOutcome{host: host, remoteDSN: remoteDSN}, nil
+			return out, nil
 		}
+		lastOut = out
 		lastErr = err
 		if rErr, ok := errors.AsType[*RequireTLSError](err); ok {
 			reqErr = rErr
 		}
 	}
 	if it.RequireTLS && reqErr != nil {
-		return deliverOutcome{}, reqErr
+		return lastOut, reqErr
 	}
-	return deliverOutcome{}, lastErr
+	return lastOut, lastErr
 }
 
-func (w *Worker) deliverToSingleHost(host, domain string, it Item, pol *mtasts.Policy, enforce bool) (bool, error) {
+func (w *Worker) deliverToSingleHost(host, domain string, it Item, pol *mtasts.Policy, enforce bool) (deliverOutcome, error) {
 	if enforce && !pol.MatchesMX(host) {
-		return false, fmt.Errorf("mtasts: %s is not listed in the enforce policy for %s", host, domain)
+		return deliverOutcome{host: host}, fmt.Errorf("mtasts: %s is not listed in the enforce policy for %s", host, domain)
 	}
 	return w.sendWithOutcome(host, it, pol)
 }
@@ -823,8 +888,8 @@ func (w *Worker) deliverSplitWithOutcome(domain string, it Item) (handled bool, 
 	if host == "" {
 		return false, deliverOutcome{}, nil
 	}
-	remoteDSN, err := w.sendWithOutcome(host, it, nil)
-	return true, deliverOutcome{host: host, remoteDSN: remoteDSN}, err
+	out, err = w.sendWithOutcome(host, it, nil)
+	return true, out, err
 }
 
 // mailExchangers resolves a domain to the hosts to try, in priority order.
@@ -866,52 +931,97 @@ func (w *Worker) stsPolicy(domain string, it Item) *mtasts.Policy {
 // validation is checked and recorded for TLS-RPT without failing delivery;
 // otherwise TLS is opportunistic.
 func (w *Worker) send(host string, it Item, pol *mtasts.Policy) error {
-	if remoteDSN, err := w.sendWithOutcome(host, it, pol); err != nil {
-		return err
-	} else if !remoteDSN {
-		return nil
-	}
-	return nil
+	_, err := w.sendWithOutcome(host, it, pol)
+	return err
 }
 
-func (w *Worker) sendWithOutcome(host string, it Item, pol *mtasts.Policy) (remoteDSN bool, err error) {
+func (w *Worker) sendWithOutcome(host string, it Item, pol *mtasts.Policy) (out deliverOutcome, err error) {
+	out = deliverOutcome{host: host}
 	sel, err := w.selectEgressForItem(host, it)
 	if err != nil {
-		return false, err
+		return out, err
 	}
+	out.egressIP = sel.IPSpec.IP
 	if sel.FallbackWarn != "" {
 		w.log(logging.LevelWarn, "relay.egress.fallback", it, errors.New(sel.FallbackWarn))
 	}
 	raw, err := w.dialHostForEgress(host, sel.IPSpec.IP)
 	if err != nil {
 		w.recordEgressOutcome(it, sel, err)
-		return false, err
+		return out, err
 	}
+	out.remoteIP = peerIPString(raw.RemoteAddr())
 	// A session without its deadline could hang on a stalled exchanger forever.
 	if err := raw.SetDeadline(time.Now().Add(sessionTimeout)); err != nil {
 		err = errors.Join(err, raw.Close())
 		w.recordEgressOutcome(it, sel, err)
-		return false, err
+		return out, err
 	}
 	conn := &turnCapConn{Conn: raw}
 	c, err := smtp.NewClient(conn, host)
 	if err != nil {
 		err = errors.Join(err, conn.Close())
 		w.recordEgressOutcome(it, sel, err)
-		return false, err
+		return out, err
 	}
 	defer func() {
 		closeSession(c, &err)
 		w.recordEgressOutcome(it, sel, err)
 	}()
+	return w.runRelayClientSession(c, conn, host, it, pol, sel.IPSpec.HeloName, out)
+}
 
-	if err := c.Hello(w.heloFor(conn.LocalAddr(), sel.IPSpec.HeloName)); err != nil {
-		return false, err
+func (w *Worker) runRelayClientSession(c *smtp.Client, conn net.Conn, host string, it Item, pol *mtasts.Policy, heloName string, out deliverOutcome) (deliverOutcome, error) {
+	if err := c.Hello(w.heloFor(conn.LocalAddr(), heloName)); err != nil {
+		out.smtpCode = smtpCodeOf(err)
+		return out, err
 	}
-	if err := w.negotiateTLS(c, host, it, pol); err != nil {
-		return false, err
+	policyType, err := w.negotiateTLSWithPolicy(c, host, it, pol)
+	out.tlsPolicy = policyType
+	populateClientTLS(c, &out)
+	if err != nil {
+		out.smtpCode = smtpCodeOf(err)
+		return out, err
 	}
-	return sendMessage(c, it, host)
+	remoteDSN, err := sendMessage(c, it, host)
+	out.remoteDSN = remoteDSN
+	out.smtpCode = smtpCodeOf(err)
+	return out, err
+}
+
+func peerIPString(addr net.Addr) string {
+	if addr == nil {
+		return ""
+	}
+	host, port, err := net.SplitHostPort(addr.String())
+	if err == nil && host != "" && port != "" {
+		return host
+	}
+	return addr.String()
+}
+
+func populateClientTLS(c *smtp.Client, out *deliverOutcome) {
+	st, ok := c.TLSConnectionState()
+	if !ok {
+		return
+	}
+	out.tlsVersion = formatRelayTLSVersion(st.Version)
+	out.tlsCipher = tls.CipherSuiteName(st.CipherSuite)
+}
+
+func formatRelayTLSVersion(v uint16) string {
+	switch v {
+	case tls.VersionTLS13:
+		return "TLS 1.3"
+	case tls.VersionTLS12:
+		return "TLS 1.2"
+	case tls.VersionTLS11:
+		return "TLS 1.1"
+	case tls.VersionTLS10:
+		return "TLS 1.0"
+	default:
+		return ""
+	}
 }
 
 func (w *Worker) selectEgressForItem(host string, it Item) (EgressSelection, error) {
@@ -1014,14 +1124,16 @@ func (w *Worker) maybeAutoPauseEgress(it Item, spec EgressIPSpec, daySent, dayTe
 	w.log(logging.LevelWarn, "relay.egress.auto_paused", it, errors.New(reason))
 }
 
-func (w *Worker) sendVia(gw Gateway, it Item) (remoteDSN bool, err error) {
+func (w *Worker) sendVia(gw Gateway, it Item) (out deliverOutcome, err error) {
+	out = deliverOutcome{host: gw.Host, tlsPolicy: "gateway"}
 	addr := net.JoinHostPort(gw.Host, strconv.Itoa(gw.Port))
 	conn, err := w.dialGateway(addr)
 	if err != nil {
-		return false, err
+		return out, err
 	}
+	out.remoteIP = peerIPString(conn.RemoteAddr())
 	if err := conn.SetDeadline(time.Now().Add(sessionTimeout)); err != nil {
-		return false, errors.Join(err, conn.Close())
+		return out, errors.Join(err, conn.Close())
 	}
 	conn = &turnCapConn{Conn: conn}
 	if gw.ImplicitTLS {
@@ -1029,20 +1141,28 @@ func (w *Worker) sendVia(gw Gateway, it Item) (remoteDSN bool, err error) {
 	}
 	c, err := smtp.NewClient(conn, gw.Host)
 	if err != nil {
-		return false, errors.Join(err, conn.Close())
+		return out, errors.Join(err, conn.Close())
 	}
 	defer closeSession(c, &err)
 
 	if err := c.Hello(w.heloName(conn.LocalAddr())); err != nil {
-		return false, err
+		out.smtpCode = smtpCodeOf(err)
+		return out, err
 	}
-	if err := w.ensureGatewayTLS(c, gw, it); err != nil {
-		return false, err
+	err = w.ensureGatewayTLS(c, gw, it)
+	populateClientTLS(c, &out)
+	if err != nil {
+		out.smtpCode = smtpCodeOf(err)
+		return out, err
 	}
 	if err := gatewayAuth(c, gw); err != nil {
-		return false, err
+		out.smtpCode = smtpCodeOf(err)
+		return out, err
 	}
-	return sendMessage(c, it, gw.Host)
+	remoteDSN, err := sendMessage(c, it, gw.Host)
+	out.remoteDSN = remoteDSN
+	out.smtpCode = smtpCodeOf(err)
+	return out, err
 }
 
 // dialGateway opens the connection to a gateway address, using the injected dialer when a
@@ -1097,7 +1217,7 @@ func gatewayAuth(c *smtp.Client, gw Gateway) error {
 // and records outcomes under policy-type sts (RFC 8460) while delivering
 // opportunistically. Otherwise STARTTLS is opportunistic (RFC 7435): encrypt
 // when advertised, accepting any certificate.
-func (w *Worker) negotiateTLS(c *smtp.Client, host string, it Item, pol *mtasts.Policy) error {
+func (w *Worker) negotiateTLSWithPolicy(c *smtp.Client, host string, it Item, pol *mtasts.Policy) (string, error) {
 	relaxed := !it.RequireTLS && hasTLSRequiredNo(it.Body)
 	var daneRecs []dane.Record
 	var daneTLS bool
@@ -1105,7 +1225,7 @@ func (w *Worker) negotiateTLS(c *smtp.Client, host string, it Item, pol *mtasts.
 		var err error
 		daneRecs, daneTLS, err = w.lookupTLSA(host, it)
 		if err != nil {
-			return err
+			return "", err
 		}
 	}
 	stsEnforce := !relaxed && pol != nil && pol.Mode == mtasts.ModeEnforce
@@ -1113,13 +1233,13 @@ func (w *Worker) negotiateTLS(c *smtp.Client, host string, it Item, pol *mtasts.
 	policyType := tlsPolicyType(daneTLS, stsEnforce, stsTesting)
 
 	if hasExt(c, "STARTTLS") {
-		return w.startTLS(c, host, it, daneRecs, pol, policyType, stsEnforce, stsTesting)
+		return policyType, w.startTLS(c, host, it, daneRecs, pol, policyType, stsEnforce, stsTesting)
 	}
 	if it.RequireTLS {
 		w.recordTLS(it, host, policyType, tlsrpt.ResultStartTLSNotSupported)
-		return &RequireTLSError{Reason: fmt.Sprintf("requiretls: %s does not offer STARTTLS", host)}
+		return policyType, &RequireTLSError{Reason: fmt.Sprintf("requiretls: %s does not offer STARTTLS", host)}
 	}
-	return w.handleNoSTARTTLS(host, it, policyType, stsEnforce, stsTesting, daneTLS)
+	return policyType, w.handleNoSTARTTLS(host, it, policyType, stsEnforce, stsTesting, daneTLS)
 }
 
 func (w *Worker) handleNoSTARTTLS(host string, it Item, policyType string, stsEnforce, stsTesting, daneTLS bool) error {
@@ -1295,40 +1415,38 @@ func checkSMTPUTF8(c *smtp.Client, it Item, host string) error {
 }
 
 func buildMailFromCmd(c *smtp.Client, it Item, remoteDSN bool) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "MAIL FROM:<%s>", it.From)
+	parts := []string{fmt.Sprintf("MAIL FROM:<%s>", it.From)}
 	if hasExt(c, "8BITMIME") {
-		b.WriteString(" BODY=8BITMIME")
+		parts = append(parts, " BODY=8BITMIME")
 	}
 	if hasExt(c, "SMTPUTF8") {
-		b.WriteString(" SMTPUTF8")
+		parts = append(parts, " SMTPUTF8")
 	}
 	if it.RequireTLS {
-		b.WriteString(" REQUIRETLS")
+		parts = append(parts, " REQUIRETLS")
 	}
 	if remoteDSN {
 		if it.RET != "" {
-			fmt.Fprintf(&b, " RET=%s", it.RET)
+			parts = append(parts, fmt.Sprintf(" RET=%s", it.RET))
 		}
 		if it.ENVID != "" {
-			fmt.Fprintf(&b, " ENVID=%s", it.ENVID)
+			parts = append(parts, fmt.Sprintf(" ENVID=%s", it.ENVID))
 		}
 	}
-	return b.String()
+	return strings.Join(parts, "")
 }
 
 func buildRcptToCmd(it Item, remoteDSN bool) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "RCPT TO:<%s>", it.Recipient)
+	parts := []string{fmt.Sprintf("RCPT TO:<%s>", it.Recipient)}
 	if remoteDSN {
 		if it.Notify != "" {
-			fmt.Fprintf(&b, " NOTIFY=%s", it.Notify)
+			parts = append(parts, fmt.Sprintf(" NOTIFY=%s", it.Notify))
 		}
 		if it.ORCPT != "" {
-			fmt.Fprintf(&b, " ORCPT=%s", it.ORCPT)
+			parts = append(parts, fmt.Sprintf(" ORCPT=%s", it.ORCPT))
 		}
 	}
-	return b.String()
+	return strings.Join(parts, "")
 }
 
 func sendChunked(c *smtp.Client, mailCmd, rcptCmd string, body []byte) error {

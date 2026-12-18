@@ -138,6 +138,9 @@ type session struct {
 	bimiRoots      func() []*x509.Certificate
 	bimiResolver   bimi.Resolver
 	bimiClient     *http.Client
+	tlsVersion     string
+	tlsCipher      string
+	traceIDs       map[string]string
 }
 
 // addForward adds an external recipient a local domain relays this message to.
@@ -678,6 +681,7 @@ func (s *session) Data(r io.Reader) error {
 		return err
 	}
 	received := time.Now()
+	s.traceStart(raw, received)
 	avDec, avInfo := s.avVerdictWithStatus(raw, received)
 	switch avDec {
 	case avTempFail:
@@ -686,6 +690,7 @@ func (s *session) Data(r io.Reader) error {
 		return nil // quarantined: 250 to the sender, nothing filed or relayed
 	}
 	sc := s.scoreInbound(raw, received)
+	s.traceAntispam(sc, received)
 	if sc.verdict.DMARCSMTPReject {
 		return &smtp.PermError{Message: "5.7.1 message rejected due to DMARC policy"}
 	}
@@ -732,7 +737,7 @@ func (s *session) avVerdictWithStatus(raw []byte, received time.Time) (avDecisio
 	for _, g := range s.forwards {
 		external = append(external, relayAddrs(g.rcpts)...)
 	}
-	return scanMessageLabelledWithStatus(s.accounts, mode, s.from, avRecipients(s.targets, external), raw, received, "")
+	return scanMessageLabelledWithTrace(s.accounts, mode, s.from, avRecipients(s.targets, external), raw, received, "", s.traceIDs)
 }
 
 // scoring is one message's spam verdict plus the message-level filing it implies.
@@ -831,17 +836,16 @@ func formatBIMIHeaders(br bimi.Result) string {
 	if br.Location == "" {
 		return ""
 	}
-	var b strings.Builder
-	b.WriteString("BIMI-Location: " + br.Location + "\r\n")
+	lines := []string{"BIMI-Location: " + br.Location + "\r\n"}
 	if br.Verified {
-		b.WriteString("BIMI-Verified: true\r\n")
+		lines = append(lines, "BIMI-Verified: true\r\n")
 		if len(br.IndicatorSVG) > 0 {
-			b.WriteString("BIMI-Indicator: " + base64.StdEncoding.EncodeToString(br.IndicatorSVG) + "\r\n")
+			lines = append(lines, "BIMI-Indicator: "+base64.StdEncoding.EncodeToString(br.IndicatorSVG)+"\r\n")
 		}
 	} else {
-		b.WriteString("BIMI-Verified: false\r\n")
+		lines = append(lines, "BIMI-Verified: false\r\n")
 	}
-	return b.String()
+	return strings.Join(lines, "")
 }
 
 // recordVerdict persists the verdict for the admin Spam History view. It is
@@ -871,14 +875,17 @@ func (s *session) deliverTargets(sc scoring, avInfo sieve.VirusInfo, received ti
 		tRaw = markDeliveryHeaders(t, tRaw)
 		meta := buildSessionDeliveryMeta(s, t, sc, avInfo, tFolder)
 		if t.remote {
+			traceLocalDelivery(s.traceIDs, t.addr, tFolder, t.homeserver, nil, received)
 			appendRemoteBatchWithMeta(batches, t, tRaw, nil, tFolder, meta)
 			continue
 		}
 		if err := deliverWithMeta(s.accounts, s.from, t.addr, t.path, tRaw, received, tFolder, meta); err != nil {
+			traceLocalDelivery(s.traceIDs, t.addr, tFolder, 0, err, received)
 			observability.RecordMTADelivery("deferred", addrDomain(t.addr))
 			s.logDeliveryFailure(t, err)
 			return &smtp.TempError{Message: "4.3.0 could not deliver the message, please retry later"}
 		}
+		traceLocalDelivery(s.traceIDs, t.addr, tFolder, 0, nil, received)
 		observability.RecordMTADelivery("delivered", addrDomain(t.addr))
 		s.logger.Emit(logging.Event{Level: logging.LevelInfo, Subsystem: logging.MTA, Name: "delivery.ok", User: t.addr, RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from}})
 	}
@@ -912,6 +919,8 @@ func (s *session) emitLocalSuccessDSNs(when time.Time) {
 		}
 		if err := EmitDSNReport(s.accounts, s.spool, s.from, report, when); err != nil {
 			logPassFailure("success-dsn-deliver", s.from, logging.Fields{"recipient": t.addr}, err)
+		} else {
+			traceDSNEmitted(s.traceIDs, t.addr, "success", "local success DSN emitted", when)
 		}
 	}
 }
@@ -1076,10 +1085,12 @@ func (s *session) queueRelay(raw []byte, received time.Time) error {
 		enqueue = s.spool.EnqueueForwardWithOptions
 	}
 	if err := enqueue(s.from, s.ret, s.envid, s.relayTargets, raw, received, relay.EnqueueOptions{RequireTLS: s.requireTLS}); err != nil {
+		traceRelayQueued(s.traceIDs, relayAddrs(s.relayTargets), s.requireTLS, s.authUser == "", err, received)
 		s.logger.Emit(logging.Event{Level: logging.LevelError, Subsystem: logging.MTA, Name: "relay.fail", User: s.authUser, RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from, "recipients": len(s.relayTargets)}, Err: err.Error()})
 		// The spool is a local database; a write failure is transient, so defer.
 		return &smtp.TempError{Message: "4.3.0 could not queue the message, please retry later"}
 	}
+	traceRelayQueued(s.traceIDs, relayAddrs(s.relayTargets), s.requireTLS, s.authUser == "", nil, received)
 	s.logger.Emit(logging.Event{Level: logging.LevelInfo, Subsystem: logging.MTA, Name: "relay.queued", User: s.authUser, RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from, "recipients": len(s.relayTargets)}})
 	return nil
 }
@@ -1093,9 +1104,11 @@ func (s *session) queueForwards(body []byte, received time.Time) error {
 		from := s.forwarding.ReversePath(s.from, g.domain, received)
 		sealed := s.forwarding.Seal(body, g.domain, received)
 		if err := s.spool.EnqueueForwardWithOptions(from, s.ret, s.envid, g.rcpts, sealed, received, relay.EnqueueOptions{RequireTLS: s.requireTLS}); err != nil {
+			traceRelayQueued(s.traceIDs, relayAddrs(g.rcpts), s.requireTLS, true, err, received)
 			s.logger.Emit(logging.Event{Level: logging.LevelError, Subsystem: logging.MTA, Name: "forward.fail", RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from, "domain": g.domain, "recipients": len(g.rcpts)}, Err: err.Error()})
 			return &smtp.TempError{Message: "4.3.0 could not queue the message, please retry later"}
 		}
+		traceRelayQueued(s.traceIDs, relayAddrs(g.rcpts), s.requireTLS, true, nil, received)
 		s.logger.Emit(logging.Event{Level: logging.LevelInfo, Subsystem: logging.MTA, Name: "forward.queued", RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from, "domain": g.domain, "recipients": len(g.rcpts)}})
 	}
 	return nil
@@ -1109,6 +1122,7 @@ func (s *session) Reset() {
 	s.ret = ""
 	s.envid = ""
 	s.requireTLS = false
+	s.traceIDs = nil
 }
 func (s *session) Logout() error { return nil }
 
@@ -1168,7 +1182,12 @@ func Deliver(accounts directory.Accounts, from string, recipients []string, raw 
 // source already handled the original arrival, and a bulk pull must not flood the
 // original senders.
 func DeliverRetrieved(accounts directory.Accounts, recipient string, raw []byte, received time.Time) (unresolved []string, err error) {
-	return deliverEach(accounts, "", []string{recipient}, raw, raw, received)
+	tids := traceSubmissionStart(accounts, "", []string{recipient}, raw, "fetchmail", received)
+	unres, dErr := deliverEach(accounts, "", []string{recipient}, raw, raw, received)
+	if len(unres) == 0 {
+		traceLocalDelivery(tids, recipient, int64(mapi.PrivateFIDInbox), 0, dErr, received)
+	}
+	return unres, dErr
 }
 
 // deliverEach files stored into the INBOX of every recipient that resolves to a
@@ -1367,7 +1386,8 @@ func deliverAndRelayWithDLP(accounts directory.Accounts, spool *relay.Spool, fro
 	if err := checkSubmissionPolicy(accounts, spool, from, recipients, raw); err != nil {
 		return deliverResult{unresolved: recipients}, err
 	}
-	if scanMessage(accounts, avSubmission, from, recipients, raw, received) == avHandled {
+	traceIDs := traceSubmissionStart(accounts, from, recipients, raw, "", received)
+	if avDec, virusInfo := scanMessageLabelledWithTrace(accounts, avSubmission, from, recipients, raw, received, "", traceIDs); avDec == avHandled && virusInfo.Tested {
 		return deliverResult{}, ErrVirusBlocked
 	}
 	// A distribution-list recipient expands to its members before delivery; a list
@@ -1382,7 +1402,7 @@ func deliverAndRelayWithDLP(accounts directory.Accounts, spool *relay.Spool, fro
 	// to bounce, never a silent drop.
 	leaves, dests := applyForwardsWithLineage(accounts, leaves, forwardedFrom)
 	leaves = append(leaves, dests...)
-	nextRaw, dlpHandled, dlpErr := applySubmissionDLP(accounts, spool, from, from, leaves, raw, received, dlpOpts)
+	nextRaw, dlpHandled, dlpErr := applySubmissionDLPWithTrace(accounts, spool, from, from, leaves, raw, received, dlpOpts, traceIDs)
 	if dlpErr != nil {
 		return deliverResult{unresolved: append(leaves, refused...)}, dlpErr
 	}
@@ -1390,23 +1410,43 @@ func deliverAndRelayWithDLP(accounts directory.Accounts, spool *relay.Spool, fro
 		return deliverResult{unresolved: refused, localRaw: raw}, nil
 	}
 	raw = nextRaw
-	if handled, trRes, trErr := applySubmissionTransportRules(accounts, spool, from, envelope, leaves, refused, expandedFrom, forwardedFrom, raw, received); handled {
+	if handled, trRes, trErr := applySubmissionTransportRulesWithTrace(accounts, spool, from, envelope, leaves, refused, expandedFrom, forwardedFrom, raw, received, traceIDs); handled {
 		return trRes, trErr
 	}
 	localRaw, relayRaw := outgoingCopies(accounts, from, raw)
-	unresolved, err := Deliver(accounts, envelope, leaves, localRaw, received)
+	unresolved, err := relayIfUnresolved(accounts, spool, envelope, leaves, localRaw, relayRaw, received, traceIDs)
 	if err != nil {
 		return deliverResult{unresolved: append(unresolved, refused...)}, err
 	}
-	if spool != nil && len(unresolved) > 0 {
-		stuck, e := relayUnresolved(accounts, spool, envelope, unresolved, relayRaw, received)
-		if e != nil {
-			return deliverResult{unresolved: append(stuck, refused...)}, e
-		}
-		unresolved = stuck
-	}
 	journalSubmission(accounts, spool, from, raw, leaves, expandedFrom, forwardedFrom, received)
 	return deliverResult{unresolved: append(unresolved, refused...), localRaw: localRaw}, nil
+}
+
+func relayIfUnresolved(accounts directory.Accounts, spool *relay.Spool, envelope string, leaves []string, localRaw, relayRaw []byte, received time.Time, traceIDs map[string]string) ([]string, error) {
+	unresolved, err := Deliver(accounts, envelope, leaves, localRaw, received)
+	traceDeliveredLeaves(traceIDs, leaves, unresolved, err, received)
+	if err != nil {
+		return unresolved, err
+	}
+	if spool != nil && len(unresolved) > 0 {
+		return relayUnresolvedWithTrace(accounts, spool, envelope, unresolved, relayRaw, received, traceIDs)
+	}
+	return unresolved, nil
+}
+
+func traceDeliveredLeaves(traceIDs map[string]string, leaves, unresolved []string, err error, when time.Time) {
+	if len(traceIDs) == 0 {
+		return
+	}
+	unres := make(map[string]bool, len(unresolved))
+	for i := range unresolved {
+		unres[strings.ToLower(strings.TrimSpace(unresolved[i]))] = true
+	}
+	for i := range leaves {
+		if !unres[strings.ToLower(strings.TrimSpace(leaves[i]))] {
+			traceLocalDelivery(traceIDs, leaves[i], int64(mapi.PrivateFIDInbox), 0, err, when)
+		}
+	}
 }
 
 func checkSubmissionPolicy(accounts directory.Accounts, spool *relay.Spool, from string, recipients []string, raw []byte) error {
@@ -1446,6 +1486,11 @@ func outgoingCopies(accounts directory.Accounts, from string, raw []byte) (local
 // returns the ones that stay unresolved for the caller to bounce.
 func relayUnresolved(accounts directory.Accounts, spool *relay.Spool, from string,
 	unresolved []string, relayRaw []byte, received time.Time) ([]string, error) {
+	return relayUnresolvedWithTrace(accounts, spool, from, unresolved, relayRaw, received, nil)
+}
+
+func relayUnresolvedWithTrace(accounts directory.Accounts, spool *relay.Spool, from string,
+	unresolved []string, relayRaw []byte, received time.Time, traceIDs map[string]string) ([]string, error) {
 	var external, stuck []string
 	for _, rcpt := range unresolved {
 		if ext, err := isRelayable(accounts, rcpt); err == nil && ext {
@@ -1458,8 +1503,10 @@ func relayUnresolved(accounts directory.Accounts, spool *relay.Spool, from strin
 		return stuck, nil
 	}
 	if err := spool.Enqueue(from, external, relayRaw, received); err != nil {
+		traceRelayQueued(traceIDs, external, false, false, err, received)
 		return stuck, err
 	}
+	traceRelayQueued(traceIDs, external, false, false, nil, received)
 	return stuck, nil
 }
 

@@ -184,6 +184,10 @@ func scanMessageLabelled(accounts directory.Accounts, mode avMode, from string, 
 }
 
 func scanMessageLabelledWithStatus(accounts directory.Accounts, mode avMode, from string, recipients []string, raw []byte, when time.Time, label string) (avDecision, sieve.VirusInfo) {
+	return scanMessageLabelledWithTrace(accounts, mode, from, recipients, raw, when, label, nil)
+}
+
+func scanMessageLabelledWithTrace(accounts directory.Accounts, mode avMode, from string, recipients []string, raw []byte, when time.Time, label string, traceIDs map[string]string) (avDecision, sieve.VirusInfo) {
 	av := avCtx.Load()
 	if av == nil {
 		return avProceed, sieve.VirusInfo{}
@@ -202,10 +206,12 @@ func scanMessageLabelledWithStatus(accounts directory.Accounts, mode avMode, fro
 
 	res, failed, decision := av.scanRaw(mode, from, raw)
 	if failed {
+		recordAVTrace(traceIDs, decision, res.VirusName, when)
 		return decision, sieve.VirusInfo{}
 	}
 	if res.Clean {
 		observability.RecordAVScan("clean")
+		recordAVTrace(traceIDs, avProceed, "", when)
 		return avProceed, sieve.VirusInfo{Tested: true, Level: 1}
 	}
 
@@ -215,14 +221,25 @@ func scanMessageLabelledWithStatus(accounts directory.Accounts, mode avMode, fro
 		observability.RecordAVScan("error")
 		av.emit(logging.LevelError, "av.quarantine.fail", from, logging.Fields{"virus": res.VirusName, "err": qerr.Error()})
 		if mode == avInboundSMTP {
+			recordAVTrace(traceIDs, avTempFail, res.VirusName, when)
 			return avTempFail, sieve.VirusInfo{Tested: true, Level: 5}
 		}
+		recordAVTrace(traceIDs, avHandled, res.VirusName, when)
 		return avHandled, sieve.VirusInfo{Tested: true, Level: 5}
 	}
 	av.fileQuarantine(accounts, id, entry, raw, when)
 	observability.RecordAVScan("infected")
 	av.emit(logging.LevelWarn, "av.quarantined", from, logging.Fields{"id": id, "virus": res.VirusName, "direction": direction})
+	recordAVTrace(traceIDs, avHandled, res.VirusName, when)
 	return avHandled, sieve.VirusInfo{Tested: true, Level: 5}
+}
+
+func recordAVTrace(traceIDs map[string]string, dec avDecision, virusName string, when time.Time) {
+	if len(traceIDs) == 0 {
+		return
+	}
+	s := session{traceIDs: traceIDs}
+	s.traceAV(dec, virusName, when)
 }
 
 func (av *avConfig) buildAVQuarantineEntry(scope int64, direction, from string, recipients []string, raw []byte, virusName, label string, when time.Time) directory.QuarantineEntry {

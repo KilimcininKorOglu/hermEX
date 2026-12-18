@@ -552,6 +552,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runBackupToolContracts()
 	env.runCalendarToolContracts()
 	env.runClusterHAToolContracts()
+	env.runMessageTraceToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -2738,4 +2739,36 @@ func (e *contractEnv) runClusterHAToolContracts() {
 	e.callOK("reseed_dag_copy", map[string]any{"store_key": "user:alice@contract.test", "target_node": 1})
 	e.callOK("list_dag_events", map[string]any{"limit": 10})
 	e.callOK("delete_dag_policy", map[string]any{"id": polID})
+}
+
+func (e *contractEnv) runMessageTraceToolContracts() {
+	e.t.Helper()
+	tid, err := e.dir.RecordMessageTrace(directory.MessageTrace{
+		MessageID: "<contract-trace@contract.test>",
+		Direction: directory.TraceDirectionInbound,
+		Source:    "smtp",
+		Sender:    "sender@other.test",
+		Recipient: "alice@contract.test",
+		Subject:   "Contract Trace",
+		Status:    directory.TraceStatusReceived,
+	})
+	mustNoErr(e.t, err, "RecordMessageTrace")
+	mustNoErr(e.t, e.dir.AppendMessageTraceEvent(tid, directory.MessageTraceEvent{
+		Stage:   directory.TraceStageReceive,
+		Status:  directory.TraceStatusReceived,
+		Summary: "accepted",
+	}, directory.MessageTracePatch{}), "AppendMessageTraceEvent")
+
+	listRaw := e.callOK("search_message_traces", map[string]any{"recipient": "alice@contract.test", "limit": 10})
+	if !strings.Contains(listRaw, tid) {
+		e.t.Fatalf("search_message_traces missing trace %s: %s", tid, listRaw)
+	}
+	detRaw := e.callOK("show_message_trace", map[string]any{"trace_id": tid})
+	if !strings.Contains(detRaw, "accepted") {
+		e.t.Fatalf("show_message_trace missing event summary: %s", detRaw)
+	}
+	e.callOK("show_message_trace_settings", nil)
+	e.callOK("set_message_trace_settings", map[string]any{"enabled": true, "retention_days": 45})
+	callMustFail(e.t, e.sess, "set_message_trace_settings", map[string]any{"enabled": true, "retention_days": 0})
+	callMustFail(e.t, e.sess, "show_message_trace", map[string]any{"trace_id": ""})
 }

@@ -58,6 +58,7 @@
     "oab": "Offline Address Book",
     "mailFlow": "Mail flow",
     "mailq": "Mail queue",
+    "messageTrace": "Message trace",
     "egressPools": "Egress IP pools",
     "taskq": "Task queue",
     "quarantine": "Quarantine",

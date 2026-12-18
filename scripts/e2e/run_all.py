@@ -38,6 +38,7 @@ ALL_SUITES = (
     "acme_dns01",
     "dkim_rotation",
     "scim",
+    "message_trace",
 )
 
 ADMIN_REQUIRED_SUITES = frozenset({
@@ -56,6 +57,7 @@ ADMIN_REQUIRED_SUITES = frozenset({
     "siem",
     "acme_dns01",
     "dkim_rotation",
+    "message_trace",
 })
 
 HOST_SUITES = {"smtp": "smtp_test.py", "imap": "imap_test.py", "pop3": "pop3_test.py", "sieve": "sieve_test.py"}
@@ -113,6 +115,7 @@ def build_admin_suite_cmd(suite: str, args: argparse.Namespace, e2e_dir: Path) -
         "acme_dns01": (["acme_dns01_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url], []),
         "dkim_rotation": (["dkim_rotation_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url], []),
         "scim": (["scim_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url], []),
+        "message_trace": (["message_trace_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
     }
     head, tail = specs[suite]
     return base + [str(e2e_dir / head[0])] + head[1:] + tail + adm + ins

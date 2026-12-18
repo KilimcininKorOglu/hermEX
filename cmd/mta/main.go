@@ -110,7 +110,7 @@ func main() {
 	lim := d.startLimiters(scorer)
 	d.wireRuleHooks(lim)
 	srv, provider := d.startServer(scorer, lim, addr, ln)
-	comps := []lifecycle.Component{srv, d.sendLaterLoop(), d.relayLoop(), d.moderationExpireLoop(), lifecycle.Loop(d.router.RunMaintenance)}
+	comps := []lifecycle.Component{srv, d.sendLaterLoop(), d.relayLoop(), d.moderationExpireLoop(), d.messageTracePruneLoop(), lifecycle.Loop(d.router.RunMaintenance)}
 	comps = append(comps, d.reportEndpoint(provider)...)
 	d.run(provider, comps, addr)
 }
@@ -187,6 +187,7 @@ func (d *mtaDaemon) wireDelivery() {
 	mta.EnableTransportRules(d.dir, d.cfg.ModerationPath, d.cfg.Hostname, d.logger)
 	mta.EnableJournaling(d.dir, d.cfg.Hostname, d.logger)
 	mta.EnableDLP(d.dir, d.cfg.ModerationPath, d.cfg.Hostname, d.logger)
+	mta.EnableMessageTrace(d.dir, d.cfg.NodeIDValue(), "smtp", d.logger)
 	mta.EnableSieve(d.dir, d.logger)
 
 	if mErr := mta.MigrateLegacySharedFiles(d.dir, d.cfg.DataDir, d.logger); mErr != nil {
@@ -697,6 +698,7 @@ func (d *mtaDaemon) relayLoop() lifecycle.Component {
 		OnGiveUp:    d.onRelayGiveUp,
 		OnDelivered: d.onRelayDelivered,
 		OnDelayed:   d.onRelayDelayed,
+		OnAttempt:   mta.RecordRelayTraceEvent,
 		EgressQuota: directoryEgressQuota{dir: dir},
 	}
 	// Outbound delivery retry policy (base backoff and max attempts): read at startup
@@ -822,6 +824,46 @@ func runModerationExpireOnce(d *mtaDaemon, guard func() (func(), bool)) {
 	}
 	if n > 0 {
 		d.logger.Info(logging.MTA, "moderation.expired", logging.Fields{"count": n})
+	}
+}
+
+func (d *mtaDaemon) messageTracePruneLoop() lifecycle.Component {
+	const pollEvery = time.Hour
+	guard := d.lockPass(directory.LockMessageTracePrune)
+	return lifecycle.Loop(func(ctx context.Context) {
+		runMessageTracePruneOnce(d, guard)
+		t := time.NewTicker(pollEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				runMessageTracePruneOnce(d, guard)
+			}
+		}
+	})
+}
+
+func runMessageTracePruneOnce(d *mtaDaemon, guard func() (func(), bool)) {
+	release, ok := guard()
+	if !ok {
+		return
+	}
+	defer release()
+	st, err := d.dir.GetMessageTraceSettings()
+	if err != nil {
+		d.logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.MTA, Name: "message_trace.prune_settings.fail", Err: err.Error()})
+		return
+	}
+	cutoff := time.Now().Add(-time.Duration(st.RetentionDays) * 24 * time.Hour).Unix()
+	n, pErr := d.dir.PruneMessageTraces(cutoff)
+	if pErr != nil {
+		d.logger.Emit(logging.Event{Level: logging.LevelError, Subsystem: logging.MTA, Name: "message_trace.prune.fail", Err: pErr.Error()})
+		return
+	}
+	if n > 0 {
+		d.logger.Info(logging.MTA, "message_trace.pruned", logging.Fields{"count": n, "retention_days": st.RetentionDays})
 	}
 }
 

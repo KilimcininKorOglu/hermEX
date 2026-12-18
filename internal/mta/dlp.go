@@ -129,7 +129,7 @@ func SendAndRelayWithDLP(accounts directory.Accounts, spool *relay.Spool, from s
 	return res.unresolved, res.keepOwnCopy, err
 }
 
-func applySubmissionDLP(accounts directory.Accounts, spool *relay.Spool, from, authUser string, recipients []string, raw []byte, received time.Time, opts DLPSendOptions) (updatedRaw []byte, handled bool, err error) {
+func applySubmissionDLPWithTrace(accounts directory.Accounts, spool *relay.Spool, from, authUser string, recipients []string, raw []byte, received time.Time, opts DLPSendOptions, traceIDs map[string]string) (updatedRaw []byte, handled bool, err error) {
 	cfg := dlpCtx.Load()
 	if cfg == nil {
 		return raw, false, nil
@@ -143,6 +143,7 @@ func applySubmissionDLP(accounts directory.Accounts, spool *relay.Spool, from, a
 	if !ok {
 		return raw, false, nil
 	}
+	traceDLPResult(traceIDs, evalRes, evalRes.Decision, recipients, received)
 	reason := strings.TrimSpace(opts.OverrideReason)
 	switch evalRes.Decision {
 	case directory.DLPActionBlock:
@@ -220,7 +221,7 @@ func (s *session) applySessionDLP(sc *scoring, raw *[]byte, received time.Time) 
 	if len(rcpts) == 0 || len(rcptMeta) == 0 {
 		return false, nil
 	}
-	nextRaw, handled, err := applySubmissionDLP(s.accounts, s.spool, s.from, s.authUser, rcpts, sc.original, received, DLPSendOptions{})
+	nextRaw, handled, err := applySubmissionDLPWithTrace(s.accounts, s.spool, s.from, s.authUser, rcpts, sc.original, received, DLPSendOptions{}, s.traceIDs)
 	if err != nil {
 		if blk, ok := asDLPBlocked(err); ok {
 			return true, &smtp.PermError{Message: blk.Error()}

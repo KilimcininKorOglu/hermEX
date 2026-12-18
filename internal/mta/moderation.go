@@ -260,6 +260,7 @@ func ApproveModeration(accounts directory.Accounts, spool *relay.Spool, fwd *For
 	if err := deliverApprovedModeration(accounts, spool, fwd, rec, preparedBody, when); err != nil {
 		return err
 	}
+	traceModerationDecision(raw, rec.Recipients, "approved", actor, reason, when)
 	if rmErr := removeModerationBytes(dir, modPath, id); rmErr != nil {
 		return rmErr
 	}
@@ -368,6 +369,9 @@ func RejectModeration(accounts directory.Accounts, spool *relay.Spool, dir Trans
 	if !won {
 		return fmt.Errorf("moderation item %d was already decided", id)
 	}
+	if raw, rErr := readModerationBytes(dir, modPath, id); rErr == nil {
+		traceModerationDecision(raw, rec.Recipients, "rejected", actor, reason, when)
+	}
 	if rmErr := removeModerationBytes(dir, modPath, id); rmErr != nil {
 		return rmErr
 	}
@@ -392,6 +396,9 @@ func ExpireModerationPass(accounts directory.Accounts, spool *relay.Spool, dir T
 		won, dErr := dir.DecideModeration(rec.ID, directory.ModStatusPending, directory.ModStatusExpired, "system", "moderation approval timed out", now.Unix())
 		if dErr != nil || !won {
 			continue
+		}
+		if raw, rErr := readModerationBytes(dir, modPath, rec.ID); rErr == nil {
+			traceModerationDecision(raw, rec.Recipients, "expired", "system", "moderation approval timed out", now)
 		}
 		if rmErr := removeModerationBytes(dir, modPath, rec.ID); rmErr != nil {
 			logPassFailure("moderation-expire-rm", "", nil, rmErr)

@@ -272,6 +272,7 @@ func (s *session) applySessionTransportRules(sc scoring, received time.Time) (bo
 	deliveries, rendered, discBlocked := resolveDeliveryDisclaimers(s.from, profile, sc.original, res.Deliveries)
 	res.Deliveries = deliveries
 	res.Blocked = append(res.Blocked, discBlocked...)
+	traceTransportOutcome(s.traceIDs, res, received)
 	if allBlockedResult(res) {
 		logRuleAction(cfg.logger, "trule.blocked", s.from, res.Blocked[0].Recipient, res.Blocked[0].RuleName)
 		return true, &smtp.PermError{Message: "5.7.1 " + res.Blocked[0].Reason}
@@ -384,7 +385,7 @@ func (s *session) spoolSessionExternalRuleItem(m sessionRcptMeta, item transport
 	return s.spool.EnqueueForwardWithOptions(from, s.ret, s.envid, []relay.DSNRecipient{rcpt}, sealed, received, opts)
 }
 
-func applySubmissionTransportRules(accounts directory.Accounts, spool *relay.Spool, from, envelope string, leaves, refused []string, expanded, forwarded map[string]string, raw []byte, received time.Time) (handled bool, res deliverResult, err error) {
+func applySubmissionTransportRulesWithTrace(accounts directory.Accounts, spool *relay.Spool, from, envelope string, leaves, refused []string, expanded, forwarded map[string]string, raw []byte, received time.Time, traceIDs map[string]string) (handled bool, res deliverResult, err error) {
 	cfg := trCtx.Load()
 	if cfg == nil {
 		return false, deliverResult{}, nil
@@ -397,6 +398,7 @@ func applySubmissionTransportRules(accounts directory.Accounts, spool *relay.Spo
 	deliveries, rendered, discBlocked := resolveDeliveryDisclaimers(from, profile, raw, evalRes.Deliveries)
 	evalRes.Deliveries = deliveries
 	evalRes.Blocked = append(evalRes.Blocked, discBlocked...)
+	traceTransportOutcome(traceIDs, evalRes, received)
 	if allBlockedResult(evalRes) {
 		logRuleAction(cfg.logger, "trule.blocked", from, evalRes.Blocked[0].Recipient, evalRes.Blocked[0].RuleName)
 		return true, deliverResult{unresolved: append(leaves, refused...)}, &TransportRuleRejectedError{

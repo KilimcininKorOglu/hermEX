@@ -1,0 +1,152 @@
+{{define "message_trace.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "msgtrace.title"}}</h1><p class="page-desc">{{t "msgtrace.desc"}}</p></div></header>
+<div class="stack">
+{{if .Notice}}<p class="ok">{{t .Notice}}</p>{{end}}
+{{if .Error}}<p class="err">{{t .Error}}</p>{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "search" "Title" "msgtrace.filterTitle" "Desc" "")}}
+<form class="form-grid" method="get" action="/admin/ui/message-trace">
+<label>{{t "msgtrace.sender"}} <input type="text" name="sender" value="{{.Filter.Sender}}"></label>
+<label>{{t "msgtrace.recipient"}} <input type="text" name="recipient" value="{{.Filter.Recipient}}"></label>
+<label>{{t "msgtrace.messageId"}} <input type="text" name="message_id" value="{{.Filter.MessageID}}"></label>
+<label>{{t "msgtrace.query"}} <input type="text" name="q" value="{{.Filter.Query}}"></label>
+<label>{{t "msgtrace.status"}}
+<select name="status">
+<option value="">{{t "msgtrace.any"}}</option>
+<option value="received" {{if eq .Filter.Status "received"}}selected{{end}}>received</option>
+<option value="delivered" {{if eq .Filter.Status "delivered"}}selected{{end}}>delivered</option>
+<option value="relayed" {{if eq .Filter.Status "relayed"}}selected{{end}}>relayed</option>
+<option value="deferred" {{if eq .Filter.Status "deferred"}}selected{{end}}>deferred</option>
+<option value="bounced" {{if eq .Filter.Status "bounced"}}selected{{end}}>bounced</option>
+<option value="rejected" {{if eq .Filter.Status "rejected"}}selected{{end}}>rejected</option>
+<option value="quarantined" {{if eq .Filter.Status "quarantined"}}selected{{end}}>quarantined</option>
+<option value="moderated" {{if eq .Filter.Status "moderated"}}selected{{end}}>moderated</option>
+<option value="dropped" {{if eq .Filter.Status "dropped"}}selected{{end}}>dropped</option>
+</select></label>
+<label>{{t "msgtrace.direction"}}
+<select name="direction">
+<option value="">{{t "msgtrace.any"}}</option>
+<option value="inbound" {{if eq .Filter.Direction "inbound"}}selected{{end}}>inbound</option>
+<option value="outbound" {{if eq .Filter.Direction "outbound"}}selected{{end}}>outbound</option>
+<option value="internal" {{if eq .Filter.Direction "internal"}}selected{{end}}>internal</option>
+</select></label>
+<label>{{t "msgtrace.source"}} <input type="text" name="source" value="{{.Filter.Source}}" placeholder="smtp / webmail / ews"></label>
+<label>{{t "msgtrace.since"}} <input type="text" name="since" value="{{.SinceRaw}}" placeholder="2026-12-01"></label>
+<label>{{t "msgtrace.until"}} <input type="text" name="until" value="{{.UntilRaw}}" placeholder="2026-12-31"></label>
+<div class="form-actions">
+<button type="submit">{{t "msgtrace.search"}}</button>
+<a class="button secondary" href="/admin/message-trace/export?format=csv{{if .QueryStr}}&amp;{{.QueryStr}}{{end}}">{{t "msgtrace.exportCsv"}}</a>
+<a class="button secondary" href="/admin/message-trace/export?format=json{{if .QueryStr}}&amp;{{.QueryStr}}{{end}}">{{t "msgtrace.exportJson"}}</a>
+</div>
+</form>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "list-checks" "Title" "msgtrace.resultsTitle" "Desc" "")}}
+<p class="hint">{{t "msgtrace.totalLabel"}}: <strong>{{.Total}}</strong></p>
+{{if .Rows}}
+<div class="table-wrap"><table>
+<thead><tr>
+<th>{{t "msgtrace.time"}}</th><th>{{t "msgtrace.direction"}} / {{t "msgtrace.source"}}</th>
+<th>{{t "msgtrace.sender"}}</th><th>{{t "msgtrace.recipient"}}</th><th>{{t "msgtrace.subject"}}</th>
+<th>{{t "msgtrace.size"}}</th><th>{{t "msgtrace.tls"}}</th><th>{{t "msgtrace.spamAv"}}</th>
+<th>{{t "msgtrace.status"}}</th><th>{{t "msgtrace.actions"}}</th>
+</tr></thead>
+<tbody>
+{{range .Rows}}
+<tr>
+<td>{{template "when" .Started}}</td>
+<td>{{.Direction}} / {{.Source}}</td>
+<td>{{.Sender}}</td>
+<td>{{.Recipient}}</td>
+<td>{{.Subject}}</td>
+<td>{{.SizeBytes}}</td>
+<td>{{.TLSVersion}}</td>
+<td>{{if .SpamVerdict}}{{.SpamVerdict}} ({{.SpamScore}}){{end}}{{if .AVVerdict}} / {{.AVVerdict}}{{end}}</td>
+<td><code>{{.Status}}</code></td>
+<td><a href="/admin/ui/message-trace/{{.TraceID}}">{{t "msgtrace.view"}}</a></td>
+</tr>
+{{end}}
+</tbody></table></div>
+{{else}}<p class="empty">{{t "msgtrace.empty"}}</p>{{end}}
+</section>
+
+{{if .System}}
+<section class="card">
+{{template "card-head" (dict "Icon" "settings" "Title" "msgtrace.settingsTitle" "Desc" "msgtrace.settingsDesc")}}
+<form class="form-grid" method="post" action="/admin/ui/message-trace/settings">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label class="check"><input type="checkbox" name="enabled" value="1" {{if .Settings.Enabled}}checked{{end}}> {{t "msgtrace.enabled"}}</label>
+<label>{{t "msgtrace.retentionDays"}} <input type="number" name="retention_days" min="1" max="3650" value="{{.Settings.RetentionDays}}" required></label>
+<div class="form-actions"><button type="submit">{{t "msgtrace.saveSettings"}}</button></div>
+</form>
+</section>
+{{end}}
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "message_trace_detail.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head">
+<div><h1>{{t "msgtrace.detailTitle"}}</h1><p class="page-desc"><code>{{.Trace.TraceID}}</code></p></div>
+<a class="button secondary" href="/admin/ui/message-trace">{{t "msgtrace.back"}}</a>
+</header>
+<div class="stack">
+<section class="card">
+{{template "card-head" (dict "Icon" "file-text" "Title" "msgtrace.summaryTitle" "Desc" "")}}
+<dl class="kv">
+<dt>{{t "msgtrace.traceId"}}</dt><dd><code>{{.Trace.TraceID}}</code></dd>
+<dt>{{t "msgtrace.messageId"}}</dt><dd><code>{{.Trace.MessageID}}</code></dd>
+<dt>{{t "msgtrace.time"}}</dt><dd>{{template "when" .Started}}</dd>
+<dt>{{t "msgtrace.direction"}} / {{t "msgtrace.source"}}</dt><dd>{{.Trace.Direction}} / {{.Trace.Source}}</dd>
+<dt>{{t "msgtrace.sender"}}</dt><dd>{{.Trace.Sender}}</dd>
+<dt>{{t "msgtrace.recipient"}}</dt><dd>{{.Trace.Recipient}}</dd>
+<dt>{{t "msgtrace.subject"}}</dt><dd>{{.Trace.Subject}}</dd>
+<dt>{{t "msgtrace.remoteIp"}}</dt><dd>{{.Trace.RemoteIP}}</dd>
+<dt>{{t "msgtrace.tls"}}</dt><dd>{{.Trace.TLSVersion}} {{.Trace.TLSCipher}}</dd>
+<dt>{{t "msgtrace.spamAv"}}</dt><dd>{{.Trace.SpamVerdict}} ({{.Trace.SpamScore}}) / {{.Trace.AVVerdict}}</dd>
+<dt>{{t "msgtrace.status"}}</dt><dd><code>{{.Trace.Status}}</code></dd>
+<dt>{{t "msgtrace.statusDetail"}}</dt><dd>{{.Trace.StatusDetail}}</dd>
+</dl>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "history" "Title" "msgtrace.detailTitle" "Desc" "")}}
+{{if .Events}}
+<div class="table-wrap"><table>
+<thead><tr>
+<th>{{t "msgtrace.time"}}</th><th>{{t "msgtrace.stage"}}</th><th>{{t "msgtrace.status"}}</th>
+<th>{{t "msgtrace.node"}}</th><th>{{t "msgtrace.host"}}</th><th>{{t "msgtrace.egressIp"}}</th>
+<th>{{t "msgtrace.tls"}}</th><th>{{t "msgtrace.policy"}}</th><th>{{t "msgtrace.smtpCode"}}</th>
+<th>{{t "msgtrace.summary"}}</th>
+</tr></thead>
+<tbody>
+{{range .Events}}
+<tr>
+<td>{{template "when" .Occurred}}</td>
+<td><code>{{.Stage}}</code></td>
+<td><code>{{.Status}}</code></td>
+<td>{{.NodeID}}</td>
+<td>{{.HostOrIP}}</td>
+<td>{{.EgressIP}}</td>
+<td>{{.TLSLabel}}</td>
+<td>{{.TLSPolicy}}</td>
+<td>{{if .SMTPCode}}{{.SMTPCode}}{{end}}</td>
+<td>{{.Summary}}</td>
+</tr>
+{{end}}
+</tbody></table></div>
+{{else}}<p class="empty">{{t "msgtrace.noEvents"}}</p>{{end}}
+</section>
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}

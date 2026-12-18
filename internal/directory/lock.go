@@ -70,6 +70,8 @@ const (
 	LockSIEMStream = "hermex_siem_stream"
 	// LockDKIMRotation guards scheduled DKIM key rotation passes across admin instances.
 	LockDKIMRotation = "hermex_dkim_rotation"
+	// LockMessageTracePrune guards periodic retention pruning of message trace rows.
+	LockMessageTracePrune = "hermex_message_trace_prune"
 )
 
 // NodeLockName scopes an advisory lock base name by backend node ID while keeping
