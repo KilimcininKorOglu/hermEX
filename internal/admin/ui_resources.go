@@ -255,11 +255,12 @@ func (s *Server) addDomainDNSRecords(data map[string]any, domain string, domainS
 			dkimValue = txtVal
 		}
 		opts := DomainDNSOptions{
-			MTASTSEnabled: domainSTSEnabled,
-			WKDEnabled:    domainWKDEnabled,
-			DANEEnabled:   domainDANEEnabled,
-			TLSAValue:     ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
-			EgressIPs:     s.domainEgressIPs(domain),
+			MTASTSEnabled:       domainSTSEnabled,
+			WKDEnabled:          domainWKDEnabled,
+			DANEEnabled:         domainDANEEnabled,
+			TLSAValue:           ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
+			EgressIPs:           s.domainEgressIPs(domain),
+			ACMEChallengeTarget: s.acmeChallengeTargetForDomain(domain),
 		}
 		data["DNSRecords"] = PrescribeDomainDNSWithOptions(domain, s.paths.ServerHostname(), dkimName, dkimValue, sts, opts)
 	}

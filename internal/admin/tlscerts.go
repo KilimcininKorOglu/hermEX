@@ -88,14 +88,35 @@ func (s *Server) tlsCertsPageData(r *http.Request, notice panelNotice) map[strin
 		}
 		data["Mode"], data["ACMEEmail"] = settings.Mode, settings.ACMEEmail
 		data["ACMECAURL"], data["ACMEAgreed"] = settings.ACMECAURL, settings.ACMEAgreed
+		data["ACMEChallenge"] = defaultACMEChallenge(settings.ACMEChallenge)
+		data["ACMEWildcard"] = settings.ACMEWildcard
+		data["ACMELastReconcileAt"] = settings.ACMELastReconcileAt
+		data["ACMELastError"] = settings.ACMELastError
 		data["SMIMECipher"] = cipher
 	}
+	s.addACMEDNSProviderViews(data)
 	sts, _, err := s.dir.GetMTASTSSettings()
 	if s.noteRead(failed, "mtasts", "what.mtasts", err) {
 		data["MTASTSEnabled"], data["MTASTSMode"], data["MTASTSMaxAge"] = sts.Enabled, sts.Mode, sts.MaxAge
 	}
 	s.addBIMIRootCAViews(data)
 	return data
+}
+
+func defaultACMEChallenge(ch string) string {
+	if strings.TrimSpace(ch) == "" {
+		return directory.ACMEChallengeTLSALPN01
+	}
+	return ch
+}
+
+func (s *Server) addACMEDNSProviderViews(data map[string]any) {
+	rows, err := s.dir.ListACMEDNSProviders()
+	if err != nil {
+		data["ACMEDNSProvidersError"] = s.notice("tls.dnsProvidersUnread", err)
+		return
+	}
+	data["ACMEDNSProviders"] = redactACMEDNSProviders(rows)
 }
 
 func (s *Server) addBIMIRootCAViews(data map[string]any) {
@@ -142,12 +163,18 @@ func (s *Server) handleUITLSSettings(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, "tls-certs-panel", s.tlsCertsPageData(r, errorNotice("tls.smimeCipherInvalid")))
 		return
 	}
+	challenge := strings.ToLower(strings.TrimSpace(r.FormValue("acme_challenge")))
+	if challenge == "" {
+		challenge = defaultACMEChallenge(oldSettings.ACMEChallenge)
+	}
 	settings := directory.TLSSettings{
-		Mode:        mode,
-		ACMEEmail:   strings.TrimSpace(r.FormValue("acme_email")),
-		ACMECAURL:   strings.TrimSpace(r.FormValue("acme_ca_url")),
-		ACMEAgreed:  r.FormValue("acme_agreed") == "on",
-		SMIMECipher: cipher,
+		Mode:          mode,
+		ACMEEmail:     strings.TrimSpace(r.FormValue("acme_email")),
+		ACMECAURL:     strings.TrimSpace(r.FormValue("acme_ca_url")),
+		ACMEAgreed:    r.FormValue("acme_agreed") == "on",
+		ACMEChallenge: challenge,
+		ACMEWildcard:  r.FormValue("acme_wildcard") == "on",
+		SMIMECipher:   cipher,
 	}
 	if refusal := validateACMEFormFields(settings); refusal != "" {
 		s.render(w, r, "tls-certs-panel", s.tlsCertsPageData(r, errorNotice(refusal)))
@@ -158,9 +185,11 @@ func (s *Server) handleUITLSSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.auditSettingChangeReq(r, cl.Login, "tls_mode", logging.Fields{
-		"old_mode":         auditOld(oldSettings.Mode, oldErr),
-		"new_mode":         settings.Mode,
-		"new_smime_cipher": settings.SMIMECipher,
+		"old_mode":           auditOld(oldSettings.Mode, oldErr),
+		"new_mode":           settings.Mode,
+		"new_acme_challenge": settings.ACMEChallenge,
+		"new_acme_wildcard":  settings.ACMEWildcard,
+		"new_smime_cipher":   settings.SMIMECipher,
 	})
 	s.render(w, r, "tls-certs-panel", s.tlsCertsPageData(r, okNotice("tls.modeSaved")))
 }
@@ -188,6 +217,12 @@ func validateACMEFormFields(settings directory.TLSSettings) string {
 	}
 	if settings.ACMECAURL == "" {
 		return "tls.acmeNoURL"
+	}
+	if err := directory.ValidACMEChallenge(settings.ACMEChallenge); err != nil {
+		return "tls.acmeInvalidChallenge"
+	}
+	if settings.ACMEWildcard && settings.ACMEChallenge == directory.ACMEChallengeTLSALPN01 {
+		return "tls.acmeWildcardNeedsDNS01"
 	}
 	return ""
 }

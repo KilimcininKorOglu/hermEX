@@ -223,6 +223,27 @@ sudo hermex-admin dns-records example.com
 
 Son komutun bastığı `_mta-sts` ve `_smtp._tls` TXT kayıtlarını DNS panelinize ekleyin.
 
+## 7. İsteğe Bağlı: ACME DNS-01 ve Wildcard Sertifikalar (`*.domain.tld`)
+
+Sunucu `443` portu dış internete açık değilse (örneğin iç ağ veya güvenlik duvarı arkasında) ya da `mail`, `autodiscover`, `autoconfig`, `mta-sts`, `openpgpkey` ve `admin` adlarının tamamını tek bir wildcard sertifikayla (`*.example.com`) karşılamak istiyorsanız, ACME modunu `dns-01` veya `auto` doğrulamasına geçirip bir DNS-01 sağlayıcı profili tanımlayabilirsiniz:
+
+- **Yerleşik 8 sağlayıcı**: `cloudflare`, `route53`, `hetzner`, `digitalocean`, `powerdns`, `rfc2136` (BIND/Knot TSIG), `acmedns` ve SSRF korumalı `webhook`.
+- **CNAME delegasyonu**: Sağlayıcı profilinde `override_domain` (veya `acmedns` için `fulldomain`) tanımlayıp `hermex-admin dns-records <domain>` çıktısındaki `_acme-challenge.<domain> CNAME` kaydını yayımlayın.
+- **Canlı güncelleme**: `hermex-gateway`, `tls_settings`, `acme_dns_providers` ve domain bazlı ayarları yeniden başlatma gerektirmeden 15 saniye içinde okur; üretilen `*.<domain>` sertifikasını tüm posta servislerine (`tls_certs`) yansıtır.
+
+```bash
+# Cloudflare DNS-01 sağlayıcı profili ekle (kimlik bilgileri key_secret ile şifrelenir)
+sudo hermex-admin create-acme-dns-provider cf-main cloudflare \
+  --patterns="*.example.com" \
+  --creds-json='{"api_token":"<token>"}' \
+  --default
+
+# Sağlayıcıyı canlı doğrula ve ACME'yi DNS-01 + wildcard moduna geçir
+sudo hermex-admin test-acme-dns-provider 1
+sudo hermex-admin set-tls-mode acme --email=postmaster@example.com --ca-url=https://acme-v02.api.letsencrypt.org/directory --agree-tos --challenge=dns-01 --wildcard=true
+sudo hermex-admin reconcile-tls-acme
+```
+
 :::danger `/etc/hermex/config.json` dosyasını mutlaka yedekleyin
 `/etc/hermex/config.json` dosyası, MariaDB içindeki DKIM private key ve TLS sertifikalarını şifreleyen `key_secret` değerini ve veritabanı parolasını taşır. Bu dosyanın şifreli bir kopyasını sunucu dışında güvenli bir yerde saklayın.
 :::

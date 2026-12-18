@@ -19,13 +19,19 @@ type TLSALookup interface {
 	LookupTLSA(ctx context.Context, name string) (records []string, dnssecAD bool, err error)
 }
 
+// CNAMELookup optionally resolves CNAME targets for delegated checks (e.g. ACME DNS-01).
+type CNAMELookup interface {
+	LookupCNAME(ctx context.Context, host string) (string, error)
+}
+
 // DomainCheckOptions selects optional DNS health checks for a domain.
 type DomainCheckOptions struct {
-	MTASTSEnabled bool
-	WKDEnabled    bool
-	DANEEnabled   bool
-	ExpectedTLSA  string
-	EgressIPs     []directory.EgressIP
+	MTASTSEnabled       bool
+	WKDEnabled          bool
+	DANEEnabled         bool
+	ExpectedTLSA        string
+	EgressIPs           []directory.EgressIP
+	ACMEChallengeTarget string
 }
 
 // DNSResolver is the lookup surface the DNS health check needs; *net.Resolver
@@ -93,6 +99,7 @@ func checkDomainDNSWithOptions(ctx context.Context, r dnsResolver, domain, hostn
 	c.checkWKD(opts.WKDEnabled)
 	c.checkDANE(hostname, opts.ExpectedTLSA, opts.DANEEnabled)
 	c.checkEgress(opts.EgressIPs)
+	c.checkACMEDNS01(opts.ACMEChallengeTarget)
 	c.checkAutodiscovery()
 	c.checkServices()
 	return c.rep
@@ -508,11 +515,12 @@ func (s *Server) handleGetDomainDNS(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	opts := DomainCheckOptions{
-		MTASTSEnabled: s.mtaSTSEnabled(),
-		WKDEnabled:    wkdEnabled,
-		DANEEnabled:   daneEnabled,
-		ExpectedTLSA:  ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
-		EgressIPs:     s.domainEgressIPs(name),
+		MTASTSEnabled:       s.mtaSTSEnabled(),
+		WKDEnabled:          wkdEnabled,
+		DANEEnabled:         daneEnabled,
+		ExpectedTLSA:        ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
+		EgressIPs:           s.domainEgressIPs(name),
+		ACMEChallengeTarget: s.acmeChallengeTargetForDomain(name),
 	}
 	writeJSON(w, checkDomainDNSWithOptions(ctx, s.resolver, name, s.paths.ServerHostname(), selector, opts))
 }
@@ -535,11 +543,12 @@ func (s *Server) handleUIDomainDNS(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	opts := DomainCheckOptions{
-		MTASTSEnabled: s.mtaSTSEnabled(),
-		WKDEnabled:    wkdEnabled,
-		DANEEnabled:   daneEnabled,
-		ExpectedTLSA:  ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
-		EgressIPs:     s.domainEgressIPs(name),
+		MTASTSEnabled:       s.mtaSTSEnabled(),
+		WKDEnabled:          wkdEnabled,
+		DANEEnabled:         daneEnabled,
+		ExpectedTLSA:        ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
+		EgressIPs:           s.domainEgressIPs(name),
+		ACMEChallengeTarget: s.acmeChallengeTargetForDomain(name),
 	}
 	s.render(w, r, "dns-report", checkDomainDNSWithOptions(ctx, s.resolver, name, s.paths.ServerHostname(), selector, opts))
 }
@@ -553,4 +562,50 @@ func (s *Server) mtaSTSEnabled() bool {
 		return false
 	}
 	return st.Enabled
+}
+
+func (s *Server) acmeChallengeTargetForDomain(domain string) string {
+	if s.dir == nil {
+		return ""
+	}
+	p, ok, err := s.dir.ResolveACMEDNSProviderForName(domain)
+	if err != nil || !ok {
+		return ""
+	}
+	return ACMEChallengeTargetFromProvider(p)
+}
+
+// ACMEChallengeTargetFromProvider returns the CNAME delegation target for an ACME DNS-01 provider, if configured.
+func ACMEChallengeTargetFromProvider(p directory.ACMEDNSProvider) string {
+	if target := strings.TrimSuffix(strings.TrimSpace(p.OverrideDomain), "."); target != "" {
+		return target
+	}
+	if p.Provider == directory.ACMEDNSProviderAcmeDNS {
+		return strings.TrimSuffix(strings.TrimSpace(p.Config["fulldomain"]), ".")
+	}
+	return ""
+}
+
+func (c *dnsChecker) checkACMEDNS01(target string) {
+	want := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(target), "."))
+	if want == "" {
+		return
+	}
+	qName := "_acme-challenge." + c.domain
+	cnameLookup, ok := c.r.(CNAMELookup)
+	if !ok {
+		c.add("ACME DNS-01 CNAME", false, "resolver does not expose CNAME lookup for "+qName)
+		return
+	}
+	got, err := cnameLookup.LookupCNAME(c.ctx, qName)
+	if lookupFailed(err) {
+		c.failed("ACME DNS-01 CNAME", qName, err)
+		return
+	}
+	cleanGot := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(got), "."))
+	if err != nil || cleanGot == "" || cleanGot == strings.ToLower(qName) {
+		c.add("ACME DNS-01 CNAME", false, "missing CNAME at "+qName+" (expected "+want+")")
+		return
+	}
+	c.add("ACME DNS-01 CNAME", cleanGot == want, cleanGot+" (expected "+want+")")
 }

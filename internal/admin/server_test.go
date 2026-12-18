@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -140,13 +141,15 @@ type fakeDir struct {
 	dkimEnabled   bool
 	dkimFound     bool
 
-	tlsCerts       []directory.TLSCertInfo
-	tlsCertPEMs    map[string]string
-	tlsSettings    *directory.TLSSettings
-	bimiRoots      []directory.BIMIRootCA
-	bimiRootSeq    int64
-	mtastsSettings *directory.MTASTSSettings
-	servers        []directory.Server
+	tlsCerts           []directory.TLSCertInfo
+	tlsCertPEMs        map[string]string
+	tlsSettings        *directory.TLSSettings
+	acmeDNSProviders   map[int64]directory.ACMEDNSProvider
+	acmeDNSProviderSeq int64
+	bimiRoots          []directory.BIMIRootCA
+	bimiRootSeq        int64
+	mtastsSettings     *directory.MTASTSSettings
+	servers            []directory.Server
 
 	userSpamThreshold      *int
 	userSpamThresholdSet   bool
@@ -1140,6 +1143,121 @@ func (f *fakeDir) GetTLSSettings() (directory.TLSSettings, bool, error) {
 func (f *fakeDir) SetTLSSettings(s directory.TLSSettings) error {
 	f.tlsSettings = &s
 	return nil
+}
+func (f *fakeDir) TriggerACMEReconcile() (int64, error) {
+	if err := f.readErrs["TriggerACMEReconcile"]; err != nil {
+		return 0, err
+	}
+	now := time.Now().UnixMilli()
+	if f.tlsSettings == nil {
+		f.tlsSettings = &directory.TLSSettings{Mode: "manual", ACMEChallenge: directory.ACMEChallengeTLSALPN01, SMIMECipher: directory.SMIMECipherAES256GCM}
+	}
+	f.tlsSettings.ACMEReconcileRequestedAt = now
+	return now, nil
+}
+func (f *fakeDir) ListACMEDNSProviders() ([]directory.ACMEDNSProvider, error) {
+	if err := f.readErrs["ListACMEDNSProviders"]; err != nil {
+		return nil, err
+	}
+	var out []directory.ACMEDNSProvider
+	for _, p := range f.acmeDNSProviders {
+		out = append(out, p)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+func (f *fakeDir) GetACMEDNSProvider(id int64) (directory.ACMEDNSProvider, bool, error) {
+	p, ok := f.acmeDNSProviders[id]
+	return p, ok, nil
+}
+func (f *fakeDir) GetACMEDNSProviderByName(name string) (directory.ACMEDNSProvider, bool, error) {
+	for _, p := range f.acmeDNSProviders {
+		if strings.EqualFold(p.Name, name) {
+			return p, true, nil
+		}
+	}
+	return directory.ACMEDNSProvider{}, false, nil
+}
+func (f *fakeDir) CreateACMEDNSProvider(p directory.ACMEDNSProvider) (int64, error) {
+	if f.acmeDNSProviders == nil {
+		f.acmeDNSProviders = map[int64]directory.ACMEDNSProvider{}
+	}
+	if p.Name == "" {
+		return 0, errors.New("directory: name required")
+	}
+	f.acmeDNSProviderSeq++
+	p.ID = f.acmeDNSProviderSeq
+	p.CredentialsSet = len(p.Credentials) > 0
+	if p.TTLSeconds == 0 {
+		p.TTLSeconds = 120
+	}
+	if p.IsDefault {
+		for k, cur := range f.acmeDNSProviders {
+			cur.IsDefault = false
+			f.acmeDNSProviders[k] = cur
+		}
+	}
+	f.acmeDNSProviders[p.ID] = p
+	return p.ID, nil
+}
+func (f *fakeDir) UpdateACMEDNSProvider(p directory.ACMEDNSProvider, clearCredentials bool) (bool, error) {
+	cur, ok := f.acmeDNSProviders[p.ID]
+	if !ok {
+		return false, nil
+	}
+	if clearCredentials {
+		p.Credentials = nil
+	} else if len(p.Credentials) == 0 {
+		p.Credentials = cur.Credentials
+	}
+	p.CredentialsSet = len(p.Credentials) > 0
+	f.acmeDNSProviders[p.ID] = p
+	return true, nil
+}
+func (f *fakeDir) DeleteACMEDNSProvider(id int64) (bool, error) {
+	if _, ok := f.acmeDNSProviders[id]; !ok {
+		return false, nil
+	}
+	delete(f.acmeDNSProviders, id)
+	return true, nil
+}
+func (f *fakeDir) RecordACMEDNSProviderTest(id int64, ok bool, testErr string) error {
+	p, found := f.acmeDNSProviders[id]
+	if !found {
+		return nil
+	}
+	p.LastTestAt = time.Now().UnixMilli()
+	p.LastTestOK = ok
+	p.LastTestError = testErr
+	f.acmeDNSProviders[id] = p
+	return nil
+}
+func (f *fakeDir) SetDomainACMEDNS(domainID int64, providerID *int64, wildcard *bool) (bool, error) {
+	for i := range f.domains {
+		if f.domains[i].ID == domainID {
+			f.domains[i].ACMEDNSProviderID = providerID
+			f.domains[i].ACMEWildcard = wildcard
+			return true, nil
+		}
+	}
+	return false, nil
+}
+func (f *fakeDir) ResolveACMEDNSProviderForName(name string) (directory.ACMEDNSProvider, bool, error) {
+	low := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(name), "*."))
+	for i := range f.domains {
+		dom := f.domains[i]
+		if dom.ACMEDNSProviderID != nil && (low == strings.ToLower(dom.Name) || strings.HasSuffix(low, "."+strings.ToLower(dom.Name))) {
+			if p, ok := f.acmeDNSProviders[*dom.ACMEDNSProviderID]; ok && p.Enabled {
+				return p, true, nil
+			}
+		}
+	}
+	for _, p := range f.acmeDNSProviders {
+		if p.Enabled && p.IsDefault {
+			return p, true, nil
+		}
+	}
+	return directory.ACMEDNSProvider{}, false, nil
 }
 func (f *fakeDir) GetMTASTSSettings() (directory.MTASTSSettings, bool, error) {
 	if err := f.readErrs["GetMTASTSSettings"]; err != nil {

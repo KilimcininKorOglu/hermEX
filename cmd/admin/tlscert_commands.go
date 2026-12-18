@@ -37,9 +37,21 @@ var tlsCertCommands = []command{
 	{
 		name:    "set-tls-mode",
 		args:    "<mode> [options]...",
-		note:    "set TLS mode (manual or acme) and S/MIME cipher (--email, --ca-url, --agree-tos, --smime-cipher)",
+		note:    "set TLS mode (manual or acme), challenge (--challenge), wildcard (--wildcard), and S/MIME cipher",
 		minArgs: 2, maxArgs: 0,
 		run: runSetTLSMode,
+	},
+	{
+		name:    "show-tls-settings",
+		note:    "show TLS mode, ACME challenge/wildcard settings, and last reconcile status",
+		minArgs: 0, maxArgs: 0,
+		run: runShowTLSSettings,
+	},
+	{
+		name:    "reconcile-tls-acme",
+		note:    "trigger an immediate ACME certificate reconcile cycle on the gateway",
+		minArgs: 0, maxArgs: 0,
+		run: runReconcileTLSACME,
 	},
 	{
 		name:    "list-bimi-roots",
@@ -166,25 +178,54 @@ func runDeleteTLSCert(c *cmdContext) {
 
 func parseTLSModeFlags(args []string, s *directory.TLSSettings) error {
 	for idx := range args {
-		a := args[idx]
-		switch {
-		case strings.HasPrefix(a, "--email="):
-			s.ACMEEmail = strings.TrimSpace(strings.TrimPrefix(a, "--email="))
-		case strings.HasPrefix(a, "--ca-url="):
-			s.ACMECAURL = strings.TrimSpace(strings.TrimPrefix(a, "--ca-url="))
-		case a == "--agree-tos":
-			s.ACMEAgreed = true
-		case strings.HasPrefix(a, "--smime-cipher="):
-			cipher := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(a, "--smime-cipher=")))
-			if err := directory.ValidSMIMECipher(cipher); err != nil {
-				return err
-			}
-			s.SMIMECipher = cipher
-		default:
-			return fmt.Errorf("unknown option %q", a)
+		if err := applyTLSModeFlag(args[idx], s); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+func applyTLSModeFlag(a string, s *directory.TLSSettings) error {
+	switch {
+	case strings.HasPrefix(a, "--email="):
+		s.ACMEEmail = strings.TrimSpace(strings.TrimPrefix(a, "--email="))
+	case strings.HasPrefix(a, "--ca-url="):
+		s.ACMECAURL = strings.TrimSpace(strings.TrimPrefix(a, "--ca-url="))
+	case a == "--agree-tos":
+		s.ACMEAgreed = true
+	case strings.HasPrefix(a, "--challenge="):
+		ch := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(a, "--challenge=")))
+		if err := directory.ValidACMEChallenge(ch); err != nil {
+			return err
+		}
+		s.ACMEChallenge = ch
+	case a == "--wildcard":
+		s.ACMEWildcard = true
+	case strings.HasPrefix(a, "--wildcard="):
+		return applyWildcardFlagValue(strings.TrimPrefix(a, "--wildcard="), s)
+	case strings.HasPrefix(a, "--smime-cipher="):
+		cipher := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(a, "--smime-cipher=")))
+		if err := directory.ValidSMIMECipher(cipher); err != nil {
+			return err
+		}
+		s.SMIMECipher = cipher
+	default:
+		return fmt.Errorf("unknown option %q", a)
+	}
+	return nil
+}
+
+func applyWildcardFlagValue(raw string, s *directory.TLSSettings) error {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "true", "1", "on", "yes":
+		s.ACMEWildcard = true
+		return nil
+	case "false", "0", "off", "no":
+		s.ACMEWildcard = false
+		return nil
+	default:
+		return fmt.Errorf("invalid --wildcard value %q", raw)
+	}
 }
 
 func validateACMESettings(s directory.TLSSettings) {
@@ -223,7 +264,23 @@ func runSetTLSMode(c *cmdContext) {
 	if err := c.dir.SetTLSSettings(settings); err != nil {
 		log.Fatalf("hermex-admin: set-tls-mode: set: %v", err)
 	}
-	outf("TLS mode set to %s (smime_cipher=%s)\n", mode, settings.SMIMECipher)
+	outf("TLS mode set to %s (challenge=%s wildcard=%t smime_cipher=%s)\n", mode, settings.ACMEChallenge, settings.ACMEWildcard, settings.SMIMECipher)
+}
+
+func runShowTLSSettings(c *cmdContext) {
+	st, _, err := c.dir.GetTLSSettings()
+	if err != nil {
+		log.Fatalf("hermex-admin: show-tls-settings: %v", err)
+	}
+	writeACMECLIJSON("show-tls-settings", st)
+}
+
+func runReconcileTLSACME(c *cmdContext) {
+	ts, err := c.dir.TriggerACMEReconcile()
+	if err != nil {
+		log.Fatalf("hermex-admin: reconcile-tls-acme: %v", err)
+	}
+	writeACMECLIJSON("reconcile-tls-acme", map[string]any{"requested_at": ts})
 }
 
 func runListBIMIRoots(c *cmdContext) {

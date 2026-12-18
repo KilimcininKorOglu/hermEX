@@ -346,11 +346,12 @@ func (s *Server) mcpDNSRecords(sess mcpSession, in mcpDomainIn) (*mcp.CallToolRe
 		sts = directory.MTASTSSettings{}
 	}
 	opts := DomainDNSOptions{
-		MTASTSEnabled: dd.MTASTSEnabled,
-		WKDEnabled:    dd.WKDEnabled,
-		DANEEnabled:   dd.DANEEnabled,
-		TLSAValue:     ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
-		EgressIPs:     s.domainEgressIPs(dd.Name),
+		MTASTSEnabled:       dd.MTASTSEnabled,
+		WKDEnabled:          dd.WKDEnabled,
+		DANEEnabled:         dd.DANEEnabled,
+		TLSAValue:           ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
+		EgressIPs:           s.domainEgressIPs(dd.Name),
+		ACMEChallengeTarget: s.acmeChallengeTargetForDomain(dd.Name),
 	}
 	recs := PrescribeDomainDNSWithOptions(dd.Name, s.paths.ServerHostname(), dkimName, dkimVal, sts, opts)
 	return jsonResult(recs)
@@ -368,11 +369,12 @@ func (s *Server) mcpCheckDNS(ctx context.Context, sess mcpSession, in mcpDomainI
 	qctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	opts := DomainCheckOptions{
-		MTASTSEnabled: s.mtaSTSEnabled(),
-		WKDEnabled:    dd.WKDEnabled,
-		DANEEnabled:   dd.DANEEnabled,
-		ExpectedTLSA:  ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
-		EgressIPs:     s.domainEgressIPs(dd.Name),
+		MTASTSEnabled:       s.mtaSTSEnabled(),
+		WKDEnabled:          dd.WKDEnabled,
+		DANEEnabled:         dd.DANEEnabled,
+		ExpectedTLSA:        ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
+		EgressIPs:           s.domainEgressIPs(dd.Name),
+		ACMEChallengeTarget: s.acmeChallengeTargetForDomain(dd.Name),
 	}
 	return jsonResult(checkDomainDNSWithOptions(qctx, s.resolver, dd.Name, s.paths.ServerHostname(), selector, opts))
 }

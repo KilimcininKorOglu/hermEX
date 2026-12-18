@@ -323,6 +323,14 @@ func TestPrescribeDomainDNSWithEgressIPs(t *testing.T) {
 	}
 }
 
+func TestPrescribeDomainDNSWithACMEChallengeCNAME(t *testing.T) {
+	sts := directory.MTASTSSettings{Enabled: false}
+	recs := PrescribeDomainDNSWithOptions("tenant.com", "mail.hermex.test", "", "", sts, DomainDNSOptions{
+		ACMEChallengeTarget: "_acme-auth.delegate.example.",
+	})
+	wantRecord(t, byLabel(recs), "ACME DNS-01 CNAME", "CNAME", "_acme-challenge.tenant.com", "_acme-auth.delegate.example")
+}
+
 func countDNSRec(recs []PrescribedRecord, label, recType, name, val string) int {
 	n := 0
 	for i := range recs {

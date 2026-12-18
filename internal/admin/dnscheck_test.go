@@ -22,6 +22,7 @@ type fakeResolver struct {
 	tlsa     map[string][]string
 	tlsaAD   map[string]bool
 	ptr      map[string][]string
+	cname    map[string]string
 	servfail map[string]bool
 	failAll  bool
 }
@@ -75,6 +76,12 @@ func (f fakeResolver) LookupAddr(_ context.Context, addr string) ([]string, erro
 		return v, nil
 	}
 	return nil, f.miss(addr)
+}
+func (f fakeResolver) LookupCNAME(_ context.Context, host string) (string, error) {
+	if v, ok := f.cname[host]; ok {
+		return v, nil
+	}
+	return "", f.miss(host)
 }
 
 // acmeResolver scripts every record for acme.test except autoconfig, so a report
@@ -461,5 +468,25 @@ func assertEgressCheckFail(t *testing.T, r fakeResolver) {
 	}
 	if !hasFCRFail || fcrFail.OK || !strings.Contains(fcrFail.Detail, "PTR") {
 		t.Fatalf("egress FCrDNS mismatch check = %+v, want PTR failure", fcrFail)
+	}
+}
+
+func TestCheckDomainDNSWithACMEChallengeCNAME(t *testing.T) {
+	r := acmeResolver()
+	r.cname = map[string]string{"_acme-challenge.acme.test": "sub.auth.acmedns.example."}
+	okRep := checkDomainDNSWithOptions(context.Background(), r, "acme.test", "mail.acme.test", dkimSelector, DomainCheckOptions{
+		ACMEChallengeTarget: "sub.auth.acmedns.example",
+	})
+	item, found := reportItem(okRep, "ACME DNS-01 CNAME")
+	if !found || !item.OK {
+		t.Fatalf("ACME DNS-01 CNAME check = %+v (found=%v), want OK", item, found)
+	}
+
+	missRep := checkDomainDNSWithOptions(context.Background(), acmeResolver(), "acme.test", "mail.acme.test", dkimSelector, DomainCheckOptions{
+		ACMEChallengeTarget: "sub.auth.acmedns.example",
+	})
+	missItem, missFound := reportItem(missRep, "ACME DNS-01 CNAME")
+	if !missFound || missItem.OK {
+		t.Fatalf("missing ACME DNS-01 CNAME check = %+v, want failure", missItem)
 	}
 }

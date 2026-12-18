@@ -257,6 +257,16 @@ type Directory interface {
 	DeleteTLSCert(name string) error
 	GetTLSSettings() (directory.TLSSettings, bool, error)
 	SetTLSSettings(directory.TLSSettings) error
+	TriggerACMEReconcile() (int64, error)
+	ListACMEDNSProviders() ([]directory.ACMEDNSProvider, error)
+	GetACMEDNSProvider(id int64) (directory.ACMEDNSProvider, bool, error)
+	GetACMEDNSProviderByName(name string) (directory.ACMEDNSProvider, bool, error)
+	CreateACMEDNSProvider(p directory.ACMEDNSProvider) (int64, error)
+	UpdateACMEDNSProvider(p directory.ACMEDNSProvider, clearCredentials bool) (bool, error)
+	DeleteACMEDNSProvider(id int64) (bool, error)
+	RecordACMEDNSProviderTest(id int64, ok bool, testErr string) error
+	SetDomainACMEDNS(domainID int64, providerID *int64, wildcard *bool) (bool, error)
+	ResolveACMEDNSProviderForName(name string) (directory.ACMEDNSProvider, bool, error)
 	GetMTASTSSettings() (directory.MTASTSSettings, bool, error)
 	SetMTASTSSettings(directory.MTASTSSettings) error
 	GetUserSpamThreshold(username string) (*int, error)
@@ -1188,6 +1198,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/ui/tls/upload", s.handleUITLSCertUpload)
 	mux.HandleFunc("POST /admin/ui/tls/delete", s.handleUITLSCertDelete)
 	mux.HandleFunc("POST /admin/ui/tls/mode", s.handleUITLSSettings)
+	s.registerACMEDNSRoutes(mux)
 	mux.HandleFunc("POST /admin/ui/tls/bimi-roots", s.handleUIAddBIMIRootCA)
 	mux.HandleFunc("POST /admin/ui/tls/bimi-roots/{id}/delete", s.handleUIDeleteBIMIRootCA)
 	mux.Handle("GET /admin/bimi-roots", s.protect(s.requireSystem(s.handleListBIMIRootCAs)))

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -17,11 +18,8 @@ import (
 // gatewayTLS selects the front door's certificate source from the stored TLS mode.
 // In manual mode it is the poll-refreshed Provider (operator-uploaded certs in
 // tls_certs plus the config-file fallback); in acme mode it is CertMagic obtaining
-// and renewing Let's Encrypt certificates for the tenant allowlist via TLS-ALPN-01.
-// It returns the source and a maintenance function to run in the background after
-// serving starts, for acme the obtain must happen once the challenge listener is
-// up, so it is never run inline here. A directory read failure falls back to manual
-// rather than sinking the front door.
+// and renewing ACME certificates for the tenant allowlist via TLS-ALPN-01, DNS-01,
+// or auto hybrid mode, polling live DB configuration changes without restarting.
 func gatewayTLS(cfg *config.Config, dir *directory.SQLDirectory, logger *logging.Logger) (serve.TLSSource, func(), error) {
 	settings, _, err := dir.GetTLSSettings()
 	if err != nil {
@@ -40,7 +38,11 @@ func gatewayTLS(cfg *config.Config, dir *directory.SQLDirectory, logger *logging
 		if _, mErr := tlscert.MigrateLegacyACMEDir(context.Background(), sqlStore, legacyDir, logger); mErr != nil && logger != nil {
 			logger.Warn(logging.TLS, "acme.legacy_import.fail", logging.Fields{"err": mErr.Error()})
 		}
-		acme, err := tlscert.NewACMEWithStorage(cfg, sqlStore, settings, cfg.ACMECARoot, logger)
+		acme, err := tlscert.NewACMEWithOptions(cfg, sqlStore, settings, tlscert.ACMEOptions{
+			DNSResolver: dir,
+			CARootFile:  cfg.ACMECARoot,
+			Logger:      logger,
+		})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -55,31 +57,122 @@ func gatewayTLS(cfg *config.Config, dir *directory.SQLDirectory, logger *logging
 	return provider, provider.RunMaintenance, nil
 }
 
-// acmeMaintain keeps the ACME certificates current and distributed. Each cycle it
-// obtains certificates for the active tenant allowlist (CertMagic also renews
-// managed certificates on its own, so this mainly covers a newly added domain) and
-// then mirrors what it has into the tls_certs store. It runs after the gateway is
-// serving so the TLS-ALPN-01 challenge reaches the live listener.
+type acmePollSnapshot struct {
+	challenge string
+	wildcard  bool
+	email     string
+	caURL     string
+	agreed    bool
+	reqAt     int64
+	dnsVer    int64
+	dnsCnt    int64
+	namesKey  string
+}
+
+func (s acmePollSnapshot) equalConfig(other acmePollSnapshot) bool {
+	return s.challenge == other.challenge &&
+		s.wildcard == other.wildcard &&
+		s.email == other.email &&
+		s.caURL == other.caURL &&
+		s.agreed == other.agreed &&
+		s.reqAt == other.reqAt &&
+		s.dnsVer == other.dnsVer &&
+		s.dnsCnt == other.dnsCnt &&
+		s.namesKey == other.namesKey
+}
+
+// acmeMaintain keeps ACME certificates current, reloads DB settings/providers every 15s,
+// honors immediate manual reconcile triggers, and runs periodic renewal every 15 minutes.
 func acmeMaintain(acme *tlscert.ACMEProvider, dir *directory.SQLDirectory, hostname, adminHost string, logger *logging.Logger) {
-	cycle := func() {
-		names, err := acmeNames(dir, hostname, adminHost, logger)
-		if err != nil {
-			if logger != nil {
-				logger.Warn(logging.TLS, "acme.allowlist", logging.Fields{"detail": "could not read the domain allowlist", "error": err.Error()})
-			}
-			return
-		}
-		if err := acme.Manage(context.Background(), names); err != nil && logger != nil {
-			logger.Warn(logging.TLS, "acme.manage", logging.Fields{"detail": "obtaining certificates failed; will retry on the next poll", "error": err.Error()})
-		}
-		mirrorACMECerts(acme, dir, names, logger)
+	state := &acmeMaintainState{
+		acme:      acme,
+		dir:       dir,
+		hostname:  hostname,
+		adminHost: adminHost,
+		logger:    logger,
 	}
-	cycle()
-	tick := time.NewTicker(15 * time.Minute)
+	state.step(true)
+	tick := time.NewTicker(15 * time.Second)
 	defer tick.Stop()
 	for range tick.C {
-		cycle()
+		state.step(false)
 	}
+}
+
+type acmeMaintainState struct {
+	acme        *tlscert.ACMEProvider
+	dir         *directory.SQLDirectory
+	hostname    string
+	adminHost   string
+	logger      *logging.Logger
+	lastSnap    acmePollSnapshot
+	lastFullRun time.Time
+}
+
+func (s *acmeMaintainState) step(force bool) {
+	settings, snap, names, ok := s.loadPollState()
+	if !ok {
+		return
+	}
+	due := force || time.Since(s.lastFullRun) >= 15*time.Minute || !snap.equalConfig(s.lastSnap)
+	if !due {
+		return
+	}
+	s.lastSnap = snap
+	s.lastFullRun = time.Now()
+	if settings.Mode != "acme" {
+		return
+	}
+	s.acme.UpdateSettings(settings)
+	errMsg := s.manageAndRecord(names)
+	if errMsg != "" && s.logger != nil {
+		s.logger.Warn(logging.TLS, "acme.manage", logging.Fields{"detail": "obtaining certificates failed; will retry on the next poll", "error": errMsg})
+	}
+	mirrorACMECerts(s.acme, s.dir, names, s.logger)
+}
+
+func (s *acmeMaintainState) loadPollState() (directory.TLSSettings, acmePollSnapshot, []string, bool) {
+	settings, _, err := s.dir.GetTLSSettings()
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn(logging.TLS, "acme.settings.read", logging.Fields{"error": err.Error()})
+		}
+		return directory.TLSSettings{}, acmePollSnapshot{}, nil, false
+	}
+	dnsVer, dnsCnt, vErr := s.dir.ACMEDNSConfigVersion()
+	if vErr != nil && s.logger != nil {
+		s.logger.Warn(logging.TLS, "acme.dns_version", logging.Fields{"error": vErr.Error()})
+	}
+	names, nErr := acmeNamesWithOptions(s.dir, settings, s.dir, s.hostname, s.adminHost, s.logger)
+	if nErr != nil {
+		if s.logger != nil {
+			s.logger.Warn(logging.TLS, "acme.allowlist", logging.Fields{"detail": "could not read the domain allowlist", "error": nErr.Error()})
+		}
+		return directory.TLSSettings{}, acmePollSnapshot{}, nil, false
+	}
+	snap := acmePollSnapshot{
+		challenge: settings.ACMEChallenge,
+		wildcard:  settings.ACMEWildcard,
+		email:     settings.ACMEEmail,
+		caURL:     settings.ACMECAURL,
+		agreed:    settings.ACMEAgreed,
+		reqAt:     settings.ACMEReconcileRequestedAt,
+		dnsVer:    dnsVer,
+		dnsCnt:    dnsCnt,
+		namesKey:  strings.Join(names, ","),
+	}
+	return settings, snap, names, true
+}
+
+func (s *acmeMaintainState) manageAndRecord(names []string) string {
+	errMsg := ""
+	if manageErr := s.acme.Manage(context.Background(), names); manageErr != nil {
+		errMsg = manageErr.Error()
+	}
+	if rErr := s.dir.RecordACMEReconcileResult(time.Now().UnixMilli(), errMsg); rErr != nil && s.logger != nil {
+		s.logger.Warn(logging.TLS, "acme.reconcile.record", logging.Fields{"error": rErr.Error()})
+	}
+	return errMsg
 }
 
 // mirrorACMECerts copies each obtained certificate from CertMagic's storage into the
@@ -136,40 +229,90 @@ func warnMirror(logger *logging.Logger, detail, name string, err error) {
 	logger.Warn(logging.TLS, "acme.mirror", fields)
 }
 
+type acmeDNSResolver interface {
+	ResolveACMEDNSProviderForName(name string) (directory.ACMEDNSProvider, bool, error)
+}
+
 // acmeNames is the host-name allowlist the gateway obtains certificates for, read
-// from the directory. Only active domains are included, a suspended domain
-// (domain_status != 0) is not served, and obtaining a certificate for it would waste
-// the CA's per-account rate limit. The MTA-STS policy host is added only when the
-// operator publishes MTA-STS (see expandACMENames).
+// from the directory using TLS-ALPN-01 defaults.
 func acmeNames(dir mtastsDirectory, hostname, adminHost string, logger *logging.Logger) ([]string, error) {
+	return acmeNamesWithOptions(dir, directory.TLSSettings{ACMEChallenge: directory.ACMEChallengeTLSALPN01}, nil, hostname, adminHost, logger)
+}
+
+func acmeNamesWithOptions(dir mtastsDirectory, settings directory.TLSSettings, dnsRes acmeDNSResolver, hostname, adminHost string, logger *logging.Logger) ([]string, error) {
 	domains, err := dir.ListDomains()
 	if err != nil {
 		return nil, err
 	}
-	// The mta-sts.<domain> host needs a certificate only when MTA-STS is published,
-	// otherwise the owner has not pointed it at the gateway, so a TLS-ALPN-01 order
-	// for it would fail and waste the CA rate limit. A settings read failure (e.g. the
-	// mtasts_settings table not yet migrated on an upgraded DB) must NOT sink the whole
-	// allowlist: treat it as publishing-off and obtain the mail/autodiscover/autoconfig
-	// certs anyway, mirroring the admin side and the gatewayTLS degrade-to-manual
-	// pattern. The zero value is Enabled:false, so the mta-sts hosts are simply omitted
-	// until the read succeeds. The failure is recorded, so the missing mta-sts
-	// certificates have a cause in the log.
 	sts, _, err := dir.GetMTASTSSettings()
 	if err != nil && logger != nil {
 		logger.Warn(logging.TLS, "settings.read", logging.Fields{"detail": "MTA-STS settings unreadable; mta-sts hosts left out of the ACME names", "error": err.Error()})
 	}
-	active := make([]string, 0, len(domains))
-	var wkdExtra []string
+	set := map[string]bool{}
+	var wildDomains []string
+	var exactDomains, wkdExtra []string
 	for _, d := range domains {
-		if d.Status == 0 {
-			active = append(active, d.Name)
-			if d.WKDEnabled {
-				wkdExtra = append(wkdExtra, "openpgpkey."+strings.ToLower(d.Name))
-			}
+		if d.Status != 0 {
+			continue
+		}
+		if domainWantsWildcard(d, settings, dnsRes) {
+			wild := "*." + strings.ToLower(d.Name)
+			set[wild] = true
+			wildDomains = append(wildDomains, strings.ToLower(d.Name))
+			continue
+		}
+		exactDomains = append(exactDomains, d.Name)
+		if d.WKDEnabled {
+			wkdExtra = append(wkdExtra, "openpgpkey."+strings.ToLower(d.Name))
 		}
 	}
-	return expandACMENames(active, hostname, sts.Enabled, append(wkdExtra, adminHost)...), nil
+	for _, n := range expandACMENames(exactDomains, "", sts.Enabled, wkdExtra...) {
+		set[n] = true
+	}
+	addServerHostUnlessCovered(set, hostname, wildDomains)
+	addServerHostUnlessCovered(set, adminHost, wildDomains)
+	names := make([]string, 0, len(set))
+	for n := range set {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
+func domainWantsWildcard(d directory.DomainInfo, settings directory.TLSSettings, dnsRes acmeDNSResolver) bool {
+	want := settings.ACMEWildcard
+	if d.ACMEWildcard != nil {
+		want = *d.ACMEWildcard
+	}
+	if !want {
+		return false
+	}
+	ch := strings.ToLower(strings.TrimSpace(settings.ACMEChallenge))
+	if ch == directory.ACMEChallengeDNS01 {
+		return true
+	}
+	if ch != directory.ACMEChallengeAuto {
+		return false
+	}
+	if d.ACMEDNSProviderID != nil && *d.ACMEDNSProviderID > 0 {
+		return true
+	}
+	if dnsRes == nil {
+		return false
+	}
+	_, ok, err := dnsRes.ResolveACMEDNSProviderForName(d.Name)
+	return err == nil && ok
+}
+
+func addServerHostUnlessCovered(set map[string]bool, rawHost string, wildDomains []string) {
+	h := normalizeHost(rawHost)
+	if h == "" {
+		return
+	}
+	if _, parent, ok := strings.Cut(h, "."); ok && slices.Contains(wildDomains, parent) {
+		return
+	}
+	set[h] = true
 }
 
 // expandACMENames builds the certificate name set: the server's own hostname plus,

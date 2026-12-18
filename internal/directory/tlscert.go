@@ -130,15 +130,24 @@ func (d *SQLDirectory) DeleteTLSCert(name string) error {
 }
 
 // FindServingTLSCertPEM returns the stored public certificate PEM for hostname,
-// falling back to the default ("") certificate when no host-specific entry exists.
+// checking exact host match, single-label wildcard (*.parent), and default ("").
 // Private keys are never selected or unwrapped.
 func (d *SQLDirectory) FindServingTLSCertPEM(hostname string) (string, bool, error) {
 	host := strings.ToLower(strings.TrimSpace(hostname))
 	var certPEM string
-	err := d.db.QueryRow(
-		`SELECT cert_pem FROM tls_certs WHERE name IN (?, '') ORDER BY (name = ?) DESC LIMIT 1`,
-		host, host,
-	).Scan(&certPEM)
+	var err error
+	if _, parent, ok := strings.Cut(host, "."); ok && strings.Contains(parent, ".") {
+		wild := "*." + parent
+		err = d.db.QueryRow(
+			`SELECT cert_pem FROM tls_certs WHERE name IN (?, ?, '') ORDER BY (name = ?) DESC, (name = ?) DESC LIMIT 1`,
+			host, wild, host, wild,
+		).Scan(&certPEM)
+	} else {
+		err = d.db.QueryRow(
+			`SELECT cert_pem FROM tls_certs WHERE name IN (?, '') ORDER BY (name = ?) DESC LIMIT 1`,
+			host, host,
+		).Scan(&certPEM)
+	}
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", false, nil

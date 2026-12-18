@@ -109,3 +109,24 @@ func TestTLSCertRewrapFailureIsLogged(t *testing.T) {
 	e := wantWarnEvent(t, sink, "directory.tlscert_rewrap.fail")
 	wantEq(t, "event name", e.Fields["name"], "mail.example.com")
 }
+
+// TestFindServingTLSCertPEMWildcardFallback proves exact SNI matches win over
+// single-label wildcard certificates, and wildcards win over the default cert.
+func TestFindServingTLSCertPEMWildcardFallback(t *testing.T) {
+	d := setupTLSCerts(t)
+	mustNoErr(t, "store default cert", d.SetTLSCert("", "DEFAULT-CERT", "K0", 1000))
+	mustNoErr(t, "store wildcard cert", d.SetTLSCert("*.example.com", "WILD-CERT", "K1", 1000))
+	mustNoErr(t, "store exact cert", d.SetTLSCert("exact.example.com", "EXACT-CERT", "K2", 1000))
+
+	check := func(host, wantPEM string) {
+		t.Helper()
+		got, found, err := d.FindServingTLSCertPEM(host)
+		mustNoErr(t, "lookup "+host, err)
+		wantEq(t, "found "+host, found, true)
+		wantEq(t, "pem "+host, got, wantPEM)
+	}
+	check("exact.example.com", "EXACT-CERT")
+	check("mail.example.com", "WILD-CERT")
+	check("deep.sub.example.com", "DEFAULT-CERT")
+	check("other.test", "DEFAULT-CERT")
+}

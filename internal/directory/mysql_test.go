@@ -176,7 +176,7 @@ var cleanTableNames = []string{
 	"domains", "orgs", "ldap_config",
 	"sync_policy", "create_defaults", "active_sessions",
 	"webmail_sessions", "admin_sessions", "push_subscriptions",
-	"dkim_keys", "tls_certs", "smtp_gateways",
+	"dkim_keys", "tls_certs", "acme_dns_providers", "smtp_gateways",
 	"conn_limit_settings", "dmarc_report_records", "dmarc_reports",
 	"tlsrpt_report_policies", "tlsrpt_reports", "dmarc_failure_reports",
 	"mail_report_settings", "dmarc_report_settings", "av_quarantine_payloads", "av_quarantine",

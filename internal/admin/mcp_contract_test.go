@@ -1259,7 +1259,48 @@ func (e *contractEnv) runTLSModeAndBIMIRootContracts() {
 		e.t.Fatalf("list_bimi_roots missing entry: %s", bimiList)
 	}
 	e.callOK("delete_bimi_root", map[string]any{"id": bimiID})
-	e.callOK("set_tls_acme", map[string]any{"mode": "acme", "acme_email": "ops@contract.test", "acme_agreed": true})
+	e.callOK("set_tls_acme", map[string]any{
+		"mode": "acme", "acme_email": "ops@contract.test", "acme_agreed": true,
+		"acme_challenge": "dns-01", "acme_wildcard": true,
+	})
+	e.callOK("show_tls_settings", nil)
+	e.callOK("reconcile_tls_acme", nil)
+
+	provRaw := e.callOK("create_acme_dns_provider", map[string]any{
+		"name":            "contract-cf",
+		"provider":        "cloudflare",
+		"is_default":      true,
+		"domain_patterns": []string{"*.contract.test"},
+		"credentials":     map[string]string{"api_token": "contract-secret-token"},
+	})
+	if strings.Contains(provRaw, "contract-secret-token") {
+		e.t.Fatalf("create_acme_dns_provider leaked secret: %s", provRaw)
+	}
+	provID := unmarshalJSONID(e.t, provRaw, "create_acme_dns_provider")
+	e.callOK("list_acme_dns_providers", nil)
+	e.callOK("show_acme_dns_provider", map[string]any{"id": provID})
+	e.callOK("update_acme_dns_provider", map[string]any{"id": provID, "ttl_seconds": 60})
+	e.callOK("set_domain_acme_dns", map[string]any{"domain_id": e.dom1ID, "acme_dns_provider_id": provID, "acme_wildcard": true})
+	e.callOK("delete_acme_dns_provider", map[string]any{"id": provID})
+	e.runACMEDNSWebhookTestContract()
+}
+
+func (e *contractEnv) runACMEDNSWebhookTestContract() {
+	e.t.Helper()
+	wh := newMockACMEVerifyServer(e.t)
+	defer wh.Close()
+	raw := e.callOK("create_acme_dns_provider", map[string]any{
+		"name":        "contract-wh",
+		"provider":    "webhook",
+		"config":      map[string]string{"endpoint": wh.URL, "allow_internal": "true"},
+		"credentials": map[string]string{"bearer_token": "contract-wh-secret"},
+	})
+	whID := unmarshalJSONID(e.t, raw, "create_acme_dns_provider webhook")
+	res := e.callOK("test_acme_dns_provider", map[string]any{"id": whID})
+	if !strings.Contains(res, `"ok":true`) {
+		e.t.Fatalf("expected test_acme_dns_provider ok:true, got %s", res)
+	}
+	e.callOK("delete_acme_dns_provider", map[string]any{"id": whID})
 }
 
 type contractModExecutor struct {

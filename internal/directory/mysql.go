@@ -784,20 +784,22 @@ func HideMask(props map[uint32]string) uint32 {
 
 // DomainInfo is a domain's administrative summary.
 type DomainInfo struct {
-	ID             int64
-	Name           string
-	OrgID          int64
-	Status         int
-	Homeserver     int
-	PlusAddressing bool
-	MTASTSEnabled  bool
-	WKDEnabled     bool
-	DANEEnabled    bool
+	ID                int64
+	Name              string
+	OrgID             int64
+	Status            int
+	Homeserver        int
+	PlusAddressing    bool
+	MTASTSEnabled     bool
+	WKDEnabled        bool
+	DANEEnabled       bool
+	ACMEDNSProviderID *int64
+	ACMEWildcard      *bool
 }
 
 // ListDomains returns every domain, ordered by name, for the admin API.
 func (d *SQLDirectory) ListDomains() (out []DomainInfo, err error) {
-	rows, err := d.db.Query(`SELECT id, domainname, org_id, domain_status, homeserver, plus_addressing, mta_sts_enabled, wkd_enabled, dane_enabled FROM domains ORDER BY domainname`)
+	rows, err := d.db.Query(`SELECT id, domainname, org_id, domain_status, homeserver, plus_addressing, mta_sts_enabled, wkd_enabled, dane_enabled, acme_dns_provider_id, acme_wildcard FROM domains ORDER BY domainname`)
 	if err != nil {
 		return nil, err
 	}
@@ -805,13 +807,16 @@ func (d *SQLDirectory) ListDomains() (out []DomainInfo, err error) {
 	for rows.Next() {
 		var di DomainInfo
 		var plusVal, mtaSTSVal, wkdVal, daneVal int
-		if err := rows.Scan(&di.ID, &di.Name, &di.OrgID, &di.Status, &di.Homeserver, &plusVal, &mtaSTSVal, &wkdVal, &daneVal); err != nil {
+		var acmeProviderID, acmeWildcard sql.NullInt64
+		if err := rows.Scan(&di.ID, &di.Name, &di.OrgID, &di.Status, &di.Homeserver, &plusVal, &mtaSTSVal, &wkdVal, &daneVal, &acmeProviderID, &acmeWildcard); err != nil {
 			return nil, err
 		}
 		di.PlusAddressing = plusVal != 0
 		di.MTASTSEnabled = mtaSTSVal != 0
 		di.WKDEnabled = wkdVal != 0
 		di.DANEEnabled = daneVal != 0
+		di.ACMEDNSProviderID = nullableInt64Ptr(acmeProviderID)
+		di.ACMEWildcard = nullableBoolPtr(acmeWildcard)
 		out = append(out, di)
 	}
 	return out, rows.Err()
@@ -928,6 +933,8 @@ type DomainDetail struct {
 	DANEEnabled              bool
 	SieveRuleMode            string
 	DefaultRetentionPolicyID int64
+	ACMEDNSProviderID        *int64
+	ACMEWildcard             *bool
 }
 
 // DomainUpdate carries the editable fields of a domain. Status is domain_status
@@ -947,6 +954,8 @@ type DomainUpdate struct {
 	DANEEnabled              bool
 	SieveRuleMode            string
 	DefaultRetentionPolicyID int64
+	ACMEDNSProviderID        *int64
+	ACMEWildcard             *bool
 }
 
 // GetDomain returns a domain's full record plus its active/inactive/virtual user
@@ -958,21 +967,23 @@ type DomainUpdate struct {
 func (d *SQLDirectory) GetDomain(id int64) (DomainDetail, bool, error) {
 	var dd DomainDetail
 	var plusVal, mtaSTSVal, wkdVal, daneVal int
-	var defaultRetID sql.NullInt64
+	var defaultRetID, acmeProviderID, acmeWildcard sql.NullInt64
 	err := d.db.QueryRow(`
 SELECT d.id, d.domainname, d.org_id, d.domain_status, d.homeserver, d.homedir,
        d.max_user, d.title, d.address, d.admin_name, d.tel,
        COALESCE(SUM(CASE WHEN (u.address_status & 15) = 0 AND u.maildir <> '' THEN 1 ELSE 0 END), 0),
        COALESCE(SUM(CASE WHEN (u.address_status & 15) NOT IN (0, 4) AND u.maildir <> '' THEN 1 ELSE 0 END), 0),
        COALESCE(SUM(CASE WHEN (u.address_status & 15) = 4 OR u.maildir = '' THEN 1 ELSE 0 END), 0),
-       d.plus_addressing, d.mta_sts_enabled, d.wkd_enabled, d.dane_enabled, d.sieve_rule_mode, d.default_retention_policy_id
+       d.plus_addressing, d.mta_sts_enabled, d.wkd_enabled, d.dane_enabled, d.sieve_rule_mode, d.default_retention_policy_id,
+       d.acme_dns_provider_id, d.acme_wildcard
   FROM domains d LEFT JOIN users u ON u.domain_id = d.id
  WHERE d.id = ?
  GROUP BY d.id`, id).Scan(
 		&dd.ID, &dd.Name, &dd.OrgID, &dd.Status, &dd.Homeserver, &dd.Homedir,
 		&dd.MaxUser, &dd.Title, &dd.Address, &dd.AdminName, &dd.Tel,
 		&dd.ActiveUsers, &dd.InactiveUsers, &dd.VirtualUsers,
-		&plusVal, &mtaSTSVal, &wkdVal, &daneVal, &dd.SieveRuleMode, &defaultRetID)
+		&plusVal, &mtaSTSVal, &wkdVal, &daneVal, &dd.SieveRuleMode, &defaultRetID,
+		&acmeProviderID, &acmeWildcard)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DomainDetail{}, false, nil
 	}
@@ -984,6 +995,8 @@ SELECT d.id, d.domainname, d.org_id, d.domain_status, d.homeserver, d.homedir,
 	dd.WKDEnabled = wkdVal != 0
 	dd.DANEEnabled = daneVal != 0
 	dd.DefaultRetentionPolicyID = defaultRetID.Int64
+	dd.ACMEDNSProviderID = nullableInt64Ptr(acmeProviderID)
+	dd.ACMEWildcard = nullableBoolPtr(acmeWildcard)
 	return dd, true, nil
 }
 

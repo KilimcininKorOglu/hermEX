@@ -223,6 +223,27 @@ sudo hermex-admin dns-records example.com
 
 Publish the `_mta-sts` and `_smtp._tls` TXT records printed by the final command in your DNS panel.
 
+## 7. Optional: ACME DNS-01 and Wildcard Certificates (`*.domain.tld`)
+
+If port `443` is not exposed publicly (for example, behind a firewall or private intranet) or if you want a single wildcard certificate (`*.example.com`) covering `mail`, `autodiscover`, `autoconfig`, `mta-sts`, `openpgpkey`, and `admin`, configure ACME in `dns-01` or `auto` challenge mode with one or more DNS-01 provider profiles:
+
+- **Supported built-in providers**: `cloudflare`, `route53`, `hetzner`, `digitalocean`, `powerdns`, `rfc2136` (BIND/Knot TSIG), `acmedns`, and generic SSRF-protected HTTP `webhook`.
+- **CNAME delegation**: set `override_domain` on a provider profile (or configure `acmedns` `fulldomain`), then publish the prescribed `_acme-challenge.<domain> CNAME` record shown by `hermex-admin dns-records <domain>`.
+- **Live updates**: `hermex-gateway` reloads `tls_settings`, `acme_dns_providers`, and per-domain overrides automatically within 15 seconds with zero restart, and mirrors issued `*.<domain>` certificates into `tls_certs` for all mail daemons.
+
+```bash
+# Add a Cloudflare DNS-01 provider profile (credentials encrypted with key_secret)
+sudo hermex-admin create-acme-dns-provider cf-main cloudflare \
+  --patterns="*.example.com" \
+  --creds-json='{"api_token":"<token>"}' \
+  --default
+
+# Verify provider connectivity and switch ACME to DNS-01 + wildcard mode
+sudo hermex-admin test-acme-dns-provider 1
+sudo hermex-admin set-tls-mode acme --email=postmaster@example.com --ca-url=https://acme-v02.api.letsencrypt.org/directory --agree-tos --challenge=dns-01 --wildcard=true
+sudo hermex-admin reconcile-tls-acme
+```
+
 :::danger Back up `/etc/hermex/config.json` off the server
 `/etc/hermex/config.json` contains `key_secret`, which encrypts all stored DKIM private keys and TLS certificates in MariaDB, as well as the database password. Store an encrypted offline copy of `/etc/hermex/config.json` immediately.
 :::

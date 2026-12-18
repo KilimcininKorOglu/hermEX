@@ -190,3 +190,71 @@ func TestExpandACMENamesEmpty(t *testing.T) {
 		t.Errorf("expandACMENames(empty) = %v, want no names", got)
 	}
 }
+
+type fakeGatewayDNSResolver struct {
+	matched map[string]bool
+}
+
+func (f fakeGatewayDNSResolver) ResolveACMEDNSProviderForName(name string) (directory.ACMEDNSProvider, bool, error) {
+	if f.matched[strings.ToLower(name)] {
+		return directory.ACMEDNSProvider{ID: 1, Name: "cf", Enabled: true}, true, nil
+	}
+	return directory.ACMEDNSProvider{}, false, nil
+}
+
+func TestACMENamesWithOptionsWildcardAndAutoHybrid(t *testing.T) {
+	wildFalse := false
+	wildTrue := true
+	dir := &fakeMTASTSDir{
+		settings: directory.MTASTSSettings{Enabled: true},
+		found:    true,
+		domains: []directory.DomainInfo{
+			{Name: "wild.test", Status: 0, WKDEnabled: true},
+			{Name: "explicit.test", Status: 0, ACMEWildcard: &wildFalse},
+			{Name: "perdomain.test", Status: 0, ACMEWildcard: &wildTrue},
+		},
+	}
+
+	// Global wildcard on + dns-01: wild.test & perdomain.test collapse to *.domain,
+	// explicit.test (override false) expands individual hosts; mail.wild.test & admin.wild.test
+	// are already covered by *.wild.test so they are omitted.
+	dnsNames, err := acmeNamesWithOptions(
+		dir,
+		directory.TLSSettings{ACMEChallenge: directory.ACMEChallengeDNS01, ACMEWildcard: true},
+		nil,
+		"mail.wild.test",
+		"admin.wild.test",
+		nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDNS := []string{
+		"*.perdomain.test", "*.wild.test",
+		"autoconfig.explicit.test", "autodiscover.explicit.test",
+		"mail.explicit.test", "mta-sts.explicit.test",
+	}
+	if strings.Join(dnsNames, ",") != strings.Join(wantDNS, ",") {
+		t.Fatalf("dns-01 wildcard names =\n  %v\nwant\n  %v", dnsNames, wantDNS)
+	}
+
+	// Auto hybrid mode: only perdomain.test has a DNS-01 provider, wild.test falls back
+	// to individual TLS-ALPN-01 hosts.
+	autoNames, err := acmeNamesWithOptions(
+		dir,
+		directory.TLSSettings{ACMEChallenge: directory.ACMEChallengeAuto, ACMEWildcard: true},
+		fakeGatewayDNSResolver{matched: map[string]bool{"perdomain.test": true}},
+		"mail.wild.test",
+		"",
+		nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(autoNames, "*.perdomain.test") || slices.Contains(autoNames, "*.wild.test") {
+		t.Fatalf("auto names = %v, want *.perdomain.test and no *.wild.test", autoNames)
+	}
+	if !slices.Contains(autoNames, "openpgpkey.wild.test") {
+		t.Fatalf("auto names = %v, want non-wildcard openpgpkey.wild.test", autoNames)
+	}
+}

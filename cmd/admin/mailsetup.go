@@ -256,11 +256,12 @@ func writeDNSRecordsWithCert(w io.Writer, d mailSetupDir, domain, hostname, tlsC
 	}
 	domainSTSEnabled, domainWKDEnabled := domainRecordFlags(d, domain)
 	opts := admin.DomainDNSOptions{
-		MTASTSEnabled: domainSTSEnabled,
-		WKDEnabled:    domainWKDEnabled,
-		DANEEnabled:   domainDANEEnabled(d, domain),
-		TLSAValue:     admin.ComputeServerTLSA(d, hostname, tlsCertFile),
-		EgressIPs:     resolveCLIDomainEgressIPs(d, domain),
+		MTASTSEnabled:       domainSTSEnabled,
+		WKDEnabled:          domainWKDEnabled,
+		DANEEnabled:         domainDANEEnabled(d, domain),
+		TLSAValue:           admin.ComputeServerTLSA(d, hostname, tlsCertFile),
+		EgressIPs:           resolveCLIDomainEgressIPs(d, domain),
+		ACMEChallengeTarget: resolveCLIACMEChallengeTarget(d, domain),
 	}
 	recs := admin.PrescribeDomainDNSWithOptions(domain, hostname, name, value, sts, opts)
 	for idx := range recs {
@@ -278,6 +279,21 @@ func resolveCLIDomainEgressIPs(d mailSetupDir, domain string) []directory.Egress
 		return nil
 	}
 	return ips
+}
+
+func resolveCLIACMEChallengeTarget(d mailSetupDir, domain string) string {
+	type acmeTargetResolver interface {
+		ResolveACMEDNSProviderForName(name string) (directory.ACMEDNSProvider, bool, error)
+	}
+	r, ok := d.(acmeTargetResolver)
+	if !ok {
+		return ""
+	}
+	p, found, err := r.ResolveACMEDNSProviderForName(domain)
+	if err != nil || !found {
+		return ""
+	}
+	return admin.ACMEChallengeTargetFromProvider(p)
 }
 
 func parseGenerateDKIMArgs(args []string) (string, string, error) {

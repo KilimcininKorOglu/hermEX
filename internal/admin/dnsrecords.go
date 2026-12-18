@@ -12,11 +12,12 @@ import (
 
 // DomainDNSOptions selects optional DNS prescriptions enabled for a domain.
 type DomainDNSOptions struct {
-	MTASTSEnabled bool
-	WKDEnabled    bool
-	DANEEnabled   bool
-	TLSAValue     string
-	EgressIPs     []directory.EgressIP
+	MTASTSEnabled       bool
+	WKDEnabled          bool
+	DANEEnabled         bool
+	TLSAValue           string
+	EgressIPs           []directory.EgressIP
+	ACMEChallengeTarget string
 }
 
 type publicTLSCertReader interface {
@@ -169,6 +170,15 @@ func PrescribeDomainDNSWithOptions(domain, hostname, dkimName, dkimValue string,
 	}
 	if len(opts.EgressIPs) > 0 {
 		recs = append(recs, prescribeEgressRecords(opts.EgressIPs)...)
+	}
+	if target := strings.TrimSuffix(strings.TrimSpace(opts.ACMEChallengeTarget), "."); target != "" {
+		recs = append(recs, PrescribedRecord{
+			Label: "ACME DNS-01 CNAME",
+			Name:  "_acme-challenge." + domain,
+			Type:  "CNAME",
+			Value: target,
+			Note:  "Delegates RFC 8555 DNS-01 wildcard/certificate validation for this domain to the configured ACME validation target.",
+		})
 	}
 	return recs
 }

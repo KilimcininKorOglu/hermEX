@@ -39,11 +39,51 @@ type mcpNameIn struct {
 }
 
 type mcpTLSModeIn struct {
-	Mode        string `json:"mode" jsonschema:"manual or acme"`
-	ACMEEmail   string `json:"acme_email,omitempty"`
-	ACMECAURL   string `json:"acme_ca_url,omitempty"`
-	ACMEAgreed  bool   `json:"acme_agreed,omitempty"`
-	SMIMECipher string `json:"smime_cipher,omitempty" jsonschema:"aes-256-gcm or aes-256-cbc"`
+	Mode          string `json:"mode" jsonschema:"manual or acme"`
+	ACMEEmail     string `json:"acme_email,omitempty"`
+	ACMECAURL     string `json:"acme_ca_url,omitempty"`
+	ACMEAgreed    bool   `json:"acme_agreed,omitempty"`
+	ACMEChallenge string `json:"acme_challenge,omitempty" jsonschema:"tls-alpn-01, dns-01, or auto"`
+	ACMEWildcard  *bool  `json:"acme_wildcard,omitempty"`
+	SMIMECipher   string `json:"smime_cipher,omitempty" jsonschema:"aes-256-gcm or aes-256-cbc"`
+}
+
+type mcpACMEDNSProviderCreateIn struct {
+	Name                      string            `json:"name"`
+	Provider                  string            `json:"provider" jsonschema:"cloudflare, route53, hetzner, digitalocean, powerdns, rfc2136, acmedns, or webhook"`
+	IsDefault                 bool              `json:"is_default,omitempty"`
+	Enabled                   *bool             `json:"enabled,omitempty"`
+	DomainPatterns            []string          `json:"domain_patterns,omitempty"`
+	Config                    map[string]string `json:"config,omitempty"`
+	Credentials               map[string]string `json:"credentials,omitempty"`
+	OverrideDomain            string            `json:"override_domain,omitempty"`
+	Resolvers                 []string          `json:"resolvers,omitempty"`
+	TTLSeconds                int               `json:"ttl_seconds,omitempty"`
+	PropagationDelaySeconds   int               `json:"propagation_delay_seconds,omitempty"`
+	PropagationTimeoutSeconds int               `json:"propagation_timeout_seconds,omitempty"`
+}
+
+type mcpACMEDNSProviderUpdateIn struct {
+	ID                        int64             `json:"id"`
+	Name                      string            `json:"name,omitempty"`
+	Provider                  string            `json:"provider,omitempty"`
+	IsDefault                 *bool             `json:"is_default,omitempty"`
+	Enabled                   *bool             `json:"enabled,omitempty"`
+	DomainPatterns            []string          `json:"domain_patterns,omitempty"`
+	Config                    map[string]string `json:"config,omitempty"`
+	Credentials               map[string]string `json:"credentials,omitempty"`
+	ClearCredentials          bool              `json:"clear_credentials,omitempty"`
+	OverrideDomain            *string           `json:"override_domain,omitempty"`
+	Resolvers                 []string          `json:"resolvers,omitempty"`
+	TTLSeconds                int               `json:"ttl_seconds,omitempty"`
+	PropagationDelaySeconds   int               `json:"propagation_delay_seconds,omitempty"`
+	PropagationTimeoutSeconds int               `json:"propagation_timeout_seconds,omitempty"`
+}
+
+type mcpDomainACMEDNSIn struct {
+	DomainID          int64  `json:"domain_id"`
+	ACMEDNSProviderID *int64 `json:"acme_dns_provider_id,omitempty"`
+	ACMEWildcard      *bool  `json:"acme_wildcard,omitempty"`
 }
 
 type mcpAddBIMIRootIn struct {

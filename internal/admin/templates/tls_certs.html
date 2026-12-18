@@ -26,11 +26,69 @@
 <option value="aes-256-cbc" {{if eq .SMIMECipher "aes-256-cbc"}}selected{{end}}>{{t "tls.smimeCipherCBC"}}</option>
 </select></label>
 <label>{{t "tls.acmeEmail"}} <input type="email" name="acme_email" value="{{.ACMEEmail}}" placeholder="ops@example.com"></label>
+<label>{{t "tls.acmeChallenge"}}
+<select name="acme_challenge">
+<option value="tls-alpn-01" {{if eq .ACMEChallenge "tls-alpn-01"}}selected{{end}}>{{t "tls.acmeChallengeALPN"}}</option>
+<option value="dns-01" {{if eq .ACMEChallenge "dns-01"}}selected{{end}}>{{t "tls.acmeChallengeDNS01"}}</option>
+<option value="auto" {{if eq .ACMEChallenge "auto"}}selected{{end}}>{{t "tls.acmeChallengeAuto"}}</option>
+</select></label>
 <label class="full">{{t "tls.acmeURL"}} <input type="text" name="acme_ca_url" value="{{.ACMECAURL}}" placeholder="https://acme-v02.api.letsencrypt.org/directory"><small>{{t "tls.acmeURLHint"}}</small></label>
+<label class="check"><input type="checkbox" name="acme_wildcard" {{if .ACMEWildcard}}checked{{end}}> {{t "tls.acmeWildcard"}}</label>
 <label class="check"><input type="checkbox" name="acme_agreed" {{if .ACMEAgreed}}checked{{end}}> {{t "tls.acmeAgree"}}</label>
 <button type="submit">{{t "tls.saveMode"}}</button>
 </form>
+<form class="inline-form" hx-post="/admin/ui/tls/acme/reconcile" hx-target="#tls-certs-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<button type="submit">{{t "tls.reconcileNow"}}</button>
+{{if .ACMELastError}}<small class="error">{{.ACMELastError}}</small>{{end}}
+</form>
 {{end}}
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "globe" "Title" "tls.dnsProvidersTitle" "Desc" "tls.dnsProvidersDesc")}}
+<table class="grid">
+<thead><tr><th>{{t "tls.dnsProviderName"}}</th><th>{{t "tls.dnsProviderKind"}}</th><th>{{t "tls.dnsProviderScope"}}</th><th>{{t "tls.dnsProviderStatus"}}</th><th></th></tr></thead>
+<tbody>
+{{range .ACMEDNSProviders}}<tr>
+<td><code>{{.Name}}</code> {{if .IsDefault}}<span class="badge">{{t "tls.default"}}</span>{{end}}</td>
+<td><code>{{.Provider}}</code></td>
+<td>{{if .DomainPatterns}}{{range $i, $p := .DomainPatterns}}{{if $i}}, {{end}}<code>{{$p}}</code>{{end}}{{else}}<span class="muted">-</span>{{end}}{{if .OverrideDomain}}<small>CNAME: <code>{{.OverrideDomain}}</code></small>{{end}}</td>
+<td>{{if not .Enabled}}<span class="status status-warn">{{t "tls.dnsProviderDisabled"}}</span>{{else if .LastTestAt}}{{if .LastTestOK}}<span class="status status-ok">{{t "tls.dnsProviderOK"}}</span>{{else}}<span class="status status-warn">{{.LastTestError}}</span>{{end}}{{else}}<span class="muted">{{t "tls.dnsProviderUntested"}}</span>{{end}}</td>
+<td class="actions">
+<form class="inline-form" hx-post="/admin/ui/tls/dns-providers/{{.ID}}/test" hx-target="#tls-certs-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit">{{t "tls.dnsProviderTest"}}</button>
+</form>
+<form class="inline-form" hx-post="/admin/ui/tls/dns-providers/{{.ID}}/delete" hx-target="#tls-certs-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}' hx-confirm="{{t "tls.confirmDeleteDNSProvider"}}">
+<button type="submit" class="danger">{{t "tls.delete"}}</button>
+</form>
+</td>
+</tr>
+{{else}}<tr><td colspan="5" class="empty{{if .ACMEDNSProvidersError}} failed{{end}}">{{if .ACMEDNSProvidersError}}{{t .ACMEDNSProvidersError}}{{else}}{{t "tls.dnsProviderNone"}}{{end}}</td></tr>
+{{end}}
+</tbody>
+</table>
+<form class="form-grid" hx-post="/admin/ui/tls/dns-providers" hx-target="#tls-certs-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "tls.dnsProviderName"}} <input type="text" name="name" required placeholder="cf-prod"></label>
+<label>{{t "tls.dnsProviderKind"}}
+<select name="provider">
+<option value="cloudflare">Cloudflare</option>
+<option value="route53">AWS Route 53</option>
+<option value="hetzner">Hetzner DNS</option>
+<option value="digitalocean">DigitalOcean DNS</option>
+<option value="powerdns">PowerDNS API</option>
+<option value="rfc2136">RFC 2136 (TSIG)</option>
+<option value="acmedns">acme-dns</option>
+<option value="webhook">Generic Webhook</option>
+</select></label>
+<label>{{t "tls.dnsProviderPatterns"}} <input type="text" name="domain_patterns" placeholder="*.example.com, example.org"></label>
+<label>{{t "tls.dnsProviderOverride"}} <input type="text" name="override_domain" placeholder="_acme-auth.delegate.example"></label>
+<label>{{t "tls.dnsProviderResolvers"}} <input type="text" name="resolvers" placeholder="1.1.1.1:53, 8.8.8.8:53"></label>
+<label>{{t "tls.dnsProviderTTL"}} <input type="number" name="ttl_seconds" value="120" min="10" max="86400"></label>
+<label class="full">{{t "tls.dnsProviderConfigJSON"}} <textarea name="config_json" rows="2" placeholder='{"zone_id":"..."}'></textarea></label>
+<label class="full">{{t "tls.dnsProviderCredsJSON"}} <textarea name="credentials_json" rows="2" placeholder='{"api_token":"secret value"}'></textarea></label>
+<label class="check"><input type="checkbox" name="is_default"> {{t "tls.dnsProviderDefault"}}</label>
+<button type="submit">{{t "tls.dnsProviderAdd"}}</button>
+</form>
 </section>
 
 <section class="card">

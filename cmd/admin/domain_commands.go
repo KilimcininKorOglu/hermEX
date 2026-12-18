@@ -841,11 +841,12 @@ func runCheckDNS(c *cmdContext) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	opts := admin.DomainCheckOptions{
-		MTASTSEnabled: stsEnabled,
-		WKDEnabled:    wkdEnabled,
-		DANEEnabled:   daneEnabled,
-		ExpectedTLSA:  admin.ComputeServerTLSA(c.dir, c.cfg.Hostname, c.cfg.TLSCert),
-		EgressIPs:     resolveCLIDomainEgressIPs(c.dir, domain),
+		MTASTSEnabled:       stsEnabled,
+		WKDEnabled:          wkdEnabled,
+		DANEEnabled:         daneEnabled,
+		ExpectedTLSA:        admin.ComputeServerTLSA(c.dir, c.cfg.Hostname, c.cfg.TLSCert),
+		EgressIPs:           resolveCLIDomainEgressIPs(c.dir, domain),
+		ACMEChallengeTarget: resolveCLIACMEChallengeTarget(c.dir, domain),
 	}
 	rep := admin.CheckDomainDNSWithOptions(ctx, net.DefaultResolver, domain, c.cfg.Hostname, selector, opts)
 	outf("DNS check for %s:\n", domain)

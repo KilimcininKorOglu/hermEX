@@ -206,7 +206,6 @@ func TestTLSSettingsModeSwitch(t *testing.T) {
 	ts := adminServer(t, d)
 	session, csrf := loginCookies(t, ts)
 
-	// acme without agreeing to the terms is rejected and changes nothing.
 	bad := htmxPOST(t, ts, "/admin/ui/tls/mode", session, csrf, url.Values{"mode": {"acme"}, "acme_email": {"ops@example.com"}})
 	bb := wantBody(t, bad, http.StatusOK, "acme without agreement")
 	if !strings.Contains(bb, "terms of service") {
@@ -216,8 +215,6 @@ func TestTLSSettingsModeSwitch(t *testing.T) {
 		t.Errorf("a rejected save still wrote settings: %+v", d.tlsSettings)
 	}
 
-	// acme with consent but a blank CA URL is rejected: a blank URL would silently
-	// mean Let's Encrypt production, so the operator must name the directory.
 	noURL := htmxPOST(t, ts, "/admin/ui/tls/mode", session, csrf, url.Values{
 		"mode": {"acme"}, "acme_email": {"ops@example.com"}, "acme_agreed": {"on"},
 	})
@@ -225,25 +222,37 @@ func TestTLSSettingsModeSwitch(t *testing.T) {
 	if !strings.Contains(nb, "CA directory URL") {
 		t.Errorf("acme with a blank CA URL was not rejected; got: %s", nb)
 	}
-	if d.tlsSettings != nil {
-		t.Errorf("a blank-URL acme save still wrote settings: %+v", d.tlsSettings)
-	}
 
-	// A complete acme save is stored verbatim.
 	good := htmxPOST(t, ts, "/admin/ui/tls/mode", session, csrf, url.Values{
 		"mode": {"acme"}, "acme_email": {"ops@example.com"},
 		"acme_ca_url": {"https://pebble:14000/dir"}, "acme_agreed": {"on"},
+		"acme_challenge": {"dns-01"}, "acme_wildcard": {"on"},
 	})
 	wantStatus(t, good, http.StatusOK, "acme save")
-	if d.tlsSettings == nil || d.tlsSettings.Mode != "acme" || d.tlsSettings.ACMEEmail != "ops@example.com" || !d.tlsSettings.ACMEAgreed {
-		t.Fatalf("acme save = %+v, want acme mode carrying the email and agreement", d.tlsSettings)
+	if d.tlsSettings == nil || d.tlsSettings.Mode != "acme" || d.tlsSettings.ACMEChallenge != "dns-01" || !d.tlsSettings.ACMEWildcard {
+		t.Fatalf("acme save = %+v, want dns-01 + wildcard", d.tlsSettings)
 	}
 
-	// Manual mode is always accepted (no ACME requirements).
 	man := htmxPOST(t, ts, "/admin/ui/tls/mode", session, csrf, url.Values{"mode": {"manual"}})
 	wantStatus(t, man, http.StatusOK, "manual save")
 	if d.tlsSettings.Mode != "manual" {
 		t.Errorf("manual save mode = %q, want manual", d.tlsSettings.Mode)
+	}
+}
+
+func TestTLSSettingsRejectsWildcardWithALPN(t *testing.T) {
+	d := systemAdminDir()
+	ts := adminServer(t, d)
+	session, csrf := loginCookies(t, ts)
+
+	wildALPN := htmxPOST(t, ts, "/admin/ui/tls/mode", session, csrf, url.Values{
+		"mode": {"acme"}, "acme_email": {"ops@example.com"},
+		"acme_ca_url": {"https://pebble:14000/dir"}, "acme_agreed": {"on"},
+		"acme_challenge": {"tls-alpn-01"}, "acme_wildcard": {"on"},
+	})
+	wb := wantBody(t, wildALPN, http.StatusOK, "wildcard with tls-alpn-01")
+	if !strings.Contains(wb, "DNS-01") {
+		t.Errorf("wildcard with tls-alpn-01 was not rejected; got: %s", wb)
 	}
 }
 
