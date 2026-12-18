@@ -1,0 +1,100 @@
+{{define "scim.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "scim.title"}}</h1><p class="page-desc">{{t "scim.desc"}}</p></div></header>
+<div class="stack">
+<section class="card">
+{{template "card-head" (dict "Icon" "globe" "Title" "scim.endpointTitle" "Desc" "scim.endpointDesc")}}
+<p class="hint">{{t "scim.endpointMail"}} <code>{{.MailEndpoint}}</code></p>
+<p class="hint">{{t "scim.endpointAdmin"}} <code>{{.AdminEndpoint}}</code></p>
+</section>
+
+{{if .CanWrite}}
+<section class="card">
+{{template "card-head" (dict "Icon" "plus" "Title" "scim.createTitle" "Desc" "scim.createDesc")}}
+<form class="form-grid" data-reset hx-post="/admin/ui/scim/tokens" hx-target="#scim-tokens-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "scim.name"}} <input type="text" name="name" placeholder="{{t "scim.namePlaceholder"}}" maxlength="128" required></label>
+<label>{{t "scim.scope"}}
+<select name="scope_type">
+{{if .System}}<option value="system">{{t "scim.scopeSystem"}}</option>
+<option value="org">{{t "scim.scopeOrg"}}</option>{{end}}
+<option value="domain" {{if not .System}}selected{{end}}>{{t "scim.scopeDomain"}}</option>
+</select></label>
+{{if .System}}
+<label>{{t "scim.org"}}
+<select name="org_id">
+<option value="0">{{t "scim.noneOption"}}</option>
+{{range .Orgs}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+</select></label>
+{{end}}
+<label>{{t "scim.domain"}}
+<select name="domain_id">
+{{if .System}}<option value="0">{{t "scim.noneOption"}}</option>{{end}}
+{{range .Domains}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+</select></label>
+<label>{{t "scim.defaultDomain"}}
+<select name="default_domain_id">
+<option value="0">{{t "scim.noneOption"}}</option>
+{{range .Domains}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+</select></label>
+<label>{{t "scim.deleteMode"}}
+<select name="delete_mode">
+<option value="suspend">{{t "scim.deleteSuspend"}}</option>
+<option value="hard_delete">{{t "scim.deleteHard"}}</option>
+</select></label>
+<label>{{t "scim.expires"}}
+<select name="expires_days">
+<option value="0">{{t "scim.never"}}</option>
+<option value="30">{{t "scim.days30"}}</option>
+<option value="90">{{t "scim.days90"}}</option>
+<option value="365">{{t "scim.days365"}}</option>
+</select></label>
+<button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "plus"}}"/></svg>{{t "scim.create"}}</button>
+</form>
+</section>
+{{end}}
+
+{{template "scim-tokens-panel" .}}
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "scim-tokens-panel"}}<div id="scim-tokens-panel" class="stack">
+{{if .Error}}<p class="error">{{t .Error}}</p>{{end}}
+{{if .CreatedToken}}
+<section class="card">
+<p class="ok"><strong>{{t "scim.createdOnce"}}</strong></p>
+<pre class="dns-record">{{.CreatedToken}}</pre>
+</section>
+{{end}}
+<section class="card">
+{{template "card-head" (dict "Icon" "key-round" "Title" "scim.listTitle" "Desc" "scim.listDesc")}}
+<table class="grid">
+<thead><tr><th>{{t "scim.colName"}}</th><th>{{t "scim.colPrefix"}}</th><th>{{t "scim.colScope"}}</th><th>{{t "scim.colDefaultDomain"}}</th><th>{{t "scim.colDeleteMode"}}</th><th>{{t "scim.colStatus"}}</th><th>{{t "scim.colExpires"}}</th><th>{{t "scim.colLastUsed"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Tokens}}<tr>
+<td>{{.Name}}</td>
+<td><code>{{.Prefix}}...</code></td>
+<td>{{.ScopeLabel}}</td>
+<td>{{if .DefaultDomainName}}{{.DefaultDomainName}}{{else}}<span class="muted">-</span>{{end}}</td>
+<td>{{if eq .DeleteMode "hard_delete"}}{{t "scim.deleteHardShort"}}{{else}}{{t "scim.deleteSuspendShort"}}{{end}}</td>
+<td><span class="badge">{{if .Enabled}}{{t "scim.enabled"}}{{else}}{{t "scim.disabled"}}{{end}}</span></td>
+<td class="nowrap">{{if .Expires.ISO}}{{template "when" .Expires}}{{else}}<span class="muted">{{t "scim.never"}}</span>{{end}}</td>
+<td class="nowrap">{{if .LastUsed.ISO}}{{template "when" .LastUsed}}{{else}}<span class="muted">{{t "scim.unused"}}</span>{{end}}</td>
+<td class="actions">{{if .CanManage}}<form hx-post="/admin/ui/scim/tokens/{{.ID}}/toggle" hx-target="#scim-tokens-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="enabled" value="{{if .Enabled}}0{{else}}1{{end}}">
+<button type="submit" class="secondary">{{if .Enabled}}{{t "scim.disable"}}{{else}}{{t "scim.enable"}}{{end}}</button></form>
+<form hx-post="/admin/ui/scim/tokens/{{.ID}}/delete" hx-target="#scim-tokens-panel" hx-swap="outerHTML"
+      hx-confirm="{{t "scim.confirmRevoke" .Name}}" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="danger">{{t "scim.revoke"}}</button></form>{{end}}</td>
+</tr>
+{{else}}<tr><td colspan="9" class="empty{{if .TokensError}} failed{{end}}">{{t (or .TokensError "scim.none")}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+</div>{{end}}

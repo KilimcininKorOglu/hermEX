@@ -180,7 +180,10 @@ func routeHandlerWithCluster(gw gatewaySettings, clusterCfg gateway.ClusterProxy
 		{Prefix: "/", Target: gw.backendWebmail},
 	}
 	if gw.backendAdmin != "" {
-		routes = append(routes, gateway.Route{Prefix: "/_internal/cluster/pod/", Target: gw.backendAdmin})
+		routes = append(routes,
+			gateway.Route{Prefix: "/_internal/cluster/pod/", Target: gw.backendAdmin},
+			gateway.Route{Prefix: "/scim/v2/", Target: gw.backendAdmin},
+		)
 	}
 	h, err := gateway.Handler(routes)
 	if err != nil {

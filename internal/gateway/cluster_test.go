@@ -440,3 +440,9 @@ func TestGatewayReturns503WhenCircuitBreakerOpen(t *testing.T) {
 		t.Fatalf("status=%d retry-after=%q, want 503 with Retry-After", resp.StatusCode, resp.Header.Get("Retry-After"))
 	}
 }
+
+func TestIsSymmetricGlobalPathIncludesSCIM(t *testing.T) {
+	if !isSymmetricGlobalPath("/scim/v2/users") || !isSymmetricGlobalPath("/scim/v2/groups") {
+		t.Fatal("SCIM paths must be treated as symmetric global paths")
+	}
+}

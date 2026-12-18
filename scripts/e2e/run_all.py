@@ -37,6 +37,7 @@ ALL_SUITES = (
     "siem",
     "acme_dns01",
     "dkim_rotation",
+    "scim",
 )
 
 ADMIN_REQUIRED_SUITES = frozenset({
@@ -111,6 +112,7 @@ def build_admin_suite_cmd(suite: str, args: argparse.Namespace, e2e_dir: Path) -
         "siem": (["siem_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url], []),
         "acme_dns01": (["acme_dns01_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url], []),
         "dkim_rotation": (["dkim_rotation_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url], []),
+        "scim": (["scim_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url], []),
     }
     head, tail = specs[suite]
     return base + [str(e2e_dir / head[0])] + head[1:] + tail + adm + ins

@@ -1968,6 +1968,31 @@ func (e *contractEnv) assertTokenLifecycle() {
 		e.t.Fatalf("list_mcp_tokens expected all tokens for sysadmin, got err=%v body=%s", err, listRaw)
 	}
 	e.callOK("revoke_mcp_token", map[string]any{"id": tokObj.Info.ID})
+	e.assertSCIMTokenLifecycle()
+}
+
+func (e *contractEnv) assertSCIMTokenLifecycle() {
+	e.t.Helper()
+	raw := e.callOK("create_scim_token", map[string]any{
+		"name":         "contract-scim",
+		"scope_type":   "domain",
+		"domain":       "contract.test",
+		"delete_mode":  "suspend",
+		"expires_days": 30,
+	})
+	var created struct {
+		Token string                  `json:"token"`
+		Info  directory.SCIMTokenInfo `json:"info"`
+	}
+	if err := json.Unmarshal([]byte(raw), &created); err != nil || !strings.HasPrefix(created.Token, directory.SCIMTokenPrefix) || created.Info.ID == 0 {
+		e.t.Fatalf("create_scim_token unexpected: err=%v body=%s", err, raw)
+	}
+	listRaw := e.callOK("list_scim_tokens", nil)
+	if !strings.Contains(listRaw, "contract-scim") {
+		e.t.Fatalf("list_scim_tokens missing created token: %s", listRaw)
+	}
+	e.callOK("set_scim_token_status", map[string]any{"id": created.Info.ID, "enabled": false})
+	e.callOK("revoke_scim_token", map[string]any{"id": created.Info.ID})
 }
 
 func (e *contractEnv) assertAllOperatorHooksHit() {

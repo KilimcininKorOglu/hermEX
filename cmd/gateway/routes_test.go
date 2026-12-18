@@ -59,6 +59,8 @@ func TestRouteHandlerReachesEachBackend(t *testing.T) {
 		"/tlsrpt/":                     "mta",
 		"/_internal/cluster/deliver":   "mta",
 		"/_internal/cluster/pod/photo": "admin",
+		"/scim/v2/Users":               "admin",
+		"/scim/v2/Groups/123":          "admin",
 		"/inbox":                       "webmail",
 		"/":                            "webmail",
 		"/ewsx/not-ews":                "webmail",

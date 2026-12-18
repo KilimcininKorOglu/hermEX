@@ -54,6 +54,7 @@
     "ldap": "Dizin eşitleme",
     "oauth": "OAuth2 / SSO",
     "sso": "Web SSO (OIDC / SAML)",
+    "scim": "SCIM 2.0 Sağlama",
     "oab": "Çevrimdışı adres defteri",
     "mailFlow": "Posta akışı",
     "mailq": "Posta kuyruğu",

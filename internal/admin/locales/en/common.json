@@ -54,6 +54,7 @@
     "ldap": "Directory Sync",
     "oauth": "OAuth2 / SSO",
     "sso": "Web SSO (OIDC / SAML)",
+    "scim": "SCIM 2.0 Provisioning",
     "oab": "Offline Address Book",
     "mailFlow": "Mail flow",
     "mailq": "Mail queue",

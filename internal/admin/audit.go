@@ -132,7 +132,7 @@ func (s *Server) withAuditMiddleware(next http.Handler) http.Handler {
 
 func shouldAuditHTTP(r *http.Request) bool {
 	p := r.URL.Path
-	if p == "/admin/mcp" || strings.HasPrefix(p, "/admin/static/") || p == "/admin/ui/prefs" {
+	if p == "/admin/mcp" || strings.HasPrefix(p, "/scim/v2/") || strings.HasPrefix(p, "/admin/static/") || p == "/admin/ui/prefs" {
 		return false
 	}
 	if isUnsafeMethod(r.Method) {
@@ -509,6 +509,7 @@ var routeAuditPrefixRules = []struct {
 	{"/orgs", "org", "org", "org"},
 	{"/roles", "role", "role", "role"},
 	{"/mcp-tokens", "token", "mcp_token", "mcp_token"},
+	{"/scim/tokens", "token", "scim_token", "scim_token"},
 	{"/public-folders", "public_folder", "public_folder", "public_folder"},
 }
 
