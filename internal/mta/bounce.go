@@ -180,23 +180,27 @@ func formatDeliveryStatus(p reportParams) string {
 		reportingMTA = "localhost"
 	}
 	date := p.When.UTC().Format(dateLayout)
-	var b strings.Builder
+	var lines []string
 	if p.ENVID != "" {
-		fmt.Fprintf(&b, "Original-Envelope-Id: %s\r\n", oneLine(p.ENVID))
+		lines = append(lines, fmt.Sprintf("Original-Envelope-Id: %s\r\n", oneLine(p.ENVID)))
 	}
-	fmt.Fprintf(&b, "Reporting-MTA: dns;%s\r\n", oneLine(reportingMTA))
-	fmt.Fprintf(&b, "Arrival-Date: %s\r\n\r\n", date)
+	lines = append(lines,
+		fmt.Sprintf("Reporting-MTA: dns;%s\r\n", oneLine(reportingMTA)),
+		fmt.Sprintf("Arrival-Date: %s\r\n\r\n", date),
+	)
 	if p.ORCPT != "" {
-		fmt.Fprintf(&b, "Original-Recipient: %s\r\n", oneLine(p.ORCPT))
+		lines = append(lines, fmt.Sprintf("Original-Recipient: %s\r\n", oneLine(p.ORCPT)))
 	}
-	fmt.Fprintf(&b, "Final-Recipient: rfc822;%s\r\n", oneLine(p.Recipient))
-	fmt.Fprintf(&b, "Action: %s\r\n", oneLine(p.Action))
-	fmt.Fprintf(&b, "Status: %s\r\n", oneLine(p.Status))
+	lines = append(lines,
+		fmt.Sprintf("Final-Recipient: rfc822;%s\r\n", oneLine(p.Recipient)),
+		fmt.Sprintf("Action: %s\r\n", oneLine(p.Action)),
+		fmt.Sprintf("Status: %s\r\n", oneLine(p.Status)),
+	)
 	if p.Reason != "" {
-		fmt.Fprintf(&b, "Diagnostic-Code: smtp; %s\r\n", oneLine(p.Reason))
+		lines = append(lines, fmt.Sprintf("Diagnostic-Code: smtp; %s\r\n", oneLine(p.Reason)))
 	}
-	fmt.Fprintf(&b, "Last-Attempt-Date: %s\r\n", date)
-	return b.String()
+	lines = append(lines, fmt.Sprintf("Last-Attempt-Date: %s\r\n", date))
+	return strings.Join(lines, "")
 }
 
 // oneLine flattens whitespace runs (including CR/LF) to single spaces so an

@@ -392,33 +392,33 @@ func buildCustomMDNBody(p CustomMDNParams) ([]byte, string, error) {
 }
 
 func formatCustomMDNFields(p CustomMDNParams) string {
-	var b bytes.Buffer
+	var lines []string
 	if p.ReportingUA != "" {
-		fmt.Fprintf(&b, "Reporting-UA: %s\r\n", stripMDNCRLF(p.ReportingUA))
+		lines = append(lines, fmt.Sprintf("Reporting-UA: %s\r\n", stripMDNCRLF(p.ReportingUA)))
 	}
 	if p.OriginalRecipient != "" {
-		fmt.Fprintf(&b, "Original-Recipient: rfc822;%s\r\n", stripMDNCRLF(p.OriginalRecipient))
+		lines = append(lines, fmt.Sprintf("Original-Recipient: rfc822;%s\r\n", stripMDNCRLF(p.OriginalRecipient)))
 	}
 	finalRcpt := p.FinalRecipient
 	if finalRcpt == "" {
 		finalRcpt = p.From
 	}
-	fmt.Fprintf(&b, "Final-Recipient: rfc822;%s\r\n", stripMDNCRLF(finalRcpt))
+	lines = append(lines, fmt.Sprintf("Final-Recipient: rfc822;%s\r\n", stripMDNCRLF(finalRcpt)))
 	if p.OriginalMessageID != "" {
-		fmt.Fprintf(&b, "Original-Message-ID: %s\r\n", stripMDNCRLF(p.OriginalMessageID))
+		lines = append(lines, fmt.Sprintf("Original-Message-ID: %s\r\n", stripMDNCRLF(p.OriginalMessageID)))
 	}
-	fmt.Fprintf(&b, "Disposition: %s/%s; %s\r\n",
+	lines = append(lines, fmt.Sprintf("Disposition: %s/%s; %s\r\n",
 		orDefaultMDN(p.ActionMode, "manual-action"),
 		orDefaultMDN(p.SendingMode, "MDN-sent-manually"),
 		orDefaultMDN(p.DispositionType, "displayed"),
-	)
-	appendMDNExtensions(&b, p.ExtensionFields)
-	return b.String()
+	))
+	lines = appendMDNExtensions(lines, p.ExtensionFields)
+	return strings.Join(lines, "")
 }
 
-func appendMDNExtensions(b *bytes.Buffer, ext map[string]string) {
+func appendMDNExtensions(lines []string, ext map[string]string) []string {
 	if len(ext) == 0 {
-		return
+		return lines
 	}
 	keys := make([]string, 0, len(ext))
 	for k := range ext {
@@ -428,9 +428,10 @@ func appendMDNExtensions(b *bytes.Buffer, ext map[string]string) {
 	for _, k := range keys {
 		ck := stripMDNCRLF(k)
 		if ck != "" {
-			fmt.Fprintf(b, "%s: %s\r\n", ck, stripMDNCRLF(ext[k]))
+			lines = append(lines, fmt.Sprintf("%s: %s\r\n", ck, stripMDNCRLF(ext[k])))
 		}
 	}
+	return lines
 }
 
 func orDefaultMDN(val, def string) string {

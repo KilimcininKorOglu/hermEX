@@ -1,7 +1,6 @@
 package mta
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -159,12 +158,11 @@ func cleanReleaseTargets(override, existing []string) []string {
 }
 
 func prependAVReleaseHeaders(raw []byte, id int64, actor string, when time.Time) []byte {
-	var hdr bytes.Buffer
-	fmt.Fprintf(&hdr, "X-Hermex-Quarantine-Released: id=%d; actor=%s; ts=%s\r\n",
+	hdr := fmt.Sprintf("X-Hermex-Quarantine-Released: id=%d; actor=%s; ts=%s\r\nX-Forefront-Antispam-Report: SFV:SKQ;\r\n",
 		id, sanitizeHeaderToken(actor), when.UTC().Format(time.RFC3339))
-	hdr.WriteString("X-Forefront-Antispam-Report: SFV:SKQ;\r\n")
-	hdr.Write(raw)
-	return hdr.Bytes()
+	out := make([]byte, 0, len(hdr)+len(raw))
+	out = append(out, hdr...)
+	return append(out, raw...)
 }
 
 func sanitizeHeaderToken(s string) string {
