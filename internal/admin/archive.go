@@ -82,7 +82,15 @@ func (s *Server) handleSetUserRetention(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "no such user", http.StatusNotFound)
 		return
 	}
-	updated, _, _ := s.dir.GetUserRetentionState(email)
+	updated, reloaded, rErr := s.dir.GetUserRetentionState(email)
+	if rErr != nil {
+		s.fail(w, "could not read user retention state", rErr, http.StatusInternalServerError)
+		return
+	}
+	if !reloaded {
+		http.Error(w, "no such user", http.StatusNotFound)
+		return
+	}
 	s.auditSettingChangeReq(r, claimsOf(r).Login, "user_retention.update", logging.Fields{
 		"email": email, "policy_id": req.RetentionPolicyID, "retention_hold": req.RetentionHold,
 	})
@@ -137,7 +145,15 @@ func (s *Server) handleDisableUserArchive(w http.ResponseWriter, r *http.Request
 		return
 	}
 	s.auditSettingChangeReq(r, claimsOf(r).Login, "online_archive.disable", logging.Fields{"email": email})
-	st, _, _ := s.dir.GetUserArchiveStatus(email)
+	st, reloaded, rErr := s.dir.GetUserArchiveStatus(email)
+	if rErr != nil {
+		s.fail(w, "could not read archive status", rErr, http.StatusInternalServerError)
+		return
+	}
+	if !reloaded {
+		http.Error(w, "no such user", http.StatusNotFound)
+		return
+	}
 	writeJSON(w, st)
 }
 
@@ -161,7 +177,15 @@ func (s *Server) handleUpdateUserArchive(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	s.auditSettingChangeReq(r, claimsOf(r).Login, "online_archive.update", logging.Fields{"email": email, "quota_kb": req.QuotaKB})
-	st, _, _ := s.dir.GetUserArchiveStatus(email)
+	st, reloaded, rErr := s.dir.GetUserArchiveStatus(email)
+	if rErr != nil {
+		s.fail(w, "could not read archive status", rErr, http.StatusInternalServerError)
+		return
+	}
+	if !reloaded {
+		http.Error(w, "no such user", http.StatusNotFound)
+		return
+	}
 	writeJSON(w, st)
 }
 

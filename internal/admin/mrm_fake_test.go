@@ -1,8 +1,14 @@
 package admin
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"testing"
 	"time"
 
 	"hermex/internal/directory"
@@ -194,7 +200,10 @@ func (f *fakeDir) SetDomainDefaultRetentionPolicy(domainID int64, policyID *int6
 
 func (f *fakeDir) SetUserRetention(username string, policyID *int64, hold bool, comment string) (bool, error) {
 	f.ensureMRMState()
-	u, ok, _ := f.GetUser(username)
+	u, ok, err := f.GetUser(username)
+	if err != nil {
+		return false, err
+	}
 	if !ok {
 		return false, nil
 	}
@@ -213,13 +222,20 @@ func (f *fakeDir) SetUserRetention(username string, policyID *int64, hold bool, 
 
 func (f *fakeDir) GetUserRetentionState(username string) (directory.UserRetentionState, bool, error) {
 	f.ensureMRMState()
-	u, ok, _ := f.GetUser(username)
+	u, ok, err := f.GetUser(username)
+	if err != nil {
+		return directory.UserRetentionState{}, false, err
+	}
 	if !ok {
 		return directory.UserRetentionState{}, false, nil
 	}
 	st := f.userRetentions[strings.ToLower(u.Username)]
 	st.Username = u.Username
-	if eff, eok, _ := f.GetEffectiveUserRetention(u.Username); eok {
+	eff, eok, err := f.GetEffectiveUserRetention(u.Username)
+	if err != nil {
+		return directory.UserRetentionState{}, false, err
+	}
+	if eok {
 		st.EffectivePolicy = eff
 	}
 	return st, true, nil
@@ -227,7 +243,10 @@ func (f *fakeDir) GetUserRetentionState(username string) (directory.UserRetentio
 
 func (f *fakeDir) GetEffectiveUserRetention(user string) (*directory.EffectiveRetentionPolicy, bool, error) {
 	f.ensureMRMState()
-	u, ok, _ := f.GetUser(user)
+	u, ok, err := f.GetUser(user)
+	if err != nil {
+		return nil, false, err
+	}
 	if !ok {
 		return nil, false, nil
 	}
@@ -241,7 +260,10 @@ func (f *fakeDir) GetEffectiveUserRetention(user string) (*directory.EffectiveRe
 	if pid == 0 {
 		return &directory.EffectiveRetentionPolicy{Hold: st.RetentionHold, HoldComment: st.HoldComment}, st.RetentionHold, nil
 	}
-	pol, pok, _ := f.GetRetentionPolicy(pid)
+	pol, pok, err := f.GetRetentionPolicy(pid)
+	if err != nil {
+		return nil, false, err
+	}
 	if !pok {
 		return &directory.EffectiveRetentionPolicy{Hold: st.RetentionHold, HoldComment: st.HoldComment}, st.RetentionHold, nil
 	}
@@ -301,7 +323,11 @@ func (f *fakeDir) ListMRMTargetMailboxesForHomeserver(int) ([]directory.MRMTarge
 		arch := f.userArchives[strings.ToLower(u.Username)]
 		st := f.userRetentions[strings.ToLower(u.Username)]
 		maildir := ""
-		if detail, ok, _ := f.GetUser(u.Username); ok {
+		detail, ok, err := f.GetUser(u.Username)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
 			maildir = detail.Maildir
 		}
 		out = append(out, directory.MRMTargetMailbox{
@@ -321,11 +347,21 @@ func (f *fakeDir) ListMRMTargetMailboxesForHomeserver(int) ([]directory.MRMTarge
 func (f *fakeDir) EnableUserArchive(username, archiveMaildir, displayName string, quotaKB *int64) (directory.ArchiveStatus, error) {
 	f.ensureMRMState()
 	key := strings.ToLower(username)
-	u, ok, _ := f.GetUser(username)
+	u, ok, err := f.GetUser(username)
+	if err != nil {
+		return directory.ArchiveStatus{}, err
+	}
 	if !ok {
 		return directory.ArchiveStatus{}, fmt.Errorf("user not found")
 	}
 	cur := f.userArchives[key]
+	applyFakeArchiveDefaults(&cur, u, archiveMaildir, displayName, quotaKB)
+	f.userArchives[key] = cur
+	f.syncFakeUserArchive(key, cur)
+	return cur, nil
+}
+
+func applyFakeArchiveDefaults(cur *directory.ArchiveStatus, u directory.UserDetail, archiveMaildir, displayName string, quotaKB *int64) {
 	cur.Username = u.Username
 	cur.Enabled = true
 	cur.Provisioned = true
@@ -345,9 +381,6 @@ func (f *fakeDir) EnableUserArchive(username, archiveMaildir, displayName string
 	} else if cur.QuotaKB == 0 {
 		cur.QuotaKB = directory.DefaultArchiveQuotaKB
 	}
-	f.userArchives[key] = cur
-	f.syncFakeUserArchive(key, cur)
-	return cur, nil
 }
 
 func (f *fakeDir) DisableUserArchive(username string) (bool, error) {
@@ -402,7 +435,10 @@ func (f *fakeDir) PurgeUserArchive(username string) (bool, error) {
 
 func (f *fakeDir) GetUserArchiveStatus(username string) (directory.ArchiveStatus, bool, error) {
 	f.ensureMRMState()
-	u, ok, _ := f.GetUser(username)
+	u, ok, err := f.GetUser(username)
+	if err != nil {
+		return directory.ArchiveStatus{}, false, err
+	}
 	if !ok {
 		return directory.ArchiveStatus{}, false, nil
 	}
@@ -428,5 +464,50 @@ func (f *fakeDir) syncFakeUserArchive(key string, st directory.ArchiveStatus) {
 		f.userDetail.ArchiveMaildir = st.Maildir
 		f.userDetail.ArchiveName = st.DisplayName
 		f.userDetail.ArchiveQuotaKB = st.QuotaKB
+	}
+}
+
+func TestMRMFakeAndHandlersPropagateErrors(t *testing.T) {
+	dbErr := errors.New("db down")
+	f := &fakeDir{
+		users:    []directory.UserInfo{{ID: 1, Username: "alice@example.com", DomainID: 1}},
+		readErrs: map[string]error{"GetUser": dbErr},
+	}
+	assertFakeMRMGetUserErrors(t, f, dbErr)
+	assertHandleSetMRMSettingsReadError(t, dbErr)
+}
+
+func assertFakeMRMGetUserErrors(t *testing.T, f *fakeDir, want error) {
+	t.Helper()
+	if _, err := f.SetUserRetention("alice@example.com", nil, true, "hold"); !errors.Is(err, want) {
+		t.Fatalf("SetUserRetention err = %v, want %v", err, want)
+	}
+	if _, _, err := f.GetUserRetentionState("alice@example.com"); !errors.Is(err, want) {
+		t.Fatalf("GetUserRetentionState err = %v, want %v", err, want)
+	}
+	if _, _, err := f.GetEffectiveUserRetention("alice@example.com"); !errors.Is(err, want) {
+		t.Fatalf("GetEffectiveUserRetention err = %v, want %v", err, want)
+	}
+	if _, err := f.ListMRMTargetMailboxesForHomeserver(0); !errors.Is(err, want) {
+		t.Fatalf("ListMRMTargetMailboxesForHomeserver err = %v, want %v", err, want)
+	}
+	if _, err := f.EnableUserArchive("alice@example.com", "/tmp/arch", "Archive", nil); !errors.Is(err, want) {
+		t.Fatalf("EnableUserArchive err = %v, want %v", err, want)
+	}
+	if _, _, err := f.GetUserArchiveStatus("alice@example.com"); !errors.Is(err, want) {
+		t.Fatalf("GetUserArchiveStatus err = %v, want %v", err, want)
+	}
+}
+
+func assertHandleSetMRMSettingsReadError(t *testing.T, dbErr error) {
+	t.Helper()
+	f := &fakeDir{readErrs: map[string]error{"mrmSettings": dbErr}}
+	srv := &Server{dir: f}
+	req := httptest.NewRequest(http.MethodPut, "/admin/mrm/settings", bytes.NewBufferString(`{"enabled":true,"interval_minutes":60,"batch_size":100}`))
+	req = req.WithContext(context.WithValue(req.Context(), ctxKey{}, claims{Login: "admin@example.com"}))
+	rec := httptest.NewRecorder()
+	srv.handleSetMRMSettings(rec, req)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("handleSetMRMSettings status = %d, want 500 (body: %s)", rec.Code, rec.Body.String())
 	}
 }

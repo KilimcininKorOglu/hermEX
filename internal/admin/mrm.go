@@ -93,7 +93,11 @@ func (s *Server) handleCreateRetentionTag(w http.ResponseWriter, r *http.Request
 		s.fail(w, "could not create retention tag", err, http.StatusBadRequest)
 		return
 	}
-	created, found, _ := s.dir.GetRetentionTag(id)
+	created, found, err := s.dir.GetRetentionTag(id)
+	if err != nil {
+		s.fail(w, "could not load retention tag", err, http.StatusInternalServerError)
+		return
+	}
 	if !found {
 		created = in
 		created.ID = id
@@ -122,7 +126,14 @@ func (s *Server) handleUpdateRetentionTag(w http.ResponseWriter, r *http.Request
 		http.Error(w, "retention tag not found", http.StatusNotFound)
 		return
 	}
-	updated, _, _ := s.dir.GetRetentionTag(id)
+	updated, reloaded, rErr := s.dir.GetRetentionTag(id)
+	if rErr != nil {
+		s.fail(w, "could not load retention tag", rErr, http.StatusInternalServerError)
+		return
+	}
+	if !reloaded {
+		updated = in
+	}
 	s.auditSettingChangeReq(r, claimsOf(r).Login, "mrm_tag.update", logging.Fields{"tag_id": id, "name": updated.Name})
 	writeJSON(w, updated)
 }
@@ -185,7 +196,11 @@ func (s *Server) handleCreateRetentionPolicy(w http.ResponseWriter, r *http.Requ
 		s.fail(w, "could not create retention policy", err, http.StatusBadRequest)
 		return
 	}
-	created, found, _ := s.dir.GetRetentionPolicy(id)
+	created, found, err := s.dir.GetRetentionPolicy(id)
+	if err != nil {
+		s.fail(w, "could not load retention policy", err, http.StatusInternalServerError)
+		return
+	}
 	if !found {
 		created = in
 		created.ID = id
@@ -214,7 +229,14 @@ func (s *Server) handleUpdateRetentionPolicy(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "retention policy not found", http.StatusNotFound)
 		return
 	}
-	updated, _, _ := s.dir.GetRetentionPolicy(id)
+	updated, reloaded, rErr := s.dir.GetRetentionPolicy(id)
+	if rErr != nil {
+		s.fail(w, "could not load retention policy", rErr, http.StatusInternalServerError)
+		return
+	}
+	if !reloaded {
+		updated = in
+	}
 	s.auditSettingChangeReq(r, claimsOf(r).Login, "mrm_policy.update", logging.Fields{"policy_id": id, "name": updated.Name})
 	writeJSON(w, updated)
 }
@@ -263,7 +285,14 @@ func (s *Server) handleSetMRMSettings(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "could not save MRM settings", err, http.StatusBadRequest)
 		return
 	}
-	updated, _, _ := s.dir.GetMRMSettings()
+	updated, found, err := s.dir.GetMRMSettings()
+	if err != nil {
+		s.fail(w, "could not load MRM settings", err, http.StatusInternalServerError)
+		return
+	}
+	if !found {
+		updated = in
+	}
 	s.auditSettingChangeReq(r, claimsOf(r).Login, "mrm_settings.update", logging.Fields{
 		"enabled": updated.Enabled, "interval_minutes": updated.IntervalMinutes, "batch_size": updated.BatchSize, "dry_run": updated.DryRun,
 	})
