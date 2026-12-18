@@ -18,6 +18,7 @@ type DomainDNSOptions struct {
 	TLSAValue           string
 	EgressIPs           []directory.EgressIP
 	ACMEChallengeTarget string
+	ExtraDKIMKeys       []directory.DKIMKeyInfo
 }
 
 type publicTLSCertReader interface {
@@ -180,7 +181,46 @@ func PrescribeDomainDNSWithOptions(domain, hostname, dkimName, dkimValue string,
 			Note:  "Delegates RFC 8555 DNS-01 wildcard/certificate validation for this domain to the configured ACME validation target.",
 		})
 	}
+	recs = append(recs, prescribeExtraDKIMRecords(domain, dkimName, opts.ExtraDKIMKeys)...)
 	return recs
+}
+
+func prescribeExtraDKIMRecords(domain, primaryName string, keys []directory.DKIMKeyInfo) []PrescribedRecord {
+	var out []PrescribedRecord
+	for i := range keys {
+		k := keys[i]
+		qname := k.Selector + "._domainkey." + domain
+		if strings.EqualFold(qname, primaryName) {
+			continue
+		}
+		if rec, ok := buildExtraDKIMRecord(qname, k); ok {
+			out = append(out, rec)
+		}
+	}
+	return out
+}
+
+func buildExtraDKIMRecord(qname string, k directory.DKIMKeyInfo) (PrescribedRecord, bool) {
+	switch k.Status {
+	case directory.DKIMStatusPendingDNS:
+		return PrescribedRecord{
+			Label: "DKIM (Pending)",
+			Name:  qname,
+			Type:  "TXT",
+			Value: k.PublicTXT,
+			Note:  "Publish this staged selector TXT record before scheduled DKIM key rotation promotes it.",
+		}, true
+	case directory.DKIMStatusRetiring:
+		return PrescribedRecord{
+			Label: "DKIM (Retiring)",
+			Name:  qname,
+			Type:  "TXT",
+			Value: k.PublicTXT,
+			Note:  "Previous selector kept during grace period so in-flight signed messages continue verifying.",
+		}, true
+	default:
+		return PrescribedRecord{}, false
+	}
 }
 
 func buildSPFValue(ips []directory.EgressIP) string {

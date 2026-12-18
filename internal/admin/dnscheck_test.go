@@ -490,3 +490,22 @@ func TestCheckDomainDNSWithACMEChallengeCNAME(t *testing.T) {
 		t.Fatalf("missing ACME DNS-01 CNAME check = %+v, want failure", missItem)
 	}
 }
+
+func TestCheckDomainDNSWithPendingAndRetiringDKIM(t *testing.T) {
+	r := acmeResolver()
+	r.txt["hermex-202612._domainkey.acme.test"] = []string{"v=DKIM1; k=ed25519; p=NEXTKEY"}
+	rep := checkDomainDNSWithOptions(context.Background(), r, "acme.test", "mail.acme.test", dkimSelector, DomainCheckOptions{
+		ExtraDKIMKeys: []directory.DKIMKeyInfo{
+			{Selector: "hermex-202612", Status: directory.DKIMStatusPendingDNS, PublicTXT: "v=DKIM1; k=ed25519; p=NEXTKEY"},
+			{Selector: "hermex-202609", Status: directory.DKIMStatusRetiring, PublicTXT: "v=DKIM1; k=rsa; p=OLDKEY"},
+		},
+	})
+	pendItem, pendOK := reportItem(rep, "DKIM (Pending: hermex-202612)")
+	if !pendOK || !pendItem.OK {
+		t.Fatalf("pending DKIM check = %+v (found=%v), want OK", pendItem, pendOK)
+	}
+	retItem, retFound := reportItem(rep, "DKIM (Retiring: hermex-202609)")
+	if !retFound || retItem.OK {
+		t.Fatalf("retiring missing DKIM check = %+v (found=%v), want missing", retItem, retFound)
+	}
+}

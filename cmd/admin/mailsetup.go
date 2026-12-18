@@ -262,6 +262,7 @@ func writeDNSRecordsWithCert(w io.Writer, d mailSetupDir, domain, hostname, tlsC
 		TLSAValue:           admin.ComputeServerTLSA(d, hostname, tlsCertFile),
 		EgressIPs:           resolveCLIDomainEgressIPs(d, domain),
 		ACMEChallengeTarget: resolveCLIACMEChallengeTarget(d, domain),
+		ExtraDKIMKeys:       resolveCLIDKIMKeys(d, domain),
 	}
 	recs := admin.PrescribeDomainDNSWithOptions(domain, hostname, name, value, sts, opts)
 	for idx := range recs {
@@ -420,4 +421,19 @@ func runDNSRecords(c *cmdContext) {
 	if err := writeDNSRecordsWithCert(os.Stdout, c.dir, c.args[1], c.cfg.Hostname, c.cfg.TLSCert); err != nil {
 		log.Fatalf("hermex-admin: dns-records: %v", err)
 	}
+}
+
+func resolveCLIDKIMKeys(d mailSetupDir, domain string) []directory.DKIMKeyInfo {
+	type dkimLister interface {
+		ListDKIMKeys(string) ([]directory.DKIMKeyInfo, error)
+	}
+	r, ok := d.(dkimLister)
+	if !ok {
+		return nil
+	}
+	keys, err := r.ListDKIMKeys(domain)
+	if err != nil {
+		return nil
+	}
+	return keys
 }

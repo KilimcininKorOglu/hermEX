@@ -31,6 +31,7 @@
 {{template "gateway-card" .}}
 {{template "digest-card" .}}
 {{template "autoreply-card" .}}
+{{template "dkim-rotation-defaults-card" .}}
 </div>
 
 <div class="tabpanel limits">
@@ -114,6 +115,36 @@
 <form class="narrow" hx-post="/admin/ui/recoverable-retention" hx-target="#recoverable-retention-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <label>{{t "settings.daysToKeep"}} <input type="number" name="recoverable_retention_days" value="{{.RecoverableRetentionDays}}" min="0"></label>
 <button type="submit">{{t "settings.saveRecoverable"}}</button>
+</form>
+{{end}}
+</div>{{end}}
+
+{{define "dkim-rotation-defaults-card"}}<section class="card">
+{{template "card-head" (dict "Icon" "key-round" "Title" "dkimRotation.title" "Desc" "dkimRotation.desc")}}
+{{template "dkim-rotation-defaults-panel" .}}
+</section>{{end}}
+
+{{define "dkim-rotation-defaults-panel"}}<div id="dkim-rotation-defaults-panel">
+{{template "notice" .Notice}}
+{{with index .ReadFailed "dkim-rotation"}}<p class="error">{{t .}}</p>{{else}}
+<form class="form-grid cols-3" hx-post="/admin/ui/dkim/rotation-defaults" hx-target="#dkim-rotation-defaults-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="checkbox"><input type="checkbox" name="enabled"{{if .DKIMRotationDefaults.Enabled}} checked{{end}}> {{t "dkimRotation.enabled"}}</label>
+<label class="checkbox"><input type="checkbox" name="auto_publish_dns"{{if .DKIMRotationDefaults.AutoPublishDNS}} checked{{end}}> {{t "dkimRotation.autoPublish"}}</label>
+<label>{{t "dkimRotation.intervalDays"}} <input type="number" name="interval_days" min="7" max="3650" value="{{.DKIMRotationDefaults.IntervalDays}}"></label>
+<label>{{t "dkimRotation.graceDays"}} <input type="number" name="grace_period_days" min="1" max="365" value="{{.DKIMRotationDefaults.GracePeriodDays}}"></label>
+<label>{{t "dkimRotation.keyType"}}
+<select name="key_type">
+<option value="rsa"{{if eq .DKIMRotationDefaults.KeyType "rsa"}} selected{{end}}>rsa</option>
+<option value="ed25519"{{if eq .DKIMRotationDefaults.KeyType "ed25519"}} selected{{end}}>ed25519</option>
+</select></label>
+<label>{{t "dkimRotation.selectorPrefix"}} <input type="text" name="selector_prefix" maxlength="32" value="{{.DKIMRotationDefaults.SelectorPrefix}}"></label>
+<label>{{t "dkimRotation.revokeMode"}}
+<select name="revoke_mode">
+<option value="delete"{{if eq .DKIMRotationDefaults.RevokeMode "delete"}} selected{{end}}>{{t "dkimRotation.revokeDelete"}}</option>
+<option value="empty_p"{{if eq .DKIMRotationDefaults.RevokeMode "empty_p"}} selected{{end}}>{{t "dkimRotation.revokeEmptyP"}}</option>
+</select></label>
+<label>{{t "dkimRotation.checkIntervalMin"}} <input type="number" name="dns_check_interval_minutes" min="1" max="1440" value="{{.DKIMRotationDefaults.DNSCheckIntervalMinutes}}"></label>
+<button type="submit">{{t "dkimRotation.save"}}</button>
 </form>
 {{end}}
 </div>{{end}}

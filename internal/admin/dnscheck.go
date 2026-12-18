@@ -12,6 +12,7 @@ import (
 
 	"hermex/internal/dane"
 	"hermex/internal/directory"
+	"hermex/internal/dkimrotate"
 )
 
 // TLSALookup optionally resolves TLSA records with DNSSEC Authenticated Data state.
@@ -32,6 +33,7 @@ type DomainCheckOptions struct {
 	ExpectedTLSA        string
 	EgressIPs           []directory.EgressIP
 	ACMEChallengeTarget string
+	ExtraDKIMKeys       []directory.DKIMKeyInfo
 }
 
 // DNSResolver is the lookup surface the DNS health check needs; *net.Resolver
@@ -95,6 +97,7 @@ func checkDomainDNSWithOptions(ctx context.Context, r dnsResolver, domain, hostn
 	c.checkReachability(hostname)
 	c.checkMX()
 	c.checkAuth()
+	c.checkExtraDKIM(opts.ExtraDKIMKeys)
 	c.checkMTASTS(opts.MTASTSEnabled)
 	c.checkWKD(opts.WKDEnabled)
 	c.checkDANE(hostname, opts.ExpectedTLSA, opts.DANEEnabled)
@@ -521,6 +524,7 @@ func (s *Server) handleGetDomainDNS(w http.ResponseWriter, r *http.Request) {
 		ExpectedTLSA:        ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
 		EgressIPs:           s.domainEgressIPs(name),
 		ACMEChallengeTarget: s.acmeChallengeTargetForDomain(name),
+		ExtraDKIMKeys:       s.extraDKIMKeys(name),
 	}
 	writeJSON(w, checkDomainDNSWithOptions(ctx, s.resolver, name, s.paths.ServerHostname(), selector, opts))
 }
@@ -549,8 +553,51 @@ func (s *Server) handleUIDomainDNS(w http.ResponseWriter, r *http.Request) {
 		ExpectedTLSA:        ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
 		EgressIPs:           s.domainEgressIPs(name),
 		ACMEChallengeTarget: s.acmeChallengeTargetForDomain(name),
+		ExtraDKIMKeys:       s.extraDKIMKeys(name),
 	}
 	s.render(w, r, "dns-report", checkDomainDNSWithOptions(ctx, s.resolver, name, s.paths.ServerHostname(), selector, opts))
+}
+
+func (s *Server) extraDKIMKeys(domain string) []directory.DKIMKeyInfo {
+	if s.dir == nil {
+		return nil
+	}
+	keys, err := s.dir.ListDKIMKeys(domain)
+	if err != nil {
+		return nil
+	}
+	return keys
+}
+
+func (c *dnsChecker) checkExtraDKIM(keys []directory.DKIMKeyInfo) {
+	for i := range keys {
+		k := keys[i]
+		if strings.EqualFold(k.Selector, c.selector) {
+			continue
+		}
+		switch k.Status {
+		case directory.DKIMStatusPendingDNS:
+			c.checkPendingDKIM(k)
+		case directory.DKIMStatusRetiring:
+			qname := k.Selector + "._domainkey." + c.domain
+			c.txt("DKIM (Retiring: "+k.Selector+")", qname, "v=DKIM1", "retiring selector TXT removed from "+qname)
+		}
+	}
+}
+
+func (c *dnsChecker) checkPendingDKIM(k directory.DKIMKeyInfo) {
+	label := "DKIM (Pending: " + k.Selector + ")"
+	qname := k.Selector + "._domainkey." + c.domain
+	recs, err := c.r.LookupTXT(c.ctx, qname)
+	if lookupFailed(err) {
+		c.failed(label, qname, err)
+		return
+	}
+	if err == nil && dkimrotate.VerifyPublishedDKIMTXT(recs, k.PublicTXT) {
+		c.add(label, true, qname+" matches staged public key")
+		return
+	}
+	c.add(label, false, "staged public key not yet visible at "+qname)
 }
 
 func (s *Server) mtaSTSEnabled() bool {

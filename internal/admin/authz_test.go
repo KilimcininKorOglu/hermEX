@@ -82,6 +82,7 @@ var serverWideWrites = []string{
 	"/admin/ui/antispam/gateway/delete", "/admin/ui/antispam/greylist", "/admin/ui/antispam/greylist-timings",
 	"/admin/ui/antispam/message-size", "/admin/ui/antispam/outbound", "/admin/ui/antispam/ratelimit",
 	"/admin/ui/antispam/relay", "/admin/ui/antispam/retrain", "/admin/ui/antispam/settings",
+	"/admin/ui/dkim/rotation-defaults",
 	"/admin/ui/limits", "/admin/ui/limits/connections", "/admin/ui/limits/fetchpolicy",
 	"/admin/ui/limits/loginlockout", "/admin/ui/limits/passwordpolicy", "/admin/ui/limits/requestrate", "/admin/ui/log-retention", "/admin/ui/log-spill",
 	"/admin/ui/mailq/delete", "/admin/ui/mailq/retry", "/admin/ui/migration/pod-move", "/admin/ui/mtasts", "/admin/ui/recoverable-retention",

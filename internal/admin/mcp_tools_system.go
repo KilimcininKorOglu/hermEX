@@ -161,6 +161,14 @@ func (s *Server) registerPolicyAPITools(srv *mcp.Server, sess mcpSession) {
 		func(in mcpMapIn) (string, string, any, error) {
 			return http.MethodPut, "/admin/defaults", in.Settings, nil
 		})
+	apiCallTool(s, srv, sess, tierSystemRead, false, "show_dkim_rotation_defaults", "Show global scheduled DKIM key rotation defaults",
+		func(mcpEmptyIn) (string, string, any, error) {
+			return http.MethodGet, "/admin/dkim/rotation-defaults", nil, nil
+		})
+	apiCallTool(s, srv, sess, tierSystemWrite, true, "set_dkim_rotation_defaults", "Configure global scheduled DKIM key rotation defaults",
+		func(in dkimRotationDefaultsInput) (string, string, any, error) {
+			return http.MethodPut, "/admin/dkim/rotation-defaults", in, nil
+		})
 }
 
 type settingEntry struct {
@@ -218,6 +226,7 @@ func (s *Server) collectSystemSettings() (map[string]any, error) {
 		{"default_syncpolicy", valSetting(s.dir.GetDefaultSyncPolicy)},
 		{"create_defaults", optSetting(func() (directory.CreateDefaults, bool, error) { return s.dir.GetCreateDefaults(0) })},
 		{"tls_settings", optSetting(s.dir.GetTLSSettings)},
+		{"dkim_rotation_defaults", optSetting(s.dir.GetDKIMRotationDefaults)},
 		{"mtasts", optSetting(s.dir.GetMTASTSSettings)},
 		{"observability", s.readRedactedObservabilitySettings},
 	}

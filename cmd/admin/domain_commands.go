@@ -847,6 +847,7 @@ func runCheckDNS(c *cmdContext) {
 		ExpectedTLSA:        admin.ComputeServerTLSA(c.dir, c.cfg.Hostname, c.cfg.TLSCert),
 		EgressIPs:           resolveCLIDomainEgressIPs(c.dir, domain),
 		ACMEChallengeTarget: resolveCLIACMEChallengeTarget(c.dir, domain),
+		ExtraDKIMKeys:       resolveCLIDKIMKeys(c.dir, domain),
 	}
 	rep := admin.CheckDomainDNSWithOptions(ctx, net.DefaultResolver, domain, c.cfg.Hostname, selector, opts)
 	outf("DNS check for %s:\n", domain)
@@ -1077,10 +1078,18 @@ func runListDKIM(c *cmdContext) {
 		outln("no DKIM keys found")
 		return
 	}
-	outf("%-20s %-8s %-8s %s\n", "SELECTOR", "ACTIVE", "ENABLED", "DNS-TXT")
+	outf("%-20s %-12s %-8s %-8s %-8s %s\n", "SELECTOR", "STATUS", "TYPE", "ACTIVE", "ENABLED", "DNS-TXT")
 	for idx := range keys {
 		k := keys[idx]
-		outf("%-20s %-8t %-8t %s\n", k.Selector, k.Active, k.Enabled, k.PublicTXT)
+		st := k.Status
+		if st == "" {
+			st = "active"
+		}
+		kt := k.KeyType
+		if kt == "" {
+			kt = "rsa"
+		}
+		outf("%-20s %-12s %-8s %-8t %-8t %s\n", k.Selector, st, kt, k.Active, k.Enabled, k.PublicTXT)
 	}
 }
 

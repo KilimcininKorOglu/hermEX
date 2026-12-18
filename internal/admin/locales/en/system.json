@@ -1070,5 +1070,23 @@
     "templateDeleted": "IRM template deleted.",
     "templateDeleteFailed": "Could not delete IRM template.",
     "templateInvalid": "Invalid IRM template id or settings."
+  },
+  "dkimRotation": {
+    "title": "Scheduled DKIM Key Rotation Defaults",
+    "desc": "Default schedule, algorithm, DNS auto-publishing, and grace-period retirement settings inherited by domains without an override.",
+    "enabled": "Enable scheduled DKIM rotation by default",
+    "intervalDays": "Rotation interval (days, 7-3650)",
+    "graceDays": "Grace period (days, 1-365)",
+    "keyType": "Default algorithm",
+    "selectorPrefix": "Selector prefix (produces <prefix>-YYYYMM)",
+    "autoPublish": "Auto-publish DNS TXT records via matching DNS provider",
+    "revokeMode": "Grace-period retirement mode",
+    "revokeDelete": "Delete old TXT record from DNS",
+    "revokeEmptyP": "Publish empty p= revocation TXT record (RFC 6376)",
+    "checkIntervalMin": "DNS propagation check interval (minutes, 1-1440)",
+    "save": "Save DKIM defaults",
+    "saved": "DKIM rotation defaults saved.",
+    "saveFailed": "Could not save DKIM rotation defaults.",
+    "invalid": "Enter valid numeric intervals for DKIM rotation defaults."
   }
 }

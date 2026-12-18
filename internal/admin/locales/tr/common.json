@@ -134,6 +134,7 @@
     "sieveGlobal": "Global Sieve scriptleri",
     "jmapSettings": "JMAP sınırları",
     "irmSettings": "IRM ayarları",
+    "dkimRotationDefaults": "DKIM rotasyon varsayılanları",
     "fetchPolicy": "Posta çekme ilkesi",
     "migrationSettings": "Migrasyon ayarları",
     "calendarSharing": "Takvim paylaşım ayarları",

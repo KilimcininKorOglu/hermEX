@@ -11,13 +11,40 @@ import (
 
 // DKIMKeyInfo is a domain's DKIM key metadata for display, never the private key: the
 // selector, the TXT record value to publish, whether signing is enabled, whether it is
-// the active signing key, and creation timestamp.
+// the active signing key, lifecycle status, and rotation timestamps.
 type DKIMKeyInfo struct {
-	Selector  string
-	PublicTXT string
-	Enabled   bool
-	Active    bool
-	CreatedAt int64
+	Selector      string
+	PublicTXT     string
+	Enabled       bool
+	Active        bool
+	Status        string
+	KeyType       string
+	DNSPublished  bool
+	DNSVerifiedAt int64
+	ActivatedAt   int64
+	RetireAfter   int64
+	RetiredAt     int64
+	CreatedAt     int64
+}
+
+const dkimInfoColumns = `selector, public_txt, enabled, active, status, key_type, dns_published, dns_verified_at, activated_at, retire_after, retired_at, created_at`
+
+func scanDKIMKeyInfo(scan func(...any) error) (DKIMKeyInfo, error) {
+	var info DKIMKeyInfo
+	err := scan(
+		&info.Selector, &info.PublicTXT, &info.Enabled, &info.Active,
+		&info.Status, &info.KeyType, &info.DNSPublished,
+		&info.DNSVerifiedAt, &info.ActivatedAt, &info.RetireAfter, &info.RetiredAt,
+		&info.CreatedAt,
+	)
+	return info, err
+}
+
+func inferDKIMKeyType(publicTXT string) string {
+	if strings.Contains(strings.ToLower(publicTXT), "k=ed25519") {
+		return "ed25519"
+	}
+	return "rsa"
 }
 
 // DKIMKey returns the PEM private key and selector of a domain's ENABLED signing key,
@@ -28,7 +55,7 @@ func (d *SQLDirectory) DKIMKey(domain string) (privPEM []byte, selector string, 
 	var pk, sel string
 	err = d.db.QueryRow(
 		`SELECT private_key, selector FROM dkim_keys
-		  WHERE domain = ? AND enabled = 1
+		  WHERE domain = ? AND enabled = 1 AND status = 'active' AND private_key <> ''
 		  ORDER BY active DESC, created_at DESC LIMIT 1`,
 		strings.ToLower(domain)).Scan(&pk, &sel)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -77,7 +104,7 @@ func (d *SQLDirectory) ExportDKIMKey(domain string) (privPEM []byte, selector st
 	var pk, sel string
 	err = d.db.QueryRow(
 		`SELECT private_key, selector FROM dkim_keys
-		  WHERE domain = ?
+		  WHERE domain = ? AND private_key <> ''
 		  ORDER BY active DESC, created_at DESC LIMIT 1`,
 		strings.ToLower(domain)).Scan(&pk, &sel)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -108,15 +135,24 @@ func (d *SQLDirectory) SetDKIMKey(domain, selector string, privPEM []byte, publi
 		return hasKeyErr
 	}
 	active := 0
+	status := DKIMStatusPendingDNS
+	nowMs := time.Now().UnixMilli()
+	var activatedAt int64
 	if count == 0 {
 		active = 1
+		status = DKIMStatusActive
+		activatedAt = nowMs
 	}
+	keyType := inferDKIMKeyType(publicTXT)
 	resInsert, err := d.db.Exec(
-		`INSERT INTO dkim_keys (domain, selector, private_key, public_txt, enabled, active, created_at)
-		 VALUES (?, ?, ?, ?, 0, ?, ?)
+		`INSERT INTO dkim_keys (domain, selector, private_key, public_txt, enabled, active, status, key_type, activated_at, created_at)
+		 VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?)
 		 ON DUPLICATE KEY UPDATE private_key = VALUES(private_key), public_txt = VALUES(public_txt),
-		   enabled = 0, created_at = VALUES(created_at)`,
-		dom, selector, sealed, publicTXT, active, time.Now().UnixMilli())
+		   key_type = VALUES(key_type), enabled = 0, dns_published = 0, dns_verified_at = 0,
+		   status = IF(active = 1, 'active', 'pending_dns'),
+		   activated_at = IF(active = 1, VALUES(created_at), 0),
+		   retire_after = 0, retired_at = 0, created_at = VALUES(created_at)`,
+		dom, selector, sealed, publicTXT, active, status, keyType, activatedAt, nowMs)
 	if err != nil || resInsert == nil {
 		return err
 	}
@@ -159,11 +195,24 @@ func (d *SQLDirectory) SetActiveDKIMKey(domain, selector string) (err error) {
 		return err
 	}
 	defer rollbackTx(tx, &err)
-	resReset, err := tx.Exec(`UPDATE dkim_keys SET active = 0 WHERE domain = ?`, dom)
+	var curStatus, curPriv string
+	if err := tx.QueryRow(`SELECT status, private_key FROM dkim_keys WHERE domain = ? AND selector = ? FOR UPDATE`, dom, selector).Scan(&curStatus, &curPriv); err != nil {
+		return err
+	}
+	if curStatus == DKIMStatusRetired || strings.TrimSpace(curPriv) == "" {
+		return errors.New("directory: cannot activate a retired DKIM key")
+	}
+	resReset, err := tx.Exec(
+		`UPDATE dkim_keys SET active = 0,
+		   status = CASE WHEN status = 'active' THEN 'pending_dns' ELSE status END
+		  WHERE domain = ? AND selector <> ?`, dom, selector)
 	if err != nil || resReset == nil {
 		return err
 	}
-	res, err := tx.Exec(`UPDATE dkim_keys SET active = 1, enabled = 1 WHERE domain = ? AND selector = ?`, dom, selector)
+	nowMs := time.Now().UnixMilli()
+	res, err := tx.Exec(
+		`UPDATE dkim_keys SET active = 1, enabled = 1, status = 'active', activated_at = ?, retire_after = 0, retired_at = 0
+		  WHERE domain = ? AND selector = ?`, nowMs, dom, selector)
 	if err != nil {
 		return err
 	}
@@ -176,12 +225,12 @@ func (d *SQLDirectory) SetActiveDKIMKey(domain, selector string) (err error) {
 
 // GetDKIMKeyInfo returns a domain's active or newest key metadata for display.
 func (d *SQLDirectory) GetDKIMKeyInfo(domain string) (DKIMKeyInfo, bool, error) {
-	var info DKIMKeyInfo
-	err := d.db.QueryRow(
-		`SELECT selector, public_txt, enabled, active, created_at FROM dkim_keys
-		  WHERE domain = ?
+	row := d.db.QueryRow(
+		`SELECT `+dkimInfoColumns+` FROM dkim_keys
+		  WHERE domain = ? AND status IN ('active', 'pending_dns', 'retiring')
 		  ORDER BY active DESC, created_at DESC LIMIT 1`,
-		strings.ToLower(domain)).Scan(&info.Selector, &info.PublicTXT, &info.Enabled, &info.Active, &info.CreatedAt)
+		strings.ToLower(domain))
+	info, err := scanDKIMKeyInfo(row.Scan)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DKIMKeyInfo{}, false, nil
 	}
@@ -191,21 +240,23 @@ func (d *SQLDirectory) GetDKIMKeyInfo(domain string) (DKIMKeyInfo, bool, error) 
 	return info, true, nil
 }
 
-// ListDKIMKeys returns all DKIM keys stored for domain, active first.
+// ListDKIMKeys returns all DKIM keys stored for domain, ordered by lifecycle stage.
 func (d *SQLDirectory) ListDKIMKeys(domain string) ([]DKIMKeyInfo, error) {
 	rows, err := d.db.Query(
-		`SELECT selector, public_txt, enabled, active, created_at FROM dkim_keys
+		`SELECT `+dkimInfoColumns+` FROM dkim_keys
 		  WHERE domain = ?
-		  ORDER BY active DESC, created_at DESC`,
+		  ORDER BY active DESC,
+		    CASE status WHEN 'active' THEN 0 WHEN 'pending_dns' THEN 1 WHEN 'retiring' THEN 2 ELSE 3 END,
+		    created_at DESC`,
 		strings.ToLower(domain))
 	if err != nil {
 		return nil, err
 	}
 	var out []DKIMKeyInfo
 	for rows.Next() {
-		var info DKIMKeyInfo
-		if err := rows.Scan(&info.Selector, &info.PublicTXT, &info.Enabled, &info.Active, &info.CreatedAt); err != nil {
-			return nil, errors.Join(err, rows.Close())
+		info, sErr := scanDKIMKeyInfo(rows.Scan)
+		if sErr != nil {
+			return nil, errors.Join(sErr, rows.Close())
 		}
 		out = append(out, info)
 	}

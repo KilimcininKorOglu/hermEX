@@ -134,6 +134,7 @@
     "sieveGlobal": "the global Sieve scripts",
     "jmapSettings": "the JMAP limits",
     "irmSettings": "the IRM settings",
+    "dkimRotationDefaults": "the DKIM rotation defaults",
     "fetchPolicy": "the fetch policy",
     "migrationSettings": "the migration settings",
     "calendarSharing": "the calendar sharing settings",

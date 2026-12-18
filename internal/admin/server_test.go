@@ -3,6 +3,7 @@ package admin
 import (
 	"crypto/sha256"
 	"crypto/x509"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -130,16 +131,20 @@ type fakeDir struct {
 	gatewayErr         error
 	// readErrs makes the named read method fail, so a test can prove a page
 	// does not render a form from a read that failed.
-	readErrs      map[string]error
-	catchAll      map[string]string
-	resolvable    map[string]bool
-	digest        directory.DigestSettings
-	digestFound   bool
-	dkimSelector  string
-	dkimPublicTXT string
-	dkimPrivPEM   []byte
-	dkimEnabled   bool
-	dkimFound     bool
+	readErrs             map[string]error
+	catchAll             map[string]string
+	resolvable           map[string]bool
+	digest               directory.DigestSettings
+	digestFound          bool
+	dkimSelector         string
+	dkimPublicTXT        string
+	dkimPrivPEM          []byte
+	dkimEnabled          bool
+	dkimFound            bool
+	dkimKeys             map[string][]directory.DKIMKeyInfo
+	dkimPrivKeys         map[string]string
+	dkimRotationDefaults *directory.DKIMRotationDefaults
+	dkimRotationPolicies map[string]directory.DKIMRotationPolicy
 
 	tlsCerts           []directory.TLSCertInfo
 	tlsCertPEMs        map[string]string
@@ -1049,14 +1054,61 @@ func (f *fakeDir) SetDigestSettings(s directory.DigestSettings) error {
 }
 func (f *fakeDir) SetDKIMKey(domain, selector string, privPEM []byte, publicTXT string) error {
 	f.dkimSelector, f.dkimPrivPEM, f.dkimPublicTXT, f.dkimEnabled, f.dkimFound = selector, privPEM, publicTXT, false, true
+	dom := strings.ToLower(domain)
+	f.ensureDKIMMap()
+	active := len(f.dkimKeys[dom]) == 0
+	status := directory.DKIMStatusPendingDNS
+	if active {
+		status = directory.DKIMStatusActive
+	}
+	f.dkimPrivKeys[dom+"|"+selector] = string(privPEM)
+	f.upsertFakeDKIM(dom, directory.DKIMKeyInfo{
+		Selector: selector, PublicTXT: publicTXT, Active: active, Status: status, CreatedAt: time.Now().UnixMilli(),
+	})
 	return nil
+}
+func (f *fakeDir) ensureDKIMMap() {
+	if f.dkimKeys == nil {
+		f.dkimKeys = map[string][]directory.DKIMKeyInfo{}
+	}
+	if f.dkimPrivKeys == nil {
+		f.dkimPrivKeys = map[string]string{}
+	}
+}
+func (f *fakeDir) upsertFakeDKIM(dom string, item directory.DKIMKeyInfo) {
+	for i := range f.dkimKeys[dom] {
+		if f.dkimKeys[dom][i].Selector == item.Selector {
+			item.Active = f.dkimKeys[dom][i].Active
+			if item.Active {
+				item.Status = directory.DKIMStatusActive
+			}
+			f.dkimKeys[dom][i] = item
+			return
+		}
+	}
+	f.dkimKeys[dom] = append(f.dkimKeys[dom], item)
 }
 func (f *fakeDir) SetDKIMEnabled(domain string, enabled bool) error {
 	f.dkimEnabled = enabled
+	dom := strings.ToLower(domain)
+	for i := range f.dkimKeys[dom] {
+		if f.dkimKeys[dom][i].Active {
+			f.dkimKeys[dom][i].Enabled = enabled
+		}
+	}
 	return nil
 }
 func (f *fakeDir) GetDKIMKeyInfo(domain string) (directory.DKIMKeyInfo, bool, error) {
-	return directory.DKIMKeyInfo{Selector: f.dkimSelector, PublicTXT: f.dkimPublicTXT, Enabled: f.dkimEnabled, Active: true}, f.dkimFound, f.readErrs["GetDKIMKeyInfo"]
+	dom := strings.ToLower(domain)
+	if len(f.dkimKeys[dom]) > 0 {
+		for _, k := range f.dkimKeys[dom] {
+			if k.Active {
+				return k, true, f.readErrs["GetDKIMKeyInfo"]
+			}
+		}
+		return f.dkimKeys[dom][0], true, f.readErrs["GetDKIMKeyInfo"]
+	}
+	return directory.DKIMKeyInfo{Selector: f.dkimSelector, PublicTXT: f.dkimPublicTXT, Enabled: f.dkimEnabled, Active: true, Status: directory.DKIMStatusActive}, f.dkimFound, f.readErrs["GetDKIMKeyInfo"]
 }
 func (f *fakeDir) ListDKIMKeys(domain string) ([]directory.DKIMKeyInfo, error) {
 	if f.readErrs["ListDKIMKeys"] != nil {
@@ -1064,6 +1116,10 @@ func (f *fakeDir) ListDKIMKeys(domain string) ([]directory.DKIMKeyInfo, error) {
 	}
 	if f.readErrs["GetDKIMKeyInfo"] != nil {
 		return nil, f.readErrs["GetDKIMKeyInfo"]
+	}
+	dom := strings.ToLower(domain)
+	if len(f.dkimKeys[dom]) > 0 {
+		return append([]directory.DKIMKeyInfo(nil), f.dkimKeys[dom]...), nil
 	}
 	if !f.dkimFound {
 		return nil, nil
@@ -1073,19 +1129,247 @@ func (f *fakeDir) ListDKIMKeys(domain string) ([]directory.DKIMKeyInfo, error) {
 		PublicTXT: f.dkimPublicTXT,
 		Enabled:   f.dkimEnabled,
 		Active:    true,
+		Status:    directory.DKIMStatusActive,
 	}}, nil
 }
 func (f *fakeDir) SetActiveDKIMKey(domain, selector string) error {
 	f.dkimSelector = selector
 	f.dkimEnabled = true
+	dom := strings.ToLower(domain)
+	for i := range f.dkimKeys[dom] {
+		if f.dkimKeys[dom][i].Selector == selector {
+			if f.dkimKeys[dom][i].Status == directory.DKIMStatusRetired {
+				return errors.New("directory: cannot activate retired key")
+			}
+			f.dkimKeys[dom][i].Active = true
+			f.dkimKeys[dom][i].Enabled = true
+			f.dkimKeys[dom][i].Status = directory.DKIMStatusActive
+		} else {
+			f.dkimKeys[dom][i].Active = false
+			if f.dkimKeys[dom][i].Status == directory.DKIMStatusActive {
+				f.dkimKeys[dom][i].Status = directory.DKIMStatusPendingDNS
+			}
+		}
+	}
 	return nil
 }
 func (f *fakeDir) DeleteDKIMKey(domain string) error {
 	f.dkimFound = false
+	delete(f.dkimKeys, strings.ToLower(domain))
 	return nil
 }
 func (f *fakeDir) DeleteDKIMKeySelector(domain, selector string) error {
-	f.dkimFound = false
+	dom := strings.ToLower(domain)
+	if len(f.dkimKeys[dom]) == 0 {
+		f.dkimFound = false
+		return nil
+	}
+	out := f.dkimKeys[dom][:0]
+	for _, k := range f.dkimKeys[dom] {
+		if k.Selector != selector {
+			out = append(out, k)
+		}
+	}
+	f.dkimKeys[dom] = out
+	f.dkimFound = len(out) > 0
+	return nil
+}
+func (f *fakeDir) GetDKIMRotationDefaults() (directory.DKIMRotationDefaults, bool, error) {
+	if err := f.readErrs["GetDKIMRotationDefaults"]; err != nil {
+		return directory.DKIMRotationDefaults{}, false, err
+	}
+	if f.dkimRotationDefaults == nil {
+		return directory.DKIMRotationDefaults{
+			IntervalDays: directory.DefaultDKIMRotationIntervalDays, GracePeriodDays: directory.DefaultDKIMRotationGraceDays,
+			KeyType: "rsa", SelectorPrefix: directory.DefaultDKIMRotationSelectorPrefix,
+			AutoPublishDNS: true, RevokeMode: directory.DKIMRevokeDelete, DNSCheckIntervalMinutes: directory.DefaultDKIMRotationCheckMinutes,
+		}, false, nil
+	}
+	return *f.dkimRotationDefaults, true, nil
+}
+func (f *fakeDir) SetDKIMRotationDefaults(v directory.DKIMRotationDefaults) error {
+	if v.IntervalDays < 7 || v.GracePeriodDays < 1 || (v.RevokeMode != "" && v.RevokeMode != directory.DKIMRevokeDelete && v.RevokeMode != directory.DKIMRevokeEmptyP) {
+		return errors.New("directory: invalid dkim rotation defaults")
+	}
+	f.dkimRotationDefaults = &v
+	return nil
+}
+func (f *fakeDir) GetDKIMRotationPolicy(domain string) (directory.DKIMRotationPolicy, bool, error) {
+	dom := strings.ToLower(domain)
+	p, ok := f.dkimRotationPolicies[dom]
+	if !ok {
+		return directory.DKIMRotationPolicy{Domain: dom}, false, nil
+	}
+	return p, true, nil
+}
+func (f *fakeDir) SetDKIMRotationPolicy(p directory.DKIMRotationPolicy) error {
+	if p.IntervalDays != nil && *p.IntervalDays < 7 {
+		return errors.New("directory: interval_days too small")
+	}
+	if p.GracePeriodDays != nil && *p.GracePeriodDays < 1 {
+		return errors.New("directory: grace_period_days too small")
+	}
+	if f.dkimRotationPolicies == nil {
+		f.dkimRotationPolicies = map[string]directory.DKIMRotationPolicy{}
+	}
+	dom := strings.ToLower(p.Domain)
+	cur := f.dkimRotationPolicies[dom]
+	p.Domain = dom
+	p.LastRotatedAt = cur.LastRotatedAt
+	p.LastCheckedAt = cur.LastCheckedAt
+	p.LastError = cur.LastError
+	f.dkimRotationPolicies[dom] = p
+	return nil
+}
+func (f *fakeDir) DeleteDKIMRotationPolicy(domain string) (bool, error) {
+	dom := strings.ToLower(domain)
+	_, ok := f.dkimRotationPolicies[dom]
+	delete(f.dkimRotationPolicies, dom)
+	return ok, nil
+}
+func (f *fakeDir) EffectiveDKIMRotationPolicy(domain string) (directory.EffectiveDKIMRotationPolicy, error) {
+	defs, _, err := f.GetDKIMRotationDefaults()
+	if err != nil {
+		return directory.EffectiveDKIMRotationPolicy{}, err
+	}
+	pol, found, err := f.GetDKIMRotationPolicy(domain)
+	if err != nil {
+		return directory.EffectiveDKIMRotationPolicy{}, err
+	}
+	eff := directory.EffectiveDKIMRotationPolicy{
+		Domain: pol.Domain, Enabled: defs.Enabled, IntervalDays: defs.IntervalDays,
+		GracePeriodDays: defs.GracePeriodDays, KeyType: defs.KeyType, SelectorPrefix: defs.SelectorPrefix,
+		AutoPublishDNS: defs.AutoPublishDNS, RevokeMode: defs.RevokeMode,
+		DNSProviderID: pol.DNSProviderID, LastRotatedAt: pol.LastRotatedAt, LastCheckedAt: pol.LastCheckedAt,
+		LastError: pol.LastError, HasOverride: found,
+	}
+	if pol.Enabled != nil {
+		eff.Enabled = *pol.Enabled
+	}
+	if pol.IntervalDays != nil {
+		eff.IntervalDays = *pol.IntervalDays
+	}
+	if pol.GracePeriodDays != nil {
+		eff.GracePeriodDays = *pol.GracePeriodDays
+	}
+	if pol.KeyType != "" {
+		eff.KeyType = pol.KeyType
+	}
+	if pol.SelectorPrefix != "" {
+		eff.SelectorPrefix = pol.SelectorPrefix
+	}
+	if pol.AutoPublishDNS != nil {
+		eff.AutoPublishDNS = *pol.AutoPublishDNS
+	}
+	if pol.RevokeMode != "" {
+		eff.RevokeMode = pol.RevokeMode
+	}
+	return eff, nil
+}
+func (f *fakeDir) ListDKIMRotationPolicies() ([]directory.DKIMRotationPolicy, error) {
+	var out []directory.DKIMRotationPolicy
+	for _, p := range f.dkimRotationPolicies {
+		out = append(out, p)
+	}
+	return out, nil
+}
+func (f *fakeDir) StageDKIMKey(domain, selector, keyType string, privPEM []byte, publicTXT string) error {
+	dom := strings.ToLower(domain)
+	f.seedLegacyFakeDKIM(dom)
+	for _, k := range f.dkimKeys[dom] {
+		if k.Selector == selector {
+			return errors.New("directory: dkim selector already exists")
+		}
+	}
+	f.dkimPrivKeys[dom+"|"+selector] = string(privPEM)
+	f.dkimKeys[dom] = append(f.dkimKeys[dom], directory.DKIMKeyInfo{
+		Selector: selector, PublicTXT: publicTXT, Status: directory.DKIMStatusPendingDNS, KeyType: keyType, CreatedAt: time.Now().UnixMilli(),
+	})
+	f.dkimFound = true
+	return nil
+}
+func (f *fakeDir) seedLegacyFakeDKIM(dom string) {
+	f.ensureDKIMMap()
+	if len(f.dkimKeys[dom]) == 0 && f.dkimFound && f.dkimSelector != "" {
+		f.dkimKeys[dom] = []directory.DKIMKeyInfo{{
+			Selector: f.dkimSelector, PublicTXT: f.dkimPublicTXT, Enabled: f.dkimEnabled,
+			Active: true, Status: directory.DKIMStatusActive, KeyType: "rsa", CreatedAt: time.Now().UnixMilli(),
+		}}
+		f.dkimPrivKeys[dom+"|"+f.dkimSelector] = string(f.dkimPrivPEM)
+	}
+}
+func (f *fakeDir) MarkDKIMKeyDNSPublished(domain, selector string) error {
+	dom := strings.ToLower(domain)
+	for i := range f.dkimKeys[dom] {
+		if f.dkimKeys[dom][i].Selector == selector {
+			f.dkimKeys[dom][i].DNSPublished = true
+		}
+	}
+	return nil
+}
+func (f *fakeDir) MarkDKIMKeyDNSVerified(domain, selector string, verifiedAtMs int64) error {
+	dom := strings.ToLower(domain)
+	for i := range f.dkimKeys[dom] {
+		if f.dkimKeys[dom][i].Selector == selector {
+			f.dkimKeys[dom][i].DNSVerifiedAt = verifiedAtMs
+		}
+	}
+	return nil
+}
+func (f *fakeDir) PromoteDKIMKey(domain, selector string, graceDays int, nowMs int64) error {
+	dom := strings.ToLower(domain)
+	f.seedLegacyFakeDKIM(dom)
+	retireAt := nowMs + int64(graceDays)*86400*1000
+	found := false
+	for i := range f.dkimKeys[dom] {
+		k := &f.dkimKeys[dom][i]
+		if k.Selector == selector {
+			if k.Status == directory.DKIMStatusRetired {
+				return errors.New("directory: cannot promote retired selector")
+			}
+			k.Active, k.Enabled, k.Status, k.ActivatedAt = true, true, directory.DKIMStatusActive, nowMs
+			f.dkimSelector, f.dkimPublicTXT, f.dkimEnabled = k.Selector, k.PublicTXT, true
+			found = true
+		} else if k.Active || k.Status == directory.DKIMStatusActive {
+			k.Active, k.Enabled, k.Status, k.RetireAfter = false, false, directory.DKIMStatusRetiring, retireAt
+			delete(f.dkimPrivKeys, dom+"|"+k.Selector)
+		}
+	}
+	if !found {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+func (f *fakeDir) RetireDKIMKey(domain, selector string, nowMs int64) error {
+	dom := strings.ToLower(domain)
+	f.seedLegacyFakeDKIM(dom)
+	for i := range f.dkimKeys[dom] {
+		if f.dkimKeys[dom][i].Selector == selector {
+			f.dkimKeys[dom][i].Active = false
+			f.dkimKeys[dom][i].Enabled = false
+			f.dkimKeys[dom][i].Status = directory.DKIMStatusRetired
+			f.dkimKeys[dom][i].RetiredAt = nowMs
+			delete(f.dkimPrivKeys, dom+"|"+selector)
+			return nil
+		}
+	}
+	return sql.ErrNoRows
+}
+func (f *fakeDir) UpdateDKIMRotationState(domain string, lastRotatedAtMs, lastCheckedAtMs int64, lastError string) error {
+	dom := strings.ToLower(domain)
+	if f.dkimRotationPolicies == nil {
+		f.dkimRotationPolicies = map[string]directory.DKIMRotationPolicy{}
+	}
+	p := f.dkimRotationPolicies[dom]
+	p.Domain = dom
+	if lastRotatedAtMs > 0 {
+		p.LastRotatedAt = lastRotatedAtMs
+	}
+	if lastCheckedAtMs > 0 {
+		p.LastCheckedAt = lastCheckedAtMs
+	}
+	p.LastError = lastError
+	f.dkimRotationPolicies[dom] = p
 	return nil
 }
 func (f *fakeDir) SetTLSCert(name, certPEM, keyPEM string, notAfter int64) error {

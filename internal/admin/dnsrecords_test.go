@@ -331,6 +331,27 @@ func TestPrescribeDomainDNSWithACMEChallengeCNAME(t *testing.T) {
 	wantRecord(t, byLabel(recs), "ACME DNS-01 CNAME", "CNAME", "_acme-challenge.tenant.com", "_acme-auth.delegate.example")
 }
 
+func TestPrescribeDomainDNSWithExtraDKIMKeys(t *testing.T) {
+	sts := directory.MTASTSSettings{Enabled: false}
+	recs := PrescribeDomainDNSWithOptions("tenant.com", "mail.hermex.test", "hermex._domainkey.tenant.com", "v=DKIM1; k=rsa; p=ACTIVE", sts, DomainDNSOptions{
+		ExtraDKIMKeys: []directory.DKIMKeyInfo{
+			{Selector: "hermex", Status: directory.DKIMStatusActive, PublicTXT: "v=DKIM1; k=rsa; p=ACTIVE"},
+			{Selector: "hermex-202612", Status: directory.DKIMStatusPendingDNS, PublicTXT: "v=DKIM1; k=ed25519; p=NEXT"},
+			{Selector: "hermex-202609", Status: directory.DKIMStatusRetiring, PublicTXT: "v=DKIM1; k=rsa; p=OLD"},
+			{Selector: "hermex-202606", Status: directory.DKIMStatusRetired, PublicTXT: "v=DKIM1; k=rsa; p=GONE"},
+		},
+	})
+	m := byLabel(recs)
+	wantRecord(t, m, "DKIM (Pending)", "TXT", "hermex-202612._domainkey.tenant.com", "v=DKIM1; k=ed25519; p=NEXT")
+	wantRecord(t, m, "DKIM (Retiring)", "TXT", "hermex-202609._domainkey.tenant.com", "v=DKIM1; k=rsa; p=OLD")
+	if countDNSRec(recs, "DKIM", "TXT", "hermex._domainkey.tenant.com", "v=DKIM1; k=rsa; p=ACTIVE") != 1 {
+		t.Fatal("primary DKIM record should appear once")
+	}
+	if _, hasRetired := m["DKIM (Retired)"]; hasRetired {
+		t.Fatal("retired selector must not be prescribed")
+	}
+}
+
 func countDNSRec(recs []PrescribedRecord, label, recType, name, val string) int {
 	n := 0
 	for i := range recs {

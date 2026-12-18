@@ -387,19 +387,28 @@
 <p>{{t "dkim.status"}} {{if .DKIMEnabled}}<span class="status status-ok"><strong>{{t "dkim.enabled"}}</strong></span>{{else}}<span class="status status-warn"><strong>{{t "dkim.notSigning"}}</strong></span>{{end}} ({{t "dkim.selector"}} <code>{{.DKIMSelector}}</code>).</p>
 {{if .DKIMKeys}}
 <table class="grid">
-<thead><tr><th>{{t "dkim.selectorLabel"}}</th><th>{{t "dnsReport.status"}}</th><th></th></tr></thead>
+<thead><tr><th>{{t "dkim.selectorLabel"}}</th><th>{{t "dkim.colType"}}</th><th>{{t "dkim.colLifecycle"}}</th><th></th></tr></thead>
 <tbody>
 {{range .DKIMKeys}}
 <tr>
 <td><code>{{.Selector}}</code></td>
+<td><code>{{if .KeyType}}{{.KeyType}}{{else}}rsa{{end}}</code></td>
 <td>
-{{if .Active}}<span class="status status-ok"><strong>{{t "dkim.active"}}</strong></span>{{else}}<span class="status status-warn">{{t "dkim.inactive"}}</span>{{end}}
+{{if eq .Status "retired"}}<span class="badge">{{t "dkim.statusRetired"}} ({{formatTS .RetiredAt}})</span>
+{{else if eq .Status "retiring"}}<span class="status status-warn">{{t "dkim.statusRetiring"}} ({{t "dkim.retireAfter"}}: {{formatTS .RetireAfter}})</span>
+{{else if .Active}}<span class="status status-ok"><strong>{{t "dkim.statusActive"}}</strong></span>
+{{else}}<span class="status status-warn">{{t "dkim.statusPendingDNS"}}{{if gt .DNSVerifiedAt 0}} - {{t "dkim.dnsVerified"}}{{else}} - {{t "dkim.dnsAwaiting"}}{{end}}</span>{{end}}
 {{if .Enabled}}<span class="badge">{{t "dkim.signing"}}</span>{{end}}
 </td>
 <td class="actions">
-{{if not .Active}}
+{{if and (ne .Status "retired") (not .Active)}}
 <form style="display:inline" hx-post="/admin/ui/domains/{{$.Domain.ID}}/dkim/{{.Selector}}/activate" hx-target="#dkim-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
 <button type="submit" class="secondary">{{t "dkim.makeActive"}}</button>
+</form>
+{{end}}
+{{if eq .Status "retiring"}}
+<form style="display:inline" hx-post="/admin/ui/domains/{{$.Domain.ID}}/dkim/{{.Selector}}/retire" hx-target="#dkim-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="secondary" hx-confirm="{{t "dkim.confirmRetire"}}">{{t "dkim.retire"}}</button>
 </form>
 {{end}}
 <form style="display:inline" hx-post="/admin/ui/domains/{{$.Domain.ID}}/dkim/{{.Selector}}/delete" hx-target="#dkim-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
@@ -410,6 +419,12 @@
 {{end}}
 </tbody>
 </table>
+{{if .DKIMPendingKeys}}
+<p class="hint">{{t "dkim.pendingTxtHint"}}</p>
+{{range .DKIMPendingKeys}}
+<pre class="dns-record">{{.Selector}}._domainkey.{{$.Domain.Name}}	TXT	{{.PublicTXT}}</pre>
+{{end}}
+{{end}}
 {{end}}
 <form>
 <label>{{t "dkim.publishAs"}}
@@ -436,6 +451,65 @@
 <label>{{t "dkim.selectorLabel"}} <input type="text" name="selector" placeholder="hermex"></label>
 <button type="submit">{{t "dkim.generate"}}</button>
 </form>
+{{end}}
+{{if not .DKIMError}}
+<hr>
+<h3>{{t "dkim.rotationTitle"}}</h3>
+<p class="hint">{{t "dkim.rotationDesc"}}</p>
+{{if .DKIMRotationReadError}}<p class="error">{{t .DKIMRotationReadError}}</p>{{else if .DKIMRotation}}
+<p class="hint">{{t "dkim.rotationScope"}} <strong>{{if .DKIMRotation.HasOverride}}{{t "dkim.overrideActive"}}{{else}}{{t "dkim.inheritingDefaults"}}{{end}}</strong> | {{t "dkim.lastRotated"}} <code>{{formatTS .DKIMRotation.LastRotatedAt}}</code> | {{t "dkim.lastChecked"}} <code>{{formatTS .DKIMRotation.LastCheckedAt}}</code></p>
+{{if .DKIMRotation.LastError}}<p class="error">{{t "dkim.lastError"}} {{.DKIMRotation.LastError}}</p>{{end}}
+<form class="form-grid cols-3" hx-post="/admin/ui/domains/{{.Domain.ID}}/dkim/rotation" hx-target="#dkim-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "dkim.rotationEnabled"}}
+<select name="enabled">
+<option value=""{{if eq .DKIMRotationOverrideEnabled ""}} selected{{end}}>{{t "dkim.inheritOption"}} ({{if .DKIMRotation.Enabled}}{{t "dkim.enabledYes"}}{{else}}{{t "dkim.enabledNo"}}{{end}})</option>
+<option value="true"{{if eq .DKIMRotationOverrideEnabled "true"}} selected{{end}}>{{t "dkim.enabledYes"}}</option>
+<option value="false"{{if eq .DKIMRotationOverrideEnabled "false"}} selected{{end}}>{{t "dkim.enabledNo"}}</option>
+</select></label>
+<label>{{t "dkim.rotationIntervalDays"}} <input type="number" name="interval_days" min="7" max="3650" value="{{if .DKIMRotationOverride.IntervalDays}}{{.DKIMRotationOverride.IntervalDays}}{{end}}" placeholder="{{.DKIMRotation.IntervalDays}}"></label>
+<label>{{t "dkim.rotationGraceDays"}} <input type="number" name="grace_period_days" min="1" max="365" value="{{if .DKIMRotationOverride.GracePeriodDays}}{{.DKIMRotationOverride.GracePeriodDays}}{{end}}" placeholder="{{.DKIMRotation.GracePeriodDays}}"></label>
+<label>{{t "dkim.rotationKeyType"}}
+<select name="key_type">
+<option value=""{{if eq .DKIMRotationOverride.KeyType ""}} selected{{end}}>{{t "dkim.inheritOption"}} ({{.DKIMRotation.KeyType}})</option>
+<option value="rsa"{{if eq .DKIMRotationOverride.KeyType "rsa"}} selected{{end}}>rsa</option>
+<option value="ed25519"{{if eq .DKIMRotationOverride.KeyType "ed25519"}} selected{{end}}>ed25519</option>
+</select></label>
+<label>{{t "dkim.rotationPrefix"}} <input type="text" name="selector_prefix" maxlength="32" value="{{.DKIMRotationOverride.SelectorPrefix}}" placeholder="{{.DKIMRotation.SelectorPrefix}}"></label>
+<label>{{t "dkim.rotationRevokeMode"}}
+<select name="revoke_mode">
+<option value=""{{if eq .DKIMRotationOverride.RevokeMode ""}} selected{{end}}>{{t "dkim.inheritOption"}} ({{.DKIMRotation.RevokeMode}})</option>
+<option value="delete"{{if eq .DKIMRotationOverride.RevokeMode "delete"}} selected{{end}}>{{t "dkim.rotationRevokeDelete"}}</option>
+<option value="empty_p"{{if eq .DKIMRotationOverride.RevokeMode "empty_p"}} selected{{end}}>{{t "dkim.rotationRevokeEmptyP"}}</option>
+</select></label>
+<label>{{t "dkim.rotationAutoPublish"}}
+<select name="auto_publish_dns">
+<option value=""{{if eq .DKIMRotationOverrideAutoPub ""}} selected{{end}}>{{t "dkim.inheritOption"}} ({{if .DKIMRotation.AutoPublishDNS}}{{t "dkim.enabledYes"}}{{else}}{{t "dkim.enabledNo"}}{{end}})</option>
+<option value="true"{{if eq .DKIMRotationOverrideAutoPub "true"}} selected{{end}}>{{t "dkim.enabledYes"}}</option>
+<option value="false"{{if eq .DKIMRotationOverrideAutoPub "false"}} selected{{end}}>{{t "dkim.enabledNo"}}</option>
+</select></label>
+<label>{{t "dkim.rotationProvider"}}
+<select name="dns_provider_id">
+<option value="0"{{if eq .DKIMRotationOverrideProviderID 0}} selected{{end}}>{{t "dkim.rotationProviderAuto"}}</option>
+{{range .DKIMDNSProviders}}
+<option value="{{.ID}}"{{if eq $.DKIMRotationOverrideProviderID .ID}} selected{{end}}>{{.Name}} ({{.Provider}})</option>
+{{end}}
+</select></label>
+<button type="submit">{{t "dkim.rotationSave"}}</button>
+</form>
+<div class="actions" style="margin-top:0.5rem">
+<form style="display:inline" hx-post="/admin/ui/domains/{{.Domain.ID}}/dkim/rotate" hx-target="#dkim-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<button type="submit" class="secondary">{{t "dkim.rotationRotateNow"}}</button>
+</form>
+<form style="display:inline" hx-post="/admin/ui/domains/{{.Domain.ID}}/dkim/check-rotation" hx-target="#dkim-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<button type="submit" class="secondary">{{t "dkim.rotationCheckNow"}}</button>
+</form>
+{{if .DKIMRotation.HasOverride}}
+<form style="display:inline" hx-post="/admin/ui/domains/{{.Domain.ID}}/dkim/rotation/reset" hx-target="#dkim-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<button type="submit" class="secondary">{{t "dkim.rotationReset"}}</button>
+</form>
+{{end}}
+</div>
+{{end}}
 {{end}}
 </div>{{end}}
 

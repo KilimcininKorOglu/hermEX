@@ -252,6 +252,19 @@ type Directory interface {
 	ListDKIMKeys(domain string) ([]directory.DKIMKeyInfo, error)
 	DeleteDKIMKey(domain string) error
 	DeleteDKIMKeySelector(domain, selector string) error
+	GetDKIMRotationDefaults() (directory.DKIMRotationDefaults, bool, error)
+	SetDKIMRotationDefaults(directory.DKIMRotationDefaults) error
+	GetDKIMRotationPolicy(domain string) (directory.DKIMRotationPolicy, bool, error)
+	SetDKIMRotationPolicy(directory.DKIMRotationPolicy) error
+	DeleteDKIMRotationPolicy(domain string) (bool, error)
+	EffectiveDKIMRotationPolicy(domain string) (directory.EffectiveDKIMRotationPolicy, error)
+	ListDKIMRotationPolicies() ([]directory.DKIMRotationPolicy, error)
+	StageDKIMKey(domain, selector, keyType string, privPEM []byte, publicTXT string) error
+	MarkDKIMKeyDNSPublished(domain, selector string) error
+	MarkDKIMKeyDNSVerified(domain, selector string, verifiedAtMs int64) error
+	PromoteDKIMKey(domain, selector string, graceDays int, nowMs int64) error
+	RetireDKIMKey(domain, selector string, nowMs int64) error
+	UpdateDKIMRotationState(domain string, lastRotatedAtMs, lastCheckedAtMs int64, lastError string) error
 	SetTLSCert(name, certPEM, keyPEM string, notAfter int64) error
 	ListTLSCerts() ([]directory.TLSCertInfo, error)
 	DeleteTLSCert(name string) error
@@ -1199,6 +1212,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/ui/tls/delete", s.handleUITLSCertDelete)
 	mux.HandleFunc("POST /admin/ui/tls/mode", s.handleUITLSSettings)
 	s.registerACMEDNSRoutes(mux)
+	s.registerDKIMRotationRoutes(mux)
 	mux.HandleFunc("POST /admin/ui/tls/bimi-roots", s.handleUIAddBIMIRootCA)
 	mux.HandleFunc("POST /admin/ui/tls/bimi-roots/{id}/delete", s.handleUIDeleteBIMIRootCA)
 	mux.Handle("GET /admin/bimi-roots", s.protect(s.requireSystem(s.handleListBIMIRootCAs)))

@@ -1070,5 +1070,23 @@
     "templateDeleted": "IRM template silindi.",
     "templateDeleteFailed": "IRM template silinemedi.",
     "templateInvalid": "Geçersiz IRM template ID veya ayarları."
+  },
+  "dkimRotation": {
+    "title": "Zamanlanmış DKIM Key Rotation Varsayılanları",
+    "desc": "Özel ayarı olmayan alan adlarının devralacağı varsayılan takvim, algoritma, DNS otomatik yayınlama ve grace period emekliye ayırma ayarları.",
+    "enabled": "Varsayılan olarak zamanlanmış DKIM rotasyonunu etkinleştir",
+    "intervalDays": "Rotasyon aralığı (gün, 7-3650)",
+    "graceDays": "Grace period (gün, 1-365)",
+    "keyType": "Varsayılan algoritma",
+    "selectorPrefix": "Selector öneki (<prefix>-YYYYMM üretir)",
+    "autoPublish": "Eşleşen DNS sağlayıcısı ile DNS TXT kaydını otomatik yayınla",
+    "revokeMode": "Grace period sonu emeklilik modu",
+    "revokeDelete": "Eski DNS TXT kaydını sil",
+    "revokeEmptyP": "Boş p= revocation TXT kaydı yayınla (RFC 6376)",
+    "checkIntervalMin": "DNS yayılım kontrol aralığı (dakika, 1-1440)",
+    "save": "DKIM varsayılanlarını kaydet",
+    "saved": "DKIM rotasyon varsayılanları kaydedildi.",
+    "saveFailed": "DKIM rotasyon varsayılanları kaydedilemedi.",
+    "invalid": "DKIM rotasyon varsayılanları için geçerli sayısal değerler girin."
   }
 }

@@ -136,6 +136,29 @@ type mcpDeleteDKIMIn struct {
 	Selector string `json:"selector,omitempty" jsonschema:"optional selector to delete; omit to delete all"`
 }
 
+type mcpSetDKIMRotationIn struct {
+	Domain          string `json:"domain" jsonschema:"domain name or numeric ID"`
+	Enabled         *bool  `json:"enabled,omitempty"`
+	IntervalDays    *int   `json:"interval_days,omitempty"`
+	GracePeriodDays *int   `json:"grace_period_days,omitempty"`
+	KeyType         string `json:"key_type,omitempty"`
+	SelectorPrefix  string `json:"selector_prefix,omitempty"`
+	AutoPublishDNS  *bool  `json:"auto_publish_dns,omitempty"`
+	RevokeMode      string `json:"revoke_mode,omitempty"`
+	DNSProviderID   *int64 `json:"dns_provider_id,omitempty"`
+	Reset           bool   `json:"reset,omitempty" jsonschema:"true to clear domain override and inherit global defaults"`
+}
+
+type mcpRotateDKIMIn struct {
+	Domain    string `json:"domain" jsonschema:"domain name or numeric ID"`
+	CheckOnly bool   `json:"check_only,omitempty" jsonschema:"true to only check DNS propagation and promote/retire due keys without staging a new key"`
+}
+
+type mcpRetireDKIMIn struct {
+	Domain   string `json:"domain" jsonschema:"domain name or numeric ID"`
+	Selector string `json:"selector" jsonschema:"non-active DKIM selector to retire immediately"`
+}
+
 type mcpCreateCannedIn struct {
 	Domain   string `json:"domain" jsonschema:"domain name or numeric ID"`
 	Name     string `json:"name" jsonschema:"template display name"`
@@ -352,6 +375,7 @@ func (s *Server) mcpDNSRecords(sess mcpSession, in mcpDomainIn) (*mcp.CallToolRe
 		TLSAValue:           ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
 		EgressIPs:           s.domainEgressIPs(dd.Name),
 		ACMEChallengeTarget: s.acmeChallengeTargetForDomain(dd.Name),
+		ExtraDKIMKeys:       s.extraDKIMKeys(dd.Name),
 	}
 	recs := PrescribeDomainDNSWithOptions(dd.Name, s.paths.ServerHostname(), dkimName, dkimVal, sts, opts)
 	return jsonResult(recs)
@@ -375,6 +399,7 @@ func (s *Server) mcpCheckDNS(ctx context.Context, sess mcpSession, in mcpDomainI
 		ExpectedTLSA:        ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
 		EgressIPs:           s.domainEgressIPs(dd.Name),
 		ACMEChallengeTarget: s.acmeChallengeTargetForDomain(dd.Name),
+		ExtraDKIMKeys:       s.extraDKIMKeys(dd.Name),
 	}
 	return jsonResult(checkDomainDNSWithOptions(qctx, s.resolver, dd.Name, s.paths.ServerHostname(), selector, opts))
 }
@@ -664,6 +689,40 @@ func (s *Server) registerDomainDKIMMutationTools(srv *mcp.Server, sess mcpSessio
 	addMCPTool(srv, sess, tierDomainWrite, true, "delete_dkim", "Delete a DKIM key (or selector) for a domain",
 		func(_ context.Context, in mcpDeleteDKIMIn) (*mcp.CallToolResult, error) {
 			return s.mcpDeleteDKIM(sess, in)
+		})
+	s.registerDomainDKIMRotationMCPTools(srv, sess)
+}
+
+func (s *Server) registerDomainDKIMRotationMCPTools(srv *mcp.Server, sess mcpSession) {
+	apiCallTool(s, srv, sess, tierDomainRead, false, "show_dkim_rotation", "Show effective DKIM rotation policy and lifecycle keys for a domain",
+		func(in mcpDomainIn) (string, string, any, error) {
+			id, err := s.resolveDomainID(in.Domain)
+			return http.MethodGet, "/admin/domains/" + id + "/dkim/rotation", nil, err
+		})
+	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_dkim_rotation", "Configure or reset per-domain DKIM rotation policy",
+		func(in mcpSetDKIMRotationIn) (string, string, any, error) {
+			id, err := s.resolveDomainID(in.Domain)
+			if err != nil {
+				return "", "", nil, err
+			}
+			if in.Reset {
+				return http.MethodDelete, "/admin/domains/" + id + "/dkim/rotation", nil, nil
+			}
+			return http.MethodPut, "/admin/domains/" + id + "/dkim/rotation", dkimRotationPolicyInput{
+				Enabled: in.Enabled, IntervalDays: in.IntervalDays, GracePeriodDays: in.GracePeriodDays,
+				KeyType: in.KeyType, SelectorPrefix: in.SelectorPrefix, AutoPublishDNS: in.AutoPublishDNS,
+				RevokeMode: in.RevokeMode, DNSProviderID: in.DNSProviderID,
+			}, nil
+		})
+	apiCallTool(s, srv, sess, tierDomainWrite, true, "rotate_dkim", "Stage a new DKIM selector immediately or check/promote pending DNS",
+		func(in mcpRotateDKIMIn) (string, string, any, error) {
+			id, err := s.resolveDomainID(in.Domain)
+			return http.MethodPost, "/admin/domains/" + id + "/dkim/rotate", dkimRotateInput{CheckOnly: in.CheckOnly}, err
+		})
+	apiCallTool(s, srv, sess, tierDomainWrite, true, "retire_dkim", "Retire a non-active DKIM selector and clean up or revoke its DNS TXT record",
+		func(in mcpRetireDKIMIn) (string, string, any, error) {
+			id, err := s.resolveDomainID(in.Domain)
+			return http.MethodPost, "/admin/domains/" + id + "/dkim/" + pathEscape(in.Selector) + "/retire", nil, err
 		})
 }
 

@@ -42,6 +42,24 @@ hermex-admin set-mtasts enforce 86400 --confirm-enforce
 hermex-admin set-dmarc-sending --enabled=on
 ```
 
+### Zamanlanmış DKIM Anahtar Rotasyonu (RFC 6376 / RFC 5863)
+
+`hermex-admin serve`, küme kilidi (`LockDKIMRotation`) ile korunan arka plan zamanlayıcısı üzerinden hibrit DNS ortamlarında otomatik DKIM anahtar yaşam döngüsünü yönetir:
+
+- **Küresel Varsayılanlar ve Domain Bazlı Politika**: Varsayılan olarak kapalıdır (`enabled=false`, `90` gün rotasyon aralığı, `14` gün grace period, `rsa` algoritma, `hermex` selector öneki, `delete` emeklilik modu, `5` dakika DNS denetim sıklığı). Sistem yöneticileri **Ayarlar -> Teslimat** (`PUT /admin/dkim/rotation-defaults`, CLI `set-dkim-rotation-defaults`, MCP `set_dkim_rotation_defaults`) üzerinden varsayılanları ayarlar; domain yöneticileri alan adı bazında geçersiz kılabilir veya sıfırlayabilir (`PUT/DELETE /admin/domains/{id}/dkim/rotation`, CLI `set-dkim-rotation`, MCP `set_dkim_rotation`).
+- **Aşamalı Üretim ve Selector Tekilliği**: Rotasyon vakti gelen alan adları için mevcut `active` anahtar imzalamaya devam ederken `<prefix>-YYYYMM` biçiminde benzersiz yeni bir `pending_dns` selector hazırlanır (RFC 6376 Bölüm 3.1 uyarınca `retired` olmuş hiçbir selector yeniden kullanılmaz).
+- **Hibrit DNS Yayınlama ve Yayılım Kapısı**: `auto_publish_dns=true` açıkken eşleşen bir DNS sağlayıcısı (`acme-dns` hariç Cloudflare, Route 53, Hetzner, DigitalOcean, PowerDNS, RFC 2136, Webhook) varsa TXT kaydı otomatik eklenir; yoksa operatör `DKIM (Pending)` kaydını DNS Reçetesi / Denetimi (`dns-records`, `check-dns`) ekranında görüp manuel ekler. Geçiş yalnızca canlı DNS TXT `p=` değeri doğrulandıktan (`VerifyPublishedDKIMTXT`) sonra yapılır.
+- **Güvenli Geçiş ve Grace Period Emekliliği**: Yeni selector aktif edildiğinde MariaDB üzerinde atomik geçiş yapılır (MTA, relay, webmail ve EAS yeniden başlatma olmadan yeni anahtarla imzalar), eski anahtarın private key verisi anında silinir ve kayıt `grace_period_days` boyunca `retiring` durumunda bekletilir. Süre dolunca kayıt `retired` durumuna çekilir ve politika seçimine göre DNS TXT kaydı silinir (`delete`) veya boş `p=` revocation kaydı yazılır (`empty_p`, RFC 6376 Bölüm 3.6.1).
+
+```bash
+hermex-admin show-dkim-rotation-defaults
+hermex-admin set-dkim-rotation-defaults --enabled=true --interval-days=90 --grace-days=14 --revoke-mode=delete
+hermex-admin set-dkim-rotation example.com --enabled=true --key-type=ed25519 --auto-publish-dns=true
+hermex-admin show-dkim-rotation example.com
+hermex-admin rotate-dkim example.com
+hermex-admin retire-dkim example.com hermex-202609
+```
+
 ---
 
 ## 2. BIMI ve VMC Kriptografik Doğrulaması

@@ -254,6 +254,10 @@ func (s *Server) addDomainDNSRecords(data map[string]any, domain string, domainS
 		if txtVal, ok := data["DKIMPublicTXT"].(string); ok {
 			dkimValue = txtVal
 		}
+		var extraKeys []directory.DKIMKeyInfo
+		if ks, ok := data["DKIMKeys"].([]directory.DKIMKeyInfo); ok {
+			extraKeys = ks
+		}
 		opts := DomainDNSOptions{
 			MTASTSEnabled:       domainSTSEnabled,
 			WKDEnabled:          domainWKDEnabled,
@@ -261,6 +265,7 @@ func (s *Server) addDomainDNSRecords(data map[string]any, domain string, domainS
 			TLSAValue:           ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
 			EgressIPs:           s.domainEgressIPs(domain),
 			ACMEChallengeTarget: s.acmeChallengeTargetForDomain(domain),
+			ExtraDKIMKeys:       extraKeys,
 		}
 		data["DNSRecords"] = PrescribeDomainDNSWithOptions(domain, s.paths.ServerHostname(), dkimName, dkimValue, sts, opts)
 	}

@@ -42,6 +42,24 @@ hermex-admin set-mtasts enforce 86400 --confirm-enforce
 hermex-admin set-dmarc-sending --enabled=on
 ```
 
+### Scheduled DKIM Key Rotation (RFC 6376 / RFC 5863)
+
+`hermex-admin serve` includes a cluster-locked background scheduler (`LockDKIMRotation`) that manages automated DKIM key lifecycles across hybrid DNS setups:
+
+- **Global Defaults & Per-Domain Policy**: Disabled by default (`enabled=false`, `90` day interval, `14` day grace period, `rsa` key type, `hermex` selector prefix, `delete` retirement mode, `5` minute DNS check cadence). System admins set defaults in **Settings -> Delivery** (`PUT /admin/dkim/rotation-defaults`, CLI `set-dkim-rotation-defaults`, MCP `set_dkim_rotation_defaults`); domain admins can override or reset per domain (`PUT/DELETE /admin/domains/{id}/dkim/rotation`, CLI `set-dkim-rotation`, MCP `set_dkim_rotation`).
+- **Staged Key Generation & Selector Uniqueness**: Due domains generate a unique `<prefix>-YYYYMM` selector (`pending_dns`, never reusing retired selectors per RFC 6376 Section 3.1) while the current `active` key keeps signing outbound mail.
+- **Hybrid DNS Publication & Propagation Gate**: When `auto_publish_dns=true` and a non-`acme-dns` DNS provider matches (Cloudflare, Route 53, Hetzner, DigitalOcean, PowerDNS, RFC 2136, Webhook), hermEX publishes the TXT record automatically. Without an eligible provider, operators see the `DKIM (Pending)` record in DNS Prescription/Check (`dns-records`, `check-dns`) and publish it manually. Promotion only runs once live DNS TXT `p=` verification succeeds (`VerifyPublishedDKIMTXT`).
+- **Safe Switchover & Grace-Period Retirement**: Promoting the new selector atomically switches outbound signing in MariaDB (evaluated dynamically by MTA, relay, webmail, and EAS without restarts) and clears the superseded key's private key immediately while moving it to `retiring` for `grace_period_days`. Once the grace period elapses, the key becomes `retired` and its DNS TXT record is either deleted (`delete`) or replaced with an empty `p=` revocation record (`empty_p`, RFC 6376 Section 3.6.1).
+
+```bash
+hermex-admin show-dkim-rotation-defaults
+hermex-admin set-dkim-rotation-defaults --enabled=true --interval-days=90 --grace-days=14 --revoke-mode=delete
+hermex-admin set-dkim-rotation example.com --enabled=true --key-type=ed25519 --auto-publish-dns=true
+hermex-admin show-dkim-rotation example.com
+hermex-admin rotate-dkim example.com
+hermex-admin retire-dkim example.com hermex-202609
+```
+
 ---
 
 ## 2. BIMI & VMC Cryptographic Verification

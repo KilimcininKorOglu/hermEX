@@ -54,8 +54,67 @@ func (s *Server) dkimData(domain string) map[string]any {
 		data["DKIMRecordName"] = recordName
 		data["DKIMOutputMode"] = dkimOutputRecord
 		data["DKIMOutput"] = dkimOutput(dkimOutputRecord, recordName, activeKey.PublicTXT)
+		data["DKIMPendingKeys"] = filterDKIMByStatus(keys, directory.DKIMStatusPendingDNS)
 	}
+	s.fillDomainDKIMRotationData(data, domain)
 	return data
+}
+
+func filterDKIMByStatus(keys []directory.DKIMKeyInfo, status string) []directory.DKIMKeyInfo {
+	var out []directory.DKIMKeyInfo
+	for i := range keys {
+		if keys[i].Status == status {
+			out = append(out, keys[i])
+		}
+	}
+	return out
+}
+
+func (s *Server) fillDomainDKIMRotationData(data map[string]any, domain string) {
+	eff, err := s.dir.EffectiveDKIMRotationPolicy(domain)
+	if err != nil {
+		data["DKIMRotationReadError"] = s.notice("dkim.rotationUnread", err)
+		return
+	}
+	data["DKIMRotation"] = eff
+	ovr, _, oErr := s.dir.GetDKIMRotationPolicy(domain)
+	if oErr == nil {
+		data["DKIMRotationOverride"] = ovr
+		data["DKIMRotationOverrideEnabled"] = triBoolString(ovr.Enabled)
+		data["DKIMRotationOverrideAutoPub"] = triBoolString(ovr.AutoPublishDNS)
+		if ovr.DNSProviderID != nil {
+			data["DKIMRotationOverrideProviderID"] = *ovr.DNSProviderID
+		} else {
+			data["DKIMRotationOverrideProviderID"] = int64(0)
+		}
+	}
+	data["DKIMDNSProviders"] = s.dkimEligibleDNSProviders()
+}
+
+func triBoolString(v *bool) string {
+	if v == nil {
+		return ""
+	}
+	if *v {
+		return "true"
+	}
+	return "false"
+}
+
+func (s *Server) dkimEligibleDNSProviders() []directory.ACMEDNSProvider {
+	all, err := s.dir.ListACMEDNSProviders()
+	if err != nil {
+		return nil
+	}
+	var out []directory.ACMEDNSProvider
+	for i := range all {
+		p := all[i]
+		if !p.Enabled || p.Provider == directory.ACMEDNSProviderAcmeDNS {
+			continue
+		}
+		out = append(out, redactACMEDNSProvider(p))
+	}
+	return out
 }
 
 // dkimSelectorOf returns the selector a domain's stored key publishes under, falling back

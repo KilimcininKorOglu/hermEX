@@ -646,7 +646,8 @@ func (e *contractEnv) runDomainToolContracts() {
 	e.callOK("dns_records", map[string]any{"domain": "contract.test"})
 	e.callOK("check_dns", map[string]any{"domain": "contract.test"})
 	e.callOK("export_dkim", map[string]any{"domain": "contract.test"})
-	e.callOK("delete_dkim", map[string]any{"domain": "contract.test", "selector": "sel1"})
+	e.runDKIMRotationContracts()
+	e.callOK("delete_dkim", map[string]any{"domain": "contract.test"})
 	crRaw := e.callOK("create_canned_response", map[string]any{"domain": "contract.test", "name": "Support Greeting", "category": "Support", "shortcut": "sup", "subject": "Hello", "body": "Hi {{sender_name}}"})
 	crID := unmarshalJSONID(e.t, crRaw, "create_canned_response")
 	e.callOK("list_canned_responses", map[string]any{"domain": "contract.test"})
@@ -1237,7 +1238,7 @@ func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {
 	e.callOK("set_mtasts", map[string]any{"enabled": true, "mode": "testing", "max_age": 86400})
 
 	sysRaw := e.callOK("show_system_settings", nil)
-	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "create_defaults", "sieve_settings", "jmap_settings", "irm_settings", "migration_settings", "calendar_sharing")
+	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "dkim_rotation_defaults", "create_defaults", "sieve_settings", "jmap_settings", "irm_settings", "migration_settings", "calendar_sharing")
 	e.runIRMToolContracts()
 
 	e.assertMailReportKind("dmarc")
@@ -1301,6 +1302,28 @@ func (e *contractEnv) runACMEDNSWebhookTestContract() {
 		e.t.Fatalf("expected test_acme_dns_provider ok:true, got %s", res)
 	}
 	e.callOK("delete_acme_dns_provider", map[string]any{"id": whID})
+}
+
+func (e *contractEnv) runDKIMRotationContracts() {
+	e.t.Helper()
+	e.callOK("show_dkim_rotation_defaults", nil)
+	e.callOK("set_dkim_rotation_defaults", map[string]any{
+		"enabled": true, "interval_days": 60, "grace_period_days": 14,
+	})
+	e.callOK("show_dkim_rotation", map[string]any{"domain": "contract.test"})
+	e.callOK("set_dkim_rotation", map[string]any{
+		"domain": "contract.test", "auto_publish_dns": false,
+	})
+	rotRaw := e.callOK("rotate_dkim", map[string]any{"domain": "contract.test"})
+	var rotOut struct {
+		StagedSelector string `json:"staged_selector"`
+	}
+	if err := json.Unmarshal([]byte(rotRaw), &rotOut); err != nil || rotOut.StagedSelector == "" {
+		e.t.Fatalf("rotate_dkim did not return staged_selector: %s (err=%v)", rotRaw, err)
+	}
+	e.callOK("retire_dkim", map[string]any{"domain": "contract.test", "selector": rotOut.StagedSelector})
+	e.callOK("set_dkim_rotation", map[string]any{"domain": "contract.test", "reset": true})
+	e.callOK("set_dkim_rotation_defaults", map[string]any{"enabled": false, "interval_days": 90})
 }
 
 type contractModExecutor struct {

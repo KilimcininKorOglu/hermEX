@@ -685,6 +685,7 @@ func runServe(c *cmdContext) {
 	go runWebhookRetention(ctx, dir)
 	go runSIEMStreamer(ctx, dir, cfg, logger)
 	go runBackupScheduler(ctx, dir, backupExec, logger)
+	go runDKIMRotationScheduler(ctx, dir, logger)
 	log.Printf("hermex-admin serving the admin API on %s", addr)
 	// The same liveness and readiness contract every other daemon serves. This
 	// one is the consumer of all of theirs for the Live monitor, and had none of
