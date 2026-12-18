@@ -86,7 +86,7 @@ def request(
 
 
 def admin_login(opener: urllib.request.OpenerDirector, cj: http.cookiejar.CookieJar, admin_url: str, user: str, password: str) -> str:
-    resp = request(opener, "POST", f"{admin_url}/admin/login", payload={"email": user, "password": password})
+    resp = request(opener, "POST", f"{admin_url}/admin/login", payload={"login": user, "password": password})
     if resp.status != 200:
         raise RuntimeError(f"admin login failed: HTTP {resp.status}")
     for cookie in cj:
@@ -114,9 +114,9 @@ def run_checks(args: argparse.Namespace) -> None:
     try:
         doms_resp = request(opener, "GET", f"{admin_url}/admin/domains")
         doms = json.loads(doms_resp.body.decode("utf-8"))
-        target_domain = next((d for d in doms if d["name"].lower() == "hermesdns.com"), doms[0])
-        domain_id = int(target_domain["id"])
-        domain_name = str(target_domain["name"])
+        target_domain = next((d for d in doms if str(d.get("Name", "")).lower() == "hermesdns.com"), doms[0])
+        domain_id = int(target_domain["ID"])
+        domain_name = str(target_domain["Name"])
 
         unauth = request(opener, "GET", f"{mail_url}/scim/v2/Users")
         record("unauth_rejected_401", unauth.status == 401, f"HTTP {unauth.status}")
@@ -224,7 +224,7 @@ def run_checks(args: argparse.Namespace) -> None:
         record("disable_token_blocks_scim", dis.status == 200 and after_dis.status == 401, f"after={after_dis.status}")
     finally:
         for grp_addr in state.created_groups:
-            request(opener, "DELETE", f"{admin_url}/admin/mlists/{grp_addr}", adm_hdr)
+            request(opener, "POST", f"{admin_url}/admin/ui/mlists/{grp_addr}/delete", adm_hdr)
         for usr_addr in state.created_users:
             request(opener, "DELETE", f"{admin_url}/admin/users/{usr_addr}?deleteFiles=true", adm_hdr)
         if state.scim_token_id:
