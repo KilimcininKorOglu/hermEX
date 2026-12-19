@@ -926,9 +926,9 @@ function useMessageActions(email: EmailDetail | null, setEmail: (email: EmailDet
   const handleReportPhishing = async (comment: string, blockSender: boolean): Promise<boolean> => {
     if (!email) return false
     try {
-      await api.reportPhishing(email.id, comment, blockSender)
+      const res = await api.reportPhishing(email.id, comment, blockSender)
       removeFromInbox([email.id])
-      toast.success(t("emailDetail.reportPhishingSuccess"))
+      toast.success(t(res.simulation ? "emailDetail.reportPhishingSimSuccess" : "emailDetail.reportPhishingSuccess"))
       navigate("/inbox")
       return true
     } catch {

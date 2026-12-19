@@ -1,0 +1,137 @@
+{{define "phishing_sim.html"}}{{template "head" .}}{{template "sidebar" .}}<main class="content">
+<header class="page-head">
+  <div>
+    <h1>{{t "phishsim.title"}}</h1>
+    <p class="muted">{{t "phishsim.subtitle"}}</p>
+  </div>
+</header>
+
+{{if .ErrKey}}<p class="error" role="alert">{{t .ErrKey}}</p>{{end}}
+
+{{if .CanWrite}}
+<section class="card">
+  {{template "card-head" dict "Icon" "send" "Title" "phishsim.newCampaign" "Desc" "phishsim.newCampaignDesc"}}
+  <form method="post" action="/admin/ui/phishing-sim/campaigns" class="form-grid">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <label>{{t "phishsim.name"}}<input type="text" name="name" required maxlength="128" placeholder="Q4 Awareness Exercise"></label>
+    <label>{{t "phishsim.template"}}
+      <select name="template_id" required>
+        {{range .Templates}}<option value="{{.ID}}">{{.Name}} ({{.Mode}} / {{.Lang}})</option>{{end}}
+      </select>
+    </label>
+    <label>{{t "phishsim.scopeType"}}
+      <select name="scope_type">
+        <option value="domain">domain</option>
+        <option value="org">org</option>
+      </select>
+    </label>
+    <label>{{t "phishsim.scopeID"}}<input type="number" name="scope_id" value="1" min="1" required></label>
+    <label>{{t "phishsim.targetType"}}
+      <select name="target_type">
+        <option value="domain">domain</option>
+        <option value="group">group</option>
+        <option value="users">users</option>
+      </select>
+    </label>
+    <label>{{t "phishsim.targetValue"}}<input type="text" name="target_value" placeholder="all@example.com"></label>
+    <label class="wide">{{t "phishsim.targetUsers"}}<input type="text" name="target_users" placeholder="alice@example.com, bob@example.com"></label>
+    <label>{{t "phishsim.baseURL"}}<input type="url" name="base_url" placeholder="https://mail.example.com"></label>
+    <label>{{t "phishsim.lang"}}
+      <select name="lang"><option value="en">EN</option><option value="tr">TR</option></select>
+    </label>
+    <div class="wide actions"><button type="submit">{{t "phishsim.createCampaign"}}</button></div>
+  </form>
+</section>
+{{end}}
+
+<section class="card">
+  {{template "card-head" dict "Icon" "chart-column" "Title" "phishsim.campaignsTitle" "Desc" ""}}
+  {{if .Campaigns}}
+  <table class="data-table">
+    <thead><tr><th>ID</th><th>{{t "phishsim.name"}}</th><th>{{t "phishsim.scopeType"}}</th><th>{{t "phishsim.targetType"}}</th><th>{{t "phishsim.status"}}</th><th>{{t "phishsim.sent"}}</th><th>{{t "phishsim.clickRate"}}</th><th>{{t "phishsim.submitRate"}}</th><th>{{t "phishsim.reportRate"}}</th><th>{{t "phishsim.actions"}}</th></tr></thead>
+    <tbody>
+    {{range .Campaigns}}
+      {{$m := index $.Metrics .ID}}
+      <tr>
+        <td>{{.ID}}</td><td>{{.Name}}</td><td>{{.ScopeType}}:{{.ScopeID}}</td><td>{{.TargetType}}</td>
+        <td>{{.Status}}</td>
+        <td>{{$m.DeliveredCount}}/{{$m.TotalTargets}}</td>
+        <td>{{$m.ClickedCount}} ({{$m.ClickRatePct}}%)</td>
+        <td>{{$m.SubmittedCount}} ({{$m.SubmitRatePct}}%)</td>
+        <td>{{$m.ReportedCount}} ({{$m.ReportRatePct}}%)</td>
+        <td class="actions">
+          {{if $.CanWrite}}
+          {{if or (eq .Status "draft") (eq .Status "scheduled")}}
+          <form method="post" action="/admin/ui/phishing-sim/campaigns/{{.ID}}/launch" style="display:inline;"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button type="submit">{{t "phishsim.launch"}}</button></form>
+          {{end}}
+          {{if and (ne .Status "completed") (ne .Status "cancelled")}}
+          <form method="post" action="/admin/ui/phishing-sim/campaigns/{{.ID}}/cancel" style="display:inline;"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button type="submit" class="secondary">{{t "phishsim.cancel"}}</button></form>
+          {{end}}
+          <form method="post" action="/admin/ui/phishing-sim/campaigns/{{.ID}}/delete" style="display:inline;"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button type="submit" class="danger">{{t "phishsim.delete"}}</button></form>
+          {{end}}
+        </td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}<p class="muted">{{t "phishsim.emptyCampaigns"}}</p>{{end}}
+</section>
+
+{{if .CanWrite}}
+<section class="card">
+  {{template "card-head" dict "Icon" "file-text" "Title" "phishsim.newTemplate" "Desc" "phishsim.newTemplateDesc"}}
+  <form method="post" action="/admin/ui/phishing-sim/templates" class="form-grid">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <label>{{t "phishsim.name"}}<input type="text" name="name" required maxlength="128"></label>
+    <label>{{t "phishsim.mode"}}
+      <select name="mode">
+        <option value="link_click">link_click</option>
+        <option value="credential_harvest">credential_harvest</option>
+      </select>
+    </label>
+    <label>{{t "phishsim.lang"}}
+      <select name="lang"><option value="en">EN</option><option value="tr">TR</option></select>
+    </label>
+    <label>{{t "phishsim.scopeType"}}
+      <select name="scope_type">
+        {{if .IsSystem}}<option value="global">global</option>{{end}}
+        <option value="domain">domain</option>
+        <option value="org">org</option>
+      </select>
+    </label>
+    <label>{{t "phishsim.scopeID"}}<input type="number" name="scope_id" value="0" min="0"></label>
+    <label>{{t "phishsim.senderName"}}<input type="text" name="sender_name" placeholder="IT Security"></label>
+    <label>{{t "phishsim.senderEmail"}}<input type="email" name="sender_email" required placeholder="notice@sim-check.example"></label>
+    <label class="wide">{{t "phishsim.subject"}}<input type="text" name="subject" required maxlength="255"></label>
+    <label class="wide">{{t "phishsim.htmlBody"}}<textarea name="html_body" rows="4" placeholder="<p>Open {{`{{LINK}}`}}</p>"></textarea></label>
+    <label class="wide">{{t "phishsim.textBody"}}<textarea name="text_body" rows="3" placeholder="Open {{`{{LINK}}`}}"></textarea></label>
+    <label class="wide">{{t "phishsim.trainingTitle"}}<input type="text" name="training_title" required maxlength="255"></label>
+    <label class="wide">{{t "phishsim.trainingBody"}}<textarea name="training_body" rows="3" required></textarea></label>
+    <label class="wide">{{t "phishsim.redFlags"}}<textarea name="red_flags" rows="2"></textarea></label>
+    <div class="wide actions"><button type="submit">{{t "phishsim.saveTemplate"}}</button></div>
+  </form>
+</section>
+{{end}}
+
+<section class="card">
+  {{template "card-head" dict "Icon" "list-checks" "Title" "phishsim.templatesTitle" "Desc" ""}}
+  {{if .Templates}}
+  <table class="data-table">
+    <thead><tr><th>ID</th><th>{{t "phishsim.name"}}</th><th>{{t "phishsim.mode"}}</th><th>{{t "phishsim.lang"}}</th><th>{{t "phishsim.scopeType"}}</th><th>{{t "phishsim.subject"}}</th><th>{{t "phishsim.actions"}}</th></tr></thead>
+    <tbody>
+    {{range .Templates}}
+      <tr>
+        <td>{{.ID}}</td><td>{{.Name}}{{if .IsBuiltin}} <small>({{t "phishsim.builtin"}})</small>{{end}}</td>
+        <td>{{.Mode}}</td><td>{{.Lang}}</td><td>{{.ScopeType}}:{{.ScopeID}}</td><td>{{.Subject}}</td>
+        <td class="actions">
+          {{if and $.CanWrite (not .IsBuiltin)}}
+          <form method="post" action="/admin/ui/phishing-sim/templates/{{.ID}}/delete" style="display:inline;"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button type="submit" class="danger">{{t "phishsim.delete"}}</button></form>
+          {{end}}
+        </td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}<p class="muted">{{t "phishsim.emptyTemplates"}}</p>{{end}}
+</section>
+</main>{{template "foot" .}}{{end}}

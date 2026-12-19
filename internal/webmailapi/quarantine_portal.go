@@ -390,6 +390,9 @@ func (s *Server) handleMailSecurityReport(w http.ResponseWriter, r *http.Request
 		folderSlug = ""
 	}
 	prev := quarantine.InspectRaw(raw)
+	if s.tryHandleSimulationReport(w, mb, fid, uid, kind, req, raw, prev) {
+		return
+	}
 	sender := extractSenderEmail(raw)
 	subject := extractHeaderValue(raw, "Subject")
 	if subject == "" {

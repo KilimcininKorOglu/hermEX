@@ -76,6 +76,8 @@ const (
 	LockZAPClamAVPoll = "hermex_zap_clamav_poll"
 	// LockExecutiveBrief guards daily quota snapshots and scheduled executive brief sends.
 	LockExecutiveBrief = "hermex_executive_brief"
+	// LockPhishingSim guards scheduled phishing simulation launches and campaign expiry sweeps.
+	LockPhishingSim = "hermex_phishing_sim"
 )
 
 // NodeLockName scopes an advisory lock base name by backend node ID while keeping

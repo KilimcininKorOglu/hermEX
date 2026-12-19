@@ -3197,6 +3197,9 @@ export interface MailReportResult {
   arf_sent: boolean
   moved_to: string
   rule_updated: string
+  simulation?: boolean
+  simulation_campaign?: string
+  simulation_title?: string
 }
 
 export default new API()

@@ -22,6 +22,7 @@ import (
 type scimIntegrationEnv struct {
 	t      *testing.T
 	dir    *directory.SQLDirectory
+	srv    *Server
 	ts     *httptest.Server
 	domA   int64
 	domB   int64
@@ -89,7 +90,7 @@ func newSCIMIntegrationEnv(t *testing.T) *scimIntegrationEnv {
 	srv := NewServer(dir, fakePaths{root: t.TempDir()}, []byte("scim-admin-secret-0123456789"))
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
-	return &scimIntegrationEnv{t: t, dir: dir, ts: ts, domA: domA, domB: domB, sysID: sysID, domUID: domUID}
+	return &scimIntegrationEnv{t: t, dir: dir, srv: srv, ts: ts, domA: domA, domB: domB, sysID: sysID, domUID: domUID}
 }
 
 func truncateSCIMTables(t *testing.T, db *sql.DB) {
@@ -98,6 +99,10 @@ func truncateSCIMTables(t *testing.T, db *sql.DB) {
 	mustExec(t, db, "SET FOREIGN_KEY_CHECKS = 0")
 	for idx := range tables {
 		if tables[idx] == "schema_migrations" {
+			continue
+		}
+		if tables[idx] == "phishing_sim_templates" {
+			mustExec(t, db, "DELETE FROM `phishing_sim_templates` WHERE is_builtin = 0")
 			continue
 		}
 		mustExec(t, db, "DELETE FROM `"+tables[idx]+"`")

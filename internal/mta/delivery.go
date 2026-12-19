@@ -1192,6 +1192,43 @@ func Deliver(accounts directory.Accounts, from string, recipients []string, raw 
 	return deliverEach(accounts, from, recipients, raw, withReturnPath(raw, from), received)
 }
 
+// DeliverDirect delivers authorized system messages (such as phishing awareness
+// simulations) directly into local or clustered recipient Inboxes without running
+// Antispam, Anti-BEC, or DLP checks.
+func DeliverDirect(accounts directory.Accounts, from string, recipients []string, raw []byte, received time.Time) (unresolved []string, err error) {
+	if accounts == nil {
+		return append([]string(nil), recipients...), nil
+	}
+	stored := withReturnPath(raw, from)
+	batches := map[int][]DeliverItem{}
+	for _, rcpt := range recipients {
+		resolved, dErr := deliverOneDirectRecipient(accounts, batches, from, rcpt, raw, stored, received)
+		if dErr != nil {
+			return unresolved, dErr
+		}
+		if !resolved {
+			unresolved = append(unresolved, rcpt)
+		}
+	}
+	if err := flushRemoteBatches(batches, from, received); err != nil {
+		return unresolved, err
+	}
+	return unresolved, nil
+}
+
+func deliverOneDirectRecipient(accounts directory.Accounts, batches map[int][]DeliverItem, from, rcpt string, raw, stored []byte, received time.Time) (bool, error) {
+	if isMailboxMoveLocked(accounts, rcpt) {
+		return true, &smtp.TempError{Message: "4.3.2 mailbox move in progress, please retry later"}
+	}
+	t, ok := resolveDeliveryTarget(accounts, rcpt)
+	if !ok {
+		return false, nil
+	}
+	tRaw := markDeliveryHeaders(target{addr: rcpt}, raw)
+	tStored := markDeliveryHeaders(target{addr: rcpt}, stored)
+	return true, fileOrBatchTarget(accounts, batches, t, from, rcpt, tRaw, tStored, int64(mapi.PrivateFIDInbox), received)
+}
+
 // DeliverRetrieved files a message retrieved from a remote mailbox into the local
 // mailbox of recipient. The message had its final delivery at the source, which
 // wrote its Return-Path, so the header is kept as retrieved. The envelope sender is

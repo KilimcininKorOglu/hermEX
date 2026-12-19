@@ -228,6 +228,9 @@ func (s *Server) Handler() http.Handler {
 	// credential). GET confirms, POST releases, defeating email link prefetch.
 	mux.HandleFunc("GET /quarantine/release", s.handleQuarantineForm)
 	mux.HandleFunc("POST /quarantine/release", s.handleQuarantineRelease)
+	// Phishing simulation landing and training pages (unauthenticated; opaque 64-hex token).
+	mux.HandleFunc("GET /phishsim/{token}", s.handlePhishSimLanding)
+	mux.HandleFunc("POST /phishsim/{token}/submit", s.handlePhishSimSubmit)
 	mux.HandleFunc("GET /api/v1/quarantine/summary", s.handleQuarantineSummary)
 	mux.HandleFunc("GET /api/v1/quarantine/spam", s.handleQuarantineSpamList)
 	mux.HandleFunc("POST /api/v1/quarantine/spam/release", s.handleQuarantineSpamRelease)

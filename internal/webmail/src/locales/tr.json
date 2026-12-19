@@ -332,6 +332,7 @@
     "blockSender": "Bu gönderenin engellenmesini iste",
     "reportPhishingSubmit": "Bildirimi gönder",
     "reportPhishingSuccess": "Oltalama bildirimi gönderildi",
+    "reportPhishingSimSuccess": "Tebrikler! Bu bir güvenlik farkındalık oltalama simülasyonuydu.",
     "reportPhishingFailed": "Oltalama bildirimi gönderilemedi",
     "reportSpam": "Spam bildir",
     "reportSpamSuccess": "Spam olarak işaretlendi",

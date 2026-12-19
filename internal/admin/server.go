@@ -656,6 +656,7 @@ type Server struct {
 	clusterRouter   *cluster.Router
 	replEngine      ReplicationController
 	execBriefSender ExecutiveBriefMailFunc
+	phishSimDeliver PhishingSimDeliverFunc
 }
 
 // ReplicationController manages DAG replication reconciliation, manual sync, switchover, failover, and reseed.
@@ -1438,6 +1439,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerMessageTraceRoutes(mux)
 	s.registerMailFlowSimulatorRoutes(mux)
 	s.registerExecutiveBriefRoutes(mux)
+	s.registerPhishingSimRoutes(mux)
 	s.registerZAPRoutes(mux)
 	s.registerAntiBECRoutes(mux)
 	s.registerDynamicGroupRoutes(mux)

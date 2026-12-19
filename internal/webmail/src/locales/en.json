@@ -332,6 +332,7 @@
     "blockSender": "Request blocking this sender",
     "reportPhishingSubmit": "Submit report",
     "reportPhishingSuccess": "Phishing report submitted",
+    "reportPhishingSimSuccess": "Great catch! This was a security awareness phishing simulation.",
     "reportPhishingFailed": "Failed to submit phishing report",
     "reportSpam": "Report spam",
     "reportSpamSuccess": "Marked as spam",

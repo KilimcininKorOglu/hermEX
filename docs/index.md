@@ -34,6 +34,7 @@ hermEX is a modular, native Microsoft Exchange Server replacement written in Go.
 - **[Dynamic Distribution Groups and Domain Aliases](./dynamic-groups-and-domain-aliases.md)**: Create real-time query-based distribution groups and secondary alias domains with DNS, DKIM, Send-As, login, and policy inheritance.
 - **[Interactive Mail Flow and Rule Simulator](./mail-flow-simulator.md)**: Run read-only dry-run diagnostics on raw `.eml` files or synthetic messages across routing, antispam, compliance, Sieve, inbox rules, and egress IP pools.
 - **[Automated Executive Security Brief](./executive-security-brief.md)**: Schedule weekly HTML and PDF reports covering blocked threats, targeted users, DLP incidents, hybrid SPF/DKIM/DMARC/BIMI scores, and mailbox quota trends.
+- **[Phishing Simulation and Security Awareness](./phishing-simulation.md)**: Run controlled phishing exercises with direct mailbox delivery, credential-free training pages, Webmail Report Phishing correlation, and campaign metrics.
 
 ## Supported Protocols
 

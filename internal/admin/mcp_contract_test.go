@@ -192,6 +192,10 @@ func truncateDirtyContractTables(t *testing.T, db *sql.DB) {
 	}
 	mustExec(t, db, "SET FOREIGN_KEY_CHECKS=0")
 	for _, tbl := range dirty {
+		if tbl == "phishing_sim_templates" {
+			mustExec(t, db, "DELETE FROM `phishing_sim_templates` WHERE is_builtin = 0")
+			continue
+		}
 		mustExec(t, db, "TRUNCATE TABLE `"+tbl+"`")
 	}
 	mustExec(t, db, "SET FOREIGN_KEY_CHECKS=1")
@@ -560,6 +564,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runDynamicGroupAndDomainAliasToolContracts()
 	env.runMailFlowSimulatorToolContracts()
 	env.runExecutiveBriefToolContracts()
+	env.runPhishingSimToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -2944,4 +2949,41 @@ func (e *contractEnv) runExecutiveBriefToolContracts() {
 	e.callOK("show_executive_brief_run", map[string]any{"id": sent.Run.ID})
 	e.callOK("delete_executive_brief", map[string]any{"id": pol.ID})
 	callMustFail(e.t, e.sess, "show_executive_brief", map[string]any{"id": 0})
+}
+
+func (e *contractEnv) runPhishingSimToolContracts() {
+	e.t.Helper()
+	e.callOK("list_phishing_sim_templates", nil)
+	e.callOK("show_phishing_sim_template", map[string]any{"id": 1})
+	tplRaw := e.callOK("create_phishing_sim_template", map[string]any{
+		"name": "Contract Sim Tpl", "mode": "link_click", "lang": "en",
+		"sender_email": "sim@contract.example", "subject": "Sim Subject",
+		"html_body": `<a href="{{LINK}}">Open</a>`, "training_title": "Training",
+		"training_body": "Body", "scope_type": "domain", "scope_id": e.dom1ID,
+	})
+	var tpl directory.PhishingSimTemplate
+	if err := json.Unmarshal([]byte(tplRaw), &tpl); err != nil || tpl.ID <= 0 {
+		e.t.Fatalf("create_phishing_sim_template decode: id=%d err=%v raw=%s", tpl.ID, err, tplRaw)
+	}
+	e.callOK("update_phishing_sim_template", map[string]any{
+		"id": tpl.ID, "name": "Contract Sim Tpl 2", "mode": "link_click", "lang": "en",
+		"sender_email": "sim@contract.example", "subject": "Sim Subject 2",
+		"html_body": `<a href="{{LINK}}">Open</a>`, "training_title": "Training",
+		"training_body": "Body", "scope_type": "domain", "scope_id": e.dom1ID,
+	})
+	campRaw := e.callOK("create_phishing_sim_campaign", map[string]any{
+		"name": "Contract Sim Camp", "template_id": 1, "scope_type": "domain",
+		"scope_id": e.dom1ID, "target_type": "domain", "lang": "en",
+	})
+	var camp directory.PhishingSimCampaign
+	if err := json.Unmarshal([]byte(campRaw), &camp); err != nil || camp.ID <= 0 {
+		e.t.Fatalf("create_phishing_sim_campaign decode: id=%d err=%v raw=%s", camp.ID, err, campRaw)
+	}
+	e.callOK("list_phishing_sim_campaigns", nil)
+	e.callOK("show_phishing_sim_campaign", map[string]any{"id": camp.ID})
+	e.callOK("launch_phishing_sim_campaign", map[string]any{"id": camp.ID})
+	e.callOK("get_phishing_sim_metrics", map[string]any{"id": camp.ID})
+	e.callOK("cancel_phishing_sim_campaign", map[string]any{"id": camp.ID})
+	callMustFail(e.t, e.sess, "delete_phishing_sim_template", map[string]any{"id": 1})
+	e.callOK("delete_phishing_sim_template", map[string]any{"id": tpl.ID})
 }
