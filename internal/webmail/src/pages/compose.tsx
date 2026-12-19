@@ -97,6 +97,7 @@ import { useI18n } from "@/hooks/useI18n"
 import { zonedInputToISO, formatDay, formatWhen } from "@/utils/date"
 import { RichTextEditor } from "@/components/RichTextEditor"
 import { RecurringMailDialog } from "@/components/recurring-mail-dialog"
+import { VotingButtonsPicker } from "@/components/voting-buttons-picker"
 import { CannedResponsePicker } from "@/components/canned-response-picker"
 import { matchShortcutTrigger, renderCannedResponse } from "@/utils/cannedResponses"
 
@@ -675,6 +676,8 @@ function useMailOptions() {
   const [sensitivity, setSensitivity] = useState<"normal" | "personal" | "private" | "confidential">("normal")
   const [readReceipt, setReadReceipt] = useState(false)
   const [deliveryReceipt, setDeliveryReceipt] = useState(false)
+  const [votingOptions, setVotingOptions] = useState<string[]>([])
+  const [votingSendBehavior, setVotingSendBehavior] = useState<"auto" | "prompt">("prompt")
   const [sign, setSign] = useState(false)
   const [encrypt, setEncrypt] = useState(false)
   const [protocol, setProtocol] = useState<"smime" | "openpgp">("smime")
@@ -703,6 +706,7 @@ function useMailOptions() {
   return {
     open, setOpen, importance, setImportance, sensitivity, setSensitivity,
     readReceipt, setReadReceipt, deliveryReceipt, setDeliveryReceipt,
+    votingOptions, setVotingOptions, votingSendBehavior, setVotingSendBehavior,
     sign, setSign, encrypt, setEncrypt,
     protocol, setProtocol, attachPublicKey, setAttachPublicKey,
     hasSmime, hasOpenPGP,
@@ -847,6 +851,8 @@ async function sendPayload(s: ComposeState, senderEmail: string, sendAt: string 
     requestDeliveryReceipt: o.deliveryReceipt || undefined,
     importance: o.importance !== "normal" ? o.importance : undefined,
     sensitivity: o.sensitivity !== "normal" ? o.sensitivity : undefined,
+    votingOptions: o.votingOptions.length >= 2 ? o.votingOptions : undefined,
+    votingSendBehavior: o.votingOptions.length >= 2 ? o.votingSendBehavior : undefined,
     sendAt,
     is_html: s.richTextMode,
     draftId,
@@ -2179,6 +2185,12 @@ function MailOptionsDialog({ options }: { options: MailOptions }) {
               {t("compose.requestDeliveryReceipt")}
             </label>
           </div>
+          <VotingButtonsPicker
+            options={options.votingOptions}
+            onChangeOptions={options.setVotingOptions}
+            sendBehavior={options.votingSendBehavior}
+            onChangeBehavior={options.setVotingSendBehavior}
+          />
         </div>
         <DialogFooter>
           <Button type="button" onClick={() => options.setOpen(false)}>{t("common.done")}</Button>

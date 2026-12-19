@@ -817,7 +817,7 @@ func (s *Session) ropSubmitMessage(p *ext.Pull, out *ext.Push, handles []uint32,
 		return true
 	}
 	nm := obj.newMsg
-	raw, keepOwnCopy, err := s.deliverComposed(obj.store, nm, representing, sender)
+	raw, keepOwnCopy, meta, err := s.deliverComposedWithMeta(obj.store, nm, representing, sender)
 	if err != nil {
 		writeErr(out, ropSubmitMessage, hindex, noRecipientOrError(err))
 		return true
@@ -830,6 +830,9 @@ func (s *Session) ropSubmitMessage(p *ext.Pull, out *ext.Push, handles []uint32,
 	// re-fail a message that has already gone out (which would make the client resend
 	// it).
 	s.fileSentCopy(obj.store, nm.savedID, raw, keepOwnCopy)
+	if keepOwnCopy {
+		s.persistSentVotingMeta(obj.store, meta, nm.recipients)
+	}
 	nm.saved = false // the message has gone out; a re-submit must not re-send
 
 	out.Uint8(ropSubmitMessage)
@@ -958,10 +961,11 @@ var errNoRecipient = errors.New("rop: no routable recipient")
 // carries the properties MIME cannot; every other recipient is sent plain MIME.
 // The plain form is the one returned for the Sent copy.
 func (s *Session) deliverComposed(st *objectstore.Store, nm *newMessageState, representing, sender string) (raw []byte, keepOwnCopy bool, err error) {
-	plainTo, richTo, wire := splitRecipients(nm.recipients)
-	if len(plainTo)+len(richTo) == 0 {
-		return nil, false, errNoRecipient
-	}
+	raw, keepOwnCopy, _, err = s.deliverComposedWithMeta(st, nm, representing, sender)
+	return raw, keepOwnCopy, err
+}
+
+func (s *Session) deliverComposedWithMeta(st *objectstore.Store, nm *newMessageState, representing, sender string) (raw []byte, keepOwnCopy bool, meta votingSubmitMeta, err error) {
 	// Stamp the representing/sender identities + submit time: Export derives From from
 	// the representing identity, so an unstamped message ships From-less and is
 	// rejected downstream. Copy the bag first so the in-memory draft is untouched.
@@ -976,24 +980,30 @@ func (s *Session) deliverComposed(st *objectstore.Store, nm *newMessageState, re
 	// client created, whether before or after its first save.
 	saved, err := st.OpenMessage(nm.savedID)
 	if err != nil {
-		return nil, false, err
+		return nil, false, meta, err
 	}
+	_, _, wire := splitRecipients(nm.recipients)
 	msg := &oxcmail.Message{Props: props, Recipients: wire, Attachments: saved.Attachments}
+	plainTo, richTo, _, voteMeta := s.splitSubmitRecipients(st, msg, nm.recipients)
+	if len(plainTo)+len(richTo) == 0 {
+		return nil, false, meta, errNoRecipient
+	}
 	raw, err = exportSubmitted(st, msg, false)
 	if err != nil {
-		return nil, false, err
+		return nil, false, meta, err
 	}
+	raw = decoratePlainVotingHeaders(raw, voteMeta)
 	rich := raw
 	if len(richTo) > 0 {
 		if rich, err = exportSubmitted(st, msg, true); err != nil {
-			return nil, false, err
+			return nil, false, meta, err
 		}
 	}
 	keepOwnCopy, err = mta.SendRenderings(s.accounts, s.spool, s.owner, plainTo, raw, richTo, rich, time.Now())
 	if err != nil {
-		return nil, false, err
+		return nil, false, meta, err
 	}
-	return raw, keepOwnCopy, nil
+	return raw, keepOwnCopy, voteMeta, nil
 }
 
 // splitRecipients returns the routable addresses of the recipients sent plain MIME

@@ -46,6 +46,7 @@ hermEX is a modular, native Microsoft Exchange Server replacement written in Go.
 - **[Recurring Scheduled Emails](./recurring-scheduled-emails.md)**: Automate periodic emails with calendar presets or 5-field cron expressions, IANA timezones, dynamic date variables, and fail-closed draft approval before delivery.
 - **[Structured Email Cards (schema.org)](./structured-email-cards.md)**: Dynamically extract flight, hotel, parcel, event, and invoice summary cards from JSON-LD and Microdata in Webmail with authentication warnings, calendar import, and Admin/CLI/MCP policy controls.
 - **[Meeting Polls (FindTime)](./meeting-polls.md)**: Send cryptographic per-voter scheduling poll links with optional open voting, tentative calendar holds, auto-scheduling on consensus, and one-click RFC 5546 iTIP invite creation.
+- **[Exchange Voting Buttons (PidLidVerbStream)](./voting-buttons.md)**: Send Outlook-compatible voting buttons with TNEF interoperability, fallback MIME headers, automatic Sent Items `PidTagRecipientTrackStatus` tracking, and live Webmail summary tables.
 
 ## Supported Protocols
 

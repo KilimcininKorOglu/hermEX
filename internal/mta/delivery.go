@@ -1420,21 +1420,28 @@ func buildAutocompleteFromSend(recipients []string, raw []byte) []oxcfg.Autocomp
 // is true. The first group sent files the represented mailbox's record; the other
 // group goes as a copy that files none, so the record is filed once. Every check
 // and limit applies to both.
+// SendRenderings sends plainTo and richTo using optional TNEF rendering with default DLP options.
 func SendRenderings(accounts directory.Accounts, spool *relay.Spool, from string, plainTo []string, plain []byte, richTo []string, rich []byte, received time.Time) (keepOwnCopy bool, err error) {
+	return SendRenderingsWithDLP(accounts, spool, from, plainTo, plain, richTo, rich, received, DLPSendOptions{})
+}
+
+// SendRenderingsWithDLP sends plainTo and richTo using separate MIME renderings
+// while applying DLP options, filing the represented mailbox copy at most once.
+func SendRenderingsWithDLP(accounts directory.Accounts, spool *relay.Spool, from string, plainTo []string, plain []byte, richTo []string, rich []byte, received time.Time, dlpOpts DLPSendOptions) (keepOwnCopy bool, err error) {
 	// The two renderings are one message, so the recipient bound counts both.
 	if len(plainTo)+len(richTo) > smtp.MaxRecipients {
 		return true, ErrTooManyRecipients
 	}
 	if len(plainTo) == 0 {
-		res, err := sendAndRelay(accounts, spool, from, richTo, rich, received)
+		res, err := sendAndRelayDLP(accounts, spool, from, richTo, rich, received, dlpOpts)
 		return res.keepOwnCopy, err
 	}
-	res, err := sendAndRelay(accounts, spool, from, plainTo, plain, received)
+	res, err := sendAndRelayDLP(accounts, spool, from, plainTo, plain, received, dlpOpts)
 	if err != nil {
 		return res.keepOwnCopy, err
 	}
 	if len(richTo) > 0 {
-		richRes, err := deliverAndRelay(accounts, spool, from, from, richTo, rich, received)
+		richRes, err := deliverAndRelayWithDLP(accounts, spool, from, from, richTo, rich, received, dlpOpts)
 		if err != nil {
 			return res.keepOwnCopy, err
 		}
@@ -1443,6 +1450,29 @@ func SendRenderings(accounts directory.Accounts, spool *relay.Spool, from string
 		}
 	}
 	return res.keepOwnCopy, nil
+}
+
+// SplitLocalExternal routes hosted recipients to richTo (TNEF) and external
+// recipients to plainTo unless allowExternalTNEF is enabled.
+func SplitLocalExternal(accounts directory.Accounts, recipients []string, allowExternalTNEF bool) (plainTo, richTo []string) {
+	for i := range recipients {
+		addr := strings.TrimSpace(recipients[i])
+		if addr == "" {
+			continue
+		}
+		if allowExternalTNEF {
+			richTo = append(richTo, addr)
+			continue
+		}
+		if accounts != nil {
+			if _, ok := accounts.Resolve(addr); ok {
+				richTo = append(richTo, addr)
+				continue
+			}
+		}
+		plainTo = append(plainTo, addr)
+	}
+	return plainTo, richTo
 }
 
 // SendReport is DeliverAndRelay for a report an account sends, such as a read

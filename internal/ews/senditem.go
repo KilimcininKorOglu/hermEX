@@ -115,8 +115,12 @@ func (s *Server) sendOne(cache *storeCache, sess *session, itemID string, save b
 	}
 
 	// The mailbox the message was sent in the name of may have filed the only copy.
-	if err := consumeDraft(st, id, raw, save && keepOwnCopy, saveFID); err != nil {
+	sentID, err := consumeDraftReturnID(st, id, raw, save && keepOwnCopy, saveFID)
+	if err != nil {
 		return itemError("ErrorInternalServerError")
+	}
+	if sentID > 0 {
+		s.trackSentVoting(st, sess.user, sentID, d.vote)
 	}
 	return itemResponseMessage{ResponseClass: "Success", ResponseCode: "NoError"}
 }
@@ -127,6 +131,7 @@ func (s *Server) sendOne(cache *storeCache, sess *session, itemID string, save b
 type renderedDraft struct {
 	plainTo, richTo []string
 	plain, rich     []byte
+	vote            votingMeta
 }
 
 // renderDraft opens a saved draft, authorizes its From and renders the wire
@@ -149,10 +154,12 @@ func (s *Server) renderDraft(st *objectstore.Store, sess *session, id oxews.Item
 	}
 	msg.Recipients = wire
 	oxcmail.EnsureMessageID(&msg.Props)
+	d.plainTo, d.richTo, d.vote = s.splitVotingRecipients(st, msg, d.plainTo, d.richTo)
 	opt := st.ExportOptions()
 	if d.plain, err = oxcmail.Export(msg, opt); err != nil {
 		return d, "ErrorInternalServerError"
 	}
+	d.plain = decorateVotingPlain(d.plain, d.vote)
 	d.rich = d.plain
 	if len(d.richTo) > 0 {
 		opt.TNEF = true
@@ -163,15 +170,18 @@ func (s *Server) renderDraft(st *objectstore.Store, sess *session, id oxews.Item
 	return d, ""
 }
 
-// consumeDraft files the sent copy and drops the original draft. The copy is
-// filed first, so a later delete failure never loses the sent record.
-func consumeDraft(st *objectstore.Store, id oxews.ItemID, raw []byte, save bool, saveFID int64) error {
+// consumeDraftReturnID files the sent copy and drops the original draft, returning
+// the new Sent Items message ID when saved.
+func consumeDraftReturnID(st *objectstore.Store, id oxews.ItemID, raw []byte, save bool, saveFID int64) (int64, error) {
+	var sentID int64
 	if save {
-		if _, err := st.AppendMessage(saveFID, raw, time.Now(), objectstore.FlagSeen); err != nil {
-			return err
+		info, err := st.AppendMessage(saveFID, raw, time.Now(), objectstore.FlagSeen)
+		if err != nil {
+			return 0, err
 		}
+		sentID = info.ID
 	}
-	return st.DeleteMessage(id.FolderID, id.UID)
+	return sentID, st.DeleteMessage(id.FolderID, id.UID)
 }
 
 // checkSendAccess gates sending another mailbox's draft (send-on-behalf: the

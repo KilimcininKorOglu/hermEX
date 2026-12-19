@@ -148,6 +148,7 @@ func (s *Server) registerSystemMCPTools(srv *mcp.Server, sess mcpSession) {
 	s.registerClusterHATools(srv, sess)
 	s.registerStructuredCardTools(srv, sess)
 	s.registerMeetingPollTools(srv, sess)
+	s.registerVotingButtonTools(srv, sess)
 }
 
 func (s *Server) registerPolicyAPITools(srv *mcp.Server, sess mcpSession) {
@@ -547,6 +548,51 @@ func (s *Server) registerMeetingPollTools(srv *mcp.Server, sess mcpSession) {
 		func(in mcpListMeetingPollsIn) (string, string, any, error) {
 			return http.MethodGet, meetingPollsPath(in), nil, nil
 		})
+}
+
+func (s *Server) registerVotingButtonTools(srv *mcp.Server, sess mcpSession) {
+	apiCallTool(s, srv, sess, tierSystemRead, false, "show_voting_button_settings", "Show global Exchange Voting Buttons policy settings",
+		func(mcpEmptyIn) (string, string, any, error) {
+			return http.MethodGet, "/admin/voting-button-settings", nil, nil
+		})
+	apiCallTool(s, srv, sess, tierSystemWrite, true, "set_voting_button_settings", "Configure global Exchange Voting Buttons policy settings",
+		func(in mcpVotingButtonSettingsIn) (string, string, any, error) {
+			return http.MethodPut, "/admin/voting-button-settings", in, nil
+		})
+	apiCallTool(s, srv, sess, tierSystemRead, false, "list_voting_messages", "List tracked Exchange Voting Buttons messages",
+		func(in mcpListVotingMessagesIn) (string, string, any, error) {
+			return http.MethodGet, votingMessagesPath(in), nil, nil
+		})
+}
+
+type mcpVotingButtonSettingsIn struct {
+	Enabled              *bool `json:"enabled,omitempty" jsonschema:"Enable Exchange Voting Buttons"`
+	AllowCustomOptions   *bool `json:"allow_custom_options,omitempty" jsonschema:"Allow custom semicolon-separated options"`
+	AllowExternalTNEF    *bool `json:"allow_external_tnef,omitempty" jsonschema:"Send TNEF (winmail.dat) to external recipients"`
+	AllowResponseComment *bool `json:"allow_response_comment,omitempty" jsonschema:"Allow optional vote comment"`
+	MaxOptions           *int  `json:"max_options,omitempty" jsonschema:"Max options per message (2..20)"`
+	MaxOptionLength      *int  `json:"max_option_length,omitempty" jsonschema:"Max option label length (5..100)"`
+	MaxCommentLength     *int  `json:"max_comment_length,omitempty" jsonschema:"Max comment length (0..2000)"`
+}
+
+type mcpListVotingMessagesIn struct {
+	Organizer string `json:"organizer,omitempty" jsonschema:"Optional organizer email filter"`
+	Limit     int    `json:"limit,omitempty" jsonschema:"Maximum rows to return (default 200, max 500)"`
+}
+
+func votingMessagesPath(in mcpListVotingMessagesIn) string {
+	q := url.Values{}
+	if u := strings.TrimSpace(in.Organizer); u != "" {
+		q.Set("organizer", u)
+	}
+	if in.Limit > 0 {
+		q.Set("limit", strconv.Itoa(in.Limit))
+	}
+	path := "/admin/voting-messages"
+	if enc := q.Encode(); enc != "" {
+		path += "?" + enc
+	}
+	return path
 }
 
 func meetingPollsPath(in mcpListMeetingPollsIn) string {

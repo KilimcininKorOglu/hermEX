@@ -51,6 +51,8 @@ type sendRequest struct {
 	DraftID                string           `json:"draftId"`         // the draft this message was composed from, removed once it is sent
 	DLPOverride            bool             `json:"dlpOverride"`     // true when user overrides warn rules in webmail
 	DLPOverrideReason      string           `json:"dlpOverrideReason"`
+	VotingOptions          []string         `json:"votingOptions,omitempty"`
+	VotingSendBehavior     string           `json:"votingSendBehavior,omitempty"`
 }
 
 // badAttachmentError reports an attachment whose body could not be decoded. It is
@@ -108,6 +110,10 @@ func (s *Server) handleMailSend(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.maybeAttachOpenPGPPublicKey(c.Mailbox, &req)
+	if len(req.VotingOptions) > 0 {
+		s.sendVotingMail(w, c, representing, sender, recipients, req)
+		return
+	}
 	raw, err := s.buildOutgoing(representing, sender, req)
 	if err != nil {
 		writeBuildError(w, err, "could not build the message")

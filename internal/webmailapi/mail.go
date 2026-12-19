@@ -248,6 +248,7 @@ type mailDetailJSON struct {
 	Unsubscribe      *mailUnsubscribeJSON     `json:"unsubscribe,omitempty"`
 	Privacy          *mailPrivacyJSON         `json:"privacy,omitempty"`
 	StructuredCards  *mailStructuredCardsJSON `json:"structuredCards,omitempty"`
+	Voting           *mailVotingJSON          `json:"voting,omitempty"`
 	External         bool                     `json:"external,omitempty"`
 	BECAlert         string                   `json:"becAlert,omitempty"`
 	BECReason        string                   `json:"becReason,omitempty"`
@@ -310,6 +311,7 @@ func (s *Server) handleMailMessage(w http.ResponseWriter, r *http.Request) {
 		s.receiptOnRead(&d, mb, m.ID, becameRead)
 	}
 	addStoredProps(&d, st, fid, uid)
+	s.applyVotingInfo(&d, st, fid, uid, raw, folder, callerEmail)
 	// A note links to its mail by the Message-ID, so the reader offers one only
 	// where handleCreateMailNote accepts it.
 	d.Annotatable = mailLinkFor(st, fid, uid).status == 0

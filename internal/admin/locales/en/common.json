@@ -155,6 +155,7 @@
     "recurringMailSettings": "the recurring mail settings",
     "structuredCardSettings": "the structured card settings",
     "meetingPollSettings": "the meeting poll settings",
+    "votingButtonSettings": "the voting button settings",
     "maskedEmailSettings": "the masked email settings",
     "mailMergeSettings": "the mail merge settings",
     "sigTemplates": "the central signature templates",

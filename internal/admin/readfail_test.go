@@ -102,6 +102,8 @@ func TestAFailedReadHidesTheFormItFeeds(t *testing.T) {
 		{"GetStructuredCardSettings", "/admin/ui/settings", `/limits/structured-cards"`, "the structured card settings"},
 		{"GetMeetingPollSettings", "/admin/ui/limits", `/limits/meeting-polls"`, "the meeting poll settings"},
 		{"GetMeetingPollSettings", "/admin/ui/settings", `/limits/meeting-polls"`, "the meeting poll settings"},
+		{"GetVotingButtonSettings", "/admin/ui/limits", `/limits/voting-buttons"`, "the voting button settings"},
+		{"GetVotingButtonSettings", "/admin/ui/settings", `/limits/voting-buttons"`, "the voting button settings"},
 		{"GetSizeLimits", "/admin/ui/settings", `hx-post="/admin/ui/limits"`, "the size limits"},
 		{"GetSieveSettings", "/admin/ui/settings", `/limits/sieve"`, "the Sieve settings"},
 		{"GetJMAPSettings", "/admin/ui/settings", `/limits/jmap"`, "the JMAP limits"},

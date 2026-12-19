@@ -171,6 +171,13 @@ var (
 	NameCommonStart = PropertyName{Kind: MnidID, GUID: PsetidCommon, LID: 0x8516} // PtSysTime
 	NameCommonEnd   = PropertyName{Kind: MnidID, GUID: PsetidCommon, LID: 0x8517} // PtSysTime
 
+	// Voting and transport named properties (PSETID_Common, [MS-OXOMSG] 2.2.1.66,
+	// 2.2.1.73, 2.2.1.74, and 2.2.1.75).
+	NameAutoProcessState = PropertyName{Kind: MnidID, GUID: PsetidCommon, LID: 0x851A} // PtLong
+	NameVerbStream       = PropertyName{Kind: MnidID, GUID: PsetidCommon, LID: 0x8520} // PtBinary
+	NameVerbResponse     = PropertyName{Kind: MnidID, GUID: PsetidCommon, LID: 0x8524} // PtUnicode
+	NameUseTnef          = PropertyName{Kind: MnidID, GUID: PsetidCommon, LID: 0x8582} // PtBoolean
+
 	// Task named properties (PSETID_Task, MS-OXOTASK). The status/percent and the
 	// start/due/completed dates that make a task first-class to every protocol.
 	NameTaskStatus        = PropertyName{Kind: MnidID, GUID: PsetidTask, LID: 0x8101} // PtLong (0 not started .. 2 complete)

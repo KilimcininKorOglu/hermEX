@@ -178,6 +178,7 @@ export interface Mail {
   unsubscribe?: MailUnsubscribeInfo // RFC 8058/2369 unsubscribe metadata when present
   privacy?: MailPrivacyInfo // Server-side image proxy and tracking pixel blocking summary
   structuredCards?: MailStructuredCards // Extracted schema.org JSON-LD / Microdata summary cards
+  voting?: MailVotingInfo // Exchange voting buttons (PidLidVerbStream) metadata and summary
   external?: boolean
   becAlert?: string
   becReason?: string
@@ -255,6 +256,75 @@ export interface MailStructuredCards {
   cards: StructuredCard[]
   authVerified: boolean
   allowExternalActions: boolean
+}
+
+export interface VotingOption {
+  id: number
+  label: string
+  sendBehavior: number
+  useUSHeaders?: boolean
+}
+
+export interface VotingPreset {
+  key: string
+  options: string[]
+}
+
+export interface VotingPolicy {
+  enabled: boolean
+  allowCustomOptions: boolean
+  allowExternalTNEF: boolean
+  allowResponseComment: boolean
+  maxOptions: number
+  maxOptionLength: number
+  maxCommentLength: number
+  presets: VotingPreset[]
+}
+
+export interface VotingOptionCount {
+  id: number
+  label: string
+  count: number
+  percent: number
+}
+
+export interface VotingResponseItem {
+  voterEmail: string
+  optionId: number
+  optionLabel: string
+  comment?: string
+  source?: string
+  respondedAt: number
+}
+
+export interface VotingSummary {
+  totalRecipients: number
+  respondedCount: number
+  pendingCount: number
+  counts: VotingOptionCount[]
+  responses: VotingResponseItem[]
+  pending: string[]
+}
+
+export interface MailVotingInfo {
+  options?: VotingOption[]
+  sendBehavior?: 'auto' | 'prompt'
+  response?: string
+  responseSource?: string
+  myVote?: VotingResponseItem
+  canVote?: boolean
+  isOrganizer?: boolean
+  allowComment?: boolean
+  maxCommentLength?: number
+  summary?: VotingSummary
+}
+
+export interface MailVoteResult {
+  ok: boolean
+  optionId: number
+  optionLabel: string
+  comment?: string
+  respondedAt: number
 }
 
 export type PollVoteValue = "yes" | "if_needed" | "no"
@@ -686,6 +756,8 @@ interface SendMailRequest {
   draftId?: string
   dlpOverride?: boolean
   dlpOverrideReason?: string
+  votingOptions?: string[]
+  votingSendBehavior?: 'auto' | 'prompt'
 }
 
 export interface DLPCheckMatch {
@@ -3528,6 +3600,18 @@ class API {
 
   async deleteMeetingPoll(id: string): Promise<void> {
     await this.delete(`/meeting-polls/${encodeURIComponent(id)}`)
+  }
+
+  async getVotingPolicy(): Promise<VotingPolicy> {
+    return this.get<VotingPolicy>('/voting/policy')
+  }
+
+  async submitMailVote(input: { messageId: string; optionId?: number; optionLabel?: string; comment?: string }): Promise<MailVoteResult> {
+    return this.post<MailVoteResult>('/mail/vote', input)
+  }
+
+  async getVotingSummary(id: string): Promise<MailVotingInfo> {
+    return this.get<MailVotingInfo>(`/mail/voting-summary?id=${encodeURIComponent(id)}`)
   }
 
   async getPublicPoll(token: string, voterToken?: string): Promise<PublicPollView> {

@@ -563,6 +563,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runRecurringMailToolContracts()
 	env.runStructuredCardToolContracts()
 	env.runMeetingPollToolContracts()
+	env.runVotingButtonToolContracts()
 	env.runMaskedEmailToolContracts()
 	env.runCentralSignatureToolContracts()
 	env.runClusterHAToolContracts()
@@ -2778,6 +2779,20 @@ func (e *contractEnv) runMeetingPollToolContracts() {
 	}
 	e.callOK("list_meeting_polls", map[string]any{"limit": 10})
 	callMustFail(e.t, e.sess, "set_meeting_poll_settings", map[string]any{"max_slots_per_poll": 1})
+}
+
+func (e *contractEnv) runVotingButtonToolContracts() {
+	e.t.Helper()
+	e.callOK("show_voting_button_settings", nil)
+	raw := e.callOK("set_voting_button_settings", map[string]any{
+		"enabled":     true,
+		"max_options": 8,
+	})
+	if !strings.Contains(raw, `"max_options":8`) && !strings.Contains(raw, `"max_options": 8`) {
+		e.t.Fatalf("set_voting_button_settings unexpected response: %s", raw)
+	}
+	e.callOK("list_voting_messages", map[string]any{"limit": 10})
+	callMustFail(e.t, e.sess, "set_voting_button_settings", map[string]any{"max_options": 1})
 }
 
 func (e *contractEnv) runMaskedEmailToolContracts() {

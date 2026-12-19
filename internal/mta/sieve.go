@@ -14,6 +14,7 @@ import (
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 	"hermex/internal/sieve"
+	"hermex/internal/voting"
 )
 
 // SieveDirectory provides live-polled global Sieve settings, per-domain rule
@@ -714,7 +715,20 @@ func runInboxDecorations(accounts directory.Accounts, st *objectstore.Store, fro
 	}
 	autoProcessReply(accounts, st, from, info)
 	autoProcessCancel(st, from, info)
+	autoProcessVotingResponse(accounts, st, from, rcptAddr, raw, received, info)
 	routeMeetingToDelegates(accounts, st, from, rcptAddr, info, raw)
+}
+
+func autoProcessVotingResponse(accounts directory.Accounts, st *objectstore.Store, sender, recipient string, raw []byte, received time.Time, info objectstore.MessageInfo) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("mta: voting-response pass panicked for uid %d, skipped: %v", info.UID, r)
+			logPassFailure("voting-response", recipient, logging.Fields{"uid": info.UID}, r)
+		}
+	}()
+	if handled, err := voting.ProcessInboundResponse(st, accounts, sender, recipient, raw, info.ID, received); err != nil {
+		logPassFailure("voting-response", recipient, logging.Fields{"uid": info.UID, "handled": handled}, err)
+	}
 }
 
 func routeMeetingToDelegates(accounts directory.Accounts, st *objectstore.Store, sender, recipient string, info objectstore.MessageInfo, raw []byte) {

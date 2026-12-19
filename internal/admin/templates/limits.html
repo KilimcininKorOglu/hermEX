@@ -22,6 +22,7 @@
 {{template "recurring-mail-card" .}}
 {{template "structured-cards-card" .}}
 {{template "meeting-polls-card" .}}
+{{template "voting-buttons-card" .}}
 </div>
 </main>
 </div>
@@ -501,6 +502,28 @@
 <label>{{t "limits.meetingPollsMaxSlots"}} <input type="number" name="max_slots_per_poll" value="{{.MeetingPollSettings.MaxSlotsPerPoll}}" min="2" max="30"></label>
 <label>{{t "limits.meetingPollsMaxParticipants"}} <input type="number" name="max_participants_per_poll" value="{{.MeetingPollSettings.MaxParticipantsPerPoll}}" min="1" max="200"></label>
 <label>{{t "limits.meetingPollsExpiryDays"}} <input type="number" name="default_expiry_days" value="{{.MeetingPollSettings.DefaultExpiryDays}}" min="1" max="90"></label>
+<button type="submit">{{t "antispam.saveSettings"}}</button>
+</form>
+{{end}}
+</div>{{end}}
+
+{{define "voting-buttons-card"}}<section class="card">
+{{template "card-head" (dict "Icon" "shield-check" "Title" "limits.votingButtonsTitle" "Desc" "limits.votingButtonsDesc")}}
+{{template "voting-buttons-panel" .}}
+</section>{{end}}
+
+{{define "voting-buttons-panel"}}<div id="voting-buttons-panel">
+{{template "notice" .Notice}}
+<p class="hint">{{t "limits.votingButtonsHint"}}</p>
+{{with index .ReadFailed "votingButtonSettings"}}<p class="error">{{t .}}</p>{{else}}
+<form class="form-grid cols-3" hx-post="/admin/ui/limits/voting-buttons" hx-target="#voting-buttons-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="check"><input type="checkbox" name="enabled" value="1"{{if .VotingButtonSettings.Enabled}} checked{{end}}> {{t "limits.votingButtonsEnabled"}}</label>
+<label class="check"><input type="checkbox" name="allow_custom_options" value="1"{{if .VotingButtonSettings.AllowCustomOptions}} checked{{end}}> {{t "limits.votingButtonsCustomOptions"}}</label>
+<label class="check"><input type="checkbox" name="allow_external_tnef" value="1"{{if .VotingButtonSettings.AllowExternalTNEF}} checked{{end}}> {{t "limits.votingButtonsExternalTNEF"}}</label>
+<label class="check"><input type="checkbox" name="allow_response_comment" value="1"{{if .VotingButtonSettings.AllowResponseComment}} checked{{end}}> {{t "limits.votingButtonsResponseComment"}}</label>
+<label>{{t "limits.votingButtonsMaxOptions"}} <input type="number" name="max_options" value="{{.VotingButtonSettings.MaxOptions}}" min="2" max="20"></label>
+<label>{{t "limits.votingButtonsMaxOptionLen"}} <input type="number" name="max_option_length" value="{{.VotingButtonSettings.MaxOptionLength}}" min="5" max="100"></label>
+<label>{{t "limits.votingButtonsMaxCommentLen"}} <input type="number" name="max_comment_length" value="{{.VotingButtonSettings.MaxCommentLength}}" min="0" max="2000"></label>
 <button type="submit">{{t "antispam.saveSettings"}}</button>
 </form>
 {{end}}

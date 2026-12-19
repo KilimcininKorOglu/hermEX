@@ -10,7 +10,6 @@ import (
 
 	"hermex/internal/mapi"
 	"hermex/internal/meeting"
-	"hermex/internal/mta"
 	"hermex/internal/objectstore"
 	"hermex/internal/oxcmail"
 	"hermex/internal/oxews"
@@ -273,15 +272,17 @@ func (s *Server) createItemWithFolder(st *objectstore.Store, sess *session, m cr
 	if code != "" {
 		return itemError(code)
 	}
-	raw, err := s.renderCreated(m, representing, sender, complete)
+	msg, raw, err := s.buildAndExportCreated(st, m, representing, sender, ext, complete)
 	if err != nil {
 		return itemError("ErrorInternalServerError")
 	}
+	var meta votingMeta
 	if send {
-		code, keepOwnCopy := s.sendCreatedItem(sess, m, raw)
+		code, keepOwnCopy, voteMeta := s.sendCreatedItemWithVoting(st, sess, m, msg)
 		if code != "" {
 			return itemError(code)
 		}
+		meta = voteMeta
 		// The mailbox the message was sent in the name of may have filed the only copy.
 		save = save && keepOwnCopy
 	}
@@ -293,10 +294,45 @@ func (s *Server) createItemWithFolder(st *objectstore.Store, sess *session, m cr
 	if !save {
 		return rm
 	}
-	if code := reportFileCreatedErr(st, fileCreatedItem(st, refs, raw, disp, m, ext, rm.Items), send); code != "" {
+	sentID, fErr := fileCreatedItemReturnID(st, refs, raw, disp, m, ext, rm.Items)
+	if code := reportFileCreatedErr(st, fErr, send); code != "" {
 		return itemError(code)
 	}
+	if send {
+		s.trackSentVoting(st, sess.user, sentID, meta)
+	}
 	return rm
+}
+
+func (s *Server) buildAndExportCreated(st *objectstore.Store, m createMessage, representing, sender string, ext mapi.PropertyValues, complete func(*oxcmail.Message)) (*oxcmail.Message, []byte, error) {
+	msg := s.buildCreatedMessage(m, representing, sender, ext, complete)
+	opt := oxcmail.Options{}
+	if len(ext) > 0 {
+		opt = st.ExportOptions()
+	}
+	raw, err := oxcmail.Export(msg, opt)
+	return msg, raw, err
+}
+
+func (s *Server) buildCreatedMessage(m createMessage, representing, sender string, ext mapi.PropertyValues, complete func(*oxcmail.Message)) *oxcmail.Message {
+	out := oxews.BuildOutgoing(oxews.OutgoingInput{
+		From:      representing,
+		Sender:    sender,
+		Subject:   m.Subject,
+		Body:      m.Body.Content,
+		BodyType:  m.Body.Type,
+		To:        toMailboxes(m.ToRecipients),
+		Cc:        toMailboxes(m.CcRecipients),
+		MessageID: newMessageID(s.hostname),
+		Sent:      time.Now(),
+	})
+	for i := range ext {
+		out.Props.Set(ext[i].Tag, ext[i].Value)
+	}
+	if complete != nil {
+		complete(out)
+	}
+	return out
 }
 
 func reportFileCreatedErr(st *objectstore.Store, err error, send bool) string {
@@ -313,28 +349,12 @@ func reportFileCreatedErr(st *objectstore.Store, err error, send bool) string {
 	return ""
 }
 
-// sendCreatedItem relays one built message to its recipients, reporting the
-// response code refusing the send; an empty code means it went out. keepOwnCopy is
-// false when the mailbox the message was sent in the name of filed the only copy.
-func (s *Server) sendCreatedItem(sess *session, m createMessage, raw []byte) (code string, keepOwnCopy bool) {
-	recips := recipientEmails(m)
-	if len(recips) == 0 {
-		return "ErrorInvalidRecipients", false
-	}
-	_, keepOwnCopy, err := mta.SendAndRelay(s.accounts, s.Spool, sess.user, recips, raw, time.Now())
-	if err != nil {
-		return "ErrorInternalServerError", false
-	}
-	return "", keepOwnCopy
-}
-
-// fileCreatedItem stores the copy the disposition asks for: a draft for SaveOnly,
-// a sent copy otherwise, and records its id in the response.
-func fileCreatedItem(st *objectstore.Store, refs folderRefs, raw []byte, disp string,
-	m createMessage, ext mapi.PropertyValues, items *itemsWrap) error {
+// fileCreatedItemReturnID stores the copy the disposition asks for and returns its message ID.
+func fileCreatedItemReturnID(st *objectstore.Store, refs folderRefs, raw []byte, disp string,
+	m createMessage, ext mapi.PropertyValues, items *itemsWrap) (int64, error) {
 	folder, explicit, code := resolveMessageSaveFolder(st, refs, disp)
 	if code != "" {
-		return errInvalidSaveFolder
+		return 0, errInvalidSaveFolder
 	}
 	flags := int64(objectstore.FlagSeen)
 	if disp == "SaveOnly" && (!explicit || folder == int64(mapi.PrivateFIDDraft)) {
@@ -345,17 +365,17 @@ func fileCreatedItem(st *objectstore.Store, refs folderRefs, raw []byte, disp st
 	}
 	info, err := st.AppendMessage(folder, raw, time.Now(), flags)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if err := applyCreatedMessageOverlays(st, info.ID, m, ext); err != nil {
-		return err
+		return 0, err
 	}
 	if info, err = st.ReindexMessage(info.ID); err != nil {
-		return err
+		return 0, err
 	}
 	id := oxews.EncodeItemID(oxews.ItemID{FolderID: folder, MessageID: info.ID, UID: info.UID})
 	items.Messages = []oxews.Message{{ItemID: oxews.ItemIDElem{ID: id, ChangeKey: changeKey(st, info.ID)}}}
-	return nil
+	return info.ID, nil
 }
 
 func (s *Server) tryCreatePublicItems(sess *session, req createItemRequest, disp string) ([]itemResponseMessage, bool) {

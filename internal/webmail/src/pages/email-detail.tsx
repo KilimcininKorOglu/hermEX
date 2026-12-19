@@ -52,6 +52,7 @@ import { ReadReceiptBanner } from "@/components/read-receipt-banner"
 import { DocumentPreviewModal, type PreviewableAttachmentRef } from "@/components/document-preview-modal"
 import { AttachmentGalleryDrawer } from "@/components/attachment-gallery-drawer"
 import { StructuredCards } from "@/components/structured-cards"
+import { VotingBanner } from "@/components/voting-banner"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
@@ -1044,6 +1045,11 @@ export function EmailDetailPage({ id: propId, embedded }: { id?: string; embedde
           <SmimeBanner email={email} />
           <OpenPGPBanner email={email} />
           <StructuredCards info={email.structuredCards} />
+          <VotingBanner
+            messageId={email.id}
+            voting={email.voting}
+            onUpdated={(next) => setEmail((e) => (e ? { ...e, voting: next } : e))}
+          />
           <MessageBody content={email.content} showImages={message.showImages} onShowImages={() => message.setShowImages(true)} />
         </div>
         {email.attachments.length > 0 && (

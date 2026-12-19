@@ -260,6 +260,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/mail/invite", s.handleInvite)
 	mux.HandleFunc("GET /api/v1/mail/export-ics", s.handleExportICS)
 	mux.HandleFunc("POST /api/v1/mail/rsvp", s.handleRSVP)
+	mux.HandleFunc("POST /api/v1/mail/vote", s.handleMailVote)
+	mux.HandleFunc("GET /api/v1/mail/voting-summary", s.handleGetVotingSummary)
+	mux.HandleFunc("GET /api/v1/voting/policy", s.handleGetVotingPolicy)
 	mux.HandleFunc("POST /api/v1/mail/remove-from-calendar", s.handleRemoveFromCalendar)
 	mux.HandleFunc("GET /api/v1/mail/{folder}", s.handleMailFolder)
 

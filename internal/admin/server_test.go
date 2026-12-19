@@ -78,6 +78,9 @@ type fakeDir struct {
 	meetingPollSettings      directory.MeetingPollSettings
 	meetingPollFound         bool
 	meetingPolls             []directory.MeetingPoll
+	votingButtonSettings     directory.VotingButtonSettings
+	votingButtonFound        bool
+	votingMessages           []directory.VotingMessage
 	maskedEmailSettings      directory.MaskedEmailSettings
 	maskedEmailSettingsFound bool
 	maskedEmails             map[string]directory.MaskedEmail
@@ -4102,6 +4105,37 @@ func (f *fakeDir) AdminListMeetingPolls(organizer, status string, limit int) ([]
 			continue
 		}
 		out = append(out, p)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) GetVotingButtonSettings() (directory.VotingButtonSettings, bool, error) {
+	if err := f.readErrs["GetVotingButtonSettings"]; err != nil {
+		return directory.VotingButtonSettings{}, false, err
+	}
+	if !f.votingButtonFound {
+		return directory.DefaultVotingButtonSettings(), false, nil
+	}
+	return f.votingButtonSettings, true, nil
+}
+
+func (f *fakeDir) SetVotingButtonSettings(s directory.VotingButtonSettings) error {
+	f.votingButtonSettings = s
+	f.votingButtonFound = true
+	return nil
+}
+
+func (f *fakeDir) AdminListVotingMessages(organizer string, limit int) ([]directory.VotingMessage, error) {
+	var out []directory.VotingMessage
+	for i := range f.votingMessages {
+		m := f.votingMessages[i]
+		if organizer != "" && !strings.EqualFold(m.OrganizerEmail, organizer) {
+			continue
+		}
+		out = append(out, m)
 		if limit > 0 && len(out) >= limit {
 			break
 		}

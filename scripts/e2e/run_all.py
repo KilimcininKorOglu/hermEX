@@ -57,6 +57,7 @@ ALL_SUITES = (
     "recurring_scheduled_emails",
     "structured_cards",
     "meeting_polls",
+    "voting_buttons",
 )
 
 ADMIN_REQUIRED_SUITES = frozenset({
@@ -169,6 +170,7 @@ def build_admin_suite_cmd(suite: str, args: argparse.Namespace, e2e_dir: Path) -
         "recurring_scheduled_emails": (["recurring_scheduled_emails_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
         "structured_cards": (["structured_cards_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
         "meeting_polls": (["meeting_polls_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
+        "voting_buttons": (["voting_buttons_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
     }
     head, tail = specs[suite]
     return base + [str(e2e_dir / head[0])] + head[1:] + tail + adm + ins

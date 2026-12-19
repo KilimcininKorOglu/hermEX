@@ -36,6 +36,7 @@ hermEX, Go ile yazılmış, modüler ve yerel bir Microsoft Exchange Server alte
 - **[Yönetici Haftalık Güvenlik ve Teslimat Özet Raporu](./executive-security-brief.md)**: Engellenen tehditleri, hedef kullanıcıları, DLP olaylarını, SPF/DKIM/DMARC/BIMI uyum puanını ve kota trendlerini HTML/PDF olarak haftalık gönderin.
 - **[Phishing Simülasyonu ve Güvenlik Farkındalık Kampanyaları](./phishing-simulation.md)**: Doğrudan posta kutusu teslimatı, parola saklamayan eğitim sayfaları, Webmail Oltalama Bildir korelasyonu ve kampanya metrikleri ile tatbikat yürütün.
 - **[Değiştirilemez WORM Uyumluluk Arşivi](./worm-compliance-archive.md)**: Journaling ve Online Archive `.eml` kayıtlarını RFC 3161/5816 zaman damgası, S3 Object Lock (`COMPLIANCE`/`GOVERNANCE`), legal hold ve SHA-256 hash zinciriyle mühürleyin.
+- **[Exchange Oylama Butonları (PidLidVerbStream)](./voting-buttons.md)**: Webmail, MAPI ve EWS üzerinden TNEF uyumlu oylama butonları gönderin ve yanıtları otomatik Sent Items özet tablosunda toplayın.
 
 ## Desteklenen Protokoller
 

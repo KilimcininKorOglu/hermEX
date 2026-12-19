@@ -22,6 +22,39 @@ func SendsRichInfo(bag mapi.PropertyValues) bool {
 	return boolVal(bag, mapi.PrSendRichInfo)
 }
 
+// HasRichMAPIProps reports whether a message carries Exchange named properties
+// (such as voting buttons or PidLidUseTnef) that require TNEF transport to
+// survive for Outlook and Exchange clients.
+func HasRichMAPIProps(msg *Message, opt Options) bool {
+	if msg == nil || opt.PropName == nil {
+		return false
+	}
+	for i := range msg.Props {
+		if isRichMAPIProp(msg.Props[i], opt.PropName) {
+			return true
+		}
+	}
+	return false
+}
+
+func isRichMAPIProp(pv mapi.TaggedPropVal, propName PropNameResolver) bool {
+	if pv.Tag.ID() < 0x8000 {
+		return false
+	}
+	name, ok, err := propName(pv.Tag.ID())
+	if err != nil || !ok {
+		return false
+	}
+	if name == mapi.NameVerbStream || name == mapi.NameVerbResponse {
+		return true
+	}
+	if name != mapi.NameUseTnef {
+		return false
+	}
+	b, isBool := pv.Value.(bool)
+	return isBool && b
+}
+
 // sendsTNEF reports whether Export writes the TNEF form. A meeting message keeps
 // its iCalendar form, because that is the part a scheduling client acts on.
 func sendsTNEF(msg *Message, opt Options) bool {

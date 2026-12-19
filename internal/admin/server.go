@@ -213,6 +213,9 @@ type Directory interface {
 	GetMeetingPollSettings() (directory.MeetingPollSettings, bool, error)
 	SetMeetingPollSettings(directory.MeetingPollSettings) error
 	AdminListMeetingPolls(organizer, status string, limit int) ([]directory.MeetingPoll, error)
+	GetVotingButtonSettings() (directory.VotingButtonSettings, bool, error)
+	SetVotingButtonSettings(directory.VotingButtonSettings) error
+	AdminListVotingMessages(organizer string, limit int) ([]directory.VotingMessage, error)
 	AdminListRecurringMailRules(userFilter, status string, limit int) ([]directory.RecurringMailRule, error)
 	GetMaskedEmailSettings() (directory.MaskedEmailSettings, bool, error)
 	SetMaskedEmailSettings(directory.MaskedEmailSettings) error
@@ -1182,6 +1185,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /admin/meeting-poll-settings", s.protect(s.requireSystem(s.handleGetMeetingPollSettings)))
 	mux.Handle("PUT /admin/meeting-poll-settings", s.protect(s.requireSystem(s.handleSetMeetingPollSettings)))
 	mux.Handle("GET /admin/meeting-polls", s.protect(s.requireSystem(s.handleAdminListMeetingPolls)))
+	mux.HandleFunc("POST /admin/ui/limits/voting-buttons", s.handleUISaveVotingButtonSettings)
+	mux.Handle("GET /admin/voting-button-settings", s.protect(s.requireSystem(s.handleGetVotingButtonSettings)))
+	mux.Handle("PUT /admin/voting-button-settings", s.protect(s.requireSystem(s.handleSetVotingButtonSettings)))
+	mux.Handle("GET /admin/voting-messages", s.protect(s.requireSystem(s.handleAdminListVotingMessages)))
 	mux.Handle("GET /admin/recurring-mail/rules", s.protect(s.requireSystem(s.handleAdminListRecurringMailRules)))
 	mux.HandleFunc("POST /admin/ui/limits/masked-email", s.handleUISaveMaskedEmailSettings)
 	mux.Handle("GET /admin/masked-email-settings", s.protect(s.requireSystem(s.handleGetMaskedEmailSettings)))
