@@ -133,8 +133,9 @@ def admin_headers(sess: Session) -> dict[str, str]:
 def find_domain_id(admin_url: str, sess: Session, name: str) -> int:
     resp = request(sess.opener, "GET", f"{admin_url}/admin/domains")
     for item in parse_json_list(resp):
-        if str(item.get("name", "")).lower() == name.lower():
-            return int(item.get("id", 0))
+        dom_name = str(item.get("name") or item.get("Name") or "")
+        if dom_name.lower() == name.lower():
+            return int(item.get("id") or item.get("ID") or 0)
     raise RuntimeError(f"domain {name} not found in /admin/domains")
 
 
