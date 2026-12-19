@@ -185,6 +185,7 @@ func (d *mtaDaemon) wireDelivery() {
 	// Transport rules: evaluate admin-defined flow rules at SMTP intake and
 	// authenticated submission without requiring a restart on rule edits.
 	mta.EnableTransportRules(d.dir, d.cfg.ModerationPath, d.cfg.Hostname, d.logger)
+	mta.EnableCentralSignatures(d.dir, d.logger)
 	mta.EnableJournaling(d.dir, d.cfg.Hostname, d.logger)
 	mta.EnableDLP(d.dir, d.cfg.ModerationPath, d.cfg.Hostname, d.logger)
 	mta.EnableAntiBEC(d.dir, d.logger)

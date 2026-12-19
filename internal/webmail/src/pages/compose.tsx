@@ -53,7 +53,8 @@ import {
 } from "@/components/ui/dialog"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
-import api, { SenderIdentity, DiagnosticEntry, Contact as ContactType, MailAttachment, SignatureEntry, TemplateEntry, Mail as MailMessage, CalendarEvent, Task, Note, type DLPCheckResult, type SendMailResponse } from "@/utils/api"
+import api, { SenderIdentity, DiagnosticEntry, Contact as ContactType, MailAttachment, SignatureEntry, TemplateEntry, Mail as MailMessage, CalendarEvent, Task, Note, type CentralSignaturePreview, type DLPCheckResult, type SendMailResponse } from "@/utils/api"
+import { sanitizeHTML } from "@/utils/sanitize"
 import { canProceedWithDLP, needsDLPPrompt, summarizeDLPMatches } from "@/utils/dlpCheck"
 import { showUndoSendToast } from "@/utils/undoSendToast"
 import { singleFlight } from "@/utils/singleFlight"
@@ -401,7 +402,7 @@ type Recipients = ReturnType<typeof useRecipients>
 
 // useSignaturesAndTemplates loads the outgoing signatures, personal and shared
 // canned responses, and the rich-text preference.
-function useSignaturesAndTemplates(searchParams: URLSearchParams, setBody: (f: (prev: string) => string) => void) {
+function useSignaturesAndTemplates(searchParams: URLSearchParams, setBody: (f: (prev: string) => string) => void, suppressPersonal: boolean) {
   const [signatures, setSignatures] = useState<SignatureEntry[]>([])
   const [signature, setSignature] = useState<SignatureEntry | null>(null)
   const [templates, setTemplates] = useState<TemplateEntry[]>([])
@@ -444,10 +445,10 @@ function useSignaturesAndTemplates(searchParams: URLSearchParams, setBody: (f: (
   }, [])
 
   useEffect(() => {
-    if (signatureApplied.current || !signature || searchParams.get("draft")) return
+    if (signatureApplied.current || !signature || searchParams.get("draft") || suppressPersonal) return
     signatureApplied.current = true
     setBody((prev) => withSignature(prev, signature))
-  }, [signature, searchParams, setBody])
+  }, [signature, searchParams, setBody, suppressPersonal])
 
   return { signatures, signature, setSignature, templates, sharedTemplates, reloadTemplates, richTextMode }
 }
@@ -1087,8 +1088,22 @@ export function ComposePage() {
   const senders = useSenderIdentities()
   const diagnostics = useDiagnostics()
   const recipients = useRecipients(searchParams)
+  const [centralPreview, setCentralPreview] = useState<CentralSignaturePreview | null>(null)
   const content = useMessageContent(searchParams, recipients)
-  const extras = useSignaturesAndTemplates(searchParams, content.setBody)
+  const extras = useSignaturesAndTemplates(searchParams, content.setBody, Boolean(centralPreview?.suppress_personal))
+  const fromEmail = senders.selected?.email || user?.email || ""
+  const hasRecipient = recipients.lists.to.length > 0 || recipients.lists.cc.length > 0 || recipients.lists.bcc.length > 0
+  const fromDomain = fromEmail.split("@")[1]?.toLowerCase() || ""
+  const allInternal = hasRecipient && [...recipients.lists.to, ...recipients.lists.cc, ...recipients.lists.bcc].every((r) => r.email.toLowerCase().endsWith(`@${fromDomain}`))
+  const previewDir: "internal" | "external" = allInternal ? "internal" : "external"
+
+  useEffect(() => {
+    let cancelled = false
+    api.getCentralSignaturePreview(previewDir, fromEmail || undefined)
+      .then((res) => { if (!cancelled) setCentralPreview(res) })
+      .catch(() => { if (!cancelled) setCentralPreview(null) })
+    return () => { cancelled = true }
+  }, [previewDir, fromEmail])
   const attachments = useAttachments()
   const pickers = usePickers(attachments.add)
   const options = useMailOptions()
@@ -1249,6 +1264,20 @@ export function ComposePage() {
           />
         )}
       </div>
+
+      {centralPreview?.matched && centralPreview.combined_html && (
+        <div className="border-t bg-muted/20 px-4 py-2 text-xs space-y-1">
+          <div className="flex items-center gap-2 text-muted-foreground">
+            <span>{t("compose.centralSignaturePreview")}</span>
+            {centralPreview.template_name && <Badge variant="outline">{centralPreview.template_name}</Badge>}
+            {centralPreview.suppress_personal && <Badge variant="secondary">{t("compose.personalSignatureSuppressed")}</Badge>}
+          </div>
+          <div
+            className="prose prose-xs max-w-none opacity-80"
+            dangerouslySetInnerHTML={{ __html: sanitizeHTML(centralPreview.combined_html) }}
+          />
+        </div>
+      )}
 
       {attachments.attachments.length > 0 && <AttachmentBar attachments={attachments} />}
 

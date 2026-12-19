@@ -727,10 +727,14 @@ func (s *session) applySessionPolicyGates(sc *scoring, raw *[]byte, received tim
 }
 
 func (s *session) deliverAcceptedSession(raw []byte, sc scoring, avInfo sieve.VirusInfo, received time.Time) error {
+	relayRaw, sigErr := applySessionCentralSignatures(s.accounts, s.authUser, s.from, &sc, raw, len(s.targets) > 0, len(s.relayTargets) > 0, received)
+	if sigErr != nil {
+		return &smtp.PermError{Message: "5.7.1 " + sigErr.Error()}
+	}
 	if err := s.deliverTargets(sc, avInfo, received); err != nil {
 		return err
 	}
-	if err := s.queueRelay(raw, received); err != nil {
+	if err := s.queueRelay(relayRaw, received); err != nil {
 		return err
 	}
 	if err := s.queueForwards(sc.original, received); err != nil {
@@ -1497,6 +1501,10 @@ func deliverAndRelayWithDLP(accounts directory.Accounts, spool *relay.Spool, fro
 		return trRes, trErr
 	}
 	localRaw, relayRaw := outgoingCopies(accounts, from, raw)
+	localRaw, relayRaw, sigErr := applySubmissionCentralSignatures(accounts, from, leaves, localRaw, relayRaw, received)
+	if sigErr != nil {
+		return deliverResult{unresolved: append(leaves, refused...)}, sigErr
+	}
 	unresolved, err := relayIfUnresolved(accounts, spool, envelope, leaves, localRaw, relayRaw, received, traceIDs)
 	if err != nil {
 		return deliverResult{unresolved: append(unresolved, refused...)}, err

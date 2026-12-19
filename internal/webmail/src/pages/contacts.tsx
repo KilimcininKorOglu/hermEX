@@ -1,8 +1,10 @@
 import { useState, useEffect } from "react"
+import { useNavigate } from "react-router-dom"
 import {
   Plus,
   Search,
   Mail,
+  Send,
   Phone,
   Edit,
   Trash2,
@@ -131,6 +133,7 @@ interface ContactActions {
 
 // ContactMenu is a contact row's actions menu.
 function ContactMenu({ contact, t, actions }: { contact: Contact; t: TFunc; actions: ContactActions }) {
+  const navigate = useNavigate()
   const hasAddress = !contact.is_group && Boolean(contact.homeStreet || contact.workStreet)
   return (
     <DropdownMenu>
@@ -148,6 +151,12 @@ function ContactMenu({ contact, t, actions }: { contact: Contact; t: TFunc; acti
           <Download className="h-4 w-4 mr-2" />
           {t("contacts.exportVCard")}
         </DropdownMenuItem>
+        {contact.is_group && (
+          <DropdownMenuItem onClick={() => navigate(`/mail-merge?source=contact_group&id=${encodeURIComponent(contact.id)}`)}>
+            <Send className="h-4 w-4 mr-2" />
+            {t("nav.mailMerge")}
+          </DropdownMenuItem>
+        )}
         {hasAddress && (
           <DropdownMenuItem
             onClick={() => window.open(`https://www.openstreetmap.org/search?query=${encodeURIComponent(mapQuery(contact))}`, "_blank")}

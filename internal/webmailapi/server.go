@@ -277,6 +277,16 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/v1/masked-emails/{id}", s.handleUpdateMaskedEmail)
 	mux.HandleFunc("DELETE /api/v1/masked-emails/{id}", s.handleDeleteMaskedEmail)
 
+	// Central signatures preview and Mail Merge batch jobs.
+	mux.HandleFunc("GET /api/v1/signatures/central-preview", s.handleCentralSignaturePreview)
+	mux.HandleFunc("GET /api/v1/mail-merge/settings", s.handleMailMergeSettings)
+	mux.HandleFunc("GET /api/v1/mail-merge/sources", s.handleMailMergeSources)
+	mux.HandleFunc("POST /api/v1/mail-merge/preview", s.handleMailMergePreview)
+	mux.HandleFunc("POST /api/v1/mail-merge/jobs", s.handleCreateMailMergeJob)
+	mux.HandleFunc("GET /api/v1/mail-merge/jobs", s.handleListMailMergeJobs)
+	mux.HandleFunc("GET /api/v1/mail-merge/jobs/{id}", s.handleGetMailMergeJob)
+	mux.HandleFunc("POST /api/v1/mail-merge/jobs/{id}/cancel", s.handleCancelMailMergeJob)
+
 	// Settings, profile, preferences, signatures, templates, categories.
 	mux.HandleFunc("GET /api/v1/profile", s.handleGetProfile)
 	mux.HandleFunc("PUT /api/v1/profile", s.handlePutProfile)

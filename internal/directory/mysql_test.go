@@ -172,6 +172,8 @@ var cleanTableNames = []string{
 	"sso_sessions", "sso_assertion_replays", "sso_auth_states",
 	"sso_domain_bindings", "sso_providers",
 	"calendar_public_links", "calendar_subscriptions",
+	"mail_merge_recipients", "mail_merge_jobs", "mail_merge_settings",
+	"campaign_banners", "central_signature_templates",
 	"users",
 	"domain_aliases", "domains", "orgs", "ldap_config",
 	"sync_policy", "create_defaults", "active_sessions",

@@ -22,6 +22,7 @@
     "filters": "Filtreler",
     "subscriptions": "Abonelikler",
     "maskedEmails": "Maskelenmiş Adresler",
+    "mailMerge": "Toplu Gönderim",
     "groups": "Gruplar",
     "settings": "Ayarlar",
     "compose": "Oluştur",
@@ -453,6 +454,8 @@
     "bulletList": "Madde işaretli liste",
     "insertImageLink": "Görsel bağlantısı ekle",
     "sendTip": "İpucu: Göndermek için ⌘+Enter tuşlayın",
+    "centralSignaturePreview": "Merkezi imza ve kampanya banner'ları (gönderimde eklenir):",
+    "personalSignatureSuppressed": "Kişisel imza politika nedeniyle gizlendi",
     "writeMessage": "İletinizi yazın...",
     "mailOptions": "Seçenekler",
     "mailOptionsDescription": "Bu mesaj için önem, gizlilik ve izleme ayarlarını belirleyin.",
@@ -2417,5 +2420,36 @@
     "quickCreate": "Yeni maskelenmiş adres",
     "quickCreated": "{{email}} seçildi",
     "neverReceived": "Henüz ileti yok"
+  },
+  "mailMerge": {
+    "title": "Toplu Gönderim (Mail Merge)",
+    "description": "CSV dosyası, kişi grubu veya sahibi olduğunuz dağıtım listesinden kişiselleştirilmiş toplu ileti gönderin.",
+    "composerTitle": "Gönderim ayarları",
+    "limitsHint": "Sınırlar: iş başına en fazla {{max}} alıcı, günde en fazla {{daily}} iş.",
+    "disabledNotice": "Mail Merge özelliği yöneticiniz tarafından kapatılmış.",
+    "source": {
+      "csv": "CSV",
+      "contact_group": "Kişi grubu",
+      "mlist": "Dağıtım listesi"
+    },
+    "uploadCsv": "CSV yükle",
+    "selectGroup": "Grup seçin",
+    "from": "Gönderen kimliği",
+    "subject": "Konu şablonu",
+    "isHtml": "HTML gövde",
+    "saveSentCopy": "Gönderilenler klasörüne kopya kaydet",
+    "previewBtn": "Önizle",
+    "startBtn": "Gönderimi başlat",
+    "previewTitle": "Kişiselleştirilmiş önizleme",
+    "previewSummary": "{{count}} geçerli alıcı, {{errors}} atlanan satır.",
+    "jobsTitle": "Son işler",
+    "jobsDesc": "Arka plan teslimat ilerlemesini izleyin veya bekleyen alıcıları iptal edin.",
+    "refresh": "Yenile",
+    "noJobs": "Henüz Mail Merge işi yok.",
+    "cancel": "İptal et",
+    "started": "Mail Merge işi kuyruğa alındı",
+    "cancelled": "Mail Merge işi iptal edildi",
+    "loadFailed": "Mail Merge verileri yüklenemedi",
+    "actionFailed": "Mail Merge işlemi başarısız oldu"
   }
 }

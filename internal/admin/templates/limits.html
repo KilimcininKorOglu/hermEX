@@ -17,6 +17,7 @@
 {{template "unsubscribe-card" .}}
 {{template "privacy-proxy-card" .}}
 {{template "masked-email-card" .}}
+{{template "mail-merge-card" .}}
 </div>
 </main>
 </div>
@@ -379,6 +380,26 @@
 <option value="words"{{if eq .MaskedEmailSettings.DefaultFormat "words"}} selected{{end}}>{{t "limits.maskedEmailFormatWords"}}</option>
 <option value="alnum"{{if eq .MaskedEmailSettings.DefaultFormat "alnum"}} selected{{end}}>{{t "limits.maskedEmailFormatAlnum"}}</option>
 </select></label>
+<button type="submit">{{t "antispam.saveSettings"}}</button>
+</form>
+{{end}}
+</div>{{end}}
+
+{{define "mail-merge-card"}}<section class="card">
+{{template "card-head" (dict "Icon" "send" "Title" "limits.mailMergeTitle" "Desc" "limits.mailMergeDesc")}}
+{{template "mail-merge-panel" .}}
+</section>{{end}}
+
+{{define "mail-merge-panel"}}<div id="mail-merge-panel">
+{{template "notice" .Notice}}
+<p class="hint">{{t "limits.mailMergeHint"}}</p>
+{{with index .ReadFailed "mailMergeSettings"}}<p class="error">{{t .}}</p>{{else}}
+<form class="form-grid cols-3" hx-post="/admin/ui/limits/mail-merge" hx-target="#mail-merge-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="check"><input type="checkbox" name="enabled" value="1"{{if .MailMergeSettings.Enabled}} checked{{end}}> {{t "limits.mailMergeEnabled"}}</label>
+<label class="check"><input type="checkbox" name="allow_external" value="1"{{if .MailMergeSettings.AllowExternal}} checked{{end}}> {{t "limits.mailMergeAllowExternal"}}</label>
+<label>{{t "limits.mailMergeMaxRecipients"}} <input type="number" name="max_recipients_per_job" value="{{.MailMergeSettings.MaxRecipientsPerJob}}" min="1" max="10000"></label>
+<label>{{t "limits.mailMergeMaxJobs"}} <input type="number" name="max_jobs_per_day" value="{{.MailMergeSettings.MaxJobsPerDay}}" min="1" max="500"></label>
+<label>{{t "limits.mailMergeDelayMS"}} <input type="number" name="send_delay_ms" value="{{.MailMergeSettings.SendDelayMS}}" min="0" max="60000"></label>
 <button type="submit">{{t "antispam.saveSettings"}}</button>
 </form>
 {{end}}

@@ -149,5 +149,10 @@ func (d *SQLDirectory) SenderProfile(email string) (map[string]string, error) {
 	if strings.TrimSpace(vals["name"]) == "" {
 		vals["name"] = strings.TrimSpace(strings.TrimSpace(vals["givenname"]) + " " + strings.TrimSpace(vals["surname"]))
 	}
+	if phone := strings.TrimSpace(vals["office_phone"]); phone != "" {
+		vals["phone"] = phone
+	} else {
+		vals["phone"] = strings.TrimSpace(vals["mobile_phone"])
+	}
 	return vals, nil
 }

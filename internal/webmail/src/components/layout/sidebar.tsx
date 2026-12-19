@@ -104,6 +104,7 @@ const mainNavItems: NavItem[] = [
   { icon: Filter, label: "nav.filters", path: "/filters" },
   { icon: MailMinus, label: "nav.subscriptions", path: "/subscriptions" },
   { icon: EyeOff, label: "nav.maskedEmails", path: "/masked-emails" },
+  { icon: Send, label: "nav.mailMerge", path: "/mail-merge" },
   { icon: Users, label: "nav.groups", path: "/groups" },
 ]
 

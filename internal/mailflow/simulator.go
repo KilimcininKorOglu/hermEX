@@ -110,6 +110,7 @@ func Simulate(ctx context.Context, deps Deps, req SimulateRequest) (SimulateResp
 	st.runRoutingStep()
 	st.runAntispamStep()
 	st.runAntiBECStep()
+	st.runCentralSignatureStep()
 	trBlocked := st.runTransportAndModerationStep()
 	dlpAction := st.runDLPStep()
 	st.runJournalingStep()

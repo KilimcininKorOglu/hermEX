@@ -53,6 +53,7 @@ func main() {
 	// unset), so authenticated submissions are scanned before relay.
 	mta.EnableScanning(cfg.ClamdAddr, dir, cfg.QuarantinePath, cfg.Hostname, logger)
 	mta.EnableTransportRules(dir, cfg.ModerationPath, cfg.Hostname, logger)
+	mta.EnableCentralSignatures(dir, logger)
 	mta.EnableJournaling(dir, cfg.Hostname, logger)
 	mta.EnableDLP(dir, cfg.ModerationPath, cfg.Hostname, logger)
 	mta.EnableAntiBEC(dir, logger)

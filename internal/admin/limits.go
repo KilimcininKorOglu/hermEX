@@ -96,6 +96,7 @@ func (s *Server) addLimitSettings(data map[string]any, failed readFailures) {
 	s.fillUnsubscribeSettings(data, failed)
 	s.fillPrivacyProxySettings(data, failed)
 	s.fillMaskedEmailSettings(data, failed)
+	s.fillMailMergeSettings(data, failed)
 }
 
 // fillPasswordPolicy sets the minimum password length on a page-data map: the

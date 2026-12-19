@@ -51,6 +51,7 @@ ALL_SUITES = (
     "subscriptions",
     "privacy_proxy",
     "masked_email",
+    "central_signatures_mail_merge",
 )
 
 ADMIN_REQUIRED_SUITES = frozenset({
@@ -81,6 +82,7 @@ ADMIN_REQUIRED_SUITES = frozenset({
     "subscriptions",
     "privacy_proxy",
     "masked_email",
+    "central_signatures_mail_merge",
 })
 
 HOST_SUITES = {"smtp": "smtp_test.py", "imap": "imap_test.py", "pop3": "pop3_test.py", "sieve": "sieve_test.py"}
@@ -151,6 +153,7 @@ def build_admin_suite_cmd(suite: str, args: argparse.Namespace, e2e_dir: Path) -
         "subscriptions": (["subscriptions_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
         "privacy_proxy": (["privacy_proxy_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
         "masked_email": (["masked_email_test.py", "--host", args.host, "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
+        "central_signatures_mail_merge": (["central_signatures_mail_merge_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
     }
     head, tail = specs[suite]
     return base + [str(e2e_dir / head[0])] + head[1:] + tail + adm + ins

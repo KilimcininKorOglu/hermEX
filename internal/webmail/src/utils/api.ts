@@ -349,6 +349,89 @@ export interface MaskedEmailUpdateInput {
   url?: string
 }
 
+export interface CentralSignaturePreview {
+  matched: boolean
+  direction: 'internal' | 'external'
+  template_id?: number
+  template_name?: string
+  suppress_personal?: boolean
+  signature_html?: string
+  signature_text?: string
+  combined_html?: string
+  combined_text?: string
+  has_photo?: boolean
+}
+
+export interface MailMergeSettings {
+  enabled: boolean
+  max_recipients_per_job: number
+  max_jobs_per_day: number
+  send_delay_ms: number
+  allow_external: boolean
+}
+
+export interface MailMergeSource {
+  type: 'contact_group' | 'mlist'
+  id: string
+  label: string
+  members: number
+}
+
+export interface MailMergePreviewRow {
+  email: string
+  renderedSubject: string
+  renderedBody: string
+  missingVars?: string[]
+}
+
+export interface MailMergePreviewResponse {
+  headers: string[]
+  emailCol: string
+  totalValid: number
+  errors?: Array<{ row: number; reason: string }>
+  samples: MailMergePreviewRow[]
+}
+
+export interface MailMergeRecipient {
+  id: number
+  row_index: number
+  recipient_email: string
+  status: string
+  rendered_subject?: string
+  error_msg?: string
+  sent_at?: number
+}
+
+export interface MailMergeJob {
+  id: string
+  from_addr: string
+  source_type: string
+  source_label: string
+  subject_template: string
+  is_html: boolean
+  save_sent_copy: boolean
+  status: string
+  total_count: number
+  sent_count: number
+  failed_count: number
+  skipped_count: number
+  last_error?: string
+  created_at: number
+  completed_at: number
+  recipients?: MailMergeRecipient[]
+}
+
+export interface MailMergePayload {
+  sourceType: 'csv' | 'contact_group' | 'mlist'
+  sourceId?: string
+  csv?: string
+  from?: string
+  subjectTemplate: string
+  bodyTemplate: string
+  isHtml: boolean
+  saveSentCopy: boolean
+}
+
 /** RecoverableItem is one message in a folder's Recoverable Items dumpster. */
 export interface RecoverableItem {
   id: string
@@ -2685,6 +2768,41 @@ class API {
 
   async deleteMaskedEmail(id: string): Promise<MaskedEmailItem> {
     return this.delete<MaskedEmailItem>(`/masked-emails/${encodeURIComponent(id)}`)
+  }
+
+  // Central signatures preview & Mail Merge
+  async getCentralSignaturePreview(direction: 'internal' | 'external', from?: string): Promise<CentralSignaturePreview> {
+    const qs = new URLSearchParams({ direction })
+    if (from) qs.set('from', from)
+    return this.get<CentralSignaturePreview>(`/signatures/central-preview?${qs.toString()}`)
+  }
+
+  async getMailMergeSettings(): Promise<MailMergeSettings> {
+    return this.get<MailMergeSettings>('/mail-merge/settings')
+  }
+
+  async getMailMergeSources(): Promise<{ sources: MailMergeSource[] }> {
+    return this.get<{ sources: MailMergeSource[] }>('/mail-merge/sources')
+  }
+
+  async previewMailMerge(req: MailMergePayload): Promise<MailMergePreviewResponse> {
+    return this.post<MailMergePreviewResponse>('/mail-merge/preview', req)
+  }
+
+  async createMailMergeJob(req: MailMergePayload): Promise<MailMergeJob> {
+    return this.post<MailMergeJob>('/mail-merge/jobs', req)
+  }
+
+  async listMailMergeJobs(): Promise<{ jobs: MailMergeJob[] }> {
+    return this.get<{ jobs: MailMergeJob[] }>('/mail-merge/jobs')
+  }
+
+  async getMailMergeJob(id: string): Promise<MailMergeJob> {
+    return this.get<MailMergeJob>(`/mail-merge/jobs/${encodeURIComponent(id)}`)
+  }
+
+  async cancelMailMergeJob(id: string): Promise<MailMergeJob> {
+    return this.post<MailMergeJob>(`/mail-merge/jobs/${encodeURIComponent(id)}/cancel`, {})
   }
 
   // Push notifications

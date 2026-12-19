@@ -11,8 +11,49 @@ import (
 	"hermex/internal/journal"
 	"hermex/internal/objectstore"
 	"hermex/internal/sieve"
+	"hermex/internal/signature"
 	"hermex/internal/transportrule"
 )
+
+func (s *simState) runCentralSignatureStep() {
+	step := StepResult{Stage: "central_signature", Status: "ok"}
+	cDir, ok := s.deps.Dir.(signature.Directory)
+	if !ok {
+		step.Summary = "central signatures unavailable"
+		s.resp.Steps = append(s.resp.Steps, step)
+		return
+	}
+	if s.resp.Direction == "inbound" && s.msg.AuthUser == "" {
+		step.Summary = "skipped (unauthenticated inbound message)"
+		s.resp.Steps = append(s.resp.Steps, step)
+		return
+	}
+	sigDir := directory.SignatureDirectionExternal
+	if s.resp.Direction == "internal" {
+		sigDir = directory.SignatureDirectionInternal
+	}
+	prev, err := signature.Preview(cDir, s.msg.Sender, sigDir, s.now, nil)
+	if err != nil {
+		step.Status = "warn"
+		step.Warnings = append(step.Warnings, "central signature lookup failed")
+		s.resp.Steps = append(s.resp.Steps, step)
+		return
+	}
+	if !prev.Matched {
+		step.Summary = "no matching central signature or banner"
+		s.resp.Steps = append(s.resp.Steps, step)
+		return
+	}
+	step.Summary = fmt.Sprintf("direction=%s template=%q banners=%d suppress_personal=%t", sigDir, prev.TemplateName, len(prev.Banners), prev.SuppressPersonal)
+	step.Details = map[string]any{
+		"direction":         sigDir,
+		"template_id":       prev.TemplateID,
+		"template_name":     prev.TemplateName,
+		"suppress_personal": prev.SuppressPersonal,
+		"banner_count":      len(prev.Banners),
+	}
+	s.resp.Steps = append(s.resp.Steps, step)
+}
 
 func (s *simState) runAntiBECStep() {
 	step := StepResult{Stage: "antibec", Status: "ok"}

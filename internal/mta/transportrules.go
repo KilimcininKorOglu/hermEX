@@ -269,7 +269,13 @@ func (s *session) applySessionTransportRules(sc scoring, received time.Time) (bo
 		return false, nil
 	}
 	profile := profileForDeliveries(cfg.dir, cfg.logger, s.from, res.Deliveries)
-	deliveries, rendered, discBlocked := resolveDeliveryDisclaimers(s.from, profile, sc.original, res.Deliveries)
+	sigBases := sliceOfSame(sc.original, len(res.Deliveries))
+	if s.authUser != "" {
+		var sigBlocked []transportrule.BlockedItem
+		res.Deliveries, sigBases, sigBlocked = applyCentralSigPerDeliveryItem(s.accounts, s.from, sc.original, res.Deliveries, received)
+		res.Blocked = append(res.Blocked, sigBlocked...)
+	}
+	deliveries, rendered, discBlocked := resolveDeliveryDisclaimersWithBases(s.from, profile, sigBases, res.Deliveries)
 	res.Deliveries = deliveries
 	res.Blocked = append(res.Blocked, discBlocked...)
 	traceTransportOutcome(s.traceIDs, res, received)
@@ -399,7 +405,10 @@ func applySubmissionTransportRulesWithTrace(accounts directory.Accounts, spool *
 		return false, deliverResult{}, nil
 	}
 	profile := profileForDeliveries(cfg.dir, cfg.logger, from, evalRes.Deliveries)
-	deliveries, rendered, discBlocked := resolveDeliveryDisclaimers(from, profile, raw, evalRes.Deliveries)
+	sigItems, sigBases, sigBlocked := applyCentralSigPerDeliveryItem(accounts, from, raw, evalRes.Deliveries, received)
+	evalRes.Deliveries = sigItems
+	evalRes.Blocked = append(evalRes.Blocked, sigBlocked...)
+	deliveries, rendered, discBlocked := resolveDeliveryDisclaimersWithBases(from, profile, sigBases, evalRes.Deliveries)
 	evalRes.Deliveries = deliveries
 	evalRes.Blocked = append(evalRes.Blocked, discBlocked...)
 	traceTransportOutcome(traceIDs, evalRes, received)
@@ -491,9 +500,18 @@ func resolveSenderProfile(dir TransportRuleDirectory, logger *logging.Logger, se
 	return prof
 }
 
-func resolveDeliveryDisclaimers(sender string, profile map[string]string, baseRaw []byte, items []transportrule.DeliveryItem) (kept []transportrule.DeliveryItem, rendered [][]byte, blocked []transportrule.BlockedItem) {
+func sliceOfSame(raw []byte, n int) [][]byte {
+	out := make([][]byte, n)
+	for i := range n {
+		out[i] = raw
+	}
+	return out
+}
+
+func resolveDeliveryDisclaimersWithBases(sender string, profile map[string]string, bases [][]byte, items []transportrule.DeliveryItem) (kept []transportrule.DeliveryItem, rendered [][]byte, blocked []transportrule.BlockedItem) {
 	for i := range items {
 		item := items[i]
+		baseRaw := bases[i]
 		if len(item.Disclaimers) == 0 {
 			kept = append(kept, item)
 			rendered = append(rendered, baseRaw)

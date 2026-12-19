@@ -22,6 +22,7 @@
     "filters": "Filters",
     "subscriptions": "Subscriptions",
     "maskedEmails": "Masked Emails",
+    "mailMerge": "Mail Merge",
     "groups": "Groups",
     "settings": "Settings",
     "compose": "Compose",
@@ -453,6 +454,8 @@
     "bulletList": "Bullet list",
     "insertImageLink": "Insert image link",
     "sendTip": "Tip: Press ⌘+Enter to send",
+    "centralSignaturePreview": "Central signature & campaign banners (applied on send):",
+    "personalSignatureSuppressed": "Personal signature suppressed by policy",
     "writeMessage": "Write your message...",
     "mailOptions": "Options",
     "mailOptionsDescription": "Set the importance, sensitivity, and tracking for this message.",
@@ -2417,5 +2420,36 @@
     "quickCreate": "New masked email",
     "quickCreated": "Selected {{email}}",
     "neverReceived": "No mail yet"
+  },
+  "mailMerge": {
+    "title": "Mail Merge",
+    "description": "Send personalized bulk messages from a CSV file, contact group, or owned distribution list.",
+    "composerTitle": "Campaign setup",
+    "limitsHint": "Limits: up to {{max}} recipients per job, {{daily}} jobs per day.",
+    "disabledNotice": "Mail Merge is currently disabled by your administrator.",
+    "source": {
+      "csv": "CSV",
+      "contact_group": "Contact group",
+      "mlist": "Distribution list"
+    },
+    "uploadCsv": "Upload CSV",
+    "selectGroup": "Select a group",
+    "from": "From identity",
+    "subject": "Subject template",
+    "isHtml": "HTML body",
+    "saveSentCopy": "Save copy to Sent",
+    "previewBtn": "Preview",
+    "startBtn": "Start batch",
+    "previewTitle": "Personalized preview",
+    "previewSummary": "{{count}} valid recipients, {{errors}} skipped rows.",
+    "jobsTitle": "Recent jobs",
+    "jobsDesc": "Track background delivery progress or cancel queued items.",
+    "refresh": "Refresh",
+    "noJobs": "No Mail Merge jobs yet.",
+    "cancel": "Cancel",
+    "started": "Mail Merge job queued",
+    "cancelled": "Mail Merge job cancelled",
+    "loadFailed": "Failed to load Mail Merge data",
+    "actionFailed": "Mail Merge request failed"
   }
 }

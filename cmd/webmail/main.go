@@ -59,6 +59,7 @@ func main() {
 	// unset), so authenticated submissions are scanned before relay.
 	mta.EnableScanning(cfg.ClamdAddr, dir, cfg.QuarantinePath, cfg.Hostname, logger)
 	mta.EnableTransportRules(dir, cfg.ModerationPath, cfg.Hostname, logger)
+	mta.EnableCentralSignatures(dir, logger)
 	mta.EnableJournaling(dir, cfg.Hostname, logger)
 	mta.EnableDLP(dir, cfg.ModerationPath, cfg.Hostname, logger)
 	mta.EnableAntiBEC(dir, logger)
@@ -223,7 +224,7 @@ func runUntilSignal(cfg *config.Config, db *sql.DB, dir *directory.SQLDirectory,
 		// failed shows as degraded before clients start failing handshakes.
 		checks = append(checks, tlscert.ExpiryCheck(provider))
 	}
-	comps := append([]lifecycle.Component{hs, lifecycle.Loop(router.RunMaintenance), lifecycle.Loop(api.RunCalendarSubscriptionSync), lifecycle.Loop(api.StartUndoSendWorker)},
+	comps := append([]lifecycle.Component{hs, lifecycle.Loop(router.RunMaintenance), lifecycle.Loop(api.RunCalendarSubscriptionSync), lifecycle.Loop(api.StartUndoSendWorker), lifecycle.Loop(api.StartMailMergeWorker)},
 		health.Components(cfg.HealthAddrFor("webmail"), "webmail", checks...)...)
 	cleanups = append([]func() error{api.FlushPendingUndo}, cleanups...)
 	cleanups = append(cleanups, db.Close, func() error { obsClose(); return nil })

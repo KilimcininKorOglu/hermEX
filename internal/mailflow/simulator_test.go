@@ -234,6 +234,16 @@ func assertOutboundEgressFlow(t *testing.T, deps Deps) {
 	if res.Direction != "outbound" || len(res.Egress) != 1 || res.Egress[0].PoolName != "primary-pool" {
 		t.Fatalf("unexpected outbound egress: dir=%s egress=%+v", res.Direction, res.Egress)
 	}
+	foundCentralSig := false
+	for i := range res.Steps {
+		if res.Steps[i].Stage == "central_signature" {
+			foundCentralSig = true
+			break
+		}
+	}
+	if !foundCentralSig {
+		t.Fatalf("expected central_signature step in outbound simulation: %+v", res.Steps)
+	}
 }
 
 func assertDMARCRejectAndSpoof(t *testing.T, deps Deps) {

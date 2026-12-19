@@ -235,6 +235,7 @@ func collectCLISystemSettings(dir *directory.SQLDirectory) (map[string]any, erro
 		{"unsubscribe_settings", optSysSetting(dir.GetUnsubscribeSettings)},
 		{"privacy_proxy_settings", optSysSetting(dir.GetPrivacyProxySettings)},
 		{"masked_email_settings", optSysSetting(dir.GetMaskedEmailSettings)},
+		{"mail_merge_settings", optSysSetting(dir.GetMailMergeSettings)},
 		{"size_limits", optSysSetting(dir.GetSizeLimits)},
 		{"sieve_settings", optSysSetting(dir.GetSieveSettings)},
 		{"jmap_settings", optSysSetting(dir.GetJMAPSettings)},

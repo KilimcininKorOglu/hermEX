@@ -316,6 +316,7 @@ func (s *Server) collectSystemSettings() (map[string]any, error) {
 		{"unsubscribe_settings", optSetting(s.dir.GetUnsubscribeSettings)},
 		{"privacy_proxy_settings", optSetting(s.dir.GetPrivacyProxySettings)},
 		{"masked_email_settings", optSetting(s.dir.GetMaskedEmailSettings)},
+		{"mail_merge_settings", optSetting(s.dir.GetMailMergeSettings)},
 		{"size_limits", optSetting(s.dir.GetSizeLimits)},
 		{"sieve_settings", optSetting(s.dir.GetSieveSettings)},
 		{"jmap_settings", optSetting(s.dir.GetJMAPSettings)},

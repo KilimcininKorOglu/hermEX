@@ -71,6 +71,14 @@ type fakeDir struct {
 	maskedEmailSettings      directory.MaskedEmailSettings
 	maskedEmailSettingsFound bool
 	maskedEmails             map[string]directory.MaskedEmail
+	sigTemplates             map[int64]directory.CentralSignatureTemplate
+	nextSigTplID             int64
+	campaignBanners          map[int64]directory.CampaignBanner
+	nextBannerID             int64
+	userGroups               map[string][]string
+	mailMergeSettings        directory.MailMergeSettings
+	mailMergeSettingsFound   bool
+	mailMergeJobs            []directory.MailMergeJob
 	calendarSubscriptions    []directory.CalendarSubscription
 	calendarPublicLinks      []directory.CalendarPublicLink
 	maildirs                 []string
@@ -4058,6 +4066,173 @@ func (f *fakeDir) AdminSetMaskedEmailState(publicID, state string) (directory.Ma
 	}
 	f.maskedEmails[publicID] = cur
 	return cur, nil
+}
+
+func (f *fakeDir) CreateCentralSignatureTemplate(t directory.CentralSignatureTemplate) (int64, error) {
+	if f.sigTemplates == nil {
+		f.sigTemplates = map[int64]directory.CentralSignatureTemplate{}
+	}
+	f.nextSigTplID++
+	t.ID = f.nextSigTplID
+	f.sigTemplates[t.ID] = directory.NormalizeCentralSignatureTemplate(t)
+	return t.ID, nil
+}
+
+func (f *fakeDir) UpdateCentralSignatureTemplate(t directory.CentralSignatureTemplate) (bool, error) {
+	if _, ok := f.sigTemplates[t.ID]; !ok {
+		return false, nil
+	}
+	f.sigTemplates[t.ID] = directory.NormalizeCentralSignatureTemplate(t)
+	return true, nil
+}
+
+func (f *fakeDir) DeleteCentralSignatureTemplate(id int64) (bool, error) {
+	if _, ok := f.sigTemplates[id]; !ok {
+		return false, nil
+	}
+	delete(f.sigTemplates, id)
+	return true, nil
+}
+
+func (f *fakeDir) GetCentralSignatureTemplate(id int64) (directory.CentralSignatureTemplate, bool, error) {
+	t, ok := f.sigTemplates[id]
+	return t, ok, nil
+}
+
+func (f *fakeDir) ListActiveCentralSignatureTemplates() ([]directory.CentralSignatureTemplate, error) {
+	var out []directory.CentralSignatureTemplate
+	for _, t := range f.sigTemplates {
+		if t.Enabled {
+			out = append(out, t)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) ListCentralSignatureTemplatesForScopes(all bool, orgIDs, domIDs []int64) ([]directory.CentralSignatureTemplate, error) {
+	if err := f.readErrs["ListCentralSignatureTemplatesForScopes"]; err != nil {
+		return nil, err
+	}
+	var out []directory.CentralSignatureTemplate
+	for _, t := range f.sigTemplates {
+		if fakeScopeVisible(all, orgIDs, domIDs, t.ScopeType, t.ScopeID) {
+			out = append(out, t)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) CreateCampaignBanner(b directory.CampaignBanner) (int64, error) {
+	if f.campaignBanners == nil {
+		f.campaignBanners = map[int64]directory.CampaignBanner{}
+	}
+	f.nextBannerID++
+	b.ID = f.nextBannerID
+	f.campaignBanners[b.ID] = directory.NormalizeCampaignBanner(b)
+	return b.ID, nil
+}
+
+func (f *fakeDir) UpdateCampaignBanner(b directory.CampaignBanner) (bool, error) {
+	if _, ok := f.campaignBanners[b.ID]; !ok {
+		return false, nil
+	}
+	f.campaignBanners[b.ID] = directory.NormalizeCampaignBanner(b)
+	return true, nil
+}
+
+func (f *fakeDir) DeleteCampaignBanner(id int64) (bool, error) {
+	if _, ok := f.campaignBanners[id]; !ok {
+		return false, nil
+	}
+	delete(f.campaignBanners, id)
+	return true, nil
+}
+
+func (f *fakeDir) GetCampaignBanner(id int64) (directory.CampaignBanner, bool, error) {
+	b, ok := f.campaignBanners[id]
+	return b, ok, nil
+}
+
+func (f *fakeDir) ListActiveCampaignBanners(nowUnix int64) ([]directory.CampaignBanner, error) {
+	var out []directory.CampaignBanner
+	for _, b := range f.campaignBanners {
+		if b.Enabled && (b.StartsAt == 0 || b.StartsAt <= nowUnix) && (b.EndsAt == 0 || b.EndsAt >= nowUnix) {
+			out = append(out, b)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) ListCampaignBannersForScopes(all bool, orgIDs, domIDs []int64) ([]directory.CampaignBanner, error) {
+	if err := f.readErrs["ListCampaignBannersForScopes"]; err != nil {
+		return nil, err
+	}
+	var out []directory.CampaignBanner
+	for _, b := range f.campaignBanners {
+		if fakeScopeVisible(all, orgIDs, domIDs, b.ScopeType, b.ScopeID) {
+			out = append(out, b)
+		}
+	}
+	return out, nil
+}
+
+func fakeScopeVisible(all bool, orgIDs, domIDs []int64, scopeType string, scopeID int64) bool {
+	if all {
+		return true
+	}
+	if scopeType == directory.RuleScopeOrg {
+		return containsInt64(orgIDs, scopeID)
+	}
+	if scopeType == directory.RuleScopeDomain {
+		return containsInt64(domIDs, scopeID)
+	}
+	return false
+}
+
+func (f *fakeDir) UserGroupAddresses(email string) ([]string, error) {
+	return f.userGroups[strings.ToLower(strings.TrimSpace(email))], nil
+}
+
+func (f *fakeDir) SenderProfile(email string) (map[string]string, error) {
+	out := map[string]string{"email": email, "name": f.userProps[0x3001001F], "title": f.userProps[0x3A17001F], "department": f.userProps[0x3A18001F]}
+	if i := strings.LastIndexByte(email, '@'); i >= 0 {
+		out["domain"] = email[i+1:]
+	}
+	return out, nil
+}
+
+func (f *fakeDir) GetMailMergeSettings() (directory.MailMergeSettings, bool, error) {
+	if err := f.readErrs["GetMailMergeSettings"]; err != nil {
+		return directory.MailMergeSettings{}, false, err
+	}
+	if !f.mailMergeSettingsFound {
+		return directory.DefaultMailMergeSettings(), false, nil
+	}
+	return f.mailMergeSettings, true, nil
+}
+
+func (f *fakeDir) SetMailMergeSettings(st directory.MailMergeSettings) error {
+	f.mailMergeSettings = st
+	f.mailMergeSettingsFound = true
+	return nil
+}
+
+func (f *fakeDir) AdminListMailMergeJobs(userFilter, status string, limit int) ([]directory.MailMergeJob, error) {
+	var out []directory.MailMergeJob
+	for i := range f.mailMergeJobs {
+		j := f.mailMergeJobs[i]
+		if userFilter != "" && !strings.EqualFold(j.UserEmail, userFilter) {
+			continue
+		}
+		if status != "" && status != "all" && j.Status != status {
+			continue
+		}
+		out = append(out, j)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeDir) AdminListCalendarSubscriptions(limit int) ([]directory.CalendarSubscription, error) {

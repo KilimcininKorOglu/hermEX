@@ -614,6 +614,7 @@ func runServe(c *cmdContext) {
 	srv.SetReplicationEngine(c.repl)
 	srv.SetOperatorHooks(newOperatorHooks(dir, db, cfg, router, bridge))
 	mta.EnableTransportRules(dir, cfg.ModerationPath, cfg.Hostname, logger)
+	mta.EnableCentralSignatures(dir, logger)
 	mta.EnableJournaling(dir, cfg.Hostname, logger)
 	mta.EnableDLP(dir, cfg.ModerationPath, cfg.Hostname, logger)
 	mta.EnableAntiBEC(dir, logger)

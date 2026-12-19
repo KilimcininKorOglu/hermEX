@@ -560,6 +560,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runUnsubscribeToolContracts()
 	env.runPrivacyProxyToolContracts()
 	env.runMaskedEmailToolContracts()
+	env.runCentralSignatureToolContracts()
 	env.runClusterHAToolContracts()
 	env.runMessageTraceToolContracts()
 	env.runZAPToolContracts()
@@ -2732,6 +2733,51 @@ func (e *contractEnv) runMaskedEmailToolContracts() {
 	e.callOK("set_masked_email_state", map[string]any{"id": me.ID, "state": "disabled"})
 	e.callOK("set_masked_email_state", map[string]any{"id": me.ID, "state": "deleted"})
 	callMustFail(e.t, e.sess, "set_masked_email_state", map[string]any{"id": me.ID, "state": "enabled"})
+}
+
+func (e *contractEnv) runCentralSignatureToolContracts() {
+	e.t.Helper()
+	tplRaw := e.callOK("create_signature_template", map[string]any{
+		"name": "ContractSig", "scope_type": "global", "priority": 10, "enabled": true,
+		"direction": "external", "html_template": "<p>{name} | {title}</p>", "suppress_personal": true,
+	})
+	var tpl directory.CentralSignatureTemplate
+	if err := json.Unmarshal([]byte(tplRaw), &tpl); err != nil || tpl.ID <= 0 {
+		e.t.Fatalf("decode create_signature_template: %v raw=%s", err, tplRaw)
+	}
+	e.callOK("list_signature_templates", nil)
+	e.callOK("show_signature_template", map[string]any{"id": tpl.ID})
+	e.callOK("update_signature_template", map[string]any{
+		"id": tpl.ID, "name": "ContractSigUpdated", "scope_type": "global", "priority": 5, "enabled": true,
+		"direction": "external", "html_template": "<p>{name} updated</p>",
+	})
+	e.runCampaignBannerToolContracts()
+	e.callOK("preview_central_signature", map[string]any{"sender": "alice@contract.test", "direction": "external"})
+	e.callOK("delete_signature_template", map[string]any{"id": tpl.ID})
+	e.callOK("show_mail_merge_settings", nil)
+	e.callOK("set_mail_merge_settings", map[string]any{"max_recipients_per_job": 250, "send_delay_ms": 100})
+	e.callOK("list_mail_merge_jobs", map[string]any{"limit": 10})
+}
+
+func (e *contractEnv) runCampaignBannerToolContracts() {
+	e.t.Helper()
+	raw := e.callOK("create_campaign_banner", map[string]any{
+		"name": "ContractBanner", "scope_type": "global", "priority": 1, "enabled": true,
+		"direction": "external", "position": "below_signature",
+		"link_url": "https://contract.test/promo", "alt_text": "Promo",
+	})
+	var b directory.CampaignBanner
+	if err := json.Unmarshal([]byte(raw), &b); err != nil || b.ID <= 0 {
+		e.t.Fatalf("decode create_campaign_banner: %v raw=%s", err, raw)
+	}
+	e.callOK("list_campaign_banners", nil)
+	e.callOK("show_campaign_banner", map[string]any{"id": b.ID})
+	e.callOK("update_campaign_banner", map[string]any{
+		"id": b.ID, "name": "ContractBannerUpdated", "scope_type": "global", "priority": 2, "enabled": true,
+		"direction": "external", "position": "top_of_message",
+		"link_url": "https://contract.test/promo2", "alt_text": "Promo2",
+	})
+	e.callOK("delete_campaign_banner", map[string]any{"id": b.ID})
 }
 
 func (e *contractEnv) runIRMToolContracts() {
