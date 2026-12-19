@@ -149,6 +149,7 @@
     "migrationSettings": "the migration settings",
     "calendarSharing": "the calendar sharing settings",
     "unsubscribeSettings": "the unsubscribe settings",
+    "privacyProxySettings": "the privacy proxy settings",
     "migrations": "the migration jobs",
     "logRetention": "the log retention",
     "auditRetention": "the audit retention",

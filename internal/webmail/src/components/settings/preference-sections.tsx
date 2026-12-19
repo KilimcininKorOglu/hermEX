@@ -49,6 +49,8 @@ const PRIVACY_ROWS: [PreferenceKey, string][] = [
   ["readReceipts", "readReceipts"],
   ["deliveryReceipts", "deliveryReceipts"],
   ["showOnlineStatus", "showOnlineStatus"],
+  ["blockTrackers", "blockTrackers"],
+  ["blockRemoteImages", "blockRemoteImages"],
 ]
 
 export function NotificationsSection({ prefs }: { prefs: Preferences }) {

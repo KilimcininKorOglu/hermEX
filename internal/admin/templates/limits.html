@@ -15,6 +15,7 @@
 {{template "migration-settings-card" .}}
 {{template "calendar-sharing-card" .}}
 {{template "unsubscribe-card" .}}
+{{template "privacy-proxy-card" .}}
 </div>
 </main>
 </div>
@@ -327,6 +328,32 @@
 <label class="check"><input type="checkbox" name="allow_internal_http" value="1"{{if .UnsubscribeSettings.AllowInternalHTTP}} checked{{end}}> {{t "limits.unsubscribeAllowInternal"}}</label>
 <label>{{t "limits.unsubscribeTimeoutSec"}} <input type="number" name="http_timeout_sec" value="{{.UnsubscribeSettings.HTTPTimeoutSec}}" min="2" max="30"></label>
 <label>{{t "limits.unsubscribeMaxScan"}} <input type="number" name="max_scan_messages" value="{{.UnsubscribeSettings.MaxScanMessages}}" min="100" max="10000"></label>
+<button type="submit">{{t "antispam.saveSettings"}}</button>
+</form>
+{{end}}
+</div>{{end}}
+
+{{define "privacy-proxy-card"}}<section class="card">
+{{template "card-head" (dict "Icon" "shield" "Title" "limits.privacyProxyTitle" "Desc" "limits.privacyProxyDesc")}}
+{{template "privacy-proxy-panel" .}}
+</section>{{end}}
+
+{{define "privacy-proxy-panel"}}<div id="privacy-proxy-panel">
+{{template "notice" .Notice}}
+<p class="hint">{{t "limits.privacyProxyHint"}}</p>
+{{with index .ReadFailed "privacyProxySettings"}}<p class="error">{{t .}}</p>{{else}}
+<form class="form-grid cols-3" hx-post="/admin/ui/limits/privacy-proxy" hx-target="#privacy-proxy-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="check"><input type="checkbox" name="enabled" value="1"{{if .PrivacyProxySettings.Enabled}} checked{{end}}> {{t "limits.privacyProxyEnabled"}}</label>
+<label class="check"><input type="checkbox" name="proxy_remote_images" value="1"{{if .PrivacyProxySettings.ProxyRemoteImages}} checked{{end}}> {{t "limits.privacyProxyRemote"}}</label>
+<label class="check"><input type="checkbox" name="block_trackers" value="1"{{if .PrivacyProxySettings.BlockTrackers}} checked{{end}}> {{t "limits.privacyProxyBlockTrackers"}}</label>
+<label class="check"><input type="checkbox" name="block_1x1_at_fetch" value="1"{{if .PrivacyProxySettings.Block1x1AtFetch}} checked{{end}}> {{t "limits.privacyProxyBlock1x1"}}</label>
+<label class="check"><input type="checkbox" name="strip_tracking_params" value="1"{{if .PrivacyProxySettings.StripTrackingParams}} checked{{end}}> {{t "limits.privacyProxyStripParams"}}</label>
+<label class="check"><input type="checkbox" name="allow_internal_http" value="1"{{if .PrivacyProxySettings.AllowInternalHTTP}} checked{{end}}> {{t "limits.privacyProxyAllowInternal"}}</label>
+<label>{{t "limits.privacyProxyMaxMB"}} <input type="number" name="max_image_mb" value="{{.PrivacyProxyMaxMB}}" min="1" max="20"></label>
+<label>{{t "limits.privacyProxyTimeoutSec"}} <input type="number" name="http_timeout_sec" value="{{.PrivacyProxySettings.HTTPTimeoutSec}}" min="2" max="30"></label>
+<label>{{t "limits.privacyProxyCacheTTL"}} <input type="number" name="cache_ttl_sec" value="{{.PrivacyProxySettings.CacheTTLSec}}" min="0" max="86400"></label>
+<label>{{t "limits.privacyProxyBlockDomains"}} <textarea name="custom_block_domains" rows="3">{{.PrivacyProxyBlockText}}</textarea></label>
+<label>{{t "limits.privacyProxyAllowDomains"}} <textarea name="custom_allow_domains" rows="3">{{.PrivacyProxyAllowText}}</textarea></label>
 <button type="submit">{{t "antispam.saveSettings"}}</button>
 </form>
 {{end}}

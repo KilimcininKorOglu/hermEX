@@ -558,6 +558,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runBackupToolContracts()
 	env.runCalendarToolContracts()
 	env.runUnsubscribeToolContracts()
+	env.runPrivacyProxyToolContracts()
 	env.runClusterHAToolContracts()
 	env.runMessageTraceToolContracts()
 	env.runZAPToolContracts()
@@ -1255,7 +1256,7 @@ func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {
 	e.callOK("set_mtasts", map[string]any{"enabled": true, "mode": "testing", "max_age": 86400})
 
 	sysRaw := e.callOK("show_system_settings", nil)
-	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "dkim_rotation_defaults", "create_defaults", "sieve_settings", "jmap_settings", "irm_settings", "migration_settings", "calendar_sharing", "unsubscribe_settings")
+	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "dkim_rotation_defaults", "create_defaults", "sieve_settings", "jmap_settings", "irm_settings", "migration_settings", "calendar_sharing", "unsubscribe_settings", "privacy_proxy_settings")
 	e.runIRMToolContracts()
 
 	e.assertMailReportKind("dmarc")
@@ -2693,6 +2694,21 @@ func (e *contractEnv) runUnsubscribeToolContracts() {
 		e.t.Fatalf("set_unsubscribe_settings response missing timeout: %s", raw)
 	}
 	callMustFail(e.t, e.sess, "set_unsubscribe_settings", map[string]any{"http_timeout_sec": 1})
+}
+
+func (e *contractEnv) runPrivacyProxyToolContracts() {
+	e.t.Helper()
+	e.callOK("show_privacy_proxy_settings", nil)
+	raw := e.callOK("set_privacy_proxy_settings", map[string]any{
+		"enabled":              true,
+		"http_timeout_sec":     15,
+		"cache_ttl_sec":        1200,
+		"custom_block_domains": []string{"tracker.contract.test"},
+	})
+	if !strings.Contains(raw, `"http_timeout_sec":15`) && !strings.Contains(raw, `"http_timeout_sec": 15`) {
+		e.t.Fatalf("set_privacy_proxy_settings response missing timeout: %s", raw)
+	}
+	callMustFail(e.t, e.sess, "set_privacy_proxy_settings", map[string]any{"http_timeout_sec": 1})
 }
 
 func (e *contractEnv) runIRMToolContracts() {

@@ -177,6 +177,28 @@ func (s *Server) registerPolicyAPITools(srv *mcp.Server, sess mcpSession) {
 		func(in mcpUnsubscribeSettingsIn) (string, string, any, error) {
 			return http.MethodPut, "/admin/unsubscribe-settings", in, nil
 		})
+	apiCallTool(s, srv, sess, tierSystemRead, false, "show_privacy_proxy_settings", "Show global Webmail privacy image proxy and tracker blocker settings",
+		func(mcpEmptyIn) (string, string, any, error) {
+			return http.MethodGet, "/admin/privacy-proxy-settings", nil, nil
+		})
+	apiCallTool(s, srv, sess, tierSystemWrite, true, "set_privacy_proxy_settings", "Configure global Webmail privacy image proxy and tracker blocker settings",
+		func(in mcpPrivacyProxySettingsIn) (string, string, any, error) {
+			return http.MethodPut, "/admin/privacy-proxy-settings", in, nil
+		})
+}
+
+type mcpPrivacyProxySettingsIn struct {
+	Enabled             *bool     `json:"enabled,omitempty" jsonschema:"Enable Webmail privacy image proxy and tracker blocker layer"`
+	ProxyRemoteImages   *bool     `json:"proxy_remote_images,omitempty" jsonschema:"Proxy legitimate remote images through server"`
+	BlockTrackers       *bool     `json:"block_trackers,omitempty" jsonschema:"Block known tracker domains, paths, and hidden pixels"`
+	Block1x1AtFetch     *bool     `json:"block_1x1_at_fetch,omitempty" jsonschema:"Block 1x1 raster tracking pixels detected at fetch time"`
+	StripTrackingParams *bool     `json:"strip_tracking_params,omitempty" jsonschema:"Strip URL tracking parameters such as utm_* and fbclid"`
+	MaxImageBytes       *int      `json:"max_image_bytes,omitempty" jsonschema:"Maximum proxied image payload in bytes (65536..20971520)"`
+	HTTPTimeoutSec      *int      `json:"http_timeout_sec,omitempty" jsonschema:"Outbound proxy HTTP timeout in seconds (2..30)"`
+	CacheTTLSec         *int      `json:"cache_ttl_sec,omitempty" jsonschema:"In-memory image cache TTL in seconds (0..86400)"`
+	AllowInternalHTTP   *bool     `json:"allow_internal_http,omitempty" jsonschema:"Allow internal/private addresses for image proxy"`
+	CustomBlockDomains  *[]string `json:"custom_block_domains,omitempty" jsonschema:"Additional tracker domains to block"`
+	CustomAllowDomains  *[]string `json:"custom_allow_domains,omitempty" jsonschema:"Domains allowed even if matching built-in tracker rules"`
 }
 
 type mcpUnsubscribeSettingsIn struct {
@@ -231,6 +253,7 @@ func (s *Server) collectSystemSettings() (map[string]any, error) {
 		{"migration_settings", optSetting(s.dir.GetMigrationSettings)},
 		{"calendar_sharing", optSetting(s.dir.GetCalendarSharingSettings)},
 		{"unsubscribe_settings", optSetting(s.dir.GetUnsubscribeSettings)},
+		{"privacy_proxy_settings", optSetting(s.dir.GetPrivacyProxySettings)},
 		{"size_limits", optSetting(s.dir.GetSizeLimits)},
 		{"sieve_settings", optSetting(s.dir.GetSieveSettings)},
 		{"jmap_settings", optSetting(s.dir.GetJMAPSettings)},

@@ -12,6 +12,7 @@ import (
 	"hermex/internal/authlimit"
 	"hermex/internal/directory"
 	"hermex/internal/logging"
+	"hermex/internal/mailprivacy"
 	"hermex/internal/mapi"
 	"hermex/internal/oauth2auth"
 	"hermex/internal/objectstore"
@@ -66,6 +67,11 @@ type Server struct {
 	// unsubHTTP and unsubAllowInternal override outbound RFC 8058 POST transport in tests.
 	unsubHTTP          *http.Client
 	unsubAllowInternal bool
+
+	// Privacy image proxy cache and test overrides.
+	privacyCache         *mailprivacy.ProxyCache
+	privacyHTTP          *http.Client
+	privacyAllowInternal bool
 
 	// settingsLocks serializes the read-modify-write of each mailbox's shared
 	// settings blob (PrWebmailSettings), keyed by mailbox path. Two concurrent PUTs
@@ -137,6 +143,7 @@ func NewServer(auth Authenticator, accounts directory.Accounts, spool *relay.Spo
 		limiter:      authlimit.New(0, 0, 0),
 		undoQueue:    newUndoSendQueue(),
 		undoWorkerID: newUndoWorkerID(),
+		privacyCache: mailprivacy.NewProxyCache(256, 32<<20),
 	}
 	if us, ok := accounts.(UndoSendStore); ok {
 		s.undoStore = us
@@ -260,6 +267,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/subscriptions", s.handleListMailSubscriptions)
 	mux.HandleFunc("POST /api/v1/subscriptions/unsubscribe", s.handleSubscriptionUnsubscribe)
 	mux.HandleFunc("POST /api/v1/subscriptions/bulk-action", s.handleSubscriptionBulkAction)
+
+	// Privacy remote image proxy.
+	mux.HandleFunc("GET /api/v1/privacy/image-proxy", s.handlePrivacyImageProxy)
 
 	// Settings, profile, preferences, signatures, templates, categories.
 	mux.HandleFunc("GET /api/v1/profile", s.handleGetProfile)

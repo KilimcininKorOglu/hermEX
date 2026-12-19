@@ -149,6 +149,7 @@
     "migrationSettings": "Migrasyon ayarları",
     "calendarSharing": "Takvim paylaşım ayarları",
     "unsubscribeSettings": "Abonelik ayarları",
+    "privacyProxySettings": "Gizlilik proxy ayarları",
     "migrations": "Migrasyon görevleri",
     "logRetention": "Günlük saklama süresi",
     "auditRetention": "Audit saklama süresi",

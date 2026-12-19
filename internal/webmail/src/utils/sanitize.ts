@@ -16,7 +16,7 @@ DOMPurify.addHook('afterSanitizeAttributes', (node) => {
   }
   if (blockRemoteImages && el.tagName === 'IMG') {
     const src = el.getAttribute('src') || ''
-    if (/^(?:https?:)?\/\//i.test(src)) {
+    if (/^(?:https?:)?\/\//i.test(src) || /^\/api\/v1\/privacy\/image-proxy(?:\?|$)/i.test(src)) {
       remoteWasBlocked = true
       el.removeAttribute('src')
     }

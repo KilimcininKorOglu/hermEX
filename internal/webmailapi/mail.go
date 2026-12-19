@@ -246,6 +246,7 @@ type mailDetailJSON struct {
 	BIMI             *bimiJSON            `json:"bimi,omitempty"`
 	Auth             *mailAuthJSON        `json:"auth,omitempty"`
 	Unsubscribe      *mailUnsubscribeJSON `json:"unsubscribe,omitempty"`
+	Privacy          *mailPrivacyJSON     `json:"privacy,omitempty"`
 	External         bool                 `json:"external,omitempty"`
 	BECAlert         string               `json:"becAlert,omitempty"`
 	BECReason        string               `json:"becReason,omitempty"`
@@ -293,6 +294,11 @@ func (s *Server) handleMailMessage(w http.ResponseWriter, r *http.Request) {
 	s.applyUnsubscribeInfo(&d, mb, raw)
 	s.applySmimeStatus(&d, st, raw)
 	s.applyOpenPGPStatus(&d, st, raw)
+	callerEmail := mb.user
+	if c, hasSess := s.session(r); hasSess {
+		callerEmail = c.Email
+	}
+	s.applyPrivacyProtection(&d, mb, callerEmail)
 	// A read-only delegate neither marks the message nor answers for its receipt.
 	if m, becameRead := markReadOnOpen(&d, mb, fid, uid); m != nil && mb.writeAllowed(fid) {
 		s.receiptOnRead(&d, mb, m.ID, becameRead)

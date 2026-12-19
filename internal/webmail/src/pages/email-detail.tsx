@@ -374,9 +374,8 @@ function useMessage(id: string | undefined) {
   useEffect(() => {
     setShowImages(false) // re-block remote images for each newly opened message
     const show = async (result: MailMessage) => {
-      // A safe-listed sender's remote images are trusted, so load them without
-      // the one-time prompt (the server computed the allowlist match).
-      if (result.senderTrusted) setShowImages(true)
+      // A safe-listed sender or privacy-proxied message loads without prompt.
+      if (result.senderTrusted || result.privacy?.autoLoadProxied) setShowImages(true)
       setEmail(emailDetailOf(result, await bodyView(result, t)))
       // The server marks the message read on open when the reader may change it
       // (a read-only delegate leaves it unread) and reports the state it left, so
@@ -1026,6 +1025,7 @@ export function EmailDetailPage({ id: propId, embedded }: { id?: string; embedde
         <div className="px-6 pb-6">
           <ReceiptPrompt email={email} onAnswered={() => setEmail((e) => e && { ...e, receiptRequested: false })} />
           <SecurityWarningBanners email={email} />
+          <PrivacyProtectionBanner email={email} />
           <UnsubscribeBanner email={email} onUpdated={(u) => setEmail((e) => e && { ...e, unsubscribe: u })} />
           <SmimeBanner email={email} />
           <OpenPGPBanner email={email} />
@@ -1978,6 +1978,49 @@ function smimeText(t: TFunc, email: EmailDetail): string {
 function ReceiptPrompt({ email, onAnswered }: { email: EmailDetail; onAnswered: () => void }) {
   if (!email.receiptRequested) return null
   return <ReadReceiptBanner id={email.id} onAnswered={onAnswered} />
+}
+
+function PrivacyProtectionBanner({ email }: { email: EmailDetail }) {
+  const { t } = useI18n()
+  const [expanded, setExpanded] = useState(false)
+  const privacy = email.privacy
+  if (!privacy || (!privacy.blockedTrackers && !privacy.strippedParams && !privacy.proxiedImages)) {
+    return null
+  }
+  const domains = privacy.blockedDomains ?? []
+  return (
+    <div className="mb-3 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-100">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <ShieldCheck className="h-4 w-4 shrink-0" />
+          {privacy.blockedTrackers > 0 && (
+            <span>{t("emailDetail.privacyBlockedTrackers", { count: String(privacy.blockedTrackers) })}</span>
+          )}
+          {privacy.strippedParams > 0 && (
+            <span className="text-xs opacity-90">
+              {t("emailDetail.privacyStrippedParams", { count: String(privacy.strippedParams) })}
+            </span>
+          )}
+          {privacy.proxiedImages > 0 && privacy.proxyActive && (
+            <Badge variant="outline" className="border-emerald-500 text-emerald-700 dark:text-emerald-300">
+              {t("emailDetail.privacyProxiedImages", { count: String(privacy.proxiedImages) })}
+            </Badge>
+          )}
+        </div>
+        {domains.length > 0 && (
+          <Button variant="ghost" size="sm" onClick={() => setExpanded((prev) => !prev)}>
+            {expanded ? t("emailDetail.privacyHideDetails") : t("emailDetail.privacyShowDetails")}
+          </Button>
+        )}
+      </div>
+      {expanded && domains.length > 0 && (
+        <div className="mt-2 border-t border-emerald-200 pt-2 text-xs dark:border-emerald-800">
+          <span className="font-medium">{t("emailDetail.privacyBlockedDomains")}: </span>
+          <span>{domains.join(", ")}</span>
+        </div>
+      )}
+    </div>
+  )
 }
 
 function UnsubscribeBanner({

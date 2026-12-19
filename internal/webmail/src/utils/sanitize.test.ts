@@ -73,6 +73,18 @@ describe('sanitizeHTML', () => {
     expect(html).toContain('click')
   })
 
+  it('neutralizes proxied image URLs when blockRemote is true and preserves them when false', () => {
+    const proxied = '<img src="/api/v1/privacy/image-proxy?t=abc123" alt="Hero"><img src="cid:inline1">'
+    const blocked = sanitizeEmailBody(proxied, true)
+    expect(blocked.blockedRemote).toBe(true)
+    expect(blocked.html).not.toContain('/api/v1/privacy/image-proxy')
+    expect(blocked.html).toContain('cid:inline1')
+
+    const allowed = sanitizeEmailBody(proxied, false)
+    expect(allowed.blockedRemote).toBe(false)
+    expect(allowed.html).toContain('/api/v1/privacy/image-proxy?t=abc123')
+  })
+
   // Narrowing the scheme rule must not take the legitimate ones with it: inline
   // images are cid:/data:, and a body full of stripped links would be its own bug.
   it.each([

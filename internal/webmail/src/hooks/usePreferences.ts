@@ -17,6 +17,8 @@ const DEFAULT_PREFERENCES = {
   deliveryReceipts: true,
   // Privacy
   showOnlineStatus: false,
+  blockTrackers: true,
+  blockRemoteImages: false,
   // Composition
   richTextMode: true,
   autoCorrect: true,

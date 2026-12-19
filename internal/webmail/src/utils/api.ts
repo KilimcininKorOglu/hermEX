@@ -176,6 +176,7 @@ export interface Mail {
   receiptRequested?: boolean // the reader is asked whether to send the pending read receipt (detail read only)
   auth?: MailAuth // SPF/DKIM/DMARC verdicts from our own Authentication-Results header
   unsubscribe?: MailUnsubscribeInfo // RFC 8058/2369 unsubscribe metadata when present
+  privacy?: MailPrivacyInfo // Server-side image proxy and tracking pixel blocking summary
   external?: boolean
   becAlert?: string
   becReason?: string
@@ -194,6 +195,23 @@ export interface MailAuth {
   spf?: string
   dmarc?: string
   bimi?: string
+}
+
+export interface MailBlockedTracker {
+  domain?: string
+  reason: string
+}
+
+export interface MailPrivacyInfo {
+  enabled: boolean
+  proxyActive: boolean
+  autoLoadProxied: boolean
+  proxiedImages: number
+  blockedTrackers: number
+  blockedDomains?: string[]
+  trackers?: MailBlockedTracker[]
+  strippedParams: number
+  cleanedLinks: number
 }
 
 export interface MailUnsubscribeInfo {

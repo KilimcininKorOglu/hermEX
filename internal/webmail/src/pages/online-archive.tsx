@@ -186,7 +186,7 @@ export function OnlineArchivePage() {
   const visiblePolicyTags = tags.filter((tag) => tag.isVisible && tag.action !== "MoveToArchive")
   const sanitizedDetailHtml = activeMail
     ? (activeMail.bodyType === "html"
-      ? sanitizeEmailBody(activeMail.body || "", !activeMail.senderTrusted).html
+      ? sanitizeEmailBody(activeMail.body || "", !(activeMail.senderTrusted || activeMail.privacy?.autoLoadProxied)).html
       : `<pre style="white-space:pre-wrap;font-family:inherit">${escapeTextBody(activeMail.body || "")}</pre>`)
     : ""
 
