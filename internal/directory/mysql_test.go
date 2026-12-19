@@ -173,7 +173,7 @@ var cleanTableNames = []string{
 	"sso_domain_bindings", "sso_providers",
 	"calendar_public_links", "calendar_subscriptions",
 	"users",
-	"domains", "orgs", "ldap_config",
+	"domain_aliases", "domains", "orgs", "ldap_config",
 	"sync_policy", "create_defaults", "active_sessions",
 	"webmail_sessions", "admin_sessions", "push_subscriptions",
 	"dkim_rotation_policies", "dkim_rotation_defaults", "dkim_keys", "tls_certs", "acme_dns_providers", "smtp_gateways",

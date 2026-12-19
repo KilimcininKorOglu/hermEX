@@ -13,6 +13,7 @@
 <select name="type">
 <option value="0">{{t "mlists.typeNormal"}}</option>
 <option value="2">{{t "mlists.typeDomain"}}</option>
+<option value="3">{{t "mlists.typeDynamic"}}</option>
 </select></label>
 <label>{{t "mlists.whoMayPost"}}{{template "help" "help.mlists.whoMayPost"}}
 <select name="privilege">
@@ -22,6 +23,24 @@
 <option value="3">{{t "mlists.privSpecified"}}</option>
 <option value="4">{{t "mlists.privAnnounce"}}</option>
 </select></label>
+<label>{{t "mlists.dynamicField"}}
+<select name="rule_field">
+<option value="department">{{t "mlists.fieldDepartment"}}</option>
+<option value="office">{{t "mlists.fieldOffice"}}</option>
+<option value="title">{{t "mlists.fieldTitle"}}</option>
+<option value="company">{{t "mlists.fieldCompany"}}</option>
+<option value="domain">{{t "mlists.fieldDomain"}}</option>
+</select></label>
+<label>{{t "mlists.dynamicOp"}}
+<select name="rule_op">
+<option value="equals">{{t "mlists.opEquals"}}</option>
+<option value="not_equals">{{t "mlists.opNotEquals"}}</option>
+<option value="contains">{{t "mlists.opContains"}}</option>
+<option value="not_contains">{{t "mlists.opNotContains"}}</option>
+<option value="starts_with">{{t "mlists.opStartsWith"}}</option>
+</select></label>
+<label>{{t "mlists.dynamicValue"}} <input type="text" name="rule_value" placeholder="Engineering"></label>
+<label>{{t "mlists.dynamicExpr"}} <input type="text" name="expression" placeholder="department='Engineering' AND office='Istanbul'"></label>
 <button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "plus"}}"/></svg>{{t "mlists.add"}}</button>
 </form>
 </section>

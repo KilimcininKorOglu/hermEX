@@ -15,7 +15,7 @@ import { useBusyGate } from "@/hooks/useBusyGate"
  */
 export function GroupsPage() {
   const { t } = useI18n()
-  const [groups, setGroups] = useState<{ address: string; ldapMastered?: boolean; computed?: boolean }[]>([])
+  const [groups, setGroups] = useState<{ address: string; ldapMastered?: boolean; computed?: boolean; listType?: number; dynamic?: boolean }[]>([])
   const [loading, setLoading] = useState(true)
   const [selected, setSelected] = useState<string>("")
   const [members, setMembers] = useState<string>("")
@@ -120,6 +120,7 @@ export function GroupsPage() {
               const selectedGroup = groups.find((g) => g.address === selected)
               const mastered = selectedGroup?.ldapMastered ?? false
               const computed = selectedGroup?.computed ?? false
+              const dynamic = selectedGroup?.dynamic ?? false
               const readOnly = mastered || computed
               return (
                 <div className="space-y-3">
@@ -146,7 +147,10 @@ export function GroupsPage() {
                   {mastered && !computed && (
                     <p className="text-xs text-muted-foreground">{t("groups.managedBySync")}</p>
                   )}
-                  {computed && (
+                  {computed && dynamic && (
+                    <p className="text-xs text-muted-foreground">{t("groups.dynamicList")}</p>
+                  )}
+                  {computed && !dynamic && (
                     <p className="text-xs text-muted-foreground">{t("groups.computedList")}</p>
                   )}
                   <textarea

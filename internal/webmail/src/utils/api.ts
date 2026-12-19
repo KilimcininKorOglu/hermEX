@@ -1908,8 +1908,8 @@ class API {
   }
 
   // getGroups lists the distribution lists the caller owns (the managedBy owner).
-  async getGroups(): Promise<{ address: string; ldapMastered?: boolean; computed?: boolean }[]> {
-    return this.get<{ address: string; ldapMastered?: boolean; computed?: boolean }[]>('/groups')
+  async getGroups(): Promise<{ address: string; ldapMastered?: boolean; computed?: boolean; listType?: number; dynamic?: boolean }[]> {
+    return this.get<{ address: string; ldapMastered?: boolean; computed?: boolean; listType?: number; dynamic?: boolean }[]>('/groups')
   }
 
   // getGroupMembers returns the members of a group the caller owns.

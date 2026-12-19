@@ -162,6 +162,18 @@ func (r loginRow) eligible() bool {
 // exactly one of users.username, altnames.altname, or aliases.aliasname. Zero
 // rows (no such address) and more than one (ambiguous) are both a non-match.
 func (d *SQLDirectory) resolve(addr string) (row loginRow, ok bool, err error) {
+	row, ok, err = d.resolveDirect(addr)
+	if err != nil || ok {
+		return row, ok, err
+	}
+	rewritten, mirrored, rErr := d.rewriteDomainAlias(addr)
+	if rErr != nil || !mirrored {
+		return loginRow{}, false, rErr
+	}
+	return d.resolveDirect(rewritten)
+}
+
+func (d *SQLDirectory) resolveDirect(addr string) (row loginRow, ok bool, err error) {
 	const q = `
 SELECT u.id, u.password, u.maildir, u.address_status, u.display_type, d.domain_status, u.externid, u.domain_id, d.org_id, u.homeserver, u.must_change_password, u.nt_hash
   FROM users u JOIN domains d ON u.domain_id = d.id
@@ -370,24 +382,48 @@ func (d *SQLDirectory) Resolve(address string) (string, bool) {
 // parsing) is active for the named domain. An unknown or inactive domain reports
 // false.
 func (d *SQLDirectory) PlusAddressingEnabled(domain string) bool {
+	dom := strings.ToLower(strings.TrimSpace(domain))
 	var flag int
 	err := d.db.QueryRow(
 		`SELECT plus_addressing FROM domains WHERE domainname = ? AND domain_status = 0`,
-		strings.ToLower(strings.TrimSpace(domain))).Scan(&flag)
-	if err != nil {
+		dom).Scan(&flag)
+	if err == nil {
+		return flag != 0
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
 		return false
 	}
-	return flag != 0
+	canon, ok, cErr := d.resolveCanonicalDomain(dom)
+	if cErr != nil || !ok || strings.EqualFold(canon, dom) {
+		return false
+	}
+	err = d.db.QueryRow(
+		`SELECT plus_addressing FROM domains WHERE domainname = ? AND domain_status = 0`,
+		canon).Scan(&flag)
+	return err == nil && flag != 0
 }
 
 // IsLocalDomain implements LocalDomains: a domain is local when it exists in the
-// domains table and is active (domain_status = 0). The lookup is
-// case-insensitive, matching how domain names are stored.
+// domains table and is active (domain_status = 0), or when it is an active
+// domain alias targeting an active primary domain.
 func (d *SQLDirectory) IsLocalDomain(domain string) (bool, error) {
+	dom := strings.ToLower(strings.TrimSpace(domain))
 	var one int
 	err := d.db.QueryRow(
 		`SELECT 1 FROM domains WHERE domainname = ? AND domain_status = 0`,
-		strings.ToLower(strings.TrimSpace(domain))).Scan(&one)
+		dom).Scan(&one)
+	if err == nil {
+		return true, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	err = d.db.QueryRow(
+		`SELECT 1
+		   FROM domain_aliases da
+		   JOIN domains d ON d.id = da.target_domain_id
+		  WHERE da.alias_domain = ? AND da.status = 0 AND d.domain_status = 0`,
+		dom).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -404,9 +440,24 @@ func (d *SQLDirectory) IsLocalDomain(domain string) (bool, error) {
 // send-as-self only).
 func (d *SQLDirectory) Identities(login string) (out []string, err error) {
 	login = strings.ToLower(strings.TrimSpace(login))
+	id, username, found, err := d.lookupIdentityOwner(login)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return d.identitiesFallback(login)
+	}
+	base, err := d.directIdentities(id, username)
+	if err != nil {
+		return nil, err
+	}
+	return d.expandDomainAliasIdentities(base)
+}
+
+func (d *SQLDirectory) lookupIdentityOwner(login string) (int64, string, bool, error) {
 	var id int64
 	var username string
-	err = d.db.QueryRow(`
+	err := d.db.QueryRow(`
 SELECT u.id, u.username FROM users u WHERE u.username = ?
 UNION
 SELECT u.id, u.username FROM users u JOIN aliases al ON al.mainname = u.username WHERE al.aliasname = ?
@@ -414,22 +465,28 @@ UNION
 SELECT u.id, u.username FROM users u JOIN altnames a ON a.user_id = u.id WHERE a.altname = ?
 LIMIT 1`, login, login, login).Scan(&id, &username)
 	if errors.Is(err, sql.ErrNoRows) {
-		sub := subaddress.Parse(login)
-		if sub.OK && d.PlusAddressingEnabled(AddressDomain(login)) {
-			return d.Identities(sub.Base)
-		}
-		return nil, nil
+		return 0, "", false, nil
 	}
 	if err != nil {
-		return nil, err
+		return 0, "", false, err
 	}
-	// A domain-qualified identity is only reported while this server still hosts
-	// its domain. The address it names is what the webmail compose gate and the
-	// SMTP submission MAIL FROM check accept as a From, so one left behind, by a
-	// domain that was purged out from under it or by a row predating the checks in
-	// CreateAlias, would let the account keep originating mail claiming an address
-	// the operator no longer has any authority over. A bare value carries no
-	// domain to claim and serves the alternative-login path, so it is kept.
+	return id, username, true, nil
+}
+
+func (d *SQLDirectory) identitiesFallback(login string) ([]string, error) {
+	if rewritten, ok, err := d.rewriteDomainAlias(login); err != nil {
+		return nil, err
+	} else if ok {
+		return d.Identities(rewritten)
+	}
+	sub := subaddress.Parse(login)
+	if sub.OK && d.PlusAddressingEnabled(AddressDomain(login)) {
+		return d.Identities(sub.Base)
+	}
+	return nil, nil
+}
+
+func (d *SQLDirectory) directIdentities(id int64, username string) (out []string, err error) {
 	out = []string{username}
 	rows, err := d.db.Query(`
 SELECT aliasname FROM aliases
@@ -453,6 +510,50 @@ SELECT altname FROM altnames
 		out = append(out, a)
 	}
 	return out, rows.Err()
+}
+
+func (d *SQLDirectory) expandDomainAliasIdentities(base []string) ([]string, error) {
+	seen := make(map[string]bool, len(base))
+	out := make([]string, 0, len(base))
+	aliasCache := map[string][]string{}
+	for i := range base {
+		addr := strings.ToLower(strings.TrimSpace(base[i]))
+		if addr != "" && !seen[addr] {
+			seen[addr] = true
+			out = append(out, base[i])
+		}
+		var err error
+		out, err = d.appendAliasesForIdentity(out, seen, aliasCache, addr)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func (d *SQLDirectory) appendAliasesForIdentity(out []string, seen map[string]bool, cache map[string][]string, addr string) ([]string, error) {
+	at := strings.LastIndexByte(addr, '@')
+	if at <= 0 || at == len(addr)-1 {
+		return out, nil
+	}
+	local, dom := addr[:at+1], addr[at+1:]
+	aliases, cached := cache[dom]
+	if !cached {
+		loaded, err := d.aliasDomainsForTarget(dom, true)
+		if err != nil {
+			return nil, err
+		}
+		cache[dom] = loaded
+		aliases = loaded
+	}
+	for i := range aliases {
+		cand := local + aliases[i]
+		if !seen[cand] {
+			seen[cand] = true
+			out = append(out, cand)
+		}
+	}
+	return out, nil
 }
 
 // Maildirs implements MailboxLister: the distinct store paths of every
@@ -876,6 +977,12 @@ func (d *SQLDirectory) CreateDomain(domainname, homedir string) (int64, error) {
 	if err := ValidateDomain(domainname); err != nil {
 		return 0, err
 	}
+	lowDom := strings.ToLower(domainname)
+	if exists, err := domainAliasExists(d.db, lowDom); err != nil {
+		return 0, err
+	} else if exists {
+		return 0, fmt.Errorf("directory: %q already exists as a domain alias", lowDom)
+	}
 	hs, err := d.DefaultHomeserver()
 	if err != nil {
 		return 0, err
@@ -883,7 +990,7 @@ func (d *SQLDirectory) CreateDomain(domainname, homedir string) (int64, error) {
 	res, err := d.db.Exec(
 		`INSERT INTO domains (domainname, homedir, org_id, homeserver, domain_status)
 		 VALUES (?, ?, 0, ?, 0)`,
-		strings.ToLower(domainname), homedir, hs)
+		lowDom, homedir, hs)
 	if err != nil {
 		return 0, err
 	}
@@ -896,7 +1003,6 @@ func (d *SQLDirectory) CreateDomain(domainname, homedir string) (int64, error) {
 	if lerr != nil {
 		return 0, lerr
 	}
-	lowDom := strings.ToLower(domainname)
 	d.EmitWebhookEvent(WebhookEvent{
 		EventType:  WebhookEventDirectoryDomainCreated,
 		DomainID:   domID,
@@ -1424,27 +1530,55 @@ func privilegesFromBits(priv uint32) ServicePrivileges {
 	}
 }
 
+// CanonicalAccount resolves a login (primary username, alias, altname, or active
+// domain-alias mirror) to the account's primary username. Unlike CanonicalLogin,
+// which stays strict for ACL grants, this backs interactive login normalization.
+func (d *SQLDirectory) CanonicalAccount(login string) (string, bool) {
+	row, ok, err := d.resolve(strings.ToLower(strings.TrimSpace(login)))
+	if err != nil || !ok {
+		return "", false
+	}
+	var username string
+	if qErr := d.db.QueryRow(`SELECT username FROM users WHERE id = ?`, row.id).Scan(&username); qErr != nil {
+		return "", false
+	}
+	return username, true
+}
+
 // Privileges reports a user's permitted login services, derived from
-// privilege_bits; ok is false when no user has that username.
+// privilege_bits; ok is false when no user resolves from that login.
 func (d *SQLDirectory) Privileges(user string) (ServicePrivileges, bool) {
 	u, ok, err := d.GetUser(user)
 	if err != nil {
 		d.warn("directory.privileges.fail", err, logging.Fields{"user": user})
 		return ServicePrivileges{}, false
 	}
-	if !ok {
+	if ok {
+		return ServicePrivileges{
+			POP3IMAP:  u.POP3IMAP,
+			SMTP:      u.SMTP,
+			ChgPasswd: u.ChgPasswd,
+			Web:       u.Web,
+			EAS:       u.EAS,
+			DAV:       u.DAV,
+			Sieve:     u.Sieve,
+			JMAP:      u.JMAP,
+		}, true
+	}
+	row, found, rErr := d.resolve(strings.ToLower(strings.TrimSpace(user)))
+	if rErr != nil {
+		d.warn("directory.privileges.fail", rErr, logging.Fields{"user": user})
 		return ServicePrivileges{}, false
 	}
-	return ServicePrivileges{
-		POP3IMAP:  u.POP3IMAP,
-		SMTP:      u.SMTP,
-		ChgPasswd: u.ChgPasswd,
-		Web:       u.Web,
-		EAS:       u.EAS,
-		DAV:       u.DAV,
-		Sieve:     u.Sieve,
-		JMAP:      u.JMAP,
-	}, true
+	if !found {
+		return ServicePrivileges{}, false
+	}
+	var priv uint32
+	if qErr := d.db.QueryRow(`SELECT privilege_bits FROM users WHERE id = ?`, row.id).Scan(&priv); qErr != nil {
+		d.warn("directory.privileges.fail", qErr, logging.Fields{"user": user})
+		return ServicePrivileges{}, false
+	}
+	return privilegesFromBits(priv), true
 }
 
 // UserUpdate is the editable subset of a user's record. Identity fields
@@ -1846,6 +1980,9 @@ SELECT f.forward_type, f.destination FROM forwards f
    UNION SELECT u.username FROM users u JOIN aliases al ON al.mainname = u.username WHERE al.aliasname = ?
    LIMIT 1)`, addr, addr, addr).Scan(&fi.Type, &fi.Destination)
 	if errors.Is(err, sql.ErrNoRows) {
+		if rewritten, ok, rErr := d.rewriteDomainAlias(addr); rErr == nil && ok {
+			return d.GetForward(rewritten)
+		}
 		sub := subaddress.Parse(addr)
 		if sub.OK && d.PlusAddressingEnabled(AddressDomain(addr)) {
 			return d.GetForward(sub.Base)

@@ -102,3 +102,28 @@ func TestGetMatchesMemberOfNonList(t *testing.T) {
 		t.Errorf("member expansion of a non-list = (%#x, %d mids), want (ecSuccess, 0)", r.result, len(r.mids))
 	}
 }
+
+func TestGetMatchesExpandsDynamicListViaAliasDomain(t *testing.T) {
+	g := memberGAL{
+		entries: []directory.GALEntry{
+			{DisplayName: "eng", Address: "eng@hermex.test", DisplayType: mapi.DisplayTypeDistList},
+			{DisplayName: "alice", Address: "alice@hermex.test"},
+			{DisplayName: "carol", Address: "carol@hermex.test"},
+		},
+		members: map[string][]string{
+			"eng@hermex.test": {"alice@hermex.test", "carol@hermex.test"},
+		},
+	}
+	s := NewServer(g, testGUID)
+	snap := s.snapshot(testCaller)
+	engMID, ok := snap.byAddress("eng@hermex.test")
+	if !ok {
+		t.Fatal("eng list not found in GAL")
+	}
+	r := s.getMatchesCore(getMatchesRequest{
+		stat: stat{sortType: sortTypeDisplayName, codePage: 1252, containerID: uint32(mapi.PrEmsAbMember), curRec: engMID},
+	}, testCaller)
+	if r.result != ecSuccess || len(r.mids) != 2 {
+		t.Fatalf("dynamic list NSPI expansion = (%#x, %d mids), want (ecSuccess, 2)", r.result, len(r.mids))
+	}
+}

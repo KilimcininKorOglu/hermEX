@@ -85,13 +85,24 @@ func (d *SQLDirectory) ResolveCatchAll(address string) (string, bool) {
 	if at <= 0 || at == len(address)-1 {
 		return "", false
 	}
+	if path, ok := d.resolveCatchAllDomain(address[at+1:]); ok {
+		return path, true
+	}
+	canon, ok, err := d.resolveCanonicalDomain(address[at+1:])
+	if err != nil || !ok || strings.EqualFold(canon, address[at+1:]) {
+		return "", false
+	}
+	return d.resolveCatchAllDomain(canon)
+}
+
+func (d *SQLDirectory) resolveCatchAllDomain(domain string) (string, bool) {
 	var maildir string
 	var addrStatus, domainStatus int
 	err := d.db.QueryRow(`
 SELECT u.maildir, u.address_status, dm.domain_status
   FROM domains dm
   JOIN users u ON u.id = dm.catchall_user_id
- WHERE dm.domainname = ?`, address[at+1:]).Scan(&maildir, &addrStatus, &domainStatus)
+ WHERE dm.domainname = ?`, domain).Scan(&maildir, &addrStatus, &domainStatus)
 	if err != nil || maildir == "" || domainStatus != 0 {
 		return "", false
 	}

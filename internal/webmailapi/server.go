@@ -695,12 +695,13 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.limiter.Succeed(addr, req.Email)
+	loginUser := s.canonicalLoginUser(req.Email)
 	// The credentials are right; the account may still be barred from this service.
 	// Checked here, after the throttle is cleared, so a correct password is never
 	// counted as a guess, and before any token is minted or session recorded, so a
 	// barred account leaves nothing behind. 403 rather than 401: the identity is
 	// established, the authorization is not.
-	if !s.webLoginAllowed(req.Email) {
+	if !s.webLoginAllowed(loginUser) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "webmail access is disabled for this account"})
 		return
 	}
@@ -709,17 +710,29 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	// no session is recorded until the second factor is cleared. A directory that
 	// cannot answer refuses the login rather than admitting it, because the
 	// permissive answer here is the one that skips the second factor entirely.
-	enrolled, err := s.secondFactorEnabled(req.Email)
+	enrolled, err := s.secondFactorEnabled(loginUser)
 	if err != nil {
-		logError("second-factor-check", err, logging.Fields{"user": req.Email})
+		logError("second-factor-check", err, logging.Fields{"user": loginUser})
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	if enrolled {
-		s.issuePendingSession(w, r, req.Email, mbox)
+		s.issuePendingSession(w, r, loginUser, mbox)
 		return
 	}
-	s.issueSession(w, r, req.Email, mbox)
+	s.issueSession(w, r, loginUser, mbox)
+}
+
+func (s *Server) canonicalLoginUser(raw string) string {
+	type canonicalAccountResolver interface {
+		CanonicalAccount(login string) (string, bool)
+	}
+	if r, ok := s.auth.(canonicalAccountResolver); ok {
+		if canon, found := r.CanonicalAccount(raw); found && canon != "" {
+			return canon
+		}
+	}
+	return raw
 }
 
 // setSessionCookie writes the session cookie for a minted token.

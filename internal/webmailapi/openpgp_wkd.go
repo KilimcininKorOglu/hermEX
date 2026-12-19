@@ -71,9 +71,38 @@ func (s *Server) lookupActiveWKDDomain(domain string) (directory.DomainInfo, wkd
 		logError("wkd-list-domains", err, logging.Fields{"domain": domain})
 		return directory.DomainInfo{}, nil, false
 	}
+	byID := make(map[int64]directory.DomainInfo, len(domains))
 	for _, d := range domains {
-		if d.Status == 0 && d.WKDEnabled && strings.EqualFold(d.Name, domain) {
+		if d.Status != 0 {
+			continue
+		}
+		byID[d.ID] = d
+		if d.WKDEnabled && strings.EqualFold(d.Name, domain) {
 			return d, lister, true
+		}
+	}
+	return s.lookupActiveWKDAliasDomain(domain, byID, lister)
+}
+
+func (s *Server) lookupActiveWKDAliasDomain(domain string, activeTargets map[int64]directory.DomainInfo, lister wkdDomainLister) (directory.DomainInfo, wkdDomainLister, bool) {
+	type domainAliasLister interface {
+		ListDomainAliases() ([]directory.DomainAlias, error)
+	}
+	al, ok := s.accounts.(domainAliasLister)
+	if !ok {
+		return directory.DomainInfo{}, nil, false
+	}
+	aliases, err := al.ListDomainAliases()
+	if err != nil {
+		logError("wkd-list-domain-aliases", err, logging.Fields{"domain": domain})
+		return directory.DomainInfo{}, nil, false
+	}
+	for i := range aliases {
+		a := aliases[i]
+		if a.Status == 0 && a.WKDEnabled && strings.EqualFold(a.AliasDomain, domain) {
+			if target, active := activeTargets[a.TargetDomainID]; active {
+				return target, lister, true
+			}
 		}
 	}
 	return directory.DomainInfo{}, nil, false

@@ -81,7 +81,13 @@ func (s *Server) handleGroups(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]map[string]any, 0, len(owned))
 	for _, l := range owned {
-		out = append(out, map[string]any{"address": l.Listname, "ldapMastered": l.LDAPMastered, "computed": l.ListType != 0})
+		out = append(out, map[string]any{
+			"address":      l.Listname,
+			"ldapMastered": l.LDAPMastered,
+			"computed":     l.ListType != 0,
+			"listType":     l.ListType,
+			"dynamic":      l.ListType == directory.MListTypeDynamic,
+		})
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -99,16 +105,47 @@ func (s *Server) handleGroupMembers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	addr := r.URL.Query().Get("address")
-	if !ownsList(gd, s.accounts, c.Email, addr) {
+	info, owned := findOwnedList(gd, s.accounts, c.Email, addr)
+	if !owned {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "you do not own this group"})
 		return
 	}
-	members, err := gd.ListMembers(addr)
+	members, err := loadOwnedGroupMembers(gd, info)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load members"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"address": addr, "members": members})
+}
+
+func findOwnedList(gd groupDir, accounts directory.Accounts, email, addr string) (directory.MListInfo, bool) {
+	addr = strings.ToLower(strings.TrimSpace(addr))
+	if addr == "" {
+		return directory.MListInfo{}, false
+	}
+	owned, err := ownedInScope(gd, accounts, email)
+	if err != nil {
+		return directory.MListInfo{}, false
+	}
+	for _, l := range owned {
+		if strings.ToLower(l.Listname) == addr {
+			return l, true
+		}
+	}
+	return directory.MListInfo{}, false
+}
+
+func loadOwnedGroupMembers(gd groupDir, info directory.MListInfo) ([]string, error) {
+	if info.ListType != directory.MListTypeNormal {
+		if br, ok := gd.(directory.MListMemberBrowser); ok {
+			members, found, err := br.BrowseMListMembers(info.Listname)
+			if err != nil || !found {
+				return nil, err
+			}
+			return members, nil
+		}
+	}
+	return gd.ListMembers(info.Listname)
 }
 
 // handleGroupSetMembers replaces the members of a list the caller owns. The SPA may

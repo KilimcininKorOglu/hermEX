@@ -13,8 +13,72 @@
 <div class="stack">
 <section class="card">
 {{template "card-head" (dict "Icon" "users" "Title" "mlistDetail.membersTitle" "Desc" "mlistDetail.membersDesc")}}
-{{if ne .List.ListType 0}}
+{{if eq .List.ListType 3}}
+<p class="hint">{{t "mlistDetail.dynamicList"}}</p>
+{{with index .ReadFailed "filter"}}<p class="error">{{t .}}</p>{{else}}
+<form class="form-grid" hx-put="/admin/ui/mlists/{{.List.Listname}}/filter" hx-target="#user-status" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "mlistDetail.matchMode"}}
+<select name="match_mode">
+<option value="all"{{if ne .Filter.MatchMode "any"}} selected{{end}}>{{t "mlistDetail.matchAll"}}</option>
+<option value="any"{{if eq .Filter.MatchMode "any"}} selected{{end}}>{{t "mlistDetail.matchAny"}}</option>
+</select></label>
+<label class="check"><input type="checkbox" name="include_shared" value="1"{{if .Filter.IncludeShared}} checked{{end}}> {{t "mlistDetail.includeShared"}}</label>
+<label class="check"><input type="checkbox" name="include_rooms" value="1"{{if .Filter.IncludeRooms}} checked{{end}}> {{t "mlistDetail.includeRooms"}}</label>
+{{range .Filter.Rules}}
+<label>{{t "mlists.dynamicField"}}
+<select name="rule_field">
+<option value="department"{{if eq .Field "department"}} selected{{end}}>{{t "mlists.fieldDepartment"}}</option>
+<option value="office"{{if eq .Field "office"}} selected{{end}}>{{t "mlists.fieldOffice"}}</option>
+<option value="title"{{if eq .Field "title"}} selected{{end}}>{{t "mlists.fieldTitle"}}</option>
+<option value="company"{{if eq .Field "company"}} selected{{end}}>{{t "mlists.fieldCompany"}}</option>
+<option value="domain"{{if eq .Field "domain"}} selected{{end}}>{{t "mlists.fieldDomain"}}</option>
+</select></label>
+<label>{{t "mlists.dynamicOp"}}
+<select name="rule_op">
+<option value="equals"{{if eq .Operator "equals"}} selected{{end}}>{{t "mlists.opEquals"}}</option>
+<option value="not_equals"{{if eq .Operator "not_equals"}} selected{{end}}>{{t "mlists.opNotEquals"}}</option>
+<option value="contains"{{if eq .Operator "contains"}} selected{{end}}>{{t "mlists.opContains"}}</option>
+<option value="not_contains"{{if eq .Operator "not_contains"}} selected{{end}}>{{t "mlists.opNotContains"}}</option>
+<option value="starts_with"{{if eq .Operator "starts_with"}} selected{{end}}>{{t "mlists.opStartsWith"}}</option>
+</select></label>
+<label>{{t "mlists.dynamicValue"}} <input type="text" name="rule_value" value="{{.Value}}"></label>
+{{end}}
+<label>{{t "mlists.dynamicField"}}
+<select name="rule_field">
+<option value="department">{{t "mlists.fieldDepartment"}}</option>
+<option value="office">{{t "mlists.fieldOffice"}}</option>
+<option value="title">{{t "mlists.fieldTitle"}}</option>
+<option value="company">{{t "mlists.fieldCompany"}}</option>
+<option value="domain">{{t "mlists.fieldDomain"}}</option>
+</select></label>
+<label>{{t "mlists.dynamicOp"}}
+<select name="rule_op">
+<option value="equals">{{t "mlists.opEquals"}}</option>
+<option value="not_equals">{{t "mlists.opNotEquals"}}</option>
+<option value="contains">{{t "mlists.opContains"}}</option>
+<option value="not_contains">{{t "mlists.opNotContains"}}</option>
+<option value="starts_with">{{t "mlists.opStartsWith"}}</option>
+</select></label>
+<label>{{t "mlists.dynamicValue"}} <input type="text" name="rule_value" placeholder="{{t "mlistDetail.addRulePlaceholder"}}"></label>
+<label>{{t "mlists.dynamicExpr"}} <textarea name="expression" rows="2" placeholder="department='Engineering' AND office='Istanbul'">{{.Filter.Expression}}</textarea></label>
+<label>{{t "mlistDetail.excludeAddresses"}} <textarea name="exclude_addresses" rows="3" placeholder="contractor@example.com">{{.ExcludeText}}</textarea></label>
+<div class="actions">
+<button type="submit">{{t "mlistDetail.saveFilter"}}</button>
+<button type="button" hx-post="/admin/ui/mlists/{{.List.Listname}}/preview" hx-include="closest form" hx-target="#mlist-preview" hx-swap="outerHTML"
+        hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>{{t "mlistDetail.previewMembers"}}</button>
+</div>
+</form>
+{{end}}
+<div id="mlist-preview">
+<h3>{{t "mlistDetail.liveMembers"}} ({{len .ComputedMembers}})</h3>
+{{with index .ReadFailed "members"}}<p class="error">{{t .}}</p>{{else}}
+<ul>{{range .ComputedMembers}}<li><code>{{.}}</code></li>{{else}}<li class="muted">{{t "mlistDetail.noComputedMembers"}}</li>{{end}}</ul>
+{{end}}
+</div>
+{{else if ne .List.ListType 0}}
 <p class="hint">{{t "mlistDetail.computedList"}}</p>
+<ul>{{range .ComputedMembers}}<li><code>{{.}}</code></li>{{else}}<li class="muted">{{t "mlistDetail.noComputedMembers"}}</li>{{end}}</ul>
 {{else}}{{with index .ReadFailed "members"}}<p class="error">{{t .}}</p>{{else}}
 <form hx-put="/admin/ui/mlists/{{.List.Listname}}/members" hx-target="#user-status" hx-swap="outerHTML"
       hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
@@ -57,3 +121,10 @@
 </main>
 </div>
 {{template "foot" .}}{{end}}
+
+{{define "mlist-preview"}}<div id="mlist-preview">
+{{if .Error}}<p class="error">{{t .Error}}</p>{{else}}
+<h3>{{t "mlistDetail.liveMembers"}} ({{.Count}})</h3>
+<ul>{{range .Members}}<li><code>{{.}}</code></li>{{else}}<li class="muted">{{t "mlistDetail.noComputedMembers"}}</li>{{end}}</ul>
+{{end}}
+</div>{{end}}

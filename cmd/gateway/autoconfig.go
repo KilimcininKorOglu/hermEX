@@ -65,7 +65,7 @@ func withAutoconfig(hostname string, dir domainLister, logger *logging.Logger, n
 			http.Error(w, "no configuration", http.StatusNotFound)
 			return
 		}
-		hosted, err := isActiveDomain(dir, domain)
+		hosted, targetDom, err := resolveActiveAutoconfigDomain(dir, domain)
 		if err != nil {
 			logger.Emit(logging.Event{Level: logging.LevelError, Subsystem: logging.Gateway,
 				Name: "autoconfig.failed", RemoteAddr: serve.ClientAddr(r), Err: err.Error()})
@@ -76,7 +76,7 @@ func withAutoconfig(hostname string, dir domainLister, logger *logging.Logger, n
 			http.Error(w, "no configuration", http.StatusNotFound)
 			return
 		}
-		auths := autoconfigAuthModes(dir, domain)
+		auths := autoconfigAuthModes(dir, targetDom)
 		if err := writeClientConfig(w, hostname, domain, auths); err != nil {
 			logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.Gateway,
 				Name: "autoconfig.write.fail", RemoteAddr: serve.ClientAddr(r), Err: err.Error()})
@@ -98,17 +98,45 @@ func autoconfigDomain(r *http.Request) string {
 	return strings.TrimPrefix(host, "autoconfig.")
 }
 
-func isActiveDomain(dir domainLister, domain string) (bool, error) {
-	domains, err := dir.ListDomains()
-	if err != nil {
-		return false, err
+func resolveAutoconfigAlias(dir domainLister, activeTargets map[int64]string, domain string) (bool, string, error) {
+	type domainAliasLister interface {
+		ListDomainAliases() ([]directory.DomainAlias, error)
 	}
-	for _, d := range domains {
-		if d.Status == 0 && strings.EqualFold(d.Name, domain) {
-			return true, nil
+	al, ok := dir.(domainAliasLister)
+	if !ok {
+		return false, "", nil
+	}
+	aliases, err := al.ListDomainAliases()
+	if err != nil {
+		return false, "", err
+	}
+	for i := range aliases {
+		a := aliases[i]
+		if a.Status == 0 && strings.EqualFold(a.AliasDomain, domain) {
+			if target, active := activeTargets[a.TargetDomainID]; active {
+				return true, target, nil
+			}
 		}
 	}
-	return false, nil
+	return false, "", nil
+}
+
+func resolveActiveAutoconfigDomain(dir domainLister, domain string) (bool, string, error) {
+	domains, err := dir.ListDomains()
+	if err != nil {
+		return false, "", err
+	}
+	activeTargets := map[int64]string{}
+	for _, d := range domains {
+		if d.Status != 0 {
+			continue
+		}
+		activeTargets[d.ID] = d.Name
+		if strings.EqualFold(d.Name, domain) {
+			return true, d.Name, nil
+		}
+	}
+	return resolveAutoconfigAlias(dir, activeTargets, domain)
 }
 
 func autoconfigAuthModes(dir domainLister, domain string) []string {

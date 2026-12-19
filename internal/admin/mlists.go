@@ -20,10 +20,14 @@ type mlistView struct {
 
 // mlistTypeLabel names a list_type for display.
 func mlistTypeLabel(t int) string {
-	if t == 2 {
+	switch t {
+	case directory.MListTypeDomain:
 		return "mlists.typeDomain"
+	case directory.MListTypeDynamic:
+		return "mlists.typeDynamic"
+	default:
+		return "mlists.typeNormal"
 	}
-	return "mlists.typeNormal"
 }
 
 // mlistPrivLabel names a list_privilege for display.
@@ -86,10 +90,10 @@ func (s *Server) handleUICreateMList(w http.ResponseWriter, r *http.Request) {
 	case "":
 		errMsg = "mlists.addressRequired"
 	default:
-		// A value that is not a number reads as -1, which the directory refuses:
-		// read as 0 it would create an ordinary list anyone may post to.
 		listType, listPriv := formInt(r, "type"), formInt(r, "privilege")
-		if _, err := s.dir.CreateMList(name, listType, listPriv); err != nil {
+		if listType == directory.MListTypeDynamic {
+			errMsg = s.createDynamicMListFromUI(name, listPriv, r)
+		} else if _, err := s.dir.CreateMList(name, listType, listPriv); err != nil {
 			errMsg = s.notice("mlists.createFailed", err)
 		}
 	}
@@ -130,17 +134,59 @@ func (s *Server) handleUIMListDetail(w http.ResponseWriter, r *http.Request) {
 		"Nav": "mlists", "CSRF": csrfCookieValue(r), "ReadFailed": failed,
 		"List": mlistViewOf(*info), "Owner": info.Owner,
 	}
-	// A save replaces the whole list with the textarea, so a list that could not be
-	// read hides its form: saving the empty textarea would remove every entry.
-	members, err := s.dir.ListMembers(addr)
-	if s.noteRead(failed, "members", "what.members", err) {
-		data["Members"] = strings.Join(members, "\n")
+	switch info.ListType {
+	case directory.MListTypeDynamic:
+		s.fillDynamicMListDetail(data, failed, addr)
+	case directory.MListTypeDomain:
+		s.fillComputedMListMembers(data, failed, addr)
+	default:
+		members, mErr := s.dir.ListMembers(addr)
+		if s.noteRead(failed, "members", "what.members", mErr) {
+			data["Members"] = strings.Join(members, "\n")
+		}
 	}
 	specifieds, err := s.dir.ListSpecifieds(addr)
 	if s.noteRead(failed, "specifieds", "what.permittedSenders", err) {
 		data["Specifieds"] = strings.Join(specifieds, "\n")
 	}
 	s.render(w, r, "mlist_detail.html", data)
+}
+
+func (s *Server) createDynamicMListFromUI(name string, listPriv int, r *http.Request) string {
+	ds, ok := s.dynamicGroupStore()
+	if !ok {
+		return "mlistDetail.dynamicUnavailable"
+	}
+	filter := parseDynamicFilterFromForm(r)
+	if _, err := ds.CreateDynamicMList(name, listPriv, filter); err != nil {
+		return s.notice("mlists.createFailed", err)
+	}
+	return ""
+}
+
+func (s *Server) fillDynamicMListDetail(data map[string]any, failed readFailures, addr string) {
+	ds, ok := s.dynamicGroupStore()
+	if !ok {
+		data["DynamicUnavailable"] = true
+		return
+	}
+	filter, found, err := ds.GetDynamicMListFilter(addr)
+	if s.noteRead(failed, "filter", "what.mlistFilter", err) && found {
+		data["Filter"] = filter
+		data["ExcludeText"] = strings.Join(filter.ExcludeAddresses, "\n")
+	}
+	s.fillComputedMListMembers(data, failed, addr)
+}
+
+func (s *Server) fillComputedMListMembers(data map[string]any, failed readFailures, addr string) {
+	ds, ok := s.dynamicGroupStore()
+	if !ok {
+		return
+	}
+	members, found, err := ds.BrowseMListMembers(addr)
+	if s.noteRead(failed, "members", "what.members", err) && found {
+		data["ComputedMembers"] = members
+	}
 }
 
 // handleUIMListMembers saves a list's explicit members from the form and returns
@@ -195,6 +241,8 @@ func (s *Server) mlistStatus(found bool, err error, what string) map[string]any 
 		data["Error"] = "mlistDetail.ownerScope"
 	case errors.Is(err, directory.ErrMListComputed):
 		data["Error"] = "mlistDetail.computedList"
+	case errors.Is(err, directory.ErrMListNotDynamic):
+		data["Error"] = "mlistDetail.notDynamic"
 	case errors.Is(err, directory.ErrLDAPMastered):
 		data["Error"] = "mlistDetail.ldapMastered"
 	case err != nil:

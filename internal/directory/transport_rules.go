@@ -654,6 +654,17 @@ func (d *SQLDirectory) DomainScope(domain string) (domainID, orgID int64, found 
 		return 0, 0, false, nil
 	}
 	err = d.db.QueryRow(`SELECT id, org_id FROM domains WHERE domainname = ?`, dom).Scan(&domainID, &orgID)
+	if err == nil {
+		return domainID, orgID, true, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return 0, 0, false, err
+	}
+	err = d.db.QueryRow(
+		`SELECT d.id, d.org_id
+		   FROM domain_aliases da
+		   JOIN domains d ON d.id = da.target_domain_id
+		  WHERE da.alias_domain = ? AND da.status = 0 AND d.domain_status = 0`, dom).Scan(&domainID, &orgID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, 0, false, nil
 	}

@@ -82,6 +82,11 @@
 {{template "card-head" (dict "Icon" "folder-open" "Title" "domainDetail.publicFoldersTitle" "Desc" "domainDetail.publicFoldersDesc")}}
 <div><a class="btn" href="/admin/ui/public-folders?domain={{.Domain.Name}}">{{t "domainDetail.managePublicFolders"}}<svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "chevron-right"}}"/></svg></a></div>
 </section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "globe" "Title" "domainDetail.aliasesTitle" "Desc" "domainDetail.aliasesDesc")}}
+{{template "domain-aliases-panel" .}}
+</section>
 </section>
 
 <section class="tabpanel">
@@ -559,4 +564,79 @@
 <button type="submit">{{t "domainDetail.cannedAdd"}}</button>
 </form>
 {{end}}
+</div>{{end}}
+
+{{define "domain-aliases-panel"}}<div id="domain-aliases-panel">
+{{if .Error}}<p class="error">{{t .Error}}</p>{{end}}
+{{if .AliasesError}}<p class="error">{{t .AliasesError}}</p>{{else}}
+<table class="grid">
+<thead><tr><th>{{t "domainDetail.aliasDomain"}}</th><th>{{t "domainDetail.status"}}</th><th>{{t "domainDetail.aliasOptions"}}</th><th>{{t "domainDetail.aliasDKIM"}}</th><th></th></tr></thead>
+<tbody>
+{{range .DomainAliases}}<tr>
+<td><code>{{.AliasDomain}}</code></td>
+<td>{{if eq .Status 0}}<span class="status status-ok">{{t "domains.active"}}</span>{{else}}<span class="status status-off">{{t "domains.suspended"}}</span>{{end}}</td>
+<td>
+<form class="inline-form" hx-put="/admin/ui/domains/{{$.DomainID}}/aliases/{{.ID}}" hx-target="#domain-aliases-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<select name="status">
+<option value="0"{{if eq .Status 0}} selected{{end}}>{{t "domains.active"}}</option>
+<option value="1"{{if eq .Status 1}} selected{{end}}>{{t "domains.suspended"}}</option>
+</select>
+<label class="check"><input type="checkbox" name="allow_send_as" value="1"{{if .AllowSendAs}} checked{{end}}> {{t "domainDetail.aliasSendAs"}}</label>
+<label class="check"><input type="checkbox" name="mta_sts_enabled" value="1"{{if .MTASTSEnabled}} checked{{end}}> MTA-STS</label>
+<label class="check"><input type="checkbox" name="wkd_enabled" value="1"{{if .WKDEnabled}} checked{{end}}> WKD</label>
+<label class="check"><input type="checkbox" name="dane_enabled" value="1"{{if .DANEEnabled}} checked{{end}}> DANE</label>
+<button type="submit" class="secondary">{{t "domainDetail.save"}}</button>
+</form>
+</td>
+<td>
+<div class="actions">
+<form hx-post="/admin/ui/domains/{{$.DomainID}}/aliases/{{.ID}}/dkim/generate" hx-target="#domain-aliases-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="secondary">{{t "domainDetail.aliasDKIMGen"}}</button>
+</form>
+<form hx-put="/admin/ui/domains/{{$.DomainID}}/aliases/{{.ID}}/dkim/enable" hx-target="#domain-aliases-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+{{if index $.AliasDKIMEnabled .ID}}<button type="submit" class="secondary">{{t "domainDetail.aliasDKIMDisable"}}</button>{{else}}<input type="hidden" name="enabled" value="1"><button type="submit" class="secondary">{{t "domainDetail.aliasDKIMEnable"}}</button>{{end}}
+</form>
+<form hx-post="/admin/ui/domains/{{$.DomainID}}/aliases/{{.ID}}/dkim/delete" hx-target="#domain-aliases-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="secondary">{{t "domainDetail.aliasDKIMDelete"}}</button>
+</form>
+</div>
+</td>
+<td class="actions">
+<button type="button" class="secondary" hx-get="/admin/ui/domains/{{$.DomainID}}/aliases/{{.ID}}/dns" hx-target="#domain-alias-dns-out" hx-swap="innerHTML">DNS</button>
+<button type="button" class="secondary" hx-get="/admin/ui/domains/{{$.DomainID}}/aliases/{{.ID}}/dnscheck" hx-target="#domain-alias-dns-out" hx-swap="innerHTML">{{t "domainDetail.checkDNS"}}</button>
+<form hx-post="/admin/ui/domains/{{$.DomainID}}/aliases/{{.ID}}/delete" hx-target="#domain-aliases-panel" hx-swap="outerHTML"
+      hx-confirm="{{t "domainDetail.aliasConfirmDelete" .AliasDomain}}"
+      hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="danger">{{t "domainDetail.aliasDelete"}}</button>
+</form>
+</td>
+</tr>
+{{else}}<tr><td colspan="5" class="empty">{{t "domainDetail.aliasNone"}}</td></tr>{{end}}
+</tbody>
+</table>
+<div id="domain-alias-dns-out"></div>
+<form class="form-grid" hx-post="/admin/ui/domains/{{.DomainID}}/aliases" hx-target="#domain-aliases-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "domainDetail.aliasDomain"}} <input type="text" name="alias_domain" placeholder="alias.example.com" required></label>
+<label class="check"><input type="checkbox" name="allow_send_as" value="1" checked> {{t "domainDetail.aliasSendAs"}}</label>
+<label class="check"><input type="checkbox" name="mta_sts_enabled" value="1"> MTA-STS</label>
+<label class="check"><input type="checkbox" name="wkd_enabled" value="1"> WKD</label>
+<label class="check"><input type="checkbox" name="dane_enabled" value="1"> DANE</label>
+<button type="submit">{{t "domainDetail.aliasAdd"}}</button>
+</form>
+{{end}}
+</div>{{end}}
+
+{{define "domain-alias-dns"}}<div>
+<h4>{{.Alias.AliasDomain}}</h4>
+<table class="grid">
+<thead><tr><th>{{t "domainDetail.record"}}</th><th>{{t "domainDetail.type"}}</th><th>{{t "domainDetail.name"}}</th><th>{{t "domainDetail.value"}}</th></tr></thead>
+<tbody>
+{{range .Records}}<tr><td class="dns-label">{{.Label}}<small>{{.Note}}</small></td><td><span class="badge">{{.Type}}</span></td><td><code>{{.Name}}</code></td><td><code class="dns-record">{{.Value}}</code></td></tr>{{end}}
+</tbody>
+</table>
 </div>{{end}}

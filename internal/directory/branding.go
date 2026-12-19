@@ -85,7 +85,14 @@ func (d *SQLDirectory) GetDomainBranding(domain string) (DomainBranding, bool, e
 	var raw sql.NullString
 	err := d.db.QueryRow(`SELECT branding_json FROM domains WHERE domainname = ?`, domain).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
-		return DomainBranding{}, false, nil
+		canon, ok, cErr := d.resolveCanonicalDomain(domain)
+		if cErr != nil || !ok || strings.EqualFold(canon, domain) {
+			return DomainBranding{}, false, cErr
+		}
+		err = d.db.QueryRow(`SELECT branding_json FROM domains WHERE domainname = ?`, canon).Scan(&raw)
+		if errors.Is(err, sql.ErrNoRows) {
+			return DomainBranding{}, false, nil
+		}
 	}
 	if err != nil {
 		return DomainBranding{}, false, err

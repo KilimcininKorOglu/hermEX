@@ -187,9 +187,169 @@ type mcpDeleteCannedIn struct {
 
 func (s *Server) registerDomainMCPTools(srv *mcp.Server, sess mcpSession) {
 	s.registerDomainCoreTools(srv, sess)
+	s.registerDomainAliasMCPTools(srv, sess)
 	s.registerDomainPolicyTools(srv, sess)
 	s.registerDomainDKIMTools(srv, sess)
 	s.registerDomainCannedResponseTools(srv, sess)
+}
+
+type mcpDomainAliasIDIn struct {
+	Alias string `json:"alias" jsonschema:"alias domain name or numeric ID"`
+}
+
+type mcpCreateDomainAliasIn struct {
+	AliasDomain   string `json:"alias_domain" jsonschema:"secondary alias domain name"`
+	TargetDomain  string `json:"target_domain" jsonschema:"primary target domain name or numeric ID"`
+	AllowSendAs   *bool  `json:"allow_send_as,omitempty"`
+	MTASTSEnabled bool   `json:"mta_sts_enabled,omitempty"`
+	WKDEnabled    bool   `json:"wkd_enabled,omitempty"`
+	DANEEnabled   bool   `json:"dane_enabled,omitempty"`
+}
+
+type mcpUpdateDomainAliasIn struct {
+	Alias         string `json:"alias" jsonschema:"alias domain name or numeric ID"`
+	Status        *int   `json:"status,omitempty" jsonschema:"0 active, 1 suspended"`
+	AllowSendAs   *bool  `json:"allow_send_as,omitempty"`
+	MTASTSEnabled *bool  `json:"mta_sts_enabled,omitempty"`
+	WKDEnabled    *bool  `json:"wkd_enabled,omitempty"`
+	DANEEnabled   *bool  `json:"dane_enabled,omitempty"`
+}
+
+func (s *Server) resolveMCPDomainAlias(sess mcpSession, nameOrID string, write bool) (DomainAliasStore, directory.DomainAlias, error) {
+	st, ok := s.domainAliasStore()
+	if !ok {
+		return nil, directory.DomainAlias{}, fmt.Errorf("domain aliases unavailable")
+	}
+	var (
+		alias directory.DomainAlias
+		found bool
+		err   error
+	)
+	var id int64
+	if _, scanErr := fmt.Sscanf(strings.TrimSpace(nameOrID), "%d", &id); scanErr == nil && id > 0 {
+		alias, found, err = st.GetDomainAlias(id)
+	} else {
+		alias, found, err = st.GetDomainAliasByName(nameOrID)
+	}
+	if err != nil {
+		return nil, directory.DomainAlias{}, err
+	}
+	if !found {
+		return nil, directory.DomainAlias{}, fmt.Errorf("domain alias %q not found", nameOrID)
+	}
+	if _, err := s.requireDomainAccess(sess, fmt.Sprintf("%d", alias.TargetDomainID), write); err != nil {
+		return nil, directory.DomainAlias{}, err
+	}
+	return st, alias, nil
+}
+
+func (s *Server) resolveDomainOrAliasAccess(sess mcpSession, nameOrID string, write bool) (domainName string, alias *directory.DomainAlias, err error) {
+	dd, dErr := s.requireDomainAccess(sess, nameOrID, write)
+	if dErr == nil {
+		return dd.Name, nil, nil
+	}
+	if strings.Contains(strings.ToLower(dErr.Error()), "forbidden") {
+		return "", nil, dErr
+	}
+	_, al, aErr := s.resolveMCPDomainAlias(sess, nameOrID, write)
+	if aErr != nil {
+		if strings.Contains(strings.ToLower(aErr.Error()), "forbidden") {
+			return "", nil, aErr
+		}
+		return "", nil, dErr
+	}
+	return al.AliasDomain, &al, nil
+}
+
+func (s *Server) registerDomainAliasMCPTools(srv *mcp.Server, sess mcpSession) {
+	addMCPTool(srv, sess, tierDomainRead, false, "list_domain_aliases", "List domain aliases visible to the admin",
+		func(_ context.Context, _ mcpEmptyIn) (*mcp.CallToolResult, error) {
+			return s.mcpListDomainAliases(sess)
+		})
+	addMCPTool(srv, sess, tierDomainRead, false, "show_domain_alias", "Show a domain alias record",
+		func(_ context.Context, in mcpDomainAliasIDIn) (*mcp.CallToolResult, error) {
+			_, al, err := s.resolveMCPDomainAlias(sess, in.Alias, false)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			return jsonResult(al)
+		})
+	addMCPTool(srv, sess, tierSystemWrite, true, "create_domain_alias", "Create a domain alias mirroring a primary domain",
+		func(_ context.Context, in mcpCreateDomainAliasIn) (*mcp.CallToolResult, error) {
+			return s.mcpCreateDomainAlias(sess, in)
+		})
+	addMCPTool(srv, sess, tierDomainWrite, true, "update_domain_alias", "Update a domain alias",
+		func(_ context.Context, in mcpUpdateDomainAliasIn) (*mcp.CallToolResult, error) {
+			return s.mcpUpdateDomainAlias(sess, in)
+		})
+	addMCPTool(srv, sess, tierSystemWrite, true, "delete_domain_alias", "Delete a domain alias and its DKIM keys",
+		func(_ context.Context, in mcpDomainAliasIDIn) (*mcp.CallToolResult, error) {
+			st, al, err := s.resolveMCPDomainAlias(sess, in.Alias, true)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			if _, err := st.DeleteDomainAlias(al.ID); err != nil {
+				return errResult(err.Error()), nil
+			}
+			return textResult("domain alias deleted"), nil
+		})
+}
+
+func (s *Server) mcpListDomainAliases(sess mcpSession) (*mcp.CallToolResult, error) {
+	st, ok := s.domainAliasStore()
+	if !ok {
+		return errResult("domain aliases unavailable"), nil
+	}
+	list, err := st.ListDomainAliases()
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	out := make([]directory.DomainAlias, 0, len(list))
+	for i := range list {
+		if domainReadAllowed(sess.perms, list[i].TargetDomainID) {
+			out = append(out, list[i])
+		}
+	}
+	return jsonResult(out)
+}
+
+func (s *Server) mcpCreateDomainAlias(sess mcpSession, in mcpCreateDomainAliasIn) (*mcp.CallToolResult, error) {
+	st, ok := s.domainAliasStore()
+	if !ok {
+		return errResult("domain aliases unavailable"), nil
+	}
+	dd, err := s.requireDomainAccess(sess, in.TargetDomain, true)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	allowSendAs := in.AllowSendAs == nil || *in.AllowSendAs
+	id, err := st.CreateDomainAlias(in.AliasDomain, dd.ID, allowSendAs, in.MTASTSEnabled, in.WKDEnabled, in.DANEEnabled)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	al, found, gErr := st.GetDomainAlias(id)
+	if gErr != nil || !found {
+		return errResult(errMsgOr(gErr, "domain alias not found")), nil
+	}
+	return jsonResult(al)
+}
+
+func (s *Server) mcpUpdateDomainAlias(sess mcpSession, in mcpUpdateDomainAliasIn) (*mcp.CallToolResult, error) {
+	st, cur, err := s.resolveMCPDomainAlias(sess, in.Alias, true)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	upd := directory.DomainAliasUpdate{
+		Status:        orKeep(in.Status, cur.Status),
+		AllowSendAs:   orKeep(in.AllowSendAs, cur.AllowSendAs),
+		MTASTSEnabled: orKeep(in.MTASTSEnabled, cur.MTASTSEnabled),
+		WKDEnabled:    orKeep(in.WKDEnabled, cur.WKDEnabled),
+		DANEEnabled:   orKeep(in.DANEEnabled, cur.DANEEnabled),
+	}
+	if _, err := st.UpdateDomainAlias(cur.ID, upd); err != nil {
+		return errResult(err.Error()), nil
+	}
+	return textResult("domain alias updated"), nil
 }
 
 type mcpDomainView struct {
@@ -348,7 +508,18 @@ func (s *Server) registerDomainCoreTools(srv *mcp.Server, sess mcpSession) {
 }
 
 func (s *Server) mcpDNSRecords(sess mcpSession, in mcpDomainIn) (*mcp.CallToolResult, error) {
-	dd, err := s.requireDomainAccess(sess, in.Domain, false)
+	domName, alias, err := s.resolveDomainOrAliasAccess(sess, in.Domain, false)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	if alias != nil {
+		recs, rErr := s.buildAliasDNSRecords(*alias)
+		if rErr != nil {
+			return errResult(rErr.Error()), nil
+		}
+		return jsonResult(recs)
+	}
+	dd, err := s.requireDomainAccess(sess, domName, false)
 	if err != nil {
 		return errResult(err.Error()), nil
 	}
@@ -382,7 +553,18 @@ func (s *Server) mcpDNSRecords(sess mcpSession, in mcpDomainIn) (*mcp.CallToolRe
 }
 
 func (s *Server) mcpCheckDNS(ctx context.Context, sess mcpSession, in mcpDomainIn) (*mcp.CallToolResult, error) {
-	dd, err := s.requireDomainAccess(sess, in.Domain, false)
+	domName, alias, err := s.resolveDomainOrAliasAccess(sess, in.Domain, false)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	if alias != nil {
+		rep, rErr := s.runAliasDNSCheck(ctx, *alias)
+		if rErr != nil {
+			return errResult(rErr.Error()), nil
+		}
+		return jsonResult(rep)
+	}
+	dd, err := s.requireDomainAccess(sess, domName, false)
 	if err != nil {
 		return errResult(err.Error()), nil
 	}
@@ -611,19 +793,19 @@ func (s *Server) registerDomainDefaultsAndThresholdTools(srv *mcp.Server, sess m
 }
 
 func (s *Server) registerDomainDKIMTools(srv *mcp.Server, sess mcpSession) {
-	addMCPTool(srv, sess, tierDomainRead, false, "list_dkim", "List DKIM keys for a domain",
+	addMCPTool(srv, sess, tierDomainRead, false, "list_dkim", "List DKIM keys for a domain or domain alias",
 		func(_ context.Context, in mcpDomainIn) (*mcp.CallToolResult, error) {
-			dd, err := s.requireDomainAccess(sess, in.Domain, false)
-			if err != nil {
-				return errResult(err.Error()), nil
+			domName, aliasPtr, err := s.resolveDomainOrAliasAccess(sess, in.Domain, false)
+			if err != nil || aliasPtr != nil && domName == "" {
+				return errResult(errMsgOr(err, "domain not found")), nil
 			}
-			keys, err := s.dir.ListDKIMKeys(dd.Name)
+			keys, err := s.dir.ListDKIMKeys(domName)
 			if err != nil {
 				return errResult(err.Error()), nil
 			}
 			return jsonResult(keys)
 		})
-	addMCPTool(srv, sess, tierDomainWrite, true, "generate_dkim", "Generate a DKIM key for a domain",
+	addMCPTool(srv, sess, tierDomainWrite, true, "generate_dkim", "Generate a DKIM key for a domain or domain alias",
 		func(_ context.Context, in mcpDKIMGenIn) (*mcp.CallToolResult, error) {
 			return s.mcpGenerateDKIM(sess, in)
 		})
@@ -631,9 +813,9 @@ func (s *Server) registerDomainDKIMTools(srv *mcp.Server, sess mcpSession) {
 }
 
 func (s *Server) mcpGenerateDKIM(sess mcpSession, in mcpDKIMGenIn) (*mcp.CallToolResult, error) {
-	dd, err := s.requireDomainAccess(sess, in.Domain, true)
-	if err != nil {
-		return errResult(err.Error()), nil
+	domName, aliasPtr, err := s.resolveDomainOrAliasAccess(sess, in.Domain, true)
+	if err != nil || aliasPtr != nil && domName == "" {
+		return errResult(errMsgOr(err, "domain not found")), nil
 	}
 	sel := strings.TrimSpace(in.Selector)
 	if sel == "" {
@@ -647,44 +829,52 @@ func (s *Server) mcpGenerateDKIM(sess mcpSession, in mcpDKIMGenIn) (*mcp.CallToo
 	if err != nil {
 		return errResult(err.Error()), nil
 	}
-	if err := s.dir.SetDKIMKey(dd.Name, sel, privPEM, dnsTXT); err != nil {
+	if err := s.dir.SetDKIMKey(domName, sel, privPEM, dnsTXT); err != nil {
 		return errResult(err.Error()), nil
 	}
 	return jsonResult(map[string]string{"selector": sel, "public_txt": dnsTXT})
 }
 
+func (s *Server) mcpEnableDKIM(sess mcpSession, in mcpEnableDKIMIn) (*mcp.CallToolResult, error) {
+	domName, aliasPtr, err := s.resolveDomainOrAliasAccess(sess, in.Domain, true)
+	if err != nil || aliasPtr != nil && domName == "" {
+		return errResult(errMsgOr(err, "domain not found")), nil
+	}
+	if sel := strings.TrimSpace(in.Selector); sel != "" {
+		if err := s.dir.SetActiveDKIMKey(domName, sel); err != nil {
+			return errResult(err.Error()), nil
+		}
+	}
+	enabled := in.Enabled == nil || *in.Enabled
+	if err := s.dir.SetDKIMEnabled(domName, enabled); err != nil {
+		return errResult(err.Error()), nil
+	}
+	return textResult(fmt.Sprintf("dkim enabled=%v", enabled)), nil
+}
+
+func (s *Server) mcpActivateDKIM(sess mcpSession, in mcpActivateDKIMIn) (*mcp.CallToolResult, error) {
+	domName, aliasPtr, err := s.resolveDomainOrAliasAccess(sess, in.Domain, true)
+	if err != nil || aliasPtr != nil && domName == "" {
+		return errResult(errMsgOr(err, "domain not found")), nil
+	}
+	sel := strings.TrimSpace(in.Selector)
+	if sel == "" {
+		return errResult("selector is required"), nil
+	}
+	if err := s.dir.SetActiveDKIMKey(domName, sel); err != nil {
+		return errResult(err.Error()), nil
+	}
+	return textResult("dkim selector activated"), nil
+}
+
 func (s *Server) registerDomainDKIMMutationTools(srv *mcp.Server, sess mcpSession) {
-	addMCPTool(srv, sess, tierDomainWrite, true, "enable_dkim", "Enable or disable DKIM signing for a domain",
+	addMCPTool(srv, sess, tierDomainWrite, true, "enable_dkim", "Enable or disable DKIM signing for a domain or domain alias",
 		func(_ context.Context, in mcpEnableDKIMIn) (*mcp.CallToolResult, error) {
-			dd, err := s.requireDomainAccess(sess, in.Domain, true)
-			if err != nil {
-				return errResult(err.Error()), nil
-			}
-			if sel := strings.TrimSpace(in.Selector); sel != "" {
-				if err := s.dir.SetActiveDKIMKey(dd.Name, sel); err != nil {
-					return errResult(err.Error()), nil
-				}
-			}
-			enabled := in.Enabled == nil || *in.Enabled
-			if err := s.dir.SetDKIMEnabled(dd.Name, enabled); err != nil {
-				return errResult(err.Error()), nil
-			}
-			return textResult(fmt.Sprintf("dkim enabled=%v", enabled)), nil
+			return s.mcpEnableDKIM(sess, in)
 		})
 	addMCPTool(srv, sess, tierDomainWrite, true, "activate_dkim", "Set a DKIM selector as active for signing",
 		func(_ context.Context, in mcpActivateDKIMIn) (*mcp.CallToolResult, error) {
-			dd, err := s.requireDomainAccess(sess, in.Domain, true)
-			if err != nil {
-				return errResult(err.Error()), nil
-			}
-			sel := strings.TrimSpace(in.Selector)
-			if sel == "" {
-				return errResult("selector is required"), nil
-			}
-			if err := s.dir.SetActiveDKIMKey(dd.Name, sel); err != nil {
-				return errResult(err.Error()), nil
-			}
-			return textResult("dkim selector activated"), nil
+			return s.mcpActivateDKIM(sess, in)
 		})
 	addMCPTool(srv, sess, tierDomainWrite, true, "delete_dkim", "Delete a DKIM key (or selector) for a domain",
 		func(_ context.Context, in mcpDeleteDKIMIn) (*mcp.CallToolResult, error) {
@@ -727,17 +917,17 @@ func (s *Server) registerDomainDKIMRotationMCPTools(srv *mcp.Server, sess mcpSes
 }
 
 func (s *Server) mcpDeleteDKIM(sess mcpSession, in mcpDeleteDKIMIn) (*mcp.CallToolResult, error) {
-	dd, err := s.requireDomainAccess(sess, in.Domain, true)
-	if err != nil {
-		return errResult(err.Error()), nil
+	domName, aliasPtr, err := s.resolveDomainOrAliasAccess(sess, in.Domain, true)
+	if err != nil || aliasPtr != nil && domName == "" {
+		return errResult(errMsgOr(err, "domain not found")), nil
 	}
 	if sel := strings.TrimSpace(in.Selector); sel != "" {
-		if err := s.dir.DeleteDKIMKeySelector(dd.Name, sel); err != nil {
+		if err := s.dir.DeleteDKIMKeySelector(domName, sel); err != nil {
 			return errResult(err.Error()), nil
 		}
 		return textResult("dkim selector deleted"), nil
 	}
-	if err := s.dir.DeleteDKIMKey(dd.Name); err != nil {
+	if err := s.dir.DeleteDKIMKey(domName); err != nil {
 		return errResult(err.Error()), nil
 	}
 	return textResult("dkim keys deleted"), nil

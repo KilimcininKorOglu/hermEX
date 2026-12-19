@@ -55,7 +55,16 @@ func (d *SQLDirectory) GetDomainNameTemplates(domain string) (internal, external
 		`SELECT outgoing_name_tpl_internal, outgoing_name_tpl_external FROM domains WHERE domainname = ?`,
 		domain).Scan(&internal, &external)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", nil
+		canon, ok, cErr := d.resolveCanonicalDomain(domain)
+		if cErr != nil || !ok || strings.EqualFold(canon, domain) {
+			return "", "", cErr
+		}
+		err = d.db.QueryRow(
+			`SELECT outgoing_name_tpl_internal, outgoing_name_tpl_external FROM domains WHERE domainname = ?`,
+			canon).Scan(&internal, &external)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", "", nil
+		}
 	}
 	return internal, external, err
 }

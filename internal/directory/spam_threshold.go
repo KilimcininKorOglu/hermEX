@@ -59,7 +59,23 @@ func (d *SQLDirectory) SetUserSpamThreshold(username string, threshold *int) err
 // GetDomainSpamThreshold returns a domain's spam-threshold override, or nil when the
 // domain inherits (the column is NULL or the domain is unknown).
 func (d *SQLDirectory) GetDomainSpamThreshold(domain string) (*int, error) {
-	return scanThreshold(d.db.QueryRow(`SELECT spam_threshold FROM domains WHERE domainname = ?`, domain))
+	var v sql.NullInt64
+	err := d.db.QueryRow(`SELECT spam_threshold FROM domains WHERE domainname = ?`, domain).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		canon, ok, cErr := d.resolveCanonicalDomain(domain)
+		if cErr != nil || !ok {
+			return nil, cErr
+		}
+		return scanThreshold(d.db.QueryRow(`SELECT spam_threshold FROM domains WHERE domainname = ?`, canon))
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !v.Valid {
+		return nil, nil
+	}
+	n := int(v.Int64)
+	return &n, nil
 }
 
 // SetDomainSpamThreshold sets or clears a domain's spam-threshold override. A nil

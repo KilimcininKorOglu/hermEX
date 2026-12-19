@@ -78,7 +78,7 @@ func serveMTASTSPolicy(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 		mtastsUnavailable(w, r, logger, err)
 		return
 	}
-	if !isDomainMTASTSActive(domains, domain) {
+	if !isDomainMTASTSActive(dir, domains, domain) {
 		http.Error(w, "no MTA-STS policy", http.StatusNotFound)
 		return
 	}
@@ -101,12 +101,38 @@ func serveMTASTSPolicy(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 	}
 }
 
-func isDomainMTASTSActive(domains []directory.DomainInfo, domain string) bool {
-	for idx := range domains {
-		d := domains[idx]
-		if d.Status == 0 && strings.EqualFold(d.Name, domain) && d.MTASTSEnabled {
+func isAliasMTASTSActive(dir mtastsDirectory, activeIDs map[int64]bool, domain string) bool {
+	type domainAliasLister interface {
+		ListDomainAliases() ([]directory.DomainAlias, error)
+	}
+	al, ok := dir.(domainAliasLister)
+	if !ok {
+		return false
+	}
+	aliases, err := al.ListDomainAliases()
+	if err != nil {
+		return false
+	}
+	for i := range aliases {
+		a := aliases[i]
+		if a.Status == 0 && a.MTASTSEnabled && activeIDs[a.TargetDomainID] && strings.EqualFold(a.AliasDomain, domain) {
 			return true
 		}
 	}
 	return false
+}
+
+func isDomainMTASTSActive(dir mtastsDirectory, domains []directory.DomainInfo, domain string) bool {
+	activeIDs := map[int64]bool{}
+	for idx := range domains {
+		d := domains[idx]
+		if d.Status != 0 {
+			continue
+		}
+		activeIDs[d.ID] = true
+		if strings.EqualFold(d.Name, domain) && d.MTASTSEnabled {
+			return true
+		}
+	}
+	return isAliasMTASTSActive(dir, activeIDs, domain)
 }

@@ -11,11 +11,21 @@ import (
 // inbound and outbound mail. A domain with no row returns (false, false): AV is
 // opt-in per tenant.
 func (d *SQLDirectory) GetDomainAVScan(domain string) (inbound, outbound bool, err error) {
+	dom := strings.ToLower(strings.TrimSpace(domain))
 	err = d.db.QueryRow(
 		`SELECT av_scan_inbound, av_scan_outbound FROM domains WHERE domainname = ?`,
-		strings.ToLower(strings.TrimSpace(domain))).Scan(&inbound, &outbound)
+		dom).Scan(&inbound, &outbound)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, false, nil
+		canon, ok, cErr := d.resolveCanonicalDomain(dom)
+		if cErr != nil || !ok || strings.EqualFold(canon, dom) {
+			return false, false, cErr
+		}
+		err = d.db.QueryRow(
+			`SELECT av_scan_inbound, av_scan_outbound FROM domains WHERE domainname = ?`,
+			canon).Scan(&inbound, &outbound)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, false, nil
+		}
 	}
 	return inbound, outbound, err
 }
@@ -31,13 +41,24 @@ func (d *SQLDirectory) SetDomainAVScan(domain string, inbound, outbound bool) er
 // GetDomainAVUserPolicy returns the domain's raw av_user_policy override
 // ("" inherits the global av_quarantine_settings.user_av_policy).
 func (d *SQLDirectory) GetDomainAVUserPolicy(domain string) (string, error) {
+	dom := strings.ToLower(strings.TrimSpace(domain))
 	var pol string
 	err := d.db.QueryRow(
 		`SELECT av_user_policy FROM domains WHERE domainname = ?`,
-		strings.ToLower(strings.TrimSpace(domain)),
+		dom,
 	).Scan(&pol)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
+		canon, ok, cErr := d.resolveCanonicalDomain(dom)
+		if cErr != nil || !ok || strings.EqualFold(canon, dom) {
+			return "", cErr
+		}
+		err = d.db.QueryRow(
+			`SELECT av_user_policy FROM domains WHERE domainname = ?`,
+			canon,
+		).Scan(&pol)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
+		}
 	}
 	return pol, err
 }

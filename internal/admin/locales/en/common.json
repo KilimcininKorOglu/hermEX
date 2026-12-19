@@ -150,6 +150,8 @@
     "dmarcSending": "the DMARC sending setting",
     "mlists": "the mailing lists",
     "members": "the members",
+    "mlistFilter": "the dynamic filter",
+    "domainAliases": "the domain aliases",
     "permittedSenders": "the permitted senders",
     "orgs": "the organizations",
     "recoverableRetention": "the Recoverable Items retention",

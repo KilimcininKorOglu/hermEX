@@ -118,6 +118,27 @@ func requireDomain(d mailSetupDir, domain string) error {
 	return nil
 }
 
+func requireDomainOrAlias(d mailSetupDir, domain string) (*directory.DomainAlias, error) {
+	if err := requireDomain(d, domain); err == nil {
+		return nil, nil
+	}
+	type aliasGetter interface {
+		GetDomainAliasByName(aliasDomain string) (directory.DomainAlias, bool, error)
+	}
+	ag, ok := d.(aliasGetter)
+	if !ok {
+		return nil, fmt.Errorf("%s: %w", domain, errUnknownDomain)
+	}
+	alias, found, err := ag.GetDomainAliasByName(domain)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, fmt.Errorf("%s: %w", domain, errUnknownDomain)
+	}
+	return &alias, nil
+}
+
 // generateDKIM gives the domain a signing key, stored disabled as the panel does:
 // it signs nothing until its record is published and enable-dkim runs. A domain
 // that already has a key keeps it unless a specific selector is provided for rotation.
@@ -125,8 +146,19 @@ func generateDKIM(d mailSetupDir, domain, selector string, generate func(string)
 	return generateDKIMWithType(d, domain, selector, dkimsign.KeyRSA, generate)
 }
 
+func requireDomainOrAliasExists(d mailSetupDir, domain string) error {
+	alias, err := requireDomainOrAlias(d, domain)
+	if err != nil {
+		return err
+	}
+	if alias == nil {
+		return nil
+	}
+	return nil
+}
+
 func generateDKIMWithType(d mailSetupDir, domain, selector, keyType string, generate func(string) ([]byte, string, error)) (string, error) {
-	if err := requireDomain(d, domain); err != nil {
+	if err := requireDomainOrAliasExists(d, domain); err != nil {
 		return "", err
 	}
 	sel := selector
@@ -240,7 +272,8 @@ func writeDNSRecords(w io.Writer, d mailSetupDir, domain, hostname string) error
 }
 
 func writeDNSRecordsWithCert(w io.Writer, d mailSetupDir, domain, hostname, tlsCertFile string) error {
-	if err := requireDomain(d, domain); err != nil {
+	alias, err := requireDomainOrAlias(d, domain)
+	if err != nil {
 		return err
 	}
 	name, value, err := dkimRecordPair(d, domain)
@@ -254,17 +287,28 @@ func writeDNSRecordsWithCert(w io.Writer, d mailSetupDir, domain, hostname, tlsC
 	if !stsFound {
 		sts = directory.MTASTSSettings{}
 	}
-	domainSTSEnabled, domainWKDEnabled := domainRecordFlags(d, domain)
-	opts := admin.DomainDNSOptions{
-		MTASTSEnabled:       domainSTSEnabled,
-		WKDEnabled:          domainWKDEnabled,
-		DANEEnabled:         domainDANEEnabled(d, domain),
-		TLSAValue:           admin.ComputeServerTLSA(d, hostname, tlsCertFile),
-		EgressIPs:           resolveCLIDomainEgressIPs(d, domain),
-		ACMEChallengeTarget: resolveCLIACMEChallengeTarget(d, domain),
-		ExtraDKIMKeys:       resolveCLIDKIMKeys(d, domain),
+	var recs []admin.PrescribedRecord
+	if alias != nil {
+		opts := admin.DomainDNSOptions{
+			TLSAValue:           admin.ComputeServerTLSA(d, hostname, tlsCertFile),
+			EgressIPs:           resolveCLIDomainEgressIPs(d, alias.TargetDomain),
+			ACMEChallengeTarget: resolveCLIACMEChallengeTarget(d, alias.AliasDomain),
+			ExtraDKIMKeys:       resolveCLIDKIMKeys(d, alias.AliasDomain),
+		}
+		recs = admin.PrescribeDomainAliasDNS(*alias, hostname, name, value, sts, opts)
+	} else {
+		domainSTSEnabled, domainWKDEnabled := domainRecordFlags(d, domain)
+		opts := admin.DomainDNSOptions{
+			MTASTSEnabled:       domainSTSEnabled,
+			WKDEnabled:          domainWKDEnabled,
+			DANEEnabled:         domainDANEEnabled(d, domain),
+			TLSAValue:           admin.ComputeServerTLSA(d, hostname, tlsCertFile),
+			EgressIPs:           resolveCLIDomainEgressIPs(d, domain),
+			ACMEChallengeTarget: resolveCLIACMEChallengeTarget(d, domain),
+			ExtraDKIMKeys:       resolveCLIDKIMKeys(d, domain),
+		}
+		recs = admin.PrescribeDomainDNSWithOptions(domain, hostname, name, value, sts, opts)
 	}
-	recs := admin.PrescribeDomainDNSWithOptions(domain, hostname, name, value, sts, opts)
 	for idx := range recs {
 		r := recs[idx]
 		if bytesWritten, writeErr := fmt.Fprintf(w, "%s\t%s\t%s\n", r.Type, r.Name, r.Value); writeErr != nil || bytesWritten < 0 {

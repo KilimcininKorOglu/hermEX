@@ -128,3 +128,30 @@ func TestAutoconfigDirectoryFailureAndPassThrough(t *testing.T) {
 		t.Fatalf("pass-through status %d", rec.Code)
 	}
 }
+
+type fakeDomainsWithAliases struct {
+	fakeDomains
+	aliases []directory.DomainAlias
+}
+
+func (f fakeDomainsWithAliases) ListDomainAliases() ([]directory.DomainAlias, error) {
+	return f.aliases, nil
+}
+
+func TestAutoconfigServesActiveDomainAlias(t *testing.T) {
+	dir := fakeDomainsWithAliases{
+		fakeDomains: hostedExample,
+		aliases: []directory.DomainAlias{
+			{ID: 1, AliasDomain: "alias.example.com", TargetDomain: "example.com", Status: 0},
+			{ID: 2, AliasDomain: "paused.example.com", TargetDomain: "example.com", Status: 1},
+		},
+	}
+	okRec := autoconfigGet(t, dir, "autoconfig.alias.example.com", "/mail/config-v1.1.xml?emailaddress=alice%40alias.example.com")
+	if okRec.Code != http.StatusOK || !strings.Contains(okRec.Body.String(), "alias.example.com") {
+		t.Fatalf("active alias autoconfig = %d %q, want 200 for alias.example.com", okRec.Code, okRec.Body.String())
+	}
+	offRec := autoconfigGet(t, dir, "autoconfig.paused.example.com", "/mail/config-v1.1.xml?emailaddress=alice%40paused.example.com")
+	if offRec.Code != http.StatusNotFound {
+		t.Fatalf("suspended alias autoconfig = %d, want 404", offRec.Code)
+	}
+}

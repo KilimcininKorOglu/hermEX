@@ -549,5 +549,76 @@ SELECT a.mainname, a.aliasname
 			recs[idx].Aliases = append(recs[idx].Aliases, aliasName)
 		}
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	return d.attachOABDomainAliases(scopeSQL, scopeArg, recs)
+}
+
+func (d *SQLDirectory) attachOABDomainAliases(scopeSQL string, scopeArg any, recs []OABRecord) (err error) {
+	q := `
+SELECT d.domainname, da.alias_domain
+  FROM domain_aliases da
+  JOIN domains d ON d.id = da.target_domain_id
+ WHERE d.domain_status = 0 AND da.status = 0
+   AND ` + scopeSQL + `
+ ORDER BY da.alias_domain`
+	q = strings.ReplaceAll(q, "u.domain_id", "d.id")
+	rows, err := d.db.Query(q, scopeArg)
+	if err != nil {
+		return err
+	}
+	defer closeRows(rows, &err)
+	byTarget := map[string][]string{}
+	for rows.Next() {
+		var target, alias string
+		if err := rows.Scan(&target, &alias); err != nil {
+			return err
+		}
+		low := strings.ToLower(target)
+		byTarget[low] = append(byTarget[low], alias)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	appendOABDomainAliasAddrs(recs, byTarget)
+	return nil
+}
+
+func appendOABDomainAliasAddrs(recs []OABRecord, byTarget map[string][]string) {
+	if len(byTarget) == 0 {
+		return
+	}
+	for i := range recs {
+		appendRecordAliasDomains(&recs[i], byTarget)
+	}
+}
+
+func appendRecordAliasDomains(rec *OABRecord, byTarget map[string][]string) {
+	seen := make(map[string]bool, len(rec.Aliases)+1)
+	seen[strings.ToLower(rec.Address)] = true
+	for j := range rec.Aliases {
+		seen[strings.ToLower(rec.Aliases[j])] = true
+	}
+	seeds := make([]string, 0, len(rec.Aliases)+1)
+	seeds = append(seeds, rec.Address)
+	seeds = append(seeds, rec.Aliases...)
+	for j := range seeds {
+		appendSeedAliasDomains(rec, seen, seeds[j], byTarget)
+	}
+}
+
+func appendSeedAliasDomains(rec *OABRecord, seen map[string]bool, seed string, byTarget map[string][]string) {
+	at := strings.LastIndexByte(seed, '@')
+	if at <= 0 || at == len(seed)-1 {
+		return
+	}
+	local := strings.ToLower(seed[:at+1])
+	for _, dom := range byTarget[strings.ToLower(seed[at+1:])] {
+		cand := local + dom
+		if !seen[cand] {
+			seen[cand] = true
+			rec.Aliases = append(rec.Aliases, cand)
+		}
+	}
 }

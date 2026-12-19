@@ -42,7 +42,8 @@
     "saveError": "Üyeler kaydedilemedi",
     "imported": "{{count}} adres içe aktarıldı",
     "managedBySync": "Bu grup dizinden senkronize ediliyor ve burada düzenlenemez.",
-    "computedList": "Bu alan adı grubu tüm alan adı hesaplarını otomatik içerir ve burada düzenlenemez."
+    "computedList": "Bu alan adı grubu tüm alan adı hesaplarını otomatik içerir ve burada düzenlenemez.",
+    "dynamicList": "Bu dinamik dağıtım grubu üyelerini dizin niteliklerinden gerçek zamanlı hesaplar ve burada düzenlenemez."
   },
   "common": {
     "search": "Ara",

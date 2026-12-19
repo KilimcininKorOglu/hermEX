@@ -27,7 +27,7 @@
 <table class="grid">
 <thead><tr><th>{{t "domains.colDomain"}}</th><th>{{t "domains.colOrg"}}</th><th>{{t "domains.colStatus"}}</th><th></th></tr></thead>
 <tbody>
-{{range .Domains}}<tr><td><a href="/admin/ui/domains/{{.ID}}">{{.Name}}</a></td>
+{{range .Domains}}<tr><td><a href="/admin/ui/domains/{{.ID}}">{{.Name}}</a>{{with index $.AliasCounts .ID}} <span class="badge">{{.}} {{t "domains.aliasCount"}}</span>{{end}}</td>
 <td>{{with index $.OrgNames .OrgID}}{{.}}{{else}}<span class="muted">{{if and .OrgID $.OrgsError}}{{t "domains.unknown"}}{{else}}{{t "domains.noneOrg"}}{{end}}</span>{{end}}</td>
 <td>{{if eq .Status 0}}<span class="status status-ok">{{t "domains.active"}}</span>{{else}}<span class="status status-off">{{t "domains.suspended"}}</span>{{end}}</td>
 <td class="actions"><form hx-post="/admin/ui/domains/{{.ID}}/purge" hx-target="#domains-panel" hx-swap="outerHTML"

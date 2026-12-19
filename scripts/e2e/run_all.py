@@ -41,6 +41,7 @@ ALL_SUITES = (
     "message_trace",
     "zap",
     "antibec",
+    "dynamic_groups_domain_alias",
 )
 
 ADMIN_REQUIRED_SUITES = frozenset({
@@ -61,6 +62,7 @@ ADMIN_REQUIRED_SUITES = frozenset({
     "dkim_rotation",
     "message_trace",
     "zap",
+    "dynamic_groups_domain_alias",
 })
 
 HOST_SUITES = {"smtp": "smtp_test.py", "imap": "imap_test.py", "pop3": "pop3_test.py", "sieve": "sieve_test.py"}
@@ -121,6 +123,7 @@ def build_admin_suite_cmd(suite: str, args: argparse.Namespace, e2e_dir: Path) -
         "message_trace": (["message_trace_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
         "zap": (["zap_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
         "antibec": (["antibec_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
+        "dynamic_groups_domain_alias": (["dynamic_groups_domain_alias_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
     }
     head, tail = specs[suite]
     return base + [str(e2e_dir / head[0])] + head[1:] + tail + adm + ins

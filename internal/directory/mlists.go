@@ -14,8 +14,8 @@ import (
 // Only normal and domain are live; the reference's group/dyngroup types are
 // defunct.
 const (
-	mlistTypeNormal = 0 // the explicit members in associations
-	mlistTypeDomain = 2 // every mailbox user in the list's domain
+	mlistTypeNormal = MListTypeNormal // the explicit members in associations
+	mlistTypeDomain = MListTypeDomain // every mailbox user in the list's domain
 )
 
 // list_privilege (mlists.list_privilege): who may post to a distribution list.
@@ -51,6 +51,8 @@ type MListInfo struct {
 	// LDAPMastered is true when the list is owned by the LDAP/AD group sync (a
 	// non-NULL externid); manual owner and membership edits are refused for it.
 	LDAPMastered bool
+	// DynamicFilter holds the parsed membership criteria when ListType == MListTypeDynamic.
+	DynamicFilter *DynamicGroupFilter `json:"dynamic_filter,omitempty"`
 }
 
 // addrDomain returns the domain part of an address, or "" when there is no '@'.
@@ -79,21 +81,21 @@ func (d *SQLDirectory) ExpandMList(listAddr, from string) ([]string, MListResult
 		return nil, MListNone, nil
 	}
 
-	id, listType, listPriv, found, err := d.lookupMList(listAddr)
+	id, listType, listPriv, resolvedDomain, found, err := d.lookupMList(listAddr)
 	if err != nil || !found {
 		return nil, MListNone, err
 	}
 
-	chkIntl, res, err := d.checkPostingPrivilege(id, listPriv, listDomain, from, fromDomain)
+	chkIntl, res, err := d.checkPostingPrivilege(id, listPriv, resolvedDomain, from, fromDomain)
 	if err != nil || res != MListOK {
 		return nil, res, err
 	}
 
-	members, res, err := d.listMembers(id, listType, listDomain)
+	members, res, err := d.listMembers(id, listType, resolvedDomain)
 	if err != nil || res != MListOK {
 		return nil, res, err
 	}
-	return applyInternalOnly(members, from, chkIntl)
+	return d.applyInternalOnly(members, from, chkIntl)
 }
 
 // BrowseMListMembers returns a distribution list's direct members (normal
@@ -105,11 +107,11 @@ func (d *SQLDirectory) BrowseMListMembers(listAddr string) ([]string, bool, erro
 	if listDomain == "" {
 		return nil, false, nil
 	}
-	id, listType, listPriv, found, err := d.lookupMList(listAddr)
+	id, listType, listPriv, resolvedDomain, found, err := d.lookupMList(listAddr)
 	if err != nil || !found || listPriv < 0 {
 		return nil, false, err
 	}
-	members, res, err := d.listMembers(id, listType, listDomain)
+	members, res, err := d.listMembers(id, listType, resolvedDomain)
 	if err != nil || res != MListOK {
 		return nil, false, err
 	}
@@ -127,17 +129,43 @@ func matchesMember(member, from string) bool {
 // applyInternalOnly enforces the internal-only privilege, which the expansion
 // resolves rather than the privilege check: the sender must appear in the list's
 // own member set.
-func applyInternalOnly(members []string, from string, chkIntl bool) ([]string, MListResult, error) {
-	if chkIntl && !slices.ContainsFunc(members, func(m string) bool { return matchesMember(m, from) }) {
-		return nil, MListPrivilInternal, nil
+func (d *SQLDirectory) applyInternalOnly(members []string, from string, chkIntl bool) ([]string, MListResult, error) {
+	if !chkIntl {
+		return members, MListOK, nil
 	}
-	return members, MListOK, nil
+	if slices.ContainsFunc(members, func(m string) bool { return matchesMember(m, from) }) {
+		return members, MListOK, nil
+	}
+	if rewritten, ok, err := d.rewriteDomainAlias(from); err != nil {
+		return nil, MListNone, err
+	} else if ok && slices.ContainsFunc(members, func(m string) bool { return matchesMember(m, rewritten) }) {
+		return members, MListOK, nil
+	}
+	return nil, MListPrivilInternal, nil
 }
 
-// lookupMList reads a list's identity and policy columns, reporting found=false
-// when the address names no list (the caller then resolves it as a normal
-// address).
-func (d *SQLDirectory) lookupMList(listAddr string) (id int64, listType, listPriv int, found bool, err error) {
+// lookupMList reads a list's identity and policy columns, falling back across
+// active domain aliases when listAddr uses an alias domain.
+func (d *SQLDirectory) lookupMList(listAddr string) (id int64, listType, listPriv int, listDomain string, found bool, err error) {
+	id, listType, listPriv, found, err = d.lookupMListDirect(listAddr)
+	if err != nil {
+		return 0, 0, 0, "", false, err
+	}
+	if found {
+		return id, listType, listPriv, addrDomain(listAddr), true, nil
+	}
+	rewritten, ok, rErr := d.rewriteDomainAlias(listAddr)
+	if rErr != nil || !ok {
+		return 0, 0, 0, "", false, rErr
+	}
+	id, listType, listPriv, found, err = d.lookupMListDirect(rewritten)
+	if err != nil || !found {
+		return 0, 0, 0, "", false, err
+	}
+	return id, listType, listPriv, addrDomain(rewritten), true, nil
+}
+
+func (d *SQLDirectory) lookupMListDirect(listAddr string) (id int64, listType, listPriv int, found bool, err error) {
 	err = d.db.QueryRow(
 		`SELECT id, list_type, list_privilege FROM mlists WHERE listname = ?`, listAddr).
 		Scan(&id, &listType, &listPriv)
@@ -150,6 +178,17 @@ func (d *SQLDirectory) lookupMList(listAddr string) (id int64, listType, listPri
 	return id, listType, listPriv, true, nil
 }
 
+func (d *SQLDirectory) sameCanonicalDomain(listDomain, fromDomain string) (bool, error) {
+	if strings.EqualFold(listDomain, fromDomain) {
+		return true, nil
+	}
+	canonFrom, ok, err := d.resolveCanonicalDomain(fromDomain)
+	if err != nil || !ok {
+		return false, err
+	}
+	return strings.EqualFold(listDomain, canonFrom), nil
+}
+
 // checkPostingPrivilege applies the list's posting privilege to the sender. It
 // reports chkIntl when the "sender must be a member" test has to run later, in
 // the expansion, where the member set is already loaded.
@@ -160,7 +199,11 @@ func (d *SQLDirectory) checkPostingPrivilege(id int64, listPriv int, listDomain,
 	case mlistPrivInternal:
 		return true, MListOK, nil
 	case mlistPrivDomain:
-		if !strings.EqualFold(listDomain, fromDomain) {
+		same, sErr := d.sameCanonicalDomain(listDomain, fromDomain)
+		if sErr != nil {
+			return false, MListNone, sErr
+		}
+		if !same {
 			return false, MListPrivilDomain, nil
 		}
 		return false, MListOK, nil
@@ -186,6 +229,8 @@ func (d *SQLDirectory) listMembers(id int64, listType int, listDomain string) ([
 		members, err = d.listAssociations(id)
 	case mlistTypeDomain:
 		members, err = d.domainMailusers(listDomain)
+	case MListTypeDynamic:
+		members, err = d.evaluateDynamicGroup(id)
 	default:
 		return nil, MListNone, nil
 	}
@@ -308,7 +353,7 @@ func (d *SQLDirectory) CreateMList(listname string, listType, listPriv int) (id 
 // outside 0..4. An unknown type expands to no members and an unknown privilege
 // admits no sender, so a list stored with either would silently swallow its mail.
 func validListKind(listType, listPriv int) error {
-	if listType != mlistTypeNormal && listType != mlistTypeDomain {
+	if listType != mlistTypeNormal && listType != mlistTypeDomain && listType != MListTypeDynamic {
 		return fmt.Errorf("directory: unknown list type %d", listType)
 	}
 	if listPriv < mlistPrivAll || listPriv > mlistPrivOutgoing {
@@ -343,59 +388,42 @@ func (d *SQLDirectory) DeleteMList(listname string) (removed bool, err error) {
 
 // ListMLists returns every distribution list, ordered by address, for the admin
 // API.
-func (d *SQLDirectory) ListMLists() (out []MListInfo, err error) {
-	rows, err := d.db.Query(
-		`SELECT id, listname, list_type, list_privilege, COALESCE(owner, ''), (externid IS NOT NULL) FROM mlists ORDER BY listname`)
-	if err != nil {
-		return nil, err
-	}
-	defer closeRows(rows, &err)
-	for rows.Next() {
-		var m MListInfo
-		if err := rows.Scan(&m.ID, &m.Listname, &m.ListType, &m.ListPriv, &m.Owner, &m.LDAPMastered); err != nil {
-			return nil, err
-		}
-		out = append(out, m)
-	}
-	return out, rows.Err()
+func (d *SQLDirectory) ListMLists() ([]MListInfo, error) {
+	return d.queryMLists(`SELECT id, listname, list_type, list_privilege, COALESCE(owner, ''), (externid IS NOT NULL), dynamic_filter FROM mlists ORDER BY listname`)
 }
 
 // ListMListsInDomain returns one domain's distribution lists, ordered by address,
 // for the per-domain admin views.
-func (d *SQLDirectory) ListMListsInDomain(domainID int64) (out []MListInfo, err error) {
-	rows, err := d.db.Query(
-		`SELECT id, listname, list_type, list_privilege, COALESCE(owner, ''), (externid IS NOT NULL) FROM mlists WHERE domain_id = ? ORDER BY listname`, domainID)
-	if err != nil {
-		return nil, err
-	}
-	defer closeRows(rows, &err)
-	for rows.Next() {
-		var m MListInfo
-		if err := rows.Scan(&m.ID, &m.Listname, &m.ListType, &m.ListPriv, &m.Owner, &m.LDAPMastered); err != nil {
-			return nil, err
-		}
-		out = append(out, m)
-	}
-	return out, rows.Err()
+func (d *SQLDirectory) ListMListsInDomain(domainID int64) ([]MListInfo, error) {
+	return d.queryMLists(`SELECT id, listname, list_type, list_privilege, COALESCE(owner, ''), (externid IS NOT NULL), dynamic_filter FROM mlists WHERE domain_id = ? ORDER BY listname`, domainID)
 }
 
 // ListMListsOwnedBy returns the distribution lists a user owns (by the managedBy
 // owner address), ordered by address, for the webmail group-management surface.
-func (d *SQLDirectory) ListMListsOwnedBy(owner string) (out []MListInfo, err error) {
+func (d *SQLDirectory) ListMListsOwnedBy(owner string) ([]MListInfo, error) {
 	owner = strings.ToLower(strings.TrimSpace(owner))
 	if owner == "" {
 		return nil, nil
 	}
-	rows, err := d.db.Query(
-		`SELECT id, listname, list_type, list_privilege, COALESCE(owner, ''), (externid IS NOT NULL) FROM mlists WHERE owner = ? ORDER BY listname`, owner)
+	return d.queryMLists(`SELECT id, listname, list_type, list_privilege, COALESCE(owner, ''), (externid IS NOT NULL), dynamic_filter FROM mlists WHERE owner = ? ORDER BY listname`, owner)
+}
+
+func (d *SQLDirectory) queryMLists(query string, args ...any) (out []MListInfo, err error) {
+	rows, err := d.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer closeRows(rows, &err)
 	for rows.Next() {
 		var m MListInfo
-		if err := rows.Scan(&m.ID, &m.Listname, &m.ListType, &m.ListPriv, &m.Owner, &m.LDAPMastered); err != nil {
+		var dynRaw sql.NullString
+		if err := rows.Scan(&m.ID, &m.Listname, &m.ListType, &m.ListPriv, &m.Owner, &m.LDAPMastered, &dynRaw); err != nil {
 			return nil, err
+		}
+		if f, fErr := unmarshalDynamicFilter(dynRaw); fErr != nil {
+			return nil, fErr
+		} else {
+			m.DynamicFilter = f
 		}
 		out = append(out, m)
 	}

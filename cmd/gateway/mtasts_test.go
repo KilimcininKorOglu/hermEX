@@ -209,3 +209,36 @@ func TestMTASTSPassesThroughNonPolicyRequests(t *testing.T) {
 		}
 	}
 }
+
+type fakeMTASTSDirWithAliases struct {
+	fakeMTASTSDir
+	aliases []directory.DomainAlias
+}
+
+func (f *fakeMTASTSDirWithAliases) ListDomainAliases() ([]directory.DomainAlias, error) {
+	return f.aliases, nil
+}
+
+func TestMTASTSServesActiveDomainAliasWithFlag(t *testing.T) {
+	dir := &fakeMTASTSDirWithAliases{
+		fakeMTASTSDir: fakeMTASTSDir{
+			settings: directory.MTASTSSettings{Enabled: true, Mode: "enforce", MaxAge: 86400}, found: true,
+			domains: []directory.DomainInfo{{ID: 1, Name: "tenant.com", Status: 0, MTASTSEnabled: true}},
+		},
+		aliases: []directory.DomainAlias{
+			{ID: 1, AliasDomain: "mirror.tenant.com", TargetDomainID: 1, Status: 0, MTASTSEnabled: true},
+			{ID: 2, AliasDomain: "nomta.tenant.com", TargetDomainID: 1, Status: 0, MTASTSEnabled: false},
+			{ID: 3, AliasDomain: "paused.tenant.com", TargetDomainID: 1, Status: 1, MTASTSEnabled: true},
+		},
+	}
+	h := withMTASTS(&config.Config{Hostname: "mail.hermex.test"}, dir, nil, http.HandlerFunc(proxied))
+	if rec := doRequest(h, "mta-sts.mirror.tenant.com", mtastsPolicyPath); rec.Code != http.StatusOK {
+		t.Fatalf("enabled alias MTA-STS status = %d, want 200", rec.Code)
+	}
+	if rec := doRequest(h, "mta-sts.nomta.tenant.com", mtastsPolicyPath); rec.Code != http.StatusNotFound {
+		t.Fatalf("disabled alias MTA-STS status = %d, want 404", rec.Code)
+	}
+	if rec := doRequest(h, "mta-sts.paused.tenant.com", mtastsPolicyPath); rec.Code != http.StatusNotFound {
+		t.Fatalf("suspended alias MTA-STS status = %d, want 404", rec.Code)
+	}
+}

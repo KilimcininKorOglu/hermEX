@@ -278,3 +278,46 @@ func TestGroupsComputedDomainList(t *testing.T) {
 	wantStatus(t, "put computed group members", putRec, http.StatusForbidden)
 	wantEq(t, "computed group write muted", auth.setUser, "")
 }
+
+type dynamicBrowseAuth struct {
+	computedListAuth
+	browsed map[string][]string
+}
+
+func (a *dynamicBrowseAuth) BrowseMListMembers(addr string) ([]string, bool, error) {
+	m, ok := a.browsed[strings.ToLower(addr)]
+	return m, ok, nil
+}
+
+func TestGroupsDynamicListFlagAndLiveBrowse(t *testing.T) {
+	auth := &dynamicBrowseAuth{
+		computedListAuth: computedListAuth{groupStoreAuth{owned: map[string][]directory.MListInfo{
+			"alice@hermex.test": {{Listname: "eng@hermex.test", ListType: directory.MListTypeDynamic}},
+		}}},
+		browsed: map[string][]string{"eng@hermex.test": {"alice@hermex.test", "bob@hermex.test"}},
+	}
+	accounts := directory.StaticAccounts{"alice@hermex.test": {}, "eng@hermex.test": {}}
+	secret := []byte("groups-dynamic-secret")
+	srv := NewServer(auth, accounts, nil, "mail.hermex.test", secret, "", false)
+	token := mustMintToken(t, secret, sessionClaims{Email: "alice@hermex.test", Mailbox: t.TempDir(), Exp: time.Now().Add(time.Hour).Unix()})
+
+	listReq := httptest.NewRequest(http.MethodGet, "/api/v1/groups", nil)
+	listReq.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+	listRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(listRec, listReq)
+	groups := okBody[[]map[string]any](t, "get dynamic groups", listRec)
+	if len(groups) != 1 || groups[0]["dynamic"] != true || groups[0]["computed"] != true {
+		t.Fatalf("get dynamic groups = %+v, want dynamic=true and computed=true", groups)
+	}
+	memReq := httptest.NewRequest(http.MethodGet, "/api/v1/groups/members?address=eng@hermex.test", nil)
+	memReq.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+	memRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(memRec, memReq)
+	memBody := okBody[struct {
+		Address string   `json:"address"`
+		Members []string `json:"members"`
+	}](t, "get dynamic group members", memRec)
+	if memBody.Address != "eng@hermex.test" || len(memBody.Members) != 2 || memBody.Members[0] != "alice@hermex.test" {
+		t.Fatalf("dynamic members = %+v, want [alice@hermex.test bob@hermex.test]", memBody)
+	}
+}

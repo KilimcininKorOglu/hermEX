@@ -150,6 +150,8 @@
     "dmarcSending": "DMARC gönderme ayarı",
     "mlists": "Posta listeleri",
     "members": "Üyeler",
+    "mlistFilter": "dinamik filtre",
+    "domainAliases": "alan adı alias kayıtları",
     "permittedSenders": "İzin verilen gönderenler",
     "orgs": "Kuruluşlar",
     "recoverableRetention": "Kurtarılabilir Öğeler saklama süresi",

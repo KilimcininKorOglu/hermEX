@@ -40,7 +40,7 @@
       "useSSL": "On: connect with TLS from the start (port 993 or 995). Off: connect on port 143 or 110 and switch to TLS with STARTTLS. A source that does not offer STARTTLS is not polled, so the password is never sent unencrypted."
     },
     "mlists": {
-      "type": "Normal delivers to the members you enter on the list's page. Domain delivers to every mailbox of the list's domain.",
+      "type": "Normal delivers to the members you enter on the list's page. Domain delivers to every mailbox of the list's domain. Dynamic computes members in real time from department, office, title, company, or domain rules and expressions.",
       "whoMayPost": "Whose mail the list accepts: anyone, the list's own members, senders in the list's domain, or the senders named on the list's page. Anyone (announce) accepts mail the same way as Anyone may post."
     },
     "status": {

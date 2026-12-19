@@ -40,7 +40,7 @@
       "useSSL": "Açık: bağlantı baştan TLS ile kurulur (993 veya 995 portu). Kapalı: bağlantı 143 veya 110 portundan kurulur ve STARTTLS ile TLS'e geçilir. STARTTLS sunmayan bir kaynak yoklanmaz. Bu sayede parola hiçbir zaman şifresiz gönderilmez."
     },
     "mlists": {
-      "type": "Normal, listenin sayfasında girdiğiniz üyelere teslim eder. Alan adı, listenin alan adındaki her posta kutusuna teslim eder.",
+      "type": "Normal, listenin sayfasında girdiğiniz üyelere teslim eder. Alan adı, listenin alan adındaki her posta kutusuna teslim eder. Dinamik, üyeleri departman, ofis, unvan, şirket veya alan adı kuralları ve ifadelerinden gerçek zamanlı hesaplar.",
       "whoMayPost": "Listenin kimden posta kabul ettiği: herkes, listenin kendi üyeleri, listenin alan adındaki gönderenler veya listenin sayfasında adı geçen gönderenler. Herkes (duyuru), Herkes gönderebilir ile aynı şekilde posta kabul eder."
     },
     "status": {

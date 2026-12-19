@@ -39,10 +39,19 @@ func (s *Server) domainsPanelData(r *http.Request, errMsg string) map[string]any
 	for _, o := range orgs {
 		orgNames[o.ID] = o.Name
 	}
+	aliasCounts := map[int64]int{}
+	if st, ok := s.domainAliasStore(); ok {
+		if aliases, aErr := st.ListDomainAliases(); aErr == nil {
+			for i := range aliases {
+				aliasCounts[aliases[i].TargetDomainID]++
+			}
+		}
+	}
 	return map[string]any{
 		"Domains": domains, "DomainsError": s.listFailure("what.domains", domainsErr),
 		"OrgNames": orgNames, "OrgsError": s.listFailure("what.orgs", orgsErr),
-		"Error": errMsg, "CSRF": csrfCookieValue(r),
+		"AliasCounts": aliasCounts,
+		"Error":       errMsg, "CSRF": csrfCookieValue(r),
 	}
 }
 
@@ -154,7 +163,29 @@ func (s *Server) handleUIDomainDetail(w http.ResponseWriter, r *http.Request) {
 	s.addDomainGateway(data, failed, dd.Name)
 	s.addDomainEgress(data, failed, dd)
 	s.addDomainDNSRecords(data, dd.Name, dd.MTASTSEnabled, dd.WKDEnabled, dd.DANEEnabled)
+	s.addDomainAliasesData(data, id)
 	s.render(w, r, "domain_detail.html", data)
+}
+
+func (s *Server) addDomainAliasesData(data map[string]any, domID int64) {
+	data["DomainID"] = domID
+	st, ok := s.domainAliasStore()
+	if !ok {
+		return
+	}
+	list, err := st.ListDomainAliasesForDomain(domID)
+	if err != nil {
+		data["AliasesError"] = s.listFailure("what.domainAliases", err)
+		return
+	}
+	dkimState := map[int64]bool{}
+	for i := range list {
+		if info, has, dErr := s.dir.GetDKIMKeyInfo(list[i].AliasDomain); dErr == nil && has {
+			dkimState[list[i].ID] = info.Enabled
+		}
+	}
+	data["DomainAliases"] = list
+	data["AliasDKIMEnabled"] = dkimState
 }
 
 // addDomainMembers lists a domain's users, contacts and groups on its detail page,

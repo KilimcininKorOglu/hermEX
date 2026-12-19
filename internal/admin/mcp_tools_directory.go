@@ -28,9 +28,20 @@ type mcpMListIn struct {
 }
 
 type mcpCreateMListIn struct {
-	Listname  string `json:"listname"`
-	Type      int    `json:"type,omitempty" jsonschema:"list type (0 normal, 2 domain)"`
-	Privilege int    `json:"privilege,omitempty" jsonschema:"posting privilege (0 anyone, 1 members, 2 domain, 3 specified, 4 announce)"`
+	Listname  string                        `json:"listname"`
+	Type      int                           `json:"type,omitempty" jsonschema:"list type (0 normal, 2 domain, 3 dynamic)"`
+	Privilege int                           `json:"privilege,omitempty" jsonschema:"posting privilege (0 anyone, 1 members, 2 domain, 3 specified, 4 announce)"`
+	Filter    *directory.DynamicGroupFilter `json:"filter,omitempty" jsonschema:"dynamic group filter when type=3"`
+}
+
+type mcpSetMListFilterIn struct {
+	Listname string                       `json:"listname"`
+	Filter   directory.DynamicGroupFilter `json:"filter"`
+}
+
+type mcpPreviewMListFilterIn struct {
+	Domain string                       `json:"domain"`
+	Filter directory.DynamicGroupFilter `json:"filter"`
 }
 
 type mcpSetMListMembersIn struct {
@@ -262,16 +273,9 @@ func (s *Server) registerMListTools(srv *mcp.Server, sess mcpSession) {
 			}
 			return jsonResult(visible)
 		})
-	addMCPTool(srv, sess, tierDomainWrite, true, "create_mlist", "Create a mailing list",
+	addMCPTool(srv, sess, tierDomainWrite, true, "create_mlist", "Create a mailing list or dynamic group",
 		func(_ context.Context, in mcpCreateMListIn) (*mcp.CallToolResult, error) {
-			if _, err := s.requireDomainAccess(sess, directory.AddressDomain(in.Listname), true); err != nil {
-				return errResult(err.Error()), nil
-			}
-			id, err := s.dir.CreateMList(strings.TrimSpace(in.Listname), in.Type, in.Privilege)
-			if err != nil {
-				return errResult(err.Error()), nil
-			}
-			return jsonResult(map[string]any{"id": id, "listname": in.Listname})
+			return s.mcpCreateMList(sess, in)
 		})
 	addMCPTool(srv, sess, tierDomainRead, false, "show_mlist", "Show mailing list details and members",
 		func(_ context.Context, in mcpMListIn) (*mcp.CallToolResult, error) {
@@ -319,7 +323,7 @@ func (s *Server) mcpShowMList(sess mcpSession, rawListname string) (*mcp.CallToo
 	if !found {
 		return errResult("mailing list not found"), nil
 	}
-	members, err := s.dir.ListMembers(info.Listname)
+	members, err := s.mcpMListMembers(info)
 	if err != nil {
 		return errResult(err.Error()), nil
 	}
@@ -328,15 +332,57 @@ func (s *Server) mcpShowMList(sess mcpSession, rawListname string) (*mcp.CallToo
 		return errResult(err.Error()), nil
 	}
 	return jsonResult(map[string]any{
-		"id":            info.ID,
-		"listname":      info.Listname,
-		"type":          info.ListType,
-		"privilege":     info.ListPriv,
-		"owner":         info.Owner,
-		"ldap_mastered": info.LDAPMastered,
-		"members":       nonNilStrings(members),
-		"specifieds":    nonNilStrings(senders),
+		"id":             info.ID,
+		"listname":       info.Listname,
+		"type":           info.ListType,
+		"privilege":      info.ListPriv,
+		"owner":          info.Owner,
+		"ldap_mastered":  info.LDAPMastered,
+		"dynamic_filter": info.DynamicFilter,
+		"members":        nonNilStrings(members),
+		"specifieds":     nonNilStrings(senders),
 	})
+}
+
+func (s *Server) mcpCreateMList(sess mcpSession, in mcpCreateMListIn) (*mcp.CallToolResult, error) {
+	if _, err := s.requireDomainAccess(sess, directory.AddressDomain(in.Listname), true); err != nil {
+		return errResult(err.Error()), nil
+	}
+	listname := strings.TrimSpace(in.Listname)
+	if in.Type == directory.MListTypeDynamic {
+		ds, ok := s.dynamicGroupStore()
+		if !ok {
+			return errResult("dynamic groups unavailable"), nil
+		}
+		if in.Filter == nil {
+			return errResult("filter is required for dynamic groups"), nil
+		}
+		id, err := ds.CreateDynamicMList(listname, in.Privilege, *in.Filter)
+		if err != nil {
+			return errResult(err.Error()), nil
+		}
+		return jsonResult(map[string]any{"id": id, "listname": listname, "type": in.Type})
+	}
+	id, err := s.dir.CreateMList(listname, in.Type, in.Privilege)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	return jsonResult(map[string]any{"id": id, "listname": listname})
+}
+
+func (s *Server) mcpMListMembers(info directory.MListInfo) ([]string, error) {
+	if info.ListType != directory.MListTypeNormal {
+		if ds, ok := s.dynamicGroupStore(); ok {
+			members, found, err := ds.BrowseMListMembers(info.Listname)
+			if err != nil {
+				return nil, err
+			}
+			if found {
+				return members, nil
+			}
+		}
+	}
+	return s.dir.ListMembers(info.Listname)
 }
 
 func (s *Server) registerMListWriteTools(srv *mcp.Server, sess mcpSession) {
@@ -357,6 +403,32 @@ func (s *Server) registerMListWriteTools(srv *mcp.Server, sess mcpSession) {
 			return s.runMListWrite(sess, in.Listname, "owner updated", func() (bool, error) {
 				return s.dir.SetMListOwner(in.Listname, in.Owner)
 			})
+		})
+	addMCPTool(srv, sess, tierDomainWrite, true, "set_mlist_filter", "Set filter on a dynamic distribution group",
+		func(_ context.Context, in mcpSetMListFilterIn) (*mcp.CallToolResult, error) {
+			ds, ok := s.dynamicGroupStore()
+			if !ok {
+				return errResult("dynamic groups unavailable"), nil
+			}
+			return s.runMListWrite(sess, in.Listname, "dynamic filter updated", func() (bool, error) {
+				return ds.SetDynamicMListFilter(in.Listname, in.Filter)
+			})
+		})
+	addMCPTool(srv, sess, tierDomainRead, false, "preview_mlist_filter", "Preview matching members for a dynamic group filter",
+		func(_ context.Context, in mcpPreviewMListFilterIn) (*mcp.CallToolResult, error) {
+			ds, ok := s.dynamicGroupStore()
+			if !ok {
+				return errResult("dynamic groups unavailable"), nil
+			}
+			dd, err := s.requireDomainAccess(sess, in.Domain, false)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			members, err := ds.PreviewDynamicMListFilter(dd.Name, in.Filter)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			return jsonResult(map[string]any{"domain": dd.Name, "count": len(members), "members": nonNilStrings(members)})
 		})
 	addMCPTool(srv, sess, tierDomainWrite, true, "delete_mlist", "Delete a mailing list",
 		func(_ context.Context, in mcpMListIn) (*mcp.CallToolResult, error) {

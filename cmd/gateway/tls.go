@@ -251,10 +251,12 @@ func acmeNamesWithOptions(dir mtastsDirectory, settings directory.TLSSettings, d
 	set := map[string]bool{}
 	var wildDomains []string
 	var exactDomains, wkdExtra []string
+	activeTargetIDs := map[int64]bool{}
 	for _, d := range domains {
 		if d.Status != 0 {
 			continue
 		}
+		activeTargetIDs[d.ID] = true
 		if domainWantsWildcard(d, settings, dnsRes) {
 			wild := "*." + strings.ToLower(d.Name)
 			set[wild] = true
@@ -266,6 +268,7 @@ func acmeNamesWithOptions(dir mtastsDirectory, settings directory.TLSSettings, d
 			wkdExtra = append(wkdExtra, "openpgpkey."+strings.ToLower(d.Name))
 		}
 	}
+	exactDomains, wkdExtra = appendAliasACMEDomains(dir, activeTargetIDs, sts.Enabled, exactDomains, wkdExtra, logger)
 	for _, n := range expandACMENames(exactDomains, "", sts.Enabled, wkdExtra...) {
 		set[n] = true
 	}
@@ -277,6 +280,38 @@ func acmeNamesWithOptions(dir mtastsDirectory, settings directory.TLSSettings, d
 	}
 	sort.Strings(names)
 	return names, nil
+}
+
+func appendAliasACMEDomains(dir mtastsDirectory, activeTargets map[int64]bool, globalSTS bool, exactDomains, wkdExtra []string, logger *logging.Logger) ([]string, []string) {
+	type domainAliasLister interface {
+		ListDomainAliases() ([]directory.DomainAlias, error)
+	}
+	al, ok := dir.(domainAliasLister)
+	if !ok {
+		return exactDomains, wkdExtra
+	}
+	aliases, err := al.ListDomainAliases()
+	if err != nil {
+		if logger != nil {
+			logger.Warn(logging.TLS, "domain_aliases.read", logging.Fields{"detail": "domain aliases unreadable; alias hosts left out of ACME names", "error": err.Error()})
+		}
+		return exactDomains, wkdExtra
+	}
+	for i := range aliases {
+		a := aliases[i]
+		if a.Status != 0 || !activeTargets[a.TargetDomainID] {
+			continue
+		}
+		name := strings.ToLower(strings.TrimSpace(a.AliasDomain))
+		exactDomains = append(exactDomains, name)
+		if a.WKDEnabled {
+			wkdExtra = append(wkdExtra, "openpgpkey."+name)
+		}
+		if globalSTS && a.MTASTSEnabled {
+			wkdExtra = append(wkdExtra, "mta-sts."+name)
+		}
+	}
+	return exactDomains, wkdExtra
 }
 
 func domainWantsWildcard(d directory.DomainInfo, settings directory.TLSSettings, dnsRes acmeDNSResolver) bool {

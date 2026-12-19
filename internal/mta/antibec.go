@@ -87,6 +87,7 @@ func internalDomainsForScope(dir AntiBECDirectory, domainID, orgID int64) ([]str
 		return nil, err
 	}
 	var out []string
+	scopeIDs := map[int64]bool{}
 	for i := range doms {
 		d := doms[i]
 		if d.Status != 0 {
@@ -94,6 +95,28 @@ func internalDomainsForScope(dir AntiBECDirectory, domainID, orgID int64) ([]str
 		}
 		if d.ID == domainID || (orgID > 0 && d.OrgID == orgID) {
 			out = append(out, strings.ToLower(strings.TrimSpace(d.Name)))
+			scopeIDs[d.ID] = true
+		}
+	}
+	return appendScopedDomainAliases(dir, scopeIDs, out)
+}
+
+func appendScopedDomainAliases(dir AntiBECDirectory, scopeIDs map[int64]bool, out []string) ([]string, error) {
+	type domainAliasLister interface {
+		ListDomainAliases() ([]directory.DomainAlias, error)
+	}
+	al, ok := dir.(domainAliasLister)
+	if !ok || len(scopeIDs) == 0 {
+		return out, nil
+	}
+	aliases, err := al.ListDomainAliases()
+	if err != nil {
+		return nil, err
+	}
+	for i := range aliases {
+		a := aliases[i]
+		if a.Status == 0 && scopeIDs[a.TargetDomainID] {
+			out = append(out, strings.ToLower(strings.TrimSpace(a.AliasDomain)))
 		}
 	}
 	return out, nil

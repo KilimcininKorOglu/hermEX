@@ -53,11 +53,24 @@ func validGatewayEncryption(enc string) bool {
 // GetSMTPGateway returns one gateway configuration, found=false when the key has no row.
 // Pass GlobalGateway for the default, or a domain name for that domain's override.
 func (d *SQLDirectory) GetSMTPGateway(domain string) (SMTPGateway, bool, error) {
+	key := gatewayKey(domain)
+	g, ok, err := d.getSMTPGatewayDirect(key)
+	if err != nil || ok || key == GlobalGateway {
+		return g, ok, err
+	}
+	canon, found, cErr := d.resolveCanonicalDomain(key)
+	if cErr != nil || !found || strings.EqualFold(canon, key) {
+		return SMTPGateway{}, false, cErr
+	}
+	return d.getSMTPGatewayDirect(canon)
+}
+
+func (d *SQLDirectory) getSMTPGatewayDirect(key string) (SMTPGateway, bool, error) {
 	var g SMTPGateway
 	var stored string
 	err := d.db.QueryRow(
 		`SELECT enabled, host, port, encryption, username, password FROM smtp_gateways WHERE domain = ?`,
-		gatewayKey(domain)).Scan(&g.Enabled, &g.Host, &g.Port, &g.Encryption, &g.Username, &stored)
+		key).Scan(&g.Enabled, &g.Host, &g.Port, &g.Encryption, &g.Username, &stored)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SMTPGateway{}, false, nil
 	}
@@ -159,7 +172,33 @@ func (d *SQLDirectory) ListSMTPGateways() (out map[string]SMTPGateway, err error
 		g.Password = u.plain
 		out[domain] = g
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return d.mirrorAliasGateways(out)
+}
+
+func (d *SQLDirectory) mirrorAliasGateways(out map[string]SMTPGateway) (map[string]SMTPGateway, error) {
+	if len(out) == 0 {
+		return out, nil
+	}
+	aliases, err := d.ListDomainAliases()
+	if err != nil {
+		return nil, err
+	}
+	for i := range aliases {
+		a := aliases[i]
+		if a.Status != 0 {
+			continue
+		}
+		if _, exists := out[a.AliasDomain]; exists {
+			continue
+		}
+		if gw, ok := out[strings.ToLower(a.TargetDomain)]; ok {
+			out[a.AliasDomain] = gw
+		}
+	}
+	return out, nil
 }
 
 // gatewayKey normalizes a domain key: lower-cased and trimmed, so a gateway saved as

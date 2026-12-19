@@ -11,11 +11,18 @@ import (
 // SplitRelayHost returns the host that serves a split domain's addresses without
 // a mailbox here, or "" when the domain is not split or unknown.
 func (d *SQLDirectory) SplitRelayHost(domain string) (string, error) {
+	dom := strings.ToLower(strings.TrimSpace(domain))
 	var host string
-	err := d.db.QueryRow(`SELECT split_relay_host FROM domains WHERE domainname = ?`,
-		strings.ToLower(strings.TrimSpace(domain))).Scan(&host)
+	err := d.db.QueryRow(`SELECT split_relay_host FROM domains WHERE domainname = ?`, dom).Scan(&host)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
+		canon, ok, cErr := d.resolveCanonicalDomain(dom)
+		if cErr != nil || !ok || strings.EqualFold(canon, dom) {
+			return "", cErr
+		}
+		err = d.db.QueryRow(`SELECT split_relay_host FROM domains WHERE domainname = ?`, canon).Scan(&host)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
+		}
 	}
 	return host, err
 }

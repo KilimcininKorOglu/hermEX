@@ -827,9 +827,20 @@ func domainDNSCheckFlags(dir *directory.SQLDirectory, domain string) (stsOn, wkd
 	return stsOn, wkdOn, daneOn
 }
 
+func resolveCheckDNSFlagsAndEgress(dir *directory.SQLDirectory, domain string, alias *directory.DomainAlias) (bool, bool, bool, string) {
+	if alias == nil {
+		stsEnabled, wkdEnabled, daneEnabled := domainDNSCheckFlags(dir, domain)
+		return stsEnabled, wkdEnabled, daneEnabled, domain
+	}
+	sts, found, sErr := dir.GetMTASTSSettings()
+	stsEnabled := alias.MTASTSEnabled && sErr == nil && found && sts.Enabled
+	return stsEnabled, alias.WKDEnabled, alias.DANEEnabled, alias.TargetDomain
+}
+
 func runCheckDNS(c *cmdContext) {
 	domain := c.args[1]
-	if err := requireDomain(c.dir, domain); err != nil {
+	alias, err := requireDomainOrAlias(c.dir, domain)
+	if err != nil {
 		log.Fatalf("hermex-admin: check-dns: %v", err)
 	}
 	keyInfo, ok, err := c.dir.GetDKIMKeyInfo(domain)
@@ -837,7 +848,7 @@ func runCheckDNS(c *cmdContext) {
 	if err == nil && ok {
 		selector = keyInfo.Selector
 	}
-	stsEnabled, wkdEnabled, daneEnabled := domainDNSCheckFlags(c.dir, domain)
+	stsEnabled, wkdEnabled, daneEnabled, egressDom := resolveCheckDNSFlagsAndEgress(c.dir, domain, alias)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	opts := admin.DomainCheckOptions{
@@ -845,7 +856,7 @@ func runCheckDNS(c *cmdContext) {
 		WKDEnabled:          wkdEnabled,
 		DANEEnabled:         daneEnabled,
 		ExpectedTLSA:        admin.ComputeServerTLSA(c.dir, c.cfg.Hostname, c.cfg.TLSCert),
-		EgressIPs:           resolveCLIDomainEgressIPs(c.dir, domain),
+		EgressIPs:           resolveCLIDomainEgressIPs(c.dir, egressDom),
 		ACMEChallengeTarget: resolveCLIACMEChallengeTarget(c.dir, domain),
 		ExtraDKIMKeys:       resolveCLIDKIMKeys(c.dir, domain),
 	}
@@ -1067,7 +1078,7 @@ func runDeleteDomainDefaults(c *cmdContext) {
 
 func runListDKIM(c *cmdContext) {
 	domain := c.args[1]
-	if err := requireDomain(c.dir, domain); err != nil {
+	if err := requireDomainOrAliasExists(c.dir, domain); err != nil {
 		log.Fatalf("hermex-admin: list-dkim: %v", err)
 	}
 	keys, err := c.dir.ListDKIMKeys(domain)
@@ -1126,7 +1137,7 @@ func runSetDomainSpamThreshold(c *cmdContext) {
 
 func runActivateDKIM(c *cmdContext) {
 	domain, selector := c.args[1], c.args[2]
-	if err := requireDomain(c.dir, domain); err != nil {
+	if err := requireDomainOrAliasExists(c.dir, domain); err != nil {
 		log.Fatalf("hermex-admin: activate-dkim: %v", err)
 	}
 	if err := c.dir.SetActiveDKIMKey(domain, selector); err != nil {
@@ -1137,7 +1148,7 @@ func runActivateDKIM(c *cmdContext) {
 
 func runDeleteDKIM(c *cmdContext) {
 	domain := c.args[1]
-	if err := requireDomain(c.dir, domain); err != nil {
+	if err := requireDomainOrAliasExists(c.dir, domain); err != nil {
 		log.Fatalf("hermex-admin: delete-dkim: %v", err)
 	}
 	if len(c.args) == 3 {

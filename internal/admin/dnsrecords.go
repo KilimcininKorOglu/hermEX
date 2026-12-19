@@ -72,6 +72,27 @@ func PrescribeDomainDNS(domain, hostname, dkimName, dkimValue string, sts direct
 	})
 }
 
+// PrescribeDomainAliasDNS returns the DNS records required for a domain alias
+// mirroring a primary target domain. DKIM records are included when AllowSendAs
+// is enabled or a DKIM key already exists for the alias domain.
+func PrescribeDomainAliasDNS(alias directory.DomainAlias, hostname, dkimName, dkimValue string, sts directory.MTASTSSettings, opts DomainDNSOptions) []PrescribedRecord {
+	opts.MTASTSEnabled = alias.MTASTSEnabled
+	opts.WKDEnabled = alias.WKDEnabled
+	opts.DANEEnabled = alias.DANEEnabled
+	recs := PrescribeDomainDNSWithOptions(alias.AliasDomain, hostname, dkimName, dkimValue, sts, opts)
+	if alias.AllowSendAs || dkimValue != "" {
+		return recs
+	}
+	filtered := make([]PrescribedRecord, 0, len(recs))
+	for i := range recs {
+		if recs[i].Label == "DKIM" || recs[i].Label == "DKIM (Pending)" || recs[i].Label == "DKIM (Retiring)" {
+			continue
+		}
+		filtered = append(filtered, recs[i])
+	}
+	return filtered
+}
+
 // PrescribeDomainDNSWithOptions returns DNS records tailored to the domain's
 // enabled features including MTA-STS, OpenPGP WKD, and inbound DANE TLSA.
 func PrescribeDomainDNSWithOptions(domain, hostname, dkimName, dkimValue string, sts directory.MTASTSSettings, opts DomainDNSOptions) []PrescribedRecord {

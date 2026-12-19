@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
 	"log"
 	"strconv"
 	"strings"
@@ -38,10 +40,24 @@ var groupCommands = []command{
 	},
 	{
 		name:    "create-mlist",
-		args:    "<email> <name> [--type=N] [--privilege=N]",
-		note:    "create a new distribution list",
-		minArgs: 3, maxArgs: 5,
+		args:    "<email> <name> [--type=0|2|3|dynamic] [--privilege=N] [--filter=<json>] [--expr=<expr>] [--department=V] [--office=V] [--title=V] [--company=V] [--domain=V] [--match=all|any] [--exclude=a,b] [--include-shared] [--include-rooms]",
+		note:    "create a new distribution list or dynamic group",
+		minArgs: 3, maxArgs: 16,
 		run: runCreateMList,
+	},
+	{
+		name:    "set-mlist-filter",
+		args:    "<email> [--filter=<json>] [--expr=<expr>] [--department=V] [--office=V] [--title=V] [--company=V] [--domain=V] [--match=all|any] [--exclude=a,b] [--include-shared] [--include-rooms]",
+		note:    "update the query filter of a dynamic distribution group",
+		minArgs: 2, maxArgs: 13,
+		run: runSetMListFilter,
+	},
+	{
+		name:    "preview-mlist-filter",
+		args:    "<domain> [--filter=<json>] [--expr=<expr>] [--department=V] [--office=V] [--title=V] [--company=V] [--domain=V] [--match=all|any] [--exclude=a,b] [--include-shared] [--include-rooms]",
+		note:    "preview live matching members for a dynamic distribution group filter",
+		minArgs: 2, maxArgs: 13,
+		run: runPreviewMListFilter,
 	},
 	{
 		name:    "show-mlist",
@@ -177,29 +193,122 @@ func printMListTable(lists []directory.MListInfo) {
 	}
 }
 
-func runCreateMList(c *cmdContext) {
-	email, name := c.args[1], c.args[2]
+func parseMListTypeArg(raw string) (int, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "0", "normal":
+		return directory.MListTypeNormal, nil
+	case "2", "domain":
+		return directory.MListTypeDomain, nil
+	case "3", "dynamic":
+		return directory.MListTypeDynamic, nil
+	default:
+		return 0, fmt.Errorf("invalid type %q (must be 0, 2, 3, normal, domain, or dynamic)", raw)
+	}
+}
+
+func parseDynamicFilterArgs(args []string) (directory.DynamicGroupFilter, error) {
+	var f directory.DynamicGroupFilter
+	for i := range args {
+		if err := applyDynamicFilterFlag(args[i], &f); err != nil {
+			return f, err
+		}
+	}
+	return directory.NormalizeDynamicGroupFilter(f), nil
+}
+
+func applyDynamicFilterFlag(arg string, f *directory.DynamicGroupFilter) error {
+	if val, ok := strings.CutPrefix(arg, "--filter="); ok {
+		return json.Unmarshal([]byte(val), f)
+	}
+	if val, ok := strings.CutPrefix(arg, "--expr="); ok {
+		f.Expression = val
+		return nil
+	}
+	if val, ok := strings.CutPrefix(arg, "--match="); ok {
+		f.MatchMode = val
+		return nil
+	}
+	if val, ok := strings.CutPrefix(arg, "--exclude="); ok {
+		f.ExcludeAddresses = strings.Fields(strings.ReplaceAll(val, ",", " "))
+		return nil
+	}
+	if arg == "--include-shared" {
+		f.IncludeShared = true
+		return nil
+	}
+	if arg == "--include-rooms" {
+		f.IncludeRooms = true
+		return nil
+	}
+	return applyDynamicRuleFlag(arg, f)
+}
+
+func applyDynamicRuleFlag(arg string, f *directory.DynamicGroupFilter) error {
+	flags := []struct {
+		prefix string
+		field  string
+	}{
+		{"--department=", "department"},
+		{"--office=", "office"},
+		{"--title=", "title"},
+		{"--company=", "company"},
+		{"--domain=", "domain"},
+	}
+	for i := range flags {
+		if val, ok := strings.CutPrefix(arg, flags[i].prefix); ok {
+			f.Rules = append(f.Rules, directory.DynamicFilterRule{
+				Field: flags[i].field, Operator: "equals", Value: val,
+			})
+			return nil
+		}
+	}
+	return fmt.Errorf("unknown option %q", arg)
+}
+
+func splitCreateMListArgs(args []string) (int, int, []string, error) {
 	listType, listPriv := 0, 0
-	for idx := range c.args[3:] {
-		a := c.args[3+idx]
+	var filterArgs []string
+	for i := range args {
+		a := args[i]
 		switch {
 		case strings.HasPrefix(a, "--type="):
-			n, err := strconv.Atoi(strings.TrimPrefix(a, "--type="))
+			t, err := parseMListTypeArg(strings.TrimPrefix(a, "--type="))
 			if err != nil {
-				log.Fatalf("hermex-admin: create-mlist: invalid type %q", a)
+				return 0, 0, nil, err
 			}
-			listType = n
+			listType = t
 		case strings.HasPrefix(a, "--privilege="):
 			n, err := strconv.Atoi(strings.TrimPrefix(a, "--privilege="))
 			if err != nil {
-				log.Fatalf("hermex-admin: create-mlist: invalid privilege %q", a)
+				return 0, 0, nil, fmt.Errorf("invalid privilege %q", a)
 			}
 			listPriv = n
 		default:
-			log.Fatalf("hermex-admin: create-mlist: unknown option %q", a)
+			filterArgs = append(filterArgs, a)
 		}
 	}
-	id, err := c.dir.CreateMList(email, listType, listPriv)
+	return listType, listPriv, filterArgs, nil
+}
+
+func runCreateMList(c *cmdContext) {
+	email, name := c.args[1], c.args[2]
+	listType, listPriv, filterArgs, err := splitCreateMListArgs(c.args[3:])
+	if err != nil {
+		log.Fatalf("hermex-admin: create-mlist: %v", err)
+	}
+	var id int64
+	if listType == directory.MListTypeDynamic {
+		filter, fErr := parseDynamicFilterArgs(filterArgs)
+		if fErr != nil {
+			log.Fatalf("hermex-admin: create-mlist: %v", fErr)
+		}
+		id, err = c.dir.CreateDynamicMList(email, listPriv, filter)
+	} else {
+		if len(filterArgs) > 0 {
+			log.Fatalf("hermex-admin: create-mlist: unexpected option %q", filterArgs[0])
+		}
+		id, err = c.dir.CreateMList(email, listType, listPriv)
+	}
 	if err != nil {
 		log.Fatalf("hermex-admin: create-mlist: %v", err)
 	}
@@ -209,14 +318,50 @@ func runCreateMList(c *cmdContext) {
 			log.Fatalf("hermex-admin: create-mlist: set display name: %v (found=%t)", pErr, found)
 		}
 	}
-	outf("distribution list %s created (ID %d, name: %q)\n", email, id, name)
+	outf("distribution list %s created (ID %d, type: %s, name: %q)\n", email, id, mlistTypeLabelCLI(listType), name)
+}
+
+func runSetMListFilter(c *cmdContext) {
+	email := c.args[1]
+	filter, err := parseDynamicFilterArgs(c.args[2:])
+	if err != nil {
+		log.Fatalf("hermex-admin: set-mlist-filter: %v", err)
+	}
+	existed, err := c.dir.SetDynamicMListFilter(email, filter)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-mlist-filter: %v", err)
+	}
+	if !existed {
+		log.Fatalf("hermex-admin: set-mlist-filter: list %q not found", email)
+	}
+	outf("dynamic filter updated for %s\n", email)
+}
+
+func runPreviewMListFilter(c *cmdContext) {
+	domain := c.args[1]
+	filter, err := parseDynamicFilterArgs(c.args[2:])
+	if err != nil {
+		log.Fatalf("hermex-admin: preview-mlist-filter: %v", err)
+	}
+	members, err := c.dir.PreviewDynamicMListFilter(domain, filter)
+	if err != nil {
+		log.Fatalf("hermex-admin: preview-mlist-filter: %v", err)
+	}
+	outf("Matching members (%d):\n", len(members))
+	for i := range members {
+		outf("  - %s\n", members[i])
+	}
 }
 
 func mlistTypeLabelCLI(t int) string {
-	if t == 2 {
+	switch t {
+	case directory.MListTypeDomain:
 		return "domain"
+	case directory.MListTypeDynamic:
+		return "dynamic"
+	default:
+		return "normal"
 	}
-	return "normal"
 }
 
 func mlistPrivLabelCLI(p int) string {
@@ -256,9 +401,18 @@ func runShowMList(c *cmdContext) {
 	if !found {
 		log.Fatalf("hermex-admin: show-mlist: list %q not found", email)
 	}
-	members, err := c.dir.ListMembers(info.Listname)
-	if err != nil {
-		log.Fatalf("hermex-admin: show-mlist: list members: %v", err)
+	var members []string
+	if info.ListType != directory.MListTypeNormal {
+		var found bool
+		members, found, err = c.dir.BrowseMListMembers(info.Listname)
+		if err != nil || !found {
+			log.Fatalf("hermex-admin: show-mlist: evaluate members: err=%v found=%t", err, found)
+		}
+	} else {
+		members, err = c.dir.ListMembers(info.Listname)
+		if err != nil {
+			log.Fatalf("hermex-admin: show-mlist: list members: %v", err)
+		}
 	}
 	senders, err := c.dir.ListSpecifieds(info.Listname)
 	if err != nil {
@@ -275,6 +429,11 @@ func printMListDetails(dir *directory.SQLDirectory, info directory.MListInfo, me
 	outf("Type / Privilege:  %s / %s\n", mlistTypeLabelCLI(info.ListType), mlistPrivLabelCLI(info.ListPriv))
 	outf("Owner:             %s\n", info.Owner)
 	outf("LDAP Mastered:     %t\n", info.LDAPMastered)
+	if info.DynamicFilter != nil {
+		if raw, err := json.Marshal(info.DynamicFilter); err == nil {
+			outf("Dynamic Filter:    %s\n", string(raw))
+		}
+	}
 	outf("Members (%d):\n", len(members))
 	for idx := range members {
 		outf("  - %s\n", members[idx])

@@ -557,6 +557,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runMessageTraceToolContracts()
 	env.runZAPToolContracts()
 	env.runAntiBECToolContracts()
+	env.runDynamicGroupAndDomainAliasToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -2860,4 +2861,39 @@ func (e *contractEnv) runAntiBECToolContracts() {
 	e.callOK("delete_antibec_policy", map[string]any{"scope_type": "domain", "scope_id": e.dom1ID})
 	callMustFail(e.t, e.sess, "delete_antibec_policy", map[string]any{"scope_type": "global", "scope_id": 0})
 	callMustFail(e.t, e.sess, "delete_antibec_vip", map[string]any{"id": 0})
+}
+
+func (e *contractEnv) runDynamicGroupAndDomainAliasToolContracts() {
+	e.t.Helper()
+	filter := map[string]any{
+		"match_mode": "all",
+		"rules":      []map[string]string{{"field": "department", "operator": "equals", "value": "Engineering"}},
+	}
+	e.callOK("preview_mlist_filter", map[string]any{"domain": "contract.test", "filter": filter})
+	e.callOK("create_mlist", map[string]any{"listname": "dyn@contract.test", "type": 3, "privilege": 2, "filter": filter})
+	e.callOK("set_mlist_filter", map[string]any{"listname": "dyn@contract.test", "filter": filter})
+	callMustFail(e.t, e.sess, "set_mlist_filter", map[string]any{"listname": "dyn@contract.test", "filter": map[string]any{}})
+	showMListRaw := e.callOK("show_mlist", map[string]any{"listname": "dyn@contract.test"})
+	if !strings.Contains(showMListRaw, "Engineering") {
+		e.t.Fatalf("show_mlist missing dynamic filter: %s", showMListRaw)
+	}
+	createdRaw := e.callOK("create_domain_alias", map[string]any{
+		"alias_domain": "mirror.contract.test", "target_domain": "contract.test",
+		"allow_send_as": true, "mta_sts_enabled": true,
+	})
+	if !strings.Contains(createdRaw, "mirror.contract.test") {
+		e.t.Fatalf("create_domain_alias unexpected result: %s", createdRaw)
+	}
+	listRaw := e.callOK("list_domain_aliases", nil)
+	if !strings.Contains(listRaw, "mirror.contract.test") {
+		e.t.Fatalf("list_domain_aliases missing alias: %s", listRaw)
+	}
+	e.callOK("show_domain_alias", map[string]any{"alias": "mirror.contract.test"})
+	e.callOK("update_domain_alias", map[string]any{"alias": "mirror.contract.test", "allow_send_as": false})
+	e.callOK("dns_records", map[string]any{"domain": "mirror.contract.test"})
+	e.callOK("generate_dkim", map[string]any{"domain": "mirror.contract.test", "selector": "hermex"})
+	e.callOK("list_dkim", map[string]any{"domain": "mirror.contract.test"})
+	e.callOK("enable_dkim", map[string]any{"domain": "mirror.contract.test", "selector": "hermex"})
+	e.callOK("delete_domain_alias", map[string]any{"alias": "mirror.contract.test"})
+	callMustFail(e.t, e.sess, "show_domain_alias", map[string]any{"alias": "missing.contract.test"})
 }
