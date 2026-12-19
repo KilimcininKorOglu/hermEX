@@ -225,9 +225,9 @@ def check_quarantine_and_rollback(adm: Session, admin_url: str, mailbox: str, ur
         q_id = int(items[0]["quarantine_id"])
     av_resp = request(adm.opener, "GET", f"{admin_url}/admin/av-quarantine?limit=50")
     av_match = any(
-        int(rec.get("id", 0)) == q_id and str(rec.get("direction", "")) == "zap"
+        int(rec.get("ID", 0)) == q_id and str(rec.get("Direction", "")) == "zap"
         for rec in parse_json_list(av_resp)
-        if isinstance(rec.get("id"), (int, float))
+        if isinstance(rec.get("ID"), (int, float))
     )
     rb_resp = request(adm.opener, "POST", f"{admin_url}/admin/zap/jobs/{job_id}/rollback", {"X-CSRF-Token": adm.csrf}, {})
     rb_restored = parse_json_obj(rb_resp).get("restored")
