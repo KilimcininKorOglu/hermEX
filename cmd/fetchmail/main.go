@@ -85,29 +85,11 @@ func main() {
 	mta.EnableTransportRules(dir, cfg.ModerationPath, cfg.Hostname, logger)
 	mta.EnableJournaling(dir, cfg.Hostname, logger)
 	mta.EnableDLP(dir, cfg.ModerationPath, cfg.Hostname, logger)
+	mta.EnableAntiBEC(dir, logger)
 	mta.EnableMessageTrace(dir, cfg.NodeIDValue(), "fetchmail", logger)
 
-	// Deliver a fetched message into the local mailbox through the normal local path,
-	// keeping the Return-Path its source wrote and triggering no out-of-office reply.
 	deliver := func(mailbox string, raw []byte, when time.Time) error {
-		// A virus hit is quarantined and the mailbox owner plus admins notified; treat
-		// it as delivered so it is cleared from the source server. clamd down fails open.
-		if mta.ScanFetched(dir, mailbox, raw, when) {
-			return nil
-		}
-		var handled bool
-		raw, handled = mta.ApplyFetchedTransportRules(dir, mailbox, raw, when)
-		if handled {
-			return nil
-		}
-		unresolved, err := mta.DeliverRetrieved(dir, mailbox, raw, when)
-		if err != nil {
-			return err
-		}
-		if len(unresolved) > 0 {
-			return fmt.Errorf("local recipient %q does not resolve", mailbox)
-		}
-		return nil
+		return deliverFetchedMessage(dir, mailbox, raw, when)
 	}
 
 	nodeID := cfg.NodeIDValue()
@@ -253,4 +235,27 @@ func runFetchPolicyMaintenance(read func() (directory.FetchSettings, bool, error
 	for range tick.C {
 		applyFetchPolicy(read, setAllow, logger)
 	}
+}
+
+func deliverFetchedMessage(dir *directory.SQLDirectory, mailbox string, raw []byte, when time.Time) error {
+	if mta.ScanFetched(dir, mailbox, raw, when) {
+		return nil
+	}
+	var handled bool
+	raw, handled = mta.ApplyFetchedAntiBEC(mailbox, raw, when)
+	if handled {
+		return nil
+	}
+	raw, handled = mta.ApplyFetchedTransportRules(dir, mailbox, raw, when)
+	if handled {
+		return nil
+	}
+	unresolved, err := mta.DeliverRetrieved(dir, mailbox, raw, when)
+	if err != nil {
+		return err
+	}
+	if len(unresolved) > 0 {
+		return fmt.Errorf("local recipient %q does not resolve", mailbox)
+	}
+	return nil
 }

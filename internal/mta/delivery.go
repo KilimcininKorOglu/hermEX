@@ -23,6 +23,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"hermex/internal/antibec"
 	"hermex/internal/antispam"
 	"hermex/internal/authlimit"
 	"hermex/internal/bimi"
@@ -141,6 +142,7 @@ type session struct {
 	tlsVersion     string
 	tlsCipher      string
 	traceIDs       map[string]string
+	becOverrides   map[string]becDeliveryOverride
 }
 
 // addForward adds an external recipient a local domain relays this message to.
@@ -695,20 +697,30 @@ func (s *session) Data(r io.Reader) error {
 		return &smtp.PermError{Message: "5.7.1 message rejected due to DMARC policy"}
 	}
 	if s.authUser == "" {
-		sc.raw = dlp.StripUntrustedDLPHeaders(journal.StripUntrustedJournalHeaders(sc.raw))
-		sc.original = dlp.StripUntrustedDLPHeaders(journal.StripUntrustedJournalHeaders(sc.original))
+		sc.raw = antibec.StripUntrustedHeaders(dlp.StripUntrustedDLPHeaders(journal.StripUntrustedJournalHeaders(sc.raw)))
+		sc.original = antibec.StripUntrustedHeaders(dlp.StripUntrustedDLPHeaders(journal.StripUntrustedJournalHeaders(sc.original)))
 		raw = sc.original
 	}
-	if handled, err := s.applySessionDLP(&sc, &raw, received); handled {
-		return err
-	}
-	if handled, err := s.applySessionTransportRules(sc, received); handled {
-		if err == nil {
-			s.ingestReports(raw, received, sc)
-		}
+	if handled, err := s.applySessionPolicyGates(&sc, &raw, received); handled {
 		return err
 	}
 	return s.deliverAcceptedSession(raw, sc, avInfo, received)
+}
+
+func (s *session) applySessionPolicyGates(sc *scoring, raw *[]byte, received time.Time) (bool, error) {
+	if handled, err := s.applySessionDLP(sc, raw, received); handled {
+		return true, err
+	}
+	if handled, err := s.applySessionAntiBEC(sc, received); handled {
+		return true, err
+	}
+	if handled, err := s.applySessionTransportRules(*sc, received); handled {
+		if err == nil {
+			s.ingestReports(*raw, received, *sc)
+		}
+		return true, err
+	}
+	return false, nil
 }
 
 func (s *session) deliverAcceptedSession(raw []byte, sc scoring, avInfo sieve.VirusInfo, received time.Time) error {
@@ -873,6 +885,10 @@ func (s *session) deliverTargets(sc scoring, avInfo sieve.VirusInfo, received ti
 		}
 		tRaw, tFolder := s.recipientFiling(t, sc)
 		tRaw = markDeliveryHeaders(t, tRaw)
+		tRaw, tFolder, becSkip := applyBECOverrideMap(s.becOverrides, t.addr, tRaw, tFolder, s.from)
+		if becSkip {
+			continue
+		}
 		meta := buildSessionDeliveryMeta(s, t, sc, avInfo, tFolder)
 		if t.remote {
 			traceLocalDelivery(s.traceIDs, t.addr, tFolder, t.homeserver, nil, received)
@@ -1123,6 +1139,7 @@ func (s *session) Reset() {
 	s.envid = ""
 	s.requireTLS = false
 	s.traceIDs = nil
+	s.becOverrides = nil
 }
 func (s *session) Logout() error { return nil }
 
@@ -1198,29 +1215,55 @@ func deliverEach(accounts directory.Accounts, from string, recipients []string, 
 		return append([]string(nil), recipients...), nil
 	}
 	batches := map[int][]DeliverItem{}
+	rejectedCount := 0
 	for _, rcpt := range recipients {
-		if isMailboxMoveLocked(accounts, rcpt) {
-			return unresolved, &smtp.TempError{Message: "4.3.2 mailbox move in progress, please retry later"}
+		resolved, rejected, dErr := deliverOneLocalRecipient(accounts, batches, from, rcpt, raw, stored, received)
+		if dErr != nil {
+			return unresolved, dErr
 		}
-		t, ok := resolveDeliveryTarget(accounts, rcpt)
-		if !ok {
+		if !resolved {
 			unresolved = append(unresolved, rcpt)
-			continue
 		}
-		tRaw := markDeliveryHeaders(target{addr: rcpt}, raw)
-		tStored := markDeliveryHeaders(target{addr: rcpt}, stored)
-		if t.remote {
-			appendRemoteBatch(batches, t, tRaw, tStored, int64(mapi.PrivateFIDInbox))
-			continue
-		}
-		if err := fileDelivery(accounts, from, rcpt, t.path, tRaw, tStored, received, int64(mapi.PrivateFIDInbox)); err != nil {
-			return unresolved, err
+		if rejected {
+			rejectedCount++
 		}
 	}
 	if err := flushRemoteBatches(batches, from, received); err != nil {
 		return unresolved, err
 	}
+	if rejectedCount > 0 && rejectedCount == len(recipients)-len(unresolved) {
+		return unresolved, antiBECRejectError()
+	}
 	return unresolved, nil
+}
+
+func deliverOneLocalRecipient(accounts directory.Accounts, batches map[int][]DeliverItem, from, rcpt string, raw, stored []byte, received time.Time) (resolved, rejected bool, err error) {
+	if isMailboxMoveLocked(accounts, rcpt) {
+		return true, false, &smtp.TempError{Message: "4.3.2 mailbox move in progress, please retry later"}
+	}
+	t, ok := resolveDeliveryTarget(accounts, rcpt)
+	if !ok {
+		return false, false, nil
+	}
+	tRaw, tStored, tFolder, skip, rej := prepareLocalTargetBEC(from, rcpt, raw, stored, received)
+	if skip {
+		return true, rej, nil
+	}
+	return true, false, fileOrBatchTarget(accounts, batches, t, from, rcpt, tRaw, tStored, tFolder, received)
+}
+
+func prepareLocalTargetBEC(from, rcpt string, raw, stored []byte, received time.Time) (outRaw, outStored []byte, folder int64, skip, rejected bool) {
+	tRaw := markDeliveryHeaders(target{addr: rcpt}, raw)
+	tStored := markDeliveryHeaders(target{addr: rcpt}, stored)
+	return applyLocalAntiBEC(from, rcpt, tRaw, tStored, int64(mapi.PrivateFIDInbox), received)
+}
+
+func fileOrBatchTarget(accounts directory.Accounts, batches map[int][]DeliverItem, t target, from, rcpt string, tRaw, tStored []byte, folder int64, received time.Time) error {
+	if t.remote {
+		appendRemoteBatch(batches, t, tRaw, tStored, folder)
+		return nil
+	}
+	return fileDelivery(accounts, from, rcpt, t.path, tRaw, tStored, received, folder)
 }
 
 type deliverResult struct {

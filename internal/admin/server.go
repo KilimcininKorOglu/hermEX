@@ -1436,6 +1436,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerSCIMRoutes(mux)
 	s.registerMessageTraceRoutes(mux)
 	s.registerZAPRoutes(mux)
+	s.registerAntiBECRoutes(mux)
 	mux.Handle("GET /admin/mcp-tokens", s.protect(http.HandlerFunc(s.handleListMCPTokens)))
 	mux.Handle("POST /admin/mcp-tokens", s.protect(http.HandlerFunc(s.handleCreateMCPToken)))
 	mux.Handle("DELETE /admin/mcp-tokens/{id}", s.protect(http.HandlerFunc(s.handleDeleteMCPToken)))

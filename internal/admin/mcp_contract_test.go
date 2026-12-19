@@ -556,6 +556,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runClusterHAToolContracts()
 	env.runMessageTraceToolContracts()
 	env.runZAPToolContracts()
+	env.runAntiBECToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -2823,4 +2824,40 @@ func (e *contractEnv) runZAPToolContracts() {
 	})
 	callMustFail(e.t, e.sess, "show_zap_job", map[string]any{"id": 0})
 	callMustFail(e.t, e.sess, "rollback_zap_job", map[string]any{"job_id": 0})
+}
+
+func (e *contractEnv) runAntiBECToolContracts() {
+	e.t.Helper()
+	e.callOK("show_antibec_policy", map[string]any{"scope_type": "global"})
+	e.callOK("set_antibec_policy", map[string]any{
+		"scope_type": "domain", "scope_id": e.dom1ID,
+		"external_tag_enabled": true, "external_banner_enabled": false,
+		"bec_enabled": true, "auto_protect_directory": true, "protect_own_domains": true,
+		"lookalike_max_distance": 1, "vip_action": "tag", "lookalike_action": "quarantine",
+	})
+	vipRaw := e.callOK("create_antibec_vip", map[string]any{
+		"scope_type": "domain", "scope_id": e.dom1ID,
+		"display_name": "Contract CEO", "email": "ceo@contract.test",
+	})
+	var vip directory.AntiBECVIP
+	mustNoErr(e.t, json.Unmarshal([]byte(vipRaw), &vip), "decode create_antibec_vip")
+	if vip.ID <= 0 {
+		e.t.Fatalf("unexpected vip id: %s", vipRaw)
+	}
+	listRaw := e.callOK("list_antibec_vips", map[string]any{"scope_type": "domain", "scope_id": e.dom1ID})
+	if !strings.Contains(listRaw, "Contract CEO") {
+		e.t.Fatalf("list_antibec_vips missing vip: %s", listRaw)
+	}
+	simRaw := e.callOK("test_antibec", map[string]any{
+		"domain_id": e.dom1ID, "from_header": `"Contract CEO" <scam@evil.test>`,
+		"envelope_from": "scam@evil.test", "subject": "Urgent Wire",
+	})
+	if !strings.Contains(simRaw, "vip_impersonation") {
+		e.t.Fatalf("test_antibec expected vip_impersonation: %s", simRaw)
+	}
+	e.callOK("list_antibec_events", map[string]any{"limit": 10})
+	e.callOK("delete_antibec_vip", map[string]any{"id": vip.ID})
+	e.callOK("delete_antibec_policy", map[string]any{"scope_type": "domain", "scope_id": e.dom1ID})
+	callMustFail(e.t, e.sess, "delete_antibec_policy", map[string]any{"scope_type": "global", "scope_id": 0})
+	callMustFail(e.t, e.sess, "delete_antibec_vip", map[string]any{"id": 0})
 }

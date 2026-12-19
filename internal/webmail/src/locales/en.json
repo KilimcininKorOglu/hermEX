@@ -157,7 +157,9 @@
     "pageOf": "Page {{current}} of {{total}}",
     "loadedCount": "{{loaded}} of {{total}} loaded",
     "loadingMore": "Loading more…",
-    "conversations": "Conversations"
+    "conversations": "Conversations",
+    "externalBadge": "External",
+    "becBadge": "BEC"
   },
   "emailDetail": {
     "readReceiptRequested": "The sender asked for a read receipt.",
@@ -223,6 +225,10 @@
     "authFailed": "Verification failed",
     "authDetailsTitle": "Email authentication",
     "authSignedBy": "signed by {{domain}}",
+    "externalWarningTitle": "External sender",
+    "externalWarningBody": "This email originated from outside your organization. Do not click links or open attachments unless you recognize the sender.",
+    "becWarningTitle": "Warning: Potential impersonation or lookalike sender detected",
+    "becWarningTarget": "Matched identity or domain: {{target}}",
     "authStatusPass": "pass",
     "authStatusFail": "fail",
     "authStatusSoftfail": "softfail",

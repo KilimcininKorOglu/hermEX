@@ -326,6 +326,10 @@ func (s *session) deliverOneSessionRuleItem(sc scoring, meta map[string]sessionR
 			localDiscBase = transportrule.ApplyDisclaimers(base, s.from, profile, item.Disclaimers).Raw
 		}
 		itemRaw := markDeliveryHeaders(target{addr: item.Target, catchAll: m.catchAll && !item.IsRedirect && !item.IsBCC}, prepareDeliveryRaw(localDiscBase, item))
+		itemRaw, folder, becSkip := applyBECOverrideMap(s.becOverrides, item.OrigRecipient, itemRaw, folder, s.from)
+		if becSkip {
+			return nil
+		}
 		if t.remote {
 			batches := map[int][]DeliverItem{}
 			appendRemoteBatch(batches, t, itemRaw, nil, folder)

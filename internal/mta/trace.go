@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"hermex/internal/antibec"
 	"hermex/internal/directory"
 	"hermex/internal/dlp"
 	"hermex/internal/logging"
@@ -575,4 +576,36 @@ func relayTracePatch(tr relay.AttemptTrace) directory.MessageTracePatch {
 		p.TLSCipher = new(tr.TLSCipher)
 	}
 	return p
+}
+
+func traceAntiBEC(traceIDs map[string]string, rcpt string, res antibec.EvalResult, quarID int64, when time.Time) {
+	if len(traceIDs) == 0 || (!res.StampExternal && !res.BECMatched) {
+		return
+	}
+	status := "external"
+	summary := "external sender tagged"
+	patch := directory.MessageTracePatch{}
+	if res.BECMatched {
+		status = res.Action
+		summary = res.MatchType + ": " + res.Reason
+		patch = becTracePatch(res, quarID)
+	}
+	appendTraceMap(traceIDs, []string{rcpt}, directory.MessageTraceEvent{
+		Stage:       directory.TraceStageAntiBEC,
+		Status:      status,
+		Summary:     summary,
+		DetailsJSON: encodeTraceDetails(map[string]any{"external": res.IsExternal, "match_type": res.MatchType, "target": res.MatchedTarget, "action": res.Action, "quarantine_id": quarID}),
+		OccurredAt:  when.Unix(),
+	}, patch)
+}
+
+func becTracePatch(res antibec.EvalResult, quarID int64) directory.MessageTracePatch {
+	switch res.Action {
+	case directory.AntiBECActionReject:
+		return directory.MessageTracePatch{Status: new(directory.TraceStatusRejected), StatusDetail: new("rejected by Anti-BEC: " + res.MatchType)}
+	case directory.AntiBECActionQuarantine:
+		return directory.MessageTracePatch{Status: new(directory.TraceStatusQuarantined), StatusDetail: new(fmt.Sprintf("BEC quarantined #%d: %s", quarID, res.MatchType))}
+	default:
+		return directory.MessageTracePatch{}
+	}
 }

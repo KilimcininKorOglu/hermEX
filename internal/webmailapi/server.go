@@ -886,6 +886,9 @@ type mailJSON struct {
 	RetentionDate  string   `json:"retentionDate,omitempty"`
 	ArchiveTag     string   `json:"archiveTag,omitempty"`
 	ArchiveDate    string   `json:"archiveDate,omitempty"`
+	External       bool     `json:"external,omitempty"`
+	BECAlert       string   `json:"becAlert,omitempty"`
+	BECReason      string   `json:"becReason,omitempty"`
 }
 
 // folderFID maps the SPA's folder slugs to well-known private folder ids.
@@ -974,10 +977,19 @@ func labelledRows(st *objectstore.Store, folder string, msgs []objectstore.Messa
 	if err != nil {
 		st.LogSwallowedError("mail.list_labels", err)
 	}
+	secFlags, sErr := st.SecurityFlagsOf(ids)
+	if sErr != nil {
+		st.LogSwallowedError("mail.list_security_flags", sErr)
+	}
 	rows := make([]mailJSON, 0, len(msgs))
 	for _, m := range msgs {
 		row := mailRow(folder, m)
 		row.Labels = labels[m.ID]
+		if sf, ok := secFlags[m.ID]; ok {
+			row.External = sf.External
+			row.BECAlert = sf.BECAlert
+			row.BECReason = sf.BECReason
+		}
 		applyRowRetention(&row, st, m.ID)
 		rows = append(rows, row)
 	}

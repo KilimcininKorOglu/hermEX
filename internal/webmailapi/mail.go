@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"hermex/internal/antibec"
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
 	"hermex/internal/mime"
@@ -244,6 +245,11 @@ type mailDetailJSON struct {
 	ReceiptRequested bool          `json:"receiptRequested,omitempty"`
 	BIMI             *bimiJSON     `json:"bimi,omitempty"`
 	Auth             *mailAuthJSON `json:"auth,omitempty"`
+	External         bool          `json:"external,omitempty"`
+	BECAlert         string        `json:"becAlert,omitempty"`
+	BECReason        string        `json:"becReason,omitempty"`
+	BECTarget        string        `json:"becTarget,omitempty"`
+	BECAction        string        `json:"becAction,omitempty"`
 	Creator          string        `json:"creator,omitempty"`
 	MessageClass     string        `json:"messageClass,omitempty"`
 	CanEdit          bool          `json:"canEdit,omitempty"`
@@ -282,6 +288,7 @@ func (s *Server) handleMailMessage(w http.ResponseWriter, r *http.Request) {
 
 	d := buildMailDetail(raw, folder, uid)
 	d.Auth = extractMailAuth(raw, s.hostname)
+	applySecurityHeaders(&d, raw)
 	s.applySmimeStatus(&d, st, raw)
 	s.applyOpenPGPStatus(&d, st, raw)
 	// A read-only delegate neither marks the message nor answers for its receipt.
@@ -835,4 +842,13 @@ func (s *Server) handleMailDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func applySecurityHeaders(d *mailDetailJSON, raw []byte) {
+	sec := antibec.ExtractSecurityHeaders(raw)
+	d.External = sec.External
+	d.BECAlert = sec.BECAlert
+	d.BECReason = sec.BECReason
+	d.BECTarget = sec.BECTarget
+	d.BECAction = sec.BECAction
 }

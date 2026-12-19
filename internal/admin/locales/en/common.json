@@ -64,6 +64,7 @@
     "quarantine": "Quarantine",
     "phishingReports": "Phishing reports",
     "zap": "Zero-Hour Auto Purge",
+    "antibec": "External Banner & Anti-BEC",
     "spamHistory": "Spam History",
     "senderAccess": "Sender allow/block",
     "transportRules": "Transport rules",

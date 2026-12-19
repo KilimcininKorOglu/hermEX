@@ -51,6 +51,7 @@ const (
 	TraceStageDSN            = "dsn"
 	TraceStageJournal        = "journal"
 	TraceStageForward        = "forward"
+	TraceStageAntiBEC        = "antibec"
 
 	maxTraceSubjectLen = 256
 	maxTraceDetailLen  = 512

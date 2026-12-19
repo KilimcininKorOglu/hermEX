@@ -175,6 +175,11 @@ export interface Mail {
   annotatable?: boolean // the mail has a Message-ID a note can link to (detail read only)
   receiptRequested?: boolean // the reader is asked whether to send the pending read receipt (detail read only)
   auth?: MailAuth // SPF/DKIM/DMARC verdicts from our own Authentication-Results header
+  external?: boolean
+  becAlert?: string
+  becReason?: string
+  becTarget?: string
+  becAction?: string
   creator?: string
   messageClass?: string
   canEdit?: boolean

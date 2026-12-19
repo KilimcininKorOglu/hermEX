@@ -157,7 +157,9 @@
     "pageOf": "Sayfa {{current}} / {{total}}",
     "loadedCount": "{{loaded}} / {{total}} yüklendi",
     "loadingMore": "Daha fazla yükleniyor…",
-    "conversations": "Konuşmalar"
+    "conversations": "Konuşmalar",
+    "externalBadge": "Dış",
+    "becBadge": "BEC"
   },
   "emailDetail": {
     "readReceiptRequested": "Gönderen okundu bilgisi istedi.",
@@ -223,6 +225,10 @@
     "authFailed": "Doğrulama başarısız",
     "authDetailsTitle": "E-posta doğrulama",
     "authSignedBy": "{{domain}} tarafından imzalandı",
+    "externalWarningTitle": "Dış gönderen",
+    "externalWarningBody": "Bu e-posta kuruluşunuzun dışından gönderildi. Göndereni tanımıyorsanız bağlantılara tıklamayın ve ekleri açmayın.",
+    "becWarningTitle": "Uyarı: Olası kimlik taklidi veya benzer domain tespit edildi",
+    "becWarningTarget": "Eşleşen kimlik veya domain: {{target}}",
     "authStatusPass": "geçti",
     "authStatusFail": "başarısız",
     "authStatusSoftfail": "zayıf başarısız",

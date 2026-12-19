@@ -71,6 +71,9 @@ interface Email {
   importance?: string
   size: number
   followupStatus?: number
+  external?: boolean
+  becAlert?: string
+  becReason?: string
 }
 
 // toEmail projects an API Mail row onto the inbox row model.
@@ -90,6 +93,9 @@ function toEmail(mail: Mail): Email {
     importance: mail.importance,
     size: mail.size,
     followupStatus: mail.followupStatus,
+    external: mail.external,
+    becAlert: mail.becAlert,
+    becReason: mail.becReason,
   }
 }
 
@@ -128,14 +134,31 @@ interface EmailRowProps {
 
 type TFunc = (key: string, params?: Record<string, string>) => string
 
-// RowSender shows the sender and, in the list view, the first category.
-function RowSender({ email, viewMode, columns }: { email: Email; viewMode: ViewMode; columns: MailListColumns }) {
+// RowSender shows the sender, security badges, and in list view the first category.
+function RowSender({ email, viewMode, columns, t }: { email: Email; viewMode: ViewMode; columns: MailListColumns; t: TFunc }) {
   const list = viewMode === "list"
   return (
     <div className="flex items-center gap-2">
       <span className={cn("text-sm", !email.read ? "font-semibold" : "font-normal")}>
         {list ? email.from : email.from.split(" ")[0]}
       </span>
+      {email.becAlert && (
+        <Badge
+          variant="destructive"
+          className="text-[10px] px-1.5 py-0"
+          title={email.becReason || email.becAlert}
+        >
+          {t("inbox.becBadge")}
+        </Badge>
+      )}
+      {email.external && !email.becAlert && (
+        <Badge
+          variant="outline"
+          className="border-amber-400 bg-amber-50 text-amber-800 dark:border-amber-600 dark:bg-amber-950 dark:text-amber-200 text-[10px] px-1.5 py-0"
+        >
+          {t("inbox.externalBadge")}
+        </Badge>
+      )}
       {columns.categories && email.labels.slice(0, list ? 1 : 0).map((label) => (
         <Badge key={label} variant="secondary" className="text-[10px] px-1.5 py-0">
           {label}
@@ -334,7 +357,7 @@ function EmailRow({
         }}
         className={cn("flex-1 min-w-0 text-inherit no-underline", compact && "flex items-center gap-4")}
       >
-        <RowSender email={email} viewMode={viewMode} columns={columns} />
+        <RowSender email={email} viewMode={viewMode} columns={columns} t={t} />
         {!compact && <RowSubject email={email} columns={columns} />}
       </a>
 

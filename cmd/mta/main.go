@@ -187,6 +187,7 @@ func (d *mtaDaemon) wireDelivery() {
 	mta.EnableTransportRules(d.dir, d.cfg.ModerationPath, d.cfg.Hostname, d.logger)
 	mta.EnableJournaling(d.dir, d.cfg.Hostname, d.logger)
 	mta.EnableDLP(d.dir, d.cfg.ModerationPath, d.cfg.Hostname, d.logger)
+	mta.EnableAntiBEC(d.dir, d.logger)
 	mta.EnableMessageTrace(d.dir, d.cfg.NodeIDValue(), "smtp", d.logger)
 	mta.EnableSieve(d.dir, d.logger)
 

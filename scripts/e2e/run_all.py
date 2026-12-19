@@ -40,6 +40,7 @@ ALL_SUITES = (
     "scim",
     "message_trace",
     "zap",
+    "antibec",
 )
 
 ADMIN_REQUIRED_SUITES = frozenset({
@@ -119,6 +120,7 @@ def build_admin_suite_cmd(suite: str, args: argparse.Namespace, e2e_dir: Path) -
         "scim": (["scim_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url], []),
         "message_trace": (["message_trace_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
         "zap": (["zap_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
+        "antibec": (["antibec_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
     }
     head, tail = specs[suite]
     return base + [str(e2e_dir / head[0])] + head[1:] + tail + adm + ins

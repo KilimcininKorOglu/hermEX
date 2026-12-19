@@ -64,6 +64,7 @@
     "quarantine": "Karantina",
     "phishingReports": "Phishing bildirimleri",
     "zap": "Zero-Hour Auto Purge",
+    "antibec": "Dış Uyarı ve Anti-BEC",
     "spamHistory": "Spam geçmişi",
     "senderAccess": "Gönderen izin/engel",
     "transportRules": "Aktarım kuralları",

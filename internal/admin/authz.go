@@ -134,6 +134,53 @@ func (s *Server) callerZAPWriteScope(userID int64) (all bool, domIDs, orgIDs []i
 	return false, doms, sc.orgWriteIDs, sc.hasAnyWrite(), nil
 }
 
+func (s *Server) canReadAllAntiBEC(userID int64) bool {
+	return s.isSystemReadAdmin(userID) ||
+		s.hasNamedPerm(userID, directory.PermComplianceAdmin) ||
+		s.hasNamedPerm(userID, directory.PermQuarantineOperator) ||
+		s.hasNamedPerm(userID, directory.PermAuditReader)
+}
+
+func (s *Server) canWriteAllAntiBEC(userID int64) bool {
+	return s.isSystemAdmin(userID) || s.hasNamedPerm(userID, directory.PermComplianceAdmin)
+}
+
+func (s *Server) callerAntiBECReadScope(userID int64) (all bool, domIDs, orgIDs []int64, allowed bool, err error) {
+	if s.canReadAllAntiBEC(userID) {
+		return true, nil, nil, true, nil
+	}
+	sc, err := s.callerRuleScopes(userID)
+	if err != nil {
+		return false, nil, nil, false, err
+	}
+	if sc.allRead {
+		return true, nil, nil, true, nil
+	}
+	doms, err := s.expandScopeDomainIDs(sc.domReadIDs, sc.orgReadIDs)
+	if err != nil {
+		return false, nil, nil, false, err
+	}
+	return false, doms, sc.orgReadIDs, sc.hasAnyRead(), nil
+}
+
+func (s *Server) callerAntiBECWriteScope(userID int64) (all bool, domIDs, orgIDs []int64, allowed bool, err error) {
+	if s.canWriteAllAntiBEC(userID) {
+		return true, nil, nil, true, nil
+	}
+	sc, err := s.callerRuleScopes(userID)
+	if err != nil {
+		return false, nil, nil, false, err
+	}
+	if sc.allWrite {
+		return true, nil, nil, true, nil
+	}
+	doms, err := s.expandScopeDomainIDs(sc.domWriteIDs, sc.orgWriteIDs)
+	if err != nil {
+		return false, nil, nil, false, err
+	}
+	return false, doms, sc.orgWriteIDs, sc.hasAnyWrite(), nil
+}
+
 func (s *Server) expandScopeDomainIDs(directDomIDs, orgIDs []int64) ([]int64, error) {
 	out := append([]int64(nil), directDomIDs...)
 	if len(orgIDs) == 0 {

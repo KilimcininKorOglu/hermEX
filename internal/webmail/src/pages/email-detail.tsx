@@ -1024,6 +1024,7 @@ export function EmailDetailPage({ id: propId, embedded }: { id?: string; embedde
         <Separator className="my-6" />
         <div className="px-6 pb-6">
           <ReceiptPrompt email={email} onAnswered={() => setEmail((e) => e && { ...e, receiptRequested: false })} />
+          <SecurityWarningBanners email={email} />
           <SmimeBanner email={email} />
           <OpenPGPBanner email={email} />
           <MessageBody content={email.content} showImages={message.showImages} onShowImages={() => message.setShowImages(true)} />
@@ -1975,6 +1976,42 @@ function smimeText(t: TFunc, email: EmailDetail): string {
 function ReceiptPrompt({ email, onAnswered }: { email: EmailDetail; onAnswered: () => void }) {
   if (!email.receiptRequested) return null
   return <ReadReceiptBanner id={email.id} onAnswered={onAnswered} />
+}
+
+function SecurityWarningBanners({ email }: { email: EmailDetail }) {
+  const { t } = useI18n()
+  if (!email.external && !email.becAlert) return null
+  return (
+    <>
+      {email.becAlert && (
+        <div
+          role="alert"
+          className="mb-3 flex items-start gap-2 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900 dark:border-red-700 dark:bg-red-950 dark:text-red-100"
+        >
+          <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+          <div className="min-w-0">
+            <div className="font-semibold">{t("emailDetail.becWarningTitle")}</div>
+            {email.becReason && <div className="text-xs opacity-90">{email.becReason}</div>}
+            {email.becTarget && (
+              <div className="text-xs opacity-90">{t("emailDetail.becWarningTarget", { target: email.becTarget })}</div>
+            )}
+          </div>
+        </div>
+      )}
+      {email.external && !email.becAlert && (
+        <div
+          role="note"
+          className="mb-3 flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100"
+        >
+          <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+          <div className="min-w-0">
+            <span className="font-semibold">{t("emailDetail.externalWarningTitle")}: </span>
+            <span>{t("emailDetail.externalWarningBody")}</span>
+          </div>
+        </div>
+      )}
+    </>
+  )
 }
 
 function SmimeBanner({ email }: { email: EmailDetail }) {

@@ -1,0 +1,142 @@
+{{define "antibec.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "antibecUi.title"}}</h1><p class="page-desc">{{t "antibecUi.desc"}}</p></div></header>
+<div class="stack">
+{{if .Notice}}<p class="ok">{{t .Notice}}</p>{{end}}
+{{if .Error}}<p class="err">{{t .Error}}</p>{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "shield" "Title" "antibecUi.scopeTitle" "Desc" "antibecUi.scopeDesc")}}
+<form class="form-grid" method="get" action="/admin/ui/antibec">
+<label>{{t "antibecUi.scope"}}
+<select name="scope_type">
+{{if .CanAll}}<option value="global" {{if eq .ScopeType "global"}}selected{{end}}>global</option>{{end}}
+<option value="domain" {{if eq .ScopeType "domain"}}selected{{end}}>domain</option>
+</select></label>
+<label>{{t "antibecUi.domain"}}
+<select name="scope_id">
+<option value="0">--</option>
+{{range .Domains}}<option value="{{.ID}}" {{if and (eq $.ScopeType "domain") (eq $.ScopeID .ID)}}selected{{end}}>{{.Name}}</option>{{end}}
+</select></label>
+<div class="form-actions"><button type="submit" class="secondary">{{t "antibecUi.loadScope"}}</button></div>
+</form>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "settings" "Title" "antibecUi.policyTitle" "Desc" "antibecUi.policyDesc")}}
+{{if .CanEditScope}}
+<form class="form-grid" method="post" action="/admin/ui/antibec/policy">
+<input type="hidden" name="_csrf" value="{{.CSRF}}">
+<input type="hidden" name="scope_type" value="{{.ScopeType}}">
+<input type="hidden" name="scope_id" value="{{.ScopeID}}">
+<label class="check"><input type="checkbox" name="external_tag_enabled" value="1" {{if .Policy.ExternalTagEnabled}}checked{{end}}> {{t "antibecUi.externalTag"}}</label>
+<label class="check"><input type="checkbox" name="external_banner_enabled" value="1" {{if .Policy.ExternalBannerEnabled}}checked{{end}}> {{t "antibecUi.externalBanner"}}</label>
+<label class="check"><input type="checkbox" name="bec_enabled" value="1" {{if .Policy.BECEnabled}}checked{{end}}> {{t "antibecUi.becEnabled"}}</label>
+<label class="check"><input type="checkbox" name="auto_protect_directory" value="1" {{if .Policy.AutoProtectDirectory}}checked{{end}}> {{t "antibecUi.autoDirectory"}}</label>
+<label class="check"><input type="checkbox" name="protect_own_domains" value="1" {{if .Policy.ProtectOwnDomains}}checked{{end}}> {{t "antibecUi.protectOwnDomains"}}</label>
+<label>{{t "antibecUi.subjectPrefix"}} <input type="text" name="external_subject_prefix" maxlength="64" value="{{.Policy.ExternalSubjectPrefix}}" placeholder="[EXTERNAL]"></label>
+<label>{{t "antibecUi.vipAction"}}
+<select name="vip_action">
+<option value="tag" {{if eq .Policy.VIPAction "tag"}}selected{{end}}>tag</option>
+<option value="junk" {{if eq .Policy.VIPAction "junk"}}selected{{end}}>junk</option>
+<option value="quarantine" {{if eq .Policy.VIPAction "quarantine"}}selected{{end}}>quarantine</option>
+<option value="reject" {{if eq .Policy.VIPAction "reject"}}selected{{end}}>reject</option>
+</select></label>
+<label>{{t "antibecUi.lookalikeAction"}}
+<select name="lookalike_action">
+<option value="tag" {{if eq .Policy.LookalikeAction "tag"}}selected{{end}}>tag</option>
+<option value="junk" {{if eq .Policy.LookalikeAction "junk"}}selected{{end}}>junk</option>
+<option value="quarantine" {{if eq .Policy.LookalikeAction "quarantine"}}selected{{end}}>quarantine</option>
+<option value="reject" {{if eq .Policy.LookalikeAction "reject"}}selected{{end}}>reject</option>
+</select></label>
+<label>{{t "antibecUi.maxDistance"}}
+<select name="lookalike_max_distance">
+<option value="1" {{if eq .Policy.LookalikeMaxDistance 1}}selected{{end}}>1</option>
+<option value="2" {{if eq .Policy.LookalikeMaxDistance 2}}selected{{end}}>2</option>
+</select></label>
+<label>{{t "antibecUi.allowlist"}} <textarea name="allowlist" rows="3" placeholder="*.partner.example">{{range $i, $v := .Policy.Allowlist}}{{if $i}}&#10;{{end}}{{$v}}{{end}}</textarea></label>
+<label>{{t "antibecUi.protectedDomains"}} <textarea name="protected_domains" rows="3" placeholder="brand.example">{{range $i, $v := .Policy.ProtectedDomains}}{{if $i}}&#10;{{end}}{{$v}}{{end}}</textarea></label>
+<label>{{t "antibecUi.bannerText"}} <textarea name="external_banner_text" rows="2">{{.Policy.ExternalBannerText}}</textarea></label>
+<label>{{t "antibecUi.bannerHtml"}} <textarea name="external_banner_html" rows="2">{{.Policy.ExternalBannerHTML}}</textarea></label>
+<div class="form-actions"><button type="submit">{{t "antibecUi.savePolicy"}}</button></div>
+</form>
+{{if and (ne .ScopeType "global") .Explicit}}
+<form method="post" action="/admin/ui/antibec/policy/delete" style="margin-top:8px">
+<input type="hidden" name="_csrf" value="{{.CSRF}}">
+<input type="hidden" name="scope_type" value="{{.ScopeType}}">
+<input type="hidden" name="scope_id" value="{{.ScopeID}}">
+<button type="submit" class="secondary">{{t "antibecUi.deleteOverride"}}</button>
+</form>
+{{end}}
+{{else}}
+<p class="empty">{{t "antibecUi.readOnlyScope"}}</p>
+{{end}}
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "users" "Title" "antibecUi.vipsTitle" "Desc" "antibecUi.vipsDesc")}}
+{{if .CanWrite}}
+<form class="form-grid" method="post" action="/admin/ui/antibec/vips">
+<input type="hidden" name="_csrf" value="{{.CSRF}}">
+<input type="hidden" name="scope_type" value="{{.ScopeType}}">
+<input type="hidden" name="scope_id" value="{{.ScopeID}}">
+<label>{{t "antibecUi.vipName"}} <input type="text" name="display_name" required placeholder="CEO Name"></label>
+<label>{{t "antibecUi.vipEmail"}} <input type="email" name="email" placeholder="ceo@example.com"></label>
+<label>{{t "antibecUi.vipAliases"}} <input type="text" name="aliases" placeholder="Chief Executive, CEO"></label>
+<div class="form-actions"><button type="submit">{{t "antibecUi.addVip"}}</button></div>
+</form>
+{{end}}
+{{if .VIPs}}
+<div class="table-wrap"><table><thead><tr><th>{{t "antibecUi.scope"}}</th><th>{{t "antibecUi.vipName"}}</th><th>{{t "antibecUi.vipEmail"}}</th><th>{{t "antibecUi.vipAliases"}}</th><th></th></tr></thead><tbody>
+{{range .VIPs}}<tr>
+<td><code>{{.ScopeType}}:{{.ScopeID}}</code></td><td>{{.DisplayName}}</td><td>{{.Email}}</td>
+<td>{{range $i, $a := .Aliases}}{{if $i}}, {{end}}{{$a}}{{end}}</td>
+<td>{{if $.CanWrite}}<form method="post" action="/admin/ui/antibec/vips/{{.ID}}/delete"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button type="submit" class="secondary">{{t "antibecUi.delete"}}</button></form>{{end}}</td>
+</tr>{{end}}
+</tbody></table></div>
+{{else}}<p class="empty">{{t "antibecUi.vipsEmpty"}}</p>{{end}}
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "search" "Title" "antibecUi.simTitle" "Desc" "antibecUi.simDesc")}}
+<form class="form-grid" method="post" action="/admin/ui/antibec/test">
+<input type="hidden" name="_csrf" value="{{.CSRF}}">
+<label>{{t "antibecUi.domain"}}
+<select name="domain_id">
+{{if .CanAll}}<option value="0">global</option>{{end}}
+{{range .Domains}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+</select></label>
+<label>{{t "antibecUi.simFrom"}} <input type="text" name="from_header" required placeholder="&quot;CEO&quot; &lt;scam@evil.test&gt;"></label>
+<label>{{t "antibecUi.simEnvFrom"}} <input type="text" name="envelope_from" placeholder="scam@evil.test"></label>
+<label>{{t "antibecUi.simReplyTo"}} <input type="text" name="reply_to_header" placeholder=""></label>
+<label>{{t "antibecUi.simSubject"}} <input type="text" name="subject" placeholder="Urgent Wire"></label>
+<div class="form-actions"><button type="submit" class="secondary">{{t "antibecUi.simSubmit"}}</button></div>
+</form>
+{{if .SimResult}}
+<dl class="kv" style="margin-top:12px">
+<dt>External</dt><dd><code>{{.SimResult.IsExternal}}</code></dd>
+<dt>BEC Matched</dt><dd><code>{{.SimResult.BECMatched}}</code></dd>
+<dt>Match Type</dt><dd><code>{{.SimResult.MatchType}}</code></dd>
+<dt>Target</dt><dd>{{.SimResult.MatchedTarget}}</dd>
+<dt>Action</dt><dd><code>{{.SimResult.Action}}</code></dd>
+<dt>Reason</dt><dd>{{.SimResult.Reason}}</dd>
+</dl>
+{{end}}
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "list-checks" "Title" "antibecUi.eventsTitle" "Desc" "")}}
+{{if .Events}}
+<div class="table-wrap"><table><thead><tr><th>#</th><th>{{t "antibecUi.recipient"}}</th><th>{{t "antibecUi.sender"}}</th><th>{{t "antibecUi.matchType"}}</th><th>{{t "antibecUi.action"}}</th><th>{{t "antibecUi.reason"}}</th></tr></thead><tbody>
+{{range .Events}}<tr>
+<td>{{.ID}}</td><td>{{.Recipient}}</td><td>{{.SenderEmail}}</td><td><code>{{.MatchType}}</code></td><td><code>{{.ActionTaken}}</code></td><td>{{.Reason}}</td>
+</tr>{{end}}
+</tbody></table></div>
+{{else}}<p class="empty">{{t "antibecUi.eventsEmpty"}}</p>{{end}}
+</section>
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}

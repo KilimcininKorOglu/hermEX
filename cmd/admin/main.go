@@ -616,6 +616,7 @@ func runServe(c *cmdContext) {
 	mta.EnableTransportRules(dir, cfg.ModerationPath, cfg.Hostname, logger)
 	mta.EnableJournaling(dir, cfg.Hostname, logger)
 	mta.EnableDLP(dir, cfg.ModerationPath, cfg.Hostname, logger)
+	mta.EnableAntiBEC(dir, logger)
 	mta.EnableMessageTrace(dir, cfg.NodeIDValue(), "admin", logger)
 	mta.EnableClusterDelivery(router, cfg.InternalPodSecretBytes(), logger)
 	notify.EnableProducer(cfg.NotifyURL, cfg.NotifySecret, logger)

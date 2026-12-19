@@ -41,6 +41,11 @@ export interface EmailDetail {
   receiptRequested: boolean
   bimi?: { logoUrl: string; verified: boolean }
   auth?: MailAuth
+  external?: boolean
+  becAlert?: string
+  becReason?: string
+  becTarget?: string
+  becAction?: string
 }
 
 // BodyView is the body the reader renders plus the S/MIME and OpenPGP signature
@@ -109,6 +114,11 @@ export function emailDetailOf(result: Mail, view: BodyView): EmailDetail {
     annotatable: !!result.annotatable,
     receiptRequested: !!result.receiptRequested,
     ...(result.auth ? { auth: result.auth } : {}),
+    ...(result.external ? { external: true } : {}),
+    ...(result.becAlert ? { becAlert: result.becAlert } : {}),
+    ...(result.becReason ? { becReason: result.becReason } : {}),
+    ...(result.becTarget ? { becTarget: result.becTarget } : {}),
+    ...(result.becAction ? { becAction: result.becAction } : {}),
   }
 }
 
