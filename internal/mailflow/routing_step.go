@@ -3,6 +3,7 @@ package mailflow
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"hermex/internal/directory"
 )
@@ -156,18 +157,33 @@ func (s *simState) tryResolveMailbox(rr *resolvedRecipient, addr string) bool {
 	if !strings.EqualFold(canon, addr) && rr.AliasFrom == "" {
 		rr.Kind = "alias"
 	}
-	fwd, hasFwd, err := s.deps.Dir.GetForward(addr)
-	if err == nil && hasFwd && fwd.Destination != "" {
-		rr.Notes = append(rr.Notes, "forward to "+fwd.Destination)
-		rr.ExtTargets = append(rr.ExtTargets, fwd.Destination)
-		if fwd.Type == directory.ForwardRedirect {
-			rr.Kind = "forward_redirect"
-			return true
-		}
-		rr.Kind = "forward_cc"
+	if s.applySimulatedForward(rr, addr) {
+		return true
 	}
 	rr.LocalTargets = append(rr.LocalTargets, localTarget{Address: addr, Maildir: path, Canon: canon})
 	return true
+}
+
+func (s *simState) applySimulatedForward(rr *resolvedRecipient, addr string) bool {
+	fwd, hasFwd, err := s.deps.Dir.GetForward(addr)
+	if err != nil || !hasFwd || fwd.Destination == "" {
+		return false
+	}
+	if fwd.ExpiresAt > 0 && fwd.ExpiresAt <= time.Now().UTC().Unix() {
+		return false
+	}
+	note := "forward to " + fwd.Destination
+	if fwd.ExpiresAt > 0 {
+		note += " (expires " + time.Unix(fwd.ExpiresAt, 0).UTC().Format(time.RFC3339) + ")"
+	}
+	rr.Notes = append(rr.Notes, note)
+	rr.ExtTargets = append(rr.ExtTargets, fwd.Destination)
+	if fwd.Type == directory.ForwardRedirect {
+		rr.Kind = "forward_redirect"
+		return true
+	}
+	rr.Kind = "forward_cc"
+	return false
 }
 
 func (s *simState) tryResolveCatchAllOrSplit(rr *resolvedRecipient, addr, dom string) bool {

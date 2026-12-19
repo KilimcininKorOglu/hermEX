@@ -65,15 +65,15 @@ func TestParseSizeToKB(t *testing.T) {
 }
 
 func TestParseForwardArgs(t *testing.T) {
-	dest, fType, err := parseForwardArgs([]string{"boss@example.com", "--keep-copy"})
+	dest, fType, _, err := parseForwardArgs([]string{"boss@example.com", "--keep-copy"})
 	if err != nil || dest != "boss@example.com" || fType != 0 {
 		t.Errorf("parseForwardArgs with keep-copy = (%s, %d, %v)", dest, fType, err)
 	}
-	dest2, fType2, err2 := parseForwardArgs([]string{"boss@example.com"})
+	dest2, fType2, _, err2 := parseForwardArgs([]string{"boss@example.com"})
 	if err2 != nil || dest2 != "boss@example.com" || fType2 != 1 {
 		t.Errorf("parseForwardArgs redirect only = (%s, %d, %v)", dest2, fType2, err2)
 	}
-	dest3, fType3, err3 := parseForwardArgs([]string{"off"})
+	dest3, fType3, _, err3 := parseForwardArgs([]string{"off"})
 	if err3 != nil || dest3 != "" || fType3 != 1 {
 		t.Errorf("parseForwardArgs off = (%s, %d, %v)", dest3, fType3, err3)
 	}
@@ -81,7 +81,7 @@ func TestParseForwardArgs(t *testing.T) {
 
 func TestParseForwardArgsRejectsInvalid(t *testing.T) {
 	for _, bad := range [][]string{{"boss@example.com", "--keep"}, {"a@b.c", "d@e.f"}} {
-		if d, ft, bErr := parseForwardArgs(bad); bErr == nil {
+		if d, ft, _, bErr := parseForwardArgs(bad); bErr == nil {
 			t.Errorf("parseForwardArgs(%v) = (%q, %d), want error", bad, d, ft)
 		}
 	}

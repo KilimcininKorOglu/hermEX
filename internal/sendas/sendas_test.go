@@ -118,6 +118,40 @@ type aliasAccounts struct {
 
 func (a aliasAccounts) Identities(string) ([]string, error) { return a.ids, a.err }
 
+type expiringAccounts struct {
+	directory.StaticAccounts
+	expired map[string]bool
+	err     error
+}
+
+func (e expiringAccounts) IsGrantExpired(owner, grantType, target string, _ int64) (bool, error) {
+	if e.err != nil {
+		return false, e.err
+	}
+	return e.expired[owner+"|"+grantType+"|"+target], nil
+}
+
+func TestResolveDeniesExpiredSendAsAndOnBehalf(t *testing.T) {
+	base := testAccounts(t)
+	accts := expiringAccounts{
+		StaticAccounts: base,
+		expired: map[string]bool{
+			"team@hermex.test|send_as|" + caller:        true,
+			"desk@hermex.test|send_on_behalf|" + caller: true,
+		},
+	}
+	if repr, snd, g := Resolve(accts, caller, "team@hermex.test"); g != GrantNone || repr != "" || snd != "" {
+		t.Fatalf("expired send_as allowed: repr=%q snd=%q g=%v", repr, snd, g)
+	}
+	if repr, snd, g := Resolve(accts, caller, "desk@hermex.test"); g != GrantNone || repr != "" || snd != "" {
+		t.Fatalf("expired send_on_behalf allowed: repr=%q snd=%q g=%v", repr, snd, g)
+	}
+	failAccts := expiringAccounts{StaticAccounts: base, err: errors.New("db down")}
+	if _, _, g := Resolve(failAccts, caller, "team@hermex.test"); g != GrantNone {
+		t.Fatalf("expiry check error must fail closed, got %v", g)
+	}
+}
+
 // TestAnAliasIsTheCallersOwnAndCarriesItsGrants proves a caller's alias is their
 // own identity (From names the alias, no Sender), and a mailbox that granted
 // send-as to the alias grants it to the caller who owns it. When the directory

@@ -16,6 +16,7 @@ package sendas
 import (
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"hermex/internal/directory"
 	"hermex/internal/objectstore"
@@ -112,11 +113,32 @@ func Resolve(accounts directory.Accounts, caller, want string) (representing, se
 	}
 	switch grantOf(accounts, target, ids) {
 	case GrantSendAs:
+		if grantExpiredForCaller(accounts, target, directory.GrantTypeSendAs, ids) {
+			return "", "", GrantNone
+		}
 		return want, want, GrantSendAs
 	case GrantOnBehalf:
+		if grantExpiredForCaller(accounts, target, directory.GrantTypeSendOnBehalf, ids) {
+			return "", "", GrantNone
+		}
 		return want, caller, GrantOnBehalf
 	}
 	return "", "", GrantNone
+}
+
+func grantExpiredForCaller(accounts directory.Accounts, owner, grantType string, ids []string) bool {
+	chk, ok := accounts.(directory.GrantExpiryChecker)
+	if !ok {
+		return false
+	}
+	now := time.Now().UTC().Unix()
+	for _, id := range ids {
+		exp, err := chk.IsGrantExpired(owner, grantType, id, now)
+		if err != nil || exp {
+			return true
+		}
+	}
+	return false
 }
 
 // Allows reports whether the caller may put want on a message at all. The SMTP

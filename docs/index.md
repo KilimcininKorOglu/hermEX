@@ -36,6 +36,7 @@ hermEX is a modular, native Microsoft Exchange Server replacement written in Go.
 - **[Automated Executive Security Brief](./executive-security-brief.md)**: Schedule weekly HTML and PDF reports covering blocked threats, targeted users, DLP incidents, hybrid SPF/DKIM/DMARC/BIMI scores, and mailbox quota trends.
 - **[Phishing Simulation and Security Awareness](./phishing-simulation.md)**: Run controlled phishing exercises with direct mailbox delivery, credential-free training pages, Webmail Report Phishing correlation, and campaign metrics.
 - **[Immutable WORM Compliance Archive](./worm-compliance-archive.md)**: Seal journaling and Online Archive `.eml` records with RFC 3161/5816 timestamps, S3 Object Lock (`COMPLIANCE`/`GOVERNANCE`), legal hold, and SHA-256 hash-chained ledgers.
+- **[Expiring Forwards & Temporary Grants](./expiring-forwards-and-delegates.md)**: Set automatic expiration timestamps, pre-expiry reminders, revocation notices, and guardrails for forwards, delegates, send-as, and send-on-behalf permissions.
 
 ## Supported Protocols
 

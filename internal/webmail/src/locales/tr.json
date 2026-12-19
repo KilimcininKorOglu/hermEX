@@ -797,7 +797,29 @@
       "deliverMode_DelegatesOnly": "Yalnızca temsilcilerim",
       "deliverMode_NoForward": "Temsilcilere iletme",
       "settingsSaved": "Temsilci ayarları kaydedildi",
-      "settingsSaveFailed": "Temsilci ayarları kaydedilemedi"
+      "settingsSaveFailed": "Temsilci ayarları kaydedilemedi",
+      "expiresAt": "Bitiş zamanı (UTC, isteğe bağlı)",
+      "expiresLabel": "Bitiş",
+      "reason": "Gerekçe (isteğe bağlı)",
+      "reasonPlaceholder": "Tatil devri, destek talebi"
+    },
+    "forward": {
+      "title": "Otomatik Yönlendirme",
+      "description": "Gelen postaları isteğe bağlı bitiş tarihiyle otomatik yönlendirin veya iletin",
+      "mode": "Yönlendirme modu",
+      "modeNone": "Kapalı",
+      "modeCC": "Yönlendir ve yerel kopyayı sakla",
+      "modeRedirect": "Yerel kopyayı saklamadan yönlendir",
+      "destination": "Hedef adres",
+      "destinationPlaceholder": "colleague@example.com",
+      "expiresAt": "Bitiş zamanı (UTC, isteğe bağlı)",
+      "note": "Gerekçe / not",
+      "notePlaceholder": "Tatil, geçiş dönemi",
+      "internalOnlyHint": "Harici yönlendirme yönetici politikası ile kısıtlanmıştır.",
+      "disabledByPolicy": "Webmail üzerinden yönlendirme yönetici politikası ile kapatılmıştır.",
+      "save": "Yönlendirmeyi kaydet",
+      "saved": "Yönlendirme ayarları kaydedildi",
+      "saveFailed": "Yönlendirme ayarları kaydedilemedi"
     },
     "privacy": {
       "title": "Gizlilik ve Güvenlik",

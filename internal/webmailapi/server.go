@@ -80,6 +80,7 @@ type Server struct {
 	ssoDir        ssoDirectory
 	Revocation    *smime.RevocationChecker
 	SMIMECipher   func() string
+	expGrants     ExpiringGrantsStore
 }
 
 // SetOAuthServer wires the built-in OAuth2 Authorization Server and Bearer verifier.
@@ -264,6 +265,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/v1/settings/read-receipts", s.handlePutReadReceiptSettings)
 	mux.HandleFunc("GET /api/v1/settings/undo-send", s.handleGetUndoSendSettings)
 	mux.HandleFunc("PUT /api/v1/settings/undo-send", s.handlePutUndoSendSettings)
+	mux.HandleFunc("GET /api/v1/settings/forward", s.handleGetForwardSettings)
+	mux.HandleFunc("PUT /api/v1/settings/forward", s.handlePutForwardSettings)
 	mux.HandleFunc("GET /api/v1/categories", s.handleGetCategories)
 	mux.HandleFunc("PUT /api/v1/categories", s.handlePutCategories)
 	mux.HandleFunc("GET /api/v1/safe-senders", s.handleGetSafeSenders)

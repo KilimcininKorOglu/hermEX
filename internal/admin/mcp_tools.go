@@ -42,6 +42,7 @@ func (s *Server) mcpServerForRequest(r *http.Request) *mcp.Server {
 	s.registerExecutiveBriefMCPTools(srv, sess)
 	s.registerPhishingSimMCPTools(srv, sess)
 	s.registerWORMMCPTools(srv, sess)
+	s.registerExpiringGrantMCPTools(srv, sess)
 	s.registerZAPMCPTools(srv, sess)
 	s.registerAntiBECMCPTools(srv, sess)
 	s.registerObservabilityMCPTools(srv, sess)

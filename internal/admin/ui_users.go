@@ -404,6 +404,7 @@ func (s *Server) handleUIUserDetail(w http.ResponseWriter, r *http.Request) {
 		data["HasSelectedServer"] = serverListHasID(servers, u.Homeserver)
 	}
 	s.addUserAddressing(data, failed, u.Username)
+	s.addUserExpiringGrants(data, u.Username)
 	s.addUserMailboxSettings(data, failed, u.Maildir, requestLang(r), requestZone(r))
 	s.addUserArchiveAndRetention(data, failed, u.Username)
 	s.addUserOpenPGP(data, u.Maildir, u.Username)
@@ -550,6 +551,20 @@ func (s *Server) addUserLists(data map[string]any, u directory.UserDetail, c clo
 	if err != nil {
 		data["RolesError"] = s.notice("userRoles.rolesUnread", err)
 	}
+}
+
+func (s *Server) addUserExpiringGrants(data map[string]any, username string) {
+	st, ok := s.expiringGrantStore()
+	if !ok {
+		return
+	}
+	rows, err := st.ListExpiringGrants(directory.ExpiringGrantFilter{
+		OwnerUsername: username, Status: directory.GrantStatusActive, Limit: 50,
+	})
+	if err != nil {
+		return
+	}
+	data["ExpiringGrants"] = s.buildExpiringGrantUIRows(0, rows)
 }
 
 // handleUIUserContact saves the user's contact/detail fields from the form and

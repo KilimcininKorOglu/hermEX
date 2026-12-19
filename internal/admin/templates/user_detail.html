@@ -249,6 +249,8 @@
 <option value="redirect"{{if eq .Forward.Type "redirect"}} selected{{end}}>{{t "userDetail.forwardRedirect"}}</option>
 </select></label>
 <label>{{t "userDetail.destination"}} <input type="email" name="destination" value="{{.Forward.Destination}}" placeholder="boss@example.com"></label>
+<label>{{t "expgrants.expiresAt"}} <input type="datetime-local" name="expires_at" value="{{.Forward.ExpiresAt}}"></label>
+<label>{{t "expgrants.reason"}} <input type="text" name="note" maxlength="512" value="{{.Forward.Note}}" placeholder="{{t "expgrants.reasonPlaceholder"}}"></label>
 <button type="submit">{{t "userDetail.saveForward"}}</button>
 </form>
 {{end}}

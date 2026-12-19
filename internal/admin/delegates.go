@@ -4,7 +4,10 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
+	"hermex/internal/directory"
+	"hermex/internal/logging"
 	"hermex/internal/objectstore"
 )
 
@@ -14,7 +17,8 @@ import (
 // user edits from Outlook, so the admin console and the client manage one source
 // of truth.
 func (s *Server) handleUIUserDelegates(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.uiAuthorized(w, r); !ok {
+	cl, ok := s.uiAuthorized(w, r)
+	if !ok {
 		return
 	}
 	u, ok, err := s.dir.GetUser(r.PathValue("email"))
@@ -33,10 +37,21 @@ func (s *Server) handleUIUserDelegates(w http.ResponseWriter, r *http.Request) {
 		if err := s.store.SetDelegates(u.Maildir, list); err != nil {
 			data["Error"] = s.notice("userDetail.saveDelegatesFailed", err)
 		} else {
+			s.reconcileGrantList(u.Username, directory.GrantTypeDelegate, list, cl.Login)
 			data["Saved"] = true
 		}
 	}
 	s.render(w, r, "user-status", data)
+}
+
+func (s *Server) reconcileGrantList(owner, grantType string, keep []string, actor string) {
+	st, ok := s.expiringGrantStore()
+	if !ok {
+		return
+	}
+	if err := st.ReconcileRevokedGrants(owner, grantType, keep, actor, time.Now().UTC().Unix()); err != nil && s.logger != nil {
+		s.logger.Warn(loggingAdminSubsys(), "expiring_grants.reconcile_failed", logging.Fields{"owner": owner, "type": grantType, "err": err.Error()})
+	}
 }
 
 // handleUIUserDelegateAccess sets the folder access one delegate holds on the

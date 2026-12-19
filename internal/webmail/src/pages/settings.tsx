@@ -12,6 +12,7 @@ import { AppearanceSection } from "@/components/settings/appearance-section"
 import { AutoReplySection } from "@/components/settings/auto-reply-section"
 import { ImportExportSection } from "@/components/settings/import-export-section"
 import { DelegatesSection } from "@/components/settings/delegates-section"
+import { ForwardSection } from "@/components/settings/forward-section"
 import { MeetingSection } from "@/components/settings/meeting-section"
 import {
   AboutSection,
@@ -60,6 +61,7 @@ export function SettingsPage() {
       <NotificationsSection prefs={prefs} />
       <CompositionSection prefs={prefs} />
       <AutoReplySection />
+      <ForwardSection />
       <MeetingSection />
       <SignatureSection />
       <TemplateSection />

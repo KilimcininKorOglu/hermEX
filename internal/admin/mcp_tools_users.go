@@ -86,6 +86,8 @@ type mcpSetForwardIn struct {
 	Email       string `json:"email"`
 	Destination string `json:"destination,omitempty"`
 	ForwardType int    `json:"forward_type,omitempty" jsonschema:"forward mode (0 off, 1 cc/keep copy, 2 redirect)"`
+	ExpiresAt   int64  `json:"expires_at,omitempty" jsonschema:"optional Unix timestamp expiry in seconds"`
+	Note        string `json:"note,omitempty" jsonschema:"optional reason or note"`
 }
 
 type mcpSetOOFIn struct {
@@ -623,7 +625,7 @@ func (s *Server) registerUserMailPolicyTools(srv *mcp.Server, sess mcpSession) {
 		})
 	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_forward", "Configure or disable mail forwarding for a user",
 		func(in mcpSetForwardIn) (string, string, any, error) {
-			body := map[string]any{"forwardType": in.ForwardType, "destination": in.Destination}
+			body := map[string]any{"forwardType": in.ForwardType, "destination": in.Destination, "expiresAt": in.ExpiresAt, "note": in.Note}
 			return http.MethodPut, "/admin/users/" + pathEscape(in.Email) + "/forward", body, nil
 		})
 	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_oof", "Configure or disable out-of-office auto-reply",

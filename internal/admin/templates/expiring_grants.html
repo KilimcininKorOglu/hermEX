@@ -1,0 +1,107 @@
+{{define "expiring_grants.html"}}{{template "head" .}}{{template "sidebar" .}}<main class="content">
+<header class="page-head">
+<h1>{{t "expgrants.title"}}</h1>
+<p class="subtitle">{{t "expgrants.subtitle"}}</p>
+</header>
+{{if .Error}}<p class="error">{{if index . "Error"}}{{t .Error}}{{end}}</p>{{end}}
+{{if .OK}}<p class="ok">{{t .OK}}</p>{{end}}
+
+{{if .IsSysAdmin}}
+<section class="card">
+{{template "card-head" (dict "Icon" "settings" "Title" "expgrants.policyTitle" "Desc" "expgrants.policyDesc")}}
+<form class="form-grid cols-2" hx-put="/admin/ui/expiring-grants/settings" hx-target="body" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "expgrants.warningHours"}} <input type="number" name="pre_expiry_warning_hours" min="0" max="720" value="{{.Settings.PreExpiryWarningHours}}"></label>
+<label>{{t "expgrants.maxForwardDays"}} <input type="number" name="max_forward_days" min="0" max="3650" value="{{.Settings.MaxForwardDays}}"></label>
+<label>{{t "expgrants.maxDelegateDays"}} <input type="number" name="max_delegate_days" min="0" max="3650" value="{{.Settings.MaxDelegateDays}}"></label>
+<div class="checks">
+<label class="check"><input type="checkbox" name="notifications_enabled"{{if .Settings.NotificationsEnabled}} checked{{end}}> {{t "expgrants.notificationsEnabled"}}</label>
+<label class="check"><input type="checkbox" name="require_expiry_external_forward"{{if .Settings.RequireExpiryExternalForward}} checked{{end}}> {{t "expgrants.requireExpiryExternal"}}</label>
+<label class="check"><input type="checkbox" name="allow_user_self_forward"{{if .Settings.AllowUserSelfForward}} checked{{end}}> {{t "expgrants.allowUserSelfForward"}}</label>
+<label class="check"><input type="checkbox" name="allow_user_external_forward"{{if .Settings.AllowUserExternalForward}} checked{{end}}> {{t "expgrants.allowUserExternalForward"}}</label>
+</div>
+<button type="submit">{{t "expgrants.savePolicy"}}</button>
+</form>
+<form hx-post="/admin/ui/expiring-grants/sweep" hx-target="body" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}' style="margin-top:0.75rem">
+<button type="submit" class="secondary">{{t "expgrants.runSweep"}}</button>
+</form>
+</section>
+{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "plus" "Title" "expgrants.createTitle" "Desc" "expgrants.createDesc")}}
+<form class="form-grid cols-2" hx-post="/admin/ui/expiring-grants" hx-target="body" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "expgrants.owner"}} <input type="email" name="owner_username" required placeholder="alice@example.com"></label>
+<label>{{t "expgrants.grantType"}}
+<select name="grant_type">
+<option value="forward">forward</option>
+<option value="delegate">delegate</option>
+<option value="send_as">send_as</option>
+<option value="send_on_behalf">send_on_behalf</option>
+</select></label>
+<label>{{t "expgrants.target"}} <input type="email" name="target" required placeholder="bob@example.com"></label>
+<label>{{t "expgrants.expiresAt"}} <input type="datetime-local" name="expires_at" required></label>
+<label>{{t "expgrants.forwardMode"}}
+<select name="forward_type">
+<option value="0">{{t "userDetail.forwardCC"}}</option>
+<option value="1">{{t "userDetail.forwardRedirect"}}</option>
+</select></label>
+<label>{{t "expgrants.delegateAccess"}}
+<select name="access">
+<option value="read">read</option>
+<option value="write">write</option>
+<option value="none">none</option>
+</select></label>
+<label class="full">{{t "expgrants.reason"}} <input type="text" name="reason" maxlength="512" placeholder="{{t "expgrants.reasonPlaceholder"}}"></label>
+<button type="submit">{{t "expgrants.createBtn"}}</button>
+</form>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "clock" "Title" "expgrants.listTitle" "Desc" "expgrants.listDesc")}}
+{{if not .Rows}}
+<p class="hint">{{t "expgrants.empty"}}</p>
+{{else}}
+<table class="dense">
+<thead><tr>
+<th>ID</th>
+<th>{{t "expgrants.owner"}}</th>
+<th>{{t "expgrants.grantType"}}</th>
+<th>{{t "expgrants.target"}}</th>
+<th>{{t "expgrants.expiresAt"}}</th>
+<th>{{t "expgrants.status"}}</th>
+<th>{{t "expgrants.reason"}}</th>
+<th>{{t "expgrants.actions"}}</th>
+</tr></thead>
+<tbody>
+{{range .Rows}}
+<tr>
+<td>#{{.ID}}</td>
+<td><a href="/admin/ui/users/{{.OwnerUsername}}">{{.OwnerUsername}}</a></td>
+<td><code>{{.GrantType}}</code></td>
+<td>{{.Target}}</td>
+<td>{{.ExpiresStr}}</td>
+<td>{{.Status}}{{if .PreNotified}} (warned){{end}}{{if .LastError}}<br><small class="error">{{.LastError}}</small>{{end}}</td>
+<td>{{.Reason}}</td>
+<td>
+{{if and .CanWrite (eq .Status "active")}}
+<form class="inline" hx-post="/admin/ui/expiring-grants/{{.ID}}/extend" hx-target="body" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="datetime-local" name="expires_at" required>
+<button type="submit" class="secondary">{{t "expgrants.extend"}}</button>
+</form>
+<form class="inline" hx-post="/admin/ui/expiring-grants/{{.ID}}/revoke" hx-target="body" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="danger">{{t "expgrants.revoke"}}</button>
+</form>
+{{end}}
+</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{end}}
+</section>
+</main>{{template "foot" .}}{{end}}

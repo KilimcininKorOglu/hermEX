@@ -1762,6 +1762,7 @@ func (d *SQLDirectory) deleteUserRows(username string) (err error) {
 		// forwards.username is a plain string with no FK, so the row is removed
 		// explicitly.
 		`DELETE FROM forwards WHERE username = ?`,
+		`DELETE FROM expiring_grants WHERE owner_username = ?`,
 		// fetchmail.mailbox is likewise a plain string; removing the entries
 		// cascades their fetchmail_seen rows.
 		`DELETE FROM fetchmail WHERE mailbox = ?`,
@@ -1973,12 +1974,12 @@ func (d *SQLDirectory) GetForward(address string) (ForwardInfo, bool, error) {
 	addr := strings.ToLower(strings.TrimSpace(address))
 	var fi ForwardInfo
 	err := d.db.QueryRow(`
-SELECT f.forward_type, f.destination FROM forwards f
+SELECT f.forward_type, f.destination, f.expires_at, f.note, f.created_by, f.updated_at FROM forwards f
  WHERE f.username = (
    SELECT u.username FROM users u WHERE u.username = ?
    UNION SELECT u.username FROM users u JOIN altnames a ON a.user_id = u.id WHERE a.altname = ?
    UNION SELECT u.username FROM users u JOIN aliases al ON al.mainname = u.username WHERE al.aliasname = ?
-   LIMIT 1)`, addr, addr, addr).Scan(&fi.Type, &fi.Destination)
+   LIMIT 1)`, addr, addr, addr).Scan(&fi.Type, &fi.Destination, &fi.ExpiresAt, &fi.Note, &fi.CreatedBy, &fi.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		if rewritten, ok, rErr := d.rewriteDomainAlias(addr); rErr == nil && ok {
 			return d.GetForward(rewritten)
@@ -1992,6 +1993,9 @@ SELECT f.forward_type, f.destination FROM forwards f
 	if err != nil {
 		return ForwardInfo{}, false, err
 	}
+	if fi.ExpiresAt > 0 && time.Now().UTC().Unix() >= fi.ExpiresAt {
+		return ForwardInfo{}, false, nil
+	}
 	return fi, true, nil
 }
 
@@ -1999,33 +2003,7 @@ SELECT f.forward_type, f.destination FROM forwards f
 // whether the user existed. An empty destination clears the forward (the "none"
 // choice). forwardType is ForwardCC or ForwardRedirect; any other value is rejected.
 func (d *SQLDirectory) SetForward(username string, forwardType int, destination string) (bool, error) {
-	username = strings.ToLower(strings.TrimSpace(username))
-	destination = strings.ToLower(strings.TrimSpace(destination))
-	if destination != "" && forwardType != ForwardCC && forwardType != ForwardRedirect {
-		return false, fmt.Errorf("directory: invalid forward type %d", forwardType)
-	}
-	if destination != "" {
-		if err := ValidateForwardDestination(destination); err != nil {
-			return false, err
-		}
-	}
-	var id int64
-	err := d.db.QueryRow(`SELECT id FROM users WHERE username = ?`, username).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if destination == "" {
-		_, err := d.db.Exec(`DELETE FROM forwards WHERE username = ?`, username)
-		return err == nil, err
-	}
-	_, err = d.db.Exec(
-		`INSERT INTO forwards (username, forward_type, destination) VALUES (?, ?, ?)
-		 ON DUPLICATE KEY UPDATE forward_type = VALUES(forward_type), destination = VALUES(destination)`,
-		username, forwardType, destination)
-	return err == nil, err
+	return d.SetForwardWithOptions(username, forwardType, destination, ForwardOptions{})
 }
 
 // GetUserProperties returns a user's string-valued (PtUnicode) MAPI properties,

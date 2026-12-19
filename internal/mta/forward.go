@@ -156,6 +156,9 @@ func (s *session) forwardOf(to string) (dest string, keepLocal bool) {
 	if !has || dest == "" || isSameMailbox(dest, to) {
 		return "", true
 	}
+	if fi.ExpiresAt > 0 && time.Now().UTC().Unix() >= fi.ExpiresAt {
+		return "", true
+	}
 	return dest, fi.Type == directory.ForwardCC
 }
 

@@ -189,11 +189,22 @@ const (
 	ForwardRedirect = 1
 )
 
-// ForwardInfo is a user's resolved mail-forward directive: where copies go and
-// whether the original is also kept in the local mailbox.
+// ForwardInfo is a user's resolved mail-forward directive: where copies go,
+// whether the original is also kept in the local mailbox, and optional expiry metadata.
 type ForwardInfo struct {
 	Type        int // ForwardCC or ForwardRedirect
 	Destination string
+	ExpiresAt   int64 // Unix seconds; 0 means no expiry
+	Note        string
+	CreatedBy   string
+	UpdatedAt   int64
+}
+
+// GrantExpiryChecker optionally reports whether a mailbox send-as or
+// send-on-behalf grant has passed its expiry timestamp, letting send-identity
+// gates deny expired grants before the background sweeper removes them.
+type GrantExpiryChecker interface {
+	IsGrantExpired(owner, grantType, target string, nowUnix int64) (bool, error)
 }
 
 // Forwarder optionally reports a user's mail-forward directive. The MTA consults

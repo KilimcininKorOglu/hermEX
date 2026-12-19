@@ -598,6 +598,8 @@ export interface Delegation {
   receiveCopiesOfMeetingMessages?: boolean
   viewPrivateItems?: boolean
   createdAt: string
+  expiresAt?: number
+  reason?: string
 }
 
 interface DelegationInput {
@@ -607,6 +609,27 @@ interface DelegationInput {
   canSendOnBehalf?: boolean
   receiveCopiesOfMeetingMessages?: boolean
   viewPrivateItems?: boolean
+  expiresAt?: number
+  reason?: string
+}
+
+export interface ForwardSettings {
+  available: boolean
+  forwardType: number
+  destination: string
+  expiresAt: number
+  note: string
+  allowSelfForward: boolean
+  allowExternalForward: boolean
+  requireExpiryExternal: boolean
+  maxForwardDays: number
+}
+
+export interface ForwardSettingsInput {
+  forwardType: number
+  destination: string
+  expiresAt: number
+  note: string
 }
 
 export interface DelegateSettingsUpdate {
@@ -1657,6 +1680,14 @@ class API {
 
   async deleteDelegation(id: string): Promise<void> {
     await this.delete(`/delegations/${encodeURIComponent(id)}`)
+  }
+
+  async getForwardSettings(): Promise<ForwardSettings> {
+    return this.get<ForwardSettings>('/settings/forward')
+  }
+
+  async setForwardSettings(input: ForwardSettingsInput): Promise<ForwardSettings> {
+    return this.put<ForwardSettings>('/settings/forward', input)
   }
 
   // Sent-copy settings: whether mail another account sends as, or on behalf of,

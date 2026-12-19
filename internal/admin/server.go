@@ -15,6 +15,7 @@ import (
 	"hermex/internal/cluster"
 	"hermex/internal/directory"
 	"hermex/internal/easpolicy"
+	"hermex/internal/expgrants"
 	"hermex/internal/ldapauth"
 	"hermex/internal/logging"
 	"hermex/internal/observability"
@@ -657,6 +658,8 @@ type Server struct {
 	replEngine      ReplicationController
 	execBriefSender ExecutiveBriefMailFunc
 	phishSimDeliver PhishingSimDeliverFunc
+	expGrantSender  expgrants.MailFunc
+	expGrantFrom    string
 }
 
 // ReplicationController manages DAG replication reconciliation, manual sync, switchover, failover, and reseed.
@@ -1441,6 +1444,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerExecutiveBriefRoutes(mux)
 	s.registerPhishingSimRoutes(mux)
 	s.registerWORMRoutes(mux)
+	s.registerExpiringGrantRoutes(mux)
 	s.registerZAPRoutes(mux)
 	s.registerAntiBECRoutes(mux)
 	s.registerDynamicGroupRoutes(mux)

@@ -29,6 +29,8 @@ type delegationJSON struct {
 	ReceiveCopiesOfMeetingMessages bool     `json:"receiveCopiesOfMeetingMessages"`
 	ViewPrivateItems               bool     `json:"viewPrivateItems"`
 	CreatedAt                      string   `json:"createdAt"`
+	ExpiresAt                      int64    `json:"expiresAt,omitempty"`
+	Reason                         string   `json:"reason,omitempty"`
 }
 
 // readDelegations decodes the stored delegation rows. A list that does not
@@ -53,6 +55,8 @@ func delegationOut(owner string, d delegationJSON) map[string]any {
 		"receiveCopiesOfMeetingMessages": d.ReceiveCopiesOfMeetingMessages,
 		"viewPrivateItems":               d.ViewPrivateItems,
 		"createdAt":                      d.CreatedAt,
+		"expiresAt":                      d.ExpiresAt,
+		"reason":                         d.Reason,
 	}
 }
 
@@ -245,6 +249,7 @@ func (s *Server) handleGetDelegations(w http.ResponseWriter, r *http.Request) {
 		if err := withFolderAccess(st, rows); err != nil {
 			return grantsUnavailable(err), false
 		}
+		s.mergeDelegationExpiries(c.Email, rows)
 		out := make([]map[string]any, 0, len(rows))
 		for i := range rows {
 			d := rows[i]
@@ -273,6 +278,8 @@ func (s *Server) handlePostDelegation(w http.ResponseWriter, r *http.Request) {
 		CanSendOnBehalf                bool     `json:"canSendOnBehalf"`
 		ReceiveCopiesOfMeetingMessages bool     `json:"receiveCopiesOfMeetingMessages"`
 		ViewPrivateItems               bool     `json:"viewPrivateItems"`
+		ExpiresAt                      int64    `json:"expiresAt"`
+		Reason                         string   `json:"reason"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
@@ -290,6 +297,10 @@ func (s *Server) handlePostDelegation(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "no mailbox in your organization matches that address"})
 		return
 	}
+	if errMsg := s.validateDelegationExpiry(in.ExpiresAt); errMsg != "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": errMsg})
+		return
+	}
 	d := delegationJSON{
 		ID:                             randomHex()[:8],
 		Grantee:                        grantee,
@@ -299,6 +310,8 @@ func (s *Server) handlePostDelegation(w http.ResponseWriter, r *http.Request) {
 		ReceiveCopiesOfMeetingMessages: in.ReceiveCopiesOfMeetingMessages,
 		ViewPrivateItems:               in.ViewPrivateItems,
 		CreatedAt:                      time.Now().UTC().Format(time.RFC3339),
+		ExpiresAt:                      in.ExpiresAt,
+		Reason:                         strings.TrimSpace(in.Reason),
 	}
 	s.withSettings(w, r, func(st *objectstore.Store, m map[string]json.RawMessage) (any, bool) {
 		if f, failed := saveDelegation(st, m, d); failed {
@@ -313,8 +326,9 @@ func (s *Server) handlePostDelegation(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return grantsUnsaved(err), false
 		}
+		s.syncWebmailDelegationGrants(c.Email, d)
 		s.recordWebmailAudit(r, c.Jti, c.Email, directory.AuditActorOwner, "mailbox.delegate_grant", directory.AuditOutcomeSuccess, grantee, map[string]any{
-			"send_as": d.CanSendAs, "send_on_behalf": d.CanSendOnBehalf, "rights": d.Rights,
+			"send_as": d.CanSendAs, "send_on_behalf": d.CanSendOnBehalf, "rights": d.Rights, "expires_at": d.ExpiresAt,
 		})
 		return delegationOut(c.Email, d), true
 	})
@@ -459,7 +473,89 @@ func (s *Server) handleDeleteDelegation(w http.ResponseWriter, r *http.Request) 
 		if err := putSetting(m, "webmailDelegations", slices.DeleteFunc(saved, func(d delegationJSON) bool { return strings.EqualFold(d.Grantee, grantee) })); err != nil {
 			return grantsUnsaved(err), false
 		}
+		s.revokeWebmailDelegationGrants(c.Email, grantee)
 		s.recordWebmailAudit(r, c.Jti, c.Email, directory.AuditActorOwner, "mailbox.delegate_revoke", directory.AuditOutcomeSuccess, grantee, nil)
 		return map[string]bool{"ok": true}, true
 	})
+}
+
+func (s *Server) validateDelegationExpiry(expiresAt int64) string {
+	st, ok := s.expiringGrantsStore()
+	if !ok {
+		return ""
+	}
+	pol, err := st.GetExpiringGrantSettings()
+	if err != nil {
+		return "could not verify delegation policy"
+	}
+	if err := directory.ValidateExpiringGrantPolicy(pol, directory.GrantTypeDelegate, false, expiresAt, time.Now().UTC().Unix(), true); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+func (s *Server) syncWebmailDelegationGrants(owner string, d delegationJSON) {
+	st, ok := s.expiringGrantsStore()
+	if !ok {
+		return
+	}
+	now := time.Now().UTC().Unix()
+	s.revokeWebmailDelegationGrants(owner, d.Grantee)
+	if d.ExpiresAt <= 0 {
+		return
+	}
+	types := []string{directory.GrantTypeDelegate}
+	if d.CanSendAs {
+		types = append(types, directory.GrantTypeSendAs)
+	}
+	if d.CanSendOnBehalf {
+		types = append(types, directory.GrantTypeSendOnBehalf)
+	}
+	for _, gt := range types {
+		if _, err := st.UpsertExpiringGrant(directory.ExpiringGrant{
+			OwnerUsername: owner, GrantType: gt, Target: d.Grantee,
+			Reason: d.Reason, ExpiresAt: d.ExpiresAt, CreatedBy: owner, CreatedAt: now,
+		}); err != nil {
+			continue
+		}
+	}
+}
+
+func (s *Server) revokeWebmailDelegationGrants(owner, grantee string) {
+	st, ok := s.expiringGrantsStore()
+	if !ok {
+		return
+	}
+	now := time.Now().UTC().Unix()
+	for _, gt := range []string{directory.GrantTypeDelegate, directory.GrantTypeSendAs, directory.GrantTypeSendOnBehalf} {
+		if _, err := st.RevokeExpiringGrantsByMatch(owner, gt, grantee, owner, now); err != nil {
+			continue
+		}
+	}
+}
+
+func (s *Server) mergeDelegationExpiries(owner string, rows []delegationJSON) {
+	st, ok := s.expiringGrantsStore()
+	if !ok {
+		return
+	}
+	active, err := st.ListExpiringGrants(directory.ExpiringGrantFilter{
+		OwnerUsername: owner, Status: directory.GrantStatusActive, Limit: 200,
+	})
+	if err != nil {
+		return
+	}
+	byTarget := map[string]directory.ExpiringGrant{}
+	for i := range active {
+		g := active[i]
+		if g.GrantType == directory.GrantTypeDelegate {
+			byTarget[strings.ToLower(strings.TrimSpace(g.Target))] = g
+		}
+	}
+	for i := range rows {
+		if g, found := byTarget[strings.ToLower(strings.TrimSpace(rows[i].Grantee))]; found {
+			rows[i].ExpiresAt = g.ExpiresAt
+			rows[i].Reason = g.Reason
+		}
+	}
 }

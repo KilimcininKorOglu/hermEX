@@ -566,6 +566,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runExecutiveBriefToolContracts()
 	env.runPhishingSimToolContracts()
 	env.runWORMToolContracts()
+	env.runExpiringGrantToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -3035,4 +3036,29 @@ func (e *contractEnv) callWORMPolicyAndRecordContracts(targetID int64) {
 	e.callOK("set_worm_legal_hold", map[string]any{"id": rec.ID, "legal_hold": false})
 	e.callOK("flush_worm_queue", nil)
 	e.callOK("delete_worm_policy", map[string]any{"id": pol.ID})
+}
+
+func (e *contractEnv) runExpiringGrantToolContracts() {
+	e.t.Helper()
+	e.callOK("show_expiring_grant_settings", nil)
+	e.callOK("set_expiring_grant_settings", map[string]any{
+		"notifications_enabled": true, "pre_expiry_warning_hours": 24,
+		"max_forward_days": 30, "max_delegate_days": 30,
+		"require_expiry_external_forward": false, "allow_user_self_forward": true, "allow_user_external_forward": false,
+	})
+	exp := time.Now().UTC().Unix() + 3600
+	gRaw := e.callOK("create_expiring_grant", map[string]any{
+		"owner_username": "alice@contract.test", "grant_type": "forward",
+		"target": "bob@contract.test", "forward_type": 0, "expires_at": exp, "reason": "contract test",
+	})
+	var g directory.ExpiringGrant
+	if err := json.Unmarshal([]byte(gRaw), &g); err != nil || g.ID <= 0 {
+		e.t.Fatalf("create_expiring_grant decode: id=%d err=%v raw=%s", g.ID, err, gRaw)
+	}
+	e.callOK("list_expiring_grants", map[string]any{"owner": "alice@contract.test"})
+	e.callOK("show_expiring_grant", map[string]any{"id": g.ID})
+	e.callOK("extend_expiring_grant", map[string]any{"id": g.ID, "expires_at": exp + 3600})
+	e.callOK("run_expiring_grants_sweep", nil)
+	e.callOK("revoke_expiring_grant", map[string]any{"id": g.ID})
+	callMustFail(e.t, e.sess, "show_expiring_grant", map[string]any{"id": 0})
 }

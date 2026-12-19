@@ -76,6 +76,7 @@
     "litigationHolds": "Litigation hold & eDiscovery",
     "ediscovery": "eDiscovery Cases & Export",
     "wormArchive": "WORM archive (SEC 17a-4)",
+    "expiringGrants": "Expiring forwards & delegates",
     "mrm": "MRM Retention & Archive",
     "reports": "Reports",
     "executiveBrief": "Executive security brief",

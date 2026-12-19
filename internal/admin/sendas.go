@@ -124,6 +124,7 @@ func (s *Server) saveGrantList(w http.ResponseWriter, r *http.Request, kind stri
 		s.fail(w, "could not set "+kind, err, http.StatusInternalServerError)
 		return
 	}
+	s.reconcileGrantList(r.PathValue("email"), grantKindToType(kind), list, claimsOf(r).Login)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -219,7 +220,15 @@ func (s *Server) storeGrantList(adminID int64, owner, maildir, kind string, gran
 	if err := set(maildir, list); err != nil {
 		return s.notice(msg("userDetail.saveGrantFailed", kindKey), err)
 	}
+	s.reconcileGrantList(owner, grantKindToType(kind), list, "")
 	return ""
+}
+
+func grantKindToType(kind string) string {
+	if kind == "send-on-behalf" {
+		return directory.GrantTypeSendOnBehalf
+	}
+	return directory.GrantTypeSendAs
 }
 
 // grantKindKeys returns the catalogue keys naming a grant kind ("send-as" or

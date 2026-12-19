@@ -80,6 +80,8 @@ const (
 	LockPhishingSim = "hermex_phishing_sim"
 	// LockWORMArchive guards durable WORM queue sealing passes across admin instances.
 	LockWORMArchive = "hermex_worm_archive"
+	// LockExpiringGrants guards pre-expiry reminders and expired grant revocations.
+	LockExpiringGrants = "hermex_expiring_grants"
 )
 
 // NodeLockName scopes an advisory lock base name by backend node ID while keeping

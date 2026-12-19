@@ -150,6 +150,7 @@ func purgeDomainRows(tx *sql.Tx, domainID int64, domainname string) error {
 		// claiming addresses in the one that was just removed.
 		{`DELETE FROM aliases WHERE SUBSTRING_INDEX(aliasname, '@', -1) = ?`, []any{domainname}},
 		{`DELETE FROM forwards WHERE username IN (` + usersOfDomain + `)`, []any{domainID}},
+		{`DELETE FROM expiring_grants WHERE domain_id = ? OR owner_username IN (` + usersOfDomain + `)`, []any{domainID, domainID}},
 		{`DELETE FROM fetchmail WHERE mailbox IN (` + usersOfDomain + `)`, []any{domainID}},
 		{`DELETE FROM mlists WHERE domain_id = ?`, []any{domainID}},
 		{`DELETE FROM role_permissions WHERE permission IN (?, ?) AND params = ?`,

@@ -55,7 +55,7 @@ function useDelegates() {
 
   useEffect(() => { void load() }, [load])
 
-  const add = async (grantee: string, grant: Grant): Promise<boolean> => {
+  const add = async (grantee: string, grant: Grant, expiresAt?: number, reason?: string): Promise<boolean> => {
     setBusy(true)
     try {
       await api.createDelegation({
@@ -65,6 +65,8 @@ function useDelegates() {
         canSendAs: grant.sendAs,
         receiveCopiesOfMeetingMessages: grant.receiveCopiesOfMeetingMessages,
         viewPrivateItems: grant.viewPrivateItems,
+        expiresAt: expiresAt && expiresAt > 0 ? expiresAt : undefined,
+        reason: reason?.trim() || undefined,
       })
       toast.success(t("settings.delegates.added"))
       await load()
@@ -161,6 +163,12 @@ function DelegateRow({
         <div className="min-w-0">
           <p className="font-medium truncate">{d.grantee}</p>
           <p className="text-xs text-muted-foreground">{tags.join(" · ")}</p>
+          {d.expiresAt && d.expiresAt > 0 ? (
+            <p className="text-xs text-amber-600 dark:text-amber-400">
+              {t("settings.delegates.expiresLabel")}: {new Date(d.expiresAt * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC
+              {d.reason ? ` (${d.reason})` : ""}
+            </p>
+          ) : null}
         </div>
         <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={onRemove} disabled={busy}>
           <Trash2 className="h-4 w-4" />
@@ -198,9 +206,18 @@ const GRANT_ROWS: { key: keyof Grant; name: string }[] = [
   { key: "viewPrivateItems", name: "viewPrivateItems" },
 ]
 
-function AddDelegateForm({ busy, onAdd }: { busy: boolean; onAdd: (grantee: string, grant: Grant) => Promise<boolean> }) {
+function parseLocalDateToUnix(raw: string): number | undefined {
+  const trimmed = raw.trim()
+  if (!trimmed) return undefined
+  const ms = Date.parse(`${trimmed}:00Z`)
+  return Number.isNaN(ms) ? undefined : Math.floor(ms / 1000)
+}
+
+function AddDelegateForm({ busy, onAdd }: { busy: boolean; onAdd: (grantee: string, grant: Grant, expiresAt?: number, reason?: string) => Promise<boolean> }) {
   const { t } = useI18n()
   const [email, setEmail] = useState("")
+  const [expiresRaw, setExpiresRaw] = useState("")
+  const [reason, setReason] = useState("")
   const [grant, setGrant] = useState<Grant>(NO_GRANT)
 
   const submit = async () => {
@@ -209,8 +226,11 @@ function AddDelegateForm({ busy, onAdd }: { busy: boolean; onAdd: (grantee: stri
       toast.error(t("settings.delegates.emailRequired"))
       return
     }
-    if (await onAdd(grantee, grant)) {
+    const expiresAt = parseLocalDateToUnix(expiresRaw)
+    if (await onAdd(grantee, grant, expiresAt, reason)) {
       setEmail("")
+      setExpiresRaw("")
+      setReason("")
       setGrant(NO_GRANT)
     }
   }
@@ -226,6 +246,28 @@ function AddDelegateForm({ busy, onAdd }: { busy: boolean; onAdd: (grantee: stri
           onChange={(e) => setEmail(e.target.value)}
           placeholder={t("settings.delegates.emailPlaceholder")}
         />
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="space-y-1">
+          <Label htmlFor="delegate-expires">{t("settings.delegates.expiresAt")}</Label>
+          <Input
+            id="delegate-expires"
+            type="datetime-local"
+            value={expiresRaw}
+            onChange={(e) => setExpiresRaw(e.target.value)}
+          />
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor="delegate-reason">{t("settings.delegates.reason")}</Label>
+          <Input
+            id="delegate-reason"
+            type="text"
+            maxLength={512}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder={t("settings.delegates.reasonPlaceholder")}
+          />
+        </div>
       </div>
       {GRANT_ROWS.map(({ key, name }) => (
         <SettingRow

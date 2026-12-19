@@ -4,20 +4,22 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"time"
 
 	"hermex/internal/directory"
 )
 
 // forwardPayload is the JSON shape of a user's mail-forward directive: the forward
-// type (0=CC, 1=Redirect) and the destination address. An empty destination means no
-// forward is set (GET) or clears it (PUT).
+// type (0=CC, 1=Redirect), destination address, and optional expiry metadata.
 type forwardPayload struct {
 	ForwardType int    `json:"forwardType"`
 	Destination string `json:"destination"`
+	ExpiresAt   int64  `json:"expiresAt,omitempty"`
+	Note        string `json:"note,omitempty"`
 }
 
 // handleGetUserForward returns a user's mail-forward directive (system administrators
-// only); an unset forward is an empty payload.
+// only); an unset or expired forward is an empty payload.
 func (s *Server) handleGetUserForward(w http.ResponseWriter, r *http.Request) {
 	fi, ok, err := s.dir.GetForward(r.PathValue("email"))
 	if err != nil {
@@ -28,7 +30,7 @@ func (s *Server) handleGetUserForward(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, forwardPayload{})
 		return
 	}
-	writeJSON(w, forwardPayload{ForwardType: fi.Type, Destination: fi.Destination})
+	writeJSON(w, forwardPayload{ForwardType: fi.Type, Destination: fi.Destination, ExpiresAt: fi.ExpiresAt, Note: fi.Note})
 }
 
 // handleSetUserForward sets or clears a user's mail-forward directive (system
@@ -43,7 +45,13 @@ func (s *Server) handleSetUserForward(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid forward destination", http.StatusBadRequest)
 		return
 	}
-	found, err := s.dir.SetForward(r.PathValue("email"), in.ForwardType, in.Destination)
+	if in.Destination != "" {
+		if err := s.validateForwardExpiryPolicy(in.Destination, in.ExpiresAt, false); err != nil {
+			s.fail(w, "forward policy violation", err, http.StatusBadRequest)
+			return
+		}
+	}
+	found, err := s.saveForwardWithMeta(r.PathValue("email"), in.ForwardType, in.Destination, in.ExpiresAt, in.Note, claimsOf(r).Login)
 	if err != nil {
 		s.fail(w, "could not set forward", err, http.StatusBadRequest)
 		return
@@ -55,42 +63,65 @@ func (s *Server) handleSetUserForward(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// forwardView is the forward section's template model: the configured type as a
-// string for the <select> ("" / "cc" / "redirect") and the destination address.
+func (s *Server) saveForwardWithMeta(email string, ftype int, dest string, expiresAt int64, note, actor string) (bool, error) {
+	if st, ok := s.expiringGrantStore(); ok && (expiresAt > 0 || strings.TrimSpace(note) != "") {
+		return st.SetForwardWithOptions(email, ftype, dest, directory.ForwardOptions{
+			ExpiresAt: expiresAt, Note: note, CreatedBy: actor,
+		})
+	}
+	return s.dir.SetForward(email, ftype, dest)
+}
+
+// forwardView is the forward section's template model.
 type forwardView struct {
 	Type        string
 	Destination string
+	ExpiresAt   string
+	Note        string
 }
 
-// forwardViewOf builds the forward section model from a directory lookup; an unset
-// forward renders as none. A failed lookup is returned rather than rendered as none,
-// because a save of that form would clear the stored forward.
+// forwardViewOf builds the forward section model from a directory lookup.
 func (s *Server) forwardViewOf(username string) (forwardView, error) {
 	fi, ok, err := s.dir.GetForward(username)
 	if err != nil || !ok {
 		return forwardView{}, err
 	}
+	view := forwardView{Type: "cc", Destination: fi.Destination, Note: fi.Note}
 	if fi.Type == directory.ForwardRedirect {
-		return forwardView{Type: "redirect", Destination: fi.Destination}, nil
+		view.Type = "redirect"
 	}
-	return forwardView{Type: "cc", Destination: fi.Destination}, nil
+	if fi.ExpiresAt > 0 {
+		view.ExpiresAt = time.Unix(fi.ExpiresAt, 0).UTC().Format("2006-01-02T15:04")
+	}
+	return view, nil
 }
 
-// handleUIUserForward saves the user's forward directive from the detail form and
-// returns the refreshed status panel; the empty type (or an empty destination) clears
-// it. A directory error is reported in the panel rather than failing the request.
+// handleUIUserForward saves the user's forward directive from the detail form.
 func (s *Server) handleUIUserForward(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.uiAuthorized(w, r); !ok {
+	cl, ok := s.uiAuthorized(w, r)
+	if !ok {
 		return
 	}
-	ftype, destination := forwardFromForm(r)
+	ftype, destination, expiresAt, note, validExp := forwardFromForm(r)
 	data := map[string]any{}
+	if !validExp {
+		data["Error"] = "expgrants.invalidExpiry"
+		s.render(w, r, "user-status", data)
+		return
+	}
 	if destination != "" && directory.ValidateForwardDestination(destination) != nil {
 		data["Error"] = "userDetail.forwardInvalid"
 		s.render(w, r, "user-status", data)
 		return
 	}
-	found, err := s.dir.SetForward(r.PathValue("email"), ftype, destination)
+	if destination != "" {
+		if err := s.validateForwardExpiryPolicy(destination, expiresAt, false); err != nil {
+			data["Error"] = s.notice("userDetail.saveForwardFailed", err)
+			s.render(w, r, "user-status", data)
+			return
+		}
+	}
+	found, err := s.saveForwardWithMeta(r.PathValue("email"), ftype, destination, expiresAt, note, cl.Login)
 	switch {
 	case err != nil:
 		data["Error"] = s.notice("userDetail.saveForwardFailed", err)
@@ -102,17 +133,16 @@ func (s *Server) handleUIUserForward(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, "user-status", data)
 }
 
-// forwardFromForm reads the forward form: the type select ("" / "cc" / "redirect")
-// and destination. The none type clears the forward by passing an empty destination,
-// which the directory treats as a delete.
-func forwardFromForm(r *http.Request) (forwardType int, destination string) {
+func forwardFromForm(r *http.Request) (forwardType int, destination string, expiresAt int64, note string, validExp bool) {
 	destination = strings.TrimSpace(r.PostFormValue("destination"))
+	note = strings.TrimSpace(r.PostFormValue("note"))
+	expiresAt, validExp = parseUIExpiryUnix(r.PostFormValue("expires_at"))
 	switch r.PostFormValue("forwardtype") {
 	case "redirect":
-		return directory.ForwardRedirect, destination
+		return directory.ForwardRedirect, destination, expiresAt, note, validExp
 	case "cc":
-		return directory.ForwardCC, destination
+		return directory.ForwardCC, destination, expiresAt, note, validExp
 	default:
-		return directory.ForwardCC, "" // none: clear the directive
+		return directory.ForwardCC, "", 0, "", true
 	}
 }

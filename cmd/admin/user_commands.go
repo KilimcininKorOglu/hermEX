@@ -83,9 +83,9 @@ var userCommands = []command{
 	},
 	{
 		name:    "set-forward",
-		args:    "<email> [dest] [--keep-copy]",
+		args:    "<email> [dest] [--keep-copy] [--expires-at=<rfc3339|unix|dur>] [--note=<text>]",
 		note:    "set or disable auto-forwarding for user",
-		minArgs: 2, maxArgs: 4,
+		minArgs: 2, maxArgs: 6,
 		run: runSetForward,
 	},
 	{
@@ -278,6 +278,10 @@ func showUserForward(dir *directory.SQLDirectory, email string) {
 		copyInfo := "redirect only"
 		if fwd.Type == directory.ForwardCC {
 			copyInfo = "keep copy"
+		}
+		if fwd.ExpiresAt > 0 {
+			outf("Forward:          %s (%s, expires %s)\n", fwd.Destination, copyInfo, time.Unix(fwd.ExpiresAt, 0).UTC().Format(time.RFC3339))
+			return
 		}
 		outf("Forward:          %s (%s)\n", fwd.Destination, copyInfo)
 	}
@@ -921,18 +925,27 @@ func parseQuotaFlag(arg string, q *objectstore.QuotaLimits) error {
 	return fmt.Errorf("unknown option %q", arg)
 }
 
-func parseForwardArgs(args []string) (string, int, error) {
+func parseForwardArgs(args []string) (string, int, directory.ForwardOptions, error) {
 	dest := ""
 	fwdType := directory.ForwardRedirect
+	var opts directory.ForwardOptions
 	for idx := range args {
 		a := args[idx]
 		switch {
 		case a == "--keep-copy":
 			fwdType = directory.ForwardCC
+		case strings.HasPrefix(a, "--expires-at="):
+			exp, err := parseExpirySpec(strings.TrimPrefix(a, "--expires-at="), time.Now().UTC())
+			if err != nil {
+				return "", 0, opts, err
+			}
+			opts.ExpiresAt = exp
+		case strings.HasPrefix(a, "--note="):
+			opts.Note = strings.TrimPrefix(a, "--note=")
 		case strings.HasPrefix(a, "--"):
-			return "", 0, fmt.Errorf("unknown option %q", a)
+			return "", 0, opts, fmt.Errorf("unknown option %q", a)
 		case dest != "":
-			return "", 0, fmt.Errorf("unexpected argument %q", a)
+			return "", 0, opts, fmt.Errorf("unexpected argument %q", a)
 		default:
 			dest = a
 		}
@@ -940,16 +953,22 @@ func parseForwardArgs(args []string) (string, int, error) {
 	if dest == "off" || dest == "none" {
 		dest = ""
 	}
-	return dest, fwdType, nil
+	return dest, fwdType, opts, nil
 }
 
 func runSetForward(c *cmdContext) {
 	email := c.args[1]
-	dest, fwdType, err := parseForwardArgs(c.args[2:])
+	dest, fwdType, opts, err := parseForwardArgs(c.args[2:])
 	if err != nil {
 		log.Fatalf("hermex-admin: set-forward: %v", err)
 	}
-	setOK, err := c.dir.SetForward(email, fwdType, dest)
+	if dest != "" {
+		if err := validateCLIGrantPolicy(c.dir, directory.GrantTypeForward, dest, opts.ExpiresAt); err != nil {
+			log.Fatalf("hermex-admin: set-forward: %v", err)
+		}
+	}
+	opts.CreatedBy = "cli"
+	setOK, err := c.dir.SetForwardWithOptions(email, fwdType, dest, opts)
 	if err != nil {
 		log.Fatalf("hermex-admin: set-forward: %v", err)
 	}

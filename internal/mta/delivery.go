@@ -1632,6 +1632,9 @@ func resolveSingleForward(fwder directory.Forwarder, rcpt string) (keepLocal boo
 	if err != nil || !has || fi.Destination == "" || isSameMailbox(fi.Destination, rcpt) {
 		return true, ""
 	}
+	if fi.ExpiresAt > 0 && time.Now().UTC().Unix() >= fi.ExpiresAt {
+		return true, ""
+	}
 	return fi.Type == directory.ForwardCC, strings.ToLower(strings.TrimSpace(fi.Destination))
 }
 

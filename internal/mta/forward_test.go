@@ -74,6 +74,30 @@ func TestForwardCCKeepsLocalAndCopies(t *testing.T) {
 	}
 }
 
+func TestForwardExpiredIgnoredAtDelivery(t *testing.T) {
+	alice := filepath.Join(t.TempDir(), "alice")
+	carol := filepath.Join(t.TempDir(), "carol")
+	accounts := forwardingAccounts{
+		StaticAccounts: directory.StaticAccounts{
+			"alice@local": {MailboxPath: alice},
+			"carol@local": {MailboxPath: carol},
+		},
+		forwards: map[string]directory.ForwardInfo{
+			"alice@local": {Type: directory.ForwardRedirect, Destination: "carol@local", ExpiresAt: time.Now().UTC().Unix() - 10},
+		},
+	}
+	unresolved, err := DeliverAndRelay(accounts, nil, "sender@remote", []string{"alice@local"}, fwdRaw, time.Now())
+	if err != nil || len(unresolved) != 0 {
+		t.Fatalf("expired Redirect deliver = unresolved %v, err %v; want none", unresolved, err)
+	}
+	if n := inboxCount(t, alice); n != 1 {
+		t.Errorf("alice inbox = %d, want 1 (expired redirect keeps local copy)", n)
+	}
+	if n := inboxCount(t, carol); n != 0 {
+		t.Errorf("carol inbox = %d, want 0 (expired redirect must not forward)", n)
+	}
+}
+
 // TestForwardRedirectDropsLocal: a Redirect delivers only to the destination, not the
 // recipient's own mailbox.
 func TestForwardRedirectDropsLocal(t *testing.T) {

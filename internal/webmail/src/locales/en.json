@@ -797,7 +797,29 @@
       "deliverMode_DelegatesOnly": "My delegates only",
       "deliverMode_NoForward": "Do not forward to delegates",
       "settingsSaved": "Delegate settings saved",
-      "settingsSaveFailed": "Failed to save delegate settings"
+      "settingsSaveFailed": "Failed to save delegate settings",
+      "expiresAt": "Expires at (UTC, optional)",
+      "expiresLabel": "Expires",
+      "reason": "Reason (optional)",
+      "reasonPlaceholder": "Vacation coverage, ticket ID"
+    },
+    "forward": {
+      "title": "Auto-Forwarding",
+      "description": "Automatically forward or redirect incoming mail with an optional expiry date",
+      "mode": "Forwarding mode",
+      "modeNone": "Disabled",
+      "modeCC": "Forward and keep a local copy",
+      "modeRedirect": "Redirect without keeping a local copy",
+      "destination": "Destination address",
+      "destinationPlaceholder": "colleague@example.com",
+      "expiresAt": "Expires at (UTC, optional)",
+      "note": "Reason / note",
+      "notePlaceholder": "Out of office, handover period",
+      "internalOnlyHint": "External forwarding is restricted by administrator policy.",
+      "disabledByPolicy": "Self-service forwarding is disabled by administrator policy.",
+      "save": "Save forwarding",
+      "saved": "Forwarding settings saved",
+      "saveFailed": "Failed to save forwarding settings"
     },
     "privacy": {
       "title": "Privacy & Security",
