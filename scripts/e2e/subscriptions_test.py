@@ -130,7 +130,8 @@ def mcp_call(opener: urllib.request.OpenerDirector, admin_url: str, token: str, 
 def create_mcp_token(adm: Session, admin_url: str, name: str, scope: str) -> tuple[int, str]:
     resp = request(adm.opener, "POST", f"{admin_url}/admin/mcp-tokens", headers=adm_hdrs(adm), payload={"name": name, "scope": scope})
     obj = parse_obj(resp)
-    tok_id = obj.get("id")
+    info = obj.get("info") if isinstance(obj.get("info"), dict) else {}
+    tok_id = obj.get("id") if isinstance(obj.get("id"), int) else info.get("id")
     tok_val = obj.get("token")
     if resp.status not in (200, 201) or not isinstance(tok_id, int) or not isinstance(tok_val, str):
         raise RuntimeError(f"create mcp token ({scope}) failed: HTTP {resp.status} {obj}")
