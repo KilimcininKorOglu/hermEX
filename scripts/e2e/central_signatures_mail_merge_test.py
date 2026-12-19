@@ -142,10 +142,11 @@ def run_mcp_checks(admin_url: str, sess: AdminSess) -> None:
         "POST",
         f"{admin_url}/admin/mcp-tokens",
         headers=hdrs,
-        payload={"name": f"e2e-sig-mcp-{int(time.time())}", "scope": "system:read"},
+        payload={"name": f"e2e-sig-mcp-{int(time.time())}", "scope": "read", "expires_days": 1},
     )
     tok_obj = parse_obj(tok_resp)
-    tok_id = int(str(tok_obj.get("id", "0")))
+    info = tok_obj.get("info")
+    tok_id = int(str(info.get("id", "0"))) if isinstance(info, dict) else 0
     tok = str(tok_obj.get("token", ""))
     record("create_mcp_token", tok_resp.status in (200, 201) and bool(tok), f"status={tok_resp.status}")
     try:
