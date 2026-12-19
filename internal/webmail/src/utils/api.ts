@@ -2050,6 +2050,42 @@ class API {
     URL.revokeObjectURL(url)
   }
 
+  async previewAttachment(id: string, index: number): Promise<DocumentPreviewResult> {
+    return this.get<DocumentPreviewResult>(
+      this.withOwner(`/mail/attachment/preview?id=${encodeURIComponent(id)}&index=${index}`),
+    )
+  }
+
+  async getConversationAttachments(id: string): Promise<ConversationAttachmentsResponse> {
+    return this.get<ConversationAttachmentsResponse>(
+      this.withOwner(`/mail/conversation-attachments?id=${encodeURIComponent(id)}`),
+    )
+  }
+
+  async downloadConversationAttachmentsZip(items: Array<{ messageId: string; index: number }>): Promise<void> {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+    if (this.token) headers['Authorization'] = `Bearer ${this.token}`
+    const res = await fetch(this.withOwner(`${API_URL}/mail/conversation-attachments/zip`), {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ items }),
+      credentials: 'include',
+    })
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({ error: `HTTP ${res.status}` }))
+      throw new Error(errBody.error || `HTTP ${res.status}`)
+    }
+    const blob = await res.blob()
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'conversation-attachments.zip'
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
+  }
+
   // setMailLabels replaces the category labels on a message.
   async setMailLabels(id: string, labels: string[]): Promise<{ id: string; labels: string[] }> {
     return this.post<{ id: string; labels: string[] }>(this.withOwner('/mail/labels'), { id, labels })
@@ -3560,6 +3596,101 @@ export interface MailReportResult {
   simulation?: boolean
   simulation_campaign?: string
   simulation_title?: string
+}
+
+export interface DocumentPreviewOnlyOffice {
+  serverUrl: string
+  scriptUrl: string
+  config: Record<string, unknown>
+}
+
+export interface DocumentPreviewEMLHeader {
+  name: string
+  value: string
+}
+
+export interface DocumentPreviewEMLAttachment {
+  filename: string
+  contentType: string
+  size: number
+}
+
+export interface DocumentPreviewEML {
+  from?: string
+  to?: string
+  cc?: string
+  date?: string
+  subject?: string
+  headers?: DocumentPreviewEMLHeader[]
+  attachments?: DocumentPreviewEMLAttachment[]
+}
+
+export interface DocumentPreviewICSEvent {
+  uid: string
+  summary: string
+  location?: string
+  start?: string
+  end?: string
+  allDay?: boolean
+}
+
+export interface DocumentPreviewVCFContact {
+  name: string
+  emails?: string[]
+  phones?: string[]
+  org?: string
+  title?: string
+  isGroup?: boolean
+}
+
+export interface DocumentPreviewResult {
+  kind: 'pdf' | 'docx' | 'xlsx' | 'pptx' | 'eml' | 'ics' | 'vcf' | 'code' | 'image' | 'unsupported' | string
+  category: 'document' | 'image' | 'code' | 'mail_pim' | 'other' | string
+  filename: string
+  contentType: string
+  size: number
+  previewable: boolean
+  reason?: string
+  language?: string
+  truncated?: boolean
+  lineCount?: number
+  slideCount?: number
+  sheets?: string[]
+  sandboxHtml?: string
+  plainText?: string
+  eml?: DocumentPreviewEML
+  events?: DocumentPreviewICSEvent[]
+  contacts?: DocumentPreviewVCFContact[]
+  onlyoffice?: DocumentPreviewOnlyOffice
+}
+
+export interface GalleryAttachmentItem {
+  messageId: string
+  folder: string
+  subject: string
+  from: string
+  fromEmail: string
+  date: string
+  index: number
+  filename: string
+  contentType: string
+  size: number
+  kind: string
+  category: string
+  previewable: boolean
+}
+
+export interface GalleryPolicy {
+  enabled: boolean
+  maxFileBytes: number
+  onlyoffice: boolean
+}
+
+export interface ConversationAttachmentsResponse {
+  subject: string
+  total: number
+  items: GalleryAttachmentItem[]
+  policy: GalleryPolicy
 }
 
 export default new API()

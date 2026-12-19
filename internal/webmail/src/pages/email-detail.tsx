@@ -7,6 +7,8 @@ import {
   ReplyAll,
   Forward,
   ExternalLink,
+  Eye,
+  Files,
   Mail,
   FolderInput,
   Flag,
@@ -47,6 +49,8 @@ import { Button } from "@/components/ui/button"
 import { useConfirm } from "@/components/confirm-dialog"
 import { RawTextDialog, type RawTextKind } from "@/components/raw-text-dialog"
 import { ReadReceiptBanner } from "@/components/read-receipt-banner"
+import { DocumentPreviewModal, type PreviewableAttachmentRef } from "@/components/document-preview-modal"
+import { AttachmentGalleryDrawer } from "@/components/attachment-gallery-drawer"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
@@ -1005,6 +1009,7 @@ export function EmailDetailPage({ id: propId, embedded }: { id?: string; embedde
   const inviteActions = useInviteActions(email, invite, () => void actions.handleDelete())
   const reply = useInlineReply(email)
   const [itemDataOpen, setItemDataOpen] = useState(false)
+  const [galleryOpen, setGalleryOpen] = useState(false)
   useReaderShortcuts(actions)
 
   if (message.loading) return <div className="space-y-4"><LoadingSpinner /></div>
@@ -1019,6 +1024,7 @@ export function EmailDetailPage({ id: propId, embedded }: { id?: string; embedde
           prefs={prefs}
           hasInvite={invite !== null}
           onItemData={() => setItemDataOpen((v) => !v)}
+          onOpenGallery={() => setGalleryOpen(true)}
         />
       </div>
       <div className="rounded-lg border bg-card">
@@ -1038,10 +1044,18 @@ export function EmailDetailPage({ id: propId, embedded }: { id?: string; embedde
           <OpenPGPBanner email={email} />
           <MessageBody content={email.content} showImages={message.showImages} onShowImages={() => message.setShowImages(true)} />
         </div>
-        {email.attachments.length > 0 && <AttachmentList email={email} prefs={prefs} attachments={attachments} />}
+        {email.attachments.length > 0 && (
+          <AttachmentList
+            email={email}
+            prefs={prefs}
+            attachments={attachments}
+            onOpenGallery={() => setGalleryOpen(true)}
+          />
+        )}
         {reply.open && <InlineReply email={email} reply={reply} />}
         {itemDataOpen && <ItemDataPanel email={email} onClose={() => setItemDataOpen(false)} />}
       </div>
+      <AttachmentGalleryDrawer open={galleryOpen} onOpenChange={setGalleryOpen} mailId={email.id} />
     </div>
   )
 }
@@ -1138,12 +1152,13 @@ function IconAction({ title, onClick, children, className }: { title: string; on
 
 // SecondaryActions is the toolbar's right group: follow-up, mark unread, move,
 // copy, export, item data, print, source, headers and delete.
-function SecondaryActions({ email, actions, prefs, hasInvite, onItemData }: {
+function SecondaryActions({ email, actions, prefs, hasInvite, onItemData, onOpenGallery }: {
   email: EmailDetail
   actions: MessageActions
   prefs: ReaderPrefs
   hasInvite: boolean
   onItemData: () => void
+  onOpenGallery: () => void
 }) {
   const { t } = useI18n()
   // The kind outlives the closing, so the dialog keeps its title while it animates out.
@@ -1179,6 +1194,9 @@ function SecondaryActions({ email, actions, prefs, hasInvite, onItemData }: {
       <FollowupMenu email={email} onFollowup={actions.handleFollowup} />
       <IconAction title={t("common.markUnread")} onClick={actions.handleMarkUnread}>
         <Mail className="h-5 w-5" />
+      </IconAction>
+      <IconAction title={t("docPreview.gallery")} onClick={onOpenGallery}>
+        <Files className="h-5 w-5" />
       </IconAction>
       <FolderMenu title={t("emailDetail.moveToFolder")} icon={<FolderInput className="h-5 w-5" />} custom={[]} onPick={actions.handleMove} />
       <FolderMenu title={t("emailDetail.copyToFolder")} icon={<Copy className="h-5 w-5" />} custom={prefs.copyFolders} onPick={actions.handleCopy} />
@@ -2245,10 +2263,23 @@ function MessageBody({ content, showImages, onShowImages }: { content: string; s
   )
 }
 
-function AttachmentList({ email, prefs, attachments }: { email: EmailDetail; prefs: ReaderPrefs; attachments: Attachments }) {
+function AttachmentList({ email, prefs, attachments, onOpenGallery }: {
+  email: EmailDetail
+  prefs: ReaderPrefs
+  attachments: Attachments
+  onOpenGallery: () => void
+}) {
   const { t } = useI18n()
+  const [previewIdx, setPreviewIdx] = useState<number | null>(null)
   const count = email.attachments.length
   const selected = attachments.selected.length
+  const previewItems: PreviewableAttachmentRef[] = email.attachments.map((att) => ({
+    messageId: email.id,
+    index: att.index,
+    filename: att.filename,
+    contentType: att.contentType,
+    size: att.size,
+  }))
   return (
     <div className="border-t px-6 py-4">
       <div className="mb-2 flex items-center justify-between text-sm font-medium text-muted-foreground">
@@ -2256,22 +2287,50 @@ function AttachmentList({ email, prefs, attachments }: { email: EmailDetail; pre
           <Paperclip className="h-4 w-4" />
           {t(count > 1 ? "emailDetail.attachments" : "emailDetail.attachment", { count: String(count) })}
         </div>
-        {count > 1 && (
+        <div className="flex items-center gap-3">
           <button
-            onClick={attachments.handleDownloadAll}
+            type="button"
+            onClick={onOpenGallery}
             className="flex items-center gap-1 text-xs hover:text-foreground transition-colors"
-            title={t("emailDetail.downloadAll")}
+            title={t("docPreview.gallery")}
           >
-            <Download className="h-3.5 w-3.5" />
-            {selected > 0 ? t("emailDetail.downloadSelected", { count: String(selected) }) : t("emailDetail.downloadAll")}
+            <Files className="h-3.5 w-3.5" />
+            {t("docPreview.gallery")}
           </button>
-        )}
+          {count > 1 && (
+            <button
+              onClick={attachments.handleDownloadAll}
+              className="flex items-center gap-1 text-xs hover:text-foreground transition-colors"
+              title={t("emailDetail.downloadAll")}
+            >
+              <Download className="h-3.5 w-3.5" />
+              {selected > 0 ? t("emailDetail.downloadSelected", { count: String(selected) }) : t("emailDetail.downloadAll")}
+            </button>
+          )}
+        </div>
       </div>
       <div className="flex flex-wrap gap-2">
-        {email.attachments.map((att) => (
-          <AttachmentItem key={att.index} emailId={email.id} senderEmail={email.fromEmail} att={att} prefs={prefs} attachments={attachments} />
+        {email.attachments.map((att, pos) => (
+          <AttachmentItem
+            key={att.index}
+            emailId={email.id}
+            senderEmail={email.fromEmail}
+            att={att}
+            prefs={prefs}
+            attachments={attachments}
+            onPreview={() => setPreviewIdx(pos)}
+          />
         ))}
       </div>
+      <DocumentPreviewModal
+        open={previewIdx !== null}
+        onOpenChange={(open) => {
+          if (!open) setPreviewIdx(null)
+        }}
+        items={previewItems}
+        currentIndex={previewIdx ?? 0}
+        onSelectIndex={(idx) => setPreviewIdx(idx)}
+      />
     </div>
   )
 }
@@ -2299,12 +2358,13 @@ async function importOpenPGPKeyAttachment(src: string, senderEmail: string, t: T
   }
 }
 
-function AttachmentItem({ emailId, senderEmail, att, prefs, attachments }: {
+function AttachmentItem({ emailId, senderEmail, att, prefs, attachments, onPreview }: {
   emailId: string
   senderEmail: string
   att: AttachmentInfo
   prefs: ReaderPrefs
   attachments: Attachments
+  onPreview: () => void
 }) {
   const { t } = useI18n()
   const src = api.withOwner(`/api/v1/mail/attachment?id=${encodeURIComponent(emailId)}&index=${att.index}`)
@@ -2336,6 +2396,15 @@ function AttachmentItem({ emailId, senderEmail, att, prefs, attachments }: {
           the message around it. It is a link rather than a button so the
           browser's own "open in a new window" and "copy address" apply to it. */}
       <div className="flex items-center gap-3">
+        <button
+          type="button"
+          onClick={onPreview}
+          className="flex items-center gap-1 self-start text-xs text-muted-foreground hover:text-foreground transition-colors"
+          title={t("docPreview.preview")}
+        >
+          <Eye className="h-3.5 w-3.5" />
+          {t("docPreview.preview")}
+        </button>
         <a
           href={inlineSrc}
           target="_blank"

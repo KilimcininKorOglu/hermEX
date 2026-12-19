@@ -1,11 +1,12 @@
 import { useState, useEffect } from "react"
 import { useNavigate } from "react-router-dom"
-import { MessagesSquare, ChevronDown, ChevronRight } from "lucide-react"
+import { MessagesSquare, ChevronDown, ChevronRight, Files } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Badge } from "@/components/ui/badge"
 import { useI18n } from "@/hooks/useI18n"
 import { PageHeader } from "@/components/page-header"
+import { AttachmentGalleryDrawer } from "@/components/attachment-gallery-drawer"
 import { formatAbsolute } from "@/utils/date"
 import api from "@/utils/api"
 import type { Thread } from "@/utils/api"
@@ -16,6 +17,7 @@ export function ThreadsPage() {
   const [threads, setThreads] = useState<Thread[]>([])
   const [loading, setLoading] = useState(true)
   const [expanded, setExpanded] = useState<string | null>(null)
+  const [galleryMailId, setGalleryMailId] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -99,6 +101,28 @@ export function ThreadsPage() {
                     {thread.participants.join(", ")}
                   </p>
                 </div>
+                {thread.messages.length > 0 && (
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+                    title={t("docPreview.gallery")}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setGalleryMailId(thread.messages[0].id)
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        setGalleryMailId(thread.messages[0].id)
+                      }
+                    }}
+                  >
+                    <Files className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">{t("docPreview.gallery")}</span>
+                  </span>
+                )}
                 <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
                   {thread.lastDate}
                 </span>
@@ -124,6 +148,13 @@ export function ThreadsPage() {
           ))
         )}
       </div>
+      <AttachmentGalleryDrawer
+        open={galleryMailId !== null}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setGalleryMailId(null)
+        }}
+        mailId={galleryMailId ?? ""}
+      />
     </div>
   )
 }

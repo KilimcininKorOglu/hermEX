@@ -559,6 +559,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runCalendarToolContracts()
 	env.runUnsubscribeToolContracts()
 	env.runPrivacyProxyToolContracts()
+	env.runDocumentPreviewToolContracts()
 	env.runMaskedEmailToolContracts()
 	env.runCentralSignatureToolContracts()
 	env.runClusterHAToolContracts()
@@ -1258,7 +1259,7 @@ func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {
 	e.callOK("set_mtasts", map[string]any{"enabled": true, "mode": "testing", "max_age": 86400})
 
 	sysRaw := e.callOK("show_system_settings", nil)
-	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "dkim_rotation_defaults", "create_defaults", "sieve_settings", "jmap_settings", "irm_settings", "migration_settings", "calendar_sharing", "unsubscribe_settings", "privacy_proxy_settings", "masked_email_settings")
+	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "dkim_rotation_defaults", "create_defaults", "sieve_settings", "jmap_settings", "irm_settings", "migration_settings", "calendar_sharing", "unsubscribe_settings", "privacy_proxy_settings", "document_preview_settings", "masked_email_settings")
 	e.runIRMToolContracts()
 
 	e.assertMailReportKind("dmarc")
@@ -2711,6 +2712,26 @@ func (e *contractEnv) runPrivacyProxyToolContracts() {
 		e.t.Fatalf("set_privacy_proxy_settings response missing timeout: %s", raw)
 	}
 	callMustFail(e.t, e.sess, "set_privacy_proxy_settings", map[string]any{"http_timeout_sec": 1})
+}
+
+func (e *contractEnv) runDocumentPreviewToolContracts() {
+	e.t.Helper()
+	e.callOK("show_document_preview_settings", nil)
+	raw := e.callOK("set_document_preview_settings", map[string]any{
+		"enabled":               true,
+		"max_code_lines":        4500,
+		"onlyoffice_enabled":    true,
+		"onlyoffice_url":        "https://docs.contract.test",
+		"onlyoffice_jwt_secret": "contract-jwt-secret",
+	})
+	if strings.Contains(raw, "contract-jwt-secret") || (!strings.Contains(raw, `"max_code_lines":4500`) && !strings.Contains(raw, `"max_code_lines": 4500`)) {
+		e.t.Fatalf("set_document_preview_settings unexpected response: %s", raw)
+	}
+	e.callOK("set_document_preview_settings", map[string]any{
+		"onlyoffice_enabled":          false,
+		"clear_onlyoffice_jwt_secret": true,
+	})
+	callMustFail(e.t, e.sess, "set_document_preview_settings", map[string]any{"max_code_lines": 10})
 }
 
 func (e *contractEnv) runMaskedEmailToolContracts() {

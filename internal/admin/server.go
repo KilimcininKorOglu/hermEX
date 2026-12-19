@@ -204,6 +204,8 @@ type Directory interface {
 	SetUnsubscribeSettings(directory.UnsubscribeSettings) error
 	GetPrivacyProxySettings() (directory.PrivacyProxySettings, bool, error)
 	SetPrivacyProxySettings(directory.PrivacyProxySettings) error
+	GetDocumentPreviewSettings() (directory.DocumentPreviewSettings, bool, error)
+	SetDocumentPreviewSettings(directory.DocumentPreviewSettings) error
 	GetMaskedEmailSettings() (directory.MaskedEmailSettings, bool, error)
 	SetMaskedEmailSettings(directory.MaskedEmailSettings) error
 	ListMaskedEmails(domainID int64, state, search string, limit int) ([]directory.MaskedEmail, error)
@@ -1159,6 +1161,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/ui/limits/privacy-proxy", s.handleUISavePrivacyProxySettings)
 	mux.Handle("GET /admin/privacy-proxy-settings", s.protect(s.requireSystem(s.handleGetPrivacyProxySettings)))
 	mux.Handle("PUT /admin/privacy-proxy-settings", s.protect(s.requireSystem(s.handleSetPrivacyProxySettings)))
+	mux.HandleFunc("POST /admin/ui/limits/document-preview", s.handleUISaveDocumentPreviewSettings)
+	mux.Handle("GET /admin/document-preview-settings", s.protect(s.requireSystem(s.handleGetDocumentPreviewSettings)))
+	mux.Handle("PUT /admin/document-preview-settings", s.protect(s.requireSystem(s.handleSetDocumentPreviewSettings)))
 	mux.HandleFunc("POST /admin/ui/limits/masked-email", s.handleUISaveMaskedEmailSettings)
 	mux.Handle("GET /admin/masked-email-settings", s.protect(s.requireSystem(s.handleGetMaskedEmailSettings)))
 	mux.Handle("PUT /admin/masked-email-settings", s.protect(s.requireSystem(s.handleSetMaskedEmailSettings)))

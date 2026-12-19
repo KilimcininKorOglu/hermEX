@@ -189,6 +189,14 @@ func (s *Server) registerPolicyAPITools(srv *mcp.Server, sess mcpSession) {
 		func(in mcpPrivacyProxySettingsIn) (string, string, any, error) {
 			return http.MethodPut, "/admin/privacy-proxy-settings", in, nil
 		})
+	apiCallTool(s, srv, sess, tierSystemRead, false, "show_document_preview_settings", "Show global Webmail document preview and ONLYOFFICE settings",
+		func(mcpEmptyIn) (string, string, any, error) {
+			return http.MethodGet, "/admin/document-preview-settings", nil, nil
+		})
+	apiCallTool(s, srv, sess, tierSystemWrite, true, "set_document_preview_settings", "Configure global Webmail document preview and ONLYOFFICE settings",
+		func(in mcpDocumentPreviewSettingsIn) (string, string, any, error) {
+			return http.MethodPut, "/admin/document-preview-settings", in, nil
+		})
 	apiCallTool(s, srv, sess, tierSystemRead, false, "show_masked_email_settings", "Show global disposable masked email policy settings",
 		func(mcpEmptyIn) (string, string, any, error) {
 			return http.MethodGet, "/admin/masked-email-settings", nil, nil
@@ -262,6 +270,24 @@ type mcpPrivacyProxySettingsIn struct {
 	CustomAllowDomains  *[]string `json:"custom_allow_domains,omitempty" jsonschema:"Domains allowed even if matching built-in tracker rules"`
 }
 
+type mcpDocumentPreviewSettingsIn struct {
+	Enabled                  *bool   `json:"enabled,omitempty" jsonschema:"Enable Webmail sandboxed document preview and attachment gallery"`
+	MaxFileBytes             *int    `json:"max_file_bytes,omitempty" jsonschema:"Maximum previewed file size in bytes (1048576..52428800)"`
+	AllowPDF                 *bool   `json:"allow_pdf,omitempty" jsonschema:"Allow PDF preview"`
+	AllowOffice              *bool   `json:"allow_office,omitempty" jsonschema:"Allow DOCX, XLSX, and PPTX preview"`
+	AllowEML                 *bool   `json:"allow_eml,omitempty" jsonschema:"Allow nested EML preview"`
+	AllowCalendarContact     *bool   `json:"allow_calendar_contact,omitempty" jsonschema:"Allow ICS calendar and VCF contact preview"`
+	AllowCode                *bool   `json:"allow_code,omitempty" jsonschema:"Allow source code and text preview"`
+	AllowImages              *bool   `json:"allow_images,omitempty" jsonschema:"Allow raster image preview"`
+	MaxCodeLines             *int    `json:"max_code_lines,omitempty" jsonschema:"Maximum rendered code lines (50..20000)"`
+	OnlyOfficeEnabled        *bool   `json:"onlyoffice_enabled,omitempty" jsonschema:"Enable optional external ONLYOFFICE Docs viewer"`
+	OnlyOfficeURL            *string `json:"onlyoffice_url,omitempty" jsonschema:"Base URL of the ONLYOFFICE Document Server"`
+	OnlyOfficeJWTSecret      *string `json:"onlyoffice_jwt_secret,omitempty" jsonschema:"Optional HS256 JWT secret shared with ONLYOFFICE Docs (write-only)"`
+	ClearOnlyOfficeJWTSecret *bool   `json:"clear_onlyoffice_jwt_secret,omitempty" jsonschema:"Clear stored ONLYOFFICE JWT secret"`
+	OnlyOfficePublicBaseURL  *string `json:"onlyoffice_public_base_url,omitempty" jsonschema:"Optional public Webmail base URL reachable by ONLYOFFICE Docs"`
+	OnlyOfficeAllowInternal  *bool   `json:"onlyoffice_allow_internal,omitempty" jsonschema:"Allow private/loopback ONLYOFFICE URLs"`
+}
+
 type mcpUnsubscribeSettingsIn struct {
 	Enabled           *bool `json:"enabled,omitempty" jsonschema:"Enable Webmail newsletter unsubscribe manager"`
 	AllowOneClickHTTP *bool `json:"allow_one_click_http,omitempty" jsonschema:"Allow RFC 8058 one-click HTTPS POST"`
@@ -315,6 +341,7 @@ func (s *Server) collectSystemSettings() (map[string]any, error) {
 		{"calendar_sharing", optSetting(s.dir.GetCalendarSharingSettings)},
 		{"unsubscribe_settings", optSetting(s.dir.GetUnsubscribeSettings)},
 		{"privacy_proxy_settings", optSetting(s.dir.GetPrivacyProxySettings)},
+		{"document_preview_settings", s.readRedactedDocumentPreviewSettings},
 		{"masked_email_settings", optSetting(s.dir.GetMaskedEmailSettings)},
 		{"mail_merge_settings", optSetting(s.dir.GetMailMergeSettings)},
 		{"size_limits", optSetting(s.dir.GetSizeLimits)},

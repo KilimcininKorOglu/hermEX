@@ -53,6 +53,7 @@ ALL_SUITES = (
     "masked_email",
     "central_signatures_mail_merge",
     "admin_layout",
+    "document_preview_gallery",
 )
 
 ADMIN_REQUIRED_SUITES = frozenset({
@@ -85,6 +86,7 @@ ADMIN_REQUIRED_SUITES = frozenset({
     "masked_email",
     "central_signatures_mail_merge",
     "admin_layout",
+    "document_preview_gallery",
 })
 
 HOST_SUITES = {"smtp": "smtp_test.py", "imap": "imap_test.py", "pop3": "pop3_test.py", "sieve": "sieve_test.py"}
@@ -157,6 +159,7 @@ def build_admin_suite_cmd(suite: str, args: argparse.Namespace, e2e_dir: Path) -
         "masked_email": (["masked_email_test.py", "--host", args.host, "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
         "central_signatures_mail_merge": (["central_signatures_mail_merge_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
         "admin_layout": (["admin_layout_test.py", "--admin-url", args.admin_url], []),
+        "document_preview_gallery": (["document_preview_gallery_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
     }
     head, tail = specs[suite]
     return base + [str(e2e_dir / head[0])] + head[1:] + tail + adm + ins

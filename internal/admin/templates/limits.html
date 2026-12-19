@@ -18,6 +18,7 @@
 {{template "privacy-proxy-card" .}}
 {{template "masked-email-card" .}}
 {{template "mail-merge-card" .}}
+{{template "document-preview-card" .}}
 </div>
 </main>
 </div>
@@ -400,6 +401,36 @@
 <label>{{t "limits.mailMergeMaxRecipients"}} <input type="number" name="max_recipients_per_job" value="{{.MailMergeSettings.MaxRecipientsPerJob}}" min="1" max="10000"></label>
 <label>{{t "limits.mailMergeMaxJobs"}} <input type="number" name="max_jobs_per_day" value="{{.MailMergeSettings.MaxJobsPerDay}}" min="1" max="500"></label>
 <label>{{t "limits.mailMergeDelayMS"}} <input type="number" name="send_delay_ms" value="{{.MailMergeSettings.SendDelayMS}}" min="0" max="60000"></label>
+<button type="submit">{{t "antispam.saveSettings"}}</button>
+</form>
+{{end}}
+</div>{{end}}
+
+{{define "document-preview-card"}}<section class="card">
+{{template "card-head" (dict "Icon" "file-text" "Title" "limits.docPreviewTitle" "Desc" "limits.docPreviewDesc")}}
+{{template "document-preview-panel" .}}
+</section>{{end}}
+
+{{define "document-preview-panel"}}<div id="document-preview-panel">
+{{template "notice" .Notice}}
+<p class="hint">{{t "limits.docPreviewHint"}}</p>
+{{with index .ReadFailed "documentPreviewSettings"}}<p class="error">{{t .}}</p>{{else}}
+<form class="form-grid cols-3" hx-post="/admin/ui/limits/document-preview" hx-target="#document-preview-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="check"><input type="checkbox" name="enabled" value="1"{{if .DocumentPreviewSettings.Enabled}} checked{{end}}> {{t "limits.docPreviewEnabled"}}</label>
+<label class="check"><input type="checkbox" name="allow_pdf" value="1"{{if .DocumentPreviewSettings.AllowPDF}} checked{{end}}> {{t "limits.docPreviewAllowPDF"}}</label>
+<label class="check"><input type="checkbox" name="allow_office" value="1"{{if .DocumentPreviewSettings.AllowOffice}} checked{{end}}> {{t "limits.docPreviewAllowOffice"}}</label>
+<label class="check"><input type="checkbox" name="allow_eml" value="1"{{if .DocumentPreviewSettings.AllowEML}} checked{{end}}> {{t "limits.docPreviewAllowEML"}}</label>
+<label class="check"><input type="checkbox" name="allow_calendar_contact" value="1"{{if .DocumentPreviewSettings.AllowCalendarContact}} checked{{end}}> {{t "limits.docPreviewAllowPIM"}}</label>
+<label class="check"><input type="checkbox" name="allow_code" value="1"{{if .DocumentPreviewSettings.AllowCode}} checked{{end}}> {{t "limits.docPreviewAllowCode"}}</label>
+<label class="check"><input type="checkbox" name="allow_images" value="1"{{if .DocumentPreviewSettings.AllowImages}} checked{{end}}> {{t "limits.docPreviewAllowImages"}}</label>
+<label>{{t "limits.docPreviewMaxMB"}} <input type="number" name="max_file_mb" value="{{.DocumentPreviewMaxMB}}" min="1" max="50"></label>
+<label>{{t "limits.docPreviewMaxCodeLines"}} <input type="number" name="max_code_lines" value="{{.DocumentPreviewSettings.MaxCodeLines}}" min="50" max="20000"></label>
+<label class="check"><input type="checkbox" name="onlyoffice_enabled" value="1"{{if .DocumentPreviewSettings.OnlyOfficeEnabled}} checked{{end}}> {{t "limits.docPreviewOOEnabled"}}</label>
+<label class="check"><input type="checkbox" name="onlyoffice_allow_internal" value="1"{{if .DocumentPreviewSettings.OnlyOfficeAllowInternal}} checked{{end}}> {{t "limits.docPreviewOOAllowInternal"}}</label>
+<label>{{t "limits.docPreviewOOURL"}} <input type="url" name="onlyoffice_url" value="{{.DocumentPreviewSettings.OnlyOfficeURL}}" placeholder="https://docs.example.com"></label>
+<label>{{t "limits.docPreviewOOPublicBase"}} <input type="url" name="onlyoffice_public_base_url" value="{{.DocumentPreviewSettings.OnlyOfficePublicBaseURL}}" placeholder="https://mail.example.com"></label>
+<label>{{t "limits.docPreviewOOJWTSecret"}} <input type="password" name="onlyoffice_jwt_secret" autocomplete="new-password" placeholder="{{if .DocumentPreviewSettings.OnlyOfficeJWTSecretSet}}{{t "limits.docPreviewOOSecretSet"}}{{else}}{{t "limits.docPreviewOOSecretEmpty"}}{{end}}"></label>
+<label class="check"><input type="checkbox" name="clear_onlyoffice_jwt_secret" value="1"> {{t "limits.docPreviewOOClearSecret"}}</label>
 <button type="submit">{{t "antispam.saveSettings"}}</button>
 </form>
 {{end}}

@@ -94,6 +94,8 @@ func TestAFailedReadHidesTheFormItFeeds(t *testing.T) {
 		{"GetMaskedEmailSettings", "/admin/ui/settings", `/limits/masked-email"`, "the masked email settings"},
 		{"GetMailMergeSettings", "/admin/ui/limits", `/limits/mail-merge"`, "the mail merge settings"},
 		{"GetMailMergeSettings", "/admin/ui/settings", `/limits/mail-merge"`, "the mail merge settings"},
+		{"GetDocumentPreviewSettings", "/admin/ui/limits", `/limits/document-preview"`, "the document preview settings"},
+		{"GetDocumentPreviewSettings", "/admin/ui/settings", `/limits/document-preview"`, "the document preview settings"},
 		{"GetSizeLimits", "/admin/ui/settings", `hx-post="/admin/ui/limits"`, "the size limits"},
 		{"GetSieveSettings", "/admin/ui/settings", `/limits/sieve"`, "the Sieve settings"},
 		{"GetJMAPSettings", "/admin/ui/settings", `/limits/jmap"`, "the JMAP limits"},

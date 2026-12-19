@@ -68,6 +68,8 @@ type fakeDir struct {
 	unsubscribeSettingsFound bool
 	privacyProxySettings     directory.PrivacyProxySettings
 	privacyProxyFound        bool
+	docPreviewSettings       directory.DocumentPreviewSettings
+	docPreviewFound          bool
 	maskedEmailSettings      directory.MaskedEmailSettings
 	maskedEmailSettingsFound bool
 	maskedEmails             map[string]directory.MaskedEmail
@@ -4000,6 +4002,36 @@ func (f *fakeDir) GetPrivacyProxySettings() (directory.PrivacyProxySettings, boo
 func (f *fakeDir) SetPrivacyProxySettings(s directory.PrivacyProxySettings) error {
 	f.privacyProxySettings = s
 	f.privacyProxyFound = true
+	return nil
+}
+
+func (f *fakeDir) GetDocumentPreviewSettings() (directory.DocumentPreviewSettings, bool, error) {
+	if err := f.readErrs["GetDocumentPreviewSettings"]; err != nil {
+		return directory.DocumentPreviewSettings{}, false, err
+	}
+	if !f.docPreviewFound {
+		return directory.DefaultDocumentPreviewSettings(), false, nil
+	}
+	return f.docPreviewSettings, true, nil
+}
+
+func (f *fakeDir) SetDocumentPreviewSettings(s directory.DocumentPreviewSettings) error {
+	prev := f.docPreviewSettings.OnlyOfficeJWTSecret
+	s.OnlyOfficeURL = strings.TrimRight(strings.TrimSpace(s.OnlyOfficeURL), "/")
+	s.OnlyOfficePublicBaseURL = strings.TrimRight(strings.TrimSpace(s.OnlyOfficePublicBaseURL), "/")
+	switch {
+	case s.ClearOnlyOfficeJWTSecret:
+		s.OnlyOfficeJWTSecret = ""
+	case strings.TrimSpace(s.OnlyOfficeJWTSecretInput) != "":
+		s.OnlyOfficeJWTSecret = strings.TrimSpace(s.OnlyOfficeJWTSecretInput)
+	case strings.TrimSpace(s.OnlyOfficeJWTSecret) == "":
+		s.OnlyOfficeJWTSecret = prev
+	}
+	s.OnlyOfficeJWTSecretInput = ""
+	s.ClearOnlyOfficeJWTSecret = false
+	s.OnlyOfficeJWTSecretSet = s.OnlyOfficeJWTSecret != ""
+	f.docPreviewSettings = s
+	f.docPreviewFound = true
 	return nil
 }
 
