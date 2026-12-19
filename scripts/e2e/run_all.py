@@ -56,6 +56,7 @@ ALL_SUITES = (
     "document_preview_gallery",
     "recurring_scheduled_emails",
     "structured_cards",
+    "meeting_polls",
 )
 
 ADMIN_REQUIRED_SUITES = frozenset({
@@ -91,6 +92,7 @@ ADMIN_REQUIRED_SUITES = frozenset({
     "document_preview_gallery",
     "recurring_scheduled_emails",
     "structured_cards",
+    "meeting_polls",
 })
 
 HOST_SUITES = {"smtp": "smtp_test.py", "imap": "imap_test.py", "pop3": "pop3_test.py", "sieve": "sieve_test.py"}
@@ -166,6 +168,7 @@ def build_admin_suite_cmd(suite: str, args: argparse.Namespace, e2e_dir: Path) -
         "document_preview_gallery": (["document_preview_gallery_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
         "recurring_scheduled_emails": (["recurring_scheduled_emails_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
         "structured_cards": (["structured_cards_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
+        "meeting_polls": (["meeting_polls_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
     }
     head, tail = specs[suite]
     return base + [str(e2e_dir / head[0])] + head[1:] + tail + adm + ins

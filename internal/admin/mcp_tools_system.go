@@ -147,6 +147,7 @@ func (s *Server) registerSystemMCPTools(srv *mcp.Server, sess mcpSession) {
 	s.registerEgressTools(srv, sess)
 	s.registerClusterHATools(srv, sess)
 	s.registerStructuredCardTools(srv, sess)
+	s.registerMeetingPollTools(srv, sess)
 }
 
 func (s *Server) registerPolicyAPITools(srv *mcp.Server, sess mcpSession) {
@@ -372,6 +373,7 @@ func (s *Server) collectSystemSettings() (map[string]any, error) {
 		{"document_preview_settings", s.readRedactedDocumentPreviewSettings},
 		{"recurring_mail_settings", optSetting(s.dir.GetRecurringMailSettings)},
 		{"structured_card_settings", optSetting(s.dir.GetStructuredCardSettings)},
+		{"meeting_poll_settings", optSetting(s.dir.GetMeetingPollSettings)},
 		{"masked_email_settings", optSetting(s.dir.GetMaskedEmailSettings)},
 		{"mail_merge_settings", optSetting(s.dir.GetMailMergeSettings)},
 		{"size_limits", optSetting(s.dir.GetSizeLimits)},
@@ -512,6 +514,57 @@ func (s *Server) registerStructuredCardTools(srv *mcp.Server, sess mcpSession) {
 		func(in mcpStructuredCardSettingsIn) (string, string, any, error) {
 			return http.MethodPut, "/admin/structured-card-settings", in, nil
 		})
+}
+
+type mcpMeetingPollSettingsIn struct {
+	Enabled                *bool `json:"enabled,omitempty" jsonschema:"Enable meeting polls in Webmail"`
+	AllowExternalVoters    *bool `json:"allow_external_voters,omitempty" jsonschema:"Allow external voter email domains"`
+	AllowOpenVoting        *bool `json:"allow_open_voting,omitempty" jsonschema:"Allow optional open voting links"`
+	AllowCalendarHolds     *bool `json:"allow_calendar_holds,omitempty" jsonschema:"Allow tentative holds on organizer calendar"`
+	AllowAutoSchedule      *bool `json:"allow_auto_schedule,omitempty" jsonschema:"Allow auto-scheduling on consensus"`
+	MaxActivePollsPerUser  *int  `json:"max_active_polls_per_user,omitempty" jsonschema:"Max open polls per user (1..200)"`
+	MaxSlotsPerPoll        *int  `json:"max_slots_per_poll,omitempty" jsonschema:"Max candidate slots per poll (2..30)"`
+	MaxParticipantsPerPoll *int  `json:"max_participants_per_poll,omitempty" jsonschema:"Max participants per poll (1..200)"`
+	DefaultExpiryDays      *int  `json:"default_expiry_days,omitempty" jsonschema:"Default expiry in days (1..90)"`
+}
+
+type mcpListMeetingPollsIn struct {
+	Organizer string `json:"organizer,omitempty" jsonschema:"Optional organizer email filter"`
+	Status    string `json:"status,omitempty" jsonschema:"Optional status filter: open, finalized, canceled"`
+	Limit     int    `json:"limit,omitempty" jsonschema:"Maximum rows to return (default 200, max 500)"`
+}
+
+func (s *Server) registerMeetingPollTools(srv *mcp.Server, sess mcpSession) {
+	apiCallTool(s, srv, sess, tierSystemRead, false, "show_meeting_poll_settings", "Show global Meeting Polls (FindTime) policy settings",
+		func(mcpEmptyIn) (string, string, any, error) {
+			return http.MethodGet, "/admin/meeting-poll-settings", nil, nil
+		})
+	apiCallTool(s, srv, sess, tierSystemWrite, true, "set_meeting_poll_settings", "Configure global Meeting Polls (FindTime) policy settings",
+		func(in mcpMeetingPollSettingsIn) (string, string, any, error) {
+			return http.MethodPut, "/admin/meeting-poll-settings", in, nil
+		})
+	apiCallTool(s, srv, sess, tierSystemRead, false, "list_meeting_polls", "List meeting scheduling polls across organizers",
+		func(in mcpListMeetingPollsIn) (string, string, any, error) {
+			return http.MethodGet, meetingPollsPath(in), nil, nil
+		})
+}
+
+func meetingPollsPath(in mcpListMeetingPollsIn) string {
+	q := url.Values{}
+	if u := strings.TrimSpace(in.Organizer); u != "" {
+		q.Set("organizer", u)
+	}
+	if st := strings.TrimSpace(in.Status); st != "" {
+		q.Set("status", st)
+	}
+	if in.Limit > 0 {
+		q.Set("limit", strconv.Itoa(in.Limit))
+	}
+	path := "/admin/meeting-polls"
+	if enc := q.Encode(); enc != "" {
+		path += "?" + enc
+	}
+	return path
 }
 
 func recurringMailRulesPath(in mcpListRecurringMailRulesIn) string {

@@ -75,6 +75,9 @@ type fakeDir struct {
 	recurringMailRules       []directory.RecurringMailRule
 	structuredCardSettings   directory.StructuredCardSettings
 	structuredCardFound      bool
+	meetingPollSettings      directory.MeetingPollSettings
+	meetingPollFound         bool
+	meetingPolls             []directory.MeetingPoll
 	maskedEmailSettings      directory.MaskedEmailSettings
 	maskedEmailSettingsFound bool
 	maskedEmails             map[string]directory.MaskedEmail
@@ -4070,6 +4073,40 @@ func (f *fakeDir) SetStructuredCardSettings(s directory.StructuredCardSettings) 
 	f.structuredCardSettings = s
 	f.structuredCardFound = true
 	return nil
+}
+
+func (f *fakeDir) GetMeetingPollSettings() (directory.MeetingPollSettings, bool, error) {
+	if err := f.readErrs["GetMeetingPollSettings"]; err != nil {
+		return directory.MeetingPollSettings{}, false, err
+	}
+	if !f.meetingPollFound {
+		return directory.DefaultMeetingPollSettings(), false, nil
+	}
+	return f.meetingPollSettings, true, nil
+}
+
+func (f *fakeDir) SetMeetingPollSettings(s directory.MeetingPollSettings) error {
+	f.meetingPollSettings = s
+	f.meetingPollFound = true
+	return nil
+}
+
+func (f *fakeDir) AdminListMeetingPolls(organizer, status string, limit int) ([]directory.MeetingPoll, error) {
+	var out []directory.MeetingPoll
+	for i := range f.meetingPolls {
+		p := f.meetingPolls[i]
+		if organizer != "" && !strings.EqualFold(p.OrganizerEmail, organizer) {
+			continue
+		}
+		if status != "" && !strings.EqualFold(p.Status, status) {
+			continue
+		}
+		out = append(out, p)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeDir) AdminListRecurringMailRules(userFilter, status string, limit int) ([]directory.RecurringMailRule, error) {

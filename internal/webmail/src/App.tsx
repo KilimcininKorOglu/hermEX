@@ -40,6 +40,8 @@ import { ForcePasswordChangePage } from "@/pages/force-password"
 import { SecondFactorPage } from "@/pages/second-factor"
 import { OAuthConsentPage } from "@/pages/oauth-consent"
 import { PublicCalendarPage } from "@/pages/public-calendar"
+import { MeetingPollsPage } from "@/pages/meeting-polls"
+import { PublicPollPage } from "@/pages/public-poll"
 import { safeNextPath, withNextParam } from "@/utils/redirect"
 import { firstGate, type Gate } from "@/utils/authGate"
 import { ShortcutsDialog } from "@/components/shortcuts-dialog"
@@ -141,6 +143,7 @@ function AppContent() {
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/cal/public/:token" element={<PublicCalendarPage />} />
+        <Route path="/poll/:token" element={<PublicPollPage />} />
         <Route
           path="/second-factor"
           element={
@@ -205,6 +208,7 @@ function AppContent() {
           <Route path="public-folders" element={<PublicFoldersPage />} />
           <Route path="contacts" element={<ContactsPage />} />
           <Route path="calendar" element={<CalendarPage />} />
+          <Route path="meeting-polls" element={<MeetingPollsPage />} />
           <Route path="tasks" element={<TasksPage />} />
           <Route path="notes" element={<NotesPage />} />
           <Route path="filters" element={<FiltersPage />} />

@@ -210,6 +210,9 @@ type Directory interface {
 	SetRecurringMailSettings(directory.RecurringMailSettings) error
 	GetStructuredCardSettings() (directory.StructuredCardSettings, bool, error)
 	SetStructuredCardSettings(directory.StructuredCardSettings) error
+	GetMeetingPollSettings() (directory.MeetingPollSettings, bool, error)
+	SetMeetingPollSettings(directory.MeetingPollSettings) error
+	AdminListMeetingPolls(organizer, status string, limit int) ([]directory.MeetingPoll, error)
 	AdminListRecurringMailRules(userFilter, status string, limit int) ([]directory.RecurringMailRule, error)
 	GetMaskedEmailSettings() (directory.MaskedEmailSettings, bool, error)
 	SetMaskedEmailSettings(directory.MaskedEmailSettings) error
@@ -1175,6 +1178,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/ui/limits/structured-cards", s.handleUISaveStructuredCardSettings)
 	mux.Handle("GET /admin/structured-card-settings", s.protect(s.requireSystem(s.handleGetStructuredCardSettings)))
 	mux.Handle("PUT /admin/structured-card-settings", s.protect(s.requireSystem(s.handleSetStructuredCardSettings)))
+	mux.HandleFunc("POST /admin/ui/limits/meeting-polls", s.handleUISaveMeetingPollSettings)
+	mux.Handle("GET /admin/meeting-poll-settings", s.protect(s.requireSystem(s.handleGetMeetingPollSettings)))
+	mux.Handle("PUT /admin/meeting-poll-settings", s.protect(s.requireSystem(s.handleSetMeetingPollSettings)))
+	mux.Handle("GET /admin/meeting-polls", s.protect(s.requireSystem(s.handleAdminListMeetingPolls)))
 	mux.Handle("GET /admin/recurring-mail/rules", s.protect(s.requireSystem(s.handleAdminListRecurringMailRules)))
 	mux.HandleFunc("POST /admin/ui/limits/masked-email", s.handleUISaveMaskedEmailSettings)
 	mux.Handle("GET /admin/masked-email-settings", s.protect(s.requireSystem(s.handleGetMaskedEmailSettings)))

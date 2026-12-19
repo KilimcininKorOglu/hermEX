@@ -562,6 +562,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runDocumentPreviewToolContracts()
 	env.runRecurringMailToolContracts()
 	env.runStructuredCardToolContracts()
+	env.runMeetingPollToolContracts()
 	env.runMaskedEmailToolContracts()
 	env.runCentralSignatureToolContracts()
 	env.runClusterHAToolContracts()
@@ -1261,7 +1262,7 @@ func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {
 	e.callOK("set_mtasts", map[string]any{"enabled": true, "mode": "testing", "max_age": 86400})
 
 	sysRaw := e.callOK("show_system_settings", nil)
-	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "dkim_rotation_defaults", "create_defaults", "sieve_settings", "jmap_settings", "irm_settings", "migration_settings", "calendar_sharing", "unsubscribe_settings", "privacy_proxy_settings", "document_preview_settings", "recurring_mail_settings", "structured_card_settings", "masked_email_settings")
+	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "dkim_rotation_defaults", "create_defaults", "sieve_settings", "jmap_settings", "irm_settings", "migration_settings", "calendar_sharing", "unsubscribe_settings", "privacy_proxy_settings", "document_preview_settings", "recurring_mail_settings", "structured_card_settings", "meeting_poll_settings", "masked_email_settings")
 	e.runIRMToolContracts()
 
 	e.assertMailReportKind("dmarc")
@@ -2763,6 +2764,20 @@ func (e *contractEnv) runStructuredCardToolContracts() {
 		e.t.Fatalf("set_structured_card_settings unexpected response: %s", raw)
 	}
 	callMustFail(e.t, e.sess, "set_structured_card_settings", map[string]any{"max_cards_per_message": 0})
+}
+
+func (e *contractEnv) runMeetingPollToolContracts() {
+	e.t.Helper()
+	e.callOK("show_meeting_poll_settings", nil)
+	raw := e.callOK("set_meeting_poll_settings", map[string]any{
+		"enabled":            true,
+		"max_slots_per_poll": 10,
+	})
+	if !strings.Contains(raw, `"max_slots_per_poll":10`) && !strings.Contains(raw, `"max_slots_per_poll": 10`) {
+		e.t.Fatalf("set_meeting_poll_settings unexpected response: %s", raw)
+	}
+	e.callOK("list_meeting_polls", map[string]any{"limit": 10})
+	callMustFail(e.t, e.sess, "set_meeting_poll_settings", map[string]any{"max_slots_per_poll": 1})
 }
 
 func (e *contractEnv) runMaskedEmailToolContracts() {

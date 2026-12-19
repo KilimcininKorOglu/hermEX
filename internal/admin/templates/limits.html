@@ -21,6 +21,7 @@
 {{template "document-preview-card" .}}
 {{template "recurring-mail-card" .}}
 {{template "structured-cards-card" .}}
+{{template "meeting-polls-card" .}}
 </div>
 </main>
 </div>
@@ -476,6 +477,30 @@
 <label class="check"><input type="checkbox" name="allow_external_actions" value="1"{{if .StructuredCardSettings.AllowExternalActions}} checked{{end}}> {{t "limits.structuredCardsExternalActions"}}</label>
 <label>{{t "limits.structuredCardsMaxCards"}} <input type="number" name="max_cards_per_message" value="{{.StructuredCardSettings.MaxCardsPerMessage}}" min="1" max="10"></label>
 <label>{{t "limits.structuredCardsMaxHTMLKB"}} <input type="number" name="max_html_kb" value="{{.StructuredCardMaxHTMLKB}}" min="32" max="2048"></label>
+<button type="submit">{{t "antispam.saveSettings"}}</button>
+</form>
+{{end}}
+</div>{{end}}
+
+{{define "meeting-polls-card"}}<section class="card">
+{{template "card-head" (dict "Icon" "calendar" "Title" "limits.meetingPollsTitle" "Desc" "limits.meetingPollsDesc")}}
+{{template "meeting-polls-panel" .}}
+</section>{{end}}
+
+{{define "meeting-polls-panel"}}<div id="meeting-polls-panel">
+{{template "notice" .Notice}}
+<p class="hint">{{t "limits.meetingPollsHint"}}</p>
+{{with index .ReadFailed "meetingPollSettings"}}<p class="error">{{t .}}</p>{{else}}
+<form class="form-grid cols-3" hx-post="/admin/ui/limits/meeting-polls" hx-target="#meeting-polls-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="check"><input type="checkbox" name="enabled" value="1"{{if .MeetingPollSettings.Enabled}} checked{{end}}> {{t "limits.meetingPollsEnabled"}}</label>
+<label class="check"><input type="checkbox" name="allow_external_voters" value="1"{{if .MeetingPollSettings.AllowExternalVoters}} checked{{end}}> {{t "limits.meetingPollsExternalVoters"}}</label>
+<label class="check"><input type="checkbox" name="allow_open_voting" value="1"{{if .MeetingPollSettings.AllowOpenVoting}} checked{{end}}> {{t "limits.meetingPollsOpenVoting"}}</label>
+<label class="check"><input type="checkbox" name="allow_calendar_holds" value="1"{{if .MeetingPollSettings.AllowCalendarHolds}} checked{{end}}> {{t "limits.meetingPollsCalendarHolds"}}</label>
+<label class="check"><input type="checkbox" name="allow_auto_schedule" value="1"{{if .MeetingPollSettings.AllowAutoSchedule}} checked{{end}}> {{t "limits.meetingPollsAutoSchedule"}}</label>
+<label>{{t "limits.meetingPollsMaxActive"}} <input type="number" name="max_active_polls_per_user" value="{{.MeetingPollSettings.MaxActivePollsPerUser}}" min="1" max="200"></label>
+<label>{{t "limits.meetingPollsMaxSlots"}} <input type="number" name="max_slots_per_poll" value="{{.MeetingPollSettings.MaxSlotsPerPoll}}" min="2" max="30"></label>
+<label>{{t "limits.meetingPollsMaxParticipants"}} <input type="number" name="max_participants_per_poll" value="{{.MeetingPollSettings.MaxParticipantsPerPoll}}" min="1" max="200"></label>
+<label>{{t "limits.meetingPollsExpiryDays"}} <input type="number" name="default_expiry_days" value="{{.MeetingPollSettings.DefaultExpiryDays}}" min="1" max="90"></label>
 <button type="submit">{{t "antispam.saveSettings"}}</button>
 </form>
 {{end}}

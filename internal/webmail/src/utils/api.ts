@@ -257,6 +257,109 @@ export interface MailStructuredCards {
   allowExternalActions: boolean
 }
 
+export type PollVoteValue = "yes" | "if_needed" | "no"
+
+export interface MeetingPollSlot {
+  id: number
+  poll_id: string
+  start_at: number
+  end_at: number
+  hold_event_id: number
+}
+
+export interface MeetingPollParticipant {
+  id: number
+  poll_id: string
+  email: string
+  name: string
+  required: boolean
+  voter_token?: string
+  invited_at: number
+}
+
+export interface MeetingPollVote {
+  id: number
+  poll_id: string
+  slot_id: number
+  participant_id: number
+  vote: PollVoteValue
+  updated_at: number
+}
+
+export interface MeetingPoll {
+  id: string
+  token: string
+  organizer_email: string
+  title: string
+  description: string
+  location: string
+  duration_minutes: number
+  timezone: string
+  status: "open" | "finalized" | "canceled"
+  hold_slots: boolean
+  auto_schedule: boolean
+  allow_open_voting: boolean
+  winning_slot_id: number
+  final_event_id: number
+  expires_at: number
+  created_at: number
+  updated_at: number
+  slots: MeetingPollSlot[]
+  participants: MeetingPollParticipant[]
+  votes: MeetingPollVote[]
+}
+
+export interface MeetingPollListResponse {
+  polls: MeetingPoll[]
+  enabled: boolean
+  allowExternalVoters: boolean
+  allowOpenVoting: boolean
+  allowCalendarHolds: boolean
+  allowAutoSchedule: boolean
+}
+
+export interface CreateMeetingPollInput {
+  title: string
+  description?: string
+  location?: string
+  durationMinutes: number
+  timezone: string
+  holdSlots: boolean
+  autoSchedule: boolean
+  allowOpenVoting: boolean
+  sendEmails: boolean
+  slots: { start: string; end: string }[]
+  participants: { email: string; name?: string; required: boolean }[]
+}
+
+export interface PublicPollSlotView {
+  id: number
+  startAt: number
+  endAt: number
+  yesCount: number
+  ifNeededCount: number
+  noCount: number
+  myVote?: PollVoteValue
+}
+
+export interface PublicPollView {
+  id: string
+  title: string
+  description: string
+  location: string
+  durationMinutes: number
+  timezone: string
+  status: string
+  allowOpenVoting: boolean
+  winningSlotId: number
+  expiresAt: number
+  organizerEmail: string
+  voterEmail?: string
+  voterName?: string
+  needsIdentity: boolean
+  slots: PublicPollSlotView[]
+}
+
 export interface MailUnsubscribeInfo {
   key: string
   listId?: string
@@ -3391,6 +3494,63 @@ class API {
   async getPublicCalendar(token: string, range?: { start: string; end: string }): Promise<PublicCalendarResponse> {
     const qs = range ? `?${new URLSearchParams({ start: range.start, end: range.end }).toString()}` : ''
     const res = await fetch(`/api/v1/public/calendar/${encodeURIComponent(token)}${qs}`)
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({ error: `HTTP ${res.status}` }))
+      throw new Error(errBody.error || `HTTP ${res.status}`)
+    }
+    return res.json()
+  }
+
+  // Meeting Polls (FindTime)
+  async listMeetingPolls(): Promise<MeetingPollListResponse> {
+    return this.get<MeetingPollListResponse>('/meeting-polls')
+  }
+
+  async createMeetingPoll(input: CreateMeetingPollInput): Promise<MeetingPoll> {
+    return this.post<MeetingPoll>('/meeting-polls', input)
+  }
+
+  async getMeetingPoll(id: string): Promise<MeetingPoll> {
+    return this.get<MeetingPoll>(`/meeting-polls/${encodeURIComponent(id)}`)
+  }
+
+  async addMeetingPollSlot(id: string, start: string, end: string): Promise<MeetingPollSlot> {
+    return this.post<MeetingPollSlot>(`/meeting-polls/${encodeURIComponent(id)}/slots`, { start, end })
+  }
+
+  async finalizeMeetingPoll(id: string, slotId: number): Promise<{ ok: boolean; status: string; eventId: number }> {
+    return this.post<{ ok: boolean; status: string; eventId: number }>(`/meeting-polls/${encodeURIComponent(id)}/finalize`, { slotId })
+  }
+
+  async cancelMeetingPoll(id: string): Promise<void> {
+    await this.post(`/meeting-polls/${encodeURIComponent(id)}/cancel`, {})
+  }
+
+  async deleteMeetingPoll(id: string): Promise<void> {
+    await this.delete(`/meeting-polls/${encodeURIComponent(id)}`)
+  }
+
+  async getPublicPoll(token: string, voterToken?: string): Promise<PublicPollView> {
+    const qs = voterToken ? `?p=${encodeURIComponent(voterToken)}` : ''
+    const res = await fetch(`/api/v1/public/polls/${encodeURIComponent(token)}${qs}`)
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({ error: `HTTP ${res.status}` }))
+      throw new Error(errBody.error || `HTTP ${res.status}`)
+    }
+    return res.json()
+  }
+
+  async submitPublicPollVote(token: string, input: {
+    voterToken?: string
+    email?: string
+    name?: string
+    votes: Record<string, PollVoteValue>
+  }): Promise<{ ok: boolean; autoScheduled: boolean }> {
+    const res = await fetch(`/api/v1/public/polls/${encodeURIComponent(token)}/vote`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    })
     if (!res.ok) {
       const errBody = await res.json().catch(() => ({ error: `HTTP ${res.status}` }))
       throw new Error(errBody.error || `HTTP ${res.status}`)

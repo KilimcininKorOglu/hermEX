@@ -99,6 +99,7 @@ const mainNavItems: NavItem[] = [
   { icon: FolderOpen, label: "nav.publicFolders", path: "/public-folders" },
   { icon: Users, label: "nav.contacts", path: "/contacts" },
   { icon: CalendarDays, label: "nav.calendar", path: "/calendar" },
+  { icon: CalendarDays, label: "nav.meetingPolls", path: "/meeting-polls" },
   { icon: ListTodo, label: "nav.tasks", path: "/tasks" },
   { icon: StickyNote, label: "nav.notes", path: "/notes" },
   { icon: Filter, label: "nav.filters", path: "/filters" },

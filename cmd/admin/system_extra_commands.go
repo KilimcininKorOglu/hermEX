@@ -237,6 +237,7 @@ func collectCLISystemSettings(dir *directory.SQLDirectory) (map[string]any, erro
 		{"document_preview_settings", readRedactedDocPreviewCLI(dir)},
 		{"recurring_mail_settings", optSysSetting(dir.GetRecurringMailSettings)},
 		{"structured_card_settings", optSysSetting(dir.GetStructuredCardSettings)},
+		{"meeting_poll_settings", optSysSetting(dir.GetMeetingPollSettings)},
 		{"masked_email_settings", optSysSetting(dir.GetMaskedEmailSettings)},
 		{"mail_merge_settings", optSysSetting(dir.GetMailMergeSettings)},
 		{"size_limits", optSysSetting(dir.GetSizeLimits)},
