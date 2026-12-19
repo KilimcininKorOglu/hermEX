@@ -2,6 +2,7 @@ package admin
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -9,6 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"hermex/internal/directory"
 	"hermex/internal/mailflow"
 )
 
@@ -77,4 +81,86 @@ func assertMailFlowUIForm(t *testing.T, env *scimIntegrationEnv, sysSess, sysCSR
 	if !strings.Contains(string(bodyBytes), "envelope") {
 		t.Fatalf("UI simulation output missing envelope stage")
 	}
+}
+
+func TestMailFlowSimulatorMCPReadOnlyToken(t *testing.T) {
+	env := newSCIMIntegrationEnv(t)
+	aliceID, err := env.dir.CreateUser("alice@scima.test", "StrongPass123!", t.TempDir())
+	if err != nil || aliceID <= 0 {
+		t.Fatalf("CreateUser alice: id=%d err=%v", aliceID, err)
+	}
+	sysTok := createReadOnlyMCPToken(t, env, env.sysID, "MailFlowSysRead")
+	domTok := createReadOnlyMCPToken(t, env, env.domUID, "MailFlowDomRead")
+
+	sysSess := connectMCPClient(t, env.ts.URL+"/admin/mcp", sysTok)
+	assertMCPSimulateOK(t, sysSess, "alice@scima.test")
+
+	domSess := connectMCPClient(t, env.ts.URL+"/admin/mcp", domTok)
+	assertMCPSimulateOK(t, domSess, "alice@scima.test")
+	assertMCPSimulateError(t, domSess, map[string]any{
+		"from": "ext@outside.example", "recipients": []string{"bob@scimb.test"}, "subject": "Cross",
+	}, "domain outside caller scope")
+	assertMCPSimulateError(t, sysSess, map[string]any{
+		"from": "ext@outside.example", "recipients": []string{}, "subject": "Missing",
+	}, "recipient")
+}
+
+func createReadOnlyMCPToken(t *testing.T, env *scimIntegrationEnv, userID int64, name string) string {
+	t.Helper()
+	tok, info, err := env.dir.CreateMCPToken(userID, name, directory.MCPScopeRead, 0)
+	if err != nil || info.ID <= 0 || tok == "" {
+		t.Fatalf("CreateMCPToken %s: id=%d err=%v", name, info.ID, err)
+	}
+	return tok
+}
+
+func assertMCPSimulateOK(t *testing.T, sess *mcp.ClientSession, recipient string) {
+	t.Helper()
+	res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "simulate_mail_flow",
+		Arguments: map[string]any{
+			"from":       "ext@outside.example",
+			"recipients": []string{recipient},
+			"subject":    "MCP ReadOnly",
+		},
+	})
+	if err != nil {
+		t.Fatalf("CallTool simulate_mail_flow err: %v", err)
+	}
+	txt := mcpFirstContentText(res)
+	if res.IsError {
+		t.Fatalf("simulate_mail_flow returned error for read-only token: %s", txt)
+	}
+	var out mailflow.SimulateResponse
+	if uErr := json.Unmarshal([]byte(txt), &out); uErr != nil {
+		t.Fatalf("unmarshal simulate_mail_flow output %q: %v", txt, uErr)
+	}
+	if !out.DryRun || len(out.Steps) < 6 {
+		t.Fatalf("unexpected MCP simulation response: dry_run=%v steps=%d", out.DryRun, len(out.Steps))
+	}
+}
+
+func assertMCPSimulateError(t *testing.T, sess *mcp.ClientSession, args map[string]any, wantSubstr string) {
+	t.Helper()
+	res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "simulate_mail_flow",
+		Arguments: args,
+	})
+	if err != nil {
+		t.Fatalf("CallTool simulate_mail_flow err: %v", err)
+	}
+	txt := mcpFirstContentText(res)
+	if !res.IsError || !strings.Contains(strings.ToLower(txt), strings.ToLower(wantSubstr)) {
+		t.Fatalf("expected IsError containing %q, got isError=%v text=%q", wantSubstr, res.IsError, txt)
+	}
+}
+
+func mcpFirstContentText(res *mcp.CallToolResult) string {
+	if res == nil || len(res.Content) == 0 {
+		return ""
+	}
+	if tc, ok := res.Content[0].(*mcp.TextContent); ok {
+		return tc.Text
+	}
+	return ""
 }
