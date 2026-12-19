@@ -98,7 +98,7 @@ def find_msg_id(opener: urllib.request.OpenerDirector, base_url: str, folder: st
     deadline = time.time() + timeout
     while time.time() < deadline:
         resp = http_json(opener, "GET", f"{base_url}/api/v1/mail/{folder}?limit=30")
-        msgs = parse_obj(resp).get("messages", [])
+        msgs = parse_obj(resp).get("emails", [])
         if isinstance(msgs, list):
             for item in msgs:
                 if isinstance(item, dict) and subject in str(item.get("subject", "")):
@@ -109,7 +109,7 @@ def find_msg_id(opener: urllib.request.OpenerDirector, base_url: str, folder: st
 
 def delete_matching(opener: urllib.request.OpenerDirector, base_url: str, folder: str, subject: str) -> None:
     resp = http_json(opener, "GET", f"{base_url}/api/v1/mail/{folder}?limit=50")
-    msgs = parse_obj(resp).get("messages", [])
+    msgs = parse_obj(resp).get("emails", [])
     if not isinstance(msgs, list):
         return
     for item in msgs:
