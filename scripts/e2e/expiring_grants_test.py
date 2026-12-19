@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
 import http.cookiejar
 import json
 import ssl
@@ -19,6 +20,7 @@ RESULTS: list[tuple[str, bool, str]] = []
 @dataclass(frozen=True)
 class HTTPResp:
     status: int
+    headers: dict[str, str]
     body: bytes
 
 
@@ -63,9 +65,9 @@ def request(
     req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
     try:
         with opener.open(req, timeout=30) as resp:
-            return HTTPResp(resp.status, resp.read())
+            return HTTPResp(resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read())
     except urllib.error.HTTPError as err:
-        return HTTPResp(err.code, err.read())
+        return HTTPResp(err.code, {k.lower(): v for k, v in err.headers.items()}, err.read())
 
 
 def parse_obj(resp: HTTPResp) -> dict[str, object]:
@@ -183,8 +185,19 @@ def check_forward_and_webmail(adm: Session, wm: Session, admin_url: str, base_ur
     return gid
 
 
+def server_now(adm: Session, admin_url: str) -> int:
+    resp = request(adm.opener, "GET", f"{admin_url}/admin/expiring-grants/settings")
+    hdr = resp.headers.get("date", "")
+    if hdr:
+        try:
+            return int(parsedate_to_datetime(hdr).timestamp())
+        except (TypeError, ValueError):
+            pass
+    return int(time.time())
+
+
 def check_short_lived_expiry_sweep(adm: Session, admin_url: str, owner: str, target: str) -> list[int]:
-    exp = int(time.time()) + 2
+    exp = server_now(adm, admin_url) + 2
     created_ids: list[int] = []
     for gt in ("delegate", "send_as"):
         resp = request(
@@ -195,7 +208,7 @@ def check_short_lived_expiry_sweep(adm: Session, admin_url: str, owner: str, tar
         record(f"create_short_{gt}", resp.status == 201 and gid > 0, f"HTTP {resp.status} id={gid}")
         if gid > 0:
             created_ids.append(gid)
-    time.sleep(3)
+    time.sleep(4)
     sw = request(adm.opener, "POST", f"{admin_url}/admin/expiring-grants/sweep", headers=adm_hdrs(adm), payload={})
     sw_obj = parse_obj(sw)
     expired_n = int(sw_obj.get("expired") or 0)
@@ -207,9 +220,10 @@ def check_short_lived_expiry_sweep(adm: Session, admin_url: str, owner: str, tar
     return created_ids
 
 
-def cleanup(adm: Session, admin_url: str, owner: str, orig_pol: dict[str, object], fwd_id: int) -> None:
-    if fwd_id > 0:
-        request(adm.opener, "POST", f"{admin_url}/admin/expiring-grants/{fwd_id}/revoke", headers=adm_hdrs(adm), payload={})
+def cleanup(adm: Session, admin_url: str, owner: str, orig_pol: dict[str, object], fwd_id: int, short_ids: list[int]) -> None:
+    for gid in [fwd_id] + short_ids:
+        if gid > 0:
+            request(adm.opener, "POST", f"{admin_url}/admin/expiring-grants/{gid}/revoke", headers=adm_hdrs(adm), payload={})
     request(adm.opener, "PUT", f"{admin_url}/admin/users/{owner}/forward", headers=adm_hdrs(adm), payload={"forwardType": 0, "destination": ""})
     if orig_pol:
         request(adm.opener, "PUT", f"{admin_url}/admin/expiring-grants/settings", headers=adm_hdrs(adm), payload=orig_pol)
@@ -236,13 +250,14 @@ def main() -> int:
     wm = webmail_login(base_url, args.user, args.password, args.insecure)
     orig_pol: dict[str, object] = {}
     fwd_id = 0
+    short_ids: list[int] = []
     try:
         orig_pol = check_ui_and_policy(adm, admin_url)
         check_policy_guardrails(adm, admin_url, owner, target)
         fwd_id = check_forward_and_webmail(adm, wm, admin_url, base_url, owner, target)
-        check_short_lived_expiry_sweep(adm, admin_url, owner, target)
+        short_ids = check_short_lived_expiry_sweep(adm, admin_url, owner, target)
     finally:
-        cleanup(adm, admin_url, owner, orig_pol, fwd_id)
+        cleanup(adm, admin_url, owner, orig_pol, fwd_id, short_ids)
 
     failed = [name for name, ok, _detail in RESULTS if not ok]
     print(f"Summary: {len(RESULTS) - len(failed)}/{len(RESULTS)} passed")
