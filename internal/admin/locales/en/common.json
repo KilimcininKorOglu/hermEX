@@ -75,6 +75,7 @@
     "journaling": "Compliance journaling",
     "litigationHolds": "Litigation hold & eDiscovery",
     "ediscovery": "eDiscovery Cases & Export",
+    "wormArchive": "WORM archive (SEC 17a-4)",
     "mrm": "MRM Retention & Archive",
     "reports": "Reports",
     "executiveBrief": "Executive security brief",

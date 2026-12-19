@@ -75,6 +75,7 @@
     "journaling": "Uyumluluk arşivleme",
     "litigationHolds": "Yasal saklama ve eDiscovery",
     "ediscovery": "eDiscovery Davaları ve Export",
+    "wormArchive": "WORM arşiv (SEC 17a-4)",
     "mrm": "MRM Saklama ve Arşiv",
     "reports": "Raporlar",
     "executiveBrief": "Yönetici güvenlik raporu",

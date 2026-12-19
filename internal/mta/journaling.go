@@ -180,6 +180,7 @@ func dispatchJournal(accounts directory.Accounts, spool *relay.Spool, sender str
 	if cfg == nil || cfg.dir == nil || len(rcpts) == 0 {
 		return
 	}
+	dispatchWORMJournal(cfg, sender, raw, rcpts, received)
 	rules, err := cfg.dir.ListActiveJournalRules()
 	if err != nil {
 		logging.SettingsReadFailed(cfg.logger, "mta", "journal_rules", "journaling skipped", err)

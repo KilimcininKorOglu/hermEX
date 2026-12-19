@@ -565,6 +565,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runMailFlowSimulatorToolContracts()
 	env.runExecutiveBriefToolContracts()
 	env.runPhishingSimToolContracts()
+	env.runWORMToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -2986,4 +2987,52 @@ func (e *contractEnv) runPhishingSimToolContracts() {
 	e.callOK("cancel_phishing_sim_campaign", map[string]any{"id": camp.ID})
 	callMustFail(e.t, e.sess, "delete_phishing_sim_template", map[string]any{"id": 1})
 	e.callOK("delete_phishing_sim_template", map[string]any{"id": tpl.ID})
+}
+
+func (e *contractEnv) runWORMToolContracts() {
+	e.t.Helper()
+	tRaw := e.callOK("create_worm_target", map[string]any{
+		"name": "Contract WORM", "kind": "local_worm", "local_path": e.t.TempDir(),
+		"lock_mode": "GOVERNANCE", "default_retention_days": 30, "tsa_mode": "self_signed", "enabled": true,
+	})
+	var tgt directory.WORMTarget
+	if err := json.Unmarshal([]byte(tRaw), &tgt); err != nil || tgt.ID <= 0 {
+		e.t.Fatalf("create_worm_target decode: id=%d err=%v raw=%s", tgt.ID, err, tRaw)
+	}
+	e.callOK("list_worm_targets", nil)
+	e.callOK("show_worm_target", map[string]any{"id": tgt.ID})
+	e.callOK("test_worm_target", map[string]any{"id": tgt.ID})
+	e.callWORMPolicyAndRecordContracts(tgt.ID)
+	e.callOK("delete_worm_target", map[string]any{"id": tgt.ID})
+	callMustFail(e.t, e.sess, "show_worm_target", map[string]any{"id": 0})
+}
+
+func (e *contractEnv) callWORMPolicyAndRecordContracts(targetID int64) {
+	e.t.Helper()
+	pRaw := e.callOK("create_worm_policy", map[string]any{
+		"name": "Contract WORM Pol", "target_id": targetID, "scope_type": "domain", "scope_id": e.dom1ID,
+		"source_type": "both", "lock_mode": "GOVERNANCE", "retention_days": 30, "enabled": true,
+	})
+	var pol directory.WORMPolicy
+	if err := json.Unmarshal([]byte(pRaw), &pol); err != nil || pol.ID <= 0 {
+		e.t.Fatalf("create_worm_policy decode: id=%d err=%v", pol.ID, err)
+	}
+	e.callOK("list_worm_policies", nil)
+	sRaw := e.callOK("seal_worm_eml", map[string]any{
+		"target_id": targetID, "policy_id": pol.ID, "source_type": "journaling",
+		"scope_type": "domain", "scope_id": e.dom1ID, "raw_eml": "From: a@contract.test\r\n\r\nhi\r\n",
+	})
+	var rec directory.WORMRecord
+	if err := json.Unmarshal([]byte(sRaw), &rec); err != nil || rec.ID <= 0 {
+		e.t.Fatalf("seal_worm_eml decode: id=%d err=%v", rec.ID, err)
+	}
+	e.callOK("list_worm_records", map[string]any{"target_id": targetID, "limit": 10})
+	e.callOK("show_worm_record", map[string]any{"id": rec.ID})
+	e.callOK("verify_worm_record", map[string]any{"id": rec.ID})
+	e.callOK("verify_worm_chain", map[string]any{"id": targetID})
+	e.callOK("extend_worm_retention", map[string]any{"id": rec.ID, "retain_until": rec.RetainUntil + 86400})
+	e.callOK("set_worm_legal_hold", map[string]any{"id": rec.ID, "legal_hold": true})
+	e.callOK("set_worm_legal_hold", map[string]any{"id": rec.ID, "legal_hold": false})
+	e.callOK("flush_worm_queue", nil)
+	e.callOK("delete_worm_policy", map[string]any{"id": pol.ID})
 }

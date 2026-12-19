@@ -320,6 +320,7 @@ func (r *Runner) execMoveToArchive(st, archSt *objectstore.Store, tgt directory.
 		return
 	}
 	quotaBytes := tgt.ArchiveQuotaKB * 1024
+	r.enqueueArchiveWORM(st, tgt, fid, msg.UID, run)
 	if _, err := objectstore.MoveMessageCrossStore(st, archSt, fid, msg.MessageID, dstFID, quotaBytes); err != nil {
 		r.recordErr(run, err)
 		return

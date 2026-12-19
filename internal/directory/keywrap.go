@@ -54,6 +54,10 @@ const (
 	wrapSIEMHECToken          = "siem-splunk-hec-token"
 	wrapSIEMClientKey         = "siem-tls-client-key"
 	wrapACMEDNSCredentials    = "acme-dns01-credentials"
+	wrapWORMS3AccessKey       = "worm-s3-access-key"
+	wrapWORMS3SecretKey       = "worm-s3-secret-key"
+	wrapWORMTSAAuth           = "worm-tsa-auth-header"
+	wrapWORMSelfTSAKey        = "worm-self-tsa-private-key"
 )
 
 // SetKeySecret installs the at-rest wrapping secret for the private keys this

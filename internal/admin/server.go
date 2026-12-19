@@ -1440,6 +1440,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerMailFlowSimulatorRoutes(mux)
 	s.registerExecutiveBriefRoutes(mux)
 	s.registerPhishingSimRoutes(mux)
+	s.registerWORMRoutes(mux)
 	s.registerZAPRoutes(mux)
 	s.registerAntiBECRoutes(mux)
 	s.registerDynamicGroupRoutes(mux)

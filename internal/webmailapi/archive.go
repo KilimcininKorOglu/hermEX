@@ -140,7 +140,9 @@ func (s *Server) handleMoveToArchive(w http.ResponseWriter, r *http.Request) {
 	defer closeStore(primary)
 	defer closeStore(archSt)
 
-	moved, status, errMsg := runCrossStoreMoveBatch(primary, archSt, ids, req.ToFolder, arch.QuotaKB*1024)
+	moved, status, errMsg := runCrossStoreMoveBatch(primary, archSt, ids, req.ToFolder, arch.QuotaKB*1024, func(dstFID int64, dstUID uint32) {
+		s.enqueueWebmailArchiveWORM(arch.Username, archSt, dstFID, dstUID)
+	})
 	if status != 0 {
 		writeJSON(w, status, map[string]any{"error": errMsg, "moved": moved})
 		return
@@ -178,7 +180,7 @@ func (s *Server) handleRestoreFromArchive(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read mailbox quota"})
 		return
 	}
-	moved, status, errMsg := runCrossStoreMoveBatch(archSt, primary, ids, req.ToFolder, int64(limits.ReceiveKB)*1024)
+	moved, status, errMsg := runCrossStoreMoveBatch(archSt, primary, ids, req.ToFolder, int64(limits.ReceiveKB)*1024, nil)
 	if status != 0 {
 		writeJSON(w, status, map[string]any{"error": errMsg, "moved": moved})
 		return
@@ -232,10 +234,10 @@ func (s *Server) openPrimaryAndArchive(w http.ResponseWriter, r *http.Request) (
 	return primary, archSt, arch, true
 }
 
-func runCrossStoreMoveBatch(src, dst *objectstore.Store, ids []string, toFolder string, dstQuotaBytes int64) (int, int, string) {
+func runCrossStoreMoveBatch(src, dst *objectstore.Store, ids []string, toFolder string, dstQuotaBytes int64, onMoved func(dstFID int64, dstUID uint32)) (int, int, string) {
 	moved := 0
 	for i := range ids {
-		status, errMsg := moveOneCrossStore(src, dst, ids[i], toFolder, dstQuotaBytes)
+		status, errMsg := moveOneCrossStore(src, dst, ids[i], toFolder, dstQuotaBytes, onMoved)
 		if status != 0 {
 			return moved, status, errMsg
 		}
@@ -244,7 +246,7 @@ func runCrossStoreMoveBatch(src, dst *objectstore.Store, ids []string, toFolder 
 	return moved, 0, ""
 }
 
-func moveOneCrossStore(src, dst *objectstore.Store, rawID, toFolder string, dstQuotaBytes int64) (int, string) {
+func moveOneCrossStore(src, dst *objectstore.Store, rawID, toFolder string, dstQuotaBytes int64, onMoved func(dstFID int64, dstUID uint32)) (int, string) {
 	folder, uid, ok := parseMessageID(rawID)
 	if !ok {
 		return http.StatusBadRequest, "bad id"
@@ -273,6 +275,9 @@ func moveOneCrossStore(src, dst *objectstore.Store, rawID, toFolder string, dstQ
 	}
 	if movedInfo.ID == 0 {
 		return http.StatusInternalServerError, "cross-mailbox move failed"
+	}
+	if onMoved != nil {
+		onMoved(dstFID, movedInfo.UID)
 	}
 	return 0, ""
 }

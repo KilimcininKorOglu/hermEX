@@ -78,6 +78,8 @@ const (
 	LockExecutiveBrief = "hermex_executive_brief"
 	// LockPhishingSim guards scheduled phishing simulation launches and campaign expiry sweeps.
 	LockPhishingSim = "hermex_phishing_sim"
+	// LockWORMArchive guards durable WORM queue sealing passes across admin instances.
+	LockWORMArchive = "hermex_worm_archive"
 )
 
 // NodeLockName scopes an advisory lock base name by backend node ID while keeping
