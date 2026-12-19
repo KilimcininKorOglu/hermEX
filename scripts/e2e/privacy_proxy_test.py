@@ -106,6 +106,13 @@ def adm_hdrs(sess: Session) -> dict[str, str]:
     return {"X-CSRF-Token": sess.csrf} if sess.csrf else {}
 
 
+def extract_mcp_text(res: dict[str, object]) -> str:
+    content = res.get("content")
+    if isinstance(content, list) and content and isinstance(content[0], dict):
+        return str(content[0].get("text", ""))
+    return str(res)
+
+
 def mcp_call(opener: urllib.request.OpenerDirector, admin_url: str, token: str, tool: str, args: dict[str, object]) -> tuple[bool, str]:
     body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}}
     hdrs = {"Authorization": f"Bearer {token}", "Accept": "application/json, text/event-stream"}
@@ -124,7 +131,7 @@ def mcp_call(opener: urllib.request.OpenerDirector, admin_url: str, token: str, 
     res = parsed.get("result") if isinstance(parsed, dict) else None
     if not isinstance(res, dict):
         return False, str(parsed)[:200]
-    return not bool(res.get("isError")), str(res)[:200]
+    return not bool(res.get("isError")), extract_mcp_text(res)
 
 
 def create_mcp_token(adm: Session, admin_url: str, name: str, scope: str) -> tuple[int, str]:
@@ -177,13 +184,15 @@ def test_mcp_parity(adm: Session, admin_url: str, insecure: bool) -> None:
     opener, _cj = build_opener(insecure)
     try:
         ok_ro, detail_ro = mcp_call(opener, admin_url, ro_tok, "show_privacy_proxy_settings", {})
-        record("mcp_ro_show_privacy", ok_ro and "http_timeout_sec" in detail_ro, detail_ro)
+        ro_obj = json.loads(detail_ro) if ok_ro and detail_ro.startswith("{") else {}
+        record("mcp_ro_show_privacy", ok_ro and ro_obj.get("http_timeout_sec") == 12, detail_ro[:240])
 
         ok_ro_write, detail_ro_write = mcp_call(opener, admin_url, ro_tok, "set_privacy_proxy_settings", {"http_timeout_sec": 15})
-        record("mcp_ro_deny_set_privacy", not ok_ro_write, detail_ro_write)
+        record("mcp_ro_deny_set_privacy", not ok_ro_write, detail_ro_write[:240])
 
         ok_rw, detail_rw = mcp_call(opener, admin_url, rw_tok, "set_privacy_proxy_settings", {"http_timeout_sec": 14})
-        record("mcp_rw_set_privacy", ok_rw and "14" in detail_rw, detail_rw)
+        rw_obj = json.loads(detail_rw) if ok_rw and detail_rw.startswith("{") else {}
+        record("mcp_rw_set_privacy", ok_rw and rw_obj.get("http_timeout_sec") == 14, detail_rw[:240])
     finally:
         revoke_mcp_token(adm, admin_url, ro_id)
         revoke_mcp_token(adm, admin_url, rw_id)
@@ -229,6 +238,30 @@ def delete_msg(wm: urllib.request.OpenerDirector, base_url: str, msg_id: str) ->
         request(wm, "DELETE", f"{base_url}/api/v1/mail/delete?{q}")
 
 
+def assert_rewritten_detail(wm: urllib.request.OpenerDirector, base_url: str, msg_id: str) -> None:
+    r_det = request(wm, "GET", f"{base_url}/api/v1/mail/message?id={urllib.parse.quote(msg_id)}")
+    det = parse_obj(r_det)
+    body = str(det.get("body", ""))
+    priv = det.get("privacy")
+    ok_priv = (
+        isinstance(priv, dict)
+        and priv.get("blockedTrackers") == 3
+        and priv.get("proxiedImages") == 1
+        and int(priv.get("strippedParams", 0)) >= 3
+        and bool(priv.get("autoLoadProxied"))
+    )
+    record("privacy_metadata_counts", ok_priv, str(priv))
+    ok_body = (
+        "/api/v1/privacy/image-proxy?t=" in body
+        and "id=42" in body
+        and "open.sendgrid.net" not in body
+        and "e2e-tracker.invalid" not in body
+        and "fbclid" not in body
+        and "utm_source" not in body
+    )
+    record("privacy_body_rewritten", ok_body, body[:240])
+
+
 def test_webmail_proxy_rewrite(wm: urllib.request.OpenerDirector, base_url: str, user: str) -> None:
     r_missing = request(wm, "GET", f"{base_url}/api/v1/privacy/image-proxy")
     record("proxy_missing_token_400", r_missing.status == 400, f"HTTP {r_missing.status}")
@@ -246,27 +279,7 @@ def test_webmail_proxy_rewrite(wm: urllib.request.OpenerDirector, base_url: str,
         msg_id = find_msg_id(wm, base_url, "inbox", marker)
         record("privacy_find_imported_mail", bool(msg_id), msg_id)
         if msg_id:
-            r_det = request(wm, "GET", f"{base_url}/api/v1/mail/message?id={urllib.parse.quote(msg_id)}")
-            det = parse_obj(r_det)
-            body = str(det.get("body", ""))
-            priv = det.get("privacy")
-            ok_priv = (
-                isinstance(priv, dict)
-                and priv.get("blockedTrackers") == 3
-                and priv.get("proxiedImages") == 1
-                and int(priv.get("strippedParams", 0)) >= 3
-                and bool(priv.get("autoLoadProxied"))
-            )
-            record("privacy_metadata_counts", ok_priv, str(priv))
-            ok_body = (
-                "/api/v1/privacy/image-proxy?t=" in body
-                and "id=42" in body
-                and "open.sendgrid.net" not in body
-                and "e2e-tracker.invalid" not in body
-                and "fbclid" not in body
-                and "utm_source" not in body
-            )
-            record("privacy_body_rewritten", ok_body, body[:240])
+            assert_rewritten_detail(wm, base_url, msg_id)
     finally:
         if msg_id:
             delete_msg(wm, base_url, msg_id)
