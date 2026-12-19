@@ -559,6 +559,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runCalendarToolContracts()
 	env.runUnsubscribeToolContracts()
 	env.runPrivacyProxyToolContracts()
+	env.runMaskedEmailToolContracts()
 	env.runClusterHAToolContracts()
 	env.runMessageTraceToolContracts()
 	env.runZAPToolContracts()
@@ -1256,7 +1257,7 @@ func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {
 	e.callOK("set_mtasts", map[string]any{"enabled": true, "mode": "testing", "max_age": 86400})
 
 	sysRaw := e.callOK("show_system_settings", nil)
-	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "dkim_rotation_defaults", "create_defaults", "sieve_settings", "jmap_settings", "irm_settings", "migration_settings", "calendar_sharing", "unsubscribe_settings", "privacy_proxy_settings")
+	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "dkim_rotation_defaults", "create_defaults", "sieve_settings", "jmap_settings", "irm_settings", "migration_settings", "calendar_sharing", "unsubscribe_settings", "privacy_proxy_settings", "masked_email_settings")
 	e.runIRMToolContracts()
 
 	e.assertMailReportKind("dmarc")
@@ -2709,6 +2710,28 @@ func (e *contractEnv) runPrivacyProxyToolContracts() {
 		e.t.Fatalf("set_privacy_proxy_settings response missing timeout: %s", raw)
 	}
 	callMustFail(e.t, e.sess, "set_privacy_proxy_settings", map[string]any{"http_timeout_sec": 1})
+}
+
+func (e *contractEnv) runMaskedEmailToolContracts() {
+	e.t.Helper()
+	e.callOK("show_masked_email_settings", nil)
+	raw := e.callOK("set_masked_email_settings", map[string]any{
+		"enabled":        true,
+		"max_per_user":   75,
+		"default_format": "alnum",
+	})
+	if !strings.Contains(raw, `"max_per_user":75`) && !strings.Contains(raw, `"max_per_user": 75`) {
+		e.t.Fatalf("set_masked_email_settings response missing max_per_user: %s", raw)
+	}
+	e.callOK("list_masked_emails", map[string]any{"limit": 10})
+	callMustFail(e.t, e.sess, "set_masked_email_settings", map[string]any{"max_per_user": 0})
+	me, err := e.dir.CreateMaskedEmail("alice@contract.test", directory.MaskedEmailCreateRequest{ForDomain: "contract.test"})
+	if err != nil {
+		e.t.Fatalf("CreateMaskedEmail: %v", err)
+	}
+	e.callOK("set_masked_email_state", map[string]any{"id": me.ID, "state": "disabled"})
+	e.callOK("set_masked_email_state", map[string]any{"id": me.ID, "state": "deleted"})
+	callMustFail(e.t, e.sess, "set_masked_email_state", map[string]any{"id": me.ID, "state": "enabled"})
 }
 
 func (e *contractEnv) runIRMToolContracts() {

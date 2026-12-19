@@ -40,6 +40,7 @@ hermEX is a modular, native Microsoft Exchange Server replacement written in Go.
 - **[DMARC Forensic Reports (ruf), SPF Flattener & Policy Simulator](./dmarc-ruf-spf-flattener-simulator.md)**: Inspect RFC 6591 failure reports with PII redaction, validate and flatten SPF records under the RFC 7208 10-lookup limit, and simulate DMARC policy transitions using real aggregate reports.
 - **[Newsletter & One-Click Unsubscribe Manager (RFC 8058)](./newsletter-unsubscribe-manager.md)**: Group mailing lists by `List-Id` or sender in Webmail, enforce strict RFC 8058 DKIM-verified one-click POST with `mailto:`/web link fallbacks and SSRF guards, bulk archive/delete/block senders, and manage `unsubscribe_settings` across Admin UI, CLI, and MCP.
 - **[Privacy Image Proxy & Tracking Pixel Blocker](./privacy-image-proxy-tracker-blocker.md)**: Proxy remote images through HMAC-signed Webmail endpoints to hide recipient IP/device details, block known and `1x1` tracking pixels, strip URL tracking parameters, and manage `privacy_proxy_settings` across Admin UI, CLI, and MCP.
+- **[Disposable Masked Emails](./masked-email.md)**: Generate site-specific random aliases, mute (`550 5.1.1`) or permanently tombstone compromised aliases, auto-select them on reply, expose JMAP `MaskedEmail`, and manage `masked_email_settings` across Admin UI, CLI, and MCP.
 
 ## Supported Protocols
 

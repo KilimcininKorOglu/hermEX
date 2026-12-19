@@ -38,6 +38,16 @@ describe('replyParams', () => {
   it('omits the quote when the user asked for no original', () => {
     expect(replyParams(mail, labels, true).get('body')).toBeNull()
   })
+
+  it('auto-selects matching masked alias as from identity on reply and excludes own aliases from Cc', () => {
+    const src: ReplySource = {
+      ...mail,
+      to: ['Shop Alias <shop.pine.1234@hermex.test>', 'bob@example.com'],
+    }
+    const p = replyAllParams(src, labels, 'me@hermex.test', true, ['me@hermex.test', 'shop.pine.1234@hermex.test'])
+    expect(p.get('from')).toBe('shop.pine.1234@hermex.test')
+    expect(p.get('cc')).toBe('bob@example.com')
+  })
 })
 
 describe('replyAllParams', () => {

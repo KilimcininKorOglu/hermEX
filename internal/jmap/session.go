@@ -93,27 +93,36 @@ func (s *Server) buildSession(c caller) Session {
 			"supportsPush": jcfg.PushEnabled,
 		}
 	}
+	maskedEnabled := s.maskedEmailsEnabled()
+	if maskedEnabled {
+		serverCaps[CapMaskedEmail] = map[string]any{}
+		acctCaps[CapMaskedEmail] = map[string]any{}
+	}
+	primary := map[string]string{
+		CapCore:             c.accountID,
+		CapMail:             c.accountID,
+		CapSubmission:       c.accountID,
+		CapVacationResponse: c.accountID,
+		CapSieve:            c.accountID,
+		CapQuota:            c.accountID,
+		CapMDN:              c.accountID,
+		CapBlob:             c.accountID,
+		CapContacts:         c.accountID,
+		CapCalendars:        c.accountID,
+	}
+	if maskedEnabled {
+		primary[CapMaskedEmail] = c.accountID
+	}
 	return Session{
-		Capabilities: serverCaps,
-		Accounts:     accounts,
-		PrimaryAccounts: map[string]string{
-			CapCore:             c.accountID,
-			CapMail:             c.accountID,
-			CapSubmission:       c.accountID,
-			CapVacationResponse: c.accountID,
-			CapSieve:            c.accountID,
-			CapQuota:            c.accountID,
-			CapMDN:              c.accountID,
-			CapBlob:             c.accountID,
-			CapContacts:         c.accountID,
-			CapCalendars:        c.accountID,
-		},
-		Username:       c.email,
-		APIURL:         "/jmap/api",
-		DownloadURL:    "/jmap/download/{accountId}/{blobId}/{name}",
-		UploadURL:      "/jmap/upload/{accountId}",
-		EventSourceURL: "/jmap/eventsource?types={types}&closeafter={closeafter}&ping={ping}",
-		State:          s.sessionStateFor(c),
+		Capabilities:    serverCaps,
+		Accounts:        accounts,
+		PrimaryAccounts: primary,
+		Username:        c.email,
+		APIURL:          "/jmap/api",
+		DownloadURL:     "/jmap/download/{accountId}/{blobId}/{name}",
+		UploadURL:       "/jmap/upload/{accountId}",
+		EventSourceURL:  "/jmap/eventsource?types={types}&closeafter={closeafter}&ping={ping}",
+		State:           s.sessionStateFor(c),
 	}
 }
 

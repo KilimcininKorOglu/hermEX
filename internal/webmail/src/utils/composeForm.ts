@@ -83,10 +83,20 @@ export function namesCheckedOutcome(total: number, unresolved: number): ToastOut
   }
 }
 
-// defaultSender picks the identity a new message starts from: the shared
+// defaultSender picks the identity a new message starts from: an explicit
+// requested From (for example when replying to a masked email), then the shared
 // mailbox's own identity while one is open, otherwise the personal identity,
 // otherwise the first one offered.
-export function defaultSender(identities: SenderIdentity[], sharedOwner: string | null): SenderIdentity | null {
+export function defaultSender(
+  identities: SenderIdentity[],
+  sharedOwner: string | null,
+  preferredFrom?: string | null,
+): SenderIdentity | null {
+  const want = preferredFrom?.trim().toLowerCase()
+  if (want) {
+    const matched = identities.find((id) => id.email.toLowerCase() === want && id.canSend)
+    if (matched) return matched
+  }
   const shared = sharedOwner ? identities.find((id) => id.email === sharedOwner && id.type !== "personal") : undefined
   const personal = sharedOwner ? undefined : identities.find((id) => id.type === "personal")
   return shared ?? personal ?? identities[0] ?? null

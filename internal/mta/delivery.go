@@ -464,6 +464,9 @@ func (s *session) routeRecipient(to, notify, orcpt string) error {
 		t.notify, t.orcpt = notify, orcpt
 		return s.routeResolvedTarget(t, notify)
 	}
+	if handled, err := s.maskedEmailReject(to); handled {
+		return err
+	}
 	// A domain may collect the local parts it does not have in one mailbox. This is
 	// the only place that fallback applies: every other address lookup, authentication
 	// above all, stays exact.
@@ -1689,6 +1692,7 @@ func fileDeliveryWithMeta(accounts directory.Accounts, from, rcptAddr, path stri
 		return err
 	}
 	emitInboundDeliveryWebhook(accounts, from, rcptAddr, raw, folder, received)
+	recordMaskedEmailDelivery(accounts, rcptAddr, received)
 	return nil
 }
 

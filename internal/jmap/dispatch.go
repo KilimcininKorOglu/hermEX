@@ -50,7 +50,7 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		s.writeProblem(w, http.StatusBadRequest, "urn:ietf:params:jmap:error:limit", "maxCallsInRequest exceeded")
 		return
 	}
-	if badCap := findUnknownCapability(req.Using, jcfg); badCap != "" {
+	if badCap := findUnknownCapability(req.Using, jcfg, s.maskedEmailsEnabled()); badCap != "" {
 		s.writeProblem(w, http.StatusBadRequest, "urn:ietf:params:jmap:error:unknownCapability", "unknown capability: "+badCap)
 		return
 	}
@@ -58,7 +58,7 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 	s.writeJSONStatus(w, http.StatusOK, resp)
 }
 
-func findUnknownCapability(using []string, jcfg directory.JMAPSettings) string {
+func findUnknownCapability(using []string, jcfg directory.JMAPSettings, maskedEnabled bool) string {
 	for i := range using {
 		switch using[i] {
 		case CapCore, CapMail, CapSubmission, CapVacationResponse, CapSieve, CapQuota,
@@ -66,6 +66,10 @@ func findUnknownCapability(using []string, jcfg directory.JMAPSettings) string {
 			continue
 		case CapWebSocket:
 			if !jcfg.WebSocketEnabled {
+				return using[i]
+			}
+		case CapMaskedEmail:
+			if !maskedEnabled {
 				return using[i]
 			}
 		default:
@@ -286,6 +290,8 @@ func lookupMethod(name string) methodHandler {
 		"CalendarEventNotification/query":        handleCalendarNotificationQuery,
 		"CalendarEventNotification/queryChanges": handleCalendarNotificationQueryChanges,
 		"CalendarEventNotification/set":          handleCalendarNotificationSet,
+		"MaskedEmail/get":                        handleMaskedEmailGet,
+		"MaskedEmail/set":                        handleMaskedEmailSet,
 	}
 	return handlers[name]
 }

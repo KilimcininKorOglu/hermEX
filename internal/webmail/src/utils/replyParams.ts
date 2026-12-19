@@ -8,6 +8,7 @@ export interface ReplySource {
   from: string
   fromEmail: string
   to: string[]
+  cc?: string[]
   subject: string
   date: string
   content: string
@@ -36,35 +37,67 @@ function quotedBody(src: ReplySource, labels: QuoteLabels): string {
   return `\n\n${labels.replyHeader}\n${src.content}`
 }
 
+function extractEmail(raw: string): string {
+  const m = raw.match(/<([^>]+)>/) // "Name <addr>" carries the address in brackets
+  return (m ? m[1] : raw).trim()
+}
+
+function findMatchingIdentity(src: ReplySource, ownIdentities?: string[]): string | null {
+  if (!ownIdentities || ownIdentities.length === 0) return null
+  const ownMap = new Map<string, string>()
+  for (const addr of ownIdentities) {
+    const clean = addr.trim()
+    if (clean) ownMap.set(clean.toLowerCase(), clean)
+  }
+  const recipients = [...src.to, ...(src.cc ?? [])]
+  for (const raw of recipients) {
+    const match = ownMap.get(extractEmail(raw).toLowerCase())
+    if (match) return match
+  }
+  return null
+}
+
 // replyParams builds the composer query string for a reply. omitOriginal drops
-// the quote (the user's preference), and nothing else about the reply changes.
-export function replyParams(src: ReplySource, labels: QuoteLabels, omitOriginal: boolean): URLSearchParams {
+// the quote (the user's preference), and ownIdentities lets the composer
+// automatically select the alias/masked address the message arrived at.
+export function replyParams(
+  src: ReplySource,
+  labels: QuoteLabels,
+  omitOriginal: boolean,
+  ownIdentities?: string[],
+): URLSearchParams {
   const params = new URLSearchParams({
     replyTo: src.fromEmail,
     subject: prefixOnce(src.subject, 'Re: '),
   })
+  const matchedFrom = findMatchingIdentity(src, ownIdentities)
+  if (matchedFrom) params.set('from', matchedFrom)
   if (!omitOriginal) params.set('body', quotedBody(src, labels))
   return params
 }
 
 // replyAllParams builds the reply-all query string. The other To recipients
 // become Cc, minus the original sender (already the reply target) and the user
-// themselves, so replying to all does not mail the account back a copy.
+// themselves (including own aliases/masked addresses), so replying to all does
+// not mail the account back a copy.
 export function replyAllParams(
   src: ReplySource,
   labels: QuoteLabels,
   self: string | undefined,
   omitOriginal: boolean,
+  ownIdentities?: string[],
 ): URLSearchParams {
-  const me = self?.toLowerCase()
+  const selfSet = new Set<string>()
+  if (self) selfSet.add(self.toLowerCase())
+  for (const addr of ownIdentities ?? []) {
+    const clean = addr.trim().toLowerCase()
+    if (clean) selfSet.add(clean)
+  }
   const others = src.to
-    .map((t) => {
-      const m = t.match(/<([^>]+)>/) // "Name <addr>" carries the address in brackets
-      return (m ? m[1] : t).trim()
-    })
-    .filter((e) => e && e.toLowerCase() !== me && e.toLowerCase() !== src.fromEmail.toLowerCase())
+    .map(extractEmail)
+    .filter((e) => e && !selfSet.has(e.toLowerCase()) && e.toLowerCase() !== src.fromEmail.toLowerCase())
 
-  const params = replyParams(src, labels, omitOriginal)
+  const params = replyParams(src, labels, omitOriginal, ownIdentities)
   if (others.length > 0) params.set('cc', others.join(','))
   return params
 }

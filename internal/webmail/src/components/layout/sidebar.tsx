@@ -36,6 +36,7 @@ import {
   HardDrive,
   Shield,
   ShieldAlert,
+  EyeOff,
 } from "lucide-react"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
@@ -102,6 +103,7 @@ const mainNavItems: NavItem[] = [
   { icon: StickyNote, label: "nav.notes", path: "/notes" },
   { icon: Filter, label: "nav.filters", path: "/filters" },
   { icon: MailMinus, label: "nav.subscriptions", path: "/subscriptions" },
+  { icon: EyeOff, label: "nav.maskedEmails", path: "/masked-emails" },
   { icon: Users, label: "nav.groups", path: "/groups" },
 ]
 

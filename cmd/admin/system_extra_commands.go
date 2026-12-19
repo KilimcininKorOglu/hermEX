@@ -234,6 +234,7 @@ func collectCLISystemSettings(dir *directory.SQLDirectory) (map[string]any, erro
 		{"calendar_sharing", optSysSetting(dir.GetCalendarSharingSettings)},
 		{"unsubscribe_settings", optSysSetting(dir.GetUnsubscribeSettings)},
 		{"privacy_proxy_settings", optSysSetting(dir.GetPrivacyProxySettings)},
+		{"masked_email_settings", optSysSetting(dir.GetMaskedEmailSettings)},
 		{"size_limits", optSysSetting(dir.GetSizeLimits)},
 		{"sieve_settings", optSysSetting(dir.GetSieveSettings)},
 		{"jmap_settings", optSysSetting(dir.GetJMAPSettings)},

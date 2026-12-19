@@ -162,7 +162,7 @@ func deleteDirtyCleanTables(t *testing.T, db *sql.DB, counts []int64) int64 {
 var cleanTableNames = []string{
 	"app_passwords", "mcp_tokens", "user_totp_recovery", "user_totp",
 	"user_webauthn_credentials", "user_webauthn_handles", "webauthn_challenges",
-	"altnames", "aliases", "forwards",
+	"altnames", "aliases", "masked_emails", "forwards",
 	"fetchmail_seen", "fetchmail", "admin_roles",
 	"user_roles", "role_permissions", "roles",
 	"associations", "specifieds", "mlists",
@@ -204,6 +204,7 @@ var cleanTableNames = []string{
 	"message_trace_events", "message_traces", "message_trace_settings",
 	"zap_job_items", "zap_jobs", "zap_settings",
 	"antibec_events", "antibec_vips", "antibec_policies",
+	"masked_email_settings",
 	"servers",
 }
 

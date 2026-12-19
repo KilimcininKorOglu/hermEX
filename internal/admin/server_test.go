@@ -68,6 +68,9 @@ type fakeDir struct {
 	unsubscribeSettingsFound bool
 	privacyProxySettings     directory.PrivacyProxySettings
 	privacyProxyFound        bool
+	maskedEmailSettings      directory.MaskedEmailSettings
+	maskedEmailSettingsFound bool
+	maskedEmails             map[string]directory.MaskedEmail
 	calendarSubscriptions    []directory.CalendarSubscription
 	calendarPublicLinks      []directory.CalendarPublicLink
 	maildirs                 []string
@@ -3990,6 +3993,71 @@ func (f *fakeDir) SetPrivacyProxySettings(s directory.PrivacyProxySettings) erro
 	f.privacyProxySettings = s
 	f.privacyProxyFound = true
 	return nil
+}
+
+func (f *fakeDir) GetMaskedEmailSettings() (directory.MaskedEmailSettings, bool, error) {
+	if err := f.readErrs["GetMaskedEmailSettings"]; err != nil {
+		return directory.MaskedEmailSettings{}, false, err
+	}
+	return f.maskedEmailSettings, f.maskedEmailSettingsFound, nil
+}
+
+func (f *fakeDir) SetMaskedEmailSettings(s directory.MaskedEmailSettings) error {
+	f.maskedEmailSettings = s
+	f.maskedEmailSettingsFound = true
+	return nil
+}
+
+func matchesMaskedAdminQuery(m directory.MaskedEmail, domainID int64, state, needle string) bool {
+	if domainID > 0 && m.DomainID != domainID {
+		return false
+	}
+	if state != "" && m.State != state {
+		return false
+	}
+	return needle == "" || strings.Contains(strings.ToLower(m.Email+" "+m.Username), needle)
+}
+
+func (f *fakeDir) ListMaskedEmails(domainID int64, state, search string, limit int) ([]directory.MaskedEmail, error) {
+	if err := f.readErrs["ListMaskedEmails"]; err != nil {
+		return nil, err
+	}
+	out := []directory.MaskedEmail{}
+	needle := strings.ToLower(strings.TrimSpace(search))
+	for _, m := range f.maskedEmails {
+		if matchesMaskedAdminQuery(m, domainID, state, needle) {
+			out = append(out, m)
+		}
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) GetMaskedEmailByID(publicID string) (directory.MaskedEmail, bool, error) {
+	m, ok := f.maskedEmails[publicID]
+	return m, ok, nil
+}
+
+func (f *fakeDir) AdminSetMaskedEmailState(publicID, state string) (directory.MaskedEmail, error) {
+	cur, ok := f.maskedEmails[publicID]
+	if !ok {
+		return directory.MaskedEmail{}, directory.ErrMaskedEmailNotFound
+	}
+	if cur.State == directory.MaskedEmailStateDeleted {
+		return directory.MaskedEmail{}, directory.ErrMaskedEmailDeleted
+	}
+	if state != directory.MaskedEmailStatePending && state != directory.MaskedEmailStateEnabled &&
+		state != directory.MaskedEmailStateDisabled && state != directory.MaskedEmailStateDeleted {
+		return directory.MaskedEmail{}, directory.ErrMaskedEmailInvalidState
+	}
+	cur.State = state
+	if f.maskedEmails == nil {
+		f.maskedEmails = map[string]directory.MaskedEmail{}
+	}
+	f.maskedEmails[publicID] = cur
+	return cur, nil
 }
 
 func (f *fakeDir) AdminListCalendarSubscriptions(limit int) ([]directory.CalendarSubscription, error) {

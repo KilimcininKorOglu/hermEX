@@ -28,6 +28,7 @@ import {
   KeyRound,
   SlidersHorizontal,
   Contact as ContactIcon,
+  EyeOff,
   type LucideIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -194,16 +195,18 @@ async function recipientOpenPGPKeys(t: TFunc, addresses: string[]): Promise<stri
 // one a new message starts from.
 function useSenderIdentities() {
   const { user } = useAuth()
+  const [searchParams] = useSearchParams()
   const { currentMailbox, isInSharedMailbox } = useMailbox()
   const [identities, setIdentities] = useState<SenderIdentity[]>([])
   const [selected, setSelected] = useState<SenderIdentity | null>(null)
+  const preferredFrom = searchParams.get("from")
 
   useEffect(() => {
     const sharedOwner = isInSharedMailbox() && currentMailbox.owner ? currentMailbox.owner : null
     api.getSenderIdentities(user?.email || "")
       .then((list) => {
         setIdentities(list)
-        const pick = defaultSender(list, sharedOwner)
+        const pick = defaultSender(list, sharedOwner, preferredFrom)
         if (pick) setSelected(pick)
       })
       .catch((err) => {
@@ -211,9 +214,17 @@ function useSenderIdentities() {
         // Fall back to the personal identity.
         if (user?.email) setSelected({ email: user.email, displayName: user.email, type: "personal", canSend: true })
       })
-  }, [user, currentMailbox, isInSharedMailbox])
+  }, [user, currentMailbox, isInSharedMailbox, preferredFrom])
 
-  return { identities, selected, setSelected }
+  const createMaskedAndSelect = async () => {
+    const created = await api.createMaskedEmail({ state: "enabled" })
+    const entry: SenderIdentity = { email: created.email, displayName: created.email, type: "send-as", canSend: true }
+    setIdentities((prev) => prev.some((x) => x.email.toLowerCase() === entry.email.toLowerCase()) ? prev : [...prev, entry])
+    setSelected(entry)
+    return created.email
+  }
+
+  return { identities, selected, setSelected, createMaskedAndSelect }
 }
 
 type Senders = ReturnType<typeof useSenderIdentities>
@@ -1457,6 +1468,18 @@ function SenderRow({ senders, diagnostics }: { senders: Senders; diagnostics: Di
                 />
               ))}
             </div>
+            <Separator />
+            <DropdownMenuItem
+              onSelect={() => {
+                setOpen(false)
+                senders.createMaskedAndSelect()
+                  .then((addr) => toast.success(t("maskedEmails.quickCreated", { email: addr })))
+                  .catch(() => toast.error(t("maskedEmails.actionFailed")))
+              }}
+            >
+              <EyeOff className="mr-2 h-3.5 w-3.5" />
+              <span className="text-xs">{t("maskedEmails.quickCreate")}</span>
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
         {sendError && (

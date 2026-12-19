@@ -204,6 +204,11 @@ type Directory interface {
 	SetUnsubscribeSettings(directory.UnsubscribeSettings) error
 	GetPrivacyProxySettings() (directory.PrivacyProxySettings, bool, error)
 	SetPrivacyProxySettings(directory.PrivacyProxySettings) error
+	GetMaskedEmailSettings() (directory.MaskedEmailSettings, bool, error)
+	SetMaskedEmailSettings(directory.MaskedEmailSettings) error
+	ListMaskedEmails(domainID int64, state, search string, limit int) ([]directory.MaskedEmail, error)
+	GetMaskedEmailByID(publicID string) (directory.MaskedEmail, bool, error)
+	AdminSetMaskedEmailState(publicID, state string) (directory.MaskedEmail, error)
 	AdminListCalendarSubscriptions(limit int) ([]directory.CalendarSubscription, error)
 	DeleteCalendarSubscription(id int64, userEmail string) (bool, error)
 	AdminListCalendarPublicLinks(limit int) ([]directory.CalendarPublicLink, error)
@@ -1137,6 +1142,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/ui/limits/privacy-proxy", s.handleUISavePrivacyProxySettings)
 	mux.Handle("GET /admin/privacy-proxy-settings", s.protect(s.requireSystem(s.handleGetPrivacyProxySettings)))
 	mux.Handle("PUT /admin/privacy-proxy-settings", s.protect(s.requireSystem(s.handleSetPrivacyProxySettings)))
+	mux.HandleFunc("POST /admin/ui/limits/masked-email", s.handleUISaveMaskedEmailSettings)
+	mux.Handle("GET /admin/masked-email-settings", s.protect(s.requireSystem(s.handleGetMaskedEmailSettings)))
+	mux.Handle("PUT /admin/masked-email-settings", s.protect(s.requireSystem(s.handleSetMaskedEmailSettings)))
+	mux.Handle("GET /admin/masked-emails", s.protect(http.HandlerFunc(s.handleListMaskedEmails)))
+	mux.Handle("PUT /admin/masked-emails/{id}/state", s.protect(http.HandlerFunc(s.handleSetMaskedEmailState)))
 	mux.HandleFunc("POST /admin/ui/limits/calendar-subscriptions/{id}/delete", s.handleUIDeleteCalendarSubscription)
 	mux.HandleFunc("POST /admin/ui/limits/calendar-public-links/{id}/delete", s.handleUIDeleteCalendarPublicLink)
 	mux.Handle("GET /admin/calendar-sharing", s.protect(s.requireSystem(s.handleGetCalendarSharingSettings)))

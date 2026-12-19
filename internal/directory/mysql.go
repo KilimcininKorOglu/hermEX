@@ -352,6 +352,9 @@ func (d *SQLDirectory) ResolveRoute(address string) (string, int, bool) {
 	if path, hs, ok := d.resolveRouteRow(norm); ok {
 		return path, hs, true
 	}
+	if path, hs, ok := d.resolveMaskedRouteRow(norm); ok {
+		return path, hs, true
+	}
 	sub := subaddress.Parse(norm)
 	if sub.OK && d.PlusAddressingEnabled(AddressDomain(norm)) {
 		return d.resolveRouteRow(sub.Base)
@@ -369,6 +372,9 @@ func (d *SQLDirectory) ResolveRoute(address string) (string, int, bool) {
 func (d *SQLDirectory) Resolve(address string) (string, bool) {
 	norm := strings.ToLower(strings.TrimSpace(address))
 	if path, ok := d.resolveMaildir(norm); ok {
+		return path, true
+	}
+	if path, _, ok := d.resolveMaskedRouteRow(norm); ok {
 		return path, true
 	}
 	sub := subaddress.Parse(norm)
@@ -451,7 +457,11 @@ func (d *SQLDirectory) Identities(login string) (out []string, err error) {
 	if err != nil {
 		return nil, err
 	}
-	return d.expandDomainAliasIdentities(base)
+	expanded, err := d.expandDomainAliasIdentities(base)
+	if err != nil {
+		return nil, err
+	}
+	return d.appendActiveMaskedIdentities(expanded, id)
 }
 
 func (d *SQLDirectory) lookupIdentityOwner(login string) (int64, string, bool, error) {

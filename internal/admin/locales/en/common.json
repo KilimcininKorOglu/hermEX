@@ -150,6 +150,7 @@
     "calendarSharing": "the calendar sharing settings",
     "unsubscribeSettings": "the unsubscribe settings",
     "privacyProxySettings": "the privacy proxy settings",
+    "maskedEmailSettings": "the masked email settings",
     "migrations": "the migration jobs",
     "logRetention": "the log retention",
     "auditRetention": "the audit retention",

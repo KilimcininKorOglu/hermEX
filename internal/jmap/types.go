@@ -19,6 +19,7 @@ const (
 	CapCalendars        = "urn:ietf:params:jmap:calendars"
 	CapPrincipals       = "urn:ietf:params:jmap:principals"
 	CapPrincipalsOwner  = "urn:ietf:params:jmap:principals:owner"
+	CapMaskedEmail      = "https://www.fastmail.com/dev/maskedemail"
 )
 
 // Request represents an RFC 8620 §3.3 JMAP method request envelope.

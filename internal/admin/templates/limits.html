@@ -16,6 +16,7 @@
 {{template "calendar-sharing-card" .}}
 {{template "unsubscribe-card" .}}
 {{template "privacy-proxy-card" .}}
+{{template "masked-email-card" .}}
 </div>
 </main>
 </div>
@@ -354,6 +355,30 @@
 <label>{{t "limits.privacyProxyCacheTTL"}} <input type="number" name="cache_ttl_sec" value="{{.PrivacyProxySettings.CacheTTLSec}}" min="0" max="86400"></label>
 <label>{{t "limits.privacyProxyBlockDomains"}} <textarea name="custom_block_domains" rows="3">{{.PrivacyProxyBlockText}}</textarea></label>
 <label>{{t "limits.privacyProxyAllowDomains"}} <textarea name="custom_allow_domains" rows="3">{{.PrivacyProxyAllowText}}</textarea></label>
+<button type="submit">{{t "antispam.saveSettings"}}</button>
+</form>
+{{end}}
+</div>{{end}}
+
+{{define "masked-email-card"}}<section class="card">
+{{template "card-head" (dict "Icon" "shield" "Title" "limits.maskedEmailTitle" "Desc" "limits.maskedEmailDesc")}}
+{{template "masked-email-panel" .}}
+</section>{{end}}
+
+{{define "masked-email-panel"}}<div id="masked-email-panel">
+{{template "notice" .Notice}}
+<p class="hint">{{t "limits.maskedEmailHint"}}</p>
+{{with index .ReadFailed "maskedEmailSettings"}}<p class="error">{{t .}}</p>{{else}}
+<form class="form-grid cols-3" hx-post="/admin/ui/limits/masked-email" hx-target="#masked-email-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="check"><input type="checkbox" name="enabled" value="1"{{if .MaskedEmailSettings.Enabled}} checked{{end}}> {{t "limits.maskedEmailEnabled"}}</label>
+<label class="check"><input type="checkbox" name="allow_custom_prefix" value="1"{{if .MaskedEmailSettings.AllowCustomPrefix}} checked{{end}}> {{t "limits.maskedEmailAllowPrefix"}}</label>
+<label class="check"><input type="checkbox" name="allow_domain_aliases" value="1"{{if .MaskedEmailSettings.AllowDomainAliases}} checked{{end}}> {{t "limits.maskedEmailAllowAliases"}}</label>
+<label>{{t "limits.maskedEmailMaxPerUser"}} <input type="number" name="max_per_user" value="{{.MaskedEmailSettings.MaxPerUser}}" min="1" max="1000"></label>
+<label>{{t "limits.maskedEmailDefaultFormat"}}
+<select name="default_format">
+<option value="words"{{if eq .MaskedEmailSettings.DefaultFormat "words"}} selected{{end}}>{{t "limits.maskedEmailFormatWords"}}</option>
+<option value="alnum"{{if eq .MaskedEmailSettings.DefaultFormat "alnum"}} selected{{end}}>{{t "limits.maskedEmailFormatAlnum"}}</option>
+</select></label>
 <button type="submit">{{t "antispam.saveSettings"}}</button>
 </form>
 {{end}}

@@ -2,8 +2,12 @@ package admin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -185,6 +189,63 @@ func (s *Server) registerPolicyAPITools(srv *mcp.Server, sess mcpSession) {
 		func(in mcpPrivacyProxySettingsIn) (string, string, any, error) {
 			return http.MethodPut, "/admin/privacy-proxy-settings", in, nil
 		})
+	apiCallTool(s, srv, sess, tierSystemRead, false, "show_masked_email_settings", "Show global disposable masked email policy settings",
+		func(mcpEmptyIn) (string, string, any, error) {
+			return http.MethodGet, "/admin/masked-email-settings", nil, nil
+		})
+	apiCallTool(s, srv, sess, tierSystemWrite, true, "set_masked_email_settings", "Configure global disposable masked email policy settings",
+		func(in mcpMaskedEmailSettingsIn) (string, string, any, error) {
+			return http.MethodPut, "/admin/masked-email-settings", in, nil
+		})
+	apiCallTool(s, srv, sess, tierDomainRead, false, "list_masked_emails", "List disposable masked email aliases visible to the caller",
+		func(in mcpListMaskedEmailsIn) (string, string, any, error) {
+			q := url.Values{}
+			if in.DomainID > 0 {
+				q.Set("domain_id", strconv.FormatInt(in.DomainID, 10))
+			}
+			if strings.TrimSpace(in.State) != "" {
+				q.Set("state", strings.TrimSpace(in.State))
+			}
+			if strings.TrimSpace(in.Q) != "" {
+				q.Set("q", strings.TrimSpace(in.Q))
+			}
+			if in.Limit > 0 {
+				q.Set("limit", strconv.Itoa(in.Limit))
+			}
+			path := "/admin/masked-emails"
+			if enc := q.Encode(); enc != "" {
+				path += "?" + enc
+			}
+			return http.MethodGet, path, nil, nil
+		})
+	apiCallTool(s, srv, sess, tierDomainWrite, true, "set_masked_email_state", "Change a masked email lifecycle state (pending, enabled, disabled, or deleted)",
+		func(in mcpSetMaskedEmailStateIn) (string, string, any, error) {
+			id := strings.TrimSpace(in.ID)
+			if id == "" {
+				return "", "", nil, errors.New("id is required")
+			}
+			return http.MethodPut, "/admin/masked-emails/" + url.PathEscape(id) + "/state", map[string]string{"state": in.State}, nil
+		})
+}
+
+type mcpMaskedEmailSettingsIn struct {
+	Enabled            *bool   `json:"enabled,omitempty" jsonschema:"Enable disposable masked emails in Webmail and JMAP"`
+	MaxPerUser         *int    `json:"max_per_user,omitempty" jsonschema:"Maximum active and muted masked emails per user (1..1000)"`
+	DefaultFormat      *string `json:"default_format,omitempty" jsonschema:"Default alias format: words or alnum"`
+	AllowCustomPrefix  *bool   `json:"allow_custom_prefix,omitempty" jsonschema:"Allow users to pass an optional short prefix"`
+	AllowDomainAliases *bool   `json:"allow_domain_aliases,omitempty" jsonschema:"Allow creating masked emails on active domain aliases"`
+}
+
+type mcpListMaskedEmailsIn struct {
+	DomainID int64  `json:"domain_id,omitempty" jsonschema:"Optional domain ID filter"`
+	State    string `json:"state,omitempty" jsonschema:"Optional state filter: pending, enabled, disabled, deleted"`
+	Q        string `json:"q,omitempty" jsonschema:"Optional search text"`
+	Limit    int    `json:"limit,omitempty" jsonschema:"Maximum rows to return (default 200, max 500)"`
+}
+
+type mcpSetMaskedEmailStateIn struct {
+	ID    string `json:"id" jsonschema:"Masked email public ID (e.g. me-...)"`
+	State string `json:"state" jsonschema:"Target lifecycle state: pending, enabled, disabled, or deleted"`
 }
 
 type mcpPrivacyProxySettingsIn struct {
@@ -254,6 +315,7 @@ func (s *Server) collectSystemSettings() (map[string]any, error) {
 		{"calendar_sharing", optSetting(s.dir.GetCalendarSharingSettings)},
 		{"unsubscribe_settings", optSetting(s.dir.GetUnsubscribeSettings)},
 		{"privacy_proxy_settings", optSetting(s.dir.GetPrivacyProxySettings)},
+		{"masked_email_settings", optSetting(s.dir.GetMaskedEmailSettings)},
 		{"size_limits", optSetting(s.dir.GetSizeLimits)},
 		{"sieve_settings", optSetting(s.dir.GetSieveSettings)},
 		{"jmap_settings", optSetting(s.dir.GetJMAPSettings)},

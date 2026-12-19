@@ -761,6 +761,13 @@ function useMessageActions(email: EmailDetail | null, setEmail: (email: EmailDet
   // with read/flag/label/delete actions taken in the reading view.
   const { patchInbox, removeFromInbox } = useMailbox()
   const confirm = useConfirm()
+  const [ownIdentities, setOwnIdentities] = useState<string[]>([])
+
+  useEffect(() => {
+    api.getIdentities()
+      .then((list) => setOwnIdentities(list))
+      .catch(() => undefined)
+  }, [])
 
   // run guards an action on an open message and reports its failure.
   const run = async (failKey: string, action: (m: EmailDetail) => Promise<void>) => {
@@ -825,10 +832,10 @@ function useMessageActions(email: EmailDetail | null, setEmail: (email: EmailDet
   })
 
   const handleReply = () => {
-    if (email) navigate(`/compose?${replyParams(email, quoteLabels(email), omitOriginal).toString()}`)
+    if (email) navigate(`/compose?${replyParams(email, quoteLabels(email), omitOriginal, ownIdentities).toString()}`)
   }
   const handleReplyAll = () => {
-    if (email) navigate(`/compose?${replyAllParams(email, quoteLabels(email), user?.email, omitOriginal).toString()}`)
+    if (email) navigate(`/compose?${replyAllParams(email, quoteLabels(email), user?.email, omitOriginal, ownIdentities).toString()}`)
   }
   const handleForward = () => {
     if (email) navigate(`/compose?${forwardParams(email, quoteLabels(email)).toString()}`)

@@ -372,3 +372,30 @@ func TestRemoteGrantViaPodBridgeAndFailClosed(t *testing.T) {
 		t.Fatalf("wrong secret remote Resolve = %v, want GrantNone", g2)
 	}
 }
+
+type maskedIdentityAccounts struct {
+	directory.StaticAccounts
+	identities map[string][]string
+}
+
+func (m maskedIdentityAccounts) Identities(user string) ([]string, error) {
+	return m.identities[user], nil
+}
+
+func TestMaskedEmailSendAsParity(t *testing.T) {
+	accounts := maskedIdentityAccounts{
+		StaticAccounts: directory.StaticAccounts{
+			caller: {MailboxPath: t.TempDir()},
+		},
+		identities: map[string][]string{
+			caller: {caller, "amber.pine.1234@hermex.test"},
+		},
+	}
+	rep, snd, g := Resolve(accounts, caller, "amber.pine.1234@hermex.test")
+	if g != GrantOwn || rep != "amber.pine.1234@hermex.test" || snd != "amber.pine.1234@hermex.test" {
+		t.Fatalf("active masked Resolve = (%q, %q, %v), want GrantOwn", rep, snd, g)
+	}
+	if _, _, gOff := Resolve(accounts, caller, "muted.pine.9999@hermex.test"); gOff != GrantNone {
+		t.Fatalf("muted/deleted masked Resolve = %v, want GrantNone", gOff)
+	}
+}

@@ -271,6 +271,12 @@ func (s *Server) Handler() http.Handler {
 	// Privacy remote image proxy.
 	mux.HandleFunc("GET /api/v1/privacy/image-proxy", s.handlePrivacyImageProxy)
 
+	// Disposable masked email aliases.
+	mux.HandleFunc("GET /api/v1/masked-emails", s.handleListMaskedEmails)
+	mux.HandleFunc("POST /api/v1/masked-emails", s.handleCreateMaskedEmail)
+	mux.HandleFunc("PUT /api/v1/masked-emails/{id}", s.handleUpdateMaskedEmail)
+	mux.HandleFunc("DELETE /api/v1/masked-emails/{id}", s.handleDeleteMaskedEmail)
+
 	// Settings, profile, preferences, signatures, templates, categories.
 	mux.HandleFunc("GET /api/v1/profile", s.handleGetProfile)
 	mux.HandleFunc("PUT /api/v1/profile", s.handlePutProfile)

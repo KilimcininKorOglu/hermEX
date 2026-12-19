@@ -149,6 +149,7 @@ func purgeDomainRows(tx *sql.Tx, domainID int64, domainname string) error {
 		// as: left behind, they would let an account in a surviving domain keep
 		// claiming addresses in the one that was just removed.
 		{`DELETE FROM aliases WHERE SUBSTRING_INDEX(aliasname, '@', -1) = ?`, []any{domainname}},
+		{`DELETE FROM masked_emails WHERE domain_id = ? OR user_id IN (SELECT id FROM users WHERE domain_id = ?)`, []any{domainID, domainID}},
 		{`DELETE FROM forwards WHERE username IN (` + usersOfDomain + `)`, []any{domainID}},
 		{`DELETE FROM expiring_grants WHERE domain_id = ? OR owner_username IN (` + usersOfDomain + `)`, []any{domainID, domainID}},
 		{`DELETE FROM fetchmail WHERE mailbox IN (` + usersOfDomain + `)`, []any{domainID}},

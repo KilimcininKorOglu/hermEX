@@ -28,6 +28,7 @@ import { SavedSearchPage } from "@/pages/saved-search"
 import { SpamPage } from "@/pages/spam"
 import { QuarantinePage } from "@/pages/quarantine"
 import { SubscriptionsPage } from "@/pages/subscriptions"
+import { MaskedEmailsPage } from "@/pages/masked-emails"
 import { FolderPage } from "@/pages/folder"
 import { OnlineArchivePage } from "@/pages/online-archive"
 import { FiltersPage } from "@/pages/filters"
@@ -214,6 +215,7 @@ function AppContent() {
           <Route path="spam" element={<SpamPage />} />
           <Route path="quarantine" element={<QuarantinePage />} />
           <Route path="subscriptions" element={<SubscriptionsPage />} />
+          <Route path="masked-emails" element={<MaskedEmailsPage />} />
           <Route path="online-archive" element={<OnlineArchivePage />} />
           <Route path="online-archive/:folder" element={<OnlineArchivePage />} />
           <Route path="folder/:type" element={<FolderPage />} />

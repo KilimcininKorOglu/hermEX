@@ -69,6 +69,8 @@ describe("defaultSender", () => {
     expect(defaultSender([shared, personal], null)).toBe(personal)
     expect(defaultSender([personal, shared], "other@x.io")).toBe(personal)
     expect(defaultSender([], null)).toBeNull()
+    expect(defaultSender([personal, shared], null, "SALES@x.io")).toBe(shared)
+    expect(defaultSender([personal, { ...shared, canSend: false }], null, "sales@x.io")).toBe(personal)
   })
 })
 

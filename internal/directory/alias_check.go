@@ -111,7 +111,9 @@ UNION
 SELECT 'an alternative name' FROM altnames WHERE altname = ?
 UNION
 SELECT 'another alias' FROM aliases WHERE aliasname = ?
-LIMIT 1`, alias, alias, alias).Scan(&kind)
+UNION
+SELECT 'a masked email' FROM masked_emails WHERE email = ?
+LIMIT 1`, alias, alias, alias, alias).Scan(&kind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -132,7 +134,9 @@ func checkAddressUnclaimed(q rowQuerier, addr string) error {
 SELECT 'an alternative name' FROM altnames WHERE altname = ?
 UNION
 SELECT 'an alias' FROM aliases WHERE aliasname = ?
-LIMIT 1`, addr, addr).Scan(&kind)
+UNION
+SELECT 'a masked email' FROM masked_emails WHERE email = ?
+LIMIT 1`, addr, addr, addr).Scan(&kind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}

@@ -180,7 +180,7 @@ func (s *Server) handleWSRequest(
 	if len(frame.MethodCalls) > jcfg.MaxCallsInRequest {
 		return s.writeWSFrame(ctx, conn, writeMu, wsRequestError(frame.ID, "urn:ietf:params:jmap:error:limit", http.StatusBadRequest, "maxCallsInRequest exceeded"))
 	}
-	if badCap := findUnknownCapability(frame.Using, jcfg); badCap != "" {
+	if badCap := findUnknownCapability(frame.Using, jcfg, s.maskedEmailsEnabled()); badCap != "" {
 		return s.writeWSFrame(ctx, conn, writeMu, wsRequestError(frame.ID, "urn:ietf:params:jmap:error:unknownCapability", http.StatusBadRequest, "unknown capability: "+badCap))
 	}
 	resp := s.executeCallsWithConfig(c, Request{

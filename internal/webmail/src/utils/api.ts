@@ -302,6 +302,53 @@ export interface SubscriptionBulkResult {
   blockedSenders: number
 }
 
+export type MaskedEmailState = 'pending' | 'enabled' | 'disabled' | 'deleted'
+
+export interface MaskedEmailItem {
+  id: string
+  user_id: number
+  username: string
+  domain_id: number
+  email: string
+  state: MaskedEmailState
+  for_domain: string
+  description: string
+  url: string
+  created_by: string
+  message_count: number
+  last_message_at: number
+  created_at: number
+  updated_at: number
+  deleted_at: number
+}
+
+export interface MaskedEmailsResponse {
+  enabled: boolean
+  maxPerUser: number
+  used: number
+  defaultFormat: 'words' | 'alnum'
+  allowCustomPrefix: boolean
+  domains: string[]
+  items: MaskedEmailItem[]
+}
+
+export interface MaskedEmailCreateInput {
+  domain?: string
+  prefix?: string
+  format?: 'words' | 'alnum'
+  state?: 'pending' | 'enabled'
+  for_domain?: string
+  description?: string
+  url?: string
+}
+
+export interface MaskedEmailUpdateInput {
+  state?: MaskedEmailState
+  for_domain?: string
+  description?: string
+  url?: string
+}
+
 /** RecoverableItem is one message in a folder's Recoverable Items dumpster. */
 export interface RecoverableItem {
   id: string
@@ -2612,6 +2659,32 @@ class API {
     includeSpam?: boolean
   }): Promise<SubscriptionBulkResult> {
     return this.post<SubscriptionBulkResult>('/subscriptions/bulk-action', req)
+  }
+
+  // Disposable Masked Emails
+  async getMaskedEmails(params?: {
+    q?: string
+    state?: string
+    includeDeleted?: boolean
+  }): Promise<MaskedEmailsResponse> {
+    const qs = new URLSearchParams()
+    if (params?.q) qs.set('q', params.q)
+    if (params?.state) qs.set('state', params.state)
+    if (params?.includeDeleted) qs.set('includeDeleted', '1')
+    const suffix = qs.toString() ? `?${qs.toString()}` : ''
+    return this.get<MaskedEmailsResponse>(`/masked-emails${suffix}`)
+  }
+
+  async createMaskedEmail(req: MaskedEmailCreateInput): Promise<MaskedEmailItem> {
+    return this.post<MaskedEmailItem>('/masked-emails', req)
+  }
+
+  async updateMaskedEmail(id: string, req: MaskedEmailUpdateInput): Promise<MaskedEmailItem> {
+    return this.put<MaskedEmailItem>(`/masked-emails/${encodeURIComponent(id)}`, req)
+  }
+
+  async deleteMaskedEmail(id: string): Promise<MaskedEmailItem> {
+    return this.delete<MaskedEmailItem>(`/masked-emails/${encodeURIComponent(id)}`)
   }
 
   // Push notifications
