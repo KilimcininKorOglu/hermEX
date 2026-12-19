@@ -1435,6 +1435,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerEDiscoveryRoutes(mux)
 	s.registerSCIMRoutes(mux)
 	s.registerMessageTraceRoutes(mux)
+	s.registerMailFlowSimulatorRoutes(mux)
 	s.registerZAPRoutes(mux)
 	s.registerAntiBECRoutes(mux)
 	s.registerDynamicGroupRoutes(mux)

@@ -32,6 +32,7 @@ hermEX, Go ile yazılmış, modüler ve yerel bir Microsoft Exchange Server alte
 - **[Uçtan Uca Şifreleme ve Güçlü Kimlik Doğrulama](./smime-openpgp-webauthn.md)**: CRL/OCSP kontrollü S/MIME 4.0, OpenPGP RFC 9580 + WKD, uygulama parolalı TOTP 2FA ve Webmail ile Admin Panel için FIDO2 WebAuthn passkey akışlarını kurun.
 - **[RBAC ve MCP Sunucu Rehberi](./rbac-and-mcp.md)**: 14 RBAC yetkisiyle Görev Ayrılığı (SoD) rolleri kurun ve scope'lu Bearer token'lar ile `/admin/mcp` endpoint'ine bağlanın.
 - **[Dinamik Dağıtım Grupları ve Domain Alias](./dynamic-groups-and-domain-aliases.md)**: Gerçek zamanlı sorgu tabanlı dağıtım grupları ile DNS, DKIM, Send-As, giriş ve politika mirası sunan domain alias kayıtlarını yönetin.
+- **[Etkileşimli Mail Akışı ve Kural Simülatörü](./mail-flow-simulator.md)**: Ham `.eml` dosyalarını veya sentetik mesajları yönlendirme, antispam, uyumluluk, Sieve, inbox kuralları ve egress IP havuzlarında teslimat yapmadan test edin.
 
 ## Desteklenen Protokoller
 

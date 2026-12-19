@@ -32,6 +32,7 @@ hermEX is a modular, native Microsoft Exchange Server replacement written in Go.
 - **[End-to-End Encryption & Strong Auth](./smime-openpgp-webauthn.md)**: Deploy S/MIME 4.0 with CRL/OCSP checking, OpenPGP RFC 9580 + WKD, TOTP 2FA with protocol app passwords, and FIDO2 WebAuthn passkeys on both Webmail and Admin Panel.
 - **[RBAC & MCP Server Guide](./rbac-and-mcp.md)**: Apply Separation-of-Duties roles across all 14 RBAC permissions and connect automation clients safely to `/admin/mcp` with scoped Bearer tokens.
 - **[Dynamic Distribution Groups and Domain Aliases](./dynamic-groups-and-domain-aliases.md)**: Create real-time query-based distribution groups and secondary alias domains with DNS, DKIM, Send-As, login, and policy inheritance.
+- **[Interactive Mail Flow and Rule Simulator](./mail-flow-simulator.md)**: Run read-only dry-run diagnostics on raw `.eml` files or synthetic messages across routing, antispam, compliance, Sieve, inbox rules, and egress IP pools.
 
 ## Supported Protocols
 

@@ -204,13 +204,39 @@ func (s *Scorer) Allowlisted(mailFrom, fromDomain string) bool {
 	return acc != nil && acc.Action(mailFrom, fromDomain) == AccessAllow
 }
 
+// CheckFuncs lets callers inject custom or offline verification functions into
+// NewWithChecks. A nil field disables that individual signal.
+type CheckFuncs struct {
+	CheckSPF    func(ip net.IP, helo, mailFrom string) AuthResult
+	CheckDKIM   func(raw []byte) []DKIMResult
+	LookupDMARC func(domain string) (DMARCPolicy, bool)
+	CheckDNSBL  func(ip net.IP, zone string) bool
+	CheckURIBL  func(raw []byte, zones []string) []string
+}
+
 // New returns a Scorer wired to the real SPF, DKIM, DMARC, and DNSBL checks,
 // flagging a message as spam once its score reaches threshold. DNSBL stays
 // dormant until SetConfig supplies zones, Bayesian content scoring until SetModel
 // is called, and SpamAssassin rules until SetRules is called.
 func New(w Weights, threshold int) *Scorer {
+	return NewWithChecks(w, threshold, CheckFuncs{
+		CheckSPF:    realSPF,
+		CheckDKIM:   realDKIM,
+		LookupDMARC: realDMARC,
+		CheckDNSBL:  realDNSBL,
+		CheckURIBL:  realURIBL,
+	})
+}
+
+// NewWithChecks returns a Scorer using the supplied check functions. Nil entries
+// leave that check disabled, enabling deterministic offline simulation without DNS.
+func NewWithChecks(w Weights, threshold int, checks CheckFuncs) *Scorer {
 	s := &Scorer{
-		checkSPF: realSPF, checkDKIM: realDKIM, lookupDMARC: realDMARC, checkDNSBL: realDNSBL, checkURIBL: realURIBL,
+		checkSPF:    checks.CheckSPF,
+		checkDKIM:   checks.CheckDKIM,
+		lookupDMARC: checks.LookupDMARC,
+		checkDNSBL:  checks.CheckDNSBL,
+		checkURIBL:  checks.CheckURIBL,
 		extractText: MessageText,
 	}
 	s.cfg.Store(&Config{Weights: w, Threshold: threshold})
@@ -366,14 +392,16 @@ func dmarcSampledIn(pct int, raw []byte) bool {
 		return false
 	}
 	h := fnv.New32a()
-	if len(raw) > 0 {
-		// #nosec G104 -- hash.Hash Write implementation never returns an error
-		h.Write(raw)
-	} else {
+	sample := raw
+	if len(sample) == 0 {
 		b := make([]byte, 8)
 		if n, err := rand.Read(b); err == nil && n > 0 {
-			// #nosec G104 -- hash.Hash Write implementation never returns an error
-			h.Write(b)
+			sample = b[:n]
+		}
+	}
+	if len(sample) > 0 {
+		if n, err := h.Write(sample); err != nil || n != len(sample) {
+			return false
 		}
 	}
 	return int(h.Sum32()%100) < pct

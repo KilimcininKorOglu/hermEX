@@ -59,6 +59,7 @@
     "mailFlow": "Mail flow",
     "mailq": "Mail queue",
     "messageTrace": "Message trace",
+    "mailflowSim": "Mail flow simulator",
     "egressPools": "Egress IP pools",
     "taskq": "Task queue",
     "quarantine": "Quarantine",

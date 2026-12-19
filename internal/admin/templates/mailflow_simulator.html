@@ -1,0 +1,131 @@
+{{define "mailflow_simulator.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "mailflowSim.title"}}</h1><p class="page-desc">{{t "mailflowSim.desc"}}</p></div></header>
+<div class="stack">
+{{if .ErrKey}}<p class="err">{{t .ErrKey}}</p>{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "filter" "Title" "mailflowSim.formTitle" "Desc" "mailflowSim.formDesc")}}
+<form class="form-grid" method="post" action="/admin/ui/mailflow-simulator/run" enctype="multipart/form-data">
+<input type="hidden" name="_csrf" value="{{.CSRF}}">
+<label>{{t "mailflowSim.from"}} <input type="text" name="from" value="{{.Req.From}}" placeholder="sender@example.com"></label>
+<label>{{t "mailflowSim.fromHeader"}} <input type="text" name="from_header" value="{{.Req.FromHeader}}" placeholder="CEO Name &lt;sender@example.com&gt;"></label>
+<label>{{t "mailflowSim.recipients"}} <input type="text" name="recipients" value="{{.Recipients}}" placeholder="alice@example.com, team@example.com"></label>
+<label>{{t "mailflowSim.cc"}} <input type="text" name="cc" value="{{.Cc}}" placeholder="cc@example.com"></label>
+<label>{{t "mailflowSim.subject"}} <input type="text" name="subject" value="{{.Req.Subject}}"></label>
+<label>{{t "mailflowSim.authUser"}} <input type="text" name="auth_user" value="{{.Req.AuthUser}}" placeholder="alice@example.com"></label>
+<label>{{t "mailflowSim.direction"}}
+<select name="direction">
+<option value="auto" {{if eq .Req.Direction "auto"}}selected{{end}}>auto</option>
+<option value="inbound" {{if eq .Req.Direction "inbound"}}selected{{end}}>inbound</option>
+<option value="outbound" {{if eq .Req.Direction "outbound"}}selected{{end}}>outbound</option>
+<option value="internal" {{if eq .Req.Direction "internal"}}selected{{end}}>internal</option>
+</select></label>
+<label>{{t "mailflowSim.clientIP"}} <input type="text" name="client_ip" value="{{.Req.ClientIP}}" placeholder="203.0.113.10"></label>
+<label>{{t "mailflowSim.helo"}} <input type="text" name="helo_name" value="{{.Req.HeloName}}" placeholder="mail.sender.example"></label>
+<label>{{t "mailflowSim.simSPF"}}
+<select name="simulated_spf">
+<option value="" {{if eq .Req.SimulatedSPF ""}}selected{{end}}>disabled</option>
+<option value="pass" {{if eq .Req.SimulatedSPF "pass"}}selected{{end}}>pass</option>
+<option value="fail" {{if eq .Req.SimulatedSPF "fail"}}selected{{end}}>fail</option>
+<option value="softfail" {{if eq .Req.SimulatedSPF "softfail"}}selected{{end}}>softfail</option>
+<option value="neutral" {{if eq .Req.SimulatedSPF "neutral"}}selected{{end}}>neutral</option>
+</select></label>
+<label>{{t "mailflowSim.simDKIM"}}
+<select name="simulated_dkim">
+<option value="" {{if eq .Req.SimulatedDKIM ""}}selected{{end}}>disabled</option>
+<option value="pass" {{if eq .Req.SimulatedDKIM "pass"}}selected{{end}}>pass</option>
+<option value="fail" {{if eq .Req.SimulatedDKIM "fail"}}selected{{end}}>fail</option>
+</select></label>
+<label>{{t "mailflowSim.simDMARC"}}
+<select name="simulated_dmarc">
+<option value="" {{if eq .Req.SimulatedDMARC ""}}selected{{end}}>disabled</option>
+<option value="pass" {{if eq .Req.SimulatedDMARC "pass"}}selected{{end}}>pass</option>
+<option value="fail" {{if eq .Req.SimulatedDMARC "fail"}}selected{{end}}>fail</option>
+</select></label>
+<label>{{t "mailflowSim.simDMARCPolicy"}}
+<select name="simulated_dmarc_policy">
+<option value="" {{if eq .Req.SimulatedPolicy ""}}selected{{end}}>none</option>
+<option value="none" {{if eq .Req.SimulatedPolicy "none"}}selected{{end}}>none</option>
+<option value="quarantine" {{if eq .Req.SimulatedPolicy "quarantine"}}selected{{end}}>quarantine</option>
+<option value="reject" {{if eq .Req.SimulatedPolicy "reject"}}selected{{end}}>reject</option>
+</select></label>
+<label class="check"><input type="checkbox" name="run_dns_checks" value="1" {{if .Req.RunDNSChecks}}checked{{end}}> {{t "mailflowSim.runDNS"}}</label>
+<label class="check"><input type="checkbox" name="simulated_dnsbl_hit" value="1" {{if .Req.SimulatedDNSBL}}checked{{end}}> {{t "mailflowSim.simDNSBL"}}</label>
+<label class="check"><input type="checkbox" name="simulated_uribl_hit" value="1" {{if .Req.SimulatedURIBL}}checked{{end}}> {{t "mailflowSim.simURIBL"}}</label>
+<label class="full">{{t "mailflowSim.body"}} <textarea name="body" rows="4">{{.Req.Body}}</textarea></label>
+<label class="full">{{t "mailflowSim.rawEML"}} <textarea name="raw" rows="6" placeholder="From: sender@example.com&#10;To: alice@example.com&#10;Subject: Test&#10;&#10;Body">{{.Req.Raw}}</textarea></label>
+<label class="full">{{t "mailflowSim.uploadEML"}} <input type="file" name="eml_file" accept=".eml,message/rfc822"></label>
+<div class="form-actions"><button type="submit">{{t "mailflowSim.run"}}</button></div>
+</form>
+</section>
+
+{{with .Result}}
+<section class="card">
+{{template "card-head" (dict "Icon" "list-checks" "Title" "mailflowSim.summaryTitle" "Desc" "")}}
+<p class="hint"><strong>{{t "mailflowSim.finalAction"}}:</strong> <code>{{.FinalAction}}</code> | <strong>{{t "mailflowSim.direction"}}:</strong> <code>{{.Direction}}</code> | <strong>{{t "mailflowSim.score"}}:</strong> <code>{{.Antispam.Score}}/{{.Antispam.Threshold}}</code> | <strong>{{t "mailflowSim.bayes"}}:</strong> <code>{{printf "%.2f" .Antispam.BayesProb}}</code> | <strong>{{t "mailflowSim.saScore"}}:</strong> <code>{{printf "%.1f" .Antispam.SAScore}}</code></p>
+{{if .Warnings}}<ul>{{range .Warnings}}<li class="err">{{.}}</li>{{end}}</ul>{{end}}
+<div class="table-wrap"><table>
+<thead><tr><th>{{t "mailflowSim.stage"}}</th><th>{{t "mailflowSim.status"}}</th><th>{{t "mailflowSim.summary"}}</th><th>{{t "mailflowSim.warnings"}}</th></tr></thead>
+<tbody>
+{{range .Steps}}
+<tr>
+<td><code>{{.Stage}}</code></td>
+<td><code>{{.Status}}</code></td>
+<td>{{.Summary}}</td>
+<td>{{range .Warnings}}<div>{{.}}</div>{{end}}</td>
+</tr>
+{{end}}
+</tbody></table></div>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "send" "Title" "mailflowSim.outcomesTitle" "Desc" "")}}
+<div class="table-wrap"><table>
+<thead><tr><th>{{t "mailflowSim.recipient"}}</th><th>{{t "mailflowSim.routeKind"}}</th><th>{{t "mailflowSim.resolvedTo"}}</th><th>{{t "mailflowSim.spam"}}</th><th>{{t "mailflowSim.ruleMode"}}</th><th>{{t "mailflowSim.finalFolder"}}</th><th>{{t "mailflowSim.action"}}</th></tr></thead>
+<tbody>
+{{range .Outcomes}}
+<tr>
+<td>{{.Address}}</td>
+<td><code>{{.RouteKind}}</code></td>
+<td>{{range .ResolvedTo}}<div>{{.}}</div>{{end}}</td>
+<td>{{.SpamScore}}/{{.SpamThreshold}} ({{if .SpamVerdict}}spam{{else}}ham{{end}})</td>
+<td><code>{{.RuleMode}}</code></td>
+<td>{{.FinalFolder}}</td>
+<td><code>{{.Action}}</code></td>
+</tr>
+{{end}}
+</tbody></table></div>
+</section>
+
+{{if .Egress}}
+<section class="card">
+{{template "card-head" (dict "Icon" "globe" "Title" "mailflowSim.egressTitle" "Desc" "")}}
+<div class="table-wrap"><table>
+<thead><tr><th>{{t "mailflowSim.domain"}}</th><th>{{t "mailflowSim.mode"}}</th><th>{{t "mailflowSim.gatewayPool"}}</th><th>{{t "mailflowSim.candidates"}}</th></tr></thead>
+<tbody>
+{{range .Egress}}
+<tr>
+<td>{{.Domain}}</td>
+<td><code>{{.Mode}}</code></td>
+<td>{{if .PoolName}}{{.PoolName}}{{else if .GatewayHost}}{{.GatewayHost}}:{{.GatewayPort}} ({{.Encryption}}){{else}}-{{end}}</td>
+<td>{{range .Candidates}}<div><code>{{.IP}}</code> {{if .HeloName}}HELO={{.HeloName}}{{end}} {{if .Paused}}[paused]{{end}} {{if .WarmupActive}}warmup d{{.WarmupDay}} cap={{.DailyCap}}{{end}}</div>{{end}}</td>
+</tr>
+{{end}}
+</tbody></table></div>
+</section>
+{{end}}
+
+{{if $.ResultJSON}}
+<section class="card">
+{{template "card-head" (dict "Icon" "file-text" "Title" "mailflowSim.rawJSONTitle" "Desc" "")}}
+<pre><code>{{$.ResultJSON}}</code></pre>
+</section>
+{{end}}
+{{end}}
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}

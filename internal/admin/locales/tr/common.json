@@ -59,6 +59,7 @@
     "mailFlow": "Posta akışı",
     "mailq": "Posta kuyruğu",
     "messageTrace": "Mesaj izleme",
+    "mailflowSim": "Mail akışı simülatörü",
     "egressPools": "Giden IP havuzları",
     "taskq": "Görev kuyruğu",
     "quarantine": "Karantina",

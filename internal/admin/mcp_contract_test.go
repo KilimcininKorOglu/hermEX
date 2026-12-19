@@ -558,6 +558,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runZAPToolContracts()
 	env.runAntiBECToolContracts()
 	env.runDynamicGroupAndDomainAliasToolContracts()
+	env.runMailFlowSimulatorToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -2896,4 +2897,18 @@ func (e *contractEnv) runDynamicGroupAndDomainAliasToolContracts() {
 	e.callOK("enable_dkim", map[string]any{"domain": "mirror.contract.test", "selector": "hermex"})
 	e.callOK("delete_domain_alias", map[string]any{"alias": "mirror.contract.test"})
 	callMustFail(e.t, e.sess, "show_domain_alias", map[string]any{"alias": "missing.contract.test"})
+}
+
+func (e *contractEnv) runMailFlowSimulatorToolContracts() {
+	e.t.Helper()
+	raw := e.callOK("simulate_mail_flow", map[string]any{
+		"from":       "ext@outside.example",
+		"recipients": []string{"alice@contract.test"},
+		"subject":    "Contract Sim",
+		"body":       "Hello",
+	})
+	if !strings.Contains(raw, `"dry_run":true`) {
+		e.t.Fatalf("simulate_mail_flow missing dry_run=true: %s", raw)
+	}
+	callMustFail(e.t, e.sess, "simulate_mail_flow", map[string]any{"from": "ext@outside.example"})
 }

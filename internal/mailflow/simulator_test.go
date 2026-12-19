@@ -1,0 +1,251 @@
+package mailflow
+
+import (
+	"context"
+	"database/sql"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	mysqldriver "github.com/go-sql-driver/mysql"
+
+	"hermex/internal/antispam"
+	"hermex/internal/directory"
+	"hermex/internal/mapi"
+	"hermex/internal/objectstore"
+)
+
+func openMailFlowTestDB(t *testing.T) *sql.DB {
+	t.Helper()
+	dsn := os.Getenv("HERMEX_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("HERMEX_TEST_MYSQL_DSN not set")
+	}
+	cfg, err := mysqldriver.ParseDSN(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbName := cfg.DBName + "_mailflow_sim"
+	cfg.DBName = ""
+	boot, err := sql.Open("mysql", cfg.FormatDSN())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := boot.Exec("CREATE DATABASE IF NOT EXISTS `" + dbName + "`"); err != nil {
+		t.Fatal(err)
+	}
+	if err := boot.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cfg.DBName = dbName
+	db, err := sql.Open("mysql", cfg.FormatDSN())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if cErr := db.Close(); cErr != nil {
+			t.Errorf("close db: %v", cErr)
+		}
+	})
+	return db
+}
+
+func resetMailFlowDB(t *testing.T, db *sql.DB) {
+	t.Helper()
+	if _, err := db.Exec("SET FOREIGN_KEY_CHECKS = 0"); err != nil {
+		t.Fatal(err)
+	}
+	tables := []string{
+		"egress_pool_assignments", "egress_ips", "egress_ip_pools",
+		"domain_aliases", "dlp_rules", "journal_rules", "transport_rules",
+		"antibec_vips", "antibec_policies", "sender_access", "aliases", "mlists",
+		"user_properties", "users", "domains", "orgs",
+	}
+	for i := range tables {
+		if _, err := db.Exec("DELETE FROM `" + tables[i] + "`"); err != nil {
+			t.Logf("skip cleanup %s: %v", tables[i], err)
+		}
+	}
+	if _, err := db.Exec("SET FOREIGN_KEY_CHECKS = 1"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPrepareMessageRejectsHostileInputs(t *testing.T) {
+	now := time.Unix(1700000000, 0).UTC()
+	cases := []struct {
+		name string
+		req  SimulateRequest
+	}{
+		{"missing recipients", SimulateRequest{From: "a@b.test", Subject: "hi"}},
+		{"too many recipients", SimulateRequest{From: "a@b.test", Recipients: make26Addrs()}},
+		{"oversized raw", SimulateRequest{From: "a@b.test", Recipients: []string{"b@c.test"}, Raw: strings.Repeat("x", MaxRawBytes+1)}},
+		{"bad direction", SimulateRequest{From: "a@b.test", Recipients: []string{"b@c.test"}, Direction: "sideways"}},
+		{"bad spf override", SimulateRequest{From: "a@b.test", Recipients: []string{"b@c.test"}, SimulatedSPF: "magic"}},
+		{"bad dmarc policy", SimulateRequest{From: "a@b.test", Recipients: []string{"b@c.test"}, SimulatedPolicy: "drop"}},
+	}
+	for i := range cases {
+		if _, err := PrepareMessage(cases[i].req, now); err == nil {
+			t.Errorf("%s: expected error, got nil", cases[i].name)
+		}
+	}
+}
+
+func make26Addrs() []string {
+	out := make([]string, MaxRecipients+1)
+	for i := range out {
+		out[i] = "u" + string(rune('a'+(i%26))) + "@example.test"
+	}
+	return out
+}
+
+func TestSimulateFullPipelineReadOnly(t *testing.T) {
+	db := openMailFlowTestDB(t)
+	d := directory.NewSQL(db)
+	if err := d.EnsureSchema(); err != nil {
+		t.Fatal(err)
+	}
+	resetMailFlowDB(t, db)
+	aliceDir := seedMailFlowWorld(t, d)
+
+	deps := Deps{
+		Dir:         d,
+		Hostname:    "mail.flow.test",
+		LoadSARules: func() (*antispam.SARuleSet, string, error) { return antispam.EmbeddedRules(), "embedded", nil },
+		OpenStore:   objectstore.OpenExisting,
+		Now:         func() time.Time { return time.Unix(1700000000, 0).UTC() },
+	}
+	assertInboundFlow(t, deps, aliceDir)
+	assertOutboundEgressFlow(t, deps)
+	assertDMARCRejectAndSpoof(t, deps)
+}
+
+func seedMailFlowWorld(t *testing.T, d *directory.SQLDirectory) string {
+	t.Helper()
+	domID, err := d.CreateDomain("flow.test", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.CreateDomainAlias("mirror.flow.test", domID, true, false, false, false); err != nil {
+		t.Fatal(err)
+	}
+	aliceDir := t.TempDir()
+	if _, err := d.CreateUser("alice@flow.test", "StrongPass123!", aliceDir); err != nil {
+		t.Fatal(err)
+	}
+	seedAliceStore(t, aliceDir)
+	seedFlowPolicies(t, d, domID)
+	return aliceDir
+}
+
+func seedAliceStore(t *testing.T, aliceDir string) {
+	t.Helper()
+	st, err := objectstore.Open(aliceDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AddRule(objectstore.Rule{
+		FolderID: int64(mapi.PrivateFIDInbox), Name: "Flag Invoice", Sequence: 1,
+		State: mapi.RuleStateEnabled, Condition: objectstore.RuleSubjectContains("invoice"),
+		Actions: mapi.RuleActions{Blocks: []mapi.ActionBlock{objectstore.RuleMoveAction(int64(mapi.PrivateFIDJunk))}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func seedFlowPolicies(t *testing.T, d *directory.SQLDirectory, domID int64) {
+	t.Helper()
+	if err := d.SetDomainCatchAll("flow.test", "alice@flow.test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.CreateJournalRule(directory.JournalRule{
+		Name: "Archive All", ScopeType: "domain", ScopeID: domID,
+		JournalScope: "all", JournalEmail: "journal@flow.test", Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	poolID, err := d.CreateEgressIPPool(directory.EgressIPPool{Name: "primary-pool", IsDefault: true, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.AddEgressIP(directory.EgressIP{PoolID: poolID, IP: "198.51.100.10", HeloName: "mta1.flow.test", Weight: 100, Enabled: true, WarmupEnabled: true, WarmupProfile: "standard", WarmupErrorThresholdPct: 10}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertInboundFlow(t *testing.T, deps Deps, aliceDir string) {
+	t.Helper()
+	res, err := Simulate(context.Background(), deps, SimulateRequest{
+		From:       "vendor@external.example",
+		Recipients: []string{"alice@mirror.flow.test", "nobody@flow.test"},
+		Subject:    "Quarterly Invoice",
+		Body:       "Please review the invoice.",
+	})
+	if err != nil {
+		t.Fatalf("Simulate inbound: %v", err)
+	}
+	if !res.DryRun || res.Direction != "inbound" {
+		t.Fatalf("unexpected header: dry_run=%v dir=%s", res.DryRun, res.Direction)
+	}
+	if len(res.Outcomes) != 2 || res.Outcomes[0].AliasFrom != "mirror.flow.test" {
+		t.Fatalf("expected alias outcome: %+v", res.Outcomes)
+	}
+	if res.Outcomes[1].RouteKind != "catchall" {
+		t.Fatalf("expected catchall outcome: %+v", res.Outcomes[1])
+	}
+	if !slices.Contains(res.JournalTargets, "journal@flow.test") {
+		t.Fatalf("expected journal target: %+v", res.JournalTargets)
+	}
+	assertStoreInboxEmpty(t, aliceDir)
+}
+
+func assertStoreInboxEmpty(t *testing.T, aliceDir string) {
+	t.Helper()
+	st, err := objectstore.OpenExisting(aliceDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs, err := st.ListMessages(int64(mapi.PrivateFIDInbox))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) != 0 {
+		t.Fatalf("dry-run wrote %d message(s) into Inbox", len(msgs))
+	}
+}
+
+func assertOutboundEgressFlow(t *testing.T, deps Deps) {
+	t.Helper()
+	res, err := Simulate(context.Background(), deps, SimulateRequest{
+		From: "alice@flow.test", AuthUser: "alice@flow.test",
+		Recipients: []string{"partner@outside.example"}, Subject: "Proposal", Body: "Hello",
+	})
+	if err != nil {
+		t.Fatalf("Simulate outbound: %v", err)
+	}
+	if res.Direction != "outbound" || len(res.Egress) != 1 || res.Egress[0].PoolName != "primary-pool" {
+		t.Fatalf("unexpected outbound egress: dir=%s egress=%+v", res.Direction, res.Egress)
+	}
+}
+
+func assertDMARCRejectAndSpoof(t *testing.T, deps Deps) {
+	t.Helper()
+	res, err := Simulate(context.Background(), deps, SimulateRequest{
+		From: "spoof@flow.test", Recipients: []string{"alice@flow.test"},
+		Subject: "Spoof", Body: "Urgent", SimulatedDMARC: "fail", SimulatedPolicy: "reject",
+	})
+	if err != nil {
+		t.Fatalf("Simulate dmarc reject: %v", err)
+	}
+	if res.FinalAction != "reject" || !res.Antispam.DMARCReject {
+		t.Fatalf("expected reject on simulated DMARC fail: %+v", res)
+	}
+}
