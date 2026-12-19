@@ -249,28 +249,28 @@ func formatISODuration(d time.Duration) string {
 	secs %= 86400
 	hrs, rem := secs/3600, secs%3600
 	mins, remSecs := rem/60, rem%60
-	var b strings.Builder
-	b.WriteByte('P')
+	b := []byte{'P'}
 	if days > 0 {
-		fmt.Fprintf(&b, "%dD", days)
+		b = fmt.Appendf(b, "%dD", days)
 	}
 	if hrs > 0 || mins > 0 || remSecs > 0 || days == 0 {
-		writeISODurationTime(&b, hrs, mins, remSecs, days == 0)
+		b = writeISODurationTime(b, hrs, mins, remSecs, days == 0)
 	}
-	return b.String()
+	return string(b)
 }
 
-func writeISODurationTime(b *strings.Builder, hrs, mins, secs int64, allowZero bool) {
-	b.WriteByte('T')
+func writeISODurationTime(b []byte, hrs, mins, secs int64, allowZero bool) []byte {
+	b = append(b, 'T')
 	if hrs > 0 {
-		fmt.Fprintf(b, "%dH", hrs)
+		b = fmt.Appendf(b, "%dH", hrs)
 	}
 	if mins > 0 {
-		fmt.Fprintf(b, "%dM", mins)
+		b = fmt.Appendf(b, "%dM", mins)
 	}
 	if secs > 0 || (hrs == 0 && mins == 0 && allowZero) {
-		fmt.Fprintf(b, "%dS", secs)
+		b = fmt.Appendf(b, "%dS", secs)
 	}
+	return b
 }
 
 func parseRRuleToJSCalendar(raw string) map[string]any {
@@ -318,25 +318,24 @@ func parseRRuleByDay(val string) []map[string]any {
 }
 
 func jscalendarToICal(ev map[string]any, uid, method string) []byte {
-	var b strings.Builder
-	b.WriteString("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//hermEX//JMAP//EN\r\n")
+	b := []byte("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//hermEX//JMAP//EN\r\n")
 	if method != "" {
-		fmt.Fprintf(&b, "METHOD:%s\r\n", strings.ToUpper(method))
+		b = fmt.Appendf(b, "METHOD:%s\r\n", strings.ToUpper(method))
 	}
-	b.WriteString("BEGIN:VEVENT\r\n")
+	b = append(b, "BEGIN:VEVENT\r\n"...)
 	if uid == "" {
 		uid = asString(ev["uid"])
 	}
-	fmt.Fprintf(&b, "UID:%s\r\n", escapeVCard(uid))
-	fmt.Fprintf(&b, "DTSTAMP:%s\r\n", time.Now().UTC().Format("20060102T150405Z"))
-	writeICalEventTiming(&b, ev)
-	writeICalEventFields(&b, ev)
-	writeICalRecurrenceAndParticipants(&b, ev)
-	b.WriteString("END:VEVENT\r\nEND:VCALENDAR\r\n")
-	return []byte(b.String())
+	b = fmt.Appendf(b, "UID:%s\r\n", escapeVCard(uid))
+	b = fmt.Appendf(b, "DTSTAMP:%s\r\n", time.Now().UTC().Format("20060102T150405Z"))
+	b = writeICalEventTiming(b, ev)
+	b = writeICalEventFields(b, ev)
+	b = writeICalRecurrenceAndParticipants(b, ev)
+	b = append(b, "END:VEVENT\r\nEND:VCALENDAR\r\n"...)
+	return b
 }
 
-func writeICalEventTiming(b *strings.Builder, ev map[string]any) {
+func writeICalEventTiming(b []byte, ev map[string]any) []byte {
 	startT, ok := parseJSCalStartTime(asString(ev["start"]))
 	if !ok {
 		startT = time.Now().UTC()
@@ -345,83 +344,82 @@ func writeICalEventTiming(b *strings.Builder, ev map[string]any) {
 	dur := parseISODuration(asString(ev["duration"]))
 	endT := startT.Add(dur)
 	if allDay {
-		fmt.Fprintf(b, "DTSTART;VALUE=DATE:%s\r\n", startT.Format("20060102"))
-		fmt.Fprintf(b, "DTEND;VALUE=DATE:%s\r\n", endT.Format("20060102"))
-		return
+		b = fmt.Appendf(b, "DTSTART;VALUE=DATE:%s\r\n", startT.Format("20060102"))
+		return fmt.Appendf(b, "DTEND;VALUE=DATE:%s\r\n", endT.Format("20060102"))
 	}
 	tz := asString(ev["timeZone"])
 	if tz == "" || tz == "Etc/UTC" || tz == "UTC" {
-		fmt.Fprintf(b, "DTSTART:%s\r\n", startT.UTC().Format("20060102T150405Z"))
-		fmt.Fprintf(b, "DTEND:%s\r\n", endT.UTC().Format("20060102T150405Z"))
-		return
+		b = fmt.Appendf(b, "DTSTART:%s\r\n", startT.UTC().Format("20060102T150405Z"))
+		return fmt.Appendf(b, "DTEND:%s\r\n", endT.UTC().Format("20060102T150405Z"))
 	}
-	fmt.Fprintf(b, "DTSTART;TZID=%s:%s\r\n", tz, startT.Format("20060102T150405"))
-	fmt.Fprintf(b, "DTEND;TZID=%s:%s\r\n", tz, endT.Format("20060102T150405"))
+	b = fmt.Appendf(b, "DTSTART;TZID=%s:%s\r\n", tz, startT.Format("20060102T150405"))
+	return fmt.Appendf(b, "DTEND;TZID=%s:%s\r\n", tz, endT.Format("20060102T150405"))
 }
 
-func writeICalEventFields(b *strings.Builder, ev map[string]any) {
+func writeICalEventFields(b []byte, ev map[string]any) []byte {
 	if s := asString(ev["title"]); s != "" {
-		fmt.Fprintf(b, "SUMMARY:%s\r\n", escapeVCard(s))
+		b = fmt.Appendf(b, "SUMMARY:%s\r\n", escapeVCard(s))
 	}
 	if s := asString(ev["description"]); s != "" {
-		fmt.Fprintf(b, "DESCRIPTION:%s\r\n", escapeVCard(s))
+		b = fmt.Appendf(b, "DESCRIPTION:%s\r\n", escapeVCard(s))
 	}
 	if locs, ok := ev["locations"].(map[string]any); ok {
 		for _, k := range sortedMapKeys(locs) {
 			if m, ok2 := locs[k].(map[string]any); ok2 && asString(m["name"]) != "" {
-				fmt.Fprintf(b, "LOCATION:%s\r\n", escapeVCard(asString(m["name"])))
+				b = fmt.Appendf(b, "LOCATION:%s\r\n", escapeVCard(asString(m["name"])))
 				break
 			}
 		}
 	}
 	if asString(ev["freeBusyStatus"]) == "free" {
-		b.WriteString("TRANSP:TRANSPARENT\r\n")
+		b = append(b, "TRANSP:TRANSPARENT\r\n"...)
 	} else {
-		b.WriteString("TRANSP:OPAQUE\r\n")
+		b = append(b, "TRANSP:OPAQUE\r\n"...)
 	}
 	if p := asString(ev["privacy"]); p != "" {
-		fmt.Fprintf(b, "CLASS:%s\r\n", strings.ToUpper(p))
+		b = fmt.Appendf(b, "CLASS:%s\r\n", strings.ToUpper(p))
 	}
 	if st := asString(ev["status"]); st != "" {
-		fmt.Fprintf(b, "STATUS:%s\r\n", strings.ToUpper(st))
+		b = fmt.Appendf(b, "STATUS:%s\r\n", strings.ToUpper(st))
 	}
+	return b
 }
 
-func writeICalRecurrenceAndParticipants(b *strings.Builder, ev map[string]any) {
+func writeICalRecurrenceAndParticipants(b []byte, ev map[string]any) []byte {
 	if rules, ok := ev["recurrenceRules"].([]any); ok && len(rules) > 0 {
 		if r, ok2 := rules[0].(map[string]any); ok2 {
 			if rline := formatJSCalRRule(r); rline != "" {
-				fmt.Fprintf(b, "RRULE:%s\r\n", rline)
+				b = fmt.Appendf(b, "RRULE:%s\r\n", rline)
 			}
 		}
 	}
 	if parts, ok := ev["participants"].(map[string]any); ok {
 		for _, k := range sortedMapKeys(parts) {
-			writeICalParticipant(b, parts[k])
+			b = writeICalParticipant(b, parts[k])
 		}
 	}
+	return b
 }
 
-func writeICalParticipant(b *strings.Builder, raw any) {
+func writeICalParticipant(b []byte, raw any) []byte {
 	m, ok := raw.(map[string]any)
 	if !ok {
-		return
+		return b
 	}
 	em := asString(m["email"])
 	if em == "" {
-		return
+		return b
 	}
 	roles, _ := m["roles"].(map[string]any)
 	isOwner, _ := asBool(roles["owner"])
 	if isOwner {
-		fmt.Fprintf(b, "ORGANIZER;CN=\"%s\":mailto:%s\r\n", escapeVCard(asString(m["name"])), em)
-		return
+		return fmt.Appendf(b, "ORGANIZER;CN=\"%s\":mailto:%s\r\n", escapeVCard(asString(m["name"])), em)
 	}
 	ps := strings.ToUpper(asString(m["participationStatus"]))
 	if ps == "" {
 		ps = "NEEDS-ACTION"
 	}
-	fmt.Fprintf(b, "ATTENDEE;CN=\"%s\";PARTSTAT=%s:mailto:%s\r\n", escapeVCard(asString(m["name"])), ps, em)
+	return fmt.Appendf(b, "ATTENDEE;CN=\"%s\";PARTSTAT=%s:mailto:%s\r\n", escapeVCard(asString(m["name"])), ps, em)
 }
 
 func formatJSCalRRule(r map[string]any) string {

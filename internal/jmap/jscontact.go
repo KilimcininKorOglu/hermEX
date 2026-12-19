@@ -299,31 +299,28 @@ func contextsFromVCardTypes(types map[string]bool) map[string]bool {
 }
 
 func jscontactToVCard(card map[string]any, uid string) []byte {
-	var b strings.Builder
-	b.WriteString("BEGIN:VCARD\r\nVERSION:3.0\r\n")
+	b := []byte("BEGIN:VCARD\r\nVERSION:3.0\r\n")
 	if uid == "" {
 		uid = asString(card["uid"])
 	}
 	if uid != "" {
-		fmt.Fprintf(&b, "UID:%s\r\n", escapeVCard(uid))
+		b = fmt.Appendf(b, "UID:%s\r\n", escapeVCard(uid))
 	}
 	if kind := asString(card["kind"]); kind != "" && kind != "individual" {
-		fmt.Fprintf(&b, "KIND:%s\r\n", escapeVCard(kind))
+		b = fmt.Appendf(b, "KIND:%s\r\n", escapeVCard(kind))
 	}
-	writeVCardName(&b, card)
-	writeVCardOrgsAndTitles(&b, card)
-	writeVCardEmailsAndPhones(&b, card)
-	writeVCardAddresses(&b, card)
-	writeVCardMisc(&b, card)
-	b.WriteString("END:VCARD\r\n")
-	return []byte(b.String())
+	b = writeVCardName(b, card)
+	b = writeVCardOrgsAndTitles(b, card)
+	b = writeVCardEmailsAndPhones(b, card)
+	b = writeVCardAddresses(b, card)
+	b = writeVCardMisc(b, card)
+	return append(b, "END:VCARD\r\n"...)
 }
 
-func writeVCardName(b *strings.Builder, card map[string]any) {
+func writeVCardName(b []byte, card map[string]any) []byte {
 	nameMap, ok := card["name"].(map[string]any)
 	if !ok {
-		fmt.Fprintf(b, "FN:%s\r\n", escapeVCard(asString(card["uid"])))
-		return
+		return fmt.Appendf(b, "FN:%s\r\n", escapeVCard(asString(card["uid"])))
 	}
 	slots := collectNameComponentSlots(nameMap)
 	full := asString(nameMap["full"])
@@ -331,15 +328,15 @@ func writeVCardName(b *strings.Builder, card map[string]any) {
 		full = strings.TrimSpace(slots["given"] + " " + slots["surname"])
 	}
 	if full != "" {
-		fmt.Fprintf(b, "FN:%s\r\n", escapeVCard(full))
+		b = fmt.Appendf(b, "FN:%s\r\n", escapeVCard(full))
 	}
 	if len(slots) > 0 {
-		fmt.Fprintf(b, "N:%s;%s;%s;%s;%s\r\n",
+		b = fmt.Appendf(b, "N:%s;%s;%s;%s;%s\r\n",
 			escapeVCard(slots["surname"]), escapeVCard(slots["given"]),
 			escapeVCard(slots["additional"]), escapeVCard(slots["title"]), escapeVCard(slots["credential"]),
 		)
 	}
-	writeVCardNickNames(b, card["nickNames"])
+	return writeVCardNickNames(b, card["nickNames"])
 }
 
 func collectNameComponentSlots(nameMap map[string]any) map[string]string {
@@ -356,10 +353,10 @@ func collectNameComponentSlots(nameMap map[string]any) map[string]string {
 	return slots
 }
 
-func writeVCardNickNames(b *strings.Builder, raw any) {
+func writeVCardNickNames(b []byte, raw any) []byte {
 	nicks, ok := raw.(map[string]any)
 	if !ok {
-		return
+		return b
 	}
 	var list []string
 	for _, k := range sortedMapKeys(nicks) {
@@ -368,15 +365,16 @@ func writeVCardNickNames(b *strings.Builder, raw any) {
 		}
 	}
 	if len(list) > 0 {
-		fmt.Fprintf(b, "NICKNAME:%s\r\n", strings.Join(list, ","))
+		b = fmt.Appendf(b, "NICKNAME:%s\r\n", strings.Join(list, ","))
 	}
+	return b
 }
 
-func writeVCardOrgsAndTitles(b *strings.Builder, card map[string]any) {
+func writeVCardOrgsAndTitles(b []byte, card map[string]any) []byte {
 	if orgs, ok := card["organizations"].(map[string]any); ok {
 		for _, k := range sortedMapKeys(orgs) {
 			if m, ok2 := orgs[k].(map[string]any); ok2 && asString(m["name"]) != "" {
-				fmt.Fprintf(b, "ORG:%s\r\n", escapeVCard(asString(m["name"])))
+				b = fmt.Appendf(b, "ORG:%s\r\n", escapeVCard(asString(m["name"])))
 				break
 			}
 		}
@@ -384,19 +382,20 @@ func writeVCardOrgsAndTitles(b *strings.Builder, card map[string]any) {
 	if titles, ok := card["titles"].(map[string]any); ok {
 		for _, k := range sortedMapKeys(titles) {
 			if m, ok2 := titles[k].(map[string]any); ok2 && asString(m["name"]) != "" {
-				fmt.Fprintf(b, "TITLE:%s\r\n", escapeVCard(asString(m["name"])))
+				b = fmt.Appendf(b, "TITLE:%s\r\n", escapeVCard(asString(m["name"])))
 				break
 			}
 		}
 	}
+	return b
 }
 
-func writeVCardEmailsAndPhones(b *strings.Builder, card map[string]any) {
+func writeVCardEmailsAndPhones(b []byte, card map[string]any) []byte {
 	if emails, ok := card["emails"].(map[string]any); ok {
 		for _, k := range sortedMapKeys(emails) {
 			if m, ok2 := emails[k].(map[string]any); ok2 {
 				if addr := asString(m["address"]); addr != "" {
-					fmt.Fprintf(b, "EMAIL%s:%s\r\n", formatVCardTypeSuffix(m["contexts"], nil), escapeVCard(addr))
+					b = fmt.Appendf(b, "EMAIL%s:%s\r\n", formatVCardTypeSuffix(m["contexts"], nil), escapeVCard(addr))
 				}
 			}
 		}
@@ -405,17 +404,18 @@ func writeVCardEmailsAndPhones(b *strings.Builder, card map[string]any) {
 		for _, k := range sortedMapKeys(phones) {
 			if m, ok2 := phones[k].(map[string]any); ok2 {
 				if num := asString(m["number"]); num != "" {
-					fmt.Fprintf(b, "TEL%s:%s\r\n", formatVCardTypeSuffix(m["contexts"], m["features"]), escapeVCard(num))
+					b = fmt.Appendf(b, "TEL%s:%s\r\n", formatVCardTypeSuffix(m["contexts"], m["features"]), escapeVCard(num))
 				}
 			}
 		}
 	}
+	return b
 }
 
-func writeVCardAddresses(b *strings.Builder, card map[string]any) {
+func writeVCardAddresses(b []byte, card map[string]any) []byte {
 	addrs, ok := card["addresses"].(map[string]any)
 	if !ok {
-		return
+		return b
 	}
 	for _, k := range sortedMapKeys(addrs) {
 		m, ok2 := addrs[k].(map[string]any)
@@ -434,7 +434,7 @@ func writeVCardAddresses(b *strings.Builder, card map[string]any) {
 		if street == "" {
 			street = asString(m["full"])
 		}
-		fmt.Fprintf(b, "ADR%s:%s;%s;%s;%s;%s;%s;%s\r\n",
+		b = fmt.Appendf(b, "ADR%s:%s;%s;%s;%s;%s;%s;%s\r\n",
 			formatVCardTypeSuffix(m["contexts"], nil),
 			escapeVCard(slots["postOfficeBox"]),
 			escapeVCard(slots["apartment"]),
@@ -445,14 +445,15 @@ func writeVCardAddresses(b *strings.Builder, card map[string]any) {
 			escapeVCard(slots["country"]),
 		)
 	}
+	return b
 }
 
-func writeVCardMisc(b *strings.Builder, card map[string]any) {
+func writeVCardMisc(b []byte, card map[string]any) []byte {
 	if online, ok := card["onlineServices"].(map[string]any); ok {
 		for _, k := range sortedMapKeys(online) {
 			if m, ok2 := online[k].(map[string]any); ok2 {
 				if u := asString(m["uri"]); u != "" {
-					fmt.Fprintf(b, "URL:%s\r\n", escapeVCard(u))
+					b = fmt.Appendf(b, "URL:%s\r\n", escapeVCard(u))
 				}
 			}
 		}
@@ -461,23 +462,23 @@ func writeVCardMisc(b *strings.Builder, card map[string]any) {
 		for _, k := range sortedMapKeys(notes) {
 			if m, ok2 := notes[k].(map[string]any); ok2 {
 				if n := asString(m["note"]); n != "" {
-					fmt.Fprintf(b, "NOTE:%s\r\n", escapeVCard(n))
+					b = fmt.Appendf(b, "NOTE:%s\r\n", escapeVCard(n))
 				}
 			}
 		}
 	}
-	writeVCardBirthdayAndCategories(b, card)
+	return writeVCardBirthdayAndCategories(b, card)
 }
 
-func writeVCardBirthdayAndCategories(b *strings.Builder, card map[string]any) {
-	writeVCardBirthday(b, card["anniversaries"])
-	writeVCardCategories(b, card["categories"])
+func writeVCardBirthdayAndCategories(b []byte, card map[string]any) []byte {
+	b = writeVCardBirthday(b, card["anniversaries"])
+	return writeVCardCategories(b, card["categories"])
 }
 
-func writeVCardBirthday(b *strings.Builder, raw any) {
+func writeVCardBirthday(b []byte, raw any) []byte {
 	ann, ok := raw.(map[string]any)
 	if !ok {
-		return
+		return b
 	}
 	for _, k := range sortedMapKeys(ann) {
 		m, ok2 := ann[k].(map[string]any)
@@ -489,16 +490,16 @@ func writeVCardBirthday(b *strings.Builder, raw any) {
 			continue
 		}
 		if y, mo, dy := asInt(d["year"], 0), asInt(d["month"], 0), asInt(d["day"], 0); y > 0 && mo > 0 && dy > 0 {
-			fmt.Fprintf(b, "BDAY:%04d-%02d-%02d\r\n", y, mo, dy)
-			return
+			return fmt.Appendf(b, "BDAY:%04d-%02d-%02d\r\n", y, mo, dy)
 		}
 	}
+	return b
 }
 
-func writeVCardCategories(b *strings.Builder, raw any) {
+func writeVCardCategories(b []byte, raw any) []byte {
 	cats, ok := raw.(map[string]any)
 	if !ok || len(cats) == 0 {
-		return
+		return b
 	}
 	var list []string
 	for _, k := range sortedMapKeys(cats) {
@@ -507,8 +508,9 @@ func writeVCardCategories(b *strings.Builder, raw any) {
 		}
 	}
 	if len(list) > 0 {
-		fmt.Fprintf(b, "CATEGORIES:%s\r\n", strings.Join(list, ","))
+		b = fmt.Appendf(b, "CATEGORIES:%s\r\n", strings.Join(list, ","))
 	}
+	return b
 }
 
 func formatVCardTypeSuffix(ctxRaw, featRaw any) string {

@@ -806,9 +806,13 @@ func buildITIPMail(from string, to []string, subject, method string, ics []byte)
 		subject = "Calendar Event"
 	}
 	var msg bytes.Buffer
-	fmt.Fprintf(&msg, "From: %s\r\nTo: %s\r\nSubject: %s\r\nDate: %s\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"%s\"\r\n\r\n",
-		from, strings.Join(to, ", "), subject, time.Now().UTC().Format(time.RFC1123Z), mw.Boundary())
-	msg.Write(body.Bytes())
+	if _, err := fmt.Fprintf(&msg, "From: %s\r\nTo: %s\r\nSubject: %s\r\nDate: %s\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"%s\"\r\n\r\n",
+		from, strings.Join(to, ", "), subject, time.Now().UTC().Format(time.RFC1123Z), mw.Boundary()); err != nil {
+		return nil, err
+	}
+	if _, err := msg.Write(body.Bytes()); err != nil {
+		return nil, err
+	}
 	return msg.Bytes(), nil
 }
 
