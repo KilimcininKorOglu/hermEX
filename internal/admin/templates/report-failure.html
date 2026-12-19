@@ -22,6 +22,8 @@
 <tr><th>{{t "reportDetail.originalRecipient"}}</th><td>{{.R.OriginalRcptTo}}</td></tr>
 <tr><th>{{t "reportDetail.dkimDomain"}}</th><td>{{.R.DKIMDomain}}</td></tr>
 <tr><th>{{t "reportDetail.deliveryResult"}}</th><td>{{.R.DeliveryResult}}</td></tr>
+<tr><th>{{t "reportDetail.identityAlignment"}}</th><td>{{.R.IdentityAlignment}}</td></tr>
+<tr><th>{{t "reportDetail.userAgent"}}</th><td>{{.R.UserAgent}}</td></tr>
 <tr><th>{{t "reportDetail.authResults"}}</th><td><small>{{.R.AuthenticationResults}}</small></td></tr>
 {{template "report-sender" .}}</tbody>
 </table>
@@ -29,6 +31,9 @@
 
 <section class="card">
 {{template "card-head" (dict "Icon" "scroll-text" "Title" "reportDetail.headersTitle" "Desc" "reportDetail.headersDesc")}}
+{{if .CanViewRaw}}
+<p class="hint">{{if .RawMode}}<a href="/admin/ui/reports/failure/{{.R.ID}}">{{t "reportDetail.viewRedacted"}}</a>{{else}}<a href="/admin/ui/reports/failure/{{.R.ID}}?raw=1">{{t "reportDetail.viewRaw"}}</a>{{end}}</p>
+{{end}}
 <pre class="report-headers">{{.R.OriginalHeaders}}</pre>
 </section>
 </div>

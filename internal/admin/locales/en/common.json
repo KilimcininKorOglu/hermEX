@@ -79,6 +79,7 @@
     "expiringGrants": "Expiring forwards & delegates",
     "mrm": "MRM Retention & Archive",
     "reports": "Reports",
+    "dmarcSpf": "DMARC & SPF Tools",
     "executiveBrief": "Executive security brief",
     "devicesPolicy": "Devices and policy",
     "mobileDevices": "Mobile devices",

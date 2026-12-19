@@ -13,6 +13,7 @@ import (
 	"hermex/internal/dane"
 	"hermex/internal/directory"
 	"hermex/internal/dkimrotate"
+	"hermex/internal/dmarctools"
 )
 
 // TLSALookup optionally resolves TLSA records with DNSSEC Authenticated Data state.
@@ -216,7 +217,7 @@ func (c *dnsChecker) checkMX() {
 // a TXT record at the domain's own selector, which PrescribeDomainDNS instructs the
 // owner to create, so the health check verifies the same record it prescribes.
 func (c *dnsChecker) checkAuth() {
-	c.txt("SPF", c.domain, "v=spf1", "no v=spf1 TXT record")
+	c.checkSPFWithLookups()
 	selector := c.selector
 	if selector == "" {
 		selector = dkimSelector
@@ -225,6 +226,29 @@ func (c *dnsChecker) checkAuth() {
 	c.txt("DKIM", dkimName, "v=DKIM1", "no v=DKIM1 TXT record at "+dkimName)
 	c.txt("DMARC", "_dmarc."+c.domain, "v=DMARC1", "no _dmarc TXT record")
 	c.txt("BIMI", "default._bimi."+c.domain, "v=BIMI1", "no default._bimi TXT record")
+}
+
+func (c *dnsChecker) checkSPFWithLookups() {
+	recs, err := c.r.LookupTXT(c.ctx, c.domain)
+	spfRec := findTXT(recs, "v=spf1")
+	if spfRec == "" {
+		if lookupFailed(err) {
+			c.failed("SPF", c.domain, err)
+			return
+		}
+		c.add("SPF", false, "no v=spf1 TXT record")
+		return
+	}
+	analysis := dmarctools.AnalyzeSPF(c.ctx, c.r, c.domain, "")
+	detail := spfRec
+	if analysis.LookupCount > 0 || analysis.PermError {
+		detail = spfRec + " (" + strconv.Itoa(analysis.LookupCount) + "/10 lookups)"
+	}
+	if analysis.PermError {
+		c.add("SPF", false, detail+": "+strings.Join(analysis.Errors, "; "))
+		return
+	}
+	c.add("SPF", true, detail)
 }
 
 // checkMTASTS reports the domain's MTA-STS host, policy presence TXT and TLS-RPT records

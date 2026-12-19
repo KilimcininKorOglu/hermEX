@@ -306,6 +306,8 @@ func writeDNSRecordsWithCert(w io.Writer, d mailSetupDir, domain, hostname, tlsC
 			EgressIPs:           resolveCLIDomainEgressIPs(d, domain),
 			ACMEChallengeTarget: resolveCLIACMEChallengeTarget(d, domain),
 			ExtraDKIMKeys:       resolveCLIDKIMKeys(d, domain),
+			DMARCPolicy:         resolveCLIDMARCPolicy(d, domain),
+			SPFFlattener:        resolveCLISPFFlattener(d, domain),
 		}
 		recs = admin.PrescribeDomainDNSWithOptions(domain, hostname, name, value, sts, opts)
 	}
@@ -339,6 +341,59 @@ func resolveCLIACMEChallengeTarget(d mailSetupDir, domain string) string {
 		return ""
 	}
 	return admin.ACMEChallengeTargetFromProvider(p)
+}
+
+func resolveCLIDomainIDForDNS(d mailSetupDir, domain string) int64 {
+	type domainIDLookup interface {
+		DomainID(domain string) (int64, bool, error)
+	}
+	l, ok := d.(domainIDLookup)
+	if !ok {
+		return 0
+	}
+	id, found, err := l.DomainID(domain)
+	if err != nil || !found {
+		return 0
+	}
+	return id
+}
+
+func resolveCLIDMARCPolicy(d mailSetupDir, domain string) *directory.DomainDMARCPolicy {
+	type dmarcPolicyReader interface {
+		GetDomainDMARCPolicy(domainID int64, domain string) (directory.DomainDMARCPolicy, bool, error)
+	}
+	r, ok := d.(dmarcPolicyReader)
+	if !ok {
+		return nil
+	}
+	id := resolveCLIDomainIDForDNS(d, domain)
+	if id <= 0 {
+		return nil
+	}
+	pol, found, err := r.GetDomainDMARCPolicy(id, domain)
+	if err != nil || !found {
+		return nil
+	}
+	return &pol
+}
+
+func resolveCLISPFFlattener(d mailSetupDir, domain string) *directory.DomainSPFFlattener {
+	type spfFlattenerReader interface {
+		GetDomainSPFFlattener(domainID int64, domain string) (directory.DomainSPFFlattener, bool, error)
+	}
+	r, ok := d.(spfFlattenerReader)
+	if !ok {
+		return nil
+	}
+	id := resolveCLIDomainIDForDNS(d, domain)
+	if id <= 0 {
+		return nil
+	}
+	fl, found, err := r.GetDomainSPFFlattener(id, domain)
+	if err != nil || !found {
+		return nil
+	}
+	return &fl
 }
 
 func parseGenerateDKIMArgs(args []string) (string, string, error) {

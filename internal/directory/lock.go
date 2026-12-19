@@ -82,6 +82,8 @@ const (
 	LockWORMArchive = "hermex_worm_archive"
 	// LockExpiringGrants guards pre-expiry reminders and expired grant revocations.
 	LockExpiringGrants = "hermex_expiring_grants"
+	// LockSPFFlattener guards periodic upstream SPF IP drift checks across admin instances.
+	LockSPFFlattener = "hermex_spf_flattener"
 )
 
 // NodeLockName scopes an advisory lock base name by backend node ID while keeping

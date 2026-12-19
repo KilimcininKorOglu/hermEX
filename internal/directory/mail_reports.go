@@ -176,11 +176,12 @@ func (d *SQLDirectory) StoreDMARCFailure(src ReportSource, f *mailreport.Failure
 	res, err := d.db.Exec(
 		`INSERT INTO dmarc_failure_reports (domain_id, received_at, arrival_date, source_ip, auth_failure,
 		   original_mail_from, original_rcpt_to, dkim_domain, delivery_result, authentication_results,
-		   original_headers, mail_from, remote_addr, via, sender_dkim, sender_dkim_domains)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		   original_headers, identity_alignment, user_agent, mail_from, remote_addr, via, sender_dkim, sender_dkim_domains)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		src.DomainID, src.ReceivedAt, arrival, capString(f.SourceIP, 64), capString(f.AuthFailure, 64),
 		capString(f.OriginalMailFrom, 320), capString(f.OriginalRcptTo, 4096), capString(f.DKIMDomain, 255),
 		capString(f.DeliveryResult, 64), capString(f.AuthenticationResults, 8192), f.OriginalHeaders,
+		capString(f.IdentityAlignment, 32), capString(f.UserAgent, 255),
 		capString(src.MailFrom, 320), capString(src.RemoteAddr, 64),
 		capString(src.Via, 8), capString(src.SenderDKIM, 8), src.dkimDomains())
 	if err != nil {

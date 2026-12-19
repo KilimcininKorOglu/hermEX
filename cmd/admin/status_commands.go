@@ -36,7 +36,7 @@ var statusCommands = []command{
 	{
 		name:    "list-mail-reports",
 		args:    "[options]...",
-		note:    "list DMARC and TLS aggregate / failure reports: --kind, --domain, --limit, --summary",
+		note:    "list DMARC and TLS aggregate / failure reports: --kind, --domain, --limit, --summary, --source-ip, --auth-failure, --dkim-domain, --search",
 		minArgs: 1, maxArgs: 0,
 		run: runListMailReports,
 	},
@@ -337,27 +337,73 @@ func runTailLogs(c *cmdContext) {
 	}
 }
 
+type mailReportsCLIOpts struct {
+	kind        string
+	domain      string
+	limit       int
+	summary     bool
+	sourceIP    string
+	authFailure string
+	dkimDomain  string
+	search      string
+}
+
 func parseMailReportsFlags(args []string, kind, domain *string, limit *int, summary *bool) error {
+	o, err := parseMailReportsOpts(args)
+	if err != nil {
+		return err
+	}
+	*kind, *domain, *limit, *summary = o.kind, o.domain, o.limit, o.summary
+	return nil
+}
+
+func parseMailReportsOpts(args []string) (mailReportsCLIOpts, error) {
+	o := mailReportsCLIOpts{kind: "dmarc", limit: 50}
 	for idx := range args {
-		a := args[idx]
-		switch {
-		case a == "--summary":
-			*summary = true
-		case strings.HasPrefix(a, "--kind="):
-			*kind = strings.ToLower(strings.TrimPrefix(a, "--kind="))
-		case strings.HasPrefix(a, "--domain="):
-			*domain = strings.TrimPrefix(a, "--domain=")
-		case strings.HasPrefix(a, "--limit="):
-			n, err := strconv.Atoi(strings.TrimPrefix(a, "--limit="))
-			if err != nil || n < 1 {
-				return fmt.Errorf("invalid limit %q", a)
-			}
-			*limit = n
-		default:
-			return fmt.Errorf("unknown option %q", a)
+		if err := applyMailReportFlag(&o, args[idx]); err != nil {
+			return o, err
 		}
 	}
+	return o, nil
+}
+
+func applyMailReportFlag(o *mailReportsCLIOpts, a string) error {
+	if handled := applyMailReportFilterFlag(o, a); handled {
+		return nil
+	}
+	switch {
+	case a == "--summary":
+		o.summary = true
+	case strings.HasPrefix(a, "--kind="):
+		o.kind = strings.ToLower(strings.TrimPrefix(a, "--kind="))
+	case strings.HasPrefix(a, "--domain="):
+		o.domain = strings.TrimPrefix(a, "--domain=")
+	case strings.HasPrefix(a, "--limit="):
+		n, err := strconv.Atoi(strings.TrimPrefix(a, "--limit="))
+		if err != nil || n < 1 {
+			return fmt.Errorf("invalid limit %q", a)
+		}
+		o.limit = n
+	default:
+		return fmt.Errorf("unknown option %q", a)
+	}
 	return nil
+}
+
+func applyMailReportFilterFlag(o *mailReportsCLIOpts, a string) bool {
+	switch {
+	case strings.HasPrefix(a, "--source-ip="):
+		o.sourceIP = strings.TrimPrefix(a, "--source-ip=")
+	case strings.HasPrefix(a, "--auth-failure="):
+		o.authFailure = strings.TrimPrefix(a, "--auth-failure=")
+	case strings.HasPrefix(a, "--dkim-domain="):
+		o.dkimDomain = strings.TrimPrefix(a, "--dkim-domain=")
+	case strings.HasPrefix(a, "--search="):
+		o.search = strings.TrimPrefix(a, "--search=")
+	default:
+		return false
+	}
+	return true
 }
 
 func printReportListings(kind string, reps []directory.ReportListing) {
@@ -385,47 +431,67 @@ func printDMARCFailures(fails []directory.DMARCFailure) {
 }
 
 func runListMailReports(c *cmdContext) {
-	kind := "dmarc"
-	domain := ""
-	limit := 50
-	summary := false
-	if len(c.args) > 1 {
-		if err := parseMailReportsFlags(c.args[1:], &kind, &domain, &limit, &summary); err != nil {
-			log.Fatalf("hermex-admin: list-mail-reports: %v", err)
-		}
+	opts, err := parseMailReportsOpts(c.args[1:])
+	if err != nil {
+		log.Fatalf("hermex-admin: list-mail-reports: %v", err)
 	}
-	filter := directory.ReportFilter{All: true, Limit: limit}
-	if domain != "" {
-		domID, err := resolveDomainID(c.dir, domain)
-		if err != nil {
-			log.Fatalf("hermex-admin: list-mail-reports: %v", err)
+	filter := directory.ReportFilter{All: true, Limit: opts.limit}
+	if opts.domain != "" {
+		domID, rErr := resolveDomainID(c.dir, opts.domain)
+		if rErr != nil {
+			log.Fatalf("hermex-admin: list-mail-reports: %v", rErr)
 		}
 		filter.All = false
 		filter.DomainIDs = []int64{domID}
 	}
-	if summary {
-		printMailReportSummary(c.dir, kind, filter)
+	ff := directory.DMARCFailureFilter{
+		ReportFilter: filter,
+		SourceIP:     opts.sourceIP,
+		AuthFailure:  opts.authFailure,
+		DKIMDomain:   opts.dkimDomain,
+		Search:       opts.search,
+	}
+	if opts.summary {
+		printMailReportSummary(c.dir, opts.kind, ff)
 		return
 	}
-	printMailReportsByKind(c.dir, kind, filter)
+	printMailReportsByKind(c.dir, opts.kind, ff)
 }
 
-func printMailReportSummary(dir *directory.SQLDirectory, kind string, filter directory.ReportFilter) {
+func printMailReportSummary(dir *directory.SQLDirectory, kind string, ff directory.DMARCFailureFilter) {
 	switch kind {
 	case "dmarc":
-		s, err := dir.DMARCSummary(filter)
+		s, err := dir.DMARCSummary(ff.ReportFilter)
 		if err != nil {
 			log.Fatalf("hermex-admin: list-mail-reports dmarc summary: %v", err)
 		}
 		printDMARCSummaryTable(s)
 	case "tlsrpt":
-		s, err := dir.TLSSummary(filter)
+		s, err := dir.TLSSummary(ff.ReportFilter)
 		if err != nil {
 			log.Fatalf("hermex-admin: list-mail-reports tlsrpt summary: %v", err)
 		}
 		printTLSSummaryTable(s)
+	case "failure":
+		s, err := dir.DMARCFailureSummary(ff)
+		if err != nil {
+			log.Fatalf("hermex-admin: list-mail-reports failure summary: %v", err)
+		}
+		printDMARCFailureSummaryTable(s)
 	default:
-		log.Fatalf("hermex-admin: list-mail-reports: --summary supports dmarc or tlsrpt")
+		log.Fatalf("hermex-admin: list-mail-reports: --summary supports dmarc, tlsrpt, or failure")
+	}
+}
+
+func printDMARCFailureSummaryTable(rows []directory.DMARCFailureSummaryItem) {
+	if len(rows) == 0 {
+		outln("no DMARC failure summary data found")
+		return
+	}
+	outf("%-20s %-18s %-15s %-20s %s\n", "DOMAIN", "SOURCE-IP", "FAILURE", "DKIM-DOMAIN", "COUNT")
+	for i := range rows {
+		r := rows[i]
+		outf("%-20s %-18s %-15s %-20s %d\n", r.Domain, r.SourceIP, r.AuthFailure, r.DKIMDomain, r.Count)
 	}
 }
 
@@ -457,22 +523,22 @@ func printTLSSummaryTable(rows []directory.TLSPolicySummary) {
 	}
 }
 
-func printMailReportsByKind(dir *directory.SQLDirectory, kind string, filter directory.ReportFilter) {
+func printMailReportsByKind(dir *directory.SQLDirectory, kind string, ff directory.DMARCFailureFilter) {
 	switch kind {
 	case "dmarc":
-		reps, err := dir.ListDMARCReports(filter)
+		reps, err := dir.ListDMARCReports(ff.ReportFilter)
 		if err != nil {
 			log.Fatalf("hermex-admin: list-mail-reports dmarc: %v", err)
 		}
 		printReportListings("DMARC", reps)
 	case "tlsrpt":
-		reps, err := dir.ListTLSReports(filter)
+		reps, err := dir.ListTLSReports(ff.ReportFilter)
 		if err != nil {
 			log.Fatalf("hermex-admin: list-mail-reports tlsrpt: %v", err)
 		}
 		printReportListings("TLS-RPT", reps)
 	case "failure":
-		fails, err := dir.ListDMARCFailures(filter)
+		fails, err := dir.ListDMARCFailuresFiltered(ff)
 		if err != nil {
 			log.Fatalf("hermex-admin: list-mail-reports failure: %v", err)
 		}

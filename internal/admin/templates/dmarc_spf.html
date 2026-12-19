@@ -1,0 +1,160 @@
+{{define "dmarc_spf.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head">
+<div>
+<h1>{{t "dmarcspf.title"}}</h1>
+<p class="page-desc">{{t "dmarcspf.desc"}}</p>
+</div>
+</header>
+{{if .Error}}<p class="error">{{t .Error}}</p>{{end}}
+{{if .OK}}<p class="ok">{{t .OK}}</p>{{end}}
+
+{{if not .Domains}}
+<section class="card"><p class="empty">{{t "dmarcspf.noDomains"}}</p></section>
+{{else}}
+<div class="stack">
+<section class="card">
+<form class="create-form" method="get" action="/admin/ui/dmarc-spf">
+<label>{{t "dmarcspf.domain"}}
+<select name="domain_id">
+{{range .Domains}}<option value="{{.ID}}"{{if and $.SelectedDomain (eq .ID $.SelectedDomain.ID)}} selected{{end}}>{{.Name}}</option>
+{{end}}</select></label>
+<button type="submit" class="secondary">{{t "dmarcspf.selectDomain"}}</button>
+</form>
+</section>
+
+{{if .SelectedDomain}}
+<section class="card">
+{{template "card-head" (dict "Icon" "shield-check" "Title" "dmarcspf.policyTitle" "Desc" "dmarcspf.policyDesc")}}
+<p class="hint">{{t "dmarcspf.previewLabel"}}: <code>{{.DMARCRecord}}</code></p>
+{{if .CanWrite}}
+<form class="form-grid cols-2" hx-put="/admin/ui/dmarc-spf/{{.SelectedDomain.ID}}/dmarc-policy" hx-target="body" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "dmarcspf.policyP"}}
+<select name="p">
+<option value="none"{{if eq .Policy.P "none"}} selected{{end}}>none</option>
+<option value="quarantine"{{if eq .Policy.P "quarantine"}} selected{{end}}>quarantine</option>
+<option value="reject"{{if eq .Policy.P "reject"}} selected{{end}}>reject</option>
+</select></label>
+<label>{{t "dmarcspf.policySP"}}
+<select name="sp">
+<option value=""{{if eq .Policy.SP ""}} selected{{end}}>{{t "dmarcspf.inheritP"}}</option>
+<option value="none"{{if eq .Policy.SP "none"}} selected{{end}}>none</option>
+<option value="quarantine"{{if eq .Policy.SP "quarantine"}} selected{{end}}>quarantine</option>
+<option value="reject"{{if eq .Policy.SP "reject"}} selected{{end}}>reject</option>
+</select></label>
+<label>{{t "dmarcspf.pct"}} <input type="number" name="pct" min="0" max="100" value="{{.Policy.Pct}}"></label>
+<label>{{t "dmarcspf.fo"}} <input type="text" name="fo" value="{{.Policy.FO}}" placeholder="1"></label>
+<label>{{t "dmarcspf.adkim"}}
+<select name="adkim">
+<option value="r"{{if eq .Policy.ADKIM "r"}} selected{{end}}>r (relaxed)</option>
+<option value="s"{{if eq .Policy.ADKIM "s"}} selected{{end}}>s (strict)</option>
+</select></label>
+<label>{{t "dmarcspf.aspf"}}
+<select name="aspf">
+<option value="r"{{if eq .Policy.ASPF "r"}} selected{{end}}>r (relaxed)</option>
+<option value="s"{{if eq .Policy.ASPF "s"}} selected{{end}}>s (strict)</option>
+</select></label>
+<label class="full">{{t "dmarcspf.ruaURI"}} <input type="text" name="rua_uri" value="{{.Policy.RUAURI}}"></label>
+<label class="full">{{t "dmarcspf.rufURI"}} <input type="text" name="ruf_uri" value="{{.Policy.RUFURI}}"></label>
+<div class="checks">
+<label class="check"><input type="checkbox" name="ruf_enabled"{{if .Policy.RUFEnabled}} checked{{end}}> {{t "dmarcspf.rufEnabled"}}</label>
+<label class="check"><input type="checkbox" name="redact_ruf_pii"{{if .Policy.RedactRUFPII}} checked{{end}}> {{t "dmarcspf.redactPII"}}</label>
+</div>
+<button type="submit">{{t "dmarcspf.savePolicy"}}</button>
+</form>
+{{end}}
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "chart-column" "Title" "dmarcspf.simTitle" "Desc" "dmarcspf.simDesc")}}
+<form class="form-grid cols-2" hx-post="/admin/ui/dmarc-spf/{{.SelectedDomain.ID}}/simulate" hx-target="body" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "dmarcspf.adkim"}}
+<select name="adkim">
+<option value="r">r (relaxed)</option>
+<option value="s">s (strict)</option>
+</select></label>
+<label>{{t "dmarcspf.aspf"}}
+<select name="aspf">
+<option value="r">r (relaxed)</option>
+<option value="s">s (strict)</option>
+</select></label>
+<label>{{t "dmarcspf.policySP"}}
+<select name="sp">
+<option value="">{{t "dmarcspf.inheritP"}}</option>
+<option value="none">none</option>
+<option value="quarantine">quarantine</option>
+<option value="reject">reject</option>
+</select></label>
+<label>{{t "dmarcspf.pct"}} <input type="number" name="pct" min="0" max="100" value="{{.SimPct}}"></label>
+<label>{{t "dmarcspf.days"}} <input type="number" name="days" min="0" max="3650" value="{{.SimDays}}"></label>
+<button type="submit" class="secondary">{{t "dmarcspf.runSim"}}</button>
+</form>
+{{with .SimResult}}
+<div class="stack" style="margin-top:1rem">
+<p><strong>{{t "dmarcspf.totalMessages"}}:</strong> {{.TotalMessages}} | <strong>{{t "dmarcspf.passRate"}}:</strong> {{printf "%.1f" .PassRatePct}}% | <strong>{{t "dmarcspf.recommended"}}:</strong> <code>{{.RecommendedPolicy}}</code></p>
+<p class="hint"><code>{{.RecommendedRecord}}</code></p>
+<table class="grid">
+<thead><tr><th>p=</th><th>Pass</th><th>Fail</th><th>None</th><th>Quarantine</th><th>Reject</th></tr></thead>
+<tbody>
+{{range .Impacts}}<tr><td><code>{{.Policy}}</code></td><td>{{.Pass}}</td><td>{{.Fail}}</td><td>{{.None}}</td><td>{{.Quarantine}}</td><td>{{.Reject}}</td></tr>
+{{end}}
+</tbody>
+</table>
+{{if .RiskySenders}}
+<table class="grid">
+<thead><tr><th>{{t "dmarcspf.colSourceIP"}}</th><th>Header From</th><th>Envelope From</th><th>Messages</th><th>DKIM</th><th>SPF</th><th>{{t "dmarcspf.colHint"}}</th></tr></thead>
+<tbody>
+{{range .RiskySenders}}<tr><td>{{.SourceIP}}</td><td>{{.HeaderFrom}}</td><td>{{.EnvelopeFrom}}</td><td>{{.Messages}}</td><td>{{.DKIMAligned}}</td><td>{{.SPFAligned}}</td><td>{{.Recommendation}}</td></tr>
+{{end}}
+</tbody>
+</table>
+{{end}}
+</div>
+{{end}}
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "globe" "Title" "dmarcspf.spfTitle" "Desc" "dmarcspf.spfDesc")}}
+{{if .Flattener.DriftDetected}}<p class="warn">{{t "dmarcspf.driftWarning"}}</p>{{end}}
+{{if .Flattener.LastError}}<p class="error">{{.Flattener.LastError}}</p>{{end}}
+<p class="hint">{{t "dmarcspf.lookups"}}: <strong>{{.Flattener.LookupCount}}/10</strong> (void: {{.Flattener.VoidLookupCount}}/2){{if .Flattener.IPHash}} | hash: <code>{{.Flattener.IPHash}}</code>{{end}}</p>
+{{if .CanWrite}}
+<form class="form-grid cols-2" hx-put="/admin/ui/dmarc-spf/{{.SelectedDomain.ID}}/spf-flattener" hx-target="body" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="full">{{t "dmarcspf.sourceSPF"}} <input type="text" name="source_record" value="{{.Flattener.SourceRecord}}" placeholder="v=spf1 include:_spf.example.com mx ~all"></label>
+<label>{{t "dmarcspf.refreshInterval"}} <input type="number" name="refresh_interval_s" min="300" value="{{.Flattener.RefreshIntervalS}}"></label>
+<label class="check"><input type="checkbox" name="enabled"{{if .Flattener.Enabled}} checked{{end}}> {{t "dmarcspf.flattenerEnabled"}}</label>
+<button type="submit">{{t "dmarcspf.saveFlattener"}}</button>
+</form>
+<form hx-post="/admin/ui/dmarc-spf/{{.SelectedDomain.ID}}/spf-refresh" hx-target="body" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}' style="margin-top:0.75rem">
+<button type="submit" class="secondary">{{t "dmarcspf.refreshNow"}}</button>
+</form>
+{{end}}
+{{if .Flattener.Chunks}}
+<table class="grid" style="margin-top:1rem">
+<thead><tr><th>Name</th><th>TXT</th></tr></thead>
+<tbody>
+{{range .Flattener.Chunks}}<tr><td><code>{{.Name}}</code></td><td><code>{{.Value}}</code></td></tr>
+{{end}}
+</tbody>
+</table>
+{{end}}
+{{with .SPFResult}}
+<div class="stack" style="margin-top:1rem">
+<p class="hint"><strong>{{t "dmarcspf.valid"}}:</strong> {{.Valid}} | <strong>PermError:</strong> {{.PermError}} | <strong>{{t "dmarcspf.lookups"}}:</strong> {{.LookupCount}}/10</p>
+{{range .Errors}}<p class="error">{{.}}</p>{{end}}
+{{range .Warnings}}<p class="warn">{{.}}</p>{{end}}
+</div>
+{{end}}
+</section>
+{{end}}
+</div>
+{{end}}
+</main>
+</div>
+{{template "foot" .}}{{end}}

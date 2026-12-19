@@ -1445,6 +1445,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerPhishingSimRoutes(mux)
 	s.registerWORMRoutes(mux)
 	s.registerExpiringGrantRoutes(mux)
+	s.registerDMARCSPFRoutes(mux)
 	s.registerZAPRoutes(mux)
 	s.registerAntiBECRoutes(mux)
 	s.registerDynamicGroupRoutes(mux)

@@ -547,6 +547,8 @@ func (s *Server) mcpDNSRecords(sess mcpSession, in mcpDomainIn) (*mcp.CallToolRe
 		EgressIPs:           s.domainEgressIPs(dd.Name),
 		ACMEChallengeTarget: s.acmeChallengeTargetForDomain(dd.Name),
 		ExtraDKIMKeys:       s.extraDKIMKeys(dd.Name),
+		DMARCPolicy:         s.domainDMARCPolicyOptByName(dd.Name),
+		SPFFlattener:        s.domainSPFFlattenerOptByName(dd.Name),
 	}
 	recs := PrescribeDomainDNSWithOptions(dd.Name, s.paths.ServerHostname(), dkimName, dkimVal, sts, opts)
 	return jsonResult(recs)

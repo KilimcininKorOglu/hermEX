@@ -509,3 +509,24 @@ func TestCheckDomainDNSWithPendingAndRetiringDKIM(t *testing.T) {
 		t.Fatalf("retiring missing DKIM check = %+v (found=%v), want missing", retItem, retFound)
 	}
 }
+
+func TestCheckDomainDNSSPFLookupLimitPermError(t *testing.T) {
+	r := acmeResolver()
+	parts := make([]string, 0, 13)
+	parts = append(parts, "v=spf1")
+	for i := range 11 {
+		name := "s" + string(rune('a'+i)) + ".inc.test"
+		parts = append(parts, "include:"+name)
+		r.txt[name] = []string{"v=spf1 ip4:198.51.100.1 -all"}
+	}
+	parts = append(parts, "-all")
+	r.txt["acme.test"] = []string{strings.Join(parts, " ")}
+	rep := checkDomainDNS(context.Background(), r, "acme.test", "mail.acme.test", dkimSelector, false, false)
+	item, found := reportItem(rep, "SPF")
+	if !found || item.OK {
+		t.Fatalf("SPF >10 lookup check = %+v (found=%v), want PermError failure", item, found)
+	}
+	if !strings.Contains(item.Detail, "11/10 lookups") {
+		t.Fatalf("SPF detail %q missing lookup count", item.Detail)
+	}
+}

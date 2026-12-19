@@ -170,6 +170,8 @@ func purgeDomainRows(tx *sql.Tx, domainID int64, domainname string) error {
 		{`DELETE FROM oab_tenants WHERE scope_type = 'domain' AND scope_id = ?`, []any{domainID}},
 		{`DELETE FROM dkim_keys WHERE domain IN (SELECT alias_domain FROM domain_aliases WHERE target_domain_id = ?)`, []any{domainID}},
 		{`DELETE FROM dkim_rotation_policies WHERE domain IN (SELECT alias_domain FROM domain_aliases WHERE target_domain_id = ?)`, []any{domainID}},
+		{`DELETE FROM domain_dmarc_policies WHERE domain_id = ?`, []any{domainID}},
+		{`DELETE FROM domain_spf_flattener WHERE domain_id = ?`, []any{domainID}},
 		// Last: the domain row itself, whose foreign keys carry away the users and
 		// domain_aliases rows.
 		{`DELETE FROM domains WHERE id = ?`, []any{domainID}},

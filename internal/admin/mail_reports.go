@@ -66,6 +66,9 @@ func (s *Server) handleUIReports(w http.ResponseWriter, r *http.Request) {
 	data := map[string]any{
 		"Nav": "reports", "Kind": kind, "CSRF": csrfCookieValue(r),
 		"DomainID": q.Get("domain"), "From": q.Get("from"), "To": q.Get("to"),
+		"SourceIP": q.Get("source_ip"), "AuthFailure": q.Get("auth_failure"),
+		"DKIMDomain": q.Get("dkim_domain"), "Search": q.Get("q"),
+		"ExportQuery": buildFailureExportQuery(q),
 	}
 	domains, err := s.reportDomains(all, ids)
 	if err != nil {
@@ -79,7 +82,7 @@ func (s *Server) handleUIReports(w http.ResponseWriter, r *http.Request) {
 		}
 		data["PostmasterWarnings"] = warnings
 	}
-	if err := s.fillReports(data, kind, filter, c); err != nil {
+	if err := s.fillReports(data, kind, filter, q, c); err != nil {
 		problems = append(problems, s.notice("reports.unread", err))
 	}
 	if cl, ok := s.uiClaims(r); ok && s.isSystemAdmin(cl.UserID) {
@@ -189,8 +192,23 @@ func (s *Server) postmasterWarnings(domains []directory.DomainInfo) ([]postmaste
 	return out, nil
 }
 
+// buildFailureExportQuery encodes the failure tab's active filters for CSV/JSON exports.
+func buildFailureExportQuery(q url.Values) string {
+	out := url.Values{}
+	for _, pair := range [][2]string{
+		{"domain", "domain_id"}, {"from", "from"}, {"to", "to"},
+		{"source_ip", "source_ip"}, {"auth_failure", "auth_failure"},
+		{"dkim_domain", "dkim_domain"}, {"q", "q"},
+	} {
+		if v := strings.TrimSpace(q.Get(pair[0])); v != "" {
+			out.Set(pair[1], v)
+		}
+	}
+	return out.Encode()
+}
+
 // fillReports reads one tab's summary and list into the page data.
-func (s *Server) fillReports(data map[string]any, kind string, f directory.ReportFilter, c clock) error {
+func (s *Server) fillReports(data map[string]any, kind string, f directory.ReportFilter, q url.Values, c clock) error {
 	switch kind {
 	case "tlsrpt":
 		summary, err := s.dir.TLSSummary(f)
@@ -201,9 +219,7 @@ func (s *Server) fillReports(data map[string]any, kind string, f directory.Repor
 		data["TLSSummary"], data["Reports"] = summary, reportListViews(list, c)
 		return err
 	case "failure":
-		list, err := s.dir.ListDMARCFailures(f)
-		data["Failures"] = failureListViews(list, c)
-		return err
+		return s.fillFailureReports(data, f, q, c)
 	default:
 		summary, err := s.dir.DMARCSummary(f)
 		if err != nil {
@@ -213,6 +229,30 @@ func (s *Server) fillReports(data map[string]any, kind string, f directory.Repor
 		data["DMARCSummary"], data["Reports"] = summary, reportListViews(list, c)
 		return err
 	}
+}
+
+func (s *Server) fillFailureReports(data map[string]any, f directory.ReportFilter, q url.Values, c clock) error {
+	st, ok := s.dmarcSPFStore()
+	if !ok {
+		list, err := s.dir.ListDMARCFailures(f)
+		data["Failures"] = failureListViews(list, c)
+		return err
+	}
+	ff := directory.DMARCFailureFilter{
+		ReportFilter: f,
+		SourceIP:     q.Get("source_ip"),
+		AuthFailure:  q.Get("auth_failure"),
+		DKIMDomain:   q.Get("dkim_domain"),
+		Search:       q.Get("q"),
+	}
+	summary, err := st.DMARCFailureSummary(ff)
+	if err != nil {
+		return err
+	}
+	list, err := st.ListDMARCFailuresFiltered(ff)
+	data["FailureSummary"] = summary
+	data["Failures"] = failureListViews(list, c)
+	return err
 }
 
 func reportListViews(list []directory.ReportListing, c clock) []reportListView {
@@ -315,10 +355,19 @@ func (s *Server) handleUIDMARCFailure(w http.ResponseWriter, r *http.Request) {
 	if !s.reportVisible(w, found, err, all || ids[rep.DomainID]) {
 		return
 	}
+	canViewRaw := false
+	rawMode := r.URL.Query().Get("raw") == "1"
+	if cl, ok := s.uiClaims(r); ok {
+		canViewRaw = s.canViewRawRUFPII(cl.UserID)
+		if st, ok := s.dmarcSPFStore(); ok {
+			s.maybeRedactFailure(st, &rep, rawMode, cl.UserID)
+		}
+	}
 	c := requestClock(r)
 	s.render(w, r, "report-failure.html", map[string]any{
 		"Nav": "reports", "CSRF": csrfCookieValue(r), "R": rep,
 		"Arrival": c.unix(rep.ArrivalDate).Full, "Received": c.unix(rep.ReceivedAt).Full,
+		"CanViewRaw": canViewRaw, "RawMode": rawMode && canViewRaw,
 	})
 
 }

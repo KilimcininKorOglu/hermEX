@@ -292,19 +292,21 @@ type DMARCFailure struct {
 	DeliveryResult        string
 	AuthenticationResults string
 	OriginalHeaders       string
+	IdentityAlignment     string
+	UserAgent             string
 	ReportSender
 }
 
 // failureColumns selects a failure report's columns in scanFailure order.
 const failureColumns = `f.id, f.domain_id, COALESCE(dm.domainname, ''), f.received_at, f.arrival_date, f.source_ip,
 	   f.auth_failure, f.original_mail_from, f.original_rcpt_to, f.dkim_domain, f.delivery_result,
-	   f.authentication_results, f.original_headers, ` + senderColumnsF
+	   f.authentication_results, f.original_headers, f.identity_alignment, f.user_agent, ` + senderColumnsF
 
 func scanFailure(s rowScanner) (DMARCFailure, error) {
 	var f DMARCFailure
 	err := s.Scan(append([]any{&f.ID, &f.DomainID, &f.Domain, &f.ReceivedAt, &f.ArrivalDate, &f.SourceIP, &f.AuthFailure,
 		&f.OriginalMailFrom, &f.OriginalRcptTo, &f.DKIMDomain, &f.DeliveryResult, &f.AuthenticationResults,
-		&f.OriginalHeaders}, f.scanTargets()...)...)
+		&f.OriginalHeaders, &f.IdentityAlignment, &f.UserAgent}, f.scanTargets()...)...)
 	return f, err
 }
 

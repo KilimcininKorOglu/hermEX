@@ -7,6 +7,7 @@ import (
 
 	"hermex/internal/dane"
 	"hermex/internal/directory"
+	"hermex/internal/dmarctools"
 	"hermex/internal/mtasts"
 )
 
@@ -19,6 +20,8 @@ type DomainDNSOptions struct {
 	EgressIPs           []directory.EgressIP
 	ACMEChallengeTarget string
 	ExtraDKIMKeys       []directory.DKIMKeyInfo
+	DMARCPolicy         *directory.DomainDMARCPolicy
+	SPFFlattener        *directory.DomainSPFFlattener
 }
 
 type publicTLSCertReader interface {
@@ -96,15 +99,26 @@ func PrescribeDomainAliasDNS(alias directory.DomainAlias, hostname, dkimName, dk
 // PrescribeDomainDNSWithOptions returns DNS records tailored to the domain's
 // enabled features including MTA-STS, OpenPGP WKD, and inbound DANE TLSA.
 func PrescribeDomainDNSWithOptions(domain, hostname, dkimName, dkimValue string, sts directory.MTASTSSettings, opts DomainDNSOptions) []PrescribedRecord {
+	recs := prescribeBaseAuthRecords(domain, hostname, dkimName, dkimValue, opts)
+	if !strings.EqualFold(strings.TrimSuffix(hostname, "."), "mail."+domain) {
+		recs = append(recs, PrescribedRecord{Label: "Mail host", Name: "mail." + domain, Type: "CNAME", Value: hostname,
+			Note: "Points mail." + domain + " at the server for IMAP/POP3/SMTP clients, and lets the server obtain a TLS certificate for this host automatically in ACME mode."})
+	}
+	if opts.SPFFlattener != nil && opts.SPFFlattener.Enabled && len(opts.SPFFlattener.Chunks) > 0 {
+		recs = applyFlattenedSPFRecords(recs, domain, opts.SPFFlattener.Chunks)
+	}
+	recs = append(recs, prescribeClientDiscoveryRecords(domain, hostname)...)
+	recs = appendOptionalFeatureDNS(recs, domain, hostname, sts, opts)
+	return append(recs, prescribeExtraDKIMRecords(domain, dkimName, opts.ExtraDKIMKeys)...)
+}
+
+func prescribeBaseAuthRecords(domain, hostname, dkimName, dkimValue string, opts DomainDNSOptions) []PrescribedRecord {
 	recs := []PrescribedRecord{
 		{Label: "MX", Name: domain, Type: "MX", Value: "10 " + hostname,
 			Note: "Routes inbound mail for this domain to the server."},
 		{Label: "SPF", Name: domain, Type: "TXT", Value: buildSPFValue(opts.EgressIPs),
 			Note: "Authorizes the server (this domain's MX host and any dedicated egress IPs) to send mail for it."},
 	}
-	// The DKIM value is whatever the domain's signing key produced; without a key
-	// there is nothing valid to publish yet, so the row carries a generate-first
-	// note instead of a placeholder that could be mistaken for a real record.
 	if dkimValue != "" {
 		recs = append(recs, PrescribedRecord{Label: "DKIM", Name: dkimName, Type: "TXT", Value: dkimValue,
 			Note: "Lets receivers verify the signature on this domain's outbound mail."})
@@ -113,60 +127,58 @@ func PrescribeDomainDNSWithOptions(domain, hostname, dkimName, dkimValue string,
 			Value: "generate a DKIM key in the DKIM panel above, then publish the record it shows",
 			Note:  "Lets receivers verify the signature on this domain's outbound mail."})
 	}
-	recs = append(recs,
+	return append(recs,
 		PrescribedRecord{Label: "DMARC", Name: "_dmarc." + domain, Type: "TXT",
-			Value: "v=DMARC1; p=quarantine; rua=mailto:postmaster@" + domain,
+			Value: prescribedDMARCValue(domain, opts.DMARCPolicy),
 			Note:  "Tells receivers how to handle mail that fails SPF and DKIM; tune the policy as you gain confidence."},
 		PrescribedRecord{Label: "BIMI", Name: "default._bimi." + domain, Type: "TXT",
 			Value: "v=BIMI1; l=https://" + domain + "/bimi/logo.svg",
 			Note:  "Optional brand logo (SVG Tiny PS) shown by supporting mail clients when DMARC passes."},
 	)
-	// When the server's own name is mail.<domain>, that name already carries the
-	// server's address records, and a CNAME may not share a name with any other
-	// record (RFC 1034 section 3.6.2), so there is nothing to point.
-	if !strings.EqualFold(strings.TrimSuffix(hostname, "."), "mail."+domain) {
-		recs = append(recs, PrescribedRecord{Label: "Mail host", Name: "mail." + domain, Type: "CNAME", Value: hostname,
-			Note: "Points mail." + domain + " at the server for IMAP/POP3/SMTP clients, and lets the server obtain a TLS certificate for this host automatically in ACME mode."})
+}
+
+func prescribedDMARCValue(domain string, pol *directory.DomainDMARCPolicy) string {
+	if pol == nil {
+		return "v=DMARC1; p=quarantine; rua=mailto:postmaster@" + domain
 	}
-	recs = append(recs,
-		PrescribedRecord{Label: "Autodiscover", Name: "autodiscover." + domain, Type: "CNAME", Value: hostname,
+	cp := *pol
+	if cp.Domain == "" {
+		cp.Domain = domain
+	}
+	return dmarctools.BuildDMARCRecord(cp)
+}
+
+func prescribeClientDiscoveryRecords(domain, hostname string) []PrescribedRecord {
+	return []PrescribedRecord{
+		{Label: "Autodiscover", Name: "autodiscover." + domain, Type: "CNAME", Value: hostname,
 			Note: "Points Outlook autodiscovery at the server, and lets the server obtain a TLS certificate for this host automatically in ACME mode."},
-		PrescribedRecord{Label: "Autoconfig", Name: "autoconfig." + domain, Type: "CNAME", Value: hostname,
+		{Label: "Autoconfig", Name: "autoconfig." + domain, Type: "CNAME", Value: hostname,
 			Note: "Points Thunderbird automatic configuration at the server, and lets the server obtain a TLS certificate for this host automatically in ACME mode."},
-		PrescribedRecord{Label: "Autodiscover SRV", Name: "_autodiscover._tcp." + domain, Type: "SRV",
-			Value: "0 0 443 " + hostname,
-			Note:  "SRV fallback for clients that look up autodiscovery by service record."},
-	)
-	// Client-autoconfiguration service records let IMAP/POP3/SMTP (RFC 6186) and
-	// CalDAV/CardDAV (RFC 6764) clients find the server by SRV lookup without manual
-	// host entry; the DAV TXT advertises the well-known path. These are optional
-	// conveniences (mail still flows without them), and the health check verifies the
-	// same records. Only the TLS variants are prescribed, clients should not connect
-	// in the clear, so the secure SRV names carry the standard implicit-TLS ports.
-	recs = append(recs,
-		PrescribedRecord{Label: "IMAP SRV", Name: "_imaps._tcp." + domain, Type: "SRV", Value: "0 0 993 " + hostname,
+		{Label: "Autodiscover SRV", Name: "_autodiscover._tcp." + domain, Type: "SRV", Value: "0 0 443 " + hostname,
+			Note: "SRV fallback for clients that look up autodiscovery by service record."},
+		{Label: "IMAP SRV", Name: "_imaps._tcp." + domain, Type: "SRV", Value: "0 0 993 " + hostname,
 			Note: "Lets mail clients discover the IMAP server for this domain."},
-		PrescribedRecord{Label: "POP3 SRV", Name: "_pop3s._tcp." + domain, Type: "SRV", Value: "0 0 995 " + hostname,
+		{Label: "POP3 SRV", Name: "_pop3s._tcp." + domain, Type: "SRV", Value: "0 0 995 " + hostname,
 			Note: "Lets mail clients discover the POP3 server for this domain."},
-		PrescribedRecord{Label: "Submission SRV", Name: "_submission._tcp." + domain, Type: "SRV", Value: "0 0 587 " + hostname,
+		{Label: "Submission SRV", Name: "_submission._tcp." + domain, Type: "SRV", Value: "0 0 587 " + hostname,
 			Note: "Lets mail clients discover the SMTP submission server for this domain."},
-		PrescribedRecord{Label: "CalDAV SRV", Name: "_caldavs._tcp." + domain, Type: "SRV", Value: "0 0 443 " + hostname,
+		{Label: "CalDAV SRV", Name: "_caldavs._tcp." + domain, Type: "SRV", Value: "0 0 443 " + hostname,
 			Note: "Lets CalDAV clients discover the calendar server for this domain."},
-		PrescribedRecord{Label: "CardDAV SRV", Name: "_carddavs._tcp." + domain, Type: "SRV", Value: "0 0 443 " + hostname,
+		{Label: "CardDAV SRV", Name: "_carddavs._tcp." + domain, Type: "SRV", Value: "0 0 443 " + hostname,
 			Note: "Lets CardDAV clients discover the contacts server for this domain."},
-		PrescribedRecord{Label: "DAV TXT", Name: "_caldavs._tcp." + domain, Type: "TXT", Value: "path=/dav",
+		{Label: "DAV TXT", Name: "_caldavs._tcp." + domain, Type: "TXT", Value: "path=/dav",
 			Note: "Advertises the CalDAV well-known path for autodiscovery."},
-		PrescribedRecord{Label: "CardDAV TXT", Name: "_carddavs._tcp." + domain, Type: "TXT", Value: "path=/dav",
+		{Label: "CardDAV TXT", Name: "_carddavs._tcp." + domain, Type: "TXT", Value: "path=/dav",
 			Note: "Advertises the CardDAV well-known path for autodiscovery."},
-		PrescribedRecord{Label: "ManageSieve SRV", Name: "_sieve._tcp." + domain, Type: "SRV", Value: "0 0 4190 " + hostname,
+		{Label: "ManageSieve SRV", Name: "_sieve._tcp." + domain, Type: "SRV", Value: "0 0 4190 " + hostname,
 			Note: "Lets ManageSieve clients discover the Sieve script management server for this domain."},
-		PrescribedRecord{Label: "JMAP SRV", Name: "_jmap._tcp." + domain, Type: "SRV", Value: "0 0 443 " + hostname,
+		{Label: "JMAP SRV", Name: "_jmap._tcp." + domain, Type: "SRV", Value: "0 0 443 " + hostname,
 			Note: "Lets JMAP clients discover the JMAP service endpoint for this domain."},
-	)
+	}
+}
+
+func appendOptionalFeatureDNS(recs []PrescribedRecord, domain, hostname string, sts directory.MTASTSSettings, opts DomainDNSOptions) []PrescribedRecord {
 	if sts.Enabled && opts.MTASTSEnabled {
-		// The policy id is derived from the served policy bytes (mode + max_age + this
-		// MX), so the published _mta-sts id matches exactly what the gateway serves and
-		// changes whenever the policy does.
 		id := mtasts.PolicyID(mtasts.Build(mtasts.Policy{Mode: mtasts.Mode(sts.Mode), MX: []string{hostname}, MaxAge: sts.MaxAge}))
 		recs = append(recs,
 			PrescribedRecord{Label: "MTA-STS host", Name: "mta-sts." + domain, Type: "CNAME", Value: hostname,
@@ -180,11 +192,8 @@ func PrescribeDomainDNSWithOptions(domain, hostname, dkimName, dkimValue string,
 	}
 	if opts.WKDEnabled {
 		recs = append(recs, PrescribedRecord{
-			Label: "OpenPGP WKD host",
-			Name:  "openpgpkey." + domain,
-			Type:  "CNAME",
-			Value: hostname,
-			Note:  "Points openpgpkey." + domain + " at the server to serve OpenPGP Web Key Directory (WKD) lookups over HTTPS; lets the server obtain a TLS certificate for this host automatically in ACME mode.",
+			Label: "OpenPGP WKD host", Name: "openpgpkey." + domain, Type: "CNAME", Value: hostname,
+			Note: "Points openpgpkey." + domain + " at the server to serve OpenPGP Web Key Directory (WKD) lookups over HTTPS; lets the server obtain a TLS certificate for this host automatically in ACME mode.",
 		})
 	}
 	if opts.DANEEnabled {
@@ -195,14 +204,10 @@ func PrescribeDomainDNSWithOptions(domain, hostname, dkimName, dkimValue string,
 	}
 	if target := strings.TrimSuffix(strings.TrimSpace(opts.ACMEChallengeTarget), "."); target != "" {
 		recs = append(recs, PrescribedRecord{
-			Label: "ACME DNS-01 CNAME",
-			Name:  "_acme-challenge." + domain,
-			Type:  "CNAME",
-			Value: target,
-			Note:  "Delegates RFC 8555 DNS-01 wildcard/certificate validation for this domain to the configured ACME validation target.",
+			Label: "ACME DNS-01 CNAME", Name: "_acme-challenge." + domain, Type: "CNAME", Value: target,
+			Note: "Delegates RFC 8555 DNS-01 wildcard/certificate validation for this domain to the configured ACME validation target.",
 		})
 	}
-	recs = append(recs, prescribeExtraDKIMRecords(domain, dkimName, opts.ExtraDKIMKeys)...)
 	return recs
 }
 
@@ -323,4 +328,33 @@ func prescribeDANERecords(hostname, tlsaValue string) []PrescribedRecord {
 		Value: val,
 		Note:  note,
 	}}
+}
+
+func applyFlattenedSPFRecords(recs []PrescribedRecord, domain string, chunks []directory.SPFFlattenerChunk) []PrescribedRecord {
+	var extra []PrescribedRecord
+	for i := range chunks {
+		ch := chunks[i]
+		if strings.EqualFold(strings.TrimSuffix(ch.Name, "."), domain) {
+			replaceSPFPrescription(recs, ch.Value)
+			continue
+		}
+		extra = append(extra, PrescribedRecord{
+			Label: "SPF Chunk",
+			Name:  ch.Name,
+			Type:  "TXT",
+			Value: ch.Value,
+			Note:  "Flattened SPF chunk keeping the root record within RFC 7208 lookup and size limits.",
+		})
+	}
+	return append(recs, extra...)
+}
+
+func replaceSPFPrescription(recs []PrescribedRecord, value string) {
+	for i := range recs {
+		if recs[i].Label == "SPF" {
+			recs[i].Value = value
+			recs[i].Note = "Flattened SPF record generated from configured upstream includes (RFC 7208 10-lookup limit)."
+			return
+		}
+	}
 }

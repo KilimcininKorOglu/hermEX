@@ -297,6 +297,8 @@ func (s *Server) addDomainDNSRecords(data map[string]any, domain string, domainS
 			EgressIPs:           s.domainEgressIPs(domain),
 			ACMEChallengeTarget: s.acmeChallengeTargetForDomain(domain),
 			ExtraDKIMKeys:       extraKeys,
+			DMARCPolicy:         s.domainDMARCPolicyOptByName(domain),
+			SPFFlattener:        s.domainSPFFlattenerOptByName(domain),
 		}
 		data["DNSRecords"] = PrescribeDomainDNSWithOptions(domain, s.paths.ServerHostname(), dkimName, dkimValue, sts, opts)
 	}

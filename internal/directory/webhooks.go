@@ -57,6 +57,7 @@ const (
 	WebhookEventDirectoryDomainDeleted      = "directory.domain.deleted"
 	WebhookEventDirectoryGrantExpiring      = "directory.grant.expiring"
 	WebhookEventDirectoryGrantExpired       = "directory.grant.expired"
+	WebhookEventDirectorySPFDrift           = "directory.spf.drift"
 	WebhookEventTest                        = "webhook.test"
 )
 
@@ -88,13 +89,14 @@ func AllWebhookEventTypes() []string {
 		WebhookEventDirectoryDomainDeleted,
 		WebhookEventDirectoryGrantExpiring,
 		WebhookEventDirectoryGrantExpired,
+		WebhookEventDirectorySPFDrift,
 		WebhookEventTest,
 	}
 }
 
 // AllWebhookPatterns lists wildcards and concrete event types accepted in subscriptions.
 func AllWebhookPatterns() []string {
-	out := []string{"*", "mail.*", "dlp.*", "quarantine.*", "quarantine.av.*", "quarantine.phishing.*", "security.*", "security.zap.*", "security.bec.*", "directory.*", "directory.user.*", "directory.domain.*", "directory.grant.*"}
+	out := []string{"*", "mail.*", "dlp.*", "quarantine.*", "quarantine.av.*", "quarantine.phishing.*", "security.*", "security.zap.*", "security.bec.*", "directory.*", "directory.user.*", "directory.domain.*", "directory.grant.*", "directory.spf.*"}
 	return append(out, AllWebhookEventTypes()...)
 }
 

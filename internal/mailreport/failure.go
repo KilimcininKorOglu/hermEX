@@ -30,6 +30,8 @@ type Failure struct {
 	DeliveryResult        string
 	AuthenticationResults string
 	OriginalHeaders       string
+	IdentityAlignment     string
+	UserAgent             string
 }
 
 // isFeedbackReport reports whether the message is an RFC 5965 feedback report.
@@ -62,6 +64,8 @@ func parseFailure(root *mime.Part) (Result, error) {
 		DeliveryResult:        fields.Get("Delivery-Result"),
 		AuthenticationResults: strings.Join(fields.Values("Authentication-Results"), "\n"),
 		OriginalHeaders:       headers,
+		IdentityAlignment:     fields.Get("Identity-Alignment"),
+		UserAgent:             fields.Get("User-Agent"),
 	}
 	if d, err := mail.ParseDate(fields.Get("Arrival-Date")); err == nil {
 		f.ArrivalDate = d.UTC()

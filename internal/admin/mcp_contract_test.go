@@ -567,6 +567,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runPhishingSimToolContracts()
 	env.runWORMToolContracts()
 	env.runExpiringGrantToolContracts()
+	env.runDMARCSPFToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -3061,4 +3062,25 @@ func (e *contractEnv) runExpiringGrantToolContracts() {
 	e.callOK("run_expiring_grants_sweep", nil)
 	e.callOK("revoke_expiring_grant", map[string]any{"id": g.ID})
 	callMustFail(e.t, e.sess, "show_expiring_grant", map[string]any{"id": 0})
+}
+
+func (e *contractEnv) runDMARCSPFToolContracts() {
+	e.t.Helper()
+	e.callOK("list_dmarc_failures", map[string]any{"domain": "contract.test"})
+	e.callOK("summarize_dmarc_failures", map[string]any{"domain": "contract.test"})
+	e.callOK("show_domain_dmarc_policy", map[string]any{"domain": "contract.test"})
+	e.callOK("set_domain_dmarc_policy", map[string]any{
+		"domain": "contract.test", "p": "quarantine", "sp": "none", "pct": 100,
+		"adkim": "r", "aspf": "r", "rua_uri": "mailto:postmaster@contract.test",
+		"ruf_enabled": true, "ruf_uri": "mailto:ruf@contract.test", "fo": "1", "redact_ruf_pii": true,
+	})
+	e.callOK("simulate_dmarc_policy", map[string]any{"domain": "contract.test", "adkim": "r", "aspf": "r", "days": 30})
+	e.callOK("validate_spf", map[string]any{"domain": "contract.test", "record": "v=spf1 ip4:198.51.100.1 -all"})
+	e.callOK("set_spf_flattener", map[string]any{
+		"domain": "contract.test", "enabled": true,
+		"source_record": "v=spf1 ip4:198.51.100.1 -all", "refresh_interval_s": 600,
+	})
+	e.callOK("show_spf_flattener", map[string]any{"domain": "contract.test"})
+	e.callOK("refresh_spf_flattener", map[string]any{"domain": "contract.test"})
+	callMustFail(e.t, e.sess, "set_domain_dmarc_policy", map[string]any{"domain": "contract.test", "p": "bogus", "pct": 100})
 }

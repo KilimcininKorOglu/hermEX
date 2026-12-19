@@ -352,6 +352,37 @@ func TestPrescribeDomainDNSWithExtraDKIMKeys(t *testing.T) {
 	}
 }
 
+func TestPrescribeDomainDNSWithDMARCPolicyAndSPFFlattener(t *testing.T) {
+	sts := directory.MTASTSSettings{Enabled: false}
+	pol := directory.DomainDMARCPolicy{
+		Domain: "tenant.com", P: "reject", SP: "quarantine", Pct: 50,
+		ADKIM: "s", ASPF: "r", RUAURI: "mailto:postmaster@tenant.com",
+		RUFEnabled: true, RUFURI: "mailto:ruf@tenant.com", FO: "1:d",
+	}
+	fl := directory.DomainSPFFlattener{
+		Enabled: true,
+		Chunks: []directory.SPFFlattenerChunk{
+			{Name: "tenant.com", Value: "v=spf1 include:_spf1.tenant.com include:_spf2.tenant.com -all"},
+			{Name: "_spf1.tenant.com", Value: "v=spf1 ip4:198.51.100.1 -all"},
+			{Name: "_spf2.tenant.com", Value: "v=spf1 ip4:203.0.113.1 -all"},
+		},
+	}
+	recs := PrescribeDomainDNSWithOptions("tenant.com", "mail.hermex.test", "", "", sts, DomainDNSOptions{
+		DMARCPolicy:  &pol,
+		SPFFlattener: &fl,
+	})
+	m := byLabel(recs)
+	wantRecordValue(t, m, "SPF", "v=spf1 include:_spf1.tenant.com include:_spf2.tenant.com -all")
+	wantRecordContains(t, m, "DMARC", "TXT", "p=reject")
+	wantRecordContains(t, m, "DMARC", "TXT", "ruf=mailto:ruf@tenant.com")
+	if countDNSRec(recs, "SPF Chunk", "TXT", "_spf1.tenant.com", "v=spf1 ip4:198.51.100.1 -all") != 1 {
+		t.Fatal("expected _spf1 chunk TXT record")
+	}
+	if countDNSRec(recs, "SPF Chunk", "TXT", "_spf2.tenant.com", "v=spf1 ip4:203.0.113.1 -all") != 1 {
+		t.Fatal("expected _spf2 chunk TXT record")
+	}
+}
+
 func countDNSRec(recs []PrescribedRecord, label, recType, name, val string) int {
 	n := 0
 	for i := range recs {

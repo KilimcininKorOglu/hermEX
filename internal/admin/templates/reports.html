@@ -28,6 +28,42 @@
 
 {{if eq .Kind "failure"}}
 <section class="card">
+{{template "card-head" (dict "Icon" "filter" "Title" "reports.failureFilterTitle" "Desc" "reports.failureFilterDesc")}}
+<form class="create-form" method="get" action="/admin/ui/reports">
+<input type="hidden" name="kind" value="failure">
+<input type="hidden" name="domain" value="{{.DomainID}}">
+<input type="hidden" name="from" value="{{.From}}">
+<input type="hidden" name="to" value="{{.To}}">
+<label>{{t "reports.colSourceIP"}} <input type="text" name="source_ip" value="{{.SourceIP}}" placeholder="192.0.2.1"></label>
+<label>{{t "reports.colFailure"}} <input type="text" name="auth_failure" value="{{.AuthFailure}}" placeholder="dmarc"></label>
+<label>{{t "reports.colDKIMDomain"}} <input type="text" name="dkim_domain" value="{{.DKIMDomain}}" placeholder="example.com"></label>
+<label>{{t "reports.searchLabel"}} <input type="text" name="q" value="{{.Search}}" placeholder="sender / header"></label>
+<button type="submit" class="secondary">{{t "reports.filter"}}</button>
+<a class="button secondary" href="/admin/reports/failures/export?format=csv{{if .ExportQuery}}&{{.ExportQuery}}{{end}}">{{t "reports.exportCSV"}}</a>
+<a class="button secondary" href="/admin/reports/failures/export?format=json{{if .ExportQuery}}&{{.ExportQuery}}{{end}}">{{t "reports.exportJSON"}}</a>
+</form>
+</section>
+
+{{if .FailureSummary}}
+<section class="card">
+{{template "card-head" (dict "Icon" "chart-column" "Title" "reports.failureSummaryTitle" "Desc" "reports.failureSummaryDesc")}}
+<table class="grid">
+<thead><tr><th>{{t "reports.domain"}}</th><th>{{t "reports.colSourceIP"}}</th><th>{{t "reports.colFailure"}}</th><th>{{t "reports.colDKIMDomain"}}</th><th>{{t "reports.colCount"}}</th></tr></thead>
+<tbody>
+{{range .FailureSummary}}<tr>
+<td>{{.Domain}}</td>
+<td>{{.SourceIP}}</td>
+<td>{{.AuthFailure}}</td>
+<td>{{.DKIMDomain}}</td>
+<td>{{.Count}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+</section>
+{{end}}
+
+<section class="card">
 {{template "card-head" (dict "Icon" "triangle-alert" "Title" "reports.failuresTitle" "Desc" "reports.failuresDesc")}}
 <table class="grid">
 <thead><tr><th>{{t "reports.colReceived"}}</th><th>{{t "reports.domain"}}</th><th>{{t "reports.colSourceIP"}}</th><th>{{t "reports.colFailure"}}</th><th>{{t "reports.colOriginalSender"}}</th><th>{{t "reports.colDKIMDomain"}}</th></tr></thead>
