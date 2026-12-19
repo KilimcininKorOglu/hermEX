@@ -298,12 +298,12 @@ func hashWatermarkParts(
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	var b strings.Builder
-	fmt.Fprintf(&b, "cn=%d;rcn=%d;mc=%d;ds=%d;fcn=%d;fc=%d;uid=%d;ic=%d;", maxCN, readCN, msgCount, delSum, fldCN, fldCount, maxUID, idxCount)
+	parts := make([]string, 0, len(keys)+1)
+	parts = append(parts, fmt.Sprintf("cn=%d;rcn=%d;mc=%d;ds=%d;fcn=%d;fc=%d;uid=%d;ic=%d;", maxCN, readCN, msgCount, delSum, fldCN, fldCount, maxUID, idxCount))
 	for idx := range keys {
 		k := keys[idx]
-		fmt.Fprintf(&b, "%s=%d;", k, cids[k])
+		parts = append(parts, fmt.Sprintf("%s=%d;", k, cids[k]))
 	}
-	sum := sha256.Sum256([]byte(b.String()))
+	sum := sha256.Sum256([]byte(strings.Join(parts, "")))
 	return hex.EncodeToString(sum[:])
 }
