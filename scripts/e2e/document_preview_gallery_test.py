@@ -7,6 +7,7 @@ import argparse
 import base64
 from dataclasses import dataclass
 from email.message import EmailMessage
+import email.policy
 import http.cookiejar
 import io
 import json
@@ -183,7 +184,7 @@ def sample_msg1_bytes(tag: str, user: str) -> bytes:
             '</p:txBody></p:sp></p:spTree></p:cSld></p:sld>'
         ),
     })
-    msg = EmailMessage()
+    msg = EmailMessage(policy=email.policy.SMTP)
     msg["From"] = user
     msg["To"] = user
     msg["Subject"] = f"DocPreview {tag}"
@@ -211,7 +212,7 @@ def sample_msg2_bytes(tag: str, user: str) -> bytes:
         "DTSTART:20261221T090000Z\r\nDTEND:20261221T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
     ).encode("utf-8")
     vcf = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:E2E Contact\r\nEMAIL:e2e@example.com\r\nEND:VCARD\r\n".encode("utf-8")
-    msg = EmailMessage()
+    msg = EmailMessage(policy=email.policy.SMTP)
     msg["From"] = user
     msg["To"] = user
     msg["Subject"] = f"Re: DocPreview {tag}"
@@ -230,6 +231,10 @@ def import_and_find(wm: urllib.request.OpenerDirector, base_url: str, raw: bytes
     r_imp = http_json(wm, "POST", f"{base_url}/api/v1/mail/import", payload={"file": b64, "folder": folder})
     if r_imp.status not in (200, 201):
         return ""
+    imp_obj = parse_obj(r_imp)
+    uid = imp_obj.get("uid")
+    if isinstance(uid, int) and uid > 0:
+        return f"{folder}:{uid}"
     r_list = http_json(wm, "GET", f"{base_url}/api/v1/mail/{folder}")
     emails = parse_obj(r_list).get("emails")
     if not isinstance(emails, list):
