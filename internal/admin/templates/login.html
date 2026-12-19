@@ -17,9 +17,9 @@
 {{if .Error}}<p class="badge-error" role="alert">{{t .Error}}</p>{{end}}
 <p class="badge-error" data-webauthn-error role="alert" hidden></p>
 {{if .SSOProviders}}
-<div class="badge-sso" style="display:flex;flex-direction:column;gap:0.5rem;width:100%">
+<div class="badge-sso">
 {{range .SSOProviders}}
-<a class="badge-submit" style="text-align:center;text-decoration:none;display:block" href="/admin/sso/auth/{{.Slug}}/login">{{t "login.ssoSignInWith" .Name}}</a>
+<a class="badge-submit" href="/admin/sso/auth/{{.Slug}}/login">{{t "login.ssoSignInWith" .Name}}</a>
 {{end}}
 </div>
 {{end}}

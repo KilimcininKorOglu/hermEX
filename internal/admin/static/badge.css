@@ -237,6 +237,9 @@
 :where(.dark, [data-theme="dark"]) .badge-page .badge-link { color: var(--badge-text); }
 .badge-page .badge-link:hover { background: none; text-decoration: underline; text-underline-offset: 3px; }
 
+.badge-sso { display: flex; flex-direction: column; gap: 0.5rem; width: 100%; }
+a.badge-submit { display: block; text-align: center; text-decoration: none; }
+
 .badge-foot {
 	margin: 2rem 0 0;
 	color: var(--badge-muted);

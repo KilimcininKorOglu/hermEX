@@ -3,6 +3,7 @@
 {{template "sidebar" .}}
 <main>
 <header class="page-head"><div><h1>{{t "avQuarantine.title"}}</h1><p class="page-desc">{{t "avQuarantine.desc"}}</p></div></header>
+<div class="stack">
 {{if .Error}}<p class="error">{{t .Error}}</p>{{end}}
 {{template "notice" .Notice}}
 {{if .IsSysAdmin}}
@@ -30,7 +31,7 @@
 <a href="/admin/ui/avquarantine?status=requests" class="badge{{if .RequestsOnly}} active{{end}}">{{t "avQuarantine.filterRequests"}}</a>
 </div>
 <div id="av-inspect-box"></div>
-<table class="grid">
+<div class="table-wrap"><table class="grid">
 <thead><tr><th>{{t "avQuarantine.colHeld"}}</th><th>{{t "avQuarantine.colDirection"}}</th><th>{{t "avQuarantine.colFrom"}}</th><th>{{t "avQuarantine.colRecipients"}}</th><th>{{t "avQuarantine.colSubject"}}</th><th>{{t "avQuarantine.colSignature"}}</th><th>{{t "avQuarantine.colStatus"}}</th>{{if .CanOperate}}<th>{{t "avQuarantine.colActions"}}</th>{{end}}</tr></thead>
 <tbody>
 {{range .Items}}<tr>
@@ -42,29 +43,29 @@
 <td><code>{{.Virus}}</code></td>
 <td>{{if eq .Status "held"}}{{t "avQuarantine.held"}}{{else if eq .Status "released"}}{{t "avQuarantine.releasedStatus"}}{{else}}{{.Status}}{{end}}{{if eq .ReleaseRequestStatus "pending"}}<br><span class="badge">{{t "avQuarantine.reqPending"}}: {{.ReleaseRequestReason}}</span>{{else if eq .ReleaseRequestStatus "denied"}}<br><small>{{t "avQuarantine.reqDenied"}}</small>{{end}}</td>
 {{if $.CanOperate}}<td>
-<div class="button-row">
+<div class="form-actions">
 <button type="button" class="secondary" hx-get="/admin/ui/avquarantine/{{.ID}}/inspect" hx-target="#av-inspect-box" hx-swap="innerHTML">{{t "avQuarantine.inspect"}}</button>
-<form method="get" action="/admin/ui/avquarantine/{{.ID}}/download" class="inline-form">
+<form method="get" action="/admin/ui/avquarantine/{{.ID}}/download" class="inline">
 <input type="hidden" name="format" value="zip">
 <input type="password" name="password" minlength="6" placeholder="{{t "avQuarantine.zipPassPlaceholder"}}" required>
 <button type="submit" class="secondary">{{t "avQuarantine.downloadZip"}}</button>
 </form>
-<a class="button secondary" href="/admin/ui/avquarantine/{{.ID}}/download?format=eml">{{t "avQuarantine.downloadEml"}}</a>
+<a class="btn secondary" href="/admin/ui/avquarantine/{{.ID}}/download?format=eml">{{t "avQuarantine.downloadEml"}}</a>
 {{if eq .Status "held"}}
-<form method="post" action="/admin/ui/avquarantine/{{.ID}}/release" class="inline-form">
+<form method="post" action="/admin/ui/avquarantine/{{.ID}}/release" class="inline">
 <input type="hidden" name="_csrf" value="{{$.CSRF}}">
 <input type="text" name="reason" placeholder="{{t "avQuarantine.reasonPlaceholder"}}">
 <button type="submit">{{t "avQuarantine.release"}}</button>
 </form>
 {{if eq .ReleaseRequestStatus "pending"}}
-<form method="post" action="/admin/ui/avquarantine/{{.ID}}/deny-request" class="inline-form">
+<form method="post" action="/admin/ui/avquarantine/{{.ID}}/deny-request" class="inline">
 <input type="hidden" name="_csrf" value="{{$.CSRF}}">
 <input type="text" name="reason" placeholder="{{t "avQuarantine.denyReasonPlaceholder"}}">
 <button type="submit" class="secondary">{{t "avQuarantine.denyRequest"}}</button>
 </form>
 {{end}}
 {{end}}
-<form method="post" action="/admin/ui/avquarantine/{{.ID}}/delete" class="inline-form">
+<form method="post" action="/admin/ui/avquarantine/{{.ID}}/delete" class="inline">
 <input type="hidden" name="_csrf" value="{{$.CSRF}}">
 <button type="submit" class="danger">{{t "avQuarantine.delete"}}</button>
 </form>
@@ -74,8 +75,9 @@
 {{else}}<tr><td colspan="{{if .CanOperate}}8{{else}}7{{end}}" class="empty">{{t "avQuarantine.none"}}</td></tr>
 {{end}}
 </tbody>
-</table>
+</table></div>
 </section>
+</div>
 </main>
 </div>
 {{template "foot" .}}{{end}}

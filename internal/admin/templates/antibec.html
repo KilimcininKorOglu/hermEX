@@ -63,7 +63,7 @@
 <div class="form-actions"><button type="submit">{{t "antibecUi.savePolicy"}}</button></div>
 </form>
 {{if and (ne .ScopeType "global") .Explicit}}
-<form method="post" action="/admin/ui/antibec/policy/delete" style="margin-top:8px">
+<form method="post" action="/admin/ui/antibec/policy/delete">
 <input type="hidden" name="_csrf" value="{{.CSRF}}">
 <input type="hidden" name="scope_type" value="{{.ScopeType}}">
 <input type="hidden" name="scope_id" value="{{.ScopeID}}">
@@ -89,11 +89,11 @@
 </form>
 {{end}}
 {{if .VIPs}}
-<div class="table-wrap"><table><thead><tr><th>{{t "antibecUi.scope"}}</th><th>{{t "antibecUi.vipName"}}</th><th>{{t "antibecUi.vipEmail"}}</th><th>{{t "antibecUi.vipAliases"}}</th><th></th></tr></thead><tbody>
+<div class="table-wrap"><table class="grid"><thead><tr><th>{{t "antibecUi.scope"}}</th><th>{{t "antibecUi.vipName"}}</th><th>{{t "antibecUi.vipEmail"}}</th><th>{{t "antibecUi.vipAliases"}}</th><th></th></tr></thead><tbody>
 {{range .VIPs}}<tr>
 <td><code>{{.ScopeType}}:{{.ScopeID}}</code></td><td>{{.DisplayName}}</td><td>{{.Email}}</td>
 <td>{{range $i, $a := .Aliases}}{{if $i}}, {{end}}{{$a}}{{end}}</td>
-<td>{{if $.CanWrite}}<form method="post" action="/admin/ui/antibec/vips/{{.ID}}/delete"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button type="submit" class="secondary">{{t "antibecUi.delete"}}</button></form>{{end}}</td>
+<td class="actions">{{if $.CanWrite}}<form method="post" action="/admin/ui/antibec/vips/{{.ID}}/delete" class="inline"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button type="submit" class="secondary">{{t "antibecUi.delete"}}</button></form>{{end}}</td>
 </tr>{{end}}
 </tbody></table></div>
 {{else}}<p class="empty">{{t "antibecUi.vipsEmpty"}}</p>{{end}}
@@ -115,7 +115,7 @@
 <div class="form-actions"><button type="submit" class="secondary">{{t "antibecUi.simSubmit"}}</button></div>
 </form>
 {{if .SimResult}}
-<dl class="kv" style="margin-top:12px">
+<dl class="kv">
 <dt>External</dt><dd><code>{{.SimResult.IsExternal}}</code></dd>
 <dt>BEC Matched</dt><dd><code>{{.SimResult.BECMatched}}</code></dd>
 <dt>Match Type</dt><dd><code>{{.SimResult.MatchType}}</code></dd>
@@ -129,7 +129,7 @@
 <section class="card">
 {{template "card-head" (dict "Icon" "list-checks" "Title" "antibecUi.eventsTitle" "Desc" "")}}
 {{if .Events}}
-<div class="table-wrap"><table><thead><tr><th>#</th><th>{{t "antibecUi.recipient"}}</th><th>{{t "antibecUi.sender"}}</th><th>{{t "antibecUi.matchType"}}</th><th>{{t "antibecUi.action"}}</th><th>{{t "antibecUi.reason"}}</th></tr></thead><tbody>
+<div class="table-wrap"><table class="grid"><thead><tr><th>#</th><th>{{t "antibecUi.recipient"}}</th><th>{{t "antibecUi.sender"}}</th><th>{{t "antibecUi.matchType"}}</th><th>{{t "antibecUi.action"}}</th><th>{{t "antibecUi.reason"}}</th></tr></thead><tbody>
 {{range .Events}}<tr>
 <td>{{.ID}}</td><td>{{.Recipient}}</td><td>{{.SenderEmail}}</td><td><code>{{.MatchType}}</code></td><td><code>{{.ActionTaken}}</code></td><td>{{.Reason}}</td>
 </tr>{{end}}

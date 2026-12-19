@@ -64,7 +64,7 @@
 <section class="card">
 {{template "card-head" (dict "Icon" "list-checks" "Title" "zapUi.jobsTitle" "Desc" "")}}
 {{if .Rows}}
-<div class="table-wrap"><table>
+<div class="table-wrap"><table class="grid">
 <thead><tr>
 <th>#</th><th>{{t "zapUi.started"}}</th><th>{{t "zapUi.trigger"}}</th><th>{{t "zapUi.action"}}</th>
 <th>{{t "zapUi.scope"}}</th><th>{{t "zapUi.status"}}</th><th>{{t "zapUi.counts"}}</th>
@@ -118,14 +118,14 @@
 <main>
 <header class="page-head">
 <div><h1>{{t "zapUi.detailTitle"}} #{{.Job.ID}}</h1><p class="page-desc"><code>{{.Job.Status}}</code> / <code>{{.Job.Action}}</code></p></div>
-<div class="button-row">
+<div class="page-actions">
 {{if and .CanOperate (not .Job.DryRun) (gt .Job.MessagesPurged .Job.RolledBackCount)}}
-<form method="post" action="/admin/ui/zap/{{.Job.ID}}/rollback" class="inline-form">
+<form method="post" action="/admin/ui/zap/{{.Job.ID}}/rollback" class="inline">
 <input type="hidden" name="_csrf" value="{{.CSRF}}">
 <button type="submit" class="secondary">{{t "zapUi.rollbackAll"}}</button>
 </form>
 {{end}}
-<a class="button secondary" href="/admin/ui/zap">{{t "zapUi.back"}}</a>
+<a class="btn secondary" href="/admin/ui/zap">{{t "zapUi.back"}}</a>
 </div>
 </header>
 <div class="stack">
@@ -147,7 +147,7 @@
 <section class="card">
 {{template "card-head" (dict "Icon" "list-checks" "Title" "zapUi.itemsTitle" "Desc" "")}}
 {{if .Items}}
-<div class="table-wrap"><table>
+<div class="table-wrap"><table class="grid">
 <thead><tr>
 <th>{{t "zapUi.mailbox"}}</th><th>{{t "zapUi.origFolder"}}</th><th>{{t "zapUi.sender"}}</th>
 <th>{{t "zapUi.subject"}}</th><th>{{t "zapUi.matchReason"}}</th><th>{{t "zapUi.action"}}</th>
@@ -165,7 +165,7 @@
 <td>{{if .QuarantineID}}#{{.QuarantineID}}{{else}}-{{end}}</td>
 <td><code>{{.Status}}</code></td>
 <td>{{if and $.CanOperate (eq .Status "purged")}}
-<form method="post" action="/admin/ui/zap/{{$.Job.ID}}/rollback" class="inline-form">
+<form method="post" action="/admin/ui/zap/{{$.Job.ID}}/rollback" class="inline">
 <input type="hidden" name="_csrf" value="{{$.CSRF}}">
 <input type="hidden" name="item_id" value="{{.ID}}">
 <button type="submit" class="secondary">{{t "zapUi.rollbackItem"}}</button>

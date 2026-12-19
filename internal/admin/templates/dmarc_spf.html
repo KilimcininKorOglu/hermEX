@@ -30,7 +30,7 @@
 {{template "card-head" (dict "Icon" "shield-check" "Title" "dmarcspf.policyTitle" "Desc" "dmarcspf.policyDesc")}}
 <p class="hint">{{t "dmarcspf.previewLabel"}}: <code>{{.DMARCRecord}}</code></p>
 {{if .CanWrite}}
-<form class="form-grid cols-2" hx-put="/admin/ui/dmarc-spf/{{.SelectedDomain.ID}}/dmarc-policy" hx-target="body" hx-swap="outerHTML"
+<form class="form-grid" hx-put="/admin/ui/dmarc-spf/{{.SelectedDomain.ID}}/dmarc-policy" hx-target="body" hx-swap="outerHTML"
       hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <label>{{t "dmarcspf.policyP"}}
 <select name="p">
@@ -70,7 +70,7 @@
 
 <section class="card">
 {{template "card-head" (dict "Icon" "chart-column" "Title" "dmarcspf.simTitle" "Desc" "dmarcspf.simDesc")}}
-<form class="form-grid cols-2" hx-post="/admin/ui/dmarc-spf/{{.SelectedDomain.ID}}/simulate" hx-target="body" hx-swap="outerHTML"
+<form class="form-grid" hx-post="/admin/ui/dmarc-spf/{{.SelectedDomain.ID}}/simulate" hx-target="body" hx-swap="outerHTML"
       hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <label>{{t "dmarcspf.adkim"}}
 <select name="adkim">
@@ -94,7 +94,7 @@
 <button type="submit" class="secondary">{{t "dmarcspf.runSim"}}</button>
 </form>
 {{with .SimResult}}
-<div class="stack" style="margin-top:1rem">
+<div class="stack">
 <p><strong>{{t "dmarcspf.totalMessages"}}:</strong> {{.TotalMessages}} | <strong>{{t "dmarcspf.passRate"}}:</strong> {{printf "%.1f" .PassRatePct}}% | <strong>{{t "dmarcspf.recommended"}}:</strong> <code>{{.RecommendedPolicy}}</code></p>
 <p class="hint"><code>{{.RecommendedRecord}}</code></p>
 <table class="grid">
@@ -105,13 +105,13 @@
 </tbody>
 </table>
 {{if .RiskySenders}}
-<table class="grid">
+<div class="table-wrap"><table class="grid">
 <thead><tr><th>{{t "dmarcspf.colSourceIP"}}</th><th>Header From</th><th>Envelope From</th><th>Messages</th><th>DKIM</th><th>SPF</th><th>{{t "dmarcspf.colHint"}}</th></tr></thead>
 <tbody>
 {{range .RiskySenders}}<tr><td>{{.SourceIP}}</td><td>{{.HeaderFrom}}</td><td>{{.EnvelopeFrom}}</td><td>{{.Messages}}</td><td>{{.DKIMAligned}}</td><td>{{.SPFAligned}}</td><td>{{.Recommendation}}</td></tr>
 {{end}}
 </tbody>
-</table>
+</table></div>
 {{end}}
 </div>
 {{end}}
@@ -123,7 +123,7 @@
 {{if .Flattener.LastError}}<p class="error">{{.Flattener.LastError}}</p>{{end}}
 <p class="hint">{{t "dmarcspf.lookups"}}: <strong>{{.Flattener.LookupCount}}/10</strong> (void: {{.Flattener.VoidLookupCount}}/2){{if .Flattener.IPHash}} | hash: <code>{{.Flattener.IPHash}}</code>{{end}}</p>
 {{if .CanWrite}}
-<form class="form-grid cols-2" hx-put="/admin/ui/dmarc-spf/{{.SelectedDomain.ID}}/spf-flattener" hx-target="body" hx-swap="outerHTML"
+<form class="form-grid" hx-put="/admin/ui/dmarc-spf/{{.SelectedDomain.ID}}/spf-flattener" hx-target="body" hx-swap="outerHTML"
       hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <label class="full">{{t "dmarcspf.sourceSPF"}} <input type="text" name="source_record" value="{{.Flattener.SourceRecord}}" placeholder="v=spf1 include:_spf.example.com mx ~all"></label>
 <label>{{t "dmarcspf.refreshInterval"}} <input type="number" name="refresh_interval_s" min="300" value="{{.Flattener.RefreshIntervalS}}"></label>
@@ -131,21 +131,21 @@
 <button type="submit">{{t "dmarcspf.saveFlattener"}}</button>
 </form>
 <form hx-post="/admin/ui/dmarc-spf/{{.SelectedDomain.ID}}/spf-refresh" hx-target="body" hx-swap="outerHTML"
-      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}' style="margin-top:0.75rem">
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <button type="submit" class="secondary">{{t "dmarcspf.refreshNow"}}</button>
 </form>
 {{end}}
 {{if .Flattener.Chunks}}
-<table class="grid" style="margin-top:1rem">
+<div class="table-wrap"><table class="grid">
 <thead><tr><th>Name</th><th>TXT</th></tr></thead>
 <tbody>
 {{range .Flattener.Chunks}}<tr><td><code>{{.Name}}</code></td><td><code>{{.Value}}</code></td></tr>
 {{end}}
 </tbody>
-</table>
+</table></div>
 {{end}}
 {{with .SPFResult}}
-<div class="stack" style="margin-top:1rem">
+<div class="stack">
 <p class="hint"><strong>{{t "dmarcspf.valid"}}:</strong> {{.Valid}} | <strong>PermError:</strong> {{.PermError}} | <strong>{{t "dmarcspf.lookups"}}:</strong> {{.LookupCount}}/10</p>
 {{range .Errors}}<p class="error">{{.}}</p>{{end}}
 {{range .Warnings}}<p class="warn">{{.}}</p>{{end}}

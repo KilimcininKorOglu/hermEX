@@ -1,15 +1,21 @@
-{{define "expiring_grants.html"}}{{template "head" .}}{{template "sidebar" .}}<main class="content">
+{{define "expiring_grants.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
 <header class="page-head">
+<div>
 <h1>{{t "expgrants.title"}}</h1>
-<p class="subtitle">{{t "expgrants.subtitle"}}</p>
+<p class="page-desc">{{t "expgrants.subtitle"}}</p>
+</div>
 </header>
+<div class="stack">
 {{if .Error}}<p class="error">{{if index . "Error"}}{{t .Error}}{{end}}</p>{{end}}
 {{if .OK}}<p class="ok">{{t .OK}}</p>{{end}}
 
 {{if .IsSysAdmin}}
 <section class="card">
 {{template "card-head" (dict "Icon" "settings" "Title" "expgrants.policyTitle" "Desc" "expgrants.policyDesc")}}
-<form class="form-grid cols-2" hx-put="/admin/ui/expiring-grants/settings" hx-target="body" hx-swap="outerHTML"
+<form class="form-grid" hx-put="/admin/ui/expiring-grants/settings" hx-target="body" hx-swap="outerHTML"
       hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <label>{{t "expgrants.warningHours"}} <input type="number" name="pre_expiry_warning_hours" min="0" max="720" value="{{.Settings.PreExpiryWarningHours}}"></label>
 <label>{{t "expgrants.maxForwardDays"}} <input type="number" name="max_forward_days" min="0" max="3650" value="{{.Settings.MaxForwardDays}}"></label>
@@ -23,7 +29,7 @@
 <button type="submit">{{t "expgrants.savePolicy"}}</button>
 </form>
 <form hx-post="/admin/ui/expiring-grants/sweep" hx-target="body" hx-swap="outerHTML"
-      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}' style="margin-top:0.75rem">
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <button type="submit" class="secondary">{{t "expgrants.runSweep"}}</button>
 </form>
 </section>
@@ -31,7 +37,7 @@
 
 <section class="card">
 {{template "card-head" (dict "Icon" "plus" "Title" "expgrants.createTitle" "Desc" "expgrants.createDesc")}}
-<form class="form-grid cols-2" hx-post="/admin/ui/expiring-grants" hx-target="body" hx-swap="outerHTML"
+<form class="form-grid" hx-post="/admin/ui/expiring-grants" hx-target="body" hx-swap="outerHTML"
       hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <label>{{t "expgrants.owner"}} <input type="email" name="owner_username" required placeholder="alice@example.com"></label>
 <label>{{t "expgrants.grantType"}}
@@ -64,7 +70,7 @@
 {{if not .Rows}}
 <p class="hint">{{t "expgrants.empty"}}</p>
 {{else}}
-<table class="dense">
+<div class="table-wrap"><table class="grid">
 <thead><tr>
 <th>ID</th>
 <th>{{t "expgrants.owner"}}</th>
@@ -85,7 +91,7 @@
 <td>{{.ExpiresStr}}</td>
 <td>{{.Status}}{{if .PreNotified}} (warned){{end}}{{if .LastError}}<br><small class="error">{{.LastError}}</small>{{end}}</td>
 <td>{{.Reason}}</td>
-<td>
+<td class="actions">
 {{if and .CanWrite (eq .Status "active")}}
 <form class="inline" hx-post="/admin/ui/expiring-grants/{{.ID}}/extend" hx-target="body" hx-swap="outerHTML"
       hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
@@ -101,7 +107,10 @@
 </tr>
 {{end}}
 </tbody>
-</table>
+</table></div>
 {{end}}
 </section>
-</main>{{template "foot" .}}{{end}}
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}

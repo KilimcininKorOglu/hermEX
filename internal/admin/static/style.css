@@ -244,10 +244,10 @@ small { color: var(--muted-foreground); font-size: 0.75rem; }
    the one before it, so no button, table or message touches another. */
 .card > * + *, [id$="-panel"] > * + *, [id$="-status"] > * + *, .flow > * + * { margin-top: 1rem; }
 /* A table and the form or message beside it never touch, in any container. */
-table.grid + *, * + table.grid { margin-top: 1rem; }
+table.grid + *, * + table.grid, .table-wrap + *, * + .table-wrap { margin-top: 1rem; }
 /* A stack spaces its children with its gap alone, even when it is a panel, and a
    message in it takes no margin of its own. */
-.stack > * + *, .stack > table.grid, .stack > table.grid + * { margin-top: 0; }
+.stack > * + *, .stack > table.grid, .stack > table.grid + *, .stack > .table-wrap, .stack > .table-wrap + * { margin-top: 0; }
 .stack > :is(.ok, .error, .err, .warn) { margin: 0; }
 .card > .card-head + * { margin-top: 1.25rem; }
 .card > h3, [id$="-panel"] > h3 { margin: 1.5rem 0 0; }
@@ -326,17 +326,17 @@ button[type="submit"], button.primary, .btn.primary {
 	color: var(--primary-foreground);
 }
 button[type="submit"]:hover, button.primary:hover, .btn.primary:hover { background: var(--primary-hover); }
-button.secondary { border-color: var(--input); background: var(--background); color: var(--foreground); }
-button.secondary:hover { background: var(--accent); }
-button.danger { border-color: transparent; background: var(--destructive); color: var(--destructive-foreground); }
-button.danger:hover { background: var(--destructive-hover); }
-button.ghost { border-color: transparent; background: transparent; box-shadow: none; }
-button.ghost:hover { background: var(--accent); }
+button.secondary, .btn.secondary { border-color: var(--input); background: var(--background); color: var(--foreground); }
+button.secondary:hover, .btn.secondary:hover { background: var(--accent); }
+button.danger, .btn.danger { border-color: transparent; background: var(--destructive); color: var(--destructive-foreground); }
+button.danger:hover, .btn.danger:hover { background: var(--destructive-hover); }
+button.ghost, .btn.ghost { border-color: transparent; background: transparent; box-shadow: none; }
+button.ghost:hover, .btn.ghost:hover { background: var(--accent); }
 button.icon-button { width: 2.25rem; padding: 0; }
 button:focus-visible, .btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 button:disabled { opacity: 0.5; pointer-events: none; }
 
-td button, .inline button, .pf-inline button, .inline-edit button { height: 2rem; padding: 0 0.75rem; font-size: 0.8125rem; }
+td button, td .btn, .inline button, .inline .btn, .pf-inline button, .inline-edit button { height: 2rem; padding: 0 0.75rem; font-size: 0.8125rem; }
 
 /* ---------- Forms ---------- */
 
@@ -597,6 +597,8 @@ legend { padding: 0 0.35rem; font-weight: 600; }
 	border-radius: var(--radius-xl);
 	background: var(--card);
 }
+.table-wrap { overflow-x: auto; }
+.table-wrap > table.grid { border: none; border-radius: 0; box-shadow: none; }
 table.grid {
 	border-collapse: separate;
 	border-spacing: 0;
@@ -659,8 +661,24 @@ table.grid td.dns-label small { font-weight: 400; line-height: 1.4; }
 	font-size: 0.75rem;
 	font-weight: 600;
 }
+a.badge { text-decoration: none; }
+.badge.active { background: var(--primary); color: var(--primary-foreground); }
+.badge.ok { background: var(--success-bg); color: var(--success-text); border-color: var(--success-border); }
+.badge.err { background: var(--error-bg); color: var(--destructive-text); border-color: var(--error-border); }
 
-pre.report-headers, pre.dns-record {
+.filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.inline-field { display: flex; align-items: center; gap: 0.5rem; }
+hr.sep { border: 0; border-top: 1px solid var(--border); margin: 1.25rem 0; }
+.user-avatar { display: block; max-width: 6rem; max-height: 6rem; border-radius: var(--radius); border: 1px solid var(--border); }
+.warnings { margin: 0; padding-left: 1.25rem; color: var(--warning-text); }
+.subhead { margin: 1.5rem 0 0.75rem; font-size: 0.9375rem; font-weight: 600; }
+
+dl.kv { display: grid; grid-template-columns: minmax(10rem, 14rem) minmax(0, 1fr); gap: 0.5rem 1rem; margin: 0; }
+dl.kv dt { color: var(--muted-foreground); font-weight: 500; }
+dl.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+
+pre.report-headers, pre.dns-record, pre.code-block {
 	margin: 0;
 	padding: 1rem;
 	border: 1px solid var(--border);
@@ -864,7 +882,7 @@ main.login {
 }
 
 @media (max-width: 767px) {
-	.card-grid, .card-grid.two { grid-template-columns: minmax(0, 1fr); }
+	.card-grid, .card-grid.two, dl.kv { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (prefers-reduced-motion: reduce) {

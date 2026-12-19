@@ -30,9 +30,9 @@
 
 <section class="tabpanel">
 <div class="stats">
-<div class="stat"><div class="stat-head">{{t "domainDetail.activeUsers"}}<svg class="icon" aria-hidden="true"><use href="{{icon "users"}}"/></svg></div><div class="stat-value">{{.Domain.ActiveUsers}}</div></div>
-<div class="stat"><div class="stat-head">{{t "domainDetail.inactiveUsers"}}<svg class="icon" aria-hidden="true"><use href="{{icon "user"}}"/></svg></div><div class="stat-value">{{.Domain.InactiveUsers}}</div></div>
-<div class="stat"><div class="stat-head">{{t "domainDetail.virtualUsers"}}<svg class="icon" aria-hidden="true"><use href="{{icon "contact"}}"/></svg></div><div class="stat-value">{{.Domain.VirtualUsers}}</div></div>
+<div class="stat"><svg class="icon" aria-hidden="true"><use href="{{icon "users"}}"/></svg><span class="num">{{.Domain.ActiveUsers}}</span><span class="label">{{t "domainDetail.activeUsers"}}</span></div>
+<div class="stat"><svg class="icon" aria-hidden="true"><use href="{{icon "user"}}"/></svg><span class="num">{{.Domain.InactiveUsers}}</span><span class="label">{{t "domainDetail.inactiveUsers"}}</span></div>
+<div class="stat"><svg class="icon" aria-hidden="true"><use href="{{icon "contact"}}"/></svg><span class="num">{{.Domain.VirtualUsers}}</span><span class="label">{{t "domainDetail.virtualUsers"}}</span></div>
 </div>
 
 <section class="card">
@@ -407,16 +407,16 @@
 </td>
 <td class="actions">
 {{if and (ne .Status "retired") (not .Active)}}
-<form style="display:inline" hx-post="/admin/ui/domains/{{$.Domain.ID}}/dkim/{{.Selector}}/activate" hx-target="#dkim-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<form class="inline" hx-post="/admin/ui/domains/{{$.Domain.ID}}/dkim/{{.Selector}}/activate" hx-target="#dkim-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
 <button type="submit" class="secondary">{{t "dkim.makeActive"}}</button>
 </form>
 {{end}}
 {{if eq .Status "retiring"}}
-<form style="display:inline" hx-post="/admin/ui/domains/{{$.Domain.ID}}/dkim/{{.Selector}}/retire" hx-target="#dkim-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<form class="inline" hx-post="/admin/ui/domains/{{$.Domain.ID}}/dkim/{{.Selector}}/retire" hx-target="#dkim-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
 <button type="submit" class="secondary" hx-confirm="{{t "dkim.confirmRetire"}}">{{t "dkim.retire"}}</button>
 </form>
 {{end}}
-<form style="display:inline" hx-post="/admin/ui/domains/{{$.Domain.ID}}/dkim/{{.Selector}}/delete" hx-target="#dkim-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<form class="inline" hx-post="/admin/ui/domains/{{$.Domain.ID}}/dkim/{{.Selector}}/delete" hx-target="#dkim-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
 <button type="submit" class="danger" hx-confirm="{{t "dkim.confirmDelete"}}">{{t "dkim.delete"}}</button>
 </form>
 </td>
@@ -501,15 +501,15 @@
 </select></label>
 <button type="submit">{{t "dkim.rotationSave"}}</button>
 </form>
-<div class="actions" style="margin-top:0.5rem">
-<form style="display:inline" hx-post="/admin/ui/domains/{{.Domain.ID}}/dkim/rotate" hx-target="#dkim-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<div class="form-actions">
+<form class="inline" hx-post="/admin/ui/domains/{{.Domain.ID}}/dkim/rotate" hx-target="#dkim-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <button type="submit" class="secondary">{{t "dkim.rotationRotateNow"}}</button>
 </form>
-<form style="display:inline" hx-post="/admin/ui/domains/{{.Domain.ID}}/dkim/check-rotation" hx-target="#dkim-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<form class="inline" hx-post="/admin/ui/domains/{{.Domain.ID}}/dkim/check-rotation" hx-target="#dkim-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <button type="submit" class="secondary">{{t "dkim.rotationCheckNow"}}</button>
 </form>
 {{if .DKIMRotation.HasOverride}}
-<form style="display:inline" hx-post="/admin/ui/domains/{{.Domain.ID}}/dkim/rotation/reset" hx-target="#dkim-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<form class="inline" hx-post="/admin/ui/domains/{{.Domain.ID}}/dkim/rotation/reset" hx-target="#dkim-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <button type="submit" class="secondary">{{t "dkim.rotationReset"}}</button>
 </form>
 {{end}}
@@ -576,7 +576,7 @@
 <td><code>{{.AliasDomain}}</code></td>
 <td>{{if eq .Status 0}}<span class="status status-ok">{{t "domains.active"}}</span>{{else}}<span class="status status-off">{{t "domains.suspended"}}</span>{{end}}</td>
 <td>
-<form class="inline-form" hx-put="/admin/ui/domains/{{$.DomainID}}/aliases/{{.ID}}" hx-target="#domain-aliases-panel" hx-swap="outerHTML"
+<form class="inline" hx-put="/admin/ui/domains/{{$.DomainID}}/aliases/{{.ID}}" hx-target="#domain-aliases-panel" hx-swap="outerHTML"
       hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
 <select name="status">
 <option value="0"{{if eq .Status 0}} selected{{end}}>{{t "domains.active"}}</option>

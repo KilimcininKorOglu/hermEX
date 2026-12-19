@@ -51,12 +51,12 @@
 <label class="check"><input type="checkbox" name="s3_path_style"> {{t "backups.s3PathStyle"}}</label>
 <label class="check"><input type="checkbox" name="allow_internal"> {{t "backups.allowInternal"}}</label>
 <label class="check"><input type="checkbox" name="enabled" checked> {{t "backups.enabled"}}</label>
-<div class="actions full">
+<div class="form-actions full">
 <button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "plus"}}"/></svg>{{t "backups.addTarget"}}</button>
 </div>
 </form>
 {{end}}
-<table class="grid">
+<div class="table-wrap"><table class="grid">
 <thead><tr><th>{{t "backups.colName"}}</th><th>{{t "backups.colKind"}}</th><th>{{t "backups.colDest"}}</th><th>{{t "backups.colSecurity"}}</th><th>{{t "backups.colLastTest"}}</th><th></th></tr></thead>
 <tbody>
 {{range .Targets}}<tr>
@@ -64,7 +64,7 @@
 <td><code>{{.Kind}}</code></td>
 <td>{{if eq .Kind "s3"}}{{.S3Bucket}}{{if .S3Prefix}}/{{.S3Prefix}}{{end}}{{else if eq .Kind "sftp"}}{{.SFTPHost}}:{{.SFTPPort}}{{.SFTPPath}}{{else}}{{.LocalPath}}{{end}}</td>
 <td>{{if .EncryptEnabled}}<span class="badge ok">AES-256-GCM</span>{{else}}<span class="badge">{{t "backups.plainArchive"}}</span>{{end}}</td>
-<td>{{if .LastTestedAt}}{{if .LastTestOK}}<span class="badge ok">OK</span>{{else}}<span class="badge bad">ERR</span>{{end}}{{else}}<span class="muted">-</span>{{end}}</td>
+<td>{{if .LastTestedAt}}{{if .LastTestOK}}<span class="badge ok">OK</span>{{else}}<span class="badge err">ERR</span>{{end}}{{else}}<span class="muted">-</span>{{end}}</td>
 <td class="actions">
 {{if $.CanWrite}}
 <form hx-post="/admin/ui/backups/targets/test" hx-target="#backups-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
@@ -80,7 +80,7 @@
 {{else}}<tr><td colspan="6" class="empty{{if .TargetsError}} failed{{end}}">{{t (or .TargetsError "backups.noTargets")}}</td></tr>
 {{end}}
 </tbody>
-</table>
+</table></div>
 </section>
 
 <section class="card">
@@ -118,12 +118,12 @@
 <label>{{t "backups.gfsMonthly"}} <input type="number" name="gfs_monthly" value="6" min="0"></label>
 <label class="check"><input type="checkbox" name="include_logs"> {{t "backups.includeLogs"}}</label>
 <label class="check"><input type="checkbox" name="enabled" checked> {{t "backups.enabled"}}</label>
-<div class="actions full">
+<div class="form-actions full">
 <button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "plus"}}"/></svg>{{t "backups.addPolicy"}}</button>
 </div>
 </form>
 {{end}}
-<table class="grid">
+<div class="table-wrap"><table class="grid">
 <thead><tr><th>{{t "backups.colName"}}</th><th>{{t "backups.colTarget"}}</th><th>{{t "backups.colScope"}}</th><th>{{t "backups.colSchedule"}}</th><th>{{t "backups.colNextRun"}}</th><th>{{t "backups.colState"}}</th><th></th></tr></thead>
 <tbody>
 {{range .Policies}}<tr>
@@ -152,12 +152,12 @@
 {{else}}<tr><td colspan="7" class="empty{{if .PoliciesError}} failed{{end}}">{{t (or .PoliciesError "backups.noPolicies")}}</td></tr>
 {{end}}
 </tbody>
-</table>
+</table></div>
 </section>
 
 <section class="card">
 {{template "card-head" (dict "Icon" "archive" "Title" "backups.runsTitle" "Desc" "backups.runsDesc")}}
-<table class="grid">
+<div class="table-wrap"><table class="grid">
 <thead><tr><th>{{t "backups.colTime"}}</th><th>{{t "backups.colPolicy"}}</th><th>{{t "backups.colTarget"}}</th><th>{{t "backups.colStatus"}}</th><th>{{t "backups.colObject"}}</th><th>{{t "backups.colSize"}}</th><th>{{t "backups.colVerified"}}</th><th></th></tr></thead>
 <tbody>
 {{range .Runs}}<tr>
@@ -167,7 +167,7 @@
 <td><span class="badge">{{.Status}}</span></td>
 <td><code>{{.ObjectKey}}</code></td>
 <td>{{.SizeBytes}}</td>
-<td>{{if .VerifiedAt}}{{if .VerifyOK}}<span class="badge ok">OK</span>{{else}}<span class="badge bad">ERR</span>{{end}}{{else}}<span class="muted">-</span>{{end}}</td>
+<td>{{if .VerifiedAt}}{{if .VerifyOK}}<span class="badge ok">OK</span>{{else}}<span class="badge err">ERR</span>{{end}}{{else}}<span class="muted">-</span>{{end}}</td>
 <td class="actions">
 {{if and $.CanWrite .ObjectKey (ne .Status "pruned")}}
 <form hx-post="/admin/ui/backups/runs/verify" hx-target="#backups-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
@@ -179,6 +179,6 @@
 {{else}}<tr><td colspan="8" class="empty{{if .RunsError}} failed{{end}}">{{t (or .RunsError "backups.noRuns")}}</td></tr>
 {{end}}
 </tbody>
-</table>
+</table></div>
 </section>
 </div>{{end}}

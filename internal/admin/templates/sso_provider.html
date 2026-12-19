@@ -76,7 +76,7 @@
 <label class="full">{{t "sso.metadataXML"}} <textarea name="metadata_xml" rows="5"></textarea></label>
 <button type="submit">{{t "sso.importMetadata"}}</button>
 </form>
-<form style="margin-top:1rem" hx-post="/admin/ui/sso/providers/{{.ID}}/rotate-sp-key" hx-target="#sso-status" hx-swap="outerHTML"
+<form hx-post="/admin/ui/sso/providers/{{.ID}}/rotate-sp-key" hx-target="#sso-status" hx-swap="outerHTML"
       hx-confirm="{{t "sso.confirmRotateSPKey"}}" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
 <button type="submit" class="secondary">{{t "sso.rotateSPKey"}}</button>
 </form>

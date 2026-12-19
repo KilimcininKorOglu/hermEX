@@ -67,7 +67,7 @@
 {{template "card-head" (dict "Icon" "list-checks" "Title" "mailflowSim.summaryTitle" "Desc" "")}}
 <p class="hint"><strong>{{t "mailflowSim.finalAction"}}:</strong> <code>{{.FinalAction}}</code> | <strong>{{t "mailflowSim.direction"}}:</strong> <code>{{.Direction}}</code> | <strong>{{t "mailflowSim.score"}}:</strong> <code>{{.Antispam.Score}}/{{.Antispam.Threshold}}</code> | <strong>{{t "mailflowSim.bayes"}}:</strong> <code>{{printf "%.2f" .Antispam.BayesProb}}</code> | <strong>{{t "mailflowSim.saScore"}}:</strong> <code>{{printf "%.1f" .Antispam.SAScore}}</code></p>
 {{if .Warnings}}<ul>{{range .Warnings}}<li class="err">{{.}}</li>{{end}}</ul>{{end}}
-<div class="table-wrap"><table>
+<div class="table-wrap"><table class="grid">
 <thead><tr><th>{{t "mailflowSim.stage"}}</th><th>{{t "mailflowSim.status"}}</th><th>{{t "mailflowSim.summary"}}</th><th>{{t "mailflowSim.warnings"}}</th></tr></thead>
 <tbody>
 {{range .Steps}}
@@ -83,7 +83,7 @@
 
 <section class="card">
 {{template "card-head" (dict "Icon" "send" "Title" "mailflowSim.outcomesTitle" "Desc" "")}}
-<div class="table-wrap"><table>
+<div class="table-wrap"><table class="grid">
 <thead><tr><th>{{t "mailflowSim.recipient"}}</th><th>{{t "mailflowSim.routeKind"}}</th><th>{{t "mailflowSim.resolvedTo"}}</th><th>{{t "mailflowSim.spam"}}</th><th>{{t "mailflowSim.ruleMode"}}</th><th>{{t "mailflowSim.finalFolder"}}</th><th>{{t "mailflowSim.action"}}</th></tr></thead>
 <tbody>
 {{range .Outcomes}}
@@ -103,7 +103,7 @@
 {{if .Egress}}
 <section class="card">
 {{template "card-head" (dict "Icon" "globe" "Title" "mailflowSim.egressTitle" "Desc" "")}}
-<div class="table-wrap"><table>
+<div class="table-wrap"><table class="grid">
 <thead><tr><th>{{t "mailflowSim.domain"}}</th><th>{{t "mailflowSim.mode"}}</th><th>{{t "mailflowSim.gatewayPool"}}</th><th>{{t "mailflowSim.candidates"}}</th></tr></thead>
 <tbody>
 {{range .Egress}}
@@ -121,7 +121,7 @@
 {{if $.ResultJSON}}
 <section class="card">
 {{template "card-head" (dict "Icon" "file-text" "Title" "mailflowSim.rawJSONTitle" "Desc" "")}}
-<pre><code>{{$.ResultJSON}}</code></pre>
+<pre class="code-block"><code>{{$.ResultJSON}}</code></pre>
 </section>
 {{end}}
 {{end}}

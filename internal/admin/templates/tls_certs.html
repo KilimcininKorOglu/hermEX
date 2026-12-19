@@ -37,7 +37,7 @@
 <label class="check"><input type="checkbox" name="acme_agreed" {{if .ACMEAgreed}}checked{{end}}> {{t "tls.acmeAgree"}}</label>
 <button type="submit">{{t "tls.saveMode"}}</button>
 </form>
-<form class="inline-form" hx-post="/admin/ui/tls/acme/reconcile" hx-target="#tls-certs-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<form class="inline" hx-post="/admin/ui/tls/acme/reconcile" hx-target="#tls-certs-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <button type="submit">{{t "tls.reconcileNow"}}</button>
 {{if .ACMELastError}}<small class="error">{{.ACMELastError}}</small>{{end}}
 </form>
@@ -55,10 +55,10 @@
 <td>{{if .DomainPatterns}}{{range $i, $p := .DomainPatterns}}{{if $i}}, {{end}}<code>{{$p}}</code>{{end}}{{else}}<span class="muted">-</span>{{end}}{{if .OverrideDomain}}<small>CNAME: <code>{{.OverrideDomain}}</code></small>{{end}}</td>
 <td>{{if not .Enabled}}<span class="status status-warn">{{t "tls.dnsProviderDisabled"}}</span>{{else if .LastTestAt}}{{if .LastTestOK}}<span class="status status-ok">{{t "tls.dnsProviderOK"}}</span>{{else}}<span class="status status-warn">{{.LastTestError}}</span>{{end}}{{else}}<span class="muted">{{t "tls.dnsProviderUntested"}}</span>{{end}}</td>
 <td class="actions">
-<form class="inline-form" hx-post="/admin/ui/tls/dns-providers/{{.ID}}/test" hx-target="#tls-certs-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<form class="inline" hx-post="/admin/ui/tls/dns-providers/{{.ID}}/test" hx-target="#tls-certs-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
 <button type="submit">{{t "tls.dnsProviderTest"}}</button>
 </form>
-<form class="inline-form" hx-post="/admin/ui/tls/dns-providers/{{.ID}}/delete" hx-target="#tls-certs-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}' hx-confirm="{{t "tls.confirmDeleteDNSProvider"}}">
+<form class="inline" hx-post="/admin/ui/tls/dns-providers/{{.ID}}/delete" hx-target="#tls-certs-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}' hx-confirm="{{t "tls.confirmDeleteDNSProvider"}}">
 <button type="submit" class="danger">{{t "tls.delete"}}</button>
 </form>
 </td>

@@ -39,8 +39,8 @@
 <label>{{t "msgtrace.until"}} <input type="text" name="until" value="{{.UntilRaw}}" placeholder="2026-12-31"></label>
 <div class="form-actions">
 <button type="submit">{{t "msgtrace.search"}}</button>
-<a class="button secondary" href="/admin/message-trace/export?format=csv{{if .QueryStr}}&amp;{{.QueryStr}}{{end}}">{{t "msgtrace.exportCsv"}}</a>
-<a class="button secondary" href="/admin/message-trace/export?format=json{{if .QueryStr}}&amp;{{.QueryStr}}{{end}}">{{t "msgtrace.exportJson"}}</a>
+<a class="btn secondary" href="/admin/message-trace/export?format=csv{{if .QueryStr}}&amp;{{.QueryStr}}{{end}}">{{t "msgtrace.exportCsv"}}</a>
+<a class="btn secondary" href="/admin/message-trace/export?format=json{{if .QueryStr}}&amp;{{.QueryStr}}{{end}}">{{t "msgtrace.exportJson"}}</a>
 </div>
 </form>
 </section>
@@ -49,7 +49,7 @@
 {{template "card-head" (dict "Icon" "list-checks" "Title" "msgtrace.resultsTitle" "Desc" "")}}
 <p class="hint">{{t "msgtrace.totalLabel"}}: <strong>{{.Total}}</strong></p>
 {{if .Rows}}
-<div class="table-wrap"><table>
+<div class="table-wrap"><table class="grid">
 <thead><tr>
 <th>{{t "msgtrace.time"}}</th><th>{{t "msgtrace.direction"}} / {{t "msgtrace.source"}}</th>
 <th>{{t "msgtrace.sender"}}</th><th>{{t "msgtrace.recipient"}}</th><th>{{t "msgtrace.subject"}}</th>
@@ -97,7 +97,7 @@
 <main>
 <header class="page-head">
 <div><h1>{{t "msgtrace.detailTitle"}}</h1><p class="page-desc"><code>{{.Trace.TraceID}}</code></p></div>
-<a class="button secondary" href="/admin/ui/message-trace">{{t "msgtrace.back"}}</a>
+<a class="btn secondary" href="/admin/ui/message-trace">{{t "msgtrace.back"}}</a>
 </header>
 <div class="stack">
 <section class="card">
@@ -121,7 +121,7 @@
 <section class="card">
 {{template "card-head" (dict "Icon" "history" "Title" "msgtrace.detailTitle" "Desc" "")}}
 {{if .Events}}
-<div class="table-wrap"><table>
+<div class="table-wrap"><table class="grid">
 <thead><tr>
 <th>{{t "msgtrace.time"}}</th><th>{{t "msgtrace.stage"}}</th><th>{{t "msgtrace.status"}}</th>
 <th>{{t "msgtrace.node"}}</th><th>{{t "msgtrace.host"}}</th><th>{{t "msgtrace.egressIp"}}</th>

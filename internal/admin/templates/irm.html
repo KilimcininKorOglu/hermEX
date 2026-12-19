@@ -7,7 +7,7 @@
 {{template "notice" .Notice}}
 {{with index .ReadFailed "irm"}}<p class="error">{{t .}}</p>{{else}}
 <form class="form-grid" hx-post="/admin/ui/irm/settings" hx-target="#irm-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
-<label class="checkbox-row"><input type="checkbox" name="irm_enabled" value="1"{{if .IRMEnabled}} checked{{end}}> {{t "irm.enabled"}}</label>
+<label class="check"><input type="checkbox" name="irm_enabled" value="1"{{if .IRMEnabled}} checked{{end}}> {{t "irm.enabled"}}</label>
 <button type="submit">{{t "irm.saveSettings"}}</button>
 </form>
 
@@ -38,16 +38,16 @@
 <label>{{t "irm.colDesc"}} <input type="text" name="description"></label>
 <label>{{t "irm.colUUIDOptional"}} <input type="text" name="template_uuid" placeholder="UUID"></label>
 <label>{{t "irm.colExpiry"}} <input type="number" name="content_expiry_days" value="0" min="0"></label>
-<div class="checkbox-row full">
-<label><input type="checkbox" name="reply_allowed" value="1" checked> {{t "irm.replyAllowed"}}</label>
-<label><input type="checkbox" name="reply_all_allowed" value="1" checked> {{t "irm.replyAllAllowed"}}</label>
-<label><input type="checkbox" name="forward_allowed" value="1"> {{t "irm.forwardAllowed"}}</label>
-<label><input type="checkbox" name="edit_allowed" value="1"> {{t "irm.editAllowed"}}</label>
-<label><input type="checkbox" name="modify_recipients_allowed" value="1"> {{t "irm.modifyRecipientsAllowed"}}</label>
-<label><input type="checkbox" name="extract_allowed" value="1"> {{t "irm.extractAllowed"}}</label>
-<label><input type="checkbox" name="print_allowed" value="1"> {{t "irm.printAllowed"}}</label>
-<label><input type="checkbox" name="export_allowed" value="1"> {{t "irm.exportAllowed"}}</label>
-<label><input type="checkbox" name="programmatic_access_allowed" value="1"> {{t "irm.programmaticAllowed"}}</label>
+<div class="checks full">
+<label class="check"><input type="checkbox" name="reply_allowed" value="1" checked> {{t "irm.replyAllowed"}}</label>
+<label class="check"><input type="checkbox" name="reply_all_allowed" value="1" checked> {{t "irm.replyAllAllowed"}}</label>
+<label class="check"><input type="checkbox" name="forward_allowed" value="1"> {{t "irm.forwardAllowed"}}</label>
+<label class="check"><input type="checkbox" name="edit_allowed" value="1"> {{t "irm.editAllowed"}}</label>
+<label class="check"><input type="checkbox" name="modify_recipients_allowed" value="1"> {{t "irm.modifyRecipientsAllowed"}}</label>
+<label class="check"><input type="checkbox" name="extract_allowed" value="1"> {{t "irm.extractAllowed"}}</label>
+<label class="check"><input type="checkbox" name="print_allowed" value="1"> {{t "irm.printAllowed"}}</label>
+<label class="check"><input type="checkbox" name="export_allowed" value="1"> {{t "irm.exportAllowed"}}</label>
+<label class="check"><input type="checkbox" name="programmatic_access_allowed" value="1"> {{t "irm.programmaticAllowed"}}</label>
 </div>
 <button type="submit">{{t "irm.create"}}</button>
 </form>

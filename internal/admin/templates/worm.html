@@ -1,11 +1,15 @@
-{{define "worm.html"}}{{template "head" .}}{{template "sidebar" .}}<main class="content">
+{{define "worm.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
 <header class="page-head">
   <div>
     <h1>{{t "worm.title"}}</h1>
-    <p class="muted">{{t "worm.subtitle"}}</p>
+    <p class="page-desc">{{t "worm.subtitle"}}</p>
   </div>
 </header>
 
+<div class="stack">
 {{if .ErrKey}}<p class="error" role="alert">{{t .ErrKey}}</p>{{end}}
 
 {{if .IsSysWrite}}
@@ -27,18 +31,18 @@
     <label>{{t "worm.s3Prefix"}}<input type="text" name="s3_prefix" placeholder="archive/"></label>
     <label>{{t "worm.s3AccessKey"}}<input type="text" name="s3_access_key" autocomplete="off"></label>
     <label>{{t "worm.s3SecretKey"}}<input type="password" name="s3_secret_key" autocomplete="new-password"></label>
-    <label class="wide">{{t "worm.localPath"}}<input type="text" name="local_path" placeholder="/var/lib/hermex/worm"></label>
+    <label class="full">{{t "worm.localPath"}}<input type="text" name="local_path" placeholder="/var/lib/hermex/worm"></label>
     <label>{{t "worm.tsaMode"}}
       <select name="tsa_mode"><option value="external">external</option><option value="self_signed">self_signed</option><option value="none">none</option></select>
     </label>
     <label>{{t "worm.tsaURL"}}<input type="url" name="tsa_url" placeholder="https://freetsa.org/tsr"></label>
     <label>{{t "worm.tsaPolicyOID"}}<input type="text" name="tsa_policy_oid" placeholder="1.3.6.1.4.1.59999.1.1"></label>
     <label>{{t "worm.tsaAuth"}}<input type="password" name="tsa_auth_header" autocomplete="new-password"></label>
-    <label class="wide">{{t "worm.tsaCAPEM"}}<textarea name="tsa_ca_pem" rows="2"></textarea></label>
-    <label class="checkbox"><input type="checkbox" name="enabled" value="1" checked>{{t "worm.enabled"}}</label>
-    <label class="checkbox"><input type="checkbox" name="s3_path_style" value="1">{{t "worm.pathStyle"}}</label>
-    <label class="checkbox"><input type="checkbox" name="allow_internal" value="1">{{t "worm.allowInternal"}}</label>
-    <div class="wide actions"><button type="submit">{{t "worm.saveTarget"}}</button></div>
+    <label class="full">{{t "worm.tsaCAPEM"}}<textarea name="tsa_ca_pem" rows="2"></textarea></label>
+    <label class="check"><input type="checkbox" name="enabled" value="1" checked>{{t "worm.enabled"}}</label>
+    <label class="check"><input type="checkbox" name="s3_path_style" value="1">{{t "worm.pathStyle"}}</label>
+    <label class="check"><input type="checkbox" name="allow_internal" value="1">{{t "worm.allowInternal"}}</label>
+    <div class="full form-actions"><button type="submit">{{t "worm.saveTarget"}}</button></div>
   </form>
 </section>
 {{end}}
@@ -46,7 +50,7 @@
 <section class="card">
   {{template "card-head" dict "Icon" "server" "Title" "worm.targetsTitle" "Desc" ""}}
   {{if .Targets}}
-  <table class="data-table">
+  <div class="table-wrap"><table class="grid">
     <thead><tr><th>ID</th><th>{{t "worm.name"}}</th><th>{{t "worm.kind"}}</th><th>{{t "worm.lockMode"}}</th><th>{{t "worm.tsaMode"}}</th><th>{{t "worm.status"}}</th><th>{{t "worm.actions"}}</th></tr></thead>
     <tbody>
     {{range .Targets}}
@@ -55,14 +59,14 @@
         <td>{{if .LastTestOK}}OK{{else}}{{.LastTestError}}{{end}}</td>
         <td class="actions">
           {{if $.IsSysWrite}}
-          <form method="post" action="/admin/ui/worm/targets/{{.ID}}/test" style="display:inline;"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button type="submit" class="secondary">{{t "worm.test"}}</button></form>
-          <form method="post" action="/admin/ui/worm/targets/{{.ID}}/delete" style="display:inline;"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button type="submit" class="danger">{{t "worm.delete"}}</button></form>
+          <form method="post" action="/admin/ui/worm/targets/{{.ID}}/test" class="inline"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button type="submit" class="secondary">{{t "worm.test"}}</button></form>
+          <form method="post" action="/admin/ui/worm/targets/{{.ID}}/delete" class="inline"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button type="submit" class="danger">{{t "worm.delete"}}</button></form>
           {{end}}
         </td>
       </tr>
     {{end}}
     </tbody>
-  </table>
+  </table></div>
   {{else}}<p class="muted">{{t "worm.emptyTargets"}}</p>{{end}}
 </section>
 
@@ -89,10 +93,10 @@
       <select name="lock_mode"><option value="COMPLIANCE">COMPLIANCE</option><option value="GOVERNANCE">GOVERNANCE</option></select>
     </label>
     <label>{{t "worm.retentionDays"}}<input type="number" name="retention_days" value="2555" min="1" max="36500"></label>
-    <label class="wide">{{t "worm.recipientFilter"}}<input type="text" name="recipient_filter" placeholder="example.com"></label>
-    <label class="checkbox"><input type="checkbox" name="enabled" value="1" checked>{{t "worm.enabled"}}</label>
-    <label class="checkbox"><input type="checkbox" name="auto_legal_hold" value="1">{{t "worm.autoLegalHold"}}</label>
-    <div class="wide actions"><button type="submit">{{t "worm.savePolicy"}}</button></div>
+    <label class="full">{{t "worm.recipientFilter"}}<input type="text" name="recipient_filter" placeholder="example.com"></label>
+    <label class="check"><input type="checkbox" name="enabled" value="1" checked>{{t "worm.enabled"}}</label>
+    <label class="check"><input type="checkbox" name="auto_legal_hold" value="1">{{t "worm.autoLegalHold"}}</label>
+    <div class="full form-actions"><button type="submit">{{t "worm.savePolicy"}}</button></div>
   </form>
 </section>
 {{end}}
@@ -100,7 +104,7 @@
 <section class="card">
   {{template "card-head" dict "Icon" "list-checks" "Title" "worm.policiesTitle" "Desc" ""}}
   {{if .Policies}}
-  <table class="data-table">
+  <div class="table-wrap"><table class="grid">
     <thead><tr><th>ID</th><th>{{t "worm.name"}}</th><th>{{t "worm.scopeType"}}</th><th>{{t "worm.sourceType"}}</th><th>{{t "worm.lockMode"}}</th><th>{{t "worm.actions"}}</th></tr></thead>
     <tbody>
     {{range .Policies}}
@@ -108,23 +112,23 @@
         <td>{{.ID}}</td><td>{{.Name}}</td><td>{{.ScopeType}}:{{.ScopeID}}</td><td>{{.SourceType}} / {{.JournalScope}}</td><td>{{.LockMode}} ({{.RetentionDays}}d)</td>
         <td class="actions">
           {{if $.CanWrite}}
-          <form method="post" action="/admin/ui/worm/policies/{{.ID}}/delete" style="display:inline;"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button type="submit" class="danger">{{t "worm.delete"}}</button></form>
+          <form method="post" action="/admin/ui/worm/policies/{{.ID}}/delete" class="inline"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button type="submit" class="danger">{{t "worm.delete"}}</button></form>
           {{end}}
         </td>
       </tr>
     {{end}}
     </tbody>
-  </table>
+  </table></div>
   {{else}}<p class="muted">{{t "worm.emptyPolicies"}}</p>{{end}}
 </section>
 
 <section class="card">
   {{template "card-head" dict "Icon" "lock" "Title" "worm.recordsTitle" "Desc" ""}}
   {{if .IsSysWrite}}
-  <form method="post" action="/admin/ui/worm/queue/flush" style="margin-bottom:1rem;"><input type="hidden" name="_csrf" value="{{.CSRF}}"><button type="submit" class="secondary">{{t "worm.flushQueue"}}</button></form>
+  <form method="post" action="/admin/ui/worm/queue/flush"><input type="hidden" name="_csrf" value="{{.CSRF}}"><button type="submit" class="secondary">{{t "worm.flushQueue"}}</button></form>
   {{end}}
   {{if .Records}}
-  <table class="data-table">
+  <div class="table-wrap"><table class="grid">
     <thead><tr><th>ID</th><th>{{t "worm.sourceType"}}</th><th>SHA-256</th><th>{{t "worm.lockMode"}}</th><th>{{t "worm.tsaMode"}}</th><th>Hold</th><th>{{t "worm.verify"}}</th><th>{{t "worm.actions"}}</th></tr></thead>
     <tbody>
     {{range .Records}}
@@ -135,15 +139,18 @@
         <td class="actions">
           <a href="/admin/worm/records/{{.ID}}/eml">EML</a>
           {{if .TSRKey}} &middot; <a href="/admin/worm/records/{{.ID}}/tsr">TSR</a>{{end}}
-          <form method="post" action="/admin/ui/worm/records/{{.ID}}/verify" style="display:inline;"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button type="submit" class="secondary">{{t "worm.verify"}}</button></form>
+          <form method="post" action="/admin/ui/worm/records/{{.ID}}/verify" class="inline"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button type="submit" class="secondary">{{t "worm.verify"}}</button></form>
           {{if $.CanWrite}}
-          <form method="post" action="/admin/ui/worm/records/{{.ID}}/legal-hold" style="display:inline;"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><input type="hidden" name="legal_hold" value="{{if .LegalHold}}0{{else}}1{{end}}"><button type="submit" class="secondary">{{if .LegalHold}}Hold OFF{{else}}Hold ON{{end}}</button></form>
+          <form method="post" action="/admin/ui/worm/records/{{.ID}}/legal-hold" class="inline"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><input type="hidden" name="legal_hold" value="{{if .LegalHold}}0{{else}}1{{end}}"><button type="submit" class="secondary">{{if .LegalHold}}Hold OFF{{else}}Hold ON{{end}}</button></form>
           {{end}}
         </td>
       </tr>
     {{end}}
     </tbody>
-  </table>
+  </table></div>
   {{else}}<p class="muted">{{t "worm.emptyRecords"}}</p>{{end}}
 </section>
-</main>{{template "foot" .}}{{end}}
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}

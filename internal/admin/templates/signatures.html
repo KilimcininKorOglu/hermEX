@@ -8,14 +8,14 @@
 <section class="card">
 {{template "card-head" (dict "Icon" "file-text" "Title" "signatures.templatesTitle" "Desc" "signatures.templatesDesc")}}
 {{with index .ReadFailed "sigTemplates"}}<p class="error">{{t .}}</p>{{else}}
-<table class="data-table">
+<div class="table-wrap"><table class="grid">
 <thead><tr><th>{{t "signatures.name"}}</th><th>{{t "signatures.scope"}}</th><th>{{t "signatures.priority"}}</th><th>{{t "signatures.direction"}}</th><th>{{t "signatures.enabled"}}</th><th></th></tr></thead>
 <tbody>
 {{range .Templates}}<tr>
 <td>{{.Name}}</td><td>{{.ScopeType}}:{{.ScopeID}}</td><td>{{.Priority}}</td><td>{{.Direction}}</td><td>{{if .Enabled}}✓{{else}}-{{end}}</td>
-<td><form method="post" action="/admin/ui/signatures/templates/{{.ID}}/delete"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button type="submit" class="danger">{{t "signatures.delete"}}</button></form></td>
-</tr>{{else}}<tr><td colspan="6" class="hint">{{t "signatures.emptyTemplates"}}</td></tr>{{end}}
-</tbody></table>
+<td class="actions"><form method="post" action="/admin/ui/signatures/templates/{{.ID}}/delete" class="inline"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button type="submit" class="danger">{{t "signatures.delete"}}</button></form></td>
+</tr>{{else}}<tr><td colspan="6" class="empty">{{t "signatures.emptyTemplates"}}</td></tr>{{end}}
+</tbody></table></div>
 <form class="form-grid" method="post" action="/admin/ui/signatures/templates">
 <input type="hidden" name="_csrf" value="{{.CSRF}}">
 <label>{{t "signatures.name"}} <input type="text" name="name" required></label>
@@ -38,14 +38,14 @@
 <section class="card">
 {{template "card-head" (dict "Icon" "globe" "Title" "signatures.bannersTitle" "Desc" "signatures.bannersDesc")}}
 {{with index .ReadFailed "campaignBanners"}}<p class="error">{{t .}}</p>{{else}}
-<table class="data-table">
+<div class="table-wrap"><table class="grid">
 <thead><tr><th>{{t "signatures.name"}}</th><th>{{t "signatures.scope"}}</th><th>{{t "signatures.position"}}</th><th>{{t "signatures.direction"}}</th><th>{{t "signatures.enabled"}}</th><th></th></tr></thead>
 <tbody>
 {{range .Banners}}<tr>
 <td>{{.Name}}</td><td>{{.ScopeType}}:{{.ScopeID}}</td><td>{{.Position}}</td><td>{{.Direction}}</td><td>{{if .Enabled}}✓{{else}}-{{end}}</td>
-<td><form method="post" action="/admin/ui/signatures/banners/{{.ID}}/delete"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button type="submit" class="danger">{{t "signatures.delete"}}</button></form></td>
-</tr>{{else}}<tr><td colspan="6" class="hint">{{t "signatures.emptyBanners"}}</td></tr>{{end}}
-</tbody></table>
+<td class="actions"><form method="post" action="/admin/ui/signatures/banners/{{.ID}}/delete" class="inline"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button type="submit" class="danger">{{t "signatures.delete"}}</button></form></td>
+</tr>{{else}}<tr><td colspan="6" class="empty">{{t "signatures.emptyBanners"}}</td></tr>{{end}}
+</tbody></table></div>
 <form class="form-grid" method="post" action="/admin/ui/signatures/banners">
 <input type="hidden" name="_csrf" value="{{.CSRF}}">
 <label>{{t "signatures.name"}} <input type="text" name="name" required></label>
@@ -81,8 +81,8 @@
 </form>
 {{with .Preview}}
 <p class="hint">matched={{.Matched}} template={{.TemplateName}} suppress_personal={{.SuppressPersonal}} has_photo={{.HasPhoto}}</p>
-<pre class="code">{{.CombinedText}}</pre>
-<pre class="code">{{.CombinedHTML}}</pre>
+<pre class="code-block">{{.CombinedText}}</pre>
+<pre class="code-block">{{.CombinedHTML}}</pre>
 {{end}}
 </section>
 </div>

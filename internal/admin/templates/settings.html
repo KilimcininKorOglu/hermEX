@@ -16,14 +16,14 @@
 <label for="settab-retention">{{t "settings.tabRetention"}}</label>
 </div>
 
-<div class="tabpanel antispam">
+<div class="tabpanel">
 {{template "scoring-card" .}}
 {{template "ruleset-card" .}}
 {{template "bayes-card" .}}
 {{template "greylist-card" .}}
 </div>
 
-<div class="tabpanel delivery">
+<div class="tabpanel">
 {{template "ratelimit-card" .}}
 {{template "message-size-card" .}}
 {{template "outbound-card" .}}
@@ -34,7 +34,7 @@
 {{template "dkim-rotation-defaults-card" .}}
 </div>
 
-<div class="tabpanel limits">
+<div class="tabpanel">
 {{template "limits-card" .}}
 {{template "sieve-card" .}}
 {{template "jmap-card" .}}
@@ -52,7 +52,7 @@
 {{template "irm-card" .}}
 </div>
 
-<div class="tabpanel retention">
+<div class="tabpanel">
 <section class="card">
 {{template "card-head" (dict "Icon" "history" "Title" "settings.spamRetentionTitle" "Desc" "settings.spamRetentionDesc")}}
 {{template "retention-panel" .}}
@@ -132,8 +132,8 @@
 {{template "notice" .Notice}}
 {{with index .ReadFailed "dkim-rotation"}}<p class="error">{{t .}}</p>{{else}}
 <form class="form-grid cols-3" hx-post="/admin/ui/dkim/rotation-defaults" hx-target="#dkim-rotation-defaults-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
-<label class="checkbox"><input type="checkbox" name="enabled"{{if .DKIMRotationDefaults.Enabled}} checked{{end}}> {{t "dkimRotation.enabled"}}</label>
-<label class="checkbox"><input type="checkbox" name="auto_publish_dns"{{if .DKIMRotationDefaults.AutoPublishDNS}} checked{{end}}> {{t "dkimRotation.autoPublish"}}</label>
+<label class="check"><input type="checkbox" name="enabled"{{if .DKIMRotationDefaults.Enabled}} checked{{end}}> {{t "dkimRotation.enabled"}}</label>
+<label class="check"><input type="checkbox" name="auto_publish_dns"{{if .DKIMRotationDefaults.AutoPublishDNS}} checked{{end}}> {{t "dkimRotation.autoPublish"}}</label>
 <label>{{t "dkimRotation.intervalDays"}} <input type="number" name="interval_days" min="7" max="3650" value="{{.DKIMRotationDefaults.IntervalDays}}"></label>
 <label>{{t "dkimRotation.graceDays"}} <input type="number" name="grace_period_days" min="1" max="365" value="{{.DKIMRotationDefaults.GracePeriodDays}}"></label>
 <label>{{t "dkimRotation.keyType"}}

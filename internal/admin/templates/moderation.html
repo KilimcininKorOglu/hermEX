@@ -3,6 +3,7 @@
 {{template "sidebar" .}}
 <main>
 <header class="page-head"><div><h1>{{t "moderation.title"}}</h1><p class="page-desc">{{t "moderation.desc"}}</p></div></header>
+<div class="stack">
 {{if .Error}}<p class="error">{{t .Error}}</p>{{end}}
 {{if .Detail}}
 <section class="card">
@@ -19,6 +20,7 @@
 {{template "card-head" (dict "Icon" "clock" "Title" "moderation.queueTitle" "Desc" "moderation.queueDesc")}}
 {{template "moderation-panel" .}}
 </section>
+</div>
 </main>
 </div>
 {{template "foot" .}}{{end}}
@@ -32,7 +34,7 @@
 <a href="/admin/ui/moderation?status=expired" class="badge">{{t "moderation.statusExpired"}}</a>
 <a href="/admin/ui/moderation?status=all" class="badge">{{t "moderation.statusAll"}}</a>
 </div>
-<table class="grid">
+<div class="table-wrap"><table class="grid">
 <thead><tr><th>{{t "moderation.colCreated"}}</th><th>{{t "moderation.colRule"}}</th><th>{{t "moderation.colDirection"}}</th><th>{{t "moderation.colFrom"}}</th><th>{{t "moderation.colRecipients"}}</th><th>{{t "moderation.colSubject"}}</th><th>{{t "moderation.colExpires"}}</th><th>{{t "moderation.colStatus"}}</th><th></th></tr></thead>
 <tbody>
 {{range .Items}}<tr>
@@ -56,7 +58,7 @@
 </tr>
 {{else}}<tr><td colspan="9" class="empty">{{t "moderation.none"}}</td></tr>{{end}}
 </tbody>
-</table>
+</table></div>
 
 {{if .CanEditSettings}}
 <form class="create-form" hx-post="/admin/ui/moderation/settings" hx-target="#moderation-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>

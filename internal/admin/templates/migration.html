@@ -7,7 +7,7 @@
 <div class="stack">
 <section class="card">
 {{template "card-head" (dict "Icon" "folder-sync" "Title" "migration.endpointsTitle" "Desc" "migration.endpointsDesc")}}
-<form class="form-grid cols-2" hx-post="/admin/ui/migration/endpoints" hx-target="#migration-endpoints-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<form class="form-grid" hx-post="/admin/ui/migration/endpoints" hx-target="#migration-endpoints-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <label>{{t "migration.endpointName"}} <input type="text" name="name" placeholder="M365 Tenant" required></label>
 <label>{{t "migration.endpointProvider"}}
 <select name="provider">
@@ -40,7 +40,7 @@
 <label>{{t "migration.endpointScopes"}} <input type="text" name="scopes"></label>
 <label>{{t "migration.sourceUser"}} <input type="text" name="username"></label>
 <label>{{t "migration.sourcePass"}} <input type="password" name="password"></label>
-<label class="span-2">{{t "migration.endpointServiceAccount"}} <textarea name="service_account_json" rows="2" placeholder='{"type":"service_account",...}'></textarea></label>
+<label class="full">{{t "migration.endpointServiceAccount"}} <textarea name="service_account_json" rows="2" placeholder='{"type":"service_account",...}'></textarea></label>
 <button type="submit">{{t "migration.endpointSave"}}</button>
 </form>
 <div id="migration-endpoints-panel">{{template "migration-endpoints-panel" .}}</div>
@@ -48,15 +48,15 @@
 
 <section class="card">
 {{template "card-head" (dict "Icon" "layers" "Title" "migration.batchesTitle" "Desc" "migration.batchesDesc")}}
-<form class="form-grid cols-2" hx-post="/admin/ui/migration/batches" hx-target="#migration-batches-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<form class="form-grid" hx-post="/admin/ui/migration/batches" hx-target="#migration-batches-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <label>{{t "migration.batchName"}} <input type="text" name="name" placeholder="Wave 1" required></label>
 <label>{{t "migration.batchEndpoint"}}
 <select name="endpoint_id" required>
 {{range .Endpoints}}<option value="{{.ID}}">{{.Name}} ({{.Provider}})</option>{{end}}
 </select></label>
-<label class="span-2">{{t "migration.batchMappings"}} <textarea name="mappings" rows="3" placeholder="{{t "migration.batchMappingsHint"}}" required></textarea></label>
+<label class="full">{{t "migration.batchMappings"}} <textarea name="mappings" rows="3" placeholder="{{t "migration.batchMappingsHint"}}" required></textarea></label>
 <label>{{t "migration.batchInterval"}} <input type="number" name="sync_interval_minutes" value="0" min="0" max="10080"></label>
-<div class="checks span-2">
+<div class="checks full">
 <label class="check"><input type="checkbox" name="sync_mail" value="1" checked> {{t "migration.scopeMail"}}</label>
 <label class="check"><input type="checkbox" name="sync_calendar" value="1" checked> {{t "migration.scopeCalendar"}}</label>
 <label class="check"><input type="checkbox" name="sync_contacts" value="1" checked> {{t "migration.scopeContacts"}}</label>
@@ -75,7 +75,7 @@
 
 <section class="card">
 {{template "card-head" (dict "Icon" "folder-sync" "Title" "migration.imapTitle" "Desc" "migration.imapDesc")}}
-<form class="form-grid cols-2" hx-post="/admin/ui/migration/imap" hx-target="#migration-jobs-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<form class="form-grid" hx-post="/admin/ui/migration/imap" hx-target="#migration-jobs-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <label>{{t "migration.targetUser"}}
 <select name="email" required>
 {{range .Users}}<option value="{{.Username}}">{{.Username}}</option>{{end}}
@@ -115,7 +115,7 @@
 {{if gt (len .Servers) 1}}
 <section class="card">
 {{template "card-head" (dict "Icon" "server" "Title" "migration.podMoveTitle" "Desc" "migration.podMoveDesc")}}
-<form class="form-grid cols-2" hx-post="/admin/ui/migration/pod-move" hx-target="#migration-jobs-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<form class="form-grid" hx-post="/admin/ui/migration/pod-move" hx-target="#migration-jobs-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <label>{{t "migration.targetUser"}}
 <select name="email" required>
 {{range .Users}}<option value="{{.Username}}">{{.Username}}</option>{{end}}
@@ -139,7 +139,7 @@
 
 <section class="card">
 {{template "card-head" (dict "Icon" "archive" "Title" "migration.archiveTitle" "Desc" "migration.archiveDesc")}}
-<form class="form-grid cols-2" method="get" action="/admin/ui/migration/export">
+<form class="form-grid" method="get" action="/admin/ui/migration/export">
 <label>{{t "migration.targetUser"}}
 <select name="email" required>
 {{range .Users}}<option value="{{.Username}}">{{.Username}}</option>{{end}}
@@ -153,7 +153,7 @@
 </form>
 <hr>
 <div id="migration-archive-result"></div>
-<form class="form-grid cols-2" hx-post="/admin/ui/migration/import-mbox" hx-encoding="multipart/form-data" hx-target="#migration-archive-result" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<form class="form-grid" hx-post="/admin/ui/migration/import-mbox" hx-encoding="multipart/form-data" hx-target="#migration-archive-result" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <label>{{t "migration.targetUser"}}
 <select name="email" required>
 {{range .Users}}<option value="{{.Username}}">{{.Username}}</option>{{end}}
@@ -162,7 +162,7 @@
 <label class="check"><input type="checkbox" name="dry_run" value="1"> {{t "migration.dryRun"}}</label>
 <button type="submit">{{t "migration.importMBOX"}}</button>
 </form>
-<form class="form-grid cols-2" hx-post="/admin/ui/migration/import-pst" hx-encoding="multipart/form-data" hx-target="#migration-archive-result" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<form class="form-grid" hx-post="/admin/ui/migration/import-pst" hx-encoding="multipart/form-data" hx-target="#migration-archive-result" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <label>{{t "migration.targetUser"}}
 <select name="email" required>
 {{range .Users}}<option value="{{.Username}}">{{.Username}}</option>{{end}}
@@ -177,12 +177,12 @@
 {{template "card-head" (dict "Icon" "users-round" "Title" "migration.bulkTitle" "Desc" "migration.bulkDesc")}}
 <p class="hint">{{t "migration.bulkHint"}}</p>
 <div id="migration-bulk-result"></div>
-<form class="form-grid cols-2" hx-post="/admin/ui/migration/bulk-users" hx-encoding="multipart/form-data" hx-target="#migration-bulk-result" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<form class="form-grid" hx-post="/admin/ui/migration/bulk-users" hx-encoding="multipart/form-data" hx-target="#migration-bulk-result" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <label>{{t "migration.usersCSV"}} <input type="file" name="file" accept=".csv,text/csv" required></label>
 <label class="check"><input type="checkbox" name="dry_run" value="1"> {{t "migration.dryRun"}}</label>
 <button type="submit">{{t "migration.importUsers"}}</button>
 </form>
-<form class="form-grid cols-2" hx-post="/admin/ui/migration/bulk-aliases" hx-encoding="multipart/form-data" hx-target="#migration-bulk-result" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<form class="form-grid" hx-post="/admin/ui/migration/bulk-aliases" hx-encoding="multipart/form-data" hx-target="#migration-bulk-result" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <label>{{t "migration.aliasesCSV"}} <input type="file" name="file" accept=".csv,text/csv" required></label>
 <label class="check"><input type="checkbox" name="dry_run" value="1"> {{t "migration.dryRun"}}</label>
 <button type="submit" class="secondary">{{t "migration.importAliases"}}</button>
@@ -191,7 +191,7 @@
 
 <section class="card">
 {{template "card-head" (dict "Icon" "contact" "Title" "migration.contactsTitle" "Desc" "migration.contactsDesc")}}
-<form class="form-grid cols-2" method="get" action="/admin/ui/migration/export-contacts">
+<form class="form-grid" method="get" action="/admin/ui/migration/export-contacts">
 <label>{{t "migration.targetUser"}}
 <select name="email" required>
 {{range .Users}}<option value="{{.Username}}">{{.Username}}</option>{{end}}
@@ -210,7 +210,7 @@
 </form>
 <hr>
 <div id="migration-contacts-result"></div>
-<form class="form-grid cols-2" hx-post="/admin/ui/migration/import-contacts" hx-encoding="multipart/form-data" hx-target="#migration-contacts-result" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<form class="form-grid" hx-post="/admin/ui/migration/import-contacts" hx-encoding="multipart/form-data" hx-target="#migration-contacts-result" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <label>{{t "migration.targetUser"}}
 <select name="email" required>
 {{range .Users}}<option value="{{.Username}}">{{.Username}}</option>{{end}}

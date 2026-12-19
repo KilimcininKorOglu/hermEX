@@ -88,7 +88,7 @@
 <section class="card">
 {{template "card-head" (dict "Icon" "hard-drive" "Title" "onlineArchive.title" "Desc" "onlineArchive.desc")}}
 {{with index .ReadFailed "archive"}}<p class="error">{{t .}}</p>{{else}}
-<table class="dense"><tbody>
+<table class="grid kv"><tbody>
 <tr><th>{{t "onlineArchive.status"}}</th><td>{{if .Archive.Enabled}}<span class="status status-ok">{{t "onlineArchive.enabled"}}</span>{{else if .Archive.Provisioned}}<span class="status status-warn">{{t "onlineArchive.disabled"}}</span>{{else}}<span class="status status-off">{{t "onlineArchive.notProvisioned"}}</span>{{end}}</td></tr>
 {{if .Archive.Provisioned}}
 <tr><th>GUID</th><td><code>{{.Archive.GUID}}</code></td></tr>
@@ -155,7 +155,7 @@
 {{if gt (len .Servers) 1}}
 <section class="card">
 {{template "card-head" (dict "Icon" "server" "Title" "migration.podMoveTitle" "Desc" "migration.podMoveDesc")}}
-<form class="form-grid cols-2" hx-post="/admin/ui/migration/pod-move" hx-target="#user-status" hx-swap="outerHTML"
+<form class="form-grid" hx-post="/admin/ui/migration/pod-move" hx-target="#user-status" hx-swap="outerHTML"
       hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <input type="hidden" name="email" value="{{.User.Username}}">
 <input type="hidden" name="return_to" value="user">
@@ -373,7 +373,7 @@
 </form>
 {{with index $.ReadFailed "delegateaccess"}}<p class="error">{{t .}}</p>{{else}}{{if $.DelegateAccess}}
 <h4>{{t "userDetail.delegateAccessTitle"}}{{template "help" "help.delegateAccess"}}</h4>
-<table class="dense"><tbody>
+<table class="grid kv"><tbody>
 {{range $.DelegateAccess}}<tr><td>{{.Grantee}}</td><td>
 <form hx-put="/admin/ui/users/{{$.User.Username}}/delegate-access" hx-target="#user-status" hx-swap="outerHTML"
       hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}' class="inline">
@@ -413,7 +413,7 @@
 <section class="card">
 {{template "card-head" (dict "Icon" "user" "Title" "userDetail.photoTitle" "Desc" "userDetail.photoDesc")}}
 {{with index .ReadFailed "userphoto"}}<p class="error">{{t .}}</p>{{else}}
-{{if .HasUserPhoto}}<p><img src="/admin/ui/users/{{.User.Username}}/photo" alt="{{.User.Username}}" style="max-width:96px;max-height:96px;border-radius:8px"></p>{{end}}
+{{if .HasUserPhoto}}<p><img src="/admin/ui/users/{{.User.Username}}/photo" alt="{{.User.Username}}" class="user-avatar"></p>{{end}}
 <form hx-post="/admin/ui/users/{{.User.Username}}/photo" hx-encoding="multipart/form-data" hx-target="#user-status" hx-swap="outerHTML"
       hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <label>{{t "userDetail.photoFile"}} <input type="file" name="photo" accept="image/jpeg,image/png,image/gif,image/webp"></label>
@@ -688,7 +688,7 @@
 {{if .OpenPGPError}}<p class="error">{{t .OpenPGPError}}</p>
 {{else if not .OpenPGP.Configured}}<p class="empty">{{t "userOpenPGP.none"}}</p>
 {{else}}
-<table class="dense"><tbody>
+<table class="grid kv"><tbody>
 <tr><th>{{t "userOpenPGP.mode"}}</th><td><span class="badge">{{.OpenPGP.Mode}}</span></td></tr>
 <tr><th>{{t "userOpenPGP.fingerprint"}}</th><td><code>{{.OpenPGP.Fingerprint}}</code></td></tr>
 <tr><th>{{t "userOpenPGP.algorithm"}}</th><td>{{.OpenPGP.Algorithm}} ({{.OpenPGP.Bits}} bit)</td></tr>
@@ -705,7 +705,7 @@
 {{define "user-webauthn"}}<div id="user-webauthn">
 {{if .WebAuthnError}}<p class="error">{{t .WebAuthnError}}</p>
 {{else}}
-<table class="dense"><tbody>
+<table class="grid kv"><tbody>
 <tr><th>{{t "userWebAuthn.totp"}}</th><td>{{if .WebAuthn.TOTPEnabled}}<span class="badge">{{t "userWebAuthn.enabled"}}</span>{{else}}{{t "userWebAuthn.disabled"}}{{end}}</td></tr>
 <tr><th>{{t "userWebAuthn.recovery"}}</th><td>{{.WebAuthn.RecoveryRemaining}}</td></tr>
 </tbody></table>
@@ -736,5 +736,5 @@
 {{if .Applied}}<p class="ok">{{t "userRuleConv.applied"}} ({{.Count}})</p>{{else if .Direction}}<p class="hint">{{t "userRuleConv.previewDone"}} ({{.Count}})</p>{{end}}
 {{if .Warnings}}<ul class="warnings">{{range .Warnings}}<li><strong>[{{.Severity}}]</strong> {{if .RuleName}}{{.RuleName}}: {{end}}{{.Message}}</li>{{end}}</ul>{{end}}
 {{if .Script}}<pre><code>{{.Script}}</code></pre>{{end}}
-{{if .Rules}}<table class="dense"><thead><tr><th>#</th><th>{{t "userRuleConv.ruleName"}}</th><th>{{t "userRuleConv.ruleActions"}}</th></tr></thead><tbody>{{range .Rules}}<tr><td>{{.Sequence}}</td><td>{{.Name}}</td><td>{{range $i, $a := .Actions}}{{if $i}}, {{end}}{{$a}}{{end}}</td></tr>{{end}}</tbody></table>{{end}}
+{{if .Rules}}<table class="grid"><thead><tr><th>#</th><th>{{t "userRuleConv.ruleName"}}</th><th>{{t "userRuleConv.ruleActions"}}</th></tr></thead><tbody>{{range .Rules}}<tr><td>{{.Sequence}}</td><td>{{.Name}}</td><td>{{range $i, $a := .Actions}}{{if $i}}, {{end}}{{$a}}{{end}}</td></tr>{{end}}</tbody></table>{{end}}
 </div>{{end}}

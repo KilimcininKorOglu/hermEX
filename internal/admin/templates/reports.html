@@ -39,8 +39,8 @@
 <label>{{t "reports.colDKIMDomain"}} <input type="text" name="dkim_domain" value="{{.DKIMDomain}}" placeholder="example.com"></label>
 <label>{{t "reports.searchLabel"}} <input type="text" name="q" value="{{.Search}}" placeholder="sender / header"></label>
 <button type="submit" class="secondary">{{t "reports.filter"}}</button>
-<a class="button secondary" href="/admin/reports/failures/export?format=csv{{if .ExportQuery}}&{{.ExportQuery}}{{end}}">{{t "reports.exportCSV"}}</a>
-<a class="button secondary" href="/admin/reports/failures/export?format=json{{if .ExportQuery}}&{{.ExportQuery}}{{end}}">{{t "reports.exportJSON"}}</a>
+<a class="btn secondary" href="/admin/reports/failures/export?format=csv{{if .ExportQuery}}&{{.ExportQuery}}{{end}}">{{t "reports.exportCSV"}}</a>
+<a class="btn secondary" href="/admin/reports/failures/export?format=json{{if .ExportQuery}}&{{.ExportQuery}}{{end}}">{{t "reports.exportJSON"}}</a>
 </form>
 </section>
 
@@ -101,7 +101,7 @@
 </tbody>
 </table>
 {{else}}
-<table class="grid">
+<div class="table-wrap"><table class="grid">
 <thead><tr><th>{{t "reports.domain"}}</th><th>{{t "reports.colFromDomain"}}</th><th>{{t "reports.colSourceIP"}}</th><th>{{t "reports.colMessages"}}</th><th>{{t "reports.colDMARCPass"}}</th><th>{{t "reports.colDKIMPass"}}</th><th>{{t "reports.colSPFPass"}}</th><th>{{t "reports.colQuarantined"}}</th><th>{{t "reports.colRejected"}}</th></tr></thead>
 <tbody>
 {{range .DMARCSummary}}<tr>
@@ -118,13 +118,13 @@
 {{else}}<tr><td colspan="9" class="empty">{{t "reports.noDMARC"}}</td></tr>
 {{end}}
 </tbody>
-</table>
+</table></div>
 {{end}}
 </section>
 
 <section class="card">
 {{template "card-head" (dict "Icon" "list" "Title" "reports.listTitle" "Desc" "reports.listDesc")}}
-<table class="grid">
+<div class="table-wrap"><table class="grid">
 <thead><tr><th>{{t "reports.colPeriod"}}</th><th>{{t "reports.domain"}}</th><th>{{t "reports.colReporter"}}</th><th>{{t "reports.colReportID"}}</th><th>{{t "reports.colReceived"}}</th><th>{{if eq .Kind "tlsrpt"}}{{t "reports.colSessions"}}{{else}}{{t "reports.colMessages"}}{{end}}</th><th>{{t "reports.colFailed"}}</th></tr></thead>
 <tbody>
 {{range .Reports}}<tr>
@@ -139,7 +139,7 @@
 {{else}}<tr><td colspan="7" class="empty">{{t "reports.none"}}</td></tr>
 {{end}}
 </tbody>
-</table>
+</table></div>
 </section>
 {{end}}
 
