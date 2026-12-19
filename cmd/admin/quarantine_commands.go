@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -15,8 +16,10 @@ import (
 	"hermex/internal/directory"
 	"hermex/internal/logging"
 	"hermex/internal/mta"
+	"hermex/internal/objectstore"
 	"hermex/internal/quarantine"
 	"hermex/internal/relay"
+	"hermex/internal/zap"
 )
 
 type cliAVQuarantineExecutor struct {
@@ -97,9 +100,9 @@ var quarantineExtraCommands = []command{
 		minArgs: 2, maxArgs: 2, run: runShowPhishingReport,
 	},
 	{
-		name: "decide-phishing-report", args: "<id> <status> [--note=TEXT] [--block-sender] [--retrain-bayes]",
-		note:    "record triage decision and optional global blocklist/Bayes task on a report",
-		minArgs: 3, maxArgs: 6, run: runDecidePhishingReport,
+		name: "decide-phishing-report", args: "<id> <status> [--note=TEXT] [--block-sender] [--retrain-bayes] [--zap] [--zap-action=A] [--zap-scope=S]",
+		note:    "record triage decision and optional global blocklist/Bayes/ZAP remediation on a report",
+		minArgs: 3, maxArgs: 9, run: runDecidePhishingReport,
 	},
 	{
 		name: "delete-phishing-report", args: "<id>",
@@ -333,10 +336,22 @@ func runShowPhishingReport(c *cmdContext) {
 	outln(string(out))
 }
 
+type decidePhishingOpts struct {
+	note       string
+	block      bool
+	retrain    bool
+	triggerZAP bool
+	zapAction  string
+	zapScope   string
+}
+
 func runDecidePhishingReport(c *cmdContext) {
 	id := mustParsePositiveID("decide-phishing-report", c.args[1])
 	status := strings.TrimSpace(c.args[2])
-	note, block, retrain := parseDecidePhishingOpts(c.args[3:])
+	opts, oErr := parseDecidePhishingOpts(c.args[3:])
+	if oErr != nil {
+		log.Fatalf("hermex-admin: decide-phishing-report: %v", oErr)
+	}
 	rep, found, err := c.dir.GetPhishingReport(id)
 	if err != nil {
 		log.Fatalf("hermex-admin: decide-phishing-report: %v", err)
@@ -344,30 +359,94 @@ func runDecidePhishingReport(c *cmdContext) {
 	if !found {
 		log.Fatalf("hermex-admin: decide-phishing-report: report %d not found", id)
 	}
-	won, err := c.dir.DecidePhishingReport(id, status, "cli", note, time.Now().Unix())
+	won, err := c.dir.DecidePhishingReport(id, status, "cli", opts.note, time.Now().Unix())
 	if err != nil || !won {
 		log.Fatalf("hermex-admin: decide-phishing-report: %v", err)
 	}
-	applyPhishingDecisionFollowup(c.dir, rep.MailFrom, block, retrain)
+	applyPhishingDecisionFollowup(c.dir, rep.MailFrom, opts.block, opts.retrain)
+	if opts.triggerZAP {
+		runPhishingReportZAPCLI(c, rep, opts.zapAction, opts.zapScope)
+	}
 	outf("phishing report %d updated to %s\n", id, status)
 }
 
-func parseDecidePhishingOpts(args []string) (note string, block, retrain bool) {
-	for _, a := range args {
-		if v, ok := strings.CutPrefix(a, "--note="); ok {
-			note = v
-			continue
-		}
-		switch a {
-		case "--block-sender":
-			block = true
-		case "--retrain-bayes":
-			retrain = true
-		default:
-			log.Fatalf("hermex-admin: decide-phishing-report: unknown option %q", a)
+func parseDecidePhishingOpts(args []string) (decidePhishingOpts, error) {
+	var opts decidePhishingOpts
+	for i := range args {
+		if err := applyDecidePhishingOpt(&opts, args[i]); err != nil {
+			return opts, err
 		}
 	}
-	return note, block, retrain
+	return opts, nil
+}
+
+func applyDecidePhishingOpt(opts *decidePhishingOpts, arg string) error {
+	if v, ok := strings.CutPrefix(arg, "--note="); ok {
+		opts.note = v
+		return nil
+	}
+	if v, ok := strings.CutPrefix(arg, "--zap-action="); ok {
+		opts.zapAction = strings.TrimSpace(v)
+		return nil
+	}
+	if v, ok := strings.CutPrefix(arg, "--zap-scope="); ok {
+		opts.zapScope = strings.TrimSpace(v)
+		return nil
+	}
+	switch arg {
+	case "--block-sender":
+		opts.block = true
+	case "--retrain-bayes":
+		opts.retrain = true
+	case "--zap":
+		opts.triggerZAP = true
+	default:
+		return fmt.Errorf("unknown option %q", arg)
+	}
+	return nil
+}
+
+func runPhishingReportZAPCLI(c *cmdContext, rep directory.PhishingReport, action, scope string) {
+	act, sc := resolvePhishingZAPActionScope(action, scope)
+	crit := buildPhishingZAPCriteria(c.dir, rep)
+	mgr := newCLIZAPManager(c)
+	job, items, zErr := mgr.RunJob(context.Background(), zap.RunRequest{
+		TriggerType: directory.ZAPTriggerPhishingReport, SourceReportID: rep.ID,
+		Action: act, ScopeType: sc, ScopeDomainID: rep.DomainID,
+		Criteria: crit, Reason: fmt.Sprintf("Phishing report #%d", rep.ID), RequestedBy: "cli",
+	})
+	if zErr != nil {
+		log.Fatalf("hermex-admin: decide-phishing-report zap: %v", zErr)
+	}
+	outf("triggered zap job #%d status=%s matched=%d purged=%d items=%d\n", job.ID, job.Status, job.MessagesMatched, job.MessagesPurged, len(items))
+}
+
+func resolvePhishingZAPActionScope(action, scope string) (string, string) {
+	act := strings.ToLower(strings.TrimSpace(action))
+	if !directory.ValidZAPAction(act) {
+		act = directory.ZAPActionQuarantine
+	}
+	sc := strings.ToLower(strings.TrimSpace(scope))
+	if sc == "" || sc == directory.ZAPScopeDomain {
+		return act, directory.ZAPScopeDomain
+	}
+	return act, directory.ZAPScopeAll
+}
+
+func buildPhishingZAPCriteria(dir *directory.SQLDirectory, rep directory.PhishingReport) directory.ZAPCriteria {
+	crit := directory.ZAPCriteria{IncludeDeleted: true}
+	if msgID := strings.TrimSpace(rep.MessageIDHdr); msgID != "" {
+		crit.MessageIDs = []string{msgID}
+	} else if sender := strings.TrimSpace(rep.MailFrom); sender != "" {
+		crit.Senders = []string{sender}
+	}
+	if raw, hasRaw, err := dir.GetPhishingReportRaw(rep.ID); err == nil && hasRaw {
+		crit.AttachmentSHA = objectstore.ExtractAttachmentSHA256s(raw)
+	}
+	if rep.SHA256 != "" && len(crit.MessageIDs) == 0 && len(crit.AttachmentSHA) == 0 {
+		crit.MessageSHA256 = []string{rep.SHA256}
+	}
+	return crit
 }
 
 func applyPhishingDecisionFollowup(dir *directory.SQLDirectory, mailFrom string, block, retrain bool) {

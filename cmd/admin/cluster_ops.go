@@ -149,6 +149,7 @@ func buildPodHandler(dir *directory.SQLDirectory, cfg *config.Config, router *cl
 		DAGSyncHook:       repl.SyncLocalStoreHook,
 		ExtraRoots:        cfg.DataPartitions,
 		DataDir:           cfg.DataDir,
+		ClamdAddr:         cfg.ClamdAddr,
 	})
 }
 

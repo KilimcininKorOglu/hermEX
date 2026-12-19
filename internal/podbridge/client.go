@@ -298,6 +298,20 @@ func (c *Client) AdminEDiscoveryItem(ctx context.Context, nodeID int, req EDisco
 	return resp, err
 }
 
+// AdminZAPScan runs Zero-Hour Auto Purge against a single mailbox on a remote backend pod.
+func (c *Client) AdminZAPScan(ctx context.Context, nodeID int, req ZAPScanReq) (ZAPScanResp, error) {
+	var resp ZAPScanResp
+	err := c.postNodeJSON(ctx, nodeID, PathAdminZAPScan, req, &resp)
+	return resp, err
+}
+
+// AdminZAPRollback reverses one previously remediated ZAP message on a remote backend pod.
+func (c *Client) AdminZAPRollback(ctx context.Context, nodeID int, req ZAPRollbackReq) (ZAPRollbackResp, error) {
+	var resp ZAPRollbackResp
+	err := c.postNodeJSON(ctx, nodeID, PathAdminZAPRollback, req, &resp)
+	return resp, err
+}
+
 // postNodeJSON sends a signed JSON POST to target nodeID's InternalHTTPURL and decodes out if non-nil.
 func (c *Client) postNodeJSON(ctx context.Context, nodeID int, path string, in, out any) error {
 	payload, err := json.Marshal(in)

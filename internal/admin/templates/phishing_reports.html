@@ -40,8 +40,10 @@
 <option value="dismissed">{{t "phishingReports.statusDismissed"}}</option>
 </select>
 <label class="check"><input type="checkbox" name="block_sender"> {{t "phishingReports.blockSender"}}</label>
+<label class="check"><input type="checkbox" name="trigger_zap"> {{t "phishingReports.triggerZAP"}}</label>
 <button type="submit">{{t "phishingReports.decide"}}</button>
 </form>
+<a class="button secondary" href="/admin/ui/zap?from_report={{.ID}}">{{t "phishingReports.launchZAP"}}</a>
 <form method="post" action="/admin/ui/phishing-reports/{{.ID}}/delete" class="inline-form">
 <input type="hidden" name="_csrf" value="{{$.CSRF}}">
 <button type="submit" class="danger">{{t "common.confirm"}}</button>

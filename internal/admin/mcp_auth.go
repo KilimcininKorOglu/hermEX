@@ -90,6 +90,9 @@ const (
 	tierBackupWrite
 	tierMessageTraceRead
 	tierMessageTraceSystemRead
+	tierZAPRead
+	tierZAPWrite
+	tierZAPSystemRead
 )
 
 func hasAnyDomainWrite(perms []directory.Permission) bool {
@@ -200,6 +203,22 @@ var tierChecks = map[accessTier]func([]directory.Permission) bool{
 	tierMessageTraceSystemRead: func(perms []directory.Permission) bool {
 		return hasSystemRead(perms) ||
 			hasPerm(perms, directory.PermQueueOperator, "") ||
+			hasPerm(perms, directory.PermComplianceAdmin, "") ||
+			hasPerm(perms, directory.PermAuditReader, "")
+	},
+	tierZAPRead: func(perms []directory.Permission) bool {
+		return hasAnyDomainRead(perms) || hasPermNamed(perms, directory.PermOrgAdmin) ||
+			hasPerm(perms, directory.PermQuarantineOperator, "") ||
+			hasPerm(perms, directory.PermComplianceAdmin, "") ||
+			hasPerm(perms, directory.PermAuditReader, "")
+	},
+	tierZAPWrite: func(perms []directory.Permission) bool {
+		return hasAnyDomainWrite(perms) || hasPermNamed(perms, directory.PermOrgAdmin) ||
+			hasPerm(perms, directory.PermQuarantineOperator, "")
+	},
+	tierZAPSystemRead: func(perms []directory.Permission) bool {
+		return hasSystemRead(perms) ||
+			hasPerm(perms, directory.PermQuarantineOperator, "") ||
 			hasPerm(perms, directory.PermComplianceAdmin, "") ||
 			hasPerm(perms, directory.PermAuditReader, "")
 	},

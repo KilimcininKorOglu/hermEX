@@ -87,6 +87,71 @@ func (s *Server) canOperateQuarantine(userID int64) bool {
 	return s.isSystemAdmin(userID) || s.hasNamedPerm(userID, directory.PermQuarantineOperator)
 }
 
+func (s *Server) canReadAllZAP(userID int64) bool {
+	return s.isSystemReadAdmin(userID) ||
+		s.hasNamedPerm(userID, directory.PermQuarantineOperator) ||
+		s.hasNamedPerm(userID, directory.PermComplianceAdmin) ||
+		s.hasNamedPerm(userID, directory.PermAuditReader)
+}
+
+func (s *Server) canOperateAllZAP(userID int64) bool {
+	return s.isSystemAdmin(userID) || s.hasNamedPerm(userID, directory.PermQuarantineOperator)
+}
+
+func (s *Server) callerZAPReadScope(userID int64) (all bool, domIDs, orgIDs []int64, allowed bool, err error) {
+	if s.canReadAllZAP(userID) {
+		return true, nil, nil, true, nil
+	}
+	sc, err := s.callerRuleScopes(userID)
+	if err != nil {
+		return false, nil, nil, false, err
+	}
+	if sc.allRead {
+		return true, nil, nil, true, nil
+	}
+	doms, err := s.expandScopeDomainIDs(sc.domReadIDs, sc.orgReadIDs)
+	if err != nil {
+		return false, nil, nil, false, err
+	}
+	return false, doms, sc.orgReadIDs, sc.hasAnyRead(), nil
+}
+
+func (s *Server) callerZAPWriteScope(userID int64) (all bool, domIDs, orgIDs []int64, allowed bool, err error) {
+	if s.canOperateAllZAP(userID) {
+		return true, nil, nil, true, nil
+	}
+	sc, err := s.callerRuleScopes(userID)
+	if err != nil {
+		return false, nil, nil, false, err
+	}
+	if sc.allWrite {
+		return true, nil, nil, true, nil
+	}
+	doms, err := s.expandScopeDomainIDs(sc.domWriteIDs, sc.orgWriteIDs)
+	if err != nil {
+		return false, nil, nil, false, err
+	}
+	return false, doms, sc.orgWriteIDs, sc.hasAnyWrite(), nil
+}
+
+func (s *Server) expandScopeDomainIDs(directDomIDs, orgIDs []int64) ([]int64, error) {
+	out := append([]int64(nil), directDomIDs...)
+	if len(orgIDs) == 0 {
+		return out, nil
+	}
+	domains, err := s.dir.ListDomains()
+	if err != nil {
+		return nil, err
+	}
+	for i := range domains {
+		d := domains[i]
+		if d.OrgID > 0 && slices.Contains(orgIDs, d.OrgID) && !slices.Contains(out, d.ID) {
+			out = append(out, d.ID)
+		}
+	}
+	return out, nil
+}
+
 func (s *Server) canReadAllMessageTraces(userID int64) bool {
 	return s.isSystemReadAdmin(userID) ||
 		s.hasNamedPerm(userID, directory.PermQueueOperator) ||
@@ -402,6 +467,10 @@ type ruleAccessScopes struct {
 
 func (a ruleAccessScopes) hasAnyRead() bool {
 	return a.allRead || len(a.orgReadIDs) > 0 || len(a.domReadIDs) > 0
+}
+
+func (a ruleAccessScopes) hasAnyWrite() bool {
+	return a.allWrite || len(a.orgWriteIDs) > 0 || len(a.domWriteIDs) > 0
 }
 
 func (a ruleAccessScopes) canReadScope(scopeType string, scopeID int64) bool {

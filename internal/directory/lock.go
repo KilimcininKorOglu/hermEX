@@ -72,6 +72,8 @@ const (
 	LockDKIMRotation = "hermex_dkim_rotation"
 	// LockMessageTracePrune guards periodic retention pruning of message trace rows.
 	LockMessageTracePrune = "hermex_message_trace_prune"
+	// LockZAPClamAVPoll guards ClamAV signature version polling and automatic ZAP sweeps.
+	LockZAPClamAVPoll = "hermex_zap_clamav_poll"
 )
 
 // NodeLockName scopes an advisory lock base name by backend node ID while keeping

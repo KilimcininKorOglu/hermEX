@@ -139,6 +139,9 @@ type phishingDecisionReq struct {
 	Note         string `json:"note"`
 	BlockSender  bool   `json:"block_sender"`
 	RetrainBayes bool   `json:"retrain_bayes"`
+	TriggerZAP   bool   `json:"trigger_zap"`
+	ZAPAction    string `json:"zap_action"`
+	ZAPScope     string `json:"zap_scope"`
 }
 
 func (s *Server) handleDecidePhishingReportREST(w http.ResponseWriter, r *http.Request) {
@@ -150,8 +153,17 @@ func (s *Server) handleDecidePhishingReportREST(w http.ResponseWriter, r *http.R
 	if !readJSON(w, r, &req) {
 		return
 	}
-	rep, found, status, err := s.applyPhishingDecision(r, claimsOf(r).Login, id, req)
+	if req.TriggerZAP && s.zapMgr == nil {
+		http.Error(w, "ZAP engine unavailable", http.StatusNotImplemented)
+		return
+	}
+	cl := claimsOf(r)
+	rep, found, status, err := s.applyPhishingDecision(r, cl.Login, id, req)
 	if err != nil {
+		if status >= http.StatusInternalServerError {
+			s.fail(w, "could not save report triage", err, status)
+			return
+		}
 		http.Error(w, err.Error(), status)
 		return
 	}
@@ -159,7 +171,22 @@ func (s *Server) handleDecidePhishingReportREST(w http.ResponseWriter, r *http.R
 		http.Error(w, "report not found", http.StatusNotFound)
 		return
 	}
-	writeJSON(w, rep)
+	if !req.TriggerZAP {
+		writeJSON(w, rep)
+		return
+	}
+	zapJobID, zapItems, zapErr := s.triggerZAPFromPhishingReport(r.Context(), cl.Login, rep, req.ZAPAction, req.ZAPScope)
+	if zapErr != nil {
+		s.fail(w, "ZAP trigger failed", zapErr, http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]any{
+		"id":         rep.ID,
+		"status":     rep.Status,
+		"report":     rep,
+		"zap_job_id": zapJobID,
+		"zap_items":  zapItems,
+	})
 }
 
 func (s *Server) applyPhishingDecision(r *http.Request, actor string, id int64, req phishingDecisionReq) (directory.PhishingReport, bool, int, error) {
@@ -356,18 +383,35 @@ func (s *Server) handleUIDecidePhishingReport(w http.ResponseWriter, r *http.Req
 		s.renderPhishingReportsPage(w, r, cl, true, nil, warnNotice("phishingReports.decideFailed"))
 		return
 	}
-	req := phishingDecisionReq{
+	req := parseUIDecidePhishingForm(r)
+	rep, found, status, decErr := s.applyPhishingDecision(r, cl.Login, id, req)
+	if decErr != nil || !found || status >= http.StatusBadRequest || rep.ID == 0 {
+		s.renderPhishingReportsPage(w, r, cl, true, nil, warnNotice("phishingReports.decideFailed"))
+		return
+	}
+	if req.TriggerZAP {
+		zapJobID, zapItems, zapErr := s.triggerZAPFromPhishingReport(r.Context(), cl.Login, rep, req.ZAPAction, req.ZAPScope)
+		if zapErr != nil {
+			s.renderPhishingReportsPage(w, r, cl, true, nil, warnNotice("phishingReports.decideFailed"))
+			return
+		}
+		http.Redirect(w, r, fmt.Sprintf("/admin/ui/zap/%d?items=%d", zapJobID, zapItems), http.StatusSeeOther)
+		return
+	}
+	s.renderPhishingReportsPage(w, r, cl, true, nil, okNotice("phishingReports.decided"))
+}
+
+func parseUIDecidePhishingForm(r *http.Request) phishingDecisionReq {
+	trig := r.PostFormValue("trigger_zap")
+	return phishingDecisionReq{
 		Status:       strings.TrimSpace(r.PostFormValue("status")),
 		Note:         strings.TrimSpace(r.PostFormValue("note")),
 		BlockSender:  r.PostFormValue("block_sender") == "on",
 		RetrainBayes: r.PostFormValue("retrain_bayes") == "on",
+		TriggerZAP:   trig == "on" || trig == "1",
+		ZAPAction:    strings.TrimSpace(r.PostFormValue("zap_action")),
+		ZAPScope:     strings.TrimSpace(r.PostFormValue("zap_scope")),
 	}
-	rep, found, status, decErr := s.applyPhishingDecision(r, cl.Login, id, req)
-	notice := okNotice("phishingReports.decided")
-	if decErr != nil || !found || status >= http.StatusBadRequest || rep.ID == 0 {
-		notice = warnNotice("phishingReports.decideFailed")
-	}
-	s.renderPhishingReportsPage(w, r, cl, true, nil, notice)
 }
 
 func (s *Server) handleUIDeletePhishingReport(w http.ResponseWriter, r *http.Request) {

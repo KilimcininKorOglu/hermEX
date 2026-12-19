@@ -1,0 +1,181 @@
+{{define "zap.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "zapUi.title"}}</h1><p class="page-desc">{{t "zapUi.desc"}}</p></div></header>
+<div class="stack">
+{{if .Notice}}<p class="ok">{{t .Notice}}</p>{{end}}
+{{if .Error}}<p class="err">{{t .Error}}</p>{{end}}
+
+{{if .CanOperate}}
+<section class="card">
+{{template "card-head" (dict "Icon" "shield-alert" "Title" "zapUi.runTitle" "Desc" "zapUi.runDesc")}}
+<form class="form-grid" method="post" action="/admin/ui/zap/run">
+<input type="hidden" name="_csrf" value="{{.CSRF}}">
+{{if .Prefill.ReportID}}<input type="hidden" name="source_report_id" value="{{.Prefill.ReportID}}">{{end}}
+<label>{{t "zapUi.action"}}
+<select name="action">
+<option value="quarantine">quarantine</option>
+<option value="soft_delete">soft_delete</option>
+<option value="move_to_junk">move_to_junk</option>
+</select></label>
+<label>{{t "zapUi.scope"}}
+<select name="scope_type">
+{{if .CanAll}}<option value="all">all</option>{{end}}
+<option value="domain" {{if .Prefill.ScopeDomainID}}selected{{end}}>domain</option>
+<option value="mailbox">mailbox</option>
+</select></label>
+<label>{{t "zapUi.domain"}}
+<select name="scope_domain_id">
+<option value="">--</option>
+{{range .Domains}}<option value="{{.ID}}" {{if eq $.Prefill.ScopeDomainID .ID}}selected{{end}}>{{.Name}}</option>{{end}}
+</select></label>
+<label>{{t "zapUi.mailbox"}} <input type="text" name="scope_mailbox" placeholder="alice@example.com"></label>
+<label>{{t "zapUi.messageIds"}} <textarea name="message_ids" rows="2" placeholder="&lt;id@example.com&gt;">{{.Prefill.MessageIDs}}</textarea></label>
+<label>{{t "zapUi.senders"}} <textarea name="senders" rows="2" placeholder="phish@bad.example">{{.Prefill.Senders}}</textarea></label>
+<label>{{t "zapUi.urls"}} <textarea name="urls" rows="2" placeholder="bad.example/login"></textarea></label>
+<label>{{t "zapUi.attachmentSha"}} <textarea name="attachment_sha256" rows="2">{{.Prefill.AttachmentSHA}}</textarea></label>
+<label>{{t "zapUi.messageSha"}} <textarea name="message_sha256" rows="2"></textarea></label>
+<label>{{t "zapUi.lookbackHours"}} <input type="number" name="lookback_hours" min="0" max="720" value="48"></label>
+<label>{{t "zapUi.reason"}} <input type="text" name="reason" value="{{.Prefill.Reason}}" placeholder="Phishing campaign"></label>
+<label class="check"><input type="checkbox" name="use_clamav" value="1"> {{t "zapUi.useClamav"}}</label>
+<label class="check"><input type="checkbox" name="include_deleted" value="1" checked> {{t "zapUi.includeDeleted"}}</label>
+<label class="check"><input type="checkbox" name="dry_run" value="1" checked> {{t "zapUi.dryRun"}}</label>
+<div class="form-actions"><button type="submit">{{t "zapUi.runSubmit"}}</button></div>
+</form>
+</section>
+{{end}}
+
+{{if .CanAll}}
+<section class="card">
+{{template "card-head" (dict "Icon" "activity" "Title" "zapUi.clamavTitle" "Desc" "zapUi.clamavDesc")}}
+<dl class="kv">
+<dt>{{t "zapUi.lastClamavVersion"}}</dt><dd><code>{{if .Settings.LastClamAVVersion}}{{.Settings.LastClamAVVersion}}{{else}}-{{end}}</code></dd>
+</dl>
+<form class="form-grid" method="post" action="/admin/ui/zap/clamav-scan">
+<input type="hidden" name="_csrf" value="{{.CSRF}}">
+<label>{{t "zapUi.lookbackHours"}} <input type="number" name="lookback_hours" min="1" max="720" value="{{.Settings.LookbackHours}}" required></label>
+<label class="check"><input type="checkbox" name="dry_run" value="1" checked> {{t "zapUi.dryRun"}}</label>
+<div class="form-actions"><button type="submit" class="secondary">{{t "zapUi.runClamav"}}</button></div>
+</form>
+</section>
+{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "list-checks" "Title" "zapUi.jobsTitle" "Desc" "")}}
+{{if .Rows}}
+<div class="table-wrap"><table>
+<thead><tr>
+<th>#</th><th>{{t "zapUi.started"}}</th><th>{{t "zapUi.trigger"}}</th><th>{{t "zapUi.action"}}</th>
+<th>{{t "zapUi.scope"}}</th><th>{{t "zapUi.status"}}</th><th>{{t "zapUi.counts"}}</th>
+<th>{{t "zapUi.requestedBy"}}</th><th>{{t "zapUi.details"}}</th>
+</tr></thead>
+<tbody>
+{{range .Rows}}
+<tr>
+<td>{{.ID}}</td>
+<td>{{template "when" .Started}}</td>
+<td><code>{{.TriggerType}}</code></td>
+<td><code>{{.Action}}</code>{{if .DryRun}} <span class="badge">dry-run</span>{{end}}</td>
+<td><code>{{.ScopeLabel}}</code></td>
+<td><code>{{.Status}}</code></td>
+<td>{{.MailboxesScan}} / {{.MessagesScan}} / {{.MessagesMatched}} / {{.MessagesPurged}} / {{.MessagesFailed}} / {{.RolledBackCount}}</td>
+<td>{{.RequestedBy}}</td>
+<td><a href="/admin/ui/zap/{{.ID}}">{{t "zapUi.view"}}</a></td>
+</tr>
+{{end}}
+</tbody></table></div>
+{{else}}<p class="empty">{{t "zapUi.empty"}}</p>{{end}}
+</section>
+
+{{if .System}}
+<section class="card">
+{{template "card-head" (dict "Icon" "settings" "Title" "zapUi.settingsTitle" "Desc" "zapUi.settingsDesc")}}
+<form class="form-grid" method="post" action="/admin/ui/zap/settings">
+<input type="hidden" name="_csrf" value="{{.CSRF}}">
+<label class="check"><input type="checkbox" name="enabled" value="1" {{if .Settings.Enabled}}checked{{end}}> {{t "zapUi.enabled"}}</label>
+<label class="check"><input type="checkbox" name="auto_clamav_enabled" value="1" {{if .Settings.AutoClamAVEnabled}}checked{{end}}> {{t "zapUi.autoClamav"}}</label>
+<label>{{t "zapUi.defaultAction"}}
+<select name="default_action">
+<option value="quarantine" {{if eq .Settings.DefaultAction "quarantine"}}selected{{end}}>quarantine</option>
+<option value="soft_delete" {{if eq .Settings.DefaultAction "soft_delete"}}selected{{end}}>soft_delete</option>
+<option value="move_to_junk" {{if eq .Settings.DefaultAction "move_to_junk"}}selected{{end}}>move_to_junk</option>
+</select></label>
+<label>{{t "zapUi.lookbackHours"}} <input type="number" name="lookback_hours" min="1" max="720" value="{{.Settings.LookbackHours}}" required></label>
+<label>{{t "zapUi.pollInterval"}} <input type="number" name="poll_interval_seconds" min="30" max="86400" value="{{.Settings.PollIntervalSeconds}}" required></label>
+<div class="form-actions"><button type="submit">{{t "zapUi.saveSettings"}}</button></div>
+</form>
+</section>
+{{end}}
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "zap_detail.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head">
+<div><h1>{{t "zapUi.detailTitle"}} #{{.Job.ID}}</h1><p class="page-desc"><code>{{.Job.Status}}</code> / <code>{{.Job.Action}}</code></p></div>
+<div class="button-row">
+{{if and .CanOperate (not .Job.DryRun) (gt .Job.MessagesPurged .Job.RolledBackCount)}}
+<form method="post" action="/admin/ui/zap/{{.Job.ID}}/rollback" class="inline-form">
+<input type="hidden" name="_csrf" value="{{.CSRF}}">
+<button type="submit" class="secondary">{{t "zapUi.rollbackAll"}}</button>
+</form>
+{{end}}
+<a class="button secondary" href="/admin/ui/zap">{{t "zapUi.back"}}</a>
+</div>
+</header>
+<div class="stack">
+<section class="card">
+{{template "card-head" (dict "Icon" "file-text" "Title" "zapUi.summaryTitle" "Desc" "")}}
+<dl class="kv">
+<dt>{{t "zapUi.started"}}</dt><dd>{{template "when" .Started}}</dd>
+<dt>{{t "zapUi.trigger"}}</dt><dd><code>{{.Job.TriggerType}}</code></dd>
+<dt>{{t "zapUi.action"}}</dt><dd><code>{{.Job.Action}}</code>{{if .Job.DryRun}} (dry-run){{end}}</dd>
+<dt>{{t "zapUi.scope"}}</dt><dd><code>{{.Job.ScopeType}}</code></dd>
+<dt>{{t "zapUi.requestedBy"}}</dt><dd>{{.Job.RequestedBy}}</dd>
+<dt>{{t "zapUi.reason"}}</dt><dd>{{.Job.Reason}}</dd>
+<dt>{{t "zapUi.criteria"}}</dt><dd><code>{{.Job.CriteriaJSON}}</code></dd>
+<dt>{{t "zapUi.counts"}}</dt><dd>{{.Job.MailboxesScan}} / {{.Job.MessagesScan}} / {{.Job.MessagesMatched}} / {{.Job.MessagesPurged}} / {{.Job.MessagesFailed}} / {{.Job.RolledBackCount}}</dd>
+{{if .Job.ErrorText}}<dt>{{t "zapUi.errorLabel"}}</dt><dd>{{.Job.ErrorText}}</dd>{{end}}
+</dl>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "list-checks" "Title" "zapUi.itemsTitle" "Desc" "")}}
+{{if .Items}}
+<div class="table-wrap"><table>
+<thead><tr>
+<th>{{t "zapUi.mailbox"}}</th><th>{{t "zapUi.origFolder"}}</th><th>{{t "zapUi.sender"}}</th>
+<th>{{t "zapUi.subject"}}</th><th>{{t "zapUi.matchReason"}}</th><th>{{t "zapUi.action"}}</th>
+<th>{{t "zapUi.quarantineId"}}</th><th>{{t "zapUi.status"}}</th><th>{{t "zapUi.details"}}</th>
+</tr></thead>
+<tbody>
+{{range .Items}}
+<tr>
+<td>{{.Mailbox}}</td>
+<td>{{.OrigFolderPath}}</td>
+<td>{{.Sender}}</td>
+<td>{{.Subject}}</td>
+<td><code>{{.MatchReason}}</code></td>
+<td><code>{{.ActionTaken}}</code></td>
+<td>{{if .QuarantineID}}#{{.QuarantineID}}{{else}}-{{end}}</td>
+<td><code>{{.Status}}</code></td>
+<td>{{if and $.CanOperate (eq .Status "purged")}}
+<form method="post" action="/admin/ui/zap/{{$.Job.ID}}/rollback" class="inline-form">
+<input type="hidden" name="_csrf" value="{{$.CSRF}}">
+<input type="hidden" name="item_id" value="{{.ID}}">
+<button type="submit" class="secondary">{{t "zapUi.rollbackItem"}}</button>
+</form>{{else}}-{{end}}</td>
+</tr>
+{{end}}
+</tbody></table></div>
+{{else}}<p class="empty">{{t "zapUi.noItems"}}</p>{{end}}
+</section>
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}

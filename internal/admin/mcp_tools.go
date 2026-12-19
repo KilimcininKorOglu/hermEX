@@ -38,6 +38,7 @@ func (s *Server) mcpServerForRequest(r *http.Request) *mcp.Server {
 	s.registerSSOMCPTools(srv, sess)
 	s.registerSCIMMCPTools(srv, sess)
 	s.registerMessageTraceMCPTools(srv, sess)
+	s.registerZAPMCPTools(srv, sess)
 	s.registerObservabilityMCPTools(srv, sess)
 	s.registerWebhookMCPTools(srv, sess)
 	s.registerSIEMMCPTools(srv, sess)

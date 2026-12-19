@@ -202,6 +202,7 @@ var cleanTableNames = []string{
 	"dag_failover_events", "dag_store_copies", "dag_replication_policies",
 	"undo_send_queue", "cluster_node_health", "cluster_ha_settings",
 	"message_trace_events", "message_traces", "message_trace_settings",
+	"zap_job_items", "zap_jobs", "zap_settings",
 	"servers",
 }
 

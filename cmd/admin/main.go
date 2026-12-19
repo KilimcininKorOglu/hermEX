@@ -45,6 +45,7 @@ import (
 	"hermex/internal/replication"
 	"hermex/internal/serve"
 	"hermex/internal/tlscert"
+	"hermex/internal/zap"
 )
 
 // The admin server consumes the directory through its own interface; this proves
@@ -667,6 +668,7 @@ func runServe(c *cmdContext) {
 	go srv.RunTaskWorker(ctx, 5*time.Second) // drains the async admin task queue
 	migMgr := startMigrationWorker(ctx, dir, cfg, cfg.NodeIDValue(), srv, bridge, logger)
 	startEDiscoveryWorker(ctx, dir, cfg, srv, bridge, logger)
+	startZAPWorker(ctx, dir, cfg, srv, bridge, logger)
 	if logReader != nil {
 		// Enforce the operator's log-retention window by pruning the store.
 		go runLogRetention(ctx, dir, logReader, cfg.LogRetentionDays)
@@ -760,6 +762,12 @@ func startEDiscoveryWorker(ctx context.Context, dir *directory.SQLDirectory, cfg
 	mgr := ediscovery.NewManager(dir, cfg, bridge, cfg.NodeIDValue(), logger)
 	srv.SetEDiscoveryManager(mgr)
 	go mgr.Run(ctx)
+}
+
+func startZAPWorker(ctx context.Context, dir *directory.SQLDirectory, cfg *config.Config, srv *admin.Server, bridge *podbridge.Client, logger *logging.Logger) {
+	mgr := zap.NewManager(dir, cfg, bridge, cfg.NodeIDValue(), logger)
+	srv.SetZAPManager(mgr)
+	go mgr.RunClamAVLoop(ctx)
 }
 
 // pinger is the directory-connection probe the health endpoint reports. It is an

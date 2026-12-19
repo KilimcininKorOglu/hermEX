@@ -40,6 +40,7 @@ import (
 	"hermex/internal/relay"
 	"hermex/internal/sso"
 	"hermex/internal/tlsrpt"
+	"hermex/internal/zap"
 )
 
 type contractLogReader struct{}
@@ -305,6 +306,7 @@ func newContractEnvBase(t *testing.T, logs LogReader) *contractEnv {
 	srv.SetLDAPSyncer(contractLDAPSyncer{})
 	srv.SetModerationExecutor(contractModExecutor{dir: dir})
 	srv.SetAVQuarantineExecutor(&contractAVExecutor{dir: dir, root: paths.root})
+	srv.SetZAPManager(zap.NewManager(dir, nil, nil, 0, nil))
 	hits := map[string]int{}
 	srv.SetOperatorHooks(buildContractHooks(hits))
 	srv.SetBackupExecutor(&contractBackupExec{dir: dir, db: db})
@@ -553,6 +555,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runCalendarToolContracts()
 	env.runClusterHAToolContracts()
 	env.runMessageTraceToolContracts()
+	env.runZAPToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -2771,4 +2774,53 @@ func (e *contractEnv) runMessageTraceToolContracts() {
 	e.callOK("set_message_trace_settings", map[string]any{"enabled": true, "retention_days": 45})
 	callMustFail(e.t, e.sess, "set_message_trace_settings", map[string]any{"enabled": true, "retention_days": 0})
 	callMustFail(e.t, e.sess, "show_message_trace", map[string]any{"trace_id": ""})
+}
+
+func (e *contractEnv) runZAPToolContracts() {
+	e.t.Helper()
+	st, err := objectstore.Open(e.aliceDir)
+	mustNoErr(e.t, err, "open alice store for zap contract")
+	rawMsg := "Message-ID: <contract-zap@evil.test>\r\nFrom: phish@evil.test\r\nTo: alice@contract.test\r\nSubject: Contract ZAP\r\n\r\nClick https://contract-evil.test/login\r\n"
+	info, aErr := st.AppendMessage(mapi.PrivateFIDInbox, []byte(rawMsg), time.Now().UTC(), 0)
+	mustNoErr(e.t, aErr, "seed zap contract message")
+	if info.ID <= 0 {
+		e.t.Fatalf("unexpected seeded message info: %+v", info)
+	}
+	mustNoErr(e.t, st.Close(), "close alice store for zap contract")
+
+	runRaw := e.callOK("run_zap", map[string]any{
+		"action": "quarantine", "scope_type": "domain", "scope_domain_id": e.dom1ID,
+		"urls": []string{"contract-evil.test"}, "reason": "mcp contract",
+	})
+	var runResp struct {
+		Job directory.ZAPJob `json:"job"`
+	}
+	mustNoErr(e.t, json.Unmarshal([]byte(runRaw), &runResp), "decode run_zap")
+	if runResp.Job.ID <= 0 || runResp.Job.MessagesPurged != 1 {
+		e.t.Fatalf("unexpected run_zap output: %s", runRaw)
+	}
+	listRaw := e.callOK("list_zap_jobs", map[string]any{"limit": 10})
+	if !strings.Contains(listRaw, fmt.Sprintf(`"id":%d`, runResp.Job.ID)) {
+		e.t.Fatalf("list_zap_jobs missing job %d: %s", runResp.Job.ID, listRaw)
+	}
+	showRaw := e.callOK("show_zap_job", map[string]any{"id": runResp.Job.ID})
+	if !strings.Contains(showRaw, "contract-zap@evil.test") {
+		e.t.Fatalf("show_zap_job missing matched message: %s", showRaw)
+	}
+	rbRaw := e.callOK("rollback_zap_job", map[string]any{"job_id": runResp.Job.ID})
+	if !strings.Contains(rbRaw, `"restored":1`) {
+		e.t.Fatalf("rollback_zap_job did not restore 1: %s", rbRaw)
+	}
+	e.callOK("show_zap_settings", nil)
+	e.callOK("set_zap_settings", map[string]any{
+		"enabled": true, "auto_clamav_enabled": true, "default_action": "quarantine",
+		"lookback_hours": 48, "poll_interval_seconds": 300,
+	})
+	e.callOK("trigger_zap_clamav_scan", map[string]any{"lookback_hours": 24, "dry_run": true})
+	callMustFail(e.t, e.sess, "set_zap_settings", map[string]any{
+		"enabled": true, "auto_clamav_enabled": true, "default_action": "bad",
+		"lookback_hours": 48, "poll_interval_seconds": 300,
+	})
+	callMustFail(e.t, e.sess, "show_zap_job", map[string]any{"id": 0})
+	callMustFail(e.t, e.sess, "rollback_zap_job", map[string]any{"job_id": 0})
 }

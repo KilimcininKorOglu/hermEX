@@ -88,6 +88,10 @@ const (
 	PathDAGFence = "/_internal/cluster/pod/dag/fence"
 	// PathDAGPull instructs a healthy remote active pod to flush a final sync to TargetNode before switchover.
 	PathDAGPull = "/_internal/cluster/pod/dag/pull"
+	// PathAdminZAPScan scans and optionally remediates one mailbox store for Zero-Hour Auto Purge.
+	PathAdminZAPScan = "/_internal/cluster/pod/admin/zap-scan"
+	// PathAdminZAPRollback reverses one previously remediated ZAP message on its host pod.
+	PathAdminZAPRollback = "/_internal/cluster/pod/admin/zap-rollback"
 )
 
 // PathReq targets a filesystem directory under configured data roots.
@@ -627,4 +631,58 @@ type DAGPullReq struct {
 type DAGPullResp struct {
 	SyncedCN         uint64 `json:"synced_cn"`
 	BytesTransferred uint64 `json:"bytes_transferred"`
+}
+
+// ZAPScanReq asks a mailbox's host pod to run Zero-Hour Auto Purge on StorePath.
+type ZAPScanReq struct {
+	StorePath      string   `json:"store_path"`
+	Action         string   `json:"action"`
+	DryRun         bool     `json:"dry_run"`
+	MessageIDs     []string `json:"message_ids,omitempty"`
+	Senders        []string `json:"senders,omitempty"`
+	URLs           []string `json:"urls,omitempty"`
+	AttachmentSHA  []string `json:"attachment_sha256,omitempty"`
+	MessageSHA256  []string `json:"message_sha256,omitempty"`
+	UseClamAV      bool     `json:"use_clamav,omitempty"`
+	LookbackUnix   int64    `json:"lookback_unix,omitempty"`
+	IncludeDeleted bool     `json:"include_deleted,omitempty"`
+}
+
+// ZAPScanItemDTO carries one matched/remediated message back to the ZAP coordinator.
+type ZAPScanItemDTO struct {
+	OrigFolderID   int64  `json:"orig_folder_id"`
+	OrigFolderPath string `json:"orig_folder_path"`
+	MessageID      int64  `json:"message_id"`
+	NewMessageID   int64  `json:"new_message_id,omitempty"`
+	InternetMsgID  string `json:"internet_msg_id,omitempty"`
+	Sender         string `json:"sender"`
+	Subject        string `json:"subject"`
+	MatchReason    string `json:"match_reason"`
+	ActionTaken    string `json:"action_taken"`
+	RawEMLB64      string `json:"raw_eml_b64,omitempty"`
+	SizeBytes      int64  `json:"size_bytes"`
+	ErrText        string `json:"err_text,omitempty"`
+}
+
+// ZAPScanResp returns per-store scan counters and matched item payloads.
+type ZAPScanResp struct {
+	MessagesScanned int              `json:"messages_scanned"`
+	MessagesMatched int              `json:"messages_matched"`
+	MessagesPurged  int              `json:"messages_purged"`
+	MessagesFailed  int              `json:"messages_failed"`
+	Items           []ZAPScanItemDTO `json:"items,omitempty"`
+}
+
+// ZAPRollbackReq reverses one ZAP remediation item on its mailbox host pod.
+type ZAPRollbackReq struct {
+	StorePath    string `json:"store_path"`
+	OrigFolderID int64  `json:"orig_folder_id"`
+	MessageID    int64  `json:"message_id"`
+	NewMessageID int64  `json:"new_message_id,omitempty"`
+	Action       string `json:"action"`
+}
+
+// ZAPRollbackResp confirms rollback outcome on the target pod.
+type ZAPRollbackResp struct {
+	OK bool `json:"ok"`
 }

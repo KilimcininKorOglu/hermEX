@@ -63,6 +63,7 @@
     "taskq": "Görev kuyruğu",
     "quarantine": "Karantina",
     "phishingReports": "Phishing bildirimleri",
+    "zap": "Zero-Hour Auto Purge",
     "spamHistory": "Spam geçmişi",
     "senderAccess": "Gönderen izin/engel",
     "transportRules": "Aktarım kuralları",

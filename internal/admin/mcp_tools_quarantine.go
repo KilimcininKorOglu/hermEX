@@ -47,6 +47,9 @@ type mcpDecidePhishingIn struct {
 	Note         string `json:"note,omitempty"`
 	BlockSender  bool   `json:"block_sender,omitempty"`
 	RetrainBayes bool   `json:"retrain_bayes,omitempty"`
+	TriggerZAP   bool   `json:"trigger_zap,omitempty" jsonschema:"run post-delivery ZAP remediation using report criteria"`
+	ZAPAction    string `json:"zap_action,omitempty" jsonschema:"quarantine (default), soft_delete, or move_to_junk"`
+	ZAPScope     string `json:"zap_scope,omitempty" jsonschema:"domain (default) or all"`
 }
 
 func pathFmt(format string, id int64) string {

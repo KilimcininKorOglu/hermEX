@@ -650,6 +650,7 @@ type Server struct {
 	alertMail      observability.MailSendFunc
 	backupExec     BackupExecutor
 	ediscMgr       EDiscoveryController
+	zapMgr         ZAPController
 	avExec         AVQuarantineExecutor
 	lastAVPrune    int64
 	clusterRouter  *cluster.Router
@@ -783,6 +784,9 @@ func (s *Server) SetMigrationWorker(m MigrationController) { s.migrationMgr = m 
 
 // SetEDiscoveryManager attaches the background eDiscovery search/export worker manager.
 func (s *Server) SetEDiscoveryManager(m EDiscoveryController) { s.ediscMgr = m }
+
+// SetZAPManager attaches the Zero-Hour Auto Purge coordinator.
+func (s *Server) SetZAPManager(m ZAPController) { s.zapMgr = m }
 
 // Handler returns the admin HTTP handler.
 func (s *Server) Handler() http.Handler {
@@ -1431,6 +1435,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerEDiscoveryRoutes(mux)
 	s.registerSCIMRoutes(mux)
 	s.registerMessageTraceRoutes(mux)
+	s.registerZAPRoutes(mux)
 	mux.Handle("GET /admin/mcp-tokens", s.protect(http.HandlerFunc(s.handleListMCPTokens)))
 	mux.Handle("POST /admin/mcp-tokens", s.protect(http.HandlerFunc(s.handleCreateMCPToken)))
 	mux.Handle("DELETE /admin/mcp-tokens/{id}", s.protect(http.HandlerFunc(s.handleDeleteMCPToken)))

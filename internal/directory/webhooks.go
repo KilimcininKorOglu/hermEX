@@ -45,6 +45,8 @@ const (
 	WebhookEventQuarantineSpamHeld          = "quarantine.spam.held"
 	WebhookEventQuarantinePhishingReported  = "quarantine.phishing.reported"
 	WebhookEventQuarantinePhishingDecided   = "quarantine.phishing.decided"
+	WebhookEventZAPCompleted                = "security.zap.completed"
+	WebhookEventZAPRolledBack               = "security.zap.rolled_back"
 	WebhookEventDirectoryUserCreated        = "directory.user.created"
 	WebhookEventDirectoryUserUpdated        = "directory.user.updated"
 	WebhookEventDirectoryUserDeleted        = "directory.user.deleted"
@@ -71,6 +73,8 @@ func AllWebhookEventTypes() []string {
 		WebhookEventQuarantineSpamHeld,
 		WebhookEventQuarantinePhishingReported,
 		WebhookEventQuarantinePhishingDecided,
+		WebhookEventZAPCompleted,
+		WebhookEventZAPRolledBack,
 		WebhookEventDirectoryUserCreated,
 		WebhookEventDirectoryUserUpdated,
 		WebhookEventDirectoryUserDeleted,
@@ -84,7 +88,7 @@ func AllWebhookEventTypes() []string {
 
 // AllWebhookPatterns lists wildcards and concrete event types accepted in subscriptions.
 func AllWebhookPatterns() []string {
-	out := []string{"*", "mail.*", "dlp.*", "quarantine.*", "quarantine.av.*", "quarantine.phishing.*", "directory.*", "directory.user.*", "directory.domain.*"}
+	out := []string{"*", "mail.*", "dlp.*", "quarantine.*", "quarantine.av.*", "quarantine.phishing.*", "security.*", "security.zap.*", "directory.*", "directory.user.*", "directory.domain.*"}
 	return append(out, AllWebhookEventTypes()...)
 }
 

@@ -250,8 +250,8 @@ func TestMCPFineGrainedSeparationOfDuties(t *testing.T) {
 		{
 			name:        "SystemAdminRO",
 			perms:       []directory.Permission{{Name: directory.PermSystemAdminRO}},
-			wantVisible: []string{"list_litigation_holds", "list_roles", "list_audit_events", "verify_audit_chain", "mailq", "list_backup_targets", "list_av_quarantine", "show_av_quarantine_settings", "list_phishing_reports", "list_egress_pools", "show_egress_pool", "check_egress_fcrdns"},
-			wantHidden:  []string{"list_held_items", "export_held_item", "list_ediscovery_cases", "create_role", "run_backup_policy", "show_av_quarantine", "download_av_quarantine", "release_quarantine", "delete_av_quarantine", "decide_phishing_report", "create_egress_pool", "pause_egress_ip", "set_domain_egress_pool"},
+			wantVisible: []string{"list_litigation_holds", "list_roles", "list_audit_events", "verify_audit_chain", "mailq", "list_backup_targets", "list_av_quarantine", "show_av_quarantine_settings", "list_phishing_reports", "list_egress_pools", "show_egress_pool", "check_egress_fcrdns", "list_zap_jobs", "show_zap_job", "show_zap_settings"},
+			wantHidden:  []string{"list_held_items", "export_held_item", "list_ediscovery_cases", "create_role", "run_backup_policy", "show_av_quarantine", "download_av_quarantine", "release_quarantine", "delete_av_quarantine", "decide_phishing_report", "create_egress_pool", "pause_egress_ip", "set_domain_egress_pool", "run_zap", "rollback_zap_job", "set_zap_settings", "trigger_zap_clamav_scan"},
 		},
 		{
 			name:        "DiscoveryManagement",
@@ -262,14 +262,14 @@ func TestMCPFineGrainedSeparationOfDuties(t *testing.T) {
 		{
 			name:        "ComplianceAdmin",
 			perms:       []directory.Permission{{Name: directory.PermComplianceAdmin}},
-			wantVisible: []string{"list_dlp_rules", "purge_dlp_incidents", "list_journal_rules", "list_transport_rules", "set_moderation_settings", "list_litigation_holds"},
-			wantHidden:  []string{"list_held_items", "export_held_item", "list_ediscovery_cases", "list_audit_events", "mailq", "list_backup_targets"},
+			wantVisible: []string{"list_dlp_rules", "purge_dlp_incidents", "list_journal_rules", "list_transport_rules", "set_moderation_settings", "list_litigation_holds", "list_zap_jobs", "show_zap_job", "show_zap_settings"},
+			wantHidden:  []string{"list_held_items", "export_held_item", "list_ediscovery_cases", "list_audit_events", "mailq", "list_backup_targets", "run_zap", "rollback_zap_job", "set_zap_settings", "trigger_zap_clamav_scan"},
 		},
 		{
 			name:        "AuditReader",
 			perms:       []directory.Permission{{Name: directory.PermAuditReader}},
-			wantVisible: []string{"list_audit_events", "show_audit_event", "export_audit_events", "verify_audit_chain", "list_siem_sinks", "show_siem_sink"},
-			wantHidden:  []string{"set_audit_retention", "create_siem_sink", "delete_siem_sink", "flush_siem", "list_held_items", "list_dlp_rules", "mailq", "list_backup_targets"},
+			wantVisible: []string{"list_audit_events", "show_audit_event", "export_audit_events", "verify_audit_chain", "list_siem_sinks", "show_siem_sink", "list_zap_jobs", "show_zap_job", "show_zap_settings"},
+			wantHidden:  []string{"set_audit_retention", "create_siem_sink", "delete_siem_sink", "flush_siem", "list_held_items", "list_dlp_rules", "mailq", "list_backup_targets", "run_zap", "rollback_zap_job", "set_zap_settings", "trigger_zap_clamav_scan"},
 		},
 		{
 			name:        "QueueOperator",
@@ -280,8 +280,8 @@ func TestMCPFineGrainedSeparationOfDuties(t *testing.T) {
 		{
 			name:        "QuarantineOperator",
 			perms:       []directory.Permission{{Name: directory.PermQuarantineOperator}},
-			wantVisible: []string{"list_av_quarantine", "show_av_quarantine", "download_av_quarantine", "release_quarantine", "delete_av_quarantine", "deny_av_quarantine_request", "show_av_quarantine_settings", "list_phishing_reports", "show_phishing_report", "decide_phishing_report", "delete_phishing_report", "list_user_quarantine", "user_quarantine_action", "spam_history"},
-			wantHidden:  []string{"set_antispam", "set_av_quarantine_settings", "set_domain_av_policy", "mailq", "list_audit_events", "list_backup_targets", "list_held_items"},
+			wantVisible: []string{"list_av_quarantine", "show_av_quarantine", "download_av_quarantine", "release_quarantine", "delete_av_quarantine", "deny_av_quarantine_request", "show_av_quarantine_settings", "list_phishing_reports", "show_phishing_report", "decide_phishing_report", "delete_phishing_report", "list_user_quarantine", "user_quarantine_action", "spam_history", "run_zap", "list_zap_jobs", "show_zap_job", "rollback_zap_job", "show_zap_settings", "trigger_zap_clamav_scan"},
+			wantHidden:  []string{"set_antispam", "set_av_quarantine_settings", "set_domain_av_policy", "mailq", "list_audit_events", "list_backup_targets", "list_held_items", "set_zap_settings"},
 		},
 		{
 			name:        "BackupOperator",

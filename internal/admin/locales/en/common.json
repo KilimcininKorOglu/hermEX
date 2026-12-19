@@ -63,6 +63,7 @@
     "taskq": "Task queue",
     "quarantine": "Quarantine",
     "phishingReports": "Phishing reports",
+    "zap": "Zero-Hour Auto Purge",
     "spamHistory": "Spam History",
     "senderAccess": "Sender allow/block",
     "transportRules": "Transport rules",

@@ -77,6 +77,7 @@ type HandlerConfig struct {
 	DAGSyncHook       DAGSyncHookFunc
 	ExtraRoots        []string
 	DataDir           string
+	ClamdAddr         string
 	StorePathRewrite  func(string) string
 	// SentCopyMaxBytes bounds base64 raw mail stored remotely via sentcopy.
 	SentCopyMaxBytes int64
@@ -137,6 +138,8 @@ func (h *Handler) buildMux() *http.ServeMux {
 	mux.HandleFunc(PathDAGSyncStream, h.handleDAGSyncStream)
 	mux.HandleFunc(PathDAGFence, h.handleDAGFence)
 	mux.HandleFunc(PathDAGPull, h.handleDAGPull)
+	mux.HandleFunc(PathAdminZAPScan, h.handleAdminZAPScan)
+	mux.HandleFunc(PathAdminZAPRollback, h.handleAdminZAPRollback)
 	return mux
 }
 
