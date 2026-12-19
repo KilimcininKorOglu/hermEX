@@ -73,6 +73,8 @@ type fakeDir struct {
 	recurringMailSettings    directory.RecurringMailSettings
 	recurringMailFound       bool
 	recurringMailRules       []directory.RecurringMailRule
+	structuredCardSettings   directory.StructuredCardSettings
+	structuredCardFound      bool
 	maskedEmailSettings      directory.MaskedEmailSettings
 	maskedEmailSettingsFound bool
 	maskedEmails             map[string]directory.MaskedEmail
@@ -4051,6 +4053,22 @@ func (f *fakeDir) GetRecurringMailSettings() (directory.RecurringMailSettings, b
 func (f *fakeDir) SetRecurringMailSettings(s directory.RecurringMailSettings) error {
 	f.recurringMailSettings = s
 	f.recurringMailFound = true
+	return nil
+}
+
+func (f *fakeDir) GetStructuredCardSettings() (directory.StructuredCardSettings, bool, error) {
+	if err := f.readErrs["GetStructuredCardSettings"]; err != nil {
+		return directory.StructuredCardSettings{}, false, err
+	}
+	if !f.structuredCardFound {
+		return directory.DefaultStructuredCardSettings(), false, nil
+	}
+	return f.structuredCardSettings, true, nil
+}
+
+func (f *fakeDir) SetStructuredCardSettings(s directory.StructuredCardSettings) error {
+	f.structuredCardSettings = s
+	f.structuredCardFound = true
 	return nil
 }
 

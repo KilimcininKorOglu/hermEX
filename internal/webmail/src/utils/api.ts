@@ -177,6 +177,7 @@ export interface Mail {
   auth?: MailAuth // SPF/DKIM/DMARC verdicts from our own Authentication-Results header
   unsubscribe?: MailUnsubscribeInfo // RFC 8058/2369 unsubscribe metadata when present
   privacy?: MailPrivacyInfo // Server-side image proxy and tracking pixel blocking summary
+  structuredCards?: MailStructuredCards // Extracted schema.org JSON-LD / Microdata summary cards
   external?: boolean
   becAlert?: string
   becReason?: string
@@ -212,6 +213,48 @@ export interface MailPrivacyInfo {
   trackers?: MailBlockedTracker[]
   strippedParams: number
   cleanedLinks: number
+}
+
+export type StructuredCardType = "flight" | "lodging" | "parcel" | "event" | "invoice"
+
+export interface StructuredCardField {
+  key: string
+  value: string
+}
+
+export interface StructuredCardAction {
+  kind: string
+  label?: string
+  url: string
+  domain: string
+}
+
+export interface StructuredCardCalendar {
+  summary: string
+  start: string
+  end?: string
+  location?: string
+  description?: string
+  allDay?: boolean
+}
+
+export interface StructuredCard {
+  type: StructuredCardType
+  source: string
+  title: string
+  subtitle?: string
+  status?: string
+  code?: string
+  codeKey?: string
+  fields?: StructuredCardField[]
+  actions?: StructuredCardAction[]
+  calendar?: StructuredCardCalendar
+}
+
+export interface MailStructuredCards {
+  cards: StructuredCard[]
+  authVerified: boolean
+  allowExternalActions: boolean
 }
 
 export interface MailUnsubscribeInfo {

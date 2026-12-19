@@ -51,6 +51,7 @@ import { RawTextDialog, type RawTextKind } from "@/components/raw-text-dialog"
 import { ReadReceiptBanner } from "@/components/read-receipt-banner"
 import { DocumentPreviewModal, type PreviewableAttachmentRef } from "@/components/document-preview-modal"
 import { AttachmentGalleryDrawer } from "@/components/attachment-gallery-drawer"
+import { StructuredCards } from "@/components/structured-cards"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
@@ -1042,6 +1043,7 @@ export function EmailDetailPage({ id: propId, embedded }: { id?: string; embedde
           <UnsubscribeBanner email={email} onUpdated={(u) => setEmail((e) => e && { ...e, unsubscribe: u })} />
           <SmimeBanner email={email} />
           <OpenPGPBanner email={email} />
+          <StructuredCards info={email.structuredCards} />
           <MessageBody content={email.content} showImages={message.showImages} onShowImages={() => message.setShowImages(true)} />
         </div>
         {email.attachments.length > 0 && (

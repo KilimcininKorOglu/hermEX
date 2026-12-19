@@ -176,6 +176,7 @@ var cleanTableNames = []string{
 	"recurring_mail_runs", "recurring_mail_rules", "recurring_mail_settings",
 	"campaign_banners", "central_signature_templates",
 	"document_preview_settings",
+	"structured_card_settings",
 	"users",
 	"domain_aliases", "domains", "orgs", "ldap_config",
 	"sync_policy", "create_defaults", "active_sessions",

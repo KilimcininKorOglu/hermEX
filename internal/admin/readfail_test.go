@@ -98,6 +98,8 @@ func TestAFailedReadHidesTheFormItFeeds(t *testing.T) {
 		{"GetDocumentPreviewSettings", "/admin/ui/settings", `/limits/document-preview"`, "the document preview settings"},
 		{"GetRecurringMailSettings", "/admin/ui/limits", `/limits/recurring-mail"`, "the recurring mail settings"},
 		{"GetRecurringMailSettings", "/admin/ui/settings", `/limits/recurring-mail"`, "the recurring mail settings"},
+		{"GetStructuredCardSettings", "/admin/ui/limits", `/limits/structured-cards"`, "the structured card settings"},
+		{"GetStructuredCardSettings", "/admin/ui/settings", `/limits/structured-cards"`, "the structured card settings"},
 		{"GetSizeLimits", "/admin/ui/settings", `hx-post="/admin/ui/limits"`, "the size limits"},
 		{"GetSieveSettings", "/admin/ui/settings", `/limits/sieve"`, "the Sieve settings"},
 		{"GetJMAPSettings", "/admin/ui/settings", `/limits/jmap"`, "the JMAP limits"},

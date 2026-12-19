@@ -20,6 +20,7 @@
 {{template "mail-merge-card" .}}
 {{template "document-preview-card" .}}
 {{template "recurring-mail-card" .}}
+{{template "structured-cards-card" .}}
 </div>
 </main>
 </div>
@@ -453,6 +454,28 @@
 <label>{{t "limits.recurringMailMinInterval"}} <input type="number" name="min_interval_minutes" value="{{.RecurringMailSettings.MinIntervalMinutes}}" min="1" max="1440"></label>
 <label>{{t "limits.recurringMailMaxRecipients"}} <input type="number" name="max_recipients_per_rule" value="{{.RecurringMailSettings.MaxRecipientsPerRule}}" min="1" max="1000"></label>
 <label>{{t "limits.recurringMailTimeout"}} <input type="number" name="default_approval_timeout_minutes" value="{{.RecurringMailSettings.DefaultApprovalTimeoutMinutes}}" min="15" max="10080"></label>
+<button type="submit">{{t "antispam.saveSettings"}}</button>
+</form>
+{{end}}
+</div>{{end}}
+
+{{define "structured-cards-card"}}<section class="card">
+{{template "card-head" (dict "Icon" "layers" "Title" "limits.structuredCardsTitle" "Desc" "limits.structuredCardsDesc")}}
+{{template "structured-cards-panel" .}}
+</section>{{end}}
+
+{{define "structured-cards-panel"}}<div id="structured-cards-panel">
+{{template "notice" .Notice}}
+<p class="hint">{{t "limits.structuredCardsHint"}}</p>
+{{with index .ReadFailed "structuredCardSettings"}}<p class="error">{{t .}}</p>{{else}}
+<form class="form-grid cols-3" hx-post="/admin/ui/limits/structured-cards" hx-target="#structured-cards-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="check"><input type="checkbox" name="enabled" value="1"{{if .StructuredCardSettings.Enabled}} checked{{end}}> {{t "limits.structuredCardsEnabled"}}</label>
+<label class="check"><input type="checkbox" name="allow_jsonld" value="1"{{if .StructuredCardSettings.AllowJSONLD}} checked{{end}}> {{t "limits.structuredCardsJSONLD"}}</label>
+<label class="check"><input type="checkbox" name="allow_microdata" value="1"{{if .StructuredCardSettings.AllowMicrodata}} checked{{end}}> {{t "limits.structuredCardsMicrodata"}}</label>
+<label class="check"><input type="checkbox" name="require_auth_pass" value="1"{{if .StructuredCardSettings.RequireAuthPass}} checked{{end}}> {{t "limits.structuredCardsRequireAuth"}}</label>
+<label class="check"><input type="checkbox" name="allow_external_actions" value="1"{{if .StructuredCardSettings.AllowExternalActions}} checked{{end}}> {{t "limits.structuredCardsExternalActions"}}</label>
+<label>{{t "limits.structuredCardsMaxCards"}} <input type="number" name="max_cards_per_message" value="{{.StructuredCardSettings.MaxCardsPerMessage}}" min="1" max="10"></label>
+<label>{{t "limits.structuredCardsMaxHTMLKB"}} <input type="number" name="max_html_kb" value="{{.StructuredCardMaxHTMLKB}}" min="32" max="2048"></label>
 <button type="submit">{{t "antispam.saveSettings"}}</button>
 </form>
 {{end}}

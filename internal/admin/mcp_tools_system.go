@@ -146,6 +146,7 @@ func (s *Server) registerSystemMCPTools(srv *mcp.Server, sess mcpSession) {
 	s.registerServerTools(srv, sess)
 	s.registerEgressTools(srv, sess)
 	s.registerClusterHATools(srv, sess)
+	s.registerStructuredCardTools(srv, sess)
 }
 
 func (s *Server) registerPolicyAPITools(srv *mcp.Server, sess mcpSession) {
@@ -370,6 +371,7 @@ func (s *Server) collectSystemSettings() (map[string]any, error) {
 		{"privacy_proxy_settings", optSetting(s.dir.GetPrivacyProxySettings)},
 		{"document_preview_settings", s.readRedactedDocumentPreviewSettings},
 		{"recurring_mail_settings", optSetting(s.dir.GetRecurringMailSettings)},
+		{"structured_card_settings", optSetting(s.dir.GetStructuredCardSettings)},
 		{"masked_email_settings", optSetting(s.dir.GetMaskedEmailSettings)},
 		{"mail_merge_settings", optSetting(s.dir.GetMailMergeSettings)},
 		{"size_limits", optSetting(s.dir.GetSizeLimits)},
@@ -488,6 +490,27 @@ func (s *Server) registerQueueAndMonitoringTools(srv *mcp.Server, sess mcpSessio
 	apiCallTool(s, srv, sess, tierAnyAdmin, true, "revoke_mcp_token", "Revoke an MCP Bearer token by ID",
 		func(in mcpIDIn) (string, string, any, error) {
 			return http.MethodDelete, fmt.Sprintf("/admin/mcp-tokens/%d", in.ID), nil, nil
+		})
+}
+
+type mcpStructuredCardSettingsIn struct {
+	Enabled              *bool `json:"enabled,omitempty" jsonschema:"Enable schema.org structured email cards in Webmail"`
+	AllowJSONLD          *bool `json:"allow_jsonld,omitempty" jsonschema:"Parse application/ld+json schema.org blocks"`
+	AllowMicrodata       *bool `json:"allow_microdata,omitempty" jsonschema:"Parse HTML Microdata itemscope/itemtype blocks"`
+	RequireAuthPass      *bool `json:"require_auth_pass,omitempty" jsonschema:"Require SPF, DKIM, or DMARC pass on external mail"`
+	AllowExternalActions *bool `json:"allow_external_actions,omitempty" jsonschema:"Allow https:// external action links on cards"`
+	MaxCardsPerMessage   *int  `json:"max_cards_per_message,omitempty" jsonschema:"Max extracted cards per message (1..10)"`
+	MaxHTMLBytes         *int  `json:"max_html_bytes,omitempty" jsonschema:"Max HTML body bytes scanned (32768..2097152)"`
+}
+
+func (s *Server) registerStructuredCardTools(srv *mcp.Server, sess mcpSession) {
+	apiCallTool(s, srv, sess, tierSystemRead, false, "show_structured_card_settings", "Show global Webmail schema.org structured card policy settings",
+		func(mcpEmptyIn) (string, string, any, error) {
+			return http.MethodGet, "/admin/structured-card-settings", nil, nil
+		})
+	apiCallTool(s, srv, sess, tierSystemWrite, true, "set_structured_card_settings", "Configure global Webmail schema.org structured card policy settings",
+		func(in mcpStructuredCardSettingsIn) (string, string, any, error) {
+			return http.MethodPut, "/admin/structured-card-settings", in, nil
 		})
 }
 

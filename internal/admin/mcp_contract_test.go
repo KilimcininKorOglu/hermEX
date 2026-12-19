@@ -561,6 +561,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runPrivacyProxyToolContracts()
 	env.runDocumentPreviewToolContracts()
 	env.runRecurringMailToolContracts()
+	env.runStructuredCardToolContracts()
 	env.runMaskedEmailToolContracts()
 	env.runCentralSignatureToolContracts()
 	env.runClusterHAToolContracts()
@@ -1260,7 +1261,7 @@ func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {
 	e.callOK("set_mtasts", map[string]any{"enabled": true, "mode": "testing", "max_age": 86400})
 
 	sysRaw := e.callOK("show_system_settings", nil)
-	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "dkim_rotation_defaults", "create_defaults", "sieve_settings", "jmap_settings", "irm_settings", "migration_settings", "calendar_sharing", "unsubscribe_settings", "privacy_proxy_settings", "document_preview_settings", "recurring_mail_settings", "masked_email_settings")
+	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "dkim_rotation_defaults", "create_defaults", "sieve_settings", "jmap_settings", "irm_settings", "migration_settings", "calendar_sharing", "unsubscribe_settings", "privacy_proxy_settings", "document_preview_settings", "recurring_mail_settings", "structured_card_settings", "masked_email_settings")
 	e.runIRMToolContracts()
 
 	e.assertMailReportKind("dmarc")
@@ -2748,6 +2749,20 @@ func (e *contractEnv) runRecurringMailToolContracts() {
 	}
 	e.callOK("list_recurring_mail_rules", map[string]any{"limit": 10})
 	callMustFail(e.t, e.sess, "set_recurring_mail_settings", map[string]any{"min_interval_minutes": 0})
+}
+
+func (e *contractEnv) runStructuredCardToolContracts() {
+	e.t.Helper()
+	e.callOK("show_structured_card_settings", nil)
+	raw := e.callOK("set_structured_card_settings", map[string]any{
+		"enabled":               true,
+		"require_auth_pass":     true,
+		"max_cards_per_message": 6,
+	})
+	if !strings.Contains(raw, `"max_cards_per_message":6`) && !strings.Contains(raw, `"max_cards_per_message": 6`) {
+		e.t.Fatalf("set_structured_card_settings unexpected response: %s", raw)
+	}
+	callMustFail(e.t, e.sess, "set_structured_card_settings", map[string]any{"max_cards_per_message": 0})
 }
 
 func (e *contractEnv) runMaskedEmailToolContracts() {

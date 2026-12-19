@@ -242,21 +242,22 @@ type mailDetailJSON struct {
 	Annotatable       bool             `json:"annotatable"` // the mail has a Message-ID a note can link to
 	// ReceiptRequested asks the reader whether to send the read receipt the message
 	// is still waiting for; it is set only when the reader chose to be asked.
-	ReceiptRequested bool                 `json:"receiptRequested,omitempty"`
-	BIMI             *bimiJSON            `json:"bimi,omitempty"`
-	Auth             *mailAuthJSON        `json:"auth,omitempty"`
-	Unsubscribe      *mailUnsubscribeJSON `json:"unsubscribe,omitempty"`
-	Privacy          *mailPrivacyJSON     `json:"privacy,omitempty"`
-	External         bool                 `json:"external,omitempty"`
-	BECAlert         string               `json:"becAlert,omitempty"`
-	BECReason        string               `json:"becReason,omitempty"`
-	BECTarget        string               `json:"becTarget,omitempty"`
-	BECAction        string               `json:"becAction,omitempty"`
-	Creator          string               `json:"creator,omitempty"`
-	MessageClass     string               `json:"messageClass,omitempty"`
-	CanEdit          bool                 `json:"canEdit,omitempty"`
-	CanDelete        bool                 `json:"canDelete,omitempty"`
-	CanReply         bool                 `json:"canReply,omitempty"`
+	ReceiptRequested bool                     `json:"receiptRequested,omitempty"`
+	BIMI             *bimiJSON                `json:"bimi,omitempty"`
+	Auth             *mailAuthJSON            `json:"auth,omitempty"`
+	Unsubscribe      *mailUnsubscribeJSON     `json:"unsubscribe,omitempty"`
+	Privacy          *mailPrivacyJSON         `json:"privacy,omitempty"`
+	StructuredCards  *mailStructuredCardsJSON `json:"structuredCards,omitempty"`
+	External         bool                     `json:"external,omitempty"`
+	BECAlert         string                   `json:"becAlert,omitempty"`
+	BECReason        string                   `json:"becReason,omitempty"`
+	BECTarget        string                   `json:"becTarget,omitempty"`
+	BECAction        string                   `json:"becAction,omitempty"`
+	Creator          string                   `json:"creator,omitempty"`
+	MessageClass     string                   `json:"messageClass,omitempty"`
+	CanEdit          bool                     `json:"canEdit,omitempty"`
+	CanDelete        bool                     `json:"canDelete,omitempty"`
+	CanReply         bool                     `json:"canReply,omitempty"`
 }
 
 // handleMailMessage returns a single message's full detail and marks it read.
@@ -298,15 +299,16 @@ func (s *Server) handleMailMessage(w http.ResponseWriter, r *http.Request) {
 	if c, hasSess := s.session(r); hasSess {
 		callerEmail = c.Email
 	}
+	// A safe-listed sender's remote images load automatically in the reader. The
+	// match is computed server-side (against the shared allowlist) so the
+	// security-relevant decision stays in tested Go, not client code.
+	d.SenderTrusted = isSafeSender(safeSenders(st), d.From)
+	s.applyStructuredCards(&d, mb, folder)
 	s.applyPrivacyProtection(&d, mb, callerEmail)
 	// A read-only delegate neither marks the message nor answers for its receipt.
 	if m, becameRead := markReadOnOpen(&d, mb, fid, uid); m != nil && mb.writeAllowed(fid) {
 		s.receiptOnRead(&d, mb, m.ID, becameRead)
 	}
-	// A safe-listed sender's remote images load automatically in the reader. The
-	// match is computed server-side (against the shared allowlist) so the
-	// security-relevant decision stays in tested Go, not client code.
-	d.SenderTrusted = isSafeSender(safeSenders(st), d.From)
 	addStoredProps(&d, st, fid, uid)
 	// A note links to its mail by the Message-ID, so the reader offers one only
 	// where handleCreateMailNote accepts it.

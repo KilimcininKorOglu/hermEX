@@ -236,6 +236,7 @@ func collectCLISystemSettings(dir *directory.SQLDirectory) (map[string]any, erro
 		{"privacy_proxy_settings", optSysSetting(dir.GetPrivacyProxySettings)},
 		{"document_preview_settings", readRedactedDocPreviewCLI(dir)},
 		{"recurring_mail_settings", optSysSetting(dir.GetRecurringMailSettings)},
+		{"structured_card_settings", optSysSetting(dir.GetStructuredCardSettings)},
 		{"masked_email_settings", optSysSetting(dir.GetMaskedEmailSettings)},
 		{"mail_merge_settings", optSysSetting(dir.GetMailMergeSettings)},
 		{"size_limits", optSysSetting(dir.GetSizeLimits)},

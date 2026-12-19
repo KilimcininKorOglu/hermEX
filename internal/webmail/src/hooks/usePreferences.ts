@@ -19,6 +19,7 @@ const DEFAULT_PREFERENCES = {
   showOnlineStatus: false,
   blockTrackers: true,
   blockRemoteImages: false,
+  showStructuredCards: true,
   // Composition
   richTextMode: true,
   autoCorrect: true,

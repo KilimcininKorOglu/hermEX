@@ -208,6 +208,8 @@ type Directory interface {
 	SetDocumentPreviewSettings(directory.DocumentPreviewSettings) error
 	GetRecurringMailSettings() (directory.RecurringMailSettings, bool, error)
 	SetRecurringMailSettings(directory.RecurringMailSettings) error
+	GetStructuredCardSettings() (directory.StructuredCardSettings, bool, error)
+	SetStructuredCardSettings(directory.StructuredCardSettings) error
 	AdminListRecurringMailRules(userFilter, status string, limit int) ([]directory.RecurringMailRule, error)
 	GetMaskedEmailSettings() (directory.MaskedEmailSettings, bool, error)
 	SetMaskedEmailSettings(directory.MaskedEmailSettings) error
@@ -1170,6 +1172,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/ui/limits/recurring-mail", s.handleUISaveRecurringMailSettings)
 	mux.Handle("GET /admin/recurring-mail-settings", s.protect(s.requireSystem(s.handleGetRecurringMailSettings)))
 	mux.Handle("PUT /admin/recurring-mail-settings", s.protect(s.requireSystem(s.handleSetRecurringMailSettings)))
+	mux.HandleFunc("POST /admin/ui/limits/structured-cards", s.handleUISaveStructuredCardSettings)
+	mux.Handle("GET /admin/structured-card-settings", s.protect(s.requireSystem(s.handleGetStructuredCardSettings)))
+	mux.Handle("PUT /admin/structured-card-settings", s.protect(s.requireSystem(s.handleSetStructuredCardSettings)))
 	mux.Handle("GET /admin/recurring-mail/rules", s.protect(s.requireSystem(s.handleAdminListRecurringMailRules)))
 	mux.HandleFunc("POST /admin/ui/limits/masked-email", s.handleUISaveMaskedEmailSettings)
 	mux.Handle("GET /admin/masked-email-settings", s.protect(s.requireSystem(s.handleGetMaskedEmailSettings)))
