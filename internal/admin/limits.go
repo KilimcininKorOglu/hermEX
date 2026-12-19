@@ -93,6 +93,7 @@ func (s *Server) addLimitSettings(data map[string]any, failed readFailures) {
 	s.fillFetchPolicy(data, failed)
 	s.fillMigrationSettings(data, failed)
 	s.fillCalendarSharing(data, failed)
+	s.fillUnsubscribeSettings(data, failed)
 }
 
 // fillPasswordPolicy sets the minimum password length on a page-data map: the

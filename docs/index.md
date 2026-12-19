@@ -38,6 +38,7 @@ hermEX is a modular, native Microsoft Exchange Server replacement written in Go.
 - **[Immutable WORM Compliance Archive](./worm-compliance-archive.md)**: Seal journaling and Online Archive `.eml` records with RFC 3161/5816 timestamps, S3 Object Lock (`COMPLIANCE`/`GOVERNANCE`), legal hold, and SHA-256 hash-chained ledgers.
 - **[Expiring Forwards & Temporary Grants](./expiring-forwards-and-delegates.md)**: Set automatic expiration timestamps, pre-expiry reminders, revocation notices, and guardrails for forwards, delegates, send-as, and send-on-behalf permissions.
 - **[DMARC Forensic Reports (ruf), SPF Flattener & Policy Simulator](./dmarc-ruf-spf-flattener-simulator.md)**: Inspect RFC 6591 failure reports with PII redaction, validate and flatten SPF records under the RFC 7208 10-lookup limit, and simulate DMARC policy transitions using real aggregate reports.
+- **[Newsletter & One-Click Unsubscribe Manager (RFC 8058)](./newsletter-unsubscribe-manager.md)**: Group mailing lists by `List-Id` or sender in Webmail, enforce strict RFC 8058 DKIM-verified one-click POST with `mailto:`/web link fallbacks and SSRF guards, bulk archive/delete/block senders, and manage `unsubscribe_settings` across Admin UI, CLI, and MCP.
 
 ## Supported Protocols
 

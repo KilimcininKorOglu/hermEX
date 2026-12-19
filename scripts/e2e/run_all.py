@@ -48,6 +48,7 @@ ALL_SUITES = (
     "worm_archive",
     "expiring_grants",
     "dmarc_spf_tools",
+    "subscriptions",
 )
 
 ADMIN_REQUIRED_SUITES = frozenset({
@@ -142,6 +143,7 @@ def build_admin_suite_cmd(suite: str, args: argparse.Namespace, e2e_dir: Path) -
         "worm_archive": (["worm_archive_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
         "expiring_grants": (["expiring_grants_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
         "dmarc_spf_tools": (["dmarc_spf_tools_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
+        "subscriptions": (["subscriptions_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
     }
     head, tail = specs[suite]
     return base + [str(e2e_dir / head[0])] + head[1:] + tail + adm + ins

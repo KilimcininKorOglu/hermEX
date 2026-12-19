@@ -36,6 +36,7 @@ import {
   CalendarX,
   ChevronDown,
   HardDrive,
+  MailMinus,
   type LucideIcon,
 } from "lucide-react"
 import { SnoozePopover } from "@/components/snooze-popover"
@@ -1025,6 +1026,7 @@ export function EmailDetailPage({ id: propId, embedded }: { id?: string; embedde
         <div className="px-6 pb-6">
           <ReceiptPrompt email={email} onAnswered={() => setEmail((e) => e && { ...e, receiptRequested: false })} />
           <SecurityWarningBanners email={email} />
+          <UnsubscribeBanner email={email} onUpdated={(u) => setEmail((e) => e && { ...e, unsubscribe: u })} />
           <SmimeBanner email={email} />
           <OpenPGPBanner email={email} />
           <MessageBody content={email.content} showImages={message.showImages} onShowImages={() => message.setShowImages(true)} />
@@ -1976,6 +1978,108 @@ function smimeText(t: TFunc, email: EmailDetail): string {
 function ReceiptPrompt({ email, onAnswered }: { email: EmailDetail; onAnswered: () => void }) {
   if (!email.receiptRequested) return null
   return <ReadReceiptBanner id={email.id} onAnswered={onAnswered} />
+}
+
+function UnsubscribeBanner({
+  email,
+  onUpdated,
+}: {
+  email: EmailDetail
+  onUpdated: (next: NonNullable<EmailDetail["unsubscribe"]>) => void
+}) {
+  const { t } = useI18n()
+  const [open, setOpen] = useState(false)
+  const [archiveOld, setArchiveOld] = useState(false)
+  const [deleteOld, setDeleteOld] = useState(false)
+  const [blockSender, setBlockSender] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const unsub = email.unsubscribe
+  if (!unsub) return null
+
+  const label = unsub.listName || email.from || unsub.senderEmail || ""
+  const bannerKey = unsub.status === "unsubscribed"
+    ? "emailDetail.unsubscribeBannerDone"
+    : unsub.status === "failed"
+      ? "emailDetail.unsubscribeBannerFailed"
+      : unsub.method === "one_click"
+        ? "emailDetail.unsubscribeBannerOneClick"
+        : unsub.method === "mailto"
+          ? "emailDetail.unsubscribeBannerMailto"
+          : "emailDetail.unsubscribeBannerLink"
+
+  const confirm = async () => {
+    setBusy(true)
+    try {
+      const res = await api.unsubscribeSender({
+        key: unsub.key,
+        messageId: email.id,
+        archiveExisting: archiveOld,
+        deleteExisting: deleteOld,
+        blockSender,
+      })
+      if (res.method === "one_click") toast.success(t("emailDetail.unsubscribeSuccess"))
+      else if (res.method === "mailto") toast.success(t("emailDetail.unsubscribeMailtoSent"))
+      else {
+        toast.success(t("emailDetail.unsubscribeManualHint"))
+        if (res.webUrl && /^https?:\/\//i.test(res.webUrl)) {
+          window.open(res.webUrl, "_blank", "noopener,noreferrer")
+        }
+      }
+      onUpdated({ ...unsub, status: res.status, unsubscribedAt: res.unsubscribedAt, unsubscribedMethod: res.method })
+      setOpen(false)
+    } catch {
+      toast.error(t("emailDetail.unsubscribeFailed"))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-100">
+        <div className="flex items-center gap-2 min-w-0">
+          <MailMinus className="h-4 w-4 shrink-0" />
+          <span>{t(bannerKey)}</span>
+          {unsub.dkimVerified && (
+            <Badge variant="outline" className="border-emerald-500 text-emerald-700 dark:text-emerald-300">
+              {t("emailDetail.unsubscribeDKIMVerified")}
+            </Badge>
+          )}
+        </div>
+        {unsub.status !== "unsubscribed" && (
+          <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
+            {unsub.method === "http_link" ? t("emailDetail.unsubscribeOpenLink") : t("emailDetail.unsubscribeButton")}
+          </Button>
+        )}
+      </div>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("emailDetail.unsubscribeDialogTitle", { name: label })}</DialogTitle>
+            <DialogDescription>{t("emailDetail.unsubscribeDialogDesc")}</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox checked={archiveOld} onCheckedChange={(v) => { setArchiveOld(v === true); if (v === true) setDeleteOld(false) }} />
+              <span>{t("emailDetail.unsubscribeArchiveOld")}</span>
+            </label>
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox checked={deleteOld} onCheckedChange={(v) => { setDeleteOld(v === true); if (v === true) setArchiveOld(false) }} />
+              <span>{t("emailDetail.unsubscribeDeleteOld")}</span>
+            </label>
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox checked={blockSender} onCheckedChange={(v) => setBlockSender(v === true)} />
+              <span>{t("emailDetail.unsubscribeBlockSender")}</span>
+            </label>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setOpen(false)}>{t("common.cancel")}</Button>
+            <Button onClick={confirm} disabled={busy}>{t("emailDetail.unsubscribeButton")}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  )
 }
 
 function SecurityWarningBanners({ email }: { email: EmailDetail }) {

@@ -148,6 +148,7 @@
     "fetchPolicy": "Posta çekme ilkesi",
     "migrationSettings": "Migrasyon ayarları",
     "calendarSharing": "Takvim paylaşım ayarları",
+    "unsubscribeSettings": "Abonelik ayarları",
     "migrations": "Migrasyon görevleri",
     "logRetention": "Günlük saklama süresi",
     "auditRetention": "Audit saklama süresi",

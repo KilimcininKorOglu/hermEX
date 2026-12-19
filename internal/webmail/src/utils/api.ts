@@ -175,6 +175,7 @@ export interface Mail {
   annotatable?: boolean // the mail has a Message-ID a note can link to (detail read only)
   receiptRequested?: boolean // the reader is asked whether to send the pending read receipt (detail read only)
   auth?: MailAuth // SPF/DKIM/DMARC verdicts from our own Authentication-Results header
+  unsubscribe?: MailUnsubscribeInfo // RFC 8058/2369 unsubscribe metadata when present
   external?: boolean
   becAlert?: string
   becReason?: string
@@ -193,6 +194,94 @@ export interface MailAuth {
   spf?: string
   dmarc?: string
   bimi?: string
+}
+
+export interface MailUnsubscribeInfo {
+  key: string
+  listId?: string
+  listName?: string
+  senderEmail?: string
+  method?: 'one_click' | 'mailto' | 'http_link' | string
+  oneClickAvailable: boolean
+  dkimVerified: boolean
+  dkimDomain?: string
+  hasMailto: boolean
+  webUrl?: string
+  status: 'active' | 'unsubscribed' | 'manual_required' | 'failed' | string
+  unsubscribedAt?: number
+  unsubscribedMethod?: string
+  lastError?: string
+}
+
+export interface SubscriptionItem {
+  key: string
+  listId?: string
+  listName?: string
+  senderEmail: string
+  senderName?: string
+  messageCount: number
+  unreadCount: number
+  firstSeen: string
+  lastSeen: string
+  frequencyPerWeek: number
+  recentSubjects: string[]
+  latestMessageId: string
+  method?: 'one_click' | 'mailto' | 'http_link' | string
+  oneClickAvailable: boolean
+  dkimVerified: boolean
+  dkimDomain?: string
+  hasMailto: boolean
+  webUrl?: string
+  status: 'active' | 'unsubscribed' | 'manual_required' | 'failed' | string
+  unsubscribedAt?: number
+  unsubscribedMethod?: string
+  lastError?: string
+  blocked: boolean
+}
+
+export interface SubscriptionsResponse {
+  enabled: boolean
+  requireDkim: boolean
+  items: SubscriptionItem[]
+  summary: {
+    totalSenders: number
+    totalMessages: number
+    oneClickReady: number
+    unsubscribed: number
+  }
+}
+
+export interface UnsubscribeRequest {
+  key?: string
+  messageId?: string
+  archiveExisting?: boolean
+  deleteExisting?: boolean
+  blockSender?: boolean
+  includeArchive?: boolean
+  includeSpam?: boolean
+}
+
+export interface UnsubscribeResult {
+  ok: boolean
+  key: string
+  status: string
+  method: string
+  webUrl?: string
+  archivedCount: number
+  deletedCount: number
+  senderBlocked: boolean
+  unsubscribedAt?: number
+  fallbackMailto?: boolean
+  fallbackWebUrl?: string
+  error?: string
+}
+
+export interface SubscriptionBulkResult {
+  ok: boolean
+  action: string
+  affectedMessages: number
+  affectedSenders: number
+  blockedSenders: number
 }
 
 /** RecoverableItem is one message in a folder's Recoverable Items dumpster. */
@@ -2474,6 +2563,37 @@ class API {
 
   async getThread(id: string): Promise<{ thread?: Thread }> {
     return this.get<{ thread?: Thread }>(`/threads/${id}`)
+  }
+
+  // Newsletter & RFC 8058 Subscriptions
+  async getSubscriptions(params?: {
+    q?: string
+    status?: string
+    sort?: string
+    includeArchive?: boolean
+    includeSpam?: boolean
+  }): Promise<SubscriptionsResponse> {
+    const qs = new URLSearchParams()
+    if (params?.q) qs.set('q', params.q)
+    if (params?.status) qs.set('status', params.status)
+    if (params?.sort) qs.set('sort', params.sort)
+    if (params?.includeArchive) qs.set('includeArchive', '1')
+    if (params?.includeSpam) qs.set('includeSpam', '1')
+    const suffix = qs.toString() ? `?${qs.toString()}` : ''
+    return this.get<SubscriptionsResponse>(`/subscriptions${suffix}`)
+  }
+
+  async unsubscribeSender(req: UnsubscribeRequest): Promise<UnsubscribeResult> {
+    return this.post<UnsubscribeResult>('/subscriptions/unsubscribe', req)
+  }
+
+  async bulkSubscriptionAction(req: {
+    keys: string[]
+    action: 'archive' | 'delete' | 'block' | 'mark_active'
+    includeArchive?: boolean
+    includeSpam?: boolean
+  }): Promise<SubscriptionBulkResult> {
+    return this.post<SubscriptionBulkResult>('/subscriptions/bulk-action', req)
   }
 
   // Push notifications

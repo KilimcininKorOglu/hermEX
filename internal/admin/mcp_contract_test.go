@@ -557,6 +557,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runSIEMToolContracts()
 	env.runBackupToolContracts()
 	env.runCalendarToolContracts()
+	env.runUnsubscribeToolContracts()
 	env.runClusterHAToolContracts()
 	env.runMessageTraceToolContracts()
 	env.runZAPToolContracts()
@@ -1254,7 +1255,7 @@ func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {
 	e.callOK("set_mtasts", map[string]any{"enabled": true, "mode": "testing", "max_age": 86400})
 
 	sysRaw := e.callOK("show_system_settings", nil)
-	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "dkim_rotation_defaults", "create_defaults", "sieve_settings", "jmap_settings", "irm_settings", "migration_settings", "calendar_sharing")
+	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "dkim_rotation_defaults", "create_defaults", "sieve_settings", "jmap_settings", "irm_settings", "migration_settings", "calendar_sharing", "unsubscribe_settings")
 	e.runIRMToolContracts()
 
 	e.assertMailReportKind("dmarc")
@@ -2677,6 +2678,21 @@ func (e *contractEnv) runCalendarToolContracts() {
 		e.t.Fatalf("list_calendar_public_links token exposure mismatch: %s", linksRaw)
 	}
 	e.callOK("revoke_calendar_public_link", map[string]any{"id": link.ID})
+}
+
+func (e *contractEnv) runUnsubscribeToolContracts() {
+	e.t.Helper()
+	e.callOK("show_unsubscribe_settings", nil)
+	raw := e.callOK("set_unsubscribe_settings", map[string]any{
+		"enabled":           true,
+		"require_dkim":      true,
+		"http_timeout_sec":  12,
+		"max_scan_messages": 2500,
+	})
+	if !strings.Contains(raw, `"http_timeout_sec":12`) && !strings.Contains(raw, `"http_timeout_sec": 12`) {
+		e.t.Fatalf("set_unsubscribe_settings response missing timeout: %s", raw)
+	}
+	callMustFail(e.t, e.sess, "set_unsubscribe_settings", map[string]any{"http_timeout_sec": 1})
 }
 
 func (e *contractEnv) runIRMToolContracts() {

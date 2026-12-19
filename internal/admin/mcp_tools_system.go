@@ -169,6 +169,24 @@ func (s *Server) registerPolicyAPITools(srv *mcp.Server, sess mcpSession) {
 		func(in dkimRotationDefaultsInput) (string, string, any, error) {
 			return http.MethodPut, "/admin/dkim/rotation-defaults", in, nil
 		})
+	apiCallTool(s, srv, sess, tierSystemRead, false, "show_unsubscribe_settings", "Show global RFC 8058 newsletter unsubscribe policy settings",
+		func(mcpEmptyIn) (string, string, any, error) {
+			return http.MethodGet, "/admin/unsubscribe-settings", nil, nil
+		})
+	apiCallTool(s, srv, sess, tierSystemWrite, true, "set_unsubscribe_settings", "Configure global RFC 8058 newsletter unsubscribe policy settings",
+		func(in mcpUnsubscribeSettingsIn) (string, string, any, error) {
+			return http.MethodPut, "/admin/unsubscribe-settings", in, nil
+		})
+}
+
+type mcpUnsubscribeSettingsIn struct {
+	Enabled           *bool `json:"enabled,omitempty" jsonschema:"Enable Webmail newsletter unsubscribe manager"`
+	AllowOneClickHTTP *bool `json:"allow_one_click_http,omitempty" jsonschema:"Allow RFC 8058 one-click HTTPS POST"`
+	AllowMailto       *bool `json:"allow_mailto,omitempty" jsonschema:"Allow RFC 2369 mailto unsubscribe emails"`
+	RequireDKIM       *bool `json:"require_dkim,omitempty" jsonschema:"Require verified DKIM covering List-Unsubscribe and List-Unsubscribe-Post"`
+	HTTPTimeoutSec    *int  `json:"http_timeout_sec,omitempty" jsonschema:"Outbound unsubscribe HTTP timeout in seconds (2..30)"`
+	MaxScanMessages   *int  `json:"max_scan_messages,omitempty" jsonschema:"Maximum messages scanned per mailbox (100..10000)"`
+	AllowInternalHTTP *bool `json:"allow_internal_http,omitempty" jsonschema:"Allow internal/private addresses for unsubscribe POST"`
 }
 
 type settingEntry struct {
@@ -212,6 +230,7 @@ func (s *Server) collectSystemSettings() (map[string]any, error) {
 		{"fetch_policy", optSetting(s.dir.GetFetchSettings)},
 		{"migration_settings", optSetting(s.dir.GetMigrationSettings)},
 		{"calendar_sharing", optSetting(s.dir.GetCalendarSharingSettings)},
+		{"unsubscribe_settings", optSetting(s.dir.GetUnsubscribeSettings)},
 		{"size_limits", optSetting(s.dir.GetSizeLimits)},
 		{"sieve_settings", optSetting(s.dir.GetSieveSettings)},
 		{"jmap_settings", optSetting(s.dir.GetJMAPSettings)},

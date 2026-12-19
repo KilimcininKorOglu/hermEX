@@ -86,6 +86,8 @@ func TestAFailedReadHidesTheFormItFeeds(t *testing.T) {
 		{"GetFetchSettings", "/admin/ui/limits", `/limits/fetchpolicy"`, "the fetch policy"},
 		{"GetCalendarSharingSettings", "/admin/ui/limits", `/limits/calendar-sharing"`, "the calendar sharing settings"},
 		{"GetCalendarSharingSettings", "/admin/ui/settings", `/limits/calendar-sharing"`, "the calendar sharing settings"},
+		{"GetUnsubscribeSettings", "/admin/ui/limits", `/limits/unsubscribe"`, "the unsubscribe settings"},
+		{"GetUnsubscribeSettings", "/admin/ui/settings", `/limits/unsubscribe"`, "the unsubscribe settings"},
 		{"GetSizeLimits", "/admin/ui/settings", `hx-post="/admin/ui/limits"`, "the size limits"},
 		{"GetSieveSettings", "/admin/ui/settings", `/limits/sieve"`, "the Sieve settings"},
 		{"GetJMAPSettings", "/admin/ui/settings", `/limits/jmap"`, "the JMAP limits"},

@@ -23,6 +23,7 @@ import {
   Users,
   Search,
   Mail,
+  MailMinus,
   Filter,
   MessagesSquare,
   ChevronDown,
@@ -100,6 +101,7 @@ const mainNavItems: NavItem[] = [
   { icon: ListTodo, label: "nav.tasks", path: "/tasks" },
   { icon: StickyNote, label: "nav.notes", path: "/notes" },
   { icon: Filter, label: "nav.filters", path: "/filters" },
+  { icon: MailMinus, label: "nav.subscriptions", path: "/subscriptions" },
   { icon: Users, label: "nav.groups", path: "/groups" },
 ]
 

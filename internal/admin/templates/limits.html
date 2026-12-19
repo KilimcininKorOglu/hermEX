@@ -14,6 +14,7 @@
 {{template "fetchpolicy-card" .}}
 {{template "migration-settings-card" .}}
 {{template "calendar-sharing-card" .}}
+{{template "unsubscribe-card" .}}
 </div>
 </main>
 </div>
@@ -306,5 +307,27 @@
 </tbody>
 </table>
 {{end}}
+{{end}}
+</div>{{end}}
+
+{{define "unsubscribe-card"}}<section class="card">
+{{template "card-head" (dict "Icon" "mail" "Title" "limits.unsubscribeTitle" "Desc" "limits.unsubscribeDesc")}}
+{{template "unsubscribe-panel" .}}
+</section>{{end}}
+
+{{define "unsubscribe-panel"}}<div id="unsubscribe-panel">
+{{template "notice" .Notice}}
+<p class="hint">{{t "limits.unsubscribeHint"}}</p>
+{{with index .ReadFailed "unsubscribeSettings"}}<p class="error">{{t .}}</p>{{else}}
+<form class="form-grid cols-3" hx-post="/admin/ui/limits/unsubscribe" hx-target="#unsubscribe-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="check"><input type="checkbox" name="enabled" value="1"{{if .UnsubscribeSettings.Enabled}} checked{{end}}> {{t "limits.unsubscribeEnabled"}}</label>
+<label class="check"><input type="checkbox" name="allow_one_click_http" value="1"{{if .UnsubscribeSettings.AllowOneClickHTTP}} checked{{end}}> {{t "limits.unsubscribeAllowOneClick"}}</label>
+<label class="check"><input type="checkbox" name="allow_mailto" value="1"{{if .UnsubscribeSettings.AllowMailto}} checked{{end}}> {{t "limits.unsubscribeAllowMailto"}}</label>
+<label class="check"><input type="checkbox" name="require_dkim" value="1"{{if .UnsubscribeSettings.RequireDKIM}} checked{{end}}> {{t "limits.unsubscribeRequireDKIM"}}</label>
+<label class="check"><input type="checkbox" name="allow_internal_http" value="1"{{if .UnsubscribeSettings.AllowInternalHTTP}} checked{{end}}> {{t "limits.unsubscribeAllowInternal"}}</label>
+<label>{{t "limits.unsubscribeTimeoutSec"}} <input type="number" name="http_timeout_sec" value="{{.UnsubscribeSettings.HTTPTimeoutSec}}" min="2" max="30"></label>
+<label>{{t "limits.unsubscribeMaxScan"}} <input type="number" name="max_scan_messages" value="{{.UnsubscribeSettings.MaxScanMessages}}" min="100" max="10000"></label>
+<button type="submit">{{t "antispam.saveSettings"}}</button>
+</form>
 {{end}}
 </div>{{end}}

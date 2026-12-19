@@ -34,66 +34,68 @@ import (
 type fakeDir struct {
 	// sameOrg names the domains that belong to one organization, so SameScope
 	// joins them; a domain absent from it stands alone.
-	sameOrg               map[string]bool
-	authOK                bool
-	password              string // when set, Authenticate accepts only this password (else authOK alone governs)
-	uid                   int64
-	uiPrefs               map[string]directory.UserPrefs // interface preferences by login
-	healthTargets         []directory.HealthTarget       // the Live status page's stored targets
-	webhookMu             sync.Mutex
-	webhookNextSubID      int64
-	webhookNextDelivID    int64
-	webhookSubs           []directory.WebhookSubscription
-	webhookDeliveries     []directory.WebhookDelivery
-	webhookErr            error
-	siemNextID            int64
-	siemSinks             []directory.SIEMSink
-	siemErr               error
-	roles                 []directory.AdminRole
-	perms                 []directory.Permission
-	domains               []directory.DomainInfo
-	users                 []directory.UserInfo
-	rooms                 []directory.GALEntry
-	createdRoom           string
-	createdRoomName       string
-	createdRoomCap        int
-	createdRoomEquip      bool
-	aliases               []directory.AliasInfo
-	listUsersErr          error
-	fetchSettings         directory.FetchSettings
-	fetchSettingsFound    bool
-	calendarSharing       directory.CalendarSharingSettings
-	calendarSharingFound  bool
-	calendarSubscriptions []directory.CalendarSubscription
-	calendarPublicLinks   []directory.CalendarPublicLink
-	maildirs              []string
-	ldapHidden            map[string]bool
-	verdicts              []directory.SpamVerdict
-	spamHistory           directory.SpamHistorySettings
-	spamHistoryFound      bool
-	settings              directory.AntispamSettings
-	settingsFound         bool
-	avInbound             bool
-	avOutbound            bool
-	splitHost             string
-	quarantine            []directory.QuarantineRecord
-	quarantineIDs         []int64 // the domain scope the last ListQuarantine was given
-	contactsDomainID      int64   // the domain the last ListContactsInDomain named
-	mlistsDomainID        int64   // the domain the last ListMListsInDomain named
-	quarantineAll         bool
-	reports               fakeReports
-	senderRules           []directory.SenderRule
-	greylistOn            bool
-	greylistTimings       directory.GreylistTimings
-	greylistTimingsSet    bool
-	rateLimit             directory.RateLimitSettings
-	rateLimitFound        bool
-	httpRateLimit         directory.HTTPRateLimitSettings
-	httpRateLimitFound    bool
-	connLimit             directory.ConnLimitSettings
-	connLimitFound        bool
-	loginLockout          directory.LoginLockoutSettings
-	loginLockoutFound     bool
+	sameOrg                  map[string]bool
+	authOK                   bool
+	password                 string // when set, Authenticate accepts only this password (else authOK alone governs)
+	uid                      int64
+	uiPrefs                  map[string]directory.UserPrefs // interface preferences by login
+	healthTargets            []directory.HealthTarget       // the Live status page's stored targets
+	webhookMu                sync.Mutex
+	webhookNextSubID         int64
+	webhookNextDelivID       int64
+	webhookSubs              []directory.WebhookSubscription
+	webhookDeliveries        []directory.WebhookDelivery
+	webhookErr               error
+	siemNextID               int64
+	siemSinks                []directory.SIEMSink
+	siemErr                  error
+	roles                    []directory.AdminRole
+	perms                    []directory.Permission
+	domains                  []directory.DomainInfo
+	users                    []directory.UserInfo
+	rooms                    []directory.GALEntry
+	createdRoom              string
+	createdRoomName          string
+	createdRoomCap           int
+	createdRoomEquip         bool
+	aliases                  []directory.AliasInfo
+	listUsersErr             error
+	fetchSettings            directory.FetchSettings
+	fetchSettingsFound       bool
+	calendarSharing          directory.CalendarSharingSettings
+	calendarSharingFound     bool
+	unsubscribeSettings      directory.UnsubscribeSettings
+	unsubscribeSettingsFound bool
+	calendarSubscriptions    []directory.CalendarSubscription
+	calendarPublicLinks      []directory.CalendarPublicLink
+	maildirs                 []string
+	ldapHidden               map[string]bool
+	verdicts                 []directory.SpamVerdict
+	spamHistory              directory.SpamHistorySettings
+	spamHistoryFound         bool
+	settings                 directory.AntispamSettings
+	settingsFound            bool
+	avInbound                bool
+	avOutbound               bool
+	splitHost                string
+	quarantine               []directory.QuarantineRecord
+	quarantineIDs            []int64 // the domain scope the last ListQuarantine was given
+	contactsDomainID         int64   // the domain the last ListContactsInDomain named
+	mlistsDomainID           int64   // the domain the last ListMListsInDomain named
+	quarantineAll            bool
+	reports                  fakeReports
+	senderRules              []directory.SenderRule
+	greylistOn               bool
+	greylistTimings          directory.GreylistTimings
+	greylistTimingsSet       bool
+	rateLimit                directory.RateLimitSettings
+	rateLimitFound           bool
+	httpRateLimit            directory.HTTPRateLimitSettings
+	httpRateLimitFound       bool
+	connLimit                directory.ConnLimitSettings
+	connLimitFound           bool
+	loginLockout             directory.LoginLockoutSettings
+	loginLockoutFound        bool
 	// minPwLen, when set, is the stored minimum password length the fake enforces
 	// on CreateUser and SetPassword the way the directory does.
 	minPwLen           int
@@ -3959,6 +3961,19 @@ func (f *fakeDir) GetCalendarSharingSettings() (directory.CalendarSharingSetting
 func (f *fakeDir) SetCalendarSharingSettings(s directory.CalendarSharingSettings) error {
 	f.calendarSharing = s
 	f.calendarSharingFound = true
+	return nil
+}
+
+func (f *fakeDir) GetUnsubscribeSettings() (directory.UnsubscribeSettings, bool, error) {
+	if err := f.readErrs["GetUnsubscribeSettings"]; err != nil {
+		return directory.UnsubscribeSettings{}, false, err
+	}
+	return f.unsubscribeSettings, f.unsubscribeSettingsFound, nil
+}
+
+func (f *fakeDir) SetUnsubscribeSettings(s directory.UnsubscribeSettings) error {
+	f.unsubscribeSettings = s
+	f.unsubscribeSettingsFound = true
 	return nil
 }
 

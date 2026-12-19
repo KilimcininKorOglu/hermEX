@@ -200,6 +200,8 @@ type Directory interface {
 	SetMigrationSettings(directory.MigrationSettings) error
 	GetCalendarSharingSettings() (directory.CalendarSharingSettings, bool, error)
 	SetCalendarSharingSettings(directory.CalendarSharingSettings) error
+	GetUnsubscribeSettings() (directory.UnsubscribeSettings, bool, error)
+	SetUnsubscribeSettings(directory.UnsubscribeSettings) error
 	AdminListCalendarSubscriptions(limit int) ([]directory.CalendarSubscription, error)
 	DeleteCalendarSubscription(id int64, userEmail string) (bool, error)
 	AdminListCalendarPublicLinks(limit int) ([]directory.CalendarPublicLink, error)
@@ -1127,6 +1129,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/ui/limits/fetchpolicy", s.handleUISaveFetchPolicy)
 	mux.HandleFunc("POST /admin/ui/limits/migration", s.handleUISaveMigrationSettings)
 	mux.HandleFunc("POST /admin/ui/limits/calendar-sharing", s.handleUISaveCalendarSharing)
+	mux.HandleFunc("POST /admin/ui/limits/unsubscribe", s.handleUISaveUnsubscribeSettings)
+	mux.Handle("GET /admin/unsubscribe-settings", s.protect(s.requireSystem(s.handleGetUnsubscribeSettings)))
+	mux.Handle("PUT /admin/unsubscribe-settings", s.protect(s.requireSystem(s.handleSetUnsubscribeSettings)))
 	mux.HandleFunc("POST /admin/ui/limits/calendar-subscriptions/{id}/delete", s.handleUIDeleteCalendarSubscription)
 	mux.HandleFunc("POST /admin/ui/limits/calendar-public-links/{id}/delete", s.handleUIDeleteCalendarPublicLink)
 	mux.Handle("GET /admin/calendar-sharing", s.protect(s.requireSystem(s.handleGetCalendarSharingSettings)))

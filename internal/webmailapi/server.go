@@ -63,6 +63,10 @@ type Server struct {
 	pushHTTP          *http.Client
 	pushAllowInternal bool
 
+	// unsubHTTP and unsubAllowInternal override outbound RFC 8058 POST transport in tests.
+	unsubHTTP          *http.Client
+	unsubAllowInternal bool
+
 	// settingsLocks serializes the read-modify-write of each mailbox's shared
 	// settings blob (PrWebmailSettings), keyed by mailbox path. Two concurrent PUTs
 	// on different keys would otherwise each read the same starting blob and the
@@ -251,6 +255,11 @@ func (s *Server) Handler() http.Handler {
 	// Search & threads.
 	mux.HandleFunc("GET /api/v1/search", s.handleSearch)
 	mux.HandleFunc("GET /api/v1/threads", s.handleThreads)
+
+	// RFC 8058 newsletter subscriptions & one-click unsubscribe manager.
+	mux.HandleFunc("GET /api/v1/subscriptions", s.handleListMailSubscriptions)
+	mux.HandleFunc("POST /api/v1/subscriptions/unsubscribe", s.handleSubscriptionUnsubscribe)
+	mux.HandleFunc("POST /api/v1/subscriptions/bulk-action", s.handleSubscriptionBulkAction)
 
 	// Settings, profile, preferences, signatures, templates, categories.
 	mux.HandleFunc("GET /api/v1/profile", s.handleGetProfile)
