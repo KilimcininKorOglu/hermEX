@@ -1,0 +1,70 @@
+-- Automated Executive Security & Delivery Brief policies, run history, and daily quota snapshots.
+
+CREATE TABLE IF NOT EXISTS executive_brief_policies (
+	id                     BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+	name                   VARCHAR(128) NOT NULL,
+	scope_type             VARCHAR(16) CHARACTER SET ascii NOT NULL DEFAULT 'global',
+	scope_id               BIGINT UNSIGNED NOT NULL DEFAULT 0,
+	enabled                TINYINT(1) NOT NULL DEFAULT 1,
+	day_of_week            TINYINT UNSIGNED NOT NULL DEFAULT 1,
+	hour_utc               TINYINT UNSIGNED NOT NULL DEFAULT 8,
+	minute_utc             TINYINT UNSIGNED NOT NULL DEFAULT 0,
+	lang                   VARCHAR(8) CHARACTER SET ascii NOT NULL DEFAULT 'en',
+	auto_include_admins    TINYINT(1) NOT NULL DEFAULT 1,
+	extra_recipients_json  TEXT NOT NULL,
+	include_pdf            TINYINT(1) NOT NULL DEFAULT 1,
+	live_dns_checks        TINYINT(1) NOT NULL DEFAULT 1,
+	lookback_days          TINYINT UNSIGNED NOT NULL DEFAULT 7,
+	next_run_at            BIGINT NOT NULL DEFAULT 0,
+	last_run_at            BIGINT NOT NULL DEFAULT 0,
+	last_status            VARCHAR(24) CHARACTER SET ascii NOT NULL DEFAULT '',
+	last_error             VARCHAR(512) NOT NULL DEFAULT '',
+	created_by             VARCHAR(320) NOT NULL DEFAULT '',
+	created_at             BIGINT NOT NULL,
+	updated_at             BIGINT NOT NULL,
+	PRIMARY KEY (id),
+	KEY idx_eb_policies_scope (scope_type, scope_id, id),
+	KEY idx_eb_policies_due (enabled, next_run_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS executive_brief_runs (
+	id                BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+	policy_id         BIGINT UNSIGNED NOT NULL DEFAULT 0,
+	policy_name       VARCHAR(128) NOT NULL DEFAULT '',
+	scope_type        VARCHAR(16) CHARACTER SET ascii NOT NULL DEFAULT 'global',
+	scope_id          BIGINT UNSIGNED NOT NULL DEFAULT 0,
+	trigger_type      VARCHAR(24) CHARACTER SET ascii NOT NULL DEFAULT 'manual',
+	lang              VARCHAR(8) CHARACTER SET ascii NOT NULL DEFAULT 'en',
+	include_pdf       TINYINT(1) NOT NULL DEFAULT 1,
+	period_start      BIGINT NOT NULL,
+	period_end        BIGINT NOT NULL,
+	recipients_json   TEXT NOT NULL,
+	delivered_count   INT NOT NULL DEFAULT 0,
+	failed_count      INT NOT NULL DEFAULT 0,
+	compliance_score  INT NOT NULL DEFAULT 0,
+	blocked_threats   INT NOT NULL DEFAULT 0,
+	dlp_incidents     INT NOT NULL DEFAULT 0,
+	status            VARCHAR(24) CHARACTER SET ascii NOT NULL DEFAULT 'sent',
+	error_text        VARCHAR(512) NOT NULL DEFAULT '',
+	report_json       MEDIUMTEXT NOT NULL,
+	html_body         MEDIUMTEXT NOT NULL,
+	pdf_blob          MEDIUMBLOB NOT NULL,
+	requested_by      VARCHAR(320) NOT NULL DEFAULT '',
+	created_at        BIGINT NOT NULL,
+	PRIMARY KEY (id),
+	KEY idx_eb_runs_scope (scope_type, scope_id, id),
+	KEY idx_eb_runs_policy (policy_id, id),
+	KEY idx_eb_runs_created (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS executive_quota_snapshots (
+	snapshot_date     CHAR(10) CHARACTER SET ascii NOT NULL,
+	domain_id         BIGINT UNSIGNED NOT NULL,
+	used_bytes        BIGINT UNSIGNED NOT NULL DEFAULT 0,
+	quota_bytes       BIGINT UNSIGNED NOT NULL DEFAULT 0,
+	mailbox_count     INT UNSIGNED NOT NULL DEFAULT 0,
+	over_80pct_count  INT UNSIGNED NOT NULL DEFAULT 0,
+	created_at        BIGINT NOT NULL,
+	PRIMARY KEY (snapshot_date, domain_id),
+	KEY idx_eqs_domain_date (domain_id, snapshot_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

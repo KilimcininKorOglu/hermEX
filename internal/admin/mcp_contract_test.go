@@ -559,6 +559,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runAntiBECToolContracts()
 	env.runDynamicGroupAndDomainAliasToolContracts()
 	env.runMailFlowSimulatorToolContracts()
+	env.runExecutiveBriefToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -2911,4 +2912,36 @@ func (e *contractEnv) runMailFlowSimulatorToolContracts() {
 		e.t.Fatalf("simulate_mail_flow missing dry_run=true: %s", raw)
 	}
 	callMustFail(e.t, e.sess, "simulate_mail_flow", map[string]any{"from": "ext@outside.example"})
+}
+
+func (e *contractEnv) runExecutiveBriefToolContracts() {
+	e.t.Helper()
+	e.callOK("preview_executive_brief", map[string]any{"scope_type": "domain", "scope_id": e.dom1ID, "lookback_days": 7, "lang": "tr"})
+	createdRaw := e.callOK("create_executive_brief", map[string]any{
+		"name": "Contract Brief", "scope_type": "domain", "scope_id": e.dom1ID,
+		"enabled": true, "day_of_week": 1, "hour_utc": 8, "lang": "en",
+		"auto_include_admins": true, "include_pdf": true, "live_dns_checks": false, "lookback_days": 7,
+	})
+	var pol directory.ExecutiveBriefPolicy
+	if err := json.Unmarshal([]byte(createdRaw), &pol); err != nil || pol.ID <= 0 {
+		e.t.Fatalf("create_executive_brief decode: id=%d err=%v raw=%s", pol.ID, err, createdRaw)
+	}
+	e.callOK("list_executive_briefs", nil)
+	e.callOK("show_executive_brief", map[string]any{"id": pol.ID})
+	e.callOK("update_executive_brief", map[string]any{
+		"id": pol.ID, "name": "Contract Brief Updated", "scope_type": pol.ScopeType, "scope_id": pol.ScopeID,
+		"enabled": pol.Enabled, "day_of_week": pol.DayOfWeek, "hour_utc": pol.HourUTC, "lang": pol.Lang,
+		"auto_include_admins": pol.AutoIncludeAdmins, "include_pdf": pol.IncludePDF, "live_dns_checks": pol.LiveDNSChecks, "lookback_days": pol.LookbackDays,
+	})
+	sendRaw := e.callOK("send_executive_brief", map[string]any{"id": pol.ID})
+	var sent struct {
+		Run directory.ExecutiveBriefRun `json:"run"`
+	}
+	if err := json.Unmarshal([]byte(sendRaw), &sent); err != nil || sent.Run.ID <= 0 {
+		e.t.Fatalf("send_executive_brief decode: err=%v raw=%s", err, sendRaw)
+	}
+	e.callOK("list_executive_brief_runs", map[string]any{"policy_id": pol.ID, "limit": 10})
+	e.callOK("show_executive_brief_run", map[string]any{"id": sent.Run.ID})
+	e.callOK("delete_executive_brief", map[string]any{"id": pol.ID})
+	callMustFail(e.t, e.sess, "show_executive_brief", map[string]any{"id": 0})
 }

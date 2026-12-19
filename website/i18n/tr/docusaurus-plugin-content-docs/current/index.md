@@ -33,6 +33,7 @@ hermEX, Go ile yazılmış, modüler ve yerel bir Microsoft Exchange Server alte
 - **[RBAC ve MCP Sunucu Rehberi](./rbac-and-mcp.md)**: 14 RBAC yetkisiyle Görev Ayrılığı (SoD) rolleri kurun ve scope'lu Bearer token'lar ile `/admin/mcp` endpoint'ine bağlanın.
 - **[Dinamik Dağıtım Grupları ve Domain Alias](./dynamic-groups-and-domain-aliases.md)**: Gerçek zamanlı sorgu tabanlı dağıtım grupları ile DNS, DKIM, Send-As, giriş ve politika mirası sunan domain alias kayıtlarını yönetin.
 - **[Etkileşimli Mail Akışı ve Kural Simülatörü](./mail-flow-simulator.md)**: Ham `.eml` dosyalarını veya sentetik mesajları yönlendirme, antispam, uyumluluk, Sieve, inbox kuralları ve egress IP havuzlarında teslimat yapmadan test edin.
+- **[Yönetici Haftalık Güvenlik ve Teslimat Özet Raporu](./executive-security-brief.md)**: Engellenen tehditleri, hedef kullanıcıları, DLP olaylarını, SPF/DKIM/DMARC/BIMI uyum puanını ve kota trendlerini HTML/PDF olarak haftalık gönderin.
 
 ## Desteklenen Protokoller
 

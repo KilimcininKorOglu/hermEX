@@ -1,0 +1,122 @@
+{{define "executive_brief.html"}}{{template "head" .}}{{template "sidebar" .}}<main class="content">
+<header class="page-head">
+  <div>
+    <h1>{{t "execbrief.title"}}</h1>
+    <p class="muted">{{t "execbrief.subtitle"}}</p>
+  </div>
+</header>
+
+{{if .ErrKey}}<p class="error" role="alert">{{t .ErrKey}}</p>{{end}}
+
+{{if .CanWrite}}
+<section class="card">
+  {{template "card-head" dict "Icon" "file-text" "Title" "execbrief.newPolicy" "Desc" "execbrief.newPolicyDesc"}}
+  <form method="post" action="/admin/ui/executive-brief/policies" class="form-grid">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <label>{{t "execbrief.name"}}<input type="text" name="name" required maxlength="128" placeholder="Weekly Security Brief"></label>
+    <label>{{t "execbrief.scopeType"}}
+      <select name="scope_type">
+        {{if .IsSystem}}<option value="global">global</option>{{end}}
+        <option value="org">org</option>
+        <option value="domain">domain</option>
+      </select>
+    </label>
+    <label>{{t "execbrief.scopeID"}}<input type="number" name="scope_id" value="0" min="0"></label>
+    <label>{{t "execbrief.dayOfWeek"}}
+      <select name="day_of_week">
+        <option value="1">Monday (1)</option>
+        <option value="2">Tuesday (2)</option>
+        <option value="3">Wednesday (3)</option>
+        <option value="4">Thursday (4)</option>
+        <option value="5">Friday (5)</option>
+        <option value="6">Saturday (6)</option>
+        <option value="0">Sunday (0)</option>
+      </select>
+    </label>
+    <label>{{t "execbrief.hourUTC"}}<input type="number" name="hour_utc" value="8" min="0" max="23"></label>
+    <label>{{t "execbrief.minuteUTC"}}<input type="number" name="minute_utc" value="0" min="0" max="59"></label>
+    <label>{{t "execbrief.lookbackDays"}}<input type="number" name="lookback_days" value="7" min="1" max="90"></label>
+    <label>{{t "execbrief.lang"}}
+      <select name="lang"><option value="en">EN</option><option value="tr">TR</option></select>
+    </label>
+    <label class="wide">{{t "execbrief.extraRecipients"}}<input type="text" name="extra_recipients" placeholder="ciso@example.com, ops@example.com"></label>
+    <label class="checkbox"><input type="checkbox" name="enabled" value="1" checked>{{t "execbrief.enabled"}}</label>
+    <label class="checkbox"><input type="checkbox" name="auto_include_admins" value="1" checked>{{t "execbrief.autoAdmins"}}</label>
+    <label class="checkbox"><input type="checkbox" name="include_pdf" value="1" checked>{{t "execbrief.includePDF"}}</label>
+    <label class="checkbox"><input type="checkbox" name="live_dns_checks" value="1" checked>{{t "execbrief.liveDNS"}}</label>
+    <div class="wide actions"><button type="submit">{{t "execbrief.save"}}</button></div>
+  </form>
+</section>
+{{end}}
+
+<section class="card">
+  {{template "card-head" dict "Icon" "clock" "Title" "execbrief.previewTitle" "Desc" "execbrief.previewDesc"}}
+  <form method="post" action="/admin/ui/executive-brief/preview" class="form-grid">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <label>{{t "execbrief.scopeType"}}
+      <select name="scope_type">
+        {{if .IsSystem}}<option value="global">global</option>{{end}}
+        <option value="org">org</option>
+        <option value="domain">domain</option>
+      </select>
+    </label>
+    <label>{{t "execbrief.scopeID"}}<input type="number" name="scope_id" value="0" min="0"></label>
+    <label class="checkbox"><input type="checkbox" name="live_dns_checks" value="1">{{t "execbrief.liveDNS"}}</label>
+    <div class="actions"><button type="submit" class="secondary">{{t "execbrief.runPreview"}}</button></div>
+  </form>
+  {{with .Preview}}
+  <div class="stat-row" style="margin-top:1rem;">
+    <div class="stat"><span>{{t "execbrief.blockedThreats"}}</span><strong>{{.Threats.TotalBlocked}}</strong></div>
+    <div class="stat"><span>{{t "execbrief.deliveryRate"}}</span><strong>{{.Threats.DeliveryRatePct}}%</strong></div>
+    <div class="stat"><span>{{t "execbrief.dlpIncidents"}}</span><strong>{{.DLP.Total}}</strong></div>
+    <div class="stat"><span>{{t "execbrief.complianceScore"}}</span><strong>{{.Compliance.AverageScore}} ({{.Compliance.Grade}})</strong></div>
+  </div>
+  {{end}}
+</section>
+
+<section class="card">
+  {{template "card-head" dict "Icon" "list-checks" "Title" "execbrief.policiesTitle" "Desc" ""}}
+  {{if .Policies}}
+  <table class="data-table">
+    <thead><tr><th>ID</th><th>{{t "execbrief.name"}}</th><th>{{t "execbrief.scopeType"}}</th><th>UTC</th><th>{{t "execbrief.lang"}}</th><th>{{t "execbrief.lastStatus"}}</th><th>{{t "execbrief.actions"}}</th></tr></thead>
+    <tbody>
+    {{range .Policies}}
+      <tr>
+        <td>{{.ID}}</td><td>{{.Name}}</td><td>{{.ScopeType}}:{{.ScopeID}}</td>
+        <td>D{{.DayOfWeek}} {{printf "%02d:%02d" .HourUTC .MinuteUTC}}</td>
+        <td>{{.Lang}}</td><td>{{.LastStatus}}</td>
+        <td class="actions">
+          {{if $.CanWrite}}
+          <form method="post" action="/admin/ui/executive-brief/policies/{{.ID}}/send" style="display:inline;"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button type="submit" class="secondary">{{t "execbrief.sendNow"}}</button></form>
+          <form method="post" action="/admin/ui/executive-brief/policies/{{.ID}}/delete" style="display:inline;"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button type="submit" class="danger">{{t "execbrief.delete"}}</button></form>
+          {{end}}
+        </td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}<p class="muted">{{t "execbrief.emptyPolicies"}}</p>{{end}}
+</section>
+
+<section class="card">
+  {{template "card-head" dict "Icon" "history" "Title" "execbrief.runsTitle" "Desc" ""}}
+  {{if .Runs}}
+  <table class="data-table">
+    <thead><tr><th>ID</th><th>{{t "execbrief.name"}}</th><th>{{t "execbrief.scopeType"}}</th><th>{{t "execbrief.blockedThreats"}}</th><th>{{t "execbrief.dlpIncidents"}}</th><th>{{t "execbrief.complianceScore"}}</th><th>{{t "execbrief.lastStatus"}}</th><th>{{t "execbrief.artifacts"}}</th></tr></thead>
+    <tbody>
+    {{range .Runs}}
+      <tr>
+        <td>{{.ID}}</td><td>{{.PolicyName}}</td><td>{{.ScopeType}}:{{.ScopeID}}</td>
+        <td>{{.BlockedThreats}}</td><td>{{.DLPIncidents}}</td><td>{{.ComplianceScore}}</td>
+        <td>{{.Status}} ({{.DeliveredCount}}/{{.FailedCount}})</td>
+        <td>
+          <a href="/admin/executive-brief/runs/{{.ID}}/html" target="_blank" rel="noopener">HTML</a>
+          {{if .IncludePDF}} &middot; <a href="/admin/executive-brief/runs/{{.ID}}/pdf">PDF</a>{{end}}
+        </td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}<p class="muted">{{t "execbrief.emptyRuns"}}</p>{{end}}
+</section>
+</main>{{template "foot" .}}{{end}}

@@ -638,23 +638,24 @@ type Server struct {
 	// logger records the internal error behind a sanitized client response. A nil
 	// logger drops the event (Logger.Emit is nil-safe), so the panel still serves
 	// without one; only the diagnosis is lost.
-	logger         *logging.Logger
-	nodeID         int
-	bridge         *podbridge.Client
-	clusterHandler http.Handler
-	apiMux         http.Handler
-	ops            OperatorHooks
-	modExec        ModerationExecutor
-	migrationMgr   MigrationController
-	ssoMgr         *sso.Manager
-	alertMail      observability.MailSendFunc
-	backupExec     BackupExecutor
-	ediscMgr       EDiscoveryController
-	zapMgr         ZAPController
-	avExec         AVQuarantineExecutor
-	lastAVPrune    int64
-	clusterRouter  *cluster.Router
-	replEngine     ReplicationController
+	logger          *logging.Logger
+	nodeID          int
+	bridge          *podbridge.Client
+	clusterHandler  http.Handler
+	apiMux          http.Handler
+	ops             OperatorHooks
+	modExec         ModerationExecutor
+	migrationMgr    MigrationController
+	ssoMgr          *sso.Manager
+	alertMail       observability.MailSendFunc
+	backupExec      BackupExecutor
+	ediscMgr        EDiscoveryController
+	zapMgr          ZAPController
+	avExec          AVQuarantineExecutor
+	lastAVPrune     int64
+	clusterRouter   *cluster.Router
+	replEngine      ReplicationController
+	execBriefSender ExecutiveBriefMailFunc
 }
 
 // ReplicationController manages DAG replication reconciliation, manual sync, switchover, failover, and reseed.
@@ -1436,6 +1437,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerSCIMRoutes(mux)
 	s.registerMessageTraceRoutes(mux)
 	s.registerMailFlowSimulatorRoutes(mux)
+	s.registerExecutiveBriefRoutes(mux)
 	s.registerZAPRoutes(mux)
 	s.registerAntiBECRoutes(mux)
 	s.registerDynamicGroupRoutes(mux)
