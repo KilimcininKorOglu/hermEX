@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -59,15 +60,15 @@ func (z *zipCrypto) encryptByte(b byte) byte {
 // filename placed inside an exported quarantine archive.
 func SanitizeZipEntryName(name string) string {
 	base := filepath.Base(strings.ReplaceAll(strings.TrimSpace(name), `\`, "/"))
-	var b strings.Builder
+	var b []byte
 	for _, r := range base {
 		if r < 0x20 || r == '/' || r == '\\' || r == ':' {
-			b.WriteByte('_')
+			b = append(b, '_')
 			continue
 		}
-		b.WriteRune(r)
+		b = utf8.AppendRune(b, r)
 	}
-	out := strings.Trim(b.String(), ". ")
+	out := strings.Trim(string(b), ". ")
 	if out == "" {
 		return "quarantined.eml"
 	}
@@ -142,19 +143,18 @@ func assembleZipArchive(name string, crc, rawLen uint32, payload []byte, now tim
 	compLen := uint32(len(payload))
 	nameBytes := []byte(name)
 
-	var out bytes.Buffer
-	writeLocalFileHeader(&out, flags, dosT, dosD, crc, compLen, rawLen, nameBytes)
-	out.Write(payload)
+	var out []byte
+	out = appendLocalFileHeader(out, flags, dosT, dosD, crc, compLen, rawLen, nameBytes)
+	out = append(out, payload...)
 
-	cdOffset := uint32(out.Len())
-	writeCentralDirHeader(&out, flags, dosT, dosD, crc, compLen, rawLen, nameBytes)
-	cdSize := uint32(out.Len()) - cdOffset
+	cdOffset := uint32(len(out))
+	out = appendCentralDirHeader(out, flags, dosT, dosD, crc, compLen, rawLen, nameBytes)
+	cdSize := uint32(len(out)) - cdOffset
 
-	writeEndOfCentralDir(&out, cdSize, cdOffset)
-	return out.Bytes()
+	return appendEndOfCentralDir(out, cdSize, cdOffset)
 }
 
-func writeLocalFileHeader(b *bytes.Buffer, flags, dosT, dosD uint16, crc, compLen, rawLen uint32, name []byte) {
+func appendLocalFileHeader(b []byte, flags, dosT, dosD uint16, crc, compLen, rawLen uint32, name []byte) []byte {
 	var buf [30]byte
 	binary.LittleEndian.PutUint32(buf[0:4], zipLocalHeaderSig)
 	binary.LittleEndian.PutUint16(buf[4:6], 20) // version needed 2.0
@@ -167,11 +167,11 @@ func writeLocalFileHeader(b *bytes.Buffer, flags, dosT, dosD uint16, crc, compLe
 	binary.LittleEndian.PutUint32(buf[22:26], rawLen)
 	binary.LittleEndian.PutUint16(buf[26:28], uint16(len(name)))
 	binary.LittleEndian.PutUint16(buf[28:30], 0)
-	b.Write(buf[:])
-	b.Write(name)
+	b = append(b, buf[:]...)
+	return append(b, name...)
 }
 
-func writeCentralDirHeader(b *bytes.Buffer, flags, dosT, dosD uint16, crc, compLen, rawLen uint32, name []byte) {
+func appendCentralDirHeader(b []byte, flags, dosT, dosD uint16, crc, compLen, rawLen uint32, name []byte) []byte {
 	var buf [46]byte
 	binary.LittleEndian.PutUint32(buf[0:4], zipCentralHeaderSig)
 	binary.LittleEndian.PutUint16(buf[4:6], 20)
@@ -185,16 +185,16 @@ func writeCentralDirHeader(b *bytes.Buffer, flags, dosT, dosD uint16, crc, compL
 	binary.LittleEndian.PutUint32(buf[24:28], rawLen)
 	binary.LittleEndian.PutUint16(buf[28:30], uint16(len(name)))
 	// bytes 30..46 (extra len, comment len, disk start, attrs, offset) stay 0 because local header starts at offset 0.
-	b.Write(buf[:])
-	b.Write(name)
+	b = append(b, buf[:]...)
+	return append(b, name...)
 }
 
-func writeEndOfCentralDir(b *bytes.Buffer, cdSize, cdOffset uint32) {
+func appendEndOfCentralDir(b []byte, cdSize, cdOffset uint32) []byte {
 	var buf [22]byte
 	binary.LittleEndian.PutUint32(buf[0:4], zipEndCentralSig)
 	binary.LittleEndian.PutUint16(buf[8:10], 1)
 	binary.LittleEndian.PutUint16(buf[10:12], 1)
 	binary.LittleEndian.PutUint32(buf[12:16], cdSize)
 	binary.LittleEndian.PutUint32(buf[16:20], cdOffset)
-	b.Write(buf[:])
+	return append(b, buf[:]...)
 }

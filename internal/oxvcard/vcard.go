@@ -168,28 +168,27 @@ func decodeParamValue(v string) string {
 	if !strings.ContainsRune(v, '^') {
 		return v
 	}
-	var out strings.Builder
-	out.Grow(len(v))
+	var out []byte
 	for i := 0; i < len(v); i++ {
 		if v[i] == '^' && i+1 < len(v) {
 			switch v[i+1] {
 			case 'n':
-				out.WriteByte('\n')
+				out = append(out, '\n')
 				i++
 				continue
 			case '^':
-				out.WriteByte('^')
+				out = append(out, '^')
 				i++
 				continue
 			case '\'':
-				out.WriteByte('"')
+				out = append(out, '"')
 				i++
 				continue
 			}
 		}
-		out.WriteByte(v[i])
+		out = append(out, v[i])
 	}
-	return out.String()
+	return string(out)
 }
 
 // indexNameColon returns the index of the colon separating the name/params from

@@ -379,18 +379,18 @@ func renderEmbeddedNote(user string, ia reqItemAttachment) ([]byte, string, stri
 }
 
 func wrapRFC822Embedded(from, subject, itemClassName, contentType, taskPayload string, body []byte) []byte {
-	var b bytes.Buffer
-	b.WriteString("From: " + strings.TrimSpace(from) + "\r\n")
-	b.WriteString("Subject: " + strings.ReplaceAll(strings.ReplaceAll(subject, "\r", ""), "\n", " ") + "\r\n")
-	b.WriteString("Date: " + time.Now().UTC().Format(time.RFC1123Z) + "\r\n")
-	b.WriteString("MIME-Version: 1.0\r\n")
-	b.WriteString("X-Hermex-Item-Class: " + itemClassName + "\r\n")
+	var b []byte
+	b = append(b, "From: "+strings.TrimSpace(from)+"\r\n"...)
+	b = append(b, "Subject: "+strings.ReplaceAll(strings.ReplaceAll(subject, "\r", ""), "\n", " ")+"\r\n"...)
+	b = append(b, "Date: "+time.Now().UTC().Format(time.RFC1123Z)+"\r\n"...)
+	b = append(b, "MIME-Version: 1.0\r\n"...)
+	b = append(b, "X-Hermex-Item-Class: "+itemClassName+"\r\n"...)
 	if taskPayload != "" {
-		b.WriteString("X-Hermex-Task: " + taskPayload + "\r\n")
+		b = append(b, "X-Hermex-Task: "+taskPayload+"\r\n"...)
 	}
-	b.WriteString("Content-Type: " + contentType + "\r\n\r\n")
-	b.Write(body)
-	return b.Bytes()
+	b = append(b, "Content-Type: "+contentType+"\r\n\r\n"...)
+	b = append(b, body...)
+	return b
 }
 
 func embeddedAttachmentProps(ia reqItemAttachment, name string, raw []byte) mapi.PropertyValues {

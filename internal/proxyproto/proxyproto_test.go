@@ -1,7 +1,6 @@
 package proxyproto
 
 import (
-	"bytes"
 	"encoding/binary"
 	"io"
 	"net"
@@ -36,48 +35,33 @@ func mustV2Len(t *testing.T, n int) [2]byte {
 
 func buildV2TCP4Header(t *testing.T, srcIP, dstIP string, srcPort, dstPort uint16, extraTLVs []byte) []byte {
 	t.Helper()
-	var b bytes.Buffer
-	b.Write(v2Signature)
-	b.WriteByte(0x21) // version 2, PROXY
-	b.WriteByte(0x11) // AF_INET + STREAM
+	var b []byte
+	b = append(b, v2Signature...)
+	b = append(b, 0x21, 0x11) // version 2 PROXY, AF_INET + STREAM
 	lenBuf := mustV2Len(t, 12+len(extraTLVs))
-	b.Write(lenBuf[:])
-	b.Write(net.ParseIP(srcIP).To4())
-	b.Write(net.ParseIP(dstIP).To4())
-	var p [2]byte
-	binary.BigEndian.PutUint16(p[:], srcPort)
-	b.Write(p[:])
-	binary.BigEndian.PutUint16(p[:], dstPort)
-	b.Write(p[:])
-	b.Write(extraTLVs)
-	return b.Bytes()
+	b = append(b, lenBuf[:]...)
+	b = append(b, net.ParseIP(srcIP).To4()...)
+	b = append(b, net.ParseIP(dstIP).To4()...)
+	b = binary.BigEndian.AppendUint16(b, srcPort)
+	b = binary.BigEndian.AppendUint16(b, dstPort)
+	return append(b, extraTLVs...)
 }
 
 func buildV2LocalHeader() []byte {
-	var b bytes.Buffer
-	b.Write(v2Signature)
-	b.WriteByte(0x20) // version 2, LOCAL
-	b.WriteByte(0x00) // AF_UNSPEC
-	b.Write([]byte{0x00, 0x00})
-	return b.Bytes()
+	var b []byte
+	b = append(b, v2Signature...)
+	return append(b, 0x20, 0x00, 0x00, 0x00) // version 2 LOCAL, AF_UNSPEC
 }
 
 func buildV2TCP6Header(srcIP, dstIP string, srcPort, dstPort uint16) []byte {
-	var b bytes.Buffer
-	b.Write(v2Signature)
-	b.WriteByte(0x21)
-	b.WriteByte(0x21) // AF_INET6 + STREAM
-	var lenBuf [2]byte
-	binary.BigEndian.PutUint16(lenBuf[:], 36)
-	b.Write(lenBuf[:])
-	b.Write(net.ParseIP(srcIP).To16())
-	b.Write(net.ParseIP(dstIP).To16())
-	var p [2]byte
-	binary.BigEndian.PutUint16(p[:], srcPort)
-	b.Write(p[:])
-	binary.BigEndian.PutUint16(p[:], dstPort)
-	b.Write(p[:])
-	return b.Bytes()
+	var b []byte
+	b = append(b, v2Signature...)
+	b = append(b, 0x21, 0x21) // version 2 PROXY, AF_INET6 + STREAM
+	b = binary.BigEndian.AppendUint16(b, 36)
+	b = append(b, net.ParseIP(srcIP).To16()...)
+	b = append(b, net.ParseIP(dstIP).To16()...)
+	b = binary.BigEndian.AppendUint16(b, srcPort)
+	return binary.BigEndian.AppendUint16(b, dstPort)
 }
 
 func TestParseTrustedProxies(t *testing.T) {

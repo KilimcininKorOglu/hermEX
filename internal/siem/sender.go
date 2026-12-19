@@ -138,16 +138,16 @@ func sendSplunkHECBatch(ctx context.Context, sink directory.SIEMSink, host strin
 }
 
 func marshalSplunkHECBatch(sink directory.SIEMSink, host string, events []directory.AuditEvent) ([]byte, error) {
-	var buf bytes.Buffer
+	var buf []byte
 	for i := range events {
 		line, err := FormatSplunkHECEvent(sink, events[i], host)
 		if err != nil {
 			return nil, err
 		}
-		buf.Write(line)
-		buf.WriteByte('\n')
+		buf = append(buf, line...)
+		buf = append(buf, '\n')
 	}
-	return buf.Bytes(), nil
+	return buf, nil
 }
 
 func buildSplunkHTTPClient(allowInternal bool, tlsCfg *tls.Config) *http.Client {

@@ -11,7 +11,9 @@ import (
 func hmacMD5(key []byte, parts ...[]byte) [16]byte {
 	mac := hmac.New(md5.New, key)
 	for i := range parts {
-		mac.Write(parts[i])
+		if _, err := mac.Write(parts[i]); err != nil {
+			panic(err)
+		}
 	}
 	var out [16]byte
 	copy(out[:], mac.Sum(nil))
@@ -88,9 +90,13 @@ func makeSignature(flags uint32, signKey [16]byte, sealStream *rc4Stream, seq ui
 	var seqBuf [4]byte
 	binary.LittleEndian.PutUint32(seqBuf[:], seq)
 	mac := hmac.New(md5.New, signKey[:])
-	mac.Write(seqBuf[:])
+	if _, err := mac.Write(seqBuf[:]); err != nil {
+		panic(err)
+	}
 	for i := range signChunks {
-		mac.Write(signChunks[i])
+		if _, err := mac.Write(signChunks[i]); err != nil {
+			panic(err)
+		}
 	}
 	checksum := mac.Sum(nil)[:8]
 	if flags&FlagKeyExch != 0 && sealStream != nil {

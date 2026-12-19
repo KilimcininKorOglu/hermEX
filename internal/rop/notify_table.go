@@ -246,8 +246,9 @@ func hierarchyRowCN(store *objectstore.Store, folders []objectstore.FolderInfo) 
 			return nil, err
 		}
 		h := fnv.New64a()
-		// fnv64a Write never returns an error.
-		h.Write([]byte(f.DisplayName))
+		if _, wErr := h.Write([]byte(f.DisplayName)); wErr != nil {
+			return nil, wErr
+		}
 		// #nosec G115 -- non-negative counts combined with name hash for change detection
 		digest := h.Sum64() ^ (uint64(total) << 32) ^ uint64(unread)
 		out[f.ID] = digest

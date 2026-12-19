@@ -244,7 +244,7 @@ func isPrivateOrLoopback(ip net.IP) bool {
 
 // FetchSVG downloads a BIMI SVG logo from rawURL using client and validates
 // that it is an HTTPS URL returning an SVG payload within the size limit.
-func FetchSVG(ctx context.Context, client *http.Client, rawURL string) ([]byte, error) {
+func FetchSVG(ctx context.Context, client *http.Client, rawURL string) (data []byte, err error) {
 	if !isHTTPSURL(rawURL) {
 		return nil, errors.New("bimi: invalid SVG URL")
 	}
@@ -260,11 +260,13 @@ func FetchSVG(ctx context.Context, client *http.Client, rawURL string) ([]byte, 
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() {
+		err = closeBodyErr(resp.Body, err)
+	}()
 	if resp.StatusCode != http.StatusOK {
 		return nil, errors.New("bimi: non-200 response")
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxSVGBytes+1))
+	data, err = io.ReadAll(io.LimitReader(resp.Body, maxSVGBytes+1))
 	if err != nil {
 		return nil, err
 	}
@@ -276,4 +278,11 @@ func FetchSVG(ctx context.Context, client *http.Client, rawURL string) ([]byte, 
 		return nil, errors.New("bimi: response is not an SVG")
 	}
 	return data, nil
+}
+
+func closeBodyErr(body io.ReadCloser, curErr error) error {
+	if cErr := body.Close(); curErr == nil && cErr != nil {
+		return cErr
+	}
+	return curErr
 }

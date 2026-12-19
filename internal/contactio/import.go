@@ -540,13 +540,13 @@ func normalizeNameKey(raw string) string {
 }
 
 func normalizePhoneKey(raw string) string {
-	var b strings.Builder
+	out := make([]byte, 0, len(raw))
 	for _, r := range raw {
 		if r >= '0' && r <= '9' {
-			b.WriteRune(r)
+			out = append(out, byte(r))
 		}
 	}
-	return b.String()
+	return string(out)
 }
 
 func namePhoneKey(name, phone string) string {

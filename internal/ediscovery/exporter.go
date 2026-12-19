@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"hermex/internal/atomicfile"
 	"hermex/internal/directory"
@@ -211,18 +212,18 @@ func sanitizeFolderSegmentPath(p string) string {
 }
 
 func sanitizeRelSegment(s string) string {
-	var b strings.Builder
+	var b []byte
 	for _, r := range strings.TrimSpace(s) {
 		switch {
 		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-			b.WriteRune(r)
+			b = utf8.AppendRune(b, r)
 		case r == '-', r == '_', r == '.', r == '@':
-			b.WriteRune(r)
+			b = utf8.AppendRune(b, r)
 		default:
-			b.WriteByte('_')
+			b = append(b, '_')
 		}
 	}
-	res := strings.Trim(b.String(), ".")
+	res := strings.Trim(string(b), ".")
 	if res == "" {
 		return "item"
 	}

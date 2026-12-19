@@ -84,18 +84,18 @@ func scanSingleCharToken(input string, i int, out *[]token) (bool, int, error) {
 }
 
 func scanQuoted(input string, start int) (string, int, error) {
-	var b strings.Builder
+	var out []byte
 	i := start + 1
 	for i < len(input) {
 		if input[i] == '"' {
 			if i+1 < len(input) && input[i+1] == '"' {
-				b.WriteByte('"')
+				out = append(out, '"')
 				i += 2
 				continue
 			}
-			return b.String(), i + 1, nil
+			return string(out), i + 1, nil
 		}
-		b.WriteByte(input[i])
+		out = append(out, input[i])
 		i++
 	}
 	return "", 0, ErrSyntax

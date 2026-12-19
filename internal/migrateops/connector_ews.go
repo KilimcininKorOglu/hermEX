@@ -521,12 +521,12 @@ type ewsFullItem struct {
 }
 
 func (ec *ewsClient) hydrateAndWriteItems(ctx context.Context, deps *SyncWriterDeps, meta ewsFolderMeta, ids []string, wm *EWSWatermark, isPublic bool) error {
-	var idBuf strings.Builder
+	var idBuf []byte
 	for _, id := range ids {
-		idBuf.WriteString(`<t:ItemId Id="` + xmlEscape(id) + `"/>`)
+		idBuf = append(idBuf, `<t:ItemId Id="`+xmlEscape(id)+`"/>`...)
 	}
 	body := `<m:GetItem><m:ItemShape><t:BaseShape>AllProperties</t:BaseShape><t:IncludeMimeContent>true</t:IncludeMimeContent></m:ItemShape><m:ItemIds>` +
-		idBuf.String() + `</m:ItemIds></m:GetItem>`
+		string(idBuf) + `</m:ItemIds></m:GetItem>`
 	raw, err := ec.postSOAP(ctx, body)
 	if err != nil {
 		return err

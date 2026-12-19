@@ -179,15 +179,14 @@ func trimPreviewText(s string, maxRunes int) (string, bool) {
 }
 
 func normalizeCRLF(raw []byte) []byte {
-	var out bytes.Buffer
-	out.Grow(len(raw) + bytes.Count(raw, []byte{'\n'}))
+	out := make([]byte, 0, len(raw)+bytes.Count(raw, []byte{'\n'}))
 	for i, b := range raw {
 		if b == '\n' && (i == 0 || raw[i-1] != '\r') {
-			out.WriteByte('\r')
+			out = append(out, '\r')
 		}
-		out.WriteByte(b)
+		out = append(out, b)
 	}
-	return out.Bytes()
+	return out
 }
 
 // PrimaryAttachmentName returns the first sanitized attachment filename found in

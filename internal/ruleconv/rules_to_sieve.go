@@ -39,10 +39,11 @@ func (c *ruleConvCtx) addWarn(code, severity, ruleName, construct, msg string) {
 func RulesToSieve(rules []objectstore.Rule, opts RulesToSieveOptions) (RulesToSieveResult, error) {
 	ctx := newRuleConvCtx(opts)
 	sorted := sortRulesBySequence(rules)
-	var body strings.Builder
+	var body []byte
 	var activeCount, skippedCount int
 	for _, r := range sorted {
-		included, skipped := ctx.appendConvertedRule(r, &body)
+		next, included, skipped := ctx.appendConvertedRule(r, body)
+		body = next
 		if included {
 			activeCount++
 		}
@@ -50,7 +51,7 @@ func RulesToSieve(rules []objectstore.Rule, opts RulesToSieveOptions) (RulesToSi
 			skippedCount++
 		}
 	}
-	script := assembleSieveScript(ctx.requires, body.String())
+	script := assembleSieveScript(ctx.requires, string(body))
 	if _, err := sieve.Parse(script); err != nil {
 		return RulesToSieveResult{}, fmt.Errorf("ruleconv: generated invalid sieve script: %w", err)
 	}
@@ -85,17 +86,17 @@ func sortRulesBySequence(rules []objectstore.Rule) []objectstore.Rule {
 	return out
 }
 
-func (c *ruleConvCtx) appendConvertedRule(r objectstore.Rule, body *strings.Builder) (included, skipped bool) {
+func (c *ruleConvCtx) appendConvertedRule(r objectstore.Rule, body []byte) (out []byte, included, skipped bool) {
 	if !r.Enabled() {
 		c.addWarn("disabled_rule_skipped", SeverityInfo, r.Name, "RuleStateEnabled=0", "Disabled Inbox Rule was skipped (pass includeDisabled to preserve as comments).")
 		if c.opts.IncludeDisabled {
-			fmt.Fprintf(body, "# Disabled rule: %s\n", sanitizeComment(r.Name))
+			body = fmt.Appendf(body, "# Disabled rule: %s\n", sanitizeComment(r.Name))
 		}
-		return false, true
+		return body, false, true
 	}
 	if r.State&mapi.RuleStateError != 0 {
 		c.addWarn("errored_rule_skipped", SeverityWarning, r.Name, "ST_ERROR", "Rule marked ST_ERROR is inactive in Exchange and was skipped.")
-		return false, true
+		return body, false, true
 	}
 	if r.State&mapi.RuleStateOnlyWhenOOF != 0 {
 		c.addWarn("oof_only_rule_unsupported", SeverityUnsupported, r.Name, "ST_ONLY_WHEN_OOF", "Sieve has no dynamic OOF-state gate; ST_ONLY_WHEN_OOF cannot be enforced automatically.")
@@ -103,29 +104,27 @@ func (c *ruleConvCtx) appendConvertedRule(r objectstore.Rule, body *strings.Buil
 	condExpr, condOK := c.renderCondition(r.Name, r.Condition)
 	actLines := c.renderActions(r)
 	if len(actLines) == 0 && !condOK {
-		return false, true
+		return body, false, true
 	}
-	writeSieveRuleBlock(body, r.Name, condExpr, actLines)
-	return true, false
+	return appendSieveRuleBlock(body, r.Name, condExpr, actLines), true, false
 }
 
-func writeSieveRuleBlock(body *strings.Builder, name, condExpr string, actLines []string) {
-	fmt.Fprintf(body, "# Rule: %s\n", sanitizeComment(name))
+func appendSieveRuleBlock(body []byte, name, condExpr string, actLines []string) []byte {
+	body = fmt.Appendf(body, "# Rule: %s\n", sanitizeComment(name))
 	if condExpr == "" || condExpr == "true" {
 		for _, ln := range actLines {
-			body.WriteString(ln)
-			body.WriteByte('\n')
+			body = append(body, ln...)
+			body = append(body, '\n')
 		}
-		body.WriteByte('\n')
-		return
+		return append(body, '\n')
 	}
-	fmt.Fprintf(body, "if %s {\n", condExpr)
+	body = fmt.Appendf(body, "if %s {\n", condExpr)
 	for _, ln := range actLines {
-		body.WriteString("  ")
-		body.WriteString(ln)
-		body.WriteByte('\n')
+		body = append(body, ' ', ' ')
+		body = append(body, ln...)
+		body = append(body, '\n')
 	}
-	body.WriteString("}\n\n")
+	return append(body, "}\n\n"...)
 }
 
 func (c *ruleConvCtx) renderCondition(ruleName string, res mapi.Restriction) (string, bool) {
@@ -685,18 +684,18 @@ func toInt64Val(v any) (int64, bool) {
 
 func assembleSieveScript(reqs map[string]bool, body string) string {
 	list := orderedRequires(reqs)
-	var out strings.Builder
-	out.WriteString("# Converted from Exchange Inbox Rules by hermEX\n")
+	var out []byte
+	out = append(out, "# Converted from Exchange Inbox Rules by hermEX\n"...)
 	if len(list) > 0 {
-		out.WriteString("require ")
-		out.WriteString(stringListLiteral(list))
-		out.WriteString(";\n\n")
+		out = append(out, "require "...)
+		out = append(out, stringListLiteral(list)...)
+		out = append(out, ";\n\n"...)
 	}
-	out.WriteString(strings.TrimSpace(body))
-	if out.Len() > 0 {
-		out.WriteByte('\n')
+	out = append(out, strings.TrimSpace(body)...)
+	if len(out) > 0 {
+		out = append(out, '\n')
 	}
-	return out.String()
+	return string(out)
 }
 
 func orderedRequires(reqs map[string]bool) []string {

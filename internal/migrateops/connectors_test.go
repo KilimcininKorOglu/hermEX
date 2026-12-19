@@ -251,20 +251,20 @@ func urlQueryParse(raw string) (map[string]string, error) {
 
 func decodeFormComponent(s string) string {
 	s = strings.ReplaceAll(s, "+", " ")
-	var b strings.Builder
+	var b []byte
 	for i := 0; i < len(s); i++ {
 		if s[i] == '%' && i+2 < len(s) {
 			if hi, ok1 := hexVal(s[i+1]); ok1 {
 				if lo, ok2 := hexVal(s[i+2]); ok2 {
-					b.WriteByte(byte(hi<<4 | lo))
+					b = append(b, byte(hi<<4|lo))
 					i += 2
 					continue
 				}
 			}
 		}
-		b.WriteByte(s[i])
+		b = append(b, s[i])
 	}
-	return b.String()
+	return string(b)
 }
 
 func hexVal(c byte) (int, bool) {

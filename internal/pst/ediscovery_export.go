@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"hermex/internal/atomicfile"
 	"hermex/internal/mapi"
@@ -118,15 +119,15 @@ func sanitizePSTFilename(s string) string {
 	if s == "" {
 		return "export"
 	}
-	var b strings.Builder
+	var b []byte
 	for _, r := range s {
 		if isSafeFilenameRune(r) {
-			b.WriteRune(r)
+			b = utf8.AppendRune(b, r)
 		} else {
-			b.WriteByte('_')
+			b = append(b, '_')
 		}
 	}
-	return b.String()
+	return string(b)
 }
 
 type ediscPSTFolder struct {

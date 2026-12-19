@@ -38,27 +38,27 @@ func soapUserOK(t *testing.T, ts *httptest.Server, user, pass, inner string) (in
 	if err != nil {
 		t.Fatal(err)
 	}
-	buf := new(strings.Builder)
+	var buf []byte
 	tmp := make([]byte, 4096)
 	for {
 		n, rerr := resp.Body.Read(tmp)
 		if n > 0 {
-			buf.Write(tmp[:n])
+			buf = append(buf, tmp[:n]...)
 		}
 		if rerr != nil {
 			break
 		}
 	}
 	closeBody(t, resp)
-	return resp.StatusCode, buf.String()
+	return resp.StatusCode, string(buf)
 }
 
 func buildAllPhoneEntriesXML() string {
-	var b strings.Builder
+	var b []byte
 	for i, p := range phoneFieldKeys {
-		fmt.Fprintf(&b, `<t:Entry Key="%s">+90555%04d</t:Entry>`, p.key, 1000+i)
+		b = fmt.Appendf(b, `<t:Entry Key="%s">+90555%04d</t:Entry>`, p.key, 1000+i)
 	}
-	return b.String()
+	return string(b)
 }
 
 func fullCreateContactXML() string {

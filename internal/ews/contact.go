@@ -277,21 +277,21 @@ func distListMembersFromBody(msg *oxcmail.Message) []oxews.DLMember {
 }
 
 func distListVCardBytes(name string, list *oxews.DLMemberList) []byte {
-	var b strings.Builder
+	var b []byte
 	if list == nil || len(list.Member) == 0 {
-		b.WriteString("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:")
-		b.WriteString(name)
-		b.WriteString("\r\nEND:VCARD\r\n")
-		return []byte(b.String())
+		b = append(b, "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:"...)
+		b = append(b, name...)
+		b = append(b, "\r\nEND:VCARD\r\n"...)
+		return b
 	}
 	for _, m := range list.Member {
-		b.WriteString("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:")
-		b.WriteString(m.Mailbox.EmailAddress)
-		b.WriteString("\r\nEMAIL:")
-		b.WriteString(m.Mailbox.EmailAddress)
-		b.WriteString("\r\nEND:VCARD\r\n")
+		b = append(b, "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:"...)
+		b = append(b, m.Mailbox.EmailAddress...)
+		b = append(b, "\r\nEMAIL:"...)
+		b = append(b, m.Mailbox.EmailAddress...)
+		b = append(b, "\r\nEND:VCARD\r\n"...)
 	}
-	return []byte(b.String())
+	return b
 }
 
 func readContactItem(st *objectstore.Store, id oxews.ItemID, itemID string, msg *oxcmail.Message, fields []extField, includeMime, includePhoto bool) oxews.Contact {

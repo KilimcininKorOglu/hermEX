@@ -1,7 +1,6 @@
 package activesync
 
 import (
-	"bytes"
 	"encoding/binary"
 	"log"
 	"net/http"
@@ -92,28 +91,22 @@ func writeMultipartWBXML(w http.ResponseWriter, root *wbxml.Node, extraParts [][
 
 	count := uint32(len(allParts))
 	headerLen := 4 + len(allParts)*8
-	var buf bytes.Buffer
-	buf.Grow(headerLen + len(part0))
-
-	var u32 [4]byte
-	binary.LittleEndian.PutUint32(u32[:], count)
-	buf.Write(u32[:])
+	buf := make([]byte, 0, headerLen+len(part0))
+	buf = binary.LittleEndian.AppendUint32(buf, count)
 
 	offset := uint32(headerLen)
 	for _, p := range allParts {
-		binary.LittleEndian.PutUint32(u32[:], offset)
-		buf.Write(u32[:])
+		buf = binary.LittleEndian.AppendUint32(buf, offset)
 		// #nosec G115 -- part size is bounded well below uint32 max by MaxRequestBody/message size limits
-		binary.LittleEndian.PutUint32(u32[:], uint32(len(p)))
-		buf.Write(u32[:])
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(len(p)))
 		// #nosec G115 -- cumulative offset fits in uint32 for EAS message payloads
 		offset += uint32(len(p))
 	}
 	for _, p := range allParts {
-		buf.Write(p)
+		buf = append(buf, p...)
 	}
 	w.Header().Set("Content-Type", "application/vnd.ms-sync.multipart")
-	if _, err := w.Write(buf.Bytes()); err != nil {
+	if _, err := w.Write(buf); err != nil {
 		log.Printf("activesync: write multipart reply: %v", err)
 	}
 }

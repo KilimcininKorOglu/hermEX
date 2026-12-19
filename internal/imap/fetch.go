@@ -847,7 +847,7 @@ func findBodyPreviewText(p *mime.Part, subtype string) string {
 }
 
 func stripPreviewHTML(s string) string {
-	var b strings.Builder
+	var b []byte
 	inTag := false
 	for i := 0; i < len(s); i++ {
 		switch {
@@ -855,12 +855,12 @@ func stripPreviewHTML(s string) string {
 			inTag = true
 		case s[i] == '>':
 			inTag = false
-			b.WriteByte(' ')
+			b = append(b, ' ')
 		case !inTag:
-			b.WriteByte(s[i])
+			b = append(b, s[i])
 		}
 	}
-	return html.UnescapeString(b.String())
+	return html.UnescapeString(string(b))
 }
 
 func collapsePreviewRunes(s string, maxRunes int) string {

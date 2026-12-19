@@ -36,7 +36,9 @@ func testNTLMType1(flags uint32) []byte {
 func testHMACMD5(key []byte, parts ...[]byte) [16]byte {
 	mac := hmac.New(md5.New, key)
 	for i := range parts {
-		mac.Write(parts[i])
+		if _, err := mac.Write(parts[i]); err != nil {
+			panic(err)
+		}
 	}
 	var out [16]byte
 	copy(out[:], mac.Sum(nil))
@@ -175,13 +177,13 @@ func clientSignChunks(key [16]byte, seal *rc4.Cipher, seq uint32, hdr, body, sec
 	var seqBuf [4]byte
 	binary.LittleEndian.PutUint32(seqBuf[:], seq)
 	mac := hmac.New(md5.New, key[:])
-	mac.Write(seqBuf[:])
+	mustMACWrite(mac, seqBuf[:])
 	if hdrSign {
-		mac.Write(hdr)
-		mac.Write(body)
-		mac.Write(sec)
+		mustMACWrite(mac, hdr)
+		mustMACWrite(mac, body)
+		mustMACWrite(mac, sec)
 	} else {
-		mac.Write(body)
+		mustMACWrite(mac, body)
 	}
 	sum := mac.Sum(nil)[:8]
 	enc := make([]byte, 8)
@@ -191,6 +193,12 @@ func clientSignChunks(key [16]byte, seal *rc4.Cipher, seq uint32, hdr, body, sec
 	copy(sig[4:12], enc)
 	copy(sig[12:16], seqBuf[:])
 	return sig
+}
+
+func mustMACWrite(w interface{ Write([]byte) (int, error) }, data []byte) {
+	if _, err := w.Write(data); err != nil {
+		panic(err)
+	}
 }
 
 func (c *testNTLMClient) unsealResponse(t *testing.T, raw []byte, level uint8, hdrSign bool) []byte {

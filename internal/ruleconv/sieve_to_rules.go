@@ -904,12 +904,12 @@ func regexPropRestriction(tag mapi.PropTag, pat string) mapi.Restriction {
 }
 
 func globToRegex(glob string) string {
-	var b strings.Builder
-	b.WriteString("(?is:^")
+	var b []byte
+	b = append(b, "(?is:^"...)
 	esc := false
 	for _, r := range glob {
 		if esc {
-			b.WriteString(regexp.QuoteMeta(string(r)))
+			b = append(b, regexp.QuoteMeta(string(r))...)
 			esc = false
 			continue
 		}
@@ -918,17 +918,16 @@ func globToRegex(glob string) string {
 			continue
 		}
 		if r == '*' {
-			b.WriteString(".*")
+			b = append(b, '.', '*')
 			continue
 		}
 		if r == '?' {
-			b.WriteByte('.')
+			b = append(b, '.')
 			continue
 		}
-		b.WriteString(regexp.QuoteMeta(string(r)))
+		b = append(b, regexp.QuoteMeta(string(r))...)
 	}
-	b.WriteString("$)")
-	return b.String()
+	return string(append(b, '$', ')'))
 }
 
 func argStringVals(a sieve.Arg) []string {

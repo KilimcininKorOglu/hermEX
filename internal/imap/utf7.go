@@ -16,31 +16,31 @@ var mutf7Encoding = base64.NewEncoding("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmn
 // encodeMUTF7 converts a UTF-8 mailbox name into RFC 3501 §5.1.3 modified UTF-7.
 // Control bytes (<0x80) are left verbatim so cross-protocol literal guards stay intact.
 func encodeMUTF7(s string) string {
-	var out strings.Builder
+	var out []byte
 	var nonASCII []rune
 	flush := func() {
 		if len(nonASCII) == 0 {
 			return
 		}
-		out.WriteByte('&')
-		out.WriteString(encodeMUTF7Block(nonASCII))
-		out.WriteByte('-')
+		out = append(out, '&')
+		out = append(out, encodeMUTF7Block(nonASCII)...)
+		out = append(out, '-')
 		nonASCII = nonASCII[:0]
 	}
 	for _, r := range s {
 		if r < 0x80 {
 			flush()
 			if r == '&' {
-				out.WriteString("&-")
+				out = append(out, '&', '-')
 			} else {
-				out.WriteRune(r)
+				out = utf8.AppendRune(out, r)
 			}
 			continue
 		}
 		nonASCII = append(nonASCII, r)
 	}
 	flush()
-	return out.String()
+	return string(out)
 }
 
 func encodeMUTF7Block(runes []rune) string {
@@ -54,10 +54,10 @@ func encodeMUTF7Block(runes []rune) string {
 
 // decodeMUTF7 decodes an RFC 3501 §5.1.3 modified UTF-7 mailbox name to UTF-8.
 func decodeMUTF7(s string) (string, error) {
-	var out strings.Builder
+	var out []byte
 	for i := 0; i < len(s); {
 		if s[i] != '&' {
-			out.WriteByte(s[i])
+			out = append(out, s[i])
 			i++
 			continue
 		}
@@ -67,17 +67,17 @@ func decodeMUTF7(s string) (string, error) {
 		}
 		seg := s[i+1 : i+1+end]
 		if seg == "" {
-			out.WriteByte('&')
+			out = append(out, '&')
 		} else {
 			dec, err := decodeMUTF7Block(seg)
 			if err != nil {
 				return "", err
 			}
-			out.WriteString(dec)
+			out = append(out, dec...)
 		}
 		i += end + 2
 	}
-	return out.String(), nil
+	return string(out), nil
 }
 
 func decodeMUTF7Block(seg string) (string, error) {

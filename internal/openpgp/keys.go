@@ -406,8 +406,7 @@ func WKDHash(localPart string) string {
 }
 
 func encodeZBase32(data []byte) string {
-	var out strings.Builder
-	out.Grow((len(data)*8 + 4) / 5)
+	out := make([]byte, 0, (len(data)*8+4)/5)
 	var buffer uint32
 	var bits uint
 	for _, b := range data {
@@ -416,14 +415,14 @@ func encodeZBase32(data []byte) string {
 		for bits >= 5 {
 			bits -= 5
 			idx := (buffer >> bits) & 0x1F
-			out.WriteByte(zBase32Alphabet[idx])
+			out = append(out, zBase32Alphabet[idx])
 		}
 	}
 	if bits > 0 {
 		idx := (buffer << (5 - bits)) & 0x1F
-		out.WriteByte(zBase32Alphabet[idx])
+		out = append(out, zBase32Alphabet[idx])
 	}
-	return out.String()
+	return string(out)
 }
 
 // ValidWKDHash reports whether s is a well-formed 32-character z-base-32 WKD hash.

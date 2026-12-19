@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"hermex/internal/mapi"
 	"hermex/internal/oxcmail"
@@ -45,7 +46,9 @@ func ExportCSV(msgs []*oxcmail.Message, opt Options) ([]byte, error) {
 		return nil, err
 	}
 	var buf bytes.Buffer
-	buf.WriteString("\xEF\xBB\xBF")
+	if _, err := buf.WriteString("\xEF\xBB\xBF"); err != nil {
+		return nil, err
+	}
 	cw := csv.NewWriter(&buf)
 	cw.UseCRLF = true
 	if err := cw.Write(csvExportHeaders); err != nil {
@@ -296,14 +299,13 @@ func normalizeCSVHeader(raw string) string {
 		"ç", "c", "Ç", "c",
 	)
 	folded := strings.ToLower(replacer.Replace(strings.TrimSpace(raw)))
-	var b strings.Builder
-	b.Grow(len(folded))
+	var b []byte
 	for _, r := range folded {
 		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			b.WriteRune(r)
+			b = utf8.AppendRune(b, r)
 		}
 	}
-	return b.String()
+	return string(b)
 }
 
 type csvContactData struct {

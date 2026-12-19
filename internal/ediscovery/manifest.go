@@ -152,11 +152,10 @@ func writeSHA256SUMS(path string, entries []ManifestFileEntry) (int64, error) {
 	sorted := make([]ManifestFileEntry, len(entries))
 	copy(sorted, entries)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].RelPath < sorted[j].RelPath })
-	var b strings.Builder
+	var raw []byte
 	for _, e := range sorted {
-		fmt.Fprintf(&b, "%s  %s\n", e.SHA256, e.RelPath)
+		raw = fmt.Appendf(raw, "%s  %s\n", e.SHA256, e.RelPath)
 	}
-	raw := []byte(b.String())
 	if err := atomicfile.WriteFile(path, raw, 0o640); err != nil {
 		return 0, err
 	}

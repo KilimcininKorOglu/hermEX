@@ -135,7 +135,9 @@ func (p *webhookProvider) buildWebhookRequest(ctx context.Context, raw []byte) (
 	}
 	if p.secret != "" {
 		mac := hmac.New(sha256.New, []byte(p.secret))
-		mac.Write(raw)
+		if _, err := mac.Write(raw); err != nil {
+			return nil, err
+		}
 		req.Header.Set("X-Hermex-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
 	}
 	return req, nil

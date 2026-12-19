@@ -1,8 +1,8 @@
 package dkimrotate
 
 import (
-	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"hermex/internal/dkimsign"
 )
@@ -25,12 +25,11 @@ func VerifyPublishedDKIMTXT(records []string, expectedPublicTXT string) bool {
 }
 
 func stripWhitespace(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
+	out := make([]byte, 0, len(s))
 	for _, r := range s {
 		if !unicode.IsSpace(r) {
-			b.WriteRune(r)
+			out = utf8.AppendRune(out, r)
 		}
 	}
-	return b.String()
+	return string(out)
 }

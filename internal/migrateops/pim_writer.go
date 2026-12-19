@@ -350,33 +350,32 @@ func synthesizeEventICal(ev SourceEvent) []byte {
 	if uid == "" {
 		uid = fmt.Sprintf("mig-ev-%d@hermex.local", time.Now().UnixNano())
 	}
-	var b strings.Builder
-	b.WriteString("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//hermEX//CloudMigration//EN\r\nBEGIN:VEVENT\r\n")
-	b.WriteString("UID:" + escapeICalText(uid) + "\r\n")
-	b.WriteString("SUMMARY:" + escapeICalText(ev.Subject) + "\r\n")
+	var b []byte
+	b = append(b, "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//hermEX//CloudMigration//EN\r\nBEGIN:VEVENT\r\n"...)
+	b = append(b, "UID:"+escapeICalText(uid)+"\r\n"...)
+	b = append(b, "SUMMARY:"+escapeICalText(ev.Subject)+"\r\n"...)
 	if ev.Location != "" {
-		b.WriteString("LOCATION:" + escapeICalText(ev.Location) + "\r\n")
+		b = append(b, "LOCATION:"+escapeICalText(ev.Location)+"\r\n"...)
 	}
 	if ev.Body != "" {
-		b.WriteString("DESCRIPTION:" + escapeICalText(ev.Body) + "\r\n")
+		b = append(b, "DESCRIPTION:"+escapeICalText(ev.Body)+"\r\n"...)
 	}
-	writeICalTimes(&b, ev)
+	b = appendICalTimes(b, ev)
 	if ev.Organizer != "" {
-		b.WriteString("ORGANIZER:mailto:" + strings.TrimSpace(ev.Organizer) + "\r\n")
+		b = append(b, "ORGANIZER:mailto:"+strings.TrimSpace(ev.Organizer)+"\r\n"...)
 	}
 	for _, att := range ev.Attendees {
 		if a := strings.TrimSpace(att); a != "" {
-			b.WriteString("ATTENDEE:mailto:" + a + "\r\n")
+			b = append(b, "ATTENDEE:mailto:"+a+"\r\n"...)
 		}
 	}
 	if ev.RecurrenceRule != "" {
-		b.WriteString("RRULE:" + strings.TrimPrefix(strings.TrimSpace(ev.RecurrenceRule), "RRULE:") + "\r\n")
+		b = append(b, "RRULE:"+strings.TrimPrefix(strings.TrimSpace(ev.RecurrenceRule), "RRULE:")+"\r\n"...)
 	}
-	b.WriteString("END:VEVENT\r\nEND:VCALENDAR\r\n")
-	return []byte(b.String())
+	return append(b, "END:VEVENT\r\nEND:VCALENDAR\r\n"...)
 }
 
-func writeICalTimes(b *strings.Builder, ev SourceEvent) {
+func appendICalTimes(b []byte, ev SourceEvent) []byte {
 	start := ev.Start
 	if start.IsZero() {
 		start = time.Now().UTC()
@@ -390,12 +389,11 @@ func writeICalTimes(b *strings.Builder, ev SourceEvent) {
 		}
 	}
 	if ev.AllDay {
-		b.WriteString("DTSTART;VALUE=DATE:" + start.UTC().Format("20060102") + "\r\n")
-		b.WriteString("DTEND;VALUE=DATE:" + end.UTC().Format("20060102") + "\r\n")
-		return
+		b = append(b, "DTSTART;VALUE=DATE:"+start.UTC().Format("20060102")+"\r\n"...)
+		return append(b, "DTEND;VALUE=DATE:"+end.UTC().Format("20060102")+"\r\n"...)
 	}
-	b.WriteString("DTSTART:" + start.UTC().Format("20060102T150405Z") + "\r\n")
-	b.WriteString("DTEND:" + end.UTC().Format("20060102T150405Z") + "\r\n")
+	b = append(b, "DTSTART:"+start.UTC().Format("20060102T150405Z")+"\r\n"...)
+	return append(b, "DTEND:"+end.UTC().Format("20060102T150405Z")+"\r\n"...)
 }
 
 func escapeICalText(s string) string {
@@ -440,50 +438,51 @@ func synthesizeContactVCard(c SourceContact) []byte {
 	if fn == "" && len(c.Emails) > 0 {
 		fn = c.Emails[0]
 	}
-	var b strings.Builder
-	b.WriteString("BEGIN:VCARD\r\nVERSION:4.0\r\n")
-	b.WriteString("FN:" + escapeICalText(fn) + "\r\n")
-	fmt.Fprintf(&b, "N:%s;%s;%s;;\r\n", escapeICalText(c.Surname), escapeICalText(c.GivenName), escapeICalText(c.MiddleName))
+	var b []byte
+	b = append(b, "BEGIN:VCARD\r\nVERSION:4.0\r\n"...)
+	b = append(b, "FN:"+escapeICalText(fn)+"\r\n"...)
+	b = fmt.Appendf(b, "N:%s;%s;%s;;\r\n", escapeICalText(c.Surname), escapeICalText(c.GivenName), escapeICalText(c.MiddleName))
 	if c.SourceID != "" {
-		b.WriteString("UID:" + escapeICalText(c.SourceID) + "\r\n")
+		b = append(b, "UID:"+escapeICalText(c.SourceID)+"\r\n"...)
 	}
 	if c.Nickname != "" {
-		b.WriteString("NICKNAME:" + escapeICalText(c.Nickname) + "\r\n")
+		b = append(b, "NICKNAME:"+escapeICalText(c.Nickname)+"\r\n"...)
 	}
 	if c.Company != "" || c.Department != "" {
-		b.WriteString("ORG:" + escapeICalText(c.Company) + ";" + escapeICalText(c.Department) + "\r\n")
+		b = append(b, "ORG:"+escapeICalText(c.Company)+";"+escapeICalText(c.Department)+"\r\n"...)
 	}
 	if c.Title != "" {
-		b.WriteString("TITLE:" + escapeICalText(c.Title) + "\r\n")
+		b = append(b, "TITLE:"+escapeICalText(c.Title)+"\r\n"...)
 	}
-	appendVCardContactPoints(&b, c)
+	b = appendVCardContactPoints(b, c)
 	if c.Notes != "" {
-		b.WriteString("NOTE:" + escapeICalText(c.Notes) + "\r\n")
+		b = append(b, "NOTE:"+escapeICalText(c.Notes)+"\r\n"...)
 	}
-	b.WriteString("END:VCARD\r\n")
-	return []byte(b.String())
+	return append(b, "END:VCARD\r\n"...)
 }
 
-func appendVCardContactPoints(b *strings.Builder, c SourceContact) {
-	appendVCardValues(b, "EMAIL:", c.Emails)
-	appendVCardValues(b, "TEL;TYPE=work:", c.WorkPhones)
-	appendVCardValues(b, "TEL;TYPE=home:", c.HomePhones)
+func appendVCardContactPoints(b []byte, c SourceContact) []byte {
+	b = appendVCardValues(b, "EMAIL:", c.Emails)
+	b = appendVCardValues(b, "TEL;TYPE=work:", c.WorkPhones)
+	b = appendVCardValues(b, "TEL;TYPE=home:", c.HomePhones)
 	if m := strings.TrimSpace(c.MobilePhone); m != "" {
-		b.WriteString("TEL;TYPE=cell:" + m + "\r\n")
+		b = append(b, "TEL;TYPE=cell:"+m+"\r\n"...)
 	}
 	if c.Street != "" || c.City != "" || c.Country != "" {
-		fmt.Fprintf(b, "ADR;TYPE=work:;;%s;%s;%s;%s;%s\r\n",
+		b = fmt.Appendf(b, "ADR;TYPE=work:;;%s;%s;%s;%s;%s\r\n",
 			escapeICalText(c.Street), escapeICalText(c.City), escapeICalText(c.State),
 			escapeICalText(c.PostalCode), escapeICalText(c.Country))
 	}
+	return b
 }
 
-func appendVCardValues(b *strings.Builder, prefix string, vals []string) {
+func appendVCardValues(b []byte, prefix string, vals []string) []byte {
 	for _, v := range vals {
 		if trimmed := strings.TrimSpace(v); trimmed != "" {
-			b.WriteString(prefix + trimmed + "\r\n")
+			b = append(b, prefix+trimmed+"\r\n"...)
 		}
 	}
+	return b
 }
 
 func (d *SyncWriterDeps) writeTask(srcID string, tk oxtask.Task) error {

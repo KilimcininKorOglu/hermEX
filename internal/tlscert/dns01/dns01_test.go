@@ -170,11 +170,11 @@ func handleMockRoute53(t *testing.T, w http.ResponseWriter, r *http.Request, mu 
 
 func writeMockRoute53RRSet(t *testing.T, w http.ResponseWriter, txtValues []string) {
 	t.Helper()
-	var items strings.Builder
+	var items []byte
 	for _, v := range txtValues {
-		items.WriteString(`<ResourceRecord><Value>` + quoteTXTValue(v) + `</Value></ResourceRecord>`)
+		items = append(items, `<ResourceRecord><Value>`+quoteTXTValue(v)+`</Value></ResourceRecord>`...)
 	}
-	body := fmt.Sprintf(`<ListResourceRecordSetsResponse><ResourceRecordSets><ResourceRecordSet><Name>_acme-challenge.example.com.</Name><Type>TXT</Type><TTL>60</TTL><ResourceRecords>%s</ResourceRecords></ResourceRecordSet></ResourceRecordSets></ListResourceRecordSetsResponse>`, items.String())
+	body := fmt.Sprintf(`<ListResourceRecordSetsResponse><ResourceRecordSets><ResourceRecordSet><Name>_acme-challenge.example.com.</Name><Type>TXT</Type><TTL>60</TTL><ResourceRecords>%s</ResourceRecords></ResourceRecordSet></ResourceRecordSets></ListResourceRecordSetsResponse>`, string(items))
 	mustWriteBytesTest(t, w, []byte(body))
 }
 
@@ -407,7 +407,10 @@ func runWebhookSubtest(t *testing.T) {
 			return
 		}
 		mac := hmac.New(sha256.New, []byte(secret))
-		mac.Write(raw)
+		if _, wErr := mac.Write(raw); wErr != nil {
+			t.Errorf("hmac write: %v", wErr)
+			return
+		}
 		wantSig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
 		if r.Header.Get("X-Hermex-Signature-256") != wantSig || r.Header.Get("Authorization") != "Bearer tok-wh" {
 			http.Error(w, "bad auth", http.StatusUnauthorized)

@@ -110,22 +110,22 @@ func findMailIDBySubject(t *testing.T, ts *httptest.Server, fid int64, subject s
 
 func getRemindersSOAP(t *testing.T, ts *httptest.Server, rtype, begin, end string, maxItems int) string {
 	t.Helper()
-	var b strings.Builder
-	b.WriteString(`<GetReminders xmlns="` + nsMessages + `">`)
+	var b []byte
+	b = append(b, `<GetReminders xmlns="`+nsMessages+`">`...)
 	if begin != "" {
-		b.WriteString(`<BeginTime>` + begin + `</BeginTime>`)
+		b = append(b, `<BeginTime>`+begin+`</BeginTime>`...)
 	}
 	if end != "" {
-		b.WriteString(`<EndTime>` + end + `</EndTime>`)
+		b = append(b, `<EndTime>`+end+`</EndTime>`...)
 	}
 	if maxItems != 0 {
-		b.WriteString(`<MaxItems>` + strconv.Itoa(maxItems) + `</MaxItems>`)
+		b = append(b, `<MaxItems>`+strconv.Itoa(maxItems)+`</MaxItems>`...)
 	}
 	if rtype != "" {
-		b.WriteString(`<ReminderType>` + rtype + `</ReminderType>`)
+		b = append(b, `<ReminderType>`+rtype+`</ReminderType>`...)
 	}
-	b.WriteString(`</GetReminders>`)
-	resp, out := soapPost(t, ts, wrapRequest(b.String()), true)
+	b = append(b, `</GetReminders>`...)
+	resp, out := soapPost(t, ts, wrapRequest(string(b)), true)
 	wantEq(t, "GetReminders HTTP", resp.StatusCode, http.StatusOK)
 	return out
 }

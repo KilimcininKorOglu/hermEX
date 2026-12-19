@@ -1,7 +1,6 @@
 package siem
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -54,20 +53,20 @@ func isHighSensitivityAudit(ev directory.AuditEvent) bool {
 }
 
 func sanitizeSyslogToken(raw string, maxLen int, fallback string) string {
-	var b strings.Builder
+	var b []byte
 	for i := range len(raw) {
 		ch := raw[i]
 		if ch >= 33 && ch <= 126 {
-			b.WriteByte(ch)
-			if b.Len() >= maxLen {
+			b = append(b, ch)
+			if len(b) >= maxLen {
 				break
 			}
 		}
 	}
-	if b.Len() == 0 {
+	if len(b) == 0 {
 		return fallback
 	}
-	return b.String()
+	return string(b)
 }
 
 func escapeSDParamValue(raw string) string {
@@ -123,21 +122,20 @@ func buildRFC5424StructuredData(ev directory.AuditEvent) string {
 		{"chainId", strconv.Itoa(ev.ChainID)},
 		{"hash", ev.EventHash},
 	}
-	var b strings.Builder
-	b.WriteString("[")
-	b.WriteString(privateEnterpriseSDID)
+	var b []byte
+	b = append(b, '[')
+	b = append(b, privateEnterpriseSDID...)
 	for i := range pairs {
 		if pairs[i][1] == "" {
 			continue
 		}
-		b.WriteByte(' ')
-		b.WriteString(pairs[i][0])
-		b.WriteString(`="`)
-		b.WriteString(escapeSDParamValue(pairs[i][1]))
-		b.WriteByte('"')
+		b = append(b, ' ')
+		b = append(b, pairs[i][0]...)
+		b = append(b, '=', '"')
+		b = append(b, escapeSDParamValue(pairs[i][1])...)
+		b = append(b, '"')
 	}
-	b.WriteByte(']')
-	return b.String()
+	return string(append(b, ']'))
 }
 
 func escapeCEFHeader(raw string) string {
@@ -233,22 +231,22 @@ func FormatLEEF(ev directory.AuditEvent) string {
 
 // RenderAuditCEF encodes a slice of audit events as newline-separated CEF:0 lines.
 func RenderAuditCEF(items []directory.AuditEvent) []byte {
-	var buf bytes.Buffer
+	var buf []byte
 	for i := range items {
-		buf.WriteString(FormatCEF(items[i]))
-		buf.WriteByte('\n')
+		buf = append(buf, FormatCEF(items[i])...)
+		buf = append(buf, '\n')
 	}
-	return buf.Bytes()
+	return buf
 }
 
 // RenderAuditLEEF encodes a slice of audit events as newline-separated LEEF:2.0 lines.
 func RenderAuditLEEF(items []directory.AuditEvent) []byte {
-	var buf bytes.Buffer
+	var buf []byte
 	for i := range items {
-		buf.WriteString(FormatLEEF(items[i]))
-		buf.WriteByte('\n')
+		buf = append(buf, FormatLEEF(items[i])...)
+		buf = append(buf, '\n')
 	}
-	return buf.Bytes()
+	return buf
 }
 
 // FormatSyslogWireMessage formats an AuditEvent for Syslog TLS delivery in RFC 5424, CEF, or LEEF format.

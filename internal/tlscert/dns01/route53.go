@@ -347,18 +347,18 @@ func canonicalSigV4Headers(req *http.Request) (string, string) {
 		keys = append(keys, "x-amz-security-token")
 	}
 	sort.Strings(keys)
-	var b strings.Builder
+	var b []byte
 	for _, k := range keys {
 		val := strings.TrimSpace(req.Header.Get(k))
 		if k == "host" {
 			val = req.URL.Host
 		}
-		b.WriteString(k)
-		b.WriteByte(':')
-		b.WriteString(val)
-		b.WriteByte('\n')
+		b = append(b, k...)
+		b = append(b, ':')
+		b = append(b, val...)
+		b = append(b, '\n')
 	}
-	return b.String(), strings.Join(keys, ";")
+	return string(b), strings.Join(keys, ";")
 }
 
 func sigV4SigningKey(secret, dateStamp string) []byte {
@@ -370,6 +370,8 @@ func sigV4SigningKey(secret, dateStamp string) []byte {
 
 func hmacSHA256Raw(key []byte, data string) []byte {
 	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte(data))
+	if _, err := mac.Write([]byte(data)); err != nil {
+		panic(err)
+	}
 	return mac.Sum(nil)
 }

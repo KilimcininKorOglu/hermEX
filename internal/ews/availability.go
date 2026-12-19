@@ -661,15 +661,15 @@ func maskPrivateEvents(events []CalendarEvent, canViewPrivate bool) {
 func buildMergedFreeBusy(events []CalendarEvent, windowStart, windowEnd time.Time, intervalMin int) string {
 	step := time.Duration(intervalMin) * time.Minute
 	spans := parseEventSpans(events)
-	var b strings.Builder
-	for cur := windowStart; cur.Before(windowEnd) && b.Len() < 25000; cur = cur.Add(step) {
+	var b []byte
+	for cur := windowStart; cur.Before(windowEnd) && len(b) < 25000; cur = cur.Add(step) {
 		slotEnd := cur.Add(step)
 		if slotEnd.After(windowEnd) {
 			slotEnd = windowEnd
 		}
-		b.WriteByte(mergedSlotChar(spans, cur, slotEnd))
+		b = append(b, mergedSlotChar(spans, cur, slotEnd))
 	}
-	return b.String()
+	return string(b)
 }
 
 type availSpan struct {

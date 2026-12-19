@@ -54,13 +54,12 @@ func BuildARF(in ARFInput) ([]byte, error) {
 		return nil, err
 	}
 	feedbackType := mapARFFeedbackType(in.ReportType)
-	var b bytes.Buffer
-	writeARFEnvelopeHeaders(&b, in, target, host, boundary, msgID, when)
-	writeARFHumanPart(&b, in, feedbackType, boundary, when)
-	writeARFMachinePart(&b, in, feedbackType, host, boundary, when)
-	writeARFOriginalPart(&b, in.OriginalRaw, boundary)
-	b.WriteString("--" + boundary + "--\r\n")
-	return b.Bytes(), nil
+	var b []byte
+	b = appendARFEnvelopeHeaders(b, in, target, host, boundary, msgID, when)
+	b = appendARFHumanPart(b, in, feedbackType, boundary, when)
+	b = appendARFMachinePart(b, in, feedbackType, host, boundary, when)
+	b = appendARFOriginalPart(b, in.OriginalRaw, boundary)
+	return append(b, "--"+boundary+"--\r\n"...), nil
 }
 
 func mapARFFeedbackType(reportType string) string {
@@ -74,7 +73,7 @@ func mapARFFeedbackType(reportType string) string {
 	}
 }
 
-func writeARFEnvelopeHeaders(b *bytes.Buffer, in ARFInput, target, host, boundary, msgID string, when time.Time) {
+func appendARFEnvelopeHeaders(b []byte, in ARFInput, target, host, boundary, msgID string, when time.Time) []byte {
 	subjPrefix := "[Phishing Report] "
 	switch in.ReportType {
 	case "spam":
@@ -83,68 +82,61 @@ func writeARFEnvelopeHeaders(b *bytes.Buffer, in ARFInput, target, host, boundar
 		subjPrefix = "[Not Spam Report] "
 	}
 	subj := subjPrefix + oneHeaderLine(in.Subject)
-	fmt.Fprintf(b, "From: hermEX Security Reporting <postmaster@%s>\r\n", host)
-	fmt.Fprintf(b, "To: %s\r\n", target)
-	fmt.Fprintf(b, "Subject: %s\r\n", mime.QEncoding.Encode("utf-8", subj))
-	fmt.Fprintf(b, "Date: %s\r\n", when.Format(time.RFC1123Z))
-	fmt.Fprintf(b, "Message-ID: <%s@%s>\r\n", msgID, host)
-	b.WriteString("Auto-Submitted: auto-generated\r\n")
-	b.WriteString("MIME-Version: 1.0\r\n")
-	fmt.Fprintf(b, "Content-Type: multipart/report; report-type=feedback-report; boundary=\"%s\"\r\n\r\n", boundary)
+	b = fmt.Appendf(b, "From: hermEX Security Reporting <postmaster@%s>\r\n", host)
+	b = fmt.Appendf(b, "To: %s\r\n", target)
+	b = fmt.Appendf(b, "Subject: %s\r\n", mime.QEncoding.Encode("utf-8", subj))
+	b = fmt.Appendf(b, "Date: %s\r\n", when.Format(time.RFC1123Z))
+	b = fmt.Appendf(b, "Message-ID: <%s@%s>\r\n", msgID, host)
+	b = append(b, "Auto-Submitted: auto-generated\r\nMIME-Version: 1.0\r\n"...)
+	return fmt.Appendf(b, "Content-Type: multipart/report; report-type=feedback-report; boundary=\"%s\"\r\n\r\n", boundary)
 }
 
-func writeARFHumanPart(b *bytes.Buffer, in ARFInput, feedbackType, boundary string, when time.Time) {
-	fmt.Fprintf(b, "--%s\r\n", boundary)
-	b.WriteString("Content-Type: text/plain; charset=utf-8\r\n")
-	b.WriteString("Content-Transfer-Encoding: 8bit\r\n\r\n")
-	fmt.Fprintf(b, "User security report received by hermEX.\r\n\r\n")
-	fmt.Fprintf(b, "Report-ID: %d\r\n", in.ReportID)
-	fmt.Fprintf(b, "Feedback-Type: %s\r\n", feedbackType)
-	fmt.Fprintf(b, "Reporter: %s\r\n", oneHeaderLine(in.Reporter))
-	fmt.Fprintf(b, "Original-From: %s\r\n", oneHeaderLine(in.OriginalFrom))
-	fmt.Fprintf(b, "Subject: %s\r\n", oneHeaderLine(in.Subject))
-	fmt.Fprintf(b, "SHA-256: %s\r\n", oneHeaderLine(in.SHA256))
-	fmt.Fprintf(b, "Reported-At: %s\r\n", when.Format(time.RFC3339))
+func appendARFHumanPart(b []byte, in ARFInput, feedbackType, boundary string, when time.Time) []byte {
+	b = fmt.Appendf(b, "--%s\r\n", boundary)
+	b = append(b, "Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\nUser security report received by hermEX.\r\n\r\n"...)
+	b = fmt.Appendf(b, "Report-ID: %d\r\n", in.ReportID)
+	b = fmt.Appendf(b, "Feedback-Type: %s\r\n", feedbackType)
+	b = fmt.Appendf(b, "Reporter: %s\r\n", oneHeaderLine(in.Reporter))
+	b = fmt.Appendf(b, "Original-From: %s\r\n", oneHeaderLine(in.OriginalFrom))
+	b = fmt.Appendf(b, "Subject: %s\r\n", oneHeaderLine(in.Subject))
+	b = fmt.Appendf(b, "SHA-256: %s\r\n", oneHeaderLine(in.SHA256))
+	b = fmt.Appendf(b, "Reported-At: %s\r\n", when.Format(time.RFC3339))
 	if c := oneHeaderLine(in.Comment); c != "" {
-		fmt.Fprintf(b, "Comment: %s\r\n", c)
+		b = fmt.Appendf(b, "Comment: %s\r\n", c)
 	}
-	b.WriteString("\r\n")
+	return append(b, "\r\n"...)
 }
 
-func writeARFMachinePart(b *bytes.Buffer, in ARFInput, feedbackType, host, boundary string, when time.Time) {
-	fmt.Fprintf(b, "--%s\r\n", boundary)
-	b.WriteString("Content-Type: message/feedback-report\r\n\r\n")
-	fmt.Fprintf(b, "Feedback-Type: %s\r\n", feedbackType)
-	b.WriteString("User-Agent: hermEX-Webmail/1.0\r\n")
-	b.WriteString("Version: 1\r\n")
+func appendARFMachinePart(b []byte, in ARFInput, feedbackType, host, boundary string, when time.Time) []byte {
+	b = fmt.Appendf(b, "--%s\r\n", boundary)
+	b = append(b, "Content-Type: message/feedback-report\r\n\r\n"...)
+	b = fmt.Appendf(b, "Feedback-Type: %s\r\n", feedbackType)
+	b = append(b, "User-Agent: hermEX-Webmail/1.0\r\nVersion: 1\r\n"...)
 	if from := oneHeaderLine(in.OriginalFrom); from != "" {
-		fmt.Fprintf(b, "Original-Mail-From: %s\r\n", from)
+		b = fmt.Appendf(b, "Original-Mail-From: %s\r\n", from)
 	}
 	if rcpt := oneHeaderLine(in.OriginalTo); rcpt != "" {
-		fmt.Fprintf(b, "Original-Rcpt-To: %s\r\n", rcpt)
+		b = fmt.Appendf(b, "Original-Rcpt-To: %s\r\n", rcpt)
 	}
-	fmt.Fprintf(b, "Arrival-Date: %s\r\n", when.Format(time.RFC1123Z))
-	fmt.Fprintf(b, "Reporting-MTA: dns; %s\r\n", host)
+	b = fmt.Appendf(b, "Arrival-Date: %s\r\n", when.Format(time.RFC1123Z))
+	b = fmt.Appendf(b, "Reporting-MTA: dns; %s\r\n", host)
 	if dom := domainPartOf(in.OriginalFrom); dom != "" {
-		fmt.Fprintf(b, "Reported-Domain: %s\r\n", dom)
+		b = fmt.Appendf(b, "Reported-Domain: %s\r\n", dom)
 	}
-	b.WriteString("\r\n")
+	return append(b, "\r\n"...)
 }
 
-func writeARFOriginalPart(b *bytes.Buffer, raw []byte, boundary string) {
-	fmt.Fprintf(b, "--%s\r\n", boundary)
+func appendARFOriginalPart(b, raw []byte, boundary string) []byte {
+	b = fmt.Appendf(b, "--%s\r\n", boundary)
 	if len(raw) == 0 {
-		b.WriteString("Content-Type: text/rfc822-headers\r\n")
-		b.WriteString("Content-Disposition: inline\r\n\r\n")
-		b.WriteString("Subject: (empty)\r\n\r\n")
-		return
+		return append(b, "Content-Type: text/rfc822-headers\r\nContent-Disposition: inline\r\n\r\nSubject: (empty)\r\n\r\n"...)
 	}
-	b.WriteString("Content-Type: message/rfc822\r\n")
-	b.WriteString("Content-Disposition: inline\r\n\r\n")
-	b.Write(raw)
+	b = append(b, "Content-Type: message/rfc822\r\nContent-Disposition: inline\r\n\r\n"...)
+	b = append(b, raw...)
 	if !bytes.HasSuffix(raw, []byte("\r\n")) {
-		b.WriteString("\r\n")
+		b = append(b, "\r\n"...)
 	}
+	return b
 }
 
 func domainPartOf(addr string) string {

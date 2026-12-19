@@ -220,12 +220,11 @@ func TestImportPhotoScanAndLimitAndValidation(t *testing.T) {
 		t.Error("expected error on invalid duplicate policy")
 	}
 
-	var many strings.Builder
-	many.WriteString("Display Name,E-mail Address\r\n")
+	many := []byte("Display Name,E-mail Address\r\n")
 	for i := range MaxImportContacts + 1 {
-		fmt.Fprintf(&many, "User %d,u%d@test.invalid\r\n", i, i)
+		many = fmt.Appendf(many, "User %d,u%d@test.invalid\r\n", i, i)
 	}
-	if _, err := Import(st, []byte(many.String()), ImportOptions{Format: "csv"}); err == nil {
+	if _, err := Import(st, many, ImportOptions{Format: "csv"}); err == nil {
 		t.Error("expected error when batch exceeds MaxImportContacts")
 	}
 }

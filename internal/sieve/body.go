@@ -325,27 +325,27 @@ func stripHTMLText(raw string) string {
 	if err != nil {
 		return raw
 	}
-	var b strings.Builder
-	extractHTMLTextNodes(doc, &b)
-	return strings.TrimSpace(b.String())
+	b := extractHTMLTextNodes(doc, nil)
+	return strings.TrimSpace(string(b))
 }
 
-func extractHTMLTextNodes(n *html.Node, b *strings.Builder) {
+func extractHTMLTextNodes(n *html.Node, b []byte) []byte {
 	if n.Type == html.ElementNode && (n.Data == "script" || n.Data == "style") {
-		return
+		return b
 	}
 	if n.Type == html.TextNode {
 		txt := strings.TrimSpace(n.Data)
 		if txt != "" {
-			if b.Len() > 0 {
-				b.WriteByte(' ')
+			if len(b) > 0 {
+				b = append(b, ' ')
 			}
-			b.WriteString(txt)
+			b = append(b, txt...)
 		}
 	}
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		extractHTMLTextNodes(c, b)
+		b = extractHTMLTextNodes(c, b)
 	}
+	return b
 }
 
 func matchContentTypeList(actual string, patterns []string) bool {

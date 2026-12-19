@@ -101,17 +101,16 @@ func (s sqlInserter) InsertMany(ctx context.Context, docs []logDoc) error {
 	}
 	const cols = "(occurred_at_ns, level, subsystem, event, user, remote_addr, request_id, duration_ms, fields_json, err)"
 	const ph = "(?,?,?,?,?,?,?,?,?,?)"
-	var b strings.Builder
-	b.Grow(64 + len(docs)*len(ph))
-	b.WriteString("INSERT INTO system_logs ")
-	b.WriteString(cols)
-	b.WriteString(" VALUES ")
+	b := make([]byte, 0, 64+len(docs)*len(ph))
+	b = append(b, "INSERT INTO system_logs "...)
+	b = append(b, cols...)
+	b = append(b, " VALUES "...)
 	args := make([]any, 0, len(docs)*10)
 	for idx := range docs {
 		if idx > 0 {
-			b.WriteByte(',')
+			b = append(b, ',')
 		}
-		b.WriteString(ph)
+		b = append(b, ph...)
 		d := docs[idx]
 		ts := d.Time
 		if ts.IsZero() {
@@ -130,7 +129,7 @@ func (s sqlInserter) InsertMany(ctx context.Context, docs []logDoc) error {
 			d.Err,
 		)
 	}
-	res, err := s.db.ExecContext(ctx, b.String(), args...)
+	res, err := s.db.ExecContext(ctx, string(b), args...)
 	if err != nil || res == nil {
 		return err
 	}
