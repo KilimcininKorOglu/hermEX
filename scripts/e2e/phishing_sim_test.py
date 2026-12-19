@@ -137,8 +137,8 @@ def find_domain_id(adm: Session, admin_url: str, domain_name: str) -> int:
     if resp.status != 200:
         return 0
     for item in parse_json_list(resp):
-        if str(item.get("domainname") or item.get("name") or "").lower() == domain_name.lower():
-            return int(item.get("id") or 0)
+        if str(item.get("domainname") or item.get("name") or item.get("Name") or "").lower() == domain_name.lower():
+            return int(item.get("id") or item.get("ID") or 0)
     return 0
 
 
@@ -147,7 +147,7 @@ def find_message_by_subject(wm: Session, base_url: str, folder: str, subject_nee
     if resp.status != 200:
         return ""
     data = parse_json_obj(resp)
-    msgs = data.get("messages") if isinstance(data.get("messages"), list) else []
+    msgs = data.get("emails") if isinstance(data.get("emails"), list) else []
     for item in msgs:
         if isinstance(item, dict) and subject_needle in str(item.get("subject") or ""):
             return str(item.get("id") or "")
