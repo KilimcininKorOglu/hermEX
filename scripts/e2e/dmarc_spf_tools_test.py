@@ -162,10 +162,10 @@ def test_ruf_lifecycle(adm: Session, admin_url: str, dom_id: int, dom_name: str)
         return
     try:
         red = request(adm.opener, "GET", f"{admin_url}/admin/reports/failures/{rep_id}")
-        red_hdrs = str(parse_obj(red).get("original_headers", ""))
-        record("ruf_pii_redacted_default", red.status == 200 and marker not in red_hdrs and f"secret-{marker}" not in red_hdrs, f"HTTP {red.status}")
+        red_hdrs = str(parse_obj(red).get("OriginalHeaders", ""))
+        record("ruf_pii_redacted_default", red.status == 200 and "[REDACTED]" in red_hdrs and marker not in red_hdrs and f"secret-{marker}" not in red_hdrs, f"HTTP {red.status}")
         raw = request(adm.opener, "GET", f"{admin_url}/admin/reports/failures/{rep_id}?raw=1")
-        raw_hdrs = str(parse_obj(raw).get("original_headers", ""))
+        raw_hdrs = str(parse_obj(raw).get("OriginalHeaders", ""))
         record("ruf_raw_sysadmin_allowed", raw.status == 200 and marker in raw_hdrs, f"HTTP {raw.status}")
         lst = request(adm.opener, "GET", f"{admin_url}/admin/reports/failures?source_ip={ip}")
         record("ruf_filter_by_ip", lst.status == 200 and ip in lst.body.decode("utf-8", errors="replace"), f"HTTP {lst.status}")
@@ -225,7 +225,7 @@ def test_spf_and_mcp(adm: Session, admin_url: str, dom_id: int, dom_name: str) -
 
 
 def test_mcp_ro_guard(adm: Session, admin_url: str, dom_name: str) -> None:
-    tok_r = request(adm.opener, "POST", f"{admin_url}/admin/mcp-tokens", headers=adm_hdrs(adm), payload={"name": "E2EDMARCRO", "scope": "read_only"})
+    tok_r = request(adm.opener, "POST", f"{admin_url}/admin/mcp-tokens", headers=adm_hdrs(adm), payload={"name": "E2EDMARCRO", "scope": "read"})
     tok_obj = parse_obj(tok_r)
     tok_id = int(tok_obj.get("id", 0) or 0)
     token = str(tok_obj.get("token", ""))
