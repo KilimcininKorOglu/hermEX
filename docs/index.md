@@ -43,6 +43,7 @@ hermEX is a modular, native Microsoft Exchange Server replacement written in Go.
 - **[Disposable Masked Emails](./masked-email.md)**: Generate site-specific random aliases, mute (`550 5.1.1`) or permanently tombstone compromised aliases, auto-select them on reply, expose JMAP `MaskedEmail`, and manage `masked_email_settings` across Admin UI, CLI, and MCP.
 - **[Central Signatures, Campaign Banners & Mail Merge](./central-signatures-and-mail-merge.md)**: Inject department/group-targeted HTML signatures with dynamic GAL variables and RFC 2392 CID photos, scheduled announcement banners, and queued Mail Merge batch sending inside Webmail.
 - **[Sandboxed Document Preview & Attachment Gallery](./document-preview-and-attachment-gallery.md)**: Preview PDF, Office, EML, ICS, VCF, source code, and image attachments inside a strict sandbox with optional ONLYOFFICE Docs viewing and a conversation-wide Attachment Gallery.
+- **[Recurring Scheduled Emails](./recurring-scheduled-emails.md)**: Automate periodic emails with calendar presets or 5-field cron expressions, IANA timezones, dynamic date variables, and fail-closed draft approval before delivery.
 
 ## Supported Protocols
 

@@ -560,6 +560,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runUnsubscribeToolContracts()
 	env.runPrivacyProxyToolContracts()
 	env.runDocumentPreviewToolContracts()
+	env.runRecurringMailToolContracts()
 	env.runMaskedEmailToolContracts()
 	env.runCentralSignatureToolContracts()
 	env.runClusterHAToolContracts()
@@ -1259,7 +1260,7 @@ func (e *contractEnv) runSystemLimitsTLSAndReportContracts() {
 	e.callOK("set_mtasts", map[string]any{"enabled": true, "mode": "testing", "max_age": 86400})
 
 	sysRaw := e.callOK("show_system_settings", nil)
-	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "dkim_rotation_defaults", "create_defaults", "sieve_settings", "jmap_settings", "irm_settings", "migration_settings", "calendar_sharing", "unsubscribe_settings", "privacy_proxy_settings", "document_preview_settings", "masked_email_settings")
+	assertJSONHasKeys(e.t, "show_system_settings", sysRaw, "antispam", "relay", "mtasts", "tls_settings", "dkim_rotation_defaults", "create_defaults", "sieve_settings", "jmap_settings", "irm_settings", "migration_settings", "calendar_sharing", "unsubscribe_settings", "privacy_proxy_settings", "document_preview_settings", "recurring_mail_settings", "masked_email_settings")
 	e.runIRMToolContracts()
 
 	e.assertMailReportKind("dmarc")
@@ -2732,6 +2733,21 @@ func (e *contractEnv) runDocumentPreviewToolContracts() {
 		"clear_onlyoffice_jwt_secret": true,
 	})
 	callMustFail(e.t, e.sess, "set_document_preview_settings", map[string]any{"max_code_lines": 10})
+}
+
+func (e *contractEnv) runRecurringMailToolContracts() {
+	e.t.Helper()
+	e.callOK("show_recurring_mail_settings", nil)
+	raw := e.callOK("set_recurring_mail_settings", map[string]any{
+		"enabled":              true,
+		"max_rules_per_user":   35,
+		"min_interval_minutes": 30,
+	})
+	if !strings.Contains(raw, `"max_rules_per_user":35`) && !strings.Contains(raw, `"max_rules_per_user": 35`) {
+		e.t.Fatalf("set_recurring_mail_settings unexpected response: %s", raw)
+	}
+	e.callOK("list_recurring_mail_rules", map[string]any{"limit": 10})
+	callMustFail(e.t, e.sess, "set_recurring_mail_settings", map[string]any{"min_interval_minutes": 0})
 }
 
 func (e *contractEnv) runMaskedEmailToolContracts() {

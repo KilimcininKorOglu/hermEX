@@ -197,6 +197,18 @@ func (s *Server) registerPolicyAPITools(srv *mcp.Server, sess mcpSession) {
 		func(in mcpDocumentPreviewSettingsIn) (string, string, any, error) {
 			return http.MethodPut, "/admin/document-preview-settings", in, nil
 		})
+	apiCallTool(s, srv, sess, tierSystemRead, false, "show_recurring_mail_settings", "Show global recurring scheduled email policy settings",
+		func(mcpEmptyIn) (string, string, any, error) {
+			return http.MethodGet, "/admin/recurring-mail-settings", nil, nil
+		})
+	apiCallTool(s, srv, sess, tierSystemWrite, true, "set_recurring_mail_settings", "Configure global recurring scheduled email policy settings",
+		func(in mcpRecurringMailSettingsIn) (string, string, any, error) {
+			return http.MethodPut, "/admin/recurring-mail-settings", in, nil
+		})
+	apiCallTool(s, srv, sess, tierSystemRead, false, "list_recurring_mail_rules", "List recurring scheduled email rules across users",
+		func(in mcpListRecurringMailRulesIn) (string, string, any, error) {
+			return http.MethodGet, recurringMailRulesPath(in), nil, nil
+		})
 	apiCallTool(s, srv, sess, tierSystemRead, false, "show_masked_email_settings", "Show global disposable masked email policy settings",
 		func(mcpEmptyIn) (string, string, any, error) {
 			return http.MethodGet, "/admin/masked-email-settings", nil, nil
@@ -268,6 +280,21 @@ type mcpPrivacyProxySettingsIn struct {
 	AllowInternalHTTP   *bool     `json:"allow_internal_http,omitempty" jsonschema:"Allow internal/private addresses for image proxy"`
 	CustomBlockDomains  *[]string `json:"custom_block_domains,omitempty" jsonschema:"Additional tracker domains to block"`
 	CustomAllowDomains  *[]string `json:"custom_allow_domains,omitempty" jsonschema:"Domains allowed even if matching built-in tracker rules"`
+}
+
+type mcpRecurringMailSettingsIn struct {
+	Enabled                       *bool `json:"enabled,omitempty" jsonschema:"Enable recurring scheduled emails in Webmail"`
+	MaxRulesPerUser               *int  `json:"max_rules_per_user,omitempty" jsonschema:"Max active rules per user (1..500)"`
+	MinIntervalMinutes            *int  `json:"min_interval_minutes,omitempty" jsonschema:"Minimum schedule interval in minutes (1..1440)"`
+	MaxRecipientsPerRule          *int  `json:"max_recipients_per_rule,omitempty" jsonschema:"Max recipients per rule (1..1000)"`
+	AllowExternal                 *bool `json:"allow_external,omitempty" jsonschema:"Allow external recipient domains"`
+	DefaultApprovalTimeoutMinutes *int  `json:"default_approval_timeout_minutes,omitempty" jsonschema:"Default approval timeout in minutes (15..10080)"`
+}
+
+type mcpListRecurringMailRulesIn struct {
+	User   string `json:"user,omitempty" jsonschema:"Optional user email filter"`
+	Status string `json:"status,omitempty" jsonschema:"Optional status filter: active, paused, completed"`
+	Limit  int    `json:"limit,omitempty" jsonschema:"Maximum rows to return (default 200, max 500)"`
 }
 
 type mcpDocumentPreviewSettingsIn struct {
@@ -342,6 +369,7 @@ func (s *Server) collectSystemSettings() (map[string]any, error) {
 		{"unsubscribe_settings", optSetting(s.dir.GetUnsubscribeSettings)},
 		{"privacy_proxy_settings", optSetting(s.dir.GetPrivacyProxySettings)},
 		{"document_preview_settings", s.readRedactedDocumentPreviewSettings},
+		{"recurring_mail_settings", optSetting(s.dir.GetRecurringMailSettings)},
 		{"masked_email_settings", optSetting(s.dir.GetMaskedEmailSettings)},
 		{"mail_merge_settings", optSetting(s.dir.GetMailMergeSettings)},
 		{"size_limits", optSetting(s.dir.GetSizeLimits)},
@@ -461,4 +489,22 @@ func (s *Server) registerQueueAndMonitoringTools(srv *mcp.Server, sess mcpSessio
 		func(in mcpIDIn) (string, string, any, error) {
 			return http.MethodDelete, fmt.Sprintf("/admin/mcp-tokens/%d", in.ID), nil, nil
 		})
+}
+
+func recurringMailRulesPath(in mcpListRecurringMailRulesIn) string {
+	q := url.Values{}
+	if u := strings.TrimSpace(in.User); u != "" {
+		q.Set("user", u)
+	}
+	if st := strings.TrimSpace(in.Status); st != "" {
+		q.Set("status", st)
+	}
+	if in.Limit > 0 {
+		q.Set("limit", strconv.Itoa(in.Limit))
+	}
+	path := "/admin/recurring-mail/rules"
+	if enc := q.Encode(); enc != "" {
+		path += "?" + enc
+	}
+	return path
 }

@@ -96,6 +96,7 @@ import { useMailbox } from "@/contexts/MailboxContext"
 import { useI18n } from "@/hooks/useI18n"
 import { zonedInputToISO, formatDay, formatWhen } from "@/utils/date"
 import { RichTextEditor } from "@/components/RichTextEditor"
+import { RecurringMailDialog } from "@/components/recurring-mail-dialog"
 import { CannedResponsePicker } from "@/components/canned-response-picker"
 import { matchShortcutTrigger, renderCannedResponse } from "@/utils/cannedResponses"
 
@@ -1081,6 +1082,7 @@ export function ComposePage() {
   // the chosen wall clock (datetime-local value, interpreted in the display tz).
   const [scheduleOpen, setScheduleOpen] = useState(false)
   const [scheduledAt, setScheduledAt] = useState("")
+  const [recurringOpen, setRecurringOpen] = useState(false)
   const richTextRef = useRef<RichTextHandle | null>(null)
   const confirm = useConfirm()
 
@@ -1195,7 +1197,20 @@ export function ComposePage() {
         sender={sender}
         canSend={recipients.lists.to.length > 0}
       />
-      {scheduleOpen && <SchedulePicker value={scheduledAt} onChange={setScheduledAt} />}
+      {scheduleOpen && <SchedulePicker value={scheduledAt} onChange={setScheduledAt} onSaveRecurring={() => setRecurringOpen(true)} />}
+      <RecurringMailDialog
+        open={recurringOpen}
+        onOpenChange={setRecurringOpen}
+        seed={{
+          from: senders.selected?.email || user?.email || "",
+          to: recipients.lists.to.map((r) => r.email),
+          cc: recipients.lists.cc.map((r) => r.email),
+          subject: content.subject,
+          body: content.body,
+          isHtml: extras.richTextMode,
+        }}
+        onSaved={() => navigate("/scheduled")}
+      />
 
       {/* Recipients. The sender comes first, as Outlook and OWA order it: the
           identity a message goes out under is the first decision, and a reader
@@ -1425,7 +1440,7 @@ function EntryPicker<E extends { name: string; is_html: boolean }>({ entries, se
 
 // SchedulePicker chooses an absolute send-later time (interpreted in the display
 // timezone); clearing the time returns to an immediate send.
-function SchedulePicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+function SchedulePicker({ value, onChange, onSaveRecurring }: { value: string; onChange: (v: string) => void; onSaveRecurring: () => void }) {
   const { t } = useI18n()
   return (
     <div className="flex flex-wrap items-center gap-2 border-b bg-muted/40 px-4 py-2">
@@ -1437,6 +1452,9 @@ function SchedulePicker({ value, onChange }: { value: string; onChange: (v: stri
           {t("compose.scheduleClear")}
         </Button>
       )}
+      <Button type="button" variant="outline" size="sm" className="ml-auto" onClick={onSaveRecurring}>
+        {t("recurring.saveAsRecurring")}
+      </Button>
     </div>
   )
 }

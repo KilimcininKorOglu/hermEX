@@ -173,6 +173,7 @@ var cleanTableNames = []string{
 	"sso_domain_bindings", "sso_providers",
 	"calendar_public_links", "calendar_subscriptions",
 	"mail_merge_recipients", "mail_merge_jobs", "mail_merge_settings",
+	"recurring_mail_runs", "recurring_mail_rules", "recurring_mail_settings",
 	"campaign_banners", "central_signature_templates",
 	"document_preview_settings",
 	"users",

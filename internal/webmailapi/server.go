@@ -291,6 +291,21 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/mail-merge/jobs/{id}", s.handleGetMailMergeJob)
 	mux.HandleFunc("POST /api/v1/mail-merge/jobs/{id}/cancel", s.handleCancelMailMergeJob)
 
+	// Recurring scheduled emails and fail-closed draft approval.
+	mux.HandleFunc("GET /api/v1/recurring-mail/settings", s.handleRecurringMailSettings)
+	mux.HandleFunc("POST /api/v1/recurring-mail/preview", s.handleRecurringMailPreview)
+	mux.HandleFunc("GET /api/v1/recurring-mail/rules", s.handleListRecurringMailRules)
+	mux.HandleFunc("POST /api/v1/recurring-mail/rules", s.handleCreateRecurringMailRule)
+	mux.HandleFunc("GET /api/v1/recurring-mail/rules/{id}", s.handleGetRecurringMailRule)
+	mux.HandleFunc("PUT /api/v1/recurring-mail/rules/{id}", s.handleUpdateRecurringMailRule)
+	mux.HandleFunc("DELETE /api/v1/recurring-mail/rules/{id}", s.handleDeleteRecurringMailRule)
+	mux.HandleFunc("POST /api/v1/recurring-mail/rules/{id}/pause", s.handlePauseRecurringMailRule)
+	mux.HandleFunc("POST /api/v1/recurring-mail/rules/{id}/resume", s.handleResumeRecurringMailRule)
+	mux.HandleFunc("POST /api/v1/recurring-mail/rules/{id}/run-now", s.handleRunNowRecurringMailRule)
+	mux.HandleFunc("GET /api/v1/recurring-mail/runs", s.handleListRecurringMailRuns)
+	mux.HandleFunc("POST /api/v1/recurring-mail/runs/{id}/approve", s.handleApproveRecurringMailRun)
+	mux.HandleFunc("POST /api/v1/recurring-mail/runs/{id}/skip", s.handleSkipRecurringMailRun)
+
 	// Settings, profile, preferences, signatures, templates, categories.
 	mux.HandleFunc("GET /api/v1/profile", s.handleGetProfile)
 	mux.HandleFunc("PUT /api/v1/profile", s.handlePutProfile)

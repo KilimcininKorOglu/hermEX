@@ -2395,6 +2395,60 @@ class API {
     await this.post('/scheduled/cancel', { id })
   }
 
+  async getRecurringMailSettings(): Promise<RecurringMailSettings> {
+    return this.get<RecurringMailSettings>('/recurring-mail/settings')
+  }
+
+  async previewRecurringMail(payload: RecurringMailInput): Promise<RecurringMailPreview> {
+    return this.post<RecurringMailPreview>('/recurring-mail/preview', payload)
+  }
+
+  async listRecurringMailRules(): Promise<RecurringMailRule[]> {
+    const res = await this.get<{ rules?: RecurringMailRule[] }>('/recurring-mail/rules')
+    return res.rules ?? []
+  }
+
+  async createRecurringMailRule(payload: RecurringMailInput): Promise<RecurringMailRule> {
+    return this.post<RecurringMailRule>('/recurring-mail/rules', payload)
+  }
+
+  async updateRecurringMailRule(id: string, payload: RecurringMailInput): Promise<RecurringMailRule> {
+    return this.put<RecurringMailRule>(`/recurring-mail/rules/${encodeURIComponent(id)}`, payload)
+  }
+
+  async deleteRecurringMailRule(id: string): Promise<void> {
+    await this.delete(`/recurring-mail/rules/${encodeURIComponent(id)}`)
+  }
+
+  async pauseRecurringMailRule(id: string): Promise<RecurringMailRule> {
+    return this.post<RecurringMailRule>(`/recurring-mail/rules/${encodeURIComponent(id)}/pause`, {})
+  }
+
+  async resumeRecurringMailRule(id: string): Promise<RecurringMailRule> {
+    return this.post<RecurringMailRule>(`/recurring-mail/rules/${encodeURIComponent(id)}/resume`, {})
+  }
+
+  async runRecurringMailRuleNow(id: string): Promise<RecurringMailRun> {
+    return this.post<RecurringMailRun>(`/recurring-mail/rules/${encodeURIComponent(id)}/run-now`, {})
+  }
+
+  async listRecurringMailRuns(params: { ruleId?: string; status?: string } = {}): Promise<RecurringMailRun[]> {
+    const q = new URLSearchParams()
+    if (params.ruleId) q.set('ruleId', params.ruleId)
+    if (params.status) q.set('status', params.status)
+    const suffix = q.toString() ? `?${q.toString()}` : ''
+    const res = await this.get<{ runs?: RecurringMailRun[] }>(`/recurring-mail/runs${suffix}`)
+    return res.runs ?? []
+  }
+
+  async approveRecurringMailRun(id: number): Promise<void> {
+    await this.post(`/recurring-mail/runs/${id}/approve`, {})
+  }
+
+  async skipRecurringMailRun(id: number): Promise<void> {
+    await this.post(`/recurring-mail/runs/${id}/skip`, {})
+  }
+
   // saveDraft stores a draft in the Drafts folder, replacing the existing draft
   // when an id is supplied. Returns the (possibly new) draft id.
   async saveDraft(draft: { id?: string; to: string[]; cc?: string[]; bcc?: string[]; subject: string; body: string; from?: string }): Promise<{ id: string }> {
@@ -3691,6 +3745,101 @@ export interface ConversationAttachmentsResponse {
   total: number
   items: GalleryAttachmentItem[]
   policy: GalleryPolicy
+}
+
+export type RecurringScheduleKind = 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'yearly' | 'cron'
+
+export interface RecurringMailSettings {
+  enabled: boolean
+  max_rules_per_user: number
+  min_interval_minutes: number
+  max_recipients_per_rule: number
+  allow_external: boolean
+  default_approval_timeout_minutes: number
+  updated_at?: number
+}
+
+export interface RecurringMailInput {
+  name: string
+  from?: string
+  to: string[]
+  cc?: string[]
+  bcc?: string[]
+  subjectTemplate: string
+  bodyTemplate: string
+  isHtml: boolean
+  saveSentCopy: boolean
+  scheduleKind: RecurringScheduleKind
+  cronExpr?: string
+  hour?: number
+  minute?: number
+  weekday?: number
+  monthDay?: number
+  month?: number
+  timezone: string
+  startsAt?: number
+  endsAt?: number
+  maxOccurrences?: number
+  requireApproval: boolean
+  approvalLeadMinutes?: number
+  approvalTimeoutMinutes?: number
+}
+
+export interface RecurringMailRule {
+  id: string
+  user_email: string
+  from_addr: string
+  name: string
+  to: string[]
+  cc?: string[]
+  bcc?: string[]
+  subject_template: string
+  body_template: string
+  is_html: boolean
+  save_sent_copy: boolean
+  schedule_kind: RecurringScheduleKind
+  cron_expr: string
+  timezone: string
+  starts_at: number
+  ends_at: number
+  max_occurrences: number
+  occurrence_count: number
+  require_approval: boolean
+  approval_lead_minutes: number
+  approval_timeout_minutes: number
+  status: 'active' | 'paused' | 'completed' | string
+  next_run_at: number
+  next_trigger_at: number
+  last_run_at: number
+  last_status?: string
+  last_error?: string
+  created_at: number
+  updated_at: number
+}
+
+export interface RecurringMailRun {
+  id: number
+  rule_id: string
+  user_email: string
+  run_number: number
+  scheduled_for: number
+  status: 'awaiting_approval' | 'sent' | 'skipped' | 'expired' | 'failed' | string
+  draft_uid?: number
+  rendered_subject: string
+  rendered_body?: string
+  approval_expires_at?: number
+  executed_at?: number
+  error_msg?: string
+  created_at: number
+  updated_at: number
+}
+
+export interface RecurringMailPreview {
+  cronExpr: string
+  timezone: string
+  nextRuns: string[]
+  renderedSubject: string
+  renderedBody: string
 }
 
 export default new API()

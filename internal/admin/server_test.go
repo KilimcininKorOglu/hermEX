@@ -70,6 +70,9 @@ type fakeDir struct {
 	privacyProxyFound        bool
 	docPreviewSettings       directory.DocumentPreviewSettings
 	docPreviewFound          bool
+	recurringMailSettings    directory.RecurringMailSettings
+	recurringMailFound       bool
+	recurringMailRules       []directory.RecurringMailRule
 	maskedEmailSettings      directory.MaskedEmailSettings
 	maskedEmailSettingsFound bool
 	maskedEmails             map[string]directory.MaskedEmail
@@ -4033,6 +4036,40 @@ func (f *fakeDir) SetDocumentPreviewSettings(s directory.DocumentPreviewSettings
 	f.docPreviewSettings = s
 	f.docPreviewFound = true
 	return nil
+}
+
+func (f *fakeDir) GetRecurringMailSettings() (directory.RecurringMailSettings, bool, error) {
+	if err := f.readErrs["GetRecurringMailSettings"]; err != nil {
+		return directory.RecurringMailSettings{}, false, err
+	}
+	if !f.recurringMailFound {
+		return directory.DefaultRecurringMailSettings(), false, nil
+	}
+	return f.recurringMailSettings, true, nil
+}
+
+func (f *fakeDir) SetRecurringMailSettings(s directory.RecurringMailSettings) error {
+	f.recurringMailSettings = s
+	f.recurringMailFound = true
+	return nil
+}
+
+func (f *fakeDir) AdminListRecurringMailRules(userFilter, status string, limit int) ([]directory.RecurringMailRule, error) {
+	var out []directory.RecurringMailRule
+	for i := range f.recurringMailRules {
+		r := f.recurringMailRules[i]
+		if userFilter != "" && !strings.EqualFold(r.UserEmail, userFilter) {
+			continue
+		}
+		if status != "" && !strings.EqualFold(r.Status, status) {
+			continue
+		}
+		out = append(out, r)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeDir) GetMaskedEmailSettings() (directory.MaskedEmailSettings, bool, error) {

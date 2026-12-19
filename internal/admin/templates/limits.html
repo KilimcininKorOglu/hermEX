@@ -19,6 +19,7 @@
 {{template "masked-email-card" .}}
 {{template "mail-merge-card" .}}
 {{template "document-preview-card" .}}
+{{template "recurring-mail-card" .}}
 </div>
 </main>
 </div>
@@ -431,6 +432,27 @@
 <label>{{t "limits.docPreviewOOPublicBase"}} <input type="url" name="onlyoffice_public_base_url" value="{{.DocumentPreviewSettings.OnlyOfficePublicBaseURL}}" placeholder="https://mail.example.com"></label>
 <label>{{t "limits.docPreviewOOJWTSecret"}} <input type="password" name="onlyoffice_jwt_secret" autocomplete="new-password" placeholder="{{if .DocumentPreviewSettings.OnlyOfficeJWTSecretSet}}{{t "limits.docPreviewOOSecretSet"}}{{else}}{{t "limits.docPreviewOOSecretEmpty"}}{{end}}"></label>
 <label class="check"><input type="checkbox" name="clear_onlyoffice_jwt_secret" value="1"> {{t "limits.docPreviewOOClearSecret"}}</label>
+<button type="submit">{{t "antispam.saveSettings"}}</button>
+</form>
+{{end}}
+</div>{{end}}
+
+{{define "recurring-mail-card"}}<section class="card">
+{{template "card-head" (dict "Icon" "clock" "Title" "limits.recurringMailTitle" "Desc" "limits.recurringMailDesc")}}
+{{template "recurring-mail-panel" .}}
+</section>{{end}}
+
+{{define "recurring-mail-panel"}}<div id="recurring-mail-panel">
+{{template "notice" .Notice}}
+<p class="hint">{{t "limits.recurringMailHint"}}</p>
+{{with index .ReadFailed "recurringMailSettings"}}<p class="error">{{t .}}</p>{{else}}
+<form class="form-grid cols-3" hx-post="/admin/ui/limits/recurring-mail" hx-target="#recurring-mail-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="check"><input type="checkbox" name="enabled" value="1"{{if .RecurringMailSettings.Enabled}} checked{{end}}> {{t "limits.recurringMailEnabled"}}</label>
+<label class="check"><input type="checkbox" name="allow_external" value="1"{{if .RecurringMailSettings.AllowExternal}} checked{{end}}> {{t "limits.recurringMailAllowExternal"}}</label>
+<label>{{t "limits.recurringMailMaxRules"}} <input type="number" name="max_rules_per_user" value="{{.RecurringMailSettings.MaxRulesPerUser}}" min="1" max="500"></label>
+<label>{{t "limits.recurringMailMinInterval"}} <input type="number" name="min_interval_minutes" value="{{.RecurringMailSettings.MinIntervalMinutes}}" min="1" max="1440"></label>
+<label>{{t "limits.recurringMailMaxRecipients"}} <input type="number" name="max_recipients_per_rule" value="{{.RecurringMailSettings.MaxRecipientsPerRule}}" min="1" max="1000"></label>
+<label>{{t "limits.recurringMailTimeout"}} <input type="number" name="default_approval_timeout_minutes" value="{{.RecurringMailSettings.DefaultApprovalTimeoutMinutes}}" min="15" max="10080"></label>
 <button type="submit">{{t "antispam.saveSettings"}}</button>
 </form>
 {{end}}
