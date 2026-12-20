@@ -123,29 +123,136 @@ func (zr *zoneResolver) locate(tzid, value string) *time.Location {
 }
 
 // ZoneByID resolves a TZID by name the way an imported calendar's TZID is
-// resolved: an IANA name first, then the Windows id Outlook and Exchange write.
-// It returns nil for a name neither table knows, and for "" and "Local", which
-// time.LoadLocation reads as UTC and as the server's own zone rather than as a
-// zone the client named.
+// resolved: stripping known client prefixes, checking legacy IANA aliases,
+// loading the IANA zone, then mapping Windows ids. It returns nil for a name
+// nothing knows, and for "" and "Local".
 func ZoneByID(tzid string) *time.Location {
-	if tzid == "" || tzid == "Local" {
+	canon, ok := CanonicalZoneID(tzid)
+	if !ok {
 		return nil
 	}
-	return namedZone(tzid)
+	loc, err := time.LoadLocation(canon)
+	if err != nil {
+		return nil
+	}
+	return loc
 }
 
-// namedZone resolves a TZID by name: an IANA name first, then the Windows id
-// Outlook and Exchange write.
-func namedZone(tzid string) *time.Location {
-	if loc, err := time.LoadLocation(tzid); err == nil {
-		return loc
+// knownTZIDPrefixes are vendor/client prefixes commonly emitted in iCalendar
+// TZID parameters by Thunderbird, libical, Citadel, Evolution, and tzurl feeds.
+var knownTZIDPrefixes = []string{
+	"/mozilla.org/",
+	"/freeassociation.sourceforge.net/",
+	"/citadel.org/",
+	"/softwarestudio.org/",
+	"/tzurl.org/",
+}
+
+// legacyIANAAliases maps deprecated or historical IANA zone names to their
+// canonical modern identifiers so exports stay consistent across DST clients.
+var legacyIANAAliases = map[string]string{
+	"etc/utc":                        "UTC",
+	"etc/gmt":                        "UTC",
+	"gmt":                            "UTC",
+	"us/eastern":                     "America/New_York",
+	"us/central":                     "America/Chicago",
+	"us/mountain":                    "America/Denver",
+	"us/pacific":                     "America/Los_Angeles",
+	"us/alaska":                      "America/Anchorage",
+	"us/hawaii":                      "Pacific/Honolulu",
+	"canada/eastern":                 "America/Toronto",
+	"canada/central":                 "America/Winnipeg",
+	"canada/mountain":                "America/Edmonton",
+	"canada/pacific":                 "America/Vancouver",
+	"europe/kiev":                    "Europe/Kyiv",
+	"europe/constantinople":          "Europe/Istanbul",
+	"asia/istanbul":                  "Europe/Istanbul",
+	"asia/calcutta":                  "Asia/Kolkata",
+	"asia/saigon":                    "Asia/Ho_Chi_Minh",
+	"asia/rangoon":                   "Asia/Yangon",
+	"asia/katmandu":                  "Asia/Kathmandu",
+	"america/argentina/buenos_aires": "America/Argentina/Buenos_Aires",
+	"america/buenos_aires":           "America/Argentina/Buenos_Aires",
+	"america/godthab":                "America/Nuuk",
+	"pacific/enderbury":              "Pacific/Kanton",
+	"africa/asmera":                  "Africa/Asmara",
+	"atlantic/faeroe":                "Atlantic/Faroe",
+	"japan":                          "Asia/Tokyo",
+	"turkey":                         "Europe/Istanbul",
+	"cet":                            "Europe/Berlin",
+	"eet":                            "Europe/Athens",
+	"wet":                            "Europe/Lisbon",
+}
+
+// CanonicalZoneID maps a Windows id, vendor-prefixed TZID, or legacy IANA alias
+// to its canonical IANA identifier. It returns ("", false) for empty, "Local", or
+// unrecognized identifiers so callers never silently rewrite unknown custom zones.
+func CanonicalZoneID(tzid string) (string, bool) {
+	cleaned := strings.Trim(strings.TrimSpace(tzid), `"`)
+	if cleaned == "" || strings.EqualFold(cleaned, "Local") {
+		return "", false
 	}
-	if iana, ok := ianaForWindows(tzid); ok {
-		if loc, err := time.LoadLocation(iana); err == nil {
-			return loc
+	candidate := stripTZIDPrefix(cleaned)
+	if canon, ok := resolveCanonicalCandidate(candidate); ok {
+		return canon, true
+	}
+	if candidate != cleaned {
+		return resolveCanonicalCandidate(cleaned)
+	}
+	return "", false
+}
+
+// stripTZIDPrefix removes known client/vendor prefixes such as
+// "/mozilla.org/20050126_1/Europe/Berlin" or
+// "/freeassociation.sourceforge.net/Tzfile/America/New_York".
+func stripTZIDPrefix(tzid string) string {
+	low := strings.ToLower(tzid)
+	for _, prefix := range knownTZIDPrefixes {
+		if !strings.HasPrefix(low, prefix) {
+			continue
+		}
+		rest := tzid[len(prefix):]
+		if strings.HasPrefix(strings.ToLower(rest), "tzfile/") {
+			return rest[len("tzfile/"):]
+		}
+		if slash := strings.IndexByte(rest, '/'); slash >= 0 && slash+1 < len(rest) {
+			return rest[slash+1:]
+		}
+		return rest
+	}
+	return tzid
+}
+
+func resolveCanonicalCandidate(candidate string) (string, bool) {
+	if candidate == "" || strings.EqualFold(candidate, "Local") {
+		return "", false
+	}
+	if alias, ok := legacyIANAAliases[strings.ToLower(candidate)]; ok {
+		if _, err := time.LoadLocation(alias); err == nil {
+			return alias, true
 		}
 	}
-	return nil
+	if loc, err := time.LoadLocation(candidate); err == nil {
+		name := loc.String()
+		if alias, ok := legacyIANAAliases[strings.ToLower(name)]; ok {
+			return alias, true
+		}
+		return name, true
+	}
+	if iana, ok := ianaForWindows(candidate); ok {
+		if alias, isLegacy := legacyIANAAliases[strings.ToLower(iana)]; isLegacy {
+			iana = alias
+		}
+		if _, err := time.LoadLocation(iana); err == nil {
+			return iana, true
+		}
+	}
+	return "", false
+}
+
+// namedZone resolves a TZID by name: canonical IANA alias, IANA database, or Windows id.
+func namedZone(tzid string) *time.Location {
+	return ZoneByID(tzid)
 }
 
 // bindComponent binds the zone of every content line in one component and its
@@ -160,6 +267,11 @@ func bindComponent(c *icomp, zr *zoneResolver) {
 	for i := range c.props {
 		if tzid := c.props[i].param("TZID"); tzid != "" {
 			c.props[i].loc = zr.locate(tzid, c.props[i].value)
+			if c.props[i].loc == nil {
+				c.props[i].vzone = zr.streams[tzid]
+			} else if z := zr.streams[tzid]; z != nil && namedZone(tzid) == nil {
+				c.props[i].vzone = z
+			}
 		}
 	}
 	for _, sub := range c.comps {

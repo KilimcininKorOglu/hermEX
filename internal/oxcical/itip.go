@@ -29,6 +29,24 @@ func WithMethod(ical []byte, method string) ([]byte, bool) {
 	return b.buf.Bytes(), true
 }
 
+// WithComment returns the object with COMMENT set on its primary VEVENT (RFC 5545
+// 3.8.1.4), used to attach partial recurring conflict summaries to iTIP REPLY bodies.
+func WithComment(ical []byte, comment string) ([]byte, bool) {
+	if strings.TrimSpace(comment) == "" {
+		return ical, true
+	}
+	cal, err := parseICal(ical)
+	if err != nil {
+		return nil, false
+	}
+	ev := primaryEvent(cal)
+	if ev == nil {
+		return nil, false
+	}
+	setProp(ev, "COMMENT", escapeValue(comment))
+	return renderCalendar(cal), true
+}
+
 // Method returns the iTIP METHOD an iCalendar object carries, upper-cased, or ""
 // when it carries none or does not parse. A mail that carries the object states the
 // same method on its text/calendar part.

@@ -6,8 +6,10 @@ import (
 	"strconv"
 	"strings"
 
+	"hermex/internal/directory"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
+	"hermex/internal/oxcical"
 	"hermex/internal/serve"
 )
 
@@ -135,8 +137,38 @@ func (s *Server) calendarPropfindResponses(kind resourceKind, mailbox, caller, p
 	}
 	if err == nil {
 		s.applyCalAttachLimits(rs)
+		s.applyCalendarTimezoneFallback(rs, pathUser)
 	}
 	return rs, msg, err
+}
+
+func (s *Server) applyCalendarTimezoneFallback(rs []msResponse, user string) {
+	loc := directory.UserZone(s.accounts, user)
+	if loc == nil {
+		return
+	}
+	canon, ok := oxcical.CanonicalZoneID(loc.String())
+	if !ok {
+		canon = loc.String()
+	}
+	nowYear := currentUTCYear()
+	vtz := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//hermEX//CalDAV//EN\r\n" +
+		strings.Join(oxcical.VTimezoneNormalized(loc, nowYear, nowYear+1), "\r\n") +
+		"\r\nEND:VCALENDAR\r\n"
+	for i := range rs {
+		for j := range rs[i].Propstat {
+			p := &rs[i].Propstat[j].Prop
+			if p.ResourceType == nil || p.ResourceType.Calendar == nil {
+				continue
+			}
+			if p.CalendarTimezoneID == "" {
+				p.CalendarTimezoneID = canon
+			}
+			if p.CalendarTimezone == "" {
+				p.CalendarTimezone = vtz
+			}
+		}
+	}
 }
 
 // homeSetChildren answers a home-set PROPFIND: the home set itself, plus the
@@ -440,6 +472,12 @@ func calCollectionResponse(st *objectstore.Store, user, coll, displayName string
 		prop.MaxAttachmentSize = DefaultMaxAttachmentBytes
 		prop.MaxAttachmentsPerResource = DefaultMaxAttachmentsPerResource
 		prop.ManagedAttachmentsServerURL = &href{Href: "/dav/attachments/" + user + "/"}
+	}
+	if tz, ok, tzErr := st.GetCalendarTimezone(fid); tzErr == nil && ok {
+		prop.CalendarTimezone = tz
+	}
+	if tzid, ok, idErr := st.GetCalendarTimezoneID(fid); idErr == nil && ok {
+		prop.CalendarTimezoneID = tzid
 	}
 	prop.QuotaUsed, prop.QuotaAvailable = mailboxQuota(st)
 	applyDeadProps(&prop, dead)

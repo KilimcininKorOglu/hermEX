@@ -38,6 +38,8 @@ import { CalendarImportDialog } from "@/components/calendar-import-dialog"
 import { CalendarSubscriptionDialog } from "@/components/calendar-subscription-dialog"
 import { CalendarPublicShareDialog } from "@/components/calendar-public-share-dialog"
 import { RoomServicePicker, type PendingRoomService } from "@/components/room-service-picker"
+import { TimezoneDSTPreview } from "@/components/timezone-dst-preview"
+import { SeriesConflictPanel } from "@/components/series-conflict-panel"
 import { withTz, getDisplayTimeZone, eventDayKey, zonedDayKey, zonedDayStartISO } from "@/utils/date"
 import {
   dayKeyOf,
@@ -87,6 +89,26 @@ const CALENDAR_PALETTE = ["#ef4444", "#f97316", "#eab308", "#22c55e", "#3b82f6",
 const REMINDER_MINUTES = [5, 10, 15, 30, 60, 120, 1440]
 const RESOLUTION_MINUTES = [5, 10, 15, 30, 60]
 const RECURRENCE_FREQUENCIES = ["DAILY", "WEEKLY", "MONTHLY", "YEARLY"]
+const COMMON_TIMEZONES = [
+  "UTC",
+  "Europe/Istanbul",
+  "Europe/London",
+  "Europe/Berlin",
+  "Europe/Paris",
+  "Europe/Amsterdam",
+  "Europe/Zurich",
+  "America/New_York",
+  "America/Chicago",
+  "America/Denver",
+  "America/Los_Angeles",
+  "America/Toronto",
+  "Asia/Dubai",
+  "Asia/Riyadh",
+  "Asia/Kolkata",
+  "Asia/Singapore",
+  "Asia/Tokyo",
+  "Australia/Sydney",
+]
 // GRID_DAYS is the number of day columns each time-grid view shows.
 const GRID_DAYS: Record<TimeGridView, number> = { day: 1, workweek: 5, week: 7 }
 // RESPONSE_KEYS maps an attendee's PidLidResponseStatus to its label.
@@ -1379,6 +1401,26 @@ function EventDialog({ editor, calendars, rooms, categories, userEmail }: {
           <EventTimeFields form={form} update={update} />
           <AttendeeFields form={form} update={update} rooms={rooms} />
           {rooms.length > 0 && <RoomPicker form={form} setForm={setForm} rooms={rooms} />}
+          <SeriesConflictPanel
+            start={form.start}
+            end={form.end}
+            allDay={form.allDay}
+            recurrence={form.recurrence}
+            timezone={form.timezone}
+            exDates={form.exDates}
+            targets={splitRooms(form.attendees, rooms).selectedRooms.map((r) => r.email)}
+            excludeUid={editor.editingUID ?? undefined}
+            onExcludeDates={(dates) => update({ exDates: Array.from(new Set([...form.exDates, ...dates])) })}
+          />
+          <TimezoneDSTPreview
+            start={form.start}
+            end={form.end}
+            allDay={form.allDay}
+            recurrence={form.recurrence}
+            timezone={form.timezone}
+            exDates={form.exDates}
+            participants={allAttendees}
+          />
           {!editor.editingUID && rooms.length > 0 && (
             <RoomServicePicker
               selectedRooms={splitRooms(form.attendees, rooms).selectedRooms}
@@ -1529,6 +1571,21 @@ function EventTimeFields({ form, update }: FieldProps) {
           <Input id="ev-end" type={inputType} value={form.end} onChange={(e) => update({ end: e.target.value })} />
         </div>
       </div>
+      {!form.allDay && (
+        <div className="space-y-2">
+          <Label htmlFor="ev-timezone">{t("calendar.timezone")}</Label>
+          <Select value={form.timezone || "UTC"} onValueChange={(value) => update({ timezone: value })}>
+            <SelectTrigger id="ev-timezone">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {Array.from(new Set([form.timezone || "UTC", ...COMMON_TIMEZONES])).map((tz) => (
+                <SelectItem key={tz} value={tz}>{tz}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
       <div className="space-y-2">
         <Label htmlFor="ev-location">{t("calendar.location")}</Label>
         <Input

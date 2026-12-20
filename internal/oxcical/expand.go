@@ -30,6 +30,7 @@ func ExpandRecurrence(ical []byte, rangeStart, rangeEnd time.Time) ([]byte, bool
 	b.add("BEGIN:VCALENDAR")
 	b.add("VERSION:2.0")
 	b.add("PRODID:-//hermEX//CalDAV//EN")
+	writeReferencedVTimezones(b, cal, master, overrides, rangeStart, rangeEnd)
 	for _, t := range overlappingInstants(master, s, skip, rangeStart, rangeEnd) {
 		if ov, ok := overrides[instantKey(t)]; ok {
 			writeComponent(b, ov)
@@ -39,6 +40,51 @@ func ExpandRecurrence(ical []byte, rangeStart, rangeEnd time.Time) ([]byte, bool
 	}
 	b.add("END:VCALENDAR")
 	return b.buf.Bytes(), true
+}
+
+// writeReferencedVTimezones emits VTIMEZONE blocks for every TZID used by the
+// expanded master or overrides so expanded RFC 4791 responses stay self-contained.
+func writeReferencedVTimezones(b *builder, cal, master *icomp, overrides map[string]*icomp, rangeStart, rangeEnd time.Time) {
+	have := indexVTimezonesByID(cal)
+	seen := map[string]bool{}
+	emitCompTZ(b, master, have, seen, rangeStart, rangeEnd)
+	for _, ov := range overrides {
+		emitCompTZ(b, ov, have, seen, rangeStart, rangeEnd)
+	}
+}
+
+func indexVTimezonesByID(cal *icomp) map[string]*icomp {
+	have := map[string]*icomp{}
+	for _, c := range cal.comps {
+		if c.name == "VTIMEZONE" {
+			if id := strings.TrimSpace(c.propText("TZID")); id != "" {
+				have[id] = c
+			}
+		}
+	}
+	return have
+}
+
+func emitCompTZ(b *builder, c *icomp, have map[string]*icomp, seen map[string]bool, rangeStart, rangeEnd time.Time) {
+	if c == nil {
+		return
+	}
+	for i := range c.props {
+		tzid := strings.TrimSpace(c.props[i].param("TZID"))
+		if tzid == "" || seen[tzid] {
+			continue
+		}
+		seen[tzid] = true
+		if vtz, ok := have[tzid]; ok {
+			writeComponent(b, vtz)
+			continue
+		}
+		if loc := ZoneByID(tzid); loc != nil {
+			for _, l := range VTimezoneNormalized(loc, rangeStart.Year(), rangeEnd.Year()) {
+				b.add(l)
+			}
+		}
+	}
 }
 
 // splitSeries separates the series master (the VEVENT that carries no
@@ -87,12 +133,23 @@ func excludedInstants(master *icomp) map[string]bool {
 	return skip
 }
 
-// exdates returns every instant the master's EXDATE lines name.
+// exdates returns every instant the master's EXDATE lines name, resolving each
+// list entry's own offset when the zone comes from an inline VTIMEZONE.
 func exdates(master *icomp) []time.Time {
 	var out []time.Time
 	for _, l := range master.propLines("EXDATE") {
 		for v := range strings.SplitSeq(l.value, ",") {
-			ex := iline{name: "EXDATE", params: l.params, value: strings.TrimSpace(v), loc: l.loc}
+			trimmed := strings.TrimSpace(v)
+			if trimmed == "" {
+				continue
+			}
+			entryLoc := l.loc
+			if l.vzone != nil {
+				if perLoc := l.vzone.at(trimmed); perLoc != nil {
+					entryLoc = perLoc
+				}
+			}
+			ex := iline{name: "EXDATE", params: l.params, value: trimmed, loc: entryLoc, vzone: l.vzone}
 			if t, ok := parseICalInstant(&ex); ok {
 				out = append(out, t)
 			}

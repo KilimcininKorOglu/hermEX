@@ -65,14 +65,33 @@ function zoneOffsetMs(timeZone: string, at: Date): number {
 // none is set. The compose scheduler uses it so "14:30" means 14:30 in the zone
 // the user actually sees times in. Two passes resolve the zone offset across DST
 // boundaries.
-export function zonedInputToISO(localValue: string): string {
+export function zonedInputToISOInZone(localValue: string, timeZone?: string): string {
   if (!localValue) return ''
-  const target = new Date(localValue + ':00Z') // wall clock treated as UTC
+  const target = new Date(localValue + ':00Z')
   if (isNaN(target.getTime())) return ''
-  if (!displayTimeZone) return target.toISOString()
-  let utcMs = target.getTime() - zoneOffsetMs(displayTimeZone, target)
-  utcMs = target.getTime() - zoneOffsetMs(displayTimeZone, new Date(utcMs))
+  const tz = timeZone || displayTimeZone
+  if (!tz) return target.toISOString()
+  let utcMs = target.getTime() - zoneOffsetMs(tz, target)
+  utcMs = target.getTime() - zoneOffsetMs(tz, new Date(utcMs))
   return new Date(utcMs).toISOString()
+}
+
+export function zonedInputFromISOInZone(value?: string | Date, timeZone?: string): string {
+  if (!value) return ''
+  const date = value instanceof Date ? value : new Date(value)
+  if (isNaN(date.getTime())) return ''
+  const tz = timeZone || displayTimeZone || 'UTC'
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz,
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(date)
+  const p = Object.fromEntries(parts.map((part) => [part.type, part.value]))
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`
+}
+
+export function zonedInputToISO(localValue: string): string {
+  return zonedInputToISOInZone(localValue, displayTimeZone)
 }
 
 // zonedInputFromISO is zonedInputToISO the other way round: the "YYYY-MM-DDTHH:mm"

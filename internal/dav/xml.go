@@ -59,8 +59,10 @@ type msProp struct {
 	CalendarUserAddressSet *hrefSet `xml:"urn:ietf:params:xml:ns:caldav calendar-user-address-set,omitempty"`
 	ScheduleInboxURL       *href    `xml:"urn:ietf:params:xml:ns:caldav schedule-inbox-URL,omitempty"`
 	ScheduleOutboxURL      *href    `xml:"urn:ietf:params:xml:ns:caldav schedule-outbox-URL,omitempty"`
-	// CalDAV availability (RFC 7953) and managed attachments (RFC 8607).
+	// CalDAV availability (RFC 7953), timezones (RFC 4791/7809) and managed attachments (RFC 8607).
 	CalendarAvailability        string `xml:"urn:ietf:params:xml:ns:caldav calendar-availability,omitempty"`
+	CalendarTimezone            string `xml:"urn:ietf:params:xml:ns:caldav calendar-timezone,omitempty"`
+	CalendarTimezoneID          string `xml:"urn:ietf:params:xml:ns:caldav calendar-timezone-id,omitempty"`
 	MaxAttachmentSize           int64  `xml:"urn:ietf:params:xml:ns:caldav max-attachment-size,omitempty"`
 	MaxAttachmentsPerResource   int64  `xml:"urn:ietf:params:xml:ns:caldav max-attachments-per-resource,omitempty"`
 	ManagedAttachmentsServerURL *href  `xml:"urn:ietf:params:xml:ns:caldav managed-attachments-server-URL,omitempty"`

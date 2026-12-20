@@ -37,7 +37,7 @@ describe("eventFormOf", () => {
     })
     expect(form).toEqual({
       summary: "Review", start: "2026-09-25T10:30", end: "2026-09-25T11:00", allDay: false, location: "Room 1", description: "Notes",
-      attendees: "a@hermex.test, b@hermex.test", optionalAttendees: "c@hermex.test", recurrence: "WEEKLY", calendarId: "work",
+      attendees: "a@hermex.test, b@hermex.test", optionalAttendees: "c@hermex.test", recurrence: "WEEKLY", timezone: "America/New_York", exDates: [], calendarId: "work",
       reminder: "15", busyStatus: "0", sensitivity: "2", categories: ["Red"], sendInvite: false,
     })
   })
@@ -78,11 +78,11 @@ describe("eventPayload", () => {
   it("sends a timed event as instants anchored to the zone", () => {
     const payload = eventPayload({
       ...emptyEventForm(), summary: " Review ", start: "2026-09-25T10:30", end: "2026-09-25T11:00", attendees: "a@x; b@x",
-      optionalAttendees: "c@x", recurrence: "DAILY", reminder: "30", busyStatus: "1", sensitivity: "3", categories: ["Red"], sendInvite: true,
+      optionalAttendees: "c@x", recurrence: "DAILY", timezone: "", reminder: "30", busyStatus: "1", sensitivity: "3", categories: ["Red"], sendInvite: true,
     }, "Europe/Istanbul")
     expect(payload).toEqual({
-      summary: "Review", start: localISO(10, 30), end: localISO(11, 0), allDay: undefined, location: undefined, description: undefined,
-      attendees: ["a@x", "b@x"], optionalAttendees: ["c@x"], recurrence: "FREQ=DAILY", calendarId: "calendar", reminderMinutes: 30,
+      summary: "Review", start: new Date(Date.UTC(2026, 8, 25, 7, 30)).toISOString(), end: new Date(Date.UTC(2026, 8, 25, 8, 0)).toISOString(), allDay: undefined, location: undefined, description: undefined,
+      attendees: ["a@x", "b@x"], optionalAttendees: ["c@x"], recurrence: "FREQ=DAILY", exDates: undefined, calendarId: "calendar", reminderMinutes: 30,
       busyStatus: 1, sensitivity: 3, categories: ["Red"], sendInvite: true, timezone: "Europe/Istanbul",
     })
   })
@@ -91,7 +91,7 @@ describe("eventPayload", () => {
     const payload = eventPayload({ ...emptyEventForm(), summary: "Holiday", start: "2026-09-25", end: "2026-09-26", allDay: true, calendarId: "" }, "UTC")
     expect(payload).toEqual({
       summary: "Holiday", start: "2026-09-25", end: "2026-09-26", allDay: true, location: undefined, description: undefined,
-      attendees: undefined, optionalAttendees: undefined, recurrence: undefined, calendarId: "calendar", reminderMinutes: undefined,
+      attendees: undefined, optionalAttendees: undefined, recurrence: undefined, exDates: undefined, calendarId: "calendar", reminderMinutes: undefined,
       busyStatus: undefined, sensitivity: undefined, categories: undefined, sendInvite: undefined, timezone: undefined,
     })
   })
@@ -99,7 +99,7 @@ describe("eventPayload", () => {
   it("round-trips an edited event without losing a field", () => {
     const ev = { uid: "3", summary: "Sync", start: localISO(9, 0), end: localISO(9, 30), attendees: ["a@x"], optionalAttendees: ["b@x"], recurrence: "FREQ=MONTHLY", calendarId: "work", reminderMinutes: 10, busyStatus: 2, sensitivity: 2, categories: ["Blue"] }
     const { uid: _uid, ...stored } = ev
-    expect(eventPayload(eventFormOf(ev), "UTC")).toEqual({ ...stored, allDay: undefined, location: undefined, description: undefined, sendInvite: undefined, timezone: "UTC" })
+    expect(eventPayload(eventFormOf(ev), "UTC")).toEqual({ ...stored, allDay: undefined, location: undefined, description: undefined, exDates: undefined, sendInvite: undefined, timezone: "America/New_York" })
   })
 
   // The server takes only the PidLidBusyStatus values 0-4. Another client (a

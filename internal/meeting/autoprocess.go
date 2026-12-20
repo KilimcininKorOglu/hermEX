@@ -49,14 +49,45 @@ func AutoProcess(st *objectstore.Store, accounts directory.Accounts, spool *rela
 	if propStr(req.Props, mapi.PrMessageClass) != requestClass {
 		return false, nil
 	}
-	resp, err := decideResponse(st, req, cfg)
+	decision, err := evaluateRequest(st, req, cfg)
 	if err != nil {
 		return true, err
 	}
+	reply := autoReplyForDecision(st, recipient, accounts, decision)
+	var fileReq *oxcmail.Message
+	if decision.partial && decision.report != nil {
+		fileReq = cloneRequestWithExcludedConflicts(st, req, decision.report.Conflicts)
+	}
 	// A tentative outcome books the request silently; an accept or decline tells the
 	// organizer.
-	_, err = respondAutomatically(st, accounts, spool, recipient, messageID, resp, resp != ResponseTentative)
+	_, err = respondAutomaticallyWithFile(st, accounts, spool, recipient, messageID, decision.response, reply, fileReq)
 	return true, err
+}
+
+type requestDecision struct {
+	response int32
+	report   *SeriesConflictReport
+	partial  bool
+}
+
+func autoReplyForDecision(st *objectstore.Store, recipient string, accounts directory.Accounts, d requestDecision) Reply {
+	reply := Reply{Send: d.response != ResponseTentative}
+	if d.report == nil || d.report.ConflictCount == 0 || !reply.Send {
+		return reply
+	}
+	loc := directory.UserZone(accounts, recipient)
+	if loc == nil {
+		if reqLoc := storedRecipientZone(st); reqLoc != nil {
+			loc = reqLoc
+		}
+	}
+	reply.Body = FormatPartialConflictReport(*d.report, loc)
+	reply.Comment = conflictCommentSummary(*d.report)
+	return reply
+}
+
+func storedRecipientZone(_ *objectstore.Store) *time.Location {
+	return time.UTC
 }
 
 // apptTags are the appointment named-property tags the auto-processor reads.
@@ -85,26 +116,57 @@ func resolveApptTags(st *objectstore.Store) (apptTags, error) {
 	}, nil
 }
 
-// decideResponse applies the configured rules to a meeting request.
-func decideResponse(st *objectstore.Store, req *oxcmail.Message, cfg objectstore.MeetingConfig) (int32, error) {
+// evaluateRequest inspects single or recurring requests and computes both the
+// response status and any partial recurring conflict report.
+func evaluateRequest(st *objectstore.Store, req *oxcmail.Message, cfg objectstore.MeetingConfig) (requestDecision, error) {
 	tags, err := resolveApptTags(st)
 	if err != nil {
-		return 0, err
+		return requestDecision{}, err
 	}
-	if cfg.DeclineRecurring && boolVal(req.Props, tags.recur) {
-		return ResponseDeclined, nil
+	if boolVal(req.Props, tags.recur) {
+		if cfg.DeclineRecurring {
+			return requestDecision{response: ResponseDeclined}, nil
+		}
+		if d, handled, err := evaluateRecurringRequest(st, req, tags, cfg); err != nil || handled {
+			return d, err
+		}
 	}
+	return evaluateSingleRequest(st, req, tags, cfg)
+}
+
+func evaluateSingleRequest(st *objectstore.Store, req *oxcmail.Message, tags apptTags, cfg objectstore.MeetingConfig) (requestDecision, error) {
 	conflict, err := hasConflict(st, req, tags)
 	if err != nil {
-		return 0, err
+		return requestDecision{}, err
 	}
 	if cfg.DeclineConflict && conflict {
-		return ResponseDeclined, nil
+		return requestDecision{response: ResponseDeclined}, nil
 	}
 	if !conflict {
-		return ResponseAccepted, nil
+		return requestDecision{response: ResponseAccepted}, nil
 	}
-	return ResponseTentative, nil
+	return requestDecision{response: ResponseTentative}, nil
+}
+
+func evaluateRecurringRequest(st *objectstore.Store, req *oxcmail.Message, tags apptTags, cfg objectstore.MeetingConfig) (requestDecision, bool, error) {
+	ical, ok := requestSeriesICal(st, req)
+	if !ok {
+		return requestDecision{}, false, nil
+	}
+	reqStart, okStart := ntTime(req.Props, tags.start)
+	if !okStart {
+		return requestDecision{}, false, nil
+	}
+	horizon := effectiveHorizonDays(cfg.ConflictHorizonDays)
+	report, isSeries, err := AnalyzeSeriesConflicts(st, ical, propStr(req.Props, tags.uid), reqStart, horizon)
+	if err != nil {
+		return requestDecision{}, true, err
+	}
+	if !isSeries {
+		return requestDecision{}, false, nil
+	}
+	resp, partial := partialDecision(&report, cfg)
+	return requestDecision{response: resp, report: &report, partial: partial}, true, nil
 }
 
 // hasConflict reports whether the request's time window overlaps an existing busy
@@ -119,10 +181,18 @@ func hasConflict(st *objectstore.Store, req *oxcmail.Message, t apptTags) (bool,
 		return false, nil // a request with no time window cannot be judged in conflict
 	}
 	reqUID := propStr(req.Props, t.uid)
-	// The store applies the request's own window, so the scan costs the number of
-	// appointments that could overlap rather than the size of the calendar. This
-	// runs on the delivery path, once per inbound meeting request. The store's
-	// predicate is wider than the overlap test below, which is unchanged.
+	return findWindowConflictOnly(st, t, reqUID, reqStart, reqEnd)
+}
+
+func findWindowConflictOnly(st *objectstore.Store, t apptTags, reqUID string, reqStart, reqEnd time.Time) (bool, error) {
+	busy, err := hasSingleConflict(st, t, reqUID, reqStart, reqEnd)
+	if err != nil || busy {
+		return busy, err
+	}
+	return seriesConflict(st, t, reqUID, reqStart, reqEnd)
+}
+
+func hasSingleConflict(st *objectstore.Store, t apptTags, reqUID string, reqStart, reqEnd time.Time) (bool, error) {
 	objs, err := st.ListFolderObjectsInWindow(int64(mapi.PrivateFIDCalendar), t.start, t.end, reqStart, reqEnd)
 	if err != nil {
 		return false, err
@@ -138,7 +208,7 @@ func hasConflict(st *objectstore.Store, req *oxcmail.Message, t apptTags) (bool,
 			return true, nil
 		}
 	}
-	return seriesConflict(st, t, reqUID, reqStart, reqEnd)
+	return false, nil
 }
 
 // seriesConflict reports whether a recurring appointment occupies the request's

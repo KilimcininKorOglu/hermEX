@@ -414,6 +414,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/calendar/import", s.handleImportCalendar)
 	mux.HandleFunc("GET /api/v1/calendar/freebusy", s.handleFreeBusy)
 	mux.HandleFunc("GET /api/v1/calendar/find-time", s.handleFindTime)
+	mux.HandleFunc("POST /api/v1/calendar/series-conflicts", s.handleSeriesConflicts)
+	mux.HandleFunc("POST /api/v1/calendar/timezone-preview", s.handleTimezonePreview)
 	mux.HandleFunc("GET /api/v1/meeting-polls", s.handleListMeetingPolls)
 	mux.HandleFunc("POST /api/v1/meeting-polls", s.handleCreateMeetingPoll)
 	mux.HandleFunc("GET /api/v1/meeting-polls/{id}", s.handleGetMeetingPoll)

@@ -179,22 +179,32 @@ func (p icalProp) param(key string) string {
 // --- calendar-query evaluation (RFC 4791 §9.7) ---
 
 // calendarMatches reports whether an iCalendar resource satisfies a calendar-query
-// filter. A nil/empty filter matches everything.
+// filter using UTC as the fallback floating zone.
 func calendarMatches(f *filter, ical string) bool {
+	return calendarMatchesWithZone(f, ical, time.UTC)
+}
+
+// calendarMatchesWithZone evaluates a calendar-query filter, interpreting floating
+// date-times in defaultZone (from REPORT timezone/timezone-id, collection property,
+// or owner timezone) and expanding recurring VEVENTs across time-range checks.
+func calendarMatchesWithZone(f *filter, ical string, defaultZone *time.Location) bool {
 	if f == nil || len(f.CompFilters) == 0 {
 		return true
+	}
+	if defaultZone == nil {
+		defaultZone = time.UTC
 	}
 	root := parseICalNode(ical)
 	if root == nil {
 		return false
 	}
-	return matchComp(f.CompFilters[0], []*icalNode{root})
+	return matchComp(f.CompFilters[0], []*icalNode{root}, ical, defaultZone)
 }
 
 // matchComp evaluates a comp-filter against the candidate components at one level:
 // is-not-defined wants none of that name, otherwise at least one must satisfy the
 // nested time-range, prop-filters, and comp-filters.
-func matchComp(cf compFilter, comps []*icalNode) bool {
+func matchComp(cf compFilter, comps []*icalNode, rawICal string, defaultZone *time.Location) bool {
 	var named []*icalNode
 	for _, c := range comps {
 		if strings.EqualFold(c.name, cf.Name) {
@@ -205,24 +215,24 @@ func matchComp(cf compFilter, comps []*icalNode) bool {
 		return len(named) == 0
 	}
 	for _, c := range named {
-		if compSatisfies(cf, c) {
+		if compSatisfies(cf, c, rawICal, defaultZone) {
 			return true
 		}
 	}
 	return false
 }
 
-func compSatisfies(cf compFilter, c *icalNode) bool {
-	if cf.TimeRange != nil && !timeRangeMatchesComp(cf.TimeRange, c) {
+func compSatisfies(cf compFilter, c *icalNode, rawICal string, defaultZone *time.Location) bool {
+	if cf.TimeRange != nil && !timeRangeMatchesComp(cf.TimeRange, c, rawICal, defaultZone) {
 		return false
 	}
 	for _, pf := range cf.PropFilters {
-		if !matchPropCal(pf, c) {
+		if !matchPropCal(pf, c, defaultZone) {
 			return false
 		}
 	}
 	for _, sub := range cf.CompFilters {
-		if !matchComp(sub, c.kids) {
+		if !matchComp(sub, c.kids, rawICal, defaultZone) {
 			return false
 		}
 	}
@@ -232,13 +242,13 @@ func compSatisfies(cf compFilter, c *icalNode) bool {
 // matchPropCal evaluates a prop-filter against a component's properties: at least
 // one occurrence must satisfy the (mutually exclusive) time-range or text-match and
 // the param-filters.
-func matchPropCal(pf propFilter, c *icalNode) bool {
+func matchPropCal(pf propFilter, c *icalNode, defaultZone *time.Location) bool {
 	props := c.propsByName(pf.Name)
 	if pf.IsNotDefined != nil {
 		return len(props) == 0
 	}
 	for _, p := range props {
-		if pf.TimeRange != nil && !propTimeInRange(pf.TimeRange, p) {
+		if pf.TimeRange != nil && !propTimeInRange(pf.TimeRange, p, defaultZone) {
 			continue
 		}
 		if propOccurrenceMatches(pf, p) {
@@ -276,8 +286,8 @@ func propOccurrenceMatches(pf propFilter, p icalProp) bool {
 }
 
 // propTimeInRange reports whether a date-valued property falls within a time-range.
-func propTimeInRange(tr *timeRange, p icalProp) bool {
-	pt, ok := propTime(p)
+func propTimeInRange(tr *timeRange, p icalProp, defaultZone *time.Location) bool {
+	pt, ok := propTimeInZone(p, defaultZone)
 	if !ok {
 		return false
 	}
@@ -376,21 +386,26 @@ func textMatches(tm *textMatch, value string) bool {
 
 // --- time-range (RFC 4791 §9.9) ---
 
-// eventSpan returns a component's effective [start,end): DTSTART plus DTEND or
+// eventSpan returns a component's effective [start,end) using UTC as the floating zone.
+func eventSpan(c *icalNode) (start, end time.Time, ok bool) {
+	return eventSpanInZone(c, time.UTC)
+}
+
+// eventSpanInZone returns a component's effective [start,end): DTSTART plus DTEND or
 // DURATION (an all-day DTSTART with neither spans one day; a timed DTSTART with
 // neither is a zero-length instant). ok is false without a parseable DTSTART.
-func eventSpan(c *icalNode) (start, end time.Time, ok bool) {
+func eventSpanInZone(c *icalNode, defaultZone *time.Location) (start, end time.Time, ok bool) {
 	ds := c.propsByName("DTSTART")
 	if len(ds) == 0 {
 		return time.Time{}, time.Time{}, false
 	}
-	st, ok := propTime(ds[0])
+	st, ok := propTimeInZone(ds[0], defaultZone)
 	if !ok {
 		return time.Time{}, time.Time{}, false
 	}
 	start, end = st.at, st.at
 	if de := c.propsByName("DTEND"); len(de) > 0 {
-		if e, ok := propTime(de[0]); ok {
+		if e, ok := propTimeInZone(de[0], defaultZone); ok {
 			end = e.at
 		}
 	} else if du := c.propsByName("DURATION"); len(du) > 0 {
@@ -404,19 +419,38 @@ func eventSpan(c *icalNode) (start, end time.Time, ok bool) {
 }
 
 // timeRangeMatchesComp reports whether a component's span overlaps the filter range.
-// An omitted or unparseable bound leaves that side open.
-func timeRangeMatchesComp(tr *timeRange, c *icalNode) bool {
-	start, end, ok := eventSpan(c)
+// Recurring VEVENTs are expanded across the bounded range so later occurrences match.
+func timeRangeMatchesComp(tr *timeRange, c *icalNode, rawICal string, defaultZone *time.Location) bool {
+	rangeStart, okS := parseFilterTime(tr.Start)
+	rangeEnd, okE := parseFilterTime(tr.End)
+	if okS && okE && isRecurringVEvent(c) {
+		if spans, rec := oxcical.OccurrencesIn([]byte(rawICal), rangeStart, rangeEnd); rec {
+			return len(spans) > 0
+		}
+	}
+	return spanMatchesBounds(c, defaultZone, rangeStart, rangeEnd, okS, okE)
+}
+
+func isRecurringVEvent(c *icalNode) bool {
+	return strings.EqualFold(c.name, "VEVENT") && hasRecurrenceRule(c)
+}
+
+func spanMatchesBounds(c *icalNode, defaultZone *time.Location, rangeStart, rangeEnd time.Time, okS, okE bool) bool {
+	start, end, ok := eventSpanInZone(c, defaultZone)
 	if !ok {
 		return false
 	}
-	if rangeStart, okS := parseFilterTime(tr.Start); okS && !end.After(rangeStart) {
+	if okS && !end.After(rangeStart) {
 		return false
 	}
-	if rangeEnd, okE := parseFilterTime(tr.End); okE && !start.Before(rangeEnd) {
+	if okE && !start.Before(rangeEnd) {
 		return false
 	}
 	return true
+}
+
+func hasRecurrenceRule(c *icalNode) bool {
+	return len(c.propsByName("RRULE")) > 0 || len(c.propsByName("RDATE")) > 0
 }
 
 // formatICalUTCZ renders a UTC instant as an iCalendar DATE-TIME with a Z suffix.
@@ -438,8 +472,14 @@ func parseFilterTime(v string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// propTime parses a DTSTART/DTEND value to a UTC instant; allDay marks a VALUE=DATE.
+// propTime parses a DTSTART/DTEND value to a UTC instant using UTC as the floating zone.
 func propTime(p icalProp) (icalTime, bool) {
+	return propTimeInZone(p, time.UTC)
+}
+
+// propTimeInZone parses a DTSTART/DTEND value to a UTC instant using defaultZone
+// for floating values; allDay marks a VALUE=DATE.
+func propTimeInZone(p icalProp, defaultZone *time.Location) (icalTime, bool) {
 	v := strings.TrimSpace(p.value)
 	if isDateValue(p, v) {
 		d, err := time.Parse("20060102", v)
@@ -448,7 +488,7 @@ func propTime(p icalProp) (icalTime, bool) {
 		}
 		return icalTime{at: d.UTC(), allDay: true}, true
 	}
-	if dt, good := parseDateTime(p, v); good {
+	if dt, good := parseDateTimeInZone(p, v, defaultZone); good {
 		return icalTime{at: dt}, true
 	}
 	return icalTime{}, false
@@ -467,22 +507,25 @@ func isDateValue(p icalProp, v string) bool {
 	return strings.EqualFold(p.param("VALUE"), "DATE") || (len(v) == 8 && !strings.Contains(v, "T"))
 }
 
-// parseDateTime parses a date-time value to a UTC instant, preferring the explicit
-// UTC form, then the property's TZID, then a floating local time.
-func parseDateTime(p icalProp, v string) (time.Time, bool) {
+// parseDateTimeInZone parses a date-time value to a UTC instant, preferring the
+// explicit UTC form, then the canonicalized TZID, then defaultZone for floating times.
+func parseDateTimeInZone(p icalProp, v string, defaultZone *time.Location) (time.Time, bool) {
 	if strings.HasSuffix(v, "Z") {
 		if dt, err := time.Parse("20060102T150405Z", v); err == nil {
 			return dt.UTC(), true
 		}
 	}
 	if tzid := p.param("TZID"); tzid != "" {
-		if loc, err := time.LoadLocation(tzid); err == nil {
+		if loc := oxcical.ZoneByID(tzid); loc != nil {
 			if dt, err := time.ParseInLocation("20060102T150405", v, loc); err == nil {
 				return dt.UTC(), true
 			}
 		}
 	}
-	if dt, err := time.Parse("20060102T150405", v); err == nil {
+	if defaultZone == nil {
+		defaultZone = time.UTC
+	}
+	if dt, err := time.ParseInLocation("20060102T150405", v, defaultZone); err == nil {
 		return dt.UTC(), true
 	}
 	return time.Time{}, false

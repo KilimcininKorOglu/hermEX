@@ -840,6 +840,10 @@ func (e *contractEnv) runUserDelegationAndFolderContracts() {
 		"decline_conflict":                false,
 		"remove_request_on_response":      true,
 		"leave_cancellations_unprocessed": false,
+		"allow_partial_series_accept":     true,
+		"max_conflict_instances":          3,
+		"max_conflict_percent":            50,
+		"conflict_horizon_days":           180,
 	})
 	e.callOK("set_user_contact", map[string]any{"email": "alice@contract.test", "fields": map[string]string{"title": "Engineer", "office": "Istanbul HQ", "phonetic_display_name": "Arisu"}})
 	showContact := e.callOK("show_user_contact", map[string]any{"email": "alice@contract.test"})

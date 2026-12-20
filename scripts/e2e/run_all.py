@@ -72,6 +72,7 @@ ALL_SUITES = (
     "deliverability_tls_observatory",
     "mobile_push",
     "priority_relay_lanes",
+    "caldav_tz_series_conflicts",
 )
 
 ADMIN_REQUIRED_SUITES = frozenset({
@@ -128,6 +129,7 @@ HOST_SUITES = {"smtp": "smtp_test.py", "imap": "imap_test.py", "pop3": "pop3_tes
 
 BASE_USER_SUITES = {
     "dav": "dav_test.py",
+    "caldav_tz_series_conflicts": "caldav_tz_series_conflicts_test.py",
     "ews": "ews_test.py",
     "activesync": "activesync_test.py",
     "mapihttp": "mapihttp_test.py",

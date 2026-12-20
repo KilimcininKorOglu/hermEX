@@ -143,3 +143,109 @@ func formatUTCOffset(sec int) string {
 	}
 	return fmt.Sprintf("%s%02d%02d", sign, h, m)
 }
+
+// VTimezoneNormalized renders a canonical RFC 5545 VTIMEZONE block covering
+// [startYear, endYear], including X-LIC-LOCATION and TZNAME properties and
+// preserving per-year transitions if DST rules shift within the span.
+func VTimezoneNormalized(loc *time.Location, startYear, endYear int) []string {
+	if loc == nil {
+		return nil
+	}
+	canon, ok := CanonicalZoneID(loc.String())
+	if !ok {
+		canon = loc.String()
+	}
+	if endYear < startYear {
+		endYear = startYear
+	}
+	if endYear-startYear > 10 {
+		endYear = startYear + 10
+	}
+	lines := []string{
+		"BEGIN:VTIMEZONE",
+		"TZID:" + canon,
+		"X-LIC-LOCATION:" + canon,
+	}
+	switches := collectNormalizedSwitches(loc, startYear, endYear)
+	if len(switches) == 0 {
+		name, off := time.Date(startYear, time.January, 1, 0, 0, 0, 0, loc).Zone()
+		lines = append(lines, normalizedZoneBlock("STANDARD", "19700101T000000", off, off, name, "")...)
+		return append(lines, "END:VTIMEZONE")
+	}
+	if rule, reusable := uniformYearlyPair(switches, startYear, endYear); reusable {
+		for i := range rule {
+			s := rule[i]
+			lines = append(lines, normalizedZoneBlock(s.kind(), s.wall.Format("20060102T150405"), s.from, s.to, s.tzname, yearlyRule(s.wall))...)
+		}
+		return append(lines, "END:VTIMEZONE")
+	}
+	for i := range switches {
+		s := switches[i]
+		lines = append(lines, normalizedZoneBlock(s.kind(), s.wall.Format("20060102T150405"), s.from, s.to, s.tzname, "")...)
+	}
+	return append(lines, "END:VTIMEZONE")
+}
+
+type namedSwitch struct {
+	zoneSwitch
+	tzname string
+}
+
+func collectNormalizedSwitches(loc *time.Location, startYear, endYear int) []namedSwitch {
+	var out []namedSwitch
+	for y := startYear; y <= endYear; y++ {
+		for _, sw := range zoneSwitches(loc, y) {
+			at := time.Date(sw.wall.Year(), sw.wall.Month(), sw.wall.Day(), sw.wall.Hour(), sw.wall.Minute(), 0, 0, time.UTC).
+				Add(-time.Duration(sw.from) * time.Second).In(loc)
+			// Move slightly past the transition instant to read the post-switch TZNAME.
+			name := zoneAbbr(at.Add(time.Minute))
+			out = append(out, namedSwitch{zoneSwitch: sw, tzname: name})
+		}
+	}
+	return out
+}
+
+func zoneAbbr(t time.Time) string {
+	name, off := t.Zone()
+	if name == "" {
+		return formatUTCOffset(off)
+	}
+	return name
+}
+
+// uniformYearlyPair reports whether every year in [startYear, endYear] shares
+// the same two-switch ordinal weekday rule, offsets, and TZNAME values.
+func uniformYearlyPair(switches []namedSwitch, startYear, endYear int) ([]namedSwitch, bool) {
+	years := endYear - startYear + 1
+	if len(switches) != 2*years {
+		return nil, false
+	}
+	first := switches[:2]
+	r0 := switchSignature(first[0])
+	r1 := switchSignature(first[1])
+	for y := 1; y < years; y++ {
+		if switchSignature(switches[2*y]) != r0 || switchSignature(switches[2*y+1]) != r1 {
+			return nil, false
+		}
+	}
+	return first, true
+}
+
+func switchSignature(s namedSwitch) string {
+	return fmt.Sprintf("%s|%d|%d|%s|%t", yearlyRule(s.wall), s.from, s.to, s.tzname, s.dst)
+}
+
+func normalizedZoneBlock(kind, dtstart string, from, to int, tzname, rrule string) []string {
+	lines := []string{"BEGIN:" + kind, "DTSTART:" + dtstart}
+	if rrule != "" {
+		lines = append(lines, "RRULE:"+rrule)
+	}
+	lines = append(lines,
+		"TZOFFSETFROM:"+formatUTCOffset(from),
+		"TZOFFSETTO:"+formatUTCOffset(to),
+	)
+	if tzname != "" {
+		lines = append(lines, "TZNAME:"+tzname)
+	}
+	return append(lines, "END:"+kind)
+}

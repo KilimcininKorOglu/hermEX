@@ -72,3 +72,85 @@ func TestCancellationProcessingDefaultsOn(t *testing.T) {
 		}
 	}
 }
+
+// TestMeetingConfigPartialSeriesAndBounds verifies persistence and bounds clamping
+// for partial recurring series acceptance fields.
+func TestMeetingConfigPartialSeriesAndBounds(t *testing.T) {
+	s := openTestStore(t)
+	want := MeetingConfig{
+		AutoAccept:               true,
+		DeclineConflict:          true,
+		AllowPartialSeriesAccept: true,
+		MaxConflictInstances:     3,
+		MaxConflictPercent:       25,
+		ConflictHorizonDays:      365,
+	}
+	if err := s.SetMeetingConfig(want); err != nil {
+		t.Fatalf("SetMeetingConfig: %v", err)
+	}
+	got, err := s.GetMeetingConfig()
+	if err != nil {
+		t.Fatalf("GetMeetingConfig: %v", err)
+	}
+	if got != want {
+		t.Errorf("config = %+v, want %+v", got, want)
+	}
+	clamped := MeetingConfig{
+		MaxConflictInstances: -5,
+		MaxConflictPercent:   150,
+		ConflictHorizonDays:  999,
+	}
+	if err := s.SetMeetingConfig(clamped); err != nil {
+		t.Fatalf("SetMeetingConfig clamped: %v", err)
+	}
+	got, err = s.GetMeetingConfig()
+	if err != nil {
+		t.Fatalf("GetMeetingConfig clamped: %v", err)
+	}
+	if got.MaxConflictInstances != 0 || got.MaxConflictPercent != 100 || got.ConflictHorizonDays != MaxConflictHorizonDays {
+		t.Errorf("clamped = %+v, want inst=0 pct=100 horizon=%d", got, MaxConflictHorizonDays)
+	}
+}
+
+// TestCalendarTimezoneDeadPropsRoundTrip checks RFC 4791 calendar-timezone and
+// RFC 7809 calendar-timezone-id persistence on the calendar folder.
+func TestCalendarTimezoneDeadPropsRoundTrip(t *testing.T) {
+	s := openTestStore(t)
+	const fid int64 = 10
+	assertCalTZAbsent(t, s, fid)
+	const sampleVTZ = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTIMEZONE\r\nTZID:Europe/Istanbul\r\nEND:VTIMEZONE\r\nEND:VCALENDAR\r\n"
+	if err := s.SetCalendarTimezone(fid, sampleVTZ); err != nil {
+		t.Fatalf("SetCalendarTimezone: %v", err)
+	}
+	if err := s.SetCalendarTimezoneID(fid, "Europe/Istanbul"); err != nil {
+		t.Fatalf("SetCalendarTimezoneID: %v", err)
+	}
+	assertCalTZValues(t, s, fid, sampleVTZ, "Europe/Istanbul")
+	if err := s.RemoveCalendarTimezone(fid); err != nil {
+		t.Fatalf("RemoveCalendarTimezone: %v", err)
+	}
+	if err := s.RemoveCalendarTimezoneID(fid); err != nil {
+		t.Fatalf("RemoveCalendarTimezoneID: %v", err)
+	}
+	assertCalTZAbsent(t, s, fid)
+}
+
+func assertCalTZAbsent(t *testing.T, s *Store, fid int64) {
+	t.Helper()
+	if _, ok, err := s.GetCalendarTimezone(fid); err != nil || ok {
+		t.Fatalf("calendar-timezone expected absent: ok=%v err=%v", ok, err)
+	}
+	if _, ok, err := s.GetCalendarTimezoneID(fid); err != nil || ok {
+		t.Fatalf("calendar-timezone-id expected absent: ok=%v err=%v", ok, err)
+	}
+}
+
+func assertCalTZValues(t *testing.T, s *Store, fid int64, wantTZ, wantID string) {
+	t.Helper()
+	if gotTZ, okTZ, err := s.GetCalendarTimezone(fid); err != nil || !okTZ || gotTZ != wantTZ {
+		t.Fatalf("GetCalendarTimezone = %q, %v, %v", gotTZ, okTZ, err)
+	}
+	if gotID, okID, err := s.GetCalendarTimezoneID(fid); err != nil || !okID || gotID != wantID {
+		t.Fatalf("GetCalendarTimezoneID = %q, %v, %v", gotID, okID, err)
+	}
+}

@@ -111,6 +111,18 @@ func seriesOverride(storedCal, updateCal *icomp) (time.Time, *icomp, bool) {
 // override is dropped and the master gains an EXDATE for the instant, so every
 // reader stops showing it. ok is false when the object carries no series master.
 func CancelOccurrence(stored []byte, at time.Time) ([]byte, bool) {
+	return CancelOccurrences(stored, []time.Time{at})
+}
+
+// CancelOccurrences removes multiple instances from a stored recurring object by
+// dropping matching overrides and appending deduplicated EXDATE properties on the
+// series master. When the master uses a TZID, each EXDATE is written in that zone's
+// wall clock so DST transitions stay aligned. ok is false when stored carries no
+// series master.
+func CancelOccurrences(stored []byte, instants []time.Time) ([]byte, bool) {
+	if len(instants) == 0 {
+		return append([]byte(nil), stored...), true
+	}
 	cal, err := parseICal(stored)
 	if err != nil {
 		return nil, false
@@ -120,6 +132,11 @@ func CancelOccurrence(stored []byte, at time.Time) ([]byte, bool) {
 		return nil, false
 	}
 	allDay := isAllDay(master.prop("DTSTART"))
+	masterLoc := masterStartZone(master)
+	dropKeys := make(map[string]bool, len(instants))
+	for i := range instants {
+		dropKeys[instantKey(instants[i])] = true
+	}
 
 	b := &builder{}
 	b.add("BEGIN:VCALENDAR")
@@ -127,11 +144,11 @@ func CancelOccurrence(stored []byte, at time.Time) ([]byte, bool) {
 		b.add(renderIline(l))
 	}
 	for _, c := range cal.comps {
-		if isOverrideAt(c, at) {
+		if isOverrideInSet(c, dropKeys) {
 			continue
 		}
 		if c == master {
-			writeMasterWithExdate(b, master, at, allDay)
+			writeMasterWithExdates(b, master, instants, allDay, masterLoc)
 			continue
 		}
 		writeComponent(b, c)
@@ -140,20 +157,60 @@ func CancelOccurrence(stored []byte, at time.Time) ([]byte, bool) {
 	return b.buf.Bytes(), true
 }
 
-// writeMasterWithExdate emits the master with one EXDATE added, unless it already
-// excludes the instant.
-func writeMasterWithExdate(b *builder, master *icomp, at time.Time, allDay bool) {
+func isOverrideInSet(c *icomp, dropKeys map[string]bool) bool {
+	if c.name != "VEVENT" {
+		return false
+	}
+	rid := c.prop("RECURRENCE-ID")
+	if rid == nil {
+		return false
+	}
+	t, ok := parseICalInstant(rid)
+	return ok && dropKeys[instantKey(t)]
+}
+
+func masterStartZone(master *icomp) *time.Location {
+	ds := master.prop("DTSTART")
+	if ds == nil || isAllDay(ds) {
+		return nil
+	}
+	if tzid := ds.param("TZID"); tzid != "" {
+		return ZoneByID(tzid)
+	}
+	return nil
+}
+
+// writeMasterWithExdates emits the master with deduplicated EXDATE lines for
+// every instant not already excluded.
+func writeMasterWithExdates(b *builder, master *icomp, instants []time.Time, allDay bool, loc *time.Location) {
 	b.add("BEGIN:VEVENT")
 	for _, l := range master.props {
 		b.add(renderIline(l))
 	}
-	if !excludedInstants(master)[instantKey(at)] {
-		b.add(dtLine("EXDATE", at, allDay))
+	excluded := excludedInstants(master)
+	for i := range instants {
+		at := instants[i]
+		key := instantKey(at)
+		if excluded[key] {
+			continue
+		}
+		excluded[key] = true
+		b.add(exdateLine(at, allDay, loc))
 	}
 	for _, sub := range master.comps {
 		writeComponent(b, sub)
 	}
 	b.add("END:VEVENT")
+}
+
+func exdateLine(at time.Time, allDay bool, loc *time.Location) string {
+	if allDay {
+		return dtLine("EXDATE", at, true)
+	}
+	if loc != nil {
+		return "EXDATE;TZID=" + loc.String() + ":" + at.In(loc).Format("20060102T150405")
+	}
+	return dtLine("EXDATE", at, false)
 }
 
 // overrideAt returns the object's VEVENT overriding the given instant, or nil.

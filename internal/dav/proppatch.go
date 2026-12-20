@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"net/http"
 	"strings"
+	"time"
 
 	"hermex/internal/objectstore"
 	"hermex/internal/oxcical"
@@ -74,59 +75,92 @@ const displayNameKey = nsDAV + " displayname"
 // 424 for the rest.
 func (s *Server) handleProppatch(w http.ResponseWriter, r *http.Request, mailbox string) {
 	dp := classify(r.URL.Path)
-	coll := dp.collection
 	isCal := strings.HasPrefix(r.URL.Path, "/dav/calendars/")
-	isCard := strings.HasPrefix(r.URL.Path, "/dav/addressbooks/")
 	if dp.kind == kindCalHomeSet || dp.kind == kindScheduleInbox {
 		s.handleAvailabilityProppatch(w, r, mailbox)
 		return
 	}
-	if !proppatchableCollection(dp.kind, isCal, isCard) {
+	if !proppatchableCollection(dp.kind, isCal, strings.HasPrefix(r.URL.Path, "/dav/addressbooks/")) {
 		http.Error(w, "PROPPATCH is supported only on collections", http.StatusForbidden)
 		return
 	}
-
 	pu, ok := s.parsePropUpdate(w, r)
 	if !ok {
 		return
 	}
-
-	st, err := objectstore.OpenExisting(mailbox)
-	if err != nil {
-		s.davError(w, err, http.StatusInternalServerError)
+	st, fid, ok := s.openProppatchCollection(w, mailbox, isCal, dp.collection)
+	if !ok {
 		return
 	}
 	defer s.closeStore(st)
+	s.applyAndReplyProppatch(w, r, st, fid, isCal, proppatchInstructions(pu))
+}
 
-	fid, found, err := collectionByKind(st, isCal, coll)
+func (s *Server) openProppatchCollection(w http.ResponseWriter, mailbox string, isCal bool, coll string) (*objectstore.Store, int64, bool) {
+	st, err := objectstore.OpenExisting(mailbox)
 	if err != nil {
 		s.davError(w, err, http.StatusInternalServerError)
-		return
+		return nil, 0, false
+	}
+	fid, found, err := collectionByKind(st, isCal, coll)
+	if err != nil {
+		s.closeStore(st)
+		s.davError(w, err, http.StatusInternalServerError)
+		return nil, 0, false
 	}
 	if !found {
+		s.closeStore(st)
 		http.Error(w, "no such collection", http.StatusNotFound)
-		return
+		return nil, 0, false
 	}
+	return st, fid, true
+}
 
-	instrs := proppatchInstructions(pu)
-	// Atomic failure: a protected property poisons the whole request.
+func (s *Server) applyAndReplyProppatch(w http.ResponseWriter, r *http.Request, st *objectstore.Store, fid int64, isCal bool, instrs []proppatchInstruction) {
 	if hasProtected(instrs) {
 		s.writeMultistatus(w, protectedRefusal(r.URL.Path, instrs))
 		return
 	}
-
-	okNames, err := applyProppatch(st, fid, instrs)
+	if isCal && !s.validateCalTimezoneInstrs(w, instrs) {
+		return
+	}
+	okNames, err := applyProppatch(st, fid, isCal, instrs)
 	if err != nil {
 		s.davError(w, err, http.StatusInternalServerError)
 		return
 	}
 	s.writeMultistatus(w, &multistatus{Responses: []msResponse{{
-		Href: r.URL.Path,
-		Propstat: []msPropstat{{
-			Prop:   msProp{Extra: []byte(strings.Join(okNames, ""))},
-			Status: statusOK,
-		}},
+		Href:     r.URL.Path,
+		Propstat: []msPropstat{{Prop: msProp{Extra: []byte(strings.Join(okNames, ""))}, Status: statusOK}},
 	}}})
+}
+
+func currentUTCYear() int {
+	return time.Now().UTC().Year()
+}
+
+func (s *Server) validateCalTimezoneInstrs(w http.ResponseWriter, instrs []proppatchInstruction) bool {
+	for i := range instrs {
+		in := instrs[i]
+		if in.remove {
+			continue
+		}
+		if in.key == objectstore.CalTimezonePropKey {
+			raw := decodeXMLText(in.node.InnerXML)
+			if _, _, err := oxcical.ValidateCalendarTimezone([]byte(raw)); err != nil {
+				s.writeDAVError(w, http.StatusForbidden, nsCalDAV, "valid-calendar-data")
+				return false
+			}
+		}
+		if in.key == objectstore.CalTimezoneIDPropKey {
+			rawID := strings.TrimSpace(decodeXMLText(in.node.InnerXML))
+			if _, ok := oxcical.CanonicalZoneID(rawID); !ok {
+				s.writeDAVError(w, http.StatusForbidden, nsCalDAV, "valid-timezone")
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (s *Server) handleAvailabilityProppatch(w http.ResponseWriter, r *http.Request, mailbox string) {
@@ -312,9 +346,16 @@ func protectedRefusal(href string, instrs []proppatchInstruction) *multistatus {
 
 // applyProppatch writes every instruction to the collection's dead properties and
 // returns the property-name elements the response reports as applied.
-func applyProppatch(st *objectstore.Store, fid int64, instrs []proppatchInstruction) ([]string, error) {
+func applyProppatch(st *objectstore.Store, fid int64, isCal bool, instrs []proppatchInstruction) ([]string, error) {
 	var okNames []string
 	for _, in := range instrs {
+		if isCal && isCalendarTimezoneKey(in.key) {
+			if err := applyCalendarTimezoneInstr(st, fid, in); err != nil {
+				return nil, err
+			}
+			okNames = append(okNames, propNameElement(in.node.XMLName))
+			continue
+		}
 		if in.remove {
 			if err := st.RemoveDeadProp(fid, in.key); err != nil {
 				return nil, err
@@ -327,6 +368,48 @@ func applyProppatch(st *objectstore.Store, fid int64, instrs []proppatchInstruct
 	return okNames, nil
 }
 
+func isCalendarTimezoneKey(key string) bool {
+	return key == objectstore.CalTimezonePropKey || key == objectstore.CalTimezoneIDPropKey
+}
+
+func applyCalendarTimezoneInstr(st *objectstore.Store, fid int64, in proppatchInstruction) error {
+	if in.remove {
+		if in.key == objectstore.CalTimezonePropKey {
+			return st.RemoveCalendarTimezone(fid)
+		}
+		return st.RemoveCalendarTimezoneID(fid)
+	}
+	val := strings.TrimSpace(decodeXMLText(in.node.InnerXML))
+	if in.key == objectstore.CalTimezonePropKey {
+		norm, tzid, err := oxcical.ValidateCalendarTimezone([]byte(val))
+		if err != nil {
+			return err
+		}
+		if err := st.SetCalendarTimezone(fid, string(norm)); err != nil {
+			return err
+		}
+		if tzid != "" {
+			return st.SetCalendarTimezoneID(fid, tzid)
+		}
+		return nil
+	}
+	canon, ok := oxcical.CanonicalZoneID(val)
+	if !ok {
+		return oxcical.ErrInvalidTimezone()
+	}
+	if err := st.SetCalendarTimezoneID(fid, canon); err != nil {
+		return err
+	}
+	if loc := oxcical.ZoneByID(canon); loc != nil {
+		nowYear := currentUTCYear()
+		vtz := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//hermEX//CalDAV//EN\r\n" +
+			strings.Join(oxcical.VTimezoneNormalized(loc, nowYear, nowYear+1), "\r\n") +
+			"\r\nEND:VCALENDAR\r\n"
+		return st.SetCalendarTimezone(fid, vtz)
+	}
+	return nil
+}
+
 // applyDeadProps attaches a collection's stored dead properties to a PROPFIND prop
 // set: each is appended verbatim, and a stored DAV:displayname replaces the computed
 // one so the client's chosen label is not duplicated.
@@ -336,7 +419,7 @@ func applyDeadProps(prop *msProp, dead []objectstore.DeadProp) {
 	}
 	var b []byte
 	for _, d := range dead {
-		if d.Name == objectstore.CalAvailabilityPropKey {
+		if d.Name == objectstore.CalAvailabilityPropKey || isCalendarTimezoneKey(d.Name) {
 			continue
 		}
 		if d.Name == displayNameKey {

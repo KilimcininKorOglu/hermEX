@@ -807,6 +807,7 @@ export interface CalendarEvent {
   optionalAttendees?: string[] // OPT-PARTICIPANT attendees (required/optional distinction)
   recurrence?: string // raw RRULE value, e.g. "FREQ=WEEKLY"
   timezone?: string // IANA zone anchoring civil start/end (recurrence DST safety)
+  exDates?: string[] // RFC3339 or YYYY-MM-DD excluded recurring occurrences
   reminderMinutes?: number // reminder lead time in minutes (VALARM); absent/0 = none
   busyStatus?: number // PidLidBusyStatus: 0=free, 1=tentative, 2=busy, 3=oof, 4=working elsewhere
   sensitivity?: number // PR_SENSITIVITY: 0=normal, 2=private, 3=confidential
@@ -823,6 +824,49 @@ export interface CalendarEvent {
   readOnly?: boolean
   subscriptionId?: number
   color?: string
+}
+
+export interface SeriesConflictItem {
+  start: string
+  end: string
+}
+
+export interface SeriesTargetConflict {
+  target: string
+  status: string
+  totalChecked: number
+  acceptedCount: number
+  conflictCount: number
+  conflictPercent: number
+  conflicts: SeriesConflictItem[]
+}
+
+export interface SeriesConflictsResponse {
+  horizonDays: number
+  results: SeriesTargetConflict[]
+}
+
+export interface TimezonePreviewParticipantResult {
+  email?: string
+  timezone: string
+  localStart: string
+  localEnd: string
+  offset: string
+  tzAbbr: string
+  shiftMinutes?: number
+}
+
+export interface TimezonePreviewOccurrence {
+  startUtc: string
+  endUtc: string
+  hasDstShift: boolean
+  participants: TimezonePreviewParticipantResult[]
+}
+
+export interface TimezonePreviewResponse {
+  baseTimezone: string
+  dstShifts: number
+  occurrences: TimezonePreviewOccurrence[]
 }
 
 type CalendarEventInput = Omit<CalendarEvent, "uid"> & { uid?: string }
@@ -3814,6 +3858,33 @@ class API {
     if (params.step) q.set('step', String(params.step))
     if (params.limit) q.set('limit', String(params.limit))
     return this.get<{ suggestions?: TimeSuggestion[] }>(`/calendar/find-time?${q.toString()}`)
+  }
+
+  async checkSeriesConflicts(params: {
+    start: string
+    end?: string
+    allDay?: boolean
+    recurrence: string
+    timezone?: string
+    exDates?: string[]
+    targets: string[]
+    horizonDays?: number
+    excludeUid?: string
+  }): Promise<SeriesConflictsResponse> {
+    return this.post<SeriesConflictsResponse>('/calendar/series-conflicts', params)
+  }
+
+  async previewTimezoneDST(params: {
+    start: string
+    end?: string
+    allDay?: boolean
+    recurrence?: string
+    timezone?: string
+    exDates?: string[]
+    participants: string[]
+    horizonDays?: number
+  }): Promise<TimezonePreviewResponse> {
+    return this.post<TimezonePreviewResponse>('/calendar/timezone-preview', params)
   }
 
   exportCalendarICSUrl(calendarId: string): string {

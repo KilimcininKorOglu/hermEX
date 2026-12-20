@@ -37,7 +37,7 @@ func TestFolderRightsPresetName(t *testing.T) {
 	}
 }
 
-func TestParseSentCopyAndMeetingFlags(t *testing.T) {
+func TestParseSentCopyFlags(t *testing.T) {
 	var sc objectstore.SentCopyConfig
 	if err := parseSentCopyFlag("--send-as=on", &sc); err != nil || !sc.ForSendAs {
 		t.Errorf("parseSentCopyFlag send-as failed: %v", err)
@@ -45,13 +45,38 @@ func TestParseSentCopyAndMeetingFlags(t *testing.T) {
 	if err := parseSentCopyFlag("--exclusive=on", &sc); err != nil || !sc.Exclusive {
 		t.Errorf("parseSentCopyFlag exclusive failed: %v", err)
 	}
+}
 
+func TestParseMeetingFlags(t *testing.T) {
 	var mc objectstore.MeetingConfig
-	if err := parseMeetingFlag("--auto-accept=on", &mc); err != nil || !mc.AutoAccept {
-		t.Errorf("parseMeetingFlag auto-accept failed: %v", err)
+	valid := []string{
+		"--auto-accept=on",
+		"--decline-conflict=on",
+		"--allow-partial-series=on",
+		"--max-conflict-instances=3",
+		"--max-conflict-percent=25",
+		"--conflict-horizon-days=365",
 	}
-	if err := parseMeetingFlag("--decline-conflict=on", &mc); err != nil || !mc.DeclineConflict {
-		t.Errorf("parseMeetingFlag decline-conflict failed: %v", err)
+	for idx := range valid {
+		if err := parseMeetingFlag(valid[idx], &mc); err != nil {
+			t.Fatalf("parseMeetingFlag(%q) failed: %v", valid[idx], err)
+		}
+	}
+	want := objectstore.MeetingConfig{
+		AutoAccept:               true,
+		DeclineConflict:          true,
+		AllowPartialSeriesAccept: true,
+		MaxConflictInstances:     3,
+		MaxConflictPercent:       25,
+		ConflictHorizonDays:      365,
+	}
+	if mc != want {
+		t.Fatalf("parsed config = %+v, want %+v", mc, want)
+	}
+	for _, bad := range []string{"--max-conflict-percent=101", "--conflict-horizon-days=731"} {
+		if err := parseMeetingFlag(bad, &mc); err == nil {
+			t.Errorf("expected error for %q", bad)
+		}
 	}
 }
 

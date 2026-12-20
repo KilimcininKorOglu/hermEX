@@ -190,6 +190,10 @@ type mcpMeetingConfigIn struct {
 	DeclineConflict          bool   `json:"decline_conflict"`
 	RemoveRequestOnResponse  bool   `json:"remove_request_on_response"`
 	LeaveCancellationsUnproc bool   `json:"leave_cancellations_unprocessed"`
+	AllowPartialSeriesAccept bool   `json:"allow_partial_series_accept,omitempty"`
+	MaxConflictInstances     int32  `json:"max_conflict_instances,omitempty"`
+	MaxConflictPercent       int32  `json:"max_conflict_percent,omitempty"`
+	ConflictHorizonDays      int32  `json:"conflict_horizon_days,omitempty"`
 }
 
 type mcpUserContactIn struct {
@@ -765,6 +769,10 @@ func (s *Server) registerUserDelegationTools(srv *mcp.Server, sess mcpSession) {
 				"declineConflict":               in.DeclineConflict,
 				"removeRequestOnResponse":       in.RemoveRequestOnResponse,
 				"leaveCancellationsUnprocessed": in.LeaveCancellationsUnproc,
+				"allowPartialSeriesAccept":      in.AllowPartialSeriesAccept,
+				"maxConflictInstances":          in.MaxConflictInstances,
+				"maxConflictPercent":            in.MaxConflictPercent,
+				"conflictHorizonDays":           in.ConflictHorizonDays,
 			}
 			return http.MethodPut, "/admin/users/" + pathEscape(in.Email) + "/meeting", body, nil
 		})

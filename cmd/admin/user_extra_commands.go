@@ -541,8 +541,9 @@ func runSetMeetingConfig(c *cmdContext) {
 		log.Fatalf("hermex-admin: set-meeting-config: %v", err)
 	}
 	if len(c.args) == 2 {
-		outf("meeting config for %s: auto-accept=%t decline-recurring=%t decline-conflict=%t remove-request=%t leave-cancellations=%t\n",
-			email, cfg.AutoAccept, cfg.DeclineRecurring, cfg.DeclineConflict, cfg.RemoveRequestOnResponse, cfg.LeaveCancellationsUnprocessed)
+		outf("meeting config for %s: auto-accept=%t decline-recurring=%t decline-conflict=%t remove-request=%t leave-cancellations=%t allow-partial-series=%t max-conflict-instances=%d max-conflict-percent=%d conflict-horizon-days=%d\n",
+			email, cfg.AutoAccept, cfg.DeclineRecurring, cfg.DeclineConflict, cfg.RemoveRequestOnResponse, cfg.LeaveCancellationsUnprocessed,
+			cfg.AllowPartialSeriesAccept, cfg.MaxConflictInstances, cfg.MaxConflictPercent, cfg.ConflictHorizonDays)
 		return
 	}
 	for idx := range c.args[2:] {
@@ -557,6 +558,13 @@ func runSetMeetingConfig(c *cmdContext) {
 }
 
 func parseMeetingFlag(arg string, cfg *objectstore.MeetingConfig) error {
+	if handled, err := parseMeetingBoolFlag(arg, cfg); handled {
+		return err
+	}
+	return parseMeetingIntFlag(arg, cfg)
+}
+
+func parseMeetingBoolFlag(arg string, cfg *objectstore.MeetingConfig) (bool, error) {
 	flags := []struct {
 		prefix string
 		target *bool
@@ -566,14 +574,39 @@ func parseMeetingFlag(arg string, cfg *objectstore.MeetingConfig) error {
 		{"--decline-conflict=", &cfg.DeclineConflict},
 		{"--remove-request=", &cfg.RemoveRequestOnResponse},
 		{"--leave-cancellations=", &cfg.LeaveCancellationsUnprocessed},
+		{"--allow-partial-series=", &cfg.AllowPartialSeriesAccept},
 	}
 	for idx := range flags {
 		if val, ok := strings.CutPrefix(arg, flags[idx].prefix); ok {
 			b, err := parseOnOffFlag(val)
 			if err != nil {
-				return err
+				return true, err
 			}
 			*flags[idx].target = *b
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func parseMeetingIntFlag(arg string, cfg *objectstore.MeetingConfig) error {
+	flags := []struct {
+		prefix string
+		minVal int32
+		maxVal int32
+		target *int32
+	}{
+		{"--max-conflict-instances=", 0, 0, &cfg.MaxConflictInstances},
+		{"--max-conflict-percent=", 0, 100, &cfg.MaxConflictPercent},
+		{"--conflict-horizon-days=", 0, objectstore.MaxConflictHorizonDays, &cfg.ConflictHorizonDays},
+	}
+	for idx := range flags {
+		if val, ok := strings.CutPrefix(arg, flags[idx].prefix); ok {
+			n, err := strconv.ParseInt(strings.TrimSpace(val), 10, 32)
+			if err != nil || int32(n) < flags[idx].minVal || (flags[idx].maxVal > 0 && int32(n) > flags[idx].maxVal) {
+				return fmt.Errorf("invalid value %q for %s", val, strings.TrimSuffix(flags[idx].prefix, "="))
+			}
+			*flags[idx].target = int32(n)
 			return nil
 		}
 	}

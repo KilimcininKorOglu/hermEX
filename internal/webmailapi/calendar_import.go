@@ -55,7 +55,8 @@ func (s *Server) handleImportCalendar(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid import mode"})
 		return
 	}
-	stream, err := oxcical.ParseCalendarStream([]byte(req.ICS))
+	normalizedICS := oxcical.NormalizeCalendarTimezones([]byte(req.ICS))
+	stream, err := oxcical.ParseCalendarStream(normalizedICS)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid iCalendar data"})
 		return

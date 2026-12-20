@@ -43,6 +43,7 @@ type eventJSON struct {
 	Tracking          []attendeeStatusJSON `json:"tracking,omitempty"`          // per-attendee response status (the organizer's TrackingTab), read from the recipients' PidLidResponseStatus
 	Recurrence        string               `json:"recurrence,omitempty"`        // the RRULE value, e.g. "FREQ=WEEKLY"
 	Timezone          string               `json:"timezone,omitempty"`          // IANA zone a timed event's wall clock is kept in
+	ExDates           []string             `json:"exDates,omitempty"`           // RFC3339 or YYYY-MM-DD excluded occurrences (EXDATE)
 	// Occurrence, SeriesStart and SeriesEnd are set on the rows a windowed listing
 	// expands a series into: Occurrence is the instance's generated instant (its
 	// RECURRENCE-ID), and SeriesStart and SeriesEnd are the series' own first span,
@@ -293,6 +294,7 @@ func buildICal(e eventJSON, organizer string, seq int) []byte {
 	if validRRule(e.Recurrence) {
 		lines = append(lines, "RRULE:"+e.Recurrence)
 	}
+	lines = append(lines, exDateLines(e.ExDates, e.AllDay, loc)...)
 	lines = append(lines, "SEQUENCE:"+strconv.Itoa(seq))
 	if organizer != "" {
 		lines = append(lines, "ORGANIZER:mailto:"+organizer)
@@ -410,6 +412,7 @@ func icalToEvent(ics []byte, id int64) eventJSON {
 	e.Description = icalValue(ics, "DESCRIPTION")
 	e.Location = icalValue(ics, "LOCATION")
 	e.Recurrence = icalValue(ics, "RRULE")
+	e.ExDates = icalExDates(ics)
 	icalSpan(ics, &e)
 	if v := icalValue(ics, "TRIGGER"); v != "" {
 		// A VALARM trigger is an iCal duration like "-PT15M"; the lead time in

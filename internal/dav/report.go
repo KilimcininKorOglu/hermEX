@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"hermex/internal/directory"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 	"hermex/internal/oxcical"
@@ -21,13 +22,15 @@ import (
 // element name selects the report; href children drive addressbook-multiget and
 // sync-token drives sync-collection.
 type reportReq struct {
-	XMLName   xml.Name
-	Hrefs     []string     `xml:"href"`
-	SyncToken string       `xml:"sync-token"`
-	Filter    *filter      `xml:"filter"`
-	TimeRange *timeRange   `xml:"time-range"`         // free-busy-query's direct time-range child
-	CalData   *calDataReq  `xml:"prop>calendar-data"` // the requested calendar-data shaping
-	AddrData  *addrDataReq `xml:"prop>address-data"`  // the requested address-data shaping
+	XMLName    xml.Name
+	Hrefs      []string     `xml:"href"`
+	SyncToken  string       `xml:"sync-token"`
+	Filter     *filter      `xml:"filter"`
+	TimeRange  *timeRange   `xml:"time-range"`         // free-busy-query's direct time-range child
+	Timezone   string       `xml:"timezone"`           // RFC 4791 §9.8 CALDAV:timezone
+	TimezoneID string       `xml:"timezone-id"`        // RFC 7809 §6.2 CALDAV:timezone-id
+	CalData    *calDataReq  `xml:"prop>calendar-data"` // the requested calendar-data shaping
+	AddrData   *addrDataReq `xml:"prop>address-data"`  // the requested address-data shaping
 }
 
 // addrDataReq is the CARDDAV:address-data element of a REPORT, selecting which vCard
@@ -164,7 +167,10 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request, caller, ma
 		return
 	}
 	defer s.closeStore(target.st)
-	s.dispatchReport(w, caller, target, req)
+	if target.isCal {
+		w.Header().Add("Vary", "CalDAV-Timezones")
+	}
+	s.dispatchReport(w, r, caller, target, req)
 }
 
 // reportTarget is the collection a member-level REPORT runs against.
@@ -241,21 +247,23 @@ func (s *Server) openReportCollection(w http.ResponseWriter, r *http.Request, ma
 }
 
 // dispatchReport runs the member-level report the request body names.
-func (s *Server) dispatchReport(w http.ResponseWriter, caller string, t reportTarget, req reportReq) {
+func (s *Server) dispatchReport(w http.ResponseWriter, r *http.Request, caller string, t reportTarget, req reportReq) {
 	allowPriv := canViewDAVPrivate(t.st, t.user, caller)
+	omitTZ := omitStandardTimezones(r)
+	reportZone := s.resolveReportZone(t.st, t.fid, t.user, req)
 	switch req.XMLName.Local {
 	case "addressbook-multiget":
 		s.reportMultiget(w, t.st, t.fid, req.Hrefs, req.AddrData, allowPriv)
 	case "addressbook-query":
 		s.reportQueryOrSync(w, t.st, t.user, t.coll, t.fid, 0, false, req.Filter, req.AddrData, allowPriv)
 	case "calendar-multiget":
-		s.reportCalMultiget(w, t.st, t.user, t.fid, req.Hrefs, req.CalData, allowPriv)
+		s.reportCalMultiget(w, t.st, t.user, t.fid, req.Hrefs, req.CalData, allowPriv, omitTZ)
 	case "calendar-query":
-		s.reportCalQueryOrSync(w, t.st, t.user, t.coll, t.fid, 0, false, req.Filter, req.CalData, allowPriv)
+		s.reportCalQueryOrSync(w, t.st, t.user, t.coll, t.fid, 0, false, req.Filter, req.CalData, allowPriv, omitTZ, reportZone)
 	case "free-busy-query":
 		s.handleFreeBusy(w, t.st, t.fid, req.TimeRange)
 	case "sync-collection":
-		s.reportSync(w, t, parseSyncToken(req.SyncToken), allowPriv)
+		s.reportSync(w, t, parseSyncToken(req.SyncToken), allowPriv, omitTZ, reportZone)
 	case "acl-principal-prop-set":
 		s.reportACLPrincipalPropSet(w, t)
 	default:
@@ -263,10 +271,34 @@ func (s *Server) dispatchReport(w http.ResponseWriter, caller string, t reportTa
 	}
 }
 
+func (s *Server) resolveReportZone(st *objectstore.Store, fid int64, user string, req reportReq) *time.Location {
+	if req.TimezoneID != "" {
+		if loc := oxcical.ZoneByID(req.TimezoneID); loc != nil {
+			return loc
+		}
+	}
+	if req.Timezone != "" {
+		if _, tzid, err := oxcical.ValidateCalendarTimezone([]byte(req.Timezone)); err == nil {
+			if loc := oxcical.ZoneByID(tzid); loc != nil {
+				return loc
+			}
+		}
+	}
+	if tzid, ok, err := st.GetCalendarTimezoneID(fid); err == nil && ok {
+		if loc := oxcical.ZoneByID(tzid); loc != nil {
+			return loc
+		}
+	}
+	if loc := directory.UserZone(s.accounts, user); loc != nil {
+		return loc
+	}
+	return time.UTC
+}
+
 // reportSync runs sync-collection against whichever collection kind the path named.
-func (s *Server) reportSync(w http.ResponseWriter, t reportTarget, since uint64, allowPriv bool) {
+func (s *Server) reportSync(w http.ResponseWriter, t reportTarget, since uint64, allowPriv, omitTZ bool, reportZone *time.Location) {
 	if t.isCal {
-		s.reportCalQueryOrSync(w, t.st, t.user, t.coll, t.fid, since, true, nil, nil, allowPriv)
+		s.reportCalQueryOrSync(w, t.st, t.user, t.coll, t.fid, since, true, nil, nil, allowPriv, omitTZ, reportZone)
 		return
 	}
 	s.reportQueryOrSync(w, t.st, t.user, t.coll, t.fid, since, true, nil, nil, allowPriv)
@@ -444,7 +476,7 @@ func addressDataResponse(href string, cn uint64, data string) msResponse {
 
 // reportCalMultiget returns calendar-data for each requested href, mirroring
 // reportMultiget for the Calendar folder.
-func (s *Server) reportCalMultiget(w http.ResponseWriter, st *objectstore.Store, user string, fid int64, hrefs []string, cd *calDataReq, allowPriv bool) {
+func (s *Server) reportCalMultiget(w http.ResponseWriter, st *objectstore.Store, user string, fid int64, hrefs []string, cd *calDataReq, allowPriv, omitTZ bool) {
 	ms := &multistatus{}
 	for _, h := range hrefs {
 		name := path.Base(strings.TrimRight(h, "/"))
@@ -469,12 +501,21 @@ func (s *Server) reportCalMultiget(w http.ResponseWriter, st *objectstore.Store,
 			s.davError(w, err, http.StatusInternalServerError)
 			return
 		}
-		ms.Responses = append(ms.Responses, calendarDataResponse(h, obj.ChangeNumber, cd.bound(data)))
+		shaped := shapeCalData(cd, data, omitTZ)
+		ms.Responses = append(ms.Responses, calendarDataResponse(h, obj.ChangeNumber, shaped))
 	}
 	s.writeMultistatus(w, ms)
 }
 
-func (s *Server) reportCalQueryOrSync(w http.ResponseWriter, st *objectstore.Store, user, coll string, fid int64, sinceToken uint64, sync bool, filt *filter, cd *calDataReq, allowPriv bool) {
+func shapeCalData(cd *calDataReq, data string, omitTZ bool) string {
+	shaped := cd.bound(data)
+	if omitTZ {
+		shaped = string(oxcical.StripStandardVTimezones([]byte(shaped)))
+	}
+	return shaped
+}
+
+func (s *Server) reportCalQueryOrSync(w http.ResponseWriter, st *objectstore.Store, user, coll string, fid int64, sinceToken uint64, sync bool, filt *filter, cd *calDataReq, allowPriv, omitTZ bool, reportZone *time.Location) {
 	objs, err := calQueryObjects(st, fid, sync, filt)
 	if err != nil {
 		s.davError(w, err, http.StatusInternalServerError)
@@ -491,11 +532,11 @@ func (s *Server) reportCalQueryOrSync(w http.ResponseWriter, st *objectstore.Sto
 			return
 		}
 		// calendar-query: skip objects that do not satisfy the filter (RFC 4791 §9.7).
-		if !calendarMatches(filt, data) {
+		if !calendarMatchesWithZone(filt, data, reportZone) {
 			continue
 		}
 		href := calObjectPathColl(user, coll, name)
-		ms.Responses = append(ms.Responses, calendarDataResponse(href, o.ChangeNumber, cd.bound(data)))
+		ms.Responses = append(ms.Responses, calendarDataResponse(href, o.ChangeNumber, shapeCalData(cd, data, omitTZ)))
 	}
 	if sync {
 		href := func(id int64) string {
@@ -618,7 +659,33 @@ func calQueryObjects(st *objectstore.Store, fid int64, sync bool, filt *filter) 
 	if !ok {
 		return st.ListFolderObjects(fid)
 	}
-	return st.ListFolderObjectsInWindow(fid, startTag, endTag, start, end)
+	inWin, err := st.ListFolderObjectsInWindow(fid, startTag, endTag, start, end)
+	if err != nil {
+		return nil, err
+	}
+	ids, nErr := st.GetNamedPropIDs(false, []mapi.PropertyName{mapi.NameRecurring})
+	if nErr != nil || len(ids) != 1 || ids[0] == 0 {
+		return inWin, nil
+	}
+	recurObjs, rErr := st.ListFolderObjectsWithFlag(fid, mapi.MakeTag(ids[0], mapi.PtBoolean))
+	if rErr != nil {
+		return inWin, nil
+	}
+	return mergeDAVFolderObjects(inWin, recurObjs), nil
+}
+
+func mergeDAVFolderObjects(a, b []objectstore.FolderObject) []objectstore.FolderObject {
+	seen := make(map[int64]bool, len(a))
+	for i := range a {
+		seen[a[i].ID] = true
+	}
+	for i := range b {
+		if !seen[b[i].ID] {
+			seen[b[i].ID] = true
+			a = append(a, b[i])
+		}
+	}
+	return a
 }
 
 // soleEventTimeRange returns the time-range of a filter shaped exactly as

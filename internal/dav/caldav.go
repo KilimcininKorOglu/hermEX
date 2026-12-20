@@ -58,13 +58,9 @@ func (s *Server) handleCalGet(w http.ResponseWriter, r *http.Request, caller, ma
 		s.davError(w, err, http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "text/calendar; charset=utf-8")
-	w.Header().Set("ETag", etag(obj.ChangeNumber))
-	w.Header().Set("Cache-Control", objectCacheControl)
-	// A scheduling object (one carrying an ORGANIZER, stored with recipients) also
-	// reports its CALDAV:schedule-tag (RFC 6638 8.2); a plain appointment does not.
-	if eventsCollection(fid) && msgIsScheduling(msg) {
-		w.Header().Set("Schedule-Tag", scheduleTag(obj.ChangeNumber))
+	writeCalGetHeaders(w, r, obj.ChangeNumber, eventsCollection(fid) && msgIsScheduling(msg))
+	if omitStandardTimezones(r) {
+		ics = oxcical.StripStandardVTimezones(ics)
 	}
 	if r.Method == http.MethodHead {
 		w.WriteHeader(http.StatusOK)
@@ -73,6 +69,16 @@ func (s *Server) handleCalGet(w http.ResponseWriter, r *http.Request, caller, ma
 	// The daemon stamps X-Content-Type-Options: nosniff and the Content-Type is set
 	// explicitly, so the bytes are never interpreted as a document.
 	s.writeBody(w, ics)
+}
+
+func writeCalGetHeaders(w http.ResponseWriter, r *http.Request, changeNum uint64, scheduling bool) {
+	w.Header().Set("Content-Type", "text/calendar; charset=utf-8")
+	w.Header().Set("ETag", etag(changeNum))
+	w.Header().Set("Cache-Control", objectCacheControl)
+	w.Header().Add("Vary", "CalDAV-Timezones")
+	if scheduling && r != nil {
+		w.Header().Set("Schedule-Tag", scheduleTag(changeNum))
+	}
 }
 
 // exportCalObject serializes a stored object as the iCalendar its collection
@@ -145,6 +151,9 @@ func (s *Server) prepareCalPutBody(w http.ResponseWriter, r *http.Request, st *o
 	if err != nil {
 		s.davError(w, err, http.StatusBadRequest)
 		return nil, nil, nil, false
+	}
+	if eventsCollection(fid) {
+		body = oxcical.NormalizeCalendarTimezones(body)
 	}
 	incomingIDs := oxcical.ExtractManagedAttachIDs(body)
 	if !eventsCollection(fid) {
@@ -424,6 +433,15 @@ func calDeletePrecondition(r *http.Request, obj objectstore.FolderObject) (strin
 // the Schedule-Reply: F header (RFC 6638 8.1); absent or T means send the reply.
 func scheduleReplyF(r *http.Request) bool {
 	return strings.EqualFold(strings.TrimSpace(r.Header.Get("Schedule-Reply")), "F")
+}
+
+// omitStandardTimezones reports whether the client requested RFC 7809
+// CalDAV-Timezones: F (omitting standard IANA VTIMEZONE blocks).
+func omitStandardTimezones(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(r.Header.Get("CalDAV-Timezones")), "F")
 }
 
 // isSchedulingBody reports whether an iCalendar body is a scheduling object resource:

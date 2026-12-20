@@ -141,14 +141,15 @@ func importedUID(vev *icomp) string {
 	return generatedUID(vev)
 }
 
-// importRecurring preserves a recurring event's body verbatim and stores what
-// listing needs. A series master (carrying RRULE) is also marked PidLidRecurring
-// and gets the MS-OXOCAL AppointmentRecurrencePattern blob Outlook reads in
-// PidLidAppointmentRecur, with the occurrences EXDATE removes and the ones its
-// RECURRENCE-ID overrides move; an override (RECURRENCE-ID only) is an exception
-// instance and carries neither.
+// importRecurring preserves a recurring event's body with canonical VTIMEZONE
+// definitions and stores what listing needs. A series master (carrying RRULE) is
+// also marked PidLidRecurring and gets the MS-OXOCAL AppointmentRecurrencePattern
+// blob Outlook reads in PidLidAppointmentRecur, with the occurrences EXDATE removes
+// and the ones its RECURRENCE-ID overrides move; an override (RECURRENCE-ID only)
+// is an exception instance and carries neither.
 func importRecurring(p *mapi.PropertyValues, named map[mapi.PropertyName]mapi.PropTag, cal, vev *icomp, raw []byte) {
-	p.Set(mapi.PrIcalOriginal, append([]byte(nil), raw...))
+	normalized := NormalizeCalendarTimezones(raw)
+	p.Set(mapi.PrIcalOriginal, append([]byte(nil), normalized...))
 	// The span stored is the first instance's, as for a single event: a MAPI
 	// reader takes the series' start, end and all-day flag from the master.
 	importTimes(p, named, vev)

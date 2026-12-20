@@ -93,6 +93,9 @@ type series struct {
 	dur     time.Duration
 	rec     Recurrence
 	hasRule bool
+	// vzone is set when DTSTART relies on an inline VTIMEZONE rather than a named
+	// tzdata location, so generated occurrences recompute DST offsets per date.
+	vzone *vzone
 	// periods holds the own duration of each instance an RDATE PERIOD adds,
 	// keyed by instantKey.
 	periods map[string]time.Duration
@@ -127,7 +130,7 @@ func seriesShape(master *icomp) (series, bool) {
 		// across a daylight saving switch rather than keeping its UTC offset.
 		start = start.In(dtstart.loc)
 	}
-	s := series{start: start, allDay: allDay, periods: addedPeriods(master, allDay)}
+	s := series{start: start, allDay: allDay, vzone: dtstart.vzone, periods: addedPeriods(master, allDay)}
 	switch rrule := master.prop("RRULE"); {
 	case rrule != nil:
 		rec, ok := parseRRule(rrule.value)
@@ -162,7 +165,7 @@ func seriesInstants(master *icomp, s series, skip map[string]bool, rangeStart, r
 	inRange := func(t time.Time) bool { return !t.Before(rangeStart) && t.Before(rangeEnd) }
 	if s.hasRule {
 		for _, t := range s.rec.Occurrences(s.start, rangeStart, rangeEnd, 4096) {
-			add(t)
+			add(s.applyVZone(t))
 		}
 	} else if inRange(s.start) {
 		// A rule expansion already yields DTSTART; an RDATE-only set states it
@@ -176,6 +179,21 @@ func seriesInstants(master *icomp, s series, skip map[string]bool, rangeStart, r
 	}
 	slices.SortFunc(out, func(a, b time.Time) int { return a.Compare(b) })
 	return out
+}
+
+// applyVZone rebinds a generated wall-clock occurrence to the inline VTIMEZONE
+// offset in effect on that occurrence's own date, preventing DST drift when a
+// stream uses a custom VTIMEZONE instead of an IANA zone name.
+func (s series) applyVZone(t time.Time) time.Time {
+	if s.allDay || s.vzone == nil {
+		return t
+	}
+	wall := time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), 0, time.UTC)
+	off, ok := s.vzone.offsetAt(wall)
+	if !ok {
+		return t
+	}
+	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), 0, time.FixedZone(s.vzone.tzid, off))
 }
 
 // overlappingInstants returns the generated instants whose instance overlaps
@@ -230,19 +248,27 @@ func addedDates(master *icomp, allDay bool) []addedDate {
 	return out
 }
 
-// readAddedDate parses one RDATE value of line l.
+// exdates in expand.go now resolve each list entry against vzone individually when needed.
+// readAddedDate reads one RDATE value of line l, resolving its zone per entry so
+// list values spanning a DST switch take each entry's own UTC offset.
 func readAddedDate(l *iline, v string, isPeriod, allDay bool) (addedDate, bool) {
+	entryLoc := l.loc
+	if l.vzone != nil {
+		if perLoc := l.vzone.at(v); perLoc != nil {
+			entryLoc = perLoc
+		}
+	}
 	if !isPeriod {
 		if strings.Contains(v, "/") {
 			return addedDate{}, false
 		}
-		t, ok := parseICalInstant(&iline{name: "RDATE", params: l.params, value: v, loc: l.loc})
+		t, ok := parseICalInstant(&iline{name: "RDATE", params: l.params, value: v, loc: entryLoc, vzone: l.vzone})
 		return addedDate{at: t}, ok
 	}
 	if allDay {
 		return addedDate{}, false
 	}
-	start, dur, ok := parsePeriodValue(l, v)
+	start, dur, ok := parsePeriodValue(&iline{name: "RDATE", params: l.params, value: v, loc: entryLoc, vzone: l.vzone}, v)
 	return addedDate{at: start, dur: dur, period: true}, ok
 }
 

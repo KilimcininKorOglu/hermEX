@@ -233,6 +233,9 @@ type Reply struct {
 	HTML bool
 	// Proposal is a new time the attendee asks for, or nil.
 	Proposal *Proposal
+	// Comment is attached as the RFC 5545 COMMENT property on the outgoing iTIP
+	// REPLY VEVENT (used for partial recurring conflict summaries).
+	Comment string
 	// Instance is the original start of the one occurrence of a series the
 	// response is for. The zero time answers the whole meeting.
 	Instance time.Time
@@ -272,11 +275,15 @@ type identity struct {
 // behalf. It never clears the request mail: the reader has not seen the invitation
 // yet, and a message that disappears without anyone acting on it is one they can
 // no longer find.
-func respondAutomatically(st *objectstore.Store, accounts directory.Accounts, spool *relay.Spool, sender string, messageID int64, response int32, send bool) (int64, error) {
-	return respond(st, accounts, spool, identity{attendee: sender, actor: sender}, messageID, response, Reply{Send: send}, false)
+func respondAutomaticallyWithFile(st *objectstore.Store, accounts directory.Accounts, spool *relay.Spool, sender string, messageID int64, response int32, reply Reply, fileReq *oxcmail.Message) (int64, error) {
+	return respondWithFile(st, accounts, spool, identity{attendee: sender, actor: sender}, messageID, response, reply, false, fileReq)
 }
 
 func respond(st *objectstore.Store, accounts directory.Accounts, spool *relay.Spool, who identity, messageID int64, response int32, reply Reply, userAction bool) (int64, error) {
+	return respondWithFile(st, accounts, spool, who, messageID, response, reply, userAction, nil)
+}
+
+func respondWithFile(st *objectstore.Store, accounts directory.Accounts, spool *relay.Spool, who identity, messageID int64, response int32, reply Reply, userAction bool, fileReq *oxcmail.Message) (int64, error) {
 	tags, err := ResolveTags(st)
 	if err != nil {
 		return 0, err
@@ -289,7 +296,6 @@ func respond(st *objectstore.Store, accounts directory.Accounts, spool *relay.Sp
 		return respondToInstance(st, accounts, spool, who, req, response, reply)
 	}
 	now := mapi.UnixToNTTime(time.Now())
-
 	if err := st.ModifyMessageProperties(messageID, mapi.PropertyValues{
 		{Tag: tags.Resp, Value: response},
 		{Tag: tags.Reply, Value: now},
@@ -298,16 +304,8 @@ func respond(st *objectstore.Store, accounts directory.Accounts, spool *relay.Sp
 	}); err != nil {
 		return 0, err
 	}
-
-	var calendarID int64
-	if response == ResponseDeclined {
-		// Declining takes the meeting off the calendar: remove any appointment a
-		// prior accept or tentative filed (the reference's doDecline deletes the
-		// calendar items matching the meeting's UID).
-		if err := removeAppointment(st, req, tags); err != nil {
-			return 0, err
-		}
-	} else if calendarID, err = file(st, req, tags, response, now); err != nil {
+	calendarID, err := applyResponseToCalendar(st, req, fileReq, tags, response, now)
+	if err != nil {
 		return 0, err
 	}
 	if reply.Send {
@@ -315,12 +313,19 @@ func respond(st *objectstore.Store, accounts directory.Accounts, spool *relay.Sp
 			return 0, err
 		}
 	}
-	// The cleanup is a courtesy and runs after the response is already recorded,
-	// the appointment booked or removed, and the organizer told. Failing the call
-	// here would report failure for work that completed, and a client retry would
-	// send the organizer a second reply, so the failure is logged and swallowed.
 	clearAnsweredRequest(st, req, tags, messageID, userAction)
 	return calendarID, nil
+}
+
+func applyResponseToCalendar(st *objectstore.Store, req, fileReq *oxcmail.Message, tags Tags, response int32, now uint64) (int64, error) {
+	if response == ResponseDeclined {
+		return 0, removeAppointment(st, req, tags)
+	}
+	target := req
+	if fileReq != nil {
+		target = fileReq
+	}
+	return file(st, target, tags, response, now)
 }
 
 // clearAnsweredRequest takes the answered request out of the Inbox, but only for
@@ -733,6 +738,11 @@ func notifyOrganizer(st *objectstore.Store, accounts directory.Accounts, spool *
 	ical, err := oxcical.Export(respMsg, oxcical.Options{Resolver: st.GetNamedPropIDs})
 	if err != nil {
 		return err
+	}
+	if reply.Comment != "" {
+		if withComment, ok := oxcical.WithComment(ical, reply.Comment); ok {
+			ical = withComment
+		}
 	}
 	oxcmail.EnsureMessageID(&respMsg.Props)
 	raw, err := oxcmail.Export(respMsg, oxcmail.Options{Resolver: st.GetNamedPropIDs, CalendarBody: ical, CalendarMethod: "REPLY"})

@@ -60,8 +60,8 @@ func eventLocation(e eventJSON) *time.Location {
 	return oxcical.ZoneByID(e.Timezone)
 }
 
-// vTimezoneLines returns the VTIMEZONE a TZID in the event needs (RFC 5545
-// section 3.6.5), describing the zone in the year the event starts.
+// vTimezoneLines returns the normalized VTIMEZONE a TZID in the event needs
+// (RFC 5545 section 3.6.5), describing the zone across the event's year span.
 func vTimezoneLines(loc *time.Location, start string) []string {
 	if loc == nil {
 		return nil
@@ -70,7 +70,82 @@ func vTimezoneLines(loc *time.Location, start string) []string {
 	if err != nil {
 		return nil
 	}
-	return oxcical.VTimezone(loc, t.In(loc).Year())
+	y := t.In(loc).Year()
+	return oxcical.VTimezoneNormalized(loc, y, y+1)
+}
+
+func exDateLines(exDates []string, allDay bool, loc *time.Location) []string {
+	if len(exDates) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(exDates))
+	var out []string
+	for i := range exDates {
+		raw := strings.TrimSpace(exDates[i])
+		if raw == "" {
+			continue
+		}
+		line := formatSingleExDateLine(raw, allDay, loc)
+		if line != "" && !seen[line] {
+			seen[line] = true
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+func formatSingleExDateLine(raw string, allDay bool, loc *time.Location) string {
+	if allDay {
+		if len(raw) >= 10 {
+			if t, err := time.Parse("2006-01-02", raw[:10]); err == nil {
+				return "EXDATE;VALUE=DATE:" + t.Format("20060102")
+			}
+		}
+		return ""
+	}
+	t, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return ""
+	}
+	if loc != nil {
+		return "EXDATE;TZID=" + loc.String() + ":" + t.In(loc).Format("20060102T150405")
+	}
+	return "EXDATE:" + t.UTC().Format("20060102T150405Z")
+}
+
+func icalExDates(ics []byte) []string {
+	inEvent := false
+	var out []string
+	for line := range strings.SplitSeq(string(ics), "\n") {
+		line = strings.TrimRight(line, "\r")
+		if strings.EqualFold(line, "BEGIN:VEVENT") {
+			inEvent = true
+			continue
+		}
+		if !inEvent {
+			continue
+		}
+		if strings.EqualFold(line, "END:VEVENT") {
+			break
+		}
+		key, val, found := strings.Cut(line, ":")
+		if !found {
+			continue
+		}
+		base, params := key, ""
+		if semi := strings.IndexByte(key, ';'); semi >= 0 {
+			base, params = key[:semi], key[semi:]
+		}
+		if !strings.EqualFold(base, "EXDATE") {
+			continue
+		}
+		for item := range strings.SplitSeq(val, ",") {
+			if parsed := fromICalTimeIn(item, params); parsed.value != "" {
+				out = append(out, parsed.value)
+			}
+		}
+	}
+	return out
 }
 
 // icalTimeIn renders a DTSTART or DTEND value after its property name: the wall

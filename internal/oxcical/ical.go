@@ -24,6 +24,7 @@ type iline struct {
 	params map[string][]string
 	value  string
 	loc    *time.Location
+	vzone  *vzone
 }
 
 // icomp is one parsed iCalendar component (VCALENDAR, VEVENT, VTIMEZONE, VALARM,

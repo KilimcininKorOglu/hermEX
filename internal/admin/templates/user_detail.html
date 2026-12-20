@@ -287,6 +287,13 @@
 <label class="check"><input type="checkbox" name="autoaccept"{{if .Meeting.AutoAccept}} checked{{end}}> {{t "userDetail.autoAccept"}}</label>
 <label class="check"><input type="checkbox" name="declinerecurring"{{if .Meeting.DeclineRecurring}} checked{{end}}> {{t "userDetail.declineRecurring"}}</label>
 <label class="check"><input type="checkbox" name="declineconflict"{{if .Meeting.DeclineConflict}} checked{{end}}> {{t "userDetail.declineConflict"}}</label>
+<label class="check"><input type="checkbox" name="allowpartialseriesaccept"{{if .Meeting.AllowPartialSeriesAccept}} checked{{end}}> {{t "userDetail.allowPartialSeriesAccept"}}</label>
+<div class="form-grid cols-3">
+<label>{{t "userDetail.maxConflictInstances"}} <input type="number" name="maxconflictinstances" value="{{.Meeting.MaxConflictInstances}}" min="0"></label>
+<label>{{t "userDetail.maxConflictPercent"}} <input type="number" name="maxconflictpercent" value="{{.Meeting.MaxConflictPercent}}" min="0" max="100"></label>
+<label>{{t "userDetail.conflictHorizonDays"}} <input type="number" name="conflicthorizondays" value="{{.Meeting.ConflictHorizonDays}}" min="0" max="730"></label>
+</div>
+<p class="hint">{{t "userDetail.partialSeriesHint"}}</p>
 <p class="hint">{{t "userDetail.autoAcceptHint"}}</p>
 <label class="check"><input type="checkbox" name="removerequest"{{if .Meeting.RemoveRequestOnResponse}} checked{{end}}> {{t "userDetail.removeRequest"}}</label>
 <p class="hint">{{t "userDetail.removeRequestHint"}}</p>

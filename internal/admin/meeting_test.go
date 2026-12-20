@@ -127,3 +127,43 @@ func TestUIUserMeetingProcessesCancellations(t *testing.T) {
 		t.Errorf("JSON PUT stored %+v, want cancellations left unprocessed", store.setMeetingConfig)
 	}
 }
+
+func TestAdminMeetingPartialSeriesSettingsAndBounds(t *testing.T) {
+	store := &fakeStore{}
+	ts := adminServerStore(t, folderUserDir(), store)
+	session, csrf := loginCookies(t, ts)
+
+	wantStatus(t, authedPUT(t, ts, "/admin/users/alice@hermex.test/meeting", session, csrf,
+		`{"autoAccept":true,"declineConflict":true,"allowPartialSeriesAccept":true,"maxConflictInstances":3,"maxConflictPercent":40,"conflictHorizonDays":180}`),
+		http.StatusNoContent, "set partial series meeting")
+	want := objectstore.MeetingConfig{
+		AutoAccept:               true,
+		DeclineConflict:          true,
+		AllowPartialSeriesAccept: true,
+		MaxConflictInstances:     3,
+		MaxConflictPercent:       40,
+		ConflictHorizonDays:      180,
+	}
+	if store.setMeetingConfig != want {
+		t.Fatalf("stored meeting = %+v, want %+v", store.setMeetingConfig, want)
+	}
+	wantStatus(t, authedPUT(t, ts, "/admin/users/alice@hermex.test/meeting", session, csrf,
+		`{"maxConflictPercent":120}`), http.StatusBadRequest, "percent over 100")
+	wantStatus(t, authedPUT(t, ts, "/admin/users/alice@hermex.test/meeting", session, csrf,
+		`{"conflictHorizonDays":900}`), http.StatusBadRequest, "horizon over 730")
+	body := wantBody(t, htmxPUT(t, ts, "/admin/ui/users/alice@hermex.test/meeting", session, csrf, url.Values{
+		"autoaccept":               {"on"},
+		"declineconflict":          {"on"},
+		"allowpartialseriesaccept": {"on"},
+		"maxconflictinstances":     {"2"},
+		"maxconflictpercent":       {"30"},
+		"conflicthorizondays":      {"90"},
+		"processcancellations":     {"on"},
+	}), http.StatusOK, "ui partial series save")
+	if !strings.Contains(body, "Saved") {
+		t.Fatalf("ui partial save failed: %s", body)
+	}
+	if !store.setMeetingConfig.AllowPartialSeriesAccept || store.setMeetingConfig.ConflictHorizonDays != 90 {
+		t.Fatalf("ui partial save stored %+v", store.setMeetingConfig)
+	}
+}
