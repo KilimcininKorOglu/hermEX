@@ -59,6 +59,7 @@ ALL_SUITES = (
     "meeting_polls",
     "voting_buttons",
     "workspaces",
+    "inbound_routes",
 )
 
 ADMIN_REQUIRED_SUITES = frozenset({
@@ -96,6 +97,7 @@ ADMIN_REQUIRED_SUITES = frozenset({
     "structured_cards",
     "meeting_polls",
     "workspaces",
+    "inbound_routes",
 })
 
 HOST_SUITES = {"smtp": "smtp_test.py", "imap": "imap_test.py", "pop3": "pop3_test.py", "sieve": "sieve_test.py"}

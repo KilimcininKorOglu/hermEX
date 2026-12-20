@@ -97,6 +97,7 @@
     "mailboxFailures": "Posta kutusu hataları",
     "observability": "Gözlemlenebilirlik ve Alarmlar",
     "webhooks": "Webhook'lar",
+    "inboundRoutes": "Gelen Yönlendirmeler",
     "backups": "Yedeklemeler",
     "mcpTokens": "MCP token'ları",
     "changePassword": "Hesabım"

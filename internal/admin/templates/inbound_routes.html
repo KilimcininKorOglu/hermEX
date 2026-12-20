@@ -1,0 +1,147 @@
+{{define "inbound_routes.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "inboundRoutes.title"}}</h1><p class="page-desc">{{t "inboundRoutes.desc"}}</p></div></header>
+{{template "inbound-routes-panel" .}}
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "inbound-routes-panel"}}<div id="inbound-routes-panel" class="stack">
+{{template "notice" .Notice}}
+{{if .ErrorDetail}}<p class="error">{{.ErrorDetail}}</p>{{end}}
+{{if .NewRouteSecret}}
+<section class="card">
+<p class="ok"><strong>{{t "inboundRoutes.secretOnce"}}</strong></p>
+<pre class="dns-record">{{.NewRouteSecret}}</pre>
+</section>
+{{end}}
+
+{{if .CanWrite}}
+<section class="card">
+{{template "card-head" (dict "Icon" "send" "Title" "inboundRoutes.createTitle" "Desc" "inboundRoutes.createDesc")}}
+<form class="form-grid" hx-post="/admin/ui/inbound-routes" hx-target="#inbound-routes-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "inboundRoutes.name"}} <input type="text" name="name" required placeholder="Support Jira"></label>
+<label>{{t "inboundRoutes.domain"}}
+<select name="domain_id" required>
+{{range .Domains}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+</select></label>
+<label>{{t "inboundRoutes.recipientPattern"}} <input type="text" name="recipient_pattern" required placeholder="support+ticket@example.com"></label>
+<label>{{t "inboundRoutes.senderPattern"}} <input type="text" name="sender_pattern" placeholder="*@customer.com"></label>
+<label>{{t "inboundRoutes.subjectPattern"}} <input type="text" name="subject_pattern" placeholder="re:invoice|INV-"></label>
+<label>{{t "inboundRoutes.deliveryMode"}}
+<select name="delivery_mode">
+<option value="copy">{{t "inboundRoutes.modeCopy"}}</option>
+<option value="consume">{{t "inboundRoutes.modeConsume"}}</option>
+</select></label>
+<label>{{t "inboundRoutes.template"}}
+<select name="template">
+<option value="generic">generic</option>
+<option value="github_issue">github_issue</option>
+<option value="jira_issue">jira_issue</option>
+<option value="linear_issue">linear_issue</option>
+<option value="erp_invoice">erp_invoice</option>
+</select></label>
+<label>{{t "inboundRoutes.attachmentMode"}}
+<select name="attachment_mode">
+<option value="metadata_only">metadata_only</option>
+<option value="signed_url">signed_url</option>
+<option value="inline_base64">inline_base64</option>
+</select></label>
+<label>{{t "inboundRoutes.targetURL"}} <input type="url" name="target_url" required placeholder="https://api.example.com/hook"></label>
+<label>{{t "inboundRoutes.priority"}} <input type="number" name="priority" value="100"></label>
+<label>{{t "inboundRoutes.maxAttempts"}} <input type="number" min="1" max="10" name="max_attempts" value="5"></label>
+<label>{{t "inboundRoutes.authHeader"}} <input type="text" name="auth_header" placeholder="Authorization: Bearer ..."></label>
+<label>{{t "inboundRoutes.customHeaders"}} <input type="text" name="custom_headers" placeholder="X-Source: mail"></label>
+<label class="full">{{t "inboundRoutes.templateConfig"}} <input type="text" name="template_config" placeholder='{"project_key":"SUP"}'></label>
+<label class="check"><input type="checkbox" name="skip_spam" value="1" checked> {{t "inboundRoutes.skipSpam"}}</label>
+<label class="check"><input type="checkbox" name="require_attachment" value="1"> {{t "inboundRoutes.requireAttachment"}}</label>
+<label class="check"><input type="checkbox" name="stop_processing" value="1"> {{t "inboundRoutes.stopProcessing"}}</label>
+{{if .CanGlobal}}<label class="check"><input type="checkbox" name="allow_internal" value="1"> {{t "inboundRoutes.allowInternal"}}</label>{{end}}
+<label class="check"><input type="checkbox" name="enabled" value="1" checked> {{t "inboundRoutes.enabled"}}</label>
+<div class="actions full">
+<button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "plus"}}"/></svg>{{t "inboundRoutes.addRoute"}}</button>
+{{if .CanGlobal}}
+<button type="button" class="secondary" hx-post="/admin/ui/inbound-routes/dispatch" hx-target="#inbound-routes-panel" hx-swap="outerHTML"
+        hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>{{t "inboundRoutes.dispatchNow"}}</button>
+{{end}}
+</div>
+</form>
+</section>
+{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "activity" "Title" "inboundRoutes.routesTitle" "Desc" "inboundRoutes.routesDesc")}}
+<table class="grid">
+<thead><tr><th>{{t "inboundRoutes.colName"}}</th><th>{{t "inboundRoutes.colPattern"}}</th><th>{{t "inboundRoutes.colMode"}}</th><th>{{t "inboundRoutes.colTemplate"}}</th><th>{{t "inboundRoutes.colStatus"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Routes}}<tr>
+<td>{{.Name}}<div class="hint"><code>{{.TargetURL}}</code></div></td>
+<td><code>{{.RecipientPattern}}</code></td>
+<td><span class="badge">{{.DeliveryMode}}</span></td>
+<td><code>{{.Template}}</code></td>
+<td>
+{{if .Paused}}<span class="badge">{{t "inboundRoutes.statusPaused"}}</span>{{else if .Enabled}}<span class="badge">{{t "inboundRoutes.statusActive"}}</span>{{else}}<span class="badge">{{t "inboundRoutes.statusDisabled"}}</span>{{end}}
+{{if .LastStatusCode}} <span class="muted">HTTP {{.LastStatusCode}}</span>{{end}}
+{{if .PausedReason}}<div class="hint">{{.PausedReason}}</div>{{end}}
+</td>
+<td class="actions">
+{{if .CanWrite}}
+<form hx-post="/admin/ui/inbound-routes/test" hx-target="#inbound-routes-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="id" value="{{.ID}}">
+<button type="submit" class="secondary">{{t "inboundRoutes.test"}}</button>
+</form>
+<form hx-post="/admin/ui/inbound-routes/rotate" hx-target="#inbound-routes-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="id" value="{{.ID}}">
+<button type="submit" class="secondary">{{t "inboundRoutes.rotate"}}</button>
+</form>
+<form hx-post="/admin/ui/inbound-routes/toggle-pause" hx-target="#inbound-routes-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="id" value="{{.ID}}">
+<button type="submit" class="secondary">{{if .Paused}}{{t "inboundRoutes.resume"}}{{else}}{{t "inboundRoutes.pause"}}{{end}}</button>
+</form>
+<form hx-post="/admin/ui/inbound-routes/replay-dlq" hx-target="#inbound-routes-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="id" value="{{.ID}}">
+<button type="submit" class="secondary">{{t "inboundRoutes.replayDLQ"}}</button>
+</form>
+<form hx-post="/admin/ui/inbound-routes/delete" hx-target="#inbound-routes-panel" hx-swap="outerHTML"
+      hx-confirm="{{t "inboundRoutes.confirmDelete"}}" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="id" value="{{.ID}}">
+<button type="submit" class="danger">{{t "inboundRoutes.delete"}}</button>
+</form>
+{{end}}
+</td></tr>
+{{else}}<tr><td colspan="6" class="empty{{if .RoutesError}} failed{{end}}">{{t (or .RoutesError "inboundRoutes.noRoutes")}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "shield-check" "Title" "inboundRoutes.deliveriesTitle" "Desc" "inboundRoutes.deliveriesDesc")}}
+<table class="grid">
+<thead><tr><th>{{t "inboundRoutes.colTime"}}</th><th>{{t "inboundRoutes.colRecipient"}}</th><th>{{t "inboundRoutes.colRoute"}}</th><th>{{t "inboundRoutes.colStatus"}}</th><th>{{t "inboundRoutes.colAttempts"}}</th><th>{{t "inboundRoutes.colHTTP"}}</th><th>{{t "inboundRoutes.colError"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Deliveries}}<tr>
+<td class="nowrap">{{template "when" .When}}</td>
+<td><code>{{.Recipient}}</code></td>
+<td>{{.RouteName}}</td>
+<td><span class="badge">{{.Status}}</span></td>
+<td>{{.Attempts}}/{{.MaxAttempts}}</td>
+<td>{{if .LastStatusCode}}{{.LastStatusCode}}{{else}}-{{end}}</td>
+<td>{{if .LastError}}{{.LastError}}{{else}}{{.ResponsePreview}}{{end}}</td>
+<td class="actions">
+{{if .CanReplay}}
+<form hx-post="/admin/ui/inbound-routes/deliveries/replay" hx-target="#inbound-routes-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="id" value="{{.ID}}">
+<button type="submit" class="secondary">{{t "inboundRoutes.replay"}}</button>
+</form>
+{{end}}
+</td></tr>
+{{else}}<tr><td colspan="8" class="empty{{if .DeliveriesError}} failed{{end}}">{{t (or .DeliveriesError "inboundRoutes.noDeliveries")}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+</div>{{end}}

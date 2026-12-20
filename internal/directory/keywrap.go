@@ -59,6 +59,11 @@ const (
 	wrapWORMTSAAuth             = "worm-tsa-auth-header"
 	wrapWORMSelfTSAKey          = "worm-self-tsa-private-key"
 	wrapDocPreviewOnlyOfficeJWT = "doc-preview-onlyoffice-jwt-secret"
+	wrapInboundRouteSecret      = "inbound-route-signing-secret"
+	wrapInboundRoutePrevSecret  = "inbound-route-prev-signing-secret"
+	wrapInboundRouteAuthHeader  = "inbound-route-auth-header"
+	wrapInboundRouteHeaders     = "inbound-route-custom-headers"
+	wrapInboundRouteAttachment  = "inbound-route-attachment"
 )
 
 // SetKeySecret installs the at-rest wrapping secret for the private keys this
@@ -114,6 +119,20 @@ func hmacSHA256(key, msg []byte) []byte {
 // hasKeySecret reports whether an at-rest wrapping secret is currently installed.
 func (d *SQLDirectory) hasKeySecret() bool {
 	return d.keySecret.Load() != nil
+}
+
+// InboundAttachmentSigningKey returns a domain-separated HMAC key for signing
+// short-lived inbound attachment download URLs. It returns false when key_secret
+// is not configured so callers fail closed instead of signing with an empty key.
+func (d *SQLDirectory) InboundAttachmentSigningKey() ([]byte, bool) {
+	if d == nil {
+		return nil, false
+	}
+	key := d.keySecret.Load()
+	if key == nil || len(*key) == 0 {
+		return nil, false
+	}
+	return hmacSHA256(*key, []byte("hermex.inbound.attachment.v1")), true
 }
 
 // wrapping returns the AEAD for the installed secret, or ok=false when none is.

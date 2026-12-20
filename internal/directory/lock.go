@@ -84,6 +84,10 @@ const (
 	LockExpiringGrants = "hermex_expiring_grants"
 	// LockSPFFlattener guards periodic upstream SPF IP drift checks across admin instances.
 	LockSPFFlattener = "hermex_spf_flattener"
+	// LockInboundRouteDispatch guards the inbound route webhook outbox sweeper across admin instances.
+	LockInboundRouteDispatch = "hermex_inbound_route_dispatch"
+	// LockInboundRoutePrune guards periodic pruning of aged inbound deliveries and expired attachments.
+	LockInboundRoutePrune = "hermex_inbound_route_prune"
 )
 
 // NodeLockName scopes an advisory lock base name by backend node ID while keeping

@@ -554,6 +554,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runSSOToolContracts()
 	env.runObservabilityToolContracts()
 	env.runWebhookToolContracts()
+	env.runInboundRouteToolContracts()
 	env.runSIEMToolContracts()
 	env.runBackupToolContracts()
 	env.runCalendarToolContracts()
@@ -2499,6 +2500,60 @@ func firstContractWebhookDeliveryID(t *testing.T, raw string) int64 {
 		t.Fatalf("expected dead-letter webhook delivery in %s: err=%v", raw, err)
 	}
 	return list[0].ID
+}
+
+func (e *contractEnv) runInboundRouteToolContracts() {
+	e.t.Helper()
+	var return404 bool
+	hookSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if return404 {
+			http.NotFound(w, nil)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer hookSrv.Close()
+
+	raw := e.callOK("create_inbound_route", map[string]any{
+		"domain_id": e.dom1ID, "name": "Contract Route", "recipient_pattern": "support+ticket@contract.test",
+		"delivery_mode": "consume", "target_url": hookSrv.URL, "template": "jira_issue",
+		"template_config": `{"project_key":"SUP"}`, "allow_internal": true, "enabled": true,
+	})
+	var created struct {
+		Route struct {
+			ID int64 `json:"id"`
+		} `json:"route"`
+	}
+	if err := json.Unmarshal([]byte(raw), &created); err != nil || created.Route.ID <= 0 {
+		e.t.Fatalf("create_inbound_route decode: %s err=%v", raw, err)
+	}
+	id := created.Route.ID
+	e.callOK("list_inbound_routes", nil)
+	e.callOK("show_inbound_route", map[string]any{"id": id})
+	e.callOK("update_inbound_route", map[string]any{"id": id, "priority": 5})
+	e.callOK("simulate_inbound_route", map[string]any{
+		"id": id, "raw_eml": "From: a@ext.test\r\nTo: support+ticket@contract.test\r\nSubject: Hi\r\n\r\nBody",
+	})
+	e.callOK("rotate_inbound_route_secret", map[string]any{"id": id, "grace_hours": 12})
+	e.callOK("test_inbound_route", map[string]any{"id": id})
+	e.callOK("pause_inbound_route", map[string]any{"id": id, "reason": "contract pause"})
+	e.callOK("resume_inbound_route", map[string]any{"id": id})
+
+	return404 = true
+	if _, _, err := e.dir.EnqueueInboundRouteDelivery(directory.InboundRouteDelivery{
+		RouteID: id, DomainID: e.dom1ID, DomainName: "contract.test",
+		Recipient: "support+ticket@contract.test", PayloadJSON: `{"ok":1}`, MaxAttempts: 1,
+	}); err != nil {
+		e.t.Fatalf("EnqueueInboundRouteDelivery: %v", err)
+	}
+	e.callOK("dispatch_inbound_routes", map[string]any{"limit": 10})
+	dlqRaw := e.callOK("list_inbound_route_deliveries", map[string]any{"route_id": id, "status": "dead_letter"})
+	delivID := firstContractWebhookDeliveryID(e.t, dlqRaw)
+	return404 = false
+	e.callOK("replay_inbound_route_delivery", map[string]any{"id": delivID})
+	e.callOK("replay_inbound_route_dead_letters", map[string]any{"id": id})
+	e.callOK("dispatch_inbound_routes", map[string]any{"limit": 10})
+	e.callOK("delete_inbound_route", map[string]any{"id": id})
 }
 
 func (e *contractEnv) runSIEMToolContracts() {

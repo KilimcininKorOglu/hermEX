@@ -183,6 +183,7 @@ func routeHandlerWithCluster(gw gatewaySettings, clusterCfg gateway.ClusterProxy
 		routes = append(routes,
 			gateway.Route{Prefix: "/_internal/cluster/pod/", Target: gw.backendAdmin},
 			gateway.Route{Prefix: "/scim/v2/", Target: gw.backendAdmin},
+			gateway.Route{Prefix: "/inbound-attachments/", Target: gw.backendAdmin},
 		)
 	}
 	h, err := gateway.Handler(routes)

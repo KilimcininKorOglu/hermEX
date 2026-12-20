@@ -61,6 +61,7 @@ func TestRouteHandlerReachesEachBackend(t *testing.T) {
 		"/_internal/cluster/pod/photo": "admin",
 		"/scim/v2/Users":               "admin",
 		"/scim/v2/Groups/123":          "admin",
+		"/inbound-attachments/iatt_1":  "admin",
 		"/inbox":                       "webmail",
 		"/":                            "webmail",
 		"/ewsx/not-ews":                "webmail",

@@ -48,6 +48,7 @@ hermEX is a modular, native Microsoft Exchange Server replacement written in Go.
 - **[Meeting Polls (FindTime)](./meeting-polls.md)**: Send cryptographic per-voter scheduling poll links with optional open voting, tentative calendar holds, auto-scheduling on consensus, and one-click RFC 5546 iTIP invite creation.
 - **[Exchange Voting Buttons (PidLidVerbStream)](./voting-buttons.md)**: Send Outlook-compatible voting buttons with TNEF interoperability, fallback MIME headers, automatic Sent Items `PidTagRecipientTrackStatus` tracking, and live Webmail summary tables.
 - **[Team Workspace Bundles](./team-workspaces.md)**: Provision and manage a shared mailbox, calendar, contacts book, and tasks list under one group identity with synchronized `owner`, `member`, and `viewer` permissions across protocols.
+- **[Inbound Mail-to-API Routing](./inbound-routes.md)**: Convert matching incoming emails (including virtual `consume` addresses like `support+ticket@` and `invoices@`) into signed JSON webhooks for Jira, Linear, GitHub, ERP, or custom HTTP endpoints with quote stripping, hybrid attachment handling, and async outbox retries.
 
 ## Supported Protocols
 

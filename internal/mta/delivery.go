@@ -143,6 +143,7 @@ type session struct {
 	tlsCipher      string
 	traceIDs       map[string]string
 	becOverrides   map[string]becDeliveryOverride
+	inboundVirtual []string
 }
 
 // addForward adds an external recipient a local domain relays this message to.
@@ -467,6 +468,9 @@ func (s *session) routeRecipient(to, notify, orcpt string) error {
 	if handled, err := s.maskedEmailReject(to); handled {
 		return err
 	}
+	if handled, err := s.routeVirtualInboundConsume(to); handled {
+		return err
+	}
 	// A domain may collect the local parts it does not have in one mailbox. This is
 	// the only place that fallback applies: every other address lookup, authentication
 	// above all, stays exact.
@@ -727,6 +731,16 @@ func (s *session) applySessionPolicyGates(sc *scoring, raw *[]byte, received tim
 }
 
 func (s *session) deliverAcceptedSession(raw []byte, sc scoring, avInfo sieve.VirusInfo, received time.Time) error {
+	consumed := s.evaluateInboundRoutes(sc, raw, received)
+	if len(consumed) > 0 {
+		kept := make([]target, 0, len(s.targets))
+		for _, t := range s.targets {
+			if !consumed[strings.ToLower(strings.TrimSpace(t.addr))] {
+				kept = append(kept, t)
+			}
+		}
+		s.targets = kept
+	}
 	relayRaw, sigErr := applySessionCentralSignatures(s.accounts, s.authUser, s.from, &sc, raw, len(s.targets) > 0, len(s.relayTargets) > 0, received)
 	if sigErr != nil {
 		return &smtp.PermError{Message: "5.7.1 " + sigErr.Error()}
@@ -753,6 +767,7 @@ func (s *session) avVerdictWithStatus(raw []byte, received time.Time) (avDecisio
 		mode = avInboundSMTP
 	}
 	external := relayAddrs(s.relayTargets)
+	external = append(external, s.inboundVirtual...)
 	for _, g := range s.forwards {
 		external = append(external, relayAddrs(g.rcpts)...)
 	}
@@ -786,7 +801,7 @@ func (s *session) scoreInbound(raw []byte, received time.Time) scoring {
 	stripped := antispam.StripBIMIHeaders(antispam.StripOwnAuthResults(raw, s.authservID))
 	sc.raw, sc.original = stripped, stripped
 	// A message only relayed onward is scored too: the seal records these results.
-	sc.scored = s.scorer != nil && (len(s.targets) > 0 || len(s.forwards) > 0)
+	sc.scored = s.scorer != nil && (len(s.targets) > 0 || len(s.forwards) > 0 || len(s.inboundVirtual) > 0)
 	if !sc.scored {
 		return sc
 	}
@@ -1531,6 +1546,7 @@ func deliverAndRelayWithDLP(accounts directory.Accounts, spool *relay.Spool, fro
 	if handled, trRes, trErr := applySubmissionTransportRulesWithTrace(accounts, spool, from, envelope, leaves, refused, expandedFrom, forwardedFrom, raw, received, traceIDs); handled {
 		return trRes, trErr
 	}
+	leaves = applySubmissionInboundRoutes(accounts, from, leaves, raw, received)
 	localRaw, relayRaw := outgoingCopies(accounts, from, raw)
 	localRaw, relayRaw, sigErr := applySubmissionCentralSignatures(accounts, from, leaves, localRaw, relayRaw, received)
 	if sigErr != nil {

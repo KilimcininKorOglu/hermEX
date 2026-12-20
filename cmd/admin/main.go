@@ -691,6 +691,8 @@ func runServe(c *cmdContext) {
 	go runAlertRetention(ctx, dir)
 	go runWebhookDispatcher(ctx, dir, logger)
 	go runWebhookRetention(ctx, dir)
+	go runInboundRouteDispatcher(ctx, dir, logger)
+	go runInboundRouteRetention(ctx, dir)
 	go runSIEMStreamer(ctx, dir, cfg, logger)
 	go runBackupScheduler(ctx, dir, backupExec, logger)
 	go runDKIMRotationScheduler(ctx, dir, logger)

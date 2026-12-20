@@ -345,6 +345,12 @@ type fakeDir struct {
 	webauthnCleared        []string
 	workspaces             map[string]directory.TeamWorkspace
 	nextWorkspaceSeq       int
+	inboundRoutes          []directory.InboundRoute
+	inboundDeliveries      []directory.InboundRouteDelivery
+	inboundAttachments     map[string]directory.InboundRouteAttachment
+	inboundSigningKey      []byte
+	nextInboundRouteID     int64
+	nextInboundDelivID     int64
 	oauthProviders         map[int64]directory.OAuthProvider
 	oauthBindings          map[int64]directory.OAuthDomainBinding
 	oauthClients           map[int64]directory.OAuthClient
@@ -5378,6 +5384,314 @@ func (f *fakeDir) SetWebhookPaused(id int64, paused bool, reason string) (bool, 
 		return true, nil
 	}
 	return false, nil
+}
+
+func (f *fakeDir) ListInboundRoutes(all bool, domainIDs []int64) ([]directory.InboundRoute, error) {
+	if !all && len(domainIDs) == 0 {
+		return nil, nil
+	}
+	var out []directory.InboundRoute
+	for i := range f.inboundRoutes {
+		r := f.inboundRoutes[i]
+		if all || containsInt64(domainIDs, r.DomainID) {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) ListActiveInboundRoutesForDomain(domainName string) ([]directory.InboundRoute, error) {
+	var out []directory.InboundRoute
+	for i := range f.inboundRoutes {
+		r := f.inboundRoutes[i]
+		if r.DomainName == domainName && r.Enabled && !r.Paused {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) GetInboundRoute(id int64) (directory.InboundRoute, bool, error) {
+	for i := range f.inboundRoutes {
+		if f.inboundRoutes[i].ID == id {
+			return f.inboundRoutes[i], true, nil
+		}
+	}
+	return directory.InboundRoute{}, false, nil
+}
+
+func (f *fakeDir) CreateInboundRoute(in directory.InboundRoute) (int64, error) {
+	f.nextInboundRouteID++
+	in.ID = f.nextInboundRouteID
+	in.SecretSet = in.Secret != ""
+	in.AuthHeaderSet = in.AuthHeader != ""
+	in.CustomHeadersSet = in.CustomHeaders != ""
+	if in.DomainName == "" {
+		for i := range f.domains {
+			if f.domains[i].ID == in.DomainID {
+				in.DomainName = f.domains[i].Name
+			}
+		}
+	}
+	f.inboundRoutes = append(f.inboundRoutes, in)
+	return in.ID, nil
+}
+
+func (f *fakeDir) UpdateInboundRoute(in directory.InboundRoute) (bool, error) {
+	for i := range f.inboundRoutes {
+		if f.inboundRoutes[i].ID != in.ID {
+			continue
+		}
+		cur := f.inboundRoutes[i]
+		if in.Secret == "" {
+			in.Secret = cur.Secret
+		}
+		if in.AuthHeader == "" {
+			in.AuthHeader = cur.AuthHeader
+		}
+		if in.CustomHeaders == "" {
+			in.CustomHeaders = cur.CustomHeaders
+		}
+		if in.DomainName == "" {
+			in.DomainName = cur.DomainName
+		}
+		in.SecretSet = in.Secret != ""
+		in.AuthHeaderSet = in.AuthHeader != ""
+		in.CustomHeadersSet = in.CustomHeaders != ""
+		f.inboundRoutes[i] = in
+		return true, nil
+	}
+	return false, nil
+}
+
+func (f *fakeDir) RotateInboundRouteSecret(id int64, newSecret string, prevExpiresAt int64) (bool, error) {
+	for i := range f.inboundRoutes {
+		if f.inboundRoutes[i].ID != id {
+			continue
+		}
+		f.inboundRoutes[i].PrevSecret = f.inboundRoutes[i].Secret
+		f.inboundRoutes[i].PrevExpiresAt = prevExpiresAt
+		f.inboundRoutes[i].PrevSecretActive = prevExpiresAt > time.Now().Unix()
+		f.inboundRoutes[i].Secret = newSecret
+		f.inboundRoutes[i].SecretSet = newSecret != ""
+		return true, nil
+	}
+	return false, nil
+}
+
+func (f *fakeDir) SetInboundRoutePaused(id int64, paused bool, reason string) (bool, error) {
+	for i := range f.inboundRoutes {
+		if f.inboundRoutes[i].ID != id {
+			continue
+		}
+		f.inboundRoutes[i].Paused = paused
+		f.inboundRoutes[i].PausedReason = reason
+		if !paused {
+			f.inboundRoutes[i].ConsecutiveFailures = 0
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
+func (f *fakeDir) DeleteInboundRoute(id int64) (bool, error) {
+	for i := range f.inboundRoutes {
+		if f.inboundRoutes[i].ID == id {
+			f.inboundRoutes = append(f.inboundRoutes[:i], f.inboundRoutes[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) EnqueueInboundRouteDelivery(deliv directory.InboundRouteDelivery) (int64, string, error) {
+	f.nextInboundDelivID++
+	deliv.ID = f.nextInboundDelivID
+	if deliv.DeliveryUID == "" {
+		deliv.DeliveryUID = "inb_fake"
+	}
+	if deliv.Status == "" {
+		deliv.Status = directory.WebhookDeliveryPending
+	}
+	f.inboundDeliveries = append(f.inboundDeliveries, deliv)
+	return deliv.ID, deliv.DeliveryUID, nil
+}
+
+func (f *fakeDir) ListDueInboundRouteDeliveries(now int64, _ int) ([]directory.InboundRouteDelivery, error) {
+	var out []directory.InboundRouteDelivery
+	for i := range f.inboundDeliveries {
+		d := f.inboundDeliveries[i]
+		if (d.Status == directory.WebhookDeliveryPending || d.Status == directory.WebhookDeliveryRetry) && d.NextAttemptAt <= now {
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) MarkInboundRouteDeliverySuccess(deliveryID, routeID int64, statusCode int, preview string, now int64) error {
+	for i := range f.inboundDeliveries {
+		if f.inboundDeliveries[i].ID == deliveryID {
+			f.inboundDeliveries[i].Status = directory.WebhookDeliveryDelivered
+			f.inboundDeliveries[i].Attempts++
+			f.inboundDeliveries[i].LastStatusCode = statusCode
+			f.inboundDeliveries[i].ResponsePreview = preview
+			f.inboundDeliveries[i].DeliveredAt = now
+		}
+	}
+	for i := range f.inboundRoutes {
+		if f.inboundRoutes[i].ID == routeID {
+			f.inboundRoutes[i].ConsecutiveFailures = 0
+			f.inboundRoutes[i].LastStatusCode = statusCode
+			f.inboundRoutes[i].LastDeliveryAt = now
+		}
+	}
+	return nil
+}
+
+func (f *fakeDir) MarkInboundRouteDeliveryRetry(deliveryID, routeID int64, attempts, statusCode int, nextAttemptAt int64, errMsg, preview string, now int64) error {
+	for i := range f.inboundDeliveries {
+		if f.inboundDeliveries[i].ID == deliveryID {
+			f.inboundDeliveries[i].Status = directory.WebhookDeliveryRetry
+			f.inboundDeliveries[i].Attempts = attempts
+			f.inboundDeliveries[i].NextAttemptAt = nextAttemptAt
+			f.inboundDeliveries[i].LastStatusCode = statusCode
+			f.inboundDeliveries[i].LastError = errMsg
+			f.inboundDeliveries[i].ResponsePreview = preview
+		}
+	}
+	for i := range f.inboundRoutes {
+		if f.inboundRoutes[i].ID == routeID {
+			f.inboundRoutes[i].ConsecutiveFailures++
+			f.inboundRoutes[i].LastStatusCode = statusCode
+			f.inboundRoutes[i].LastError = errMsg
+			f.inboundRoutes[i].LastDeliveryAt = now
+		}
+	}
+	return nil
+}
+
+func (f *fakeDir) MarkInboundRouteDeliveryDeadLetter(deliveryID, routeID int64, attempts, statusCode int, errMsg, preview string, autoPauseThreshold int, forcePauseReason string, now int64) error {
+	for i := range f.inboundDeliveries {
+		if f.inboundDeliveries[i].ID == deliveryID {
+			f.inboundDeliveries[i].Status = directory.WebhookDeliveryDeadLetter
+			f.inboundDeliveries[i].Attempts = attempts
+			f.inboundDeliveries[i].LastStatusCode = statusCode
+			f.inboundDeliveries[i].LastError = errMsg
+			f.inboundDeliveries[i].ResponsePreview = preview
+		}
+	}
+	for i := range f.inboundRoutes {
+		if f.inboundRoutes[i].ID != routeID {
+			continue
+		}
+		f.inboundRoutes[i].ConsecutiveFailures++
+		f.inboundRoutes[i].LastStatusCode = statusCode
+		f.inboundRoutes[i].LastError = errMsg
+		f.inboundRoutes[i].LastDeliveryAt = now
+		if forcePauseReason != "" || (autoPauseThreshold > 0 && f.inboundRoutes[i].ConsecutiveFailures >= autoPauseThreshold) {
+			f.inboundRoutes[i].Paused = true
+			f.inboundRoutes[i].PausedReason = forcePauseReason
+		}
+	}
+	return nil
+}
+
+func (f *fakeDir) ListInboundRouteDeliveries(flt directory.InboundRouteDeliveryFilter) ([]directory.InboundRouteDelivery, error) {
+	if !flt.All && len(flt.DomainIDs) == 0 {
+		return nil, nil
+	}
+	var out []directory.InboundRouteDelivery
+	for i := range f.inboundDeliveries {
+		d := f.inboundDeliveries[i]
+		if !flt.All && !containsInt64(flt.DomainIDs, d.DomainID) {
+			continue
+		}
+		if flt.RouteID > 0 && d.RouteID != flt.RouteID {
+			continue
+		}
+		if flt.Status != "" && d.Status != flt.Status {
+			continue
+		}
+		out = append(out, d)
+	}
+	return out, nil
+}
+
+func (f *fakeDir) GetInboundRouteDelivery(id int64) (directory.InboundRouteDelivery, bool, error) {
+	for i := range f.inboundDeliveries {
+		if f.inboundDeliveries[i].ID == id {
+			return f.inboundDeliveries[i], true, nil
+		}
+	}
+	return directory.InboundRouteDelivery{}, false, nil
+}
+
+func (f *fakeDir) ReplayInboundRouteDelivery(id, now int64) (bool, error) {
+	for i := range f.inboundDeliveries {
+		if f.inboundDeliveries[i].ID == id {
+			f.inboundDeliveries[i].Status = directory.WebhookDeliveryPending
+			f.inboundDeliveries[i].Attempts = 0
+			f.inboundDeliveries[i].NextAttemptAt = now
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) ReplayInboundRouteDeadLetters(routeID, now int64) (int64, error) {
+	var count int64
+	for i := range f.inboundDeliveries {
+		if f.inboundDeliveries[i].RouteID == routeID && f.inboundDeliveries[i].Status == directory.WebhookDeliveryDeadLetter {
+			f.inboundDeliveries[i].Status = directory.WebhookDeliveryPending
+			f.inboundDeliveries[i].Attempts = 0
+			f.inboundDeliveries[i].NextAttemptAt = now
+			count++
+		}
+	}
+	return count, nil
+}
+
+func (f *fakeDir) PruneInboundRouteDeliveriesBefore(cutoff int64) (int64, error) {
+	var kept []directory.InboundRouteDelivery
+	var removed int64
+	for i := range f.inboundDeliveries {
+		d := f.inboundDeliveries[i]
+		if (d.Status == directory.WebhookDeliveryDelivered || d.Status == directory.WebhookDeliveryDeadLetter) && d.OccurredAt < cutoff {
+			removed++
+			continue
+		}
+		kept = append(kept, d)
+	}
+	f.inboundDeliveries = kept
+	return removed, nil
+}
+
+func (f *fakeDir) StoreInboundRouteAttachment(att directory.InboundRouteAttachment) error {
+	if f.inboundAttachments == nil {
+		f.inboundAttachments = map[string]directory.InboundRouteAttachment{}
+	}
+	f.inboundAttachments[att.UID] = att
+	return nil
+}
+
+func (f *fakeDir) GetInboundRouteAttachment(uid string) (directory.InboundRouteAttachment, bool, error) {
+	att, ok := f.inboundAttachments[uid]
+	return att, ok, nil
+}
+
+func (f *fakeDir) PruneExpiredInboundRouteAttachments(now int64) (int64, error) {
+	var removed int64
+	for uid, att := range f.inboundAttachments {
+		if att.ExpiresAt <= now {
+			delete(f.inboundAttachments, uid)
+			removed++
+		}
+	}
+	return removed, nil
+}
+
+func (f *fakeDir) InboundAttachmentSigningKey() ([]byte, bool) {
+	return f.inboundSigningKey, len(f.inboundSigningKey) > 0
 }
 
 func (f *fakeDir) EnqueueWebhookEvent(ev directory.WebhookEvent) (int, error) {
