@@ -63,6 +63,7 @@
     "messageTrace": "Message trace",
     "mailflowSim": "Mail flow simulator",
     "egressPools": "Egress IP pools",
+    "dnsblReputation": "DNSBL reputation",
     "taskq": "Task queue",
     "quarantine": "Quarantine",
     "phishingReports": "Phishing reports",
@@ -245,7 +246,8 @@
     "mrmRuns": "the MRM run history",
     "archive": "the Online Archive status",
     "userRetention": "the user retention settings",
-    "egressPools": "the egress IP pools"
+    "egressPools": "the egress IP pools",
+    "dnsblReputation": "the DNSBL reputation monitor"
   },
   "time": {
     "justNow": "just now",

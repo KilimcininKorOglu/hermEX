@@ -1228,6 +1228,50 @@ func (e *contractEnv) runEgressToolContracts() {
 		e.t.Fatalf("check_egress_fcrdns unexpected output: %s", fcrRaw)
 	}
 	e.exerciseEgressAssignmentsAndSPF(poolID, ipID)
+	e.exerciseDNSBLContracts()
+}
+
+func (e *contractEnv) exerciseDNSBLContracts() {
+	e.t.Helper()
+	settingsRaw := e.callOK("show_dnsbl_settings", nil)
+	if !strings.Contains(settingsRaw, "interval_minutes") {
+		e.t.Fatalf("show_dnsbl_settings missing interval_minutes: %s", settingsRaw)
+	}
+	e.callOK("set_dnsbl_settings", map[string]any{"interval_minutes": 20, "auto_pause_min_hits": 1, "verify_rfc5782": true})
+	provID := unmarshalJSONID(e.t, e.callOK("create_dnsbl_provider", map[string]any{
+		"zone": "contract-rbl.invalid", "name": "Contract RBL", "weight": 60, "enabled": false,
+	}), "create_dnsbl_provider")
+	if provRaw := e.callOK("list_dnsbl_providers", nil); !strings.Contains(provRaw, "contract-rbl.invalid") {
+		e.t.Fatalf("list_dnsbl_providers missing created zone: %s", provRaw)
+	}
+	e.callOK("update_dnsbl_provider", map[string]any{"id": provID, "name": "Contract RBL Updated"})
+	runID := unmarshalJSONID(e.t, e.callOK("run_dnsbl_sweep", map[string]any{"target_ip": "198.51.100.77", "auto_pause": false}), "run_dnsbl_sweep")
+	if runsRaw := e.callOK("list_dnsbl_runs", map[string]any{"limit": 10}); !strings.Contains(runsRaw, "198.51.100.77") {
+		e.t.Fatalf("list_dnsbl_runs missing target IP: %s", runsRaw)
+	}
+	if showRaw := e.callOK("show_dnsbl_run", map[string]any{"id": runID}); !strings.Contains(showRaw, "results_json") {
+		e.t.Fatalf("show_dnsbl_run missing results_json: %s", showRaw)
+	}
+	if statusRaw := e.callOK("list_dnsbl_status", nil); !strings.Contains(statusRaw, "stats") {
+		e.t.Fatalf("list_dnsbl_status missing stats: %s", statusRaw)
+	}
+	ipID := unmarshalJSONID(e.t, e.callOK("add_egress_ip", map[string]any{
+		"pool_id":   e.ensureContractPoolForDNSBL(),
+		"ip":        "198.51.100.78",
+		"helo_name": "mta78.contract.test",
+	}), "add_egress_ip for dnsbl")
+	if chkRaw := e.callOK("check_egress_dnsbl", map[string]any{"id": ipID}); !strings.Contains(chkRaw, "198.51.100.78") {
+		e.t.Fatalf("check_egress_dnsbl missing ip: %s", chkRaw)
+	}
+	e.callOK("delete_egress_ip", map[string]any{"id": ipID})
+	e.callOK("delete_dnsbl_provider", map[string]any{"id": provID})
+}
+
+func (e *contractEnv) ensureContractPoolForDNSBL() int64 {
+	e.t.Helper()
+	return unmarshalJSONID(e.t, e.callOK("create_egress_pool", map[string]any{
+		"name": "dnsbl-contract-pool", "description": "DNSBL contract", "enabled": true,
+	}), "create_egress_pool for dnsbl")
 }
 
 func (e *contractEnv) exerciseEgressAssignmentsAndSPF(poolID, ipID int64) {

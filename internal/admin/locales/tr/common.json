@@ -63,6 +63,7 @@
     "messageTrace": "Mesaj izleme",
     "mailflowSim": "Mail akışı simülatörü",
     "egressPools": "Giden IP havuzları",
+    "dnsblReputation": "DNSBL itibarı",
     "taskq": "Görev kuyruğu",
     "quarantine": "Karantina",
     "phishingReports": "Phishing bildirimleri",
@@ -245,7 +246,8 @@
     "mrmRuns": "MRM çalışma geçmişi",
     "archive": "Online Archive durumu",
     "userRetention": "Kullanıcı saklama ayarları",
-    "egressPools": "Giden IP havuzları"
+    "egressPools": "Giden IP havuzları",
+    "dnsblReputation": "DNSBL itibar izleyicisi"
   },
   "time": {
     "justNow": "az önce",

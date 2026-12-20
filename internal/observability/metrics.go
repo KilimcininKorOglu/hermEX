@@ -54,6 +54,9 @@ type metricSet struct {
 	clusterPodsDraining   prometheus.Gauge
 	clusterPodsMaint      prometheus.Gauge
 	clusterPodDrainsTotal *prometheus.CounterVec
+	dnsblListedIPs        prometheus.Gauge
+	dnsblPausedIPs        prometheus.Gauge
+	dnsblChecksTotal      *prometheus.CounterVec
 }
 
 func initRegistry() (*prometheus.Registry, *metricSet) {
@@ -183,6 +186,18 @@ func newMetricSet(r *prometheus.Registry) *metricSet {
 			Name: "hermex_cluster_pod_drains_total",
 			Help: "Total controlled pod drain workflows grouped by outcome.",
 		}, []string{"outcome"}),
+		dnsblListedIPs: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "hermex_dnsbl_listed_ips",
+			Help: "Current count of monitored outbound or server IPs listed on a DNSBL.",
+		}),
+		dnsblPausedIPs: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "hermex_dnsbl_paused_ips",
+			Help: "Current count of monitored IPs automatically paused due to DNSBL listings.",
+		}),
+		dnsblChecksTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_dnsbl_checks_total",
+			Help: "Total DNSBL reputation check runs grouped by trigger and outcome.",
+		}, []string{"trigger", "outcome"}),
 	}
 	registerMetricSet(r, ms)
 	return ms
@@ -197,6 +212,7 @@ func registerMetricSet(r *prometheus.Registry, ms *metricSet) {
 		ms.dnsSyncRuns, ms.dnsSyncDriftDomains, ms.dnsSyncDriftRecords,
 		ms.quotaWarningsSent, ms.quotaWarningMailboxes, ms.quotaCriticalBoxes,
 		ms.clusterPodsDraining, ms.clusterPodsMaint, ms.clusterPodDrainsTotal,
+		ms.dnsblListedIPs, ms.dnsblPausedIPs, ms.dnsblChecksTotal,
 	)
 }
 
@@ -439,4 +455,17 @@ func SetClusterDrainGauges(draining, maintenance int) {
 func RecordPodDrain(outcome string) {
 	_, ms := initRegistry()
 	ms.clusterPodDrainsTotal.WithLabelValues(nonEmptyLabel(outcome)).Inc()
+}
+
+// SetDNSBLGauges updates current counts of DNSBL-listed and DNSBL-paused IPs.
+func SetDNSBLGauges(listed, paused int) {
+	_, ms := initRegistry()
+	ms.dnsblListedIPs.Set(float64(listed))
+	ms.dnsblPausedIPs.Set(float64(paused))
+}
+
+// RecordDNSBLCheck increments DNSBL reputation check run counters by trigger and outcome.
+func RecordDNSBLCheck(trigger, outcome string) {
+	_, ms := initRegistry()
+	ms.dnsblChecksTotal.WithLabelValues(nonEmptyLabel(trigger), nonEmptyLabel(outcome)).Inc()
 }

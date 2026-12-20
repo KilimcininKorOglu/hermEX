@@ -825,6 +825,11 @@ func (d *SQLDirectory) LoadEgressRuntimeSnapshot() (EgressRuntimeSnapshot, error
 	}, nil
 }
 
+// ListAllEgressIPs returns every configured egress IP across all pools ordered by pool, weight, and ID.
+func (d *SQLDirectory) ListAllEgressIPs() ([]EgressIP, error) {
+	return d.listAllEgressIPs()
+}
+
 func (d *SQLDirectory) listAllEgressIPs() (out []EgressIP, err error) {
 	rows, err := d.db.Query(`SELECT ` + egressIPSelectCols + ` FROM egress_ips ORDER BY pool_id, weight DESC, id`)
 	if err != nil {

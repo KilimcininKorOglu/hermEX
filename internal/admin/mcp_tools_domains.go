@@ -598,6 +598,7 @@ func (s *Server) mcpCheckDNS(ctx context.Context, sess mcpSession, in mcpDomainI
 		DANEEnabled:         dd.DANEEnabled,
 		ExpectedTLSA:        ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
 		EgressIPs:           s.domainEgressIPs(dd.Name),
+		DNSBLStatuses:       s.dnsblStatusMap(),
 		ACMEChallengeTarget: s.acmeChallengeTargetForDomain(dd.Name),
 		ExtraDKIMKeys:       s.extraDKIMKeys(dd.Name),
 	}

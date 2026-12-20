@@ -1,0 +1,197 @@
+{{define "dnsbl_reputation.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head">
+<div><h1>{{t "dnsblMon.title"}}</h1><p class="page-desc">{{t "dnsblMon.desc"}}</p></div>
+</header>
+{{template "dnsbl-panel" .}}
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "dnsbl-panel"}}<div id="dnsbl-panel" class="stack">
+{{template "notice" .Notice}}
+{{if .LoadError}}<p class="error">{{t .LoadError}}</p>{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "shield-alert" "Title" "dnsblMon.summaryTitle" "Desc" "dnsblMon.summaryDesc")}}
+<div class="stats">
+<div class="stat"><span class="num">{{.Stats.TotalIPs}}</span><span class="label">{{t "dnsblMon.statMonitored"}}</span></div>
+<div class="stat"><span class="num{{if gt .Stats.ListedIPs 0}} error{{end}}">{{.Stats.ListedIPs}}</span><span class="label">{{t "dnsblMon.statListed"}}</span></div>
+<div class="stat"><span class="num">{{.Stats.AutoPausedIPs}}</span><span class="label">{{t "dnsblMon.statAutoPaused"}}</span></div>
+<div class="stat"><span class="num{{if gt .Stats.UnhealthyProviders 0}} error{{end}}">{{.Stats.UnhealthyProviders}}</span><span class="label">{{t "dnsblMon.statUnhealthy"}}</span></div>
+</div>
+{{if .CanOperate}}
+<div class="form-actions">
+<form hx-post="/admin/ui/dnsbl-reputation/sweep" hx-target="#dnsbl-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "refresh-cw"}}"/></svg>{{t "dnsblMon.sweepNow"}}</button>
+</form>
+</div>
+{{end}}
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "globe" "Title" "dnsblMon.statusTitle" "Desc" "dnsblMon.statusDesc")}}
+<table class="grid">
+<thead><tr>
+<th>{{t "dnsblMon.colIP"}}</th>
+<th>{{t "dnsblMon.colSources"}}</th>
+<th>{{t "dnsblMon.colStatus"}}</th>
+<th>{{t "dnsblMon.colHits"}}</th>
+<th>{{t "dnsblMon.colZones"}}</th>
+<th>{{t "dnsblMon.colLastChecked"}}</th>
+</tr></thead>
+<tbody>
+{{range .Statuses}}<tr>
+<td><code>{{.IP}}</code></td>
+<td><small>{{joinComma .Sources}}</small></td>
+<td>
+{{if eq .Status "listed"}}<span class="status status-off">{{t "dnsblMon.stateListed"}}</span>
+{{else if eq .Status "clean"}}<span class="status status-ok">{{t "dnsblMon.stateClean"}}</span>
+{{else if eq .Status "error"}}<span class="status status-off">{{t "dnsblMon.stateError"}}</span>
+{{else}}<span class="badge">{{t "dnsblMon.stateUnknown"}}</span>{{end}}
+{{if .AutoPaused}}<span class="badge">{{t "dnsblMon.badgeAutoPaused"}}</span>{{end}}
+{{if .PauseSkippedReason}}<br><small class="error">{{.PauseSkippedReason}}</small>{{end}}
+</td>
+<td>{{.HitCount}}</td>
+<td>
+{{range .ListedZones}}
+<div>
+{{if .InfoURL}}<a href="{{.InfoURL}}" target="_blank" rel="noopener noreferrer"><code>{{.Zone}}</code></a>{{else}}<code>{{.Zone}}</code>{{end}}
+<small>({{joinComma .Codes}})</small>
+{{range .TXTReasons}}<br><small>{{.}}</small>{{end}}
+</div>
+{{else}}-{{end}}
+</td>
+<td>{{if gt .LastCheckedAt 0}}<small>{{unixTime .LastCheckedAt}}</small>{{else}}-{{end}}</td>
+</tr>
+{{else}}<tr><td colspan="6" class="empty">{{t "dnsblMon.noStatuses"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+
+{{if .IsSystemAdmin}}
+<section class="card">
+{{template "card-head" (dict "Icon" "settings" "Title" "dnsblMon.settingsTitle" "Desc" "dnsblMon.settingsDesc")}}
+<form class="form-grid" hx-post="/admin/ui/dnsbl-reputation/settings" hx-target="#dnsbl-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "dnsblMon.intervalMinutes"}} <input type="number" name="interval_minutes" min="5" max="1440" value="{{.Settings.IntervalMinutes}}" required></label>
+<label>{{t "dnsblMon.dnsTimeoutSec"}} <input type="number" name="dns_timeout_sec" min="1" max="30" value="{{.Settings.DNSTimeoutSec}}" required></label>
+<label>{{t "dnsblMon.autoPauseMinHits"}} <input type="number" name="auto_pause_min_hits" min="1" max="20" value="{{.Settings.AutoPauseMinHits}}" required></label>
+<label>{{t "dnsblMon.retentionDays"}} <input type="number" name="history_retention_days" min="1" max="365" value="{{.Settings.HistoryRetentionDays}}" required></label>
+<label>{{t "dnsblMon.extraIPs"}} <input type="text" name="extra_ips" value="{{joinComma .Settings.ExtraIPs}}" placeholder="203.0.113.10, 2001:db8::10"></label>
+<label>{{t "dnsblMon.alertTargets"}}
+<select name="alert_target_ids" multiple size="3">
+{{range .AlertTargets}}<option value="{{.ID}}"{{if $.SelectedTargets.Has .ID}} selected{{end}}>{{.Name}} ({{.Kind}})</option>{{end}}
+</select></label>
+<label class="check"><input type="checkbox" name="enabled" value="1"{{if .Settings.Enabled}} checked{{end}}> {{t "dnsblMon.enabled"}}</label>
+<label class="check"><input type="checkbox" name="verify_rfc5782" value="1"{{if .Settings.VerifyRFC5782}} checked{{end}}> {{t "dnsblMon.verifyRFC5782"}}</label>
+<label class="check"><input type="checkbox" name="include_server_ips" value="1"{{if .Settings.IncludeServerIPs}} checked{{end}}> {{t "dnsblMon.includeServerIPs"}}</label>
+<label class="check"><input type="checkbox" name="auto_pause_enabled" value="1"{{if .Settings.AutoPauseEnabled}} checked{{end}}> {{t "dnsblMon.autoPauseEnabled"}}</label>
+<label class="check"><input type="checkbox" name="prevent_pause_last_ip" value="1"{{if .Settings.PreventPauseLastIP}} checked{{end}}> {{t "dnsblMon.preventPauseLastIP"}}</label>
+<label class="check"><input type="checkbox" name="auto_resume_on_delist" value="1"{{if .Settings.AutoResumeOnDelist}} checked{{end}}> {{t "dnsblMon.autoResumeOnDelist"}}</label>
+<label class="check"><input type="checkbox" name="notify_on_delist" value="1"{{if .Settings.NotifyOnDelist}} checked{{end}}> {{t "dnsblMon.notifyOnDelist"}}</label>
+<div class="form-actions"><button type="submit">{{t "dnsblMon.saveSettings"}}</button></div>
+</form>
+</section>
+{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "list-checks" "Title" "dnsblMon.providersTitle" "Desc" "dnsblMon.providersDesc")}}
+<table class="grid">
+<thead><tr>
+<th>{{t "dnsblMon.colZone"}}</th>
+<th>{{t "dnsblMon.colProviderName"}}</th>
+<th>{{t "dnsblMon.colWeight"}}</th>
+<th>{{t "dnsblMon.colIPv6"}}</th>
+<th>{{t "dnsblMon.colHealth"}}</th>
+<th>{{t "dnsblMon.colStatus"}}</th>
+<th></th>
+</tr></thead>
+<tbody>
+{{range .Providers}}<tr>
+<td><code>{{.Zone}}</code>{{if .InfoURL}}<br><a href="{{.InfoURL}}" target="_blank" rel="noopener noreferrer"><small>{{t "dnsblMon.delistLink"}}</small></a>{{end}}</td>
+<td>{{.Name}}</td>
+<td>{{.Weight}}</td>
+<td>{{if .IPv6Supported}}{{t "dnsblMon.yes"}}{{else}}{{t "dnsblMon.no"}}{{end}}</td>
+<td>
+{{if eq .LastHealth "healthy"}}<span class="status status-ok">{{t "dnsblMon.healthHealthy"}}</span>
+{{else if eq .LastHealth "unhealthy"}}<span class="status status-off">{{t "dnsblMon.healthUnhealthy"}}</span>
+{{else if eq .LastHealth "query_blocked"}}<span class="status status-off">{{t "dnsblMon.healthBlocked"}}</span>
+{{else}}<span class="badge">{{t "dnsblMon.stateUnknown"}}</span>{{end}}
+{{if .LastHealthDetail}}<br><small>{{.LastHealthDetail}}</small>{{end}}
+</td>
+<td>{{if .Enabled}}<span class="status status-ok">{{t "domains.active"}}</span>{{else}}<span class="status status-off">{{t "domains.suspended"}}</span>{{end}}</td>
+<td class="actions">
+{{if $.IsSystemAdmin}}
+<form hx-post="/admin/ui/dnsbl-reputation/providers/{{.ID}}/toggle" hx-target="#dnsbl-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="enabled" value="{{if .Enabled}}0{{else}}1{{end}}">
+<button type="submit" class="secondary">{{if .Enabled}}{{t "dnsblMon.disable"}}{{else}}{{t "dnsblMon.enable"}}{{end}}</button>
+</form>
+<form hx-post="/admin/ui/dnsbl-reputation/providers/{{.ID}}/delete" hx-target="#dnsbl-panel" hx-swap="outerHTML"
+      hx-confirm="{{t "dnsblMon.confirmDeleteProvider" .Zone}}" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="danger">{{t "egressPools.deleteIP"}}</button>
+</form>
+{{end}}
+</td>
+</tr>
+{{else}}<tr><td colspan="7" class="empty">{{t "dnsblMon.noProviders"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+
+{{if .IsSystemAdmin}}
+<form class="form-grid" data-reset hx-post="/admin/ui/dnsbl-reputation/providers" hx-target="#dnsbl-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "dnsblMon.colZone"}} <input type="text" name="zone" required placeholder="zen.spamhaus.org"></label>
+<label>{{t "dnsblMon.colProviderName"}} <input type="text" name="name" required placeholder="Spamhaus ZEN"></label>
+<label>{{t "dnsblMon.infoURL"}} <input type="url" name="info_url" placeholder="https://check.spamhaus.org/"></label>
+<label>{{t "dnsblMon.colWeight"}} <input type="number" name="weight" min="1" max="1000" value="100"></label>
+<label>{{t "dnsblMon.expectedCodes"}} <input type="text" name="expected_codes" placeholder="127.0.0.2, 127.0.0.4"></label>
+<label class="check"><input type="checkbox" name="ipv6_supported" value="1" checked> {{t "dnsblMon.colIPv6"}}</label>
+<label class="check"><input type="checkbox" name="enabled" value="1" checked> {{t "dnsblMon.enabled"}}</label>
+<button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "plus"}}"/></svg>{{t "dnsblMon.addProvider"}}</button>
+</form>
+{{end}}
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "history" "Title" "dnsblMon.runsTitle" "Desc" "dnsblMon.runsDesc")}}
+<table class="grid">
+<thead><tr>
+<th>#</th>
+<th>{{t "dnsblMon.colTrigger"}}</th>
+<th>{{t "dnsblMon.colStatus"}}</th>
+<th>{{t "dnsblMon.colCounts"}}</th>
+<th>{{t "dnsblMon.colSummary"}}</th>
+<th>{{t "dnsblMon.colTime"}}</th>
+<th></th>
+</tr></thead>
+<tbody>
+{{range .Runs}}<tr>
+<td>{{.ID}}</td>
+<td><code>{{.TriggerType}}</code>{{if .TargetIP}}<br><small>{{.TargetIP}}</small>{{end}}</td>
+<td><code>{{.Status}}</code></td>
+<td><small>{{t "dnsblMon.runCounts" .IPsChecked .IPsListed .IPsAutoPaused .IPsAutoResumed}}</small></td>
+<td><small>{{.Summary}}</small></td>
+<td><small>{{unixTime .StartedAt}}</small></td>
+<td class="actions"><button type="button" class="secondary" hx-get="/admin/ui/dnsbl-reputation/runs/{{.ID}}" hx-target="#dnsbl-run-detail" hx-swap="innerHTML">{{t "dnsblMon.inspect"}}</button></td>
+</tr>
+{{else}}<tr><td colspan="7" class="empty">{{t "dnsblMon.noRuns"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+<div id="dnsbl-run-detail"></div>
+</section>
+</div>{{end}}
+
+{{define "dnsbl-run-detail"}}{{if .Error}}<p class="error">{{t .Error}}</p>{{else}}
+<div class="card">
+<h3>{{t "dnsblMon.runDetailTitle" .Run.ID}}</h3>
+<p><small>{{.Run.Summary}}</small></p>
+<pre><code>{{.Run.ResultsJSON}}</code></pre>
+</div>
+{{end}}{{end}}

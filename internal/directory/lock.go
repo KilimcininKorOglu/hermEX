@@ -98,6 +98,8 @@ const (
 	LockDNSSync = "hermex_dns_sync"
 	// LockPodDrain serializes controlled pod drain operations on a target node.
 	LockPodDrain = "hermex_pod_drain"
+	// LockDNSBLMonitor serializes periodic DNSBL reputation sweeps across admin pods.
+	LockDNSBLMonitor = "hermex_dnsbl_monitor"
 )
 
 // NodeLockName scopes an advisory lock base name by backend node ID while keeping

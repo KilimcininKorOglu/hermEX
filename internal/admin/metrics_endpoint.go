@@ -306,6 +306,9 @@ func (s *Server) collectClusterGauges(ctx context.Context) []*dto.MetricFamily {
 	if draining, maint, err := s.dir.CountServersByDrainState(); err == nil {
 		observability.SetClusterDrainGauges(draining, maint)
 	}
+	if blStats, err := s.dir.GetDNSBLMonitorStats(); err == nil {
+		observability.SetDNSBLGauges(blStats.ListedIPs, blStats.AutoPausedIPs)
+	}
 	fams = append(fams, s.clusterHAMetricFamilies()...)
 	fams = append(fams, s.dagMetricFamilies()...)
 	return fams

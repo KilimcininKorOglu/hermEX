@@ -40,6 +40,8 @@ const (
 	MetricQuotaWarningMailboxes     = "quota_warning_mailboxes"
 	MetricQuotaCriticalMailboxes    = "quota_critical_mailboxes"
 	MetricPodMaintenanceActive      = "pod_maintenance_active"
+	MetricDNSBLListedIPs            = "dnsbl_listed_ips"
+	MetricDNSBLPausedIPs            = "dnsbl_paused_ips"
 )
 
 // AllMetrics lists supported threshold alert metric names in stable order.
@@ -62,6 +64,8 @@ func AllMetrics() []string {
 		MetricQuotaWarningMailboxes,
 		MetricQuotaCriticalMailboxes,
 		MetricPodMaintenanceActive,
+		MetricDNSBLListedIPs,
+		MetricDNSBLPausedIPs,
 	}
 }
 

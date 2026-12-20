@@ -811,9 +811,31 @@ func (s *Server) measureClusterAndQuotaAlertMetric(metric string) (observability
 		return s.measureQuotaWarningCount(true)
 	case observability.MetricPodMaintenanceActive:
 		return s.measurePodMaintenanceActive()
+	case observability.MetricDNSBLListedIPs:
+		return s.measureDNSBLMetric(false)
+	case observability.MetricDNSBLPausedIPs:
+		return s.measureDNSBLMetric(true)
 	default:
 		return observability.MetricSample{}, fmt.Errorf("unsupported metric %q", metric)
 	}
+}
+
+func (s *Server) measureDNSBLMetric(pausedOnly bool) (observability.MetricSample, error) {
+	st, err := s.dir.GetDNSBLMonitorStats()
+	if err != nil {
+		return observability.MetricSample{}, err
+	}
+	observability.SetDNSBLGauges(st.ListedIPs, st.AutoPausedIPs)
+	if pausedOnly {
+		return observability.MetricSample{
+			Value:   float64(st.AutoPausedIPs),
+			Summary: fmt.Sprintf("%d IP(s) auto-paused due to DNSBL listings", st.AutoPausedIPs),
+		}, nil
+	}
+	return observability.MetricSample{
+		Value:   float64(st.ListedIPs),
+		Summary: fmt.Sprintf("%d IP(s) currently listed on DNSBL", st.ListedIPs),
+	}, nil
 }
 
 func (s *Server) measurePodMaintenanceActive() (observability.MetricSample, error) {

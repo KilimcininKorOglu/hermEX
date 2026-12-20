@@ -493,6 +493,8 @@ type egressIPView struct {
 	directory.EgressIPWithUsage
 	HasServerID bool
 	ServerIDVal int
+	HasDNSBL    bool
+	DNSBL       directory.DNSBLIPStatus
 }
 
 func (s *Server) egressPageData(r *http.Request, userID int64, notice panelNotice) map[string]any {
@@ -523,6 +525,7 @@ func (s *Server) egressPageData(r *http.Request, userID int64, notice panelNotic
 }
 
 func (s *Server) loadPoolViews(pools []directory.EgressIPPool) ([]egressPoolView, error) {
+	blMap := s.dnsblStatusMap()
 	out := make([]egressPoolView, 0, len(pools))
 	for i := range pools {
 		det, found, err := s.dir.GetEgressIPPool(pools[i].ID)
@@ -543,7 +546,8 @@ func (s *Server) loadPoolViews(pools []directory.EgressIPPool) ([]egressPoolView
 			if item.ServerID != nil {
 				hasSrv, srvVal = true, *item.ServerID
 			}
-			ipViews[j] = egressIPView{EgressIPWithUsage: item, HasServerID: hasSrv, ServerIDVal: srvVal}
+			bl, hasBL := blMap[item.IP]
+			ipViews[j] = egressIPView{EgressIPWithUsage: item, HasServerID: hasSrv, ServerIDVal: srvVal, HasDNSBL: hasBL, DNSBL: bl}
 		}
 		out = append(out, egressPoolView{Pool: det.Pool, OverflowPoolIDVal: overVal, IPs: ipViews})
 	}

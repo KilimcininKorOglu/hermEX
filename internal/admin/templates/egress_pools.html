@@ -77,7 +77,7 @@
 </tr></thead>
 <tbody>
 {{range .IPs}}<tr>
-<td><code>{{.IP}}</code><div id="fcrdns-{{.ID}}"></div></td>
+<td><code>{{.IP}}</code><div id="fcrdns-{{.ID}}"></div><div id="dnsbl-{{.ID}}">{{if .HasDNSBL}}<small class="{{if eq .DNSBL.Status "listed"}}error{{else if eq .DNSBL.Status "clean"}}ok{{end}}">DNSBL: {{.DNSBL.Status}}{{if gt .DNSBL.HitCount 0}} ({{.DNSBL.HitCount}}){{end}}</small>{{end}}</div></td>
 <td><small>HELO: <code>{{or .HeloName "-"}}</code><br>PTR: <code>{{or .PTRHost "-"}}</code></small></td>
 <td>{{if .HasServerID}}<code>{{.ServerIDVal}}</code>{{else}}{{t "egressPools.allPods"}}{{end}}</td>
 <td>{{.Weight}}</td>
@@ -95,6 +95,9 @@
 </td>
 <td class="actions">
 <button type="button" class="secondary" hx-get="/admin/ui/egress-ips/{{.ID}}/check-fcrdns" hx-target="#fcrdns-{{.ID}}" hx-swap="innerHTML">{{t "egressPools.checkFCrDNS"}}</button>
+{{if $.CanOperate}}
+<button type="button" class="secondary" hx-post="/admin/ui/egress-ips/{{.ID}}/check-dnsbl" hx-target="#dnsbl-{{.ID}}" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>{{t "egressPools.checkDNSBL"}}</button>
+{{end}}
 {{if $.CanOperate}}
 {{if .Paused}}
 <form hx-post="/admin/ui/egress-ips/{{.ID}}/resume" hx-target="#egress-pools-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
@@ -157,4 +160,8 @@
 
 {{define "egress-fcrdns-result"}}<small class="{{if .Result.OK}}ok{{else}}error{{end}}">
 {{if .Result.OK}}{{t "egressPools.fcrdnsOK" .Result.Detail}}{{else}}{{t "egressPools.fcrdnsFail" .Result.Detail}}{{end}}
+</small>{{end}}
+
+{{define "egress-dnsbl-result"}}<small class="{{if eq .Status.Status "listed"}}error{{else if eq .Status.Status "clean"}}ok{{end}}">
+DNSBL: {{.Status.Status}}{{if gt .Status.HitCount 0}} ({{.Status.HitCount}}){{end}}{{if .Status.AutoPaused}} [auto-paused]{{end}}
 </small>{{end}}

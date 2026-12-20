@@ -67,6 +67,10 @@ const (
 	WebhookEventClusterPodMaintenanceEntered = "cluster.pod.maintenance_entered"
 	WebhookEventClusterPodDrainFailed        = "cluster.pod.drain_failed"
 	WebhookEventClusterPodResumed            = "cluster.pod.resumed"
+	WebhookEventEgressDNSBLListed            = "egress.dnsbl.listed"
+	WebhookEventEgressDNSBLDelisted          = "egress.dnsbl.delisted"
+	WebhookEventEgressDNSBLAutoPaused        = "egress.dnsbl.auto_paused"
+	WebhookEventEgressDNSBLAutoResumed       = "egress.dnsbl.auto_resumed"
 	WebhookEventTest                         = "webhook.test"
 )
 
@@ -108,13 +112,17 @@ func AllWebhookEventTypes() []string {
 		WebhookEventClusterPodMaintenanceEntered,
 		WebhookEventClusterPodDrainFailed,
 		WebhookEventClusterPodResumed,
+		WebhookEventEgressDNSBLListed,
+		WebhookEventEgressDNSBLDelisted,
+		WebhookEventEgressDNSBLAutoPaused,
+		WebhookEventEgressDNSBLAutoResumed,
 		WebhookEventTest,
 	}
 }
 
 // AllWebhookPatterns lists wildcards and concrete event types accepted in subscriptions.
 func AllWebhookPatterns() []string {
-	out := []string{"*", "mail.*", "mailbox.*", "mailbox.quota.*", "cluster.*", "cluster.pod.*", "dlp.*", "quarantine.*", "quarantine.av.*", "quarantine.phishing.*", "security.*", "security.zap.*", "security.bec.*", "directory.*", "directory.user.*", "directory.domain.*", "directory.grant.*", "directory.spf.*", "dns.*", "dns.sync.*"}
+	out := []string{"*", "mail.*", "mailbox.*", "mailbox.quota.*", "cluster.*", "cluster.pod.*", "egress.*", "egress.dnsbl.*", "dlp.*", "quarantine.*", "quarantine.av.*", "quarantine.phishing.*", "security.*", "security.zap.*", "security.bec.*", "directory.*", "directory.user.*", "directory.domain.*", "directory.grant.*", "directory.spf.*", "dns.*", "dns.sync.*"}
 	return append(out, AllWebhookEventTypes()...)
 }
 

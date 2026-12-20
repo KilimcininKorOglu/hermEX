@@ -33,6 +33,7 @@ type DomainCheckOptions struct {
 	DANEEnabled         bool
 	ExpectedTLSA        string
 	EgressIPs           []directory.EgressIP
+	DNSBLStatuses       map[string]directory.DNSBLIPStatus
 	ACMEChallengeTarget string
 	ExtraDKIMKeys       []directory.DKIMKeyInfo
 }
@@ -102,7 +103,7 @@ func checkDomainDNSWithOptions(ctx context.Context, r dnsResolver, domain, hostn
 	c.checkMTASTS(opts.MTASTSEnabled)
 	c.checkWKD(opts.WKDEnabled)
 	c.checkDANE(hostname, opts.ExpectedTLSA, opts.DANEEnabled)
-	c.checkEgress(opts.EgressIPs)
+	c.checkEgress(opts.EgressIPs, opts.DNSBLStatuses)
 	c.checkACMEDNS01(opts.ACMEChallengeTarget)
 	c.checkAutodiscovery()
 	c.checkServices()
@@ -330,7 +331,7 @@ func containsMatchingTLSA(records []string, expected string) bool {
 	return false
 }
 
-func (c *dnsChecker) checkEgress(ips []directory.EgressIP) {
+func (c *dnsChecker) checkEgress(ips []directory.EgressIP, dnsblMap map[string]directory.DNSBLIPStatus) {
 	if len(ips) == 0 {
 		return
 	}
@@ -347,6 +348,24 @@ func (c *dnsChecker) checkEgress(ips []directory.EgressIP) {
 			Failed: res.Failed,
 			Detail: res.Detail,
 		})
+		c.checkEgressDNSBL(res.IP, dnsblMap)
+	}
+}
+
+func (c *dnsChecker) checkEgressDNSBL(ip string, dnsblMap map[string]directory.DNSBLIPStatus) {
+	if len(dnsblMap) == 0 {
+		return
+	}
+	st, ok := dnsblMap[ip]
+	if !ok {
+		return
+	}
+	if st.Status == directory.DNSBLIPStatusListed {
+		c.add("Egress DNSBL ("+ip+")", false, "listed on "+joinDNSBLZoneNames(st.ListedZones))
+		return
+	}
+	if st.Status == directory.DNSBLIPStatusClean {
+		c.add("Egress DNSBL ("+ip+")", true, "clean across monitored DNSBL zones")
 	}
 }
 
@@ -547,6 +566,7 @@ func (s *Server) handleGetDomainDNS(w http.ResponseWriter, r *http.Request) {
 		DANEEnabled:         daneEnabled,
 		ExpectedTLSA:        ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
 		EgressIPs:           s.domainEgressIPs(name),
+		DNSBLStatuses:       s.dnsblStatusMap(),
 		ACMEChallengeTarget: s.acmeChallengeTargetForDomain(name),
 		ExtraDKIMKeys:       s.extraDKIMKeys(name),
 	}
@@ -576,6 +596,7 @@ func (s *Server) handleUIDomainDNS(w http.ResponseWriter, r *http.Request) {
 		DANEEnabled:         daneEnabled,
 		ExpectedTLSA:        ComputeServerTLSA(s.dir, s.paths.ServerHostname(), ""),
 		EgressIPs:           s.domainEgressIPs(name),
+		DNSBLStatuses:       s.dnsblStatusMap(),
 		ACMEChallengeTarget: s.acmeChallengeTargetForDomain(name),
 		ExtraDKIMKeys:       s.extraDKIMKeys(name),
 	}

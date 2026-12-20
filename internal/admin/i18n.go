@@ -152,6 +152,15 @@ func templateFuncs(lang string) template.FuncMap {
 			}
 			return *p
 		},
+		"joinComma": func(items []string) string {
+			return strings.Join(items, ", ")
+		},
+		"unixTime": func(sec int64) string {
+			if sec <= 0 {
+				return "-"
+			}
+			return time.Unix(sec, 0).UTC().Format("2006-01-02 15:04 UTC")
+		},
 	}
 }
 

@@ -216,6 +216,7 @@ var cleanTableNames = []string{
 	"antibec_events", "antibec_vips", "antibec_policies",
 	"masked_email_settings",
 	"cluster_pod_drains",
+	"dnsbl_check_runs", "dnsbl_ip_status", "dnsbl_providers", "dnsbl_monitor_settings",
 	"servers",
 }
 

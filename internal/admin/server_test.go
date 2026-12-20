@@ -319,6 +319,13 @@ type fakeDir struct {
 	egressPoolSeq     int64
 	egressIPSeq       int64
 
+	dnsblSettings  *directory.DNSBLMonitorSettings
+	dnsblProviders []directory.DNSBLProvider
+	dnsblProvSeq   int64
+	dnsblStatuses  map[string]directory.DNSBLIPStatus
+	dnsblRuns      []directory.DNSBLCheckRun
+	dnsblRunSeq    int64
+
 	userAliases    []string
 	setAliases     []string
 	setAliasesUser string
@@ -5717,6 +5724,176 @@ func (f *fakeDir) SetEgressIPPaused(ipID int64, paused bool, reason string) (boo
 		}
 	}
 	return false, nil
+}
+
+func (f *fakeDir) ListAllEgressIPs() ([]directory.EgressIP, error) {
+	out := make([]directory.EgressIP, len(f.egressIPs))
+	copy(out, f.egressIPs)
+	return out, nil
+}
+
+func (f *fakeDir) GetDNSBLMonitorSettings() (directory.DNSBLMonitorSettings, error) {
+	if f.dnsblSettings == nil {
+		return directory.DefaultDNSBLMonitorSettings(), nil
+	}
+	return *f.dnsblSettings, nil
+}
+
+func (f *fakeDir) SetDNSBLMonitorSettings(s directory.DNSBLMonitorSettings) error {
+	cp := s
+	f.dnsblSettings = &cp
+	return nil
+}
+
+func (f *fakeDir) UpdateDNSBLMonitorLastSweep(ts int64) error {
+	if f.dnsblSettings == nil {
+		def := directory.DefaultDNSBLMonitorSettings()
+		f.dnsblSettings = &def
+	}
+	f.dnsblSettings.LastSweepAt = ts
+	return nil
+}
+
+func (f *fakeDir) ListDNSBLProviders() ([]directory.DNSBLProvider, error) {
+	out := make([]directory.DNSBLProvider, len(f.dnsblProviders))
+	copy(out, f.dnsblProviders)
+	return out, nil
+}
+
+func (f *fakeDir) GetDNSBLProvider(id int64) (directory.DNSBLProvider, bool, error) {
+	for i := range f.dnsblProviders {
+		if f.dnsblProviders[i].ID == id {
+			return f.dnsblProviders[i], true, nil
+		}
+	}
+	return directory.DNSBLProvider{}, false, nil
+}
+
+func (f *fakeDir) CreateDNSBLProvider(p directory.DNSBLProvider) (int64, error) {
+	f.dnsblProvSeq++
+	p.ID = f.dnsblProvSeq
+	if p.LastHealth == "" {
+		p.LastHealth = directory.DNSBLHealthUnknown
+	}
+	f.dnsblProviders = append(f.dnsblProviders, p)
+	return p.ID, nil
+}
+
+func (f *fakeDir) UpdateDNSBLProvider(p directory.DNSBLProvider) (bool, error) {
+	for i := range f.dnsblProviders {
+		if f.dnsblProviders[i].ID == p.ID {
+			f.dnsblProviders[i] = p
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) DeleteDNSBLProvider(id int64) (bool, error) {
+	for i := range f.dnsblProviders {
+		if f.dnsblProviders[i].ID == id {
+			f.dnsblProviders = append(f.dnsblProviders[:i], f.dnsblProviders[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDir) UpdateDNSBLProviderHealth(id int64, health, detail string, checkedAt int64) error {
+	for i := range f.dnsblProviders {
+		if f.dnsblProviders[i].ID == id {
+			f.dnsblProviders[i].LastHealth = health
+			f.dnsblProviders[i].LastHealthDetail = detail
+			f.dnsblProviders[i].LastCheckedAt = checkedAt
+			return nil
+		}
+	}
+	return nil
+}
+
+func (f *fakeDir) ListDNSBLIPStatuses() ([]directory.DNSBLIPStatus, error) {
+	out := make([]directory.DNSBLIPStatus, 0, len(f.dnsblStatuses))
+	for _, st := range f.dnsblStatuses {
+		out = append(out, st)
+	}
+	return out, nil
+}
+
+func (f *fakeDir) GetDNSBLIPStatus(ip string) (directory.DNSBLIPStatus, bool, error) {
+	if f.dnsblStatuses == nil {
+		return directory.DNSBLIPStatus{}, false, nil
+	}
+	st, ok := f.dnsblStatuses[ip]
+	return st, ok, nil
+}
+
+func (f *fakeDir) UpsertDNSBLIPStatus(st directory.DNSBLIPStatus) error {
+	if f.dnsblStatuses == nil {
+		f.dnsblStatuses = map[string]directory.DNSBLIPStatus{}
+	}
+	f.dnsblStatuses[st.IP] = st
+	return nil
+}
+
+func (f *fakeDir) GetDNSBLMonitorStats() (directory.DNSBLMonitorStats, error) {
+	var stats directory.DNSBLMonitorStats
+	for _, st := range f.dnsblStatuses {
+		stats.TotalIPs++
+		if st.Status == directory.DNSBLIPStatusListed {
+			stats.ListedIPs++
+		}
+		if st.AutoPaused {
+			stats.AutoPausedIPs++
+		}
+	}
+	for i := range f.dnsblProviders {
+		p := f.dnsblProviders[i]
+		if p.Enabled && (p.LastHealth == directory.DNSBLHealthUnhealthy || p.LastHealth == directory.DNSBLHealthQueryBlocked) {
+			stats.UnhealthyProviders++
+		}
+	}
+	return stats, nil
+}
+
+func (f *fakeDir) InsertDNSBLCheckRun(run directory.DNSBLCheckRun) (int64, error) {
+	f.dnsblRunSeq++
+	run.ID = f.dnsblRunSeq
+	f.dnsblRuns = append(f.dnsblRuns, run)
+	return run.ID, nil
+}
+
+func (f *fakeDir) ListDNSBLCheckRuns(limit int) ([]directory.DNSBLCheckRun, error) {
+	var out []directory.DNSBLCheckRun
+	for i := len(f.dnsblRuns) - 1; i >= 0; i-- {
+		out = append(out, f.dnsblRuns[i])
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) GetDNSBLCheckRun(id int64) (directory.DNSBLCheckRun, bool, error) {
+	for i := range f.dnsblRuns {
+		if f.dnsblRuns[i].ID == id {
+			return f.dnsblRuns[i], true, nil
+		}
+	}
+	return directory.DNSBLCheckRun{}, false, nil
+}
+
+func (f *fakeDir) PruneDNSBLCheckRuns(beforeUnix int64) (int64, error) {
+	var keep []directory.DNSBLCheckRun
+	var removed int64
+	for i := range f.dnsblRuns {
+		if f.dnsblRuns[i].StartedAt < beforeUnix {
+			removed++
+			continue
+		}
+		keep = append(keep, f.dnsblRuns[i])
+	}
+	f.dnsblRuns = keep
+	return removed, nil
 }
 
 func (f *fakeDir) ResetEgressIPWarmup(ipID int64) (bool, error) {
