@@ -90,6 +90,8 @@ const (
 	LockInboundRoutePrune = "hermex_inbound_route_prune"
 	// LockQuotaWarn guards periodic mailbox quota threshold warning scans per node.
 	LockQuotaWarn = "hermex_quota_warning"
+	// LockStorageAnalytics guards the daily storage analytics and chargeback snapshot sweep.
+	LockStorageAnalytics = "hermex_storage_analytics"
 )
 
 // NodeLockName scopes an advisory lock base name by backend node ID while keeping

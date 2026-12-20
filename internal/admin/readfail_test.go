@@ -109,6 +109,7 @@ func TestAFailedReadHidesTheFormItFeeds(t *testing.T) {
 		{"GetRoomKioskSettings", "/admin/ui/limits", `/limits/room-kiosk"`, "the room kiosk settings"},
 		{"GetRoomKioskSettings", "/admin/ui/settings", `/limits/room-kiosk"`, "the room kiosk settings"},
 		{"GetSystemEmailSettings", "/admin/ui/email-templates", `/email-templates/settings"`, "the system email settings"},
+		{"GetStorageAnalyticsSettings", "/admin/ui/storage-analytics", `/storage-analytics/settings"`, "the storage analytics settings"},
 		{"GetSizeLimits", "/admin/ui/settings", `hx-post="/admin/ui/limits"`, "the size limits"},
 		{"GetSieveSettings", "/admin/ui/settings", `/limits/sieve"`, "the Sieve settings"},
 		{"GetJMAPSettings", "/admin/ui/settings", `/limits/jmap"`, "the JMAP limits"},

@@ -83,7 +83,7 @@ func isReadOnlyStoreOp(op string) bool {
 		"get_delegate_settings", "get_user_photo",
 		"get_send_as", "get_send_on_behalf", "get_sent_copy", "get_meeting",
 		"get_store_owners", "get_sync_policy", "list_folders", "list_folder_perms",
-		"list_held", "get_openpgp", "resolve_perm":
+		"list_held", "get_openpgp", "resolve_perm", "storage_analytics":
 		return true
 	}
 	return false
@@ -131,6 +131,7 @@ func (h *Handler) buildStoreDispatch() map[string]func(*objectstore.Store, Admin
 		"resolve_perm":           storeResolvePerm,
 		"convert_rules_to_sieve": storeConvertRulesToSieve,
 		"convert_sieve_to_rules": storeConvertSieveToRules,
+		"storage_analytics":      storeStorageAnalytics,
 	}
 }
 
@@ -201,6 +202,14 @@ func storeGetQuota(st *objectstore.Store, _ AdminStoreReq) (AdminStoreResp, erro
 	}
 	used, err := st.MailboxSize()
 	return AdminStoreResp{Quota: &q, UsedBytes: used}, err
+}
+
+func storeStorageAnalytics(st *objectstore.Store, _ AdminStoreReq) (AdminStoreResp, error) {
+	stats, err := st.StorageAnalytics()
+	if err != nil {
+		return AdminStoreResp{}, err
+	}
+	return AdminStoreResp{StorageAnalytics: &stats}, nil
 }
 
 func storeSetQuota(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {

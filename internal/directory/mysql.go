@@ -247,7 +247,24 @@ func (d *SQLDirectory) authenticateRow(user, password string) authResult {
 	if !d.verifyPassword(row, login, password) {
 		return authResult{}
 	}
+	d.touchLastLogin(row.id)
 	return authResult{path: d.storePath(row.maildir), mustChange: row.mustChange, ok: true}
+}
+
+// touchLastLogin updates users.last_login_at at most once every 15 minutes per
+// account so authentication bursts do not create unnecessary write contention.
+func (d *SQLDirectory) touchLastLogin(userID int64) {
+	if userID <= 0 {
+		return
+	}
+	now := time.Now().Unix()
+	cutoff := now - 900
+	if _, err := d.db.Exec(
+		`UPDATE users SET last_login_at = ? WHERE id = ? AND last_login_at < ?`,
+		now, userID, cutoff,
+	); err != nil {
+		d.warn("directory.last_login.fail", err, logging.Fields{"user_id": userID})
+	}
 }
 
 // Authenticate verifies a login for normal service access and returns the user's

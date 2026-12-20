@@ -56,6 +56,7 @@ type MailboxStore interface {
 	ClearOpenPGPIdentity(maildir string) error
 	ConvertRulesToSieve(maildir string, req ruleconv.MailboxRulesToSieveReq) (ruleconv.MailboxRulesToSieveResp, error)
 	ConvertSieveToRules(maildir string, req ruleconv.MailboxSieveToRulesReq) (ruleconv.MailboxSieveToRulesResp, error)
+	GetStorageAnalytics(maildir string) (objectstore.StoreStorageAnalytics, error)
 }
 
 // mailboxStore is the production MailboxStore: it opens the object store at the
@@ -339,6 +340,15 @@ func (mailboxStore) ConvertSieveToRules(maildir string, req ruleconv.MailboxSiev
 		r, cerr := ruleconv.ConvertMailboxSieveToRules(st, req)
 		res = r
 		return cerr
+	})
+	return res, err
+}
+
+func (mailboxStore) GetStorageAnalytics(maildir string) (res objectstore.StoreStorageAnalytics, err error) {
+	err = readStore(maildir, func(st *objectstore.Store) error {
+		r, sErr := st.StorageAnalytics()
+		res = r
+		return sErr
 	})
 	return res, err
 }

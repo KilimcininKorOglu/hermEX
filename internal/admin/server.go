@@ -673,6 +673,19 @@ type Directory interface {
 	ListAuditEventsForSIEM(afterID int64, gapIDs []int64, limit int) ([]directory.AuditEvent, error)
 	UpdateSIEMSinkSuccess(id, lastAuditID int64, pendingGaps map[int64]int64, sentDelta int64, now int64) error
 	UpdateSIEMSinkFailure(id int64, errMsg string, nextAttemptAt int64, autoPauseThreshold int, now int64) (bool, error)
+	GetStorageAnalyticsSettings() (directory.StorageAnalyticsSettings, bool, error)
+	SetStorageAnalyticsSettings(s directory.StorageAnalyticsSettings) error
+	UpsertChargebackRatePlan(p directory.ChargebackRatePlan) error
+	GetChargebackRatePlan(orgID int64) (directory.ChargebackRatePlan, bool, error)
+	ListChargebackRatePlans() ([]directory.ChargebackRatePlan, error)
+	DeleteChargebackRatePlan(orgID int64) (bool, error)
+	UpsertStorageUsageSnapshot(s directory.StorageUsageSnapshot) error
+	ReplaceStorageAttachmentStats(snapshotDate string, userID, domainID, orgID int64, items []directory.StorageAttachmentStat) error
+	ListStorageUsageSnapshots(sinceDate, untilDate string, orgID, domainID int64) ([]directory.StorageUsageSnapshot, error)
+	ListStorageAttachmentStats(snapshotDate string, orgID, domainID int64) ([]directory.StorageAttachmentStat, error)
+	PruneStorageAnalytics(cutoffDate string) (int64, error)
+	ListStorageUserActivity() ([]directory.StorageUserActivity, error)
+	ListDomainMailVolume(startUnix, endUnix int64) ([]directory.DomainMailVolume, error)
 	TryLock(ctx context.Context, name string) (func(), bool, error)
 }
 
@@ -1655,6 +1668,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerMailFlowSimulatorRoutes(mux)
 	s.registerCentralSignatureRoutes(mux)
 	s.registerExecutiveBriefRoutes(mux)
+	s.registerStorageAnalyticsRoutes(mux)
 	s.registerPhishingSimRoutes(mux)
 	s.registerWORMRoutes(mux)
 	s.registerExpiringGrantRoutes(mux)

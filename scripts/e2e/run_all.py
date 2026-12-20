@@ -63,6 +63,7 @@ ALL_SUITES = (
     "contact_dedup",
     "room_kiosk",
     "whitelabel_templates",
+    "storage_analytics",
 )
 
 ADMIN_REQUIRED_SUITES = frozenset({
@@ -104,6 +105,7 @@ ADMIN_REQUIRED_SUITES = frozenset({
     "contact_dedup",
     "room_kiosk",
     "whitelabel_templates",
+    "storage_analytics",
 })
 
 HOST_SUITES = {"smtp": "smtp_test.py", "imap": "imap_test.py", "pop3": "pop3_test.py", "sieve": "sieve_test.py"}
@@ -184,6 +186,7 @@ def build_admin_suite_cmd(suite: str, args: argparse.Namespace, e2e_dir: Path) -
         "contact_dedup": (["contact_dedup_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
         "room_kiosk": (["room_kiosk_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
         "whitelabel_templates": (["whitelabel_templates_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url], []),
+        "storage_analytics": (["storage_analytics_test.py", "--admin-url", args.admin_url], []),
     }
     head, tail = specs[suite]
     return base + [str(e2e_dir / head[0])] + head[1:] + tail + adm + ins

@@ -1,0 +1,186 @@
+{{define "storage_analytics.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head">
+  <div>
+    <h1>{{t "storageanalytics.title"}}</h1>
+    <p class="page-desc">{{t "storageanalytics.subtitle"}}</p>
+  </div>
+  <div class="actions">
+    {{if .Chargeback}}
+    <a class="btn secondary" href="/admin/storage-analytics/chargeback?format=csv{{if gt .Filter.OrgID 0}}&amp;org_id={{.Filter.OrgID}}{{end}}&amp;days={{.Filter.Days}}">{{t "storageanalytics.exportCSV"}}</a>
+    {{end}}
+    {{if .CanWrite}}
+    <form method="post" action="/admin/ui/storage-analytics/snapshot" class="inline">
+      <input type="hidden" name="_csrf" value="{{.CSRF}}">
+      <button type="submit">{{t "storageanalytics.runSnapshot"}}</button>
+    </form>
+    {{end}}
+  </div>
+</header>
+
+<div class="stack">
+{{if .ErrKey}}<p class="error" role="alert">{{t .ErrKey}}</p>{{end}}
+
+<section class="card">
+  {{template "card-head" dict "Icon" "filter" "Title" "storageanalytics.filterTitle" "Desc" "storageanalytics.filterDesc"}}
+  <form method="get" action="/admin/ui/storage-analytics" class="form-grid">
+    <label>{{t "storageanalytics.orgID"}}
+      <select name="org_id">
+        <option value="0">{{t "storageanalytics.allOrgs"}}</option>
+        {{range .Orgs}}
+        <option value="{{.ID}}"{{if eq $.Filter.OrgID .ID}} selected{{end}}>{{.Name}} (#{{.ID}})</option>
+        {{end}}
+      </select>
+    </label>
+    <label>{{t "storageanalytics.days"}}<input type="number" name="days" min="1" max="365" value="{{.Filter.Days}}"></label>
+    <label>{{t "storageanalytics.inactiveDays"}}<input type="number" name="inactive_days" min="1" max="3650" value="{{.Filter.InactiveDays}}"></label>
+    <label>{{t "storageanalytics.accountKind"}}
+      <select name="account_kind">
+        <option value="">{{t "storageanalytics.allKinds"}}</option>
+        <option value="user"{{if eq .Filter.AccountKind "user"}} selected{{end}}>user</option>
+        <option value="shared"{{if eq .Filter.AccountKind "shared"}} selected{{end}}>shared</option>
+        <option value="room"{{if eq .Filter.AccountKind "room"}} selected{{end}}>room</option>
+        <option value="equipment"{{if eq .Filter.AccountKind "equipment"}} selected{{end}}>equipment</option>
+      </select>
+    </label>
+    <div class="form-actions"><button type="submit" class="secondary">{{t "storageanalytics.apply"}}</button></div>
+  </form>
+</section>
+
+{{with .Overview}}
+<div class="stats">
+  <div class="stat"><span class="num">{{.TotalUsedBytes}}</span><span class="label">{{t "storageanalytics.totalUsed"}}</span></div>
+  <div class="stat"><span class="num">{{.TotalQuotaBytes}}</span><span class="label">{{t "storageanalytics.totalQuota"}}</span></div>
+  <div class="stat"><span class="num">{{.TotalMailboxes}}</span><span class="label">{{t "storageanalytics.mailboxes"}}</span></div>
+  <div class="stat"><span class="num">{{.Growth.BytesPerDay}}</span><span class="label">{{t "storageanalytics.bytesPerDay"}}</span></div>
+</div>
+
+<section class="card">
+  {{template "card-head" dict "Icon" "chart-column" "Title" "storageanalytics.growthTitle" "Desc" ""}}
+  {{if .Growth.Points}}
+  <div class="table-wrap"><table class="grid">
+    <thead><tr><th>{{t "storageanalytics.date"}}</th><th>{{t "storageanalytics.usedBytes"}}</th><th>{{t "storageanalytics.quotaBytes"}}</th><th>{{t "storageanalytics.mailboxes"}}</th></tr></thead>
+    <tbody>
+    {{range .Growth.Points}}
+      <tr><td>{{.Date}}</td><td>{{.UsedBytes}}</td><td>{{.QuotaBytes}}</td><td>{{.Mailboxes}}</td></tr>
+    {{end}}
+    </tbody>
+  </table></div>
+  {{else}}<p class="muted">{{t "storageanalytics.empty"}}</p>{{end}}
+</section>
+
+<section class="card">
+  {{template "card-head" dict "Icon" "hard-drive" "Title" "storageanalytics.topAttachmentsTitle" "Desc" ""}}
+  {{if .TopAttachments}}
+  <div class="table-wrap"><table class="grid">
+    <thead><tr><th>{{t "storageanalytics.fileType"}}</th><th>{{t "storageanalytics.mimeType"}}</th><th>{{t "storageanalytics.usedBytes"}}</th><th>{{t "storageanalytics.items"}}</th></tr></thead>
+    <tbody>
+    {{range .TopAttachments}}
+      <tr><td>{{.FileType}}</td><td>{{.MimeType}}</td><td>{{.TotalBytes}}</td><td>{{.ItemCount}}</td></tr>
+    {{end}}
+    </tbody>
+  </table></div>
+  {{else}}<p class="muted">{{t "storageanalytics.empty"}}</p>{{end}}
+</section>
+
+<section class="card">
+  {{template "card-head" dict "Icon" "clock" "Title" "storageanalytics.inactiveTitle" "Desc" ""}}
+  {{if .InactiveMailboxes}}
+  <div class="table-wrap"><table class="grid">
+    <thead><tr><th>{{t "storageanalytics.email"}}</th><th>{{t "storageanalytics.domain"}}</th><th>{{t "storageanalytics.kind"}}</th><th>{{t "storageanalytics.usedBytes"}}</th><th>{{t "storageanalytics.days"}}</th></tr></thead>
+    <tbody>
+    {{range .InactiveMailboxes}}
+      <tr><td>{{.UserEmail}}</td><td>{{.DomainName}}</td><td>{{.AccountKind}}</td><td>{{.UsedBytes}}</td><td>{{.InactiveDays}}</td></tr>
+    {{end}}
+    </tbody>
+  </table></div>
+  {{else}}<p class="muted">{{t "storageanalytics.empty"}}</p>{{end}}
+</section>
+
+<section class="card">
+  {{template "card-head" dict "Icon" "activity" "Title" "storageanalytics.volumeTitle" "Desc" ""}}
+  {{if .Volume}}
+  <div class="table-wrap"><table class="grid">
+    <thead><tr><th>{{t "storageanalytics.orgID"}}</th><th>{{t "storageanalytics.sentCount"}}</th><th>{{t "storageanalytics.sentBytes"}}</th><th>{{t "storageanalytics.receivedCount"}}</th><th>{{t "storageanalytics.receivedBytes"}}</th></tr></thead>
+    <tbody>
+    {{range .Volume}}
+      <tr><td>{{.OrgName}} (#{{.OrgID}})</td><td>{{.SentCount}}</td><td>{{.SentBytes}}</td><td>{{.ReceivedCount}}</td><td>{{.ReceivedBytes}}</td></tr>
+    {{end}}
+    </tbody>
+  </table></div>
+  {{else}}<p class="muted">{{t "storageanalytics.empty"}}</p>{{end}}
+</section>
+{{end}}
+
+{{with .Chargeback}}
+<section class="card">
+  {{template "card-head" dict "Icon" "building-2" "Title" "storageanalytics.chargebackTitle" "Desc" ""}}
+  {{if .Rows}}
+  <div class="table-wrap"><table class="grid">
+    <thead><tr><th>{{t "storageanalytics.orgID"}}</th><th>{{t "storageanalytics.currency"}}</th><th>{{t "storageanalytics.userMailboxes"}}</th><th>{{t "storageanalytics.sharedMailboxes"}}</th><th>{{t "storageanalytics.resourceMailboxes"}}</th><th>{{t "storageanalytics.usedGiB"}}</th><th>{{t "storageanalytics.overageGiB"}}</th><th>{{t "storageanalytics.outbound"}}</th><th>{{t "storageanalytics.totalCents"}}</th><th>{{t "storageanalytics.rateSource"}}</th></tr></thead>
+    <tbody>
+    {{range .Rows}}
+      <tr><td>{{.OrgName}} (#{{.OrgID}})</td><td>{{.Currency}}</td><td>{{.UserMailboxes}}</td><td>{{.SharedMailboxes}}</td><td>{{.ResourceMailboxes}}</td><td>{{printf "%.2f" .UsedGiB}}</td><td>{{printf "%.2f" .OverageGiB}}</td><td>{{.OutboundCount}}</td><td>{{.TotalChargeCents}}</td><td>{{.RateSource}}</td></tr>
+    {{end}}
+    </tbody>
+  </table></div>
+  {{else}}<p class="muted">{{t "storageanalytics.empty"}}</p>{{end}}
+</section>
+{{end}}
+
+{{if .IsSystemRead}}
+<section class="card">
+  {{template "card-head" dict "Icon" "database" "Title" "storageanalytics.ratesTitle" "Desc" "storageanalytics.ratesDesc"}}
+  {{if .CanWrite}}
+  <form method="post" action="/admin/ui/storage-analytics/rates" class="form-grid">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <label>{{t "storageanalytics.orgID"}}<input type="number" name="org_id" min="0" value="0" required></label>
+    <label>{{t "storageanalytics.currency"}}<input type="text" name="currency" maxlength="3" value="USD" required></label>
+    <label>{{t "storageanalytics.priceMailbox"}}<input type="number" name="price_per_mailbox_cents" min="0" value="0" required></label>
+    <label>{{t "storageanalytics.priceShared"}}<input type="number" name="price_per_shared_cents" min="0" value="0" required></label>
+    <label>{{t "storageanalytics.includedGiB"}}<input type="number" name="included_gib_per_mailbox" min="0" step="0.1" value="5" required></label>
+    <label>{{t "storageanalytics.priceGiB"}}<input type="number" name="price_per_gib_cents" min="0" value="0" required></label>
+    <label>{{t "storageanalytics.priceOutbound"}}<input type="number" name="price_per_1k_outbound_cents" min="0" value="0" required></label>
+    <div class="form-actions"><button type="submit">{{t "storageanalytics.saveRate"}}</button></div>
+  </form>
+  {{end}}
+  {{if .Rates}}
+  <div class="table-wrap"><table class="grid">
+    <thead><tr><th>{{t "storageanalytics.orgID"}}</th><th>{{t "storageanalytics.currency"}}</th><th>{{t "storageanalytics.priceMailbox"}}</th><th>{{t "storageanalytics.priceShared"}}</th><th>{{t "storageanalytics.includedGiB"}}</th><th>{{t "storageanalytics.priceGiB"}}</th><th>{{t "storageanalytics.priceOutbound"}}</th><th></th></tr></thead>
+    <tbody>
+    {{range .Rates}}
+      <tr>
+        <td>{{.OrgID}}</td><td>{{.Currency}}</td><td>{{.PricePerMailboxCents}}</td><td>{{.PricePerSharedCents}}</td>
+        <td>{{printf "%.2f" .IncludedGiBPerMailbox}}</td><td>{{.PricePerGiBCents}}</td><td>{{.PricePer1KOutboundCent}}</td>
+        <td class="actions">
+          {{if $.CanWrite}}
+          <form method="post" action="/admin/ui/storage-analytics/rates/{{.OrgID}}/delete" class="inline"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button type="submit" class="danger">{{t "storageanalytics.delete"}}</button></form>
+          {{end}}
+        </td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table></div>
+  {{else}}<p class="muted">{{t "storageanalytics.empty"}}</p>{{end}}
+</section>
+
+<section class="card">
+  {{template "card-head" dict "Icon" "sliders-horizontal" "Title" "storageanalytics.settingsTitle" "Desc" "storageanalytics.settingsDesc"}}
+  {{with index .ReadFailed "storageAnalyticsSettings"}}<p class="error">{{t .}}</p>{{else}}
+  <form method="post" action="/admin/ui/storage-analytics/settings" class="form-grid">
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <label class="check"><input type="checkbox" name="enabled" value="1"{{if .Settings.Enabled}} checked{{end}}>{{t "storageanalytics.enabled"}}</label>
+    <label>{{t "storageanalytics.snapshotHourUTC"}}<input type="number" name="snapshot_hour_utc" min="0" max="23" value="{{.Settings.SnapshotHourUTC}}" required></label>
+    <label>{{t "storageanalytics.inactiveDays"}}<input type="number" name="inactive_days_default" min="1" max="3650" value="{{.Settings.InactiveDaysDefault}}" required></label>
+    <label>{{t "storageanalytics.retentionDays"}}<input type="number" name="retention_days" min="7" max="3650" value="{{.Settings.RetentionDays}}" required></label>
+    {{if .CanWrite}}<div class="form-actions"><button type="submit">{{t "storageanalytics.saveSettings"}}</button></div>{{end}}
+  </form>
+  {{end}}
+</section>
+{{end}}
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}

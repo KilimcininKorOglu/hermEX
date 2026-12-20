@@ -582,6 +582,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runDMARCSPFToolContracts()
 	env.runWorkspaceToolContracts()
 	env.runContactDedupToolContracts()
+	env.runStorageAnalyticsToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -3454,4 +3455,29 @@ func (e *contractEnv) runContactDedupToolContracts() {
 		"email": "alice@contract.test",
 		"items": []map[string]any{{"contact_id": id1, "changes": []map[string]any{{"field": "office", "value": "HQ", "source": "gal"}}}},
 	})
+}
+
+func (e *contractEnv) runStorageAnalyticsToolContracts() {
+	e.t.Helper()
+	e.callOK("show_storage_analytics_settings", map[string]any{})
+	e.callOK("set_storage_analytics_settings", map[string]any{
+		"enabled": true, "snapshot_hour_utc": 3, "inactive_days_default": 60, "retention_days": 180,
+	})
+	e.callOK("set_chargeback_rate", map[string]any{
+		"org_id": 0, "currency": "USD", "price_per_mailbox_cents": 500,
+		"price_per_shared_cents": 200, "included_gib_per_mailbox": 10,
+		"price_per_gib_cents": 50, "price_per_1k_outbound_cents": 25,
+	})
+	callMustFail(e.t, e.sess, "set_chargeback_rate", map[string]any{"org_id": 0, "currency": "INVALID"})
+	e.callOK("list_chargeback_rates", map[string]any{})
+	e.callOK("run_storage_snapshot", map[string]any{})
+	overviewRaw := e.callOK("storage_analytics_overview", map[string]any{"days": 30, "inactive_days": 60})
+	if !strings.Contains(overviewRaw, "total_used_bytes") {
+		e.t.Fatalf("storage_analytics_overview missing total_used_bytes: %s", overviewRaw)
+	}
+	csvRaw := e.callOK("storage_analytics_chargeback", map[string]any{"days": 30, "format": "csv"})
+	if !strings.Contains(csvRaw, "snapshot_date,org_id,org_name") {
+		e.t.Fatalf("storage_analytics_chargeback csv missing header: %s", csvRaw)
+	}
+	e.callOK("delete_chargeback_rate", map[string]any{"org_id": 0})
 }

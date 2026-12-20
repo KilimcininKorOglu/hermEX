@@ -195,26 +195,33 @@ type fakeDir struct {
 	mtastsSettings     *directory.MTASTSSettings
 	servers            []directory.Server
 
-	userSpamThreshold      *int
-	userSpamThresholdSet   bool
-	domainSpamThreshold    *int
-	domainSpamThresholdSet bool
-	cannedResponses        []directory.CannedResponse
-	cannedSeq              int64
-	auditEvents            []directory.AuditEvent
-	auditSettings          directory.AuditSettings
-	auditSettingsFound     bool
-	branding               directory.DomainBranding
-	brandingSet            bool
-	orgBranding            map[int64]directory.DomainBranding
-	brandingAssets         map[string]directory.BrandingAsset
-	systemEmailTemplates   map[string]directory.SystemEmailTemplate
-	systemEmailSettings    directory.SystemEmailSettings
-	systemEmailSetFound    bool
-	senderInt, senderExt   string
-	ldapConns              map[int64]directory.LDAPConnection
-	ldapBindings           map[int64]directory.LDAPBinding
-	defaultSyncPolicy      easpolicy.Policy
+	userSpamThreshold        *int
+	userSpamThresholdSet     bool
+	domainSpamThreshold      *int
+	domainSpamThresholdSet   bool
+	cannedResponses          []directory.CannedResponse
+	cannedSeq                int64
+	auditEvents              []directory.AuditEvent
+	auditSettings            directory.AuditSettings
+	auditSettingsFound       bool
+	branding                 directory.DomainBranding
+	brandingSet              bool
+	orgBranding              map[int64]directory.DomainBranding
+	brandingAssets           map[string]directory.BrandingAsset
+	systemEmailTemplates     map[string]directory.SystemEmailTemplate
+	systemEmailSettings      directory.SystemEmailSettings
+	systemEmailSetFound      bool
+	storageAnalyticsSettings directory.StorageAnalyticsSettings
+	storageAnalyticsSetFound bool
+	chargebackPlans          map[int64]directory.ChargebackRatePlan
+	storageSnapshots         []directory.StorageUsageSnapshot
+	storageAttachments       []directory.StorageAttachmentStat
+	storageUserActivity      []directory.StorageUserActivity
+	storageMailVolume        []directory.DomainMailVolume
+	senderInt, senderExt     string
+	ldapConns                map[int64]directory.LDAPConnection
+	ldapBindings             map[int64]directory.LDAPBinding
+	defaultSyncPolicy        easpolicy.Policy
 
 	// domain device-policy override: GetDomainSyncPolicy returns domainSyncPolicy;
 	// SetDomainSyncPolicy records it and the domain (domainSyncPolicyMissing => not found)
@@ -1774,6 +1781,176 @@ func (f *fakeDir) SetSystemEmailSettings(s directory.SystemEmailSettings) error 
 	f.systemEmailSetFound = true
 	return nil
 }
+
+func (f *fakeDir) GetStorageAnalyticsSettings() (directory.StorageAnalyticsSettings, bool, error) {
+	if err := f.readErrs["GetStorageAnalyticsSettings"]; err != nil {
+		return directory.StorageAnalyticsSettings{}, false, err
+	}
+	if !f.storageAnalyticsSetFound {
+		return directory.DefaultStorageAnalyticsSettings(), false, nil
+	}
+	return f.storageAnalyticsSettings, true, nil
+}
+
+func (f *fakeDir) SetStorageAnalyticsSettings(s directory.StorageAnalyticsSettings) error {
+	if err := directory.ValidateStorageAnalyticsSettings(s); err != nil {
+		return err
+	}
+	f.storageAnalyticsSettings = s
+	f.storageAnalyticsSetFound = true
+	return nil
+}
+
+func (f *fakeDir) UpsertChargebackRatePlan(p directory.ChargebackRatePlan) error {
+	p.Currency = strings.ToUpper(strings.TrimSpace(p.Currency))
+	if err := directory.ValidateChargebackRatePlan(p); err != nil {
+		return err
+	}
+	if f.chargebackPlans == nil {
+		f.chargebackPlans = map[int64]directory.ChargebackRatePlan{}
+	}
+	p.UpdatedAt = time.Now().Unix()
+	f.chargebackPlans[p.OrgID] = p
+	return nil
+}
+
+func (f *fakeDir) GetChargebackRatePlan(orgID int64) (directory.ChargebackRatePlan, bool, error) {
+	if err := f.readErrs["GetChargebackRatePlan"]; err != nil {
+		return directory.ChargebackRatePlan{}, false, err
+	}
+	p, ok := f.chargebackPlans[orgID]
+	return p, ok, nil
+}
+
+func (f *fakeDir) ListChargebackRatePlans() ([]directory.ChargebackRatePlan, error) {
+	if err := f.readErrs["ListChargebackRatePlans"]; err != nil {
+		return nil, err
+	}
+	out := make([]directory.ChargebackRatePlan, 0, len(f.chargebackPlans))
+	for _, p := range f.chargebackPlans {
+		out = append(out, p)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].OrgID < out[j].OrgID })
+	return out, nil
+}
+
+func (f *fakeDir) DeleteChargebackRatePlan(orgID int64) (bool, error) {
+	if _, ok := f.chargebackPlans[orgID]; !ok {
+		return false, nil
+	}
+	delete(f.chargebackPlans, orgID)
+	return true, nil
+}
+
+func (f *fakeDir) UpsertStorageUsageSnapshot(s directory.StorageUsageSnapshot) error {
+	for i := range f.storageSnapshots {
+		if f.storageSnapshots[i].SnapshotDate == s.SnapshotDate && f.storageSnapshots[i].UserID == s.UserID {
+			f.storageSnapshots[i] = s
+			return nil
+		}
+	}
+	f.storageSnapshots = append(f.storageSnapshots, s)
+	return nil
+}
+
+func (f *fakeDir) ReplaceStorageAttachmentStats(snapshotDate string, userID, domainID, orgID int64, items []directory.StorageAttachmentStat) error {
+	kept := make([]directory.StorageAttachmentStat, 0, len(f.storageAttachments))
+	for i := range f.storageAttachments {
+		if f.storageAttachments[i].SnapshotDate == snapshotDate && f.storageAttachments[i].UserID == userID {
+			continue
+		}
+		kept = append(kept, f.storageAttachments[i])
+	}
+	for i := range items {
+		it := items[i]
+		it.SnapshotDate = snapshotDate
+		it.UserID = userID
+		it.DomainID = domainID
+		it.OrgID = orgID
+		kept = append(kept, it)
+	}
+	f.storageAttachments = kept
+	return nil
+}
+
+func (f *fakeDir) ListStorageUsageSnapshots(sinceDate, untilDate string, orgID, domainID int64) ([]directory.StorageUsageSnapshot, error) {
+	if err := f.readErrs["ListStorageUsageSnapshots"]; err != nil {
+		return nil, err
+	}
+	out := []directory.StorageUsageSnapshot{}
+	for i := range f.storageSnapshots {
+		s := f.storageSnapshots[i]
+		if s.SnapshotDate < sinceDate || s.SnapshotDate > untilDate {
+			continue
+		}
+		if orgID > 0 && s.OrgID != orgID {
+			continue
+		}
+		if domainID > 0 && s.DomainID != domainID {
+			continue
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+func (f *fakeDir) ListStorageAttachmentStats(snapshotDate string, orgID, domainID int64) ([]directory.StorageAttachmentStat, error) {
+	if err := f.readErrs["ListStorageAttachmentStats"]; err != nil {
+		return nil, err
+	}
+	out := []directory.StorageAttachmentStat{}
+	for i := range f.storageAttachments {
+		a := f.storageAttachments[i]
+		if a.SnapshotDate != snapshotDate {
+			continue
+		}
+		if orgID > 0 && a.OrgID != orgID {
+			continue
+		}
+		if domainID > 0 && a.DomainID != domainID {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out, nil
+}
+
+func (f *fakeDir) PruneStorageAnalytics(cutoffDate string) (int64, error) {
+	var pruned int64
+	snaps := make([]directory.StorageUsageSnapshot, 0, len(f.storageSnapshots))
+	for i := range f.storageSnapshots {
+		if f.storageSnapshots[i].SnapshotDate < cutoffDate {
+			pruned++
+			continue
+		}
+		snaps = append(snaps, f.storageSnapshots[i])
+	}
+	f.storageSnapshots = snaps
+	atts := make([]directory.StorageAttachmentStat, 0, len(f.storageAttachments))
+	for i := range f.storageAttachments {
+		if f.storageAttachments[i].SnapshotDate < cutoffDate {
+			pruned++
+			continue
+		}
+		atts = append(atts, f.storageAttachments[i])
+	}
+	f.storageAttachments = atts
+	return pruned, nil
+}
+
+func (f *fakeDir) ListStorageUserActivity() ([]directory.StorageUserActivity, error) {
+	if err := f.readErrs["ListStorageUserActivity"]; err != nil {
+		return nil, err
+	}
+	return append([]directory.StorageUserActivity(nil), f.storageUserActivity...), nil
+}
+
+func (f *fakeDir) ListDomainMailVolume(_, _ int64) ([]directory.DomainMailVolume, error) {
+	if err := f.readErrs["ListDomainMailVolume"]; err != nil {
+		return nil, err
+	}
+	return append([]directory.DomainMailVolume(nil), f.storageMailVolume...), nil
+}
 func (f *fakeDir) GetDomainNameTemplates(string) (string, string, error) {
 	return f.senderInt, f.senderExt, f.readErrs["GetDomainNameTemplates"]
 }
@@ -2778,6 +2955,7 @@ type fakeStore struct {
 	rulesToSieveResp    map[string]ruleconv.MailboxRulesToSieveResp
 	sieveToRulesResp    map[string]ruleconv.MailboxSieveToRulesResp
 	lastRulesToSieveReq ruleconv.MailboxRulesToSieveReq
+	storageAnalytics    map[string]objectstore.StoreStorageAnalytics
 	lastSieveToRulesReq ruleconv.MailboxSieveToRulesReq
 	convErr             error
 }
@@ -3136,6 +3314,13 @@ func (f *fakeStore) ConvertSieveToRules(maildir string, req ruleconv.MailboxSiev
 		return ruleconv.MailboxSieveToRulesResp{}, f.setErr
 	}
 	return f.sieveToRulesResp[maildir], nil
+}
+
+func (f *fakeStore) GetStorageAnalytics(maildir string) (objectstore.StoreStorageAnalytics, error) {
+	if err := f.readErrs["GetStorageAnalytics"]; err != nil {
+		return objectstore.StoreStorageAnalytics{}, err
+	}
+	return f.storageAnalytics[maildir], nil
 }
 
 // adminServer builds a test server with an empty fake mailbox store, so no test

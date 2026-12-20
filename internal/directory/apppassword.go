@@ -202,6 +202,7 @@ func (d *SQLDirectory) AuthenticateAppPassword(user, password string) (string, b
 	if _, err := d.db.Exec(`UPDATE app_passwords SET last_used_at = ? WHERE id = ?`, time.Now().Unix(), matched); err != nil {
 		d.warn("directory.apppassword_last_used.fail", err, logging.Fields{"id": matched})
 	}
+	d.touchLastLogin(row.id)
 	return path, true
 }
 

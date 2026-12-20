@@ -66,6 +66,7 @@ func (d *SQLDirectory) authorizeBearerPrincipal(principal OAuthPrincipal, expect
 	if !expectedUserMatches(d, expectedUser, canon) {
 		return "", "", false
 	}
+	d.touchLastLogin(row.id)
 	return d.storePath(row.maildir), canon, true
 }
 

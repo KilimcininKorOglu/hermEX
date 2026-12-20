@@ -464,3 +464,14 @@ func (c *ClusterMailboxStore) ConvertSieveToRules(maildir string, req ruleconv.M
 	}
 	return c.local.ConvertSieveToRules(maildir, req)
 }
+
+// GetStorageAnalytics reads storage usage and attachment breakdown from the owning pod.
+func (c *ClusterMailboxStore) GetStorageAnalytics(maildir string) (objectstore.StoreStorageAnalytics, error) {
+	if resp, remote, err := c.remoteCall(maildir, podbridge.AdminStoreReq{Op: "storage_analytics"}); remote {
+		if err != nil || resp.StorageAnalytics == nil {
+			return objectstore.StoreStorageAnalytics{}, err
+		}
+		return *resp.StorageAnalytics, nil
+	}
+	return c.local.GetStorageAnalytics(maildir)
+}

@@ -698,6 +698,7 @@ func runServe(c *cmdContext) {
 	go runBackupScheduler(ctx, dir, backupExec, logger)
 	go runDKIMRotationScheduler(ctx, dir, logger)
 	go runExecutiveBriefScheduler(ctx, srv, dir, cfg, logger)
+	go runStorageAnalyticsScheduler(ctx, srv, dir, logger)
 	go runPhishingSimScheduler(ctx, dir, cfg, logger)
 	go runWORMArchiveWorker(ctx, dir, logger)
 	go runExpiringGrantsWorker(ctx, srv, dir, logger)

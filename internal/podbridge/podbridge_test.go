@@ -604,4 +604,9 @@ func TestRoomKioskRemoteRPC(t *testing.T) {
 	if endResp.Release == nil || !endResp.Release.Released {
 		t.Fatalf("expected released=true, got %+v", endResp.Release)
 	}
+	saResp, err := bh.client.AdminStore(ctx, 1, AdminStoreReq{Op: "storage_analytics", Maildir: bh.bobDir})
+	mustBridgeOK(t, "storage_analytics", err)
+	if saResp.StorageAnalytics == nil {
+		t.Fatal("expected non-nil StorageAnalytics from remote pod")
+	}
 }

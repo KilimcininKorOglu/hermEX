@@ -423,6 +423,7 @@ type AdminStoreResp struct {
 	RulesToSieveResp *ruleconv.MailboxRulesToSieveResp     `json:"rules_to_sieve_resp,omitempty"`
 	SieveToRulesResp *ruleconv.MailboxSieveToRulesResp     `json:"sieve_to_rules_resp,omitempty"`
 	ConvErrCode      string                                `json:"conv_err_code,omitempty"`
+	StorageAnalytics *objectstore.StoreStorageAnalytics    `json:"storage_analytics,omitempty"`
 	ConvErrMsg       string                                `json:"conv_err_msg,omitempty"`
 }
 
