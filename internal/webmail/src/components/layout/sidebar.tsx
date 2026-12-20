@@ -65,7 +65,10 @@ import { useAuth } from "@/contexts/AuthContext"
 import { useBrandingContext, safeBrandingURL } from "@/contexts/BrandingContext"
 import { useMailbox } from "@/contexts/MailboxContext"
 import { useI18n } from "@/hooks/useI18n"
-import api, { folderLabel, type ArchiveStatus, type FolderRetention, type RetentionTag, type SearchFolder } from "@/utils/api"
+import { useMailEvents } from "@/utils/mailEvents"
+import { formatStorageBytes } from "@/utils/settingsRecords"
+import { Progress } from "@/components/ui/progress"
+import api, { folderLabel, type ArchiveStatus, type FolderRetention, type RetentionTag, type SearchFolder, type StorageOverview } from "@/utils/api"
 import { ShareFolderDialog } from "@/components/share-folder-dialog"
 
 interface SidebarProps {
@@ -153,6 +156,43 @@ interface SharedMailboxItem {
 
 // hasCount reports whether a nav item carries a non-zero count badge.
 const hasCount = (item: NavItem): boolean => (item.count ?? 0) > 0
+
+function SidebarQuotaMeter({ isExpanded }: { isExpanded: boolean }) {
+  const { t } = useI18n()
+  const [ov, setOv] = useState<StorageOverview | null>(null)
+  const load = useCallback(() => {
+    api.getStorageOverview().then(setOv).catch(() => undefined)
+  }, [])
+  useEffect(() => {
+    load()
+  }, [load])
+  useMailEvents(() => load())
+  if (!ov || !isExpanded) return null
+  const pct = ov.effectiveLimitBytes > 0 ? Math.min(ov.percent, 100) : 0
+  return (
+    <div className="border-t px-3 py-2">
+      <NavLink to="/storage" className="block space-y-1 rounded-md p-1.5 hover:bg-muted/70 transition">
+        <div className="flex items-center justify-between text-xs">
+          <span className="font-medium flex items-center gap-1.5">
+            <HardDrive className="h-3.5 w-3.5" />
+            {t("nav.storage")}
+          </span>
+          <span className={pct >= 90 ? "text-red-600 font-semibold" : "text-muted-foreground"}>
+            {ov.effectiveLimitBytes > 0 ? `${ov.percent}%` : formatStorageBytes(ov.usedBytes)}
+          </span>
+        </div>
+        {ov.effectiveLimitBytes > 0 && (
+          <>
+            <Progress value={pct} className="h-1.5" />
+            <div className="text-[10px] text-muted-foreground">
+              {formatStorageBytes(ov.usedBytes)} / {formatStorageBytes(ov.effectiveLimitBytes)}
+            </div>
+          </>
+        )}
+      </NavLink>
+    </div>
+  )
+}
 
 // NavItemExtras renders the shortcut hint and count badge of an expanded nav item.
 const NavItemExtras = ({ item, label, isActive }: { item: NavItem; label: string; isActive: boolean }) => (
@@ -1566,6 +1606,8 @@ export function Sidebar({ collapsed, onToggle, mobileOpen = false, onMobileClose
         onCancel={() => setSfDeleteTarget(null)}
         onConfirm={() => void confirmDeleteSavedSearch()}
       />
+
+      <SidebarQuotaMeter isExpanded={isExpanded} />
 
       <SettingsLink isExpanded={isExpanded} />
 

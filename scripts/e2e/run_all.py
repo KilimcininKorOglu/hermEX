@@ -65,6 +65,7 @@ ALL_SUITES = (
     "whitelabel_templates",
     "storage_analytics",
     "dns_sync",
+    "quota_warnings_storage",
 )
 
 ADMIN_REQUIRED_SUITES = frozenset({
@@ -190,6 +191,7 @@ def build_admin_suite_cmd(suite: str, args: argparse.Namespace, e2e_dir: Path) -
         "whitelabel_templates": (["whitelabel_templates_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url], []),
         "storage_analytics": (["storage_analytics_test.py", "--admin-url", args.admin_url], []),
         "dns_sync": (["dns_sync_test.py", "--admin-url", args.admin_url], []),
+        "quota_warnings_storage": (["quota_warnings_storage_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url], []),
     }
     head, tail = specs[suite]
     return base + [str(e2e_dir / head[0])] + head[1:] + tail + adm + ins

@@ -216,6 +216,8 @@ type fakeDir struct {
 	systemEmailTemplates     map[string]directory.SystemEmailTemplate
 	systemEmailSettings      directory.SystemEmailSettings
 	systemEmailSetFound      bool
+	quotaWarningPolicies     map[string]directory.QuotaWarningPolicy
+	quotaWarningStates       map[string]directory.QuotaWarningState
 	storageAnalyticsSettings directory.StorageAnalyticsSettings
 	storageAnalyticsSetFound bool
 	chargebackPlans          map[int64]directory.ChargebackRatePlan
@@ -1784,9 +1786,173 @@ func (f *fakeDir) SetSystemEmailSettings(s directory.SystemEmailSettings) error 
 	if err := directory.ValidateSystemEmailSettings(s); err != nil {
 		return err
 	}
+	norm, err := directory.NormalizeQuotaWarnThresholds(s.QuotaWarnThresholds, s.QuotaWarnThresholdPct)
+	if err != nil {
+		return err
+	}
+	s.QuotaWarnThresholds = norm
+	s.QuotaWarnThresholdPct = norm[0]
+	if s.QuotaWarnAdminThresholdPct == 0 {
+		s.QuotaWarnAdminThresholdPct = 95
+	}
 	f.systemEmailSettings = s
 	f.systemEmailSetFound = true
 	return nil
+}
+
+func fakeQuotaPolicyKey(scopeType string, scopeID int64) string {
+	return scopeType + ":" + strconv.FormatInt(scopeID, 10)
+}
+
+func (f *fakeDir) UpsertQuotaWarningPolicy(p directory.QuotaWarningPolicy) (directory.QuotaWarningPolicy, error) {
+	if p.CooldownHours == 0 {
+		p.CooldownHours = 24
+	}
+	if p.AdminThresholdPct == 0 {
+		p.AdminThresholdPct = 95
+	}
+	if err := directory.ValidateQuotaWarningPolicy(p); err != nil {
+		return directory.QuotaWarningPolicy{}, err
+	}
+	norm, err := directory.NormalizeQuotaWarnThresholds(p.Thresholds, 0)
+	if err != nil {
+		return directory.QuotaWarningPolicy{}, err
+	}
+	p.Thresholds = norm
+	if f.quotaWarningPolicies == nil {
+		f.quotaWarningPolicies = map[string]directory.QuotaWarningPolicy{}
+	}
+	p.UpdatedAt = time.Now().Unix()
+	f.quotaWarningPolicies[fakeQuotaPolicyKey(p.ScopeType, p.ScopeID)] = p
+	return p, nil
+}
+
+func (f *fakeDir) GetQuotaWarningPolicy(scopeType string, scopeID int64) (directory.QuotaWarningPolicy, bool, error) {
+	p, ok := f.quotaWarningPolicies[fakeQuotaPolicyKey(scopeType, scopeID)]
+	return p, ok, nil
+}
+
+func (f *fakeDir) ListQuotaWarningPolicies(scopeType string, scopeID int64) ([]directory.QuotaWarningPolicy, error) {
+	var out []directory.QuotaWarningPolicy
+	for _, p := range f.quotaWarningPolicies {
+		if scopeType != "" && p.ScopeType != scopeType {
+			continue
+		}
+		if scopeID > 0 && p.ScopeID != scopeID {
+			continue
+		}
+		out = append(out, p)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].ScopeType != out[j].ScopeType {
+			return out[i].ScopeType < out[j].ScopeType
+		}
+		return out[i].ScopeID < out[j].ScopeID
+	})
+	return out, nil
+}
+
+func (f *fakeDir) DeleteQuotaWarningPolicy(scopeType string, scopeID int64) (bool, error) {
+	k := fakeQuotaPolicyKey(scopeType, scopeID)
+	if _, ok := f.quotaWarningPolicies[k]; !ok {
+		return false, nil
+	}
+	delete(f.quotaWarningPolicies, k)
+	return true, nil
+}
+
+func (f *fakeDir) ResolveQuotaWarningPolicy(domain string) (directory.EffectiveQuotaWarningPolicy, error) {
+	for _, dom := range f.domains {
+		if strings.EqualFold(dom.Name, domain) {
+			if p, ok := f.quotaWarningPolicies[fakeQuotaPolicyKey(directory.BrandingScopeDomain, dom.ID)]; ok {
+				return directory.EffectiveQuotaWarningPolicy{
+					ScopeType: p.ScopeType, ScopeID: p.ScopeID, Enabled: p.Enabled,
+					Thresholds: append([]int(nil), p.Thresholds...), CooldownHours: p.CooldownHours,
+					NotifyAdmin: p.NotifyAdmin, AdminThresholdPct: p.AdminThresholdPct, AdminEmail: p.AdminEmail,
+				}, nil
+			}
+			if dom.OrgID > 0 {
+				if p, ok := f.quotaWarningPolicies[fakeQuotaPolicyKey(directory.BrandingScopeOrg, dom.OrgID)]; ok {
+					return directory.EffectiveQuotaWarningPolicy{
+						ScopeType: p.ScopeType, ScopeID: p.ScopeID, Enabled: p.Enabled,
+						Thresholds: append([]int(nil), p.Thresholds...), CooldownHours: p.CooldownHours,
+						NotifyAdmin: p.NotifyAdmin, AdminThresholdPct: p.AdminThresholdPct, AdminEmail: p.AdminEmail,
+					}, nil
+				}
+			}
+		}
+	}
+	sys, _, err := f.GetSystemEmailSettings()
+	if err != nil {
+		return directory.EffectiveQuotaWarningPolicy{}, err
+	}
+	return directory.EffectiveQuotaWarningPolicy{
+		ScopeType: directory.BrandingScopeGlobal, Enabled: sys.QuotaWarnEnabled,
+		Thresholds: append([]int(nil), sys.QuotaWarnThresholds...), CooldownHours: sys.QuotaWarnCooldownHours,
+		NotifyAdmin: sys.QuotaWarnNotifyAdmin, AdminThresholdPct: sys.QuotaWarnAdminThresholdPct, AdminEmail: sys.QuotaWarnAdminEmail,
+	}, nil
+}
+
+func (f *fakeDir) GetQuotaWarningState(userEmail string) (directory.QuotaWarningState, bool, error) {
+	st, ok := f.quotaWarningStates[strings.ToLower(strings.TrimSpace(userEmail))]
+	return st, ok, nil
+}
+
+func (f *fakeDir) RecordQuotaWarningTierSent(userEmail, domainName string, usedBytes, limitBytes int64, pct, thresholdPct int, adminNotified bool, at time.Time) error {
+	if f.quotaWarningStates == nil {
+		f.quotaWarningStates = map[string]directory.QuotaWarningState{}
+	}
+	em := strings.ToLower(strings.TrimSpace(userEmail))
+	cur := f.quotaWarningStates[em]
+	cur.UserEmail = em
+	cur.DomainName = domainName
+	cur.LastWarnedAt = at.Unix()
+	cur.LastUsedBytes = usedBytes
+	cur.LastLimitBytes = limitBytes
+	cur.LastPercent = pct
+	cur.LastThresholdPct = thresholdPct
+	if adminNotified {
+		cur.LastAdminWarnedAt = at.Unix()
+		cur.LastAdminThresholdPct = thresholdPct
+	}
+	cur.WarnCount++
+	cur.UpdatedAt = at.Unix()
+	f.quotaWarningStates[em] = cur
+	return nil
+}
+
+func (f *fakeDir) ClearQuotaWarningState(userEmail string) error {
+	delete(f.quotaWarningStates, strings.ToLower(strings.TrimSpace(userEmail)))
+	return nil
+}
+
+func (f *fakeDir) ListQuotaWarningStates(domainFilter string, minThreshold, limit int) ([]directory.QuotaWarningState, error) {
+	var out []directory.QuotaWarningState
+	for _, st := range f.quotaWarningStates {
+		if domainFilter != "" && !strings.EqualFold(st.DomainName, domainFilter) {
+			continue
+		}
+		if minThreshold > 0 && st.LastThresholdPct < minThreshold {
+			continue
+		}
+		out = append(out, st)
+	}
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (f *fakeDir) GetQuotaWarningStats() (directory.QuotaWarningStats, error) {
+	st := directory.QuotaWarningStats{ByThreshold: map[int]int{}}
+	for _, row := range f.quotaWarningStates {
+		st.WarnedCount++
+		st.ByThreshold[row.LastThresholdPct]++
+		if row.LastThresholdPct >= 95 {
+			st.CriticalCount++
+		}
+	}
+	return st, nil
 }
 
 func (f *fakeDir) GetStorageAnalyticsSettings() (directory.StorageAnalyticsSettings, bool, error) {

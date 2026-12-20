@@ -1,4 +1,5 @@
 import { useRef, useState } from "react"
+import { Link } from "react-router-dom"
 import { Camera, HardDrive, Trash2, UserCog } from "lucide-react"
 import { toast } from "sonner"
 import { useAuth } from "@/contexts/AuthContext"
@@ -202,6 +203,11 @@ export function StorageSection({ quota }: { quota: QuotaInfo }) {
         <StorageUsage quota={quota} />
         <QuotaThreshold bytes={quota.warn} labelKey="settings.storage.warnAt" />
         <QuotaThreshold bytes={quota.prohibitSend} labelKey="settings.storage.blockSendAt" />
+        <div>
+          <Button asChild variant="outline" size="sm">
+            <Link to="/storage">{t("settings.storage.manage")}</Link>
+          </Button>
+        </div>
       </div>
     </SettingSection>
   )

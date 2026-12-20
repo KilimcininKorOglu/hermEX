@@ -1316,6 +1316,10 @@ interface UserProfile {
   quota_limit?: number
   quota_warn?: number
   quota_prohibit_send?: number
+  quota_prohibit_receive?: number
+  quota_percent?: number
+  quota_thresholds?: number[]
+  quota_warning_tier?: number
 }
 
 export interface SignatureEntry {
@@ -2187,6 +2191,47 @@ class API {
   // getProfile returns the authenticated user's own directory profile fields.
   async getProfile(): Promise<UserProfile> {
     return this.get<UserProfile>('/profile')
+  }
+
+  async getStorageOverview(): Promise<StorageOverview> {
+    return this.get<StorageOverview>('/storage/overview')
+  }
+
+  async getStorageLargestMessages(params?: { folder?: string; minBytes?: number; limit?: number }): Promise<{ items: StorageLargestMessage[] }> {
+    const q = new URLSearchParams()
+    if (params?.folder) q.set('folder', params.folder)
+    if (params?.minBytes && params.minBytes > 0) q.set('min_bytes', String(params.minBytes))
+    if (params?.limit) q.set('limit', String(params.limit))
+    const qs = q.toString()
+    return this.get<{ items: StorageLargestMessage[] }>(`/storage/largest-messages${qs ? `?${qs}` : ''}`)
+  }
+
+  async getStorageLargestAttachments(params?: { folder?: string; minBytes?: number; limit?: number }): Promise<{ items: StorageLargestAttachment[] }> {
+    const q = new URLSearchParams()
+    if (params?.folder) q.set('folder', params.folder)
+    if (params?.minBytes && params.minBytes > 0) q.set('min_bytes', String(params.minBytes))
+    if (params?.limit) q.set('limit', String(params.limit))
+    const qs = q.toString()
+    return this.get<{ items: StorageLargestAttachment[] }>(`/storage/largest-attachments${qs ? `?${qs}` : ''}`)
+  }
+
+  async getStorageOldestConversations(params?: { folder?: string; olderThanDays?: number; sort?: 'oldest' | 'size'; limit?: number }): Promise<{ items: StorageOldestConversation[] }> {
+    const q = new URLSearchParams()
+    if (params?.folder) q.set('folder', params.folder)
+    if (params?.olderThanDays !== undefined) q.set('older_than_days', String(params.olderThanDays))
+    if (params?.sort) q.set('sort', params.sort)
+    if (params?.limit) q.set('limit', String(params.limit))
+    const qs = q.toString()
+    return this.get<{ items: StorageOldestConversation[] }>(`/storage/oldest-conversations${qs ? `?${qs}` : ''}`)
+  }
+
+  async runStorageCleanup(payload: {
+    action: 'archive' | 'trash' | 'delete_permanent' | 'strip_attachments' | 'empty_trash' | 'empty_junk' | 'empty_trash_and_junk'
+    ids?: string[]
+    attachments?: { id: string; attachNum: number }[]
+    fallbackLocalArchive?: boolean
+  }): Promise<StorageCleanupResult> {
+    return this.post<StorageCleanupResult>('/storage/cleanup', payload)
   }
 
   // updateProfile updates the authenticated user's own directory profile fields.
@@ -4474,6 +4519,102 @@ export interface ContactEnrichSuggestion {
   name: string
   email: string
   changes: { field: string; value: string; source: string; photo_b64?: string }[]
+}
+
+export interface StorageFolderBreakdown {
+  folderId: number
+  slug: string
+  name: string
+  messageCount: number
+  totalBytes: number
+}
+
+export interface StorageOverview {
+  usedBytes: number
+  storageLimitBytes: number
+  sendLimitBytes: number
+  receiveLimitBytes: number
+  effectiveLimitBytes: number
+  remainingBytes: number
+  percent: number
+  thresholds: number[]
+  warningTier: number
+  totalMessages: number
+  attachmentCount: number
+  attachmentBytes: number
+  trashMessages: number
+  trashBytes: number
+  junkMessages: number
+  junkBytes: number
+  folders: StorageFolderBreakdown[] | null
+  onlineArchiveEnabled: boolean
+  onlineArchiveUsed: number
+}
+
+export interface StorageLargestMessage {
+  id: string
+  messageId: number
+  folderId: number
+  folder: string
+  folderName: string
+  uid: number
+  subject: string
+  from: string
+  date: string
+  sizeBytes: number
+  attachmentCount: number
+  attachmentBytes: number
+  hasSmime: boolean
+}
+
+export interface StorageLargestAttachment {
+  id: string
+  messageId: number
+  folderId: number
+  folder: string
+  folderName: string
+  uid: number
+  attachNum: number
+  filename: string
+  contentType: string
+  sizeBytes: number
+  subject: string
+  from: string
+  date: string
+  strippable: boolean
+  smimeProtected: boolean
+}
+
+export interface StorageMessageRef {
+  id: string
+  folderId: number
+  folder: string
+  uid: number
+  sizeBytes: number
+  date: string
+}
+
+export interface StorageOldestConversation {
+  key: string
+  subject: string
+  participants: string[]
+  messageCount: number
+  totalBytes: number
+  oldestDate: string
+  newestDate: string
+  messages: StorageMessageRef[]
+}
+
+export interface StorageCleanupResult {
+  ok: boolean
+  processed: number
+  skipped: number
+  errors?: string[]
+  reclaimedBytes: number
+  usedBytes: number
+  effectiveLimitBytes: number
+  percent: number
+  warningTier: number
 }
 
 function withOwnerQuery(path: string, owner?: string): string {

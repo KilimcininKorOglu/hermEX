@@ -378,6 +378,16 @@ type Directory interface {
 	ResolveSystemEmailTemplate(domain, kind string) (directory.SystemEmailTemplate, bool, error)
 	GetSystemEmailSettings() (directory.SystemEmailSettings, bool, error)
 	SetSystemEmailSettings(s directory.SystemEmailSettings) error
+	UpsertQuotaWarningPolicy(p directory.QuotaWarningPolicy) (directory.QuotaWarningPolicy, error)
+	GetQuotaWarningPolicy(scopeType string, scopeID int64) (directory.QuotaWarningPolicy, bool, error)
+	ListQuotaWarningPolicies(scopeType string, scopeID int64) ([]directory.QuotaWarningPolicy, error)
+	DeleteQuotaWarningPolicy(scopeType string, scopeID int64) (bool, error)
+	ResolveQuotaWarningPolicy(domain string) (directory.EffectiveQuotaWarningPolicy, error)
+	GetQuotaWarningState(userEmail string) (directory.QuotaWarningState, bool, error)
+	RecordQuotaWarningTierSent(userEmail, domainName string, usedBytes, limitBytes int64, pct, thresholdPct int, adminNotified bool, at time.Time) error
+	ClearQuotaWarningState(userEmail string) error
+	ListQuotaWarningStates(domainFilter string, minThreshold, limit int) ([]directory.QuotaWarningState, error)
+	GetQuotaWarningStats() (directory.QuotaWarningStats, error)
 	GetDomainNameTemplates(domain string) (internal, external string, err error)
 	SetDomainNameTemplates(domain, internal, external string) error
 	ListTransportRules() ([]directory.TransportRule, error)
@@ -1700,6 +1710,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerSIEMRoutes(mux)
 	s.registerBackupRoutes(mux)
 	s.registerDNSSyncRoutes(mux)
+	s.registerQuotaWarningRoutes(mux)
 	s.registerMRMRoutes(mux)
 	s.registerEDiscoveryRoutes(mux)
 	s.registerSCIMRoutes(mux)

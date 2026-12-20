@@ -33,6 +33,7 @@ import { MaskedEmailsPage } from "@/pages/masked-emails"
 import { MailMergePage } from "@/pages/mail-merge"
 import { FolderPage } from "@/pages/folder"
 import { OnlineArchivePage } from "@/pages/online-archive"
+import { StoragePage } from "@/pages/storage"
 import { FiltersPage } from "@/pages/filters"
 import { GroupsPage } from "@/pages/groups"
 import { ThreadsPage } from "@/pages/threads"
@@ -229,6 +230,7 @@ function AppContent() {
           <Route path="mail-merge" element={<MailMergePage />} />
           <Route path="online-archive" element={<OnlineArchivePage />} />
           <Route path="online-archive/:folder" element={<OnlineArchivePage />} />
+          <Route path="storage" element={<StoragePage />} />
           <Route path="folder/:type" element={<FolderPage />} />
           <Route path="email/:id" element={<EmailDetailPage />} />
         </Route>

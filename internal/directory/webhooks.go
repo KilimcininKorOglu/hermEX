@@ -61,6 +61,8 @@ const (
 	WebhookEventDNSSyncDrift                = "dns.sync.drift"
 	WebhookEventDNSSyncRepaired             = "dns.sync.repaired"
 	WebhookEventDNSSyncFailed               = "dns.sync.failed"
+	WebhookEventMailboxQuotaWarning         = "mailbox.quota.warning"
+	WebhookEventMailboxQuotaCleared         = "mailbox.quota.cleared"
 	WebhookEventTest                        = "webhook.test"
 )
 
@@ -96,13 +98,15 @@ func AllWebhookEventTypes() []string {
 		WebhookEventDNSSyncDrift,
 		WebhookEventDNSSyncRepaired,
 		WebhookEventDNSSyncFailed,
+		WebhookEventMailboxQuotaWarning,
+		WebhookEventMailboxQuotaCleared,
 		WebhookEventTest,
 	}
 }
 
 // AllWebhookPatterns lists wildcards and concrete event types accepted in subscriptions.
 func AllWebhookPatterns() []string {
-	out := []string{"*", "mail.*", "dlp.*", "quarantine.*", "quarantine.av.*", "quarantine.phishing.*", "security.*", "security.zap.*", "security.bec.*", "directory.*", "directory.user.*", "directory.domain.*", "directory.grant.*", "directory.spf.*", "dns.*", "dns.sync.*"}
+	out := []string{"*", "mail.*", "mailbox.*", "mailbox.quota.*", "dlp.*", "quarantine.*", "quarantine.av.*", "quarantine.phishing.*", "security.*", "security.zap.*", "security.bec.*", "directory.*", "directory.user.*", "directory.domain.*", "directory.grant.*", "directory.spf.*", "dns.*", "dns.sync.*"}
 	return append(out, AllWebhookEventTypes()...)
 }
 

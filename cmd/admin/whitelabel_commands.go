@@ -19,7 +19,7 @@ var whiteLabelCommands = []command{
 	{name: "upload-branding-asset", args: "<org|domain> <id> <logo|favicon|login_bg> <file>", note: "upload a white-label image asset into the database", minArgs: 5, maxArgs: 5, run: runUploadBrandingAsset},
 	{name: "delete-branding-asset", args: "<org|domain> <id> <logo|favicon|login_bg>", note: "delete an uploaded white-label image asset", minArgs: 4, maxArgs: 4, run: runDeleteBrandingAsset},
 	{name: "show-system-email-settings", note: "show automatic welcome and quota warning settings", minArgs: 0, maxArgs: 0, run: runShowSystemEmailSettings},
-	{name: "set-system-email-settings", args: "[--welcome-auto=true|false] [--quota-warn=true|false] [--threshold=50..100] [--cooldown-hours=] [--interval-min=]", note: "update automatic welcome and quota warning settings", minArgs: 1, maxArgs: 6, run: runSetSystemEmailSettings},
+	{name: "set-system-email-settings", args: "[--welcome-auto=true|false] [--quota-warn=true|false] [--threshold=50..100] [--thresholds=80,90,95] [--cooldown-hours=] [--interval-min=] [--notify-admin=true|false] [--admin-threshold=50..100] [--admin-email=]", note: "update automatic welcome and multi-threshold quota warning settings", minArgs: 1, maxArgs: 10, run: runSetSystemEmailSettings},
 	{name: "list-system-email-templates", args: "[--scope=global|org|domain] [--scope-id=] [--kind=]", note: "list system email HTML/text template overrides", minArgs: 1, maxArgs: 4, run: runListSystemEmailTemplates},
 	{name: "show-system-email-template", args: "<global|org|domain> <scope-id> <oof|quarantine|welcome|quota_warning>", note: "show one system email template override or built-in default", minArgs: 4, maxArgs: 4, run: runShowSystemEmailTemplate},
 	{name: "set-system-email-template", args: "<global|org|domain> <scope-id> <kind> [--enabled=true|false] [--subject=] [--html-file=] [--text-file=]", note: "validate and store a system email HTML/text template", minArgs: 4, maxArgs: 8, run: runSetSystemEmailTemplate},
@@ -129,8 +129,9 @@ func runShowSystemEmailSettings(c *cmdContext) {
 	if err != nil {
 		log.Fatalf("hermex-admin: show-system-email-settings: %v", err)
 	}
-	outf("welcome_auto_send=%t quota_warn_enabled=%t threshold_pct=%d cooldown_hours=%d interval_minutes=%d\n",
-		set.WelcomeAutoSend, set.QuotaWarnEnabled, set.QuotaWarnThresholdPct, set.QuotaWarnCooldownHours, set.QuotaWarnIntervalMinutes)
+	outf("welcome_auto_send=%t quota_warn_enabled=%t thresholds=%s cooldown_hours=%d interval_minutes=%d notify_admin=%t admin_threshold_pct=%d admin_email=%q\n",
+		set.WelcomeAutoSend, set.QuotaWarnEnabled, directory.FormatQuotaWarnThresholds(set.QuotaWarnThresholds),
+		set.QuotaWarnCooldownHours, set.QuotaWarnIntervalMinutes, set.QuotaWarnNotifyAdmin, set.QuotaWarnAdminThresholdPct, set.QuotaWarnAdminEmail)
 }
 
 func applySystemEmailSettingsFlags(args []string, set *directory.SystemEmailSettings) error {
@@ -147,25 +148,62 @@ func applySystemEmailFlag(arg string, set *directory.SystemEmailSettings) error 
 	if !ok {
 		return fmt.Errorf("invalid option %q", arg)
 	}
-	boolFlags := map[string]*bool{"--welcome-auto": &set.WelcomeAutoSend, "--quota-warn": &set.QuotaWarnEnabled}
+	if handled, err := applySystemEmailScalarFlag(k, v, set); handled {
+		return err
+	}
+	return applySystemEmailThresholdFlag(k, v, set)
+}
+
+func applySystemEmailScalarFlag(k, v string, set *directory.SystemEmailSettings) (bool, error) {
+	if k == "--admin-email" {
+		set.QuotaWarnAdminEmail = strings.TrimSpace(v)
+		return true, nil
+	}
+	boolFlags := map[string]*bool{"--welcome-auto": &set.WelcomeAutoSend, "--quota-warn": &set.QuotaWarnEnabled, "--notify-admin": &set.QuotaWarnNotifyAdmin}
 	if dst, hit := boolFlags[k]; hit {
 		b, err := strconv.ParseBool(v)
 		if err != nil {
-			return err
+			return true, err
 		}
 		*dst = b
+		return true, nil
+	}
+	intFlags := map[string]*int{"--cooldown-hours": &set.QuotaWarnCooldownHours, "--interval-min": &set.QuotaWarnIntervalMinutes, "--admin-threshold": &set.QuotaWarnAdminThresholdPct}
+	if dst, hit := intFlags[k]; hit {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return true, err
+		}
+		*dst = n
+		return true, nil
+	}
+	return false, nil
+}
+
+func applySystemEmailThresholdFlag(k, v string, set *directory.SystemEmailSettings) error {
+	if k == "--thresholds" {
+		parsed, err := directory.ParseQuotaWarnThresholds(v)
+		if err != nil || len(parsed) == 0 {
+			return fmt.Errorf("invalid thresholds %q", v)
+		}
+		set.QuotaWarnThresholds = parsed
+		set.QuotaWarnThresholdPct = parsed[0]
 		return nil
 	}
-	intFlags := map[string]*int{"--threshold": &set.QuotaWarnThresholdPct, "--cooldown-hours": &set.QuotaWarnCooldownHours, "--interval-min": &set.QuotaWarnIntervalMinutes}
-	if dst, hit := intFlags[k]; hit {
+	if k == "--threshold" {
 		n, err := strconv.Atoi(v)
 		if err != nil {
 			return err
 		}
-		*dst = n
+		norm, nErr := directory.NormalizeQuotaWarnThresholds(nil, n)
+		if nErr != nil {
+			return nErr
+		}
+		set.QuotaWarnThresholds = norm
+		set.QuotaWarnThresholdPct = norm[0]
 		return nil
 	}
-	return fmt.Errorf("unknown option %q", arg)
+	return fmt.Errorf("unknown option %q", k)
 }
 
 func runSetSystemEmailSettings(c *cmdContext) {

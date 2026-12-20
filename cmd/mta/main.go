@@ -461,7 +461,7 @@ func (d *mtaDaemon) startServer(scorer *antispam.Scorer, lim limiters, addr stri
 	// report otherwise. It now starts, sees the same toggle, and says on every run
 	// that it cannot send.
 	go runDigest(dir, cfg.NodeIDValue(), []byte(cfg.DigestSecret), cfg.Hostname, d.lockPass(directory.NodeLockName(directory.LockDigest, cfg.NodeIDValue())), logger)
-	go runQuotaWarnings(dir, cfg.NodeIDValue(), cfg.Hostname, d.lockPass(directory.NodeLockName(directory.LockQuotaWarn, cfg.NodeIDValue())), logger)
+	go runQuotaWarnings(dir, d.spool, cfg.NodeIDValue(), cfg.Hostname, d.lockPass(directory.NodeLockName(directory.LockQuotaWarn, cfg.NodeIDValue())), logger)
 	bimiLoader := newBIMIRootCache(dir, logger)
 	srv := &smtp.Server{Backend: &mta.Backend{Accounts: dir, Spool: d.spool, Logger: logger, Scorer: scorer, History: dir, Greylist: lim.greylist, RateLimit: lim.rate, Thresholds: dir, RecipientAccess: dir, Outbound: lim.outbound, Limiter: lim.login, Reports: dir, DMARC: gatedDMARC{sw: d.dmarc, rec: d.spool}, AuthServID: cfg.Hostname, Forwarding: d.forward, BIMIRootCAs: bimiLoader.Roots}, Hostname: cfg.Hostname, Logger: logger}
 	// The built-in ceiling holds from the first accepted connection, so a settings
@@ -1433,18 +1433,18 @@ func digestOnce(runner *mta.DigestRunner, guard func() (func(), bool)) (int, boo
 	return runner.Run(), true
 }
 
-func runQuotaWarnings(dir *directory.SQLDirectory, nodeID int, hostname string, guard func() (func(), bool), logger *logging.Logger) {
+func runQuotaWarnings(dir *directory.SQLDirectory, spool *relay.Spool, nodeID int, hostname string, guard func() (func(), bool), logger *logging.Logger) {
 	const checkEvery = 5 * time.Minute
 	t := time.NewTicker(checkEvery)
 	defer t.Stop()
 	var lastRun time.Time
 	scoped := nodeDigestDirectory{SQLDirectory: dir, nodeID: nodeID}
 	for range t.C {
-		lastRun = runQuotaWarningsTick(scoped, hostname, lastRun, guard, logger)
+		lastRun = runQuotaWarningsTick(scoped, spool, hostname, lastRun, guard, logger)
 	}
 }
 
-func runQuotaWarningsTick(scoped nodeDigestDirectory, hostname string, lastRun time.Time, guard func() (func(), bool), logger *logging.Logger) time.Time {
+func runQuotaWarningsTick(scoped nodeDigestDirectory, spool *relay.Spool, hostname string, lastRun time.Time, guard func() (func(), bool), logger *logging.Logger) time.Time {
 	sysSet, found, err := scoped.GetSystemEmailSettings()
 	if err != nil {
 		logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.MTA, Name: "quotawarn.settings_err", Err: err.Error()})
@@ -1460,16 +1460,36 @@ func runQuotaWarningsTick(scoped nodeDigestDirectory, hostname string, lastRun t
 	if dCfg, dFound, dErr := scoped.GetDigestSettings(); dErr == nil && dFound {
 		baseURL = dCfg.BaseURL
 	}
+	from := "postmaster@" + hostname
 	runner := &mta.QuotaWarningRunner{
-		Dir: scoped, Hostname: hostname, BaseURL: baseURL,
-		ThresholdPct: sysSet.QuotaWarnThresholdPct, CooldownHours: sysSet.QuotaWarnCooldownHours,
-		Now: time.Now, Logger: logger,
+		Dir:               scoped,
+		Hostname:          hostname,
+		BaseURL:           baseURL,
+		Thresholds:        sysSet.QuotaWarnThresholds,
+		CooldownHours:     sysSet.QuotaWarnCooldownHours,
+		NotifyAdmin:       sysSet.QuotaWarnNotifyAdmin,
+		AdminThresholdPct: sysSet.QuotaWarnAdminThresholdPct,
+		AdminEmail:        sysSet.QuotaWarnAdminEmail,
+		AdminDeliver: func(to string, raw []byte, when time.Time) error {
+			unresolved, dErr := mta.DeliverAndRelay(scoped.SQLDirectory, spool, from, []string{to}, raw, when)
+			if dErr != nil {
+				return dErr
+			}
+			if len(unresolved) > 0 {
+				return fmt.Errorf("admin quota alert recipient unresolved: %s", strings.Join(unresolved, ","))
+			}
+			return nil
+		},
+		Now:    time.Now,
+		Logger: logger,
 	}
-	n, ran := quotaWarnOnce(runner, guard)
+	stats, ran := quotaWarnOnce(runner, guard)
 	if !ran {
 		return lastRun
 	}
-	logger.Info(logging.MTA, "quotawarn.run", logging.Fields{"sent": n})
+	logger.Info(logging.MTA, "quotawarn.run", logging.Fields{
+		"checked": stats.Checked, "sent": stats.Warned, "cleared": stats.Cleared, "admin_notified": stats.AdminNotified,
+	})
 	return time.Now()
 }
 
@@ -1484,13 +1504,13 @@ func quotaIntervalElapsed(lastRun time.Time, intervalMin int) bool {
 	return time.Since(lastRun) >= interval
 }
 
-func quotaWarnOnce(runner *mta.QuotaWarningRunner, guard func() (func(), bool)) (int, bool) {
+func quotaWarnOnce(runner *mta.QuotaWarningRunner, guard func() (func(), bool)) (mta.QuotaWarningRunStats, bool) {
 	release, ok := guard()
 	if !ok {
-		return 0, false
+		return mta.QuotaWarningRunStats{}, false
 	}
 	defer release()
-	return runner.Run(), true
+	return runner.RunWithStats(), true
 }
 
 // digestCanSend reports whether an enabled digest can actually produce anything,

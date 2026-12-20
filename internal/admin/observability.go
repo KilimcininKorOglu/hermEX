@@ -798,9 +798,31 @@ func (s *Server) measureExtendedAlertMetric(ctx context.Context, metric string, 
 		return s.measureDNSDriftDomains()
 	case observability.MetricDNSSyncFailuresRecent:
 		return s.measureDNSSyncFailuresRecent(windowSec)
+	case observability.MetricQuotaWarningMailboxes:
+		return s.measureQuotaWarningCount(false)
+	case observability.MetricQuotaCriticalMailboxes:
+		return s.measureQuotaWarningCount(true)
 	default:
 		return observability.MetricSample{}, fmt.Errorf("unsupported metric %q", metric)
 	}
+}
+
+func (s *Server) measureQuotaWarningCount(critical bool) (observability.MetricSample, error) {
+	st, err := s.dir.GetQuotaWarningStats()
+	if err != nil {
+		return observability.MetricSample{}, err
+	}
+	observability.SetQuotaWarningGauges(st.WarnedCount, st.CriticalCount)
+	if critical {
+		return observability.MetricSample{
+			Value:   float64(st.CriticalCount),
+			Summary: fmt.Sprintf("%d mailbox(es) at or above critical (>=95%%) quota threshold", st.CriticalCount),
+		}, nil
+	}
+	return observability.MetricSample{
+		Value:   float64(st.WarnedCount),
+		Summary: fmt.Sprintf("%d mailbox(es) at or above a quota warning threshold", st.WarnedCount),
+	}, nil
 }
 
 func (s *Server) measureDNSDriftDomains() (observability.MetricSample, error) {

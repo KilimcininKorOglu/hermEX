@@ -16,17 +16,36 @@ func buildQuotas(ctx *methodCtx, st *objectstore.Store, acctID string) []map[str
 	if ctx.caller.archiveAccountID != "" && acctID == ctx.caller.archiveAccountID {
 		return buildArchiveQuota(usedBytes, ctx.caller.archiveQuotaBytes)
 	}
-	limits, err := st.GetQuota()
-	hardBytes := int64(0)
-	if err == nil && limits.ReceiveKB > 0 {
-		hardBytes = int64(limits.ReceiveKB) * 1024
-	}
+	mailQuota := buildMailQuotaEntry(st, usedBytes)
 	scCount, scBytes, err := st.SieveQuotaUsage()
 	if err != nil {
 		scCount, scBytes = 0, 0
 	}
 	scfg := ctx.srv.liveSieveSettings()
-	var out []map[string]any
+	return []map[string]any{
+		mailQuota,
+		{
+			"id":           "q-sieve-octets",
+			"resourceType": "octets",
+			"used":         scBytes,
+			"hardLimit":    int64(scfg.MaxScripts) * scfg.MaxScriptBytes,
+			"scope":        "account",
+			"name":         "Sieve Storage",
+			"types":        []string{"SieveScript"},
+		},
+		{
+			"id":           "q-sieve-count",
+			"resourceType": "count",
+			"used":         scCount,
+			"hardLimit":    scfg.MaxScripts,
+			"scope":        "account",
+			"name":         "Sieve Scripts",
+			"types":        []string{"SieveScript"},
+		},
+	}
+}
+
+func buildMailQuotaEntry(st *objectstore.Store, usedBytes int64) map[string]any {
 	mailQuota := map[string]any{
 		"id":           "q-mail",
 		"resourceType": "octets",
@@ -35,29 +54,37 @@ func buildQuotas(ctx *methodCtx, st *objectstore.Store, acctID string) []map[str
 		"name":         "Mailbox Storage",
 		"types":        []string{"Email", "ContactCard", "CalendarEvent"},
 	}
+	limits, err := st.GetQuota()
+	if err != nil {
+		return mailQuota
+	}
+	hardBytes, warnBytes, softBytes := computeJMAPMailLimits(limits)
 	if hardBytes > 0 {
 		mailQuota["hardLimit"] = hardBytes
 	}
-	out = append(out, mailQuota)
-	out = append(out, map[string]any{
-		"id":           "q-sieve-octets",
-		"resourceType": "octets",
-		"used":         scBytes,
-		"hardLimit":    int64(scfg.MaxScripts) * scfg.MaxScriptBytes,
-		"scope":        "account",
-		"name":         "Sieve Storage",
-		"types":        []string{"SieveScript"},
-	})
-	out = append(out, map[string]any{
-		"id":           "q-sieve-count",
-		"resourceType": "count",
-		"used":         scCount,
-		"hardLimit":    scfg.MaxScripts,
-		"scope":        "account",
-		"name":         "Sieve Scripts",
-		"types":        []string{"SieveScript"},
-	})
-	return out
+	if warnBytes > 0 {
+		mailQuota["warnLimit"] = warnBytes
+	}
+	if softBytes > 0 {
+		mailQuota["softLimit"] = softBytes
+	}
+	return mailQuota
+}
+
+func computeJMAPMailLimits(limits objectstore.QuotaLimits) (hardBytes, warnBytes, softBytes int64) {
+	if limits.ReceiveKB > 0 {
+		hardBytes = int64(limits.ReceiveKB) * 1024
+	}
+	if limits.StorageKB > 0 && (hardBytes == 0 || int64(limits.StorageKB)*1024 <= hardBytes) {
+		warnBytes = int64(limits.StorageKB) * 1024
+	}
+	if limits.SendKB > 0 && (hardBytes == 0 || int64(limits.SendKB)*1024 < hardBytes) {
+		softBytes = int64(limits.SendKB) * 1024
+		if warnBytes > 0 && softBytes < warnBytes {
+			softBytes = 0
+		}
+	}
+	return hardBytes, warnBytes, softBytes
 }
 
 func handleQuotaGet(ctx *methodCtx, args map[string]any) (string, any, *SetError) {

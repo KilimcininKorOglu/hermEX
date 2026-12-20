@@ -123,12 +123,25 @@ func RenderQuotaWarning(dir TemplateDirectory, userEmail, userName, webmailURL, 
 	if strings.TrimSpace(userName) == "" {
 		userName = userEmail
 	}
+	base := strings.TrimRight(webmailURL, "/")
+	storageURL := ""
+	if base != "" {
+		storageURL = base + "/storage"
+	}
+	severity := "warning"
+	if thresholdPct >= 95 {
+		severity = "critical"
+	} else if thresholdPct >= 90 {
+		severity = "high"
+	}
 	data := TemplateData{
 		Branding:         brand,
 		UserName:         userName,
 		UserEmail:        userEmail,
 		Domain:           dom,
-		WebmailURL:       strings.TrimRight(webmailURL, "/"),
+		WebmailURL:       base,
+		StorageURL:       storageURL,
+		Severity:         severity,
 		UsedDisplay:      formatBytes(usedBytes),
 		LimitDisplay:     formatBytes(limitBytes),
 		Percent:          pct,

@@ -7,6 +7,12 @@
 <h1>{{t "whitelabel.pageTitle"}}</h1>
 <p class="page-desc">{{t "whitelabel.pageDesc"}}</p>
 </div>
+<div class="actions">
+<form method="post" action="/admin/ui/quota-warnings/sweep" class="inline">
+<input type="hidden" name="_csrf" value="{{.CSRF}}">
+<button type="submit" class="secondary">{{t "whitelabel.runSweep"}}</button>
+</form>
+</div>
 </header>
 {{template "user-status" .}}
 <div class="stack">
@@ -17,12 +23,87 @@
       hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <label class="check"><input type="checkbox" name="welcome_auto_send"{{if .Settings.WelcomeAutoSend}} checked{{end}}> {{t "whitelabel.welcomeAutoSend"}}</label>
 <label class="check"><input type="checkbox" name="quota_warn_enabled"{{if .Settings.QuotaWarnEnabled}} checked{{end}}> {{t "whitelabel.quotaWarnEnabled"}}</label>
-<label>{{t "whitelabel.quotaThreshold"}} <input type="number" name="quota_warn_threshold_pct" min="50" max="100" value="{{.Settings.QuotaWarnThresholdPct}}"></label>
+<label>{{t "whitelabel.quotaThresholds"}} <input type="text" name="quota_warn_thresholds" value="{{if .ThresholdsCSV}}{{.ThresholdsCSV}}{{else}}80,90,95{{end}}" placeholder="80,90,95"></label>
 <label>{{t "whitelabel.quotaCooldown"}} <input type="number" name="quota_warn_cooldown_hours" min="1" max="720" value="{{.Settings.QuotaWarnCooldownHours}}"></label>
 <label>{{t "whitelabel.quotaInterval"}} <input type="number" name="quota_warn_interval_minutes" min="1" max="1440" value="{{.Settings.QuotaWarnIntervalMinutes}}"></label>
+<label class="check"><input type="checkbox" name="quota_warn_notify_admin"{{if .Settings.QuotaWarnNotifyAdmin}} checked{{end}}> {{t "whitelabel.notifyAdmin"}}</label>
+<label>{{t "whitelabel.adminThreshold"}} <input type="number" name="quota_warn_admin_threshold_pct" min="50" max="100" value="{{.Settings.QuotaWarnAdminThresholdPct}}"></label>
+<label>{{t "whitelabel.adminEmail"}} <input type="email" name="quota_warn_admin_email" value="{{.Settings.QuotaWarnAdminEmail}}" placeholder="postmaster@domain"></label>
 <button type="submit">{{t "whitelabel.saveSettings"}}</button>
 </form>
 {{end}}
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "shield" "Title" "whitelabel.policyTitle" "Desc" "whitelabel.policyDesc")}}
+<form class="form-grid" method="post" action="/admin/ui/quota-warnings/policies">
+<input type="hidden" name="_csrf" value="{{.CSRF}}">
+<label>{{t "whitelabel.scopeType"}}
+<select name="scope_type">
+<option value="org">{{t "whitelabel.scopeOrg"}}</option>
+<option value="domain">{{t "whitelabel.scopeDomain"}}</option>
+</select></label>
+<label>{{t "whitelabel.scopeID"}} <input type="number" name="scope_id" min="1" required></label>
+<label>{{t "whitelabel.quotaThresholds"}} <input type="text" name="thresholds" value="80,90,95" placeholder="80,90,95"></label>
+<label>{{t "whitelabel.quotaCooldown"}} <input type="number" name="cooldown_hours" min="1" max="720" value="24"></label>
+<label class="check"><input type="checkbox" name="enabled" checked> {{t "whitelabel.enabled"}}</label>
+<label class="check"><input type="checkbox" name="notify_admin"> {{t "whitelabel.notifyAdmin"}}</label>
+<label>{{t "whitelabel.adminThreshold"}} <input type="number" name="admin_threshold_pct" min="50" max="100" value="95"></label>
+<label>{{t "whitelabel.adminEmail"}} <input type="email" name="admin_email" placeholder="postmaster@domain"></label>
+<button type="submit">{{t "whitelabel.savePolicy"}}</button>
+</form>
+<table class="grid">
+<thead><tr><th>{{t "whitelabel.scopeType"}}</th><th>{{t "whitelabel.scopeID"}}</th><th>{{t "whitelabel.enabled"}}</th><th>{{t "whitelabel.quotaThresholds"}}</th><th>{{t "whitelabel.quotaCooldown"}}</th><th>{{t "whitelabel.notifyAdmin"}}</th><th></th></tr></thead>
+<tbody>
+{{range .QuotaPolicies}}
+<tr>
+<td>{{.ScopeType}}</td>
+<td>{{.ScopeID}}</td>
+<td>{{if .Enabled}}{{t "whitelabel.yes"}}{{else}}{{t "whitelabel.no"}}{{end}}</td>
+<td>{{range $i, $v := .Thresholds}}{{if $i}},{{end}}{{$v}}%{{end}}</td>
+<td>{{.CooldownHours}}h</td>
+<td>{{if .NotifyAdmin}}{{.AdminThresholdPct}}%{{if .AdminEmail}} ({{.AdminEmail}}){{end}}{{else}}{{t "whitelabel.no"}}{{end}}</td>
+<td class="actions">
+<form method="post" action="/admin/ui/quota-warnings/policies/{{.ScopeType}}/{{.ScopeID}}/delete" class="inline">
+<input type="hidden" name="_csrf" value="{{$.CSRF}}">
+<button type="submit" class="danger">{{t "whitelabel.delete"}}</button>
+</form>
+</td>
+</tr>
+{{else}}
+<tr><td colspan="7" class="empty">{{t "whitelabel.noPolicies"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "triangle-alert" "Title" "whitelabel.statesTitle" "Desc" "whitelabel.statesDesc")}}
+<div class="stats">
+<div class="stat"><div class="num">{{with .QuotaStats}}{{.WarnedCount}}{{else}}0{{end}}</div><div class="label">{{t "whitelabel.warnedCount"}}</div></div>
+<div class="stat"><div class="num">{{with .QuotaStats}}{{.CriticalCount}}{{else}}0{{end}}</div><div class="label">{{t "whitelabel.criticalCount"}}</div></div>
+</div>
+<table class="grid">
+<thead><tr><th>{{t "whitelabel.userEmail"}}</th><th>{{t "whitelabel.tier"}}</th><th>{{t "whitelabel.usage"}}</th><th>{{t "whitelabel.warnCount"}}</th><th></th></tr></thead>
+<tbody>
+{{range .QuotaStates}}
+<tr>
+<td>{{.UserEmail}}</td>
+<td>{{.LastThresholdPct}}%</td>
+<td>{{.LastPercent}}% ({{.LastUsedBytes}} / {{.LastLimitBytes}})</td>
+<td>{{.WarnCount}}</td>
+<td class="actions">
+<form method="post" action="/admin/ui/quota-warnings/reset/{{.UserEmail}}" class="inline">
+<input type="hidden" name="_csrf" value="{{$.CSRF}}">
+<button type="submit" class="secondary">{{t "whitelabel.resetState"}}</button>
+</form>
+</td>
+</tr>
+{{else}}
+<tr><td colspan="5" class="empty">{{t "whitelabel.noStates"}}</td></tr>
+{{end}}
+</tbody>
+</table>
 </section>
 
 <section class="card">

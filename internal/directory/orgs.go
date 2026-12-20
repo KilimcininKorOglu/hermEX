@@ -153,6 +153,7 @@ func purgeOrgRows(tx *sql.Tx, id int64) (bool, error) {
 		`DELETE FROM oab_tenants WHERE scope_type = 'org' AND scope_id = ?`,
 		`DELETE FROM branding_assets WHERE scope_type = 'org' AND scope_id = ?`,
 		`DELETE FROM system_email_templates WHERE scope_type = 'org' AND scope_id = ?`,
+		`DELETE FROM quota_warning_policies WHERE scope_type = 'org' AND scope_id = ?`,
 		`DELETE FROM chargeback_rate_plans WHERE org_id = ?`,
 		`DELETE FROM storage_usage_snapshots WHERE org_id = ?`,
 		`DELETE FROM storage_attachment_stats WHERE org_id = ?`,

@@ -8,6 +8,7 @@
     <p class="page-desc">{{t "storageanalytics.subtitle"}}</p>
   </div>
   <div class="actions">
+    <a class="btn secondary" href="/admin/ui/email-templates">{{t "whitelabel.statesTitle"}}</a>
     {{if .Chargeback}}
     <a class="btn secondary" href="/admin/storage-analytics/chargeback?format=csv{{if gt .Filter.OrgID 0}}&amp;org_id={{.Filter.OrgID}}{{end}}&amp;days={{.Filter.Days}}">{{t "storageanalytics.exportCSV"}}</a>
     {{end}}

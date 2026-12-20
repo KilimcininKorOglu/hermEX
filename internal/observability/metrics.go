@@ -26,28 +26,31 @@ var (
 )
 
 type metricSet struct {
-	buildInfo           *prometheus.GaugeVec
-	httpRequests        *prometheus.CounterVec
-	httpDuration        *prometheus.HistogramVec
-	httpInFlight        *prometheus.GaugeVec
-	httpRateLimited     *prometheus.CounterVec
-	gatewayUpstreamErr  *prometheus.CounterVec
-	tcpActive           *prometheus.GaugeVec
-	tcpConnectionsTotal *prometheus.CounterVec
-	authFailures        *prometheus.CounterVec
-	authLockouts        *prometheus.CounterVec
-	smtpMessages        *prometheus.CounterVec
-	mtaDeliveries       *prometheus.CounterVec
-	relayDeliveries     *prometheus.CounterVec
-	relayEgressDelivery *prometheus.CounterVec
-	antispamVerdicts    *prometheus.CounterVec
-	avScans             *prometheus.CounterVec
-	mailboxFailures     prometheus.Counter
-	logDropped          *prometheus.CounterVec
-	domainMail          *prometheus.CounterVec
-	dnsSyncRuns         *prometheus.CounterVec
-	dnsSyncDriftDomains prometheus.Gauge
-	dnsSyncDriftRecords prometheus.Gauge
+	buildInfo             *prometheus.GaugeVec
+	httpRequests          *prometheus.CounterVec
+	httpDuration          *prometheus.HistogramVec
+	httpInFlight          *prometheus.GaugeVec
+	httpRateLimited       *prometheus.CounterVec
+	gatewayUpstreamErr    *prometheus.CounterVec
+	tcpActive             *prometheus.GaugeVec
+	tcpConnectionsTotal   *prometheus.CounterVec
+	authFailures          *prometheus.CounterVec
+	authLockouts          *prometheus.CounterVec
+	smtpMessages          *prometheus.CounterVec
+	mtaDeliveries         *prometheus.CounterVec
+	relayDeliveries       *prometheus.CounterVec
+	relayEgressDelivery   *prometheus.CounterVec
+	antispamVerdicts      *prometheus.CounterVec
+	avScans               *prometheus.CounterVec
+	mailboxFailures       prometheus.Counter
+	logDropped            *prometheus.CounterVec
+	domainMail            *prometheus.CounterVec
+	dnsSyncRuns           *prometheus.CounterVec
+	dnsSyncDriftDomains   prometheus.Gauge
+	dnsSyncDriftRecords   prometheus.Gauge
+	quotaWarningsSent     *prometheus.CounterVec
+	quotaWarningMailboxes prometheus.Gauge
+	quotaCriticalBoxes    prometheus.Gauge
 }
 
 func initRegistry() (*prometheus.Registry, *metricSet) {
@@ -153,6 +156,18 @@ func newMetricSet(r *prometheus.Registry) *metricSet {
 			Name: "hermex_dns_sync_drift_records",
 			Help: "Current total count of drifted DNS records across enabled domains.",
 		}),
+		quotaWarningsSent: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_quota_warnings_sent_total",
+			Help: "Total mailbox quota warnings sent grouped by threshold and recipient role.",
+		}, []string{"threshold", "recipient"}),
+		quotaWarningMailboxes: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "hermex_quota_warning_mailboxes",
+			Help: "Current count of mailboxes at or above a quota warning threshold.",
+		}),
+		quotaCriticalBoxes: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "hermex_quota_critical_mailboxes",
+			Help: "Current count of mailboxes at or above critical (>=95%) quota threshold.",
+		}),
 	}
 	registerMetricSet(r, ms)
 	return ms
@@ -165,6 +180,7 @@ func registerMetricSet(r *prometheus.Registry, ms *metricSet) {
 		ms.authLockouts, ms.smtpMessages, ms.mtaDeliveries, ms.relayDeliveries, ms.relayEgressDelivery,
 		ms.antispamVerdicts, ms.avScans, ms.mailboxFailures, ms.logDropped, ms.domainMail,
 		ms.dnsSyncRuns, ms.dnsSyncDriftDomains, ms.dnsSyncDriftRecords,
+		ms.quotaWarningsSent, ms.quotaWarningMailboxes, ms.quotaCriticalBoxes,
 	)
 }
 
@@ -381,4 +397,17 @@ func SetDNSSyncDriftGauges(domains, records int64) {
 	_, ms := initRegistry()
 	ms.dnsSyncDriftDomains.Set(float64(domains))
 	ms.dnsSyncDriftRecords.Set(float64(records))
+}
+
+// RecordQuotaWarningSent increments the quota warning counter for threshold and recipient role.
+func RecordQuotaWarningSent(thresholdPct int, recipient string) {
+	_, ms := initRegistry()
+	ms.quotaWarningsSent.WithLabelValues(strconv.Itoa(thresholdPct), nonEmptyLabel(recipient)).Inc()
+}
+
+// SetQuotaWarningGauges updates current counts of warned and critical mailboxes.
+func SetQuotaWarningGauges(warned, critical int) {
+	_, ms := initRegistry()
+	ms.quotaWarningMailboxes.Set(float64(warned))
+	ms.quotaCriticalBoxes.Set(float64(critical))
 }

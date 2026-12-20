@@ -75,9 +75,18 @@ func assertQuarantineWelcomeQuota(t *testing.T, dir stubTplDir, now time.Time) {
 	if err != nil || !ok || !strings.Contains(wOut.HTML, "https://acme.test/privacy") {
 		t.Fatalf("RenderWelcome failed: ok=%t err=%v html=%s", ok, err, wOut.HTML)
 	}
-	qwOut, ok, err := RenderQuotaWarning(dir, "alice@acme.test", "Alice", "https://mail.acme.test", "warning", 900*1024*1024, 1000*1024*1024, 90, 85, now)
-	if err != nil || !ok || !strings.Contains(qwOut.Subject, "90%") {
-		t.Fatalf("RenderQuotaWarning failed: ok=%t err=%v subj=%s", ok, err, qwOut.Subject)
+	assertQuotaWarningRendering(t, dir, now)
+}
+
+func assertQuotaWarningRendering(t *testing.T, dir stubTplDir, now time.Time) {
+	t.Helper()
+	qwOut, ok, err := RenderQuotaWarning(dir, "alice@acme.test", "Alice", "https://mail.acme.test", "warning", 900*1024*1024, 1000*1024*1024, 90, 90, now)
+	if err != nil || !ok || !strings.Contains(qwOut.Subject, "90%") || !strings.Contains(qwOut.HTML, "https://mail.acme.test/storage") || !strings.Contains(qwOut.HTML, "high") {
+		t.Fatalf("RenderQuotaWarning failed: ok=%t err=%v subj=%s html=%s", ok, err, qwOut.Subject, qwOut.HTML)
+	}
+	critOut, ok, err := RenderQuotaWarning(dir, "alice@acme.test", "Alice", "https://mail.acme.test", "warning", 960*1024*1024, 1000*1024*1024, 96, 95, now)
+	if err != nil || !ok || !strings.Contains(critOut.HTML, "critical") {
+		t.Fatalf("RenderQuotaWarning critical failed: ok=%t err=%v html=%s", ok, err, critOut.HTML)
 	}
 }
 

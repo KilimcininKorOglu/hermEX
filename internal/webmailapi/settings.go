@@ -1119,16 +1119,34 @@ func (s *Server) handleGetProfile(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	// Storage usage + onboarding flag from the store; quota limits are best-effort
-	// (0 = unlimited), and onboarded defaults false for a fresh account.
+	// Storage usage + quota limits + onboarding flag from the store.
 	if st, err := objectstore.OpenExisting(c.Mailbox); err == nil {
-		if used, err := st.MailboxSize(); err == nil {
-			prof["quota_used"] = used
-		}
+		s.populateProfileQuota(prof, c.Email, st)
 		prof["onboarded"] = onboardedFlag(st)
 		closeStore(st)
 	}
 	writeJSON(w, http.StatusOK, prof)
+}
+
+func (s *Server) populateProfileQuota(prof map[string]any, email string, st *objectstore.Store) {
+	used, uErr := st.MailboxSize()
+	if uErr == nil {
+		prof["quota_used"] = used
+	}
+	q, qErr := st.GetQuota()
+	if qErr != nil {
+		return
+	}
+	eff := objectstore.EffectiveQuotaBytes(q)
+	thresholds := s.resolveQuotaThresholds(email)
+	pct := computeQuotaPercent(used, eff)
+	prof["quota_limit"] = eff
+	prof["quota_warn"] = int64(q.StorageKB) * 1024
+	prof["quota_prohibit_send"] = int64(q.SendKB) * 1024
+	prof["quota_prohibit_receive"] = int64(q.ReceiveKB) * 1024
+	prof["quota_percent"] = pct
+	prof["quota_thresholds"] = thresholds
+	prof["quota_warning_tier"] = highestCrossedTier(pct, eff, thresholds)
 }
 
 // profileProps maps the SPA's editable profile fields to their directory MAPI

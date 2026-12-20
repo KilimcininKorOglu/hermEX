@@ -63,6 +63,12 @@ function subscribeMailEvents(listener: Listener): () => void {
   }
 }
 
+// notifyMailChanged wakes subscribed listeners (quota banner, sidebar meter, lists)
+// immediately after a local mutation without waiting for the next SSE round-trip.
+export function notifyMailChanged() {
+  dispatch()
+}
+
 // useMailEvents calls onChange whenever a mailbox change is pushed over SSE.
 // The latest onChange is kept in a ref so passing a fresh inline callback each
 // render does not churn the subscription.

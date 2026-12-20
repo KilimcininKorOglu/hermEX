@@ -58,11 +58,15 @@ type mcpListBrandingAssetsIn struct {
 }
 
 type mcpSystemEmailSettingsIn struct {
-	WelcomeAutoSend          bool `json:"welcome_auto_send"`
-	QuotaWarnEnabled         bool `json:"quota_warn_enabled"`
-	QuotaWarnThresholdPct    int  `json:"quota_warn_threshold_pct"`
-	QuotaWarnCooldownHours   int  `json:"quota_warn_cooldown_hours"`
-	QuotaWarnIntervalMinutes int  `json:"quota_warn_interval_minutes"`
+	WelcomeAutoSend            bool   `json:"welcome_auto_send"`
+	QuotaWarnEnabled           bool   `json:"quota_warn_enabled"`
+	QuotaWarnThresholdPct      int    `json:"quota_warn_threshold_pct,omitempty"`
+	QuotaWarnThresholds        []int  `json:"quota_warn_thresholds,omitempty"`
+	QuotaWarnCooldownHours     int    `json:"quota_warn_cooldown_hours"`
+	QuotaWarnIntervalMinutes   int    `json:"quota_warn_interval_minutes"`
+	QuotaWarnNotifyAdmin       bool   `json:"quota_warn_notify_admin,omitempty"`
+	QuotaWarnAdminThresholdPct int    `json:"quota_warn_admin_threshold_pct,omitempty"`
+	QuotaWarnAdminEmail        string `json:"quota_warn_admin_email,omitempty"`
 }
 
 type mcpListSystemTemplatesIn struct {
@@ -173,19 +177,9 @@ func (s *Server) registerSystemEmailTemplateMCPTools(srv *mcp.Server, sess mcpSe
 			}
 			return jsonResult(map[string]any{"settings": set, "configured": found})
 		})
-	addMCPTool(srv, sess, tierSystemWrite, true, "set_system_email_settings", "Update welcome and quota warning settings",
+	addMCPTool(srv, sess, tierSystemWrite, true, "set_system_email_settings", "Update welcome and multi-threshold quota warning settings",
 		func(_ context.Context, in mcpSystemEmailSettingsIn) (*mcp.CallToolResult, error) {
-			set := directory.SystemEmailSettings{
-				WelcomeAutoSend:          in.WelcomeAutoSend,
-				QuotaWarnEnabled:         in.QuotaWarnEnabled,
-				QuotaWarnThresholdPct:    in.QuotaWarnThresholdPct,
-				QuotaWarnCooldownHours:   in.QuotaWarnCooldownHours,
-				QuotaWarnIntervalMinutes: in.QuotaWarnIntervalMinutes,
-			}
-			if err := s.dir.SetSystemEmailSettings(set); err != nil {
-				return errResult(err.Error()), nil
-			}
-			return jsonResult(set)
+			return s.setSystemEmailSettingsMCP(in)
 		})
 	addMCPTool(srv, sess, tierSystemRead, false, "list_system_email_templates", "List system email template overrides",
 		func(_ context.Context, in mcpListSystemTemplatesIn) (*mcp.CallToolResult, error) {
@@ -237,4 +231,30 @@ func (s *Server) registerSystemEmailTemplateMCPTools(srv *mcp.Server, sess mcpSe
 			}
 			return jsonResult(out)
 		})
+}
+
+func (s *Server) setSystemEmailSettingsMCP(in mcpSystemEmailSettingsIn) (*mcp.CallToolResult, error) {
+	norm, err := directory.NormalizeQuotaWarnThresholds(in.QuotaWarnThresholds, in.QuotaWarnThresholdPct)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	admThr := in.QuotaWarnAdminThresholdPct
+	if admThr == 0 {
+		admThr = 95
+	}
+	set := directory.SystemEmailSettings{
+		WelcomeAutoSend:            in.WelcomeAutoSend,
+		QuotaWarnEnabled:           in.QuotaWarnEnabled,
+		QuotaWarnThresholdPct:      norm[0],
+		QuotaWarnThresholds:        norm,
+		QuotaWarnCooldownHours:     in.QuotaWarnCooldownHours,
+		QuotaWarnIntervalMinutes:   in.QuotaWarnIntervalMinutes,
+		QuotaWarnNotifyAdmin:       in.QuotaWarnNotifyAdmin,
+		QuotaWarnAdminThresholdPct: admThr,
+		QuotaWarnAdminEmail:        in.QuotaWarnAdminEmail,
+	}
+	if err := s.dir.SetSystemEmailSettings(set); err != nil {
+		return errResult(err.Error()), nil
+	}
+	return jsonResult(set)
 }

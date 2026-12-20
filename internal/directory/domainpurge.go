@@ -179,6 +179,7 @@ func purgeDomainRows(tx *sql.Tx, domainID int64, domainname string) error {
 		{`DELETE FROM mail_merge_jobs WHERE user_id IN (SELECT id FROM users WHERE domain_id = ?)`, []any{domainID}},
 		{`DELETE FROM branding_assets WHERE scope_type = 'domain' AND scope_id = ?`, []any{domainID}},
 		{`DELETE FROM system_email_templates WHERE scope_type = 'domain' AND scope_id = ?`, []any{domainID}},
+		{`DELETE FROM quota_warning_policies WHERE scope_type = 'domain' AND scope_id = ?`, []any{domainID}},
 		{`DELETE FROM quota_warning_state WHERE user_email IN (` + usersOfDomain + `)`, []any{domainID}},
 		{`DELETE FROM storage_usage_snapshots WHERE domain_id = ?`, []any{domainID}},
 		{`DELETE FROM storage_attachment_stats WHERE domain_id = ?`, []any{domainID}},

@@ -300,6 +300,9 @@ func (s *Server) collectClusterGauges(ctx context.Context) []*dto.MetricFamily {
 	if dStats, err := s.dir.GetDNSSyncStats(); err == nil {
 		observability.SetDNSSyncDriftGauges(dStats.DriftDomains, dStats.DriftRecords)
 	}
+	if qStats, err := s.dir.GetQuotaWarningStats(); err == nil {
+		observability.SetQuotaWarningGauges(qStats.WarnedCount, qStats.CriticalCount)
+	}
 	fams = append(fams, s.clusterHAMetricFamilies()...)
 	fams = append(fams, s.dagMetricFamilies()...)
 	return fams

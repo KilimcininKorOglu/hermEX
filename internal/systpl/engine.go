@@ -57,6 +57,8 @@ type TemplateData struct {
 	UserEmail        string
 	Domain           string
 	WebmailURL       string
+	StorageURL       string
+	Severity         string
 	Subject          string
 	OOFMessage       string
 	OriginalSubject  string

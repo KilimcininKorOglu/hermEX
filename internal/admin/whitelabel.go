@@ -251,6 +251,16 @@ func (s *Server) handleSetSystemEmailSettings(w http.ResponseWriter, r *http.Req
 		http.Error(w, "invalid settings payload", http.StatusBadRequest)
 		return
 	}
+	norm, err := directory.NormalizeQuotaWarnThresholds(set.QuotaWarnThresholds, set.QuotaWarnThresholdPct)
+	if err != nil {
+		s.fail(w, "invalid settings", err, http.StatusBadRequest)
+		return
+	}
+	set.QuotaWarnThresholds = norm
+	set.QuotaWarnThresholdPct = norm[0]
+	if set.QuotaWarnAdminThresholdPct == 0 {
+		set.QuotaWarnAdminThresholdPct = 95
+	}
 	if err := s.dir.SetSystemEmailSettings(set); err != nil {
 		s.fail(w, "invalid settings", err, http.StatusBadRequest)
 		return
@@ -365,7 +375,9 @@ func (s *Server) handleUIEmailTemplates(w http.ResponseWriter, r *http.Request) 
 	settings, _, err := s.dir.GetSystemEmailSettings()
 	if s.noteRead(failed, "systemEmailSettings", "what.systemEmailSettings", err) {
 		data["Settings"] = settings
+		data["ThresholdsCSV"] = directory.FormatQuotaWarnThresholds(settings.QuotaWarnThresholds)
 	}
+	s.populateQuotaWarningViewData(data)
 	if templates, tErr := s.dir.ListSystemEmailTemplates("", 0, ""); tErr == nil {
 		data["Templates"] = templates
 	} else {
@@ -401,25 +413,70 @@ func (s *Server) handleUISaveSystemEmailSettings(w http.ResponseWriter, r *http.
 	if _, ok := s.uiAuthorized(w, r); !ok {
 		return
 	}
-	thr, tErr := strconv.Atoi(strings.TrimSpace(r.PostFormValue("quota_warn_threshold_pct")))
-	cool, cErr := strconv.Atoi(strings.TrimSpace(r.PostFormValue("quota_warn_cooldown_hours")))
-	ivl, iErr := strconv.Atoi(strings.TrimSpace(r.PostFormValue("quota_warn_interval_minutes")))
-	if tErr != nil || cErr != nil || iErr != nil {
-		s.render(w, r, "user-status", map[string]any{"Error": "whitelabel.settingsInvalid"})
+	set, errMsg := parseSystemEmailSettingsForm(r)
+	if errMsg != "" {
+		s.render(w, r, "user-status", map[string]any{"Error": errMsg})
 		return
-	}
-	set := directory.SystemEmailSettings{
-		WelcomeAutoSend:          r.PostFormValue("welcome_auto_send") != "",
-		QuotaWarnEnabled:         r.PostFormValue("quota_warn_enabled") != "",
-		QuotaWarnThresholdPct:    thr,
-		QuotaWarnCooldownHours:   cool,
-		QuotaWarnIntervalMinutes: ivl,
 	}
 	if err := s.dir.SetSystemEmailSettings(set); err != nil {
 		s.render(w, r, "user-status", map[string]any{"Error": s.notice("whitelabel.settingsInvalid", err)})
 		return
 	}
 	s.render(w, r, "user-status", map[string]any{"Saved": true})
+}
+
+func parseSystemEmailSettingsForm(r *http.Request) (directory.SystemEmailSettings, string) {
+	cool, cErr := strconv.Atoi(strings.TrimSpace(r.PostFormValue("quota_warn_cooldown_hours")))
+	ivl, iErr := strconv.Atoi(strings.TrimSpace(r.PostFormValue("quota_warn_interval_minutes")))
+	if cErr != nil || iErr != nil {
+		return directory.SystemEmailSettings{}, "whitelabel.settingsInvalid"
+	}
+	thresholds, errMsg := parseFormThresholds(r)
+	if errMsg != "" {
+		return directory.SystemEmailSettings{}, errMsg
+	}
+	adminThr := 95
+	if raw := strings.TrimSpace(r.PostFormValue("quota_warn_admin_threshold_pct")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil {
+			return directory.SystemEmailSettings{}, "whitelabel.settingsInvalid"
+		}
+		adminThr = n
+	}
+	return directory.SystemEmailSettings{
+		WelcomeAutoSend:            r.PostFormValue("welcome_auto_send") != "",
+		QuotaWarnEnabled:           r.PostFormValue("quota_warn_enabled") != "",
+		QuotaWarnThresholdPct:      thresholds[0],
+		QuotaWarnThresholds:        thresholds,
+		QuotaWarnCooldownHours:     cool,
+		QuotaWarnIntervalMinutes:   ivl,
+		QuotaWarnNotifyAdmin:       r.PostFormValue("quota_warn_notify_admin") != "",
+		QuotaWarnAdminThresholdPct: adminThr,
+		QuotaWarnAdminEmail:        strings.TrimSpace(r.PostFormValue("quota_warn_admin_email")),
+	}, ""
+}
+
+func parseFormThresholds(r *http.Request) ([]int, string) {
+	if csv := strings.TrimSpace(r.PostFormValue("quota_warn_thresholds")); csv != "" {
+		parsed, err := directory.ParseQuotaWarnThresholds(csv)
+		if err != nil || len(parsed) == 0 {
+			return nil, "whitelabel.settingsInvalid"
+		}
+		return parsed, ""
+	}
+	rawSingle := strings.TrimSpace(r.PostFormValue("quota_warn_threshold_pct"))
+	if rawSingle == "" {
+		return directory.DefaultQuotaWarnThresholds(), ""
+	}
+	n, err := strconv.Atoi(rawSingle)
+	if err != nil {
+		return nil, "whitelabel.settingsInvalid"
+	}
+	norm, nErr := directory.NormalizeQuotaWarnThresholds(nil, n)
+	if nErr != nil {
+		return nil, "whitelabel.settingsInvalid"
+	}
+	return norm, ""
 }
 
 func (s *Server) handleUISaveSystemEmailTemplate(w http.ResponseWriter, r *http.Request) {

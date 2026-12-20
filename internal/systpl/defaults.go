@@ -77,10 +77,11 @@ func DefaultTemplate(kind string) TemplateSet {
 			HTML: htmlLayoutStart +
 				`<h2 style="margin:0 0 12px;font-size:18px;">Mailbox Storage Warning</h2>` +
 				`<p>Hello {{.UserName}}, your mailbox <strong>{{.UserEmail}}</strong> has reached <strong>{{.Percent}}%</strong> of its {{.QuotaKind}} quota.</p>` +
-				`<p>Usage: <strong>{{.UsedDisplay}}</strong> of <strong>{{.LimitDisplay}}</strong> (warning threshold: {{.ThresholdPercent}}%).</p>` +
-				`<p>Please archive or delete older messages to avoid delivery interruption.</p>` +
-				`{{if .WebmailURL}}<p><a href="{{.WebmailURL}}" style="display:inline-block;padding:10px 16px;background:{{.Branding.PrimaryColor}};color:#ffffff;text-decoration:none;border-radius:6px;">Manage Mailbox</a></p>{{end}}` + htmlLayoutEnd,
-			Text: "Hello {{.UserName}},\n\nYour mailbox {{.UserEmail}} is at {{.Percent}}% of its {{.QuotaKind}} quota ({{.UsedDisplay}} / {{.LimitDisplay}}, threshold {{.ThresholdPercent}}%).\nPlease archive or delete older messages.\n{{if .WebmailURL}}Webmail: {{.WebmailURL}}\n{{end}}",
+				`<p>Usage: <strong>{{.UsedDisplay}}</strong> of <strong>{{.LimitDisplay}}</strong> (warning threshold: {{.ThresholdPercent}}%, level: {{.Severity}}).</p>` +
+				`<p>Please archive or clean up older messages and large attachments to avoid delivery interruption.</p>` +
+				`{{if .StorageURL}}<p><a href="{{.StorageURL}}" style="display:inline-block;padding:10px 16px;background:{{.Branding.PrimaryColor}};color:#ffffff;text-decoration:none;border-radius:6px;">Open Storage Assistant</a></p>` +
+				`{{else if .WebmailURL}}<p><a href="{{.WebmailURL}}" style="display:inline-block;padding:10px 16px;background:{{.Branding.PrimaryColor}};color:#ffffff;text-decoration:none;border-radius:6px;">Manage Mailbox</a></p>{{end}}` + htmlLayoutEnd,
+			Text: "Hello {{.UserName}},\n\nYour mailbox {{.UserEmail}} is at {{.Percent}}% of its {{.QuotaKind}} quota ({{.UsedDisplay}} / {{.LimitDisplay}}, threshold {{.ThresholdPercent}}%, level {{.Severity}}).\nPlease archive or delete older messages and large attachments.\n{{if .StorageURL}}Storage Assistant: {{.StorageURL}}\n{{else if .WebmailURL}}Webmail: {{.WebmailURL}}\n{{end}}",
 		}
 	default:
 		return TemplateSet{Kind: kind, Enabled: false}
@@ -105,6 +106,8 @@ func SampleData(kind string) TemplateData {
 		UserEmail:        "alice@example.com",
 		Domain:           "example.com",
 		WebmailURL:       "https://mail.example.com",
+		StorageURL:       "https://mail.example.com/storage",
+		Severity:         "warning",
 		Subject:          "Automatic reply: Project sync",
 		OOFMessage:       "I am out of office until Monday.\nPlease contact support for urgent issues.",
 		OriginalSubject:  "Project sync",
