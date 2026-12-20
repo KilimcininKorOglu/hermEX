@@ -7546,3 +7546,39 @@ func (f *fakeDir) GetMobilePushSummary(domainID int64, since int64) (directory.M
 	}
 	return sum, nil
 }
+
+func (f *fakeDir) GetSpamTrapSettings() (directory.SpamTrapSettings, error) {
+	return directory.DefaultSpamTrapSettings(), nil
+}
+func (f *fakeDir) SetSpamTrapSettings(directory.SpamTrapSettings) error { return nil }
+func (f *fakeDir) ListSpamTraps(bool, []int64) ([]directory.SpamTrap, error) {
+	return []directory.SpamTrap{}, nil
+}
+func (f *fakeDir) GetSpamTrap(int64) (directory.SpamTrap, bool, error) {
+	return directory.SpamTrap{}, false, nil
+}
+func (f *fakeDir) LookupActiveSpamTrap(string) (directory.SpamTrap, bool, error) {
+	return directory.SpamTrap{}, false, nil
+}
+func (f *fakeDir) CreateSpamTrap(in directory.SpamTrap) (directory.SpamTrap, error) { return in, nil }
+func (f *fakeDir) UpdateSpamTrap(in directory.SpamTrap) (directory.SpamTrap, bool, error) {
+	return in, true, nil
+}
+func (f *fakeDir) DeleteSpamTrap(int64) (bool, error) { return false, nil }
+func (f *fakeDir) ListSpamTrapHits(directory.SpamTrapHitFilter) ([]directory.SpamTrapHit, error) {
+	return []directory.SpamTrapHit{}, nil
+}
+func (f *fakeDir) IsSpamTrapIPBlocked(string, int64) (directory.SpamTrapBlockedIP, bool, error) {
+	return directory.SpamTrapBlockedIP{}, false, nil
+}
+func (f *fakeDir) UpsertSpamTrapBlockedIP(directory.SpamTrapBlockedIP) error { return nil }
+func (f *fakeDir) ListSpamTrapBlockedIPs(bool, int64) ([]directory.SpamTrapBlockedIP, error) {
+	return []directory.SpamTrapBlockedIP{}, nil
+}
+func (f *fakeDir) DeleteSpamTrapBlockedIP(string) (bool, error) { return false, nil }
+func (f *fakeDir) PruneSpamTrapData(int64, int64) (int64, int64, error) {
+	return 0, 0, nil
+}
+func (f *fakeDir) GetSpamTrapStats(bool, []int64, int64) (directory.SpamTrapStats, error) {
+	return directory.SpamTrapStats{}, nil
+}

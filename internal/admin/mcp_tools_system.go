@@ -161,6 +161,7 @@ func (s *Server) registerSystemMCPTools(srv *mcp.Server, sess mcpSession) {
 	s.registerStructuredCardTools(srv, sess)
 	s.registerMeetingPollTools(srv, sess)
 	s.registerVotingButtonTools(srv, sess)
+	s.registerSpamTrapTools(srv, sess)
 }
 
 func (s *Server) registerPolicyAPITools(srv *mcp.Server, sess mcpSession) {

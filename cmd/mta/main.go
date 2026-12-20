@@ -110,7 +110,7 @@ func main() {
 	lim := d.startLimiters(scorer)
 	d.wireRuleHooks(lim)
 	srv, provider := d.startServer(scorer, lim, addr, ln)
-	comps := []lifecycle.Component{srv, d.sendLaterLoop(), d.relayLoop(), d.moderationExpireLoop(), d.messageTracePruneLoop(), lifecycle.Loop(d.router.RunMaintenance)}
+	comps := []lifecycle.Component{srv, d.sendLaterLoop(), d.relayLoop(), d.moderationExpireLoop(), d.messageTracePruneLoop(), d.spamTrapPruneLoop(), lifecycle.Loop(d.router.RunMaintenance)}
 	comps = append(comps, d.reportEndpoint(provider)...)
 	d.run(provider, comps, addr)
 }
@@ -300,6 +300,7 @@ func (d *mtaDaemon) startScoring() *antispam.Scorer {
 	reloader.WatchRules(sharedSARulesWatcher(dir), rulesHash)
 	reloader.WatchModel(sharedBayesModelWatcher(dir), modelHash)
 	go reloader.Run(context.Background(), time.Minute)
+	mta.EnableSpamTraps(dir, scorer, cfg.NodeIDValue(), d.logger)
 	return scorer
 }
 
@@ -871,6 +872,47 @@ func runMessageTracePruneOnce(d *mtaDaemon, guard func() (func(), bool)) {
 	}
 	if n > 0 {
 		d.logger.Info(logging.MTA, "message_trace.pruned", logging.Fields{"count": n, "retention_days": st.RetentionDays})
+	}
+}
+
+func (d *mtaDaemon) spamTrapPruneLoop() lifecycle.Component {
+	const pollEvery = time.Hour
+	guard := d.lockPass(directory.LockSpamTrapPrune)
+	return lifecycle.Loop(func(ctx context.Context) {
+		runSpamTrapPruneOnce(d, guard)
+		t := time.NewTicker(pollEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				runSpamTrapPruneOnce(d, guard)
+			}
+		}
+	})
+}
+
+func runSpamTrapPruneOnce(d *mtaDaemon, guard func() (func(), bool)) {
+	release, ok := guard()
+	if !ok {
+		return
+	}
+	defer release()
+	st, err := d.dir.GetSpamTrapSettings()
+	if err != nil {
+		d.logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.MTA, Name: "spam_trap.prune_settings.fail", Err: err.Error()})
+		return
+	}
+	now := time.Now().UTC()
+	cutoff := now.Add(-time.Duration(st.HitRetentionDays) * 24 * time.Hour).Unix()
+	expiredIPs, prunedHits, pErr := d.dir.PruneSpamTrapData(now.Unix(), cutoff)
+	if pErr != nil {
+		d.logger.Emit(logging.Event{Level: logging.LevelError, Subsystem: logging.MTA, Name: "spam_trap.prune.fail", Err: pErr.Error()})
+		return
+	}
+	if expiredIPs > 0 || prunedHits > 0 {
+		d.logger.Info(logging.MTA, "spam_trap.pruned", logging.Fields{"expired_ips": expiredIPs, "pruned_hits": prunedHits, "retention_days": st.HitRetentionDays})
 	}
 }
 

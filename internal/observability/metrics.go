@@ -73,6 +73,9 @@ type metricSet struct {
 	smimeExpiringCerts    prometheus.Gauge
 	relayLaneDeliveries   *prometheus.CounterVec
 	relayLaneQueueDepth   *prometheus.GaugeVec
+	spamTrapHits          *prometheus.CounterVec
+	spamTrapBayes         *prometheus.CounterVec
+	spamTrapBlocks        *prometheus.CounterVec
 }
 
 func initRegistry() (*prometheus.Registry, *metricSet) {
@@ -278,6 +281,18 @@ func newMetricSet(r *prometheus.Registry) *metricSet {
 			Name: "hermex_relay_lane_queue_depth",
 			Help: "Current outbound relay queue depth grouped by priority lane.",
 		}, []string{"lane"}),
+		spamTrapHits: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_spam_trap_hits_total",
+			Help: "Total SMTP hits against spam trap addresses grouped by trap type and action.",
+		}, []string{"trap_type", "action"}),
+		spamTrapBayes: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_spam_trap_bayes_trained_total",
+			Help: "Total automatic Bayes training outcomes from spam trap hits.",
+		}, []string{"result"}),
+		spamTrapBlocks: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_spam_trap_blocks_total",
+			Help: "Total automatic blocks triggered by spam trap hits grouped by target kind.",
+		}, []string{"kind"}),
 	}
 	registerMetricSet(r, ms)
 	return ms
@@ -299,6 +314,7 @@ func registerMetricSet(r *prometheus.Registry, ms *metricSet) {
 		ms.mobilePushDeliveries, ms.mobilePushDeadTokens, ms.mobilePushActiveDev, ms.mobilePushPending,
 		ms.smimeEnrollmentsTotal, ms.gatewayEncryptTotal, ms.smimeExpiringCerts,
 		ms.relayLaneDeliveries, ms.relayLaneQueueDepth,
+		ms.spamTrapHits, ms.spamTrapBayes, ms.spamTrapBlocks,
 	)
 }
 
@@ -617,4 +633,22 @@ func SetRelayLaneQueueDepth(high, normal, bulk int) {
 	ms.relayLaneQueueDepth.WithLabelValues("high").Set(float64(high))
 	ms.relayLaneQueueDepth.WithLabelValues("normal").Set(float64(normal))
 	ms.relayLaneQueueDepth.WithLabelValues("bulk").Set(float64(bulk))
+}
+
+// RecordSpamTrapHit increments the spam trap hit counter.
+func RecordSpamTrapHit(trapType, action string) {
+	_, ms := initRegistry()
+	ms.spamTrapHits.WithLabelValues(nonEmptyLabel(trapType), nonEmptyLabel(action)).Inc()
+}
+
+// RecordSpamTrapBayes increments the spam trap Bayes training outcome counter.
+func RecordSpamTrapBayes(result string) {
+	_, ms := initRegistry()
+	ms.spamTrapBayes.WithLabelValues(nonEmptyLabel(result)).Inc()
+}
+
+// RecordSpamTrapBlock increments the spam trap automatic block counter.
+func RecordSpamTrapBlock(kind string) {
+	_, ms := initRegistry()
+	ms.spamTrapBlocks.WithLabelValues(nonEmptyLabel(kind)).Inc()
 }

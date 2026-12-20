@@ -1,0 +1,135 @@
+{{define "spam_traps.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "spamTrapUi.title"}}</h1><p class="page-desc">{{t "spamTrapUi.desc"}}</p></div></header>
+<div class="stack">
+{{if .Notice}}<p class="ok">{{t .Notice}}</p>{{end}}
+{{if .Error}}<p class="err">{{t .Error}}</p>{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "shield-alert" "Title" "spamTrapUi.statsTitle" "Desc" "spamTrapUi.statsDesc")}}
+<div class="stats">
+<div class="stat"><span class="num">{{.Stats.EnabledTraps}} / {{.Stats.TotalTraps}}</span><span class="label">{{t "spamTrapUi.statTraps"}}</span></div>
+<div class="stat"><span class="num">{{.Stats.RecentHits}}</span><span class="label">{{t "spamTrapUi.statHits24h"}}</span></div>
+<div class="stat"><span class="num">{{.Stats.BayesTrained}}</span><span class="label">{{t "spamTrapUi.statBayesTrained"}}</span></div>
+<div class="stat"><span class="num">{{.Stats.ActiveBlockedIP}}</span><span class="label">{{t "spamTrapUi.statBlockedIPs"}}</span></div>
+<div class="stat"><span class="num">{{.Stats.DomainBlocks}}</span><span class="label">{{t "spamTrapUi.statDomainBlocks"}}</span></div>
+</div>
+{{if .IsSysAdmin}}
+<div class="form-actions">
+<form method="post" action="/admin/ui/spam-traps/prune">
+<input type="hidden" name="_csrf" value="{{.CSRF}}">
+<button type="submit" class="secondary">{{t "spamTrapUi.pruneNow"}}</button>
+</form>
+</div>
+{{end}}
+</section>
+
+{{if .IsSysAdmin}}
+<section class="card">
+{{template "card-head" (dict "Icon" "settings" "Title" "spamTrapUi.settingsTitle" "Desc" "spamTrapUi.settingsDesc")}}
+<form class="form-grid" method="post" action="/admin/ui/spam-traps/settings">
+<input type="hidden" name="_csrf" value="{{.CSRF}}">
+<label class="check"><input type="checkbox" name="enabled" value="1" {{if .Settings.Enabled}}checked{{end}}> {{t "spamTrapUi.enabled"}}</label>
+<label class="check"><input type="checkbox" name="auto_train_bayes" value="1" {{if .Settings.AutoTrainBayes}}checked{{end}}> {{t "spamTrapUi.autoTrainBayes"}}</label>
+<label class="check"><input type="checkbox" name="auto_block_ip" value="1" {{if .Settings.AutoBlockIP}}checked{{end}}> {{t "spamTrapUi.autoBlockIP"}}</label>
+<label class="check"><input type="checkbox" name="auto_block_domain" value="1" {{if .Settings.AutoBlockDomain}}checked{{end}}> {{t "spamTrapUi.autoBlockDomain"}}</label>
+<label class="check"><input type="checkbox" name="protect_free_providers" value="1" {{if .Settings.ProtectFreeProviders}}checked{{end}}> {{t "spamTrapUi.protectFree"}}</label>
+<label class="check"><input type="checkbox" name="drop_mixed_recipients" value="1" {{if .Settings.DropMixedRecipients}}checked{{end}}> {{t "spamTrapUi.dropMixed"}}</label>
+<label>{{t "spamTrapUi.defaultAction"}}
+<select name="default_smtp_action">
+<option value="sink" {{if eq .Settings.DefaultSMTPAction "sink"}}selected{{end}}>sink (250 OK)</option>
+<option value="reject" {{if eq .Settings.DefaultSMTPAction "reject"}}selected{{end}}>reject (550)</option>
+</select></label>
+<label>{{t "spamTrapUi.bayesWeight"}} <input type="number" name="bayes_weight" min="1" max="5" value="{{.Settings.BayesWeight}}"></label>
+<label>{{t "spamTrapUi.bayesDedup"}} <input type="number" name="bayes_dedup_hours" min="0" max="720" value="{{.Settings.BayesDedupHours}}"></label>
+<label>{{t "spamTrapUi.ipThreshold"}} <input type="number" name="block_ip_threshold" min="1" max="100" value="{{.Settings.BlockIPThreshold}}"></label>
+<label>{{t "spamTrapUi.ipTTL"}} <input type="number" name="block_ip_ttl_hours" min="1" max="8760" value="{{.Settings.BlockIPTTLHours}}"></label>
+<label>{{t "spamTrapUi.domThreshold"}} <input type="number" name="block_domain_threshold" min="1" max="100" value="{{.Settings.BlockDomainThreshold}}"></label>
+<label>{{t "spamTrapUi.windowMinutes"}} <input type="number" name="block_window_minutes" min="5" max="10080" value="{{.Settings.BlockWindowMinutes}}"></label>
+<label>{{t "spamTrapUi.retentionDays"}} <input type="number" name="hit_retention_days" min="1" max="3650" value="{{.Settings.HitRetentionDays}}"></label>
+<label>{{t "spamTrapUi.exemptIPs"}} <textarea name="exempt_ips" rows="2" placeholder="10.0.0.0/8">{{range $i, $v := .Settings.ExemptIPs}}{{if $i}}&#10;{{end}}{{$v}}{{end}}</textarea></label>
+<label>{{t "spamTrapUi.exemptDomains"}} <textarea name="exempt_domains" rows="2" placeholder="partner.example">{{range $i, $v := .Settings.ExemptDomains}}{{if $i}}&#10;{{end}}{{$v}}{{end}}</textarea></label>
+<div class="form-actions"><button type="submit">{{t "spamTrapUi.saveSettings"}}</button></div>
+</form>
+</section>
+{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "ban" "Title" "spamTrapUi.trapsTitle" "Desc" "spamTrapUi.trapsDesc")}}
+{{if .CanWrite}}
+<form class="form-grid" method="post" action="/admin/ui/spam-traps">
+<input type="hidden" name="_csrf" value="{{.CSRF}}">
+<label>{{t "spamTrapUi.address"}} <input type="email" name="address" required placeholder="trap@domain.example"></label>
+<label>{{t "spamTrapUi.trapType"}}
+<select name="trap_type">
+<option value="pristine">pristine</option>
+<option value="recycled">recycled</option>
+</select></label>
+<label>{{t "spamTrapUi.action"}}
+<select name="smtp_action">
+<option value="">default</option>
+<option value="sink">sink</option>
+<option value="reject">reject</option>
+</select></label>
+<label>{{t "spamTrapUi.note"}} <input type="text" name="note" maxlength="512" placeholder=""></label>
+<div class="form-actions"><button type="submit">{{t "spamTrapUi.addTrap"}}</button></div>
+</form>
+{{end}}
+{{if .Traps}}
+<div class="table-wrap"><table class="grid"><thead><tr>
+<th>{{t "spamTrapUi.address"}}</th><th>{{t "spamTrapUi.trapType"}}</th><th>{{t "spamTrapUi.action"}}</th><th>{{t "spamTrapUi.status"}}</th><th>{{t "spamTrapUi.hits"}}</th><th>{{t "spamTrapUi.note"}}</th><th></th>
+</tr></thead><tbody>
+{{range .Traps}}<tr>
+<td><code>{{.Address}}</code></td><td>{{.TrapType}}</td><td>{{if .SMTPAction}}{{.SMTPAction}}{{else}}default{{end}}</td>
+<td>{{if .Enabled}}<span class="status status-ok">on</span>{{else}}<span class="status status-off">off</span>{{end}}</td>
+<td>{{.HitCount}}</td><td>{{.Note}}</td>
+<td class="actions">{{if $.CanWrite}}
+<form method="post" action="/admin/ui/spam-traps/{{.ID}}/toggle" class="inline"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button type="submit" class="secondary">{{if .Enabled}}{{t "spamTrapUi.disable"}}{{else}}{{t "spamTrapUi.enable"}}{{end}}</button></form>
+<form method="post" action="/admin/ui/spam-traps/{{.ID}}/delete" class="inline"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button type="submit" class="secondary">{{t "spamTrapUi.delete"}}</button></form>
+{{end}}</td>
+</tr>{{end}}
+</tbody></table></div>
+{{else}}<p class="empty">{{t "spamTrapUi.trapsEmpty"}}</p>{{end}}
+</section>
+
+{{if .IsSysAdmin}}
+<section class="card">
+{{template "card-head" (dict "Icon" "globe" "Title" "spamTrapUi.blockedIPsTitle" "Desc" "spamTrapUi.blockedIPsDesc")}}
+<form class="form-grid" method="post" action="/admin/ui/spam-traps/blocked-ips">
+<input type="hidden" name="_csrf" value="{{.CSRF}}">
+<label>{{t "spamTrapUi.ip"}} <input type="text" name="ip" required placeholder="203.0.113.10"></label>
+<label>{{t "spamTrapUi.ttlHours"}} <input type="number" name="ttl_hours" min="0" max="8760" value="24"></label>
+<label>{{t "spamTrapUi.reason"}} <input type="text" name="reason" maxlength="512" placeholder="manual block"></label>
+<div class="form-actions"><button type="submit" class="secondary">{{t "spamTrapUi.blockIP"}}</button></div>
+</form>
+{{if .BlockedIPs}}
+<div class="table-wrap"><table class="grid"><thead><tr><th>{{t "spamTrapUi.ip"}}</th><th>{{t "spamTrapUi.hits"}}</th><th>{{t "spamTrapUi.reason"}}</th><th>{{t "spamTrapUi.expires"}}</th><th></th></tr></thead><tbody>
+{{range .BlockedIPs}}<tr>
+<td><code>{{.IP}}</code></td><td>{{.HitCount}}</td><td>{{.Reason}}</td><td>{{if eq .ExpiresAt 0}}permanent{{else}}{{.ExpiresAt}}{{end}}</td>
+<td class="actions"><form method="post" action="/admin/ui/spam-traps/blocked-ips/unblock" class="inline"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><input type="hidden" name="ip" value="{{.IP}}"><button type="submit" class="secondary">{{t "spamTrapUi.unblock"}}</button></form></td>
+</tr>{{end}}
+</tbody></table></div>
+{{else}}<p class="empty">{{t "spamTrapUi.blockedIPsEmpty"}}</p>{{end}}
+</section>
+{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "history" "Title" "spamTrapUi.hitsTitle" "Desc" "spamTrapUi.hitsDesc")}}
+{{if .Hits}}
+<div class="table-wrap"><table class="grid"><thead><tr>
+<th>{{t "spamTrapUi.address"}}</th><th>{{t "spamTrapUi.ip"}}</th><th>{{t "spamTrapUi.mailFrom"}}</th><th>{{t "spamTrapUi.action"}}</th><th>Bayes</th><th>{{t "spamTrapUi.blocks"}}</th>
+</tr></thead><tbody>
+{{range .Hits}}<tr>
+<td><code>{{.TrapAddress}}</code></td><td><code>{{.RemoteIP}}</code></td><td>{{.MailFrom}}</td><td>{{.SMTPAction}}</td>
+<td>{{if .BayesTrained}}trained{{else}}{{.BayesSkippedReason}}{{end}}</td>
+<td>{{if .IPBlocked}}IP {{end}}{{if .DomainBlocked}}dom:{{.BlockedPattern}}{{end}}</td>
+</tr>{{end}}
+</tbody></table></div>
+{{else}}<p class="empty">{{t "spamTrapUi.hitsEmpty"}}</p>{{end}}
+</section>
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}

@@ -60,7 +60,7 @@ func resetMailFlowDB(t *testing.T, db *sql.DB) {
 	tables := []string{
 		"egress_pool_assignments", "egress_ips", "egress_ip_pools",
 		"domain_aliases", "dlp_rules", "journal_rules", "transport_rules",
-		"antibec_vips", "antibec_policies", "sender_access", "aliases", "mlists",
+		"antibec_vips", "antibec_policies", "spam_trap_hits", "spam_trap_blocked_ips", "spam_traps", "spam_trap_settings", "sender_access", "aliases", "mlists",
 		"user_properties", "users", "domains", "orgs",
 	}
 	for i := range tables {
@@ -257,5 +257,30 @@ func assertDMARCRejectAndSpoof(t *testing.T, deps Deps) {
 	}
 	if res.FinalAction != "reject" || !res.Antispam.DMARCReject {
 		t.Fatalf("expected reject on simulated DMARC fail: %+v", res)
+	}
+	assertSpamTrapSimulatorStep(t, deps)
+}
+
+func assertSpamTrapSimulatorStep(t *testing.T, deps Deps) {
+	t.Helper()
+	dir, ok := deps.Dir.(*directory.SQLDirectory)
+	if !ok {
+		return
+	}
+	trap, err := dir.CreateSpamTrap(directory.SpamTrap{Address: "sim-trap@flow.test", TrapType: directory.SpamTrapTypePristine, SMTPAction: directory.SpamTrapActionSink, Enabled: true})
+	if err != nil {
+		t.Fatalf("CreateSpamTrap: %v", err)
+	}
+	res, err := Simulate(context.Background(), deps, SimulateRequest{
+		From: "bot@outside.example", Recipients: []string{trap.Address}, Subject: "Trap", Body: "Trap test message",
+	})
+	if err != nil {
+		t.Fatalf("Simulate trap: %v", err)
+	}
+	if res.FinalAction != "drop" {
+		t.Fatalf("expected drop on pure sink trap, got %+v", res)
+	}
+	if _, err := dir.DeleteSpamTrap(trap.ID); err != nil {
+		t.Fatalf("DeleteSpamTrap: %v", err)
 	}
 }

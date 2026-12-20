@@ -15,6 +15,87 @@ import (
 	"hermex/internal/transportrule"
 )
 
+func (s *simState) runSpamTrapStep() string {
+	step := StepResult{Stage: "spam_trap", Status: "ok"}
+	if s.msg.AuthUser != "" {
+		step.Summary = "skipped (authenticated submission)"
+		s.resp.Steps = append(s.resp.Steps, step)
+		return ""
+	}
+	cfg, err := s.deps.Dir.GetSpamTrapSettings()
+	if err != nil {
+		step.Status = "warn"
+		step.Warnings = append(step.Warnings, "could not load spam trap settings")
+		s.resp.Steps = append(s.resp.Steps, step)
+		return ""
+	}
+	if !cfg.Enabled {
+		step.Summary = "disabled"
+		s.resp.Steps = append(s.resp.Steps, step)
+		return ""
+	}
+	if action, blocked := s.evalSpamTrapIP(cfg, &step); blocked {
+		s.resp.Steps = append(s.resp.Steps, step)
+		return action
+	}
+	action := s.evalSpamTrapRecipients(cfg, &step)
+	s.resp.Steps = append(s.resp.Steps, step)
+	return action
+}
+
+func (s *simState) evalSpamTrapIP(cfg directory.SpamTrapSettings, step *StepResult) (string, bool) {
+	ip := strings.TrimSpace(s.req.ClientIP)
+	if ip == "" || directory.IsSpamTrapIPExempt(ip, cfg.ExemptIPs) {
+		return "", false
+	}
+	blk, found, err := s.deps.Dir.IsSpamTrapIPBlocked(ip, s.now.Unix())
+	if err != nil || !found {
+		return "", false
+	}
+	step.Status = "block"
+	step.Summary = "client IP blocked by spam trap policy: " + blk.IP
+	step.Details = map[string]any{"blocked_ip": blk.IP, "reason": blk.Reason, "expires_at": blk.ExpiresAt}
+	s.resp.Warnings = append(s.resp.Warnings, "550 5.7.1 client IP blocked due to spam trap activity")
+	return "reject", true
+}
+
+func (s *simState) evalSpamTrapRecipients(cfg directory.SpamTrapSettings, step *StepResult) string {
+	var hits []map[string]any
+	effectiveAction := cfg.DefaultSMTPAction
+	for i := range s.msg.Recipients {
+		trap, found, err := s.deps.Dir.LookupActiveSpamTrap(s.msg.Recipients[i])
+		if err != nil || !found {
+			continue
+		}
+		act := trap.SMTPAction
+		if act == "" {
+			act = cfg.DefaultSMTPAction
+		}
+		if act == directory.SpamTrapActionReject {
+			effectiveAction = directory.SpamTrapActionReject
+		}
+		hits = append(hits, map[string]any{"address": trap.Address, "trap_type": trap.TrapType, "action": act})
+	}
+	if len(hits) == 0 {
+		step.Summary = "no spam trap match"
+		return ""
+	}
+	step.Status = "warn"
+	step.Summary = fmt.Sprintf("matched %d spam trap(s); action=%s auto_train_bayes=%t", len(hits), effectiveAction, cfg.AutoTrainBayes)
+	step.Details = map[string]any{
+		"hits": hits, "action": effectiveAction, "auto_train_bayes": cfg.AutoTrainBayes,
+		"auto_block_ip": cfg.AutoBlockIP, "auto_block_domain": cfg.AutoBlockDomain,
+		"drop_mixed_recipients": cfg.DropMixedRecipients,
+	}
+	if len(hits) == len(s.msg.Recipients) || cfg.DropMixedRecipients {
+		if effectiveAction == directory.SpamTrapActionReject {
+			return "reject"
+		}
+		return "drop"
+	}
+	return ""
+}
+
 func (s *simState) runCentralSignatureStep() {
 	step := StepResult{Stage: "central_signature", Status: "ok"}
 	cDir, ok := s.deps.Dir.(signature.Directory)

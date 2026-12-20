@@ -70,6 +70,7 @@
     "phishingSim": "Phishing simülasyonu",
     "zap": "Zero-Hour Auto Purge",
     "antibec": "Dış Uyarı ve Anti-BEC",
+    "spamTraps": "Spam tuzakları ve honeypot",
     "spamHistory": "Spam geçmişi",
     "senderAccess": "Gönderen izin/engel",
     "transportRules": "Aktarım kuralları",
@@ -253,7 +254,8 @@
     "egressPools": "Giden IP havuzları",
     "dnsblReputation": "DNSBL itibar izleyicisi",
     "declarativeConfig": "bildirimsel yapılandırma",
-    "deliverabilityObservatory": "teslimat ve TLS gözlemevi"
+    "deliverabilityObservatory": "teslimat ve TLS gözlemevi",
+    "spamTraps": "spam tuzakları"
   },
   "time": {
     "justNow": "az önce",

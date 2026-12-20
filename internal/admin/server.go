@@ -799,6 +799,21 @@ type Directory interface {
 	DeleteGatewayPartnerKey(id int64) (bool, error)
 	RecordGatewayEncryptionEvent(ev directory.GatewayEncryptionEvent) error
 	ListGatewayEncryptionEvents(domainID int64, limit int) ([]directory.GatewayEncryptionEvent, error)
+	GetSpamTrapSettings() (directory.SpamTrapSettings, error)
+	SetSpamTrapSettings(in directory.SpamTrapSettings) error
+	ListSpamTraps(all bool, domainIDs []int64) ([]directory.SpamTrap, error)
+	GetSpamTrap(id int64) (directory.SpamTrap, bool, error)
+	LookupActiveSpamTrap(address string) (directory.SpamTrap, bool, error)
+	CreateSpamTrap(in directory.SpamTrap) (directory.SpamTrap, error)
+	UpdateSpamTrap(in directory.SpamTrap) (directory.SpamTrap, bool, error)
+	DeleteSpamTrap(id int64) (bool, error)
+	ListSpamTrapHits(f directory.SpamTrapHitFilter) ([]directory.SpamTrapHit, error)
+	IsSpamTrapIPBlocked(ip string, nowUnix int64) (directory.SpamTrapBlockedIP, bool, error)
+	UpsertSpamTrapBlockedIP(in directory.SpamTrapBlockedIP) error
+	ListSpamTrapBlockedIPs(includeExpired bool, nowUnix int64) ([]directory.SpamTrapBlockedIP, error)
+	DeleteSpamTrapBlockedIP(ip string) (bool, error)
+	PruneSpamTrapData(nowUnix, hitCutoffUnix int64) (expiredIPs, prunedHits int64, err error)
+	GetSpamTrapStats(all bool, domainIDs []int64, sinceUnix int64) (directory.SpamTrapStats, error)
 }
 
 // ModerationExecutor executes moderation approve/reject/preview operations
@@ -1817,6 +1832,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerDMARCSPFRoutes(mux)
 	s.registerZAPRoutes(mux)
 	s.registerAntiBECRoutes(mux)
+	s.registerSpamTrapRoutes(mux)
 	s.registerDynamicGroupRoutes(mux)
 	s.registerDomainAliasRoutes(mux)
 	mux.Handle("GET /admin/mcp-tokens", s.protect(http.HandlerFunc(s.handleListMCPTokens)))

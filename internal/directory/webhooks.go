@@ -48,6 +48,8 @@ const (
 	WebhookEventZAPCompleted                 = "security.zap.completed"
 	WebhookEventZAPRolledBack                = "security.zap.rolled_back"
 	WebhookEventBECDetected                  = "security.bec.detected"
+	WebhookEventSecuritySpamTrapHit          = "security.spam_trap.hit"
+	WebhookEventSecuritySpamTrapBlocked      = "security.spam_trap.blocked"
 	WebhookEventDirectoryUserCreated         = "directory.user.created"
 	WebhookEventDirectoryUserUpdated         = "directory.user.updated"
 	WebhookEventDirectoryUserDeleted         = "directory.user.deleted"
@@ -95,6 +97,8 @@ func AllWebhookEventTypes() []string {
 		WebhookEventZAPCompleted,
 		WebhookEventZAPRolledBack,
 		WebhookEventBECDetected,
+		WebhookEventSecuritySpamTrapHit,
+		WebhookEventSecuritySpamTrapBlocked,
 		WebhookEventDirectoryUserCreated,
 		WebhookEventDirectoryUserUpdated,
 		WebhookEventDirectoryUserDeleted,

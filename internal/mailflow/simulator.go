@@ -45,6 +45,9 @@ type Directory interface {
 	SplitRelayHost(domain string) (string, error)
 	GetSMTPGateway(domain string) (directory.SMTPGateway, bool, error)
 	ResolveDomainEgressIPs(domain string) (string, []directory.EgressIP, error)
+	GetSpamTrapSettings() (directory.SpamTrapSettings, error)
+	IsSpamTrapIPBlocked(ip string, nowUnix int64) (directory.SpamTrapBlockedIP, bool, error)
+	LookupActiveSpamTrap(address string) (directory.SpamTrap, bool, error)
 }
 
 // Deps bundles the read-only runtime dependencies for Simulate.
@@ -107,6 +110,7 @@ func Simulate(ctx context.Context, deps Deps, req SimulateRequest) (SimulateResp
 	if err := st.runEnvelopeStep(); err != nil {
 		return SimulateResponse{}, err
 	}
+	trapAction := st.runSpamTrapStep()
 	st.runRoutingStep()
 	st.runAntispamStep()
 	st.runAntiBECStep()
@@ -116,7 +120,7 @@ func Simulate(ctx context.Context, deps Deps, req SimulateRequest) (SimulateResp
 	st.runJournalingStep()
 	st.runDeliveryStep(trBlocked, dlpAction)
 	st.runEgressStep()
-	st.finalizeAction(ctx, trBlocked, dlpAction)
+	st.finalizeAction(ctx, trapAction, trBlocked, dlpAction)
 	return st.resp, nil
 }
 
@@ -190,7 +194,11 @@ func (s *simState) checkEnvelopeAuth(senderLocal bool, step *StepResult) {
 	}
 }
 
-func (s *simState) finalizeAction(_ context.Context, trBlocked map[string]string, dlpAction string) {
+func (s *simState) finalizeAction(_ context.Context, trapAction string, trBlocked map[string]string, dlpAction string) {
+	if trapAction != "" {
+		s.resp.FinalAction = trapAction
+		return
+	}
 	if s.resp.Antispam.DMARCReject {
 		s.resp.FinalAction = "reject"
 		return

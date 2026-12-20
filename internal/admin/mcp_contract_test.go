@@ -3813,6 +3813,7 @@ func (e *contractEnv) runSMIMEGatewayToolContracts() {
 	e.callOK("delete_smime_issuer", map[string]any{"id": issOut.Issuer.ID})
 	callMustFail(e.t, e.sess, "delete_smime_issuer", map[string]any{"id": 0})
 	e.runGatewayEncToolContracts()
+	e.runSpamTrapToolContracts()
 }
 
 func (e *contractEnv) runGatewayEncToolContracts() {
@@ -3847,4 +3848,32 @@ func (e *contractEnv) runGatewayEncToolContracts() {
 	e.callOK("list_gateway_encryption_events", map[string]any{"domain_id": e.dom1ID, "limit": 10})
 	callMustFail(e.t, e.sess, "delete_gateway_partner_key", map[string]any{"id": 0})
 	e.callOK("delete_gateway_partner_key", map[string]any{"id": keyOut.Key.ID})
+}
+
+func (e *contractEnv) runSpamTrapToolContracts() {
+	e.callOK("show_spam_trap_settings", nil)
+	e.callOK("set_spam_trap_settings", map[string]any{"enabled": true, "auto_train_bayes": true, "bayes_weight": 2, "block_ip_threshold": 2})
+	trapRaw := e.callOK("create_spam_trap", map[string]any{
+		"address": "mcp-trap@contract.test", "trap_type": "pristine", "smtp_action": "sink", "note": "contract test",
+	})
+	var trap directory.SpamTrap
+	if err := json.Unmarshal([]byte(trapRaw), &trap); err != nil || trap.ID == 0 {
+		e.t.Fatalf("create_spam_trap parse failed: %v %s", err, trapRaw)
+	}
+	if listRaw := e.callOK("list_spam_traps", nil); !strings.Contains(listRaw, "mcp-trap@contract.test") {
+		e.t.Fatalf("list_spam_traps missing trap: %s", listRaw)
+	}
+	e.callOK("update_spam_trap", map[string]any{"id": trap.ID, "smtp_action": "reject", "enabled": true})
+	e.callOK("test_spam_trap", map[string]any{"address": "mcp-trap@contract.test", "remote_ip": "198.51.100.7", "mail_from": "spammer@evil.example"})
+	e.callOK("block_spam_trap_ip", map[string]any{"ip": "198.51.100.7", "ttl_hours": 1, "reason": "contract"})
+	if ipsRaw := e.callOK("list_spam_trap_blocked_ips", nil); !strings.Contains(ipsRaw, "198.51.100.7") {
+		e.t.Fatalf("list_spam_trap_blocked_ips missing IP: %s", ipsRaw)
+	}
+	callMustFail(e.t, e.sess, "block_spam_trap_ip", map[string]any{"ip": "127.0.0.1"})
+	e.callOK("unblock_spam_trap_ip", map[string]any{"ip": "198.51.100.7"})
+	e.callOK("list_spam_trap_hits", map[string]any{"trap_id": trap.ID, "limit": 10})
+	e.callOK("spam_trap_stats", map[string]any{"hours": 24})
+	e.callOK("prune_spam_traps", nil)
+	callMustFail(e.t, e.sess, "delete_spam_trap", map[string]any{"id": 0})
+	e.callOK("delete_spam_trap", map[string]any{"id": trap.ID})
 }

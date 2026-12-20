@@ -70,6 +70,7 @@
     "phishingSim": "Phishing simulation",
     "zap": "Zero-Hour Auto Purge",
     "antibec": "External Banner & Anti-BEC",
+    "spamTraps": "Spam traps & honeypot",
     "spamHistory": "Spam History",
     "senderAccess": "Sender allow/block",
     "transportRules": "Transport rules",
@@ -253,7 +254,8 @@
     "egressPools": "the egress IP pools",
     "dnsblReputation": "the DNSBL reputation monitor",
     "declarativeConfig": "declarative config",
-    "deliverabilityObservatory": "the deliverability observatory"
+    "deliverabilityObservatory": "the deliverability observatory",
+    "spamTraps": "spam traps"
   },
   "time": {
     "justNow": "just now",

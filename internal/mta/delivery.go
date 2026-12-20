@@ -150,6 +150,8 @@ type session struct {
 	traceIDs       map[string]string
 	becOverrides   map[string]becDeliveryOverride
 	inboundVirtual []string
+	spamTraps      []directory.SpamTrap
+	spamTrapForced bool
 }
 
 // addForward adds an external recipient a local domain relays this message to.
@@ -285,18 +287,8 @@ type target struct {
 // intake (no AUTH) keeps an unrestricted sender, a remote MTA legitimately
 // relays mail from any origin.
 func (s *session) Mail(from string, params smtp.MailParams) error {
-	if s.authUser != "" && !s.authorizedSender(from) {
-		return &smtp.PermError{Message: fmt.Sprintf("5.7.1 <%s> is not an address you may send as", from)}
-	}
-	if s.authUser != "" {
-		if err := overSendQuota(s.accounts, from); err != nil {
-			return err
-		}
-	}
-	if s.authUser == "" {
-		if err := refuseHostedSender(s.accounts, from); err != nil {
-			return err
-		}
+	if err := s.validateMailSender(from); err != nil {
+		return err
 	}
 	// Rate-limit unauthenticated intake: a client network that has exhausted its
 	// message budget for the window is deferred so a legitimate server retries later.
@@ -312,6 +304,19 @@ func (s *session) Mail(from string, params smtp.MailParams) error {
 	s.requireTLS = params.RequireTLS
 	s.mtPriority, s.mtPrioritySet = params.MTPriority, params.MTPrioritySet
 	return nil
+}
+
+func (s *session) validateMailSender(from string) error {
+	if s.authUser != "" {
+		if !s.authorizedSender(from) {
+			return &smtp.PermError{Message: fmt.Sprintf("5.7.1 <%s> is not an address you may send as", from)}
+		}
+		return overSendQuota(s.accounts, from)
+	}
+	if err := s.checkSpamTrapBlockedIP(); err != nil {
+		return err
+	}
+	return refuseHostedSender(s.accounts, from)
 }
 
 // refuseHostedSender refuses an unauthenticated envelope sender in a domain this
@@ -471,6 +476,9 @@ func (s *session) routeRecipient(to, notify, orcpt string) error {
 	if t, ok := resolveDeliveryTarget(s.accounts, to); ok {
 		t.notify, t.orcpt = notify, orcpt
 		return s.routeResolvedTarget(t, notify)
+	}
+	if s.matchSpamTrapRecipient(to) {
+		return nil
 	}
 	if handled, err := s.maskedEmailReject(to); handled {
 		return err
@@ -698,6 +706,9 @@ func (s *session) Data(r io.Reader) error {
 	}
 	received := time.Now()
 	s.traceStart(raw, received)
+	if handled, trapErr := s.handleSpamTrapData(raw, received); handled {
+		return trapErr
+	}
 	avDec, avInfo := s.avVerdictWithStatus(raw, received)
 	switch avDec {
 	case avTempFail:
@@ -706,6 +717,9 @@ func (s *session) Data(r io.Reader) error {
 		return nil // quarantined: 250 to the sender, nothing filed or relayed
 	}
 	sc := s.scoreInbound(raw, received)
+	if s.spamTrapForced {
+		forceSpamTrapVerdict(&sc)
+	}
 	s.traceAntispam(sc, received)
 	if sc.verdict.DMARCSMTPReject {
 		return &smtp.PermError{Message: "5.7.1 message rejected due to DMARC policy"}
@@ -1177,6 +1191,8 @@ func (s *session) Reset() {
 	s.mtPrioritySet = false
 	s.traceIDs = nil
 	s.becOverrides = nil
+	s.spamTraps = nil
+	s.spamTrapForced = false
 }
 func (s *session) Logout() error { return nil }
 

@@ -113,7 +113,9 @@ UNION
 SELECT 'another alias' FROM aliases WHERE aliasname = ?
 UNION
 SELECT 'a masked email' FROM masked_emails WHERE email = ?
-LIMIT 1`, alias, alias, alias, alias).Scan(&kind)
+UNION
+SELECT 'a spam trap' FROM spam_traps WHERE address = ?
+LIMIT 1`, alias, alias, alias, alias, alias).Scan(&kind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -136,7 +138,9 @@ UNION
 SELECT 'an alias' FROM aliases WHERE aliasname = ?
 UNION
 SELECT 'a masked email' FROM masked_emails WHERE email = ?
-LIMIT 1`, addr, addr, addr).Scan(&kind)
+UNION
+SELECT 'a spam trap' FROM spam_traps WHERE address = ?
+LIMIT 1`, addr, addr, addr, addr).Scan(&kind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
