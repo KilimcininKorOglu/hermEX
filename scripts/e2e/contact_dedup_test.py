@@ -66,22 +66,20 @@ def webmail_login(base_url: str, user: str, password: str, insecure: bool) -> ur
 
 
 def admin_login(admin_url: str, user: str, password: str, insecure: bool) -> tuple[urllib.request.OpenerDirector, str]:
-    opener, _ = make_opener(insecure)
-    resp = http_req(opener, "POST", f"{admin_url}/admin/login", payload={"username": user, "password": password})
-    if resp.status != 200:
-        raise RuntimeError(f"admin login failed: HTTP {resp.status} {resp.body}")
-    tok = json.loads(resp.body).get("token", "")
-    if not tok:
-        raise RuntimeError("missing admin bearer token")
-    return opener, tok
-
-
-def admin_ui_login(admin_url: str, user: str, password: str, insecure: bool) -> tuple[urllib.request.OpenerDirector, str]:
     opener, jar = make_opener(insecure)
     http_req(opener, "GET", f"{admin_url}/admin/ui/login")
-    csrf = next((c.value for c in jar if "csrf" in c.name.lower()), "")
-    form = urllib.parse.urlencode({"username": user, "password": password, "csrf": csrf}).encode("utf-8")
-    http_req(opener, "POST", f"{admin_url}/admin/ui/login", headers={"Content-Type": "application/x-www-form-urlencoded", "X-CSRF-Token": csrf}, raw_body=form)
+    csrf_init = next((c.value for c in jar if c.name == "hermex_admin_csrf"), "")
+    form = urllib.parse.urlencode({"login": user, "password": password}).encode("utf-8")
+    resp = http_req(
+        opener,
+        "POST",
+        f"{admin_url}/admin/ui/login",
+        headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "text/html", "X-CSRF-Token": csrf_init},
+        raw_body=form,
+    )
+    if resp.status not in (200, 302, 303):
+        raise RuntimeError(f"admin login failed: HTTP {resp.status} {resp.body}")
+    csrf = next((c.value for c in jar if c.name == "hermex_admin_csrf"), "")
     return opener, csrf
 
 
@@ -97,13 +95,12 @@ def run_suite(args: argparse.Namespace) -> int:
     created_ids: list[int] = []
     try:
         wm = webmail_login(base_url, args.user, args.password, args.insecure)
-        adm, adm_tok = admin_login(admin_url, args.admin_user, args.admin_password, args.insecure)
-        ui, _ = admin_ui_login(admin_url, args.admin_user, args.admin_password, args.insecure)
+        adm, csrf = admin_login(admin_url, args.admin_user, args.admin_password, args.insecure)
 
-        ui_page = http_req(ui, "GET", f"{admin_url}/admin/ui/contact-dedup", headers={"Accept": "text/html"})
+        ui_page = http_req(adm, "GET", f"{admin_url}/admin/ui/contact-dedup", headers={"Accept": "text/html"})
         record("admin_ui_page", ui_page.status == 200, f"HTTP {ui_page.status}")
 
-        cfg_resp = http_req(adm, "GET", f"{admin_url}/admin/contact-dedup-settings", headers={"Authorization": f"Bearer {adm_tok}"})
+        cfg_resp = http_req(adm, "GET", f"{admin_url}/admin/contact-dedup-settings", headers={"X-CSRF-Token": csrf} if csrf else None)
         record("admin_settings_get", cfg_resp.status == 200 and '"enabled":true' in cfg_resp.body.replace(" ", "").lower(), f"HTTP {cfg_resp.status}")
 
         wm_cfg = http_req(wm, "GET", f"{base_url}/api/v1/contacts/dedup/settings")
