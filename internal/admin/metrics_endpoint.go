@@ -297,6 +297,13 @@ func (s *Server) collectClusterGauges(ctx context.Context) []*dto.MetricFamily {
 	if bStats, err := s.dir.GetBackupStats(); err == nil {
 		fams = append(fams, backupGaugeFamilies(bStats)...)
 	}
+	s.refreshControlPlaneGauges()
+	fams = append(fams, s.clusterHAMetricFamilies()...)
+	fams = append(fams, s.dagMetricFamilies()...)
+	return fams
+}
+
+func (s *Server) refreshControlPlaneGauges() {
 	if dStats, err := s.dir.GetDNSSyncStats(); err == nil {
 		observability.SetDNSSyncDriftGauges(dStats.DriftDomains, dStats.DriftRecords)
 	}
@@ -309,9 +316,9 @@ func (s *Server) collectClusterGauges(ctx context.Context) []*dto.MetricFamily {
 	if blStats, err := s.dir.GetDNSBLMonitorStats(); err == nil {
 		observability.SetDNSBLGauges(blStats.ListedIPs, blStats.AutoPausedIPs)
 	}
-	fams = append(fams, s.clusterHAMetricFamilies()...)
-	fams = append(fams, s.dagMetricFamilies()...)
-	return fams
+	if cfgStats, err := s.dir.GetDeclarativeConfigStats(); err == nil {
+		observability.SetConfigDriftGauge(cfgStats.LastDriftCount)
+	}
 }
 
 func (s *Server) clusterHAMetricFamilies() []*dto.MetricFamily {

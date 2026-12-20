@@ -1229,6 +1229,39 @@ func (e *contractEnv) runEgressToolContracts() {
 	}
 	e.exerciseEgressAssignmentsAndSPF(poolID, ipID)
 	e.exerciseDNSBLContracts()
+	e.exerciseDeclarativeConfigContracts()
+}
+
+func (e *contractEnv) exerciseDeclarativeConfigContracts() {
+	e.t.Helper()
+	yamlOut := e.callOK("export_declarative_config", map[string]any{"format": "yaml", "sections": "transport_rules"})
+	if !strings.Contains(yamlOut, "apiVersion: hermex.io/v1") {
+		e.t.Fatalf("export_declarative_config missing apiVersion: %s", yamlOut)
+	}
+	manifest := "apiVersion: hermex.io/v1\nkind: DeclarativeConfig\ntransport_rules:\n  - name: gitops-contract\n    scope_type: global\n    priority: 50\n    enabled: true\n    direction: inbound\n"
+	if valRaw := e.callOK("validate_declarative_config", map[string]any{"content": manifest}); !strings.Contains(valRaw, "true") {
+		e.t.Fatalf("validate_declarative_config unexpected: %s", valRaw)
+	}
+	if diffRaw := e.callOK("diff_declarative_config", map[string]any{"content": manifest}); !strings.Contains(diffRaw, "gitops-contract") {
+		e.t.Fatalf("diff_declarative_config missing rule: %s", diffRaw)
+	}
+	if applyRaw := e.callOK("apply_declarative_config", map[string]any{"content": manifest, "dry_run": true}); !strings.Contains(applyRaw, "dry_run") {
+		e.t.Fatalf("apply_declarative_config dry_run unexpected: %s", applyRaw)
+	}
+	e.callOK("set_declarative_baseline", map[string]any{"content": manifest, "format": "yaml"})
+	if baseRaw := e.callOK("show_declarative_baseline", nil); !strings.Contains(baseRaw, "gitops-contract") {
+		e.t.Fatalf("show_declarative_baseline missing content: %s", baseRaw)
+	}
+	runsRaw := e.callOK("list_declarative_config_runs", map[string]any{"limit": 10})
+	var runs []struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(runsRaw), &runs); err != nil || len(runs) == 0 {
+		e.t.Fatalf("list_declarative_config_runs unexpected: %s err=%v", runsRaw, err)
+	}
+	if showRaw := e.callOK("show_declarative_config_run", map[string]any{"id": runs[0].ID}); !strings.Contains(showRaw, "diff_json") {
+		e.t.Fatalf("show_declarative_config_run missing diff_json: %s", showRaw)
+	}
 }
 
 func (e *contractEnv) exerciseDNSBLContracts() {

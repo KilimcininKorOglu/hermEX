@@ -146,6 +146,7 @@ func (s *Server) registerSystemMCPTools(srv *mcp.Server, sess mcpSession) {
 	s.registerServerTools(srv, sess)
 	s.registerEgressTools(srv, sess)
 	s.registerDNSBLTools(srv, sess)
+	s.registerDeclarativeConfigTools(srv, sess)
 	s.registerClusterHATools(srv, sess)
 	s.registerStructuredCardTools(srv, sess)
 	s.registerMeetingPollTools(srv, sess)

@@ -68,6 +68,7 @@ ALL_SUITES = (
     "quota_warnings_storage",
     "pod_drain",
     "dnsbl_reputation",
+    "declarative_config",
 )
 
 ADMIN_REQUIRED_SUITES = frozenset({
@@ -113,6 +114,7 @@ ADMIN_REQUIRED_SUITES = frozenset({
     "dns_sync",
     "pod_drain",
     "dnsbl_reputation",
+    "declarative_config",
 })
 
 HOST_SUITES = {"smtp": "smtp_test.py", "imap": "imap_test.py", "pop3": "pop3_test.py", "sieve": "sieve_test.py"}

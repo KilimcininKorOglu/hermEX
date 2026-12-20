@@ -71,6 +71,8 @@ const (
 	WebhookEventEgressDNSBLDelisted          = "egress.dnsbl.delisted"
 	WebhookEventEgressDNSBLAutoPaused        = "egress.dnsbl.auto_paused"
 	WebhookEventEgressDNSBLAutoResumed       = "egress.dnsbl.auto_resumed"
+	WebhookEventConfigDriftDetected          = "config.drift.detected"
+	WebhookEventConfigApplied                = "config.applied"
 	WebhookEventTest                         = "webhook.test"
 )
 
@@ -116,13 +118,15 @@ func AllWebhookEventTypes() []string {
 		WebhookEventEgressDNSBLDelisted,
 		WebhookEventEgressDNSBLAutoPaused,
 		WebhookEventEgressDNSBLAutoResumed,
+		WebhookEventConfigDriftDetected,
+		WebhookEventConfigApplied,
 		WebhookEventTest,
 	}
 }
 
 // AllWebhookPatterns lists wildcards and concrete event types accepted in subscriptions.
 func AllWebhookPatterns() []string {
-	out := []string{"*", "mail.*", "mailbox.*", "mailbox.quota.*", "cluster.*", "cluster.pod.*", "egress.*", "egress.dnsbl.*", "dlp.*", "quarantine.*", "quarantine.av.*", "quarantine.phishing.*", "security.*", "security.zap.*", "security.bec.*", "directory.*", "directory.user.*", "directory.domain.*", "directory.grant.*", "directory.spf.*", "dns.*", "dns.sync.*"}
+	out := []string{"*", "mail.*", "mailbox.*", "mailbox.quota.*", "cluster.*", "cluster.pod.*", "egress.*", "egress.dnsbl.*", "config.*", "dlp.*", "quarantine.*", "quarantine.av.*", "quarantine.phishing.*", "security.*", "security.zap.*", "security.bec.*", "directory.*", "directory.user.*", "directory.domain.*", "directory.grant.*", "directory.spf.*", "dns.*", "dns.sync.*"}
 	return append(out, AllWebhookEventTypes()...)
 }
 

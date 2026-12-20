@@ -57,6 +57,8 @@ type metricSet struct {
 	dnsblListedIPs        prometheus.Gauge
 	dnsblPausedIPs        prometheus.Gauge
 	dnsblChecksTotal      *prometheus.CounterVec
+	configDriftChanges    prometheus.Gauge
+	configRunsTotal       *prometheus.CounterVec
 }
 
 func initRegistry() (*prometheus.Registry, *metricSet) {
@@ -198,6 +200,14 @@ func newMetricSet(r *prometheus.Registry) *metricSet {
 			Name: "hermex_dnsbl_checks_total",
 			Help: "Total DNSBL reputation check runs grouped by trigger and outcome.",
 		}, []string{"trigger", "outcome"}),
+		configDriftChanges: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "hermex_config_drift_changes",
+			Help: "Current count of pending configuration drift changes against the declarative baseline.",
+		}),
+		configRunsTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_config_runs_total",
+			Help: "Total declarative config plan/apply/drift runs grouped by action and status.",
+		}, []string{"action", "status"}),
 	}
 	registerMetricSet(r, ms)
 	return ms
@@ -213,6 +223,7 @@ func registerMetricSet(r *prometheus.Registry, ms *metricSet) {
 		ms.quotaWarningsSent, ms.quotaWarningMailboxes, ms.quotaCriticalBoxes,
 		ms.clusterPodsDraining, ms.clusterPodsMaint, ms.clusterPodDrainsTotal,
 		ms.dnsblListedIPs, ms.dnsblPausedIPs, ms.dnsblChecksTotal,
+		ms.configDriftChanges, ms.configRunsTotal,
 	)
 }
 
@@ -468,4 +479,16 @@ func SetDNSBLGauges(listed, paused int) {
 func RecordDNSBLCheck(trigger, outcome string) {
 	_, ms := initRegistry()
 	ms.dnsblChecksTotal.WithLabelValues(nonEmptyLabel(trigger), nonEmptyLabel(outcome)).Inc()
+}
+
+// SetConfigDriftGauge updates the current pending declarative config drift count.
+func SetConfigDriftGauge(changes int) {
+	_, ms := initRegistry()
+	ms.configDriftChanges.Set(float64(changes))
+}
+
+// RecordConfigRun increments declarative config run counters by action and status.
+func RecordConfigRun(action, status string) {
+	_, ms := initRegistry()
+	ms.configRunsTotal.WithLabelValues(nonEmptyLabel(action), nonEmptyLabel(status)).Inc()
 }

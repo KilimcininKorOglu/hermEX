@@ -815,9 +815,23 @@ func (s *Server) measureClusterAndQuotaAlertMetric(metric string) (observability
 		return s.measureDNSBLMetric(false)
 	case observability.MetricDNSBLPausedIPs:
 		return s.measureDNSBLMetric(true)
+	case observability.MetricConfigDriftChanges:
+		return s.measureConfigDriftMetric()
 	default:
 		return observability.MetricSample{}, fmt.Errorf("unsupported metric %q", metric)
 	}
+}
+
+func (s *Server) measureConfigDriftMetric() (observability.MetricSample, error) {
+	st, err := s.dir.GetDeclarativeConfigStats()
+	if err != nil {
+		return observability.MetricSample{}, err
+	}
+	observability.SetConfigDriftGauge(st.LastDriftCount)
+	return observability.MetricSample{
+		Value:   float64(st.LastDriftCount),
+		Summary: fmt.Sprintf("%d pending declarative config drift change(s)", st.LastDriftCount),
+	}, nil
 }
 
 func (s *Server) measureDNSBLMetric(pausedOnly bool) (observability.MetricSample, error) {

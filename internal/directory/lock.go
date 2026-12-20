@@ -100,6 +100,8 @@ const (
 	LockPodDrain = "hermex_pod_drain"
 	// LockDNSBLMonitor serializes periodic DNSBL reputation sweeps across admin pods.
 	LockDNSBLMonitor = "hermex_dnsbl_monitor"
+	// LockDeclarativeDrift serializes periodic declarative GitOps baseline drift checks.
+	LockDeclarativeDrift = "hermex_declarative_drift"
 )
 
 // NodeLockName scopes an advisory lock base name by backend node ID while keeping

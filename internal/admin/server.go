@@ -638,6 +638,16 @@ type Directory interface {
 	GetEgressPoolAssignment(scopeType string, scopeID int64) (int64, bool, error)
 	SetEgressPoolAssignment(scopeType string, scopeID, poolID int64) error
 	ResolveDomainEgressIPs(domain string) (string, []directory.EgressIP, error)
+	LoadEgressRuntimeSnapshot() (directory.EgressRuntimeSnapshot, error)
+	GetDeclarativeBaseline() (directory.DeclarativeConfigBaseline, bool, error)
+	SetDeclarativeBaseline(b directory.DeclarativeConfigBaseline) error
+	DeleteDeclarativeBaseline() (bool, error)
+	UpdateDeclarativeBaselineDrift(driftCount int, checkedAt int64) error
+	InsertDeclarativeConfigRun(run directory.DeclarativeConfigRun) (int64, error)
+	ListDeclarativeConfigRuns(limit int) ([]directory.DeclarativeConfigRun, error)
+	GetDeclarativeConfigRun(id int64) (directory.DeclarativeConfigRun, bool, error)
+	PruneDeclarativeConfigRuns(beforeUnix int64) (int64, error)
+	GetDeclarativeConfigStats() (directory.DeclarativeConfigStats, error)
 	GetDNSBLMonitorSettings() (directory.DNSBLMonitorSettings, error)
 	SetDNSBLMonitorSettings(s directory.DNSBLMonitorSettings) error
 	UpdateDNSBLMonitorLastSweep(ts int64) error
@@ -1742,6 +1752,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerBackupRoutes(mux)
 	s.registerDNSSyncRoutes(mux)
 	s.registerDNSBLRoutes(mux)
+	s.registerDeclarativeConfigRoutes(mux)
 	s.registerQuotaWarningRoutes(mux)
 	s.registerMRMRoutes(mux)
 	s.registerEDiscoveryRoutes(mux)

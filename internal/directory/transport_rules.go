@@ -49,41 +49,41 @@ const (
 
 // HeaderMatch matches one RFC 5322 header field by substring or RE2 regex.
 type HeaderMatch struct {
-	Name    string `json:"name"`
-	Pattern string `json:"pattern"`
-	Regex   bool   `json:"regex,omitempty"`
+	Name    string `json:"name" yaml:"name"`
+	Pattern string `json:"pattern" yaml:"pattern"`
+	Regex   bool   `json:"regex,omitempty" yaml:"regex,omitempty"`
 }
 
 // TransportRuleConditions holds the predicates checked against a message and
 // one recipient candidate. All populated predicates are AND-combined.
 type TransportRuleConditions struct {
-	Senders              []string      `json:"senders,omitempty"`
-	SenderDomains        []string      `json:"sender_domains,omitempty"`
-	Recipients           []string      `json:"recipients,omitempty"`
-	RecipientDomains     []string      `json:"recipient_domains,omitempty"`
-	SubjectContains      []string      `json:"subject_contains,omitempty"`
-	SubjectRegex         string        `json:"subject_regex,omitempty"`
-	BodyRegex            string        `json:"body_regex,omitempty"`
-	Headers              []HeaderMatch `json:"headers,omitempty"`
-	AttachmentExtensions []string      `json:"attachment_extensions,omitempty"`
-	AttachmentTypes      []string      `json:"attachment_types,omitempty"`
-	AttachmentNameRegex  string        `json:"attachment_name_regex,omitempty"`
-	MinSizeBytes         int64         `json:"min_size_bytes,omitempty"`
-	MaxSizeBytes         int64         `json:"max_size_bytes,omitempty"`
+	Senders              []string      `json:"senders,omitempty" yaml:"senders,omitempty"`
+	SenderDomains        []string      `json:"sender_domains,omitempty" yaml:"sender_domains,omitempty"`
+	Recipients           []string      `json:"recipients,omitempty" yaml:"recipients,omitempty"`
+	RecipientDomains     []string      `json:"recipient_domains,omitempty" yaml:"recipient_domains,omitempty"`
+	SubjectContains      []string      `json:"subject_contains,omitempty" yaml:"subject_contains,omitempty"`
+	SubjectRegex         string        `json:"subject_regex,omitempty" yaml:"subject_regex,omitempty"`
+	BodyRegex            string        `json:"body_regex,omitempty" yaml:"body_regex,omitempty"`
+	Headers              []HeaderMatch `json:"headers,omitempty" yaml:"headers,omitempty"`
+	AttachmentExtensions []string      `json:"attachment_extensions,omitempty" yaml:"attachment_extensions,omitempty"`
+	AttachmentTypes      []string      `json:"attachment_types,omitempty" yaml:"attachment_types,omitempty"`
+	AttachmentNameRegex  string        `json:"attachment_name_regex,omitempty" yaml:"attachment_name_regex,omitempty"`
+	MinSizeBytes         int64         `json:"min_size_bytes,omitempty" yaml:"min_size_bytes,omitempty"`
+	MaxSizeBytes         int64         `json:"max_size_bytes,omitempty" yaml:"max_size_bytes,omitempty"`
 }
 
 // HeaderOp adds a header field to matched messages per RFC 5293.
 type HeaderOp struct {
-	Name  string `json:"name"`
-	Value string `json:"value"`
+	Name  string `json:"name" yaml:"name"`
+	Value string `json:"value" yaml:"value"`
 }
 
 // DisclaimerOp defines an HTML/text disclaimer injected into matched messages.
 type DisclaimerOp struct {
-	Location       string `json:"location,omitempty"`
-	HTML           string `json:"html"`
-	Text           string `json:"text,omitempty"`
-	FallbackAction string `json:"fallback_action,omitempty"`
+	Location       string `json:"location,omitempty" yaml:"location,omitempty"`
+	HTML           string `json:"html" yaml:"html"`
+	Text           string `json:"text,omitempty" yaml:"text,omitempty"`
+	FallbackAction string `json:"fallback_action,omitempty" yaml:"fallback_action,omitempty"`
 }
 
 // AppliedDisclaimer records a matched rule's disclaimer for deferred enforcement
@@ -96,16 +96,16 @@ type AppliedDisclaimer struct {
 
 // TransportRuleActions defines the enforcement actions applied when a rule matches.
 type TransportRuleActions struct {
-	Block        bool          `json:"block,omitempty"`
-	RejectReason string        `json:"reject_reason,omitempty"`
-	Drop         bool          `json:"drop,omitempty"`
-	RedirectTo   []string      `json:"redirect_to,omitempty"`
-	BccTo        []string      `json:"bcc_to,omitempty"`
-	AddHeaders   []HeaderOp    `json:"add_headers,omitempty"`
-	Disclaimer   *DisclaimerOp `json:"disclaimer,omitempty"`
-	Moderate     bool          `json:"moderate,omitempty"`
-	Moderators   []string      `json:"moderators,omitempty"`
-	ExpireHours  *int          `json:"expire_hours,omitempty"`
+	Block        bool          `json:"block,omitempty" yaml:"block,omitempty"`
+	RejectReason string        `json:"reject_reason,omitempty" yaml:"reject_reason,omitempty"`
+	Drop         bool          `json:"drop,omitempty" yaml:"drop,omitempty"`
+	RedirectTo   []string      `json:"redirect_to,omitempty" yaml:"redirect_to,omitempty"`
+	BccTo        []string      `json:"bcc_to,omitempty" yaml:"bcc_to,omitempty"`
+	AddHeaders   []HeaderOp    `json:"add_headers,omitempty" yaml:"add_headers,omitempty"`
+	Disclaimer   *DisclaimerOp `json:"disclaimer,omitempty" yaml:"disclaimer,omitempty"`
+	Moderate     bool          `json:"moderate,omitempty" yaml:"moderate,omitempty"`
+	Moderators   []string      `json:"moderators,omitempty" yaml:"moderators,omitempty"`
+	ExpireHours  *int          `json:"expire_hours,omitempty" yaml:"expire_hours,omitempty"`
 }
 
 // TransportRule is one persisted mail flow rule.

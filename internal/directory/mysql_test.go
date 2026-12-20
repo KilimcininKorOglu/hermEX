@@ -217,6 +217,7 @@ var cleanTableNames = []string{
 	"masked_email_settings",
 	"cluster_pod_drains",
 	"dnsbl_check_runs", "dnsbl_ip_status", "dnsbl_providers", "dnsbl_monitor_settings",
+	"declarative_config_runs", "declarative_config_baselines",
 	"servers",
 }
 

@@ -326,6 +326,10 @@ type fakeDir struct {
 	dnsblRuns      []directory.DNSBLCheckRun
 	dnsblRunSeq    int64
 
+	declBaseline *directory.DeclarativeConfigBaseline
+	declRuns     []directory.DeclarativeConfigRun
+	declRunSeq   int64
+
 	userAliases    []string
 	setAliases     []string
 	setAliasesUser string
@@ -5894,6 +5898,114 @@ func (f *fakeDir) PruneDNSBLCheckRuns(beforeUnix int64) (int64, error) {
 	}
 	f.dnsblRuns = keep
 	return removed, nil
+}
+
+func (f *fakeDir) LoadEgressRuntimeSnapshot() (directory.EgressRuntimeSnapshot, error) {
+	domPool := map[string]int64{}
+	orgPool := map[int64]int64{}
+	for k, pid := range f.egressAssignments {
+		if dom, ok := strings.CutPrefix(k, directory.EgressScopeDomain+":"); ok {
+			if id, err := strconv.ParseInt(dom, 10, 64); err == nil && f.domainDetail.ID == id {
+				domPool[strings.ToLower(f.domainDetail.Name)] = pid
+			}
+		} else if org, ok := strings.CutPrefix(k, directory.EgressScopeOrg+":"); ok {
+			if id, err := strconv.ParseInt(org, 10, 64); err == nil {
+				orgPool[id] = pid
+			}
+		}
+	}
+	domOrg := map[string]int64{}
+	if f.domainDetail.OrgID > 0 {
+		domOrg[strings.ToLower(f.domainDetail.Name)] = f.domainDetail.OrgID
+	}
+	return directory.EgressRuntimeSnapshot{
+		Pools:      append([]directory.EgressIPPool(nil), f.egressPools...),
+		IPs:        append([]directory.EgressIP(nil), f.egressIPs...),
+		DomainPool: domPool,
+		OrgPool:    orgPool,
+		DomainOrg:  domOrg,
+	}, nil
+}
+
+func (f *fakeDir) GetDeclarativeBaseline() (directory.DeclarativeConfigBaseline, bool, error) {
+	if f.declBaseline == nil {
+		return directory.DeclarativeConfigBaseline{}, false, nil
+	}
+	return *f.declBaseline, true, nil
+}
+
+func (f *fakeDir) SetDeclarativeBaseline(b directory.DeclarativeConfigBaseline) error {
+	cp := b
+	cp.UpdatedAt = time.Now().UTC().Unix()
+	f.declBaseline = &cp
+	return nil
+}
+
+func (f *fakeDir) DeleteDeclarativeBaseline() (bool, error) {
+	if f.declBaseline == nil {
+		return false, nil
+	}
+	f.declBaseline = nil
+	return true, nil
+}
+
+func (f *fakeDir) UpdateDeclarativeBaselineDrift(driftCount int, checkedAt int64) error {
+	if f.declBaseline != nil {
+		f.declBaseline.LastDriftCount = driftCount
+		f.declBaseline.LastCheckedAt = checkedAt
+	}
+	return nil
+}
+
+func (f *fakeDir) InsertDeclarativeConfigRun(run directory.DeclarativeConfigRun) (int64, error) {
+	f.declRunSeq++
+	run.ID = f.declRunSeq
+	f.declRuns = append(f.declRuns, run)
+	return run.ID, nil
+}
+
+func (f *fakeDir) ListDeclarativeConfigRuns(limit int) ([]directory.DeclarativeConfigRun, error) {
+	var out []directory.DeclarativeConfigRun
+	for i := len(f.declRuns) - 1; i >= 0; i-- {
+		out = append(out, f.declRuns[i])
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) GetDeclarativeConfigRun(id int64) (directory.DeclarativeConfigRun, bool, error) {
+	for i := range f.declRuns {
+		if f.declRuns[i].ID == id {
+			return f.declRuns[i], true, nil
+		}
+	}
+	return directory.DeclarativeConfigRun{}, false, nil
+}
+
+func (f *fakeDir) PruneDeclarativeConfigRuns(beforeUnix int64) (int64, error) {
+	var keep []directory.DeclarativeConfigRun
+	var removed int64
+	for i := range f.declRuns {
+		if f.declRuns[i].StartedAt < beforeUnix {
+			removed++
+			continue
+		}
+		keep = append(keep, f.declRuns[i])
+	}
+	f.declRuns = keep
+	return removed, nil
+}
+
+func (f *fakeDir) GetDeclarativeConfigStats() (directory.DeclarativeConfigStats, error) {
+	st := directory.DeclarativeConfigStats{TotalRuns: len(f.declRuns)}
+	if f.declBaseline != nil {
+		st.HasBaseline = true
+		st.LastDriftCount = f.declBaseline.LastDriftCount
+		st.LastCheckedAt = f.declBaseline.LastCheckedAt
+	}
+	return st, nil
 }
 
 func (f *fakeDir) ResetEgressIPWarmup(ipID int64) (bool, error) {

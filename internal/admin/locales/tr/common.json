@@ -96,6 +96,7 @@
     "servers": "Küme sunucuları",
     "tls": "TLS sertifikaları",
     "dnsSync": "Otomatik DNS Sync",
+    "declarativeConfig": "Config-as-Code / GitOps",
     "audit": "Audit izi",
     "siem": "SIEM Akışı",
     "logs": "Günlükler",
@@ -247,7 +248,8 @@
     "archive": "Online Archive durumu",
     "userRetention": "Kullanıcı saklama ayarları",
     "egressPools": "Giden IP havuzları",
-    "dnsblReputation": "DNSBL itibar izleyicisi"
+    "dnsblReputation": "DNSBL itibar izleyicisi",
+    "declarativeConfig": "bildirimsel yapılandırma"
   },
   "time": {
     "justNow": "az önce",

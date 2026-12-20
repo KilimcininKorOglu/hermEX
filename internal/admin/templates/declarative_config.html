@@ -1,0 +1,108 @@
+{{define "declarative_config.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head">
+<div><h1>{{t "declCfg.title"}}</h1><p class="page-desc">{{t "declCfg.desc"}}</p></div>
+</header>
+{{template "declcfg-panel" .}}
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "declcfg-panel"}}<div id="declcfg-panel" class="stack">
+{{template "notice" .Notice}}
+{{if .LoadError}}<p class="error">{{t .LoadError}}</p>{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "file-text" "Title" "declCfg.summaryTitle" "Desc" "declCfg.summaryDesc")}}
+<div class="stats">
+<div class="stat"><span class="num">{{if .Stats.HasBaseline}}{{t "declCfg.yes"}}{{else}}{{t "declCfg.no"}}{{end}}</span><span class="label">{{t "declCfg.statBaseline"}}</span></div>
+<div class="stat"><span class="num{{if gt .Stats.LastDriftCount 0}} error{{end}}">{{.Stats.LastDriftCount}}</span><span class="label">{{t "declCfg.statDrift"}}</span></div>
+<div class="stat"><span class="num">{{.Stats.TotalRuns}}</span><span class="label">{{t "declCfg.statRuns"}}</span></div>
+<div class="stat"><span class="num">{{if gt .Stats.LastCheckedAt 0}}{{unixTime .Stats.LastCheckedAt}}{{else}}-{{end}}</span><span class="label">{{t "declCfg.statLastCheck"}}</span></div>
+</div>
+<div class="actions">
+<a class="btn secondary" href="/admin/declarative-config/export?format=yaml" download="hermex-config.yaml">{{t "declCfg.exportYAML"}}</a>
+<a class="btn secondary" href="/admin/declarative-config/export?format=json" download="hermex-config.json">{{t "declCfg.exportJSON"}}</a>
+{{if .Stats.HasBaseline}}
+<form hx-post="/admin/ui/declarative-config/baseline/check" hx-target="#declcfg-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<button type="submit" class="secondary">{{t "declCfg.checkDrift"}}</button>
+</form>
+{{end}}
+</div>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "sliders-horizontal" "Title" "declCfg.editorTitle" "Desc" "declCfg.editorDesc")}}
+<form class="form-grid" hx-post="/admin/ui/declarative-config/diff" hx-target="#declcfg-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "declCfg.format"}}
+<select name="format">
+<option value="yaml"{{if eq .Format "yaml"}} selected{{end}}>YAML</option>
+<option value="json"{{if eq .Format "json"}} selected{{end}}>JSON</option>
+</select></label>
+<label class="check"><input type="checkbox" name="prune" value="1"{{if .Prune}} checked{{end}}> {{t "declCfg.prune"}}</label>
+<label class="full">{{t "declCfg.manifestLabel"}}
+<textarea name="content" rows="16" spellcheck="false">{{.EditorContent}}</textarea></label>
+<div class="actions full">
+<button type="submit" class="secondary">{{t "declCfg.previewDiff"}}</button>
+{{if .IsSystemAdmin}}
+<button type="button" hx-post="/admin/ui/declarative-config/apply" hx-target="#declcfg-panel" hx-swap="outerHTML"
+        hx-include="closest form" hx-confirm="{{t "declCfg.confirmApply"}}"
+        hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>{{t "declCfg.applyNow"}}</button>
+<button type="button" class="secondary" hx-post="/admin/ui/declarative-config/baseline" hx-target="#declcfg-panel" hx-swap="outerHTML"
+        hx-include="closest form" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>{{t "declCfg.saveBaseline"}}</button>
+{{end}}
+</div>
+</form>
+</section>
+
+{{if .Plan}}
+<section class="card">
+{{template "card-head" (dict "Icon" "list-checks" "Title" "declCfg.diffTitle" "Desc" "declCfg.diffDesc")}}
+<table class="grid">
+<thead><tr><th>{{t "declCfg.colAction"}}</th><th>{{t "declCfg.colSection"}}</th><th>{{t "declCfg.colKey"}}</th><th>{{t "declCfg.colDetail"}}</th></tr></thead>
+<tbody>
+{{range .Plan.Changes}}<tr>
+<td><span class="status {{if eq .Action "create"}}status-ok{{else if eq .Action "delete"}}status-off{{else}}status-warn{{end}}">{{.Action}}</span></td>
+<td><code>{{.Section}}</code></td>
+<td><code>{{.Key}}</code></td>
+<td><small>{{if .Reason}}{{.Reason}}{{else}}{{range .Fields}}{{.Field}}: {{.Before}} -&gt; {{.After}}; {{end}}{{end}}</small></td>
+</tr>
+{{else}}<tr><td colspan="4" class="empty">{{t "declCfg.noDiff"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "history" "Title" "declCfg.runsTitle" "Desc" "declCfg.runsDesc")}}
+<table class="grid">
+<thead><tr><th>#</th><th>{{t "declCfg.colAction"}}</th><th>{{t "declCfg.colTrigger"}}</th><th>{{t "declCfg.colStatus"}}</th><th>{{t "declCfg.colCounts"}}</th><th>{{t "declCfg.colSummary"}}</th><th>{{t "declCfg.colTime"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Runs}}<tr>
+<td>{{.ID}}</td>
+<td><code>{{.Action}}</code></td>
+<td><code>{{.TriggerType}}</code></td>
+<td><code>{{.Status}}</code></td>
+<td><small>+{{.Creates}} / ~{{.Updates}} / -{{.Deletes}} / ?{{.Unmanaged}}</small></td>
+<td><small>{{.Summary}}</small></td>
+<td><small>{{unixTime .StartedAt}}</small></td>
+<td class="actions"><button type="button" class="secondary" hx-get="/admin/ui/declarative-config/runs/{{.ID}}" hx-target="#declcfg-run-detail" hx-swap="innerHTML">{{t "declCfg.inspect"}}</button></td>
+</tr>
+{{else}}<tr><td colspan="8" class="empty">{{t "declCfg.noRuns"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+<div id="declcfg-run-detail"></div>
+</section>
+</div>{{end}}
+
+{{define "declcfg-run-detail"}}{{if .Error}}<p class="error">{{t .Error}}</p>{{else}}
+<div class="card">
+<h3>{{t "declCfg.runDetailTitle" .Run.ID}}</h3>
+<p><small>{{.Run.Summary}}</small></p>
+<pre><code>{{.Run.DiffJSON}}</code></pre>
+</div>
+{{end}}{{end}}

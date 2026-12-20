@@ -96,6 +96,7 @@
     "servers": "Cluster servers",
     "tls": "TLS certificates",
     "dnsSync": "Managed DNS Sync",
+    "declarativeConfig": "Config-as-Code / GitOps",
     "audit": "Audit trail",
     "siem": "SIEM Streaming",
     "logs": "Logs",
@@ -247,7 +248,8 @@
     "archive": "the Online Archive status",
     "userRetention": "the user retention settings",
     "egressPools": "the egress IP pools",
-    "dnsblReputation": "the DNSBL reputation monitor"
+    "dnsblReputation": "the DNSBL reputation monitor",
+    "declarativeConfig": "declarative config"
   },
   "time": {
     "justNow": "just now",

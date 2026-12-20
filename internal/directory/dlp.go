@@ -39,19 +39,19 @@ const (
 
 // DLPDetectors configures which sensitive content detectors a rule runs.
 type DLPDetectors struct {
-	Builtin         []string `json:"builtin,omitempty"`
-	Keywords        []string `json:"keywords,omitempty"`
-	Regexes         []string `json:"regexes,omitempty"`
-	MinMatches      int      `json:"min_matches,omitempty"`
-	ScanAttachments bool     `json:"scan_attachments,omitempty"`
+	Builtin         []string `json:"builtin,omitempty" yaml:"builtin,omitempty"`
+	Keywords        []string `json:"keywords,omitempty" yaml:"keywords,omitempty"`
+	Regexes         []string `json:"regexes,omitempty" yaml:"regexes,omitempty"`
+	MinMatches      int      `json:"min_matches,omitempty" yaml:"min_matches,omitempty"`
+	ScanAttachments bool     `json:"scan_attachments,omitempty" yaml:"scan_attachments,omitempty"`
 }
 
 // DLPExceptions excludes trusted senders or recipients from a DLP rule.
 type DLPExceptions struct {
-	Senders          []string `json:"senders,omitempty"`
-	SenderDomains    []string `json:"sender_domains,omitempty"`
-	Recipients       []string `json:"recipients,omitempty"`
-	RecipientDomains []string `json:"recipient_domains,omitempty"`
+	Senders          []string `json:"senders,omitempty" yaml:"senders,omitempty"`
+	SenderDomains    []string `json:"sender_domains,omitempty" yaml:"sender_domains,omitempty"`
+	Recipients       []string `json:"recipients,omitempty" yaml:"recipients,omitempty"`
+	RecipientDomains []string `json:"recipient_domains,omitempty" yaml:"recipient_domains,omitempty"`
 }
 
 // DLPRule defines a scoped Data Loss Prevention policy rule.
