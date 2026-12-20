@@ -91,6 +91,7 @@
     "devicesPolicy": "Devices and policy",
     "mobileDevices": "Mobile devices",
     "mobilePush": "Mobile push bridge",
+    "smimeGateway": "S/MIME & Gateway Encryption",
     "syncPolicy": "Sync policy",
     "defaults": "Defaults",
     "system": "System",

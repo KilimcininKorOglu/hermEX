@@ -67,6 +67,12 @@ const (
 	wrapMobilePushAPNSKey       = "mobile-push-apns-private-key"
 	wrapMobilePushAPNSCertKey   = "mobile-push-apns-cert-key"
 	wrapMobilePushFCMSA         = "mobile-push-fcm-service-account"
+	wrapSMIMEACMEAccountKey     = "smime-acme-account-key"
+	wrapSMIMEACMEEABHMAC        = "smime-acme-eab-hmac"
+	wrapSMIMEESTPassword        = "smime-est-password"
+	wrapSMIMEESTClientKey       = "smime-est-client-key"
+	wrapSMIMESCEPChallenge      = "smime-scep-challenge-password"
+	wrapSMIMEPendingPrivKey     = "smime-pending-private-key"
 )
 
 // SetKeySecret installs the at-rest wrapping secret for the private keys this

@@ -68,6 +68,9 @@ type metricSet struct {
 	mobilePushDeadTokens  *prometheus.CounterVec
 	mobilePushActiveDev   prometheus.Gauge
 	mobilePushPending     prometheus.Gauge
+	smimeEnrollmentsTotal *prometheus.CounterVec
+	gatewayEncryptTotal   *prometheus.CounterVec
+	smimeExpiringCerts    prometheus.Gauge
 }
 
 func initRegistry() (*prometheus.Registry, *metricSet) {
@@ -253,6 +256,18 @@ func newMetricSet(r *prometheus.Registry) *metricSet {
 			Name: "hermex_mobile_push_queue_pending",
 			Help: "Current number of pending or retrying mobile push deliveries.",
 		}),
+		smimeEnrollmentsTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_smime_enrollments_total",
+			Help: "Total automated S/MIME certificate enrollment and renewal attempts by protocol and outcome.",
+		}, []string{"protocol", "outcome"}),
+		gatewayEncryptTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_gateway_encryptions_total",
+			Help: "Total outbound gateway automatic encryption decisions by protocol and outcome.",
+		}, []string{"protocol", "outcome"}),
+		smimeExpiringCerts: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "hermex_smime_expiring_certs",
+			Help: "Current count of managed S/MIME user certificates expiring within 30 days.",
+		}),
 	}
 	registerMetricSet(r, ms)
 	return ms
@@ -272,6 +287,7 @@ func registerMetricSet(r *prometheus.Registry, ms *metricSet) {
 		ms.tlsHandshakesTotal, ms.deliverabilityBounces,
 		ms.tlsPQCSharePct, ms.tlsPolicyFailRatePct, ms.deliverabilityHardPct,
 		ms.mobilePushDeliveries, ms.mobilePushDeadTokens, ms.mobilePushActiveDev, ms.mobilePushPending,
+		ms.smimeEnrollmentsTotal, ms.gatewayEncryptTotal, ms.smimeExpiringCerts,
 	)
 }
 
@@ -558,4 +574,22 @@ func SetMobilePushGauges(activeDevices, pendingDeliveries int64) {
 	_, ms := initRegistry()
 	ms.mobilePushActiveDev.Set(float64(activeDevices))
 	ms.mobilePushPending.Set(float64(pendingDeliveries))
+}
+
+// RecordSMIMEEnrollment increments automated S/MIME enrollment outcomes by protocol.
+func RecordSMIMEEnrollment(protocol, outcome string) {
+	_, ms := initRegistry()
+	ms.smimeEnrollmentsTotal.WithLabelValues(nonEmptyLabel(protocol), nonEmptyLabel(outcome)).Inc()
+}
+
+// RecordGatewayEncryption increments outbound gateway encryption outcomes by protocol.
+func RecordGatewayEncryption(protocol, outcome string) {
+	_, ms := initRegistry()
+	ms.gatewayEncryptTotal.WithLabelValues(nonEmptyLabel(protocol), nonEmptyLabel(outcome)).Inc()
+}
+
+// SetSMIMEExpiringCertsGauge updates the expiring managed S/MIME certificate gauge.
+func SetSMIMEExpiringCertsGauge(count int) {
+	_, ms := initRegistry()
+	ms.smimeExpiringCerts.Set(float64(count))
 }

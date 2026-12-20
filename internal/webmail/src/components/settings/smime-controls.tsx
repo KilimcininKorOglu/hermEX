@@ -14,7 +14,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { useI18n } from "@/hooks/useI18n"
-import api, { type SMIMECertInfo } from "@/utils/api"
+import api, { type SMIMECertInfo, type SMIMELifecycleStatus } from "@/utils/api"
 import { isUnlocked, type CertInfo } from "@/utils/smime"
 import * as smimeIdentity from "@/utils/smimeIdentity"
 
@@ -73,6 +73,8 @@ function useSmime() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const [renewing, setRenewing] = useState(false)
+  const [lifecycle, setLifecycle] = useState<SMIMELifecycleStatus | null>(null)
 
   const show = useCallback((next: CertInfo | null, nextMode: SmimeMode | null, isOpen: boolean, canUnlock: boolean) => {
     setCert(next)
@@ -86,8 +88,12 @@ function useSmime() {
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      const view = await identityView()
+      const [view, life] = await Promise.all([
+        identityView(),
+        api.getSMIMELifecycle().catch(() => null),
+      ])
       show(view.info, view.mode, view.open, view.canUnlock)
+      setLifecycle(life)
     } catch {
       show(null, null, false, false)
     } finally {
@@ -152,7 +158,26 @@ function useSmime() {
     }
   }
 
-  return { cert, mode, unlocked, reachable, loading, saving, deleting, importP12, unlock, remove }
+  const renew = async (): Promise<void> => {
+    setRenewing(true)
+    try {
+      const res = await api.renewSMIMELifecycle(false)
+      if (res.cert.status === "pending_acme") {
+        toast.success(t("settings.privacy.smimeRenewPendingACME"))
+      } else if (res.cert.status === "skipped_browser") {
+        toast.info(t("settings.privacy.smimeRenewSkippedBrowser"))
+      } else {
+        toast.success(t("settings.privacy.smimeRenewed"))
+      }
+      await load()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t("settings.privacy.smimeRenewFailed"))
+    } finally {
+      setRenewing(false)
+    }
+  }
+
+  return { cert, mode, unlocked, reachable, loading, saving, deleting, renewing, lifecycle, importP12, unlock, remove, renew }
 }
 
 type Smime = ReturnType<typeof useSmime>
@@ -348,6 +373,11 @@ function SmimeActions({ smime, onOpen }: { smime: Smime; onOpen: (d: OpenDialog)
   const locked = smime.cert !== null && smime.reachable && !smime.unlocked
   return (
     <div className="flex items-center gap-2 ml-4">
+      {smime.lifecycle?.hasProfile && (
+        <Button variant="outline" size="sm" disabled={smime.renewing} onClick={() => void smime.renew()}>
+          {smime.renewing ? t("common.saving") : t("settings.privacy.smimeRenew")}
+        </Button>
+      )}
       {locked && (
         <Button variant="outline" size="sm" onClick={() => onOpen("unlock")}>{t("settings.privacy.smimeUnlock")}</Button>
       )}
@@ -378,6 +408,15 @@ export function SmimeControls() {
           </div>
           <p className="text-xs text-muted-foreground mt-0.5">{t("settings.privacy.smimeCertDescription")}</p>
           <SmimeStatus smime={smime} />
+          {smime.lifecycle?.hasProfile && (
+            <p className="text-xs text-muted-foreground mt-0.5">
+              {t("settings.privacy.smimeAutoIssuer", {
+                name: smime.lifecycle.profile?.name ?? "",
+                protocol: smime.lifecycle.profile?.protocol ?? "",
+                status: smime.lifecycle.cert?.status ?? "none",
+              })}
+            </p>
+          )}
         </div>
         <SmimeActions smime={smime} onOpen={setDialog} />
       </div>

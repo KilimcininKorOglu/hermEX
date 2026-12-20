@@ -1261,6 +1261,39 @@ export interface SMIMECertInfo {
   hasVault?: boolean
 }
 
+export interface SMIMELifecycleCert {
+  id: number
+  username: string
+  profile_id: number
+  status: string
+  subject?: string
+  issuer?: string
+  serial_number?: string
+  fingerprint_sha256?: string
+  not_before: number
+  not_after: number
+  last_error?: string
+  last_attempt_at: number
+  renewed_at: number
+}
+
+export interface SMIMELifecycleStatus {
+  enabled: boolean
+  hasProfile: boolean
+  hasCert?: boolean
+  profile?: {
+    id: number
+    name: string
+    protocol: string
+    autoEnroll: boolean
+    autoRenew: boolean
+    renewBeforeDays: number
+    keyAlgorithm: string
+    keyUsageMode: string
+  }
+  cert?: SMIMELifecycleCert
+}
+
 export interface OpenPGPKeyMeta {
   fingerprint: string
   keyId: string
@@ -4093,6 +4126,14 @@ class API {
 
   async deleteSMIMECertificate(): Promise<{ status: string }> {
     return this.delete<{ status: string }>('/smime/certificate')
+  }
+
+  async getSMIMELifecycle(): Promise<SMIMELifecycleStatus> {
+    return this.get<SMIMELifecycleStatus>('/smime/lifecycle')
+  }
+
+  async renewSMIMELifecycle(force = false): Promise<{ cert: SMIMELifecycleCert }> {
+    return this.post<{ cert: SMIMELifecycleCert }>('/smime/lifecycle/renew', { force })
   }
 
   // OpenPGP identity & personal keyring management (/api/v1/openpgp/*)

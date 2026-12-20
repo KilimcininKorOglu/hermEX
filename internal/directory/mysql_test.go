@@ -220,6 +220,8 @@ var cleanTableNames = []string{
 	"declarative_config_runs", "declarative_config_baselines",
 	"tls_observatory_daily",
 	"mobile_push_deliveries", "mobile_push_devices", "mobile_push_configs",
+	"gateway_encryption_events", "gateway_partner_keys", "gateway_encryption_rules",
+	"smime_user_certs", "smime_issuer_profiles",
 	"servers",
 }
 

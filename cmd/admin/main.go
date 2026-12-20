@@ -609,6 +609,7 @@ func runServe(c *cmdContext) {
 	go authlimit.RunMaintenance("hermex-admin", logger, srv.Limiter(), dir.GetLoginLockoutSettings)
 	srv.SetLogger(logger)           // a failing request records its real error here, not in the response
 	srv.SetLDAPSyncer(ldapVerifier) // enables the Directory Sync trigger
+	srv.SetSMIMEWebmailSecret([]byte(cfg.WebmailSecret))
 	initClusterContext(c, logger)
 	router, bridge := c.router, c.bridge
 	health.SetDrainStateProvider(router.LocalDrainState)
@@ -620,6 +621,7 @@ func runServe(c *cmdContext) {
 	mta.EnableJournaling(dir, cfg.Hostname, logger)
 	mta.EnableDLP(dir, cfg.ModerationPath, cfg.Hostname, logger)
 	mta.EnableAntiBEC(dir, logger)
+	mta.EnableSMIMELifecycle(dir, dir, []byte(cfg.WebmailSecret), logger)
 	mta.EnableMessageTrace(dir, cfg.NodeIDValue(), "admin", logger)
 	mta.EnableClusterDelivery(router, cfg.InternalPodSecretBytes(), logger)
 	notify.EnableProducer(cfg.NotifyURL, cfg.NotifySecret, logger)
@@ -708,6 +710,7 @@ func runServe(c *cmdContext) {
 	go runDNSSyncWorker(ctx, srv, dir, logger)
 	go runDNSBLMonitorWorker(ctx, srv, dir, logger)
 	go runDeclarativeDriftWorker(ctx, srv, dir, logger)
+	go runSMIMELifecycleWorker(ctx, dir, cfg, logger)
 	log.Printf("hermex-admin serving the admin API on %s", addr)
 	// The same liveness and readiness contract every other daemon serves. This
 	// one is the consumer of all of theirs for the Live monitor, and had none of

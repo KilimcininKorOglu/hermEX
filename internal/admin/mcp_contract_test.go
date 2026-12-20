@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -585,6 +586,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runStorageAnalyticsToolContracts()
 	env.runDNSSyncToolContracts()
 	env.runMobilePushToolContracts()
+	env.runSMIMEGatewayToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -3726,4 +3728,116 @@ func (e *contractEnv) runMobilePushToolContracts() {
 	callMustFail(e.t, e.sess, "delete_mobile_push_device", map[string]any{"id": 0})
 	e.callOK("delete_mobile_push_device", map[string]any{"id": dev.ID})
 	e.callOK("delete_mobile_push_config", map[string]any{"domain_id": e.dom1ID})
+}
+
+func newContractESTServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Contract CA"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(365 * 24 * time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, &caKey.PublicKey, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caCert, err := x509.ParseCertificate(caDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, rerr := io.ReadAll(r.Body)
+		if rerr != nil {
+			http.Error(w, "bad body", http.StatusBadRequest)
+			return
+		}
+		csrDER, derr := base64.StdEncoding.DecodeString(strings.TrimSpace(string(body)))
+		if derr != nil {
+			http.Error(w, "bad csr b64", http.StatusBadRequest)
+			return
+		}
+		csr, perr := x509.ParseCertificateRequest(csrDER)
+		if perr != nil {
+			http.Error(w, "bad csr", http.StatusBadRequest)
+			return
+		}
+		tmpl := &x509.Certificate{
+			SerialNumber: big.NewInt(9), Subject: csr.Subject, EmailAddresses: csr.EmailAddresses,
+			NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(90 * 24 * time.Hour),
+		}
+		der, cerr := x509.CreateCertificate(rand.Reader, tmpl, caCert, csr.PublicKey, caKey)
+		if cerr != nil {
+			http.Error(w, "sign err", http.StatusInternalServerError)
+			return
+		}
+		if _, werr := w.Write(der); werr != nil {
+			t.Error(werr)
+		}
+	}))
+}
+
+func (e *contractEnv) runSMIMEGatewayToolContracts() {
+	estSrv := newContractESTServer(e.t)
+	defer estSrv.Close()
+	e.srv.SetSMIMEWebmailSecret([]byte("0123456789abcdef0123456789abcdef"))
+	e.callOK("list_smime_issuers", map[string]any{"domain_id": e.dom1ID})
+	issuerRes := e.callOK("create_smime_issuer", map[string]any{
+		"domain_id": e.dom1ID, "name": "Contract EST", "protocol": "est", "enabled": true,
+		"endpoint_url": estSrv.URL, "est_auth_mode": "none", "allow_internal": true,
+	})
+	var issOut struct {
+		Issuer directory.SMIMEIssuerProfile `json:"issuer"`
+	}
+	if err := json.Unmarshal([]byte(issuerRes), &issOut); err != nil || issOut.Issuer.ID == 0 {
+		e.t.Fatalf("create_smime_issuer parse failed: %v %s", err, issuerRes)
+	}
+	e.callOK("update_smime_issuer", map[string]any{
+		"id": issOut.Issuer.ID, "domain_id": e.dom1ID, "name": "Contract EST v2", "protocol": "est",
+		"enabled": true, "endpoint_url": estSrv.URL, "est_auth_mode": "none", "allow_internal": true,
+	})
+	callMustFail(e.t, e.sess, "update_smime_issuer", map[string]any{"id": 0, "name": "x", "protocol": "est", "endpoint_url": "https://x"})
+	e.callOK("enroll_smime_user", map[string]any{"username": "alice@contract.test", "domain_id": e.dom1ID, "profile_id": issOut.Issuer.ID, "force": true})
+	e.callOK("list_smime_user_certs", map[string]any{"domain_id": e.dom1ID, "limit": 10})
+	callMustFail(e.t, e.sess, "enroll_smime_user", map[string]any{"username": ""})
+	e.callOK("delete_smime_issuer", map[string]any{"id": issOut.Issuer.ID})
+	callMustFail(e.t, e.sess, "delete_smime_issuer", map[string]any{"id": 0})
+	e.runGatewayEncToolContracts()
+}
+
+func (e *contractEnv) runGatewayEncToolContracts() {
+	e.callOK("list_gateway_encryption_rules", map[string]any{"domain_id": e.dom1ID})
+	ruleRes := e.callOK("create_gateway_encryption_rule", map[string]any{
+		"domain_id": e.dom1ID, "name": "Partner Rule", "partner_domain": "partner.test",
+		"enabled": true, "mode": "auto", "policy": "opportunistic",
+	})
+	var ruleOut struct {
+		Rule directory.GatewayEncryptionRule `json:"rule"`
+	}
+	if err := json.Unmarshal([]byte(ruleRes), &ruleOut); err != nil || ruleOut.Rule.ID == 0 {
+		e.t.Fatalf("create_gateway_encryption_rule parse failed: %v %s", err, ruleRes)
+	}
+	e.callOK("update_gateway_encryption_rule", map[string]any{
+		"id": ruleOut.Rule.ID, "domain_id": e.dom1ID, "name": "Partner Rule v2", "partner_domain": "partner.test",
+		"enabled": true, "mode": "smime", "policy": "require",
+	})
+	callMustFail(e.t, e.sess, "delete_gateway_encryption_rule", map[string]any{"id": 0})
+	e.callOK("delete_gateway_encryption_rule", map[string]any{"id": ruleOut.Rule.ID})
+	e.callOK("list_gateway_partner_keys", map[string]any{"domain_id": e.dom1ID})
+	keyRes := e.callOK("upsert_gateway_partner_key", map[string]any{
+		"domain_id": e.dom1ID, "partner_domain": "partner.test", "kind": "smime_cert",
+		"fingerprint": "abcdef0123456789", "key_data": "CERTDATA", "enabled": true,
+	})
+	var keyOut struct {
+		Key directory.GatewayPartnerKey `json:"key"`
+	}
+	if err := json.Unmarshal([]byte(keyRes), &keyOut); err != nil || keyOut.Key.ID == 0 {
+		e.t.Fatalf("upsert_gateway_partner_key parse failed: %v %s", err, keyRes)
+	}
+	e.callOK("list_gateway_encryption_events", map[string]any{"domain_id": e.dom1ID, "limit": 10})
+	callMustFail(e.t, e.sess, "delete_gateway_partner_key", map[string]any{"id": 0})
+	e.callOK("delete_gateway_partner_key", map[string]any{"id": keyOut.Key.ID})
 }

@@ -91,6 +91,7 @@
     "devicesPolicy": "Cihazlar ve ilkeler",
     "mobileDevices": "Mobil cihazlar",
     "mobilePush": "Mobil push köprüsü",
+    "smimeGateway": "S/MIME ve Gateway Şifreleme",
     "syncPolicy": "Eşitleme ilkesi",
     "defaults": "Varsayılanlar",
     "system": "Sistem",

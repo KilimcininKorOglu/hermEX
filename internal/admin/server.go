@@ -775,6 +775,30 @@ type Directory interface {
 	ListDomainMailVolume(startUnix, endUnix int64) ([]directory.DomainMailVolume, error)
 	TryLock(ctx context.Context, name string) (func(), bool, error)
 	GetDeliverabilityObservatory(f directory.DeliverabilityFilter) (directory.DeliverabilityObservatoryReport, error)
+	CreateSMIMEIssuerProfile(p directory.SMIMEIssuerProfile) (directory.SMIMEIssuerProfile, error)
+	UpdateSMIMEIssuerProfile(p directory.SMIMEIssuerProfile) (directory.SMIMEIssuerProfile, bool, error)
+	GetSMIMEIssuerProfile(id int64) (directory.SMIMEIssuerProfile, bool, error)
+	ListSMIMEIssuerProfiles(domainID int64) ([]directory.SMIMEIssuerProfile, error)
+	ResolveEffectiveSMIMEIssuer(domainID int64) (directory.SMIMEIssuerProfile, bool, error)
+	DeleteSMIMEIssuerProfile(id int64) (bool, error)
+	UpsertSMIMEUserCert(c directory.SMIMEUserCert) (directory.SMIMEUserCert, error)
+	GetSMIMEUserCertByUsername(username string) (directory.SMIMEUserCert, bool, error)
+	ListSMIMEUserCerts(domainID int64, status string, limit int) ([]directory.SMIMEUserCert, error)
+	FindPendingACMEChallenge(username, challengeFrom string) (directory.SMIMEUserCert, bool, error)
+	ListDueSMIMERenewals(now int64, limit int) ([]directory.SMIMEUserCert, error)
+	CreateGatewayEncryptionRule(r directory.GatewayEncryptionRule) (directory.GatewayEncryptionRule, error)
+	UpdateGatewayEncryptionRule(r directory.GatewayEncryptionRule) (directory.GatewayEncryptionRule, bool, error)
+	GetGatewayEncryptionRule(id int64) (directory.GatewayEncryptionRule, bool, error)
+	ListGatewayEncryptionRules(domainID int64) ([]directory.GatewayEncryptionRule, error)
+	MatchGatewayEncryptionRule(senderDomainID int64, recipient string) (directory.GatewayEncryptionRule, bool, error)
+	DeleteGatewayEncryptionRule(id int64) (bool, error)
+	UpsertGatewayPartnerKey(k directory.GatewayPartnerKey) (directory.GatewayPartnerKey, error)
+	GetGatewayPartnerKey(id int64) (directory.GatewayPartnerKey, bool, error)
+	ListGatewayPartnerKeys(domainID int64, kind string) ([]directory.GatewayPartnerKey, error)
+	ResolveGatewayPartnerKeys(senderDomainID int64, recipient, kind string) ([]directory.GatewayPartnerKey, error)
+	DeleteGatewayPartnerKey(id int64) (bool, error)
+	RecordGatewayEncryptionEvent(ev directory.GatewayEncryptionEvent) error
+	ListGatewayEncryptionEvents(domainID int64, limit int) ([]directory.GatewayEncryptionEvent, error)
 }
 
 // ModerationExecutor executes moderation approve/reject/preview operations
@@ -850,28 +874,29 @@ type Server struct {
 	// logger records the internal error behind a sanitized client response. A nil
 	// logger drops the event (Logger.Emit is nil-safe), so the panel still serves
 	// without one; only the diagnosis is lost.
-	logger            *logging.Logger
-	nodeID            int
-	bridge            *podbridge.Client
-	clusterHandler    http.Handler
-	apiMux            http.Handler
-	ops               OperatorHooks
-	modExec           ModerationExecutor
-	migrationMgr      MigrationController
-	ssoMgr            *sso.Manager
-	alertMail         observability.MailSendFunc
-	backupExec        BackupExecutor
-	ediscMgr          EDiscoveryController
-	zapMgr            ZAPController
-	avExec            AVQuarantineExecutor
-	lastAVPrune       int64
-	clusterRouter     *cluster.Router
-	replEngine        ReplicationController
-	drainPollInterval time.Duration
-	execBriefSender   ExecutiveBriefMailFunc
-	phishSimDeliver   PhishingSimDeliverFunc
-	expGrantSender    expgrants.MailFunc
-	expGrantFrom      string
+	logger             *logging.Logger
+	nodeID             int
+	bridge             *podbridge.Client
+	clusterHandler     http.Handler
+	apiMux             http.Handler
+	ops                OperatorHooks
+	modExec            ModerationExecutor
+	migrationMgr       MigrationController
+	ssoMgr             *sso.Manager
+	alertMail          observability.MailSendFunc
+	backupExec         BackupExecutor
+	ediscMgr           EDiscoveryController
+	zapMgr             ZAPController
+	avExec             AVQuarantineExecutor
+	lastAVPrune        int64
+	clusterRouter      *cluster.Router
+	replEngine         ReplicationController
+	drainPollInterval  time.Duration
+	execBriefSender    ExecutiveBriefMailFunc
+	phishSimDeliver    PhishingSimDeliverFunc
+	expGrantSender     expgrants.MailFunc
+	expGrantFrom       string
+	smimeWebmailSecret []byte
 }
 
 // ReplicationController manages DAG replication reconciliation, manual sync, switchover, failover, and reseed.
@@ -1773,6 +1798,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerDeclarativeConfigRoutes(mux)
 	s.registerDeliverabilityRoutes(mux)
 	s.registerMobilePushRoutes(mux)
+	s.registerSMIMEGatewayRoutes(mux)
 	s.registerQuotaWarningRoutes(mux)
 	s.registerMRMRoutes(mux)
 	s.registerEDiscoveryRoutes(mux)

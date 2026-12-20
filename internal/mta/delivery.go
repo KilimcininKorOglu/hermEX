@@ -735,15 +735,12 @@ func (s *session) applySessionPolicyGates(sc *scoring, raw *[]byte, received tim
 }
 
 func (s *session) deliverAcceptedSession(raw []byte, sc scoring, avInfo sieve.VirusInfo, received time.Time) error {
+	if acmeConsumed := interceptACMEChallenges(s.spool, s.targets, raw, received); len(acmeConsumed) > 0 {
+		s.targets = filterConsumedTargets(s.targets, acmeConsumed)
+	}
 	consumed := s.evaluateInboundRoutes(sc, raw, received)
 	if len(consumed) > 0 {
-		kept := make([]target, 0, len(s.targets))
-		for _, t := range s.targets {
-			if !consumed[strings.ToLower(strings.TrimSpace(t.addr))] {
-				kept = append(kept, t)
-			}
-		}
-		s.targets = kept
+		s.targets = filterConsumedTargets(s.targets, consumed)
 	}
 	relayRaw, sigErr := applySessionCentralSignatures(s.accounts, s.authUser, s.from, &sc, raw, len(s.targets) > 0, len(s.relayTargets) > 0, received)
 	if sigErr != nil {
@@ -1126,8 +1123,14 @@ func (s *session) queueRelay(raw []byte, received time.Time) error {
 	if s.authUser == "" {
 		enqueue = s.spool.EnqueueForwardWithOptions
 	}
-	if err := enqueue(s.from, s.ret, s.envid, s.relayTargets, raw, received, relay.EnqueueOptions{RequireTLS: s.requireTLS}); err != nil {
+	err := enqueueRelayTargetsEncrypted(s.from, s.relayTargets, raw, func(batch []relay.DSNRecipient, body []byte) error {
+		return enqueue(s.from, s.ret, s.envid, batch, body, received, relay.EnqueueOptions{RequireTLS: s.requireTLS})
+	})
+	if err != nil {
 		traceRelayQueued(s.traceIDs, relayAddrs(s.relayTargets), s.requireTLS, s.authUser == "", err, received)
+		if strings.Contains(err.Error(), "required recipient encryption key") {
+			return &smtp.PermError{Message: "5.7.1 " + err.Error()}
+		}
 		s.logger.Emit(logging.Event{Level: logging.LevelError, Subsystem: logging.MTA, Name: "relay.fail", User: s.authUser, RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from, "recipients": len(s.relayTargets)}, Err: err.Error()})
 		// The spool is a local database; a write failure is transient, so defer.
 		return &smtp.TempError{Message: "4.3.0 could not queue the message, please retry later"}
@@ -1644,7 +1647,10 @@ func relayUnresolvedWithTrace(accounts directory.Accounts, spool *relay.Spool, f
 	if len(external) == 0 {
 		return stuck, nil
 	}
-	if err := spool.Enqueue(from, external, relayRaw, received); err != nil {
+	err := enqueueExternalEncrypted(from, external, relayRaw, func(batch []string, body []byte) error {
+		return spool.Enqueue(from, batch, body, received)
+	})
+	if err != nil {
 		traceRelayQueued(traceIDs, external, false, false, err, received)
 		return stuck, err
 	}

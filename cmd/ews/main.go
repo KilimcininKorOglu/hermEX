@@ -57,6 +57,7 @@ func main() {
 	mta.EnableJournaling(dir, cfg.Hostname, logger)
 	mta.EnableDLP(dir, cfg.ModerationPath, cfg.Hostname, logger)
 	mta.EnableAntiBEC(dir, logger)
+	mta.EnableSMIMELifecycle(dir, dir, []byte(cfg.WebmailSecret), logger)
 	mta.EnableMessageTrace(dir, cfg.NodeIDValue(), "ews", logger)
 	mta.EnableSieve(dir, logger)
 	router := cluster.NewRouter(cfg.NodeIDValue(), cfg.ClusterEdgeOnly, dir, dir, logger)

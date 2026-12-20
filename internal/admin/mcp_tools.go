@@ -61,6 +61,7 @@ func (s *Server) mcpServerForRequest(r *http.Request) *mcp.Server {
 	s.registerQuotaWarningMCPTools(srv, sess)
 	s.registerStorageAnalyticsMCPTools(srv, sess)
 	s.registerMobilePushMCPTools(srv, sess)
+	s.registerSMIMEGatewayMCPTools(srv, sess)
 	return srv
 }
 

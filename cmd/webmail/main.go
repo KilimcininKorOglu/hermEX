@@ -65,6 +65,7 @@ func main() {
 	mta.EnableAntiBEC(dir, logger)
 	mta.EnableMessageTrace(dir, cfg.NodeIDValue(), "webmail", logger)
 	mta.EnableSieve(dir, logger)
+	mta.EnableSMIMELifecycle(dir, dir, []byte(cfg.WebmailSecret), logger)
 	router := cluster.NewRouter(cfg.NodeIDValue(), cfg.ClusterEdgeOnly, dir, dir, logger)
 	health.SetDrainStateProvider(router.LocalDrainState)
 	router.SetDomainLookup(dir)
@@ -90,6 +91,7 @@ func main() {
 	api.SetNodeID(cfg.NodeIDValue())
 	api.Revocation = smime.NewRevocationChecker(ssrfguard.Client(false))
 	api.SMIMECipher = newSMIMECipherReader(dir, logger)
+	api.SetSMIMELifecycle(dir)
 	// Failed-login lockout: read the stored tuning at startup and re-read it every
 	// minute, so an operator can tighten it during a credential-stuffing wave, or
 	// loosen it when legitimate users are being locked out, without a restart.

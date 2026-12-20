@@ -107,6 +107,12 @@ type fakeDir struct {
 	mobilePushCfgs           map[string]directory.MobilePushConfig
 	mobilePushDevs           map[int64]directory.MobilePushDevice
 	mobilePushDelivs         []directory.MobilePushDelivery
+	smimeIssuers             map[int64]directory.SMIMEIssuerProfile
+	smimeCerts               map[string]directory.SMIMEUserCert
+	gatewayRules             map[int64]directory.GatewayEncryptionRule
+	gatewayPartnerKeys       map[int64]directory.GatewayPartnerKey
+	gatewayEvents            []directory.GatewayEncryptionEvent
+	smimeNextID              int64
 	userGroups               map[string][]string
 	mailMergeSettings        directory.MailMergeSettings
 	mailMergeSettingsFound   bool

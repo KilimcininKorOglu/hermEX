@@ -90,6 +90,7 @@ type Server struct {
 	ssoDir        ssoDirectory
 	Revocation    *smime.RevocationChecker
 	SMIMECipher   func() string
+	smimeLife     SMIMELifecycleDirectory
 	expGrants     ExpiringGrantsStore
 }
 
@@ -536,6 +537,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/smime/vault", s.handleGetSmimeVault)
 	mux.HandleFunc("GET /api/v1/smime/recipient", s.handleRecipientCert)
 	mux.HandleFunc("POST /api/v1/smime/verify-signer", s.handleVerifySmimeSigner)
+	mux.HandleFunc("GET /api/v1/smime/lifecycle", s.handleGetSMIMELifecycle)
+	mux.HandleFunc("POST /api/v1/smime/lifecycle/renew", s.handleRenewSMIMELifecycle)
 	mux.HandleFunc("GET /api/v1/openpgp/key", s.handleGetOpenPGPKey)
 	mux.HandleFunc("POST /api/v1/openpgp/key", s.handleUploadOpenPGPKey)
 	mux.HandleFunc("DELETE /api/v1/openpgp/key", s.handleDeleteOpenPGPKey)

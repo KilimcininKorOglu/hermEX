@@ -1,0 +1,190 @@
+{{define "smime_gateway.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head">
+<div><h1>{{t "smimeGateway.title"}}</h1><p class="page-desc">{{t "smimeGateway.desc"}}</p></div>
+</header>
+{{template "smime-gateway-panel" .}}
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "smime-gateway-panel"}}<div id="smime-gateway-panel" class="stack">
+{{template "notice" .Notice}}
+{{if .LoadError}}<p class="error">{{t .LoadError}}</p>{{end}}
+
+<section class="card">
+<form method="get" action="/admin/ui/smime-gateway" class="inline">
+<label>{{t "smimeGateway.scope"}}
+<select name="domain_id" onchange="this.form.submit()">
+{{if .IsSystemAdmin}}<option value="0"{{if eq .SelectedDomainID 0}} selected{{end}}>{{t "smimeGateway.scopeGlobal"}}</option>{{end}}
+{{range .Domains}}<option value="{{.ID}}"{{if eq $.SelectedDomainID .ID}} selected{{end}}>{{.Name}}</option>{{end}}
+</select>
+</label>
+</form>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "shield" "Title" "smimeGateway.issuersTitle" "Desc" "smimeGateway.issuersDesc")}}
+{{if .CanWrite}}
+<form hx-post="/admin/ui/smime-gateway/issuers" hx-target="#smime-gateway-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}' class="form-grid">
+<input type="hidden" name="domain_id" value="{{.SelectedDomainID}}">
+<label>{{t "smimeGateway.name"}} <input type="text" name="name" required></label>
+<label>{{t "smimeGateway.protocol"}}
+<select name="protocol">
+<option value="acme_email">ACME email-reply-00 (RFC 8823)</option>
+<option value="est">EST (RFC 7030)</option>
+<option value="scep">SCEP (RFC 8894)</option>
+</select>
+</label>
+<label>{{t "smimeGateway.endpoint"}} <input type="url" name="endpoint_url" required></label>
+<label>{{t "smimeGateway.keyAlg"}}
+<select name="key_algorithm">
+<option value="ecdsa_p256">ECDSA P-256</option>
+<option value="rsa2048">RSA 2048</option>
+</select>
+</label>
+<label>{{t "smimeGateway.renewBeforeDays"}} <input type="number" min="1" max="180" name="renew_before_days" value="30"></label>
+<label>{{t "smimeGateway.estAuthMode"}}
+<select name="est_auth_mode">
+<option value="none">none</option>
+<option value="basic">basic</option>
+<option value="mtls">mtls</option>
+</select>
+</label>
+<label>{{t "smimeGateway.acmeEmail"}} <input type="email" name="acme_account_email"></label>
+<label>{{t "smimeGateway.estUser"}} <input type="text" name="est_username"></label>
+<label>{{t "smimeGateway.estPass"}} <input type="password" name="est_password"></label>
+<label>{{t "smimeGateway.scepChallenge"}} <input type="password" name="scep_challenge_password"></label>
+<label><input type="checkbox" name="enabled" value="1" checked> {{t "smimeGateway.enabled"}}</label>
+<label><input type="checkbox" name="auto_renew" value="1" checked> {{t "smimeGateway.autoRenew"}}</label>
+<label><input type="checkbox" name="allow_internal" value="1"> {{t "smimeGateway.allowInternal"}}</label>
+<div class="form-actions full"><button type="submit">{{t "smimeGateway.save"}}</button></div>
+</form>
+{{end}}
+<table class="grid">
+<thead><tr><th>{{t "smimeGateway.name"}}</th><th>{{t "smimeGateway.protocol"}}</th><th>{{t "smimeGateway.endpoint"}}</th><th>{{t "smimeGateway.status"}}</th><th>{{t "smimeGateway.actions"}}</th></tr></thead>
+<tbody>
+{{range .Issuers}}
+<tr>
+<td>{{.Name}}</td><td>{{.Protocol}}</td><td>{{.EndpointURL}}</td>
+<td>{{if .Enabled}}<span class="status-ok">{{t "smimeGateway.enabled"}}</span>{{else}}<span class="status-off">{{t "smimeGateway.disabled"}}</span>{{end}}</td>
+<td>{{if $.CanWrite}}<form hx-post="/admin/ui/smime-gateway/issuers/{{.ID}}/delete" hx-target="#smime-gateway-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'><button type="submit" class="danger">{{t "smimeGateway.delete"}}</button></form>{{end}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "key" "Title" "smimeGateway.certsTitle" "Desc" "smimeGateway.certsDesc")}}
+{{if .CanWrite}}
+<form hx-post="/admin/ui/smime-gateway/enroll" hx-target="#smime-gateway-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}' class="inline">
+<input type="email" name="username" placeholder="user@domain.tld" required>
+<label><input type="checkbox" name="force" value="1"> {{t "smimeGateway.force"}}</label>
+<button type="submit">{{t "smimeGateway.enroll"}}</button>
+</form>
+{{end}}
+<table class="grid">
+<thead><tr><th>{{t "smimeGateway.colUser"}}</th><th>{{t "smimeGateway.status"}}</th><th>{{t "smimeGateway.colSerial"}}</th><th>{{t "smimeGateway.colError"}}</th></tr></thead>
+<tbody>
+{{range .Certs}}
+<tr><td>{{.Username}}</td><td>{{.Status}}</td><td>{{.SerialNumber}}</td><td>{{.LastError}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "lock" "Title" "smimeGateway.rulesTitle" "Desc" "smimeGateway.rulesDesc")}}
+{{if .CanWrite}}
+<form hx-post="/admin/ui/smime-gateway/rules" hx-target="#smime-gateway-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}' class="form-grid">
+<input type="hidden" name="domain_id" value="{{.SelectedDomainID}}">
+<label>{{t "smimeGateway.name"}} <input type="text" name="name" required></label>
+<label>{{t "smimeGateway.partnerDomain"}} <input type="text" name="partner_domain"></label>
+<label>{{t "smimeGateway.partnerEmail"}} <input type="email" name="partner_email"></label>
+<label>{{t "smimeGateway.mode"}}
+<select name="mode">
+<option value="auto">auto</option>
+<option value="smime">smime</option>
+<option value="openpgp">openpgp</option>
+</select>
+</label>
+<label>{{t "smimeGateway.policy"}}
+<select name="policy">
+<option value="opportunistic">opportunistic</option>
+<option value="require">require</option>
+</select>
+</label>
+<label>{{t "smimeGateway.priority"}} <input type="number" name="priority" value="100"></label>
+<label><input type="checkbox" name="enabled" value="1" checked> {{t "smimeGateway.enabled"}}</label>
+<label><input type="checkbox" name="auto_sign" value="1"> {{t "smimeGateway.autoSign"}}</label>
+<label><input type="checkbox" name="encrypt_sent_copy" value="1" checked> {{t "smimeGateway.encryptSentCopy"}}</label>
+<label><input type="checkbox" name="lookup_dns_smimea" value="1" checked> SMIMEA</label>
+<label><input type="checkbox" name="lookup_dns_openpgpkey" value="1" checked> OPENPGPKEY</label>
+<label><input type="checkbox" name="lookup_wkd" value="1" checked> WKD</label>
+<div class="form-actions full"><button type="submit">{{t "smimeGateway.save"}}</button></div>
+</form>
+{{end}}
+<table class="grid">
+<thead><tr><th>{{t "smimeGateway.name"}}</th><th>{{t "smimeGateway.partnerDomain"}}</th><th>{{t "smimeGateway.mode"}}</th><th>{{t "smimeGateway.policy"}}</th><th>{{t "smimeGateway.actions"}}</th></tr></thead>
+<tbody>
+{{range .Rules}}
+<tr>
+<td>{{.Name}}</td><td>{{if .PartnerEmail}}{{.PartnerEmail}}{{else}}{{.PartnerDomain}}{{end}}</td><td>{{.Mode}}</td><td>{{.Policy}}</td>
+<td>{{if $.CanWrite}}<form hx-post="/admin/ui/smime-gateway/rules/{{.ID}}/delete" hx-target="#smime-gateway-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'><button type="submit" class="danger">{{t "smimeGateway.delete"}}</button></form>{{end}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "key" "Title" "smimeGateway.keysTitle" "Desc" "smimeGateway.keysDesc")}}
+{{if .CanWrite}}
+<form hx-post="/admin/ui/smime-gateway/partner-keys" hx-target="#smime-gateway-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}' class="form-grid">
+<input type="hidden" name="domain_id" value="{{.SelectedDomainID}}">
+<label>{{t "smimeGateway.kind"}}
+<select name="kind">
+<option value="smime_cert">S/MIME cert</option>
+<option value="openpgp_key">OpenPGP key</option>
+</select>
+</label>
+<label>{{t "smimeGateway.partnerDomain"}} <input type="text" name="partner_domain"></label>
+<label>{{t "smimeGateway.partnerEmail"}} <input type="email" name="partner_email"></label>
+<label>{{t "smimeGateway.label"}} <input type="text" name="label"></label>
+<label class="full">{{t "smimeGateway.keyData"}} <textarea name="key_data" rows="4" required></textarea></label>
+<label><input type="checkbox" name="enabled" value="1" checked> {{t "smimeGateway.enabled"}}</label>
+<div class="form-actions full"><button type="submit">{{t "smimeGateway.save"}}</button></div>
+</form>
+{{end}}
+<table class="grid">
+<thead><tr><th>{{t "smimeGateway.kind"}}</th><th>{{t "smimeGateway.partnerDomain"}}</th><th>{{t "smimeGateway.fingerprint"}}</th><th>{{t "smimeGateway.actions"}}</th></tr></thead>
+<tbody>
+{{range .PartnerKeys}}
+<tr>
+<td>{{.Kind}}</td><td>{{if .PartnerEmail}}{{.PartnerEmail}}{{else}}{{.PartnerDomain}}{{end}}</td><td>{{.Fingerprint}}</td>
+<td>{{if $.CanWrite}}<form hx-post="/admin/ui/smime-gateway/partner-keys/{{.ID}}/delete" hx-target="#smime-gateway-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'><button type="submit" class="danger">{{t "smimeGateway.delete"}}</button></form>{{end}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "activity" "Title" "smimeGateway.eventsTitle" "Desc" "smimeGateway.eventsDesc")}}
+<table class="grid">
+<thead><tr><th>{{t "smimeGateway.colUser"}}</th><th>{{t "smimeGateway.partnerDomain"}}</th><th>{{t "smimeGateway.protocol"}}</th><th>{{t "smimeGateway.status"}}</th><th>{{t "smimeGateway.keySource"}}</th></tr></thead>
+<tbody>
+{{range .Events}}
+<tr><td>{{.Sender}}</td><td>{{.Recipient}}</td><td>{{.Protocol}}</td><td>{{.Outcome}}</td><td>{{.KeySource}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+</div>{{end}}

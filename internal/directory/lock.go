@@ -106,6 +106,8 @@ const (
 	LockMobilePushDispatch = "hermex_mobile_push_dispatch"
 	// LockMobilePushPrune serializes periodic pruning of expired mobile push delivery history.
 	LockMobilePushPrune = "hermex_mobile_push_prune"
+	// LockSMIMELifecycle serializes automated S/MIME enrollment and renewal sweeps.
+	LockSMIMELifecycle = "hermex_smime_lifecycle"
 )
 
 // NodeLockName scopes an advisory lock base name by backend node ID while keeping

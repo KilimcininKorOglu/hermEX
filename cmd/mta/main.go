@@ -213,6 +213,7 @@ func (d *mtaDaemon) wireDelivery() {
 	// drains it, so its maintenance failures are recorded here.
 	spool.Logger = d.logger
 	d.spool = spool
+	mta.EnableSMIMELifecycle(d.dir, d.dir, []byte(d.cfg.WebmailSecret), d.logger)
 	fwd, err := newForwarding(d.cfg, d.dir, d.logger)
 	if err != nil {
 		log.Fatalf("hermex-mta: forwarding: %v", err)
