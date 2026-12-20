@@ -1,6 +1,7 @@
 package webmailapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -555,6 +556,7 @@ func (s *Server) deliverOneMailMergeItem(store mailMergeStore, item directory.Ma
 		s.completeMergeLogged(store, item, directory.MailMergeRcptFailed, subj, fmt.Sprintf("build failed: %v", err), now.Unix())
 		return
 	}
+	raw = ensureBulkPrecedence(raw)
 	_, keepOwn, err := mta.SendAndRelayWithDLP(s.accounts, s.spool, item.Job.UserEmail, []string{item.Recipient.RecipientEmail}, raw, now, mta.DLPSendOptions{})
 	if err != nil {
 		s.completeMergeLogged(store, item, directory.MailMergeRcptFailed, subj, err.Error(), now.Unix())
@@ -564,6 +566,25 @@ func (s *Server) deliverOneMailMergeItem(store mailMergeStore, item directory.Ma
 		s.fileMergeSentCopy(item.Job, raw)
 	}
 	s.completeMergeLogged(store, item, directory.MailMergeRcptSent, subj, "", now.Unix())
+}
+
+func ensureBulkPrecedence(raw []byte) []byte {
+	hdr := raw
+	if idx := bytes.Index(raw, []byte("\r\n\r\n")); idx >= 0 {
+		hdr = raw[:idx]
+	} else if idx := bytes.Index(raw, []byte("\n\n")); idx >= 0 {
+		hdr = raw[:idx]
+	}
+	for line := range bytes.SplitSeq(hdr, []byte("\n")) {
+		trimmed := strings.ToLower(strings.TrimSpace(string(line)))
+		if strings.HasPrefix(trimmed, "precedence:") {
+			return raw
+		}
+	}
+	out := make([]byte, 0, len("Precedence: bulk\r\n")+len(raw))
+	out = append(out, "Precedence: bulk\r\n"...)
+	out = append(out, raw...)
+	return out
 }
 
 func (s *Server) fileMergeSentCopy(job directory.MailMergeJob, raw []byte) {

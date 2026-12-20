@@ -189,6 +189,7 @@ func (d *mtaDaemon) wireDelivery() {
 	mta.EnableJournaling(d.dir, d.cfg.Hostname, d.logger)
 	mta.EnableDLP(d.dir, d.cfg.ModerationPath, d.cfg.Hostname, d.logger)
 	mta.EnableAntiBEC(d.dir, d.logger)
+	mta.EnablePriorityLanes(d.dir, d.logger)
 	mta.EnableMessageTrace(d.dir, d.cfg.NodeIDValue(), "smtp", d.logger)
 	mta.EnableSieve(d.dir, d.logger)
 
@@ -780,7 +781,7 @@ func (d *mtaDaemon) onRelayDelivered(it relay.Item, remoteHost string, remoteDSN
 	if err != nil {
 		return err
 	}
-	return mta.EmitDSNReport(d.dir, d.spool, it.From, report, time.Now())
+	return mta.EmitDSNReportWithPriority(d.dir, d.spool, it.From, report, time.Now(), it.MTPriority)
 }
 
 func (d *mtaDaemon) onRelayDelayed(it relay.Item, cause error) error {
@@ -794,7 +795,7 @@ func (d *mtaDaemon) onRelayDelayed(it relay.Item, cause error) error {
 	if err != nil {
 		return err
 	}
-	return mta.EmitDSNReport(d.dir, d.spool, it.From, report, time.Now())
+	return mta.EmitDSNReportWithPriority(d.dir, d.spool, it.From, report, time.Now(), it.MTPriority)
 }
 
 // moderationExpireLoop expires timed-out pending moderation queue entries under
@@ -1195,6 +1196,13 @@ func applyRelaySettings(dir *directory.SQLDirectory, logger *logging.Logger, w *
 	}
 	w.SetRetryPolicy(time.Duration(s.BackoffSeconds)*time.Second, s.MaxAttempts)
 	w.SetDSNDelay(time.Duration(s.DSNDelaySeconds) * time.Second)
+	w.SetLanePolicy(relay.LanePolicy{
+		HighWeight:   s.LaneHighWeight,
+		NormalWeight: s.LaneNormalWeight,
+		BulkWeight:   s.LaneBulkWeight,
+		HighBackoff:  time.Duration(s.HighBackoffSeconds) * time.Second,
+		BulkBackoff:  time.Duration(s.BulkBackoffSeconds) * time.Second,
+	})
 }
 
 type bimiRootCache struct {

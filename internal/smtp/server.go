@@ -38,9 +38,11 @@ type Backend interface {
 // upper-cased, or empty; ENVID is the sender's envelope identifier as received,
 // still xtext-encoded). Empty means the sender supplied none.
 type MailParams struct {
-	RET        string
-	ENVID      string
-	RequireTLS bool
+	RET           string
+	ENVID         string
+	RequireTLS    bool
+	MTPriority    int
+	MTPrioritySet bool
 }
 
 // RcptParams carries the validated ESMTP RCPT TO parameters the backend acts on.
@@ -239,6 +241,10 @@ type smtpConn struct {
 	// RCPT commands, since SMTPUTF8 is negotiated once on MAIL and has no RCPT
 	// counterpart.
 	smtputf8 bool
+	// mtPriority holds the validated RFC 6710 MT-PRIORITY value (-9..9) supplied
+	// on MAIL FROM; mtPrioritySet distinguishes an explicit 0 from absence.
+	mtPriority    int
+	mtPrioritySet bool
 	// bdatBuf accumulates the BDAT chunks of the current transaction (nil until
 	// the first chunk); bdatErr marks a chunk that failed (size exceeded), so
 	// further chunks are drained and dropped until RSET clears the transaction.
@@ -384,6 +390,7 @@ func (c *smtpConn) logInternal(err error) {
 // case.
 func (c *smtpConn) resetTxn() {
 	c.hasFrom, c.rcptCount, c.binaryMIME, c.smtputf8 = false, 0, false, false
+	c.mtPriority, c.mtPrioritySet = 0, false
 	c.bdatBuf, c.bdatErr = nil, false
 	c.sess.Reset()
 }
@@ -521,7 +528,12 @@ func (c *smtpConn) cmdMAIL(arg string) bool {
 	// BDAT; a later DATA in this transaction is then a sequence error.
 	c.binaryMIME = strings.EqualFold(params["BODY"], "BINARYMIME")
 	c.smtputf8 = wantsUTF8
-	c.event(logging.LevelInfo, "mail.from", logging.Fields{"from": addr})
+	c.mtPriority, c.mtPrioritySet = mailDSN.MTPriority, mailDSN.MTPrioritySet
+	fields := logging.Fields{"from": addr}
+	if mailDSN.MTPrioritySet {
+		fields["mt_priority"] = mailDSN.MTPriority
+	}
+	c.event(logging.LevelInfo, "mail.from", fields)
 	c.reply(250, "OK")
 	return true
 }
@@ -540,11 +552,10 @@ func (c *smtpConn) checkMailParams(arg string, params map[string]string) (MailPa
 		}
 	}
 	// RFC 6710 §4.1: a present-but-invalid MT-PRIORITY (malformed, out of the
-	// -9..9 range, or duplicated) MUST be refused. The value itself is otherwise
-	// unused: this MTA applies the default priority policy (all messages at
-	// priority 0), which also satisfies the rule that an untrusted sender MUST NOT
-	// upgrade a message's priority.
-	if present, ok := mtPriorityValid(arg); present && !ok {
+	// -9..9 range, or duplicated) MUST be refused. Valid values are forwarded to
+	// the session backend, which enforces authorization and lane policy.
+	mtPrio, mtPresent, mtOK := parseMTPriority(arg)
+	if mtPresent && !mtOK {
 		return MailParams{}, 501, "5.5.2 syntax error in MT-PRIORITY parameter", false
 	}
 	// RFC 3461 §5.1(a): a malformed or duplicated RET/ENVID MUST be refused with
@@ -558,6 +569,8 @@ func (c *smtpConn) checkMailParams(arg string, params map[string]string) (MailPa
 		return MailParams{}, code, msg, false
 	}
 	mailDSN.RequireTLS = reqTLS
+	mailDSN.MTPriority = mtPrio
+	mailDSN.MTPrioritySet = mtPresent
 	return mailDSN, 0, "", true
 }
 
@@ -641,7 +654,7 @@ func (c *smtpConn) closeErr(name string, err error) {
 // trace builds the Received: header stamped on the body this transaction is
 // about to accept.
 func (c *smtpConn) trace() string {
-	return buildReceived(c.helo, c.remote, lookupRDNS(c.remote), c.srv.hostname(), c.tls, time.Now())
+	return buildReceivedWithPriority(c.helo, c.remote, lookupRDNS(c.remote), c.srv.hostname(), c.tls, c.mtPriority, c.mtPrioritySet, time.Now())
 }
 
 // reportBody logs and answers the outcome of a body the session consumed, the
@@ -1205,15 +1218,13 @@ func declaredSize(params map[string]string) (int64, bool) {
 	return n, true
 }
 
-// mtPriorityValid inspects the MT-PRIORITY parameter (RFC 6710) in a MAIL FROM
-// argument. present reports whether any MT-PRIORITY parameter appears; ok reports
-// whether it is well-formed: a single occurrence whose value is a decimal integer
-// in [-9, 9]. A duplicate, a non-integer, or an out-of-range value is present but
-// not ok, which §4.1 requires the caller to refuse with 501.
-func mtPriorityValid(arg string) (present, ok bool) {
+// parseMTPriority parses and validates the MT-PRIORITY parameter (RFC 6710 §4.1)
+// in a MAIL FROM argument. present reports whether any MT-PRIORITY parameter
+// appears; ok reports whether it is a single integer in [-9, 9].
+func parseMTPriority(arg string) (val int, present, ok bool) {
 	_, after, found := strings.Cut(arg, ">")
 	if !found {
-		return false, true
+		return 0, false, true
 	}
 	count := 0
 	var raw string
@@ -1225,16 +1236,26 @@ func mtPriorityValid(arg string) (present, ok bool) {
 		}
 	}
 	if count == 0 {
-		return false, true
+		return 0, false, true
 	}
 	if count > 1 {
-		return true, false
+		return 0, true, false
 	}
 	n, err := strconv.Atoi(raw)
 	if err != nil || n < -9 || n > 9 {
-		return true, false
+		return 0, true, false
 	}
-	return true, true
+	return n, true, true
+}
+
+// mtPriorityValid inspects the MT-PRIORITY parameter (RFC 6710) in a MAIL FROM
+// argument. present reports whether any MT-PRIORITY parameter appears; ok reports
+// whether it is well-formed: a single occurrence whose value is a decimal integer
+// in [-9, 9]. A duplicate, a non-integer, or an out-of-range value is present but
+// not ok, which §4.1 requires the caller to refuse with 501.
+func mtPriorityValid(arg string) (present, ok bool) {
+	_, present, ok = parseMTPriority(arg)
+	return present, ok
 }
 
 // dsnMailParams parses and validates the RFC 3461 RET and ENVID parameters of a

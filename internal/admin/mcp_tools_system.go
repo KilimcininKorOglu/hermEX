@@ -23,6 +23,15 @@ type mcpQueueIDIn struct {
 	ID string `json:"id"`
 }
 
+type mcpMailqIn struct {
+	Lane string `json:"lane,omitempty" jsonschema:"optional priority lane filter: high, normal, bulk, or all"`
+}
+
+type mcpReprioritizeQueueIn struct {
+	ID       string `json:"id"`
+	Priority int    `json:"priority" jsonschema:"RFC 6710 MT-PRIORITY value (-9 to 9)"`
+}
+
 type mcpSenderRuleIn struct {
 	Pattern string `json:"pattern"`
 	Action  string `json:"action,omitempty" jsonschema:"allow or block"`
@@ -429,8 +438,20 @@ func (s *Server) readRedactedGlobalGateway() (any, error) {
 
 func (s *Server) registerQueueAndMonitoringTools(srv *mcp.Server, sess mcpSession) {
 	apiCallTool(s, srv, sess, tierQueueRead, false, "mailq", "List queued outbound messages",
+		func(in mcpMailqIn) (string, string, any, error) {
+			path := "/admin/mailq"
+			if lane := strings.TrimSpace(in.Lane); lane != "" {
+				path += "?lane=" + url.QueryEscape(lane)
+			}
+			return http.MethodGet, path, nil, nil
+		})
+	apiCallTool(s, srv, sess, tierQueueRead, false, "mailq_summary", "Show outbound queue counts grouped by priority lane",
 		func(mcpEmptyIn) (string, string, any, error) {
-			return http.MethodGet, "/admin/mailq", nil, nil
+			return http.MethodGet, "/admin/mailq/summary", nil, nil
+		})
+	apiCallTool(s, srv, sess, tierQueueWrite, true, "reprioritize_queue_item", "Change RFC 6710 MT-PRIORITY of a queued outbound message",
+		func(in mcpReprioritizeQueueIn) (string, string, any, error) {
+			return http.MethodPost, "/admin/mailq/" + pathEscape(in.ID) + "/priority", map[string]any{"priority": in.Priority}, nil
 		})
 	apiCallTool(s, srv, sess, tierQueueWrite, true, "flush_queue", "Retry a queued message immediately",
 		func(in mcpQueueIDIn) (string, string, any, error) {

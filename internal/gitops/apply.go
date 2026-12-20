@@ -387,6 +387,7 @@ func updateDomainFieldsAndLinks(store Store, lk *applyLookup, domID int64, d Dom
 		MTASTSEnabled: d.MTASTSEnabled, WKDEnabled: d.WKDEnabled, DANEEnabled: d.DANEEnabled,
 		SieveRuleMode: d.SieveRuleMode, DefaultRetentionPolicyID: polID,
 		ACMEDNSProviderID: cur.ACMEDNSProviderID, ACMEWildcard: cur.ACMEWildcard,
+		DefaultRelayPriority: cur.DefaultRelayPriority,
 	}
 	if _, err := store.UpdateDomain(domID, upd); err != nil {
 		return err

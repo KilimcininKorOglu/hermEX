@@ -19,37 +19,48 @@ import (
 // verbatim when it is a printable name; an empty value, or one carrying a space
 // or control byte, is reported as "unknown".
 func buildReceived(helo, remoteAddr, rdns, hostname string, tls bool, now time.Time) string {
+	return buildReceivedWithPriority(helo, remoteAddr, rdns, hostname, tls, 0, false, now)
+}
+
+// buildReceivedWithPriority formats the RFC 5321 §4.4 trace header and appends
+// the RFC 6710 §7 PRIORITY clause when prioritySet is true.
+func buildReceivedWithPriority(helo, remoteAddr, rdns, hostname string, tls bool, priority int, prioritySet bool, now time.Time) string {
 	with := "SMTP"
 	if tls {
 		with = "SMTPS"
 	}
+	ipTag := formatReceivedIP(remoteAddr)
+	from := sanitizeTraceName(helo)
+	rev := sanitizeTraceName(rdns)
+	priClause := formatPriorityClause(priority, prioritySet)
+	date := now.Format("Mon, 02 Jan 2006 15:04:05 -0700")
+	return fmt.Sprintf("Received: from %s (%s [%s])\r\n\tby %s with %s%s;\r\n\t%s\r\n",
+		from, rev, ipTag, hostname, with, priClause, date)
+}
+
+func formatReceivedIP(remoteAddr string) string {
 	ip := remoteAddr
 	if host, _, err := net.SplitHostPort(remoteAddr); err == nil {
 		ip = host
 	}
-	ipTag := ip
 	if strings.Contains(ip, ":") {
-		ipTag = "IPv6:" + ip
+		return "IPv6:" + ip
 	}
-	// The command reader ends a line at its LF, so a bare CR or another control
-	// byte the client sent stays in the argument; it is held to the same rule as
-	// the PTR name below.
-	from := helo
-	if from == "" || !printableName(from) {
-		from = "unknown"
+	return ip
+}
+
+func sanitizeTraceName(v string) string {
+	if v == "" || !printableName(v) {
+		return "unknown"
 	}
-	// A PTR record is free-form data from an unauthenticated source the sending
-	// party usually controls, so it carries no single-line guarantee of its own: a
-	// name with a control byte in it would end this header and start one of the
-	// sender's choosing. Anything that is not a printable host name is reported as
-	// unknown, exactly like a missing record.
-	rev := rdns
-	if rev == "" || !printableName(rev) {
-		rev = "unknown"
+	return v
+}
+
+func formatPriorityClause(priority int, set bool) string {
+	if !set || priority < -9 || priority > 9 {
+		return ""
 	}
-	date := now.Format("Mon, 02 Jan 2006 15:04:05 -0700")
-	return fmt.Sprintf("Received: from %s (%s [%s])\r\n\tby %s with %s;\r\n\t%s\r\n",
-		from, rev, ipTag, hostname, with, date)
+	return fmt.Sprintf(" PRIORITY %d", priority)
 }
 
 // lookupRDNS reverse-resolves the client address to a hostname for the Received

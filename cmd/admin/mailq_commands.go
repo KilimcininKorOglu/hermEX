@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"strconv"
+	"strings"
 	"time"
 
 	"hermex/internal/relay"
@@ -12,8 +13,9 @@ import (
 var mailqCommands = []command{
 	{
 		name:    "mailq",
+		args:    "[--lane=high|normal|bulk|all]",
 		note:    "list messages queued in outbound relay spool",
-		minArgs: 0, maxArgs: 0,
+		minArgs: 1, maxArgs: 2,
 		run: runMailq,
 	},
 	{
@@ -22,6 +24,13 @@ var mailqCommands = []command{
 		note:    "flush outbound queue to retry immediately",
 		minArgs: 1, maxArgs: 2,
 		run: runFlushQueue,
+	},
+	{
+		name:    "reprioritize-queue-item",
+		args:    "<recipient-id> <priority>",
+		note:    "change RFC 6710 MT-PRIORITY (-9..9) and lane for a queued message",
+		minArgs: 3, maxArgs: 3,
+		run: runReprioritizeQueueItem,
 	},
 	{
 		name:    "delete-queue-item",
@@ -46,13 +55,33 @@ func queueEntryStatus(e relay.QueueEntry) string {
 	return fmt.Sprintf("try %d", e.Attempts)
 }
 
+func parseMailqLaneArg(args []string) (string, error) {
+	if len(args) < 2 {
+		return "", nil
+	}
+	raw, ok := strings.CutPrefix(args[1], "--lane=")
+	if !ok {
+		return "", fmt.Errorf("unknown option %q", args[1])
+	}
+	return relay.NormalizeLaneFilter(raw)
+}
+
 func runMailq(c *cmdContext) {
+	lane, lErr := parseMailqLaneArg(c.args)
+	if lErr != nil {
+		log.Fatalf("hermex-admin: mailq: %v", lErr)
+	}
 	sp, err := relay.OpenMariaDB(c.cfg.RelayDSN())
 	if err != nil {
 		log.Fatalf("hermex-admin: mailq: open spool: %v", err)
 	}
 	defer closeLogged("the relay spool", sp)
-	entries, err := sp.List()
+	sum, serr := sp.QueueStats()
+	if serr != nil {
+		log.Fatalf("hermex-admin: mailq: stats: %v", serr)
+	}
+	outf("summary: high=%d normal=%d bulk=%d total=%d\n", sum.HighCount, sum.NormalCount, sum.BulkCount, sum.Total)
+	entries, err := sp.ListFiltered(lane)
 	if err != nil {
 		log.Fatalf("hermex-admin: mailq: list queue: %v", err)
 	}
@@ -60,12 +89,36 @@ func runMailq(c *cmdContext) {
 		outln("mail queue is empty")
 		return
 	}
-	outf("%-8s %-25s %-25s %-12s %-18s %s\n", "ID", "FROM", "TO", "STATUS", "NEXT ATTEMPT", "LAST ERROR")
+	outf("%-8s %-10s %-25s %-25s %-12s %-18s %s\n", "ID", "LANE/PRI", "FROM", "TO", "STATUS", "NEXT ATTEMPT", "LAST ERROR")
 	for idx := range entries {
 		e := entries[idx]
 		nextStr := e.NextAttempt.Format("15:04:05")
-		outf("%-8d %-25s %-25s %-12s %-18s %s\n", e.RecipientID, e.From, e.Recipient, queueEntryStatus(e), nextStr, e.LastError)
+		entryLane := e.PriorityLane
+		if entryLane == "" {
+			entryLane = relay.LaneForPriority(e.MTPriority)
+		}
+		outf("%-8d %-10s %-25s %-25s %-12s %-18s %s\n", e.RecipientID, fmt.Sprintf("%s(%d)", entryLane, e.MTPriority), e.From, e.Recipient, queueEntryStatus(e), nextStr, e.LastError)
 	}
+}
+
+func runReprioritizeQueueItem(c *cmdContext) {
+	id, err := strconv.ParseInt(c.args[1], 10, 64)
+	if err != nil {
+		log.Fatalf("hermex-admin: reprioritize-queue-item: invalid recipient ID %q", c.args[1])
+	}
+	prio, err := strconv.Atoi(strings.TrimSpace(c.args[2]))
+	if err != nil || !relay.ValidPriority(prio) {
+		log.Fatalf("hermex-admin: reprioritize-queue-item: priority must be between -9 and 9")
+	}
+	sp, err := relay.OpenMariaDB(c.cfg.RelayDSN())
+	if err != nil {
+		log.Fatalf("hermex-admin: reprioritize-queue-item: open spool: %v", err)
+	}
+	defer closeLogged("the relay spool", sp)
+	if err := sp.Reprioritize(id, prio); err != nil {
+		log.Fatalf("hermex-admin: reprioritize-queue-item: %v", err)
+	}
+	outf("queue item %d priority set to %d (%s)\n", id, prio, relay.LaneForPriority(prio))
 }
 
 func runFlushQueue(c *cmdContext) {

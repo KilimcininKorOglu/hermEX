@@ -360,11 +360,21 @@ func (s *Server) addRelaySettings(data map[string]any, failed readFailures) {
 		return
 	}
 	if !found {
-		rs = directory.RelaySettings{BackoffSeconds: 300, MaxAttempts: 10}
+		rs = directory.NormalizeRelaySettings(directory.RelaySettings{
+			BackoffSeconds: directory.DefaultRelayBackoffSeconds,
+			MaxAttempts:    directory.DefaultRelayMaxAttempts,
+		})
+	} else {
+		rs = directory.NormalizeRelaySettings(rs)
 	}
 	data["RelayBackoff"] = rs.BackoffSeconds
 	data["RelayMaxAttempts"] = rs.MaxAttempts
 	data["RelayDSNDelay"] = rs.DSNDelaySeconds
+	data["RelayLaneHighWeight"] = rs.LaneHighWeight
+	data["RelayLaneNormalWeight"] = rs.LaneNormalWeight
+	data["RelayLaneBulkWeight"] = rs.LaneBulkWeight
+	data["RelayHighBackoff"] = rs.HighBackoffSeconds
+	data["RelayBulkBackoff"] = rs.BulkBackoffSeconds
 }
 
 // addDigestSettings reports the quarantine digest: the stored settings, or the
@@ -545,15 +555,45 @@ func (s *Server) handleUISaveRelay(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, "relay-panel", s.antispamPageData(r, errorNotice("antispam.relayInvalid")))
 		return
 	}
-	if err := s.dir.SetRelaySettings(directory.RelaySettings{
-		BackoffSeconds:  backoff,
-		MaxAttempts:     attempts,
-		DSNDelaySeconds: dsnDelay,
-	}); err != nil {
+	cur, found, gErr := s.dir.GetRelaySettings()
+	if gErr != nil {
+		s.render(w, r, "relay-panel", s.antispamPageData(r, s.failNotice("antispam.relayFailed", gErr)))
+		return
+	}
+	if !found {
+		cur = directory.NormalizeRelaySettings(directory.RelaySettings{
+			BackoffSeconds: directory.DefaultRelayBackoffSeconds,
+			MaxAttempts:    directory.DefaultRelayMaxAttempts,
+		})
+	} else {
+		cur = directory.NormalizeRelaySettings(cur)
+	}
+	next := directory.RelaySettings{
+		BackoffSeconds:     backoff,
+		MaxAttempts:        attempts,
+		DSNDelaySeconds:    dsnDelay,
+		LaneHighWeight:     optionalFormInt(r, "lane_high_weight", cur.LaneHighWeight),
+		LaneNormalWeight:   optionalFormInt(r, "lane_normal_weight", cur.LaneNormalWeight),
+		LaneBulkWeight:     optionalFormInt(r, "lane_bulk_weight", cur.LaneBulkWeight),
+		HighBackoffSeconds: optionalFormInt(r, "high_backoff_seconds", cur.HighBackoffSeconds),
+		BulkBackoffSeconds: optionalFormInt(r, "bulk_backoff_seconds", cur.BulkBackoffSeconds),
+	}
+	if err := directory.ValidateRelaySettings(next); err != nil {
+		s.render(w, r, "relay-panel", s.antispamPageData(r, errorNotice("antispam.relayLaneInvalid")))
+		return
+	}
+	if err := s.dir.SetRelaySettings(next); err != nil {
 		s.render(w, r, "relay-panel", s.antispamPageData(r, s.failNotice("antispam.relayFailed", err)))
 		return
 	}
 	s.render(w, r, "relay-panel", s.antispamPageData(r, okNotice("antispam.relaySaved")))
+}
+
+func optionalFormInt(r *http.Request, name string, fallback int) int {
+	if strings.TrimSpace(r.FormValue(name)) == "" {
+		return fallback
+	}
+	return formInt(r, name)
 }
 
 // handleUISaveDigest persists the quarantine-digest settings (enable, interval in

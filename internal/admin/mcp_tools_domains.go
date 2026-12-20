@@ -26,20 +26,22 @@ type mcpCreateDomainIn struct {
 }
 
 type mcpUpdateDomainIn struct {
-	Domain         string  `json:"domain" jsonschema:"domain name or numeric ID"`
-	Status         *int    `json:"status,omitempty" jsonschema:"domain status (0 active, 1 suspended)"`
-	Homeserver     *int    `json:"homeserver,omitempty" jsonschema:"default backend node ID for new mailboxes (0-255)"`
-	MaxUsers       *int64  `json:"max_users,omitempty" jsonschema:"max users (0 for unlimited)"`
-	OrgID          *int64  `json:"org_id,omitempty" jsonschema:"organization ID"`
-	Title          *string `json:"title,omitempty"`
-	Address        *string `json:"address,omitempty"`
-	AdminName      *string `json:"admin_name,omitempty"`
-	Tel            *string `json:"tel,omitempty"`
-	PlusAddressing *bool   `json:"plus_addressing,omitempty"`
-	MTASTSEnabled  *bool   `json:"mta_sts_enabled,omitempty"`
-	WKDEnabled     *bool   `json:"wkd_enabled,omitempty"`
-	DANEEnabled    *bool   `json:"dane_enabled,omitempty"`
-	SieveRuleMode  *string `json:"sieve_rule_mode,omitempty" jsonschema:"domain sieve order: empty to inherit, sieve_first, sieve_only, or rules_first"`
+	Domain                    string  `json:"domain" jsonschema:"domain name or numeric ID"`
+	Status                    *int    `json:"status,omitempty" jsonschema:"domain status (0 active, 1 suspended)"`
+	Homeserver                *int    `json:"homeserver,omitempty" jsonschema:"default backend node ID for new mailboxes (0-255)"`
+	MaxUsers                  *int64  `json:"max_users,omitempty" jsonschema:"max users (0 for unlimited)"`
+	OrgID                     *int64  `json:"org_id,omitempty" jsonschema:"organization ID"`
+	Title                     *string `json:"title,omitempty"`
+	Address                   *string `json:"address,omitempty"`
+	AdminName                 *string `json:"admin_name,omitempty"`
+	Tel                       *string `json:"tel,omitempty"`
+	PlusAddressing            *bool   `json:"plus_addressing,omitempty"`
+	MTASTSEnabled             *bool   `json:"mta_sts_enabled,omitempty"`
+	WKDEnabled                *bool   `json:"wkd_enabled,omitempty"`
+	DANEEnabled               *bool   `json:"dane_enabled,omitempty"`
+	SieveRuleMode             *string `json:"sieve_rule_mode,omitempty" jsonschema:"domain sieve order: empty to inherit, sieve_first, sieve_only, or rules_first"`
+	DefaultRelayPriority      *int    `json:"default_relay_priority,omitempty" jsonschema:"default RFC 6710 MT-PRIORITY (-9 to 9) for outbound mail from this domain"`
+	ClearDefaultRelayPriority *bool   `json:"clear_default_relay_priority,omitempty" jsonschema:"clear domain default_relay_priority back to inherit"`
 }
 
 type mcpDeleteDomainIn struct {
@@ -614,19 +616,24 @@ func (s *Server) mcpUpdateDomain(sess mcpSession, in mcpUpdateDomainIn) (*mcp.Ca
 	if !directory.ValidDomainSieveRuleMode(sieveMode) {
 		return errResult("invalid sieve_rule_mode"), nil
 	}
+	defaultPrio, pErr := resolveDomainRelayPriorityUpdate(dd.DefaultRelayPriority, in.DefaultRelayPriority, in.ClearDefaultRelayPriority)
+	if pErr != nil {
+		return errResult(pErr.Error()), nil
+	}
 	upd := directory.DomainUpdate{
-		Status:         orKeep(in.Status, dd.Status),
-		Homeserver:     orKeep(in.Homeserver, dd.Homeserver),
-		MaxUser:        orKeep(in.MaxUsers, dd.MaxUser),
-		Title:          orKeep(in.Title, dd.Title),
-		Address:        orKeep(in.Address, dd.Address),
-		AdminName:      orKeep(in.AdminName, dd.AdminName),
-		Tel:            orKeep(in.Tel, dd.Tel),
-		PlusAddressing: orKeep(in.PlusAddressing, dd.PlusAddressing),
-		MTASTSEnabled:  orKeep(in.MTASTSEnabled, dd.MTASTSEnabled),
-		WKDEnabled:     orKeep(in.WKDEnabled, dd.WKDEnabled),
-		DANEEnabled:    orKeep(in.DANEEnabled, dd.DANEEnabled),
-		SieveRuleMode:  sieveMode,
+		Status:               orKeep(in.Status, dd.Status),
+		Homeserver:           orKeep(in.Homeserver, dd.Homeserver),
+		MaxUser:              orKeep(in.MaxUsers, dd.MaxUser),
+		Title:                orKeep(in.Title, dd.Title),
+		Address:              orKeep(in.Address, dd.Address),
+		AdminName:            orKeep(in.AdminName, dd.AdminName),
+		Tel:                  orKeep(in.Tel, dd.Tel),
+		PlusAddressing:       orKeep(in.PlusAddressing, dd.PlusAddressing),
+		MTASTSEnabled:        orKeep(in.MTASTSEnabled, dd.MTASTSEnabled),
+		WKDEnabled:           orKeep(in.WKDEnabled, dd.WKDEnabled),
+		DANEEnabled:          orKeep(in.DANEEnabled, dd.DANEEnabled),
+		SieveRuleMode:        sieveMode,
+		DefaultRelayPriority: defaultPrio,
 	}
 	updated, err := s.dir.UpdateDomain(dd.ID, upd)
 	if err != nil {

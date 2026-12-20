@@ -133,6 +133,8 @@ type session struct {
 	ret            string               // RFC 3461 RET (FULL/HDRS) from MAIL FROM; "" when absent
 	envid          string               // RFC 3461 ENVID from MAIL FROM; "" when absent
 	requireTLS     bool                 // RFC 8689 REQUIRETLS flag carried into relay spool
+	mtPriority     int                  // RFC 6710 MT-PRIORITY (-9..9) supplied on MAIL FROM
+	mtPrioritySet  bool                 // distinguishes explicit MT-PRIORITY=0 from absence
 	authUser       string               // set on a successful AUTH; empty for unauthenticated intake
 	authMailbox    string               // the authenticated user's mailbox store path
 	authservID     string               // authserv-id of this server's Authentication-Results
@@ -308,6 +310,7 @@ func (s *session) Mail(from string, params smtp.MailParams) error {
 	// at the protocol layer; here they are recorded verbatim.
 	s.ret, s.envid = params.RET, params.ENVID
 	s.requireTLS = params.RequireTLS
+	s.mtPriority, s.mtPrioritySet = params.MTPriority, params.MTPrioritySet
 	return nil
 }
 
@@ -956,7 +959,8 @@ func (s *session) emitLocalSuccessDSNs(when time.Time) {
 			logPassFailure("success-dsn", s.from, logging.Fields{"recipient": t.addr}, err)
 			continue
 		}
-		if err := EmitDSNReport(s.accounts, s.spool, s.from, report, when); err != nil {
+		prio := ResolveOutboundPriority(s.from, s.authUser != "", s.mtPriority, s.mtPrioritySet, nil, nil)
+		if err := EmitDSNReportWithPriority(s.accounts, s.spool, s.from, report, when, prio); err != nil {
 			logPassFailure("success-dsn-deliver", s.from, logging.Fields{"recipient": t.addr}, err)
 		} else {
 			traceDSNEmitted(s.traceIDs, t.addr, "success", "local success DSN emitted", when)
@@ -1123,8 +1127,9 @@ func (s *session) queueRelay(raw []byte, received time.Time) error {
 	if s.authUser == "" {
 		enqueue = s.spool.EnqueueForwardWithOptions
 	}
+	prio := ResolveOutboundPriority(s.from, s.authUser != "", s.mtPriority, s.mtPrioritySet, nil, raw)
 	err := enqueueRelayTargetsEncrypted(s.from, s.relayTargets, raw, func(batch []relay.DSNRecipient, body []byte) error {
-		return enqueue(s.from, s.ret, s.envid, batch, body, received, relay.EnqueueOptions{RequireTLS: s.requireTLS})
+		return enqueue(s.from, s.ret, s.envid, batch, body, received, relay.EnqueueOptions{RequireTLS: s.requireTLS, MTPriority: prio})
 	})
 	if err != nil {
 		traceRelayQueued(s.traceIDs, relayAddrs(s.relayTargets), s.requireTLS, s.authUser == "", err, received)
@@ -1148,7 +1153,8 @@ func (s *session) queueForwards(body []byte, received time.Time) error {
 	for _, g := range s.forwards {
 		from := s.forwarding.ReversePath(s.from, g.domain, received)
 		sealed := s.forwarding.Seal(body, g.domain, received)
-		if err := s.spool.EnqueueForwardWithOptions(from, s.ret, s.envid, g.rcpts, sealed, received, relay.EnqueueOptions{RequireTLS: s.requireTLS}); err != nil {
+		prio := ResolveOutboundPriority(s.from, s.authUser != "", s.mtPriority, s.mtPrioritySet, nil, body)
+		if err := s.spool.EnqueueForwardWithOptions(from, s.ret, s.envid, g.rcpts, sealed, received, relay.EnqueueOptions{RequireTLS: s.requireTLS, MTPriority: prio}); err != nil {
 			traceRelayQueued(s.traceIDs, relayAddrs(g.rcpts), s.requireTLS, true, err, received)
 			s.logger.Emit(logging.Event{Level: logging.LevelError, Subsystem: logging.MTA, Name: "forward.fail", RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from, "domain": g.domain, "recipients": len(g.rcpts)}, Err: err.Error()})
 			return &smtp.TempError{Message: "4.3.0 could not queue the message, please retry later"}
@@ -1167,6 +1173,8 @@ func (s *session) Reset() {
 	s.ret = ""
 	s.envid = ""
 	s.requireTLS = false
+	s.mtPriority = 0
+	s.mtPrioritySet = false
 	s.traceIDs = nil
 	s.becOverrides = nil
 }
@@ -1627,15 +1635,13 @@ func outgoingCopies(accounts directory.Accounts, from string, raw []byte) (local
 	return RewriteFromDisplayName(raw, in), RewriteFromDisplayName(raw, ex)
 }
 
-// relayUnresolved spools the recipients that belong to a foreign domain and
-// returns the ones that stay unresolved for the caller to bounce.
-func relayUnresolved(accounts directory.Accounts, spool *relay.Spool, from string,
-	unresolved []string, relayRaw []byte, received time.Time) ([]string, error) {
-	return relayUnresolvedWithTrace(accounts, spool, from, unresolved, relayRaw, received, nil)
-}
-
 func relayUnresolvedWithTrace(accounts directory.Accounts, spool *relay.Spool, from string,
 	unresolved []string, relayRaw []byte, received time.Time, traceIDs map[string]string) ([]string, error) {
+	return relayUnresolvedWithPriority(accounts, spool, from, unresolved, relayRaw, received, traceIDs, nil)
+}
+
+func relayUnresolvedWithPriority(accounts directory.Accounts, spool *relay.Spool, from string,
+	unresolved []string, relayRaw []byte, received time.Time, traceIDs map[string]string, rulePrio *int) ([]string, error) {
 	var external, stuck []string
 	for _, rcpt := range unresolved {
 		if ext, err := isRelayable(accounts, rcpt); err == nil && ext {
@@ -1647,8 +1653,13 @@ func relayUnresolvedWithTrace(accounts directory.Accounts, spool *relay.Spool, f
 	if len(external) == 0 {
 		return stuck, nil
 	}
+	prio := ResolveOutboundPriority(from, true, 0, false, rulePrio, relayRaw)
 	err := enqueueExternalEncrypted(from, external, relayRaw, func(batch []string, body []byte) error {
-		return spool.Enqueue(from, batch, body, received)
+		rcpts := make([]relay.DSNRecipient, len(batch))
+		for i := range batch {
+			rcpts[i] = relay.DSNRecipient{Addr: batch[i]}
+		}
+		return spool.EnqueueDSNWithOptions(from, "", "", rcpts, body, received, relay.EnqueueOptions{MTPriority: prio})
 	})
 	if err != nil {
 		traceRelayQueued(traceIDs, external, false, false, err, received)

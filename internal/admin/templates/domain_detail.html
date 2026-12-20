@@ -69,6 +69,7 @@
 <option value="sieve_only"{{if eq .Domain.SieveRuleMode "sieve_only"}} selected{{end}}>{{t "domainDetail.sieveModeSieveOnly"}}</option>
 <option value="rules_first"{{if eq .Domain.SieveRuleMode "rules_first"}} selected{{end}}>{{t "domainDetail.sieveModeRulesFirst"}}</option>
 </select></label>
+<label>{{t "domainDetail.defaultRelayPriority"}} <input type="number" name="defaultRelayPriority" value="{{.DefaultRelayPriorityValue}}" min="-9" max="9" placeholder="{{t "domainDetail.relayPriorityInherit"}}"></label>
 <label class="check"><input type="checkbox" name="plusAddressing" value="1" {{if .Domain.PlusAddressing}}checked{{end}}> {{t "domainDetail.plusAddressing"}}</label>
 <label class="check"><input type="checkbox" name="mtaSTSEnabled" value="1" {{if .Domain.MTASTSEnabled}}checked{{end}}> {{t "domainDetail.mtaSTS"}}</label>
 <label class="check"><input type="checkbox" name="wkdEnabled" value="1" {{if .Domain.WKDEnabled}}checked{{end}}> {{t "domainDetail.wkdEnabled"}}</label>

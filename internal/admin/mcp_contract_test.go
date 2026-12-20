@@ -1872,6 +1872,9 @@ func (e *contractEnv) runOpsToolContracts() {
 	if err := json.Unmarshal([]byte(mqRaw), &qItems); err != nil || len(qItems) < 2 {
 		e.t.Fatalf("mailq unexpected: err=%v body=%s", err, mqRaw)
 	}
+	e.callOK("mailq_summary", nil)
+	e.callOK("reprioritize_queue_item", map[string]any{"id": fmt.Sprintf("%d", qItems[0].RecipientID), "priority": 6})
+	e.callOK("mailq", map[string]any{"lane": "high"})
 	e.callOK("flush_queue", map[string]any{"id": fmt.Sprintf("%d", qItems[0].RecipientID)})
 	e.callOK("delete_queue_item", map[string]any{"id": fmt.Sprintf("%d", qItems[1].RecipientID)})
 

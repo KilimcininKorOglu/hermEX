@@ -20,13 +20,15 @@ type stubDrainMailq struct {
 	flushed int
 }
 
-func (m *stubDrainMailq) List() ([]relay.QueueEntry, error)  { return m.entries, nil }
-func (m *stubDrainMailq) Stats() (relay.QueueSummary, error) { return m.stats, nil }
+func (m *stubDrainMailq) List() ([]relay.QueueEntry, error)           { return m.entries, nil }
+func (m *stubDrainMailq) ListLane(string) ([]relay.QueueEntry, error) { return m.entries, nil }
+func (m *stubDrainMailq) Stats() (relay.QueueSummary, error)          { return m.stats, nil }
 func (m *stubDrainMailq) RetryNow(int64) error {
 	m.flushed++
 	return nil
 }
-func (m *stubDrainMailq) Delete(int64) error { return nil }
+func (m *stubDrainMailq) Reprioritize(int64, int) error { return nil }
+func (m *stubDrainMailq) Delete(int64) error            { return nil }
 
 func newPodDrainTestServer(t *testing.T, mq MailQueue) (*Server, *fakeDir, *httptest.Server) {
 	t.Helper()

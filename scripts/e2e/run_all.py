@@ -71,6 +71,7 @@ ALL_SUITES = (
     "declarative_config",
     "deliverability_tls_observatory",
     "mobile_push",
+    "priority_relay_lanes",
 )
 
 ADMIN_REQUIRED_SUITES = frozenset({
@@ -120,6 +121,7 @@ ADMIN_REQUIRED_SUITES = frozenset({
     "deliverability_tls_observatory",
     "mobile_push",
     "smime_lifecycle_gateway",
+    "priority_relay_lanes",
 })
 
 HOST_SUITES = {"smtp": "smtp_test.py", "imap": "imap_test.py", "pop3": "pop3_test.py", "sieve": "sieve_test.py"}
@@ -207,6 +209,7 @@ def build_admin_suite_cmd(suite: str, args: argparse.Namespace, e2e_dir: Path) -
         "deliverability_tls_observatory": (["deliverability_tls_observatory_test.py", "--admin-url", args.admin_url], []),
         "mobile_push": (["mobile_push_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
         "smime_lifecycle_gateway": (["smime_lifecycle_gateway_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
+        "priority_relay_lanes": (["priority_relay_lanes_test.py", "--host", args.host, "--admin-url", args.admin_url], []),
     }
     head, tail = specs[suite]
     return base + [str(e2e_dir / head[0])] + head[1:] + tail + adm + ins

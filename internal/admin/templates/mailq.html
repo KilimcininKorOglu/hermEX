@@ -13,25 +13,46 @@
 
 {{define "mailq-panel"}}
 {{if .Error}}<p class="error">{{t .Error}}</p>{{end}}
+<div class="stats">
+<div class="stat"><span class="num">{{.Summary.HighCount}}</span><span class="label">{{t "mailq.laneHigh"}}</span></div>
+<div class="stat"><span class="num">{{.Summary.NormalCount}}</span><span class="label">{{t "mailq.laneNormal"}}</span></div>
+<div class="stat"><span class="num">{{.Summary.BulkCount}}</span><span class="label">{{t "mailq.laneBulk"}}</span></div>
+<div class="stat"><span class="num">{{.Summary.Total}}</span><span class="label">{{t "mailq.laneTotal"}}</span></div>
+</div>
+<form class="toolbar" hx-get="/admin/ui/mailq/panel" hx-target="#mailq-panel" hx-swap="innerHTML">
+<label>{{t "mailq.colLane"}}
+<select name="lane">
+<option value=""{{if eq .Lane ""}} selected{{end}}>{{t "mailq.laneAll"}}</option>
+<option value="high"{{if eq .Lane "high"}} selected{{end}}>{{t "mailq.laneHigh"}}</option>
+<option value="normal"{{if eq .Lane "normal"}} selected{{end}}>{{t "mailq.laneNormal"}}</option>
+<option value="bulk"{{if eq .Lane "bulk"}} selected{{end}}>{{t "mailq.laneBulk"}}</option>
+</select></label>
+<button type="submit" class="secondary">{{t "mailq.filter"}}</button>
+</form>
 <table class="grid">
-<thead><tr><th>{{t "mailq.colMessage"}}</th><th>{{t "mailq.colStatus"}}</th><th>{{t "mailq.colEnqueued"}}</th><th>{{t "mailq.colLastError"}}</th><th></th></tr></thead>
+<thead><tr><th>{{t "mailq.colMessage"}}</th><th>{{t "mailq.colLane"}}</th><th>{{t "mailq.colStatus"}}</th><th>{{t "mailq.colEnqueued"}}</th><th>{{t "mailq.colLastError"}}</th><th></th></tr></thead>
 <tbody>
 {{range .Queue}}<tr>
 <td>{{.Recipient}}<small>{{t "mailq.fromSize" .From (t .Size)}}</small></td>
+<td><span class="status{{if eq .PriorityLane "high"}} status-warn{{else if eq .PriorityLane "bulk"}} status-off{{end}}">{{if eq .PriorityLane "high"}}{{t "mailq.laneHigh"}}{{else if eq .PriorityLane "bulk"}}{{t "mailq.laneBulk"}}{{else}}{{t "mailq.laneNormal"}}{{end}}</span><small>{{t "mailq.priorityValue" .MTPriority}}</small></td>
 <td><span class="status{{if eq .Status "Deferred"}} status-warn{{else if or (eq .Status "Interrupted") (eq .Status "Held")}} status-off{{end}}">{{if eq .Status "Deferred"}}{{t "mailq.statusDeferred"}}{{else if eq .Status "Interrupted"}}{{t "mailq.statusInterrupted"}}{{else if eq .Status "Held"}}{{t "mailq.statusHeld"}}{{else if eq .Status "Pending"}}{{t "mailq.statusPending"}}{{else}}{{.Status}}{{end}}</span><small>{{if eq .Attempts 1}}{{t "mailq.tryOne" .Attempts}}{{else}}{{t "mailq.tryMany" .Attempts}}{{end}}</small></td>
 <td class="nowrap">{{template "when" .Enqueued}}{{if .NextAttempt.ISO}}<small>{{t "mailq.nextRetry"}} {{template "when" .NextAttempt}}</small>{{end}}</td>
 <td><small>{{.LastError}}</small></td>
 <td class="actions">
 {{if $.CanOperate}}
+<form hx-post="/admin/ui/mailq/priority" hx-target="#mailq-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="lane" value="{{$.Lane}}">
+<input type="number" name="priority" value="{{.MTPriority}}" min="-9" max="9" aria-label="{{t "mailq.setPriority"}}">
+<button type="submit" class="secondary">{{t "mailq.setPriority"}}</button></form>
 <form hx-post="/admin/ui/mailq/retry" hx-target="#mailq-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
-<input type="hidden" name="id" value="{{.ID}}"><button type="submit" class="secondary">{{t "mailq.flush"}}</button></form>
+<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="lane" value="{{$.Lane}}"><button type="submit" class="secondary">{{t "mailq.flush"}}</button></form>
 <form hx-post="/admin/ui/mailq/delete" hx-target="#mailq-panel" hx-swap="innerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'
       hx-confirm="{{t "mailq.confirmDelete" .Recipient}}">
-<input type="hidden" name="id" value="{{.ID}}"><button type="submit" class="danger">{{t "mailq.delete"}}</button></form>
+<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="lane" value="{{$.Lane}}"><button type="submit" class="danger">{{t "mailq.delete"}}</button></form>
 {{end}}
 </td>
 </tr>
-{{else}}<tr><td colspan="5" class="empty">{{t "mailq.empty"}}</td></tr>
+{{else}}<tr><td colspan="6" class="empty">{{t "mailq.empty"}}</td></tr>
 {{end}}
 </tbody>
 </table>

@@ -29,7 +29,7 @@ type EvalInput struct {
 }
 
 // DeliveryItem describes one permitted or redirected delivery target together
-// with the accumulated add_header and disclaimer operations for that recipient copy.
+// with the accumulated add_header, disclaimer, and priority operations for that recipient copy.
 type DeliveryItem struct {
 	Target        string
 	OrigRecipient string
@@ -37,6 +37,7 @@ type DeliveryItem struct {
 	IsBCC         bool
 	AddHeaders    []directory.HeaderOp
 	Disclaimers   []directory.AppliedDisclaimer
+	MTPriority    *int
 }
 
 // BlockedItem describes a recipient rejected by a block rule.
@@ -191,6 +192,7 @@ type recipientState struct {
 	terminated    bool
 	headers       []directory.HeaderOp
 	disclaimers   []directory.AppliedDisclaimer
+	mtPriority    *int
 	bccs          []string
 	blocked       *BlockedItem
 	dropped       *DroppedItem
@@ -245,6 +247,10 @@ func applyRuleToState(r directory.TransportRule, st *recipientState) {
 			Op:       *r.Actions.Disclaimer,
 		})
 	}
+	if r.Actions.SetMTPriority != nil {
+		p := *r.Actions.SetMTPriority
+		st.mtPriority = &p
+	}
 	st.bccs = append(st.bccs, r.Actions.BccTo...)
 	if len(r.Actions.RedirectTo) > 0 {
 		st.activeTarget = r.Actions.RedirectTo[0]
@@ -291,6 +297,7 @@ func (c *evalCtx) appendExtraTargets(st *recipientState, res *EvalResult) {
 			IsBCC:         true,
 			AddHeaders:    cloneHeaderOps(st.headers),
 			Disclaimers:   cloneDisclaimers(st.disclaimers),
+			MTPriority:    cloneIntPtr(st.mtPriority),
 		})
 	}
 }
@@ -325,6 +332,7 @@ func (c *evalCtx) finalizePrimaryRecipient(st *recipientState, rcptDom domainMet
 				IsRedirect:    true,
 				AddHeaders:    cloneHeaderOps(st.headers),
 				Disclaimers:   cloneDisclaimers(st.disclaimers),
+				MTPriority:    cloneIntPtr(st.mtPriority),
 			})
 		}
 	default:
@@ -333,8 +341,17 @@ func (c *evalCtx) finalizePrimaryRecipient(st *recipientState, rcptDom domainMet
 			OrigRecipient: st.origTarget,
 			AddHeaders:    cloneHeaderOps(st.headers),
 			Disclaimers:   cloneDisclaimers(st.disclaimers),
+			MTPriority:    cloneIntPtr(st.mtPriority),
 		})
 	}
+}
+
+func cloneIntPtr(p *int) *int {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
 }
 
 func (c *evalCtx) canRedirectPrimary(target string) bool {

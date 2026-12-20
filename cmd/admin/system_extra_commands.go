@@ -920,28 +920,60 @@ func runSetAutoReplySettings(c *cmdContext) {
 }
 
 func parseRelaySettingFlag(arg string, st *directory.RelaySettings) error {
+	if handled, err := parseRelayRetryFlag(arg, st); handled {
+		return err
+	}
+	if handled, err := parseRelayLaneFlag(arg, st); handled {
+		return err
+	}
+	return fmt.Errorf("unknown option %q", arg)
+}
+
+func parseRelayRetryFlag(arg string, st *directory.RelaySettings) (bool, error) {
 	switch {
 	case strings.HasPrefix(arg, "--backoff="):
-		n, err := strconv.Atoi(strings.TrimPrefix(arg, "--backoff="))
-		if err != nil || n < 1 {
-			return fmt.Errorf("invalid backoff %q", arg)
-		}
-		st.BackoffSeconds = n
+		return true, parseRelayPosFlag(arg, "--backoff=", &st.BackoffSeconds)
 	case strings.HasPrefix(arg, "--attempts="):
-		n, err := strconv.Atoi(strings.TrimPrefix(arg, "--attempts="))
-		if err != nil || n < 1 {
-			return fmt.Errorf("invalid attempts %q", arg)
-		}
-		st.MaxAttempts = n
+		return true, parseRelayPosFlag(arg, "--attempts=", &st.MaxAttempts)
 	case strings.HasPrefix(arg, "--dsn-delay="):
-		n, err := strconv.Atoi(strings.TrimPrefix(arg, "--dsn-delay="))
-		if err != nil || n < 0 {
-			return fmt.Errorf("invalid dsn-delay %q", arg)
-		}
-		st.DSNDelaySeconds = n
+		return true, parseRelayNonNegFlag(arg, "--dsn-delay=", &st.DSNDelaySeconds)
 	default:
-		return fmt.Errorf("unknown option %q", arg)
+		return false, nil
 	}
+}
+
+func parseRelayLaneFlag(arg string, st *directory.RelaySettings) (bool, error) {
+	switch {
+	case strings.HasPrefix(arg, "--high-weight="):
+		return true, parseRelayNonNegFlag(arg, "--high-weight=", &st.LaneHighWeight)
+	case strings.HasPrefix(arg, "--normal-weight="):
+		return true, parseRelayNonNegFlag(arg, "--normal-weight=", &st.LaneNormalWeight)
+	case strings.HasPrefix(arg, "--bulk-weight="):
+		return true, parseRelayNonNegFlag(arg, "--bulk-weight=", &st.LaneBulkWeight)
+	case strings.HasPrefix(arg, "--high-backoff="):
+		return true, parseRelayPosFlag(arg, "--high-backoff=", &st.HighBackoffSeconds)
+	case strings.HasPrefix(arg, "--bulk-backoff="):
+		return true, parseRelayPosFlag(arg, "--bulk-backoff=", &st.BulkBackoffSeconds)
+	default:
+		return false, nil
+	}
+}
+
+func parseRelayNonNegFlag(arg, prefix string, dst *int) error {
+	n, err := strconv.Atoi(strings.TrimPrefix(arg, prefix))
+	if err != nil || n < 0 {
+		return fmt.Errorf("invalid %s", arg)
+	}
+	*dst = n
+	return nil
+}
+
+func parseRelayPosFlag(arg, prefix string, dst *int) error {
+	n, err := strconv.Atoi(strings.TrimPrefix(arg, prefix))
+	if err != nil || n < 1 {
+		return fmt.Errorf("invalid %s", arg)
+	}
+	*dst = n
 	return nil
 }
 
@@ -951,10 +983,18 @@ func runSetRelaySettings(c *cmdContext) {
 		log.Fatalf("hermex-admin: set-relay-settings: %v", err)
 	}
 	if !found {
-		st = directory.RelaySettings{BackoffSeconds: 300, MaxAttempts: 10}
+		st = directory.NormalizeRelaySettings(directory.RelaySettings{
+			BackoffSeconds: directory.DefaultRelayBackoffSeconds,
+			MaxAttempts:    directory.DefaultRelayMaxAttempts,
+		})
+	} else {
+		st = directory.NormalizeRelaySettings(st)
 	}
 	if len(c.args) == 1 {
-		outf("relay settings: backoff=%ds max_attempts=%d dsn_delay=%ds (configured=%t)\n", st.BackoffSeconds, st.MaxAttempts, st.DSNDelaySeconds, found)
+		outf("relay settings: backoff=%ds max_attempts=%d dsn_delay=%ds weights=%d/%d/%d high_backoff=%ds bulk_backoff=%ds (configured=%t)\n",
+			st.BackoffSeconds, st.MaxAttempts, st.DSNDelaySeconds,
+			st.LaneHighWeight, st.LaneNormalWeight, st.LaneBulkWeight,
+			st.HighBackoffSeconds, st.BulkBackoffSeconds, found)
 		return
 	}
 	for idx := range c.args[1:] {
@@ -962,10 +1002,16 @@ func runSetRelaySettings(c *cmdContext) {
 			log.Fatalf("hermex-admin: set-relay-settings: %v", err)
 		}
 	}
+	if err := directory.ValidateRelaySettings(st); err != nil {
+		log.Fatalf("hermex-admin: set-relay-settings: %v", err)
+	}
 	if err := c.dir.SetRelaySettings(st); err != nil {
 		log.Fatalf("hermex-admin: set-relay-settings: %v", err)
 	}
-	outf("relay settings updated: backoff=%ds max_attempts=%d dsn_delay=%ds\n", st.BackoffSeconds, st.MaxAttempts, st.DSNDelaySeconds)
+	outf("relay settings updated: backoff=%ds max_attempts=%d dsn_delay=%ds weights=%d/%d/%d high_backoff=%ds bulk_backoff=%ds\n",
+		st.BackoffSeconds, st.MaxAttempts, st.DSNDelaySeconds,
+		st.LaneHighWeight, st.LaneNormalWeight, st.LaneBulkWeight,
+		st.HighBackoffSeconds, st.BulkBackoffSeconds)
 }
 
 func validateDigestSettings(st directory.DigestSettings) error {

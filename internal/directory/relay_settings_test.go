@@ -27,7 +27,7 @@ func TestRelaySettingsRoundTrip(t *testing.T) {
 		t.Fatalf("Get on empty = %+v found %v err %v, want zero not found", empty, found, err)
 	}
 
-	want := RelaySettings{BackoffSeconds: 120, MaxAttempts: 5, DSNDelaySeconds: 14400}
+	want := NormalizeRelaySettings(RelaySettings{BackoffSeconds: 120, MaxAttempts: 5, DSNDelaySeconds: 14400})
 	if err := d.SetRelaySettings(want); err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestRelaySettingsRoundTrip(t *testing.T) {
 // at once, and a zero backoff retries in a tight loop.
 func TestRelaySettingsRefuseANonPositiveValue(t *testing.T) {
 	d := setupRelaySettings(t)
-	want := RelaySettings{BackoffSeconds: 120, MaxAttempts: 5, DSNDelaySeconds: 3600}
+	want := NormalizeRelaySettings(RelaySettings{BackoffSeconds: 120, MaxAttempts: 5, DSNDelaySeconds: 3600})
 	mustNoErr(t, "save the starting settings", d.SetRelaySettings(want))
 	for _, bad := range []RelaySettings{
 		{BackoffSeconds: 0, MaxAttempts: 5},

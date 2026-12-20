@@ -96,16 +96,17 @@ type AppliedDisclaimer struct {
 
 // TransportRuleActions defines the enforcement actions applied when a rule matches.
 type TransportRuleActions struct {
-	Block        bool          `json:"block,omitempty" yaml:"block,omitempty"`
-	RejectReason string        `json:"reject_reason,omitempty" yaml:"reject_reason,omitempty"`
-	Drop         bool          `json:"drop,omitempty" yaml:"drop,omitempty"`
-	RedirectTo   []string      `json:"redirect_to,omitempty" yaml:"redirect_to,omitempty"`
-	BccTo        []string      `json:"bcc_to,omitempty" yaml:"bcc_to,omitempty"`
-	AddHeaders   []HeaderOp    `json:"add_headers,omitempty" yaml:"add_headers,omitempty"`
-	Disclaimer   *DisclaimerOp `json:"disclaimer,omitempty" yaml:"disclaimer,omitempty"`
-	Moderate     bool          `json:"moderate,omitempty" yaml:"moderate,omitempty"`
-	Moderators   []string      `json:"moderators,omitempty" yaml:"moderators,omitempty"`
-	ExpireHours  *int          `json:"expire_hours,omitempty" yaml:"expire_hours,omitempty"`
+	Block         bool          `json:"block,omitempty" yaml:"block,omitempty"`
+	RejectReason  string        `json:"reject_reason,omitempty" yaml:"reject_reason,omitempty"`
+	Drop          bool          `json:"drop,omitempty" yaml:"drop,omitempty"`
+	RedirectTo    []string      `json:"redirect_to,omitempty" yaml:"redirect_to,omitempty"`
+	BccTo         []string      `json:"bcc_to,omitempty" yaml:"bcc_to,omitempty"`
+	AddHeaders    []HeaderOp    `json:"add_headers,omitempty" yaml:"add_headers,omitempty"`
+	Disclaimer    *DisclaimerOp `json:"disclaimer,omitempty" yaml:"disclaimer,omitempty"`
+	Moderate      bool          `json:"moderate,omitempty" yaml:"moderate,omitempty"`
+	Moderators    []string      `json:"moderators,omitempty" yaml:"moderators,omitempty"`
+	ExpireHours   *int          `json:"expire_hours,omitempty" yaml:"expire_hours,omitempty"`
+	SetMTPriority *int          `json:"set_mt_priority,omitempty" yaml:"set_mt_priority,omitempty"`
 }
 
 // TransportRule is one persisted mail flow rule.
@@ -385,6 +386,9 @@ func validateRejectAndExpire(a TransportRuleActions) error {
 	if a.ExpireHours != nil && (*a.ExpireHours < 0 || *a.ExpireHours > maxRuleExpireHour) {
 		return fmt.Errorf("directory: expire_hours must be between 0 and %d", maxRuleExpireHour)
 	}
+	if a.SetMTPriority != nil && (*a.SetMTPriority < -9 || *a.SetMTPriority > 9) {
+		return fmt.Errorf("directory: set_mt_priority must be between -9 and 9")
+	}
 	return nil
 }
 
@@ -418,7 +422,7 @@ func countTerminalActions(a TransportRuleActions) int {
 }
 
 func hasDeliveryActionMod(a TransportRuleActions) bool {
-	return len(a.RedirectTo) > 0 || len(a.BccTo) > 0 || len(a.AddHeaders) > 0 || a.Disclaimer != nil
+	return len(a.RedirectTo) > 0 || len(a.BccTo) > 0 || len(a.AddHeaders) > 0 || a.Disclaimer != nil || a.SetMTPriority != nil
 }
 
 func validateDisclaimerOp(d *DisclaimerOp) error {

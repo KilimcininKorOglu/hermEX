@@ -145,6 +145,11 @@
 <label>{{t "antispam.backoff"}} <input type="number" name="backoff" value="{{.RelayBackoff}}" min="1" data-duration></label>
 <label>{{t "antispam.attempts"}} <input type="number" name="attempts" value="{{.RelayMaxAttempts}}" min="1"></label>
 <label>{{t "antispam.dsnDelay"}}{{template "help" "help.antispam.dsnDelay"}} <input type="number" name="dsn_delay_seconds" value="{{.RelayDSNDelay}}" min="0" data-duration></label>
+<label>{{t "antispam.laneHighWeight"}} <input type="number" name="lane_high_weight" value="{{.RelayLaneHighWeight}}" min="0"></label>
+<label>{{t "antispam.laneNormalWeight"}} <input type="number" name="lane_normal_weight" value="{{.RelayLaneNormalWeight}}" min="0"></label>
+<label>{{t "antispam.laneBulkWeight"}} <input type="number" name="lane_bulk_weight" value="{{.RelayLaneBulkWeight}}" min="0"></label>
+<label>{{t "antispam.highBackoff"}} <input type="number" name="high_backoff_seconds" value="{{.RelayHighBackoff}}" min="1" data-duration></label>
+<label>{{t "antispam.bulkBackoff"}} <input type="number" name="bulk_backoff_seconds" value="{{.RelayBulkBackoff}}" min="1" data-duration></label>
 <button type="submit">{{t "antispam.saveSettings"}}</button>
 </form>
 {{end}}

@@ -151,6 +151,7 @@ type Worker struct {
 	maxAttemptsOverride atomic.Int64
 	dsnDelayOverride    atomic.Int64
 	dsnDelaySet         atomic.Bool
+	lanePolicyOverride  atomic.Pointer[LanePolicy]
 
 	// GatewayDialer opens a connection to a gateway's "host:port"; nil dials TCP with
 	// the worker's dial timeout. Injected so tests can redirect a gateway to a local
@@ -291,6 +292,20 @@ func (w *Worker) SetRetryPolicy(backoff time.Duration, maxAttempts int) {
 	if maxAttempts > 0 {
 		w.maxAttemptsOverride.Store(int64(maxAttempts))
 	}
+}
+
+// SetLanePolicy updates weighted priority-lane claim quotas and per-lane retry
+// backoffs atomically without restarting the worker.
+func (w *Worker) SetLanePolicy(pol LanePolicy) {
+	norm := NormalizeLanePolicy(pol)
+	w.lanePolicyOverride.Store(&norm)
+}
+
+func (w *Worker) lanePolicy() LanePolicy {
+	if p := w.lanePolicyOverride.Load(); p != nil {
+		return *p
+	}
+	return DefaultLanePolicy()
 }
 
 const defaultDSNDelay = 4 * time.Hour
@@ -482,7 +497,10 @@ func (w *Worker) ProcessDue(ctx context.Context, now time.Time) (sent int, err e
 	if err := w.resolveUnsettled(ctx, now); err != nil {
 		return 0, err
 	}
-	items, err := w.Spool.Claim(now, batch)
+	if sum, serr := w.Spool.QueueStats(); serr == nil {
+		observability.SetRelayLaneQueueDepth(sum.HighCount, sum.NormalCount, sum.BulkCount)
+	}
+	items, err := w.Spool.ClaimWithPolicy(now, batch, w.lanePolicy())
 	if err != nil {
 		return 0, err
 	}
@@ -621,8 +639,16 @@ func (w *Worker) settleDelivered(it Item) error {
 		return se
 	}
 	observability.RecordRelayDelivery("delivered", rcptDomain(it.Recipient))
+	observability.RecordRelayLaneDelivery(itemLane(it), "delivered")
 	w.log(logging.LevelInfo, "relay.sent", it, nil)
 	return nil
+}
+
+func itemLane(it Item) string {
+	if it.PriorityLane != "" {
+		return it.PriorityLane
+	}
+	return LaneForPriority(it.MTPriority)
 }
 
 // settleFailure settles a recipient delivery answered with an error: give up on a
@@ -632,14 +658,16 @@ func (w *Worker) settleFailure(it Item, now time.Time, e error, out deliverOutco
 	code := smtpCodeOf(e)
 	if isPermanent(e) || it.Attempts+1 >= w.maxAttempts() {
 		w.emitAttempt(it, out, "bounce", "bounced", code, e.Error(), now)
+		observability.RecordRelayLaneDelivery(itemLane(it), "bounced")
 		return w.settleGiveUp(it, now, e)
 	}
 	w.emitAttempt(it, out, "relay_deferred", "deferred", code, e.Error(), now)
-	if re := w.Spool.Retry(it.RecipientID, now.Add(w.retryDelay(it.Attempts)), e.Error()); re != nil {
+	if re := w.Spool.Retry(it.RecipientID, now.Add(w.retryDelayForLane(itemLane(it), it.Attempts)), e.Error()); re != nil {
 		return re
 	}
 	w.maybeNotifyDelay(it, now, e)
 	observability.RecordRelayDelivery("deferred", rcptDomain(it.Recipient))
+	observability.RecordRelayLaneDelivery(itemLane(it), "deferred")
 	w.log(logging.LevelWarn, "relay.defer", it, e)
 	return nil
 }
@@ -782,12 +810,25 @@ func (w *Worker) maxAttempts() int {
 // retryDelay is the wait before the next attempt: the base backoff doubled once
 // per attempt already made, capped so it cannot overflow or grow without bound.
 func (w *Worker) retryDelay(attempts int) time.Duration {
-	base := time.Duration(w.backoffOverride.Load())
-	if base <= 0 {
-		base = w.Backoff
-	}
-	if base <= 0 {
-		base = defaultBackoff
+	return w.retryDelayForLane(LaneNormal, attempts)
+}
+
+func (w *Worker) retryDelayForLane(lane string, attempts int) time.Duration {
+	pol := w.lanePolicy()
+	var base time.Duration
+	switch lane {
+	case LaneHigh:
+		base = pol.HighBackoff
+	case LaneBulk:
+		base = pol.BulkBackoff
+	default:
+		base = time.Duration(w.backoffOverride.Load())
+		if base <= 0 {
+			base = w.Backoff
+		}
+		if base <= 0 {
+			base = defaultBackoff
+		}
 	}
 	d := base << attempts
 	if d <= 0 || d > maxBackoff {
@@ -1474,6 +1515,9 @@ func buildMailFromCmd(c *smtp.Client, it Item, remoteDSN bool) string {
 	}
 	if it.RequireTLS {
 		parts = append(parts, " REQUIRETLS")
+	}
+	if hasExt(c, "MT-PRIORITY") {
+		parts = append(parts, fmt.Sprintf(" MT-PRIORITY=%d", ClampPriority(it.MTPriority)))
 	}
 	if remoteDSN {
 		if it.RET != "" {

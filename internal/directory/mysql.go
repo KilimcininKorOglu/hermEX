@@ -1068,6 +1068,7 @@ type DomainDetail struct {
 	DefaultRetentionPolicyID int64
 	ACMEDNSProviderID        *int64
 	ACMEWildcard             *bool
+	DefaultRelayPriority     *int
 }
 
 // DomainUpdate carries the editable fields of a domain. Status is domain_status
@@ -1089,6 +1090,7 @@ type DomainUpdate struct {
 	DefaultRetentionPolicyID int64
 	ACMEDNSProviderID        *int64
 	ACMEWildcard             *bool
+	DefaultRelayPriority     *int
 }
 
 // GetDomain returns a domain's full record plus its active/inactive/virtual user
@@ -1100,7 +1102,7 @@ type DomainUpdate struct {
 func (d *SQLDirectory) GetDomain(id int64) (DomainDetail, bool, error) {
 	var dd DomainDetail
 	var plusVal, mtaSTSVal, wkdVal, daneVal int
-	var defaultRetID, acmeProviderID, acmeWildcard sql.NullInt64
+	var defaultRetID, acmeProviderID, acmeWildcard, defaultRelayPrio sql.NullInt64
 	err := d.db.QueryRow(`
 SELECT d.id, d.domainname, d.org_id, d.domain_status, d.homeserver, d.homedir,
        d.max_user, d.title, d.address, d.admin_name, d.tel,
@@ -1108,7 +1110,7 @@ SELECT d.id, d.domainname, d.org_id, d.domain_status, d.homeserver, d.homedir,
        COALESCE(SUM(CASE WHEN (u.address_status & 15) NOT IN (0, 4) AND u.maildir <> '' THEN 1 ELSE 0 END), 0),
        COALESCE(SUM(CASE WHEN (u.address_status & 15) = 4 OR u.maildir = '' THEN 1 ELSE 0 END), 0),
        d.plus_addressing, d.mta_sts_enabled, d.wkd_enabled, d.dane_enabled, d.sieve_rule_mode, d.default_retention_policy_id,
-       d.acme_dns_provider_id, d.acme_wildcard
+       d.acme_dns_provider_id, d.acme_wildcard, d.default_relay_priority
   FROM domains d LEFT JOIN users u ON u.domain_id = d.id
  WHERE d.id = ?
  GROUP BY d.id`, id).Scan(
@@ -1116,7 +1118,7 @@ SELECT d.id, d.domainname, d.org_id, d.domain_status, d.homeserver, d.homedir,
 		&dd.MaxUser, &dd.Title, &dd.Address, &dd.AdminName, &dd.Tel,
 		&dd.ActiveUsers, &dd.InactiveUsers, &dd.VirtualUsers,
 		&plusVal, &mtaSTSVal, &wkdVal, &daneVal, &dd.SieveRuleMode, &defaultRetID,
-		&acmeProviderID, &acmeWildcard)
+		&acmeProviderID, &acmeWildcard, &defaultRelayPrio)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DomainDetail{}, false, nil
 	}
@@ -1130,6 +1132,10 @@ SELECT d.id, d.domainname, d.org_id, d.domain_status, d.homeserver, d.homedir,
 	dd.DefaultRetentionPolicyID = defaultRetID.Int64
 	dd.ACMEDNSProviderID = nullableInt64Ptr(acmeProviderID)
 	dd.ACMEWildcard = nullableBoolPtr(acmeWildcard)
+	if defaultRelayPrio.Valid {
+		v := int(defaultRelayPrio.Int64)
+		dd.DefaultRelayPriority = &v
+	}
 	return dd, true, nil
 }
 
@@ -1145,6 +1151,16 @@ func validateDomainUpdate(u DomainUpdate) error {
 	}
 	if !ValidDomainSieveRuleMode(u.SieveRuleMode) {
 		return fmt.Errorf("directory: invalid domain sieve rule mode %q", u.SieveRuleMode)
+	}
+	return validateDomainRelayPriority(u.DefaultRelayPriority)
+}
+
+func validateDomainRelayPriority(p *int) error {
+	if p == nil {
+		return nil
+	}
+	if *p < -9 || *p > 9 {
+		return fmt.Errorf("directory: default_relay_priority %d must be between -9 and 9", *p)
 	}
 	return nil
 }
@@ -1178,10 +1194,14 @@ func (d *SQLDirectory) UpdateDomain(id int64, u DomainUpdate) (bool, error) {
 	mtaSTSVal := boolToInt(u.MTASTSEnabled)
 	wkdVal := boolToInt(u.WKDEnabled)
 	daneVal := boolToInt(u.DANEEnabled)
+	var defaultRelayPrio sql.NullInt64
+	if u.DefaultRelayPriority != nil {
+		defaultRelayPrio = sql.NullInt64{Int64: int64(*u.DefaultRelayPriority), Valid: true}
+	}
 	res, execErr := d.db.Exec(
-		`UPDATE domains SET domain_status = ?, homeserver = ?, max_user = ?, title = ?, address = ?, admin_name = ?, tel = ?, plus_addressing = ?, mta_sts_enabled = ?, wkd_enabled = ?, dane_enabled = ?, sieve_rule_mode = ?
+		`UPDATE domains SET domain_status = ?, homeserver = ?, max_user = ?, title = ?, address = ?, admin_name = ?, tel = ?, plus_addressing = ?, mta_sts_enabled = ?, wkd_enabled = ?, dane_enabled = ?, sieve_rule_mode = ?, default_relay_priority = ?
 		  WHERE id = ?`,
-		u.Status, u.Homeserver, u.MaxUser, u.Title, u.Address, u.AdminName, u.Tel, plusVal, mtaSTSVal, wkdVal, daneVal, strings.TrimSpace(u.SieveRuleMode), id)
+		u.Status, u.Homeserver, u.MaxUser, u.Title, u.Address, u.AdminName, u.Tel, plusVal, mtaSTSVal, wkdVal, daneVal, strings.TrimSpace(u.SieveRuleMode), defaultRelayPrio, id)
 	if execErr != nil {
 		return false, execErr
 	}

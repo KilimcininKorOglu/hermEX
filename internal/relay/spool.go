@@ -80,6 +80,10 @@ type Item struct {
 	ENVID string
 	// RequireTLS preserves RFC 8689 REQUIRETLS across outbound delivery hops.
 	RequireTLS bool
+	// MTPriority preserves RFC 6710 MT-PRIORITY (-9..9) across outbound hops.
+	MTPriority int
+	// PriorityLane stores the derived relay lane ("high", "normal", "bulk").
+	PriorityLane string
 	// EnqueuedAt records when the spool first accepted this message.
 	EnqueuedAt time.Time
 	// DelayNotified records whether a RFC 3461/3464 delayed DSN has already
@@ -91,9 +95,10 @@ type Item struct {
 	Delivered bool
 }
 
-// EnqueueOptions carries transport security flags attached at submission time.
+// EnqueueOptions carries transport security and priority flags attached at submission time.
 type EnqueueOptions struct {
 	RequireTLS bool
+	MTPriority int
 }
 
 // DSNRecipient is one external recipient together with its RFC 3461 per-recipient
@@ -128,15 +133,20 @@ type QueueEntry struct {
 	Interrupted bool
 	// Held marks a recipient parked after a fault inside this server (Hold). It is
 	// not retried until an administrator releases it with RetryNow.
-	Held bool
+	Held         bool
+	MTPriority   int
+	PriorityLane string
 }
 
-// QueueSummary aggregates outbound relay spool counts and oldest message age.
+// QueueSummary aggregates outbound relay spool counts, lane depths, and oldest message age.
 type QueueSummary struct {
 	Pending            int
 	Deferred           int
 	Interrupted        int
 	Held               int
+	HighCount          int
+	NormalCount        int
+	BulkCount          int
 	Total              int
 	OldestEnqueuedUnix int64
 }
@@ -277,9 +287,11 @@ func (s *Spool) insert(from, ret, envid string, recipients []DSNRecipient, body 
 	if opts.RequireTLS {
 		reqTLS = 1
 	}
+	prio := ClampPriority(opts.MTPriority)
+	lane := LaneForPriority(prio)
 	// #nosec G202 -- s.table returns fixed literal table name
-	res, err := tx.Exec(`INSERT INTO `+s.table("messages")+` (envelope_from, body, enqueued_at, ret, envid, require_tls) VALUES (?, ?, ?, ?, ?, ?)`,
-		from, body, now.Unix(), ret, envid, reqTLS)
+	res, err := tx.Exec(`INSERT INTO `+s.table("messages")+` (envelope_from, body, enqueued_at, ret, envid, require_tls, mt_priority, priority_lane) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		from, body, now.Unix(), ret, envid, reqTLS, prio, lane)
 	if err != nil {
 		return err
 	}
@@ -291,28 +303,110 @@ func (s *Spool) insert(from, ret, envid string, recipients []DSNRecipient, body 
 		rcpt := recipients[idx]
 		// #nosec G202 -- s.table returns fixed literal table name
 		if err := execRelayStmt(tx,
-			`INSERT INTO `+s.table("recipients")+` (message_id, recipient, next_attempt, last_error, notify, orcpt) VALUES (?, ?, ?, '', ?, ?)`,
-			mid, rcpt.Addr, now.Unix(), rcpt.Notify, rcpt.ORCPT); err != nil {
+			`INSERT INTO `+s.table("recipients")+` (message_id, recipient, next_attempt, last_error, notify, orcpt, mt_priority, priority_lane) VALUES (?, ?, ?, '', ?, ?, ?, ?)`,
+			mid, rcpt.Addr, now.Unix(), rcpt.Notify, rcpt.ORCPT, prio, lane); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
 }
 
-// Claim returns up to limit recipient deliveries whose next-attempt time has
-// arrived (next_attempt <= now), oldest first, so the worker drains the backlog
-// fairly. Under MariaDB it uses FOR UPDATE SKIP LOCKED inside a short transaction.
-func (s *Spool) Claim(now time.Time, limit int) (got []Item, err error) {
-	if s.mysql {
-		return s.claimMariaDB(now, limit)
+// Claim returns up to limit due recipient deliveries using DefaultLanePolicy.
+func (s *Spool) Claim(now time.Time, limit int) ([]Item, error) {
+	return s.ClaimWithPolicy(now, limit, DefaultLanePolicy())
+}
+
+// ClaimWithPolicy claims up to limit due recipient deliveries across high,
+// normal, and bulk lanes using weighted quotas; unused quota from empty lanes
+// rolls over to non-empty lanes so capacity is never wasted.
+func (s *Spool) ClaimWithPolicy(now time.Time, limit int, pol LanePolicy) ([]Item, error) {
+	if limit <= 0 {
+		return nil, nil
 	}
+	budgets := ComputeLaneBudgets(limit, pol)
+	seen := make(map[int64]bool, limit)
+	out := make([]Item, 0, limit)
+	for i, lane := range LaneOrder {
+		if budgets[i] <= 0 || len(out) >= limit {
+			continue
+		}
+		batch, err := s.claimLane(now, lane, budgets[i], nil)
+		if err != nil {
+			return nil, err
+		}
+		appendUniqueItems(&out, seen, batch)
+	}
+	if len(out) < limit {
+		if err := s.fillRemainingLaneQuota(now, limit, seen, &out); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func (s *Spool) fillRemainingLaneQuota(now time.Time, limit int, seen map[int64]bool, out *[]Item) error {
+	for _, lane := range LaneOrder {
+		if len(*out) >= limit {
+			return nil
+		}
+		batch, err := s.claimLane(now, lane, limit-len(*out), seen)
+		if err != nil {
+			return err
+		}
+		appendUniqueItems(out, seen, batch)
+	}
+	return nil
+}
+
+func appendUniqueItems(out *[]Item, seen map[int64]bool, batch []Item) {
+	for i := range batch {
+		if seen[batch[i].RecipientID] {
+			continue
+		}
+		seen[batch[i].RecipientID] = true
+		*out = append(*out, batch[i])
+	}
+}
+
+func (s *Spool) claimLane(now time.Time, lane string, limit int, exclude map[int64]bool) (got []Item, err error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	fetchLimit := limit + len(exclude)
+	var batch []Item
+	if s.mysql {
+		batch, err = s.claimMariaDBLane(now, lane, fetchLimit)
+	} else {
+		batch, err = s.claimSQLiteLane(now, lane, fetchLimit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(exclude) == 0 {
+		return batch, nil
+	}
+	filtered := make([]Item, 0, min(len(batch), limit))
+	for i := range batch {
+		if exclude[batch[i].RecipientID] {
+			continue
+		}
+		filtered = append(filtered, batch[i])
+		if len(filtered) >= limit {
+			break
+		}
+	}
+	return filtered, nil
+}
+
+func (s *Spool) claimSQLiteLane(now time.Time, lane string, limit int) (got []Item, err error) {
 	rows, err := s.db.Query(`
 SELECT r.id, m.envelope_from, r.recipient, m.body, r.attempts, r.notify,
-       r.orcpt, m.ret, m.envid, m.require_tls, m.enqueued_at, r.delay_notified
+       r.orcpt, m.ret, m.envid, m.require_tls, m.enqueued_at, r.delay_notified,
+       r.mt_priority, r.priority_lane
   FROM recipients r JOIN messages m ON m.id = r.message_id
- WHERE r.next_attempt <= ? AND r.delivery_started = 0 AND r.delivered = 0 AND r.held = 0
- ORDER BY r.next_attempt, r.id
- LIMIT ?`, now.Unix(), limit)
+ WHERE r.priority_lane = ? AND r.next_attempt <= ? AND r.delivery_started = 0 AND r.delivered = 0 AND r.held = 0
+ ORDER BY r.mt_priority DESC, r.next_attempt, r.id
+ LIMIT ?`, lane, now.Unix(), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -378,7 +472,8 @@ func (s *Spool) Unsettled() (got []Item, err error) {
 	// #nosec G202 -- s.table returns fixed literal table name
 	rows, err := s.db.Query(`
 SELECT r.id, m.envelope_from, r.recipient, m.body, r.attempts, r.notify,
-       r.orcpt, m.ret, m.envid, m.require_tls, m.enqueued_at, r.delay_notified, r.delivered
+       r.orcpt, m.ret, m.envid, m.require_tls, m.enqueued_at, r.delay_notified, r.delivered,
+       r.mt_priority, r.priority_lane
   FROM ` + s.table("recipients") + ` r JOIN ` + s.table("messages") + ` m ON m.id = r.message_id
  WHERE r.delivery_started > 0 OR r.delivered > 0
  ORDER BY r.id`)
@@ -392,7 +487,8 @@ SELECT r.id, m.envelope_from, r.recipient, m.body, r.attempts, r.notify,
 		var reqTLS, delayNotif, delivered int
 		var enqUnix int64
 		if err := rows.Scan(&it.RecipientID, &it.From, &it.Recipient, &it.Body, &it.Attempts, &it.Notify,
-			&it.ORCPT, &it.RET, &it.ENVID, &reqTLS, &enqUnix, &delayNotif, &delivered); err != nil {
+			&it.ORCPT, &it.RET, &it.ENVID, &reqTLS, &enqUnix, &delayNotif, &delivered,
+			&it.MTPriority, &it.PriorityLane); err != nil {
 			return nil, err
 		}
 		it.RequireTLS = reqTLS != 0
@@ -437,14 +533,30 @@ func (s *Spool) Hold(recipientID int64, lastErr string) error {
 
 // List returns every queued recipient delivery joined with its message, newest
 // enqueue first, for the administrative mail-queue view.
-func (s *Spool) List() (got []QueueEntry, err error) {
-	// #nosec G202 -- s.table returns fixed literal table name
-	rows, err := s.db.Query(`
+func (s *Spool) List() ([]QueueEntry, error) {
+	return s.ListFiltered("")
+}
+
+// ListFiltered returns queued recipient deliveries optionally filtered to one
+// priority lane ("high", "normal", or "bulk").
+func (s *Spool) ListFiltered(lane string) (got []QueueEntry, err error) {
+	cleanLane, err := NormalizeLaneFilter(lane)
+	if err != nil {
+		return nil, err
+	}
+	q := `
 SELECT r.id, m.id, m.envelope_from, r.recipient, r.attempts,
        m.enqueued_at, r.next_attempt, r.last_error, LENGTH(m.body),
-       r.delivery_started, r.delivered, r.held
-  FROM ` + s.table("recipients") + ` r JOIN ` + s.table("messages") + ` m ON m.id = r.message_id
- ORDER BY m.enqueued_at DESC, r.id`)
+       r.delivery_started, r.delivered, r.held, r.mt_priority, r.priority_lane
+  FROM ` + s.table("recipients") + ` r JOIN ` + s.table("messages") + ` m ON m.id = r.message_id`
+	var args []any
+	if cleanLane != "" {
+		q += ` WHERE r.priority_lane = ?`
+		args = append(args, cleanLane)
+	}
+	q += ` ORDER BY r.mt_priority DESC, m.enqueued_at DESC, r.id`
+	// #nosec G202 -- s.table returns fixed literal table name
+	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -454,7 +566,8 @@ SELECT r.id, m.id, m.envelope_from, r.recipient, r.attempts,
 		var e QueueEntry
 		var enq, next, started, delivered int64
 		if err := rows.Scan(&e.RecipientID, &e.MessageID, &e.From, &e.Recipient,
-			&e.Attempts, &enq, &next, &e.LastError, &e.Size, &started, &delivered, &e.Held); err != nil {
+			&e.Attempts, &enq, &next, &e.LastError, &e.Size, &started, &delivered, &e.Held,
+			&e.MTPriority, &e.PriorityLane); err != nil {
 			return nil, err
 		}
 		e.Interrupted = started > 0 || delivered > 0
@@ -463,6 +576,29 @@ SELECT r.id, m.id, m.envelope_from, r.recipient, r.attempts,
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// Reprioritize updates a queued recipient's RFC 6710 MT-PRIORITY (-9..9) and
+// moves it to the matching priority lane immediately.
+func (s *Spool) Reprioritize(recipientID int64, priority int) error {
+	if !ValidPriority(priority) {
+		return fmt.Errorf("relay: priority %d must be between %d and %d", priority, PriorityMin, PriorityMax)
+	}
+	lane := LaneForPriority(priority)
+	// #nosec G202 -- s.table returns fixed literal table name
+	res, err := s.db.Exec(`UPDATE `+s.table("recipients")+` SET mt_priority = ?, priority_lane = ? WHERE id = ?`,
+		priority, lane, recipientID)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return errors.New("relay: queued recipient not found")
+	}
+	return nil
 }
 
 // RetryNow makes a deferred recipient eligible for immediate delivery.
@@ -479,7 +615,7 @@ func (s *Spool) Delete(recipientID int64) error { return s.settle(recipientID) }
 func (s *Spool) QueueStats() (sum QueueSummary, err error) {
 	// #nosec G202 -- s.table returns fixed literal table name
 	rows, err := s.db.Query(`
-SELECT r.attempts, r.delivery_started, r.delivered, r.held, m.enqueued_at
+SELECT r.attempts, r.delivery_started, r.delivered, r.held, m.enqueued_at, r.priority_lane
   FROM ` + s.table("recipients") + ` r JOIN ` + s.table("messages") + ` m ON m.id = r.message_id`)
 	if err != nil {
 		return QueueSummary{}, err
@@ -487,16 +623,25 @@ SELECT r.attempts, r.delivery_started, r.delivered, r.held, m.enqueued_at
 	defer closeRows(rows, &err)
 	for rows.Next() {
 		var attempts, started, delivered, held, enq int64
-		if err := rows.Scan(&attempts, &started, &delivered, &held, &enq); err != nil {
+		var lane string
+		if err := rows.Scan(&attempts, &started, &delivered, &held, &enq, &lane); err != nil {
 			return QueueSummary{}, err
 		}
-		classifyQueueRow(&sum, attempts, started, delivered, held, enq)
+		classifyQueueRow(&sum, attempts, started, delivered, held, enq, lane)
 	}
 	return sum, rows.Err()
 }
 
-func classifyQueueRow(sum *QueueSummary, attempts, started, delivered, held, enq int64) {
+func classifyQueueRow(sum *QueueSummary, attempts, started, delivered, held, enq int64, lane string) {
 	sum.Total++
+	switch lane {
+	case LaneHigh:
+		sum.HighCount++
+	case LaneBulk:
+		sum.BulkCount++
+	default:
+		sum.NormalCount++
+	}
 	if enq > 0 && (sum.OldestEnqueuedUnix == 0 || enq < sum.OldestEnqueuedUnix) {
 		sum.OldestEnqueuedUnix = enq
 	}

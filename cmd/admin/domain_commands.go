@@ -339,19 +339,21 @@ func domainDefaultParts(u directory.UserCreateDefaults) []string {
 }
 
 type domainUpdateOpts struct {
-	status         *int
-	homeserver     *int
-	maxUser        *int64
-	plusAddressing *bool
-	mtaSTS         *bool
-	wkd            *bool
-	dane           *bool
-	orgID          *int64
-	title          *string
-	address        *string
-	adminName      *string
-	tel            *string
-	sieveRuleMode  *string
+	status               *int
+	homeserver           *int
+	maxUser              *int64
+	plusAddressing       *bool
+	mtaSTS               *bool
+	wkd                  *bool
+	dane                 *bool
+	orgID                *int64
+	title                *string
+	address              *string
+	adminName            *string
+	tel                  *string
+	sieveRuleMode        *string
+	defaultRelayPriority *int
+	clearRelayPriority   bool
 }
 
 func domainSieveRuleLabel(mode string) string {
@@ -435,8 +437,26 @@ func parseDomainUpdateNumFlag(arg string, opts *domainUpdateOpts) (bool, error) 
 		}
 		opts.orgID = &n
 		return true, nil
+	case strings.HasPrefix(arg, "--default-relay-priority="):
+		return parseDomainRelayPriorityFlag(strings.TrimPrefix(arg, "--default-relay-priority="), opts)
 	}
 	return false, nil
+}
+
+func parseDomainRelayPriorityFlag(raw string, opts *domainUpdateOpts) (bool, error) {
+	val := strings.ToLower(strings.TrimSpace(raw))
+	if val == "" || val == "inherit" || val == "none" {
+		opts.clearRelayPriority = true
+		opts.defaultRelayPriority = nil
+		return true, nil
+	}
+	n, err := strconv.Atoi(val)
+	if err != nil || n < -9 || n > 9 {
+		return true, fmt.Errorf("invalid default-relay-priority %q (must be -9..9 or inherit)", raw)
+	}
+	opts.clearRelayPriority = false
+	opts.defaultRelayPriority = &n
+	return true, nil
 }
 
 func parseDomainUpdateTextFlag(arg string, opts *domainUpdateOpts) (bool, error) {
@@ -524,6 +544,11 @@ func applyDomainTextOpts(upd *directory.DomainUpdate, opts domainUpdateOpts) {
 	if opts.sieveRuleMode != nil {
 		upd.SieveRuleMode = *opts.sieveRuleMode
 	}
+	if opts.clearRelayPriority {
+		upd.DefaultRelayPriority = nil
+	} else if opts.defaultRelayPriority != nil {
+		upd.DefaultRelayPriority = opts.defaultRelayPriority
+	}
 }
 
 func runUpdateDomain(c *cmdContext) {
@@ -546,18 +571,19 @@ func runUpdateDomain(c *cmdContext) {
 		log.Fatalf("hermex-admin: update-domain: %v", err)
 	}
 	upd := directory.DomainUpdate{
-		Status:         cur.Status,
-		Homeserver:     cur.Homeserver,
-		MaxUser:        cur.MaxUser,
-		Title:          cur.Title,
-		Address:        cur.Address,
-		AdminName:      cur.AdminName,
-		Tel:            cur.Tel,
-		PlusAddressing: cur.PlusAddressing,
-		MTASTSEnabled:  cur.MTASTSEnabled,
-		WKDEnabled:     cur.WKDEnabled,
-		DANEEnabled:    cur.DANEEnabled,
-		SieveRuleMode:  cur.SieveRuleMode,
+		Status:               cur.Status,
+		Homeserver:           cur.Homeserver,
+		MaxUser:              cur.MaxUser,
+		Title:                cur.Title,
+		Address:              cur.Address,
+		AdminName:            cur.AdminName,
+		Tel:                  cur.Tel,
+		PlusAddressing:       cur.PlusAddressing,
+		MTASTSEnabled:        cur.MTASTSEnabled,
+		WKDEnabled:           cur.WKDEnabled,
+		DANEEnabled:          cur.DANEEnabled,
+		SieveRuleMode:        cur.SieveRuleMode,
+		DefaultRelayPriority: cur.DefaultRelayPriority,
 	}
 	applyDomainUpdateOpts(&upd, opts)
 	res, err := c.dir.UpdateDomain(id, upd)
@@ -592,6 +618,7 @@ func runSetDomainHomeserver(c *cmdContext) {
 		Title: cur.Title, Address: cur.Address, AdminName: cur.AdminName, Tel: cur.Tel,
 		PlusAddressing: cur.PlusAddressing, MTASTSEnabled: cur.MTASTSEnabled,
 		WKDEnabled: cur.WKDEnabled, DANEEnabled: cur.DANEEnabled, SieveRuleMode: cur.SieveRuleMode,
+		DefaultRelayPriority: cur.DefaultRelayPriority,
 	}
 	if updated, uErr := c.dir.UpdateDomain(id, upd); uErr != nil || !updated {
 		log.Fatalf("hermex-admin: set-domain-homeserver: updated=%v err=%v", updated, uErr)

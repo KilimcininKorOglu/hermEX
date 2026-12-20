@@ -451,6 +451,9 @@ func summarizeRuleActions(r directory.TransportRule) string {
 	if d := r.Actions.Disclaimer; d != nil {
 		parts = append(parts, "disclaimer:"+d.Location+"("+d.FallbackAction+")")
 	}
+	if r.Actions.SetMTPriority != nil {
+		parts = append(parts, "mt_priority:"+strconv.Itoa(*r.Actions.SetMTPriority))
+	}
 	return strings.Join(parts, "; ")
 }
 
@@ -508,17 +511,31 @@ func buildUIActions(r *http.Request) (directory.TransportRuleActions, string) {
 	case "bcc":
 		actions.BccTo = splitCommaList(r.FormValue("targets"))
 	case "add_header":
-		name := strings.TrimSpace(r.FormValue("header_name"))
-		val := strings.TrimSpace(r.FormValue("header_value"))
-		if name != "" {
-			actions.AddHeaders = []directory.HeaderOp{{Name: name, Value: val}}
-		}
+		actions.AddHeaders = buildUIAddHeaderAction(r)
 	case "disclaimer":
 		actions.Disclaimer = buildUIDisclaimerAction(r)
+	case "set_mt_priority":
+		return buildUIMTPriorityAction(r)
 	default:
 		return directory.TransportRuleActions{}, "transportRules.invalidAction"
 	}
 	return actions, ""
+}
+
+func buildUIAddHeaderAction(r *http.Request) []directory.HeaderOp {
+	name := strings.TrimSpace(r.FormValue("header_name"))
+	if name == "" {
+		return nil
+	}
+	return []directory.HeaderOp{{Name: name, Value: strings.TrimSpace(r.FormValue("header_value"))}}
+}
+
+func buildUIMTPriorityAction(r *http.Request) (directory.TransportRuleActions, string) {
+	p, err := strconv.Atoi(strings.TrimSpace(r.FormValue("mt_priority")))
+	if err != nil || p < -9 || p > 9 {
+		return directory.TransportRuleActions{}, "transportRules.invalidPriority"
+	}
+	return directory.TransportRuleActions{SetMTPriority: &p}, ""
 }
 
 func buildUIDisclaimerAction(r *http.Request) *directory.DisclaimerOp {

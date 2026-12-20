@@ -591,8 +591,26 @@ func TestServerMTPriority(t *testing.T) {
 
 	send(t, conn, "MAIL FROM:<alice@test> MT-PRIORITY=4\r\n")
 	expect(t, r, 250)
+	wantEq(t, sess.lastMail.MTPrioritySet, true, "MailParams.MTPrioritySet")
+	wantEq(t, sess.lastMail.MTPriority, 4, "MailParams.MTPriority")
 	send(t, conn, "RSET\r\n")
 	expect(t, r, 250)
+
+	send(t, conn, "MAIL FROM:<alice@test> MT-PRIORITY=0\r\n")
+	expect(t, r, 250)
+	wantEq(t, sess.lastMail.MTPrioritySet, true, "MailParams.MTPrioritySet for explicit 0")
+	wantEq(t, sess.lastMail.MTPriority, 0, "MailParams.MTPriority for explicit 0")
+	send(t, conn, "RSET\r\n")
+	expect(t, r, 250)
+
+	gotHdr := buildReceivedWithPriority("client.example", "203.0.113.9:2525", "mx.example", "mail.hermex.test", true, 4, true, time.Unix(0, 0).UTC())
+	if !strings.Contains(gotHdr, "with SMTPS PRIORITY 4;") {
+		t.Errorf("Received header missing PRIORITY clause: %q", gotHdr)
+	}
+	noPriHdr := buildReceivedWithPriority("client.example", "203.0.113.9:2525", "mx.example", "mail.hermex.test", true, 4, false, time.Unix(0, 0).UTC())
+	if strings.Contains(noPriHdr, "PRIORITY") {
+		t.Errorf("Received header unexpectedly included PRIORITY: %q", noPriHdr)
+	}
 
 	for _, bad := range []string{"42", "urgent"} {
 		send(t, conn, "MAIL FROM:<alice@test> MT-PRIORITY="+bad+"\r\n")

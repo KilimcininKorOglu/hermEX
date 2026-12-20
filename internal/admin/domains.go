@@ -120,19 +120,21 @@ func (s *Server) handleUpdateDomain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Status                   *int    `json:"status"`
-		Homeserver               *int    `json:"homeserver"`
-		MaxUser                  *int64  `json:"maxUser"`
-		Title                    *string `json:"title"`
-		Address                  *string `json:"address"`
-		AdminName                *string `json:"adminName"`
-		Tel                      *string `json:"tel"`
-		PlusAddressing           *bool   `json:"plusAddressing"`
-		MTASTSEnabled            *bool   `json:"mtaSTSEnabled"`
-		WKDEnabled               *bool   `json:"wkdEnabled"`
-		DANEEnabled              *bool   `json:"daneEnabled"`
-		SieveRuleMode            *string `json:"sieveRuleMode"`
-		DefaultRetentionPolicyID *int64  `json:"defaultRetentionPolicyId"`
+		Status                    *int    `json:"status"`
+		Homeserver                *int    `json:"homeserver"`
+		MaxUser                   *int64  `json:"maxUser"`
+		Title                     *string `json:"title"`
+		Address                   *string `json:"address"`
+		AdminName                 *string `json:"adminName"`
+		Tel                       *string `json:"tel"`
+		PlusAddressing            *bool   `json:"plusAddressing"`
+		MTASTSEnabled             *bool   `json:"mtaSTSEnabled"`
+		WKDEnabled                *bool   `json:"wkdEnabled"`
+		DANEEnabled               *bool   `json:"daneEnabled"`
+		SieveRuleMode             *string `json:"sieveRuleMode"`
+		DefaultRetentionPolicyID  *int64  `json:"defaultRetentionPolicyId"`
+		DefaultRelayPriority      *int    `json:"defaultRelayPriority"`
+		ClearDefaultRelayPriority *bool   `json:"clearDefaultRelayPriority"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid request", http.StatusBadRequest)
@@ -148,19 +150,25 @@ func (s *Server) handleUpdateDomain(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "homeserver outside 0..255", http.StatusBadRequest)
 		return
 	}
+	defaultPrio, pErr := resolveDomainRelayPriorityUpdate(cur.DefaultRelayPriority, req.DefaultRelayPriority, req.ClearDefaultRelayPriority)
+	if pErr != nil {
+		http.Error(w, pErr.Error(), http.StatusBadRequest)
+		return
+	}
 	upd := directory.DomainUpdate{
-		Status:         orKeep(req.Status, cur.Status),
-		Homeserver:     hs,
-		MaxUser:        orKeep(req.MaxUser, cur.MaxUser),
-		Title:          orKeep(req.Title, cur.Title),
-		Address:        orKeep(req.Address, cur.Address),
-		AdminName:      orKeep(req.AdminName, cur.AdminName),
-		Tel:            orKeep(req.Tel, cur.Tel),
-		PlusAddressing: orKeep(req.PlusAddressing, cur.PlusAddressing),
-		MTASTSEnabled:  orKeep(req.MTASTSEnabled, cur.MTASTSEnabled),
-		WKDEnabled:     orKeep(req.WKDEnabled, cur.WKDEnabled),
-		DANEEnabled:    orKeep(req.DANEEnabled, cur.DANEEnabled),
-		SieveRuleMode:  sieveMode,
+		Status:               orKeep(req.Status, cur.Status),
+		Homeserver:           hs,
+		MaxUser:              orKeep(req.MaxUser, cur.MaxUser),
+		Title:                orKeep(req.Title, cur.Title),
+		Address:              orKeep(req.Address, cur.Address),
+		AdminName:            orKeep(req.AdminName, cur.AdminName),
+		Tel:                  orKeep(req.Tel, cur.Tel),
+		PlusAddressing:       orKeep(req.PlusAddressing, cur.PlusAddressing),
+		MTASTSEnabled:        orKeep(req.MTASTSEnabled, cur.MTASTSEnabled),
+		WKDEnabled:           orKeep(req.WKDEnabled, cur.WKDEnabled),
+		DANEEnabled:          orKeep(req.DANEEnabled, cur.DANEEnabled),
+		SieveRuleMode:        sieveMode,
+		DefaultRelayPriority: defaultPrio,
 	}
 	if res, err := s.dir.UpdateDomain(id, upd); err != nil || !res {
 		s.fail(w, "could not update domain", err, http.StatusBadRequest)
@@ -198,6 +206,20 @@ func orKeep[T any](requested *T, current T) T {
 		return current
 	}
 	return *requested
+}
+
+func resolveDomainRelayPriorityUpdate(current, requested *int, clearReq *bool) (*int, error) {
+	if clearReq != nil && *clearReq {
+		return nil, nil
+	}
+	if requested == nil {
+		return current, nil
+	}
+	if *requested < -9 || *requested > 9 {
+		return nil, errors.New("default_relay_priority must be between -9 and 9")
+	}
+	v := *requested
+	return &v, nil
 }
 
 // handleCreateDomain provisions a domain (system administrators only); its

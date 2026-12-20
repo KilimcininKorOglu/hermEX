@@ -57,6 +57,7 @@ func main() {
 	mta.EnableJournaling(dir, cfg.Hostname, logger)
 	mta.EnableDLP(dir, cfg.ModerationPath, cfg.Hostname, logger)
 	mta.EnableAntiBEC(dir, logger)
+	mta.EnablePriorityLanes(dir, logger)
 	mta.EnableSMIMELifecycle(dir, dir, []byte(cfg.WebmailSecret), logger)
 	mta.EnableMessageTrace(dir, cfg.NodeIDValue(), "mapi", logger)
 	mta.EnableSieve(dir, logger)

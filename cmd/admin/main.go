@@ -293,16 +293,17 @@ func runCreateDomain(c *cmdContext) {
 			log.Fatalf("hermex-admin: create-domain: read created domain: %v", gErr)
 		}
 		upd := directory.DomainUpdate{
-			Status:         cur.Status,
-			MaxUser:        maxUsers,
-			Title:          cur.Title,
-			Address:        cur.Address,
-			AdminName:      cur.AdminName,
-			Tel:            cur.Tel,
-			PlusAddressing: cur.PlusAddressing,
-			MTASTSEnabled:  cur.MTASTSEnabled,
-			WKDEnabled:     cur.WKDEnabled,
-			SieveRuleMode:  cur.SieveRuleMode,
+			Status:               cur.Status,
+			MaxUser:              maxUsers,
+			Title:                cur.Title,
+			Address:              cur.Address,
+			AdminName:            cur.AdminName,
+			Tel:                  cur.Tel,
+			PlusAddressing:       cur.PlusAddressing,
+			MTASTSEnabled:        cur.MTASTSEnabled,
+			WKDEnabled:           cur.WKDEnabled,
+			SieveRuleMode:        cur.SieveRuleMode,
+			DefaultRelayPriority: cur.DefaultRelayPriority,
 		}
 		if updated, uErr := c.dir.UpdateDomain(id, upd); uErr != nil || !updated {
 			if uErr != nil {
@@ -621,6 +622,7 @@ func runServe(c *cmdContext) {
 	mta.EnableJournaling(dir, cfg.Hostname, logger)
 	mta.EnableDLP(dir, cfg.ModerationPath, cfg.Hostname, logger)
 	mta.EnableAntiBEC(dir, logger)
+	mta.EnablePriorityLanes(dir, logger)
 	mta.EnableSMIMELifecycle(dir, dir, []byte(cfg.WebmailSecret), logger)
 	mta.EnableMessageTrace(dir, cfg.NodeIDValue(), "admin", logger)
 	mta.EnableClusterDelivery(router, cfg.InternalPodSecretBytes(), logger)

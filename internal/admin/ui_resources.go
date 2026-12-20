@@ -142,7 +142,13 @@ func (s *Server) handleUIDomainDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	failed := readFailures{}
-	data := map[string]any{"Nav": "domains", "CSRF": csrfCookieValue(r), "Domain": dd, "ReadFailed": failed}
+	data := map[string]any{
+		"Nav":                       "domains",
+		"CSRF":                      csrfCookieValue(r),
+		"Domain":                    dd,
+		"DefaultRelayPriorityValue": formatOptionalInt(dd.DefaultRelayPriority),
+		"ReadFailed":                failed,
+	}
 	orgs, err := s.dir.ListOrgs()
 	if s.noteRead(failed, "details", "what.orgs", err) {
 		data["Orgs"] = orgs
@@ -352,7 +358,12 @@ func (s *Server) saveDomainUpdate(id, uid int64, r *http.Request) map[string]any
 		data["Error"] = "domainDetail.sieveRuleModeInvalid"
 		return data
 	}
-	found, err := s.dir.UpdateDomain(id, buildUIDomainUpdate(r, hs, sieveMode))
+	defaultPrio, pOK := parseOptionalRelayPriorityForm(r.PostFormValue("defaultRelayPriority"))
+	if !pOK {
+		data["Error"] = "domainDetail.relayPriorityInvalid"
+		return data
+	}
+	found, err := s.dir.UpdateDomain(id, buildUIDomainUpdate(r, hs, sieveMode, defaultPrio))
 	if err != nil {
 		data["Error"] = s.notice("userDetail.saveFailed", err)
 		return data
@@ -372,21 +383,41 @@ func domainFormHomeserver(current int, sysAdmin bool, r *http.Request) int {
 	return formInt(r, "homeserver")
 }
 
-func buildUIDomainUpdate(r *http.Request, hs int, sieveMode string) directory.DomainUpdate {
+func buildUIDomainUpdate(r *http.Request, hs int, sieveMode string, defaultPrio *int) directory.DomainUpdate {
 	return directory.DomainUpdate{
-		Status:         formInt(r, "status"),
-		Homeserver:     hs,
-		MaxUser:        int64(formInt(r, "maxUser")),
-		Title:          r.PostFormValue("title"),
-		Address:        r.PostFormValue("address"),
-		AdminName:      r.PostFormValue("adminName"),
-		Tel:            r.PostFormValue("tel"),
-		PlusAddressing: formChecked(r, "plusAddressing"),
-		MTASTSEnabled:  formChecked(r, "mtaSTSEnabled"),
-		WKDEnabled:     formChecked(r, "wkdEnabled"),
-		DANEEnabled:    formChecked(r, "daneEnabled"),
-		SieveRuleMode:  sieveMode,
+		Status:               formInt(r, "status"),
+		Homeserver:           hs,
+		MaxUser:              int64(formInt(r, "maxUser")),
+		Title:                r.PostFormValue("title"),
+		Address:              r.PostFormValue("address"),
+		AdminName:            r.PostFormValue("adminName"),
+		Tel:                  r.PostFormValue("tel"),
+		PlusAddressing:       formChecked(r, "plusAddressing"),
+		MTASTSEnabled:        formChecked(r, "mtaSTSEnabled"),
+		WKDEnabled:           formChecked(r, "wkdEnabled"),
+		DANEEnabled:          formChecked(r, "daneEnabled"),
+		SieveRuleMode:        sieveMode,
+		DefaultRelayPriority: defaultPrio,
 	}
+}
+
+func formatOptionalInt(v *int) string {
+	if v == nil {
+		return ""
+	}
+	return strconv.Itoa(*v)
+}
+
+func parseOptionalRelayPriorityForm(raw string) (*int, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, true
+	}
+	n, err := strconv.Atoi(trimmed)
+	if err != nil || n < -9 || n > 9 {
+		return nil, false
+	}
+	return &n, true
 }
 
 func formChecked(r *http.Request, field string) bool {

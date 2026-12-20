@@ -71,6 +71,8 @@ type metricSet struct {
 	smimeEnrollmentsTotal *prometheus.CounterVec
 	gatewayEncryptTotal   *prometheus.CounterVec
 	smimeExpiringCerts    prometheus.Gauge
+	relayLaneDeliveries   *prometheus.CounterVec
+	relayLaneQueueDepth   *prometheus.GaugeVec
 }
 
 func initRegistry() (*prometheus.Registry, *metricSet) {
@@ -268,6 +270,14 @@ func newMetricSet(r *prometheus.Registry) *metricSet {
 			Name: "hermex_smime_expiring_certs",
 			Help: "Current count of managed S/MIME user certificates expiring within 30 days.",
 		}),
+		relayLaneDeliveries: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_relay_lane_deliveries_total",
+			Help: "Total outbound relay delivery outcomes grouped by priority lane and result.",
+		}, []string{"lane", "result"}),
+		relayLaneQueueDepth: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "hermex_relay_lane_queue_depth",
+			Help: "Current outbound relay queue depth grouped by priority lane.",
+		}, []string{"lane"}),
 	}
 	registerMetricSet(r, ms)
 	return ms
@@ -288,6 +298,7 @@ func registerMetricSet(r *prometheus.Registry, ms *metricSet) {
 		ms.tlsPQCSharePct, ms.tlsPolicyFailRatePct, ms.deliverabilityHardPct,
 		ms.mobilePushDeliveries, ms.mobilePushDeadTokens, ms.mobilePushActiveDev, ms.mobilePushPending,
 		ms.smimeEnrollmentsTotal, ms.gatewayEncryptTotal, ms.smimeExpiringCerts,
+		ms.relayLaneDeliveries, ms.relayLaneQueueDepth,
 	)
 }
 
@@ -592,4 +603,18 @@ func RecordGatewayEncryption(protocol, outcome string) {
 func SetSMIMEExpiringCertsGauge(count int) {
 	_, ms := initRegistry()
 	ms.smimeExpiringCerts.Set(float64(count))
+}
+
+// RecordRelayLaneDelivery increments per-lane outbound relay delivery outcomes.
+func RecordRelayLaneDelivery(lane, result string) {
+	_, ms := initRegistry()
+	ms.relayLaneDeliveries.WithLabelValues(nonEmptyLabel(lane), nonEmptyLabel(result)).Inc()
+}
+
+// SetRelayLaneQueueDepth updates current queue depth gauges per priority lane.
+func SetRelayLaneQueueDepth(high, normal, bulk int) {
+	_, ms := initRegistry()
+	ms.relayLaneQueueDepth.WithLabelValues("high").Set(float64(high))
+	ms.relayLaneQueueDepth.WithLabelValues("normal").Set(float64(normal))
+	ms.relayLaneQueueDepth.WithLabelValues("bulk").Set(float64(bulk))
 }

@@ -1,23 +1,24 @@
 package admin
 
 import (
+	"encoding/json"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"hermex/internal/relay"
 )
 
 // MailQueue is the administrative view onto the outbound relay spool: list the
-// queued recipient deliveries, flush a deferred one to immediate retry, or drop
-// one. The concrete relaySpool satisfies it; tests substitute a real spool at a
-// temp path (the spool is plain SQLite, so no fake is needed). It is the native
-// equivalent of a postfix-style mail-queue page, hermEX has no postfix, so it
-// reads its own durable relay spool instead.
+// queued recipient deliveries, filter by RFC 6710 priority lane, flush a
+// deferred one to immediate retry, reprioritize one, or drop one.
 type MailQueue interface {
 	List() ([]relay.QueueEntry, error)
+	ListLane(lane string) ([]relay.QueueEntry, error)
 	Stats() (relay.QueueSummary, error)
 	RetryNow(recipientID int64) error
+	Reprioritize(recipientID int64, priority int) error
 	Delete(recipientID int64) error
 }
 
@@ -38,9 +39,13 @@ func withRelaySpool(target string, fn func(*relay.Spool) error) error {
 }
 
 func (rs relaySpool) List() (entries []relay.QueueEntry, err error) {
+	return rs.ListLane("")
+}
+
+func (rs relaySpool) ListLane(lane string) (entries []relay.QueueEntry, err error) {
 	err = withRelaySpool(rs.target, func(sp *relay.Spool) error {
 		var lerr error
-		entries, lerr = sp.List()
+		entries, lerr = sp.ListFiltered(lane)
 		return lerr
 	})
 	return entries, err
@@ -61,6 +66,12 @@ func (rs relaySpool) RetryNow(recipientID int64) error {
 	})
 }
 
+func (rs relaySpool) Reprioritize(recipientID int64, priority int) error {
+	return withRelaySpool(rs.target, func(sp *relay.Spool) error {
+		return sp.Reprioritize(recipientID, priority)
+	})
+}
+
 func (rs relaySpool) Delete(recipientID int64) error {
 	return withRelaySpool(rs.target, func(sp *relay.Spool) error {
 		return sp.Delete(recipientID)
@@ -68,52 +79,58 @@ func (rs relaySpool) Delete(recipientID int64) error {
 }
 
 // mailqView is one queued delivery rendered for the admin page: the identity and
-// envelope, a derived status, and human-readable times and size.
+// envelope, a derived status, priority lane, and human-readable times and size.
 type mailqView struct {
-	ID          int64
-	From        string
-	Recipient   string
-	Attempts    int
-	Enqueued    stamp
-	NextAttempt stamp
-	Status      string
-	LastError   string
-	Size        string
+	ID           int64
+	From         string
+	Recipient    string
+	Attempts     int
+	Enqueued     stamp
+	NextAttempt  stamp
+	Status       string
+	LastError    string
+	Size         string
+	MTPriority   int
+	PriorityLane string
 }
 
-// mailqViews reads the queue and projects each entry for display. An entry that
-// has been attempted (has a recorded error) is "Deferred" and shows its next
-// retry time; one awaiting its first attempt is "Pending".
-func (s *Server) mailqViews(c clock, lang string) ([]mailqView, error) {
-	entries, err := s.mailq.List()
+// mailqViews reads the queue filtered by optional lane and projects each entry for display.
+func (s *Server) mailqViews(c clock, lang, lane string) ([]mailqView, error) {
+	entries, err := s.mailq.ListLane(lane)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]mailqView, 0, len(entries))
 	for _, e := range entries {
-		status := "Pending"
-		var next stamp
-		if e.Attempts > 0 || e.LastError != "" {
-			status = "Deferred"
-			next = c.at(e.NextAttempt)
-		}
-		// An interrupted row is never handed back to delivery (it may already have
-		// been accepted by the recipient's server), so it would otherwise sit here
-		// looking like an ordinary deferral that never retries.
-		if e.Interrupted {
-			status = "Interrupted"
-		}
-		// A held row waits for an administrator, so it has no next retry to show.
-		if e.Held {
-			status, next = "Held", stamp{}
+		status, next := deriveMailqStatus(c, e)
+		priorityLane := e.PriorityLane
+		if priorityLane == "" {
+			priorityLane = relay.LaneForPriority(e.MTPriority)
 		}
 		out = append(out, mailqView{
 			ID: e.RecipientID, From: e.From, Recipient: e.Recipient, Attempts: e.Attempts,
 			Enqueued: c.at(e.EnqueuedAt), NextAttempt: next,
 			Status: status, LastError: e.LastError, Size: sizeMsg(int64(e.Size), lang),
+			MTPriority: e.MTPriority, PriorityLane: priorityLane,
 		})
 	}
 	return out, nil
+}
+
+func deriveMailqStatus(c clock, e relay.QueueEntry) (string, stamp) {
+	status := "Pending"
+	var next stamp
+	if e.Attempts > 0 || e.LastError != "" {
+		status = "Deferred"
+		next = c.at(e.NextAttempt)
+	}
+	if e.Interrupted {
+		status = "Interrupted"
+	}
+	if e.Held {
+		status, next = "Held", stamp{}
+	}
+	return status, next
 }
 
 // handleUIMailq renders the outbound mail-queue page (system admins or QueueOperator).
@@ -122,15 +139,15 @@ func (s *Server) handleUIMailq(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	views, err := s.mailqViews(requestClock(r), requestLang(r))
+	lane, err := relay.NormalizeLaneFilter(r.URL.Query().Get("lane"))
 	errMsg := ""
 	if err != nil {
-		errMsg = s.notice("mailq.unread", err)
+		lane = ""
+		errMsg = "mailq.invalidLane"
 	}
-	s.render(w, r, "mailq.html", map[string]any{
-		"Nav": "mailq", "CSRF": csrfCookieValue(r), "Queue": views, "Error": errMsg,
-		"CanOperate": s.canOperateQueue(cl.UserID),
-	})
+	data := s.mailqPanelData(r, s.canOperateQueue(cl.UserID), lane, errMsg)
+	data["Nav"] = "mailq"
+	s.render(w, r, "mailq.html", data)
 }
 
 // handleUIMailqPanel renders just the queue table (refresh / post-action swap).
@@ -139,7 +156,13 @@ func (s *Server) handleUIMailqPanel(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.renderMailqPanel(w, r, s.canOperateQueue(cl.UserID), "")
+	lane, err := relay.NormalizeLaneFilter(r.URL.Query().Get("lane"))
+	errMsg := ""
+	if err != nil {
+		lane = ""
+		errMsg = "mailq.invalidLane"
+	}
+	s.renderMailqPanel(w, r, s.canOperateQueue(cl.UserID), lane, errMsg)
 }
 
 // handleUIMailqRetry flushes a deferred entry to immediate retry, then re-renders
@@ -153,10 +176,40 @@ func (s *Server) handleUIMailqDelete(w http.ResponseWriter, r *http.Request) {
 	s.handleUIMailqEntryOp(w, r, "mailq.deleteFailed", s.mailq.Delete)
 }
 
+// handleUIMailqPriority updates an entry's RFC 6710 MT-PRIORITY and lane.
+func (s *Server) handleUIMailqPriority(w http.ResponseWriter, r *http.Request) {
+	cl, ok := s.uiRequireCapAction(s.canOperateQueue, w, r)
+	if !ok {
+		return
+	}
+	lane, laneErr := relay.NormalizeLaneFilter(r.PostFormValue("lane"))
+	if laneErr != nil {
+		lane = ""
+	}
+	id, idErr := strconv.ParseInt(r.PostFormValue("id"), 10, 64)
+	prio, pErr := strconv.Atoi(strings.TrimSpace(r.PostFormValue("priority")))
+	errMsg := ""
+	switch {
+	case idErr != nil:
+		errMsg = s.notice("mailq.priorityFailed", idErr)
+	case pErr != nil || !relay.ValidPriority(prio):
+		errMsg = "mailq.invalidPriority"
+	default:
+		if err := s.mailq.Reprioritize(id, prio); err != nil {
+			errMsg = s.notice("mailq.priorityFailed", err)
+		}
+	}
+	s.renderMailqPanel(w, r, s.canOperateQueue(cl.UserID), lane, errMsg)
+}
+
 func (s *Server) handleUIMailqEntryOp(w http.ResponseWriter, r *http.Request, failKey string, op func(int64) error) {
 	cl, ok := s.uiRequireCapAction(s.canOperateQueue, w, r)
 	if !ok {
 		return
+	}
+	lane, laneErr := relay.NormalizeLaneFilter(r.PostFormValue("lane"))
+	if laneErr != nil {
+		lane = ""
 	}
 	errMsg := ""
 	id, err := strconv.ParseInt(r.PostFormValue("id"), 10, 64)
@@ -165,24 +218,42 @@ func (s *Server) handleUIMailqEntryOp(w http.ResponseWriter, r *http.Request, fa
 	} else if err := op(id); err != nil {
 		errMsg = s.notice(failKey, err)
 	}
-	s.renderMailqPanel(w, r, s.canOperateQueue(cl.UserID), errMsg)
+	s.renderMailqPanel(w, r, s.canOperateQueue(cl.UserID), lane, errMsg)
+}
+
+func (s *Server) mailqPanelData(r *http.Request, canOperate bool, lane, errMsg string) map[string]any {
+	views, err := s.mailqViews(requestClock(r), requestLang(r), lane)
+	if err != nil && errMsg == "" {
+		errMsg = s.notice("mailq.unread", err)
+	}
+	sum, serr := s.mailq.Stats()
+	if serr != nil && errMsg == "" {
+		errMsg = s.notice("mailq.unread", serr)
+	}
+	return map[string]any{
+		"CSRF":       csrfCookieValue(r),
+		"Queue":      views,
+		"Summary":    sum,
+		"Lane":       lane,
+		"Error":      errMsg,
+		"CanOperate": canOperate,
+	}
 }
 
 // renderMailqPanel renders the queue table partial with the current entries and an
 // optional error banner.
-func (s *Server) renderMailqPanel(w http.ResponseWriter, r *http.Request, canOperate bool, errMsg string) {
-	views, err := s.mailqViews(requestClock(r), requestLang(r))
-	if err != nil && errMsg == "" {
-		errMsg = s.notice("mailq.unread", err)
-	}
-	s.render(w, r, "mailq-panel", map[string]any{
-		"CSRF": csrfCookieValue(r), "Queue": views, "Error": errMsg, "CanOperate": canOperate,
-	})
+func (s *Server) renderMailqPanel(w http.ResponseWriter, r *http.Request, canOperate bool, lane, errMsg string) {
+	s.render(w, r, "mailq-panel", s.mailqPanelData(r, canOperate, lane, errMsg))
 }
 
-// handleGetMailq returns the queue as JSON (system admins).
+// handleGetMailq returns the queue as JSON, optionally filtered by ?lane=.
 func (s *Server) handleGetMailq(w http.ResponseWriter, r *http.Request) {
-	entries, err := s.mailq.List()
+	lane, err := relay.NormalizeLaneFilter(r.URL.Query().Get("lane"))
+	if err != nil {
+		http.Error(w, "invalid lane", http.StatusBadRequest)
+		return
+	}
+	entries, err := s.mailq.ListLane(lane)
 	if err != nil {
 		s.fail(w, "could not read the mail queue", err, http.StatusInternalServerError)
 		return
@@ -191,6 +262,41 @@ func (s *Server) handleGetMailq(w http.ResponseWriter, r *http.Request) {
 		entries = []relay.QueueEntry{}
 	}
 	writeJSON(w, entries)
+}
+
+// handleGetMailqSummary returns queue totals and per-lane counts as JSON.
+func (s *Server) handleGetMailqSummary(w http.ResponseWriter, _ *http.Request) {
+	sum, err := s.mailq.Stats()
+	if err != nil {
+		s.fail(w, "could not read the mail queue summary", err, http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, sum)
+}
+
+// handleReprioritizeMailq updates a queued recipient's RFC 6710 MT-PRIORITY.
+func (s *Server) handleReprioritizeMailq(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.Error(w, "bad id", http.StatusBadRequest)
+		return
+	}
+	var req struct {
+		Priority *int `json:"priority"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Priority == nil {
+		http.Error(w, "priority is required", http.StatusBadRequest)
+		return
+	}
+	if !relay.ValidPriority(*req.Priority) {
+		http.Error(w, "priority must be between -9 and 9", http.StatusBadRequest)
+		return
+	}
+	if err := s.mailq.Reprioritize(id, *req.Priority); err != nil {
+		s.fail(w, "could not reprioritize entry", err, http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // handleRetryMailq flushes one queued entry to immediate retry (system admins).

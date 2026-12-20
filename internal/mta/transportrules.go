@@ -364,7 +364,8 @@ func (s *session) emitSingleRuleSuccessDSN(item transportrule.DeliveryItem, m se
 		logPassFailure("rule-success-dsn", s.from, logging.Fields{"recipient": item.OrigRecipient}, err)
 		return
 	}
-	if err := EmitDSNReport(s.accounts, s.spool, s.from, report, when); err != nil {
+	prio := ResolveOutboundPriority(s.from, s.authUser != "", s.mtPriority, s.mtPrioritySet, item.MTPriority, nil)
+	if err := EmitDSNReportWithPriority(s.accounts, s.spool, s.from, report, when, prio); err != nil {
 		logPassFailure("rule-success-dsn-deliver", s.from, logging.Fields{"recipient": item.OrigRecipient}, err)
 	}
 }
@@ -382,7 +383,8 @@ func (s *session) spoolSessionExternalRuleItem(m sessionRcptMeta, item transport
 	}
 	itemRaw := prepareDeliveryRaw(baseRaw, item)
 	rcpt := relay.DSNRecipient{Addr: item.Target, Notify: m.notify, ORCPT: m.orcpt}
-	opts := relay.EnqueueOptions{RequireTLS: s.requireTLS}
+	prio := ResolveOutboundPriority(s.from, s.authUser != "", s.mtPriority, s.mtPrioritySet, item.MTPriority, itemRaw)
+	opts := relay.EnqueueOptions{RequireTLS: s.requireTLS, MTPriority: prio}
 	if s.authUser != "" {
 		return s.spool.EnqueueDSNWithOptions(s.from, s.ret, s.envid, []relay.DSNRecipient{rcpt}, itemRaw, received, opts)
 	}
@@ -460,7 +462,7 @@ func deliverSubmissionRuleItems(accounts directory.Accounts, spool *relay.Spool,
 			return append(unresolved, unres...), lastLocal, dErr
 		}
 		if spool != nil && len(unres) > 0 {
-			stuck, rErr := relayUnresolved(accounts, spool, envelope, unres, relayRaw, received)
+			stuck, rErr := relayUnresolvedWithPriority(accounts, spool, envelope, unres, relayRaw, received, nil, item.MTPriority)
 			if rErr != nil {
 				return append(unresolved, stuck...), lastLocal, rErr
 			}

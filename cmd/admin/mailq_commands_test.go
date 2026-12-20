@@ -9,7 +9,7 @@ import (
 )
 
 func TestMailqCommandsRegistered(t *testing.T) {
-	expected := []string{"mailq", "flush-queue", "delete-queue-item"}
+	expected := []string{"mailq", "flush-queue", "reprioritize-queue-item", "delete-queue-item"}
 	for idx := range expected {
 		name := expected[idx]
 		cmd, ok := lookup(name)
@@ -65,5 +65,22 @@ func TestSpoolFlushAndDelete(t *testing.T) {
 	after, err := sp.List()
 	if err != nil || len(after) != 0 {
 		t.Fatalf("after delete, sp.List = (%v, %v), want 0 entries", after, err)
+	}
+}
+
+func TestParseMailqLaneArg(t *testing.T) {
+	lane, err := parseMailqLaneArg([]string{"mailq"})
+	if err != nil || lane != "" {
+		t.Fatalf("no flag = (%q, %v), want ('', nil)", lane, err)
+	}
+	lane, err = parseMailqLaneArg([]string{"mailq", "--lane=high"})
+	if err != nil || lane != relay.LaneHigh {
+		t.Fatalf("--lane=high = (%q, %v), want (high, nil)", lane, err)
+	}
+	if _, err := parseMailqLaneArg([]string{"mailq", "--lane=urgent"}); err == nil {
+		t.Fatal("expected error for invalid lane")
+	}
+	if _, err := parseMailqLaneArg([]string{"mailq", "--unknown=1"}); err == nil {
+		t.Fatal("expected error for unknown flag")
 	}
 }

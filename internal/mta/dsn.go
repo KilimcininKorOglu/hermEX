@@ -47,6 +47,12 @@ func notifyHasToken(notify, want string) bool {
 // EmitDSNReport delivers a built RFC 3464 DSN to sender locally when possible
 // and falls back to the outbound relay spool when sender is remote.
 func EmitDSNReport(accounts directory.Accounts, spool *relay.Spool, sender string, report []byte, when time.Time) error {
+	return EmitDSNReportWithPriority(accounts, spool, sender, report, when, 0)
+}
+
+// EmitDSNReportWithPriority delivers a built RFC 3464 DSN using the source
+// message's resolved MT-PRIORITY when spooled for outbound relay.
+func EmitDSNReportWithPriority(accounts directory.Accounts, spool *relay.Spool, sender string, report []byte, when time.Time, priority int) error {
 	if sender == "" {
 		return nil
 	}
@@ -55,7 +61,13 @@ func EmitDSNReport(accounts directory.Accounts, spool *relay.Spool, sender strin
 		return err
 	}
 	if len(unresolved) > 0 && spool != nil {
-		return spool.Enqueue("", unresolved, report, when)
+		rcpts := make([]relay.DSNRecipient, len(unresolved))
+		for i := range unresolved {
+			rcpts[i] = relay.DSNRecipient{Addr: unresolved[i]}
+		}
+		return spool.EnqueueDSNWithOptions("", "", "", rcpts, report, when, relay.EnqueueOptions{
+			MTPriority: relay.ClampPriority(priority),
+		})
 	}
 	return nil
 }
