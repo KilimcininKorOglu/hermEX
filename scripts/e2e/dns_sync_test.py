@@ -10,6 +10,7 @@ import ssl
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any
 
@@ -33,7 +34,7 @@ def request_raw(
     headers: dict[str, str] | None = None,
     payload: dict[str, Any] | None = None,
     insecure: bool = False,
-) -> tuple[int, str]:
+) -> tuple[int, dict[str, str], str]:
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     req_headers = {"Accept": "application/json"}
     if data is not None:
@@ -44,9 +45,11 @@ def request_raw(
     ctx = ssl._create_unverified_context() if insecure else None
     try:
         with urllib.request.urlopen(req, context=ctx, timeout=25) as resp:
-            return resp.status, resp.read().decode("utf-8", errors="replace")
+            hdrs = {k.lower(): v for k, v in resp.headers.items()}
+            return resp.status, hdrs, resp.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
-        return exc.code, exc.read().decode("utf-8", errors="replace")
+        hdrs = {k.lower(): v for k, v in exc.headers.items()}
+        return exc.code, hdrs, exc.read().decode("utf-8", errors="replace")
 
 
 def login_admin(base_url: str, user: str, password: str, insecure: bool) -> tuple[str, str]:
@@ -56,44 +59,62 @@ def login_admin(base_url: str, user: str, password: str, insecure: bool) -> tupl
         urllib.request.HTTPCookieProcessor(cj),
         urllib.request.HTTPSHandler(context=ctx),
     )
-    body = json.dumps({"login": user, "password": password}).encode("utf-8")
+    form = urllib.parse.urlencode({"login": user, "password": password}).encode("utf-8")
     req = urllib.request.Request(
-        f"{base_url}/admin/login",
-        data=body,
-        headers={"Content-Type": "application/json"},
+        f"{base_url}/admin/ui/login",
+        data=form,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
         method="POST",
     )
     with opener.open(req, timeout=20) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-    cookie_hdr = "; ".join(f"{c.name}={c.value}" for c in cj)
-    return cookie_hdr, str(data.get("csrf", ""))
+        if resp.status not in (200, 302, 303):
+            raise RuntimeError(f"admin login returned HTTP {resp.status}")
+    csrf = ""
+    parts: list[str] = []
+    for ck in cj:
+        parts.append(f"{ck.name}={ck.value}")
+        if ck.name == "hermex_admin_csrf":
+            csrf = ck.value
+    if not csrf:
+        raise RuntimeError("missing hermex_admin_csrf cookie after login")
+    return "; ".join(parts), csrf
 
 
-def mcp_call(base: str, token: str, method: str, params: dict[str, Any], insecure: bool) -> dict[str, Any]:
+def mcp_call(
+    base: str,
+    token: str,
+    method: str,
+    params: dict[str, Any],
+    session_id: str,
+    insecure: bool,
+) -> tuple[str, dict[str, Any]]:
     hdrs = {"Authorization": f"Bearer {token}", "Accept": "application/json, text/event-stream"}
+    if session_id:
+        hdrs["Mcp-Session-Id"] = session_id
     payload = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
-    st, body = request_raw(f"{base}/admin/mcp", method="POST", headers=hdrs, payload=payload, insecure=insecure)
+    st, resp_hdrs, body = request_raw(f"{base}/admin/mcp", method="POST", headers=hdrs, payload=payload, insecure=insecure)
     if st != 200:
         raise RuntimeError(f"MCP {method} HTTP {st}: {body[:200]}")
+    next_sid = resp_hdrs.get("mcp-session-id", session_id)
     for line in body.splitlines():
         if line.startswith("data: "):
-            return json.loads(line[6:])
-    return json.loads(body)
+            return next_sid, json.loads(line[6:])
+    return next_sid, json.loads(body)
 
 
 def check_settings_roundtrip(base: str, hdrs: dict[str, str], insecure: bool) -> None:
-    st, body = request_raw(f"{base}/admin/dns-sync/settings", headers=hdrs, insecure=insecure)
+    st, _, body = request_raw(f"{base}/admin/dns-sync/settings", headers=hdrs, insecure=insecure)
     if st != 200:
         raise RuntimeError(f"GET settings failed: {st} {body[:200]}")
     orig = json.loads(body)
-    st_bad, _ = request_raw(
+    st_bad, _, _ = request_raw(
         f"{base}/admin/dns-sync/settings", method="PUT", headers=hdrs,
         payload={"check_interval_minutes": 1}, insecure=insecure,
     )
     if st_bad != 400:
         raise RuntimeError(f"invalid interval expected 400, got {st_bad}")
     try:
-        st_upd, _ = request_raw(
+        st_upd, _, _ = request_raw(
             f"{base}/admin/dns-sync/settings", method="PUT", headers=hdrs,
             payload={"check_interval_minutes": 45, "default_ttl_seconds": 360}, insecure=insecure,
         )
@@ -114,39 +135,44 @@ def check_settings_roundtrip(base: str, hdrs: dict[str, str], insecure: bool) ->
 
 def check_catalogs_and_ui(base: str, hdrs: dict[str, str], insecure: bool) -> None:
     for path in ("/admin/dns-sync/policies", "/admin/dns-sync/runs", "/admin/ui/dns-sync"):
-        st, body = request_raw(f"{base}{path}", headers=hdrs, insecure=insecure)
+        st, _, body = request_raw(f"{base}{path}", headers=hdrs, insecure=insecure)
         if st != 200:
             raise RuntimeError(f"GET {path} returned {st}: {body[:200]}")
-    st_ev, ev_body = request_raw(f"{base}/admin/webhooks/events", headers=hdrs, insecure=insecure)
+    st_ev, _, ev_body = request_raw(f"{base}/admin/webhooks/events", headers=hdrs, insecure=insecure)
     if st_ev != 200:
         raise RuntimeError(f"GET /admin/webhooks/events returned {st_ev}")
     events = json.loads(ev_body).get("events", [])
     for ev in ("dns.sync.drift", "dns.sync.repaired", "dns.sync.failed"):
         if ev not in events:
             raise RuntimeError(f"missing webhook event {ev}")
-    st_ui, ui_body = request_raw(f"{base}/admin/ui/observability", headers=hdrs, insecure=insecure)
+    st_ui, _, ui_body = request_raw(f"{base}/admin/ui/observability", headers=hdrs, insecure=insecure)
     if st_ui != 200 or "dns_drift_domains" not in ui_body or "dns_sync_failures_recent" not in ui_body:
         raise RuntimeError("missing dns sync metrics in /admin/ui/observability")
 
 
 def check_mcp_tools(base: str, hdrs: dict[str, str], insecure: bool) -> None:
-    st, body = request_raw(
+    st, _, body = request_raw(
         f"{base}/admin/mcp-tokens", method="POST", headers=hdrs,
-        payload={"name": f"e2e-dnssync-{int(time.time())}", "scopes": ["admin:read", "admin:write"]},
+        payload={"name": f"e2e-dnssync-{int(time.time())}", "scope": "read_write"},
         insecure=insecure,
     )
     if st not in (200, 201):
         raise RuntimeError(f"create mcp token failed: {st} {body[:200]}")
     tok_data = json.loads(body)
-    tok_id = tok_data.get("id")
+    tok_id = tok_data.get("id") or tok_data.get("ID")
     token = tok_data.get("token", "")
     try:
-        listed = mcp_call(base, token, "tools/list", {}, insecure)
+        sid, _ = mcp_call(
+            base, token, "initialize",
+            {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "e2e", "version": "1.0"}},
+            "", insecure,
+        )
+        _, listed = mcp_call(base, token, "tools/list", {}, sid, insecure)
         tool_names = [t["name"] for t in listed["result"]["tools"]]
         for want in EXPECTED_MCP_TOOLS:
             if want not in tool_names:
                 raise RuntimeError(f"missing MCP tool: {want}")
-        res = mcp_call(base, token, "tools/call", {"name": "show_dns_sync_settings", "arguments": {}}, insecure)
+        _, res = mcp_call(base, token, "tools/call", {"name": "show_dns_sync_settings", "arguments": {}}, sid, insecure)
         if res["result"].get("isError"):
             raise RuntimeError(f"show_dns_sync_settings failed: {res}")
     finally:
@@ -156,23 +182,24 @@ def check_mcp_tools(base: str, hdrs: dict[str, str], insecure: bool) -> None:
 
 def check_isolated_domain_lifecycle(base: str, hdrs: dict[str, str], webhook_url: str, insecure: bool) -> None:
     dom_name = f"e2e-dnssync-{int(time.time())}.invalid"
-    st, body = request_raw(f"{base}/admin/domains", method="POST", headers=hdrs, payload={"name": dom_name}, insecure=insecure)
+    st, _, body = request_raw(f"{base}/admin/domains", method="POST", headers=hdrs, payload={"name": dom_name}, insecure=insecure)
     if st not in (200, 201):
         raise RuntimeError(f"create temp domain failed: {st} {body[:200]}")
-    dom_id = int(json.loads(body)["id"])
+    created_dom = json.loads(body)
+    dom_id = int(created_dom.get("id") or created_dom.get("ID"))
     prov_id: int | None = None
     acme_prov_id: int | None = None
     try:
-        st_dom_ui, _ = request_raw(f"{base}/admin/ui/domains/{dom_id}", headers=hdrs, insecure=insecure)
+        st_dom_ui, _, _ = request_raw(f"{base}/admin/ui/domains/{dom_id}", headers=hdrs, insecure=insecure)
         if st_dom_ui != 200:
             raise RuntimeError(f"domain detail UI failed: {st_dom_ui}")
-        st_bad_mode, _ = request_raw(
+        st_bad_mode, _, _ = request_raw(
             f"{base}/admin/dns-sync/domains/{dom_id}", method="PUT", headers=hdrs,
             payload={"mode": "invalid"}, insecure=insecure,
         )
         if st_bad_mode != 400:
             raise RuntimeError(f"invalid mode expected 400, got {st_bad_mode}")
-        st_acme, acme_body = request_raw(
+        st_acme, _, acme_body = request_raw(
             f"{base}/admin/tls/dns-providers", method="POST", headers=hdrs,
             payload={
                 "name": f"e2e-acme-only-{int(time.time())}",
@@ -184,8 +211,9 @@ def check_isolated_domain_lifecycle(base: str, hdrs: dict[str, str], webhook_url
             insecure=insecure,
         )
         if st_acme in (200, 201):
-            acme_prov_id = int(json.loads(acme_body)["id"])
-            st_rej, _ = request_raw(
+            acme_data = json.loads(acme_body)
+            acme_prov_id = int(acme_data.get("id") or acme_data.get("ID"))
+            st_rej, _, _ = request_raw(
                 f"{base}/admin/dns-sync/domains/{dom_id}", method="PUT", headers=hdrs,
                 payload={"mode": "detect_only", "provider_id": acme_prov_id}, insecure=insecure,
             )
@@ -202,7 +230,7 @@ def check_isolated_domain_lifecycle(base: str, hdrs: dict[str, str], webhook_url
 
 
 def run_webhook_sync_cycle(base: str, hdrs: dict[str, str], dom_id: int, webhook_url: str, insecure: bool) -> int:
-    st, body = request_raw(
+    st, _, body = request_raw(
         f"{base}/admin/tls/dns-providers", method="POST", headers=hdrs,
         payload={
             "name": f"e2e-dnssync-wh-{int(time.time())}",
@@ -214,21 +242,22 @@ def run_webhook_sync_cycle(base: str, hdrs: dict[str, str], dom_id: int, webhook
     )
     if st not in (200, 201):
         raise RuntimeError(f"create webhook provider failed: {st} {body[:200]}")
-    prov_id = int(json.loads(body)["id"])
-    st_pol, pol_body = request_raw(
+    prov_data = json.loads(body)
+    prov_id = int(prov_data.get("id") or prov_data.get("ID"))
+    st_pol, _, pol_body = request_raw(
         f"{base}/admin/dns-sync/domains/{dom_id}", method="PUT", headers=hdrs,
         payload={"mode": "auto_repair", "provider_id": prov_id, "record_groups": ["mx", "spf", "dmarc"]},
         insecure=insecure,
     )
     if st_pol != 200:
         raise RuntimeError(f"set policy failed: {st_pol} {pol_body[:200]}")
-    st_plan, plan_body = request_raw(f"{base}/admin/dns-sync/domains/{dom_id}/plan", method="POST", headers=hdrs, payload={}, insecure=insecure)
+    st_plan, _, plan_body = request_raw(f"{base}/admin/dns-sync/domains/{dom_id}/plan", method="POST", headers=hdrs, payload={}, insecure=insecure)
     if st_plan != 200 or json.loads(plan_body)["plan"]["status"] != "drift":
         raise RuntimeError(f"plan expected drift: {st_plan} {plan_body[:200]}")
-    st_app, app_body = request_raw(f"{base}/admin/dns-sync/domains/{dom_id}/apply", method="POST", headers=hdrs, payload={}, insecure=insecure)
+    st_app, _, app_body = request_raw(f"{base}/admin/dns-sync/domains/{dom_id}/apply", method="POST", headers=hdrs, payload={}, insecure=insecure)
     if st_app != 200 or json.loads(app_body)["plan"]["status"] != "repaired":
         raise RuntimeError(f"apply expected repaired: {st_app} {app_body[:200]}")
-    st_replan, replan_body = request_raw(f"{base}/admin/dns-sync/domains/{dom_id}/plan", method="POST", headers=hdrs, payload={}, insecure=insecure)
+    st_replan, _, replan_body = request_raw(f"{base}/admin/dns-sync/domains/{dom_id}/plan", method="POST", headers=hdrs, payload={}, insecure=insecure)
     if st_replan != 200 or json.loads(replan_body)["plan"]["status"] != "in_sync":
         raise RuntimeError(f"replan expected in_sync: {st_replan} {replan_body[:200]}")
     return prov_id
@@ -236,7 +265,7 @@ def run_webhook_sync_cycle(base: str, hdrs: dict[str, str], dom_id: int, webhook
 
 def run_checks(args: argparse.Namespace) -> int:
     base = args.admin_url.rstrip("/")
-    st_unauth, _ = request_raw(f"{base}/admin/dns-sync/settings", insecure=args.insecure)
+    st_unauth, _, _ = request_raw(f"{base}/admin/dns-sync/settings", insecure=args.insecure)
     if st_unauth != 401:
         print(f"FAIL: unauthenticated settings expected 401, got {st_unauth}", file=sys.stderr)
         return 1
