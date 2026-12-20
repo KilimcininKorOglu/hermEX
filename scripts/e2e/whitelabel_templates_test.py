@@ -99,9 +99,12 @@ def main() -> int:
     code, doms = req_json(admin_op, "GET", f"{args.admin_url.rstrip('/')}/admin/domains", headers=hdrs)
     assert code == 200, f"list domains failed: {code} {doms}"
     dom_list = doms if isinstance(doms, list) else doms.get("domains", [])
-    dom = next((d for d in dom_list if d.get("name") == args.domain or d.get("domainname") == args.domain), None)
+    dom = next(
+        (d for d in dom_list if str(d.get("Name") or d.get("name") or d.get("domainname") or "").lower() == args.domain.lower()),
+        None,
+    )
     assert dom is not None, f"domain {args.domain} not found"
-    dom_id = dom["id"]
+    dom_id = int(dom.get("ID") or dom.get("id") or 0)
 
     uploaded = False
     tpl_saved = False
