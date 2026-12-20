@@ -8,14 +8,16 @@ import (
 
 	"hermex/internal/contactio"
 	"hermex/internal/logging"
+	"hermex/internal/mapi"
 	"hermex/internal/mta"
 )
 
 func (s *Server) handleExportContacts(w http.ResponseWriter, r *http.Request) {
-	st, ok := s.openStore(w, r)
+	mb, ok := s.openPIMStore(w, r, mapi.PrivateFIDContacts, mapi.FrightsReadAny)
 	if !ok {
 		return
 	}
+	st := mb.st
 	defer closeStore(st)
 
 	q := r.URL.Query()
@@ -40,10 +42,15 @@ type contactsImportReq struct {
 }
 
 func (s *Server) handleImportContacts(w http.ResponseWriter, r *http.Request) {
-	st, c, ok := s.openStoreSession(w, r)
+	need := uint32(mapi.FrightsCreate | mapi.FrightsEditAny)
+	if parseBoolFlag(r, "dry_run") {
+		need = mapi.FrightsReadAny
+	}
+	mb, ok := s.openPIMStore(w, r, mapi.PrivateFIDContacts, need)
 	if !ok {
 		return
 	}
+	st := mb.st
 	defer closeStore(st)
 
 	req, ok := readContactsImportRequest(w, r)
@@ -53,7 +60,7 @@ func (s *Server) handleImportContacts(w http.ResponseWriter, r *http.Request) {
 	if !req.dryRun && refuseOverQuota(w, st) {
 		return
 	}
-	if mta.ScanStored(s.accounts, c.Email, "contacts-import", req.raw, time.Now()) {
+	if mta.ScanStored(s.accounts, mb.user, "contacts-import", req.raw, time.Now()) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "the upload was rejected: a virus was detected"})
 		return
 	}
@@ -63,7 +70,7 @@ func (s *Server) handleImportContacts(w http.ResponseWriter, r *http.Request) {
 		DuplicatePolicy: req.policy,
 		DryRun:          req.dryRun,
 		ScanPhoto: func(photo []byte) bool {
-			return mta.ScanStored(s.accounts, c.Email, "contact-photo-import", photo, time.Now())
+			return mta.ScanStored(s.accounts, mb.user, "contact-photo-import", photo, time.Now())
 		},
 	})
 	if err != nil {

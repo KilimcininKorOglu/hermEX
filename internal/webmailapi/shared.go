@@ -40,9 +40,8 @@ func (s *Server) openMailbox(w http.ResponseWriter, r *http.Request) (*mailboxCt
 		return s.openArchiveMailbox(w, c.Email)
 	}
 	if want == "" || strings.EqualFold(want, c.Email) {
-		st, err := objectstore.OpenExisting(c.Mailbox)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "mailbox unavailable"})
+		st, ok := openSessionStore(w, c)
+		if !ok {
 			return nil, false
 		}
 		return &mailboxCtx{st: st, user: c.Email}, true
@@ -250,4 +249,23 @@ func isWebmailPrivateMessage(st *objectstore.Store, msgID int64) bool {
 	}
 	n, ok := raw.(int32)
 	return ok && n >= 2
+}
+
+// openPIMStore opens the caller's mailbox or a shared mailbox named by ?owner=
+// and enforces every bit in need on fid when accessing a shared mailbox.
+func (s *Server) openPIMStore(w http.ResponseWriter, r *http.Request, fid int64, need uint32) (*mailboxCtx, bool) {
+	mb, ok := s.openMailbox(w, r)
+	if !ok {
+		return nil, false
+	}
+	if !mb.shared {
+		return mb, true
+	}
+	rights, err := mb.st.ResolvePermission(fid, mb.user)
+	if err != nil || rights&need != need {
+		closeStore(mb.st)
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+		return nil, false
+	}
+	return mb, true
 }

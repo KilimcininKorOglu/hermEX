@@ -1519,6 +1519,7 @@ func deliverAndRelayWithDLP(accounts directory.Accounts, spool *relay.Spool, fro
 	// to bounce, never a silent drop.
 	leaves, dests := applyForwardsWithLineage(accounts, leaves, forwardedFrom)
 	leaves = append(leaves, dests...)
+	leaves = applyWorkspaceCopiesWithLineage(accounts, from, leaves, forwardedFrom)
 	nextRaw, dlpHandled, dlpErr := applySubmissionDLPWithTrace(accounts, spool, from, from, leaves, raw, received, dlpOpts, traceIDs)
 	if dlpErr != nil {
 		return deliverResult{unresolved: append(leaves, refused...)}, dlpErr
@@ -1687,6 +1688,51 @@ func recordForwardMap(forwardedFrom map[string]string, owner, dest string) {
 	if forwardedFrom[dest] == "" && lowOwner != "" {
 		forwardedFrom[dest] = lowOwner
 	}
+}
+
+// applyWorkspaceCopiesWithLineage adds single-hop local member copies for any
+// active workspace recipient with copy_to_members enabled.
+func applyWorkspaceCopiesWithLineage(accounts directory.Accounts, from string, recipients []string, forwardedFrom map[string]string) []string {
+	resolver, ok := accounts.(directory.WorkspaceCopyResolver)
+	if !ok {
+		return recipients
+	}
+	seen := make(map[string]bool, len(recipients)+1)
+	if sender := strings.ToLower(strings.TrimSpace(from)); sender != "" {
+		seen[sender] = true
+	}
+	for _, rcpt := range recipients {
+		seen[strings.ToLower(strings.TrimSpace(rcpt))] = true
+	}
+	out := append([]string(nil), recipients...)
+	for _, rcpt := range recipients {
+		members, err := resolver.WorkspaceCopyRecipients(rcpt)
+		if err != nil {
+			defaultLogger.Load().Emit(logging.Event{
+				Level: logging.LevelError, Subsystem: logging.MTA, Name: "workspace.copy.lookup.fail",
+				User: rcpt, Err: err.Error(),
+			})
+			continue
+		}
+		out = appendUniqueWorkspaceCopies(accounts, rcpt, members, seen, out, forwardedFrom)
+	}
+	return out
+}
+
+func appendUniqueWorkspaceCopies(accounts directory.Accounts, owner string, members []string, seen map[string]bool, out []string, forwardedFrom map[string]string) []string {
+	for _, raw := range members {
+		m := strings.ToLower(strings.TrimSpace(raw))
+		if m == "" || seen[m] {
+			continue
+		}
+		if _, local := resolveDeliveryTarget(accounts, m); !local {
+			continue
+		}
+		seen[m] = true
+		out = append(out, m)
+		recordForwardMap(forwardedFrom, owner, m)
+	}
+	return out
 }
 
 // deliver appends a raw message to the inbox of the mailbox at path. The inbox

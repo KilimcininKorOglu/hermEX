@@ -252,10 +252,11 @@ func noteColorOf(st *objectstore.Store, msg *oxcmail.Message) int {
 // ---- Tasks ----
 
 func (s *Server) handleGetTasks(w http.ResponseWriter, r *http.Request) {
-	st, ok := s.openStore(w, r)
+	mb, ok := s.openPIMStore(w, r, mapi.PrivateFIDTasks, mapi.FrightsReadAny)
 	if !ok {
 		return
 	}
+	st := mb.st
 	defer closeStore(st)
 	objs, err := st.ListFolderObjects(mapi.PrivateFIDTasks)
 	if err != nil {
@@ -301,10 +302,11 @@ func (s *Server) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
 		return
 	}
-	st, ok := s.openStore(w, r)
+	mb, ok := s.openPIMStore(w, r, mapi.PrivateFIDTasks, mapi.FrightsCreate)
 	if !ok {
 		return
 	}
+	st := mb.st
 	defer closeStore(st)
 	if refuseOverQuota(w, st) {
 		return
@@ -331,10 +333,11 @@ func (s *Server) handleUpdateTask(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
 		return
 	}
-	st, ok := s.openStore(w, r)
+	mb, ok := s.openPIMStore(w, r, mapi.PrivateFIDTasks, mapi.FrightsEditAny)
 	if !ok {
 		return
 	}
+	st := mb.st
 	defer closeStore(st)
 	if !objectInKind(w, st, id, inFolder(mapi.PrivateFIDTasks)) {
 		return
@@ -495,10 +498,11 @@ func (s *Server) deleteObjectByPath(w http.ResponseWriter, r *http.Request, seg 
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad id"})
 		return
 	}
-	st, ok := s.openStore(w, r)
+	mb, ok := s.openPIMStore(w, r, fid, mapi.FrightsDeleteAny)
 	if !ok {
 		return
 	}
+	st := mb.st
 	defer closeStore(st)
 	if !objectInKind(w, st, id, inFolder(fid)) {
 		return

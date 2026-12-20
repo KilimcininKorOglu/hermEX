@@ -460,10 +460,11 @@ func icalDurationMinutes(v string) (int, bool) {
 // handleGetEvents returns every event across all of the mailbox's calendars, each
 // tagged with its calendarId so the SPA can filter and color per calendar.
 func (s *Server) handleGetEvents(w http.ResponseWriter, r *http.Request) {
-	st, ok := s.openStore(w, r)
+	mb, ok := s.openPIMStore(w, r, mapi.PrivateFIDCalendar, mapi.FrightsReadAny)
 	if !ok {
 		return
 	}
+	st := mb.st
 	defer closeStore(st)
 	// Optional [start,end) window. When both params parse, an object is pruned by
 	// its cheap start/end named props before the costly per-object iCal export
@@ -480,9 +481,11 @@ func (s *Server) handleGetEvents(w http.ResponseWriter, r *http.Request) {
 			events = append(events, win.rows(o.ID, cal.ID)...)
 		}
 	}
-	if claims, ok := s.session(r); ok {
-		subStart, subEnd, subWin := eventWindow(r)
-		events = append(events, s.subscriptionEventsForUser(claims.Email, subStart, subEnd, subWin)...)
+	if !mb.shared {
+		if claims, ok := s.session(r); ok {
+			subStart, subEnd, subWin := eventWindow(r)
+			events = append(events, s.subscriptionEventsForUser(claims.Email, subStart, subEnd, subWin)...)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"events": events})
 }
@@ -701,10 +704,11 @@ func (s *Server) handleCreateEvent(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	st, ok := s.openStore(w, r)
+	mb, ok := s.openPIMStore(w, r, mapi.PrivateFIDCalendar, mapi.FrightsCreate)
 	if !ok {
 		return
 	}
+	st := mb.st
 	defer closeStore(st)
 	// A meeting records its organizer, the signed-in user; an appointment with
 	// nobody to meet records none.
@@ -745,10 +749,11 @@ func (s *Server) handleUpdateEvent(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad id"})
 		return
 	}
-	st, ok := s.openStore(w, r)
+	mb, ok := s.openPIMStore(w, r, mapi.PrivateFIDCalendar, mapi.FrightsEditAny)
 	if !ok {
 		return
 	}
+	st := mb.st
 	defer closeStore(st)
 	if !eventEditTarget(w, st, id, in.CalendarID) {
 		return
@@ -787,10 +792,11 @@ func (s *Server) handleExportEvent(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad id"})
 		return
 	}
-	st, ok := s.openStore(w, r)
+	mb, ok := s.openPIMStore(w, r, mapi.PrivateFIDCalendar, mapi.FrightsReadAny)
 	if !ok {
 		return
 	}
+	st := mb.st
 	defer closeStore(st)
 	msg, err := st.OpenMessage(id)
 	if err != nil {
@@ -829,10 +835,11 @@ func (s *Server) handleDeleteEvent(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad id"})
 		return
 	}
-	st, ok := s.openStore(w, r)
+	mb, ok := s.openPIMStore(w, r, mapi.PrivateFIDCalendar, mapi.FrightsDeleteAny)
 	if !ok {
 		return
 	}
+	st := mb.st
 	defer closeStore(st)
 	if !objectInKind(w, st, id, inCalendar) {
 		return
@@ -868,10 +875,11 @@ func attendeeAddresses(st *objectstore.Store, id int64) []string {
 
 // handleGetCalendars lists the mailbox's calendars.
 func (s *Server) handleGetCalendars(w http.ResponseWriter, r *http.Request) {
-	st, ok := s.openStore(w, r)
+	mb, ok := s.openPIMStore(w, r, mapi.PrivateFIDCalendar, mapi.FrightsReadAny)
 	if !ok {
 		return
 	}
+	st := mb.st
 	defer closeStore(st)
 	writeJSON(w, http.StatusOK, map[string]any{"calendars": listCalendars(st)})
 }
@@ -883,10 +891,11 @@ func (s *Server) handleCreateCalendar(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
 		return
 	}
-	st, ok := s.openStore(w, r)
+	mb, ok := s.openPIMStore(w, r, mapi.PrivateFIDCalendar, mapi.FrightsCreateSubfolder)
 	if !ok {
 		return
 	}
+	st := mb.st
 	defer closeStore(st)
 	// The properties are resolved before the folder exists, so a failure leaves
 	// no half-made folder behind.
@@ -961,10 +970,11 @@ func (s *Server) handleUpdateCalendar(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
 		return
 	}
-	st, ok := s.openStore(w, r)
+	mb, ok := s.openPIMStore(w, r, mapi.PrivateFIDCalendar, mapi.FrightsEditAny)
 	if !ok {
 		return
 	}
+	st := mb.st
 	defer closeStore(st)
 	id := r.PathValue("id")
 	fid, ok := calendarOr404(w, st, id)
@@ -997,10 +1007,11 @@ func (s *Server) handleUpdateCalendar(w http.ResponseWriter, r *http.Request) {
 // calendar cannot be deleted.
 func (s *Server) handleDeleteCalendar(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	st, ok := s.openStore(w, r)
+	mb, ok := s.openPIMStore(w, r, mapi.PrivateFIDCalendar, mapi.FrightsDeleteAny)
 	if !ok {
 		return
 	}
+	st := mb.st
 	defer closeStore(st)
 	fid, ok := calendarOr404(w, st, id)
 	if !ok {

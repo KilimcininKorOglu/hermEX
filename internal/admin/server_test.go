@@ -343,6 +343,8 @@ type fakeDir struct {
 	nextMigrationBatchID   int64
 	webauthnCreds          map[string][]directory.WebAuthnCredential
 	webauthnCleared        []string
+	workspaces             map[string]directory.TeamWorkspace
+	nextWorkspaceSeq       int
 	oauthProviders         map[int64]directory.OAuthProvider
 	oauthBindings          map[int64]directory.OAuthDomainBinding
 	oauthClients           map[int64]directory.OAuthClient
@@ -4141,6 +4143,173 @@ func (f *fakeDir) AdminListVotingMessages(organizer string, limit int) ([]direct
 		}
 	}
 	return out, nil
+}
+
+func (f *fakeDir) ensureWorkspaces() {
+	if f.workspaces == nil {
+		f.workspaces = make(map[string]directory.TeamWorkspace)
+	}
+}
+
+func (f *fakeDir) ListTeamWorkspaces(flt directory.TeamWorkspaceFilter) ([]directory.TeamWorkspace, error) {
+	f.ensureWorkspaces()
+	var out []directory.TeamWorkspace
+	for _, ws := range f.workspaces {
+		if !fakeWorkspaceMatch(ws, flt) {
+			continue
+		}
+		out = append(out, ws)
+	}
+	return out, nil
+}
+
+func fakeWorkspaceMatch(ws directory.TeamWorkspace, flt directory.TeamWorkspaceFilter) bool {
+	if !flt.All && !slices.Contains(flt.DomainIDs, ws.DomainID) {
+		return false
+	}
+	if flt.Status != "" && ws.Status != flt.Status {
+		return false
+	}
+	if flt.Category != "" && ws.Category != flt.Category {
+		return false
+	}
+	if flt.Query != "" {
+		q := strings.ToLower(flt.Query)
+		return strings.Contains(strings.ToLower(ws.Name), q) ||
+			strings.Contains(strings.ToLower(ws.Address), q) ||
+			strings.Contains(strings.ToLower(ws.ClientName), q)
+	}
+	return true
+}
+
+func (f *fakeDir) ListTeamWorkspacesForMember(memberEmail string) ([]directory.TeamWorkspace, error) {
+	f.ensureWorkspaces()
+	target := strings.ToLower(strings.TrimSpace(memberEmail))
+	var out []directory.TeamWorkspace
+	for _, ws := range f.workspaces {
+		for _, m := range ws.Members {
+			if strings.EqualFold(m.Email, target) {
+				cp := ws
+				cp.CallerRole = m.Role
+				out = append(out, cp)
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) GetTeamWorkspace(idOrAddr string) (directory.TeamWorkspace, bool, error) {
+	f.ensureWorkspaces()
+	key := strings.ToLower(strings.TrimSpace(idOrAddr))
+	for _, ws := range f.workspaces {
+		if strings.EqualFold(ws.ID, key) || strings.EqualFold(ws.Address, key) {
+			return ws, true, nil
+		}
+	}
+	return directory.TeamWorkspace{}, false, nil
+}
+
+func (f *fakeDir) CreateTeamWorkspaceRecord(ws directory.TeamWorkspace) (directory.TeamWorkspace, error) {
+	f.ensureWorkspaces()
+	f.nextWorkspaceSeq++
+	if ws.ID == "" {
+		ws.ID = fmt.Sprintf("ws_%d", f.nextWorkspaceSeq)
+	}
+	if ws.Address == "" {
+		ws.Address = strings.ToLower(ws.Slug + "@" + ws.DomainName)
+	}
+	if ws.Status == "" {
+		ws.Status = directory.WorkspaceStatusActive
+	}
+	if ws.Category == "" {
+		ws.Category = directory.WorkspaceCategoryProject
+	}
+	if ws.DomainID == 0 {
+		for _, d := range f.domains {
+			if strings.EqualFold(d.Name, ws.DomainName) {
+				ws.DomainID = d.ID
+				break
+			}
+		}
+	}
+	f.workspaces[ws.ID] = ws
+	return ws, nil
+}
+
+func (f *fakeDir) UpdateTeamWorkspace(idOrAddr string, u directory.TeamWorkspaceUpdate) (directory.TeamWorkspace, bool, error) {
+	ws, found, err := f.GetTeamWorkspace(idOrAddr)
+	if err != nil || !found {
+		return directory.TeamWorkspace{}, found, err
+	}
+	if u.Name != nil {
+		ws.Name = *u.Name
+	}
+	if u.Category != nil {
+		ws.Category = *u.Category
+	}
+	if u.ClientName != nil {
+		ws.ClientName = *u.ClientName
+	}
+	if u.Description != nil {
+		ws.Description = *u.Description
+	}
+	if u.CopyToMembers != nil {
+		ws.CopyToMembers = *u.CopyToMembers
+	}
+	if u.MemberSendAs != nil {
+		ws.MemberSendAs = *u.MemberSendAs
+	}
+	if u.AutoSentCopy != nil {
+		ws.AutoSentCopy = *u.AutoSentCopy
+	}
+	f.workspaces[ws.ID] = ws
+	return ws, true, nil
+}
+
+func (f *fakeDir) SetTeamWorkspaceStatus(idOrAddr, status string) (directory.TeamWorkspace, bool, error) {
+	ws, found, err := f.GetTeamWorkspace(idOrAddr)
+	if err != nil || !found {
+		return directory.TeamWorkspace{}, found, err
+	}
+	ws.Status = status
+	if status == directory.WorkspaceStatusArchived {
+		ws.ArchivedAt = time.Now().UTC().Unix()
+	} else {
+		ws.ArchivedAt = 0
+	}
+	f.workspaces[ws.ID] = ws
+	return ws, true, nil
+}
+
+func (f *fakeDir) SetTeamWorkspaceMembers(idOrAddr string, members []directory.TeamWorkspaceMember, actor string) (directory.TeamWorkspace, []string, bool, error) {
+	ws, found, err := f.GetTeamWorkspace(idOrAddr)
+	if err != nil || !found {
+		return directory.TeamWorkspace{}, nil, found, err
+	}
+	keep := make(map[string]bool, len(members))
+	for i := range members {
+		members[i].AddedBy = actor
+		keep[strings.ToLower(members[i].Email)] = true
+	}
+	var removed []string
+	for i := range ws.Members {
+		if !keep[strings.ToLower(ws.Members[i].Email)] {
+			removed = append(removed, ws.Members[i].Email)
+		}
+	}
+	ws.Members = append([]directory.TeamWorkspaceMember{}, members...)
+	f.workspaces[ws.ID] = ws
+	return ws, removed, true, nil
+}
+
+func (f *fakeDir) DeleteTeamWorkspaceRecord(idOrAddr string) (directory.TeamWorkspace, bool, error) {
+	ws, found, err := f.GetTeamWorkspace(idOrAddr)
+	if err != nil || !found {
+		return directory.TeamWorkspace{}, found, err
+	}
+	delete(f.workspaces, ws.ID)
+	return ws, true, nil
 }
 
 func (f *fakeDir) AdminListRecurringMailRules(userFilter, status string, limit int) ([]directory.RecurringMailRule, error) {

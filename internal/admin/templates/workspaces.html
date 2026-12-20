@@ -1,0 +1,147 @@
+{{define "workspaces.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "workspaces.title"}}</h1><p class="page-desc">{{t "workspaces.desc"}}</p></div></header>
+<div class="stack">
+{{if .CanWrite}}
+<section class="card">
+{{template "card-head" (dict "Icon" "plus" "Title" "workspaces.createTitle" "Desc" "workspaces.createDesc")}}
+<form class="form-grid" data-reset hx-post="/admin/ui/workspaces" hx-target="#workspaces-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "workspaces.name"}} <input type="text" name="name" placeholder="{{t "workspaces.namePlaceholder"}}" maxlength="128" required></label>
+<label>{{t "workspaces.slug"}} <input type="text" name="slug" placeholder="{{t "workspaces.slugPlaceholder"}}" maxlength="64" required></label>
+<label>{{t "workspaces.domain"}}
+<select name="domain" required>
+{{range .Domains}}<option value="{{.Name}}">{{.Name}}</option>{{end}}
+</select></label>
+<label>{{t "workspaces.category"}}
+<select name="category">
+<option value="project">{{t "workspaces.catProject"}}</option>
+<option value="client">{{t "workspaces.catClient"}}</option>
+<option value="team">{{t "workspaces.catTeam"}}</option>
+</select></label>
+<label>{{t "workspaces.clientName"}} <input type="text" name="client_name" placeholder="{{t "workspaces.clientPlaceholder"}}" maxlength="128"></label>
+<label>{{t "workspaces.description"}} <input type="text" name="description" placeholder="{{t "workspaces.descPlaceholder"}}" maxlength="512"></label>
+<label><input type="checkbox" name="copy_to_members" value="1"> {{t "workspaces.copyToMembers"}}</label>
+<label><input type="checkbox" name="member_send_as" value="1" checked> {{t "workspaces.memberSendAs"}}</label>
+<label><input type="checkbox" name="auto_sent_copy" value="1" checked> {{t "workspaces.autoSentCopy"}}</label>
+<label>{{t "workspaces.membersInput"}} <textarea name="members" rows="3" placeholder="{{t "workspaces.membersPlaceholder"}}"></textarea></label>
+<p class="hint">{{t "workspaces.membersHint"}}</p>
+<button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "plus"}}"/></svg>{{t "workspaces.create"}}</button>
+</form>
+</section>
+{{end}}
+{{template "workspaces-panel" .}}
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "workspaces-panel"}}<div id="workspaces-panel" class="stack">
+{{template "notice" .Notice}}
+<section class="card">
+{{template "card-head" (dict "Icon" "briefcase" "Title" "workspaces.listTitle" "Desc" "workspaces.listDesc")}}
+<form class="form-grid" method="get" action="/admin/ui/workspaces">
+<label>{{t "workspaces.filterStatus"}}
+<select name="status">
+<option value="">{{t "workspaces.filterAll"}}</option>
+<option value="active"{{if eq .FilterStatus "active"}} selected{{end}}>{{t "workspaces.statusActive"}}</option>
+<option value="archived"{{if eq .FilterStatus "archived"}} selected{{end}}>{{t "workspaces.statusArchived"}}</option>
+</select></label>
+<label>{{t "workspaces.filterCategory"}}
+<select name="category">
+<option value="">{{t "workspaces.filterAll"}}</option>
+<option value="project"{{if eq .FilterCategory "project"}} selected{{end}}>{{t "workspaces.catProject"}}</option>
+<option value="client"{{if eq .FilterCategory "client"}} selected{{end}}>{{t "workspaces.catClient"}}</option>
+<option value="team"{{if eq .FilterCategory "team"}} selected{{end}}>{{t "workspaces.catTeam"}}</option>
+</select></label>
+<label>{{t "workspaces.filterQuery"}} <input type="text" name="q" value="{{.FilterQuery}}"></label>
+<button type="submit" class="secondary">{{t "workspaces.filterApply"}}</button>
+</form>
+<table class="grid">
+<thead><tr><th>{{t "workspaces.colName"}}</th><th>{{t "workspaces.colAddress"}}</th><th>{{t "workspaces.colCategory"}}</th><th>{{t "workspaces.colMembers"}}</th><th>{{t "workspaces.colStatus"}}</th><th>{{t "workspaces.colActions"}}</th></tr></thead>
+<tbody>
+{{range .Workspaces}}<tr>
+<td><a href="/admin/ui/workspaces/{{.ID}}">{{.Name}}</a>{{if .ClientName}}<br><span class="muted">{{.ClientName}}</span>{{end}}</td>
+<td><code>{{.Address}}</code></td>
+<td><span class="badge">{{t .CategoryLabel}}</span></td>
+<td>{{.MemberCount}}</td>
+<td><span class="badge">{{t .StatusLabel}}</span></td>
+<td class="actions">
+<a class="secondary" href="/admin/ui/workspaces/{{.ID}}">{{t "workspaces.manage"}}</a>
+{{if .CanWrite}}
+{{if eq .Status "active"}}
+<form hx-post="/admin/ui/workspaces/{{.ID}}/archive" hx-target="#workspaces-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="secondary">{{t "workspaces.archive"}}</button></form>
+{{else}}
+<form hx-post="/admin/ui/workspaces/{{.ID}}/unarchive" hx-target="#workspaces-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="secondary">{{t "workspaces.unarchive"}}</button></form>
+{{end}}
+<form hx-post="/admin/ui/workspaces/{{.ID}}/resync" hx-target="#workspaces-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="secondary">{{t "workspaces.resync"}}</button></form>
+<form hx-post="/admin/ui/workspaces/{{.ID}}/delete" hx-target="#workspaces-panel" hx-swap="outerHTML" hx-confirm="{{t "workspaces.confirmDelete" .Address}}" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<label><input type="checkbox" name="delete_mailbox" value="1"> {{t "workspaces.deleteMailbox"}}</label>
+<button type="submit" class="danger">{{t "workspaces.delete"}}</button></form>
+{{end}}
+</td>
+</tr>
+{{else}}<tr><td colspan="6" class="empty{{if .ListError}} failed{{end}}">{{t (or .ListError "workspaces.none")}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+</div>{{end}}
+
+{{define "workspace-detail.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{.Workspace.Name}}</h1><p class="page-desc"><code>{{.Workspace.Address}}</code></p></div><a href="/admin/ui/workspaces" class="secondary">{{t "workspaces.back"}}</a></header>
+<div class="stack">
+{{template "workspace-detail-panel" .}}
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "workspace-detail-panel"}}<div id="workspace-detail-panel" class="stack">
+{{template "notice" .Notice}}
+<section class="card">
+{{template "card-head" (dict "Icon" "briefcase" "Title" "workspaces.detailTitle" "Desc" "workspaces.detailDesc")}}
+<form class="form-grid" hx-post="/admin/ui/workspaces/{{.Workspace.ID}}/update" hx-target="#workspace-detail-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "workspaces.name"}} <input type="text" name="name" value="{{.Workspace.Name}}" maxlength="128" required{{if not .CanWrite}} disabled{{end}}></label>
+<label>{{t "workspaces.category"}}
+<select name="category"{{if not .CanWrite}} disabled{{end}}>
+<option value="project"{{if eq .Workspace.Category "project"}} selected{{end}}>{{t "workspaces.catProject"}}</option>
+<option value="client"{{if eq .Workspace.Category "client"}} selected{{end}}>{{t "workspaces.catClient"}}</option>
+<option value="team"{{if eq .Workspace.Category "team"}} selected{{end}}>{{t "workspaces.catTeam"}}</option>
+</select></label>
+<label>{{t "workspaces.clientName"}} <input type="text" name="client_name" value="{{.Workspace.ClientName}}" maxlength="128"{{if not .CanWrite}} disabled{{end}}></label>
+<label>{{t "workspaces.description"}} <input type="text" name="description" value="{{.Workspace.Description}}" maxlength="512"{{if not .CanWrite}} disabled{{end}}></label>
+<label><input type="checkbox" name="copy_to_members" value="1"{{if .Workspace.CopyToMembers}} checked{{end}}{{if not .CanWrite}} disabled{{end}}> {{t "workspaces.copyToMembers"}}</label>
+<label><input type="checkbox" name="member_send_as" value="1"{{if .Workspace.MemberSendAs}} checked{{end}}{{if not .CanWrite}} disabled{{end}}> {{t "workspaces.memberSendAs"}}</label>
+<label><input type="checkbox" name="auto_sent_copy" value="1"{{if .Workspace.AutoSentCopy}} checked{{end}}{{if not .CanWrite}} disabled{{end}}> {{t "workspaces.autoSentCopy"}}</label>
+{{if .CanWrite}}<button type="submit">{{t "workspaces.save"}}</button>{{end}}
+</form>
+</section>
+<section class="card">
+{{template "card-head" (dict "Icon" "users" "Title" "workspaces.colMembers" "Desc" "workspaces.membersHint")}}
+{{if .CanWrite}}
+<form class="form-grid" hx-post="/admin/ui/workspaces/{{.Workspace.ID}}/members" hx-target="#workspace-detail-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "workspaces.membersInput"}} <textarea name="members" rows="6">{{.MembersText}}</textarea></label>
+<button type="submit">{{t "workspaces.saveMembers"}}</button>
+</form>
+{{end}}
+<table class="grid">
+<thead><tr><th>{{t "workspaces.colAddress"}}</th><th>{{t "workspaces.colCategory"}}</th></tr></thead>
+<tbody>
+{{range .Workspace.Members}}<tr><td>{{.Email}}</td><td><span class="badge">{{.Role}}</span></td></tr>
+{{else}}<tr><td colspan="2" class="empty">{{t "workspaces.none"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+</div>{{end}}

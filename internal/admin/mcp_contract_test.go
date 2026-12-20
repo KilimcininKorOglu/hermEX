@@ -577,6 +577,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runWORMToolContracts()
 	env.runExpiringGrantToolContracts()
 	env.runDMARCSPFToolContracts()
+	env.runWorkspaceToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -3266,4 +3267,31 @@ func (e *contractEnv) runDMARCSPFToolContracts() {
 	e.callOK("show_spf_flattener", map[string]any{"domain": "contract.test"})
 	e.callOK("refresh_spf_flattener", map[string]any{"domain": "contract.test"})
 	callMustFail(e.t, e.sess, "set_domain_dmarc_policy", map[string]any{"domain": "contract.test", "p": "bogus", "pct": 100})
+}
+
+func (e *contractEnv) runWorkspaceToolContracts() {
+	e.t.Helper()
+	raw := e.callOK("create_workspace", map[string]any{
+		"name": "Contract WS", "slug": "contract-ws", "domain": "contract.test", "category": "project",
+		"members": []map[string]any{{"email": "alice@contract.test", "role": "owner", "copy_inbox": true}},
+	})
+	var created struct {
+		Data directory.TeamWorkspace `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(raw), &created); err != nil || created.Data.ID == "" {
+		e.t.Fatalf("create_workspace decode: id=%q err=%v raw=%s", created.Data.ID, err, raw)
+	}
+	id := created.Data.ID
+	e.callOK("list_workspaces", map[string]any{"query": "contract-ws"})
+	e.callOK("show_workspace", map[string]any{"id": id})
+	e.callOK("update_workspace", map[string]any{"id": id, "name": "Contract WS v2", "copy_to_members": true})
+	e.callOK("set_workspace_members", map[string]any{
+		"id":      id,
+		"members": []map[string]any{{"email": "alice@contract.test", "role": "owner", "copy_inbox": true}},
+	})
+	e.callOK("archive_workspace", map[string]any{"id": id})
+	e.callOK("unarchive_workspace", map[string]any{"id": id})
+	e.callOK("resync_workspace", map[string]any{"id": id})
+	e.callOK("delete_workspace", map[string]any{"id": id, "delete_mailbox": true})
+	callMustFail(e.t, e.sess, "show_workspace", map[string]any{"id": id})
 }

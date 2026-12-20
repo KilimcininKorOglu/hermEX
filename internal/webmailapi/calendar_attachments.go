@@ -57,27 +57,22 @@ func (s *Server) calAttachLimits() (maxBytes, maxCount int64) {
 	return maxBytes, maxCount
 }
 
-func (s *Server) openEventAttachmentStore(w http.ResponseWriter, r *http.Request) (sessionClaims, *objectstore.Store, int64, bool) {
-	c, ok := s.session(r)
-	if !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
-		return sessionClaims{}, nil, 0, false
-	}
+func (s *Server) openEventAttachmentStore(w http.ResponseWriter, r *http.Request, need uint32) (string, *objectstore.Store, int64, bool) {
 	id, err := strconv.ParseInt(strings.TrimSpace(r.PathValue("uid")), 10, 64)
 	if err != nil || id <= 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid event id"})
-		return sessionClaims{}, nil, 0, false
+		return "", nil, 0, false
 	}
-	st, ok := openSessionStore(w, c)
+	mb, ok := s.openPIMStore(w, r, mapi.PrivateFIDCalendar, need)
 	if !ok {
-		return sessionClaims{}, nil, 0, false
+		return "", nil, 0, false
 	}
-	if !isCalendarEventObject(st, id) {
-		closeStore(st)
+	if !isCalendarEventObject(mb.st, id) {
+		closeStore(mb.st)
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "event not found"})
-		return sessionClaims{}, nil, 0, false
+		return "", nil, 0, false
 	}
-	return c, st, id, true
+	return mb.user, mb.st, id, true
 }
 
 func isCalendarEventObject(st *objectstore.Store, id int64) bool {
@@ -96,7 +91,7 @@ func isCalendarEventObject(st *objectstore.Store, id int64) bool {
 }
 
 func (s *Server) handleListCalendarAttachments(w http.ResponseWriter, r *http.Request) {
-	c, st, id, ok := s.openEventAttachmentStore(w, r)
+	user, st, id, ok := s.openEventAttachmentStore(w, r, mapi.FrightsReadAny)
 	if !ok {
 		return
 	}
@@ -104,7 +99,7 @@ func (s *Server) handleListCalendarAttachments(w http.ResponseWriter, r *http.Re
 
 	items, err := st.ListCalendarAttachments(id)
 	if err != nil {
-		logError("calendar-attach-list", err, logging.Fields{"id": id, "user": c.Email})
+		logError("calendar-attach-list", err, logging.Fields{"id": id, "user": user})
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not list attachments"})
 		return
 	}
@@ -127,7 +122,7 @@ func toCalendarAttachDTO(a objectstore.ManagedAttachmentInfo) calendarAttachDTO 
 }
 
 func (s *Server) handleUploadCalendarAttachment(w http.ResponseWriter, r *http.Request) {
-	c, st, id, ok := s.openEventAttachmentStore(w, r)
+	user, st, id, ok := s.openEventAttachmentStore(w, r, mapi.FrightsEditAny)
 	if !ok {
 		return
 	}
@@ -147,7 +142,7 @@ func (s *Server) handleUploadCalendarAttachment(w http.ResponseWriter, r *http.R
 	if !ok {
 		return
 	}
-	if mta.ScanStored(s.accounts, c.Email, filename, data, time.Now().UTC()) {
+	if mta.ScanStored(s.accounts, user, filename, data, time.Now().UTC()) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "attachment rejected by antivirus scan"})
 		return
 	}
@@ -212,7 +207,7 @@ func cleanCalendarAttachMime(raw string) string {
 }
 
 func (s *Server) handleDownloadCalendarAttachment(w http.ResponseWriter, r *http.Request) {
-	c, st, id, ok := s.openEventAttachmentStore(w, r)
+	user, st, id, ok := s.openEventAttachmentStore(w, r, mapi.FrightsReadAny)
 	if !ok {
 		return
 	}
@@ -221,7 +216,7 @@ func (s *Server) handleDownloadCalendarAttachment(w http.ResponseWriter, r *http
 	managedID := strings.TrimSpace(r.PathValue("managedId"))
 	info, data, deletedMsg, found, err := st.FindManagedAttachment(managedID)
 	if err != nil {
-		logError("calendar-attach-get", err, logging.Fields{"id": id, "user": c.Email, "managedId": managedID})
+		logError("calendar-attach-get", err, logging.Fields{"id": id, "user": user, "managedId": managedID})
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load attachment"})
 		return
 	}
@@ -254,7 +249,7 @@ func safeCalendarAttachMime(data []byte) string {
 }
 
 func (s *Server) handleDeleteCalendarAttachment(w http.ResponseWriter, r *http.Request) {
-	c, st, id, ok := s.openEventAttachmentStore(w, r)
+	user, st, id, ok := s.openEventAttachmentStore(w, r, mapi.FrightsEditAny)
 	if !ok {
 		return
 	}
@@ -266,7 +261,7 @@ func (s *Server) handleDeleteCalendarAttachment(w http.ResponseWriter, r *http.R
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "attachment not found"})
 			return
 		}
-		logError("calendar-attach-delete", err, logging.Fields{"id": id, "user": c.Email, "managedId": managedID, "cn": cn})
+		logError("calendar-attach-delete", err, logging.Fields{"id": id, "user": user, "managedId": managedID, "cn": cn})
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not delete attachment"})
 		return
 	}

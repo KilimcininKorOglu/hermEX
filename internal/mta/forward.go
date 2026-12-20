@@ -126,7 +126,11 @@ func (s *session) srsBounce(to string) (handled bool, err error) {
 func (s *session) routeResolvedTarget(t target, notify string) error {
 	dest, keepLocal := s.forwardOf(t.addr)
 	if dest == "" {
-		return s.routeTargetQuotaAndGreylist(t)
+		if err := s.routeTargetQuotaAndGreylist(t); err != nil {
+			return err
+		}
+		s.routeWorkspaceCopies(t.addr, notify)
+		return nil
 	}
 	if keepLocal {
 		if err := s.routeTargetQuotaAndGreylist(t); err != nil {
@@ -134,10 +138,62 @@ func (s *session) routeResolvedTarget(t target, notify string) error {
 		}
 	}
 	routed, err := s.routeForwardDest(t.addr, dest, notify)
-	if err != nil || routed || keepLocal {
+	if err != nil {
 		return err
 	}
-	return s.routeTargetQuotaAndGreylist(t)
+	if !routed && !keepLocal {
+		if err := s.routeTargetQuotaAndGreylist(t); err != nil {
+			return err
+		}
+	}
+	s.routeWorkspaceCopies(t.addr, notify)
+	return nil
+}
+
+// routeWorkspaceCopies fans out a single-hop local copy to active workspace
+// members when copy_to_members is enabled. Sender, duplicates, unresolved
+// addresses, and over-quota mailboxes are skipped; lookup errors fail open.
+func (s *session) routeWorkspaceCopies(owner, notify string) {
+	resolver, ok := s.accounts.(directory.WorkspaceCopyResolver)
+	if !ok {
+		return
+	}
+	members, err := resolver.WorkspaceCopyRecipients(owner)
+	if err != nil {
+		s.logger.Emit(logging.Event{Level: logging.LevelError, Subsystem: logging.MTA, Name: "workspace.copy.lookup.fail", User: owner, RemoteAddr: s.remoteAddr, Err: err.Error()})
+		return
+	}
+	if len(members) == 0 {
+		return
+	}
+	seen := s.workspaceCopySeen(owner)
+	for _, raw := range members {
+		m := strings.ToLower(strings.TrimSpace(raw))
+		if m == "" || seen[m] {
+			continue
+		}
+		copyT, found := resolveDeliveryTarget(s.accounts, m)
+		if !found || overReceiveQuotaFor(copyT) != nil {
+			continue
+		}
+		copyT.notify = notify
+		s.targets = append(s.targets, copyT)
+		s.recordForwardedLineage(owner, m)
+		seen[m] = true
+	}
+}
+
+func (s *session) workspaceCopySeen(owner string) map[string]bool {
+	seen := map[string]bool{
+		strings.ToLower(strings.TrimSpace(owner)): true,
+	}
+	if sender := strings.ToLower(strings.TrimSpace(s.from)); sender != "" {
+		seen[sender] = true
+	}
+	for i := range s.targets {
+		seen[strings.ToLower(strings.TrimSpace(s.targets[i].addr))] = true
+	}
+	return seen
 }
 
 // forwardOf returns a recipient's forward destination and whether the local

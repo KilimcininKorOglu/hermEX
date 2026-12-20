@@ -543,11 +543,10 @@ func (s *Server) allCalendarCollections(mailbox, user string) ([]msResponse, err
 	// appears in the caller's calendar home set, under the owner's principal href, so a
 	// client discovers it without configuring the owner's URL by hand. Access is gated
 	// at the routing layer (resolveTarget).
-	shared, err := s.sharedCalendars(user)
+	out, err = s.appendSharedCalendarCollections(out, user)
 	if err != nil {
 		return nil, err
 	}
-	out = append(out, shared...)
 	// The scheduling Inbox and Outbox live within the calendar home collection
 	// (RFC 6638 §2.1.1); list them alongside the calendars so a client browsing the
 	// home set discovers them.
@@ -557,6 +556,19 @@ func (s *Server) allCalendarCollections(mailbox, user string) ([]msResponse, err
 	}
 	out = append(out, in, scheduleOutboxResponse(user))
 	return out, nil
+}
+
+func (s *Server) appendSharedCalendarCollections(out []msResponse, user string) ([]msResponse, error) {
+	shared, err := s.sharedCalendars(user)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, shared...)
+	sharedT, err := s.sharedTasks(user)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, sharedT...), nil
 }
 
 // scheduleInboxCollectionResponse builds the collection-level PROPFIND response for

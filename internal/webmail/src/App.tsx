@@ -42,6 +42,7 @@ import { OAuthConsentPage } from "@/pages/oauth-consent"
 import { PublicCalendarPage } from "@/pages/public-calendar"
 import { MeetingPollsPage } from "@/pages/meeting-polls"
 import { PublicPollPage } from "@/pages/public-poll"
+import { WorkspacesPage } from "@/pages/workspaces"
 import { safeNextPath, withNextParam } from "@/utils/redirect"
 import { firstGate, type Gate } from "@/utils/authGate"
 import { ShortcutsDialog } from "@/components/shortcuts-dialog"
@@ -205,6 +206,7 @@ function AppContent() {
           <Route path="snoozed" element={<SnoozedPage />} />
           <Route path="trash" element={<TrashPage />} />
           <Route path="shared" element={<SharedPage />} />
+          <Route path="workspaces" element={<WorkspacesPage />} />
           <Route path="public-folders" element={<PublicFoldersPage />} />
           <Route path="contacts" element={<ContactsPage />} />
           <Route path="calendar" element={<CalendarPage />} />

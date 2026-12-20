@@ -75,15 +75,16 @@ func (s *Server) editOccurrence(w http.ResponseWriter, r *http.Request, ch occur
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad id"})
 		return
 	}
-	st, c, ok := s.openStoreSession(w, r)
+	mb, ok := s.openPIMStore(w, r, mapi.PrivateFIDCalendar, mapi.FrightsEditAny)
 	if !ok {
 		return
 	}
+	st := mb.st
 	defer closeStore(st)
 	if !objectInKind(w, st, id, inCalendar) {
 		return
 	}
-	notice, err := editSeries(st, id, c.Email, ch)
+	notice, err := editSeries(st, id, mb.user, ch)
 	if errors.Is(err, errNoSuchEvent) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such occurrence"})
 		return

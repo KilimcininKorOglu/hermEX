@@ -179,6 +179,7 @@ var cleanTableNames = []string{
 	"structured_card_settings",
 	"meeting_poll_votes", "meeting_poll_participants", "meeting_poll_slots", "meeting_polls", "meeting_poll_settings",
 	"voting_responses", "voting_messages", "voting_button_settings",
+	"team_workspace_members", "team_workspaces",
 	"users",
 	"domain_aliases", "domains", "orgs", "ldap_config",
 	"sync_policy", "create_defaults", "active_sessions",

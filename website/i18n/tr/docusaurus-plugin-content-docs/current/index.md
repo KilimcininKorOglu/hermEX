@@ -37,6 +37,7 @@ hermEX, Go ile yazılmış, modüler ve yerel bir Microsoft Exchange Server alte
 - **[Phishing Simülasyonu ve Güvenlik Farkındalık Kampanyaları](./phishing-simulation.md)**: Doğrudan posta kutusu teslimatı, parola saklamayan eğitim sayfaları, Webmail Oltalama Bildir korelasyonu ve kampanya metrikleri ile tatbikat yürütün.
 - **[Değiştirilemez WORM Uyumluluk Arşivi](./worm-compliance-archive.md)**: Journaling ve Online Archive `.eml` kayıtlarını RFC 3161/5816 zaman damgası, S3 Object Lock (`COMPLIANCE`/`GOVERNANCE`), legal hold ve SHA-256 hash zinciriyle mühürleyin.
 - **[Exchange Oylama Butonları (PidLidVerbStream)](./voting-buttons.md)**: Webmail, MAPI ve EWS üzerinden TNEF uyumlu oylama butonları gönderin ve yanıtları otomatik Sent Items özet tablosunda toplayın.
+- **[Ortak Çalışma Alanı Paketleri (Team Workspace Bundles)](./team-workspaces.md)**: Tek bir müşteri veya proje için paylaşılan posta kutusu, ortak takvim, ortak kişi defteri ve ortak görev listesini tek grup kimliği altında oluşturun ve `owner`, `member`, `viewer` rollerini tüm protokollerde otomatik eşitleyin.
 
 ## Desteklenen Protokoller
 

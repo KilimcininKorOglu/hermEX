@@ -3215,20 +3215,20 @@ class API {
   }
 
   // Contacts (CardDAV-backed)
-  async getContacts(): Promise<{ contacts?: Contact[]; total?: number }> {
-    return this.get<{ contacts?: Contact[]; total?: number }>('/contacts')
+  async getContacts(owner?: string): Promise<{ contacts?: Contact[]; total?: number }> {
+    return this.get<{ contacts?: Contact[]; total?: number }>(withOwnerQuery('/contacts', owner))
   }
 
-  async createContact(contact: { name: string; email: string; phone?: string; company?: string; is_group?: boolean; members?: string[] }): Promise<{ contact?: Contact; status?: string }> {
-    return this.post<{ contact?: Contact; status?: string }>('/contacts', contact)
+  async createContact(contact: { name: string; email: string; phone?: string; company?: string; is_group?: boolean; members?: string[] }, owner?: string): Promise<{ contact?: Contact; status?: string }> {
+    return this.post<{ contact?: Contact; status?: string }>(withOwnerQuery('/contacts', owner), contact)
   }
 
-  async updateContact(id: string, contact: { name: string; email: string; phone?: string; company?: string; is_group?: boolean; members?: string[] }): Promise<{ contact?: Contact; status?: string }> {
-    return this.put<{ contact?: Contact; status?: string }>(`/contacts/${id}`, contact)
+  async updateContact(id: string, contact: { name: string; email: string; phone?: string; company?: string; is_group?: boolean; members?: string[] }, owner?: string): Promise<{ contact?: Contact; status?: string }> {
+    return this.put<{ contact?: Contact; status?: string }>(withOwnerQuery(`/contacts/${id}`, owner), contact)
   }
 
-  async deleteContact(id: string): Promise<void> {
-    await this.delete(`/contacts/${id}`)
+  async deleteContact(id: string, owner?: string): Promise<void> {
+    await this.delete(withOwnerQuery(`/contacts/${id}`, owner))
   }
 
   // Contact photo: GET streams JPEG bytes (img src friendly, cookie-auth); PUT
@@ -3305,13 +3305,13 @@ class API {
   }
 
   // Calendar (CalDAV-backed)
-  async getCalendarEvents(range?: { start: string; end: string }): Promise<{ events?: CalendarEvent[] }> {
+  async getCalendarEvents(range?: { start: string; end: string }, owner?: string): Promise<{ events?: CalendarEvent[] }> {
     // When a range is given, scope the export to that window (RFC3339); the
     // backend prunes out-of-range appointments before the costly iCal export.
     const qs = range
       ? `?start=${encodeURIComponent(range.start)}&end=${encodeURIComponent(range.end)}`
       : ''
-    return this.get<{ events?: CalendarEvent[] }>(`/calendar/events${qs}`)
+    return this.get<{ events?: CalendarEvent[] }>(withOwnerQuery(`/calendar/events${qs}`, owner))
   }
 
   // getReminders lists the due reminders (appointments + tasks) the server has
@@ -3332,16 +3332,16 @@ class API {
     await this.post(`/reminders/${encodeURIComponent(id)}/snooze`, { minutes })
   }
 
-  async createCalendarEvent(event: CalendarEventInput): Promise<CalendarEvent> {
-    return this.post<CalendarEvent>('/calendar/events', event)
+  async createCalendarEvent(event: CalendarEventInput, owner?: string): Promise<CalendarEvent> {
+    return this.post<CalendarEvent>(withOwnerQuery('/calendar/events', owner), event)
   }
 
-  async updateCalendarEvent(uid: string, event: CalendarEventInput): Promise<CalendarEvent> {
-    return this.put<CalendarEvent>(`/calendar/events/${encodeURIComponent(uid)}`, event)
+  async updateCalendarEvent(uid: string, event: CalendarEventInput, owner?: string): Promise<CalendarEvent> {
+    return this.put<CalendarEvent>(withOwnerQuery(`/calendar/events/${encodeURIComponent(uid)}`, owner), event)
   }
 
-  async deleteCalendarEvent(uid: string): Promise<void> {
-    await this.delete(`/calendar/events/${encodeURIComponent(uid)}`)
+  async deleteCalendarEvent(uid: string, owner?: string): Promise<void> {
+    await this.delete(withOwnerQuery(`/calendar/events/${encodeURIComponent(uid)}`, owner))
   }
 
   async listCalendarAttachments(uid: string): Promise<CalendarAttachment[]> {
@@ -3380,30 +3380,30 @@ class API {
 
   // moveCalendarOccurrence moves one instance of a series, named by the instant a
   // listing reported as its occurrence; the other instances stay.
-  async moveCalendarOccurrence(uid: string, occurrence: string, start: string, end: string): Promise<void> {
-    await this.put(`/calendar/events/${encodeURIComponent(uid)}/occurrence`, { occurrence, start, end })
+  async moveCalendarOccurrence(uid: string, occurrence: string, start: string, end: string, owner?: string): Promise<void> {
+    await this.put(withOwnerQuery(`/calendar/events/${encodeURIComponent(uid)}/occurrence`, owner), { occurrence, start, end })
   }
 
   // deleteCalendarOccurrence removes one instance of a series.
-  async deleteCalendarOccurrence(uid: string, occurrence: string): Promise<void> {
-    await this.delete(`/calendar/events/${encodeURIComponent(uid)}/occurrence?at=${encodeURIComponent(occurrence)}`)
+  async deleteCalendarOccurrence(uid: string, occurrence: string, owner?: string): Promise<void> {
+    await this.delete(withOwnerQuery(`/calendar/events/${encodeURIComponent(uid)}/occurrence?at=${encodeURIComponent(occurrence)}`, owner))
   }
 
   // Calendar management (multi-calendar)
-  async getCalendars(): Promise<{ calendars?: Calendar[] }> {
-    return this.get<{ calendars?: Calendar[] }>('/calendar/calendars')
+  async getCalendars(owner?: string): Promise<{ calendars?: Calendar[] }> {
+    return this.get<{ calendars?: Calendar[] }>(withOwnerQuery('/calendar/calendars', owner))
   }
 
-  async createCalendar(cal: CalendarInput): Promise<Calendar> {
-    return this.post<Calendar>('/calendar/calendars', cal)
+  async createCalendar(cal: CalendarInput, owner?: string): Promise<Calendar> {
+    return this.post<Calendar>(withOwnerQuery('/calendar/calendars', owner), cal)
   }
 
-  async updateCalendar(id: string, cal: Partial<CalendarInput>): Promise<Calendar> {
-    return this.patch<Calendar>(`/calendar/calendars/${encodeURIComponent(id)}`, cal)
+  async updateCalendar(id: string, cal: Partial<CalendarInput>, owner?: string): Promise<Calendar> {
+    return this.patch<Calendar>(withOwnerQuery(`/calendar/calendars/${encodeURIComponent(id)}`, owner), cal)
   }
 
-  async deleteCalendar(id: string): Promise<void> {
-    await this.delete(`/calendar/calendars/${encodeURIComponent(id)}`)
+  async deleteCalendar(id: string, owner?: string): Promise<void> {
+    await this.delete(withOwnerQuery(`/calendar/calendars/${encodeURIComponent(id)}`, owner))
   }
 
   // Calendar display settings (per-user, persisted in the shared webmail settings
@@ -3643,20 +3643,37 @@ class API {
   }
 
   // Tasks (CalDAV VTODO-backed)
-  async getTasks(): Promise<{ tasks?: Task[] }> {
-    return this.get<{ tasks?: Task[] }>('/tasks')
+  async getTasks(owner?: string): Promise<{ tasks?: Task[] }> {
+    return this.get<{ tasks?: Task[] }>(withOwnerQuery('/tasks', owner))
   }
 
-  async createTask(task: TaskInput): Promise<Task> {
-    return this.post<Task>('/tasks', task)
+  async createTask(task: TaskInput, owner?: string): Promise<Task> {
+    return this.post<Task>(withOwnerQuery('/tasks', owner), task)
   }
 
-  async updateTask(uid: string, task: TaskInput): Promise<Task> {
-    return this.put<Task>(`/tasks/${encodeURIComponent(uid)}`, task)
+  async updateTask(uid: string, task: TaskInput, owner?: string): Promise<Task> {
+    return this.put<Task>(withOwnerQuery(`/tasks/${encodeURIComponent(uid)}`, owner), task)
   }
 
-  async deleteTask(uid: string): Promise<void> {
-    await this.delete(`/tasks/${encodeURIComponent(uid)}`)
+  async deleteTask(uid: string, owner?: string): Promise<void> {
+    await this.delete(withOwnerQuery(`/tasks/${encodeURIComponent(uid)}`, owner))
+  }
+
+  // Team workspace bundles
+  async getWorkspaces(): Promise<{ workspaces?: TeamWorkspace[] }> {
+    return this.get<{ workspaces?: TeamWorkspace[] }>('/workspaces')
+  }
+
+  async getWorkspace(id: string): Promise<{ workspace: TeamWorkspace }> {
+    return this.get<{ workspace: TeamWorkspace }>(`/workspaces/${encodeURIComponent(id)}`)
+  }
+
+  async setWorkspaceMembers(id: string, members: TeamWorkspaceMember[]): Promise<{ workspace: TeamWorkspace; removed?: string[] }> {
+    return this.put<{ workspace: TeamWorkspace; removed?: string[] }>(`/workspaces/${encodeURIComponent(id)}/members`, { members })
+  }
+
+  async updateWorkspaceSettings(id: string, settings: { name?: string; client_name?: string; description?: string; copy_to_members?: boolean }): Promise<{ workspace: TeamWorkspace }> {
+    return this.put<{ workspace: TeamWorkspace }>(`/workspaces/${encodeURIComponent(id)}/settings`, settings)
   }
 
   // Notes (Outlook IPM.StickyNote, shared with EWS/IMAP/JMAP via the Notes folder)
@@ -4127,6 +4144,47 @@ export interface RecurringMailPreview {
   nextRuns: string[]
   renderedSubject: string
   renderedBody: string
+}
+
+export type TeamWorkspaceRole = 'owner' | 'member' | 'viewer'
+
+export interface TeamWorkspaceMember {
+  workspace_id?: string
+  email: string
+  role: TeamWorkspaceRole
+  copy_inbox: boolean
+  added_by?: string
+  added_at?: number
+  updated_at?: number
+}
+
+export interface TeamWorkspace {
+  id: string
+  domain_id?: number
+  domain_name?: string
+  address: string
+  name: string
+  slug?: string
+  category: 'project' | 'client' | 'team'
+  client_name?: string
+  description?: string
+  status: 'active' | 'archived'
+  copy_to_members: boolean
+  member_send_as: boolean
+  auto_sent_copy: boolean
+  created_by?: string
+  created_at?: number
+  updated_at?: number
+  archived_at?: number
+  members: TeamWorkspaceMember[]
+  caller_role?: TeamWorkspaceRole
+}
+
+function withOwnerQuery(path: string, owner?: string): string {
+  const clean = (owner ?? '').trim()
+  if (!clean) return path
+  const sep = path.includes('?') ? '&' : '?'
+  return `${path}${sep}owner=${encodeURIComponent(clean)}`
 }
 
 export default new API()

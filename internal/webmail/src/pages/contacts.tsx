@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react"
+import { useState, useEffect, useCallback } from "react"
 import { useNavigate } from "react-router-dom"
 import {
   Plus,
@@ -47,6 +47,7 @@ import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { Label } from "@/components/ui/label"
 import { CategoryChips, toggledCategories, type CategoryOption } from "@/components/category-chips"
+import { WorkspaceSwitcher, useWorkspaceOwner } from "@/components/workspace-switcher"
 import { ContactImportDialog } from "@/components/contact-import-dialog"
 import { exportContactFilename, type ContactsBulkFormat } from "@/utils/contactImport"
 import {
@@ -777,6 +778,7 @@ function usePhoto(editing: Contact | null, t: TFunc) {
 
 export function ContactsPage() {
   const { t } = useI18n()
+  const { owner, workspaces, activeWorkspace, readOnly, setOwner } = useWorkspaceOwner()
   const [contacts, setContacts] = useState<Contact[]>([])
   // The Global Address List (every directory user) shown as its own group, the
   // Exchange way, separate from the user's personal contacts.
@@ -793,18 +795,10 @@ export function ContactsPage() {
   const [formData, setFormData] = useState<ContactForm>(emptyContactForm)
   const { photo, reset: resetPhoto } = usePhoto(editingContact, t)
 
-  // Load contacts from API on mount
-  useEffect(() => {
-    loadContacts()
-    api.getCategories()
-      .then((res) => setAllCategories(res.categories ?? []))
-      .catch(() => setAllCategories([]))
-  }, [])
-
-  const loadContacts = async () => {
+  const loadContacts = useCallback(async () => {
     setLoading(true)
     try {
-      const result = await api.getContacts()
+      const result = await api.getContacts(owner || undefined)
       if (result.contacts) {
         // Keep every field the server returned: the editor fills from this
         // record, and an update replaces the stored contact with what it sends.
@@ -830,7 +824,15 @@ export function ContactsPage() {
     } catch (err) {
       console.error('Failed to load the global address list:', err)
     }
-  }
+  }, [owner, t])
+
+  // Load contacts from API on mount and whenever workspace owner changes
+  useEffect(() => {
+    void loadContacts()
+    api.getCategories()
+      .then((res) => setAllCategories(res.categories ?? []))
+      .catch(() => setAllCategories([]))
+  }, [loadContacts])
 
   const matchesSearch = (name: string, email: string) =>
     name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -858,7 +860,7 @@ export function ContactsPage() {
   const saveContact = async (members: string[] | undefined) => {
     const input = { ...formData, members }
     if (editingContact) {
-      const result = await api.updateContact(editingContact.id, input)
+      const result = await api.updateContact(editingContact.id, input, owner || undefined)
       if (!result.contact) return
       // The update stores a new object, so the contact continues under the id
       // the server returns; the old id no longer names anything.
@@ -871,7 +873,7 @@ export function ContactsPage() {
       toast.success(t("contacts.contactUpdated"))
       return
     }
-    const result = await api.createContact(input)
+    const result = await api.createContact(input, owner || undefined)
     if (!result.contact) return
     const newContact: Contact = {
       ...formData,
@@ -901,7 +903,7 @@ export function ContactsPage() {
   const handleDelete = async () => {
     if (!deleteTarget) return
     try {
-      await api.deleteContact(deleteTarget.id)
+      await api.deleteContact(deleteTarget.id, owner || undefined)
       setContacts(contacts.filter((c) => c.id !== deleteTarget.id))
       toast.success(t("contacts.contactDeleted"))
     } catch (err) {
@@ -938,7 +940,14 @@ export function ContactsPage() {
         title={t("nav.contacts")}
         actions={
           <>
-            <Button variant="outline" onClick={() => setShowImportDialog(true)}>
+            <WorkspaceSwitcher
+              owner={owner}
+              workspaces={workspaces}
+              activeWorkspace={activeWorkspace}
+              readOnly={readOnly}
+              onChange={setOwner}
+            />
+            <Button variant="outline" onClick={() => setShowImportDialog(true)} disabled={readOnly}>
               <Upload className="h-4 w-4 mr-1" />
               {t("contacts.import")}
             </Button>
@@ -961,7 +970,7 @@ export function ContactsPage() {
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-            <Button onClick={handleAdd}>
+            <Button onClick={handleAdd} disabled={readOnly}>
               <Plus className="h-4 w-4 mr-1" />
               {t("contacts.addContact")}
             </Button>

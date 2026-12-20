@@ -72,6 +72,8 @@ import {
 import { useI18n } from "@/hooks/useI18n"
 import { useAuth } from "@/contexts/AuthContext"
 import { ShareFolderDialog } from "@/components/share-folder-dialog"
+import { WorkspaceSwitcher, useWorkspaceOwner } from "@/components/workspace-switcher"
+import type { TeamWorkspace } from "@/utils/api"
 import { useBusyGate } from "@/hooks/useBusyGate"
 
 type TFunc = (key: string, params?: Record<string, string>) => string
@@ -280,7 +282,7 @@ function useGridSettings() {
 
 // useCalendarData loads the events around the cursor, the calendars with their
 // visibility, and the rooms and categories the event editor offers.
-function useCalendarData(cursor: Date) {
+function useCalendarData(cursor: Date, owner: string) {
   const [events, setEvents] = useState<CalendarEvent[]>([])
   const [loading, setLoading] = useState(true)
   const [calendars, setCalendars] = useState<Calendar[]>([])
@@ -293,9 +295,12 @@ function useCalendarData(cursor: Date) {
 
   const loadCalendars = useCallback(async () => {
     try {
+      const targetOwner = owner || undefined
       const [res, subRes] = await Promise.all([
-        api.getCalendars(),
-        api.listCalendarSubscriptions().catch(() => ({ subscriptions: [] as CalendarSubscription[] })),
+        api.getCalendars(targetOwner),
+        targetOwner
+          ? Promise.resolve({ subscriptions: [] as CalendarSubscription[] })
+          : api.listCalendarSubscriptions().catch(() => ({ subscriptions: [] as CalendarSubscription[] })),
       ])
       const cals = res.calendars ?? []
       const subs = (subRes.subscriptions ?? []).filter((s) => s.enabled)
@@ -307,7 +312,7 @@ function useCalendarData(cursor: Date) {
       setCalendars([])
       setSubscriptions([])
     }
-  }, [])
+  }, [owner])
 
   // Fetch a bounded window around the cursor's month (previous month through the
   // month after next) rather than the whole calendar, so the backend export scales
@@ -321,7 +326,7 @@ function useCalendarData(cursor: Date) {
     try {
       const start = zonedDayStartISO(dayKeyOf(new Date(Date.UTC(cursorYear, cursorMonth - 1, 1))))
       const end = zonedDayStartISO(dayKeyOf(new Date(Date.UTC(cursorYear, cursorMonth + 2, 1))))
-      const res = await api.getCalendarEvents({ start, end })
+      const res = await api.getCalendarEvents({ start, end }, owner || undefined)
       const list = (res.events ?? []).slice().sort((a, b) => a.start.localeCompare(b.start))
       setEvents(list)
     } catch {
@@ -329,7 +334,7 @@ function useCalendarData(cursor: Date) {
     } finally {
       setLoading(false)
     }
-  }, [cursorYear, cursorMonth])
+  }, [cursorYear, cursorMonth, owner])
 
   useEffect(() => {
     load()
@@ -375,7 +380,7 @@ function announceCreated(t: TFunc, created: CalendarEvent) {
 
 // useEventEditor holds the event dialog, the delete confirmation and the
 // mutations behind them. load refreshes the events after a change.
-function useEventEditor(load: () => Promise<void>) {
+function useEventEditor(load: () => Promise<void>, owner: string) {
   const { t } = useI18n()
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editingUID, setEditingUID] = useState<string | null>(null)
@@ -414,12 +419,13 @@ function useEventEditor(load: () => Promise<void>) {
   }
 
   const save = async (payload: EventPayload) => {
+    const targetOwner = owner || undefined
     if (editingUID) {
-      await api.updateCalendarEvent(editingUID, payload)
+      await api.updateCalendarEvent(editingUID, payload, targetOwner)
       toast.success(t("calendar.eventUpdated"))
       return
     }
-    announceCreated(t, await api.createCalendarEvent(payload))
+    announceCreated(t, await api.createCalendarEvent(payload, targetOwner))
   }
 
   const submit = async () => {
@@ -449,8 +455,8 @@ function useEventEditor(load: () => Promise<void>) {
     if (!beginMutation()) return
     try {
       await (one && deleteTarget.occurrence
-        ? api.deleteCalendarOccurrence(deleteTarget.uid, deleteTarget.occurrence)
-        : api.deleteCalendarEvent(deleteTarget.uid))
+        ? api.deleteCalendarOccurrence(deleteTarget.uid, deleteTarget.occurrence, owner || undefined)
+        : api.deleteCalendarEvent(deleteTarget.uid, owner || undefined))
       toast.success(t("calendar.eventDeleted"))
       setDeleteTarget(null)
       await load()
@@ -467,8 +473,8 @@ function useEventEditor(load: () => Promise<void>) {
   const moveEvent = async (ev: CalendarEvent, start: Date, end: Date) => {
     try {
       await (ev.occurrence
-        ? api.moveCalendarOccurrence(ev.uid, ev.occurrence, start.toISOString(), end.toISOString())
-        : api.updateCalendarEvent(ev.uid, movedEventPayload(ev, start, end)))
+        ? api.moveCalendarOccurrence(ev.uid, ev.occurrence, start.toISOString(), end.toISOString(), owner || undefined)
+        : api.updateCalendarEvent(ev.uid, movedEventPayload(ev, start, end), owner || undefined))
       await load()
     } catch (err) {
       toast.error(errorText(err, t("calendar.saveFailed")))
@@ -515,7 +521,7 @@ const EMPTY_CALENDAR_FORM: CalendarFormState = { name: "", description: "", colo
 
 // useCalendarEditor holds the calendar create/edit dialog and the calendar
 // delete confirmation. loadCalendars refreshes the list after a change.
-function useCalendarEditor(loadCalendars: () => Promise<void>) {
+function useCalendarEditor(loadCalendars: () => Promise<void>, owner: string) {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const [mode, setMode] = useState<"create" | "edit">("create")
@@ -543,11 +549,12 @@ function useCalendarEditor(loadCalendars: () => Promise<void>) {
   const save = async () => {
     // The description is always sent: an empty one clears the stored one.
     const input = { name: form.name, description: form.description, color: form.color || DEFAULT_COLOR }
+    const targetOwner = owner || undefined
     if (mode === "create") {
-      await api.createCalendar(input)
+      await api.createCalendar(input, targetOwner)
       toast.success(t("calendar.calendarCreated"))
     } else if (target) {
-      await api.updateCalendar(target.id, input)
+      await api.updateCalendar(target.id, input, targetOwner)
       toast.success(t("calendar.calendarUpdated"))
     }
   }
@@ -573,7 +580,7 @@ function useCalendarEditor(loadCalendars: () => Promise<void>) {
     if (!deleteTarget) return
     if (!beginMutation()) return
     try {
-      await api.deleteCalendar(deleteTarget.id)
+      await api.deleteCalendar(deleteTarget.id, owner || undefined)
       toast.success(t("calendar.calendarDeleted"))
       setDeleteTarget(null)
       await loadCalendars()
@@ -593,6 +600,7 @@ export function CalendarPage() {
   const { t } = useI18n()
   const { user } = useAuth()
   const { grid, saveGrid } = useGridSettings()
+  const { owner, workspaces, activeWorkspace, readOnly, setOwner } = useWorkspaceOwner()
   // View toggle: agenda list, day/week/work-week time grid, or month grid. cursor
   // is the displayed month (month view) or the anchor day (day/week/work-week).
   const [view, setView] = useState<CalendarView>("list")
@@ -605,10 +613,10 @@ export function CalendarPage() {
   const [importOpen, setImportOpen] = useState(false)
   const [subOpen, setSubOpen] = useState(false)
   const [publicShareOpen, setPublicShareOpen] = useState(false)
-  const data = useCalendarData(cursor)
-  const editor = useEventEditor(data.load)
+  const data = useCalendarData(cursor, owner)
+  const editor = useEventEditor(data.load, owner)
   const freeBusy = useFreeBusy()
-  const calEditor = useCalendarEditor(data.loadCalendars)
+  const calEditor = useCalendarEditor(data.loadCalendars, owner)
 
   const dayNames = weekdayNames(t)
   // weekdayLabels rotated to start on firstDayOfWeek, so the month-grid header
@@ -639,6 +647,11 @@ export function CalendarPage() {
         sideBySide={sideBySide}
         onToggleSideBySide={() => setSideBySide((s) => !s)}
         onCreate={editor.openCreate}
+        owner={owner}
+        workspaces={workspaces}
+        activeWorkspace={activeWorkspace}
+        readOnly={readOnly}
+        onOwnerChange={setOwner}
       />
       {data.overlayCalendars.length > 0 && (
         <CalendarChips
@@ -743,6 +756,11 @@ function CalendarToolbar(props: {
   sideBySide: boolean
   onToggleSideBySide: () => void
   onCreate: () => void
+  owner: string
+  workspaces: TeamWorkspace[]
+  activeWorkspace: TeamWorkspace | null
+  readOnly: boolean
+  onOwnerChange: (owner: string) => void
 }) {
   const { t } = useI18n()
   const { grid, onGrid } = props
@@ -753,6 +771,13 @@ function CalendarToolbar(props: {
         title={t("nav.calendar")}
         actions={
           <>
+        <WorkspaceSwitcher
+          owner={props.owner}
+          workspaces={props.workspaces}
+          activeWorkspace={props.activeWorkspace}
+          readOnly={props.readOnly}
+          onChange={props.onOwnerChange}
+        />
         <Select value={props.view} onValueChange={(v) => props.onView(v as CalendarView)}>
           <SelectTrigger className="w-36">
             <SelectValue />
@@ -795,7 +820,7 @@ function CalendarToolbar(props: {
             <span className="hidden xl:inline">{t("nav.meetingPolls")}</span>
           </Link>
         </Button>
-        <Button variant="outline" onClick={props.onImport} title={t("calendar.import.button")}>
+        <Button variant="outline" onClick={props.onImport} title={t("calendar.import.button")} disabled={props.readOnly}>
           <Upload className="mr-1.5 h-4 w-4" />
           <span className="hidden xl:inline">{t("calendar.import.button")}</span>
         </Button>
@@ -803,11 +828,11 @@ function CalendarToolbar(props: {
           <Download className="mr-1.5 h-4 w-4" />
           <span className="hidden xl:inline">{t("calendar.export.button")}</span>
         </Button>
-        <Button variant="outline" onClick={props.onSubscriptions} title={t("calendar.subscriptions.button")}>
+        <Button variant="outline" onClick={props.onSubscriptions} title={t("calendar.subscriptions.button")} disabled={Boolean(props.owner)}>
           <Rss className="mr-1.5 h-4 w-4" />
           <span className="hidden xl:inline">{t("calendar.subscriptions.button")}</span>
         </Button>
-        <Button variant="outline" onClick={props.onPublicShare} title={t("calendar.publicShare.button")}>
+        <Button variant="outline" onClick={props.onPublicShare} title={t("calendar.publicShare.button")} disabled={Boolean(props.owner)}>
           <Globe className="mr-1.5 h-4 w-4" />
           <span className="hidden xl:inline">{t("calendar.publicShare.button")}</span>
         </Button>
@@ -834,7 +859,7 @@ function CalendarToolbar(props: {
         <Button variant="outline" onClick={() => window.print()} title={t("calendar.print")}>
           <Printer className="h-4 w-4" />
         </Button>
-        <Button onClick={props.onCreate}>
+        <Button onClick={props.onCreate} disabled={props.readOnly}>
           <Plus className="mr-2 h-4 w-4" />
           {t("calendar.newEvent")}
         </Button>

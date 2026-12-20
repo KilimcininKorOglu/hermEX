@@ -218,6 +218,13 @@ type Forwarder interface {
 	GetForward(address string) (ForwardInfo, bool, error)
 }
 
+// WorkspaceCopyResolver optionally returns active member addresses that should
+// receive a copy of mail delivered to an active team workspace whose
+// copy_to_members setting is enabled.
+type WorkspaceCopyResolver interface {
+	WorkspaceCopyRecipients(address string) ([]string, error)
+}
+
 // GALEntry is one Global Address List entry returned by a recipient search: a
 // directory user's address and a display name for it. The SQL directory resolves
 // DisplayName from PR_DISPLAY_NAME in user_properties, falling back to the address

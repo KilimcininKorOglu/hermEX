@@ -26,6 +26,7 @@ import api, { type Task, type TaskInput } from "@/utils/api"
 import { useI18n } from "@/hooks/useI18n"
 import { useBusyGate } from "@/hooks/useBusyGate"
 import { CategoryChips, toggledCategories, type CategoryOption } from "@/components/category-chips"
+import { WorkspaceSwitcher, useWorkspaceOwner } from "@/components/workspace-switcher"
 import { dateInputValue, emptyTaskForm, quickDueDays, taskFormOf, taskInputOf, type TaskForm } from "@/utils/taskForm"
 
 function dueLabel(due?: string): string {
@@ -338,6 +339,7 @@ function TaskEditDialog({
 
 export function TasksPage() {
   const { t } = useI18n()
+  const { owner, workspaces, activeWorkspace, readOnly, setOwner } = useWorkspaceOwner()
   const [tasks, setTasks] = useState<Task[]>([])
   const [allCategories, setAllCategories] = useState<Category[]>([])
   const [loading, setLoading] = useState(true)
@@ -355,7 +357,7 @@ export function TasksPage() {
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      const res = await api.getTasks()
+      const res = await api.getTasks(owner || undefined)
       const list = (res.tasks ?? []).slice().sort((a, b) => {
         if (a.completed !== b.completed) return a.completed ? 1 : -1
         return (a.due || "~").localeCompare(b.due || "~")
@@ -366,7 +368,7 @@ export function TasksPage() {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [owner])
 
   useEffect(() => {
     load()
@@ -380,7 +382,7 @@ export function TasksPage() {
     if (!summary) return
     if (!beginMutation()) return
     try {
-      await api.createTask({ summary, completed: false })
+      await api.createTask({ summary, completed: false }, owner || undefined)
       setQuickAdd("")
       await load()
     } catch (err) {
@@ -408,7 +410,7 @@ export function TasksPage() {
       completed: !task.completed,
     }
     try {
-      await api.updateTask(task.uid, payload)
+      await api.updateTask(task.uid, payload, owner || undefined)
       await load()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t("tasks.updateFailed"))
@@ -432,7 +434,7 @@ export function TasksPage() {
         description: task.description,
         owner: task.owner,
         completed: task.completed,
-      })
+      }, owner || undefined)
       await load()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t("tasks.updateFailed"))
@@ -453,7 +455,7 @@ export function TasksPage() {
     }
     if (!beginMutation()) return
     try {
-      await api.updateTask(editing.uid, taskInputOf(form, editing.completed))
+      await api.updateTask(editing.uid, taskInputOf(form, editing.completed), owner || undefined)
       toast.success(t("tasks.taskUpdated"))
       setEditing(null)
       await load()
@@ -468,7 +470,7 @@ export function TasksPage() {
     if (!deleteTarget || busy) return
     if (!beginMutation()) return
     try {
-      await api.deleteTask(deleteTarget.uid)
+      await api.deleteTask(deleteTarget.uid, owner || undefined)
       toast.success(t("tasks.taskDeleted"))
       setDeleteTarget(null)
       await load()
@@ -486,6 +488,13 @@ export function TasksPage() {
         title={t("nav.tasks")}
         actions={
           <>
+            <WorkspaceSwitcher
+              owner={owner}
+              workspaces={workspaces}
+              activeWorkspace={activeWorkspace}
+              readOnly={readOnly}
+              onChange={setOwner}
+            />
             <label className="flex items-center gap-2 text-sm text-muted-foreground cursor-pointer">
               <input
                 type="checkbox"
@@ -494,7 +503,7 @@ export function TasksPage() {
               />
               {t("tasks.hideCompleted")}
             </label>
-            <Button onClick={handleQuickAdd} disabled={busy}>
+            <Button onClick={handleQuickAdd} disabled={busy || readOnly}>
               <Plus className="mr-2 h-4 w-4" />
               {t("common.add")}
             </Button>
@@ -506,8 +515,9 @@ export function TasksPage() {
         value={quickAdd}
         onChange={(e) => setQuickAdd(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter") void handleQuickAdd()
+          if (e.key === "Enter" && !readOnly) void handleQuickAdd()
         }}
+        disabled={readOnly}
         placeholder={t("tasks.quickAddPlaceholder")}
       />
 

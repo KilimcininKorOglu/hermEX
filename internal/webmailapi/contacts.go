@@ -271,10 +271,11 @@ func vcardTypedField(vcf []byte, name, typeParam string) string {
 }
 
 func (s *Server) handleGetContacts(w http.ResponseWriter, r *http.Request) {
-	st, ok := s.openStore(w, r)
+	mb, ok := s.openPIMStore(w, r, mapi.PrivateFIDContacts, mapi.FrightsReadAny)
 	if !ok {
 		return
 	}
+	st := mb.st
 	defer closeStore(st)
 	objs, err := st.ListFolderObjects(mapi.PrivateFIDContacts)
 	if err != nil {
@@ -436,10 +437,11 @@ func (s *Server) handleCreateContact(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	st, ok := s.openStore(w, r)
+	mb, ok := s.openPIMStore(w, r, mapi.PrivateFIDContacts, mapi.FrightsCreate)
 	if !ok {
 		return
 	}
+	st := mb.st
 	defer closeStore(st)
 	if refuseOverQuota(w, st) {
 		return
@@ -465,10 +467,11 @@ func (s *Server) handleUpdateContact(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	st, ok := s.openStore(w, r)
+	mb, ok := s.openPIMStore(w, r, mapi.PrivateFIDContacts, mapi.FrightsEditAny)
 	if !ok {
 		return
 	}
+	st := mb.st
 	defer closeStore(st)
 	// A numeric id that names an object outside Contacts is refused before the
 	// edit can replace it; an id that names nothing still stores a new contact.
@@ -523,10 +526,11 @@ func (s *Server) handleDeleteContact(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad id"})
 		return
 	}
-	st, ok := s.openStore(w, r)
+	mb, ok := s.openPIMStore(w, r, mapi.PrivateFIDContacts, mapi.FrightsDeleteAny)
 	if !ok {
 		return
 	}
+	st := mb.st
 	defer closeStore(st)
 	if !objectInKind(w, st, id, inFolder(mapi.PrivateFIDContacts)) {
 		return
@@ -548,10 +552,11 @@ func (s *Server) handleExpandDistList(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad id"})
 		return
 	}
-	st, ok := s.openStore(w, r)
+	mb, ok := s.openPIMStore(w, r, mapi.PrivateFIDContacts, mapi.FrightsReadAny)
 	if !ok {
 		return
 	}
+	st := mb.st
 	defer closeStore(st)
 	msg, err := st.OpenMessage(id)
 	if err != nil {
@@ -873,10 +878,11 @@ func (s *Server) handleGetContactPhoto(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad id"})
 		return
 	}
-	st, ok := s.openStore(w, r)
+	mb, ok := s.openPIMStore(w, r, mapi.PrivateFIDContacts, mapi.FrightsReadAny)
 	if !ok {
 		return
 	}
+	st := mb.st
 	defer closeStore(st)
 	msg, err := st.OpenMessage(id)
 	if err != nil {
@@ -908,10 +914,11 @@ func (s *Server) handleSetContactPhoto(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	st, ok := s.openStore(w, r)
+	mb, ok := s.openPIMStore(w, r, mapi.PrivateFIDContacts, mapi.FrightsEditAny)
 	if !ok {
 		return
 	}
+	st := mb.st
 	defer closeStore(st)
 	if !objectInKind(w, st, id, inFolder(mapi.PrivateFIDContacts)) || refuseOverQuota(w, st) {
 		return
@@ -1010,10 +1017,11 @@ func (s *Server) handleDeleteContactPhoto(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad id"})
 		return
 	}
-	st, ok := s.openStore(w, r)
+	mb, ok := s.openPIMStore(w, r, mapi.PrivateFIDContacts, mapi.FrightsDeleteAny)
 	if !ok {
 		return
 	}
+	st := mb.st
 	defer closeStore(st)
 	if !objectInKind(w, st, id, inFolder(mapi.PrivateFIDContacts)) {
 		return
@@ -1060,10 +1068,11 @@ func (s *Server) handleExportContact(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad id"})
 		return
 	}
-	st, ok := s.openStore(w, r)
+	mb, ok := s.openPIMStore(w, r, mapi.PrivateFIDContacts, mapi.FrightsReadAny)
 	if !ok {
 		return
 	}
+	st := mb.st
 	defer closeStore(st)
 	msg, err := st.OpenMessage(id)
 	if err != nil {

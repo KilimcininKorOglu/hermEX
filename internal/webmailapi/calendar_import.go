@@ -60,10 +60,15 @@ func (s *Server) handleImportCalendar(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid iCalendar data"})
 		return
 	}
-	st, ok := s.openStore(w, r)
+	need := uint32(mapi.FrightsCreate | mapi.FrightsEditAny)
+	if req.DryRun {
+		need = mapi.FrightsReadAny
+	}
+	mb, ok := s.openPIMStore(w, r, mapi.PrivateFIDCalendar, need)
 	if !ok {
 		return
 	}
+	st := mb.st
 	defer closeStore(st)
 
 	calID := req.CalendarID
@@ -306,10 +311,11 @@ func incomingSeriesIsNewer(st *objectstore.Store, existingID int64, opt oxcical.
 
 // handleExportCalendarICS exports an entire calendar folder as one RFC 5545 .ics file.
 func (s *Server) handleExportCalendarICS(w http.ResponseWriter, r *http.Request) {
-	st, ok := s.openStore(w, r)
+	mb, ok := s.openPIMStore(w, r, mapi.PrivateFIDCalendar, mapi.FrightsReadAny)
 	if !ok {
 		return
 	}
+	st := mb.st
 	defer closeStore(st)
 
 	id := r.PathValue("id")

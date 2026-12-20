@@ -93,6 +93,14 @@ func (s *Server) sharedAddressBooks(user string) ([]msResponse, error) {
 	})
 }
 
+// sharedTasks builds the home-set responses for the owner Tasks (VTODO)
+// collections the caller may read, each under the owner's principal href.
+func (s *Server) sharedTasks(user string) ([]msResponse, error) {
+	return s.sharedResponses(user, int64(mapi.PrivateFIDTasks), func(st *objectstore.Store, owner string) (msResponse, error) {
+		return calCollectionResponse(st, owner, tasksName, owner+" tasks", int64(mapi.PrivateFIDTasks))
+	})
+}
+
 // sharedResponses builds one response per readable shared fid collection.
 func (s *Server) sharedResponses(user string, fid int64, build func(*objectstore.Store, string) (msResponse, error)) ([]msResponse, error) {
 	shared, err := s.readableShared(user, fid)
@@ -143,15 +151,19 @@ func remoteSharedCollectionResponse(owner string, fid int64, syncMax uint64, rig
 		setPrivileges(&cr, rights)
 		return cr
 	}
+	collName, label := calendarName, owner+" calendar"
+	if fid == int64(mapi.PrivateFIDTasks) {
+		collName, label = tasksName, owner+" tasks"
+	}
 	cr := msResponse{
-		Href: calendarPathColl(owner, calendarName),
+		Href: calendarPathColl(owner, collName),
 		Propstat: []msPropstat{{
 			Status: statusOK,
 			Prop: msProp{
 				ResourceType:       calendarResourceType(),
-				DisplayName:        owner + " calendar",
+				DisplayName:        label,
 				GetCTag:            ctag(syncMax),
-				PushKey:            calendarPathColl(owner, calendarName),
+				PushKey:            calendarPathColl(owner, collName),
 				PushTransports:     pushTransportSet(),
 				SyncToken:          syncToken(syncMax),
 				SupportedCalComp:   componentSetFor(fid),
