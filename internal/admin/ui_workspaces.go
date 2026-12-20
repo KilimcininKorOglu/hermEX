@@ -111,8 +111,42 @@ func (s *Server) writableDomainsForWorkspace(userID int64) ([]directory.DomainIn
 	return out, nil
 }
 
+func (s *Server) canReadAnyWorkspaceDomain(userID int64) bool {
+	if s.isSystemReadAdmin(userID) {
+		return true
+	}
+	perms := s.adminPerms(userID)
+	domains, err := s.dir.ListDomains()
+	if err != nil {
+		return false
+	}
+	for i := range domains {
+		if domainReadAllowed(perms, domains[i].ID) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) canWriteAnyWorkspaceDomain(userID int64) bool {
+	if s.isSystemAdmin(userID) {
+		return true
+	}
+	perms := s.adminPerms(userID)
+	domains, err := s.dir.ListDomains()
+	if err != nil {
+		return false
+	}
+	for i := range domains {
+		if domainWriteAllowed(perms, domains[i].ID) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) handleUIWorkspaces(w http.ResponseWriter, r *http.Request) {
-	cl, ok := s.uiAuthorized(w, r)
+	cl, ok := s.uiRequireCapPage(s.canReadAnyWorkspaceDomain, w, r)
 	if !ok {
 		return
 	}
@@ -120,7 +154,7 @@ func (s *Server) handleUIWorkspaces(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUICreateWorkspace(w http.ResponseWriter, r *http.Request) {
-	cl, ok := s.uiAuthorized(w, r)
+	cl, ok := s.uiRequireCapAction(s.canWriteAnyWorkspaceDomain, w, r)
 	if !ok {
 		return
 	}
@@ -162,7 +196,7 @@ func (s *Server) createWorkspaceFromForm(r *http.Request, cl claims) panelNotice
 }
 
 func (s *Server) handleUIWorkspaceDetail(w http.ResponseWriter, r *http.Request) {
-	cl, ok := s.uiAuthorized(w, r)
+	cl, ok := s.uiRequireCapPage(s.canReadAnyWorkspaceDomain, w, r)
 	if !ok {
 		return
 	}
@@ -183,7 +217,7 @@ func (s *Server) buildWorkspaceDetailData(r *http.Request, cl claims, ws directo
 }
 
 func (s *Server) handleUIUpdateWorkspace(w http.ResponseWriter, r *http.Request) {
-	cl, ok := s.uiAuthorized(w, r)
+	cl, ok := s.uiRequireCapAction(s.canWriteAnyWorkspaceDomain, w, r)
 	if !ok {
 		return
 	}
@@ -218,7 +252,7 @@ func (s *Server) handleUIUpdateWorkspace(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleUISetWorkspaceMembers(w http.ResponseWriter, r *http.Request) {
-	cl, ok := s.uiAuthorized(w, r)
+	cl, ok := s.uiRequireCapAction(s.canWriteAnyWorkspaceDomain, w, r)
 	if !ok {
 		return
 	}
@@ -260,7 +294,7 @@ func (s *Server) handleUIUnarchiveWorkspace(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) uiSetWorkspaceStatus(w http.ResponseWriter, r *http.Request, status, okMsg string) {
-	cl, ok := s.uiAuthorized(w, r)
+	cl, ok := s.uiRequireCapAction(s.canWriteAnyWorkspaceDomain, w, r)
 	if !ok {
 		return
 	}
@@ -278,7 +312,7 @@ func (s *Server) uiSetWorkspaceStatus(w http.ResponseWriter, r *http.Request, st
 }
 
 func (s *Server) handleUIResyncWorkspace(w http.ResponseWriter, r *http.Request) {
-	cl, ok := s.uiAuthorized(w, r)
+	cl, ok := s.uiRequireCapAction(s.canWriteAnyWorkspaceDomain, w, r)
 	if !ok {
 		return
 	}
@@ -295,7 +329,7 @@ func (s *Server) handleUIResyncWorkspace(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleUIDeleteWorkspace(w http.ResponseWriter, r *http.Request) {
-	cl, ok := s.uiAuthorized(w, r)
+	cl, ok := s.uiRequireCapAction(s.canWriteAnyWorkspaceDomain, w, r)
 	if !ok {
 		return
 	}

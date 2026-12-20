@@ -56,7 +56,7 @@
 <option value="client"{{if eq .FilterCategory "client"}} selected{{end}}>{{t "workspaces.catClient"}}</option>
 <option value="team"{{if eq .FilterCategory "team"}} selected{{end}}>{{t "workspaces.catTeam"}}</option>
 </select></label>
-<label>{{t "workspaces.filterQuery"}} <input type="text" name="q" value="{{.FilterQuery}}"></label>
+<label>{{t "workspaces.filterQuery"}} <input type="text" name="query" value="{{.FilterQuery}}"></label>
 <button type="submit" class="secondary">{{t "workspaces.filterApply"}}</button>
 </form>
 <table class="grid">
