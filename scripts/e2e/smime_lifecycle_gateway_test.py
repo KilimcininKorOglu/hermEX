@@ -9,6 +9,7 @@ import json
 import ssl
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 
@@ -70,15 +71,26 @@ def main() -> int:
     admin_url = args.admin_url.rstrip("/")
     base_url = args.base_url.rstrip("/")
     adm, jar = make_opener(args.insecure)
-    st, body = req_json(adm, "POST", f"{admin_url}/admin/login", {"username": args.admin_user, "password": args.admin_password})
-    if st != 200:
-        print(f"admin login failed: {st} {body}", file=sys.stderr)
+    form = urllib.parse.urlencode({"login": args.admin_user, "password": args.admin_password}).encode("utf-8")
+    login_req = urllib.request.Request(
+        f"{admin_url}/admin/ui/login",
+        data=form,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        method="POST",
+    )
+    try:
+        with adm.open(login_req, timeout=20) as resp:
+            if resp.status not in (200, 302, 303):
+                print(f"admin login failed: {resp.status}", file=sys.stderr)
+                return 1
+    except urllib.error.HTTPError as exc:
+        print(f"admin login failed: {exc.code}", file=sys.stderr)
         return 1
-    tok = json.loads(body).get("token", "")
     csrf = cookie_value(jar, "hermex_admin_csrf")
-    hdrs = {"Authorization": f"Bearer {tok}"} if tok else {}
-    if csrf:
-        hdrs["X-CSRF-Token"] = csrf
+    if not csrf:
+        print("missing hermex_admin_csrf cookie", file=sys.stderr)
+        return 1
+    hdrs = {"X-CSRF-Token": csrf}
 
     issuer_id = 0
     rule_id = 0
