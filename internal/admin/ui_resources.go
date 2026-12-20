@@ -303,6 +303,9 @@ func (s *Server) addDomainDNSRecords(data map[string]any, domain string, domainS
 		}
 		data["DNSRecords"] = PrescribeDomainDNSWithOptions(domain, s.paths.ServerHostname(), dkimName, dkimValue, sts, opts)
 	}
+	if dd, ok := data["Domain"].(directory.DomainDetail); ok && dd.ID > 0 {
+		s.addDomainDNSSyncData(data, dd.ID)
+	}
 }
 
 // handleUISaveDomain saves a domain's edited fields from the detail form and

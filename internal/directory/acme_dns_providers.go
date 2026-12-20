@@ -232,6 +232,9 @@ func (d *SQLDirectory) DeleteACMEDNSProvider(id int64) (deleted bool, err error)
 	if _, err := tx.Exec(`UPDATE domains SET acme_dns_provider_id = NULL WHERE acme_dns_provider_id = ?`, id); err != nil {
 		return false, err
 	}
+	if _, err := tx.Exec(`UPDATE domain_dns_sync_policies SET provider_id = NULL WHERE provider_id = ?`, id); err != nil {
+		return false, err
+	}
 	res, err := tx.Exec(`DELETE FROM acme_dns_providers WHERE id = ?`, id)
 	if err != nil {
 		return false, err

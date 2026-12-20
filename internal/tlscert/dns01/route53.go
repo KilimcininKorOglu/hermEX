@@ -45,6 +45,9 @@ type r53ListZonesResp struct {
 
 type r53ListRRSetsResp struct {
 	ResourceRecordSets []r53RRSet `xml:"ResourceRecordSets>ResourceRecordSet"`
+	IsTruncated        bool       `xml:"IsTruncated"`
+	NextRecordName     string     `xml:"NextRecordName"`
+	NextRecordType     string     `xml:"NextRecordType"`
 }
 
 type r53RRSet struct {
@@ -121,8 +124,67 @@ func (p *route53Provider) resolveZoneID(ctx context.Context, zone string) (strin
 	return "", fmt.Errorf("route53: hosted zone for %q not found", zone)
 }
 
+func (p *route53Provider) GetRecords(ctx context.Context, zone string) ([]libdns.Record, error) {
+	hzID, err := p.resolveZoneID(ctx, zone)
+	if err != nil {
+		return nil, err
+	}
+	sets, err := p.listAllRRSets(ctx, hzID)
+	if err != nil {
+		return nil, err
+	}
+	return r53RRSetsToLibdns(zone, sets), nil
+}
+
+func (p *route53Provider) listAllRRSets(ctx context.Context, hzID string) ([]r53RRSet, error) {
+	var all []r53RRSet
+	nextName, nextType := "", ""
+	for range 50 {
+		q := url.Values{}
+		if nextName != "" {
+			q.Set("name", nextName)
+		}
+		if nextType != "" {
+			q.Set("type", nextType)
+		}
+		path := fmt.Sprintf("/2013-04-01/hostedzone/%s/rrset", url.PathEscape(hzID))
+		if enc := q.Encode(); enc != "" {
+			path += "?" + enc
+		}
+		raw, err := p.doSignedXML(ctx, http.MethodGet, path, nil)
+		if err != nil {
+			return nil, err
+		}
+		var resp r53ListRRSetsResp
+		if uErr := xml.Unmarshal(raw, &resp); uErr != nil {
+			return nil, uErr
+		}
+		all = append(all, resp.ResourceRecordSets...)
+		if !resp.IsTruncated || resp.NextRecordName == "" {
+			break
+		}
+		nextName, nextType = resp.NextRecordName, resp.NextRecordType
+	}
+	return all, nil
+}
+
+func r53RRSetsToLibdns(zone string, sets []r53RRSet) []libdns.Record {
+	var out []libdns.Record
+	for i := range sets {
+		s := sets[i]
+		name := strings.TrimSuffix(s.Name, ".")
+		for _, item := range s.ResourceRecords.Items {
+			rec, err := toConcreteLibdnsRecord(zone, name, s.Type, int(s.TTL), item.Value, nil)
+			if err == nil {
+				out = append(out, rec)
+			}
+		}
+	}
+	return out
+}
+
 func (p *route53Provider) AppendRecords(ctx context.Context, zone string, recs []libdns.Record) ([]libdns.Record, error) {
-	txts, err := txtRecordsOnly(recs)
+	norm, err := normalizeRecordSlice(recs, zone)
 	if err != nil {
 		return nil, err
 	}
@@ -130,22 +192,40 @@ func (p *route53Provider) AppendRecords(ctx context.Context, zone string, recs [
 	if err != nil {
 		return nil, err
 	}
-	grouped := groupTXTByFQDN(txts, zone)
+	return p.mutateR53Groups(ctx, hzID, zone, norm, false)
+}
+
+func (p *route53Provider) SetRecords(ctx context.Context, zone string, recs []libdns.Record) ([]libdns.Record, error) {
+	norm, err := normalizeRecordSlice(recs, zone)
+	if err != nil {
+		return nil, err
+	}
+	hzID, err := p.resolveZoneID(ctx, zone)
+	if err != nil {
+		return nil, err
+	}
+	return p.mutateR53Groups(ctx, hzID, zone, norm, true)
+}
+
+func (p *route53Provider) mutateR53Groups(ctx context.Context, hzID, zone string, norm []normalizedRR, replace bool) ([]libdns.Record, error) {
+	grouped := groupNormalizedByKey(norm)
 	var changes []r53Change
-	out := make([]libdns.Record, 0, len(txts))
-	for fqdn, group := range grouped {
-		cur, curTTL, err := p.getTXTValues(ctx, hzID, fqdn)
+	out := make([]libdns.Record, 0, len(norm))
+	for key, group := range grouped {
+		vals, ttl, err := p.prepareR53Upsert(ctx, hzID, key, group, replace)
 		if err != nil {
 			return nil, err
 		}
-		merged := mergeTXTValues(cur, extractTXTTexts(group))
-		ttl := pickRoute53TTL(group[0], curTTL)
 		changes = append(changes, r53Change{
 			Action:            "UPSERT",
-			ResourceRecordSet: buildRoute53RRSet(fqdn, ttl, merged),
+			ResourceRecordSet: buildRoute53RRSet(key.FQDN, key.Type, ttl, vals),
 		})
-		for _, r := range group {
-			out = append(out, libdns.TXT{Name: relName(fqdn, zone), TTL: time.Duration(ttl) * time.Second, Text: r.Text})
+		for i := range group {
+			rec, cErr := toConcreteLibdnsRecord(zone, key.FQDN, key.Type, int(ttl), group[i].Data, nil)
+			if cErr != nil {
+				return nil, cErr
+			}
+			out = append(out, rec)
 		}
 	}
 	if err := p.applyChanges(ctx, hzID, changes); err != nil {
@@ -154,8 +234,20 @@ func (p *route53Provider) AppendRecords(ctx context.Context, zone string, recs [
 	return out, nil
 }
 
+func (p *route53Provider) prepareR53Upsert(ctx context.Context, hzID string, key rrsetKey, group []normalizedRR, replace bool) ([]string, int64, error) {
+	newVals := extractNormalizedValues(group, true, true)
+	if replace {
+		return newVals, int64(group[0].TTL), nil
+	}
+	cur, curTTL, err := p.getRRSetValues(ctx, hzID, key.FQDN, key.Type)
+	if err != nil {
+		return nil, 0, err
+	}
+	return mergeStringSet(cur, newVals), pickR53TTL(group[0].Raw.RR(), curTTL), nil
+}
+
 func (p *route53Provider) DeleteRecords(ctx context.Context, zone string, recs []libdns.Record) ([]libdns.Record, error) {
-	txts, err := txtRecordsOnly(recs)
+	norm, err := normalizeRecordSlice(recs, zone)
 	if err != nil {
 		return nil, err
 	}
@@ -163,26 +255,17 @@ func (p *route53Provider) DeleteRecords(ctx context.Context, zone string, recs [
 	if err != nil {
 		return nil, err
 	}
-	grouped := groupTXTByFQDN(txts, zone)
+	grouped := groupNormalizedByKey(norm)
 	var changes []r53Change
 	var deleted []libdns.Record
-	for fqdn, group := range grouped {
-		cur, curTTL, err := p.getTXTValues(ctx, hzID, fqdn)
+	for key, group := range grouped {
+		ch, rm, err := p.prepareR53Delete(ctx, hzID, zone, key, group)
 		if err != nil {
 			return nil, err
 		}
-		kept, removed := subtractTXTValues(cur, extractTXTTexts(group))
-		if len(removed) == 0 {
-			continue
-		}
-		ttl := pickRoute53TTL(group[0], curTTL)
-		if len(kept) == 0 {
-			changes = append(changes, r53Change{Action: "DELETE", ResourceRecordSet: buildRoute53RRSet(fqdn, ttl, cur)})
-		} else {
-			changes = append(changes, r53Change{Action: "UPSERT", ResourceRecordSet: buildRoute53RRSet(fqdn, ttl, kept)})
-		}
-		for _, v := range removed {
-			deleted = append(deleted, libdns.TXT{Name: relName(fqdn, zone), Text: v})
+		if ch != nil {
+			changes = append(changes, *ch)
+			deleted = append(deleted, rm...)
 		}
 	}
 	if err := p.applyChanges(ctx, hzID, changes); err != nil {
@@ -191,9 +274,34 @@ func (p *route53Provider) DeleteRecords(ctx context.Context, zone string, recs [
 	return deleted, nil
 }
 
-func pickRoute53TTL(r libdns.TXT, existingTTL int64) int64 {
-	if r.TTL > 0 {
-		return int64(recordTTLSeconds(r.RR(), defaultHTTPTTL))
+func (p *route53Provider) prepareR53Delete(ctx context.Context, hzID, zone string, key rrsetKey, group []normalizedRR) (*r53Change, []libdns.Record, error) {
+	cur, curTTL, err := p.getRRSetValues(ctx, hzID, key.FQDN, key.Type)
+	if err != nil {
+		return nil, nil, err
+	}
+	kept, removed := subtractNormalizedValues(cur, extractNormalizedValues(group, true, true))
+	if len(removed) == 0 {
+		return nil, nil, nil
+	}
+	ttl := pickR53TTL(group[0].Raw.RR(), curTTL)
+	ch := r53Change{Action: "UPSERT", ResourceRecordSet: buildRoute53RRSet(key.FQDN, key.Type, ttl, kept)}
+	if len(kept) == 0 {
+		ch = r53Change{Action: "DELETE", ResourceRecordSet: buildRoute53RRSet(key.FQDN, key.Type, ttl, cur)}
+	}
+	out := make([]libdns.Record, 0, len(removed))
+	for _, val := range removed {
+		rec, cErr := toConcreteLibdnsRecord(zone, key.FQDN, key.Type, int(ttl), val, nil)
+		if cErr != nil {
+			return nil, nil, cErr
+		}
+		out = append(out, rec)
+	}
+	return &ch, out, nil
+}
+
+func pickR53TTL(rr libdns.RR, existingTTL int64) int64 {
+	if rr.TTL > 0 {
+		return int64(recordTTLSeconds(rr, defaultHTTPTTL))
 	}
 	if existingTTL > 0 {
 		return existingTTL
@@ -201,8 +309,9 @@ func pickRoute53TTL(r libdns.TXT, existingTTL int64) int64 {
 	return int64(defaultHTTPTTL.Seconds())
 }
 
-func (p *route53Provider) getTXTValues(ctx context.Context, hzID, fqdn string) ([]string, int64, error) {
-	path := fmt.Sprintf("/2013-04-01/hostedzone/%s/rrset?name=%s&type=TXT", url.PathEscape(hzID), url.QueryEscape(fqdn+"."))
+func (p *route53Provider) getRRSetValues(ctx context.Context, hzID, fqdn, rrType string) ([]string, int64, error) {
+	path := fmt.Sprintf("/2013-04-01/hostedzone/%s/rrset?name=%s&type=%s",
+		url.PathEscape(hzID), url.QueryEscape(fqdn+"."), url.QueryEscape(rrType))
 	raw, err := p.doSignedXML(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return nil, 0, err
@@ -213,10 +322,10 @@ func (p *route53Provider) getTXTValues(ctx context.Context, hzID, fqdn string) (
 	}
 	wantName := strings.ToLower(fqdn + ".")
 	for _, s := range out.ResourceRecordSets {
-		if strings.EqualFold(s.Type, "TXT") && strings.ToLower(s.Name) == wantName {
+		if strings.EqualFold(s.Type, rrType) && strings.ToLower(s.Name) == wantName {
 			vals := make([]string, 0, len(s.ResourceRecords.Items))
 			for _, item := range s.ResourceRecords.Items {
-				vals = append(vals, unquoteTXTValue(item.Value))
+				vals = append(vals, item.Value)
 			}
 			return vals, s.TTL, nil
 		}
@@ -240,12 +349,12 @@ func (p *route53Provider) applyChanges(ctx context.Context, hzID string, changes
 	return err
 }
 
-func buildRoute53RRSet(fqdn string, ttl int64, vals []string) r53RRSet {
-	set := r53RRSet{Name: fqdn + ".", Type: "TXT", TTL: ttl}
+func buildRoute53RRSet(fqdn, rrType string, ttl int64, vals []string) r53RRSet {
+	set := r53RRSet{Name: fqdn + ".", Type: rrType, TTL: ttl}
 	for _, v := range vals {
 		set.ResourceRecords.Items = append(set.ResourceRecords.Items, struct {
 			Value string `xml:"Value"`
-		}{Value: quoteTXTValue(v)})
+		}{Value: v})
 	}
 	return set
 }

@@ -45,6 +45,9 @@ type metricSet struct {
 	mailboxFailures     prometheus.Counter
 	logDropped          *prometheus.CounterVec
 	domainMail          *prometheus.CounterVec
+	dnsSyncRuns         *prometheus.CounterVec
+	dnsSyncDriftDomains prometheus.Gauge
+	dnsSyncDriftRecords prometheus.Gauge
 }
 
 func initRegistry() (*prometheus.Registry, *metricSet) {
@@ -138,6 +141,18 @@ func newMetricSet(r *prometheus.Registry) *metricSet {
 			Name: "hermex_domain_mail_total",
 			Help: "Mail flow outcomes labeled by domain when domain labels are enabled.",
 		}, []string{"domain", "direction", "result"}),
+		dnsSyncRuns: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_dns_sync_runs_total",
+			Help: "Total managed DNS synchronization runs grouped by trigger and status.",
+		}, []string{"trigger", "status"}),
+		dnsSyncDriftDomains: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "hermex_dns_sync_drift_domains",
+			Help: "Current number of enabled domains with unresolved DNS drift.",
+		}),
+		dnsSyncDriftRecords: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "hermex_dns_sync_drift_records",
+			Help: "Current total count of drifted DNS records across enabled domains.",
+		}),
 	}
 	registerMetricSet(r, ms)
 	return ms
@@ -149,6 +164,7 @@ func registerMetricSet(r *prometheus.Registry, ms *metricSet) {
 		ms.gatewayUpstreamErr, ms.tcpActive, ms.tcpConnectionsTotal, ms.authFailures,
 		ms.authLockouts, ms.smtpMessages, ms.mtaDeliveries, ms.relayDeliveries, ms.relayEgressDelivery,
 		ms.antispamVerdicts, ms.avScans, ms.mailboxFailures, ms.logDropped, ms.domainMail,
+		ms.dnsSyncRuns, ms.dnsSyncDriftDomains, ms.dnsSyncDriftRecords,
 	)
 }
 
@@ -352,4 +368,17 @@ func RecordMailboxFailure() {
 func RecordLogDropped(kind string) {
 	_, ms := initRegistry()
 	ms.logDropped.WithLabelValues(nonEmptyLabel(kind)).Inc()
+}
+
+// RecordDNSSyncRun increments managed DNS synchronization run counters by trigger and status.
+func RecordDNSSyncRun(trigger, status string) {
+	_, ms := initRegistry()
+	ms.dnsSyncRuns.WithLabelValues(nonEmptyLabel(trigger), nonEmptyLabel(status)).Inc()
+}
+
+// SetDNSSyncDriftGauges updates current unresolved DNS drift gauges.
+func SetDNSSyncDriftGauges(domains, records int64) {
+	_, ms := initRegistry()
+	ms.dnsSyncDriftDomains.Set(float64(domains))
+	ms.dnsSyncDriftRecords.Set(float64(records))
 }

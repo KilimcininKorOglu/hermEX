@@ -94,6 +94,8 @@ const (
 	LockQuotaWarn = "hermex_quota_warning"
 	// LockStorageAnalytics guards the daily storage analytics and chargeback snapshot sweep.
 	LockStorageAnalytics = "hermex_storage_analytics"
+	// LockDNSSync guards scheduled managed DNS drift checks and auto-repair sweeps across admin pods.
+	LockDNSSync = "hermex_dns_sync"
 )
 
 // NodeLockName scopes an advisory lock base name by backend node ID while keeping

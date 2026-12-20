@@ -1,0 +1,153 @@
+{{define "dns_sync.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "dnsSync.title"}}</h1><p class="page-desc">{{t "dnsSync.desc"}}</p></div></header>
+{{template "dns-sync-panel" .}}
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "dns-sync-panel"}}<div id="dns-sync-panel" class="stack">
+{{template "notice" .Notice}}
+{{if .Stats}}
+<section class="stats">
+<div class="stat"><span class="num">{{.Stats.EnabledDomains}}</span><span class="label">{{t "dnsSync.statEnabled"}}</span></div>
+<div class="stat"><span class="num">{{.Stats.DriftDomains}}</span><span class="label">{{t "dnsSync.statDriftDomains"}}</span></div>
+<div class="stat"><span class="num">{{.Stats.DriftRecords}}</span><span class="label">{{t "dnsSync.statDriftRecords"}}</span></div>
+<div class="stat"><span class="num">{{.Stats.FailedDomains}}</span><span class="label">{{t "dnsSync.statFailed"}}</span></div>
+</section>
+{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "settings" "Title" "dnsSync.settingsTitle" "Desc" "dnsSync.settingsDesc")}}
+{{if .SettingsError}}<p class="error">{{t .SettingsError}}</p>{{else}}
+<form class="form-grid" hx-post="/admin/ui/dns-sync/settings" hx-target="#dns-sync-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="check"><input type="checkbox" name="enabled" {{if .Settings.Enabled}}checked{{end}}> {{t "dnsSync.enabled"}}</label>
+<label>{{t "dnsSync.intervalMin"}} <input type="number" name="check_interval_minutes" value="{{.Settings.CheckIntervalMinutes}}" min="5" max="10080" required></label>
+<label>{{t "dnsSync.defaultTTL"}} <input type="number" name="default_ttl_seconds" value="{{.Settings.DefaultTTLSeconds}}" min="30" max="86400" required></label>
+<label>{{t "dnsSync.retentionDays"}} <input type="number" name="run_retention_days" value="{{.Settings.RunRetentionDays}}" min="1" max="3650" required></label>
+<div class="form-actions">
+<button type="submit">{{t "dnsSync.saveSettings"}}</button>
+<button type="button" class="secondary" hx-post="/admin/ui/dns-sync/sweep" hx-target="#dns-sync-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>{{t "dnsSync.sweepNow"}}</button>
+</div>
+</form>
+{{end}}
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "globe" "Title" "dnsSync.policiesTitle" "Desc" "dnsSync.policiesDesc")}}
+<table class="grid">
+<thead><tr><th>{{t "dnsSync.colDomain"}}</th><th>{{t "dnsSync.colMode"}}</th><th>{{t "dnsSync.colProvider"}}</th><th>{{t "dnsSync.colStatus"}}</th><th>{{t "dnsSync.colDrift"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Policies}}<tr>
+<td><a href="/admin/ui/domains/{{.DomainID}}"><code>{{.DomainName}}</code></a>{{if .ZoneName}}<small>{{.ZoneName}}</small>{{end}}</td>
+<td><span class="badge">{{.Mode}}</span></td>
+<td>{{if .ProviderName}}<code>{{.ProviderName}}</code>{{else}}<span class="muted">{{t "dnsSync.autoResolve"}}</span>{{end}}</td>
+<td>{{if .LastStatus}}<span class="status {{if eq .LastStatus "in_sync"}}status-ok{{else if eq .LastStatus "repaired"}}status-ok{{else}}status-warn{{end}}">{{.LastStatus}}</span>{{else}}<span class="muted">-</span>{{end}}{{if .LastError}}<small class="error">{{.LastError}}</small>{{end}}</td>
+<td>{{.LastDriftCount}}</td>
+<td class="actions">
+<a href="/admin/ui/domains/{{.DomainID}}">{{t "dnsSync.manage"}}</a>
+</td>
+</tr>
+{{else}}<tr><td colspan="6" class="empty">{{t "dnsSync.noPolicies"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "history" "Title" "dnsSync.runsTitle" "Desc" "dnsSync.runsDesc")}}
+<table class="grid">
+<thead><tr><th>ID</th><th>{{t "dnsSync.colDomain"}}</th><th>{{t "dnsSync.colTrigger"}}</th><th>{{t "dnsSync.colStatus"}}</th><th>{{t "dnsSync.colCounts"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Runs}}<tr>
+<td><code>#{{.ID}}</code></td>
+<td><code>{{.DomainName}}</code></td>
+<td><span class="badge">{{.TriggerKind}}</span>{{if .DryRun}} <span class="badge">dry-run</span>{{end}}</td>
+<td><span class="status {{if or (eq .Status "in_sync") (eq .Status "repaired")}}status-ok{{else}}status-warn{{end}}">{{.Status}}</span></td>
+<td>ok:{{.InSyncCount}} drift:{{.DriftCount}} applied:{{.AppliedCount}} err:{{.ErrorCount}}</td>
+<td class="actions"><button type="button" class="secondary" hx-get="/admin/ui/dns-sync/runs/{{.ID}}" hx-target="#dns-sync-run-detail" hx-swap="innerHTML">{{t "dnsSync.inspect"}}</button></td>
+</tr>
+{{else}}<tr><td colspan="6" class="empty">{{t "dnsSync.noRuns"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+<div id="dns-sync-run-detail"></div>
+</section>
+</div>{{end}}
+
+{{define "dns-sync-run-detail"}}{{if .Error}}<p class="error">{{t .Error}}</p>{{else}}
+<div class="stack">
+<h3>{{t "dnsSync.runDetail"}} #{{.Run.ID}} ({{.Run.DomainName}})</h3>
+{{if .Run.ErrorMessage}}<p class="error">{{.Run.ErrorMessage}}</p>{{end}}
+<table class="grid">
+<thead><tr><th>{{t "domainDetail.record"}}</th><th>{{t "domainDetail.type"}}</th><th>{{t "domainDetail.name"}}</th><th>{{t "dnsSync.colAction"}}</th><th>{{t "dnsSync.colExpected"}}</th><th>{{t "dnsSync.colActual"}}</th></tr></thead>
+<tbody>
+{{range .Diffs}}<tr>
+<td>{{.Label}}<small>{{.Group}}</small></td>
+<td><span class="badge">{{.Type}}</span></td>
+<td><code>{{.Name}}</code></td>
+<td><span class="badge">{{.Action}}</span>{{if .Message}}<small>{{.Message}}</small>{{end}}</td>
+<td><code class="dns-record">{{.Expected}}</code></td>
+<td><code class="dns-record">{{.Actual}}</code></td>
+</tr>
+{{else}}<tr><td colspan="6" class="empty">{{t "dnsSync.noDiffs"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</div>
+{{end}}{{end}}
+
+{{define "domain-dns-sync-panel"}}<div id="domain-dns-sync-panel" class="stack">
+{{template "notice" .DNSSyncNotice}}
+{{if .DNSSyncError}}<p class="error">{{t .DNSSyncError}}</p>{{else}}
+<p class="hint">{{t "dnsSync.statusSummary"}}: <span class="badge">{{.DNSSyncPolicy.Mode}}</span> {{if .DNSSyncPolicy.LastStatus}}<span class="status {{if or (eq .DNSSyncPolicy.LastStatus "in_sync") (eq .DNSSyncPolicy.LastStatus "repaired")}}status-ok{{else}}status-warn{{end}}">{{.DNSSyncPolicy.LastStatus}}</span>{{end}} | drift: <strong>{{.DNSSyncPolicy.LastDriftCount}}</strong></p>
+<form class="form-grid" hx-post="/admin/ui/domains/{{.Domain.ID}}/dns-sync/policy" hx-target="#domain-dns-sync-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "dnsSync.colMode"}}
+<select name="mode">
+<option value="disabled"{{if eq .DNSSyncPolicy.Mode "disabled"}} selected{{end}}>disabled</option>
+<option value="detect_only"{{if eq .DNSSyncPolicy.Mode "detect_only"}} selected{{end}}>detect_only</option>
+<option value="auto_repair"{{if eq .DNSSyncPolicy.Mode "auto_repair"}} selected{{end}}>auto_repair</option>
+</select></label>
+<label>{{t "dnsSync.colProvider"}}
+<select name="provider_id">
+<option value="0">{{t "dnsSync.autoResolve"}}</option>
+{{range .DNSSyncProviders}}<option value="{{.ID}}"{{if and $.DNSSyncPolicy.ProviderID (eq .ID (derefInt64 $.DNSSyncPolicy.ProviderID))}} selected{{end}}>{{.Name}} ({{.Provider}})</option>{{end}}
+</select></label>
+<label>{{t "dnsSync.zoneName"}} <input type="text" name="zone_name" value="{{.DNSSyncPolicy.ZoneName}}" placeholder="{{.Domain.Name}}"></label>
+<label>{{t "dnsSync.ttlOverride"}} <input type="number" name="ttl_seconds" value="{{.DNSSyncPolicy.TTLSeconds}}" min="0" max="86400"></label>
+<label>{{t "dnsSync.intervalOverride"}} <input type="number" name="check_interval_minutes" value="{{.DNSSyncPolicy.CheckIntervalMinutes}}" min="0" max="10080"></label>
+<div class="full">
+<p class="hint">{{t "dnsSync.groupsLabel"}}</p>
+<div class="policy-grid">
+{{range .DNSSyncGroups}}<label class="check"><input type="checkbox" name="record_groups" value="{{.Key}}"{{if .Checked}} checked{{end}}> {{.Label}}</label>{{end}}
+</div>
+</div>
+<div class="form-actions">
+<button type="submit">{{t "dnsSync.savePolicy"}}</button>
+<button type="button" class="secondary" hx-post="/admin/ui/domains/{{.Domain.ID}}/dns-sync/plan" hx-target="#domain-dns-sync-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>{{t "dnsSync.planNow"}}</button>
+<button type="button" class="primary" hx-post="/admin/ui/domains/{{.Domain.ID}}/dns-sync/apply" hx-target="#domain-dns-sync-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}' hx-confirm="{{t "dnsSync.confirmApply"}}">{{t "dnsSync.applyNow"}}</button>
+</div>
+</form>
+{{if .DNSSyncPlan}}
+<div class="stack">
+<p class="hint">{{t "dnsSync.planResult"}}: <span class="badge">{{.DNSSyncPlan.Status}}</span> ok:{{.DNSSyncPlan.InSyncCount}} drift:{{.DNSSyncPlan.DriftCount}} applied:{{.DNSSyncPlan.AppliedCount}} out_of_zone:{{.DNSSyncPlan.OutOfZoneCount}} err:{{.DNSSyncPlan.ErrorCount}}</p>
+<table class="grid">
+<thead><tr><th>{{t "domainDetail.record"}}</th><th>{{t "domainDetail.type"}}</th><th>{{t "domainDetail.name"}}</th><th>{{t "dnsSync.colAction"}}</th><th>{{t "dnsSync.colExpected"}}</th><th>{{t "dnsSync.colActual"}}</th></tr></thead>
+<tbody>
+{{range .DNSSyncPlan.Diffs}}<tr>
+<td>{{.Label}}<small>{{.Group}}</small></td>
+<td><span class="badge">{{.Type}}</span></td>
+<td><code>{{.Name}}</code></td>
+<td><span class="badge">{{.Action}}</span>{{if .Message}}<small>{{.Message}}</small>{{end}}</td>
+<td><code class="dns-record">{{.Expected}}</code></td>
+<td><code class="dns-record">{{.Actual}}</code></td>
+</tr>
+{{end}}
+</tbody>
+</table>
+</div>
+{{end}}
+{{end}}
+</div>{{end}}

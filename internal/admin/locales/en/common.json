@@ -94,6 +94,7 @@
     "settings": "Settings",
     "servers": "Cluster servers",
     "tls": "TLS certificates",
+    "dnsSync": "Managed DNS Sync",
     "audit": "Audit trail",
     "siem": "SIEM Streaming",
     "logs": "Logs",

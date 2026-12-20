@@ -52,6 +52,7 @@ func (s *Server) mcpServerForRequest(r *http.Request) *mcp.Server {
 	s.registerInboundRouteMCPTools(srv, sess)
 	s.registerSIEMMCPTools(srv, sess)
 	s.registerBackupMCPTools(srv, sess)
+	s.registerDNSSyncMCPTools(srv, sess)
 	s.registerCalendarMCPTools(srv, sess)
 	s.registerWorkspaceMCPTools(srv, sess)
 	s.registerContactDedupMCPTools(srv, sess)

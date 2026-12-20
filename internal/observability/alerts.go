@@ -35,6 +35,8 @@ const (
 	MetricBackupFailuresRecent      = "backup_failures_recent"
 	MetricBackupDrillFailuresRecent = "backup_drill_failures_recent"
 	MetricBackupLastSuccessAgeHours = "backup_last_success_age_hours"
+	MetricDNSDriftDomains           = "dns_drift_domains"
+	MetricDNSSyncFailuresRecent     = "dns_sync_failures_recent"
 )
 
 // AllMetrics lists supported threshold alert metric names in stable order.
@@ -52,6 +54,8 @@ func AllMetrics() []string {
 		MetricBackupFailuresRecent,
 		MetricBackupDrillFailuresRecent,
 		MetricBackupLastSuccessAgeHours,
+		MetricDNSDriftDomains,
+		MetricDNSSyncFailuresRecent,
 	}
 }
 

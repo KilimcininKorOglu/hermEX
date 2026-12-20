@@ -214,47 +214,6 @@ func quoteTXTValue(raw string) string {
 	return strconv.Quote(raw)
 }
 
-func mergeTXTValues(existing []string, add []string) []string {
-	seen := make(map[string]bool, len(existing)+len(add))
-	out := make([]string, 0, len(existing)+len(add))
-	for _, v := range existing {
-		if !seen[v] {
-			seen[v] = true
-			out = append(out, v)
-		}
-	}
-	for _, v := range add {
-		if !seen[v] {
-			seen[v] = true
-			out = append(out, v)
-		}
-	}
-	return out
-}
-
-func subtractTXTValues(existing []string, remove []string) ([]string, []string) {
-	rmSet := make(map[string]bool, len(remove))
-	clearAll := len(remove) == 0
-	for _, r := range remove {
-		norm := unquoteTXTValue(r)
-		if norm == "" {
-			clearAll = true
-		} else {
-			rmSet[norm] = true
-		}
-	}
-	var kept, deleted []string
-	for _, v := range existing {
-		norm := unquoteTXTValue(v)
-		if clearAll || rmSet[norm] {
-			deleted = append(deleted, norm)
-		} else {
-			kept = append(kept, norm)
-		}
-	}
-	return kept, deleted
-}
-
 func ensureNonEmptyEndpoint(ep, def string) string {
 	s := strings.TrimSpace(ep)
 	if s == "" {

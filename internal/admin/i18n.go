@@ -146,6 +146,12 @@ func templateFuncs(lang string) template.FuncMap {
 			}
 			return time.UnixMilli(ms).UTC().Format("2006-01-02 15:04 UTC")
 		},
+		"derefInt64": func(p *int64) int64 {
+			if p == nil {
+				return 0
+			}
+			return *p
+		},
 	}
 }
 

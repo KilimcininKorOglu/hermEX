@@ -794,9 +794,37 @@ func (s *Server) measureExtendedAlertMetric(ctx context.Context, metric string, 
 		return s.measureBackupDrillFailuresRecent(windowSec)
 	case observability.MetricBackupLastSuccessAgeHours:
 		return s.measureBackupLastSuccessAge()
+	case observability.MetricDNSDriftDomains:
+		return s.measureDNSDriftDomains()
+	case observability.MetricDNSSyncFailuresRecent:
+		return s.measureDNSSyncFailuresRecent(windowSec)
 	default:
 		return observability.MetricSample{}, fmt.Errorf("unsupported metric %q", metric)
 	}
+}
+
+func (s *Server) measureDNSDriftDomains() (observability.MetricSample, error) {
+	st, err := s.dir.GetDNSSyncStats()
+	if err != nil {
+		return observability.MetricSample{}, err
+	}
+	observability.SetDNSSyncDriftGauges(st.DriftDomains, st.DriftRecords)
+	return observability.MetricSample{
+		Value:   float64(st.DriftDomains),
+		Summary: fmt.Sprintf("%d domain(s) with %d drifted DNS record(s)", st.DriftDomains, st.DriftRecords),
+	}, nil
+}
+
+func (s *Server) measureDNSSyncFailuresRecent(windowSec int) (observability.MetricSample, error) {
+	sinceMs := time.Now().Add(-time.Duration(windowSec) * time.Second).UnixMilli()
+	cnt, err := s.dir.CountFailedDNSSyncRunsSince(sinceMs)
+	if err != nil {
+		return observability.MetricSample{}, err
+	}
+	return observability.MetricSample{
+		Value:   float64(cnt),
+		Summary: fmt.Sprintf("%d failed DNS sync run(s) in window", cnt),
+	}, nil
 }
 
 func (s *Server) measureBackupFailuresRecent(windowSec int) (observability.MetricSample, error) {

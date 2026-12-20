@@ -238,6 +238,11 @@
 <div><button type="button" class="primary" hx-get="/admin/ui/domains/{{.Domain.ID}}/dnscheck" hx-target="#dns-report" hx-swap="innerHTML"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "refresh-cw"}}"/></svg>{{t "domainDetail.checkDNS"}}</button></div>
 <div id="dns-report"></div>
 </section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "refresh-cw" "Title" "dnsSync.domainTitle" "Desc" "dnsSync.domainDesc")}}
+{{template "domain-dns-sync-panel" .}}
+</section>
 </section>
 
 <section class="tabpanel">

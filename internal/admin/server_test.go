@@ -78,6 +78,11 @@ type fakeDir struct {
 	meetingPollSettings      directory.MeetingPollSettings
 	meetingPollFound         bool
 	meetingPolls             []directory.MeetingPoll
+	dnsSyncSettingsSet       bool
+	dnsSyncSettings          directory.DNSSyncSettings
+	dnsSyncPolicies          map[int64]directory.DomainDNSSyncPolicy
+	dnsSyncRuns              map[int64]directory.DNSSyncRun
+	nextDNSSyncRunID         int64
 	votingButtonSettings     directory.VotingButtonSettings
 	votingButtonFound        bool
 	votingMessages           []directory.VotingMessage

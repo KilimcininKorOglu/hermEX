@@ -61,4 +61,4 @@ hermEX is a modular, native Microsoft Exchange Server replacement written in Go.
 | Exchange protocols     | EWS, ActiveSync, MAPI/HTTP, RPC/HTTP, NSPI, OAB (`443`) | Native Outlook desktop and mobile Exchange clients          |
 | Open PIM & modern mail | CalDAV, CardDAV, JMAP (`443`)                           | Calendar, contacts, and JMAP clients                        |
 
-See also: [Contact Deduplication & Enrichment](contact-dedup.md).
+See also: [Contact Deduplication & Enrichment](contact-dedup.md), [Managed DNS Sync](managed-dns-sync.md).

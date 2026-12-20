@@ -58,6 +58,9 @@ const (
 	WebhookEventDirectoryGrantExpiring      = "directory.grant.expiring"
 	WebhookEventDirectoryGrantExpired       = "directory.grant.expired"
 	WebhookEventDirectorySPFDrift           = "directory.spf.drift"
+	WebhookEventDNSSyncDrift                = "dns.sync.drift"
+	WebhookEventDNSSyncRepaired             = "dns.sync.repaired"
+	WebhookEventDNSSyncFailed               = "dns.sync.failed"
 	WebhookEventTest                        = "webhook.test"
 )
 
@@ -90,13 +93,16 @@ func AllWebhookEventTypes() []string {
 		WebhookEventDirectoryGrantExpiring,
 		WebhookEventDirectoryGrantExpired,
 		WebhookEventDirectorySPFDrift,
+		WebhookEventDNSSyncDrift,
+		WebhookEventDNSSyncRepaired,
+		WebhookEventDNSSyncFailed,
 		WebhookEventTest,
 	}
 }
 
 // AllWebhookPatterns lists wildcards and concrete event types accepted in subscriptions.
 func AllWebhookPatterns() []string {
-	out := []string{"*", "mail.*", "dlp.*", "quarantine.*", "quarantine.av.*", "quarantine.phishing.*", "security.*", "security.zap.*", "security.bec.*", "directory.*", "directory.user.*", "directory.domain.*", "directory.grant.*", "directory.spf.*"}
+	out := []string{"*", "mail.*", "dlp.*", "quarantine.*", "quarantine.av.*", "quarantine.phishing.*", "security.*", "security.zap.*", "security.bec.*", "directory.*", "directory.user.*", "directory.domain.*", "directory.grant.*", "directory.spf.*", "dns.*", "dns.sync.*"}
 	return append(out, AllWebhookEventTypes()...)
 }
 

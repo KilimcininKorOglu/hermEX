@@ -583,6 +583,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runWorkspaceToolContracts()
 	env.runContactDedupToolContracts()
 	env.runStorageAnalyticsToolContracts()
+	env.runDNSSyncToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -3539,4 +3540,49 @@ func (e *contractEnv) runStorageAnalyticsToolContracts() {
 		e.t.Fatalf("storage_analytics_chargeback csv missing header: %s", csvRaw)
 	}
 	e.callOK("delete_chargeback_rate", map[string]any{"org_id": 0})
+}
+
+func (e *contractEnv) runDNSSyncToolContracts() {
+	e.t.Helper()
+	e.callOK("show_dns_sync_settings", map[string]any{})
+	e.callOK("set_dns_sync_settings", map[string]any{
+		"enabled": true, "check_interval_minutes": 30, "default_ttl_seconds": 300, "run_retention_days": 14,
+	})
+	callMustFail(e.t, e.sess, "set_dns_sync_settings", map[string]any{"check_interval_minutes": 1})
+	e.callOK("list_dns_sync_policies", map[string]any{})
+	e.callOK("show_domain_dns_sync", map[string]any{"domain": "contract.test"})
+	callMustFail(e.t, e.sess, "set_domain_dns_sync", map[string]any{"domain": "contract.test", "mode": "bad_mode"})
+
+	state := &mockDNSWebhookState{records: map[string]mockDNSWebhookRec{}}
+	hook := startMockDNSWebhook(e.t, state)
+	defer hook.Close()
+	provID, err := e.dir.CreateACMEDNSProvider(directory.ACMEDNSProvider{
+		Name:     "contract-dnssync-wh",
+		Provider: directory.ACMEDNSProviderWebhook,
+		Enabled:  true,
+		Config:   map[string]string{"endpoint": hook.URL, "allow_internal": "true"},
+	})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.t.Cleanup(func() {
+		if _, dErr := e.dir.DeleteACMEDNSProvider(provID); dErr != nil {
+			e.t.Logf("cleanup provider: %v", dErr)
+		}
+	})
+	e.callOK("set_domain_dns_sync", map[string]any{
+		"domain": "contract.test", "mode": "auto_repair", "provider_id": provID, "record_groups": []string{"mx", "spf"},
+	})
+	planRaw := e.callOK("plan_domain_dns_sync", map[string]any{"domain": "contract.test"})
+	var planOut struct {
+		RunID int64 `json:"run_id"`
+	}
+	if uErr := json.Unmarshal([]byte(planRaw), &planOut); uErr != nil || planOut.RunID <= 0 {
+		e.t.Fatalf("plan_domain_dns_sync raw=%s err=%v", planRaw, uErr)
+	}
+	e.callOK("apply_domain_dns_sync", map[string]any{"domain": "contract.test"})
+	e.callOK("run_dns_sync_sweep", map[string]any{})
+	e.callOK("list_dns_sync_runs", map[string]any{"domain": "contract.test", "limit": 10})
+	e.callOK("show_dns_sync_run", map[string]any{"id": planOut.RunID})
+	callMustFail(e.t, e.sess, "show_dns_sync_run", map[string]any{"id": 0})
 }

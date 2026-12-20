@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/libdns/libdns"
 
@@ -67,61 +66,105 @@ func (p *powerDNSProvider) Verify(ctx context.Context) error {
 	return err
 }
 
+func (p *powerDNSProvider) GetRecords(ctx context.Context, zone string) ([]libdns.Record, error) {
+	sets, err := p.loadZoneRRSets(ctx, zone)
+	if err != nil {
+		return nil, err
+	}
+	var out []libdns.Record
+	for i := range sets {
+		s := sets[i]
+		name := strings.TrimSuffix(s.Name, ".")
+		for _, r := range s.Records {
+			if r.Disabled {
+				continue
+			}
+			lr, cErr := toConcreteLibdnsRecord(zone, name, s.Type, s.TTL, r.Content, nil)
+			if cErr == nil {
+				out = append(out, lr)
+			}
+		}
+	}
+	return out, nil
+}
+
 func (p *powerDNSProvider) AppendRecords(ctx context.Context, zone string, recs []libdns.Record) ([]libdns.Record, error) {
-	txts, err := txtRecordsOnly(recs)
+	norm, err := normalizeRecordSlice(recs, zone)
 	if err != nil {
 		return nil, err
 	}
-	current, err := p.loadZoneTXTs(ctx, zone)
+	return p.mutateRRSets(ctx, zone, norm, false)
+}
+
+func (p *powerDNSProvider) SetRecords(ctx context.Context, zone string, recs []libdns.Record) ([]libdns.Record, error) {
+	norm, err := normalizeRecordSlice(recs, zone)
 	if err != nil {
 		return nil, err
 	}
-	grouped := groupTXTByFQDN(txts, zone)
+	return p.mutateRRSets(ctx, zone, norm, true)
+}
+
+func (p *powerDNSProvider) mutateRRSets(ctx context.Context, zone string, norm []normalizedRR, replace bool) ([]libdns.Record, error) {
+	var curMap map[rrsetKey][]string
+	if !replace {
+		var err error
+		curMap, err = p.loadZoneRRMap(ctx, zone)
+		if err != nil {
+			return nil, err
+		}
+	}
+	grouped := groupNormalizedByKey(norm)
 	sets := make([]pdnsRRSet, 0, len(grouped))
-	var created []libdns.Record
-	for fqdn, group := range grouped {
-		merged := mergeTXTValues(current[fqdn], extractTXTTexts(group))
-		ttl := recordTTLSeconds(group[0].RR(), defaultHTTPTTL)
-		sets = append(sets, buildPowerDNSReplaceSet(fqdn, ttl, merged))
-		for _, r := range group {
-			created = append(created, libdns.TXT{Name: relName(fqdn, zone), TTL: time.Duration(ttl) * time.Second, Text: r.Text})
+	out := make([]libdns.Record, 0, len(norm))
+	for key, group := range grouped {
+		vals := extractNormalizedValues(group, true, true)
+		if !replace {
+			vals = mergeStringSet(curMap[key], vals)
+		}
+		sets = append(sets, buildPowerDNSReplaceSet(key.FQDN, key.Type, group[0].TTL, vals))
+		for i := range group {
+			lr, cErr := toConcreteLibdnsRecord(zone, key.FQDN, key.Type, group[0].TTL, group[i].Data, nil)
+			if cErr != nil {
+				return nil, cErr
+			}
+			out = append(out, lr)
 		}
 	}
 	if err := p.patchRRSets(ctx, zone, sets); err != nil {
 		return nil, err
 	}
-	return created, nil
+	return out, nil
 }
 
 func (p *powerDNSProvider) DeleteRecords(ctx context.Context, zone string, recs []libdns.Record) ([]libdns.Record, error) {
-	txts, err := txtRecordsOnly(recs)
+	norm, err := normalizeRecordSlice(recs, zone)
 	if err != nil {
 		return nil, err
 	}
-	current, err := p.loadZoneTXTs(ctx, zone)
+	curMap, err := p.loadZoneRRMap(ctx, zone)
 	if err != nil {
 		return nil, err
 	}
-	grouped := groupTXTByFQDN(txts, zone)
+	grouped := groupNormalizedByKey(norm)
 	var sets []pdnsRRSet
 	var deleted []libdns.Record
-	for fqdn, group := range grouped {
-		kept, removed := subtractTXTValues(current[fqdn], extractTXTTexts(group))
+	for key, group := range grouped {
+		kept, removed := subtractNormalizedValues(curMap[key], extractNormalizedValues(group, true, true))
 		if len(removed) == 0 {
 			continue
 		}
 		if len(kept) == 0 {
-			sets = append(sets, pdnsRRSet{Name: fqdn + ".", Type: "TXT", ChangeType: "DELETE"})
+			sets = append(sets, pdnsRRSet{Name: key.FQDN + ".", Type: key.Type, ChangeType: "DELETE"})
 		} else {
-			ttl := recordTTLSeconds(group[0].RR(), defaultHTTPTTL)
-			sets = append(sets, buildPowerDNSReplaceSet(fqdn, ttl, kept))
+			sets = append(sets, buildPowerDNSReplaceSet(key.FQDN, key.Type, group[0].TTL, kept))
 		}
 		for _, v := range removed {
-			deleted = append(deleted, libdns.TXT{Name: relName(fqdn, zone), Text: v})
+			lr, cErr := toConcreteLibdnsRecord(zone, key.FQDN, key.Type, group[0].TTL, v, nil)
+			if cErr != nil {
+				return nil, cErr
+			}
+			deleted = append(deleted, lr)
 		}
-	}
-	if len(sets) == 0 {
-		return nil, nil
 	}
 	if err := p.patchRRSets(ctx, zone, sets); err != nil {
 		return nil, err
@@ -129,22 +172,28 @@ func (p *powerDNSProvider) DeleteRecords(ctx context.Context, zone string, recs 
 	return deleted, nil
 }
 
-func (p *powerDNSProvider) loadZoneTXTs(ctx context.Context, zone string) (map[string][]string, error) {
+func (p *powerDNSProvider) loadZoneRRSets(ctx context.Context, zone string) ([]pdnsRRSet, error) {
 	var resp struct {
 		RRSets []pdnsRRSet `json:"rrsets"`
 	}
 	if _, _, err := doJSONRequest(ctx, p.client, http.MethodGet, p.zoneEndpoint(zone), p.headers(), nil, &resp); err != nil {
 		return nil, err
 	}
-	out := make(map[string][]string)
-	for _, s := range resp.RRSets {
-		if !strings.EqualFold(s.Type, "TXT") {
-			continue
-		}
-		key := strings.ToLower(strings.TrimSuffix(s.Name, "."))
+	return resp.RRSets, nil
+}
+
+func (p *powerDNSProvider) loadZoneRRMap(ctx context.Context, zone string) (map[rrsetKey][]string, error) {
+	sets, err := p.loadZoneRRSets(ctx, zone)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[rrsetKey][]string)
+	for i := range sets {
+		s := sets[i]
+		key := rrsetKey{FQDN: strings.ToLower(strings.TrimSuffix(s.Name, ".")), Type: strings.ToUpper(s.Type)}
 		for _, r := range s.Records {
 			if !r.Disabled {
-				out[key] = append(out[key], unquoteTXTValue(r.Content))
+				out[key] = append(out[key], r.Content)
 			}
 		}
 	}
@@ -160,19 +209,10 @@ func (p *powerDNSProvider) patchRRSets(ctx context.Context, zone string, sets []
 	return err
 }
 
-func buildPowerDNSReplaceSet(fqdn string, ttl int, vals []string) pdnsRRSet {
+func buildPowerDNSReplaceSet(fqdn, rrType string, ttl int, vals []string) pdnsRRSet {
 	recs := make([]pdnsRecord, 0, len(vals))
 	for _, v := range vals {
-		recs = append(recs, pdnsRecord{Content: quoteTXTValue(v)})
+		recs = append(recs, pdnsRecord{Content: v})
 	}
-	return pdnsRRSet{Name: fqdn + ".", Type: "TXT", TTL: ttl, ChangeType: "REPLACE", Records: recs}
-}
-
-func groupTXTByFQDN(txts []libdns.TXT, zone string) map[string][]libdns.TXT {
-	grouped := make(map[string][]libdns.TXT)
-	for _, t := range txts {
-		key := absFQDN(t.Name, zone)
-		grouped[key] = append(grouped[key], t)
-	}
-	return grouped
+	return pdnsRRSet{Name: fqdn + ".", Type: rrType, TTL: ttl, ChangeType: "REPLACE", Records: recs}
 }

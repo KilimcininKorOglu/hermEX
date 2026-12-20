@@ -94,6 +94,7 @@
     "settings": "Ayarlar",
     "servers": "Küme sunucuları",
     "tls": "TLS sertifikaları",
+    "dnsSync": "Otomatik DNS Sync",
     "audit": "Audit izi",
     "siem": "SIEM Akışı",
     "logs": "Günlükler",
