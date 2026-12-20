@@ -38,17 +38,17 @@ func TestInboundRoutesRESTScopeAndUI(t *testing.T) {
 
 func assertInboundRouteScopeGuards(t *testing.T, ts *httptest.Server, domSess, hookURL string) {
 	t.Helper()
-	code, _ := doAdminWebhookJSONReq(t, http.MethodPost, ts.URL+"/admin/inbound-routes", domSess, "csrf-1", map[string]any{
+	code, crossBody := doAdminWebhookJSONReq(t, http.MethodPost, ts.URL+"/admin/inbound-routes", domSess, "csrf-1", map[string]any{
 		"domain_id": 2, "name": "OtherDom", "recipient_pattern": "a@b.test", "target_url": "https://api.example.com",
 	})
 	if code != http.StatusForbidden {
-		t.Fatalf("cross-domain POST = %d, want 403", code)
+		t.Fatalf("cross-domain POST = %d body=%s, want 403", code, crossBody)
 	}
-	code, _ = doAdminWebhookJSONReq(t, http.MethodPost, ts.URL+"/admin/inbound-routes", domSess, "csrf-1", map[string]any{
+	code, internalBody := doAdminWebhookJSONReq(t, http.MethodPost, ts.URL+"/admin/inbound-routes", domSess, "csrf-1", map[string]any{
 		"domain_id": 1, "name": "InternalBypass", "recipient_pattern": "a@a.test", "target_url": hookURL, "allow_internal": true,
 	})
 	if code != http.StatusForbidden {
-		t.Fatalf("domain-admin allow_internal = %d, want 403", code)
+		t.Fatalf("domain-admin allow_internal = %d body=%s, want 403", code, internalBody)
 	}
 }
 
@@ -83,21 +83,21 @@ func assertInboundRouteRESTLifecycle(t *testing.T, ts *httptest.Server, sysSess,
 
 func assertInboundRouteUIAuth(t *testing.T, ts *httptest.Server, sysSess, domSess string) {
 	t.Helper()
-	unauthResp, _ := wsUIGet(t, ts.URL+"/admin/ui/inbound-routes", "")
+	unauthResp, unauthBody := wsUIGet(t, ts.URL+"/admin/ui/inbound-routes", "")
 	if unauthResp.StatusCode != http.StatusSeeOther {
-		t.Fatalf("unauth GET = %d, want 303", unauthResp.StatusCode)
+		t.Fatalf("unauth GET = %d body=%s, want 303", unauthResp.StatusCode, unauthBody)
 	}
 	sysResp, sysBody := wsUIGet(t, ts.URL+"/admin/ui/inbound-routes", sysSess)
 	if sysResp.StatusCode != http.StatusOK || !strings.Contains(sysBody, `id="inbound-routes-panel"`) {
 		t.Fatalf("sys GET = %d body=%s", sysResp.StatusCode, sysBody)
 	}
-	domResp, _ := wsUIGet(t, ts.URL+"/admin/ui/inbound-routes", domSess)
+	domResp, domBody := wsUIGet(t, ts.URL+"/admin/ui/inbound-routes", domSess)
 	if domResp.StatusCode != http.StatusOK {
-		t.Fatalf("dom GET = %d, want 200", domResp.StatusCode)
+		t.Fatalf("dom GET = %d body=%s, want 200", domResp.StatusCode, domBody)
 	}
-	noCSRFCode, _ := wsUIFormPost(t, ts.URL+"/admin/ui/inbound-routes", domSess, false, url.Values{"domain_id": {"1"}})
+	noCSRFCode, noCSRFBody := wsUIFormPost(t, ts.URL+"/admin/ui/inbound-routes", domSess, false, url.Values{"domain_id": {"1"}})
 	if noCSRFCode != http.StatusForbidden {
-		t.Fatalf("POST without CSRF = %d, want 403", noCSRFCode)
+		t.Fatalf("POST without CSRF = %d body=%s, want 403", noCSRFCode, noCSRFBody)
 	}
 }
 
@@ -116,18 +116,18 @@ func assertInboundAttachmentDownload(t *testing.T, ts *httptest.Server, dir *mul
 	if err != nil {
 		t.Fatal(err)
 	}
-	badResp, _ := wsUIGet(t, ts.URL+"/inbound-attachments/iatt_dl?exp="+strconv.FormatInt(exp, 10)+"&sig=deadbeef", "")
+	badResp, badBody := wsUIGet(t, ts.URL+"/inbound-attachments/iatt_dl?exp="+strconv.FormatInt(exp, 10)+"&sig=deadbeef", "")
 	if badResp.StatusCode != http.StatusForbidden {
-		t.Fatalf("bad sig download = %d, want 403", badResp.StatusCode)
+		t.Fatalf("bad sig download = %d body=%s, want 403", badResp.StatusCode, badBody)
 	}
 	expOld := now - 5
 	oldSig, err := inboundroute.SignAttachmentToken(dir.inboundSigningKey, "iatt_dl", expOld)
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldResp, _ := wsUIGet(t, ts.URL+"/inbound-attachments/iatt_dl?exp="+strconv.FormatInt(expOld, 10)+"&sig="+oldSig, "")
+	oldResp, oldBody := wsUIGet(t, ts.URL+"/inbound-attachments/iatt_dl?exp="+strconv.FormatInt(expOld, 10)+"&sig="+oldSig, "")
 	if oldResp.StatusCode != http.StatusForbidden {
-		t.Fatalf("expired sig download = %d, want 403", oldResp.StatusCode)
+		t.Fatalf("expired sig download = %d body=%s, want 403", oldResp.StatusCode, oldBody)
 	}
 	okResp, okBody := wsUIGet(t, ts.URL+"/inbound-attachments/iatt_dl?exp="+strconv.FormatInt(exp, 10)+"&sig="+sig, "")
 	if okResp.StatusCode != http.StatusOK || okBody != "PDF!" || okResp.Header.Get("X-Content-Type-Options") != "nosniff" {
