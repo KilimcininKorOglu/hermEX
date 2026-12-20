@@ -398,6 +398,8 @@ type AdminStoreReq struct {
 	RawB64           string                           `json:"raw_b64,omitempty"`
 	RulesToSieveReq  *ruleconv.MailboxRulesToSieveReq `json:"rules_to_sieve_req,omitempty"`
 	SieveToRulesReq  *ruleconv.MailboxSieveToRulesReq `json:"sieve_to_rules_req,omitempty"`
+	RestoreBundle    *objectstore.ItemRestoreBundle   `json:"restore_bundle,omitempty"`
+	RestoreOpts      *objectstore.ItemRestoreOptions  `json:"restore_opts,omitempty"`
 }
 
 // AdminStoreResp returns typed outputs for any MailboxStore method.
@@ -424,6 +426,7 @@ type AdminStoreResp struct {
 	SieveToRulesResp *ruleconv.MailboxSieveToRulesResp     `json:"sieve_to_rules_resp,omitempty"`
 	ConvErrCode      string                                `json:"conv_err_code,omitempty"`
 	StorageAnalytics *objectstore.StoreStorageAnalytics    `json:"storage_analytics,omitempty"`
+	RestoreOutcome   *objectstore.ItemRestoreOutcome       `json:"restore_outcome,omitempty"`
 	ConvErrMsg       string                                `json:"conv_err_msg,omitempty"`
 }
 

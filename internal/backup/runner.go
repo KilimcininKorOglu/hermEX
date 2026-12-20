@@ -30,12 +30,15 @@ type DirectoryStore interface {
 	GetBackupPolicy(id int64) (directory.BackupPolicy, bool, error)
 	UpdateBackupTargetTestStatus(id int64, ok bool, errMsg string, testedAt int64) error
 	UpdateBackupPolicyScheduleState(id, nextRunAt, lastRunAt int64, status, errMsg string) error
+	UpdateBackupPolicyDrillState(id, nextRunAt, lastRunAt int64, status, errMsg string) error
 	InsertBackupRun(r directory.BackupRun) (int64, error)
 	FinishBackupRun(r directory.BackupRun) error
 	MarkBackupRunVerified(id, verifiedAt int64, ok bool, errMsg string) error
 	MarkBackupRunsPruned(ids []int64, prunedAt int64) error
 	ListBackupRuns(f directory.BackupRunFilter) ([]directory.BackupRun, error)
 	GetBackupRun(id int64) (directory.BackupRun, bool, error)
+	InsertBackupRestoreDrill(dr directory.BackupRestoreDrill) (int64, error)
+	FinishBackupRestoreDrill(dr directory.BackupRestoreDrill) error
 }
 
 // RunnerDeps injects database, directory, and mailbox staging hooks into Runner.
@@ -127,8 +130,17 @@ func (r *Runner) RunPolicy(ctx context.Context, policyID int64, triggerKind stri
 	if runErr != nil {
 		return finished, runErr
 	}
+	if strings.EqualFold(strings.TrimSpace(pol.DrillMode), DrillAfterBackup) {
+		r.runPostBackupDrill(ctx, finished.ID, now)
+	}
 	r.prunePolicyRuns(ctx, pol, tgt, now)
 	return finished, nil
+}
+
+func (r *Runner) runPostBackupDrill(ctx context.Context, runID int64, now time.Time) {
+	if _, err := r.RunRestoreDrill(ctx, runID, DrillAfterBackup, now); err != nil {
+		return
+	}
 }
 
 func (r *Runner) loadPolicyAndTarget(policyID int64) (directory.BackupPolicy, directory.BackupTarget, error) {

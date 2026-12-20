@@ -2654,6 +2654,49 @@ func (c *contractBackupExec) VerifyRun(ctx context.Context, runID int64) (bool, 
 	return runner.VerifyRun(ctx, runID, time.Now().UTC())
 }
 
+func (c *contractBackupExec) RunRestoreDrill(_ context.Context, runID int64, triggerKind string) (directory.BackupRestoreDrill, error) {
+	run, ok, err := c.dir.GetBackupRun(runID)
+	if err != nil || !ok {
+		return directory.BackupRestoreDrill{}, err
+	}
+	now := time.Now().UTC().Unix()
+	id, err := c.dir.InsertBackupRestoreDrill(directory.BackupRestoreDrill{
+		RunID: run.ID, PolicyID: run.PolicyID, PolicyName: run.PolicyName,
+		TargetID: run.TargetID, TargetName: run.TargetName, Scope: run.Scope,
+		TriggerKind: triggerKind, Status: "passed", DBChecked: true,
+		DBTablesVerified: 5, DBRowsVerified: 50, SummaryJSON: `{"ok":true}`,
+		StartedAt: now, FinishedAt: now,
+	})
+	if err != nil {
+		return directory.BackupRestoreDrill{}, err
+	}
+	dr, _, err := c.dir.GetBackupRestoreDrill(id)
+	return dr, err
+}
+
+func (c *contractBackupExec) InspectRunMailboxes(_ context.Context, _ int64) ([]backup.BackupMailboxEntry, error) {
+	return []backup.BackupMailboxEntry{{Label: "mail/user/hermex.test/alice", Email: "alice@hermex.test"}}, nil
+}
+
+func (c *contractBackupExec) BrowseRunMailbox(_ context.Context, _ int64, mailbox string, _ int64, _, _ string, _ int) (backup.BackupBrowseResult, error) {
+	return backup.BackupBrowseResult{Mailbox: mailbox}, nil
+}
+
+func (c *contractBackupExec) RestoreRunItems(_ context.Context, runID int64, actor string, req BackupItemRestoreRequest) (directory.BackupItemRestore, error) {
+	rec := directory.BackupItemRestore{
+		RunID: runID, SourceMailbox: req.SourceMailbox, TargetMailbox: req.TargetMailbox,
+		RestoreMode: req.Mode, DestinationMode: req.DestinationMode, DestinationFolder: req.DestinationFolder,
+		RequestedCount: len(req.MessageIDs), RestoredCount: len(req.MessageIDs),
+		Actor: actor, Status: "succeeded", CreatedAt: time.Now().UTC().Unix(),
+	}
+	id, err := c.dir.InsertBackupItemRestore(rec)
+	if err != nil {
+		return rec, err
+	}
+	rec.ID = id
+	return rec, nil
+}
+
 func (e *contractEnv) runBackupToolContracts() {
 	e.t.Helper()
 	callMustFail(e.t, e.sess, "create_backup_target", map[string]any{
@@ -2687,6 +2730,7 @@ func (e *contractEnv) runBackupPolicyToolContracts(targetID int64) {
 	runID := unmarshalJSONID(e.t, runRaw, "run_backup_policy")
 	e.callOK("list_backup_runs", map[string]any{"policy_id": pID, "limit": 10})
 	e.callOK("verify_backup_run", map[string]any{"id": runID})
+	e.runBackupDrillAndRestoreContracts(runID)
 
 	var runObj directory.BackupRun
 	if err := json.Unmarshal([]byte(runRaw), &runObj); err != nil || runObj.ObjectKey == "" {
@@ -2695,6 +2739,21 @@ func (e *contractEnv) runBackupPolicyToolContracts(targetID int64) {
 	e.callOK("list_backup_objects", map[string]any{"id": targetID})
 	e.callOK("delete_backup_object", map[string]any{"id": targetID, "key": runObj.ObjectKey})
 	e.callOK("delete_backup_policy", map[string]any{"id": pID})
+}
+
+func (e *contractEnv) runBackupDrillAndRestoreContracts(runID int64) {
+	e.t.Helper()
+	drRaw := e.callOK("run_backup_drill", map[string]any{"id": runID})
+	drID := unmarshalJSONID(e.t, drRaw, "run_backup_drill")
+	e.callOK("list_backup_drills", map[string]any{"run_id": runID, "limit": 10})
+	e.callOK("show_backup_drill", map[string]any{"id": drID})
+	e.callOK("list_backup_run_mailboxes", map[string]any{"id": runID})
+	e.callOK("browse_backup_run", map[string]any{"run_id": runID, "mailbox": "alice@hermex.test", "limit": 20})
+	e.callOK("restore_backup_items", map[string]any{
+		"run_id": runID, "source_mailbox": "alice@hermex.test", "mode": "items",
+		"message_ids": []int64{1}, "destination_mode": "recovery_folder", "destination_folder": "ContractRestore",
+	})
+	e.callOK("list_backup_item_restores", map[string]any{"run_id": runID, "limit": 10})
 }
 
 func TestMCPRevokePublicFolderPreservesAnyone(t *testing.T) {

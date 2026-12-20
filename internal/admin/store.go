@@ -57,6 +57,7 @@ type MailboxStore interface {
 	ConvertRulesToSieve(maildir string, req ruleconv.MailboxRulesToSieveReq) (ruleconv.MailboxRulesToSieveResp, error)
 	ConvertSieveToRules(maildir string, req ruleconv.MailboxSieveToRulesReq) (ruleconv.MailboxSieveToRulesResp, error)
 	GetStorageAnalytics(maildir string) (objectstore.StoreStorageAnalytics, error)
+	ImportRestoreBundle(maildir string, bundle objectstore.ItemRestoreBundle, opts objectstore.ItemRestoreOptions) (objectstore.ItemRestoreOutcome, error)
 }
 
 // mailboxStore is the production MailboxStore: it opens the object store at the
@@ -349,6 +350,15 @@ func (mailboxStore) GetStorageAnalytics(maildir string) (res objectstore.StoreSt
 		r, sErr := st.StorageAnalytics()
 		res = r
 		return sErr
+	})
+	return res, err
+}
+
+func (mailboxStore) ImportRestoreBundle(maildir string, bundle objectstore.ItemRestoreBundle, opts objectstore.ItemRestoreOptions) (res objectstore.ItemRestoreOutcome, err error) {
+	err = withStore(maildir, func(st *objectstore.Store) error {
+		r, iErr := st.ImportRestoreBundle(bundle, opts)
+		res = r
+		return iErr
 	})
 	return res, err
 }

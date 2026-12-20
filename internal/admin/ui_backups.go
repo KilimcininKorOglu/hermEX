@@ -9,6 +9,7 @@ import (
 
 	"hermex/internal/backup"
 	"hermex/internal/directory"
+	"hermex/internal/objectstore"
 )
 
 type backupRunRow struct {
@@ -18,8 +19,31 @@ type backupRunRow struct {
 
 type backupPolicyRow struct {
 	directory.BackupPolicy
-	TargetName string
-	NextWhen   stamp
+	TargetName    string
+	NextWhen      stamp
+	DrillLastWhen stamp
+}
+
+type backupDrillRow struct {
+	directory.BackupRestoreDrill
+	StartedWhen stamp
+}
+
+type backupItemRestoreRow struct {
+	directory.BackupItemRestore
+	CreatedWhen stamp
+}
+
+type backupExploreView struct {
+	RunID        int64
+	Mailbox      string
+	FolderID     int64
+	Kind         string
+	Query        string
+	Mailboxes    []backup.BackupMailboxEntry
+	Folders      []objectstore.BackupFolderEntry
+	Items        []objectstore.BackupItemSummary
+	ExploreError string
 }
 
 func (s *Server) registerBackupUIRoutes(mux *http.ServeMux) {
@@ -33,6 +57,9 @@ func (s *Server) registerBackupUIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/ui/backups/policies/run", s.handleUIRunBackupPolicy)
 	mux.HandleFunc("POST /admin/ui/backups/policies/delete", s.handleUIDeleteBackupPolicy)
 	mux.HandleFunc("POST /admin/ui/backups/runs/verify", s.handleUIVerifyBackupRun)
+	mux.HandleFunc("POST /admin/ui/backups/runs/drill", s.handleUIRunBackupDrill)
+	mux.HandleFunc("GET /admin/ui/backups/explore", s.handleUIExploreBackup)
+	mux.HandleFunc("POST /admin/ui/backups/restore-items", s.handleUIRestoreBackupItems)
 }
 
 func (s *Server) handleUIBackups(w http.ResponseWriter, r *http.Request) {
@@ -66,9 +93,15 @@ func (s *Server) backupsPageData(r *http.Request, cl claims, notice panelNotice,
 		"Compressions":   []string{"zstd", "gzip"},
 		"Presets":        []string{"daily", "hourly", "weekly", "custom"},
 		"RetentionModes": []string{"count_days", "gfs"},
+		"DrillModes":     []string{"disabled", "after_backup", "weekly", "monthly"},
+		"DestModes":      []string{"recovery_folder", "original_folder"},
+		"ItemKinds":      []string{"", "mail", "calendar", "contacts", "tasks", "notes"},
 		"Targets":        []directory.BackupTarget{},
 		"Policies":       []backupPolicyRow{},
 		"Runs":           []backupRunRow{},
+		"Drills":         []backupDrillRow{},
+		"ItemRestores":   []backupItemRestoreRow{},
+		"Explore":        backupExploreView{},
 	}
 	s.fillBackupsPageData(clk, data)
 	return data
@@ -95,15 +128,52 @@ func (s *Server) fillBackupsPageData(clk clock, data map[string]any) {
 	if rErr == nil {
 		data["Runs"] = wrapBackupRunRows(runs, clk)
 	}
+	s.fillDrillsAndRestoresData(clk, data)
+}
+
+func (s *Server) fillDrillsAndRestoresData(clk clock, data map[string]any) {
+	drills, dErr := s.dir.ListBackupRestoreDrills(directory.BackupDrillFilter{Limit: 30})
+	data["DrillsError"] = s.listFailure("what.backupDrills", dErr)
+	if dErr == nil {
+		data["Drills"] = wrapBackupDrillRows(drills, clk)
+	}
+	restores, irErr := s.dir.ListBackupItemRestores(directory.BackupItemRestoreFilter{Limit: 30})
+	data["RestoresError"] = s.listFailure("what.backupRestores", irErr)
+	if irErr == nil {
+		data["ItemRestores"] = wrapBackupItemRestoreRows(restores, clk)
+	}
 }
 
 func wrapBackupPolicyRows(policies []directory.BackupPolicy, names map[int64]string, clk clock) []backupPolicyRow {
 	rows := make([]backupPolicyRow, 0, len(policies))
 	for _, p := range policies {
 		rows = append(rows, backupPolicyRow{
-			BackupPolicy: p,
-			TargetName:   names[p.TargetID],
-			NextWhen:     clk.unix(p.NextRunAt),
+			BackupPolicy:  p,
+			TargetName:    names[p.TargetID],
+			NextWhen:      clk.unix(p.NextRunAt),
+			DrillLastWhen: clk.unix(p.DrillLastRunAt),
+		})
+	}
+	return rows
+}
+
+func wrapBackupDrillRows(drills []directory.BackupRestoreDrill, clk clock) []backupDrillRow {
+	rows := make([]backupDrillRow, 0, len(drills))
+	for _, dr := range drills {
+		rows = append(rows, backupDrillRow{
+			BackupRestoreDrill: dr,
+			StartedWhen:        clk.unix(dr.StartedAt),
+		})
+	}
+	return rows
+}
+
+func wrapBackupItemRestoreRows(restores []directory.BackupItemRestore, clk clock) []backupItemRestoreRow {
+	rows := make([]backupItemRestoreRow, 0, len(restores))
+	for _, rec := range restores {
+		rows = append(rows, backupItemRestoreRow{
+			BackupItemRestore: rec,
+			CreatedWhen:       clk.unix(rec.CreatedAt),
 		})
 	}
 	return rows
@@ -254,6 +324,9 @@ func buildBackupPolicyFromForm(r *http.Request) directory.BackupPolicy {
 	if v := strings.ToLower(strings.TrimSpace(r.PostFormValue("retention_mode"))); v != "" {
 		pol.RetentionMode = v
 	}
+	if v := strings.ToLower(strings.TrimSpace(r.PostFormValue("drill_mode"))); v != "" {
+		pol.DrillMode = v
+	}
 	parsePolicyIntFields(r, &pol)
 	pol.Enabled = r.PostFormValue("enabled") != ""
 	return pol
@@ -361,4 +434,143 @@ func (s *Server) handleUIVerifyBackupRun(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	s.renderBackupsNotice(w, r, cl, okNotice("backups.verifyOK"), "")
+}
+
+func (s *Server) handleUIRunBackupDrill(w http.ResponseWriter, r *http.Request) {
+	cl, ok := s.uiRequireCapAction(s.canOperateBackups, w, r)
+	if !ok {
+		return
+	}
+	id, err := parsePositiveID(r.PostFormValue("id"))
+	if err != nil {
+		s.renderBackupsNotice(w, r, cl, errorNotice("backups.runNotFound"), "")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+	defer cancel()
+	var (
+		dr   directory.BackupRestoreDrill
+		dErr error
+	)
+	if s.backupExec != nil {
+		dr, dErr = s.backupExec.RunRestoreDrill(ctx, id, "manual")
+	} else {
+		dr, dErr = backup.NewRunner(backup.RunnerDeps{Dir: s.dir}).RunRestoreDrill(ctx, id, "manual", time.Now().UTC())
+	}
+	if dErr != nil || dr.Status != "passed" {
+		s.renderBackupsNotice(w, r, cl, errorNotice("backups.drillFailed"), dr.ErrorMessage)
+		return
+	}
+	s.renderBackupsNotice(w, r, cl, okNotice("backups.drillPassed"), "")
+}
+
+func (s *Server) handleUIExploreBackup(w http.ResponseWriter, r *http.Request) {
+	cl, ok := s.uiRequireCapPage(s.canReadBackups, w, r)
+	if !ok {
+		return
+	}
+	data := s.backupsPageData(r, cl, panelNotice{}, "")
+	explore := s.buildBackupExploreView(r)
+	data["Explore"] = explore
+	s.render(w, r, "backups-panel", data)
+}
+
+func (s *Server) buildBackupExploreView(r *http.Request) backupExploreView {
+	q := r.URL.Query()
+	view := backupExploreView{
+		Mailbox: strings.TrimSpace(q.Get("mailbox")),
+		Kind:    strings.TrimSpace(q.Get("kind")),
+		Query:   strings.TrimSpace(q.Get("q")),
+	}
+	runID, err := parsePositiveID(q.Get("run_id"))
+	if err != nil {
+		view.ExploreError = "invalid run_id"
+		return view
+	}
+	view.RunID = runID
+	folderID, limit, fErr := parseBrowseParams(q.Get("folder_id"), q.Get("limit"))
+	if fErr != nil {
+		view.ExploreError = fErr.Error()
+		return view
+	}
+	view.FolderID = folderID
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	s.populateExploreResults(ctx, &view, limit)
+	return view
+}
+
+func (s *Server) populateExploreResults(ctx context.Context, view *backupExploreView, limit int) {
+	var mbs []backup.BackupMailboxEntry
+	var err error
+	if s.backupExec != nil {
+		mbs, err = s.backupExec.InspectRunMailboxes(ctx, view.RunID)
+	} else {
+		mbs, err = backup.NewRunner(backup.RunnerDeps{Dir: s.dir}).InspectRunMailboxes(ctx, view.RunID)
+	}
+	if err != nil {
+		view.ExploreError = err.Error()
+		return
+	}
+	view.Mailboxes = mbs
+	if view.Mailbox == "" {
+		return
+	}
+	res, bErr := s.browseBackupRun(ctx, view.RunID, view.Mailbox, view.FolderID, view.Kind, view.Query, limit)
+	if bErr != nil {
+		view.ExploreError = bErr.Error()
+		return
+	}
+	view.Folders = res.Folders
+	view.Items = res.Items
+}
+
+func (s *Server) handleUIRestoreBackupItems(w http.ResponseWriter, r *http.Request) {
+	cl, ok := s.uiRequireCapAction(s.canOperateBackups, w, r)
+	if !ok {
+		return
+	}
+	runID, err := parsePositiveID(r.PostFormValue("run_id"))
+	if err != nil {
+		s.renderBackupsNotice(w, r, cl, errorNotice("backups.runNotFound"), "")
+		return
+	}
+	req := buildItemRestoreRequestFromForm(r)
+	if err := validateItemRestoreRequest(&req); err != nil {
+		s.renderBackupsNotice(w, r, cl, errorNotice("backups.invalidRestore"), err.Error())
+		return
+	}
+	if s.backupExec == nil {
+		s.renderBackupsNotice(w, r, cl, errorNotice("backups.restoreFailed"), "backup executor unavailable")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+	defer cancel()
+	if _, err := s.backupExec.RestoreRunItems(ctx, runID, s.backupActor(r), req); err != nil {
+		s.renderBackupsNotice(w, r, cl, errorNotice("backups.restoreFailed"), err.Error())
+		return
+	}
+	s.renderBackupsNotice(w, r, cl, okNotice("backups.restoreSucceeded"), "")
+}
+
+func buildItemRestoreRequestFromForm(r *http.Request) BackupItemRestoreRequest {
+	skipDup := r.PostFormValue("skip_duplicates") != ""
+	req := BackupItemRestoreRequest{
+		SourceMailbox:     strings.TrimSpace(r.PostFormValue("source_mailbox")),
+		TargetMailbox:     strings.TrimSpace(r.PostFormValue("target_mailbox")),
+		Mode:              strings.TrimSpace(r.PostFormValue("mode")),
+		IncludeSubfolders: r.PostFormValue("include_subfolders") != "",
+		DestinationMode:   strings.TrimSpace(r.PostFormValue("destination_mode")),
+		DestinationFolder: strings.TrimSpace(r.PostFormValue("destination_folder")),
+		SkipDuplicates:    &skipDup,
+	}
+	if fid, err := strconv.ParseInt(strings.TrimSpace(r.PostFormValue("folder_id")), 10, 64); err == nil && fid > 0 {
+		req.FolderID = fid
+	}
+	for _, rawID := range r.PostForm["message_ids"] {
+		if mid, err := strconv.ParseInt(strings.TrimSpace(rawID), 10, 64); err == nil && mid > 0 {
+			req.MessageIDs = append(req.MessageIDs, mid)
+		}
+	}
+	return req
 }

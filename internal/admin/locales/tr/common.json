@@ -236,6 +236,8 @@
     "backupTargets": "Yedekleme hedefleri",
     "backupPolicies": "Yedekleme politikaları",
     "backupRuns": "Yedekleme geçmişi",
+    "backupDrills": "Kurtarma tatbikatı geçmişi",
+    "backupRestores": "Öğe bazlı geri yükleme geçmişi",
     "mrmTags": "MRM retention tag kayıtları",
     "mrmPolicies": "MRM retention policy kayıtları",
     "mrmSettings": "MRM ayarları",

@@ -393,6 +393,8 @@ type fakeDir struct {
 	backupTargets          map[int64]directory.BackupTarget
 	backupPolicies         map[int64]directory.BackupPolicy
 	backupRuns             map[int64]directory.BackupRun
+	backupDrills           map[int64]directory.BackupRestoreDrill
+	backupRestores         map[int64]directory.BackupItemRestore
 	nextBackupID           int64
 	mrmTags                map[int64]directory.RetentionTag
 	mrmPolicies            map[int64]directory.RetentionPolicy
@@ -3321,6 +3323,17 @@ func (f *fakeStore) GetStorageAnalytics(maildir string) (objectstore.StoreStorag
 		return objectstore.StoreStorageAnalytics{}, err
 	}
 	return f.storageAnalytics[maildir], nil
+}
+
+func (f *fakeStore) ImportRestoreBundle(_ string, bundle objectstore.ItemRestoreBundle, opts objectstore.ItemRestoreOptions) (objectstore.ItemRestoreOutcome, error) {
+	if f.setErr != nil {
+		return objectstore.ItemRestoreOutcome{}, f.setErr
+	}
+	return objectstore.ItemRestoreOutcome{
+		RequestedCount:    len(bundle.Items),
+		RestoredCount:     len(bundle.Items),
+		DestinationFolder: opts.DestinationFolder,
+	}, nil
 }
 
 // adminServer builds a test server with an empty fake mailbox store, so no test

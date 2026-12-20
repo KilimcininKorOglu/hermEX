@@ -111,6 +111,10 @@
 <select name="retention_mode">
 {{range .RetentionModes}}<option value="{{.}}">{{.}}</option>{{end}}
 </select></label>
+<label>{{t "backups.drillMode"}}
+<select name="drill_mode">
+{{range .DrillModes}}<option value="{{.}}">{{.}}</option>{{end}}
+</select></label>
 <label>{{t "backups.retainCount"}} <input type="number" name="retain_count" value="14" min="1"></label>
 <label>{{t "backups.retainDays"}} <input type="number" name="retain_days" value="30" min="1"></label>
 <label>{{t "backups.gfsDaily"}} <input type="number" name="gfs_daily" value="7" min="0"></label>
@@ -124,7 +128,7 @@
 </form>
 {{end}}
 <div class="table-wrap"><table class="grid">
-<thead><tr><th>{{t "backups.colName"}}</th><th>{{t "backups.colTarget"}}</th><th>{{t "backups.colScope"}}</th><th>{{t "backups.colSchedule"}}</th><th>{{t "backups.colNextRun"}}</th><th>{{t "backups.colState"}}</th><th></th></tr></thead>
+<thead><tr><th>{{t "backups.colName"}}</th><th>{{t "backups.colTarget"}}</th><th>{{t "backups.colScope"}}</th><th>{{t "backups.colSchedule"}}</th><th>{{t "backups.colNextRun"}}</th><th>{{t "backups.colDrill"}}</th><th>{{t "backups.colState"}}</th><th></th></tr></thead>
 <tbody>
 {{range .Policies}}<tr>
 <td>{{.Name}}</td>
@@ -132,6 +136,7 @@
 <td><code>{{.Scope}}</code> / <code>{{.Compression}}</code></td>
 <td><code>{{.CronExpr}}</code> ({{.Timezone}})</td>
 <td class="nowrap">{{template "when" .NextWhen}}</td>
+<td><code>{{.DrillMode}}</code>{{if .DrillLastStatus}} <span class="badge{{if eq .DrillLastStatus "passed"}} ok{{else if eq .DrillLastStatus "failed"}} err{{end}}">{{.DrillLastStatus}}</span>{{end}}</td>
 <td>{{if .Enabled}}<span class="badge ok">{{t "backups.statusEnabled"}}</span>{{else}}<span class="badge">{{t "backups.statusDisabled"}}</span>{{end}}</td>
 <td class="actions">
 {{if $.CanWrite}}
@@ -149,7 +154,7 @@
 </form>
 {{end}}
 </td></tr>
-{{else}}<tr><td colspan="7" class="empty{{if .PoliciesError}} failed{{end}}">{{t (or .PoliciesError "backups.noPolicies")}}</td></tr>
+{{else}}<tr><td colspan="8" class="empty{{if .PoliciesError}} failed{{end}}">{{t (or .PoliciesError "backups.noPolicies")}}</td></tr>
 {{end}}
 </tbody>
 </table></div>
@@ -174,9 +179,117 @@
 <input type="hidden" name="id" value="{{.ID}}">
 <button type="submit" class="secondary">{{t "backups.verify"}}</button>
 </form>
+<form hx-post="/admin/ui/backups/runs/drill" hx-target="#backups-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="id" value="{{.ID}}">
+<button type="submit" class="secondary">{{t "backups.runDrill"}}</button>
+</form>
 {{end}}
 </td></tr>
 {{else}}<tr><td colspan="8" class="empty{{if .RunsError}} failed{{end}}">{{t (or .RunsError "backups.noRuns")}}</td></tr>
+{{end}}
+</tbody>
+</table></div>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "shield-check" "Title" "backups.drillsTitle" "Desc" "backups.drillsDesc")}}
+<div class="table-wrap"><table class="grid">
+<thead><tr><th>{{t "backups.colTime"}}</th><th>{{t "backups.colPolicy"}}</th><th>{{t "backups.colRunID"}}</th><th>{{t "backups.colTrigger"}}</th><th>{{t "backups.colStatus"}}</th><th>{{t "backups.colDBCheck"}}</th><th>{{t "backups.colMailboxes"}}</th><th>{{t "backups.colDuration"}}</th></tr></thead>
+<tbody>
+{{range .Drills}}<tr>
+<td class="nowrap">{{template "when" .StartedWhen}}</td>
+<td>{{.PolicyName}}</td>
+<td>#{{.RunID}}</td>
+<td><code>{{.TriggerKind}}</code></td>
+<td><span class="badge{{if eq .Status "passed"}} ok{{else if eq .Status "failed"}} err{{end}}">{{.Status}}</span></td>
+<td>{{if .DBChecked}}{{.DBTablesVerified}} / {{.DBRowsVerified}}{{else}}<span class="muted">-</span>{{end}}</td>
+<td>{{.MailboxesPassed}}/{{.MailboxesChecked}} ({{.ItemsChecked}} / {{.CalendarItemsChecked}})</td>
+<td>{{.DurationMs}} ms</td>
+</tr>
+{{else}}<tr><td colspan="8" class="empty{{if .DrillsError}} failed{{end}}">{{t (or .DrillsError "backups.noDrills")}}</td></tr>
+{{end}}
+</tbody>
+</table></div>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "folder-open" "Title" "backups.explorerTitle" "Desc" "backups.explorerDesc")}}
+<form class="form-grid" hx-get="/admin/ui/backups/explore" hx-target="#backups-panel" hx-swap="outerHTML">
+<label>{{t "backups.runID"}}
+<select name="run_id" required>
+{{range .Runs}}{{if and .ObjectKey (ne .Status "pruned") (ne .Status "failed")}}<option value="{{.ID}}"{{if eq $.Explore.RunID .ID}} selected{{end}}>#{{.ID}} {{.PolicyName}} ({{.Scope}})</option>{{end}}{{end}}
+</select></label>
+<label>{{t "backups.sourceMailbox"}} <input type="text" name="mailbox" value="{{.Explore.Mailbox}}" placeholder="alice@example.com"></label>
+<label>{{t "backups.folderID"}} <input type="number" name="folder_id" value="{{if .Explore.FolderID}}{{.Explore.FolderID}}{{end}}" min="0"></label>
+<label>{{t "backups.itemKind"}}
+<select name="kind">
+{{range .ItemKinds}}<option value="{{.}}"{{if eq $.Explore.Kind .}} selected{{end}}>{{if .}}{{.}}{{else}}(all){{end}}</option>{{end}}
+</select></label>
+<label class="full">{{t "backups.searchQuery"}} <input type="text" name="q" value="{{.Explore.Query}}" placeholder="Subject, sender, location..."></label>
+<div class="form-actions full">
+<button type="submit" class="secondary">{{t "backups.browse"}}</button>
+</div>
+</form>
+{{if .Explore.ExploreError}}<p class="error">{{.Explore.ExploreError}}</p>{{end}}
+{{if .Explore.Mailboxes}}
+<p class="hint">{{t "backups.detectedMailboxes"}}: {{range $i, $m := .Explore.Mailboxes}}{{if $i}}, {{end}}<code>{{if $m.Email}}{{$m.Email}}{{else}}{{$m.Label}}{{end}}</code>{{end}}</p>
+{{end}}
+{{if and .CanWrite .Explore.Mailbox .Explore.RunID}}
+<form class="form-grid" hx-post="/admin/ui/backups/restore-items" hx-target="#backups-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<input type="hidden" name="run_id" value="{{.Explore.RunID}}">
+<input type="hidden" name="source_mailbox" value="{{.Explore.Mailbox}}">
+<label>{{t "backups.restoreMode"}}
+<select name="mode">
+<option value="items">items</option>
+<option value="folder">folder</option>
+</select></label>
+<label>{{t "backups.targetMailbox"}} <input type="text" name="target_mailbox" value="{{.Explore.Mailbox}}"></label>
+<label>{{t "backups.destMode"}}
+<select name="destination_mode">
+{{range .DestModes}}<option value="{{.}}">{{.}}</option>{{end}}
+</select></label>
+<label>{{t "backups.destFolder"}} <input type="text" name="destination_folder" placeholder="Restored 2026-12-20"></label>
+<label>{{t "backups.folderID"}} <input type="number" name="folder_id" value="{{if .Explore.FolderID}}{{.Explore.FolderID}}{{end}}" min="0"></label>
+<label class="check"><input type="checkbox" name="include_subfolders" checked> {{t "backups.includeSubfolders"}}</label>
+<label class="check"><input type="checkbox" name="skip_duplicates" checked> {{t "backups.skipDuplicates"}}</label>
+{{if .Explore.Items}}
+<div class="table-wrap full"><table class="grid">
+<thead><tr><th></th><th>{{t "backups.colKind"}}</th><th>{{t "backups.colFolder"}}</th><th>{{t "backups.colSubject"}}</th><th>{{t "backups.colSender"}}</th><th>{{t "backups.colSize"}}</th></tr></thead>
+<tbody>
+{{range .Explore.Items}}<tr>
+<td><input type="checkbox" name="message_ids" value="{{.MessageID}}"></td>
+<td><code>{{.Kind}}</code></td>
+<td>{{.FolderPath}}</td>
+<td>{{.Subject}}</td>
+<td>{{.Sender}}</td>
+<td>{{.SizeBytes}}</td>
+</tr>{{end}}
+</tbody>
+</table></div>
+{{end}}
+<div class="form-actions full">
+<button type="submit">{{t "backups.restoreSelected"}}</button>
+</div>
+</form>
+{{end}}
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "history" "Title" "backups.restoresTitle" "Desc" "backups.restoresDesc")}}
+<div class="table-wrap"><table class="grid">
+<thead><tr><th>{{t "backups.colTime"}}</th><th>{{t "backups.colRunID"}}</th><th>{{t "backups.colSource"}}</th><th>{{t "backups.colTarget"}}</th><th>{{t "backups.colScope"}}</th><th>{{t "backups.colCounts"}}</th><th>{{t "backups.colStatus"}}</th></tr></thead>
+<tbody>
+{{range .ItemRestores}}<tr>
+<td class="nowrap">{{template "when" .CreatedWhen}}</td>
+<td>#{{.RunID}}</td>
+<td>{{.SourceMailbox}}</td>
+<td>{{.TargetMailbox}}</td>
+<td><code>{{.RestoreMode}}</code> / <code>{{.DestinationMode}}</code></td>
+<td>{{.RestoredCount}}/{{.RequestedCount}} (skip {{.SkippedCount}}, fail {{.FailedCount}})</td>
+<td><span class="badge{{if eq .Status "succeeded"}} ok{{else if eq .Status "failed"}} err{{end}}">{{.Status}}</span></td>
+</tr>
+{{else}}<tr><td colspan="7" class="empty{{if .RestoresError}} failed{{end}}">{{t (or .RestoresError "backups.noRestores")}}</td></tr>
 {{end}}
 </tbody>
 </table></div>

@@ -19,6 +19,12 @@ func (f *fakeDir) initBackupMaps() {
 	if f.backupRuns == nil {
 		f.backupRuns = map[int64]directory.BackupRun{}
 	}
+	if f.backupDrills == nil {
+		f.backupDrills = map[int64]directory.BackupRestoreDrill{}
+	}
+	if f.backupRestores == nil {
+		f.backupRestores = map[int64]directory.BackupItemRestore{}
+	}
 }
 
 func (f *fakeDir) ListBackupTargets() ([]directory.BackupTarget, error) {
@@ -278,6 +284,12 @@ func (f *fakeDir) CountFailedBackupRunsSince(sinceUnix int64) (int64, error) {
 func (f *fakeDir) GetBackupStats() (directory.BackupStats, error) {
 	f.initBackupMaps()
 	var st directory.BackupStats
+	f.countBackupTargetAndPolicyStats(&st)
+	f.fillFakeRunAndDrillStats(&st)
+	return st, nil
+}
+
+func (f *fakeDir) countBackupTargetAndPolicyStats(st *directory.BackupStats) {
 	for _, t := range f.backupTargets {
 		st.TargetsTotal++
 		if t.Enabled {
@@ -290,6 +302,9 @@ func (f *fakeDir) GetBackupStats() (directory.BackupStats, error) {
 			st.PoliciesEnabled++
 		}
 	}
+}
+
+func (f *fakeDir) fillFakeRunAndDrillStats(st *directory.BackupStats) {
 	for _, r := range f.backupRuns {
 		if (r.Status == "succeeded" || r.Status == "pruned") && r.FinishedAt > st.LastSuccessAt {
 			st.LastSuccessAt = r.FinishedAt
@@ -300,5 +315,112 @@ func (f *fakeDir) GetBackupStats() (directory.BackupStats, error) {
 			st.LastFinishedStatus = r.Status
 		}
 	}
-	return st, nil
+	for _, dr := range f.backupDrills {
+		if dr.FinishedAt >= st.LastDrillAt {
+			st.LastDrillAt = dr.FinishedAt
+			st.LastDrillStatus = dr.Status
+			st.LastDrillDurationMs = dr.DurationMs
+		}
+	}
+}
+
+func (f *fakeDir) UpdateBackupPolicyDrillState(id, nextRunAt, lastRunAt int64, status, errMsg string) error {
+	f.initBackupMaps()
+	p, ok := f.backupPolicies[id]
+	if !ok {
+		return nil
+	}
+	p.DrillNextRunAt, p.DrillLastRunAt, p.DrillLastStatus, p.DrillLastError = nextRunAt, lastRunAt, status, errMsg
+	f.backupPolicies[id] = p
+	return nil
+}
+
+func (f *fakeDir) InsertBackupRestoreDrill(dr directory.BackupRestoreDrill) (int64, error) {
+	f.initBackupMaps()
+	f.nextBackupID++
+	dr.ID = f.nextBackupID
+	f.backupDrills[dr.ID] = dr
+	return dr.ID, nil
+}
+
+func (f *fakeDir) FinishBackupRestoreDrill(dr directory.BackupRestoreDrill) error {
+	f.initBackupMaps()
+	f.backupDrills[dr.ID] = dr
+	return nil
+}
+
+func (f *fakeDir) ListBackupRestoreDrills(flt directory.BackupDrillFilter) ([]directory.BackupRestoreDrill, error) {
+	if err := f.readErrs["ListBackupRestoreDrills"]; err != nil {
+		return nil, err
+	}
+	f.initBackupMaps()
+	var out []directory.BackupRestoreDrill
+	for _, dr := range f.backupDrills {
+		if flt.PolicyID > 0 && dr.PolicyID != flt.PolicyID {
+			continue
+		}
+		if flt.RunID > 0 && dr.RunID != flt.RunID {
+			continue
+		}
+		if flt.Status != "" && dr.Status != flt.Status {
+			continue
+		}
+		out = append(out, dr)
+	}
+	slices.SortFunc(out, func(a, b directory.BackupRestoreDrill) int {
+		if a.ID > b.ID {
+			return -1
+		}
+		return 1
+	})
+	return out, nil
+}
+
+func (f *fakeDir) GetBackupRestoreDrill(id int64) (directory.BackupRestoreDrill, bool, error) {
+	f.initBackupMaps()
+	dr, ok := f.backupDrills[id]
+	return dr, ok, nil
+}
+
+func (f *fakeDir) CountFailedBackupDrillsSince(sinceUnix int64) (int64, error) {
+	f.initBackupMaps()
+	var n int64
+	for _, dr := range f.backupDrills {
+		if dr.Status == "failed" && dr.FinishedAt >= sinceUnix {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (f *fakeDir) InsertBackupItemRestore(rec directory.BackupItemRestore) (int64, error) {
+	f.initBackupMaps()
+	f.nextBackupID++
+	rec.ID = f.nextBackupID
+	f.backupRestores[rec.ID] = rec
+	return rec.ID, nil
+}
+
+func (f *fakeDir) ListBackupItemRestores(flt directory.BackupItemRestoreFilter) ([]directory.BackupItemRestore, error) {
+	if err := f.readErrs["ListBackupItemRestores"]; err != nil {
+		return nil, err
+	}
+	f.initBackupMaps()
+	var out []directory.BackupItemRestore
+	for _, rec := range f.backupRestores {
+		if flt.RunID > 0 && rec.RunID != flt.RunID {
+			continue
+		}
+		if flt.TargetMailbox != "" && rec.TargetMailbox != flt.TargetMailbox {
+			continue
+		}
+		out = append(out, rec)
+	}
+	slices.SortFunc(out, func(a, b directory.BackupItemRestore) int {
+		if a.ID > b.ID {
+			return -1
+		}
+		return 1
+	})
+	return out, nil
 }

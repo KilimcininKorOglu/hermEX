@@ -11,6 +11,7 @@ import (
 
 	"hermex/internal/backup"
 	"hermex/internal/directory"
+	"hermex/internal/objectstore"
 )
 
 func (s *Server) requireBackupCap(next http.HandlerFunc) http.HandlerFunc {
@@ -36,6 +37,14 @@ func (s *Server) registerBackupRoutes(mux *http.ServeMux) {
 
 	mux.Handle("GET /admin/backups/runs", s.protect(s.requireBackupCap(s.handleListBackupRuns)))
 	mux.Handle("POST /admin/backups/runs/{id}/verify", s.protect(s.requireBackupCap(s.handleVerifyBackupRun)))
+	mux.Handle("POST /admin/backups/runs/{id}/drill", s.protect(s.requireBackupCap(s.handleRunBackupDrill)))
+	mux.Handle("GET /admin/backups/runs/{id}/mailboxes", s.protect(s.requireBackupCap(s.handleListBackupRunMailboxes)))
+	mux.Handle("GET /admin/backups/runs/{id}/browse", s.protect(s.requireBackupCap(s.handleBrowseBackupRun)))
+	mux.Handle("POST /admin/backups/runs/{id}/restore-items", s.protect(s.requireBackupCap(s.handleRestoreBackupItems)))
+
+	mux.Handle("GET /admin/backups/drills", s.protect(s.requireBackupCap(s.handleListBackupDrills)))
+	mux.Handle("GET /admin/backups/drills/{id}", s.protect(s.requireBackupCap(s.handleGetBackupDrill)))
+	mux.Handle("GET /admin/backups/restores", s.protect(s.requireBackupCap(s.handleListBackupRestores)))
 
 	s.registerBackupUIRoutes(mux)
 }
@@ -87,6 +96,7 @@ type backupPolicyInput struct {
 	GFSWeekly      *int   `json:"gfs_weekly"`
 	GFSMonthly     *int   `json:"gfs_monthly"`
 	Enabled        *bool  `json:"enabled"`
+	DrillMode      string `json:"drill_mode"`
 }
 
 func redactBackupTarget(t directory.BackupTarget) directory.BackupTarget {
@@ -434,6 +444,9 @@ func applyPolicyScheduleAndRetention(cur *directory.BackupPolicy, in backupPolic
 	applyIntPtr(&cur.GFSWeekly, in.GFSWeekly)
 	applyIntPtr(&cur.GFSMonthly, in.GFSMonthly)
 	applyPtrBool(&cur.Enabled, in.Enabled)
+	if in.DrillMode != "" {
+		cur.DrillMode = strings.ToLower(strings.TrimSpace(in.DrillMode))
+	}
 }
 
 func applyIntPtr(dst, src *int) {
@@ -472,6 +485,13 @@ func validatePolicyModes(p *directory.BackupPolicy) error {
 	if p.RetentionMode != backup.RetentionCountDays && p.RetentionMode != backup.RetentionGFS {
 		return errors.New("retention_mode must be count_days or gfs")
 	}
+	if p.DrillMode == "" {
+		p.DrillMode = backup.DrillDisabled
+	}
+	if !backup.ValidDrillMode(p.DrillMode) {
+		return errors.New("drill_mode must be disabled, after_backup, weekly, or monthly")
+	}
+	p.DrillNextRunAt = backup.ComputeNextDrillRun(p.DrillMode, time.Now().UTC())
 	return nil
 }
 
@@ -489,6 +509,7 @@ func defaultBackupPolicy() directory.BackupPolicy {
 		GFSWeekly:      4,
 		GFSMonthly:     6,
 		Enabled:        true,
+		DrillMode:      backup.DrillDisabled,
 	}
 }
 
@@ -694,4 +715,300 @@ func parsePositiveID(raw string) (int64, error) {
 		return 0, errors.New("invalid id")
 	}
 	return id, nil
+}
+
+func (s *Server) handleListBackupDrills(w http.ResponseWriter, r *http.Request) {
+	flt, err := parseBackupDrillFilter(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	drills, err := s.dir.ListBackupRestoreDrills(flt)
+	if err != nil {
+		s.fail(w, "could not list backup restore drills", err, http.StatusInternalServerError)
+		return
+	}
+	if drills == nil {
+		drills = []directory.BackupRestoreDrill{}
+	}
+	writeJSON(w, drills)
+}
+
+func parseBackupDrillFilter(r *http.Request) (directory.BackupDrillFilter, error) {
+	q := r.URL.Query()
+	var flt directory.BackupDrillFilter
+	if rawPol := strings.TrimSpace(q.Get("policy_id")); rawPol != "" {
+		pid, err := parsePositiveID(rawPol)
+		if err != nil {
+			return flt, errors.New("invalid policy_id")
+		}
+		flt.PolicyID = pid
+	}
+	if rawRun := strings.TrimSpace(q.Get("run_id")); rawRun != "" {
+		rid, err := parsePositiveID(rawRun)
+		if err != nil {
+			return flt, errors.New("invalid run_id")
+		}
+		flt.RunID = rid
+	}
+	flt.Status = strings.TrimSpace(q.Get("status"))
+	if rawLim := strings.TrimSpace(q.Get("limit")); rawLim != "" {
+		lim, err := strconv.Atoi(rawLim)
+		if err != nil || lim <= 0 {
+			return flt, errors.New("invalid limit")
+		}
+		flt.Limit = lim
+	}
+	return flt, nil
+}
+
+func (s *Server) handleGetBackupDrill(w http.ResponseWriter, r *http.Request) {
+	id, err := parsePositiveID(r.PathValue("id"))
+	if err != nil {
+		http.Error(w, "invalid drill id", http.StatusBadRequest)
+		return
+	}
+	dr, ok, err := s.dir.GetBackupRestoreDrill(id)
+	if err != nil {
+		s.fail(w, "could not read restore drill", err, http.StatusInternalServerError)
+		return
+	}
+	if !ok {
+		http.Error(w, "restore drill not found", http.StatusNotFound)
+		return
+	}
+	writeJSON(w, dr)
+}
+
+func (s *Server) handleRunBackupDrill(w http.ResponseWriter, r *http.Request) {
+	id, err := parsePositiveID(r.PathValue("id"))
+	if err != nil {
+		http.Error(w, "invalid run id", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+	defer cancel()
+	var (
+		dr   directory.BackupRestoreDrill
+		dErr error
+	)
+	if s.backupExec != nil {
+		dr, dErr = s.backupExec.RunRestoreDrill(ctx, id, "manual")
+	} else {
+		dr, dErr = backup.NewRunner(backup.RunnerDeps{Dir: s.dir}).RunRestoreDrill(ctx, id, "manual", time.Now().UTC())
+	}
+	if dErr != nil {
+		if strings.Contains(dErr.Error(), "not found") {
+			http.Error(w, dErr.Error(), http.StatusNotFound)
+			return
+		}
+		writeJSONStatus(w, http.StatusBadGateway, map[string]any{"ok": false, "drill": dr, "error": dErr.Error()})
+		return
+	}
+	writeJSON(w, dr)
+}
+
+func (s *Server) handleListBackupRunMailboxes(w http.ResponseWriter, r *http.Request) {
+	id, err := parsePositiveID(r.PathValue("id"))
+	if err != nil {
+		http.Error(w, "invalid run id", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	var (
+		mbs  []backup.BackupMailboxEntry
+		lErr error
+	)
+	if s.backupExec != nil {
+		mbs, lErr = s.backupExec.InspectRunMailboxes(ctx, id)
+	} else {
+		mbs, lErr = backup.NewRunner(backup.RunnerDeps{Dir: s.dir}).InspectRunMailboxes(ctx, id)
+	}
+	if lErr != nil {
+		s.writeBackupBrowseErr(w, lErr)
+		return
+	}
+	if mbs == nil {
+		mbs = []backup.BackupMailboxEntry{}
+	}
+	writeJSON(w, mbs)
+}
+
+func (s *Server) handleBrowseBackupRun(w http.ResponseWriter, r *http.Request) {
+	id, err := parsePositiveID(r.PathValue("id"))
+	if err != nil {
+		http.Error(w, "invalid run id", http.StatusBadRequest)
+		return
+	}
+	q := r.URL.Query()
+	mailbox := strings.TrimSpace(q.Get("mailbox"))
+	if mailbox == "" {
+		http.Error(w, "mailbox is required", http.StatusBadRequest)
+		return
+	}
+	folderID, limit, pErr := parseBrowseParams(q.Get("folder_id"), q.Get("limit"))
+	if pErr != nil {
+		http.Error(w, pErr.Error(), http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	res, bErr := s.browseBackupRun(ctx, id, mailbox, folderID, q.Get("kind"), q.Get("q"), limit)
+	if bErr != nil {
+		s.writeBackupBrowseErr(w, bErr)
+		return
+	}
+	writeJSON(w, res)
+}
+
+func (s *Server) browseBackupRun(ctx context.Context, runID int64, mailbox string, folderID int64, kind, query string, limit int) (backup.BackupBrowseResult, error) {
+	if s.backupExec != nil {
+		return s.backupExec.BrowseRunMailbox(ctx, runID, mailbox, folderID, kind, query, limit)
+	}
+	return backup.NewRunner(backup.RunnerDeps{Dir: s.dir}).BrowseRunMailbox(ctx, runID, mailbox, "", folderID, kind, query, limit)
+}
+
+func parseBrowseParams(rawFolder, rawLimit string) (int64, int, error) {
+	var folderID int64
+	if strings.TrimSpace(rawFolder) != "" {
+		fid, err := strconv.ParseInt(strings.TrimSpace(rawFolder), 10, 64)
+		if err != nil || fid < 0 {
+			return 0, 0, errors.New("invalid folder_id")
+		}
+		folderID = fid
+	}
+	limit := 100
+	if strings.TrimSpace(rawLimit) != "" {
+		l, err := strconv.Atoi(strings.TrimSpace(rawLimit))
+		if err != nil || l <= 0 || l > 500 {
+			return 0, 0, errors.New("invalid limit")
+		}
+		limit = l
+	}
+	return folderID, limit, nil
+}
+
+func (s *Server) writeBackupBrowseErr(w http.ResponseWriter, err error) {
+	if strings.Contains(err.Error(), "not found") {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	http.Error(w, err.Error(), http.StatusBadGateway)
+}
+
+func (s *Server) handleRestoreBackupItems(w http.ResponseWriter, r *http.Request) {
+	id, err := parsePositiveID(r.PathValue("id"))
+	if err != nil {
+		http.Error(w, "invalid run id", http.StatusBadRequest)
+		return
+	}
+	var req BackupItemRestoreRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid json", http.StatusBadRequest)
+		return
+	}
+	if err := validateItemRestoreRequest(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if s.backupExec == nil {
+		http.Error(w, "backup executor unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	actor := s.backupActor(r)
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+	defer cancel()
+	rec, rErr := s.backupExec.RestoreRunItems(ctx, id, actor, req)
+	if rErr != nil {
+		s.writeBackupRestoreErr(w, rec, rErr)
+		return
+	}
+	writeJSON(w, rec)
+}
+
+func validateItemRestoreRequest(req *BackupItemRestoreRequest) error {
+	req.SourceMailbox = strings.TrimSpace(req.SourceMailbox)
+	req.TargetMailbox = strings.TrimSpace(req.TargetMailbox)
+	req.Mode = strings.ToLower(strings.TrimSpace(req.Mode))
+	req.DestinationMode = strings.ToLower(strings.TrimSpace(req.DestinationMode))
+	req.DestinationFolder = strings.TrimSpace(req.DestinationFolder)
+	if req.SourceMailbox == "" {
+		return errors.New("source_mailbox is required")
+	}
+	if req.TargetMailbox == "" {
+		req.TargetMailbox = req.SourceMailbox
+	}
+	if req.DestinationMode == "" {
+		req.DestinationMode = objectstore.RestoreDestRecoveryFolder
+	}
+	if req.DestinationMode != objectstore.RestoreDestRecoveryFolder && req.DestinationMode != objectstore.RestoreDestOriginalFolder {
+		return errors.New("destination_mode must be recovery_folder or original_folder")
+	}
+	if req.Mode == "" {
+		req.Mode = objectstore.RestoreModeItems
+	}
+	return validateItemRestoreMode(req)
+}
+
+func validateItemRestoreMode(req *BackupItemRestoreRequest) error {
+	if req.Mode == objectstore.RestoreModeFolder {
+		if req.FolderID <= 0 {
+			return errors.New("folder_id is required for folder restore")
+		}
+		return nil
+	}
+	if req.Mode == objectstore.RestoreModeItems {
+		if len(req.MessageIDs) == 0 {
+			return errors.New("message_ids is required for item restore")
+		}
+		return nil
+	}
+	return errors.New("mode must be items or folder")
+}
+
+func (s *Server) writeBackupRestoreErr(w http.ResponseWriter, rec directory.BackupItemRestore, err error) {
+	if strings.Contains(err.Error(), "not found") {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	writeJSONStatus(w, http.StatusBadGateway, map[string]any{"ok": false, "restore": rec, "error": err.Error()})
+}
+
+func (s *Server) backupActor(r *http.Request) string {
+	if cl := claimsOf(r); cl.Login != "" {
+		return cl.Login
+	}
+	return "admin"
+}
+
+func (s *Server) handleListBackupRestores(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	var flt directory.BackupItemRestoreFilter
+	if rawRun := strings.TrimSpace(q.Get("run_id")); rawRun != "" {
+		rid, err := parsePositiveID(rawRun)
+		if err != nil {
+			http.Error(w, "invalid run_id", http.StatusBadRequest)
+			return
+		}
+		flt.RunID = rid
+	}
+	flt.TargetMailbox = strings.TrimSpace(q.Get("target_mailbox"))
+	if rawLim := strings.TrimSpace(q.Get("limit")); rawLim != "" {
+		lim, err := strconv.Atoi(rawLim)
+		if err != nil || lim <= 0 {
+			http.Error(w, "invalid limit", http.StatusBadRequest)
+			return
+		}
+		flt.Limit = lim
+	}
+	rows, err := s.dir.ListBackupItemRestores(flt)
+	if err != nil {
+		s.fail(w, "could not list item restores", err, http.StatusInternalServerError)
+		return
+	}
+	if rows == nil {
+		rows = []directory.BackupItemRestore{}
+	}
+	writeJSON(w, rows)
 }

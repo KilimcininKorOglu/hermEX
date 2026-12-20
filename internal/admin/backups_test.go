@@ -12,7 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"hermex/internal/backup"
 	"hermex/internal/directory"
+	"hermex/internal/objectstore"
 )
 
 type fakeBackupExec struct {
@@ -43,6 +45,58 @@ func (e *fakeBackupExec) VerifyRun(_ context.Context, runID int64) (bool, string
 		return false, err.Error(), err
 	}
 	return true, "", nil
+}
+
+func (e *fakeBackupExec) RunRestoreDrill(_ context.Context, runID int64, triggerKind string) (directory.BackupRestoreDrill, error) {
+	run, ok, err := e.dir.GetBackupRun(runID)
+	if err != nil || !ok {
+		return directory.BackupRestoreDrill{}, err
+	}
+	now := time.Now().UTC().Unix()
+	id, err := e.dir.InsertBackupRestoreDrill(directory.BackupRestoreDrill{
+		RunID: run.ID, PolicyID: run.PolicyID, PolicyName: run.PolicyName,
+		TargetID: run.TargetID, TargetName: run.TargetName, Scope: run.Scope,
+		TriggerKind: triggerKind, Status: "passed", DBChecked: true,
+		DBTablesVerified: 10, DBRowsVerified: 200, MailboxesChecked: 1, MailboxesPassed: 1,
+		FoldersChecked: 6, ItemsChecked: 2, CalendarItemsChecked: 1,
+		DurationMs: 25, SummaryJSON: `{"ok":true}`, StartedAt: now, FinishedAt: now,
+	})
+	if err != nil {
+		return directory.BackupRestoreDrill{}, err
+	}
+	dr, _, err := e.dir.GetBackupRestoreDrill(id)
+	return dr, err
+}
+
+func (e *fakeBackupExec) InspectRunMailboxes(_ context.Context, _ int64) ([]backup.BackupMailboxEntry, error) {
+	return []backup.BackupMailboxEntry{{Label: "mail/user/test/alice", Email: "alice@test"}}, nil
+}
+
+func (e *fakeBackupExec) BrowseRunMailbox(_ context.Context, _ int64, mailbox string, _ int64, _, _ string, _ int) (backup.BackupBrowseResult, error) {
+	return backup.BackupBrowseResult{
+		Mailbox: mailbox,
+		Folders: []objectstore.BackupFolderEntry{{ID: 13, DisplayName: "Inbox", Path: "Inbox", Kind: "mail", ItemCount: 1}},
+		Items:   []objectstore.BackupItemSummary{{MessageID: 42, FolderID: 13, FolderPath: "Inbox", Kind: "mail", Subject: "Lost Mail"}},
+	}, nil
+}
+
+func (e *fakeBackupExec) RestoreRunItems(_ context.Context, runID int64, actor string, req BackupItemRestoreRequest) (directory.BackupItemRestore, error) {
+	rec := directory.BackupItemRestore{
+		RunID: runID, SourceMailbox: req.SourceMailbox, TargetMailbox: req.TargetMailbox,
+		RestoreMode: req.Mode, DestinationMode: req.DestinationMode, DestinationFolder: req.DestinationFolder,
+		RequestedCount: len(req.MessageIDs), RestoredCount: len(req.MessageIDs),
+		Actor: actor, Status: "succeeded", CreatedAt: time.Now().UTC().Unix(),
+	}
+	if req.Mode == objectstore.RestoreModeFolder {
+		rec.RequestedCount = 1
+		rec.RestoredCount = 1
+	}
+	id, err := e.dir.InsertBackupItemRestore(rec)
+	if err != nil {
+		return rec, err
+	}
+	rec.ID = id
+	return rec, nil
 }
 
 func TestBackupTargetPolicyAPIRedactionSSRFAndRBAC(t *testing.T) {
@@ -112,13 +166,60 @@ func verifyPolicyAndRunAPI(t *testing.T, h http.Handler, tok, csrf string, targe
 	if recRuns.Code != http.StatusOK || !strings.Contains(recRuns.Body.String(), "daily-full") {
 		t.Fatalf("list runs = %d: %s", recRuns.Code, recRuns.Body.String())
 	}
+	runObj := mustUnmarshalJSON[directory.BackupRun](t, recRun.Body.String())
+	verifyDrillAndItemRestoreAPI(t, h, tok, csrf, runObj.ID)
+}
+
+func verifyDrillAndItemRestoreAPI(t *testing.T, h http.Handler, tok, csrf string, runID int64) {
+	t.Helper()
+	base := "/admin/backups/runs/" + strconv.FormatInt(runID, 10)
+	verifyDrillEndpoints(t, h, tok, csrf, base)
+	verifyItemRestoreEndpoints(t, h, tok, csrf, base)
+}
+
+func verifyDrillEndpoints(t *testing.T, h http.Handler, tok, csrf, base string) {
+	t.Helper()
+	recDrill := doBackupJSON(t, h, http.MethodPost, base+"/drill", tok, csrf, nil)
+	if recDrill.Code != http.StatusOK {
+		t.Fatalf("run drill = %d: %s", recDrill.Code, recDrill.Body.String())
+	}
+	dr := mustUnmarshalJSON[directory.BackupRestoreDrill](t, recDrill.Body.String())
+	if dr.Status != "passed" {
+		t.Fatalf("drill status = %q, want passed", dr.Status)
+	}
+	if rec := doBackupJSON(t, h, http.MethodGet, "/admin/backups/drills/"+strconv.FormatInt(dr.ID, 10), tok, csrf, nil); rec.Code != http.StatusOK {
+		t.Fatalf("get drill = %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func verifyItemRestoreEndpoints(t *testing.T, h http.Handler, tok, csrf, base string) {
+	t.Helper()
+	if rec := doBackupJSON(t, h, http.MethodGet, base+"/mailboxes", tok, csrf, nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "alice@test") {
+		t.Fatalf("list run mailboxes = %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := doBackupJSON(t, h, http.MethodGet, base+"/browse?mailbox=alice@test", tok, csrf, nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Lost Mail") {
+		t.Fatalf("browse run = %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := doBackupJSON(t, h, http.MethodPost, base+"/restore-items", tok, csrf, map[string]any{"source_mailbox": "alice@test", "mode": "items"}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("empty message_ids status = %d, want 400", rec.Code)
+	}
+	recRest := doBackupJSON(t, h, http.MethodPost, base+"/restore-items", tok, csrf, map[string]any{
+		"source_mailbox": "alice@test", "mode": "items", "message_ids": []int64{42},
+		"destination_mode": "recovery_folder", "destination_folder": "RestoredSet",
+	})
+	if recRest.Code != http.StatusOK {
+		t.Fatalf("restore items = %d: %s", recRest.Code, recRest.Body.String())
+	}
+	if rec := doBackupJSON(t, h, http.MethodGet, "/admin/backups/restores", tok, csrf, nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "RestoredSet") {
+		t.Fatalf("list restores = %d: %s", rec.Code, rec.Body.String())
+	}
 }
 
 func verifyBackupPrometheusAndUI(t *testing.T, h http.Handler, tok, csrf string) {
 	t.Helper()
 	recMetrics := doBackupJSON(t, h, http.MethodGet, "/admin/metrics", tok, csrf, nil)
-	if recMetrics.Code != http.StatusOK || !strings.Contains(recMetrics.Body.String(), "hermex_backup_policies_enabled") {
-		t.Fatalf("/admin/metrics missing backup gauge: status=%d", recMetrics.Code)
+	if recMetrics.Code != http.StatusOK || !strings.Contains(recMetrics.Body.String(), "hermex_backup_drill_last_status") {
+		t.Fatalf("/admin/metrics missing backup drill gauge: status=%d", recMetrics.Code)
 	}
 	recPage := doBackupJSON(t, h, http.MethodGet, "/admin/ui/backups", tok, csrf, nil)
 	if recPage.Code != http.StatusOK || !strings.Contains(recPage.Body.String(), "daily-full") {
@@ -149,6 +250,15 @@ func verifyReadOnlyBackupRBAC(t *testing.T) {
 	}
 	if rec := doBackupJSON(t, roH, http.MethodPost, "/admin/backups/targets", roTok, roCSRF, map[string]any{"name": "x", "kind": "local", "local_path": "/tmp"}); rec.Code != http.StatusForbidden {
 		t.Fatalf("RO POST target = %d, want 403", rec.Code)
+	}
+	if rec := doBackupJSON(t, roH, http.MethodGet, "/admin/backups/drills", roTok, roCSRF, nil); rec.Code != http.StatusOK {
+		t.Fatalf("RO GET drills = %d, want 200", rec.Code)
+	}
+	if rec := doBackupJSON(t, roH, http.MethodPost, "/admin/backups/runs/1/drill", roTok, roCSRF, nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("RO POST drill = %d, want 403", rec.Code)
+	}
+	if rec := doBackupJSON(t, roH, http.MethodPost, "/admin/backups/runs/1/restore-items", roTok, roCSRF, map[string]any{"source_mailbox": "alice@test", "mode": "items", "message_ids": []int64{1}}); rec.Code != http.StatusForbidden {
+		t.Fatalf("RO POST restore-items = %d, want 403", rec.Code)
 	}
 }
 

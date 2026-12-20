@@ -609,4 +609,14 @@ func TestRoomKioskRemoteRPC(t *testing.T) {
 	if saResp.StorageAnalytics == nil {
 		t.Fatal("expected non-nil StorageAnalytics from remote pod")
 	}
+	restResp, err := bh.client.AdminStore(ctx, 1, AdminStoreReq{
+		Op:            "import_restore_bundle",
+		Maildir:       bh.bobDir,
+		RestoreBundle: &objectstore.ItemRestoreBundle{Version: 1, Mode: objectstore.RestoreModeItems},
+		RestoreOpts:   &objectstore.ItemRestoreOptions{DestinationMode: objectstore.RestoreDestRecoveryFolder, DestinationFolder: "BridgeTest"},
+	})
+	mustBridgeOK(t, "import_restore_bundle", err)
+	if restResp.RestoreOutcome == nil || restResp.RestoreOutcome.DestinationFolder != "BridgeTest" {
+		t.Fatalf("unexpected RestoreOutcome: %+v", restResp.RestoreOutcome)
+	}
 }

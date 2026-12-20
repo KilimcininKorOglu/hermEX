@@ -790,6 +790,8 @@ func (s *Server) measureExtendedAlertMetric(ctx context.Context, metric string, 
 		return s.measureLogSpillActive(ctx, since)
 	case observability.MetricBackupFailuresRecent:
 		return s.measureBackupFailuresRecent(windowSec)
+	case observability.MetricBackupDrillFailuresRecent:
+		return s.measureBackupDrillFailuresRecent(windowSec)
 	case observability.MetricBackupLastSuccessAgeHours:
 		return s.measureBackupLastSuccessAge()
 	default:
@@ -806,6 +808,18 @@ func (s *Server) measureBackupFailuresRecent(windowSec int) (observability.Metri
 	return observability.MetricSample{
 		Value:   float64(cnt),
 		Summary: fmt.Sprintf("%d failed backup run(s) in window", cnt),
+	}, nil
+}
+
+func (s *Server) measureBackupDrillFailuresRecent(windowSec int) (observability.MetricSample, error) {
+	sinceUnix := time.Now().Add(-time.Duration(windowSec) * time.Second).Unix()
+	cnt, err := s.dir.CountFailedBackupDrillsSince(sinceUnix)
+	if err != nil {
+		return observability.MetricSample{}, err
+	}
+	return observability.MetricSample{
+		Value:   float64(cnt),
+		Summary: fmt.Sprintf("%d failed backup restore drill(s) in window", cnt),
 	}, nil
 }
 

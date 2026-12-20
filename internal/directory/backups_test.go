@@ -71,8 +71,15 @@ func TestBackupTargetAndPolicyLifecycle(t *testing.T) {
 		GFSMonthly:     6,
 		Enabled:        true,
 		NextRunAt:      now + 3600,
+		DrillMode:      "after_backup",
+		DrillNextRunAt: now + 7200,
 	})
 	mustNoErr(t, "create backup policy", err)
+	gotPol, polOK, err := d.GetBackupPolicy(pid)
+	mustNoErr(t, "get backup policy", err)
+	wantEq(t, "policy found", polOK, true)
+	wantEq(t, "policy drill mode", gotPol.DrillMode, "after_backup")
+	wantEq(t, "policy drill next run", gotPol.DrillNextRunAt, now+7200)
 
 	// Target FK prevents deleting referenced target.
 	if _, delErr := d.DeleteBackupTarget(tid); delErr == nil {
@@ -101,11 +108,49 @@ func TestBackupTargetAndPolicyLifecycle(t *testing.T) {
 	}))
 	mustNoErr(t, "mark verified", d.MarkBackupRunVerified(runID, now, true, ""))
 
+	drillID, err := d.InsertBackupRestoreDrill(BackupRestoreDrill{
+		RunID: runID, PolicyID: pid, PolicyName: "nightly-full",
+		TargetID: tid, TargetName: "primary-s3", Scope: "full",
+		TriggerKind: "after_backup", Status: "running", StartedAt: now,
+	})
+	mustNoErr(t, "insert restore drill", err)
+	mustNoErr(t, "finish restore drill", d.FinishBackupRestoreDrill(BackupRestoreDrill{
+		ID: drillID, Status: "passed", DBChecked: true, DBTablesVerified: 12, DBRowsVerified: 340,
+		MailboxesChecked: 2, MailboxesPassed: 2, FoldersChecked: 14, ItemsChecked: 30, CalendarItemsChecked: 3,
+		DurationMs: 420, SummaryJSON: `{"ok":true}`, FinishedAt: now + 1,
+	}))
+	mustNoErr(t, "update policy drill state", d.UpdateBackupPolicyDrillState(pid, now+86400, now+1, "passed", ""))
+
+	gotDrill, dOK, err := d.GetBackupRestoreDrill(drillID)
+	mustNoErr(t, "get restore drill", err)
+	wantEq(t, "drill found", dOK, true)
+	wantEq(t, "drill status", gotDrill.Status, "passed")
+	wantEq(t, "drill tables", gotDrill.DBTablesVerified, 12)
+	wantEq(t, "drill calendar items", gotDrill.CalendarItemsChecked, 3)
+
+	drills, err := d.ListBackupRestoreDrills(BackupDrillFilter{PolicyID: pid, Status: "passed", Limit: 10})
+	mustNoErr(t, "list restore drills", err)
+	wantEq(t, "drill list len", len(drills), 1)
+
+	restID, err := d.InsertBackupItemRestore(BackupItemRestore{
+		RunID: runID, SourceMailbox: "alice@example.com", TargetMailbox: "alice@example.com",
+		RestoreMode: "items", DestinationMode: "recovery_folder", DestinationFolder: "Restored 2026-12-20",
+		RequestedCount: 2, RestoredCount: 1, SkippedCount: 1, FailedCount: 0,
+		Actor: "postmaster@example.com", Status: "succeeded", CreatedAt: now + 2,
+	})
+	mustNoErr(t, "insert item restore", err)
+	wantEq(t, "item restore id > 0", restID > 0, true)
+	rests, err := d.ListBackupItemRestores(BackupItemRestoreFilter{RunID: runID, TargetMailbox: "alice@example.com", Limit: 10})
+	mustNoErr(t, "list item restores", err)
+	wantEq(t, "item restore list len", len(rests), 1)
+
 	stats, err := d.GetBackupStats()
 	mustNoErr(t, "get backup stats", err)
 	wantEq(t, "stats targets enabled", stats.TargetsEnabled, int64(1))
 	wantEq(t, "stats policies enabled", stats.PoliciesEnabled, int64(1))
 	wantEq(t, "stats last success size", stats.LastSuccessSizeBytes, int64(4096))
+	wantEq(t, "stats last drill status", stats.LastDrillStatus, "passed")
+	wantEq(t, "stats last drill duration", stats.LastDrillDurationMs, int64(420))
 
 	delPol, err := d.DeleteBackupPolicy(pid)
 	mustNoErr(t, "delete backup policy", err)
@@ -146,4 +191,20 @@ func TestBackupRunCrashRecoveryAndCounts(t *testing.T) {
 	failedCnt, err := d.CountFailedBackupRunsSince(now - 60)
 	mustNoErr(t, "count recent failures", err)
 	wantEq(t, "recent failed count", failedCnt, int64(1))
+
+	staleDrillID, err := d.InsertBackupRestoreDrill(BackupRestoreDrill{
+		RunID: staleID, PolicyID: pid, PolicyName: "hourly-db", TargetID: tid, TargetName: "local-dst",
+		Scope: "db", TriggerKind: "scheduled", Status: "running", StartedAt: now - 200,
+	})
+	mustNoErr(t, "insert stale drill", err)
+	drillAff, err := d.MarkStaleBackupDrillsFailed(now)
+	mustNoErr(t, "mark stale drill failed", err)
+	wantEq(t, "stale drill rows marked failed", drillAff, int64(1))
+	staleDrill, dOK, err := d.GetBackupRestoreDrill(staleDrillID)
+	mustNoErr(t, "get stale drill", err)
+	wantEq(t, "stale drill found", dOK, true)
+	wantEq(t, "stale drill status", staleDrill.Status, "failed")
+	failedDrills, err := d.CountFailedBackupDrillsSince(now - 60)
+	mustNoErr(t, "count recent drill failures", err)
+	wantEq(t, "recent failed drill count", failedDrills, int64(1))
 }

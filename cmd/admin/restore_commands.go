@@ -8,9 +8,11 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
+	"hermex/internal/admin"
 	"hermex/internal/backup"
 	"hermex/internal/objectstore"
 )
@@ -29,6 +31,13 @@ var restoreCommands = []command{
 		note:    "restore the MariaDB directory database from a backup dump or archive",
 		minArgs: 3, maxArgs: 5,
 		run: runRestoreDBCLI,
+	},
+	{
+		name:    "restore-item",
+		args:    "[options]...",
+		note:    "restore selected folder, mail, or calendar items from --run-id=ID or --archive=PATH",
+		minArgs: 1, maxArgs: 0,
+		run: runRestoreItemCLI,
 	},
 }
 
@@ -212,4 +221,160 @@ func inferArchiveCompression(path, override string) string {
 		return backup.CompressGzip
 	}
 	return backup.CompressZstd
+}
+
+type restoreItemCLIOpts struct {
+	runID       int64
+	archive     string
+	passphrase  string
+	compression string
+	req         admin.BackupItemRestoreRequest
+}
+
+func parseRestoreItemCLIOpts(args []string) (restoreItemCLIOpts, error) {
+	skipDup := true
+	opts := restoreItemCLIOpts{
+		req: admin.BackupItemRestoreRequest{
+			Mode:            objectstore.RestoreModeItems,
+			DestinationMode: objectstore.RestoreDestRecoveryFolder,
+			SkipDuplicates:  &skipDup,
+		},
+	}
+	for _, arg := range args {
+		if err := applyRestoreItemCLIFlag(arg, &opts); err != nil {
+			return opts, err
+		}
+	}
+	return finalizeRestoreItemOpts(opts)
+}
+
+func applyRestoreItemCLIFlag(arg string, opts *restoreItemCLIOpts) error {
+	k, v, ok := strings.Cut(arg, "=")
+	if !ok {
+		return fmt.Errorf("option %q must use --flag=value", arg)
+	}
+	if setStr, hit := restoreItemStringFlags(opts)[k]; hit {
+		*setStr = strings.TrimSpace(v)
+		return nil
+	}
+	return applyRestoreItemTypedFlag(k, v, opts)
+}
+
+func restoreItemStringFlags(opts *restoreItemCLIOpts) map[string]*string {
+	return map[string]*string{
+		"--archive":            &opts.archive,
+		"--passphrase":         &opts.passphrase,
+		"--compression":        &opts.compression,
+		"--source-mailbox":     &opts.req.SourceMailbox,
+		"--target-mailbox":     &opts.req.TargetMailbox,
+		"--mode":               &opts.req.Mode,
+		"--destination-mode":   &opts.req.DestinationMode,
+		"--destination-folder": &opts.req.DestinationFolder,
+	}
+}
+
+func applyRestoreItemTypedFlag(k, v string, opts *restoreItemCLIOpts) error {
+	if k == "--run-id" || k == "--folder-id" {
+		return applyRestoreItemIDFlag(k, v, opts)
+	}
+	switch k {
+	case "--message-ids":
+		return parseMessageIDList(v, &opts.req.MessageIDs)
+	case "--include-subfolders":
+		return parseCLIBoolInto(v, &opts.req.IncludeSubfolders)
+	case "--skip-duplicates":
+		var b bool
+		if err := parseCLIBoolInto(v, &b); err != nil {
+			return err
+		}
+		opts.req.SkipDuplicates = &b
+		return nil
+	default:
+		return fmt.Errorf("unknown option %q", k)
+	}
+}
+
+func applyRestoreItemIDFlag(k, v string, opts *restoreItemCLIOpts) error {
+	id, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+	if err != nil || id <= 0 {
+		return fmt.Errorf("invalid %s %q", k, v)
+	}
+	if k == "--run-id" {
+		opts.runID = id
+	} else {
+		opts.req.FolderID = id
+	}
+	return nil
+}
+
+func parseMessageIDList(raw string, dst *[]int64) error {
+	for _, tok := range strings.Split(raw, ",") {
+		part := strings.TrimSpace(tok)
+		if part == "" {
+			continue
+		}
+		id, err := strconv.ParseInt(part, 10, 64)
+		if err != nil || id <= 0 {
+			return fmt.Errorf("invalid message id %q", part)
+		}
+		*dst = append(*dst, id)
+	}
+	return nil
+}
+
+func finalizeRestoreItemOpts(opts restoreItemCLIOpts) (restoreItemCLIOpts, error) {
+	if opts.runID == 0 && opts.archive == "" {
+		return opts, fmt.Errorf("either --run-id=ID or --archive=PATH is required")
+	}
+	if opts.req.SourceMailbox == "" {
+		return opts, fmt.Errorf("--source-mailbox is required")
+	}
+	if opts.req.TargetMailbox == "" {
+		opts.req.TargetMailbox = opts.req.SourceMailbox
+	}
+	return opts, nil
+}
+
+func runRestoreItemCLI(c *cmdContext) {
+	opts, err := parseRestoreItemCLIOpts(c.args[1:])
+	if err != nil {
+		log.Fatalf("hermex-admin: restore-item: %v", err)
+	}
+	if opts.runID > 0 {
+		exec := newAdminBackupExecutor(c.dir, c.db, c.cfg, c.router, c.bridge, c.mailboxStore())
+		rec, rErr := exec.RestoreRunItems(context.Background(), opts.runID, "cli", opts.req)
+		if rErr != nil {
+			log.Fatalf("hermex-admin: restore-item: %v", rErr)
+		}
+		printCLIBackupJSON(rec)
+		return
+	}
+	runRestoreItemFromArchiveCLI(c, opts)
+}
+
+func runRestoreItemFromArchiveCLI(c *cmdContext, opts restoreItemCLIOpts) {
+	srcDir, ok := c.dir.Resolve(opts.req.SourceMailbox)
+	if !ok {
+		srcDir = ""
+	}
+	dstDir, ok := c.dir.Resolve(opts.req.TargetMailbox)
+	if !ok {
+		log.Fatalf("hermex-admin: restore-item: unknown target mailbox %q", opts.req.TargetMailbox)
+	}
+	comp := inferArchiveCompression(opts.archive, opts.compression)
+	bundle, err := backup.ExtractArchiveRestoreBundle(opts.archive, comp, opts.passphrase, backup.ItemExtractRequest{
+		SourceMailbox: opts.req.SourceMailbox, SourceMaildir: srcDir, Mode: opts.req.Mode,
+		FolderID: opts.req.FolderID, IncludeSubfolders: opts.req.IncludeSubfolders, MessageIDs: opts.req.MessageIDs,
+	})
+	if err != nil {
+		log.Fatalf("hermex-admin: restore-item extract: %v", err)
+	}
+	skipDup := opts.req.SkipDuplicates != nil && *opts.req.SkipDuplicates
+	out, err := c.mailboxStore().ImportRestoreBundle(dstDir, bundle, objectstore.ItemRestoreOptions{
+		DestinationMode: opts.req.DestinationMode, DestinationFolder: opts.req.DestinationFolder, SkipDuplicates: skipDup,
+	})
+	if err != nil {
+		log.Fatalf("hermex-admin: restore-item import: %v", err)
+	}
+	printCLIBackupJSON(out)
 }

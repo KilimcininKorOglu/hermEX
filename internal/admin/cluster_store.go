@@ -475,3 +475,18 @@ func (c *ClusterMailboxStore) GetStorageAnalytics(maildir string) (objectstore.S
 	}
 	return c.local.GetStorageAnalytics(maildir)
 }
+
+// ImportRestoreBundle imports an item or folder restore bundle onto the target mailbox's owning pod.
+func (c *ClusterMailboxStore) ImportRestoreBundle(maildir string, bundle objectstore.ItemRestoreBundle, opts objectstore.ItemRestoreOptions) (objectstore.ItemRestoreOutcome, error) {
+	if resp, remote, err := c.remoteCall(maildir, podbridge.AdminStoreReq{
+		Op:            "import_restore_bundle",
+		RestoreBundle: &bundle,
+		RestoreOpts:   &opts,
+	}); remote {
+		if err != nil || resp.RestoreOutcome == nil {
+			return objectstore.ItemRestoreOutcome{}, err
+		}
+		return *resp.RestoreOutcome, nil
+	}
+	return c.local.ImportRestoreBundle(maildir, bundle, opts)
+}

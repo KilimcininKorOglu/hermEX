@@ -15,12 +15,12 @@ hermEX, **S3 uyumlu object storage** servislerine (AWS S3, Cloudflare R2, MinIO,
 
 ## Mimari ve Tutarlılık Garantileri
 
-| Bileşen | Yedekleme Yöntemi | Canlı Çalışırken Güvenli mi? | Notlar |
-|---|---|---|---|
-| **MariaDB Dizini (`email`)** | Sistemde varsa `mariadb-dump` / `mysqldump`, distroless container'da ise yerleşik saf Go `REPEATABLE READ` + `START TRANSACTION WITH CONSISTENT SNAPSHOT` dump motoru | Evet | `system_logs` verisi varsayılan olarak hariç tutulur (tablo şeması korunur); istenirse politika bazında `--include-logs` ile dahil edilir |
-| **Posta Kutuları ve Public Folder'lar** | `(*objectstore.Store).Backup` önce `imapindex.sqlite3`, ardından `objects.sqlite3` dosyalarını `VACUUM INTO` ile kopyalar, son olarak `cid/` içeriğini alır | Evet | Posta akışını veya IMAP/ActiveSync bağlantılarını durdurmaz; yeniden üretilebilen `eml/` cache'ini atlayarak arşiv boyutunu yarı yarıya azaltır |
-| **Çoklu Pod Küme (Cluster)** | Yerel pod posta kutuları + imzalı dahili pod köprüsü üzerinden uzak pod'ların `.tar.gz` akışları | Evet | Tek sunucu ve çok pod'lu ortamlarda aynı şekilde çalışır |
-| **Yapılandırma ve `key_secret`** | **Yedek arşivlerine asla eklenmez** | Uygulanmaz | MariaDB içindeki DKIM/TLS/SSO ve yedekleme hedef secret'ları `config.json` içindeki `key_secret` ile şifrelenir. `/etc/hermex/config.json` dosyasını ayrı bir çevrimdışı konumda saklayın |
+| Bileşen                                 | Yedekleme Yöntemi                                                                                                                                                     | Canlı Çalışırken Güvenli mi? | Notlar                                                                                                                                                                                    |
+|-----------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **MariaDB Dizini (`email`)**            | Sistemde varsa `mariadb-dump` / `mysqldump`, distroless container'da ise yerleşik saf Go `REPEATABLE READ` + `START TRANSACTION WITH CONSISTENT SNAPSHOT` dump motoru | Evet                         | `system_logs` verisi varsayılan olarak hariç tutulur (tablo şeması korunur); istenirse politika bazında `--include-logs` ile dahil edilir                                                 |
+| **Posta Kutuları ve Public Folder'lar** | `(*objectstore.Store).Backup` önce `imapindex.sqlite3`, ardından `objects.sqlite3` dosyalarını `VACUUM INTO` ile kopyalar, son olarak `cid/` içeriğini alır           | Evet                         | Posta akışını veya IMAP/ActiveSync bağlantılarını durdurmaz; yeniden üretilebilen `eml/` cache'ini atlayarak arşiv boyutunu yarı yarıya azaltır                                           |
+| **Çoklu Pod Küme (Cluster)**            | Yerel pod posta kutuları + imzalı dahili pod köprüsü üzerinden uzak pod'ların `.tar.gz` akışları                                                                      | Evet                         | Tek sunucu ve çok pod'lu ortamlarda aynı şekilde çalışır                                                                                                                                  |
+| **Yapılandırma ve `key_secret`**        | **Yedek arşivlerine asla eklenmez**                                                                                                                                   | Uygulanmaz                   | MariaDB içindeki DKIM/TLS/SSO ve yedekleme hedef secret'ları `config.json` içindeki `key_secret` ile şifrelenir. `/etc/hermex/config.json` dosyasını ayrı bir çevrimdışı konumda saklayın |
 
 ### İstemci Tarafı Arşiv Şifreleme (`HERMEXENC1`)
 
@@ -172,8 +172,11 @@ Gözlemlenebilirlik etkin olduğunda `GET /admin/metrics` endpoint'i şu gauge m
 - `hermex_backup_last_success_timestamp_seconds`
 - `hermex_backup_last_status` (`1` = başarılı/budandı/boşta, `0` = başarısız)
 - `hermex_backup_last_size_bytes`
+- `hermex_backup_drill_last_timestamp_seconds`
+- `hermex_backup_drill_last_status` (`1` = geçti/boşta, `0` = başarısız)
+- `hermex_backup_drill_last_duration_seconds`
 
-Başarısız veya gecikmiş yedeklemeler için hazır alarm kuralları tanımlayın:
+Başarısız yedekleme, başarısız kurtarma tatbikatı veya gecikmiş yedeklemeler için hazır alarm kuralları tanımlayın:
 
 ```bash
 hermex-admin --config /etc/hermex/config.json create-alert-rule \
@@ -182,6 +185,14 @@ hermex-admin --config /etc/hermex/config.json create-alert-rule \
   --operator=gte \
   --threshold=1 \
   --window-sec=3600 \
+  --severity=critical
+
+hermex-admin --config /etc/hermex/config.json create-alert-rule \
+  --name="Kurtarma Tatbikati Basarisiz" \
+  --metric=backup_drill_failures_recent \
+  --operator=gte \
+  --threshold=1 \
+  --window-sec=86400 \
   --severity=critical
 
 hermex-admin --config /etc/hermex/config.json create-alert-rule \
@@ -195,10 +206,65 @@ hermex-admin --config /etc/hermex/config.json create-alert-rule \
 
 ---
 
+## Otomatik Kurtarma Tatbikatı ve Öğe Bazlı Geri Yükleme
+
+Her yedekleme politikası `drill_mode` ayarını (`disabled`, `after_backup`, `weekly`, `monthly`) destekler:
+
+- **İzole SQL Dump Doğrulaması**: Canlı MariaDB veritabanına hiç dokunmadan `db/email.sql` dosyasını geçici alanda salt-okunur tarar; tırnak dengesi, temiz EOF, temel tablolar (`domains`, `users`, `schema_migrations`), tablo ve eklenen satır sayısını doğrular.
+- **İzole Posta Kutusu Geri Yükleme Doğrulaması**: Çoklu pod yedeklerindeki `mail/pod-*.tar.gz` arşivleri dahil tüm posta kutusu kopyalarını geçici alana açar, `objectstore.Restore` ve `CheckMailbox` çalıştırır, klasör/ileti/takvim sayılarını ölçer ve örnek `oxcmail.Export` çıktısı alır. Tüm geçici dizinler doğrulama bittiğinde silinir.
+- **Küme Lider Koordinasyonu**: Zamanlanmış `weekly`/`monthly` tatbikatlar MariaDB advisory lock `hermex_backup_drill` ile tek pod üzerinde yürütülür.
+
+```bash
+# Bir politikada yedek sonrası otomatik tatbikatı etkinleştir
+hermex-admin --config /etc/hermex/config.json backup-policies update 1 --drill-mode=after_backup
+
+# Kurtarma tatbikatını manuel çalıştır veya incele
+hermex-admin --config /etc/hermex/config.json backup-drills run 4
+hermex-admin --config /etc/hermex/config.json backup-drills list --policy-id=1
+hermex-admin --config /etc/hermex/config.json backup-drills show 1
+```
+
+### Öğe ve Klasör Bazlı Geri Yükleme
+
+Herhangi bir yedek çalışması içindeki ileti, takvim, kişi, görev ve not öğelerini inceleyip varsayılan kurtarma klasörüne (`IPF.Appointment`/`IPF.Contact`/`IPF.Task`/`IPF.StickyNote` sınıfları korunarak) ya da orijinal klasöre, yineleme kontrolü ve çoklu pod RPC desteğiyle geri yükleyebilirsiniz:
+
+```bash
+# #4 nolu yedekteki posta kutularını listele ve takvim öğelerini ara
+hermex-admin --config /etc/hermex/config.json backup-browse 4
+hermex-admin --config /etc/hermex/config.json backup-browse 4 --mailbox=alice@example.com --kind=calendar --q=Board
+
+# Seçili öğeleri kurtarma klasörüne geri yükle (yinelenenleri atla)
+hermex-admin --config /etc/hermex/config.json restore-item \
+  --run-id=4 \
+  --source-mailbox=alice@example.com \
+  --target-mailbox=alice@example.com \
+  --mode=items \
+  --message-ids=42,57 \
+  --destination-mode=recovery_folder \
+  --destination-folder="Restored 2026-12-20" \
+  --skip-duplicates=true
+
+# Yerel arşivden bir klasör ağacını orijinal konumuna geri yükle
+hermex-admin --config /etc/hermex/config.json restore-item \
+  --archive=/tmp/restore.tar.zst \
+  --source-mailbox=alice@example.com \
+  --mode=folder \
+  --folder-id=256 \
+  --include-subfolders=true \
+  --destination-mode=original_folder
+
+# Öğe bazlı geri yükleme geçmişini listele
+hermex-admin --config /etc/hermex/config.json backup-restores list --run-id=4
+```
+
+İçe aktarma sırasında tüm named property alanları (`propid >= 0x8000`) namespace/GUID/LID/ad bilgisiyle yeniden eşlendiği için takvim etkinlikleri, kişiler, görevler ve özel internet başlıkları farklı posta kutuları arasında bile veri kaybı olmadan aktarılır.
+
+---
+
 ## Admin Panel ve MCP Araçları
 
-- **Admin Panel**: Hedef ekleme/test etme, politika zamanlama, anlık yedek başlatma ve uzak bütünlük doğrulama için **Sistem -> Yedeklemeler** (`/admin/ui/backups`) sayfasını açın. Parola ve secret alanları okuma cevaplarında maskelenir ve açıkça temizlenmedikçe korunur.
-- **MCP Araçları** (`SystemAdmin` / `SystemAdminRO`): `list_backup_targets`, `create_backup_target`, `update_backup_target`, `delete_backup_target`, `test_backup_target`, `list_backup_objects`, `delete_backup_object`, `list_backup_policies`, `create_backup_policy`, `update_backup_policy`, `delete_backup_policy`, `run_backup_policy`, `list_backup_runs` ve `verify_backup_run`.
+- **Admin Panel**: Hedef ekleme/test etme, politika zamanlama ve `drill_mode` seçimi, anlık yedek ve izole kurtarma tatbikatı başlatma, yedek gezgini ile öğe/klasör geri yükleme ve denetim kayıtlarını inceleme için **Sistem -> Yedeklemeler** (`/admin/ui/backups`) sayfasını açın. Parola ve secret alanları okuma cevaplarında maskelenir ve açıkça temizlenmedikçe korunur.
+- **MCP Araçları** (`BackupOperator` / `SystemAdmin` / `SystemAdminRO`): `list_backup_targets`, `create_backup_target`, `update_backup_target`, `delete_backup_target`, `test_backup_target`, `list_backup_objects`, `delete_backup_object`, `list_backup_policies`, `create_backup_policy`, `update_backup_policy`, `delete_backup_policy`, `run_backup_policy`, `list_backup_runs`, `verify_backup_run`, `list_backup_drills`, `show_backup_drill`, `run_backup_drill`, `list_backup_run_mailboxes`, `browse_backup_run`, `restore_backup_items` ve `list_backup_item_restores`.
 
 ---
 

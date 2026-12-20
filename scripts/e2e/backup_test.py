@@ -29,6 +29,7 @@ class TempBackupState:
     target_id: int = 0
     policy_id: int = 0
     mcp_token_id: int = 0
+    recovery_folder: str = ""
 
 
 def record(name: str, ok: bool, detail: str = "") -> None:
@@ -190,11 +191,12 @@ def check_policy_run_verify_and_metrics(
     csrf: str,
     state: TempBackupState,
     suffix: str,
-) -> str:
+    scope: str,
+) -> tuple[int, str]:
     r_pol = admin_api(opener, admin_url, csrf, "POST", "/admin/backups/policies", {
-        "name": f"e2e-db-{suffix}",
+        "name": f"e2e-full-{suffix}",
         "target_id": state.target_id,
-        "scope": "db",
+        "scope": scope,
         "include_logs": False,
         "compression": "zstd",
         "schedule_preset": "daily",
@@ -203,17 +205,29 @@ def check_policy_run_verify_and_metrics(
         "gfs_daily": 7,
         "gfs_weekly": 4,
         "gfs_monthly": 6,
+        "drill_mode": "after_backup",
         "enabled": True,
     })
     pol = json.loads(r_pol.body.decode()) if r_pol.status == 201 else {}
     state.policy_id = int(pol.get("id", 0))
-    record("create scheduled GFS backup policy", r_pol.status == 201 and state.policy_id > 0 and int(pol.get("next_run_at", 0)) > 0, f"id={state.policy_id}")
+    record("create scheduled GFS backup policy with after_backup drill", r_pol.status == 201 and state.policy_id > 0 and pol.get("drill_mode") == "after_backup", f"id={state.policy_id} scope={scope}")
 
-    r_run = admin_api(opener, admin_url, csrf, "POST", f"/admin/backups/policies/{state.policy_id}/run", timeout=90)
+    r_run = admin_api(opener, admin_url, csrf, "POST", f"/admin/backups/policies/{state.policy_id}/run", timeout=120)
     run_obj = json.loads(r_run.body.decode()) if r_run.status == 200 else {}
     run_id = int(run_obj.get("id", 0))
     obj_key = str(run_obj.get("object_key", ""))
-    record("run encrypted Zstd DB backup immediately", r_run.status == 200 and run_obj.get("status") == "succeeded" and obj_key.endswith(".tar.zst.enc"), f"run_id={run_id} key={obj_key}")
+    record(f"run encrypted Zstd {scope} backup immediately", r_run.status == 200 and run_obj.get("status") == "succeeded" and obj_key.endswith(".tar.zst.enc"), f"run_id={run_id} key={obj_key}")
+
+    r_drills = admin_api(opener, admin_url, csrf, "GET", f"/admin/backups/drills?run_id={run_id}")
+    drills = json.loads(r_drills.body.decode()) if r_drills.status == 200 else []
+    auto_ok = len(drills) >= 1 and drills[0].get("status") == "passed" and int(drills[0].get("db_tables_verified", 0)) > 0
+    if scope == "full":
+        auto_ok = auto_ok and int(drills[0].get("mailboxes_passed", 0)) > 0
+    record("after_backup automatic restore drill passed", auto_ok, f"count={len(drills)} tables={drills[0].get('db_tables_verified', 0) if drills else 0} mailboxes={drills[0].get('mailboxes_passed', 0) if drills else 0}")
+
+    r_mdrill = admin_api(opener, admin_url, csrf, "POST", f"/admin/backups/runs/{run_id}/drill", timeout=120)
+    mdr = json.loads(r_mdrill.body.decode()) if r_mdrill.status == 200 else {}
+    record("manual isolated restore drill passed", r_mdrill.status == 200 and mdr.get("status") == "passed", f"drill_id={mdr.get('id', 0)}")
 
     r_ver = admin_api(opener, admin_url, csrf, "POST", f"/admin/backups/runs/{run_id}/verify", timeout=90)
     record("verify remote backup SHA-256 and AEAD chunks", r_ver.status == 200 and b'"ok":true' in r_ver.body, f"status={r_ver.status}")
@@ -224,8 +238,95 @@ def check_policy_run_verify_and_metrics(
 
     r_metrics = admin_api(opener, admin_url, csrf, "GET", "/admin/metrics")
     m_txt = r_metrics.body.decode("utf-8", "replace")
-    record("Prometheus /admin/metrics exposes hermex_backup gauges", r_metrics.status == 200 and "hermex_backup_last_success_timestamp_seconds" in m_txt and "hermex_backup_policies_enabled" in m_txt, f"status={r_metrics.status}")
-    return obj_key
+    has_gauges = "hermex_backup_last_success_timestamp_seconds" in m_txt and "hermex_backup_drill_last_status" in m_txt
+    record("Prometheus /admin/metrics exposes backup and drill gauges", r_metrics.status == 200 and has_gauges, f"status={r_metrics.status}")
+    return run_id, obj_key
+
+
+def check_item_level_restore(
+    opener: urllib.request.OpenerDirector,
+    admin_url: str,
+    csrf: str,
+    state: TempBackupState,
+    run_id: int,
+    mailbox_user: str,
+    suffix: str,
+) -> None:
+    if not mailbox_user:
+        return
+    r_mbs = admin_api(opener, admin_url, csrf, "GET", f"/admin/backups/runs/{run_id}/mailboxes", timeout=120)
+    mbs = json.loads(r_mbs.body.decode()) if r_mbs.status == 200 else []
+    has_mb = any(str(m.get("email", "")).lower() == mailbox_user.lower() for m in mbs)
+    record("list mailboxes inside full backup run", r_mbs.status == 200 and has_mb, f"count={len(mbs)} target={mailbox_user}")
+    if not has_mb:
+        return
+
+    q = urllib.parse.urlencode({"mailbox": mailbox_user, "limit": "20"})
+    r_br = admin_api(opener, admin_url, csrf, "GET", f"/admin/backups/runs/{run_id}/browse?{q}", timeout=120)
+    br = json.loads(r_br.body.decode()) if r_br.status == 200 else {}
+    items = br.get("items") or []
+    record("browse mailbox items inside backup run", r_br.status == 200 and len(items) > 0, f"items={len(items)}")
+    if not items:
+        return
+
+    chosen_id = int(items[0]["message_id"])
+    folder_name = f"e2e-restore-{suffix}"
+    state.recovery_folder = folder_name
+    payload = {
+        "source_mailbox": mailbox_user,
+        "target_mailbox": mailbox_user,
+        "mode": "items",
+        "message_ids": [chosen_id],
+        "destination_mode": "recovery_folder",
+        "destination_folder": folder_name,
+        "skip_duplicates": True,
+    }
+    r_rst1 = admin_api(opener, admin_url, csrf, "POST", f"/admin/backups/runs/{run_id}/restore-items", payload, timeout=120)
+    rec1 = json.loads(r_rst1.body.decode()) if r_rst1.status == 200 else {}
+    record("restore selected item into recovery folder", r_rst1.status == 200 and int(rec1.get("restored_count", 0)) == 1, f"status={r_rst1.status} restored={rec1.get('restored_count', 0)}")
+
+    r_rst2 = admin_api(opener, admin_url, csrf, "POST", f"/admin/backups/runs/{run_id}/restore-items", payload, timeout=120)
+    rec2 = json.loads(r_rst2.body.decode()) if r_rst2.status == 200 else {}
+    record("skip_duplicates prevents duplicate restore", r_rst2.status == 200 and int(rec2.get("restored_count", 0)) == 0 and int(rec2.get("skipped_count", 0)) == 1, f"restored={rec2.get('restored_count', 0)} skipped={rec2.get('skipped_count', 0)}")
+
+
+def cleanup_recovery_folder_webmail(webmail_url: str, user: str, password: str, folder_name: str, insecure: bool) -> None:
+    if not webmail_url or not user or not password or not folder_name:
+        return
+    wm_url = webmail_url.rstrip("/")
+    op, cj = build_opener(insecure)
+    login_body = json.dumps({"email": user, "password": password}).encode()
+    r_login = http_req(op, "POST", wm_url + "/api/v1/auth/login", login_body, {"Content-Type": "application/json"})
+    if r_login.status != 200:
+        print(f"[WARN] webmail cleanup login failed: HTTP {r_login.status}")
+        return
+    csrf = next((c.value for c in cj if "csrf" in c.name.lower()), "")
+    hdrs = {"X-CSRF-Token": csrf} if csrf else {}
+    r_folders = http_req(op, "GET", wm_url + "/api/v1/folders", headers=hdrs)
+    if r_folders.status != 200:
+        print(f"[WARN] webmail cleanup folder list failed: HTTP {r_folders.status}")
+        return
+    folders = json.loads(r_folders.body.decode())
+    items = folders if isinstance(folders, list) else (folders.get("folders") or [])
+    for fld in items:
+        name = str(fld.get("name") or fld.get("displayName") or "")
+        fid = str(fld.get("id") or "")
+        if name == folder_name and fid:
+            r_del = http_req(op, "DELETE", f"{wm_url}/api/v1/folders/{urllib.parse.quote(fid, safe='')}", headers=hdrs)
+            if r_del.status not in (200, 204):
+                print(f"[WARN] webmail cleanup delete folder {fid} failed: HTTP {r_del.status}")
+            break
+
+
+def check_auditor_rbac(args: argparse.Namespace, admin_url: str) -> None:
+    if not args.auditor_user or not args.auditor_password:
+        return
+    ro_op, ro_cj = build_opener(args.insecure)
+    ro_csrf = admin_login(ro_op, ro_cj, admin_url, args.auditor_user, args.auditor_password)
+    r_get = admin_api(ro_op, admin_url, ro_csrf, "GET", "/admin/backups/drills")
+    r_post = admin_api(ro_op, admin_url, ro_csrf, "POST", "/admin/backups/runs/1/drill")
+    r_rest = admin_api(ro_op, admin_url, ro_csrf, "POST", "/admin/backups/runs/1/restore-items", {"source_mailbox": "alice@example.com", "mode": "items", "message_ids": [1]})
+    record("auditor RO can read drills but cannot run drills or restores", r_get.status == 200 and r_post.status == 403 and r_rest.status == 403, f"get={r_get.status} drill={r_post.status} restore={r_rest.status}")
 
 
 def check_ui_and_mcp(
@@ -233,12 +334,20 @@ def check_ui_and_mcp(
     admin_url: str,
     csrf: str,
     state: TempBackupState,
+    run_id: int,
     obj_key: str,
     suffix: str,
 ) -> None:
     r_ui = http_req(opener, "GET", admin_url + "/admin/ui/backups")
     ui_html = r_ui.body.decode("utf-8", "replace")
-    record("Admin UI /admin/ui/backups renders targets, policies and runs", r_ui.status == 200 and f"e2e-local-{suffix}" in ui_html and f"e2e-db-{suffix}" in ui_html, f"status={r_ui.status}")
+    has_ui = f"e2e-local-{suffix}" in ui_html and f"e2e-full-{suffix}" in ui_html and "/admin/ui/backups/explore" in ui_html
+    record("Admin UI /admin/ui/backups renders targets, policies, drills, and explorer", r_ui.status == 200 and has_ui, f"status={r_ui.status}")
+
+    r_bad_rest = admin_api(opener, admin_url, csrf, "POST", f"/admin/backups/runs/{run_id}/restore-items", {"source_mailbox": "alice@example.com", "mode": "items"})
+    record("restore-items rejects missing message_ids", r_bad_rest.status == 400, f"status={r_bad_rest.status}")
+
+    r_rest_hist = admin_api(opener, admin_url, csrf, "GET", "/admin/backups/restores")
+    record("list item-level restore history", r_rest_hist.status == 200, f"status={r_rest_hist.status}")
 
     r_tok = admin_api(opener, admin_url, csrf, "POST", "/admin/mcp-tokens", {"name": f"e2e-bak-mcp-{suffix}", "scope": "read_write", "expires_days": 1})
     if r_tok.status not in (200, 201):
@@ -254,8 +363,13 @@ def check_ui_and_mcp(
     mcp_call(opener, admin_url, raw_tok, "initialize", {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "e2e-backup", "version": "1.0"}})
     tools_resp = mcp_call(opener, admin_url, raw_tok, "tools/list", {})
     names = {t["name"] for t in tools_resp.get("result", {}).get("tools", [])}
-    want = {"list_backup_targets", "create_backup_target", "list_backup_policies", "run_backup_policy", "verify_backup_run"}
-    record("MCP exposes backup tools", want.issubset(names), f"missing={sorted(want - names)}")
+    want = {
+        "list_backup_targets", "create_backup_target", "list_backup_policies",
+        "run_backup_policy", "verify_backup_run", "list_backup_drills",
+        "show_backup_drill", "run_backup_drill", "list_backup_run_mailboxes",
+        "browse_backup_run", "restore_backup_items", "list_backup_item_restores",
+    }
+    record("MCP exposes backup, drill, and item-restore tools", want.issubset(names), f"missing={sorted(want - names)}")
 
     if obj_key:
         r_del_obj = mcp_call(opener, admin_url, raw_tok, "tools/call", {
@@ -284,6 +398,11 @@ def main() -> int:
     parser.add_argument("--admin-url", required=True)
     parser.add_argument("--admin-user", required=True)
     parser.add_argument("--admin-password", required=True)
+    parser.add_argument("--auditor-user", default="")
+    parser.add_argument("--auditor-password", default="")
+    parser.add_argument("--webmail-url", default="")
+    parser.add_argument("--mailbox-user", default="")
+    parser.add_argument("--mailbox-password", default="")
     parser.add_argument("--insecure", action="store_true")
     args = parser.parse_args()
 
@@ -291,14 +410,18 @@ def main() -> int:
     opener, cj = build_opener(args.insecure)
     state = TempBackupState()
     suffix = secrets.token_hex(4)
+    scope = "full" if args.mailbox_user else "db"
 
     check_unauth_rbac(opener, admin_url)
+    check_auditor_rbac(args, admin_url)
     csrf = admin_login(opener, cj, admin_url, args.admin_user, args.admin_password)
     try:
         check_ssrf_and_redaction(opener, admin_url, csrf, state, suffix)
-        obj_key = check_policy_run_verify_and_metrics(opener, admin_url, csrf, state, suffix)
-        check_ui_and_mcp(opener, admin_url, csrf, state, obj_key, suffix)
+        run_id, obj_key = check_policy_run_verify_and_metrics(opener, admin_url, csrf, state, suffix, scope)
+        check_item_level_restore(opener, admin_url, csrf, state, run_id, args.mailbox_user, suffix)
+        check_ui_and_mcp(opener, admin_url, csrf, state, run_id, obj_key, suffix)
     finally:
+        cleanup_recovery_folder_webmail(args.webmail_url, args.mailbox_user, args.mailbox_password, state.recovery_folder, args.insecure)
         cleanup(opener, admin_url, csrf, state)
 
     failed = [r for r in RESULTS if not r[1]]

@@ -17,7 +17,9 @@ type fakeBackupDir struct {
 	targets  map[int64]directory.BackupTarget
 	policies map[int64]directory.BackupPolicy
 	runs     map[int64]directory.BackupRun
+	drills   map[int64]directory.BackupRestoreDrill
 	nextRun  int64
+	nextDr   int64
 }
 
 func newFakeBackupDir() *fakeBackupDir {
@@ -25,6 +27,7 @@ func newFakeBackupDir() *fakeBackupDir {
 		targets:  make(map[int64]directory.BackupTarget),
 		policies: make(map[int64]directory.BackupPolicy),
 		runs:     make(map[int64]directory.BackupRun),
+		drills:   make(map[int64]directory.BackupRestoreDrill),
 	}
 }
 
@@ -127,6 +130,31 @@ func (f *fakeBackupDir) GetBackupRun(id int64) (directory.BackupRun, bool, error
 	defer f.mu.Unlock()
 	r, ok := f.runs[id]
 	return r, ok, nil
+}
+
+func (f *fakeBackupDir) UpdateBackupPolicyDrillState(id, nextRunAt, lastRunAt int64, status, errMsg string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p := f.policies[id]
+	p.DrillNextRunAt, p.DrillLastRunAt, p.DrillLastStatus, p.DrillLastError = nextRunAt, lastRunAt, status, errMsg
+	f.policies[id] = p
+	return nil
+}
+
+func (f *fakeBackupDir) InsertBackupRestoreDrill(dr directory.BackupRestoreDrill) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.nextDr++
+	dr.ID = f.nextDr
+	f.drills[dr.ID] = dr
+	return dr.ID, nil
+}
+
+func (f *fakeBackupDir) FinishBackupRestoreDrill(dr directory.BackupRestoreDrill) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.drills[dr.ID] = dr
+	return nil
 }
 
 func TestRunnerFullEncryptedCycleVerifyAndPrune(t *testing.T) {

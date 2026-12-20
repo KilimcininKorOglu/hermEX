@@ -15,12 +15,12 @@ hermEX includes a built-in control plane for automated, live-safe backups to **S
 
 ## Architecture & Consistency Guarantees
 
-| Component | How It Is Backed Up | Live-Safe? | Notes |
-|---|---|---|---|
-| **MariaDB Directory (`email`)** | Uses `mariadb-dump` / `mysqldump` when present, or a built-in pure-Go `REPEATABLE READ` + `START TRANSACTION WITH CONSISTENT SNAPSHOT` dumper in distroless containers | Yes | `system_logs` data is excluded by default (schema preserved); enable `include_logs` per policy if needed |
-| **User Mailboxes & Public Folders** | `(*objectstore.Store).Backup` snapshots `imapindex.sqlite3` then `objects.sqlite3` with `VACUUM INTO`, followed by `cid/` | Yes | Never pauses mail delivery or IMAP/ActiveSync; skips regenerable `eml/` cache to halve archive size |
-| **Multi-Pod Clusters** | Local node mailboxes + streamed `.tar.gz` snapshots from remote pods over the signed internal pod bridge | Yes | Works seamlessly whether single-node or multi-pod |
-| **Configuration & `key_secret`** | **Never embedded inside backup archives** | N/A | MariaDB wraps DKIM/TLS/SSO/backup secrets using `key_secret` from `config.json`. Keep an offline copy of `/etc/hermex/config.json` separately |
+| Component                           | How It Is Backed Up                                                                                                                                                    | Live-Safe? | Notes                                                                                                                                         |
+|-------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------|-----------------------------------------------------------------------------------------------------------------------------------------------|
+| **MariaDB Directory (`email`)**     | Uses `mariadb-dump` / `mysqldump` when present, or a built-in pure-Go `REPEATABLE READ` + `START TRANSACTION WITH CONSISTENT SNAPSHOT` dumper in distroless containers | Yes        | `system_logs` data is excluded by default (schema preserved); enable `include_logs` per policy if needed                                      |
+| **User Mailboxes & Public Folders** | `(*objectstore.Store).Backup` snapshots `imapindex.sqlite3` then `objects.sqlite3` with `VACUUM INTO`, followed by `cid/`                                              | Yes        | Never pauses mail delivery or IMAP/ActiveSync; skips regenerable `eml/` cache to halve archive size                                           |
+| **Multi-Pod Clusters**              | Local node mailboxes + streamed `.tar.gz` snapshots from remote pods over the signed internal pod bridge                                                               | Yes        | Works seamlessly whether single-node or multi-pod                                                                                             |
+| **Configuration & `key_secret`**    | **Never embedded inside backup archives**                                                                                                                              | N/A        | MariaDB wraps DKIM/TLS/SSO/backup secrets using `key_secret` from `config.json`. Keep an offline copy of `/etc/hermex/config.json` separately |
 
 ### Client-Side Archive Encryption (`HERMEXENC1`)
 
@@ -172,8 +172,11 @@ When **Observability & Alerts** is enabled, `GET /admin/metrics` exposes:
 - `hermex_backup_last_success_timestamp_seconds`
 - `hermex_backup_last_status` (`1` = succeeded/pruned/idle, `0` = failed)
 - `hermex_backup_last_size_bytes`
+- `hermex_backup_drill_last_timestamp_seconds`
+- `hermex_backup_drill_last_status` (`1` = passed/idle, `0` = failed)
+- `hermex_backup_drill_last_duration_seconds`
 
-Create built-in alert rules directly for backup failures or stale backups:
+Create built-in alert rules directly for backup failures, restore drill failures, or stale backups:
 
 ```bash
 hermex-admin --config /etc/hermex/config.json create-alert-rule \
@@ -182,6 +185,14 @@ hermex-admin --config /etc/hermex/config.json create-alert-rule \
   --operator=gte \
   --threshold=1 \
   --window-sec=3600 \
+  --severity=critical
+
+hermex-admin --config /etc/hermex/config.json create-alert-rule \
+  --name="Restore Drill Failed" \
+  --metric=backup_drill_failures_recent \
+  --operator=gte \
+  --threshold=1 \
+  --window-sec=86400 \
   --severity=critical
 
 hermex-admin --config /etc/hermex/config.json create-alert-rule \
@@ -195,10 +206,65 @@ hermex-admin --config /etc/hermex/config.json create-alert-rule \
 
 ---
 
+## Automated Restore Drills & Item-Level Restore
+
+Each backup policy supports a `drill_mode` setting (`disabled`, `after_backup`, `weekly`, `monthly`):
+
+- **Isolated SQL Dump Verification**: Parses `db/email.sql` read-only in a temporary directory without touching live MariaDB, checking quote balance, clean EOF, core tables (`domains`, `users`, `schema_migrations`), table count, and inserted row count.
+- **Isolated Mailbox Restore Verification**: Extracts every mailbox snapshot (including nested `mail/pod-*.tar.gz` archives from multi-pod clusters), runs `objectstore.Restore` into a throwaway directory, checks integrity with `CheckMailbox`, counts folders/mail/calendar items, and runs a sample `oxcmail.Export`. All temporary files are deleted immediately after each check.
+- **Cluster Leader Coordination**: Scheduled `weekly`/`monthly` drills run under the MariaDB advisory lock `hermex_backup_drill`.
+
+```bash
+# Enable post-backup restore drills on a policy
+hermex-admin --config /etc/hermex/config.json backup-policies update 1 --drill-mode=after_backup
+
+# Run or inspect restore drills manually
+hermex-admin --config /etc/hermex/config.json backup-drills run 4
+hermex-admin --config /etc/hermex/config.json backup-drills list --policy-id=1
+hermex-admin --config /etc/hermex/config.json backup-drills show 1
+```
+
+### Granular Item & Folder Restore
+
+Browse mail, calendar, contact, task, and note items inside any backup run and restore selectively into either a recovery folder (default, keeping proper `IPF.Appointment`/`IPF.Contact`/`IPF.Task`/`IPF.StickyNote` classes under the matching root folder) or the original folder, with optional duplicate skipping and cross-pod RPC delivery:
+
+```bash
+# List mailboxes inside run #4 and browse calendar items
+hermex-admin --config /etc/hermex/config.json backup-browse 4
+hermex-admin --config /etc/hermex/config.json backup-browse 4 --mailbox=alice@example.com --kind=calendar --q=Board
+
+# Restore selected items into a recovery folder (skip duplicates)
+hermex-admin --config /etc/hermex/config.json restore-item \
+  --run-id=4 \
+  --source-mailbox=alice@example.com \
+  --target-mailbox=alice@example.com \
+  --mode=items \
+  --message-ids=42,57 \
+  --destination-mode=recovery_folder \
+  --destination-folder="Restored 2026-12-20" \
+  --skip-duplicates=true
+
+# Restore a folder subtree directly from a local archive
+hermex-admin --config /etc/hermex/config.json restore-item \
+  --archive=/tmp/restore.tar.zst \
+  --source-mailbox=alice@example.com \
+  --mode=folder \
+  --folder-id=256 \
+  --include-subfolders=true \
+  --destination-mode=original_folder
+
+# Audit item-level restore history
+hermex-admin --config /etc/hermex/config.json backup-restores list --run-id=4
+```
+
+Named properties (`propid >= 0x8000`) are remapped by namespace/GUID/LID/name during import so calendar appointments, contacts, tasks, and custom internet headers remain intact even across different mailbox stores.
+
+---
+
 ## Admin UI & MCP Tools
 
-- **Admin Panel**: Navigate to **System -> Backups** (`/admin/ui/backups`) to create/test storage targets, manage scheduled policies, trigger immediate runs, and run remote SHA-256 / AEAD verification checks. Secret fields are always masked on read and preserved unless explicitly cleared.
-- **MCP Control Plane** (`tierSystemRead` / `tierSystemWrite`): `list_backup_targets`, `create_backup_target`, `update_backup_target`, `delete_backup_target`, `test_backup_target`, `list_backup_objects`, `delete_backup_object`, `list_backup_policies`, `create_backup_policy`, `update_backup_policy`, `delete_backup_policy`, `run_backup_policy`, `list_backup_runs`, and `verify_backup_run`.
+- **Admin Panel**: Navigate to **System -> Backups** (`/admin/ui/backups`) to create/test storage targets, manage scheduled policies and `drill_mode`, trigger immediate runs and isolated restore drills, browse archive items/folders, run item-level restores, and review audit logs. Secret fields are always masked on read and preserved unless explicitly cleared.
+- **MCP Control Plane** (`BackupOperator` / `SystemAdmin` / `SystemAdminRO`): `list_backup_targets`, `create_backup_target`, `update_backup_target`, `delete_backup_target`, `test_backup_target`, `list_backup_objects`, `delete_backup_object`, `list_backup_policies`, `create_backup_policy`, `update_backup_policy`, `delete_backup_policy`, `run_backup_policy`, `list_backup_runs`, `verify_backup_run`, `list_backup_drills`, `show_backup_drill`, `run_backup_drill`, `list_backup_run_mailboxes`, `browse_backup_run`, `restore_backup_items`, and `list_backup_item_restores`.
 
 ---
 

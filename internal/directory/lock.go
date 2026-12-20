@@ -52,6 +52,8 @@ const (
 	// LockBackupScheduler guards the scheduled backup loop so only one admin
 	// pod runs a due backup policy at a time.
 	LockBackupScheduler = "hermex_backup_scheduler"
+	// LockBackupDrill guards scheduled isolated restore drills across admin pods.
+	LockBackupDrill = "hermex_backup_drill"
 	// LockMRMSweep guards the Messaging Records Management assistant loop.
 	LockMRMSweep = "hermex_mrm_sweep"
 	// LockEDiscoveryCleanup guards expired legal export artifact pruning.

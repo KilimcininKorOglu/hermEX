@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"hermex/internal/authlimit"
+	"hermex/internal/backup"
 	"hermex/internal/cluster"
 	"hermex/internal/directory"
 	"hermex/internal/easpolicy"
@@ -512,6 +513,7 @@ type Directory interface {
 	CreateBackupPolicy(p directory.BackupPolicy) (int64, error)
 	UpdateBackupPolicy(p directory.BackupPolicy) (bool, error)
 	UpdateBackupPolicyScheduleState(id, nextRunAt, lastRunAt int64, status, errMsg string) error
+	UpdateBackupPolicyDrillState(id, nextRunAt, lastRunAt int64, status, errMsg string) error
 	DeleteBackupPolicy(id int64) (bool, error)
 	InsertBackupRun(r directory.BackupRun) (int64, error)
 	FinishBackupRun(r directory.BackupRun) error
@@ -520,6 +522,13 @@ type Directory interface {
 	ListBackupRuns(f directory.BackupRunFilter) ([]directory.BackupRun, error)
 	GetBackupRun(id int64) (directory.BackupRun, bool, error)
 	CountFailedBackupRunsSince(sinceUnix int64) (int64, error)
+	InsertBackupRestoreDrill(dr directory.BackupRestoreDrill) (int64, error)
+	FinishBackupRestoreDrill(dr directory.BackupRestoreDrill) error
+	ListBackupRestoreDrills(f directory.BackupDrillFilter) ([]directory.BackupRestoreDrill, error)
+	GetBackupRestoreDrill(id int64) (directory.BackupRestoreDrill, bool, error)
+	CountFailedBackupDrillsSince(sinceUnix int64) (int64, error)
+	InsertBackupItemRestore(rec directory.BackupItemRestore) (int64, error)
+	ListBackupItemRestores(f directory.BackupItemRestoreFilter) ([]directory.BackupItemRestore, error)
 	GetBackupStats() (directory.BackupStats, error)
 	ListRetentionTags() ([]directory.RetentionTag, error)
 	GetRetentionTag(id int64) (directory.RetentionTag, bool, error)
@@ -818,10 +827,27 @@ type EDiscoveryController interface {
 	CancelExport(id int64)
 }
 
-// BackupExecutor runs scheduled backup policies on demand and verifies remote artifacts.
+// BackupItemRestoreRequest defines an API/UI/MCP granular item or folder restore operation.
+type BackupItemRestoreRequest struct {
+	SourceMailbox     string  `json:"source_mailbox"`
+	TargetMailbox     string  `json:"target_mailbox,omitempty"`
+	Mode              string  `json:"mode"`
+	FolderID          int64   `json:"folder_id,omitempty"`
+	IncludeSubfolders bool    `json:"include_subfolders,omitempty"`
+	MessageIDs        []int64 `json:"message_ids,omitempty"`
+	DestinationMode   string  `json:"destination_mode,omitempty"`
+	DestinationFolder string  `json:"destination_folder,omitempty"`
+	SkipDuplicates    *bool   `json:"skip_duplicates,omitempty"`
+}
+
+// BackupExecutor runs scheduled backup policies, isolated restore drills, and item-level restores.
 type BackupExecutor interface {
 	RunPolicy(ctx context.Context, policyID int64, triggerKind string) (directory.BackupRun, error)
 	VerifyRun(ctx context.Context, runID int64) (bool, string, error)
+	RunRestoreDrill(ctx context.Context, runID int64, triggerKind string) (directory.BackupRestoreDrill, error)
+	InspectRunMailboxes(ctx context.Context, runID int64) ([]backup.BackupMailboxEntry, error)
+	BrowseRunMailbox(ctx context.Context, runID int64, mailbox string, folderID int64, kind, query string, limit int) (backup.BackupBrowseResult, error)
+	RestoreRunItems(ctx context.Context, runID int64, actor string, req BackupItemRestoreRequest) (directory.BackupItemRestore, error)
 }
 
 // SetBackupExecutor attaches the backup runner implementation used for run-now and verify actions.

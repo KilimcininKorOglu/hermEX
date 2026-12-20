@@ -33,6 +33,7 @@ const (
 	MetricMailboxFailuresRecent     = "mailbox_failures_recent"
 	MetricAVErrorsRecent            = "av_errors_recent"
 	MetricBackupFailuresRecent      = "backup_failures_recent"
+	MetricBackupDrillFailuresRecent = "backup_drill_failures_recent"
 	MetricBackupLastSuccessAgeHours = "backup_last_success_age_hours"
 )
 
@@ -49,6 +50,7 @@ func AllMetrics() []string {
 		MetricMailboxFailuresRecent,
 		MetricAVErrorsRecent,
 		MetricBackupFailuresRecent,
+		MetricBackupDrillFailuresRecent,
 		MetricBackupLastSuccessAgeHours,
 	}
 }

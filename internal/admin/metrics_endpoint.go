@@ -391,6 +391,10 @@ func backupGaugeFamilies(st directory.BackupStats) []*dto.MetricFamily {
 	if st.LastFinishedStatus == "succeeded" || st.LastFinishedStatus == "pruned" || st.LastFinishedStatus == "" {
 		statusOK = 1.0
 	}
+	drillOK := 0.0
+	if st.LastDrillStatus == "passed" || st.LastDrillStatus == "" {
+		drillOK = 1.0
+	}
 	return []*dto.MetricFamily{
 		observability.BuildGaugeFamily("hermex_backup_targets_enabled", "Number of enabled backup storage targets.",
 			[]observability.GaugeSample{{Value: float64(st.TargetsEnabled)}}),
@@ -402,6 +406,12 @@ func backupGaugeFamilies(st directory.BackupStats) []*dto.MetricFamily {
 			[]observability.GaugeSample{{Value: statusOK}}),
 		observability.BuildGaugeFamily("hermex_backup_last_size_bytes", "Artifact size in bytes of the latest successful backup run.",
 			[]observability.GaugeSample{{Value: float64(st.LastSuccessSizeBytes)}}),
+		observability.BuildGaugeFamily("hermex_backup_drill_last_timestamp_seconds", "Unix timestamp of the latest finished backup restore drill.",
+			[]observability.GaugeSample{{Value: float64(st.LastDrillAt)}}),
+		observability.BuildGaugeFamily("hermex_backup_drill_last_status", "Outcome of the latest finished backup restore drill (1=passed, 0=failed).",
+			[]observability.GaugeSample{{Value: drillOK}}),
+		observability.BuildGaugeFamily("hermex_backup_drill_last_duration_seconds", "Duration in seconds of the latest finished backup restore drill.",
+			[]observability.GaugeSample{{Value: float64(st.LastDrillDurationMs) / 1000.0}}),
 	}
 }
 

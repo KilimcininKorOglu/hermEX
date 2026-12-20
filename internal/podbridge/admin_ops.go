@@ -132,6 +132,7 @@ func (h *Handler) buildStoreDispatch() map[string]func(*objectstore.Store, Admin
 		"convert_rules_to_sieve": storeConvertRulesToSieve,
 		"convert_sieve_to_rules": storeConvertSieveToRules,
 		"storage_analytics":      storeStorageAnalytics,
+		"import_restore_bundle":  storeImportRestoreBundle,
 	}
 }
 
@@ -427,6 +428,21 @@ func storeConvertSieveToRules(st *objectstore.Store, req AdminStoreReq) (AdminSt
 		return AdminStoreResp{}, err
 	}
 	return resp, nil
+}
+
+func storeImportRestoreBundle(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	if req.RestoreBundle == nil {
+		return AdminStoreResp{}, errors.New("missing restore_bundle")
+	}
+	var opts objectstore.ItemRestoreOptions
+	if req.RestoreOpts != nil {
+		opts = *req.RestoreOpts
+	}
+	out, err := st.ImportRestoreBundle(*req.RestoreBundle, opts)
+	if err != nil {
+		return AdminStoreResp{}, err
+	}
+	return AdminStoreResp{RestoreOutcome: &out}, nil
 }
 
 func (h *Handler) handleAdminQuarantine(w http.ResponseWriter, r *http.Request) {

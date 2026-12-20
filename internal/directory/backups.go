@@ -54,28 +54,33 @@ type BackupTarget struct {
 
 // BackupPolicy defines what to back up, how often, and retention pruning rules.
 type BackupPolicy struct {
-	ID             int64  `json:"id"`
-	Name           string `json:"name"`
-	TargetID       int64  `json:"target_id"`
-	Scope          string `json:"scope"`
-	IncludeLogs    bool   `json:"include_logs"`
-	Compression    string `json:"compression"`
-	SchedulePreset string `json:"schedule_preset"`
-	CronExpr       string `json:"cron_expr"`
-	Timezone       string `json:"timezone"`
-	RetentionMode  string `json:"retention_mode"`
-	RetainCount    int    `json:"retain_count"`
-	RetainDays     int    `json:"retain_days"`
-	GFSDaily       int    `json:"gfs_daily"`
-	GFSWeekly      int    `json:"gfs_weekly"`
-	GFSMonthly     int    `json:"gfs_monthly"`
-	Enabled        bool   `json:"enabled"`
-	NextRunAt      int64  `json:"next_run_at"`
-	LastRunAt      int64  `json:"last_run_at"`
-	LastStatus     string `json:"last_status"`
-	LastError      string `json:"last_error"`
-	CreatedAt      int64  `json:"created_at"`
-	UpdatedAt      int64  `json:"updated_at"`
+	ID              int64  `json:"id"`
+	Name            string `json:"name"`
+	TargetID        int64  `json:"target_id"`
+	Scope           string `json:"scope"`
+	IncludeLogs     bool   `json:"include_logs"`
+	Compression     string `json:"compression"`
+	SchedulePreset  string `json:"schedule_preset"`
+	CronExpr        string `json:"cron_expr"`
+	Timezone        string `json:"timezone"`
+	RetentionMode   string `json:"retention_mode"`
+	RetainCount     int    `json:"retain_count"`
+	RetainDays      int    `json:"retain_days"`
+	GFSDaily        int    `json:"gfs_daily"`
+	GFSWeekly       int    `json:"gfs_weekly"`
+	GFSMonthly      int    `json:"gfs_monthly"`
+	Enabled         bool   `json:"enabled"`
+	NextRunAt       int64  `json:"next_run_at"`
+	LastRunAt       int64  `json:"last_run_at"`
+	LastStatus      string `json:"last_status"`
+	LastError       string `json:"last_error"`
+	DrillMode       string `json:"drill_mode"`
+	DrillNextRunAt  int64  `json:"drill_next_run_at"`
+	DrillLastRunAt  int64  `json:"drill_last_run_at"`
+	DrillLastStatus string `json:"drill_last_status"`
+	DrillLastError  string `json:"drill_last_error"`
+	CreatedAt       int64  `json:"created_at"`
+	UpdatedAt       int64  `json:"updated_at"`
 }
 
 // BackupRun records one scheduled or manual backup attempt and remote verification state.
@@ -110,6 +115,66 @@ type BackupRunFilter struct {
 	Limit    int
 }
 
+// BackupRestoreDrill records one isolated verification drill against a backup artifact.
+type BackupRestoreDrill struct {
+	ID                   int64  `json:"id"`
+	RunID                int64  `json:"run_id"`
+	PolicyID             int64  `json:"policy_id"`
+	PolicyName           string `json:"policy_name"`
+	TargetID             int64  `json:"target_id"`
+	TargetName           string `json:"target_name"`
+	Scope                string `json:"scope"`
+	TriggerKind          string `json:"trigger_kind"`
+	Status               string `json:"status"`
+	DBChecked            bool   `json:"db_checked"`
+	DBTablesVerified     int    `json:"db_tables_verified"`
+	DBRowsVerified       int64  `json:"db_rows_verified"`
+	MailboxesChecked     int    `json:"mailboxes_checked"`
+	MailboxesPassed      int    `json:"mailboxes_passed"`
+	FoldersChecked       int    `json:"folders_checked"`
+	ItemsChecked         int    `json:"items_checked"`
+	CalendarItemsChecked int    `json:"calendar_items_checked"`
+	DurationMs           int64  `json:"duration_ms"`
+	SummaryJSON          string `json:"summary_json"`
+	ErrorMessage         string `json:"error_message"`
+	StartedAt            int64  `json:"started_at"`
+	FinishedAt           int64  `json:"finished_at"`
+}
+
+// BackupDrillFilter filters restore drill history queries.
+type BackupDrillFilter struct {
+	PolicyID int64
+	RunID    int64
+	Status   string
+	Limit    int
+}
+
+// BackupItemRestore records one granular item or folder restore execution.
+type BackupItemRestore struct {
+	ID                int64  `json:"id"`
+	RunID             int64  `json:"run_id"`
+	SourceMailbox     string `json:"source_mailbox"`
+	TargetMailbox     string `json:"target_mailbox"`
+	RestoreMode       string `json:"restore_mode"`
+	DestinationMode   string `json:"destination_mode"`
+	DestinationFolder string `json:"destination_folder"`
+	RequestedCount    int    `json:"requested_count"`
+	RestoredCount     int    `json:"restored_count"`
+	SkippedCount      int    `json:"skipped_count"`
+	FailedCount       int    `json:"failed_count"`
+	Actor             string `json:"actor"`
+	Status            string `json:"status"`
+	ErrorMessage      string `json:"error_message"`
+	CreatedAt         int64  `json:"created_at"`
+}
+
+// BackupItemRestoreFilter filters granular restore history queries.
+type BackupItemRestoreFilter struct {
+	RunID         int64
+	TargetMailbox string
+	Limit         int
+}
+
 // BackupStats summarizes backup health for Prometheus gauges and alert evaluation.
 type BackupStats struct {
 	TargetsTotal         int64
@@ -120,6 +185,9 @@ type BackupStats struct {
 	LastFinishedAt       int64
 	LastFinishedStatus   string
 	LastSuccessSizeBytes int64
+	LastDrillAt          int64
+	LastDrillStatus      string
+	LastDrillDurationMs  int64
 }
 
 type wrappedTargetSecrets struct {
@@ -140,7 +208,18 @@ const backupTargetSelectCols = `id, name, kind, enabled,
 const backupPolicySelectCols = `id, name, target_id, scope, include_logs, compression,
 	schedule_preset, cron_expr, timezone, retention_mode,
 	retain_count, retain_days, gfs_daily, gfs_weekly, gfs_monthly,
-	enabled, next_run_at, last_run_at, last_status, last_error, created_at, updated_at`
+	enabled, next_run_at, last_run_at, last_status, last_error,
+	drill_mode, drill_next_run_at, drill_last_run_at, drill_last_status, drill_last_error,
+	created_at, updated_at`
+
+const backupDrillSelectCols = `id, run_id, policy_id, policy_name, target_id, target_name, scope, trigger_kind, status,
+	db_checked, db_tables_verified, db_rows_verified,
+	mailboxes_checked, mailboxes_passed, folders_checked, items_checked, calendar_items_checked,
+	duration_ms, summary_json, error_message, started_at, finished_at`
+
+const backupItemRestoreSelectCols = `id, run_id, source_mailbox, target_mailbox, restore_mode,
+	destination_mode, destination_folder, requested_count, restored_count, skipped_count, failed_count,
+	actor, status, error_message, created_at`
 
 const backupRunSelectCols = `id, policy_id, policy_name, target_id, target_name, scope, trigger_kind, status,
 	object_key, manifest_key, sha256, size_bytes, encrypted, compression,
@@ -367,6 +446,7 @@ func normalizeBackupPolicy(p BackupPolicy) (BackupPolicy, error) {
 	p.CronExpr = strings.TrimSpace(p.CronExpr)
 	p.Timezone = strings.TrimSpace(p.Timezone)
 	p.RetentionMode = strings.ToLower(strings.TrimSpace(p.RetentionMode))
+	p.DrillMode = strings.ToLower(strings.TrimSpace(p.DrillMode))
 	if p.Name == "" || p.TargetID <= 0 {
 		return p, errors.New("directory: backup policy name and target_id are required")
 	}
@@ -390,6 +470,9 @@ func applyPolicyDefaults(p *BackupPolicy) {
 	if p.RetentionMode == "" {
 		p.RetentionMode = "count_days"
 	}
+	if p.DrillMode == "" {
+		p.DrillMode = "disabled"
+	}
 }
 
 func scanBackupPolicy(row interface{ Scan(...any) error }) (BackupPolicy, error) {
@@ -399,7 +482,9 @@ func scanBackupPolicy(row interface{ Scan(...any) error }) (BackupPolicy, error)
 		&p.ID, &p.Name, &p.TargetID, &p.Scope, &incLogs, &p.Compression,
 		&p.SchedulePreset, &p.CronExpr, &p.Timezone, &p.RetentionMode,
 		&p.RetainCount, &p.RetainDays, &p.GFSDaily, &p.GFSWeekly, &p.GFSMonthly,
-		&en, &p.NextRunAt, &p.LastRunAt, &p.LastStatus, &p.LastError, &p.CreatedAt, &p.UpdatedAt,
+		&en, &p.NextRunAt, &p.LastRunAt, &p.LastStatus, &p.LastError,
+		&p.DrillMode, &p.DrillNextRunAt, &p.DrillLastRunAt, &p.DrillLastStatus, &p.DrillLastError,
+		&p.CreatedAt, &p.UpdatedAt,
 	)
 	if err != nil {
 		return BackupPolicy{}, err
@@ -441,12 +526,14 @@ func (d *SQLDirectory) CreateBackupPolicy(p BackupPolicy) (int64, error) {
 			name, target_id, scope, include_logs, compression,
 			schedule_preset, cron_expr, timezone, retention_mode,
 			retain_count, retain_days, gfs_daily, gfs_weekly, gfs_monthly,
-			enabled, next_run_at, last_run_at, last_status, last_error, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '', '', ?, ?)`,
+			enabled, next_run_at, last_run_at, last_status, last_error,
+			drill_mode, drill_next_run_at, drill_last_run_at, drill_last_status, drill_last_error,
+			created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '', '', ?, ?, 0, '', '', ?, ?)`,
 		clean.Name, clean.TargetID, clean.Scope, boolInt(clean.IncludeLogs), clean.Compression,
 		clean.SchedulePreset, clean.CronExpr, clean.Timezone, clean.RetentionMode,
 		clean.RetainCount, clean.RetainDays, clean.GFSDaily, clean.GFSWeekly, clean.GFSMonthly,
-		boolInt(clean.Enabled), clean.NextRunAt, now, now,
+		boolInt(clean.Enabled), clean.NextRunAt, clean.DrillMode, clean.DrillNextRunAt, now, now,
 	)
 	if err != nil {
 		return 0, err
@@ -454,7 +541,7 @@ func (d *SQLDirectory) CreateBackupPolicy(p BackupPolicy) (int64, error) {
 	return res.LastInsertId()
 }
 
-// UpdateBackupPolicy updates policy schedule, scope, and retention configuration.
+// UpdateBackupPolicy updates policy schedule, scope, drill mode, and retention configuration.
 func (d *SQLDirectory) UpdateBackupPolicy(p BackupPolicy) (bool, error) {
 	clean, err := normalizeBackupPolicy(p)
 	if err != nil {
@@ -465,13 +552,20 @@ func (d *SQLDirectory) UpdateBackupPolicy(p BackupPolicy) (bool, error) {
 			name=?, target_id=?, scope=?, include_logs=?, compression=?,
 			schedule_preset=?, cron_expr=?, timezone=?, retention_mode=?,
 			retain_count=?, retain_days=?, gfs_daily=?, gfs_weekly=?, gfs_monthly=?,
-			enabled=?, next_run_at=?, updated_at=?
+			enabled=?, next_run_at=?, drill_mode=?, drill_next_run_at=?, updated_at=?
 		 WHERE id=?`,
 		clean.Name, clean.TargetID, clean.Scope, boolInt(clean.IncludeLogs), clean.Compression,
 		clean.SchedulePreset, clean.CronExpr, clean.Timezone, clean.RetentionMode,
 		clean.RetainCount, clean.RetainDays, clean.GFSDaily, clean.GFSWeekly, clean.GFSMonthly,
-		boolInt(clean.Enabled), clean.NextRunAt, time.Now().Unix(), clean.ID,
+		boolInt(clean.Enabled), clean.NextRunAt, clean.DrillMode, clean.DrillNextRunAt, time.Now().Unix(), clean.ID,
 	)
+}
+
+// UpdateBackupPolicyDrillState advances drill_next_run_at and last drill outcome fields.
+func (d *SQLDirectory) UpdateBackupPolicyDrillState(id, nextRunAt, lastRunAt int64, status, errMsg string) error {
+	return execNoRes(d.db, context.Background(),
+		`UPDATE backup_policies SET drill_next_run_at=?, drill_last_run_at=?, drill_last_status=?, drill_last_error=?, updated_at=? WHERE id=?`,
+		nextRunAt, lastRunAt, status, truncateErr(errMsg, 500), time.Now().Unix(), id)
 }
 
 // UpdateBackupPolicyScheduleState advances next_run_at and last run outcome fields.
@@ -637,7 +731,196 @@ func (d *SQLDirectory) fillLastBackupRunStats(st *BackupStats) error {
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
+	row3 := d.db.QueryRow(`SELECT finished_at, status, duration_ms FROM backup_restore_drills WHERE finished_at > 0 ORDER BY finished_at DESC, id DESC LIMIT 1`)
+	err = row3.Scan(&st.LastDrillAt, &st.LastDrillStatus, &st.LastDrillDurationMs)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
 	return nil
+}
+
+func scanBackupRestoreDrill(row interface{ Scan(...any) error }) (BackupRestoreDrill, error) {
+	var dr BackupRestoreDrill
+	var dbChecked int
+	err := row.Scan(
+		&dr.ID, &dr.RunID, &dr.PolicyID, &dr.PolicyName, &dr.TargetID, &dr.TargetName, &dr.Scope, &dr.TriggerKind, &dr.Status,
+		&dbChecked, &dr.DBTablesVerified, &dr.DBRowsVerified,
+		&dr.MailboxesChecked, &dr.MailboxesPassed, &dr.FoldersChecked, &dr.ItemsChecked, &dr.CalendarItemsChecked,
+		&dr.DurationMs, &dr.SummaryJSON, &dr.ErrorMessage, &dr.StartedAt, &dr.FinishedAt,
+	)
+	if err != nil {
+		return BackupRestoreDrill{}, err
+	}
+	dr.DBChecked = dbChecked != 0
+	return dr, nil
+}
+
+// InsertBackupRestoreDrill records the start of an isolated backup restore drill.
+func (d *SQLDirectory) InsertBackupRestoreDrill(dr BackupRestoreDrill) (int64, error) {
+	summary := strings.TrimSpace(dr.SummaryJSON)
+	if summary == "" {
+		summary = "{}"
+	}
+	res, err := d.db.Exec(
+		`INSERT INTO backup_restore_drills (
+			run_id, policy_id, policy_name, target_id, target_name, scope, trigger_kind, status,
+			summary_json, started_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		dr.RunID, dr.PolicyID, dr.PolicyName, dr.TargetID, dr.TargetName, dr.Scope, dr.TriggerKind, dr.Status,
+		summary, dr.StartedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+// FinishBackupRestoreDrill records final verification counters and status for a drill.
+func (d *SQLDirectory) FinishBackupRestoreDrill(dr BackupRestoreDrill) error {
+	summary := strings.TrimSpace(dr.SummaryJSON)
+	if summary == "" {
+		summary = "{}"
+	}
+	return execNoRes(d.db, context.Background(),
+		`UPDATE backup_restore_drills SET
+			status=?, db_checked=?, db_tables_verified=?, db_rows_verified=?,
+			mailboxes_checked=?, mailboxes_passed=?, folders_checked=?, items_checked=?, calendar_items_checked=?,
+			duration_ms=?, summary_json=?, error_message=?, finished_at=?
+		 WHERE id=?`,
+		dr.Status, boolInt(dr.DBChecked), dr.DBTablesVerified, dr.DBRowsVerified,
+		dr.MailboxesChecked, dr.MailboxesPassed, dr.FoldersChecked, dr.ItemsChecked, dr.CalendarItemsChecked,
+		dr.DurationMs, summary, truncateErr(dr.ErrorMessage, 500), dr.FinishedAt, dr.ID,
+	)
+}
+
+// MarkStaleBackupDrillsFailed closes any 'running' drills abandoned by a restart.
+func (d *SQLDirectory) MarkStaleBackupDrillsFailed(finishedAt int64) (int64, error) {
+	res, err := d.db.Exec(
+		`UPDATE backup_restore_drills SET status='failed', error_message='interrupted by admin restart', finished_at=? WHERE status='running'`,
+		finishedAt)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// ListBackupRestoreDrills returns restore drills matching optional filters newest first.
+func (d *SQLDirectory) ListBackupRestoreDrills(f BackupDrillFilter) ([]BackupRestoreDrill, error) {
+	limit := f.Limit
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	query, args := buildBackupDrillsQuery(f, limit)
+	return queryRows(d.db, query, args, func(rows *sql.Rows) (BackupRestoreDrill, error) {
+		return scanBackupRestoreDrill(rows)
+	})
+}
+
+func buildBackupDrillsQuery(f BackupDrillFilter, limit int) (string, []any) {
+	var conds []string
+	var args []any
+	if f.PolicyID > 0 {
+		conds = append(conds, `policy_id = ?`)
+		args = append(args, f.PolicyID)
+	}
+	if f.RunID > 0 {
+		conds = append(conds, `run_id = ?`)
+		args = append(args, f.RunID)
+	}
+	if strings.TrimSpace(f.Status) != "" {
+		conds = append(conds, `status = ?`)
+		args = append(args, strings.TrimSpace(f.Status))
+	}
+	where := ""
+	if len(conds) > 0 {
+		where = ` WHERE ` + strings.Join(conds, ` AND `)
+	}
+	args = append(args, limit)
+	return `SELECT ` + backupDrillSelectCols + ` FROM backup_restore_drills` + where + ` ORDER BY id DESC LIMIT ?`, args
+}
+
+// GetBackupRestoreDrill loads a single restore drill by ID.
+func (d *SQLDirectory) GetBackupRestoreDrill(id int64) (BackupRestoreDrill, bool, error) {
+	row := d.db.QueryRow(`SELECT `+backupDrillSelectCols+` FROM backup_restore_drills WHERE id = ?`, id)
+	dr, err := scanBackupRestoreDrill(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return BackupRestoreDrill{}, false, nil
+	}
+	if err != nil {
+		return BackupRestoreDrill{}, false, err
+	}
+	return dr, true, nil
+}
+
+// CountFailedBackupDrillsSince counts failed restore drills finished at or after sinceUnix.
+func (d *SQLDirectory) CountFailedBackupDrillsSince(sinceUnix int64) (int64, error) {
+	var n int64
+	err := d.db.QueryRow(`SELECT COUNT(*) FROM backup_restore_drills WHERE status = 'failed' AND finished_at >= ?`, sinceUnix).Scan(&n)
+	return n, err
+}
+
+func scanBackupItemRestore(row interface{ Scan(...any) error }) (BackupItemRestore, error) {
+	var rec BackupItemRestore
+	err := row.Scan(
+		&rec.ID, &rec.RunID, &rec.SourceMailbox, &rec.TargetMailbox, &rec.RestoreMode,
+		&rec.DestinationMode, &rec.DestinationFolder, &rec.RequestedCount, &rec.RestoredCount,
+		&rec.SkippedCount, &rec.FailedCount, &rec.Actor, &rec.Status, &rec.ErrorMessage, &rec.CreatedAt,
+	)
+	if err != nil {
+		return BackupItemRestore{}, err
+	}
+	return rec, nil
+}
+
+// InsertBackupItemRestore records one item-level or folder restore operation.
+func (d *SQLDirectory) InsertBackupItemRestore(rec BackupItemRestore) (int64, error) {
+	createdAt := rec.CreatedAt
+	if createdAt <= 0 {
+		createdAt = time.Now().UTC().Unix()
+	}
+	res, err := d.db.Exec(
+		`INSERT INTO backup_item_restores (
+			run_id, source_mailbox, target_mailbox, restore_mode,
+			destination_mode, destination_folder, requested_count, restored_count,
+			skipped_count, failed_count, actor, status, error_message, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		rec.RunID, strings.TrimSpace(rec.SourceMailbox), strings.TrimSpace(rec.TargetMailbox),
+		strings.TrimSpace(rec.RestoreMode), strings.TrimSpace(rec.DestinationMode),
+		strings.TrimSpace(rec.DestinationFolder), rec.RequestedCount, rec.RestoredCount,
+		rec.SkippedCount, rec.FailedCount, strings.TrimSpace(rec.Actor),
+		strings.TrimSpace(rec.Status), truncateErr(rec.ErrorMessage, 500), createdAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+// ListBackupItemRestores returns item-level restore history rows newest first.
+func (d *SQLDirectory) ListBackupItemRestores(f BackupItemRestoreFilter) ([]BackupItemRestore, error) {
+	limit := f.Limit
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	var conds []string
+	var args []any
+	if f.RunID > 0 {
+		conds = append(conds, `run_id = ?`)
+		args = append(args, f.RunID)
+	}
+	if strings.TrimSpace(f.TargetMailbox) != "" {
+		conds = append(conds, `target_mailbox = ?`)
+		args = append(args, strings.TrimSpace(f.TargetMailbox))
+	}
+	where := ""
+	if len(conds) > 0 {
+		where = ` WHERE ` + strings.Join(conds, ` AND `)
+	}
+	args = append(args, limit)
+	query := `SELECT ` + backupItemRestoreSelectCols + ` FROM backup_item_restores` + where + ` ORDER BY id DESC LIMIT ?`
+	return queryRows(d.db, query, args, func(rows *sql.Rows) (BackupItemRestore, error) {
+		return scanBackupItemRestore(rows)
+	})
 }
 
 func truncateErr(s string, max int) string {

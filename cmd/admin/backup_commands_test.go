@@ -170,3 +170,25 @@ func TestPureGoDumpRunnerFallbackRequiresDBHandle(t *testing.T) {
 		t.Fatal("expected error when both mariadb-dump binary and db handle are nil")
 	}
 }
+
+func TestDrillAndRestoreItemCLICommands(t *testing.T) {
+	for _, name := range []string{"backup-drills", "backup-browse", "backup-restores", "restore-item"} {
+		if _, ok := lookup(name); !ok {
+			t.Fatalf("command %q not registered", name)
+		}
+	}
+	opts, err := parseRestoreItemCLIOpts([]string{
+		"--run-id=7", "--source-mailbox=alice@example.com", "--target-mailbox=bob@example.com",
+		"--mode=items", "--message-ids=10,20", "--destination-mode=recovery_folder",
+		"--destination-folder=RestoredTest", "--skip-duplicates=true",
+	})
+	if err != nil {
+		t.Fatalf("parseRestoreItemCLIOpts: %v", err)
+	}
+	if opts.runID != 7 || opts.req.TargetMailbox != "bob@example.com" || len(opts.req.MessageIDs) != 2 {
+		t.Fatalf("unexpected opts: %+v", opts)
+	}
+	if _, err := parseRestoreItemCLIOpts([]string{"--source-mailbox=alice@example.com"}); err == nil {
+		t.Fatal("expected error when neither --run-id nor --archive is set")
+	}
+}

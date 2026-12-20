@@ -236,6 +236,8 @@
     "backupTargets": "the backup targets",
     "backupPolicies": "the backup policies",
     "backupRuns": "the backup run history",
+    "backupDrills": "the restore drill history",
+    "backupRestores": "the item-level restore history",
     "mrmTags": "the MRM retention tags",
     "mrmPolicies": "the MRM retention policies",
     "mrmSettings": "the MRM settings",

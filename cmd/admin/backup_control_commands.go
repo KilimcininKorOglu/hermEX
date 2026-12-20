@@ -51,6 +51,27 @@ var backupControlCommands = []command{
 		minArgs: 4, maxArgs: 4,
 		run: runBackupDecryptCLI,
 	},
+	{
+		name:    "backup-drills",
+		args:    "<list|show|run> [args]...",
+		note:    "list, inspect, or run isolated backup restore drills",
+		minArgs: 2, maxArgs: 0,
+		run: runBackupDrillsCLI,
+	},
+	{
+		name:    "backup-browse",
+		args:    "<run-id> [options]...",
+		note:    "inspect mailboxes, folders, and mail/PIM items inside a backup run archive",
+		minArgs: 2, maxArgs: 0,
+		run: runBackupBrowseCLI,
+	},
+	{
+		name:    "backup-restores",
+		args:    "<list> [options]...",
+		note:    "list item-level and folder restore audit records",
+		minArgs: 2, maxArgs: 0,
+		run: runBackupRestoresCLI,
+	},
 }
 
 func init() {
@@ -371,6 +392,13 @@ func finalizePolicyScheduleCLI(p *directory.BackupPolicy) {
 		log.Fatalf("hermex-admin: invalid schedule: %v", err)
 	}
 	p.CronExpr = expr
+	if p.DrillMode == "" {
+		p.DrillMode = backup.DrillDisabled
+	}
+	if !backup.ValidDrillMode(p.DrillMode) {
+		log.Fatalf("hermex-admin: invalid --drill-mode %q", p.DrillMode)
+	}
+	p.DrillNextRunAt = backup.ComputeNextDrillRun(p.DrillMode, time.Now().UTC())
 	nextAt, err := backup.ComputeNextRun(*p, time.Now().UTC())
 	if err != nil {
 		log.Fatalf("hermex-admin: compute next run: %v", err)
@@ -399,6 +427,7 @@ func policyStringMap(p *directory.BackupPolicy) map[string]*string {
 		"--cron":           &p.CronExpr,
 		"--timezone":       &p.Timezone,
 		"--retention-mode": &p.RetentionMode,
+		"--drill-mode":     &p.DrillMode,
 	}
 }
 
@@ -456,7 +485,7 @@ func cliRunBackupPolicy(c *cmdContext, args []string) {
 		log.Fatal("hermex-admin: backup-policies run <policy-id>")
 	}
 	id := parseBackupCLIID("backup-policies run", args[0])
-	exec := newAdminBackupExecutor(c.dir, c.db, c.cfg, c.router, c.bridge)
+	exec := newAdminBackupExecutor(c.dir, c.db, c.cfg, c.router, c.bridge, c.mailboxStore())
 	run, err := exec.RunPolicy(context.Background(), id, "manual")
 	if err != nil {
 		log.Fatalf("hermex-admin: backup-policies run: %v", err)
@@ -598,4 +627,158 @@ func parseCLIBoolInto(raw string, dst *bool) error {
 
 func printCLIBackupJSON(v any) {
 	printCLIJSON(v)
+}
+
+func runBackupDrillsCLI(c *cmdContext) {
+	sub := c.args[1]
+	rest := c.args[2:]
+	switch sub {
+	case "list":
+		cliListBackupDrills(c, rest)
+	case "show":
+		cliShowBackupDrill(c, rest)
+	case "run":
+		cliRunBackupDrill(c, rest)
+	default:
+		log.Fatalf("hermex-admin: backup-drills: unknown subcommand %q", sub)
+	}
+}
+
+func cliListBackupDrills(c *cmdContext, args []string) {
+	var flt directory.BackupDrillFilter
+	for _, arg := range args {
+		switch {
+		case strings.HasPrefix(arg, "--policy-id="):
+			flt.PolicyID = parseBackupCLIID("backup-drills list", strings.TrimPrefix(arg, "--policy-id="))
+		case strings.HasPrefix(arg, "--run-id="):
+			flt.RunID = parseBackupCLIID("backup-drills list", strings.TrimPrefix(arg, "--run-id="))
+		case strings.HasPrefix(arg, "--status="):
+			flt.Status = strings.TrimSpace(strings.TrimPrefix(arg, "--status="))
+		case strings.HasPrefix(arg, "--limit="):
+			lim, err := strconv.Atoi(strings.TrimPrefix(arg, "--limit="))
+			if err != nil || lim <= 0 {
+				log.Fatalf("hermex-admin: invalid --limit %q", arg)
+			}
+			flt.Limit = lim
+		default:
+			log.Fatalf("hermex-admin: backup-drills list: unknown option %q", arg)
+		}
+	}
+	drills, err := c.dir.ListBackupRestoreDrills(flt)
+	if err != nil {
+		log.Fatalf("hermex-admin: backup-drills list: %v", err)
+	}
+	printCLIBackupJSON(drills)
+}
+
+func cliShowBackupDrill(c *cmdContext, args []string) {
+	if len(args) != 1 {
+		log.Fatal("hermex-admin: backup-drills show <drill-id>")
+	}
+	id := parseBackupCLIID("backup-drills show", args[0])
+	dr, ok, err := c.dir.GetBackupRestoreDrill(id)
+	if err != nil || !ok {
+		log.Fatalf("hermex-admin: backup-drills show: drill %d not found (err=%v)", id, err)
+	}
+	printCLIBackupJSON(dr)
+}
+
+func cliRunBackupDrill(c *cmdContext, args []string) {
+	if len(args) != 1 {
+		log.Fatal("hermex-admin: backup-drills run <run-id>")
+	}
+	id := parseBackupCLIID("backup-drills run", args[0])
+	exec := newAdminBackupExecutor(c.dir, c.db, c.cfg, c.router, c.bridge, c.mailboxStore())
+	dr, err := exec.RunRestoreDrill(context.Background(), id, "manual")
+	if err != nil {
+		log.Fatalf("hermex-admin: backup-drills run: %v (status=%s)", err, dr.Status)
+	}
+	printCLIBackupJSON(dr)
+}
+
+func runBackupBrowseCLI(c *cmdContext) {
+	runID := parseBackupCLIID("backup-browse", c.args[1])
+	var mailbox, kind, query string
+	var folderID int64
+	limit := 100
+	for _, arg := range c.args[2:] {
+		if err := applyBrowseCLIFlag(arg, &mailbox, &kind, &query, &folderID, &limit); err != nil {
+			log.Fatalf("hermex-admin: backup-browse: %v", err)
+		}
+	}
+	exec := newAdminBackupExecutor(c.dir, c.db, c.cfg, c.router, c.bridge, c.mailboxStore())
+	if mailbox == "" {
+		mbs, err := exec.InspectRunMailboxes(context.Background(), runID)
+		if err != nil {
+			log.Fatalf("hermex-admin: backup-browse mailboxes: %v", err)
+		}
+		printCLIBackupJSON(mbs)
+		return
+	}
+	res, err := exec.BrowseRunMailbox(context.Background(), runID, mailbox, folderID, kind, query, limit)
+	if err != nil {
+		log.Fatalf("hermex-admin: backup-browse: %v", err)
+	}
+	printCLIBackupJSON(res)
+}
+
+func applyBrowseCLIFlag(arg string, mailbox, kind, query *string, folderID *int64, limit *int) error {
+	k, v, ok := strings.Cut(arg, "=")
+	if !ok {
+		return fmt.Errorf("option %q must use --flag=value", arg)
+	}
+	if ptr, hit := map[string]*string{"--mailbox": mailbox, "--kind": kind, "--q": query}[k]; hit {
+		*ptr = strings.TrimSpace(v)
+		return nil
+	}
+	return applyBrowseCLIIntFlag(k, v, folderID, limit)
+}
+
+func applyBrowseCLIIntFlag(k, v string, folderID *int64, limit *int) error {
+	switch k {
+	case "--folder-id":
+		id, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+		if err != nil || id < 0 {
+			return fmt.Errorf("invalid --folder-id %q", v)
+		}
+		*folderID = id
+		return nil
+	case "--limit":
+		l, err := strconv.Atoi(strings.TrimSpace(v))
+		if err != nil || l <= 0 || l > 500 {
+			return fmt.Errorf("invalid --limit %q", v)
+		}
+		*limit = l
+		return nil
+	default:
+		return fmt.Errorf("unknown option %q", k)
+	}
+}
+
+func runBackupRestoresCLI(c *cmdContext) {
+	if c.args[1] != "list" {
+		log.Fatalf("hermex-admin: backup-restores: unknown subcommand %q", c.args[1])
+	}
+	var flt directory.BackupItemRestoreFilter
+	for _, arg := range c.args[2:] {
+		switch {
+		case strings.HasPrefix(arg, "--run-id="):
+			flt.RunID = parseBackupCLIID("backup-restores list", strings.TrimPrefix(arg, "--run-id="))
+		case strings.HasPrefix(arg, "--target="):
+			flt.TargetMailbox = strings.TrimSpace(strings.TrimPrefix(arg, "--target="))
+		case strings.HasPrefix(arg, "--limit="):
+			lim, err := strconv.Atoi(strings.TrimPrefix(arg, "--limit="))
+			if err != nil || lim <= 0 {
+				log.Fatalf("hermex-admin: invalid --limit %q", arg)
+			}
+			flt.Limit = lim
+		default:
+			log.Fatalf("hermex-admin: backup-restores list: unknown option %q", arg)
+		}
+	}
+	rows, err := c.dir.ListBackupItemRestores(flt)
+	if err != nil {
+		log.Fatalf("hermex-admin: backup-restores list: %v", err)
+	}
+	printCLIBackupJSON(rows)
 }

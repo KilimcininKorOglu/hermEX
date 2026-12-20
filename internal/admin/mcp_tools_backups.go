@@ -55,6 +55,7 @@ type mcpBackupPolicyIn struct {
 	GFSWeekly      *int   `json:"gfs_weekly,omitempty"`
 	GFSMonthly     *int   `json:"gfs_monthly,omitempty"`
 	Enabled        *bool  `json:"enabled,omitempty"`
+	DrillMode      string `json:"drill_mode,omitempty"`
 }
 
 type mcpListBackupObjectsIn struct {
@@ -73,10 +74,46 @@ type mcpListBackupRunsIn struct {
 	Limit    int    `json:"limit,omitempty"`
 }
 
+type mcpListBackupDrillsIn struct {
+	PolicyID int64  `json:"policy_id,omitempty"`
+	RunID    int64  `json:"run_id,omitempty"`
+	Status   string `json:"status,omitempty"`
+	Limit    int    `json:"limit,omitempty"`
+}
+
+type mcpBrowseBackupRunIn struct {
+	RunID    int64  `json:"run_id"`
+	Mailbox  string `json:"mailbox"`
+	FolderID int64  `json:"folder_id,omitempty"`
+	Kind     string `json:"kind,omitempty"`
+	Query    string `json:"q,omitempty"`
+	Limit    int    `json:"limit,omitempty"`
+}
+
+type mcpRestoreBackupItemsIn struct {
+	RunID             int64   `json:"run_id"`
+	SourceMailbox     string  `json:"source_mailbox"`
+	TargetMailbox     string  `json:"target_mailbox,omitempty"`
+	Mode              string  `json:"mode"`
+	FolderID          int64   `json:"folder_id,omitempty"`
+	IncludeSubfolders bool    `json:"include_subfolders,omitempty"`
+	MessageIDs        []int64 `json:"message_ids,omitempty"`
+	DestinationMode   string  `json:"destination_mode,omitempty"`
+	DestinationFolder string  `json:"destination_folder,omitempty"`
+	SkipDuplicates    *bool   `json:"skip_duplicates,omitempty"`
+}
+
+type mcpListBackupRestoresIn struct {
+	RunID         int64  `json:"run_id,omitempty"`
+	TargetMailbox string `json:"target_mailbox,omitempty"`
+	Limit         int    `json:"limit,omitempty"`
+}
+
 func (s *Server) registerBackupMCPTools(srv *mcp.Server, sess mcpSession) {
 	s.registerBackupTargetMCPTools(srv, sess)
 	s.registerBackupPolicyMCPTools(srv, sess)
 	s.registerBackupRunMCPTools(srv, sess)
+	s.registerBackupDrillAndRestoreMCPTools(srv, sess)
 }
 
 func (s *Server) registerBackupTargetMCPTools(srv *mcp.Server, sess mcpSession) {
@@ -206,4 +243,114 @@ func (s *Server) registerBackupRunMCPTools(srv *mcp.Server, sess mcpSession) {
 			}
 			return http.MethodPost, fmt.Sprintf("/admin/backups/runs/%d/verify", in.ID), nil, nil
 		})
+}
+
+func (s *Server) registerBackupDrillAndRestoreMCPTools(srv *mcp.Server, sess mcpSession) {
+	apiCallTool(s, srv, sess, tierBackupRead, false, "list_backup_drills",
+		"List automated and manual isolated backup restore drills",
+		func(in mcpListBackupDrillsIn) (string, string, any, error) {
+			q := url.Values{}
+			if in.PolicyID > 0 {
+				q.Set("policy_id", strconv.FormatInt(in.PolicyID, 10))
+			}
+			if in.RunID > 0 {
+				q.Set("run_id", strconv.FormatInt(in.RunID, 10))
+			}
+			if strings.TrimSpace(in.Status) != "" {
+				q.Set("status", strings.TrimSpace(in.Status))
+			}
+			if in.Limit > 0 {
+				q.Set("limit", strconv.Itoa(in.Limit))
+			}
+			return http.MethodGet, appendOptionalQuery("/admin/backups/drills", q), nil, nil
+		})
+	apiCallTool(s, srv, sess, tierBackupRead, false, "show_backup_drill",
+		"Inspect detailed counters and summary for one restore drill",
+		func(in mcpIDIn) (string, string, any, error) {
+			if in.ID <= 0 {
+				return "", "", nil, fmt.Errorf("id is required")
+			}
+			return http.MethodGet, fmt.Sprintf("/admin/backups/drills/%d", in.ID), nil, nil
+		})
+	apiCallTool(s, srv, sess, tierBackupWrite, true, "run_backup_drill",
+		"Run an isolated restore drill validating SQL dump and mailbox snapshots from a backup run",
+		func(in mcpIDIn) (string, string, any, error) {
+			if in.ID <= 0 {
+				return "", "", nil, fmt.Errorf("id is required")
+			}
+			return http.MethodPost, fmt.Sprintf("/admin/backups/runs/%d/drill", in.ID), nil, nil
+		})
+	s.registerBackupItemRestoreMCPTools(srv, sess)
+}
+
+func (s *Server) registerBackupItemRestoreMCPTools(srv *mcp.Server, sess mcpSession) {
+	apiCallTool(s, srv, sess, tierBackupRead, false, "list_backup_run_mailboxes",
+		"List mailbox snapshots contained in a backup run archive",
+		func(in mcpIDIn) (string, string, any, error) {
+			if in.ID <= 0 {
+				return "", "", nil, fmt.Errorf("id is required")
+			}
+			return http.MethodGet, fmt.Sprintf("/admin/backups/runs/%d/mailboxes", in.ID), nil, nil
+		})
+	apiCallTool(s, srv, sess, tierBackupRead, false, "browse_backup_run",
+		"Browse folders and mail, calendar, contact, task, or note items inside a backup run mailbox",
+		func(in mcpBrowseBackupRunIn) (string, string, any, error) {
+			if in.RunID <= 0 || strings.TrimSpace(in.Mailbox) == "" {
+				return "", "", nil, fmt.Errorf("run_id and mailbox are required")
+			}
+			q := buildBrowseBackupQuery(in)
+			return http.MethodGet, appendOptionalQuery(fmt.Sprintf("/admin/backups/runs/%d/browse", in.RunID), q), nil, nil
+		})
+	apiCallTool(s, srv, sess, tierBackupWrite, true, "restore_backup_items",
+		"Restore selected folder, mail, or calendar items from a backup run into a recovery or original folder",
+		func(in mcpRestoreBackupItemsIn) (string, string, any, error) {
+			if in.RunID <= 0 || strings.TrimSpace(in.SourceMailbox) == "" {
+				return "", "", nil, fmt.Errorf("run_id and source_mailbox are required")
+			}
+			body := BackupItemRestoreRequest{
+				SourceMailbox: in.SourceMailbox, TargetMailbox: in.TargetMailbox, Mode: in.Mode,
+				FolderID: in.FolderID, IncludeSubfolders: in.IncludeSubfolders, MessageIDs: in.MessageIDs,
+				DestinationMode: in.DestinationMode, DestinationFolder: in.DestinationFolder, SkipDuplicates: in.SkipDuplicates,
+			}
+			return http.MethodPost, fmt.Sprintf("/admin/backups/runs/%d/restore-items", in.RunID), body, nil
+		})
+	apiCallTool(s, srv, sess, tierBackupRead, false, "list_backup_item_restores",
+		"List audit history of granular item-level and folder restores",
+		func(in mcpListBackupRestoresIn) (string, string, any, error) {
+			q := url.Values{}
+			if in.RunID > 0 {
+				q.Set("run_id", strconv.FormatInt(in.RunID, 10))
+			}
+			if strings.TrimSpace(in.TargetMailbox) != "" {
+				q.Set("target_mailbox", strings.TrimSpace(in.TargetMailbox))
+			}
+			if in.Limit > 0 {
+				q.Set("limit", strconv.Itoa(in.Limit))
+			}
+			return http.MethodGet, appendOptionalQuery("/admin/backups/restores", q), nil, nil
+		})
+}
+
+func buildBrowseBackupQuery(in mcpBrowseBackupRunIn) url.Values {
+	q := url.Values{"mailbox": {strings.TrimSpace(in.Mailbox)}}
+	if in.FolderID > 0 {
+		q.Set("folder_id", strconv.FormatInt(in.FolderID, 10))
+	}
+	if strings.TrimSpace(in.Kind) != "" {
+		q.Set("kind", strings.TrimSpace(in.Kind))
+	}
+	if strings.TrimSpace(in.Query) != "" {
+		q.Set("q", strings.TrimSpace(in.Query))
+	}
+	if in.Limit > 0 {
+		q.Set("limit", strconv.Itoa(in.Limit))
+	}
+	return q
+}
+
+func appendOptionalQuery(path string, q url.Values) string {
+	if enc := q.Encode(); enc != "" {
+		return path + "?" + enc
+	}
+	return path
 }
