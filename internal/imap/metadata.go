@@ -450,6 +450,8 @@ func (c *conn) execServerSetMetadata(tag string, items []metaSetItem) {
 			return
 		}
 	}
+	c.srv.broadcastServerMetaChange()
+	c.syncNotifyAfterSelfMutation()
 	c.emitMetadataUnsolicited("", items)
 	c.ok(tag, "SETMETADATA completed")
 }
@@ -478,6 +480,7 @@ func (c *conn) execMailboxSetMetadata(tag, rawMbox string, items []metaSetItem) 
 			return
 		}
 	}
+	c.syncNotifyAfterSelfMutation()
 	c.emitMetadataUnsolicited(c.wireMailbox(name), items)
 	c.ok(tag, "SETMETADATA completed")
 }

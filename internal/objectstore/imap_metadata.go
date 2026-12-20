@@ -78,16 +78,22 @@ func (s *Store) SetIMAPMetadata(folderID int64, entry string, value *string) err
 	}
 	norm := strings.ToLower(strings.TrimSpace(entry))
 	if value == nil {
-		_, err := s.objdb.Exec(`DELETE FROM imap_metadata WHERE folder_id = ? AND entry_name = ?`, folderID, norm)
-		return err
+		if _, err := s.objdb.Exec(`DELETE FROM imap_metadata WHERE folder_id = ? AND entry_name = ?`, folderID, norm); err != nil {
+			return err
+		}
+		s.publishChange("metadata", 0, norm)
+		return nil
 	}
-	_, err := s.objdb.Exec(
+	if _, err := s.objdb.Exec(
 		`INSERT INTO imap_metadata (folder_id, entry_name, value, updated_at)
 		 VALUES (?, ?, ?, ?)
 		 ON CONFLICT(folder_id, entry_name) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
 		folderID, norm, *value, time.Now().UnixMilli(),
-	)
-	return err
+	); err != nil {
+		return err
+	}
+	s.publishChange("metadata", 0, norm)
+	return nil
 }
 
 // CopyIMAPMetadata copies all mailbox metadata entries from srcFolderID to dstFolderID.

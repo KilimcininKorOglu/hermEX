@@ -202,9 +202,11 @@ var uidSubcommands = map[string]func(c *conn, tag string, args []token){
 	"FETCH":   func(c *conn, tag string, args []token) { c.cmdFetch(tag, args, true) },
 	"STORE":   func(c *conn, tag string, args []token) { c.cmdStore(tag, args, true) },
 	"SEARCH":  func(c *conn, tag string, args []token) { c.cmdSearch(tag, args, true) },
+	"ESEARCH": (*conn).cmdESearch,
 	"COPY":    func(c *conn, tag string, args []token) { c.cmdCopy(tag, args, true) },
 	"EXPUNGE": (*conn).cmdUIDExpunge,
 	"MOVE":    func(c *conn, tag string, args []token) { c.cmdMove(tag, args, true) },
+	"REPLACE": func(c *conn, tag string, args []token) { c.cmdReplace(tag, args, true) },
 	"SORT":    func(c *conn, tag string, args []token) { c.cmdSort(tag, args, true) },
 	"THREAD":  func(c *conn, tag string, args []token) { c.cmdThread(tag, args, true) },
 }

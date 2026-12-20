@@ -296,6 +296,7 @@ func (c *conn) cmdSetACL(tag string, args []token) {
 		return
 	}
 	c.recordACLAudit("mailbox.acl_set", target.name, id, rightsStr)
+	c.syncNotifyAfterSelfMutation()
 	c.ok(tag, "SETACL completed")
 }
 
@@ -346,6 +347,7 @@ func (c *conn) cmdDeleteACL(tag string, args []token) {
 		return
 	}
 	c.recordACLAudit("mailbox.acl_delete", target.name, id, "")
+	c.syncNotifyAfterSelfMutation()
 	c.ok(tag, "DELETEACL completed")
 }
 

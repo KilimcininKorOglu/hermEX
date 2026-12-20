@@ -813,6 +813,7 @@ func (c *conn) emitHighestModSeq() {
 // keying the read-only status on c.readOnly (a SELECT of a public folder the
 // caller cannot post to is downgraded to read-only).
 func (c *conn) emitSelected(tag string, sel *selectedMailbox, examine bool) {
+	c.syncNotifySelected()
 	c.emitSelectedHeaders(sel)
 	c.emitSelectedBodyMeta(sel)
 	if c.condstore {

@@ -52,13 +52,13 @@ hermEX is a modular, native Microsoft Exchange Server replacement written in Go.
 
 ## Supported Protocols
 
-| Service                | Protocol / Port                                         | Purpose                                                     |
-|------------------------|---------------------------------------------------------|-------------------------------------------------------------|
-| Mail transfer          | SMTP `25`, SMTPS `465`, Submission `587`                | Inbound/outbound mail, SPF/DKIM/DMARC/ARC, MTA-STS          |
-| Mailbox access         | IMAP `143`, IMAPS `993`, POP3 `110`, POP3S `995`        | Standard mail clients, IDLE, CONDSTORE, ACL                 |
-| Sieve filtering        | ManageSieve `4190`                                      | Server-side mail filtering scripts                          |
-| Unified HTTPS door     | Gateway HTTPS `443`, HTTP `80` (ACME / redirect)        | Webmail SPA, Admin Panel, Autodiscover, Autoconfig, MTA-STS |
-| Exchange protocols     | EWS, ActiveSync, MAPI/HTTP, RPC/HTTP, NSPI, OAB (`443`) | Native Outlook desktop and mobile Exchange clients          |
-| Open PIM & modern mail | CalDAV, CardDAV, JMAP (`443`)                           | Calendar, contacts, and JMAP clients                        |
+| Service                | Protocol / Port                                         | Purpose                                                                   |
+|------------------------|---------------------------------------------------------|---------------------------------------------------------------------------|
+| Mail transfer          | SMTP `25`, SMTPS `465`, Submission `587`                | Inbound/outbound mail, SPF/DKIM/DMARC/ARC, MTA-STS                        |
+| Mailbox access         | IMAP `143`, IMAPS `993`, POP3 `110`, POP3S `995`        | Standard mail clients, IDLE, CONDSTORE, ACL, NOTIFY, MULTISEARCH, REPLACE |
+| Sieve filtering        | ManageSieve `4190`                                      | Server-side mail filtering scripts                                        |
+| Unified HTTPS door     | Gateway HTTPS `443`, HTTP `80` (ACME / redirect)        | Webmail SPA, Admin Panel, Autodiscover, Autoconfig, MTA-STS               |
+| Exchange protocols     | EWS, ActiveSync, MAPI/HTTP, RPC/HTTP, NSPI, OAB (`443`) | Native Outlook desktop and mobile Exchange clients                        |
+| Open PIM & modern mail | CalDAV, CardDAV, JMAP (`443`)                           | Calendar, contacts, and JMAP clients                                      |
 
 See also: [Contact Deduplication & Enrichment](contact-dedup.md), [Managed DNS Sync](managed-dns-sync.md), [Automatic Quota Warnings & Storage Assistant](quota-warnings-and-storage-assistant.md), [Maintenance Mode & Graceful Pod Drain](pod-drain-maintenance.md), [DNSBL / RBL Reputation Monitor](dnsbl-reputation-monitor.md), [Declarative Config (GitOps)](declarative-config-gitops.md), [Deliverability & TLS Observatory](deliverability-tls-observatory.md), [Mobile Push Bridge](mobile-push-bridge.md), [Automated S/MIME Lifecycle & Gateway Encryption](smime-lifecycle-and-gateway-encryption.md), [Priority Relay Lanes (MT-PRIORITY)](priority-relay-lanes.md), [CalDAV Timezone Normalization and Series Partial Conflicts](caldav-timezone-and-series-conflicts.md).

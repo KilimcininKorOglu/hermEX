@@ -42,13 +42,13 @@ hermEX, Go ile yazılmış, modüler ve yerel bir Microsoft Exchange Server alte
 
 ## Desteklenen Protokoller
 
-| Hizmet                   | Protokol / Port                                         | Amaç                                                        |
-|--------------------------|---------------------------------------------------------|-------------------------------------------------------------|
-| Posta aktarımı           | SMTP `25`, SMTPS `465`, Submission `587`                | Gelen/giden posta, SPF/DKIM/DMARC/ARC, MTA-STS              |
-| Posta kutusu erişimi     | IMAP `143`, IMAPS `993`, POP3 `110`, POP3S `995`        | Standart posta istemcileri, IDLE, CONDSTORE, ACL            |
-| Sieve filtreleme         | ManageSieve `4190`                                      | Sunucu tarafı posta filtreleme script'leri                  |
-| Tek HTTPS kapısı         | Gateway HTTPS `443`, HTTP `80` (ACME / yönlendirme)     | Webmail SPA, Admin Panel, Autodiscover, Autoconfig, MTA-STS |
-| Exchange protokolleri    | EWS, ActiveSync, MAPI/HTTP, RPC/HTTP, NSPI, OAB (`443`) | Yerel Outlook masaüstü ve mobil Exchange istemcileri        |
-| Açık PIM ve modern posta | CalDAV, CardDAV, JMAP (`443`)                           | Takvim, kişiler ve JMAP istemcileri                         |
+| Hizmet                   | Protokol / Port                                         | Amaç                                                                           |
+|--------------------------|---------------------------------------------------------|--------------------------------------------------------------------------------|
+| Posta aktarımı           | SMTP `25`, SMTPS `465`, Submission `587`                | Gelen/giden posta, SPF/DKIM/DMARC/ARC, MTA-STS                                 |
+| Posta kutusu erişimi     | IMAP `143`, IMAPS `993`, POP3 `110`, POP3S `995`        | Standart posta istemcileri, IDLE, CONDSTORE, ACL, NOTIFY, MULTISEARCH, REPLACE |
+| Sieve filtreleme         | ManageSieve `4190`                                      | Sunucu tarafı posta filtreleme script'leri                                     |
+| Tek HTTPS kapısı         | Gateway HTTPS `443`, HTTP `80` (ACME / yönlendirme)     | Webmail SPA, Admin Panel, Autodiscover, Autoconfig, MTA-STS                    |
+| Exchange protokolleri    | EWS, ActiveSync, MAPI/HTTP, RPC/HTTP, NSPI, OAB (`443`) | Yerel Outlook masaüstü ve mobil Exchange istemcileri                           |
+| Açık PIM ve modern posta | CalDAV, CardDAV, JMAP (`443`)                           | Takvim, kişiler ve JMAP istemcileri                                            |
 
 Ayrıca bakınız: [Kişi Tekilleştirme ve Zenginleştirme](contact-dedup.md), [Otomatik DNS Kayıt Senkronizasyonu](managed-dns-sync.md), [Otomatik Kota Uyarıları ve Depolama Asistanı](quota-warnings-and-storage-assistant.md), [Bakım Modu ve Kontrollü Pod Tahliyesi](pod-drain-maintenance.md), [DNSBL / RBL İtibar İzleyici](dnsbl-reputation-monitor.md), [Bildirimsel Yapılandırma (GitOps)](declarative-config-gitops.md), [Teslimat ve TLS Gözlemevi](deliverability-tls-observatory.md), [Mobil Push Köprüsü](mobile-push-bridge.md), [Otomatik S/MIME Yaşam Döngüsü ve Gateway Şifreleme](smime-lifecycle-and-gateway-encryption.md), [Öncelikli Giden Kuyruk Şeritleri (MT-PRIORITY)](priority-relay-lanes.md), [CalDAV Zaman Dilimi Normalizasyonu ve Seri Kısmi Çakışma Raporu](caldav-timezone-and-series-conflicts.md).

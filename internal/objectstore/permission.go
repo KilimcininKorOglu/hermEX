@@ -105,32 +105,40 @@ func (s *Store) ModifyPermissions(folderID int64, replace bool, changes []Permis
 	}
 
 	for _, c := range changes {
-		switch c.Op {
-		case PermAdd:
-			err = upsertPermission(tx, folderID, addUsername(c), c.Rights)
-		case PermModify:
-			if username, special := specialUsername(c.MemberID); special {
-				// A Modify of the default/anonymous member must create its row when
-				// none is stored (the client edits the synthesized member), so it
-				// upserts by username, never a no-op UPDATE that drops the edit.
-				err = upsertPermission(tx, folderID, username, c.Rights)
-			} else {
-				_, err = tx.Exec(`UPDATE permissions SET permission=? WHERE folder_id=? AND member_id=?`,
-					int64(c.Rights), folderID, c.MemberID)
-			}
-		case PermRemove:
-			clause, arg := memberLocator(c.MemberID)
-			// #nosec G202 -- clause is one of two internal literals; the member value travels as a query argument
-			_, err = tx.Exec(`DELETE FROM permissions WHERE folder_id=? AND `+clause, append([]any{folderID}, arg...)...)
-		default:
-			return fmt.Errorf("objectstore: unknown permission op %d", c.Op)
-		}
-		if err != nil {
+		if err := applyPermissionChange(tx, folderID, c); err != nil {
 			s.logStoreError("modify-permissions", err)
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.publishChange("acl", 0, "")
+	return nil
+}
+
+func applyPermissionChange(tx *sql.Tx, folderID int64, c PermissionChange) error {
+	switch c.Op {
+	case PermAdd:
+		return upsertPermission(tx, folderID, addUsername(c), c.Rights)
+	case PermModify:
+		if username, special := specialUsername(c.MemberID); special {
+			// A Modify of the default/anonymous member must create its row when
+			// none is stored (the client edits the synthesized member), so it
+			// upserts by username, never a no-op UPDATE that drops the edit.
+			return upsertPermission(tx, folderID, username, c.Rights)
+		}
+		_, err := tx.Exec(`UPDATE permissions SET permission=? WHERE folder_id=? AND member_id=?`,
+			int64(c.Rights), folderID, c.MemberID)
+		return err
+	case PermRemove:
+		clause, arg := memberLocator(c.MemberID)
+		// #nosec G202 -- clause is one of two internal literals; the member value travels as a query argument
+		_, err := tx.Exec(`DELETE FROM permissions WHERE folder_id=? AND `+clause, append([]any{folderID}, arg...)...)
+		return err
+	default:
+		return fmt.Errorf("objectstore: unknown permission op %d", c.Op)
+	}
 }
 
 // ResolvePermission computes a user's effective rights on a folder, following the

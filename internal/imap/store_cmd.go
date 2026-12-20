@@ -49,6 +49,7 @@ func (c *conn) cmdStore(tag string, args []token, byUID bool) {
 		c.no(tag, "cannot read message modseqs")
 		return
 	}
+	c.syncNotifyAfterSelfMutation()
 	c.finishStoreReply(tag, byUID, denied, modified)
 }
 
@@ -282,6 +283,7 @@ func (c *conn) doExpunge(emit bool) int {
 		c.untagged("VANISHED %s", esearchSet(vanished))
 	}
 	c.flush()
+	c.syncNotifyAfterSelfMutation()
 	return failed
 }
 
@@ -312,6 +314,7 @@ func (c *conn) cmdUIDExpunge(tag string, args []token) {
 		c.untagged("VANISHED %s", esearchSet(vanished))
 	}
 	c.flush()
+	c.syncNotifyAfterSelfMutation()
 	c.answerExpunge(tag, "UID EXPUNGE", failed)
 }
 
@@ -450,6 +453,7 @@ func (c *conn) cmdCopy(tag string, args []token, byUID bool) {
 		return
 	}
 	c.triggerIMAPSieveTarget("COPY", tgt, dstUIDs)
+	c.syncNotifyAfterSelfMutation()
 	verb := "COPY"
 	if byUID {
 		verb = "UID COPY"
@@ -524,6 +528,7 @@ func (c *conn) cmdMove(tag string, args []token, byUID bool) {
 	}
 	failed := c.expungeMoved(srcUIDs)
 	c.flush()
+	c.syncNotifyAfterSelfMutation()
 	c.answerExpunge(tag, verb, failed)
 }
 
@@ -638,8 +643,9 @@ func (c *conn) cmdAppend(tag string, args []token) {
 	c.notifyMobilePushAppend(tgt)
 
 	if c.sameSelectedTarget(tgt) {
-		c.poll()
+		c.pollOrNotify()
 	}
+	c.syncNotifyAfterSelfMutation()
 	// UIDPLUS (RFC 4315): report the assigned UID(s) so the client need not search
 	// for the messages it just uploaded.
 	if uidv, ok := c.targetUIDValidity(tgt); ok {

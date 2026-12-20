@@ -264,8 +264,11 @@ func (s *Store) RenameFolder(folderID int64, newParent *int64, newName string) e
 		return err
 	}
 	// Keep the index projection's name in step where a row exists.
-	_, err := s.idxdb.Exec(`UPDATE folders SET name=? WHERE folder_id=?`, newName, folderID)
-	return err
+	if _, err := s.idxdb.Exec(`UPDATE folders SET name=? WHERE folder_id=?`, newName, folderID); err != nil {
+		return err
+	}
+	s.publishChange("folder", 0, "")
+	return nil
 }
 
 // reparentFolder moves a live folder under parentFID with the display name
@@ -588,7 +591,11 @@ func (s *Store) SetSubscribed(folderID int64, subscribed bool) (err error) {
 	if _, err := tx.Exec(`UPDATE folders SET unsub=? WHERE folder_id=?`, unsub, folderID); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.publishChange("subscribe", 0, "")
+	return nil
 }
 
 // replicaGUID returns the mailbox replica GUID recorded at creation, used to

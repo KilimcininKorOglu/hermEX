@@ -22,18 +22,74 @@ import (
 // matcher tests whether a message satisfies a search key.
 type matcher func(*searchCtx) bool
 
+// searchTarget identifies the mailbox searched by SEARCH, SORT, THREAD, or
+// MULTISEARCH (ESEARCH). When searchCtx.target is nil, helpers fall back to
+// the connection's currently selected mailbox.
+type searchTarget struct {
+	st          *objectstore.Store
+	folderID    int64
+	path        string
+	uidValidity uint32
+	msgs        []objectstore.MessageInfo
+	remotePub   bool
+	remoteNode  int
+	remoteDom   string
+}
+
+func (t *searchTarget) maxSeq() uint32 {
+	if t == nil {
+		return 0
+	}
+	// #nosec G115 -- a Go slice length bounded well below uint32
+	return uint32(len(t.msgs))
+}
+
+func (t *searchTarget) maxUID() uint32 {
+	if t == nil || len(t.msgs) == 0 {
+		return 0
+	}
+	return t.msgs[len(t.msgs)-1].UID
+}
+
+func (c *conn) selectedSearchTarget() *searchTarget {
+	if c == nil || c.sel == nil {
+		return nil
+	}
+	return &searchTarget{
+		st:          c.curStore(),
+		folderID:    c.sel.id,
+		path:        c.sel.path,
+		uidValidity: c.sel.uidValidity,
+		msgs:        c.sel.msgs,
+		remotePub:   c.selRemotePub,
+		remoteNode:  c.remotePubNode,
+		remoteDom:   c.remotePubDom,
+	}
+}
+
 // searchCtx evaluates search keys against one message, loading and parsing the
 // raw message lazily (only header/body keys need it).
 type searchCtx struct {
 	seq             uint32
 	msg             objectstore.MessageInfo
 	c               *conn
+	target          *searchTarget
 	raw             []byte
 	hdr             textproto.MIMEHeader
 	body            []byte
 	loaded          bool
 	threadIDs       *map[int64]string
 	threadIDsLoaded *bool
+}
+
+func (s *searchCtx) resolveTarget() *searchTarget {
+	if s.target != nil {
+		return s.target
+	}
+	if s.c != nil {
+		return s.c.selectedSearchTarget()
+	}
+	return nil
 }
 
 func (s *searchCtx) ensureThreadIDs() map[int64]string {
@@ -46,10 +102,11 @@ func (s *searchCtx) ensureThreadIDs() map[int64]string {
 	if s.threadIDsLoaded != nil {
 		*s.threadIDsLoaded = true
 	}
-	if s.c.selRemotePub || s.c.sel == nil {
+	tgt := s.resolveTarget()
+	if tgt == nil || tgt.remotePub || tgt.st == nil {
 		return nil
 	}
-	loaded := loadThreadIDs(s.c.curStore(), s.c.sel.msgs)
+	loaded := loadThreadIDs(tgt.st, tgt.msgs)
 	if s.threadIDs != nil {
 		*s.threadIDs = loaded
 	}
@@ -61,10 +118,14 @@ func (s *searchCtx) load() {
 		return
 	}
 	s.loaded = true
-	raw, err := s.c.selGetMessageRaw(s.msg.UID)
+	tgt := s.resolveTarget()
+	if tgt == nil {
+		return
+	}
+	raw, err := s.c.getMessageRawFromTarget(tgt, s.msg.UID)
 	if err != nil {
 		s.c.event(logging.LevelError, "search.read.fail", logging.Fields{
-			"folder": s.c.sel.id,
+			"folder": tgt.folderID,
 			"uid":    s.msg.UID,
 			"error":  err.Error(),
 		})
@@ -76,7 +137,7 @@ func (s *searchCtx) load() {
 	hdr, err := tr.ReadMIMEHeader()
 	if err != nil && !errors.Is(err, io.EOF) {
 		s.c.event(logging.LevelWarn, "search.header.fail", logging.Fields{
-			"folder": s.c.sel.id,
+			"folder": tgt.folderID,
 			"uid":    s.msg.UID,
 			"error":  err.Error(),
 		})
@@ -187,16 +248,23 @@ func (c *conn) emitSearchReply(tag string, byUID bool, ro searchReturnOpts, resu
 // searchMatches runs the criteria over the selected mailbox and returns the
 // matching UIDs (byUID) or message numbers.
 func (c *conn) searchMatches(m matcher, byUID bool, candIDs map[int64]bool) []uint32 {
+	return c.searchMatchesInTarget(c.selectedSearchTarget(), m, byUID, candIDs)
+}
+
+func (c *conn) searchMatchesInTarget(tgt *searchTarget, m matcher, byUID bool, candIDs map[int64]bool) []uint32 {
+	if tgt == nil {
+		return nil
+	}
 	var results []uint32
 	var cachedThreads map[int64]string
 	var threadsLoaded bool
-	for i := range c.sel.msgs {
-		if candIDs != nil && !candIDs[c.sel.msgs[i].ID] {
+	for i := range tgt.msgs {
+		if candIDs != nil && !candIDs[tgt.msgs[i].ID] {
 			continue
 		}
-		// #nosec G115 -- an IMAP sequence number, an index into the selected mailbox's in-memory message list
+		// #nosec G115 -- an IMAP sequence number, an index into the target mailbox's in-memory message list
 		sc := &searchCtx{
-			seq: uint32(i + 1), msg: c.sel.msgs[i], c: c,
+			seq: uint32(i + 1), msg: tgt.msgs[i], c: c, target: tgt,
 			threadIDs: &cachedThreads, threadIDsLoaded: &threadsLoaded,
 		}
 		if !m(sc) {
@@ -212,18 +280,21 @@ func (c *conn) searchMatches(m matcher, byUID bool, candIDs map[int64]bool) []ui
 }
 
 func (c *conn) searchFTSCandidateIDs(toks []token) map[int64]bool {
+	return c.searchFTSCandidateIDsInTarget(c.selectedSearchTarget(), toks)
+}
+
+func (c *conn) searchFTSCandidateIDsInTarget(tgt *searchTarget, toks []token) map[int64]bool {
+	if tgt == nil || tgt.remotePub || tgt.st == nil {
+		return nil
+	}
 	q, ok := extractIMAPFTSQuery(toks)
 	if !ok {
 		return nil
 	}
-	st := c.curStore()
-	if st == nil {
-		return nil
-	}
-	candIDs, used, err := st.SearchFolderCandidateIDs(context.Background(), c.sel.id, q)
+	candIDs, used, err := tgt.st.SearchFolderCandidateIDs(context.Background(), tgt.folderID, q)
 	if err != nil {
 		c.event(logging.LevelWarn, "search.fts.fail", logging.Fields{
-			"folder": c.sel.id,
+			"folder": tgt.folderID,
 			"error":  err.Error(),
 		})
 		return nil
@@ -636,7 +707,7 @@ func parseBareSeqSearchKey(raw string) (matcher, error) {
 	if err != nil {
 		return nil, errProtocol
 	}
-	return func(s *searchCtx) bool { return set.contains(s.seq, s.c.sel.maxSeq()) }, nil
+	return func(s *searchCtx) bool { return set.contains(s.seq, s.resolveTarget().maxSeq()) }, nil
 }
 
 // matchAll and matchNone are the two constant search results.
@@ -664,7 +735,8 @@ var constantSearchKeys = map[string]matcher{
 }
 
 func matchSaveDateSupported(s *searchCtx) bool {
-	return s.c != nil && !s.c.selRemotePub
+	tgt := s.resolveTarget()
+	return tgt != nil && !tgt.remotePub
 }
 
 // searchKeyParsers are the keys that read further tokens. Each is handed the
@@ -805,10 +877,11 @@ func seqMatch(cur *tokenCursor, uid bool) (matcher, error) {
 		return nil, err
 	}
 	return func(s *searchCtx) bool {
+		tgt := s.resolveTarget()
 		if uid {
-			return set.contains(s.msg.UID, s.c.sel.maxUID())
+			return set.contains(s.msg.UID, tgt.maxUID())
 		}
-		return set.contains(s.seq, s.c.sel.maxSeq())
+		return set.contains(s.seq, tgt.maxSeq())
 	}, nil
 }
 
@@ -907,10 +980,14 @@ func emailIDMatch(cur *tokenCursor, _ string) (matcher, error) {
 		return nil, errProtocol
 	}
 	return func(s *searchCtx) bool {
-		if s.c.selRemotePub {
+		tgt := s.resolveTarget()
+		if tgt == nil {
+			return false
+		}
+		if tgt.remotePub {
 			return fmt.Sprintf("Mrem_%d", s.msg.ID) == target
 		}
-		return emailIDOf(s.c.curStore(), s.msg) == target
+		return emailIDOf(tgt.st, s.msg) == target
 	}, nil
 }
 

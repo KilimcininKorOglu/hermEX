@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -33,7 +34,7 @@ import (
 // the lexer accepts non-synchronizing literals; AUTH=PLAIN because the server
 // implements the SASL PLAIN mechanism; IDLE (RFC 2177) because the server pushes
 // real-time mailbox updates while a client idles.
-const capabilities = "IMAP4rev1 IMAP4rev2 LITERAL+ SASL-IR NAMESPACE AUTH=PLAIN AUTH=LOGIN IDLE CHILDREN ID UNSELECT UIDPLUS MOVE SPECIAL-USE QUOTA ESEARCH SEARCHRES MULTIAPPEND SORT THREAD=ORDEREDSUBJECT THREAD=REFERENCES BINARY ENABLE CONDSTORE QRESYNC ACL RIGHTS=texk UTF8=ACCEPT OBJECTID SAVEDATE PREVIEW STATUS=SIZE LIST-EXTENDED LIST-STATUS PARTIAL METADATA"
+const capabilities = "IMAP4rev1 IMAP4rev2 LITERAL+ SASL-IR NAMESPACE AUTH=PLAIN AUTH=LOGIN IDLE CHILDREN ID UNSELECT UIDPLUS MOVE SPECIAL-USE QUOTA ESEARCH SEARCHRES MULTIAPPEND SORT THREAD=ORDEREDSUBJECT THREAD=REFERENCES BINARY ENABLE CONDSTORE QRESYNC ACL RIGHTS=texk UTF8=ACCEPT OBJECTID SAVEDATE PREVIEW STATUS=SIZE LIST-EXTENDED LIST-STATUS PARTIAL METADATA NOTIFY MULTISEARCH REPLACE"
 
 // idlePollCadence is the fallback poll interval during IDLE when the push relay is
 // absent or a wake is missed, the degradation floor that keeps IDLE emitting
@@ -79,7 +80,11 @@ type Server struct {
 	// not counted against it, because a literal carries its own cap.
 	maxCommandLine atomic.Int64
 
-	waker notify.Registrar // push wake source for IDLE; nil keeps IDLE on its poll cadence only
+	waker             notify.Registrar // push wake source for IDLE/NOTIFY; nil keeps poll cadence only
+	notifyPollCadence time.Duration    // optional override for NOTIFY fallback cadence (0 = 30s)
+
+	serverMetaMu      sync.Mutex
+	serverMetaWaiters map[chan struct{}]struct{}
 
 	conns lifecycle.ConnGroup
 }
@@ -256,6 +261,11 @@ func (s *Server) handle(nc net.Conn) {
 	c.flush()
 
 	for c.state != stateLogout {
+		if c.notify != nil && c.rd.br.Buffered() == 0 {
+			if !c.waitForCommandOrNotify() {
+				return
+			}
+		}
 		toks, err := c.rd.readCommand()
 		if handled := c.handleReadError(err); handled {
 			if c.werr != nil {
@@ -321,6 +331,7 @@ type conn struct {
 	inIMAPSieve          bool          // re-entrancy guard preventing RFC 6785 loops
 	savedSearch          []uint32      // RFC 5182 SEARCHRES saved sequence numbers or UIDs
 	savedSearchValid     bool
+	notify               *notifyState // RFC 5465 NOTIFY subscription state; nil disables multi-mailbox push
 	sharedStores         map[string]*objectstore.Store
 	selShared            bool
 	selSharedOwner       string
@@ -508,14 +519,17 @@ var imapCommands = map[string]func(c *conn, tag string, args []token){
 	"FETCH":             func(c *conn, tag string, args []token) { c.cmdFetch(tag, args, false) },
 	"STORE":             func(c *conn, tag string, args []token) { c.cmdStore(tag, args, false) },
 	"SEARCH":            func(c *conn, tag string, args []token) { c.cmdSearch(tag, args, false) },
+	"ESEARCH":           (*conn).cmdESearch,
 	"SORT":              func(c *conn, tag string, args []token) { c.cmdSort(tag, args, false) },
 	"THREAD":            func(c *conn, tag string, args []token) { c.cmdThread(tag, args, false) },
 	"COPY":              func(c *conn, tag string, args []token) { c.cmdCopy(tag, args, false) },
 	"MOVE":              func(c *conn, tag string, args []token) { c.cmdMove(tag, args, false) },
+	"REPLACE":           func(c *conn, tag string, args []token) { c.cmdReplace(tag, args, false) },
 	"APPEND":            (*conn).cmdAppend,
 	"EXPUNGE":           func(c *conn, tag string, _ []token) { c.cmdExpunge(tag) },
 	"CLOSE":             func(c *conn, tag string, _ []token) { c.cmdClose(tag) },
 	"UNSELECT":          func(c *conn, tag string, _ []token) { c.cmdUnselect(tag) },
+	"NOTIFY":            (*conn).cmdNotify,
 	"XAPPLEPUSHSERVICE": (*conn).cmdXApplePushService,
 	"UID":               (*conn).cmdUID,
 }
@@ -530,7 +544,7 @@ func (c *conn) cmdCapability(tag string) {
 // cmdNoop answers NOOP, which is also the client's cue to receive any pending
 // mailbox updates.
 func (c *conn) cmdNoop(tag string) {
-	c.poll()
+	c.pollOrNotify()
 	c.ok(tag, "NOOP completed")
 }
 
@@ -548,8 +562,16 @@ func (c *conn) cmdCheck(tag string) {
 		c.no(tag, "no mailbox selected")
 		return
 	}
-	c.poll()
+	c.pollOrNotify()
 	c.ok(tag, "CHECK completed")
+}
+
+func (c *conn) pollOrNotify() {
+	if c.notify != nil {
+		c.pollNotify(true)
+		return
+	}
+	c.poll()
 }
 
 // --- authentication ---
@@ -841,6 +863,7 @@ func (c *conn) resetSelection() {
 	c.selPubRights = 0
 	c.savedSearch = nil
 	c.savedSearchValid = false
+	c.syncNotifySelected()
 }
 
 func (c *conn) emitClosedIfRev2() {
@@ -1112,6 +1135,7 @@ func (c *conn) cmdCreate(tag string, args []token) {
 		c.no(tag, "cannot create mailbox")
 		return
 	}
+	c.syncNotifyAfterSelfMutation()
 	c.ok(tag, fmt.Sprintf("[MAILBOXID (%s)] CREATE completed", storeMailboxID(c.st, fid)))
 }
 
@@ -1206,6 +1230,7 @@ func (c *conn) cmdDelete(tag string, args []token) {
 		c.no(tag, "cannot delete mailbox")
 		return
 	}
+	c.syncNotifyAfterSelfMutation()
 	c.ok(tag, "DELETE completed")
 }
 
@@ -1269,6 +1294,7 @@ func (c *conn) cmdRename(tag string, args []token) {
 		c.no(tag, refusal)
 		return
 	}
+	c.syncNotifyAfterSelfMutation()
 	c.ok(tag, "RENAME completed")
 }
 
@@ -1361,6 +1387,7 @@ func (c *conn) cmdSubscribe(tag string, args []token, subscribe bool) {
 		c.no(tag, "cannot update subscription")
 		return
 	}
+	c.syncNotifyAfterSelfMutation()
 	c.ok(tag, "completed")
 }
 
@@ -1413,7 +1440,7 @@ func (c *conn) poll() {
 // an unresumable partial state, and the command loop must keep reading on it after
 // IDLE ends.
 func (c *conn) cmdIdle(tag string) {
-	if c.state != stateSelected || c.sel == nil {
+	if c.state == stateNotAuth || (c.notify == nil && (c.state != stateSelected || c.sel == nil)) {
 		c.bad(tag, "IDLE requires a selected mailbox")
 		return
 	}
@@ -1421,14 +1448,13 @@ func (c *conn) cmdIdle(tag string) {
 	c.wstr("+ idling\r\n")
 	c.flush()
 
-	// Register a push wake for the selected mailbox before idling. A nil waker (push
-	// disabled) leaves wake nil, and IDLE runs on its cadence only.
-	var wake <-chan struct{}
-	if c.srv.waker != nil && !c.selRemotePub {
-		ch, cancel := c.srv.waker.Register(c.curStore().Dir())
-		defer cancel()
-		wake = ch
-	}
+	wake, cancelWake := c.registerIdleWake()
+	defer cancelWake()
+	metaWake, cancelMeta := c.srv.registerServerMetaWake()
+	defer cancelMeta()
+
+	c.pollOrNotify()
+	c.flush()
 
 	// One goroutine blocks on the terminating line; any line (or a read error/EOF on
 	// disconnect) ends the command. endErr is written before done closes, so the
@@ -1445,18 +1471,34 @@ func (c *conn) cmdIdle(tag string) {
 		case <-done:
 			// Flush any pending untagged, then the tagged response. The command loop
 			// resumes reading on the same reader.
-			c.poll()
+			c.pollOrNotify()
 			c.flush()
 			c.endIdle(tag, endErr)
 			return
 		case <-wake:
-			c.poll()
+			c.pollOrNotify()
+			c.flush()
+		case <-metaWake:
+			c.pollOrNotify()
 			c.flush()
 		case <-time.After(idlePollCadence):
-			c.poll()
+			c.pollOrNotify()
 			c.flush()
 		}
 	}
+}
+
+func (c *conn) registerIdleWake() (<-chan struct{}, func()) {
+	if c.srv.waker == nil {
+		return nil, func() {}
+	}
+	if c.notify != nil {
+		return notify.RegisterMany(c.srv.waker, c.notifyWatchDirs())
+	}
+	if c.selRemotePub {
+		return nil, func() {}
+	}
+	return c.srv.waker.Register(c.curStore().Dir())
 }
 
 // readIdleEnd reads the line that ends an IDLE. It carries the command-line cap,

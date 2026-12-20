@@ -18,6 +18,7 @@ func TestIMAPCapabilitiesAndArchiveSpecialUse(t *testing.T) {
 		"IMAP4rev1", "IMAP4rev2", "UTF8=ACCEPT", "OBJECTID",
 		"SAVEDATE", "PREVIEW", "STATUS=SIZE", "LIST-EXTENDED",
 		"LIST-STATUS", "APPENDLIMIT=", "PARTIAL", "SEARCHRES", "RIGHTS=texk",
+		"NOTIFY", "MULTISEARCH", "REPLACE",
 	}
 	for _, w := range want {
 		if !strings.Contains(caps, w) {

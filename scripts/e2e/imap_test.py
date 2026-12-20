@@ -556,6 +556,184 @@ def test_metadata_and_imapsieve(cfg: IMAPConfig) -> None:
         c.close()
 
 
+def test_notify_multisearch_replace(cfg: IMAPConfig) -> None:
+    suffix = uuid.uuid4().hex[:6]
+    box_rep = f"E2E_Rep_{suffix}"
+    box_sent = f"E2E_Sent_{suffix}"
+    box_ms = f"E2E_MS_{suffix}"
+    box_ms_sub = f"{box_ms}/Sub"
+    box_ms_deep = f"{box_ms_sub}/Deep"
+    box_ntf = f"E2E_Ntf_{suffix}"
+    box_ntf_ren = f"E2E_NtfRen_{suffix}"
+
+    c1 = RawIMAP(cfg.host, cfg.port_imaps, use_tls=True, tls_server_name=cfg.sni, insecure=cfg.insecure)
+    c2 = RawIMAP(cfg.host, cfg.port_imaps, use_tls=True, tls_server_name=cfg.sni, insecure=cfg.insecure)
+    try:
+        st1, txt1, _ = c1.cmd(f'LOGIN "{cfg.user}" "{cfg.password}"')
+        st2, txt2, _ = c2.cmd(f'LOGIN "{cfg.user}" "{cfg.password}"')
+        if st1 != "OK" or st2 != "OK":
+            record("NMR_login", False, f"c1={st1} {txt1} / c2={st2} {txt2}")
+            return
+
+        st_cap, _, un_cap = c1.cmd("CAPABILITY")
+        caps = " ".join(un_cap)
+        record(
+            "CAPABILITY_NOTIFY_MULTISEARCH_REPLACE",
+            st_cap == "OK" and all(w in caps for w in ("NOTIFY", "MULTISEARCH", "REPLACE")),
+            caps[:140],
+        )
+
+        # REPLACE (RFC 8508): same-folder draft replacement + cross-folder QRESYNC UID REPLACE.
+        c1.cmd(f'CREATE "{box_rep}"')
+        c1.cmd(f'CREATE "{box_sent}"')
+        draft1 = (
+            f"From: {cfg.user}\r\nTo: {cfg.user}\r\nSubject: Draft V1 {suffix}\r\n"
+            f"Message-ID: <rep1-{suffix}@hermesdns.com>\r\n\r\nDraft body v1 {suffix}\r\n"
+        ).encode("utf-8")
+        draft2 = (
+            f"From: {cfg.user}\r\nTo: {cfg.user}\r\nSubject: Draft V2 {suffix}\r\n"
+            f"Message-ID: <rep2-{suffix}@hermesdns.com>\r\n\r\nDraft body v2 {suffix}\r\n"
+        ).encode("utf-8")
+        draft3 = (
+            f"From: {cfg.user}\r\nTo: {cfg.user}\r\nSubject: Final Sent {suffix}\r\n"
+            f"Message-ID: <rep3-{suffix}@hermesdns.com>\r\n\r\nFinal sent body {suffix}\r\n"
+        ).encode("utf-8")
+        tag = c1.next_tag()
+        c1.send_raw(f'{tag} APPEND "{box_rep}" (\\Draft) {{{len(draft1)}+}}\r\n'.encode() + draft1 + b"\r\n")
+        c1.read_until_tag(tag)
+        c1.cmd(f'SELECT "{box_rep}"')
+
+        tag_rep = c1.next_tag()
+        c1.send_raw(f'{tag_rep} REPLACE 1 "{box_rep}" (\\Seen \\Draft) {{{len(draft2)}+}}\r\n'.encode() + draft2 + b"\r\n")
+        st_rep, txt_rep, un_rep = c1.read_until_tag(tag_rep)
+        rep_txt = " ".join(un_rep)
+        record(
+            "REPLACE_same_folder",
+            st_rep == "OK" and "OK [APPENDUID " in rep_txt and "2 EXISTS" in rep_txt and "1 EXPUNGE" in rep_txt and "FETCH" not in rep_txt,
+            f"{st_rep} {txt_rep} / {rep_txt}",
+        )
+
+        c1.cmd("ENABLE QRESYNC")
+        tag_xr = c1.next_tag()
+        c1.send_raw(f'{tag_xr} UID REPLACE 2 "{box_sent}" (\\Seen) {{{len(draft3)}+}}\r\n'.encode() + draft3 + b"\r\n")
+        st_xr, txt_xr, un_xr = c1.read_until_tag(tag_xr)
+        xr_txt = " ".join(un_xr)
+        cnt_rep = status_messages(c1, box_rep)
+        cnt_sent = status_messages(c1, box_sent)
+        record(
+            "UID_REPLACE_cross_folder_QRESYNC",
+            st_xr == "OK" and "VANISHED 2" in xr_txt and cnt_rep == 0 and cnt_sent == 1,
+            f"src={cnt_rep} dst={cnt_sent} / {xr_txt}",
+        )
+
+        # MULTISEARCH (RFC 7377): personal, subtree, subtree-one, mailboxes, PARTIAL, BAD checks.
+        c1.cmd(f'CREATE "{box_ms}"')
+        c1.cmd(f'CREATE "{box_ms_sub}"')
+        c1.cmd(f'CREATE "{box_ms_deep}"')
+        needle = f"msneedle{suffix}"
+        for idx, mbox in enumerate((box_ms, box_ms_sub, box_ms_deep), start=1):
+            msg = (
+                f"From: {cfg.user}\r\nTo: {cfg.user}\r\nSubject: MS {idx} {suffix}\r\n"
+                f"Message-ID: <ms{idx}-{suffix}@hermesdns.com>\r\n\r\n{needle} level {idx}\r\n"
+            ).encode("utf-8")
+            t_app = c1.next_tag()
+            c1.send_raw(f'{t_app} APPEND "{mbox}" {{{len(msg)}+}}\r\n'.encode() + msg + b"\r\n")
+            c1.read_until_tag(t_app)
+
+        st_sub, _, un_sub = c1.cmd(f'ESEARCH IN (subtree "{box_ms}") TEXT "{needle}"')
+        sub_txt = " ".join(un_sub)
+        st_one, _, un_one = c1.cmd(f'ESEARCH IN (subtree-one "{box_ms}") TEXT "{needle}"')
+        one_txt = " ".join(un_one)
+        st_mb, _, un_mb = c1.cmd(f'ESEARCH IN (mailboxes ("{box_ms}" "{box_ms_deep}")) RETURN (COUNT PARTIAL -1:-1) TEXT "{needle}"')
+        mb_txt = " ".join(un_mb)
+        st_zero, _, un_zero = c1.cmd(f'ESEARCH IN (mailboxes "{box_ms}") TEXT "no-such-token-{suffix}"')
+        st_bad_sd, _, _ = c1.cmd("ESEARCH IN (selected-delayed) ALL")
+        record(
+            "MULTISEARCH_ESEARCH",
+            (
+                st_sub == "OK"
+                and box_ms_deep in sub_txt
+                and st_one == "OK"
+                and box_ms_sub in one_txt
+                and box_ms_deep not in one_txt
+                and st_mb == "OK"
+                and "COUNT 1" in mb_txt
+                and "PARTIAL (-1:-1 1)" in mb_txt
+                and st_zero == "OK"
+                and len(un_zero) == 0
+                and st_bad_sd == "BAD"
+            ),
+            f"sub={len(un_sub)} one={len(un_one)} mb={mb_txt[:100]}",
+        )
+
+        # NOTIFY (RFC 5465): BADEVENT, SET STATUS, live push on non-selected folder, rename OLDNAME, metadata, NONE.
+        st_be, txt_be, _ = c1.cmd("NOTIFY SET (personal (AnnotationChange))")
+        record("NOTIFY_BADEVENT", st_be == "NO" and "[BADEVENT (" in txt_be, f"{st_be} {txt_be}")
+
+        st_ns, txt_ns, un_ns = c1.cmd("NOTIFY SET STATUS (personal (MessageNew MessageExpunge FlagChange MailboxName SubscriptionChange MailboxMetadataChange))")
+        ns_ok = st_ns == "OK" and any(f'* STATUS "{box_ms}"' in u for u in un_ns)
+        record("NOTIFY_SET_STATUS", ns_ok, f"{st_ns} {txt_ns} ({len(un_ns)} untagged)")
+
+        def _wait_untagged(needle_str: str) -> str:
+            c1.sock.settimeout(5)
+            seen: list[str] = []
+            try:
+                while True:
+                    line = c1._readline()
+                    seen.append(line)
+                    if needle_str in line:
+                        return "\n".join(seen)
+            except TimeoutError:
+                return "\n".join(seen)
+            finally:
+                c1.sock.settimeout(15)
+
+        t_push = c2.next_tag()
+        push_msg = (
+            f"From: {cfg.user}\r\nTo: {cfg.user}\r\nSubject: NotifyPush {suffix}\r\n"
+            f"Message-ID: <np-{suffix}@hermesdns.com>\r\n\r\nnotify push {suffix}\r\n"
+        ).encode("utf-8")
+        c2.send_raw(f'{t_push} APPEND "{box_ms}" {{{len(push_msg)}+}}\r\n'.encode() + push_msg + b"\r\n")
+        c2.read_until_tag(t_push)
+        got_status = _wait_untagged(f'STATUS "{box_ms}"')
+        record("NOTIFY_push_MessageNew_STATUS", "MESSAGES 2" in got_status, got_status[:140])
+
+        c2.cmd(f'CREATE "{box_ntf}"')
+        got_create = _wait_untagged(f'"{box_ntf}"')
+        c2.cmd(f'RENAME "{box_ntf}" "{box_ntf_ren}"')
+        got_rename = _wait_untagged("OLDNAME")
+        c2.cmd(f'UNSUBSCRIBE "{box_ntf_ren}"')
+        got_unsub = _wait_untagged(f'"{box_ntf_ren}"')
+        c2.cmd(f'SUBSCRIBE "{box_ntf_ren}"')
+        got_sub = _wait_untagged("\\Subscribed")
+        c2.cmd(f'SETMETADATA "{box_ntf_ren}" ("/private/comment" "e2e-ntf")')
+        got_meta = _wait_untagged("METADATA")
+        record(
+            "NOTIFY_push_Mailbox_Sub_Metadata",
+            (
+                box_ntf in got_create
+                and box_ntf_ren in got_rename
+                and f'("OLDNAME" ("{box_ntf}"))' in got_rename
+                and box_ntf_ren in got_unsub
+                and "\\Subscribed" not in got_unsub
+                and box_ntf_ren in got_sub
+                and "/private/comment" in got_meta
+            ),
+            f"cr={bool(got_create)} ren={bool(got_rename)} unsub={bool(got_unsub)} sub={bool(got_sub)} meta={bool(got_meta)}",
+        )
+
+        st_none, txt_none, _ = c1.cmd("NOTIFY NONE")
+        record("NOTIFY_NONE", st_none == "OK", txt_none)
+    finally:
+        c1.cmd("NOTIFY NONE")
+        for b in (box_ntf_ren, box_ntf, box_ms_deep, box_ms_sub, box_ms, box_sent, box_rep):
+            c2.cmd(f'DELETE "{b}"')
+        c1.cmd("LOGOUT")
+        c2.cmd("LOGOUT")
+        c1.close()
+        c2.close()
+
+
 def test_other_users_namespace(cfg: IMAPConfig) -> None:
     if not cfg.delegate_user or not cfg.delegate_password:
         return
@@ -624,6 +802,7 @@ def run_tests(args: argparse.Namespace) -> int:
 
     test_modern_rfc_extensions(cfg)
     test_metadata_and_imapsieve(cfg)
+    test_notify_multisearch_replace(cfg)
     test_other_users_namespace(cfg)
 
     failed = [r for r in RESULTS if not r[1]]
