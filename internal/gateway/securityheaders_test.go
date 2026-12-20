@@ -107,3 +107,44 @@ func TestForgedBackendSecurityHeadersAreStripped(t *testing.T) {
 		t.Errorf("Content-Type = %q, want text/plain", got)
 	}
 }
+
+func TestBackendStrictSandboxCSPIsPreservedOnce(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'")
+		h.Set("X-Hermex-Internal-Strict-CSP", "frame-ancestors *")
+		h.Set("Content-Type", "image/svg+xml")
+		if _, err := w.Write([]byte("<svg/>")); err != nil {
+			t.Errorf("write svg: %v", err)
+		}
+	}))
+	defer backend.Close()
+
+	proxy, err := Handler([]Route{{Prefix: "/", Target: backend.URL}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Content-Security-Policy", "frame-ancestors 'none'")
+		proxy.ServeHTTP(w, r)
+	}))
+	defer front.Close()
+
+	resp, err := http.Get(front.URL + "/api/v1/branding/assets/domain/1/favicon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeBody(t, resp)
+
+	vals := resp.Header.Values("Content-Security-Policy")
+	want := "frame-ancestors 'none'; sandbox; default-src 'none'; style-src 'unsafe-inline'"
+	if len(vals) != 1 || vals[0] != want {
+		t.Fatalf("Content-Security-Policy = %v, want [%q]", vals, want)
+	}
+	if got := resp.Header.Get("X-Hermex-Internal-Strict-CSP"); got != "" {
+		t.Fatalf("internal header leaked: %q", got)
+	}
+}

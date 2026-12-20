@@ -130,3 +130,23 @@ func TestStripSecurityHeadersClearsExactlyTheStampedSet(t *testing.T) {
 		t.Errorf("the strip took an unrelated header too: %v", h)
 	}
 }
+
+func TestStrictSandboxCSPValidation(t *testing.T) {
+	okH := http.Header{"Content-Security-Policy": {"sandbox; default-src 'none'; style-src 'unsafe-inline'"}}
+	got, ok := StrictSandboxCSP(okH)
+	if !ok || got != "frame-ancestors 'none'; sandbox; default-src 'none'; style-src 'unsafe-inline'" {
+		t.Fatalf("StrictSandboxCSP(valid) = (%q, %t)", got, ok)
+	}
+	badCases := []http.Header{
+		{"Content-Security-Policy": {"sandbox; default-src 'none'; frame-ancestors *"}},
+		{"Content-Security-Policy": {"sandbox; default-src 'none'; script-src 'unsafe-inline'"}},
+		{"Content-Security-Policy": {"frame-ancestors 'none'"}},
+		{"Content-Security-Policy": {"sandbox; default-src 'none'", "frame-ancestors 'none'"}},
+		{"Content-Security-Policy": {"sandbox; default-src 'none'\r\nX-Evil: 1"}},
+	}
+	for i := range badCases {
+		if val, allowed := StrictSandboxCSP(badCases[i]); allowed {
+			t.Errorf("case %d unexpectedly allowed: %q", i, val)
+		}
+	}
+}

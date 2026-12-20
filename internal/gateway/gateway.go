@@ -65,8 +65,46 @@ func Handler(routes []Route) (http.Handler, error) {
 				"No service is configured to answer this address.")
 			return
 		}
-		compiledRoutes[best].proxy.ServeHTTP(w, req)
+		compiledRoutes[best].proxy.ServeHTTP(&strictCSPResponseWriter{ResponseWriter: w}, req)
 	}), nil
+}
+
+const internalStrictCSPHeader = "X-Hermex-Internal-Strict-CSP"
+
+type strictCSPResponseWriter struct {
+	http.ResponseWriter
+	wroteHeader bool
+}
+
+func (w *strictCSPResponseWriter) WriteHeader(code int) {
+	if !w.wroteHeader {
+		w.wroteHeader = true
+		if val := w.Header().Get(internalStrictCSPHeader); val != "" {
+			w.Header().Del(internalStrictCSPHeader)
+			w.Header().Set("Content-Security-Policy", val)
+		}
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *strictCSPResponseWriter) Write(p []byte) (int, error) {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *strictCSPResponseWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
+func sanitizeProxiedSecurityHeaders(h http.Header) {
+	h.Del(internalStrictCSPHeader)
+	strict, hasStrict := serve.StrictSandboxCSP(h)
+	serve.StripSecurityHeaders(h)
+	if hasStrict {
+		h.Set(internalStrictCSPHeader, strict)
+	}
 }
 
 func compileProxyRoute(r Route, transport *http.Transport) (*httputil.ReverseProxy, error) {
@@ -88,7 +126,7 @@ func compileProxyRoute(r Route, transport *http.Transport) (*httputil.ReversePro
 		Transport:     transport,
 		FlushInterval: -1,
 		ModifyResponse: func(res *http.Response) error {
-			serve.StripSecurityHeaders(res.Header)
+			sanitizeProxiedSecurityHeaders(res.Header)
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, req *http.Request, _ error) {
