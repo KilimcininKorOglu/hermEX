@@ -710,6 +710,7 @@ func (d *mtaDaemon) relayLoop() lifecycle.Component {
 	applyRelaySettings(dir, logger, relayWorker)
 	applyGatewaySettings(dir, logger, relayWorker)
 	applyEgressSettings(dir, cfg.NodeIDValue(), logger, relayWorker)
+	applyTLSSettings(dir, logger, relayWorker)
 	go runRelayMaintenance(dir, cfg.NodeIDValue(), logger, relayWorker)
 	// Joined on shutdown for the same reason as the send-later sweep: an in-flight
 	// pass that settles a delivered recipient must finish before spool.Close runs,
@@ -1290,6 +1291,7 @@ func runRelayMaintenance(dir *directory.SQLDirectory, nodeID int, logger *loggin
 		applyRelaySettings(dir, logger, w)
 		applyGatewaySettings(dir, logger, w)
 		applyEgressSettings(dir, nodeID, logger, w)
+		applyTLSSettings(dir, logger, w)
 		today := time.Now().UTC().Format("2006-01-02")
 		if lastPruneDay != today {
 			lastPruneDay = today
@@ -1322,6 +1324,15 @@ func (q directoryEgressQuota) AutoPauseIP(ipID int64, reason string) error {
 		return fmt.Errorf("egress IP %d not found", ipID)
 	}
 	return nil
+}
+
+func applyTLSSettings(dir *directory.SQLDirectory, logger *logging.Logger, w *relay.Worker) {
+	st, _, err := dir.GetTLSSettings()
+	if err != nil {
+		logging.SettingsReadFailed(logger, daemonName, "tls settings", "leaving outbound PQC TLS state unchanged", err)
+		return
+	}
+	w.SetPQCEnabled(st.PQCEnabled)
 }
 
 func applyEgressSettings(dir *directory.SQLDirectory, nodeID int, logger *logging.Logger, w *relay.Worker) {

@@ -1230,6 +1230,9 @@ func (e *contractEnv) runEgressToolContracts() {
 	e.exerciseEgressAssignmentsAndSPF(poolID, ipID)
 	e.exerciseDNSBLContracts()
 	e.exerciseDeclarativeConfigContracts()
+	if obsOut := e.callOK("show_deliverability_observatory", map[string]any{"days": 7}); !strings.Contains(obsOut, "pqc_enabled") {
+		e.t.Fatalf("show_deliverability_observatory unexpected: %s", obsOut)
+	}
 }
 
 func (e *contractEnv) exerciseDeclarativeConfigContracts() {

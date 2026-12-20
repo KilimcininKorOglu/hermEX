@@ -296,7 +296,12 @@ func StartDaemon(ctx context.Context, service string, src SettingsSource, logger
 	}
 	applySettingsOnce(ctx, service, src, logger)
 	go runMaintenanceLoop(ctx, service, src, logger)
+	stopFlush := func() {}
+	if store, ok := src.(TLSObservatoryStore); ok {
+		stopFlush = StartTLSObservatoryFlusher(ctx, store, logger)
+	}
 	return func() {
+		stopFlush()
 		if err := globalTracer.Shutdown(context.Background()); err != nil && logger != nil {
 			logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.Subsystem(service), Name: "observability.shutdown_fail", Err: err.Error()})
 		}

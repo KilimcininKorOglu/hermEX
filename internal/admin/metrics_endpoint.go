@@ -319,6 +319,9 @@ func (s *Server) refreshControlPlaneGauges() {
 	if cfgStats, err := s.dir.GetDeclarativeConfigStats(); err == nil {
 		observability.SetConfigDriftGauge(cfgStats.LastDriftCount)
 	}
+	if obsRep, err := s.dir.GetDeliverabilityObservatory(directory.DeliverabilityFilter{Days: 7, AllScopes: true}); err == nil {
+		observability.SetDeliverabilityGauges(obsRep.TLS.PQCSharePct, obsRep.PolicyFailPct, obsRep.Bounces.HardBouncePct)
+	}
 }
 
 func (s *Server) clusterHAMetricFamilies() []*dto.MetricFamily {

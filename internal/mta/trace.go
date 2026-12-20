@@ -16,6 +16,7 @@ import (
 	"hermex/internal/dlp"
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
+	"hermex/internal/observability"
 	"hermex/internal/relay"
 	"hermex/internal/transportrule"
 )
@@ -141,6 +142,7 @@ func (s *session) SetTLSState(st tls.ConnectionState) {
 	if st.CipherSuite != 0 {
 		s.tlsCipher = tls.CipherSuiteName(st.CipherSuite)
 	}
+	s.tlsCurve = observability.FormatTLSCurve(st.CurveID)
 }
 
 func (s *session) traceStart(raw []byte, received time.Time) {
@@ -176,6 +178,7 @@ func (s *session) traceStart(raw []byte, received time.Time) {
 			RemoteIP:   ipStr,
 			TLSVersion: s.tlsVersion,
 			TLSCipher:  s.tlsCipher,
+			TLSCurve:   s.tlsCurve,
 			Status:     directory.TraceStatusReceived,
 			StartedAt:  received.Unix(),
 		}, "accepted SMTP DATA", map[string]any{"auth_user": s.authUser, "local_mailbox": rcptMeta[rcpt].localPath != ""})
@@ -208,6 +211,7 @@ func recordStartTrace(cfg *messageTraceConfig, tr directory.MessageTrace, summar
 		RemoteIP:    tr.RemoteIP,
 		TLSVersion:  tr.TLSVersion,
 		TLSCipher:   tr.TLSCipher,
+		TLSCurve:    tr.TLSCurve,
 		Summary:     summary,
 		DetailsJSON: encodeTraceDetails(details),
 		OccurredAt:  tr.StartedAt,
@@ -546,20 +550,28 @@ func RecordRelayTraceEvent(tr relay.AttemptTrace) {
 		return
 	}
 	patch := relayTracePatch(tr)
+	bounceCat := ""
+	if tr.Status == directory.TraceStatusBounced || tr.Status == directory.TraceStatusRejected || tr.Status == directory.TraceStatusDeferred {
+		bounceCat = directory.ClassifyBounce(tr.SMTPCode, tr.Summary)
+		patch.BounceCategory = new(bounceCat)
+		observability.RecordDeliverabilityBounce(bounceCat, tr.Status)
+	}
 	ev := directory.MessageTraceEvent{
-		Stage:       tr.Stage,
-		Status:      tr.Status,
-		NodeID:      cfg.nodeID,
-		RemoteHost:  tr.RemoteHost,
-		RemoteIP:    tr.RemoteIP,
-		EgressIP:    tr.EgressIP,
-		TLSVersion:  tr.TLSVersion,
-		TLSCipher:   tr.TLSCipher,
-		TLSPolicy:   tr.TLSPolicy,
-		SMTPCode:    tr.SMTPCode,
-		Summary:     tr.Summary,
-		DetailsJSON: encodeTraceDetails(map[string]any{"attempts": tr.Item.Attempts + 1, "recipient_id": tr.Item.RecipientID}),
-		OccurredAt:  tr.OccurredAt.Unix(),
+		Stage:          tr.Stage,
+		Status:         tr.Status,
+		NodeID:         cfg.nodeID,
+		RemoteHost:     tr.RemoteHost,
+		RemoteIP:       tr.RemoteIP,
+		EgressIP:       tr.EgressIP,
+		TLSVersion:     tr.TLSVersion,
+		TLSCipher:      tr.TLSCipher,
+		TLSCurve:       tr.TLSCurve,
+		TLSPolicy:      tr.TLSPolicy,
+		SMTPCode:       tr.SMTPCode,
+		BounceCategory: bounceCat,
+		Summary:        tr.Summary,
+		DetailsJSON:    encodeTraceDetails(map[string]any{"attempts": tr.Item.Attempts + 1, "recipient_id": tr.Item.RecipientID}),
+		OccurredAt:     tr.OccurredAt.Unix(),
 	}
 	appendOneTrace(cfg, tid, ev, patch)
 }
@@ -574,6 +586,9 @@ func relayTracePatch(tr relay.AttemptTrace) directory.MessageTracePatch {
 	}
 	if tr.TLSCipher != "" {
 		p.TLSCipher = new(tr.TLSCipher)
+	}
+	if tr.TLSCurve != "" {
+		p.TLSCurve = new(tr.TLSCurve)
 	}
 	return p
 }

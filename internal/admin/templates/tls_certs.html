@@ -35,6 +35,8 @@
 <label class="full">{{t "tls.acmeURL"}} <input type="text" name="acme_ca_url" value="{{.ACMECAURL}}" placeholder="https://acme-v02.api.letsencrypt.org/directory"><small>{{t "tls.acmeURLHint"}}</small></label>
 <label class="check"><input type="checkbox" name="acme_wildcard" {{if .ACMEWildcard}}checked{{end}}> {{t "tls.acmeWildcard"}}</label>
 <label class="check"><input type="checkbox" name="acme_agreed" {{if .ACMEAgreed}}checked{{end}}> {{t "tls.acmeAgree"}}</label>
+<input type="hidden" name="pqc_field" value="1">
+<label class="check"><input type="checkbox" name="pqc_enabled" {{if .PQCEnabled}}checked{{end}}> {{t "tls.pqcEnabled"}}</label>
 <button type="submit">{{t "tls.saveMode"}}</button>
 </form>
 <form class="inline" hx-post="/admin/ui/tls/acme/reconcile" hx-target="#tls-certs-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>

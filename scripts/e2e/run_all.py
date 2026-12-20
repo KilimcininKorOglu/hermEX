@@ -69,6 +69,7 @@ ALL_SUITES = (
     "pod_drain",
     "dnsbl_reputation",
     "declarative_config",
+    "deliverability_tls_observatory",
 )
 
 ADMIN_REQUIRED_SUITES = frozenset({
@@ -115,6 +116,7 @@ ADMIN_REQUIRED_SUITES = frozenset({
     "pod_drain",
     "dnsbl_reputation",
     "declarative_config",
+    "deliverability_tls_observatory",
 })
 
 HOST_SUITES = {"smtp": "smtp_test.py", "imap": "imap_test.py", "pop3": "pop3_test.py", "sieve": "sieve_test.py"}
@@ -199,6 +201,7 @@ def build_admin_suite_cmd(suite: str, args: argparse.Namespace, e2e_dir: Path) -
         "dns_sync": (["dns_sync_test.py", "--admin-url", args.admin_url], []),
         "quota_warnings_storage": (["quota_warnings_storage_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url], []),
         "pod_drain": (["pod_drain_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url], []),
+        "deliverability_tls_observatory": (["deliverability_tls_observatory_test.py", "--admin-url", args.admin_url], []),
     }
     head, tail = specs[suite]
     return base + [str(e2e_dir / head[0])] + head[1:] + tail + adm + ins

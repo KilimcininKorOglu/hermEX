@@ -59,6 +59,11 @@ type metricSet struct {
 	dnsblChecksTotal      *prometheus.CounterVec
 	configDriftChanges    prometheus.Gauge
 	configRunsTotal       *prometheus.CounterVec
+	tlsHandshakesTotal    *prometheus.CounterVec
+	deliverabilityBounces *prometheus.CounterVec
+	tlsPQCSharePct        prometheus.Gauge
+	tlsPolicyFailRatePct  prometheus.Gauge
+	deliverabilityHardPct prometheus.Gauge
 }
 
 func initRegistry() (*prometheus.Registry, *metricSet) {
@@ -208,6 +213,26 @@ func newMetricSet(r *prometheus.Registry) *metricSet {
 			Name: "hermex_config_runs_total",
 			Help: "Total declarative config plan/apply/drift runs grouped by action and status.",
 		}, []string{"action", "status"}),
+		tlsHandshakesTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_tls_handshakes_total",
+			Help: "Total observed TLS handshakes grouped by direction, protocol, version, curve, policy, and outcome.",
+		}, []string{"direction", "protocol", "version", "curve", "policy", "outcome"}),
+		deliverabilityBounces: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_deliverability_bounces_total",
+			Help: "Total outbound bounce and deferral events grouped by RFC 3463 category and kind.",
+		}, []string{"category", "kind"}),
+		tlsPQCSharePct: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "hermex_tls_pqc_share_pct",
+			Help: "Percentage of observed TLS sessions using post-quantum hybrid key exchange.",
+		}),
+		tlsPolicyFailRatePct: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "hermex_tls_policy_failure_rate_pct",
+			Help: "Percentage of DANE/MTA-STS reported sessions ending in policy failure.",
+		}),
+		deliverabilityHardPct: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "hermex_deliverability_hard_bounce_rate_pct",
+			Help: "Percentage of tracked messages ending in hard bounce or rejection.",
+		}),
 	}
 	registerMetricSet(r, ms)
 	return ms
@@ -224,6 +249,8 @@ func registerMetricSet(r *prometheus.Registry, ms *metricSet) {
 		ms.clusterPodsDraining, ms.clusterPodsMaint, ms.clusterPodDrainsTotal,
 		ms.dnsblListedIPs, ms.dnsblPausedIPs, ms.dnsblChecksTotal,
 		ms.configDriftChanges, ms.configRunsTotal,
+		ms.tlsHandshakesTotal, ms.deliverabilityBounces,
+		ms.tlsPQCSharePct, ms.tlsPolicyFailRatePct, ms.deliverabilityHardPct,
 	)
 }
 

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"time"
 
+	"hermex/internal/directory"
 	"hermex/internal/httplimit"
 	"hermex/internal/logging"
 	"hermex/internal/observability"
@@ -88,21 +89,28 @@ func New(addr string, h http.Handler, tlsSrc TLSSource, logger *logging.Logger, 
 		if err != nil {
 			return nil, errors.Join(err, ln.Close())
 		}
-		if logger != nil {
-			// Log each completed TLS handshake (version + cipher) under the tls
-			// subsystem. VerifyConnection runs once per connection after the normal
-			// verification; returning nil leaves that verification unchanged.
-			tc = tc.Clone()
-			tc.VerifyConnection = func(cs tls.ConnectionState) error {
+		tc = wrapTLSObserver(tc, func(cs tls.ConnectionState) error {
+			observability.RecordTLSHandshake(directory.TLSObservatoryDelta{
+				Direction:  "client",
+				Protocol:   string(subsystem),
+				TLSVersion: observability.FormatTLSVersion(cs.Version),
+				TLSCurve:   observability.FormatTLSCurve(cs.CurveID),
+				Outcome:    "success",
+			})
+			if logger != nil {
 				logger.Emit(logging.Event{
 					Level:     logging.LevelInfo,
 					Subsystem: logging.TLS,
 					Name:      "handshake",
-					Fields:    logging.Fields{"version": tlsVersionName(cs.Version), "cipher": tls.CipherSuiteName(cs.CipherSuite)},
+					Fields: logging.Fields{
+						"version": tlsVersionName(cs.Version),
+						"cipher":  tls.CipherSuiteName(cs.CipherSuite),
+						"curve":   observability.FormatTLSCurve(cs.CurveID),
+					},
 				})
-				return nil
 			}
-		}
+			return nil
+		})
 		ln = tls.NewListener(ln, tc)
 	}
 	// ReadHeaderTimeout bounds the slow-client (slowloris) window without
@@ -182,5 +190,43 @@ func TLSListenerWithProxy(addr string, tlsSrc TLSSource, pp proxyproto.Config) (
 		return nil, err
 	}
 	ln = proxyproto.WrapListener(ln, pp)
+	tc = wrapTLSObserver(tc, func(cs tls.ConnectionState) error {
+		observability.RecordTLSHandshake(directory.TLSObservatoryDelta{
+			Direction:  "client",
+			Protocol:   "implicit_tls",
+			TLSVersion: observability.FormatTLSVersion(cs.Version),
+			TLSCurve:   observability.FormatTLSCurve(cs.CurveID),
+			Outcome:    "success",
+		})
+		return nil
+	})
 	return tls.NewListener(ln, tc), nil
+}
+
+func wrapTLSObserver(tc *tls.Config, onHandshake func(tls.ConnectionState) error) *tls.Config {
+	cloned := tc.Clone()
+	prevVerify := cloned.VerifyConnection
+	verifyFn := func(cs tls.ConnectionState) error {
+		if prevVerify != nil {
+			if err := prevVerify(cs); err != nil {
+				return err
+			}
+		}
+		return onHandshake(cs)
+	}
+	cloned.VerifyConnection = verifyFn
+	if cloned.GetConfigForClient != nil {
+		origGet := cloned.GetConfigForClient
+		cloned.GetConfigForClient = func(hi *tls.ClientHelloInfo) (*tls.Config, error) {
+			cfg, err := origGet(hi)
+			if err != nil || cfg == nil {
+				return cfg, err
+			}
+			inner := cfg.Clone()
+			inner.GetConfigForClient = nil
+			inner.VerifyConnection = verifyFn
+			return inner, nil
+		}
+	}
+	return cloned
 }

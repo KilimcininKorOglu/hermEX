@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"hermex/internal/connlimit"
+	"hermex/internal/directory"
 	"hermex/internal/lifecycle"
 	"hermex/internal/logging"
 	"hermex/internal/netline"
@@ -422,10 +423,25 @@ func (c *smtpConn) cmdSTARTTLS(string) bool {
 		return false // pipelined plaintext behind STARTTLS; abort the connection
 	}
 	c.reply(220, "ready to start TLS")
+	proto := "smtp"
+	if c.submission {
+		proto = "submission"
+	}
 	tc := tls.Server(c.conn, c.srv.TLSConfig)
 	if err := tc.Handshake(); err != nil {
+		observability.RecordTLSHandshake(directory.TLSObservatoryDelta{
+			Direction: "inbound", Protocol: proto, Outcome: "failure",
+		})
 		return false // handshake failed; the deferred close fires
 	}
+	cs := tc.ConnectionState()
+	observability.RecordTLSHandshake(directory.TLSObservatoryDelta{
+		Direction:  "inbound",
+		Protocol:   proto,
+		TLSVersion: observability.FormatTLSVersion(cs.Version),
+		TLSCurve:   observability.FormatTLSCurve(cs.CurveID),
+		Outcome:    "success",
+	})
 	c.conn = tc
 	c.w = &ew{out: bufio.NewWriter(tc)}
 	c.tp = textproto.NewReader(bufio.NewReader(tc))
@@ -435,7 +451,7 @@ func (c *smtpConn) cmdSTARTTLS(string) bool {
 	c.resetTxn()
 	c.greeted, c.helo = false, ""
 	if obs, ok := c.sess.(TLSObserver); ok {
-		obs.SetTLSState(tc.ConnectionState())
+		obs.SetTLSState(cs)
 	}
 	c.event(logging.LevelInfo, "starttls", nil)
 	return true

@@ -84,6 +84,7 @@
     "expiringGrants": "Expiring forwards & delegates",
     "mrm": "MRM Retention & Archive",
     "reports": "Reports",
+    "deliverabilityObservatory": "Deliverability & TLS",
     "dmarcSpf": "DMARC & SPF Tools",
     "executiveBrief": "Executive security brief",
     "storageAnalytics": "Storage analytics",
@@ -249,7 +250,8 @@
     "userRetention": "the user retention settings",
     "egressPools": "the egress IP pools",
     "dnsblReputation": "the DNSBL reputation monitor",
-    "declarativeConfig": "declarative config"
+    "declarativeConfig": "declarative config",
+    "deliverabilityObservatory": "the deliverability observatory"
   },
   "time": {
     "justNow": "just now",

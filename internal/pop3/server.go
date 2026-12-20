@@ -408,8 +408,19 @@ func (c *pop3Session) startTLS() (done bool) {
 	ok(c.w, "begin TLS negotiation")
 	tc := tls.Server(c.conn, c.s.TLSConfig)
 	if err := tc.Handshake(); err != nil {
+		observability.RecordTLSHandshake(directory.TLSObservatoryDelta{
+			Direction: "client", Protocol: "pop3", Outcome: "failure",
+		})
 		return true // handshake failed; deferred close fires
 	}
+	cs := tc.ConnectionState()
+	observability.RecordTLSHandshake(directory.TLSObservatoryDelta{
+		Direction:  "client",
+		Protocol:   "pop3",
+		TLSVersion: observability.FormatTLSVersion(cs.Version),
+		TLSCurve:   observability.FormatTLSCurve(cs.CurveID),
+		Outcome:    "success",
+	})
 	c.conn = tc
 	c.w = &ew{out: bufio.NewWriter(tc)}
 	c.tp = textproto.NewReader(bufio.NewReader(tc))

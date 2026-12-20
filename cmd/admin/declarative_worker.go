@@ -59,5 +59,9 @@ func maybePruneDeclarativeRuns(dir *directory.SQLDirectory, logger *logging.Logg
 		logger.Warn(logging.Admin, "declarative_config.prune_failed", logging.Fields{"err": err.Error()})
 		return
 	}
+	obsCutoff := now.AddDate(0, 0, -90).Format("2006-01-02")
+	if _, err := dir.PruneTLSObservatoryDaily(obsCutoff); err != nil && logger != nil {
+		logger.Warn(logging.Admin, "tls_observatory.prune_failed", logging.Fields{"err": err.Error()})
+	}
 	*lastPrune = now
 }

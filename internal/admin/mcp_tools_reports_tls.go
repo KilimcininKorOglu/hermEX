@@ -362,9 +362,25 @@ func applyTLSModeInput(cur *directory.TLSSettings, in mcpTLSModeIn) {
 	if strings.TrimSpace(in.SMIMECipher) != "" {
 		cur.SMIMECipher = strings.ToLower(strings.TrimSpace(in.SMIMECipher))
 	}
+	if in.PQCEnabled != nil {
+		cur.PQCEnabled = *in.PQCEnabled
+	}
+}
+
+type mcpDeliverabilityObsIn struct {
+	Days      int    `json:"days,omitempty" jsonschema:"lookback window in days (1, 7, 30, or 90)"`
+	DomainID  int64  `json:"domain_id,omitempty" jsonschema:"optional domain ID filter"`
+	Direction string `json:"direction,omitempty" jsonschema:"optional inbound, outbound, or client"`
+	Protocol  string `json:"protocol,omitempty" jsonschema:"optional smtp, submission, relay, https, imap, pop3, sieve"`
 }
 
 func (s *Server) registerReportAndHealthMCPTools(srv *mcp.Server, sess mcpSession) {
+	apiCallTool(s, srv, sess, tierDomainRead, false,
+		"show_deliverability_observatory", "Show TLS version/PQC X25519MLKEM768 adoption, DANE/MTA-STS policy outcomes, RFC 3463 bounce classes, and (for system admins) egress IP warmup health.",
+		func(in mcpDeliverabilityObsIn) (string, string, any, error) {
+			path := buildDeliverabilityQueryPath(in)
+			return "GET", path, nil, nil
+		})
 	addMCPTool(srv, sess, tierDomainRead, false, "list_mail_reports", "List DMARC, TLS-RPT, or failure reports",
 		func(_ context.Context, in mcpListReportsIn) (*mcp.CallToolResult, error) {
 			return s.mcpListMailReports(sess, in.Kind)

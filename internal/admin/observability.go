@@ -817,9 +817,31 @@ func (s *Server) measureClusterAndQuotaAlertMetric(metric string) (observability
 		return s.measureDNSBLMetric(true)
 	case observability.MetricConfigDriftChanges:
 		return s.measureConfigDriftMetric()
+	case observability.MetricTLSPolicyFailureRatePct:
+		return s.measureDeliverabilityMetric(false)
+	case observability.MetricBounceHardRatePct:
+		return s.measureDeliverabilityMetric(true)
 	default:
 		return observability.MetricSample{}, fmt.Errorf("unsupported metric %q", metric)
 	}
+}
+
+func (s *Server) measureDeliverabilityMetric(hardBounce bool) (observability.MetricSample, error) {
+	rep, err := s.dir.GetDeliverabilityObservatory(directory.DeliverabilityFilter{Days: 7, AllScopes: true})
+	if err != nil {
+		return observability.MetricSample{}, err
+	}
+	observability.SetDeliverabilityGauges(rep.TLS.PQCSharePct, rep.PolicyFailPct, rep.Bounces.HardBouncePct)
+	if hardBounce {
+		return observability.MetricSample{
+			Value:   rep.Bounces.HardBouncePct,
+			Summary: fmt.Sprintf("%.1f%% hard bounce rate over 7d", rep.Bounces.HardBouncePct),
+		}, nil
+	}
+	return observability.MetricSample{
+		Value:   rep.PolicyFailPct,
+		Summary: fmt.Sprintf("%.1f%% DANE/MTA-STS policy failure rate over 7d", rep.PolicyFailPct),
+	}, nil
 }
 
 func (s *Server) measureConfigDriftMetric() (observability.MetricSample, error) {

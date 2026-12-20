@@ -28,6 +28,7 @@ func TestTLSSettingsDefaultsToManual(t *testing.T) {
 	wantEq(t, "default challenge", s.ACMEChallenge, ACMEChallengeTLSALPN01)
 	wantEq(t, "default wildcard", s.ACMEWildcard, false)
 	wantEq(t, "default smime cipher", s.SMIMECipher, SMIMECipherAES256GCM)
+	wantEq(t, "default pqc enabled", s.PQCEnabled, true)
 }
 
 // TestTLSSettingsRoundTripAndUpsert proves the ACME configuration round-trips,
@@ -43,6 +44,7 @@ func TestTLSSettingsRoundTripAndUpsert(t *testing.T) {
 		ACMEChallenge: ACMEChallengeDNS01,
 		ACMEWildcard:  true,
 		SMIMECipher:   SMIMECipherAES256CBC,
+		PQCEnabled:    true,
 	}
 	mustNoErr(t, "save the ACME settings", d.SetTLSSettings(want))
 	reqAt, err := d.TriggerACMEReconcile()
@@ -66,6 +68,7 @@ func TestTLSSettingsRoundTripAndUpsert(t *testing.T) {
 	wantEq(t, "mode after re-save", got.Mode, "manual")
 	wantEq(t, "agreed after re-save", got.ACMEAgreed, false)
 	wantEq(t, "cipher defaults after re-save", got.SMIMECipher, SMIMECipherAES256GCM)
+	wantEq(t, "pqc disabled when explicitly false", got.PQCEnabled, false)
 	var n int
 	mustNoErr(t, "count the rows", d.db.QueryRow("SELECT COUNT(*) FROM tls_settings").Scan(&n))
 	wantEq(t, "rows after two saves", n, 1)

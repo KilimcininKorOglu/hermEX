@@ -173,6 +173,9 @@ type fakeDir struct {
 	relayFound         bool
 	gateways           map[string]directory.SMTPGateway
 	gatewayErr         error
+	obsReport          directory.DeliverabilityObservatoryReport
+	obsLastFilter      directory.DeliverabilityFilter
+	obsErr             error
 	// readErrs makes the named read method fail, so a test can prove a page
 	// does not render a form from a read that failed.
 	readErrs             map[string]error
@@ -5996,6 +5999,14 @@ func (f *fakeDir) PruneDeclarativeConfigRuns(beforeUnix int64) (int64, error) {
 	}
 	f.declRuns = keep
 	return removed, nil
+}
+
+func (f *fakeDir) GetDeliverabilityObservatory(filter directory.DeliverabilityFilter) (directory.DeliverabilityObservatoryReport, error) {
+	f.obsLastFilter = filter
+	if f.obsErr != nil {
+		return directory.DeliverabilityObservatoryReport{}, f.obsErr
+	}
+	return f.obsReport, nil
 }
 
 func (f *fakeDir) GetDeclarativeConfigStats() (directory.DeclarativeConfigStats, error) {

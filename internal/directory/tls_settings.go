@@ -44,6 +44,7 @@ type TLSSettings struct {
 	ACMELastReconcileAt      int64
 	ACMELastError            string
 	SMIMECipher              string
+	PQCEnabled               bool
 }
 
 // GetTLSSettings returns the stored TLS-mode settings and whether a row exists. When
@@ -52,22 +53,23 @@ type TLSSettings struct {
 // reaching out to a CA.
 func (d *SQLDirectory) GetTLSSettings() (TLSSettings, bool, error) {
 	var s TLSSettings
-	var agreed, wildcard int
+	var agreed, wildcard, pqc int
 	err := d.db.QueryRow(
 		`SELECT mode, acme_email, acme_ca_url, acme_agreed, acme_challenge, acme_wildcard,
-		        acme_reconcile_requested_at, acme_last_reconcile_at, acme_last_error, smime_cipher
+		        acme_reconcile_requested_at, acme_last_reconcile_at, acme_last_error, smime_cipher, pqc_enabled
 		   FROM tls_settings WHERE id = 1`).
 		Scan(
 			&s.Mode, &s.ACMEEmail, &s.ACMECAURL, &agreed,
 			&s.ACMEChallenge, &wildcard,
 			&s.ACMEReconcileRequestedAt, &s.ACMELastReconcileAt, &s.ACMELastError,
-			&s.SMIMECipher,
+			&s.SMIMECipher, &pqc,
 		)
 	if errors.Is(err, sql.ErrNoRows) {
 		return TLSSettings{
 			Mode:          "manual",
 			ACMEChallenge: ACMEChallengeTLSALPN01,
 			SMIMECipher:   SMIMECipherAES256GCM,
+			PQCEnabled:    true,
 		}, false, nil
 	}
 	if err != nil {
@@ -75,6 +77,7 @@ func (d *SQLDirectory) GetTLSSettings() (TLSSettings, bool, error) {
 	}
 	s.ACMEAgreed = agreed != 0
 	s.ACMEWildcard = wildcard != 0
+	s.PQCEnabled = pqc != 0
 	if s.ACMEChallenge == "" {
 		s.ACMEChallenge = ACMEChallengeTLSALPN01
 	}
@@ -99,14 +102,15 @@ func (d *SQLDirectory) SetTLSSettings(s TLSSettings) error {
 	}
 	agreed := boolToInt(s.ACMEAgreed)
 	wildcard := boolToInt(s.ACMEWildcard)
+	pqc := boolToInt(s.PQCEnabled)
 	_, err := d.db.Exec(
-		`INSERT INTO tls_settings (id, mode, acme_email, acme_ca_url, acme_agreed, acme_challenge, acme_wildcard, smime_cipher, updated_at)
-		 VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO tls_settings (id, mode, acme_email, acme_ca_url, acme_agreed, acme_challenge, acme_wildcard, smime_cipher, pqc_enabled, updated_at)
+		 VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON DUPLICATE KEY UPDATE mode = VALUES(mode), acme_email = VALUES(acme_email),
 		   acme_ca_url = VALUES(acme_ca_url), acme_agreed = VALUES(acme_agreed),
 		   acme_challenge = VALUES(acme_challenge), acme_wildcard = VALUES(acme_wildcard),
-		   smime_cipher = VALUES(smime_cipher), updated_at = VALUES(updated_at)`,
-		s.Mode, s.ACMEEmail, s.ACMECAURL, agreed, s.ACMEChallenge, wildcard, s.SMIMECipher, time.Now().UnixMilli())
+		   smime_cipher = VALUES(smime_cipher), pqc_enabled = VALUES(pqc_enabled), updated_at = VALUES(updated_at)`,
+		s.Mode, s.ACMEEmail, s.ACMECAURL, agreed, s.ACMEChallenge, wildcard, s.SMIMECipher, pqc, time.Now().UnixMilli())
 	return err
 }
 

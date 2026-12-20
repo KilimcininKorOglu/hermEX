@@ -37,7 +37,7 @@ var tlsCertCommands = []command{
 	{
 		name:    "set-tls-mode",
 		args:    "<mode> [options]...",
-		note:    "set TLS mode (manual or acme), challenge (--challenge), wildcard (--wildcard), and S/MIME cipher",
+		note:    "set TLS mode (manual or acme), challenge (--challenge), wildcard (--wildcard), S/MIME cipher, and PQC (--pqc=bool)",
 		minArgs: 2, maxArgs: 0,
 		run: runSetTLSMode,
 	},
@@ -186,23 +186,46 @@ func parseTLSModeFlags(args []string, s *directory.TLSSettings) error {
 }
 
 func applyTLSModeFlag(a string, s *directory.TLSSettings) error {
+	if handled, err := applyTLSModeBoolFlag(a, s); handled || err != nil {
+		return err
+	}
+	return applyTLSModeValueFlag(a, s)
+}
+
+func applyTLSModeBoolFlag(a string, s *directory.TLSSettings) (bool, error) {
+	switch {
+	case a == "--agree-tos":
+		s.ACMEAgreed = true
+		return true, nil
+	case a == "--wildcard":
+		s.ACMEWildcard = true
+		return true, nil
+	case strings.HasPrefix(a, "--wildcard="):
+		return true, applyWildcardFlagValue(strings.TrimPrefix(a, "--wildcard="), s)
+	case strings.HasPrefix(a, "--pqc="):
+		b, err := parseOnOffFlag(strings.TrimPrefix(a, "--pqc="))
+		if err != nil {
+			return true, err
+		}
+		s.PQCEnabled = *b
+		return true, nil
+	default:
+		return false, nil
+	}
+}
+
+func applyTLSModeValueFlag(a string, s *directory.TLSSettings) error {
 	switch {
 	case strings.HasPrefix(a, "--email="):
 		s.ACMEEmail = strings.TrimSpace(strings.TrimPrefix(a, "--email="))
 	case strings.HasPrefix(a, "--ca-url="):
 		s.ACMECAURL = strings.TrimSpace(strings.TrimPrefix(a, "--ca-url="))
-	case a == "--agree-tos":
-		s.ACMEAgreed = true
 	case strings.HasPrefix(a, "--challenge="):
 		ch := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(a, "--challenge=")))
 		if err := directory.ValidACMEChallenge(ch); err != nil {
 			return err
 		}
 		s.ACMEChallenge = ch
-	case a == "--wildcard":
-		s.ACMEWildcard = true
-	case strings.HasPrefix(a, "--wildcard="):
-		return applyWildcardFlagValue(strings.TrimPrefix(a, "--wildcard="), s)
 	case strings.HasPrefix(a, "--smime-cipher="):
 		cipher := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(a, "--smime-cipher=")))
 		if err := directory.ValidSMIMECipher(cipher); err != nil {
@@ -250,7 +273,7 @@ func runSetTLSMode(c *cmdContext) {
 		log.Fatalf("hermex-admin: set-tls-mode: get: %v", err)
 	}
 	if !found {
-		settings = directory.TLSSettings{Mode: "manual"}
+		settings = directory.TLSSettings{Mode: "manual", PQCEnabled: true}
 	}
 	settings.Mode = mode
 	if len(c.args) > 2 {
@@ -264,7 +287,7 @@ func runSetTLSMode(c *cmdContext) {
 	if err := c.dir.SetTLSSettings(settings); err != nil {
 		log.Fatalf("hermex-admin: set-tls-mode: set: %v", err)
 	}
-	outf("TLS mode set to %s (challenge=%s wildcard=%t smime_cipher=%s)\n", mode, settings.ACMEChallenge, settings.ACMEWildcard, settings.SMIMECipher)
+	outf("TLS mode set to %s (challenge=%s wildcard=%t smime_cipher=%s pqc=%t)\n", mode, settings.ACMEChallenge, settings.ACMEWildcard, settings.SMIMECipher, settings.PQCEnabled)
 }
 
 func runShowTLSSettings(c *cmdContext) {

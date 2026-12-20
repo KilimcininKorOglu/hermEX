@@ -50,6 +50,7 @@ type mcpTLSModeIn struct {
 	ACMEChallenge string `json:"acme_challenge,omitempty" jsonschema:"tls-alpn-01, dns-01, or auto"`
 	ACMEWildcard  *bool  `json:"acme_wildcard,omitempty"`
 	SMIMECipher   string `json:"smime_cipher,omitempty" jsonschema:"aes-256-gcm or aes-256-cbc"`
+	PQCEnabled    *bool  `json:"pqc_enabled,omitempty" jsonschema:"enable X25519MLKEM768 hybrid post-quantum TLS"`
 }
 
 type mcpACMEDNSProviderCreateIn struct {

@@ -47,12 +47,13 @@ type snapshot struct {
 // satisfies the serve.TLSSource interface so a listener uses it in place of the
 // static config certificate.
 type Provider struct {
-	store    CertStore
-	logger   *logging.Logger
-	fileCert *tls.Certificate // configuration-file fallback, parsed once; nil if none
-	snap     atomic.Pointer[snapshot]
-	ver      int64 // last store version seen by refresh (only touched by refresh)
-	cnt      int64 // last store row count seen by refresh
+	store       CertStore
+	logger      *logging.Logger
+	fileCert    *tls.Certificate // config-file fallback, parsed once; nil if none
+	snap        atomic.Pointer[snapshot]
+	pqcDisabled atomic.Bool // false = hybrid X25519MLKEM768 enabled (default)
+	ver         int64       // last store version seen by refresh (only touched by refresh)
+	cnt         int64       // last store row count seen by refresh
 	// lastExpiryNotice throttles the expiry warning; only the RunMaintenance
 	// goroutine reads or writes it, the same goroutine that owns ver and cnt.
 	lastExpiryNotice time.Time
@@ -93,17 +94,36 @@ func (p *Provider) TLSEnabled() bool {
 	return len(p.snap.Load().byName) > 0
 }
 
+// SetPQCEnabled toggles post-quantum hybrid X25519MLKEM768 negotiation for new
+// TLS handshakes without rebuilding listeners.
+func (p *Provider) SetPQCEnabled(enabled bool) {
+	p.pqcDisabled.Store(!enabled)
+}
+
+// PQCEnabled reports whether post-quantum hybrid X25519MLKEM768 is enabled.
+func (p *Provider) PQCEnabled() bool {
+	return !p.pqcDisabled.Load()
+}
+
 // TLSConfig returns a tls.Config whose GetCertificate resolves per handshake, so a
 // certificate replaced in the store is served without rebuilding the listener.
 func (p *Provider) TLSConfig() (*tls.Config, error) {
-	return &tls.Config{
-		GetCertificate: p.getCertificate,
-		MinVersion:     tls.VersionTLS12,
-		// Match config.TLSConfig's hardening: prefer X25519 then P-256, and keep
-		// session-ticket resumption on to spare full handshakes.
-		CurvePreferences:       []tls.CurveID{tls.X25519, tls.CurveP256},
+	base := &tls.Config{
+		GetCertificate:         p.getCertificate,
+		MinVersion:             tls.VersionTLS12,
+		CurvePreferences:       config.DefaultCurvePreferences(),
 		SessionTicketsDisabled: false,
-	}, nil
+	}
+	base.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) {
+		if p.pqcDisabled.Load() {
+			classic := base.Clone()
+			classic.GetConfigForClient = nil
+			classic.CurvePreferences = config.ClassicCurvePreferences()
+			return classic, nil
+		}
+		return base, nil
+	}
+	return base, nil
 }
 
 // getCertificate picks the certificate for a handshake: an exact SNI match in the
@@ -168,10 +188,16 @@ func (p *Provider) Expiry() (time.Time, bool) {
 	return earliest, found
 }
 
+type pqcSettingsReader interface {
+	GetTLSSettings() (directory.TLSSettings, bool, error)
+}
+
 // Refresh reloads the snapshot from the store when its version probe has moved
-// since the last load. A row that fails to parse is skipped (and logged) so one
-// bad upload cannot drop the certificates that do parse.
+// since the last load, and syncs live PQC toggle state when the store exposes it.
+// A row that fails to parse is skipped (and logged) so one bad upload cannot drop
+// the certificates that do parse.
 func (p *Provider) Refresh() error {
+	p.refreshPQCSetting()
 	ver, cnt, err := p.store.TLSCertVersion()
 	if err != nil {
 		return err
@@ -211,6 +237,19 @@ func (p *Provider) RunMaintenance() {
 		}
 		p.noteExpiry(time.Now())
 	}
+}
+
+func (p *Provider) refreshPQCSetting() {
+	reader, ok := p.store.(pqcSettingsReader)
+	if !ok {
+		return
+	}
+	st, _, err := reader.GetTLSSettings()
+	if err != nil {
+		p.warn("TLS settings read failed; keeping previous PQC state", err)
+		return
+	}
+	p.SetPQCEnabled(st.PQCEnabled)
 }
 
 // warn emits a TLS-subsystem warning when a logger is configured.

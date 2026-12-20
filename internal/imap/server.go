@@ -801,9 +801,20 @@ func (c *conn) cmdStartTLS(tag string) {
 
 	tc := tls.Server(c.nc, c.srv.TLSConfig)
 	if err := tc.Handshake(); err != nil {
+		observability.RecordTLSHandshake(directory.TLSObservatoryDelta{
+			Direction: "client", Protocol: "imap", Outcome: "failure",
+		})
 		c.state = stateLogout // handshake failed; end the session
 		return
 	}
+	cs := tc.ConnectionState()
+	observability.RecordTLSHandshake(directory.TLSObservatoryDelta{
+		Direction:  "client",
+		Protocol:   "imap",
+		TLSVersion: observability.FormatTLSVersion(cs.Version),
+		TLSCurve:   observability.FormatTLSCurve(cs.CurveID),
+		Outcome:    "success",
+	})
 	c.nc = tc
 	c.bw = bufio.NewWriter(tc)
 	c.resetReader(tc)

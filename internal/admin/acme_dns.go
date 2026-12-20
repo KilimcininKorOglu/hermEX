@@ -50,6 +50,7 @@ type tlsSettingsInput struct {
 	ACMEChallenge string `json:"acme_challenge,omitempty"`
 	ACMEWildcard  *bool  `json:"acme_wildcard,omitempty"`
 	SMIMECipher   string `json:"smime_cipher,omitempty"`
+	PQCEnabled    *bool  `json:"pqc_enabled,omitempty"`
 }
 
 type acmeDNSProviderInput struct {
@@ -131,6 +132,9 @@ func mergeTLSSettingsInput(cur directory.TLSSettings, in tlsSettingsInput) direc
 	}
 	if strings.TrimSpace(in.SMIMECipher) != "" {
 		cur.SMIMECipher = strings.ToLower(strings.TrimSpace(in.SMIMECipher))
+	}
+	if in.PQCEnabled != nil {
+		cur.PQCEnabled = *in.PQCEnabled
 	}
 	return cur
 }

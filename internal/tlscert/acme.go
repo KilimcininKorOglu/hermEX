@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/caddyserver/certmagic"
 
@@ -45,6 +46,7 @@ type ACMEProvider struct {
 	dnsResolver dns01.ProviderResolver
 	trustedPool *x509.CertPool
 	fileCert    *tls.Certificate // config-file fallback served until ACME obtains a name; nil if none
+	pqcDisabled atomic.Bool      // false = hybrid X25519MLKEM768 enabled (default)
 	logger      *logging.Logger
 }
 
@@ -97,6 +99,7 @@ func NewACMEWithOptions(cfg *config.Config, storage certmagic.Storage, settings 
 		}
 	}
 	p.configureIssuers(settings)
+	p.SetPQCEnabled(settings.PQCEnabled)
 	return p, nil
 }
 
@@ -127,6 +130,7 @@ func (p *ACMEProvider) configForCert(cert certmagic.Certificate) *certmagic.Conf
 // settings change at runtime without restarting the gateway listener.
 func (p *ACMEProvider) UpdateSettings(settings directory.TLSSettings) {
 	norm := normalizeACMESettings(settings)
+	p.SetPQCEnabled(norm.PQCEnabled)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if acmeSettingsEqual(p.settings, norm) {
@@ -190,7 +194,19 @@ func acmeSettingsEqual(a, b directory.TLSSettings) bool {
 		a.ACMEEmail == b.ACMEEmail &&
 		a.ACMECAURL == b.ACMECAURL &&
 		a.ACMEAgreed == b.ACMEAgreed &&
-		a.ACMEChallenge == b.ACMEChallenge
+		a.ACMEChallenge == b.ACMEChallenge &&
+		a.PQCEnabled == b.PQCEnabled
+}
+
+// SetPQCEnabled toggles post-quantum hybrid X25519MLKEM768 negotiation for new
+// TLS handshakes without restarting the gateway listener.
+func (p *ACMEProvider) SetPQCEnabled(enabled bool) {
+	p.pqcDisabled.Store(!enabled)
+}
+
+// PQCEnabled reports whether post-quantum hybrid X25519MLKEM768 is enabled.
+func (p *ACMEProvider) PQCEnabled() bool {
+	return !p.pqcDisabled.Load()
 }
 
 // TLSEnabled always reports true: an ACME provider is constructed only when the
@@ -208,7 +224,18 @@ func (p *ACMEProvider) TLSConfig() (*tls.Config, error) {
 	p.mu.RUnlock()
 	tc := cfg.TLSConfig()
 	tc.GetCertificate = p.getCertificate
+	tc.MinVersion = tls.VersionTLS12
+	tc.CurvePreferences = config.DefaultCurvePreferences()
 	tc.NextProtos = append([]string{"h2", "http/1.1"}, tc.NextProtos...)
+	tc.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) {
+		if p.pqcDisabled.Load() {
+			classic := tc.Clone()
+			classic.GetConfigForClient = nil
+			classic.CurvePreferences = config.ClassicCurvePreferences()
+			return classic, nil
+		}
+		return tc, nil
+	}
 	return tc, nil
 }
 

@@ -79,44 +79,50 @@ type MessageTrace struct {
 	RemoteIP          string `json:"remote_ip"`
 	TLSVersion        string `json:"tls_version"`
 	TLSCipher         string `json:"tls_cipher"`
+	TLSCurve          string `json:"tls_curve"`
 	SpamScore         int    `json:"spam_score"`
 	SpamVerdict       string `json:"spam_verdict"`
 	AVVerdict         string `json:"av_verdict"`
 	Status            string `json:"status"`
 	StatusDetail      string `json:"status_detail"`
+	BounceCategory    string `json:"bounce_category"`
 	StartedAt         int64  `json:"started_at"`
 	UpdatedAt         int64  `json:"updated_at"`
 }
 
 // MessageTraceEvent records one chronological step in a message delivery timeline.
 type MessageTraceEvent struct {
-	ID          int64  `json:"id"`
-	TraceID     string `json:"trace_id"`
-	Seq         int    `json:"seq"`
-	Stage       string `json:"stage"`
-	Status      string `json:"status"`
-	NodeID      int    `json:"node_id"`
-	RemoteHost  string `json:"remote_host"`
-	RemoteIP    string `json:"remote_ip"`
-	EgressIP    string `json:"egress_ip"`
-	TLSVersion  string `json:"tls_version"`
-	TLSCipher   string `json:"tls_cipher"`
-	TLSPolicy   string `json:"tls_policy"`
-	SMTPCode    int    `json:"smtp_code"`
-	Summary     string `json:"summary"`
-	DetailsJSON string `json:"details_json"`
-	OccurredAt  int64  `json:"occurred_at"`
+	ID             int64  `json:"id"`
+	TraceID        string `json:"trace_id"`
+	Seq            int    `json:"seq"`
+	Stage          string `json:"stage"`
+	Status         string `json:"status"`
+	NodeID         int    `json:"node_id"`
+	RemoteHost     string `json:"remote_host"`
+	RemoteIP       string `json:"remote_ip"`
+	EgressIP       string `json:"egress_ip"`
+	TLSVersion     string `json:"tls_version"`
+	TLSCipher      string `json:"tls_cipher"`
+	TLSCurve       string `json:"tls_curve"`
+	TLSPolicy      string `json:"tls_policy"`
+	SMTPCode       int    `json:"smtp_code"`
+	BounceCategory string `json:"bounce_category"`
+	Summary        string `json:"summary"`
+	DetailsJSON    string `json:"details_json"`
+	OccurredAt     int64  `json:"occurred_at"`
 }
 
 // MessageTracePatch applies optional summary column updates alongside an appended event.
 type MessageTracePatch struct {
-	Status       *string
-	StatusDetail *string
-	TLSVersion   *string
-	TLSCipher    *string
-	SpamScore    *int
-	SpamVerdict  *string
-	AVVerdict    *string
+	Status         *string
+	StatusDetail   *string
+	BounceCategory *string
+	TLSVersion     *string
+	TLSCipher      *string
+	TLSCurve       *string
+	SpamScore      *int
+	SpamVerdict    *string
+	AVVerdict      *string
 }
 
 // MessageTraceDetail pairs a trace summary with its ordered timeline events.
@@ -184,10 +190,12 @@ func normalizeTraceInput(t MessageTrace, now int64) MessageTrace {
 	t.RemoteIP = capString(strings.TrimSpace(t.RemoteIP), 64)
 	t.TLSVersion = capString(strings.TrimSpace(t.TLSVersion), 32)
 	t.TLSCipher = capString(strings.TrimSpace(t.TLSCipher), 128)
+	t.TLSCurve = capString(strings.TrimSpace(t.TLSCurve), 64)
 	t.SpamVerdict = capString(strings.TrimSpace(t.SpamVerdict), 32)
 	t.AVVerdict = capString(strings.TrimSpace(t.AVVerdict), 32)
 	t.Status = capString(defaultStr(strings.ToLower(strings.TrimSpace(t.Status)), TraceStatusReceived), 32)
 	t.StatusDetail = capString(strings.TrimSpace(t.StatusDetail), maxTraceDetailLen)
+	t.BounceCategory = capString(strings.ToLower(strings.TrimSpace(t.BounceCategory)), 48)
 	if t.SizeBytes < 0 {
 		t.SizeBytes = 0
 	}
@@ -224,13 +232,13 @@ func (d *SQLDirectory) RecordMessageTrace(t MessageTrace) (string, error) {
 	_, err := d.db.Exec(`INSERT INTO message_traces (
 		trace_id, message_id, direction, source, sender, sender_domain_id,
 		recipient, recipient_domain_id, subject, size_bytes, remote_ip,
-		tls_version, tls_cipher, spam_score, spam_verdict, av_verdict,
-		status, status_detail, started_at, updated_at
-	) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		tls_version, tls_cipher, tls_curve, spam_score, spam_verdict, av_verdict,
+		status, status_detail, bounce_category, started_at, updated_at
+	) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		t.TraceID, t.MessageID, t.Direction, t.Source, t.Sender, t.SenderDomainID,
 		t.Recipient, t.RecipientDomainID, t.Subject, t.SizeBytes, t.RemoteIP,
-		t.TLSVersion, t.TLSCipher, t.SpamScore, t.SpamVerdict, t.AVVerdict,
-		t.Status, t.StatusDetail, t.StartedAt, t.UpdatedAt,
+		t.TLSVersion, t.TLSCipher, t.TLSCurve, t.SpamScore, t.SpamVerdict, t.AVVerdict,
+		t.Status, t.StatusDetail, t.BounceCategory, t.StartedAt, t.UpdatedAt,
 	)
 	if err != nil {
 		return "", err
@@ -247,7 +255,9 @@ func normalizeTraceEvent(traceID string, ev MessageTraceEvent, now int64) Messag
 	ev.EgressIP = capString(strings.TrimSpace(ev.EgressIP), 64)
 	ev.TLSVersion = capString(strings.TrimSpace(ev.TLSVersion), 32)
 	ev.TLSCipher = capString(strings.TrimSpace(ev.TLSCipher), 128)
+	ev.TLSCurve = capString(strings.TrimSpace(ev.TLSCurve), 64)
 	ev.TLSPolicy = capString(strings.TrimSpace(ev.TLSPolicy), 32)
+	ev.BounceCategory = capString(strings.ToLower(strings.TrimSpace(ev.BounceCategory)), 48)
 	ev.Summary = capString(strings.TrimSpace(ev.Summary), maxTraceSummaryLen)
 	ev.DetailsJSON = strings.TrimSpace(ev.DetailsJSON)
 	if ev.DetailsJSON == "" {
@@ -294,10 +304,10 @@ func insertTraceEventTx(tx *sql.Tx, ev MessageTraceEvent) error {
 	}
 	_, err := tx.Exec(`INSERT INTO message_trace_events (
 		trace_id, seq, stage, status, node_id, remote_host, remote_ip, egress_ip,
-		tls_version, tls_cipher, tls_policy, smtp_code, summary, details_json, occurred_at
-	) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		tls_version, tls_cipher, tls_curve, tls_policy, smtp_code, bounce_category, summary, details_json, occurred_at
+	) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		ev.TraceID, ev.Seq, ev.Stage, ev.Status, ev.NodeID, ev.RemoteHost, ev.RemoteIP, ev.EgressIP,
-		ev.TLSVersion, ev.TLSCipher, ev.TLSPolicy, ev.SMTPCode, ev.Summary, ev.DetailsJSON, ev.OccurredAt,
+		ev.TLSVersion, ev.TLSCipher, ev.TLSCurve, ev.TLSPolicy, ev.SMTPCode, ev.BounceCategory, ev.Summary, ev.DetailsJSON, ev.OccurredAt,
 	)
 	return err
 }
@@ -313,8 +323,10 @@ func updateTraceSummaryTx(tx *sql.Tx, traceID string, updatedAt int64, patch Mes
 	}
 	addStr("status", patch.Status, 32)
 	addStr("status_detail", patch.StatusDetail, maxTraceDetailLen)
+	addStr("bounce_category", patch.BounceCategory, 48)
 	addStr("tls_version", patch.TLSVersion, 32)
 	addStr("tls_cipher", patch.TLSCipher, 128)
+	addStr("tls_curve", patch.TLSCurve, 64)
 	addStr("spam_verdict", patch.SpamVerdict, 32)
 	addStr("av_verdict", patch.AVVerdict, 32)
 	if patch.SpamScore != nil {
@@ -448,8 +460,8 @@ func (d *SQLDirectory) ListMessageTraces(f MessageTraceFilter) (out []MessageTra
 		return nil, 0, err
 	}
 	query := `SELECT id, trace_id, message_id, direction, source, sender, sender_domain_id,
-		recipient, recipient_domain_id, subject, size_bytes, remote_ip, tls_version, tls_cipher,
-		spam_score, spam_verdict, av_verdict, status, status_detail, started_at, updated_at
+		recipient, recipient_domain_id, subject, size_bytes, remote_ip, tls_version, tls_cipher, tls_curve,
+		spam_score, spam_verdict, av_verdict, status, status_detail, bounce_category, started_at, updated_at
 		FROM message_traces` + where + ` ORDER BY started_at DESC, id DESC LIMIT ? OFFSET ?`
 	queryArgs := append(append([]any(nil), args...), limit, offset)
 	rows, err := d.db.Query(query, queryArgs...)
@@ -467,8 +479,8 @@ func scanMessageTraces(rows *sql.Rows) ([]MessageTrace, error) {
 		var t MessageTrace
 		if err := rows.Scan(
 			&t.ID, &t.TraceID, &t.MessageID, &t.Direction, &t.Source, &t.Sender, &t.SenderDomainID,
-			&t.Recipient, &t.RecipientDomainID, &t.Subject, &t.SizeBytes, &t.RemoteIP, &t.TLSVersion, &t.TLSCipher,
-			&t.SpamScore, &t.SpamVerdict, &t.AVVerdict, &t.Status, &t.StatusDetail, &t.StartedAt, &t.UpdatedAt,
+			&t.Recipient, &t.RecipientDomainID, &t.Subject, &t.SizeBytes, &t.RemoteIP, &t.TLSVersion, &t.TLSCipher, &t.TLSCurve,
+			&t.SpamScore, &t.SpamVerdict, &t.AVVerdict, &t.Status, &t.StatusDetail, &t.BounceCategory, &t.StartedAt, &t.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -485,12 +497,12 @@ func (d *SQLDirectory) GetMessageTrace(traceID string) (MessageTraceDetail, bool
 	}
 	var t MessageTrace
 	err := d.db.QueryRow(`SELECT id, trace_id, message_id, direction, source, sender, sender_domain_id,
-		recipient, recipient_domain_id, subject, size_bytes, remote_ip, tls_version, tls_cipher,
-		spam_score, spam_verdict, av_verdict, status, status_detail, started_at, updated_at
+		recipient, recipient_domain_id, subject, size_bytes, remote_ip, tls_version, tls_cipher, tls_curve,
+		spam_score, spam_verdict, av_verdict, status, status_detail, bounce_category, started_at, updated_at
 		FROM message_traces WHERE trace_id = ?`, tid).Scan(
 		&t.ID, &t.TraceID, &t.MessageID, &t.Direction, &t.Source, &t.Sender, &t.SenderDomainID,
-		&t.Recipient, &t.RecipientDomainID, &t.Subject, &t.SizeBytes, &t.RemoteIP, &t.TLSVersion, &t.TLSCipher,
-		&t.SpamScore, &t.SpamVerdict, &t.AVVerdict, &t.Status, &t.StatusDetail, &t.StartedAt, &t.UpdatedAt,
+		&t.Recipient, &t.RecipientDomainID, &t.Subject, &t.SizeBytes, &t.RemoteIP, &t.TLSVersion, &t.TLSCipher, &t.TLSCurve,
+		&t.SpamScore, &t.SpamVerdict, &t.AVVerdict, &t.Status, &t.StatusDetail, &t.BounceCategory, &t.StartedAt, &t.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return MessageTraceDetail{}, false, nil
@@ -507,7 +519,7 @@ func (d *SQLDirectory) GetMessageTrace(traceID string) (MessageTraceDetail, bool
 
 func (d *SQLDirectory) listTraceEvents(traceID string) (out []MessageTraceEvent, err error) {
 	rows, err := d.db.Query(`SELECT id, trace_id, seq, stage, status, node_id, remote_host, remote_ip, egress_ip,
-		tls_version, tls_cipher, tls_policy, smtp_code, summary, details_json, occurred_at
+		tls_version, tls_cipher, tls_curve, tls_policy, smtp_code, bounce_category, summary, details_json, occurred_at
 		FROM message_trace_events WHERE trace_id = ? ORDER BY occurred_at ASC, seq ASC, id ASC`, traceID)
 	if err != nil {
 		return nil, err
@@ -518,7 +530,7 @@ func (d *SQLDirectory) listTraceEvents(traceID string) (out []MessageTraceEvent,
 		var ev MessageTraceEvent
 		if err = rows.Scan(
 			&ev.ID, &ev.TraceID, &ev.Seq, &ev.Stage, &ev.Status, &ev.NodeID, &ev.RemoteHost, &ev.RemoteIP, &ev.EgressIP,
-			&ev.TLSVersion, &ev.TLSCipher, &ev.TLSPolicy, &ev.SMTPCode, &ev.Summary, &ev.DetailsJSON, &ev.OccurredAt,
+			&ev.TLSVersion, &ev.TLSCipher, &ev.TLSCurve, &ev.TLSPolicy, &ev.SMTPCode, &ev.BounceCategory, &ev.Summary, &ev.DetailsJSON, &ev.OccurredAt,
 		); err != nil {
 			return nil, err
 		}

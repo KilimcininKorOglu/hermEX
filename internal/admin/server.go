@@ -757,6 +757,7 @@ type Directory interface {
 	ListStorageUserActivity() ([]directory.StorageUserActivity, error)
 	ListDomainMailVolume(startUnix, endUnix int64) ([]directory.DomainMailVolume, error)
 	TryLock(ctx context.Context, name string) (func(), bool, error)
+	GetDeliverabilityObservatory(f directory.DeliverabilityFilter) (directory.DeliverabilityObservatoryReport, error)
 }
 
 // ModerationExecutor executes moderation approve/reject/preview operations
@@ -1753,6 +1754,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerDNSSyncRoutes(mux)
 	s.registerDNSBLRoutes(mux)
 	s.registerDeclarativeConfigRoutes(mux)
+	s.registerDeliverabilityRoutes(mux)
 	s.registerQuotaWarningRoutes(mux)
 	s.registerMRMRoutes(mux)
 	s.registerEDiscoveryRoutes(mux)

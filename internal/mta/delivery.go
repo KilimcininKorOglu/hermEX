@@ -144,6 +144,7 @@ type session struct {
 	bimiClient     *http.Client
 	tlsVersion     string
 	tlsCipher      string
+	tlsCurve       string
 	traceIDs       map[string]string
 	becOverrides   map[string]becDeliveryOverride
 	inboundVirtual []string

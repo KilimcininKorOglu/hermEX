@@ -43,6 +43,8 @@ const (
 	MetricDNSBLListedIPs            = "dnsbl_listed_ips"
 	MetricDNSBLPausedIPs            = "dnsbl_paused_ips"
 	MetricConfigDriftChanges        = "config_drift_changes"
+	MetricTLSPolicyFailureRatePct   = "tls_policy_failure_rate_pct"
+	MetricBounceHardRatePct         = "bounce_hard_rate_pct"
 )
 
 // AllMetrics lists supported threshold alert metric names in stable order.
@@ -68,6 +70,8 @@ func AllMetrics() []string {
 		MetricDNSBLListedIPs,
 		MetricDNSBLPausedIPs,
 		MetricConfigDriftChanges,
+		MetricTLSPolicyFailureRatePct,
+		MetricBounceHardRatePct,
 	}
 }
 

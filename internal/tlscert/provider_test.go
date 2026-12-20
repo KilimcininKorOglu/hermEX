@@ -12,9 +12,12 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/caddyserver/certmagic"
 
 	"hermex/internal/config"
 	"hermex/internal/directory"
@@ -339,5 +342,82 @@ func TestProviderRefusesHostileSNIWithoutFallback(t *testing.T) {
 	}
 	if got, err := p.getCertificate(helloFor("mail.example.com")); err != nil || got != named {
 		t.Errorf("valid SNI after hostile probes returned (%v, %v), want named cert", got, err)
+	}
+}
+
+func TestProviderAndACMEPQCToggle(t *testing.T) {
+	certPEM, keyPEM := genCertPEM(t, "localhost")
+	pair, err := tls.X509KeyPair([]byte(certPEM), []byte(keyPEM))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &Provider{fileCert: &pair}
+	p.snap.Store(&snapshot{byName: map[string]*tls.Certificate{}})
+	tc, err := p.TLSConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPQC := []tls.CurveID{tls.X25519MLKEM768, tls.X25519, tls.CurveP256}
+	if !slices.Equal(tc.CurvePreferences, wantPQC) || !p.PQCEnabled() {
+		t.Fatalf("Provider default PQC mismatch: curves=%v enabled=%v", tc.CurvePreferences, p.PQCEnabled())
+	}
+	assertNegotiatedCurve(t, tc, tls.X25519MLKEM768)
+	p.SetPQCEnabled(false)
+	if p.PQCEnabled() {
+		t.Fatal("expected Provider PQC disabled")
+	}
+	assertNegotiatedCurve(t, tc, tls.X25519)
+
+	acme, err := NewACMEWithStorage(nil, &certmagic.FileStorage{Path: t.TempDir()}, directory.TLSSettings{
+		Mode: "acme", ACMEEmail: "ops@example.com", ACMEAgreed: true, PQCEnabled: true,
+	}, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	acme.fileCert = &pair
+	atc, err := acme.TLSConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(atc.CurvePreferences, wantPQC) || !acme.PQCEnabled() {
+		t.Fatalf("ACMEProvider default PQC mismatch: curves=%v enabled=%v", atc.CurvePreferences, acme.PQCEnabled())
+	}
+	assertNegotiatedCurve(t, atc, tls.X25519MLKEM768)
+	acme.SetPQCEnabled(false)
+	assertNegotiatedCurve(t, atc, tls.X25519)
+}
+
+func assertNegotiatedCurve(t *testing.T, srvCfg *tls.Config, want tls.CurveID) {
+	t.Helper()
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", srvCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		c, aErr := ln.Accept()
+		if aErr != nil {
+			done <- aErr
+			return
+		}
+		hErr := c.(*tls.Conn).Handshake()
+		done <- errors.Join(hErr, c.Close())
+	}()
+	cc, err := tls.Dial("tcp", ln.Addr().String(), &tls.Config{
+		InsecureSkipVerify: true, // #nosec G402 -- loopback self-signed test cert
+		MinVersion:         tls.VersionTLS13,
+	})
+	if err != nil {
+		if cErr := ln.Close(); cErr != nil {
+			t.Errorf("close ln: %v", cErr)
+		}
+		t.Fatalf("dial: %v", err)
+	}
+	got := cc.ConnectionState().CurveID
+	if err := errors.Join(cc.Close(), ln.Close(), <-done); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if got != want {
+		t.Fatalf("negotiated CurveID = %v (%d), want %v (%d)", got, got, want, want)
 	}
 }

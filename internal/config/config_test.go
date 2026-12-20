@@ -219,8 +219,12 @@ func TestTLSConfigHandshake(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial (trusting configured cert): %v", err)
 	}
-	if v := client.ConnectionState().Version; v < tls.VersionTLS12 {
-		t.Errorf("negotiated version = %#x, want >= TLS 1.2", v)
+	cs := client.ConnectionState()
+	if cs.Version < tls.VersionTLS13 {
+		t.Errorf("negotiated version = %#x, want TLS 1.3 (%#x)", cs.Version, tls.VersionTLS13)
+	}
+	if cs.CurveID != tls.X25519MLKEM768 {
+		t.Errorf("negotiated CurveID = %v (%d), want X25519MLKEM768 (%d)", cs.CurveID, cs.CurveID, tls.X25519MLKEM768)
 	}
 	if err := serverResult(t, server, "handshake"); err != nil {
 		t.Errorf("server handshake: %v", err)
@@ -234,14 +238,16 @@ func TestTLSConfigHandshake(t *testing.T) {
 }
 
 // checkHardening asserts the handshake settings both server builders share: a
-// TLS 1.2 floor (RFC 8996), X25519 preferred, session resumption kept on.
+// TLS 1.2 floor (RFC 8996), X25519MLKEM768 preferred before X25519 and P-256,
+// and session resumption kept on.
 func checkHardening(t *testing.T, cfg *tls.Config) {
 	t.Helper()
 	if cfg.MinVersion != tls.VersionTLS12 {
 		t.Errorf("MinVersion = %#x, want TLS 1.2 (%#x)", cfg.MinVersion, tls.VersionTLS12)
 	}
-	if len(cfg.CurvePreferences) == 0 || cfg.CurvePreferences[0] != tls.X25519 {
-		t.Errorf("CurvePreferences = %v, want X25519 first", cfg.CurvePreferences)
+	wantCurves := []tls.CurveID{tls.X25519MLKEM768, tls.X25519, tls.CurveP256}
+	if !slices.Equal(cfg.CurvePreferences, wantCurves) {
+		t.Errorf("CurvePreferences = %v, want %v", cfg.CurvePreferences, wantCurves)
 	}
 	if cfg.SessionTicketsDisabled {
 		t.Error("SessionTicketsDisabled = true, want session resumption enabled")

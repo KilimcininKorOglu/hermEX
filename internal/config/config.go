@@ -231,6 +231,19 @@ func (c *Config) ProxyProtocolConfig() (proxyproto.Config, error) {
 	}, nil
 }
 
+// DefaultCurvePreferences returns the preferred TLS key-exchange mechanisms,
+// starting with the post-quantum hybrid X25519MLKEM768 group followed by
+// classical X25519 and P-256 fallbacks for legacy peers.
+func DefaultCurvePreferences() []tls.CurveID {
+	return []tls.CurveID{tls.X25519MLKEM768, tls.X25519, tls.CurveP256}
+}
+
+// ClassicCurvePreferences returns the classical-only TLS key-exchange list used
+// when an operator disables post-quantum hybrid negotiation at runtime.
+func ClassicCurvePreferences() []tls.CurveID {
+	return []tls.CurveID{tls.X25519, tls.CurveP256}
+}
+
 // TLSConfig builds a hardened server TLS configuration from the configured
 // certificate and key files. It enforces a TLS 1.2 floor; the cipher suites are
 // left to the Go runtime, whose TLS 1.2 defaults are already restricted to
@@ -245,12 +258,9 @@ func (c *Config) TLSConfig() (*tls.Config, error) {
 		return nil, fmt.Errorf("config: load tls keypair: %w", err)
 	}
 	return &tls.Config{
-		Certificates: []tls.Certificate{cert},
-		MinVersion:   tls.VersionTLS12,
-		// Prefer X25519 (fast, forward-secret) then P-256 over Go's full default
-		// curve list, and keep session-ticket resumption on to spare full
-		// handshakes across the many concurrent IMAPS/POP3S/SMTPS/HTTPS connections.
-		CurvePreferences:       []tls.CurveID{tls.X25519, tls.CurveP256},
+		Certificates:           []tls.Certificate{cert},
+		MinVersion:             tls.VersionTLS12,
+		CurvePreferences:       DefaultCurvePreferences(),
 		SessionTicketsDisabled: false,
 	}, nil
 }

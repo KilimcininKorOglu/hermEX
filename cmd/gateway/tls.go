@@ -46,6 +46,7 @@ func gatewayTLS(cfg *config.Config, dir *directory.SQLDirectory, logger *logging
 		if err != nil {
 			return nil, nil, err
 		}
+		acme.SetPQCEnabled(settings.PQCEnabled)
 		maintain := func() { acmeMaintain(acme, dir, cfg.Hostname, cfg.AdminHostname, logger) }
 		return acme, maintain, nil
 	}
@@ -60,6 +61,7 @@ func gatewayTLS(cfg *config.Config, dir *directory.SQLDirectory, logger *logging
 type acmePollSnapshot struct {
 	challenge string
 	wildcard  bool
+	pqc       bool
 	email     string
 	caURL     string
 	agreed    bool
@@ -72,6 +74,7 @@ type acmePollSnapshot struct {
 func (s acmePollSnapshot) equalConfig(other acmePollSnapshot) bool {
 	return s.challenge == other.challenge &&
 		s.wildcard == other.wildcard &&
+		s.pqc == other.pqc &&
 		s.email == other.email &&
 		s.caURL == other.caURL &&
 		s.agreed == other.agreed &&
@@ -120,6 +123,7 @@ func (s *acmeMaintainState) step(force bool) {
 	}
 	s.lastSnap = snap
 	s.lastFullRun = time.Now()
+	s.acme.SetPQCEnabled(settings.PQCEnabled)
 	if settings.Mode != "acme" {
 		return
 	}
@@ -153,6 +157,7 @@ func (s *acmeMaintainState) loadPollState() (directory.TLSSettings, acmePollSnap
 	snap := acmePollSnapshot{
 		challenge: settings.ACMEChallenge,
 		wildcard:  settings.ACMEWildcard,
+		pqc:       settings.PQCEnabled,
 		email:     settings.ACMEEmail,
 		caURL:     settings.ACMECAURL,
 		agreed:    settings.ACMEAgreed,

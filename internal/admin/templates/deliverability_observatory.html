@@ -1,0 +1,133 @@
+{{define "deliverability_observatory.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head">
+<div><h1>{{t "delivObs.title"}}</h1><p class="page-desc">{{t "delivObs.desc"}}</p></div>
+</header>
+{{template "delivobs-panel" .}}
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "delivobs-panel"}}<div id="delivobs-panel" class="stack">
+{{if .LoadError}}<p class="error">{{t .LoadError}}</p>{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "sliders-horizontal" "Title" "delivObs.filterTitle" "Desc" "delivObs.filterDesc")}}
+<form class="form-grid" hx-get="/admin/ui/deliverability-observatory" hx-target="#delivobs-panel" hx-swap="outerHTML">
+<label>{{t "delivObs.days"}}
+<select name="days">
+<option value="1"{{if eq .Days 1}} selected{{end}}>{{t "delivObs.days1"}}</option>
+<option value="7"{{if eq .Days 7}} selected{{end}}>{{t "delivObs.days7"}}</option>
+<option value="30"{{if eq .Days 30}} selected{{end}}>{{t "delivObs.days30"}}</option>
+<option value="90"{{if eq .Days 90}} selected{{end}}>{{t "delivObs.days90"}}</option>
+</select></label>
+<label>{{t "delivObs.domain"}}
+<select name="domain_id">
+<option value="">{{t "delivObs.allDomains"}}</option>
+{{range .Domains}}<option value="{{.ID}}"{{if eq $.SelectedDomainID .ID}} selected{{end}}>{{.Name}}</option>{{end}}
+</select></label>
+<label>{{t "delivObs.direction"}}
+<select name="direction">
+<option value="">{{t "delivObs.allDirections"}}</option>
+<option value="inbound"{{if eq .Direction "inbound"}} selected{{end}}>inbound</option>
+<option value="outbound"{{if eq .Direction "outbound"}} selected{{end}}>outbound</option>
+<option value="client"{{if eq .Direction "client"}} selected{{end}}>client</option>
+</select></label>
+<label>{{t "delivObs.protocol"}}
+<select name="protocol">
+<option value="">{{t "delivObs.allProtocols"}}</option>
+<option value="smtp"{{if eq .Protocol "smtp"}} selected{{end}}>smtp</option>
+<option value="submission"{{if eq .Protocol "submission"}} selected{{end}}>submission</option>
+<option value="relay"{{if eq .Protocol "relay"}} selected{{end}}>relay</option>
+<option value="https"{{if eq .Protocol "https"}} selected{{end}}>https</option>
+<option value="imap"{{if eq .Protocol "imap"}} selected{{end}}>imap</option>
+<option value="pop3"{{if eq .Protocol "pop3"}} selected{{end}}>pop3</option>
+<option value="sieve"{{if eq .Protocol "sieve"}} selected{{end}}>sieve</option>
+</select></label>
+<div class="actions full">
+<button type="submit">{{t "delivObs.apply"}}</button>
+</div>
+</form>
+</section>
+
+<section class="card">
+<div class="stats">
+<div class="stat"><span class="num">{{.Report.TLS.TotalSessions}}</span><span class="label">{{t "delivObs.statSessions"}}</span></div>
+<div class="stat"><span class="num">{{printf "%.1f%%" .Report.TLS.PQCSharePct}}</span><span class="label">{{t "delivObs.statPQC"}}</span></div>
+<div class="stat"><span class="num">{{printf "%.1f%%" .Report.TLS.TLS13SharePct}}</span><span class="label">{{t "delivObs.statTLS13"}}</span></div>
+<div class="stat"><span class="num{{if gt .Report.PolicyFailPct 0.0}} error{{end}}">{{printf "%.1f%%" .Report.PolicyFailPct}}</span><span class="label">{{t "delivObs.statPolicyFail"}}</span></div>
+<div class="stat"><span class="num{{if gt .Report.Bounces.HardBouncePct 5.0}} error{{end}}">{{printf "%.1f%%" .Report.Bounces.HardBouncePct}}</span><span class="label">{{t "delivObs.statHardBounce"}}</span></div>
+<div class="stat"><span class="num">{{if .Report.PQCEnabled}}{{t "delivObs.pqcOn"}}{{else}}{{t "delivObs.pqcOff"}}{{end}}</span><span class="label">{{t "delivObs.statPQCMode"}}</span></div>
+</div>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "lock" "Title" "delivObs.tlsBreakdownTitle" "Desc" "delivObs.tlsBreakdownDesc")}}
+<table class="grid">
+<thead><tr><th>{{t "delivObs.colName"}}</th><th>{{t "delivObs.colCount"}}</th></tr></thead>
+<tbody>
+{{range $k, $v := .Report.TLS.ByVersion}}<tr><td><code>{{$k}}</code></td><td>{{$v}}</td></tr>{{end}}
+{{range $k, $v := .Report.TLS.ByCurve}}<tr><td><code>{{$k}}</code></td><td>{{$v}}</td></tr>{{else}}<tr><td colspan="2" class="empty">{{t "delivObs.noData"}}</td></tr>{{end}}
+</tbody>
+</table>
+{{if .Report.Daily}}
+<table class="grid">
+<thead><tr><th>{{t "delivObs.colDay"}}</th><th>{{t "delivObs.colCount"}}</th><th>{{t "delivObs.colPQC"}}</th><th>{{t "delivObs.colFailures"}}</th></tr></thead>
+<tbody>
+{{range .Report.Daily}}<tr><td><code>{{.Day}}</code></td><td>{{.Sessions}}</td><td>{{.PQC}}</td><td>{{.Failures}}</td></tr>{{end}}
+</tbody>
+</table>
+{{end}}
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "shield-check" "Title" "delivObs.policyTitle" "Desc" "delivObs.policyDesc")}}
+<table class="grid">
+<thead><tr><th>{{t "delivObs.colPolicy"}}</th><th>{{t "delivObs.colSuccess"}}</th><th>{{t "delivObs.colFail"}}</th><th>{{t "delivObs.colFailRate"}}</th></tr></thead>
+<tbody>
+{{range .Report.Policies}}<tr>
+<td><code>{{.PolicyType}}</code></td>
+<td>{{.SuccessCount}}</td>
+<td>{{.FailureCount}}</td>
+<td>{{printf "%.1f%%" .FailureRatePct}}</td>
+</tr>
+{{else}}<tr><td colspan="4" class="empty">{{t "delivObs.noPolicies"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "triangle-alert" "Title" "delivObs.bounceTitle" "Desc" "delivObs.bounceDesc")}}
+<table class="grid">
+<thead><tr><th>{{t "delivObs.colCategory"}}</th><th>{{t "delivObs.colCount"}}</th></tr></thead>
+<tbody>
+{{range $k, $v := .Report.Bounces.ByCategory}}<tr><td><code>{{$k}}</code></td><td>{{$v}}</td></tr>{{else}}<tr><td colspan="2" class="empty">{{t "delivObs.noBounces"}}</td></tr>{{end}}
+</tbody>
+</table>
+</section>
+
+{{if .IsSystemAdmin}}
+<section class="card">
+{{template "card-head" (dict "Icon" "globe" "Title" "delivObs.warmupTitle" "Desc" "delivObs.warmupDesc")}}
+<table class="grid">
+<thead><tr><th>{{t "delivObs.colPool"}}</th><th>{{t "delivObs.colIP"}}</th><th>{{t "delivObs.colStatus"}}</th><th>{{t "delivObs.colWarmup"}}</th><th>{{t "delivObs.colSent"}}</th><th>{{t "delivObs.colErrorRate"}}</th><th>{{t "delivObs.colDNSBL"}}</th></tr></thead>
+<tbody>
+{{range .Report.WarmupIPs}}<tr>
+<td><code>{{.PoolName}}</code></td>
+<td><code>{{.IP}}</code></td>
+<td>{{if .Paused}}<span class="status status-off">{{t "delivObs.paused"}}</span>{{else if .Enabled}}<span class="status status-ok">{{t "delivObs.active"}}</span>{{else}}<span class="status status-warn">{{t "delivObs.disabled"}}</span>{{end}}</td>
+<td>{{if .WarmupActive}}D{{.WarmupDay}} / {{.DailyCap}}{{else}}-{{end}}</td>
+<td>{{.SentToday}}</td>
+<td>{{printf "%.1f%%" .ErrorRatePct}}</td>
+<td><span class="status {{if eq .DNSBLStatus "listed"}}status-off{{else if eq .DNSBLStatus "clean"}}status-ok{{else}}status-warn{{end}}">{{.DNSBLStatus}}</span></td>
+</tr>
+{{else}}<tr><td colspan="7" class="empty">{{t "delivObs.noWarmup"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+{{end}}
+</div>{{end}}

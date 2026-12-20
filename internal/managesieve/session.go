@@ -15,6 +15,7 @@ import (
 	"hermex/internal/directory"
 	"hermex/internal/logging"
 	"hermex/internal/objectstore"
+	"hermex/internal/observability"
 	"hermex/internal/sasl"
 	"hermex/internal/sieve"
 )
@@ -161,9 +162,20 @@ func (c *conn) cmdStartTLS(args []string) {
 	}
 	tc := tls.Server(c.nc, c.srv.TLSConfig)
 	if err := tc.Handshake(); err != nil {
+		observability.RecordTLSHandshake(directory.TLSObservatoryDelta{
+			Direction: "client", Protocol: "sieve", Outcome: "failure",
+		})
 		c.state = stateLogout
 		return
 	}
+	cs := tc.ConnectionState()
+	observability.RecordTLSHandshake(directory.TLSObservatoryDelta{
+		Direction:  "client",
+		Protocol:   "sieve",
+		TLSVersion: observability.FormatTLSVersion(cs.Version),
+		TLSCurve:   observability.FormatTLSCurve(cs.CurveID),
+		Outcome:    "success",
+	})
 	c.nc = tc
 	c.br = bufio.NewReader(tc)
 	c.bw = bufio.NewWriter(tc)

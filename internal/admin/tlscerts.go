@@ -93,6 +93,7 @@ func (s *Server) tlsCertsPageData(r *http.Request, notice panelNotice) map[strin
 		data["ACMELastReconcileAt"] = settings.ACMELastReconcileAt
 		data["ACMELastError"] = settings.ACMELastError
 		data["SMIMECipher"] = cipher
+		data["PQCEnabled"] = settings.PQCEnabled
 	}
 	s.addACMEDNSProviderViews(data)
 	sts, _, err := s.dir.GetMTASTSSettings()
@@ -167,6 +168,13 @@ func (s *Server) handleUITLSSettings(w http.ResponseWriter, r *http.Request) {
 	if challenge == "" {
 		challenge = defaultACMEChallenge(oldSettings.ACMEChallenge)
 	}
+	pqcEnabled := oldSettings.PQCEnabled
+	if oldErr != nil {
+		pqcEnabled = true
+	}
+	if r.FormValue("pqc_field") == "1" {
+		pqcEnabled = r.FormValue("pqc_enabled") == "on"
+	}
 	settings := directory.TLSSettings{
 		Mode:          mode,
 		ACMEEmail:     strings.TrimSpace(r.FormValue("acme_email")),
@@ -175,6 +183,7 @@ func (s *Server) handleUITLSSettings(w http.ResponseWriter, r *http.Request) {
 		ACMEChallenge: challenge,
 		ACMEWildcard:  r.FormValue("acme_wildcard") == "on",
 		SMIMECipher:   cipher,
+		PQCEnabled:    pqcEnabled,
 	}
 	if refusal := validateACMEFormFields(settings); refusal != "" {
 		s.render(w, r, "tls-certs-panel", s.tlsCertsPageData(r, errorNotice(refusal)))
@@ -190,6 +199,7 @@ func (s *Server) handleUITLSSettings(w http.ResponseWriter, r *http.Request) {
 		"new_acme_challenge": settings.ACMEChallenge,
 		"new_acme_wildcard":  settings.ACMEWildcard,
 		"new_smime_cipher":   settings.SMIMECipher,
+		"new_pqc_enabled":    settings.PQCEnabled,
 	})
 	s.render(w, r, "tls-certs-panel", s.tlsCertsPageData(r, okNotice("tls.modeSaved")))
 }

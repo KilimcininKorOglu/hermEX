@@ -23,7 +23,9 @@ import (
 	"github.com/emersion/go-msgauth/dmarc"
 	"go.opentelemetry.io/otel/attribute"
 
+	"hermex/internal/config"
 	"hermex/internal/dane"
+	"hermex/internal/directory"
 	"hermex/internal/lifecycle"
 	"hermex/internal/logging"
 	"hermex/internal/mtasts"
@@ -184,7 +186,21 @@ type Worker struct {
 	// OnAttempt, when set, receives a trace snapshot for every outbound relay attempt and outcome.
 	OnAttempt func(AttemptTrace)
 
-	egress atomic.Pointer[egressState]
+	egress      atomic.Pointer[egressState]
+	pqcDisabled atomic.Bool // false = hybrid X25519MLKEM768 enabled (default)
+}
+
+// SetPQCEnabled toggles post-quantum hybrid X25519MLKEM768 key exchange on
+// outbound relay TLS handshakes.
+func (w *Worker) SetPQCEnabled(enabled bool) {
+	w.pqcDisabled.Store(!enabled)
+}
+
+func (w *Worker) outboundCurvePreferences() []tls.CurveID {
+	if w.pqcDisabled.Load() {
+		return config.ClassicCurvePreferences()
+	}
+	return config.DefaultCurvePreferences()
 }
 
 // AttemptTrace describes one outbound relay delivery attempt or lifecycle transition.
@@ -197,6 +213,7 @@ type AttemptTrace struct {
 	EgressIP   string
 	TLSVersion string
 	TLSCipher  string
+	TLSCurve   string
 	TLSPolicy  string
 	SMTPCode   int
 	Summary    string
@@ -309,6 +326,7 @@ type deliverOutcome struct {
 	egressIP   string
 	tlsVersion string
 	tlsCipher  string
+	tlsCurve   string
 	tlsPolicy  string
 	smtpCode   int
 	remoteDSN  bool
@@ -555,6 +573,7 @@ func (w *Worker) emitAttempt(it Item, out deliverOutcome, stage, status string, 
 		EgressIP:   out.egressIP,
 		TLSVersion: out.tlsVersion,
 		TLSCipher:  out.tlsCipher,
+		TLSCurve:   out.tlsCurve,
 		TLSPolicy:  out.tlsPolicy,
 		SMTPCode:   code,
 		Summary:    summary,
@@ -1007,6 +1026,7 @@ func populateClientTLS(c *smtp.Client, out *deliverOutcome) {
 	}
 	out.tlsVersion = formatRelayTLSVersion(st.Version)
 	out.tlsCipher = tls.CipherSuiteName(st.CipherSuite)
+	out.tlsCurve = observability.FormatTLSCurve(st.CurveID)
 }
 
 func formatRelayTLSVersion(v uint16) string {
@@ -1137,7 +1157,12 @@ func (w *Worker) sendVia(gw Gateway, it Item) (out deliverOutcome, err error) {
 	}
 	conn = &turnCapConn{Conn: conn}
 	if gw.ImplicitTLS {
-		conn = tls.Client(conn, &tls.Config{ServerName: gw.Host, MinVersion: tls.VersionTLS12, RootCAs: w.RootCAs})
+		conn = tls.Client(conn, &tls.Config{
+			ServerName:       gw.Host,
+			MinVersion:       tls.VersionTLS12,
+			CurvePreferences: w.outboundCurvePreferences(),
+			RootCAs:          w.RootCAs,
+		})
 	}
 	c, err := smtp.NewClient(conn, gw.Host)
 	if err != nil {
@@ -1193,7 +1218,12 @@ func (w *Worker) startGatewayTLS(c *smtp.Client, gw Gateway, reqTLS bool) error 
 		}
 		return fmt.Errorf("gateway %s does not offer STARTTLS", gw.Host)
 	}
-	err := c.StartTLS(&tls.Config{ServerName: gw.Host, MinVersion: tls.VersionTLS12, RootCAs: w.RootCAs})
+	err := c.StartTLS(&tls.Config{
+		ServerName:       gw.Host,
+		MinVersion:       tls.VersionTLS12,
+		CurvePreferences: w.outboundCurvePreferences(),
+		RootCAs:          w.RootCAs,
+	})
 	if err != nil && reqTLS {
 		return &RequireTLSError{Reason: fmt.Sprintf("requiretls: gateway %s TLS failed: %v", gw.Host, err)}
 	}
@@ -1261,13 +1291,26 @@ func (w *Worker) handleNoSTARTTLS(host string, it Item, policyType string, stsEn
 func (w *Worker) startTLS(c *smtp.Client, host string, it Item, daneRecs []dane.Record, pol *mtasts.Policy, policyType string, stsEnforce, stsTesting bool) error {
 	var testCertErr error
 	strict := stsEnforce || it.RequireTLS
-	cfg := tlsConfigFor(host, daneRecs, strict, stsTesting && !it.RequireTLS, &testCertErr, w.RootCAs)
+	cfg := tlsConfigFor(host, daneRecs, strict, stsTesting && !it.RequireTLS, &testCertErr, w.RootCAs, w.outboundCurvePreferences())
 	if err := c.StartTLS(cfg); err != nil {
+		observability.RecordTLSHandshake(directory.TLSObservatoryDelta{
+			Direction: "outbound", Protocol: "relay", TLSPolicy: policyType, Outcome: "failure",
+		})
 		w.recordTLS(it, host, policyType, tlsrpt.Classify(err))
 		if it.RequireTLS {
 			return &RequireTLSError{Reason: fmt.Sprintf("requiretls: TLS handshake/verification failed for %s: %v", host, err)}
 		}
 		return err
+	}
+	if cs, ok := c.TLSConnectionState(); ok {
+		observability.RecordTLSHandshake(directory.TLSObservatoryDelta{
+			Direction:  "outbound",
+			Protocol:   "relay",
+			TLSVersion: observability.FormatTLSVersion(cs.Version),
+			TLSCurve:   observability.FormatTLSCurve(cs.CurveID),
+			TLSPolicy:  policyType,
+			Outcome:    "success",
+		})
 	}
 	if it.RequireTLS && !hasExt(c, "REQUIRETLS") {
 		return &RequireTLSError{Reason: fmt.Sprintf("requiretls: %s does not advertise REQUIRETLS", host)}
@@ -1351,10 +1394,11 @@ func tlsPolicyType(daneTLS, stsEnforce, stsTesting bool) string {
 // default verification is skipped and the presented chain is matched in
 // VerifyConnection (RFC 7672 §3). In MTA-STS testing mode, verification is tested
 // without failing the connection so deliveries continue opportunistically.
-func tlsConfigFor(host string, daneRecs []dane.Record, stsEnforce, stsTesting bool, testCertErr *error, roots *x509.CertPool) *tls.Config {
+func tlsConfigFor(host string, daneRecs []dane.Record, stsEnforce, stsTesting bool, testCertErr *error, roots *x509.CertPool, curves []tls.CurveID) *tls.Config {
 	if len(daneRecs) > 0 {
 		return &tls.Config{
 			ServerName:         host,
+			CurvePreferences:   curves,
 			InsecureSkipVerify: true, // #nosec G402 -- DANE TLSA path, PKIX skipped and the presented chain is checked in VerifyConnection (RFC 7672)
 			VerifyConnection: func(cs tls.ConnectionState) error {
 				return dane.Match(daneRecs, cs.PeerCertificates, host)
@@ -1364,6 +1408,7 @@ func tlsConfigFor(host string, daneRecs []dane.Record, stsEnforce, stsTesting bo
 	if stsTesting {
 		return &tls.Config{
 			ServerName:         host,
+			CurvePreferences:   curves,
 			InsecureSkipVerify: true, // #nosec G402 -- MTA-STS testing mode, certificate tested in VerifyConnection without failing handshake (RFC 8461 §3.2)
 			VerifyConnection: func(cs tls.ConnectionState) error {
 				*testCertErr = verifyPeerCert(cs.PeerCertificates, host, roots)
@@ -1371,7 +1416,12 @@ func tlsConfigFor(host string, daneRecs []dane.Record, stsEnforce, stsTesting bo
 			},
 		}
 	}
-	return &tls.Config{ServerName: host, RootCAs: roots, InsecureSkipVerify: !stsEnforce} // #nosec G402 -- opportunistic STARTTLS, verification is on when stsEnforce and off only for best-effort delivery
+	return &tls.Config{
+		ServerName:         host,
+		RootCAs:            roots,
+		CurvePreferences:   curves,
+		InsecureSkipVerify: !stsEnforce, // #nosec G402 -- opportunistic STARTTLS, verification is on when stsEnforce and off only for best-effort delivery
+	}
 }
 
 // sendMessage runs the SMTP transaction using ESMTP DSN, REQUIRETLS,
