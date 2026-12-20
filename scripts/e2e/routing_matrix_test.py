@@ -129,8 +129,11 @@ def find_domain_id(sess: Session, base: str, domain: str) -> int:
     if st != 200 or not isinstance(doms, list):
         raise RuntimeError(f"could not list domains: {st}")
     for d in doms:
-        if isinstance(d, dict) and str(d.get("name", "")).lower() == domain.lower():
-            return int(d["id"])
+        if isinstance(d, dict):
+            name = str(d.get("Name") or d.get("name") or "")
+            raw_id = d.get("ID") if d.get("ID") is not None else d.get("id")
+            if name.lower() == domain.lower() and raw_id is not None:
+                return int(raw_id)
     raise RuntimeError(f"domain not found: {domain}")
 
 
