@@ -914,6 +914,12 @@ func runSpamTrapPruneOnce(d *mtaDaemon, guard func() (func(), bool)) {
 	if expiredIPs > 0 || prunedHits > 0 {
 		d.logger.Info(logging.MTA, "spam_trap.pruned", logging.Fields{"expired_ips": expiredIPs, "pruned_hits": prunedHits, "retention_days": st.HitRetentionDays})
 	}
+	rmCutoff := now.Add(-90 * 24 * time.Hour).Unix()
+	if prunedRM, rmErr := d.dir.PruneRecipientRoutingHits(rmCutoff); rmErr != nil {
+		d.logger.Emit(logging.Event{Level: logging.LevelError, Subsystem: logging.MTA, Name: "routing_matrix.prune.fail", Err: rmErr.Error()})
+	} else if prunedRM > 0 {
+		d.logger.Info(logging.MTA, "routing_matrix.pruned", logging.Fields{"pruned_hits": prunedRM})
+	}
 }
 
 // run serves until a shutdown signal arrives, then drains every component and

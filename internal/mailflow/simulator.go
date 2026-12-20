@@ -48,6 +48,7 @@ type Directory interface {
 	GetSpamTrapSettings() (directory.SpamTrapSettings, error)
 	IsSpamTrapIPBlocked(ip string, nowUnix int64) (directory.SpamTrapBlockedIP, bool, error)
 	LookupActiveSpamTrap(address string) (directory.SpamTrap, bool, error)
+	ListActiveRecipientRoutingRulesForDomain(domainName string) ([]directory.RecipientRoutingRule, error)
 }
 
 // Deps bundles the read-only runtime dependencies for Simulate.

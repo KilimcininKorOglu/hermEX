@@ -108,50 +108,54 @@ func (b *Backend) NewSession(remoteAddr string) (smtp.Session, error) {
 // to: the members of its list, or the destinations its users forward to. The
 // group leaves under that domain's SRS envelope and ARC seal.
 type forwardGroup struct {
-	domain string
-	rcpts  []relay.DSNRecipient
+	domain   string
+	rcpts    []relay.DSNRecipient
+	priority *int
 }
 
 type session struct {
-	accounts       directory.Accounts
-	spool          *relay.Spool
-	logger         *logging.Logger
-	remoteAddr     string
-	scorer         SpamScorer
-	history        HistoryRecorder
-	greylist       *Greylister
-	rateLimit      *RateLimiter
-	thresholds     SpamThresholdResolver
-	recipAccess    RecipientAccessResolver
-	outbound       *OutboundLimiter
-	limiter        *authlimit.Limiter
-	reports        ReportRecorder
-	dmarc          DMARCRecorder
-	from           string
-	targets        []target             // local recipients, filed into mailboxes
-	relayTargets   []relay.DSNRecipient // external recipients (with DSN params), spooled for outbound relay
-	ret            string               // RFC 3461 RET (FULL/HDRS) from MAIL FROM; "" when absent
-	envid          string               // RFC 3461 ENVID from MAIL FROM; "" when absent
-	requireTLS     bool                 // RFC 8689 REQUIRETLS flag carried into relay spool
-	mtPriority     int                  // RFC 6710 MT-PRIORITY (-9..9) supplied on MAIL FROM
-	mtPrioritySet  bool                 // distinguishes explicit MT-PRIORITY=0 from absence
-	authUser       string               // set on a successful AUTH; empty for unauthenticated intake
-	authMailbox    string               // the authenticated user's mailbox store path
-	authservID     string               // authserv-id of this server's Authentication-Results
-	forwarding     *Forwarding
-	forwards       []forwardGroup // external recipients of unauthenticated mail a local domain relays
-	journalLineage map[string]journal.JournalRecipient
-	bimiRoots      func() []*x509.Certificate
-	bimiResolver   bimi.Resolver
-	bimiClient     *http.Client
-	tlsVersion     string
-	tlsCipher      string
-	tlsCurve       string
-	traceIDs       map[string]string
-	becOverrides   map[string]becDeliveryOverride
-	inboundVirtual []string
-	spamTraps      []directory.SpamTrap
-	spamTrapForced bool
+	accounts        directory.Accounts
+	spool           *relay.Spool
+	logger          *logging.Logger
+	remoteAddr      string
+	scorer          SpamScorer
+	history         HistoryRecorder
+	greylist        *Greylister
+	rateLimit       *RateLimiter
+	thresholds      SpamThresholdResolver
+	recipAccess     RecipientAccessResolver
+	outbound        *OutboundLimiter
+	limiter         *authlimit.Limiter
+	reports         ReportRecorder
+	dmarc           DMARCRecorder
+	from            string
+	targets         []target             // local recipients, filed into mailboxes
+	relayTargets    []relay.DSNRecipient // external recipients (with DSN params), spooled for outbound relay
+	ret             string               // RFC 3461 RET (FULL/HDRS) from MAIL FROM; "" when absent
+	envid           string               // RFC 3461 ENVID from MAIL FROM; "" when absent
+	requireTLS      bool                 // RFC 8689 REQUIRETLS flag carried into relay spool
+	mtPriority      int                  // RFC 6710 MT-PRIORITY (-9..9) supplied on MAIL FROM
+	mtPrioritySet   bool                 // distinguishes explicit MT-PRIORITY=0 from absence
+	authUser        string               // set on a successful AUTH; empty for unauthenticated intake
+	authMailbox     string               // the authenticated user's mailbox store path
+	authservID      string               // authserv-id of this server's Authentication-Results
+	forwarding      *Forwarding
+	forwards        []forwardGroup // external recipients of unauthenticated mail a local domain relays
+	journalLineage  map[string]journal.JournalRecipient
+	bimiRoots       func() []*x509.Certificate
+	bimiResolver    bimi.Resolver
+	bimiClient      *http.Client
+	tlsVersion      string
+	tlsCipher       string
+	tlsCurve        string
+	traceIDs        map[string]string
+	becOverrides    map[string]becDeliveryOverride
+	inboundVirtual  []string
+	spamTraps       []directory.SpamTrap
+	spamTrapForced  bool
+	matrixWebhooks  map[string][]int64
+	matrixDropped   bool
+	matrixRelayPrio *int
 }
 
 // addForward adds an external recipient a local domain relays this message to.
@@ -276,9 +280,13 @@ type target struct {
 	// catchAll marks a recipient no account owns, filed into its domain's catch-all
 	// mailbox. The delivered message records the address, because that address need
 	// not appear in any header of the message itself.
-	catchAll bool
-	notify   string
-	orcpt    string
+	catchAll     bool
+	mailboxAddr  string
+	targetFolder string
+	extraHeaders map[string]string
+	routingRule  string
+	notify       string
+	orcpt        string
 }
 
 // Mail records the envelope sender. On an authenticated submission it first
@@ -475,20 +483,28 @@ func (s *session) tempRouteFailure(to string, err error) error {
 func (s *session) routeRecipient(to, notify, orcpt string) error {
 	if t, ok := resolveDeliveryTarget(s.accounts, to); ok {
 		t.notify, t.orcpt = notify, orcpt
+		keepOrig, err := s.applyMatrixForExistingTarget(to, notify, orcpt, t)
+		if err != nil || !keepOrig {
+			return err
+		}
 		return s.routeResolvedTarget(t, notify)
 	}
 	if s.matchSpamTrapRecipient(to) {
 		return nil
 	}
+	return s.routeUnmatchedRecipient(to, notify, orcpt)
+}
+
+func (s *session) routeUnmatchedRecipient(to, notify, orcpt string) error {
 	if handled, err := s.maskedEmailReject(to); handled {
+		return err
+	}
+	if handled, err := s.routeMatrixFallback(to, notify, orcpt); handled {
 		return err
 	}
 	if handled, err := s.routeVirtualInboundConsume(to); handled {
 		return err
 	}
-	// A domain may collect the local parts it does not have in one mailbox. This is
-	// the only place that fallback applies: every other address lookup, authentication
-	// above all, stays exact.
 	if t, ok := resolveCatchAllTarget(s.accounts, to); ok {
 		t.notify, t.orcpt = notify, orcpt
 		return s.routeResolvedCatchAll(t)
@@ -756,6 +772,7 @@ func (s *session) deliverAcceptedSession(raw []byte, sc scoring, avInfo sieve.Vi
 		s.targets = filterConsumedTargets(s.targets, acmeConsumed)
 	}
 	consumed := s.evaluateInboundRoutes(sc, raw, received)
+	s.enqueueMatrixInboundWebhooks(sc, raw, received)
 	if len(consumed) > 0 {
 		s.targets = filterConsumedTargets(s.targets, consumed)
 	}
@@ -1009,6 +1026,9 @@ func addrDomain(addr string) string {
 // RFC 5233 subaddresses receive Delivered-To and X-Original-To headers recording the original
 // tagged envelope recipient. Catch-all deliveries receive Delivered-To recording the unowned address.
 func markDeliveryHeaders(t target, raw []byte) []byte {
+	if t.routingRule != "" || len(t.extraHeaders) > 0 {
+		return applyRoutingHeaders(t, raw)
+	}
 	if !printableAddress(t.addr) {
 		return raw
 	}
@@ -1141,7 +1161,7 @@ func (s *session) queueRelay(raw []byte, received time.Time) error {
 	if s.authUser == "" {
 		enqueue = s.spool.EnqueueForwardWithOptions
 	}
-	prio := ResolveOutboundPriority(s.from, s.authUser != "", s.mtPriority, s.mtPrioritySet, nil, raw)
+	prio := ResolveOutboundPriority(s.from, s.authUser != "", s.mtPriority, s.mtPrioritySet, s.matrixRelayPrio, raw)
 	err := enqueueRelayTargetsEncrypted(s.from, s.relayTargets, raw, func(batch []relay.DSNRecipient, body []byte) error {
 		return enqueue(s.from, s.ret, s.envid, batch, body, received, relay.EnqueueOptions{RequireTLS: s.requireTLS, MTPriority: prio})
 	})
@@ -1167,7 +1187,7 @@ func (s *session) queueForwards(body []byte, received time.Time) error {
 	for _, g := range s.forwards {
 		from := s.forwarding.ReversePath(s.from, g.domain, received)
 		sealed := s.forwarding.Seal(body, g.domain, received)
-		prio := ResolveOutboundPriority(s.from, s.authUser != "", s.mtPriority, s.mtPrioritySet, nil, body)
+		prio := ResolveOutboundPriority(s.from, s.authUser != "", s.mtPriority, s.mtPrioritySet, g.priority, body)
 		if err := s.spool.EnqueueForwardWithOptions(from, s.ret, s.envid, g.rcpts, sealed, received, relay.EnqueueOptions{RequireTLS: s.requireTLS, MTPriority: prio}); err != nil {
 			traceRelayQueued(s.traceIDs, relayAddrs(g.rcpts), s.requireTLS, true, err, received)
 			s.logger.Emit(logging.Event{Level: logging.LevelError, Subsystem: logging.MTA, Name: "forward.fail", RemoteAddr: s.remoteAddr, Fields: logging.Fields{"from": s.from, "domain": g.domain, "recipients": len(g.rcpts)}, Err: err.Error()})
@@ -1193,6 +1213,9 @@ func (s *session) Reset() {
 	s.becOverrides = nil
 	s.spamTraps = nil
 	s.spamTrapForced = false
+	s.matrixWebhooks = nil
+	s.matrixDropped = false
+	s.matrixRelayPrio = nil
 }
 func (s *session) Logout() error { return nil }
 
@@ -1577,13 +1600,19 @@ func deliverAndRelayWithDLP(accounts directory.Accounts, spool *relay.Spool, fro
 	if handled, trRes, trErr := applySubmissionTransportRulesWithTrace(accounts, spool, from, envelope, leaves, refused, expandedFrom, forwardedFrom, raw, received, traceIDs); handled {
 		return trRes, trErr
 	}
+	mxPlan := applySubmissionRoutingMatrix(accounts, from, leaves, raw, received)
+	leaves = mxPlan.kept
+	refused = append(refused, mxPlan.refused...)
 	leaves = applySubmissionInboundRoutes(accounts, from, leaves, raw, received)
 	localRaw, relayRaw := outgoingCopies(accounts, from, raw)
 	localRaw, relayRaw, sigErr := applySubmissionCentralSignatures(accounts, from, leaves, localRaw, relayRaw, received)
 	if sigErr != nil {
 		return deliverResult{unresolved: append(leaves, refused...)}, sigErr
 	}
-	unresolved, err := relayIfUnresolved(accounts, spool, envelope, leaves, localRaw, relayRaw, received, traceIDs)
+	if err := deliverSubmissionMatrixTargets(accounts, envelope, mxPlan.direct, localRaw, received); err != nil {
+		return deliverResult{unresolved: append(leaves, refused...)}, err
+	}
+	unresolved, err := relayIfUnresolvedWithPriority(accounts, spool, envelope, leaves, localRaw, relayRaw, received, traceIDs, mxPlan.relayPrio)
 	if err != nil {
 		return deliverResult{unresolved: append(unresolved, refused...)}, err
 	}
@@ -1591,14 +1620,14 @@ func deliverAndRelayWithDLP(accounts directory.Accounts, spool *relay.Spool, fro
 	return deliverResult{unresolved: append(unresolved, refused...), localRaw: localRaw}, nil
 }
 
-func relayIfUnresolved(accounts directory.Accounts, spool *relay.Spool, envelope string, leaves []string, localRaw, relayRaw []byte, received time.Time, traceIDs map[string]string) ([]string, error) {
+func relayIfUnresolvedWithPriority(accounts directory.Accounts, spool *relay.Spool, envelope string, leaves []string, localRaw, relayRaw []byte, received time.Time, traceIDs map[string]string, rulePrio *int) ([]string, error) {
 	unresolved, err := Deliver(accounts, envelope, leaves, localRaw, received)
 	traceDeliveredLeaves(traceIDs, leaves, unresolved, err, received)
 	if err != nil {
 		return unresolved, err
 	}
 	if spool != nil && len(unresolved) > 0 {
-		return relayUnresolvedWithTrace(accounts, spool, envelope, unresolved, relayRaw, received, traceIDs)
+		return relayUnresolvedWithPriority(accounts, spool, envelope, unresolved, relayRaw, received, traceIDs, rulePrio)
 	}
 	return unresolved, nil
 }
@@ -1649,11 +1678,6 @@ func outgoingCopies(accounts directory.Accounts, from string, raw []byte) (local
 		return raw, raw
 	}
 	return RewriteFromDisplayName(raw, in), RewriteFromDisplayName(raw, ex)
-}
-
-func relayUnresolvedWithTrace(accounts directory.Accounts, spool *relay.Spool, from string,
-	unresolved []string, relayRaw []byte, received time.Time, traceIDs map[string]string) ([]string, error) {
-	return relayUnresolvedWithPriority(accounts, spool, from, unresolved, relayRaw, received, traceIDs, nil)
 }
 
 func relayUnresolvedWithPriority(accounts directory.Accounts, spool *relay.Spool, from string,
@@ -1820,6 +1844,7 @@ func fileDeliveryWithMeta(accounts directory.Accounts, from, rcptAddr, path stri
 	}()
 	st.SetDefaultZone(directory.UserZone(accounts, rcptAddr))
 
+	folder = resolveSubmissionFolder(st, folder, meta.targetFolder)
 	if folder != int64(mapi.PrivateFIDInbox) {
 		err = deliverNonInbox(accounts, st, from, rcptAddr, raw, stored, received, folder, meta)
 	} else {

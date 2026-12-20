@@ -383,6 +383,18 @@ func TestPrescribeDomainDNSWithDMARCPolicyAndSPFFlattener(t *testing.T) {
 	}
 }
 
+func TestPrescribeDomainDNSWithWildcardMX(t *testing.T) {
+	sts := directory.MTASTSSettings{Enabled: false}
+	off := PrescribeDomainDNSWithOptions("tenant.com", "mail.hermex.test", "", "", sts, DomainDNSOptions{WildcardSubdomainMX: false})
+	if countDNSRec(off, "Wildcard MX", "MX", "*.tenant.com", "10 mail.hermex.test") != 0 {
+		t.Fatal("wildcard MX must not be prescribed when disabled")
+	}
+	on := PrescribeDomainDNSWithOptions("tenant.com", "mail.hermex.test", "", "", sts, DomainDNSOptions{WildcardSubdomainMX: true})
+	if countDNSRec(on, "Wildcard MX", "MX", "*.tenant.com", "10 mail.hermex.test") != 1 {
+		t.Fatal("expected wildcard MX record when enabled")
+	}
+}
+
 func countDNSRec(recs []PrescribedRecord, label, recType, name, val string) int {
 	n := 0
 	for i := range recs {

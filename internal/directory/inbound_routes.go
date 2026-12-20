@@ -346,14 +346,25 @@ func (d *SQLDirectory) ListInboundRoutes(all bool, domainIDs []int64) ([]Inbound
 	})
 }
 
-// ListActiveInboundRoutesForDomain returns enabled, unpaused routes for domainName ordered by priority.
+// ListActiveInboundRoutesForDomain returns enabled, unpaused routes for domainName
+// and any hosted parent domains, ordered most-specific first then by priority.
 func (d *SQLDirectory) ListActiveInboundRoutesForDomain(domainName string) ([]InboundRoute, error) {
-	dom := strings.ToLower(strings.TrimSpace(domainName))
-	if dom == "" {
+	dom := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domainName), "."))
+	cands := CandidateParentDomains(dom)
+	if len(cands) == 0 {
 		return nil, nil
 	}
-	q := `SELECT ` + inboundRouteCols + ` FROM inbound_routes WHERE domain_name = ? AND enabled = 1 AND paused = 0 ORDER BY priority ASC, id ASC`
-	return queryRows(d.db, q, []any{dom}, func(rows *sql.Rows) (InboundRoute, error) {
+	ph := strings.TrimSuffix(strings.Repeat("?,", len(cands)), ",")
+	args := make([]any, 0, len(cands)+1)
+	for i := range cands {
+		args = append(args, cands[i])
+	}
+	args = append(args, dom)
+	// #nosec G201 -- placeholders match len(cands) exactly
+	q := `SELECT ` + inboundRouteCols + ` FROM inbound_routes
+		WHERE domain_name IN (` + ph + `) AND enabled = 1 AND paused = 0
+		ORDER BY CASE WHEN domain_name = ? THEN 0 ELSE 1 END, LENGTH(domain_name) DESC, priority ASC, id ASC`
+	return queryRows(d.db, q, args, func(rows *sql.Rows) (InboundRoute, error) {
 		return d.scanInboundRoute(rows)
 	})
 }

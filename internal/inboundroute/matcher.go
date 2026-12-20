@@ -12,11 +12,14 @@ import (
 //   - exact address ("support+ticket@example.com")
 //   - plus-wildcard ("support+*@example.com" or "support@example.com" matching "support+tag@example.com")
 //   - domain wildcard ("*@example.com" or "*")
+//   - single-level subdomain wildcard ("*@*.example.com")
+//   - multi-level subdomain wildcard ("*@**.example.com")
+//   - regex local-part ("re:^inv-[0-9]+$@example.com" or "re:^inv-[0-9]+$")
 //   - local-part without domain ("support+ticket", "support+*")
 func MatchRecipientPattern(pattern, domain, recipient string) bool {
 	pat := strings.ToLower(strings.TrimSpace(pattern))
 	rcpt := strings.ToLower(strings.TrimSpace(recipient))
-	dom := strings.ToLower(strings.TrimSpace(domain))
+	dom := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
 	if pat == "" || rcpt == "" {
 		return false
 	}
@@ -24,33 +27,94 @@ func MatchRecipientPattern(pattern, domain, recipient string) bool {
 	if !ok {
 		return false
 	}
-	if dom != "" && rDom != dom {
-		return false
-	}
 	if !strings.Contains(pat, "@") {
-		pat = pat + "@" + rDom
+		if dom != "" && rDom != dom {
+			return false
+		}
+		return matchLocalPartPattern(pat, rLocal)
 	}
 	pLocal, pDom, ok := splitEmail(pat)
-	if !ok || (pDom != "*" && pDom != rDom) {
+	if !ok || !matchInboundDomain(pDom, dom, rDom) {
 		return false
 	}
 	return matchLocalPartPattern(pLocal, rLocal)
+}
+
+func matchInboundDomain(pDom, tenantDom, rDom string) bool {
+	pDom = strings.TrimSuffix(pDom, ".")
+	rDom = strings.TrimSuffix(rDom, ".")
+	if pDom == "*" {
+		return tenantDom == "" || rDom == tenantDom || strings.HasSuffix(rDom, "."+tenantDom)
+	}
+	if base, isMulti := strings.CutPrefix(pDom, "**."); isMulti {
+		return matchWildcardInboundBase(base, tenantDom, rDom, true)
+	}
+	if base, isSingle := strings.CutPrefix(pDom, "*."); isSingle {
+		return matchWildcardInboundBase(base, tenantDom, rDom, false)
+	}
+	if tenantDom != "" && rDom != tenantDom {
+		return false
+	}
+	return pDom == rDom
+}
+
+func matchWildcardInboundBase(base, tenantDom, rDom string, multi bool) bool {
+	if base == "" {
+		return false
+	}
+	if tenantDom != "" && base != tenantDom && !strings.HasSuffix(base, "."+tenantDom) {
+		return false
+	}
+	if !strings.HasSuffix(rDom, "."+base) {
+		return false
+	}
+	sub := strings.TrimSuffix(rDom, "."+base)
+	if sub == "" {
+		return false
+	}
+	if !multi && strings.Contains(sub, ".") {
+		return false
+	}
+	return validInboundSubdomain(sub)
+}
+
+func validInboundSubdomain(sub string) bool {
+	parts := strings.Split(sub, ".")
+	for i := range parts {
+		if !directory.IsValidSubdomainLabel(parts[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 func matchLocalPartPattern(pat, local string) bool {
 	if pat == "*" || pat == local {
 		return true
 	}
+	if expr, isRe := strings.CutPrefix(pat, "re:"); isRe {
+		return matchLocalRegex(expr, local)
+	}
 	if strings.Contains(pat, "*") {
 		return matchGlob(pat, local)
 	}
 	// An exact address without a +tag matches the base mailbox with any +tag (RFC 5233).
 	if !strings.Contains(pat, "+") {
-		if base, _, hasTag := strings.Cut(local, "+"); hasTag && base == pat {
-			return true
-		}
+		base, _, hasTag := strings.Cut(local, "+")
+		return hasTag && base == pat
 	}
 	return false
+}
+
+func matchLocalRegex(expr, local string) bool {
+	if len(expr) == 0 || len(expr) > 256 {
+		return false
+	}
+	re, err := regexp.Compile("(?i)^(?:" + expr + ")$")
+	if err != nil {
+		return false
+	}
+	return re.MatchString(local)
 }
 
 func matchGlob(pat, val string) bool {

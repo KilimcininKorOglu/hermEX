@@ -127,9 +127,10 @@ type serverMetadataReader interface {
 }
 
 type deliveryMeta struct {
-	spam  sieve.SpamInfo
-	virus sieve.VirusInfo
-	env   map[string]string
+	spam         sieve.SpamInfo
+	virus        sieve.VirusInfo
+	env          map[string]string
+	targetFolder string
 }
 
 func buildSessionDeliveryMeta(s *session, t target, sc scoring, avInfo sieve.VirusInfo, folder int64) deliveryMeta {
@@ -154,6 +155,7 @@ func buildSessionDeliveryMeta(s *session, t target, sc scoring, avInfo sieve.Vir
 			"location":  "MDA",
 			"phase":     "during",
 		},
+		targetFolder: t.targetFolder,
 	}
 }
 

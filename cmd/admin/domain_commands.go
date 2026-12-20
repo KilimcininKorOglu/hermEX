@@ -886,6 +886,7 @@ func runCheckDNS(c *cmdContext) {
 		EgressIPs:           resolveCLIDomainEgressIPs(c.dir, egressDom),
 		ACMEChallengeTarget: resolveCLIACMEChallengeTarget(c.dir, domain),
 		ExtraDKIMKeys:       resolveCLIDKIMKeys(c.dir, domain),
+		WildcardSubdomainMX: resolveCLIWildcardSubdomainMX(c.dir, domain),
 	}
 	rep := admin.CheckDomainDNSWithOptions(ctx, net.DefaultResolver, domain, c.cfg.Hostname, selector, opts)
 	outf("DNS check for %s:\n", domain)

@@ -7582,3 +7582,27 @@ func (f *fakeDir) PruneSpamTrapData(int64, int64) (int64, int64, error) {
 func (f *fakeDir) GetSpamTrapStats(bool, []int64, int64) (directory.SpamTrapStats, error) {
 	return directory.SpamTrapStats{}, nil
 }
+func (f *fakeDir) ListRecipientRoutingRules(bool, []int64) ([]directory.RecipientRoutingRule, error) {
+	return []directory.RecipientRoutingRule{}, nil
+}
+func (f *fakeDir) ListActiveRecipientRoutingRulesForDomain(string) ([]directory.RecipientRoutingRule, error) {
+	return []directory.RecipientRoutingRule{}, nil
+}
+func (f *fakeDir) HasWildcardRoutingForDomain(string) (bool, error) { return false, nil }
+func (f *fakeDir) GetRecipientRoutingRule(int64) (directory.RecipientRoutingRule, bool, error) {
+	return directory.RecipientRoutingRule{}, false, nil
+}
+func (f *fakeDir) CreateRecipientRoutingRule(in directory.RecipientRoutingRule) (directory.RecipientRoutingRule, error) {
+	return in, nil
+}
+func (f *fakeDir) UpdateRecipientRoutingRule(in directory.RecipientRoutingRule) (directory.RecipientRoutingRule, bool, error) {
+	return in, false, nil
+}
+func (f *fakeDir) DeleteRecipientRoutingRule(int64) (bool, error) { return false, nil }
+func (f *fakeDir) ListRecipientRoutingHits(directory.RecipientRoutingHitFilter) ([]directory.RecipientRoutingHit, error) {
+	return []directory.RecipientRoutingHit{}, nil
+}
+func (f *fakeDir) PruneRecipientRoutingHits(int64) (int64, error) { return 0, nil }
+func (f *fakeDir) GetRecipientRoutingStats(bool, []int64, int64) (directory.RecipientRoutingStats, error) {
+	return directory.RecipientRoutingStats{}, nil
+}

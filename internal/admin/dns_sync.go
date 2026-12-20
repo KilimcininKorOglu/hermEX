@@ -425,6 +425,7 @@ func (s *Server) buildDesiredDNSRecords(dd directory.DomainDetail) ([]dnssync.De
 		ExtraDKIMKeys:       s.extraDKIMKeys(dd.Name),
 		DMARCPolicy:         s.domainDMARCPolicyOptByName(dd.Name),
 		SPFFlattener:        s.domainSPFFlattenerOptByName(dd.Name),
+		WildcardSubdomainMX: s.wildcardSubdomainMXEnabled(dd.Name),
 	}
 	prescribed := PrescribeDomainDNSWithOptions(dd.Name, s.paths.ServerHostname(), dkimName, dkimVal, sts, opts)
 	out := make([]dnssync.DesiredRecord, 0, len(prescribed))

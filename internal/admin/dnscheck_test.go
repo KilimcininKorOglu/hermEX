@@ -510,6 +510,25 @@ func TestCheckDomainDNSWithPendingAndRetiringDKIM(t *testing.T) {
 	}
 }
 
+func TestCheckDomainDNSWithWildcardMX(t *testing.T) {
+	r := acmeResolver()
+	r.mx["_hermex-wildcard-probe.acme.test"] = []*net.MX{{Host: "mail.acme.test.", Pref: 10}}
+	okRep := checkDomainDNSWithOptions(context.Background(), r, "acme.test", "mail.acme.test", dkimSelector, DomainCheckOptions{
+		WildcardSubdomainMX: true,
+	})
+	item, found := reportItem(okRep, "Wildcard MX")
+	if !found || !item.OK {
+		t.Fatalf("wildcard MX check = %+v (found=%v), want OK", item, found)
+	}
+	missRep := checkDomainDNSWithOptions(context.Background(), acmeResolver(), "acme.test", "mail.acme.test", dkimSelector, DomainCheckOptions{
+		WildcardSubdomainMX: true,
+	})
+	missItem, missFound := reportItem(missRep, "Wildcard MX")
+	if !missFound || missItem.OK {
+		t.Fatalf("missing wildcard MX check = %+v, want failure", missItem)
+	}
+}
+
 func TestCheckDomainDNSSPFLookupLimitPermError(t *testing.T) {
 	r := acmeResolver()
 	parts := make([]string, 0, 13)

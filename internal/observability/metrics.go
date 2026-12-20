@@ -76,6 +76,7 @@ type metricSet struct {
 	spamTrapHits          *prometheus.CounterVec
 	spamTrapBayes         *prometheus.CounterVec
 	spamTrapBlocks        *prometheus.CounterVec
+	routingMatrixMatches  *prometheus.CounterVec
 }
 
 func initRegistry() (*prometheus.Registry, *metricSet) {
@@ -293,6 +294,10 @@ func newMetricSet(r *prometheus.Registry) *metricSet {
 			Name: "hermex_spam_trap_blocks_total",
 			Help: "Total automatic blocks triggered by spam trap hits grouped by target kind.",
 		}, []string{"kind"}),
+		routingMatrixMatches: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_routing_matrix_matches_total",
+			Help: "Total recipient routing matrix rule matches grouped by target type and action.",
+		}, []string{"target_type", "action"}),
 	}
 	registerMetricSet(r, ms)
 	return ms
@@ -314,7 +319,7 @@ func registerMetricSet(r *prometheus.Registry, ms *metricSet) {
 		ms.mobilePushDeliveries, ms.mobilePushDeadTokens, ms.mobilePushActiveDev, ms.mobilePushPending,
 		ms.smimeEnrollmentsTotal, ms.gatewayEncryptTotal, ms.smimeExpiringCerts,
 		ms.relayLaneDeliveries, ms.relayLaneQueueDepth,
-		ms.spamTrapHits, ms.spamTrapBayes, ms.spamTrapBlocks,
+		ms.spamTrapHits, ms.spamTrapBayes, ms.spamTrapBlocks, ms.routingMatrixMatches,
 	)
 }
 
@@ -651,4 +656,10 @@ func RecordSpamTrapBayes(result string) {
 func RecordSpamTrapBlock(kind string) {
 	_, ms := initRegistry()
 	ms.spamTrapBlocks.WithLabelValues(nonEmptyLabel(kind)).Inc()
+}
+
+// RecordRoutingMatrixMatch increments the recipient routing matrix match counter.
+func RecordRoutingMatrixMatch(targetType, action string) {
+	_, ms := initRegistry()
+	ms.routingMatrixMatches.WithLabelValues(nonEmptyLabel(targetType), nonEmptyLabel(action)).Inc()
 }

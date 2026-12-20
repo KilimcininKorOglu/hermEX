@@ -1,0 +1,139 @@
+{{define "routing_matrix.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "routingMatrixUi.title"}}</h1><p class="page-desc">{{t "routingMatrixUi.desc"}}</p></div></header>
+<div class="stack">
+{{if .Notice}}<p class="ok">{{t .Notice}}</p>{{end}}
+{{if .Error}}<p class="err">{{t .Error}}</p>{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "layers" "Title" "routingMatrixUi.statsTitle" "Desc" "routingMatrixUi.statsDesc")}}
+<div class="stats">
+<div class="stat"><span class="num">{{.Stats.EnabledRules}} / {{.Stats.TotalRules}}</span><span class="label">{{t "routingMatrixUi.statRules"}}</span></div>
+<div class="stat"><span class="num">{{.Stats.WildcardRules}}</span><span class="label">{{t "routingMatrixUi.statWildcard"}}</span></div>
+<div class="stat"><span class="num">{{.Stats.RecentHits}}</span><span class="label">{{t "routingMatrixUi.statHits24h"}}</span></div>
+<div class="stat"><span class="num">{{.Stats.MailboxHits}}</span><span class="label">{{t "routingMatrixUi.statMailbox"}}</span></div>
+<div class="stat"><span class="num">{{.Stats.WebhookHits}}</span><span class="label">{{t "routingMatrixUi.statWebhook"}}</span></div>
+<div class="stat"><span class="num">{{.Stats.RelayHits}}</span><span class="label">{{t "routingMatrixUi.statRelay"}}</span></div>
+<div class="stat"><span class="num">{{.Stats.RejectHits}}</span><span class="label">{{t "routingMatrixUi.statReject"}}</span></div>
+</div>
+</section>
+
+{{if .CanWrite}}
+<section class="card">
+{{template "card-head" (dict "Icon" "plus" "Title" "routingMatrixUi.createTitle" "Desc" "routingMatrixUi.createDesc")}}
+<form class="form-grid" method="post" action="/admin/ui/routing-matrix">
+<input type="hidden" name="_csrf" value="{{.CSRF}}">
+<label>{{t "routingMatrixUi.domain"}}
+<select name="domain_id" required>
+{{range .Domains}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+</select></label>
+<label>{{t "routingMatrixUi.name"}} <input type="text" name="name" required maxlength="128" placeholder="Subdomain wildcard"></label>
+<label>{{t "routingMatrixUi.priority"}} <input type="number" name="priority" value="100" min="1" max="10000"></label>
+<label>{{t "routingMatrixUi.domainMode"}}
+<select name="domain_match_mode">
+<option value="exact">exact</option>
+<option value="wildcard_single">wildcard_single (*.domain)</option>
+<option value="wildcard_multi">wildcard_multi (**.domain)</option>
+<option value="regex">regex (subdomain)</option>
+</select></label>
+<label>{{t "routingMatrixUi.domainPattern"}} <input type="text" name="domain_pattern" maxlength="256" placeholder="*.example.com"></label>
+<label>{{t "routingMatrixUi.localMode"}}
+<select name="local_match_mode">
+<option value="any">any (*)</option>
+<option value="exact">exact</option>
+<option value="glob">glob (*, ?)</option>
+<option value="regex">regex</option>
+</select></label>
+<label>{{t "routingMatrixUi.localPattern"}} <input type="text" name="local_pattern" maxlength="256" placeholder="^inv-([0-9]+)$"></label>
+<label>{{t "routingMatrixUi.senderPattern"}} <input type="text" name="sender_pattern" maxlength="256" placeholder="*@partner.example"></label>
+<label>{{t "routingMatrixUi.deliveryMode"}}
+<select name="delivery_mode">
+<option value="override">override</option>
+<option value="copy">copy</option>
+<option value="consume">consume</option>
+</select></label>
+<label>{{t "routingMatrixUi.targetType"}}
+<select name="target_type">
+<option value="mailbox">mailbox</option>
+<option value="mlist">mlist</option>
+<option value="inbound_webhook">inbound_webhook</option>
+<option value="relay">relay</option>
+<option value="reject">reject</option>
+<option value="drop">drop</option>
+</select></label>
+<label>{{t "routingMatrixUi.targetValue"}} <input type="text" name="target_value" maxlength="320" placeholder="team@example.com"></label>
+<label>{{t "routingMatrixUi.targetFolder"}} <input type="text" name="target_folder" maxlength="128" placeholder="Subdomains/${subdomain}"></label>
+<label>{{t "routingMatrixUi.inboundRoute"}}
+<select name="target_inbound_route_id">
+<option value="">-</option>
+{{range .InboundRoutes}}<option value="{{.ID}}">{{.Name}} ({{.DomainName}})</option>{{end}}
+</select></label>
+<label>{{t "routingMatrixUi.relayPriority"}} <input type="number" name="relay_priority" min="-9" max="9" placeholder="0"></label>
+<label>{{t "routingMatrixUi.rejectReason"}} <input type="text" name="reject_reason" maxlength="255" placeholder="recipient rejected by routing policy"></label>
+<label>{{t "routingMatrixUi.addHeaders"}} <textarea name="add_headers" rows="2" placeholder="X-Subdomain: ${subdomain}"></textarea></label>
+<label>{{t "routingMatrixUi.note"}} <input type="text" name="note" maxlength="512"></label>
+<label class="check"><input type="checkbox" name="apply_to_existing" value="1"> {{t "routingMatrixUi.applyExisting"}}</label>
+<label class="check"><input type="checkbox" name="stop_processing" value="1" checked> {{t "routingMatrixUi.stopProcessing"}}</label>
+<div class="form-actions"><button type="submit">{{t "routingMatrixUi.addRule"}}</button></div>
+</form>
+</section>
+{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "search" "Title" "routingMatrixUi.simTitle" "Desc" "routingMatrixUi.simDesc")}}
+<form class="form-grid" method="post" action="/admin/ui/routing-matrix/simulate">
+<input type="hidden" name="_csrf" value="{{.CSRF}}">
+<label>{{t "routingMatrixUi.simRecipient"}} <input type="email" name="recipient" required placeholder="alerts@eu.example.com"></label>
+<label>{{t "routingMatrixUi.simSender"}} <input type="email" name="sender" placeholder="sender@ext.example"></label>
+<label class="check"><input type="checkbox" name="is_existing" value="1"> {{t "routingMatrixUi.simExisting"}}</label>
+<div class="form-actions"><button type="submit" class="secondary">{{t "routingMatrixUi.runSim"}}</button></div>
+</form>
+{{with .SimResult}}
+<div class="table-wrap"><table class="grid"><thead><tr>
+<th>{{t "routingMatrixUi.simRecipient"}}</th><th>{{t "routingMatrixUi.name"}}</th><th>{{t "routingMatrixUi.targetType"}}</th><th>{{t "routingMatrixUi.targetValue"}}</th><th>{{t "routingMatrixUi.targetFolder"}}</th>
+</tr></thead><tbody>
+{{if .matched}}{{range .matches}}<tr>
+<td><code>{{$.SimResult.recipient}}</code></td><td>{{.Rule.Name}}</td><td>{{.Rule.TargetType}}</td><td><code>{{.Rule.TargetValue}}</code></td><td>{{.ExpandedFolder}}</td>
+</tr>{{end}}{{else}}<tr><td colspan="5">{{t "routingMatrixUi.simNoMatch"}}</td></tr>{{end}}
+</tbody></table></div>
+{{end}}
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "filter" "Title" "routingMatrixUi.rulesTitle" "Desc" "routingMatrixUi.rulesDesc")}}
+{{if .Rules}}
+<div class="table-wrap"><table class="grid"><thead><tr>
+<th>{{t "routingMatrixUi.priority"}}</th><th>{{t "routingMatrixUi.name"}}</th><th>{{t "routingMatrixUi.domainPattern"}}</th><th>{{t "routingMatrixUi.localPattern"}}</th><th>{{t "routingMatrixUi.targetType"}}</th><th>{{t "routingMatrixUi.targetValue"}}</th><th>{{t "routingMatrixUi.hits"}}</th><th>{{t "routingMatrixUi.status"}}</th><th></th>
+</tr></thead><tbody>
+{{range .Rules}}<tr>
+<td>{{.Priority}}</td><td>{{.Name}}</td><td><code>{{.DomainPattern}}</code> <small>({{.DomainMatchMode}})</small></td><td><code>{{.LocalPattern}}</code> <small>({{.LocalMatchMode}})</small></td>
+<td>{{.TargetType}}</td><td><code>{{.TargetValue}}</code>{{if .TargetFolder}} <small>[{{.TargetFolder}}]</small>{{end}}</td><td>{{.HitCount}}</td>
+<td>{{if .Enabled}}<span class="status status-ok">on</span>{{else}}<span class="status status-off">off</span>{{end}}</td>
+<td class="actions">{{if $.CanWrite}}
+<form method="post" action="/admin/ui/routing-matrix/{{.ID}}/toggle" class="inline"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button type="submit" class="secondary">{{if .Enabled}}{{t "routingMatrixUi.disable"}}{{else}}{{t "routingMatrixUi.enable"}}{{end}}</button></form>
+<form method="post" action="/admin/ui/routing-matrix/{{.ID}}/delete" class="inline"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button type="submit" class="secondary">{{t "routingMatrixUi.delete"}}</button></form>
+{{end}}</td>
+</tr>{{end}}
+</tbody></table></div>
+{{else}}<p class="empty">{{t "routingMatrixUi.rulesEmpty"}}</p>{{end}}
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "history" "Title" "routingMatrixUi.hitsTitle" "Desc" "routingMatrixUi.hitsDesc")}}
+{{if .Hits}}
+<div class="table-wrap"><table class="grid"><thead><tr>
+<th>{{t "routingMatrixUi.name"}}</th><th>{{t "routingMatrixUi.simRecipient"}}</th><th>{{t "routingMatrixUi.targetValue"}}</th><th>{{t "routingMatrixUi.targetFolder"}}</th><th>{{t "routingMatrixUi.action"}}</th><th>{{t "routingMatrixUi.simSender"}}</th>
+</tr></thead><tbody>
+{{range .Hits}}<tr>
+<td>{{.RuleName}}</td><td><code>{{.OriginalRecipient}}</code></td><td><code>{{.ResolvedTarget}}</code></td><td>{{.TargetFolder}}</td><td>{{.Action}}</td><td>{{.EnvelopeFrom}}</td>
+</tr>{{end}}
+</tbody></table></div>
+{{else}}<p class="empty">{{t "routingMatrixUi.hitsEmpty"}}</p>{{end}}
+</section>
+</div>
+</main>
+</div>
+{{template "foot" .}}
+{{end}}

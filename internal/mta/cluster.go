@@ -92,6 +92,8 @@ type DeliverItem struct {
 	StoredB64     string `json:"stored_b64,omitempty"`
 	Folder        int64  `json:"folder"`
 	CatchAll      bool   `json:"catch_all,omitempty"`
+	TargetMailbox string `json:"target_mailbox,omitempty"`
+	TargetFolder  string `json:"target_folder,omitempty"`
 	TargetNode    int    `json:"target_node"`
 	SpamTested    bool   `json:"spam_tested,omitempty"`
 	SpamScore     int    `json:"spam_score,omitempty"`
@@ -176,6 +178,8 @@ func appendRemoteBatchWithMeta(batches map[int][]DeliverItem, t target, raw, sto
 		RawB64:        base64.StdEncoding.EncodeToString(raw),
 		Folder:        folder,
 		CatchAll:      t.catchAll,
+		TargetMailbox: t.mailboxAddr,
+		TargetFolder:  t.targetFolder,
 		TargetNode:    t.homeserver,
 		SpamTested:    meta.spam.Tested,
 		SpamScore:     meta.spam.Score,
@@ -408,7 +412,11 @@ func (h *clusterHandler) deliverOne(from string, received time.Time, item Delive
 	if isMailboxMoveLocked(h.accounts, item.Address) {
 		return http.StatusServiceUnavailable, errors.New("mailbox move in progress")
 	}
-	path, status, err := h.resolveLocalPath(item.Address, item.CatchAll, item.TargetNode)
+	lookupAddr := item.Address
+	if item.TargetMailbox != "" {
+		lookupAddr = item.TargetMailbox
+	}
+	path, status, err := h.resolveLocalPath(lookupAddr, item.CatchAll, item.TargetNode)
 	if err != nil {
 		return status, err
 	}
@@ -434,6 +442,7 @@ func (h *clusterHandler) deliverOne(from string, received time.Time, item Delive
 			Tested: item.VirusTested,
 			Level:  item.VirusLevel,
 		},
+		targetFolder: item.TargetFolder,
 	}
 	if err := fileDeliveryWithMeta(h.accounts, from, item.Address, path, raw, stored, received, item.Folder, meta); err != nil {
 		return http.StatusServiceUnavailable, err

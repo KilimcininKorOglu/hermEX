@@ -60,7 +60,7 @@ func resetMailFlowDB(t *testing.T, db *sql.DB) {
 	tables := []string{
 		"egress_pool_assignments", "egress_ips", "egress_ip_pools",
 		"domain_aliases", "dlp_rules", "journal_rules", "transport_rules",
-		"antibec_vips", "antibec_policies", "spam_trap_hits", "spam_trap_blocked_ips", "spam_traps", "spam_trap_settings", "sender_access", "aliases", "mlists",
+		"antibec_vips", "antibec_policies", "spam_trap_hits", "spam_trap_blocked_ips", "spam_traps", "spam_trap_settings", "recipient_routing_hits", "recipient_routing_rules", "sender_access", "aliases", "mlists",
 		"user_properties", "users", "domains", "orgs",
 	}
 	for i := range tables {
@@ -283,4 +283,61 @@ func assertSpamTrapSimulatorStep(t *testing.T, deps Deps) {
 	if _, err := dir.DeleteSpamTrap(trap.ID); err != nil {
 		t.Fatalf("DeleteSpamTrap: %v", err)
 	}
+	assertRoutingMatrixSimulatorStep(t, deps)
+}
+
+func assertRoutingMatrixSimulatorStep(t *testing.T, deps Deps) {
+	t.Helper()
+	dir, ok := deps.Dir.(*directory.SQLDirectory)
+	if !ok {
+		return
+	}
+	domID, _, found, err := dir.DomainScope("flow.test")
+	if err != nil || !found {
+		t.Fatalf("DomainScope(flow.test): found=%t err=%v", found, err)
+	}
+	rule, err := dir.CreateRecipientRoutingRule(directory.RecipientRoutingRule{
+		DomainID: domID, Name: "sim-wildcard", Priority: 15, Enabled: true,
+		DomainMatchMode: directory.RoutingDomainModeWildcardSingle, DomainPattern: "*.flow.test",
+		LocalMatchMode: directory.RoutingLocalModeRegex, LocalPattern: `^inv-([0-9]+)$`,
+		TargetType: directory.RoutingTargetMailbox, TargetValue: "alice@flow.test",
+		TargetFolder: "Invoices/$1", StopProcessing: true,
+	})
+	if err != nil {
+		t.Fatalf("CreateRecipientRoutingRule: %v", err)
+	}
+	res, err := Simulate(context.Background(), deps, SimulateRequest{
+		From: "vendor@outside.example", Recipients: []string{"inv-77@eu.flow.test"}, Subject: "Invoice", Body: "Invoice body",
+	})
+	if err != nil {
+		t.Fatalf("Simulate routing matrix: %v", err)
+	}
+	if !simHasRoutingMatrixFolder(res, "Invoices/77") {
+		t.Fatalf("expected routing matrix folder Invoices/77 in steps: %+v", res.Steps)
+	}
+	if _, err := dir.DeleteRecipientRoutingRule(rule.ID); err != nil {
+		t.Fatalf("DeleteRecipientRoutingRule: %v", err)
+	}
+}
+
+func simHasRoutingMatrixFolder(res SimulateResponse, wantFolder string) bool {
+	for i := range res.Steps {
+		if res.Steps[i].Stage != "routing" {
+			continue
+		}
+		details := res.Steps[i].Details
+		if details == nil {
+			continue
+		}
+		routes, ok := details["routes"].([]map[string]any)
+		if !ok {
+			continue
+		}
+		for j := range routes {
+			if routes[j]["kind"] == "routing_matrix" && routes[j]["target_folder"] == wantFolder {
+				return true
+			}
+		}
+	}
+	return false
 }

@@ -22,6 +22,7 @@ type DomainDNSOptions struct {
 	ExtraDKIMKeys       []directory.DKIMKeyInfo
 	DMARCPolicy         *directory.DomainDMARCPolicy
 	SPFFlattener        *directory.DomainSPFFlattener
+	WildcardSubdomainMX bool
 }
 
 type publicTLSCertReader interface {
@@ -201,6 +202,12 @@ func appendOptionalFeatureDNS(recs []PrescribedRecord, domain, hostname string, 
 	}
 	if len(opts.EgressIPs) > 0 {
 		recs = append(recs, prescribeEgressRecords(opts.EgressIPs)...)
+	}
+	if opts.WildcardSubdomainMX {
+		recs = append(recs, PrescribedRecord{
+			Label: "Wildcard MX", Name: "*." + domain, Type: "MX", Value: "10 " + hostname,
+			Note: "Routes inbound mail for wildcard subdomains (*." + domain + ") to this server.",
+		})
 	}
 	if target := strings.TrimSuffix(strings.TrimSpace(opts.ACMEChallengeTarget), "."); target != "" {
 		recs = append(recs, PrescribedRecord{

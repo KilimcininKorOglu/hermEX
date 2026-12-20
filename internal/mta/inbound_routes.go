@@ -44,7 +44,7 @@ func (s *session) routeVirtualInboundConsume(to string) (bool, error) {
 	}
 	if external, err := isExternalDomain(s.accounts, to); err != nil {
 		return true, s.tempRouteFailure(to, err)
-	} else if external {
+	} else if external && !hasLocalParentDomain(s.accounts, dom) {
 		return false, nil
 	}
 	routes, err := store.ListActiveInboundRoutesForDomain(dom)
@@ -55,13 +55,22 @@ func (s *session) routeVirtualInboundConsume(to string) (bool, error) {
 		return false, nil
 	}
 	addr := strings.ToLower(strings.TrimSpace(to))
-	for _, existing := range s.inboundVirtual {
-		if existing == addr {
-			return true, nil
+	s.appendInboundVirtual(addr)
+	return true, nil
+}
+
+func hasLocalParentDomain(accounts directory.Accounts, dom string) bool {
+	ld, ok := accounts.(directory.LocalDomains)
+	if !ok {
+		return false
+	}
+	cands := directory.CandidateParentDomains(dom)
+	for i := 1; i < len(cands); i++ {
+		if local, err := ld.IsLocalDomain(cands[i]); err == nil && local {
+			return true
 		}
 	}
-	s.inboundVirtual = append(s.inboundVirtual, addr)
-	return true, nil
+	return false
 }
 
 // evaluateInboundRoutes matches inbound routes for all local and virtual recipients,

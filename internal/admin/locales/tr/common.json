@@ -71,6 +71,7 @@
     "zap": "Zero-Hour Auto Purge",
     "antibec": "Dış Uyarı ve Anti-BEC",
     "spamTraps": "Spam tuzakları ve honeypot",
+    "routingMatrix": "Yönlendirme matrisi",
     "spamHistory": "Spam geçmişi",
     "senderAccess": "Gönderen izin/engel",
     "transportRules": "Aktarım kuralları",

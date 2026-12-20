@@ -814,6 +814,16 @@ type Directory interface {
 	DeleteSpamTrapBlockedIP(ip string) (bool, error)
 	PruneSpamTrapData(nowUnix, hitCutoffUnix int64) (expiredIPs, prunedHits int64, err error)
 	GetSpamTrapStats(all bool, domainIDs []int64, sinceUnix int64) (directory.SpamTrapStats, error)
+	ListRecipientRoutingRules(all bool, domainIDs []int64) ([]directory.RecipientRoutingRule, error)
+	ListActiveRecipientRoutingRulesForDomain(domainName string) ([]directory.RecipientRoutingRule, error)
+	HasWildcardRoutingForDomain(domainName string) (bool, error)
+	GetRecipientRoutingRule(id int64) (directory.RecipientRoutingRule, bool, error)
+	CreateRecipientRoutingRule(in directory.RecipientRoutingRule) (directory.RecipientRoutingRule, error)
+	UpdateRecipientRoutingRule(in directory.RecipientRoutingRule) (directory.RecipientRoutingRule, bool, error)
+	DeleteRecipientRoutingRule(id int64) (bool, error)
+	ListRecipientRoutingHits(f directory.RecipientRoutingHitFilter) ([]directory.RecipientRoutingHit, error)
+	PruneRecipientRoutingHits(cutoffUnix int64) (int64, error)
+	GetRecipientRoutingStats(all bool, domainIDs []int64, sinceUnix int64) (directory.RecipientRoutingStats, error)
 }
 
 // ModerationExecutor executes moderation approve/reject/preview operations
@@ -1833,6 +1843,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerZAPRoutes(mux)
 	s.registerAntiBECRoutes(mux)
 	s.registerSpamTrapRoutes(mux)
+	s.registerRoutingMatrixRoutes(mux)
 	s.registerDynamicGroupRoutes(mux)
 	s.registerDomainAliasRoutes(mux)
 	mux.Handle("GET /admin/mcp-tokens", s.protect(http.HandlerFunc(s.handleListMCPTokens)))

@@ -215,6 +215,7 @@ var cleanTableNames = []string{
 	"zap_job_items", "zap_jobs", "zap_settings",
 	"antibec_events", "antibec_vips", "antibec_policies",
 	"spam_trap_hits", "spam_trap_blocked_ips", "spam_traps", "spam_trap_settings",
+	"recipient_routing_hits", "recipient_routing_rules",
 	"masked_email_settings",
 	"cluster_pod_drains",
 	"dnsbl_check_runs", "dnsbl_ip_status", "dnsbl_providers", "dnsbl_monitor_settings",

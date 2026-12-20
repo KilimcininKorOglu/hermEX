@@ -14,6 +14,7 @@ import (
 
 var exactLabelGroups = map[string]string{
 	"mx":               directory.DNSSyncGroupMX,
+	"wildcard mx":      directory.DNSSyncGroupMX,
 	"spf":              directory.DNSSyncGroupSPF,
 	"spf chunk":        directory.DNSSyncGroupSPF,
 	"dmarc":            directory.DNSSyncGroupDMARC,

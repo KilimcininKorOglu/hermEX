@@ -20,6 +20,13 @@ func TestRecipientAndRouteMatching(t *testing.T) {
 		{"invoices", "acme.test", "invoices@acme.test", true},
 		{"support+ticket@acme.test", "acme.test", "support+other@acme.test", false},
 		{"support@acme.test", "acme.test", "support@other.test", false},
+		{"*@*.acme.test", "acme.test", "alerts@eu.acme.test", true},
+		{"*@*.acme.test", "acme.test", "alerts@a.b.acme.test", false},
+		{"*@**.acme.test", "acme.test", "alerts@a.b.acme.test", true},
+		{"*@*.other.test", "acme.test", "alerts@eu.other.test", false},
+		{"re:^inv-[0-9]+$@acme.test", "acme.test", "inv-2026@acme.test", true},
+		{"re:^inv-[0-9]+$@acme.test", "acme.test", "inv-abc@acme.test", false},
+		{"re:^ops-.*$@*.acme.test", "acme.test", "ops-eu@prod.acme.test", true},
 	}
 	for i := range cases {
 		tc := cases[i]

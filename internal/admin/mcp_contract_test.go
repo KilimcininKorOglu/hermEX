@@ -3814,6 +3814,7 @@ func (e *contractEnv) runSMIMEGatewayToolContracts() {
 	callMustFail(e.t, e.sess, "delete_smime_issuer", map[string]any{"id": 0})
 	e.runGatewayEncToolContracts()
 	e.runSpamTrapToolContracts()
+	e.runRoutingMatrixToolContracts()
 }
 
 func (e *contractEnv) runGatewayEncToolContracts() {
@@ -3876,4 +3877,31 @@ func (e *contractEnv) runSpamTrapToolContracts() {
 	e.callOK("prune_spam_traps", nil)
 	callMustFail(e.t, e.sess, "delete_spam_trap", map[string]any{"id": 0})
 	e.callOK("delete_spam_trap", map[string]any{"id": trap.ID})
+}
+
+func (e *contractEnv) runRoutingMatrixToolContracts() {
+	raw := e.callOK("create_routing_rule", map[string]any{
+		"domain_id": e.dom1ID, "name": "mcp-wildcard", "priority": 25,
+		"domain_match_mode": "wildcard_single", "domain_pattern": "*.contract.test",
+		"local_match_mode": "regex", "local_pattern": "^inv-([0-9]+)$",
+		"target_type": "mailbox", "target_value": "alice@contract.test",
+		"target_folder": "Invoices/$1", "stop_processing": true,
+	})
+	var rule directory.RecipientRoutingRule
+	if err := json.Unmarshal([]byte(raw), &rule); err != nil || rule.ID == 0 {
+		e.t.Fatalf("create_routing_rule parse failed: %v %s", err, raw)
+	}
+	if listRaw := e.callOK("list_routing_rules", map[string]any{"domain_id": e.dom1ID}); !strings.Contains(listRaw, "mcp-wildcard") {
+		e.t.Fatalf("list_routing_rules missing rule: %s", listRaw)
+	}
+	e.callOK("update_routing_rule", map[string]any{"id": rule.ID, "priority": 15, "enabled": true})
+	simRaw := e.callOK("simulate_routing_rule", map[string]any{"recipient": "inv-42@eu.contract.test", "sender": "x@ext.test"})
+	if !strings.Contains(simRaw, "Invoices/42") {
+		e.t.Fatalf("simulate_routing_rule unexpected output: %s", simRaw)
+	}
+	e.callOK("list_routing_hits", map[string]any{"rule_id": rule.ID, "limit": 10})
+	e.callOK("routing_matrix_stats", map[string]any{"hours": 24})
+	callMustFail(e.t, e.sess, "delete_routing_rule", map[string]any{"id": 0})
+	callMustFail(e.t, e.sess, "create_routing_rule", map[string]any{"domain_id": e.dom1ID, "name": "bad", "domain_match_mode": "regex", "domain_pattern": "[invalid", "target_type": "drop"})
+	e.callOK("delete_routing_rule", map[string]any{"id": rule.ID})
 }

@@ -308,6 +308,7 @@ func writeDNSRecordsWithCert(w io.Writer, d mailSetupDir, domain, hostname, tlsC
 			ExtraDKIMKeys:       resolveCLIDKIMKeys(d, domain),
 			DMARCPolicy:         resolveCLIDMARCPolicy(d, domain),
 			SPFFlattener:        resolveCLISPFFlattener(d, domain),
+			WildcardSubdomainMX: resolveCLIWildcardSubdomainMX(d, domain),
 		}
 		recs = admin.PrescribeDomainDNSWithOptions(domain, hostname, name, value, sts, opts)
 	}
@@ -341,6 +342,18 @@ func resolveCLIACMEChallengeTarget(d mailSetupDir, domain string) string {
 		return ""
 	}
 	return admin.ACMEChallengeTargetFromProvider(p)
+}
+
+func resolveCLIWildcardSubdomainMX(d any, domain string) bool {
+	type wildcardChecker interface {
+		HasWildcardRoutingForDomain(domainName string) (bool, error)
+	}
+	wc, ok := d.(wildcardChecker)
+	if !ok {
+		return false
+	}
+	has, err := wc.HasWildcardRoutingForDomain(domain)
+	return err == nil && has
 }
 
 func resolveCLIDomainIDForDNS(d mailSetupDir, domain string) int64 {

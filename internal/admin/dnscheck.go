@@ -36,6 +36,7 @@ type DomainCheckOptions struct {
 	DNSBLStatuses       map[string]directory.DNSBLIPStatus
 	ACMEChallengeTarget string
 	ExtraDKIMKeys       []directory.DKIMKeyInfo
+	WildcardSubdomainMX bool
 }
 
 // DNSResolver is the lookup surface the DNS health check needs; *net.Resolver
@@ -105,6 +106,7 @@ func checkDomainDNSWithOptions(ctx context.Context, r dnsResolver, domain, hostn
 	c.checkDANE(hostname, opts.ExpectedTLSA, opts.DANEEnabled)
 	c.checkEgress(opts.EgressIPs, opts.DNSBLStatuses)
 	c.checkACMEDNS01(opts.ACMEChallengeTarget)
+	c.checkWildcardMX(opts.WildcardSubdomainMX)
 	c.checkAutodiscovery()
 	c.checkServices()
 	return c.rep
@@ -569,6 +571,7 @@ func (s *Server) handleGetDomainDNS(w http.ResponseWriter, r *http.Request) {
 		DNSBLStatuses:       s.dnsblStatusMap(),
 		ACMEChallengeTarget: s.acmeChallengeTargetForDomain(name),
 		ExtraDKIMKeys:       s.extraDKIMKeys(name),
+		WildcardSubdomainMX: s.wildcardSubdomainMXEnabled(name),
 	}
 	writeJSON(w, checkDomainDNSWithOptions(ctx, s.resolver, name, s.paths.ServerHostname(), selector, opts))
 }
@@ -599,6 +602,7 @@ func (s *Server) handleUIDomainDNS(w http.ResponseWriter, r *http.Request) {
 		DNSBLStatuses:       s.dnsblStatusMap(),
 		ACMEChallengeTarget: s.acmeChallengeTargetForDomain(name),
 		ExtraDKIMKeys:       s.extraDKIMKeys(name),
+		WildcardSubdomainMX: s.wildcardSubdomainMXEnabled(name),
 	}
 	s.render(w, r, "dns-report", checkDomainDNSWithOptions(ctx, s.resolver, name, s.paths.ServerHostname(), selector, opts))
 }
@@ -700,4 +704,33 @@ func (c *dnsChecker) checkACMEDNS01(target string) {
 		return
 	}
 	c.add("ACME DNS-01 CNAME", cleanGot == want, cleanGot+" (expected "+want+")")
+}
+
+func (c *dnsChecker) checkWildcardMX(enabled bool) {
+	if !enabled {
+		return
+	}
+	probe := "_hermex-wildcard-probe." + c.domain
+	mx, err := c.r.LookupMX(c.ctx, probe)
+	if lookupFailed(err) {
+		c.failed("Wildcard MX", "*."+c.domain, err)
+		return
+	}
+	if len(mx) == 0 {
+		c.add("Wildcard MX", false, "no wildcard MX record for *."+c.domain)
+		return
+	}
+	hosts := make([]string, len(mx))
+	for i, m := range mx {
+		hosts[i] = strings.TrimSuffix(m.Host, ".")
+	}
+	c.add("Wildcard MX", true, strings.Join(hosts, ", "))
+}
+
+func (s *Server) wildcardSubdomainMXEnabled(domain string) bool {
+	if s.dir == nil {
+		return false
+	}
+	ok, err := s.dir.HasWildcardRoutingForDomain(domain)
+	return err == nil && ok
 }

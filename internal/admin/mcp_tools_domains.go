@@ -567,6 +567,7 @@ func (s *Server) mcpDNSRecords(sess mcpSession, in mcpDomainIn) (*mcp.CallToolRe
 		ExtraDKIMKeys:       s.extraDKIMKeys(dd.Name),
 		DMARCPolicy:         s.domainDMARCPolicyOptByName(dd.Name),
 		SPFFlattener:        s.domainSPFFlattenerOptByName(dd.Name),
+		WildcardSubdomainMX: s.wildcardSubdomainMXEnabled(dd.Name),
 	}
 	recs := PrescribeDomainDNSWithOptions(dd.Name, s.paths.ServerHostname(), dkimName, dkimVal, sts, opts)
 	return jsonResult(recs)
@@ -603,6 +604,7 @@ func (s *Server) mcpCheckDNS(ctx context.Context, sess mcpSession, in mcpDomainI
 		DNSBLStatuses:       s.dnsblStatusMap(),
 		ACMEChallengeTarget: s.acmeChallengeTargetForDomain(dd.Name),
 		ExtraDKIMKeys:       s.extraDKIMKeys(dd.Name),
+		WildcardSubdomainMX: s.wildcardSubdomainMXEnabled(dd.Name),
 	}
 	return jsonResult(checkDomainDNSWithOptions(qctx, s.resolver, dd.Name, s.paths.ServerHostname(), selector, opts))
 }
