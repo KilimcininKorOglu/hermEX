@@ -23,6 +23,7 @@ import (
 	"hermex/internal/health"
 	"hermex/internal/lifecycle"
 	"hermex/internal/logging"
+	"hermex/internal/mobilepush"
 	"hermex/internal/notifyd"
 	"hermex/internal/observability"
 	"hermex/internal/serve"
@@ -50,6 +51,14 @@ func main() {
 	}
 
 	srv := notifyd.New(cfg.NotifySecret, logger).WithBus(dir)
+	pushWake := make(chan struct{}, 1)
+	srv.SetOnPublish(func(notifyd.Event) {
+		select {
+		case pushWake <- struct{}{}:
+		default:
+		}
+	})
+	pushDispatcher := mobilepush.NewDispatcher(dir, cfg.Hostname, []byte(cfg.WebmailSecret), logger)
 	addr := notifyAddr(cfg)
 	// No rate limiter here: the relay holds no database to read the settings from,
 	// and it is reachable only from the other daemons on the internal network. Its
@@ -65,7 +74,7 @@ func main() {
 	defer stop()
 	obsClose := observability.StartDaemon(ctx, "notify", dir, logger)
 	log.Printf("hermex-notify listening on %s", addr)
-	comps := append([]lifecycle.Component{hs, srv.BusComponent()}, health.Components(cfg.HealthAddrFor("notify"), "notify")...)
+	comps := append([]lifecycle.Component{hs, srv.BusComponent(), pushDispatcher.WorkerComponent(pushWake)}, health.Components(cfg.HealthAddrFor("notify"), "notify")...)
 	if err := lifecycle.Run(ctx, lifecycle.DefaultShutdownTimeout, comps, db.Close, logClose, func() error { obsClose(); return nil }); err != nil {
 		log.Fatalf("hermex-notify: %v", err)
 	}
@@ -80,6 +89,7 @@ func openNotifyBus(cfg *config.Config, logger *logging.Logger) (*sql.DB, *direct
 		return nil, nil, errors.Join(err, db.Close())
 	}
 	dir := directory.NewSQL(db)
+	dir.SetKeySecret(cfg.KeyWrapSecret())
 	dir.SetLogger(logger)
 	if err := dir.EnsureSchema(); err != nil {
 		return nil, nil, errors.Join(err, db.Close())

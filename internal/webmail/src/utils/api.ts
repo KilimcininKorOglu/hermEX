@@ -3254,6 +3254,26 @@ class API {
     return this.get<{ subscriptions?: PushSubscription[] }>('/push/subscriptions')
   }
 
+  async getMobilePushStatus(): Promise<MobilePushStatus> {
+    return this.get<MobilePushStatus>('/mobile-push/status')
+  }
+
+  async listMobilePushDevices(): Promise<{ devices: MobilePushDevice[] }> {
+    return this.get<{ devices: MobilePushDevice[] }>('/mobile-push/devices')
+  }
+
+  async registerMobilePushDevice(payload: RegisterMobilePushPayload): Promise<{ device: MobilePushDevice }> {
+    return this.post<{ device: MobilePushDevice }>('/mobile-push/devices', payload)
+  }
+
+  async deleteMobilePushDevice(id: number): Promise<void> {
+    await this.delete(`/mobile-push/devices/${id}`)
+  }
+
+  async testMobilePushDevice(id: number): Promise<{ ok: boolean; outcome: string; http_status: number; error?: string }> {
+    return this.post<{ ok: boolean; outcome: string; http_status: number; error?: string }>(`/mobile-push/devices/${id}/test`, {})
+  }
+
   // Shared mailboxes
   async getSharedMailboxes(): Promise<{ shared_mailboxes?: SharedMailbox[] }> {
     return this.get<{ shared_mailboxes?: SharedMailbox[] }>('/mailboxes/shared')
@@ -4615,6 +4635,36 @@ export interface StorageCleanupResult {
   effectiveLimitBytes: number
   percent: number
   warningTier: number
+}
+
+export interface MobilePushStatus {
+  enabled: boolean
+  payload_mode?: string
+  max_devices_per_user?: number
+  apns_enabled: boolean
+  fcm_enabled: boolean
+  unifiedpush_enabled: boolean
+  unifiedpush_require_encryption?: boolean
+}
+
+export interface MobilePushDevice {
+  id: number
+  provider: 'apns' | 'fcm' | 'unifiedpush'
+  protocol: string
+  device_name: string
+  token_preview: string
+  status: string
+  active: boolean
+  has_encryption: boolean
+  last_pushed_at: number
+  last_error?: string
+}
+
+export interface RegisterMobilePushPayload {
+  provider: 'apns' | 'fcm' | 'unifiedpush'
+  device_name?: string
+  device_token: string
+  payload_mode_override?: '' | 'wakeup'
 }
 
 function withOwnerQuery(path: string, owner?: string): string {

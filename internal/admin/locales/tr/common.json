@@ -90,6 +90,7 @@
     "storageAnalytics": "Depolama analitiği",
     "devicesPolicy": "Cihazlar ve ilkeler",
     "mobileDevices": "Mobil cihazlar",
+    "mobilePush": "Mobil push köprüsü",
     "syncPolicy": "Eşitleme ilkesi",
     "defaults": "Varsayılanlar",
     "system": "Sistem",

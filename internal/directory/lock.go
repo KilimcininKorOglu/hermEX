@@ -102,6 +102,10 @@ const (
 	LockDNSBLMonitor = "hermex_dnsbl_monitor"
 	// LockDeclarativeDrift serializes periodic declarative GitOps baseline drift checks.
 	LockDeclarativeDrift = "hermex_declarative_drift"
+	// LockMobilePushDispatch serializes mobile push outbox sweeps across notify instances.
+	LockMobilePushDispatch = "hermex_mobile_push_dispatch"
+	// LockMobilePushPrune serializes periodic pruning of expired mobile push delivery history.
+	LockMobilePushPrune = "hermex_mobile_push_prune"
 )
 
 // NodeLockName scopes an advisory lock base name by backend node ID while keeping

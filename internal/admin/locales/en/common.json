@@ -90,6 +90,7 @@
     "storageAnalytics": "Storage analytics",
     "devicesPolicy": "Devices and policy",
     "mobileDevices": "Mobile devices",
+    "mobilePush": "Mobile push bridge",
     "syncPolicy": "Sync policy",
     "defaults": "Defaults",
     "system": "System",

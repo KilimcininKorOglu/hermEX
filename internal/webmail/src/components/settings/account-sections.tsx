@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
-import { Bell, Lock, Monitor } from "lucide-react"
+import { Bell, Lock, Monitor, Smartphone } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import {
@@ -13,7 +13,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { useI18n } from "@/hooks/useI18n"
-import api, { type ClientSession } from "@/utils/api"
+import api, { type ClientSession, type MobilePushDevice, type MobilePushStatus } from "@/utils/api"
 import { PasswordTooShortError, passwordsMismatch } from "@/utils/passwordChange"
 import { disablePushNotifications, enablePushNotifications, PushError, pushSupported } from "@/utils/push"
 import { SettingSection } from "./setting-layout"
@@ -53,6 +53,137 @@ export function PushSection() {
         </Button>
         {!supported && <span className="text-sm text-muted-foreground">{t("settings.push.notSupported")}</span>}
       </div>
+    </SettingSection>
+  )
+}
+
+function MobilePushRow({
+  d,
+  onTest,
+  onDelete,
+}: {
+  d: MobilePushDevice
+  onTest: () => void
+  onDelete: () => void
+}) {
+  const { t } = useI18n()
+  return (
+    <div className="flex items-center justify-between gap-4 rounded-lg border p-3">
+      <div className="min-w-0">
+        <p className="text-sm font-medium truncate">
+          {d.device_name || d.provider.toUpperCase()} · {d.provider} ({d.status})
+        </p>
+        <p className="text-xs text-muted-foreground truncate">{d.token_preview}</p>
+        {d.last_error && <p className="text-xs text-destructive truncate">{d.last_error}</p>}
+      </div>
+      <div className="flex items-center gap-2">
+        <Button variant="outline" size="sm" onClick={onTest}>{t("settings.mobilePush.test")}</Button>
+        <Button variant="outline" size="sm" onClick={onDelete}>{t("settings.mobilePush.remove")}</Button>
+      </div>
+    </div>
+  )
+}
+
+export function MobilePushSection() {
+  const { t } = useI18n()
+  const [status, setStatus] = useState<MobilePushStatus | null>(null)
+  const [devices, setDevices] = useState<MobilePushDevice[]>([])
+  const [provider, setProvider] = useState<"unifiedpush" | "fcm" | "apns">("unifiedpush")
+  const [deviceName, setDeviceName] = useState("")
+  const [deviceToken, setDeviceToken] = useState("")
+  const [busy, setBusy] = useState(false)
+
+  const load = useCallback(async () => {
+    try {
+      const [st, list] = await Promise.all([api.getMobilePushStatus(), api.listMobilePushDevices()])
+      setStatus(st)
+      setDevices(list.devices ?? [])
+    } catch {
+      setStatus(null)
+      setDevices([])
+    }
+  }, [])
+
+  useEffect(() => { void load() }, [load])
+
+  const register = async () => {
+    if (!deviceToken.trim()) return
+    setBusy(true)
+    try {
+      await api.registerMobilePushDevice({ provider, device_name: deviceName.trim(), device_token: deviceToken.trim() })
+      setDeviceName("")
+      setDeviceToken("")
+      toast.success(t("settings.mobilePush.registered"))
+      await load()
+    } catch {
+      toast.error(t("settings.mobilePush.registerFailed"))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const remove = async (id: number) => {
+    try {
+      await api.deleteMobilePushDevice(id)
+      setDevices((prev) => prev.filter((item) => item.id !== id))
+      toast.success(t("settings.mobilePush.removed"))
+    } catch {
+      toast.error(t("settings.mobilePush.removeFailed"))
+    }
+  }
+
+  const test = async (id: number) => {
+    try {
+      const res = await api.testMobilePushDevice(id)
+      toast[res.ok ? "success" : "error"](res.ok ? t("settings.mobilePush.testOk") : t("settings.mobilePush.testFailed"))
+      await load()
+    } catch {
+      toast.error(t("settings.mobilePush.testFailed"))
+    }
+  }
+
+  return (
+    <SettingSection icon={Smartphone} title={t("settings.mobilePush.title")} description={t("settings.mobilePush.description")}>
+      {!status?.enabled ? (
+        <p className="text-sm text-muted-foreground">{t("settings.mobilePush.disabled")}</p>
+      ) : (
+        <div className="space-y-3">
+          <div className="grid gap-2 sm:grid-cols-3">
+            <select
+              aria-label={t("settings.mobilePush.provider")}
+              className="rounded-md border bg-background px-3 py-2 text-sm"
+              value={provider}
+              onChange={(e) => setProvider(e.target.value as "unifiedpush" | "fcm" | "apns")}
+            >
+              {status.unifiedpush_enabled && <option value="unifiedpush">UnifiedPush</option>}
+              {status.fcm_enabled && <option value="fcm">FCM</option>}
+              {status.apns_enabled && <option value="apns">APNs</option>}
+            </select>
+            <Input
+              placeholder={t("settings.mobilePush.deviceName")}
+              value={deviceName}
+              onChange={(e) => setDeviceName(e.target.value)}
+            />
+            <Input
+              placeholder={t("settings.mobilePush.tokenOrEndpoint")}
+              value={deviceToken}
+              onChange={(e) => setDeviceToken(e.target.value)}
+            />
+          </div>
+          <Button onClick={() => void register()} disabled={busy || !deviceToken.trim()}>
+            {t("settings.mobilePush.register")}
+          </Button>
+          {devices.length === 0 ? (
+            <p className="text-sm text-muted-foreground">{t("settings.mobilePush.empty")}</p>
+          ) : (
+            <div className="space-y-2">
+              {devices.map((d) => (
+                <MobilePushRow key={d.id} d={d} onTest={() => void test(d.id)} onDelete={() => void remove(d.id)} />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </SettingSection>
   )
 }

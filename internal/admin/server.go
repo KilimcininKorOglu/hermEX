@@ -743,6 +743,23 @@ type Directory interface {
 	ListAuditEventsForSIEM(afterID int64, gapIDs []int64, limit int) ([]directory.AuditEvent, error)
 	UpdateSIEMSinkSuccess(id, lastAuditID int64, pendingGaps map[int64]int64, sentDelta int64, now int64) error
 	UpdateSIEMSinkFailure(id int64, errMsg string, nextAttemptAt int64, autoPauseThreshold int, now int64) (bool, error)
+	GetMobilePushConfig(scopeType string, domainID int64) (directory.MobilePushConfig, bool, error)
+	ResolveEffectiveMobilePushConfig(domainID int64) (directory.MobilePushConfig, error)
+	UpsertMobilePushConfig(cfg directory.MobilePushConfig) (directory.MobilePushConfig, error)
+	DeleteMobilePushConfig(domainID int64) (bool, error)
+	GetMobilePushDevice(id int64) (directory.MobilePushDevice, bool, error)
+	ListMobilePushDevices(f directory.MobilePushDeviceFilter) ([]directory.MobilePushDevice, error)
+	DeleteMobilePushDevice(id int64) (bool, error)
+	PruneInvalidMobilePushDevices(domainID int64) (int64, error)
+	ListDueMobilePushDeliveries(now int64, limit int) ([]directory.MobilePushDelivery, error)
+	ListMobilePushDeliveries(f directory.MobilePushDeliveryFilter) ([]directory.MobilePushDelivery, error)
+	MarkMobilePushDelivered(deliveryID, deviceID int64, httpStatus int, preview string, now int64) error
+	MarkMobilePushRetry(deliveryID, deviceID int64, attempts, httpStatus int, nextAttempt int64, errMsg, preview string, now int64) error
+	MarkMobilePushFailed(deliveryID, deviceID int64, attempts, httpStatus int, errMsg, preview string, now int64) error
+	MarkMobilePushDeadToken(deliveryID, deviceID int64, attempts, httpStatus int, errMsg, preview string, now int64) error
+	RecordMobilePushTestDelivery(dev directory.MobilePushDevice, status string, httpStatus int, preview, errMsg string, now int64) error
+	PruneMobilePushDeliveries(beforeCreatedAt int64) (int64, error)
+	GetMobilePushSummary(domainID int64, since int64) (directory.MobilePushSummary, error)
 	GetStorageAnalyticsSettings() (directory.StorageAnalyticsSettings, bool, error)
 	SetStorageAnalyticsSettings(s directory.StorageAnalyticsSettings) error
 	UpsertChargebackRatePlan(p directory.ChargebackRatePlan) error
@@ -1755,6 +1772,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerDNSBLRoutes(mux)
 	s.registerDeclarativeConfigRoutes(mux)
 	s.registerDeliverabilityRoutes(mux)
+	s.registerMobilePushRoutes(mux)
 	s.registerQuotaWarningRoutes(mux)
 	s.registerMRMRoutes(mux)
 	s.registerEDiscoveryRoutes(mux)

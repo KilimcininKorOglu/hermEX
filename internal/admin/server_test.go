@@ -104,6 +104,9 @@ type fakeDir struct {
 	nextSigTplID             int64
 	campaignBanners          map[int64]directory.CampaignBanner
 	nextBannerID             int64
+	mobilePushCfgs           map[string]directory.MobilePushConfig
+	mobilePushDevs           map[int64]directory.MobilePushDevice
+	mobilePushDelivs         []directory.MobilePushDelivery
 	userGroups               map[string][]string
 	mailMergeSettings        directory.MailMergeSettings
 	mailMergeSettingsFound   bool
@@ -7408,4 +7411,132 @@ func (f *fakeDir) UpdateSIEMSinkFailure(id int64, errMsg string, nextAttemptAt i
 		}
 	}
 	return false, nil
+}
+
+func mobilePushKey(scope string, domainID int64) string {
+	return scope + ":" + strconv.FormatInt(domainID, 10)
+}
+
+func (f *fakeDir) GetMobilePushConfig(scopeType string, domainID int64) (directory.MobilePushConfig, bool, error) {
+	if f.mobilePushCfgs == nil {
+		return directory.DefaultMobilePushConfig(scopeType, domainID), false, nil
+	}
+	cfg, ok := f.mobilePushCfgs[mobilePushKey(scopeType, domainID)]
+	if !ok {
+		return directory.DefaultMobilePushConfig(scopeType, domainID), false, nil
+	}
+	return cfg, true, nil
+}
+
+func (f *fakeDir) ResolveEffectiveMobilePushConfig(domainID int64) (directory.MobilePushConfig, error) {
+	if domainID > 0 {
+		if cfg, ok, err := f.GetMobilePushConfig(directory.MobilePushScopeDomain, domainID); err == nil && ok {
+			return cfg, nil
+		}
+	}
+	cfg, _, err := f.GetMobilePushConfig(directory.MobilePushScopeGlobal, 0)
+	return cfg, err
+}
+
+func (f *fakeDir) UpsertMobilePushConfig(cfg directory.MobilePushConfig) (directory.MobilePushConfig, error) {
+	if f.mobilePushCfgs == nil {
+		f.mobilePushCfgs = map[string]directory.MobilePushConfig{}
+	}
+	cfg = directory.NormalizeMobilePushConfig(cfg)
+	f.mobilePushCfgs[mobilePushKey(cfg.ScopeType, cfg.DomainID)] = cfg
+	return cfg, nil
+}
+
+func (f *fakeDir) DeleteMobilePushConfig(domainID int64) (bool, error) {
+	if f.mobilePushCfgs == nil {
+		return false, nil
+	}
+	k := mobilePushKey(directory.MobilePushScopeDomain, domainID)
+	_, ok := f.mobilePushCfgs[k]
+	delete(f.mobilePushCfgs, k)
+	return ok, nil
+}
+
+func (f *fakeDir) GetMobilePushDevice(id int64) (directory.MobilePushDevice, bool, error) {
+	dev, ok := f.mobilePushDevs[id]
+	return dev, ok, nil
+}
+
+func (f *fakeDir) ListMobilePushDevices(fl directory.MobilePushDeviceFilter) ([]directory.MobilePushDevice, error) {
+	var out []directory.MobilePushDevice
+	for _, dev := range f.mobilePushDevs {
+		if fl.DomainID > 0 && dev.DomainID != fl.DomainID {
+			continue
+		}
+		out = append(out, dev)
+	}
+	return out, nil
+}
+
+func (f *fakeDir) DeleteMobilePushDevice(id int64) (bool, error) {
+	_, ok := f.mobilePushDevs[id]
+	delete(f.mobilePushDevs, id)
+	return ok, nil
+}
+
+func (f *fakeDir) PruneInvalidMobilePushDevices(domainID int64) (int64, error) {
+	var n int64
+	for id, dev := range f.mobilePushDevs {
+		if dev.Status == directory.MobilePushDeviceInvalid && (domainID == 0 || dev.DomainID == domainID) {
+			delete(f.mobilePushDevs, id)
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (f *fakeDir) ListDueMobilePushDeliveries(now int64, limit int) ([]directory.MobilePushDelivery, error) {
+	return nil, nil
+}
+
+func (f *fakeDir) ListMobilePushDeliveries(fl directory.MobilePushDeliveryFilter) ([]directory.MobilePushDelivery, error) {
+	return f.mobilePushDelivs, nil
+}
+
+func (f *fakeDir) MarkMobilePushDelivered(deliveryID, deviceID int64, httpStatus int, preview string, now int64) error {
+	return nil
+}
+
+func (f *fakeDir) MarkMobilePushRetry(deliveryID, deviceID int64, attempts, httpStatus int, nextAttempt int64, errMsg, preview string, now int64) error {
+	return nil
+}
+
+func (f *fakeDir) MarkMobilePushFailed(deliveryID, deviceID int64, attempts, httpStatus int, errMsg, preview string, now int64) error {
+	return nil
+}
+
+func (f *fakeDir) MarkMobilePushDeadToken(deliveryID, deviceID int64, attempts, httpStatus int, errMsg, preview string, now int64) error {
+	return nil
+}
+
+func (f *fakeDir) RecordMobilePushTestDelivery(dev directory.MobilePushDevice, status string, httpStatus int, preview, errMsg string, now int64) error {
+	f.mobilePushDelivs = append(f.mobilePushDelivs, directory.MobilePushDelivery{
+		DeviceID: dev.ID, DomainID: dev.DomainID, Username: dev.Username, Provider: dev.Provider,
+		EventType: directory.MobilePushEventTest, Status: status, HTTPStatus: httpStatus, LastError: errMsg,
+	})
+	return nil
+}
+
+func (f *fakeDir) PruneMobilePushDeliveries(beforeCreatedAt int64) (int64, error) {
+	return 0, nil
+}
+
+func (f *fakeDir) GetMobilePushSummary(domainID int64, since int64) (directory.MobilePushSummary, error) {
+	var sum directory.MobilePushSummary
+	for _, dev := range f.mobilePushDevs {
+		if domainID > 0 && dev.DomainID != domainID {
+			continue
+		}
+		if dev.Active {
+			sum.ActiveDevices++
+		} else {
+			sum.InvalidDevices++
+		}
+	}
+	return sum, nil
 }

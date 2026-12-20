@@ -1797,6 +1797,7 @@ func fileDeliveryWithMeta(accounts directory.Accounts, from, rcptAddr, path stri
 	}
 	emitInboundDeliveryWebhook(accounts, from, rcptAddr, raw, folder, received)
 	recordMaskedEmailDelivery(accounts, rcptAddr, received)
+	enqueueMobilePushDelivery(accounts, st, from, rcptAddr, raw, folder, received)
 	return nil
 }
 

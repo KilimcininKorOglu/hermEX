@@ -67,6 +67,7 @@ type Server struct {
 	InternalSecret []byte            // HMAC secret authenticating X-HERMEX-PROXY upstream handshakes
 	Spool          *relay.Spool      // optional outbound relay spool for IMAPSieve redirect (RFC 6785)
 	SieveDir       any               // optional global Sieve settings/scripts and server metadata directory
+	MobilePush     MobilePushStore   // optional mobile push bridge store for XAPPLEPUSHSERVICE and APPEND wakes
 
 	// maxLiteral is the cap on a single IMAP literal in bytes (0 = the built-in
 	// DefaultMaxLiteralSize), held atomically so the IMAP daemon's poll can apply an
@@ -352,6 +353,9 @@ func (c *conn) caps() string {
 		caps += " COMPRESS=DEFLATE"
 	}
 	caps += fmt.Sprintf(" APPENDLIMIT=%d IMAPSIEVE=sieve://%s", c.srv.EffectiveLiteralLimit(), c.srv.sieveAuthority())
+	if c.xapplePushEnabled() {
+		caps += " XAPPLEPUSHSERVICE"
+	}
 	return caps
 }
 
@@ -469,50 +473,51 @@ func (c *conn) dispatch(toks []token) {
 // that come in pairs (SELECT/EXAMINE, LIST/LSUB, SUBSCRIBE/UNSUBSCRIBE) share one
 // handler and differ only in the flag the table passes it.
 var imapCommands = map[string]func(c *conn, tag string, args []token){
-	"CAPABILITY":   func(c *conn, tag string, _ []token) { c.cmdCapability(tag) },
-	"ID":           func(c *conn, tag string, _ []token) { c.cmdID(tag) },
-	"COMPRESS":     (*conn).cmdCompress,
-	"ENABLE":       (*conn).cmdEnable,
-	"STARTTLS":     func(c *conn, tag string, _ []token) { c.cmdStartTLS(tag) },
-	"NOOP":         func(c *conn, tag string, _ []token) { c.cmdNoop(tag) },
-	"IDLE":         func(c *conn, tag string, _ []token) { c.cmdIdle(tag) },
-	"LOGOUT":       func(c *conn, tag string, _ []token) { c.cmdLogout(tag) },
-	"LOGIN":        (*conn).cmdLogin,
-	"AUTHENTICATE": (*conn).cmdAuthenticate,
-	"SELECT":       func(c *conn, tag string, args []token) { c.cmdSelect(tag, args, false) },
-	"EXAMINE":      func(c *conn, tag string, args []token) { c.cmdSelect(tag, args, true) },
-	"LIST":         func(c *conn, tag string, args []token) { c.cmdList(tag, args, false) },
-	"LSUB":         func(c *conn, tag string, args []token) { c.cmdList(tag, args, true) },
-	"NAMESPACE":    func(c *conn, tag string, _ []token) { c.cmdNamespace(tag) },
-	"STATUS":       (*conn).cmdStatus,
-	"MYRIGHTS":     (*conn).cmdMyRights,
-	"GETACL":       (*conn).cmdGetACL,
-	"SETACL":       (*conn).cmdSetACL,
-	"DELETEACL":    (*conn).cmdDeleteACL,
-	"LISTRIGHTS":   (*conn).cmdListRights,
-	"GETQUOTA":     (*conn).cmdGetQuota,
-	"GETQUOTAROOT": (*conn).cmdGetQuotaRoot,
-	"SETQUOTA":     func(c *conn, tag string, _ []token) { c.cmdSetQuota(tag) },
-	"GETMETADATA":  (*conn).cmdGetMetadata,
-	"SETMETADATA":  (*conn).cmdSetMetadata,
-	"CREATE":       (*conn).cmdCreate,
-	"DELETE":       (*conn).cmdDelete,
-	"RENAME":       (*conn).cmdRename,
-	"SUBSCRIBE":    func(c *conn, tag string, args []token) { c.cmdSubscribe(tag, args, true) },
-	"UNSUBSCRIBE":  func(c *conn, tag string, args []token) { c.cmdSubscribe(tag, args, false) },
-	"CHECK":        func(c *conn, tag string, _ []token) { c.cmdCheck(tag) },
-	"FETCH":        func(c *conn, tag string, args []token) { c.cmdFetch(tag, args, false) },
-	"STORE":        func(c *conn, tag string, args []token) { c.cmdStore(tag, args, false) },
-	"SEARCH":       func(c *conn, tag string, args []token) { c.cmdSearch(tag, args, false) },
-	"SORT":         func(c *conn, tag string, args []token) { c.cmdSort(tag, args, false) },
-	"THREAD":       func(c *conn, tag string, args []token) { c.cmdThread(tag, args, false) },
-	"COPY":         func(c *conn, tag string, args []token) { c.cmdCopy(tag, args, false) },
-	"MOVE":         func(c *conn, tag string, args []token) { c.cmdMove(tag, args, false) },
-	"APPEND":       (*conn).cmdAppend,
-	"EXPUNGE":      func(c *conn, tag string, _ []token) { c.cmdExpunge(tag) },
-	"CLOSE":        func(c *conn, tag string, _ []token) { c.cmdClose(tag) },
-	"UNSELECT":     func(c *conn, tag string, _ []token) { c.cmdUnselect(tag) },
-	"UID":          (*conn).cmdUID,
+	"CAPABILITY":        func(c *conn, tag string, _ []token) { c.cmdCapability(tag) },
+	"ID":                func(c *conn, tag string, _ []token) { c.cmdID(tag) },
+	"COMPRESS":          (*conn).cmdCompress,
+	"ENABLE":            (*conn).cmdEnable,
+	"STARTTLS":          func(c *conn, tag string, _ []token) { c.cmdStartTLS(tag) },
+	"NOOP":              func(c *conn, tag string, _ []token) { c.cmdNoop(tag) },
+	"IDLE":              func(c *conn, tag string, _ []token) { c.cmdIdle(tag) },
+	"LOGOUT":            func(c *conn, tag string, _ []token) { c.cmdLogout(tag) },
+	"LOGIN":             (*conn).cmdLogin,
+	"AUTHENTICATE":      (*conn).cmdAuthenticate,
+	"SELECT":            func(c *conn, tag string, args []token) { c.cmdSelect(tag, args, false) },
+	"EXAMINE":           func(c *conn, tag string, args []token) { c.cmdSelect(tag, args, true) },
+	"LIST":              func(c *conn, tag string, args []token) { c.cmdList(tag, args, false) },
+	"LSUB":              func(c *conn, tag string, args []token) { c.cmdList(tag, args, true) },
+	"NAMESPACE":         func(c *conn, tag string, _ []token) { c.cmdNamespace(tag) },
+	"STATUS":            (*conn).cmdStatus,
+	"MYRIGHTS":          (*conn).cmdMyRights,
+	"GETACL":            (*conn).cmdGetACL,
+	"SETACL":            (*conn).cmdSetACL,
+	"DELETEACL":         (*conn).cmdDeleteACL,
+	"LISTRIGHTS":        (*conn).cmdListRights,
+	"GETQUOTA":          (*conn).cmdGetQuota,
+	"GETQUOTAROOT":      (*conn).cmdGetQuotaRoot,
+	"SETQUOTA":          func(c *conn, tag string, _ []token) { c.cmdSetQuota(tag) },
+	"GETMETADATA":       (*conn).cmdGetMetadata,
+	"SETMETADATA":       (*conn).cmdSetMetadata,
+	"CREATE":            (*conn).cmdCreate,
+	"DELETE":            (*conn).cmdDelete,
+	"RENAME":            (*conn).cmdRename,
+	"SUBSCRIBE":         func(c *conn, tag string, args []token) { c.cmdSubscribe(tag, args, true) },
+	"UNSUBSCRIBE":       func(c *conn, tag string, args []token) { c.cmdSubscribe(tag, args, false) },
+	"CHECK":             func(c *conn, tag string, _ []token) { c.cmdCheck(tag) },
+	"FETCH":             func(c *conn, tag string, args []token) { c.cmdFetch(tag, args, false) },
+	"STORE":             func(c *conn, tag string, args []token) { c.cmdStore(tag, args, false) },
+	"SEARCH":            func(c *conn, tag string, args []token) { c.cmdSearch(tag, args, false) },
+	"SORT":              func(c *conn, tag string, args []token) { c.cmdSort(tag, args, false) },
+	"THREAD":            func(c *conn, tag string, args []token) { c.cmdThread(tag, args, false) },
+	"COPY":              func(c *conn, tag string, args []token) { c.cmdCopy(tag, args, false) },
+	"MOVE":              func(c *conn, tag string, args []token) { c.cmdMove(tag, args, false) },
+	"APPEND":            (*conn).cmdAppend,
+	"EXPUNGE":           func(c *conn, tag string, _ []token) { c.cmdExpunge(tag) },
+	"CLOSE":             func(c *conn, tag string, _ []token) { c.cmdClose(tag) },
+	"UNSELECT":          func(c *conn, tag string, _ []token) { c.cmdUnselect(tag) },
+	"XAPPLEPUSHSERVICE": (*conn).cmdXApplePushService,
+	"UID":               (*conn).cmdUID,
 }
 
 // cmdCapability answers CAPABILITY with the capabilities this connection offers

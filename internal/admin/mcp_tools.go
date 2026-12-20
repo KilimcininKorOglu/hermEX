@@ -60,6 +60,7 @@ func (s *Server) mcpServerForRequest(r *http.Request) *mcp.Server {
 	s.registerWhiteLabelMCPTools(srv, sess)
 	s.registerQuotaWarningMCPTools(srv, sess)
 	s.registerStorageAnalyticsMCPTools(srv, sess)
+	s.registerMobilePushMCPTools(srv, sess)
 	return srv
 }
 

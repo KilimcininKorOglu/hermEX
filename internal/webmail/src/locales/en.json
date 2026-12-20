@@ -1194,6 +1194,24 @@
       "disabled": "Push notifications disabled",
       "disableFailed": "Failed to disable push notifications"
     },
+    "mobilePush": {
+      "title": "Mobile Push Devices",
+      "description": "Manage APNs, FCM, and UnifiedPush wakeup devices",
+      "disabled": "Mobile push bridge is disabled for your domain.",
+      "provider": "Provider",
+      "deviceName": "Device name",
+      "tokenOrEndpoint": "Device token or UnifiedPush endpoint",
+      "register": "Register device",
+      "registered": "Mobile push device registered",
+      "registerFailed": "Failed to register mobile push device",
+      "empty": "No mobile push devices registered.",
+      "test": "Test",
+      "testOk": "Test wakeup sent",
+      "testFailed": "Test wakeup failed",
+      "remove": "Remove",
+      "removed": "Mobile push device removed",
+      "removeFailed": "Failed to remove mobile push device"
+    },
     "sessions": {
       "title": "Active Sessions",
       "description": "Devices currently signed in to your account",

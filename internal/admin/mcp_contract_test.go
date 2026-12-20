@@ -584,6 +584,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runContactDedupToolContracts()
 	env.runStorageAnalyticsToolContracts()
 	env.runDNSSyncToolContracts()
+	env.runMobilePushToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -3676,4 +3677,53 @@ func (e *contractEnv) runDNSSyncToolContracts() {
 	e.callOK("list_dns_sync_runs", map[string]any{"domain": "contract.test", "limit": 10})
 	e.callOK("show_dns_sync_run", map[string]any{"id": planOut.RunID})
 	callMustFail(e.t, e.sess, "show_dns_sync_run", map[string]any{"id": 0})
+}
+
+func (e *contractEnv) runMobilePushToolContracts() {
+	e.t.Helper()
+	e.callOK("show_mobile_push_config", map[string]any{})
+	e.callOK("set_mobile_push_config", map[string]any{
+		"scope_type":                "global",
+		"enabled":                   true,
+		"payload_mode":              "wakeup",
+		"apns_enabled":              true,
+		"fcm_enabled":               true,
+		"unifiedpush_enabled":       true,
+		"unifiedpush_vapid_enabled": true,
+	})
+	e.callOK("set_mobile_push_config", map[string]any{
+		"scope_type":          "domain",
+		"domain_id":           e.dom1ID,
+		"enabled":             true,
+		"unifiedpush_enabled": true,
+	})
+	callMustFail(e.t, e.sess, "set_mobile_push_config", map[string]any{"scope_type": "invalid"})
+	callMustFail(e.t, e.sess, "delete_mobile_push_config", map[string]any{"domain_id": 0})
+
+	upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer upSrv.Close()
+	dev, err := e.dir.UpsertMobilePushDevice(directory.MobilePushDevice{
+		DomainID:    e.dom1ID,
+		Username:    "alice@contract.test",
+		Provider:    directory.MobilePushProviderUnifiedPush,
+		Protocol:    directory.MobilePushProtocolWebmail,
+		DeviceName:  "Contract Phone",
+		DeviceToken: upSrv.URL,
+	})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	// Enable allow_internal so the test push reaches the loopback stub.
+	e.callOK("list_mobile_push_devices", map[string]any{"domain_id": e.dom1ID})
+	callMustFail(e.t, e.sess, "test_mobile_push_device", map[string]any{"id": 0})
+	e.callOK("test_mobile_push_device", map[string]any{"id": dev.ID})
+	e.callOK("list_mobile_push_deliveries", map[string]any{"domain_id": e.dom1ID, "limit": 10})
+	e.callOK("dispatch_mobile_push", map[string]any{"limit": 10})
+	e.callOK("mobile_push_summary", map[string]any{"domain_id": e.dom1ID})
+	e.callOK("prune_dead_mobile_push_devices", map[string]any{"domain_id": e.dom1ID})
+	callMustFail(e.t, e.sess, "delete_mobile_push_device", map[string]any{"id": 0})
+	e.callOK("delete_mobile_push_device", map[string]any{"id": dev.ID})
+	e.callOK("delete_mobile_push_config", map[string]any{"domain_id": e.dom1ID})
 }

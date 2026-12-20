@@ -64,6 +64,9 @@ const (
 	wrapInboundRouteAuthHeader  = "inbound-route-auth-header"
 	wrapInboundRouteHeaders     = "inbound-route-custom-headers"
 	wrapInboundRouteAttachment  = "inbound-route-attachment"
+	wrapMobilePushAPNSKey       = "mobile-push-apns-private-key"
+	wrapMobilePushAPNSCertKey   = "mobile-push-apns-cert-key"
+	wrapMobilePushFCMSA         = "mobile-push-fcm-service-account"
 )
 
 // SetKeySecret installs the at-rest wrapping secret for the private keys this

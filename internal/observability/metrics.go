@@ -64,6 +64,10 @@ type metricSet struct {
 	tlsPQCSharePct        prometheus.Gauge
 	tlsPolicyFailRatePct  prometheus.Gauge
 	deliverabilityHardPct prometheus.Gauge
+	mobilePushDeliveries  *prometheus.CounterVec
+	mobilePushDeadTokens  *prometheus.CounterVec
+	mobilePushActiveDev   prometheus.Gauge
+	mobilePushPending     prometheus.Gauge
 }
 
 func initRegistry() (*prometheus.Registry, *metricSet) {
@@ -233,6 +237,22 @@ func newMetricSet(r *prometheus.Registry) *metricSet {
 			Name: "hermex_deliverability_hard_bounce_rate_pct",
 			Help: "Percentage of tracked messages ending in hard bounce or rejection.",
 		}),
+		mobilePushDeliveries: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_mobile_push_deliveries_total",
+			Help: "Total mobile push deliveries attempted by provider and outcome.",
+		}, []string{"provider", "outcome"}),
+		mobilePushDeadTokens: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_mobile_push_dead_tokens_total",
+			Help: "Total mobile push device tokens marked invalid after dead-token responses.",
+		}, []string{"provider"}),
+		mobilePushActiveDev: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "hermex_mobile_push_active_devices",
+			Help: "Current number of active registered mobile push devices.",
+		}),
+		mobilePushPending: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "hermex_mobile_push_queue_pending",
+			Help: "Current number of pending or retrying mobile push deliveries.",
+		}),
 	}
 	registerMetricSet(r, ms)
 	return ms
@@ -251,6 +271,7 @@ func registerMetricSet(r *prometheus.Registry, ms *metricSet) {
 		ms.configDriftChanges, ms.configRunsTotal,
 		ms.tlsHandshakesTotal, ms.deliverabilityBounces,
 		ms.tlsPQCSharePct, ms.tlsPolicyFailRatePct, ms.deliverabilityHardPct,
+		ms.mobilePushDeliveries, ms.mobilePushDeadTokens, ms.mobilePushActiveDev, ms.mobilePushPending,
 	)
 }
 
@@ -518,4 +539,23 @@ func SetConfigDriftGauge(changes int) {
 func RecordConfigRun(action, status string) {
 	_, ms := initRegistry()
 	ms.configRunsTotal.WithLabelValues(nonEmptyLabel(action), nonEmptyLabel(status)).Inc()
+}
+
+// RecordMobilePushDelivery increments mobile push delivery outcomes by provider.
+func RecordMobilePushDelivery(provider, outcome string) {
+	_, ms := initRegistry()
+	ms.mobilePushDeliveries.WithLabelValues(nonEmptyLabel(provider), nonEmptyLabel(outcome)).Inc()
+}
+
+// RecordMobilePushDeadToken increments dead-token invalidation counters by provider.
+func RecordMobilePushDeadToken(provider string) {
+	_, ms := initRegistry()
+	ms.mobilePushDeadTokens.WithLabelValues(nonEmptyLabel(provider)).Inc()
+}
+
+// SetMobilePushGauges updates active device and queued delivery gauges.
+func SetMobilePushGauges(activeDevices, pendingDeliveries int64) {
+	_, ms := initRegistry()
+	ms.mobilePushActiveDev.Set(float64(activeDevices))
+	ms.mobilePushPending.Set(float64(pendingDeliveries))
 }

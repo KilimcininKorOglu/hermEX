@@ -456,6 +456,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/push/subscribe", s.handlePushSubscribe)
 	mux.HandleFunc("DELETE /api/v1/push/unsubscribe", s.handlePushUnsubscribe)
 	mux.HandleFunc("GET /api/v1/push/subscriptions", s.handlePushSubscriptions)
+	mux.HandleFunc("GET /api/v1/mobile-push/status", s.handleMobilePushStatus)
+	mux.HandleFunc("GET /api/v1/mobile-push/devices", s.handleListMobilePushDevices)
+	mux.HandleFunc("POST /api/v1/mobile-push/devices", s.handleRegisterMobilePushDevice)
+	mux.HandleFunc("DELETE /api/v1/mobile-push/devices/{id}", s.handleDeleteMobilePushDevice)
+	mux.HandleFunc("POST /api/v1/mobile-push/devices/{id}/test", s.handleTestMobilePushDevice)
 
 	// Tasks & notes.
 	mux.HandleFunc("GET /api/v1/tasks", s.handleGetTasks)

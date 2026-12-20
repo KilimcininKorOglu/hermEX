@@ -79,6 +79,7 @@ func main() {
 		Pub:            pub,
 		Spool:          spool,
 		SieveDir:       dir,
+		MobilePush:     dir,
 		Limiter:        authlimit.New(0, 0, 0),
 	}
 	// Failed-login lockout: read the stored tuning at startup and re-read it every

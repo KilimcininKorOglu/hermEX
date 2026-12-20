@@ -1,0 +1,165 @@
+{{define "mobile_push.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head">
+<div><h1>{{t "mobilePush.title"}}</h1><p class="page-desc">{{t "mobilePush.desc"}}</p></div>
+</header>
+{{template "mobile-push-panel" .}}
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "mobile-push-panel"}}<div id="mobile-push-panel" class="stack">
+{{template "notice" .Notice}}
+{{if .LoadError}}<p class="error">{{t .LoadError}}</p>{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "smartphone" "Title" "mobilePush.summaryTitle" "Desc" "mobilePush.summaryDesc")}}
+<div class="stats">
+<div class="stat"><span class="num">{{.Summary.ActiveDevices}}</span><span class="label">{{t "mobilePush.statActive"}}</span></div>
+<div class="stat"><span class="num">{{.Summary.APNSDevices}}</span><span class="label">APNs</span></div>
+<div class="stat"><span class="num">{{.Summary.FCMDevices}}</span><span class="label">FCM</span></div>
+<div class="stat"><span class="num">{{.Summary.UnifiedPushDev}}</span><span class="label">UnifiedPush</span></div>
+<div class="stat"><span class="num">{{.Summary.PendingDeliveries}}</span><span class="label">{{t "mobilePush.statPending"}}</span></div>
+<div class="stat"><span class="num{{if gt .Summary.InvalidDevices 0}} error{{end}}">{{.Summary.InvalidDevices}}</span><span class="label">{{t "mobilePush.statInvalid"}}</span></div>
+</div>
+{{if .CanWrite}}
+<div class="form-actions">
+{{if .IsSystemAdmin}}
+<form hx-post="/admin/ui/mobile-push/dispatch" hx-target="#mobile-push-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<button type="submit">{{t "mobilePush.dispatchNow"}}</button>
+</form>
+{{end}}
+<form hx-post="/admin/ui/mobile-push/prune-dead" hx-target="#mobile-push-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<input type="hidden" name="domain_id" value="{{.SelectedDomainID}}">
+<button type="submit" class="secondary">{{t "mobilePush.pruneDead"}}</button>
+</form>
+</div>
+{{end}}
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "settings" "Title" "mobilePush.configTitle" "Desc" "mobilePush.configDesc")}}
+<form method="get" action="/admin/ui/mobile-push" class="inline">
+<label>{{t "mobilePush.scope"}}
+<select name="domain_id" onchange="this.form.submit()">
+{{if .IsSystemAdmin}}<option value="0"{{if eq .SelectedDomainID 0}} selected{{end}}>{{t "mobilePush.scopeGlobal"}}</option>{{end}}
+{{range .Domains}}<option value="{{.ID}}"{{if eq $.SelectedDomainID .ID}} selected{{end}}>{{.Name}}</option>{{end}}
+</select>
+</label>
+</form>
+
+<form hx-post="/admin/ui/mobile-push/config" hx-target="#mobile-push-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}' class="form-grid">
+<input type="hidden" name="domain_id" value="{{.SelectedDomainID}}">
+<label><input type="checkbox" name="enabled" value="1"{{if .Config.Enabled}} checked{{end}}> {{t "mobilePush.enabled"}}</label>
+<label>{{t "mobilePush.payloadMode"}}
+<select name="payload_mode">
+<option value="wakeup"{{if eq .Config.PayloadMode "wakeup"}} selected{{end}}>{{t "mobilePush.modeWakeup"}}</option>
+<option value="preview"{{if eq .Config.PayloadMode "preview"}} selected{{end}}>{{t "mobilePush.modePreview"}}</option>
+</select>
+</label>
+<label>{{t "mobilePush.coalesceSeconds"}} <input type="number" min="1" max="300" name="coalesce_seconds" value="{{.Config.CoalesceSeconds}}"></label>
+<label>{{t "mobilePush.maxDevices"}} <input type="number" min="1" max="100" name="max_devices_per_user" value="{{.Config.MaxDevicesPerUser}}"></label>
+<label>{{t "mobilePush.maxAttempts"}} <input type="number" min="1" max="20" name="max_attempts" value="{{.Config.MaxAttempts}}"></label>
+<label>{{t "mobilePush.retentionDays"}} <input type="number" min="1" max="365" name="delivery_retention_days" value="{{.Config.DeliveryRetentionDays}}"></label>
+
+<label><input type="checkbox" name="apns_enabled" value="1"{{if .Config.APNSEnabled}} checked{{end}}> APNs</label>
+<label>{{t "mobilePush.apnsAuthMode"}}
+<select name="apns_auth_mode">
+<option value="token"{{if eq .Config.APNSAuthMode "token"}} selected{{end}}>JWT (.p8)</option>
+<option value="cert"{{if eq .Config.APNSAuthMode "cert"}} selected{{end}}>mTLS Cert</option>
+</select>
+</label>
+<label>{{t "mobilePush.apnsEnv"}}
+<select name="apns_environment">
+<option value="production"{{if eq .Config.APNSEnvironment "production"}} selected{{end}}>production</option>
+<option value="sandbox"{{if eq .Config.APNSEnvironment "sandbox"}} selected{{end}}>sandbox</option>
+</select>
+</label>
+<label>APNs Team ID <input type="text" name="apns_team_id" value="{{.Config.APNSTeamID}}"></label>
+<label>APNs Key ID <input type="text" name="apns_key_id" value="{{.Config.APNSKeyID}}"></label>
+<label>APNs Topic <input type="text" name="apns_topic" value="{{.Config.APNSTopic}}"></label>
+<label class="full">APNs .p8 PEM {{if .Config.HasAPNSPrivateKey}}<span class="status-ok">{{t "mobilePush.secretSet"}}</span>{{end}}<textarea name="apns_private_key_pem" rows="3"></textarea></label>
+<label class="full">APNs mTLS Cert PEM {{if .Config.HasAPNSCert}}<span class="status-ok">{{t "mobilePush.secretSet"}}</span>{{end}}<textarea name="apns_cert_pem" rows="3"></textarea></label>
+<label class="full">APNs mTLS Key PEM {{if .Config.HasAPNSCertKey}}<span class="status-ok">{{t "mobilePush.secretSet"}}</span>{{end}}<textarea name="apns_cert_key_pem" rows="3"></textarea></label>
+
+<label><input type="checkbox" name="fcm_enabled" value="1"{{if .Config.FCMEnabled}} checked{{end}}> FCM HTTP v1</label>
+<label>FCM Project ID <input type="text" name="fcm_project_id" value="{{.Config.FCMProjectID}}"></label>
+<label class="full">FCM Service Account JSON {{if .Config.HasFCMServiceAcct}}<span class="status-ok">{{t "mobilePush.secretSet"}}</span>{{end}}<textarea name="fcm_service_account_json" rows="3"></textarea></label>
+
+<label><input type="checkbox" name="unifiedpush_enabled" value="1"{{if .Config.UnifiedPushEnabled}} checked{{end}}> UnifiedPush</label>
+<label><input type="checkbox" name="unifiedpush_require_encryption" value="1"{{if .Config.UnifiedPushRequireEncryption}} checked{{end}}> {{t "mobilePush.upRequireEnc"}}</label>
+<label><input type="checkbox" name="unifiedpush_vapid_enabled" value="1"{{if .Config.UnifiedPushVAPIDEnabled}} checked{{end}}> VAPID</label>
+<label>{{t "mobilePush.upAllowedHosts"}} <input type="text" name="unifiedpush_allowed_hosts" value="{{.Config.UnifiedPushAllowedHosts}}"></label>
+<label>{{t "mobilePush.upBlockedHosts"}} <input type="text" name="unifiedpush_blocked_hosts" value="{{.Config.UnifiedPushBlockedHosts}}"></label>
+{{if .CanWrite}}
+<div class="form-actions full">
+<button type="submit">{{t "mobilePush.save"}}</button>
+</div>
+{{end}}
+</form>
+{{if and .CanWrite (gt .SelectedDomainID 0) .ConfigFound}}
+<form hx-post="/admin/ui/mobile-push/config/delete" hx-target="#mobile-push-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<input type="hidden" name="domain_id" value="{{.SelectedDomainID}}">
+<button type="submit" class="danger">{{t "mobilePush.deleteOverride"}}</button>
+</form>
+{{end}}
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "smartphone" "Title" "mobilePush.devicesTitle" "Desc" "mobilePush.devicesDesc")}}
+<table class="grid">
+<thead><tr><th>{{t "mobilePush.colUser"}}</th><th>{{t "mobilePush.colProvider"}}</th><th>{{t "mobilePush.colProtocol"}}</th><th>{{t "mobilePush.colToken"}}</th><th>{{t "mobilePush.colStatus"}}</th><th>{{t "mobilePush.colActions"}}</th></tr></thead>
+<tbody>
+{{range .Devices}}
+<tr>
+<td>{{.Username}}</td>
+<td>{{.Provider}}</td>
+<td>{{.Protocol}}</td>
+<td>{{.TokenPreview}}</td>
+<td><span class="{{if eq .Status "active"}}status-ok{{else}}status-off{{end}}">{{.Status}}</span></td>
+<td>
+{{if $.CanWrite}}
+<form class="inline" hx-post="/admin/ui/mobile-push/devices/{{.ID}}/test" hx-target="#mobile-push-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="secondary">{{t "mobilePush.test"}}</button>
+</form>
+<form class="inline" hx-post="/admin/ui/mobile-push/devices/{{.ID}}/delete" hx-target="#mobile-push-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="danger">{{t "mobilePush.delete"}}</button>
+</form>
+{{end}}
+</td>
+</tr>
+{{else}}
+<tr><td colspan="6">{{t "mobilePush.noDevices"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "history" "Title" "mobilePush.deliveriesTitle" "Desc" "mobilePush.deliveriesDesc")}}
+<table class="grid">
+<thead><tr><th>ID</th><th>{{t "mobilePush.colUser"}}</th><th>{{t "mobilePush.colProvider"}}</th><th>Event</th><th>{{t "mobilePush.colStatus"}}</th><th>HTTP</th><th>{{t "mobilePush.colError"}}</th></tr></thead>
+<tbody>
+{{range .Deliveries}}
+<tr>
+<td>{{.ID}}</td>
+<td>{{.Username}}</td>
+<td>{{.Provider}}</td>
+<td>{{.EventType}}</td>
+<td><span class="{{if eq .Status "delivered"}}status-ok{{else if eq .Status "pending"}}status-warn{{else}}status-off{{end}}">{{.Status}}</span></td>
+<td>{{.HTTPStatus}}</td>
+<td>{{.LastError}}</td>
+</tr>
+{{else}}
+<tr><td colspan="7">{{t "mobilePush.noDeliveries"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+</div>{{end}}

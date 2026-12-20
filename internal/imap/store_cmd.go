@@ -635,6 +635,7 @@ func (c *conn) cmdAppend(tag string, args []token) {
 		return
 	}
 	c.triggerIMAPSieveTarget("APPEND", tgt, uids)
+	c.notifyMobilePushAppend(tgt)
 
 	if c.sameSelectedTarget(tgt) {
 		c.poll()

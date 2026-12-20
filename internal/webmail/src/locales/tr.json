@@ -1194,6 +1194,24 @@
       "disabled": "Anlık bildirimler devre dışı bırakıldı",
       "disableFailed": "Anlık bildirimler devre dışı bırakılamadı"
     },
+    "mobilePush": {
+      "title": "Mobil Push Cihazları",
+      "description": "APNs, FCM ve UnifiedPush uyandırma cihazlarını yönetin",
+      "disabled": "Mobil push köprüsü domain'iniz için devre dışı.",
+      "provider": "Sağlayıcı",
+      "deviceName": "Cihaz adı",
+      "tokenOrEndpoint": "Cihaz token'ı veya UnifiedPush endpoint",
+      "register": "Cihazı kaydet",
+      "registered": "Mobil push cihazı kaydedildi",
+      "registerFailed": "Mobil push cihazı kaydedilemedi",
+      "empty": "Kayıtlı mobil push cihazı yok.",
+      "test": "Test et",
+      "testOk": "Test uyandırması gönderildi",
+      "testFailed": "Test uyandırması başarısız oldu",
+      "remove": "Kaldır",
+      "removed": "Mobil push cihazı kaldırıldı",
+      "removeFailed": "Mobil push cihazı kaldırılamadı"
+    },
     "sessions": {
       "title": "Etkin Oturumlar",
       "description": "Hesabınızda şu anda oturum açmış cihazlar",

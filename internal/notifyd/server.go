@@ -44,12 +44,20 @@ type Event struct {
 // a buffered channel the publish handler fans out to; secret guards both endpoints
 // (empty disables the check, for dev).
 type Server struct {
-	secret string
-	logger *logging.Logger
-	bus    *busState
+	secret    string
+	logger    *logging.Logger
+	bus       *busState
+	onPublish func(Event)
 
 	mu   sync.Mutex
 	subs map[chan Event]struct{}
+}
+
+// SetOnPublish installs a non-blocking callback fired on local and bus-relayed events.
+func (s *Server) SetOnPublish(fn func(Event)) {
+	s.mu.Lock()
+	s.onPublish = fn
+	s.mu.Unlock()
 }
 
 // New builds a relay authenticated by secret (empty = no auth). logger may be nil.
@@ -112,12 +120,16 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 // them: a full channel is skipped (the consumer's poll cadence is its safety net).
 func (s *Server) broadcast(ev Event) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	cb := s.onPublish
 	for ch := range s.subs {
 		select {
 		case ch <- ev:
 		default: // consumer is behind; drop rather than block the publisher
 		}
+	}
+	s.mu.Unlock()
+	if cb != nil {
+		cb(ev)
 	}
 }
 
