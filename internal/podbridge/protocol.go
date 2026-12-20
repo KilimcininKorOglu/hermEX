@@ -92,6 +92,8 @@ const (
 	PathAdminZAPScan = "/_internal/cluster/pod/admin/zap-scan"
 	// PathAdminZAPRollback reverses one previously remediated ZAP message on its host pod.
 	PathAdminZAPRollback = "/_internal/cluster/pod/admin/zap-rollback"
+	// PathAdminContactDedup executes contact deduplication, merge, undo, and enrichment actions on a mailbox pod.
+	PathAdminContactDedup = "/_internal/cluster/pod/admin/contact-dedup"
 )
 
 // PathReq targets a filesystem directory under configured data roots.

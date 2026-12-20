@@ -102,6 +102,7 @@ func (s *Server) addLimitSettings(data map[string]any, failed readFailures) {
 	s.fillStructuredCardSettings(data, failed)
 	s.fillMeetingPollSettings(data, failed)
 	s.fillVotingButtonSettings(data, failed)
+	s.fillContactDedupSettings(data, failed)
 }
 
 // fillPasswordPolicy sets the minimum password length on a page-data map: the

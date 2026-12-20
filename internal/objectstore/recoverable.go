@@ -361,6 +361,61 @@ func (s *Store) restoreMessageRow(messageID, destFID int64, readSt int) (_ Messa
 	}, nil
 }
 
+// RecoverObject restores a soft-deleted non-mail object (such as a contact,
+// calendar item, or task) directly in the object database without writing an EML
+// cache file or adding an IMAP index entry. It allocates a fresh change number,
+// clears PR_DELETED_ON, records an EWS Created event, and wakes sync consumers.
+func (s *Store) RecoverObject(messageID int64) (err error) {
+	tx, err := s.objdb.Begin()
+	if err != nil {
+		return err
+	}
+	defer rollbackTx(tx, &err)
+	parentFID, skip, err := checkRecoverableObjectTx(tx, messageID)
+	if err != nil || skip {
+		return err
+	}
+	cn, err := allocateCN(tx)
+	if err != nil {
+		return err
+	}
+	// #nosec G115 -- a store id crosses SQLite's signed 64-bit column; both widths hold the same bits
+	if _, err := tx.Exec(`UPDATE messages SET is_deleted=0, change_number=? WHERE message_id=?`, int64(cn), messageID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM message_properties WHERE message_id=? AND proptag=?`, messageID, int64(uint32(mapi.PrDeletedOn))); err != nil {
+		return err
+	}
+	if err := insertEWSEventTx(tx, EWSEvent{EventType: EWSEventCreated, FolderID: parentFID, ItemID: messageID}); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	// #nosec G115 -- a store id crosses SQLite's signed 64-bit column; both widths hold the same bits
+	s.publishChange("create", cn, midString(uint64(messageID)))
+	return nil
+}
+
+func checkRecoverableObjectTx(tx *sql.Tx, messageID int64) (int64, bool, error) {
+	var parentFID int64
+	var isDeleted int
+	err := tx.QueryRow(`SELECT parent_fid, is_deleted FROM messages WHERE message_id=?`, messageID).Scan(&parentFID, &isDeleted)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, ErrNotFound
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	if isDeleted == DeletedStateLive {
+		return parentFID, true, nil
+	}
+	if isDeleted != 1 {
+		return 0, false, ErrNotFound
+	}
+	return parentFID, false, nil
+}
+
 // PurgeSoftDeleted permanently removes a single soft-deleted message from the
 // dumpster (the explicit "delete from Recoverable Items"). It refuses a message
 // that is not soft-deleted, so a live message can never be purged through this

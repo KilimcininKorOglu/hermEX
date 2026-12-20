@@ -81,6 +81,9 @@ type fakeDir struct {
 	votingButtonSettings     directory.VotingButtonSettings
 	votingButtonFound        bool
 	votingMessages           []directory.VotingMessage
+	contactDedupSettings     directory.ContactDedupSettings
+	contactDedupFound        bool
+	contactMergeRecords      []directory.ContactMergeRecord
 	maskedEmailSettings      directory.MaskedEmailSettings
 	maskedEmailSettingsFound bool
 	maskedEmails             map[string]directory.MaskedEmail
@@ -4134,6 +4137,64 @@ func (f *fakeDir) SetVotingButtonSettings(s directory.VotingButtonSettings) erro
 	f.votingButtonSettings = s
 	f.votingButtonFound = true
 	return nil
+}
+
+func (f *fakeDir) GetContactDedupSettings() (directory.ContactDedupSettings, bool, error) {
+	if err := f.readErrs["GetContactDedupSettings"]; err != nil {
+		return directory.ContactDedupSettings{}, false, err
+	}
+	if !f.contactDedupFound {
+		return directory.DefaultContactDedupSettings(), false, nil
+	}
+	return f.contactDedupSettings, true, nil
+}
+
+func (f *fakeDir) SetContactDedupSettings(s directory.ContactDedupSettings) error {
+	f.contactDedupSettings = s
+	f.contactDedupFound = true
+	return nil
+}
+
+func (f *fakeDir) CreateContactMergeRecord(rec directory.ContactMergeRecord) (int64, error) {
+	rec.ID = int64(len(f.contactMergeRecords) + 1)
+	f.contactMergeRecords = append(f.contactMergeRecords, rec)
+	return rec.ID, nil
+}
+
+func (f *fakeDir) ListContactMergeRecords(mailboxEmail string, limit int) ([]directory.ContactMergeRecord, error) {
+	out := []directory.ContactMergeRecord{}
+	for i := len(f.contactMergeRecords) - 1; i >= 0; i-- {
+		r := f.contactMergeRecords[i]
+		if !strings.EqualFold(r.MailboxEmail, mailboxEmail) {
+			continue
+		}
+		r.SnapshotJSON = ""
+		out = append(out, r)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) GetContactMergeRecordForMailbox(id int64, mailboxEmail string) (directory.ContactMergeRecord, bool, error) {
+	for i := range f.contactMergeRecords {
+		r := f.contactMergeRecords[i]
+		if r.ID == id && strings.EqualFold(r.MailboxEmail, mailboxEmail) {
+			return r, true, nil
+		}
+	}
+	return directory.ContactMergeRecord{}, false, nil
+}
+
+func (f *fakeDir) MarkContactMergeUndone(id int64, mailboxEmail string) (bool, error) {
+	for i := range f.contactMergeRecords {
+		if f.contactMergeRecords[i].ID == id && strings.EqualFold(f.contactMergeRecords[i].MailboxEmail, mailboxEmail) && !f.contactMergeRecords[i].Undone {
+			f.contactMergeRecords[i].Undone = true
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (f *fakeDir) AdminListVotingMessages(organizer string, limit int) ([]directory.VotingMessage, error) {

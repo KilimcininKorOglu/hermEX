@@ -256,6 +256,53 @@ func escapeLike(s string) string {
 	return r.Replace(s)
 }
 
+// ContactFolderInfo describes a user-visible contact folder eligible for scanning.
+type ContactFolderInfo struct {
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	IsDefault bool   `json:"is_default"`
+}
+
+// ContactFolderIDs returns the default Contacts folder plus any user-created
+// IPF.Contact folders, excluding system contact caches and hidden folders.
+func (s *Store) ContactFolderIDs() ([]ContactFolderInfo, error) {
+	folders, err := s.ListFolders()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ContactFolderInfo, 0, 1)
+	for i := range folders {
+		f := folders[i]
+		if isSystemContactFolder(f.ID) {
+			continue
+		}
+		if f.ID == int64(mapi.PrivateFIDContacts) {
+			out = append(out, ContactFolderInfo{ID: f.ID, Name: f.DisplayName, IsDefault: true})
+			continue
+		}
+		props, pErr := s.GetFolderProperties(f.ID, mapi.PrContainerClass)
+		if pErr != nil {
+			continue
+		}
+		if strings.EqualFold(propStrVal(props, mapi.PrContainerClass), mapi.ContainerClassContact) {
+			out = append(out, ContactFolderInfo{ID: f.ID, Name: f.DisplayName, IsDefault: false})
+		}
+	}
+	return out, nil
+}
+
+func isSystemContactFolder(fid int64) bool {
+	switch uint64(fid) {
+	case mapi.PrivateFIDQuickContacts,
+		mapi.PrivateFIDIMContactList,
+		mapi.PrivateFIDGALContacts,
+		mapi.PrivateFIDRecipientCache:
+		return true
+	default:
+		return false
+	}
+}
+
 // normalizeContactAddress reduces an e-mail address to a case-insensitive bare
 // addr-spec for contact matching, dropping any display name and angle brackets.
 // The empty string and the null return-path "<>" both reduce to "".

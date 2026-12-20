@@ -74,3 +74,55 @@ func TestContactHasAddressNoContacts(t *testing.T) {
 		t.Error("a mailbox with no contacts must report no known address")
 	}
 }
+
+func TestContactFolderIDsAndRecoverObject(t *testing.T) {
+	s := openSeededStore(t)
+	parent := int64(mapi.PrivateFIDContacts)
+	subFID, err := s.CreateFolder(&parent, "Partners")
+	if err != nil {
+		t.Fatalf("create contact subfolder: %v", err)
+	}
+	if err := s.SetFolderProperties(subFID, mapi.PropertyValues{{Tag: mapi.PrContainerClass, Value: mapi.ContainerClassContact}}); err != nil {
+		t.Fatalf("set contact container class: %v", err)
+	}
+	folders, err := s.ContactFolderIDs()
+	if err != nil {
+		t.Fatalf("ContactFolderIDs: %v", err)
+	}
+	if len(folders) != 2 {
+		t.Fatalf("ContactFolderIDs len = %d, want 2: %+v", len(folders), folders)
+	}
+	id, err := s.CreateMessage(subFID, &oxcmail.Message{Props: mapi.PropertyValues{
+		{Tag: mapi.PrMessageClass, Value: "IPM.Contact"},
+		{Tag: mapi.PrDisplayName, Value: "Recovered Contact"},
+	}})
+	if err != nil {
+		t.Fatalf("create contact: %v", err)
+	}
+	if err := s.SoftDeleteObject(id); err != nil {
+		t.Fatalf("SoftDeleteObject: %v", err)
+	}
+	if err := s.RecoverObject(id); err != nil {
+		t.Fatalf("RecoverObject: %v", err)
+	}
+	assertRecoveredContact(t, s, subFID, id)
+}
+
+func assertRecoveredContact(t *testing.T, s *Store, subFID, id int64) {
+	t.Helper()
+	objs, err := s.ListFolderObjects(subFID)
+	if err != nil || len(objs) != 1 || objs[0].ID != id {
+		t.Fatalf("recovered object missing from folder: %+v err=%v", objs, err)
+	}
+	imapMsgs, err := s.ListMessages(subFID)
+	if err != nil || len(imapMsgs) != 0 {
+		t.Fatalf("RecoverObject must not insert IMAP index rows: %+v err=%v", imapMsgs, err)
+	}
+	msg, err := s.OpenMessage(id)
+	if err != nil {
+		t.Fatalf("OpenMessage: %v", err)
+	}
+	if msg.Props.Has(mapi.PrDeletedOn) {
+		t.Fatal("PrDeletedOn must be cleared on RecoverObject")
+	}
+}

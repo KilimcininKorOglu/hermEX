@@ -181,6 +181,7 @@ var cleanTableNames = []string{
 	"voting_responses", "voting_messages", "voting_button_settings",
 	"team_workspace_members", "team_workspaces",
 	"inbound_route_attachments", "inbound_route_deliveries", "inbound_routes",
+	"contact_merge_history", "contact_dedup_settings",
 	"users",
 	"domain_aliases", "domains", "orgs", "ldap_config",
 	"sync_policy", "create_defaults", "active_sessions",

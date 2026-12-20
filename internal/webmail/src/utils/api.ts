@@ -3304,6 +3304,53 @@ class API {
     await this.delete(`/contacts/${id}/photo`)
   }
 
+  async getContactDedupSettings(): Promise<ContactDedupSettings> {
+    return this.get<ContactDedupSettings>('/contacts/dedup/settings')
+  }
+
+  async scanContactDuplicates(
+    options: { cross_folder?: boolean; threshold?: number },
+    owner?: string,
+  ): Promise<{ total_contacts: number; clusters: ContactDuplicateCluster[] }> {
+    return this.post(withOwnerQuery('/contacts/dedup/scan', owner), options)
+  }
+
+  async mergeContactDuplicates(
+    payload: { primary_id: number; secondary_ids: number[]; overrides?: Record<string, string>; dry_run?: boolean },
+    owner?: string,
+  ): Promise<{ history_id?: number; primary_id: number; secondary_ids: number[] }> {
+    return this.post(withOwnerQuery('/contacts/dedup/merge', owner), payload)
+  }
+
+  async batchMergeContactDuplicates(
+    payload: { cross_folder?: boolean; threshold?: number; min_confidence?: number; cluster_ids?: string[] },
+    owner?: string,
+  ): Promise<{ cluster_count: number; merged_count: number }> {
+    return this.post(withOwnerQuery('/contacts/dedup/batch-merge', owner), payload)
+  }
+
+  async getContactMergeHistory(owner?: string): Promise<{ history: ContactMergeHistoryItem[] }> {
+    return this.get(withOwnerQuery('/contacts/dedup/history', owner))
+  }
+
+  async undoContactMerge(id: number, owner?: string): Promise<{ ok: boolean }> {
+    return this.post(withOwnerQuery(`/contacts/dedup/undo/${id}`, owner), {})
+  }
+
+  async scanContactEnrichment(
+    options: { allow_gal?: boolean; allow_mail?: boolean; max_messages?: number },
+    owner?: string,
+  ): Promise<{ total_contacts: number; scanned_mail: number; suggestions: ContactEnrichSuggestion[] }> {
+    return this.post(withOwnerQuery('/contacts/enrich/scan', owner), options)
+  }
+
+  async applyContactEnrichment(
+    items: { contact_id: number; changes: ContactEnrichSuggestion['changes'] }[],
+    owner?: string,
+  ): Promise<{ updated_contacts: number; updated_fields: number; skipped: number }> {
+    return this.post(withOwnerQuery('/contacts/enrich/apply', owner), { items })
+  }
+
   // Calendar (CalDAV-backed)
   async getCalendarEvents(range?: { start: string; end: string }, owner?: string): Promise<{ events?: CalendarEvent[] }> {
     // When a range is given, scope the export to that window (RFC3339); the
@@ -4178,6 +4225,53 @@ export interface TeamWorkspace {
   archived_at?: number
   members: TeamWorkspaceMember[]
   caller_role?: TeamWorkspaceRole
+}
+
+export interface ContactDedupSettings {
+  enabled: boolean
+  allow_gal_enrichment: boolean
+  allow_mail_enrichment: boolean
+  allow_cross_folder: boolean
+  name_similarity_threshold: number
+  max_mail_scan_messages: number
+  undo_retention_days: number
+}
+
+export interface ContactDedupView {
+  id: number
+  folder_id: number
+  folder_name: string
+  name: string
+  email?: string
+  phone?: string
+  company?: string
+}
+
+export interface ContactDuplicateCluster {
+  cluster_id: string
+  confidence: number
+  reasons: { reason: string; confidence: number; value?: string }[]
+  suggested_primary_id: number
+  contacts: ContactDedupView[]
+  conflicts?: { field: string; values: string[]; default: string }[]
+}
+
+export interface ContactMergeHistoryItem {
+  id: number
+  primary_id: number
+  primary_name: string
+  merged_count: number
+  undone: boolean
+  created_at: number
+  expires_at: number
+}
+
+export interface ContactEnrichSuggestion {
+  contact_id: number
+  folder_id: number
+  name: string
+  email: string
+  changes: { field: string; value: string; source: string; photo_b64?: string }[]
 }
 
 function withOwnerQuery(path: string, owner?: string): string {

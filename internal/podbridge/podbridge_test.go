@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"io"
 	"math/big"
@@ -25,6 +26,7 @@ import (
 	"hermex/internal/directory"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
+	"hermex/internal/oxcmail"
 	"hermex/internal/publicfolder"
 )
 
@@ -505,5 +507,48 @@ func assertEDiscoveryArtifactStreamingAndTraversal(t *testing.T, ctx context.Con
 	var bad bytes.Buffer
 	if tErr := bh.client.StreamEDiscoveryArtifact(ctx, 1, "../escape", &bad); tErr == nil {
 		t.Fatal("expected traversal GUID to be rejected")
+	}
+}
+
+func TestAdminContactDedupRemoteScanMergeUndo(t *testing.T) {
+	bh := newBridgeHarness(t, 1)
+	ctx := context.Background()
+	st, err := objectstore.Open(bh.bobDir)
+	mustBridgeOK(t, "Open", err)
+	ids, err := st.GetNamedPropIDs(true, []mapi.PropertyName{mapi.NameEmail1Address})
+	mustBridgeOK(t, "GetNamedPropIDs", err)
+	emTag := mapi.MakeTag(ids[0], mapi.PtUnicode)
+	id1, err := st.CreateMessage(int64(mapi.PrivateFIDContacts), &oxcmail.Message{Props: mapi.PropertyValues{
+		{Tag: mapi.PrMessageClass, Value: "IPM.Contact"},
+		{Tag: mapi.PrDisplayName, Value: "Ada Lovelace"},
+		{Tag: emTag, Value: "ada@remote.test"},
+	}})
+	mustBridgeOK(t, "CreateMessage1", err)
+	id2, err := st.CreateMessage(int64(mapi.PrivateFIDContacts), &oxcmail.Message{Props: mapi.PropertyValues{
+		{Tag: mapi.PrMessageClass, Value: "IPM.Contact"},
+		{Tag: mapi.PrDisplayName, Value: "Ada L."},
+		{Tag: emTag, Value: "ada@remote.test"},
+		{Tag: mapi.PrCompanyName, Value: "Remote Labs"},
+	}})
+	mustBridgeOK(t, "CreateMessage2", err)
+	mustBridgeOK(t, "Close", st.Close())
+
+	scanResp, err := bh.client.AdminContactDedup(ctx, 1, ContactDedupReq{StorePath: bh.bobDir, Action: "scan"})
+	mustBridgeOK(t, "scan", err)
+	if !strings.Contains(string(scanResp.ResultJSON), `"clusters":[{`) {
+		t.Fatalf("expected duplicate cluster, got %s", scanResp.ResultJSON)
+	}
+	mergePay, err := json.Marshal(map[string]any{"primary_id": id1, "secondary_ids": []int64{id2}})
+	mustBridgeOK(t, "marshal merge", err)
+	mergeResp, err := bh.client.AdminContactDedup(ctx, 1, ContactDedupReq{StorePath: bh.bobDir, Action: "merge", PayloadJSON: mergePay})
+	mustBridgeOK(t, "merge", err)
+	if len(mergeResp.SnapshotJSON) == 0 {
+		t.Fatal("expected undo snapshot")
+	}
+	if _, err := bh.client.AdminContactDedup(ctx, 1, ContactDedupReq{StorePath: bh.bobDir, Action: "undo", SnapshotJSON: mergeResp.SnapshotJSON}); err != nil {
+		t.Fatalf("undo failed: %v", err)
+	}
+	if _, err := bh.client.AdminContactDedup(ctx, 1, ContactDedupReq{StorePath: filepath.Join(bh.root, "..", "escape"), Action: "scan"}); err == nil {
+		t.Fatal("expected traversal store path to be rejected")
 	}
 }

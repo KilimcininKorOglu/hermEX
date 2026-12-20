@@ -379,6 +379,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/contacts/{id}/photo", s.handleDeleteContactPhoto)
 	mux.HandleFunc("GET /api/v1/contacts/{id}/vcard", s.handleExportContact)
 	mux.HandleFunc("GET /api/v1/contacts/{id}/expand", s.handleExpandDistList)
+	mux.HandleFunc("GET /api/v1/contacts/dedup/settings", s.handleGetContactDedupSettings)
+	mux.HandleFunc("POST /api/v1/contacts/dedup/scan", s.handleScanContactDuplicates)
+	mux.HandleFunc("POST /api/v1/contacts/dedup/merge", s.handleMergeContactDuplicates)
+	mux.HandleFunc("POST /api/v1/contacts/dedup/batch-merge", s.handleBatchMergeContactDuplicates)
+	mux.HandleFunc("GET /api/v1/contacts/dedup/history", s.handleListContactMergeHistory)
+	mux.HandleFunc("POST /api/v1/contacts/dedup/undo/{id}", s.handleUndoContactMerge)
+	mux.HandleFunc("POST /api/v1/contacts/enrich/scan", s.handleScanContactEnrichment)
+	mux.HandleFunc("POST /api/v1/contacts/enrich/apply", s.handleApplyContactEnrichment)
 
 	// Calendar.
 	mux.HandleFunc("GET /api/v1/calendar/events", s.handleGetEvents)

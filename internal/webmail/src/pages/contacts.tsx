@@ -19,6 +19,7 @@ import {
   LayoutGrid,
   List as ListIcon,
   MapPin,
+  Sparkles,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { PageHeader } from "@/components/page-header"
@@ -41,7 +42,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { toast } from "sonner"
-import api, { Contact as ApiContact, DirectoryEntry } from "@/utils/api"
+import api, { Contact as ApiContact, ContactDedupSettings, DirectoryEntry } from "@/utils/api"
 import { useI18n } from "@/hooks/useI18n"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
@@ -49,6 +50,7 @@ import { Label } from "@/components/ui/label"
 import { CategoryChips, toggledCategories, type CategoryOption } from "@/components/category-chips"
 import { WorkspaceSwitcher, useWorkspaceOwner } from "@/components/workspace-switcher"
 import { ContactImportDialog } from "@/components/contact-import-dialog"
+import { ContactDedupWizard } from "@/components/contact-dedup-wizard"
 import { exportContactFilename, type ContactsBulkFormat } from "@/utils/contactImport"
 import {
   contactFormOf,
@@ -786,6 +788,8 @@ export function ContactsPage() {
   const [searchQuery, setSearchQuery] = useState("")
   const [showAddDialog, setShowAddDialog] = useState(false)
   const [showImportDialog, setShowImportDialog] = useState(false)
+  const [showDedupWizard, setShowDedupWizard] = useState(false)
+  const [dedupSettings, setDedupSettings] = useState<ContactDedupSettings | null>(null)
   const [editingContact, setEditingContact] = useState<Contact | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Contact | null>(null)
   // allCategories is the user's master category list (name + color), loaded once
@@ -832,6 +836,9 @@ export function ContactsPage() {
     api.getCategories()
       .then((res) => setAllCategories(res.categories ?? []))
       .catch(() => setAllCategories([]))
+    api.getContactDedupSettings()
+      .then((cfg) => setDedupSettings(cfg))
+      .catch(() => setDedupSettings(null))
   }, [loadContacts])
 
   const matchesSearch = (name: string, email: string) =>
@@ -947,6 +954,12 @@ export function ContactsPage() {
               readOnly={readOnly}
               onChange={setOwner}
             />
+            {(dedupSettings?.enabled ?? true) && (
+              <Button variant="outline" onClick={() => setShowDedupWizard(true)}>
+                <Sparkles className="h-4 w-4 mr-1" />
+                {t("contacts.dedupBtn")}
+              </Button>
+            )}
             <Button variant="outline" onClick={() => setShowImportDialog(true)} disabled={readOnly}>
               <Upload className="h-4 w-4 mr-1" />
               {t("contacts.import")}
@@ -1022,6 +1035,15 @@ export function ContactsPage() {
         open={showImportDialog}
         onOpenChange={setShowImportDialog}
         onImported={loadContacts}
+      />
+
+      <ContactDedupWizard
+        open={showDedupWizard}
+        owner={owner || undefined}
+        readOnly={readOnly}
+        settings={dedupSettings}
+        onOpenChange={setShowDedupWizard}
+        onChanged={loadContacts}
       />
     </div>
   )

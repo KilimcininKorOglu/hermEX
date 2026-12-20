@@ -375,6 +375,7 @@ func (s *Server) collectSystemSettings() (map[string]any, error) {
 		{"recurring_mail_settings", optSetting(s.dir.GetRecurringMailSettings)},
 		{"structured_card_settings", optSetting(s.dir.GetStructuredCardSettings)},
 		{"meeting_poll_settings", optSetting(s.dir.GetMeetingPollSettings)},
+		{"contact_dedup_settings", optSetting(s.dir.GetContactDedupSettings)},
 		{"masked_email_settings", optSetting(s.dir.GetMaskedEmailSettings)},
 		{"mail_merge_settings", optSetting(s.dir.GetMailMergeSettings)},
 		{"size_limits", optSetting(s.dir.GetSizeLimits)},

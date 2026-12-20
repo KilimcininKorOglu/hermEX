@@ -1,0 +1,95 @@
+{{define "contact_dedup.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head">
+<div>
+<h1>{{t "contactDedup.title"}}</h1>
+<p class="page-desc">{{t "contactDedup.desc"}}</p>
+</div>
+</header>
+{{template "contact-dedup-panel" .}}
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "contact-dedup-panel"}}<div id="contact-dedup-panel" class="stack">
+{{template "notice" .Notice}}
+<section class="card">
+{{template "card-head" (dict "Icon" "users" "Title" "contactDedup.scanTitle" "Desc" "contactDedup.scanDesc")}}
+<form class="form-grid cols-3" hx-post="/admin/ui/contact-dedup/scan" hx-target="#contact-dedup-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "contactDedup.mailbox"}} <input type="email" name="email" value="{{.Email}}" required placeholder="alice@example.com"></label>
+<label class="check"><input type="checkbox" name="cross_folder" value="1"> {{t "contactDedup.crossFolder"}}</label>
+<div class="actions">
+<button type="submit">{{t "contactDedup.scanBtn"}}</button>
+<button type="button" class="secondary" hx-post="/admin/ui/contact-dedup/enrich-scan" hx-include="closest form" hx-target="#contact-dedup-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>{{t "contactDedup.enrichScanBtn"}}</button>
+{{if .CanWrite}}
+<button type="button" class="secondary" hx-post="/admin/ui/contact-dedup/batch-merge" hx-include="closest form" hx-target="#contact-dedup-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}' data-confirm="{{t "contactDedup.confirmMerge"}}">{{t "contactDedup.batchMergeBtn"}}</button>
+{{end}}
+</div>
+</form>
+</section>
+
+{{with .Scan}}
+<section class="card">
+{{template "card-head" (dict "Icon" "layers" "Title" "contactDedup.clustersTitle" "Desc" "")}}
+<p class="hint">{{.TotalContacts}} {{t "contactDedup.contactsScanned"}}</p>
+{{if .Clusters}}
+<div class="table-wrap"><table class="grid">
+<thead><tr><th>{{t "contactDedup.cluster"}}</th><th>{{t "contactDedup.confidence"}}</th><th>{{t "contactDedup.primary"}}</th><th>{{t "contactDedup.members"}}</th></tr></thead>
+<tbody>
+{{range .Clusters}}
+<tr><td><code>{{.ClusterID}}</code></td><td>{{printf "%.2f" .Confidence}}</td><td>{{.SuggestedPrimaryID}}</td><td>{{range .Contacts}}<div>{{.Name}} ({{.Email}})</div>{{end}}</td></tr>
+{{end}}
+</tbody>
+</table></div>
+{{else}}
+<p class="muted">{{t "contactDedup.noDuplicates"}}</p>
+{{end}}
+</section>
+{{end}}
+
+{{with .Enrich}}
+<section class="card">
+{{template "card-head" (dict "Icon" "search" "Title" "contactDedup.enrichTitle" "Desc" "")}}
+{{if .Suggestions}}
+<div class="table-wrap"><table class="grid">
+<thead><tr><th>{{t "contactDedup.contact"}}</th><th>{{t "contactDedup.suggestions"}}</th></tr></thead>
+<tbody>
+{{range .Suggestions}}
+<tr><td>{{.Name}} ({{.Email}})</td><td>{{range .Changes}}<div><strong>{{.Field}}</strong>: {{.Value}} <em>({{.Source}})</em></div>{{end}}</td></tr>
+{{end}}
+</tbody>
+</table></div>
+{{else}}
+<p class="muted">{{t "contactDedup.noSuggestions"}}</p>
+{{end}}
+</section>
+{{end}}
+
+{{with .History}}
+<section class="card">
+{{template "card-head" (dict "Icon" "history" "Title" "contactDedup.historyTitle" "Desc" "")}}
+<div class="table-wrap"><table class="grid">
+<thead><tr><th>ID</th><th>{{t "contactDedup.primary"}}</th><th>{{t "contactDedup.mergedCount"}}</th><th>{{t "contactDedup.status"}}</th><th></th></tr></thead>
+<tbody>
+{{range .}}
+<tr>
+<td>{{.ID}}</td>
+<td>{{.PrimaryName}} (#{{.PrimaryID}})</td>
+<td>{{.MergedCount}}</td>
+<td>{{if .Undone}}{{t "contactDedup.undone"}}{{else}}{{t "contactDedup.active"}}{{end}}</td>
+<td>{{if and $.CanWrite (not .Undone)}}
+<form hx-post="/admin/ui/contact-dedup/undo" hx-target="#contact-dedup-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="hidden" name="email" value="{{$.Email}}">
+<input type="hidden" name="history_id" value="{{.ID}}">
+<button type="submit" class="secondary">{{t "contactDedup.undoBtn"}}</button>
+</form>
+{{end}}</td>
+</tr>
+{{end}}
+</tbody>
+</table></div>
+</section>
+{{end}}
+</div>{{end}}

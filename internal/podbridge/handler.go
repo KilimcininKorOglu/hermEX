@@ -140,6 +140,7 @@ func (h *Handler) buildMux() *http.ServeMux {
 	mux.HandleFunc(PathDAGPull, h.handleDAGPull)
 	mux.HandleFunc(PathAdminZAPScan, h.handleAdminZAPScan)
 	mux.HandleFunc(PathAdminZAPRollback, h.handleAdminZAPRollback)
+	mux.HandleFunc(PathAdminContactDedup, h.handleAdminContactDedup)
 	return mux
 }
 

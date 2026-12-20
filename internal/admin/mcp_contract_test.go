@@ -27,6 +27,7 @@ import (
 
 	"hermex/internal/backup"
 	"hermex/internal/cluster"
+	"hermex/internal/contactdedup"
 	"hermex/internal/directory"
 	"hermex/internal/easpolicy"
 	"hermex/internal/ediscovery"
@@ -36,6 +37,7 @@ import (
 	"hermex/internal/mapi"
 	"hermex/internal/mta"
 	"hermex/internal/objectstore"
+	"hermex/internal/oxcmail"
 	"hermex/internal/quarantine"
 	"hermex/internal/relay"
 	"hermex/internal/sso"
@@ -579,6 +581,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runExpiringGrantToolContracts()
 	env.runDMARCSPFToolContracts()
 	env.runWorkspaceToolContracts()
+	env.runContactDedupToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -3349,4 +3352,72 @@ func (e *contractEnv) runWorkspaceToolContracts() {
 	e.callOK("resync_workspace", map[string]any{"id": id})
 	e.callOK("delete_workspace", map[string]any{"id": id, "delete_mailbox": true})
 	callMustFail(e.t, e.sess, "show_workspace", map[string]any{"id": id})
+}
+
+func (e *contractEnv) seedContractContactDuplicates() (int64, int64) {
+	e.t.Helper()
+	st, err := objectstore.OpenExisting(e.aliceDir)
+	if err != nil {
+		e.t.Fatalf("open alice store: %v", err)
+	}
+	ids, err := st.GetNamedPropIDs(true, []mapi.PropertyName{mapi.NameEmail1Address})
+	if err != nil {
+		e.t.Fatalf("named prop email1: %v", err)
+	}
+	emTag := mapi.MakeTag(ids[0], mapi.PtUnicode)
+	id1, err := st.CreateMessage(int64(mapi.PrivateFIDContacts), &oxcmail.Message{Props: mapi.PropertyValues{
+		{Tag: mapi.PrMessageClass, Value: "IPM.Contact"},
+		{Tag: mapi.PrDisplayName, Value: "Contract Dup Ada"},
+		{Tag: emTag, Value: "contract-dup@contract.test"},
+	}})
+	if err != nil {
+		e.t.Fatalf("create contact 1: %v", err)
+	}
+	id2, err := st.CreateMessage(int64(mapi.PrivateFIDContacts), &oxcmail.Message{Props: mapi.PropertyValues{
+		{Tag: mapi.PrMessageClass, Value: "IPM.Contact"},
+		{Tag: mapi.PrDisplayName, Value: "Contract Ada D"},
+		{Tag: emTag, Value: "contract-dup@contract.test"},
+		{Tag: mapi.PrCompanyName, Value: "Contract Labs"},
+	}})
+	if err != nil {
+		e.t.Fatalf("create contact 2: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		e.t.Fatalf("close alice store: %v", err)
+	}
+	return id1, id2
+}
+
+func (e *contractEnv) runContactDedupToolContracts() {
+	e.t.Helper()
+	e.callOK("show_contact_dedup_settings", map[string]any{})
+	e.callOK("set_contact_dedup_settings", map[string]any{
+		"enabled": true, "allow_gal_enrichment": true, "allow_mail_enrichment": true,
+		"allow_cross_folder": true, "name_similarity_threshold": 0.85, "undo_retention_days": 30,
+	})
+	callMustFail(e.t, e.sess, "set_contact_dedup_settings", map[string]any{"name_similarity_threshold": 0.1})
+
+	id1, id2 := e.seedContractContactDuplicates()
+	scanRaw := e.callOK("scan_contact_duplicates", map[string]any{"email": "alice@contract.test", "cross_folder": false})
+	var sr contactdedup.ScanResult
+	if err := json.Unmarshal([]byte(scanRaw), &sr); err != nil || len(sr.Clusters) == 0 {
+		e.t.Fatalf("scan_contact_duplicates raw=%s err=%v", scanRaw, err)
+	}
+	mergeRaw := e.callOK("merge_contact_duplicates", map[string]any{
+		"email": "alice@contract.test", "primary_id": id1, "secondary_ids": []int64{id2},
+	})
+	var mr contactdedup.MergeResult
+	if err := json.Unmarshal([]byte(mergeRaw), &mr); err != nil || mr.HistoryID <= 0 {
+		e.t.Fatalf("merge_contact_duplicates raw=%s err=%v", mergeRaw, err)
+	}
+	e.callOK("list_contact_merge_history", map[string]any{"email": "alice@contract.test", "limit": 10})
+	e.callOK("undo_contact_merge", map[string]any{"email": "alice@contract.test", "history_id": mr.HistoryID})
+	e.callOK("batch_merge_contact_duplicates", map[string]any{
+		"email": "alice@contract.test", "min_confidence": 0.9, "dry_run": true,
+	})
+	e.callOK("scan_contact_enrichment", map[string]any{"email": "alice@contract.test"})
+	e.callOK("apply_contact_enrichment", map[string]any{
+		"email": "alice@contract.test",
+		"items": []map[string]any{{"contact_id": id1, "changes": []map[string]any{{"field": "office", "value": "HQ", "source": "gal"}}}},
+	})
 }

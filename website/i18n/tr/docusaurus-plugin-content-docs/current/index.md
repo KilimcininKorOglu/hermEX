@@ -50,3 +50,5 @@ hermEX, Go ile yazılmış, modüler ve yerel bir Microsoft Exchange Server alte
 | Tek HTTPS kapısı         | Gateway HTTPS `443`, HTTP `80` (ACME / yönlendirme)     | Webmail SPA, Admin Panel, Autodiscover, Autoconfig, MTA-STS |
 | Exchange protokolleri    | EWS, ActiveSync, MAPI/HTTP, RPC/HTTP, NSPI, OAB (`443`) | Yerel Outlook masaüstü ve mobil Exchange istemcileri        |
 | Açık PIM ve modern posta | CalDAV, CardDAV, JMAP (`443`)                           | Takvim, kişiler ve JMAP istemcileri                         |
+
+Ayrıca bakınız: [Kişi Tekilleştirme ve Zenginleştirme](contact-dedup.md).
