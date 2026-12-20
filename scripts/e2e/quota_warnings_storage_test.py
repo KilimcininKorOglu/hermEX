@@ -202,31 +202,31 @@ def run_e2e(args: argparse.Namespace) -> None:
             f"{admin_base}/admin/users",
             method="POST",
             headers=admin_hdrs,
-            payload={"email": test_email, "password": test_pass, "domain_id": dom_id},
+            payload={"email": test_email, "password": test_pass, "displayname": "Quota E2E"},
             insecure=args.insecure,
         )
         if st not in (200, 201):
             raise RuntimeError(f"create temp user HTTP {st}: {ubody[:200]}")
         user_created = True
 
-        # Set a tight quota (100 KiB warning, 150 KiB receive) and import ~85 KiB message via Webmail API.
+        # Set a tight quota (100 KiB warning, 200 KiB receive/send) and import ~88 KiB attachment via Webmail API.
         st, _, qbody = request_raw(
             f"{admin_base}/admin/users/{urllib.parse.quote(test_email)}/quota",
             method="PUT",
             headers=admin_hdrs,
-            payload={"storageKB": 100, "receiveKB": 150, "sendKB": 150},
+            payload={"storageKB": 100, "receiveKB": 200, "sendKB": 200},
             insecure=args.insecure,
         )
         if st not in (200, 204):
             raise RuntimeError(f"set quota HTTP {st}: {qbody[:200]}")
 
         wm_hdrs = login_webmail(webmail_base, test_email, test_pass, args.insecure)
-        raw_eml = make_mail_with_attachment("sender@example.com", test_email, "Quota E2E Big Attachment", 60 * 1024)
+        raw_eml = make_mail_with_attachment("sender@example.com", test_email, "Quota E2E Big Attachment", 88 * 1024)
         st, _, ibody = request_raw(
             f"{webmail_base}/api/v1/mail/import",
             method="POST",
             headers=wm_hdrs,
-            payload={"file": base64.b64encode(raw_eml).decode("ascii")},
+            payload={"file": base64.b64encode(raw_eml).decode("ascii"), "folder": "inbox"},
             insecure=args.insecure,
         )
         if st != 200:
