@@ -96,10 +96,10 @@ def admin_login(admin_base: str, user: str, password: str, insecure: bool) -> Se
         raise RuntimeError(f"admin login failed: HTTP {resp.status} {resp.body.decode('utf-8', 'replace')}")
     csrf = ""
     for cookie in cj:
-        if cookie.name == "hermex_csrf":
+        if "csrf" in cookie.name.lower():
             csrf = cookie.value
     if not csrf:
-        raise RuntimeError("missing hermex_csrf cookie after admin login")
+        raise RuntimeError(f"missing CSRF cookie after admin login (cookies: {[c.name for c in cj]})")
     return Session(opener=opener, cj=cj, csrf=csrf)
 
 
