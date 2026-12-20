@@ -55,7 +55,7 @@
 <table class="grid">
 <thead><tr><th>{{t "mlists.colList"}}</th><th>{{t "mlists.type"}}</th><th>{{t "mlists.whoMayPost"}}</th></tr></thead>
 <tbody>
-{{range .Lists}}<tr><td><a href="/admin/ui/mlists/{{.Listname}}">{{.Listname}}</a></td><td><span class="badge">{{t .TypeLabel}}</span></td><td>{{t .PrivLabel}}</td></tr>
+{{range .Lists}}<tr><td><a href="/admin/ui/mlists/{{.Listname}}">{{.Listname}}</a>{{if .ModerationEnabled}} <span class="badge">{{t "mlistDetail.moderatedBadge"}}</span>{{end}}</td><td><span class="badge">{{t .TypeLabel}}</span></td><td>{{t .PrivLabel}}</td></tr>
 {{else}}<tr><td colspan="3" class="empty{{if .ListsError}} failed{{end}}">{{t (or .ListsError "mlists.none")}}</td></tr>
 {{end}}
 </tbody>

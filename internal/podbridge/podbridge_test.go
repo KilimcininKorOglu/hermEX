@@ -269,13 +269,21 @@ func assertIdentityAndRecallRPC(t *testing.T, ctx context.Context, bh *bridgeHar
 		t.Fatalf("QueryFreeBusy = (%+v, %v)", fb, err)
 	}
 	assertPublicCalendarRPC(t, ctx, bh)
+	assertMailTipsAndPhotoRPC(t, ctx, bh)
+	assertCertKeyAndRecallRPC(t, ctx, bh)
+}
+
+func assertMailTipsAndPhotoRPC(t *testing.T, ctx context.Context, bh *bridgeHarness) {
+	t.Helper()
 	if tip, tErr := bh.client.GetMailTips(ctx, 1, "bob@hermex.test", time.Now().Unix()); tErr != nil || tip != "Away on pod 1" {
 		t.Fatalf("GetMailTips = (%q, %v)", tip, tErr)
+	}
+	if detail, dErr := bh.client.GetMailTipsDetail(ctx, 1, "bob@hermex.test", time.Now().Unix()); dErr != nil || detail.ActiveOOF != "Away on pod 1" {
+		t.Fatalf("GetMailTipsDetail = (%+v, %v)", detail, dErr)
 	}
 	if pic, pErr := bh.client.GetPhoto(ctx, 1, "bob@hermex.test"); pErr != nil || string(pic) != "JPEGDATA" {
 		t.Fatalf("GetPhoto = (%q, %v)", pic, pErr)
 	}
-	assertCertKeyAndRecallRPC(t, ctx, bh)
 }
 
 func assertPublicCalendarRPC(t *testing.T, ctx context.Context, bh *bridgeHarness) {

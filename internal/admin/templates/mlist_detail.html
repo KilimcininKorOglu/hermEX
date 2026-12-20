@@ -110,6 +110,27 @@
 </section>
 </div>
 
+<div class="card-grid two">
+<section class="card">
+{{template "card-head" (dict "Icon" "mail" "Title" "mlistDetail.mailTipTitle" "Desc" "mlistDetail.mailTipDesc")}}
+<form hx-put="/admin/ui/mlists/{{.List.Listname}}/mailtip" hx-target="#user-status" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "mlistDetail.mailTip"}} <textarea name="custom_mail_tip" rows="3" maxlength="1750" placeholder="{{t "mlistDetail.mailTipPlaceholder"}}">{{.List.CustomMailTip}}</textarea></label>
+<button type="submit">{{t "mlistDetail.saveMailTip"}}</button>
+</form>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "shield-alert" "Title" "mlistDetail.moderationTitle" "Desc" "mlistDetail.moderationDesc")}}
+<form hx-put="/admin/ui/mlists/{{.List.Listname}}/moderation" hx-target="#user-status" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="check"><input type="checkbox" name="moderation_enabled" value="1"{{if .List.ModerationEnabled}} checked{{end}}> {{t "mlistDetail.moderationEnabled"}}</label>
+<label>{{t "mlistDetail.moderators"}} <textarea name="moderators" rows="3" placeholder="moderator@example.com">{{.List.ModeratorsText}}</textarea></label>
+<button type="submit">{{t "mlistDetail.saveModeration"}}</button>
+</form>
+</section>
+</div>
+
 <section class="card danger-zone">
 {{template "card-head" (dict "Icon" "trash-2" "Title" "mlistDetail.deleteTitle" "Desc" "mlistDetail.deleteDesc")}}
 <form class="delete-form" hx-post="/admin/ui/mlists/{{.List.Listname}}/delete" hx-confirm="{{t "mlistDetail.confirmDelete" .List.Listname}}"

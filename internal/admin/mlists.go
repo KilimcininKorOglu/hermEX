@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -11,11 +12,14 @@ import (
 // mlistView is a distribution list rendered for the admin UI: the raw type and
 // privilege ints carried alongside their human labels.
 type mlistView struct {
-	Listname  string
-	ListType  int
-	ListPriv  int
-	TypeLabel string
-	PrivLabel string
+	Listname          string
+	ListType          int
+	ListPriv          int
+	TypeLabel         string
+	PrivLabel         string
+	CustomMailTip     string
+	ModerationEnabled bool
+	ModeratorsText    string
 }
 
 // mlistTypeLabel names a list_type for display.
@@ -48,11 +52,14 @@ func mlistPrivLabel(p int) string {
 
 func mlistViewOf(m directory.MListInfo) mlistView {
 	return mlistView{
-		Listname:  m.Listname,
-		ListType:  m.ListType,
-		ListPriv:  m.ListPriv,
-		TypeLabel: mlistTypeLabel(m.ListType),
-		PrivLabel: mlistPrivLabel(m.ListPriv),
+		Listname:          m.Listname,
+		ListType:          m.ListType,
+		ListPriv:          m.ListPriv,
+		TypeLabel:         mlistTypeLabel(m.ListType),
+		PrivLabel:         mlistPrivLabel(m.ListPriv),
+		CustomMailTip:     m.CustomMailTip,
+		ModerationEnabled: m.ModerationEnabled,
+		ModeratorsText:    strings.Join(m.Moderators, "\n"),
 	}
 }
 
@@ -217,6 +224,90 @@ func (s *Server) handleUIMListOwner(w http.ResponseWriter, r *http.Request) {
 	}
 	found, err := s.dir.SetMListOwner(r.PathValue("addr"), r.PostFormValue("owner"))
 	s.render(w, r, "user-status", s.mlistStatus(found, err, "mlistDetail.whatOwner"))
+}
+
+func (s *Server) handleUIMListMailTip(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.uiAuthorized(w, r); !ok {
+		return
+	}
+	found, err := s.dir.SetMListMailTip(r.PathValue("addr"), r.PostFormValue("custom_mail_tip"))
+	s.render(w, r, "user-status", s.mlistStatus(found, err, "mlistDetail.whatMailTip"))
+}
+
+func (s *Server) handleUIMListModeration(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.uiAuthorized(w, r); !ok {
+		return
+	}
+	enabled := r.PostFormValue("moderation_enabled") != ""
+	mods := strings.Fields(r.PostFormValue("moderators"))
+	found, err := s.dir.SetMListModeration(r.PathValue("addr"), enabled, mods)
+	s.render(w, r, "user-status", s.mlistStatus(found, err, "mlistDetail.whatModeration"))
+}
+
+func (s *Server) authorizeMListDomainWrite(w http.ResponseWriter, r *http.Request, addr string) bool {
+	domID, allowed, err := s.mlistDomainAllowed(claimsOf(r).UserID, directory.AddressDomain(addr), true)
+	if err != nil {
+		s.fail(w, "lookup domain failed", err, http.StatusInternalServerError)
+		return false
+	}
+	if domID == 0 {
+		http.Error(w, "no such list", http.StatusNotFound)
+		return false
+	}
+	if !allowed {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return false
+	}
+	return true
+}
+
+func (s *Server) handleSetMListMailTipREST(w http.ResponseWriter, r *http.Request) {
+	addr := r.PathValue("addr")
+	if !s.authorizeMListDomainWrite(w, r, addr) {
+		return
+	}
+	var req struct {
+		CustomMailTip string `json:"custom_mail_tip"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+	found, err := s.dir.SetMListMailTip(addr, req.CustomMailTip)
+	if err != nil {
+		s.fail(w, "could not update mail tip", err, http.StatusBadRequest)
+		return
+	}
+	if !found {
+		http.Error(w, "no such list", http.StatusNotFound)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleSetMListModerationREST(w http.ResponseWriter, r *http.Request) {
+	addr := r.PathValue("addr")
+	if !s.authorizeMListDomainWrite(w, r, addr) {
+		return
+	}
+	var req struct {
+		Enabled    bool     `json:"enabled"`
+		Moderators []string `json:"moderators"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+	found, err := s.dir.SetMListModeration(addr, req.Enabled, req.Moderators)
+	if err != nil {
+		s.fail(w, "could not update list moderation", err, http.StatusBadRequest)
+		return
+	}
+	if !found {
+		http.Error(w, "no such list", http.StatusNotFound)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // handleUIDeleteMList deletes a distribution list and redirects htmx back to the

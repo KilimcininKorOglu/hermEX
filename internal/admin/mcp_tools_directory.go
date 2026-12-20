@@ -59,6 +59,17 @@ type mcpSetMListOwnerIn struct {
 	Owner    string `json:"owner"`
 }
 
+type mcpSetMListMailTipIn struct {
+	Listname      string `json:"listname"`
+	CustomMailTip string `json:"custom_mail_tip"`
+}
+
+type mcpSetMListModerationIn struct {
+	Listname   string   `json:"listname"`
+	Enabled    bool     `json:"enabled"`
+	Moderators []string `json:"moderators,omitempty"`
+}
+
 type mcpCreateContactIn struct {
 	Email       string `json:"email"`
 	Domain      string `json:"domain,omitempty"`
@@ -332,15 +343,18 @@ func (s *Server) mcpShowMList(sess mcpSession, rawListname string) (*mcp.CallToo
 		return errResult(err.Error()), nil
 	}
 	return jsonResult(map[string]any{
-		"id":             info.ID,
-		"listname":       info.Listname,
-		"type":           info.ListType,
-		"privilege":      info.ListPriv,
-		"owner":          info.Owner,
-		"ldap_mastered":  info.LDAPMastered,
-		"dynamic_filter": info.DynamicFilter,
-		"members":        nonNilStrings(members),
-		"specifieds":     nonNilStrings(senders),
+		"id":                 info.ID,
+		"listname":           info.Listname,
+		"type":               info.ListType,
+		"privilege":          info.ListPriv,
+		"owner":              info.Owner,
+		"ldap_mastered":      info.LDAPMastered,
+		"custom_mail_tip":    info.CustomMailTip,
+		"moderation_enabled": info.ModerationEnabled,
+		"moderators":         nonNilStrings(info.Moderators),
+		"dynamic_filter":     info.DynamicFilter,
+		"members":            nonNilStrings(members),
+		"specifieds":         nonNilStrings(senders),
 	})
 }
 
@@ -402,6 +416,18 @@ func (s *Server) registerMListWriteTools(srv *mcp.Server, sess mcpSession) {
 		func(_ context.Context, in mcpSetMListOwnerIn) (*mcp.CallToolResult, error) {
 			return s.runMListWrite(sess, in.Listname, "owner updated", func() (bool, error) {
 				return s.dir.SetMListOwner(in.Listname, in.Owner)
+			})
+		})
+	addMCPTool(srv, sess, tierDomainWrite, true, "set_mlist_mailtip", "Set or clear custom MailTip on a mailing list",
+		func(_ context.Context, in mcpSetMListMailTipIn) (*mcp.CallToolResult, error) {
+			return s.runMListWrite(sess, in.Listname, "mail tip updated", func() (bool, error) {
+				return s.dir.SetMListMailTip(in.Listname, in.CustomMailTip)
+			})
+		})
+	addMCPTool(srv, sess, tierDomainWrite, true, "set_mlist_moderation", "Enable or disable moderation on a mailing list",
+		func(_ context.Context, in mcpSetMListModerationIn) (*mcp.CallToolResult, error) {
+			return s.runMListWrite(sess, in.Listname, "moderation updated", func() (bool, error) {
+				return s.dir.SetMListModeration(in.Listname, in.Enabled, in.Moderators)
 			})
 		})
 	addMCPTool(srv, sess, tierDomainWrite, true, "set_mlist_filter", "Set filter on a dynamic distribution group",

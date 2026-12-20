@@ -700,16 +700,26 @@ func (d *SQLDirectory) GetUserByID(userID int64) (UserDetail, bool, error) {
 func (d *SQLDirectory) GetMListByID(mlistID int64) (MListInfo, int64, bool, error) {
 	var m MListInfo
 	var domainID int64
+	var modEnabled int
+	var modRaw sql.NullString
 	err := d.db.QueryRow(
-		`SELECT id, domain_id, listname, list_type, list_privilege, COALESCE(owner, ''), (externid IS NOT NULL)
-		   FROM mlists WHERE id = ?`,
+		`SELECT m.id, m.domain_id, m.listname, m.list_type, m.list_privilege, COALESCE(m.owner, ''), (m.externid IS NOT NULL),
+		        COALESCE(u.custom_mail_tip, ''), m.moderation_enabled, m.moderators_json
+		   FROM mlists m LEFT JOIN users u ON u.username = m.listname
+		  WHERE m.id = ?`,
 		mlistID,
-	).Scan(&m.ID, &domainID, &m.Listname, &m.ListType, &m.ListPriv, &m.Owner, &m.LDAPMastered)
+	).Scan(&m.ID, &domainID, &m.Listname, &m.ListType, &m.ListPriv, &m.Owner, &m.LDAPMastered, &m.CustomMailTip, &modEnabled, &modRaw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return MListInfo{}, 0, false, nil
 	}
 	if err != nil {
 		return MListInfo{}, 0, false, err
+	}
+	m.ModerationEnabled = modEnabled != 0
+	if mods, mErr := unmarshalModeratorsJSON(modRaw); mErr != nil {
+		return MListInfo{}, 0, false, mErr
+	} else {
+		m.Moderators = mods
 	}
 	return m, domainID, true, nil
 }

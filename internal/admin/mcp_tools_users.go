@@ -37,20 +37,21 @@ type mcpCreateUserIn struct {
 }
 
 type mcpUpdateUserIn struct {
-	Email       string  `json:"email"`
-	DisplayName *string `json:"displayname,omitempty"`
-	Status      *int    `json:"status,omitempty"`
-	Lang        *string `json:"lang,omitempty"`
-	Timezone    *string `json:"timezone,omitempty"`
-	POP3IMAP    *bool   `json:"pop3_imap,omitempty"`
-	SMTP        *bool   `json:"smtp,omitempty"`
-	Web         *bool   `json:"web,omitempty"`
-	EAS         *bool   `json:"eas,omitempty"`
-	DAV         *bool   `json:"dav,omitempty"`
-	Sieve       *bool   `json:"sieve,omitempty"`
-	JMAP        *bool   `json:"jmap,omitempty"`
-	ChgPasswd   *bool   `json:"chgpasswd,omitempty"`
-	Homeserver  *int    `json:"homeserver,omitempty" jsonschema:"assigned backend server node ID (0-255)"`
+	Email         string  `json:"email"`
+	DisplayName   *string `json:"displayname,omitempty"`
+	Status        *int    `json:"status,omitempty"`
+	Lang          *string `json:"lang,omitempty"`
+	Timezone      *string `json:"timezone,omitempty"`
+	CustomMailTip *string `json:"custom_mail_tip,omitempty"`
+	POP3IMAP      *bool   `json:"pop3_imap,omitempty"`
+	SMTP          *bool   `json:"smtp,omitempty"`
+	Web           *bool   `json:"web,omitempty"`
+	EAS           *bool   `json:"eas,omitempty"`
+	DAV           *bool   `json:"dav,omitempty"`
+	Sieve         *bool   `json:"sieve,omitempty"`
+	JMAP          *bool   `json:"jmap,omitempty"`
+	ChgPasswd     *bool   `json:"chgpasswd,omitempty"`
+	Homeserver    *int    `json:"homeserver,omitempty" jsonschema:"assigned backend server node ID (0-255)"`
 }
 
 type mcpSetUserStatusIn struct {
@@ -529,7 +530,7 @@ func mergeCreatedUserUpdate(u directory.UserDetail, status int, lang, tz string)
 
 func userUpdateFromDetail(u directory.UserDetail) directory.UserUpdate {
 	return directory.UserUpdate{
-		Status: u.Status, Lang: u.Lang, Timezone: u.Timezone,
+		Status: u.Status, Lang: u.Lang, Timezone: u.Timezone, CustomMailTip: u.CustomMailTip,
 		DisplayType: u.DisplayType, Homeserver: u.Homeserver,
 		POP3IMAP: u.POP3IMAP, SMTP: u.SMTP, ChgPasswd: u.ChgPasswd,
 		Web: u.Web, EAS: u.EAS, DAV: u.DAV, Sieve: u.Sieve, JMAP: u.JMAP,
@@ -545,6 +546,7 @@ func (s *Server) mcpUpdateUser(sess mcpSession, in mcpUpdateUserIn) (*mcp.CallTo
 	setIf(&upd.Status, in.Status)
 	setIf(&upd.Lang, in.Lang)
 	setIf(&upd.Timezone, in.Timezone)
+	setIf(&upd.CustomMailTip, in.CustomMailTip)
 	setIf(&upd.POP3IMAP, in.POP3IMAP)
 	setIf(&upd.SMTP, in.SMTP)
 	setIf(&upd.ChgPasswd, in.ChgPasswd)

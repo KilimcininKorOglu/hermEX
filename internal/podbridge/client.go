@@ -170,9 +170,15 @@ func (c *Client) FetchRemotePublicCalendar(ctx context.Context, nodeID int, req 
 
 // GetMailTips retrieves the active OOF tip for a remote recipient.
 func (c *Client) GetMailTips(ctx context.Context, nodeID int, target string, now int64) (string, error) {
+	resp, err := c.GetMailTipsDetail(ctx, nodeID, target, now)
+	return resp.ActiveOOF, err
+}
+
+// GetMailTipsDetail retrieves OOF details and receive-quota fullness for a remote recipient.
+func (c *Client) GetMailTipsDetail(ctx context.Context, nodeID int, target string, now int64) (MailTipsResp, error) {
 	var resp MailTipsResp
 	err := c.postNodeJSON(ctx, nodeID, PathMailTips, MailTipsReq{Target: target, NowUnix: now}, &resp)
-	return resp.ActiveOOF, err
+	return resp, err
 }
 
 // GetPhoto fetches PrUserPhoto bytes from a remote user's pod.

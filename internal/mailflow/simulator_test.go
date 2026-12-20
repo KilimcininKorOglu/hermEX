@@ -341,3 +341,56 @@ func simHasRoutingMatrixFolder(res SimulateResponse, wantFolder string) bool {
 	}
 	return false
 }
+
+func TestSimulateModeratedMList(t *testing.T) {
+	db := openMailFlowTestDB(t)
+	d := directory.NewSQL(db)
+	if err := d.EnsureSchema(); err != nil {
+		t.Fatal(err)
+	}
+	resetMailFlowDB(t, db)
+	seedMailFlowWorld(t, d)
+	if _, err := d.CreateMList("modlist@flow.test", directory.MListTypeNormal, 0); err != nil {
+		t.Fatalf("CreateMList: %v", err)
+	}
+	if ok, err := d.SetMembers("modlist@flow.test", []string{"alice@flow.test"}); err != nil || !ok {
+		t.Fatalf("SetMembers: ok=%t err=%v", ok, err)
+	}
+	if ok, err := d.SetMListModeration("modlist@flow.test", true, []string{"owner@flow.test"}); err != nil || !ok {
+		t.Fatalf("SetMListModeration: ok=%t err=%v", ok, err)
+	}
+	deps := Deps{
+		Dir:         d,
+		Hostname:    "mail.flow.test",
+		LoadSARules: func() (*antispam.SARuleSet, string, error) { return antispam.EmbeddedRules(), "embedded", nil },
+		OpenStore:   objectstore.OpenExisting,
+		Now:         func() time.Time { return time.Unix(1700000000, 0).UTC() },
+	}
+	res, err := Simulate(context.Background(), deps, SimulateRequest{
+		From: "sender@outside.example", Recipients: []string{"modlist@flow.test"}, Subject: "Hello", Body: "Body",
+	})
+	if err != nil {
+		t.Fatalf("Simulate moderated list: %v", err)
+	}
+	if !simHasModeratedRoute(res) {
+		t.Fatalf("expected moderated=true on routing step: %+v", res.Steps)
+	}
+}
+
+func simHasModeratedRoute(res SimulateResponse) bool {
+	for i := range res.Steps {
+		if res.Steps[i].Stage != "routing" || res.Steps[i].Details == nil {
+			continue
+		}
+		routes, ok := res.Steps[i].Details["routes"].([]map[string]any)
+		if !ok {
+			continue
+		}
+		for j := range routes {
+			if mod, mOk := routes[j]["moderated"].(bool); mOk && mod {
+				return true
+			}
+		}
+	}
+	return false
+}

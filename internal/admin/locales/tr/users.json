@@ -73,6 +73,8 @@
     "typeEquipment": "Ekipman",
     "language": "Dil",
     "timezone": "Saat dilimi",
+    "customMailTip": "Özel MailTip",
+    "customMailTipPlaceholder": "Gönderenlere ileti yazarken gösterilecek isteğe bağlı uyarı",
     "homeserver": "Ana sunucu",
     "allowPOP3IMAP": "POP3/IMAP girişlerine izin ver",
     "allowSMTP": "SMTP ile göndermeye izin ver",

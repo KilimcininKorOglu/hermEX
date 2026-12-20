@@ -388,10 +388,10 @@ func TestCLIIntegrationUserAndQuarantineLifecycle(t *testing.T) {
 }
 
 func verifyUserUpdatesAndShow(t *testing.T, env *cliTestEnv) {
-	env.capture(runUpdateUser, "update-user", "alice@clitest.test", "--lang=tr", "--sieve=off", "--jmap=on")
+	env.capture(runUpdateUser, "update-user", "alice@clitest.test", "--lang=tr", "--sieve=off", "--jmap=on", "--custom-mail-tip=Check wiki first")
 	uAfter, uFound, uErr := env.dir.GetUser("alice@clitest.test")
-	if uErr != nil || !uFound || uAfter.Sieve || !uAfter.JMAP {
-		t.Fatalf("update-user sieve/jmap = (%+v, found=%t, err=%v)", uAfter, uFound, uErr)
+	if uErr != nil || !uFound || uAfter.Sieve || !uAfter.JMAP || uAfter.CustomMailTip != "Check wiki first" {
+		t.Fatalf("update-user sieve/jmap/tip = (%+v, found=%t, err=%v)", uAfter, uFound, uErr)
 	}
 	env.capture(runUpdateUser, "update-user", "alice@clitest.test", "--name=")
 	props, pErr := env.dir.GetUserProperties("alice@clitest.test")
@@ -442,6 +442,10 @@ func TestCLIIntegrationMListAndLDAP(t *testing.T) {
 	}
 	mlOut := env.capture(runShowMList, "show-mlist", "team@clitest.test")
 	assertContainsAll(t, "show-mlist", mlOut, "Core Team", "normal / domain", "LDAP Mastered:")
+	env.capture(runSetMListMailTip, "set-mlist-mailtip", "team@clitest.test", "Moderated list")
+	env.capture(runSetMListModeration, "set-mlist-moderation", "team@clitest.test", "on", "alice@clitest.test")
+	mlOut2 := env.capture(runShowMList, "show-mlist", "team@clitest.test")
+	assertContainsAll(t, "show-mlist updated", mlOut2, "Moderation:        true", "alice@clitest.test", "Moderated list")
 
 	verifyLDAPConnectionAndBindingPreserve(t, env)
 }

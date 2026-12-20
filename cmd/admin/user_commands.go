@@ -42,7 +42,7 @@ var userCommands = []command{
 	{
 		name:    "update-user",
 		args:    "<email> [options]...",
-		note:    "update user: --name, --status, --lang, --timezone, --web, --eas, --dav, --smtp, --pop3-imap",
+		note:    "update user: --name, --status, --lang, --timezone, --custom-mail-tip, --web, --eas, --dav, --sieve, --jmap, --smtp, --pop3-imap",
 		minArgs: 2, maxArgs: 0,
 		run: runUpdateUser,
 	},
@@ -236,6 +236,9 @@ func runShowUser(c *cmdContext) {
 	outf("Maildir:          %s\n", u.Maildir)
 	outf("LDAP Mastered:    %t\n", u.LDAP)
 	outf("Must Chg Passwd:  %t\n", u.MustChangePassword)
+	if u.CustomMailTip != "" {
+		outf("Custom MailTip:   %s\n", u.CustomMailTip)
+	}
 	outf("Services:         web=%t eas=%t dav=%t sieve=%t jmap=%t smtp=%t pop3-imap=%t chgpasswd=%t\n",
 		u.Web, u.EAS, u.DAV, u.Sieve, u.JMAP, u.SMTP, u.POP3IMAP, u.ChgPasswd)
 	showUserExtended(c, u)
@@ -372,22 +375,23 @@ func runDeleteUser(c *cmdContext) {
 }
 
 type userUpdateOpts struct {
-	displayName *string
-	givenName   *string
-	surname     *string
-	status      *int
-	lang        *string
-	timezone    *string
-	displayType *int
-	homeserver  *int
-	pop3IMAP    *bool
-	smtp        *bool
-	chgPasswd   *bool
-	web         *bool
-	eas         *bool
-	dav         *bool
-	sieve       *bool
-	jmap        *bool
+	displayName   *string
+	givenName     *string
+	surname       *string
+	status        *int
+	lang          *string
+	timezone      *string
+	customMailTip *string
+	displayType   *int
+	homeserver    *int
+	pop3IMAP      *bool
+	smtp          *bool
+	chgPasswd     *bool
+	web           *bool
+	eas           *bool
+	dav           *bool
+	sieve         *bool
+	jmap          *bool
 }
 
 func parseOnOffFlag(val string) (*bool, error) {
@@ -446,6 +450,10 @@ func parseUserFlag(arg string, opts *userUpdateOpts) error {
 	}
 	if val, ok := strings.CutPrefix(arg, "--timezone="); ok {
 		opts.timezone = &val
+		return nil
+	}
+	if val, ok := strings.CutPrefix(arg, "--custom-mail-tip="); ok {
+		opts.customMailTip = &val
 		return nil
 	}
 	if handled, err := parseUserIntFlag(arg, opts); handled || err != nil {
@@ -582,30 +590,31 @@ func (o userUpdateOpts) hasAny() bool {
 }
 
 func (o userUpdateOpts) hasDirectoryFields() bool {
-	return o.status != nil || o.lang != nil || o.timezone != nil ||
+	return o.status != nil || o.lang != nil || o.timezone != nil || o.customMailTip != nil ||
 		o.displayType != nil || o.homeserver != nil || o.hasServiceFields()
 }
 
 func (o userUpdateOpts) hasServiceFields() bool {
 	return o.pop3IMAP != nil || o.smtp != nil || o.chgPasswd != nil ||
-		o.web != nil || o.eas != nil || o.dav != nil
+		o.web != nil || o.eas != nil || o.dav != nil || o.sieve != nil || o.jmap != nil
 }
 
 func mergeUserUpdate(u directory.UserDetail, o userUpdateOpts) directory.UserUpdate {
 	upd := directory.UserUpdate{
-		Status:      u.Status,
-		Lang:        u.Lang,
-		Timezone:    u.Timezone,
-		DisplayType: u.DisplayType,
-		Homeserver:  u.Homeserver,
-		POP3IMAP:    u.POP3IMAP,
-		SMTP:        u.SMTP,
-		ChgPasswd:   u.ChgPasswd,
-		Web:         u.Web,
-		EAS:         u.EAS,
-		DAV:         u.DAV,
-		Sieve:       u.Sieve,
-		JMAP:        u.JMAP,
+		Status:        u.Status,
+		Lang:          u.Lang,
+		Timezone:      u.Timezone,
+		CustomMailTip: u.CustomMailTip,
+		DisplayType:   u.DisplayType,
+		Homeserver:    u.Homeserver,
+		POP3IMAP:      u.POP3IMAP,
+		SMTP:          u.SMTP,
+		ChgPasswd:     u.ChgPasswd,
+		Web:           u.Web,
+		EAS:           u.EAS,
+		DAV:           u.DAV,
+		Sieve:         u.Sieve,
+		JMAP:          u.JMAP,
 	}
 	if o.status != nil {
 		upd.Status = *o.status
@@ -615,6 +624,9 @@ func mergeUserUpdate(u directory.UserDetail, o userUpdateOpts) directory.UserUpd
 	}
 	if o.timezone != nil {
 		upd.Timezone = *o.timezone
+	}
+	if o.customMailTip != nil {
+		upd.CustomMailTip = *o.customMailTip
 	}
 	if o.displayType != nil {
 		upd.DisplayType = *o.displayType

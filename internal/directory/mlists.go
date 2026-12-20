@@ -53,6 +53,12 @@ type MListInfo struct {
 	LDAPMastered bool
 	// DynamicFilter holds the parsed membership criteria when ListType == MListTypeDynamic.
 	DynamicFilter *DynamicGroupFilter `json:"dynamic_filter,omitempty"`
+	// CustomMailTip is the compose-time tip stored on the list's users row.
+	CustomMailTip string `json:"custom_mail_tip,omitempty"`
+	// ModerationEnabled holds messages sent to the list in the moderation queue.
+	ModerationEnabled bool `json:"moderation_enabled"`
+	// Moderators names the addresses allowed to approve (or bypass) moderated list mail.
+	Moderators []string `json:"moderators,omitempty"`
 }
 
 // addrDomain returns the domain part of an address, or "" when there is no '@'.
@@ -389,13 +395,18 @@ func (d *SQLDirectory) DeleteMList(listname string) (removed bool, err error) {
 // ListMLists returns every distribution list, ordered by address, for the admin
 // API.
 func (d *SQLDirectory) ListMLists() ([]MListInfo, error) {
-	return d.queryMLists(`SELECT id, listname, list_type, list_privilege, COALESCE(owner, ''), (externid IS NOT NULL), dynamic_filter FROM mlists ORDER BY listname`)
+	return d.queryMLists(`SELECT m.id, m.listname, m.list_type, m.list_privilege, COALESCE(m.owner, ''), (m.externid IS NOT NULL), m.dynamic_filter, COALESCE(u.custom_mail_tip, ''), m.moderation_enabled, m.moderators_json
+	                        FROM mlists m LEFT JOIN users u ON u.username = m.listname
+	                       ORDER BY m.listname`)
 }
 
 // ListMListsInDomain returns one domain's distribution lists, ordered by address,
 // for the per-domain admin views.
 func (d *SQLDirectory) ListMListsInDomain(domainID int64) ([]MListInfo, error) {
-	return d.queryMLists(`SELECT id, listname, list_type, list_privilege, COALESCE(owner, ''), (externid IS NOT NULL), dynamic_filter FROM mlists WHERE domain_id = ? ORDER BY listname`, domainID)
+	return d.queryMLists(`SELECT m.id, m.listname, m.list_type, m.list_privilege, COALESCE(m.owner, ''), (m.externid IS NOT NULL), m.dynamic_filter, COALESCE(u.custom_mail_tip, ''), m.moderation_enabled, m.moderators_json
+	                        FROM mlists m LEFT JOIN users u ON u.username = m.listname
+	                       WHERE m.domain_id = ?
+	                       ORDER BY m.listname`, domainID)
 }
 
 // ListMListsOwnedBy returns the distribution lists a user owns (by the managedBy
@@ -405,7 +416,10 @@ func (d *SQLDirectory) ListMListsOwnedBy(owner string) ([]MListInfo, error) {
 	if owner == "" {
 		return nil, nil
 	}
-	return d.queryMLists(`SELECT id, listname, list_type, list_privilege, COALESCE(owner, ''), (externid IS NOT NULL), dynamic_filter FROM mlists WHERE owner = ? ORDER BY listname`, owner)
+	return d.queryMLists(`SELECT m.id, m.listname, m.list_type, m.list_privilege, COALESCE(m.owner, ''), (m.externid IS NOT NULL), m.dynamic_filter, COALESCE(u.custom_mail_tip, ''), m.moderation_enabled, m.moderators_json
+	                        FROM mlists m LEFT JOIN users u ON u.username = m.listname
+	                       WHERE m.owner = ?
+	                       ORDER BY m.listname`, owner)
 }
 
 func (d *SQLDirectory) queryMLists(query string, args ...any) (out []MListInfo, err error) {
@@ -416,9 +430,16 @@ func (d *SQLDirectory) queryMLists(query string, args ...any) (out []MListInfo, 
 	defer closeRows(rows, &err)
 	for rows.Next() {
 		var m MListInfo
-		var dynRaw sql.NullString
-		if err := rows.Scan(&m.ID, &m.Listname, &m.ListType, &m.ListPriv, &m.Owner, &m.LDAPMastered, &dynRaw); err != nil {
+		var dynRaw, modRaw sql.NullString
+		var modEnabled int
+		if err := rows.Scan(&m.ID, &m.Listname, &m.ListType, &m.ListPriv, &m.Owner, &m.LDAPMastered, &dynRaw, &m.CustomMailTip, &modEnabled, &modRaw); err != nil {
 			return nil, err
+		}
+		m.ModerationEnabled = modEnabled != 0
+		if mods, mErr := unmarshalModeratorsJSON(modRaw); mErr != nil {
+			return nil, mErr
+		} else {
+			m.Moderators = mods
 		}
 		if f, fErr := unmarshalDynamicFilter(dynRaw); fErr != nil {
 			return nil, fErr

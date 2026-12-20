@@ -73,6 +73,8 @@
     "typeEquipment": "Equipment",
     "language": "Language",
     "timezone": "Timezone",
+    "customMailTip": "Custom MailTip",
+    "customMailTipPlaceholder": "Optional message shown to senders while composing",
     "homeserver": "Homeserver",
     "allowPOP3IMAP": "Allow POP3/IMAP logins",
     "allowSMTP": "Allow SMTP sending",

@@ -185,3 +185,42 @@ func TestUIMListComputedListRejectedAndFormHidden(t *testing.T) {
 		t.Errorf("computed list refusal missing clear notice:\n%s", putBody)
 	}
 }
+
+func TestUIMListMailTipAndModeration(t *testing.T) {
+	d := &fakeDir{
+		authOK: true, uid: 7, roles: []directory.AdminRole{{Role: directory.AdminSystem}},
+		mlists:  []directory.MListInfo{{Listname: "team@hermex.test", ListType: 0, ListPriv: 0}},
+		domains: []directory.DomainInfo{{ID: 1, Name: "hermex.test"}},
+	}
+	ts := adminServer(t, d)
+	session, csrf := loginCookies(t, ts)
+
+	wantStatus(t, htmxPUT(t, ts, "/admin/ui/mlists/team@hermex.test/mailtip", session, csrf,
+		url.Values{"custom_mail_tip": {"Use ticket queue"}}), http.StatusOK, "ui set mailtip")
+	wantStatus(t, htmxPUT(t, ts, "/admin/ui/mlists/team@hermex.test/moderation", session, csrf,
+		url.Values{"moderation_enabled": {"1"}, "moderators": {"alice@hermex.test\nbob@hermex.test"}}), http.StatusOK, "ui set moderation")
+	if d.mlists[0].CustomMailTip != "Use ticket queue" || !d.mlists[0].ModerationEnabled || len(d.mlists[0].Moderators) != 2 {
+		t.Fatalf("unexpected mlist after UI updates: %+v", d.mlists[0])
+	}
+	detail := wantBody(t, authedGET(t, ts, "/admin/ui/mlists/team@hermex.test", session), http.StatusOK, "detail after moderation")
+	if !strings.Contains(detail, "Use ticket queue") || !strings.Contains(detail, "alice@hermex.test") {
+		t.Errorf("detail page missing mailtip or moderator:\n%s", detail)
+	}
+}
+
+func TestRESTMListMailTipAndModerationAuth(t *testing.T) {
+	d := &fakeDir{
+		authOK: true, uid: 7, perms: []directory.Permission{{Name: directory.PermDomainAdmin, Params: "1"}},
+		mlists:  []directory.MListInfo{{Listname: "team@hermex.test", ListType: 0, ListPriv: 0}},
+		domains: []directory.DomainInfo{{ID: 1, Name: "hermex.test"}, {ID: 2, Name: "other.test"}},
+	}
+	ts := adminServer(t, d)
+	session, csrf := loginCookies(t, ts)
+
+	wantStatus(t, authedPUT(t, ts, "/admin/mlists/team@other.test/mailtip", session, csrf, `{"custom_mail_tip":"nope"}`), http.StatusForbidden, "cross-domain mailtip")
+	wantStatus(t, authedPUT(t, ts, "/admin/mlists/team@hermex.test/mailtip", session, csrf, `{"custom_mail_tip":"team tip"}`), http.StatusNoContent, "rest mailtip")
+	wantStatus(t, authedPUT(t, ts, "/admin/mlists/team@hermex.test/moderation", session, csrf, `{"enabled":true,"moderators":["alice@hermex.test"]}`), http.StatusNoContent, "rest moderation")
+	if d.mlists[0].CustomMailTip != "team tip" || !d.mlists[0].ModerationEnabled {
+		t.Fatalf("unexpected mlist after REST updates: %+v", d.mlists[0])
+	}
+}

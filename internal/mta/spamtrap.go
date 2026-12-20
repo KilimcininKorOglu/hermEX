@@ -169,7 +169,7 @@ type spamTrapContext struct {
 }
 
 func (s *session) hasRealTargets() bool {
-	return len(s.targets) > 0 || len(s.relayTargets) > 0 || len(s.forwards) > 0 || len(s.inboundVirtual) > 0 || s.matrixDropped
+	return len(s.targets) > 0 || len(s.relayTargets) > 0 || len(s.forwards) > 0 || len(s.inboundVirtual) > 0 || s.matrixDropped || len(s.moderatedLists) > 0
 }
 
 func (s *session) handleSpamTrapData(raw []byte, received time.Time) (shortCircuit bool, retErr error) {

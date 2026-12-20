@@ -1498,6 +1498,7 @@ type UserDetail struct {
 	RetentionPolicyID    int64
 	RetentionHold        bool
 	RetentionHoldComment string
+	CustomMailTip        string `json:"custom_mail_tip,omitempty"`
 }
 
 // GetUser returns one user's administrative record, ok=false when no user has
@@ -1513,11 +1514,11 @@ func (d *SQLDirectory) GetUser(username string) (UserDetail, bool, error) {
 	err := d.db.QueryRow(
 		`SELECT id, username, domain_id, address_status, lang, timezone, privilege_bits, display_type, homeserver, maildir, externid, must_change_password,
 		        archive_enabled, archive_guid, archive_maildir, archive_name, archive_quota_kb,
-		        retention_policy_id, retention_hold, retention_hold_comment
+		        retention_policy_id, retention_hold, retention_hold_comment, custom_mail_tip
 		   FROM users WHERE username = ?`, username).
 		Scan(&u.ID, &u.Username, &u.DomainID, &addrStatus, &u.Lang, &u.Timezone, &priv, &u.DisplayType, &u.Homeserver, &u.Maildir, &externid, &mustChange,
 			&archEnabled, &u.ArchiveGUID, &u.ArchiveMaildir, &u.ArchiveName, &u.ArchiveQuotaKB,
-			&retPolicyID, &retHold, &u.RetentionHoldComment)
+			&retPolicyID, &retHold, &u.RetentionHoldComment, &u.CustomMailTip)
 	if errors.Is(err, sql.ErrNoRows) {
 		return UserDetail{}, false, nil
 	}
@@ -1632,19 +1633,20 @@ func (d *SQLDirectory) Privileges(user string) (ServicePrivileges, bool) {
 // (username, domain, maildir, externid) are not editable here. Updating replaces
 // the whole subset.
 type UserUpdate struct {
-	Status      int
-	Lang        string
-	Timezone    string
-	DisplayType int
-	Homeserver  int
-	POP3IMAP    bool
-	SMTP        bool
-	ChgPasswd   bool
-	Web         bool
-	EAS         bool
-	DAV         bool
-	Sieve       bool
-	JMAP        bool
+	Status        int
+	Lang          string
+	Timezone      string
+	DisplayType   int
+	Homeserver    int
+	POP3IMAP      bool
+	SMTP          bool
+	ChgPasswd     bool
+	Web           bool
+	EAS           bool
+	DAV           bool
+	Sieve         bool
+	JMAP          bool
+	CustomMailTip string
 }
 
 // UpdateUser writes the editable subset of a user's record, reporting whether the
@@ -1659,8 +1661,12 @@ func (d *SQLDirectory) UpdateUser(username string, u UserUpdate) (bool, error) {
 	if u.Homeserver < 0 || u.Homeserver > 255 { // users.homeserver is TINYINT UNSIGNED
 		return false, fmt.Errorf("directory: home server %d is outside 0..255", u.Homeserver)
 	}
+	tip, err := ValidateCustomMailTip(u.CustomMailTip)
+	if err != nil {
+		return false, err
+	}
 	var id, domID int64
-	err := d.db.QueryRow(`SELECT id, domain_id FROM users WHERE username = ?`, username).Scan(&id, &domID)
+	err = d.db.QueryRow(`SELECT id, domain_id FROM users WHERE username = ?`, username).Scan(&id, &domID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -1671,10 +1677,11 @@ func (d *SQLDirectory) UpdateUser(username string, u UserUpdate) (bool, error) {
 		`UPDATE users SET
 		   address_status = (address_status & 0x30) | ?,
 		   lang = ?, timezone = ?, display_type = ?, homeserver = ?,
-		   privilege_bits = (privilege_bits & ?) | ?
+		   privilege_bits = (privilege_bits & ?) | ?,
+		   custom_mail_tip = ?
 		 WHERE username = ?`,
 		u.Status&0x0F, u.Lang, u.Timezone, u.DisplayType, u.Homeserver,
-		^uint64(managedPrivileges), privilegeBitsFor(u), username)
+		^uint64(managedPrivileges), privilegeBitsFor(u), tip, username)
 	if err == nil {
 		d.EmitWebhookEvent(WebhookEvent{
 			EventType:  WebhookEventDirectoryUserUpdated,

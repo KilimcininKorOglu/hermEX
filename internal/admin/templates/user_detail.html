@@ -46,6 +46,7 @@
 </select></label>
 <label>{{t "userDetail.language"}} <input type="text" name="lang" value="{{.User.Lang}}" placeholder="en_US"></label>
 <label>{{t "userDetail.timezone"}} <input type="text" name="timezone" value="{{.User.Timezone}}" placeholder="Europe/Istanbul"></label>
+<label>{{t "userDetail.customMailTip"}} <textarea name="custom_mail_tip" rows="2" maxlength="1750" placeholder="{{t "userDetail.customMailTipPlaceholder"}}">{{.User.CustomMailTip}}</textarea></label>
 <label>{{t "userDetail.homeserver"}}
 {{if .Servers}}<select name="homeserver">
 {{range .Servers}}<option value="{{.ID}}"{{if eq .ID $.User.Homeserver}} selected{{end}}>#{{.ID}} - {{.Name}}{{if .Hostname}} ({{.Hostname}}){{end}}</option>

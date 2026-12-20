@@ -446,7 +446,20 @@
     "previewFailed": "Could not preview dynamic group members.",
     "liveMembers": "Live members",
     "noComputedMembers": "No matching members.",
-    "ldapMastered": "This list is synced from the directory and cannot be edited here."
+    "ldapMastered": "This list is synced from the directory and cannot be edited here.",
+    "mailTipTitle": "Custom MailTip",
+    "mailTipDesc": "Shown to senders while composing a message to this list.",
+    "mailTip": "MailTip text",
+    "mailTipPlaceholder": "Optional notice displayed to senders",
+    "saveMailTip": "Save MailTip",
+    "whatMailTip": "MailTip",
+    "moderationTitle": "Moderation",
+    "moderationDesc": "Hold incoming list messages in the moderation queue unless sent by a moderator.",
+    "moderationEnabled": "Require moderator approval for messages to this list",
+    "moderators": "Moderators (one address per line, defaults to owner or domain admins)",
+    "saveModeration": "Save moderation",
+    "whatModeration": "moderation",
+    "moderatedBadge": "Moderated"
   },
   "contacts": {
     "title": "Contacts",

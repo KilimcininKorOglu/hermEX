@@ -14,6 +14,7 @@ type resolvedRecipient struct {
 	Kind         string
 	AliasFrom    string
 	DynamicGroup bool
+	Moderated    bool
 	RoutingRule  string
 	TargetFolder string
 	LocalTargets []localTarget
@@ -41,6 +42,7 @@ func (s *simState) runRoutingStep() {
 			"kind":          rr.Kind,
 			"alias_from":    rr.AliasFrom,
 			"dynamic_group": rr.DynamicGroup,
+			"moderated":     rr.Moderated,
 			"routing_rule":  rr.RoutingRule,
 			"target_folder": rr.TargetFolder,
 			"local_count":   len(rr.LocalTargets),
@@ -200,10 +202,38 @@ func (s *simState) tryResolveMList(rr *resolvedRecipient, addr, lookup string, d
 	if rr.DynamicGroup {
 		rr.Kind = "dynamic_group"
 	}
+	s.checkSimulatedListModeration(rr, addr)
 	for i := range members {
 		s.appendExpandedMember(rr, members[i])
 	}
 	return true
+}
+
+type mlistModerationReader interface {
+	GetMListModeration(listAddr string) (directory.MListModerationInfo, bool, error)
+}
+
+func (s *simState) checkSimulatedListModeration(rr *resolvedRecipient, addr string) {
+	mr, ok := s.deps.Dir.(mlistModerationReader)
+	if !ok {
+		return
+	}
+	info, found, err := mr.GetMListModeration(addr)
+	if err != nil || !found || !info.Enabled {
+		return
+	}
+	sender := strings.ToLower(strings.TrimSpace(s.msg.Sender))
+	if len(info.Moderators) > 0 {
+		for i := range info.Moderators {
+			if strings.EqualFold(info.Moderators[i], sender) {
+				return
+			}
+		}
+	} else if info.Owner != "" && strings.EqualFold(info.Owner, sender) {
+		return
+	}
+	rr.Moderated = true
+	rr.Notes = append(rr.Notes, "distribution list moderation enabled")
 }
 
 func (s *simState) appendExpandedMember(rr *resolvedRecipient, member string) {

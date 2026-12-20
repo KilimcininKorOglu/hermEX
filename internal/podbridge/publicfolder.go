@@ -127,12 +127,16 @@ func (h *Handler) handleMailTips(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer h.closeLogged(st, "podbridge.mailtips.close", req.Target)
-	oof, err := st.GetOOFSettings()
-	if err != nil || !oof.OOFActive(req.NowUnix) {
-		writeJSONResp(w, MailTipsResp{})
-		return
+	var resp MailTipsResp
+	if oof, err := st.GetOOFSettings(); err == nil && oof.OOFActive(req.NowUnix) {
+		resp.ActiveOOF = oof.InternalReply
+		resp.OOFStart = oof.Start
+		resp.OOFEnd = oof.End
 	}
-	writeJSONResp(w, MailTipsResp{ActiveOOF: oof.InternalReply})
+	if full, err := st.OverReceiveQuota(); err == nil && full {
+		resp.MailboxFull = true
+	}
+	writeJSONResp(w, resp)
 }
 
 func (h *Handler) handlePhoto(w http.ResponseWriter, r *http.Request) {

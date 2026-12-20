@@ -156,6 +156,7 @@ type session struct {
 	matrixWebhooks  map[string][]int64
 	matrixDropped   bool
 	matrixRelayPrio *int
+	moderatedLists  []moderatedListHold
 }
 
 // addForward adds an external recipient a local domain relays this message to.
@@ -449,6 +450,10 @@ func (s *session) Rcpt(to string, params smtp.RcptParams) error {
 		if isList {
 			if res != directory.MListOK {
 				return &smtp.PermError{Message: fmt.Sprintf("5.7.1 posting to list <%s> is not permitted", to)}
+			}
+			if info, hold := lookupActiveListModeration(s.accounts, s.from, to); hold {
+				s.moderatedLists = append(s.moderatedLists, moderatedListHold{info: info, members: leaves})
+				return nil
 			}
 			// Expanded members inherit the list recipient's NOTIFY (so NOTIFY=NEVER
 			// on a list post suppresses every member's bounce) but not its ORCPT,
@@ -779,6 +784,9 @@ func (s *session) deliverAcceptedSession(raw []byte, sc scoring, avInfo sieve.Vi
 	relayRaw, sigErr := applySessionCentralSignatures(s.accounts, s.authUser, s.from, &sc, raw, len(s.targets) > 0, len(s.relayTargets) > 0, received)
 	if sigErr != nil {
 		return &smtp.PermError{Message: "5.7.1 " + sigErr.Error()}
+	}
+	if err := s.holdSessionModeratedLists(sc.original, received); err != nil {
+		return err
 	}
 	if err := s.deliverTargets(sc, avInfo, received); err != nil {
 		return err
@@ -1216,6 +1224,7 @@ func (s *session) Reset() {
 	s.matrixWebhooks = nil
 	s.matrixDropped = false
 	s.matrixRelayPrio = nil
+	s.moderatedLists = nil
 }
 func (s *session) Logout() error { return nil }
 
@@ -1578,9 +1587,16 @@ func deliverAndRelayWithDLP(accounts directory.Accounts, spool *relay.Spool, fro
 	}
 	// A distribution-list recipient expands to its members before delivery; a list
 	// whose posting privilege refuses this sender is reported as undeliverable.
+	normalRcpts, done, modErr := holdSubmissionModeratedLists(accounts, spool, from, recipients, raw, received)
+	if modErr != nil {
+		return deliverResult{unresolved: normalRcpts}, modErr
+	}
+	if done {
+		return deliverResult{localRaw: raw}, nil
+	}
 	expandedFrom := map[string]string{}
 	forwardedFrom := map[string]string{}
-	leaves, refused := expandRecipientListWithLineage(accounts, from, recipients, expandedFrom)
+	leaves, refused := expandRecipientListWithLineage(accounts, from, normalRcpts, expandedFrom)
 	// A recipient with a mail-forward directive routes a copy to its destination; a
 	// Redirect also drops the local copy. Destinations join the delivery set and flow
 	// through the same local-then-relay path below, so a destination in a foreign
@@ -1596,7 +1612,10 @@ func deliverAndRelayWithDLP(accounts directory.Accounts, spool *relay.Spool, fro
 	if dlpHandled {
 		return deliverResult{unresolved: refused, localRaw: raw}, nil
 	}
-	raw = nextRaw
+	return finishSubmissionDelivery(accounts, spool, from, envelope, leaves, refused, expandedFrom, forwardedFrom, nextRaw, received, traceIDs)
+}
+
+func finishSubmissionDelivery(accounts directory.Accounts, spool *relay.Spool, from, envelope string, leaves, refused []string, expandedFrom, forwardedFrom map[string]string, raw []byte, received time.Time, traceIDs map[string]string) (deliverResult, error) {
 	if handled, trRes, trErr := applySubmissionTransportRulesWithTrace(accounts, spool, from, envelope, leaves, refused, expandedFrom, forwardedFrom, raw, received, traceIDs); handled {
 		return trRes, trErr
 	}

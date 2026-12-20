@@ -446,7 +446,20 @@
     "previewFailed": "Dinamik grup üyeleri önizlenemedi.",
     "liveMembers": "Canlı üyeler",
     "noComputedMembers": "Eşleşen üye yok.",
-    "ldapMastered": "Bu liste dizinden senkronize ediliyor ve burada düzenlenemez."
+    "ldapMastered": "Bu liste dizinden senkronize ediliyor ve burada düzenlenemez.",
+    "mailTipTitle": "Özel MailTip",
+    "mailTipDesc": "Bu listeye ileti yazan gönderenlere gösterilir.",
+    "mailTip": "MailTip metni",
+    "mailTipPlaceholder": "Gönderenlere gösterilecek isteğe bağlı uyarı",
+    "saveMailTip": "MailTip kaydet",
+    "whatMailTip": "MailTip",
+    "moderationTitle": "Moderasyon",
+    "moderationDesc": "Bir moderatör tarafından gönderilmedikçe listeye gelen iletileri moderasyon kuyruğunda beklet.",
+    "moderationEnabled": "Bu listeye gelen iletiler için moderatör onayı iste",
+    "moderators": "Moderatörler (her satıra bir adres; boşsa sahip veya alan adı yöneticileri)",
+    "saveModeration": "Moderasyonu kaydet",
+    "whatModeration": "moderasyon",
+    "moderatedBadge": "Moderasyonlu"
   },
   "contacts": {
     "title": "Kişiler",

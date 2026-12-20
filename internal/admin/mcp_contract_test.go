@@ -916,7 +916,12 @@ func (e *contractEnv) runDirectoryToolContracts() {
 	e.callOK("set_mlist_members", map[string]any{"listname": "team@contract.test", "members": []string{"alice@contract.test"}})
 	e.callOK("set_mlist_senders", map[string]any{"listname": "team@contract.test", "senders": []string{"sys@contract.test"}})
 	e.callOK("set_mlist_owner", map[string]any{"listname": "team@contract.test", "owner": "sys@contract.test"})
+	e.callOK("set_mlist_mailtip", map[string]any{"listname": "team@contract.test", "custom_mail_tip": "Contract list tip"})
+	e.callOK("set_mlist_moderation", map[string]any{"listname": "team@contract.test", "enabled": true, "moderators": []string{"sys@contract.test"}})
 	popMList := e.callOK("show_mlist", map[string]any{"listname": "team@contract.test"})
+	if !strings.Contains(popMList, `"custom_mail_tip":"Contract list tip"`) || !strings.Contains(popMList, `"moderation_enabled":true`) {
+		e.t.Errorf("show_mlist missing mailtip/moderation: %s", popMList)
+	}
 	assertMListPopulated(e.t, popMList, "team@contract.test", "sys@contract.test", "alice@contract.test", "sys@contract.test")
 	callMustFailContaining(e.t, e.sess, "show_mlist", map[string]any{"listname": "missing@contract.test"}, "mailing list not found")
 	e.callOK("delete_mlist", map[string]any{"listname": "team@contract.test"})
@@ -2517,6 +2522,18 @@ func TestMCPDelegateAndMListComputedGuards(t *testing.T) {
 	callSessOK(t, sess, "set_user_photo", map[string]any{"email": "alice@contract.test", "content_base64": pngB64})
 	callSessOK(t, sess, "delete_user_photo", map[string]any{"email": "alice@contract.test"})
 	callMustFail(t, sess, "set_mlist_members", map[string]any{"listname": "all@contract.test", "members": []string{"alice@contract.test"}})
+	assertMCPMListMailTipAndModeration(t, sess)
+}
+
+func assertMCPMListMailTipAndModeration(t *testing.T, sess *mcp.ClientSession) {
+	t.Helper()
+	callSessOK(t, sess, "update_user", map[string]any{"email": "alice@contract.test", "custom_mail_tip": "MCP tip"})
+	callSessOK(t, sess, "set_mlist_mailtip", map[string]any{"listname": "all@contract.test", "custom_mail_tip": "All staff list"})
+	callSessOK(t, sess, "set_mlist_moderation", map[string]any{"listname": "all@contract.test", "enabled": true, "moderators": []string{"alice@contract.test"}})
+	shownList := callSessOK(t, sess, "show_mlist", map[string]any{"listname": "all@contract.test"})
+	if !strings.Contains(shownList, `"custom_mail_tip":"All staff list"`) || !strings.Contains(shownList, `"moderation_enabled":true`) {
+		t.Errorf("show_mlist missing mailtip/moderation: %s", shownList)
+	}
 }
 
 func (e *contractEnv) runObservabilityToolContracts() {

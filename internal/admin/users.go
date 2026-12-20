@@ -227,19 +227,20 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Status      *int    `json:"status"`
-		Lang        *string `json:"lang"`
-		Timezone    *string `json:"timezone"`
-		DisplayType *int    `json:"displayType"`
-		Homeserver  *int    `json:"homeserver"`
-		POP3IMAP    *bool   `json:"pop3_imap"`
-		SMTP        *bool   `json:"smtp"`
-		ChgPasswd   *bool   `json:"chgpasswd"`
-		Web         *bool   `json:"web"`
-		EAS         *bool   `json:"eas"`
-		DAV         *bool   `json:"dav"`
-		Sieve       *bool   `json:"sieve"`
-		JMAP        *bool   `json:"jmap"`
+		Status        *int    `json:"status"`
+		Lang          *string `json:"lang"`
+		Timezone      *string `json:"timezone"`
+		DisplayType   *int    `json:"displayType"`
+		Homeserver    *int    `json:"homeserver"`
+		POP3IMAP      *bool   `json:"pop3_imap"`
+		SMTP          *bool   `json:"smtp"`
+		ChgPasswd     *bool   `json:"chgpasswd"`
+		Web           *bool   `json:"web"`
+		EAS           *bool   `json:"eas"`
+		DAV           *bool   `json:"dav"`
+		Sieve         *bool   `json:"sieve"`
+		JMAP          *bool   `json:"jmap"`
+		CustomMailTip *string `json:"custom_mail_tip"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid request", http.StatusBadRequest)
@@ -250,7 +251,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		DisplayType: cur.DisplayType, Homeserver: cur.Homeserver,
 		POP3IMAP: cur.POP3IMAP, SMTP: cur.SMTP, ChgPasswd: cur.ChgPasswd,
 		Web: cur.Web, EAS: cur.EAS, DAV: cur.DAV,
-		Sieve: cur.Sieve, JMAP: cur.JMAP,
+		Sieve: cur.Sieve, JMAP: cur.JMAP, CustomMailTip: cur.CustomMailTip,
 	}
 	setIf(&upd.Status, req.Status)
 	setIf(&upd.Lang, req.Lang)
@@ -265,6 +266,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	setIf(&upd.DAV, req.DAV)
 	setIf(&upd.Sieve, req.Sieve)
 	setIf(&upd.JMAP, req.JMAP)
+	setIf(&upd.CustomMailTip, req.CustomMailTip)
 
 	found, err = s.dir.UpdateUser(r.PathValue("email"), upd)
 	if err != nil {

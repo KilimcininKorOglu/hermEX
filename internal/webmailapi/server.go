@@ -205,6 +205,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/mail/undo-send/pending", s.handleListPendingUndoSend)
 	mux.HandleFunc("POST /api/v1/mail/undo-send/send-now", s.handleMailUndoSendNow)
 	mux.HandleFunc("POST /api/v1/mail/dlp-check", s.handleMailDLPCheck)
+	mux.HandleFunc("POST /api/v1/mail/mailtips", s.handleMailTips)
 	mux.HandleFunc("POST /api/v1/mail/build", s.handleMailBuild)
 	mux.HandleFunc("POST /api/v1/mail/draft", s.handleMailDraft)
 	mux.HandleFunc("POST /api/v1/mail/flag", s.handleMailFlag)

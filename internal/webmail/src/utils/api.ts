@@ -2802,6 +2802,13 @@ class API {
     return this.post<DLPCheckResult>('/mail/dlp-check', mail)
   }
 
+  async getMailTips(sendingAs: string, recipients: string[]): Promise<MailTipsResponse> {
+    return this.post<MailTipsResponse>('/mail/mailtips', {
+      sending_as: sendingAs,
+      recipients,
+    })
+  }
+
   // listScheduled returns the caller's pending/failed "send later" messages.
   async listScheduled(): Promise<ScheduledMailItem[]> {
     const res = await this.get<{ scheduled: ScheduledMailItem[] }>('/scheduled')
@@ -4770,6 +4777,32 @@ export interface MobilePushDevice {
   has_encryption: boolean
   last_pushed_at: number
   last_error?: string
+}
+
+export interface MailTipOOF {
+  message: string
+  start?: number
+  end?: number
+}
+
+export interface MailTipItem {
+  email_address: string
+  routing_type: string
+  pending_mail_tips?: string[]
+  out_of_office?: MailTipOOF
+  mailbox_full?: boolean
+  custom_mail_tip?: string
+  total_member_count?: number
+  external_member_count?: number
+  max_message_size?: number
+  delivery_restricted?: boolean
+  is_moderated?: boolean
+  invalid_recipient?: boolean
+  scope?: number
+}
+
+export interface MailTipsResponse {
+  items: MailTipItem[]
 }
 
 export interface RegisterMobilePushPayload {

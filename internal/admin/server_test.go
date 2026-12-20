@@ -2420,6 +2420,35 @@ func (f *fakeDir) SetMListOwner(listname, owner string) (bool, error) {
 	f.setOwnerUser, f.setOwner = listname, owner
 	return !f.mlistMissing, nil
 }
+func (f *fakeDir) SetMListMailTip(listname, tip string) (bool, error) {
+	if f.createErr != nil {
+		return false, f.createErr
+	}
+	if f.mlistMissing {
+		return false, nil
+	}
+	for i := range f.mlists {
+		if strings.EqualFold(f.mlists[i].Listname, listname) {
+			f.mlists[i].CustomMailTip = tip
+		}
+	}
+	return true, nil
+}
+func (f *fakeDir) SetMListModeration(listname string, enabled bool, moderators []string) (bool, error) {
+	if f.createErr != nil {
+		return false, f.createErr
+	}
+	if f.mlistMissing {
+		return false, nil
+	}
+	for i := range f.mlists {
+		if strings.EqualFold(f.mlists[i].Listname, listname) {
+			f.mlists[i].ModerationEnabled = enabled
+			f.mlists[i].Moderators = moderators
+		}
+	}
+	return true, nil
+}
 func (f *fakeDir) ListContacts() ([]directory.ContactInfo, error) {
 	if err := f.readErrs["ListContacts"]; err != nil {
 		return nil, err

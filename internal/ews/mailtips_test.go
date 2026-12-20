@@ -137,3 +137,30 @@ func TestMailTipsRequiresAuthentication(t *testing.T) {
 	wantEq(t, "unauth GetMailTips HTTP status", resp.StatusCode, http.StatusUnauthorized)
 	wantNotContains(t, "unauth GetMailTips body", body, "Secret Bob OOF")
 }
+
+// TestMailTipsRequestedFilterAndInvalidToken verifies MS-OXWMT MailTipsRequested
+// filtering, InvalidRecipient/Scope defaults, and SOAP fault on unknown tokens.
+func TestMailTipsRequestedFilterAndInvalidToken(t *testing.T) {
+	ts, bobDir := oofTwoAccountServer(t)
+	seedOOF(t, bobDir, "Bob away")
+
+	filterReq := `<GetMailTips xmlns="` + nsMessages + `" xmlns:t="` + nsTypes + `">` +
+		`<SendingAs><t:EmailAddress>` + testUser + `</t:EmailAddress></SendingAs>` +
+		`<Recipients><t:Mailbox><t:EmailAddress>bob@hermex.test</t:EmailAddress><t:RoutingType>SMTP</t:RoutingType></t:Mailbox></Recipients>` +
+		`<MailTipsRequested>OutOfOfficeMessage</MailTipsRequested>` +
+		`</GetMailTips>`
+	resp, body := soapPost(t, ts, wrapRequest(filterReq), true)
+	wantEq(t, "filtered GetMailTips status", resp.StatusCode, http.StatusOK)
+	wantNotContains(t, "filtered omits MailboxFull", body, "<MailboxFull")
+	wantNotContains(t, "filtered omits Scope", body, "<Scope")
+
+	badReq := `<GetMailTips xmlns="` + nsMessages + `" xmlns:t="` + nsTypes + `">` +
+		`<SendingAs><t:EmailAddress>` + testUser + `</t:EmailAddress></SendingAs>` +
+		`<Recipients><t:Mailbox><t:EmailAddress>bob@hermex.test</t:EmailAddress></t:Mailbox></Recipients>` +
+		`<MailTipsRequested>NotARealTip</MailTipsRequested>` +
+		`</GetMailTips>`
+	_, badBody := soapPost(t, ts, wrapRequest(badReq), true)
+	if !strings.Contains(badBody, "ErrorInvalidRequest") {
+		t.Fatalf("expected ErrorInvalidRequest fault for unknown token, got %s", badBody)
+	}
+}

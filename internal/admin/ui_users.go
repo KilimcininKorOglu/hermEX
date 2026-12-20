@@ -689,19 +689,20 @@ func (s *Server) handleUIUserEdit(w http.ResponseWriter, r *http.Request) {
 	// A value that is not a number reads as -1, which the directory refuses: read as
 	// 0 it would reactivate a suspended account or turn a room into a mailbox.
 	found, err := s.dir.UpdateUser(r.PathValue("email"), directory.UserUpdate{
-		Status:      formInt(r, "status"),
-		Lang:        r.PostFormValue("lang"),
-		Timezone:    r.PostFormValue("timezone"),
-		DisplayType: formInt(r, "displayType"),
-		Homeserver:  formInt(r, "homeserver"),
-		POP3IMAP:    r.PostFormValue("pop3_imap") != "",
-		SMTP:        r.PostFormValue("smtp") != "",
-		ChgPasswd:   r.PostFormValue("chgpasswd") != "",
-		Web:         r.PostFormValue("web") != "",
-		EAS:         r.PostFormValue("eas") != "",
-		DAV:         r.PostFormValue("dav") != "",
-		Sieve:       r.PostFormValue("sieve") != "",
-		JMAP:        r.PostFormValue("jmap") != "",
+		Status:        formInt(r, "status"),
+		Lang:          r.PostFormValue("lang"),
+		Timezone:      r.PostFormValue("timezone"),
+		DisplayType:   formInt(r, "displayType"),
+		Homeserver:    formInt(r, "homeserver"),
+		POP3IMAP:      r.PostFormValue("pop3_imap") != "",
+		SMTP:          r.PostFormValue("smtp") != "",
+		ChgPasswd:     r.PostFormValue("chgpasswd") != "",
+		Web:           r.PostFormValue("web") != "",
+		EAS:           r.PostFormValue("eas") != "",
+		DAV:           r.PostFormValue("dav") != "",
+		Sieve:         r.PostFormValue("sieve") != "",
+		JMAP:          r.PostFormValue("jmap") != "",
+		CustomMailTip: r.PostFormValue("custom_mail_tip"),
 	})
 	data := map[string]any{}
 	switch {

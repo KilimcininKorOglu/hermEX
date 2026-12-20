@@ -88,6 +88,20 @@ var groupCommands = []command{
 		run: runSetMListOwner,
 	},
 	{
+		name:    "set-mlist-mailtip",
+		args:    "<email> <text|none>",
+		note:    "set or clear the custom MailTip of a distribution list",
+		minArgs: 3, maxArgs: 3,
+		run: runSetMListMailTip,
+	},
+	{
+		name:    "set-mlist-moderation",
+		args:    "<email> <on|off> [moderators]...",
+		note:    "enable or disable moderation on a distribution list",
+		minArgs: 3, maxArgs: 0,
+		run: runSetMListModeration,
+	},
+	{
 		name:    "delete-mlist",
 		args:    "<email>",
 		note:    "delete a distribution list",
@@ -429,6 +443,13 @@ func printMListDetails(dir *directory.SQLDirectory, info directory.MListInfo, me
 	outf("Type / Privilege:  %s / %s\n", mlistTypeLabelCLI(info.ListType), mlistPrivLabelCLI(info.ListPriv))
 	outf("Owner:             %s\n", info.Owner)
 	outf("LDAP Mastered:     %t\n", info.LDAPMastered)
+	outf("Moderation:        %t\n", info.ModerationEnabled)
+	if len(info.Moderators) > 0 {
+		outf("Moderators:        %s\n", strings.Join(info.Moderators, ", "))
+	}
+	if info.CustomMailTip != "" {
+		outf("Custom MailTip:    %s\n", info.CustomMailTip)
+	}
 	if info.DynamicFilter != nil {
 		if raw, err := json.Marshal(info.DynamicFilter); err == nil {
 			outf("Dynamic Filter:    %s\n", string(raw))
@@ -487,6 +508,39 @@ func runSetMListOwner(c *cmdContext) {
 		return
 	}
 	outf("owner for %s set to %s\n", email, owner)
+}
+
+func runSetMListMailTip(c *cmdContext) {
+	email := c.args[1]
+	tip := c.args[2]
+	if strings.EqualFold(tip, "none") {
+		tip = ""
+	}
+	existed, err := c.dir.SetMListMailTip(email, tip)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-mlist-mailtip: %v", err)
+	}
+	if !existed {
+		log.Fatalf("hermex-admin: set-mlist-mailtip: list %q not found", email)
+	}
+	outf("mail tip for %s updated\n", email)
+}
+
+func runSetMListModeration(c *cmdContext) {
+	email := c.args[1]
+	enabled, err := parseOnOffFlag(c.args[2])
+	if err != nil {
+		log.Fatalf("hermex-admin: set-mlist-moderation: %v", err)
+	}
+	mods := cleanDelegateList(c.args[3:])
+	existed, err := c.dir.SetMListModeration(email, *enabled, mods)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-mlist-moderation: %v", err)
+	}
+	if !existed {
+		log.Fatalf("hermex-admin: set-mlist-moderation: list %q not found", email)
+	}
+	outf("moderation for %s set to %t\n", email, *enabled)
 }
 
 func runDeleteMList(c *cmdContext) {

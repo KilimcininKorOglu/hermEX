@@ -214,9 +214,12 @@ type MailTipsReq struct {
 	NowUnix int64  `json:"now_unix"`
 }
 
-// MailTipsResp carries the active internal OOF reply message, if any.
+// MailTipsResp carries active OOF details and receive-quota fullness for a remote mailbox.
 type MailTipsResp struct {
-	ActiveOOF string `json:"active_oof,omitempty"`
+	ActiveOOF   string `json:"active_oof,omitempty"`
+	OOFStart    int64  `json:"oof_start,omitempty"`
+	OOFEnd      int64  `json:"oof_end,omitempty"`
+	MailboxFull bool   `json:"mailbox_full,omitempty"`
 }
 
 // TargetEmailReq addresses a single user mailbox by primary/alias email.

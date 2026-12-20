@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback, type ReactNode } from "react"
+import { useState, useRef, useEffect, useCallback, useMemo, type ReactNode } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import {
   ArrowLeft,
@@ -54,6 +54,7 @@ import {
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
 import api, { SenderIdentity, DiagnosticEntry, Contact as ContactType, MailAttachment, SignatureEntry, TemplateEntry, Mail as MailMessage, CalendarEvent, Task, Note, type CentralSignaturePreview, type DLPCheckResult, type SendMailResponse } from "@/utils/api"
+import { MailTipsBanner, useMailTips } from "@/components/mail-tips-banner"
 import { sanitizeHTML } from "@/utils/sanitize"
 import { canProceedWithDLP, needsDLPPrompt, summarizeDLPMatches } from "@/utils/dlpCheck"
 import { showUndoSendToast } from "@/utils/undoSendToast"
@@ -1113,6 +1114,15 @@ export function ComposePage() {
     return () => { cancelled = true }
   }, [previewDir, fromEmail])
   const attachments = useAttachments()
+  const allRecipientEmails = useMemo(
+    () => [...recipients.lists.to, ...recipients.lists.cc, ...recipients.lists.bcc].map((r) => r.email),
+    [recipients.lists.to, recipients.lists.cc, recipients.lists.bcc],
+  )
+  const mailTips = useMailTips(fromEmail, allRecipientEmails)
+  const totalAttachmentBytes = useMemo(
+    () => attachments.attachments.reduce((sum, a) => sum + (a.size ?? 0), 0),
+    [attachments.attachments],
+  )
   const pickers = usePickers(attachments.add)
   const options = useMailOptions()
   const drafts = useDraftSaving(content, recipients, senders.selected)
@@ -1244,6 +1254,7 @@ export function ComposePage() {
         </RecipientRow>
         {recipients.showCc && <RecipientRow field="cc" label={t("common.cc")} rec={recipients} />}
         {recipients.showBcc && <RecipientRow field="bcc" label={t("common.bcc")} rec={recipients} />}
+        <MailTipsBanner items={mailTips.items} signature={mailTips.signature} attachmentBytes={totalAttachmentBytes} />
         {diagnostics.show && diagnostics.diagnostics.length > 0 && (
           <DiagnosticsPanel entries={diagnostics.diagnostics} onClose={() => diagnostics.setShow(false)} />
         )}

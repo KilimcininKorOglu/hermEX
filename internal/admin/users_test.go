@@ -208,14 +208,14 @@ func TestAdminUpdateUser(t *testing.T) {
 	ts := adminServer(t, d)
 	session, csrf := loginCookies(t, ts)
 
-	body := `{"status":1,"lang":"de","timezone":"Europe/Berlin","displayType":7,"homeserver":2,"pop3_imap":true,"smtp":false}`
+	body := `{"status":1,"lang":"de","timezone":"Europe/Berlin","displayType":7,"homeserver":2,"pop3_imap":true,"smtp":false,"custom_mail_tip":"Replies in 48h"}`
 	resp := authedPUT(t, ts, "/admin/users/alice@hermex.test", session, csrf, body)
 	wantStatus(t, resp, http.StatusNoContent, "update user")
 	if d.updatedUser != "alice@hermex.test" {
 		t.Errorf("UpdateUser called for %q, want alice@hermex.test", d.updatedUser)
 	}
 	if d.updateUser.Status != 1 || d.updateUser.Lang != "de" || d.updateUser.DisplayType != 7 ||
-		d.updateUser.Homeserver != 2 || !d.updateUser.POP3IMAP || d.updateUser.SMTP {
+		d.updateUser.Homeserver != 2 || !d.updateUser.POP3IMAP || d.updateUser.SMTP || d.updateUser.CustomMailTip != "Replies in 48h" {
 		t.Errorf("update payload = %+v, want the submitted fields", d.updateUser)
 	}
 }
