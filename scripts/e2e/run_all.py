@@ -61,6 +61,7 @@ ALL_SUITES = (
     "workspaces",
     "inbound_routes",
     "contact_dedup",
+    "room_kiosk",
 )
 
 ADMIN_REQUIRED_SUITES = frozenset({
@@ -100,6 +101,7 @@ ADMIN_REQUIRED_SUITES = frozenset({
     "workspaces",
     "inbound_routes",
     "contact_dedup",
+    "room_kiosk",
 })
 
 HOST_SUITES = {"smtp": "smtp_test.py", "imap": "imap_test.py", "pop3": "pop3_test.py", "sieve": "sieve_test.py"}
@@ -178,6 +180,7 @@ def build_admin_suite_cmd(suite: str, args: argparse.Namespace, e2e_dir: Path) -
         "meeting_polls": (["meeting_polls_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
         "voting_buttons": (["voting_buttons_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
         "contact_dedup": (["contact_dedup_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
+        "room_kiosk": (["room_kiosk_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url, "--user", args.user, "--password", args.password], []),
     }
     head, tail = specs[suite]
     return base + [str(e2e_dir / head[0])] + head[1:] + tail + adm + ins

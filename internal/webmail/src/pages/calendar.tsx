@@ -37,6 +37,7 @@ import { CalendarAttachments } from "@/components/calendar-attachments"
 import { CalendarImportDialog } from "@/components/calendar-import-dialog"
 import { CalendarSubscriptionDialog } from "@/components/calendar-subscription-dialog"
 import { CalendarPublicShareDialog } from "@/components/calendar-public-share-dialog"
+import { RoomServicePicker, type PendingRoomService } from "@/components/room-service-picker"
 import { withTz, getDisplayTimeZone, eventDayKey, zonedDayKey, zonedDayStartISO } from "@/utils/date"
 import {
   dayKeyOf,
@@ -388,6 +389,7 @@ function useEventEditor(load: () => Promise<void>, owner: string) {
   // edited, shown read-only as the organizer's TrackingTab. Null when not editing.
   const [editingTracking, setEditingTracking] = useState<CalendarEvent["tracking"] | null>(null)
   const [form, setForm] = useState<EventForm>(emptyEventForm)
+  const [roomServices, setRoomServices] = useState<PendingRoomService[]>([])
   // One mutation at a time: a button's disabled attribute is not the guard,
   // because a second click can arrive before React re-renders with the new state.
   const { busy, begin: beginMutation, end: endMutation } = useBusyGate()
@@ -397,6 +399,7 @@ function useEventEditor(load: () => Promise<void>, owner: string) {
     setEditingUID(uid)
     setEditingTracking(tracking)
     setForm(next)
+    setRoomServices([])
     setDialogOpen(true)
   }
 
@@ -418,17 +421,41 @@ function useEventEditor(load: () => Promise<void>, owner: string) {
     openWith(ev.uid, ev.tracking ?? null, eventFormOf(ev))
   }
 
-  const save = async (payload: EventPayload) => {
+  const submitRoomServices = async (created: CalendarEvent, payload: EventPayload, rooms: Room[]) => {
+    if (roomServices.length === 0) return
+    const { selectedRooms } = splitRooms(form.attendees, rooms)
+    const primaryRoom = selectedRooms[0]?.email
+    if (!primaryRoom) return
+    for (const svc of roomServices) {
+      await api.createRoomServiceRequest({
+        roomEmail: primaryRoom,
+        eventUid: created.uid,
+        icalUid: created.uid,
+        occurrenceStart: payload.start,
+        occurrenceEnd: payload.end,
+        requestType: svc.requestType,
+        cateringItemId: svc.cateringItemId,
+        equipmentEmail: svc.equipmentEmail,
+        itemName: svc.itemName,
+        quantity: svc.quantity,
+        notes: svc.notes,
+      }).catch(() => undefined)
+    }
+  }
+
+  const save = async (payload: EventPayload, rooms: Room[]) => {
     const targetOwner = owner || undefined
     if (editingUID) {
       await api.updateCalendarEvent(editingUID, payload, targetOwner)
       toast.success(t("calendar.eventUpdated"))
       return
     }
-    announceCreated(t, await api.createCalendarEvent(payload, targetOwner))
+    const created = await api.createCalendarEvent(payload, targetOwner)
+    announceCreated(t, created)
+    await submitRoomServices(created, payload, rooms)
   }
 
-  const submit = async () => {
+  const submit = async (rooms: Room[] = []) => {
     const problem = eventFormError(form)
     if (problem) {
       toast.error(t(problem))
@@ -438,7 +465,7 @@ function useEventEditor(load: () => Promise<void>, owner: string) {
     const payload = eventPayload(form, getDisplayTimeZone() || "UTC")
     if (!beginMutation()) return
     try {
-      await save(payload)
+      await save(payload, rooms)
       setDialogOpen(false)
       await load()
     } catch (err) {
@@ -484,6 +511,7 @@ function useEventEditor(load: () => Promise<void>, owner: string) {
 
   return {
     dialogOpen, setDialogOpen, editingUID, editingTracking, form, setForm, busy, submit,
+    roomServices, setRoomServices,
     openCreate, openCreateOn, openEdit, deleteTarget, setDeleteTarget, moveEvent,
     confirmDeleteAll: () => confirmDelete(false),
     confirmDeleteOne: () => confirmDelete(true),
@@ -1351,6 +1379,13 @@ function EventDialog({ editor, calendars, rooms, categories, userEmail }: {
           <EventTimeFields form={form} update={update} />
           <AttendeeFields form={form} update={update} rooms={rooms} />
           {rooms.length > 0 && <RoomPicker form={form} setForm={setForm} rooms={rooms} />}
+          {!editor.editingUID && rooms.length > 0 && (
+            <RoomServicePicker
+              selectedRooms={splitRooms(form.attendees, rooms).selectedRooms}
+              items={editor.roomServices}
+              onChange={editor.setRoomServices}
+            />
+          )}
           {editor.editingUID && <CalendarAttachments eventUid={editor.editingUID} disabled={editor.busy} />}
         </div>
         )}
@@ -1358,7 +1393,7 @@ function EventDialog({ editor, calendars, rooms, categories, userEmail }: {
           <Button variant="outline" onClick={() => editor.setDialogOpen(false)} disabled={editor.busy}>
             {t("common.cancel")}
           </Button>
-          <Button onClick={editor.submit} disabled={editor.busy}>
+          <Button onClick={() => void editor.submit(rooms)} disabled={editor.busy}>
             {editor.editingUID ? t("common.save") : t("common.create")}
           </Button>
         </DialogFooter>

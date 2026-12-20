@@ -235,15 +235,23 @@ func forwardToPod(w http.ResponseWriter, r *http.Request, targetNodeID int, targ
 }
 
 func isSymmetricGlobalPath(lowerPath string) bool {
+	if isSymmetricPublicPath(lowerPath) {
+		return true
+	}
+	return strings.HasPrefix(lowerPath, "/oauth2/") ||
+		strings.HasPrefix(lowerPath, "/api/v1/auth/sso/") ||
+		strings.HasPrefix(lowerPath, "/api/v1/public/rooms/") ||
+		strings.HasPrefix(lowerPath, "/rooms/") ||
+		strings.HasPrefix(lowerPath, "/scim/")
+}
+
+func isSymmetricPublicPath(lowerPath string) bool {
 	return strings.HasPrefix(lowerPath, "/tlsrpt") ||
 		strings.HasPrefix(lowerPath, "/oab/") ||
 		lowerPath == "/api/v1/branding" ||
 		lowerPath == "/.well-known/oauth-authorization-server" ||
 		lowerPath == "/.well-known/openid-configuration" ||
-		lowerPath == "/.well-known/jwks.json" ||
-		strings.HasPrefix(lowerPath, "/oauth2/") ||
-		strings.HasPrefix(lowerPath, "/api/v1/auth/sso/") ||
-		strings.HasPrefix(lowerPath, "/scim/")
+		lowerPath == "/.well-known/jwks.json"
 }
 
 func extractRequestUser(r *http.Request, lowerPath string, webmailSecret []byte) string {

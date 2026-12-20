@@ -26,9 +26,17 @@ type roomLister interface {
 }
 
 type roomJSON struct {
-	Email    string `json:"email"`
-	Name     string `json:"name"`
-	Capacity int    `json:"capacity,omitempty"`
+	Email           string   `json:"email"`
+	Name            string   `json:"name"`
+	Capacity        int      `json:"capacity,omitempty"`
+	DisplayType     int      `json:"displayType,omitempty"`
+	Slug            string   `json:"slug,omitempty"`
+	KioskEnabled    bool     `json:"kioskEnabled,omitempty"`
+	LocationLabel   string   `json:"locationLabel,omitempty"`
+	Floor           string   `json:"floor,omitempty"`
+	Building        string   `json:"building,omitempty"`
+	Amenities       []string `json:"amenities,omitempty"`
+	LinkedEquipment []string `json:"linkedEquipment,omitempty"`
 }
 
 // handleRooms lists the organization's bookable rooms for the room picker.
@@ -48,9 +56,27 @@ func (s *Server) handleRooms(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "list failed"})
 		return
 	}
+	cfgByEmail := map[string]directory.RoomKioskConfig{}
+	if ks, hasKS := s.kioskDB(); hasKS {
+		if cfgs, cErr := ks.ListRoomKioskConfigs(); cErr == nil {
+			for i := range cfgs {
+				cfgByEmail[strings.ToLower(cfgs[i].RoomEmail)] = cfgs[i]
+			}
+		}
+	}
 	rooms := make([]roomJSON, 0, len(entries))
 	for _, e := range entries {
-		rooms = append(rooms, roomJSON{Email: e.Address, Name: e.DisplayName, Capacity: e.Capacity})
+		rj := roomJSON{Email: e.Address, Name: e.DisplayName, Capacity: e.Capacity, DisplayType: e.DisplayType}
+		if cfg, found := cfgByEmail[strings.ToLower(e.Address)]; found {
+			rj.Slug = cfg.Slug
+			rj.KioskEnabled = cfg.KioskEnabled
+			rj.LocationLabel = cfg.LocationLabel
+			rj.Floor = cfg.Floor
+			rj.Building = cfg.Building
+			rj.Amenities = cfg.BuiltInAmenities
+			rj.LinkedEquipment = cfg.LinkedEquipment
+		}
+		rooms = append(rooms, rj)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"rooms": rooms})
 }

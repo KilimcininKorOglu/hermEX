@@ -160,6 +160,7 @@
     "meetingPollSettings": "the meeting poll settings",
     "votingButtonSettings": "the voting button settings",
     "contactDedupSettings": "the contact deduplication settings",
+    "roomKioskSettings": "the room kiosk settings",
     "maskedEmailSettings": "the masked email settings",
     "mailMergeSettings": "the mail merge settings",
     "sigTemplates": "the central signature templates",

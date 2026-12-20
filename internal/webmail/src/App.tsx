@@ -42,6 +42,7 @@ import { OAuthConsentPage } from "@/pages/oauth-consent"
 import { PublicCalendarPage } from "@/pages/public-calendar"
 import { MeetingPollsPage } from "@/pages/meeting-polls"
 import { PublicPollPage } from "@/pages/public-poll"
+import { RoomDisplayPage } from "@/pages/room-display"
 import { WorkspacesPage } from "@/pages/workspaces"
 import { safeNextPath, withNextParam } from "@/utils/redirect"
 import { firstGate, type Gate } from "@/utils/authGate"
@@ -145,6 +146,7 @@ function AppContent() {
         <Route path="/login" element={<LoginPage />} />
         <Route path="/cal/public/:token" element={<PublicCalendarPage />} />
         <Route path="/poll/:token" element={<PublicPollPage />} />
+        <Route path="/rooms/:slug/display" element={<RoomDisplayPage />} />
         <Route
           path="/second-factor"
           element={

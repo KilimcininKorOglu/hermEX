@@ -20,6 +20,37 @@
 </form>
 </section>
 {{template "rooms-panel" .}}
+<section class="card">
+{{template "card-head" (dict "Icon" "tag" "Title" "roomKiosk.cateringTitle" "Desc" "roomKiosk.cateringDesc")}}
+<form class="form-grid cols-3" method="post" action="/admin/ui/rooms/catering-items">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>{{t "roomKiosk.itemName"}} <input type="text" name="name" required></label>
+<label>{{t "roomKiosk.category"}} <input type="text" name="category" value="beverage"></label>
+<label>{{t "roomKiosk.unit"}} <input type="text" name="unit" value="unit"></label>
+<label>{{t "roomKiosk.notifyEmail"}} <input type="email" name="default_notify_email" placeholder="catering@example.com"></label>
+<label>{{t "roomKiosk.description"}} <input type="text" name="description"></label>
+<button type="submit"><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "plus"}}"/></svg>{{t "roomKiosk.addItem"}}</button>
+</form>
+<table class="grid">
+<thead><tr><th>{{t "roomKiosk.itemName"}}</th><th>{{t "roomKiosk.category"}}</th><th>{{t "roomKiosk.unit"}}</th><th>{{t "roomKiosk.notifyEmail"}}</th><th></th></tr></thead>
+<tbody>
+{{range .CateringItems}}<tr><td>{{.Name}}</td><td>{{.Category}}</td><td>{{.Unit}}</td><td>{{.DefaultNotifyEmail}}</td><td class="actions"><form method="post" action="/admin/ui/rooms/catering-items/{{.ID}}/delete"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger">{{t "rooms.delete"}}</button></form></td></tr>
+{{else}}<tr><td colspan="5" class="empty">{{t "roomKiosk.noCatalog"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+<section class="card">
+{{template "card-head" (dict "Icon" "calendar" "Title" "roomKiosk.requestsTitle" "Desc" "roomKiosk.requestsDesc")}}
+<table class="grid">
+<thead><tr><th>{{t "roomKiosk.room"}}</th><th>{{t "roomKiosk.itemName"}}</th><th>{{t "roomKiosk.qty"}}</th><th>{{t "roomKiosk.requester"}}</th><th>{{t "roomKiosk.status"}}</th><th></th></tr></thead>
+<tbody>
+{{range .ServiceRequests}}<tr><td>{{.RoomEmail}}</td><td>{{.ItemName}}{{if .EquipmentEmail}} ({{.EquipmentEmail}}){{end}}</td><td>{{.Quantity}}</td><td>{{.RequesterEmail}}</td><td><span class="badge">{{.Status}}</span></td><td class="actions"><form method="post" action="/admin/ui/rooms/service-requests/{{.ID}}/status"><input type="hidden" name="csrf" value="{{$.CSRF}}"><select name="status"><option value="requested">requested</option><option value="confirmed">confirmed</option><option value="delivered">delivered</option><option value="cancelled">cancelled</option></select><button type="submit">{{t "roomKiosk.updateStatus"}}</button></form></td></tr>
+{{else}}<tr><td colspan="6" class="empty">{{t "roomKiosk.noRequests"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
 </div>
 </main>
 </div>
@@ -30,7 +61,7 @@
 <table class="grid">
 <thead><tr><th>{{t "rooms.colName"}}</th><th>{{t "rooms.address"}}</th><th>{{t "rooms.colType"}}</th><th>{{t "rooms.colCapacity"}}</th><th></th></tr></thead>
 <tbody>
-{{range .Rooms}}<tr><td>{{.DisplayName}}</td><td>{{.Address}}</td><td><span class="badge">{{if eq .DisplayType 8}}{{t "rooms.equipment"}}{{else}}{{t "rooms.room"}}{{end}}</span></td><td>{{if .Capacity}}{{.Capacity}}{{end}}</td><td class="actions"><form hx-post="/admin/ui/rooms/{{.Address}}/delete" hx-target="#rooms-panel" hx-swap="outerHTML" hx-confirm="{{t "rooms.confirmDelete" .Address}}" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'><button type="submit" class="danger">{{t "rooms.delete"}}</button></form></td></tr>
+{{range .Rooms}}<tr><td>{{.DisplayName}}</td><td>{{.Address}}</td><td><span class="badge">{{if eq .DisplayType 8}}{{t "rooms.equipment"}}{{else}}{{t "rooms.room"}}{{end}}</span></td><td>{{if .Capacity}}{{.Capacity}}{{end}}</td><td class="actions">{{if ne .DisplayType 8}}<a href="/admin/ui/rooms/{{.Address}}/kiosk">{{t "roomKiosk.configure"}}</a>{{end}}<form hx-post="/admin/ui/rooms/{{.Address}}/delete" hx-target="#rooms-panel" hx-swap="outerHTML" hx-confirm="{{t "rooms.confirmDelete" .Address}}" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'><button type="submit" class="danger">{{t "rooms.delete"}}</button></form></td></tr>
 {{else}}<tr><td colspan="5" class="empty{{if .RoomsError}} failed{{end}}">{{t (or .RoomsError "rooms.none")}}</td></tr>
 {{end}}
 </tbody>

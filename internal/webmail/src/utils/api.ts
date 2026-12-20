@@ -851,6 +851,85 @@ export interface Room {
   email: string
   name: string
   capacity?: number
+  displayType?: number
+  slug?: string
+  kioskEnabled?: boolean
+  locationLabel?: string
+  floor?: string
+  building?: string
+  amenities?: string[]
+  linkedEquipment?: string[]
+}
+
+export interface RoomDisplayMeeting {
+  eventId?: number
+  icalUid: string
+  start: string
+  end: string
+  subject: string
+  organizerName?: string
+  organizerEmail?: string
+  isPrivate?: boolean
+  isRecurring?: boolean
+  checkedIn?: boolean
+  status?: string
+}
+
+export interface RoomDisplayState {
+  roomEmail: string
+  roomName: string
+  slug: string
+  capacity: number
+  locationLabel?: string
+  floor?: string
+  building?: string
+  amenities: string[]
+  linkedEquipment: string[]
+  timezone: string
+  serverTime: string
+  status: 'free' | 'checkin_open' | 'busy'
+  pinRequired: boolean
+  checkinRequired: boolean
+  checkinOpenMinutes: number
+  autoReleaseMinutes: number
+  allowServiceRequests: boolean
+  canCheckIn: boolean
+  canEndEarly: boolean
+  releaseDeadline?: string
+  bookNowDurations: number[]
+  current?: RoomDisplayMeeting
+  next?: RoomDisplayMeeting
+  upcoming: RoomDisplayMeeting[]
+}
+
+export interface CateringCatalogItem {
+  id: number
+  domain_id: number
+  name: string
+  category: string
+  unit: string
+  description: string
+  default_notify_email: string
+  active: boolean
+  sort_order: number
+}
+
+export interface RoomServiceRequest {
+  id: number
+  room_email: string
+  event_uid: string
+  ical_uid: string
+  occurrence_start: number
+  occurrence_end: number
+  requester_email: string
+  request_type: 'catering' | 'equipment'
+  catering_item_id: number
+  item_name: string
+  equipment_email: string
+  quantity: number
+  notes: string
+  status: string
+  created_at: number
 }
 
 export interface BusyInterval {
@@ -3485,6 +3564,129 @@ class API {
   // getRooms lists the organization's bookable rooms for the room picker.
   async getRooms(): Promise<{ rooms?: Room[] }> {
     return this.get<{ rooms?: Room[] }>('/rooms')
+  }
+
+  async createRoomKioskSession(slug: string, token: string): Promise<{ ok: boolean; slug: string; roomEmail: string; pinRequired: boolean }> {
+    const res = await fetch(`/api/v1/public/rooms/${encodeURIComponent(slug)}/session`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token }),
+    })
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({ error: `HTTP ${res.status}` }))
+      throw new Error(errBody.error || `HTTP ${res.status}`)
+    }
+    return res.json()
+  }
+
+  async getRoomKioskDisplay(slug: string): Promise<{ display: RoomDisplayState; cateringItems: CateringCatalogItem[] }> {
+    const res = await fetch(`/api/v1/public/rooms/${encodeURIComponent(slug)}/display`, {
+      credentials: 'include',
+    })
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({ error: `HTTP ${res.status}` }))
+      throw new Error(errBody.error || `HTTP ${res.status}`)
+    }
+    return res.json()
+  }
+
+  async bookRoomNow(slug: string, payload: { pin?: string; durationMinutes: number; subject?: string; organizerName?: string; organizerEmail?: string }): Promise<{ icalUid: string; start: string; end: string }> {
+    const res = await fetch(`/api/v1/public/rooms/${encodeURIComponent(slug)}/book-now`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({ error: `HTTP ${res.status}` }))
+      throw new Error(errBody.error || `HTTP ${res.status}`)
+    }
+    return res.json()
+  }
+
+  async checkInRoomKiosk(slug: string, payload: { pin?: string; icalUid: string; occurrenceStart: string; occurrenceEnd?: string }): Promise<void> {
+    const res = await fetch(`/api/v1/public/rooms/${encodeURIComponent(slug)}/check-in`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({ error: `HTTP ${res.status}` }))
+      throw new Error(errBody.error || `HTTP ${res.status}`)
+    }
+  }
+
+  async endRoomMeetingEarly(slug: string, payload: { pin?: string; icalUid: string; occurrenceStart: string }): Promise<void> {
+    const res = await fetch(`/api/v1/public/rooms/${encodeURIComponent(slug)}/end-early`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({ error: `HTTP ${res.status}` }))
+      throw new Error(errBody.error || `HTTP ${res.status}`)
+    }
+  }
+
+  async createPublicRoomServiceRequest(slug: string, payload: {
+    pin?: string
+    icalUid?: string
+    occurrenceStart?: string
+    occurrenceEnd?: string
+    requestType: 'catering' | 'equipment'
+    cateringItemId?: number
+    itemName?: string
+    equipmentEmail?: string
+    quantity: number
+    notes?: string
+  }): Promise<RoomServiceRequest> {
+    const res = await fetch(`/api/v1/public/rooms/${encodeURIComponent(slug)}/service-requests`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({ error: `HTTP ${res.status}` }))
+      throw new Error(errBody.error || `HTTP ${res.status}`)
+    }
+    return res.json()
+  }
+
+  async getCateringCatalog(): Promise<{ items: CateringCatalogItem[]; enabled: boolean }> {
+    return this.get<{ items: CateringCatalogItem[]; enabled: boolean }>('/rooms/catering-catalog')
+  }
+
+  async listMyRoomServiceRequests(room?: string): Promise<{ requests: RoomServiceRequest[] }> {
+    const qs = room ? `?room=${encodeURIComponent(room)}` : ''
+    return this.get<{ requests: RoomServiceRequest[] }>(`/rooms/service-requests${qs}`)
+  }
+
+  async createRoomServiceRequest(payload: {
+    roomEmail: string
+    eventUid?: string
+    icalUid?: string
+    occurrenceStart?: string
+    occurrenceEnd?: string
+    requestType: 'catering' | 'equipment'
+    cateringItemId?: number
+    itemName?: string
+    equipmentEmail?: string
+    quantity: number
+    notes?: string
+  }): Promise<RoomServiceRequest> {
+    return this.post<RoomServiceRequest>('/rooms/service-requests', payload)
+  }
+
+  async cancelRoomServiceRequest(id: number): Promise<RoomServiceRequest> {
+    return this.post<RoomServiceRequest>(`/rooms/service-requests/${id}/cancel`, {})
+  }
+
+  async checkInRoomUser(payload: { roomEmail: string; icalUid: string; occurrenceStart: string }): Promise<void> {
+    await this.post('/rooms/check-in', payload)
   }
 
   // getFreeBusy returns busy intervals and working hours for the given users.

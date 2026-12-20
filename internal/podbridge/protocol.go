@@ -94,6 +94,8 @@ const (
 	PathAdminZAPRollback = "/_internal/cluster/pod/admin/zap-rollback"
 	// PathAdminContactDedup executes contact deduplication, merge, undo, and enrichment actions on a mailbox pod.
 	PathAdminContactDedup = "/_internal/cluster/pod/admin/contact-dedup"
+	// PathRoomKiosk executes room-kiosk state, quick-book, early-end, and release actions on a room's host pod.
+	PathRoomKiosk = "/_internal/cluster/pod/room-kiosk"
 )
 
 // PathReq targets a filesystem directory under configured data roots.

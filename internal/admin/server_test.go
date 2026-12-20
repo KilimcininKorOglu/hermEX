@@ -84,6 +84,14 @@ type fakeDir struct {
 	contactDedupSettings     directory.ContactDedupSettings
 	contactDedupFound        bool
 	contactMergeRecords      []directory.ContactMergeRecord
+	roomKioskSettings        directory.RoomKioskSettings
+	roomKioskSettingsFound   bool
+	roomKioskConfigs         map[string]directory.RoomKioskConfig
+	roomCheckins             []directory.RoomMeetingCheckin
+	cateringItems            map[int64]directory.CateringCatalogItem
+	nextCateringID           int64
+	roomServiceRequests      map[int64]directory.RoomServiceRequest
+	nextRoomServiceID        int64
 	maskedEmailSettings      directory.MaskedEmailSettings
 	maskedEmailSettingsFound bool
 	maskedEmails             map[string]directory.MaskedEmail
@@ -4195,6 +4203,231 @@ func (f *fakeDir) MarkContactMergeUndone(id int64, mailboxEmail string) (bool, e
 		}
 	}
 	return false, nil
+}
+
+func (f *fakeDir) GetRoomKioskSettings() (directory.RoomKioskSettings, bool, error) {
+	if err := f.readErrs["GetRoomKioskSettings"]; err != nil {
+		return directory.RoomKioskSettings{}, false, err
+	}
+	if !f.roomKioskSettingsFound {
+		return directory.DefaultRoomKioskSettings(), false, nil
+	}
+	return f.roomKioskSettings, true, nil
+}
+
+func (f *fakeDir) SetRoomKioskSettings(s directory.RoomKioskSettings) error {
+	f.roomKioskSettings = s
+	f.roomKioskSettingsFound = true
+	return nil
+}
+
+func (f *fakeDir) GetRoomKioskConfig(roomEmail string) (directory.RoomKioskConfig, bool, error) {
+	if f.roomKioskConfigs == nil {
+		return directory.RoomKioskConfig{}, false, nil
+	}
+	c, ok := f.roomKioskConfigs[strings.ToLower(strings.TrimSpace(roomEmail))]
+	return c, ok, nil
+}
+
+func (f *fakeDir) GetRoomKioskConfigBySlug(slug string) (directory.RoomKioskConfig, bool, error) {
+	for _, c := range f.roomKioskConfigs {
+		if strings.EqualFold(c.Slug, strings.TrimSpace(slug)) {
+			return c, true, nil
+		}
+	}
+	return directory.RoomKioskConfig{}, false, nil
+}
+
+func (f *fakeDir) ListRoomKioskConfigs() ([]directory.RoomKioskConfig, error) {
+	out := []directory.RoomKioskConfig{}
+	for _, c := range f.roomKioskConfigs {
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+func (f *fakeDir) UpsertRoomKioskConfig(cfg directory.RoomKioskConfig) (directory.RoomKioskConfig, error) {
+	if err := directory.ValidateRoomKioskConfig(cfg); err != nil {
+		return directory.RoomKioskConfig{}, err
+	}
+	if f.roomKioskConfigs == nil {
+		f.roomKioskConfigs = map[string]directory.RoomKioskConfig{}
+	}
+	if cfg.KioskToken == "" {
+		if prev, ok := f.roomKioskConfigs[cfg.RoomEmail]; ok && prev.KioskToken != "" {
+			cfg.KioskToken = prev.KioskToken
+		} else {
+			tok, err := directory.GenerateRoomKioskToken()
+			if err != nil {
+				return directory.RoomKioskConfig{}, err
+			}
+			cfg.KioskToken = tok
+		}
+	}
+	cfg.HasPIN = cfg.PINHash != ""
+	f.roomKioskConfigs[strings.ToLower(cfg.RoomEmail)] = cfg
+	return cfg, nil
+}
+
+func (f *fakeDir) RotateRoomKioskToken(roomEmail string) (string, bool, error) {
+	key := strings.ToLower(strings.TrimSpace(roomEmail))
+	cfg, ok := f.roomKioskConfigs[key]
+	if !ok {
+		return "", false, nil
+	}
+	tok, err := directory.GenerateRoomKioskToken()
+	if err != nil {
+		return "", false, err
+	}
+	cfg.KioskToken = tok
+	f.roomKioskConfigs[key] = cfg
+	return tok, true, nil
+}
+
+func (f *fakeDir) UpsertRoomMeetingCheckin(rec directory.RoomMeetingCheckin) (directory.RoomMeetingCheckin, error) {
+	for i := range f.roomCheckins {
+		if f.roomCheckins[i].RoomEmail == rec.RoomEmail && f.roomCheckins[i].ICalUID == rec.ICalUID && f.roomCheckins[i].OccurrenceStart == rec.OccurrenceStart {
+			f.roomCheckins[i] = rec
+			return rec, nil
+		}
+	}
+	rec.ID = int64(len(f.roomCheckins) + 1)
+	f.roomCheckins = append(f.roomCheckins, rec)
+	return rec, nil
+}
+
+func (f *fakeDir) GetRoomMeetingCheckin(roomEmail, icalUID string, occStart int64) (directory.RoomMeetingCheckin, bool, error) {
+	for i := range f.roomCheckins {
+		r := f.roomCheckins[i]
+		if r.RoomEmail == roomEmail && r.ICalUID == icalUID && r.OccurrenceStart == occStart {
+			return r, true, nil
+		}
+	}
+	return directory.RoomMeetingCheckin{}, false, nil
+}
+
+func (f *fakeDir) ListRoomMeetingCheckins(roomEmail string, _ int) ([]directory.RoomMeetingCheckin, error) {
+	out := []directory.RoomMeetingCheckin{}
+	for i := range f.roomCheckins {
+		if roomEmail == "" || strings.EqualFold(f.roomCheckins[i].RoomEmail, roomEmail) {
+			out = append(out, f.roomCheckins[i])
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) TryClaimRoomAutoRelease(rec directory.RoomMeetingCheckin) (bool, error) {
+	_, ok, err := f.GetRoomMeetingCheckin(rec.RoomEmail, rec.ICalUID, rec.OccurrenceStart)
+	if err != nil {
+		return false, err
+	}
+	if ok {
+		return false, nil
+	}
+	rec.Status = directory.RoomCheckinStatusReleased
+	f.roomCheckins = append(f.roomCheckins, rec)
+	return true, nil
+}
+
+func (f *fakeDir) ListCateringCatalogItems(_ int64, activeOnly bool) ([]directory.CateringCatalogItem, error) {
+	out := []directory.CateringCatalogItem{}
+	for _, it := range f.cateringItems {
+		if !activeOnly || it.Active {
+			out = append(out, it)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) GetCateringCatalogItem(id int64) (directory.CateringCatalogItem, bool, error) {
+	it, ok := f.cateringItems[id]
+	return it, ok, nil
+}
+
+func (f *fakeDir) CreateCateringCatalogItem(item directory.CateringCatalogItem) (int64, error) {
+	if strings.TrimSpace(item.Name) == "" {
+		return 0, errors.New("name required")
+	}
+	if f.cateringItems == nil {
+		f.cateringItems = map[int64]directory.CateringCatalogItem{}
+	}
+	f.nextCateringID++
+	item.ID = f.nextCateringID
+	f.cateringItems[item.ID] = item
+	return item.ID, nil
+}
+
+func (f *fakeDir) UpdateCateringCatalogItem(item directory.CateringCatalogItem) (bool, error) {
+	if _, ok := f.cateringItems[item.ID]; !ok {
+		return false, nil
+	}
+	f.cateringItems[item.ID] = item
+	return true, nil
+}
+
+func (f *fakeDir) DeleteCateringCatalogItem(id int64) (bool, error) {
+	if _, ok := f.cateringItems[id]; !ok {
+		return false, nil
+	}
+	delete(f.cateringItems, id)
+	return true, nil
+}
+
+func (f *fakeDir) CreateRoomServiceRequest(req directory.RoomServiceRequest) (int64, error) {
+	if f.roomServiceRequests == nil {
+		f.roomServiceRequests = map[int64]directory.RoomServiceRequest{}
+	}
+	f.nextRoomServiceID++
+	req.ID = f.nextRoomServiceID
+	f.roomServiceRequests[req.ID] = req
+	return req.ID, nil
+}
+
+func (f *fakeDir) GetRoomServiceRequest(id int64) (directory.RoomServiceRequest, bool, error) {
+	r, ok := f.roomServiceRequests[id]
+	return r, ok, nil
+}
+
+func (f *fakeDir) ListRoomServiceRequests(roomEmail, requesterEmail, status string, _ int) ([]directory.RoomServiceRequest, error) {
+	out := []directory.RoomServiceRequest{}
+	for _, r := range f.roomServiceRequests {
+		if roomEmail != "" && !strings.EqualFold(r.RoomEmail, roomEmail) {
+			continue
+		}
+		if requesterEmail != "" && !strings.EqualFold(r.RequesterEmail, requesterEmail) {
+			continue
+		}
+		if status != "" && r.Status != status {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+func (f *fakeDir) UpdateRoomServiceRequestStatus(id int64, status string) (bool, error) {
+	if !directory.IsValidRoomServiceStatus(status) {
+		return false, errors.New("invalid status")
+	}
+	r, ok := f.roomServiceRequests[id]
+	if !ok {
+		return false, nil
+	}
+	r.Status = status
+	f.roomServiceRequests[id] = r
+	return true, nil
+}
+
+func (f *fakeDir) AutoCancelRoomServiceRequestsForOccurrence(roomEmail, icalUID string, occStart int64) ([]directory.RoomServiceRequest, error) {
+	out := []directory.RoomServiceRequest{}
+	for id, r := range f.roomServiceRequests {
+		if r.RoomEmail == roomEmail && r.ICalUID == icalUID && r.OccurrenceStart == occStart && r.Status == directory.RoomServiceStatusRequested {
+			r.Status = directory.RoomServiceStatusAutoCancelled
+			f.roomServiceRequests[id] = r
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeDir) AdminListVotingMessages(organizer string, limit int) ([]directory.VotingMessage, error) {

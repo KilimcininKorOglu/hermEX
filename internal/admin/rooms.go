@@ -20,9 +20,18 @@ func (s *Server) handleUIRooms(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rooms, err := s.dir.ListAllRooms()
+	catering, catErr := s.dir.ListCateringCatalogItems(0, false)
+	if catErr != nil {
+		catering = nil
+	}
+	reqs, reqErr := s.dir.ListRoomServiceRequests("", "", "", 50)
+	if reqErr != nil {
+		reqs = nil
+	}
 	s.render(w, r, "rooms.html", map[string]any{
 		"Nav": "rooms", "CSRF": csrfCookieValue(r),
 		"Rooms": rooms, "RoomsError": s.listFailure("what.rooms", err),
+		"CateringItems": catering, "ServiceRequests": reqs,
 	})
 
 }

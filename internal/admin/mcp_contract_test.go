@@ -921,6 +921,24 @@ func (e *contractEnv) runDirectoryToolContracts() {
 
 	e.callOK("create_room", map[string]any{"email": "room1@contract.test", "displayname": "Boardroom", "capacity": 10})
 	e.callOK("list_rooms", nil)
+	e.callOK("show_room_kiosk_settings", nil)
+	e.callOK("set_room_kiosk_settings", map[string]any{"default_auto_release_min": 15})
+	e.callOK("set_room_kiosk", map[string]any{"email": "room1@contract.test", "slug": "room1", "kiosk_enabled": true})
+	e.callOK("list_room_kiosks", nil)
+	e.callOK("show_room_kiosk", map[string]any{"email": "room1@contract.test"})
+	e.callOK("rotate_room_kiosk_token", map[string]any{"email": "room1@contract.test"})
+	catRaw := e.callOK("create_catering_item", map[string]any{"name": "Tea", "category": "beverage", "unit": "pot", "active": true})
+	catID := unmarshalJSONID(e.t, catRaw, "create_catering_item")
+	e.callOK("list_catering_items", nil)
+	e.callOK("list_room_service_requests", nil)
+	if srID, srErr := e.dir.CreateRoomServiceRequest(directory.RoomServiceRequest{
+		RoomEmail: "room1@contract.test", RequesterEmail: "alice@contract.test",
+		RequestType: directory.RoomServiceTypeCatering, ItemName: "Tea", Quantity: 1,
+	}); srErr == nil && srID > 0 {
+		e.callOK("set_room_service_request_status", map[string]any{"id": srID, "status": directory.RoomServiceStatusConfirmed})
+	}
+	e.callOK("list_room_checkins", nil)
+	e.callOK("delete_catering_item", map[string]any{"id": catID})
 	e.callOK("delete_room", map[string]any{"email": "room1@contract.test"})
 
 	e.callOK("create_public_folder", map[string]any{"domain": "contract.test", "name": "SharedNews"})

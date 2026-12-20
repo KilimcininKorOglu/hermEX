@@ -24,6 +24,7 @@
 {{template "meeting-polls-card" .}}
 {{template "voting-buttons-card" .}}
 {{template "contact-dedup-settings-card" .}}
+{{template "room-kiosk-settings-card" .}}
 </div>
 </main>
 </div>
@@ -547,6 +548,29 @@
 <label>{{t "limits.contactDedupThreshold"}} <input type="number" step="0.01" name="name_similarity_threshold" value="{{.ContactDedupSettings.NameSimilarityThreshold}}" min="0.60" max="1.00"></label>
 <label>{{t "limits.contactDedupMaxMail"}} <input type="number" name="max_mail_scan_messages" value="{{.ContactDedupSettings.MaxMailScanMessages}}" min="10" max="1000"></label>
 <label>{{t "limits.contactDedupUndoDays"}} <input type="number" name="undo_retention_days" value="{{.ContactDedupSettings.UndoRetentionDays}}" min="1" max="365"></label>
+<button type="submit">{{t "antispam.saveSettings"}}</button>
+</form>
+{{end}}
+</div>{{end}}
+
+{{define "room-kiosk-settings-card"}}<section class="card">
+{{template "card-head" (dict "Icon" "door-open" "Title" "limits.roomKioskTitle" "Desc" "limits.roomKioskDesc")}}
+{{template "room-kiosk-settings-panel" .}}
+</section>{{end}}
+
+{{define "room-kiosk-settings-panel"}}<div id="room-kiosk-settings-panel">
+{{template "notice" .Notice}}
+<p class="hint">{{t "limits.roomKioskHint"}}</p>
+{{with index .ReadFailed "roomKioskSettings"}}<p class="error">{{t .}}</p>{{else}}
+<form class="form-grid cols-3" hx-post="/admin/ui/limits/room-kiosk" hx-target="#room-kiosk-settings-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="check"><input type="checkbox" name="enabled" value="1"{{if .RoomKioskSettings.Enabled}} checked{{end}}> {{t "limits.roomKioskEnabled"}}</label>
+<label class="check"><input type="checkbox" name="default_hide_private" value="1"{{if .RoomKioskSettings.DefaultHidePrivate}} checked{{end}}> {{t "limits.roomKioskHidePrivate"}}</label>
+<label class="check"><input type="checkbox" name="allow_service_requests" value="1"{{if .RoomKioskSettings.AllowServiceRequests}} checked{{end}}> {{t "limits.roomKioskAllowServices"}}</label>
+<label class="check"><input type="checkbox" name="notify_organizer_on_release" value="1"{{if .RoomKioskSettings.NotifyOrganizerOnRelease}} checked{{end}}> {{t "limits.roomKioskNotifyRelease"}}</label>
+<label>{{t "limits.roomKioskCheckinOpen"}} <input type="number" name="default_checkin_open_min" value="{{.RoomKioskSettings.DefaultCheckinOpenMin}}" min="1" max="120"></label>
+<label>{{t "limits.roomKioskAutoRelease"}} <input type="number" name="default_auto_release_min" value="{{.RoomKioskSettings.DefaultAutoReleaseMin}}" min="1" max="120"></label>
+<label>{{t "limits.roomKioskBookNowMax"}} <input type="number" name="default_book_now_max_min" value="{{.RoomKioskSettings.DefaultBookNowMaxMin}}" min="15" max="240"></label>
+<label>{{t "limits.roomKioskNotifyEmail"}} <input type="email" name="catering_notify_email" value="{{.RoomKioskSettings.CateringNotifyEmail}}"></label>
 <button type="submit">{{t "antispam.saveSettings"}}</button>
 </form>
 {{end}}

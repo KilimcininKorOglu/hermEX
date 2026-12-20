@@ -1,0 +1,52 @@
+{{define "room_kiosk_detail.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{.Config.RoomEmail}}</h1><p class="page-desc">{{t "roomKiosk.detailDesc"}}</p></div></header>
+<div class="stack">
+<section class="card">
+{{template "card-head" (dict "Icon" "link" "Title" "roomKiosk.pairingTitle" "Desc" "roomKiosk.pairingDesc")}}
+<p class="hint">{{.DisplayURL}}</p>
+<form method="post" action="/admin/ui/rooms/{{.Config.RoomEmail}}/kiosk/rotate-token">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<button type="submit" class="danger">{{t "roomKiosk.rotateToken"}}</button>
+</form>
+</section>
+<section class="card">
+{{template "card-head" (dict "Icon" "settings" "Title" "roomKiosk.configTitle" "Desc" "roomKiosk.configDesc")}}
+<form class="form-grid cols-3" method="post" action="/admin/ui/rooms/{{.Config.RoomEmail}}/kiosk">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label class="check"><input type="checkbox" name="kiosk_enabled" value="1"{{if .Config.KioskEnabled}} checked{{end}}> {{t "roomKiosk.enabled"}}</label>
+<label class="check"><input type="checkbox" name="checkin_required" value="1"{{if .Config.CheckinRequired}} checked{{end}}> {{t "roomKiosk.checkinRequired"}}</label>
+<label class="check"><input type="checkbox" name="hide_private_subjects" value="1"{{if .Config.HidePrivateSubjects}} checked{{end}}> {{t "roomKiosk.hidePrivate"}}</label>
+<label class="check"><input type="checkbox" name="notify_organizer_on_release" value="1"{{if .Config.NotifyOrganizerOnRelease}} checked{{end}}> {{t "roomKiosk.notifyOnRelease"}}</label>
+<label>{{t "roomKiosk.slug"}} <input type="text" name="slug" value="{{.Config.Slug}}" required></label>
+<label>{{t "roomKiosk.locationLabel"}} <input type="text" name="location_label" value="{{.Config.LocationLabel}}"></label>
+<label>{{t "roomKiosk.floor"}} <input type="text" name="floor" value="{{.Config.Floor}}"></label>
+<label>{{t "roomKiosk.building"}} <input type="text" name="building" value="{{.Config.Building}}"></label>
+<label>{{t "roomKiosk.checkinOpenMin"}} <input type="number" name="checkin_open_minutes" value="{{.Config.CheckinOpenMinutes}}" min="0" max="120"></label>
+<label>{{t "roomKiosk.autoReleaseMin"}} <input type="number" name="auto_release_minutes" value="{{.Config.AutoReleaseMinutes}}" min="0" max="120"></label>
+<label>{{t "roomKiosk.bookNowMaxMin"}} <input type="number" name="book_now_max_minutes" value="{{.Config.BookNowMaxMinutes}}" min="0" max="240"></label>
+<label>{{t "roomKiosk.notifyEmail"}} <input type="email" name="catering_notify_email" value="{{.Config.CateringNotifyEmail}}"></label>
+<label>{{t "roomKiosk.amenities"}} <input type="text" name="amenities" value="{{.AmenitiesCSV}}" placeholder="tv, whiteboard, video"></label>
+<label>{{t "roomKiosk.linkedEquipment"}} <input type="text" name="linked_equipment" value="{{.EquipmentCSV}}" placeholder="projector-1@hermex.test"></label>
+<label>{{t "roomKiosk.pin"}} <input type="password" name="pin" placeholder="4-12 digits"></label>
+<label class="check"><input type="checkbox" name="clear_pin" value="1"> {{t "roomKiosk.clearPIN"}}</label>
+<button type="submit">{{t "antispam.saveSettings"}}</button>
+</form>
+</section>
+<section class="card">
+{{template "card-head" (dict "Icon" "calendar" "Title" "roomKiosk.checkinsTitle" "Desc" "roomKiosk.checkinsDesc")}}
+<table class="grid">
+<thead><tr><th>{{t "roomKiosk.subject"}}</th><th>{{t "roomKiosk.organizer"}}</th><th>{{t "roomKiosk.status"}}</th><th>{{t "roomKiosk.actor"}}</th></tr></thead>
+<tbody>
+{{range .Checkins}}<tr><td>{{.Subject}}</td><td>{{.OrganizerEmail}}</td><td><span class="badge">{{.Status}}</span></td><td>{{.Actor}}</td></tr>
+{{else}}<tr><td colspan="4" class="empty">{{t "roomKiosk.noCheckins"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}

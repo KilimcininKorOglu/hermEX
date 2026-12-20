@@ -28,6 +28,7 @@ import (
 	"hermex/internal/objectstore"
 	"hermex/internal/oxcmail"
 	"hermex/internal/publicfolder"
+	"hermex/internal/roomkiosk"
 )
 
 type bridgePaths struct {
@@ -550,5 +551,57 @@ func TestAdminContactDedupRemoteScanMergeUndo(t *testing.T) {
 	}
 	if _, err := bh.client.AdminContactDedup(ctx, 1, ContactDedupReq{StorePath: filepath.Join(bh.root, "..", "escape"), Action: "scan"}); err == nil {
 		t.Fatal("expected traversal store path to be rejected")
+	}
+}
+
+func TestRoomKioskRemoteRPC(t *testing.T) {
+	bh := newBridgeHarness(t, 1)
+	ctx := context.Background()
+	st, err := objectstore.Open(bh.bobDir)
+	mustBridgeOK(t, "Open", err)
+	mustBridgeOK(t, "Close", st.Close())
+
+	cfg := directory.RoomKioskConfig{
+		RoomEmail:       "bob@hermex.test",
+		Slug:            "bob-room",
+		KioskEnabled:    true,
+		CheckinRequired: true,
+	}
+	bookResp, err := bh.client.RoomKiosk(ctx, 1, RoomKioskReq{
+		Action:     "book_now",
+		RoomEmail:  "bob@hermex.test",
+		MaxMinutes: 60,
+		BookNow:    roomkiosk.BookNowRequest{DurationMinutes: 30, Subject: "Remote Ad-hoc"},
+	})
+	mustBridgeOK(t, "book_now", err)
+	if bookResp.BookNow == nil || bookResp.BookNow.ICalUID == "" {
+		t.Fatalf("unexpected bookResp: %+v", bookResp)
+	}
+	stateResp, err := bh.client.RoomKiosk(ctx, 1, RoomKioskReq{
+		Action:    "state",
+		RoomEmail: "bob@hermex.test",
+		RoomName:  "Bob Room",
+		Config:    cfg,
+		Policy:    directory.DefaultRoomKioskSettings(),
+		Checkins: []directory.RoomMeetingCheckin{{
+			RoomEmail:       "bob@hermex.test",
+			ICalUID:         bookResp.BookNow.ICalUID,
+			OccurrenceStart: bookResp.BookNow.Start.Unix(),
+			Status:          directory.RoomCheckinStatusBookedNow,
+		}},
+	})
+	mustBridgeOK(t, "state", err)
+	if stateResp.State == nil || stateResp.State.Status != roomkiosk.StatusBusy {
+		t.Fatalf("expected busy state after book_now, got %+v", stateResp.State)
+	}
+	endResp, err := bh.client.RoomKiosk(ctx, 1, RoomKioskReq{
+		Action:          "end_early",
+		RoomEmail:       "bob@hermex.test",
+		ICalUID:         bookResp.BookNow.ICalUID,
+		OccurrenceStart: bookResp.BookNow.Start,
+	})
+	mustBridgeOK(t, "end_early", err)
+	if endResp.Release == nil || !endResp.Release.Released {
+		t.Fatalf("expected released=true, got %+v", endResp.Release)
 	}
 }

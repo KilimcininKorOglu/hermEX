@@ -106,6 +106,8 @@ func TestAFailedReadHidesTheFormItFeeds(t *testing.T) {
 		{"GetVotingButtonSettings", "/admin/ui/settings", `/limits/voting-buttons"`, "the voting button settings"},
 		{"GetContactDedupSettings", "/admin/ui/limits", `/limits/contact-dedup"`, "the contact deduplication settings"},
 		{"GetContactDedupSettings", "/admin/ui/settings", `/limits/contact-dedup"`, "the contact deduplication settings"},
+		{"GetRoomKioskSettings", "/admin/ui/limits", `/limits/room-kiosk"`, "the room kiosk settings"},
+		{"GetRoomKioskSettings", "/admin/ui/settings", `/limits/room-kiosk"`, "the room kiosk settings"},
 		{"GetSizeLimits", "/admin/ui/settings", `hx-post="/admin/ui/limits"`, "the size limits"},
 		{"GetSieveSettings", "/admin/ui/settings", `/limits/sieve"`, "the Sieve settings"},
 		{"GetJMAPSettings", "/admin/ui/settings", `/limits/jmap"`, "the JMAP limits"},
