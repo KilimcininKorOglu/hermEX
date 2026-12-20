@@ -58,6 +58,7 @@ func main() {
 	// daemon that stores client-supplied content already does this.
 	mta.EnableScanning(cfg.ClamdAddr, dir, cfg.QuarantinePath, cfg.Hostname, logger)
 	router := cluster.NewRouter(cfg.NodeIDValue(), cfg.ClusterEdgeOnly, dir, dir, logger)
+	health.SetDrainStateProvider(router.LocalDrainState)
 	router.SetDomainLookup(dir)
 	router.SetHealthProber(cfg.InternalPodSecretBytes(), dir)
 	bridge := podbridge.NewClient(router, cfg.InternalPodSecretBytes(), logger)

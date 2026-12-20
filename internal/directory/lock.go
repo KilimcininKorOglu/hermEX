@@ -96,6 +96,8 @@ const (
 	LockStorageAnalytics = "hermex_storage_analytics"
 	// LockDNSSync guards scheduled managed DNS drift checks and auto-repair sweeps across admin pods.
 	LockDNSSync = "hermex_dns_sync"
+	// LockPodDrain serializes controlled pod drain operations on a target node.
+	LockPodDrain = "hermex_pod_drain"
 )
 
 // NodeLockName scopes an advisory lock base name by backend node ID while keeping

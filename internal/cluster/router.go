@@ -33,6 +33,7 @@ type RouteDecision struct {
 	Server          directory.Server
 	HasServer       bool
 	NodeUnhealthy   bool
+	NodeMaintenance bool
 	FailoverApplied bool
 }
 
@@ -252,7 +253,7 @@ func (r *Router) DefaultServer() (directory.Server, bool) {
 		}
 		srv, ok = r.cachedDefault()
 	}
-	if ok && r.IsNodeRoutable(srv.ID) {
+	if ok && r.IsNodeAcceptingNewTraffic(srv.ID) {
 		return srv, true
 	}
 	return r.firstRoutableServer()
@@ -262,7 +263,7 @@ func (r *Router) firstRoutableServer() (directory.Server, bool) {
 	servers := r.EnabledServers()
 	for idx := range servers {
 		s := servers[idx]
-		if r.IsNodeRoutable(s.ID) {
+		if r.IsNodeAcceptingNewTraffic(s.ID) {
 			return s, true
 		}
 	}
@@ -290,6 +291,9 @@ func (r *Router) ResolveUser(email string) (RouteDecision, bool) {
 		return RouteDecision{}, false
 	}
 	if r.IsLocal(nodeID) {
+		if r.IsNodeMaintenance(nodeID) {
+			return r.resolveMaintenanceOrFailover(directory.DAGStorePrimary, email, maildir, nodeID, true), true
+		}
 		return RouteDecision{Maildir: maildir, NodeID: nodeID, Local: true}, true
 	}
 	return r.resolveRemoteOrFailover(directory.DAGStorePrimary, email, maildir, nodeID), true
@@ -305,12 +309,35 @@ func (r *Router) ResolveDomain(domain string) (RouteDecision, bool) {
 		return RouteDecision{}, false
 	}
 	if r.IsLocal(nodeID) {
+		if r.IsNodeMaintenance(nodeID) {
+			return r.resolveMaintenanceOrFailover(directory.DAGStorePublic, domain, "", nodeID, true), true
+		}
 		return RouteDecision{NodeID: nodeID, Local: true}, true
 	}
 	return r.resolveRemoteOrFailover(directory.DAGStorePublic, domain, "", nodeID), true
 }
 
+func (r *Router) resolveMaintenanceOrFailover(kind, ref, maildir string, nodeID int, local bool) RouteDecision {
+	if promotedNode, ok := r.tryHybridFailover(kind, ref, maildir, nodeID); ok {
+		if r.IsLocal(promotedNode) {
+			return RouteDecision{Maildir: maildir, NodeID: promotedNode, Local: true, FailoverApplied: true}
+		}
+		srv, hasSrv := r.Server(promotedNode)
+		return RouteDecision{
+			Maildir: maildir, NodeID: promotedNode, Local: false,
+			Server: srv, HasServer: hasSrv, FailoverApplied: true,
+		}
+	}
+	return RouteDecision{
+		Maildir: maildir, NodeID: nodeID, Local: local,
+		NodeUnhealthy: !local, NodeMaintenance: true,
+	}
+}
+
 func (r *Router) resolveRemoteOrFailover(kind, ref, maildir string, nodeID int) RouteDecision {
+	if r.IsNodeMaintenance(nodeID) {
+		return r.resolveMaintenanceOrFailover(kind, ref, maildir, nodeID, false)
+	}
 	if !r.IsNodeRoutable(nodeID) {
 		if promotedNode, ok := r.tryHybridFailover(kind, ref, maildir, nodeID); ok {
 			if r.IsLocal(promotedNode) {

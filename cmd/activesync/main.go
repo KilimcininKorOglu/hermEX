@@ -59,6 +59,7 @@ func main() {
 	mta.EnableMessageTrace(dir, cfg.NodeIDValue(), "activesync", logger)
 	mta.EnableSieve(dir, logger)
 	router := cluster.NewRouter(cfg.NodeIDValue(), cfg.ClusterEdgeOnly, dir, dir, logger)
+	health.SetDrainStateProvider(router.LocalDrainState)
 	router.SetDomainLookup(dir)
 	router.SetHealthProber(cfg.InternalPodSecretBytes(), dir)
 	mta.EnableClusterDelivery(router, cfg.InternalPodSecretBytes(), logger)

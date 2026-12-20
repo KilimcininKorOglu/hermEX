@@ -81,6 +81,10 @@ func (c *conn) maybeProxyIMAP(tag, user string) (bool, error) {
 		}
 		return false, nil
 	}
+	if dec.NodeMaintenance {
+		c.no(tag, "[UNAVAILABLE] Server in maintenance mode, please retry later")
+		return true, nil
+	}
 	if dec.Local {
 		return false, nil
 	}

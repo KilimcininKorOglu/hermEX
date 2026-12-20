@@ -32,38 +32,42 @@ const (
 	DefaultWebhookSecretGraceHours   = 24
 	DefaultWebhookRetentionDays      = 30
 
-	WebhookEventMailDeliveredInbound        = "mail.delivered.inbound"
-	WebhookEventMailDeliveredOutbound       = "mail.delivered.outbound"
-	WebhookEventMailBounced                 = "mail.bounced"
-	WebhookEventMailDeferred                = "mail.deferred"
-	WebhookEventDLPViolation                = "dlp.violation"
-	WebhookEventQuarantineAVHeld            = "quarantine.av.held"
-	WebhookEventQuarantineAVReleased        = "quarantine.av.released"
-	WebhookEventQuarantineAVDeleted         = "quarantine.av.deleted"
-	WebhookEventQuarantineAVReleaseReq      = "quarantine.av.release_requested"
-	WebhookEventQuarantineAVReleaseDenied   = "quarantine.av.release_denied"
-	WebhookEventQuarantineSpamHeld          = "quarantine.spam.held"
-	WebhookEventQuarantinePhishingReported  = "quarantine.phishing.reported"
-	WebhookEventQuarantinePhishingDecided   = "quarantine.phishing.decided"
-	WebhookEventZAPCompleted                = "security.zap.completed"
-	WebhookEventZAPRolledBack               = "security.zap.rolled_back"
-	WebhookEventBECDetected                 = "security.bec.detected"
-	WebhookEventDirectoryUserCreated        = "directory.user.created"
-	WebhookEventDirectoryUserUpdated        = "directory.user.updated"
-	WebhookEventDirectoryUserDeleted        = "directory.user.deleted"
-	WebhookEventDirectoryUserPasswordChange = "directory.user.password_changed"
-	WebhookEventDirectoryDomainCreated      = "directory.domain.created"
-	WebhookEventDirectoryDomainUpdated      = "directory.domain.updated"
-	WebhookEventDirectoryDomainDeleted      = "directory.domain.deleted"
-	WebhookEventDirectoryGrantExpiring      = "directory.grant.expiring"
-	WebhookEventDirectoryGrantExpired       = "directory.grant.expired"
-	WebhookEventDirectorySPFDrift           = "directory.spf.drift"
-	WebhookEventDNSSyncDrift                = "dns.sync.drift"
-	WebhookEventDNSSyncRepaired             = "dns.sync.repaired"
-	WebhookEventDNSSyncFailed               = "dns.sync.failed"
-	WebhookEventMailboxQuotaWarning         = "mailbox.quota.warning"
-	WebhookEventMailboxQuotaCleared         = "mailbox.quota.cleared"
-	WebhookEventTest                        = "webhook.test"
+	WebhookEventMailDeliveredInbound         = "mail.delivered.inbound"
+	WebhookEventMailDeliveredOutbound        = "mail.delivered.outbound"
+	WebhookEventMailBounced                  = "mail.bounced"
+	WebhookEventMailDeferred                 = "mail.deferred"
+	WebhookEventDLPViolation                 = "dlp.violation"
+	WebhookEventQuarantineAVHeld             = "quarantine.av.held"
+	WebhookEventQuarantineAVReleased         = "quarantine.av.released"
+	WebhookEventQuarantineAVDeleted          = "quarantine.av.deleted"
+	WebhookEventQuarantineAVReleaseReq       = "quarantine.av.release_requested"
+	WebhookEventQuarantineAVReleaseDenied    = "quarantine.av.release_denied"
+	WebhookEventQuarantineSpamHeld           = "quarantine.spam.held"
+	WebhookEventQuarantinePhishingReported   = "quarantine.phishing.reported"
+	WebhookEventQuarantinePhishingDecided    = "quarantine.phishing.decided"
+	WebhookEventZAPCompleted                 = "security.zap.completed"
+	WebhookEventZAPRolledBack                = "security.zap.rolled_back"
+	WebhookEventBECDetected                  = "security.bec.detected"
+	WebhookEventDirectoryUserCreated         = "directory.user.created"
+	WebhookEventDirectoryUserUpdated         = "directory.user.updated"
+	WebhookEventDirectoryUserDeleted         = "directory.user.deleted"
+	WebhookEventDirectoryUserPasswordChange  = "directory.user.password_changed"
+	WebhookEventDirectoryDomainCreated       = "directory.domain.created"
+	WebhookEventDirectoryDomainUpdated       = "directory.domain.updated"
+	WebhookEventDirectoryDomainDeleted       = "directory.domain.deleted"
+	WebhookEventDirectoryGrantExpiring       = "directory.grant.expiring"
+	WebhookEventDirectoryGrantExpired        = "directory.grant.expired"
+	WebhookEventDirectorySPFDrift            = "directory.spf.drift"
+	WebhookEventDNSSyncDrift                 = "dns.sync.drift"
+	WebhookEventDNSSyncRepaired              = "dns.sync.repaired"
+	WebhookEventDNSSyncFailed                = "dns.sync.failed"
+	WebhookEventMailboxQuotaWarning          = "mailbox.quota.warning"
+	WebhookEventMailboxQuotaCleared          = "mailbox.quota.cleared"
+	WebhookEventClusterPodDrainStarted       = "cluster.pod.drain_started"
+	WebhookEventClusterPodMaintenanceEntered = "cluster.pod.maintenance_entered"
+	WebhookEventClusterPodDrainFailed        = "cluster.pod.drain_failed"
+	WebhookEventClusterPodResumed            = "cluster.pod.resumed"
+	WebhookEventTest                         = "webhook.test"
 )
 
 // AllWebhookEventTypes lists concrete event types in stable order.
@@ -100,13 +104,17 @@ func AllWebhookEventTypes() []string {
 		WebhookEventDNSSyncFailed,
 		WebhookEventMailboxQuotaWarning,
 		WebhookEventMailboxQuotaCleared,
+		WebhookEventClusterPodDrainStarted,
+		WebhookEventClusterPodMaintenanceEntered,
+		WebhookEventClusterPodDrainFailed,
+		WebhookEventClusterPodResumed,
 		WebhookEventTest,
 	}
 }
 
 // AllWebhookPatterns lists wildcards and concrete event types accepted in subscriptions.
 func AllWebhookPatterns() []string {
-	out := []string{"*", "mail.*", "mailbox.*", "mailbox.quota.*", "dlp.*", "quarantine.*", "quarantine.av.*", "quarantine.phishing.*", "security.*", "security.zap.*", "security.bec.*", "directory.*", "directory.user.*", "directory.domain.*", "directory.grant.*", "directory.spf.*", "dns.*", "dns.sync.*"}
+	out := []string{"*", "mail.*", "mailbox.*", "mailbox.quota.*", "cluster.*", "cluster.pod.*", "dlp.*", "quarantine.*", "quarantine.av.*", "quarantine.phishing.*", "security.*", "security.zap.*", "security.bec.*", "directory.*", "directory.user.*", "directory.domain.*", "directory.grant.*", "directory.spf.*", "dns.*", "dns.sync.*"}
 	return append(out, AllWebhookEventTypes()...)
 }
 

@@ -101,6 +101,9 @@ func (e *Engine) effectiveMinInterval() time.Duration {
 }
 
 func (e *Engine) runGuardedPass(ctx context.Context) {
+	if e.Router != nil && e.Router.IsLocalMaintenance() {
+		return
+	}
 	pCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	lockName := directory.NodeLockName(directory.LockDAGReplication, e.NodeID)
@@ -341,7 +344,7 @@ func selectPassiveNodes(activeNode int, pol directory.DAGPolicy, servers []direc
 	}
 	enabled := make(map[int]bool, len(servers))
 	for idx := range servers {
-		if servers[idx].Enabled {
+		if servers[idx].Enabled && directory.NormalizePodDrainState(servers[idx].DrainState) == directory.PodDrainStateActive {
 			enabled[servers[idx].ID] = true
 		}
 	}

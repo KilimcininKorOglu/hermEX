@@ -31,6 +31,20 @@ type mcpRebalanceExecIn struct {
 	MaxMoves int `json:"max_moves,omitempty" jsonschema:"maximum pod-move jobs to queue in this batch"`
 }
 
+type mcpDrainPodIn struct {
+	NodeID             int    `json:"node_id" jsonschema:"backend server node ID (0-255)"`
+	Reason             string `json:"reason,omitempty"`
+	TimeoutSeconds     int    `json:"timeout_seconds,omitempty"`
+	EvacuateMailboxes  bool   `json:"evacuate_mailboxes,omitempty"`
+	IgnoreDeferredMail bool   `json:"ignore_deferred_mail,omitempty"`
+	Force              bool   `json:"force,omitempty"`
+}
+
+type mcpListPodDrainsIn struct {
+	NodeID *int `json:"node_id,omitempty"`
+	Limit  int  `json:"limit,omitempty"`
+}
+
 type mcpSetDAGPolicyIn struct {
 	ID                   int64  `json:"id,omitempty"`
 	Name                 string `json:"name"`
@@ -115,6 +129,43 @@ func (s *Server) registerClusterHealthTools(srv *mcp.Server, sess mcpSession) {
 		func(in mcpRebalanceExecIn) (string, string, any, error) {
 			return http.MethodPost, "/admin/cluster/rebalance/execute", in, nil
 		})
+	apiCallTool(s, srv, sess, tierSystemRead, false, "get_pod_drain_status", "Show drain state, queue counters, active DAG copies, and recent runs for one pod",
+		func(in mcpNodeIDIn) (string, string, any, error) {
+			return http.MethodGet, "/admin/cluster/nodes/" + strconv.Itoa(in.NodeID) + "/drain", nil, nil
+		})
+	apiCallTool(s, srv, sess, tierSystemWrite, true, "drain_pod", "Drain a cluster pod into planned maintenance mode",
+		func(in mcpDrainPodIn) (string, string, any, error) {
+			body := drainReqPayload{
+				Reason:             in.Reason,
+				TimeoutSeconds:     in.TimeoutSeconds,
+				EvacuateMailboxes:  in.EvacuateMailboxes,
+				IgnoreDeferredMail: in.IgnoreDeferredMail,
+				Force:              in.Force,
+			}
+			return http.MethodPost, "/admin/cluster/nodes/" + strconv.Itoa(in.NodeID) + "/drain", body, nil
+		})
+	apiCallTool(s, srv, sess, tierSystemWrite, true, "resume_pod", "Resume a draining or maintenance pod back to active traffic",
+		func(in mcpNodeIDIn) (string, string, any, error) {
+			return http.MethodPost, "/admin/cluster/nodes/" + strconv.Itoa(in.NodeID) + "/resume", nil, nil
+		})
+	apiCallTool(s, srv, sess, tierSystemRead, false, "list_pod_drains", "List recent pod drain and maintenance workflow executions",
+		func(in mcpListPodDrainsIn) (string, string, any, error) {
+			return http.MethodGet, buildPodDrainsQueryPath(in), nil, nil
+		})
+}
+
+func buildPodDrainsQueryPath(in mcpListPodDrainsIn) string {
+	v := url.Values{}
+	if in.NodeID != nil {
+		v.Set("node_id", strconv.Itoa(*in.NodeID))
+	}
+	if in.Limit > 0 {
+		v.Set("limit", strconv.Itoa(in.Limit))
+	}
+	if enc := v.Encode(); enc != "" {
+		return "/admin/cluster/drains?" + enc
+	}
+	return "/admin/cluster/drains"
 }
 
 func (s *Server) registerDAGReplicationTools(srv *mcp.Server, sess mcpSession) {

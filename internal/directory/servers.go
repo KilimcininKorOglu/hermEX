@@ -27,6 +27,11 @@ type Server struct {
 	IsDefault         bool   `json:"is_default"`
 	Weight            int    `json:"weight"`
 	Notes             string `json:"notes"`
+	DrainState        string `json:"drain_state"`
+	DrainReason       string `json:"drain_reason,omitempty"`
+	DrainStartedAt    int64  `json:"drain_started_at,omitempty"`
+	DrainUpdatedAt    int64  `json:"drain_updated_at,omitempty"`
+	DrainActor        string `json:"drain_actor,omitempty"`
 	UpdatedAt         int64  `json:"updated_at"`
 }
 
@@ -126,7 +131,7 @@ func validateHostPortAddr(raw string) error {
 	return nil
 }
 
-const serverSelectCols = `id, name, hostname, internal_http_url, internal_imap_addr, internal_pop3_addr, internal_sieve_addr, internal_smtp_addr, internal_lmtp_addr, enabled, is_default, weight, notes, updated_at`
+const serverSelectCols = `id, name, hostname, internal_http_url, internal_imap_addr, internal_pop3_addr, internal_sieve_addr, internal_smtp_addr, internal_lmtp_addr, enabled, is_default, weight, notes, drain_state, drain_reason, drain_started_at, drain_updated_at, drain_actor, updated_at`
 
 func scanServer(scan func(dest ...any) error) (Server, error) {
 	var s Server
@@ -135,13 +140,16 @@ func scanServer(scan func(dest ...any) error) (Server, error) {
 		&s.ID, &s.Name, &s.Hostname, &s.InternalHTTPURL,
 		&s.InternalIMAPAddr, &s.InternalPOP3Addr, &s.InternalSieveAddr,
 		&s.InternalSMTPAddr, &s.InternalLMTPAddr,
-		&enabledInt, &defInt, &s.Weight, &s.Notes, &s.UpdatedAt,
+		&enabledInt, &defInt, &s.Weight, &s.Notes,
+		&s.DrainState, &s.DrainReason, &s.DrainStartedAt, &s.DrainUpdatedAt, &s.DrainActor,
+		&s.UpdatedAt,
 	)
 	if err != nil {
 		return Server{}, err
 	}
 	s.Enabled = enabledInt != 0
 	s.IsDefault = defInt != 0
+	s.DrainState = NormalizePodDrainState(s.DrainState)
 	return s, nil
 }
 
@@ -177,10 +185,22 @@ func (d *SQLDirectory) GetServer(id int) (Server, bool, error) {
 	return srv, true, nil
 }
 
-// DefaultHomeserver returns the active default server ID, or 0 if none is marked.
+// DefaultHomeserver returns the active default server ID, falling back to the
+// lowest-ID enabled server that is not draining or in maintenance.
 func (d *SQLDirectory) DefaultHomeserver() (int, error) {
 	var id int
-	err := d.db.QueryRow(`SELECT id FROM servers WHERE is_default = 1 AND enabled = 1 ORDER BY id LIMIT 1`).Scan(&id)
+	err := d.db.QueryRow(
+		`SELECT id FROM servers WHERE is_default = 1 AND enabled = 1 AND drain_state = 'active' ORDER BY id LIMIT 1`,
+	).Scan(&id)
+	if err == nil {
+		return id, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	err = d.db.QueryRow(
+		`SELECT id FROM servers WHERE enabled = 1 AND drain_state = 'active' ORDER BY id LIMIT 1`,
+	).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}
@@ -254,8 +274,8 @@ func (d *SQLDirectory) UpsertServer(s Server) (err error) {
 			return fmt.Errorf("directory: clear default server flag: err=%v res=%v", cErr, res)
 		}
 	}
-	res, execErr := tx.Exec(`INSERT INTO servers (`+serverSelectCols+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	res, execErr := tx.Exec(`INSERT INTO servers (id, name, hostname, internal_http_url, internal_imap_addr, internal_pop3_addr, internal_sieve_addr, internal_smtp_addr, internal_lmtp_addr, enabled, is_default, weight, notes, drain_state, drain_reason, drain_started_at, drain_updated_at, drain_actor, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', '', 0, 0, '', ?)
 		ON DUPLICATE KEY UPDATE
 		  name = VALUES(name), hostname = VALUES(hostname), internal_http_url = VALUES(internal_http_url),
 		  internal_imap_addr = VALUES(internal_imap_addr), internal_pop3_addr = VALUES(internal_pop3_addr),

@@ -250,6 +250,10 @@ func (s *Server) serversPageData(r *http.Request, errMsg, savedMsg string) map[s
 	list, err := s.dir.ListServers()
 	haCfg, nodeHealth, rebal, pendingUndo := s.loadClusterHAPageData()
 	policies, copies, events, domains := s.loadDAGPageData()
+	drainRuns, drErr := s.dir.ListPodDrainRuns(nil, 20)
+	if drErr != nil {
+		drainRuns = nil
+	}
 	return map[string]any{
 		"CSRF":             csrfCookieValue(r),
 		"Servers":          list,
@@ -258,6 +262,7 @@ func (s *Server) serversPageData(r *http.Request, errMsg, savedMsg string) map[s
 		"NodeHealth":       nodeHealth,
 		"RebalancePlan":    rebal.Plan,
 		"PendingUndoSends": pendingUndo,
+		"DrainRuns":        drainRuns,
 		"Domains":          domains,
 		"DAGPolicies":      policies,
 		"DAGCopies":        copies,

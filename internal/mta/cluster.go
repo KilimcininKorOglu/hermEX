@@ -222,23 +222,15 @@ func postClusterJSON(nodeID int, path string, body any) (*http.Response, *cluste
 }
 
 func buildClusterPostReq(nodeID int, path string, body any) (*clusterRuntime, *http.Request, error) {
-	rt := clusterHook.Load()
-	if rt == nil || rt.router == nil || len(rt.secret) == 0 {
-		return nil, nil, errors.New("cluster delivery runtime or secret unavailable")
-	}
-	if !rt.router.IsNodeRoutable(nodeID) {
-		return rt, nil, &smtp.TempError{Message: fmt.Sprintf("4.3.0 target node %d circuit breaker open", nodeID)}
-	}
-	srv, ok := rt.router.Server(nodeID)
-	if !ok || strings.TrimSpace(srv.InternalHTTPURL) == "" {
-		return nil, nil, fmt.Errorf("target server %d unavailable", nodeID)
+	rt, baseURL, err := resolveClusterPostTarget(nodeID)
+	if err != nil {
+		return rt, nil, err
 	}
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return nil, nil, err
 	}
-	endpoint := strings.TrimRight(srv.InternalHTTPURL, "/") + path
-	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(payload))
+	req, err := http.NewRequest(http.MethodPost, baseURL+path, bytes.NewReader(payload))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -247,6 +239,24 @@ func buildClusterPostReq(nodeID int, path string, body any) (*clusterRuntime, *h
 		return nil, nil, err
 	}
 	return rt, req, nil
+}
+
+func resolveClusterPostTarget(nodeID int) (*clusterRuntime, string, error) {
+	rt := clusterHook.Load()
+	if rt == nil || rt.router == nil || len(rt.secret) == 0 {
+		return nil, "", errors.New("cluster delivery runtime or secret unavailable")
+	}
+	if rt.router.IsNodeMaintenance(nodeID) {
+		return rt, "", &smtp.TempError{Message: fmt.Sprintf("4.3.2 target node %d in maintenance mode", nodeID)}
+	}
+	if !rt.router.IsNodeRoutable(nodeID) {
+		return rt, "", &smtp.TempError{Message: fmt.Sprintf("4.3.0 target node %d circuit breaker open", nodeID)}
+	}
+	srv, ok := rt.router.Server(nodeID)
+	if !ok || strings.TrimSpace(srv.InternalHTTPURL) == "" {
+		return nil, "", fmt.Errorf("target server %d unavailable", nodeID)
+	}
+	return rt, strings.TrimRight(srv.InternalHTTPURL, "/"), nil
 }
 
 func recordClusterPostHealth(rt *clusterRuntime, nodeID int, start time.Time, resp *http.Response, err error) {

@@ -229,6 +229,7 @@ func (d *mtaDaemon) wireDelivery() {
 	// Automatic meeting-request processing and REPLY tracking run at delivery.
 	meeting.InstallDeliveryHooks(d.logger)
 	d.router = cluster.NewRouter(d.cfg.NodeIDValue(), d.cfg.ClusterEdgeOnly, d.dir, d.dir, d.logger)
+	health.SetDrainStateProvider(d.router.LocalDrainState)
 	d.router.SetDomainLookup(d.dir)
 	d.router.SetHealthProber(d.cfg.InternalPodSecretBytes(), d.dir)
 	mta.EnableClusterDelivery(d.router, d.cfg.InternalPodSecretBytes(), d.logger)

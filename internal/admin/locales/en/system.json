@@ -990,7 +990,20 @@
     "dagSynced": "Passive DAG copy synchronized.",
     "dagSwitchedOver": "Planned DAG switchover completed.",
     "dagFailedOver": "DAG failover promoted passive copy.",
-    "dagReseeded": "DAG copy reseed completed."
+    "dagReseeded": "DAG copy reseed completed.",
+    "drainStart": "Drain",
+    "drainResume": "Resume",
+    "drainDraining": "draining",
+    "drainMaintenance": "maintenance",
+    "drainCompleted": "Pod entered planned maintenance mode.",
+    "drainFailed": "Pod drain did not complete.",
+    "resumeFailed": "Could not resume pod from maintenance.",
+    "podResumed": "Pod resumed active traffic.",
+    "drainHistoryTitle": "Pod Drain History",
+    "drainHistoryDesc": "Recent planned drain and maintenance transitions across cluster nodes.",
+    "drainStep": "Step",
+    "drainError": "Detail",
+    "drainHistoryNone": "No pod drain runs recorded."
   },
   "observability": {
     "title": "Observability & Alerts",

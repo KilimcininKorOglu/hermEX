@@ -798,13 +798,35 @@ func (s *Server) measureExtendedAlertMetric(ctx context.Context, metric string, 
 		return s.measureDNSDriftDomains()
 	case observability.MetricDNSSyncFailuresRecent:
 		return s.measureDNSSyncFailuresRecent(windowSec)
+	default:
+		return s.measureClusterAndQuotaAlertMetric(metric)
+	}
+}
+
+func (s *Server) measureClusterAndQuotaAlertMetric(metric string) (observability.MetricSample, error) {
+	switch metric {
 	case observability.MetricQuotaWarningMailboxes:
 		return s.measureQuotaWarningCount(false)
 	case observability.MetricQuotaCriticalMailboxes:
 		return s.measureQuotaWarningCount(true)
+	case observability.MetricPodMaintenanceActive:
+		return s.measurePodMaintenanceActive()
 	default:
 		return observability.MetricSample{}, fmt.Errorf("unsupported metric %q", metric)
 	}
+}
+
+func (s *Server) measurePodMaintenanceActive() (observability.MetricSample, error) {
+	draining, maint, err := s.dir.CountServersByDrainState()
+	if err != nil {
+		return observability.MetricSample{}, err
+	}
+	observability.SetClusterDrainGauges(draining, maint)
+	total := draining + maint
+	return observability.MetricSample{
+		Value:   float64(total),
+		Summary: fmt.Sprintf("%d pod(s) draining (%d) or in maintenance (%d)", total, draining, maint),
+	}, nil
 }
 
 func (s *Server) measureQuotaWarningCount(critical bool) (observability.MetricSample, error) {

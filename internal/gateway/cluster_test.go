@@ -446,3 +446,44 @@ func TestIsSymmetricGlobalPathIncludesSCIM(t *testing.T) {
 		t.Fatal("SCIM paths must be treated as symmetric global paths")
 	}
 }
+
+func TestGatewayReadyzAndMaintenanceRedirect(t *testing.T) {
+	podSecret := []byte("pod-secret-value")
+	webSecret := []byte("web-secret-value")
+	store := &fakeClusterStore{
+		routes: map[string]int{"alice@hermex.test": 0, "maint@hermex.test": 0},
+	}
+	pod1 := startGatewayPod(t, 1, false, podSecret, webSecret, store, "pod1")
+	store.servers = []directory.Server{
+		{ID: 0, Name: "pod0", InternalHTTPURL: "http://127.0.0.1:1", Enabled: true, IsDefault: true, DrainState: directory.PodDrainStateMaintenance},
+		{ID: 1, Name: "pod1", InternalHTTPURL: pod1.URL, Enabled: true, DrainState: directory.PodDrainStateActive},
+	}
+	pod0 := startGatewayPod(t, 0, false, podSecret, webSecret, store, "pod0")
+
+	rResp, err := http.Get(pod0.URL + "/readyz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeBody(t, rResp)
+	if rResp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("pod0 /readyz in maintenance = %d, want 503", rResp.StatusCode)
+	}
+	// Symmetric global path on maintenance pod 0 forwards to active pod 1.
+	assertPodRoute(t, pod0.URL+"/api/v1/branding", "", nil, "", "pod1")
+
+	// User homed on maintenance pod 0 without failover gets 503 + Retry-After.
+	ck := mintTestWebmailCookie(t, webSecret, "maint@hermex.test", time.Now().Add(time.Hour))
+	req, err := http.NewRequest(http.MethodGet, pod0.URL+"/api/v1/mail", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(ck)
+	mResp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeBody(t, mResp)
+	if mResp.StatusCode != http.StatusServiceUnavailable || mResp.Header.Get("Retry-After") == "" {
+		t.Fatalf("maint user status=%d retry-after=%q, want 503 with Retry-After", mResp.StatusCode, mResp.Header.Get("Retry-After"))
+	}
+}

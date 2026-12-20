@@ -644,6 +644,17 @@ type Directory interface {
 	ListClusterNodeHealth() ([]directory.ClusterNodeHealth, error)
 	ListNodeMailboxAssignments() ([]directory.NodeMailboxUser, error)
 	CountPendingUndoSends() (int, error)
+	SetServerDrainState(nodeID int, state, reason, actor string) error
+	GetServerDrainState(nodeID int) (state, reason string, found bool, err error)
+	CountServersByDrainState() (draining, maintenance int, err error)
+	CountPendingUndoSendsForNode(nodeID int) (int, error)
+	CountActiveMigrationsForNode(nodeID int) (int, error)
+	CountPendingAdminTasks() (int, error)
+	CreatePodDrainRun(run directory.PodDrainRun) (int64, error)
+	UpdatePodDrainRun(run directory.PodDrainRun) error
+	GetPodDrainRun(id int64) (directory.PodDrainRun, bool, error)
+	ListPodDrainRuns(nodeID *int, limit int) ([]directory.PodDrainRun, error)
+	MarkPodDrainRunsResumed(nodeID int, resumedAt int64) error
 	ListDAGPolicies() ([]directory.DAGPolicy, error)
 	GetDAGPolicy(id int64) (directory.DAGPolicy, bool, error)
 	UpsertDAGPolicy(p directory.DAGPolicy) (int64, error)
@@ -793,27 +804,28 @@ type Server struct {
 	// logger records the internal error behind a sanitized client response. A nil
 	// logger drops the event (Logger.Emit is nil-safe), so the panel still serves
 	// without one; only the diagnosis is lost.
-	logger          *logging.Logger
-	nodeID          int
-	bridge          *podbridge.Client
-	clusterHandler  http.Handler
-	apiMux          http.Handler
-	ops             OperatorHooks
-	modExec         ModerationExecutor
-	migrationMgr    MigrationController
-	ssoMgr          *sso.Manager
-	alertMail       observability.MailSendFunc
-	backupExec      BackupExecutor
-	ediscMgr        EDiscoveryController
-	zapMgr          ZAPController
-	avExec          AVQuarantineExecutor
-	lastAVPrune     int64
-	clusterRouter   *cluster.Router
-	replEngine      ReplicationController
-	execBriefSender ExecutiveBriefMailFunc
-	phishSimDeliver PhishingSimDeliverFunc
-	expGrantSender  expgrants.MailFunc
-	expGrantFrom    string
+	logger            *logging.Logger
+	nodeID            int
+	bridge            *podbridge.Client
+	clusterHandler    http.Handler
+	apiMux            http.Handler
+	ops               OperatorHooks
+	modExec           ModerationExecutor
+	migrationMgr      MigrationController
+	ssoMgr            *sso.Manager
+	alertMail         observability.MailSendFunc
+	backupExec        BackupExecutor
+	ediscMgr          EDiscoveryController
+	zapMgr            ZAPController
+	avExec            AVQuarantineExecutor
+	lastAVPrune       int64
+	clusterRouter     *cluster.Router
+	replEngine        ReplicationController
+	drainPollInterval time.Duration
+	execBriefSender   ExecutiveBriefMailFunc
+	phishSimDeliver   PhishingSimDeliverFunc
+	expGrantSender    expgrants.MailFunc
+	expGrantFrom      string
 }
 
 // ReplicationController manages DAG replication reconciliation, manual sync, switchover, failover, and reseed.
@@ -1528,6 +1540,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /admin/cluster/nodes/{id}/reset-circuit", s.protect(s.requireSystem(s.handleResetNodeCircuit)))
 	mux.Handle("GET /admin/cluster/rebalance/plan", s.protect(s.requireSystem(s.handlePlanClusterRebalance)))
 	mux.Handle("POST /admin/cluster/rebalance/execute", s.protect(s.requireSystem(s.handleExecuteClusterRebalance)))
+	s.registerPodDrainRoutes(mux)
 	mux.Handle("GET /admin/dag/policies", s.protect(s.requireSystem(s.handleListDAGPolicies)))
 	mux.Handle("POST /admin/dag/policies", s.protect(s.requireSystem(s.handleUpsertDAGPolicy)))
 	mux.Handle("DELETE /admin/dag/policies/{id}", s.protect(s.requireSystem(s.handleDeleteDAGPolicy)))

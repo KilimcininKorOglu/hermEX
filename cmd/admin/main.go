@@ -611,6 +611,7 @@ func runServe(c *cmdContext) {
 	srv.SetLDAPSyncer(ldapVerifier) // enables the Directory Sync trigger
 	initClusterContext(c, logger)
 	router, bridge := c.router, c.bridge
+	health.SetDrainStateProvider(router.LocalDrainState)
 	srv.SetClusterRouter(router)
 	srv.SetReplicationEngine(c.repl)
 	srv.SetOperatorHooks(newOperatorHooks(dir, db, cfg, router, bridge))

@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	"hermex/internal/buildinfo"
@@ -26,47 +28,118 @@ type Check struct {
 // Status is the JSON a daemon reports at /healthz: its identity, how long it has
 // been running, whether every readiness check passed, and per-check detail.
 type Status struct {
-	Service string            `json:"service"`
-	Version string            `json:"version"`
-	Uptime  int64             `json:"uptime_seconds"`
-	OK      bool              `json:"ok"`
-	Checks  map[string]string `json:"checks,omitempty"`
+	Service    string            `json:"service"`
+	Version    string            `json:"version"`
+	Uptime     int64             `json:"uptime_seconds"`
+	OK         bool              `json:"ok"`
+	DrainState string            `json:"drain_state,omitempty"`
+	Checks     map[string]string `json:"checks,omitempty"`
 }
 
-// Handler serves GET /healthz for one daemon. It answers 200 when every
-// readiness check passes and 503 when any fails, so the monitor distinguishes a
-// healthy daemon from a live-but-degraded one (for example, listener up but the
-// directory database unreachable). started anchors the reported uptime.
+// ReadinessStatus is the JSON a daemon reports at /readyz for load balancers.
+type ReadinessStatus struct {
+	Service    string            `json:"service"`
+	Version    string            `json:"version"`
+	Uptime     int64             `json:"uptime_seconds"`
+	Ready      bool              `json:"ready"`
+	DrainState string            `json:"drain_state"`
+	Checks     map[string]string `json:"checks,omitempty"`
+}
+
+var drainStateProvider atomic.Pointer[func() string]
+
+// SetDrainStateProvider registers the callback supplying this node's drain state
+// ("active", "draining", or "maintenance") to /healthz and /readyz.
+func SetDrainStateProvider(fn func() string) {
+	if fn == nil {
+		drainStateProvider.Store(nil)
+		return
+	}
+	drainStateProvider.Store(&fn)
+}
+
+// CurrentDrainState returns the active drain state reported by the registered provider.
+func CurrentDrainState() string {
+	p := drainStateProvider.Load()
+	if p == nil || *p == nil {
+		return "active"
+	}
+	switch strings.ToLower(strings.TrimSpace((*p)())) {
+	case "draining":
+		return "draining"
+	case "maintenance":
+		return "maintenance"
+	default:
+		return "active"
+	}
+}
+
+func runChecks(ctx context.Context, checks []Check) (bool, map[string]string) {
+	if len(checks) == 0 {
+		return true, nil
+	}
+	ok := true
+	results := make(map[string]string, len(checks))
+	for _, c := range checks {
+		if err := c.Probe(ctx); err != nil {
+			ok = false
+			results[c.Name] = err.Error()
+		} else {
+			results[c.Name] = "ok"
+		}
+	}
+	return ok, results
+}
+
+func writeJSONStatus(w http.ResponseWriter, service, endpoint string, code int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	if code != http.StatusOK {
+		w.WriteHeader(code)
+	}
+	if err := json.NewEncoder(w).Encode(body); err != nil {
+		log.Printf("health: encode %s response for %s: %v", endpoint, service, err)
+	}
+}
+
+// Handler serves GET /healthz (liveness) and GET /readyz (load-balancer readiness).
+// /healthz stays 200 during draining/maintenance while reporting drain_state; /readyz
+// answers 503 whenever any check fails or drain_state is not "active".
 func Handler(service, version string, started time.Time, checks ...Check) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		ok, results := runChecks(r.Context(), checks)
 		st := Status{
-			Service: service,
-			Version: version,
-			Uptime:  int64(time.Since(started).Seconds()),
-			OK:      true,
+			Service:    service,
+			Version:    version,
+			Uptime:     int64(time.Since(started).Seconds()),
+			OK:         ok,
+			DrainState: CurrentDrainState(),
+			Checks:     results,
 		}
-		if len(checks) > 0 {
-			st.Checks = make(map[string]string, len(checks))
-			for _, c := range checks {
-				if err := c.Probe(r.Context()); err != nil {
-					st.OK = false
-					st.Checks[c.Name] = err.Error()
-				} else {
-					st.Checks[c.Name] = "ok"
-				}
-			}
-		}
-		w.Header().Set("Content-Type", "application/json")
-		// The status is a live reading (uptime, each probe's result); a cached copy
-		// would show a daemon healthy after it failed.
-		w.Header().Set("Cache-Control", "no-store")
+		code := http.StatusOK
 		if !st.OK {
-			w.WriteHeader(http.StatusServiceUnavailable)
+			code = http.StatusServiceUnavailable
 		}
-		if err := json.NewEncoder(w).Encode(&st); err != nil {
-			log.Printf("health: encode /healthz response for %s: %v", service, err)
+		writeJSONStatus(w, service, "/healthz", code, &st)
+	})
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		ok, results := runChecks(r.Context(), checks)
+		ds := CurrentDrainState()
+		ready := ok && ds == "active"
+		st := ReadinessStatus{
+			Service:    service,
+			Version:    version,
+			Uptime:     int64(time.Since(started).Seconds()),
+			Ready:      ready,
+			DrainState: ds,
+			Checks:     results,
 		}
+		code := http.StatusOK
+		if !ready {
+			code = http.StatusServiceUnavailable
+		}
+		writeJSONStatus(w, service, "/readyz", code, &st)
 	})
 	mux.Handle("GET /metrics", observability.MetricsHandler())
 	return mux

@@ -66,6 +66,7 @@ ALL_SUITES = (
     "storage_analytics",
     "dns_sync",
     "quota_warnings_storage",
+    "pod_drain",
 )
 
 ADMIN_REQUIRED_SUITES = frozenset({
@@ -109,6 +110,7 @@ ADMIN_REQUIRED_SUITES = frozenset({
     "whitelabel_templates",
     "storage_analytics",
     "dns_sync",
+    "pod_drain",
 })
 
 HOST_SUITES = {"smtp": "smtp_test.py", "imap": "imap_test.py", "pop3": "pop3_test.py", "sieve": "sieve_test.py"}
@@ -192,6 +194,7 @@ def build_admin_suite_cmd(suite: str, args: argparse.Namespace, e2e_dir: Path) -
         "storage_analytics": (["storage_analytics_test.py", "--admin-url", args.admin_url], []),
         "dns_sync": (["dns_sync_test.py", "--admin-url", args.admin_url], []),
         "quota_warnings_storage": (["quota_warnings_storage_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url], []),
+        "pod_drain": (["pod_drain_test.py", "--admin-url", args.admin_url, "--base-url", args.base_url], []),
     }
     head, tail = specs[suite]
     return base + [str(e2e_dir / head[0])] + head[1:] + tail + adm + ins

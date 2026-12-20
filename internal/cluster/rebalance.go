@@ -87,7 +87,7 @@ func buildRebalanceBuckets(
 	totalWeight := 0
 	for idx := range servers {
 		s := servers[idx]
-		if !s.Enabled || s.Weight <= 0 || health[s.ID].State == HealthOpen {
+		if !s.Enabled || s.Weight <= 0 || health[s.ID].State == HealthOpen || directory.NormalizePodDrainState(s.DrainState) != directory.PodDrainStateActive {
 			continue
 		}
 		buckets[s.ID] = &nodeBucket{server: s}

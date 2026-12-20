@@ -98,6 +98,9 @@ type Backend struct {
 
 // NewSession implements smtp.Backend.
 func (b *Backend) NewSession(remoteAddr string) (smtp.Session, error) {
+	if rt := clusterHook.Load(); rt != nil && rt.router != nil && rt.router.IsLocalMaintenance() {
+		return nil, &smtp.TempError{Message: "4.3.2 server in maintenance mode"}
+	}
 	return &session{accounts: b.Accounts, spool: b.Spool, logger: b.Logger, remoteAddr: remoteAddr, scorer: b.Scorer, history: b.History, greylist: b.Greylist, rateLimit: b.RateLimit, thresholds: b.Thresholds, recipAccess: b.RecipientAccess, outbound: b.Outbound, limiter: b.Limiter, reports: b.Reports, dmarc: b.DMARC, authservID: b.AuthServID, forwarding: b.Forwarding, bimiRoots: b.BIMIRootCAs, bimiResolver: b.BIMIResolver, bimiClient: b.BIMIHTTPClient}, nil
 }
 

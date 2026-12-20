@@ -46,6 +46,12 @@ type HealthProbeFunc func(ctx context.Context) ([]HealthProbeItem, error)
 // MetricsScrapeFunc scrapes all local daemon /metrics endpoints running on a pod.
 type MetricsScrapeFunc func(ctx context.Context) ([]NamedMetricStream, error)
 
+// DrainStatusFunc returns local relay queue totals for pod drain checks.
+type DrainStatusFunc func(ctx context.Context) (total, pending, deferred int, err error)
+
+// DrainFlushFunc nudges deferred local relay queue entries for immediate retry.
+type DrainFlushFunc func(ctx context.Context) (flushed int, err error)
+
 // ModerationDeliverFunc delivers an approved moderation payload locally.
 type ModerationDeliverFunc func(from, rcptAddr string, raw []byte) error
 
@@ -74,6 +80,8 @@ type HandlerConfig struct {
 	ModerationDeliver ModerationDeliverFunc
 	HealthProbe       HealthProbeFunc
 	MetricsScrape     MetricsScrapeFunc
+	DrainStatus       DrainStatusFunc
+	DrainFlush        DrainFlushFunc
 	DAGSyncHook       DAGSyncHookFunc
 	ExtraRoots        []string
 	DataDir           string
@@ -127,6 +135,8 @@ func (h *Handler) buildMux() *http.ServeMux {
 	mux.HandleFunc(PathAdminBackupStream, h.handleAdminBackupStream)
 	mux.HandleFunc(PathAdminBayesCollect, h.handleAdminBayesCollect)
 	mux.HandleFunc(PathAdminHealth, h.handleAdminHealth)
+	mux.HandleFunc(PathAdminDrainStatus, h.handleAdminDrainStatus)
+	mux.HandleFunc(PathAdminDrainFlush, h.handleAdminDrainFlush)
 	mux.HandleFunc(PathAdminMetrics, h.handleAdminMetrics)
 	mux.HandleFunc(PathAdminMoveStage, h.handleAdminMoveStage)
 	mux.HandleFunc(PathAdminMoveCommit, h.handleAdminMoveCommit)

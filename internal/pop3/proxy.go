@@ -121,6 +121,10 @@ func (c *pop3Session) tryClusterLogin(user string) (m *mailbox, proxied, done, h
 		}
 		return nil, false, false, false
 	}
+	if dec.NodeMaintenance {
+		errLine(c.w, "[SYS/TEMP] Server in maintenance mode, please retry later")
+		return nil, true, false, true
+	}
 	if dec.Local {
 		return nil, false, false, false
 	}

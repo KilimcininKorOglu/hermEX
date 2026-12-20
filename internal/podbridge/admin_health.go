@@ -41,3 +41,43 @@ func (h *Handler) handleAdminMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSONResp(w, resp)
 }
+
+func (h *Handler) handleAdminDrainStatus(w http.ResponseWriter, r *http.Request) {
+	if r.ContentLength != 0 {
+		var discard struct{}
+		if !decodeJSONReq(w, r, &discard) {
+			return
+		}
+	}
+	resp := DrainStatusResp{NodeID: h.cfg.NodeID}
+	if h.cfg.DrainStatus != nil {
+		total, pending, deferred, err := h.cfg.DrainStatus(r.Context())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		resp.RelayTotal = total
+		resp.RelayPending = pending
+		resp.RelayDeferred = deferred
+	}
+	writeJSONResp(w, resp)
+}
+
+func (h *Handler) handleAdminDrainFlush(w http.ResponseWriter, r *http.Request) {
+	if r.ContentLength != 0 {
+		var discard struct{}
+		if !decodeJSONReq(w, r, &discard) {
+			return
+		}
+	}
+	resp := DrainFlushResp{NodeID: h.cfg.NodeID}
+	if h.cfg.DrainFlush != nil {
+		flushed, err := h.cfg.DrainFlush(r.Context())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		resp.Flushed = flushed
+	}
+	writeJSONResp(w, resp)
+}

@@ -4,7 +4,7 @@
 #   install.sh install --hostname mail.example.com [--version X.Y.Z | --from FILE]
 #              [--domain example.com] [--acme-email you@example.com --agree-tos [--mtasts]]
 #              [--admin-hostname admin.example.com]
-#   install.sh update  [--version X.Y.Z | --from FILE] [--include-logs]
+#   install.sh update  [--version X.Y.Z | --from FILE] [--include-logs] [--drain] [--drain-timeout SEC]
 #   install.sh rollback [--restore-db]
 #
 # Use hermex-admin directly for day-to-day CLI operations (status, backup-db,
@@ -66,7 +66,7 @@ readonly DAEMONS=(
 )
 
 OS_FAMILY="" OS_ID="" OS_CODENAME="" ARCH="" WORK=""
-ARG_HOSTNAME="" ARG_VERSION="" ARG_FROM="" ARG_DOMAIN="" ARG_ACME_EMAIL="" ARG_AGREE_TOS="" ARG_MTASTS="" ARG_ADMIN_HOST="" ARG_INCLUDE_LOGS="" ARG_RESTORE_DB=""
+ARG_HOSTNAME="" ARG_VERSION="" ARG_FROM="" ARG_DOMAIN="" ARG_ACME_EMAIL="" ARG_AGREE_TOS="" ARG_MTASTS="" ARG_ADMIN_HOST="" ARG_INCLUDE_LOGS="" ARG_RESTORE_DB="" ARG_DRAIN="" ARG_DRAIN_TIMEOUT="300"
 MAIL_DOMAIN="" ADMIN_HOST=""
 
 log() { printf '==> %s\n' "$*"; }
@@ -129,12 +129,15 @@ parse_args() {
 		--admin-hostname) ARG_ADMIN_HOST="${2:?--admin-hostname needs a value}" && shift ;;
 		--include-logs) ARG_INCLUDE_LOGS="yes" ;;
 		--restore-db) ARG_RESTORE_DB="yes" ;;
+		--drain) ARG_DRAIN="yes" ;;
+		--drain-timeout) ARG_DRAIN_TIMEOUT="${2:?--drain-timeout needs a value}" && shift ;;
 		*) die "unknown option: $1" ;;
 		esac
 		shift
 	done
 	[[ -z "$ARG_VERSION" || "$ARG_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "--version takes X.Y.Z"
 	[[ -z "$ARG_VERSION" || -z "$ARG_FROM" ]] || die "--version and --from exclude each other"
+	[[ "$ARG_DRAIN_TIMEOUT" =~ ^[0-9]+$ ]] && (( ARG_DRAIN_TIMEOUT >= 5 && ARG_DRAIN_TIMEOUT <= 3600 )) || die "--drain-timeout must be 5..3600"
 }
 
 # ---------------------------------------------------------------- packages ---
@@ -811,6 +814,12 @@ if changed:
 	ensure_sieve_firewall_port
 	# An install made before the journal was kept on disk gets it on its next update.
 	persistent_journal
+	if [[ "$ARG_DRAIN" == "yes" ]]; then
+		local node_id
+		node_id="$(python3 -c 'import json; c=json.load(open("'"$CONFIG"'")); print(c.get("node_id", 0))')"
+		log "draining local pod node_id=${node_id} (timeout=${ARG_DRAIN_TIMEOUT}s)"
+		admin_cli cluster-drain start --node "$node_id" --reason "install.sh update" --timeout "$ARG_DRAIN_TIMEOUT" --ignore-deferred
+	fi
 	stop_all
 	if systemctl list-unit-files mongod.service >/dev/null 2>&1; then
 		systemctl stop mongod.service 2>/dev/null || true
@@ -827,6 +836,12 @@ if changed:
 	start_all
 	wait_healthy
 	register_health_targets
+	if [[ "$ARG_DRAIN" == "yes" ]]; then
+		local node_id
+		node_id="$(python3 -c 'import json; c=json.load(open("'"$CONFIG"'")); print(c.get("node_id", 0))')"
+		admin_cli cluster-drain resume --node "$node_id"
+		log "resumed local pod node_id=${node_id}"
+	fi
 	prune_releases
 	log "updated hermEX $old -> $new"
 }

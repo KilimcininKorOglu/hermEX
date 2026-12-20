@@ -51,6 +51,9 @@ type metricSet struct {
 	quotaWarningsSent     *prometheus.CounterVec
 	quotaWarningMailboxes prometheus.Gauge
 	quotaCriticalBoxes    prometheus.Gauge
+	clusterPodsDraining   prometheus.Gauge
+	clusterPodsMaint      prometheus.Gauge
+	clusterPodDrainsTotal *prometheus.CounterVec
 }
 
 func initRegistry() (*prometheus.Registry, *metricSet) {
@@ -168,6 +171,18 @@ func newMetricSet(r *prometheus.Registry) *metricSet {
 			Name: "hermex_quota_critical_mailboxes",
 			Help: "Current count of mailboxes at or above critical (>=95%) quota threshold.",
 		}),
+		clusterPodsDraining: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "hermex_cluster_pods_draining",
+			Help: "Current count of enabled cluster pods in draining state.",
+		}),
+		clusterPodsMaint: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "hermex_cluster_pods_maintenance",
+			Help: "Current count of enabled cluster pods in maintenance state.",
+		}),
+		clusterPodDrainsTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "hermex_cluster_pod_drains_total",
+			Help: "Total controlled pod drain workflows grouped by outcome.",
+		}, []string{"outcome"}),
 	}
 	registerMetricSet(r, ms)
 	return ms
@@ -181,6 +196,7 @@ func registerMetricSet(r *prometheus.Registry, ms *metricSet) {
 		ms.antispamVerdicts, ms.avScans, ms.mailboxFailures, ms.logDropped, ms.domainMail,
 		ms.dnsSyncRuns, ms.dnsSyncDriftDomains, ms.dnsSyncDriftRecords,
 		ms.quotaWarningsSent, ms.quotaWarningMailboxes, ms.quotaCriticalBoxes,
+		ms.clusterPodsDraining, ms.clusterPodsMaint, ms.clusterPodDrainsTotal,
 	)
 }
 
@@ -410,4 +426,17 @@ func SetQuotaWarningGauges(warned, critical int) {
 	_, ms := initRegistry()
 	ms.quotaWarningMailboxes.Set(float64(warned))
 	ms.quotaCriticalBoxes.Set(float64(critical))
+}
+
+// SetClusterDrainGauges updates counts of enabled pods currently draining or in maintenance.
+func SetClusterDrainGauges(draining, maintenance int) {
+	_, ms := initRegistry()
+	ms.clusterPodsDraining.Set(float64(draining))
+	ms.clusterPodsMaint.Set(float64(maintenance))
+}
+
+// RecordPodDrain increments the pod drain workflow outcome counter.
+func RecordPodDrain(outcome string) {
+	_, ms := initRegistry()
+	ms.clusterPodDrainsTotal.WithLabelValues(nonEmptyLabel(outcome)).Inc()
 }

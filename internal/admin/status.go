@@ -18,15 +18,16 @@ import (
 
 // healthResult is one daemon's probe outcome rendered on the Live status page.
 type healthResult struct {
-	Name      string
-	URL       string
-	Status    string // "Up", "Degraded", or "Down"
-	LatencyMS int64
-	Version   string
-	Uptime    int64
-	Err       string
-	NodeID    int    `json:"node_id,omitempty"`
-	PodName   string `json:"pod_name,omitempty"`
+	Name       string
+	URL        string
+	Status     string // "Up", "Degraded", or "Down"
+	DrainState string `json:"drain_state,omitempty"`
+	LatencyMS  int64
+	Version    string
+	Uptime     int64
+	Err        string
+	NodeID     int    `json:"node_id,omitempty"`
+	PodName    string `json:"pod_name,omitempty"`
 }
 
 // podHealthGroup groups one remote pod's daemon probe results for the UI panel.
@@ -75,10 +76,11 @@ func (s *Server) probeHealth(ctx context.Context) ([]healthResult, error) {
 
 // healthStatus is the JSON a daemon's /healthz answers.
 type healthStatus struct {
-	Version string            `json:"version"`
-	Uptime  int64             `json:"uptime_seconds"`
-	OK      bool              `json:"ok"`
-	Checks  map[string]string `json:"checks"`
+	Version    string            `json:"version"`
+	Uptime     int64             `json:"uptime_seconds"`
+	OK         bool              `json:"ok"`
+	DrainState string            `json:"drain_state,omitempty"`
+	Checks     map[string]string `json:"checks"`
 }
 
 // probeOne performs a single /healthz GET and classifies the response. Its error
@@ -105,7 +107,7 @@ func probeOne(ctx context.Context, client *http.Client, t directory.HealthTarget
 	if cerr := resp.Body.Close(); cerr != nil && decodeErr == nil {
 		decodeErr = cerr
 	}
-	r.Version, r.Uptime = st.Version, st.Uptime
+	r.Version, r.Uptime, r.DrainState = st.Version, st.Uptime, st.DrainState
 	if resp.StatusCode == http.StatusOK && st.OK {
 		r.Status = "Up"
 		return r
@@ -227,15 +229,16 @@ func mapPodHealthItems(pod directory.Server, items []podbridge.HealthProbeItem) 
 	for i := range items {
 		it := items[i]
 		out = append(out, healthResult{
-			Name:      it.Name,
-			URL:       it.URL,
-			Status:    it.Status,
-			LatencyMS: it.LatencyMS,
-			Version:   it.Version,
-			Uptime:    it.Uptime,
-			Err:       it.Err,
-			NodeID:    pod.ID,
-			PodName:   pod.Name,
+			Name:       it.Name,
+			URL:        it.URL,
+			Status:     it.Status,
+			DrainState: it.DrainState,
+			LatencyMS:  it.LatencyMS,
+			Version:    it.Version,
+			Uptime:     it.Uptime,
+			Err:        it.Err,
+			NodeID:     pod.ID,
+			PodName:    pod.Name,
 		})
 	}
 	return out

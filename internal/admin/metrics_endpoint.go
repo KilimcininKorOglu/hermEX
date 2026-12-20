@@ -303,6 +303,9 @@ func (s *Server) collectClusterGauges(ctx context.Context) []*dto.MetricFamily {
 	if qStats, err := s.dir.GetQuotaWarningStats(); err == nil {
 		observability.SetQuotaWarningGauges(qStats.WarnedCount, qStats.CriticalCount)
 	}
+	if draining, maint, err := s.dir.CountServersByDrainState(); err == nil {
+		observability.SetClusterDrainGauges(draining, maint)
+	}
 	fams = append(fams, s.clusterHAMetricFamilies()...)
 	fams = append(fams, s.dagMetricFamilies()...)
 	return fams

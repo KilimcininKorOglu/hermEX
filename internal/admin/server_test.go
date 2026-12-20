@@ -429,6 +429,11 @@ type fakeDir struct {
 	nodeHealth             map[int]directory.ClusterNodeHealth
 	nodeAssignments        []directory.NodeMailboxUser
 	pendingUndoCount       int
+	undoByNode             map[int]int
+	activeMigByNode        map[int]int
+	pendingAdminTasks      int
+	drainRuns              []directory.PodDrainRun
+	nextDrainRunID         int64
 	dagPolicies            []directory.DAGPolicy
 	nextDAGPolicyID        int64
 	dagCopies              []directory.DAGStoreCopy
@@ -5859,6 +5864,118 @@ func (f *fakeDir) ListNodeMailboxAssignments() ([]directory.NodeMailboxUser, err
 
 func (f *fakeDir) CountPendingUndoSends() (int, error) {
 	return f.pendingUndoCount, nil
+}
+
+func (f *fakeDir) SetServerDrainState(nodeID int, state, reason, actor string) error {
+	norm := strings.ToLower(strings.TrimSpace(state))
+	if !directory.IsValidPodDrainState(norm) {
+		return directory.ErrInvalidPodDrainState
+	}
+	for i := range f.servers {
+		if f.servers[i].ID == nodeID {
+			f.servers[i].DrainState = norm
+			if norm == directory.PodDrainStateActive {
+				f.servers[i].DrainReason = ""
+				f.servers[i].DrainActor = ""
+				f.servers[i].DrainStartedAt = 0
+			} else {
+				f.servers[i].DrainReason = reason
+				f.servers[i].DrainActor = actor
+				f.servers[i].DrainStartedAt = time.Now().Unix()
+			}
+			f.servers[i].DrainUpdatedAt = time.Now().Unix()
+			return nil
+		}
+	}
+	return sql.ErrNoRows
+}
+
+func (f *fakeDir) GetServerDrainState(nodeID int) (string, string, bool, error) {
+	for i := range f.servers {
+		if f.servers[i].ID == nodeID {
+			return directory.NormalizePodDrainState(f.servers[i].DrainState), f.servers[i].DrainReason, true, nil
+		}
+	}
+	return directory.PodDrainStateActive, "", false, nil
+}
+
+func (f *fakeDir) CountServersByDrainState() (draining, maintenance int, err error) {
+	for i := range f.servers {
+		if !f.servers[i].Enabled {
+			continue
+		}
+		switch directory.NormalizePodDrainState(f.servers[i].DrainState) {
+		case directory.PodDrainStateDraining:
+			draining++
+		case directory.PodDrainStateMaintenance:
+			maintenance++
+		}
+	}
+	return draining, maintenance, nil
+}
+
+func (f *fakeDir) CountPendingUndoSendsForNode(nodeID int) (int, error) {
+	return f.undoByNode[nodeID], nil
+}
+
+func (f *fakeDir) CountActiveMigrationsForNode(nodeID int) (int, error) {
+	return f.activeMigByNode[nodeID], nil
+}
+
+func (f *fakeDir) CountPendingAdminTasks() (int, error) {
+	return f.pendingAdminTasks, nil
+}
+
+func (f *fakeDir) CreatePodDrainRun(run directory.PodDrainRun) (int64, error) {
+	f.nextDrainRunID++
+	run.ID = f.nextDrainRunID
+	f.drainRuns = append(f.drainRuns, run)
+	return run.ID, nil
+}
+
+func (f *fakeDir) UpdatePodDrainRun(run directory.PodDrainRun) error {
+	for i := range f.drainRuns {
+		if f.drainRuns[i].ID == run.ID {
+			f.drainRuns[i] = run
+			return nil
+		}
+	}
+	return sql.ErrNoRows
+}
+
+func (f *fakeDir) GetPodDrainRun(id int64) (directory.PodDrainRun, bool, error) {
+	for i := range f.drainRuns {
+		if f.drainRuns[i].ID == id {
+			return f.drainRuns[i], true, nil
+		}
+	}
+	return directory.PodDrainRun{}, false, nil
+}
+
+func (f *fakeDir) ListPodDrainRuns(nodeID *int, limit int) ([]directory.PodDrainRun, error) {
+	var out []directory.PodDrainRun
+	for i := len(f.drainRuns) - 1; i >= 0; i-- {
+		r := f.drainRuns[i]
+		if nodeID != nil && r.NodeID != *nodeID {
+			continue
+		}
+		out = append(out, r)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) MarkPodDrainRunsResumed(nodeID int, resumedAt int64) error {
+	for i := range f.drainRuns {
+		r := &f.drainRuns[i]
+		if r.NodeID == nodeID && (r.Status == directory.PodDrainStatusDraining || r.Status == directory.PodDrainStatusCompleted) {
+			r.Status = directory.PodDrainStatusResumed
+			r.ResumedAt = resumedAt
+		}
+	}
+	return nil
 }
 
 func (f *fakeDir) ListDAGPolicies() ([]directory.DAGPolicy, error) {

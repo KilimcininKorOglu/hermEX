@@ -88,6 +88,10 @@ func (c *conn) maybeProxySieve(user string) bool {
 		}
 		return false
 	}
+	if dec.NodeMaintenance {
+		c.fail("TRYLATER", "Server in maintenance mode, please retry later")
+		return true
+	}
 	if dec.Local {
 		return false
 	}

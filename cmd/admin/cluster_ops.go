@@ -31,6 +31,7 @@ import (
 	"hermex/internal/objectstore"
 	"hermex/internal/podbridge"
 	"hermex/internal/publicfolder"
+	"hermex/internal/relay"
 	"hermex/internal/replication"
 	"hermex/internal/sendas"
 	"hermex/internal/serve"
@@ -146,11 +147,66 @@ func buildPodHandler(dir *directory.SQLDirectory, cfg *config.Config, router *cl
 		ModerationDeliver: adminPodModerationDeliver(dir),
 		HealthProbe:       adminPodHealthProbe(dir, cfg),
 		MetricsScrape:     adminPodMetricsScrape(dir, cfg),
+		DrainStatus:       adminPodDrainStatus(cfg),
+		DrainFlush:        adminPodDrainFlush(cfg),
 		DAGSyncHook:       repl.SyncLocalStoreHook,
 		ExtraRoots:        cfg.DataPartitions,
 		DataDir:           cfg.DataDir,
 		ClamdAddr:         cfg.ClamdAddr,
 	})
+}
+
+func adminPodDrainStatus(cfg *config.Config) podbridge.DrainStatusFunc {
+	return func(context.Context) (total, pending, deferred int, err error) {
+		dsn := strings.TrimSpace(cfg.RelayDSN())
+		if dsn == "" {
+			return 0, 0, 0, nil
+		}
+		sp, oErr := relay.OpenMariaDB(dsn)
+		if oErr != nil {
+			return 0, 0, 0, oErr
+		}
+		defer func() {
+			if cErr := sp.Close(); cErr != nil && err == nil {
+				err = cErr
+			}
+		}()
+		sum, sErr := sp.QueueStats()
+		if sErr != nil {
+			return 0, 0, 0, sErr
+		}
+		return sum.Total, sum.Pending + sum.Interrupted, sum.Deferred + sum.Held, nil
+	}
+}
+
+func adminPodDrainFlush(cfg *config.Config) podbridge.DrainFlushFunc {
+	return func(context.Context) (flushed int, err error) {
+		dsn := strings.TrimSpace(cfg.RelayDSN())
+		if dsn == "" {
+			return 0, nil
+		}
+		sp, oErr := relay.OpenMariaDB(dsn)
+		if oErr != nil {
+			return 0, oErr
+		}
+		defer func() {
+			if cErr := sp.Close(); cErr != nil && err == nil {
+				err = cErr
+			}
+		}()
+		entries, lErr := sp.List()
+		if lErr != nil {
+			return 0, lErr
+		}
+		now := time.Now()
+		for i := range entries {
+			if rErr := sp.RetryNow(entries[i].RecipientID, now); rErr != nil {
+				return flushed, rErr
+			}
+			flushed++
+		}
+		return flushed, nil
+	}
 }
 
 func runAutoRebalanceLoop(

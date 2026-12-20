@@ -203,6 +203,9 @@ func (r *Router) IsNodeRoutable(nodeID int) bool {
 	if r == nil || r.IsLocal(nodeID) {
 		return true
 	}
+	if r.IsNodeMaintenance(nodeID) {
+		return false
+	}
 	now := r.nowFn().Unix()
 	r.mu.Lock()
 	defer r.mu.Unlock()

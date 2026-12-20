@@ -312,6 +312,20 @@ func (c *Client) AdminZAPRollback(ctx context.Context, nodeID int, req ZAPRollba
 	return resp, err
 }
 
+// AdminDrainStatus queries nodeID's local relay spool counters during controlled pod drain.
+func (c *Client) AdminDrainStatus(ctx context.Context, nodeID int) (DrainStatusResp, error) {
+	var resp DrainStatusResp
+	err := c.postNodeJSON(ctx, nodeID, PathAdminDrainStatus, struct{}{}, &resp)
+	return resp, err
+}
+
+// AdminDrainFlush triggers immediate retry of deferred relay items on nodeID.
+func (c *Client) AdminDrainFlush(ctx context.Context, nodeID int) (DrainFlushResp, error) {
+	var resp DrainFlushResp
+	err := c.postNodeJSON(ctx, nodeID, PathAdminDrainFlush, struct{}{}, &resp)
+	return resp, err
+}
+
 // postNodeJSON sends a signed JSON POST to target nodeID's InternalHTTPURL and decodes out if non-nil.
 func (c *Client) postNodeJSON(ctx context.Context, nodeID int, path string, in, out any) error {
 	payload, err := json.Marshal(in)
@@ -339,15 +353,26 @@ func (c *Client) postNodeJSON(ctx context.Context, nodeID int, path string, in, 
 	return json.NewDecoder(io.LimitReader(resp.Body, maxRPCRespBytes)).Decode(out)
 }
 
+func isAlwaysRoutableBridgePath(path string) bool {
+	switch path {
+	case PathAdminHealth, PathAdminDrainStatus, PathAdminDrainFlush,
+		PathDAGManifest, PathDAGSyncStream, PathDAGFence, PathDAGPull,
+		PathAdminMoveStage, PathAdminMoveCommit, PathAdminMoveAbort:
+		return true
+	default:
+		return false
+	}
+}
+
 func (c *Client) recordBridgeFailure(nodeID int, path string, err error) {
-	if path == PathAdminHealth || c == nil || c.router == nil || errors.Is(err, errCircuitOpen) {
+	if isAlwaysRoutableBridgePath(path) || c == nil || c.router == nil || errors.Is(err, errCircuitOpen) {
 		return
 	}
 	c.router.RecordNodeFailure(nodeID, err.Error())
 }
 
 func (c *Client) recordBridgeSuccess(nodeID int, path string, start time.Time) {
-	if path == PathAdminHealth || c == nil || c.router == nil {
+	if isAlwaysRoutableBridgePath(path) || c == nil || c.router == nil {
 		return
 	}
 	c.router.RecordNodeSuccess(nodeID, int(time.Since(start).Milliseconds()), false)
@@ -359,7 +384,7 @@ func (c *Client) resolveBridgeEndpoint(nodeID int, path string) (string, error) 
 	if c == nil || c.router == nil || len(c.secret) == 0 {
 		return "", cluster.ErrNoInternalSecret
 	}
-	if path != PathAdminHealth && !c.router.IsNodeRoutable(nodeID) {
+	if !isAlwaysRoutableBridgePath(path) && !c.router.IsNodeRoutable(nodeID) {
 		return "", fmt.Errorf("%w for node %d", errCircuitOpen, nodeID)
 	}
 	srv, ok := c.router.Server(nodeID)

@@ -66,6 +66,10 @@ const (
 	PathAdminBayesCollect = "/_internal/cluster/pod/admin/bayes-collect"
 	// PathAdminHealth queries a pod's local daemon /healthz endpoints.
 	PathAdminHealth = "/_internal/cluster/pod/admin/health"
+	// PathAdminDrainStatus queries a pod's local relay spool and drain readiness counters.
+	PathAdminDrainStatus = "/_internal/cluster/pod/admin/drain-status"
+	// PathAdminDrainFlush asks a pod to trigger immediate retry of pending relay queue entries.
+	PathAdminDrainFlush = "/_internal/cluster/pod/admin/drain-flush"
 	// PathAdminMetrics scrapes a pod's local daemon /metrics endpoints.
 	PathAdminMetrics = "/_internal/cluster/pod/admin/metrics"
 	// PathAdminMoveStage streams a mailbox tar.gz archive into a target staging directory.
@@ -529,19 +533,34 @@ type BayesCollectResp struct {
 
 // HealthProbeItem carries one daemon /healthz result reported by a pod.
 type HealthProbeItem struct {
-	Name      string `json:"name"`
-	URL       string `json:"url"`
-	Status    string `json:"status"`
-	LatencyMS int64  `json:"latency_ms"`
-	Version   string `json:"version"`
-	Uptime    int64  `json:"uptime"`
-	Err       string `json:"err,omitempty"`
+	Name       string `json:"name"`
+	URL        string `json:"url"`
+	Status     string `json:"status"`
+	DrainState string `json:"drain_state,omitempty"`
+	LatencyMS  int64  `json:"latency_ms"`
+	Version    string `json:"version"`
+	Uptime     int64  `json:"uptime"`
+	Err        string `json:"err,omitempty"`
 }
 
 // HealthResp returns all local daemon health probes for one backend pod.
 type HealthResp struct {
 	NodeID  int               `json:"node_id"`
 	Results []HealthProbeItem `json:"results,omitempty"`
+}
+
+// DrainStatusResp reports a pod's local relay spool counts during controlled drain.
+type DrainStatusResp struct {
+	NodeID        int `json:"node_id"`
+	RelayTotal    int `json:"relay_total"`
+	RelayPending  int `json:"relay_pending"`
+	RelayDeferred int `json:"relay_deferred"`
+}
+
+// DrainFlushResp reports how many queued relay items were nudged for immediate retry.
+type DrainFlushResp struct {
+	NodeID  int `json:"node_id"`
+	Flushed int `json:"flushed"`
 }
 
 // NamedMetricStream carries one local daemon's /metrics exposition payload.

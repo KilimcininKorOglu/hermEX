@@ -60,6 +60,7 @@ func main() {
 	dir.SetLogger(logger)
 	podSecret := cfg.InternalPodSecretBytes()
 	router := cluster.NewRouter(cfg.NodeIDValue(), cfg.ClusterEdgeOnly, dir, dir, logger)
+	health.SetDrainStateProvider(router.LocalDrainState)
 	router.SetDomainLookup(dir)
 	router.SetHealthProber(podSecret, dir)
 	router.SetFailoverHandler(replication.NewEngine(dir, router, nil, cfg, cfg.NodeIDValue(), logger).TryAutoFailover)

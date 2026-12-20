@@ -95,6 +95,7 @@ func main() {
 
 	nodeID := cfg.NodeIDValue()
 	router := cluster.NewRouter(nodeID, cfg.ClusterEdgeOnly, dir, dir, logger)
+	health.SetDrainStateProvider(router.LocalDrainState)
 	router.SetDomainLookup(dir)
 	router.SetHealthProber(cfg.InternalPodSecretBytes(), dir)
 	mta.EnableClusterDelivery(router, cfg.InternalPodSecretBytes(), logger)

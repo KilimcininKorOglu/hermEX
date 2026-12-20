@@ -3078,6 +3078,11 @@ func (e *contractEnv) runClusterHAToolContracts() {
 	e.callOK("reset_node_circuit", map[string]any{"node_id": 0})
 	e.callOK("plan_cluster_rebalance", nil)
 	e.callOK("execute_cluster_rebalance", map[string]any{"max_moves": 1})
+	callMustFail(e.t, e.sess, "get_pod_drain_status", map[string]any{"node_id": 99})
+	e.callOK("get_pod_drain_status", map[string]any{"node_id": 0})
+	e.callOK("drain_pod", map[string]any{"node_id": 0, "reason": "mcp-contract", "timeout_seconds": 1, "ignore_deferred_mail": true, "force": true})
+	e.callOK("list_pod_drains", map[string]any{"node_id": 0, "limit": 5})
+	e.callOK("resume_pod", map[string]any{"node_id": 0})
 
 	callMustFail(e.t, e.sess, "set_dag_policy", map[string]any{"name": "", "scope_type": "global", "copy_count": 2, "sync_interval_seconds": 30})
 	polRaw := e.callOK("set_dag_policy", map[string]any{

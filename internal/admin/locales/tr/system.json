@@ -990,7 +990,20 @@
     "dagSynced": "Pasif DAG kopyası eşitlendi.",
     "dagSwitchedOver": "Planlı DAG switchover tamamlandı.",
     "dagFailedOver": "DAG failover ile pasif kopya yükseltildi.",
-    "dagReseeded": "DAG kopya reseed işlemi tamamlandı."
+    "dagReseeded": "DAG kopya reseed işlemi tamamlandı.",
+    "drainStart": "Drain",
+    "drainResume": "Resume",
+    "drainDraining": "draining",
+    "drainMaintenance": "maintenance",
+    "drainCompleted": "Pod planlı bakım moduna alındı.",
+    "drainFailed": "Pod drain işlemi tamamlanamadı.",
+    "resumeFailed": "Pod bakım modundan çıkarılamadı.",
+    "podResumed": "Pod yeniden aktif trafiğe açıldı.",
+    "drainHistoryTitle": "Pod Drain Geçmişi",
+    "drainHistoryDesc": "Küme pod'ları üzerindeki son planlı drain ve bakım geçişleri.",
+    "drainStep": "Adım",
+    "drainError": "Detay",
+    "drainHistoryNone": "Kayıtlı pod drain işlemi yok."
   },
   "observability": {
     "title": "Gözlemlenebilirlik ve Alarmlar",

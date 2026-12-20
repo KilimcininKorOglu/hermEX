@@ -261,3 +261,43 @@ func TestRouterIsMailboxLocked(t *testing.T) {
 		t.Fatal("IsMailboxLocked(free) = true, want false")
 	}
 }
+
+func TestRouterDrainStateAndMaintenanceBehavior(t *testing.T) {
+	src := &fakeServerStore{
+		servers: []directory.Server{
+			{ID: 0, Name: "pod-0", InternalHTTPURL: "https://pod0:8080", Enabled: true, IsDefault: true, Weight: 100, DrainState: directory.PodDrainStateDraining},
+			{ID: 1, Name: "pod-1", InternalHTTPURL: "https://pod1:8080", Enabled: true, Weight: 100, DrainState: directory.PodDrainStateActive},
+			{ID: 2, Name: "pod-2", InternalHTTPURL: "https://pod2:8080", Enabled: true, Weight: 100, DrainState: directory.PodDrainStateMaintenance},
+		},
+		routes: map[string]struct {
+			dir string
+			hs  int
+		}{
+			"u1@cluster.test": {dir: "/d/u1", hs: 1},
+			"u2@cluster.test": {dir: "/d/u2", hs: 2},
+		},
+	}
+	r := NewRouter(0, false, src, src, nil)
+	if !r.IsLocalDrainingOrMaintenance() || r.IsLocalMaintenance() {
+		t.Fatalf("unexpected local drain flags for state=%q", r.LocalDrainState())
+	}
+	def, ok := r.DefaultServer()
+	if !ok || def.ID != 1 {
+		t.Fatalf("DefaultServer during pod-0 drain = (%+v, %v), want pod 1", def, ok)
+	}
+	if r.IsNodeRoutable(2) {
+		t.Fatal("expected maintenance node 2 not routable")
+	}
+	dec, found := r.ResolveUser("u2@cluster.test")
+	if !found || !dec.NodeMaintenance || !dec.NodeUnhealthy {
+		t.Fatalf("ResolveUser(u2 on maintenance pod) = (%+v, %v)", dec, found)
+	}
+	plan := ComputeRebalancePlan(src.servers, []directory.NodeMailboxUser{
+		{Username: "u0@cluster.test", Homeserver: 0},
+		{Username: "u1@cluster.test", Homeserver: 1},
+		{Username: "u2@cluster.test", Homeserver: 2},
+	}, nil, 10)
+	if plan.EligibleNodes != 1 {
+		t.Fatalf("rebalance EligibleNodes = %d, want 1 (only active pod 1)", plan.EligibleNodes)
+	}
+}

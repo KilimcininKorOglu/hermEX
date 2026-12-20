@@ -42,6 +42,7 @@ func main() {
 	addr, ln := listenSieve(cfg)
 	notify.EnableProducer(cfg.NotifyURL, cfg.NotifySecret, logger)
 	router := cluster.NewRouter(cfg.NodeIDValue(), cfg.ClusterEdgeOnly, dir, dir, logger)
+	health.SetDrainStateProvider(router.LocalDrainState)
 	router.SetDomainLookup(dir)
 	router.SetHealthProber(cfg.InternalPodSecretBytes(), dir)
 	router.SetFailoverHandler(replication.NewEngine(dir, router, nil, cfg, cfg.NodeIDValue(), logger).TryAutoFailover)

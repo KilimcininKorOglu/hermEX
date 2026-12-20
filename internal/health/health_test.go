@@ -279,3 +279,51 @@ func TestHandlerServesMetrics(t *testing.T) {
 		t.Fatalf("POST /metrics status = %d, want 405", postRec.Code)
 	}
 }
+
+func TestReadyzReflectsDrainStateAndHealthzStaysUp(t *testing.T) {
+	t.Cleanup(func() { SetDrainStateProvider(nil) })
+	h := Handler("gateway", "test", time.Now())
+
+	SetDrainStateProvider(func() string { return "active" })
+	assertReadyzCode(t, h, http.StatusOK, true, "active")
+
+	SetDrainStateProvider(func() string { return "draining" })
+	assertReadyzCode(t, h, http.StatusServiceUnavailable, false, "draining")
+	assertHealthzDrainState(t, h, "draining")
+
+	SetDrainStateProvider(func() string { return "maintenance" })
+	assertReadyzCode(t, h, http.StatusServiceUnavailable, false, "maintenance")
+	assertHealthzDrainState(t, h, "maintenance")
+}
+
+func assertReadyzCode(t *testing.T, h http.Handler, wantCode int, wantReady bool, wantState string) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if rec.Code != wantCode {
+		t.Fatalf("GET /readyz status = %d, want %d", rec.Code, wantCode)
+	}
+	var st ReadinessStatus
+	if err := json.NewDecoder(rec.Body).Decode(&st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Ready != wantReady || st.DrainState != wantState {
+		t.Fatalf("readyz = %+v, want ready=%t state=%q", st, wantReady, wantState)
+	}
+}
+
+func assertHealthzDrainState(t *testing.T, h http.Handler, wantState string) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /healthz during %s = %d, want 200", wantState, rec.Code)
+	}
+	var st Status
+	if err := json.NewDecoder(rec.Body).Decode(&st); err != nil {
+		t.Fatal(err)
+	}
+	if !st.OK || st.DrainState != wantState {
+		t.Fatalf("healthz = %+v, want ok=true state=%q", st, wantState)
+	}
+}
