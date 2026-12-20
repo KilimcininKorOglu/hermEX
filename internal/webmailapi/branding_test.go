@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"hermex/internal/buildinfo"
@@ -129,4 +130,75 @@ func TestBrandingCarriesTheBuildStamp(t *testing.T) {
 	if b["version"] != "0.1.0 (abc1234)" {
 		t.Errorf("branded version = %v, want the build stamp, not a tenant value", b["version"])
 	}
+}
+
+type fullBrandingAuth struct {
+	directory.StaticAccounts
+	eff   map[string]directory.DomainBranding
+	asset map[string]directory.BrandingAsset
+}
+
+func (f fullBrandingAuth) GetEffectiveDomainBranding(domain string) (directory.DomainBranding, bool, error) {
+	b, ok := f.eff[domain]
+	return b, ok, nil
+}
+
+func (f fullBrandingAuth) GetBrandingAsset(scope string, id int64, kind string) (directory.BrandingAsset, bool, error) {
+	a, ok := f.asset[scope+":"+kind]
+	return a, ok && id > 0, nil
+}
+
+func TestHandleBrandingExtendedAndAssetSandbox(t *testing.T) {
+	svg := []byte(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`)
+	auth := fullBrandingAuth{
+		StaticAccounts: directory.StaticAccounts{},
+		eff: map[string]directory.DomainBranding{
+			"acme.test": {
+				AppName:      "Acme Mail",
+				PrimaryColor: "#112233",
+				AccentColor:  "#2255aa",
+				FaviconURL:   "/api/v1/branding/assets/domain/1/favicon?v=abcdef123456",
+				PrivacyURL:   "https://acme.test/privacy",
+				TermsURL:     "https://acme.test/terms",
+			},
+		},
+		asset: map[string]directory.BrandingAsset{
+			"domain:logo": {
+				ScopeType:   directory.BrandingScopeDomain,
+				ScopeID:     1,
+				Kind:        directory.BrandingAssetLogo,
+				ContentType: "image/svg+xml",
+				Data:        svg,
+				SHA256:      "abcdef1234567890abcdef1234567890",
+			},
+		},
+	}
+	srv := NewServer(auth, directory.StaticAccounts{}, nil, "mail.hermex.test", []byte("s"), "", false)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/branding?domain=mail.acme.test", nil))
+	wantStatus(t, "extended branding", rec, http.StatusOK)
+	var out map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode branding: %v", err)
+	}
+	if out["privacy_url"] != "https://acme.test/privacy" || out["accent_color"] != "#2255aa" {
+		t.Fatalf("unexpected extended branding: %+v", out)
+	}
+
+	assetRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(assetRec, httptest.NewRequest(http.MethodGet, "/api/v1/branding/assets/domain/1/logo", nil))
+	wantStatus(t, "asset ok", assetRec, http.StatusOK)
+	if csp := assetRec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "sandbox") {
+		t.Fatalf("expected sandbox CSP on SVG asset, got %q", csp)
+	}
+	etag := assetRec.Header().Get("ETag")
+	notModReq := httptest.NewRequest(http.MethodGet, "/api/v1/branding/assets/domain/1/logo", nil)
+	notModReq.Header.Set("If-None-Match", etag)
+	notModRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(notModRec, notModReq)
+	wantStatus(t, "asset 304", notModRec, http.StatusNotModified)
+
+	badRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(badRec, httptest.NewRequest(http.MethodGet, "/api/v1/branding/assets/bad/1/logo", nil))
+	wantStatus(t, "invalid asset scope", badRec, http.StatusNotFound)
 }

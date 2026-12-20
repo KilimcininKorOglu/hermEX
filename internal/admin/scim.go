@@ -429,6 +429,7 @@ func (b *scimBackend) finalizeSCIMCreateUser(st SCIMStore, auth scim.AuthContext
 		return scim.User{}, 0, lErr
 	}
 	b.recordSCIMAudit(auth, "scim_user.create", "user", email, domID, map[string]any{"scim_id": link.SCIMID, "active": in.Active})
+	b.srv.SendWelcomeEmail(email, in.DisplayName)
 	detail, _, fErr := b.srv.dir.GetUser(email)
 	if fErr != nil {
 		return scim.User{}, 0, fErr

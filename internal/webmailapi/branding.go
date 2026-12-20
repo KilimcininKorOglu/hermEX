@@ -2,6 +2,7 @@ package webmailapi
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 
 	"hermex/internal/buildinfo"
@@ -16,15 +17,16 @@ type brandingStore interface {
 	GetDomainBranding(domain string) (directory.DomainBranding, bool, error)
 }
 
-// handleBranding serves the login-page branding. Unauthenticated: the SPA calls it
-// before sign-in with the accessed domain, so a tenant sees its own name and colours
-// on the login screen. A domain with no branding set (or no directory) gets the
-// global default.
-//
-// The response also carries the version (buildinfo.Display: the release number and
-// the commit it was built from), which the settings page renders.
-// It is not tenant-configurable, so a tenant cannot claim to run a build it is not
-// running.
+type effectiveBrandingStore interface {
+	GetEffectiveDomainBranding(domain string) (directory.DomainBranding, bool, error)
+}
+
+type brandingAssetStore interface {
+	GetBrandingAsset(scopeType string, scopeID int64, kind string) (directory.BrandingAsset, bool, error)
+}
+
+// handleBranding serves the login-page and webmail white-label branding.
+// Unauthenticated: the SPA calls it before sign-in with the accessed domain.
 func (s *Server) handleBranding(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{
 		"app_name":      "hermEX",
@@ -33,33 +35,64 @@ func (s *Server) handleBranding(w http.ResponseWriter, r *http.Request) {
 		"version":       buildinfo.Display(),
 	}
 	host := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("domain")))
-	if store, ok := s.auth.(brandingStore); ok && host != "" {
-		if b, ok := resolveDomainBranding(store, host); ok {
-			if b.AppName != "" {
-				out["app_name"] = b.AppName
-			}
-			if b.LogoURL != "" {
-				out["logo_url"] = b.LogoURL
-			}
-			if b.PrimaryColor != "" {
-				out["primary_color"] = b.PrimaryColor
-			}
-			if b.FooterText != "" {
-				out["footer_text"] = b.FooterText
-			}
-		}
+	if b, ok := lookupBrandingForHost(s.auth, host); ok {
+		copyBrandingFields(out, b)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
-// resolveDomainBranding maps an accessed hostname to a registered domain's branding,
-// trying the host then progressively broader parents (mail.acme.com -> acme.com) and
-// returning the first that has branding set.
+func copyBrandingFields(out map[string]any, b directory.DomainBranding) {
+	fields := [][2]string{
+		{"app_name", b.AppName},
+		{"logo_url", b.LogoURL},
+		{"favicon_url", b.FaviconURL},
+		{"login_bg_url", b.LoginBgURL},
+		{"login_bg_color", b.LoginBgColor},
+		{"primary_color", b.PrimaryColor},
+		{"accent_color", b.AccentColor},
+		{"background_color", b.BackgroundColor},
+		{"surface_color", b.SurfaceColor},
+		{"text_color", b.TextColor},
+		{"sidebar_color", b.SidebarColor},
+		{"dark_primary_color", b.DarkPrimaryColor},
+		{"dark_background_color", b.DarkBackgroundColor},
+		{"dark_surface_color", b.DarkSurfaceColor},
+		{"dark_text_color", b.DarkTextColor},
+		{"footer_text", b.FooterText},
+		{"privacy_url", b.PrivacyURL},
+		{"terms_url", b.TermsURL},
+		{"support_url", b.SupportURL},
+		{"legal_notice", b.LegalNotice},
+	}
+	for i := range fields {
+		if fields[i][1] != "" {
+			out[fields[i][0]] = fields[i][1]
+		}
+	}
+}
+
+func lookupBrandingForHost(auth any, host string) (directory.DomainBranding, bool) {
+	if host == "" {
+		return directory.DomainBranding{}, false
+	}
+	if eff, ok := auth.(effectiveBrandingStore); ok {
+		return resolveWithLookup(host, eff.GetEffectiveDomainBranding)
+	}
+	if store, ok := auth.(brandingStore); ok {
+		return resolveWithLookup(host, store.GetDomainBranding)
+	}
+	return directory.DomainBranding{}, false
+}
+
+// resolveDomainBranding maps an accessed hostname to a registered domain's branding.
 func resolveDomainBranding(store brandingStore, host string) (directory.DomainBranding, bool) {
+	return resolveWithLookup(host, store.GetDomainBranding)
+}
+
+func resolveWithLookup(host string, fn func(string) (directory.DomainBranding, bool, error)) (directory.DomainBranding, bool) {
 	for h := host; h != ""; {
-		b, has, err := store.GetDomainBranding(h)
+		b, has, err := fn(h)
 		if err != nil {
-			// The login page still renders with the default; record why.
 			logError("branding-lookup", err, logging.Fields{"domain": h})
 		} else if has {
 			return b, true
@@ -71,4 +104,44 @@ func resolveDomainBranding(store brandingStore, host string) (directory.DomainBr
 		h = h[i+1:]
 	}
 	return directory.DomainBranding{}, false
+}
+
+// handleBrandingAsset serves uploaded white-label images with ETag/304 caching
+// and strict sandbox headers for SVGs.
+func (s *Server) handleBrandingAsset(w http.ResponseWriter, r *http.Request) {
+	store, ok := s.auth.(brandingAssetStore)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	scope := strings.ToLower(strings.TrimSpace(r.PathValue("scope")))
+	kind := strings.ToLower(strings.TrimSpace(r.PathValue("kind")))
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || !directory.IsValidBrandingAssetScope(scope, id) || !directory.IsValidBrandingAssetKind(kind) {
+		http.NotFound(w, r)
+		return
+	}
+	asset, found, err := store.GetBrandingAsset(scope, id, kind)
+	if err != nil {
+		logError("branding-asset", err, logging.Fields{"scope": scope, "kind": kind})
+		http.Error(w, "asset lookup failed", http.StatusInternalServerError)
+		return
+	}
+	if !found {
+		http.NotFound(w, r)
+		return
+	}
+	etag := `"` + asset.SHA256[:16] + `"`
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if asset.ContentType == "image/svg+xml" {
+		w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'")
+	}
+	if strings.TrimSpace(r.Header.Get("If-None-Match")) == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Type", asset.ContentType)
+	writeRawBytes(w, http.StatusOK, asset.Data)
 }

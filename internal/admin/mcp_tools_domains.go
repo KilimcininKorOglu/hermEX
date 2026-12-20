@@ -69,11 +69,27 @@ type mcpDomainGatewayIn struct {
 }
 
 type mcpDomainBrandingIn struct {
-	Domain       string `json:"domain" jsonschema:"domain name or numeric ID"`
-	AppName      string `json:"app_name,omitempty"`
-	LogoURL      string `json:"logo_url,omitempty"`
-	PrimaryColor string `json:"primary_color,omitempty"`
-	FooterText   string `json:"footer_text,omitempty"`
+	Domain              string `json:"domain" jsonschema:"domain name or numeric ID"`
+	AppName             string `json:"app_name,omitempty"`
+	LogoURL             string `json:"logo_url,omitempty"`
+	FaviconURL          string `json:"favicon_url,omitempty"`
+	LoginBgURL          string `json:"login_bg_url,omitempty"`
+	LoginBgColor        string `json:"login_bg_color,omitempty"`
+	PrimaryColor        string `json:"primary_color,omitempty"`
+	AccentColor         string `json:"accent_color,omitempty"`
+	BackgroundColor     string `json:"background_color,omitempty"`
+	SurfaceColor        string `json:"surface_color,omitempty"`
+	TextColor           string `json:"text_color,omitempty"`
+	SidebarColor        string `json:"sidebar_color,omitempty"`
+	DarkPrimaryColor    string `json:"dark_primary_color,omitempty"`
+	DarkBackgroundColor string `json:"dark_background_color,omitempty"`
+	DarkSurfaceColor    string `json:"dark_surface_color,omitempty"`
+	DarkTextColor       string `json:"dark_text_color,omitempty"`
+	FooterText          string `json:"footer_text,omitempty"`
+	PrivacyURL          string `json:"privacy_url,omitempty"`
+	TermsURL            string `json:"terms_url,omitempty"`
+	SupportURL          string `json:"support_url,omitempty"`
+	LegalNotice         string `json:"legal_notice,omitempty"`
 }
 
 type mcpDomainSenderNameIn struct {
@@ -685,7 +701,15 @@ func (s *Server) registerDomainBrandingAndDefaultsTools(srv *mcp.Server, sess mc
 				return errResult(err.Error()), nil
 			}
 			b := directory.DomainBranding{
-				AppName: in.AppName, LogoURL: in.LogoURL, PrimaryColor: in.PrimaryColor, FooterText: in.FooterText,
+				AppName: in.AppName, LogoURL: in.LogoURL, FaviconURL: in.FaviconURL,
+				LoginBgURL: in.LoginBgURL, LoginBgColor: in.LoginBgColor,
+				PrimaryColor: in.PrimaryColor, AccentColor: in.AccentColor,
+				BackgroundColor: in.BackgroundColor, SurfaceColor: in.SurfaceColor,
+				TextColor: in.TextColor, SidebarColor: in.SidebarColor,
+				DarkPrimaryColor: in.DarkPrimaryColor, DarkBackgroundColor: in.DarkBackgroundColor,
+				DarkSurfaceColor: in.DarkSurfaceColor, DarkTextColor: in.DarkTextColor,
+				FooterText: in.FooterText, PrivacyURL: in.PrivacyURL,
+				TermsURL: in.TermsURL, SupportURL: in.SupportURL, LegalNotice: in.LegalNotice,
 			}
 			if err := s.dir.SetDomainBranding(dd.Name, b); err != nil {
 				return errResult(err.Error()), nil

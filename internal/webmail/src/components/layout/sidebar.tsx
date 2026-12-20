@@ -62,6 +62,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { useAuth } from "@/contexts/AuthContext"
+import { useBrandingContext, safeBrandingURL } from "@/contexts/BrandingContext"
 import { useMailbox } from "@/contexts/MailboxContext"
 import { useI18n } from "@/hooks/useI18n"
 import api, { folderLabel, type ArchiveStatus, type FolderRetention, type RetentionTag, type SearchFolder } from "@/utils/api"
@@ -326,36 +327,45 @@ const savedSearchInput = (form: SavedSearchForm, name: string) => ({
 })
 
 // SidebarLogo renders the brand mark and, when expanded, the collapse button.
-const SidebarLogo = ({ isExpanded, onToggle }: { isExpanded: boolean; onToggle: () => void }) => (
-  <div className="flex h-16 shrink-0 items-center justify-between border-b px-4">
-    <div className={cn("flex items-center gap-3", !isExpanded && "justify-center w-full")}>
-      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-primary to-primary/80 shadow-lg shadow-primary/25">
-        <svg
-          viewBox="0 0 24 24"
-          className="h-5 w-5 text-primary-foreground"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-        >
-          <path d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-        </svg>
+const SidebarLogo = ({ isExpanded, onToggle }: { isExpanded: boolean; onToggle: () => void }) => {
+  const branding = useBrandingContext()
+  const appName = branding?.app_name || "hermEX"
+  const logoSrc = safeBrandingURL(branding?.logo_url)
+  return (
+    <div className="flex h-16 shrink-0 items-center justify-between border-b px-4">
+      <div className={cn("flex items-center gap-3", !isExpanded && "justify-center w-full")}>
+        {logoSrc ? (
+          <img src={logoSrc} alt={appName} className="h-9 w-9 shrink-0 rounded-lg object-contain" />
+        ) : (
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-primary to-primary/80 shadow-lg shadow-primary/25">
+            <svg
+              viewBox="0 0 24 24"
+              className="h-5 w-5 text-primary-foreground"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+            >
+              <path d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+            </svg>
+          </div>
+        )}
+        {isExpanded && (
+          <span className="font-semibold text-lg tracking-tight truncate">{appName}</span>
+        )}
       </div>
       {isExpanded && (
-        <span className="font-semibold text-lg tracking-tight">hermEX</span>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-8 w-8"
+          onClick={onToggle}
+        >
+          <ChevronLeft className="h-4 w-4" />
+        </Button>
       )}
     </div>
-    {isExpanded && (
-      <Button
-        variant="ghost"
-        size="icon"
-        className="h-8 w-8"
-        onClick={onToggle}
-      >
-        <ChevronLeft className="h-4 w-4" />
-      </Button>
-    )}
-  </div>
-)
+  )
+}
 
 // ComposeButton opens the compose page.
 const ComposeButton = ({ isExpanded }: { isExpanded: boolean }) => {

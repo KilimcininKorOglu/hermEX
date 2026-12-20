@@ -1,20 +1,19 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react"
+import type { CSSProperties, ReactNode } from "react"
 import { useI18n } from "@/hooks/useI18n"
 import { LoginPrefs } from "@/components/login-prefs"
-import { syncThemeColorMeta } from "@/utils/pwa"
+import {
+  type Branding,
+  safeBrandingURL,
+  safeHex,
+  useBrandingContext,
+} from "@/contexts/BrandingContext"
 import "@/styles/badge.css"
 
-export interface Branding {
-  app_name: string
-  logo_url: string
-  primary_color: string
-  footer_text: string
-}
+export type { Branding }
 
 const DARK_INK = "#151413"
 const LIGHT_INK = "#ffffff"
 
-// channel converts one sRGB channel (0-255) to linear light (WCAG 2.x).
 function channel(v: number): number {
   const c = v / 255
   return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
@@ -28,9 +27,6 @@ function contrast(a: number, b: number): number {
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
 }
 
-// inkFor picks the text colour for the organization's band: whichever of the
-// dark and light ink has the higher WCAG contrast against it. A colour it cannot
-// read as #rgb or #rrggbb gets the light ink of the default band.
 export function inkFor(color: string): string {
   const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color.trim())
   if (!m) return LIGHT_INK
@@ -40,49 +36,67 @@ export function inkFor(color: string): string {
   return contrast(band, luminance(0x15, 0x14, 0x13)) > contrast(band, 1) ? DARK_INK : LIGHT_INK
 }
 
-// badgeStyle paints the band in the organization's colour, when one is set.
 function badgeStyle(branding: Branding | null): CSSProperties | undefined {
-  const color = branding?.primary_color
-  if (!color) return undefined
-  return { "--badge-brand": color, "--badge-brand-ink": inkFor(color) } as CSSProperties
+  if (!branding) return undefined
+  const vars: Record<string, string> = {}
+  const color = safeHex(branding.primary_color)
+  if (color) {
+    vars["--badge-brand"] = color
+    vars["--badge-brand-ink"] = inkFor(color)
+  }
+  const bgColor = safeHex(branding.login_bg_color)
+  if (bgColor) vars["--badge-panel-bg"] = bgColor
+  const bgURL = safeBrandingURL(branding.login_bg_url)
+  if (bgURL) vars["--badge-panel-image"] = `url("${bgURL}")`
+  return Object.keys(vars).length > 0 ? (vars as CSSProperties) : undefined
 }
 
-// useBranding resolves per-tenant branding from the address-bar hostname, so the
-// sign-in screens reflect the tenant before the user types anything. The server
-// maps the accessed hostname to a registered domain.
 export function useBranding(): Branding | null {
-  const [branding, setBranding] = useState<Branding | null>(null)
-  const host = window.location.hostname.toLowerCase()
-  useEffect(() => {
-    let cancelled = false
-    fetch(`${window.location.origin}/api/v1/branding?domain=${encodeURIComponent(host)}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((b: Branding | null) => {
-        // Apply branding when the tenant set ANY customization, not just an
-        // app name, a tenant may override only the logo, colour, or footer.
-        const hasBranding = !!b && (!!b.app_name || !!b.logo_url || !!b.primary_color || !!b.footer_text)
-        if (!cancelled) {
-          setBranding(hasBranding ? b : null)
-          syncThemeColorMeta(b?.primary_color)
-        }
-      })
-      .catch(() => {})
-    return () => {
-      cancelled = true
-    }
-  }, [host])
-  return branding
+  return useBrandingContext()
 }
 
-// LoginFooter shows the tenant footer text, or the app name. It shows no server
-// version: the sign-in page is public, and the version is on the About page.
-export function LoginFooter({ branding, appName }: { branding: Branding | null; appName: string }) {
-  return <p className="badge-foot">{branding?.footer_text || appName}</p>
+export interface LoginFooterLabels {
+  legalLinks: string
+  privacy: string
+  terms: string
+  support: string
 }
 
-// SignInBadge is the staff badge every sign-in step renders: the band in the
-// organization's colour with the door label and reader light, the logo panel,
-// and the step's form as children. state drives the reader light.
+const DEFAULT_FOOTER_LABELS: LoginFooterLabels = {
+  legalLinks: "Legal links",
+  privacy: "Privacy",
+  terms: "Terms",
+  support: "Support",
+}
+
+export function LoginFooter({
+  branding,
+  appName,
+  labels = DEFAULT_FOOTER_LABELS,
+}: {
+  branding: Branding | null
+  appName: string
+  labels?: LoginFooterLabels
+}) {
+  const privacyURL = safeBrandingURL(branding?.privacy_url)
+  const termsURL = safeBrandingURL(branding?.terms_url)
+  const supportURL = safeBrandingURL(branding?.support_url)
+  const hasLinks = Boolean(privacyURL || termsURL || supportURL)
+  return (
+    <div className="badge-foot-wrap">
+      <p className="badge-foot">{branding?.footer_text || appName}</p>
+      {branding?.legal_notice && <p className="badge-legal">{branding.legal_notice}</p>}
+      {hasLinks && (
+        <nav className="badge-legal-links" aria-label={labels.legalLinks}>
+          {privacyURL && <a href={privacyURL} target="_blank" rel="noopener noreferrer">{labels.privacy}</a>}
+          {termsURL && <a href={termsURL} target="_blank" rel="noopener noreferrer">{labels.terms}</a>}
+          {supportURL && <a href={supportURL} target="_blank" rel="noopener noreferrer">{labels.support}</a>}
+        </nav>
+      )}
+    </div>
+  )
+}
+
 export function SignInBadge({
   branding,
   state,
@@ -94,6 +108,7 @@ export function SignInBadge({
 }) {
   const { t } = useI18n()
   const appName = branding?.app_name || "hermEX"
+  const logoSrc = safeBrandingURL(branding?.logo_url) || "/favicon.svg"
   return (
     <div className="badge-page" style={badgeStyle(branding)}>
       <div className="badge-prefs">
@@ -110,12 +125,21 @@ export function SignInBadge({
         </div>
         <div className="badge-body">
           <div className="badge-photo" aria-hidden="true">
-            <img src={branding?.logo_url || "/favicon.svg"} alt="" />
+            <img src={logoSrc} alt="" />
           </div>
           {children}
         </div>
       </main>
-      <LoginFooter branding={branding} appName={appName} />
+      <LoginFooter
+        branding={branding}
+        appName={appName}
+        labels={{
+          legalLinks: t("login.legalLinks"),
+          privacy: t("login.privacyLink"),
+          terms: t("login.termsLink"),
+          support: t("login.supportLink"),
+        }}
+      />
     </div>
   )
 }

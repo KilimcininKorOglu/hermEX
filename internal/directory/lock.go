@@ -88,6 +88,8 @@ const (
 	LockInboundRouteDispatch = "hermex_inbound_route_dispatch"
 	// LockInboundRoutePrune guards periodic pruning of aged inbound deliveries and expired attachments.
 	LockInboundRoutePrune = "hermex_inbound_route_prune"
+	// LockQuotaWarn guards periodic mailbox quota threshold warning scans per node.
+	LockQuotaWarn = "hermex_quota_warning"
 )
 
 // NodeLockName scopes an advisory lock base name by backend node ID while keeping

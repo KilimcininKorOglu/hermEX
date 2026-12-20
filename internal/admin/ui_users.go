@@ -367,6 +367,7 @@ func (s *Server) createUserWithDefaults(r *http.Request, email string, props map
 			return s.notice("onlineArchive.saveFailed", aErr)
 		}
 	}
+	s.SendWelcomeEmail(email, props[directory.PropDisplayName])
 	return s.applyCreatedUserQuota(maildir, q)
 }
 

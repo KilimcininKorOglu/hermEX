@@ -14,6 +14,7 @@ import (
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 	"hermex/internal/quarantine"
+	"hermex/internal/systpl"
 )
 
 // DigestDirectory is the directory surface the quarantine-digest worker needs: the
@@ -140,6 +141,42 @@ func messagesAfter(msgs []objectstore.MessageInfo, last uint32) ([]objectstore.M
 // senders are attacker-authored, so the digest is deliberately plain text (no HTML to
 // inject into) and each is flattened to a single line before inclusion.
 func (r *DigestRunner) buildDigest(email string, msgs []objectstore.MessageInfo, when time.Time) ([]byte, error) {
+	if tplDir, ok := r.Dir.(systpl.TemplateDirectory); ok {
+		items, expiry, err := r.digestTemplateItems(email, msgs, when)
+		if err != nil {
+			return nil, err
+		}
+		rendered, useTpl, rErr := systpl.RenderQuarantine(tplDir, email, items, expiry, when, r.BaseURL)
+		if rErr != nil {
+			r.logErr(email, "digest.template", rErr)
+		} else if useTpl {
+			from := "postmaster@" + hostOrLocal(r.Hostname)
+			return systpl.BuildMultipartEmail(from, email, rendered.Subject, rendered.Text, rendered.HTML, "auto-generated", "", when)
+		}
+	}
+	return r.buildPlainDigest(email, msgs, when)
+}
+
+func (r *DigestRunner) digestTemplateItems(email string, msgs []objectstore.MessageInfo, when time.Time) ([]systpl.QuarantineItem, time.Time, error) {
+	expiry := when.Add(r.TokenTTL)
+	items := make([]systpl.QuarantineItem, 0, len(msgs))
+	for i := range msgs {
+		m := msgs[i]
+		token, err := quarantine.Mint(r.Secret, quarantine.Claims{Mailbox: email, UID: m.UID, Expiry: expiry.Unix()})
+		if err != nil {
+			return nil, time.Time{}, err
+		}
+		items = append(items, systpl.QuarantineItem{
+			Subject:    fieldOr(m.Subject, "(no subject)"),
+			Sender:     fieldOr(m.Sender, "(unknown sender)"),
+			Date:       m.InternalDate.UTC().Format(dateLayout),
+			ReleaseURL: releaseURL(r.BaseURL, token),
+		})
+	}
+	return items, expiry, nil
+}
+
+func (r *DigestRunner) buildPlainDigest(email string, msgs []objectstore.MessageInfo, when time.Time) ([]byte, error) {
 	body, err := r.digestBody(email, msgs, when)
 	if err != nil {
 		return nil, err

@@ -4,14 +4,15 @@ import { Sidebar } from "./sidebar"
 import { Header } from "./header"
 import { ReminderOverlay } from "@/components/reminder-overlay"
 import { useMailbox } from "@/contexts/MailboxContext"
+import { useBrandingContext } from "@/contexts/BrandingContext"
 import api from "@/utils/api"
 import { cn } from "@/lib/utils"
 
-// baseTitle is the app title without any unread-count prefix; the title-counter
-// effect restores it whenever the counter is off or the inbox is all read.
-const baseTitle = "hermEX Webmail"
+const defaultBaseTitle = "hermEX Webmail"
 
 export function Layout() {
+  const branding = useBrandingContext()
+  const baseTitle = branding?.app_name ? `${branding.app_name} Webmail` : defaultBaseTitle
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [showUnreadCounter, setShowUnreadCounter] = useState(false)
@@ -39,7 +40,7 @@ export function Layout() {
     } else {
       document.title = baseTitle
     }
-  }, [showUnreadCounter, inboxUnread])
+  }, [showUnreadCounter, inboxUnread, baseTitle])
   // Desktop notifications: when the inbox unread count rises, fire a browser
   // Notification (permission gated). The ref holds the previous count so a
   // refresh that lands on the same unread total does not spam a notice.
@@ -48,14 +49,14 @@ export function Layout() {
     if (inboxUnread > prevUnread.current) {
       if (typeof Notification !== "undefined" && Notification.permission === "granted") {
         try {
-          new Notification("hermEX Webmail", { body: `${inboxUnread} unread message${inboxUnread === 1 ? "" : "s"}` })
+          new Notification(baseTitle, { body: `${inboxUnread} unread message${inboxUnread === 1 ? "" : "s"}` })
         } catch {
           /* best-effort */
         }
       }
     }
     prevUnread.current = inboxUnread
-  }, [inboxUnread])
+  }, [inboxUnread, baseTitle])
 
   return (
     <div className="min-h-screen bg-background">

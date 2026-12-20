@@ -14,6 +14,7 @@ import (
 	"hermex/internal/directory"
 	"hermex/internal/objectstore"
 	"hermex/internal/subaddress"
+	"hermex/internal/systpl"
 )
 
 // dateLayout is the RFC 5322 date form synthesized for the auto-reply.
@@ -91,11 +92,23 @@ func sendAutoReply(accounts directory.Accounts, st *objectstore.Store, selfAddr,
 	// is and which message it answers, which is what Outlook shows for the same
 	// mailbox on an Exchange server.
 	subject = composeAutoReplySubject(subject, msg.Header.Get("Subject"))
-	reply, err := buildAutoReply(selfAddr, to, subject, body, msg.Header.Get("Message-ID"), received)
+	reply, err := buildAutoReplyForAccount(accounts, selfAddr, to, subject, body, msg.Header.Get("Message-ID"), received)
 	if err != nil {
 		return err
 	}
 	return sendOnceToSender(accounts, st, selfAddr, to, reply, received)
+}
+
+func buildAutoReplyForAccount(accounts directory.Accounts, selfAddr, to, subject, body, inReplyTo string, received time.Time) ([]byte, error) {
+	if tplDir, ok := accounts.(systpl.TemplateDirectory); ok {
+		rendered, useTpl, err := systpl.RenderOOF(tplDir, selfAddr, to, subject, body, received)
+		if err != nil {
+			log.Printf("mta: oof template render failed for <%s>, falling back to plain text: %v", selfAddr, err)
+		} else if useTpl {
+			return systpl.BuildMultipartEmail(selfAddr, to, rendered.Subject, rendered.Text, rendered.HTML, "auto-replied", inReplyTo, received)
+		}
+	}
+	return buildAutoReply(selfAddr, to, subject, body, inReplyTo, received)
 }
 
 // sendOnceToSender sends the out-of-office reply unless the sender was already

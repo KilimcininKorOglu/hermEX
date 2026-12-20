@@ -333,6 +333,7 @@ func runCreateUser(c *cmdContext) {
 	}
 	applyCreateUserDefaults(c, email, maildir)
 	applyCreateUserOptions(c.dir, email, c.args[3:])
+	maybeSendCLIWelcome(c.dir, c.cfg.Hostname, email, props[directory.PropDisplayName])
 	outf("user %s created\n", email)
 }
 

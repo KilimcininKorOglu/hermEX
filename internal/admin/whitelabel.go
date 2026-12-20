@@ -1,0 +1,486 @@
+package admin
+
+import (
+	"encoding/json"
+	"io"
+	"log"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"hermex/internal/directory"
+	"hermex/internal/systpl"
+)
+
+const maxBrandingUploadBytes = directory.MaxLoginBgAssetBytes + 64*1024
+
+func (s *Server) addOrgBranding(data map[string]any, failed readFailures, orgID int64) {
+	b, _, err := s.dir.GetOrgBranding(orgID)
+	if s.noteRead(failed, "orgBranding", "what.branding", err) {
+		data["OrgBranding"] = b
+	}
+	if assets, aErr := s.dir.ListBrandingAssets(directory.BrandingScopeOrg, orgID); aErr == nil {
+		data["OrgBrandingAssets"] = assets
+	}
+}
+
+func (s *Server) addDomainBrandingAssets(data map[string]any, domID int64) {
+	if assets, err := s.dir.ListBrandingAssets(directory.BrandingScopeDomain, domID); err == nil {
+		data["DomainBrandingAssets"] = assets
+	}
+}
+
+func brandingFromForm(r *http.Request) directory.DomainBranding {
+	return directory.DomainBranding{
+		AppName:             strings.TrimSpace(r.PostFormValue("app_name")),
+		LogoURL:             strings.TrimSpace(r.PostFormValue("logo_url")),
+		FaviconURL:          strings.TrimSpace(r.PostFormValue("favicon_url")),
+		LoginBgURL:          strings.TrimSpace(r.PostFormValue("login_bg_url")),
+		LoginBgColor:        strings.TrimSpace(r.PostFormValue("login_bg_color")),
+		PrimaryColor:        strings.TrimSpace(r.PostFormValue("primary_color")),
+		AccentColor:         strings.TrimSpace(r.PostFormValue("accent_color")),
+		BackgroundColor:     strings.TrimSpace(r.PostFormValue("background_color")),
+		SurfaceColor:        strings.TrimSpace(r.PostFormValue("surface_color")),
+		TextColor:           strings.TrimSpace(r.PostFormValue("text_color")),
+		SidebarColor:        strings.TrimSpace(r.PostFormValue("sidebar_color")),
+		DarkPrimaryColor:    strings.TrimSpace(r.PostFormValue("dark_primary_color")),
+		DarkBackgroundColor: strings.TrimSpace(r.PostFormValue("dark_background_color")),
+		DarkSurfaceColor:    strings.TrimSpace(r.PostFormValue("dark_surface_color")),
+		DarkTextColor:       strings.TrimSpace(r.PostFormValue("dark_text_color")),
+		FooterText:          strings.TrimSpace(r.PostFormValue("footer_text")),
+		PrivacyURL:          strings.TrimSpace(r.PostFormValue("privacy_url")),
+		TermsURL:            strings.TrimSpace(r.PostFormValue("terms_url")),
+		SupportURL:          strings.TrimSpace(r.PostFormValue("support_url")),
+		LegalNotice:         strings.TrimSpace(r.PostFormValue("legal_notice")),
+	}
+}
+
+func (s *Server) handleGetOrgBranding(w http.ResponseWriter, r *http.Request) {
+	orgID, ok := orgIDParam(w, r)
+	if !ok {
+		return
+	}
+	b, found, err := s.dir.GetOrgBranding(orgID)
+	if err != nil {
+		s.fail(w, "could not read organization branding", err, http.StatusInternalServerError)
+		return
+	}
+	assets, aErr := s.dir.ListBrandingAssets(directory.BrandingScopeOrg, orgID)
+	if aErr != nil {
+		s.fail(w, "could not list organization branding assets", aErr, http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]any{"branding": b, "configured": found, "assets": assets})
+}
+
+func (s *Server) handleSetOrgBranding(w http.ResponseWriter, r *http.Request) {
+	orgID, ok := orgIDParam(w, r)
+	if !ok {
+		return
+	}
+	var b directory.DomainBranding
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32*1024)).Decode(&b); err != nil {
+		http.Error(w, "invalid branding payload", http.StatusBadRequest)
+		return
+	}
+	found, err := s.dir.SetOrgBranding(orgID, b)
+	if err != nil {
+		s.fail(w, "invalid branding", err, http.StatusBadRequest)
+		return
+	}
+	if !found {
+		http.Error(w, "no such organization", http.StatusNotFound)
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true})
+}
+
+func (s *Server) handleUISaveOrgBranding(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.uiAuthorized(w, r); !ok {
+		return
+	}
+	orgID, ok := orgIDParam(w, r)
+	if !ok {
+		return
+	}
+	data := map[string]any{}
+	b := brandingFromForm(r)
+	if err := b.Validate(); err != nil {
+		data["Error"] = "domainDetail.brandingInvalid"
+	} else if found, sErr := s.dir.SetOrgBranding(orgID, b); sErr != nil {
+		data["Error"] = s.notice("domainDetail.brandingFailed", sErr)
+	} else if !found {
+		data["Error"] = "orgDetail.noSuchOrg"
+	} else {
+		data["Saved"] = true
+	}
+	s.render(w, r, "user-status", data)
+}
+
+func (s *Server) handleUploadBrandingAsset(w http.ResponseWriter, r *http.Request) {
+	scope := strings.ToLower(strings.TrimSpace(r.PathValue("scope")))
+	kind := strings.ToLower(strings.TrimSpace(r.PathValue("kind")))
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || !directory.IsValidBrandingAssetScope(scope, id) || !directory.IsValidBrandingAssetKind(kind) {
+		http.Error(w, "invalid asset target", http.StatusBadRequest)
+		return
+	}
+	if !s.canManageBrandingScope(claimsOf(r).UserID, scope, id) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	data, rErr := readUploadedAssetBytes(w, r)
+	if rErr != nil {
+		http.Error(w, "invalid image upload", http.StatusBadRequest)
+		return
+	}
+	asset, uErr := s.dir.UpsertBrandingAsset(scope, id, kind, data)
+	if uErr != nil {
+		s.fail(w, "invalid branding asset", uErr, http.StatusBadRequest)
+		return
+	}
+	writeJSONStatus(w, http.StatusCreated, asset)
+}
+
+func (s *Server) handleDeleteBrandingAsset(w http.ResponseWriter, r *http.Request) {
+	scope := strings.ToLower(strings.TrimSpace(r.PathValue("scope")))
+	kind := strings.ToLower(strings.TrimSpace(r.PathValue("kind")))
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || !directory.IsValidBrandingAssetScope(scope, id) || !directory.IsValidBrandingAssetKind(kind) {
+		http.Error(w, "invalid asset target", http.StatusBadRequest)
+		return
+	}
+	if !s.canManageBrandingScope(claimsOf(r).UserID, scope, id) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	deleted, dErr := s.dir.DeleteBrandingAsset(scope, id, kind)
+	if dErr != nil {
+		s.fail(w, "could not delete asset", dErr, http.StatusBadRequest)
+		return
+	}
+	if !deleted {
+		http.Error(w, "asset not found", http.StatusNotFound)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleUIUploadBrandingAsset(w http.ResponseWriter, r *http.Request) {
+	cl, ok := s.uiAuthorized(w, r)
+	if !ok {
+		return
+	}
+	scope := strings.ToLower(strings.TrimSpace(r.PathValue("scope")))
+	kind := strings.ToLower(strings.TrimSpace(r.PostFormValue("kind")))
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || !directory.IsValidBrandingAssetScope(scope, id) || !directory.IsValidBrandingAssetKind(kind) {
+		s.render(w, r, "user-status", map[string]any{"Error": "whitelabel.assetInvalid"})
+		return
+	}
+	if !s.canManageBrandingScope(cl.UserID, scope, id) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	raw, rErr := readUploadedAssetBytes(w, r)
+	if rErr != nil {
+		s.render(w, r, "user-status", map[string]any{"Error": "whitelabel.assetInvalid"})
+		return
+	}
+	if _, uErr := s.dir.UpsertBrandingAsset(scope, id, kind, raw); uErr != nil {
+		s.render(w, r, "user-status", map[string]any{"Error": s.notice("whitelabel.assetInvalid", uErr)})
+		return
+	}
+	s.render(w, r, "user-status", map[string]any{"Saved": true})
+}
+
+func readUploadedAssetBytes(w http.ResponseWriter, r *http.Request) ([]byte, error) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBrandingUploadBytes)
+	if strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "multipart/form-data") {
+		if err := r.ParseMultipartForm(maxBrandingUploadBytes); err != nil {
+			return nil, err
+		}
+		file, _, err := r.FormFile("file")
+		if err != nil {
+			return nil, err
+		}
+		defer func() {
+			if cerr := file.Close(); cerr != nil {
+				log.Printf("admin: close upload file: %v", cerr)
+			}
+		}()
+		return io.ReadAll(io.LimitReader(file, maxBrandingUploadBytes))
+	}
+	return io.ReadAll(io.LimitReader(r.Body, maxBrandingUploadBytes))
+}
+
+func (s *Server) canManageBrandingScope(userID int64, scope string, scopeID int64) bool {
+	if scope == directory.BrandingScopeOrg {
+		return s.hasOrgScope(userID, scopeID)
+	}
+	if scope == directory.BrandingScopeDomain {
+		return domainWriteAllowed(s.adminPerms(userID), scopeID)
+	}
+	return false
+}
+
+// --- System Email Templates API & UI ---
+
+type systemTemplateInput struct {
+	ScopeType       string `json:"scope_type"`
+	ScopeID         int64  `json:"scope_id"`
+	Kind            string `json:"kind"`
+	Enabled         bool   `json:"enabled"`
+	SubjectTemplate string `json:"subject_template"`
+	HTMLTemplate    string `json:"html_template"`
+	TextTemplate    string `json:"text_template"`
+}
+
+func (s *Server) handleGetSystemEmailSettings(w http.ResponseWriter, r *http.Request) {
+	set, found, err := s.dir.GetSystemEmailSettings()
+	if err != nil {
+		s.fail(w, "could not read system email settings", err, http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]any{"settings": set, "configured": found})
+}
+
+func (s *Server) handleSetSystemEmailSettings(w http.ResponseWriter, r *http.Request) {
+	var set directory.SystemEmailSettings
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8*1024)).Decode(&set); err != nil {
+		http.Error(w, "invalid settings payload", http.StatusBadRequest)
+		return
+	}
+	if err := s.dir.SetSystemEmailSettings(set); err != nil {
+		s.fail(w, "invalid settings", err, http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, set)
+}
+
+func (s *Server) handleListSystemEmailTemplates(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	scope := strings.ToLower(strings.TrimSpace(q.Get("scope_type")))
+	kind := strings.ToLower(strings.TrimSpace(q.Get("kind")))
+	var scopeID int64
+	if raw := strings.TrimSpace(q.Get("scope_id")); raw != "" {
+		parsed, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			http.Error(w, "invalid scope_id", http.StatusBadRequest)
+			return
+		}
+		scopeID = parsed
+	}
+	rows, err := s.dir.ListSystemEmailTemplates(scope, scopeID, kind)
+	if err != nil {
+		s.fail(w, "could not list templates", err, http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, rows)
+}
+
+func (s *Server) handleUpsertSystemEmailTemplate(w http.ResponseWriter, r *http.Request) {
+	var in systemTemplateInput
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 160*1024)).Decode(&in); err != nil {
+		http.Error(w, "invalid template payload", http.StatusBadRequest)
+		return
+	}
+	if err := systpl.ValidateTemplate(in.Kind, in.SubjectTemplate, in.HTMLTemplate, in.TextTemplate); err != nil {
+		s.fail(w, "unsafe or invalid template", err, http.StatusBadRequest)
+		return
+	}
+	saved, err := s.dir.UpsertSystemEmailTemplate(directory.SystemEmailTemplate{
+		ScopeType:       in.ScopeType,
+		ScopeID:         in.ScopeID,
+		Kind:            in.Kind,
+		Enabled:         in.Enabled,
+		SubjectTemplate: in.SubjectTemplate,
+		HTMLTemplate:    in.HTMLTemplate,
+		TextTemplate:    in.TextTemplate,
+		UpdatedBy:       claimsOf(r).Login,
+	})
+	if err != nil {
+		s.fail(w, "could not save template", err, http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, saved)
+}
+
+func (s *Server) handleDeleteSystemEmailTemplate(w http.ResponseWriter, r *http.Request) {
+	scope := strings.ToLower(strings.TrimSpace(r.PathValue("scope")))
+	kind := strings.ToLower(strings.TrimSpace(r.PathValue("kind")))
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || !directory.IsValidSystemTemplateScope(scope, id) || !directory.IsValidSystemTemplateKind(kind) {
+		http.Error(w, "invalid template target", http.StatusBadRequest)
+		return
+	}
+	deleted, err := s.dir.DeleteSystemEmailTemplate(scope, id, kind)
+	if err != nil {
+		s.fail(w, "could not delete template", err, http.StatusBadRequest)
+		return
+	}
+	if !deleted {
+		http.Error(w, "template not found", http.StatusNotFound)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handlePreviewSystemEmailTemplate(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Domain          string `json:"domain"`
+		Kind            string `json:"kind"`
+		SubjectTemplate string `json:"subject_template"`
+		HTMLTemplate    string `json:"html_template"`
+		TextTemplate    string `json:"text_template"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 160*1024)).Decode(&in); err != nil {
+		http.Error(w, "invalid preview payload", http.StatusBadRequest)
+		return
+	}
+	out, err := systpl.Preview(s.dir, in.Domain, in.Kind, in.SubjectTemplate, in.HTMLTemplate, in.TextTemplate)
+	if err != nil {
+		s.fail(w, "template preview failed", err, http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, out)
+}
+
+func (s *Server) handleUIEmailTemplates(w http.ResponseWriter, r *http.Request) {
+	if !s.uiRequireSystemPage(w, r) {
+		return
+	}
+	failed := readFailures{}
+	data := map[string]any{
+		"Nav":        "emailTemplates",
+		"CSRF":       csrfCookieValue(r),
+		"ReadFailed": failed,
+		"Kinds": []string{
+			directory.SystemTemplateOOF,
+			directory.SystemTemplateQuarantine,
+			directory.SystemTemplateWelcome,
+			directory.SystemTemplateQuotaWarn,
+		},
+	}
+	settings, _, err := s.dir.GetSystemEmailSettings()
+	if s.noteRead(failed, "systemEmailSettings", "what.systemEmailSettings", err) {
+		data["Settings"] = settings
+	}
+	if templates, tErr := s.dir.ListSystemEmailTemplates("", 0, ""); tErr == nil {
+		data["Templates"] = templates
+	} else {
+		data["TemplatesError"] = s.notice("whitelabel.loadFailed", tErr)
+	}
+	if doms, dErr := s.dir.ListDomains(); dErr == nil {
+		data["Domains"] = doms
+	}
+	if orgs, oErr := s.dir.ListOrgs(); oErr == nil {
+		data["Orgs"] = orgs
+	}
+	s.render(w, r, "email_templates.html", data)
+}
+
+func (s *Server) handleUIPreviewSystemEmailTemplate(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.uiAuthorized(w, r); !ok {
+		return
+	}
+	domain := strings.TrimSpace(r.PostFormValue("domain"))
+	kind := strings.ToLower(strings.TrimSpace(r.PostFormValue("kind")))
+	subjectTpl := strings.TrimSpace(r.PostFormValue("subject_template"))
+	htmlTpl := r.PostFormValue("html_template")
+	textTpl := r.PostFormValue("text_template")
+	out, err := systpl.Preview(s.dir, domain, kind, subjectTpl, htmlTpl, textTpl)
+	if err != nil {
+		s.render(w, r, "user-status", map[string]any{"Error": s.notice("whitelabel.templateInvalid", err)})
+		return
+	}
+	writeJSON(w, out)
+}
+
+func (s *Server) handleUISaveSystemEmailSettings(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.uiAuthorized(w, r); !ok {
+		return
+	}
+	thr, tErr := strconv.Atoi(strings.TrimSpace(r.PostFormValue("quota_warn_threshold_pct")))
+	cool, cErr := strconv.Atoi(strings.TrimSpace(r.PostFormValue("quota_warn_cooldown_hours")))
+	ivl, iErr := strconv.Atoi(strings.TrimSpace(r.PostFormValue("quota_warn_interval_minutes")))
+	if tErr != nil || cErr != nil || iErr != nil {
+		s.render(w, r, "user-status", map[string]any{"Error": "whitelabel.settingsInvalid"})
+		return
+	}
+	set := directory.SystemEmailSettings{
+		WelcomeAutoSend:          r.PostFormValue("welcome_auto_send") != "",
+		QuotaWarnEnabled:         r.PostFormValue("quota_warn_enabled") != "",
+		QuotaWarnThresholdPct:    thr,
+		QuotaWarnCooldownHours:   cool,
+		QuotaWarnIntervalMinutes: ivl,
+	}
+	if err := s.dir.SetSystemEmailSettings(set); err != nil {
+		s.render(w, r, "user-status", map[string]any{"Error": s.notice("whitelabel.settingsInvalid", err)})
+		return
+	}
+	s.render(w, r, "user-status", map[string]any{"Saved": true})
+}
+
+func (s *Server) handleUISaveSystemEmailTemplate(w http.ResponseWriter, r *http.Request) {
+	cl, ok := s.uiAuthorized(w, r)
+	if !ok {
+		return
+	}
+	scopeType := strings.ToLower(strings.TrimSpace(r.PostFormValue("scope_type")))
+	scopeID, idErr := parseTemplateScopeID(r.PostFormValue("scope_id"))
+	if idErr != nil {
+		s.render(w, r, "user-status", map[string]any{"Error": "whitelabel.templateInvalid"})
+		return
+	}
+	kind := strings.ToLower(strings.TrimSpace(r.PostFormValue("kind")))
+	subjectTpl := strings.TrimSpace(r.PostFormValue("subject_template"))
+	htmlTpl := r.PostFormValue("html_template")
+	textTpl := r.PostFormValue("text_template")
+	if err := systpl.ValidateTemplate(kind, subjectTpl, htmlTpl, textTpl); err != nil {
+		s.render(w, r, "user-status", map[string]any{"Error": s.notice("whitelabel.templateInvalid", err)})
+		return
+	}
+	_, err := s.dir.UpsertSystemEmailTemplate(directory.SystemEmailTemplate{
+		ScopeType:       scopeType,
+		ScopeID:         scopeID,
+		Kind:            kind,
+		Enabled:         r.PostFormValue("enabled") != "",
+		SubjectTemplate: subjectTpl,
+		HTMLTemplate:    htmlTpl,
+		TextTemplate:    textTpl,
+		UpdatedBy:       cl.Login,
+	})
+	if err != nil {
+		s.render(w, r, "user-status", map[string]any{"Error": s.notice("whitelabel.templateInvalid", err)})
+		return
+	}
+	s.render(w, r, "user-status", map[string]any{"Saved": true})
+}
+
+func (s *Server) handleUIDeleteSystemEmailTemplate(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.uiAuthorized(w, r); !ok {
+		return
+	}
+	scope := strings.ToLower(strings.TrimSpace(r.PathValue("scope")))
+	kind := strings.ToLower(strings.TrimSpace(r.PathValue("kind")))
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		s.render(w, r, "user-status", map[string]any{"Error": "whitelabel.templateInvalid"})
+		return
+	}
+	if _, dErr := s.dir.DeleteSystemEmailTemplate(scope, id, kind); dErr != nil {
+		s.render(w, r, "user-status", map[string]any{"Error": s.notice("whitelabel.templateInvalid", dErr)})
+		return
+	}
+	w.Header().Set("HX-Redirect", "/admin/ui/email-templates")
+	w.WriteHeader(http.StatusOK)
+}
+
+func parseTemplateScopeID(raw string) (int64, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0, nil
+	}
+	return strconv.ParseInt(s, 10, 64)
+}

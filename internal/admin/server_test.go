@@ -206,6 +206,11 @@ type fakeDir struct {
 	auditSettingsFound     bool
 	branding               directory.DomainBranding
 	brandingSet            bool
+	orgBranding            map[int64]directory.DomainBranding
+	brandingAssets         map[string]directory.BrandingAsset
+	systemEmailTemplates   map[string]directory.SystemEmailTemplate
+	systemEmailSettings    directory.SystemEmailSettings
+	systemEmailSetFound    bool
 	senderInt, senderExt   string
 	ldapConns              map[int64]directory.LDAPConnection
 	ldapBindings           map[int64]directory.LDAPBinding
@@ -1622,6 +1627,151 @@ func (f *fakeDir) GetDomainBranding(string) (directory.DomainBranding, bool, err
 }
 func (f *fakeDir) SetDomainBranding(_ string, b directory.DomainBranding) error {
 	f.branding, f.brandingSet = b, true
+	return nil
+}
+
+func (f *fakeDir) GetOrgBranding(orgID int64) (directory.DomainBranding, bool, error) {
+	if err := f.readErrs["GetOrgBranding"]; err != nil {
+		return directory.DomainBranding{}, false, err
+	}
+	if f.orgBranding == nil {
+		return directory.DomainBranding{}, false, nil
+	}
+	b, ok := f.orgBranding[orgID]
+	return b, ok && !b.Empty(), nil
+}
+
+func (f *fakeDir) SetOrgBranding(orgID int64, b directory.DomainBranding) (bool, error) {
+	if err := b.Validate(); err != nil {
+		return false, err
+	}
+	if f.orgBranding == nil {
+		f.orgBranding = map[int64]directory.DomainBranding{}
+	}
+	f.orgBranding[orgID] = b
+	return true, nil
+}
+
+func (f *fakeDir) GetEffectiveDomainBranding(_ string) (directory.DomainBranding, bool, error) {
+	if f.brandingSet {
+		return f.branding, !f.branding.Empty(), nil
+	}
+	return directory.DomainBranding{}, false, nil
+}
+
+func fakeAssetKey(scope string, id int64, kind string) string {
+	return scope + ":" + strconv.FormatInt(id, 10) + ":" + kind
+}
+
+func (f *fakeDir) UpsertBrandingAsset(scopeType string, scopeID int64, kind string, data []byte) (directory.BrandingAsset, error) {
+	ct, err := directory.ValidateBrandingAssetPayload(kind, data)
+	if err != nil {
+		return directory.BrandingAsset{}, err
+	}
+	if f.brandingAssets == nil {
+		f.brandingAssets = map[string]directory.BrandingAsset{}
+	}
+	a := directory.BrandingAsset{
+		ScopeType: scopeType, ScopeID: scopeID, Kind: kind,
+		ContentType: ct, Data: data, SHA256: "0123456789abcdef0123456789abcdef", SizeBytes: len(data),
+		URL: directory.BrandingAssetURL(scopeType, scopeID, kind, "0123456789abcdef"),
+	}
+	f.brandingAssets[fakeAssetKey(scopeType, scopeID, kind)] = a
+	return a, nil
+}
+
+func (f *fakeDir) GetBrandingAsset(scopeType string, scopeID int64, kind string) (directory.BrandingAsset, bool, error) {
+	a, ok := f.brandingAssets[fakeAssetKey(scopeType, scopeID, kind)]
+	return a, ok, nil
+}
+
+func (f *fakeDir) ListBrandingAssets(scopeType string, scopeID int64) ([]directory.BrandingAsset, error) {
+	out := []directory.BrandingAsset{}
+	prefix := scopeType + ":" + strconv.FormatInt(scopeID, 10) + ":"
+	for k, v := range f.brandingAssets {
+		if strings.HasPrefix(k, prefix) {
+			out = append(out, v)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDir) DeleteBrandingAsset(scopeType string, scopeID int64, kind string) (bool, error) {
+	key := fakeAssetKey(scopeType, scopeID, kind)
+	if _, ok := f.brandingAssets[key]; !ok {
+		return false, nil
+	}
+	delete(f.brandingAssets, key)
+	return true, nil
+}
+
+func fakeTplKey(scope string, id int64, kind string) string {
+	return scope + ":" + strconv.FormatInt(id, 10) + ":" + kind
+}
+
+func (f *fakeDir) UpsertSystemEmailTemplate(tpl directory.SystemEmailTemplate) (directory.SystemEmailTemplate, error) {
+	if err := tpl.Validate(); err != nil {
+		return directory.SystemEmailTemplate{}, err
+	}
+	if f.systemEmailTemplates == nil {
+		f.systemEmailTemplates = map[string]directory.SystemEmailTemplate{}
+	}
+	f.systemEmailTemplates[fakeTplKey(tpl.ScopeType, tpl.ScopeID, tpl.Kind)] = tpl
+	return tpl, nil
+}
+
+func (f *fakeDir) GetSystemEmailTemplate(scopeType string, scopeID int64, kind string) (directory.SystemEmailTemplate, bool, error) {
+	t, ok := f.systemEmailTemplates[fakeTplKey(scopeType, scopeID, kind)]
+	return t, ok, nil
+}
+
+func (f *fakeDir) ListSystemEmailTemplates(scopeType string, scopeID int64, kind string) ([]directory.SystemEmailTemplate, error) {
+	out := []directory.SystemEmailTemplate{}
+	for _, t := range f.systemEmailTemplates {
+		if scopeType != "" && t.ScopeType != scopeType {
+			continue
+		}
+		if scopeID > 0 && t.ScopeID != scopeID {
+			continue
+		}
+		if kind != "" && t.Kind != kind {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+func (f *fakeDir) DeleteSystemEmailTemplate(scopeType string, scopeID int64, kind string) (bool, error) {
+	key := fakeTplKey(scopeType, scopeID, kind)
+	if _, ok := f.systemEmailTemplates[key]; !ok {
+		return false, nil
+	}
+	delete(f.systemEmailTemplates, key)
+	return true, nil
+}
+
+func (f *fakeDir) ResolveSystemEmailTemplate(_, kind string) (directory.SystemEmailTemplate, bool, error) {
+	t, ok := f.systemEmailTemplates[fakeTplKey(directory.BrandingScopeGlobal, 0, kind)]
+	return t, ok, nil
+}
+
+func (f *fakeDir) GetSystemEmailSettings() (directory.SystemEmailSettings, bool, error) {
+	if err := f.readErrs["GetSystemEmailSettings"]; err != nil {
+		return directory.SystemEmailSettings{}, false, err
+	}
+	if !f.systemEmailSetFound {
+		return directory.DefaultSystemEmailSettings(), false, nil
+	}
+	return f.systemEmailSettings, true, nil
+}
+
+func (f *fakeDir) SetSystemEmailSettings(s directory.SystemEmailSettings) error {
+	if err := directory.ValidateSystemEmailSettings(s); err != nil {
+		return err
+	}
+	f.systemEmailSettings = s
+	f.systemEmailSetFound = true
 	return nil
 }
 func (f *fakeDir) GetDomainNameTemplates(string) (string, string, error) {

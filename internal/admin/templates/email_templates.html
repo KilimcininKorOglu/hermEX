@@ -1,0 +1,75 @@
+{{define "email_templates.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head">
+<div>
+<h1>{{t "whitelabel.pageTitle"}}</h1>
+<p class="page-desc">{{t "whitelabel.pageDesc"}}</p>
+</div>
+</header>
+{{template "user-status" .}}
+<div class="stack">
+<section class="card">
+{{template "card-head" (dict "Icon" "sliders-horizontal" "Title" "whitelabel.settingsTitle" "Desc" "whitelabel.settingsDesc")}}
+{{with index .ReadFailed "systemEmailSettings"}}<p class="error">{{t .}}</p>{{else}}
+<form class="form-grid" hx-post="/admin/ui/email-templates/settings" hx-target="#user-status" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="check"><input type="checkbox" name="welcome_auto_send"{{if .Settings.WelcomeAutoSend}} checked{{end}}> {{t "whitelabel.welcomeAutoSend"}}</label>
+<label class="check"><input type="checkbox" name="quota_warn_enabled"{{if .Settings.QuotaWarnEnabled}} checked{{end}}> {{t "whitelabel.quotaWarnEnabled"}}</label>
+<label>{{t "whitelabel.quotaThreshold"}} <input type="number" name="quota_warn_threshold_pct" min="50" max="100" value="{{.Settings.QuotaWarnThresholdPct}}"></label>
+<label>{{t "whitelabel.quotaCooldown"}} <input type="number" name="quota_warn_cooldown_hours" min="1" max="720" value="{{.Settings.QuotaWarnCooldownHours}}"></label>
+<label>{{t "whitelabel.quotaInterval"}} <input type="number" name="quota_warn_interval_minutes" min="1" max="1440" value="{{.Settings.QuotaWarnIntervalMinutes}}"></label>
+<button type="submit">{{t "whitelabel.saveSettings"}}</button>
+</form>
+{{end}}
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "file-text" "Title" "whitelabel.editorTitle" "Desc" "whitelabel.editorDesc")}}
+<form class="form-grid" hx-post="/admin/ui/email-templates" hx-target="#user-status" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "whitelabel.scopeType"}}
+<select name="scope_type">
+<option value="global">{{t "whitelabel.scopeGlobal"}}</option>
+<option value="org">{{t "whitelabel.scopeOrg"}}</option>
+<option value="domain">{{t "whitelabel.scopeDomain"}}</option>
+</select></label>
+<label>{{t "whitelabel.scopeID"}} <input type="number" name="scope_id" min="0" value="0"></label>
+<label>{{t "whitelabel.templateKind"}}
+<select name="kind">
+{{range .Kinds}}<option value="{{.}}">{{.}}</option>{{end}}
+</select></label>
+<label class="check"><input type="checkbox" name="enabled" checked> {{t "whitelabel.enabled"}}</label>
+<label class="full">{{t "whitelabel.subjectTemplate"}} <input type="text" name="subject_template" maxlength="512"></label>
+<label class="full">{{t "whitelabel.htmlTemplate"}} <textarea name="html_template" rows="8"></textarea></label>
+<label class="full">{{t "whitelabel.textTemplate"}} <textarea name="text_template" rows="5"></textarea></label>
+<button type="submit">{{t "whitelabel.saveTemplate"}}</button>
+</form>
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "list-checks" "Title" "whitelabel.listTitle" "Desc" "whitelabel.listDesc")}}
+{{if .TemplatesError}}<p class="error">{{t .TemplatesError}}</p>{{end}}
+<table class="grid">
+<thead><tr><th>{{t "whitelabel.templateKind"}}</th><th>{{t "whitelabel.scopeType"}}</th><th>{{t "whitelabel.scopeID"}}</th><th>{{t "whitelabel.enabled"}}</th><th>{{t "whitelabel.subjectTemplate"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Templates}}
+<tr>
+<td><code>{{.Kind}}</code></td>
+<td>{{.ScopeType}}</td>
+<td>{{.ScopeID}}</td>
+<td>{{if .Enabled}}{{t "whitelabel.yes"}}{{else}}{{t "whitelabel.no"}}{{end}}</td>
+<td>{{.SubjectTemplate}}</td>
+<td class="actions"><button type="button" class="danger" hx-post="/admin/ui/email-templates/{{.ScopeType}}/{{.ScopeID}}/{{.Kind}}/delete" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>{{t "whitelabel.delete"}}</button></td>
+</tr>
+{{else}}
+<tr><td colspan="6" class="empty">{{t "whitelabel.noTemplates"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}

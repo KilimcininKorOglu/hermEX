@@ -2,6 +2,7 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation, useSearchParams } 
 import { useState, useEffect } from "react"
 import api from "@/utils/api"
 import { ThemeProvider } from "@/components/theme-provider"
+import { BrandingProvider } from "@/contexts/BrandingContext"
 import { PrefsSync } from "@/components/prefs-sync"
 import { AuthProvider, useAuth } from "@/contexts/AuthContext"
 import { MailboxProvider } from "@/contexts/MailboxContext"
@@ -241,16 +242,18 @@ function AppContent() {
 function App() {
   return (
     <ThemeProvider defaultTheme="system" storageKey="webmail-theme">
-      <PWAProvider>
-        <AuthProvider>
-          <PrefsSync />
-          <BrowserRouter>
-            <AppContent />
-          </BrowserRouter>
-          <PwaStatusBanner />
-          <Toaster />
-        </AuthProvider>
-      </PWAProvider>
+      <BrandingProvider>
+        <PWAProvider>
+          <AuthProvider>
+            <PrefsSync />
+            <BrowserRouter>
+              <AppContent />
+            </BrowserRouter>
+            <PwaStatusBanner />
+            <Toaster />
+          </AuthProvider>
+        </PWAProvider>
+      </BrandingProvider>
     </ThemeProvider>
   )
 }

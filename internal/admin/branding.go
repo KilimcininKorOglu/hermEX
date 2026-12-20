@@ -30,10 +30,26 @@ func (s *Server) handleUISaveDomainBranding(w http.ResponseWriter, r *http.Reque
 		data["Error"] = "domains.noSuchDomain"
 	default:
 		b := directory.DomainBranding{
-			AppName:      strings.TrimSpace(r.PostFormValue("app_name")),
-			LogoURL:      strings.TrimSpace(r.PostFormValue("logo_url")),
-			PrimaryColor: strings.TrimSpace(r.PostFormValue("primary_color")),
-			FooterText:   strings.TrimSpace(r.PostFormValue("footer_text")),
+			AppName:             strings.TrimSpace(r.PostFormValue("app_name")),
+			LogoURL:             strings.TrimSpace(r.PostFormValue("logo_url")),
+			FaviconURL:          strings.TrimSpace(r.PostFormValue("favicon_url")),
+			LoginBgURL:          strings.TrimSpace(r.PostFormValue("login_bg_url")),
+			LoginBgColor:        strings.TrimSpace(r.PostFormValue("login_bg_color")),
+			PrimaryColor:        strings.TrimSpace(r.PostFormValue("primary_color")),
+			AccentColor:         strings.TrimSpace(r.PostFormValue("accent_color")),
+			BackgroundColor:     strings.TrimSpace(r.PostFormValue("background_color")),
+			SurfaceColor:        strings.TrimSpace(r.PostFormValue("surface_color")),
+			TextColor:           strings.TrimSpace(r.PostFormValue("text_color")),
+			SidebarColor:        strings.TrimSpace(r.PostFormValue("sidebar_color")),
+			DarkPrimaryColor:    strings.TrimSpace(r.PostFormValue("dark_primary_color")),
+			DarkBackgroundColor: strings.TrimSpace(r.PostFormValue("dark_background_color")),
+			DarkSurfaceColor:    strings.TrimSpace(r.PostFormValue("dark_surface_color")),
+			DarkTextColor:       strings.TrimSpace(r.PostFormValue("dark_text_color")),
+			FooterText:          strings.TrimSpace(r.PostFormValue("footer_text")),
+			PrivacyURL:          strings.TrimSpace(r.PostFormValue("privacy_url")),
+			TermsURL:            strings.TrimSpace(r.PostFormValue("terms_url")),
+			SupportURL:          strings.TrimSpace(r.PostFormValue("support_url")),
+			LegalNotice:         strings.TrimSpace(r.PostFormValue("legal_notice")),
 		}
 		if b.Validate() != nil {
 			data["Error"] = "domainDetail.brandingInvalid"

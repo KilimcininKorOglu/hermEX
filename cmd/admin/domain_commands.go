@@ -876,20 +876,45 @@ func runCheckDNS(c *cmdContext) {
 
 func parseBrandingOptions(args []string, b *directory.DomainBranding) error {
 	for idx := range args {
-		a := args[idx]
-		switch {
-		case strings.HasPrefix(a, "--name="):
-			b.AppName = strings.TrimPrefix(a, "--name=")
-		case strings.HasPrefix(a, "--logo="):
-			b.LogoURL = strings.TrimPrefix(a, "--logo=")
-		case strings.HasPrefix(a, "--color="):
-			b.PrimaryColor = strings.TrimPrefix(a, "--color=")
-		case strings.HasPrefix(a, "--footer="):
-			b.FooterText = strings.TrimPrefix(a, "--footer=")
-		default:
-			return fmt.Errorf("unknown option %q", a)
+		if err := applyBrandingOption(args[idx], b); err != nil {
+			return err
 		}
 	}
+	return nil
+}
+
+func applyBrandingOption(arg string, b *directory.DomainBranding) error {
+	k, v, ok := strings.Cut(arg, "=")
+	if !ok {
+		return fmt.Errorf("unknown option %q", arg)
+	}
+	targets := map[string]*string{
+		"--name":           &b.AppName,
+		"--logo":           &b.LogoURL,
+		"--favicon":        &b.FaviconURL,
+		"--login-bg":       &b.LoginBgURL,
+		"--login-bg-color": &b.LoginBgColor,
+		"--color":          &b.PrimaryColor,
+		"--accent":         &b.AccentColor,
+		"--bg":             &b.BackgroundColor,
+		"--surface":        &b.SurfaceColor,
+		"--text":           &b.TextColor,
+		"--sidebar":        &b.SidebarColor,
+		"--dark-primary":   &b.DarkPrimaryColor,
+		"--dark-bg":        &b.DarkBackgroundColor,
+		"--dark-surface":   &b.DarkSurfaceColor,
+		"--dark-text":      &b.DarkTextColor,
+		"--footer":         &b.FooterText,
+		"--privacy":        &b.PrivacyURL,
+		"--terms":          &b.TermsURL,
+		"--support":        &b.SupportURL,
+		"--legal":          &b.LegalNotice,
+	}
+	dst, found := targets[k]
+	if !found {
+		return fmt.Errorf("unknown option %q", arg)
+	}
+	*dst = v
 	return nil
 }
 
@@ -907,7 +932,8 @@ func runSetDomainBranding(c *cmdContext) {
 			outf("no branding configured for domain %s\n", domain)
 			return
 		}
-		outf("branding for %s: name=%q logo=%q color=%q footer=%q\n", domain, b.AppName, b.LogoURL, b.PrimaryColor, b.FooterText)
+		outf("branding for %s: name=%q logo=%q favicon=%q color=%q accent=%q footer=%q privacy=%q terms=%q\n",
+			domain, b.AppName, b.LogoURL, b.FaviconURL, b.PrimaryColor, b.AccentColor, b.FooterText, b.PrivacyURL, b.TermsURL)
 		return
 	}
 	if err := parseBrandingOptions(c.args[2:], &b); err != nil {

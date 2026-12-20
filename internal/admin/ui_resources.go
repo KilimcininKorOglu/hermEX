@@ -259,6 +259,7 @@ func (s *Server) addDomainPolicies(data map[string]any, failed readFailures, dd 
 	if s.noteRead(failed, "branding", "what.branding", err) {
 		data["Branding"] = branding
 	}
+	s.addDomainBrandingAssets(data, dd.ID)
 }
 
 // addDomainDNSRecords prescribes the DNS records the domain owner must publish,

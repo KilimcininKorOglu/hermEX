@@ -472,6 +472,7 @@ func (s *Server) mcpCreateUser(sess mcpSession, in mcpCreateUserIn) (*mcp.CallTo
 	if err := s.applyCreatedUserOptions(email, in, props); err != nil {
 		return errResult(err.Error()), nil
 	}
+	s.SendWelcomeEmail(email, props[directory.PropDisplayName])
 	return jsonResult(map[string]any{
 		"id":          id,
 		"email":       email,

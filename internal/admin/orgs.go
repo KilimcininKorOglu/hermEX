@@ -260,6 +260,7 @@ func (s *Server) handleUIOrgDetail(w http.ResponseWriter, r *http.Request) {
 	data := s.orgDomainsData(id, csrfCookieValue(r), "")
 	failed := readFailures{}
 	s.addOrgEgress(data, failed, id)
+	s.addOrgBranding(data, failed, id)
 	data["ReadFailed"] = failed
 	data["Nav"] = "orgs"
 	data["Org"] = org

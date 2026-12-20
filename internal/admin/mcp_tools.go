@@ -56,6 +56,7 @@ func (s *Server) mcpServerForRequest(r *http.Request) *mcp.Server {
 	s.registerWorkspaceMCPTools(srv, sess)
 	s.registerContactDedupMCPTools(srv, sess)
 	s.registerRoomKioskMCPTools(srv, sess)
+	s.registerWhiteLabelMCPTools(srv, sess)
 	return srv
 }
 

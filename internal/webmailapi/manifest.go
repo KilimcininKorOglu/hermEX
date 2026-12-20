@@ -41,12 +41,19 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
 	name := defaultManifestAppName
 	short := defaultManifestShort
 	theme := defaultThemeColor
+	icons := []manifestIcon{
+		{Src: "/favicon.svg", Sizes: "any", Type: "image/svg+xml", Purpose: "any"},
+		{Src: "/pwa-192.png", Sizes: "192x192", Type: "image/png", Purpose: "any"},
+		{Src: "/pwa-512.png", Sizes: "512x512", Type: "image/png", Purpose: "any"},
+		{Src: "/pwa-maskable-512.png", Sizes: "512x512", Type: "image/png", Purpose: "maskable"},
+	}
 
 	if host := normalizeRequestHost(r.Host); host != "" {
-		if store, ok := s.auth.(brandingStore); ok {
-			if b, found := resolveDomainBranding(store, host); found {
-				name, short = resolveManifestNames(b.AppName)
-				theme = sanitizeHexColor(b.PrimaryColor)
+		if b, found := lookupBrandingForHost(s.auth, host); found {
+			name, short = resolveManifestNames(b.AppName)
+			theme = sanitizeHexColor(b.PrimaryColor)
+			if b.FaviconURL != "" {
+				icons = append([]manifestIcon{{Src: b.FaviconURL, Sizes: "any", Type: manifestIconType(b.FaviconURL), Purpose: "any"}}, icons...)
 			}
 		}
 	}
@@ -62,12 +69,7 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		Orientation:     "any",
 		ThemeColor:      theme,
 		BackgroundColor: defaultBackgroundColor,
-		Icons: []manifestIcon{
-			{Src: "/favicon.svg", Sizes: "any", Type: "image/svg+xml", Purpose: "any"},
-			{Src: "/pwa-192.png", Sizes: "192x192", Type: "image/png", Purpose: "any"},
-			{Src: "/pwa-512.png", Sizes: "512x512", Type: "image/png", Purpose: "any"},
-			{Src: "/pwa-maskable-512.png", Sizes: "512x512", Type: "image/png", Purpose: "maskable"},
-		},
+		Icons:           icons,
 	}
 
 	raw, err := json.Marshal(payload)
@@ -123,6 +125,20 @@ func sanitizeHexColor(raw string) string {
 
 func isASCIIHexDigit(b byte) bool {
 	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
+
+func manifestIconType(raw string) string {
+	lower := strings.ToLower(raw)
+	switch {
+	case strings.Contains(lower, ".png"):
+		return "image/png"
+	case strings.Contains(lower, ".ico"):
+		return "image/x-icon"
+	case strings.Contains(lower, ".webp"):
+		return "image/webp"
+	default:
+		return "image/svg+xml"
+	}
 }
 
 func writeRawBytes(w http.ResponseWriter, status int, data []byte) {

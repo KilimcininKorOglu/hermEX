@@ -32,6 +32,55 @@
 {{template "org-egress-panel" .}}
 </section>
 
+<section class="card">
+{{template "card-head" (dict "Icon" "layout-dashboard" "Title" "whitelabel.orgTitle" "Desc" "whitelabel.orgDesc")}}
+{{with index .ReadFailed "orgBranding"}}<p class="error">{{t .}}</p>{{else}}
+<form class="form-grid" hx-put="/admin/ui/orgs/{{.Org.ID}}/branding" hx-target="#user-status" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "domainDetail.appName"}} <input type="text" name="app_name" value="{{.OrgBranding.AppName}}" placeholder="hermEX"></label>
+<label>{{t "domainDetail.logoURL"}} <input type="url" name="logo_url" value="{{.OrgBranding.LogoURL}}" placeholder="https://example.com/logo.png"></label>
+<label>{{t "whitelabel.faviconURL"}} <input type="url" name="favicon_url" value="{{.OrgBranding.FaviconURL}}" placeholder="https://example.com/favicon.svg"></label>
+<label>{{t "whitelabel.loginBgURL"}} <input type="url" name="login_bg_url" value="{{.OrgBranding.LoginBgURL}}" placeholder="https://example.com/bg.jpg"></label>
+<label>{{t "whitelabel.loginBgColor"}} <input type="text" name="login_bg_color" value="{{.OrgBranding.LoginBgColor}}" placeholder="#0f172a"></label>
+<label>{{t "domainDetail.primaryColor"}} <input type="text" name="primary_color" value="{{.OrgBranding.PrimaryColor}}" placeholder="#4f46e5"></label>
+<label>{{t "whitelabel.accentColor"}} <input type="text" name="accent_color" value="{{.OrgBranding.AccentColor}}" placeholder="#4338ca"></label>
+<label>{{t "whitelabel.backgroundColor"}} <input type="text" name="background_color" value="{{.OrgBranding.BackgroundColor}}" placeholder="#ffffff"></label>
+<label>{{t "whitelabel.surfaceColor"}} <input type="text" name="surface_color" value="{{.OrgBranding.SurfaceColor}}" placeholder="#ffffff"></label>
+<label>{{t "whitelabel.textColor"}} <input type="text" name="text_color" value="{{.OrgBranding.TextColor}}" placeholder="#0f172a"></label>
+<label>{{t "whitelabel.sidebarColor"}} <input type="text" name="sidebar_color" value="{{.OrgBranding.SidebarColor}}" placeholder="#f8fafc"></label>
+<label>{{t "whitelabel.darkPrimaryColor"}} <input type="text" name="dark_primary_color" value="{{.OrgBranding.DarkPrimaryColor}}" placeholder="#6366f1"></label>
+<label>{{t "whitelabel.darkBackgroundColor"}} <input type="text" name="dark_background_color" value="{{.OrgBranding.DarkBackgroundColor}}" placeholder="#020617"></label>
+<label>{{t "whitelabel.darkSurfaceColor"}} <input type="text" name="dark_surface_color" value="{{.OrgBranding.DarkSurfaceColor}}" placeholder="#0f172a"></label>
+<label>{{t "whitelabel.darkTextColor"}} <input type="text" name="dark_text_color" value="{{.OrgBranding.DarkTextColor}}" placeholder="#f8fafc"></label>
+<label>{{t "domainDetail.footerText"}} <input type="text" name="footer_text" value="{{.OrgBranding.FooterText}}"></label>
+<label>{{t "whitelabel.privacyURL"}} <input type="url" name="privacy_url" value="{{.OrgBranding.PrivacyURL}}" placeholder="https://example.com/privacy"></label>
+<label>{{t "whitelabel.termsURL"}} <input type="url" name="terms_url" value="{{.OrgBranding.TermsURL}}" placeholder="https://example.com/terms"></label>
+<label>{{t "whitelabel.supportURL"}} <input type="url" name="support_url" value="{{.OrgBranding.SupportURL}}" placeholder="https://example.com/support"></label>
+<label class="full">{{t "whitelabel.legalNotice"}} <input type="text" name="legal_notice" value="{{.OrgBranding.LegalNotice}}"></label>
+<button type="submit">{{t "domainDetail.saveBranding"}}</button>
+</form>
+<form class="create-form" hx-post="/admin/ui/branding/assets/org/{{.Org.ID}}" hx-encoding="multipart/form-data" hx-target="#user-status" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "whitelabel.assetKind"}}
+<select name="kind">
+<option value="logo">{{t "whitelabel.kindLogo"}}</option>
+<option value="favicon">{{t "whitelabel.kindFavicon"}}</option>
+<option value="login_bg">{{t "whitelabel.kindLoginBg"}}</option>
+</select></label>
+<label>{{t "whitelabel.assetFile"}} <input type="file" name="file" required></label>
+<button type="submit">{{t "whitelabel.uploadAsset"}}</button>
+</form>
+{{if .OrgBrandingAssets}}
+<table class="grid">
+<thead><tr><th>{{t "whitelabel.assetKind"}}</th><th>{{t "whitelabel.contentType"}}</th><th>URL</th></tr></thead>
+<tbody>
+{{range .OrgBrandingAssets}}<tr><td>{{.Kind}}</td><td>{{.ContentType}}</td><td><code>{{.URL}}</code></td></tr>{{end}}
+</tbody>
+</table>
+{{end}}
+{{end}}
+</section>
+
 <section class="card danger-zone">
 {{template "card-head" (dict "Icon" "trash-2" "Title" "orgDetail.deleteTitle" "Desc" "orgDetail.deleteDesc")}}
 <form class="delete-form" hx-post="/admin/ui/orgs/{{.Org.ID}}/delete" hx-confirm="{{t "orgDetail.confirmDelete" .Org.Name}}"

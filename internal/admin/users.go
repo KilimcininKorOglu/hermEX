@@ -72,6 +72,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		Category: "user", Action: "user.create", TargetType: "user", Target: req.Email,
 		DetailsJSON: encodeSanitizedDetails(map[string]any{"user_id": id, "displayname": props[directory.PropDisplayName]}),
 	})
+	s.SendWelcomeEmail(req.Email, props[directory.PropDisplayName])
 	writeJSONStatus(w, http.StatusCreated, map[string]any{
 		"id":          id,
 		"email":       req.Email,

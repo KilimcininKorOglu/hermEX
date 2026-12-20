@@ -11,22 +11,40 @@ import (
 	"unicode/utf8"
 )
 
-// DomainBranding is a domain's login-page branding, served unauthenticated to the
-// SPA login screen keyed by the accessed domain. Empty fields fall back to the
-// global default. It is stored as the domains.branding_json JSON blob.
+// DomainBranding is a domain's or organization's white-label theme configuration,
+// served unauthenticated to the SPA before sign-in and applied across webmail.
+// Empty fields fall back along alias -> domain -> organization -> global default.
+// All fields are comparable strings so callers can compare values directly.
 type DomainBranding struct {
-	AppName      string `json:"app_name,omitempty"`
-	LogoURL      string `json:"logo_url,omitempty"`
-	PrimaryColor string `json:"primary_color,omitempty"`
-	FooterText   string `json:"footer_text,omitempty"`
+	AppName             string `json:"app_name,omitempty"`
+	LogoURL             string `json:"logo_url,omitempty"`
+	FaviconURL          string `json:"favicon_url,omitempty"`
+	LoginBgURL          string `json:"login_bg_url,omitempty"`
+	LoginBgColor        string `json:"login_bg_color,omitempty"`
+	PrimaryColor        string `json:"primary_color,omitempty"`
+	AccentColor         string `json:"accent_color,omitempty"`
+	BackgroundColor     string `json:"background_color,omitempty"`
+	SurfaceColor        string `json:"surface_color,omitempty"`
+	TextColor           string `json:"text_color,omitempty"`
+	SidebarColor        string `json:"sidebar_color,omitempty"`
+	DarkPrimaryColor    string `json:"dark_primary_color,omitempty"`
+	DarkBackgroundColor string `json:"dark_background_color,omitempty"`
+	DarkSurfaceColor    string `json:"dark_surface_color,omitempty"`
+	DarkTextColor       string `json:"dark_text_color,omitempty"`
+	FooterText          string `json:"footer_text,omitempty"`
+	PrivacyURL          string `json:"privacy_url,omitempty"`
+	TermsURL            string `json:"terms_url,omitempty"`
+	SupportURL          string `json:"support_url,omitempty"`
+	LegalNotice         string `json:"legal_notice,omitempty"`
 }
 
 // Bounds of the branding fields. The values are served on the unauthenticated
 // login page, so each is held to the shape the form asks for.
 const (
-	MaxBrandingAppName = 64   // characters
-	MaxBrandingFooter  = 200  // characters
-	maxBrandingLogoURL = 2048 // bytes
+	MaxBrandingAppName     = 64   // characters
+	MaxBrandingFooter      = 200  // characters
+	MaxBrandingLegalNotice = 400  // characters
+	maxBrandingLogoURL     = 2048 // bytes
 )
 
 // ErrInvalidBranding refuses a branding value outside its shape: a logo that is
@@ -37,18 +55,57 @@ var ErrInvalidBranding = errors.New("directory: invalid branding value")
 var brandingColor = regexp.MustCompile(`^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$`)
 
 // Validate reports whether every set field has its allowed shape. An empty field
-// is valid: it falls back to the global default.
+// is valid: it falls back along alias -> domain -> organization -> global default.
 func (b DomainBranding) Validate() error {
-	if !brandingText(b.AppName, MaxBrandingAppName) || !brandingText(b.FooterText, MaxBrandingFooter) {
-		return ErrInvalidBranding
-	}
-	if b.PrimaryColor != "" && !brandingColor.MatchString(b.PrimaryColor) {
-		return ErrInvalidBranding
-	}
-	if b.LogoURL != "" && !brandingLogo(b.LogoURL) {
+	if !validateBrandingTexts(b) || !validateBrandingColors(b) || !validateBrandingURLs(b) {
 		return ErrInvalidBranding
 	}
 	return nil
+}
+
+func validateBrandingTexts(b DomainBranding) bool {
+	return brandingText(b.AppName, MaxBrandingAppName) &&
+		brandingText(b.FooterText, MaxBrandingFooter) &&
+		brandingText(b.LegalNotice, MaxBrandingLegalNotice)
+}
+
+func validateBrandingColors(b DomainBranding) bool {
+	colors := []string{
+		b.LoginBgColor,
+		b.PrimaryColor,
+		b.AccentColor,
+		b.BackgroundColor,
+		b.SurfaceColor,
+		b.TextColor,
+		b.SidebarColor,
+		b.DarkPrimaryColor,
+		b.DarkBackgroundColor,
+		b.DarkSurfaceColor,
+		b.DarkTextColor,
+	}
+	for i := range colors {
+		if colors[i] != "" && !brandingColor.MatchString(colors[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func validateBrandingURLs(b DomainBranding) bool {
+	urls := []string{
+		b.LogoURL,
+		b.FaviconURL,
+		b.LoginBgURL,
+		b.PrivacyURL,
+		b.TermsURL,
+		b.SupportURL,
+	}
+	for i := range urls {
+		if urls[i] != "" && !brandingLogo(urls[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // brandingText reports whether s is valid UTF-8 of at most max characters with no
@@ -72,9 +129,52 @@ func brandingLogo(s string) bool {
 }
 
 // Empty reports whether no branding field is set, so an all-blank save clears the
-// column back to NULL and the domain inherits the global default.
+// column back to NULL and the domain or organization inherits its parent default.
 func (b DomainBranding) Empty() bool {
-	return b.AppName == "" && b.LogoURL == "" && b.PrimaryColor == "" && b.FooterText == ""
+	return b == (DomainBranding{})
+}
+
+// MergeBranding fills empty fields of base with values from fallback.
+func MergeBranding(base, fallback DomainBranding) DomainBranding {
+	pick := func(cur, fb string) string {
+		if cur != "" {
+			return cur
+		}
+		return fb
+	}
+	return DomainBranding{
+		AppName:             pick(base.AppName, fallback.AppName),
+		LogoURL:             pick(base.LogoURL, fallback.LogoURL),
+		FaviconURL:          pick(base.FaviconURL, fallback.FaviconURL),
+		LoginBgURL:          pick(base.LoginBgURL, fallback.LoginBgURL),
+		LoginBgColor:        pick(base.LoginBgColor, fallback.LoginBgColor),
+		PrimaryColor:        pick(base.PrimaryColor, fallback.PrimaryColor),
+		AccentColor:         pick(base.AccentColor, fallback.AccentColor),
+		BackgroundColor:     pick(base.BackgroundColor, fallback.BackgroundColor),
+		SurfaceColor:        pick(base.SurfaceColor, fallback.SurfaceColor),
+		TextColor:           pick(base.TextColor, fallback.TextColor),
+		SidebarColor:        pick(base.SidebarColor, fallback.SidebarColor),
+		DarkPrimaryColor:    pick(base.DarkPrimaryColor, fallback.DarkPrimaryColor),
+		DarkBackgroundColor: pick(base.DarkBackgroundColor, fallback.DarkBackgroundColor),
+		DarkSurfaceColor:    pick(base.DarkSurfaceColor, fallback.DarkSurfaceColor),
+		DarkTextColor:       pick(base.DarkTextColor, fallback.DarkTextColor),
+		FooterText:          pick(base.FooterText, fallback.FooterText),
+		PrivacyURL:          pick(base.PrivacyURL, fallback.PrivacyURL),
+		TermsURL:            pick(base.TermsURL, fallback.TermsURL),
+		SupportURL:          pick(base.SupportURL, fallback.SupportURL),
+		LegalNotice:         pick(base.LegalNotice, fallback.LegalNotice),
+	}
+}
+
+func decodeBrandingNull(raw sql.NullString) (DomainBranding, bool, error) {
+	if !raw.Valid || strings.TrimSpace(raw.String) == "" {
+		return DomainBranding{}, false, nil
+	}
+	var b DomainBranding
+	if err := json.Unmarshal([]byte(raw.String), &b); err != nil {
+		return DomainBranding{}, false, err
+	}
+	return b, !b.Empty(), nil
 }
 
 // GetDomainBranding returns a domain's stored branding and whether any is set. A
@@ -97,18 +197,11 @@ func (d *SQLDirectory) GetDomainBranding(domain string) (DomainBranding, bool, e
 	if err != nil {
 		return DomainBranding{}, false, err
 	}
-	if !raw.Valid || strings.TrimSpace(raw.String) == "" {
-		return DomainBranding{}, false, nil
-	}
-	var b DomainBranding
-	if err := json.Unmarshal([]byte(raw.String), &b); err != nil {
-		return DomainBranding{}, false, err
-	}
-	return b, !b.Empty(), nil
+	return decodeBrandingNull(raw)
 }
 
 // SetDomainBranding stores a domain's branding, clearing the column to NULL when all
-// fields are blank so the domain inherits the global default.
+// fields are blank so the domain inherits its organization or global default.
 func (d *SQLDirectory) SetDomainBranding(domain string, b DomainBranding) error {
 	if err := b.Validate(); err != nil {
 		return err
@@ -124,4 +217,137 @@ func (d *SQLDirectory) SetDomainBranding(domain string, b DomainBranding) error 
 	}
 	_, err := d.db.Exec(`UPDATE domains SET branding_json = ? WHERE domainname = ?`, val, domain)
 	return err
+}
+
+// GetOrgBranding returns an organization's stored white-label branding.
+func (d *SQLDirectory) GetOrgBranding(orgID int64) (DomainBranding, bool, error) {
+	if orgID <= 0 {
+		return DomainBranding{}, false, nil
+	}
+	var raw sql.NullString
+	err := d.db.QueryRow(`SELECT branding_json FROM orgs WHERE id = ?`, orgID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return DomainBranding{}, false, nil
+	}
+	if err != nil {
+		return DomainBranding{}, false, err
+	}
+	return decodeBrandingNull(raw)
+}
+
+// SetOrgBranding stores an organization's white-label branding, clearing it to
+// NULL when all fields are empty.
+func (d *SQLDirectory) SetOrgBranding(orgID int64, b DomainBranding) (bool, error) {
+	if orgID <= 0 {
+		return false, ErrInvalidBranding
+	}
+	if err := b.Validate(); err != nil {
+		return false, err
+	}
+	var val any
+	if !b.Empty() {
+		j, err := json.Marshal(b)
+		if err != nil {
+			return false, err
+		}
+		val = string(j)
+	}
+	res, err := d.db.Exec(`UPDATE orgs SET branding_json = ? WHERE id = ?`, val, orgID)
+	if err != nil {
+		return false, err
+	}
+	return d.updateFound(res, orgExistsQuery, orgID)
+}
+
+// EffectiveBrandingMeta carries the resolved branding plus source identity.
+type EffectiveBrandingMeta struct {
+	Branding DomainBranding
+	DomainID int64
+	OrgID    int64
+	Found    bool
+}
+
+// GetEffectiveDomainBranding resolves field-by-field branding inheritance
+// (domain alias -> canonical domain -> organization) and overlays uploaded
+// branding asset URLs where no explicit field overrides a higher-precedence scope.
+func (d *SQLDirectory) GetEffectiveDomainBranding(domain string) (DomainBranding, bool, error) {
+	meta, err := d.ResolveEffectiveBranding(domain)
+	return meta.Branding, meta.Found, err
+}
+
+// ResolveEffectiveBranding returns merged branding and resolved canonical IDs.
+func (d *SQLDirectory) ResolveEffectiveBranding(domain string) (EffectiveBrandingMeta, error) {
+	domID, orgID, rawDom, ok, err := d.lookupBrandingDomainRow(domain)
+	if err != nil || !ok {
+		return EffectiveBrandingMeta{}, err
+	}
+	domEff, domFound, err := d.loadScopedBranding(BrandingScopeDomain, domID, rawDom)
+	if err != nil {
+		return EffectiveBrandingMeta{}, err
+	}
+	merged, found := d.mergeOrgBranding(orgID, domEff, domFound)
+	return EffectiveBrandingMeta{Branding: merged, DomainID: domID, OrgID: orgID, Found: found}, nil
+}
+
+func (d *SQLDirectory) loadScopedBranding(scope string, id int64, raw sql.NullString) (DomainBranding, bool, error) {
+	brand, has, err := decodeBrandingNull(raw)
+	if err != nil {
+		return DomainBranding{}, false, err
+	}
+	assets, err := d.listBrandingAssetURLs(scope, id)
+	if err != nil {
+		return DomainBranding{}, false, err
+	}
+	return MergeBranding(applyAssetURLs(brand, assets), brand), has || len(assets) > 0, nil
+}
+
+func (d *SQLDirectory) mergeOrgBranding(orgID int64, domEff DomainBranding, domFound bool) (DomainBranding, bool) {
+	if orgID <= 0 {
+		return domEff, domFound
+	}
+	orgBrand, orgHas, oErr := d.GetOrgBranding(orgID)
+	if oErr != nil {
+		return domEff, domFound
+	}
+	orgAssets, aErr := d.listBrandingAssetURLs(BrandingScopeOrg, orgID)
+	if aErr != nil || (!orgHas && len(orgAssets) == 0) {
+		return domEff, domFound
+	}
+	orgEff := MergeBranding(applyAssetURLs(orgBrand, orgAssets), orgBrand)
+	return MergeBranding(domEff, orgEff), true
+}
+
+func (d *SQLDirectory) lookupBrandingDomainRow(domain string) (domID, orgID int64, raw sql.NullString, found bool, err error) {
+	domain = strings.ToLower(strings.TrimSpace(domain))
+	if domain == "" {
+		return 0, 0, sql.NullString{}, false, nil
+	}
+	err = d.db.QueryRow(`SELECT id, org_id, branding_json FROM domains WHERE domainname = ?`, domain).Scan(&domID, &orgID, &raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		canon, ok, cErr := d.resolveCanonicalDomain(domain)
+		if cErr != nil || !ok || strings.EqualFold(canon, domain) {
+			return 0, 0, sql.NullString{}, false, cErr
+		}
+		err = d.db.QueryRow(`SELECT id, org_id, branding_json FROM domains WHERE domainname = ?`, canon).Scan(&domID, &orgID, &raw)
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, 0, sql.NullString{}, false, nil
+		}
+	}
+	if err != nil {
+		return 0, 0, sql.NullString{}, false, err
+	}
+	return domID, orgID, raw, true, nil
+}
+
+func applyAssetURLs(b DomainBranding, assets map[string]string) DomainBranding {
+	if u, ok := assets[BrandingAssetLogo]; ok {
+		b.LogoURL = u
+	}
+	if u, ok := assets[BrandingAssetFavicon]; ok {
+		b.FaviconURL = u
+	}
+	if u, ok := assets[BrandingAssetLoginBg]; ok {
+		b.LoginBgURL = u
+	}
+	return b
 }

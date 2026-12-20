@@ -461,6 +461,7 @@ func (d *mtaDaemon) startServer(scorer *antispam.Scorer, lim limiters, addr stri
 	// report otherwise. It now starts, sees the same toggle, and says on every run
 	// that it cannot send.
 	go runDigest(dir, cfg.NodeIDValue(), []byte(cfg.DigestSecret), cfg.Hostname, d.lockPass(directory.NodeLockName(directory.LockDigest, cfg.NodeIDValue())), logger)
+	go runQuotaWarnings(dir, cfg.NodeIDValue(), cfg.Hostname, d.lockPass(directory.NodeLockName(directory.LockQuotaWarn, cfg.NodeIDValue())), logger)
 	bimiLoader := newBIMIRootCache(dir, logger)
 	srv := &smtp.Server{Backend: &mta.Backend{Accounts: dir, Spool: d.spool, Logger: logger, Scorer: scorer, History: dir, Greylist: lim.greylist, RateLimit: lim.rate, Thresholds: dir, RecipientAccess: dir, Outbound: lim.outbound, Limiter: lim.login, Reports: dir, DMARC: gatedDMARC{sw: d.dmarc, rec: d.spool}, AuthServID: cfg.Hostname, Forwarding: d.forward, BIMIRootCAs: bimiLoader.Roots}, Hostname: cfg.Hostname, Logger: logger}
 	// The built-in ceiling holds from the first accepted connection, so a settings
@@ -1424,6 +1425,66 @@ func runDigest(dir *directory.SQLDirectory, nodeID int, secret []byte, hostname 
 // release links. Refusing the pass (another instance holds the lock, or the
 // directory could not answer) leaves lastRun alone so this instance retries.
 func digestOnce(runner *mta.DigestRunner, guard func() (func(), bool)) (int, bool) {
+	release, ok := guard()
+	if !ok {
+		return 0, false
+	}
+	defer release()
+	return runner.Run(), true
+}
+
+func runQuotaWarnings(dir *directory.SQLDirectory, nodeID int, hostname string, guard func() (func(), bool), logger *logging.Logger) {
+	const checkEvery = 5 * time.Minute
+	t := time.NewTicker(checkEvery)
+	defer t.Stop()
+	var lastRun time.Time
+	scoped := nodeDigestDirectory{SQLDirectory: dir, nodeID: nodeID}
+	for range t.C {
+		lastRun = runQuotaWarningsTick(scoped, hostname, lastRun, guard, logger)
+	}
+}
+
+func runQuotaWarningsTick(scoped nodeDigestDirectory, hostname string, lastRun time.Time, guard func() (func(), bool), logger *logging.Logger) time.Time {
+	sysSet, found, err := scoped.GetSystemEmailSettings()
+	if err != nil {
+		logger.Emit(logging.Event{Level: logging.LevelWarn, Subsystem: logging.MTA, Name: "quotawarn.settings_err", Err: err.Error()})
+		return lastRun
+	}
+	if !found {
+		sysSet = directory.DefaultSystemEmailSettings()
+	}
+	if !sysSet.QuotaWarnEnabled || !quotaIntervalElapsed(lastRun, sysSet.QuotaWarnIntervalMinutes) {
+		return lastRun
+	}
+	baseURL := ""
+	if dCfg, dFound, dErr := scoped.GetDigestSettings(); dErr == nil && dFound {
+		baseURL = dCfg.BaseURL
+	}
+	runner := &mta.QuotaWarningRunner{
+		Dir: scoped, Hostname: hostname, BaseURL: baseURL,
+		ThresholdPct: sysSet.QuotaWarnThresholdPct, CooldownHours: sysSet.QuotaWarnCooldownHours,
+		Now: time.Now, Logger: logger,
+	}
+	n, ran := quotaWarnOnce(runner, guard)
+	if !ran {
+		return lastRun
+	}
+	logger.Info(logging.MTA, "quotawarn.run", logging.Fields{"sent": n})
+	return time.Now()
+}
+
+func quotaIntervalElapsed(lastRun time.Time, intervalMin int) bool {
+	if lastRun.IsZero() {
+		return true
+	}
+	interval := time.Duration(intervalMin) * time.Minute
+	if interval <= 0 {
+		interval = time.Hour
+	}
+	return time.Since(lastRun) >= interval
+}
+
+func quotaWarnOnce(runner *mta.QuotaWarningRunner, guard func() (func(), bool)) (int, bool) {
 	release, ok := guard()
 	if !ok {
 		return 0, false

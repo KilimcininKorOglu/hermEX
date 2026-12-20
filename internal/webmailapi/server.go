@@ -550,6 +550,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/account/oauth-grants", s.handleOAuthGrantList)
 	mux.HandleFunc("DELETE /api/v1/account/oauth-grants/{id}", s.handleOAuthGrantRevoke)
 	mux.HandleFunc("GET /api/v1/branding", s.handleBranding)
+	mux.HandleFunc("GET /api/v1/branding/assets/{scope}/{id}/{kind}", s.handleBrandingAsset)
 	mux.HandleFunc("GET /manifest.webmanifest", s.handleManifest)
 	mux.HandleFunc("GET /api/v1/avatar", s.handleGetAvatar)
 	mux.HandleFunc("PUT /api/v1/profile/avatar", s.handlePutAvatar)
@@ -607,7 +608,10 @@ func securityHeaders(next http.Handler) http.Handler {
 // must change their password: the auth probes and the change endpoint itself, so
 // the user can log in, read their state, change the password, and log out.
 func forcedChangeAllowed(path string) bool {
-	if strings.HasPrefix(path, "/api/v1/auth/sso/") || strings.HasPrefix(path, "/api/v1/public/") {
+	if strings.HasPrefix(path, "/api/v1/auth/sso/") ||
+		strings.HasPrefix(path, "/api/v1/public/") ||
+		strings.HasPrefix(path, "/api/v1/branding/assets/") ||
+		path == "/api/v1/branding" {
 		return true
 	}
 	switch path {
