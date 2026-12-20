@@ -99,8 +99,9 @@ def verify_system_observatory_and_pqc(base: str, hdrs: dict[str, str], insecure:
     if st_bad != 400:
         raise RuntimeError(f"expected HTTP 400 for invalid days, got {st_bad}")
     st_tls, _, tls_raw = request_raw(f"{base}/admin/tls/settings", headers=hdrs, insecure=insecure)
-    if st_tls != 200 or not json.loads(tls_raw).get("pqc_enabled"):
-        raise RuntimeError(f"TLS settings missing pqc_enabled=true: HTTP {st_tls} {tls_raw[:200]}")
+    tls_obj = json.loads(tls_raw) if st_tls == 200 else {}
+    if st_tls != 200 or not (tls_obj.get("PQCEnabled") or tls_obj.get("pqc_enabled")):
+        raise RuntimeError(f"TLS settings missing PQCEnabled=true: HTTP {st_tls} {tls_raw[:200]}")
 
 
 def verify_domain_rbac(base: str, dom_user: str, dom_pass: str, insecure: bool) -> None:
@@ -122,7 +123,7 @@ def verify_mcp_tool(base: str, hdrs: dict[str, str], insecure: bool) -> None:
     st, _, body = request_raw(
         f"{base}/admin/mcp-tokens",
         method="POST", headers=hdrs,
-        payload={"name": "e2e-deliv-obs", "scope": "read_only"},
+        payload={"name": "e2e-deliv-obs", "scope": "read"},
         insecure=insecure,
     )
     if st not in (200, 201):
