@@ -72,25 +72,117 @@ function AddRow({ value, onChange, onAdd, busy, placeholder, children }: {
   )
 }
 
+const OUTLOOK_PALETTE = [
+  "#e7a1a2", "#f9ba89", "#f7dd8f", "#fbf5a1", "#c0e2b1",
+  "#adccc0", "#c6d2b0", "#b6cbe4", "#c4b7d5", "#cbb0a1",
+  "#b8bcc2", "#b0b0b0", "#d3d3d3", "#a9a9a9", "#000000",
+  "#a53a3b", "#c26c33", "#c5a03a", "#c9c04b", "#5b8f4f",
+  "#4b8f7f", "#7d8f4b", "#3f6fa5", "#6f5b9c", "#8f5b3f",
+]
+
+const SHORTCUT_OPTIONS = [
+  { value: 0, key: "settings.categories.shortcutNone" },
+  { value: 1, label: "Ctrl+F2" },
+  { value: 2, label: "Ctrl+F3" },
+  { value: 3, label: "Ctrl+F4" },
+  { value: 4, label: "Ctrl+F5" },
+  { value: 5, label: "Ctrl+F6" },
+  { value: 6, label: "Ctrl+F7" },
+  { value: 7, label: "Ctrl+F8" },
+  { value: 8, label: "Ctrl+F9" },
+  { value: 9, label: "Ctrl+F10" },
+  { value: 10, label: "Ctrl+F11" },
+  { value: 11, label: "Ctrl+F12" },
+]
+
 const loadCategories = async () => (await api.getCategories()).categories ?? []
 const storeCategories = async (next: Category[]) => (await api.setCategories(next)).categories
 
-// CategoriesSection manages the named, colored labels the user applies to messages.
+function PaletteSwatches({ selected, onSelect }: { selected: number; onSelect: (idx: number) => void }) {
+  const { t } = useI18n()
+  return (
+    <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label={t("settings.categories.paletteAria")}>
+      <button
+        type="button"
+        onClick={() => onSelect(-1)}
+        title={t("settings.categories.noColor")}
+        aria-label={t("settings.categories.noColor")}
+        aria-checked={selected === -1}
+        role="radio"
+        className={`h-6 w-6 rounded border text-[10px] leading-none ${selected === -1 ? "ring-2 ring-primary" : "border-input"}`}
+      >
+        ×
+      </button>
+      {OUTLOOK_PALETTE.map((hex, idx) => (
+        <button
+          key={hex}
+          type="button"
+          onClick={() => onSelect(idx)}
+          title={`#${idx} ${hex}`}
+          aria-label={`Palette ${idx}`}
+          aria-checked={selected === idx}
+          role="radio"
+          className={`h-6 w-6 rounded border ${selected === idx ? "ring-2 ring-primary" : "border-transparent"}`}
+          style={{ backgroundColor: hex }}
+        />
+      ))}
+    </div>
+  )
+}
+
+function shortcutLabel(sc: number | undefined): string {
+  if (!sc || sc < 1 || sc > 11) return ""
+  return `Ctrl+F${sc + 1}`
+}
+
+// CategoriesSection manages Outlook-compatible master categories with the fixed
+// 25-color palette, "No color" (-1), and Ctrl+F2..F12 keyboard shortcuts.
 export function CategoriesSection() {
   const { t } = useI18n()
   const list = useOptimisticList(loadCategories, storeCategories, "settings.categories.saveFailed")
   const [name, setName] = useState("")
-  const [color, setColor] = useState("#ef4444")
+  const [colorIndex, setColorIndex] = useState(0)
+  const [shortcut, setShortcut] = useState(0)
+  const [editing, setEditing] = useState<string | null>(null)
 
-  const add = () => {
+  const colorForIndex = (idx: number) => (idx >= 0 && idx < OUTLOOK_PALETTE.length ? OUTLOOK_PALETTE[idx] : "")
+
+  const saveEntry = () => {
     const trimmed = name.trim()
     if (!trimmed) return
+    if (trimmed.includes(",")) {
+      toast.error(t("settings.categories.noComma"))
+      return
+    }
+    const entry: Category = {
+      name: trimmed,
+      color: colorForIndex(colorIndex),
+      color_index: colorIndex,
+      keyboard_shortcut: shortcut,
+    }
+    if (editing !== null) {
+      const next = list.items.map((c) => (c.name === editing ? { ...c, ...entry } : c))
+      setEditing(null)
+      setName("")
+      setColorIndex(0)
+      setShortcut(0)
+      void list.save(next)
+      return
+    }
     if (list.items.some((c) => c.name.toLowerCase() === trimmed.toLowerCase())) {
       toast.error(t("settings.categories.exists"))
       return
     }
     setName("")
-    void list.save([...list.items, { name: trimmed, color }])
+    setShortcut(0)
+    void list.save([...list.items, entry])
+  }
+
+  const startEdit = (c: Category) => {
+    setEditing(c.name)
+    setName(c.name)
+    setColorIndex(typeof c.color_index === "number" ? c.color_index : c.color ? OUTLOOK_PALETTE.indexOf(c.color.toLowerCase()) : -1)
+    setShortcut(c.keyboard_shortcut ?? 0)
   }
 
   return (
@@ -98,32 +190,62 @@ export function CategoriesSection() {
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           {list.items.length === 0 && <p className="text-sm text-muted-foreground">{t("settings.categories.empty")}</p>}
-          {list.items.map((c) => (
-            <span
-              key={c.name}
-              className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium text-white"
-              style={{ backgroundColor: c.color || "#64748b" }}
-            >
-              {c.name}
-              <button
-                onClick={() => void list.save(list.items.filter((x) => x.name !== c.name))}
-                aria-label={t("settings.categories.removeAria", { name: c.name })}
-                className="opacity-80 hover:opacity-100"
+          {list.items.map((c) => {
+            const noColor = c.color_index === -1 || !c.color
+            const sc = shortcutLabel(c.keyboard_shortcut)
+            return (
+              <span
+                key={c.name}
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium ${noColor ? "border bg-muted text-foreground" : "text-white"}`}
+                style={noColor ? undefined : { backgroundColor: c.color }}
               >
-                <X className="h-3 w-3" />
-              </button>
-            </span>
-          ))}
+                <button type="button" onClick={() => startEdit(c)} className="hover:underline">
+                  {c.name}
+                  {sc ? ` (${sc})` : ""}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void list.save(list.items.filter((x) => x.name !== c.name))}
+                  aria-label={t("settings.categories.removeAria", { name: c.name })}
+                  className="opacity-80 hover:opacity-100"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            )
+          })}
         </div>
-        <AddRow value={name} onChange={setName} onAdd={add} busy={list.busy} placeholder={t("settings.categories.namePlaceholder")}>
-          <input
-            type="color"
-            value={color}
-            onChange={(e) => setColor(e.target.value)}
-            className="h-9 w-12 cursor-pointer rounded border bg-transparent"
-            aria-label={t("settings.categories.colorAria")}
+        <PaletteSwatches selected={colorIndex} onSelect={setColorIndex} />
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") saveEntry() }}
+            placeholder={t("settings.categories.namePlaceholder")}
+            className="flex-1 min-w-[160px]"
           />
-        </AddRow>
+          <select
+            value={shortcut}
+            onChange={(e) => setShortcut(Number(e.target.value))}
+            aria-label={t("settings.categories.shortcutAria")}
+            className="h-9 rounded-md border border-input bg-background px-2 text-sm"
+          >
+            {SHORTCUT_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {"key" in opt && opt.key ? t(opt.key) : opt.label}
+              </option>
+            ))}
+          </select>
+          <Button onClick={saveEntry} disabled={list.busy || !name.trim()}>
+            <Plus className="mr-1 h-4 w-4" />
+            {editing !== null ? t("common.save") : t("common.add")}
+          </Button>
+          {editing !== null && (
+            <Button variant="ghost" onClick={() => { setEditing(null); setName(""); setColorIndex(0); setShortcut(0) }}>
+              {t("common.cancel")}
+            </Button>
+          )}
+        </div>
       </div>
     </SettingSection>
   )

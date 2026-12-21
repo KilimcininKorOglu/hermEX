@@ -367,6 +367,11 @@
 </div>
 {{template "user-rule-conv-result" .}}
 </section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "refresh-cw" "Title" "outlookSync.title" "Desc" "outlookSync.desc")}}
+<div hx-get="/admin/ui/users/{{.User.Username}}/outlook-sync" hx-trigger="load" hx-swap="outerHTML"></div>
+</section>
 </section>
 
 <section class="tabpanel">

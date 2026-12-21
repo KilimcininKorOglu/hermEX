@@ -3,6 +3,7 @@ package oxcfg
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 const outlookList = `<?xml version="1.0"?>
@@ -142,11 +143,39 @@ func TestNearestPaletteSnaps(t *testing.T) {
 	if got := NearestPalette("not a colour"); got != 0 {
 		t.Errorf("an unparseable colour gave %d, want 0", got)
 	}
-	// 99 is past the palette; -1 is what Decode stores for an unparseable color
-	// attribute a client wrote, and must not index before the slice.
-	for _, idx := range []int{99, len(PaletteHex), -1} {
+	// 99 is past the palette and falls back to entry 0; -1 means "No color" and returns "".
+	for _, idx := range []int{99, len(PaletteHex)} {
 		if got := HexForPalette(idx); got != PaletteHex[0] {
 			t.Errorf("out-of-range index %d gave %s", idx, got)
+		}
+	}
+	if got := HexForPalette(-1); got != "" {
+		t.Errorf("no-color index -1 gave %q, want empty", got)
+	}
+	if got := NearestPalette(""); got != -1 {
+		t.Errorf("empty hex gave %d, want -1", got)
+	}
+}
+
+func TestCategoryNamespaceDefaultsAndValidation(t *testing.T) {
+	l := List{Categories: []Category{{Name: "Billing", Color: -1}}}
+	EnsureCategoryDefaults(&l, time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC))
+	raw, err := Encode(l)
+	if err != nil {
+		t.Fatalf("encode: %v", err)
+	}
+	out := string(raw)
+	for _, want := range []string{`xmlns="CategoryList.xsd"`, `lastSavedSession="1"`, `lastSavedTime="2026-12-21T10:00:00.000Z"`, `color="-1"`, `keyboardShortcut="0"`} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("encoded category list missing %s:\n%s", want, out)
+		}
+	}
+	if l.Categories[0].GUID == "" || !strings.HasPrefix(l.Categories[0].GUID, "{") {
+		t.Fatalf("expected generated GUID, got %q", l.Categories[0].GUID)
+	}
+	for _, bad := range []string{"", "   ", "a,b", strings.Repeat("x", 256)} {
+		if err := ValidateCategoryName(bad); err == nil {
+			t.Errorf("ValidateCategoryName(%q) succeeded, want error", bad)
 		}
 	}
 }

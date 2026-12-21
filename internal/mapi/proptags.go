@@ -244,8 +244,26 @@ const (
 	PrFolderType         = PropTag(0x36010003) // PtLong: 0 root, 1 generic, 2 search
 	PrFolderFlags        = PropTag(0x66A80003) // PtLong: 1 IPM, 2 search, 4 normal, 8 rules
 	PrParentEntryID      = PropTag(0x0E090102) // PtBinary, the containing folder's entry id
-	PrRights             = PropTag(0x66390003) // PtLong, the caller's folder rights
-	PrAccess             = PropTag(0x0FF40003) // PtLong, the operations open to the caller ([MS-OXCPRPT] 2.2.1.1)
+	// PrRights and PrAccess are computed from the caller's effective folder rights.
+	PrRights = PropTag(0x66390003) // PtLong, the caller's folder rights
+	PrAccess = PropTag(0x0FF40003) // PtLong, the operations open to the caller ([MS-OXCPRPT] 2.2.1.1)
+
+	// Special-folder pointer and extended-flag properties ([MS-OXOSFLD] 2.2.4-2.2.5,
+	// [MS-OXOCFG] 2.2.7, [MS-OXOSRCH] 2.2.2.1.2).
+	PrAdditionalRenEntryIds   = PropTag(0x36D81102) // PtMvBinary (PidTagAdditionalRenEntryIds)
+	PrAdditionalRenEntryIdsEx = PropTag(0x36D90102) // PtBinary (PidTagAdditionalRenEntryIdsEx)
+	PrExtendedFolderFlags     = PropTag(0x36DA0102) // PtBinary (PidTagExtendedFolderFlags)
+
+	// Search folder definition message properties ([MS-OXOSRCH] 2.2.1.2).
+	PrSearchFolderLastUsed     = PropTag(0x68340003) // PtLong (PidTagSearchFolderLastUsed)
+	PrSearchFolderExpiration   = PropTag(0x683A0003) // PtLong (PidTagSearchFolderExpiration)
+	PrSearchFolderTemplateID   = PropTag(0x68410003) // PtLong (PidTagSearchFolderTemplateId)
+	PrSearchFolderID           = PropTag(0x68420102) // PtBinary (PidTagSearchFolderId)
+	PrSearchFolderTag          = PropTag(0x68430003) // PtLong (PidTagSearchFolderTag)
+	PrSearchFolderRecreateInfo = PropTag(0x68440102) // PtBinary (PidTagSearchFolderRecreateInfo)
+	PrSearchFolderDefinition   = PropTag(0x68450102) // PtBinary (PidTagSearchFolderDefinition)
+	PrSearchFolderStorageType  = PropTag(0x68460003) // PtLong (PidTagSearchFolderStorageType)
+	PrSearchFolderEfpFlags     = PropTag(0x68480003) // PtLong (PidTagSearchFolderEfpFlags)
 )
 
 // Logon (store) properties the server computes ([MS-OXCSTOR] 2.2.2.1.1).

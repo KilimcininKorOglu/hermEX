@@ -1481,6 +1481,50 @@ export interface SnoozedMailItem {
 export interface Category {
   name: string
   color: string
+  color_index?: number
+  keyboard_shortcut?: number
+  guid?: string
+}
+
+export type QuickStepActionType =
+  | 'move'
+  | 'copy'
+  | 'mark_read'
+  | 'mark_unread'
+  | 'flag'
+  | 'clear_flag'
+  | 'categorize'
+  | 'delete'
+  | 'archive'
+  | 'reply'
+  | 'forward'
+
+export interface QuickStepAction {
+  type: QuickStepActionType
+  folder_entry_id_hex?: string
+  folder_slug?: string
+  categories?: string[]
+  flag_status?: number
+  recipients?: string[]
+  subject?: string
+  body?: string
+}
+
+export interface QuickStep {
+  id: number
+  name: string
+  tooltip?: string
+  icon?: string
+  ordinal: number
+  shortcut?: number
+  version?: string
+  actions: QuickStepAction[]
+}
+
+export interface QuickStepRunResult {
+  processed: number
+  moved_to?: string
+  draft_id?: string
 }
 
 /** RecipientRule is one personal allow/block rule the MTA applies at delivery. */
@@ -2579,6 +2623,27 @@ class API {
   // setCategories replaces the user's master category list.
   async setCategories(categories: Category[]): Promise<{ categories?: Category[] }> {
     return this.put<{ categories?: Category[] }>('/categories', { categories })
+  }
+
+  // Quick Steps (Outlook IPM.Microsoft.CustomAction FAI messages).
+  async listQuickSteps(): Promise<{ quick_steps?: QuickStep[] }> {
+    return this.get<{ quick_steps?: QuickStep[] }>('/quick-steps')
+  }
+
+  async createQuickStep(step: Omit<QuickStep, 'id'>): Promise<QuickStep> {
+    return this.post<QuickStep>('/quick-steps', step)
+  }
+
+  async updateQuickStep(id: number, step: Omit<QuickStep, 'id'>): Promise<QuickStep> {
+    return this.put<QuickStep>(`/quick-steps/${id}`, step)
+  }
+
+  async deleteQuickStep(id: number): Promise<void> {
+    await this.delete(`/quick-steps/${id}`)
+  }
+
+  async runQuickStep(id: number, messageIds: string[]): Promise<QuickStepRunResult> {
+    return this.post<QuickStepRunResult>(`/quick-steps/${id}/run`, { message_ids: messageIds })
   }
 
   // getSafeSenders returns the remote-content allowlist (addresses/domains whose

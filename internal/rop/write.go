@@ -177,7 +177,71 @@ func (s *Session) applySetProperties(out *ext.Push, obj *object, hindex uint8, p
 			return false
 		}
 		setAll(&obj.embedded.msg.Props, propvals)
+	case kindFolder:
+		return s.applyFolderSetProperties(out, obj, hindex, propvals)
+	case kindLogon:
+		return s.applyStoreSetProperties(out, obj, hindex, propvals)
 	default:
+		writeErr(out, ropSetProperties, hindex, ecError)
+		return false
+	}
+	return true
+}
+
+func isProtectedStoreProp(tag mapi.PropTag) bool {
+	switch tag {
+	case mapi.PrProhibitReceiveQuota, mapi.PrProhibitSendQuota, mapi.PrStorageQuotaLimit,
+		mapi.PrAutoReplyHistory, mapi.PrConversationActions,
+		mapi.PrOpenPGPIdentity, mapi.PrOpenPGPKeyStore:
+		return true
+	}
+	id := tag.ID()
+	return id >= 0x6772 && id <= 0x677F
+}
+
+func hasProtectedStoreTag(tags []mapi.PropTag) bool {
+	for i := range tags {
+		if isProtectedStoreProp(tags[i]) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasProtectedStoreProp(props []mapi.TaggedPropVal) bool {
+	for i := range props {
+		if isProtectedStoreProp(props[i].Tag) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Session) applyFolderSetProperties(out *ext.Push, obj *object, hindex uint8, propvals []mapi.TaggedPropVal) bool {
+	if obj.store == nil {
+		writeErr(out, ropSetProperties, hindex, ecError)
+		return false
+	}
+	if s.denyWrite(out, ropSetProperties, hindex, obj.store, obj.folderID, mapi.FrightsOwner) {
+		return false
+	}
+	if err := obj.store.SetFolderProperties(obj.folderID, propvals); err != nil {
+		writeErr(out, ropSetProperties, hindex, ecError)
+		return false
+	}
+	return true
+}
+
+func (s *Session) applyStoreSetProperties(out *ext.Push, obj *object, hindex uint8, propvals []mapi.TaggedPropVal) bool {
+	if obj.store == nil {
+		writeErr(out, ropSetProperties, hindex, ecError)
+		return false
+	}
+	if _, delegate := s.delegateCallers[obj.store]; obj.store.IsPublic() || delegate || hasProtectedStoreProp(propvals) {
+		writeErr(out, ropSetProperties, hindex, ecAccessDenied)
+		return false
+	}
+	if err := obj.store.SetStoreProperties(propvals); err != nil {
 		writeErr(out, ropSetProperties, hindex, ecError)
 		return false
 	}

@@ -6,6 +6,7 @@ import (
 	"hermex/internal/activesync"
 	"hermex/internal/easpolicy"
 	"hermex/internal/objectstore"
+	"hermex/internal/oxcfg"
 	"hermex/internal/ruleconv"
 )
 
@@ -58,6 +59,16 @@ type MailboxStore interface {
 	ConvertSieveToRules(maildir string, req ruleconv.MailboxSieveToRulesReq) (ruleconv.MailboxSieveToRulesResp, error)
 	GetStorageAnalytics(maildir string) (objectstore.StoreStorageAnalytics, error)
 	ImportRestoreBundle(maildir string, bundle objectstore.ItemRestoreBundle, opts objectstore.ItemRestoreOptions) (objectstore.ItemRestoreOutcome, error)
+	ListSearchFolders(maildir string) ([]objectstore.SearchFolderSummary, error)
+	CreateSearchFolder(maildir string, in objectstore.SearchFolderInput) (objectstore.SearchFolderSummary, error)
+	UpdateSearchFolder(maildir string, fid int64, in objectstore.SearchFolderInput) (objectstore.SearchFolderSummary, error)
+	DeleteSearchFolder(maildir string, fid int64) error
+	ListQuickSteps(maildir string) ([]oxcfg.QuickStep, error)
+	CreateQuickStep(maildir string, qs oxcfg.QuickStep) (oxcfg.QuickStep, error)
+	UpdateQuickStep(maildir string, id int64, qs oxcfg.QuickStep) (oxcfg.QuickStep, error)
+	DeleteQuickStep(maildir string, id int64) error
+	GetCategoryList(maildir string) (oxcfg.List, bool, error)
+	SetCategoryList(maildir string, l oxcfg.List) error
 }
 
 // mailboxStore is the production MailboxStore: it opens the object store at the
@@ -361,6 +372,91 @@ func (mailboxStore) ImportRestoreBundle(maildir string, bundle objectstore.ItemR
 		return iErr
 	})
 	return res, err
+}
+
+func (mailboxStore) ListSearchFolders(maildir string) (out []objectstore.SearchFolderSummary, err error) {
+	err = readStore(maildir, func(st *objectstore.Store) error {
+		items, sErr := st.ListSearchFoldersReadOnly()
+		out = items
+		return sErr
+	})
+	return out, err
+}
+
+func (mailboxStore) CreateSearchFolder(maildir string, in objectstore.SearchFolderInput) (out objectstore.SearchFolderSummary, err error) {
+	err = withExistingStore(maildir, func(st *objectstore.Store) error {
+		created, cErr := st.CreateSearchFolderSimple(in)
+		out = created
+		return cErr
+	})
+	return out, err
+}
+
+func (mailboxStore) UpdateSearchFolder(maildir string, fid int64, in objectstore.SearchFolderInput) (out objectstore.SearchFolderSummary, err error) {
+	err = withExistingStore(maildir, func(st *objectstore.Store) error {
+		updated, uErr := st.UpdateSearchFolderSimple(fid, in)
+		out = updated
+		return uErr
+	})
+	return out, err
+}
+
+func (mailboxStore) DeleteSearchFolder(maildir string, fid int64) error {
+	return withExistingStore(maildir, func(st *objectstore.Store) error {
+		return st.DeleteSearchFolderByID(fid)
+	})
+}
+
+func (mailboxStore) ListQuickSteps(maildir string) (out []oxcfg.QuickStep, err error) {
+	err = readStore(maildir, func(st *objectstore.Store) error {
+		items, qErr := st.ListQuickStepsReadOnly()
+		out = items
+		return qErr
+	})
+	return out, err
+}
+
+func (mailboxStore) CreateQuickStep(maildir string, qs oxcfg.QuickStep) (out oxcfg.QuickStep, err error) {
+	err = withExistingStore(maildir, func(st *objectstore.Store) error {
+		created, cErr := st.CreateQuickStep(qs, st.ResolveFolderSlug)
+		out = created
+		return cErr
+	})
+	return out, err
+}
+
+func (mailboxStore) UpdateQuickStep(maildir string, id int64, qs oxcfg.QuickStep) (out oxcfg.QuickStep, err error) {
+	err = withExistingStore(maildir, func(st *objectstore.Store) error {
+		updated, uErr := st.UpdateQuickStep(id, qs, st.ResolveFolderSlug)
+		out = updated
+		return uErr
+	})
+	return out, err
+}
+
+func (mailboxStore) DeleteQuickStep(maildir string, id int64) error {
+	return withExistingStore(maildir, func(st *objectstore.Store) error {
+		return st.DeleteQuickStep(id)
+	})
+}
+
+func (mailboxStore) GetCategoryList(maildir string) (out oxcfg.List, found bool, err error) {
+	err = readStore(maildir, func(st *objectstore.Store) error {
+		l, ok, cErr := st.GetCategoryList()
+		out, found = l, ok
+		return cErr
+	})
+	return out, found, err
+}
+
+func (mailboxStore) SetCategoryList(maildir string, l oxcfg.List) error {
+	return withExistingStore(maildir, func(st *objectstore.Store) error {
+		norm, err := objectstore.ValidateAndNormalizeCategoryList(l)
+		if err != nil {
+			return err
+		}
+		return st.SetCategoryList(norm)
+	})
 }
 
 // readStore runs fn against the existing store at maildir. A mailbox that was

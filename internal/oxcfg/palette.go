@@ -7,12 +7,14 @@ import (
 	"strings"
 )
 
-// NearestPalette maps a hex colour to the closest Outlook palette index. The
-// stored format carries an INDEX, not a colour, so a colour outside the palette
-// cannot round-trip and this is where it loses precision. A hex that does not
-// parse yields index 0, which is Outlook's first category colour rather than a
-// silently absent one.
+// NearestPalette maps a hex colour to the closest Outlook palette index. An
+// empty string represents "No color" (-1). The stored format carries an INDEX,
+// not a colour, so a colour outside the palette snaps to the nearest entry. An
+// unparseable non-empty string yields index 0.
 func NearestPalette(hex string) int {
+	if strings.TrimSpace(hex) == "" {
+		return -1
+	}
 	r, g, b, ok := parseHex(hex)
 	if !ok {
 		return 0
@@ -33,10 +35,13 @@ func NearestPalette(hex string) int {
 	return best
 }
 
-// HexForPalette returns the hex a palette index renders as. An index outside the
-// palette reads as the first entry, so a list written by a newer client with a
-// colour hermEX does not know still displays.
+// HexForPalette returns the hex a palette index renders as. Index -1 represents
+// "No color" and returns "". Any other index outside the palette falls back to
+// the first entry so a list written by a newer client still displays.
 func HexForPalette(idx int) string {
+	if idx == -1 {
+		return ""
+	}
 	if idx < 0 || idx >= len(PaletteHex) {
 		return PaletteHex[0]
 	}

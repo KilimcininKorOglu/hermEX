@@ -26,6 +26,7 @@ import {
 import { CompositionSection, NotificationsSection, PrivacySection } from "@/components/settings/preference-sections"
 import { ProfilePhotoSection, ProfileSection, StorageSection } from "@/components/settings/profile-sections"
 import { CategoriesSection, RecipientRulesSection, SafeSendersSection } from "@/components/settings/sender-list-sections"
+import { QuickStepsSection } from "@/components/settings/quick-steps-section"
 import { SignatureSection, TemplateSection } from "@/components/settings/snippet-sections"
 
 // SettingsPage lays out the settings sections. Each section owns its own state;
@@ -66,6 +67,7 @@ export function SettingsPage() {
       <SignatureSection />
       <TemplateSection />
       <CategoriesSection />
+      <QuickStepsSection />
       <SafeSendersSection />
       <RecipientRulesSection />
       <DelegatesSection />

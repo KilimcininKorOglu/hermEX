@@ -77,11 +77,38 @@ func (s *Session) ropSetSearchCriteria(p *ext.Pull, out *ext.Push, handles []uin
 	if ec == ecSuccess {
 		ec = s.setSearchCriteria(folder, req)
 	}
+	if ec == ecSuccess && req.flags&mapi.SearchRestart != 0 {
+		s.queueSearchComplete(folder.store, folder.folderID)
+	}
 	if ec == ecAccessDenied {
 		s.logAuthzDeny(ropSetSearchCriteria, folder.store, folder.folderID, mapi.FrightsReadAny)
 	}
 	writeErr(out, ropSetSearchCriteria, hindex, ec)
 	return true
+}
+
+func (s *Session) queueSearchComplete(store *objectstore.Store, fid int64) {
+	if store == nil {
+		return
+	}
+	// #nosec G115 -- store id round-trips into uint64 wire EID
+	eid := uint64(mapi.MakeEIDEx(1, uint64(fid)))
+	for _, o := range s.handles {
+		if o.kind != kindSubscription || o.store != store {
+			continue
+		}
+		if uint16(o.sub.types)&fnevSearchComplete == 0 {
+			continue
+		}
+		if !o.sub.wholeStore && o.sub.folderID != fid {
+			continue
+		}
+		s.pending = append(s.pending, queuedNotify{
+			handle:  o.sub.handle,
+			logonID: o.sub.logonID,
+			n:       notification{flags: fnevSearchComplete, folderID: eid},
+		})
+	}
 }
 
 // searchFolderError is the return code for search criteria on folder: success for

@@ -8,6 +8,7 @@ import (
 	"hermex/internal/antispam"
 	"hermex/internal/easpolicy"
 	"hermex/internal/objectstore"
+	"hermex/internal/oxcfg"
 	"hermex/internal/publicfolder"
 	"hermex/internal/ruleconv"
 )
@@ -409,6 +410,11 @@ type AdminStoreReq struct {
 	SieveToRulesReq  *ruleconv.MailboxSieveToRulesReq `json:"sieve_to_rules_req,omitempty"`
 	RestoreBundle    *objectstore.ItemRestoreBundle   `json:"restore_bundle,omitempty"`
 	RestoreOpts      *objectstore.ItemRestoreOptions  `json:"restore_opts,omitempty"`
+	SearchFolderID   int64                            `json:"search_folder_id,omitempty"`
+	SearchFolder     *objectstore.SearchFolderInput   `json:"search_folder,omitempty"`
+	QuickStepID      int64                            `json:"quick_step_id,omitempty"`
+	QuickStep        *oxcfg.QuickStep                 `json:"quick_step,omitempty"`
+	CategoryList     *oxcfg.List                      `json:"category_list,omitempty"`
 }
 
 // AdminStoreResp returns typed outputs for any MailboxStore method.
@@ -437,6 +443,11 @@ type AdminStoreResp struct {
 	StorageAnalytics *objectstore.StoreStorageAnalytics    `json:"storage_analytics,omitempty"`
 	RestoreOutcome   *objectstore.ItemRestoreOutcome       `json:"restore_outcome,omitempty"`
 	ConvErrMsg       string                                `json:"conv_err_msg,omitempty"`
+	SearchFolders    []objectstore.SearchFolderSummary     `json:"search_folders,omitempty"`
+	SearchFolderOut  *objectstore.SearchFolderSummary      `json:"search_folder_out,omitempty"`
+	QuickSteps       []oxcfg.QuickStep                     `json:"quick_steps,omitempty"`
+	QuickStepOut     *oxcfg.QuickStep                      `json:"quick_step_out,omitempty"`
+	CategoryList     *oxcfg.List                           `json:"category_list,omitempty"`
 }
 
 // AdminQuarantineReq inspects or mutates a user's Junk folder remotely (or

@@ -8,6 +8,7 @@ import (
 	"hermex/internal/activesync"
 	"hermex/internal/easpolicy"
 	"hermex/internal/objectstore"
+	"hermex/internal/oxcfg"
 	"hermex/internal/podbridge"
 	"hermex/internal/ruleconv"
 )
@@ -489,4 +490,158 @@ func (c *ClusterMailboxStore) ImportRestoreBundle(maildir string, bundle objects
 		return *resp.RestoreOutcome, nil
 	}
 	return c.local.ImportRestoreBundle(maildir, bundle, opts)
+}
+
+func mapStoreErrCode(code string) error {
+	switch code {
+	case "not_found":
+		return objectstore.ErrNotFound
+	case "conflict":
+		return objectstore.ErrFolderExists
+	case "not_search_folder":
+		return objectstore.ErrNotSearchFolder
+	case "invalid_input":
+		return objectstore.ErrInvalidInput
+	case "not_provisioned":
+		return objectstore.ErrNotProvisioned
+	default:
+		return nil
+	}
+}
+
+// ListSearchFolders lists search folders for a mailbox on its owning pod.
+func (c *ClusterMailboxStore) ListSearchFolders(maildir string) ([]objectstore.SearchFolderSummary, error) {
+	if resp, remote, err := c.remoteCall(maildir, podbridge.AdminStoreReq{Op: "list_search_folders"}); remote {
+		if err != nil {
+			return nil, err
+		}
+		return resp.SearchFolders, nil
+	}
+	return c.local.ListSearchFolders(maildir)
+}
+
+// CreateSearchFolder creates a search folder on the owning pod.
+func (c *ClusterMailboxStore) CreateSearchFolder(maildir string, in objectstore.SearchFolderInput) (objectstore.SearchFolderSummary, error) {
+	if resp, remote, err := c.remoteCall(maildir, podbridge.AdminStoreReq{Op: "create_search_folder", SearchFolder: &in}); remote {
+		if err != nil {
+			return objectstore.SearchFolderSummary{}, err
+		}
+		if mErr := mapStoreErrCode(resp.ConvErrCode); mErr != nil {
+			return objectstore.SearchFolderSummary{}, mErr
+		}
+		if resp.SearchFolderOut == nil {
+			return objectstore.SearchFolderSummary{}, nil
+		}
+		return *resp.SearchFolderOut, nil
+	}
+	return c.local.CreateSearchFolder(maildir, in)
+}
+
+// UpdateSearchFolder updates a search folder on the owning pod.
+func (c *ClusterMailboxStore) UpdateSearchFolder(maildir string, fid int64, in objectstore.SearchFolderInput) (objectstore.SearchFolderSummary, error) {
+	if resp, remote, err := c.remoteCall(maildir, podbridge.AdminStoreReq{Op: "update_search_folder", SearchFolderID: fid, SearchFolder: &in}); remote {
+		if err != nil {
+			return objectstore.SearchFolderSummary{}, err
+		}
+		if mErr := mapStoreErrCode(resp.ConvErrCode); mErr != nil {
+			return objectstore.SearchFolderSummary{}, mErr
+		}
+		if resp.SearchFolderOut == nil {
+			return objectstore.SearchFolderSummary{}, nil
+		}
+		return *resp.SearchFolderOut, nil
+	}
+	return c.local.UpdateSearchFolder(maildir, fid, in)
+}
+
+// DeleteSearchFolder removes a search folder on the owning pod.
+func (c *ClusterMailboxStore) DeleteSearchFolder(maildir string, fid int64) error {
+	if resp, remote, err := c.remoteCall(maildir, podbridge.AdminStoreReq{Op: "delete_search_folder", SearchFolderID: fid}); remote {
+		if err != nil {
+			return err
+		}
+		return mapStoreErrCode(resp.ConvErrCode)
+	}
+	return c.local.DeleteSearchFolder(maildir, fid)
+}
+
+// ListQuickSteps lists Quick Steps for a mailbox on its owning pod.
+func (c *ClusterMailboxStore) ListQuickSteps(maildir string) ([]oxcfg.QuickStep, error) {
+	if resp, remote, err := c.remoteCall(maildir, podbridge.AdminStoreReq{Op: "list_quick_steps"}); remote {
+		if err != nil {
+			return nil, err
+		}
+		return resp.QuickSteps, nil
+	}
+	return c.local.ListQuickSteps(maildir)
+}
+
+// CreateQuickStep creates a Quick Step on the owning pod.
+func (c *ClusterMailboxStore) CreateQuickStep(maildir string, qs oxcfg.QuickStep) (oxcfg.QuickStep, error) {
+	if resp, remote, err := c.remoteCall(maildir, podbridge.AdminStoreReq{Op: "create_quick_step", QuickStep: &qs}); remote {
+		if err != nil {
+			return oxcfg.QuickStep{}, err
+		}
+		if mErr := mapStoreErrCode(resp.ConvErrCode); mErr != nil {
+			return oxcfg.QuickStep{}, mErr
+		}
+		if resp.QuickStepOut == nil {
+			return oxcfg.QuickStep{}, nil
+		}
+		return *resp.QuickStepOut, nil
+	}
+	return c.local.CreateQuickStep(maildir, qs)
+}
+
+// UpdateQuickStep updates a Quick Step on the owning pod.
+func (c *ClusterMailboxStore) UpdateQuickStep(maildir string, id int64, qs oxcfg.QuickStep) (oxcfg.QuickStep, error) {
+	if resp, remote, err := c.remoteCall(maildir, podbridge.AdminStoreReq{Op: "update_quick_step", QuickStepID: id, QuickStep: &qs}); remote {
+		if err != nil {
+			return oxcfg.QuickStep{}, err
+		}
+		if mErr := mapStoreErrCode(resp.ConvErrCode); mErr != nil {
+			return oxcfg.QuickStep{}, mErr
+		}
+		if resp.QuickStepOut == nil {
+			return oxcfg.QuickStep{}, nil
+		}
+		return *resp.QuickStepOut, nil
+	}
+	return c.local.UpdateQuickStep(maildir, id, qs)
+}
+
+// DeleteQuickStep deletes a Quick Step on the owning pod.
+func (c *ClusterMailboxStore) DeleteQuickStep(maildir string, id int64) error {
+	if resp, remote, err := c.remoteCall(maildir, podbridge.AdminStoreReq{Op: "delete_quick_step", QuickStepID: id}); remote {
+		if err != nil {
+			return err
+		}
+		return mapStoreErrCode(resp.ConvErrCode)
+	}
+	return c.local.DeleteQuickStep(maildir, id)
+}
+
+// GetCategoryList reads the master category list from the owning pod.
+func (c *ClusterMailboxStore) GetCategoryList(maildir string) (oxcfg.List, bool, error) {
+	if resp, remote, err := c.remoteCall(maildir, podbridge.AdminStoreReq{Op: "get_category_list"}); remote {
+		if err != nil {
+			return oxcfg.List{}, false, err
+		}
+		if resp.CategoryList == nil {
+			return oxcfg.List{}, false, nil
+		}
+		return *resp.CategoryList, resp.Found, nil
+	}
+	return c.local.GetCategoryList(maildir)
+}
+
+// SetCategoryList replaces the master category list on the owning pod.
+func (c *ClusterMailboxStore) SetCategoryList(maildir string, l oxcfg.List) error {
+	if resp, remote, err := c.remoteCall(maildir, podbridge.AdminStoreReq{Op: "set_category_list", CategoryList: &l}); remote {
+		if err != nil {
+			return err
+		}
+		return mapStoreErrCode(resp.ConvErrCode)
+	}
+	return c.local.SetCategoryList(maildir, l)
 }

@@ -95,6 +95,7 @@ const (
 	tierZAPSystemRead
 	tierAntiBECRead
 	tierAntiBECWrite
+	tierUserSupportRead
 )
 
 func hasAnyDomainWrite(perms []directory.Permission) bool {
@@ -233,6 +234,9 @@ var tierChecks = map[accessTier]func([]directory.Permission) bool{
 	tierAntiBECWrite: func(perms []directory.Permission) bool {
 		return hasAnyDomainWrite(perms) || hasPermNamed(perms, directory.PermOrgAdmin) ||
 			hasPerm(perms, directory.PermComplianceAdmin, "")
+	},
+	tierUserSupportRead: func(perms []directory.Permission) bool {
+		return hasAnyDomainRead(perms) || hasPerm(perms, directory.PermResetPasswd, "")
 	},
 }
 

@@ -214,7 +214,7 @@ func isNonMailContainerClass(cls string) bool {
 	if c == "" {
 		return false
 	}
-	for _, prefix := range []string{"IPF.APPOINTMENT", "IPF.CONTACT", "IPF.TASK", "IPF.STICKYNOTE", "IPF.JOURNAL"} {
+	for _, prefix := range []string{"IPF.APPOINTMENT", "IPF.CONTACT", "IPF.TASK", "IPF.STICKYNOTE", "IPF.JOURNAL", "IPF.CONFIGURATION"} {
 		if strings.HasPrefix(c, prefix) {
 			return true
 		}

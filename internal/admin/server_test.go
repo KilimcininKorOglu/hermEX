@@ -27,6 +27,7 @@ import (
 	"hermex/internal/directory"
 	"hermex/internal/easpolicy"
 	"hermex/internal/objectstore"
+	"hermex/internal/oxcfg"
 	"hermex/internal/ruleconv"
 )
 
@@ -3188,6 +3189,10 @@ type fakeStore struct {
 	storageAnalytics    map[string]objectstore.StoreStorageAnalytics
 	lastSieveToRulesReq ruleconv.MailboxSieveToRulesReq
 	convErr             error
+	searchFolders       map[string][]objectstore.SearchFolderSummary
+	quickSteps          map[string][]oxcfg.QuickStep
+	categories          map[string]oxcfg.List
+	nextSyncID          int64
 }
 
 func (f *fakeStore) GetOOFSettings(maildir string) (objectstore.OOFSettings, error) {
@@ -3562,6 +3567,140 @@ func (f *fakeStore) ImportRestoreBundle(_ string, bundle objectstore.ItemRestore
 		RestoredCount:     len(bundle.Items),
 		DestinationFolder: opts.DestinationFolder,
 	}, nil
+}
+
+func (f *fakeStore) ListSearchFolders(maildir string) ([]objectstore.SearchFolderSummary, error) {
+	if err := f.readErrs["ListSearchFolders"]; err != nil {
+		return nil, err
+	}
+	return append([]objectstore.SearchFolderSummary(nil), f.searchFolders[maildir]...), nil
+}
+
+func (f *fakeStore) CreateSearchFolder(maildir string, in objectstore.SearchFolderInput) (objectstore.SearchFolderSummary, error) {
+	if f.setErr != nil {
+		return objectstore.SearchFolderSummary{}, f.setErr
+	}
+	if strings.TrimSpace(in.Name) == "" {
+		return objectstore.SearchFolderSummary{}, objectstore.ErrInvalidInput
+	}
+	if f.searchFolders == nil {
+		f.searchFolders = map[string][]objectstore.SearchFolderSummary{}
+	}
+	f.nextSyncID++
+	out := objectstore.SearchFolderSummary{
+		ID: f.nextSyncID, Name: strings.TrimSpace(in.Name), From: in.From, Subject: in.Subject,
+		Body: in.Body, HasAttachment: in.HasAttachment, BaseFolders: in.BaseFolders, GUID: fmt.Sprintf("sf-%d", f.nextSyncID),
+	}
+	f.searchFolders[maildir] = append(f.searchFolders[maildir], out)
+	return out, nil
+}
+
+func (f *fakeStore) UpdateSearchFolder(maildir string, fid int64, in objectstore.SearchFolderInput) (objectstore.SearchFolderSummary, error) {
+	if f.setErr != nil {
+		return objectstore.SearchFolderSummary{}, f.setErr
+	}
+	if strings.TrimSpace(in.Name) == "" {
+		return objectstore.SearchFolderSummary{}, objectstore.ErrInvalidInput
+	}
+	items := f.searchFolders[maildir]
+	for i := range items {
+		if items[i].ID == fid {
+			items[i].Name = strings.TrimSpace(in.Name)
+			items[i].From = in.From
+			items[i].Subject = in.Subject
+			items[i].Body = in.Body
+			items[i].HasAttachment = in.HasAttachment
+			items[i].BaseFolders = in.BaseFolders
+			return items[i], nil
+		}
+	}
+	return objectstore.SearchFolderSummary{}, objectstore.ErrNotFound
+}
+
+func (f *fakeStore) DeleteSearchFolder(maildir string, fid int64) error {
+	if f.setErr != nil {
+		return f.setErr
+	}
+	items := f.searchFolders[maildir]
+	for i := range items {
+		if items[i].ID == fid {
+			f.searchFolders[maildir] = slices.Delete(items, i, i+1)
+			return nil
+		}
+	}
+	return objectstore.ErrNotFound
+}
+
+func (f *fakeStore) ListQuickSteps(maildir string) ([]oxcfg.QuickStep, error) {
+	if err := f.readErrs["ListQuickSteps"]; err != nil {
+		return nil, err
+	}
+	return append([]oxcfg.QuickStep(nil), f.quickSteps[maildir]...), nil
+}
+
+func (f *fakeStore) CreateQuickStep(maildir string, qs oxcfg.QuickStep) (oxcfg.QuickStep, error) {
+	if f.setErr != nil {
+		return oxcfg.QuickStep{}, f.setErr
+	}
+	if f.quickSteps == nil {
+		f.quickSteps = map[string][]oxcfg.QuickStep{}
+	}
+	f.nextSyncID++
+	qs.ID = f.nextSyncID
+	f.quickSteps[maildir] = append(f.quickSteps[maildir], qs)
+	return qs, nil
+}
+
+func (f *fakeStore) UpdateQuickStep(maildir string, id int64, qs oxcfg.QuickStep) (oxcfg.QuickStep, error) {
+	if f.setErr != nil {
+		return oxcfg.QuickStep{}, f.setErr
+	}
+	items := f.quickSteps[maildir]
+	for i := range items {
+		if items[i].ID == id {
+			qs.ID = id
+			items[i] = qs
+			return qs, nil
+		}
+	}
+	return oxcfg.QuickStep{}, objectstore.ErrNotFound
+}
+
+func (f *fakeStore) DeleteQuickStep(maildir string, id int64) error {
+	if f.setErr != nil {
+		return f.setErr
+	}
+	items := f.quickSteps[maildir]
+	for i := range items {
+		if items[i].ID == id {
+			f.quickSteps[maildir] = slices.Delete(items, i, i+1)
+			return nil
+		}
+	}
+	return objectstore.ErrNotFound
+}
+
+func (f *fakeStore) GetCategoryList(maildir string) (oxcfg.List, bool, error) {
+	if err := f.readErrs["GetCategoryList"]; err != nil {
+		return oxcfg.List{}, false, err
+	}
+	l, ok := f.categories[maildir]
+	return l, ok, nil
+}
+
+func (f *fakeStore) SetCategoryList(maildir string, l oxcfg.List) error {
+	if f.setErr != nil {
+		return f.setErr
+	}
+	norm, err := objectstore.ValidateAndNormalizeCategoryList(l)
+	if err != nil {
+		return err
+	}
+	if f.categories == nil {
+		f.categories = map[string]oxcfg.List{}
+	}
+	f.categories[maildir] = norm
+	return nil
 }
 
 // adminServer builds a test server with an empty fake mailbox store, so no test

@@ -95,6 +95,9 @@ func moveLegacySearches(st *objectstore.Store, m map[string]json.RawMessage, loc
 
 func (s *Server) handleGetSearchFolders(w http.ResponseWriter, r *http.Request) {
 	s.withSearchFolders(w, r, func(st *objectstore.Store, loc *time.Location) (any, error) {
+		if err := st.MaterializeSearchFolderDefinitions(); err != nil {
+			return nil, err
+		}
 		folders, err := st.SearchFolderChildren(int64(mapi.PrivateFIDFinder))
 		if err != nil {
 			return nil, err
@@ -159,6 +162,9 @@ func (s *Server) handleDeleteSearchFolder(w http.ResponseWriter, r *http.Request
 		if err := requireSavedSearch(st, fid); err != nil {
 			return nil, err
 		}
+		if err := st.DeleteSearchFolderDefinition(fid); err != nil {
+			return nil, err
+		}
 		if err := st.DeleteFolder(fid); err != nil {
 			return nil, err
 		}
@@ -212,6 +218,9 @@ func createSavedSearch(st *objectstore.Store, in searchFolderJSON, loc *time.Loc
 	if err := st.SetSearchCriteria(fid, criteria); err != nil {
 		return in, errors.Join(err, st.DeleteFolder(fid))
 	}
+	if err := st.SyncSearchFolderDefinition(fid); err != nil {
+		return in, errors.Join(err, st.DeleteFolder(fid))
+	}
 	in.ID = strconv.FormatInt(fid, 10)
 	in.Custom = false
 	return in, nil
@@ -232,6 +241,9 @@ func updateSavedSearch(st *objectstore.Store, fid int64, in searchFolderJSON, lo
 		return in, err
 	}
 	if current.Custom {
+		if err := st.SyncSearchFolderDefinition(fid); err != nil {
+			return in, err
+		}
 		return current, nil
 	}
 	criteria, err := savedSearchCriteria(st, in, loc)
@@ -239,6 +251,9 @@ func updateSavedSearch(st *objectstore.Store, fid int64, in searchFolderJSON, lo
 		return in, err
 	}
 	if err := st.SetSearchCriteria(fid, criteria); err != nil {
+		return in, err
+	}
+	if err := st.SyncSearchFolderDefinition(fid); err != nil {
 		return in, err
 	}
 	in.ID = strconv.FormatInt(fid, 10)

@@ -68,8 +68,43 @@ func (s *Session) applyDeleteProperties(out *ext.Push, obj *object, ropID, hinde
 		// dropped from the pending bag, leaving the store row untouched).
 		obj.attachW.pendingDeletes = append(obj.attachW.pendingDeletes, tags...)
 		obj.attachW.pending = removeTags(obj.attachW.pending, tags)
+	case kindFolder:
+		return s.applyFolderDeleteProperties(out, obj, ropID, hindex, tags)
+	case kindLogon:
+		return s.applyStoreDeleteProperties(out, obj, ropID, hindex, tags)
 	default:
 		writeErr(out, ropID, hindex, ecNotSupported)
+		return false
+	}
+	return true
+}
+
+func (s *Session) applyFolderDeleteProperties(out *ext.Push, obj *object, ropID, hindex uint8, tags []mapi.PropTag) bool {
+	if obj.store == nil {
+		writeErr(out, ropID, hindex, ecError)
+		return false
+	}
+	if s.denyWrite(out, ropID, hindex, obj.store, obj.folderID, mapi.FrightsOwner) {
+		return false
+	}
+	if err := obj.store.DeleteFolderProperties(obj.folderID, tags...); err != nil {
+		writeErr(out, ropID, hindex, ecError)
+		return false
+	}
+	return true
+}
+
+func (s *Session) applyStoreDeleteProperties(out *ext.Push, obj *object, ropID, hindex uint8, tags []mapi.PropTag) bool {
+	if obj.store == nil {
+		writeErr(out, ropID, hindex, ecError)
+		return false
+	}
+	if _, delegate := s.delegateCallers[obj.store]; obj.store.IsPublic() || delegate || hasProtectedStoreTag(tags) {
+		writeErr(out, ropID, hindex, ecAccessDenied)
+		return false
+	}
+	if err := obj.store.DeleteStoreProperties(tags...); err != nil {
+		writeErr(out, ropID, hindex, ecError)
 		return false
 	}
 	return true

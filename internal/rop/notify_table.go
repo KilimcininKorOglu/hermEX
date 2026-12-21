@@ -28,7 +28,7 @@ func readTableSignal(o *object) (tableSignal, error) {
 		count, marker, err := o.store.FolderChildSignal(o.table.folderID)
 		return tableSignal{count: count, marker: marker}, err
 	}
-	count, marker, err := o.store.FolderContentSignal(o.table.folderID, o.table.softDeleted)
+	count, marker, err := o.store.FolderContentSignalEx(o.table.folderID, o.table.softDeleted, o.table.associated)
 	return tableSignal{count: count, marker: marker}, err
 }
 
@@ -134,6 +134,10 @@ func (s *Session) snapshotTableCN(o *object) (map[int64]uint64, bool, error) {
 	if ts.kind != tableContents || ts.softDeleted {
 		return nil, false, nil
 	}
+	if ts.associated {
+		cn, err := o.store.FolderAssociatedChangeNumbers(ts.folderID)
+		return cn, err == nil, err
+	}
 	isSearch, err := o.store.IsSearchFolder(ts.folderID)
 	if err != nil && !errors.Is(err, objectstore.ErrNotFound) {
 		return nil, false, err
@@ -195,6 +199,9 @@ func (s *Session) refreshTableBase(o *object) (map[int64]uint64, bool, error) {
 	if ts.softDeleted {
 		return nil, false, nil
 	}
+	if ts.associated {
+		return s.refreshAssociatedTableBase(o)
+	}
 	isSearch, err := o.store.IsSearchFolder(ts.folderID)
 	if err != nil && !errors.Is(err, objectstore.ErrNotFound) {
 		return nil, false, err
@@ -217,6 +224,20 @@ func (s *Session) refreshTableBase(o *object) (map[int64]uint64, bool, error) {
 	ts.messageIDs = ids
 	ts.publicReadSet = s.publicReadFlagSet(o.store)
 	return filterSnapshot(rawCN, s.delegatePrivateFilter(o.store)), true, nil
+}
+
+func (s *Session) refreshAssociatedTableBase(o *object) (map[int64]uint64, bool, error) {
+	ts := o.table
+	ids, err := o.store.ListAssociatedIDs(ts.folderID)
+	if err != nil {
+		return nil, false, err
+	}
+	rawCN, err := o.store.FolderAssociatedChangeNumbers(ts.folderID)
+	if err != nil {
+		return nil, false, err
+	}
+	ts.messageIDs = ids
+	return rawCN, true, nil
 }
 
 func (s *Session) refreshHierarchyTableBase(o *object) (map[int64]uint64, bool, error) {

@@ -12,15 +12,25 @@ package objectstore
 // ListSoftDeletedIDs returns) instead of the live one. Associated (FAI) messages
 // are excluded on both sides, because they are not what a contents listing shows.
 func (s *Store) FolderContentSignal(folderID int64, softDeleted bool) (count int, marker uint64, err error) {
+	return s.FolderContentSignalEx(folderID, softDeleted, false)
+}
+
+// FolderContentSignalEx reports a folder's content or associated (FAI) table
+// state as (count, max change marker).
+func (s *Store) FolderContentSignalEx(folderID int64, softDeleted, associated bool) (count int, marker uint64, err error) {
 	deleted := 0
 	if softDeleted {
 		deleted = 1
+	}
+	assoc := 0
+	if associated {
+		assoc = 1
 	}
 	var n int
 	var cn int64
 	err = s.objdb.QueryRow(
 		`SELECT COUNT(*), COALESCE(MAX(MAX(change_number, COALESCE(read_cn, 0))), 0) FROM messages
-		 WHERE parent_fid=? AND is_deleted=? AND is_associated=0`, folderID, deleted).Scan(&n, &cn)
+		 WHERE parent_fid=? AND is_deleted=? AND COALESCE(is_associated, 0)=?`, folderID, deleted, assoc).Scan(&n, &cn)
 	if err != nil {
 		return 0, 0, err
 	}

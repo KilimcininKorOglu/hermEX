@@ -1,0 +1,113 @@
+{{define "user_outlook_sync.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head">
+<div>
+<nav class="crumbs" aria-label="{{t "userDetail.breadcrumb"}}"><a href="/admin/ui/users">{{t "nav.users"}}</a><svg class="icon icon-sm" aria-hidden="true"><use href="{{icon "chevron-right"}}"/></svg><span>{{.User.Username}}</span></nav>
+<h1>{{t "outlookSync.title"}}</h1>
+<p class="page-desc">{{t "outlookSync.desc"}}</p>
+</div>
+</header>
+{{template "user-outlook-sync-panel" .}}
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "user-outlook-sync-panel"}}
+<div id="user-outlook-sync-panel" class="stack">
+{{if .ReadError}}<p class="error">{{t .ReadError}}</p>{{end}}
+{{if .Error}}<p class="error">{{t .Error}}</p>{{end}}
+{{if .Saved}}<p class="ok">{{t .Saved}}</p>{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "search" "Title" "outlookSync.searchFoldersTitle" "Desc" "outlookSync.searchFoldersDesc")}}
+{{if .SearchFolders}}
+<div class="table-wrap"><table class="grid"><thead><tr><th>ID</th><th>{{t "outlookSync.name"}}</th><th>{{t "outlookSync.criteria"}}</th><th>GUID</th>{{if .CanWrite}}<th>{{t "outlookSync.actions"}}</th>{{end}}</tr></thead><tbody>
+{{range .SearchFolders}}<tr>
+<td>{{.ID}}</td>
+<td>{{.Name}}</td>
+<td>{{if .Custom}}{{t "outlookSync.customCriteria"}}{{else}}{{if .From}}From:{{.From}} {{end}}{{if .Subject}}Subj:{{.Subject}} {{end}}{{if .Body}}Body:{{.Body}} {{end}}{{if .HasAttachment}}Attach {{end}}{{end}}</td>
+<td><code>{{.GUID}}</code></td>
+{{if $.CanWrite}}<td>
+<form class="inline" hx-post="/admin/ui/users/{{$.User.Username}}/search-folders/{{.ID}}/update" hx-target="#user-outlook-sync-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="text" name="name" value="{{.Name}}" required>
+<input type="hidden" name="from" value="{{.From}}">
+<input type="hidden" name="subject" value="{{.Subject}}">
+<input type="hidden" name="body" value="{{.Body}}">
+<button type="submit" class="secondary">{{t "outlookSync.save"}}</button>
+</form>
+<form class="inline" hx-post="/admin/ui/users/{{$.User.Username}}/search-folders/{{.ID}}/delete" hx-target="#user-outlook-sync-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="danger">{{t "outlookSync.delete"}}</button>
+</form>
+</td>{{end}}
+</tr>{{end}}
+</tbody></table></div>
+{{else}}<p class="hint">{{t "outlookSync.emptySearchFolders"}}</p>{{end}}
+{{if .CanWrite}}
+<form class="form-grid" hx-post="/admin/ui/users/{{.User.Username}}/search-folders" hx-target="#user-outlook-sync-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "outlookSync.name"}} <input type="text" name="name" required></label>
+<label>{{t "outlookSync.from"}} <input type="text" name="from"></label>
+<label>{{t "outlookSync.subject"}} <input type="text" name="subject"></label>
+<label>{{t "outlookSync.body"}} <input type="text" name="body"></label>
+<label>{{t "outlookSync.baseFolders"}} <input type="text" name="base_folders" placeholder="inbox,sent,archive"></label>
+<label class="check"><input type="checkbox" name="has_attachment"> {{t "outlookSync.hasAttachment"}}</label>
+<button type="submit">{{t "outlookSync.addSearchFolder"}}</button>
+</form>
+{{end}}
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "list-checks" "Title" "outlookSync.quickStepsTitle" "Desc" "outlookSync.quickStepsDesc")}}
+{{if .QuickSteps}}
+<div class="table-wrap"><table class="grid"><thead><tr><th>ID</th><th>{{t "outlookSync.name"}}</th><th>{{t "outlookSync.ordinal"}}</th><th>{{t "outlookSync.shortcut"}}</th><th>{{t "outlookSync.actions"}}</th></tr></thead><tbody>
+{{range .QuickSteps}}<tr>
+<td>{{.ID}}</td>
+<td>{{.Name}}</td>
+<td>{{.Ordinal}}</td>
+<td>{{.Shortcut}}</td>
+<td>
+{{range .Actions}}<code>{{.Type}}</code> {{end}}
+{{if $.CanWrite}}
+<form class="inline" hx-post="/admin/ui/users/{{$.User.Username}}/quick-steps/{{.ID}}/delete" hx-target="#user-outlook-sync-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="danger">{{t "outlookSync.delete"}}</button>
+</form>
+{{end}}
+</td>
+</tr>{{end}}
+</tbody></table></div>
+{{else}}<p class="hint">{{t "outlookSync.emptyQuickSteps"}}</p>{{end}}
+{{if .CanWrite}}
+<form class="form-grid" hx-post="/admin/ui/users/{{.User.Username}}/quick-steps" hx-target="#user-outlook-sync-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label>{{t "outlookSync.name"}} <input type="text" name="name" required></label>
+<label>{{t "outlookSync.tooltip"}} <input type="text" name="tooltip"></label>
+<label>{{t "outlookSync.ordinal"}} <input type="number" name="ordinal" value="0"></label>
+<label>{{t "outlookSync.shortcut"}} <input type="number" name="shortcut" min="0" max="11" value="0"></label>
+<label class="full">{{t "outlookSync.actionsJson"}} <textarea name="actions_json" rows="3" required>[{"type":"mark_read"},{"type":"archive"}]</textarea></label>
+<button type="submit">{{t "outlookSync.addQuickStep"}}</button>
+</form>
+{{end}}
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "tag" "Title" "outlookSync.categoriesTitle" "Desc" "outlookSync.categoriesDesc")}}
+{{if .Categories}}
+<div class="table-wrap"><table class="grid"><thead><tr><th>{{t "outlookSync.name"}}</th><th>{{t "outlookSync.colorIndex"}}</th><th>{{t "outlookSync.shortcut"}}</th><th>GUID</th></tr></thead><tbody>
+{{range .Categories}}<tr>
+<td>{{.Name}}</td>
+<td>{{if .Color}}<code>{{.Color}}</code> {{end}}{{if .ColorIndex}}{{.ColorIndex}}{{end}}</td>
+<td>{{if .KeyboardShortcut}}{{.KeyboardShortcut}}{{end}}</td>
+<td><code>{{.GUID}}</code></td>
+</tr>{{end}}
+</tbody></table></div>
+{{else}}<p class="hint">{{t "outlookSync.emptyCategories"}}</p>{{end}}
+<p class="hint">{{t "outlookSync.paletteHint"}}: {{range .Palette}}<code>{{.Index}}={{if .Hex}}{{.Hex}}{{else}}none{{end}}</code> {{end}}</p>
+{{if .CanWrite}}
+<form class="form-grid" hx-post="/admin/ui/users/{{.User.Username}}/categories" hx-target="#user-outlook-sync-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="full">{{t "outlookSync.categoriesJson"}} <textarea name="categories_json" rows="4" required>[{"name":"Important","color_index":0,"keyboard_shortcut":1}]</textarea></label>
+<button type="submit">{{t "outlookSync.saveCategories"}}</button>
+</form>
+{{end}}
+</section>
+</div>
+{{end}}

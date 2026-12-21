@@ -171,7 +171,7 @@ func (s *Store) ExecuteZAP(ctx context.Context, opts ZAPScanOpts, avScan ZAPAVSc
 		if ctx.Err() != nil {
 			return out, ctx.Err()
 		}
-		if skipZAPRow(rows[i], opts) {
+		if s.skipZAPRow(rows[i], opts) {
 			continue
 		}
 		s.processZAPRow(rows[i], opts, folderMap, avScan, &out)
@@ -179,11 +179,23 @@ func (s *Store) ExecuteZAP(ctx context.Context, opts ZAPScanOpts, avScan ZAPAVSc
 	return out, nil
 }
 
-func skipZAPRow(row ediscRawRow, opts ZAPScanOpts) bool {
+func (s *Store) skipZAPRow(row ediscRawRow, opts ZAPScanOpts) bool {
 	if zapExcludedFolder(row.folderID, opts.IncludeDeleted) {
 		return true
 	}
+	if s.isConfigurationFolder(row.folderID) {
+		return true
+	}
 	return opts.Action == ZAPActionMoveToJunk && row.folderID == int64(mapi.PrivateFIDJunk)
+}
+
+func (s *Store) isConfigurationFolder(fid int64) bool {
+	props, err := s.GetFolderProperties(fid, mapi.PrContainerClass)
+	if err != nil {
+		return false
+	}
+	cls, ok := stringProp(props, mapi.PrContainerClass)
+	return ok && strings.HasPrefix(strings.ToUpper(strings.TrimSpace(cls)), "IPF.CONFIGURATION")
 }
 
 func (s *Store) processZAPRow(row ediscRawRow, opts ZAPScanOpts, folderMap map[int64]string, avScan ZAPAVScanFunc, out *ZAPScanResult) {

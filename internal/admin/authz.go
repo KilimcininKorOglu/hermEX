@@ -362,6 +362,90 @@ func (s *Server) scopedReadDomains(userID int64) (all bool, ids map[int64]bool) 
 	return false, ids
 }
 
+// userOutlookSyncReadAllowed admits SystemAdmin, SystemAdminRO, the target
+// domain's DomainAdmin/DomainAdminRO, and Helpdesk (PermResetPasswd).
+func userOutlookSyncReadAllowed(perms []directory.Permission, domainID int64) bool {
+	return domainReadAllowed(perms, domainID) || hasPerm(perms, directory.PermResetPasswd, "")
+}
+
+// userOutlookSyncWriteAllowed admits SystemAdmin and the target domain's DomainAdmin.
+func userOutlookSyncWriteAllowed(perms []directory.Permission, domainID int64) bool {
+	return domainWriteAllowed(perms, domainID)
+}
+
+func (s *Server) requireUserOutlookSyncScope(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		u, found, err := s.dir.GetUser(r.PathValue("email"))
+		if err != nil {
+			s.fail(w, "server error", err, http.StatusInternalServerError)
+			return
+		}
+		if !found {
+			http.Error(w, "no such user", http.StatusNotFound)
+			return
+		}
+		perms := s.adminPerms(claimsOf(r).UserID)
+		allowed := userOutlookSyncWriteAllowed(perms, u.DomainID)
+		if isReadMethod(r.Method) {
+			allowed = userOutlookSyncReadAllowed(perms, u.DomainID)
+		}
+		if !allowed {
+			http.Error(w, "forbidden: insufficient privileges for this user", http.StatusForbidden)
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (s *Server) uiRequireOutlookSyncPage(w http.ResponseWriter, r *http.Request) (claims, directory.UserDetail, bool, bool) {
+	cl, ok := s.uiClaims(r)
+	if !ok {
+		http.Redirect(w, r, "/admin/ui/login", http.StatusSeeOther)
+		return claims{}, directory.UserDetail{}, false, false
+	}
+	u, found, err := s.dir.GetUser(r.PathValue("email"))
+	if err != nil {
+		s.fail(w, "server error", err, http.StatusInternalServerError)
+		return claims{}, directory.UserDetail{}, false, false
+	}
+	if !found {
+		http.Error(w, "no such user", http.StatusNotFound)
+		return claims{}, directory.UserDetail{}, false, false
+	}
+	perms := s.adminPerms(cl.UserID)
+	if !userOutlookSyncReadAllowed(perms, u.DomainID) {
+		http.Error(w, "forbidden: insufficient privileges for this user", http.StatusForbidden)
+		return claims{}, directory.UserDetail{}, false, false
+	}
+	return cl, u, userOutlookSyncWriteAllowed(perms, u.DomainID), true
+}
+
+func (s *Server) uiRequireOutlookSyncAction(w http.ResponseWriter, r *http.Request) (claims, directory.UserDetail, bool) {
+	cl, ok := s.uiClaims(r)
+	if !ok {
+		http.Error(w, "session expired", http.StatusUnauthorized)
+		return claims{}, directory.UserDetail{}, false
+	}
+	if !validCSRF(r) {
+		http.Error(w, "missing or invalid CSRF token", http.StatusForbidden)
+		return claims{}, directory.UserDetail{}, false
+	}
+	u, found, err := s.dir.GetUser(r.PathValue("email"))
+	if err != nil {
+		s.fail(w, "server error", err, http.StatusInternalServerError)
+		return claims{}, directory.UserDetail{}, false
+	}
+	if !found {
+		http.Error(w, "no such user", http.StatusNotFound)
+		return claims{}, directory.UserDetail{}, false
+	}
+	if !userOutlookSyncWriteAllowed(s.adminPerms(cl.UserID), u.DomainID) {
+		http.Error(w, "forbidden: requires a domain or system administrator", http.StatusForbidden)
+		return claims{}, directory.UserDetail{}, false
+	}
+	return cl, u, true
+}
+
 // requireUserScope gates a per-user management route on the target user's domain,
 // method-aware: a read admits a read-only domain (or system) admin, a write
 // requires domain write scope. The target is the {email} path value; an unknown

@@ -39,12 +39,13 @@ import {
   ChevronDown,
   HardDrive,
   MailMinus,
+  Zap,
   type LucideIcon,
 } from "lucide-react"
 import { SnoozePopover } from "@/components/snooze-popover"
 import { CannedResponsePicker } from "@/components/canned-response-picker"
 import { matchShortcutTrigger, renderCannedResponse } from "@/utils/cannedResponses"
-import type { TemplateEntry } from "@/utils/api"
+import type { QuickStep, TemplateEntry } from "@/utils/api"
 import { Button } from "@/components/ui/button"
 import { useConfirm } from "@/components/confirm-dialog"
 import { RawTextDialog, type RawTextKind } from "@/components/raw-text-dialog"
@@ -1158,6 +1159,57 @@ function IconAction({ title, onClick, children, className }: { title: string; on
   )
 }
 
+function QuickStepsMenu({ emailId }: { emailId: string }) {
+  const { t } = useI18n()
+  const navigate = useNavigate()
+  const [steps, setSteps] = useState<QuickStep[]>([])
+
+  useEffect(() => {
+    let cancelled = false
+    api.listQuickSteps()
+      .then((res) => { if (!cancelled) setSteps(res.quick_steps ?? []) })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [])
+
+  if (steps.length === 0) return null
+
+  const runStep = async (step: QuickStep) => {
+    try {
+      const res = await api.runQuickStep(step.id, [emailId])
+      window.dispatchEvent(new Event("hermex:mail-changed"))
+      toast.success(t("emailDetail.quickStepRan", { name: step.name }))
+      if (res.draft_id) {
+        navigate(`/compose?draft=${encodeURIComponent(res.draft_id)}`)
+        return
+      }
+      if (res.moved_to) {
+        navigate(`/${res.moved_to}`)
+      }
+    } catch {
+      toast.error(t("emailDetail.quickStepFailed"))
+    }
+  }
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="icon" title={t("settings.quickSteps.title")}>
+          <Zap className="h-5 w-5" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {steps.map((step) => (
+          <DropdownMenuItem key={step.id} onClick={() => void runStep(step)}>
+            <Zap className="mr-2 h-4 w-4" />
+            {step.name}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
 // SecondaryActions is the toolbar's right group: follow-up, mark unread, move,
 // copy, export, item data, print, source, headers and delete.
 function SecondaryActions({ email, actions, prefs, hasInvite, onItemData, onOpenGallery }: {
@@ -1200,6 +1252,7 @@ function SecondaryActions({ email, actions, prefs, hasInvite, onItemData, onOpen
         baseName={email.subject}
       />
       <FollowupMenu email={email} onFollowup={actions.handleFollowup} />
+      <QuickStepsMenu emailId={email.id} />
       <IconAction title={t("common.markUnread")} onClick={actions.handleMarkUnread}>
         <Mail className="h-5 w-5" />
       </IconAction>

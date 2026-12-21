@@ -40,28 +40,54 @@ func storeProps(store *objectstore.Store, tags []mapi.PropTag, id *logonIdentity
 		return nil, err
 	}
 	props = hideUnlimitedQuotas(props)
-	if requestsAny(tags, []mapi.PropTag{mapi.PrSerializedReplidGuidMap}) {
-		m, err := serializedReplidGUIDMap(store)
-		if err != nil {
-			return nil, err
-		}
-		props.Set(mapi.PrSerializedReplidGuidMap, m)
+	if err := addReplidGUIDMap(&props, store, tags); err != nil {
+		return nil, err
 	}
-	if requestsAny(tags, computedStoreTags) {
-		computed, err := store.StoreComputedProps()
-		if err != nil {
-			return nil, err
-		}
-		for _, tv := range computed {
-			if len(tags) == 0 || slices.Contains(tags, tv.Tag) {
-				props.Set(tv.Tag, tv.Value)
-			}
-		}
+	addAdditionalRenEntryIDs(&props, store, tags, id)
+	if err := addComputedStoreProps(&props, store, tags); err != nil {
+		return nil, err
 	}
 	addLogonIdentity(&props, tags, id)
 	addPrintableName(&props, tags, id)
 	addLocale(&props, tags, id)
 	return props, nil
+}
+
+func addReplidGUIDMap(props *mapi.PropertyValues, store *objectstore.Store, tags []mapi.PropTag) error {
+	if !requestsAny(tags, []mapi.PropTag{mapi.PrSerializedReplidGuidMap}) {
+		return nil
+	}
+	m, err := serializedReplidGUIDMap(store)
+	if err != nil {
+		return err
+	}
+	props.Set(mapi.PrSerializedReplidGuidMap, m)
+	return nil
+}
+
+func addAdditionalRenEntryIDs(props *mapi.PropertyValues, store *objectstore.Store, tags []mapi.PropTag, id *logonIdentity) {
+	if (id != nil && id.public) || store.IsPublic() || !requestsAny(tags, []mapi.PropTag{mapi.PrAdditionalRenEntryIdsEx}) {
+		return
+	}
+	if ren, rErr := store.BuildAdditionalRenEntryIdsEx(); rErr == nil && len(ren) > 0 {
+		props.Set(mapi.PrAdditionalRenEntryIdsEx, ren)
+	}
+}
+
+func addComputedStoreProps(props *mapi.PropertyValues, store *objectstore.Store, tags []mapi.PropTag) error {
+	if !requestsAny(tags, computedStoreTags) {
+		return nil
+	}
+	computed, err := store.StoreComputedProps()
+	if err != nil {
+		return err
+	}
+	for _, tv := range computed {
+		if len(tags) == 0 || slices.Contains(tags, tv.Tag) {
+			props.Set(tv.Tag, tv.Value)
+		}
+	}
+	return nil
 }
 
 // addPrintableName sets PidTagAddressBookDisplayNamePrintable on the store: the

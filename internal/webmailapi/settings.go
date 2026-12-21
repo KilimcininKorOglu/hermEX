@@ -566,8 +566,11 @@ func intsToWeekdays(days []int) []time.Weekday {
 // ---- Categories (shared shape {name,color}) ----
 
 type categoryJSON struct {
-	Name  string `json:"name"`
-	Color string `json:"color"`
+	Name             string `json:"name"`
+	Color            string `json:"color"`
+	ColorIndex       *int   `json:"color_index,omitempty"`
+	KeyboardShortcut *int   `json:"keyboard_shortcut,omitempty"`
+	GUID             string `json:"guid,omitempty"`
 }
 
 // handleGetCategories serves the mailbox's master category list. It is read from
@@ -605,6 +608,10 @@ func (s *Server) handlePutCategories(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
 		return
 	}
+	if err := validateCategories(body.Categories); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
 	s.withSettings(w, r, func(st *objectstore.Store, m map[string]json.RawMessage) (any, bool) {
 		// Fold the edit onto the stored list so each surviving category keeps the
 		// guid, shortcut and usage counts Outlook owns.
@@ -618,12 +625,13 @@ func (s *Server) handlePutCategories(w http.ResponseWriter, r *http.Request) {
 		if err := writeCategoryList(st, merged); err != nil {
 			return settingsFailure{status: http.StatusInternalServerError, msg: "could not save categories", event: "categories.write", err: err}, false
 		}
+		projected := categoriesFromList(merged)
 		// The webmail-private copy is kept in step so a client reading the settings
 		// blob directly does not see a stale list.
-		if err := putSetting(m, "categories", body.Categories); err != nil {
+		if err := putSetting(m, "categories", projected); err != nil {
 			return settingsUnsaved(err), false
 		}
-		return map[string]any{"categories": categoriesFromList(merged)}, true
+		return map[string]any{"categories": projected}, true
 	})
 }
 

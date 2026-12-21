@@ -5,10 +5,18 @@
 package oxcfg
 
 import (
+	"crypto/rand"
 	"encoding/xml"
+	"errors"
 	"fmt"
+	"strconv"
 	"strings"
+	"time"
+	"unicode/utf8"
 )
+
+// CategoryListNamespace is the XML namespace required by [MS-OXOCFG] 2.2.5.2.2.
+const CategoryListNamespace = "CategoryList.xsd"
 
 // CategoryListClass is the message class of the FAI message holding the master
 // category list. It lives in the mailbox's Calendar folder.
@@ -36,9 +44,11 @@ type Category struct {
 // List is a decoded master category list plus the document attributes that ride
 // alongside it, kept so a re-encode does not drop them.
 type List struct {
-	Categories []Category
-	Default    string
-	LastSaved  string
+	Categories    []Category
+	Default       string
+	LastSaved     string
+	LastSavedTime string
+	OtherAttrs    []xml.Attr
 }
 
 // PaletteHex maps Outlook's fixed category palette index to a hex colour. The
@@ -52,11 +62,10 @@ var PaletteHex = []string{
 	"#4b8f7f", "#7d8f4b", "#3f6fa5", "#6f5b9c", "#8f5b3f",
 }
 
-// xmlCategories is the wire shape of [MS-OXOCFG] 2.2.5.
+// xmlCategories is the wire shape of [MS-OXOCFG] 2.2.5.2.2.
 type xmlCategories struct {
 	XMLName    xml.Name      `xml:"categories"`
-	Default    string        `xml:"default,attr,omitempty"`
-	LastSaved  string        `xml:"lastSavedSession,attr,omitempty"`
+	Attrs      []xml.Attr    `xml:",any,attr"`
 	Categories []xmlCategory `xml:"category"`
 }
 
@@ -72,6 +81,61 @@ var modelled = map[string]bool{
 	"lastTimeUsed": true, "lastSessionUsed": true,
 }
 
+var modelledListAttrs = map[string]bool{
+	"xmlns": true, "default": true, "lastSavedSession": true, "lastSavedTime": true,
+}
+
+// ValidateCategoryName enforces [MS-OXOCFG] 2.2.5.2.2 naming constraints:
+// non-empty, at most 255 characters, and no comma character.
+func ValidateCategoryName(name string) error {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return errors.New("oxcfg: category name cannot be empty")
+	}
+	if utf8.RuneCountInString(trimmed) > 255 {
+		return errors.New("oxcfg: category name exceeds 255 characters")
+	}
+	if strings.ContainsRune(trimmed, ',') {
+		return errors.New("oxcfg: category name cannot contain comma")
+	}
+	return nil
+}
+
+// EnsureCategoryDefaults fills missing [MS-OXOCFG] 2.2.5.2.2 attributes before
+// persisting: root metadata (lastSavedSession, lastSavedTime) and per-category
+// guid, keyboardShortcut, lastTimeUsed, and lastSessionUsed.
+func EnsureCategoryDefaults(l *List, now time.Time) {
+	ts := now.UTC().Format("2006-01-02T15:04:05.000Z")
+	sess := atoiDefault(l.LastSaved, 0) + 1
+	l.LastSaved = strconv.Itoa(sess)
+	l.LastSavedTime = ts
+	for i := range l.Categories {
+		c := &l.Categories[i]
+		if c.GUID == "" {
+			c.GUID = newCategoryGUID()
+		}
+		if c.KeyboardShortcut == "" {
+			c.KeyboardShortcut = "0"
+		}
+		if c.LastTimeUsed == "" {
+			c.LastTimeUsed = ts
+		}
+		if c.LastSessionUsed == "" {
+			c.LastSessionUsed = "0"
+		}
+	}
+}
+
+func newCategoryGUID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "{00000000-0000-0000-0000-000000000000}"
+	}
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("{%08x-%04x-%04x-%04x-%012x}", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
 // Decode parses the XML of a category-list configuration message. An empty stream
 // yields an empty list, and the caller decides whether an absent list means "seed
 // one". An unparseable stream is an error, never an empty list: a caller that saved
@@ -84,7 +148,8 @@ func Decode(raw []byte) (List, error) {
 	if err := xml.Unmarshal(raw, &doc); err != nil {
 		return List{}, fmt.Errorf("oxcfg: category list: %w", err)
 	}
-	out := List{Default: doc.Default, LastSaved: doc.LastSaved}
+	var out List
+	applyListAttrs(&out, doc.Attrs)
 	for _, c := range doc.Categories {
 		cat := Category{Color: -1}
 		for _, a := range c.Attrs {
@@ -96,6 +161,23 @@ func Decode(raw []byte) (List, error) {
 		out.Categories = append(out.Categories, cat)
 	}
 	return out, nil
+}
+
+func applyListAttrs(out *List, attrs []xml.Attr) {
+	for _, a := range attrs {
+		switch a.Name.Local {
+		case "xmlns":
+			continue
+		case "default":
+			out.Default = a.Value
+		case "lastSavedSession":
+			out.LastSaved = a.Value
+		case "lastSavedTime":
+			out.LastSavedTime = a.Value
+		default:
+			out.OtherAttrs = append(out.OtherAttrs, a)
+		}
+	}
 }
 
 // applyCategoryAttr copies one XML attribute into the field it belongs to. An
@@ -124,34 +206,65 @@ func applyCategoryAttr(cat *Category, a xml.Attr) {
 
 // Encode renders the list back to the XML the configuration message carries.
 func Encode(l List) ([]byte, error) {
-	doc := xmlCategories{Default: l.Default, LastSaved: l.LastSaved}
+	doc := xmlCategories{Attrs: buildListAttrs(l)}
 	for _, c := range l.Categories {
-		attrs := []xml.Attr{{Name: xml.Name{Local: "name"}, Value: c.Name}}
-		if c.Color >= 0 {
-			attrs = append(attrs, xml.Attr{Name: xml.Name{Local: "color"}, Value: itoa(c.Color)})
-		}
-		for name, v := range map[string]string{
-			"keyboardShortcut": c.KeyboardShortcut,
-			"usageCount":       c.UsageCount,
-			"lastTimeUsed":     c.LastTimeUsed,
-			"lastSessionUsed":  c.LastSessionUsed,
-			"guid":             c.GUID,
-		} {
-			if v != "" {
-				attrs = append(attrs, xml.Attr{Name: xml.Name{Local: name}, Value: v})
-			}
-		}
-		for _, a := range c.Other {
-			if !modelled[a.Name.Local] {
-				attrs = append(attrs, xml.Attr{Name: xml.Name{Local: a.Name.Local}, Value: a.Value})
-			}
-		}
-		sortAttrs(attrs)
-		doc.Categories = append(doc.Categories, xmlCategory{Attrs: attrs})
+		doc.Categories = append(doc.Categories, xmlCategory{Attrs: buildCategoryAttrs(c)})
 	}
 	body, err := xml.Marshal(doc)
 	if err != nil {
 		return nil, fmt.Errorf("oxcfg: category list: %w", err)
 	}
 	return append([]byte(xml.Header), body...), nil
+}
+
+func buildListAttrs(l List) []xml.Attr {
+	attrs := []xml.Attr{{Name: xml.Name{Local: "xmlns"}, Value: CategoryListNamespace}}
+	if l.Default != "" {
+		attrs = append(attrs, xml.Attr{Name: xml.Name{Local: "default"}, Value: l.Default})
+	}
+	if l.LastSaved != "" {
+		attrs = append(attrs, xml.Attr{Name: xml.Name{Local: "lastSavedSession"}, Value: l.LastSaved})
+	}
+	if l.LastSavedTime != "" {
+		attrs = append(attrs, xml.Attr{Name: xml.Name{Local: "lastSavedTime"}, Value: l.LastSavedTime})
+	}
+	for _, a := range l.OtherAttrs {
+		if !modelledListAttrs[a.Name.Local] {
+			attrs = append(attrs, xml.Attr{Name: xml.Name{Local: a.Name.Local}, Value: a.Value})
+		}
+	}
+	sortAttrs(attrs)
+	return attrs
+}
+
+func buildCategoryAttrs(c Category) []xml.Attr {
+	attrs := []xml.Attr{
+		{Name: xml.Name{Local: "name"}, Value: c.Name},
+		{Name: xml.Name{Local: "color"}, Value: itoa(normalizePaletteIndex(c.Color))},
+	}
+	for name, v := range map[string]string{
+		"keyboardShortcut": c.KeyboardShortcut,
+		"usageCount":       c.UsageCount,
+		"lastTimeUsed":     c.LastTimeUsed,
+		"lastSessionUsed":  c.LastSessionUsed,
+		"guid":             c.GUID,
+	} {
+		if v != "" {
+			attrs = append(attrs, xml.Attr{Name: xml.Name{Local: name}, Value: v})
+		}
+	}
+	for _, a := range c.Other {
+		if !modelled[a.Name.Local] {
+			attrs = append(attrs, xml.Attr{Name: xml.Name{Local: a.Name.Local}, Value: a.Value})
+		}
+	}
+	sortAttrs(attrs)
+	return attrs
+}
+
+func normalizePaletteIndex(idx int) int {
+	if idx < -1 || idx >= len(PaletteHex) {
+		return -1
+	}
+	return idx
 }

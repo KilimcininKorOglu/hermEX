@@ -459,7 +459,7 @@ func copyFolderWithinQuota(st *objectstore.Store, fid, destFID int64, name strin
 // message or subfolder sets PartialCompletion.
 func (s *Session) ropHardDeleteMessagesAndSubfolders(p *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
 	_ /* wantAsync */, e1 := p.Uint8()
-	_ /* wantDeleteAssociated */, e2 := p.Uint8()
+	wantDeleteAssociated, e2 := p.Uint8()
 	if e1 != nil || e2 != nil {
 		return false
 	}
@@ -477,6 +477,9 @@ func (s *Session) ropHardDeleteMessagesAndSubfolders(p *ext.Pull, out *ext.Push,
 		writeErr(out, ropHardDelMsgsAndSubfolders, hindex, ecError)
 		return true
 	}
+	if wantDeleteAssociated != 0 && s.emptyAssociatedMessages(folder) {
+		partial = 1
+	}
 	out.Uint8(ropHardDelMsgsAndSubfolders)
 	out.Uint8(hindex)
 	out.Uint32(ecSuccess)
@@ -484,16 +487,29 @@ func (s *Session) ropHardDeleteMessagesAndSubfolders(p *ext.Pull, out *ext.Push,
 	return true
 }
 
+func (s *Session) emptyAssociatedMessages(folder *object) bool {
+	ids, err := folder.store.ListAssociatedIDs(folder.folderID)
+	if err != nil {
+		return true
+	}
+	partial := false
+	for i := range ids {
+		if err := folder.store.SoftDeleteObject(ids[i]); err != nil {
+			partial = true
+		}
+	}
+	return partial
+}
+
 // ropEmptyFolder handles RopEmptyFolder ([MS-OXCFOLD] 2.2.1.5): it clears the folder's
 // whole contents. Per the spec the operation spans both messages AND subfolders
 // (DEL_MESSAGES | DEL_FOLDERS), so besides routing the folder's messages into the
 // Recoverable Items dumpster (soft delete, recoverable until retention) it also removes
 // every subfolder with its subtree. A failure to remove any single message or subfolder
-// sets PartialCompletion rather than failing the whole ROP. v1 always synchronous, does
-// not yet honour wantDeleteAssociated.
+// sets PartialCompletion rather than failing the whole ROP. v1 always synchronous.
 func (s *Session) ropEmptyFolder(p *ext.Pull, out *ext.Push, handles []uint32, hindex uint8) bool {
 	_ /* wantAsync */, e1 := p.Uint8()
-	_ /* wantDeleteAssociated */, e2 := p.Uint8()
+	wantDeleteAssociated, e2 := p.Uint8()
 	if e1 != nil || e2 != nil {
 		return false
 	}
@@ -511,6 +527,9 @@ func (s *Session) ropEmptyFolder(p *ext.Pull, out *ext.Push, handles []uint32, h
 	if err != nil {
 		writeErr(out, ropEmptyFolder, hindex, ecError)
 		return true
+	}
+	if wantDeleteAssociated != 0 && s.emptyAssociatedMessages(folder) {
+		partial = 1
 	}
 	out.Uint8(ropEmptyFolder)
 	out.Uint8(hindex)

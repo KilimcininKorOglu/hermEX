@@ -39,7 +39,29 @@ func (s *Store) ListMessageIDs(folderID int64) ([]int64, error) {
 // IMAP index, so they are read from the object store, exactly as that function does.
 func (s *Store) ListSoftDeletedIDs(folderID int64) ([]int64, error) {
 	rows, err := s.objdb.Query(
-		`SELECT message_id FROM messages WHERE parent_fid=? AND is_deleted=1 ORDER BY message_id`, folderID)
+		`SELECT message_id FROM messages WHERE parent_fid=? AND is_deleted=1 AND COALESCE(is_associated, 0)=0 ORDER BY message_id`, folderID)
+	if err != nil {
+		return nil, err
+	}
+	return scanIDs(rows)
+}
+
+// ListAssociatedIDs returns a folder's live associated (FAI) message ids in
+// creation order.
+func (s *Store) ListAssociatedIDs(folderID int64) ([]int64, error) {
+	rows, err := s.objdb.Query(
+		`SELECT message_id FROM messages WHERE parent_fid=? AND is_deleted=0 AND COALESCE(is_associated, 0)=1 ORDER BY message_id`, folderID)
+	if err != nil {
+		return nil, err
+	}
+	return scanIDs(rows)
+}
+
+// ListSoftDeletedAssociatedIDs returns a folder's soft-deleted associated (FAI)
+// message ids in creation order.
+func (s *Store) ListSoftDeletedAssociatedIDs(folderID int64) ([]int64, error) {
+	rows, err := s.objdb.Query(
+		`SELECT message_id FROM messages WHERE parent_fid=? AND is_deleted=1 AND COALESCE(is_associated, 0)=1 ORDER BY message_id`, folderID)
 	if err != nil {
 		return nil, err
 	}

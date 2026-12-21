@@ -589,6 +589,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runSMIMEGatewayToolContracts()
 	env.runFederationToolContracts()
 	env.runABPHABToolContracts()
+	env.runOutlookSyncToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -4032,4 +4033,66 @@ func (e *contractEnv) runHABToolContracts() {
 	e.callOK("get_hab_tree", map[string]any{"caller": "alice@contract.test"})
 	callMustFail(e.t, e.sess, "delete_hab_group", map[string]any{"id": 0})
 	e.callOK("delete_hab_group", map[string]any{"id": grp.ID})
+}
+
+func (e *contractEnv) runOutlookSyncToolContracts() {
+	e.t.Helper()
+	sfRaw := e.callOK("create_user_search_folder", map[string]any{
+		"email": "alice@contract.test",
+		"input": map[string]any{"name": "Contract SF", "subject": "invoice"},
+	})
+	var sf objectstore.SearchFolderSummary
+	if err := json.Unmarshal([]byte(sfRaw), &sf); err != nil || sf.ID <= 0 {
+		e.t.Fatalf("create_user_search_folder parse failed: %v %s", err, sfRaw)
+	}
+	if listRaw := e.callOK("list_user_search_folders", map[string]any{"email": "alice@contract.test"}); !strings.Contains(listRaw, "Contract SF") {
+		e.t.Fatalf("list_user_search_folders missing item: %s", listRaw)
+	}
+	e.callOK("update_user_search_folder", map[string]any{
+		"email": "alice@contract.test", "id": sf.ID,
+		"input": map[string]any{"name": "Contract SF 2", "subject": "receipt"},
+	})
+	callMustFail(e.t, e.sess, "delete_user_search_folder", map[string]any{"email": "alice@contract.test", "id": 0})
+	e.callOK("delete_user_search_folder", map[string]any{"email": "alice@contract.test", "id": sf.ID})
+
+	e.runQuickStepAndCategoryToolContracts()
+}
+
+func (e *contractEnv) runQuickStepAndCategoryToolContracts() {
+	e.t.Helper()
+	qsRaw := e.callOK("create_user_quick_step", map[string]any{
+		"email": "alice@contract.test",
+		"quick_step": map[string]any{
+			"name":    "Contract QS",
+			"ordinal": 1,
+			"actions": []map[string]any{{"type": "mark_read"}, {"type": "archive"}},
+		},
+	})
+	var qs struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(qsRaw), &qs); err != nil || qs.ID <= 0 {
+		e.t.Fatalf("create_user_quick_step parse failed: %v %s", err, qsRaw)
+	}
+	if listRaw := e.callOK("list_user_quick_steps", map[string]any{"email": "alice@contract.test"}); !strings.Contains(listRaw, "Contract QS") {
+		e.t.Fatalf("list_user_quick_steps missing item: %s", listRaw)
+	}
+	e.callOK("update_user_quick_step", map[string]any{
+		"email": "alice@contract.test", "id": qs.ID,
+		"quick_step": map[string]any{
+			"name":    "Contract QS 2",
+			"ordinal": 2,
+			"actions": []map[string]any{{"type": "mark_unread"}},
+		},
+	})
+	callMustFail(e.t, e.sess, "delete_user_quick_step", map[string]any{"email": "alice@contract.test", "id": 0})
+	e.callOK("delete_user_quick_step", map[string]any{"email": "alice@contract.test", "id": qs.ID})
+
+	e.callOK("set_user_categories", map[string]any{
+		"email":      "alice@contract.test",
+		"categories": []map[string]any{{"name": "Contract Cat", "color_index": 3, "keyboard_shortcut": 2}},
+	})
+	if catRaw := e.callOK("list_user_categories", map[string]any{"email": "alice@contract.test"}); !strings.Contains(catRaw, "Contract Cat") {
+		e.t.Fatalf("list_user_categories missing item: %s", catRaw)
+	}
 }

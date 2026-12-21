@@ -71,7 +71,9 @@ func openAdminTargetStore(op, maildir string) (*objectstore.Store, error) {
 
 func isExistingOnlyStoreOp(op string) bool {
 	switch op {
-	case "resync_device", "delete_device", "wipe_device", "cancel_device_wipe", "export_held", "clear_openpgp", "convert_rules_to_sieve", "convert_sieve_to_rules":
+	case "resync_device", "delete_device", "wipe_device", "cancel_device_wipe", "export_held", "clear_openpgp", "convert_rules_to_sieve", "convert_sieve_to_rules",
+		"create_search_folder", "update_search_folder", "delete_search_folder",
+		"create_quick_step", "update_quick_step", "delete_quick_step", "set_category_list":
 		return true
 	}
 	return false
@@ -83,7 +85,8 @@ func isReadOnlyStoreOp(op string) bool {
 		"get_delegate_settings", "get_user_photo",
 		"get_send_as", "get_send_on_behalf", "get_sent_copy", "get_meeting",
 		"get_store_owners", "get_sync_policy", "list_folders", "list_folder_perms",
-		"list_held", "get_openpgp", "resolve_perm", "storage_analytics":
+		"list_held", "get_openpgp", "resolve_perm", "storage_analytics",
+		"list_search_folders", "list_quick_steps", "get_category_list":
 		return true
 	}
 	return false
@@ -133,7 +136,145 @@ func (h *Handler) buildStoreDispatch() map[string]func(*objectstore.Store, Admin
 		"convert_sieve_to_rules": storeConvertSieveToRules,
 		"storage_analytics":      storeStorageAnalytics,
 		"import_restore_bundle":  storeImportRestoreBundle,
+		"list_search_folders":    storeListSearchFolders,
+		"create_search_folder":   storeCreateSearchFolder,
+		"update_search_folder":   storeUpdateSearchFolder,
+		"delete_search_folder":   storeDeleteSearchFolder,
+		"list_quick_steps":       storeListQuickSteps,
+		"create_quick_step":      storeCreateQuickStep,
+		"update_quick_step":      storeUpdateQuickStep,
+		"delete_quick_step":      storeDeleteQuickStep,
+		"get_category_list":      storeGetCategoryList,
+		"set_category_list":      storeSetCategoryList,
 	}
+}
+
+func storeErrResp(err error) (AdminStoreResp, error) {
+	switch {
+	case errors.Is(err, objectstore.ErrNotFound):
+		return AdminStoreResp{ConvErrCode: "not_found", ConvErrMsg: err.Error()}, nil
+	case errors.Is(err, objectstore.ErrFolderExists):
+		return AdminStoreResp{ConvErrCode: "conflict", ConvErrMsg: err.Error()}, nil
+	case errors.Is(err, objectstore.ErrNotSearchFolder):
+		return AdminStoreResp{ConvErrCode: "not_search_folder", ConvErrMsg: err.Error()}, nil
+	case errors.Is(err, objectstore.ErrInvalidInput):
+		return AdminStoreResp{ConvErrCode: "invalid_input", ConvErrMsg: err.Error()}, nil
+	case errors.Is(err, objectstore.ErrNotProvisioned):
+		return AdminStoreResp{ConvErrCode: "not_provisioned", ConvErrMsg: err.Error()}, nil
+	default:
+		return AdminStoreResp{}, err
+	}
+}
+
+func storeListSearchFolders(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	if req.Op == "" {
+		return AdminStoreResp{}, errors.New("missing op")
+	}
+	items, err := st.ListSearchFoldersReadOnly()
+	if err != nil {
+		return AdminStoreResp{}, err
+	}
+	return AdminStoreResp{SearchFolders: items}, nil
+}
+
+func storeCreateSearchFolder(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	if req.SearchFolder == nil {
+		return storeErrResp(objectstore.ErrInvalidInput)
+	}
+	out, err := st.CreateSearchFolderSimple(*req.SearchFolder)
+	if err != nil {
+		return storeErrResp(err)
+	}
+	return AdminStoreResp{SearchFolderOut: &out}, nil
+}
+
+func storeUpdateSearchFolder(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	if req.SearchFolder == nil || req.SearchFolderID <= 0 {
+		return storeErrResp(objectstore.ErrInvalidInput)
+	}
+	out, err := st.UpdateSearchFolderSimple(req.SearchFolderID, *req.SearchFolder)
+	if err != nil {
+		return storeErrResp(err)
+	}
+	return AdminStoreResp{SearchFolderOut: &out}, nil
+}
+
+func storeDeleteSearchFolder(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	if req.SearchFolderID <= 0 {
+		return storeErrResp(objectstore.ErrInvalidInput)
+	}
+	if err := st.DeleteSearchFolderByID(req.SearchFolderID); err != nil {
+		return storeErrResp(err)
+	}
+	return AdminStoreResp{}, nil
+}
+
+func storeListQuickSteps(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	if req.Op == "" {
+		return AdminStoreResp{}, errors.New("missing op")
+	}
+	items, err := st.ListQuickStepsReadOnly()
+	if err != nil {
+		return AdminStoreResp{}, err
+	}
+	return AdminStoreResp{QuickSteps: items}, nil
+}
+
+func storeCreateQuickStep(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	if req.QuickStep == nil {
+		return storeErrResp(objectstore.ErrInvalidInput)
+	}
+	out, err := st.CreateQuickStep(*req.QuickStep, st.ResolveFolderSlug)
+	if err != nil {
+		return storeErrResp(err)
+	}
+	return AdminStoreResp{QuickStepOut: &out}, nil
+}
+
+func storeUpdateQuickStep(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	if req.QuickStep == nil || req.QuickStepID <= 0 {
+		return storeErrResp(objectstore.ErrInvalidInput)
+	}
+	out, err := st.UpdateQuickStep(req.QuickStepID, *req.QuickStep, st.ResolveFolderSlug)
+	if err != nil {
+		return storeErrResp(err)
+	}
+	return AdminStoreResp{QuickStepOut: &out}, nil
+}
+
+func storeDeleteQuickStep(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	if req.QuickStepID <= 0 {
+		return storeErrResp(objectstore.ErrInvalidInput)
+	}
+	if err := st.DeleteQuickStep(req.QuickStepID); err != nil {
+		return storeErrResp(err)
+	}
+	return AdminStoreResp{}, nil
+}
+
+func storeGetCategoryList(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	if req.Op == "" {
+		return AdminStoreResp{}, errors.New("missing op")
+	}
+	l, found, err := st.GetCategoryList()
+	if err != nil {
+		return AdminStoreResp{}, err
+	}
+	return AdminStoreResp{CategoryList: &l, Found: found}, nil
+}
+
+func storeSetCategoryList(st *objectstore.Store, req AdminStoreReq) (AdminStoreResp, error) {
+	if req.CategoryList == nil {
+		return storeErrResp(objectstore.ErrInvalidInput)
+	}
+	norm, err := objectstore.ValidateAndNormalizeCategoryList(*req.CategoryList)
+	if err != nil {
+		return storeErrResp(err)
+	}
+	if err := st.SetCategoryList(norm); err != nil {
+		return storeErrResp(err)
+	}
+	return AdminStoreResp{CategoryList: &norm}, nil
 }
 
 func storeGetOOF(st *objectstore.Store, _ AdminStoreReq) (AdminStoreResp, error) {

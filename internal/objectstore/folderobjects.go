@@ -237,6 +237,28 @@ func (s *Store) ListFolderObjectsWithFlag(folderID int64, tag mapi.PropTag) (_ [
 	return out, rows.Err()
 }
 
+// FolderAssociatedChangeNumbers returns each live associated (FAI) message's
+// objectstore id mapped to its latest modification counter.
+func (s *Store) FolderAssociatedChangeNumbers(folderID int64) (_ map[int64]uint64, err error) {
+	rows, err := s.objdb.Query(
+		`SELECT message_id, MAX(change_number, COALESCE(read_cn, 0)) FROM messages
+		 WHERE parent_fid=? AND is_deleted=0 AND COALESCE(is_associated, 0)=1`, folderID)
+	if err != nil {
+		return nil, err
+	}
+	defer closeRows(rows, &err)
+	out := make(map[int64]uint64)
+	for rows.Next() {
+		var id, cn int64
+		if err := rows.Scan(&id, &cn); err != nil {
+			return nil, err
+		}
+		// #nosec G115 -- a store id crosses SQLite's signed 64-bit column; both widths hold the same bits and the value round-trips exactly
+		out[id] = uint64(cn)
+	}
+	return out, rows.Err()
+}
+
 // FindAssociatedByClass returns the id of the folder's associated (FAI) message
 // carrying the given message class, the way a configuration item is addressed:
 // nobody holds an id for it, so it is found by what it is. ok is false when the
@@ -247,26 +269,28 @@ func (s *Store) ListFolderObjectsWithFlag(folderID int64, tag mapi.PropTag) (_ [
 // which is the oldest, because a duplicate is a client's mistake and the first one
 // written is the one every other client already agreed on.
 func (s *Store) FindAssociatedByClass(folderID int64, class string) (_ int64, _ bool, err error) {
+	ids, err := s.FindAssociatedMessagesByClass(folderID, class)
+	if err != nil || len(ids) == 0 {
+		return 0, false, err
+	}
+	return ids[0], true, nil
+}
+
+// FindAssociatedMessagesByClass returns every live associated (FAI) message id
+// in folderID carrying the given message class, ordered by creation id.
+func (s *Store) FindAssociatedMessagesByClass(folderID int64, class string) (_ []int64, err error) {
 	rows, err := s.objdb.Query(
 		`SELECT m.message_id
 		   FROM messages m
 		   JOIN message_properties p ON p.message_id = m.message_id AND p.proptag = ?
-		  WHERE m.parent_fid = ? AND m.is_deleted = 0 AND m.is_associated = 1
+		  WHERE m.parent_fid = ? AND m.is_deleted = 0 AND COALESCE(m.is_associated, 0) = 1
 		    AND p.propval = ?
 		  ORDER BY m.message_id`,
 		int64(uint32(mapi.PrMessageClass)), folderID, class)
 	if err != nil {
-		return 0, false, err
+		return nil, err
 	}
-	defer closeRows(rows, &err)
-	if !rows.Next() {
-		return 0, false, rows.Err()
-	}
-	var id int64
-	if err := rows.Scan(&id); err != nil {
-		return 0, false, err
-	}
-	return id, true, rows.Err()
+	return scanIDs(rows)
 }
 
 // FindObjectByProperty returns the id of the folder's first live, non-associated

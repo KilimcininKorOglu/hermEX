@@ -75,24 +75,46 @@ func streamBytes(typ mapi.PropType, v any) []byte {
 // object, a message property (via the store) or an opened attachment's
 // property bag (e.g. PrAttachDataBin).
 func (s *Session) streamData(parent *object, tag mapi.PropTag) ([]byte, error) {
-	switch {
-	case parent.kind == kindMessage && parent.store != nil:
-		props, err := parent.store.GetMessageProperties(parent.messageID, tag)
-		if err != nil {
-			return nil, err
-		}
-		return streamFrom(props, tag)
-	case parent.kind == kindEmbedded:
+	if parent.kind == kindEmbedded {
 		if parent.embedded == nil || parent.embedded.msg == nil {
 			return nil, errNoStreamProp
 		}
 		return streamFrom(parent.embedded.msg.Props, tag)
-	case parent.kind == kindAttachment:
+	}
+	if parent.kind == kindAttachment {
 		return streamFrom(parent.attachProps, tag)
-	case parent.kind == kindAttachWrite && parent.attachW != nil:
+	}
+	if parent.kind == kindAttachWrite && parent.attachW != nil {
 		return streamAttachWrite(parent, tag)
 	}
-	return nil, errNoStreamProp
+	return streamDataFromStore(parent, tag)
+}
+
+func streamDataFromStore(parent *object, tag mapi.PropTag) ([]byte, error) {
+	if parent.store == nil {
+		return nil, errNoStreamProp
+	}
+	var (
+		props mapi.PropertyValues
+		err   error
+	)
+	switch parent.kind {
+	case kindMessage:
+		props, err = parent.store.GetMessageProperties(parent.messageID, tag)
+	case kindFolder:
+		props, err = parent.store.GetFolderProperties(parent.folderID, tag)
+	case kindLogon:
+		if isProtectedStoreProp(tag) {
+			return nil, errNoStreamProp
+		}
+		props, err = parent.store.GetStoreProperties(tag)
+	default:
+		return nil, errNoStreamProp
+	}
+	if err != nil {
+		return nil, err
+	}
+	return streamFrom(props, tag)
 }
 
 // streamFrom reads one property out of a bag as stream bytes, reporting
@@ -154,7 +176,7 @@ func (s *Session) ropOpenStream(p *ext.Pull, out *ext.Push, handles []uint32, hi
 	var st *streamState
 	var initLen int
 	if mode&streamWriteMode != 0 && isStreamWritable(parent) {
-		if parent.kind == kindMessage && s.denyMessageWrite(out, ropOpenStream, ohindex, parent.store, parent.folderID, parent.messageID, mapi.FrightsEditAny, mapi.FrightsEditOwned) {
+		if !s.authorizeStreamWrite(out, parent, tag, ohindex) {
 			return true
 		}
 		initData := s.writeStreamInitial(parent, tag)
@@ -187,9 +209,26 @@ func (s *Session) ropOpenStream(p *ext.Pull, out *ext.Push, handles []uint32, hi
 // written: a created attachment buffers into its pending bag, and a message being
 // composed or edited (or an embedded message being composed) buffers into its
 // property bag. A read-only opened attachment has no write buffer.
+func (s *Session) authorizeStreamWrite(out *ext.Push, parent *object, tag mapi.PropTag, ohindex uint8) bool {
+	switch parent.kind {
+	case kindMessage:
+		return !s.denyMessageWrite(out, ropOpenStream, ohindex, parent.store, parent.folderID, parent.messageID, mapi.FrightsEditAny, mapi.FrightsEditOwned)
+	case kindFolder:
+		return !s.denyWrite(out, ropOpenStream, ohindex, parent.store, parent.folderID, mapi.FrightsOwner)
+	case kindLogon:
+		if _, delegate := s.delegateCallers[parent.store]; parent.store == nil || parent.store.IsPublic() || delegate || isProtectedStoreProp(tag) {
+			writeErr(out, ropOpenStream, ohindex, ecAccessDenied)
+			return false
+		}
+		return true
+	default:
+		return true
+	}
+}
+
 func isStreamWritable(o *object) bool {
 	switch o.kind {
-	case kindAttachWrite, kindMessage, kindNewMessage, kindEmbedded:
+	case kindAttachWrite, kindMessage, kindNewMessage, kindEmbedded, kindFolder, kindLogon:
 		return true
 	}
 	return false
@@ -200,28 +239,36 @@ func isStreamWritable(o *object) bool {
 // and, for an opened message, falling back to the persisted value. An absent
 // property seeds an empty stream.
 func (s *Session) writeStreamInitial(parent *object, tag mapi.PropTag) []byte {
-	switch parent.kind {
-	case kindAttachWrite:
-		if v, ok := parent.attachW.pending.Get(tag); ok {
-			return streamBytes(tag.Type(), v)
-		}
-	case kindMessage:
-		if v, ok := parent.pendingProps.Get(tag); ok {
-			return streamBytes(tag.Type(), v)
-		}
+	if raw, ok := pendingStreamBytes(parent, tag); ok {
+		return raw
+	}
+	if parent.kind == kindMessage || parent.kind == kindFolder || parent.kind == kindLogon {
 		if data, err := s.streamData(parent, tag); err == nil {
 			return data
 		}
-	case kindNewMessage:
-		if v, ok := parent.newMsg.props.Get(tag); ok {
-			return streamBytes(tag.Type(), v)
-		}
-	case kindEmbedded:
-		if v, ok := parent.embedded.msg.Props.Get(tag); ok {
-			return streamBytes(tag.Type(), v)
-		}
 	}
 	return nil
+}
+
+func pendingStreamBytes(parent *object, tag mapi.PropTag) ([]byte, bool) {
+	var bag mapi.PropertyValues
+	switch parent.kind {
+	case kindAttachWrite:
+		bag = parent.attachW.pending
+	case kindMessage:
+		bag = parent.pendingProps
+	case kindNewMessage:
+		bag = parent.newMsg.props
+	case kindEmbedded:
+		bag = parent.embedded.msg.Props
+	default:
+		return nil, false
+	}
+	v, ok := bag.Get(tag)
+	if !ok {
+		return nil, false
+	}
+	return streamBytes(tag.Type(), v), true
 }
 
 // ropReadStream handles RopReadStream ([MS-OXCPRPT] 2.2.2.16): it returns the
@@ -359,6 +406,10 @@ func (s *Session) commitStream(st *streamState) bool {
 		buf.parent.newMsg.props.Set(buf.tag, val)
 	case kindEmbedded:
 		buf.parent.embedded.msg.Props.Set(buf.tag, val)
+	case kindFolder:
+		return buf.parent.store != nil && buf.parent.store.SetFolderProperties(buf.parent.folderID, mapi.PropertyValues{{Tag: buf.tag, Value: val}}) == nil
+	case kindLogon:
+		return !isProtectedStoreProp(buf.tag) && buf.parent.store != nil && buf.parent.store.SetStoreProperties(mapi.PropertyValues{{Tag: buf.tag, Value: val}}) == nil
 	default:
 		return false
 	}

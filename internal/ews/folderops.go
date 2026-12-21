@@ -215,6 +215,9 @@ func createSearchFolder(st *objectstore.Store, parentFID int64, f newFolderXML) 
 			}
 			return folderError(searchCriteriaCode(err))
 		}
+		if err := st.SyncSearchFolderDefinition(fid); err != nil {
+			return folderError("ErrorInternalServerError")
+		}
 	}
 	return createdFolder(oxews.FolderInput{FolderID: fid, DisplayName: f.DisplayName, Search: true})
 }
@@ -353,6 +356,11 @@ func deleteOneFolder(cache *storeCache, sess *session, ref refID) folderResponse
 	if accessErr := checkDeleteFolderAccess(st, sess, mb, isOwn, fid); accessErr != "" {
 		return folderError(accessErr)
 	}
+	if isSearch, sErr := st.IsSearchFolder(fid); sErr == nil && isSearch {
+		if dErr := st.DeleteSearchFolderDefinition(fid); dErr != nil {
+			return folderError("ErrorInternalServerError")
+		}
+	}
 	if err := st.DeleteFolder(fid); err != nil {
 		return folderError("ErrorItemNotFound")
 	}
@@ -448,6 +456,9 @@ func (s *Server) updateOneFolder(cache *storeCache, sess *session, ch folderChan
 	if msg, ok := applyPublicOrOwnRename(st, fid, isPublic, newName); !ok {
 		return msg
 	}
+	if err := syncRenamedSearchFolder(st, fid, isPublic, newName); err != nil {
+		return folderError("ErrorInternalServerError")
+	}
 	if permSet != nil {
 		if msg, ok := s.applyPermissionSet(st, sess.user, fid, isPublic, permSet); !ok {
 			return msg
@@ -457,6 +468,17 @@ func (s *Server) updateOneFolder(cache *storeCache, sess *session, ch folderChan
 		return msg
 	}
 	return folderOKFor(fid, targets[0].mailbox)
+}
+
+func syncRenamedSearchFolder(st *objectstore.Store, fid int64, isPublic bool, newName string) error {
+	if newName == "" || isPublic {
+		return nil
+	}
+	isSearch, err := st.IsSearchFolder(fid)
+	if err != nil || !isSearch {
+		return nil
+	}
+	return st.SyncSearchFolderDefinition(fid)
 }
 
 func openFolderForUpdate(cache *storeCache, sess *session, target folderTarget) (*objectstore.Store, bool, string) {

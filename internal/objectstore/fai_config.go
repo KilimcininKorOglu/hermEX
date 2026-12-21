@@ -71,15 +71,16 @@ func faiStreamBytes(props mapi.PropertyValues, tag mapi.PropTag) []byte {
 
 // PutFAIConfig creates or updates the named IPM.Configuration.* FAI message in fid.
 func (s *Store) PutFAIConfig(fid int64, class string, cfg FAIConfig) error {
-	props := buildFAIConfigProps(cfg)
+	props, deletes := buildFAIConfigProps(cfg)
 	id, found, err := s.FindAssociatedByClass(fid, class)
 	if err != nil {
 		return err
 	}
 	if found && id != 0 {
-		return s.SetMessageProperties(id, props)
+		return s.ModifyMessageProperties(id, props, deletes...)
 	}
 	props.Set(mapi.PrMessageClass, class)
+	props.Set(mapi.PrSubject, class)
 	props.Set(mapi.PrAssociated, true)
 	createdID, err := s.CreateMessage(fid, &oxcmail.Message{Props: props})
 	if err != nil {
@@ -91,24 +92,24 @@ func (s *Store) PutFAIConfig(fid int64, class string, cfg FAIConfig) error {
 	return nil
 }
 
-func buildFAIConfigProps(cfg FAIConfig) mapi.PropertyValues {
+func buildFAIConfigProps(cfg FAIConfig) (mapi.PropertyValues, []mapi.PropTag) {
 	var dt uint32
-	if cfg.HasBinary || len(cfg.BinaryRaw) > 0 {
-		dt |= mapi.RoamingDatatypeBinary
-	}
-	if cfg.HasXML || len(cfg.XMLRaw) > 0 {
-		dt |= mapi.RoamingDatatypeXML
-	}
-	if cfg.HasDict || len(cfg.DictRaw) > 0 {
-		dt |= mapi.RoamingDatatypeDict
-	}
 	var props mapi.PropertyValues
+	var deletes []mapi.PropTag
+	applyFAIStream := func(active bool, bit uint32, tag mapi.PropTag, raw []byte) {
+		if active || len(raw) > 0 {
+			dt |= bit
+			props.Set(tag, ensureBytes(raw))
+			return
+		}
+		deletes = append(deletes, tag)
+	}
+	applyFAIStream(cfg.HasBinary, mapi.RoamingDatatypeBinary, mapi.PrRoamingBinary, cfg.BinaryRaw)
+	applyFAIStream(cfg.HasXML, mapi.RoamingDatatypeXML, mapi.PrRoamingXmlStream, cfg.XMLRaw)
+	applyFAIStream(cfg.HasDict, mapi.RoamingDatatypeDict, mapi.PrRoamingDictionary, cfg.DictRaw)
 	// #nosec G115 -- RoamingDatatypes uses only bits 0x1|0x2|0x4
 	props.Set(mapi.PrRoamingDatatypes, int32(dt))
-	props.Set(mapi.PrRoamingDictionary, ensureBytes(cfg.DictRaw))
-	props.Set(mapi.PrRoamingXmlStream, ensureBytes(cfg.XMLRaw))
-	props.Set(mapi.PrRoamingBinary, ensureBytes(cfg.BinaryRaw))
-	return props
+	return props, deletes
 }
 
 func ensureBytes(b []byte) []byte {

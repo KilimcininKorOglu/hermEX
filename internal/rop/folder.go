@@ -35,6 +35,7 @@ type tableState struct {
 	kind          tableKind
 	folderID      int64        // tableContents / tableHierarchy: the folder the table was opened on
 	softDeleted   bool         // tableContents: the table shows the folder's Recoverable Items side
+	associated    bool         // tableContents: the table shows the folder's FAI (associated) items
 	notify        bool         // emit a table notification when the folder moves; cleared by NoNotifications
 	signal        *tableSignal // the folder's change baseline the next poll diffs against; nil until seeded
 	columns       []mapi.PropTag
@@ -283,6 +284,10 @@ func (s *Session) ropOpenFolder(p *ext.Pull, out *ext.Push, handles []uint32, hi
 	return true
 }
 
+// tableFlagAssociated is the RopGetContentsTable TableFlags bit ([MS-OXCFOLD]
+// 2.2.1.14.1) that requests the folder's associated (FAI) items.
+const tableFlagAssociated uint8 = 0x02
+
 // tableFlagSoftDeletes is the RopGetContentsTable TableFlags bit ([MS-OXCFOLD]
 // 2.2.1.14.1) that asks for the Recoverable Items dumpster (soft-deleted items)
 // instead of live mail. The server ANDs the raw wire byte with it directly.
@@ -295,9 +300,15 @@ const tableFlagSoftDeletes uint8 = 0x20
 const tableFlagNoNotifications uint8 = 0x10
 
 // contentsTableIDs lists the messages a contents table of folder shows: the
-// soft-deleted ones when asked for, the messages a search folder finds, and the
-// folder's own messages otherwise.
-func (s *Session) contentsTableIDs(folder *object, softDeleted bool) ([]int64, error) {
+// associated (FAI) items when requested, the soft-deleted ones when asked for,
+// the messages a search folder finds, and the folder's own messages otherwise.
+func (s *Session) contentsTableIDs(folder *object, softDeleted, associated bool) ([]int64, error) {
+	if associated {
+		if softDeleted {
+			return folder.store.ListSoftDeletedAssociatedIDs(folder.folderID)
+		}
+		return folder.store.ListAssociatedIDs(folder.folderID)
+	}
 	if softDeleted {
 		return folder.store.ListSoftDeletedIDs(folder.folderID)
 	}
@@ -399,7 +410,8 @@ func (s *Session) ropGetContentsTable(p *ext.Pull, out *ext.Push, handles []uint
 	// RopQueryRows serves it, so the index row's subject, sender and preview would
 	// be built for every message in the folder and never read.
 	softDeleted := tableFlags&tableFlagSoftDeletes != 0
-	ids, err := s.contentsTableIDs(folder, softDeleted)
+	associated := tableFlags&tableFlagAssociated != 0
+	ids, err := s.contentsTableIDs(folder, softDeleted, associated)
 	if err != nil {
 		s.writeStoreErr(out, ropGetContentsTable, ohindex, err)
 		return true
@@ -408,6 +420,7 @@ func (s *Session) ropGetContentsTable(p *ext.Pull, out *ext.Push, handles []uint
 		kind:          tableContents,
 		folderID:      folder.folderID,
 		softDeleted:   softDeleted,
+		associated:    associated,
 		notify:        tableFlags&tableFlagNoNotifications == 0,
 		messageIDs:    ids,
 		publicReadSet: s.publicReadFlagSet(folder.store),

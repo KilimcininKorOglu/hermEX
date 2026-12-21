@@ -575,6 +575,9 @@ func restrictFolders(st *objectstore.Store, folders []objectstore.FolderInfo, r 
 // search folders are read from the store. A search folder has no subfolders, so
 // a deep and a shallow traversal find the same folders.
 func finderChildren(st *objectstore.Store) ([]objectstore.FolderInfo, string) {
+	if err := st.MaterializeSearchFolderDefinitions(); err != nil {
+		return nil, "ErrorInternalServerError"
+	}
 	found, err := st.SearchFolderChildren(int64(mapi.PrivateFIDFinder))
 	if err != nil {
 		return nil, "ErrorInternalServerError"
