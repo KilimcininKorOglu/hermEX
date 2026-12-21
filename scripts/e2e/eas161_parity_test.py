@@ -241,6 +241,7 @@ class EASClient:
         self.user = user
         self.password = password
         self.device_id = device_id
+        self.policy_key = "0"
         self.ctx = ssl._create_unverified_context() if insecure else ssl.create_default_context()
 
     def post(self, cmd: str, body: bytes, proto: str = "16.1", extra_query: str = "") -> tuple[int, bytes]:
@@ -257,6 +258,7 @@ class EASClient:
                 "Authorization": f"Basic {auth}",
                 "Content-Type": "application/vnd.ms-sync.wbxml",
                 "MS-ASProtocolVersion": proto,
+                "X-MS-PolicyKey": self.policy_key,
             },
         )
         try:
@@ -264,6 +266,20 @@ class EASClient:
                 return resp.status, resp.read()
         except urllib.error.HTTPError as exc:
             return exc.code, exc.read()
+
+    def provision(self) -> None:
+        p1 = Node((14, 0x05), children=[Node((14, 0x06), children=[Node((14, 0x07), children=[Node((14, 0x08), text="MS-EAS-Provisioning-WBXML")])])])
+        resp1 = self.call_wbxml("Provision", p1)
+        keys1 = resp1.find_all((14, 0x09))
+        temp_key = keys1[0].text if keys1 else "0"
+        p2 = Node((14, 0x05), children=[Node((14, 0x06), children=[Node((14, 0x07), children=[
+            Node((14, 0x08), text="MS-EAS-Provisioning-WBXML"),
+            Node((14, 0x09), text=temp_key),
+            Node((14, 0x0B), text="1"),
+        ])])])
+        resp2 = self.call_wbxml("Provision", p2)
+        keys2 = resp2.find_all((14, 0x09))
+        self.policy_key = keys2[0].text if keys2 else temp_key
 
     def call_wbxml(self, cmd: str, node: Node, proto: str = "16.1") -> Node:
         code, raw = self.post(cmd, marshal_wbxml(node), proto=proto)
@@ -325,7 +341,8 @@ def main() -> int:
         print("missing --user/--password/--forwardee (or HERMEX_E2E_* env vars)", file=sys.stderr)
         return 2
 
-    client = EASClient(args.base_url, args.user, args.password, f"eas161-{uuid.uuid4().hex[:8]}", args.insecure)
+    client = EASClient(args.base_url, args.user, args.password, f"eas161{uuid.uuid4().hex[:8]}", args.insecure)
+    client.provision()
     passed = 0
     failed = 0
 
@@ -493,7 +510,8 @@ def main() -> int:
         if sent_id:
             delete_mail_matching(client, sent_id, f"EAS161 Meeting {tag}")
         if args.forwardee_password:
-            fwd_client = EASClient(args.base_url, args.forwardee, args.forwardee_password, f"eas161-fwd-{uuid.uuid4().hex[:8]}", args.insecure)
+            fwd_client = EASClient(args.base_url, args.forwardee, args.forwardee_password, f"eas161fwd{uuid.uuid4().hex[:8]}", args.insecure)
+            fwd_client.provision()
             fwd_folders = folder_map(fwd_client)
             delete_mail_matching(fwd_client, fwd_folders.get("2", ""), f"EAS161 Meeting {tag}")
 
