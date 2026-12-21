@@ -981,6 +981,8 @@ export interface BusyInterval {
   end: string // RFC3339 UTC
   status?: number
   busyType?: 'free' | 'tentative' | 'busy' | 'oof' | string
+  subject?: string
+  location?: string
 }
 
 export interface WorkingHoursInfo {
@@ -993,6 +995,7 @@ export interface WorkingHoursInfo {
 export interface UserFreeBusy {
   user: string
   status?: 'ok' | 'denied' | 'not_found' | 'error' | string
+  federated?: boolean
   busy: BusyInterval[]
   workingHours?: WorkingHoursInfo
 }

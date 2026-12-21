@@ -21,6 +21,8 @@ import (
 	"hermex/internal/cluster"
 	"hermex/internal/config"
 	"hermex/internal/directory"
+	"hermex/internal/ews"
+	"hermex/internal/federation"
 	"hermex/internal/health"
 	"hermex/internal/httplimit"
 	"hermex/internal/ldapauth"
@@ -81,6 +83,10 @@ func main() {
 	srv.IRM = dir
 	srv.KeySecret = cfg.KeyWrapSecret()
 	srv.SetBridge(bridge)
+	fed := federation.NewService(dir, dir, ews.FederationCalendarReader)
+	fed.Bridge = bridge
+	fed.Logger = logger
+	srv.SetFederation(fed)
 	// Failed-login throttle: an account that piles up failed logins is locked
 	// out for the window the operator configured, so a client cannot guess
 	// passwords unbounded (nor keep the daemon busy hashing them).

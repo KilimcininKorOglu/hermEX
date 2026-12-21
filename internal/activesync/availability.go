@@ -8,6 +8,7 @@ import (
 
 	"hermex/internal/directory"
 	"hermex/internal/ews"
+	"hermex/internal/federation"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 	"hermex/internal/podbridge"
@@ -77,6 +78,10 @@ func parseAvailability(options *wbxml.Node) availabilityWindow {
 }
 
 func availabilityNodeWithBridge(bridge *podbridge.Client, e directory.GALEntry, win availabilityWindow, sess *session) *wbxml.Node {
+	return availabilityNodeWithFed(bridge, nil, e, win, sess)
+}
+
+func availabilityNodeWithFed(bridge *podbridge.Client, fed *federation.Service, e directory.GALEntry, win availabilityWindow, sess *session) *wbxml.Node {
 	var (
 		mfb string
 		ok  bool
@@ -90,12 +95,41 @@ func availabilityNodeWithBridge(bridge *podbridge.Client, e directory.GALEntry, 
 	} else {
 		mfb, ok = mergedFreeBusy(e, win, sess)
 	}
+	if !ok && fed != nil {
+		mfb, ok = federatedMergedFreeBusy(fed, e.Address, win, sess)
+	}
 	if !ok {
 		return wbxml.Elem(wbxml.RRAvailability, wbxml.Str(wbxml.RRStatus, strconv.Itoa(availStatusNoData)))
 	}
 	return wbxml.Elem(wbxml.RRAvailability,
 		wbxml.Str(wbxml.RRStatus, strconv.Itoa(availStatusSuccess)),
 		wbxml.Str(wbxml.RRMergedFreeBusy, mfb))
+}
+
+func federatedMergedFreeBusy(fed *federation.Service, addr string, win availabilityWindow, sess *session) (string, bool) {
+	if fed == nil || addr == "" {
+		return "", false
+	}
+	res := fed.QueryOutbound(context.Background(), federation.QueryRequest{
+		Caller:   sess.user,
+		Target:   addr,
+		Start:    win.start,
+		End:      win.end,
+		Protocol: "activesync",
+	})
+	if !res.Allowed {
+		return "", false
+	}
+	events := make([]ews.CalendarEvent, 0, len(res.Events))
+	for _, ev := range res.Events {
+		events = append(events, ews.CalendarEvent{
+			StartTime: ev.StartTime,
+			EndTime:   ev.EndTime,
+			BusyType:  ev.BusyType,
+			Status:    ev.Status,
+		})
+	}
+	return quantizeFreeBusy(win.start, win.end, events), true
 }
 
 func remoteMergedFreeBusy(bridge *podbridge.Client, nodeID int, e directory.GALEntry, win availabilityWindow, sess *session) (string, bool) {

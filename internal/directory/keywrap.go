@@ -73,6 +73,10 @@ const (
 	wrapSMIMEESTClientKey       = "smime-est-client-key"
 	wrapSMIMESCEPChallenge      = "smime-scep-challenge-password"
 	wrapSMIMEPendingPrivKey     = "smime-pending-private-key"
+	wrapFederationEd25519Priv   = "federation-ed25519-private-key"
+	wrapFederationSecret        = "federation-shared-secret"
+	wrapFederationPrevSecret    = "federation-prev-shared-secret"
+	wrapFederationEWSCred       = "federation-ews-credential"
 )
 
 // SetKeySecret installs the at-rest wrapping secret for the private keys this

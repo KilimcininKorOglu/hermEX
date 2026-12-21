@@ -11,6 +11,7 @@ import (
 
 	"hermex/internal/authlimit"
 	"hermex/internal/directory"
+	"hermex/internal/federation"
 	"hermex/internal/logging"
 	"hermex/internal/mailprivacy"
 	"hermex/internal/mapi"
@@ -92,6 +93,12 @@ type Server struct {
 	SMIMECipher   func() string
 	smimeLife     SMIMELifecycleDirectory
 	expGrants     ExpiringGrantsStore
+	Federation    *federation.Service
+}
+
+// SetFederation wires the cross-organization Free/Busy federation engine.
+func (s *Server) SetFederation(f *federation.Service) {
+	s.Federation = f
 }
 
 // SetOAuthServer wires the built-in OAuth2 Authorization Server and Bearer verifier.

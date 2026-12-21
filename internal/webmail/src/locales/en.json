@@ -1574,6 +1574,7 @@
       "addAttendeesHint": "Add attendees or rooms to view everyone's timeline and find an open time slot.",
       "outsideWorkHours": "Outside working hours",
       "noData": "No data",
+      "federated": "Federated",
       "suggestedTimes": "Suggested times",
       "scheduleSelected": "Create event at selected time"
     },

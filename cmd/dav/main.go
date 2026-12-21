@@ -21,6 +21,8 @@ import (
 	"hermex/internal/dav"
 	"hermex/internal/directory"
 	"hermex/internal/dkimsign"
+	"hermex/internal/ews"
+	"hermex/internal/federation"
 	"hermex/internal/health"
 	"hermex/internal/httplimit"
 	"hermex/internal/ldapauth"
@@ -94,6 +96,10 @@ func main() {
 	sendas.EnableClusterBridge(bridge)
 	mta.EnablePodBridge(bridge)
 	srv.SetBridge(bridge)
+	fed := federation.NewService(dir, dir, ews.FederationCalendarReader)
+	fed.Bridge = bridge
+	fed.Logger = logger
+	srv.SetFederation(fed)
 	// A meeting message this daemon delivers to a local mailbox gets the same
 	// delivery-time processing the MTA applies.
 	meeting.InstallDeliveryHooks(logger)

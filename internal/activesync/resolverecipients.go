@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 
 	"hermex/internal/directory"
+	"hermex/internal/federation"
 	"hermex/internal/objectstore"
 	"hermex/internal/podbridge"
 	"hermex/internal/wbxml"
@@ -80,7 +81,7 @@ func (s *Server) handleResolveRecipients(w http.ResponseWriter, r *http.Request,
 	pictures := 0
 	fail := func(stage string, err error) { s.logDirectoryFail("resolve."+stage+".fail", sess, err) }
 	for _, to := range tos {
-		node, err := resolveOneRecipientWithBridge(s.Bridge, gal, to, opt, win, sess, &pictures, fail)
+		node, err := resolveOneRecipientWithFed(s.Bridge, s.Federation, gal, to, opt, win, sess, &pictures, fail)
 		if err != nil {
 			// A directory failure is a server error, never an unknown recipient.
 			s.logResolveFail(sess, err)
@@ -174,20 +175,43 @@ type resolvedRecipient struct {
 // The mailbox reads behind a contact match and a picture fail open, because the
 // address-book half has already answered; fail records each such failure, so a
 // store that cannot be read does not look like an empty one.
-func resolveOneRecipientWithBridge(bridge *podbridge.Client, gal directory.GAL, to string, opt pictureOpts, win availabilityWindow, sess *session, pictures *int, fail storeFail) (*wbxml.Node, error) {
+func resolveOneRecipientWithFed(bridge *podbridge.Client, fed *federation.Service, gal directory.GAL, to string, opt pictureOpts, win availabilityWindow, sess *session, pictures *int, fail storeFail) (*wbxml.Node, error) {
 	resp := []*wbxml.Node{wbxml.Str(wbxml.RRTo, to)}
 
 	matches, total, err := resolveEntries(gal, to, sess, fail, opt.maxAmbiguous)
 	if err != nil {
 		return nil, err
 	}
+	if total == 0 && win.ok && fed != nil && strings.Contains(to, "@") {
+		if mfb, ok := federatedMergedFreeBusy(fed, strings.TrimSpace(to), win, sess); ok {
+			return federatedRecipientResponse(to, mfb), nil
+		}
+	}
 	resp = append(resp,
 		wbxml.Str(wbxml.RRStatus, strconv.Itoa(resolutionStatus(len(matches), total))),
 		wbxml.Str(wbxml.RRRecipientCount, strconv.Itoa(total)))
 	for _, m := range matches {
-		resp = append(resp, recipientNodeWithBridge(bridge, m, opt, win, sess, pictures, fail))
+		resp = append(resp, recipientNodeWithFed(bridge, fed, m, opt, win, sess, pictures, fail))
 	}
 	return wbxml.Elem(wbxml.RRResponse, resp...), nil
+}
+
+func federatedRecipientResponse(to, mfb string) *wbxml.Node {
+	addr := strings.TrimSpace(to)
+	rec := wbxml.Elem(wbxml.RRRecipient,
+		wbxml.Str(wbxml.RRType, "1"),
+		wbxml.Str(wbxml.RRDisplayName, addr),
+		wbxml.Str(wbxml.RREmailAddress, addr),
+		wbxml.Elem(wbxml.RRAvailability,
+			wbxml.Str(wbxml.RRStatus, strconv.Itoa(availStatusSuccess)),
+			wbxml.Str(wbxml.RRMergedFreeBusy, mfb)),
+	)
+	return wbxml.Elem(wbxml.RRResponse,
+		wbxml.Str(wbxml.RRTo, to),
+		wbxml.Str(wbxml.RRStatus, strconv.Itoa(rrResolved)),
+		wbxml.Str(wbxml.RRRecipientCount, "1"),
+		rec,
+	)
 }
 
 // resolutionStatus is a query's Response Status ([MS-ASCMD] 2.2.3.177.12) from
@@ -309,7 +333,7 @@ func ownContacts(mailbox, query string, limit int, fail storeFail) []objectstore
 
 // recipientNode builds one Recipient: its type, name and address, plus the
 // free/busy and picture the client asked for.
-func recipientNodeWithBridge(bridge *podbridge.Client, m resolvedRecipient, opt pictureOpts, win availabilityWindow, sess *session, pictures *int, fail storeFail) *wbxml.Node {
+func recipientNodeWithFed(bridge *podbridge.Client, fed *federation.Service, m resolvedRecipient, opt pictureOpts, win availabilityWindow, sess *session, pictures *int, fail storeFail) *wbxml.Node {
 	// [MS-ASCMD] 2.2.3.186.5: Type is 1 for a GAL entry and 2 for a contact entry.
 	kind := "1"
 	if m.contact {
@@ -322,8 +346,8 @@ func recipientNodeWithBridge(bridge *podbridge.Client, m resolvedRecipient, opt 
 	}
 	if win.ok {
 		// A contact carries no StorePath, so availabilityNode reports no data for
-		// it, which is the truth: a saved contact has no calendar here to read.
-		rc = append(rc, availabilityNodeWithBridge(bridge, m.entry, win, sess))
+		// it, unless federation resolves an external partner calendar.
+		rc = append(rc, availabilityNodeWithFed(bridge, fed, m.entry, win, sess))
 	}
 	if opt.want {
 		rc = append(rc, pictureNodeWithBridge(bridge, m, opt, sess, pictures, fail))

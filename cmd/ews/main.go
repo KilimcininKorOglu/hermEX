@@ -20,6 +20,7 @@ import (
 	"hermex/internal/config"
 	"hermex/internal/directory"
 	"hermex/internal/ews"
+	"hermex/internal/federation"
 	"hermex/internal/health"
 	"hermex/internal/httplimit"
 	"hermex/internal/ldapauth"
@@ -90,6 +91,10 @@ func main() {
 	pub.SetBridge(podbridge.NewPublicFolderBridge(bridge))
 	srv.Pub = pub // per-domain public folders rooted at HomedirFor
 	srv.SetBridge(bridge)
+	fed := federation.NewService(dir, dir, ews.FederationCalendarReader)
+	fed.Bridge = bridge
+	fed.Logger = logger
+	srv.SetFederation(fed)
 	srv.Paths = cfg
 	srv.OAB = oab.New(cfg.OABDir(), dir, logger)
 	spool := openSpool(cfg)

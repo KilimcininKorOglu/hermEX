@@ -13,6 +13,7 @@ import (
 
 	"hermex/internal/directory"
 	"hermex/internal/ews"
+	"hermex/internal/federation"
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
@@ -86,6 +87,7 @@ const freeBusyPerms = mapi.FrightsFreeBusySimple | mapi.FrightsFreeBusyDetailed 
 type freeBusyJSON struct {
 	User         string         `json:"user"`
 	Status       string         `json:"status"`
+	Federated    bool           `json:"federated,omitempty"`
 	Busy         []busyJSON     `json:"busy"`
 	WorkingHours *workHoursJSON `json:"workingHours,omitempty"`
 }
@@ -95,6 +97,8 @@ type busyJSON struct {
 	End      string `json:"end"`
 	Status   int32  `json:"status"`
 	BusyType string `json:"busyType"`
+	Subject  string `json:"subject,omitempty"`
+	Location string `json:"location,omitempty"`
 }
 
 type workHoursJSON struct {
@@ -119,10 +123,11 @@ func (s *Server) handleFreeBusy(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]freeBusyJSON, 0, len(users))
 	for _, email := range users {
-		busy, wh, status := s.busyAndWorkHoursFor(c, email, start, end)
+		busy, wh, status, federated := s.busyWorkHoursAndFed(c, email, start, end)
 		out = append(out, freeBusyJSON{
 			User:         email,
 			Status:       status,
+			Federated:    federated,
 			Busy:         busy,
 			WorkingHours: wh,
 		})
@@ -156,18 +161,74 @@ func (s *Server) busyFor(c sessionClaims, email string, start, end time.Time) []
 }
 
 func (s *Server) busyAndWorkHoursFor(c sessionClaims, email string, start, end time.Time) ([]busyJSON, *workHoursJSON, string) {
+	busy, wh, status, fed := s.busyWorkHoursAndFed(c, email, start, end)
+	if fed {
+		return busy, wh, status
+	}
+	return busy, wh, status
+}
+
+func (s *Server) busyWorkHoursAndFed(c sessionClaims, email string, start, end time.Time) ([]busyJSON, *workHoursJSON, string, bool) {
 	targetPath, ok := s.accounts.Resolve(email)
 	if !ok {
-		return []busyJSON{}, nil, "not_found"
+		return s.federatedBusyFor(c.Email, email, start, end, "not_found")
 	}
 	if reach, err := directory.MayReach(s.accounts, c.Email, email); err != nil || !reach {
-		return []busyJSON{}, nil, "denied"
+		if err != nil {
+			return []busyJSON{}, nil, "denied", false
+		}
+		return s.federatedBusyFor(c.Email, email, start, end, "denied")
 	}
 	owner := strings.EqualFold(email, c.Email) || targetPath == c.Mailbox
 	if nodeID, remote := s.remoteUserNode(email); remote {
-		return s.remoteBusyFor(nodeID, c.Email, email, start, end, owner)
+		busy, wh, st := s.remoteBusyFor(nodeID, c.Email, email, start, end, owner)
+		return busy, wh, st, false
 	}
-	return localBusyFor(s.accounts, c.Email, email, targetPath, start, end, owner)
+	busy, wh, st := localBusyFor(s.accounts, c.Email, email, targetPath, start, end, owner)
+	return busy, wh, st, false
+}
+
+func (s *Server) federatedBusyFor(caller, email string, start, end time.Time, fallback string) ([]busyJSON, *workHoursJSON, string, bool) {
+	if s.Federation == nil {
+		return []busyJSON{}, nil, fallback, false
+	}
+	res := s.Federation.QueryOutbound(context.Background(), federation.QueryRequest{
+		Caller:   caller,
+		Target:   email,
+		Start:    start,
+		End:      end,
+		Protocol: "webmail",
+	})
+	if !res.Allowed {
+		return []busyJSON{}, nil, fallback, false
+	}
+	busy := make([]busyJSON, 0, len(res.Events))
+	for _, ev := range res.Events {
+		if !mapi.BusyStatusOccupies(ev.Status) {
+			continue
+		}
+		item := busyJSON{
+			Start:    ev.StartTime,
+			End:      ev.EndTime,
+			Status:   ev.Status,
+			BusyType: busyTypeSlug(ev.Status, ev.BusyType),
+		}
+		if res.DetailLevel == federation.DetailLimitedDetails && !ev.IsPrivate {
+			item.Subject = ev.Subject
+			item.Location = ev.Location
+		}
+		busy = append(busy, item)
+	}
+	var wh *workHoursJSON
+	if res.WorkingHours != nil {
+		wh = &workHoursJSON{
+			Timezone:    res.WorkingHours.Timezone,
+			StartMinute: res.WorkingHours.StartMinute,
+			EndMinute:   res.WorkingHours.EndMinute,
+			WorkDays:    slices.Clone(res.WorkingHours.WorkDays),
+		}
+	}
+	return busy, wh, "ok", true
 }
 
 func localBusyFor(accounts directory.Accounts, caller, email, targetPath string, start, end time.Time, owner bool) ([]busyJSON, *workHoursJSON, string) {

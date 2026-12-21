@@ -1574,6 +1574,7 @@
       "addAttendeesHint": "Herkesin zaman çizelgesini görmek ve uygun zaman bulmak için katılımcı veya oda ekleyin.",
       "outsideWorkHours": "Çalışma saati dışı",
       "noData": "Veri yok",
+      "federated": "Federe",
       "suggestedTimes": "Önerilen zamanlar",
       "scheduleSelected": "Seçilen saatte etkinlik oluştur"
     },

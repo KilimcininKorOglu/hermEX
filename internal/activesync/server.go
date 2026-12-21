@@ -17,6 +17,7 @@ import (
 	"hermex/internal/authlimit"
 	"hermex/internal/directory"
 	"hermex/internal/easpolicy"
+	"hermex/internal/federation"
 	"hermex/internal/logging"
 	"hermex/internal/notify"
 	"hermex/internal/objectstore"
@@ -27,19 +28,20 @@ import (
 
 // Server answers ActiveSync and Autodiscover requests for authenticated users.
 type Server struct {
-	auth      directory.Authenticator
-	accounts  directory.Accounts
-	hostname  string
-	Logger    *logging.Logger    // central activity log; nil disables logging
-	Limiter   *authlimit.Limiter // failed-login throttle keyed by account; nil disables it
-	Spool     *relay.Spool       // outbound relay queue; nil sends local-only
-	roots     *x509.CertPool     // S/MIME trust anchors for ValidateCert; nil = system roots
-	Sessions  SessionRecorder    // live-session telemetry sink; nil disables it
-	Bridge    *podbridge.Client  // cross-pod RPC client for remote availability and photos
-	IRM       IRMProvider        // optional global IRM settings and templates provider
-	KeySecret []byte             // optional key wrapping secret for persistent recovery passwords
-	waker     notify.Registrar   // push wake source; nil keeps Ping on its poll cadence only
-	pingHold  time.Duration      // unit tests only: how long a Ping is held instead of its heartbeat; zero holds the heartbeat
+	auth       directory.Authenticator
+	accounts   directory.Accounts
+	hostname   string
+	Logger     *logging.Logger     // central activity log; nil disables logging
+	Limiter    *authlimit.Limiter  // failed-login throttle keyed by account; nil disables it
+	Spool      *relay.Spool        // outbound relay queue; nil sends local-only
+	roots      *x509.CertPool      // S/MIME trust anchors for ValidateCert; nil = system roots
+	Sessions   SessionRecorder     // live-session telemetry sink; nil disables it
+	Bridge     *podbridge.Client   // cross-pod RPC client for remote availability and photos
+	Federation *federation.Service // cross-organization Free/Busy federation engine
+	IRM        IRMProvider         // optional global IRM settings and templates provider
+	KeySecret  []byte              // optional key wrapping secret for persistent recovery passwords
+	waker      notify.Registrar    // push wake source; nil keeps Ping on its poll cadence only
+	pingHold   time.Duration       // unit tests only: how long a Ping is held instead of its heartbeat; zero holds the heartbeat
 }
 
 // SetNotify wires the push wake source so a held Ping wakes the instant the
@@ -56,6 +58,11 @@ func (s *Server) SetNotify(c *notify.Consumer) {
 // SetBridge configures the cross-pod RPC client for remote availability and portrait reads.
 func (s *Server) SetBridge(b *podbridge.Client) {
 	s.Bridge = b
+}
+
+// SetFederation wires the cross-organization Free/Busy federation engine.
+func (s *Server) SetFederation(f *federation.Service) {
+	s.Federation = f
 }
 
 // NewServer builds an ActiveSync server backed by the directory for

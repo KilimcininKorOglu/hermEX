@@ -16,6 +16,7 @@ import (
 	"hermex/internal/authlimit"
 	"hermex/internal/directory"
 	"hermex/internal/ediscovery"
+	"hermex/internal/federation"
 	"hermex/internal/logging"
 	"hermex/internal/notify"
 	"hermex/internal/oab"
@@ -28,16 +29,17 @@ import (
 
 // Server answers EWS and Autodiscover requests for authenticated users.
 type Server struct {
-	auth     directory.Authenticator
-	accounts directory.Accounts
-	hostname string
-	Logger   *logging.Logger       // central activity log; nil disables logging
-	Limiter  *authlimit.Limiter    // failed-login throttle keyed by account; nil disables it
-	Spool    *relay.Spool          // outbound relay queue; nil sends local-only
-	Pub      *publicfolder.Service // per-domain public folders; nil disables them
-	OAB      *oab.Service          // Offline Address Book generator and cache; nil disables /oab/
-	Bridge   *podbridge.Client     // cross-pod RPC client for remote mailbox/public operations
-	Paths    ediscovery.Paths      // optional paths provider for eDiscovery public folders/artifacts
+	auth       directory.Authenticator
+	accounts   directory.Accounts
+	hostname   string
+	Logger     *logging.Logger       // central activity log; nil disables logging
+	Limiter    *authlimit.Limiter    // failed-login throttle keyed by account; nil disables it
+	Spool      *relay.Spool          // outbound relay queue; nil sends local-only
+	Pub        *publicfolder.Service // per-domain public folders; nil disables them
+	OAB        *oab.Service          // Offline Address Book generator and cache; nil disables /oab/
+	Bridge     *podbridge.Client     // cross-pod RPC client for remote mailbox/public operations
+	Paths      ediscovery.Paths      // optional paths provider for eDiscovery public folders/artifacts
+	Federation *federation.Service   // cross-organization Free/Busy federation engine
 
 	// Notification subscriptions (MS-OXWSNTIF). The registry is in-memory and
 	// process-local: Subscribe and GetEvents are separate HTTP requests that must
@@ -87,6 +89,11 @@ func (s *Server) SetNotify(c *notify.Consumer) {
 // SetBridge configures the cross-pod RPC client for remote mailbox/public lookups.
 func (s *Server) SetBridge(b *podbridge.Client) {
 	s.Bridge = b
+}
+
+// SetFederation wires the cross-organization Free/Busy federation engine.
+func (s *Server) SetFederation(f *federation.Service) {
+	s.Federation = f
 }
 
 func (s *Server) remoteUserNode(email string) (int, bool) {
@@ -142,6 +149,10 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 	switch path {
 	case "/ews/exchange.asmx":
 		s.serveEWS(w, r)
+	case "/ews/federation/freebusy":
+		s.Federation.HandleInboundHTTP(w, r)
+	case "/.well-known/hermex-federation":
+		s.Federation.HandleDiscoveryHTTP(w, r)
 	case "/autodiscover/autodiscover.xml":
 		s.serveAutodiscover(w, r)
 	case "/autodiscover/autodiscover.svc":

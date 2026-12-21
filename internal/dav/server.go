@@ -15,6 +15,7 @@ import (
 
 	"hermex/internal/authlimit"
 	"hermex/internal/directory"
+	"hermex/internal/federation"
 	"hermex/internal/logging"
 	"hermex/internal/notify"
 	"hermex/internal/objectstore"
@@ -36,6 +37,8 @@ type Server struct {
 	Limiter *authlimit.Limiter
 	// Bridge forwards cross-pod free/busy and shared-collection metadata RPCs.
 	Bridge *podbridge.Client
+	// Federation handles cross-organization Free/Busy availability queries.
+	Federation *federation.Service
 	// spool is the outbound relay queue scheduling-Outbox iTIP messages are handed to
 	// for external recipients (RFC 6638 §5). It is nil by default, then delivery is
 	// local-only and a remote recipient is reported as undeliverable, and set by the
@@ -75,6 +78,9 @@ func (s *Server) SetSpool(spool *relay.Spool) { s.spool = spool }
 
 // SetBridge configures the cross-pod RPC client for remote attendee free/busy and shared homes.
 func (s *Server) SetBridge(b *podbridge.Client) { s.Bridge = b }
+
+// SetFederation wires the cross-organization Free/Busy federation engine.
+func (s *Server) SetFederation(f *federation.Service) { s.Federation = f }
 
 func (s *Server) remoteUserNode(email string) (int, bool) {
 	if s == nil || s.Bridge == nil {

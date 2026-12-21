@@ -1,0 +1,119 @@
+{{define "federation.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "fedUi.title"}}</h1><p class="page-desc">{{t "fedUi.desc"}}</p></div></header>
+<div class="stack">
+{{if .Notice}}<p class="ok">{{t .Notice}}</p>{{end}}
+{{if .Error}}<p class="err">{{t .Error}}</p>{{end}}
+{{if .NewSecret}}<div class="card"><p>{{t "fedUi.secretOnce"}}</p><code>{{.NewSecret}}</code></div>{{end}}
+{{with .TestResult}}<div class="card"><p><strong>{{t "fedUi.testOutcome"}}:</strong> {{.Status}} ({{.DetailLevel}}) {{if .Reason}}<small>{{.Reason}}</small>{{end}}</p></div>{{end}}
+
+{{if .IsSysAdmin}}
+<section class="card">
+{{template "card-head" (dict "Icon" "settings" "Title" "fedUi.settingsTitle" "Desc" "fedUi.settingsDesc")}}
+<form class="form-grid" method="post" action="/admin/ui/federation/settings">
+<input type="hidden" name="_csrf" value="{{.CSRF}}">
+<label class="check"><input type="checkbox" name="enabled" value="1" {{if .Settings.Enabled}}checked{{end}}> {{t "fedUi.enabled"}}</label>
+<label class="check"><input type="checkbox" name="allow_internal" value="1" {{if .Settings.AllowInternal}}checked{{end}}> {{t "fedUi.allowInternal"}}</label>
+<label>{{t "fedUi.tokenTTL"}} <input type="number" name="token_ttl_seconds" min="15" max="600" value="{{.Settings.TokenTTLSeconds}}"></label>
+<label>{{t "fedUi.clockSkew"}} <input type="number" name="clock_skew_seconds" min="0" max="300" value="{{.Settings.ClockSkewSeconds}}"></label>
+<label>{{t "fedUi.maxWindowDays"}} <input type="number" name="max_window_days" min="1" max="180" value="{{.Settings.MaxWindowDays}}"></label>
+<div class="form-actions"><button type="submit">{{t "fedUi.saveSettings"}}</button></div>
+</form>
+<form method="post" action="/admin/ui/federation/rotate-key" class="inline">
+<input type="hidden" name="_csrf" value="{{.CSRF}}">
+<button type="submit" class="secondary">{{t "fedUi.rotateKey"}}</button>
+{{if .Settings.Ed25519KID}}<small>KID: <code>{{.Settings.Ed25519KID}}</code></small>{{end}}
+</form>
+</section>
+{{end}}
+
+{{if .CanWrite}}
+<section class="card">
+{{template "card-head" (dict "Icon" "plus" "Title" "fedUi.createTitle" "Desc" "fedUi.createDesc")}}
+<form class="form-grid" method="post" action="/admin/ui/federation/relationships">
+<input type="hidden" name="_csrf" value="{{.CSRF}}">
+<label>{{t "fedUi.name"}} <input type="text" name="name" required maxlength="128" placeholder="Partner Org"></label>
+<label>{{t "fedUi.sourceDomain"}}
+<select name="source_domain" required>
+{{range .Domains}}<option value="{{.Name}}">{{.Name}}</option>{{end}}
+</select></label>
+<label>{{t "fedUi.partnerDomain"}} <input type="text" name="partner_domain" required placeholder="partner.example"></label>
+<label>{{t "fedUi.targetType"}}
+<select name="target_type">
+<option value="local">local</option>
+<option value="hermex">hermex</option>
+<option value="exchange_ews">exchange_ews</option>
+</select></label>
+<label>{{t "fedUi.authMode"}}
+<select name="auth_mode">
+<option value="hmac">hmac</option>
+<option value="ed25519">ed25519</option>
+<option value="ews_bearer">ews_bearer</option>
+<option value="ews_basic">ews_basic</option>
+</select></label>
+<label>{{t "fedUi.outboundDetail"}}
+<select name="outbound_detail">
+<option value="availability_only">availability_only</option>
+<option value="limited_details">limited_details</option>
+<option value="none">none</option>
+</select></label>
+<label>{{t "fedUi.inboundDetail"}}
+<select name="inbound_detail">
+<option value="availability_only">availability_only</option>
+<option value="limited_details">limited_details</option>
+<option value="none">none</option>
+</select></label>
+<label>{{t "fedUi.targetEndpoint"}} <input type="url" name="target_endpoint" placeholder="https://mail.partner.example/ews/federation/freebusy"></label>
+<label>{{t "fedUi.sharedSecret"}} <input type="password" name="shared_secret" autocomplete="new-password"></label>
+<label>{{t "fedUi.partnerJWKS"}} <input type="url" name="partner_jwks_url" placeholder="https://mail.partner.example/.well-known/hermex-federation"></label>
+<label>{{t "fedUi.ewsUser"}} <input type="text" name="ews_auth_user"></label>
+<label>{{t "fedUi.ewsCred"}} <input type="password" name="ews_credential" autocomplete="new-password"></label>
+<label>{{t "fedUi.partnerPubKey"}} <textarea name="partner_public_key_pem" rows="2"></textarea></label>
+<label>{{t "fedUi.note"}} <input type="text" name="note" maxlength="512"></label>
+<label class="check"><input type="checkbox" name="enabled" value="1" checked> {{t "fedUi.enabled"}}</label>
+<div class="form-actions"><button type="submit">{{t "fedUi.addRel"}}</button></div>
+</form>
+</section>
+{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "globe" "Title" "fedUi.relsTitle" "Desc" "fedUi.relsDesc")}}
+{{if .Rels}}
+<div class="table-wrap"><table class="grid"><thead><tr>
+<th>{{t "fedUi.name"}}</th><th>{{t "fedUi.sourceDomain"}}</th><th>{{t "fedUi.partnerDomain"}}</th><th>{{t "fedUi.targetType"}}</th><th>{{t "fedUi.authMode"}}</th><th>{{t "fedUi.outboundDetail"}}</th><th>{{t "fedUi.inboundDetail"}}</th><th>{{t "fedUi.status"}}</th><th></th>
+</tr></thead><tbody>
+{{range .Rels}}<tr>
+<td>{{.Name}}</td><td><code>{{.SourceDomain}}</code></td><td><code>{{.PartnerDomain}}</code></td><td>{{.TargetType}}</td><td>{{.AuthMode}}</td><td>{{.OutboundDetail}}</td><td>{{.InboundDetail}}</td>
+<td>{{if .Enabled}}<span class="status status-ok">on</span>{{else}}<span class="status status-off">off</span>{{end}}</td>
+<td class="actions">
+<form method="post" action="/admin/ui/federation/relationships/{{.ID}}/test" class="inline"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button type="submit" class="secondary">{{t "fedUi.test"}}</button></form>
+{{if $.CanWrite}}
+<form method="post" action="/admin/ui/federation/relationships/{{.ID}}/toggle" class="inline"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button type="submit" class="secondary">{{if .Enabled}}{{t "fedUi.disable"}}{{else}}{{t "fedUi.enable"}}{{end}}</button></form>
+{{if eq .AuthMode "hmac"}}<form method="post" action="/admin/ui/federation/relationships/{{.ID}}/rotate-secret" class="inline"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button type="submit" class="secondary">{{t "fedUi.rotateSecret"}}</button></form>{{end}}
+<form method="post" action="/admin/ui/federation/relationships/{{.ID}}/delete" class="inline"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button type="submit" class="secondary">{{t "fedUi.delete"}}</button></form>
+{{end}}
+</td>
+</tr>{{end}}
+</tbody></table></div>
+{{else}}<p class="empty">{{t "fedUi.relsEmpty"}}</p>{{end}}
+</section>
+
+<section class="card">
+{{template "card-head" (dict "Icon" "history" "Title" "fedUi.logsTitle" "Desc" "fedUi.logsDesc")}}
+{{if .Logs}}
+<div class="table-wrap"><table class="grid"><thead><tr>
+<th>{{t "fedUi.direction"}}</th><th>{{t "fedUi.protocol"}}</th><th>{{t "fedUi.caller"}}</th><th>{{t "fedUi.target"}}</th><th>{{t "fedUi.detail"}}</th><th>{{t "fedUi.outcome"}}</th><th>{{t "fedUi.reason"}}</th>
+</tr></thead><tbody>
+{{range .Logs}}<tr>
+<td>{{.Direction}}</td><td>{{.Protocol}}</td><td><code>{{.Caller}}</code></td><td><code>{{.Target}}</code></td><td>{{.DetailLevel}}</td><td>{{.Outcome}}</td><td>{{.Reason}}</td>
+</tr>{{end}}
+</tbody></table></div>
+{{else}}<p class="empty">{{t "fedUi.logsEmpty"}}</p>{{end}}
+</section>
+</div>
+</main>
+</div>
+{{template "foot" .}}
+{{end}}

@@ -87,6 +87,19 @@ function isOutsideWorkingHours(wh: WorkingHoursInfo | undefined, slotStartMs: nu
   }
 }
 
+function slotDetailFor(row: UserFreeBusy, slotStartMs: number, slotEndMs: number): string | undefined {
+  for (const b of row.busy) {
+    const bs = Date.parse(b.start)
+    const be = Date.parse(b.end)
+    if (!Number.isFinite(bs) || !Number.isFinite(be)) continue
+    if (bs < slotEndMs && be > slotStartMs && (b.subject || b.location)) {
+      if (b.subject && b.location) return `${b.subject} (${b.location})`
+      return b.subject || b.location
+    }
+  }
+  return undefined
+}
+
 function cellClass(state: "free" | "tentative" | "busy" | "oof" | "nodata", offWork: boolean, selected: boolean): string {
   const base = "h-7 w-4 shrink-0 border-r border-border/30 transition-colors"
   const ring = selected ? " ring-2 ring-primary ring-inset z-10" : ""
@@ -236,7 +249,14 @@ export function SchedulingAssistant({
               {rows.map((row) => (
                 <div key={row.user} className="flex items-center border-b last:border-b-0">
                   <div className="w-44 shrink-0 px-2 py-1 text-xs truncate border-r" title={row.user}>
-                    <div className="font-medium truncate">{row.user}</div>
+                    <div className="flex items-center gap-1 min-w-0">
+                      <span className="font-medium truncate">{row.user}</span>
+                      {row.federated && (
+                        <span className="shrink-0 rounded bg-primary/10 px-1 py-0.5 text-[9px] font-medium text-primary">
+                          {t("calendar.scheduling.federated")}
+                        </span>
+                      )}
+                    </div>
                     {row.workingHours && (
                       <div className="text-[10px] text-muted-foreground truncate">
                         {row.workingHours.timezone}
@@ -248,6 +268,7 @@ export function SchedulingAssistant({
                       const slotStart = start.getTime() + slotIdx * 30 * 60 * 1000
                       const slotEnd = slotStart + 30 * 60 * 1000
                       const st = slotStateFor(row, slotStart, slotEnd)
+                      const detail = slotDetailFor(row, slotStart, slotEnd)
                       const offWork = isOutsideWorkingHours(row.workingHours, slotStart)
                       const isSel =
                         Number.isFinite(selectedStartMs) &&
@@ -258,6 +279,7 @@ export function SchedulingAssistant({
                         <button
                           key={slotIdx}
                           type="button"
+                          title={detail}
                           aria-label={`${row.user} ${String(Math.floor(slotIdx / 2)).padStart(2, "0")}:${slotIdx % 2 === 0 ? "00" : "30"} ${st}`}
                           onClick={() => handleSlotClick(slotIdx)}
                           className={cellClass(st, offWork, isSel)}

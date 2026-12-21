@@ -587,6 +587,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runDNSSyncToolContracts()
 	env.runMobilePushToolContracts()
 	env.runSMIMEGatewayToolContracts()
+	env.runFederationToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -3931,4 +3932,38 @@ func (e *contractEnv) runRoutingMatrixToolContracts() {
 	callMustFail(e.t, e.sess, "delete_routing_rule", map[string]any{"id": 0})
 	callMustFail(e.t, e.sess, "create_routing_rule", map[string]any{"domain_id": e.dom1ID, "name": "bad", "domain_match_mode": "regex", "domain_pattern": "[invalid", "target_type": "drop"})
 	e.callOK("delete_routing_rule", map[string]any{"id": rule.ID})
+}
+
+func (e *contractEnv) runFederationToolContracts() {
+	e.t.Helper()
+	e.callOK("show_federation_settings", nil)
+	e.callOK("set_federation_settings", map[string]any{
+		"enabled": true, "token_ttl_seconds": 120, "clock_skew_seconds": 60, "max_window_days": 42, "allow_internal": false,
+	})
+	callMustFail(e.t, e.sess, "set_federation_settings", map[string]any{
+		"enabled": true, "token_ttl_seconds": 5, "clock_skew_seconds": 60, "max_window_days": 42,
+	})
+	e.callOK("rotate_federation_key", nil)
+	raw := e.callOK("create_federation_relationship", map[string]any{
+		"name": "Contract Partner", "source_domain": "contract.test", "partner_domain": "partner.contract.test",
+		"enabled": true, "target_type": "local", "auth_mode": "hmac",
+		"outbound_detail": "availability_only", "inbound_detail": "availability_only", "shared_secret": "contract-secret-123",
+	})
+	var rel directory.FederationRelationship
+	if err := json.Unmarshal([]byte(raw), &rel); err != nil || rel.ID == 0 {
+		e.t.Fatalf("create_federation_relationship parse failed: %v %s", err, raw)
+	}
+	if listRaw := e.callOK("list_federation_relationships", nil); !strings.Contains(listRaw, "Contract Partner") {
+		e.t.Fatalf("list_federation_relationships missing entry: %s", listRaw)
+	}
+	e.callOK("update_federation_relationship", map[string]any{
+		"id": rel.ID, "name": "Contract Partner 2", "source_domain": "contract.test", "partner_domain": "partner.contract.test",
+		"enabled": true, "target_type": "local", "auth_mode": "hmac",
+		"outbound_detail": "limited_details", "inbound_detail": "availability_only",
+	})
+	e.callOK("rotate_federation_secret", map[string]any{"id": rel.ID})
+	e.callOK("test_federation_relationship", map[string]any{"id": rel.ID})
+	e.callOK("list_federation_logs", map[string]any{"relationship_id": rel.ID, "limit": 10})
+	callMustFail(e.t, e.sess, "delete_federation_relationship", map[string]any{"id": 0})
+	e.callOK("delete_federation_relationship", map[string]any{"id": rel.ID})
 }

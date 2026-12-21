@@ -232,10 +232,13 @@ func clampMergedInterval(raw int) int {
 func (s *Server) freeBusyForTarget(sess *session, email string, windowStart, windowEnd time.Time, intervalMin int) freeBusyResponse {
 	targetPath, ok := s.accounts.Resolve(email)
 	if !ok {
-		return errorFreeBusy("ErrorMailRecipientNotFound")
+		return s.federatedFreeBusyForTarget(sess.user, email, windowStart, windowEnd, intervalMin, "ErrorMailRecipientNotFound")
 	}
 	if reach, err := directory.MayReach(s.accounts, sess.user, email); err != nil || !reach {
-		return errorFreeBusy("ErrorFreeBusyGenerationFailed")
+		if err != nil {
+			return errorFreeBusy("ErrorFreeBusyGenerationFailed")
+		}
+		return s.federatedFreeBusyForTarget(sess.user, email, windowStart, windowEnd, intervalMin, "ErrorFreeBusyGenerationFailed")
 	}
 	owner := strings.EqualFold(email, sess.user) || targetPath == sess.mailbox
 	if nodeID, remote := s.remoteUserNode(email); remote {

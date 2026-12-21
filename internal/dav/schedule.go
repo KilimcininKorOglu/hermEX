@@ -12,6 +12,7 @@ import (
 
 	"hermex/internal/directory"
 	"hermex/internal/ews"
+	"hermex/internal/federation"
 	"hermex/internal/itip"
 	"hermex/internal/mapi"
 	"hermex/internal/mta"
@@ -96,10 +97,14 @@ func (s *Server) attendeeResponse(user, recipient string, rangeStart, rangeEnd t
 	addr := stripMailto(recipient)
 	path, ok := s.accounts.Resolve(addr)
 	if !ok {
-		return invalidRecipient(recipient)
+		return s.federatedAttendeeResponse(user, recipient, addr, rangeStart, rangeEnd, okS, okE, invalidRecipient(recipient))
 	}
 	if reach, err := directory.MayReach(s.accounts, user, addr); err != nil || !reach {
-		return scheduleRespItem{Recipient: href{Href: recipient}, RequestStatus: "3.8;No authority"}
+		denied := scheduleRespItem{Recipient: href{Href: recipient}, RequestStatus: "3.8;No authority"}
+		if err != nil {
+			return denied
+		}
+		return s.federatedAttendeeResponse(user, recipient, addr, rangeStart, rangeEnd, okS, okE, denied)
 	}
 	var (
 		data string
@@ -117,6 +122,56 @@ func (s *Server) attendeeResponse(user, recipient string, rangeStart, rangeEnd t
 		return invalidRecipient(recipient)
 	}
 	return scheduleRespItem{Recipient: href{Href: recipient}, RequestStatus: "2.0;Success", CalendarData: data}
+}
+
+func (s *Server) federatedAttendeeResponse(user, recipient, addr string, rangeStart, rangeEnd time.Time, okS, okE bool, fallback scheduleRespItem) scheduleRespItem {
+	if s.Federation == nil {
+		return fallback
+	}
+	res := s.Federation.QueryOutbound(context.Background(), federation.QueryRequest{
+		Caller:   user,
+		Target:   addr,
+		Start:    rangeStart,
+		End:      rangeEnd,
+		Protocol: "caldav",
+	})
+	if !res.Allowed {
+		return fallback
+	}
+	lines := federatedFBLines(res.Events, freeBusyWindow{start: rangeStart, end: rangeEnd, okS: okS, okE: okE})
+	data := renderVFreeBusyLines(user, recipient, rangeStart, rangeEnd, okS, okE, lines)
+	return scheduleRespItem{Recipient: href{Href: recipient}, RequestStatus: "2.0;Success", CalendarData: data}
+}
+
+func federatedFBLines(events []federation.Event, win freeBusyWindow) []fbLine {
+	var out []fbLine
+	for _, ev := range events {
+		fbType := fedFBType(ev.Status)
+		if fbType == "" {
+			continue
+		}
+		st, err1 := time.Parse(time.RFC3339, ev.StartTime)
+		en, err2 := time.Parse(time.RFC3339, ev.EndTime)
+		if err1 != nil || err2 != nil || !en.After(st) || !win.overlaps(st, en) {
+			continue
+		}
+		cs, ce := win.clamp(st, en)
+		out = append(out, fbLine{fbType: fbType, span: formatICalUTCZ(cs) + "/" + formatICalUTCZ(ce)})
+	}
+	return out
+}
+
+func fedFBType(status int32) string {
+	switch status {
+	case mapi.BusyTentative:
+		return "BUSY-TENTATIVE"
+	case mapi.BusyOOF:
+		return "BUSY-UNAVAILABLE"
+	case mapi.BusyBusy:
+		return "BUSY"
+	default:
+		return ""
+	}
 }
 
 // outboxDeliver delivers an iTIP scheduling message (REQUEST/CANCEL from the

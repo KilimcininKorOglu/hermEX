@@ -159,6 +159,7 @@ func routeHandlerWithCluster(gw gatewaySettings, clusterCfg gateway.ClusterProxy
 		{Prefix: "/rpc/", Target: gw.backendMapi},
 		{Prefix: "/rpcwithcert/", Target: gw.backendMapi},
 		{Prefix: "/ews/", Target: gw.backendEws},
+		{Prefix: "/.well-known/hermex-federation", Target: gw.backendEws},
 		{Prefix: "/autodiscover/", Target: gw.backendEws},
 		{Prefix: "/oab/", Target: gw.backendEws},
 		{Prefix: "/microsoft-server-activesync", Target: gw.backendActiveSync},

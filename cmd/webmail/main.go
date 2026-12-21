@@ -21,6 +21,8 @@ import (
 	"hermex/internal/config"
 	"hermex/internal/directory"
 	"hermex/internal/dkimsign"
+	"hermex/internal/ews"
+	"hermex/internal/federation"
 	"hermex/internal/health"
 	"hermex/internal/httplimit"
 	"hermex/internal/ldapauth"
@@ -100,8 +102,12 @@ func main() {
 	go authlimit.RunMaintenance("hermex-webmail", logger, api.Limiter(), dir.GetLoginLockoutSettings)
 	pub := publicfolder.New(cfg)
 	pub.SetBridge(podbridge.NewPublicFolderBridge(bridge))
-	api.Pub = pub                               // per-domain public folders, rooted at the config's HomedirFor
-	api.SetBridge(bridge)                       // cross-pod free/busy, certs, OpenPGP/WKD, recall, quarantine, public folders
+	api.Pub = pub         // per-domain public folders, rooted at the config's HomedirFor
+	api.SetBridge(bridge) // cross-pod free/busy, certs, OpenPGP/WKD, recall, quarantine, public folders
+	fed := federation.NewService(dir, dir, ews.FederationCalendarReader)
+	fed.Bridge = bridge
+	fed.Logger = logger
+	api.SetFederation(fed)
 	api.DigestSecret = []byte(cfg.DigestSecret) // verifies quarantine-digest release links (empty disables them)
 
 	// Webmail request-body cap: read at startup and re-read every minute so an admin's
