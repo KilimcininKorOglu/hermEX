@@ -811,6 +811,14 @@ func (d *SQLDirectory) SearchGAL(caller, query string, limit int, hide uint32) (
 	if err != nil || !ok {
 		return nil, err
 	}
+	pol, hasABP, err := d.ResolveUserABP(caller)
+	if err != nil {
+		return nil, err
+	}
+	sqlLimit := limit
+	if hasABP {
+		sqlLimit = 50000
+	}
 	const prDisplayName = 0x3001001F         // PR_DISPLAY_NAME (PtUnicode)
 	const prPhoneticDisplayName = 0x8C92001F // PR_EMS_AB_PHONETIC_DISPLAY_NAME (PtUnicode)
 	const prOfficeLocation = 0x3A19001F      // PR_OFFICE_LOCATION (PtUnicode)
@@ -833,7 +841,7 @@ SELECT u.username, u.display_type, u.maildir, u.homeserver, dn.propval_str, pdn.
  LIMIT ?`
 	args := []any{prDisplayName, prPhoneticDisplayName, prOfficeLocation, PropAttrHiddenMask, PropAttrHidden, prRoomCapacity}
 	args = append(args, galMatchArgs(query, hide, scope)...)
-	args = append(args, limit)
+	args = append(args, sqlLimit)
 	rows, err := d.db.Query(q, args...)
 	if err != nil {
 		return nil, err
@@ -846,7 +854,24 @@ SELECT u.username, u.display_type, u.maildir, u.homeserver, dn.propval_str, pdn.
 		}
 		out = append(out, e)
 	}
-	return out, rows.Err()
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	return d.applySearchGALABP(caller, pol, hasABP, limit, out)
+}
+
+func (d *SQLDirectory) applySearchGALABP(caller string, pol AddressBookPolicy, hasABP bool, limit int, entries []GALEntry) ([]GALEntry, error) {
+	if !hasABP {
+		return entries, nil
+	}
+	out, err := d.filterGALEntriesByABP(caller, pol, entries)
+	if err != nil {
+		return nil, err
+	}
+	if len(out) > limit {
+		return out[:limit], nil
+	}
+	return out, nil
 }
 
 // scanGALEntry reads one SearchGAL row. A display name falls back to the
@@ -915,6 +940,15 @@ func galMatchArgs(query string, hide uint32, scope []any) []any {
 // CountGAL implements GALCounter: how many address-book objects SearchGAL would
 // return for the same caller, query and hide bits with no limit.
 func (d *SQLDirectory) CountGAL(caller, query string, hide uint32) (int, error) {
+	if _, hasABP, err := d.ResolveUserABP(caller); err != nil {
+		return 0, err
+	} else if hasABP {
+		entries, sErr := d.SearchGAL(caller, query, 50000, hide)
+		if sErr != nil {
+			return 0, sErr
+		}
+		return len(entries), nil
+	}
 	scope, ok, err := d.galScope(caller)
 	if err != nil || !ok {
 		return 0, err

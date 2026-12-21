@@ -182,6 +182,8 @@ var cleanTableNames = []string{
 	"team_workspace_members", "team_workspaces",
 	"inbound_route_attachments", "inbound_route_deliveries", "inbound_routes",
 	"contact_merge_history", "contact_dedup_settings",
+	"user_org_hierarchy", "hab_members", "hab_groups",
+	"abp_user_assignments", "abp_domain_defaults", "address_book_policies",
 	"users",
 	"domain_aliases", "domains", "orgs", "ldap_config",
 	"sync_policy", "create_defaults", "active_sessions",

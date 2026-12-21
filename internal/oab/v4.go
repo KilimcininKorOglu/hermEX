@@ -28,49 +28,52 @@ const (
 )
 
 const (
-	tagOABName          uint32 = 0x6800001F
-	tagOABDN            uint32 = 0x6804001E
-	tagOABSequence      uint32 = 0x68010003
-	tagOABContainerGUID uint32 = 0x6802001E
-	tagEmailAddress     uint32 = 0x3003001E
-	tagSMTPAddress      uint32 = 0x39FE001F
-	tagDisplayName      uint32 = 0x3001001F
-	tagAccount          uint32 = 0x3A00001F
-	tagSurname          uint32 = 0x3A11001F
-	tagGivenName        uint32 = 0x3A06001F
-	tagProxyAddresses   uint32 = 0x800F101F
-	tagOfficeLocation   uint32 = 0x3A19001F
-	tagDisplayType      uint32 = 0x39000003
-	tagObjectType       uint32 = 0x0FFE0003
-	tagSendRichInfo     uint32 = 0x3A40000B
-	tagBusTel           uint32 = 0x3A08001F
-	tagInitials         uint32 = 0x3A0A001F
-	tagStreet           uint32 = 0x3A29001F
-	tagLocality         uint32 = 0x3A27001F
-	tagState            uint32 = 0x3A28001F
-	tagPostalCode       uint32 = 0x3A2A001F
-	tagCountry          uint32 = 0x3A26001F
-	tagTitle            uint32 = 0x3A17001F
-	tagCompany          uint32 = 0x3A16001F
-	tagAssistant        uint32 = 0x3A30001F
-	tagDepartment       uint32 = 0x3A18001F
-	tagTargetAddr       uint32 = 0x8011001F
-	tagHomeTel          uint32 = 0x3A09001F
-	tagBus2Tel          uint32 = 0x3A1B101F
-	tagHome2Tel         uint32 = 0x3A2F101F
-	tagPrimaryFax       uint32 = 0x3A23001F
-	tagMobileTel        uint32 = 0x3A1C001F
-	tagAsstTel          uint32 = 0x3A2E001F
-	tagPagerTel         uint32 = 0x3A21001F
-	tagComment          uint32 = 0x3004001F
-	tagUserCert         uint32 = 0x3A220102
-	tagUserX509Cert     uint32 = 0x3A701102
-	tagABX509Cert       uint32 = 0x8C6A1102
-	tagHomeMDB          uint32 = 0x8006001E
-	tagDispNamePrint    uint32 = 0x39FF001E
-	tagDisplayTypeEx    uint32 = 0x39050003
-	tagRoomCapacity     uint32 = 0x08070003
-	tagTruncatedProps   uint32 = 0x68051003
+	tagOABName             uint32 = 0x6800001F
+	tagOABDN               uint32 = 0x6804001E
+	tagOABSequence         uint32 = 0x68010003
+	tagOABContainerGUID    uint32 = 0x6802001E
+	tagEmailAddress        uint32 = 0x3003001E
+	tagSMTPAddress         uint32 = 0x39FE001F
+	tagDisplayName         uint32 = 0x3001001F
+	tagAccount             uint32 = 0x3A00001F
+	tagSurname             uint32 = 0x3A11001F
+	tagGivenName           uint32 = 0x3A06001F
+	tagProxyAddresses      uint32 = 0x800F101F
+	tagOfficeLocation      uint32 = 0x3A19001F
+	tagDisplayType         uint32 = 0x39000003
+	tagObjectType          uint32 = 0x0FFE0003
+	tagSendRichInfo        uint32 = 0x3A40000B
+	tagBusTel              uint32 = 0x3A08001F
+	tagInitials            uint32 = 0x3A0A001F
+	tagStreet              uint32 = 0x3A29001F
+	tagLocality            uint32 = 0x3A27001F
+	tagState               uint32 = 0x3A28001F
+	tagPostalCode          uint32 = 0x3A2A001F
+	tagCountry             uint32 = 0x3A26001F
+	tagTitle               uint32 = 0x3A17001F
+	tagCompany             uint32 = 0x3A16001F
+	tagAssistant           uint32 = 0x3A30001F
+	tagDepartment          uint32 = 0x3A18001F
+	tagTargetAddr          uint32 = 0x8011001F
+	tagHomeTel             uint32 = 0x3A09001F
+	tagBus2Tel             uint32 = 0x3A1B101F
+	tagHome2Tel            uint32 = 0x3A2F101F
+	tagPrimaryFax          uint32 = 0x3A23001F
+	tagMobileTel           uint32 = 0x3A1C001F
+	tagAsstTel             uint32 = 0x3A2E001F
+	tagPagerTel            uint32 = 0x3A21001F
+	tagComment             uint32 = 0x3004001F
+	tagUserCert            uint32 = 0x3A220102
+	tagUserX509Cert        uint32 = 0x3A701102
+	tagABX509Cert          uint32 = 0x8C6A1102
+	tagHomeMDB             uint32 = 0x8006001E
+	tagDispNamePrint       uint32 = 0x39FF001E
+	tagDisplayTypeEx       uint32 = 0x39050003
+	tagRoomCapacity        uint32 = 0x08070003
+	tagManagerDN           uint32 = 0x8005001E
+	tagSeniorityIndex      uint32 = 0x8CA00003
+	tagIsHierarchicalGroup uint32 = 0x8CDD000B
+	tagTruncatedProps      uint32 = 0x68051003
 )
 
 // HeaderMeta holds the mandatory OAL metadata attributes ([MS-OXOAB] §2.9.2.1).
@@ -117,6 +120,9 @@ type Record struct {
 	DisplayNamePrintable string
 	DisplayTypeEx        *uint32
 	RoomCapacity         *uint32
+	ManagerDN            string
+	SeniorityIndex       *int32
+	IsHierarchicalGroup  *bool
 	TruncatedProperties  []uint32
 }
 
@@ -185,6 +191,9 @@ var defaultOabSchema = []PropDef{
 	{Tag: tagDispNamePrint, Flags: 0},
 	{Tag: tagDisplayTypeEx, Flags: 0},
 	{Tag: tagRoomCapacity, Flags: 0},
+	{Tag: tagManagerDN, Flags: 0},
+	{Tag: tagSeniorityIndex, Flags: 0},
+	{Tag: tagIsHierarchicalGroup, Flags: 0},
 	{Tag: tagTruncatedProps, Flags: 0},
 }
 
@@ -266,6 +275,13 @@ func recordPropMap(r Record) (map[uint32]any, error) {
 	}
 	if r.RoomCapacity != nil {
 		m[tagRoomCapacity] = *r.RoomCapacity
+	}
+	setStringProp(m, tagManagerDN, r.ManagerDN, &trunc)
+	if r.SeniorityIndex != nil {
+		m[tagSeniorityIndex] = *r.SeniorityIndex
+	}
+	if r.IsHierarchicalGroup != nil {
+		m[tagIsHierarchicalGroup] = *r.IsHierarchicalGroup
 	}
 	if len(trunc) > 0 {
 		m[tagTruncatedProps] = trunc
@@ -373,8 +389,12 @@ func appendV4Record(dst []byte, schema []PropDef, props map[uint32]any) []byte {
 func appendPropValue(dst []byte, tag uint32, val any) ([]byte, bool) {
 	switch tag & 0xFFFF {
 	case propTypeInt32:
-		if v, ok := val.(uint32); ok {
+		switch v := val.(type) {
+		case uint32:
 			return appendV4Uint32(dst, v), true
+		case int32:
+			// #nosec G115 -- signed PtypInteger32 (e.g. SeniorityIndex) round-trips as two's-complement uint32
+			return appendV4Uint32(dst, uint32(v)), true
 		}
 	case propTypeBool:
 		if v, ok := val.(bool); ok {

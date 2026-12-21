@@ -46,7 +46,15 @@ func (d *SQLDirectory) ListRooms(caller string) ([]GALEntry, error) {
 		return nil, err
 	}
 	args := append([]any{prDisplayName, prRoomCapacity, dtRoom, dtEquipment, afUserMask, afUserNormal, afDomainMask}, scope...)
-	return d.scanRooms(roomQuery(galScopePredicate), args...)
+	rooms, err := d.scanRooms(roomQuery(galScopePredicate), args...)
+	if err != nil {
+		return nil, err
+	}
+	pol, hasABP, err := d.ResolveUserABP(caller)
+	if err != nil || !hasABP {
+		return rooms, err
+	}
+	return d.filterRoomsByABP(pol, rooms)
 }
 
 // ListAllRooms returns every bookable resource mailbox in the deployment,

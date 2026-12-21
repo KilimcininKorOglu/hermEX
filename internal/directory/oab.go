@@ -62,15 +62,18 @@ type OABTenantState struct {
 
 // OABRecord holds the directory attributes required to encode one OABv4 recipient record.
 type OABRecord struct {
-	Address     string
-	DisplayName string
-	DisplayType int
-	HiddenFrom  uint32
-	Capacity    int
-	Owner       string
-	StorePath   string
-	Props       map[uint32]string
-	Aliases     []string
+	Address             string
+	DisplayName         string
+	DisplayType         int
+	HiddenFrom          uint32
+	Capacity            int
+	Owner               string
+	StorePath           string
+	Props               map[uint32]string
+	Aliases             []string
+	SeniorityIndex      int
+	IsHierarchicalGroup bool
+	ManagerEmail        string
 }
 
 func validateOABSettings(s OABSettings) error {
@@ -84,7 +87,7 @@ func validateOABSettings(s OABSettings) error {
 }
 
 func validateOABScope(scopeType string, scopeID int64) error {
-	if (scopeType != RuleScopeOrg && scopeType != RuleScopeDomain) || scopeID <= 0 {
+	if (scopeType != RuleScopeOrg && scopeType != RuleScopeDomain && scopeType != RuleScopeABP) || scopeID <= 0 {
 		return fmt.Errorf("directory: invalid oab scope %q:%d", scopeType, scopeID)
 	}
 	return nil
@@ -163,10 +166,34 @@ func (d *SQLDirectory) ListOABTenantScopes() (out []OABTenantScope, err error) {
 		}
 		out = append(out, s)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	abps, aErr := d.listABPOABScopes()
+	if aErr != nil {
+		return nil, aErr
+	}
+	return append(out, abps...), nil
+}
+
+func (d *SQLDirectory) listABPOABScopes() (out []OABTenantScope, err error) {
+	rows, err := d.db.Query(`SELECT id, name FROM address_book_policies WHERE enabled = 1 ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer closeRows(rows, &err)
+	for rows.Next() {
+		var s OABTenantScope
+		s.ScopeType = RuleScopeABP
+		if sErr := rows.Scan(&s.ScopeID, &s.Name); sErr != nil {
+			return nil, sErr
+		}
+		out = append(out, s)
+	}
 	return out, rows.Err()
 }
 
-// ResolveUserOABScope resolves the user's OAB tenant scope using the same rule as GAL scoping.
+// ResolveUserOABScope resolves the user's OAB tenant scope (active ABP first, then org/domain).
 func (d *SQLDirectory) ResolveUserOABScope(user string) (scopeType string, scopeID int64, ok bool, err error) {
 	user = strings.ToLower(strings.TrimSpace(user))
 	if user == "" {
@@ -175,6 +202,11 @@ func (d *SQLDirectory) ResolveUserOABScope(user string) (scopeType string, scope
 	row, found, err := d.resolve(user)
 	if err != nil || !found {
 		return "", 0, false, err
+	}
+	if pol, hasABP, aErr := d.resolveABPForRow(row); aErr != nil {
+		return "", 0, false, aErr
+	} else if hasABP {
+		return RuleScopeABP, pol.ID, true, nil
 	}
 	if row.orgID != 0 {
 		return RuleScopeOrg, row.orgID, true, nil
@@ -231,11 +263,13 @@ func (d *SQLDirectory) scanTenantRow(row *sql.Row) (OABTenantState, bool, error)
 const tenantSelectCols = `SELECT t.scope_type, t.scope_id, t.oab_guid, t.last_built_at, t.last_error,
         CASE
           WHEN t.scope_type = 'org' THEN COALESCE(o.name, '')
+          WHEN t.scope_type = 'abp' THEN COALESCE(p.name, '')
           ELSE COALESCE(dm.domainname, '')
         END AS scope_name
    FROM oab_tenants t
    LEFT JOIN orgs o ON t.scope_type = 'org' AND o.id = t.scope_id
-   LEFT JOIN domains dm ON t.scope_type = 'domain' AND dm.id = t.scope_id`
+   LEFT JOIN domains dm ON t.scope_type = 'domain' AND dm.id = t.scope_id
+   LEFT JOIN address_book_policies p ON t.scope_type = 'abp' AND p.id = t.scope_id`
 
 // GetOABTenantByGUID looks up one OAB tenant state by its persistent container GUID.
 func (d *SQLDirectory) GetOABTenantByGUID(guid string) (OABTenantState, bool, error) {
@@ -287,11 +321,13 @@ func (d *SQLDirectory) ListOABTenants() (out []OABTenantState, err error) {
 		`SELECT t.scope_type, t.scope_id, t.oab_guid, t.last_built_at, t.last_error,
 		        CASE
 		          WHEN t.scope_type = 'org' THEN COALESCE(o.name, '')
+		          WHEN t.scope_type = 'abp' THEN COALESCE(p.name, '')
 		          ELSE COALESCE(dm.domainname, '')
 		        END AS scope_name
 		   FROM oab_tenants t
 		   LEFT JOIN orgs o ON t.scope_type = 'org' AND o.id = t.scope_id
 		   LEFT JOIN domains dm ON t.scope_type = 'domain' AND dm.id = t.scope_id
+		   LEFT JOIN address_book_policies p ON t.scope_type = 'abp' AND p.id = t.scope_id
 		  ORDER BY t.scope_type, t.scope_id`,
 	)
 	if err != nil {
@@ -398,8 +434,11 @@ func oabScopePredicate(scopeType string, scopeID int64) (string, any, error) {
 	return `d.org_id = 0 AND u.domain_id = ?`, scopeID, nil
 }
 
-// ListOABRecordsForScope loads all active address book objects within the given tenant scope.
+// ListOABRecordsForScope loads all active address book objects within the given tenant or ABP scope.
 func (d *SQLDirectory) ListOABRecordsForScope(scopeType string, scopeID int64) ([]OABRecord, error) {
+	if scopeType == RuleScopeABP {
+		return d.listOABRecordsForABP(scopeID)
+	}
 	scopeSQL, scopeArg, err := oabScopePredicate(scopeType, scopeID)
 	if err != nil {
 		return nil, err
@@ -417,7 +456,49 @@ func (d *SQLDirectory) ListOABRecordsForScope(scopeType string, scopeID int64) (
 	if err := d.attachOABAliases(scopeSQL, scopeArg, recs, byAddr); err != nil {
 		return nil, err
 	}
+	d.attachOABHABMeta(recs)
 	return recs, nil
+}
+
+func (d *SQLDirectory) listOABRecordsForABP(abpID int64) ([]OABRecord, error) {
+	pol, found, err := d.GetAddressBookPolicy(abpID)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return []OABRecord{}, nil
+	}
+	all, err := d.ListOABRecordsForScope(pol.ScopeType, pol.ScopeID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]OABRecord, 0, len(all))
+	for i := range all {
+		r := all[i]
+		cand := dynamicCandidateFromOAB(r)
+		if r.DisplayType == dtRoom || r.DisplayType == dtEquipment {
+			if MatchABPRoom(pol, cand) {
+				out = append(out, r)
+			}
+			continue
+		}
+		if MatchABPGAL(pol, cand) {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+func (d *SQLDirectory) attachOABHABMeta(recs []OABRecord) {
+	for i := range recs {
+		meta, found, err := d.GetUserHABMeta(recs[i].Address)
+		if err != nil || !found {
+			continue
+		}
+		recs[i].SeniorityIndex = meta.SeniorityIndex
+		recs[i].IsHierarchicalGroup = meta.IsHierarchicalGroup
+		recs[i].ManagerEmail = meta.ManagerEmail
+	}
 }
 
 func (d *SQLDirectory) loadOABBaseRecords(scopeSQL string, scopeArg any) (out []OABRecord, byID map[int64]int, byAddr map[string]int, err error) {

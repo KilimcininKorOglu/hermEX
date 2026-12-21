@@ -370,8 +370,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/v1/vacation", s.handlePutVacation)
 	mux.HandleFunc("DELETE /api/v1/vacation", s.handleDeleteVacation)
 
-	// Directory (GAL autocomplete).
+	// Directory (GAL autocomplete and Hierarchical Address Book).
 	mux.HandleFunc("GET /api/v1/directory", s.handleDirectory)
+	mux.HandleFunc("GET /api/v1/directory/hab", s.handleDirectoryHAB)
 
 	// Folders.
 	mux.HandleFunc("POST /api/v1/folders", s.handleCreateFolder)

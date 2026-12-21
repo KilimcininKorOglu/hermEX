@@ -1979,7 +1979,17 @@
     "dedupUndoneBadge": "Undone",
     "dedupUndoBtn": "Undo",
     "dedupUndone": "Merge undone and contacts restored",
-    "dedupUndoFailed": "Failed to undo merge"
+    "dedupUndoFailed": "Failed to undo merge",
+    "habViewList": "List",
+    "habViewTree": "Hierarchy (HAB)",
+    "habTabDepartments": "Departments",
+    "habTabOrgChart": "Org Chart",
+    "habEmptyDepartments": "No department hierarchy nodes match your scope.",
+    "habEmptyOrgChart": "No manager relationships are visible in your scope.",
+    "habLoadFailed": "Failed to load the hierarchical directory.",
+    "habMembersCount": "{{count}} members",
+    "habReportsCount": "{{count}} direct reports",
+    "habCompose": "Send email"
   },
   "tasks": {
     "quickAddPlaceholder": "Add a task and press Enter",

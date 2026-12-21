@@ -483,6 +483,14 @@ const (
 	// PrScriptData (PidTagScriptData) carries an [MS-OXOABKT] address
 	// creation script from NspiGetTemplateInfo.
 	PrScriptData = PropTag(0x00040102) // PtBinary
+	// HAB and org-hierarchy address-book properties ([MS-OXPROPS] §2.538-§2.572).
+	PrAddressBookManagerDN                     = PropTag(0x8005001F) // PtUnicode (PidTagAddressBookManagerDistinguishedName)
+	PrAddressBookSeniorityIndex                = PropTag(0x8CA00003) // PtLong (PidTagAddressBookSeniorityIndex)
+	PrAddressBookHierarchicalIsHierarchicalGrp = PropTag(0x8CDD000B) // PtBoolean (PidTagAddressBookHierarchicalIsHierarchicalGroup)
+	PrAddressBookHierarchicalRootDepartment    = PropTag(0x8C98000D) // PtObject (PidTagAddressBookHierarchicalRootDepartment)
+	PrAddressBookHierarchicalParentDepartment  = PropTag(0x8C99000D) // PtObject (PidTagAddressBookHierarchicalParentDepartment)
+	PrAddressBookHierarchicalChildDepartments  = PropTag(0x8C9A000D) // PtObject (PidTagAddressBookHierarchicalChildDepartments)
+	PrAddressBookHierarchicalDepartmentMembers = PropTag(0x8C97000D) // PtObject (PidTagAddressBookHierarchicalDepartmentMembers)
 )
 
 // Ambiguous-name-resolution proptags (NSPI GetMatches restrictions, [MS-OXNSPI]

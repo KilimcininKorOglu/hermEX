@@ -117,6 +117,18 @@ func directoryRecordToOAB(r directory.OABRecord) Record {
 		capU32 := uint32(r.Capacity)
 		rec.RoomCapacity = &capU32
 	}
+	if r.ManagerEmail != "" {
+		rec.ManagerDN = "/o=hermex/ou=hermex/cn=Recipients/cn=" + sanitizeTeletex(strings.ToLower(strings.TrimSpace(r.ManagerEmail)))
+	}
+	if r.SeniorityIndex != 0 {
+		// #nosec G115 -- SeniorityIndex is a signed 32-bit wire field ([MS-OXOABK] §2.2.3.24)
+		sen := int32(r.SeniorityIndex)
+		rec.SeniorityIndex = &sen
+	}
+	if r.IsHierarchicalGroup {
+		yes := true
+		rec.IsHierarchicalGroup = &yes
+	}
 	return rec
 }
 

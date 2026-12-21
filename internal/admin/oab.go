@@ -128,18 +128,18 @@ func (s *Server) buildOABStatusResponse(sc ruleAccessScopes, scopeType string, s
 	if err != nil {
 		return oabStatusResponse{}, err
 	}
-	filtered := filterOABTenants(tenants, sc, scopeType, scopeID)
+	filtered := s.filterOABTenants(tenants, sc, scopeType, scopeID)
 	return oabStatusResponse{
 		Settings: settings,
 		Tenants:  s.enrichOABURLs(filtered),
 	}, nil
 }
 
-func filterOABTenants(tenants []directory.OABTenantState, sc ruleAccessScopes, scopeType string, scopeID int64) []directory.OABTenantState {
+func (s *Server) filterOABTenants(tenants []directory.OABTenantState, sc ruleAccessScopes, scopeType string, scopeID int64) []directory.OABTenantState {
 	out := make([]directory.OABTenantState, 0, len(tenants))
 	for i := range tenants {
 		t := tenants[i]
-		if !sc.canReadScope(t.ScopeType, t.ScopeID) {
+		if !s.canReadOABTenant(t, sc) {
 			continue
 		}
 		if scopeType != "" && t.ScopeType != scopeType {
@@ -151,6 +151,21 @@ func filterOABTenants(tenants []directory.OABTenantState, sc ruleAccessScopes, s
 		out = append(out, t)
 	}
 	return out
+}
+
+func (s *Server) canReadOABTenant(t directory.OABTenantState, sc ruleAccessScopes) bool {
+	if t.ScopeType != directory.RuleScopeABP {
+		return sc.canReadScope(t.ScopeType, t.ScopeID)
+	}
+	st, ok := s.abpHABStore()
+	if !ok {
+		return false
+	}
+	pol, found, err := st.GetAddressBookPolicy(t.ScopeID)
+	if err != nil || !found {
+		return false
+	}
+	return sc.canReadScope(pol.ScopeType, pol.ScopeID)
 }
 
 func (s *Server) handleRebuildOAB(w http.ResponseWriter, r *http.Request) {

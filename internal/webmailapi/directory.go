@@ -41,6 +41,7 @@ func (s *Server) handleDirectory(w http.ResponseWriter, r *http.Request) {
 			if e.OfficeLocation != "" {
 				row["office"] = e.OfficeLocation
 			}
+			s.attachDirectoryProfileFields(e.Address, row)
 			seen[strings.ToLower(strings.TrimSpace(e.Address))] = true
 			entries = append(entries, row)
 		}
@@ -48,6 +49,59 @@ func (s *Server) handleDirectory(w http.ResponseWriter, r *http.Request) {
 	entries = s.appendAutocompleteEntries(c.Email, q, limit, seen, entries)
 	// Return under several keys so the SPA's expected field matches regardless.
 	writeJSON(w, http.StatusOK, map[string]any{"entries": entries, "contacts": entries, "results": entries})
+}
+
+type directoryProfileReader interface {
+	GetUserProperties(username string) (map[uint32]string, error)
+}
+
+func (s *Server) attachDirectoryProfileFields(email string, row map[string]any) {
+	pr, ok := s.auth.(directoryProfileReader)
+	if !ok {
+		return
+	}
+	props, err := pr.GetUserProperties(email)
+	if err != nil {
+		return
+	}
+	if v := props[0x3A18001F]; v != "" {
+		row["department"] = v
+	}
+	if v := props[0x3A17001F]; v != "" {
+		row["title"] = v
+	}
+	if v := props[0x3A16001F]; v != "" {
+		row["company"] = v
+	}
+}
+
+type habTreeReader interface {
+	BuildHABTree(caller string) (directory.HABDirectory, error)
+}
+
+// handleDirectoryHAB returns the caller's ABP-filtered department tree and
+// manager Org Chart for the Webmail Contacts hierarchical directory view.
+func (s *Server) handleDirectoryHAB(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.session(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	hr, ok := s.auth.(habTreeReader)
+	if !ok {
+		writeJSON(w, http.StatusOK, directory.HABDirectory{
+			Departments: []*directory.HABTreeNode{},
+			OrgChart:    []*directory.OrgChartNode{},
+		})
+		return
+	}
+	tree, err := hr.BuildHABTree(c.Email)
+	if err != nil {
+		logError("hab-tree", err, logging.Fields{"user": c.Email})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load hierarchical address book"})
+		return
+	}
+	writeJSON(w, http.StatusOK, tree)
 }
 
 func (s *Server) appendAutocompleteEntries(email, query string, limit int, seen map[string]bool, entries []map[string]any) []map[string]any {

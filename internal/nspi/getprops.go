@@ -121,6 +121,7 @@ func (s *Server) lazyProps(u galUser, requested []mapi.PropTag) []mapi.TaggedPro
 		}
 	}
 	extra = append(extra, s.lazyCertProps(u, requested)...)
+	extra = append(extra, s.habProps(u, requested)...)
 	return append(extra, s.profileProps(u, requested)...)
 }
 

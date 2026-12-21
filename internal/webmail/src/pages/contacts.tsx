@@ -51,6 +51,7 @@ import { CategoryChips, toggledCategories, type CategoryOption } from "@/compone
 import { WorkspaceSwitcher, useWorkspaceOwner } from "@/components/workspace-switcher"
 import { ContactImportDialog } from "@/components/contact-import-dialog"
 import { ContactDedupWizard } from "@/components/contact-dedup-wizard"
+import { HabDirectoryView } from "@/components/hab-directory-view"
 import { exportContactFilename, type ContactsBulkFormat } from "@/utils/contactImport"
 import {
   contactFormOf,
@@ -312,11 +313,13 @@ function GalRow({ entry, index, t }: { entry: DirectoryEntry; index: number; t: 
               {t("contacts.directoryBadge")}
             </Badge>
           </div>
-          <div className="flex items-center gap-4 text-sm text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-4 text-sm text-muted-foreground">
             <span className="flex items-center gap-1">
               <Mail className="h-3 w-3" />
               {entry.email}
             </span>
+            {entry.title && <span>{entry.title}</span>}
+            {entry.department && <span>{entry.department}</span>}
           </div>
         </div>
       </div>
@@ -324,19 +327,60 @@ function GalRow({ entry, index, t }: { entry: DirectoryEntry; index: number; t: 
   )
 }
 
-// GalSection is the Global Address List, shown as its own group.
-function GalSection({ entries, t }: { entries: DirectoryEntry[]; t: TFunc }) {
-  if (entries.length === 0) return null
+// GalSection is the Global Address List, shown as a flat list or as an
+// ABP-filtered Hierarchical Address Book (department tree + Org Chart).
+function GalSection({
+  entries,
+  searchQuery,
+  t,
+}: {
+  entries: DirectoryEntry[]
+  searchQuery: string
+  t: TFunc
+}) {
+  const [viewMode, setViewMode] = useState<"list" | "hab">("list")
+  const navigate = useNavigate()
+  if (entries.length === 0 && viewMode === "list") return null
   return (
     <div>
-      <h2 className="mb-2 px-1 text-sm font-semibold text-muted-foreground">
-        {t("contacts.globalAddressList")} ({entries.length})
-      </h2>
-      <div className="rounded-lg border bg-card">
-        {entries.map((entry, index) => (
-          <GalRow key={entry.email} entry={entry} index={index} t={t} />
-        ))}
+      <div className="mb-2 flex items-center justify-between gap-2 px-1">
+        <h2 className="text-sm font-semibold text-muted-foreground">
+          {t("contacts.globalAddressList")} ({entries.length})
+        </h2>
+        <div className="flex items-center gap-1">
+          <Button
+            type="button"
+            size="sm"
+            variant={viewMode === "list" ? "default" : "outline"}
+            onClick={() => setViewMode("list")}
+          >
+            <ListIcon className="h-3.5 w-3.5 mr-1" />
+            {t("contacts.habViewList")}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={viewMode === "hab" ? "default" : "outline"}
+            onClick={() => setViewMode("hab")}
+          >
+            <LayoutGrid className="h-3.5 w-3.5 mr-1" />
+            {t("contacts.habViewTree")}
+          </Button>
+        </div>
       </div>
+      {viewMode === "hab" ? (
+        <HabDirectoryView
+          searchQuery={searchQuery}
+          onSelectEmail={(email) => navigate(`/mail?compose=${encodeURIComponent(email)}`)}
+          t={t}
+        />
+      ) : (
+        <div className="rounded-lg border bg-card">
+          {entries.map((entry, index) => (
+            <GalRow key={entry.email} entry={entry} index={index} t={t} />
+          ))}
+        </div>
+      )}
     </div>
   )
 }
@@ -1006,7 +1050,7 @@ export function ContactsPage() {
       ) : (
         <div className="space-y-6">
           <MyContacts contacts={filteredContacts} t={t} actions={actions} />
-          <GalSection entries={filteredGal} t={t} />
+          <GalSection entries={filteredGal} searchQuery={searchQuery} t={t} />
         </div>
       )}
 

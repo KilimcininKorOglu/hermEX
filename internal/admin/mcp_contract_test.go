@@ -588,6 +588,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runMobilePushToolContracts()
 	env.runSMIMEGatewayToolContracts()
 	env.runFederationToolContracts()
+	env.runABPHABToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -3966,4 +3967,69 @@ func (e *contractEnv) runFederationToolContracts() {
 	e.callOK("list_federation_logs", map[string]any{"relationship_id": rel.ID, "limit": 10})
 	callMustFail(e.t, e.sess, "delete_federation_relationship", map[string]any{"id": 0})
 	e.callOK("delete_federation_relationship", map[string]any{"id": rel.ID})
+}
+
+func (e *contractEnv) runABPHABToolContracts() {
+	e.t.Helper()
+	abpID := e.runABPToolContracts()
+	e.runHABToolContracts()
+	callMustFail(e.t, e.sess, "delete_abp", map[string]any{"id": 0})
+	e.callOK("delete_abp", map[string]any{"id": abpID})
+}
+
+func (e *contractEnv) runABPToolContracts() int64 {
+	e.t.Helper()
+	raw := e.callOK("create_abp", map[string]any{
+		"name": "Contract ABP", "scope_type": "domain", "scope_id": e.dom1ID,
+		"enabled": true, "gal_departments": []string{"Engineering"},
+	})
+	var pol directory.AddressBookPolicy
+	if err := json.Unmarshal([]byte(raw), &pol); err != nil || pol.ID == 0 {
+		e.t.Fatalf("create_abp parse failed: %v %s", err, raw)
+	}
+	if listRaw := e.callOK("list_abps", nil); !strings.Contains(listRaw, "Contract ABP") {
+		e.t.Fatalf("list_abps missing entry: %s", listRaw)
+	}
+	e.callOK("update_abp", map[string]any{
+		"id": pol.ID, "name": "Contract ABP 2", "scope_type": "domain", "scope_id": e.dom1ID,
+		"enabled": true, "gal_departments": []string{"Security"}, "block_cross_abp_freebusy": true,
+	})
+	callMustFail(e.t, e.sess, "create_abp", map[string]any{
+		"name": "Bad Expr", "scope_type": "domain", "scope_id": e.dom1ID,
+		"enabled": true, "gal_filter_expr": "(department == ",
+	})
+	e.callOK("preview_abp", map[string]any{"id": pol.ID})
+	e.callOK("set_domain_default_abp", map[string]any{"domain_id": e.dom1ID, "abp_id": pol.ID})
+	e.callOK("assign_user_abp", map[string]any{"username": "alice@contract.test", "abp_id": pol.ID})
+	e.callOK("list_abp_assignments", nil)
+	return pol.ID
+}
+
+func (e *contractEnv) runHABToolContracts() {
+	e.t.Helper()
+	raw := e.callOK("create_hab_group", map[string]any{
+		"scope_type": "domain", "scope_id": e.dom1ID, "name": "Contract Dept",
+		"seniority_index": 50, "enabled": true,
+	})
+	var grp directory.HABGroup
+	if err := json.Unmarshal([]byte(raw), &grp); err != nil || grp.ID == 0 {
+		e.t.Fatalf("create_hab_group parse failed: %v %s", err, raw)
+	}
+	if listRaw := e.callOK("list_hab_groups", nil); !strings.Contains(listRaw, "Contract Dept") {
+		e.t.Fatalf("list_hab_groups missing entry: %s", listRaw)
+	}
+	e.callOK("update_hab_group", map[string]any{
+		"id": grp.ID, "scope_type": "domain", "scope_id": e.dom1ID, "name": "Contract Dept 2",
+		"seniority_index": 80, "enabled": true,
+	})
+	e.callOK("set_hab_group_members", map[string]any{
+		"group_id": grp.ID,
+		"members":  []map[string]any{{"email": "alice@contract.test", "seniority_index": 90}},
+	})
+	e.callOK("set_user_hierarchy", map[string]any{
+		"username": "alice@contract.test", "manager_email": "", "seniority_index": 90,
+	})
+	e.callOK("get_hab_tree", map[string]any{"caller": "alice@contract.test"})
+	callMustFail(e.t, e.sess, "delete_hab_group", map[string]any{"id": 0})
+	e.callOK("delete_hab_group", map[string]any{"id": grp.ID})
 }

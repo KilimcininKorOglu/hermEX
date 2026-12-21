@@ -1979,7 +1979,17 @@
     "dedupUndoneBadge": "Geri alındı",
     "dedupUndoBtn": "Geri al",
     "dedupUndone": "Birleştirme geri alındı ve kişiler kurtarıldı",
-    "dedupUndoFailed": "Birleştirme geri alınamadı"
+    "dedupUndoFailed": "Birleştirme geri alınamadı",
+    "habViewList": "Liste",
+    "habViewTree": "Hiyerarşi (HAB)",
+    "habTabDepartments": "Departmanlar",
+    "habTabOrgChart": "Organizasyon Şeması",
+    "habEmptyDepartments": "Kapsamınızda eşleşen departman düğümü yok.",
+    "habEmptyOrgChart": "Kapsamınızda görünür yönetici ilişkisi yok.",
+    "habLoadFailed": "Hiyerarşik adres defteri yüklenemedi.",
+    "habMembersCount": "{{count}} üye",
+    "habReportsCount": "{{count}} bağlı çalışan",
+    "habCompose": "E-posta gönder"
   },
   "tasks": {
     "quickAddPlaceholder": "Bir görev ekleyin ve Enter'a basın",

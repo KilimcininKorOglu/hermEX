@@ -56,10 +56,18 @@ func (d *SQLDirectory) SameScope(caller, other string) (bool, error) {
 	if err != nil || !ok {
 		return false, err
 	}
+	same := b.orgID == 0 && a.domainID == b.domainID
 	if a.orgID != 0 {
-		return a.orgID == b.orgID, nil
+		same = a.orgID == b.orgID
 	}
-	return b.orgID == 0 && a.domainID == b.domainID, nil
+	if !same {
+		return false, nil
+	}
+	blocked, err := d.blocksCrossABPFreeBusy(a, b)
+	if err != nil {
+		return false, err
+	}
+	return !blocked, nil
 }
 
 // MayReach reports whether caller may open other's mailbox at all, before any

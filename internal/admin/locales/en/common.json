@@ -58,6 +58,7 @@
     "sso": "Web SSO (OIDC / SAML)",
     "scim": "SCIM 2.0 Provisioning",
     "oab": "Offline Address Book",
+    "abpHab": "ABP & HAB Directory",
     "federation": "Free/Busy Federation",
     "mailFlow": "Mail flow",
     "mailq": "Mail queue",

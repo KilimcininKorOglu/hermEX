@@ -58,6 +58,7 @@
     "sso": "Web SSO (OIDC / SAML)",
     "scim": "SCIM 2.0 Sağlama",
     "oab": "Çevrimdışı adres defteri",
+    "abpHab": "ABP ve HAB Dizini",
     "federation": "Free/Busy Federasyonu",
     "mailFlow": "Posta akışı",
     "mailq": "Posta kuyruğu",

@@ -1375,7 +1375,45 @@ export interface DirectoryEntry {
   email: string
   name: string
   office?: string
+  department?: string
+  title?: string
+  company?: string
   photo?: string // avatar endpoint URL when the user has a profile photo
+}
+
+export interface HABMember {
+  email: string
+  display_name: string
+  title?: string
+  department?: string
+  office?: string
+  seniority_index: number
+}
+
+export interface HABTreeNode {
+  id: number
+  name: string
+  email?: string
+  description?: string
+  seniority_index: number
+  auto_department?: string
+  members: HABMember[]
+  children: HABTreeNode[]
+}
+
+export interface OrgChartNode {
+  email: string
+  display_name: string
+  title?: string
+  department?: string
+  manager_email?: string
+  seniority_index: number
+  reports: OrgChartNode[]
+}
+
+export interface HABDirectory {
+  departments: HABTreeNode[]
+  org_chart: OrgChartNode[]
 }
 
 // UserProfile is the caller's own editable directory profile.
@@ -2733,6 +2771,11 @@ class API {
     return this.get<{ entries?: DirectoryEntry[]; total?: number; offset?: number; limit?: number }>(
       `/directory${qs ? "?" + qs : ""}`
     )
+  }
+
+  // getHABTree fetches the caller's ABP-filtered department hierarchy and Org Chart.
+  async getHABTree(): Promise<HABDirectory> {
+    return this.get<HABDirectory>('/directory/hab')
   }
 
   // Custom folder management (built-in folders cannot be renamed/deleted).
