@@ -219,6 +219,7 @@ type fakeDir struct {
 	domainSpamThresholdSet   bool
 	cannedResponses          []directory.CannedResponse
 	cannedSeq                int64
+	auditMu                  sync.Mutex
 	auditEvents              []directory.AuditEvent
 	auditSettings            directory.AuditSettings
 	auditSettingsFound       bool
@@ -4503,6 +4504,8 @@ func (f *fakeDir) DeleteDomainCannedResponse(domainID, id int64) (bool, error) {
 }
 
 func (f *fakeDir) RecordAuditEvent(ev directory.AuditEvent) (int64, error) {
+	f.auditMu.Lock()
+	defer f.auditMu.Unlock()
 	if err := f.readErrs["RecordAuditEvent"]; err != nil {
 		return 0, err
 	}
@@ -4580,6 +4583,8 @@ func (f *fakeDir) auditMatchesBoundsAndQuery(ev directory.AuditEvent, flt direct
 }
 
 func (f *fakeDir) ListAuditEvents(flt directory.AuditFilter) ([]directory.AuditEvent, int, error) {
+	f.auditMu.Lock()
+	defer f.auditMu.Unlock()
 	if err := f.readErrs["ListAuditEvents"]; err != nil {
 		return nil, 0, err
 	}
@@ -4602,6 +4607,8 @@ func (f *fakeDir) ListAuditEvents(flt directory.AuditFilter) ([]directory.AuditE
 }
 
 func (f *fakeDir) GetAuditEvent(id int64) (directory.AuditEvent, bool, error) {
+	f.auditMu.Lock()
+	defer f.auditMu.Unlock()
 	if err := f.readErrs["GetAuditEvent"]; err != nil {
 		return directory.AuditEvent{}, false, err
 	}
@@ -4614,6 +4621,8 @@ func (f *fakeDir) GetAuditEvent(id int64) (directory.AuditEvent, bool, error) {
 }
 
 func (f *fakeDir) VerifyAuditChain() (directory.AuditVerifyResult, error) {
+	f.auditMu.Lock()
+	defer f.auditMu.Unlock()
 	if err := f.readErrs["VerifyAuditChain"]; err != nil {
 		return directory.AuditVerifyResult{}, err
 	}
@@ -7407,6 +7416,8 @@ func (f *fakeDir) PruneWebhookDeliveriesBefore(cutoff int64) (int64, error) {
 }
 
 func (f *fakeDir) MaxAuditEventID() (int64, error) {
+	f.auditMu.Lock()
+	defer f.auditMu.Unlock()
 	var maxID int64
 	for i := range f.auditEvents {
 		if f.auditEvents[i].ID > maxID {
@@ -7555,6 +7566,8 @@ func (f *fakeDir) SetSIEMSinkPaused(id int64, paused bool, reason string) (bool,
 }
 
 func (f *fakeDir) ListAuditEventsForSIEM(afterID int64, gapIDs []int64, limit int) ([]directory.AuditEvent, error) {
+	f.auditMu.Lock()
+	defer f.auditMu.Unlock()
 	var out []directory.AuditEvent
 	for i := range f.auditEvents {
 		ev := f.auditEvents[i]
