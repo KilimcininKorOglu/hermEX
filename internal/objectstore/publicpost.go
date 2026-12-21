@@ -101,6 +101,12 @@ func senderIdentity(props mapi.PropertyValues) string {
 // place while preserving its creator, message class, conversation topic/index,
 // and Message-ID, then reindexes it for IMAP and webmail visibility.
 func (s *Store) UpdatePost(folderID int64, uid uint32, raw []byte, modifierEmail string) (MessageInfo, error) {
+	return s.UpdatePostIfMatch(folderID, uid, 0, false, raw, modifierEmail, "publicfolder")
+}
+
+// UpdatePostIfMatch updates a public-folder post atomically when expectedCN
+// matches (if hasExpected is true) and records an append-only revision entry.
+func (s *Store) UpdatePostIfMatch(folderID int64, uid uint32, expectedCN uint64, hasExpected bool, raw []byte, modifierEmail, source string) (MessageInfo, error) {
 	curInfo, err := s.MessageByUID(folderID, uid)
 	if err != nil {
 		return MessageInfo{}, err
@@ -114,7 +120,8 @@ func (s *Store) UpdatePost(folderID int64, uid uint32, raw []byte, modifierEmail
 		return MessageInfo{}, err
 	}
 	props, deletes := updatedPostPropsAndDeletes(oldMsg.Props, newMsg.Props, modifierEmail)
-	if err := s.ModifyMessageProperties(curInfo.ID, props, deletes...); err != nil {
+	meta := RevisionMeta{Actor: modifierEmail, Source: source}
+	if _, err := s.ModifyMessagePropertiesIfMatchWithRevision(curInfo.ID, expectedCN, hasExpected, meta, props, deletes...); err != nil {
 		return MessageInfo{}, err
 	}
 	if err := s.replaceMessageAttachments(curInfo.ID, oldMsg.Attachments, newMsg.Attachments); err != nil {

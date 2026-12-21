@@ -16,6 +16,7 @@ import {
   Download,
   Upload,
   Users,
+  History,
   LayoutGrid,
   List as ListIcon,
   MapPin,
@@ -42,7 +43,16 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { toast } from "sonner"
-import api, { Contact as ApiContact, ContactDedupSettings, DirectoryEntry } from "@/utils/api"
+import api, {
+  Contact as ApiContact,
+  ContactDedupSettings,
+  DirectoryEntry,
+  isConflictError,
+  type ConflictPayload,
+} from "@/utils/api"
+import { ConflictResolutionDialog, type ConflictFieldChoice } from "@/components/conflict-resolution-dialog"
+import { VersionHistoryDialog } from "@/components/version-history-dialog"
+import { applyConflictMerge } from "@/utils/conflictMerge"
 import { useI18n } from "@/hooks/useI18n"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
@@ -634,6 +644,7 @@ function ContactDialog({
   photo,
   t,
   onSave,
+  onOpenHistory,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -644,6 +655,7 @@ function ContactDialog({
   photo: PhotoState
   t: TFunc
   onSave: () => void
+  onOpenHistory: () => void
 }) {
   const group = form.is_group
   return (
@@ -704,13 +716,23 @@ function ContactDialog({
             <ContactFields form={form} setForm={setForm} categories={categories} t={t} />
           )}
 
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => onOpenChange(false)}>
-              {t("common.cancel")}
-            </Button>
-            <Button onClick={onSave}>
-              {editing ? t("common.update") : t("common.add")}
-            </Button>
+          <div className="flex justify-between gap-2">
+            <div>
+              {editing && (
+                <Button type="button" variant="outline" onClick={onOpenHistory}>
+                  <History className="h-4 w-4 mr-1" />
+                  {t("versioning.history")}
+                </Button>
+              )}
+            </div>
+            <div className="flex gap-2">
+              <Button variant="outline" onClick={() => onOpenChange(false)}>
+                {t("common.cancel")}
+              </Button>
+              <Button onClick={onSave}>
+                {editing ? t("common.update") : t("common.add")}
+              </Button>
+            </div>
           </div>
         </div>
       </DialogContent>
@@ -836,6 +858,10 @@ export function ContactsPage() {
   const [dedupSettings, setDedupSettings] = useState<ContactDedupSettings | null>(null)
   const [editingContact, setEditingContact] = useState<Contact | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Contact | null>(null)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [conflict, setConflict] = useState<ConflictPayload<ApiContact> | null>(null)
+  const [pendingInput, setPendingInput] = useState<Record<string, unknown> | null>(null)
+  const [conflictBusy, setConflictBusy] = useState(false)
   // allCategories is the user's master category list (name + color), loaded once
   // so contacts can tag onto the same PidNameKeywords list the calendar uses.
   const [allCategories, setAllCategories] = useState<CategoryOption[]>([])
@@ -908,27 +934,30 @@ export function ContactsPage() {
 
   // saveContact stores the form as a new contact or over the one being edited,
   // and updates the list to match.
-  const saveContact = async (members: string[] | undefined) => {
-    const input = { ...formData, members }
+  const saveContact = async (members: string[] | undefined, overrideEtag?: string, overrideInput?: ContactForm) => {
+    const src = overrideInput ?? formData
+    const input = { ...src, members }
     if (editingContact) {
-      const result = await api.updateContact(editingContact.id, input, owner || undefined)
+      const etag = overrideEtag ?? editingContact.etag
+      const result = await api.updateContact(editingContact.id, input, owner || undefined, etag)
       if (!result.contact) return
-      // The update stores a new object, so the contact continues under the id
-      // the server returns; the old id no longer names anything.
-      const id = result.contact.id
+      const saved = result.contact
       setContacts(contacts.map((c) =>
         c.id === editingContact.id
-          ? { ...c, ...formData, id, members: members || [] }
+          ? { ...c, ...src, id: saved.id, etag: saved.etag, changeKey: saved.changeKey, members: members || [] }
           : c
       ))
+      setEditingContact((prev) => (prev ? { ...prev, ...saved } : prev))
       toast.success(t("contacts.contactUpdated"))
       return
     }
     const result = await api.createContact(input, owner || undefined)
     if (!result.contact) return
     const newContact: Contact = {
-      ...formData,
+      ...src,
       id: result.contact.id,
+      etag: result.contact.etag,
+      changeKey: result.contact.changeKey,
       labels: [],
       members: members || [],
     }
@@ -942,22 +971,63 @@ export function ContactsPage() {
       toast.error(t(error))
       return
     }
+    const members = groupMembers(formData)
     try {
-      await saveContact(groupMembers(formData))
+      await saveContact(members)
+      setShowAddDialog(false)
     } catch (err) {
+      if (isConflictError<ApiContact>(err)) {
+        setPendingInput({ ...formData, members })
+        setConflict(err.payload)
+        return
+      }
       console.error('Failed to save contact:', err)
       toast.error(t("contacts.saveFailed"))
+      setShowAddDialog(false)
     }
-    setShowAddDialog(false)
+  }
+
+  const resolveContactConflict = async (mode: "mine" | "merge", currentEtag: string, choices?: Record<string, ConflictFieldChoice>) => {
+    if (!editingContact || !conflict) return
+    setConflictBusy(true)
+    try {
+      let nextForm = formData
+      let nextMembers = groupMembers(formData)
+      if (mode === "merge" && conflict.currentItem && pendingInput && choices) {
+        const merged = applyConflictMerge(
+          conflict.currentItem as unknown as Record<string, unknown>,
+          pendingInput,
+          choices,
+        )
+        nextForm = { ...formData, ...(merged as Partial<ContactForm>) }
+        nextMembers = Array.isArray(merged.members) ? merged.members as string[] : nextMembers
+      }
+      await saveContact(nextMembers, currentEtag, nextForm)
+      setConflict(null)
+      setShowAddDialog(false)
+    } catch (err) {
+      if (isConflictError<ApiContact>(err)) {
+        setConflict(err.payload)
+        return
+      }
+      toast.error(t("contacts.saveFailed"))
+    } finally {
+      setConflictBusy(false)
+    }
   }
 
   const handleDelete = async () => {
     if (!deleteTarget) return
     try {
-      await api.deleteContact(deleteTarget.id, owner || undefined)
+      await api.deleteContact(deleteTarget.id, owner || undefined, deleteTarget.etag)
       setContacts(contacts.filter((c) => c.id !== deleteTarget.id))
       toast.success(t("contacts.contactDeleted"))
     } catch (err) {
+      if (isConflictError(err)) {
+        toast.error(t("versioning.conflictTitle"))
+        void loadContacts()
+        return
+      }
       console.error('Failed to delete contact:', err)
       toast.error(t("contacts.deleteFailed"))
     } finally {
@@ -1066,6 +1136,36 @@ export function ContactsPage() {
         photo={photo}
         t={t}
         onSave={() => void handleSave()}
+        onOpenHistory={() => setHistoryOpen(true)}
+      />
+
+      <ConflictResolutionDialog
+        open={conflict !== null}
+        onOpenChange={(open) => { if (!open) setConflict(null) }}
+        conflict={conflict}
+        busy={conflictBusy}
+        onKeepServer={() => {
+          setConflict(null)
+          setShowAddDialog(false)
+          void loadContacts()
+        }}
+        onKeepMine={(currentEtag) => void resolveContactConflict("mine", currentEtag)}
+        onMerge={(choices, currentEtag) => void resolveContactConflict("merge", currentEtag, choices)}
+      />
+
+      <VersionHistoryDialog
+        open={historyOpen}
+        onOpenChange={setHistoryOpen}
+        kind="contact"
+        itemId={editingContact?.id ?? null}
+        owner={owner || undefined}
+        currentEtag={editingContact?.etag}
+        canRestore={!readOnly}
+        onRestored={() => {
+          setShowAddDialog(false)
+          void loadContacts()
+        }}
+        onConflict={(c) => setConflict(c as ConflictPayload<ApiContact>)}
       />
 
       <DeleteContactDialog

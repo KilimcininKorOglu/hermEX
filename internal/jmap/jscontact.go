@@ -565,6 +565,10 @@ func splitEscapedVCard(s string) []string {
 }
 
 func replaceContactProps(st *objectstore.Store, fid, existingID int64, rawVCard []byte) (int64, error) {
+	return replaceContactPropsWithActor(st, fid, existingID, rawVCard, "")
+}
+
+func replaceContactPropsWithActor(st *objectstore.Store, fid, existingID int64, rawVCard []byte, actor string) (int64, error) {
 	opt := oxvcard.Options{Resolver: st.GetNamedPropIDs}
 	msg, err := oxvcard.Import(rawVCard, opt)
 	if err != nil {
@@ -583,7 +587,7 @@ func replaceContactProps(st *objectstore.Store, fid, existingID int64, rawVCard 
 			absent = append(absent, tag)
 		}
 	}
-	if err := st.ModifyMessageProperties(existingID, msg.Props, absent...); err != nil {
+	if _, err := st.ModifyMessagePropertiesIfMatchWithRevision(existingID, 0, false, objectstore.RevisionMeta{Actor: actor, Source: "jmap"}, msg.Props, absent...); err != nil {
 		return 0, err
 	}
 	return existingID, nil

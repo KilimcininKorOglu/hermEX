@@ -153,7 +153,22 @@ func applyGlobalSettings(store Store, lk *applyLookup, des Manifest) error {
 			return err
 		}
 	}
+	if des.ItemVersioning != nil {
+		if err := applyItemVersioning(store, *des.ItemVersioning); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+func applyItemVersioning(store Store, spec ItemVersionSpec) error {
+	return store.SetItemVersionSettings(directory.ItemVersionSettings{
+		Enabled:             spec.Enabled,
+		IncludePersonal:     spec.IncludePersonal,
+		RequireLock:         spec.RequireLock,
+		MaxRevisionsPerItem: spec.MaxRevisionsPerItem,
+		RetentionDays:       spec.RetentionDays,
+	})
 }
 
 func applyPolicyResources(store Store, lk *applyLookup, des Manifest, opts ApplyOptions) error {

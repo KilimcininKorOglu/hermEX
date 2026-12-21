@@ -25,6 +25,7 @@ var AllSections = []string{
 	"dlp_rules",
 	"mrm",
 	"irm",
+	"item_versioning",
 	"rbac_roles",
 	"webhooks",
 	"egress_pools",
@@ -77,6 +78,9 @@ type Store interface {
 	UpdateIRMTemplate(t directory.IRMTemplate) (bool, error)
 	DeleteIRMTemplate(id int64) (bool, error)
 
+	GetItemVersionSettings() (directory.ItemVersionSettings, bool, error)
+	SetItemVersionSettings(s directory.ItemVersionSettings) error
+
 	ListRoles() ([]directory.RoleInfo, error)
 	GetRole(id int64) (directory.RoleDetail, bool, error)
 	CreateRole(name, description string, perms []directory.Permission, userIDs []int64) (int64, error)
@@ -109,6 +113,7 @@ type Manifest struct {
 	DLPRules       []DLPRuleSpec       `yaml:"dlp_rules,omitempty" json:"dlp_rules,omitempty"`
 	MRM            *MRMSpec            `yaml:"mrm,omitempty" json:"mrm,omitempty"`
 	IRM            *IRMSpec            `yaml:"irm,omitempty" json:"irm,omitempty"`
+	ItemVersioning *ItemVersionSpec    `yaml:"item_versioning,omitempty" json:"item_versioning,omitempty"`
 	RBACRoles      []RBACRoleSpec      `yaml:"rbac_roles,omitempty" json:"rbac_roles,omitempty"`
 	Webhooks       []WebhookSpec       `yaml:"webhooks,omitempty" json:"webhooks,omitempty"`
 	EgressPools    []EgressPoolSpec    `yaml:"egress_pools,omitempty" json:"egress_pools,omitempty"`
@@ -230,6 +235,15 @@ type RetentionPolSpec struct {
 type IRMSpec struct {
 	Settings  *IRMSettingsSpec  `yaml:"settings,omitempty" json:"settings,omitempty"`
 	Templates []IRMTemplateSpec `yaml:"templates,omitempty" json:"templates,omitempty"`
+}
+
+// ItemVersionSpec captures global optimistic-locking and revision settings.
+type ItemVersionSpec struct {
+	Enabled             bool `yaml:"enabled" json:"enabled"`
+	IncludePersonal     bool `yaml:"include_personal" json:"include_personal"`
+	RequireLock         bool `yaml:"require_lock" json:"require_lock"`
+	MaxRevisionsPerItem int  `yaml:"max_revisions_per_item" json:"max_revisions_per_item"`
+	RetentionDays       int  `yaml:"retention_days" json:"retention_days"`
 }
 
 // IRMSettingsSpec captures global IRM enforcement and dynamic watermark settings.

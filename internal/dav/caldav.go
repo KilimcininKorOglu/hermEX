@@ -133,7 +133,7 @@ func (s *Server) storeCalPut(w http.ResponseWriter, r *http.Request, st *objects
 	if !ok {
 		return
 	}
-	if err := replaceCalObject(st, fid, msg, existing, found); err != nil {
+	if err := replaceCalObjectWithActor(st, fid, msg, existing, found, user); err != nil {
 		s.davError(w, err, http.StatusInternalServerError)
 		return
 	}
@@ -178,15 +178,14 @@ func (s *Server) buildCalPutMessage(w http.ResponseWriter, st *objectstore.Store
 	return msg, priorCalendarBody(st, fid, existing, found), true
 }
 
-// replaceCalObject stores a calendar PUT in place, managing the properties the
-// collection's format writes. An event also takes the body's attendees; the
-// stored attendees that stay keep their response status.
-func replaceCalObject(st *objectstore.Store, fid int64, msg *oxcmail.Message, existing objectstore.FolderObject, found bool) error {
+// replaceCalObjectWithActor stores a calendar PUT in place, managing the
+// properties the collection's format writes and recording actor/source history.
+func replaceCalObjectWithActor(st *objectstore.Store, fid int64, msg *oxcmail.Message, existing objectstore.FolderObject, found bool, actor string) error {
 	managed, err := calManagedTags(st, fid)
 	if err != nil {
 		return err
 	}
-	if err := replaceObject(st, fid, msg, existing, found, managed); err != nil || !found || !eventsCollection(fid) {
+	if err := replaceObjectWithMeta(st, fid, msg, existing, found, managed, objectstore.RevisionMeta{Actor: actor, Source: "caldav"}); err != nil || !found || !eventsCollection(fid) {
 		return err
 	}
 	return st.ReplaceRecipients(existing.ID, msg.Recipients)

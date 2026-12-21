@@ -606,7 +606,7 @@ func updateContacts(ctx *methodCtx, st *objectstore.Store, reqAcct string, args 
 			continue
 		}
 		applyJSONPatchMap(cur, patch)
-		if _, err := replaceContactProps(st, fid, msgID, jscontactToVCard(cur, curUID)); err != nil {
+		if _, err := replaceContactPropsWithActor(st, fid, msgID, jscontactToVCard(cur, curUID), ctx.caller.email); err != nil {
 			notUpdated[id] = SetError{Type: "invalidProperties", Description: err.Error()}
 			continue
 		}

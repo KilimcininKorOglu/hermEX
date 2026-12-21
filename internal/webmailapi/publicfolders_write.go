@@ -31,12 +31,14 @@ type renamePublicFolderReq struct {
 }
 
 type publicPostReq struct {
-	Subject     string           `json:"subject"`
-	Body        string           `json:"body"`
-	IsHTML      bool             `json:"is_html"`
-	BodyType    string           `json:"body_type"`
-	Attachments []mailAttachment `json:"attachments"`
-	ReplyToUID  uint32           `json:"reply_to_uid"`
+	Subject           string           `json:"subject"`
+	Body              string           `json:"body"`
+	IsHTML            bool             `json:"is_html"`
+	BodyType          string           `json:"body_type"`
+	Attachments       []mailAttachment `json:"attachments"`
+	ReplyToUID        uint32           `json:"reply_to_uid"`
+	ExpectedETag      string           `json:"expectedEtag,omitempty"`
+	ExpectedChangeKey string           `json:"expectedChangeKey,omitempty"`
 }
 
 type movePublicMsgReq struct {
@@ -410,13 +412,18 @@ func (s *Server) applyPostBody(props *mapi.PropertyValues, req publicPostReq) ([
 	return imgs, nil
 }
 
-func (s *Server) lookupPublicPostMeta(email string, fid int64, uid uint32) (objectstore.PostThreadInfo, bool) {
+func (s *Server) lookupPublicPostMetaWithLock(email string, fid int64, uid uint32, lock lockExpectation) (objectstore.PostThreadInfo, uint32, bool) {
 	if nodeID, remote := s.remoteDomainNode(publicOwner(email)); remote {
 		resp, err := s.Bridge.PublicFolderCall(context.Background(), nodeID, podbridge.PublicFolderReq{
 			Op: "msg_meta", Domain: publicOwner(email), Caller: email, FID: fid, UID: uid,
+			ExpectedCN: lock.CN, HasExpected: lock.HasLock,
 		})
 		if err != nil || !resp.Exists {
-			return objectstore.PostThreadInfo{}, false
+			return objectstore.PostThreadInfo{}, 0, false
+		}
+		liveUID := uid
+		if resp.UID != 0 {
+			liveUID = resp.UID
 		}
 		return objectstore.PostThreadInfo{
 			Creator:       resp.Creator,
@@ -425,25 +432,45 @@ func (s *Server) lookupPublicPostMeta(email string, fid int64, uid uint32) (obje
 			ConvIndex:     decodeBase64Bytes(resp.ConvIndexB64),
 			InternetMsgID: resp.InternetMsgID,
 			References:    resp.References,
-		}, true
+		}, liveUID, true
 	}
 	if s.Pub == nil {
-		return objectstore.PostThreadInfo{}, false
+		return objectstore.PostThreadInfo{}, 0, false
 	}
 	st, ok, err := s.Pub.OpenForCaller(email)
 	if err != nil || !ok {
-		return objectstore.PostThreadInfo{}, false
+		return objectstore.PostThreadInfo{}, 0, false
 	}
 	defer closeStore(st)
+	msgID, liveUID, found := resolvePublicPostID(st, fid, uid, lock)
+	if !found {
+		return objectstore.PostThreadInfo{}, 0, false
+	}
+	meta, err := st.MessagePostMeta(msgID)
+	if err != nil {
+		return objectstore.PostThreadInfo{}, 0, false
+	}
+	return meta, liveUID, true
+}
+
+func resolvePublicPostID(st *objectstore.Store, fid int64, uid uint32, lock lockExpectation) (int64, uint32, bool) {
 	info, err := st.MessageByUID(fid, uid)
-	if err != nil {
-		return objectstore.PostThreadInfo{}, false
+	if err == nil {
+		return info.ID, info.UID, true
 	}
-	meta, err := st.MessagePostMeta(info.ID)
-	if err != nil {
-		return objectstore.PostThreadInfo{}, false
+	if !lock.HasLock || lock.CN == 0 {
+		return 0, 0, false
 	}
-	return meta, true
+	msgID, liveUID, curCN, ok := st.ResolveSupersededPost(fid, lock.CN)
+	if !ok || curCN == 0 {
+		return 0, 0, false
+	}
+	return msgID, liveUID, true
+}
+
+func (s *Server) lookupPublicPostMeta(email string, fid int64, uid uint32) (objectstore.PostThreadInfo, bool) {
+	meta, liveUID, ok := s.lookupPublicPostMetaWithLock(email, fid, uid, lockExpectation{})
+	return meta, ok && liveUID != 0
 }
 
 func (s *Server) storePublicPost(w http.ResponseWriter, c sessionClaims, fid int64, raw []byte, meta objectstore.PostMeta) (objectstore.MessageInfo, bool) {
@@ -490,35 +517,49 @@ func (s *Server) handleUpdatePublicPost(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
 		return
 	}
-	if !s.authorizePublicEdit(w, c.Email, fid, uid) {
+	lock, ok := parseLockExpectation(r, req.ExpectedETag, req.ExpectedChangeKey)
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid If-Match header"})
+		return
+	}
+	liveUID, ok := s.authorizePublicEditLocked(w, c.Email, fid, uid, lock)
+	if !ok {
 		return
 	}
 	raw, ok := s.buildScannedPostEdit(w, c.Email, req)
 	if !ok {
 		return
 	}
-	updated, ok := s.applyPublicPostUpdate(w, c.Email, fid, uid, raw)
+	updated, etag, changeKey, ok := s.applyPublicPostUpdateLocked(w, c.Email, fid, liveUID, raw, req, lock)
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"id": updated.ID, "uid": updated.UID})
+	if etag != "" {
+		w.Header().Set("ETag", etag)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": updated.ID, "uid": updated.UID, "etag": etag, "changeKey": changeKey})
 }
 
 func (s *Server) authorizePublicEdit(w http.ResponseWriter, email string, fid int64, uid uint32) bool {
+	liveUID, ok := s.authorizePublicEditLocked(w, email, fid, uid, lockExpectation{})
+	return ok && liveUID != 0
+}
+
+func (s *Server) authorizePublicEditLocked(w http.ResponseWriter, email string, fid int64, uid uint32, lock lockExpectation) (uint32, bool) {
 	rights, ok := s.publicRights(w, email, fid)
 	if !ok {
-		return false
+		return 0, false
 	}
-	meta, found := s.lookupPublicPostMeta(email, fid, uid)
+	meta, liveUID, found := s.lookupPublicPostMetaWithLock(email, fid, uid, lock)
 	if !found {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "message not found"})
-		return false
+		return 0, false
 	}
 	if !objectstore.CanEditMessage(rights, meta.Creator, email) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
-		return false
+		return 0, false
 	}
-	return true
+	return liveUID, true
 }
 
 func (s *Server) buildScannedPostEdit(w http.ResponseWriter, email string, req publicPostReq) ([]byte, bool) {
@@ -537,37 +578,80 @@ func (s *Server) buildScannedPostEdit(w http.ResponseWriter, email string, req p
 	return raw, true
 }
 
-func (s *Server) applyPublicPostUpdate(w http.ResponseWriter, email string, fid int64, uid uint32, raw []byte) (objectstore.MessageInfo, bool) {
+func (s *Server) applyPublicPostUpdateLocked(w http.ResponseWriter, email string, fid int64, uid uint32, raw []byte, req publicPostReq, lock lockExpectation) (objectstore.MessageInfo, string, string, bool) {
 	if nodeID, remote := s.remoteDomainNode(publicOwner(email)); remote {
-		resp, err := s.Bridge.PublicFolderCall(context.Background(), nodeID, podbridge.PublicFolderReq{
-			Op: "update_post", Domain: publicOwner(email), Caller: email, FID: fid, UID: uid,
-			RawB64: base64.StdEncoding.EncodeToString(raw),
-		})
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not update post"})
-			return objectstore.MessageInfo{}, false
-		}
-		if !resp.Exists {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "message not found"})
-			return objectstore.MessageInfo{}, false
-		}
-		return objectstore.MessageInfo{ID: resp.ID, UID: resp.UID}, true
+		return s.applyRemotePublicPostUpdate(w, nodeID, email, fid, uid, raw, req, lock)
 	}
-	st, ok := s.openCallerPublic(w, email)
-	if !ok {
-		return objectstore.MessageInfo{}, false
-	}
-	defer closeStore(st)
-	updated, err := st.UpdatePost(fid, uid, raw, email)
-	if errors.Is(err, objectstore.ErrNotFound) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "message not found"})
-		return objectstore.MessageInfo{}, false
-	}
+	return s.applyLocalPublicPostUpdate(w, email, fid, uid, raw, req, lock)
+}
+
+func (s *Server) applyRemotePublicPostUpdate(w http.ResponseWriter, nodeID int, email string, fid int64, uid uint32, raw []byte, req publicPostReq, lock lockExpectation) (objectstore.MessageInfo, string, string, bool) {
+	resp, err := s.Bridge.PublicFolderCall(context.Background(), nodeID, podbridge.PublicFolderReq{
+		Op: "update_post", Domain: publicOwner(email), Caller: email, FID: fid, UID: uid,
+		RawB64: base64.StdEncoding.EncodeToString(raw), ExpectedCN: lock.CN, HasExpected: lock.HasLock,
+	})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not update post"})
-		return objectstore.MessageInfo{}, false
+		return objectstore.MessageInfo{}, "", "", false
 	}
-	return updated, true
+	if resp.RequireLock {
+		writeJSON(w, http.StatusPreconditionRequired, map[string]string{"error": "If-Match or expectedChangeKey is required"})
+		return objectstore.MessageInfo{}, "", "", false
+	}
+	if resp.Conflict {
+		detail, curAny := s.publicDetailForConflict(email, fid, uid)
+		writeRemoteConflict(w, resp, curAny, diffPostFields(req.Subject, req.Body, detail.Subject, detail.Body))
+		return objectstore.MessageInfo{}, "", "", false
+	}
+	if !resp.Exists {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "message not found"})
+		return objectstore.MessageInfo{}, "", "", false
+	}
+	return objectstore.MessageInfo{ID: resp.ID, UID: resp.UID}, resp.ETag, strconv.FormatUint(resp.ChangeNumber, 10), true
+}
+
+func (s *Server) applyLocalPublicPostUpdate(w http.ResponseWriter, email string, fid int64, uid uint32, raw []byte, req publicPostReq, lock lockExpectation) (objectstore.MessageInfo, string, string, bool) {
+	st, ok := s.openCallerPublic(w, email)
+	if !ok {
+		return objectstore.MessageInfo{}, "", "", false
+	}
+	defer closeStore(st)
+	if !enforceLockIfRequired(w, st, lock) {
+		return objectstore.MessageInfo{}, "", "", false
+	}
+	updated, err := st.UpdatePostIfMatch(fid, uid, lock.CN, lock.HasLock, raw, email, "publicfolder")
+	if err != nil {
+		s.writePublicUpdateErr(w, st, email, fid, uid, req, err)
+		return objectstore.MessageInfo{}, "", "", false
+	}
+	etag, changeKey := itemETagFields(st, updated.ID)
+	return updated, etag, changeKey, true
+}
+
+func (s *Server) writePublicUpdateErr(w http.ResponseWriter, st *objectstore.Store, email string, fid int64, uid uint32, req publicPostReq, err error) {
+	var vce *objectstore.VersionConflictError
+	if errors.As(err, &vce) {
+		detail, msgID, found := s.loadPublicMessageDetail(email, fid, uid)
+		var curAny any
+		if found && msgID >= 0 {
+			curAny = detail
+		}
+		writeVersionConflict(w, st, msgID, vce.CurrentCN, curAny, diffPostFields(req.Subject, req.Body, detail.Subject, detail.Body))
+		return
+	}
+	if errors.Is(err, objectstore.ErrNotFound) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "message not found"})
+		return
+	}
+	writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not update post"})
+}
+
+func (s *Server) publicDetailForConflict(email string, fid int64, uid uint32) (mailDetailJSON, any) {
+	detail, msgID, found := s.loadPublicMessageDetail(email, fid, uid)
+	if found && msgID >= 0 {
+		return detail, detail
+	}
+	return detail, nil
 }
 
 // handleDeletePublicMessage soft-deletes a public folder message into the
@@ -580,6 +664,11 @@ func (s *Server) handleDeletePublicMessage(w http.ResponseWriter, r *http.Reques
 	}
 	fid, uid, ok := parseFIDAndUIDParams(w, r)
 	if !ok {
+		return
+	}
+	lock, ok := parseLockExpectation(r, "", "")
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid If-Match header"})
 		return
 	}
 	rights, ok := s.publicRights(w, c.Email, fid)
@@ -595,10 +684,45 @@ func (s *Server) handleDeletePublicMessage(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 		return
 	}
+	if !s.checkPublicDeleteLock(w, c.Email, fid, uid, lock) {
+		return
+	}
 	if !s.softDeletePublicMsg(w, c.Email, fid, uid) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+func (s *Server) checkPublicDeleteLock(w http.ResponseWriter, email string, fid int64, uid uint32, lock lockExpectation) bool {
+	if nodeID, remote := s.remoteDomainNode(publicOwner(email)); remote {
+		return s.checkRemotePublicDeleteLock(w, nodeID, email, fid, uid, lock)
+	}
+	st, ok := s.openCallerPublic(w, email)
+	if !ok {
+		return false
+	}
+	defer closeStore(st)
+	info, err := st.MessageByUID(fid, uid)
+	if err != nil {
+		return true
+	}
+	_, curAny := s.publicDetailForConflict(email, fid, uid)
+	return checkDeleteLock(w, st, info.ID, lock, curAny)
+}
+
+func (s *Server) checkRemotePublicDeleteLock(w http.ResponseWriter, nodeID int, email string, fid int64, uid uint32, lock lockExpectation) bool {
+	if !lock.HasLock {
+		return true
+	}
+	metaResp, err := s.Bridge.PublicFolderCall(context.Background(), nodeID, podbridge.PublicFolderReq{
+		Op: "msg_meta", Domain: publicOwner(email), Caller: email, FID: fid, UID: uid,
+	})
+	if err != nil || !metaResp.Exists || metaResp.ChangeNumber == lock.CN {
+		return true
+	}
+	_, curAny := s.publicDetailForConflict(email, fid, uid)
+	writeRemoteConflict(w, podbridge.PublicFolderResp{CurrentCN: metaResp.ChangeNumber, CurrentETag: metaResp.ETag}, curAny, nil)
+	return false
 }
 
 func (s *Server) softDeletePublicMsg(w http.ResponseWriter, email string, fid int64, uid uint32) bool {

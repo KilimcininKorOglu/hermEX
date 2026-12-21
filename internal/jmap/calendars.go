@@ -646,7 +646,7 @@ func updateCalendarEvents(ctx *methodCtx, st *objectstore.Store, reqAcct string,
 		cur := evs[0]
 		applyJSONPatchMap(cur, patch)
 		uid := asString(cur["uid"])
-		if _, err := replaceCalendarProps(st, fid, msgID, jscalendarToICal(cur, uid, "")); err != nil {
+		if _, err := replaceCalendarPropsWithActor(st, fid, msgID, jscalendarToICal(cur, uid, ""), ctx.caller.email); err != nil {
 			notUpdated[id] = SetError{Type: "invalidProperties", Description: err.Error()}
 			continue
 		}

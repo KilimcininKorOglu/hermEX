@@ -2992,5 +2992,29 @@
     "linkedEquipmentLabel": "Bağlı ekipmanlar",
     "cateringLabel": "İkram talebi",
     "addService": "Ekle"
+  },
+  "versioning": {
+    "history": "Geçmiş",
+    "historyTitle": "Sürüm Geçmişi",
+    "historyDescription": "Önceki sürümleri inceleyin ve seçtiğiniz sürümü yeni bir kayıt olarak geri yükleyin.",
+    "noRevisions": "Henüz kayıtlı sürüm geçmişi yok.",
+    "loadFailed": "Sürüm geçmişi yüklenemedi.",
+    "restoreFailed": "Sürüm geri yüklenemedi.",
+    "restored": "v{{num}} sürümü yeni bir sürüm olarak geri yüklendi.",
+    "restoreVersion": "v{{num}} Sürümünü Geri Yükle",
+    "diffFromCurrent": "Güncel sürüme göre farklar",
+    "matchesCurrent": "Bu sürüm güncel sürümle aynı.",
+    "unknownActor": "Bilinmeyen kullanıcı",
+    "emptyValue": "(boş)",
+    "conflictTitle": "Düzenleme Çakışması Algılandı",
+    "conflictDescription": "Siz düzenlerken başka bir kullanıcı bu öğeyi değiştirdi. Çakışmayı nasıl çözeceğinizi seçin.",
+    "lastEditedBy": "Son düzenleyen: {{editor}}",
+    "lastModifiedAt": "Son değişiklik: {{time}}",
+    "currentVersion": "Güncel sürüm ETag: {{etag}}",
+    "serverValue": "Sunucu sürümü",
+    "yourValue": "Sizin sürümünüz",
+    "keepServer": "Sunucudakini Koru",
+    "keepMine": "Benimkini Koru",
+    "applyMerge": "Birleştir ve Kaydet"
   }
 }

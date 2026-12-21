@@ -17,7 +17,7 @@ var errNoSuchTask = errors.New("webmailapi: no such task")
 // model does not cover stay as another client stored them. Fields the editor
 // does not surface keep their stored values, and a managed property the merged
 // task no longer sets is removed. It returns the merged task.
-func updateTaskInPlace(st *objectstore.Store, id int64, edit oxtask.Task) (oxtask.Task, error) {
+func updateTaskInPlaceLocked(st *objectstore.Store, id int64, edit oxtask.Task, lock lockExpectation, actor string) (oxtask.Task, error) {
 	stored, err := st.OpenMessage(id)
 	if errors.Is(err, objectstore.ErrNotFound) || (err == nil && !isTask(stored.Props)) {
 		return oxtask.Task{}, errNoSuchTask
@@ -38,7 +38,9 @@ func updateTaskInPlace(st *objectstore.Store, id int64, edit oxtask.Task) (oxtas
 	if err != nil {
 		return oxtask.Task{}, err
 	}
-	return merged, st.ModifyMessageProperties(id, props, absentTags(managed, props)...)
+	meta := objectstore.RevisionMeta{Actor: actor, Source: "webmail"}
+	_, err = st.ModifyMessagePropertiesIfMatchWithRevision(id, lock.CN, lock.HasLock, meta, props, absentTags(managed, props)...)
+	return merged, err
 }
 
 // mergeTaskEdit applies the fields the editor surfaces onto the stored task, so

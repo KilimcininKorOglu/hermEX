@@ -107,6 +107,7 @@ func openDirectory(cfgPath string) (*config.Config, *sql.DB, *directory.SQLDirec
 		log.Fatalf("hermex-pop3: schema: %v", err)
 	}
 	directory.RegisterHoldResolver(dir)
+	directory.RegisterItemVersionResolver(dir)
 	dir.SetLDAPVerifier(ldapauth.New())
 	logger, logClose := logging.Build("hermex-pop3", cfg.LogDSN(), cfg.LogSpillDir)
 	dir.SetOAuthVerifier(oauth2auth.NewVerifier(dir, cfg.Hostname, logger))

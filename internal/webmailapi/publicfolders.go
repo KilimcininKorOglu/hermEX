@@ -199,11 +199,12 @@ func (s *Server) listPublicFolderMessages(email string, fid int64, readSet map[i
 }
 
 func buildLocalPublicMailJSON(st *objectstore.Store, m objectstore.MessageInfo, email string, rights uint32, readSet map[int64]bool) mailJSON {
-	var creator, class string
+	var creator, class, etag, changeKey string
 	if meta, err := st.MessagePostMeta(m.ID); err == nil {
 		creator = meta.Creator
 		class = meta.MessageClass
 	}
+	etag, changeKey = itemETagFields(st, m.ID)
 	return mailJSON{
 		ID:             strconv.FormatUint(uint64(m.UID), 10),
 		From:           m.Sender,
@@ -220,6 +221,8 @@ func buildLocalPublicMailJSON(st *objectstore.Store, m objectstore.MessageInfo, 
 		MessageClass:   class,
 		CanEdit:        objectstore.CanEditMessage(rights, creator, email),
 		CanDelete:      objectstore.CanDeleteMessage(rights, creator, email),
+		ETag:           etag,
+		ChangeKey:      changeKey,
 	}
 }
 
@@ -239,6 +242,10 @@ func (s *Server) remotePublicFolderMessages(nodeID int, email string, fid int64,
 	}
 	out := make([]mailJSON, 0, len(msgsResp.Messages))
 	for _, m := range msgsResp.Messages {
+		ck := ""
+		if m.ChangeNumber > 0 {
+			ck = strconv.FormatUint(m.ChangeNumber, 10)
+		}
 		out = append(out, mailJSON{
 			ID:             strconv.FormatUint(uint64(m.UID), 10),
 			From:           m.Sender,
@@ -255,6 +262,8 @@ func (s *Server) remotePublicFolderMessages(nodeID int, email string, fid int64,
 			MessageClass:   m.MessageClass,
 			CanEdit:        objectstore.CanEditMessage(permResp.Rights, m.Creator, email),
 			CanDelete:      objectstore.CanDeleteMessage(permResp.Rights, m.Creator, email),
+			ETag:           m.ETag,
+			ChangeKey:      ck,
 		})
 	}
 	return out, true
@@ -286,82 +295,115 @@ func (s *Server) handlePublicMessage(w http.ResponseWriter, r *http.Request) {
 	if msgID != 0 {
 		s.markPublicRead(c.Mailbox, publicOwner(c.Email), msgID)
 	}
+	if detail.ETag != "" {
+		w.Header().Set("ETag", detail.ETag)
+	}
 	writeJSON(w, http.StatusOK, detail)
 }
 
-func (s *Server) loadPublicMessageDetail(email string, fid int64, uid uint32) (mailDetailJSON, int64, bool) {
-	raw, msgID, meta, rights, ok := s.loadPublicMessageFull(email, fid, uid)
-	if !ok {
-		return mailDetailJSON{}, 0, false
-	}
-	d := buildMailDetail(raw, "public", uid)
-	d.Creator = meta.Creator
-	d.MessageClass = meta.MessageClass
-	d.CanEdit = objectstore.CanEditMessage(rights, meta.Creator, email)
-	d.CanDelete = objectstore.CanDeleteMessage(rights, meta.Creator, email)
-	d.CanReply = rights&mapi.FrightsCreate != 0
-	return d, msgID, true
+func (s *Server) loadPublicMessageFull(email string, fid int64, uid uint32) ([]byte, int64, objectstore.PostThreadInfo, uint32, bool) {
+	full := s.loadPublicMessageFullWithVersion(email, fid, uid)
+	return full.raw, full.msgID, full.meta, full.rights, full.ok
 }
 
-func (s *Server) loadPublicMessageFull(email string, fid int64, uid uint32) ([]byte, int64, objectstore.PostThreadInfo, uint32, bool) {
+type publicMessageVersioned struct {
+	raw       []byte
+	msgID     int64
+	meta      objectstore.PostThreadInfo
+	rights    uint32
+	etag      string
+	changeKey string
+	ok        bool
+}
+
+func (s *Server) loadPublicMessageDetail(email string, fid int64, uid uint32) (mailDetailJSON, int64, bool) {
+	full := s.loadPublicMessageFullWithVersion(email, fid, uid)
+	if !full.ok {
+		return mailDetailJSON{}, 0, false
+	}
+	d := buildMailDetail(full.raw, "public", uid)
+	d.Creator = full.meta.Creator
+	d.MessageClass = full.meta.MessageClass
+	d.CanEdit = objectstore.CanEditMessage(full.rights, full.meta.Creator, email)
+	d.CanDelete = objectstore.CanDeleteMessage(full.rights, full.meta.Creator, email)
+	d.CanReply = full.rights&mapi.FrightsCreate != 0
+	d.ETag = full.etag
+	d.ChangeKey = full.changeKey
+	return d, full.msgID, true
+}
+
+func (s *Server) loadPublicMessageFullWithVersion(email string, fid int64, uid uint32) publicMessageVersioned {
 	if s.Pub == nil {
-		return nil, 0, objectstore.PostThreadInfo{}, 0, false
+		return publicMessageVersioned{}
 	}
 	if nodeID, remote := s.remoteDomainNode(publicOwner(email)); remote {
-		return s.remotePublicMessageFull(nodeID, email, fid, uid)
+		return s.remotePublicMessageFullWithVersion(nodeID, email, fid, uid)
 	}
 	st, _, rights, ok := s.publicTargetWithRights(email, fid, mapi.FrightsReadAny)
 	if !ok {
-		return nil, 0, objectstore.PostThreadInfo{}, 0, false
+		return publicMessageVersioned{}
 	}
 	defer closeStore(st)
 	raw, err := st.GetMessageRaw(fid, uid)
 	if err != nil {
-		return nil, 0, objectstore.PostThreadInfo{}, 0, false
+		return publicMessageVersioned{}
 	}
 	info, err := st.MessageByUID(fid, uid)
 	if err != nil {
-		return raw, 0, objectstore.PostThreadInfo{}, rights, true
+		return publicMessageVersioned{raw: raw, rights: rights, ok: true}
 	}
+	etag, changeKey := itemETagFields(st, info.ID)
 	meta, err := st.MessagePostMeta(info.ID)
 	if err != nil {
-		return raw, info.ID, objectstore.PostThreadInfo{}, rights, true
+		return publicMessageVersioned{raw: raw, msgID: info.ID, rights: rights, etag: etag, changeKey: changeKey, ok: true}
 	}
-	return raw, info.ID, meta, rights, true
+	return publicMessageVersioned{raw: raw, msgID: info.ID, meta: meta, rights: rights, etag: etag, changeKey: changeKey, ok: true}
 }
 
-func (s *Server) remotePublicMessageFull(nodeID int, email string, fid int64, uid uint32) ([]byte, int64, objectstore.PostThreadInfo, uint32, bool) {
+func (s *Server) remotePublicMessageFullWithVersion(nodeID int, email string, fid int64, uid uint32) publicMessageVersioned {
 	domain := publicOwner(email)
 	permResp, err := s.Bridge.PublicFolderCall(context.Background(), nodeID, podbridge.PublicFolderReq{
 		Op: "resolve_perm", Domain: domain, Caller: strings.ToLower(email), FID: fid,
 	})
 	if err != nil || !permResp.Exists || permResp.Rights&mapi.FrightsReadAny == 0 {
-		return nil, 0, objectstore.PostThreadInfo{}, 0, false
+		return publicMessageVersioned{}
 	}
 	rawResp, err := s.Bridge.PublicFolderCall(context.Background(), nodeID, podbridge.PublicFolderReq{
 		Op: "get_raw", Domain: domain, Caller: email, FID: fid, UID: uid,
 	})
 	if err != nil || !rawResp.Exists {
-		return nil, 0, objectstore.PostThreadInfo{}, 0, false
+		return publicMessageVersioned{}
 	}
 	raw, err := base64.StdEncoding.DecodeString(rawResp.RawB64)
 	if err != nil {
-		return nil, 0, objectstore.PostThreadInfo{}, 0, false
+		return publicMessageVersioned{}
 	}
 	metaResp, err := s.Bridge.PublicFolderCall(context.Background(), nodeID, podbridge.PublicFolderReq{
 		Op: "msg_meta", Domain: domain, Caller: email, FID: fid, UID: uid,
 	})
 	if err != nil || !metaResp.Exists {
-		return raw, remotePublicMessageID(s.Bridge, nodeID, domain, email, fid, uid), objectstore.PostThreadInfo{}, permResp.Rights, true
+		return publicMessageVersioned{raw: raw, msgID: remotePublicMessageID(s.Bridge, nodeID, domain, email, fid, uid), rights: permResp.Rights, ok: true}
 	}
-	return raw, metaResp.MessageID, objectstore.PostThreadInfo{
-		Creator:       metaResp.Creator,
-		MessageClass:  metaResp.MessageClass,
-		ConvTopic:     metaResp.ConvTopic,
-		ConvIndex:     decodeBase64Bytes(metaResp.ConvIndexB64),
-		InternetMsgID: metaResp.InternetMsgID,
-		References:    metaResp.References,
-	}, permResp.Rights, true
+	ck := ""
+	if metaResp.ChangeNumber > 0 {
+		ck = strconv.FormatUint(metaResp.ChangeNumber, 10)
+	}
+	return publicMessageVersioned{
+		raw:   raw,
+		msgID: metaResp.MessageID,
+		meta: objectstore.PostThreadInfo{
+			Creator:       metaResp.Creator,
+			MessageClass:  metaResp.MessageClass,
+			ConvTopic:     metaResp.ConvTopic,
+			ConvIndex:     decodeBase64Bytes(metaResp.ConvIndexB64),
+			InternetMsgID: metaResp.InternetMsgID,
+			References:    metaResp.References,
+		},
+		rights:    permResp.Rights,
+		etag:      metaResp.ETag,
+		changeKey: ck,
+		ok:        true,
+	}
 }
 
 func decodeBase64Bytes(s string) []byte {

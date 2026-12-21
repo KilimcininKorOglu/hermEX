@@ -617,6 +617,8 @@ type Directory interface {
 	ListSearchableMailboxes(filter string, includeGroups bool) ([]directory.SearchableMailbox, error)
 	GetIRMSettings() (directory.IRMSettings, bool, error)
 	SetIRMSettings(s directory.IRMSettings) error
+	GetItemVersionSettings() (directory.ItemVersionSettings, bool, error)
+	SetItemVersionSettings(s directory.ItemVersionSettings) error
 	ListIRMTemplates() ([]directory.IRMTemplate, error)
 	GetIRMTemplate(id int64) (directory.IRMTemplate, bool, error)
 	CreateIRMTemplate(t directory.IRMTemplate) (int64, error)
@@ -1588,6 +1590,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/ui/irm/templates/{id}", s.handleUIUpdateIRMTemplate)
 	mux.HandleFunc("POST /admin/ui/irm/templates/{id}/delete", s.handleUIDeleteIRMTemplate)
 	mux.HandleFunc("DELETE /admin/ui/irm/templates/{id}", s.handleUIDeleteIRMTemplate)
+	mux.Handle("GET /admin/item-version-settings", s.protect(s.requireSystem(s.handleGetItemVersionSettings)))
+	mux.Handle("PUT /admin/item-version-settings", s.protect(s.requireSystem(s.handleSetItemVersionSettings)))
+	mux.Handle("GET /admin/item-versions/revisions", s.protect(s.requireSystem(s.handleListAdminItemRevisions)))
+	mux.Handle("POST /admin/item-versions/prune", s.protect(s.requireSystem(s.handlePruneItemRevisions)))
+	mux.HandleFunc("POST /admin/ui/item-versioning/settings", s.handleUISaveItemVersionSettings)
+	mux.HandleFunc("POST /admin/ui/item-versioning/prune", s.handleUIPruneItemRevisions)
 	mux.HandleFunc("GET /admin/ui/settings", s.handleUISettings)
 	mux.HandleFunc("GET /admin/ui/tls", s.handleUITLSCerts)
 	mux.HandleFunc("POST /admin/ui/tls/upload", s.handleUITLSCertUpload)

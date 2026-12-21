@@ -243,6 +243,7 @@ func main() {
 		log.Fatalf("hermex-admin: schema: %v", err)
 	}
 	directory.RegisterHoldResolver(dir)
+	directory.RegisterItemVersionResolver(dir)
 
 	cmd, ok := lookup(args[0])
 	if !ok || !cmd.accepts(len(args)) {

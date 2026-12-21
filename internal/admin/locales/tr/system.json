@@ -1474,5 +1474,20 @@
     "disabled": "Kapalı",
     "noWarmup": "Tanımlı giden IP yok.",
     "unread": "Teslimat gözlemevi verileri yüklenemedi."
+  },
+  "itemVersioning": {
+    "title": "Çakışma Çözümleme ve Öğe Sürümleme",
+    "desc": "Paylaşılan posta kutuları ve Public Folder öğeleri için iyimser kilit (ETag / ChangeKey) ve ekleme tabanlı sürüm geçmişi.",
+    "enabled": "Öğe sürüm geçmişini etkinleştir",
+    "includePersonal": "Kişisel posta kutularını da sürümle",
+    "requireLock": "Düzenlemelerde If-Match veya expectedChangeKey zorunlu tut (HTTP 428)",
+    "maxRevisions": "Öğe başına maksimum sürüm",
+    "retentionDays": "Saklama süresi (gün)",
+    "saveSettings": "Ayarları Kaydet",
+    "saved": "Öğe sürümleme ayarları kaydedildi.",
+    "saveFailed": "Öğe sürümleme ayarları kaydedilemedi.",
+    "pruneNow": "Süresi Dolan Sürümleri Temizle",
+    "pruned": "Süresi dolan öğe sürümleri temizlendi.",
+    "pruneFailed": "Öğe sürümleri temizlenemedi."
   }
 }

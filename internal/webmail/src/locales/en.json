@@ -2992,5 +2992,29 @@
     "linkedEquipmentLabel": "Linked equipment",
     "cateringLabel": "Catering request",
     "addService": "Add"
+  },
+  "versioning": {
+    "history": "History",
+    "historyTitle": "Version History",
+    "historyDescription": "Review previous revisions and restore an earlier state as a new revision.",
+    "noRevisions": "No revision history recorded yet.",
+    "loadFailed": "Could not load version history.",
+    "restoreFailed": "Could not restore revision.",
+    "restored": "Restored version v{{num}} as a new revision.",
+    "restoreVersion": "Restore v{{num}}",
+    "diffFromCurrent": "Changes compared with the current version",
+    "matchesCurrent": "This revision matches the current version.",
+    "unknownActor": "Unknown user",
+    "emptyValue": "(empty)",
+    "conflictTitle": "Edit Conflict Detected",
+    "conflictDescription": "Another user modified this item while you were editing it. Choose how to resolve the conflict.",
+    "lastEditedBy": "Last edited by: {{editor}}",
+    "lastModifiedAt": "Last modified: {{time}}",
+    "currentVersion": "Current version ETag: {{etag}}",
+    "serverValue": "Server version",
+    "yourValue": "Your version",
+    "keepServer": "Keep Server",
+    "keepMine": "Keep Mine",
+    "applyMerge": "Apply Merge"
   }
 }

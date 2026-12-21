@@ -15,7 +15,9 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { sanitizeHTML } from "@/utils/sanitize"
-import api, { Mail, MailAttachment } from "@/utils/api"
+import api, { isConflictError, type ConflictPayload, Mail, MailAttachment } from "@/utils/api"
+import { ConflictResolutionDialog, type ConflictFieldChoice } from "@/components/conflict-resolution-dialog"
+import { applyConflictMerge } from "@/utils/conflictMerge"
 
 export type PublicPostMode = "new" | "reply" | "edit"
 
@@ -75,6 +77,8 @@ export function PublicFolderPostDialog({
   const [subject, setSubject] = useState("")
   const [body, setBody] = useState("")
   const [attachments, setAttachments] = useState<MailAttachment[]>([])
+  const [conflict, setConflict] = useState<ConflictPayload<Mail> | null>(null)
+  const [conflictBusy, setConflictBusy] = useState(false)
 
   useEffect(() => {
     if (!open) return
@@ -106,7 +110,7 @@ export function PublicFolderPostDialog({
         reply_to_uid: mode === "reply" && targetMessage ? Number(targetMessage.id) : undefined,
       }
       if (mode === "edit" && targetMessage) {
-        const res = await api.updatePublicPost(folderId, targetMessage.id, payload)
+        const res = await api.updatePublicPost(folderId, targetMessage.id, payload, targetMessage.etag)
         toast.success(t("publicFolders.postUpdated"))
         onOpenChange(false)
         onSaved(res.uid)
@@ -116,10 +120,46 @@ export function PublicFolderPostDialog({
       toast.success(t("publicFolders.postCreated"))
       onOpenChange(false)
       onSaved(res.uid)
-    } catch {
+    } catch (err) {
+      if (isConflictError<Mail>(err)) {
+        setConflict(err.payload)
+        return
+      }
       toast.error(t("publicFolders.postFailed"))
     } finally {
       end()
+    }
+  }
+
+  const resolvePostConflict = async (modeType: "mine" | "merge", currentEtag: string, choices?: Record<string, ConflictFieldChoice>) => {
+    if (!targetMessage) return
+    setConflictBusy(true)
+    try {
+      const cleanBody = sanitizeHTML(body)
+      const mine = { subject: subject.trim(), body: cleanBody }
+      const merged = modeType === "merge" && conflict?.currentItem && choices
+        ? applyConflictMerge({ subject: conflict.currentItem.subject || "", body: conflict.currentItem.body || "" }, mine, choices)
+        : mine
+      const targetUid = conflict?.currentItem?.id || targetMessage.id
+      const res = await api.updatePublicPost(folderId, targetUid, {
+        subject: merged.subject,
+        body: sanitizeHTML(merged.body),
+        is_html: true,
+        body_type: "html",
+        attachments,
+      }, currentEtag)
+      toast.success(t("publicFolders.postUpdated"))
+      setConflict(null)
+      onOpenChange(false)
+      onSaved(res.uid)
+    } catch (err) {
+      if (isConflictError<Mail>(err)) {
+        setConflict(err.payload)
+        return
+      }
+      toast.error(t("publicFolders.postFailed"))
+    } finally {
+      setConflictBusy(false)
     }
   }
 
@@ -131,6 +171,7 @@ export function PublicFolderPostDialog({
         : "publicFolders.postDialogTitleNew"
 
   return (
+    <>
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl">
         <DialogHeader>
@@ -208,5 +249,19 @@ export function PublicFolderPostDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    <ConflictResolutionDialog
+      open={conflict !== null}
+      onOpenChange={(next) => { if (!next) setConflict(null) }}
+      conflict={conflict}
+      busy={conflictBusy}
+      onKeepServer={() => {
+        setConflict(null)
+        onOpenChange(false)
+        onSaved(targetMessage ? Number(targetMessage.id) : undefined)
+      }}
+      onKeepMine={(currentEtag) => void resolvePostConflict("mine", currentEtag)}
+      onMerge={(choices, currentEtag) => void resolvePostConflict("merge", currentEtag, choices)}
+    />
+    </>
   )
 }

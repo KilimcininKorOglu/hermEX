@@ -400,6 +400,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/contacts/{id}/photo", s.handleDeleteContactPhoto)
 	mux.HandleFunc("GET /api/v1/contacts/{id}/vcard", s.handleExportContact)
 	mux.HandleFunc("GET /api/v1/contacts/{id}/expand", s.handleExpandDistList)
+	mux.HandleFunc("GET /api/v1/contacts/{id}/revisions", s.handleListContactRevisions)
+	mux.HandleFunc("GET /api/v1/contacts/{id}/revisions/{revId}", s.handleGetContactRevision)
+	mux.HandleFunc("POST /api/v1/contacts/{id}/revisions/{revId}/restore", s.handleRestoreContactRevision)
 	mux.HandleFunc("GET /api/v1/contacts/dedup/settings", s.handleGetContactDedupSettings)
 	mux.HandleFunc("POST /api/v1/contacts/dedup/scan", s.handleScanContactDuplicates)
 	mux.HandleFunc("POST /api/v1/contacts/dedup/merge", s.handleMergeContactDuplicates)
@@ -415,6 +418,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/v1/calendar/events/{uid}", s.handleUpdateEvent)
 	mux.HandleFunc("DELETE /api/v1/calendar/events/{uid}", s.handleDeleteEvent)
 	mux.HandleFunc("GET /api/v1/calendar/events/{uid}/ics", s.handleExportEvent)
+	mux.HandleFunc("GET /api/v1/calendar/events/{uid}/revisions", s.handleListEventRevisions)
+	mux.HandleFunc("GET /api/v1/calendar/events/{uid}/revisions/{revId}", s.handleGetEventRevision)
+	mux.HandleFunc("POST /api/v1/calendar/events/{uid}/revisions/{revId}/restore", s.handleRestoreEventRevision)
 	mux.HandleFunc("PUT /api/v1/calendar/events/{uid}/occurrence", s.handleMoveOccurrence)
 	mux.HandleFunc("DELETE /api/v1/calendar/events/{uid}/occurrence", s.handleDeleteOccurrence)
 	mux.HandleFunc("GET /api/v1/calendar/events/{uid}/attachments", s.handleListCalendarAttachments)
@@ -485,6 +491,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/tasks", s.handleCreateTask)
 	mux.HandleFunc("PUT /api/v1/tasks/{uid}", s.handleUpdateTask)
 	mux.HandleFunc("DELETE /api/v1/tasks/{uid}", s.handleDeleteTask)
+	mux.HandleFunc("GET /api/v1/tasks/{uid}/revisions", s.handleListTaskRevisions)
+	mux.HandleFunc("GET /api/v1/tasks/{uid}/revisions/{revId}", s.handleGetTaskRevision)
+	mux.HandleFunc("POST /api/v1/tasks/{uid}/revisions/{revId}/restore", s.handleRestoreTaskRevision)
 	mux.HandleFunc("GET /api/v1/reminders", s.handleGetReminders)
 	mux.HandleFunc("GET /api/v1/today", s.handleGetToday)
 	mux.HandleFunc("POST /api/v1/reminders/{id}/dismiss", s.handleDismissReminder)
@@ -524,6 +533,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/public-folders/{fid}/messages", s.handlePublicFolderMessages)
 	mux.HandleFunc("POST /api/v1/public-folders/{fid}/posts", s.handleCreatePublicPost)
 	mux.HandleFunc("PUT /api/v1/public-folders/{fid}/messages/{uid}", s.handleUpdatePublicPost)
+	mux.HandleFunc("GET /api/v1/public-folders/{fid}/messages/{uid}/revisions", s.handleListPublicPostRevisions)
+	mux.HandleFunc("GET /api/v1/public-folders/{fid}/messages/{uid}/revisions/{revId}", s.handleGetPublicPostRevision)
+	mux.HandleFunc("POST /api/v1/public-folders/{fid}/messages/{uid}/revisions/{revId}/restore", s.handleRestorePublicPostRevision)
 	mux.HandleFunc("DELETE /api/v1/public-folders/{fid}/messages/{uid}", s.handleDeletePublicMessage)
 	mux.HandleFunc("POST /api/v1/public-folders/{fid}/messages/{uid}/move", s.handleMovePublicMessage)
 	mux.HandleFunc("POST /api/v1/public-folders/{fid}/messages/from-mailbox", s.handleCopyFromMailboxToPublic)
@@ -1031,6 +1043,8 @@ type mailJSON struct {
 	External       bool     `json:"external,omitempty"`
 	BECAlert       string   `json:"becAlert,omitempty"`
 	BECReason      string   `json:"becReason,omitempty"`
+	ETag           string   `json:"etag,omitempty"`
+	ChangeKey      string   `json:"changeKey,omitempty"`
 }
 
 // folderFID maps the SPA's folder slugs to well-known private folder ids.

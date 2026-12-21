@@ -119,6 +119,7 @@ type object struct {
 	logonSlot      uint8                         // kindLogon: wire LogonId slot used at RopLogon
 	table          *tableState                   // kindTable
 	messageID      int64                         // kindMessage
+	openedCN       uint64                        // kindMessage: change_number snapshot at RopOpenMessage
 	pendingProps   mapi.PropertyValues           // kindMessage: in-place edits buffered until SaveChangesMessage
 	pendingDeletes []mapi.PropTag                // kindMessage: property removals buffered until SaveChangesMessage
 	touched        bool                          // kindMessage: an attachment add/delete dirtied the message (bump CN on save)

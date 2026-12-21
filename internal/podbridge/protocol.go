@@ -319,6 +319,10 @@ type PublicFolderReq struct {
 	Flags        uint32                        `json:"flags,omitempty"`
 	FlagSet      *bool                         `json:"flag_set,omitempty"`
 	RawB64       string                        `json:"raw_b64,omitempty"`
+	ExpectedCN   uint64                        `json:"expected_cn,omitempty"`
+	HasExpected  bool                          `json:"has_expected,omitempty"`
+	RevisionID   int64                         `json:"revision_id,omitempty"`
+	Limit        int                           `json:"limit,omitempty"`
 }
 
 // PublicFolderMsg carries summarized message metadata for remote IMAP/webmail public folder reads.
@@ -335,6 +339,8 @@ type PublicFolderMsg struct {
 	HasAttachments bool      `json:"has_attachments,omitempty"`
 	Creator        string    `json:"creator,omitempty"`
 	MessageClass   string    `json:"message_class,omitempty"`
+	ChangeNumber   uint64    `json:"change_number,omitempty"`
+	ETag           string    `json:"etag,omitempty"`
 }
 
 // PublicFolderResp carries typed responses for PublicFolderReq operations.
@@ -351,6 +357,8 @@ type PublicFolderResp struct {
 	RawB64        string                          `json:"raw_b64,omitempty"`
 	Creator       string                          `json:"creator,omitempty"`
 	MessageClass  string                          `json:"message_class,omitempty"`
+	ChangeNumber  uint64                          `json:"change_number,omitempty"`
+	ETag          string                          `json:"etag,omitempty"`
 	ConvTopic     string                          `json:"conv_topic,omitempty"`
 	ConvIndexB64  string                          `json:"conv_index_b64,omitempty"`
 	InternetMsgID string                          `json:"internet_msg_id,omitempty"`
@@ -360,6 +368,12 @@ type PublicFolderResp struct {
 	Perms         []objectstore.PermissionEntry   `json:"perms,omitempty"`
 	Messages      []PublicFolderMsg               `json:"messages,omitempty"`
 	Expunged      []uint32                        `json:"expunged,omitempty"`
+	Conflict      bool                            `json:"conflict,omitempty"`
+	RequireLock   bool                            `json:"require_lock,omitempty"`
+	CurrentCN     uint64                          `json:"current_cn,omitempty"`
+	CurrentETag   string                          `json:"current_etag,omitempty"`
+	Revisions     []objectstore.ItemRevisionMeta  `json:"revisions,omitempty"`
+	Revision      *objectstore.ItemRevision       `json:"revision,omitempty"`
 }
 
 // DeviceInfo mirrors activesync.DeviceInfo without creating a package cycle.

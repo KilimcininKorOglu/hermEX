@@ -162,7 +162,28 @@ func exportAntispamAndIRM(store Store, sel map[string]bool, m *Manifest) error {
 		}
 		m.IRM = irmSpec
 	}
+	if sel["item_versioning"] {
+		iv, err := exportItemVersioning(store)
+		if err != nil {
+			return err
+		}
+		m.ItemVersioning = iv
+	}
 	return nil
+}
+
+func exportItemVersioning(store Store) (*ItemVersionSpec, error) {
+	st, found, err := store.GetItemVersionSettings()
+	if err != nil || !found {
+		return nil, err
+	}
+	return &ItemVersionSpec{
+		Enabled:             st.Enabled,
+		IncludePersonal:     st.IncludePersonal,
+		RequireLock:         st.RequireLock,
+		MaxRevisionsPerItem: st.MaxRevisionsPerItem,
+		RetentionDays:       st.RetentionDays,
+	}, nil
 }
 
 func exportPolicySections(store Store, idx exportIndex, sel map[string]bool, m *Manifest) error {
@@ -445,33 +466,26 @@ func scopeTargetName(idx exportIndex, scopeType string, scopeID int64) string {
 }
 
 func presentSections(m Manifest) []string {
+	checks := []struct {
+		name string
+		set  bool
+	}{
+		{"antispam", m.Antispam != nil},
+		{"domains", m.Domains != nil},
+		{"transport_rules", m.TransportRules != nil},
+		{"dlp_rules", m.DLPRules != nil},
+		{"mrm", m.MRM != nil},
+		{"irm", m.IRM != nil},
+		{"item_versioning", m.ItemVersioning != nil},
+		{"rbac_roles", m.RBACRoles != nil},
+		{"webhooks", m.Webhooks != nil},
+		{"egress_pools", m.EgressPools != nil},
+	}
 	var out []string
-	if m.Antispam != nil {
-		out = append(out, "antispam")
-	}
-	if m.Domains != nil {
-		out = append(out, "domains")
-	}
-	if m.TransportRules != nil {
-		out = append(out, "transport_rules")
-	}
-	if m.DLPRules != nil {
-		out = append(out, "dlp_rules")
-	}
-	if m.MRM != nil {
-		out = append(out, "mrm")
-	}
-	if m.IRM != nil {
-		out = append(out, "irm")
-	}
-	if m.RBACRoles != nil {
-		out = append(out, "rbac_roles")
-	}
-	if m.Webhooks != nil {
-		out = append(out, "webhooks")
-	}
-	if m.EgressPools != nil {
-		out = append(out, "egress_pools")
+	for _, c := range checks {
+		if c.set {
+			out = append(out, c.name)
+		}
 	}
 	return out
 }

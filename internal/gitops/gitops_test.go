@@ -31,6 +31,8 @@ type memGitOpsStore struct {
 	hasIRM      bool
 	irmTpls     []directory.IRMTemplate
 	irmSeq      int64
+	itemVer     directory.ItemVersionSettings
+	hasItemVer  bool
 	roles       []directory.RoleDetail
 	roleSeq     int64
 	webhooks    []directory.WebhookSubscription
@@ -294,6 +296,14 @@ func (m *memGitOpsStore) DeleteIRMTemplate(id int64) (bool, error) {
 	}
 	return false, nil
 }
+func (m *memGitOpsStore) GetItemVersionSettings() (directory.ItemVersionSettings, bool, error) {
+	return m.itemVer, m.hasItemVer, nil
+}
+func (m *memGitOpsStore) SetItemVersionSettings(s directory.ItemVersionSettings) error {
+	m.itemVer = s
+	m.hasItemVer = true
+	return nil
+}
 func (m *memGitOpsStore) ListRoles() ([]directory.RoleInfo, error) {
 	out := make([]directory.RoleInfo, 0, len(m.roles))
 	for i := range m.roles {
@@ -487,6 +497,13 @@ func sampleManifest() Manifest {
 			Templates: []IRMTemplateSpec{
 				{TemplateUUID: directory.BuiltinDoNotForwardUUID, Name: "Do Not Forward", ReplyAllowed: true, ReplyAllAllowed: true, WatermarkEnabled: true, IsBuiltin: true, Enabled: true},
 			},
+		},
+		ItemVersioning: &ItemVersionSpec{
+			Enabled:             true,
+			IncludePersonal:     true,
+			RequireLock:         false,
+			MaxRevisionsPerItem: 40,
+			RetentionDays:       60,
 		},
 		RBACRoles: []RBACRoleSpec{
 			{Name: "ops-ro", Description: "Read only ops", Permissions: []RolePermissionSpec{{Name: directory.PermDomainAdminRO, Params: "acme.test"}}, Members: []string{"admin@acme.test"}},

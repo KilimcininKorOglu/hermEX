@@ -79,6 +79,7 @@ type objectSyncCtx struct {
 	pref     bodyPref
 	policy   easpolicy.Policy
 	cstate   *collectionState
+	actor    string
 }
 
 func (c objectSyncCtx) isCalendar() bool {
@@ -247,8 +248,11 @@ func (octx objectSyncCtx) changeObject(cmd *wbxml.Node) (*wbxml.Node, string) {
 	if len(props) == 0 && !hasAttOps {
 		return nil, ""
 	}
-	if len(props) > 0 && octx.st.SetMessageProperties(id, props) != nil {
-		return nil, ""
+	if len(props) > 0 {
+		meta := objectstore.RevisionMeta{Actor: octx.actor, Source: "eas"}
+		if _, err := octx.st.ModifyMessagePropertiesIfMatchWithRevision(id, 0, false, meta, props); err != nil {
+			return nil, ""
+		}
 	}
 	return octx.finishObjectChange(sid, id, plan, hasAttOps)
 }

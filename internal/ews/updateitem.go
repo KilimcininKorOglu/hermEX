@@ -252,10 +252,25 @@ func (s *Server) updateOne(cache *storeCache, sess *session, ch itemChangeReq, o
 	if ckErr := checkChangeKey(st, id.MessageID, ch.ItemID.ChangeKey, o.resolution); ckErr != "" {
 		return itemError(ckErr)
 	}
+	conflictCount := applyAutoResolveConflicts(st, id.MessageID, &ch, o.resolution)
+	var resp itemResponseMessage
 	if id.UID == 0 {
-		return s.updateObjectItem(st, id, ch, o.send, sess.user)
+		pre := st.PreparePreEditRevision(id.MessageID)
+		resp = s.updateObjectItem(st, id, ch, o.send, sess.user)
+		if resp.ResponseClass == "Success" {
+			st.CommitItemRevision(id.MessageID, pre, objectstore.RevisionMeta{Actor: sess.user, Source: "ews"})
+		}
+	} else {
+		pre := st.PreparePreEditRevision(id.MessageID)
+		resp = s.updateMessage(cache, sess, st, id, ch, o)
+		if resp.ResponseClass == "Success" {
+			st.CommitItemRevision(id.MessageID, pre, objectstore.RevisionMeta{Actor: sess.user, Source: "ews"})
+		}
 	}
-	return s.updateMessage(cache, sess, st, id, ch, o)
+	if conflictCount > 0 && resp.ResponseClass == "Success" {
+		resp.ConflictResults = &conflictResultsElem{Count: conflictCount}
+	}
+	return resp
 }
 
 func (s *Server) updateObjectItem(st *objectstore.Store, id oxews.ItemID, ch itemChangeReq, send, user string) itemResponseMessage {

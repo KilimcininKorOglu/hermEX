@@ -7,6 +7,7 @@ import {
   Edit3,
   FolderOpen,
   FolderPlus,
+  History,
   Mail as MailIcon,
   Paperclip,
   Pencil,
@@ -31,6 +32,7 @@ import { useConfirm } from "@/components/confirm-dialog"
 import { PublicFolderAclDialog } from "@/components/public-folder-acl-dialog"
 import { PublicFolderMoveDialog } from "@/components/public-folder-move-dialog"
 import { PublicFolderPostDialog, PublicPostMode } from "@/components/public-folder-post-dialog"
+import { VersionHistoryDialog } from "@/components/version-history-dialog"
 import { useI18n } from "@/hooks/useI18n"
 import { formatAbsolute, formatDate } from "@/utils/date"
 import { escapeTextBody, sanitizeEmailBody } from "@/utils/sanitize"
@@ -199,6 +201,7 @@ function PublicMessageView({
   onBack,
   onReply,
   onEdit,
+  onHistory,
   onDelete,
   onMoveOrCopy,
 }: {
@@ -207,6 +210,7 @@ function PublicMessageView({
   onBack: () => void
   onReply: () => void
   onEdit: () => void
+  onHistory: () => void
   onDelete: () => void
   onMoveOrCopy: () => void
 }) {
@@ -234,6 +238,10 @@ function PublicMessageView({
             {t("publicFolders.editPost")}
           </Button>
         )}
+        <Button variant="outline" size="sm" onClick={onHistory}>
+          <History className="mr-1.5 h-3.5 w-3.5" />
+          {t("versioning.history")}
+        </Button>
         <Button variant="outline" size="sm" onClick={onMoveOrCopy}>
           <ArrowRightLeft className="mr-1.5 h-3.5 w-3.5" />
           {message.canDelete ? t("publicFolders.move") : t("publicFolders.copy")}
@@ -375,6 +383,7 @@ export function PublicFoldersPage() {
   const [moveOpen, setMoveOpen] = useState(false)
   const [subfolderOpen, setSubfolderOpen] = useState(false)
   const [renameOpen, setRenameOpen] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
 
   const loadFolderMessages = useCallback(async (fid: number) => {
     setMsgFailed(false)
@@ -417,7 +426,7 @@ export function PublicFoldersPage() {
     })
     if (!ok) return
     try {
-      await api.deletePublicMessage(folder.id, message.id)
+      await api.deletePublicMessage(folder.id, message.id, message.etag)
       toast.success(t("publicFolders.messageDeleted"))
       setMessage(null)
       await loadFolderMessages(folder.id)
@@ -459,6 +468,7 @@ export function PublicFoldersPage() {
           onBack={() => setMessage(null)}
           onReply={() => setPostDialog({ open: true, mode: "reply", target: message })}
           onEdit={() => setPostDialog({ open: true, mode: "edit", target: message })}
+          onHistory={() => setHistoryOpen(true)}
           onDelete={() => void handleDeleteCurrentMessage()}
           onMoveOrCopy={() => setMoveOpen(true)}
         />
@@ -575,6 +585,23 @@ export function PublicFoldersPage() {
             isOwner={Boolean(activeFolder.can_manage_acl)}
             onUpdated={() => void list.refresh()}
           />
+
+          {message && (
+            <VersionHistoryDialog
+              open={historyOpen}
+              onOpenChange={setHistoryOpen}
+              kind="public_post"
+              itemId={message.id}
+              folderId={activeFolder.id}
+              currentEtag={message.etag}
+              canRestore={Boolean(message.canEdit)}
+              onRestored={() => {
+                void loadFolderMessages(activeFolder.id)
+                void list.refresh()
+                api.getPublicMessage(activeFolder.id, message.id).then(setMessage).catch(() => setMessage(null))
+              }}
+            />
+          )}
 
           {message && (
             <PublicFolderMoveDialog

@@ -348,6 +348,7 @@ func (s *Server) syncCollection(r *http.Request, sess *session, st *objectstore.
 			pref:     pref,
 			policy:   s.devicePolicy(sess),
 			cstate:   cstate,
+			actor:    sess.user,
 		}
 		return syncObjectCollection(octx, className, clientKey, c, window, ft)
 	}

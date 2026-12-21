@@ -397,10 +397,18 @@ func (s *Session) saveOpenedMessage(out *ext.Push, obj *object, hindex, ihindex 
 		return
 	}
 	if obj.hasBufferedChanges() {
-		if err := obj.store.ModifyMessageProperties(obj.messageID, obj.pendingProps, obj.pendingDeletes...); err != nil {
+		checkLock := obj.openedCN != 0 && (obj.store.IsPublic() || obj.store.ResolveItemVersionPolicy().IsSharedMailbox || obj.store.ShouldRequireLock())
+		meta := objectstore.RevisionMeta{Actor: s.viewerEmail(obj.store), Source: "mapi"}
+		newCN, err := obj.store.ModifyMessagePropertiesIfMatchWithRevision(obj.messageID, obj.openedCN, checkLock, meta, obj.pendingProps, obj.pendingDeletes...)
+		if errors.Is(err, objectstore.ErrVersionConflict) {
+			writeErr(out, ropSaveChangesMessage, hindex, ecObjectModified)
+			return
+		}
+		if err != nil {
 			writeErr(out, ropSaveChangesMessage, hindex, ecError)
 			return
 		}
+		obj.openedCN = newCN
 		obj.pendingProps = nil
 		obj.pendingDeletes = nil
 		obj.touched = false

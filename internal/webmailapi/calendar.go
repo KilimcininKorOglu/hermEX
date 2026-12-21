@@ -54,10 +54,14 @@ type eventJSON struct {
 	// Canceled marks a meeting, or one instance of a series, its organizer
 	// called off. The item stays until the user removes it, and it occupies no
 	// time. It is read-only: the server sets it from the delivered cancellation.
-	Canceled       bool   `json:"canceled,omitempty"`
-	ReadOnly       bool   `json:"readOnly,omitempty"`
-	SubscriptionID int64  `json:"subscriptionId,omitempty"`
-	Color          string `json:"color,omitempty"`
+	Canceled          bool   `json:"canceled,omitempty"`
+	ReadOnly          bool   `json:"readOnly,omitempty"`
+	SubscriptionID    int64  `json:"subscriptionId,omitempty"`
+	Color             string `json:"color,omitempty"`
+	ETag              string `json:"etag,omitempty"`
+	ChangeKey         string `json:"changeKey,omitempty"`
+	ExpectedETag      string `json:"expectedEtag,omitempty"`
+	ExpectedChangeKey string `json:"expectedChangeKey,omitempty"`
 }
 
 // attendeeStatusJSON is one attendee's response status for the organizer's
@@ -612,6 +616,7 @@ func (sc *eventScan) event(id int64, calendarID string) (eventJSON, []byte, bool
 	e.Canceled = sc.stateTag != 0 && flags&asfCanceled != 0
 	// Categories are the shared PidNameKeywords list, read directly.
 	e.Categories = storedCategories(sc.st, id)
+	e.ETag, e.ChangeKey = itemETagFields(sc.st, id)
 	sc.addAttendees(&e, id)
 	return e, ics, true
 }
@@ -739,6 +744,8 @@ func (s *Server) handleCreateEvent(w http.ResponseWriter, r *http.Request) {
 		markInvited(st, id, false)
 	}
 	in.UID = strconv.FormatInt(id, 10)
+	in.ExpectedETag, in.ExpectedChangeKey = "", ""
+	in.ETag, in.ChangeKey = stampETagHeader(w, st, id)
 	writeJSON(w, http.StatusOK, in)
 }
 
@@ -747,6 +754,12 @@ func (s *Server) handleUpdateEvent(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	lock, ok := parseLockExpectation(r, in.ExpectedETag, in.ExpectedChangeKey)
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid If-Match header"})
+		return
+	}
+	in.ExpectedETag, in.ExpectedChangeKey = "", ""
 	id, err := strconv.ParseInt(r.PathValue("uid"), 10, 64)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad id"})
@@ -758,30 +771,41 @@ func (s *Server) handleUpdateEvent(w http.ResponseWriter, r *http.Request) {
 	}
 	st := mb.st
 	defer closeStore(st)
-	if !eventEditTarget(w, st, id, in.CalendarID) {
+	if !eventEditTarget(w, st, id, in.CalendarID) || !enforceLockIfRequired(w, st, lock) {
 		return
 	}
-	caller := ""
-	if c, ok := s.session(r); ok {
-		caller = c.Email
-	}
-	organizes, err := updateEventInPlace(st, id, in, caller)
-	if errors.Is(err, errNoSuchEvent) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such event"})
-		return
-	}
+	organizes, err := updateEventInPlaceLocked(st, id, in, mb.user, lock)
 	if err != nil {
-		logError("calendar-update", err, logging.Fields{"calendar": in.CalendarID})
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save event"})
+		writeEventUpdateError(w, st, id, in, err)
 		return
 	}
 	// An organizer editing a meeting can resend it so the attendees' clients update
 	// the meeting they hold. Best-effort like the create path.
 	if in.SendInvite && organizes {
-		s.sendInvitation(st, id, caller, "meeting-update", in)
+		s.sendInvitation(st, id, mb.user, "meeting-update", in)
 	}
 	in.UID = strconv.FormatInt(id, 10)
+	in.ETag, in.ChangeKey = stampETagHeader(w, st, id)
 	writeJSON(w, http.StatusOK, in)
+}
+
+func writeEventUpdateError(w http.ResponseWriter, st *objectstore.Store, id int64, in eventJSON, err error) {
+	var vce *objectstore.VersionConflictError
+	if errors.As(err, &vce) {
+		cur, found := loadCurrentEventJSON(st, id)
+		var diffs []conflictFieldDiff
+		if found {
+			diffs = diffEventFields(in, cur)
+		}
+		writeVersionConflict(w, st, id, vce.CurrentCN, cur, diffs)
+		return
+	}
+	if errors.Is(err, errNoSuchEvent) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such event"})
+		return
+	}
+	logError("calendar-update", err, logging.Fields{"calendar": in.CalendarID})
+	writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save event"})
 }
 
 // handleExportEvent streams a single calendar event as an iCalendar (.ics)
@@ -838,6 +862,11 @@ func (s *Server) handleDeleteEvent(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad id"})
 		return
 	}
+	lock, ok := parseLockExpectation(r, "", "")
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid If-Match header"})
+		return
+	}
 	mb, ok := s.openPIMStore(w, r, mapi.PrivateFIDCalendar, mapi.FrightsDeleteAny)
 	if !ok {
 		return
@@ -847,12 +876,17 @@ func (s *Server) handleDeleteEvent(w http.ResponseWriter, r *http.Request) {
 	if !objectInKind(w, st, id, inCalendar) {
 		return
 	}
+	cur, found := loadCurrentEventJSON(st, id)
+	var curAny any
+	if found {
+		curAny = cur
+	}
+	if !checkDeleteLock(w, st, id, lock, curAny) {
+		return
+	}
 	// The organizer's deletion cancels the meeting for its attendees; an
 	// attendee's deletion of their own copy tells nobody.
-	var cancel *pendingMail
-	if c, ok := s.session(r); ok {
-		cancel = prepareCancellation(st, id, c.Email)
-	}
+	cancel := prepareCancellation(st, id, mb.user)
 	if err := st.SoftDeleteObject(id); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not delete event"})
 		return

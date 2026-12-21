@@ -1,0 +1,25 @@
+{{define "versioning-card"}}<section class="card">
+{{template "card-head" (dict "Icon" "history" "Title" "itemVersioning.title" "Desc" "itemVersioning.desc")}}
+{{template "versioning-panel" .}}
+</section>{{end}}
+
+{{define "versioning-panel"}}<div id="versioning-panel">
+{{template "notice" .Notice}}
+{{with index .ReadFailed "itemVersioning"}}<p class="error">{{t .}}</p>{{else}}
+<form class="form-grid" hx-post="/admin/ui/item-versioning/settings" hx-target="#versioning-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<div class="checks full">
+<label class="check"><input type="checkbox" name="item_ver_enabled" value="1"{{if .ItemVerEnabled}} checked{{end}}> {{t "itemVersioning.enabled"}}</label>
+<label class="check"><input type="checkbox" name="item_ver_include_personal" value="1"{{if .ItemVerIncludePersonal}} checked{{end}}> {{t "itemVersioning.includePersonal"}}</label>
+<label class="check"><input type="checkbox" name="item_ver_require_lock" value="1"{{if .ItemVerRequireLock}} checked{{end}}> {{t "itemVersioning.requireLock"}}</label>
+</div>
+<label>{{t "itemVersioning.maxRevisions"}} <input type="number" name="max_revisions_per_item" value="{{.ItemVerMaxRevisions}}" min="1" max="500"></label>
+<label>{{t "itemVersioning.retentionDays"}} <input type="number" name="retention_days" value="{{.ItemVerRetentionDays}}" min="1" max="3650"></label>
+<div class="full"><button type="submit">{{t "itemVersioning.saveSettings"}}</button></div>
+</form>
+
+<hr class="sep">
+<form class="inline" hx-post="/admin/ui/item-versioning/prune" hx-target="#versioning-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<button type="submit" class="secondary">{{t "itemVersioning.pruneNow"}}</button>
+</form>
+{{end}}
+</div>{{end}}

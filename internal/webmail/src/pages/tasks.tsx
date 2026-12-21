@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from "react"
 import { formatDay } from "@/utils/date"
-import { ListTodo, Plus, Trash2, Edit, CalendarClock, Flag } from "lucide-react"
+import { ListTodo, Plus, Trash2, Edit, CalendarClock, Flag, History } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { PageHeader } from "@/components/page-header"
 import { Input } from "@/components/ui/input"
@@ -22,7 +22,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { toast } from "sonner"
-import api, { type Task, type TaskInput } from "@/utils/api"
+import api, { isConflictError, type ConflictPayload, type Task, type TaskInput } from "@/utils/api"
+import { ConflictResolutionDialog, type ConflictFieldChoice } from "@/components/conflict-resolution-dialog"
+import { VersionHistoryDialog } from "@/components/version-history-dialog"
+import { applyConflictMerge } from "@/utils/conflictMerge"
 import { useI18n } from "@/hooks/useI18n"
 import { useBusyGate } from "@/hooks/useBusyGate"
 import { CategoryChips, toggledCategories, type CategoryOption } from "@/components/category-chips"
@@ -182,6 +185,7 @@ function TaskEditDialog({
   busy,
   onClose,
   onSave,
+  onOpenHistory,
 }: {
   editing: Task | null
   form: TaskForm
@@ -190,6 +194,7 @@ function TaskEditDialog({
   busy: boolean
   onClose: () => void
   onSave: () => void
+  onOpenHistory: () => void
 }) {
   const { t } = useI18n()
   const toggleCategory = (name: string, on: boolean) =>
@@ -323,13 +328,23 @@ function TaskEditDialog({
             <AcceptStateNote task={editing} />
           </div>
         </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose} disabled={busy}>
-            {t("common.cancel")}
-          </Button>
-          <Button onClick={onSave} disabled={busy}>
-            {t("common.save")}
-          </Button>
+        <DialogFooter className="flex justify-between gap-2 sm:justify-between">
+          <div>
+            {editing && (
+              <Button type="button" variant="outline" onClick={onOpenHistory} disabled={busy}>
+                <History className="mr-1.5 h-4 w-4" />
+                {t("versioning.history")}
+              </Button>
+            )}
+          </div>
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={onClose} disabled={busy}>
+              {t("common.cancel")}
+            </Button>
+            <Button onClick={onSave} disabled={busy}>
+              {t("common.save")}
+            </Button>
+          </div>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -350,6 +365,11 @@ export function TasksPage() {
   const [editing, setEditing] = useState<Task | null>(null)
   const [form, setForm] = useState<TaskForm>(emptyTaskForm)
   const [deleteTarget, setDeleteTarget] = useState<Task | null>(null)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [conflict, setConflict] = useState<ConflictPayload<Task> | null>(null)
+  const [pendingTask, setPendingTask] = useState<TaskInput | null>(null)
+  const [conflictTaskId, setConflictTaskId] = useState<string | null>(null)
+  const [conflictBusy, setConflictBusy] = useState(false)
   // hideCompleted is the to-do filter: when on, finished tasks drop out of the
   // list so the active work stays on screen (Outlook's To-Do view).
   const [hideCompleted, setHideCompleted] = useState(false)
@@ -410,9 +430,15 @@ export function TasksPage() {
       completed: !task.completed,
     }
     try {
-      await api.updateTask(task.uid, payload, owner || undefined)
+      await api.updateTask(task.uid, payload, owner || undefined, task.etag)
       await load()
     } catch (err) {
+      if (isConflictError<Task>(err)) {
+        setConflictTaskId(task.uid)
+        setPendingTask(payload)
+        setConflict(err.payload)
+        return
+      }
       toast.error(err instanceof Error ? err.message : t("tasks.updateFailed"))
       await load()
     }
@@ -421,22 +447,29 @@ export function TasksPage() {
   // flagDue sets a task's due date to a quick target (today/tomorrow/this week's
   // Friday/next Monday) or clears it ("no date"), the TaskFlagsMenu quick-set.
   const flagDue = async (task: Task, when: string) => {
+    const flagPayload: TaskInput = {
+      summary: task.summary,
+      start: task.start,
+      due: when || undefined,
+      status: task.status,
+      percent: task.percent,
+      priority: task.priority,
+      reminder: task.reminder,
+      categories: task.categories,
+      description: task.description,
+      owner: task.owner,
+      completed: task.completed,
+    }
     try {
-      await api.updateTask(task.uid, {
-        summary: task.summary,
-        start: task.start,
-        due: when || undefined,
-        status: task.status,
-        percent: task.percent,
-        priority: task.priority,
-        reminder: task.reminder,
-        categories: task.categories,
-        description: task.description,
-        owner: task.owner,
-        completed: task.completed,
-      }, owner || undefined)
+      await api.updateTask(task.uid, flagPayload, owner || undefined, task.etag)
       await load()
     } catch (err) {
+      if (isConflictError<Task>(err)) {
+        setConflictTaskId(task.uid)
+        setPendingTask(flagPayload)
+        setConflict(err.payload)
+        return
+      }
       toast.error(err instanceof Error ? err.message : t("tasks.updateFailed"))
       await load()
     }
@@ -453,16 +486,46 @@ export function TasksPage() {
       toast.error(t("tasks.titleRequired"))
       return
     }
+    const input = taskInputOf(form, editing.completed)
     if (!beginMutation()) return
     try {
-      await api.updateTask(editing.uid, taskInputOf(form, editing.completed), owner || undefined)
+      await api.updateTask(editing.uid, input, owner || undefined, editing.etag)
       toast.success(t("tasks.taskUpdated"))
       setEditing(null)
       await load()
     } catch (err) {
+      if (isConflictError<Task>(err)) {
+        setConflictTaskId(editing.uid)
+        setPendingTask(input)
+        setConflict(err.payload)
+        return
+      }
       toast.error(err instanceof Error ? err.message : t("tasks.saveFailed"))
     } finally {
       endMutation()
+    }
+  }
+
+  const resolveTaskConflict = async (mode: "mine" | "merge", currentEtag: string, choices?: Record<string, ConflictFieldChoice>) => {
+    if (!conflictTaskId || !pendingTask || !conflict) return
+    setConflictBusy(true)
+    try {
+      const payload = mode === "merge" && conflict.currentItem && choices
+        ? applyConflictMerge(conflict.currentItem, pendingTask, choices)
+        : pendingTask
+      await api.updateTask(conflictTaskId, payload, owner || undefined, currentEtag)
+      toast.success(t("tasks.taskUpdated"))
+      setConflict(null)
+      setEditing(null)
+      await load()
+    } catch (err) {
+      if (isConflictError<Task>(err)) {
+        setConflict(err.payload)
+        return
+      }
+      toast.error(err instanceof Error ? err.message : t("tasks.saveFailed"))
+    } finally {
+      setConflictBusy(false)
     }
   }
 
@@ -470,11 +533,17 @@ export function TasksPage() {
     if (!deleteTarget || busy) return
     if (!beginMutation()) return
     try {
-      await api.deleteTask(deleteTarget.uid, owner || undefined)
+      await api.deleteTask(deleteTarget.uid, owner || undefined, deleteTarget.etag)
       toast.success(t("tasks.taskDeleted"))
       setDeleteTarget(null)
       await load()
     } catch (err) {
+      if (isConflictError(err)) {
+        toast.error(t("versioning.conflictTitle"))
+        setDeleteTarget(null)
+        await load()
+        return
+      }
       toast.error(err instanceof Error ? err.message : t("tasks.deleteFailed"))
     } finally {
       endMutation()
@@ -536,6 +605,36 @@ export function TasksPage() {
         busy={busy}
         onClose={() => setEditing(null)}
         onSave={() => void submitEdit()}
+        onOpenHistory={() => setHistoryOpen(true)}
+      />
+
+      <ConflictResolutionDialog
+        open={conflict !== null}
+        onOpenChange={(open) => { if (!open) setConflict(null) }}
+        conflict={conflict}
+        busy={conflictBusy}
+        onKeepServer={() => {
+          setConflict(null)
+          setEditing(null)
+          void load()
+        }}
+        onKeepMine={(currentEtag) => void resolveTaskConflict("mine", currentEtag)}
+        onMerge={(choices, currentEtag) => void resolveTaskConflict("merge", currentEtag, choices)}
+      />
+
+      <VersionHistoryDialog
+        open={historyOpen}
+        onOpenChange={setHistoryOpen}
+        kind="task"
+        itemId={editing?.uid ?? null}
+        owner={owner || undefined}
+        currentEtag={editing?.etag}
+        canRestore={!readOnly}
+        onRestored={() => {
+          setEditing(null)
+          void load()
+        }}
+        onConflict={(c) => setConflict(c as ConflictPayload<Task>)}
       />
 
       {/* Delete confirmation */}

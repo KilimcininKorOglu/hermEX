@@ -23,7 +23,7 @@ var errNoSuchEvent = errors.New("webmailapi: no such event")
 // caller is the signed-in user. It reports whether caller organizes the meeting;
 // when they do and the edit is to be sent, the meeting revision advances so the
 // attendees' clients take the resent request as newer than the one they hold.
-func updateEventInPlace(st *objectstore.Store, id int64, in eventJSON, caller string) (bool, error) {
+func updateEventInPlaceLocked(st *objectstore.Store, id int64, in eventJSON, caller string, lock lockExpectation) (bool, error) {
 	stored, err := st.OpenMessage(id)
 	if errors.Is(err, objectstore.ErrNotFound) || (err == nil && !isAppointment(stored.Props)) {
 		return false, errNoSuchEvent
@@ -34,7 +34,7 @@ func updateEventInPlace(st *objectstore.Store, id int64, in eventJSON, caller st
 	opt := oxcical.Options{Resolver: st.GetNamedPropIDs}
 	organizes := isOrganizer(st, stored.Props, caller)
 	ics := editedICal(st, id, stored.Props, in, caller, organizes && in.SendInvite)
-	if err := rewriteEvent(st, id, ics, opt); err != nil {
+	if err := rewriteEventLocked(st, id, ics, opt, caller, lock); err != nil {
 		return false, err
 	}
 	if err := applyBusyStatus(st, id, in); err != nil {
@@ -81,6 +81,10 @@ func eventOrganizer(st *objectstore.Store, id int64, props mapi.PropertyValues, 
 // rewriteEvent imports ics and writes it over the stored appointment: the managed
 // properties it sets, the removal of those it does not, and its attendees.
 func rewriteEvent(st *objectstore.Store, id int64, ics []byte, opt oxcical.Options) error {
+	return rewriteEventLocked(st, id, ics, opt, "", lockExpectation{})
+}
+
+func rewriteEventLocked(st *objectstore.Store, id int64, ics []byte, opt oxcical.Options, caller string, lock lockExpectation) error {
 	msg, err := oxcical.Import(ics, opt)
 	if err != nil {
 		return err
@@ -89,7 +93,8 @@ func rewriteEvent(st *objectstore.Store, id int64, ics []byte, opt oxcical.Optio
 	if err != nil {
 		return err
 	}
-	if err := st.ModifyMessageProperties(id, msg.Props, absentTags(managed, msg.Props)...); err != nil {
+	meta := objectstore.RevisionMeta{Actor: caller, Source: "webmail"}
+	if _, err := st.ModifyMessagePropertiesIfMatchWithRevision(id, lock.CN, lock.HasLock, meta, msg.Props, absentTags(managed, msg.Props)...); err != nil {
 		return err
 	}
 	return st.ReplaceRecipients(id, msg.Recipients)

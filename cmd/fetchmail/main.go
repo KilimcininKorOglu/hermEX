@@ -59,6 +59,7 @@ func main() {
 		log.Fatalf("hermex-fetchmail: schema: %v", err)
 	}
 	directory.RegisterHoldResolver(dir)
+	directory.RegisterItemVersionResolver(dir)
 	logger, logClose := logging.Build("hermex-fetchmail", cfg.LogDSN(), cfg.LogSpillDir)
 	dir.SetLogger(logger)
 	go logging.RunSpillLimit(context.Background(), "hermex-fetchmail", logger, dir.GetLogSpillLimitMB)

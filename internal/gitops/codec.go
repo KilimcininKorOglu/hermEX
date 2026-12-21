@@ -134,6 +134,9 @@ func Validate(m Manifest, allowEnvSecrets bool) error {
 	if err := validateIRM(m.IRM); err != nil {
 		return err
 	}
+	if err := validateItemVersioning(m.ItemVersioning); err != nil {
+		return err
+	}
 	if err := validateWebhooks(m.Webhooks, allowEnvSecrets); err != nil {
 		return err
 	}
@@ -193,6 +196,29 @@ func validateIRM(spec *IRMSpec) error {
 	return validateUniqueKeys("irm.templates", spec.Templates, func(t IRMTemplateSpec) string {
 		return strings.ToLower(strings.TrimSpace(t.TemplateUUID))
 	})
+}
+
+func validateItemVersioning(spec *ItemVersionSpec) error {
+	if spec == nil {
+		return nil
+	}
+	if spec.MaxRevisionsPerItem != 0 && (spec.MaxRevisionsPerItem < directory.MinMaxItemRevisions || spec.MaxRevisionsPerItem > directory.MaxMaxItemRevisions) {
+		return fmt.Errorf("gitops: item_versioning.max_revisions_per_item must be between %d and %d", directory.MinMaxItemRevisions, directory.MaxMaxItemRevisions)
+	}
+	if spec.RetentionDays != 0 && (spec.RetentionDays < directory.MinItemVersionRetDays || spec.RetentionDays > directory.MaxItemVersionRetDays) {
+		return fmt.Errorf("gitops: item_versioning.retention_days must be between %d and %d", directory.MinItemVersionRetDays, directory.MaxItemVersionRetDays)
+	}
+	return nil
+}
+
+func canonicalizeItemVersioning(spec ItemVersionSpec) ItemVersionSpec {
+	if spec.MaxRevisionsPerItem == 0 {
+		spec.MaxRevisionsPerItem = directory.DefaultMaxItemRevisions
+	}
+	if spec.RetentionDays == 0 {
+		spec.RetentionDays = directory.DefaultItemVersionRetDays
+	}
+	return spec
 }
 
 func validateWebhooks(items []WebhookSpec, allowEnvSecrets bool) error {
@@ -270,6 +296,10 @@ func Canonicalize(m Manifest) Manifest {
 	if m.IRM != nil {
 		cp := canonicalizeIRM(*m.IRM)
 		m.IRM = &cp
+	}
+	if m.ItemVersioning != nil {
+		cp := canonicalizeItemVersioning(*m.ItemVersioning)
+		m.ItemVersioning = &cp
 	}
 	if m.RBACRoles != nil {
 		m.RBACRoles = canonicalizeRoles(m.RBACRoles)

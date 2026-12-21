@@ -160,6 +160,7 @@
     "sieveGlobal": "the global Sieve scripts",
     "jmapSettings": "the JMAP limits",
     "irmSettings": "the IRM settings",
+    "itemVersionSettings": "the item versioning settings",
     "dkimRotationDefaults": "the DKIM rotation defaults",
     "fetchPolicy": "the fetch policy",
     "migrationSettings": "the migration settings",

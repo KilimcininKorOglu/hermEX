@@ -316,7 +316,7 @@ var collectionMethods = map[string]collectionMethod{
 			s.handleCalPut(w, r, user, mailbox)
 			return
 		}
-		s.handlePut(w, r, mailbox)
+		s.handlePut(w, r, user, mailbox)
 	},
 	http.MethodDelete: func(s *Server, w http.ResponseWriter, r *http.Request, user, mailbox string, calObject bool) {
 		if calObject {

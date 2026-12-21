@@ -137,6 +137,7 @@ func openDirectory(cfgPath string) (*config.Config, *sql.DB, *directory.SQLDirec
 		log.Fatalf("hermex-imap: schema: %v", err)
 	}
 	directory.RegisterHoldResolver(dir)
+	directory.RegisterItemVersionResolver(dir)
 	dir.SetLDAPVerifier(ldapauth.New())
 	logger, logClose := logging.Build("hermex-imap", cfg.LogDSN(), cfg.LogSpillDir)
 	dir.SetOAuthVerifier(oauth2auth.NewVerifier(dir, cfg.Hostname, logger))

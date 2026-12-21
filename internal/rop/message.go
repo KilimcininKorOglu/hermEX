@@ -157,10 +157,15 @@ func (s *Session) ropOpenMessage(p *ext.Pull, out *ext.Push, handles []uint32, h
 		writeErr(out, ropOpenMessage, ohindex, ecError)
 		return true
 	}
+	openedCN, cnErr := parent.store.MessageChangeNumber(msgID)
+	if cnErr != nil {
+		parent.store.LogSwallowedError("rop.open_message_cn", cnErr)
+	}
 	h := s.alloc(&object{
 		kind:        kindMessage,
 		store:       parent.store,
 		messageID:   msgID,
+		openedCN:    openedCN,
 		folderID:    parentFID,
 		readOverlay: s.messageReadOverlay(parent.store, msgID),
 	})

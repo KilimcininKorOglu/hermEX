@@ -260,6 +260,8 @@ type mailDetailJSON struct {
 	CanEdit          bool                     `json:"canEdit,omitempty"`
 	CanDelete        bool                     `json:"canDelete,omitempty"`
 	CanReply         bool                     `json:"canReply,omitempty"`
+	ETag             string                   `json:"etag,omitempty"`
+	ChangeKey        string                   `json:"changeKey,omitempty"`
 }
 
 // handleMailMessage returns a single message's full detail and marks it read.

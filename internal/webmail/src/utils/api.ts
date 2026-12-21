@@ -190,6 +190,8 @@ export interface Mail {
   canEdit?: boolean
   canDelete?: boolean
   canReply?: boolean
+  etag?: string
+  changeKey?: string
 }
 
 export interface MailAuth {
@@ -696,6 +698,8 @@ export interface PublicPostPayload {
   body_type?: 'html' | 'text'
   attachments?: MailAttachment[]
   reply_to_uid?: number
+  expectedEtag?: string
+  expectedChangeKey?: string
 }
 
 export interface MovePublicMessagePayload {
@@ -875,6 +879,10 @@ export interface CalendarEvent {
   readOnly?: boolean
   subscriptionId?: number
   color?: string
+  etag?: string
+  changeKey?: string
+  expectedEtag?: string
+  expectedChangeKey?: string
 }
 
 export interface SeriesConflictItem {
@@ -1150,6 +1158,10 @@ export interface Task {
   assigner?: string // PidLidTaskAssigner (last assigner)
   acceptState?: number // PidLidTaskAcceptanceState: 0 not assigned/1 unknown/2 accepted/3 rejected
   completed: boolean
+  etag?: string
+  changeKey?: string
+  expectedEtag?: string
+  expectedChangeKey?: string
 }
 
 export type TaskInput = Omit<Task, "uid"> & { uid?: string }
@@ -2108,6 +2120,93 @@ export interface Contact {
   display_as?: string
   is_group?: boolean
   members?: string[]
+  etag?: string
+  changeKey?: string
+  expectedEtag?: string
+  expectedChangeKey?: string
+}
+
+export interface ConflictFieldDiff {
+  field: string
+  yours: string
+  server: string
+}
+
+export interface ConflictPayload<T = unknown> {
+  error: string
+  currentEtag: string
+  currentChangeKey: string
+  currentItem?: T
+  lastEditor?: string
+  lastModified?: number
+  conflicts: ConflictFieldDiff[]
+}
+
+export class ConflictError<T = unknown> extends Error {
+  readonly status = 409
+  readonly payload: ConflictPayload<T>
+
+  constructor(payload: ConflictPayload<T>) {
+    super(payload.error || 'conflict')
+    this.name = 'ConflictError'
+    this.payload = payload
+  }
+}
+
+export function isConflictError<T = unknown>(err: unknown): err is ConflictError<T> {
+  return err instanceof ConflictError
+}
+
+export type RevisionItemKind = 'contact' | 'event' | 'task' | 'public_post'
+
+export interface ItemRevisionMeta {
+  revisionId: number
+  messageId: number
+  folderId: number
+  itemKind: string
+  revisionNum: number
+  changeNumber: number
+  etag: string
+  actor: string
+  source: string
+  summary: string
+  createdAt: number
+}
+
+export interface RevisionFieldDiff {
+  field: string
+  old: string
+  new: string
+}
+
+export interface ItemRevision extends ItemRevisionMeta {
+  fields: Record<string, string>
+  diffs?: RevisionFieldDiff[]
+}
+
+export interface ItemRevisionsResponse {
+  revisions: ItemRevisionMeta[]
+  etag?: string
+  changeKey?: string
+}
+
+export interface RestoreRevisionResponse {
+  status: string
+  etag?: string
+  changeKey?: string
+  item?: unknown
+}
+
+function ifMatchHeader(expectedEtag?: string): Record<string, string> | undefined {
+  return expectedEtag ? { 'If-Match': expectedEtag } : undefined
+}
+
+function revisionBasePath(kind: RevisionItemKind, id: string, folderId?: number, owner?: string): string {
+  const enc = encodeURIComponent(id)
+  if (kind === 'contact') return withOwnerQuery(`/contacts/${enc}/revisions`, owner)
+  if (kind === 'event') return withOwnerQuery(`/calendar/events/${enc}/revisions`, owner)
+  if (kind === 'task') return withOwnerQuery(`/tasks/${enc}/revisions`, owner)
+  return `/public-folders/${folderId ?? 0}/messages/${enc}/revisions`
 }
 
 export type ContactDuplicatePolicy = 'skip' | 'update' | 'create'
@@ -2212,6 +2311,23 @@ class API {
             window.location.href = safe ? `/login?next=${encodeURIComponent(safe)}` : '/login'
           }
           return null as T
+        }
+        if (response.status === 409) {
+          const ct = response.headers.get('content-type') || ''
+          if (ct.includes('application/json')) {
+            const body = await response.json() as Partial<ConflictPayload>
+            if (body && (body.currentEtag || Array.isArray(body.conflicts))) {
+              throw new ConflictError({
+                error: body.error || 'conflict',
+                currentEtag: body.currentEtag || '',
+                currentChangeKey: body.currentChangeKey || '',
+                currentItem: body.currentItem,
+                lastEditor: body.lastEditor,
+                lastModified: body.lastModified,
+                conflicts: Array.isArray(body.conflicts) ? body.conflicts : [],
+              })
+            }
+          }
         }
         throw new Error(`HTTP ${response.status}`)
       }
@@ -2847,12 +2963,16 @@ class API {
     return this.post<{ id: number; uid: number; message_class: string }>(`/public-folders/${fid}/posts`, payload)
   }
 
-  async updatePublicPost(fid: number, uid: string, payload: PublicPostPayload): Promise<{ id: number; uid: number }> {
-    return this.put<{ id: number; uid: number }>(`/public-folders/${fid}/messages/${encodeURIComponent(uid)}`, payload)
+  async updatePublicPost(fid: number, uid: string, payload: PublicPostPayload, expectedEtag?: string): Promise<{ id: number; uid: number; etag?: string; changeKey?: string }> {
+    return this.put<{ id: number; uid: number; etag?: string; changeKey?: string }>(
+      `/public-folders/${fid}/messages/${encodeURIComponent(uid)}`,
+      expectedEtag ? { ...payload, expectedEtag } : payload,
+      ifMatchHeader(expectedEtag),
+    )
   }
 
-  async deletePublicMessage(fid: number, uid: string): Promise<{ deleted: boolean }> {
-    return this.delete<{ deleted: boolean }>(`/public-folders/${fid}/messages/${encodeURIComponent(uid)}`)
+  async deletePublicMessage(fid: number, uid: string, expectedEtag?: string): Promise<{ deleted: boolean }> {
+    return this.delete<{ deleted: boolean }>(`/public-folders/${fid}/messages/${encodeURIComponent(uid)}`, ifMatchHeader(expectedEtag))
   }
 
   async movePublicMessage(fid: number, uid: string, payload: MovePublicMessagePayload): Promise<{ id: number | string; uid?: number; copied: boolean }> {
@@ -3620,12 +3740,19 @@ class API {
     return this.post<{ contact?: Contact; status?: string }>(withOwnerQuery('/contacts', owner), contact)
   }
 
-  async updateContact(id: string, contact: { name: string; email: string; phone?: string; company?: string; is_group?: boolean; members?: string[] }, owner?: string): Promise<{ contact?: Contact; status?: string }> {
-    return this.put<{ contact?: Contact; status?: string }>(withOwnerQuery(`/contacts/${id}`, owner), contact)
+  async updateContact(
+    id: string,
+    contact: { name: string; email: string; phone?: string; company?: string; is_group?: boolean; members?: string[]; expectedEtag?: string; expectedChangeKey?: string },
+    owner?: string,
+    expectedEtag?: string,
+  ): Promise<{ contact?: Contact; status?: string }> {
+    const etag = expectedEtag || contact.expectedEtag
+    const body = etag ? { ...contact, expectedEtag: etag } : contact
+    return this.put<{ contact?: Contact; status?: string }>(withOwnerQuery(`/contacts/${id}`, owner), body, ifMatchHeader(etag))
   }
 
-  async deleteContact(id: string, owner?: string): Promise<void> {
-    await this.delete(withOwnerQuery(`/contacts/${id}`, owner))
+  async deleteContact(id: string, owner?: string, expectedEtag?: string): Promise<void> {
+    await this.delete(withOwnerQuery(`/contacts/${id}`, owner), ifMatchHeader(expectedEtag))
   }
 
   // Contact photo: GET streams JPEG bytes (img src friendly, cookie-auth); PUT
@@ -3780,12 +3907,14 @@ class API {
     return this.post<CalendarEvent>(withOwnerQuery('/calendar/events', owner), event)
   }
 
-  async updateCalendarEvent(uid: string, event: CalendarEventInput, owner?: string): Promise<CalendarEvent> {
-    return this.put<CalendarEvent>(withOwnerQuery(`/calendar/events/${encodeURIComponent(uid)}`, owner), event)
+  async updateCalendarEvent(uid: string, event: CalendarEventInput, owner?: string, expectedEtag?: string): Promise<CalendarEvent> {
+    const etag = expectedEtag || event.expectedEtag
+    const body = etag ? { ...event, expectedEtag: etag } : event
+    return this.put<CalendarEvent>(withOwnerQuery(`/calendar/events/${encodeURIComponent(uid)}`, owner), body, ifMatchHeader(etag))
   }
 
-  async deleteCalendarEvent(uid: string, owner?: string): Promise<void> {
-    await this.delete(withOwnerQuery(`/calendar/events/${encodeURIComponent(uid)}`, owner))
+  async deleteCalendarEvent(uid: string, owner?: string, expectedEtag?: string): Promise<void> {
+    await this.delete(withOwnerQuery(`/calendar/events/${encodeURIComponent(uid)}`, owner), ifMatchHeader(expectedEtag))
   }
 
   async listCalendarAttachments(uid: string): Promise<CalendarAttachment[]> {
@@ -4245,12 +4374,63 @@ class API {
     return this.post<Task>(withOwnerQuery('/tasks', owner), task)
   }
 
-  async updateTask(uid: string, task: TaskInput, owner?: string): Promise<Task> {
-    return this.put<Task>(withOwnerQuery(`/tasks/${encodeURIComponent(uid)}`, owner), task)
+  async updateTask(uid: string, task: TaskInput, owner?: string, expectedEtag?: string): Promise<Task> {
+    const etag = expectedEtag || task.expectedEtag
+    const body = etag ? { ...task, expectedEtag: etag } : task
+    return this.put<Task>(withOwnerQuery(`/tasks/${encodeURIComponent(uid)}`, owner), body, ifMatchHeader(etag))
   }
 
-  async deleteTask(uid: string, owner?: string): Promise<void> {
-    await this.delete(withOwnerQuery(`/tasks/${encodeURIComponent(uid)}`, owner))
+  async deleteTask(uid: string, owner?: string, expectedEtag?: string): Promise<void> {
+    await this.delete(withOwnerQuery(`/tasks/${encodeURIComponent(uid)}`, owner), ifMatchHeader(expectedEtag))
+  }
+
+  async listItemRevisions(
+    kind: RevisionItemKind,
+    id: string,
+    opts?: { owner?: string; folderId?: number; limit?: number },
+  ): Promise<ItemRevisionsResponse> {
+    const base = revisionBasePath(kind, id, opts?.folderId, opts?.owner)
+    const sep = base.includes('?') ? '&' : '?'
+    const url = opts?.limit ? `${base}${sep}limit=${opts.limit}` : base
+    return this.get<ItemRevisionsResponse>(url)
+  }
+
+  async getItemRevision(
+    kind: RevisionItemKind,
+    id: string,
+    revId: number,
+    opts?: { owner?: string; folderId?: number },
+  ): Promise<ItemRevision> {
+    const enc = encodeURIComponent(id)
+    const base = kind === 'contact'
+      ? withOwnerQuery(`/contacts/${enc}/revisions/${revId}`, opts?.owner)
+      : kind === 'event'
+        ? withOwnerQuery(`/calendar/events/${enc}/revisions/${revId}`, opts?.owner)
+        : kind === 'task'
+          ? withOwnerQuery(`/tasks/${enc}/revisions/${revId}`, opts?.owner)
+          : `/public-folders/${opts?.folderId ?? 0}/messages/${enc}/revisions/${revId}`
+    return this.get<ItemRevision>(base)
+  }
+
+  async restoreItemRevision(
+    kind: RevisionItemKind,
+    id: string,
+    revId: number,
+    opts?: { owner?: string; folderId?: number; expectedEtag?: string },
+  ): Promise<RestoreRevisionResponse> {
+    const enc = encodeURIComponent(id)
+    const base = kind === 'contact'
+      ? withOwnerQuery(`/contacts/${enc}/revisions/${revId}/restore`, opts?.owner)
+      : kind === 'event'
+        ? withOwnerQuery(`/calendar/events/${enc}/revisions/${revId}/restore`, opts?.owner)
+        : kind === 'task'
+          ? withOwnerQuery(`/tasks/${enc}/revisions/${revId}/restore`, opts?.owner)
+          : `/public-folders/${opts?.folderId ?? 0}/messages/${enc}/revisions/${revId}/restore`
+    return this.post<RestoreRevisionResponse>(
+      base,
+      opts?.expectedEtag ? { expectedEtag: opts.expectedEtag } : {},
+      ifMatchHeader(opts?.expectedEtag),
+    )
   }
 
   // Team workspace bundles
@@ -4486,29 +4666,32 @@ class API {
     return this.request<T>(endpoint, { method: 'GET' })
   }
 
-  post<T = unknown>(endpoint: string, data?: unknown): Promise<T> {
+  post<T = unknown>(endpoint: string, data?: unknown, headers?: Record<string, string>): Promise<T> {
     return this.request<T>(endpoint, {
       method: 'POST',
+      headers,
       body: data ? JSON.stringify(data) : undefined
     })
   }
 
-  put<T = unknown>(endpoint: string, data?: unknown): Promise<T> {
+  put<T = unknown>(endpoint: string, data?: unknown, headers?: Record<string, string>): Promise<T> {
     return this.request<T>(endpoint, {
       method: 'PUT',
+      headers,
       body: data ? JSON.stringify(data) : undefined
     })
   }
 
-  patch<T = unknown>(endpoint: string, data?: unknown): Promise<T> {
+  patch<T = unknown>(endpoint: string, data?: unknown, headers?: Record<string, string>): Promise<T> {
     return this.request<T>(endpoint, {
       method: 'PATCH',
+      headers,
       body: data ? JSON.stringify(data) : undefined
     })
   }
 
-  delete<T = ApiResponse>(endpoint: string): Promise<T> {
-    return this.request<T>(endpoint, { method: 'DELETE' })
+  delete<T = ApiResponse>(endpoint: string, headers?: Record<string, string>): Promise<T> {
+    return this.request<T>(endpoint, { method: 'DELETE', headers })
   }
 }
 

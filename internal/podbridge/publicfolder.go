@@ -454,6 +454,9 @@ func (h *Handler) buildPublicDispatch() map[string]func(PublicFolderReq) (Public
 		"append":                 h.pubAppend,
 		"append_post":            h.pubAppendPost,
 		"update_post":            h.pubUpdatePost,
+		"list_revisions":         h.pubListRevisions,
+		"get_revision":           h.pubGetRevision,
+		"restore_revision":       h.pubRestoreRevision,
 		"move_msg":               h.pubMoveMsg,
 		"copy_msg":               h.pubCopyMsg,
 		"set_flag":               h.pubSetFlag,
@@ -648,6 +651,10 @@ func (h *Handler) pubListMessages(req PublicFolderReq) (PublicFolderResp, int, e
 			item.Creator = meta.Creator
 			item.MessageClass = meta.MessageClass
 		}
+		if cn, cnErr := st.MessageChangeNumber(m.ID); cnErr == nil && cn > 0 {
+			item.ChangeNumber = cn
+			item.ETag = objectstore.ETagFromCN(cn)
+		}
 		out = append(out, item)
 	}
 	return PublicFolderResp{Exists: true, Messages: out}, http.StatusOK, nil
@@ -674,17 +681,41 @@ func (h *Handler) pubMsgMeta(req PublicFolderReq) (PublicFolderResp, int, error)
 	defer h.closeLogged(st, "podbridge.pub.close", req.Caller)
 	info, err := st.MessageByUID(req.FID, req.UID)
 	if err != nil {
-		return PublicFolderResp{Exists: false}, http.StatusOK, nil
+		if !req.HasExpected || req.ExpectedCN == 0 {
+			return PublicFolderResp{Exists: false}, http.StatusOK, nil
+		}
+		msgID, liveUID, curCN, ok := st.ResolveSupersededPost(req.FID, req.ExpectedCN)
+		if !ok {
+			return PublicFolderResp{Exists: false}, http.StatusOK, nil
+		}
+		info = objectstore.MessageInfo{ID: msgID, UID: liveUID}
+		meta, mErr := st.MessagePostMeta(msgID)
+		if mErr != nil {
+			return PublicFolderResp{Exists: true, MessageID: msgID, UID: liveUID, ChangeNumber: curCN, ETag: objectstore.ETagFromCN(curCN)}, http.StatusOK, nil
+		}
+		return PublicFolderResp{
+			Exists: true, MessageID: msgID, UID: liveUID, Creator: meta.Creator,
+			MessageClass: meta.MessageClass, ChangeNumber: curCN, ETag: objectstore.ETagFromCN(curCN),
+			ConvTopic: meta.ConvTopic, ConvIndexB64: base64.StdEncoding.EncodeToString(meta.ConvIndex),
+			InternetMsgID: meta.InternetMsgID, References: meta.References,
+		}, http.StatusOK, nil
 	}
 	meta, err := st.MessagePostMeta(info.ID)
 	if err != nil {
-		return PublicFolderResp{Exists: true, MessageID: info.ID}, http.StatusOK, nil
+		return PublicFolderResp{Exists: true, MessageID: info.ID, UID: info.UID}, http.StatusOK, nil
+	}
+	cn, cnErr := st.MessageChangeNumber(info.ID)
+	if cnErr != nil {
+		cn = 0
 	}
 	return PublicFolderResp{
 		Exists:        true,
 		MessageID:     info.ID,
+		UID:           info.UID,
 		Creator:       meta.Creator,
 		MessageClass:  meta.MessageClass,
+		ChangeNumber:  cn,
+		ETag:          objectstore.ETagFromCN(cn),
 		ConvTopic:     meta.ConvTopic,
 		ConvIndexB64:  base64.StdEncoding.EncodeToString(meta.ConvIndex),
 		InternetMsgID: meta.InternetMsgID,
@@ -752,14 +783,102 @@ func (h *Handler) pubUpdatePost(req PublicFolderReq) (PublicFolderResp, int, err
 	if err != nil {
 		return PublicFolderResp{}, http.StatusBadRequest, err
 	}
-	info, err := st.UpdatePost(req.FID, req.UID, raw, req.Caller)
+	if !req.HasExpected && st.ShouldRequireLock() {
+		return PublicFolderResp{Exists: true, RequireLock: true}, http.StatusOK, nil
+	}
+	info, err := st.UpdatePostIfMatch(req.FID, req.UID, req.ExpectedCN, req.HasExpected, raw, req.Caller, "publicfolder")
+	var vce *objectstore.VersionConflictError
+	if errors.As(err, &vce) {
+		return PublicFolderResp{Exists: true, Conflict: true, CurrentCN: vce.CurrentCN, CurrentETag: objectstore.ETagFromCN(vce.CurrentCN)}, http.StatusOK, nil
+	}
 	if errors.Is(err, objectstore.ErrNotFound) {
 		return PublicFolderResp{Exists: false}, http.StatusOK, nil
 	}
 	if err != nil {
 		return PublicFolderResp{}, http.StatusInternalServerError, err
 	}
-	return PublicFolderResp{Exists: true, UID: info.UID, ID: info.ID, MessageID: info.ID}, http.StatusOK, nil
+	cn, cnErr := st.MessageChangeNumber(info.ID)
+	if cnErr != nil {
+		cn = 0
+	}
+	return PublicFolderResp{Exists: true, UID: info.UID, ID: info.ID, MessageID: info.ID, ChangeNumber: cn, ETag: objectstore.ETagFromCN(cn)}, http.StatusOK, nil
+}
+
+func (h *Handler) pubListRevisions(req PublicFolderReq) (PublicFolderResp, int, error) {
+	st, ok, err := h.openPubStore(req)
+	if err != nil || !ok {
+		return PublicFolderResp{}, http.StatusNotFound, errors.New("public store not found")
+	}
+	defer h.closeLogged(st, "podbridge.pub.close", req.Caller)
+	info, err := st.MessageByUID(req.FID, req.UID)
+	if errors.Is(err, objectstore.ErrNotFound) {
+		return PublicFolderResp{Exists: false}, http.StatusOK, nil
+	}
+	if err != nil {
+		return PublicFolderResp{}, http.StatusInternalServerError, err
+	}
+	revs, err := st.ListItemRevisions(info.ID, req.Limit)
+	if err != nil {
+		return PublicFolderResp{}, http.StatusInternalServerError, err
+	}
+	cn, cnErr := st.MessageChangeNumber(info.ID)
+	if cnErr != nil {
+		cn = 0
+	}
+	return PublicFolderResp{Exists: true, ID: info.ID, UID: info.UID, ChangeNumber: cn, ETag: objectstore.ETagFromCN(cn), Revisions: revs}, http.StatusOK, nil
+}
+
+func (h *Handler) pubGetRevision(req PublicFolderReq) (PublicFolderResp, int, error) {
+	st, ok, err := h.openPubStore(req)
+	if err != nil || !ok {
+		return PublicFolderResp{}, http.StatusNotFound, errors.New("public store not found")
+	}
+	defer h.closeLogged(st, "podbridge.pub.close", req.Caller)
+	info, err := st.MessageByUID(req.FID, req.UID)
+	if errors.Is(err, objectstore.ErrNotFound) {
+		return PublicFolderResp{Exists: false}, http.StatusOK, nil
+	}
+	if err != nil {
+		return PublicFolderResp{}, http.StatusInternalServerError, err
+	}
+	rev, err := st.GetItemRevision(info.ID, req.RevisionID)
+	if errors.Is(err, objectstore.ErrNotFound) {
+		return PublicFolderResp{Exists: false}, http.StatusOK, nil
+	}
+	if err != nil {
+		return PublicFolderResp{}, http.StatusInternalServerError, err
+	}
+	return PublicFolderResp{Exists: true, ID: info.ID, UID: info.UID, Revision: &rev}, http.StatusOK, nil
+}
+
+func (h *Handler) pubRestoreRevision(req PublicFolderReq) (PublicFolderResp, int, error) {
+	st, ok, err := h.openPubStore(req)
+	if err != nil || !ok {
+		return PublicFolderResp{}, http.StatusNotFound, errors.New("public store not found")
+	}
+	defer h.closeLogged(st, "podbridge.pub.close", req.Caller)
+	info, err := st.MessageByUID(req.FID, req.UID)
+	if errors.Is(err, objectstore.ErrNotFound) {
+		return PublicFolderResp{Exists: false}, http.StatusOK, nil
+	}
+	if err != nil {
+		return PublicFolderResp{}, http.StatusInternalServerError, err
+	}
+	if !req.HasExpected && st.ShouldRequireLock() {
+		return PublicFolderResp{Exists: true, RequireLock: true}, http.StatusOK, nil
+	}
+	newCN, err := st.RestoreItemRevision(info.ID, req.RevisionID, req.ExpectedCN, req.HasExpected, req.Caller)
+	var vce *objectstore.VersionConflictError
+	if errors.As(err, &vce) {
+		return PublicFolderResp{Exists: true, Conflict: true, CurrentCN: vce.CurrentCN, CurrentETag: objectstore.ETagFromCN(vce.CurrentCN)}, http.StatusOK, nil
+	}
+	if errors.Is(err, objectstore.ErrNotFound) {
+		return PublicFolderResp{Exists: false}, http.StatusOK, nil
+	}
+	if err != nil {
+		return PublicFolderResp{}, http.StatusInternalServerError, err
+	}
+	return PublicFolderResp{Exists: true, ID: info.ID, UID: info.UID, ChangeNumber: newCN, ETag: objectstore.ETagFromCN(newCN)}, http.StatusOK, nil
 }
 
 func (h *Handler) pubMoveMsg(req PublicFolderReq) (PublicFolderResp, int, error) {

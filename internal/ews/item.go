@@ -70,10 +70,15 @@ type getAttachmentResponse struct {
 	Messages []getAttachmentResponseMessage `xml:"ResponseMessages>GetAttachmentResponseMessage"`
 }
 
+type conflictResultsElem struct {
+	Count int `xml:"Count"`
+}
+
 type itemResponseMessage struct {
-	ResponseClass string     `xml:"ResponseClass,attr"`
-	ResponseCode  string     `xml:"ResponseCode"`
-	Items         *itemsWrap `xml:"Items,omitempty"`
+	ResponseClass   string               `xml:"ResponseClass,attr"`
+	ResponseCode    string               `xml:"ResponseCode"`
+	Items           *itemsWrap           `xml:"Items,omitempty"`
+	ConflictResults *conflictResultsElem `xml:"ConflictResults,omitempty"`
 }
 
 type findItemResponseMessage struct {

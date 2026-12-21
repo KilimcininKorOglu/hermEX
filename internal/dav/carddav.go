@@ -151,7 +151,7 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request, caller, mailb
 // handlePut creates or replaces a contact from a vCard body. It honors
 // If-None-Match: * (create-only) and If-Match (replace-guard), responding 201 on
 // create and 204 on replace with the new ETag.
-func (s *Server) handlePut(w http.ResponseWriter, r *http.Request, mailbox string) {
+func (s *Server) handlePut(w http.ResponseWriter, r *http.Request, user, mailbox string) {
 	st, fid, name, ok := s.openObjectCollection(w, r, mailbox, cardTarget, true)
 	if !ok {
 		return
@@ -179,7 +179,7 @@ func (s *Server) handlePut(w http.ResponseWriter, r *http.Request, mailbox strin
 		return
 	}
 
-	if err := replaceContact(st, fid, msg, existing, found); err != nil {
+	if err := replaceContactWithActor(st, fid, msg, existing, found, user); err != nil {
 		s.davError(w, err, http.StatusInternalServerError)
 		return
 	}
@@ -224,11 +224,9 @@ func etagPrecondition(r *http.Request, existing objectstore.FolderObject, found 
 	return "", 0
 }
 
-// replaceContact stores a vCard PUT in place. A card with a PHOTO replaces the
-// contact's picture. A card without one keeps the stored picture and its
-// has-picture flag, because a client that cannot carry a photo would otherwise
-// erase the one Outlook or webmail set.
-func replaceContact(st *objectstore.Store, fid int64, msg *oxcmail.Message, existing objectstore.FolderObject, found bool) error {
+// replaceContactWithActor stores a vCard PUT in place, preserving stored photo
+// metadata when omitted and recording actor/source history.
+func replaceContactWithActor(st *objectstore.Store, fid int64, msg *oxcmail.Message, existing objectstore.FolderObject, found bool, actor string) error {
 	managed, err := oxvcard.ManagedTags(vcardOptions(st))
 	if err != nil {
 		return err
@@ -238,7 +236,7 @@ func replaceContact(st *objectstore.Store, fid int64, msg *oxcmail.Message, exis
 			managed = slices.DeleteFunc(managed, func(tag mapi.PropTag) bool { return tag.ID() == id })
 		}
 	}
-	if err := replaceObject(st, fid, msg, existing, found, managed); err != nil || !found {
+	if err := replaceObjectWithMeta(st, fid, msg, existing, found, managed, objectstore.RevisionMeta{Actor: actor, Source: "carddav"}); err != nil || !found {
 		return err
 	}
 	return replacePhoto(st, existing.ID, msg.Attachments)
@@ -295,12 +293,9 @@ func storedPhotoNum(stored *oxcmail.Message) (uint32, bool) {
 	return uint32(n), ok
 }
 
-// replaceObject stores a PUT body. With no object under the name it creates one.
-// Otherwise it writes the body over the existing object, which keeps its message
-// id and every property and attachment the body's format does not model: the
-// managed properties the body sets are replaced and those it no longer sets are
-// removed.
-func replaceObject(st *objectstore.Store, fid int64, msg *oxcmail.Message, existing objectstore.FolderObject, found bool, managed []mapi.PropTag) error {
+// replaceObjectWithMeta stores a PUT body in place when found and records
+// revision history using meta.
+func replaceObjectWithMeta(st *objectstore.Store, fid int64, msg *oxcmail.Message, existing objectstore.FolderObject, found bool, managed []mapi.PropTag, meta objectstore.RevisionMeta) error {
 	if !found {
 		if err := checkQuota(st); err != nil {
 			return err
@@ -313,7 +308,8 @@ func replaceObject(st *objectstore.Store, fid int64, msg *oxcmail.Message, exist
 			absent = append(absent, tag)
 		}
 	}
-	return st.ModifyMessageProperties(existing.ID, msg.Props, absent...)
+	_, err := st.ModifyMessagePropertiesIfMatchWithRevision(existing.ID, 0, false, meta, msg.Props, absent...)
+	return err
 }
 
 // handleDelete removes a contact, honoring If-Match.

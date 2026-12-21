@@ -102,6 +102,7 @@ const (
 	ecSuccess         uint32 = 0x00000000
 	ecError           uint32 = 0x80004005 // generic failure / unimplemented ROP
 	ecNotFound        uint32 = 0x8004010F // MAPI_E_NOT_FOUND (no such folder/object)
+	ecObjectModified  uint32 = 0x80040109 // MAPI_E_OBJECT_CHANGED ([MS-OXCDATA] 2.4 / [MS-OXCMSG] 3.2.5.3)
 	ecNotSupported    uint32 = 0x80040102 // MAPI_E_NO_SUPPORT (unsupported request)
 	ecQuotaExceeded   uint32 = 0x000004D9 // the write would exceed a resource quota
 	ecAccessDenied    uint32 = 0x80070005 // MAPI_E_NO_ACCESS (e.g. setting the in-conflict status bit)

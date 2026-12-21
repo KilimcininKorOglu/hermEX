@@ -20,21 +20,25 @@ import (
 // canonical oxtask named properties (the one model ActiveSync, EWS, and a MAPI
 // client share); a note maps to PR_SUBJECT (title) and PR_BODY (body).
 type taskJSON struct {
-	UID         string   `json:"uid"`
-	Summary     string   `json:"summary"`
-	Description string   `json:"description,omitempty"`
-	Start       string   `json:"start,omitempty"` // YYYY-MM-DD (task start date)
-	Due         string   `json:"due,omitempty"`
-	Status      int      `json:"status"`             // 0 not started, 1 in progress, 2 complete, 3 waiting, 4 deferred
-	Percent     int      `json:"percent"`            // 0..100 (% complete)
-	Priority    *int     `json:"priority,omitempty"` // 0=low, 1=normal, 2=high (PR_IMPORTANCE); absent when unset
-	Reminder    bool     `json:"reminder,omitempty"` // PidLidReminderSet
-	Categories  []string `json:"categories,omitempty"`
-	Recurrence  string   `json:"recurrence,omitempty"`  // RRULE string (FREQ=DAILY/WEEKLY/MONTHLY/YEARLY;...)
-	Owner       string   `json:"owner,omitempty"`       // PidLidTaskOwner (current keeper)
-	Assigner    string   `json:"assigner,omitempty"`    // PidLidTaskAssigner (last assigner)
-	AcceptState int      `json:"acceptState,omitempty"` // PidLidTaskAcceptanceState: 0 not assigned/1 unknown/2 accepted/3 rejected
-	Completed   bool     `json:"completed"`
+	UID               string   `json:"uid"`
+	Summary           string   `json:"summary"`
+	Description       string   `json:"description,omitempty"`
+	Start             string   `json:"start,omitempty"` // YYYY-MM-DD (task start date)
+	Due               string   `json:"due,omitempty"`
+	Status            int      `json:"status"`             // 0 not started, 1 in progress, 2 complete, 3 waiting, 4 deferred
+	Percent           int      `json:"percent"`            // 0..100 (% complete)
+	Priority          *int     `json:"priority,omitempty"` // 0=low, 1=normal, 2=high (PR_IMPORTANCE); absent when unset
+	Reminder          bool     `json:"reminder,omitempty"` // PidLidReminderSet
+	Categories        []string `json:"categories,omitempty"`
+	Recurrence        string   `json:"recurrence,omitempty"`  // RRULE string (FREQ=DAILY/WEEKLY/MONTHLY/YEARLY;...)
+	Owner             string   `json:"owner,omitempty"`       // PidLidTaskOwner (current keeper)
+	Assigner          string   `json:"assigner,omitempty"`    // PidLidTaskAssigner (last assigner)
+	AcceptState       int      `json:"acceptState,omitempty"` // PidLidTaskAcceptanceState: 0 not assigned/1 unknown/2 accepted/3 rejected
+	Completed         bool     `json:"completed"`
+	ETag              string   `json:"etag,omitempty"`
+	ChangeKey         string   `json:"changeKey,omitempty"`
+	ExpectedETag      string   `json:"expectedEtag,omitempty"`
+	ExpectedChangeKey string   `json:"expectedChangeKey,omitempty"`
 }
 
 type noteJSON struct {
@@ -280,6 +284,7 @@ func (s *Server) handleGetTasks(w http.ResponseWriter, r *http.Request) {
 		}
 		j := taskToJSON(t)
 		j.UID = strconv.FormatInt(o.ID, 10)
+		j.ETag, j.ChangeKey = itemETagFields(st, o.ID)
 		tasks = append(tasks, j)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"tasks": tasks})
@@ -318,6 +323,8 @@ func (s *Server) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.UID = strconv.FormatInt(id, 10)
+	in.ExpectedETag, in.ExpectedChangeKey = "", ""
+	in.ETag, in.ChangeKey = stampETagHeader(w, st, id)
 	writeJSON(w, http.StatusOK, in)
 }
 
@@ -328,6 +335,12 @@ func (s *Server) handleUpdateTask(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
 		return
 	}
+	lock, ok := parseLockExpectation(r, in.ExpectedETag, in.ExpectedChangeKey)
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid If-Match header"})
+		return
+	}
+	in.ExpectedETag, in.ExpectedChangeKey = "", ""
 	id, err := strconv.ParseInt(r.PathValue("uid"), 10, 64)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
@@ -339,26 +352,72 @@ func (s *Server) handleUpdateTask(w http.ResponseWriter, r *http.Request) {
 	}
 	st := mb.st
 	defer closeStore(st)
-	if !objectInKind(w, st, id, inFolder(mapi.PrivateFIDTasks)) {
+	if !objectInKind(w, st, id, inFolder(mapi.PrivateFIDTasks)) || !enforceLockIfRequired(w, st, lock) {
 		return
 	}
-	merged, err := updateTaskInPlace(st, id, jsonToTask(in))
-	if errors.Is(err, errNoSuchTask) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "task not found"})
-		return
-	}
+	merged, err := updateTaskInPlaceLocked(st, id, jsonToTask(in), lock, mb.user)
 	if err != nil {
-		logError("task-update", err, logging.Fields{})
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save task"})
+		writeTaskUpdateError(w, st, id, in, err)
 		return
 	}
 	out := taskToJSON(merged)
 	out.UID = strconv.FormatInt(id, 10)
+	out.ETag, out.ChangeKey = stampETagHeader(w, st, id)
 	writeJSON(w, http.StatusOK, out)
 }
 
+func writeTaskUpdateError(w http.ResponseWriter, st *objectstore.Store, id int64, in taskJSON, err error) {
+	var vce *objectstore.VersionConflictError
+	if errors.As(err, &vce) {
+		cur, found := loadCurrentTaskJSON(st, id)
+		var diffs []conflictFieldDiff
+		if found {
+			diffs = diffTaskFields(in, cur)
+		}
+		writeVersionConflict(w, st, id, vce.CurrentCN, cur, diffs)
+		return
+	}
+	if errors.Is(err, errNoSuchTask) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "task not found"})
+		return
+	}
+	logError("task-update", err, logging.Fields{})
+	writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save task"})
+}
+
 func (s *Server) handleDeleteTask(w http.ResponseWriter, r *http.Request) {
-	s.deleteObjectByPath(w, r, "uid", mapi.PrivateFIDTasks)
+	id, err := strconv.ParseInt(r.PathValue("uid"), 10, 64)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad id"})
+		return
+	}
+	lock, ok := parseLockExpectation(r, "", "")
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid If-Match header"})
+		return
+	}
+	mb, ok := s.openPIMStore(w, r, mapi.PrivateFIDTasks, mapi.FrightsDeleteAny)
+	if !ok {
+		return
+	}
+	st := mb.st
+	defer closeStore(st)
+	if !objectInKind(w, st, id, inFolder(mapi.PrivateFIDTasks)) {
+		return
+	}
+	cur, found := loadCurrentTaskJSON(st, id)
+	var curAny any
+	if found {
+		curAny = cur
+	}
+	if !checkDeleteLock(w, st, id, lock, curAny) {
+		return
+	}
+	if err := st.SoftDeleteObject(id); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not delete task"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 // ---- Notes ----

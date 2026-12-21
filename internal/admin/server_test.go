@@ -150,42 +150,44 @@ type fakeDir struct {
 	loginLockoutFound        bool
 	// minPwLen, when set, is the stored minimum password length the fake enforces
 	// on CreateUser and SetPassword the way the directory does.
-	minPwLen           int
-	messageSize        directory.MessageSizeSettings
-	messageSizeFound   bool
-	oabSettings        directory.OABSettings
-	oabSettingsSet     bool
-	oabTenants         map[string]directory.OABTenantState
-	oabOALs            map[string]map[string]directory.OABOALState
-	oabRecords         map[string][]directory.OABRecord
-	sizeLimits         directory.SizeLimits
-	sizeLimitsFound    bool
-	sieveSettings      directory.SieveSettings
-	sieveFound         bool
-	sieveGlobalScripts []directory.SieveGlobalScript
-	jmapSettings       directory.JMAPSettings
-	jmapFound          bool
-	irmSettings        directory.IRMSettings
-	irmSettingsFound   bool
-	irmTemplates       []directory.IRMTemplate
-	nextIRMID          int64
-	logRetention       int
-	logRetentionFound  bool
-	logSpillMB         int
-	logSpillSet        bool
-	recoverable        directory.RecoverableSettings
-	recoverableFound   bool
-	outbound           directory.OutboundSettings
-	outboundFound      bool
-	autoReply          directory.AutoReplySettings
-	autoReplyFound     bool
-	relay              directory.RelaySettings
-	relayFound         bool
-	gateways           map[string]directory.SMTPGateway
-	gatewayErr         error
-	obsReport          directory.DeliverabilityObservatoryReport
-	obsLastFilter      directory.DeliverabilityFilter
-	obsErr             error
+	minPwLen               int
+	messageSize            directory.MessageSizeSettings
+	messageSizeFound       bool
+	oabSettings            directory.OABSettings
+	oabSettingsSet         bool
+	oabTenants             map[string]directory.OABTenantState
+	oabOALs                map[string]map[string]directory.OABOALState
+	oabRecords             map[string][]directory.OABRecord
+	sizeLimits             directory.SizeLimits
+	sizeLimitsFound        bool
+	sieveSettings          directory.SieveSettings
+	sieveFound             bool
+	sieveGlobalScripts     []directory.SieveGlobalScript
+	jmapSettings           directory.JMAPSettings
+	jmapFound              bool
+	irmSettings            directory.IRMSettings
+	irmSettingsFound       bool
+	itemVersionSettings    directory.ItemVersionSettings
+	itemVersionSettingsSet bool
+	irmTemplates           []directory.IRMTemplate
+	nextIRMID              int64
+	logRetention           int
+	logRetentionFound      bool
+	logSpillMB             int
+	logSpillSet            bool
+	recoverable            directory.RecoverableSettings
+	recoverableFound       bool
+	outbound               directory.OutboundSettings
+	outboundFound          bool
+	autoReply              directory.AutoReplySettings
+	autoReplyFound         bool
+	relay                  directory.RelaySettings
+	relayFound             bool
+	gateways               map[string]directory.SMTPGateway
+	gatewayErr             error
+	obsReport              directory.DeliverabilityObservatoryReport
+	obsLastFilter          directory.DeliverabilityFilter
+	obsErr                 error
 	// readErrs makes the named read method fail, so a test can prove a page
 	// does not render a form from a read that failed.
 	readErrs             map[string]error
@@ -5653,6 +5655,31 @@ func (f *fakeDir) SetIRMSettings(s directory.IRMSettings) error {
 	}
 	f.irmSettings = s
 	f.irmSettingsFound = true
+	return nil
+}
+
+func (f *fakeDir) GetItemVersionSettings() (directory.ItemVersionSettings, bool, error) {
+	if err := f.readErrs["GetItemVersionSettings"]; err != nil {
+		return directory.ItemVersionSettings{}, false, err
+	}
+	return f.itemVersionSettings, f.itemVersionSettingsSet, nil
+}
+
+func (f *fakeDir) SetItemVersionSettings(s directory.ItemVersionSettings) error {
+	if s.MaxRevisionsPerItem == 0 {
+		s.MaxRevisionsPerItem = directory.DefaultMaxItemRevisions
+	}
+	if s.MaxRevisionsPerItem < directory.MinMaxItemRevisions || s.MaxRevisionsPerItem > directory.MaxMaxItemRevisions {
+		return errors.New("directory: invalid max_revisions_per_item")
+	}
+	if s.RetentionDays == 0 {
+		s.RetentionDays = directory.DefaultItemVersionRetDays
+	}
+	if s.RetentionDays < directory.MinItemVersionRetDays || s.RetentionDays > directory.MaxItemVersionRetDays {
+		return errors.New("directory: invalid retention_days")
+	}
+	f.itemVersionSettings = s
+	f.itemVersionSettingsSet = true
 	return nil
 }
 

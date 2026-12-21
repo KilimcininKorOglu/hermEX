@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from "react"
 import { Link } from "react-router-dom"
-import { CalendarDays, Plus, MapPin, Clock, Edit, Trash2, MoreHorizontal, Users, Repeat, Bell, Printer, ChevronLeft, ChevronRight, Settings2, Share2, X, Download, Upload, Rss, Globe, CalendarCheck } from "lucide-react"
+import { CalendarDays, Plus, MapPin, Clock, Edit, Trash2, MoreHorizontal, Users, Repeat, Bell, Printer, ChevronLeft, ChevronRight, Settings2, Share2, X, Download, Upload, Rss, Globe, CalendarCheck, History } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { PageHeader } from "@/components/page-header"
 import { Input } from "@/components/ui/input"
@@ -40,6 +40,10 @@ import { CalendarPublicShareDialog } from "@/components/calendar-public-share-di
 import { RoomServicePicker, type PendingRoomService } from "@/components/room-service-picker"
 import { TimezoneDSTPreview } from "@/components/timezone-dst-preview"
 import { SeriesConflictPanel } from "@/components/series-conflict-panel"
+import { ConflictResolutionDialog, type ConflictFieldChoice } from "@/components/conflict-resolution-dialog"
+import { VersionHistoryDialog } from "@/components/version-history-dialog"
+import { isConflictError, type ConflictPayload } from "@/utils/api"
+import { applyConflictMerge } from "@/utils/conflictMerge"
 import { withTz, getDisplayTimeZone, eventDayKey, zonedDayKey, zonedDayStartISO } from "@/utils/date"
 import {
   dayKeyOf,
@@ -407,9 +411,13 @@ function useEventEditor(load: () => Promise<void>, owner: string) {
   const { t } = useI18n()
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editingUID, setEditingUID] = useState<string | null>(null)
-  // editingTracking holds the per-attendee response status of the event being
-  // edited, shown read-only as the organizer's TrackingTab. Null when not editing.
+  const [editingETag, setEditingETag] = useState<string | undefined>(undefined)
   const [editingTracking, setEditingTracking] = useState<CalendarEvent["tracking"] | null>(null)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [conflict, setConflict] = useState<ConflictPayload<CalendarEvent> | null>(null)
+  const [pendingPayload, setPendingPayload] = useState<EventPayload | null>(null)
+  const [conflictUID, setConflictUID] = useState<string | null>(null)
+  const [conflictBusy, setConflictBusy] = useState(false)
   const [form, setForm] = useState<EventForm>(emptyEventForm)
   const [roomServices, setRoomServices] = useState<PendingRoomService[]>([])
   // One mutation at a time: a button's disabled attribute is not the guard,
@@ -417,8 +425,9 @@ function useEventEditor(load: () => Promise<void>, owner: string) {
   const { busy, begin: beginMutation, end: endMutation } = useBusyGate()
   const [deleteTarget, setDeleteTarget] = useState<CalendarEvent | null>(null)
 
-  const openWith = (uid: string | null, tracking: CalendarEvent["tracking"] | null, next: EventForm) => {
+  const openWith = (uid: string | null, tracking: CalendarEvent["tracking"] | null, next: EventForm, etag?: string) => {
     setEditingUID(uid)
+    setEditingETag(etag)
     setEditingTracking(tracking)
     setForm(next)
     setRoomServices([])
@@ -440,7 +449,7 @@ function useEventEditor(load: () => Promise<void>, owner: string) {
       toast.info(t("calendar.subscriptions.readOnly"))
       return
     }
-    openWith(ev.uid, ev.tracking ?? null, eventFormOf(ev))
+    openWith(ev.uid, ev.tracking ?? null, eventFormOf(ev), ev.etag)
   }
 
   const submitRoomServices = async (created: CalendarEvent, payload: EventPayload, rooms: Room[]) => {
@@ -465,10 +474,11 @@ function useEventEditor(load: () => Promise<void>, owner: string) {
     }
   }
 
-  const save = async (payload: EventPayload, rooms: Room[]) => {
+  const save = async (payload: EventPayload, rooms: Room[], overrideEtag?: string) => {
     const targetOwner = owner || undefined
     if (editingUID) {
-      await api.updateCalendarEvent(editingUID, payload, targetOwner)
+      const updated = await api.updateCalendarEvent(editingUID, payload, targetOwner, overrideEtag ?? editingETag)
+      setEditingETag(updated.etag)
       toast.success(t("calendar.eventUpdated"))
       return
     }
@@ -491,9 +501,38 @@ function useEventEditor(load: () => Promise<void>, owner: string) {
       setDialogOpen(false)
       await load()
     } catch (err) {
+      if (isConflictError<CalendarEvent>(err) && editingUID) {
+        setConflictUID(editingUID)
+        setPendingPayload(payload)
+        setConflict(err.payload)
+        return
+      }
       toast.error(errorText(err, t("calendar.saveFailed")))
     } finally {
       endMutation()
+    }
+  }
+
+  const resolveConflict = async (mode: "mine" | "merge", currentEtag: string, choices?: Record<string, ConflictFieldChoice>) => {
+    if (!conflictUID || !pendingPayload || !conflict) return
+    setConflictBusy(true)
+    try {
+      const nextPayload = mode === "merge" && conflict.currentItem && choices
+        ? applyConflictMerge(conflict.currentItem as EventPayload, pendingPayload, choices)
+        : pendingPayload
+      await api.updateCalendarEvent(conflictUID, nextPayload, owner || undefined, currentEtag)
+      toast.success(t("calendar.eventUpdated"))
+      setConflict(null)
+      setDialogOpen(false)
+      await load()
+    } catch (err) {
+      if (isConflictError<CalendarEvent>(err)) {
+        setConflict(err.payload)
+        return
+      }
+      toast.error(errorText(err, t("calendar.saveFailed")))
+    } finally {
+      setConflictBusy(false)
     }
   }
 
@@ -505,11 +544,17 @@ function useEventEditor(load: () => Promise<void>, owner: string) {
     try {
       await (one && deleteTarget.occurrence
         ? api.deleteCalendarOccurrence(deleteTarget.uid, deleteTarget.occurrence, owner || undefined)
-        : api.deleteCalendarEvent(deleteTarget.uid, owner || undefined))
+        : api.deleteCalendarEvent(deleteTarget.uid, owner || undefined, deleteTarget.etag))
       toast.success(t("calendar.eventDeleted"))
       setDeleteTarget(null)
       await load()
     } catch (err) {
+      if (isConflictError(err)) {
+        toast.error(t("versioning.conflictTitle"))
+        setDeleteTarget(null)
+        await load()
+        return
+      }
       toast.error(errorText(err, t("calendar.deleteFailed")))
     } finally {
       endMutation()
@@ -520,20 +565,28 @@ function useEventEditor(load: () => Promise<void>, owner: string) {
   // moves alone, any other event is saved with the new start/end and its other
   // fields kept. Best-effort: a failure toasts.
   const moveEvent = async (ev: CalendarEvent, start: Date, end: Date) => {
+    const moved = movedEventPayload(ev, start, end)
     try {
       await (ev.occurrence
         ? api.moveCalendarOccurrence(ev.uid, ev.occurrence, start.toISOString(), end.toISOString(), owner || undefined)
-        : api.updateCalendarEvent(ev.uid, movedEventPayload(ev, start, end), owner || undefined))
+        : api.updateCalendarEvent(ev.uid, moved, owner || undefined, ev.etag))
       await load()
     } catch (err) {
+      if (isConflictError<CalendarEvent>(err)) {
+        setConflictUID(ev.uid)
+        setPendingPayload(moved)
+        setConflict(err.payload)
+        return
+      }
       toast.error(errorText(err, t("calendar.saveFailed")))
       await load()
     }
   }
 
   return {
-    dialogOpen, setDialogOpen, editingUID, editingTracking, form, setForm, busy, submit,
+    dialogOpen, setDialogOpen, editingUID, editingETag, editingTracking, form, setForm, busy, submit,
     roomServices, setRoomServices,
+    historyOpen, setHistoryOpen, conflict, setConflict, conflictBusy, resolveConflict, load,
     openCreate, openCreateOn, openEdit, deleteTarget, setDeleteTarget, moveEvent,
     confirmDeleteAll: () => confirmDelete(false),
     confirmDeleteOne: () => confirmDelete(true),
@@ -729,6 +782,33 @@ export function CalendarPage() {
         visibleCalendars={visibleCalendars}
       />
       <EventDialog editor={editor} calendars={data.calendars} rooms={data.rooms} categories={data.allCategories} userEmail={user?.email ?? ""} />
+      <ConflictResolutionDialog
+        open={editor.conflict !== null}
+        onOpenChange={(open) => { if (!open) editor.setConflict(null) }}
+        conflict={editor.conflict}
+        busy={editor.conflictBusy}
+        onKeepServer={() => {
+          editor.setConflict(null)
+          editor.setDialogOpen(false)
+          void editor.load()
+        }}
+        onKeepMine={(currentEtag) => void editor.resolveConflict("mine", currentEtag)}
+        onMerge={(choices, currentEtag) => void editor.resolveConflict("merge", currentEtag, choices)}
+      />
+      <VersionHistoryDialog
+        open={editor.historyOpen}
+        onOpenChange={editor.setHistoryOpen}
+        kind="event"
+        itemId={editor.editingUID}
+        owner={owner || undefined}
+        currentEtag={editor.editingETag}
+        canRestore={!readOnly}
+        onRestored={() => {
+          editor.setDialogOpen(false)
+          void editor.load()
+        }}
+        onConflict={(c) => editor.setConflict(c as ConflictPayload<CalendarEvent>)}
+      />
       <FreeBusyDialog
         freeBusy={freeBusy}
         userEmail={user?.email ?? ""}
@@ -1431,13 +1511,23 @@ function EventDialog({ editor, calendars, rooms, categories, userEmail }: {
           {editor.editingUID && <CalendarAttachments eventUid={editor.editingUID} disabled={editor.busy} />}
         </div>
         )}
-        <DialogFooter>
-          <Button variant="outline" onClick={() => editor.setDialogOpen(false)} disabled={editor.busy}>
-            {t("common.cancel")}
-          </Button>
-          <Button onClick={() => void editor.submit(rooms)} disabled={editor.busy}>
-            {editor.editingUID ? t("common.save") : t("common.create")}
-          </Button>
+        <DialogFooter className="flex justify-between gap-2 sm:justify-between">
+          <div>
+            {editor.editingUID && (
+              <Button type="button" variant="outline" onClick={() => editor.setHistoryOpen(true)} disabled={editor.busy}>
+                <History className="mr-1.5 h-4 w-4" />
+                {t("versioning.history")}
+              </Button>
+            )}
+          </div>
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={() => editor.setDialogOpen(false)} disabled={editor.busy}>
+              {t("common.cancel")}
+            </Button>
+            <Button onClick={() => void editor.submit(rooms)} disabled={editor.busy}>
+              {editor.editingUID ? t("common.save") : t("common.create")}
+            </Button>
+          </div>
         </DialogFooter>
       </DialogContent>
     </Dialog>

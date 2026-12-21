@@ -24,53 +24,57 @@ import (
 // fields (title, department, phones, birthday, home address, IM, web page) round-
 // trip through oxvcard's vCard import/export, the same path every protocol reads.
 type contactJSON struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`                 // FN (formatted name)
-	Prefix       string   `json:"prefix,omitempty"`     // PrDisplayNamePrefix (N component 3: Dr./Mr./...)
-	FirstName    string   `json:"firstName,omitempty"`  // PrGivenName (N component 1)
-	MiddleName   string   `json:"middleName,omitempty"` // PrMiddleName (N component 2)
-	LastName     string   `json:"lastName,omitempty"`   // PrSurname (N component 0)
-	Suffix       string   `json:"suffix,omitempty"`     // PrGeneration (N component 4: Jr./Sr./...)
-	Email        string   `json:"email"`
-	Email2       string   `json:"email2,omitempty"` // PidLidEmail2EmailAddress (vCard 2nd EMAIL)
-	Email3       string   `json:"email3,omitempty"` // PidLidEmail3EmailAddress (vCard 3rd EMAIL)
-	Phone        string   `json:"phone,omitempty"`  // business telephone
-	Company      string   `json:"company,omitempty"`
-	JobTitle     string   `json:"jobTitle,omitempty"`
-	Department   string   `json:"department,omitempty"`
-	MobilePhone  string   `json:"mobilePhone,omitempty"`
-	HomePhone    string   `json:"homePhone,omitempty"`
-	BusinessFax  string   `json:"businessFax,omitempty"` // PrBusinessFaxNumber (vCard TEL;TYPE=fax,work)
-	Birthday     string   `json:"birthday,omitempty"`    // YYYY-MM-DD
-	Nickname     string   `json:"nickname,omitempty"`    // PrNickname (vCard NICKNAME)
-	FileAs       string   `json:"fileAs,omitempty"`      // PidLidFileAs (PSETID_Address named prop)
-	Profession   string   `json:"profession,omitempty"`  // PrProfession
-	Spouse       string   `json:"spouse,omitempty"`      // PrSpouseName
-	HomeStreet   string   `json:"homeStreet,omitempty"`
-	HomeCity     string   `json:"homeCity,omitempty"`
-	HomeState    string   `json:"homeState,omitempty"`
-	HomePostal   string   `json:"homePostal,omitempty"`
-	HomeCountry  string   `json:"homeCountry,omitempty"`
-	WorkStreet   string   `json:"workStreet,omitempty"`
-	WorkCity     string   `json:"workCity,omitempty"`
-	WorkState    string   `json:"workState,omitempty"`
-	WorkPostal   string   `json:"workPostal,omitempty"`
-	WorkCountry  string   `json:"workCountry,omitempty"`
-	OtherStreet  string   `json:"otherStreet,omitempty"`
-	OtherCity    string   `json:"otherCity,omitempty"`
-	OtherState   string   `json:"otherState,omitempty"`
-	OtherPostal  string   `json:"otherPostal,omitempty"`
-	OtherCountry string   `json:"otherCountry,omitempty"`
-	IMAddress    string   `json:"imAddress,omitempty"`
-	WebPage      string   `json:"webPage,omitempty"`
-	Anniversary  string   `json:"anniversary,omitempty"` // YYYY-MM-DD (PrWeddingAnniversary, direct prop)
-	Billing      string   `json:"billing,omitempty"`     // PidLidBilling (PSETID_Common named prop)
-	Assistant    string   `json:"assistant,omitempty"`   // PrAssistant
-	Manager      string   `json:"manager,omitempty"`     // PrManagerName
-	Office       string   `json:"office,omitempty"`      // PrOfficeLocation
-	Categories   []string `json:"categories,omitempty"`  // PidNameKeywords, shared category list
-	IsGroup      bool     `json:"is_group,omitempty"`
-	Members      []string `json:"members,omitempty"`
+	ID                string   `json:"id"`
+	Name              string   `json:"name"`                 // FN (formatted name)
+	Prefix            string   `json:"prefix,omitempty"`     // PrDisplayNamePrefix (N component 3: Dr./Mr./...)
+	FirstName         string   `json:"firstName,omitempty"`  // PrGivenName (N component 1)
+	MiddleName        string   `json:"middleName,omitempty"` // PrMiddleName (N component 2)
+	LastName          string   `json:"lastName,omitempty"`   // PrSurname (N component 0)
+	Suffix            string   `json:"suffix,omitempty"`     // PrGeneration (N component 4: Jr./Sr./...)
+	Email             string   `json:"email"`
+	Email2            string   `json:"email2,omitempty"` // PidLidEmail2EmailAddress (vCard 2nd EMAIL)
+	Email3            string   `json:"email3,omitempty"` // PidLidEmail3EmailAddress (vCard 3rd EMAIL)
+	Phone             string   `json:"phone,omitempty"`  // business telephone
+	Company           string   `json:"company,omitempty"`
+	JobTitle          string   `json:"jobTitle,omitempty"`
+	Department        string   `json:"department,omitempty"`
+	MobilePhone       string   `json:"mobilePhone,omitempty"`
+	HomePhone         string   `json:"homePhone,omitempty"`
+	BusinessFax       string   `json:"businessFax,omitempty"` // PrBusinessFaxNumber (vCard TEL;TYPE=fax,work)
+	Birthday          string   `json:"birthday,omitempty"`    // YYYY-MM-DD
+	Nickname          string   `json:"nickname,omitempty"`    // PrNickname (vCard NICKNAME)
+	FileAs            string   `json:"fileAs,omitempty"`      // PidLidFileAs (PSETID_Address named prop)
+	Profession        string   `json:"profession,omitempty"`  // PrProfession
+	Spouse            string   `json:"spouse,omitempty"`      // PrSpouseName
+	HomeStreet        string   `json:"homeStreet,omitempty"`
+	HomeCity          string   `json:"homeCity,omitempty"`
+	HomeState         string   `json:"homeState,omitempty"`
+	HomePostal        string   `json:"homePostal,omitempty"`
+	HomeCountry       string   `json:"homeCountry,omitempty"`
+	WorkStreet        string   `json:"workStreet,omitempty"`
+	WorkCity          string   `json:"workCity,omitempty"`
+	WorkState         string   `json:"workState,omitempty"`
+	WorkPostal        string   `json:"workPostal,omitempty"`
+	WorkCountry       string   `json:"workCountry,omitempty"`
+	OtherStreet       string   `json:"otherStreet,omitempty"`
+	OtherCity         string   `json:"otherCity,omitempty"`
+	OtherState        string   `json:"otherState,omitempty"`
+	OtherPostal       string   `json:"otherPostal,omitempty"`
+	OtherCountry      string   `json:"otherCountry,omitempty"`
+	IMAddress         string   `json:"imAddress,omitempty"`
+	WebPage           string   `json:"webPage,omitempty"`
+	Anniversary       string   `json:"anniversary,omitempty"` // YYYY-MM-DD (PrWeddingAnniversary, direct prop)
+	Billing           string   `json:"billing,omitempty"`     // PidLidBilling (PSETID_Common named prop)
+	Assistant         string   `json:"assistant,omitempty"`   // PrAssistant
+	Manager           string   `json:"manager,omitempty"`     // PrManagerName
+	Office            string   `json:"office,omitempty"`      // PrOfficeLocation
+	Categories        []string `json:"categories,omitempty"`  // PidNameKeywords, shared category list
+	IsGroup           bool     `json:"is_group,omitempty"`
+	Members           []string `json:"members,omitempty"`
+	ETag              string   `json:"etag,omitempty"`
+	ChangeKey         string   `json:"changeKey,omitempty"`
+	ExpectedETag      string   `json:"expectedEtag,omitempty"`
+	ExpectedChangeKey string   `json:"expectedChangeKey,omitempty"`
 }
 
 // distListBody is the JSON payload stored in a contact group's message body.
@@ -292,7 +296,9 @@ func (s *Server) handleGetContacts(w http.ResponseWriter, r *http.Request) {
 		// A contact group is an IPM.DistList: its members live as JSON in the body,
 		// with the group name in PR_SUBJECT.
 		if propString(msg, mapi.PrMessageClass) == "IPM.DistList" {
-			contacts = append(contacts, distListContact(o.ID, msg))
+			item := distListContact(o.ID, msg)
+			item.ETag, item.ChangeKey = itemETagFields(st, o.ID)
+			contacts = append(contacts, item)
 			continue
 		}
 		c, ok := contactFromMessage(st, o.ID, msg, opt)
@@ -300,6 +306,7 @@ func (s *Server) handleGetContacts(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		c.Categories = storedCategories(st, o.ID)
+		c.ETag, c.ChangeKey = itemETagFields(st, o.ID)
 		contacts = append(contacts, c)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"contacts": contacts, "total": len(contacts)})
@@ -452,6 +459,8 @@ func (s *Server) handleCreateContact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.ID = strconv.FormatInt(id, 10)
+	in.ExpectedETag, in.ExpectedChangeKey = "", ""
+	in.ETag, in.ChangeKey = stampETagHeader(w, st, id)
 	writeJSON(w, http.StatusOK, map[string]any{"contact": in, "status": "ok"})
 }
 
@@ -461,6 +470,12 @@ func (s *Server) handleUpdateContact(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
 		return
 	}
+	lock, ok := parseLockExpectation(r, in.ExpectedETag, in.ExpectedChangeKey)
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid If-Match header"})
+		return
+	}
+	in.ExpectedETag, in.ExpectedChangeKey = "", ""
 	// Validated before the old object is deleted, so a rejected edit leaves the
 	// contact as it was rather than removing it.
 	if err := nameContact(&in); err != nil {
@@ -475,18 +490,68 @@ func (s *Server) handleUpdateContact(w http.ResponseWriter, r *http.Request) {
 	defer closeStore(st)
 	// A numeric id that names an object outside Contacts is refused before the
 	// edit can replace it; an id that names nothing still stores a new contact.
-	if old, err := strconv.ParseInt(r.PathValue("id"), 10, 64); err == nil {
-		if _, err := st.MessageFolder(old); err == nil && !objectInKind(w, st, old, inFolder(mapi.PrivateFIDContacts)) {
-			return
-		}
+	if !validateUpdateContactTarget(w, st, r.PathValue("id"), lock) {
+		return
 	}
-	id, err := saveContactEdit(st, r.PathValue("id"), in)
+	id, err := saveContactEditLocked(st, r.PathValue("id"), in, lock, mb.user)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save contact"})
+		writeContactUpdateError(w, st, r.PathValue("id"), in, err)
 		return
 	}
 	in.ID = strconv.FormatInt(id, 10)
+	in.ETag, in.ChangeKey = stampETagHeader(w, st, id)
 	writeJSON(w, http.StatusOK, map[string]any{"contact": in, "status": "ok"})
+}
+
+func validateUpdateContactTarget(w http.ResponseWriter, st *objectstore.Store, rawID string, lock lockExpectation) bool {
+	old, parseErr := strconv.ParseInt(rawID, 10, 64)
+	if parseErr != nil {
+		return true
+	}
+	fid, fErr := st.MessageFolder(old)
+	if fErr != nil || fid <= 0 {
+		return true
+	}
+	return objectInKind(w, st, old, inFolder(mapi.PrivateFIDContacts)) && enforceLockIfRequired(w, st, lock)
+}
+
+func writeContactUpdateError(w http.ResponseWriter, st *objectstore.Store, rawID string, in contactJSON, err error) {
+	var vce *objectstore.VersionConflictError
+	old, parseErr := strconv.ParseInt(rawID, 10, 64)
+	if errors.As(err, &vce) && parseErr == nil {
+		cur, found := loadCurrentContactJSON(st, old)
+		var diffs []conflictFieldDiff
+		if found {
+			diffs = diffContactFields(in, cur)
+		}
+		writeVersionConflict(w, st, old, vce.CurrentCN, cur, diffs)
+		return
+	}
+	writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save contact"})
+}
+
+func saveContactEditLocked(st *objectstore.Store, rawID string, c contactJSON, lock lockExpectation, actor string) (int64, error) {
+	old, err := strconv.ParseInt(rawID, 10, 64)
+	if err != nil {
+		return storeContact(st, c)
+	}
+	done, err := updateContactInPlaceLocked(st, old, c, lock, actor)
+	if done {
+		return old, err
+	}
+	if lock.HasLock {
+		if curCN, cErr := st.MessageChangeNumber(old); cErr == nil && curCN != lock.CN {
+			return 0, &objectstore.VersionConflictError{ExpectedCN: lock.CN, CurrentCN: curCN}
+		}
+	}
+	id, err := writeContact(st, c)
+	if err != nil {
+		return 0, err
+	}
+	if err := st.DeleteObject(old); err != nil {
+		logError("contact-replace-delete", err, logging.Fields{"old": old, "new": id})
+	}
+	return id, nil
 }
 
 // saveContactEdit stores an edit of the contact named by rawID: in place when it
@@ -526,6 +591,11 @@ func (s *Server) handleDeleteContact(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad id"})
 		return
 	}
+	lock, ok := parseLockExpectation(r, "", "")
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid If-Match header"})
+		return
+	}
 	mb, ok := s.openPIMStore(w, r, mapi.PrivateFIDContacts, mapi.FrightsDeleteAny)
 	if !ok {
 		return
@@ -533,6 +603,14 @@ func (s *Server) handleDeleteContact(w http.ResponseWriter, r *http.Request) {
 	st := mb.st
 	defer closeStore(st)
 	if !objectInKind(w, st, id, inFolder(mapi.PrivateFIDContacts)) {
+		return
+	}
+	cur, found := loadCurrentContactJSON(st, id)
+	var curAny any
+	if found {
+		curAny = cur
+	}
+	if !checkDeleteLock(w, st, id, lock, curAny) {
 		return
 	}
 	if err := st.SoftDeleteObject(id); err != nil {
@@ -733,16 +811,21 @@ func clearedTags(managed map[mapi.PropTag]bool, props mapi.PropertyValues) []map
 // id is not a stored contact of the same kind (a contact turned into a group or
 // back), which the caller then replaces.
 func updateContactInPlace(st *objectstore.Store, id int64, c contactJSON) (bool, error) {
+	return updateContactInPlaceLocked(st, id, c, lockExpectation{}, "")
+}
+
+func updateContactInPlaceLocked(st *objectstore.Store, id int64, c contactJSON, lock lockExpectation, actor string) (bool, error) {
 	msg, err := st.OpenMessage(id)
 	if err != nil {
 		return false, nil
 	}
 	class := propString(msg, mapi.PrMessageClass)
+	meta := objectstore.RevisionMeta{Actor: actor, Source: "webmail"}
 	if c.IsGroup {
 		if class != "IPM.DistList" {
 			return false, nil
 		}
-		return true, updateDistList(st, id, c)
+		return true, updateDistListLocked(st, id, c, lock, meta)
 	}
 	if !strings.EqualFold(class, "IPM.Contact") {
 		return false, nil
@@ -755,14 +838,13 @@ func updateContactInPlace(st *objectstore.Store, id int64, c contactJSON) (bool,
 	if err != nil {
 		return true, err
 	}
-	if err := st.ModifyMessageProperties(id, props, clearedTags(managed, props)...); err != nil {
+	if _, err := st.ModifyMessagePropertiesIfMatchWithRevision(id, lock.CN, lock.HasLock, meta, props, clearedTags(managed, props)...); err != nil {
 		return true, err
 	}
 	return true, st.SetCategories(id, c.Categories)
 }
 
-// updateDistList rewrites a contact group's name and members in place.
-func updateDistList(st *objectstore.Store, id int64, c contactJSON) error {
+func updateDistListLocked(st *objectstore.Store, id int64, c contactJSON, lock lockExpectation, meta objectstore.RevisionMeta) error {
 	b, err := json.Marshal(distListBody{Members: c.Members})
 	if err != nil {
 		return err
@@ -770,7 +852,8 @@ func updateDistList(st *objectstore.Store, id int64, c contactJSON) error {
 	var props mapi.PropertyValues
 	props.Set(mapi.PrSubject, c.Name)
 	props.Set(mapi.PrBody, string(b))
-	return st.SetMessageProperties(id, props)
+	_, err = st.ModifyMessagePropertiesIfMatchWithRevision(id, lock.CN, lock.HasLock, meta, props)
+	return err
 }
 
 // setIfPresent stamps a string property, skipping an empty value.

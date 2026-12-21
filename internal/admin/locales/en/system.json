@@ -1474,5 +1474,20 @@
     "disabled": "Disabled",
     "noWarmup": "No egress IPs configured.",
     "unread": "Could not load deliverability observatory data."
+  },
+  "itemVersioning": {
+    "title": "Conflict Resolution & Item Versioning",
+    "desc": "Optimistic locking (ETag / ChangeKey) and append-only revision history for shared mailboxes and Public Folders.",
+    "enabled": "Enable item revision history",
+    "includePersonal": "Also version personal mailboxes",
+    "requireLock": "Require If-Match or expectedChangeKey on edits (HTTP 428)",
+    "maxRevisions": "Max revisions per item",
+    "retentionDays": "Retention days",
+    "saveSettings": "Save Settings",
+    "saved": "Item versioning settings saved.",
+    "saveFailed": "Could not save item versioning settings.",
+    "pruneNow": "Prune Expired Revisions",
+    "pruned": "Expired item revisions pruned.",
+    "pruneFailed": "Could not prune item revisions."
   }
 }

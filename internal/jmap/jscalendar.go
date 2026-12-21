@@ -505,6 +505,10 @@ func parseDurSegment(seg string, units map[byte]time.Duration) time.Duration {
 }
 
 func replaceCalendarProps(st *objectstore.Store, fid, existingID int64, rawICal []byte) (int64, error) {
+	return replaceCalendarPropsWithActor(st, fid, existingID, rawICal, "")
+}
+
+func replaceCalendarPropsWithActor(st *objectstore.Store, fid, existingID int64, rawICal []byte, actor string) (int64, error) {
 	opt := oxcical.Options{Resolver: st.GetNamedPropIDs}
 	msg, err := oxcical.Import(rawICal, opt)
 	if err != nil {
@@ -523,7 +527,7 @@ func replaceCalendarProps(st *objectstore.Store, fid, existingID int64, rawICal 
 			absent = append(absent, tag)
 		}
 	}
-	if err := st.ModifyMessageProperties(existingID, msg.Props, absent...); err != nil {
+	if _, err := st.ModifyMessagePropertiesIfMatchWithRevision(existingID, 0, false, objectstore.RevisionMeta{Actor: actor, Source: "jmap"}, msg.Props, absent...); err != nil {
 		return 0, err
 	}
 	return existingID, nil
