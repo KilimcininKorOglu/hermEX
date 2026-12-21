@@ -2,15 +2,19 @@ package migrate
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
 )
 
 const (
-	defaultMySQLMigrateLock  = "hermex_schema_migrate"
-	defaultMySQLMigrateTable = "schema_migrations"
+	defaultMySQLMigrateLock        = "hermex_schema_migrate"
+	defaultMySQLMigrateLockTimeout = 30
+	defaultMySQLMigrateTable       = "schema_migrations"
+	maxMySQLLockNameLen            = 64
 
 	schemaMigrationsDDL = "CREATE TABLE IF NOT EXISTS `schema_migrations` (" +
 		"version INT UNSIGNED NOT NULL, " +
@@ -28,7 +32,8 @@ type MySQLDriver struct {
 	Table    string
 	LockName string
 
-	conn *sql.Conn
+	conn     *sql.Conn
+	heldLock string
 }
 
 func (d *MySQLDriver) lockName() string {
@@ -36,6 +41,29 @@ func (d *MySQLDriver) lockName() string {
 		return d.LockName
 	}
 	return defaultMySQLMigrateLock
+}
+
+func (d *MySQLDriver) resolveLockName(ctx context.Context, c *sql.Conn) string {
+	if d.LockName != "" {
+		return d.LockName
+	}
+	var dbName sql.NullString
+	if err := c.QueryRowContext(ctx, "SELECT DATABASE()").Scan(&dbName); err != nil || !dbName.Valid || dbName.String == "" {
+		return defaultMySQLMigrateLock
+	}
+	return scopedMySQLLockName(dbName.String)
+}
+
+func scopedMySQLLockName(dbName string) string {
+	if dbName == "" {
+		return defaultMySQLMigrateLock
+	}
+	candidate := defaultMySQLMigrateLock + ":" + dbName
+	if len(candidate) <= maxMySQLLockNameLen {
+		return candidate
+	}
+	sum := sha256.Sum256([]byte(dbName))
+	return defaultMySQLMigrateLock + ":" + hex.EncodeToString(sum[:16])
 }
 
 func (d *MySQLDriver) tableName() (string, error) {
@@ -119,14 +147,16 @@ func (d *MySQLDriver) Lock(ctx context.Context) (State, error) {
 	if err != nil {
 		return State{}, err
 	}
+	lockKey := d.resolveLockName(ctx, c)
 	var got sql.NullInt64
-	if err := c.QueryRowContext(ctx, "SELECT GET_LOCK(?, ?)", d.lockName(), 10).Scan(&got); err != nil {
+	if err := c.QueryRowContext(ctx, "SELECT GET_LOCK(?, ?)", lockKey, defaultMySQLMigrateLockTimeout).Scan(&got); err != nil {
 		return State{}, errors.Join(err, c.Close())
 	}
 	if got.Int64 != 1 {
-		return State{}, errors.Join(fmt.Errorf("migrate: could not acquire advisory lock %q", d.lockName()), c.Close())
+		return State{}, errors.Join(fmt.Errorf("migrate: could not acquire advisory lock %q", lockKey), c.Close())
 	}
 	d.conn = c
+	d.heldLock = lockKey
 	if err := ensureMySQLMigrationsTable(ctx, c, tbl); err != nil {
 		return State{}, errors.Join(err, d.Unlock(ctx, false))
 	}
@@ -161,8 +191,13 @@ func (d *MySQLDriver) Unlock(ctx context.Context, ok bool) error {
 		return nil
 	}
 	c := d.conn
+	lockKey := d.heldLock
+	if lockKey == "" {
+		lockKey = d.lockName()
+	}
 	d.conn = nil
-	res, err := c.ExecContext(ctx, "SELECT RELEASE_LOCK(?)", d.lockName())
+	d.heldLock = ""
+	res, err := c.ExecContext(ctx, "SELECT RELEASE_LOCK(?)", lockKey)
 	if err == nil && res == nil && ok {
 		err = errors.New("migrate: nil release lock result")
 	}

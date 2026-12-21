@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
 )
@@ -201,5 +202,49 @@ func assertBreakingMigrationsMarked(t *testing.T, dir string, baseline int) {
 		if HasBreakingDDL(m.Steps) && m.MinCompatible != m.Version {
 			t.Errorf("%s v%d has breaking DDL without -- migrate:contract", dir, m.Version)
 		}
+	}
+}
+
+func TestMySQLDriverScopesDefaultLockByDatabase(t *testing.T) {
+	shortA := scopedMySQLLockName("hermex_test_a")
+	shortB := scopedMySQLLockName("hermex_test_b")
+	if shortA == defaultMySQLMigrateLock || shortA == shortB {
+		t.Fatalf("expected distinct scoped lock names, got %q and %q", shortA, shortB)
+	}
+	longA := scopedMySQLLockName(strings.Repeat("a", 80))
+	longB := scopedMySQLLockName(strings.Repeat("b", 80))
+	if len(longA) > maxMySQLLockNameLen || len(longB) > maxMySQLLockNameLen || longA == longB {
+		t.Fatalf("long scoped names invalid: %q (%d), %q (%d)", longA, len(longA), longB, len(longB))
+	}
+
+	db := openMySQL(t)
+	assertScopedMySQLLockHeld(t, db)
+}
+
+func assertScopedMySQLLockHeld(t *testing.T, db *sql.DB) {
+	t.Helper()
+	ctx := context.Background()
+	var dbName string
+	if err := db.QueryRowContext(ctx, "SELECT DATABASE()").Scan(&dbName); err != nil {
+		t.Fatalf("read DATABASE(): %v", err)
+	}
+	drv := &MySQLDriver{DB: db}
+	if _, err := drv.Lock(ctx); err != nil {
+		t.Fatalf("Lock: %v", err)
+	}
+	defer func() {
+		if err := drv.Unlock(ctx, true); err != nil {
+			t.Errorf("Unlock: %v", err)
+		}
+	}()
+	var scopedOwner, globalOwner sql.NullInt64
+	if err := db.QueryRowContext(ctx, "SELECT IS_USED_LOCK(?)", scopedMySQLLockName(dbName)).Scan(&scopedOwner); err != nil {
+		t.Fatalf("query scoped lock: %v", err)
+	}
+	if err := db.QueryRowContext(ctx, "SELECT IS_USED_LOCK(?)", defaultMySQLMigrateLock).Scan(&globalOwner); err != nil {
+		t.Fatalf("query global lock: %v", err)
+	}
+	if !scopedOwner.Valid || globalOwner.Valid {
+		t.Fatalf("unexpected lock owners: scoped=%v global=%v", scopedOwner, globalOwner)
 	}
 }
