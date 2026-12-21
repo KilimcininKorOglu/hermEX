@@ -635,7 +635,7 @@ func applyMailChangeCommand(ctx draftContext, cmd *wbxml.Node) (resp *wbxml.Node
 	if data == nil {
 		return nil, 0
 	}
-	valid, merr := applyMailMetadataEdit(ctx.st, m.ID, data)
+	valid, merr := applyMailMetadataEdit(ctx.st, m.ID, data, ctx.srv.IRM, ctx.sessUser)
 	if !valid {
 		return draftErrorResp(wbxml.ASChange, wbxml.ASServerID, sid, syncStatusProtocolError), 0
 	}

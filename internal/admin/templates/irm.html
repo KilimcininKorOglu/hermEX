@@ -7,28 +7,43 @@
 {{template "notice" .Notice}}
 {{with index .ReadFailed "irm"}}<p class="error">{{t .}}</p>{{else}}
 <form class="form-grid" hx-post="/admin/ui/irm/settings" hx-target="#irm-panel" hx-swap="outerHTML" hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<div class="checks full">
 <label class="check"><input type="checkbox" name="irm_enabled" value="1"{{if .IRMEnabled}} checked{{end}}> {{t "irm.enabled"}}</label>
-<button type="submit">{{t "irm.saveSettings"}}</button>
+<label class="check"><input type="checkbox" name="enforce_imap_pop3_jmap" value="1"{{if .IRMEnforceClassic}} checked{{end}}> {{t "irm.enforceClassic"}}</label>
+<label class="check"><input type="checkbox" name="watermark_enabled" value="1"{{if .IRMWatermarkEnabled}} checked{{end}}> {{t "irm.watermarkEnabled"}}</label>
+</div>
+<label>{{t "irm.externalPolicy"}}
+<select name="external_policy">
+<option value="allow_with_headers"{{if ne .IRMExternalPolicy "block_external"}} selected{{end}}>{{t "irm.externalAllowHeaders"}}</option>
+<option value="block_external"{{if eq .IRMExternalPolicy "block_external"}} selected{{end}}>{{t "irm.externalBlock"}}</option>
+</select>
+</label>
+<label>{{t "irm.watermarkOpacity"}} <input type="number" name="watermark_opacity" value="{{.IRMWatermarkOpacity}}" min="5" max="50"></label>
+<label class="full">{{t "irm.watermarkText"}} <input type="text" name="watermark_text" value="{{.IRMWatermarkText}}" maxlength="255" placeholder="{email} | {template} | {date}"></label>
+<div class="full"><button type="submit">{{t "irm.saveSettings"}}</button></div>
 </form>
 
 <hr class="sep">
 <h3>{{t "irm.templatesTitle"}}</h3>
 <table class="grid">
-<thead><tr><th>{{t "irm.colName"}}</th><th>{{t "irm.colUUID"}}</th><th>{{t "irm.colExpiry"}}</th><th>{{t "irm.colRights"}}</th><th>{{t "irm.colStatus"}}</th><th></th></tr></thead>
+<thead><tr><th>{{t "irm.colName"}}</th><th>{{t "irm.colUUID"}}</th><th>{{t "irm.colExpiry"}}</th><th>{{t "irm.colRights"}}</th><th>{{t "irm.colWatermark"}}</th><th>{{t "irm.colStatus"}}</th><th></th></tr></thead>
 <tbody>
 {{range .IRMTemplates}}<tr>
-<td><strong>{{.Name}}</strong>{{if .Description}}<br><small>{{.Description}}</small>{{end}}</td>
+<td><strong>{{.Name}}</strong>{{if .IsBuiltin}} <span class="badge">{{t "irm.builtinBadge"}}</span>{{end}}{{if .Description}}<br><small>{{.Description}}</small>{{end}}</td>
 <td><code>{{.TemplateUUID}}</code></td>
 <td>{{.ContentExpiryDays}}</td>
-<td><small>{{if .ReplyAllowed}}Reply {{end}}{{if .ReplyAllAllowed}}ReplyAll {{end}}{{if .ForwardAllowed}}Forward {{end}}{{if .PrintAllowed}}Print {{end}}{{if .ExtractAllowed}}Extract {{end}}{{if .ExportAllowed}}Export {{end}}{{if .EditAllowed}}Edit{{end}}</small></td>
+<td><small>{{if .ReplyAllowed}}Reply {{end}}{{if .ReplyAllAllowed}}ReplyAll {{end}}{{if .ForwardAllowed}}Forward {{end}}{{if .PrintAllowed}}Print {{end}}{{if .ExtractAllowed}}Extract {{end}}{{if .ExportAllowed}}Export {{end}}{{if .ProgrammaticAccessAllowed}}Prog {{end}}{{if .EditAllowed}}Edit{{end}}</small></td>
+<td>{{if .WatermarkEnabled}}{{if .WatermarkText}}<code>{{.WatermarkText}}</code>{{else}}{{t "irm.watermarkDefault"}}{{end}}{{else}}{{t "irm.disabled"}}{{end}}</td>
 <td>{{if .Enabled}}{{t "irm.active"}}{{else}}{{t "irm.disabled"}}{{end}}</td>
 <td class="actions">
+{{if .IsBuiltin}}<small class="muted">{{t "irm.protected"}}</small>{{else}}
 <form class="inline" hx-post="/admin/ui/irm/templates/{{.ID}}/delete" hx-target="#irm-panel" hx-swap="outerHTML" hx-confirm="{{t "irm.confirmDelete" .Name}}" hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
 <button type="submit" class="danger">{{t "irm.delete"}}</button>
 </form>
+{{end}}
 </td>
 </tr>
-{{else}}<tr><td colspan="6" class="empty">{{t "irm.none"}}</td></tr>{{end}}
+{{else}}<tr><td colspan="7" class="empty">{{t "irm.none"}}</td></tr>{{end}}
 </tbody>
 </table>
 
@@ -38,6 +53,7 @@
 <label>{{t "irm.colDesc"}} <input type="text" name="description"></label>
 <label>{{t "irm.colUUIDOptional"}} <input type="text" name="template_uuid" placeholder="UUID"></label>
 <label>{{t "irm.colExpiry"}} <input type="number" name="content_expiry_days" value="0" min="0"></label>
+<label class="full">{{t "irm.templateWatermarkText"}} <input type="text" name="watermark_text" maxlength="255" placeholder="{email} | {template} | {date}"></label>
 <div class="checks full">
 <label class="check"><input type="checkbox" name="reply_allowed" value="1" checked> {{t "irm.replyAllowed"}}</label>
 <label class="check"><input type="checkbox" name="reply_all_allowed" value="1" checked> {{t "irm.replyAllAllowed"}}</label>
@@ -48,8 +64,9 @@
 <label class="check"><input type="checkbox" name="print_allowed" value="1"> {{t "irm.printAllowed"}}</label>
 <label class="check"><input type="checkbox" name="export_allowed" value="1"> {{t "irm.exportAllowed"}}</label>
 <label class="check"><input type="checkbox" name="programmatic_access_allowed" value="1"> {{t "irm.programmaticAllowed"}}</label>
+<label class="check"><input type="checkbox" name="watermark_enabled" value="1" checked> {{t "irm.watermarkEnabled"}}</label>
 </div>
-<button type="submit">{{t "irm.create"}}</button>
+<div class="full"><button type="submit">{{t "irm.create"}}</button></div>
 </form>
 {{end}}
 </div>{{end}}

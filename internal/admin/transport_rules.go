@@ -454,6 +454,9 @@ func summarizeRuleActions(r directory.TransportRule) string {
 	if r.Actions.SetMTPriority != nil {
 		parts = append(parts, "mt_priority:"+strconv.Itoa(*r.Actions.SetMTPriority))
 	}
+	if r.Actions.ApplyIRMTemplate != "" {
+		parts = append(parts, "irm:"+r.Actions.ApplyIRMTemplate)
+	}
 	return strings.Join(parts, "; ")
 }
 
@@ -496,6 +499,12 @@ func (s *Server) parseUITransportRuleForm(r *http.Request) (directory.TransportR
 
 func buildUIActions(r *http.Request) (directory.TransportRuleActions, string) {
 	actKind := r.FormValue("action_kind")
+	if actKind == "set_mt_priority" {
+		return buildUIMTPriorityAction(r)
+	}
+	if actKind == "apply_irm_template" {
+		return buildUIApplyIRMAction(r)
+	}
 	var actions directory.TransportRuleActions
 	switch actKind {
 	case "block":
@@ -514,12 +523,18 @@ func buildUIActions(r *http.Request) (directory.TransportRuleActions, string) {
 		actions.AddHeaders = buildUIAddHeaderAction(r)
 	case "disclaimer":
 		actions.Disclaimer = buildUIDisclaimerAction(r)
-	case "set_mt_priority":
-		return buildUIMTPriorityAction(r)
 	default:
 		return directory.TransportRuleActions{}, "transportRules.invalidAction"
 	}
 	return actions, ""
+}
+
+func buildUIApplyIRMAction(r *http.Request) (directory.TransportRuleActions, string) {
+	tplID := strings.TrimSpace(r.FormValue("apply_irm_template"))
+	if !directory.ValidIRMUUID(tplID) {
+		return directory.TransportRuleActions{}, "transportRules.invalidIRMTemplate"
+	}
+	return directory.TransportRuleActions{ApplyIRMTemplate: tplID}, ""
 }
 
 func buildUIAddHeaderAction(r *http.Request) []directory.HeaderOp {

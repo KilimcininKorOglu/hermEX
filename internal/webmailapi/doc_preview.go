@@ -15,6 +15,7 @@ import (
 	"hermex/internal/conversation"
 	"hermex/internal/directory"
 	"hermex/internal/docpreview"
+	"hermex/internal/irm"
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
 	"hermex/internal/mime"
@@ -137,6 +138,10 @@ func (s *Server) serveAttachmentPreviewResult(w http.ResponseWriter, r *http.Req
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 		return
 	}
+	lic, hasIRM, blocked := s.resolvePreviewIRM(w, r, mb, fid, uid, raw)
+	if blocked {
+		return
+	}
 	part := nthAttachment(mime.ParseStructure(raw), index)
 	if part == nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "attachment not found"})
@@ -157,10 +162,40 @@ func (s *Server) serveAttachmentPreviewResult(w http.ResponseWriter, r *http.Req
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": res.Reason, "kind": res.Kind, "previewable": false})
 		return
 	}
+	s.writePreviewWithIRM(w, r, mb, mailID, index, filename, body, settings, res, lic, hasIRM)
+}
+
+func (s *Server) resolvePreviewIRM(w http.ResponseWriter, r *http.Request, mb *mailboxCtx, fid int64, uid uint32, raw []byte) (irm.License, bool, bool) {
+	viewer := mb.user
+	if c, hasSess := s.session(r); hasSess {
+		viewer = c.Email
+	}
+	var msgID int64
+	if info, ierr := mb.st.MessageByUID(fid, uid); ierr == nil {
+		msgID = info.ID
+	}
+	lic, hasIRM := irm.ResolveMessageLicense(s.irmProvider(), mb.st, msgID, raw, viewer, time.Now())
+	if hasIRM && lic.Expired && !lic.IsOwner {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": irm.ErrIRMExpired.Error()})
+		return irm.License{}, false, true
+	}
+	return lic, hasIRM, false
+}
+
+func (s *Server) writePreviewWithIRM(w http.ResponseWriter, r *http.Request, mb *mailboxCtx, mailID string, index int, filename string, body []byte, settings directory.DocumentPreviewSettings, res docpreview.Result, lic irm.License, hasIRM bool) {
 	if res.Previewable && settings.OnlyOfficeEnabled && settings.OnlyOfficeURL != "" {
 		res.OnlyOffice = s.maybeBuildOnlyOfficeConfig(r, mb, mailID, index, filename, res.Kind, body, settings)
 	}
-	writeJSON(w, http.StatusOK, res)
+	if !hasIRM {
+		writeJSON(w, http.StatusOK, res)
+		return
+	}
+	writeJSON(w, http.StatusOK, previewWithIRMJSON{Result: res, IRM: licenseToJSON(lic)})
+}
+
+type previewWithIRMJSON struct {
+	docpreview.Result
+	IRM *mailIRMJSON `json:"irm,omitempty"`
 }
 
 func (s *Server) docPreviewBaseOrigin(r *http.Request) string {
@@ -537,11 +572,19 @@ func (s *Server) handleConversationAttachmentsZip(w http.ResponseWriter, r *http
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "items must contain 1..100 entries"})
 		return
 	}
-	files, status, errMsg := resolveGalleryZipEntries(mb, req.Items)
+	viewer := mb.user
+	if c, hasSess := s.session(r); hasSess {
+		viewer = c.Email
+	}
+	files, status, errMsg := resolveGalleryZipEntries(s.irmProvider(), viewer, mb, req.Items)
 	if errMsg != "" {
 		writeJSON(w, status, map[string]string{"error": errMsg})
 		return
 	}
+	writeGalleryZip(w, files)
+}
+
+func writeGalleryZip(w http.ResponseWriter, files []resolvedZipFile) {
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", `attachment; filename="conversation-attachments.zip"`)
 	zw := zip.NewWriter(w)
@@ -564,44 +607,70 @@ type resolvedZipFile struct {
 	data     []byte
 }
 
-func resolveGalleryZipEntries(mb *mailboxCtx, reqs []galleryZipItemReq) ([]resolvedZipFile, int, string) {
+func resolveGalleryZipEntries(prov irm.Provider, viewer string, mb *mailboxCtx, reqs []galleryZipItemReq) ([]resolvedZipFile, int, string) {
 	out := make([]resolvedZipFile, 0, len(reqs))
 	total := 0
 	for _, item := range reqs {
-		if item.Index < 0 {
-			return nil, http.StatusBadRequest, "bad attachment index"
+		entry, status, errMsg := resolveOneGalleryZipEntry(prov, viewer, mb, item)
+		if errMsg != "" {
+			return nil, status, errMsg
 		}
-		folder, uid, ok := parseMessageID(item.MessageID)
-		if !ok {
-			return nil, http.StatusBadRequest, "bad id"
-		}
-		fid, found := resolveFolder(mb.st, folder)
-		if !found {
-			return nil, http.StatusNotFound, "unknown folder"
-		}
-		if !allowMailMessageRead(mb, fid, uid) {
-			return nil, http.StatusForbidden, "forbidden"
-		}
-		raw, err := mb.st.GetMessageRaw(fid, uid)
-		if err != nil {
-			return nil, http.StatusNotFound, "not found"
-		}
-		part := nthAttachment(mime.ParseStructure(raw), item.Index)
-		if part == nil {
-			return nil, http.StatusNotFound, "attachment not found"
-		}
-		body, err := part.DecodedContent()
-		if err != nil {
-			return nil, http.StatusInternalServerError, "cannot decode"
-		}
-		total += len(body)
+		total += len(entry.data)
 		if total > maxGalleryZipBytes {
 			return nil, http.StatusRequestEntityTooLarge, "archive exceeds size limit"
 		}
-		fn := safeAttachmentName(part.Filename(), "attachment-"+strconv.Itoa(item.Index))
-		out = append(out, resolvedZipFile{filename: fn, data: body})
+		out = append(out, entry)
 	}
 	return out, http.StatusOK, ""
+}
+
+func resolveOneGalleryZipEntry(prov irm.Provider, viewer string, mb *mailboxCtx, item galleryZipItemReq) (resolvedZipFile, int, string) {
+	if item.Index < 0 {
+		return resolvedZipFile{}, http.StatusBadRequest, "bad attachment index"
+	}
+	folder, uid, ok := parseMessageID(item.MessageID)
+	if !ok {
+		return resolvedZipFile{}, http.StatusBadRequest, "bad id"
+	}
+	fid, found := resolveFolder(mb.st, folder)
+	if !found {
+		return resolvedZipFile{}, http.StatusNotFound, "unknown folder"
+	}
+	if !allowMailMessageRead(mb, fid, uid) {
+		return resolvedZipFile{}, http.StatusForbidden, "forbidden"
+	}
+	raw, err := mb.st.GetMessageRaw(fid, uid)
+	if err != nil {
+		return resolvedZipFile{}, http.StatusNotFound, "not found"
+	}
+	if !allowGalleryZipItemIRM(prov, mb.st, fid, uid, raw, viewer) {
+		return resolvedZipFile{}, http.StatusForbidden, irm.ErrIRMProhibited.Error()
+	}
+	part := nthAttachment(mime.ParseStructure(raw), item.Index)
+	if part == nil {
+		return resolvedZipFile{}, http.StatusNotFound, "attachment not found"
+	}
+	body, err := part.DecodedContent()
+	if err != nil {
+		return resolvedZipFile{}, http.StatusInternalServerError, "cannot decode"
+	}
+	fn := safeAttachmentName(part.Filename(), "attachment-"+strconv.Itoa(item.Index))
+	return resolvedZipFile{filename: fn, data: body}, http.StatusOK, ""
+}
+
+func allowGalleryZipItemIRM(prov irm.Provider, st *objectstore.Store, fid int64, uid uint32, raw []byte, viewer string) bool {
+	if prov == nil {
+		return true
+	}
+	var msgID int64
+	if info, err := st.MessageByUID(fid, uid); err == nil {
+		msgID = info.ID
+	}
+	lic, ok := irm.ResolveMessageLicense(prov, st, msgID, raw, viewer, time.Now())
+	if !ok {
+		return true
+	}
+	return irm.CheckAction(lic, irm.ActionExtract) == nil
 }
 
 func uniqueZipName(name string, used map[string]int) string {

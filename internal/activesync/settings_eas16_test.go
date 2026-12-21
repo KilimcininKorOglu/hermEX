@@ -11,6 +11,7 @@ import (
 
 	"hermex/internal/directory"
 	"hermex/internal/easpolicy"
+	"hermex/internal/irm"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 	"hermex/internal/wbxml"
@@ -248,9 +249,38 @@ func TestSettingsAndSyncRightsManagementInformation(t *testing.T) {
 		t.Fatalf("missing RightsManagementLicense in Sync Add for protected draft")
 	}
 	wantEq(t, "License TemplateName", lic.ChildText(wbxml.RMTemplateName), "Confidential")
-	wantEq(t, "License PrintAllowed", lic.ChildText(wbxml.RMPrintAllowed), "0")
+	wantEq(t, "License Owner", lic.ChildText(wbxml.RMOwner), "1")
+	wantEq(t, "License PrintAllowed", lic.ChildText(wbxml.RMPrintAllowed), "1")
 	wantEq(t, "License ReplyAllowed", lic.ChildText(wbxml.RMReplyAllowed), "1")
 	wantEq(t, "Draft FolderID sanity", draftsID() != strconv.Itoa(int(mapi.PrivateFIDInbox)), true)
+	assertNonOwnerSyncRMLicense(t, ts, dir)
+}
+
+func assertNonOwnerSyncRMLicense(t *testing.T, ts *httptest.Server, dir string) {
+	t.Helper()
+	st, err := objectstore.OpenExisting(dir)
+	mustNoErr(t, "open store for non-owner IRM msg", err)
+	raw := []byte("From: other@hermex.test\r\nTo: " + testUser + "\r\nSubject: FromOther\r\n\r\nBody\r\n")
+	info, err := st.AppendMessage(int64(mapi.PrivateFIDInbox), raw, time.Now(), 0)
+	mustNoErr(t, "append non-owner IRM msg", err)
+	mustNoErr(t, "stamp non-owner IRM metadata", irm.SetMessageIRM(st, info.ID, irm.Metadata{
+		TemplateUUID: "11111111-2222-4333-8444-555555555555",
+		Owner:        "other@hermex.test",
+	}))
+	mustClose(t, st)
+
+	inboxID := strconv.Itoa(int(mapi.PrivateFIDInbox))
+	postCommandProtoDev2(t, ts, syncReqColl(inboxID, "0", nil))
+	syncInbox := postCommandProtoDev2(t, ts, syncReqColl(inboxID, "1",
+		wbxml.Elem(wbxml.ASOptions, wbxml.Str(wbxml.RMRightsManagementSupport, "1"))))
+	lic := respColl(t, syncInbox).Child(wbxml.ASCommands).Child(wbxml.ASAdd).Child(wbxml.ASData).Child(wbxml.RMRightsManagementLicense)
+	if lic == nil {
+		t.Fatalf("missing RightsManagementLicense in non-owner Inbox Sync")
+	}
+	wantEq(t, "non-owner Owner", lic.ChildText(wbxml.RMOwner), "0")
+	wantEq(t, "non-owner PrintAllowed", lic.ChildText(wbxml.RMPrintAllowed), "0")
+	wantEq(t, "non-owner ForwardAllowed", lic.ChildText(wbxml.RMForwardAllowed), "0")
+	wantEq(t, "non-owner ReplyAllowed", lic.ChildText(wbxml.RMReplyAllowed), "1")
 }
 
 func postCommandProtoDev2(t *testing.T, ts *httptest.Server, body *wbxml.Node) *wbxml.Node {

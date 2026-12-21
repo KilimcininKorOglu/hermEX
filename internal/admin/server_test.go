@@ -5627,6 +5627,21 @@ func (f *fakeDir) GetIRMSettings() (directory.IRMSettings, bool, error) {
 }
 
 func (f *fakeDir) SetIRMSettings(s directory.IRMSettings) error {
+	if s.ExternalPolicy == "" {
+		s.ExternalPolicy = directory.IRMExternalAllowHeaders
+	}
+	if s.ExternalPolicy != directory.IRMExternalAllowHeaders && s.ExternalPolicy != directory.IRMExternalBlock {
+		return errors.New("directory: invalid irm external_policy")
+	}
+	if s.WatermarkText == "" {
+		s.WatermarkText = directory.DefaultIRMWatermarkText
+	}
+	if s.WatermarkOpacity == 0 {
+		s.WatermarkOpacity = directory.DefaultIRMWatermarkOpacity
+	}
+	if s.WatermarkOpacity < directory.MinIRMWatermarkOpacity || s.WatermarkOpacity > directory.MaxIRMWatermarkOpacity {
+		return errors.New("directory: invalid irm watermark_opacity")
+	}
 	f.irmSettings = s
 	f.irmSettingsFound = true
 	return nil
@@ -5680,6 +5695,9 @@ func (f *fakeDir) UpdateIRMTemplate(t directory.IRMTemplate) (bool, error) {
 func (f *fakeDir) DeleteIRMTemplate(id int64) (bool, error) {
 	for i := range f.irmTemplates {
 		if f.irmTemplates[i].ID == id {
+			if f.irmTemplates[i].IsBuiltin {
+				return false, directory.ErrBuiltinIRMTemplate
+			}
 			f.irmTemplates = append(f.irmTemplates[:i], f.irmTemplates[i+1:]...)
 			return true, nil
 		}

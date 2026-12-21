@@ -24,6 +24,7 @@ var AllSections = []string{
 	"transport_rules",
 	"dlp_rules",
 	"mrm",
+	"irm",
 	"rbac_roles",
 	"webhooks",
 	"egress_pools",
@@ -69,6 +70,13 @@ type Store interface {
 	GetMRMSettings() (directory.MRMSettings, bool, error)
 	SetMRMSettings(s directory.MRMSettings) error
 
+	GetIRMSettings() (directory.IRMSettings, bool, error)
+	SetIRMSettings(s directory.IRMSettings) error
+	ListIRMTemplates() ([]directory.IRMTemplate, error)
+	CreateIRMTemplate(t directory.IRMTemplate) (int64, error)
+	UpdateIRMTemplate(t directory.IRMTemplate) (bool, error)
+	DeleteIRMTemplate(id int64) (bool, error)
+
 	ListRoles() ([]directory.RoleInfo, error)
 	GetRole(id int64) (directory.RoleDetail, bool, error)
 	CreateRole(name, description string, perms []directory.Permission, userIDs []int64) (int64, error)
@@ -100,6 +108,7 @@ type Manifest struct {
 	TransportRules []TransportRuleSpec `yaml:"transport_rules,omitempty" json:"transport_rules,omitempty"`
 	DLPRules       []DLPRuleSpec       `yaml:"dlp_rules,omitempty" json:"dlp_rules,omitempty"`
 	MRM            *MRMSpec            `yaml:"mrm,omitempty" json:"mrm,omitempty"`
+	IRM            *IRMSpec            `yaml:"irm,omitempty" json:"irm,omitempty"`
 	RBACRoles      []RBACRoleSpec      `yaml:"rbac_roles,omitempty" json:"rbac_roles,omitempty"`
 	Webhooks       []WebhookSpec       `yaml:"webhooks,omitempty" json:"webhooks,omitempty"`
 	EgressPools    []EgressPoolSpec    `yaml:"egress_pools,omitempty" json:"egress_pools,omitempty"`
@@ -215,6 +224,43 @@ type RetentionPolSpec struct {
 	Description       string   `yaml:"description,omitempty" json:"description,omitempty"`
 	IsDefaultTemplate bool     `yaml:"is_default_template" json:"is_default_template"`
 	TagGUIDs          []string `yaml:"tag_guids,omitempty" json:"tag_guids,omitempty"`
+}
+
+// IRMSpec groups global IRM settings and rights policy templates.
+type IRMSpec struct {
+	Settings  *IRMSettingsSpec  `yaml:"settings,omitempty" json:"settings,omitempty"`
+	Templates []IRMTemplateSpec `yaml:"templates,omitempty" json:"templates,omitempty"`
+}
+
+// IRMSettingsSpec captures global IRM enforcement and dynamic watermark settings.
+type IRMSettingsSpec struct {
+	Enabled             bool   `yaml:"enabled" json:"enabled"`
+	ExternalPolicy      string `yaml:"external_policy" json:"external_policy"`
+	EnforceIMAPPOP3JMAP bool   `yaml:"enforce_imap_pop3_jmap" json:"enforce_imap_pop3_jmap"`
+	WatermarkEnabled    bool   `yaml:"watermark_enabled" json:"watermark_enabled"`
+	WatermarkText       string `yaml:"watermark_text" json:"watermark_text"`
+	WatermarkOpacity    int    `yaml:"watermark_opacity" json:"watermark_opacity"`
+}
+
+// IRMTemplateSpec represents one IRM rights policy template keyed by template_uuid.
+type IRMTemplateSpec struct {
+	TemplateUUID              string `yaml:"template_uuid" json:"template_uuid"`
+	Name                      string `yaml:"name" json:"name"`
+	Description               string `yaml:"description,omitempty" json:"description,omitempty"`
+	EditAllowed               bool   `yaml:"edit_allowed" json:"edit_allowed"`
+	ReplyAllowed              bool   `yaml:"reply_allowed" json:"reply_allowed"`
+	ReplyAllAllowed           bool   `yaml:"reply_all_allowed" json:"reply_all_allowed"`
+	ForwardAllowed            bool   `yaml:"forward_allowed" json:"forward_allowed"`
+	ModifyRecipientsAllowed   bool   `yaml:"modify_recipients_allowed" json:"modify_recipients_allowed"`
+	ExtractAllowed            bool   `yaml:"extract_allowed" json:"extract_allowed"`
+	PrintAllowed              bool   `yaml:"print_allowed" json:"print_allowed"`
+	ExportAllowed             bool   `yaml:"export_allowed" json:"export_allowed"`
+	ProgrammaticAccessAllowed bool   `yaml:"programmatic_access_allowed" json:"programmatic_access_allowed"`
+	ContentExpiryDays         int    `yaml:"content_expiry_days" json:"content_expiry_days"`
+	WatermarkEnabled          bool   `yaml:"watermark_enabled" json:"watermark_enabled"`
+	WatermarkText             string `yaml:"watermark_text,omitempty" json:"watermark_text,omitempty"`
+	IsBuiltin                 bool   `yaml:"is_builtin,omitempty" json:"is_builtin,omitempty"`
+	Enabled                   bool   `yaml:"enabled" json:"enabled"`
 }
 
 // RolePermissionSpec represents one RBAC permission with human-readable scope target.

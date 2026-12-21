@@ -268,7 +268,7 @@ func applyFlagEdit(st *objectstore.Store, msgID int64, data *wbxml.Node) (bool, 
 // applyMailMetadataEdit applies Flag, Categories, Importance, and
 // RemoveRightsManagementProtection mutations from an Email Change ApplicationData.
 // Returns valid=false when any field fails protocol validation (Status 6).
-func applyMailMetadataEdit(st *objectstore.Store, msgID int64, data *wbxml.Node) (valid bool, err error) {
+func applyMailMetadataEdit(st *objectstore.Store, msgID int64, data *wbxml.Node, irmProv IRMProvider, viewer string) (valid bool, err error) {
 	if valid, err = applyImportanceEdit(st, msgID, data); !valid || err != nil {
 		return valid, err
 	}
@@ -281,6 +281,9 @@ func applyMailMetadataEdit(st *objectstore.Store, msgID int64, data *wbxml.Node)
 		}
 	}
 	if data.Child(wbxml.RMRemoveRightsManagementProtection) != nil {
+		if !canRemoveMessageIRM(irmProv, st, msgID, viewer) {
+			return false, nil
+		}
 		if err := clearMessageIRMTemplate(st, msgID); err != nil {
 			return false, err
 		}
@@ -314,22 +317,6 @@ func setMessageIRMTemplate(st *objectstore.Store, msgID int64, templateUUID stri
 	}
 	tag := mapi.MakeTag(ids[0], mapi.PtUnicode)
 	return st.ModifyMessageProperties(msgID, mapi.PropertyValues{{Tag: tag, Value: strings.TrimSpace(templateUUID)}})
-}
-
-func messageIRMTemplateID(st *objectstore.Store, msgID int64) string {
-	if st == nil || msgID == 0 {
-		return ""
-	}
-	ids, err := st.GetNamedPropIDs(false, []mapi.PropertyName{nameIRMTemplateID})
-	if err != nil || len(ids) == 0 || ids[0] == 0 {
-		return ""
-	}
-	tag := mapi.MakeTag(ids[0], mapi.PtUnicode)
-	pv, err := st.GetMessageProperties(msgID, tag)
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(stringProp(pv, tag))
 }
 
 // appendEmailExtendedFields enriches Email ApplicationData with Importance,

@@ -17,6 +17,7 @@ import (
 	"hermex/internal/directory"
 	"hermex/internal/ediscovery"
 	"hermex/internal/federation"
+	"hermex/internal/irm"
 	"hermex/internal/logging"
 	"hermex/internal/notify"
 	"hermex/internal/oab"
@@ -40,6 +41,7 @@ type Server struct {
 	Bridge     *podbridge.Client     // cross-pod RPC client for remote mailbox/public operations
 	Paths      ediscovery.Paths      // optional paths provider for eDiscovery public folders/artifacts
 	Federation *federation.Service   // cross-organization Free/Busy federation engine
+	IRM        irm.Provider          // global IRM settings and template provider
 
 	// Notification subscriptions (MS-OXWSNTIF). The registry is in-memory and
 	// process-local: Subscribe and GetEvents are separate HTTP requests that must

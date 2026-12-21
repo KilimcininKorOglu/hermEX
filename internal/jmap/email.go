@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"hermex/internal/irm"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 )
@@ -170,7 +171,7 @@ func handleEmailGet(ctx *methodCtx, args map[string]any) (string, any, *SetError
 	fetchAll, _ := asBool(args["fetchAllBodyValues"])
 	reqIDs := stringSlice(args["ids"])
 
-	summaries, notFound, err := collectEmailsByID(st, ctx.caller, reqAcct, reqIDs, ctx.jcfg)
+	summaries, notFound, err := collectEmailsByIDWithIRM(ctx.srv.IRM, st, ctx.caller, reqAcct, reqIDs, ctx.jcfg)
 	if err != nil {
 		return "", nil, &SetError{Type: "serverFail"}
 	}
@@ -184,6 +185,40 @@ func handleEmailGet(ctx *methodCtx, args map[string]any) (string, any, *SetError
 		"list":      list,
 		"notFound":  nonNilStrings(notFound),
 	}, nil
+}
+
+func collectEmailsByIDWithIRM(irmProv irm.Provider, st *objectstore.Store, c caller, reqAcct string, reqIDs []string, maxGet int) ([]emailSummary, []string, error) {
+	if len(reqIDs) == 0 {
+		all, err := loadVisibleEmailSummaries(st, c, reqAcct)
+		if err != nil {
+			return nil, nil, err
+		}
+		if maxGet > 0 && len(all) > maxGet {
+			all = all[:maxGet]
+		}
+		return protectJMAPSummaries(irmProv, st, c.email, all), nil, nil
+	}
+	ems, nf, err := collectExplicitEmailsByID(st, c, reqAcct, reqIDs)
+	return protectJMAPSummaries(irmProv, st, c.email, ems), nf, err
+}
+
+func protectJMAPSummaries(irmProv irm.Provider, st *objectstore.Store, viewer string, list []emailSummary) []emailSummary {
+	if irmProv == nil {
+		return list
+	}
+	now := time.Now()
+	for i := range list {
+		raw, err := st.GetMessageRaw(list[i].folderID, list[i].uid)
+		if err != nil {
+			continue
+		}
+		if lic, protect := irm.ShouldProtectClassicProtocol(irmProv, st, list[i].messageID, raw, viewer, now); protect {
+			ph := irm.BuildProtectedPlaceholderMIME(raw, lic)
+			m := objectstore.MessageInfo{ID: list[i].messageID, UID: list[i].uid, InternalDate: list[i].received}
+			list[i] = buildEmailSummary(st, list[i].folderID, m, ph)
+		}
+	}
+	return list
 }
 
 func collectEmailsByID(st *objectstore.Store, c caller, reqAcct string, reqIDs []string, maxGet int) ([]emailSummary, []string, error) {

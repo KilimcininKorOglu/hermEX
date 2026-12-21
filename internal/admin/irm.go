@@ -2,6 +2,7 @@ package admin
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,25 +17,72 @@ func (s *Server) handleGetIRMSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !found {
-		cfg = directory.IRMSettings{Enabled: false}
+		cfg = directory.DefaultIRMSettings()
 	}
 	writeJSON(w, cfg)
 }
 
-func (s *Server) handleSetIRMSettings(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Enabled bool `json:"enabled"`
+type irmSettingsPatch struct {
+	Enabled             *bool   `json:"enabled"`
+	ExternalPolicy      *string `json:"external_policy"`
+	EnforceIMAPPOP3JMAP *bool   `json:"enforce_imap_pop3_jmap"`
+	WatermarkEnabled    *bool   `json:"watermark_enabled"`
+	WatermarkText       *string `json:"watermark_text"`
+	WatermarkOpacity    *int    `json:"watermark_opacity"`
+}
+
+func mergeIRMSettingsPatch(base directory.IRMSettings, req irmSettingsPatch) directory.IRMSettings {
+	if req.Enabled != nil {
+		base.Enabled = *req.Enabled
 	}
+	if req.ExternalPolicy != nil {
+		base.ExternalPolicy = *req.ExternalPolicy
+	}
+	if req.EnforceIMAPPOP3JMAP != nil {
+		base.EnforceIMAPPOP3JMAP = *req.EnforceIMAPPOP3JMAP
+	}
+	if req.WatermarkEnabled != nil {
+		base.WatermarkEnabled = *req.WatermarkEnabled
+	}
+	if req.WatermarkText != nil {
+		base.WatermarkText = *req.WatermarkText
+	}
+	if req.WatermarkOpacity != nil {
+		base.WatermarkOpacity = *req.WatermarkOpacity
+	}
+	return base
+}
+
+func (s *Server) handleSetIRMSettings(w http.ResponseWriter, r *http.Request) {
+	var req irmSettingsPatch
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid request", http.StatusBadRequest)
 		return
 	}
-	cfg := directory.IRMSettings{Enabled: req.Enabled}
-	if err := s.dir.SetIRMSettings(cfg); err != nil {
-		s.fail(w, "could not save IRM settings", err, http.StatusInternalServerError)
+	cur, found, err := s.dir.GetIRMSettings()
+	if err != nil {
+		s.fail(w, "could not read IRM settings", err, http.StatusInternalServerError)
 		return
 	}
-	s.auditIRMAction(r, "irm_settings.update", "irm", "global", map[string]any{"enabled": req.Enabled})
+	if !found {
+		cur = directory.DefaultIRMSettings()
+	}
+	cfg := mergeIRMSettingsPatch(cur, req)
+	if err := s.dir.SetIRMSettings(cfg); err != nil {
+		http.Error(w, "invalid IRM settings", http.StatusBadRequest)
+		return
+	}
+	saved, ok, gerr := s.dir.GetIRMSettings()
+	if gerr == nil && ok {
+		cfg = saved
+	}
+	s.auditIRMAction(r, "irm_settings.update", "irm", "global", map[string]any{
+		"enabled":                cfg.Enabled,
+		"external_policy":        cfg.ExternalPolicy,
+		"enforce_imap_pop3_jmap": cfg.EnforceIMAPPOP3JMAP,
+		"watermark_enabled":      cfg.WatermarkEnabled,
+		"watermark_opacity":      cfg.WatermarkOpacity,
+	})
 	writeJSON(w, cfg)
 }
 
@@ -126,6 +174,10 @@ func (s *Server) handleDeleteIRMTemplate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	ok, err := s.dir.DeleteIRMTemplate(id)
+	if errors.Is(err, directory.ErrBuiltinIRMTemplate) {
+		http.Error(w, "built-in IRM template cannot be deleted", http.StatusBadRequest)
+		return
+	}
 	if err != nil {
 		s.fail(w, "could not delete IRM template", err, http.StatusInternalServerError)
 		return
@@ -144,13 +196,18 @@ func (s *Server) fillIRMSettings(data map[string]any, failed readFailures) {
 		return
 	}
 	if !found {
-		cfg = directory.IRMSettings{Enabled: false}
+		cfg = directory.DefaultIRMSettings()
 	}
 	tpls, terr := s.dir.ListIRMTemplates()
 	if !s.noteRead(failed, "irm", "what.irmSettings", terr) {
 		return
 	}
 	data["IRMEnabled"] = cfg.Enabled
+	data["IRMExternalPolicy"] = cfg.ExternalPolicy
+	data["IRMEnforceClassic"] = cfg.EnforceIMAPPOP3JMAP
+	data["IRMWatermarkEnabled"] = cfg.WatermarkEnabled
+	data["IRMWatermarkText"] = cfg.WatermarkText
+	data["IRMWatermarkOpacity"] = cfg.WatermarkOpacity
 	data["IRMTemplates"] = tpls
 }
 
@@ -158,12 +215,25 @@ func (s *Server) handleUISaveIRMSettings(w http.ResponseWriter, r *http.Request)
 	if _, ok := s.uiAuthorized(w, r); !ok {
 		return
 	}
-	enabled := r.PostFormValue("irm_enabled") == "1" || r.PostFormValue("irm_enabled") == "on"
-	if err := s.dir.SetIRMSettings(directory.IRMSettings{Enabled: enabled}); err != nil {
+	cfg := directory.IRMSettings{
+		Enabled:             formCheck(r, "irm_enabled"),
+		ExternalPolicy:      strings.TrimSpace(r.PostFormValue("external_policy")),
+		EnforceIMAPPOP3JMAP: formCheck(r, "enforce_imap_pop3_jmap"),
+		WatermarkEnabled:    formCheck(r, "watermark_enabled"),
+		WatermarkText:       strings.TrimSpace(r.PostFormValue("watermark_text")),
+		WatermarkOpacity:    formInt(r, "watermark_opacity"),
+	}
+	if err := s.dir.SetIRMSettings(cfg); err != nil {
 		s.render(w, r, "irm-panel", s.settingsPageData(r, s.failNotice("irm.saveFailed", err)))
 		return
 	}
-	s.auditIRMAction(r, "irm_settings.update", "irm", "global", map[string]any{"enabled": enabled})
+	s.auditIRMAction(r, "irm_settings.update", "irm", "global", map[string]any{
+		"enabled":                cfg.Enabled,
+		"external_policy":        cfg.ExternalPolicy,
+		"enforce_imap_pop3_jmap": cfg.EnforceIMAPPOP3JMAP,
+		"watermark_enabled":      cfg.WatermarkEnabled,
+		"watermark_opacity":      cfg.WatermarkOpacity,
+	})
 	s.render(w, r, "irm-panel", s.settingsPageData(r, okNotice("irm.saved")))
 }
 
@@ -211,6 +281,10 @@ func (s *Server) handleUIDeleteIRMTemplate(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	ok, err := s.dir.DeleteIRMTemplate(id)
+	if errors.Is(err, directory.ErrBuiltinIRMTemplate) {
+		s.render(w, r, "irm-panel", s.settingsPageData(r, errorNotice("irm.builtinProtected")))
+		return
+	}
 	if err != nil || !ok {
 		s.render(w, r, "irm-panel", s.settingsPageData(r, s.failNotice("irm.templateDeleteFailed", err)))
 		return
@@ -245,6 +319,8 @@ func parseIRMTemplateForm(r *http.Request) directory.IRMTemplate {
 		ExportAllowed:             formCheck(r, "export_allowed"),
 		ProgrammaticAccessAllowed: formCheck(r, "programmatic_access_allowed"),
 		ContentExpiryDays:         expiry,
+		WatermarkEnabled:          r.PostFormValue("watermark_enabled") != "0",
+		WatermarkText:             strings.TrimSpace(r.PostFormValue("watermark_text")),
 		Enabled:                   r.PostFormValue("enabled") != "0",
 	}
 }

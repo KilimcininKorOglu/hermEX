@@ -42,18 +42,40 @@ type Message struct {
 	// ExtendedProperties are the MAPI properties the request's shape asked for by
 	// field URI. ItemType places them after HasAttachments and before the
 	// MessageType fields.
-	ExtendedProperties         []ExtendedProperty `xml:"ExtendedProperty"`
-	Flag                       *Flag              `xml:"Flag,omitempty"`
-	Sender                     *Recipient         `xml:"Sender,omitempty"`
-	From                       *Recipient         `xml:"From,omitempty"`
-	ToRecipients               *RecipientList     `xml:"ToRecipients,omitempty"`
-	CcRecipients               *RecipientList     `xml:"CcRecipients,omitempty"`
-	IsReadReceiptRequested     *bool              `xml:"IsReadReceiptRequested,omitempty"`
-	IsDeliveryReceiptRequested *bool              `xml:"IsDeliveryReceiptRequested,omitempty"`
-	IsRead                     bool               `xml:"IsRead"`
-	PolicyTag                  *RetentionTagType  `xml:"PolicyTag,omitempty"`
-	ArchiveTag                 *RetentionTagType  `xml:"ArchiveTag,omitempty"`
-	RetentionDate              string             `xml:"RetentionDate,omitempty"`
+	ExtendedProperties         []ExtendedProperty           `xml:"ExtendedProperty"`
+	Flag                       *Flag                        `xml:"Flag,omitempty"`
+	Sender                     *Recipient                   `xml:"Sender,omitempty"`
+	From                       *Recipient                   `xml:"From,omitempty"`
+	ToRecipients               *RecipientList               `xml:"ToRecipients,omitempty"`
+	CcRecipients               *RecipientList               `xml:"CcRecipients,omitempty"`
+	IsReadReceiptRequested     *bool                        `xml:"IsReadReceiptRequested,omitempty"`
+	IsDeliveryReceiptRequested *bool                        `xml:"IsDeliveryReceiptRequested,omitempty"`
+	IsRead                     bool                         `xml:"IsRead"`
+	PolicyTag                  *RetentionTagType            `xml:"PolicyTag,omitempty"`
+	ArchiveTag                 *RetentionTagType            `xml:"ArchiveTag,omitempty"`
+	RetentionDate              string                       `xml:"RetentionDate,omitempty"`
+	RightsManagementLicense    *RightsManagementLicenseData `xml:"RightsManagementLicenseData,omitempty"`
+}
+
+// RightsManagementLicenseData is [MS-OXWSCORE] section 2.2.4.42
+// t:RightsManagementLicenseDataType.
+type RightsManagementLicenseData struct {
+	RightsManagedMessageDecryptionStatus int    `xml:"RightsManagedMessageDecryptionStatus"`
+	RmsTemplateId                        string `xml:"RmsTemplateId,omitempty"`
+	TemplateName                         string `xml:"TemplateName,omitempty"`
+	TemplateDescription                  string `xml:"TemplateDescription,omitempty"`
+	EditAllowed                          bool   `xml:"EditAllowed"`
+	ReplyAllowed                         bool   `xml:"ReplyAllowed"`
+	ReplyAllAllowed                      bool   `xml:"ReplyAllAllowed"`
+	ForwardAllowed                       bool   `xml:"ForwardAllowed"`
+	ModifyRecipientsAllowed              bool   `xml:"ModifyRecipientsAllowed"`
+	ExtractAllowed                       bool   `xml:"ExtractAllowed"`
+	PrintAllowed                         bool   `xml:"PrintAllowed"`
+	ExportAllowed                        bool   `xml:"ExportAllowed"`
+	ProgrammaticAccessAllowed            bool   `xml:"ProgrammaticAccessAllowed"`
+	IsOwner                              bool   `xml:"IsOwner"`
+	ContentOwner                         string `xml:"ContentOwner,omitempty"`
+	ContentExpiryDate                    string `xml:"ContentExpiryDate,omitempty"`
 }
 
 // Flag is the EWS <t:Flag> element ([MS-OXWSCORE] 2.2.4.23 FlagType).

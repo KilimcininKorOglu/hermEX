@@ -70,6 +70,7 @@ func main() {
 	notify.EnableProducer(cfg.NotifyURL, cfg.NotifySecret, logger)
 
 	srv := jmap.NewServer(dir, dir, dir, cfg.Hostname)
+	srv.IRM = dir
 	srv.Logger = logger
 	srv.Limiter = authlimit.New(0, 0, 0)
 	authlimit.Apply("hermex-jmap", logger, srv.Limiter, dir.GetLoginLockoutSettings)

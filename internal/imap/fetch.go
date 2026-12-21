@@ -6,7 +6,9 @@ import (
 	"html"
 	"strconv"
 	"strings"
+	"time"
 
+	"hermex/internal/irm"
 	"hermex/internal/logging"
 	"hermex/internal/mime"
 	"hermex/internal/objectstore"
@@ -274,6 +276,11 @@ func (r *fetchRenderer) loadRaw() []byte {
 				"uid":    r.msg.UID,
 				"error":  err.Error(),
 			})
+		}
+		if r.c.srv != nil && r.c.srv.IRM != nil && !r.c.selRemotePub {
+			if lic, protect := irm.ShouldProtectClassicProtocol(r.c.srv.IRM, r.c.curStore(), r.msg.ID, raw, r.c.user, time.Now()); protect {
+				raw = irm.BuildProtectedPlaceholderMIME(raw, lic)
+			}
 		}
 		r.raw = raw
 		r.rawLoaded = true

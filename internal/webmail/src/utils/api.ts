@@ -179,6 +179,7 @@ export interface Mail {
   privacy?: MailPrivacyInfo // Server-side image proxy and tracking pixel blocking summary
   structuredCards?: MailStructuredCards // Extracted schema.org JSON-LD / Microdata summary cards
   voting?: MailVotingInfo // Exchange voting buttons (PidLidVerbStream) metadata and summary
+  irm?: MailIRM // Effective Information Rights Management license and watermark metadata
   external?: boolean
   becAlert?: string
   becReason?: string
@@ -758,6 +759,56 @@ interface SendMailRequest {
   dlpOverrideReason?: string
   votingOptions?: string[]
   votingSendBehavior?: 'auto' | 'prompt'
+  irmTemplateId?: string
+  sourceMessageId?: string
+  responseAction?: 'reply' | 'reply_all' | 'forward'
+}
+
+export interface MailIRM {
+  protected: boolean
+  templateId: string
+  templateName: string
+  templateDescription?: string
+  editAllowed: boolean
+  replyAllowed: boolean
+  replyAllAllowed: boolean
+  forwardAllowed: boolean
+  modifyRecipientsAllowed: boolean
+  extractAllowed: boolean
+  printAllowed: boolean
+  exportAllowed: boolean
+  programmaticAccessAllowed: boolean
+  isOwner: boolean
+  contentOwner: string
+  contentExpiryDate?: string
+  expired: boolean
+  watermarkEnabled: boolean
+  watermarkText?: string
+  watermarkOpacity: number
+}
+
+export interface IRMTemplateItem {
+  templateId: string
+  name: string
+  description?: string
+  editAllowed: boolean
+  replyAllowed: boolean
+  replyAllAllowed: boolean
+  forwardAllowed: boolean
+  modifyRecipientsAllowed: boolean
+  extractAllowed: boolean
+  printAllowed: boolean
+  exportAllowed: boolean
+  programmaticAccessAllowed: boolean
+  contentExpiryDays: number
+  watermarkEnabled: boolean
+  isBuiltin?: boolean
+}
+
+export interface IRMTemplatesResponse {
+  enabled: boolean
+  watermarkEnabled: boolean
+  templates: IRMTemplateItem[]
 }
 
 export interface DLPCheckMatch {
@@ -2561,6 +2612,10 @@ class API {
     return this.get<DocumentPreviewResult>(
       this.withOwner(`/mail/attachment/preview?id=${encodeURIComponent(id)}&index=${index}`),
     )
+  }
+
+  async getIRMTemplates(): Promise<IRMTemplatesResponse> {
+    return this.get<IRMTemplatesResponse>('/irm/templates')
   }
 
   async getConversationAttachments(id: string): Promise<ConversationAttachmentsResponse> {
@@ -4567,6 +4622,7 @@ export interface DocumentPreviewResult {
   events?: DocumentPreviewICSEvent[]
   contacts?: DocumentPreviewVCFContact[]
   onlyoffice?: DocumentPreviewOnlyOffice
+  irm?: MailIRM
 }
 
 export interface GalleryAttachmentItem {

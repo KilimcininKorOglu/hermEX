@@ -12,6 +12,7 @@ import (
 
 	"hermex/internal/authlimit"
 	"hermex/internal/directory"
+	"hermex/internal/irm"
 	"hermex/internal/logging"
 	"hermex/internal/notify"
 	"hermex/internal/objectstore"
@@ -42,6 +43,7 @@ type Server struct {
 	notifier          *notify.Consumer
 	Logger            *logging.Logger
 	Limiter           *authlimit.Limiter
+	IRM               irm.Provider
 	allowInternalPush bool
 	testPushClient    *http.Client
 	vapidKey          *ecdsa.PrivateKey

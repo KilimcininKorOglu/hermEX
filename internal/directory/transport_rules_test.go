@@ -92,6 +92,9 @@ func TestValidateTransportRuleRejectsAdversarialInputs(t *testing.T) {
 		{"bad_disclaimer_fallback", func(r *TransportRule) {
 			r.Actions = TransportRuleActions{Disclaimer: &DisclaimerOp{HTML: "<p>x</p>", FallbackAction: "bounce"}}
 		}},
+		{"bad_apply_irm_template", func(r *TransportRule) {
+			r.Actions = TransportRuleActions{ApplyIRMTemplate: "not-a-uuid!"}
+		}},
 	}
 
 	for i := range cases {

@@ -70,6 +70,7 @@
 <option value="add_header">{{t "transportRules.actionAddHeader"}}</option>
 <option value="disclaimer">{{t "transportRules.actionDisclaimer"}}</option>
 <option value="set_mt_priority">{{t "transportRules.actionSetMTPriority"}}</option>
+<option value="apply_irm_template">{{t "transportRules.actionApplyIRM"}}</option>
 </select></label>
 <label>{{t "transportRules.rejectReason"}} <input type="text" name="reject_reason"></label>
 <label>{{t "transportRules.targets"}} <input type="text" name="targets" placeholder="target@example.com"></label>
@@ -77,6 +78,7 @@
 <label>{{t "transportRules.headerName"}} <input type="text" name="header_name" placeholder="X-Custom-Tag"></label>
 <label>{{t "transportRules.headerValue"}} <input type="text" name="header_value"></label>
 <label>{{t "transportRules.mtPriority"}} <input type="number" name="mt_priority" min="-9" max="9" placeholder="0"></label>
+<label>{{t "transportRules.applyIRMTemplate"}} <input type="text" name="apply_irm_template" placeholder="00000000-0000-0000-0000-000000000000"></label>
 <label>{{t "transportRules.disclaimerLocation"}}
 <select name="disclaimer_location">
 <option value="append">{{t "transportRules.disclaimerAppend"}}</option>

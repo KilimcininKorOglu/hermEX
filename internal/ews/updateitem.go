@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"hermex/internal/irm"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 	"hermex/internal/oxcmail"
@@ -271,6 +272,9 @@ func (s *Server) updateObjectItem(st *objectstore.Store, id oxews.ItemID, ch ite
 
 // updateMessage applies one ItemChange to an indexed message.
 func (s *Server) updateMessage(cache *storeCache, sess *session, st *objectstore.Store, id oxews.ItemID, ch itemChangeReq, o updateOptions) itemResponseMessage {
+	if code := s.guardUpdateMessageIRM(st, sess.user, id.MessageID, ch.Updates.SetFields); code != "" {
+		return itemError(code)
+	}
 	disp, suppress := o.disp, o.suppress
 	ext, code := checkedChange(st, ch)
 	if code != "" {
@@ -291,10 +295,6 @@ func (s *Server) updateMessage(cache *storeCache, sess *session, st *objectstore
 	if code := s.applyItemRetentionChange(st, sess.user, id.MessageID, ch); code != "" {
 		return itemError(code)
 	}
-	// The send runs on the updated message, so the recipients and body the same
-	// request just wrote are the ones that go out. sendOne consumes the draft, so
-	// the response carries no item id: the message the client asked about is gone
-	// from where it was.
 	if sends(disp) {
 		rm := s.sendOne(cache, sess, newID, disp == "SendAndSaveCopy", int64(mapi.PrivateFIDSentItems))
 		if rm.Items == nil {
@@ -306,6 +306,16 @@ func (s *Server) updateMessage(cache *storeCache, sess *session, st *objectstore
 		ResponseClass: "Success", ResponseCode: "NoError",
 		Items: &itemsWrap{Messages: []oxews.Message{{ItemID: oxews.ItemIDElem{ID: newID, ChangeKey: changeKey(st, id.MessageID)}}}},
 	}
+}
+
+func (s *Server) guardUpdateMessageIRM(st *objectstore.Store, viewer string, msgID int64, setFields []setItemField) string {
+	if hasReadOnlyIRMFieldSet(setFields) {
+		return "ErrorInvalidPropertySet"
+	}
+	if hasContentUpdate(setFields) {
+		return s.checkItemActionIRM(st, msgID, nil, viewer, irm.ActionEdit)
+	}
+	return ""
 }
 
 func rewriteMessageOrMime(st *objectstore.Store, id oxews.ItemID, ch itemChangeReq, ext extUpdate) (oxews.ItemID, string, string) {

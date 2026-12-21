@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"hermex/internal/irm"
 	"hermex/internal/objectstore"
 	"hermex/internal/oxcical"
 	"hermex/internal/oxvcard"
@@ -86,11 +87,19 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	defer closeStoreLogged(s, st)
 
+	if s.IRM != nil && isBlobIRMBlocked(s.IRM, st, blobID, c.email) {
+		http.Error(w, "protected by IRM policy", http.StatusForbidden)
+		return
+	}
 	data, ctype, err := loadBlobContent(st, blobID)
 	if err != nil {
 		http.Error(w, http.StatusText(http.StatusNotFound), http.StatusNotFound)
 		return
 	}
+	s.writeBlobDownload(w, r, data, ctype, name)
+}
+
+func (s *Server) writeBlobDownload(w http.ResponseWriter, r *http.Request, data []byte, ctype, name string) {
 	if name != "" {
 		w.Header().Set("Content-Disposition", `attachment; filename="`+sanitizeFilename(name)+`"`)
 	}
@@ -165,6 +174,26 @@ func loadVCardBlobContent(st *objectstore.Store, blobID string) ([]byte, string,
 	}
 	raw, err := oxvcard.Export(msg, oxvcard.Options{Resolver: st.GetNamedPropIDs})
 	return raw, "text/vcard; charset=utf-8", err
+}
+
+func isBlobIRMBlocked(prov irm.Provider, st *objectstore.Store, blobID, viewer string) bool {
+	if !strings.HasPrefix(blobID, "p:") && !strings.HasPrefix(blobID, "e:") {
+		return false
+	}
+	fid, uid, ok := parseFolderUIDBlob(blobID)
+	if !ok {
+		return false
+	}
+	info, err := st.MessageByUID(fid, uid)
+	if err != nil {
+		return false
+	}
+	raw, rerr := st.GetMessageRaw(fid, uid)
+	if rerr != nil {
+		raw = nil
+	}
+	_, protect := irm.ShouldProtectClassicProtocol(prov, st, info.ID, raw, viewer, time.Now())
+	return protect
 }
 
 func loadICalBlobContent(st *objectstore.Store, blobID string) ([]byte, string, error) {

@@ -19,6 +19,7 @@ import (
 	"hermex/internal/cluster"
 	"hermex/internal/connlimit"
 	"hermex/internal/directory"
+	"hermex/internal/irm"
 	"hermex/internal/lifecycle"
 	"hermex/internal/logging"
 	"hermex/internal/notify"
@@ -69,6 +70,7 @@ type Server struct {
 	Spool          *relay.Spool      // optional outbound relay spool for IMAPSieve redirect (RFC 6785)
 	SieveDir       any               // optional global Sieve settings/scripts and server metadata directory
 	MobilePush     MobilePushStore   // optional mobile push bridge store for XAPPLEPUSHSERVICE and APPEND wakes
+	IRM            irm.Provider      // optional IRM settings/templates provider for classic-protocol enforcement
 
 	// maxLiteral is the cap on a single IMAP literal in bytes (0 = the built-in
 	// DefaultMaxLiteralSize), held atomically so the IMAP daemon's poll can apply an

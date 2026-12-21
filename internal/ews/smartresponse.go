@@ -3,6 +3,7 @@ package ews
 import (
 	"time"
 
+	"hermex/internal/irm"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 	"hermex/internal/oxcmail"
@@ -50,6 +51,9 @@ func (s *Server) createSmartResponse(cache *storeCache, st *objectstore.Store, s
 		return itemError("ErrorItemNotFound")
 	}
 	m := sr.message()
+	if code := s.checkSmartResponseIRM(src, ref, id, sess.user, forward, orig, m); code != "" {
+		return itemError(code)
+	}
 	var complete func(*oxcmail.Message)
 	if sr.NewBodyContent != nil {
 		m.Body.Type, m.Body.Content = sr.NewBodyContent.Type, sr.NewBodyContent.Content
@@ -76,6 +80,62 @@ func referencedMessage(st *objectstore.Store, id oxews.ItemID) (int64, uint32, b
 		return 0, 0, false
 	}
 	return info.ID, id.UID, true
+}
+
+func (s *Server) checkSmartResponseIRM(src *objectstore.Store, ref int64, id oxews.ItemID, viewer string, forward bool, orig *oxcmail.Message, m createMessage) string {
+	var raw []byte
+	if id.UID != 0 {
+		if got, err := src.GetMessageRaw(id.FolderID, id.UID); err == nil {
+			raw = got
+		}
+	}
+	lic, ok := s.resolveItemIRM(src, ref, raw, viewer)
+	if !ok {
+		return ""
+	}
+	origSender, origRcpts := ewsMessageEnvelope(orig)
+	newRcpts := ewsCreateMessageRecipients(m)
+	if err := irm.CheckResponseRecipients(lic, forward, origSender, origRcpts, newRcpts); err != nil {
+		return "ErrorAccessDenied"
+	}
+	return ""
+}
+
+func ewsMessageEnvelope(msg *oxcmail.Message) (string, []string) {
+	sender := ""
+	if v, ok := msg.Props.Get(mapi.PrSentRepresentingSmtpAddress); ok {
+		if s, isStr := v.(string); isStr {
+			sender = s
+		}
+	}
+	if sender == "" {
+		if v, ok := msg.Props.Get(mapi.PrSenderSmtpAddress); ok {
+			if s, isStr := v.(string); isStr {
+				sender = s
+			}
+		}
+	}
+	var rcpts []string
+	for i := range msg.Recipients {
+		if v, ok := msg.Recipients[i].Get(mapi.PrSmtpAddress); ok {
+			if s, isStr := v.(string); isStr && s != "" {
+				rcpts = append(rcpts, s)
+			}
+		}
+	}
+	return sender, rcpts
+}
+
+func ewsCreateMessageRecipients(m createMessage) []string {
+	var out []string
+	for _, list := range []mailboxList{m.ToRecipients, m.CcRecipients, m.BccRecipients} {
+		for i := range list.Mailbox {
+			if addr := list.Mailbox[i].EmailAddress; addr != "" {
+				out = append(out, addr)
+			}
+		}
+	}
+	return out
 }
 
 // markResponded stamps the reply or forward verb on the original ([MS-OXOMSG]

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"hermex/internal/ext"
+	"hermex/internal/irm"
 	"hermex/internal/mapi"
 	"hermex/internal/mta"
 	"hermex/internal/objectstore"
@@ -116,6 +117,10 @@ func (s *Session) ropOpenAttachment(p *ext.Pull, out *ext.Push, handles []uint32
 	msg := s.get(handleAt(handles, hindex))
 	if !readableMessage(msg) || msg.store == nil {
 		writeErr(out, ropOpenAttachment, ohindex, ecError)
+		return true
+	}
+	if ec := s.checkMessageIRMAction(msg, irm.ActionExtract); ec != ecSuccess {
+		writeErr(out, ropOpenAttachment, ohindex, ec)
 		return true
 	}
 	bags, err := messageAttachmentBags(msg)

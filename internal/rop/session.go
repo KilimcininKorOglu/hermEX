@@ -14,6 +14,7 @@ import (
 	"hermex/internal/cluster"
 	"hermex/internal/directory"
 	"hermex/internal/ext"
+	"hermex/internal/irm"
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
@@ -210,6 +211,7 @@ type Session struct {
 	publicStores    map[*objectstore.Store]string
 	publicLogonIDs  map[uint8]bool
 	hostname        string
+	irmProvider     irm.Provider
 	backoffPolicy   BackoffPolicy
 	busyBackoff     *BackoffAdvice
 	watchCh         chan struct{}

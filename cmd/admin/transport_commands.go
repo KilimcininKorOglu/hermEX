@@ -37,7 +37,7 @@ var transportCommands = []command{
 	{
 		name:    "create-transport-rule",
 		args:    "<json-or-file>",
-		note:    "create a transport rule from inline JSON or @/path/to/rule.json",
+		note:    "create a transport rule from inline JSON or @/path/to/rule.json (supports actions.apply_irm_template UUID)",
 		minArgs: 2, maxArgs: 2,
 		run: runCreateTransportRule,
 	},

@@ -3145,12 +3145,21 @@ func (e *contractEnv) runCampaignBannerToolContracts() {
 func (e *contractEnv) runIRMToolContracts() {
 	e.t.Helper()
 	e.callOK("show_irm_settings", nil)
-	e.callOK("set_irm_settings", map[string]any{"enabled": true})
+	e.callOK("set_irm_settings", map[string]any{
+		"enabled":                true,
+		"external_policy":        directory.IRMExternalBlock,
+		"enforce_imap_pop3_jmap": true,
+		"watermark_enabled":      true,
+		"watermark_text":         "{email} | {template}",
+		"watermark_opacity":      20,
+	})
 	tplRaw := e.callOK("create_irm_template", map[string]any{
 		"name":              "ContractIRM",
 		"description":       "Contract test",
 		"reply_allowed":     true,
 		"reply_all_allowed": true,
+		"watermark_enabled": true,
+		"watermark_text":    "{email} CONTRACT",
 		"enabled":           true,
 	})
 	var tpl directory.IRMTemplate

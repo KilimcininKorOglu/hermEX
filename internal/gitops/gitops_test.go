@@ -27,6 +27,10 @@ type memGitOpsStore struct {
 	polSeq      int64
 	mrm         directory.MRMSettings
 	hasMRM      bool
+	irm         directory.IRMSettings
+	hasIRM      bool
+	irmTpls     []directory.IRMTemplate
+	irmSeq      int64
 	roles       []directory.RoleDetail
 	roleSeq     int64
 	webhooks    []directory.WebhookSubscription
@@ -248,6 +252,48 @@ func (m *memGitOpsStore) SetMRMSettings(s directory.MRMSettings) error {
 	m.hasMRM = true
 	return nil
 }
+func (m *memGitOpsStore) GetIRMSettings() (directory.IRMSettings, bool, error) {
+	return m.irm, m.hasIRM, nil
+}
+func (m *memGitOpsStore) SetIRMSettings(s directory.IRMSettings) error {
+	m.irm = s
+	m.hasIRM = true
+	return nil
+}
+func (m *memGitOpsStore) ListIRMTemplates() ([]directory.IRMTemplate, error) {
+	return append([]directory.IRMTemplate(nil), m.irmTpls...), nil
+}
+func (m *memGitOpsStore) CreateIRMTemplate(t directory.IRMTemplate) (int64, error) {
+	m.irmSeq++
+	t.ID = m.irmSeq
+	m.irmTpls = append(m.irmTpls, t)
+	return t.ID, nil
+}
+func (m *memGitOpsStore) UpdateIRMTemplate(t directory.IRMTemplate) (bool, error) {
+	for i := range m.irmTpls {
+		if m.irmTpls[i].ID == t.ID {
+			if m.irmTpls[i].IsBuiltin {
+				t.TemplateUUID = m.irmTpls[i].TemplateUUID
+				t.IsBuiltin = true
+			}
+			m.irmTpls[i] = t
+			return true, nil
+		}
+	}
+	return false, nil
+}
+func (m *memGitOpsStore) DeleteIRMTemplate(id int64) (bool, error) {
+	for i := range m.irmTpls {
+		if m.irmTpls[i].ID == id {
+			if m.irmTpls[i].IsBuiltin {
+				return false, directory.ErrBuiltinIRMTemplate
+			}
+			m.irmTpls = append(m.irmTpls[:i], m.irmTpls[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
+}
 func (m *memGitOpsStore) ListRoles() ([]directory.RoleInfo, error) {
 	out := make([]directory.RoleInfo, 0, len(m.roles))
 	for i := range m.roles {
@@ -431,6 +477,16 @@ func sampleManifest() Manifest {
 			Settings: &MRMSettingsSpec{Enabled: true, IntervalMinutes: 60, BatchSize: 100},
 			Tags:     []RetentionTagSpec{{GUID: "11111111-1111-1111-1111-111111111111", Name: "corp-2y", TagType: "default", RetentionDays: 730, Action: "archive"}},
 			Policies: []RetentionPolSpec{{Name: "corp-pol", IsDefaultTemplate: true, TagGUIDs: []string{"11111111-1111-1111-1111-111111111111"}}},
+		},
+		IRM: &IRMSpec{
+			Settings: &IRMSettingsSpec{
+				Enabled: true, ExternalPolicy: directory.IRMExternalBlock,
+				EnforceIMAPPOP3JMAP: true, WatermarkEnabled: true,
+				WatermarkText: "{email} | {template}", WatermarkOpacity: 20,
+			},
+			Templates: []IRMTemplateSpec{
+				{TemplateUUID: directory.BuiltinDoNotForwardUUID, Name: "Do Not Forward", ReplyAllowed: true, ReplyAllAllowed: true, WatermarkEnabled: true, IsBuiltin: true, Enabled: true},
+			},
 		},
 		RBACRoles: []RBACRoleSpec{
 			{Name: "ops-ro", Description: "Read only ops", Permissions: []RolePermissionSpec{{Name: directory.PermDomainAdminRO, Params: "acme.test"}}, Members: []string{"admin@acme.test"}},

@@ -56,6 +56,9 @@ func Import(raw []byte, opt Options) (*Message, error) {
 	if err := promoteInternetHeaders(hdr, msg, opt); err != nil {
 		return nil, err
 	}
+	if err := promoteIRMHeaders(hdr, msg, opt); err != nil {
+		return nil, err
+	}
 	if err := parseContent(root, msg, stamp, opt); err != nil {
 		return nil, err
 	}

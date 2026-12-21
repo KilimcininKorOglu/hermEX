@@ -19,6 +19,7 @@ func Diff(current, desired Manifest, prune bool) Plan {
 	diffSlice(&p, "transport_rules", cur.TransportRules, des.TransportRules, transportRuleKey, prune, nil)
 	diffSlice(&p, "dlp_rules", cur.DLPRules, des.DLPRules, dlpRuleKey, prune, nil)
 	diffMRM(&p, cur.MRM, des.MRM, prune)
+	diffIRM(&p, cur.IRM, des.IRM, prune)
 	diffSlice(&p, "rbac_roles", cur.RBACRoles, des.RBACRoles, func(r RBACRoleSpec) string { return strings.ToLower(r.Name) }, prune, nil)
 	diffWebhooks(&p, cur.Webhooks, des.Webhooks, prune)
 	diffSlice(&p, "egress_pools", cur.EgressPools, des.EgressPools, func(ep EgressPoolSpec) string { return strings.ToLower(ep.Name) }, prune, nil)
@@ -99,6 +100,29 @@ func diffMRM(p *Plan, cur, des *MRMSpec, prune bool) {
 		return ""
 	})
 	diffSlice(p, "mrm.policies", curPols, des.Policies, func(pol RetentionPolSpec) string { return strings.ToLower(pol.Name) }, prune, nil)
+}
+
+func diffIRM(p *Plan, cur, des *IRMSpec, prune bool) {
+	if des == nil {
+		return
+	}
+	if des.Settings != nil {
+		if cur == nil || cur.Settings == nil {
+			recordChange(p, Change{Section: "irm.settings", Key: "global", Action: ActionCreate})
+		} else if fields := compareStructFields(*cur.Settings, *des.Settings); len(fields) > 0 {
+			recordChange(p, Change{Section: "irm.settings", Key: "global", Action: ActionUpdate, Fields: fields})
+		}
+	}
+	var curTpls []IRMTemplateSpec
+	if cur != nil {
+		curTpls = cur.Templates
+	}
+	diffSlice(p, "irm.templates", curTpls, des.Templates, func(t IRMTemplateSpec) string { return strings.ToLower(t.TemplateUUID) }, prune, func(t IRMTemplateSpec) string {
+		if t.IsBuiltin {
+			return "built-in IRM templates are protected"
+		}
+		return ""
+	})
 }
 
 func diffWebhooks(p *Plan, cur, des []WebhookSpec, prune bool) {

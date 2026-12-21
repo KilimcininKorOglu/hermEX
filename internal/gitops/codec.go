@@ -131,6 +131,9 @@ func Validate(m Manifest, allowEnvSecrets bool) error {
 	if err := validateMRMAndRoles(m); err != nil {
 		return err
 	}
+	if err := validateIRM(m.IRM); err != nil {
+		return err
+	}
 	if err := validateWebhooks(m.Webhooks, allowEnvSecrets); err != nil {
 		return err
 	}
@@ -181,6 +184,15 @@ func validateMRMAndRoles(m Manifest) error {
 		}
 	}
 	return validateUniqueKeys("rbac_roles", m.RBACRoles, func(r RBACRoleSpec) string { return strings.ToLower(strings.TrimSpace(r.Name)) })
+}
+
+func validateIRM(spec *IRMSpec) error {
+	if spec == nil {
+		return nil
+	}
+	return validateUniqueKeys("irm.templates", spec.Templates, func(t IRMTemplateSpec) string {
+		return strings.ToLower(strings.TrimSpace(t.TemplateUUID))
+	})
 }
 
 func validateWebhooks(items []WebhookSpec, allowEnvSecrets bool) error {
@@ -254,6 +266,10 @@ func Canonicalize(m Manifest) Manifest {
 	if m.MRM != nil {
 		cp := canonicalizeMRM(*m.MRM)
 		m.MRM = &cp
+	}
+	if m.IRM != nil {
+		cp := canonicalizeIRM(*m.IRM)
+		m.IRM = &cp
 	}
 	if m.RBACRoles != nil {
 		m.RBACRoles = canonicalizeRoles(m.RBACRoles)
@@ -331,6 +347,37 @@ func canonicalizeMRM(m MRMSpec) MRMSpec {
 		m.Policies = pols
 	}
 	return m
+}
+
+func canonicalizeIRM(spec IRMSpec) IRMSpec {
+	if spec.Settings != nil {
+		st := *spec.Settings
+		st.ExternalPolicy = strings.ToLower(strings.TrimSpace(st.ExternalPolicy))
+		if st.ExternalPolicy == "" {
+			st.ExternalPolicy = directory.IRMExternalAllowHeaders
+		}
+		st.WatermarkText = strings.TrimSpace(st.WatermarkText)
+		if st.WatermarkText == "" {
+			st.WatermarkText = directory.DefaultIRMWatermarkText
+		}
+		if st.WatermarkOpacity == 0 {
+			st.WatermarkOpacity = directory.DefaultIRMWatermarkOpacity
+		}
+		spec.Settings = &st
+	}
+	if spec.Templates != nil {
+		tpls := make([]IRMTemplateSpec, len(spec.Templates))
+		copy(tpls, spec.Templates)
+		for i := range tpls {
+			tpls[i].TemplateUUID = strings.ToLower(strings.TrimSpace(tpls[i].TemplateUUID))
+			tpls[i].Name = strings.TrimSpace(tpls[i].Name)
+			tpls[i].Description = strings.TrimSpace(tpls[i].Description)
+			tpls[i].WatermarkText = strings.TrimSpace(tpls[i].WatermarkText)
+		}
+		sort.Slice(tpls, func(i, j int) bool { return tpls[i].TemplateUUID < tpls[j].TemplateUUID })
+		spec.Templates = tpls
+	}
+	return spec
 }
 
 func canonicalizeRoles(in []RBACRoleSpec) []RBACRoleSpec {

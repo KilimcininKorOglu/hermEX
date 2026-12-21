@@ -146,6 +146,21 @@
     "autoScheduledDone": "Vote saved and meeting scheduled automatically!",
     "voteFailed": "Could not submit vote."
   },
+  "irm": {
+    "composeTitle": "Rights management (IRM)",
+    "noneOption": "Unrestricted",
+    "protectedTitle": "IRM Protected Message",
+    "expiredTitle": "IRM License Expired",
+    "expiredBody": "The access period for this protected message has expired.",
+    "expiresAt": "Expires:",
+    "badgeOwner": "Content owner (full rights)",
+    "badgeNoForward": "Do Not Forward",
+    "badgeNoReply": "No Reply",
+    "badgeNoReplyAll": "No Reply All",
+    "badgeNoPrint": "No Print",
+    "badgeNoCopy": "No Copy / Extract",
+    "badgeNoExport": "No Export"
+  },
   "voting": {
     "composeTitle": "Voting buttons",
     "clear": "Clear",

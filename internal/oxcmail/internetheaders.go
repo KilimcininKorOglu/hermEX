@@ -30,6 +30,88 @@ var mappedHeaders = map[string]bool{
 	"importance": true, "x-priority": true, "priority": true,
 	"x-msmail-priority": true, "sensitivity": true,
 	"disposition-notification-to": true,
+	"x-hermex-irm-template":       true, "x-hermex-irm-owner": true,
+	"x-hermex-irm-expires": true, "x-hermex-irm-policy": true,
+}
+
+// canonicalIRMHeaders maps IRM MIME header names to their PS_PUBLIC_STRINGS
+// named property counterparts so IRM state survives MIME<->MAPI round-trips.
+var canonicalIRMHeaders = []struct {
+	header string
+	prop   string
+}{
+	{"X-Hermex-IRM-Template", "HermexIRMTemplateID"},
+	{"X-Hermex-IRM-Owner", "HermexIRMOwner"},
+	{"X-Hermex-IRM-Expires", "HermexIRMExpires"},
+}
+
+func promoteIRMHeaders(hdr textproto.MIMEHeader, msg *Message, opt Options) error {
+	if opt.Resolver == nil {
+		return nil
+	}
+	var names []mapi.PropertyName
+	var vals []string
+	for _, spec := range canonicalIRMHeaders {
+		v := strings.TrimSpace(hdr.Get(spec.header))
+		if v == "" {
+			continue
+		}
+		names = append(names, mapi.PropertyName{Kind: mapi.MnidString, GUID: mapi.PsPublicStrings, Name: spec.prop})
+		vals = append(vals, v)
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	ids, err := opt.Resolver(true, names)
+	if err != nil {
+		return err
+	}
+	for i, id := range ids {
+		if id != 0 {
+			msg.Props.Set(mapi.MakeTag(id, mapi.PtUnicode), vals[i])
+		}
+	}
+	return nil
+}
+
+func irmHeaderFields(props mapi.PropertyValues, opt Options) ([]headerField, error) {
+	if opt.PropName == nil {
+		return nil, nil
+	}
+	propToHeader := make(map[string]string, len(canonicalIRMHeaders))
+	for _, spec := range canonicalIRMHeaders {
+		propToHeader[spec.prop] = spec.header
+	}
+	var out []headerField
+	seen := map[string]bool{}
+	for _, pv := range props {
+		value, ok := namedStringValue(pv)
+		if !ok {
+			continue
+		}
+		hdrName, mapped, err := lookupIRMHeaderName(opt, pv.Tag.ID(), propToHeader)
+		if err != nil {
+			return nil, err
+		}
+		if !mapped || seen[hdrName] {
+			continue
+		}
+		seen[hdrName] = true
+		out = append(out, headerField{name: hdrName, value: value})
+	}
+	return out, nil
+}
+
+func lookupIRMHeaderName(opt Options, propID uint16, propToHeader map[string]string) (string, bool, error) {
+	name, ok, err := opt.PropName(propID)
+	if err != nil {
+		return "", false, err
+	}
+	if !ok || name.Kind != mapi.MnidString || name.GUID != mapi.PsPublicStrings {
+		return "", false, nil
+	}
+	hdrName, mapped := propToHeader[name.Name]
+	return hdrName, mapped, nil
 }
 
 // unpromotedHeaders are the fields [MS-OXCMAIL] says a reader should not promote,

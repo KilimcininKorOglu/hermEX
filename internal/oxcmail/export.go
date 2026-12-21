@@ -38,6 +38,11 @@ func Export(msg *Message, opt Options) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	irmExtra, err := irmHeaderFields(msg.Props, opt)
+	if err != nil {
+		return nil, err
+	}
+	extra = append(extra, irmExtra...)
 	var b mimeWriter
 	writeMailHead(&b, msg, extra)
 	if isSMIME, clearSigned := smimeShape(msg); isSMIME {

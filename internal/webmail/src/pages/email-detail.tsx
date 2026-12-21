@@ -54,6 +54,7 @@ import { DocumentPreviewModal, type PreviewableAttachmentRef } from "@/component
 import { AttachmentGalleryDrawer } from "@/components/attachment-gallery-drawer"
 import { StructuredCards } from "@/components/structured-cards"
 import { VotingBanner } from "@/components/voting-banner"
+import { IrmProtectionBanner, IrmWatermarkOverlay } from "@/components/irm-watermark"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
@@ -839,13 +840,25 @@ function useMessageActions(email: EmailDetail | null, setEmail: (email: EmailDet
   })
 
   const handleReply = () => {
-    if (email) navigate(`/compose?${replyParams(email, quoteLabels(email), omitOriginal, ownIdentities).toString()}`)
+    if (!email) return
+    const q = replyParams(email, quoteLabels(email), omitOriginal, ownIdentities)
+    q.set("sourceMessageId", email.id)
+    q.set("responseAction", "reply")
+    navigate(`/compose?${q.toString()}`)
   }
   const handleReplyAll = () => {
-    if (email) navigate(`/compose?${replyAllParams(email, quoteLabels(email), user?.email, omitOriginal, ownIdentities).toString()}`)
+    if (!email) return
+    const q = replyAllParams(email, quoteLabels(email), user?.email, omitOriginal, ownIdentities)
+    q.set("sourceMessageId", email.id)
+    q.set("responseAction", "reply_all")
+    navigate(`/compose?${q.toString()}`)
   }
   const handleForward = () => {
-    if (email) navigate(`/compose?${forwardParams(email, quoteLabels(email)).toString()}`)
+    if (!email) return
+    const q = forwardParams(email, quoteLabels(email))
+    q.set("sourceMessageId", email.id)
+    q.set("responseAction", "forward")
+    navigate(`/compose?${q.toString()}`)
   }
 
   const handleMarkUnread = () => run("emailDetail.failedToMarkUnread", async (m) => {
@@ -1017,8 +1030,29 @@ export function EmailDetailPage({ id: propId, embedded }: { id?: string; embedde
 
   if (message.loading) return <div className="space-y-4"><LoadingSpinner /></div>
   if (!email) return <div className="space-y-4"><MessageNotFound /></div>
+  const irm = email.irm
+  const irmRestricted = Boolean(irm?.protected && !irm.isOwner)
+  const irmExpired = Boolean(irmRestricted && irm?.expired)
+  const irmBlockCopy = Boolean(irmRestricted && !irm?.extractAllowed)
+  const irmBlockPrint = Boolean(irmRestricted && !irm?.printAllowed)
+  const irmBlockExport = Boolean(irmRestricted && !irm?.exportAllowed)
+
+  const handleProtectedKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const mod = e.ctrlKey || e.metaKey
+    const k = e.key.toLowerCase()
+    if (mod && irmBlockCopy && k === "c") {
+      e.preventDefault()
+    }
+    if (mod && irmBlockPrint && k === "p") {
+      e.preventDefault()
+    }
+  }
+
   return (
-    <div className="space-y-4">
+    <div
+      className={irmBlockPrint ? "space-y-4 print:hidden" : "space-y-4"}
+      onKeyDown={irmRestricted ? handleProtectedKeyDown : undefined}
+    >
       <div className="flex items-center justify-between">
         <PrimaryActions email={email} id={id} embedded={embedded} actions={actions} onReply={() => reply.setOpen((v) => !v)} />
         <SecondaryActions
@@ -1030,7 +1064,12 @@ export function EmailDetailPage({ id: propId, embedded }: { id?: string; embedde
           onOpenGallery={() => setGalleryOpen(true)}
         />
       </div>
-      <div className="rounded-lg border bg-card">
+      <div
+        className={`relative overflow-hidden rounded-lg border bg-card${irmBlockCopy ? " select-none" : ""}`}
+        onCopy={irmBlockCopy ? (e) => e.preventDefault() : undefined}
+        onCut={irmBlockCopy ? (e) => e.preventDefault() : undefined}
+        onContextMenu={irmBlockCopy ? (e) => e.preventDefault() : undefined}
+      >
         <MessageHeader email={email} categoryColors={prefs.categoryColors} retentionPolicy={prefs.retentionPolicy} actions={actions} />
         {/* A note links to its mail by the Message-ID; a mail without one
             cannot carry a note, so the panel is not offered. */}
@@ -1038,7 +1077,8 @@ export function EmailDetailPage({ id: propId, embedded }: { id?: string; embedde
         {invite && <InvitePanel email={email} invite={invite} actions={inviteActions} />}
         <AnswerDialog actions={inviteActions} />
         <Separator className="my-6" />
-        <div className="px-6 pb-6">
+        <div className="relative px-6 pb-6">
+          {irm?.protected && <IrmProtectionBanner irm={irm} />}
           <ReceiptPrompt email={email} onAnswered={() => setEmail((e) => e && { ...e, receiptRequested: false })} />
           <SecurityWarningBanners email={email} />
           <PrivacyProtectionBanner email={email} />
@@ -1051,9 +1091,12 @@ export function EmailDetailPage({ id: propId, embedded }: { id?: string; embedde
             voting={email.voting}
             onUpdated={(next) => setEmail((e) => (e ? { ...e, voting: next } : e))}
           />
-          <MessageBody content={email.content} showImages={message.showImages} onShowImages={() => message.setShowImages(true)} />
+          {!irmExpired && (
+            <MessageBody content={email.content} showImages={message.showImages} onShowImages={() => message.setShowImages(true)} />
+          )}
+          <IrmWatermarkOverlay irm={irm} />
         </div>
-        {email.attachments.length > 0 && (
+        {!irmExpired && !irmBlockExport && email.attachments.length > 0 && (
           <AttachmentList
             email={email}
             prefs={prefs}
@@ -1061,7 +1104,16 @@ export function EmailDetailPage({ id: propId, embedded }: { id?: string; embedde
             onOpenGallery={() => setGalleryOpen(true)}
           />
         )}
-        {reply.open && <InlineReply email={email} reply={reply} />}
+        {!irmExpired && irmBlockExport && !irmBlockCopy && email.attachments.length > 0 && (
+          <AttachmentList
+            email={email}
+            prefs={prefs}
+            attachments={attachments}
+            onOpenGallery={() => setGalleryOpen(true)}
+          />
+        )}
+        {reply.open && !irmRestricted && <InlineReply email={email} reply={reply} />}
+        {reply.open && irmRestricted && irm?.replyAllowed && <InlineReply email={email} reply={reply} />}
         {itemDataOpen && <ItemDataPanel email={email} onClose={() => setItemDataOpen(false)} />}
       </div>
       <AttachmentGalleryDrawer open={galleryOpen} onOpenChange={setGalleryOpen} mailId={email.id} />
@@ -1100,6 +1152,10 @@ function PrimaryActions({ email, id, embedded, actions, onReply }: {
 }) {
   const { t } = useI18n()
   const navigate = useNavigate()
+  const irmRestricted = Boolean(email.irm?.protected && !email.irm.isOwner)
+  const canReply = !irmRestricted || Boolean(email.irm?.replyAllowed)
+  const canReplyAll = !irmRestricted || Boolean(email.irm?.replyAllAllowed)
+  const canForward = !irmRestricted || Boolean(email.irm?.forwardAllowed)
   return (
     <div className="flex items-center gap-1">
       {!embedded && (
@@ -1107,18 +1163,24 @@ function PrimaryActions({ email, id, embedded, actions, onReply }: {
           <ArrowLeft className="h-5 w-5" />
         </Button>
       )}
-      <Button variant="ghost" size="sm" onClick={onReply} title={t("common.reply")}>
-        <Reply className="h-4 w-4 mr-1" />
-        {t("common.reply")}
-      </Button>
-      <Button variant="ghost" size="sm" onClick={actions.handleReplyAll} title={t("common.replyAll")}>
-        <ReplyAll className="h-4 w-4 mr-1" />
-        {t("common.replyAll")}
-      </Button>
-      <Button variant="ghost" size="sm" onClick={actions.handleForward} title={t("common.forward")}>
-        <Forward className="h-4 w-4 mr-1" />
-        {t("common.forward")}
-      </Button>
+      {canReply && (
+        <Button variant="ghost" size="sm" onClick={onReply} title={t("common.reply")}>
+          <Reply className="h-4 w-4 mr-1" />
+          {t("common.reply")}
+        </Button>
+      )}
+      {canReplyAll && (
+        <Button variant="ghost" size="sm" onClick={actions.handleReplyAll} title={t("common.replyAll")}>
+          <ReplyAll className="h-4 w-4 mr-1" />
+          {t("common.replyAll")}
+        </Button>
+      )}
+      {canForward && (
+        <Button variant="ghost" size="sm" onClick={actions.handleForward} title={t("common.forward")}>
+          <Forward className="h-4 w-4 mr-1" />
+          {t("common.forward")}
+        </Button>
+      )}
       <Button variant="ghost" size="icon" onClick={() => window.open(`/email/${id}`, "_blank", "noopener")} title={t("emailDetail.popOut")}>
         <ExternalLink className="h-4 w-4" />
       </Button>
@@ -1266,9 +1328,11 @@ function SecondaryActions({ email, actions, prefs, hasInvite, onItemData, onOpen
           <HardDrive className="h-5 w-5" />
         </IconAction>
       )}
-      <IconAction title={t("emailDetail.exportEML")} onClick={actions.exportEML}>
-        <Download className="h-5 w-5" />
-      </IconAction>
+      {(!email.irm?.protected || email.irm.isOwner || email.irm.exportAllowed) && (
+        <IconAction title={t("emailDetail.exportEML")} onClick={actions.exportEML}>
+          <Download className="h-5 w-5" />
+        </IconAction>
+      )}
       {hasInvite && (
         <IconAction title={t("emailDetail.exportICS")} onClick={actions.exportICS}>
           <CalendarArrowDown className="h-5 w-5" />
@@ -1279,12 +1343,16 @@ function SecondaryActions({ email, actions, prefs, hasInvite, onItemData, onOpen
           <Braces className="h-5 w-5" />
         </IconAction>
       )}
-      <IconAction title={t("emailDetail.print")} onClick={() => window.print()}>
-        <Printer className="h-5 w-5" />
-      </IconAction>
-      <IconAction title={t("emailDetail.viewSource")} onClick={() => openRaw("source")}>
-        <Code className="h-5 w-5" />
-      </IconAction>
+      {(!email.irm?.protected || email.irm.isOwner || email.irm.printAllowed) && (
+        <IconAction title={t("emailDetail.print")} onClick={() => window.print()}>
+          <Printer className="h-5 w-5" />
+        </IconAction>
+      )}
+      {(!email.irm?.protected || email.irm.isOwner || email.irm.exportAllowed) && (
+        <IconAction title={t("emailDetail.viewSource")} onClick={() => openRaw("source")}>
+          <Code className="h-5 w-5" />
+        </IconAction>
+      )}
       <IconAction title={t("emailDetail.viewHeaders")} onClick={() => openRaw("headers")}>
         <FileText className="h-5 w-5" />
       </IconAction>

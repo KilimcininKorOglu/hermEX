@@ -326,33 +326,52 @@ func (s *session) deliverSessionRuleItems(sc scoring, meta map[string]sessionRcp
 func (s *session) deliverOneSessionRuleItem(sc scoring, meta map[string]sessionRcptMeta, item transportrule.DeliveryItem, baseRendered []byte, profile map[string]string, received time.Time) error {
 	m := meta[strings.ToLower(item.OrigRecipient)]
 	if t, isLocal := resolveDeliveryTarget(s.accounts, item.Target); isLocal {
-		base, folder := s.sessionLocalCopy(item, m, t.path, sc)
-		localDiscBase := baseRendered
-		if !bytes.Equal(base, sc.original) && len(item.Disclaimers) > 0 {
-			localDiscBase = transportrule.ApplyDisclaimers(base, s.from, profile, item.Disclaimers).Raw
-		}
-		itemRaw := markDeliveryHeaders(target{addr: item.Target, catchAll: m.catchAll && !item.IsRedirect && !item.IsBCC}, prepareDeliveryRaw(localDiscBase, item))
-		itemRaw, folder, becSkip := applyBECOverrideMap(s.becOverrides, item.OrigRecipient, itemRaw, folder, s.from)
-		if becSkip {
-			return nil
-		}
-		if t.remote {
-			batches := map[int][]DeliverItem{}
-			appendRemoteBatch(batches, t, itemRaw, nil, folder)
-			if err := flushRemoteBatches(batches, s.from, received); err != nil {
-				s.logDeliveryFailure(t, err)
-				return &smtp.TempError{Message: "4.3.0 could not deliver the message, please retry later"}
-			}
-			return nil
-		}
-		if err := deliver(s.accounts, s.from, item.Target, t.path, itemRaw, received, folder); err != nil {
-			s.logDeliveryFailure(t, err)
-			return &smtp.TempError{Message: "4.3.0 could not deliver the message, please retry later"}
-		}
-		s.emitSingleRuleSuccessDSN(item, m, received)
-		return nil
+		return s.deliverOneLocalSessionRuleItem(sc, m, t, item, baseRendered, profile, received)
 	}
 	return s.spoolSessionExternalRuleItem(m, item, baseRendered, received)
+}
+
+func (s *session) deliverOneLocalSessionRuleItem(sc scoring, m sessionRcptMeta, t target, item transportrule.DeliveryItem, baseRendered []byte, profile map[string]string, received time.Time) error {
+	base, folder := s.sessionLocalCopy(item, m, t.path, sc)
+	localDiscBase := baseRendered
+	if !bytes.Equal(base, sc.original) && len(item.Disclaimers) > 0 {
+		localDiscBase = transportrule.ApplyDisclaimers(base, s.from, profile, item.Disclaimers).Raw
+	}
+	itemRaw := markDeliveryHeaders(target{addr: item.Target, catchAll: m.catchAll && !item.IsRedirect && !item.IsBCC}, prepareDeliveryRaw(localDiscBase, item))
+	itemRaw, irmErr := applyItemIRMTemplate(s.accounts, s.from, item, itemRaw, received)
+	if irmErr != nil {
+		logIRMExternalBlocked(s.from, item.Target, item.IRMTemplateID)
+		return nil
+	}
+	itemRaw, folder, becSkip := applyBECOverrideMap(s.becOverrides, item.OrigRecipient, itemRaw, folder, s.from)
+	if becSkip {
+		return nil
+	}
+	if t.remote {
+		return s.flushSingleRemoteRuleItem(t, itemRaw, folder, received)
+	}
+	if err := deliver(s.accounts, s.from, item.Target, t.path, itemRaw, received, folder); err != nil {
+		s.logDeliveryFailure(t, err)
+		return &smtp.TempError{Message: "4.3.0 could not deliver the message, please retry later"}
+	}
+	s.emitSingleRuleSuccessDSN(item, m, received)
+	return nil
+}
+
+func (s *session) flushSingleRemoteRuleItem(t target, itemRaw []byte, folder int64, received time.Time) error {
+	batches := map[int][]DeliverItem{}
+	appendRemoteBatch(batches, t, itemRaw, nil, folder)
+	if err := flushRemoteBatches(batches, s.from, received); err != nil {
+		s.logDeliveryFailure(t, err)
+		return &smtp.TempError{Message: "4.3.0 could not deliver the message, please retry later"}
+	}
+	return nil
+}
+
+func logIRMExternalBlocked(from, rcpt, tplID string) {
+	if cfg := trCtx.Load(); cfg != nil {
+		logRuleAction(cfg.logger, "irm.external_blocked", from, rcpt, tplID)
+	}
 }
 
 func (s *session) emitSingleRuleSuccessDSN(item transportrule.DeliveryItem, m sessionRcptMeta, when time.Time) {
@@ -382,6 +401,11 @@ func (s *session) spoolSessionExternalRuleItem(m sessionRcptMeta, item transport
 		return nil
 	}
 	itemRaw := prepareDeliveryRaw(baseRaw, item)
+	itemRaw, irmErr := applyItemIRMTemplate(s.accounts, s.from, item, itemRaw, received)
+	if irmErr != nil {
+		logIRMExternalBlocked(s.from, item.Target, item.IRMTemplateID)
+		return nil
+	}
 	rcpt := relay.DSNRecipient{Addr: item.Target, Notify: m.notify, ORCPT: m.orcpt}
 	prio := ResolveOutboundPriority(s.from, s.authUser != "", s.mtPriority, s.mtPrioritySet, item.MTPriority, itemRaw)
 	opts := relay.EnqueueOptions{RequireTLS: s.requireTLS, MTPriority: prio}
@@ -455,6 +479,10 @@ func deliverSubmissionRuleItems(accounts directory.Accounts, spool *relay.Spool,
 	for i := range items {
 		item := items[i]
 		prepared := prepareDeliveryRaw(rendered[i], item)
+		prepared, irmErr := applyItemIRMTemplate(accounts, from, item, prepared, received)
+		if irmErr != nil {
+			return append(unresolved, item.Target), lastLocal, irmErr
+		}
 		localRaw, relayRaw := outgoingCopies(accounts, from, prepared)
 		lastLocal = localRaw
 		unres, dErr := Deliver(accounts, envelope, []string{item.Target}, localRaw, received)

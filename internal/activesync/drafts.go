@@ -204,7 +204,7 @@ func validateDraftMetaInputs(data *wbxml.Node) bool {
 }
 
 func applyPostDraftCreateMeta(ctx draftContext, msgID int64, data *wbxml.Node) (bool, error) {
-	ok, err := applyMailMetadataEdit(ctx.st, msgID, data)
+	ok, err := applyMailMetadataEdit(ctx.st, msgID, data, ctx.srv.IRM, ctx.sessUser)
 	if !ok || err != nil {
 		return ok, err
 	}

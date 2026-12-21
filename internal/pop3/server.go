@@ -17,11 +17,13 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"hermex/internal/authlimit"
 	"hermex/internal/cluster"
 	"hermex/internal/connlimit"
 	"hermex/internal/directory"
+	"hermex/internal/irm"
 	"hermex/internal/lifecycle"
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
@@ -40,6 +42,7 @@ type Server struct {
 	Limiter        *authlimit.Limiter // failed-login throttle keyed by client IP; nil disables it
 	Cluster        *cluster.Router    // optional cluster router for transparent inter-pod TCP proxying
 	InternalSecret []byte             // HMAC secret authenticating X-HERMEX-PROXY upstream handshakes
+	IRM            irm.Provider       // optional IRM settings/templates provider for classic-protocol enforcement
 
 	// maxCommandLine is the cap on ONE line read from the client in bytes (0 = the
 	// built-in DefaultMaxCommandLine), held atomically so the daemon's poll can
@@ -481,6 +484,18 @@ type mailbox struct {
 	folder  int64
 	msgs    []objectstore.MessageInfo
 	deleted []bool
+	irm     irm.Provider
+	user    string
+}
+
+func (mb *mailbox) maybeProtectIRM(msgID int64, raw []byte) []byte {
+	if mb.irm == nil || mb.st == nil {
+		return raw
+	}
+	if lic, protect := irm.ShouldProtectClassicProtocol(mb.irm, mb.st, msgID, raw, mb.user, time.Now()); protect {
+		return irm.BuildProtectedPlaceholderMIME(raw, lic)
+	}
+	return raw
 }
 
 func openMailbox(path string) (*mailbox, error) {
@@ -576,6 +591,7 @@ func (mb *mailbox) retr(w *ew, arg string) {
 		errLine(w, "[SYS/TEMP] retrieval failed")
 		return
 	}
+	raw = mb.maybeProtectIRM(mb.msgs[n-1].ID, raw)
 	w.printf("+OK %d octets\r\n", len(raw))
 	writeDotStuffed(w, raw)
 	w.flush()
@@ -605,6 +621,7 @@ func (mb *mailbox) top(w *ew, arg string) {
 		errLine(w, "[SYS/TEMP] retrieval failed")
 		return
 	}
+	raw = mb.maybeProtectIRM(mb.msgs[n-1].ID, raw)
 	ok(w, "")
 	writeDotStuffed(w, topBytes(raw, lines))
 	w.flush()
@@ -719,6 +736,8 @@ func (s *Server) openLocalMaildrop(w *ew, conn net.Conn, user, path, eventName s
 		errLine(w, "[SYS/TEMP] mailbox unavailable")
 		return nil, false
 	}
+	m.irm = s.IRM
+	m.user = user
 	s.Logger.Emit(logging.Event{Level: logging.LevelInfo, Subsystem: logging.POP3, Name: eventName, User: user, RemoteAddr: conn.RemoteAddr().String(), Fields: fields})
 	ok(w, fmt.Sprintf("%d messages", m.count()))
 	return m, true

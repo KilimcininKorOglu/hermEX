@@ -73,6 +73,9 @@ type createMessage struct {
 	// Extended are the MAPI properties the client sets by field URI. They are kept
 	// on the stored copy; the MIME form sent to the recipients has no room for them.
 	Extended []oxews.ExtendedProperty `xml:"ExtendedProperty"`
+	// RightsManagementLicenseData is read-only per [MS-OXWSCORE] 2.2.4.24; any
+	// client write is rejected with ErrorInvalidPropertySet.
+	RightsManagementLicenseData *oxews.RightsManagementLicenseData `xml:"RightsManagementLicenseData"`
 }
 
 // smartResponse is one reply or forward item. Outlook for Mac nests a full Message
@@ -261,6 +264,9 @@ var errInvalidSaveFolder = errors.New("invalid save folder")
 
 func (s *Server) createItemWithFolder(st *objectstore.Store, sess *session, m createMessage,
 	refs folderRefs, disp string, send, save bool, complete func(*oxcmail.Message)) itemResponseMessage {
+	if m.RightsManagementLicenseData != nil {
+		return itemError("ErrorInvalidPropertySet")
+	}
 	// A From the caller holds no send-as or send-on-behalf right to is refused with
 	// the code Exchange gives it, which tells the client the sending account is the
 	// problem rather than access to the folder.
@@ -268,6 +274,11 @@ func (s *Server) createItemWithFolder(st *objectstore.Store, sess *session, m cr
 	if !ok {
 		return itemError("ErrorSendAsDenied")
 	}
+	return s.persistOrSendCreatedItem(st, sess, m, refs, disp, representing, sender, send, save, complete)
+}
+
+func (s *Server) persistOrSendCreatedItem(st *objectstore.Store, sess *session, m createMessage,
+	refs folderRefs, disp, representing, sender string, send, save bool, complete func(*oxcmail.Message)) itemResponseMessage {
 	ext, code := extendedValues(st, m.Extended)
 	if code != "" {
 		return itemError(code)
@@ -283,13 +294,8 @@ func (s *Server) createItemWithFolder(st *objectstore.Store, sess *session, m cr
 			return itemError(code)
 		}
 		meta = voteMeta
-		// The mailbox the message was sent in the name of may have filed the only copy.
 		save = save && keepOwnCopy
 	}
-	// Every successful CreateItemResponseMessage carries an <m:Items> container,
-	// clients reject its absence. It is empty for SendOnly (nothing is persisted)
-	// and holds the stored item's id (with a ChangeKey, as every other returned
-	// ItemId does) for SaveOnly and SendAndSaveCopy.
 	rm := itemResponseMessage{ResponseClass: "Success", ResponseCode: "NoError", Items: &itemsWrap{}}
 	if !save {
 		return rm

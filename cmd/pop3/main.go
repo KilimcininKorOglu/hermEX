@@ -55,6 +55,7 @@ func main() {
 		InternalSecret: cfg.InternalPodSecretBytes(),
 		Hostname:       cfg.Hostname,
 		Logger:         logger,
+		IRM:            dir,
 		Limiter:        authlimit.New(0, 0, 0),
 	}
 	// Failed-login lockout: read the stored tuning at startup and re-read it every

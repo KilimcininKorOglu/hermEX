@@ -350,6 +350,7 @@ func (s *Session) ropGetPropertiesSpecific(p *ext.Pull, out *ext.Push, handles [
 		writeErr(out, ropGetPropertiesSpecific, hindex, notFoundOrError(err))
 		return true
 	}
+	props = s.appendSynthesizedDRMLicense(msg, cols, props)
 	// Build the row first so a serialization failure does not leave a partial
 	// response after the header.
 	row := ext.NewPush(ext.FlagUTF16)
@@ -383,6 +384,7 @@ func (s *Session) ropGetPropertiesAll(p *ext.Pull, out *ext.Push, handles []uint
 		writeErr(out, ropGetPropertiesAll, hindex, notFoundOrError(err))
 		return true
 	}
+	props = s.appendSynthesizedDRMLicense(msg, nil, props)
 	body := ext.NewPush(ext.FlagUTF16)
 	if err := body.PropertyValues(props); err != nil {
 		writeErr(out, ropGetPropertiesAll, hindex, ecError)

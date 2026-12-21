@@ -121,6 +121,23 @@ func refreshMRMAndPoolRefs(store Store, lk *applyLookup) error {
 }
 
 func applyCoreResources(store Store, lk *applyLookup, des Manifest, opts ApplyOptions) error {
+	if err := applyGlobalSettings(store, lk, des); err != nil {
+		return err
+	}
+	if des.EgressPools != nil {
+		if err := applyEgressPools(store, lk, des.EgressPools); err != nil {
+			return err
+		}
+	}
+	if des.Domains != nil {
+		if err := applyDomains(store, lk, des.Domains, opts); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func applyGlobalSettings(store Store, lk *applyLookup, des Manifest) error {
 	if des.Antispam != nil {
 		if err := applyAntispam(store, *des.Antispam); err != nil {
 			return err
@@ -131,13 +148,8 @@ func applyCoreResources(store Store, lk *applyLookup, des Manifest, opts ApplyOp
 			return err
 		}
 	}
-	if des.EgressPools != nil {
-		if err := applyEgressPools(store, lk, des.EgressPools); err != nil {
-			return err
-		}
-	}
-	if des.Domains != nil {
-		if err := applyDomains(store, lk, des.Domains, opts); err != nil {
+	if des.IRM != nil {
+		if err := applyIRM(store, *des.IRM); err != nil {
 			return err
 		}
 	}
@@ -757,22 +769,16 @@ func pruneDLPRules(store Store, idx exportIndex, desired []DLPRuleSpec) error {
 }
 
 func pruneRolesMRMAndPools(store Store, idx exportIndex, des Manifest) error {
-	if des.RBACRoles != nil {
-		keep := indexBy(des.RBACRoles, func(r RBACRoleSpec) string { return strings.ToLower(r.Name) })
-		list, err := store.ListRoles()
-		if err != nil {
-			return err
-		}
-		for i := range list {
-			if _, ok := keep[strings.ToLower(list[i].Name)]; !ok {
-				if _, dErr := store.DeleteRole(list[i].ID); dErr != nil {
-					return dErr
-				}
-			}
-		}
+	if err := pruneRoles(store, des.RBACRoles); err != nil {
+		return err
 	}
 	if des.MRM != nil {
 		if err := pruneMRM(store, *des.MRM); err != nil {
+			return err
+		}
+	}
+	if des.IRM != nil {
+		if err := pruneIRMTemplates(store, des.IRM.Templates); err != nil {
 			return err
 		}
 	}
@@ -782,11 +788,114 @@ func pruneRolesMRMAndPools(store Store, idx exportIndex, des Manifest) error {
 	return nil
 }
 
+func pruneRoles(store Store, desired []RBACRoleSpec) error {
+	if desired == nil {
+		return nil
+	}
+	keep := indexBy(desired, func(r RBACRoleSpec) string { return strings.ToLower(r.Name) })
+	list, err := store.ListRoles()
+	if err != nil {
+		return err
+	}
+	for i := range list {
+		if _, ok := keep[strings.ToLower(list[i].Name)]; !ok {
+			if _, dErr := store.DeleteRole(list[i].ID); dErr != nil {
+				return dErr
+			}
+		}
+	}
+	return nil
+}
+
 func pruneMRM(store Store, m MRMSpec) error {
 	if err := pruneRetentionPolicies(store, m.Policies); err != nil {
 		return err
 	}
 	return pruneRetentionTags(store, m.Tags)
+}
+
+func applyIRM(store Store, spec IRMSpec) error {
+	if spec.Settings != nil {
+		s := spec.Settings
+		if err := store.SetIRMSettings(directory.IRMSettings{
+			Enabled:             s.Enabled,
+			ExternalPolicy:      s.ExternalPolicy,
+			EnforceIMAPPOP3JMAP: s.EnforceIMAPPOP3JMAP,
+			WatermarkEnabled:    s.WatermarkEnabled,
+			WatermarkText:       s.WatermarkText,
+			WatermarkOpacity:    s.WatermarkOpacity,
+		}); err != nil {
+			return err
+		}
+	}
+	return applyIRMTemplates(store, spec.Templates)
+}
+
+func applyIRMTemplates(store Store, tpls []IRMTemplateSpec) error {
+	existing, err := store.ListIRMTemplates()
+	if err != nil {
+		return err
+	}
+	byUUID := make(map[string]directory.IRMTemplate, len(existing))
+	for i := range existing {
+		byUUID[strings.ToLower(existing[i].TemplateUUID)] = existing[i]
+	}
+	for i := range tpls {
+		t := tpls[i]
+		row := directory.IRMTemplate{
+			TemplateUUID:              t.TemplateUUID,
+			Name:                      t.Name,
+			Description:               t.Description,
+			EditAllowed:               t.EditAllowed,
+			ReplyAllowed:              t.ReplyAllowed,
+			ReplyAllAllowed:           t.ReplyAllAllowed,
+			ForwardAllowed:            t.ForwardAllowed,
+			ModifyRecipientsAllowed:   t.ModifyRecipientsAllowed,
+			ExtractAllowed:            t.ExtractAllowed,
+			PrintAllowed:              t.PrintAllowed,
+			ExportAllowed:             t.ExportAllowed,
+			ProgrammaticAccessAllowed: t.ProgrammaticAccessAllowed,
+			ContentExpiryDays:         t.ContentExpiryDays,
+			WatermarkEnabled:          t.WatermarkEnabled,
+			WatermarkText:             t.WatermarkText,
+			IsBuiltin:                 t.IsBuiltin,
+			Enabled:                   t.Enabled,
+		}
+		if cur, ok := byUUID[strings.ToLower(t.TemplateUUID)]; ok {
+			row.ID = cur.ID
+			row.IsBuiltin = cur.IsBuiltin
+			if _, uErr := store.UpdateIRMTemplate(row); uErr != nil {
+				return uErr
+			}
+			continue
+		}
+		if _, cErr := store.CreateIRMTemplate(row); cErr != nil {
+			return cErr
+		}
+	}
+	return nil
+}
+
+func pruneIRMTemplates(store Store, desired []IRMTemplateSpec) error {
+	if desired == nil {
+		return nil
+	}
+	keep := indexBy(desired, func(t IRMTemplateSpec) string { return strings.ToLower(t.TemplateUUID) })
+	existing, err := store.ListIRMTemplates()
+	if err != nil {
+		return err
+	}
+	for i := range existing {
+		if existing[i].IsBuiltin {
+			continue
+		}
+		if _, ok := keep[strings.ToLower(existing[i].TemplateUUID)]; !ok {
+			if _, dErr := store.DeleteIRMTemplate(existing[i].ID); dErr != nil {
+				return dErr
+			}
+		}
+	}
+	return nil
 }
 
 func pruneRetentionPolicies(store Store, desired []RetentionPolSpec) error {

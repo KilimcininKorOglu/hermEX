@@ -7,6 +7,7 @@ import (
 
 	"hermex/internal/directory"
 	"hermex/internal/ext"
+	"hermex/internal/irm"
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
 	"hermex/internal/mta"
@@ -322,6 +323,10 @@ func (s *Session) ropSaveChangesMessage(p *ext.Pull, out *ext.Push, handles []ui
 	case kindUploadMessage:
 		s.saveUploadedMessage(out, obj, hindex, ihindex2)
 	case kindMessage:
+		if ec := s.checkMessageIRMAction(obj, irm.ActionEdit); ec != ecSuccess {
+			writeErr(out, ropSaveChangesMessage, hindex, ec)
+			return true
+		}
 		s.saveOpenedMessage(out, obj, hindex, ihindex2)
 	case kindEmbedded:
 		s.saveEmbeddedMessage(out, obj, hindex, ihindex2, handleAt(handles, ihindex2))
@@ -993,6 +998,12 @@ func noRecipientOrError(err error) uint32 {
 	if errors.Is(err, errNoRecipient) {
 		return ecNotFound
 	}
+	if errors.Is(err, irm.ErrIRMProhibited) || errors.Is(err, irm.ErrIRMExpired) || errors.Is(err, irm.ErrIRMExternalBlocked) || errors.Is(err, irm.ErrIRMDisabled) {
+		return ecAccessDenied
+	}
+	if errors.Is(err, irm.ErrIRMInvalidTemplate) {
+		return ecInvalidParam
+	}
 	return ecError
 }
 
@@ -1051,6 +1062,9 @@ func (s *Session) deliverComposedWithMeta(st *objectstore.Store, nm *newMessageS
 	plainTo, richTo, _, voteMeta := s.splitSubmitRecipients(st, msg, nm.recipients)
 	if len(plainTo)+len(richTo) == 0 {
 		return nil, false, meta, errNoRecipient
+	}
+	if irmErr := s.enforceSubmitIRM(st, nm, &msg.Props, plainTo, richTo); irmErr != nil {
+		return nil, false, meta, irmErr
 	}
 	raw, err = exportSubmitted(st, msg, false)
 	if err != nil {

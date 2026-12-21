@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"hermex/internal/irm"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 	"hermex/internal/oxews"
@@ -59,6 +60,9 @@ func (s *Server) exportOneItem(cache *storeCache, sess *session, token string) e
 	}
 	if !s.isOwnMailbox(sess, id.Mailbox) && checkPrivateItemAccess(st, id.Mailbox, sess.user, id.MessageID) != "" {
 		return exportError("ErrorAccessDenied")
+	}
+	if code := s.checkItemActionIRM(st, id.MessageID, nil, sess.user, irm.ActionExport); code != "" {
+		return exportError(code)
 	}
 	raw, err := st.ExportMessageFX(id.MessageID)
 	if err != nil {

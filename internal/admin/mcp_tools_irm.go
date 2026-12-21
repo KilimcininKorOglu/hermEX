@@ -8,7 +8,12 @@ import (
 )
 
 type mcpIRMSettingsIn struct {
-	Enabled bool `json:"enabled"`
+	Enabled             *bool   `json:"enabled,omitempty"`
+	ExternalPolicy      *string `json:"external_policy,omitempty"`
+	EnforceIMAPPOP3JMAP *bool   `json:"enforce_imap_pop3_jmap,omitempty"`
+	WatermarkEnabled    *bool   `json:"watermark_enabled,omitempty"`
+	WatermarkText       *string `json:"watermark_text,omitempty"`
+	WatermarkOpacity    *int    `json:"watermark_opacity,omitempty"`
 }
 
 type mcpIRMTemplateIn struct {
@@ -25,6 +30,8 @@ type mcpIRMTemplateIn struct {
 	ExportAllowed             bool   `json:"export_allowed,omitempty"`
 	ProgrammaticAccessAllowed bool   `json:"programmatic_access_allowed,omitempty"`
 	ContentExpiryDays         int    `json:"content_expiry_days,omitempty"`
+	WatermarkEnabled          *bool  `json:"watermark_enabled,omitempty"`
+	WatermarkText             string `json:"watermark_text,omitempty"`
 	Enabled                   bool   `json:"enabled,omitempty"`
 }
 
@@ -38,7 +45,7 @@ func (s *Server) registerIRMTools(srv *mcp.Server, sess mcpSession) {
 		func(mcpEmptyIn) (string, string, any, error) {
 			return http.MethodGet, "/admin/irm-settings", nil, nil
 		})
-	apiCallTool(s, srv, sess, tierSystemWrite, true, "set_irm_settings", "Enable or disable global ActiveSync IRM templates",
+	apiCallTool(s, srv, sess, tierSystemWrite, true, "set_irm_settings", "Configure global IRM enforcement, external delivery policy, classic-protocol protection, and dynamic watermark settings",
 		func(in mcpIRMSettingsIn) (string, string, any, error) {
 			return http.MethodPut, "/admin/irm-settings", in, nil
 		})

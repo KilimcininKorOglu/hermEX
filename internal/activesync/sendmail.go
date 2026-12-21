@@ -85,12 +85,16 @@ func (s *Server) deliverComposeMail(w http.ResponseWriter, r *http.Request, sess
 		s.composeFail(w, r, sess, "sendmail.source.fail", err, status)
 		return
 	}
+	if irmStatus, irmErr := s.enforceComposeIRM(sess, &cm, src, recipients); irmStatus != 0 {
+		s.composeFail(w, r, sess, "sendmail.irm.denied", irmErr, irmStatus)
+		return
+	}
 
 	// Deliver with Bcc stripped so recipients never see the blind list; the
 	// saved copy keeps the full headers for the sender's record.
 	_, keepOwnCopy, err := mta.SendAndRelay(s.accounts, s.Spool, sess.user, recipients, stripBcc(cm.mime), time.Now())
 	if err != nil {
-		s.composeFail(w, r, sess, "sendmail.delivery.fail", err, statusMailSubmissionFailed)
+		s.composeFail(w, r, sess, "sendmail.delivery.fail", err, statusForIRMError(err))
 		return
 	}
 
@@ -190,8 +194,10 @@ func (s *Server) fileSentCopy(sess *session, cm composeMail, src *replySource) {
 		}
 	}()
 	if cm.saveToSent {
-		if _, err := st.AppendMessage(int64(mapi.PrivateFIDSentItems), cm.mime, time.Now(), objectstore.FlagSeen); err != nil {
+		if info, err := st.AppendMessage(int64(mapi.PrivateFIDSentItems), cm.mime, time.Now(), objectstore.FlagSeen); err != nil {
 			st.LogSwallowedError("activesync.sent-copy", err)
+		} else {
+			s.applyComposedIRMIfNeeded(st, info.ID, cm, sess.user)
 		}
 	}
 	if src != nil {
@@ -364,6 +370,8 @@ type composeMail struct {
 	hasMIME       bool
 	hasSaveInSent bool
 	hasTemplateID bool
+	templateID    string
+	irmExpiresAt  time.Time
 	hasForwardees bool
 	forwardees    []forwardee
 	hasBody       bool
@@ -389,6 +397,7 @@ func extractComposeMail(body []byte) (composeMail, error) {
 		hasSaveInSent: root.Child(wbxml.CMSaveInSentItems) != nil,
 		replaceMime:   root.Child(wbxml.CMReplaceMime) != nil,
 		hasTemplateID: root.Child(wbxml.RMTemplateID) != nil,
+		templateID:    strings.TrimSpace(root.ChildText(wbxml.RMTemplateID)),
 	}
 	extractComposeSource(root, &cm)
 	extractForwardFields(root, &cm)

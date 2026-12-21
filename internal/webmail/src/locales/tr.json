@@ -146,6 +146,21 @@
     "autoScheduledDone": "Oyunuz kaydedildi ve toplantı otomatik planlandı!",
     "voteFailed": "Oy gönderilemedi."
   },
+  "irm": {
+    "composeTitle": "Hak yönetimi (IRM)",
+    "noneOption": "Kısıtlama yok",
+    "protectedTitle": "IRM Korumalı İleti",
+    "expiredTitle": "IRM Lisans Süresi Doldu",
+    "expiredBody": "Bu korumalı iletinin erişim süresi sona erdi.",
+    "expiresAt": "Son geçerlilik:",
+    "badgeOwner": "İçerik sahibi (tam yetki)",
+    "badgeNoForward": "İletme Kapalı",
+    "badgeNoReply": "Yanıtlama Kapalı",
+    "badgeNoReplyAll": "Tümünü Yanıtlama Kapalı",
+    "badgeNoPrint": "Yazdırma Kapalı",
+    "badgeNoCopy": "Kopyalama / Çıkarma Kapalı",
+    "badgeNoExport": "Dışa Aktarma Kapalı"
+  },
   "voting": {
     "composeTitle": "Oylama butonları",
     "clear": "Temizle",

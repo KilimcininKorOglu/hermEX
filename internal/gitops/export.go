@@ -122,14 +122,8 @@ func Export(store Store, sections []string) (Manifest, error) {
 }
 
 func exportCoreSections(store Store, idx exportIndex, sel map[string]bool, m *Manifest) error {
-	if sel["antispam"] {
-		as, found, err := store.GetAntispamSettings()
-		if err != nil {
-			return err
-		}
-		if found {
-			m.Antispam = antispamToSpec(as)
-		}
+	if err := exportAntispamAndIRM(store, sel, m); err != nil {
+		return err
 	}
 	if sel["domains"] {
 		doms, err := exportDomains(store, idx)
@@ -147,6 +141,26 @@ func exportCoreSections(store Store, idx exportIndex, sel map[string]bool, m *Ma
 	}
 	if sel["egress_pools"] {
 		m.EgressPools = exportEgressPools(idx)
+	}
+	return nil
+}
+
+func exportAntispamAndIRM(store Store, sel map[string]bool, m *Manifest) error {
+	if sel["antispam"] {
+		as, found, err := store.GetAntispamSettings()
+		if err != nil {
+			return err
+		}
+		if found {
+			m.Antispam = antispamToSpec(as)
+		}
+	}
+	if sel["irm"] {
+		irmSpec, err := exportIRM(store)
+		if err != nil {
+			return err
+		}
+		m.IRM = irmSpec
 	}
 	return nil
 }
@@ -447,6 +461,9 @@ func presentSections(m Manifest) []string {
 	if m.MRM != nil {
 		out = append(out, "mrm")
 	}
+	if m.IRM != nil {
+		out = append(out, "irm")
+	}
 	if m.RBACRoles != nil {
 		out = append(out, "rbac_roles")
 	}
@@ -457,6 +474,51 @@ func presentSections(m Manifest) []string {
 		out = append(out, "egress_pools")
 	}
 	return out
+}
+
+func exportIRM(store Store) (*IRMSpec, error) {
+	spec := &IRMSpec{Templates: []IRMTemplateSpec{}}
+	st, found, err := store.GetIRMSettings()
+	if err != nil {
+		return nil, err
+	}
+	if found {
+		spec.Settings = &IRMSettingsSpec{
+			Enabled:             st.Enabled,
+			ExternalPolicy:      st.ExternalPolicy,
+			EnforceIMAPPOP3JMAP: st.EnforceIMAPPOP3JMAP,
+			WatermarkEnabled:    st.WatermarkEnabled,
+			WatermarkText:       st.WatermarkText,
+			WatermarkOpacity:    st.WatermarkOpacity,
+		}
+	}
+	tpls, err := store.ListIRMTemplates()
+	if err != nil {
+		return nil, err
+	}
+	for i := range tpls {
+		t := tpls[i]
+		spec.Templates = append(spec.Templates, IRMTemplateSpec{
+			TemplateUUID:              t.TemplateUUID,
+			Name:                      t.Name,
+			Description:               t.Description,
+			EditAllowed:               t.EditAllowed,
+			ReplyAllowed:              t.ReplyAllowed,
+			ReplyAllAllowed:           t.ReplyAllAllowed,
+			ForwardAllowed:            t.ForwardAllowed,
+			ModifyRecipientsAllowed:   t.ModifyRecipientsAllowed,
+			ExtractAllowed:            t.ExtractAllowed,
+			PrintAllowed:              t.PrintAllowed,
+			ExportAllowed:             t.ExportAllowed,
+			ProgrammaticAccessAllowed: t.ProgrammaticAccessAllowed,
+			ContentExpiryDays:         t.ContentExpiryDays,
+			WatermarkEnabled:          t.WatermarkEnabled,
+			WatermarkText:             t.WatermarkText,
+			IsBuiltin:                 t.IsBuiltin,
+			Enabled:                   t.Enabled,
+		})
+	}
+	return spec, nil
 }
 
 func fmtAny(v any) string {

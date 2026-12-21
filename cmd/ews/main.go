@@ -79,6 +79,7 @@ func main() {
 	notify.EnableProducer(cfg.NotifyURL, cfg.NotifySecret, logger)
 
 	srv := ews.NewServer(dir, dir, cfg.Hostname)
+	srv.IRM = dir
 	srv.Logger = logger
 	// Failed-login throttle: an account that piles up failed logins is locked
 	// out for the window the operator configured, so a client cannot guess

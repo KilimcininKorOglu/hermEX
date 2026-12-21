@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"hermex/internal/irm"
 	"hermex/internal/kql"
 	"hermex/internal/mapi"
 	"hermex/internal/mime"
@@ -560,13 +561,13 @@ func (s *Server) handleGetItem(w http.ResponseWriter, inner []byte, sess *sessio
 			msgs = append(msgs, itemError(code))
 			continue
 		}
-		msgs = append(msgs, getOneItem(cache, sess, token, fields, req.Shape))
+		msgs = append(msgs, s.getOneItem(cache, sess, token, fields, req.Shape))
 	}
 	writeResponse(w, getItemResponse{Messages: msgs})
 }
 
 // getOneItem renders one requested item in the shape its class calls for.
-func getOneItem(cache *storeCache, sess *session, itemID string, fields []extField, shape itemShape) itemResponseMessage {
+func (s *Server) getOneItem(cache *storeCache, sess *session, itemID string, fields []extField, shape itemShape) itemResponseMessage {
 	id, err := oxews.DecodeAnyItemID(itemID)
 	if err != nil {
 		return itemError("ErrorInvalidRequest")
@@ -601,10 +602,11 @@ func getOneItem(cache *storeCache, sess *session, itemID string, fields []extFie
 	if shape.wantsHeaders() {
 		hdrs = oxews.MessageHeaders(msg.Props)
 	}
-	return mailItem(st, id, itemID, key, msg, hasAttach, mailExtras{
-		ext:     readExtended(st, id.MessageID, fields),
-		headers: hdrs,
-		mime:    shape.wantsMimeContent(),
+	return s.mailItem(st, sess.user, id, itemID, key, msg, hasAttach, mailExtras{
+		ext:       readExtended(st, id.MessageID, fields),
+		headers:   hdrs,
+		mime:      shape.wantsMimeContent(),
+		rmLicense: s.wantsRMLicense(shape),
 	})
 }
 
@@ -652,26 +654,44 @@ func objectItem(st *objectstore.Store, id oxews.ItemID, itemID, key string,
 // mailExtras are the shape-requested parts of a mail item: its extended
 // properties and, when asked for, its internet message headers or MimeContent.
 type mailExtras struct {
-	ext     []oxews.ExtendedProperty
-	headers *oxews.HeaderList
-	mime    bool
+	ext       []oxews.ExtendedProperty
+	headers   *oxews.HeaderList
+	mime      bool
+	rmLicense bool
 }
 
 // mailItem renders a stored mail item: an ordinary message as <t:Message>, and a
 // delivered invitation as <t:MeetingRequest>, so a client can tell the invitation
 // from ordinary mail and offer Accept / Tentative / Decline.
-func mailItem(st *objectstore.Store, id oxews.ItemID, itemID, changeKey string,
+func (s *Server) mailItem(st *objectstore.Store, viewer string, id oxews.ItemID, itemID, changeKey string,
 	msg *oxcmail.Message, hasAttach bool, extra mailExtras) itemResponseMessage {
 	info, err := st.MessageByUID(id.FolderID, id.UID)
 	if err != nil && !errors.Is(err, objectstore.ErrNotFound) {
 		st.LogSwallowedError("ews.message_by_uid", err)
 	}
-	body, bodyType := "", "Text"
-	var raw []byte
-	if got, err := st.GetMessageRaw(id.FolderID, id.UID); err == nil {
-		raw = got
-		body, bodyType = bodyFromRaw(raw)
+	raw, body, bodyType := loadMailBody(st, id)
+	lic, hasIRM := s.resolveItemIRM(st, id.MessageID, raw, viewer)
+	if extra.mime && hasIRM && irm.CheckAction(lic, irm.ActionExport) != nil {
+		return itemError("ErrorAccessDenied")
 	}
+	meta := buildMailItemMeta(st, id, itemID, changeKey, msg, info, hasAttach, body, bodyType)
+	var mc *oxews.MimeContent
+	if extra.mime && len(raw) > 0 {
+		mc = &oxews.MimeContent{CharacterSet: "UTF-8", Content: base64.StdEncoding.EncodeToString(raw)}
+	}
+	return s.wrapMailItemResponse(st, msg, meta, extra, mc, lic, hasIRM)
+}
+
+func loadMailBody(st *objectstore.Store, id oxews.ItemID) ([]byte, string, string) {
+	got, err := st.GetMessageRaw(id.FolderID, id.UID)
+	if err != nil {
+		return nil, "", "Text"
+	}
+	body, bodyType := bodyFromRaw(got)
+	return got, body, bodyType
+}
+
+func buildMailItemMeta(st *objectstore.Store, id oxews.ItemID, itemID, changeKey string, msg *oxcmail.Message, info objectstore.MessageInfo, hasAttach bool, body, bodyType string) oxews.ItemMeta {
 	meta := oxews.ItemMeta{
 		ItemID:         itemID,
 		FolderID:       id.FolderID,
@@ -688,13 +708,10 @@ func mailItem(st *objectstore.Store, id oxews.ItemID, itemID, changeKey string,
 	}
 	populateMailItemMeta(st, id, msg, &meta)
 	populateItemRetentionMeta(st, id.MessageID, &meta)
-	var mc *oxews.MimeContent
-	if extra.mime && len(raw) > 0 {
-		mc = &oxews.MimeContent{
-			CharacterSet: "UTF-8",
-			Content:      base64.StdEncoding.EncodeToString(raw),
-		}
-	}
+	return meta
+}
+
+func (s *Server) wrapMailItemResponse(st *objectstore.Store, msg *oxcmail.Message, meta oxews.ItemMeta, extra mailExtras, mc *oxews.MimeContent, lic irm.License, hasIRM bool) itemResponseMessage {
 	if meta.ItemClass == oxews.MeetingRequestClass {
 		mr := oxews.BuildMeetingRequest(msg, meta, meetingMeta(st, msg))
 		mr.ExtendedProperties = extra.ext
@@ -706,6 +723,9 @@ func mailItem(st *objectstore.Store, id oxews.ItemID, itemID, changeKey string,
 	m.ExtendedProperties = extra.ext
 	m.InternetMessageHeaders = extra.headers
 	m.MimeContent = mc
+	if extra.rmLicense && hasIRM {
+		m.RightsManagementLicense = toEWSLicenseData(lic)
+	}
 	return itemFound(&itemsWrap{Messages: []oxews.Message{m}})
 }
 
@@ -729,13 +749,13 @@ func (s *Server) handleGetAttachment(w http.ResponseWriter, inner []byte, sess *
 	includeMime := req.Shape != nil && req.Shape.IncludeMimeContent
 	var msgs []getAttachmentResponseMessage
 	for _, ref := range req.AttachmentIDs.IDs {
-		msgs = append(msgs, getOneAttachment(cache, sess, ref.ID, includeMime))
+		msgs = append(msgs, s.getOneAttachment(cache, sess, ref.ID, includeMime))
 	}
 	writeResponse(w, getAttachmentResponse{Messages: msgs})
 }
 
 // getOneAttachment resolves one attachment id to its content.
-func getOneAttachment(cache *storeCache, sess *session, attachmentID string, includeMime bool) getAttachmentResponseMessage {
+func (s *Server) getOneAttachment(cache *storeCache, sess *session, attachmentID string, includeMime bool) getAttachmentResponseMessage {
 	folderID, mid, idx, mailbox, err := oxews.DecodeAttachmentID(attachmentID)
 	if err != nil {
 		return getAttachmentError("ErrorInvalidRequest")
@@ -756,9 +776,16 @@ func getOneAttachment(cache *storeCache, sess *session, attachmentID string, inc
 			return getAttachmentError(code)
 		}
 	}
+	return s.renderOneAttachment(st, sess.user, folderID, mid, idx, mailbox, includeMime)
+}
+
+func (s *Server) renderOneAttachment(st *objectstore.Store, viewer string, folderID, mid int64, idx int, mailbox string, includeMime bool) getAttachmentResponseMessage {
 	msg, err := st.OpenMessage(mid)
 	if err != nil || idx < 0 || idx >= len(msg.Attachments) {
 		return getAttachmentError("ErrorItemNotFound")
+	}
+	if code := s.checkItemActionIRM(st, mid, nil, viewer, irm.ActionExtract); code != "" {
+		return getAttachmentError(code)
 	}
 	att := msg.Attachments[idx]
 	if oxews.IsEmbeddedAttachment(att) {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"hermex/internal/directory"
+	"hermex/internal/irm"
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
 	"hermex/internal/mta"
@@ -53,6 +54,9 @@ type sendRequest struct {
 	DLPOverrideReason      string           `json:"dlpOverrideReason"`
 	VotingOptions          []string         `json:"votingOptions,omitempty"`
 	VotingSendBehavior     string           `json:"votingSendBehavior,omitempty"`
+	IRMTemplateID          string           `json:"irmTemplateId,omitempty"`
+	SourceMessageID        string           `json:"sourceMessageId,omitempty"`
+	ResponseAction         string           `json:"responseAction,omitempty"`
 }
 
 // badAttachmentError reports an attachment whose body could not be decoded. It is
@@ -114,13 +118,7 @@ func (s *Server) handleMailSend(w http.ResponseWriter, r *http.Request) {
 		s.sendVotingMail(w, c, representing, sender, recipients, req)
 		return
 	}
-	raw, err := s.buildOutgoing(representing, sender, req)
-	if err != nil {
-		writeBuildError(w, err, "could not build the message")
-		return
-	}
-
-	raw, ok = s.signOutgoing(w, c, raw, recipients, req)
+	raw, ok := s.prepareOutgoingMail(w, c, representing, sender, recipients, req)
 	if !ok {
 		return
 	}
@@ -140,6 +138,19 @@ func (s *Server) handleMailSend(w http.ResponseWriter, r *http.Request) {
 
 	afterSend(c, raw, req.DraftID, "mail", keepOwnCopy)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) prepareOutgoingMail(w http.ResponseWriter, c sessionClaims, representing, sender string, recipients []string, req sendRequest) ([]byte, bool) {
+	raw, err := s.buildOutgoing(representing, sender, req)
+	if err != nil {
+		writeBuildError(w, err, "could not build the message")
+		return nil, false
+	}
+	raw, ok := s.signOutgoing(w, c, raw, recipients, req)
+	if !ok {
+		return nil, false
+	}
+	return s.enforceWebmailSendIRM(w, c, recipients, raw, req)
 }
 
 func (s *Server) tryDeferOrUndoSend(w http.ResponseWriter, c sessionClaims, representing string, recipients []string, raw []byte, req sendRequest) bool {
@@ -354,6 +365,10 @@ func writeSendDeliveryError(w http.ResponseWriter, label, user string, err error
 	}
 	if trErr, ok := errors.AsType[*mta.TransportRuleRejectedError](err); ok {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": trErr.Error()})
+		return
+	}
+	if errors.Is(err, irm.ErrIRMExternalBlocked) || errors.Is(err, irm.ErrIRMProhibited) || errors.Is(err, irm.ErrIRMExpired) || errors.Is(err, irm.ErrIRMDisabled) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
 		return
 	}
 	logError(label, err, logging.Fields{"user": user})

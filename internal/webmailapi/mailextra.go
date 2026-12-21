@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"hermex/internal/irm"
 	"hermex/internal/logging"
 	"hermex/internal/mapi"
 	"hermex/internal/mime"
@@ -149,6 +150,9 @@ func (s *Server) handleAttachment(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
+	if !s.checkMessageIRMForHTTP(w, r, st, fid, uid, raw, irm.ActionExtract) {
+		return
+	}
 	found := nthAttachment(mime.ParseStructure(raw), index)
 	if found == nil {
 		http.Error(w, "attachment not found", http.StatusNotFound)
@@ -215,6 +219,9 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 	raw, err := st.GetMessageRaw(fid, uid)
 	if err != nil {
 		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	if !s.checkMessageIRMForHTTP(w, r, st, fid, uid, raw, irm.ActionExport) {
 		return
 	}
 	w.Header().Set("Content-Type", "message/rfc822")
@@ -365,6 +372,9 @@ func (s *Server) handleSource(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
+	if !s.checkMessageIRMForHTTP(w, r, st, fid, uid, raw, irm.ActionExport) {
+		return
+	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	// #nosec G705 -- the daemon stamps X-Content-Type-Options: nosniff and the Content-Type is set explicitly, so the bytes are never interpreted as a document
 	writeBody(w, raw)
@@ -382,6 +392,9 @@ func (s *Server) handleHeaders(w http.ResponseWriter, r *http.Request) {
 	raw, err := st.GetMessageRaw(fid, uid)
 	if err != nil {
 		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	if !s.checkMessageIRMForHTTP(w, r, st, fid, uid, raw, irm.ActionExport) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -419,6 +432,9 @@ func (s *Server) handleAttachmentsZip(w http.ResponseWriter, r *http.Request) {
 	raw, err := st.GetMessageRaw(fid, uid)
 	if err != nil {
 		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	if !s.checkMessageIRMForHTTP(w, r, st, fid, uid, raw, irm.ActionExtract) {
 		return
 	}
 	parts := attachmentParts(mime.ParseStructure(raw))

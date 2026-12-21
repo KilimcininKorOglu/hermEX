@@ -106,6 +106,7 @@ var cliSeedSQL = map[string]string{
 	"servers":             `INSERT IGNORE INTO servers (id, name, hostname, enabled, is_default, weight, notes, updated_at) VALUES (0, 'primary', 'localhost', 1, 1, 100, 'Default local pod', UNIX_TIMESTAMP())`,
 	"moderation_settings": `INSERT IGNORE INTO moderation_settings (id, default_expire_hours, updated_at) VALUES (1, 48, 0)`,
 	"audit_settings":      `INSERT IGNORE INTO audit_settings (id) VALUES (1)`,
+	"irm_templates":       `INSERT IGNORE INTO irm_templates (template_uuid, name, description, edit_allowed, reply_allowed, reply_all_allowed, forward_allowed, modify_recipients_allowed, extract_allowed, print_allowed, export_allowed, programmatic_access_allowed, content_expiry_days, watermark_enabled, watermark_text, is_builtin, enabled, created_at, updated_at) VALUES ('00000000-0000-0000-0000-000000000000', 'Do Not Forward', 'Recipients cannot forward, print, copy, or export this message.', 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, '', 1, 1, 0, 0)`,
 }
 
 var cliSchemaOnce sync.Once
@@ -720,23 +721,33 @@ func requireCLICmd(t *testing.T, name string) command {
 
 func verifyCLIIRMCommands(t *testing.T, env *cliTestEnv) {
 	t.Helper()
-	env.capture(requireCLICmd(t, "set-irm-settings").run, "set-irm-settings", "--enabled=true")
+	env.capture(requireCLICmd(t, "set-irm-settings").run, "set-irm-settings", "--enabled=true", "--external-policy=block_external", "--watermark-opacity=25")
 	cfg, found, err := env.dir.GetIRMSettings()
-	if err != nil || !found || !cfg.Enabled {
+	if err != nil || !found || !cfg.Enabled || cfg.ExternalPolicy != directory.IRMExternalBlock || cfg.WatermarkOpacity != 25 {
 		t.Fatalf("set-irm-settings = (%+v, %t, %v)", cfg, found, err)
 	}
 
-	out := env.capture(requireCLICmd(t, "create-irm-template").run, "create-irm-template", "--name=CLIIRM", "--description=CLI desc", "--print=false")
+	out := env.capture(requireCLICmd(t, "create-irm-template").run, "create-irm-template", "--name=CLIIRM", "--description=CLI desc", "--print=false", "--watermark-text={email}")
 	assertContainsAll(t, "create-irm-template", out, "CLIIRM")
 
 	listOut := env.capture(requireCLICmd(t, "list-irm-templates").run, "list-irm-templates")
-	assertContainsAll(t, "list-irm-templates", listOut, "CLIIRM")
+	assertContainsAll(t, "list-irm-templates", listOut, "CLIIRM", "Do Not Forward")
 
 	tpls, err := env.dir.ListIRMTemplates()
-	if err != nil || len(tpls) == 0 {
-		t.Fatalf("ListIRMTemplates = (%d, %v)", len(tpls), err)
+	if err != nil {
+		t.Fatalf("ListIRMTemplates err=%v", err)
 	}
-	idStr := strconv.FormatInt(tpls[0].ID, 10)
+	var targetID int64
+	for i := range tpls {
+		if tpls[i].Name == "CLIIRM" {
+			targetID = tpls[i].ID
+			break
+		}
+	}
+	if targetID == 0 {
+		t.Fatalf("CLIIRM template not found in %+v", tpls)
+	}
+	idStr := strconv.FormatInt(targetID, 10)
 	updOut := env.capture(requireCLICmd(t, "update-irm-template").run, "update-irm-template", idStr, "--print=true")
 	assertContainsAll(t, "update-irm-template", updOut, `"print_allowed": true`)
 

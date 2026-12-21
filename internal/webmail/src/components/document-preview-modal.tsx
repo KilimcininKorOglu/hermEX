@@ -22,6 +22,7 @@ import {
 import { useI18n } from "@/hooks/useI18n"
 import api from "@/utils/api"
 import type { DocumentPreviewOnlyOffice, DocumentPreviewResult } from "@/utils/api"
+import { IrmWatermarkOverlay } from "@/components/irm-watermark"
 
 export interface PreviewableAttachmentRef {
   messageId: string
@@ -303,7 +304,7 @@ function PreviewActionBar({
           {useOnlyOffice ? t("docPreview.sandboxView") : t("docPreview.onlyofficeView")}
         </Button>
       )}
-      {result?.kind === "code" && result.plainText && (
+      {result?.kind === "code" && result.plainText && (!result.irm?.protected || result.irm.isOwner || result.irm.extractAllowed) && (
         <Button type="button" variant="outline" size="sm" onClick={() => void handleCopyCode()}>
           <Copy className="mr-1.5 h-3.5 w-3.5" />
           {t("docPreview.copyCode")}
@@ -321,15 +322,17 @@ function PreviewActionBar({
           {t("docPreview.importContacts")}
         </Button>
       )}
-      <Button
-        type="button"
-        variant="default"
-        size="sm"
-        onClick={() => void api.downloadAttachment(item.messageId, item.index, item.filename)}
-      >
-        <Download className="mr-1.5 h-3.5 w-3.5" />
-        {t("docPreview.download")}
-      </Button>
+      {(!result?.irm?.protected || result.irm.isOwner || result.irm.extractAllowed || result.irm.exportAllowed) && (
+        <Button
+          type="button"
+          variant="default"
+          size="sm"
+          onClick={() => void api.downloadAttachment(item.messageId, item.index, item.filename)}
+        >
+          <Download className="mr-1.5 h-3.5 w-3.5" />
+          {t("docPreview.download")}
+        </Button>
+      )}
     </div>
   )
 }
@@ -427,13 +430,24 @@ export function DocumentPreviewModal({
             <p className="text-sm text-destructive">{error}</p>
           </div>
         ) : item && result ? (
-          <PreviewBody
-            item={item}
-            result={result}
-            pdfTextMode={pdfTextMode}
-            useOnlyOffice={useOnlyOffice}
-            onOnlyOfficeFallback={handleOnlyOfficeFallback}
-          />
+          <div
+            className={
+              result.irm?.protected && !result.irm.isOwner
+                ? `relative overflow-hidden rounded${!result.irm.extractAllowed ? " select-none" : ""}${!result.irm.printAllowed ? " print:hidden" : ""}`
+                : "relative overflow-hidden rounded"
+            }
+            onCopy={result.irm?.protected && !result.irm.isOwner && !result.irm.extractAllowed ? (e) => e.preventDefault() : undefined}
+            onContextMenu={result.irm?.protected && !result.irm.isOwner && !result.irm.extractAllowed ? (e) => e.preventDefault() : undefined}
+          >
+            <PreviewBody
+              item={item}
+              result={result}
+              pdfTextMode={pdfTextMode}
+              useOnlyOffice={useOnlyOffice}
+              onOnlyOfficeFallback={handleOnlyOfficeFallback}
+            />
+            <IrmWatermarkOverlay irm={result.irm} />
+          </div>
         ) : null}
       </DialogContent>
     </Dialog>

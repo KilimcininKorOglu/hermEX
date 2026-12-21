@@ -19,9 +19,9 @@ var irmCommands = []command{
 	},
 	{
 		name:    "set-irm-settings",
-		args:    "--enabled=true|false",
-		note:    "enable or disable EAS IRM templates globally",
-		minArgs: 2, maxArgs: 2,
+		args:    "[--enabled=true|false] [--external-policy=allow_with_headers|block_external] [--enforce-imap-pop3-jmap=true|false] [--watermark-enabled=true|false] [--watermark-text=...] [--watermark-opacity=5..50]",
+		note:    "configure global IRM enforcement, external policy, classic-protocol protection, and dynamic watermark settings",
+		minArgs: 1, maxArgs: 7,
 		run: runSetIRMSettings,
 	},
 	{
@@ -34,7 +34,7 @@ var irmCommands = []command{
 	{
 		name:    "create-irm-template",
 		args:    "--name=<name> [options]...",
-		note:    "create an IRM template (--description=, --uuid=, --expiry-days=, --reply=, --forward=, --print=, --export=, --extract=, --edit=, --modify-recipients=, --programmatic=, --enabled=)",
+		note:    "create an IRM template (--description=, --uuid=, --expiry-days=, --reply=, --reply-all=, --forward=, --print=, --export=, --extract=, --edit=, --modify-recipients=, --programmatic=, --watermark-enabled=, --watermark-text=, --enabled=)",
 		minArgs: 2, maxArgs: 0,
 		run: runCreateIRMTemplate,
 	},
@@ -64,24 +64,70 @@ func runShowIRMSettings(c *cmdContext) {
 		log.Fatalf("hermex-admin: show-irm-settings: %v", err)
 	}
 	if !found {
-		cfg = directory.IRMSettings{Enabled: false}
+		cfg = directory.DefaultIRMSettings()
 	}
 	printJSONCLI("show-irm-settings", cfg)
 }
 
 func runSetIRMSettings(c *cmdContext) {
-	val, ok := strings.CutPrefix(c.args[1], "--enabled=")
-	if !ok {
-		log.Fatalf("hermex-admin: set-irm-settings: expected --enabled=true|false")
-	}
-	enabled, err := strconv.ParseBool(strings.TrimSpace(val))
+	cfg, found, err := c.dir.GetIRMSettings()
 	if err != nil {
-		log.Fatalf("hermex-admin: set-irm-settings: invalid boolean %q", val)
-	}
-	if err := c.dir.SetIRMSettings(directory.IRMSettings{Enabled: enabled}); err != nil {
 		log.Fatalf("hermex-admin: set-irm-settings: %v", err)
 	}
-	outf("IRM enabled=%v\n", enabled)
+	if !found {
+		cfg = directory.DefaultIRMSettings()
+	}
+	for _, arg := range c.args[1:] {
+		if err := parseIRMSettingFlagCLI(arg, &cfg); err != nil {
+			log.Fatalf("hermex-admin: set-irm-settings: %v", err)
+		}
+	}
+	if err := c.dir.SetIRMSettings(cfg); err != nil {
+		log.Fatalf("hermex-admin: set-irm-settings: %v", err)
+	}
+	printJSONCLI("set-irm-settings", cfg)
+}
+
+func parseIRMSettingFlagCLI(arg string, cfg *directory.IRMSettings) error {
+	if val, ok := strings.CutPrefix(arg, "--external-policy="); ok {
+		cfg.ExternalPolicy = strings.TrimSpace(val)
+		return nil
+	}
+	if val, ok := strings.CutPrefix(arg, "--watermark-text="); ok {
+		cfg.WatermarkText = val
+		return nil
+	}
+	if val, ok := strings.CutPrefix(arg, "--watermark-opacity="); ok {
+		n, err := strconv.Atoi(strings.TrimSpace(val))
+		if err != nil {
+			return fmt.Errorf("invalid watermark-opacity %q", val)
+		}
+		cfg.WatermarkOpacity = n
+		return nil
+	}
+	return parseIRMSettingBoolFlagCLI(arg, cfg)
+}
+
+func parseIRMSettingBoolFlagCLI(arg string, cfg *directory.IRMSettings) error {
+	specs := []struct {
+		prefix string
+		dst    *bool
+	}{
+		{"--enabled=", &cfg.Enabled},
+		{"--enforce-imap-pop3-jmap=", &cfg.EnforceIMAPPOP3JMAP},
+		{"--watermark-enabled=", &cfg.WatermarkEnabled},
+	}
+	for _, sp := range specs {
+		if val, ok := strings.CutPrefix(arg, sp.prefix); ok {
+			b, err := strconv.ParseBool(strings.TrimSpace(val))
+			if err != nil {
+				return fmt.Errorf("invalid boolean for %s: %q", sp.prefix, val)
+			}
+			*sp.dst = b
+			return nil
+		}
+	}
+	return fmt.Errorf("unknown option %q", arg)
 }
 
 func runListIRMTemplates(c *cmdContext) {
@@ -97,9 +143,10 @@ func runListIRMTemplates(c *cmdContext) {
 
 func runCreateIRMTemplate(c *cmdContext) {
 	tpl := directory.IRMTemplate{
-		ReplyAllowed:    true,
-		ReplyAllAllowed: true,
-		Enabled:         true,
+		ReplyAllowed:     true,
+		ReplyAllAllowed:  true,
+		WatermarkEnabled: true,
+		Enabled:          true,
 	}
 	for _, arg := range c.args[1:] {
 		if err := parseIRMTemplateFlagCLI(arg, &tpl); err != nil {
@@ -183,6 +230,7 @@ func parseIRMTemplateFlagCLI(arg string, tpl *directory.IRMTemplate) error {
 		{"--name=", &tpl.Name},
 		{"--description=", &tpl.Description},
 		{"--uuid=", &tpl.TemplateUUID},
+		{"--watermark-text=", &tpl.WatermarkText},
 	}
 	for _, sp := range strSpecs {
 		if val, ok := strings.CutPrefix(arg, sp.prefix); ok {
@@ -207,6 +255,7 @@ func parseIRMTemplateBoolFlagCLI(arg string, tpl *directory.IRMTemplate) error {
 		{"--print=", &tpl.PrintAllowed},
 		{"--export=", &tpl.ExportAllowed},
 		{"--programmatic=", &tpl.ProgrammaticAccessAllowed},
+		{"--watermark-enabled=", &tpl.WatermarkEnabled},
 		{"--enabled=", &tpl.Enabled},
 	}
 	for _, sp := range boolSpecs {

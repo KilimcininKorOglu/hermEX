@@ -53,7 +53,7 @@ import {
 } from "@/components/ui/dialog"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
-import api, { SenderIdentity, DiagnosticEntry, Contact as ContactType, MailAttachment, SignatureEntry, TemplateEntry, Mail as MailMessage, CalendarEvent, Task, Note, type CentralSignaturePreview, type DLPCheckResult, type SendMailResponse } from "@/utils/api"
+import api, { SenderIdentity, DiagnosticEntry, Contact as ContactType, MailAttachment, SignatureEntry, TemplateEntry, Mail as MailMessage, CalendarEvent, Task, Note, type CentralSignaturePreview, type DLPCheckResult, type IRMTemplateItem, type SendMailResponse } from "@/utils/api"
 import { MailTipsBanner, useMailTips } from "@/components/mail-tips-banner"
 import { sanitizeHTML } from "@/utils/sanitize"
 import { canProceedWithDLP, needsDLPPrompt, summarizeDLPMatches } from "@/utils/dlpCheck"
@@ -679,6 +679,16 @@ function useMailOptions() {
   const [deliveryReceipt, setDeliveryReceipt] = useState(false)
   const [votingOptions, setVotingOptions] = useState<string[]>([])
   const [votingSendBehavior, setVotingSendBehavior] = useState<"auto" | "prompt">("prompt")
+  const [irmTemplateId, setIrmTemplateId] = useState("")
+  const [irmTemplates, setIrmTemplates] = useState<IRMTemplateItem[]>([])
+  const [irmEnabled, setIrmEnabled] = useState(false)
+  const [searchParams] = useSearchParams()
+  const sourceMessageId = searchParams.get("sourceMessageId") ?? undefined
+  const rawRespAction = searchParams.get("responseAction")
+  const responseAction: "reply" | "reply_all" | "forward" | undefined =
+    rawRespAction === "reply" || rawRespAction === "reply_all" || rawRespAction === "forward"
+      ? rawRespAction
+      : undefined
   const [sign, setSign] = useState(false)
   const [encrypt, setEncrypt] = useState(false)
   const [protocol, setProtocol] = useState<"smime" | "openpgp">("smime")
@@ -691,12 +701,15 @@ function useMailOptions() {
     void Promise.all([
       api.getSMIMECertificate().catch(() => ({ hasKeys: false as const })),
       api.getOpenPGPKey().catch(() => ({ hasKeys: false as const })),
-    ]).then(([sm, pgp]) => {
+      api.getIRMTemplates().catch(() => ({ enabled: false, watermarkEnabled: false, templates: [] })),
+    ]).then(([sm, pgp, irmResp]) => {
       if (!alive) return
       const s = !("hasKeys" in sm)
       const p = !("hasKeys" in pgp)
       setHasSmime(s)
       setHasOpenPGP(p)
+      setIrmEnabled(irmResp.enabled)
+      setIrmTemplates(irmResp.templates)
       if (p && !s) setProtocol("openpgp")
     })
     return () => {
@@ -708,6 +721,8 @@ function useMailOptions() {
     open, setOpen, importance, setImportance, sensitivity, setSensitivity,
     readReceipt, setReadReceipt, deliveryReceipt, setDeliveryReceipt,
     votingOptions, setVotingOptions, votingSendBehavior, setVotingSendBehavior,
+    irmTemplateId, setIrmTemplateId, irmTemplates, irmEnabled,
+    sourceMessageId, responseAction,
     sign, setSign, encrypt, setEncrypt,
     protocol, setProtocol, attachPublicKey, setAttachPublicKey,
     hasSmime, hasOpenPGP,
@@ -854,6 +869,9 @@ async function sendPayload(s: ComposeState, senderEmail: string, sendAt: string 
     sensitivity: o.sensitivity !== "normal" ? o.sensitivity : undefined,
     votingOptions: o.votingOptions.length >= 2 ? o.votingOptions : undefined,
     votingSendBehavior: o.votingOptions.length >= 2 ? o.votingSendBehavior : undefined,
+    irmTemplateId: o.irmTemplateId || undefined,
+    sourceMessageId: o.sourceMessageId,
+    responseAction: o.responseAction,
     sendAt,
     is_html: s.richTextMode,
     draftId,
@@ -2196,6 +2214,24 @@ function MailOptionsDialog({ options }: { options: MailOptions }) {
               {t("compose.requestDeliveryReceipt")}
             </label>
           </div>
+          {options.irmEnabled && options.irmTemplates.length > 0 && (
+            <div>
+              <p className="mb-2 text-sm font-medium">{t("irm.composeTitle")}</p>
+              <select
+                value={options.irmTemplateId}
+                onChange={(e) => options.setIrmTemplateId(e.target.value)}
+                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                aria-label={t("irm.composeTitle")}
+              >
+                <option value="">{t("irm.noneOption")}</option>
+                {options.irmTemplates.map((tpl) => (
+                  <option key={tpl.templateId} value={tpl.templateId}>
+                    {tpl.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <VotingButtonsPicker
             options={options.votingOptions}
             onChangeOptions={options.setVotingOptions}

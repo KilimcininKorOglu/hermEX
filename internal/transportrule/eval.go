@@ -38,6 +38,7 @@ type DeliveryItem struct {
 	AddHeaders    []directory.HeaderOp
 	Disclaimers   []directory.AppliedDisclaimer
 	MTPriority    *int
+	IRMTemplateID string
 }
 
 // BlockedItem describes a recipient rejected by a block rule.
@@ -193,6 +194,7 @@ type recipientState struct {
 	headers       []directory.HeaderOp
 	disclaimers   []directory.AppliedDisclaimer
 	mtPriority    *int
+	irmTemplateID string
 	bccs          []string
 	blocked       *BlockedItem
 	dropped       *DroppedItem
@@ -251,6 +253,9 @@ func applyRuleToState(r directory.TransportRule, st *recipientState) {
 		p := *r.Actions.SetMTPriority
 		st.mtPriority = &p
 	}
+	if tplID := strings.TrimSpace(r.Actions.ApplyIRMTemplate); tplID != "" {
+		st.irmTemplateID = tplID
+	}
 	st.bccs = append(st.bccs, r.Actions.BccTo...)
 	if len(r.Actions.RedirectTo) > 0 {
 		st.activeTarget = r.Actions.RedirectTo[0]
@@ -298,6 +303,7 @@ func (c *evalCtx) appendExtraTargets(st *recipientState, res *EvalResult) {
 			AddHeaders:    cloneHeaderOps(st.headers),
 			Disclaimers:   cloneDisclaimers(st.disclaimers),
 			MTPriority:    cloneIntPtr(st.mtPriority),
+			IRMTemplateID: st.irmTemplateID,
 		})
 	}
 }
@@ -333,6 +339,7 @@ func (c *evalCtx) finalizePrimaryRecipient(st *recipientState, rcptDom domainMet
 				AddHeaders:    cloneHeaderOps(st.headers),
 				Disclaimers:   cloneDisclaimers(st.disclaimers),
 				MTPriority:    cloneIntPtr(st.mtPriority),
+				IRMTemplateID: st.irmTemplateID,
 			})
 		}
 	default:
@@ -342,6 +349,7 @@ func (c *evalCtx) finalizePrimaryRecipient(st *recipientState, rcptDom domainMet
 			AddHeaders:    cloneHeaderOps(st.headers),
 			Disclaimers:   cloneDisclaimers(st.disclaimers),
 			MTPriority:    cloneIntPtr(st.mtPriority),
+			IRMTemplateID: st.irmTemplateID,
 		})
 	}
 }

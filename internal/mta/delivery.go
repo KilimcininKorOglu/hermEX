@@ -1581,6 +1581,10 @@ func deliverAndRelayWithDLP(accounts directory.Accounts, spool *relay.Spool, fro
 	if err := checkSubmissionPolicy(accounts, spool, from, recipients, raw); err != nil {
 		return deliverResult{unresolved: recipients}, err
 	}
+	raw, irmErr := applySubmissionIRM(accounts, from, recipients, raw, received)
+	if irmErr != nil {
+		return deliverResult{unresolved: recipients}, irmErr
+	}
 	traceIDs := traceSubmissionStart(accounts, from, recipients, raw, "", received)
 	if avDec, virusInfo := scanMessageLabelledWithTrace(accounts, avSubmission, from, recipients, raw, received, "", traceIDs); avDec == avHandled && virusInfo.Tested {
 		return deliverResult{}, ErrVirusBlocked
