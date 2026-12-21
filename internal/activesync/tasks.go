@@ -1,6 +1,7 @@
 package activesync
 
 import (
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -11,6 +12,8 @@ import (
 	"hermex/internal/oxtask"
 	"hermex/internal/wbxml"
 )
+
+var errInvalidTaskRecurrence = errors.New("invalid task recurrence")
 
 // MS-ASTASK: a stored IPM.Task maps to and from the AirSync Tasks class through the
 // shared oxtask model, so a task is the same object across webmail, ActiveSync, EWS,
@@ -44,6 +47,12 @@ func taskAppData(st *objectstore.Store, objectID int64) (*wbxml.Node, error) {
 	}
 	if rec, ok := taskRecurrence(t); ok {
 		data.Children = append(data.Children, rec)
+	}
+	if !t.OrdinalDate.IsZero() {
+		data.Children = append(data.Children, wbxml.Str(wbxml.TKOrdinalDate, t.OrdinalDate.UTC().Format(easContactDate)))
+	}
+	if t.SubOrdinalDate != "" {
+		data.Children = append(data.Children, wbxml.Str(wbxml.TKSubOrdinalDate, t.SubOrdinalDate))
 	}
 	return data, nil
 }
@@ -105,15 +114,15 @@ func taskRecurrence(t oxtask.Task) (*wbxml.Node, bool) {
 	}
 	typ, dayOfWeek := recurrenceType(rec)
 	n := wbxml.Elem(wbxml.TKRecurrence, wbxml.Str(wbxml.TKRecurType, strconv.Itoa(typ)))
-	// RecurStart is the first instance; the task's own start is the series anchor.
-	if !t.Start.IsZero() {
-		n.Children = append(n.Children, wbxml.Str(wbxml.TKRecurStart, t.Start.UTC().Format(easContactDate)))
+	// RecurStart is the first instance; fall back to the task's own start.
+	anchor := t.RecurStart
+	if anchor.IsZero() {
+		anchor = t.Start
 	}
-	if !rec.Until.IsZero() {
-		n.Children = append(n.Children, wbxml.Str(wbxml.TKRecurUntil, easCalTime(rec.Until)))
-	} else if rec.Count > 0 {
-		n.Children = append(n.Children, wbxml.Str(wbxml.TKRecurOccurrences, strconv.Itoa(rec.Count)))
+	if !anchor.IsZero() {
+		n.Children = append(n.Children, wbxml.Str(wbxml.TKRecurStart, anchor.UTC().Format(easContactDate)))
 	}
+	appendTaskRecurBounds(n, rec)
 	n.Children = append(n.Children, wbxml.Str(wbxml.TKRecurInterval, strconv.Itoa(rec.Interval)))
 	appendNonZero(n, wbxml.TKRecurDayOfWeek, dayOfWeek)
 	appendNonZero(n, wbxml.TKRecurDayOfMonth, rec.MonthDay)
@@ -121,7 +130,38 @@ func taskRecurrence(t oxtask.Task) (*wbxml.Node, bool) {
 		appendNonZero(n, wbxml.TKRecurWeekOfMonth, easWeekOfMonth(rec.SetPos))
 	}
 	appendNonZero(n, wbxml.TKRecurMonthOfYear, rec.Month)
+	appendTaskRecurMeta(n, t, typ)
 	return n, true
+}
+
+func appendTaskRecurBounds(n *wbxml.Node, rec oxcical.Recurrence) {
+	if !rec.Until.IsZero() {
+		n.Children = append(n.Children, wbxml.Str(wbxml.TKRecurUntil, easCalTime(rec.Until)))
+	} else if rec.Count > 0 {
+		n.Children = append(n.Children, wbxml.Str(wbxml.TKRecurOccurrences, strconv.Itoa(rec.Count)))
+	}
+}
+
+func appendTaskRecurMeta(n *wbxml.Node, t oxtask.Task, typ int) {
+	if t.Regenerate {
+		n.Children = append(n.Children, wbxml.Str(wbxml.TKRecurRegenerate, "1"))
+	}
+	if t.DeadOccur {
+		n.Children = append(n.Children, wbxml.Str(wbxml.TKRecurDeadOccur, "1"))
+	}
+	if typ == 2 || typ == 3 || typ == 5 || typ == 6 {
+		if t.CalendarType >= 0 {
+			n.Children = append(n.Children, wbxml.Str(wbxml.TKCalendarType, strconv.Itoa(t.CalendarType)))
+		}
+		if t.IsLeapMonth {
+			n.Children = append(n.Children, wbxml.Str(wbxml.TKIsLeapMonth, "1"))
+		}
+	}
+	// [MS-ASTASK] 2.2.2.13 requires FirstDayOfWeek on weekly recurrences (Type 1).
+	if typ == 1 {
+		dow := max(t.FirstDayOfWeek, 0)
+		n.Children = append(n.Children, wbxml.Str(wbxml.TKFirstDayOfWeek, strconv.Itoa(dow)))
+	}
 }
 
 // appendNonZero emits one numeric recurrence field, skipping a zero value.
@@ -141,22 +181,28 @@ func easWeekOfMonth(setPos int) int {
 }
 
 // parseTaskRecurrence decodes an MS-ASTASK Recurrence element back to an RRULE
-// string (the shared recurrence shape the store holds), so a device-authored task
-// reaches webmail/MAPI/EWS identically. Returns ok=false when no element is present.
-func parseTaskRecurrence(data *wbxml.Node, t *oxtask.Task) bool {
+// string and extended task metadata ([MS-ASTASK] 2.2.2.29). Returns ok=false
+// when absent, or an error for invalid Type/WeekOfMonth/CalendarType combinations.
+func parseTaskRecurrence(data *wbxml.Node, t *oxtask.Task) (bool, error) {
 	rec := data.Child(wbxml.TKRecurrence)
 	if rec == nil {
-		return false
+		return false, nil
 	}
-	freq, ok := easRecurFreq[rec.ChildText(wbxml.TKRecurType)]
+	typeStr := strings.TrimSpace(rec.ChildText(wbxml.TKRecurType))
+	freq, ok := easRecurFreq[typeStr]
 	if !ok {
-		return false
+		return false, errInvalidTaskRecurrence
 	}
 	r := oxcical.Recurrence{Freq: freq, Interval: 1}
+	if err := parseTaskWeekOfMonth(rec, typeStr, &r); err != nil {
+		return false, err
+	}
+	if err := parseTaskCalendarType(rec, typeStr, t); err != nil {
+		return false, err
+	}
 	setPositive(rec, wbxml.TKRecurInterval, &r.Interval)
 	setPositive(rec, wbxml.TKRecurOccurrences, &r.Count)
 	// MS-ASTASK bounds: DayOfMonth 1-31, MonthOfYear 1-12, DayOfWeek a 7-bit mask.
-	// A value outside them is dropped, never written into the stored RRULE.
 	setInRange(rec, wbxml.TKRecurDayOfMonth, 1, 31, &r.MonthDay)
 	setInRange(rec, wbxml.TKRecurMonthOfYear, 1, 12, &r.Month)
 	if until, ok := parseEASCalTime(rec.ChildText(wbxml.TKRecurUntil)); ok {
@@ -166,11 +212,57 @@ func parseTaskRecurrence(data *wbxml.Node, t *oxtask.Task) bool {
 	if setInRange(rec, wbxml.TKRecurDayOfWeek, 1, 127, &mask); mask > 0 {
 		r.Weekdays = bitmaskWeekdays(mask)
 	}
-	// The nth-weekday ordinal stays implicit in the EAS WeekOfMonth field: BYDAY
-	// carries the weekday alone, so SetPos remains zero and rruleFromRecurrence
-	// emits no ordinal prefix.
+	parseTaskRecurMeta(rec, t)
 	t.RecurrenceRule = rruleFromRecurrence(r)
-	return true
+	return true, nil
+}
+
+func parseTaskWeekOfMonth(rec *wbxml.Node, typeStr string, r *oxcical.Recurrence) error {
+	node := rec.Child(wbxml.TKRecurWeekOfMonth)
+	if node == nil {
+		return nil
+	}
+	if typeStr != "3" && typeStr != "6" {
+		return errInvalidTaskRecurrence
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(node.Text))
+	if err != nil || n < 1 || n > 5 {
+		return errInvalidTaskRecurrence
+	}
+	if n == 5 {
+		r.SetPos = -1
+	} else {
+		r.SetPos = n
+	}
+	return nil
+}
+
+func parseTaskCalendarType(rec *wbxml.Node, typeStr string, t *oxtask.Task) error {
+	node := rec.Child(wbxml.TKCalendarType)
+	if node == nil {
+		return nil
+	}
+	if typeStr != "2" && typeStr != "3" && typeStr != "5" && typeStr != "6" {
+		return errInvalidTaskRecurrence
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(node.Text))
+	if err != nil || n < 0 || n > 23 {
+		return errInvalidTaskRecurrence
+	}
+	t.CalendarType = n
+	return nil
+}
+
+func parseTaskRecurMeta(rec *wbxml.Node, t *oxtask.Task) {
+	if s := rec.ChildText(wbxml.TKRecurStart); s != "" {
+		if tm, ok := parseInstanceIDTime(s); ok {
+			t.RecurStart = tm
+		}
+	}
+	t.Regenerate = rec.ChildText(wbxml.TKRecurRegenerate) == "1"
+	t.DeadOccur = rec.ChildText(wbxml.TKRecurDeadOccur) == "1"
+	t.IsLeapMonth = rec.ChildText(wbxml.TKIsLeapMonth) == "1"
+	setInRange(rec, wbxml.TKFirstDayOfWeek, 0, 6, &t.FirstDayOfWeek)
 }
 
 // setPositive reads one recurrence count field, keeping the current value when
@@ -189,13 +281,15 @@ func setInRange(rec *wbxml.Node, tag wbxml.Tag, lo, hi int, dst *int) {
 	}
 }
 
-// easRecurFreq maps the MS-ASTASK RecurrenceType to the RRULE frequency. A type
-// this table does not carry is not a recurrence this server stores.
+// easRecurFreq maps the MS-ASTASK RecurrenceType ([MS-ASTASK] 2.2.2.29) to the
+// RRULE frequency: 0 daily, 1 weekly, 2 monthly, 3 monthly-nth, 5 yearly, 6 yearly-nth.
 var easRecurFreq = map[string]string{
 	"0": "DAILY",
 	"1": "WEEKLY",
 	"2": "MONTHLY",
-	"3": "YEARLY",
+	"3": "MONTHLY",
+	"5": "YEARLY",
+	"6": "YEARLY",
 }
 
 // rruleFromRecurrence renders a neutral recurrence back to the RRULE text the store
@@ -257,7 +351,7 @@ func bitmaskWeekdays(mask int) []string {
 }
 
 // parseTaskItem decodes a device's task ApplicationData into the shared model.
-func parseTaskItem(data *wbxml.Node) oxtask.Task {
+func parseTaskItem(data *wbxml.Node) (oxtask.Task, error) {
 	t := oxtask.New()
 	t.Subject = data.ChildText(wbxml.TKSubject)
 	t.Body = airSyncBody(data)
@@ -270,9 +364,13 @@ func parseTaskItem(data *wbxml.Node) oxtask.Task {
 	setTaskTime(data, wbxml.TKDateCompleted, &t.DateCompleted)
 	t.ReminderSet = data.ChildText(wbxml.TKReminderSet) == "1"
 	setTaskTime(data, wbxml.TKReminderTime, &t.ReminderTime)
+	setTaskTime(data, wbxml.TKOrdinalDate, &t.OrdinalDate)
+	t.SubOrdinalDate = data.ChildText(wbxml.TKSubOrdinalDate)
 	t.Categories = listChildText(data, wbxml.TKCategories, wbxml.TKCategory)
-	parseTaskRecurrence(data, &t)
-	return t
+	if _, err := parseTaskRecurrence(data, &t); err != nil {
+		return oxtask.Task{}, err
+	}
+	return t, nil
 }
 
 // setTaskTime reads one task date in the MS-ASTASK format, leaving the field
@@ -298,5 +396,9 @@ func taskDate(data *wbxml.Node, utcTag, localTag wbxml.Tag) time.Time {
 // parseTaskProps decodes a device's task ApplicationData through the shared task
 // model, which stamps the task message class itself.
 func parseTaskProps(st *objectstore.Store, data *wbxml.Node) (mapi.PropertyValues, error) {
-	return oxtask.ToProps(parseTaskItem(data), st.GetNamedPropIDs)
+	t, err := parseTaskItem(data)
+	if err != nil {
+		return nil, err
+	}
+	return oxtask.ToProps(t, st.GetNamedPropIDs)
 }

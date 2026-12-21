@@ -24,18 +24,18 @@ func easCalTime(t time.Time) string {
 }
 
 // calendarAppData builds the ActiveSync ApplicationData for one stored appointment
-// (MS-ASCAL): its subject, start/end (UTC), location, all-day flag, busy status,
-// and modification time stamp, read from the calendar named properties. Times ride
-// in a UTC timezone, so the stored UTC instants need no conversion. Recurrence and
-// attendees are later increments. It returns nil when the object lacks the
-// start/end that make it an appointment (the calendar folder may hold none).
+// (MS-ASCAL) without attachment references or body preferences.
 func calendarAppData(st *objectstore.Store, objectID int64) (*wbxml.Node, error) {
+	return calendarAppDataWithOpts(st, objectID, "", bodyPref{})
+}
+
+func calendarAppDataWithOpts(st *objectstore.Store, objectID int64, collID string, pref bodyPref) (*wbxml.Node, error) {
 	tags, ok, err := calendarTags(st)
 	if err != nil || !ok {
 		return nil, err
 	}
 	pv, err := st.GetMessageProperties(objectID, tags.start, tags.end, tags.busy, tags.loc, tags.allDay,
-		mapi.PrSubject, mapi.PrLastModificationTime, mapi.PrIcalOriginal)
+		mapi.PrSubject, mapi.PrLastModificationTime, mapi.PrIcalOriginal, mapi.PrBody, mapi.PrHTML)
 	if err != nil {
 		return nil, err
 	}
@@ -60,12 +60,70 @@ func calendarAppData(st *objectstore.Store, objectID int64) (*wbxml.Node, error)
 	if recurrence != nil {
 		data.Children = append(data.Children, recurrence)
 	}
-	// No attendees are emitted yet, so the appointment is not a meeting.
 	data.Children = append(data.Children, wbxml.Str(wbxml.CalMeetingStatus, "0"))
 	if loc := stringProp(pv, tags.loc); loc != "" {
 		data.Children = append(data.Children, wbxml.Str(wbxml.CalLocation, loc))
 	}
+	if body := calendarBodyNode(pv, pref); body != nil {
+		data.Children = append(data.Children, body)
+	}
+	if err := appendCalendarAttachments(st, data, objectID, collID); err != nil {
+		return nil, err
+	}
 	return data, nil
+}
+
+func appendCalendarAttachments(st *objectstore.Store, data *wbxml.Node, objectID int64, collID string) error {
+	if collID == "" {
+		return nil
+	}
+	atts, err := calendarAttachmentsNode(st, objectID, collID)
+	if err != nil {
+		return err
+	}
+	if atts != nil {
+		data.Children = append(data.Children, atts)
+	}
+	return nil
+}
+
+func calendarBodyNode(pv mapi.PropertyValues, pref bodyPref) *wbxml.Node {
+	plain := stringProp(pv, mapi.PrBody)
+	htmlBytes, hasHTML := bytesProp(pv, mapi.PrHTML)
+	var content []byte
+	var typ int
+	switch {
+	case pref.typ == bodyTypeHTML && hasHTML && len(htmlBytes) > 0:
+		content, typ = htmlBytes, bodyTypeHTML
+	case plain != "":
+		content, typ = []byte(plain), bodyTypePlain
+	case hasHTML && len(htmlBytes) > 0:
+		content, typ = htmlBytes, bodyTypeHTML
+	default:
+		return nil
+	}
+	return buildBodyNode(content, typ, pref)
+}
+
+func buildBodyNode(content []byte, typ int, pref bodyPref) *wbxml.Node {
+	full := len(content)
+	fields := []*wbxml.Node{
+		wbxml.Str(wbxml.ABType, strconv.Itoa(typ)),
+		wbxml.Str(wbxml.ABEstimatedDataSize, strconv.Itoa(full)),
+	}
+	omitData := false
+	if pref.truncation > 0 && full > pref.truncation {
+		fields = append(fields, wbxml.Str(wbxml.ABTruncated, "1"))
+		if pref.allOrNone {
+			omitData = true
+		} else {
+			content = content[:pref.truncation]
+		}
+	}
+	if !omitData {
+		fields = append(fields, wbxml.Opaque(wbxml.ABData, content))
+	}
+	return wbxml.Elem(wbxml.ABBody, fields...)
 }
 
 // calendarTagSet holds the appointment named-property tags one mailbox resolved.
@@ -230,7 +288,23 @@ func parseCalendarItem(st *objectstore.Store, data *wbxml.Node) (mapi.PropertyVa
 	if subj := data.ChildText(wbxml.CalSubject); subj != "" {
 		props = append(props, mapi.TaggedPropVal{Tag: mapi.PrSubject, Value: subj})
 	}
+	props = appendAirSyncBodyProps(props, data)
 	return props, nil
+}
+
+func appendAirSyncBodyProps(props mapi.PropertyValues, data *wbxml.Node) mapi.PropertyValues {
+	body := data.Child(wbxml.ABBody)
+	if body == nil {
+		return props
+	}
+	text := airSyncBody(data)
+	if text == "" {
+		return props
+	}
+	if body.ChildText(wbxml.ABType) == airSyncBodyHTML {
+		return append(props, mapi.TaggedPropVal{Tag: mapi.PrHTML, Value: []byte(text)})
+	}
+	return append(props, mapi.TaggedPropVal{Tag: mapi.PrBody, Value: text})
 }
 
 // parseCalendarProps decodes a device's appointment ApplicationData and stamps

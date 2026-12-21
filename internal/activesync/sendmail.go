@@ -37,6 +37,30 @@ func (s *Server) handleSendMail(w http.ResponseWriter, r *http.Request, sess *se
 		s.composeFail(w, r, sess, "sendmail.parse.fail", err, parseStatus(err))
 		return
 	}
+	if s.dispatchSmartForwardPrecheck(w, r, sess, cm) {
+		return
+	}
+	s.deliverComposeMail(w, r, sess, cm)
+}
+
+func (s *Server) dispatchSmartForwardPrecheck(w http.ResponseWriter, r *http.Request, sess *session, cm composeMail) bool {
+	if sess.req.cmd != "SmartForward" {
+		return false
+	}
+	if cm.hasForwardees || cm.hasBody {
+		s.handleCalendarForward(w, r, sess, cm)
+		return true
+	}
+	if cm.instanceID != "" {
+		if _, ok := parseInstanceIDTime(cm.instanceID); !ok {
+			s.composeFail(w, r, sess, "sendmail.instance.invalid", errInvalidInstanceID, statusInvalidDateTime)
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) deliverComposeMail(w http.ResponseWriter, r *http.Request, sess *session, cm composeMail) {
 	recipients := recipientsOf(cm.mime)
 	if len(recipients) == 0 {
 		s.composeFail(w, r, sess, "sendmail.no-recipient", errNoRecipient, statusMessageHasNoRecipient)
@@ -211,11 +235,15 @@ const (
 	statusInvalidContent        = 101
 	statusInvalidWBXML          = 102
 	statusInvalidXML            = 103
+	statusInvalidDateTime       = 104
 	statusMessageHasNoRecipient = 119
 	statusMailSubmissionFailed  = 120
 	statusMessageReplyFailed    = 121
 	statusAccessDenied          = 130
+	statusNotRecurring          = 146
 	statusItemNotFound          = 150
+	statusInvalidMimeBodyCombo  = 178
+	statusInvalidSmartFwdParams = 179
 )
 
 var (
@@ -326,12 +354,20 @@ func (s *Server) auditActiveSyncSendAs(r *http.Request, caller, want string, g s
 // a Sent copy, and the source-message identity a reply/forward references (all
 // source fields empty for a plain SendMail).
 type composeMail struct {
-	mime        []byte
-	saveToSent  bool
-	replaceMime bool // the device sent the whole message; add no original
-	srcFolder   string
-	srcItem     string
-	srcLongID   string
+	mime          []byte
+	saveToSent    bool
+	replaceMime   bool // the device sent the whole message; add no original
+	srcFolder     string
+	srcItem       string
+	srcLongID     string
+	instanceID    string
+	hasMIME       bool
+	hasSaveInSent bool
+	hasTemplateID bool
+	hasForwardees bool
+	forwardees    []forwardee
+	hasBody       bool
+	bodyNode      *wbxml.Node
 }
 
 // extractComposeMail decodes a ComposeMail request. EAS 14.x wraps the MIME in a
@@ -348,25 +384,59 @@ func extractComposeMail(body []byte) (composeMail, error) {
 	if err != nil {
 		return composeMail{}, err
 	}
+	cm := composeMail{
+		saveToSent:    root.Child(wbxml.CMSaveInSentItems) != nil,
+		hasSaveInSent: root.Child(wbxml.CMSaveInSentItems) != nil,
+		replaceMime:   root.Child(wbxml.CMReplaceMime) != nil,
+		hasTemplateID: root.Child(wbxml.RMTemplateID) != nil,
+	}
+	extractComposeSource(root, &cm)
+	extractForwardFields(root, &cm)
 	m := root.Child(wbxml.CMMIME)
 	if m == nil {
+		if root.Tag == wbxml.CMSmartForward && (cm.hasForwardees || cm.hasBody) {
+			return cm, nil
+		}
 		return composeMail{}, errNoMIME
 	}
-	mimeData := m.Opaque
-	if mimeData == nil {
-		mimeData = []byte(m.Text)
+	cm.hasMIME = true
+	cm.mime = m.Opaque
+	if cm.mime == nil {
+		cm.mime = []byte(m.Text)
 	}
-	cm := composeMail{
-		mime:        mimeData,
-		saveToSent:  root.Child(wbxml.CMSaveInSentItems) != nil,
-		replaceMime: root.Child(wbxml.CMReplaceMime) != nil,
-	}
+	return cm, nil
+}
+
+func extractComposeSource(root *wbxml.Node, cm *composeMail) {
 	if src := root.Child(wbxml.CMSource); src != nil {
 		cm.srcFolder = src.ChildText(wbxml.CMFolderID)
 		cm.srcItem = src.ChildText(wbxml.CMItemID)
 		cm.srcLongID = src.ChildText(wbxml.CMLongId)
+		cm.instanceID = src.ChildText(wbxml.CMInstanceID)
 	}
-	return cm, nil
+	if cm.instanceID == "" {
+		cm.instanceID = root.ChildText(wbxml.CMInstanceID)
+	}
+}
+
+func extractForwardFields(root *wbxml.Node, cm *composeMail) {
+	if bn := root.Child(wbxml.ABBody); bn != nil {
+		cm.hasBody = true
+		cm.bodyNode = bn
+	}
+	fn := root.Child(wbxml.CMForwardees)
+	if fn == nil {
+		return
+	}
+	cm.hasForwardees = true
+	for _, ch := range fn.Children {
+		if ch.Tag == wbxml.CMForwardee {
+			cm.forwardees = append(cm.forwardees, forwardee{
+				name:  ch.ChildText(wbxml.CMName),
+				email: ch.ChildText(wbxml.CMEmail),
+			})
+		}
+	}
 }
 
 // resolveSource resolves the source message a reply/forward references, mirroring

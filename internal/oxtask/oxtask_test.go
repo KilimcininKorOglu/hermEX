@@ -138,3 +138,52 @@ func TestTaskRecurrenceBlobDecode(t *testing.T) {
 	wantContains(t, out.RecurrenceRule, "COUNT=5", "the decoded RRULE")
 	wantContains(t, out.RecurrenceRule, "BYDAY=MO", "the decoded RRULE")
 }
+
+// TestTaskExtendedRecurrenceRoundTrip verifies the MS-ASTASK recurrence metadata
+// fields (RecurStart, Regenerate, DeadOccur, CalendarType, IsLeapMonth,
+// FirstDayOfWeek, OrdinalDate, SubOrdinalDate, and PidLidTaskFRecurring).
+func TestTaskExtendedRecurrenceRoundTrip(t *testing.T) {
+	r := newFakeResolver()
+	start := time.Date(2026, 8, 1, 9, 0, 0, 0, time.UTC)
+	ordinal := time.Date(2026, 8, 10, 0, 0, 0, 0, time.UTC)
+	in := New()
+	in.Subject = "Monthly audit"
+	in.Start = start
+	in.RecurrenceRule = "FREQ=MONTHLY;INTERVAL=1;BYDAY=1MO"
+	in.RecurStart = start
+	in.Regenerate = true
+	in.DeadOccur = true
+	in.CalendarType = 1
+	in.IsLeapMonth = true
+	in.FirstDayOfWeek = 1
+	in.OrdinalDate = ordinal
+	in.SubOrdinalDate = "100"
+
+	props, err := ToProps(in, r.resolve)
+	mustNoErr(t, err, "ToProps")
+	fRecTag := mapi.MakeTag(r.ids[mapi.NameTaskFRecurring], mapi.PtBoolean)
+	wantEq(t, mustGet(t, props, fRecTag, "fRecurring"), any(true), "PidLidTaskFRecurring")
+
+	out, err := FromProps(props, r.resolve)
+	mustNoErr(t, err, "FromProps")
+	wantTime(t, out.RecurStart, start, "RecurStart")
+	wantTrue(t, out.Regenerate, "Regenerate")
+	wantTrue(t, out.DeadOccur, "DeadOccur")
+	wantEq(t, out.CalendarType, 1, "CalendarType")
+	wantTrue(t, out.IsLeapMonth, "IsLeapMonth")
+	wantEq(t, out.FirstDayOfWeek, 1, "FirstDayOfWeek")
+	wantTime(t, out.OrdinalDate, ordinal, "OrdinalDate")
+	wantEq(t, out.SubOrdinalDate, "100", "SubOrdinalDate")
+
+	tags, err := ManagedTags(r.resolve)
+	mustNoErr(t, err, "ManagedTags")
+	wantTag := mapi.MakeTag(r.ids[mapi.NameTaskDeadOccurrence], mapi.PtBoolean)
+	found := false
+	for _, tg := range tags {
+		if tg == wantTag {
+			found = true
+			break
+		}
+	}
+	wantTrue(t, found, "ManagedTags contains NameTaskDeadOccurrence")
+}

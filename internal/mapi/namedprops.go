@@ -197,11 +197,24 @@ var (
 	NameTaskHistory         = PropertyName{Kind: MnidID, GUID: PsetidTask, LID: 0x811A} // PtLong (last change type)
 	NameTaskLastUpdate      = PropertyName{Kind: MnidID, GUID: PsetidTask, LID: 0x8115} // PtSysTime
 	NameTaskFCreator        = PropertyName{Kind: MnidID, GUID: PsetidTask, LID: 0x8116} // PtBoolean
+	NameTaskDeadOccurrence  = PropertyName{Kind: MnidID, GUID: PsetidTask, LID: 0x8109} // PtBoolean (PidLidTaskDeadOccurrence)
+	NameTaskFRecurring      = PropertyName{Kind: MnidID, GUID: PsetidTask, LID: 0x8126} // PtBoolean (PidLidTaskFRecurring)
 	// NameTaskRecurrence (PidLidTaskRecurrence, PSETID_Task/0x8416, PtBinary) carries
-	// the MS-OXOCAL RecurrencePattern blob Outlook reads for a recurring task
-	// (contract-map/35). The RRULE string the store also holds (NameTaskRecurrenceRule)
-	// is the model-layer shape; this is the wire blob for a MAPI client.
+	// the MS-OXOCAL RecurrencePattern blob Outlook reads for a recurring task. The
+	// RRULE string the store also holds (NameTaskRecurrenceRule) is the model-layer
+	// shape; this is the wire blob for a MAPI client.
 	NameTaskRecurrence = PropertyName{Kind: MnidID, GUID: PsetidTask, LID: 0x8416}
+
+	// Extended ActiveSync task recurrence metadata ([MS-ASTASK] 2.2.2.4, 2.2.2.11,
+	// 2.2.2.13, 2.2.2.16, 2.2.2.29, 2.2.2.33), stored under PS_PUBLIC_STRINGS so
+	// fields that have no standalone RRULE token survive round-trips intact.
+	NameTaskRecurStart     = PropertyName{Kind: MnidString, GUID: PsPublicStrings, Name: "TaskRecurStart"}     // PtSysTime
+	NameTaskRegenerate     = PropertyName{Kind: MnidString, GUID: PsPublicStrings, Name: "TaskRegenerate"}     // PtBoolean
+	NameTaskCalendarType   = PropertyName{Kind: MnidString, GUID: PsPublicStrings, Name: "TaskCalendarType"}   // PtLong
+	NameTaskIsLeapMonth    = PropertyName{Kind: MnidString, GUID: PsPublicStrings, Name: "TaskIsLeapMonth"}    // PtBoolean
+	NameTaskFirstDayOfWeek = PropertyName{Kind: MnidString, GUID: PsPublicStrings, Name: "TaskFirstDayOfWeek"} // PtLong
+	NameTaskOrdinalDate    = PropertyName{Kind: MnidString, GUID: PsPublicStrings, Name: "TaskOrdinalDate"}    // PtSysTime
+	NameTaskSubOrdinalDate = PropertyName{Kind: MnidString, GUID: PsPublicStrings, Name: "TaskSubOrdinalDate"} // PtUnicode
 
 	// Meeting named properties (PSETID_Meeting). The global object id is the
 	// identity a MAPI client (Outlook) gives a meeting and the iCalendar UID export

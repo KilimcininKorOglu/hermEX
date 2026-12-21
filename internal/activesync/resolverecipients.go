@@ -59,13 +59,28 @@ func (s *Server) handleResolveRecipients(w http.ResponseWriter, r *http.Request,
 		s.failRequest(w, r, "wbxml.parse.fail", err, http.StatusBadRequest, "invalid WBXML")
 		return
 	}
-	tos, opt, win := parseResolveRequest(root)
-	if len(tos) == 0 || win.invalid || opt.invalid || opt.maxAmbiguous < 0 {
+	tos, opt, copt, win := parseResolveRequest(root)
+	if invalidResolveRequest(tos, opt, copt, win) {
 		writeWBXML(w, wbxml.Elem(wbxml.RRResolveRecipients,
 			wbxml.Str(wbxml.RRStatus, strconv.Itoa(rrStatusProtocolError))))
 		return
 	}
+	children, err := s.resolveRequestNodes(sess, tos, opt, copt, win)
+	if err != nil {
+		// A directory failure is a server error, never an unknown recipient.
+		s.logResolveFail(sess, err)
+		writeWBXML(w, wbxml.Elem(wbxml.RRResolveRecipients,
+			wbxml.Str(wbxml.RRStatus, strconv.Itoa(rrStatusServerError))))
+		return
+	}
+	writeWBXML(w, wbxml.Elem(wbxml.RRResolveRecipients, children...))
+}
 
+func invalidResolveRequest(tos []string, opt pictureOpts, copt certOpts, win availabilityWindow) bool {
+	return len(tos) == 0 || win.invalid || opt.invalid || copt.invalid || opt.maxAmbiguous < 0
+}
+
+func (s *Server) resolveRequestNodes(sess *session, tos []string, opt pictureOpts, copt certOpts, win availabilityWindow) ([]*wbxml.Node, error) {
 	// A directory without an address book leaves gal nil: only the caller's own
 	// contacts are searched.
 	var gal directory.GAL
@@ -73,41 +88,37 @@ func (s *Server) handleResolveRecipients(w http.ResponseWriter, r *http.Request,
 		gal = g
 	}
 	children := []*wbxml.Node{wbxml.Str(wbxml.RRStatus, strconv.Itoa(rrStatusOK))}
-	// Each entry can resolve to many mailboxes and, with availability requested,
-	// each match opens a store and scans a calendar, so bound the entry count.
 	if max := maxFreeBusyTargets(); len(tos) > max {
 		tos = tos[:max]
 	}
-	pictures := 0
+	pictures, certsReturned := 0, 0
 	fail := func(stage string, err error) { s.logDirectoryFail("resolve."+stage+".fail", sess, err) }
 	for _, to := range tos {
-		node, err := resolveOneRecipientWithFed(s.Bridge, s.Federation, gal, to, opt, win, sess, &pictures, fail)
+		node, err := resolveOneRecipientWithFed(s.Bridge, s.Federation, s.accounts, gal, to, opt, copt, win, sess, &pictures, &certsReturned, fail)
 		if err != nil {
-			// A directory failure is a server error, never an unknown recipient.
-			s.logResolveFail(sess, err)
-			writeWBXML(w, wbxml.Elem(wbxml.RRResolveRecipients,
-				wbxml.Str(wbxml.RRStatus, strconv.Itoa(rrStatusServerError))))
-			return
+			return nil, err
 		}
 		children = append(children, node)
 	}
-	writeWBXML(w, wbxml.Elem(wbxml.RRResolveRecipients, children...))
+	return children, nil
 }
 
 // parseResolveRequest reads a ResolveRecipients request: its To queries and the
-// picture and availability options.
-func parseResolveRequest(root *wbxml.Node) (tos []string, opt pictureOpts, win availabilityWindow) {
+// picture, certificate, and availability options.
+func parseResolveRequest(root *wbxml.Node) (tos []string, opt pictureOpts, copt certOpts, win availabilityWindow) {
+	copt = certOpts{retrieval: rrCertRetrievalNone}
 	for _, c := range root.Children {
 		switch c.Tag {
 		case wbxml.RRTo:
 			tos = append(tos, c.Text)
 		case wbxml.RROptions:
 			opt = parsePictureOpts(c)
+			copt = parseCertOpts(c)
 			win = parseAvailability(c)
 		}
 	}
 	opt.maxAmbiguous = parseMaxAmbiguous(root.Child(wbxml.RROptions))
-	return tos, opt, win
+	return tos, opt, copt, win
 }
 
 // parseMaxAmbiguous reads Options>MaxAmbiguousRecipients, an integer in 0-9999
@@ -175,7 +186,7 @@ type resolvedRecipient struct {
 // The mailbox reads behind a contact match and a picture fail open, because the
 // address-book half has already answered; fail records each such failure, so a
 // store that cannot be read does not look like an empty one.
-func resolveOneRecipientWithFed(bridge *podbridge.Client, fed *federation.Service, gal directory.GAL, to string, opt pictureOpts, win availabilityWindow, sess *session, pictures *int, fail storeFail) (*wbxml.Node, error) {
+func resolveOneRecipientWithFed(bridge *podbridge.Client, fed *federation.Service, accounts directory.Accounts, gal directory.GAL, to string, opt pictureOpts, copt certOpts, win availabilityWindow, sess *session, pictures, certsReturned *int, fail storeFail) (*wbxml.Node, error) {
 	resp := []*wbxml.Node{wbxml.Str(wbxml.RRTo, to)}
 
 	matches, total, err := resolveEntries(gal, to, sess, fail, opt.maxAmbiguous)
@@ -187,11 +198,12 @@ func resolveOneRecipientWithFed(bridge *podbridge.Client, fed *federation.Servic
 			return federatedRecipientResponse(to, mfb), nil
 		}
 	}
+	unambiguous := total == 1
 	resp = append(resp,
 		wbxml.Str(wbxml.RRStatus, strconv.Itoa(resolutionStatus(len(matches), total))),
 		wbxml.Str(wbxml.RRRecipientCount, strconv.Itoa(total)))
 	for _, m := range matches {
-		resp = append(resp, recipientNodeWithFed(bridge, fed, m, opt, win, sess, pictures, fail))
+		resp = append(resp, recipientNodeWithFed(bridge, fed, accounts, m, opt, copt, unambiguous, win, sess, pictures, certsReturned, fail))
 	}
 	return wbxml.Elem(wbxml.RRResponse, resp...), nil
 }
@@ -332,8 +344,8 @@ func ownContacts(mailbox, query string, limit int, fail storeFail) []objectstore
 }
 
 // recipientNode builds one Recipient: its type, name and address, plus the
-// free/busy and picture the client asked for.
-func recipientNodeWithFed(bridge *podbridge.Client, fed *federation.Service, m resolvedRecipient, opt pictureOpts, win availabilityWindow, sess *session, pictures *int, fail storeFail) *wbxml.Node {
+// free/busy, certificate, and picture the client asked for.
+func recipientNodeWithFed(bridge *podbridge.Client, fed *federation.Service, accounts directory.Accounts, m resolvedRecipient, opt pictureOpts, copt certOpts, unambiguous bool, win availabilityWindow, sess *session, pictures, certsReturned *int, fail storeFail) *wbxml.Node {
 	// [MS-ASCMD] 2.2.3.186.5: Type is 1 for a GAL entry and 2 for a contact entry.
 	kind := "1"
 	if m.contact {
@@ -348,6 +360,11 @@ func recipientNodeWithFed(bridge *podbridge.Client, fed *federation.Service, m r
 		// A contact carries no StorePath, so availabilityNode reports no data for
 		// it, unless federation resolves an external partner calendar.
 		rc = append(rc, availabilityNodeWithFed(bridge, fed, m.entry, win, sess))
+	}
+	if unambiguous && copt.want() {
+		if cn := certificatesNode(bridge, accounts, m, copt, certsReturned, fail); cn != nil {
+			rc = append(rc, cn)
+		}
 	}
 	if opt.want {
 		rc = append(rc, pictureNodeWithBridge(bridge, m, opt, sess, pictures, fail))

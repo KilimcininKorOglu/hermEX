@@ -151,6 +151,9 @@ func attachmentsNode(collID, serverID string, atts []attachInfo) *wbxml.Node {
 // resolveAttachment decodes a FileReference and reads the corresponding
 // attachment payload and content type from st.
 func resolveAttachment(st *objectstore.Store, ref string) (data []byte, contentType string, ok bool) {
+	if strings.HasPrefix(ref, calFileRefPrefix) {
+		return resolveCalendarAttachment(st, ref)
+	}
 	collID, serverID, index, parsed := parseFileRef(ref)
 	folderID, ferr := strconv.ParseInt(collID, 10, 64)
 	uid64, uerr := strconv.ParseUint(serverID, 10, 32)

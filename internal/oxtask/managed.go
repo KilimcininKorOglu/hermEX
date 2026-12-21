@@ -23,6 +23,15 @@ var taskTypes = [...]mapi.PropType{
 	idxFCreator:        mapi.PtBoolean,
 	idxLastUpdate:      mapi.PtSysTime,
 	idxTaskRecurrence:  mapi.PtBinary,
+	idxDeadOccurrence:  mapi.PtBoolean,
+	idxFRecurring:      mapi.PtBoolean,
+	idxRecurStart:      mapi.PtSysTime,
+	idxRegenerate:      mapi.PtBoolean,
+	idxCalendarType:    mapi.PtLong,
+	idxIsLeapMonth:     mapi.PtBoolean,
+	idxFirstDayOfWeek:  mapi.PtLong,
+	idxOrdinalDate:     mapi.PtSysTime,
+	idxSubOrdinalDate:  mapi.PtUnicode,
 }
 
 // ManagedTags lists every tag ToProps can write. An in-place update deletes the

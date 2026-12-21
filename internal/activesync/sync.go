@@ -340,18 +340,27 @@ func (s *Server) syncCollection(r *http.Request, sess *session, st *objectstore.
 		return syncStatus(collID, "0", syncStatusBadRequest), nil
 	}
 	if isObject {
-		return syncObjectCollection(st, cls, className, collID, clientKey, cstate, c, window, ft)
+		octx := objectSyncCtx{
+			st:       st,
+			cls:      cls,
+			collID:   collID,
+			protocol: sess.protocol,
+			pref:     pref,
+			policy:   s.devicePolicy(sess),
+			cstate:   cstate,
+		}
+		return syncObjectCollection(octx, className, clientKey, c, window, ft)
 	}
 	return s.syncMailCollection(r, sess, st, folderID, collID, clientKey, cstate, c, window, ft, pref, becameRead)
 }
 
-func syncObjectCollection(st *objectstore.Store, cls objectClass, className, collID, clientKey string, cstate *collectionState, c *wbxml.Node, window, ft int) (*wbxml.Node, error) {
-	responses := applyObjectClientCommands(st, cls, cstate, c)
-	cmds, more, err := objectChangesFiltered(st, cls.folderID, cstate, window, cls.appData, className, ft, time.Now().UTC())
+func syncObjectCollection(octx objectSyncCtx, className, clientKey string, c *wbxml.Node, window, ft int) (*wbxml.Node, error) {
+	responses := applyObjectClientCommands(octx, c)
+	cmds, more, err := objectChangesFiltered(octx.st, octx.cls.folderID, octx.cstate, window, octx.appDataFunc(), className, ft, time.Now().UTC())
 	if err != nil {
 		return nil, err
 	}
-	return finalizeSyncCollectionResp(collID, clientKey, cstate, cmds, responses, more), nil
+	return finalizeSyncCollectionResp(octx.collID, clientKey, octx.cstate, cmds, responses, more), nil
 }
 
 func (s *Server) syncMailCollection(r *http.Request, sess *session, st *objectstore.Store, folderID int64, collID, clientKey string, cstate *collectionState, c *wbxml.Node, window, ft int, pref bodyPref, becameRead *[]int64) (*wbxml.Node, error) {

@@ -473,3 +473,76 @@ func TestRoundTripEAS16Pages(t *testing.T) {
 		t.Fatalf("RM round-trip mismatch:\n got %#v\nwant %#v", gotRM, rmTree)
 	}
 }
+
+// TestResolveRecipientsCertAndComposeForwardVectors pins the certificate tokens
+// (code page 0x0A) and ComposeMail forward tokens (code page 0x15) against
+// hand-authored bytes from [MS-ASWBXML] sections 2.1.2.1.11 and 2.1.2.1.22.
+func TestResolveRecipientsCertAndComposeForwardVectors(t *testing.T) {
+	rrWant := append(append([]byte{}, header...),
+		0x00, 0x0A, // SWITCH_PAGE 10 (ResolveRecipients)
+		0x4C,            // Certificates (0x0C) | content
+		0x4D,            // Certificate (0x0D) | content
+		0x03, 'A', 0x00, // STR_I "A"
+		0x01,            // END Certificate
+		0x4E,            // MiniCertificate (0x0E) | content
+		0x03, 'M', 0x00, // STR_I "M"
+		0x01,            // END MiniCertificate
+		0x51,            // CertificateRetrieval (0x11) | content
+		0x03, '2', 0x00, // STR_I "2"
+		0x01,            // END CertificateRetrieval
+		0x53,            // MaxCertificates (0x13) | content
+		0x03, '5', 0x00, // STR_I "5"
+		0x01,            // END MaxCertificates
+		0x55,            // CertificateCount (0x15) | content
+		0x03, '1', 0x00, // STR_I "1"
+		0x01, // END CertificateCount
+		0x01, // END Certificates
+	)
+	rrTree := Elem(RRCertificates,
+		Str(RRCertificate, "A"),
+		Str(RRMiniCertificate, "M"),
+		Str(RRCertificateRetrieval, "2"),
+		Str(RRMaxCertificates, "5"),
+		Str(RRCertificateCount, "1"),
+	)
+	if got := Marshal(rrTree); !bytes.Equal(got, rrWant) {
+		t.Fatalf("Marshal RR certs = % x\nwant            % x", got, rrWant)
+	}
+	if got, err := Unmarshal(rrWant); err != nil || !reflect.DeepEqual(got, rrTree) {
+		t.Fatalf("Unmarshal RR certs = %#v err=%v", got, err)
+	}
+
+	cmWant := append(append([]byte{}, header...),
+		0x00, 0x15, // SWITCH_PAGE 21 (ComposeMail)
+		0x46,            // SmartForward (0x06) | content
+		0x4F,            // InstanceId (0x0F) | content
+		0x03, 't', 0x00, // STR_I "t"
+		0x01,            // END InstanceId
+		0x55,            // Forwardees (0x15) | content
+		0x56,            // Forwardee (0x16) | content
+		0x57,            // Name (0x17) | content
+		0x03, 'B', 0x00, // STR_I "B"
+		0x01,            // END Name
+		0x58,            // Email (0x18) | content
+		0x03, 'e', 0x00, // STR_I "e"
+		0x01, // END Email
+		0x01, // END Forwardee
+		0x01, // END Forwardees
+		0x01, // END SmartForward
+	)
+	cmTree := Elem(CMSmartForward,
+		Str(CMInstanceID, "t"),
+		Elem(CMForwardees,
+			Elem(CMForwardee,
+				Str(CMName, "B"),
+				Str(CMEmail, "e"),
+			),
+		),
+	)
+	if got := Marshal(cmTree); !bytes.Equal(got, cmWant) {
+		t.Fatalf("Marshal CM forward = % x\nwant               % x", got, cmWant)
+	}
+	if got, err := Unmarshal(cmWant); err != nil || !reflect.DeepEqual(got, cmTree) {
+		t.Fatalf("Unmarshal CM forward = %#v err=%v", got, err)
+	}
+}

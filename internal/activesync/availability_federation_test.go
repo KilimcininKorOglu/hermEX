@@ -79,7 +79,7 @@ func TestActiveSyncResolveRecipientsFederatedAvailability(t *testing.T) {
 		}, nil, nil
 	})
 	win := availabilityWindow{start: start, end: start.Add(2 * time.Hour), ok: true}
-	node, err := resolveOneRecipientWithFed(nil, fed, nil, "elif@beta.example", pictureOpts{maxAmbiguous: 10}, win, &session{user: "alice@alpha.example"}, new(int), func(string, error) {})
+	node, err := resolveOneRecipientWithFed(nil, fed, nil, nil, "elif@beta.example", pictureOpts{maxAmbiguous: 10}, certOpts{retrieval: rrCertRetrievalNone}, win, &session{user: "alice@alpha.example"}, new(int), new(int), func(string, error) {})
 	if err != nil {
 		t.Fatal(err)
 	}

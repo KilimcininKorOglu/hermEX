@@ -317,29 +317,34 @@ const (
 	FHCount        Tag = 0x0717
 )
 
-// ResolveRecipients (code page 0x0A). v1 carries the GAL-resolution, availability,
-// and portrait subsets; the certificate tokens are not yet served. Token numbers
-// follow [MS-ASWBXML] code page 0x0A exactly.
+// ResolveRecipients (code page 0x0A). Token numbers follow [MS-ASWBXML]
+// section 2.1.2.1.11 (code page 0x0A).
 const (
-	RRResolveRecipients Tag = 0x0A05
-	RRResponse          Tag = 0x0A06
-	RRStatus            Tag = 0x0A07
-	RRType              Tag = 0x0A08
-	RRRecipient         Tag = 0x0A09
-	RRDisplayName       Tag = 0x0A0A
-	RREmailAddress      Tag = 0x0A0B
-	RROptions           Tag = 0x0A0F
-	RRTo                Tag = 0x0A10
-	RRRecipientCount    Tag = 0x0A12
-	RRMaxAmbiguous      Tag = 0x0A14 // request: MaxAmbiguousRecipients, suggestions per query
-	RRAvailability      Tag = 0x0A16 // since 14.0: free/busy request and response
-	RRStartTime         Tag = 0x0A17 // request: free/busy window start
-	RREndTime           Tag = 0x0A18 // request: free/busy window end
-	RRMergedFreeBusy    Tag = 0x0A19 // response: 30-minute free/busy digit string
-	RRPicture           Tag = 0x0A1A // since 14.1: a recipient's portrait
-	RRMaxSize           Tag = 0x0A1B // request: cap on portrait byte size
-	RRData              Tag = 0x0A1C // response: base64 portrait bytes
-	RRMaxPictures       Tag = 0x0A1D // request: cap on portraits returned
+	RRResolveRecipients    Tag = 0x0A05
+	RRResponse             Tag = 0x0A06
+	RRStatus               Tag = 0x0A07
+	RRType                 Tag = 0x0A08
+	RRRecipient            Tag = 0x0A09
+	RRDisplayName          Tag = 0x0A0A
+	RREmailAddress         Tag = 0x0A0B
+	RRCertificates         Tag = 0x0A0C
+	RRCertificate          Tag = 0x0A0D
+	RRMiniCertificate      Tag = 0x0A0E
+	RROptions              Tag = 0x0A0F
+	RRTo                   Tag = 0x0A10
+	RRCertificateRetrieval Tag = 0x0A11
+	RRRecipientCount       Tag = 0x0A12
+	RRMaxCertificates      Tag = 0x0A13
+	RRMaxAmbiguous         Tag = 0x0A14 // request: MaxAmbiguousRecipients, suggestions per query
+	RRCertificateCount     Tag = 0x0A15
+	RRAvailability         Tag = 0x0A16 // since 14.0: free/busy request and response
+	RRStartTime            Tag = 0x0A17 // request: free/busy window start
+	RREndTime              Tag = 0x0A18 // request: free/busy window end
+	RRMergedFreeBusy       Tag = 0x0A19 // response: 30-minute free/busy digit string
+	RRPicture              Tag = 0x0A1A // since 14.1: a recipient's portrait
+	RRMaxSize              Tag = 0x0A1B // request: cap on portrait byte size
+	RRData                 Tag = 0x0A1C // response: base64 portrait bytes
+	RRMaxPictures          Tag = 0x0A1D // request: cap on portraits returned
 )
 
 // ValidateCert (code page 0x0B), S/MIME certificate validation.
@@ -549,7 +554,7 @@ const (
 	STRightsManagementInformation Tag = 0x122B
 )
 
-// ComposeMail (code page 0x15, ActiveSync 14.0+).
+// ComposeMail (code page 0x15, ActiveSync 14.0+, [MS-ASWBXML] section 2.1.2.1.22).
 const (
 	CMSendMail        Tag = 0x1505
 	CMSmartForward    Tag = 0x1506
@@ -560,10 +565,15 @@ const (
 	CMFolderID        Tag = 0x150C
 	CMItemID          Tag = 0x150D
 	CMLongId          Tag = 0x150E
+	CMInstanceID      Tag = 0x150F
 	CMMIME            Tag = 0x1510
 	CMClientID        Tag = 0x1511
 	CMStatus          Tag = 0x1512
 	CMAccountID       Tag = 0x1513
+	CMForwardees      Tag = 0x1515
+	CMForwardee       Tag = 0x1516
+	CMName            Tag = 0x1517
+	CMEmail           Tag = 0x1518
 )
 
 // Move (code page 0x05), the MoveItems command.

@@ -264,6 +264,14 @@ func (s *Server) recipientGALPhoto(e directory.GALEntry, fail storeFail) []byte 
 			}
 			return photo
 		}
+		if e.Homeserver != 0 && !s.Bridge.IsLocalNode(e.Homeserver) {
+			photo, err := s.Bridge.GetPhoto(context.Background(), e.Homeserver, e.Address)
+			if err != nil {
+				fail("photo", err)
+				return nil
+			}
+			return photo
+		}
 	}
 	return recipientPhoto(e.StorePath, fail)
 }

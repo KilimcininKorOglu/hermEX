@@ -3,6 +3,7 @@ package activesync
 import (
 	"strconv"
 
+	"hermex/internal/easpolicy"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
 	"hermex/internal/oxcmail"
@@ -69,10 +70,39 @@ func objectClassFor(st *objectstore.Store, folderID int64) (objectClass, bool, e
 	return cls, true, nil
 }
 
+// objectSyncCtx carries collection-level context for object folder client writes.
+type objectSyncCtx struct {
+	st       *objectstore.Store
+	cls      objectClass
+	collID   string
+	protocol string
+	pref     bodyPref
+	policy   easpolicy.Policy
+	cstate   *collectionState
+}
+
+func (c objectSyncCtx) isCalendar() bool {
+	return c.cls.base == int64(mapi.PrivateFIDCalendar)
+}
+
+func (c objectSyncCtx) appDataFunc() func(*objectstore.Store, int64) (*wbxml.Node, error) {
+	if c.isCalendar() {
+		return func(st *objectstore.Store, id int64) (*wbxml.Node, error) {
+			return calendarAppDataWithOpts(st, id, c.collID, c.pref)
+		}
+	}
+	if c.cls.base == int64(mapi.PrivateFIDNotes) {
+		return func(st *objectstore.Store, id int64) (*wbxml.Node, error) {
+			return noteAppDataWithPref(st, id, c.pref)
+		}
+	}
+	return c.cls.appData
+}
+
 // applyObjectClientCommands applies a device's Add/Change/Delete commands to an
-// object folder and returns the Add responses carrying the assigned server ids.
-func applyObjectClientCommands(st *objectstore.Store, cls objectClass, cstate *collectionState, c *wbxml.Node) []*wbxml.Node {
-	folderID := cls.folderID
+// object folder and returns the command responses carrying assigned server ids or errors.
+func applyObjectClientCommands(octx objectSyncCtx, c *wbxml.Node) []*wbxml.Node {
+	folderID := octx.cls.folderID
 	cmds := c.Child(wbxml.ASCommands)
 	if cmds == nil {
 		return nil
@@ -80,28 +110,35 @@ func applyObjectClientCommands(st *objectstore.Store, cls objectClass, cstate *c
 	var responses []*wbxml.Node
 	written := map[string]bool{}
 	for _, cmd := range cmds.Children {
-		if refusal := refuseOutsideCollection(st, folderID, cmd); refusal != nil {
+		if refusal := refuseOutsideCollection(octx.st, folderID, cmd); refusal != nil {
 			responses = append(responses, refusal)
 			continue
 		}
-		switch cmd.Tag {
-		case wbxml.ASAdd:
-			if refusal := refuseAddWhenFull(st, cmd); refusal != nil {
-				responses = append(responses, refusal)
-			} else if resp, sid := cls.addObject(st, cmd); resp != nil {
-				written[sid] = true
-				responses = append(responses, resp)
-			}
-		case wbxml.ASChange:
-			if sid := cls.changeObject(st, cmd); sid != "" {
-				written[sid] = true
-			}
-		case wbxml.ASDelete:
-			deleteObject(st, cstate, cmd)
+		resp, sid := applyOneObjectCmd(octx, cmd)
+		if sid != "" {
+			written[sid] = true
+		}
+		if resp != nil {
+			responses = append(responses, resp)
 		}
 	}
-	foldClientWritesIntoSnapshot(st, cls.folderID, cstate, written)
+	foldClientWritesIntoSnapshot(octx.st, octx.cls.folderID, octx.cstate, written)
 	return responses
+}
+
+func applyOneObjectCmd(octx objectSyncCtx, cmd *wbxml.Node) (*wbxml.Node, string) {
+	switch cmd.Tag {
+	case wbxml.ASAdd:
+		if refusal := refuseAddWhenFull(octx.st, cmd); refusal != nil {
+			return refusal, ""
+		}
+		return octx.addObject(cmd)
+	case wbxml.ASChange:
+		return octx.changeObject(cmd)
+	case wbxml.ASDelete:
+		deleteObject(octx.st, octx.cstate, cmd)
+	}
+	return nil, ""
 }
 
 // refuseOutsideCollection answers a Change or Delete whose ServerId names no item
@@ -139,50 +176,128 @@ func refuseAddWhenFull(st *objectstore.Store, cmd *wbxml.Node) *wbxml.Node {
 }
 
 // addObject creates one item from a device's Add command and builds the response
-// mapping the client id to the server id. It answers a nil node when the command
-// is incomplete or the item cannot be stored.
-func (cls objectClass) addObject(st *objectstore.Store, cmd *wbxml.Node) (*wbxml.Node, string) {
+// mapping the client id to the server id.
+func (octx objectSyncCtx) addObject(cmd *wbxml.Node) (*wbxml.Node, string) {
 	clientID := cmd.ChildText(wbxml.ASClientID)
 	data := cmd.Child(wbxml.ASData)
 	if clientID == "" || data == nil {
 		return nil, ""
 	}
-	props, err := cls.parse(st, data)
+	plan, status := octx.planObjectAttachments(data, 0, false)
+	if status != syncStatusOK {
+		return draftErrorResp(wbxml.ASAdd, wbxml.ASClientID, clientID, status), ""
+	}
+	props, err := octx.cls.parse(octx.st, data)
+	if err != nil {
+		return draftErrorResp(wbxml.ASAdd, wbxml.ASClientID, clientID, syncStatusProtocolError), ""
+	}
+	id, err := octx.st.CreateMessage(octx.cls.folderID, &oxcmail.Message{Props: props})
 	if err != nil {
 		return nil, ""
 	}
-	id, err := st.CreateMessage(cls.folderID, &oxcmail.Message{Props: props})
-	if err != nil {
-		return nil, ""
+	attResp, attStatus := executeCalendarAttachPlan(octx.st, id, octx.collID, plan)
+	if attStatus != syncStatusOK {
+		octx.rollbackSoftDelete(id)
+		return draftErrorResp(wbxml.ASAdd, wbxml.ASClientID, clientID, attStatus), ""
 	}
 	sid := strconv.FormatInt(id, 10)
-	return wbxml.Elem(wbxml.ASAdd,
-		wbxml.Str(wbxml.ASClientID, clientID),
-		wbxml.Str(wbxml.ASServerID, sid),
-		wbxml.Str(wbxml.ASStatus, strconv.Itoa(syncStatusOK))), sid
+	return buildObjectAddResp(clientID, sid, attResp), sid
 }
 
-// changeObject rewrites one item's properties from a device's Change command and
-// returns the server id it wrote, so the caller can fold the edit into the device
-// snapshot. It answers an empty id when the command is incomplete or the write fails.
-func (cls objectClass) changeObject(st *objectstore.Store, cmd *wbxml.Node) string {
+func (octx objectSyncCtx) planObjectAttachments(data *wbxml.Node, objectID int64, allowDelete bool) (calAttachPlan, int) {
+	if octx.isCalendar() {
+		return planCalendarAttachments(data, octx.collID, objectID, octx.protocol, octx.policy, allowDelete)
+	}
+	if hasCalendarAttachmentOps(data) {
+		return calAttachPlan{}, syncStatusProtocolError
+	}
+	return calAttachPlan{}, syncStatusOK
+}
+
+func (octx objectSyncCtx) rollbackSoftDelete(id int64) {
+	if err := octx.st.SoftDeleteObject(id); err != nil {
+		octx.st.LogSwallowedError("activesync.cal-add-rollback", err)
+	}
+}
+
+func buildObjectAddResp(clientID, sid string, attResp *wbxml.Node) *wbxml.Node {
+	children := []*wbxml.Node{
+		wbxml.Str(wbxml.ASClientID, clientID),
+		wbxml.Str(wbxml.ASServerID, sid),
+		wbxml.Str(wbxml.ASStatus, strconv.Itoa(syncStatusOK)),
+	}
+	if attResp != nil {
+		children = append(children, attResp)
+	}
+	return wbxml.Elem(wbxml.ASAdd, children...)
+}
+
+// changeObject rewrites one item's properties (and, for Calendar 16.0+, managed
+// attachment operations) from a device's Change command.
+func (octx objectSyncCtx) changeObject(cmd *wbxml.Node) (*wbxml.Node, string) {
 	sid := cmd.ChildText(wbxml.ASServerID)
+	id, data, ok := parseObjectChangeTarget(sid, cmd)
+	if !ok {
+		return nil, ""
+	}
+	plan, props, hasAttOps, errResp := octx.prepareObjectChange(sid, id, data)
+	if errResp != nil {
+		return errResp, ""
+	}
+	if len(props) == 0 && !hasAttOps {
+		return nil, ""
+	}
+	if len(props) > 0 && octx.st.SetMessageProperties(id, props) != nil {
+		return nil, ""
+	}
+	return octx.finishObjectChange(sid, id, plan, hasAttOps)
+}
+
+func parseObjectChangeTarget(sid string, cmd *wbxml.Node) (int64, *wbxml.Node, bool) {
 	id, err := strconv.ParseInt(sid, 10, 64)
 	if err != nil {
-		return ""
+		return 0, nil, false
 	}
 	data := cmd.Child(wbxml.ASData)
 	if data == nil {
-		return ""
+		return 0, nil, false
 	}
-	props, err := cls.parse(st, data)
-	if err != nil || len(props) == 0 {
-		return ""
+	return id, data, true
+}
+
+func (octx objectSyncCtx) prepareObjectChange(sid string, id int64, data *wbxml.Node) (calAttachPlan, mapi.PropertyValues, bool, *wbxml.Node) {
+	hasAttOps := hasCalendarAttachmentOps(data)
+	plan, status := octx.planObjectAttachments(data, id, true)
+	if status != syncStatusOK {
+		return calAttachPlan{}, nil, hasAttOps, draftErrorResp(wbxml.ASChange, wbxml.ASServerID, sid, status)
 	}
-	if st.SetMessageProperties(id, props) != nil {
-		return ""
+	props, err := octx.cls.parse(octx.st, data)
+	if err != nil {
+		return calAttachPlan{}, nil, hasAttOps, draftErrorResp(wbxml.ASChange, wbxml.ASServerID, sid, syncStatusProtocolError)
 	}
-	return sid
+	if hasAttOps {
+		if delStatus := verifyDeleteTargetsExist(octx.st, id, plan.deletes); delStatus != syncStatusOK {
+			return calAttachPlan{}, nil, hasAttOps, draftErrorResp(wbxml.ASChange, wbxml.ASServerID, sid, delStatus)
+		}
+	}
+	return plan, props, hasAttOps, nil
+}
+
+func (octx objectSyncCtx) finishObjectChange(sid string, id int64, plan calAttachPlan, hasAttOps bool) (*wbxml.Node, string) {
+	if !hasAttOps {
+		return nil, sid
+	}
+	attResp, attStatus := executeCalendarAttachPlan(octx.st, id, octx.collID, plan)
+	if attStatus != syncStatusOK {
+		return draftErrorResp(wbxml.ASChange, wbxml.ASServerID, sid, attStatus), ""
+	}
+	if attResp == nil {
+		return nil, sid
+	}
+	return wbxml.Elem(wbxml.ASChange,
+		wbxml.Str(wbxml.ASServerID, sid),
+		wbxml.Str(wbxml.ASStatus, strconv.Itoa(syncStatusOK)),
+		attResp), sid
 }
 
 // deleteObject soft-deletes one item and drops it from the device snapshot.

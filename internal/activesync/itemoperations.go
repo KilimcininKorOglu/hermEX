@@ -189,31 +189,19 @@ func emptyFolder(st *objectstore.Store, folderID int64, deleteSubs bool) error {
 	return nil
 }
 
-func resolveFetchTarget(fetch *wbxml.Node) (collID, serverID, longID string, folderID int64, uid uint32, ok bool) {
-	longID = fetch.ChildText(wbxml.SRLongId)
-	if longID != "" {
-		c, s, cutOK := strings.Cut(longID, ":")
-		if !cutOK {
-			return "", "", longID, 0, 0, false
-		}
-		collID, serverID = c, s
-	} else {
-		collID = fetch.ChildText(wbxml.ASCollectionID)
-		serverID = fetch.ChildText(wbxml.ASServerID)
-	}
-	fid, ferr := strconv.ParseInt(collID, 10, 64)
-	uid64, uerr := strconv.ParseUint(serverID, 10, 32)
-	if collID == "" || serverID == "" || ferr != nil || uerr != nil {
-		return collID, serverID, longID, 0, 0, false
-	}
-	return collID, serverID, longID, fid, uint32(uid64), true
-}
-
 func (s *Server) fetchMessage(st *objectstore.Store, sess *session, fetch *wbxml.Node, mp *multipartBuilder) *wbxml.Node {
-	collID, serverID, longID, folderID, uid, ok := resolveFetchTarget(fetch)
+	collID, serverID, longID, folderID, ok := resolveFetchIDs(fetch)
 	if !ok {
 		return wbxml.Elem(wbxml.IOFetch, wbxml.Str(wbxml.IOStatus, ioStatusProtocol))
 	}
+	if cls, isObject, err := objectClassFor(st, folderID); err == nil && isObject {
+		return fetchObjectItem(st, cls, collID, serverID, longID, fetch.Child(wbxml.IOOptions))
+	}
+	uid64, uerr := strconv.ParseUint(serverID, 10, 32)
+	if uerr != nil {
+		return wbxml.Elem(wbxml.IOFetch, wbxml.Str(wbxml.IOStatus, ioStatusProtocol))
+	}
+	uid := uint32(uid64)
 	raw, err := st.GetMessageRaw(folderID, uid)
 	if err != nil {
 		return fetchIdentityError(ioStatusConvFail, collID, serverID, longID)
@@ -227,10 +215,50 @@ func (s *Server) fetchMessage(st *objectstore.Store, sess *session, fetch *wbxml
 	if errStatus != "" {
 		return fetchIdentityError(errStatus, collID, serverID, longID)
 	}
-	return buildFetchSuccessNode(collID, serverID, longID, props)
+	return buildFetchSuccessNodeWithClass(collID, serverID, longID, "Email", props)
 }
 
-func buildFetchSuccessNode(collID, serverID, longID string, props []*wbxml.Node) *wbxml.Node {
+func resolveFetchIDs(fetch *wbxml.Node) (collID, serverID, longID string, folderID int64, ok bool) {
+	longID = fetch.ChildText(wbxml.SRLongId)
+	if longID != "" {
+		c, s, cutOK := strings.Cut(longID, ":")
+		if !cutOK {
+			return "", "", longID, 0, false
+		}
+		collID, serverID = c, s
+	} else {
+		collID = fetch.ChildText(wbxml.ASCollectionID)
+		serverID = fetch.ChildText(wbxml.ASServerID)
+	}
+	fid, ferr := strconv.ParseInt(collID, 10, 64)
+	if collID == "" || serverID == "" || ferr != nil {
+		return collID, serverID, longID, 0, false
+	}
+	return collID, serverID, longID, fid, true
+}
+
+func fetchObjectItem(st *objectstore.Store, cls objectClass, collID, serverID, longID string, opts *wbxml.Node) *wbxml.Node {
+	objectID, err := strconv.ParseInt(serverID, 10, 64)
+	if err != nil || objectID <= 0 {
+		return wbxml.Elem(wbxml.IOFetch, wbxml.Str(wbxml.IOStatus, ioStatusProtocol))
+	}
+	if fid, ferr := st.MessageFolder(objectID); ferr != nil || fid != cls.folderID {
+		return fetchIdentityError(ioStatusNotFound, collID, serverID, longID)
+	}
+	pref := parseBodyPrefFromOptions(opts)
+	octx := objectSyncCtx{st: st, cls: cls, collID: collID, pref: pref}
+	data, err := octx.appDataFunc()(st, objectID)
+	if err != nil || data == nil {
+		return fetchIdentityError(ioStatusConvFail, collID, serverID, longID)
+	}
+	props := data.Children
+	if schema := schemaNode(opts); schema != nil {
+		props = filterByFetchSchema(props, schema)
+	}
+	return buildFetchSuccessNodeWithClass(collID, serverID, longID, classNameForObject(cls.base), props)
+}
+
+func buildFetchSuccessNodeWithClass(collID, serverID, longID, className string, props []*wbxml.Node) *wbxml.Node {
 	children := []*wbxml.Node{wbxml.Str(wbxml.IOStatus, ioStatusSuccess)}
 	if longID != "" {
 		children = append(children, wbxml.Str(wbxml.SRLongId, longID))
@@ -241,7 +269,7 @@ func buildFetchSuccessNode(collID, serverID, longID string, props []*wbxml.Node)
 		)
 	}
 	children = append(children,
-		wbxml.Str(wbxml.ASClass, "Email"),
+		wbxml.Str(wbxml.ASClass, className),
 		wbxml.Elem(wbxml.IOProperties, props...),
 	)
 	return wbxml.Elem(wbxml.IOFetch, children...)

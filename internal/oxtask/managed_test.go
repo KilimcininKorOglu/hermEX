@@ -15,8 +15,11 @@ func fullTask() Task {
 		Subject: "Write the report", Body: "Quarterly", Start: day, Due: day.AddDate(0, 0, 7),
 		Complete: true, DateCompleted: day.AddDate(0, 0, 6), Status: 2, PercentComplete: 1,
 		ReminderSet: true, ReminderTime: day.AddDate(0, 0, 6), Importance: 2, Sensitivity: 1,
-		Categories: []string{"Red"}, RecurrenceRule: "FREQ=WEEKLY", Owner: "alice@hermex.test",
-		Assigner: "bob@hermex.test", AcceptanceState: 2, FCreator: true, LastUpdate: day,
+		Categories: []string{"Red"}, RecurrenceRule: "FREQ=WEEKLY",
+		RecurStart: day, Regenerate: true, DeadOccur: true, CalendarType: 1,
+		IsLeapMonth: true, FirstDayOfWeek: 1, OrdinalDate: day, SubOrdinalDate: "100",
+		Owner: "alice@hermex.test", Assigner: "bob@hermex.test", AcceptanceState: 2,
+		FCreator: true, LastUpdate: day,
 	}
 }
 

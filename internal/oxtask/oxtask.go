@@ -19,6 +19,8 @@ const (
 	maxSensitivity     = 3
 	maxStatus          = 4
 	maxAcceptanceState = 3
+	maxCalendarType    = 23
+	maxFirstDayOfWeek  = 6
 )
 
 // defined reports whether a model integer is one of the values 0..highest its
@@ -54,6 +56,14 @@ type Task struct {
 	Sensitivity     int
 	Categories      []string
 	RecurrenceRule  string    // RRULE string (webmail-only recurrence; see mapi.NameTaskRecurrenceRule)
+	RecurStart      time.Time // MS-ASTASK Recurrence>Start (first occurrence instant)
+	Regenerate      bool      // MS-ASTASK Recurrence>Regenerate
+	DeadOccur       bool      // MS-ASTASK Recurrence>DeadOccur (PidLidTaskDeadOccurrence)
+	CalendarType    int       // MS-ASTASK Recurrence>CalendarType: -1 unset, else 0..23
+	IsLeapMonth     bool      // MS-ASTASK Recurrence>IsLeapMonth
+	FirstDayOfWeek  int       // MS-ASTASK Recurrence>FirstDayOfWeek: -1 unset, else 0..6 (Sunday..Saturday)
+	OrdinalDate     time.Time // MS-ASTASK OrdinalDate
+	SubOrdinalDate  string    // MS-ASTASK SubOrdinalDate
 	Owner           string    // PidLidTaskOwner (current keeper), "" when unassigned
 	Assigner        string    // PidLidTaskAssigner (last assigner), "" on the assigner's own copy
 	AcceptanceState int       // PidLidTaskAcceptanceState: -1 unset, 0 not assigned, 1 unknown, 2 accepted, 3 rejected
@@ -82,6 +92,15 @@ var taskNames = []mapi.PropertyName{
 	mapi.NameTaskFCreator,        // PtBoolean
 	mapi.NameTaskLastUpdate,      // PtSysTime
 	mapi.NameTaskRecurrence,      // PtBinary (MS-OXOCAL RecurrencePattern blob)
+	mapi.NameTaskDeadOccurrence,  // PtBoolean
+	mapi.NameTaskFRecurring,      // PtBoolean
+	mapi.NameTaskRecurStart,      // PtSysTime
+	mapi.NameTaskRegenerate,      // PtBoolean
+	mapi.NameTaskCalendarType,    // PtLong
+	mapi.NameTaskIsLeapMonth,     // PtBoolean
+	mapi.NameTaskFirstDayOfWeek,  // PtLong
+	mapi.NameTaskOrdinalDate,     // PtSysTime
+	mapi.NameTaskSubOrdinalDate,  // PtUnicode
 }
 
 const (
@@ -103,12 +122,29 @@ const (
 	idxFCreator
 	idxLastUpdate
 	idxTaskRecurrence
+	idxDeadOccurrence
+	idxFRecurring
+	idxRecurStart
+	idxRegenerate
+	idxCalendarType
+	idxIsLeapMonth
+	idxFirstDayOfWeek
+	idxOrdinalDate
+	idxSubOrdinalDate
 )
 
 // New returns a Task with the unset sentinels (Importance/Sensitivity/Status = -1,
-// PercentComplete = -1, AcceptanceState = -1).
+// PercentComplete = -1, AcceptanceState = -1, CalendarType = -1, FirstDayOfWeek = -1).
 func New() Task {
-	return Task{Importance: -1, Sensitivity: -1, Status: -1, PercentComplete: -1, AcceptanceState: -1}
+	return Task{
+		Importance:      -1,
+		Sensitivity:     -1,
+		Status:          -1,
+		PercentComplete: -1,
+		AcceptanceState: -1,
+		CalendarType:    -1,
+		FirstDayOfWeek:  -1,
+	}
 }
 
 // ToProps renders a task to MAPI properties, allocating the named-property ids.
@@ -251,16 +287,44 @@ func (w taskWriter) writeCategories(t Task) {
 // back to the due date so a due-only recurring task still emits a valid blob); a blob
 // is emitted only when the anchor is set.
 func (w taskWriter) writeRecurrence(t Task) {
+	w.time(idxOrdinalDate, t.OrdinalDate)
+	w.text(idxSubOrdinalDate, t.SubOrdinalDate)
+	w.boolean(idxFRecurring, t.RecurrenceRule != "")
 	if t.RecurrenceRule == "" {
 		return
 	}
 	w.text(idxRecurrenceRule, t.RecurrenceRule)
+	w.time(idxRecurStart, t.RecurStart)
+	if t.Regenerate {
+		w.boolean(idxRegenerate, true)
+	}
+	if t.DeadOccur {
+		w.boolean(idxDeadOccurrence, true)
+	}
+	if defined(t.CalendarType, maxCalendarType) {
+		// #nosec G115 -- guarded above to 0..23
+		w.long(idxCalendarType, int32(t.CalendarType))
+	}
+	if t.IsLeapMonth {
+		w.boolean(idxIsLeapMonth, true)
+	}
+	if defined(t.FirstDayOfWeek, maxFirstDayOfWeek) {
+		// #nosec G115 -- guarded above to 0..6
+		w.long(idxFirstDayOfWeek, int32(t.FirstDayOfWeek))
+	}
+	w.writeRecurrenceBlob(t)
+}
+
+func (w taskWriter) writeRecurrenceBlob(t Task) {
 	if w.ids[idxTaskRecurrence] == 0 {
 		return
 	}
 	anchor := t.Start
 	if anchor.IsZero() {
 		anchor = t.Due
+	}
+	if anchor.IsZero() {
+		anchor = t.RecurStart
 	}
 	if anchor.IsZero() {
 		return
@@ -367,6 +431,18 @@ func (r taskReader) readCategories(t *Task) {
 // authored the task and wrote only the MS-OXOCAL blob), it decodes the blob back to
 // the RRULE so the EAS/webmail paths read the same recurrence a MAPI client wrote.
 func (r taskReader) readRecurrence(t *Task) {
+	t.OrdinalDate = timeProp(r.props, r.named(idxOrdinalDate, mapi.PtSysTime))
+	t.SubOrdinalDate = strProp(r.props, r.named(idxSubOrdinalDate, mapi.PtUnicode))
+	t.RecurStart = timeProp(r.props, r.named(idxRecurStart, mapi.PtSysTime))
+	t.Regenerate = boolProp(r.props, r.named(idxRegenerate, mapi.PtBoolean))
+	t.DeadOccur = boolProp(r.props, r.named(idxDeadOccurrence, mapi.PtBoolean))
+	if v, ok := longProp(r.props, r.named(idxCalendarType, mapi.PtLong)); ok {
+		t.CalendarType = v
+	}
+	t.IsLeapMonth = boolProp(r.props, r.named(idxIsLeapMonth, mapi.PtBoolean))
+	if v, ok := longProp(r.props, r.named(idxFirstDayOfWeek, mapi.PtLong)); ok {
+		t.FirstDayOfWeek = v
+	}
 	if s, ok := typedProp[string](r.props, r.named(idxRecurrenceRule, mapi.PtUnicode)); ok {
 		t.RecurrenceRule = s
 	}
