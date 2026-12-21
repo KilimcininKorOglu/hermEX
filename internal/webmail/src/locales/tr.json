@@ -1034,6 +1034,8 @@
       "receiveMeetingCopiesDescription": "Toplantı davetlerini ve güncellemelerini bu temsilciye gönder",
       "viewPrivateItems": "Temsilci özel öğelerimi görebilsin",
       "viewPrivateItemsDescription": "Bu temsilcinin özel posta, randevu ve kişileri görüntülemesine izin ver",
+      "autoMap": "Outlook'ta otomatik bağla",
+      "autoMapDescription": "Bu posta kutusunu Autodiscover ile Outlook'ta otomatik ekle",
       "deliverMeetingTitle": "Toplantı istekleri ve yanıtları teslimi",
       "deliverMeetingDescription": "Posta kutunuza gelen toplantı davetlerinin kime teslim edileceğini seçin",
       "deliverMode_DelegatesAndMe": "Temsilcilerim ve ben",

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -340,6 +341,20 @@ func showUserDelegationGrants(ms admin.MailboxStore, maildir string) {
 	}
 	if ds, err := ms.GetDelegateSettings(maildir); err == nil {
 		outf("Deliver-Meeting:  %s\n", ds.DeliverMeetingRequests)
+		printAutoMapDisabled(ds)
+	}
+}
+
+func printAutoMapDisabled(ds objectstore.DelegateSettings) {
+	var disabled []string
+	for grantee, fl := range ds.Flags {
+		if !fl.AutoMapEnabled() {
+			disabled = append(disabled, grantee)
+		}
+	}
+	if len(disabled) > 0 {
+		sort.Strings(disabled)
+		outf("Auto-Map Off:     %s\n", strings.Join(disabled, ", "))
 	}
 }
 

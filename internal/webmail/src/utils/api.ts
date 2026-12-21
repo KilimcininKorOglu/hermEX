@@ -1175,6 +1175,7 @@ export interface Delegation {
   canSendOnBehalf: boolean
   receiveCopiesOfMeetingMessages?: boolean
   viewPrivateItems?: boolean
+  autoMap?: boolean
   createdAt: string
   expiresAt?: number
   reason?: string
@@ -1187,6 +1188,7 @@ interface DelegationInput {
   canSendOnBehalf?: boolean
   receiveCopiesOfMeetingMessages?: boolean
   viewPrivateItems?: boolean
+  autoMap?: boolean
   expiresAt?: number
   reason?: string
 }
@@ -1215,6 +1217,7 @@ export interface DelegateSettingsUpdate {
   grantee?: string
   receiveCopiesOfMeetingMessages?: boolean
   viewPrivateItems?: boolean
+  autoMap?: boolean
 }
 
 export interface SentCopySettings {

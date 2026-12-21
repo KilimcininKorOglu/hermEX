@@ -20,6 +20,7 @@ import (
 type Account struct {
 	Password    string
 	MailboxPath string
+	DisplayName string
 	Shared      bool
 	// Room marks a bookable room resource mailbox, surfaced by ListRooms for the
 	// EWS room finder. The static directory has no separate resource table, so the
@@ -162,6 +163,12 @@ type SharedMailboxLister interface {
 // whose delegate/folder grants caller may hold), excluding caller's own.
 type ScopedMailboxLister interface {
 	ScopedMailboxes(caller string) ([]SharedMailbox, error)
+}
+
+// MailboxDisplayNameResolver optionally resolves PR_DISPLAY_NAME values for a
+// batch of SMTP addresses, keyed by lowercased address.
+type MailboxDisplayNameResolver interface {
+	ResolveDisplayNames(addresses []string) (map[string]string, error)
 }
 
 // LocalDomains optionally reports whether a domain is one this server is
@@ -503,6 +510,24 @@ func (a StaticAccounts) ScopedMailboxes(caller string) ([]SharedMailbox, error) 
 		out = append(out, SharedMailbox{Address: addr, StorePath: acc.MailboxPath})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Address < out[j].Address })
+	return out, nil
+}
+
+// ResolveDisplayNames implements MailboxDisplayNameResolver for StaticAccounts.
+func (a StaticAccounts) ResolveDisplayNames(addresses []string) (map[string]string, error) {
+	out := make(map[string]string, len(addresses))
+	for i := range addresses {
+		key := strings.ToLower(strings.TrimSpace(addresses[i]))
+		if key == "" {
+			continue
+		}
+		acc, ok := a[key]
+		if ok && strings.TrimSpace(acc.DisplayName) != "" {
+			out[key] = strings.TrimSpace(acc.DisplayName)
+		} else {
+			out[key] = strings.TrimSpace(addresses[i])
+		}
+	}
 	return out, nil
 }
 

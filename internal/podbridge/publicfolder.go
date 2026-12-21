@@ -354,28 +354,33 @@ func (h *Handler) handleSharedProbe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer h.closeLogged(st, "podbridge.sharedprobe.close", req.Target)
-	isOwner, err := st.IsStoreOwner(req.Caller)
-	if err != nil {
-		writeJSONResp(w, SharedProbeResp{})
-		return
-	}
-	if isOwner {
-		writeJSONResp(w, SharedProbeResp{CanOpen: true, IsOwner: true})
-		return
-	}
-	canOpen := callerMayOpenSharedStore(st, req.Caller)
-	writeJSONResp(w, SharedProbeResp{CanOpen: canOpen, IsOwner: false})
+	writeJSONResp(w, evaluateSharedProbe(st, req.Caller))
 }
 
-func callerMayOpenSharedStore(st *objectstore.Store, caller string) bool {
-	if ok, err := st.HasFolderGrant(caller); err == nil && ok {
-		return true
+func evaluateSharedProbe(st *objectstore.Store, caller string) SharedProbeResp {
+	isOwner, ownerErr := st.IsStoreOwner(caller)
+	if ownerErr != nil {
+		return SharedProbeResp{}
 	}
-	dels, err := st.GetDelegates()
-	if err != nil {
-		return false
+	dels, delErr := st.GetDelegates()
+	isDelegate := delErr == nil && anyFoldMatch(dels, []string{caller})
+	canOpen := isOwner || isDelegate
+	if !canOpen {
+		hasGrant, gErr := st.HasFolderGrant(caller)
+		canOpen = gErr == nil && hasGrant
 	}
-	return anyFoldMatch(dels, []string{caller})
+	autoMap := false
+	if isOwner || isDelegate {
+		if ds, dsErr := st.GetDelegateSettings(); dsErr == nil {
+			autoMap = ds.Flags[strings.ToLower(strings.TrimSpace(caller))].AutoMapEnabled()
+		}
+	}
+	return SharedProbeResp{
+		CanOpen:    canOpen,
+		IsOwner:    isOwner,
+		IsDelegate: isDelegate,
+		AutoMap:    autoMap,
+	}
 }
 
 func (h *Handler) handleDelegates(w http.ResponseWriter, r *http.Request) {

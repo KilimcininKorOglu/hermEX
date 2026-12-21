@@ -280,8 +280,10 @@ type SharedProbeReq struct {
 
 // SharedProbeResp reports shared mailbox authorization flags.
 type SharedProbeResp struct {
-	CanOpen bool `json:"can_open"`
-	IsOwner bool `json:"is_owner"`
+	CanOpen    bool `json:"can_open"`
+	IsOwner    bool `json:"is_owner"`
+	IsDelegate bool `json:"is_delegate,omitempty"`
+	AutoMap    bool `json:"auto_map,omitempty"`
 }
 
 // DelegatesReq reads or updates Target's PrAbDelegates/PrAbSendOnBehalf lists.

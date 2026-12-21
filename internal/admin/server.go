@@ -1132,6 +1132,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PUT /admin/users/{email}/meeting", s.protect(s.requireUserScope(s.handleSetUserMeeting)))
 	mux.Handle("GET /admin/users/{email}/storeowners", s.protect(s.requireUserScope(s.handleGetUserStoreOwners)))
 	mux.Handle("PUT /admin/users/{email}/storeowners", s.protect(s.requireUserScope(s.handleSetUserStoreOwners)))
+	mux.Handle("GET /admin/users/{email}/delegate-settings", s.protect(s.requireUserScope(s.handleGetUserDelegateSettings)))
+	mux.Handle("PUT /admin/users/{email}/delegate-settings", s.protect(s.requireUserScope(s.handleSetUserDelegateSettings)))
 	mux.Handle("GET /admin/users/{email}/syncpolicy", s.protect(s.requireUserScope(s.handleGetUserSyncPolicy)))
 	mux.Handle("PUT /admin/users/{email}/syncpolicy", s.protect(s.requireUserScope(s.handleSetUserSyncPolicy)))
 	mux.Handle("GET /admin/syncpolicy", s.protect(s.requireSystem(s.handleGetDefaultSyncPolicy)))

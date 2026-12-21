@@ -170,6 +170,7 @@ type mcpDelegateSettingsIn struct {
 	Grantee                        string `json:"grantee,omitempty"`
 	ReceiveCopiesOfMeetingMessages *bool  `json:"receive_copies_of_meeting_messages,omitempty"`
 	ViewPrivateItems               *bool  `json:"view_private_items,omitempty"`
+	AutoMap                        *bool  `json:"auto_map,omitempty"`
 }
 
 type mcpUserPhotoIn struct {
@@ -702,7 +703,7 @@ func (s *Server) registerUserDelegationTools(srv *mcp.Server, sess mcpSession) {
 		func(in mcpStringListIn) (string, string, any, error) {
 			return http.MethodPut, "/admin/users/" + pathEscape(in.Email) + "/storeowners", in.Values, nil
 		})
-	addMCPTool(srv, sess, tierDomainRead, false, "list_delegates", "List mailbox delegates, folder access levels, and delegate meeting/private settings",
+	addMCPTool(srv, sess, tierDomainRead, false, "list_delegates", "List mailbox delegates, store owners, folder access levels, and delegate meeting/private/auto-mapping settings",
 		func(ctx context.Context, in mcpUserIn) (*mcp.CallToolResult, error) {
 			if ctx.Err() != nil {
 				return errResult(ctx.Err().Error()), nil
@@ -715,12 +716,17 @@ func (s *Server) registerUserDelegationTools(srv *mcp.Server, sess mcpSession) {
 			if err != nil {
 				return errResult(err.Error()), nil
 			}
+			owners, err := s.store.GetStoreOwners(u.Maildir)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
 			ds, err := s.store.GetDelegateSettings(u.Maildir)
 			if err != nil {
 				return errResult(err.Error()), nil
 			}
 			return jsonResult(map[string]any{
 				"delegates":                list,
+				"store_owners":             owners,
 				"deliver_meeting_requests": ds.DeliverMeetingRequests,
 				"flags":                    ds.Flags,
 			})
@@ -733,7 +739,7 @@ func (s *Server) registerUserDelegationTools(srv *mcp.Server, sess mcpSession) {
 		func(_ context.Context, in mcpDelegateAccessIn) (*mcp.CallToolResult, error) {
 			return s.mcpSetDelegateAccess(sess, in)
 		})
-	addMCPTool(srv, sess, tierDomainWrite, true, "set_delegate_settings", "Set DeliverMeetingRequests and per-delegate ReceiveCopiesOfMeetingMessages/ViewPrivateItems flags",
+	addMCPTool(srv, sess, tierDomainWrite, true, "set_delegate_settings", "Set DeliverMeetingRequests and per-delegate or store-owner ReceiveCopiesOfMeetingMessages/ViewPrivateItems/AutoMap flags",
 		func(ctx context.Context, in mcpDelegateSettingsIn) (*mcp.CallToolResult, error) {
 			if ctx.Err() != nil {
 				return errResult(ctx.Err().Error()), nil
@@ -1140,12 +1146,12 @@ func validateMCPDelegateSettings(in mcpDelegateSettingsIn) (string, string, stri
 }
 
 func (s *Server) applyMCPDelegateFlags(maildir, grantee string, in mcpDelegateSettingsIn, ds *objectstore.DelegateSettings) string {
-	list, err := s.store.GetDelegates(maildir)
+	allowed, err := s.isDelegateOrOwner(maildir, grantee)
 	if err != nil {
 		return err.Error()
 	}
-	if !slices.ContainsFunc(list, func(d string) bool { return strings.EqualFold(d, grantee) }) {
-		return "grantee is not on the user's delegate list"
+	if !allowed {
+		return "grantee is not on the user's delegate or store-owner list"
 	}
 	if ds.Flags == nil {
 		ds.Flags = map[string]objectstore.DelegateFlags{}
@@ -1157,6 +1163,10 @@ func (s *Server) applyMCPDelegateFlags(maildir, grantee string, in mcpDelegateSe
 	}
 	if in.ViewPrivateItems != nil {
 		cur.ViewPrivateItems = *in.ViewPrivateItems
+	}
+	if in.AutoMap != nil {
+		v := *in.AutoMap
+		cur.AutoMap = &v
 	}
 	ds.Flags[key] = cur
 	return ""

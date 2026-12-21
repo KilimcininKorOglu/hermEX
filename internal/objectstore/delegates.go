@@ -17,10 +17,17 @@ const (
 	DeliverNoForward            = "NoForward"
 )
 
-// DelegateFlags holds per-delegate routing and privacy flags ([MS-OXWSDLGM]).
+// DelegateFlags holds per-delegate routing, privacy, and Autodiscover auto-mapping flags ([MS-OXWSDLGM]).
 type DelegateFlags struct {
-	ReceiveCopiesOfMeetingMessages bool `json:"receive_copies_of_meeting_messages"`
-	ViewPrivateItems               bool `json:"view_private_items"`
+	ReceiveCopiesOfMeetingMessages bool  `json:"receive_copies_of_meeting_messages"`
+	ViewPrivateItems               bool  `json:"view_private_items"`
+	AutoMap                        *bool `json:"auto_map,omitempty"`
+}
+
+// AutoMapEnabled reports whether Autodiscover auto-mapping is enabled for this grant.
+// A nil pointer preserves the default-on behavior for existing records.
+func (f DelegateFlags) AutoMapEnabled() bool {
+	return f.AutoMap == nil || *f.AutoMap
 }
 
 // DelegateSettings holds mailbox-level DeliverMeetingRequests and per-delegate flags.
@@ -272,4 +279,44 @@ func (s *Store) DelegateCanViewPrivate(grantee string) (bool, error) {
 	}
 	flags, ok := ds.Flags[strings.ToLower(strings.TrimSpace(grantee))]
 	return ok && flags.ViewPrivateItems, nil
+}
+
+// AutoMapEligible reports whether grantee holds a full-access store-owner or
+// delegate grant on this mailbox, and whether Autodiscover auto-mapping is
+// enabled for that grant. Single-folder ACL grants alone are not eligible.
+func (s *Store) AutoMapEligible(grantee string) (eligible, autoMap bool, err error) {
+	owner, err := s.IsStoreOwner(grantee)
+	if err != nil {
+		return false, false, err
+	}
+	isDel := false
+	if !owner {
+		dels, dErr := s.GetDelegates()
+		if dErr != nil {
+			return false, false, dErr
+		}
+		isDel = containsAddrFold(dels, grantee)
+	}
+	if !owner && !isDel {
+		return false, false, nil
+	}
+	ds, err := s.GetDelegateSettings()
+	if err != nil {
+		return false, false, err
+	}
+	fl := ds.Flags[strings.ToLower(strings.TrimSpace(grantee))]
+	return true, fl.AutoMapEnabled(), nil
+}
+
+func containsAddrFold(list []string, target string) bool {
+	want := strings.ToLower(strings.TrimSpace(target))
+	if want == "" {
+		return false
+	}
+	for i := range list {
+		if strings.ToLower(strings.TrimSpace(list[i])) == want {
+			return true
+		}
+	}
+	return false
 }

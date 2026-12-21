@@ -1034,6 +1034,8 @@
       "receiveMeetingCopiesDescription": "Send meeting invitations and updates to this delegate",
       "viewPrivateItems": "Delegate can see my private items",
       "viewPrivateItemsDescription": "Allow this delegate to view private messages, appointments, and contacts",
+      "autoMap": "Auto-map in Outlook",
+      "autoMapDescription": "Automatically attach this mailbox in Outlook via Autodiscover",
       "deliverMeetingTitle": "Meeting requests and responses delivery",
       "deliverMeetingDescription": "Choose who receives meeting invitations and responses for your mailbox",
       "deliverMode_DelegatesAndMe": "My delegates and me",

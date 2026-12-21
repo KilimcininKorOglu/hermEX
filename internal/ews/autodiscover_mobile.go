@@ -18,19 +18,21 @@ const mobileSyncSchema = "http://schemas.microsoft.com/exchange/autodiscover/mob
 
 type adRequest struct {
 	Request struct {
+		EMailAddress             string `xml:"EMailAddress"`
 		AcceptableResponseSchema string `xml:"AcceptableResponseSchema"`
 	} `xml:"Request"`
 }
 
-// wantsMobileSync reads the request body, at most maxAutodiscoverBody bytes,
-// and reports whether it asks for the mobilesync response schema. A body that
-// does not parse is treated as an Outlook request.
-func wantsMobileSync(body io.Reader) bool {
+// parseAutodiscoverRequest reads the request body, at most maxAutodiscoverBody
+// bytes, extracting whether it asks for MobileSync and any requested EMailAddress.
+// A body that does not parse is treated as a primary Outlook request.
+func parseAutodiscoverRequest(body io.Reader) (mobile bool, emailAddress string) {
 	var req adRequest
 	if err := xml.NewDecoder(io.LimitReader(body, maxAutodiscoverBody)).Decode(&req); err != nil {
-		return false
+		return false, ""
 	}
-	return strings.EqualFold(strings.TrimSpace(req.Request.AcceptableResponseSchema), mobileSyncSchema)
+	mobile = strings.EqualFold(strings.TrimSpace(req.Request.AcceptableResponseSchema), mobileSyncSchema)
+	return mobile, strings.TrimSpace(req.Request.EMailAddress)
 }
 
 type mobileSyncAutodiscover struct {

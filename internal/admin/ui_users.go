@@ -491,6 +491,9 @@ func (s *Server) addUserGrants(data map[string]any, failed readFailures, maildir
 			if g.key == "Delegates" {
 				s.addDelegateAccess(data, failed, maildir, list)
 			}
+			if g.key == "StoreOwners" && len(list) > 0 {
+				s.addStoreOwnerAutoMap(data, failed, maildir, list)
+			}
 		}
 	}
 }
@@ -501,6 +504,12 @@ type delegateAccessRow struct {
 	Access        string
 	ReceiveCopies bool
 	ViewPrivate   bool
+	AutoMap       bool
+}
+
+type storeOwnerAutoMapRow struct {
+	Grantee string
+	AutoMap bool
 }
 
 // addDelegateAccess fills the access level each listed delegate holds on the
@@ -523,9 +532,26 @@ func (s *Server) addDelegateAccess(data map[string]any, failed readFailures, mai
 			Access:        string(access[g]),
 			ReceiveCopies: fl.ReceiveCopiesOfMeetingMessages,
 			ViewPrivate:   fl.ViewPrivateItems,
+			AutoMap:       fl.AutoMapEnabled(),
 		})
 	}
 	data["DelegateAccess"] = rows
+}
+
+func (s *Server) addStoreOwnerAutoMap(data map[string]any, failed readFailures, maildir string, list []string) {
+	ds, dsErr := s.store.GetDelegateSettings(maildir)
+	if !s.noteRead(failed, "delegatesettings", "what.delegateSettings", dsErr) {
+		return
+	}
+	rows := make([]storeOwnerAutoMapRow, 0, len(list))
+	for _, o := range list {
+		fl := ds.Flags[strings.ToLower(strings.TrimSpace(o))]
+		rows = append(rows, storeOwnerAutoMapRow{
+			Grantee: o,
+			AutoMap: fl.AutoMapEnabled(),
+		})
+	}
+	data["StoreOwnerAutoMap"] = rows
 }
 
 // addUserLists fills the user detail lists: the mobile devices, the remote accounts,

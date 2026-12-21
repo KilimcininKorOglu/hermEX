@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"hermex/internal/admin"
 	"hermex/internal/directory"
 	"hermex/internal/mapi"
 	"hermex/internal/objectstore"
@@ -68,7 +69,7 @@ var userExtraCommands = []command{
 	{
 		name:    "set-delegate-settings",
 		args:    "<email> [options]...",
-		note:    "configure DeliverMeetingRequests and per-delegate flags: --deliver-meeting-requests=<mode> --delegate=<addr> --receive-copies=on|off --view-private=on|off",
+		note:    "configure DeliverMeetingRequests and per-delegate/store-owner flags: --deliver-meeting-requests=<mode> --delegate=<addr> --receive-copies=on|off --view-private=on|off --auto-mapping=on|off",
 		minArgs: 2, maxArgs: 0,
 		run: runSetDelegateSettings,
 	},
@@ -301,11 +302,20 @@ func runListDelegates(c *cmdContext) {
 	if err != nil {
 		log.Fatalf("hermex-admin: list-delegates: %v", err)
 	}
+	owners, err := ms.GetStoreOwners(maildir)
+	if err != nil {
+		log.Fatalf("hermex-admin: list-delegates: %v", err)
+	}
 	ds, dsErr := ms.GetDelegateSettings(maildir)
 	if dsErr != nil {
 		log.Fatalf("hermex-admin: list-delegates: %v", dsErr)
 	}
 	outf("DeliverMeetingRequests: %s\n", ds.DeliverMeetingRequests)
+	printCLIDelegatesTable(ms, maildir, list, ds)
+	printCLIStoreOwnersAutoMap(owners, ds)
+}
+
+func printCLIDelegatesTable(ms admin.MailboxStore, maildir string, list []string, ds objectstore.DelegateSettings) {
 	if len(list) == 0 {
 		outln("no delegates configured")
 		return
@@ -314,11 +324,23 @@ func runListDelegates(c *cmdContext) {
 	if err != nil {
 		log.Fatalf("hermex-admin: list-delegates: %v", err)
 	}
-	outf("%-35s %-12s %-15s %s\n", "DELEGATE", "ACCESS", "MEETING-COPIES", "VIEW-PRIVATE")
+	outf("%-35s %-12s %-15s %-13s %s\n", "DELEGATE", "ACCESS", "MEETING-COPIES", "VIEW-PRIVATE", "AUTO-MAP")
 	for idx := range list {
 		d := list[idx]
 		fl := ds.Flags[strings.ToLower(strings.TrimSpace(d))]
-		outf("%-35s %-12s %-15t %t\n", d, string(access[d]), fl.ReceiveCopiesOfMeetingMessages, fl.ViewPrivateItems)
+		outf("%-35s %-12s %-15t %-13t %t\n", d, string(access[d]), fl.ReceiveCopiesOfMeetingMessages, fl.ViewPrivateItems, fl.AutoMapEnabled())
+	}
+}
+
+func printCLIStoreOwnersAutoMap(owners []string, ds objectstore.DelegateSettings) {
+	if len(owners) == 0 {
+		return
+	}
+	outf("\n%-35s %s\n", "STORE-OWNER", "AUTO-MAP")
+	for idx := range owners {
+		o := owners[idx]
+		fl := ds.Flags[strings.ToLower(strings.TrimSpace(o))]
+		outf("%-35s %t\n", o, fl.AutoMapEnabled())
 	}
 }
 
@@ -365,6 +387,7 @@ type cliDelegateSettingsOpts struct {
 	grantee       string
 	receiveCopies *bool
 	viewPrivate   *bool
+	autoMapping   *bool
 }
 
 func runSetDelegateSettings(c *cmdContext) {
@@ -383,12 +406,8 @@ func runSetDelegateSettings(c *cmdContext) {
 		ds.DeliverMeetingRequests = opts.scope
 	}
 	if opts.grantee != "" {
-		list, err := ms.GetDelegates(maildir)
-		if err != nil {
-			log.Fatalf("hermex-admin: set-delegate-settings: %v", err)
-		}
-		if !slices.ContainsFunc(list, func(d string) bool { return strings.EqualFold(d, opts.grantee) }) {
-			log.Fatalf("hermex-admin: set-delegate-settings: %q is not in %s delegate list", opts.grantee, email)
+		if !cliIsDelegateOrOwner(ms, maildir, opts.grantee) {
+			log.Fatalf("hermex-admin: set-delegate-settings: %q is not in %s delegate or store-owner list", opts.grantee, email)
 		}
 		applyCLIDelegateFlags(&ds, opts)
 	}
@@ -396,6 +415,21 @@ func runSetDelegateSettings(c *cmdContext) {
 		log.Fatalf("hermex-admin: set-delegate-settings: %v", err)
 	}
 	outf("delegate settings for %s updated (DeliverMeetingRequests=%s)\n", email, ds.DeliverMeetingRequests)
+}
+
+func cliIsDelegateOrOwner(ms admin.MailboxStore, maildir, grantee string) bool {
+	list, err := ms.GetDelegates(maildir)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-delegate-settings: %v", err)
+	}
+	if slices.ContainsFunc(list, func(d string) bool { return strings.EqualFold(d, grantee) }) {
+		return true
+	}
+	owners, err := ms.GetStoreOwners(maildir)
+	if err != nil {
+		log.Fatalf("hermex-admin: set-delegate-settings: %v", err)
+	}
+	return slices.ContainsFunc(owners, func(o string) bool { return strings.EqualFold(o, grantee) })
 }
 
 func parseDelegateSettingsFlags(args []string) (cliDelegateSettingsOpts, error) {
@@ -408,8 +442,8 @@ func parseDelegateSettingsFlags(args []string) (cliDelegateSettingsOpts, error) 
 	if opts.scope == "" && opts.grantee == "" {
 		return opts, fmt.Errorf("specify --deliver-meeting-requests or --delegate")
 	}
-	if opts.grantee == "" && (opts.receiveCopies != nil || opts.viewPrivate != nil) {
-		return opts, fmt.Errorf("--receive-copies and --view-private require --delegate=<email>")
+	if opts.grantee == "" && (opts.receiveCopies != nil || opts.viewPrivate != nil || opts.autoMapping != nil) {
+		return opts, fmt.Errorf("--receive-copies, --view-private, and --auto-mapping require --delegate=<email>")
 	}
 	return opts, nil
 }
@@ -436,6 +470,12 @@ func applyDelegateSettingsFlag(arg string, opts *cliDelegateSettingsOpts) error 
 			return err
 		}
 		opts.viewPrivate = v
+	case strings.HasPrefix(arg, "--auto-mapping="):
+		v, err := parseOnOffFlag(strings.TrimPrefix(arg, "--auto-mapping="))
+		if err != nil {
+			return err
+		}
+		opts.autoMapping = v
 	default:
 		return fmt.Errorf("unknown flag %q", arg)
 	}
@@ -453,6 +493,10 @@ func applyCLIDelegateFlags(ds *objectstore.DelegateSettings, opts cliDelegateSet
 	}
 	if opts.viewPrivate != nil {
 		cur.ViewPrivateItems = *opts.viewPrivate
+	}
+	if opts.autoMapping != nil {
+		v := *opts.autoMapping
+		cur.AutoMap = &v
 	}
 	ds.Flags[key] = cur
 }

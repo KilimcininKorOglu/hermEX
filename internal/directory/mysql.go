@@ -739,6 +739,59 @@ SELECT u.username, u.maildir
 	return out, rows.Err()
 }
 
+// ResolveDisplayNames implements MailboxDisplayNameResolver by fetching
+// PR_DISPLAY_NAME for each address in a single parameterized query.
+func (d *SQLDirectory) ResolveDisplayNames(addresses []string) (out map[string]string, err error) {
+	keys := uniqueLowerAddresses(addresses)
+	out = make(map[string]string, len(keys))
+	if len(keys) == 0 {
+		return out, nil
+	}
+	placeholders := make([]string, len(keys))
+	args := make([]any, 0, len(keys)+1)
+	args = append(args, prDisplayName)
+	for i := range keys {
+		placeholders[i] = "?"
+		args = append(args, keys[i])
+	}
+	q := `SELECT u.username, dn.propval_str
+  FROM users u
+  LEFT JOIN user_properties dn ON dn.user_id = u.id AND dn.proptag = ? AND dn.order_id = 1
+ WHERE LOWER(u.username) IN (` + strings.Join(placeholders, ",") + `)`
+	rows, err := d.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer closeRows(rows, &err)
+	for rows.Next() {
+		var addr string
+		var name sql.NullString
+		if err := rows.Scan(&addr, &name); err != nil {
+			return nil, err
+		}
+		display := addr
+		if name.Valid && strings.TrimSpace(name.String) != "" {
+			display = strings.TrimSpace(name.String)
+		}
+		out[strings.ToLower(strings.TrimSpace(addr))] = display
+	}
+	return out, rows.Err()
+}
+
+func uniqueLowerAddresses(in []string) []string {
+	seen := make(map[string]bool, len(in))
+	out := make([]string, 0, len(in))
+	for i := range in {
+		k := strings.ToLower(strings.TrimSpace(in[i]))
+		if k == "" || seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, k)
+	}
+	return out
+}
+
 // SearchGAL implements GAL: a case-insensitive substring match over the
 // addresses of the address-book objects visible to caller (see
 // galScopePredicate), namely mailbox users with a maildir (DT_MAILUSER) and

@@ -38,7 +38,7 @@ type adAccount struct {
 	Protocol           []adProtocol           `xml:"Protocol"`
 }
 
-// adAlternativeMailbox describes a secondary Archive mailbox in POX
+// adAlternativeMailbox describes a secondary Archive or Delegate mailbox in POX
 // Autodiscover ([MS-OXDSCLI] §2.2.4.1.1.2.5).
 type adAlternativeMailbox struct {
 	Type        string `xml:"Type"`
@@ -89,9 +89,9 @@ type adEndpoints struct {
 // the client said it speaks it (X-MapiHttpCapability, [MS-OXDSCLI] 2.2.2.1),
 // then Outlook Anywhere, then IMAP, POP3 and authenticated SMTP over implicit
 // TLS. Only TLS endpoints are advertised.
-func accountProtocols(host, user, oabURL string, mapiHTTP bool) []adProtocol {
+func accountProtocolsForTarget(host, loginUser, targetMailbox, oabURL string, mapiHTTP bool) []adProtocol {
 	base := "https://" + host
-	id := url.QueryEscape(user)
+	id := url.QueryEscape(targetMailbox)
 	var out []adProtocol
 	if mapiHTTP {
 		out = append(out, adProtocol{
@@ -106,7 +106,7 @@ func accountProtocols(host, user, oabURL string, mapiHTTP bool) []adProtocol {
 		EcpURL: base + "/", EcpURLPhoto: ecpPhotoPath, OABURL: oabURL,
 	})
 	inet := func(typ string, port int) adProtocol {
-		return adProtocol{Type: typ, Server: host, Port: port, LoginName: user, SSL: "On", Encryption: "SSL", SPA: "Off"}
+		return adProtocol{Type: typ, Server: host, Port: port, LoginName: loginUser, SSL: "On", Encryption: "SSL", SPA: "Off"}
 	}
 	smtp := inet("SMTP", 465)
 	smtp.AuthRequired = "On"
@@ -119,8 +119,9 @@ const ecpPhotoPath = "settings"
 
 // serveAutodiscover answers the Outlook Autodiscover request (MS-OXDSCLI): it
 // authenticates, then returns the EWS endpoint URL the client should bind to.
-// The authenticated identity is authoritative for the echoed address; the
-// request body is drained but not trusted.
+// An EMailAddress naming an authorized delegate or shared mailbox resolves to
+// that target without chaining AlternativeMailbox entries; unauthorized or
+// unknown addresses fall back to the authenticated identity.
 func (s *Server) serveAutodiscover(w http.ResponseWriter, r *http.Request) {
 	user, _, ok := s.basicAuth(w, r)
 	if !ok {
@@ -131,7 +132,7 @@ func (s *Server) serveAutodiscover(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	mobile := wantsMobileSync(r.Body)
+	mobile, reqEmail := parseAutodiscoverRequest(r.Body)
 	if _, err := io.Copy(io.Discard, io.LimitReader(r.Body, maxAutodiscoverBody)); err != nil {
 		s.Logger.Emit(logging.Event{
 			Level:      logging.LevelWarn,
@@ -142,17 +143,9 @@ func (s *Server) serveAutodiscover(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	host := s.hostname
+	host := s.resolvePublicHost(w, r)
 	if host == "" {
-		// The configured hostname is authoritative; fall back to the request Host
-		// only when it is a valid public FQDN, since that header is client-supplied
-		// and must not steer a client at an attacker-chosen address.
-		if serve.ValidPublicHost(r.Host) {
-			host = r.Host
-		} else {
-			http.Error(w, "autodiscover unavailable: server hostname not configured", http.StatusServiceUnavailable)
-			return
-		}
+		return
 	}
 	if mobile {
 		s.writeMobileSyncAutodiscover(w, r, host, user)
@@ -160,14 +153,19 @@ func (s *Server) serveAutodiscover(w http.ResponseWriter, r *http.Request) {
 	}
 	oabURL := s.oabURLForUser(r.Context(), host, user)
 	mapiHTTP := r.Header.Get("X-MapiHttpCapability") != ""
+	target, displayName, isSecondary := s.resolveAutodiscoverTarget(r.Context(), user, reqEmail)
+	var alt []adAlternativeMailbox
+	if !isSecondary {
+		alt = s.poxAlternativeMailboxes(r.Context(), host, user, mapiHTTP)
+	}
 	resp := autodiscoverResponse{
 		Response: outlookResponse{
-			User: adUser{DisplayName: user, AutoDiscoverSMTPAddress: user},
+			User: adUser{DisplayName: displayName, AutoDiscoverSMTPAddress: target},
 			Account: adAccount{
 				AccountType:        "email",
 				Action:             "settings",
-				AlternativeMailbox: s.poxAlternativeMailboxes(host, user, mapiHTTP),
-				Protocol:           accountProtocols(host, user, oabURL, mapiHTTP),
+				AlternativeMailbox: alt,
+				Protocol:           accountProtocolsForTarget(host, user, target, oabURL, mapiHTTP),
 			},
 		},
 	}

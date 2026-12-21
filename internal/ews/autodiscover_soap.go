@@ -115,7 +115,7 @@ func (s *Server) serveAutodiscoverSOAP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case req.Body.UserReq != nil:
-		s.writeUserSettings(w, host, user, req.Body.UserReq)
+		s.writeUserSettings(r.Context(), w, host, user, req.Body.UserReq)
 	case req.Body.DomainReq != nil:
 		s.writeDomainSettings(w, host, req.Body.DomainReq)
 	default:
@@ -124,39 +124,46 @@ func (s *Server) serveAutodiscoverSOAP(w http.ResponseWriter, r *http.Request) {
 }
 
 // writeUserSettings emits the GetUserSettingsResponseMessage. One UserResponse is
-// returned per requested User (one when the request named none); each carries the
-// requested settings hermEX can answer, omitting any it has no value for (an
-// unavailable setting is simply absent, which the client tolerates).
-func (s *Server) writeUserSettings(w http.ResponseWriter, host, user string, req *adUserSettingsRequest) {
-	oabURL := s.oabURLForUser(context.Background(), host, user)
-	n := len(req.Request.Users.User)
-	if n == 0 {
-		n = 1
+// returned per requested User (one when the request named none); authorized
+// delegate or shared mailbox targets return their own identity and MailboxId URLs
+// without chaining AlternateMailboxes.
+func (s *Server) writeUserSettings(ctx context.Context, w http.ResponseWriter, host, user string, req *adUserSettingsRequest) {
+	oabURL := s.oabURLForUser(ctx, host, user)
+	requested := make([]string, 0, len(req.Request.Users.User))
+	for i := range req.Request.Users.User {
+		requested = append(requested, req.Request.Users.User[i].Mailbox)
+	}
+	if len(requested) == 0 {
+		requested = []string{""}
 	}
 	parts := []string{adResponseOpen("GetUserSettingsResponseMessage", "GetUserSettingsResponse"), "<UserResponses>"}
-	for i := 0; i < n; i++ {
-		parts = append(parts, "<UserResponse>"+
-			"<ErrorCode>NoError</ErrorCode>"+
-			"<ErrorMessage>No error.</ErrorMessage>"+
-			`<RedirectTarget i:nil="true"/>`+
-			"<UserSettingErrors/>"+
-			"<UserSettings>")
-		for _, name := range req.Request.RequestedSettings.Setting {
-			if name == "AlternateMailboxes" {
-				if elem, ok := s.formatAlternateMailboxSetting(host, user); ok {
-					parts = append(parts, elem)
-				}
-				continue
-			}
-			if v, ok := userSettingValue(name, host, user, oabURL); ok {
-				parts = append(parts, formatADSetting("UserSetting", "StringSetting", name, v))
-			}
-		}
-		parts = append(parts, "</UserSettings></UserResponse>")
+	for _, rawMB := range requested {
+		target, displayName, isSecondary := s.resolveAutodiscoverTarget(ctx, user, rawMB)
+		parts = append(parts, s.formatUserResponseXML(ctx, host, user, target, displayName, oabURL, isSecondary, req.Request.RequestedSettings.Setting))
 	}
 	parts = append(parts, "</UserResponses>", adResponseClose("GetUserSettingsResponseMessage"))
 	w.Header().Set("Content-Type", "text/xml; charset=utf-8")
 	writeReply(w, []byte(strings.Join(parts, "")), s.Logger)
+}
+
+func (s *Server) formatUserResponseXML(ctx context.Context, host, user, target, displayName, oabURL string, isSecondary bool, settings []string) string {
+	parts := make([]string, 0, len(settings)+2)
+	parts = append(parts, `<UserResponse><ErrorCode>NoError</ErrorCode><ErrorMessage>No error.</ErrorMessage><RedirectTarget i:nil="true"/><UserSettingErrors/><UserSettings>`)
+	for _, name := range settings {
+		if name == "AlternateMailboxes" {
+			if !isSecondary {
+				if elem, ok := s.formatAlternateMailboxSetting(ctx, host, user); ok {
+					parts = append(parts, elem)
+				}
+			}
+			continue
+		}
+		if v, ok := userSettingValue(name, host, target, displayName, oabURL); ok {
+			parts = append(parts, formatADSetting("UserSetting", "StringSetting", name, v))
+		}
+	}
+	parts = append(parts, `</UserSettings></UserResponse>`)
+	return strings.Join(parts, "")
 }
 
 // writeDomainSettings emits the GetDomainSettingsResponseMessage. One DomainResponse
@@ -190,31 +197,39 @@ func (s *Server) writeDomainSettings(w http.ResponseWriter, host string, req *ad
 
 // userSettingValue maps a requested setting name to the value hermEX serves for it,
 // or ok=false when hermEX has no value (the setting is then omitted from the
-// response). The EWS and web frontend URLs are host-global; the identity settings echo the
-// authenticated caller, never the request body's mailbox.
-func userSettingValue(name, host, user, oabURL string) (string, bool) {
+// response). The EWS and web frontend URLs are host-global; identity settings reflect
+// the validated target (the caller or an authorized delegate/shared mailbox).
+func userSettingValue(name, host, target, displayName, oabURL string) (string, bool) {
+	if v, ok := mapiHTTPUserSetting(name, host, target); ok {
+		return v, true
+	}
 	switch name {
 	case "ExternalEwsUrl", "InternalEwsUrl":
 		return "https://" + host + "/EWS/Exchange.asmx", true
 	case "ExternalEcpUrl", "InternalEcpUrl":
-		// The web frontend, the same EcpUrl the POX response carries.
 		return "https://" + host + "/", true
 	case "ExternalOABUrl", "InternalOABUrl":
 		if oabURL != "" {
 			return oabURL, true
 		}
+	case "AutoDiscoverSMTPAddress":
+		return target, true
+	case "UserDisplayName":
+		return displayName, true
+	case "EwsSupportedSchemas":
+		return "Exchange2007, Exchange2007_SP1, Exchange2010, Exchange2010_SP1, Exchange2010_SP2", true
+	}
+	return "", false
+}
+
+func mapiHTTPUserSetting(name, host, target string) (string, bool) {
+	switch name {
 	case "MapiHttpEnabled":
 		return "true", true
 	case "ExternalMapiHttpMailStoreUrl", "InternalMapiHttpMailStoreUrl":
-		return "https://" + host + "/mapi/emsmdb/?MailboxId=" + url.QueryEscape(user), true
+		return "https://" + host + "/mapi/emsmdb/?MailboxId=" + url.QueryEscape(target), true
 	case "ExternalMapiHttpAddressBookUrl", "InternalMapiHttpAddressBookUrl":
-		return "https://" + host + "/mapi/nspi/?MailboxId=" + url.QueryEscape(user), true
-	case "AutoDiscoverSMTPAddress", "UserDisplayName":
-		return user, true
-	case "EwsSupportedSchemas":
-		// The schema ladder a 14.2 (Exchange2010_SP2) server supports, matching the
-		// version advertised in every EWS response's ServerVersionInfo.
-		return "Exchange2007, Exchange2007_SP1, Exchange2010, Exchange2010_SP1, Exchange2010_SP2", true
+		return "https://" + host + "/mapi/nspi/?MailboxId=" + url.QueryEscape(target), true
 	}
 	return "", false
 }

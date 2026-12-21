@@ -1,6 +1,7 @@
 package ews
 
 import (
+	"context"
 	"encoding/xml"
 	"errors"
 	"net/http"
@@ -26,41 +27,64 @@ func (s *Server) archiveForUser(user string) (directory.ArchiveInfo, bool) {
 	return info, true
 }
 
-func (s *Server) poxAlternativeMailboxes(host, user string, mapiHTTP bool) []adAlternativeMailbox {
-	info, ok := s.archiveForUser(user)
-	if !ok {
-		return nil
+func (s *Server) poxAlternativeMailboxes(ctx context.Context, host, user string, mapiHTTP bool) []adAlternativeMailbox {
+	var out []adAlternativeMailbox
+	if info, ok := s.archiveForUser(user); ok {
+		entry := adAlternativeMailbox{
+			Type:        "Archive",
+			DisplayName: info.DisplayName,
+		}
+		// [MS-OXDSCLI] §2.2.4.1.1.2.5: SmtpAddress and LegacyDN/Server are mutually exclusive.
+		if mapiHTTP {
+			entry.SmtpAddress = strings.ToLower(info.GUID) + "@" + directory.AddressDomain(user)
+		} else {
+			entry.LegacyDN = archiveEssdnPrefix + strings.ToLower(info.GUID)
+			entry.Server = host
+		}
+		out = append(out, entry)
 	}
-	entry := adAlternativeMailbox{
-		Type:        "Archive",
-		DisplayName: info.DisplayName,
+	for _, del := range s.discoverDelegateMailboxes(ctx, user, true) {
+		entry := adAlternativeMailbox{
+			Type:        "Delegate",
+			DisplayName: del.DisplayName,
+		}
+		if mapiHTTP {
+			entry.SmtpAddress = del.Address
+		} else {
+			entry.LegacyDN = delegateEssdnPrefix + del.Address
+			entry.Server = host
+		}
+		out = append(out, entry)
 	}
-	// [MS-OXDSCLI] §2.2.4.1.1.2.5: SmtpAddress and LegacyDN/Server are mutually exclusive.
-	if mapiHTTP {
-		entry.SmtpAddress = strings.ToLower(info.GUID) + "@" + directory.AddressDomain(user)
-	} else {
-		entry.LegacyDN = archiveEssdnPrefix + strings.ToLower(info.GUID)
-		entry.Server = host
-	}
-	return []adAlternativeMailbox{entry}
+	return out
 }
 
-func (s *Server) formatAlternateMailboxSetting(host, user string) (string, bool) {
-	info, ok := s.archiveForUser(user)
-	if !ok {
+func (s *Server) formatAlternateMailboxSetting(ctx context.Context, host, user string) (string, bool) {
+	var parts []string
+	if info, ok := s.archiveForUser(user); ok {
+		smtp := strings.ToLower(info.GUID) + "@" + directory.AddressDomain(user)
+		legacyDN := archiveEssdnPrefix + strings.ToLower(info.GUID)
+		parts = append(parts, formatAlternateMailboxXML("Archive", info.DisplayName, legacyDN, host, smtp))
+	}
+	for _, del := range s.discoverDelegateMailboxes(ctx, user, true) {
+		parts = append(parts, formatAlternateMailboxXML("Delegate", del.DisplayName, delegateEssdnPrefix+del.Address, host, del.Address))
+	}
+	if len(parts) == 0 {
 		return "", false
 	}
-	smtp := strings.ToLower(info.GUID) + "@" + directory.AddressDomain(user)
-	legacyDN := archiveEssdnPrefix + strings.ToLower(info.GUID)
 	return `<UserSetting i:type="AlternateMailboxCollectionSetting">` +
 		`<Name>AlternateMailboxes</Name>` +
-		`<AlternateMailboxes><AlternateMailbox>` +
-		`<Type>Archive</Type>` +
-		`<DisplayName>` + xmlEscapeString(info.DisplayName) + `</DisplayName>` +
+		`<AlternateMailboxes>` + strings.Join(parts, "") + `</AlternateMailboxes></UserSetting>`, true
+}
+
+func formatAlternateMailboxXML(typ, displayName, legacyDN, server, smtp string) string {
+	return `<AlternateMailbox>` +
+		`<Type>` + xmlEscapeString(typ) + `</Type>` +
+		`<DisplayName>` + xmlEscapeString(displayName) + `</DisplayName>` +
 		`<LegacyDN>` + xmlEscapeString(legacyDN) + `</LegacyDN>` +
-		`<Server>` + xmlEscapeString(host) + `</Server>` +
+		`<Server>` + xmlEscapeString(server) + `</Server>` +
 		`<SmtpAddress>` + xmlEscapeString(smtp) + `</SmtpAddress>` +
-		`</AlternateMailbox></AlternateMailboxes></UserSetting>`, true
+		`</AlternateMailbox>`
 }
 
 func archiveQuotaBytes(s *Server, user, mailbox string) int64 {

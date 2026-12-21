@@ -24,6 +24,7 @@ interface Grant {
   sendAs: boolean
   receiveCopiesOfMeetingMessages: boolean
   viewPrivateItems: boolean
+  autoMap: boolean
 }
 
 const NO_GRANT: Grant = {
@@ -32,6 +33,7 @@ const NO_GRANT: Grant = {
   sendAs: false,
   receiveCopiesOfMeetingMessages: false,
   viewPrivateItems: false,
+  autoMap: true,
 }
 
 // useDelegates manages the people the user grants access to their own mailbox.
@@ -65,6 +67,7 @@ function useDelegates() {
         canSendAs: grant.sendAs,
         receiveCopiesOfMeetingMessages: grant.receiveCopiesOfMeetingMessages,
         viewPrivateItems: grant.viewPrivateItems,
+        autoMap: grant.autoMap,
         expiresAt: expiresAt && expiresAt > 0 ? expiresAt : undefined,
         reason: reason?.trim() || undefined,
       })
@@ -148,7 +151,7 @@ function DelegateRow({
 }: {
   d: Delegation
   busy: boolean
-  onToggleFlag: (key: "receiveCopiesOfMeetingMessages" | "viewPrivateItems") => void
+  onToggleFlag: (key: "receiveCopiesOfMeetingMessages" | "viewPrivateItems" | "autoMap") => void
   onRemove: () => void
 }) {
   const { t } = useI18n()
@@ -193,6 +196,15 @@ function DelegateRow({
           />
           <span>{t("settings.delegates.viewPrivateItems")}</span>
         </label>
+        <label className="flex items-center gap-1.5 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={d.autoMap !== false}
+            disabled={busy}
+            onChange={() => onToggleFlag("autoMap")}
+          />
+          <span>{t("settings.delegates.autoMap")}</span>
+        </label>
       </div>
     </div>
   )
@@ -204,6 +216,7 @@ const GRANT_ROWS: { key: keyof Grant; name: string }[] = [
   { key: "sendAs", name: "sendAs" },
   { key: "receiveCopiesOfMeetingMessages", name: "receiveMeetingCopies" },
   { key: "viewPrivateItems", name: "viewPrivateItems" },
+  { key: "autoMap", name: "autoMap" },
 ]
 
 function parseLocalDateToUnix(raw: string): number | undefined {
@@ -359,12 +372,13 @@ export function DelegatesSection() {
                 key={d.id}
                 d={d}
                 busy={delegates.busy}
-                onToggleFlag={(key) =>
+                onToggleFlag={(key) => {
+                  const cur = key === "autoMap" ? d.autoMap !== false : Boolean(d[key])
                   void delegates.updateSettings({
                     grantee: d.grantee,
-                    [key]: !d[key],
+                    [key]: !cur,
                   })
-                }
+                }}
                 onRemove={() => void delegates.remove(d.id)}
               />
             ))}
