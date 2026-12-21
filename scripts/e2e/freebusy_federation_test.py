@@ -171,7 +171,7 @@ def caldav_freebusy(mail_base: str, user: str, password: str, target: str, start
     code, raw = http_req(
         make_opener(),
         "POST",
-        f"{mail_base}/dav/{urllib.parse.quote(user)}/outbox/",
+        f"{mail_base}/dav/calendars/{urllib.parse.quote(user)}/outbox/",
         body=ics.encode("utf-8"),
         headers={
             "Content-Type": "text/calendar; charset=utf-8",
