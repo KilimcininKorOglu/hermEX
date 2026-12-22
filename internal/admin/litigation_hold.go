@@ -146,6 +146,9 @@ func (s *Server) handleUpdateLitigationHold(w http.ResponseWriter, r *http.Reque
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if s.maybeQueueLitigationHoldUpdate(w, r, cl, hold, existing) {
+		return
+	}
 	updated, err := s.dir.UpdateLitigationHold(existing)
 	if err != nil {
 		s.fail(w, "could not update litigation hold", err, http.StatusBadRequest)
@@ -197,6 +200,17 @@ func (s *Server) handleDeleteLitigationHold(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	existing := hold
+	domID, orgID := s.litigationHoldApprovalScope(existing)
+	if s.maybeQueueApprovalREST(w, r, cl, approvalSpec{
+		Action:        directory.ApprovalActionLitigationHoldRemove,
+		TargetType:    "litigation_hold",
+		TargetLabel:   existing.TargetLabel,
+		ScopeDomainID: domID,
+		ScopeOrgID:    orgID,
+		Payload:       directory.ApprovalHoldRemovePayload{Kind: "litigation_delete", HoldID: id},
+	}) {
+		return
+	}
 	deleted, err := s.dir.DeleteLitigationHold(id)
 	if err != nil {
 		s.fail(w, "could not delete litigation hold", err, http.StatusInternalServerError)
@@ -286,7 +300,17 @@ func (s *Server) handleExportHeldItem(w http.ResponseWriter, r *http.Request) {
 	if !idOK {
 		return
 	}
-	maildir := heldItemMaildir(u, r.URL.Query().Get("store"))
+	storeName := r.URL.Query().Get("store")
+	if !s.hasValidItemExportApproval(r, email, mid, storeName) && s.maybeQueueApprovalREST(w, r, claimsOf(r), approvalSpec{
+		Action:        directory.ApprovalActionEDiscoveryItemExport,
+		TargetType:    "mailbox",
+		TargetLabel:   fmt.Sprintf("%s#%d", email, mid),
+		ScopeDomainID: u.DomainID,
+		Payload:       directory.ApprovalItemExportPayload{Email: email, MessageID: mid, Store: strings.TrimSpace(storeName)},
+	}) {
+		return
+	}
+	maildir := heldItemMaildir(u, storeName)
 	if maildir == "" {
 		http.Error(w, "held item not found", http.StatusNotFound)
 		return
@@ -303,6 +327,76 @@ func (s *Server) handleExportHeldItem(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "message/rfc822")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="held-item-%d.eml"`, mid))
 	writeRawBytes(w, raw)
+}
+
+func (s *Server) maybeQueueLitigationHoldUpdate(w http.ResponseWriter, r *http.Request, cl claims, oldHold, nextHold directory.LitigationHold) bool {
+	if !holdUpdateWeakens(oldHold.Enabled, oldHold.ExpiresAt, nextHold.Enabled, nextHold.ExpiresAt) {
+		return false
+	}
+	domID, orgID := s.litigationHoldApprovalScope(oldHold)
+	return s.maybeQueueApprovalREST(w, r, cl, approvalSpec{
+		Action:        directory.ApprovalActionLitigationHoldRemove,
+		TargetType:    "litigation_hold",
+		TargetLabel:   oldHold.TargetLabel,
+		ScopeDomainID: domID,
+		ScopeOrgID:    orgID,
+		Payload:       directory.ApprovalHoldRemovePayload{Kind: "litigation_update", HoldID: oldHold.ID, LitigationHold: &nextHold},
+	})
+}
+
+func (s *Server) maybeQueueUIToggleHold(w http.ResponseWriter, r *http.Request, cl claims, sc ruleAccessScopes, hold directory.LitigationHold) bool {
+	if hold.Enabled {
+		return false
+	}
+	domID, orgID := s.litigationHoldApprovalScope(hold)
+	queued, notice := s.maybeQueueApprovalUI(r, cl, approvalSpec{
+		Action:        directory.ApprovalActionLitigationHoldRemove,
+		TargetType:    "litigation_hold",
+		TargetLabel:   hold.TargetLabel,
+		ScopeDomainID: domID,
+		ScopeOrgID:    orgID,
+		Payload:       directory.ApprovalHoldRemovePayload{Kind: "litigation_update", HoldID: hold.ID, LitigationHold: &hold},
+	})
+	if !queued {
+		return false
+	}
+	s.render(w, r, "litigation-holds-panel", s.litigationHoldsPageData(r, cl.UserID, sc, notice, "", nil))
+	return true
+}
+
+func (s *Server) maybeQueueUIItemExport(w http.ResponseWriter, r *http.Request, cl claims, sc ruleAccessScopes, u directory.UserDetail, email string, mid int64, storeName string) bool {
+	if s.hasValidItemExportApproval(r, email, mid, storeName) {
+		return false
+	}
+	queued, notice := s.maybeQueueApprovalUI(r, cl, approvalSpec{
+		Action:        directory.ApprovalActionEDiscoveryItemExport,
+		TargetType:    "mailbox",
+		TargetLabel:   fmt.Sprintf("%s#%d", email, mid),
+		ScopeDomainID: u.DomainID,
+		Payload:       directory.ApprovalItemExportPayload{Email: email, MessageID: mid, Store: strings.TrimSpace(storeName)},
+	})
+	if !queued {
+		return false
+	}
+	s.render(w, r, "ediscovery-panel", s.litigationHoldsPageData(r, cl.UserID, sc, notice, email, nil))
+	return true
+}
+
+func (s *Server) litigationHoldApprovalScope(h directory.LitigationHold) (int64, int64) {
+	switch h.TargetType {
+	case directory.HoldTargetDomain:
+		return h.TargetID, 0
+	case directory.HoldTargetOrg:
+		return 0, h.TargetID
+	case directory.HoldTargetUser:
+		u, found, err := s.dir.GetUser(h.TargetLabel)
+		if err == nil && found {
+			return u.DomainID, 0
+		}
+		return 0, 0
+	default:
+		return 0, 0
+	}
 }
 
 func heldItemMaildir(u directory.UserDetail, storeName string) string {
@@ -508,6 +602,9 @@ func (s *Server) handleUIToggleLitigationHold(w http.ResponseWriter, r *http.Req
 		return
 	}
 	hold.Enabled = !hold.Enabled
+	if s.maybeQueueUIToggleHold(w, r, cl, sc, hold) {
+		return
+	}
 	if updated, uErr := s.dir.UpdateLitigationHold(hold); uErr != nil || !updated {
 		s.render(w, r, "litigation-holds-panel", s.litigationHoldsPageData(r, cl.UserID, sc, s.failNotice("litigationHolds.saveFailed", uErr), "", nil))
 		return
@@ -533,6 +630,18 @@ func (s *Server) handleUIDeleteLitigationHold(w http.ResponseWriter, r *http.Req
 	allowed, scopeErr := s.holdTargetAllowed(sc, true, hold)
 	if scopeErr != nil || !allowed {
 		http.Error(w, "forbidden: hold outside your authority", http.StatusForbidden)
+		return
+	}
+	domID, orgID := s.litigationHoldApprovalScope(hold)
+	if queued, notice := s.maybeQueueApprovalUI(r, cl, approvalSpec{
+		Action:        directory.ApprovalActionLitigationHoldRemove,
+		TargetType:    "litigation_hold",
+		TargetLabel:   hold.TargetLabel,
+		ScopeDomainID: domID,
+		ScopeOrgID:    orgID,
+		Payload:       directory.ApprovalHoldRemovePayload{Kind: "litigation_delete", HoldID: id},
+	}); queued {
+		s.render(w, r, "litigation-holds-panel", s.litigationHoldsPageData(r, cl.UserID, sc, notice, "", nil))
 		return
 	}
 	if deleted, dErr := s.dir.DeleteLitigationHold(id); dErr != nil || !deleted {
@@ -571,7 +680,7 @@ func (s *Server) handleUIEDiscoveryItems(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleUIEDiscoveryExport(w http.ResponseWriter, r *http.Request) {
-	cl, _, ok := s.uiComplianceRulePage(w, r, true)
+	cl, sc, ok := s.uiComplianceRulePage(w, r, true)
 	if !ok {
 		return
 	}
@@ -591,6 +700,13 @@ func (s *Server) handleUIEDiscoveryExport(w http.ResponseWriter, r *http.Request
 		return
 	}
 	storeName := r.URL.Query().Get("store")
+	if s.maybeQueueUIItemExport(w, r, cl, sc, u, email, mid, storeName) {
+		return
+	}
+	s.writeUIHeldItemEML(w, r, cl, u, email, mid, storeName)
+}
+
+func (s *Server) writeUIHeldItemEML(w http.ResponseWriter, r *http.Request, cl claims, u directory.UserDetail, email string, mid int64, storeName string) {
 	maildir := heldItemMaildir(u, storeName)
 	if maildir == "" {
 		http.Error(w, "held item not found", http.StatusNotFound)

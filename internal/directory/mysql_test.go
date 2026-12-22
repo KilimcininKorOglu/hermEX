@@ -185,6 +185,7 @@ var cleanTableNames = []string{
 	"user_org_hierarchy", "hab_members", "hab_groups",
 	"abp_user_assignments", "abp_domain_defaults", "address_book_policies",
 	"jit_grants", "jit_eligibilities",
+	"admin_approval_requests",
 	"conditional_access_policies",
 	"user_security_prefs", "login_history",
 	"users",

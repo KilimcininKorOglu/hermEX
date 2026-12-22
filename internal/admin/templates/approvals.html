@@ -1,0 +1,72 @@
+{{define "approvals.html"}}{{template "head" .}}
+<div class="layout">
+{{template "sidebar" .}}
+<main>
+<header class="page-head"><div><h1>{{t "approvals.title"}}</h1><p class="page-desc">{{t "approvals.desc"}}</p></div></header>
+<div class="stack">
+{{template "approvals-panel" .}}
+</div>
+</main>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "approvals-panel"}}<div id="approvals-panel" class="stack">
+{{template "notice" .Notice}}
+{{if .Error}}<p class="error">{{t .Error}}</p>{{end}}
+{{if .System}}
+<section class="card">
+{{template "card-head" (dict "Icon" "settings" "Title" "approvals.settingsTitle" "Desc" "approvals.settingsDesc")}}
+<form class="form-grid" hx-post="/admin/ui/approvals/settings" hx-target="#approvals-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
+<label class="check full"><input type="checkbox" name="enabled" value="1"{{if .Settings.Enabled}} checked{{end}}> {{t "approvals.enabled"}}</label>
+<label>{{t "approvals.ttlHours"}} <input type="number" name="ttl_hours" min="1" max="720" value="{{.Settings.TTLHours}}" required></label>
+<label>{{t "approvals.minReasonLen"}} <input type="number" name="min_reason_len" min="0" max="200" value="{{.Settings.MinReasonLen}}" required></label>
+<div class="checks full">
+{{range .Actions}}<label class="check"><input type="checkbox" name="required_actions" value="{{.Key}}"{{if .Checked}} checked{{end}}> {{t .Label}}</label>
+{{end}}
+</div>
+<div class="full"><button type="submit">{{t "approvals.saveSettings"}}</button></div>
+</form>
+</section>
+{{end}}
+
+<section class="card">
+{{template "card-head" (dict "Icon" "shield-check" "Title" "approvals.queueTitle" "Desc" "approvals.queueDesc")}}
+<div class="table-wrap"><table class="grid">
+<thead><tr><th>ID</th><th>{{t "approvals.colAction"}}</th><th>{{t "approvals.colTarget"}}</th><th>{{t "approvals.colRequester"}}</th><th>{{t "approvals.colReason"}}</th><th>{{t "approvals.colStatus"}}</th><th>{{t "approvals.colExpires"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Requests}}<tr>
+<td><code>#{{.ID}}</code></td>
+<td><code>{{.Action}}</code></td>
+<td>{{.Target}}</td>
+<td>{{.RequestedBy}}</td>
+<td>{{if .Reason}}{{.Reason}}{{else}}-{{end}}</td>
+<td><span class="badge">{{.Status}}</span>{{if .DecidedBy}} <small>{{.DecidedBy}}</small>{{end}}{{if .ErrorText}}<br><small class="error">{{.ErrorText}}</small>{{end}}</td>
+<td>{{.ExpiresAt}}</td>
+<td class="actions">
+{{if .DownloadPath}}<a class="secondary" href="{{.DownloadPath}}">{{t "approvals.downloadEML"}}</a>{{end}}
+{{if .CanDecide}}
+<form hx-post="/admin/ui/approvals/{{.ID}}/approve" hx-target="#approvals-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<input type="text" name="note" placeholder="{{t "approvals.notePlaceholder"}}" maxlength="512">
+<button type="submit">{{t "approvals.approve"}}</button>
+</form>
+<form hx-post="/admin/ui/approvals/{{.ID}}/deny" hx-target="#approvals-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="danger">{{t "approvals.deny"}}</button>
+</form>
+{{end}}
+{{if .CanCancel}}
+<form hx-post="/admin/ui/approvals/{{.ID}}/cancel" hx-target="#approvals-panel" hx-swap="outerHTML"
+      hx-headers='{"X-CSRF-Token": "{{$.CSRF}}"}'>
+<button type="submit" class="secondary">{{t "approvals.cancel"}}</button>
+</form>
+{{end}}
+</td>
+</tr>
+{{else}}<tr><td colspan="8" class="empty{{if .RequestsError}} failed{{end}}">{{t (or .RequestsError "approvals.none")}}</td></tr>
+{{end}}
+</tbody>
+</table></div>
+</section>
+</div>{{end}}

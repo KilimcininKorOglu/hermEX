@@ -78,6 +78,16 @@ func (s *Server) handleRoleCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "malformed request", http.StatusBadRequest)
 		return
 	}
+	if permsIncludeSystemAdmin(in.Permissions) && s.maybeQueueApprovalREST(w, r, claimsOf(r), approvalSpec{
+		Action:      directory.ApprovalActionSystemAdminGrant,
+		TargetType:  "role",
+		TargetLabel: in.Name,
+		Payload: directory.ApprovalSysAdminPayload{
+			Kind: "role_create", Name: in.Name, Description: in.Description, Permissions: in.Permissions, UserIDs: in.UserIDs,
+		},
+	}) {
+		return
+	}
 	id, err := s.dir.CreateRole(in.Name, in.Description, in.Permissions, in.UserIDs)
 	if err != nil {
 		s.fail(w, "could not create role", err, http.StatusBadRequest)
@@ -121,6 +131,9 @@ func (s *Server) handleRoleUpdate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "malformed request", http.StatusBadRequest)
 		return
 	}
+	if s.maybeQueueRoleUpdateREST(w, r, id, in) {
+		return
+	}
 	found, err := s.dir.UpdateRole(id, in.Name, in.Description, in.Permissions, in.UserIDs)
 	if err != nil {
 		s.fail(w, "could not update role", err, http.StatusBadRequest)
@@ -157,4 +170,23 @@ func (s *Server) handleRoleDelete(w http.ResponseWriter, r *http.Request) {
 		DetailsJSON: encodeSanitizedDetails(map[string]any{"role_id": id}),
 	})
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) maybeQueueRoleUpdateREST(w http.ResponseWriter, r *http.Request, id int64, in roleInput) bool {
+	cur, found, err := s.dir.GetRole(id)
+	if err != nil {
+		s.fail(w, "server error", err, http.StatusInternalServerError)
+		return true
+	}
+	if !found || !roleUpdateEscalatesSystemAdmin(cur, in.Permissions, in.UserIDs) {
+		return false
+	}
+	return s.maybeQueueApprovalREST(w, r, claimsOf(r), approvalSpec{
+		Action:      directory.ApprovalActionSystemAdminGrant,
+		TargetType:  "role",
+		TargetLabel: in.Name,
+		Payload: directory.ApprovalSysAdminPayload{
+			Kind: "role_update", RoleID: id, Name: in.Name, Description: in.Description, Permissions: in.Permissions, UserIDs: in.UserIDs,
+		},
+	})
 }

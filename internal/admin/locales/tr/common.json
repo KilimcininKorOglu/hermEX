@@ -89,6 +89,7 @@
     "jitAccess": "JIT geçici yetki yükseltme",
     "securityCenter": "Güvenlik merkezi",
     "conditionalAccess": "Koşullu erişim",
+    "approvals": "Dört göz onaylar",
     "mrm": "MRM Saklama ve Arşiv",
     "reports": "Raporlar",
     "deliverabilityObservatory": "Teslimat ve TLS Gözlemevi",

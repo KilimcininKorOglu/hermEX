@@ -592,6 +592,7 @@ func TestMCPContractAllTools(t *testing.T) {
 	env.runOutlookSyncToolContracts()
 	env.runTransactionalToolContracts()
 	env.runConditionalAccessToolContracts()
+	env.runApprovalToolContracts()
 
 	for i := range listRes.Tools {
 		tl := listRes.Tools[i]
@@ -3323,6 +3324,43 @@ func (e *contractEnv) runConditionalAccessToolContracts() {
 		"name": "BadCA", "scope_type": "domain", "scope_id": e.dom1ID, "allowed_cidrs": []string{"invalid"},
 	})
 	e.callOK("delete_conditional_access_policy", map[string]any{"id": created.ID})
+}
+
+func (e *contractEnv) runApprovalToolContracts() {
+	e.t.Helper()
+	e.callOK("show_approval_settings", nil)
+	e.callOK("set_approval_settings", map[string]any{"enabled": false, "ttl_hours": 24, "min_reason_len": 0})
+	e.callOK("list_approvals", map[string]any{"status": "pending"})
+	uid, found, err := e.dir.UserID("alice@contract.test")
+	if err != nil || !found {
+		e.t.Fatalf("UserID alice: found=%v err=%v", found, err)
+	}
+	rDeny, err := e.dir.CreateApprovalRequest(directory.ApprovalRequest{
+		Action: directory.ApprovalActionDomainDelete, TargetType: "domain", TargetLabel: "contract.test",
+		PayloadJSON: `{"domain_id":99999,"delete_files":false}`, RequestedByUserID: uid, RequestedByLogin: "alice@contract.test",
+	})
+	if err != nil {
+		e.t.Fatalf("create deny req: %v", err)
+	}
+	e.callOK("show_approval", map[string]any{"id": rDeny.ID})
+	e.callOK("deny_request", map[string]any{"id": rDeny.ID, "note": "contract deny"})
+	rCancel, err := e.dir.CreateApprovalRequest(directory.ApprovalRequest{
+		Action: directory.ApprovalActionArchivePurge, TargetType: "user", TargetLabel: "alice@contract.test",
+		PayloadJSON: `{"email":"alice@contract.test"}`, RequestedByUserID: uid, RequestedByLogin: "alice@contract.test",
+	})
+	if err != nil {
+		e.t.Fatalf("create cancel req: %v", err)
+	}
+	e.callOK("cancel_approval", map[string]any{"id": rCancel.ID, "note": "contract cancel"})
+	rApprove, err := e.dir.CreateApprovalRequest(directory.ApprovalRequest{
+		Action: directory.ApprovalActionEDiscoveryItemExport, TargetType: "mailbox", TargetLabel: "alice@contract.test#1",
+		PayloadJSON: `{"email":"alice@contract.test","message_id":1}`, RequestedByUserID: uid, RequestedByLogin: "alice@contract.test",
+	})
+	if err != nil {
+		e.t.Fatalf("create approve req: %v", err)
+	}
+	e.callOK("approve_request", map[string]any{"id": rApprove.ID, "note": "contract approve"})
+	callMustFail(e.t, e.sess, "set_approval_settings", map[string]any{"ttl_hours": 9999})
 }
 
 func (e *contractEnv) runIRMToolContracts() {

@@ -89,6 +89,7 @@
     "jitAccess": "JIT privileged access",
     "securityCenter": "Security center",
     "conditionalAccess": "Conditional access",
+    "approvals": "Four-eyes approvals",
     "mrm": "MRM Retention & Archive",
     "reports": "Reports",
     "deliverabilityObservatory": "Deliverability & TLS",

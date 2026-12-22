@@ -632,19 +632,43 @@ func (s *Server) renderUserRoles(w http.ResponseWriter, r *http.Request, email, 
 // handleUIUserGrantRole grants the user an admin role from the detail form and
 // returns the refreshed roles panel.
 func (s *Server) handleUIUserGrantRole(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.uiAuthorized(w, r); !ok {
+	cl, ok := s.uiAuthorized(w, r)
+	if !ok {
 		return
 	}
 	uid, ok := s.resolveUser(w, r)
 	if !ok {
 		return
 	}
+	role := r.PostFormValue("role")
 	scopeID := int64(formInt(r, "scopeID"))
+	if role == directory.AdminSystem && scopeID == 0 {
+		if queued, notice := s.maybeQueueApprovalUI(r, cl, approvalSpec{
+			Action:      directory.ApprovalActionSystemAdminGrant,
+			TargetType:  "user",
+			TargetLabel: r.PathValue("email"),
+			Payload: directory.ApprovalSysAdminPayload{
+				Kind: "admin_role", UserID: uid, Username: r.PathValue("email"), Role: role, ScopeID: scopeID,
+			},
+		}); queued {
+			s.renderUserRolesNotice(w, r, r.PathValue("email"), csrfCookieValue(r), uid, notice)
+			return
+		}
+	}
 	errMsg := ""
-	if err := s.dir.GrantAdminRole(uid, r.PostFormValue("role"), scopeID); err != nil {
+	if err := s.dir.GrantAdminRole(uid, role, scopeID); err != nil {
 		errMsg = s.notice("userRoles.grantFailed", err)
 	}
 	s.renderUserRoles(w, r, r.PathValue("email"), csrfCookieValue(r), uid, errMsg)
+}
+
+func (s *Server) renderUserRolesNotice(w http.ResponseWriter, r *http.Request, email, csrf string, uid int64, notice panelNotice) {
+	roles, err := s.dir.AdminRoles(uid)
+	data := map[string]any{"Email": email, "CSRF": csrf, "Roles": roles, "Notice": notice}
+	if err != nil {
+		data["RolesError"] = s.notice("userRoles.rolesUnread", err)
+	}
+	s.render(w, r, "user-roles", data)
 }
 
 // handleUIUserRevokeRole removes one of the user's admin roles and returns the

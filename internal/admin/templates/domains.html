@@ -22,6 +22,7 @@
 {{template "foot" .}}{{end}}
 
 {{define "domains-panel"}}<div id="domains-panel">
+{{template "notice" .Notice}}
 {{if .Error}}<p class="error">{{t .Error}}</p>{{end}}
 {{if and .OrgsError .Domains}}<p class="error">{{t .OrgsError}}</p>{{end}}
 <table class="grid">

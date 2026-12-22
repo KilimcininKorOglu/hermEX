@@ -393,6 +393,9 @@ func (s *Server) handleUpdateEDiscoveryHold(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	in.ID = id
+	if s.maybeQueueEDiscoveryHoldUpdate(w, r, cl, id, in) {
+		return
+	}
 	updated, err := s.dir.UpdateEDiscoveryHold(in)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -411,6 +414,27 @@ func (s *Server) handleUpdateEDiscoveryHold(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, h)
 }
 
+func (s *Server) maybeQueueEDiscoveryHoldUpdate(w http.ResponseWriter, r *http.Request, cl claims, id int64, in directory.EDiscoveryHold) bool {
+	cur, found, err := s.dir.GetEDiscoveryHold(id)
+	if err != nil {
+		s.fail(w, "could not load hold", err, http.StatusInternalServerError)
+		return true
+	}
+	if !found {
+		http.Error(w, "hold not found", http.StatusNotFound)
+		return true
+	}
+	if !holdUpdateWeakens(cur.Enabled, cur.ExpiresAt, in.Enabled, in.ExpiresAt) {
+		return false
+	}
+	return s.maybeQueueApprovalREST(w, r, cl, approvalSpec{
+		Action:      directory.ApprovalActionLitigationHoldRemove,
+		TargetType:  "ediscovery_hold",
+		TargetLabel: cur.Name,
+		Payload:     directory.ApprovalHoldRemovePayload{Kind: "ediscovery_update", HoldID: id, EDiscoveryHold: &in},
+	})
+}
+
 func (s *Server) handleDeleteEDiscoveryHold(w http.ResponseWriter, r *http.Request) {
 	cl, ok := s.requireDiscovery(w, r)
 	if !ok {
@@ -418,6 +442,23 @@ func (s *Server) handleDeleteEDiscoveryHold(w http.ResponseWriter, r *http.Reque
 	}
 	id, idOK := parsePathInt64(w, r, "id", "hold id")
 	if !idOK {
+		return
+	}
+	cur, found, gErr := s.dir.GetEDiscoveryHold(id)
+	if gErr != nil {
+		s.fail(w, "could not load hold", gErr, http.StatusInternalServerError)
+		return
+	}
+	if !found {
+		http.Error(w, "hold not found", http.StatusNotFound)
+		return
+	}
+	if s.maybeQueueApprovalREST(w, r, cl, approvalSpec{
+		Action:      directory.ApprovalActionLitigationHoldRemove,
+		TargetType:  "ediscovery_hold",
+		TargetLabel: cur.Name,
+		Payload:     directory.ApprovalHoldRemovePayload{Kind: "ediscovery_delete", HoldID: id},
+	}) {
 		return
 	}
 	deleted, err := s.dir.DeleteEDiscoveryHold(id)
@@ -673,6 +714,14 @@ func (s *Server) handleCreateEDiscoveryExport(w http.ResponseWriter, r *http.Req
 	}
 	in.CaseID = &caseID
 	in.CreatedBy = cl.Login
+	if s.maybeQueueApprovalREST(w, r, cl, approvalSpec{
+		Action:      directory.ApprovalActionEDiscoveryExport,
+		TargetType:  "case",
+		TargetLabel: fmt.Sprintf("case:%d/%s", caseID, strings.TrimSpace(in.Name)),
+		Payload:     in,
+	}) {
+		return
+	}
 	id, err := s.dir.CreateEDiscoveryExport(in)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)

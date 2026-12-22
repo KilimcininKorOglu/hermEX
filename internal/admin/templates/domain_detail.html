@@ -378,6 +378,7 @@
 <section class="card danger-zone">
 {{template "card-head" (dict "Icon" "trash-2" "Title" "domainDetail.purgeTitle" "Desc" "domainDetail.purgeDesc")}}
 <form class="delete-form" hx-post="/admin/ui/domains/{{.Domain.ID}}/purge"
+      hx-target="#user-status" hx-swap="outerHTML"
       hx-confirm="{{t "domains.confirmPurge" .Domain.Name}}"
       hx-headers='{"X-CSRF-Token": "{{.CSRF}}"}'>
 <input type="hidden" name="from" value="detail">

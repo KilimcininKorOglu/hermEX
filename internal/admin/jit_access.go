@@ -414,6 +414,19 @@ func (s *Server) handleCreateDirectJITGrant(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "user not found", http.StatusNotFound)
 		return
 	}
+	if strings.TrimSpace(req.Permission) == directory.PermSystemAdmin {
+		if s.maybeQueueApprovalREST(w, r, claimsOf(r), approvalSpec{
+			Action:      directory.ApprovalActionSystemAdminGrant,
+			TargetType:  "user",
+			TargetLabel: req.Username,
+			Payload: directory.ApprovalSysAdminPayload{
+				Kind: "jit_direct", UserID: uid, Username: req.Username, Permission: req.Permission,
+				Params: req.Params, DurationMin: req.DurationMin, Reason: req.Reason, Actor: claimsOf(r).Login,
+			},
+		}) {
+			return
+		}
+	}
 	g, err := st.CreateDirectJITGrant(uid, directory.Permission{Name: req.Permission, Params: req.Params}, req.DurationMin, req.Reason, claimsOf(r).Login)
 	if err != nil {
 		s.writeJITError(w, err)

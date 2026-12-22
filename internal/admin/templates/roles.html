@@ -20,6 +20,7 @@
 {{template "foot" .}}{{end}}
 
 {{define "roles-panel"}}<div id="roles-panel">
+{{template "notice" .Notice}}
 {{if .Error}}<p class="error">{{t .Error}}</p>{{end}}
 <table class="grid">
 <thead><tr><th>{{t "roles.name"}}</th><th>{{t "roles.description"}}</th><th>{{t "roles.colPermissions"}}</th><th>{{t "roles.colUsers"}}</th></tr></thead>

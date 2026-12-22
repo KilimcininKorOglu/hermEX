@@ -25,6 +25,7 @@
 {{template "foot" .}}{{end}}
 
 {{define "role-editor"}}<div id="role-editor" class="flow">
+{{template "notice" .Notice}}
 {{if .Error}}<p class="error">{{t .Error}}</p>{{end}}
 {{if .Saved}}<p class="ok">{{t "roleDetail.saved"}}</p>{{end}}
 {{with index .ReadFailed "editor"}}<p class="error">{{t .}}</p>{{else}}

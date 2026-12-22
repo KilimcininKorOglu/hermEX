@@ -162,7 +162,8 @@ func addRoleChecks(data map[string]any, role directory.RoleDetail, orgs []direct
 // from the checkboxes and the user assignments from the multi-select, then
 // replaces the role wholesale and re-renders the editor.
 func (s *Server) handleUIUpdateRole(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.uiAuthorized(w, r); !ok {
+	cl, ok := s.uiAuthorized(w, r)
+	if !ok {
 		return
 	}
 	id, ok := roleIDParam(w, r)
@@ -173,13 +174,14 @@ func (s *Server) handleUIUpdateRole(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "malformed form", http.StatusBadRequest)
 		return
 	}
-	var userIDs []int64
-	for _, v := range r.Form["user"] {
-		if uid, err := strconv.ParseInt(v, 10, 64); err == nil {
-			userIDs = append(userIDs, uid)
-		}
+	userIDs := parseRoleUserIDs(r)
+	perms := rolePermsFromForm(r)
+	name := r.PostFormValue("name")
+	desc := r.PostFormValue("description")
+	if s.maybeQueueUIRoleUpdate(w, r, cl, id, name, desc, perms, userIDs) {
+		return
 	}
-	found, err := s.dir.UpdateRole(id, r.PostFormValue("name"), r.PostFormValue("description"), rolePermsFromForm(r), userIDs)
+	found, err := s.dir.UpdateRole(id, name, desc, perms, userIDs)
 	if err != nil {
 		role, _, roleErr := s.dir.GetRole(id)
 		s.render(w, r, "role-editor", s.roleDetailData(r, role, roleErr, s.notice("roleDetail.saveFailed", err), false))
@@ -191,6 +193,38 @@ func (s *Server) handleUIUpdateRole(w http.ResponseWriter, r *http.Request) {
 	}
 	role, _, roleErr := s.dir.GetRole(id)
 	s.render(w, r, "role-editor", s.roleDetailData(r, role, roleErr, "", true))
+}
+
+func parseRoleUserIDs(r *http.Request) []int64 {
+	var userIDs []int64
+	for _, v := range r.Form["user"] {
+		if uid, err := strconv.ParseInt(v, 10, 64); err == nil {
+			userIDs = append(userIDs, uid)
+		}
+	}
+	return userIDs
+}
+
+func (s *Server) maybeQueueUIRoleUpdate(w http.ResponseWriter, r *http.Request, cl claims, id int64, name, desc string, perms []directory.Permission, userIDs []int64) bool {
+	cur, found, err := s.dir.GetRole(id)
+	if err != nil || !found || !roleUpdateEscalatesSystemAdmin(cur, perms, userIDs) {
+		return false
+	}
+	queued, notice := s.maybeQueueApprovalUI(r, cl, approvalSpec{
+		Action:      directory.ApprovalActionSystemAdminGrant,
+		TargetType:  "role",
+		TargetLabel: name,
+		Payload: directory.ApprovalSysAdminPayload{
+			Kind: "role_update", RoleID: id, Name: name, Description: desc, Permissions: perms, UserIDs: userIDs,
+		},
+	})
+	if !queued {
+		return false
+	}
+	data := s.roleDetailData(r, cur, nil, "", false)
+	data["Notice"] = notice
+	s.render(w, r, "role-editor", data)
+	return true
 }
 
 // rolePermsFromForm rebuilds a role's permission set from the editor checkboxes:

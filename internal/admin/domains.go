@@ -269,7 +269,27 @@ func (s *Server) handleDeleteDomain(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid domain id", http.StatusBadRequest)
 		return
 	}
-	ok, err := s.dir.PurgeDomain(id, r.URL.Query().Get("deleteFiles") == "true")
+	dom, found, gErr := s.dir.GetDomain(id)
+	if gErr != nil {
+		s.fail(w, "could not load domain", gErr, http.StatusInternalServerError)
+		return
+	}
+	if !found {
+		http.Error(w, "no such domain", http.StatusNotFound)
+		return
+	}
+	delFiles := r.URL.Query().Get("deleteFiles") == "true"
+	if s.maybeQueueApprovalREST(w, r, claimsOf(r), approvalSpec{
+		Action:        directory.ApprovalActionDomainDelete,
+		TargetType:    "domain",
+		TargetLabel:   dom.Name,
+		ScopeDomainID: dom.ID,
+		ScopeOrgID:    dom.OrgID,
+		Payload:       directory.ApprovalDomainDeletePayload{DomainID: id, DeleteFiles: delFiles},
+	}) {
+		return
+	}
+	ok, err := s.dir.PurgeDomain(id, delFiles)
 	if errors.Is(err, directory.ErrLitigationHoldActive) {
 		http.Error(w, "litigation hold is active", http.StatusConflict)
 		return
@@ -288,7 +308,7 @@ func (s *Server) handleDeleteDomain(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordAudit(r, directory.AuditEvent{
 		Category: "domain", Action: "domain.purge", TargetType: "domain", Target: strconv.FormatInt(id, 10), DomainID: id,
-		DetailsJSON: encodeSanitizedDetails(map[string]any{"delete_files": r.URL.Query().Get("deleteFiles") == "true"}),
+		DetailsJSON: encodeSanitizedDetails(map[string]any{"delete_files": delFiles}),
 	})
 	w.WriteHeader(http.StatusNoContent)
 }

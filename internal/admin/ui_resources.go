@@ -90,28 +90,65 @@ func (s *Server) handleUICreateDomain(w http.ResponseWriter, r *http.Request) {
 // refreshed panel; deleteFiles also removes the on-disk mailboxes. It is gated by
 // uiAuthorized (full system admin), the same as every other console mutation.
 func (s *Server) handleUIPurgeDomain(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.uiAuthorized(w, r); !ok {
+	cl, ok := s.uiAuthorized(w, r)
+	if !ok {
 		return
 	}
-	var errMsg string
 	id, err := strconv.ParseInt(r.PathValue("domainID"), 10, 64)
 	if err != nil {
-		errMsg = "domains.invalidID"
-	} else if _, err := s.dir.PurgeDomain(id, r.PostFormValue("deleteFiles") == "true"); errors.Is(err, directory.ErrLitigationHoldActive) {
-		errMsg = "domains.purgeLitigationHold"
-	} else if errors.Is(err, directory.ErrPurgeFilesRemain) {
-		errMsg = s.notice("domains.purgeFilesRemain", err)
-	} else if err != nil {
-		errMsg = s.notice("domains.purgeFailed", err)
+		s.render(w, r, "domains-panel", s.domainsPanelData(r, "domains.invalidID"))
+		return
 	}
-	// From the domain detail page the domain is gone, so navigate back to the
-	// list; from the list page swap the refreshed panel in place.
+	if handled := s.maybeQueueUIPurgeDomain(w, r, cl, id); handled {
+		return
+	}
+	errMsg := s.execUIPurgeDomain(id, r.PostFormValue("deleteFiles") == "true")
 	if errMsg == "" && r.PostFormValue("from") == "detail" {
 		w.Header().Set("HX-Redirect", "/admin/ui/domains")
 		w.WriteHeader(http.StatusOK)
 		return
 	}
 	s.render(w, r, "domains-panel", s.domainsPanelData(r, errMsg))
+}
+
+func (s *Server) maybeQueueUIPurgeDomain(w http.ResponseWriter, r *http.Request, cl claims, id int64) bool {
+	dom, found, err := s.dir.GetDomain(id)
+	if err != nil || !found {
+		return false
+	}
+	queued, notice := s.maybeQueueApprovalUI(r, cl, approvalSpec{
+		Action:        directory.ApprovalActionDomainDelete,
+		TargetType:    "domain",
+		TargetLabel:   dom.Name,
+		ScopeDomainID: dom.ID,
+		ScopeOrgID:    dom.OrgID,
+		Payload:       directory.ApprovalDomainDeletePayload{DomainID: id, DeleteFiles: r.PostFormValue("deleteFiles") == "true"},
+	})
+	if !queued {
+		return false
+	}
+	if r.PostFormValue("from") == "detail" {
+		s.render(w, r, "user-status", map[string]any{"Notice": notice})
+		return true
+	}
+	data := s.domainsPanelData(r, "")
+	data["Notice"] = notice
+	s.render(w, r, "domains-panel", data)
+	return true
+}
+
+func (s *Server) execUIPurgeDomain(id int64, deleteFiles bool) string {
+	_, err := s.dir.PurgeDomain(id, deleteFiles)
+	switch {
+	case errors.Is(err, directory.ErrLitigationHoldActive):
+		return "domains.purgeLitigationHold"
+	case errors.Is(err, directory.ErrPurgeFilesRemain):
+		return s.notice("domains.purgeFilesRemain", err)
+	case err != nil:
+		return s.notice("domains.purgeFailed", err)
+	default:
+		return ""
+	}
 }
 
 // handleUIDomainDetail renders one domain's management page: edit its status,

@@ -591,6 +591,7 @@
 {{template "foot" .}}{{end}}
 
 {{define "user-status"}}<div id="user-status">
+{{template "notice" .Notice}}
 {{if .Error}}<p class="error">{{t .Error}}</p>{{else if .SavedKey}}<p class="ok">{{t .SavedKey}}</p>{{else if .Saved}}<p class="ok">{{t "userDetail.saved"}}</p>{{end}}
 </div>{{end}}
 
@@ -677,6 +678,7 @@
 </div>{{end}}
 
 {{define "user-roles"}}<div id="user-roles">
+{{template "notice" .Notice}}
 {{if .Error}}<p class="error">{{t .Error}}</p>{{end}}
 <table class="grid">
 <thead><tr><th>{{t "userRoles.role"}}</th><th>{{t "userRoles.scope"}}</th><th></th></tr></thead>

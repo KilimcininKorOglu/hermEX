@@ -219,8 +219,24 @@ func (s *Server) handleUICreateDirectJITGrant(w http.ResponseWriter, r *http.Req
 		s.render(w, r, "jit-panel", s.jitPageData(r, cl, errorNotice("jit.userNotFound")))
 		return
 	}
+	perm := strings.TrimSpace(r.PostFormValue("permission"))
+	if perm == directory.PermSystemAdmin {
+		if queued, notice := s.maybeQueueApprovalUI(r, cl, approvalSpec{
+			Action:      directory.ApprovalActionSystemAdminGrant,
+			TargetType:  "user",
+			TargetLabel: r.PostFormValue("username"),
+			Payload: directory.ApprovalSysAdminPayload{
+				Kind: "jit_direct", UserID: uid, Username: r.PostFormValue("username"), Permission: perm,
+				Params: r.PostFormValue("params"), DurationMin: formInt(r, "duration_min"),
+				Reason: r.PostFormValue("reason"), Actor: cl.Login,
+			},
+		}); queued {
+			s.render(w, r, "jit-panel", s.jitPageData(r, cl, notice))
+			return
+		}
+	}
 	g, err := st.CreateDirectJITGrant(uid, directory.Permission{
-		Name: r.PostFormValue("permission"), Params: r.PostFormValue("params"),
+		Name: perm, Params: r.PostFormValue("params"),
 	}, formInt(r, "duration_min"), r.PostFormValue("reason"), cl.Login)
 	if err != nil {
 		s.render(w, r, "jit-panel", s.jitPageData(r, cl, s.failNotice("jit.grantFailed", err)))

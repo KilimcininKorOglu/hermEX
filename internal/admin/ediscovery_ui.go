@@ -240,6 +240,18 @@ func (s *Server) handleUIDeleteEDiscoveryHold(w http.ResponseWriter, r *http.Req
 	if !idOK {
 		return
 	}
+	cur, found, gErr := s.dir.GetEDiscoveryHold(id)
+	if gErr == nil && found {
+		if queued, notice := s.maybeQueueApprovalUI(r, cl, approvalSpec{
+			Action:      directory.ApprovalActionLitigationHoldRemove,
+			TargetType:  "ediscovery_hold",
+			TargetLabel: cur.Name,
+			Payload:     directory.ApprovalHoldRemovePayload{Kind: "ediscovery_delete", HoldID: id},
+		}); queued {
+			s.render(w, r, "ediscovery-cases-panel", s.ediscoveryPageData(r, 0, notice))
+			return
+		}
+	}
 	if deleted, err := s.dir.DeleteEDiscoveryHold(id); err != nil || !deleted {
 		s.render(w, r, "ediscovery-cases-panel", s.ediscoveryPageData(r, 0, s.failNotice("ediscovery.deleteFailed", err)))
 		return
@@ -304,14 +316,24 @@ func (s *Server) handleUICreateEDiscoveryExport(w http.ResponseWriter, r *http.R
 		s.render(w, r, "ediscovery-cases-panel", s.ediscoveryPageData(r, caseID, errorNotice("ediscovery.saveFailed")))
 		return
 	}
-	id, err := s.dir.CreateEDiscoveryExport(directory.EDiscoveryExport{
+	exp := directory.EDiscoveryExport{
 		CaseID:      &caseID,
 		SearchID:    searchID,
 		Name:        r.FormValue("name"),
 		Format:      r.FormValue("format"),
 		Deduplicate: r.FormValue("deduplicate") == "1",
 		CreatedBy:   cl.Login,
-	})
+	}
+	if queued, notice := s.maybeQueueApprovalUI(r, cl, approvalSpec{
+		Action:      directory.ApprovalActionEDiscoveryExport,
+		TargetType:  "case",
+		TargetLabel: fmt.Sprintf("case:%d/%s", caseID, strings.TrimSpace(exp.Name)),
+		Payload:     exp,
+	}); queued {
+		s.render(w, r, "ediscovery-cases-panel", s.ediscoveryPageData(r, caseID, notice))
+		return
+	}
+	id, err := s.dir.CreateEDiscoveryExport(exp)
 	if err != nil {
 		s.render(w, r, "ediscovery-cases-panel", s.ediscoveryPageData(r, caseID, s.failNotice("ediscovery.saveFailed", err)))
 		return

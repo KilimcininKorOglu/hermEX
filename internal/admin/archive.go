@@ -191,6 +191,24 @@ func (s *Server) handleUpdateUserArchive(w http.ResponseWriter, r *http.Request)
 
 func (s *Server) handlePurgeUserArchive(w http.ResponseWriter, r *http.Request) {
 	email := r.PathValue("email")
+	u, exists, gErr := s.dir.GetUser(email)
+	if gErr != nil {
+		s.fail(w, "could not load user", gErr, http.StatusInternalServerError)
+		return
+	}
+	if !exists {
+		http.Error(w, "no such user", http.StatusNotFound)
+		return
+	}
+	if s.maybeQueueApprovalREST(w, r, claimsOf(r), approvalSpec{
+		Action:        directory.ApprovalActionArchivePurge,
+		TargetType:    "user",
+		TargetLabel:   u.Username,
+		ScopeDomainID: u.DomainID,
+		Payload:       directory.ApprovalArchivePurgePayload{Email: u.Username},
+	}) {
+		return
+	}
 	found, err := s.dir.PurgeUserArchive(email)
 	if errors.Is(err, directory.ErrLitigationHoldActive) {
 		http.Error(w, "litigation hold is active", http.StatusConflict)
@@ -312,10 +330,23 @@ func (s *Server) handleUIUpdateUserArchive(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleUIPurgeUserArchive(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.uiAuthorizedUserOrCompliance(w, r); !ok {
+	cl, ok := s.uiAuthorizedUserOrCompliance(w, r)
+	if !ok {
 		return
 	}
 	email := r.PathValue("email")
+	if u, exists, gErr := s.dir.GetUser(email); gErr == nil && exists {
+		if queued, notice := s.maybeQueueApprovalUI(r, cl, approvalSpec{
+			Action:        directory.ApprovalActionArchivePurge,
+			TargetType:    "user",
+			TargetLabel:   u.Username,
+			ScopeDomainID: u.DomainID,
+			Payload:       directory.ApprovalArchivePurgePayload{Email: u.Username},
+		}); queued {
+			s.render(w, r, "user-status", map[string]any{"Notice": notice})
+			return
+		}
+	}
 	data := map[string]any{}
 	found, err := s.dir.PurgeUserArchive(email)
 	switch {

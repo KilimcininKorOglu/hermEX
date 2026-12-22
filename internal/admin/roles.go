@@ -53,6 +53,18 @@ func (s *Server) handleGrantRole(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "a role is required", http.StatusBadRequest)
 		return
 	}
+	if req.Role == directory.AdminSystem && req.ScopeID == 0 {
+		if s.maybeQueueApprovalREST(w, r, claimsOf(r), approvalSpec{
+			Action:      directory.ApprovalActionSystemAdminGrant,
+			TargetType:  "user",
+			TargetLabel: r.PathValue("email"),
+			Payload: directory.ApprovalSysAdminPayload{
+				Kind: "admin_role", UserID: uid, Username: r.PathValue("email"), Role: req.Role, ScopeID: req.ScopeID,
+			},
+		}) {
+			return
+		}
+	}
 	if err := s.dir.GrantAdminRole(uid, req.Role, req.ScopeID); err != nil {
 		s.fail(w, "could not grant role", err, http.StatusBadRequest)
 		return
