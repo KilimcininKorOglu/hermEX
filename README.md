@@ -54,15 +54,15 @@ certificate store with optional ACME issuance (`internal/tlscert`).
 | Abuse control     | `internal/authlimit` (failed-login lockout), `internal/httplimit` (per-client request cap), `internal/connlimit` (total and per-client connection cap); all DB-backed and tunable without a restart                                                                                                   |
 | Directory & auth  | `internal/directory` (MariaDB-backed), `internal/crypt` (password hashing), `internal/totp` (second factor), `internal/sendas` (which `From` a caller may use), `internal/ldapauth` + `internal/ldapsync` (AD/LDAP sync)                                                                              |
 | Notifications     | `internal/notify` (publisher/consumer) + `internal/notifyd` (SSE relay), a wake bus for IDLE/Ping/streaming across daemons                                                                                                                                                                            |
-| Platform          | `internal/config`, `internal/serve` (HTTP daemon base), `internal/lifecycle` (graceful shutdown), `internal/logging` (MariaDB `system_logs` sink), `internal/health`, `internal/migrate` (schema runner), `internal/buildinfo` (source stamp), test support `internal/tlstest` + `internal/avtest`                    |
-| Web & admin       | `internal/webmail` (React SPA) + `internal/webmailapi`, `internal/admin` (operator panel), `internal/gateway` (single-FQDN front door)                                                                                                                                                              |
+| Platform          | `internal/config`, `internal/serve` (HTTP daemon base), `internal/lifecycle` (graceful shutdown), `internal/logging` (MariaDB `system_logs` sink), `internal/health`, `internal/migrate` (schema runner), `internal/buildinfo` (source stamp), test support `internal/tlstest` + `internal/avtest`    |
+| Web & admin       | `internal/webmail` (React SPA) + `internal/webmailapi`, `internal/admin` (operator panel), `internal/gateway` (single-FQDN front door)                                                                                                                                                                |
 
 ## Development
 
-Development is Docker-based and driven entirely through the `Makefile`, which
-wraps `docker compose` and runs the toolchain in the dev container (the host Go
-toolchain has no MariaDB, so DB-backed tests skip and silently hide failures).
-Run `make gate` locally before every commit.
+Development is driven entirely through the `Makefile`. The Go toolchain runs
+directly on the host (reusing your shared Go build and module caches) and
+connects to the compose MariaDB container on `127.0.0.1:8142` via
+`HERMEX_TEST_MYSQL_DSN`. Run `make gate` locally before every commit.
 
 CI (`.github/workflows/ci.yml`) runs on every push to `main` and every pull
 request. Two jobs block: the Go gate (`make gate-host`, the same fmt-check, vet
@@ -71,34 +71,34 @@ the webmail SPA checks (build, lint, typecheck, test).
 golangci-lint and the dependency audit run beside them as reports that never
 fail the build. The live clamd test skips in CI.
 
-| Target                        | What it does                                                                      |
-|-------------------------------|-----------------------------------------------------------------------------------|
-| `make up`                     | Start the dev environment (MariaDB, ClamAV, toolchain, every mail service) |
-| `make down`                   | Stop the dev environment                                                          |
-| `make build`                  | Compile every command binary into `bin/`                                          |
-| `make gate`                   | `fmt-check` + `vet` + full test, the pre-commit gate                              |
-| `make gate-host`              | The same checks on the host toolchain, what CI runs                               |
-| `make test`                   | Full test run in the dev container                                                |
-| `make test-host`              | Host quick-feedback run; DB-backed tests skip                                     |
-| `make test-race`              | Race-detector run in the dev container                                            |
-| `make bench PKG=<pkg>`        | Host benchmarks only (`BENCH=` selects them)                                      |
-| `make lint`                   | golangci-lint v2 on the host; not part of the gate                                |
-| `make lint-modernize`         | Only the `modernize` analyzer, on the host                                        |
-| `make audit-deps`             | `govulncheck` over the Go tree and `npm audit` over the SPA                       |
-| `make fmt`                    | `gofmt -w` over the source tree                                                   |
-| `make fmt-check`              | Fail when any file needs `gofmt`                                                  |
-| `make vet`                    | `go vet`                                                                          |
-| `make tidy`                   | Sync `go.mod` / `go.sum`, downloading any new dependency                          |
-| `make images`                 | Rebuild every service image with the source stamp                                 |
-| `make rebuild SVC=<name>`     | Rebuild and restart one service                                                   |
+| Target                        | What it does                                                                                     |
+|-------------------------------|--------------------------------------------------------------------------------------------------|
+| `make up`                     | Start the runtime stack (MariaDB, ClamAV, Pebble, and every mail service)                        |
+| `make down`                   | Stop the runtime stack                                                                           |
+| `make build`                  | Compile every command binary into `bin/`                                                         |
+| `make gate`                   | `fmt-check` + `vet` + full test on the host (with MariaDB on `127.0.0.1:8142`)                   |
+| `make gate-host`              | Same checks with `SHARD=1|2|3` support (what CI runs)                                            |
+| `make test`                   | Full test run on the host against MariaDB (`127.0.0.1:8142`)                                     |
+| `make test-host`              | Host quick-feedback run; DB-backed tests skip unless `HERMEX_TEST_MYSQL_DSN` is set              |
+| `make test-race`              | Race-detector run on the host (`CGO_ENABLED=1`)                                                  |
+| `make bench PKG=<pkg>`        | Host benchmarks only (`BENCH=` selects them)                                                     |
+| `make lint`                   | golangci-lint v2 on the host; not part of the gate                                               |
+| `make lint-modernize`         | Only the `modernize` analyzer, on the host                                                       |
+| `make audit-deps`             | `govulncheck` over the Go tree and `npm audit` over the SPA                                      |
+| `make fmt`                    | `gofmt -w` over the source tree                                                                  |
+| `make fmt-check`              | Fail when any file needs `gofmt`                                                                 |
+| `make vet`                    | `go vet`                                                                                         |
+| `make tidy`                   | Sync `go.mod` / `go.sum`, downloading any new dependency                                         |
+| `make images`                 | Rebuild every service image with the source stamp                                                |
+| `make rebuild SVC=<name>`     | Rebuild and restart one service                                                                  |
 | `make dump-db`                | Write a compressed dump of the directory database (`INCLUDE_LOGS=1` includes `system_logs` rows) |
-| `make restore-db DUMP=<file>` | Load a dump back                                                                  |
-| `make dump-mail`              | Write a consistent copy of every mailbox's mail content                           |
-| `make version`                | Report the release and commit a build would carry                                 |
-| `make release VERSION=x.y.z`  | Set the next release number in `VERSION` and the webmail manifests                |
-| `make compose-check`          | Validate the compose file syntax                                                  |
-| `make clean`                  | Remove built binaries                                                             |
-| `make help`                   | List every target                                                                 |
+| `make restore-db DUMP=<file>` | Load a dump back                                                                                 |
+| `make dump-mail`              | Write a consistent copy of every mailbox's mail content                                          |
+| `make version`                | Report the release and commit a build would carry                                                |
+| `make release VERSION=x.y.z`  | Set the next release number in `VERSION` and the webmail manifests                               |
+| `make compose-check`          | Validate the compose file syntax                                                                 |
+| `make clean`                  | Remove built binaries                                                                            |
+| `make help`                   | List every target                                                                                |
 
 `test`, `test-host` and `test-race` all take `PKG=` and `RUN=` to narrow the run:
 
@@ -115,11 +115,10 @@ full run looks the same whether it passed or not. Read the exit code and grep fo
 failures rather than the tail of the log.
 
 Some tests need infrastructure and skip without it, which is why a green
-`make test-host` proves less than a green `make test`: MariaDB and clamd are
-reached through `HERMEX_TEST_MYSQL_DSN` and `HERMEX_TEST_CLAMD_ADDR`, which
-the dev container sets and the host does not, and the S/MIME interop tests
-need `openssl` on PATH. The dev image asserts openssl at build time, so
-those tests always run under `make gate`.
+`make test-host` proves less than a green `make test`: `make test` and
+`make gate` pass `HERMEX_TEST_MYSQL_DSN` pointing at `127.0.0.1:8142` by
+default, while `HERMEX_TEST_CLAMD_ADDR` is optional (live clamd test skips
+unless set). S/MIME interop tests require `openssl` on the host `PATH`.
 
 ### Webmail SPA
 
@@ -390,11 +389,11 @@ admin panel, not on the command line.
 
 ## Layout
 
-| Path        | Purpose                                                                                                                                                                                                                     |
-|-------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Path        | Purpose                                                                                                                                                                                                                    |
+|-------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `cmd/`      | Service executables (mta, imap, pop3, webmail, dav, activesync, ews, mapihttp, gateway, notify, admin, fetchmail, antispam-bootstrap, antispam-rules) and `healthcheck`, the probe binary every container healthcheck runs |
-| `internal/` | Shared libraries: MAPI core, mailbox store, format conversion, protocol servers, mail flow, filtering, security/TLS, directory, notifications, platform                                                                     |
-| `docker/`   | Dev and service container images                                                                                                                                                                                            |
+| `internal/` | Shared libraries: MAPI core, mailbox store, format conversion, protocol servers, mail flow, filtering, security/TLS, directory, notifications, platform                                                                    |
+| `docker/`   | Dev and service container images                                                                                                                                                                                           |
 
 ## Key facts
 

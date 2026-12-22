@@ -5,16 +5,16 @@
 #
 # Common use:
 #   make build                                  # build every command for linux/amd64 and linux/arm64
-#   make gate                                   # fmt-check + vet + full test (dev container)
-#   make test PKG=./internal/rop                # one package, dev container
+#   make gate                                   # fmt-check + vet + full test (host Go, MariaDB on 127.0.0.1:8142)
+#   make test PKG=./internal/rop                # one package, host Go + MariaDB on 127.0.0.1:8142
 #   make test PKG=./internal/rop RUN=TestCopyToSubObjects
-#   make test-host PKG=./internal/rop RUN=TestX # host quick feedback (DB tests skip)
+#   make test-host PKG=./internal/rop RUN=TestX # host quick feedback (DB tests skip unless DSN is set)
 #   make lint PKG=./internal/rop/...            # golangci-lint on the host, not in gate
 #   make bench PKG=./internal/rop BENCH=Table   # benchmarks on the host, not in gate
 #   make audit-deps                             # dependency advisories, host; monthly and pre-release
 #   make version                                # the release and commit a build would carry
 #   make release VERSION=0.2.0                  # set the next release number (no commit, no tag)
-#   make up / make down                         # dev environment lifecycle
+#   make up / make down                         # runtime container environment lifecycle
 
 COMPOSE := docker compose -f hermex-compose.yml
 BIN     := bin
@@ -61,6 +61,7 @@ RUN ?=
 RUNFLAG := $(if $(RUN),-run '$(RUN)',)
 TEST_TAGS ?= fastcrypt
 TEST_TAG_FLAG := $(if $(TEST_TAGS),-tags '$(TEST_TAGS)',)
+HERMEX_TEST_MYSQL_DSN ?= root:hermexstack@tcp(127.0.0.1:8142)/hermex_test?charset=utf8mb4
 
 # Benchmark scope. BENCH is a regexp over benchmark names; the default runs every
 # benchmark in PKG.
@@ -153,17 +154,17 @@ package: build spa
 	done
 	@cd $(PKG_DIR) && shasum -a 256 *.tar.gz > SHA256SUMS && cat SHA256SUMS
 
-## test: canonical gate in the dev container (override PKG / RUN for a subset)
+## test: canonical gate on the host Go toolchain against MariaDB (override PKG / RUN / HERMEX_TEST_MYSQL_DSN)
 test:
-	$(COMPOSE) exec -T dev go test $(TEST_TAG_FLAG) -count=1 $(RUNFLAG) $(PKG)
+	HERMEX_TEST_MYSQL_DSN='$(HERMEX_TEST_MYSQL_DSN)' go test $(TEST_TAG_FLAG) -count=1 $(RUNFLAG) $(PKG)
 
-## test-host: host quick-feedback test run (DB-backed tests skip; same PKG/RUN)
+## test-host: host quick-feedback test run (DB-backed tests skip unless HERMEX_TEST_MYSQL_DSN is set)
 test-host:
 	go test $(TEST_TAG_FLAG) -count=1 $(RUNFLAG) $(PKG)
 
-## test-race: race-detector test run in the dev container (same PKG/RUN); needs cgo
+## test-race: race-detector test run on the host (same PKG/RUN); needs cgo
 test-race:
-	$(COMPOSE) exec -T -e CGO_ENABLED=1 dev go test $(TEST_TAG_FLAG) -race -count=1 $(RUNFLAG) $(PKG)
+	CGO_ENABLED=1 HERMEX_TEST_MYSQL_DSN='$(HERMEX_TEST_MYSQL_DSN)' go test $(TEST_TAG_FLAG) -race -count=1 $(RUNFLAG) $(PKG)
 
 ## bench: run benchmarks over PKG on the HOST (override BENCH to select them)
 # A host target like test-host and lint, and deliberately not part of gate: a
@@ -174,28 +175,26 @@ test-race:
 bench:
 	go test -run '^$$' -bench '$(BENCH)' -benchmem $(PKG)
 
-## vet: go vet in the dev container
+## vet: go vet on the host toolchain
 vet:
-	$(COMPOSE) exec -T dev go vet ./internal/... ./cmd/...
+	go vet ./internal/... ./cmd/...
 
-## fmt: gofmt -w over the source tree (dev container)
+## fmt: gofmt -w over the source tree on the host
 fmt:
-	$(COMPOSE) exec -T dev gofmt -w internal cmd
+	gofmt -w internal cmd
 
-## fmt-check: fail when any file needs gofmt (dev container). gofmt -l only lists
+## fmt-check: fail when any file needs gofmt on the host. gofmt -l only lists
 ## and always exits 0, so the gate must check the output is empty itself.
 fmt-check:
-	@out="$$($(COMPOSE) exec -T dev gofmt -l internal cmd)"; \
+	@out="$$(gofmt -l internal cmd)"; \
 	if [ -n "$$out" ]; then echo "gofmt needed on:"; echo "$$out"; exit 1; fi
 
 ## gate: fmt-check + vet + full test, the pre-commit gate
 gate: fmt-check vet test
 
-## gate-host: the same three checks on the HOST toolchain, what CI runs
-# CI has no dev container to exec into, so it runs the toolchain directly and
-# starts MariaDB as a service container. Set the HERMEX_TEST_* variables
-# the dev container sets, or the DB-backed tests skip and this proves less than
-# `gate`. Locally, `gate` stays the pre-commit gate.
+## gate-host: the same three checks on the host toolchain with SHARD support (what CI runs)
+# CI passes HERMEX_TEST_MYSQL_DSN from its MariaDB service container and selects
+# package shards via SHARD=1|2|3.
 gate-host:
 	@out="$$(gofmt -l internal cmd)"; \
 	if [ -n "$$out" ]; then echo "gofmt needed on:"; echo "$$out"; exit 1; fi
@@ -203,11 +202,9 @@ gate-host:
 	go test $(TEST_TAG_FLAG) -count=1 $(RUNFLAG) $(SHARD_PKGS)
 
 ## lint: golangci-lint over PKG, on the HOST (deliberately not part of gate)
-# This is a host target like test-host: the dev image carries the Go toolchain
-# only, so there is no golangci-lint inside the container to exec into. Lint stays
-# out of `gate` on purpose, since a lint sweep is its own reviewed commit rather
-# than a delivery blocker, and .golangci.yml lifts the report caps so a run here
-# shows every finding instead of the default 50-per-linter slice.
+# Lint stays out of `gate` on purpose, since a lint sweep is its own reviewed
+# commit rather than a delivery blocker, and .golangci.yml lifts the report caps
+# so a run here shows every finding instead of the default 50-per-linter slice.
 lint: require-golangci-lint
 	golangci-lint run $(PKG)
 
@@ -221,7 +218,7 @@ lint-modernize: require-golangci-lint
 # found" from the recipe. .golangci.yml declares version: "2", so v2 is required.
 require-golangci-lint:
 	@command -v golangci-lint >/dev/null || { \
-		echo "golangci-lint is not on PATH (host tool; the dev image carries none)"; \
+		echo "golangci-lint is not on PATH"; \
 		echo "install: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest"; \
 		exit 2; }
 
@@ -249,18 +246,13 @@ audit-npm:
 # Report the missing tool and how to get it, matching require-golangci-lint.
 require-govulncheck:
 	@command -v govulncheck >/dev/null || { \
-		echo "govulncheck is not on PATH (host tool; the dev image carries none)"; \
+		echo "govulncheck is not on PATH"; \
 		echo "install: go install golang.org/x/vuln/cmd/govulncheck@latest"; \
 		exit 2; }
 
-## tidy: sync go.mod/go.sum in the dev container (downloads any new dependency)
-# The -e flag is required: the module cache bind-mounts under docker-data/ are
-# visible inside the /src tree, so a plain `go mod tidy` (which walks the whole
-# module) trips over their @version paths. -e proceeds past those and still
-# resolves go.mod/go.sum correctly; the package build/test targets use explicit
-# ./internal/... ./cmd/... patterns and are unaffected.
+## tidy: sync go.mod/go.sum on the host toolchain (uses the shared host module cache)
 tidy:
-	$(COMPOSE) exec -T dev go mod tidy -e
+	go mod tidy -e
 
 ## up: start the dev environment (MariaDB + toolchain + mail services)
 up:
@@ -285,7 +277,7 @@ logs:
 # those images report "unknown" and a running container cannot say what it was
 # built from. This target is the whole-stack counterpart to `rebuild`.
 images:
-	$(COMPOSE) build mta dev
+	$(COMPOSE) build mta
 
 ## rebuild: rebuild and restart a single service, e.g. make rebuild SVC=webmail
 rebuild:
@@ -348,8 +340,8 @@ dump-db:
 # this host, like the database dump.
 dump-mail:
 	@mkdir -p docker-data/backup
-	@out=docker-data/backup/mail-$$(date +%Y%m%d-%H%M%S); \
-	$(COMPOSE) exec -T dev go run ./cmd/admin -config docker-data/config.json backup-mail all $$out
+	@out=/data/backup/mail-$$(date +%Y%m%d-%H%M%S); \
+	$(COMPOSE) exec -T admin /usr/local/bin/hermex-admin -config /config/config.json backup-mail all $$out
 
 ## provision-mailboxes: create the mailbox of every account that has none on disk
 # An account created before account creation built its mailbox has a directory

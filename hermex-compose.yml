@@ -1,12 +1,14 @@
 name: hermex
 
 # Single compose file for hermEX. The whole project is in active development, so
-# there is ONE environment and ONE MariaDB (db), no profiles: the Go toolchain
-# (dev) and the runnable mail server (mta/pop3/imap/webmail) all come up together
-# with `docker compose up -d`. Tests use a SEPARATE database (hermex_test) on the
-# same db container, created on demand by the test harness, so the suite never
-# disturbs the runtime accounts in the 'email' database. Every persistent volume
-# is a docker-data/ bind mount; there are no Docker named volumes.
+# there is ONE environment and ONE MariaDB (db), no profiles: MariaDB, ClamAV,
+# Pebble, and the runnable mail server (mta/pop3/imap/webmail/...) come up
+# together with `docker compose up -d`. The Go toolchain runs directly on the
+# host (using the shared host build/module caches) and reaches MariaDB on
+# 127.0.0.1:8142 via HERMEX_TEST_MYSQL_DSN. Tests use a SEPARATE database
+# (hermex_test) on the same db container, created on demand by the test harness,
+# so the suite never disturbs the runtime accounts in the 'email' database. Every
+# persistent volume is a docker-data/ bind mount; there are no Docker named volumes.
 # Every daemon image is the same multi-stage build; only the command differs. The
 # build args stamp the source state into the binaries, since the context excludes
 # .git and the toolchain's VCS stamping is off, so a running container would
@@ -78,45 +80,6 @@ services:
       retries: 10
       start_period: 180s
     restart: unless-stopped
-
-  # The dev toolchain container deliberately stays root: it is a local build tool
-  # with no listening port and no attacker input, and the module cache it writes
-  # through is bind-mounted from root-owned directories, so changing its identity
-  # would only break the build.
-  dev:
-    container_name: hermex-dev
-    # PID 1 is sleep, which never reaps an orphan: a test run killed mid-way
-    # (an interrupted make test) left its test binaries as zombies forever.
-    # The init process reaps them.
-    init: true
-    security_opt:
-      - no-new-privileges:true
-    build:
-      context: .
-      dockerfile: docker/Dockerfile.dev
-    working_dir: /src
-    volumes:
-      - .:/src
-      - ./docker-data/cache/go-build:/root/.cache/go-build
-      - ./docker-data/cache/go-mod:/go/pkg/mod
-      # The source tree carries docker-data, so the three things a build tool must
-      # never be able to write are re-mounted read-only on top of it: the serving
-      # TLS private keys, the database datadir (the only copy of every DKIM
-      # signing key), and the config file holding every daemon secret. This
-      # container runs project and dependency test code, which is exactly the code
-      # that should not be one stray path away from the key material. The mail
-      # daemons that only read the same keys already mount them :ro.
-      - ./docker-data/mailboxes/tls:/src/docker-data/mailboxes/tls:ro
-      - ./docker-data/db:/src/docker-data/db:ro
-      - ./docker-data/config.json:/src/docker-data/config.json:ro
-    tmpfs:
-      - /tmp:size=4G,mode=1777,exec
-    environment:
-      - HERMEX_TEST_MYSQL_DSN=root:hermexstack@tcp(db:3306)/hermex_test?charset=utf8mb4
-    depends_on:
-      db:
-        condition: service_healthy
-    command: sleep infinity
 
   mta:
     container_name: hermex-mta
@@ -294,6 +257,7 @@ services:
     command: ["/usr/local/bin/hermex-admin", "-config", "/config/config.json", "serve"]
     volumes:
       - ./docker-data/mailboxes:/data/mailboxes
+      - ./docker-data/backup:/data/backup
       - ./docker-data/config.json:/config/config.json:ro
       - ./docker-data/spill/admin:/data/logspill
     ports:
